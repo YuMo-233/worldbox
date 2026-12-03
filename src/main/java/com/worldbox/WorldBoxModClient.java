@@ -1,5 +1,6 @@
 package com.worldbox;
 
+import com.yumo233.yumoai.YumoAi;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -27,5 +28,8 @@ public class WorldBoxModClient {
         // Some client setup code
         WorldBoxMod.LOGGER.info("HELLO FROM CLIENT SETUP");
         WorldBoxMod.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
+        // 给 yumoai 写世界盒子的人格设定；所有走 YumoAi.chat(...) 的对话都以这个身份回答。
+        // v1 只接这一句话，动作层还没接。
+        YumoAi.setSystemPrompt("你是世界盒子的战场指挥官，负责统筹战场局势、调度单位与资源，用简洁有力的简体中文回答玩家。");
     }
 }

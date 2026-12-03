@@ -44,10 +44,17 @@ sourceSets.main.resources {
 }
 
 repositories {
+    // yumoai 核心模组从本地 Maven 仓库解析（需先在 yumoai 工程 publishToMavenLocal）
+    mavenLocal()
     // Parchment 官方映射仓库
     maven {
         name = 'ParchmentMC'
         url = 'https://maven.parchmentmc.org'
+    }
+    // ApricityUI 的仓库（yumoai 的运行期依赖，聊天面板 / HUD / 设置页全靠它渲染）
+    maven {
+        name = 'Apricity'
+        url = 'https://maven.sighs.cc/repository/maven-public/'
     }
     // Maven Central 国内镜像
     maven {
@@ -143,6 +150,10 @@ configurations {
 }
 
 dependencies {
+    // yumoai：AI 对话核心模组（本地 Maven 坐标）。
+    // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
+    implementation "com.yumo233:yumoai:1.0.0"
+
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
@@ -181,6 +192,8 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
     ]
     inputs.properties replaceProperties
     expand replaceProperties
+    // 模板里有中文注释；不显式指定会按平台默认字符集读写，生成的 mods.toml 会变成非法 UTF-8。
+    filteringCharset = 'UTF-8'
     from "src/main/templates"
     into "build/generated/sources/modMetadata"
 }
