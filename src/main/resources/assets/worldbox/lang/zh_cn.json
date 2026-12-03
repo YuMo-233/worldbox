@@ -1,0 +1,13 @@
+{
+  "itemGroup.worldbox": "世界盒子",
+  "block.worldbox.example_block": "世界盒子方块",
+  "item.worldbox.example_item": "世界盒子物品",
+
+  "worldbox.configuration.title": "世界盒子配置",
+  "worldbox.configuration.section.worldbox.common.toml": "世界盒子通用配置",
+  "worldbox.configuration.section.worldbox.common.toml.title": "世界盒子通用配置",
+  "worldbox.configuration.items": "物品列表",
+  "worldbox.configuration.logDirtBlock": "记录泥土方块",
+  "worldbox.configuration.magicNumberIntroduction": "魔法数字文本",
+  "worldbox.configuration.magicNumber": "魔法数字"
+}

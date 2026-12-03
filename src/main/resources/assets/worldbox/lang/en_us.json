@@ -1,0 +1,13 @@
+{
+  "itemGroup.worldbox": "WorldBox Tab",
+  "block.worldbox.example_block": "WorldBox Block",
+  "item.worldbox.example_item": "WorldBox Item",
+
+  "worldbox.configuration.title": "WorldBox Configs",
+  "worldbox.configuration.section.worldbox.common.toml": "WorldBox Configs",
+  "worldbox.configuration.section.worldbox.common.toml.title": "WorldBox Configs",
+  "worldbox.configuration.items": "Item List",
+  "worldbox.configuration.logDirtBlock": "Log Dirt Block",
+  "worldbox.configuration.magicNumberIntroduction": "Magic Number Text",
+  "worldbox.configuration.magicNumber": "Magic Number"
+}
