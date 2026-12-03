@@ -36,17 +36,24 @@
 
 ## 当前状态（2026-12-04，接入 yumoai 之后）
 
-- G1 / G2 / G4 / G5 全绿；G3 红。红的原因不在 worldbox：
-  `./gradlew runData` 在 ModLauncher 建模块层时就抛
-  `java.lang.module.ResolutionException: Module io.opentelemetry.api reads more than one module named org.slf4j`，
-  挂在 `cpw.mods.modlauncher.ModuleLayerHandler.buildLayer`，一个 mod 的类都还没加载。
-  根因：yumoai 1.0.0 的 jar 里带 `META-INF/jarjar/slf4j-api-2.0.16.jar`（anthropic-java 的传递依赖），
-  而 NeoForge 自带 `org.slf4j:slf4j-api:2.0.9`，两个模块的模块名都是 `org.slf4j`，模块层解析直接失败。
-  已核实 baseline：master（不接 yumoai）的 runData 是绿的（15s BUILD SUCCESSFUL）。
-  修复点在 yumoai：`build.gradle` 的 `aiLibs` 配置加 `exclude group: 'org.slf4j', module: 'slf4j-api'`
-  （worldbox 之前的 `YuMo/ai-chat-core` 分支就是这么绕开的这个坑），重新发布后 G3 复跑转绿。
-  正式游戏大概率同样会崩（同一个 ModuleLayerHandler），只是没实机验过。
-  在 yumoai 修好之前 G3 只能标红：不许自己补丁绕（dev 绕过是假绿）。
+- G1 / G2 / G4 / G5 全绿；G3 红。红的原因不在 worldbox：yumoai 的 jarJar 里嵌的库
+  和游戏自带的模块撞名，`./gradlew runData` 在 ModLauncher 建模块层时就抛
+  `java.lang.module.ResolutionException`，挂在 `cpw.mods.modlauncher.ModuleLayerHandler.buildLayer`，
+  一个 mod 的类都还没加载。两轮的情况：
+  - yumoai 1.0.0：内嵌 `META-INF/jarjar/slf4j-api-2.0.16.jar`（anthropic-java 的传递依赖），
+    NeoForge 自带 `slf4j-api-2.0.9`，模块名都叫 `org.slf4j`，报
+    `Module io.opentelemetry.api reads more than one module named org.slf4j`。
+  - yumoai 1.0.1 已排除 slf4j（jarjar 条目 28→27，jar 里不再有 slf4j-api），但撞上下一个：
+    内嵌 `error_prone_annotations-2.50.0.jar`（模块名 `com.google.errorprone.annotations`）
+    对 NeoForge 自带的 `error_prone_annotations-2.18.0.jar`（同名模块），报
+    `Module okio reads more than one module named com.google.errorprone.annotations`。
+  - 用 `ModuleFinder` 把游戏 classpath（`build/moddev/dataLegacyClasspath.txt`，107 个 jar）
+    与 yumoai 1.0.1 内嵌的 25 个 jar 的模块名求交集，**只剩 `com.google.errorprone.annotations` 这一个**；
+    yumoai 的 `aiLibs` 再加一条 `exclude group: 'com.google.errorprone', module: 'error_prone_annotations'`
+    应该就能通。
+  - 已核实 baseline：master（不接 yumoai）的 runData 是绿的（15s BUILD SUCCESSFUL）。
+  - 正式游戏大概率同样会崩（同一个 ModuleLayerHandler），只是没实机验过。
+  - worldbox 侧不许自己补丁绕（dev 绕过是假绿）；等 yumoai 发修复版再改坐标复跑。
 
 ## 只能人工看的
 
