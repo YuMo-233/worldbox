@@ -1,0 +1,233 @@
+package com.yumo233.worldbox.sandbox;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.level.ChunkEvent;
+import net.neoforged.neoforge.event.level.LevelEvent;
+import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import com.yumo233.worldbox.Config;
+
+/**
+ * 沙盘的区块管理员：读配置、给棋盘边缘铺一圈石砖镶边、关服时收尾。
+ *
+ * <p><b>沙盘不做整块强制加载</b>（见 {@code docs/adr/0002-one-world-two-look.md}）：
+ * 远景那张全局俯视图将来是 M4 用 AUI 从模拟数据画出来的，不依赖区块；只有相机进到近景
+ * 附近的区块才由原版流式按需加载。所以这里不碰 {@code setChunkForced}，也不预热。</p>
+ *
+ * <p>镶边因此也只能「谁被加载就给谁画」：区块加载时登记，主线程 tick 里落笔
+ * （{@link ChunkEvent.Load} 是在区块还没升到 FULL 时发的，在事件里直接改方块会死锁）。
+ * 每 tick 最多画 {@value #RIM_CHUNKS_PER_TICK} 个区块，摊开主线程开销。</p>
+ */
+public final class SandboxChunkManager {
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox");
+    /** 每 tick 最多画多少个镶边区块（32 个边界区块摊到 8 tick，别卡主线程）。 */
+    private static final int RIM_CHUNKS_PER_TICK = 4;
+
+    /** 等主线程落笔的镶边区块（{@link ChunkPos#toLong()}）。 */
+    private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
+    /** 已经铺完的镶边区块数，铺完时打一行日志。 */
+    private static int rimPlacedChunks;
+    /** 排队时见到的沙盘层；按需加载下第一次有沙盘区块加载就是它。 */
+    private static ServerLevel sandboxLevel;
+
+    private SandboxChunkManager() {}
+
+    // ---------------------------------------------------------------- 生命周期
+
+    @SubscribeEvent
+    public static void onServerAboutToStart(ServerAboutToStartEvent event) {
+        SandboxParams.set(new SandboxParams(readConfiguredSize()));
+        reset();
+    }
+
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        reset();
+    }
+
+    @SubscribeEvent
+    public static void onLevelUnload(LevelEvent.Unload event) {
+        if (event.getLevel() == sandboxLevel) {
+            reset();
+        }
+    }
+
+    private static void reset() {
+        sandboxLevel = null;
+        pendingRimChunks.clear();
+        rimPlacedChunks = 0;
+    }
+
+    /** 读配置项 {@code sandbox.size}；读不到就退回默认值，别让世界起不来。 */
+    public static int readConfiguredSize() {
+        try {
+            return SandboxParams.clamp(Config.SANDBOX_SIZE.getAsInt());
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 读不到配置项 sandbox.size（{}），退回默认 {}", e.toString(), SandboxParams.DEFAULT_SIZE);
+            return SandboxParams.DEFAULT_SIZE;
+        }
+    }
+
+    // ---------------------------------------------------------------- 边界镶边
+
+    @SubscribeEvent
+    public static void onChunkLoad(ChunkEvent.Load event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level)) {
+            return;
+        }
+        ChunkPos pos = event.getChunk().getPos();
+        SandboxParams params = SandboxParams.get();
+        if (!params.containsChunk(pos.x, pos.z) || !isEdgeChunk(params, pos.x, pos.z)) {
+            return;
+        }
+        sandboxLevel = level;
+        // 这个区块可能已经排过队了（集合自动去重），升到 FULL 后由 tick 落笔。
+        pendingRimChunks.add(pos.toLong());
+    }
+
+    private static boolean isEdgeChunk(SandboxParams params, int chunkX, int chunkZ) {
+        int last = params.chunksPerSide() - 1;
+        return chunkX == 0 || chunkX == last || chunkZ == 0 || chunkZ == last;
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        if (pendingRimChunks.isEmpty() || sandboxLevel == null) {
+            return;
+        }
+        int done = placePendingRim(RIM_CHUNKS_PER_TICK);
+        rimPlacedChunks += done;
+        if (done > 0 && pendingRimChunks.isEmpty()) {
+            LOGGER.info("[worldbox] 棋盘镶边铺完：{} 个区块", rimPlacedChunks);
+        }
+    }
+
+    /**
+     * 处理待铺的镶边区块。
+     *
+     * @param quota 这一轮最多铺几个区块
+     * @return 这一轮实际铺了几个
+     */
+    public static int placePendingRim(int quota) {
+        if (pendingRimChunks.isEmpty() || sandboxLevel == null || quota <= 0) {
+            return 0;
+        }
+        // 先把队列整个摘出来再处理：getChunk 会同步加载区块，加载过程中 ChunkEvent.Load
+        // 又往 pendingRimChunks 里塞新条目 —— 直接边遍历边改就是 ConcurrentModificationException。
+        List<Long> batch = new ArrayList<>(pendingRimChunks);
+        pendingRimChunks.clear();
+        int done = 0;
+        for (long packed : batch) {
+            if (done >= quota) {
+                // 这一轮的额度用完了，剩下的留到下一次。
+                pendingRimChunks.add(packed);
+                continue;
+            }
+            ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+            LevelChunk chunk = sandboxLevel.getChunk(pos.x, pos.z);
+            if (chunk == null || chunk.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {
+                // 还没生成完，留到下一次。
+                pendingRimChunks.add(packed);
+                continue;
+            }
+            placeBorder(chunk, pos);
+            done++;
+        }
+        return done;
+    }
+
+    /** 把当前还排着队的镶边一次性铺完（测试和调试用，绕开每 tick 的额度）。 */
+    public static int flushPendingRim() {
+        int placed = 0;
+        // 铺的过程中可能又有新区块被加载进来排队，多跑几轮；一趟铺不动就停，防止死循环。
+        for (int round = 0; round < 8 && !pendingRimChunks.isEmpty(); round++) {
+            int done = placePendingRim(Integer.MAX_VALUE);
+            placed += done;
+            if (done == 0) {
+                break;
+            }
+        }
+        rimPlacedChunks += placed;
+        return placed;
+    }
+
+    /** 给一个边界区块画棋盘最外圈的 1 格高石砖镶边。 */
+    private static void placeBorder(LevelChunk chunk, ChunkPos chunkPos) {
+        SandboxParams params = SandboxParams.get();
+        if (!params.containsChunk(chunkPos.x, chunkPos.z)) {
+            return;
+        }
+
+        boolean west = chunkPos.x == 0;
+        boolean east = chunkPos.x == params.chunksPerSide() - 1;
+        boolean north = chunkPos.z == 0;
+        boolean south = chunkPos.z == params.chunksPerSide() - 1;
+        if (!west && !east && !north && !south) {
+            return;
+        }
+
+        ServerLevel level = (ServerLevel) chunk.getLevel();
+        int minX = chunkPos.getMinBlockX();
+        int minZ = chunkPos.getMinBlockZ();
+        for (int offset = 0; offset < SandboxParams.CHUNK_SIZE; offset++) {
+            if (west) {
+                placeBorderColumn(level, 0, minZ + offset);
+            }
+            if (east) {
+                placeBorderColumn(level, params.size() - 1, minZ + offset);
+            }
+            if (north) {
+                placeBorderColumn(level, minX + offset, 0);
+            }
+            if (south) {
+                placeBorderColumn(level, minX + offset, params.size() - 1);
+            }
+        }
+    }
+
+    private static void placeBorderColumn(ServerLevel level, int x, int z) {
+        int groundY = findGroundY(level, x, z);
+        if (groundY < level.getMinBuildHeight()) {
+            return;
+        }
+        // 立在地面上一格高（而不是替换地面），水下的列抬到水面 —— 上帝视角一眼能看出边界。
+        int y = Math.max(groundY + 1, SandboxParams.SEA_LEVEL);
+        level.setBlock(new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
+    }
+
+    /** 从上往下找这一列第一块「实心地面」（跳过空气、水、树叶、原木）。 */
+    private static int findGroundY(ServerLevel level, int x, int z) {
+        int top = Math.min(level.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = top; y >= level.getMinBuildHeight(); y--) {
+            pos.set(x, y, z);
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty()) {
+                continue;
+            }
+            if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+                continue;
+            }
+            return y;
+        }
+        return level.getMinBuildHeight() - 1;
+    }
+}

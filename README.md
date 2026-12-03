@@ -30,7 +30,7 @@ Parchment 仓库与阿里云 Maven Central 镜像。若镜像失效，可把重�
 ## 模组信息
 
 - mod id：`worldbox`
-- 主类：`com.worldbox.WorldBoxMod`
+- 主类：`com.yumo233.worldbox.WorldBoxMod`
 - 资源命名空间：`assets/worldbox/`（含 `en_us` / `zh_cn` 语言文件）
 
 ## 参考资料

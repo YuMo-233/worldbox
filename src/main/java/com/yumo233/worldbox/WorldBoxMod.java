@@ -1,8 +1,12 @@
-package com.worldbox;
+package com.yumo233.worldbox;
 
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+
+import com.yumo233.worldbox.command.WorldBoxCommands;
+import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -76,10 +80,17 @@ public class WorldBoxMod {
         // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
 
+        // 沙盘的区块生成器（worldbox:sandbox，继承原版噪声生成器，只把棋盘外改成虚空）
+        WorldBoxWorldgen.CHUNK_GENERATORS.register(modEventBus);
+
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
         // Do not add this line if there are no @SubscribeEvent-annotated functions in this class, like onServerStarting() below.
         NeoForge.EVENT_BUS.register(this);
+        // 沙盘：整块强制加载 + 边界镶边（监听 ChunkEvent.Load / ServerTickEvent 等，全是静态方法）
+        NeoForge.EVENT_BUS.register(SandboxChunkManager.class);
+        // /worldbox enter|leave|god|info（RegisterCommandsEvent）
+        NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);
