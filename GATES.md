@@ -14,7 +14,7 @@
   EXPECT: 存在
   CWD: .
 
-- [ ] G3: 数据生成器能跑通（改了注册表/方块/物品/配方后必跑）
+- [x] G3: 数据生成器能跑通（改了注册表/方块/物品/配方后必跑）
   CHECK: ./gradlew runData --console=plain
   EXPECT: 包含 "BUILD SUCCESSFUL"
   CWD: .
@@ -26,7 +26,7 @@
 
 - [x] G5: yumoai 依赖能解析（防坐标写错 / 忘了 publishToMavenLocal）
   CHECK: ./gradlew dependencies --configuration runtimeClasspath --console=plain
-  EXPECT: 包含 "com.yumo233:yumoai:1.0.0"
+  EXPECT: 包含 "com.yumo233:yumoai:1.0.2"
   CWD: .
 
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
@@ -34,26 +34,14 @@
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
   EXPECT: 输出 0（第三方库由 yumoai 的 jarJar 负责，worldbox 不重复嵌）
 
-## 当前状态（2026-12-04，接入 yumoai 之后）
+## 当前状态（2026-12-04，接入 yumoai 1.0.2 之后）
 
-- G1 / G2 / G4 / G5 全绿；G3 红。红的原因不在 worldbox：yumoai 的 jarJar 里嵌的库
-  和游戏自带的模块撞名，`./gradlew runData` 在 ModLauncher 建模块层时就抛
-  `java.lang.module.ResolutionException`，挂在 `cpw.mods.modlauncher.ModuleLayerHandler.buildLayer`，
-  一个 mod 的类都还没加载。两轮的情况：
-  - yumoai 1.0.0：内嵌 `META-INF/jarjar/slf4j-api-2.0.16.jar`（anthropic-java 的传递依赖），
-    NeoForge 自带 `slf4j-api-2.0.9`，模块名都叫 `org.slf4j`，报
-    `Module io.opentelemetry.api reads more than one module named org.slf4j`。
-  - yumoai 1.0.1 已排除 slf4j（jarjar 条目 28→27，jar 里不再有 slf4j-api），但撞上下一个：
-    内嵌 `error_prone_annotations-2.50.0.jar`（模块名 `com.google.errorprone.annotations`）
-    对 NeoForge 自带的 `error_prone_annotations-2.18.0.jar`（同名模块），报
-    `Module okio reads more than one module named com.google.errorprone.annotations`。
-  - 用 `ModuleFinder` 把游戏 classpath（`build/moddev/dataLegacyClasspath.txt`，107 个 jar）
-    与 yumoai 1.0.1 内嵌的 25 个 jar 的模块名求交集，**只剩 `com.google.errorprone.annotations` 这一个**；
-    yumoai 的 `aiLibs` 再加一条 `exclude group: 'com.google.errorprone', module: 'error_prone_annotations'`
-    应该就能通。
-  - 已核实 baseline：master（不接 yumoai）的 runData 是绿的（15s BUILD SUCCESSFUL）。
-  - 正式游戏大概率同样会崩（同一个 ModuleLayerHandler），只是没实机验过。
-  - worldbox 侧不许自己补丁绕（dev 绕过是假绿）；等 yumoai 发修复版再改坐标复跑。
+G1–G5 全绿，worldbox jar 里 `META-INF/jarjar/` 计数为 0。
+
+曾经红过的 G3（runData 在 ModLauncher 建模块层时
+`java.lang.module.ResolutionException`，jarJar 内嵌库与游戏自带模块撞名）已由 yumoai
+一侧排除（1.0.0 撞 `org.slf4j`、1.0.1 撞 `com.google.errorprone.annotations`，1.0.2 两条都排掉，
+jarjar 26 条）。worldbox 只改坐标，没做任何 dev 绕过。
 
 ## 只能人工看的
 

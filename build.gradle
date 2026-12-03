@@ -152,7 +152,7 @@ configurations {
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
-    implementation "com.yumo233:yumoai:1.0.1"
+    implementation "com.yumo233:yumoai:1.0.2"
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
