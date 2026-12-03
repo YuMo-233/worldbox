@@ -1,4 +1,4 @@
-package com.worldbox;
+package com.yumo233.worldbox;
 
 import java.util.List;
 import java.util.Set;
@@ -33,6 +33,15 @@ public class Config {
     public static final ModConfigSpec.ConfigValue<List<? extends String>> ITEM_STRINGS = BUILDER
             .comment("A list of items to log on common setup.")
             .defineListAllowEmpty("items", List.of("minecraft:iron_ingot"), () -> "", Config::validateItemName);
+
+        // ---- 沙盘（WorldBox M1）----
+    // 沙盘边长：只在世界创建时读一次，改这个数字不会重生成已有世界的棋盘。
+    public static final ModConfigSpec.IntValue SANDBOX_SIZE = BUILDER
+            .comment("沙盘边长（方块），默认 512 -> 512x512 的棋盘。范围 128 ~ 1024。",
+                    "Sandbox side length in blocks (default 512 -> a 512x512 board). Range 128 ~ 1024.",
+                    "只在新建世界时生效，改大小不会重生成已有世界。",
+                    "Only applied when a world is created; changing it does not regenerate existing worlds.")
+            .defineInRange("sandbox.size", 512, 128, 1024);
 
     static final ModConfigSpec SPEC = BUILDER.build();
 

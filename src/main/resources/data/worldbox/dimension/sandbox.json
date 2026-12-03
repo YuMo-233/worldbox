@@ -1,0 +1,11 @@
+{
+  "type": "worldbox:sandbox",
+  "generator": {
+    "type": "worldbox:sandbox",
+    "biome_source": {
+      "type": "minecraft:fixed",
+      "biome": "minecraft:plains"
+    },
+    "settings": "worldbox:sandbox"
+  }
+}

@@ -1,4 +1,4 @@
-package com.worldbox;
+package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
 import net.minecraft.client.Minecraft;
