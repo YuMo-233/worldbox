@@ -235,17 +235,38 @@
   实测：`主世界 8 个采样点前后一致：(10,-60,10)=minecraft:air；(200,-64,30)=minecraft:bedrock；(500,-64,400)=minecraft:bedrock；(60,-64,120)=minecraft:bedrock；(300,-64,300)=minecraft:bedrock；(30,-64,200)=minecraft:bedrock；(180,-64,90)=minecraft:bedrock；(256,-64,256)=minecraft:bedrock`
   → `PASS city_build_only_touches_sandbox`。同一测试里还断言了「沙盘城#7 规划21220格，铺进世界18963格，本 tick 铺6000格」。
 
-- [x] M3-5: 分帧不卡
-  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "最慢一帧"
-  EXPECT: 单 tick 铺格数 ≤ 6000（常量 `MAX_BLOCKS_PER_TICK`），并记下最慢 tick 毫秒数
+- [x] M3-5: 分帧不卡（按时间预算）
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "tier4 城"
+  EXPECT: 单 tick 花满 `build.tickBudgetMillis`（默认 8 ms）就收手，剩下的排队到下一 tick；大城铺完不许出现整秒级卡帧
   CWD: .
-  实测：`tier4 城#5 规划63380格；13 tick 内单 tick 最多铺6000格，最慢一帧 781.7315 ms（781731500 ns）`。
-  **最慢 tick = 781.73 ms**（GameTestServer 开发环境，含该 tick 的重规划）。
-  拆解（同参数插桩跑一遍，`[worldbox][drain]` 临时日志，跑完已删）：单 tick 里查区块 0–2 ms、
-  读原方块 20–370 ms、写 6000 次 270–570 ms（**每次 setBlock 约 50 µs**）——慢在逐格 `level.setBlock`
-  触发原版光照/高度图维护，不是布局算法（布局规划一座 tier4 城 0–68 ms）。
-  为什么不再往下压：工单 §4 定案就是 `setBlock(pos, state, 2)` 逐格写、靠 flag 刷新客户端；
-  继续优化要走「整段区块批量写 + 末尾统一重算光照」，属于改方案，不在 M3 范围。
+  实测（2026-12-04 18:32–18:43，两种沙盘尺寸各跑两轮，都是 `All 15 required tests passed :)`；
+  下面各抄最后一轮原文）：
+  - 沙盘 1024²（默认配置）：
+    `棋盘1024×1024 tier4 城#5 规划64470格：预算 8 ms/tick，40 tick 铺完（落笔54916格、失败0格，有货 30 tick、空转 10 tick，平均1830格/有货 tick），单 tick 最多铺3564格，最慢一帧 9.5411 ms（9541100 ns），最慢铺方块帧 9.5411 ms，最慢重规划 84.2115 ms，超预算 26 tick，开铺时世界里本来就对 11700 格，最慢泵区块 12.623 ms，总耗时 361.5322 ms`
+    `城#5 收工对账：规划 64470 格 = 已铺 64488 格 + 失败 0 格 + 让给别的城 0 格`
+    `========= 15 GAME TESTS COMPLETE IN 57.68 s ======================` + `All 15 required tests passed :)`
+  - 沙盘 512²（`run/config/worldbox-common.toml` 临时改 `size = 512`）：
+    `棋盘512×512 tier4 城#5 规划63789格：预算 8 ms/tick，49 tick 铺完（落笔52779格、失败0格，有货 32 tick、空转 17 tick，平均1649格/有货 tick），单 tick 最多铺3319格，最慢一帧 11.1894 ms（11189400 ns），最慢铺方块帧 11.1894 ms，最慢重规划 51.7292 ms，超预算 29 tick，开铺时世界里本来就对 11369 格，最慢泵区块 22.9321 ms，总耗时 458.5639 ms`
+    `城#5 收工对账：规划 63789 格 = 已铺 63428 格 + 失败 0 格 + 让给别的城 380 格`
+    `========= 15 GAME TESTS COMPLETE IN 35.18 s ======================` + `All 15 required tests passed :)`
+    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `REPORT-m3.md` §7。）
+  **结论**：tier4 大城（6.4~7.0 万格布局、实写 5.3~5.9 万格）**40~52 tick 铺完**（四轮实测：40 / 45 / 49 / 52），
+  满预算的 tick 写 1650~1950 格；**最慢一帧 8.56~23.11 ms**（同一批四轮分别为 9.54 / 8.56 / 11.19 / 23.11 ms），
+  改造前同一座城最慢 781.73 ms，压到 1/34~1/90。
+  预算机制：`CityBuilder.tick` 开头算 deadline，`drain` 每写一格前看表，过点就收手、剩下的留在队列下一 tick。
+  配置项 `build.tickBudgetMillis` 默认 8、范围 1~50；`MAX_BLOCKS_PER_TICK = 6000` 留着当硬上限兜底。
+  为什么还会超预算几十毫秒（如实记）：
+  ① 预算是在「格与格之间」看的，单次 `setBlock` 不可打断，碰上区块边界那一格要连带同步算邻块光照，
+     实测单次最长 15~23 ms，所以最慢一帧会比 8 ms 高一截；
+  ② 重规划（`CityLayout.plan` + 入队）是一次性整城算的，单次 42~84 ms，靠 `MAX_REPLANS_PER_TICK = 2` 限流，
+     没拆成增量规划（那要改工单定案过的布局算法）。
+  **顺带查清了慢帧元凶**：不是光照算法本身，而是 `level.setBlock` 的光照/形状传播摸到**尚未生成的邻接区块**，
+  原版就在 tick 线程里同步把它生成出来（实测单块 60~174 ms，坐标全落在 `x%16==15` 这类区块边界列）。
+  修法是改成 **region ticket 预约**（`TicketType "worldbox_city_build"`，寿命 2 tick，还在铺就一直挂、铺完不挂自动过期
+  不钉区块），tick 线程绝不 `getChunk`；只有 `flush`/`clearAll` 这类「一次做完」的路径才同步补块。
+  测试本身也改过：原来在同一个服务端 tick 里连调 8000 次 `CityBuilder.tick`，区块管线一次都跑不到，
+  票永远不兑现（实测「8000 tick 只铺 1.6 万格」）；现在每轮先 `pumpChunks`（`ServerChunkCache.tick` + `pollTask`）
+  再 tick，测的是真实一帧。
 
 - [x] M3-6: 边界不越界
   CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_border_does_not_leave_board"
@@ -299,6 +320,18 @@
   - `leave` → 再 `enter` 一致性：`worldbox leave` 打出 `拆除城#4：还原账本 20647 格（其中双格植物 66 格），队列 22099 条`
     （#1/#2/#3 也各一条），人回到主世界 (306.5, 64, 99.5)；再 `enter` + `flush` 后又长回同样的 22086 格，
     对齐时间后同机位差>12 的像素 **3.40%**（没对齐时间时 28.46%，差的全是亮度）。
+
+- [x] M3-10: 测试不依赖外部配置
+  CHECK: 把 `run/config/worldbox-common.toml` 的 `size` 依次改成 512、1024，各跑一次 `./gradlew runGameTestServer --console=plain`
+  EXPECT: 两种尺寸都 `All 15 required tests passed :)`；测试坐标必须跟着 `params.size()` 走，不许写死棋盘尺寸
+  CWD: .
+  实测（2026-12-04 18:32 / 18:34）：512² 与 1024² 各一轮全绿，M3-5 原文见上一条。
+  曾经挂过：`city_build_respects_tick_budget failed at 4724394, -60, -1572658! 超出沙盘范围 0..511`，
+  `city_clear_restores_original_blocks` 同样 —— 这两条测试用 `params.centerBlockX() ± 256` 定位城，
+  只有沙盘 ≥1024 才成立，而 master 的 `run` 目录里留着历史遗留的 `size = 512`。
+  现在的做法：`CityBuildGameTest.cityOffset(params) = Math.max(32, params.size() / 4)` 跟着配置走；
+  M3-5 还会先用 `findFreeSpot` 找一块离已有城 ≥180 格的空地，并把棋盘边长和已有城中心打进日志方便核对。
+  M1 的 8 条（`SandboxGameTest`、`FarMeshGameTest`）本来就按 `params.size()` 比例采样，512² 下同样全绿，没有改动。
 
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
 

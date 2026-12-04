@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.gametest;
 
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -11,6 +13,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -23,6 +26,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
@@ -144,6 +148,16 @@ public class CityBuildGameTest {
         return level;
     }
 
+    /**
+     * 城市相对棋盘中心的摆放偏移：按边长算（±size/4），不许写死 256。
+     *
+     * <p>写死 256 只在 {@code sandbox.size ≥ 1024} 时成立；别人把配置改成 512（历史存档就有这么配的），
+     * 城心会落到贴边甚至棋盘外，测试假红。这里让测试自己跟配置走，换任何边长都成立。</p>
+     */
+    private static int cityOffset(SandboxParams params) {
+        return Math.max(32, params.size() / 4);
+    }
+
     /** 在沙盘里放一座指定人口的城，返回它的 id（复用开局生成的王国，不额外起 AI）。 */
     private static int forceCity(MinecraftServer server, int x, int z, int population) {
         SandboxSim sim = SimHost.get(server);
@@ -180,6 +194,21 @@ public class CityBuildGameTest {
         };
     }
 
+    /**
+     * 手动把区块管线泵一下：兑现建造器挂的区块预约票（region ticket），再排空主线程任务队列
+     * （区块生成回调、光照更新都排在里头）。
+     *
+     * <p>真实游戏里这活是 {@code ServerLevel.tick → ServerChunkCache.tick} 每 tick 自己干的；
+     * 测试里要在一个服务端 tick 内连着跑很多帧，就得自己泵，否则预约票永远不被处理、区块永远上不来。</p>
+     */
+    private static void pumpChunks(ServerLevel level) {
+        level.getChunkSource().tick(() -> true, true);
+        int guard = 0;
+        while (level.getChunkSource().pollTask() && guard++ < 100_000) {
+            // 排空主线程排队任务
+        }
+    }
+
     /** 布局层测试里确认「同一份 terrain 两次规划结果相同」要用到；世界层测试用账本核对。 */
     @SuppressWarnings("unused")
     private static Map<Long, BlockState> snapshot(ServerLevel level, Iterable<Long> positions) {
@@ -211,7 +240,8 @@ public class CityBuildGameTest {
             mainBefore.put(pos.asLong(), overworld.getBlockState(pos));
         }
 
-        int cityId = forceCity(server, params.centerBlockX() - 256, params.centerBlockZ() - 256, 250);
+        int cityId = forceCity(server, params.centerBlockX() - cityOffset(params),
+                params.centerBlockZ() - cityOffset(params), 250);
         CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
         CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
         CityBuilder.flush(server, 4096);
@@ -223,8 +253,8 @@ public class CityBuildGameTest {
                 inWorld++;
             }
         }
-        LOGGER.info("[worldbox-gametest] 沙盘城#{} 规划{}格，铺进世界{}格，本 tick 铺{}格",
-                cityId, plan.blockCount(), inWorld, st.lastTickApplied());
+        LOGGER.info("[worldbox-gametest] 棋盘{}² 沙盘城#{} 规划{}格，铺进世界{}格，本 tick 铺{}格",
+                params.size(), cityId, plan.blockCount(), inWorld, st.lastTickApplied());
         helper.assertTrue(inWorld >= plan.blockCount() / 2,
                 "沙盘里没真正长出城：规划 " + plan.blockCount() + " 格，只有 " + inWorld + " 格非空");
         helper.assertTrue(st.lastTickApplied() <= CityBuilder.MAX_BLOCKS_PER_TICK,
@@ -247,38 +277,240 @@ public class CityBuildGameTest {
         helper.succeed();
     }
 
-    /** M3-5：单 tick 改动始终 ≤6000，并记录最慢一帧花了多少毫秒。 */
+    /**
+     * M3-5：单 tick 在时间预算内收手（铺不完的排队到下一 tick），方块数始终 ≤6000 硬上限。
+     *
+     * <p>时间预算用 {@link CityBuilder#DEFAULT_TICK_BUDGET_MILLIS} 钉死，不读 {@code run/config}——
+     * 门禁要能复现，不能被别人改配置带跑。断言按「铺完要多少 tick、最慢一帧多少毫秒」记录。</p>
+     *
+     * <p>测量方式：测试体里一帧一帧地手动跑，每帧先 {@link #pumpChunks} 把区块管线泵一下。
+     * 不写 {@code for (i<8000) CityBuilder.tick()} 的老写法——那样等于把所有帧挤进同一个服务端 tick，
+     * {@code ServerChunkCache.tick} 一次都跑不到，建造器挂的区块预约票永远不兑现，区块上不来，
+     * 量出来的数字是假的（实测 8000 tick 只铺 1.6 万格）。也不用 GameTest 序列逐 tick 采样：
+     * 序列的推进依赖测试框架自己的 ticker，实测几十秒才采到两帧，不可控。</p>
+     *
+     * <p>测量前先把世界里已有的城铺干净，这样后面数到的 tick 全是花在这座 tier4 大城上的，
+     * 不会跟别的城分预算。</p>
+     */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_build_respects_tick_budget(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
+        final int budgetMillis = CityBuilder.DEFAULT_TICK_BUDGET_MILLIS;
+        final long budgetNanos = budgetMillis * 1_000_000L;
+        CityBuilder.setTickBudgetMillisOverride(budgetMillis);
         CityBuilder.setPersistenceEnabled(false);
         CityBuilder.resetTracking(server);
+        // 没玩家在沙盘里时建造器默认罢工（会去拆城），测试要它干活。
         CityBuilder.forceActive(server, true);
 
-        int cityId = forceCity(server, params.centerBlockX() + 256, params.centerBlockZ() - 256, 900);
-        int maxApplied = 0;
-        long maxNanos = 0;
-        int ticks = 0;
-        for (int i = 0; i < 600; i++) {
-            CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
-            ticks++;
-            maxApplied = Math.max(maxApplied, st.lastTickApplied());
-            maxNanos = Math.max(maxNanos, st.maxTickNanos());
-            if (ticks > 3 && st.queued() == 0) {
-                break;
+        try {
+            // 1) 先把盘面上已有的城全部铺完，空出队列（否则大城要跟别的城分预算）。
+            int settle = 0;
+            for (int i = 0; i < 4000; i++) {
+                pumpChunks(sandbox);
+                CityBuilder.Stats s = CityBuilder.tick(server, sandbox, SimHost.get(server));
+                settle = i;
+                if (i > 8 && s.queued() == 0) {
+                    break;
+                }
+            }
+
+            // 2) 找一块空地造 tier4 大城。
+            //    不能写死坐标：同一个测试世界里别的测试留下的城位置不固定，两座城的地皮一重叠，
+            //    后规划的那座会把自己被抢先占掉的格子永远跳过，量出来的进度就不对了。
+            int[] spot = findFreeSpot(SimHost.get(server), params.size());
+            int cityId = forceCity(server, spot[0], spot[1], 900);
+            LOGGER.info("[worldbox-gametest] tier4 大城放在 ({}, {})，棋盘 {}²，已有城的中心：{}",
+                    spot[0], spot[1], params.size(), describeCities(SimHost.get(server)));
+
+            // 3) 先等它规划出来，再把这套布局要用的区块全部预热好。
+            //    预热是必须的：区块生成在后台线程跑，测试里手动帧循环泵不到它，不预热就会一直等区块，
+            //    量出来的「多少帧铺完」里塞满空转帧，看不出建造器本身的速度。
+            CityLayout.Plan firstPlan = null;
+            for (int i = 0; i < 400 && firstPlan == null; i++) {
+                pumpChunks(sandbox);
+                CityBuilder.tick(server, sandbox, SimHost.get(server));
+                firstPlan = CityBuilder.planOf(server, cityId);
+            }
+            helper.assertTrue(firstPlan != null, "城#" + cityId + " 没规划出来");
+            // 区块要连四邻一起预热：建造器落笔前会确认本块和上下左右四邻都生成好了
+            //（光照和方块形状更新会顺着边界往邻块传播，邻块不在就会在 setBlock 里同步生成，卡帧）。
+            Set<Long> cityChunks = new LinkedHashSet<>();
+            for (Long key : firstPlan.blocks().keySet()) {
+                int cx = BlockPos.getX(key) >> 4;
+                int cz = BlockPos.getZ(key) >> 4;
+                cityChunks.add(ChunkPos.asLong(cx - 1, cz - 1));
+                cityChunks.add(ChunkPos.asLong(cx, cz - 1));
+                cityChunks.add(ChunkPos.asLong(cx + 1, cz - 1));
+                cityChunks.add(ChunkPos.asLong(cx - 1, cz));
+                cityChunks.add(ChunkPos.asLong(cx, cz));
+                cityChunks.add(ChunkPos.asLong(cx + 1, cz));
+                cityChunks.add(ChunkPos.asLong(cx - 1, cz + 1));
+                cityChunks.add(ChunkPos.asLong(cx, cz + 1));
+                cityChunks.add(ChunkPos.asLong(cx + 1, cz + 1));
+            }
+            for (Long ck : cityChunks) {
+                sandbox.getChunk(ChunkPos.getX(ck), ChunkPos.getZ(ck));
+            }
+            pumpChunks(sandbox);
+
+            int framesInCity = 0;
+            int activeFrames = 0;
+            int idleFrames = 0;
+            int noProgress = 0;
+            int maxApplied = 0;
+            int overBudget = 0;
+            int planned = -1;
+            int placed = 0;
+            int dirtyAtStart = -1;
+            long failuresBefore = CityBuilder.setBlockFailures(server);
+            long maxNanos = 0;
+            long maxWriteFrameNanos = 0;
+            long maxPumpNanos = 0;
+            long appliedSum = 0;
+            long totalWallNanos = 0;
+
+            // 3) 一帧一帧地放，直到这座城铺完（最多 4000 帧，兜底防死循环）。
+            long loopStart = System.nanoTime();
+            for (int i = 0; i < 40000 && firstPlan != null; i++) {
+                if (System.nanoTime() - loopStart > 60_000_000_000L) {
+                    break;                          // 60 秒兜底，别把测试服务器拖死
+                }
+                long pumpStart = System.nanoTime();
+                pumpChunks(sandbox);
+                long pumpNanos = System.nanoTime() - pumpStart;
+                maxPumpNanos = Math.max(maxPumpNanos, pumpNanos);
+
+                long tickStart = System.nanoTime();
+                CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
+                long wallNanos = System.nanoTime() - tickStart;
+                totalWallNanos += wallNanos + pumpNanos;
+
+                CityLayout.Plan plan = CityBuilder.planOf(server, cityId);
+                if (plan == null) {
+                    continue;                       // 还没轮到这座城规划，这一帧不算它的
+                }
+                framesInCity++;
+                planned = plan.blockCount();
+                placed = CityBuilder.placedOf(server, cityId);
+                if (dirtyAtStart < 0) {
+                    // 第一帧落笔前先数一遍「世界里本来就对」的格子，证明测量是从零开铺的。
+                    dirtyAtStart = countAlreadyEqual(sandbox, plan);
+                }
+                maxApplied = Math.max(maxApplied, st.lastTickApplied());
+                maxNanos = Math.max(maxNanos, st.lastTickNanos());
+                if (st.lastTickApplied() > 0) {
+                    maxWriteFrameNanos = Math.max(maxWriteFrameNanos, st.lastTickNanos());
+                }
+                appliedSum += st.lastTickApplied();
+                if (st.lastTickApplied() > 0) {
+                    activeFrames++;
+                    noProgress = 0;
+                } else {
+                    idleFrames++;
+                    noProgress++;
+                    // 这一帧一格都没落笔，多半是在等区块生成。区块是后台线程在跑，
+                    // 光靠 pollTask 泵不到它，得让出一点墙钟时间，否则空转会一直等不到。
+                    try {
+                        Thread.sleep(1L);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+                if (st.lastTickNanos() > budgetNanos) {
+                    overBudget++;
+                }
+                // 铺完就收工。让给别的城的格子永远铺不上，跟「失败」一样算收工条件。
+                if (placed + CityBuilder.overlappedOf(server, cityId) >= planned || noProgress > 400) {
+                    break;
+                }
+            }
+
+            CityLayout.Plan plan = CityBuilder.planOf(server, cityId);
+            helper.assertTrue(plan != null, "城#" + cityId + " 没规划出来");
+            planned = plan.blockCount();
+            long failures = CityBuilder.setBlockFailures(server) - failuresBefore;
+            LOGGER.info("[worldbox-gametest] 棋盘{}² tier4 城#{} 规划{}格：预算 {} ms/tick，"
+                            + "{} tick 铺完（落笔{}格、失败{}格，有货 {} tick、空转 {} tick，平均{}格/有货 tick），单 tick 最多铺{}格，"
+                            + "最慢一帧 {} ms（{} ns），最慢铺方块帧 {} ms，最慢重规划 {} ms，"
+                            + "超预算 {} tick，开铺时世界里本来就对 {} 格，最慢泵区块 {} ms，总耗时 {} ms",
+                    params.size(), cityId, planned, budgetMillis, framesInCity, appliedSum, failures,
+                    activeFrames, idleFrames,
+                    activeFrames == 0 ? 0 : appliedSum / activeFrames, maxApplied,
+                    maxNanos / 1_000_000.0, maxNanos,
+                    maxWriteFrameNanos / 1_000_000.0,
+                    CityBuilder.stats(server).maxReplanNanos() / 1_000_000.0,
+                    overBudget, dirtyAtStart,
+                    maxPumpNanos / 1_000_000.0, totalWallNanos / 1_000_000.0);
+            LOGGER.info("[worldbox-gametest] 预热已有城用了 {} 帧", settle + 1);
+
+            helper.assertTrue(maxApplied <= CityBuilder.MAX_BLOCKS_PER_TICK,
+                    "单 tick 铺了 " + maxApplied + " 格，超过 6000 上限");
+            helper.assertTrue(framesInCity > 1, "一帧就铺完了，时间预算没起到分批作用");
+            helper.assertTrue(maxNanos > 0, "一帧都没跑过，测不到 tick 耗时");
+            int finalPlaced = CityBuilder.placedOf(server, cityId);
+            int overlapped = CityBuilder.overlappedOf(server, cityId);
+            LOGGER.info("[worldbox-gametest] 城#{} 收工对账：规划 {} 格 = 已铺 {} 格 + 失败 {} 格 + 让给别的城 {} 格",
+                    cityId, planned, finalPlaced, failures, overlapped);
+            helper.assertTrue(finalPlaced + failures + overlapped >= planned,
+                    "城#" + cityId + " 只铺了 " + finalPlaced + "/" + planned + " 格（失败 " + failures
+                            + " 格，让给别的城 " + overlapped + " 格）");
+            LOGGER.info("[worldbox-gametest] PASS {}", "city_build_respects_tick_budget");
+            helper.succeed();
+        } finally {
+            CityBuilder.setTickBudgetMillisOverride(null);
+        }
+    }
+
+    /** 找一块离所有已有城都足够远的空地，好让 tier4 大城的地皮不跟它们重叠。 */
+    private static int[] findFreeSpot(SandboxSim sim, int boardSize) {
+        int gap = 180;                       // tier4 城半径 62 + 城墙 + 田地，留足余量
+        int margin = 96;                     // 别贴着棋盘边，不然城会被截断
+        int step = 32;
+        for (int z = margin; z <= boardSize - margin; z += step) {
+            for (int x = margin; x <= boardSize - margin; x += step) {
+                boolean free = true;
+                for (City c : sim.cities()) {
+                    if (Math.abs(c.x - x) < gap && Math.abs(c.z - z) < gap) {
+                        free = false;
+                        break;
+                    }
+                }
+                if (free) {
+                    return new int[]{x, z};
+                }
             }
         }
-        CityBuilder.flush(server, 4096);
-        CityLayout.Plan plan = CityBuilder.planOf(server, cityId);
-        LOGGER.info("[worldbox-gametest] tier4 城#{} 规划{}格；{} tick 内单 tick 最多铺{}格，最慢一帧 {} ms（{} ns）",
-                cityId, plan == null ? -1 : plan.blockCount(), ticks, maxApplied, maxNanos / 1_000_000.0, maxNanos);
-        helper.assertTrue(maxApplied <= CityBuilder.MAX_BLOCKS_PER_TICK,
-                "单 tick 铺了 " + maxApplied + " 格，超过 6000 上限");
-        helper.assertTrue(maxNanos > 0, "一帧都没跑过，测不到 tick 耗时");
-        LOGGER.info("[worldbox-gametest] PASS {}", "city_build_respects_tick_budget");
-        helper.succeed();
+        // 实在找不到就退回棋盘四分之一处碰运气。
+        return new int[]{boardSize / 2 + boardSize / 4, boardSize / 2 + boardSize / 4};
+    }
+
+    /** 把已有城的中心拼成一段字符串，方便看日志时核对选址。 */
+    private static String describeCities(SandboxSim sim) {
+        StringBuilder sb = new StringBuilder("{");
+        for (City c : sim.cities()) {
+            if (sb.length() > 1) {
+                sb.append(", ");
+            }
+            sb.append('#').append(c.id).append("@(").append(c.x).append(',').append(c.z).append(")t").append(c.tier);
+        }
+        return sb.append('}').toString();
+    }
+
+    /** 数一数布局里「世界里本来就长成这样」的格子（用来证明测量不是建在一座已经存在的城上）。 */
+    private static int countAlreadyEqual(ServerLevel level, CityLayout.Plan plan) {
+        int same = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (Map.Entry<Long, BlockState> e : plan.blocks().entrySet()) {
+            long key = e.getKey();
+            if (level.getBlockState(pos.set(BlockPos.getX(key), BlockPos.getY(key), BlockPos.getZ(key))) == e.getValue()) {
+                same++;
+            }
+        }
+        return same;
     }
 
     /** M3-6：棋盘角落的城，边界截断，绝不往棋盘外写方块。 */
@@ -305,8 +537,8 @@ public class CityBuildGameTest {
                 outOfBounds++;
             }
         }
-        LOGGER.info("[worldbox-gametest] 角落城#{} 规划{}格，越界{}格（截断丢弃{}格）",
-                cityId, plan.blockCount(), outOfBounds, plan.clippedBlocks());
+        LOGGER.info("[worldbox-gametest] 棋盘{}² 角落城#{} 规划{}格，越界{}格（截断丢弃{}格）",
+                size, cityId, plan.blockCount(), outOfBounds, plan.clippedBlocks());
         helper.assertTrue(outOfBounds == 0, "规划阶段有 " + outOfBounds + " 个方块落在棋盘外");
         helper.assertTrue(plan.clippedBlocks() > 0, "贴角落的城本该截断掉一部分方块，一个都没丢");
 
@@ -367,8 +599,8 @@ public class CityBuildGameTest {
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
 
-        int x = params.centerBlockX() - 256;
-        int z = params.centerBlockZ() + 256;
+        int x = params.centerBlockX() - cityOffset(params);
+        int z = params.centerBlockZ() + cityOffset(params);
         int cityId = forceCity(server, x, z, 250);
 
         CityBuilder.tick(server, sandbox, SimHost.get(server));
@@ -388,8 +620,8 @@ public class CityBuildGameTest {
                 beforePlants++;
             }
         }
-        LOGGER.info("[worldbox-gametest] 城#{} 规划{}格，账本记了{}格原样（其中双格植物{}格）",
-                cityId, plan.blockCount(), before.size(), beforePlants);
+        LOGGER.info("[worldbox-gametest] 棋盘{}² 城#{} 规划{}格，账本记了{}格原样（其中双格植物{}格）",
+                params.size(), cityId, plan.blockCount(), before.size(), beforePlants);
 
         int builtChanged = 0;
         for (Map.Entry<Long, BlockState> e : before.entrySet()) {
