@@ -198,6 +198,108 @@
   ⑤同格唯一 + 城间距 ≥ `settleMinDistance`；⑥无指令 1000 tick 不抛异常、无负人口、无悬空 id；
   ⑦`drainGrowth()`/`drainBattles()` 连调两次第二次必空。外加 `snapshot()` 是深拷贝、不随主线程变。
 
+## M3 门禁（城市建造器 v1，2026-12-04）
+
+> 主判据在 `runGameTestServer`：七条新 GameTest 加在 `src/main/java/com/yumo233/worldbox/gametest/CityBuildGameTest.java`，
+> 全部通过 `SandboxLevelFixture` 补建的 `worldbox:sandbox` 维度真跑方块。
+> 选择 GameTest 而不是 JUnit + 假 `Level`：M3 的核心是「真的落到方块上」，用假 Level 断言再多也证明不了门/床/双格植物这些原版行为。
+> 跑法：`./gradlew runGameTestServer --console=plain`（日志按 GBK 转码：`sed 's/\x1b\[[0-9;]*m//g' log | iconv -f GBK -t UTF-8`）。
+
+- [x] M3-1: 长大真的长房
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_houses_grow_with_population"
+  EXPECT: 含 "PASS city_houses_grow_with_population"，且人口 20→800 时住所数单调增加、tier4 边长 > tier1
+  CWD: .
+  实测（2026-12-04 15:05）：`人口20 → tier1 房3栋（规划3栋）` `人口60 → tier2 房5栋（规划5栋）`
+  `人口250 → tier3 房11栋（规划11栋）` `人口900 → tier4 房32栋（规划32栋）` → `PASS city_houses_grow_with_population`。
+  边长契约：`HOUSE_MIN={0,3,5,9,11}`、`HOUSE_MAX={0,5,7,13,15}`（tier1 3–5 格、tier2 5–7、tier3 9–13、tier4 11–15）。
+
+- [x] M3-2: 升级真的立墙
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_walls_follow_tier"
+  EXPECT: tier1 城墙 0 道；tier2 1 道墙且城门 ≥2；tier3 2 道墙
+  CWD: .
+  实测：`tier1 墙0道（应0道）门0 塔0` / `tier2 墙1道（应1道）门4 塔4` / `tier3 墙2道（应2道）门8 塔8` → `PASS city_walls_follow_tier`。
+  墙数来自 `SimRules.wallsForTier`（和 M2 的城等级表同一份），M3 不另立一套。
+
+- [x] M3-3: 确定性
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_layout_is_deterministic"
+  EXPECT: 含 "PASS city_layout_is_deterministic"，两次规划逐格相同且换 seed 不同
+  CWD: .
+  实测：`PASS city_layout_is_deterministic（13508 格逐格相同，换 seed 不同）`。
+  实现上布局是纯函数：`CityLayout.plan(seed, cityId, x, z, tier, population, food, size, seaLevel, terrain)`，
+  随机数只来自 `(seed, cityId, x, z, tier, pop)` 派生的坐标哈希，代码里没有 `Math.random`/`Random` 实例。
+
+- [x] M3-4: 只改沙盘
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_build_only_touches_sandbox"
+  EXPECT: 含 "PASS city_build_only_touches_sandbox"，主世界 8 个采样点前后一致
+  CWD: .
+  实测：`主世界 8 个采样点前后一致：(10,-60,10)=minecraft:air；(200,-64,30)=minecraft:bedrock；(500,-64,400)=minecraft:bedrock；(60,-64,120)=minecraft:bedrock；(300,-64,300)=minecraft:bedrock；(30,-64,200)=minecraft:bedrock；(180,-64,90)=minecraft:bedrock；(256,-64,256)=minecraft:bedrock`
+  → `PASS city_build_only_touches_sandbox`。同一测试里还断言了「沙盘城#7 规划21220格，铺进世界18963格，本 tick 铺6000格」。
+
+- [x] M3-5: 分帧不卡
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "最慢一帧"
+  EXPECT: 单 tick 铺格数 ≤ 6000（常量 `MAX_BLOCKS_PER_TICK`），并记下最慢 tick 毫秒数
+  CWD: .
+  实测：`tier4 城#5 规划63380格；13 tick 内单 tick 最多铺6000格，最慢一帧 781.7315 ms（781731500 ns）`。
+  **最慢 tick = 781.73 ms**（GameTestServer 开发环境，含该 tick 的重规划）。
+  拆解（同参数插桩跑一遍，`[worldbox][drain]` 临时日志，跑完已删）：单 tick 里查区块 0–2 ms、
+  读原方块 20–370 ms、写 6000 次 270–570 ms（**每次 setBlock 约 50 µs**）——慢在逐格 `level.setBlock`
+  触发原版光照/高度图维护，不是布局算法（布局规划一座 tier4 城 0–68 ms）。
+  为什么不再往下压：工单 §4 定案就是 `setBlock(pos, state, 2)` 逐格写、靠 flag 刷新客户端；
+  继续优化要走「整段区块批量写 + 末尾统一重算光照」，属于改方案，不在 M3 范围。
+
+- [x] M3-6: 边界不越界
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_border_does_not_leave_board"
+  EXPECT: 含 "PASS city_border_does_not_leave_board"，棋盘外 3 格扫描带全空
+  CWD: .
+  实测：`角落城#6 规划6528格，越界0格（截断丢弃663格）` + `棋盘外扫描带非空0格（应为 0），种类: {}`
+  → `PASS city_border_does_not_leave_board`。
+  截断发生在 `CityLayout.put`（`CityLayout.java:289`）：越界只累加 `clippedBlocks` 计数、不写入。
+
+- [x] M3-7: 清理还原
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_clear_restores_original_blocks"
+  EXPECT: 含 "PASS city_clear_restores_original_blocks"，账本逐格与建城前一致
+  CWD: .
+  实测：`城#4 规划18777格，账本记了18791格原样（其中双格植物66格）` →
+  `clear 后 18791 格逐格还原一致（建城时改动了 16393 格）` → `PASS city_clear_restores_original_blocks`。
+  **工单 §5 的前提落了空**：工单写「离开沙盘复用 M1 现有清理」，但 M1 只铺了边缘镶边、
+  `WorldBoxCommands.leave()` 原本一个方块都不清。所以 M3 自己建了账本（`CityBuildSavedData` 存
+  `originals[]`），`leave()` 调 `CityBuilder.clearAll(server)` 走的就是这条还原路径。
+  实机 leave→再 enter 的一致性在 M3-9 里另外用截图对比验过。
+
+- [x] M3-8: 不回退
+  CHECK: ./gradlew build --console=plain; unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"; ./gradlew test --console=plain; ./gradlew runGameTestServer --console=plain
+  EXPECT: 含 "BUILD SUCCESSFUL"；jarjar 计数 **0**；JUnit tests=8 failures=0；GameTest 收尾 "All 15 required tests passed :)"
+  CWD: .
+  实测（2026-12-04 15:05–15:08）：
+  - `./gradlew build --offline` → `BUILD SUCCESSFUL`；`META-INF/jarjar/` 计数 **0**。
+  - `./gradlew test --rerun-tasks --offline` → `tests="8" skipped="0" failures="0" errors="0" time="0.446"`，
+    `[perf] 64 城 / 8 军队，1000 tick 平均 0.258 ms，最慢 1.602 ms`。
+  - `./gradlew runGameTestServer --offline` → `========= 15 GAME TESTS COMPLETE IN 59.87 s ======================` +
+    `All 15 required tests passed :)`（M1 的 8 条 + M3 的 7 条）。
+
+- [x] M3-9: 实机看（三张截图）
+  CHECK: ./gradlew runClient（aiscaffold 端口 25606）→ 进沙盘 → 造城 → 截图存 `docs/debug_shots/`
+  EXPECT: 三张图：①部落（tier1）②城邦（tier3，含城墙城门）③走进房子里看到的室内
+  CWD: .
+  实测（2026-12-04 15:39–16:00，真客户端 `./gradlew runClient`，aiscaffold 端口 25606，
+  世界 `m3city` seed 20260401，沙盘 1024×1024，`time set 6000` + 关昼夜/天气/随机刻）：
+  - 三张图都在 `docs/debug_shots/`：
+    - `m3-tier1-village.png`：城#1 云起城 @512,512 人口20 等级1，机位 `(494, 75, 505) yaw 272 pitch 4`。
+    - `m3-tier3-city.png`：城#4 白鹭城7 @512,780 人口250 等级3，机位 `(512, 100, 830) yaw 180 pitch 25`。
+    - `m3-interior.png`：城#4 首栋房 11×11 的屋里，机位 `(477.5, 84, 751.5) yaw 225 pitch 10`。
+  - 建城原文：`build info: 城#4 · tier3 · 人口250 · 房 11/11 栋 · 门8 · 塔8 · 田5 块 · 方块 20635（越界丢弃 0） · 首栋房 11×11 在 (475,743)，屋心 (480,748) 地面 y=83，门朝 west`；
+    `build info: 城#1 · tier1 · 人口20 · 房 3/3 栋 · 门0 · 塔0 · 田2 块 · 方块 537（越界丢弃 0） · 首栋房 5×5 在 (503,503)，屋心 (505,505) 地面 y=71，门朝 west`。
+  - 室内是真的在屋里（不靠肉眼）：`execute if block … run say` 打出 `[Dev] BED_OK`、`[Dev] TABLE_OK`、
+    `[Dev] FURNACE_OK`、`[Dev] TORCH_OK`（床/工作台/熔炉/火把就在预测的坐标上）；
+    相机格 `execute unless block 483 84 751 minecraft:air` **没**触发（= 该格是空气，人站在屋里）。
+    截图里红床像素 263（步长 2 采样 102480 点），整图平均亮度 62.8 / 标准差 42.1，室外同机位量级是 100+。
+  - 逐格相同（真机版）：`build clear` → 原文 `建造器：已把所有城按原样还原`，下一 tick 自动重规划重铺
+    （`已铺 19343 → 38686`），同机位再拍，与清空前那张比：**差>12 的像素 1.93%**，通道平均差 0.65/1.14/0.66
+    （残差是云和草的风动）；对照换一个机位差 66.80%，说明这个指标是灵敏的。
+  - `leave` → 再 `enter` 一致性：`worldbox leave` 打出 `拆除城#4：还原账本 20647 格（其中双格植物 66 格），队列 22099 条`
+    （#1/#2/#3 也各一条），人回到主世界 (306.5, 64, 99.5)；再 `enter` + `flush` 后又长回同样的 22086 格，
+    对齐时间后同机位差>12 的像素 **3.40%**（没对齐时间时 28.46%，差的全是亮度）。
+
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
 
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
