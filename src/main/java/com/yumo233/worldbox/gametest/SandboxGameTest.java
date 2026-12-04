@@ -46,8 +46,14 @@ public class SandboxGameTest {
             {0.125, 0.5}, {0.4375, 0.625}, {0.75, 0.4375}, {0.5625, 0.8125}
     };
 
-    /** 全盘粗扫的区块步长：512×512 时 32 个区块取 16 个，够统计水陆比例又不至于跑太久。 */
-    private static final int SCAN_CHUNK_STRIDE = 2;
+    /**
+     * 全盘粗扫的区块步长：按边长自适应，把采样到的区块数压到 ~256 个左右，
+     * 既不因为边长翻倍就把 512 的耗时也翻倍，又足够统计水陆比例和高度分布。
+     * 512（32×32 区块）步长 2；1024（64×64）步长 4；2048（128×128）步长 8。
+     */
+    private static int scanChunkStride(SandboxParams params) {
+        return Math.max(2, params.chunksPerSide() / 16);
+    }
 
     // ------------------------------------------------------------ G6: 维度存在 + 地形有起伏
 
@@ -108,8 +114,9 @@ public class SandboxGameTest {
         BlockPos maxAt = BlockPos.ZERO;
         int[] buckets = new int[24];
         int chunksPerSide = params.chunksPerSide();
-        for (int chunkX = 0; chunkX < chunksPerSide; chunkX += SCAN_CHUNK_STRIDE) {
-            for (int chunkZ = 0; chunkZ < chunksPerSide; chunkZ += SCAN_CHUNK_STRIDE) {
+        int scanStride = scanChunkStride(params);
+        for (int chunkX = 0; chunkX < chunksPerSide; chunkX += scanStride) {
+            for (int chunkZ = 0; chunkZ < chunksPerSide; chunkZ += scanStride) {
                 LevelChunk chunk = sandbox.getChunk(chunkX, chunkZ);
                 if (chunk == null) {
                     helper.fail("棋盘内区块 " + chunkX + "," + chunkZ + " 没生成出来");
@@ -156,8 +163,10 @@ public class SandboxGameTest {
         helper.assertTrue(waterRatio >= 0.01 && waterRatio <= 0.70,
                 "水陆比例不对劲：海平面以下占 " + (waterRatio * 100.0) + "%（期望 1%~70%）");
         helper.assertTrue(boardMax - boardMin >= 3, "整块棋盘的高度差只有 " + (boardMax - boardMin) + " 格");
-        // 垂直压缩是硬指标：不许冒出原版那种 60 格高山。
-        helper.assertTrue(boardMax <= 92, "棋盘里有山高过 y=92：" + boardMax + " @ " + maxAt.toShortString());
+        // 垂直压缩是硬指标：不许冒出原版那种 60 格高山（工单 §2.1 的上界是 y=95）。
+        // 棋盘越大采到的噪声极值越高，所以这里卡工单上界而不是 512 时代的 92。
+        helper.assertTrue(boardMax <= 95, "棋盘里有山高过 y=95：" + boardMax + " @ " + maxAt.toShortString());
+        helper.assertTrue(boardMin >= 50, "棋盘里有地面低过 y=50：" + boardMin + " @ " + minAt.toShortString());
         // 90% 以上的列得落在 y=60~91 之间（水下的海床也算）。
         int inBand = 0;
         for (int i = 15; i <= 22 && i < buckets.length; i++) {
@@ -244,7 +253,7 @@ public class SandboxGameTest {
             helper.assertTrue(hasChild, "/worldbox 缺少子指令 " + child);
         }
 
-        LOGGER.info("[worldbox-gametest] PASS {}", "sandbox_border_rim_placed");
+        LOGGER.info("[worldbox-gametest] PASS {}", "sandbox_commands_registered");
         helper.succeed();
     }
 
@@ -286,7 +295,7 @@ public class SandboxGameTest {
         helper.assertTrue(!hasBricks(sandbox, params.size() / 2, params.size() / 2),
                 "棋盘正中间出现了石砖，镶边画到里面去了");
 
-        LOGGER.info("[worldbox-gametest] PASS {}", "sandbox_commands_registered");
+        LOGGER.info("[worldbox-gametest] PASS {}", "sandbox_border_rim_placed");
         helper.succeed();
     }
 

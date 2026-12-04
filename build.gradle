@@ -117,6 +117,12 @@ neoForge {
 
         // applies to all the run configs above
         configureEach {
+            // 允许 ./gradlew runXXX -Dsandbox.size=N 把沙盘边长从 Gradle 传进游戏进程（门禁抽查用）。
+            // providers.systemProperty 是 Configuration Cache 感知的写法，别改成 System.getProperty。
+            def sandboxSize = providers.systemProperty('sandbox.size')
+            if (sandboxSize.isPresent()) {
+                systemProperty 'sandbox.size', sandboxSize.get()
+            }
             // Recommended logging data for a userdev environment
             // The markers can be added/remove as needed separated by commas.
             // "SCAN": For mods scan.

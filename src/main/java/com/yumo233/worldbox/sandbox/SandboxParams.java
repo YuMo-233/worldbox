@@ -11,11 +11,11 @@ package com.yumo233.worldbox.sandbox;
  */
 public final class SandboxParams {
     /** 默认棋盘边长（方块）。 */
-    public static final int DEFAULT_SIZE = 512;
+    public static final int DEFAULT_SIZE = 1024;
     /** 配置项允许的最小边长。 */
     public static final int MIN_SIZE = 128;
     /** 配置项允许的最大边长。 */
-    public static final int MAX_SIZE = 1024;
+    public static final int MAX_SIZE = 2048;
     /** 海平面（水面高度），地形噪声就是围绕这个高度起伏的。 */
     public static final int SEA_LEVEL = 66;
     /** 一个区块的边长。 */

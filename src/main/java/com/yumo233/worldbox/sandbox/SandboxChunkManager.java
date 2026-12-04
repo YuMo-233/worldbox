@@ -24,6 +24,7 @@ import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
 
 /**
  * 沙盘的区块管理员：读配置、给棋盘边缘铺一圈石砖镶边、关服时收尾。
@@ -40,6 +41,8 @@ public final class SandboxChunkManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox");
     /** 每 tick 最多画多少个镶边区块（32 个边界区块摊到 8 tick，别卡主线程）。 */
     private static final int RIM_CHUNKS_PER_TICK = 4;
+    /** 调试用系统属性名：临时压过配置文件的沙盘边长（平时不带）。 */
+    private static final String SIZE_PROPERTY = "sandbox.size";
 
     /** 等主线程落笔的镶边区块（{@link ChunkPos#toLong()}）。 */
     private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
@@ -55,6 +58,8 @@ public final class SandboxChunkManager {
     @SubscribeEvent
     public static void onServerAboutToStart(ServerAboutToStartEvent event) {
         SandboxParams.set(new SandboxParams(readConfiguredSize()));
+        // 换世界了，上一份高度图作废（噪声随存档种子变）。
+        SandboxHeightmapSender.invalidateCache();
         reset();
     }
 
@@ -78,6 +83,18 @@ public final class SandboxChunkManager {
 
     /** 读配置项 {@code sandbox.size}；读不到就退回默认值，别让世界起不来。 */
     public static int readConfiguredSize() {
+        // 调试/门禁可以用 -Dsandbox.size=N 临时压过配置文件（runGameTestServer 抽查不同边长时用），
+        // 平时不带这个参数，一切以 config/worldbox-common.toml 为准。
+        String override = System.getProperty(SIZE_PROPERTY);
+        if (override != null) {
+            try {
+                int size = SandboxParams.clamp(Integer.parseInt(override.trim()));
+                LOGGER.info("[worldbox] 沙盘边长由系统属性 -D{}={} 指定，压过配置文件", SIZE_PROPERTY, size);
+                return size;
+            } catch (NumberFormatException e) {
+                LOGGER.warn("[worldbox] -D{}={} 不是整数，忽略", SIZE_PROPERTY, override);
+            }
+        }
         try {
             return SandboxParams.clamp(Config.SANDBOX_SIZE.getAsInt());
         } catch (RuntimeException e) {

@@ -37,11 +37,11 @@ public class Config {
         // ---- 沙盘（WorldBox M1）----
     // 沙盘边长：只在世界创建时读一次，改这个数字不会重生成已有世界的棋盘。
     public static final ModConfigSpec.IntValue SANDBOX_SIZE = BUILDER
-            .comment("沙盘边长（方块），默认 512 -> 512x512 的棋盘。范围 128 ~ 1024。",
-                    "Sandbox side length in blocks (default 512 -> a 512x512 board). Range 128 ~ 1024.",
+            .comment("沙盘边长（方块），默认 1024 -> 1024x1024 的棋盘。范围 128 ~ 2048。",
+                    "Sandbox side length in blocks (default 1024 -> a 1024x1024 board). Range 128 ~ 2048.",
                     "只在新建世界时生效，改大小不会重生成已有世界。",
                     "Only applied when a world is created; changing it does not regenerate existing worlds.")
-            .defineInRange("sandbox.size", 512, 128, 1024);
+            .defineInRange("sandbox.size", 1024, 128, 2048);
 
     static final ModConfigSpec SPEC = BUILDER.build();
 
