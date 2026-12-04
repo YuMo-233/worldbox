@@ -94,6 +94,12 @@ public final class SandboxSim implements SimView, SimControl {
     private int settleMinDistance = DEFAULT_SETTLE_MIN_DISTANCE;
 
     /**
+     * 军队每天走几格，默认 {@link SimRules#MARCH_SPEED_DEFAULT}（4）。
+     * {@code SimHost} 会用 {@code Config.SIM_MARCH_SPEED} 覆盖它。
+     */
+    private int marchSpeed = SimRules.MARCH_SPEED_DEFAULT;
+
+    /**
      * 粮食 +10% 的科技阈值。默认取 {@link SimRules#TECH_FOOD_THRESHOLD}，
      * {@code SimHost} 会用 {@code Config.SIM_TECH_FOOD_THRESHOLD} 覆盖它。
      */
@@ -390,6 +396,26 @@ public final class SandboxSim implements SimView, SimControl {
         this.settleMinDistance = blocks;
     }
 
+    /** 军队每天走几格（格/天），默认 {@link SimRules#MARCH_SPEED_DEFAULT}。 */
+    public int marchSpeed() {
+        return marchSpeed;
+    }
+
+    /**
+     * 设军队每天走几格（格/天）。配置项 {@code sim.marchSpeedBlocksPerDay} 改的就是它。
+     * 行军天数 ≈ Chebyshev 城距 / 本值（向上取整），所以调大了接敌更快。
+     *
+     * @throws IllegalArgumentException 不在 {@link SimRules#MARCH_SPEED_MIN} ~
+     *                                  {@link SimRules#MARCH_SPEED_MAX} 之间
+     */
+    public void setMarchSpeed(int blocksPerDay) {
+        if (blocksPerDay < SimRules.MARCH_SPEED_MIN || blocksPerDay > SimRules.MARCH_SPEED_MAX) {
+            throw new IllegalArgumentException("行军速度必须在 " + SimRules.MARCH_SPEED_MIN + "~"
+                    + SimRules.MARCH_SPEED_MAX + " 格/天之间，收到 " + blocksPerDay);
+        }
+        this.marchSpeed = blocksPerDay;
+    }
+
     /** 这个世界 seed（{@code SimHost} 用它派生同存档一致的 seed）。 */
     public long seed() {
         return seed;
@@ -585,19 +611,23 @@ public final class SandboxSim implements SimView, SimControl {
                 }
                 continue;
             }
-            // 行军：Chebyshev 距离，一天走一格（斜着也算一格）
-            army.marching = true;
-            army.x += Integer.signum(target.x - army.x);
-            army.z += Integer.signum(target.z - army.z);
-            if (army.x == target.x && army.z == target.z) {
-                army.marching = false;
-                resolveBattle(army, target);
-                if (army.strength <= 0) {
-                    if (dead == null) {
-                        dead = new ArrayList<>();
-                    }
-                    dead.add(army.id);
+            // 行军：Chebyshev 距离，一天最多走 marchSpeed 格（斜着也算一格）。
+            // 一天只打一仗：到城下就结算并停下，剩下的步子留到明天（接敌天数 ≈ 城距 / 速度）。
+            for (int step = 0; step < marchSpeed && army.strength > 0; step++) {
+                army.marching = true;
+                army.x += Integer.signum(target.x - army.x);
+                army.z += Integer.signum(target.z - army.z);
+                if (army.x == target.x && army.z == target.z) {
+                    army.marching = false;
+                    resolveBattle(army, target);
+                    break;
                 }
+            }
+            if (army.strength <= 0) {
+                if (dead == null) {
+                    dead = new ArrayList<>();
+                }
+                dead.add(army.id);
             }
         }
         if (dead != null) {

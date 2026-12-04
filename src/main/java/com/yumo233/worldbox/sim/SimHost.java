@@ -166,12 +166,14 @@ public final class SimHost {
         int aiPolities = Config.SIM_AI_POLITIES.getAsInt();
         int startPopulation = Config.SIM_START_POPULATION.getAsInt();
         int techThreshold = Config.SIM_TECH_FOOD_THRESHOLD.getAsInt();
+        int marchSpeed = Config.SIM_MARCH_SPEED.getAsInt();
 
         SimTerrain terrain = buildTerrain(level, size, seaLevel);
 
         SandboxSim sim = new SandboxSim(seed, size, terrain);
         sim.setSettleMinDistance(settleDistance);
         sim.setTechFoodThreshold(techThreshold);
+        sim.setMarchSpeed(marchSpeed);
         sim.setSpeed(0);
 
         // 玩家部落：世界中心附近的合法陆地

@@ -147,10 +147,10 @@
 
 - [x] M2-3: 契约 §6 六条测试 + perf 全绿
   CHECK: ./gradlew test --console=plain
-  EXPECT: 七条 `PASSED`：`determinism` `growth` `famine` `colonize` `warAndBattle` `stability` `perf`，
+  EXPECT: 八条 `PASSED`：`determinism` `growth` `famine` `colonize` `warAndBattle` `stability` `perf` `marchSpeed`，
   收尾 "BUILD SUCCESSFUL"
   CWD: .
-  实测：7/7 PASSED（输出原文见 `REPORT-m2.md`）。
+  实测（2026-12-04 12:20）：8/8 PASSED，0.457 s（输出原文见 `REPORT-m2.md` §3）。
   只跑这一组：`./gradlew test --tests "*SandboxSimTest*"`。
 
 - [x] M2-4: `tick()` 性能 < 2ms（64 城 8 军队）
@@ -165,25 +165,29 @@
   CHECK: ./gradlew runGameTestServer --console=plain | grep -a "required tests passed"
   EXPECT: 含 "All 8 required tests passed :)"
   CWD: .
-  实测：`========= 8 GAME TESTS COMPLETE IN 51.38 s ======================` + `All 8 required tests passed :)`。
-  没改任何一条 GameTest。
+  实测（2026-12-04 12:22 复跑）：`========= 8 GAME TESTS COMPLETE IN 50.80 s ======================` + `All 8 required tests passed :)`。
+  没改任何一条 GameTest，也没改测试迁就。
 
 - [x] M2-6: 真客户端里跑一遍 sim 指令，人口/等级/战斗都能看见
   CHECK: 起 `./gradlew runClient`（aiscaffold 端口 25604）→ `/worldbox enter` →
   `/worldbox sim info` → `/worldbox sim tick 100` → `/worldbox sim city list` →
   `/worldbox sim attack <a> <b>` → `/worldbox sim tick 50` → 再 `/worldbox sim city list`
   EXPECT: 第二次列表里人口比第一次大、至少一座城 tier 变了、日志里出现 Battle 结算；
-  截图存 `docs/debug_shots/m2_*.png`
+  截图存 `docs/debug_shots/m2b_*.png`
   CWD: .
-  实测：2026-12-04 12:01 客户端实跑，`runClient` + aiscaffold 25604，存档 `m2sim`（seed `worldbox-m2`）。
-  `sim info` → `模拟 第0天 · 速度0 · 城3座 · 军0支 · 国3个 · 间距20格`；
-  `sim tick 100` → `推进 100 天 → 第100天（城24座，军0支，耗时 0 ms）`，第一次 `city list` 24 行；
-  `sim attack 1 2` → `出兵：军#1 国1 家#1 @512,512 兵力8 目标#2 行军中`；
-  `sim tick 50` → `推进 50 天 → 第150天（城65座，军0支，耗时 1 ms）`，日志出现
-  `[worldbox] sim battle: 战斗 国1 打 国2 @535,516 攻损8 守损2 城守住`；第二次 `city list` 65 行。
-  两次列表原文见 `REPORT-m2.md` §2；截图 `docs/debug_shots/m2_after_100.png` / `m2_after_attack.png`。
-  注意：为了让「攻→50 天内打完」成立，这一跑把 `run/config/worldbox-common.toml` 的
-  `sim.settleMinDistance` 设成 20（可配置项合法范围 20~500）；默认值仍是 100。
+  实测（正式验收，**默认配置**）：2026-12-04 13:06 客户端实跑，`runClient` + aiscaffold 25604，
+  存档 `m2simb`（seed `worldbox-m2b`），`settleMinDistance = 100`、`marchSpeedBlocksPerDay = 4` 全程默认值。
+  `sim info` → `模拟 第0天 · 速度0 · 城3座 · 军0支 · 国3个 · 间距100格 · 行军4格/天`；
+  `sim tick 100` → `推进 100 天 → 第100天（城23座，军0支，耗时 5 ms）`，第一次 `city list` 23 行；
+  `sim attack 1 2` → `出兵：军#1 国1 家#1 @512,512 兵力8 目标#2 行军中`
+  （`#2 霜谷堡8 @612,512`，切比雪夫 100 格，默认 4 格/天）；
+  `sim tick 50` → `推进 50 天 → 第150天（城41座，军0支，耗时 6 ms）`，日志出现
+  `[worldbox] sim battle: 战斗 国1 打 国2 @612,512 攻损8 守损2 城守住`（第 125 天接敌，落在 50 tick 内）；
+  第二次 `city list` 41 行。`#1 云起城` 人口 80 → 159、粮 1676 → 3362、兵 8 → 15，
+  一批城从 `等级1 墙0` 升到 `等级2 墙1`。
+  两次列表原文见 `REPORT-m2.md` §2.4；截图 `docs/debug_shots/m2b_after_100.png` / `m2b_after_attack.png`。
+  另发 `sim march`（回 4 格/天）→ `sim march 8` → `sim info`（回 行军8格/天），指令能查能设。
+  上一版 2026-12-04 12:01 那次临时把 `settleMinDistance` 设成 20 的记录，保留在 `REPORT-m2.md` §2.1–§2.3。
 
 - [x] M2-7: 七条不变量在测试里全断言过
   CHECK: ./gradlew test --tests "*stability*" --console=plain

@@ -33,6 +33,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
 
 /**
  * {@code /worldbox} 指令：进沙盘、出沙盘、切上帝视角、看状态。
@@ -78,6 +79,13 @@ public final class WorldBoxCommands {
                                                 .executes(context -> simAttack(context.getSource(),
                                                         IntegerArgumentType.getInteger(context, "from"),
                                                         IntegerArgumentType.getInteger(context, "to"))))))
+                        .then(Commands.literal("march")
+                                .executes(context -> simMarch(context.getSource(), -1))
+                                .then(Commands.argument("blocksPerDay",
+                                                IntegerArgumentType.integer(SimRules.MARCH_SPEED_MIN,
+                                                        SimRules.MARCH_SPEED_MAX))
+                                        .executes(context -> simMarch(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "blocksPerDay")))))
                         .then(Commands.literal("speed")
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
@@ -265,9 +273,9 @@ public final class WorldBoxCommands {
         if (sim == null) {
             return 0;
         }
-        String text = String.format(Locale.ROOT, "模拟 第%d天 · 速度%d · 城%d座 · 军%d支 · 国%d个 · 间距%d格",
+        String text = String.format(Locale.ROOT, "模拟 第%d天 · 速度%d · 城%d座 · 军%d支 · 国%d个 · 间距%d格 · 行军%d格/天",
                 sim.day(), sim.speed(), sim.cities().size(), sim.armies().size(),
-                sim.polities().size(), sim.settleMinDistance());
+                sim.polities().size(), sim.settleMinDistance(), sim.marchSpeed());
         WorldBoxMod.LOGGER.info("[worldbox] sim info: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
@@ -367,6 +375,30 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal("出不了兵：" + e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * {@code /worldbox sim march [blocksPerDay]}：查 / 设军队每天走几格（格/天）。
+     * 不带参数只查；带参数走 {@link SandboxSim#setMarchSpeed(int)} 的校验。
+     */
+    private static int simMarch(CommandSourceStack source, int blocksPerDay) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (blocksPerDay >= 0) {
+            try {
+                sim.setMarchSpeed(blocksPerDay);
+            } catch (IllegalArgumentException e) {
+                source.sendFailure(Component.literal(e.getMessage()));
+                return 0;
+            }
+        }
+        String text = "行军速度 " + sim.marchSpeed() + " 格/天（可用 /worldbox sim march <"
+                + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + "> 改）";
+        WorldBoxMod.LOGGER.info("[worldbox] sim march: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
     }
 
     /** {@code /worldbox sim speed <0|1|2|4>}：设速度。 */

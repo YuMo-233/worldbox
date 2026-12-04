@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -266,7 +267,7 @@ class SandboxSimTest  {
                 battle = today.get(0);
             }
         }
-        assertTrue(battle != null, "30 格、一天一格，60 天内必须打起来");
+        assertTrue(battle != null, "30 格、默认 4 格/天，60 天内必须打起来");
         assertEquals(red, battle.attackerPolityId(), "攻方王国");
         assertEquals(blue, battle.defenderPolityId(), "守方王国");
         assertTrue(battle.attackerLosses() > 0 || battle.defenderLosses() > 0,
@@ -296,6 +297,60 @@ class SandboxSimTest  {
         for (Army a : sim.armies()) {
             assertTrue(a.strength > 0, "军队兵力必须恒 > 0");
         }
+    }
+
+    // ---------------------------------------------------------------- marchSpeed
+
+    /**
+     * 行军速度配置项：同一场景（城距 100 格）下，接敌天数 ≈ 城距 / 速度。
+     * 4 格/天 → 25 天，8 格/天 → 13 天（100/8 向上取整）。
+     */
+    @Test
+    void marchSpeed() {
+        int contactAt4 = daysToContact(4);
+        int contactAt8 = daysToContact(8);
+
+        assertEquals((int) Math.ceil(100.0d / 4.0d), contactAt4, "100 格、4 格/天 → 25 天接敌");
+        assertEquals((int) Math.ceil(100.0d / 8.0d), contactAt8, "100 格、8 格/天 → 13 天接敌");
+        assertTrue(contactAt8 < contactAt4, "速度翻倍，接敌天数必须变短：" + contactAt8 + " vs " + contactAt4);
+
+        // 默认值 = 4，范围 1~16，非法值走 IllegalArgumentException
+        SandboxSim sim = new SandboxSim(7L, SIZE);
+        assertEquals(SimRules.MARCH_SPEED_DEFAULT, sim.marchSpeed(), "默认行军 4 格/天");
+        assertEquals(4, SimRules.MARCH_SPEED_DEFAULT, "契约定案：默认 4 格/天");
+        sim.setMarchSpeed(1);
+        assertEquals(1, sim.marchSpeed(), "设得进去");
+        sim.setMarchSpeed(SimRules.MARCH_SPEED_MAX);
+        assertEquals(SimRules.MARCH_SPEED_MAX, sim.marchSpeed(), "上限能设");
+        assertThrows(IllegalArgumentException.class, () -> sim.setMarchSpeed(0), "0 格/天必须被拒");
+        assertThrows(IllegalArgumentException.class, () -> sim.setMarchSpeed(17), "17 格/天必须被拒");
+        assertEquals(SimRules.MARCH_SPEED_MAX, sim.marchSpeed(), "被拒之后值不能被改坏");
+    }
+
+    /** 两城相距 100 格，出兵后第几天见到第一场战斗（见不到返回 -1）。 */
+    private static int daysToContact(int marchSpeed) {
+        SimTerrain twoSites = (x, z) -> (x == 100 && z == 100) || (x == 200 && z == 100);
+        SandboxSim sim = new SandboxSim(99L, SIZE, twoSites);
+        assertEquals(SandboxSim.DEFAULT_SETTLE_MIN_DISTANCE, sim.settleMinDistance(), "M2-6 按默认城间距跑");
+
+        int red = sim.foundPolity("赤", 0xFFFF3333);
+        int blue = sim.foundPolity("蓝", 0xFF3333FF);
+        int redCityId = sim.foundCity(red, 100, 100, 50, "赤城");
+        int blueCityId = sim.foundCity(blue, 200, 100, 50, "蓝城");
+        sim.setMarchSpeed(marchSpeed);
+        sim.setStance(red, blue, Stance.WAR);
+
+        sim.orderAttack(redCityId, blueCityId);
+        assertEquals(1, sim.armies().size(), "驻军全体出征");
+        assertEquals(100, Math.abs(sim.city(blueCityId).x - sim.city(redCityId).x), "城距 100 格");
+
+        for (int day = 1; day <= 60; day++) {
+            sim.tick();
+            if (!sim.drainBattles().isEmpty()) {
+                return day;
+            }
+        }
+        return -1;
     }
 
     // ---------------------------------------------------------------- stability

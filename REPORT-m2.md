@@ -12,9 +12,9 @@
 
 | 文件 | 行数 | 作用 |
 |---|---|---|
-| `SandboxSim.java` | 1192 | 模拟核心本体：`implements SimView, SimControl`，`tick()` 里按固定顺序推进一整天；另有 `Snap` 内部类做深拷贝快照 |
-| `SimHost.java` | 338 | 唯一碰 `net.minecraft` 的 sim 类。按 `MinecraftServer` 挂单例，`ServerTickEvent.Post` 里按速度推进；世界生成时放玩家部落 + 2 个野生王国 |
-| `SimRules.java` | 261 | 所有数值常量 + 纯函数（tier 映射、驻军、城墙、疆域半径、确定性哈希 `mix`、名字生成） |
+| `SandboxSim.java` | 1222 | 模拟核心本体：`implements SimView, SimControl`，`tick()` 里按固定顺序推进一整天；另有 `Snap` 内部类做深拷贝快照 |
+| `SimHost.java` | 340 | 唯一碰 `net.minecraft` 的 sim 类。按 `MinecraftServer` 挂单例，`ServerTickEvent.Post` 里按速度推进；世界生成时放玩家部落 + 2 个野生王国 |
+| `SimRules.java` | 270 | 所有数值常量 + 纯函数（tier 映射、驻军、城墙、疆域半径、确定性哈希 `mix`、名字生成） |
 | `City.java` | 105 | 城：`id/polityId/x/z/name/population/food/troops/happiness/tech/tier/walls/foundedDay` |
 | `Army.java` | 68 | 军队：`id/polityId/homeCityId/x/z/strength/targetCityId/marching` |
 | `Polity.java` | 70 | 王国：`id/name/colorArgb/capitalCityId/cityIds` |
@@ -27,24 +27,27 @@
 
 ### 1.2 改的既有文件
 
-- `Config.java`：新增 4 个配置项（都在 `config/worldbox-common.toml` 的 `[sim]` 段）：
+- `Config.java`：新增 5 个配置项（都在 `config/worldbox-common.toml` 的 `[sim]` 段）：
   `sim.settleMinDistance`（默认 100，范围 20–500）、`sim.aiPolities`（默认 2，范围 0–8）、
-  `sim.startPopulation`（默认 20，范围 1–500）、`sim.techFoodThreshold`（默认 100）。
+  `sim.startPopulation`（默认 20，范围 1–500）、`sim.techFoodThreshold`（默认 100）、
+  `sim.marchSpeedBlocksPerDay`（默认 4，范围 1–16）。
 - `WorldBoxMod.java`：`NeoForge.EVENT_BUS.register(SimHost.class);`（**不是** mod 总线，挂错会崩）。
-- `command/WorldBoxCommands.java`：`/worldbox` 根下新增 `sim` 子树（6 条指令，权限 2，全服务端执行）。
+- `command/WorldBoxCommands.java`：`/worldbox` 根下新增 `sim` 子树（7 条指令，权限 2，全服务端执行）：
+  `sim info` / `sim tick <n>` / `sim city list` / `sim city found <x> <z>` / `sim attack <from> <to>` /
+  `sim speed <0|1|2|4>` / `sim march [blocksPerDay]`（查/设行军速度）。
   每条指令除了回聊天栏一行，还往服务端日志写 `[worldbox] sim ...`（`city list` 每城一行
   `[worldbox] sim city: <City.describe()>`）——门禁要抄原文，而 aiscaffold 的 `clientcommand`
   只回 success 计数，拿不到聊天文本。
 - `build.gradle`：加 JUnit 5（`org.junit:junit-bom:5.10.2` + `junit-jupiter` + `platform-launcher`），
   `test` 任务 `useJUnitPlatform()` 并打开 `passed/failed/skipped` + stdout。
-- `src/test/java/com/yumo233/worldbox/sim/SandboxSimTest.java`（502 行）：契约 §6 六条 + perf，共 7 条。
+- `src/test/java/com/yumo233/worldbox/sim/SandboxSimTest.java`（557 行）：契约 §6 六条 + perf + `marchSpeed`，共 8 条。
 
 ### 1.3 每天（= 1 tick）的推进顺序（`SandboxSim.tick()`）
 
 1. `day++`
 2. 每座城结粮、涨人口、算幸福、涨科技、重算 tier / walls → tier 变了发 `CityGrowth`
 3. 重算驻军（`pop/10` 减去在外军队）
-4. 军队行军（Chebyshev 距离，一天一格），到城即 `resolveBattle`
+4. 军队行军（Chebyshev 距离，一天最多 `marchSpeed` 格，默认 4），到城即 `resolveBattle`；一天只打一仗
 5. 自动分城（`pop >= 50` 且粮食够、冷却过了，在疆域内找合法点建新城）
 6. 每 5 天跑一次 AI 外交（接壤 + 兵力差 2 倍 → `TENSION`，随机天数后 → `WAR`；玩家王国不被自动宣）
 7. AI 出兵（处于 `WAR` 且总兵力 ≥ 10、冷却 30 天，派最强的城打最近的敌城）
@@ -64,6 +67,11 @@
 
 > 客户端真跑，`./gradlew runClient`（aiscaffold 端口 25604），进沙盘后按门禁 M2-6 的顺序发指令。
 > 两次 `city list` 原文照抄如下（日志里的 `[worldbox] sim city:` 行，一字未改）。
+>
+> **注意**：§2.1–§2.3 是第一版实跑，当时为了让「攻→50 天内接敌」成立，把
+> `run/config/worldbox-common.toml` 的 `sim.settleMinDistance` 临时设成了 20。
+> 行军速度定案后（默认 4 格/天），**M2-6 已于 2026-12-04 用默认配置（间距 100、行军 4）重跑**，
+> 原文见 §2.4。
 
 ### 2.1 第一次 `city list`（`/worldbox sim tick 100` 之后）
 
@@ -177,14 +185,133 @@
 - 第 150 天：65 座城，0 支军队（那支军队打光了）。`#1 云起城` 人口 80 → **101**、粮 1676 → 3018、兵 8 → 10，等级保持 2（开局是 1 级，第 100 天前已升到 2）。
 - 两次列表对比能直接看出：人口涨了（如 `#8 白泉港4` 49 → 79、`#24 白泉城` 9 → 52）、tier 变了（一批城从 `等级1 墙0` 变成 `等级2 墙1`）、有一场战斗结算（攻损 8 守损 2，城守住）。
 
+### 2.4 默认配置复跑（2026-12-04 13:06–13:07，M2-6 正式验收）
+
+> 配置全文未再改动：`settleMinDistance = 100`、`marchSpeedBlocksPerDay = 4`（都是默认值）。
+> 世界 `m2simb`，seed `worldbox-m2b`，creative 进服 → `/worldbox enter` 进沙盘。
+> 顺序照红线：`sim info` → `sim tick 100` → `sim city list` → `sim attack` → `sim tick 50` → `sim city list`。
+
+脚本前半段（日志原文）：
+
+```
+[worldbox] sim info: 模拟 第0天 · 速度0 · 城3座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+[worldbox] sim tick: 推进 100 天 → 第100天（城23座，军0支，耗时 5 ms）
+```
+
+第一次 `city list`（第 100 天，23 座，原文照抄）：
+
+```
+[worldbox] sim city: #1 云起城 国1 @512,512 人口80 等级2 粮1676 幸福100 科技413 兵8 墙1
+[worldbox] sim city: #2 霜谷堡8 国2 @612,512 人口81 等级2 粮1685 幸福100 科技413 兵8 墙1
+[worldbox] sim city: #3 绿野港9 国3 @612,612 人口93 等级2 粮1704 幸福100 科技413 兵9 墙1
+[worldbox] sim city: #4 白鹭城 国3 @712,612 人口59 等级2 粮727 幸福100 科技253 兵5 墙1
+[worldbox] sim city: #5 银杉堡1 国2 @712,512 人口57 等级2 粮720 幸福100 科技248 兵6 墙1
+[worldbox] sim city: #6 白泉港2 国1 @512,612 人口58 等级2 粮720 幸福100 科技243 兵5 墙1
+[worldbox] sim city: #7 金沙城3 国3 @612,712 人口50 等级2 粮418 幸福98 科技154 兵5 墙1
+[worldbox] sim city: #8 雷鸣堡4 国2 @612,412 人口49 等级1 粮412 幸福97 科技150 兵4 墙0
+[worldbox] sim city: #9 云杉港5 国1 @412,512 人口48 等级1 粮392 幸福96 科技146 兵4 墙0
+[worldbox] sim city: #10 铜锣城6 国3 @717,717 人口39 等级1 粮204 幸福78 科技75 兵3 墙0
+[worldbox] sim city: #11 青石堡7 国2 @507,407 人口38 等级1 粮196 幸福77 科技72 兵3 墙0
+[worldbox] sim city: #12 赤岩港8 国1 @407,617 人口37 等级1 粮188 幸福76 科技69 兵3 墙0
+[worldbox] sim city: #13 雾港城9 国3 @812,612 人口31 等级1 粮133 幸福74 科技63 兵3 墙0
+[worldbox] sim city: #14 铁炉堡 国1 @512,712 人口28 等级1 粮115 幸福71 科技54 兵2 墙0
+[worldbox] sim city: #15 黄沙港1 国2 @812,512 人口28 等级1 粮118 幸福70 科技51 兵2 墙0
+[worldbox] sim city: #16 苍岭城2 国2 @717,407 人口19 等级1 粮84 幸福57 科技14 兵1 墙0
+[worldbox] sim city: #17 黑松堡3 国3 @612,812 人口14 等级1 粮52 幸福57 科技14 兵1 墙0
+[worldbox] sim city: #18 霜谷港4 国1 @407,407 人口18 等级1 粮80 幸福56 科技12 兵1 墙0
+[worldbox] sim city: #19 绿野城5 国3 @817,717 人口13 等级1 粮55 幸福54 科技8 兵1 墙0
+[worldbox] sim city: #20 白鹭堡6 国1 @312,512 人口11 等级1 粮43 幸福54 科技8 兵1 墙0
+[worldbox] sim city: #21 银杉港7 国2 @612,312 人口10 等级1 粮41 幸福53 科技6 兵1 墙0
+[worldbox] sim city: #22 白泉城8 国1 @407,717 人口10 等级1 粮47 幸福51 科技2 兵1 墙0
+[worldbox] sim city: #23 金沙堡9 国2 @817,407 人口9 等级1 粮45 幸福50 科技0 兵0 墙0
+```
+
+挑目标：列表里离玩家城 `#1 云起城 @512,512` 最近的敌城是 `#2 霜谷堡8 @612,512`，切比雪夫距离 100 格，
+默认 4 格/天 → 第 125 天接敌。
+
+```
+[worldbox] sim attack: 出兵：军#1 国1 家#1 @512,512 兵力8 目标#2 行军中
+[worldbox] sim battle: 战斗 国1 打 国2 @612,512 攻损8 守损2 城守住
+[worldbox] sim tick: 推进 50 天 → 第150天（城41座，军0支，耗时 6 ms）
+```
+
+第二次 `city list`（第 150 天，41 座，原文照抄）：
+
+```
+[worldbox] sim city: #1 云起城 国1 @512,512 人口159 等级2 粮3362 幸福100 科技663 兵15 墙1
+[worldbox] sim city: #2 霜谷堡8 国2 @612,512 人口155 等级2 粮3349 幸福100 科技663 兵15 墙1
+[worldbox] sim city: #3 绿野港9 国3 @612,612 人口185 等级2 粮3720 幸福100 科技663 兵18 墙1
+[worldbox] sim city: #4 白鹭城 国3 @712,612 人口117 等级2 粮1985 幸福100 科技503 兵11 墙1
+[worldbox] sim city: #5 银杉堡1 国2 @712,512 人口113 等级2 粮1944 幸福100 科技498 兵11 墙1
+[worldbox] sim city: #6 白泉港2 国1 @512,612 人口115 等级2 粮1961 幸福100 科技493 兵11 墙1
+[worldbox] sim city: #7 金沙城3 国3 @612,712 人口91 等级2 粮1433 幸福100 科技403 兵9 墙1
+[worldbox] sim city: #8 雷鸣堡4 国2 @612,412 人口90 等级2 粮1422 幸福100 科技398 兵9 墙1
+[worldbox] sim city: #9 云杉港5 国1 @412,512 人口89 等级2 粮1385 幸福100 科技393 兵8 墙1
+[worldbox] sim city: #10 铜锣城6 国3 @717,717 人口81 等级2 粮1043 幸福100 科技303 兵8 墙1
+[worldbox] sim city: #11 青石堡7 国2 @507,407 人口81 等级2 粮1024 幸福100 科技298 兵8 墙1
+[worldbox] sim city: #12 赤岩港8 国1 @407,617 人口71 等级2 粮949 幸福100 科技293 兵7 墙1
+[worldbox] sim city: #13 雾港城9 国3 @812,612 人口74 等级2 粮871 幸福100 科技283 兵7 墙1
+[worldbox] sim city: #14 铁炉堡 国1 @512,712 人口70 等级2 粮800 幸福100 科技268 兵7 墙1
+[worldbox] sim city: #15 黄沙港1 国2 @812,512 人口71 等级2 粮804 幸福100 科技263 兵7 墙1
+[worldbox] sim city: #16 苍岭城2 国2 @717,407 人口62 等级2 粮622 幸福100 科技198 兵6 墙1
+[worldbox] sim city: #17 黑松堡3 国3 @612,812 人口57 等级2 粮537 幸福100 科技198 兵5 墙1
+[worldbox] sim city: #18 霜谷港4 国1 @407,407 人口61 等级2 粮595 幸福100 科技193 兵6 墙1
+[worldbox] sim city: #19 绿野城5 国3 @817,717 人口55 等级2 粮521 幸福100 科技183 兵5 墙1
+[worldbox] sim city: #20 白鹭堡6 国1 @312,512 人口54 等级2 粮485 幸福100 科技183 兵5 墙1
+[worldbox] sim city: #21 银杉港7 国2 @612,312 人口52 等级2 粮475 幸福100 科技178 兵5 墙1
+[worldbox] sim city: #22 白泉城8 国1 @407,717 人口53 等级2 粮473 幸福100 科技168 兵5 墙1
+[worldbox] sim city: #23 金沙堡9 国2 @817,407 人口52 等级2 粮451 幸福100 科技163 兵5 墙1
+[worldbox] sim city: #24 雷鸣港 国3 @717,817 人口46 等级1 粮267 幸福87 科技110 兵4 墙0
+[worldbox] sim city: #25 云杉城1 国1 @307,617 人口44 等级1 粮243 幸福87 科技110 兵4 墙0
+[worldbox] sim city: #26 铜锣堡2 国2 @507,307 人口43 等级1 粮230 幸福86 科技106 兵4 墙0
+[worldbox] sim city: #27 青石港3 国3 @822,822 人口43 等级1 粮229 幸福85 科技102 兵4 墙0
+[worldbox] sim city: #28 赤岩城4 国1 @307,407 人口43 等级1 粮232 幸福84 科技98 兵4 墙0
+[worldbox] sim city: #29 雾港堡5 国2 @717,307 人口42 等级1 粮223 幸福83 科技94 兵4 墙0
+[worldbox] sim city: #30 铁炉集6 国3 @912,612 人口35 等级1 粮161 幸福78 科技75 兵3 墙0
+[worldbox] sim city: #31 黄沙镇7 国2 @912,512 人口32 等级1 粮140 幸福75 科技66 兵3 墙0
+[worldbox] sim city: #32 苍岭寨8 国1 @512,812 人口32 等级1 粮143 幸福74 科技63 兵3 墙0
+[worldbox] sim city: #33 黑松集9 国1 @407,307 人口25 等级1 粮98 幸福68 科技45 兵2 墙0
+[worldbox] sim city: #34 霜谷镇 国1 @302,722 人口26 等级1 粮109 幸福67 科技42 兵2 墙0
+[worldbox] sim city: #35 绿野寨1 国2 @822,302 人口23 等级1 粮88 幸福66 科技39 兵2 墙0
+[worldbox] sim city: #36 白鹭集2 国3 @612,912 人口19 等级1 粮70 幸福62 科技27 兵1 墙0
+[worldbox] sim city: #37 银杉镇3 国1 @212,512 人口17 等级1 粮62 幸福60 科技21 兵1 墙0
+[worldbox] sim city: #38 白泉寨4 国3 @917,717 人口17 等级1 粮65 幸福59 科技18 兵1 墙0
+[worldbox] sim city: #39 金沙集5 国2 @917,407 人口15 等级1 粮55 幸福58 科技16 兵1 墙0
+[worldbox] sim city: #40 雷鸣镇6 国1 @407,817 人口14 等级1 粮52 幸福57 科技14 兵1 墙0
+[worldbox] sim city: #41 云杉寨7 国2 @612,212 人口14 等级1 粮55 幸福56 科技12 兵1 墙0
+```
+
+两次对比：`#1 云起城` 人口 80 → **159**、粮 1676 → 3362、兵 8 → 15、等级 2（墙 1）；
+一批城从 `等级1 墙0` 跨到 `等级2 墙1`（如 `#8 雷鸣堡4` 49 → 90、`#23 金沙堡9` 9 → 52）；
+`#2 霜谷堡8` 人口 81 → 155 —— 挨了一仗没丢城（攻损 8 守损 2）。
+也就是门禁要的三件事全齐：人口涨了、tier 变了、50 tick 内一场战斗结算了。
+
+顺手验的几条（日志原文）：
+
+```
+[worldbox] sim march: 行军速度 4 格/天（可用 /worldbox sim march <1~16> 改）
+[worldbox] sim march: 行军速度 8 格/天（可用 /worldbox sim march <1~16> 改）
+[worldbox] sim info: 模拟 第150天 · 速度0 · 城41座 · 军0支 · 国3个 · 间距100格 · 行军8格/天
+```
+
+还发了 `/worldbox sim city found 512 400`，被拒：该点距 `#11 青石堡7 @507,407` 只有 7 格，
+小于默认间距 100，聊天栏回 `建不了城：…`。失败路径只发聊天、不写服务端日志，所以上面没有这一行 —— 行为符合预期。
+
+截图（`docs/debug_shots/`，被 `.gitignore` 排除，只在本地）：
+- `m2b_after_100.png` —— 第 100 天的 `city list` 尾巴（#15–#23）
+- `m2b_after_attack.png` —— 第 150 天的 `city list` 尾巴（#33–#41）
+
+
 ---
 
 ## 3. 测试输出原文
 
-`./gradlew test --console=plain`（7/7 全绿）：
+`./gradlew test --console=plain`（8/8 全绿）：
 
 ```
 > Task :test
+
+SandboxSimTest > marchSpeed() PASSED
 
 SandboxSimTest > famine() PASSED
 
@@ -193,7 +320,7 @@ SandboxSimTest > growth() PASSED
 SandboxSimTest > colonize() PASSED
 
 SandboxSimTest > perf() STANDARD_OUT
-    [perf] 64 城 / 8 军队，1000 tick 平均 0.266 ms，最慢 2.000 ms（期间城数最多 64，军队最多 8）
+    [perf] 64 城 / 8 军队，1000 tick 平均 0.266 ms，最慢 1.826 ms（期间城数最多 64，军队最多 8）
 
 SandboxSimTest > perf() PASSED
 
@@ -203,8 +330,9 @@ SandboxSimTest > warAndBattle() PASSED
 
 SandboxSimTest > stability() PASSED
 
-BUILD SUCCESSFUL in 2s
-6 actionable tasks: 1 executed, 5 up-to-date
+BUILD SUCCESSFUL in 11s
+6 actionable tasks: 3 executed, 3 up-to-date
+Configuration cache entry reused.
 ```
 
 （为免缓存，跑的是 `./gradlew test --rerun --console=plain`。）
@@ -223,6 +351,7 @@ BUILD SUCCESSFUL in 2s
 | `warAndBattle` | 两城宣战 → `orderAttack` → 最多 60 tick | 出发城驻军清零、编成 1 支军队、出 `Battle` 事件、攻守王国 id 对、至少一边掉兵、败方人口下降 |
 | `stability` | 3 国 6 城，一条指令都不下，跑 1000 tick | 每 50 tick 断言契约 §5 七条不变量；`snapshot()` 是深拷贝；`drain` 连调两次第二次必空 |
 | `perf` | 1024 棋盘 64 城 8 军队 | 1000 tick 平均 `tick()` < 2ms |
+| `marchSpeed` | 两城相距 100 格（**默认间距**），分别以 4 / 8 格/天出兵 | 接敌天数 = `ceil(100/4)=25` 与 `ceil(100/8)=13`；默认值 4；`setMarchSpeed` 的 1~16 边界与 0 / 17 拒绝 |
 
 ---
 
@@ -231,10 +360,12 @@ BUILD SUCCESSFUL in 2s
 `perf` 测试实测（`System.nanoTime()` 包住 `tick()`，先 200 tick 预热再量 1000 tick）：
 
 ```
-[perf] 64 城 / 8 军队，1000 tick 平均 0.266 ms，最慢 2.000 ms（期间城数最多 64，军队最多 8）
+[perf] 64 城 / 8 军队，1000 tick 平均 0.266 ms，最慢 1.826 ms（期间城数最多 64，军队最多 8）
 ```
 
-多次跑都在 **0.25–0.27 ms 上下**（0.246 / 0.249 / 0.251 / 0.267 / 0.287 / 0.266），最慢的单次 tick 1.6–2.7 ms
+收尾复跑（2026-12-04 13:12，`./gradlew test --rerun`）：`[perf] 64 城 / 8 军队，1000 tick 平均 0.262 ms，最慢 2.000 ms（期间城数最多 64，军队最多 8）`。
+
+多次跑都在 **0.25–0.27 ms 上下**（0.246 / 0.249 / 0.251 / 0.267 / 0.287 / 0.266 / 0.262），最慢的单次 tick 1.6–2.7 ms
 （GC 抖动，不影响平均）。场景是 64 座城、8 支军队、1024 棋盘——比门禁要求的 2 ms 宽 7 倍以上。
 
 为什么这么快：状态全在 `LinkedHashMap`/`ArrayList` 里、每 tick 不 new 大对象、
@@ -249,13 +380,14 @@ BUILD SUCCESSFUL in 2s
 | # | 原样 | 改成 | 为什么 |
 |---|---|---|---|
 | 1 | `SimView` 12 个方法，注释写「返回的集合是只读快照」 | 集合是**实时视图**（主线程读），另加第 13 个方法 `SimView snapshot()` 返回深拷贝 | 每 tick 拷贝一份集合太浪费；跨线程读统一走 `snapshot()`。**M3/M4/M5 照旧能只用 12 个方法**，`snapshot()` 是加法 |
-| 2 | `City.polityId` 是 `public final` | 改成 `public int`（非 final） | 与契约 §5 不变量 1「城邦被攻陷后要么换主」直接冲突——`final` 改不了主。**这条是契约自身的矛盾**，请拍板 |
+| 2 | `City.polityId` 是 `public final` | 改成 `public int`（非 final） | 与契约 §5 不变量 1「城邦被攻陷后要么换主」直接冲突——`final` 改不了主。**已定案**：协调者 2026-12-04 确认是契约自相矛盾，契约已按这个改法把 `polityId` 改成非 final，代码不用再动 |
 | 3 | `SandboxSim(long seed, int size)` | 另加 `SandboxSim(long seed, int size, SimTerrain terrain)` | 契约 §6 要求测试不起 Minecraft 服务端；地形依赖抽成 `SimTerrain` 接口后，测试可以给假地形 |
 | 4 | `SimControl` 里没有 `setSettleMinDistance` | 加了 `void setSettleMinDistance(int blocks)`（契约 §4 里 `SandboxSim` 本来就有这个签名） | 只是把它提到接口上，方便测试和指令层按 `SimControl` 用 |
 | 5 | `Army` 7 个字段 | 加了 `public boolean marching`（还在路上 / 已到） | 界面与调试要区分「行军中」和「已到城下」，直接看 `x,z` 不如一个 flag 清楚 |
 | 6 | `Polity` 4 个字段 | 加了 `public final Set<Integer> cityIds` | 反查一个王国下有哪些城，M3 盖房子、M4 染色都要用 |
 | 7 | 无 | `City.describe()` / `Army.describe()` / `Polity.describe()` / `CityGrowth.describe()` / `Battle.describe()` | 调试指令一行打印用，纯展示 |
 | 8 | 无 | `SandboxSim` 上若干契约外小工具：`playerPolityId()` / `setPlayerPolity(int)` / `settleMinDistance()` / `seed()` / `setTechFoodThreshold(int)` / `techFoodThreshold()` / `isSettleable(int,int)` / `foundCityForce(...)` / `pollAdvance()` / `maxCities()` / `setStance(int,int,Stance)` / `battleTotal()` / `battleHistory()` / `BATTLE_HISTORY_LIMIT` / `static long speedPeriodMillis(int)` / 三个 `settleMinDistance` 常量 | `SimHost` 与调试指令要用；`foundCityForce` 只给 `SimHost` 放开局第一座城（跳过间距检查），**M5 换成玩家选点后应删掉** |
+| 9 | 契约没写行军速度（v0 只有「速度」= 每天几 tick 的 `setSpeed`） | 加配置项 `sim.marchSpeedBlocksPerDay`（默认 4，范围 1–16）+ `SandboxSim.setMarchSpeed(int)` / `marchSpeed()` + `/worldbox sim march [n]` | M2-6 要求 `attack` 后 50 tick 内接敌，100 格默认间距按 1 格/天要 100 天。协调者 2026-12-04 定案：默认 4 格/天（100 格 → 25 天），城间距与尺度都不动 |
 
 **没改的**：`Stance` 的枚举顺序、`CityGrowth` / `Battle` 的 record 字段与顺序、`SimView` 原有的 12 个方法签名、`SimControl` 原有的 7 个方法签名，全部逐字未动。
 
@@ -263,17 +395,29 @@ BUILD SUCCESSFUL in 2s
 
 ## 6. 已知缺陷与下一步建议
 
-### 6.1 契约里有一处算不通（请拍板）
+### 6.1 行军速度与 M2-6 的冲突（已定案）
 
-门禁 **M2-6** 要求「`attack` 之后 `tick 50` 能看到一场战斗结算」，但契约规定 **行军 1 格/天**，
+**原稿问题**：门禁 **M2-6** 要求「`attack` 之后 `tick 50` 能看到一场战斗结算」，但契约规定 **行军 1 格/天**，
 而 **城间距默认 ≥ `settleMinDistance = 100`**——最近的敌人也要走 100 天，50 tick 内根本接不上敌。
+第一版是**把配置项 `sim.settleMinDistance` 临时改成 20** 跑通的（合法范围 20–500，默认值没动）。
 
-这次是**把配置项 `sim.settleMinDistance` 临时改成 20** 跑通的（合法范围 20–500，默认值没动）。
-三条出路，我建议第 2 条：
+**定案（协调者 2026-12-04）**：行军速度做成配置项，默认 **4 格/天**（范围 1–16），
+配置键 `sim.marchSpeedBlocksPerDay`，`SandboxSim` 上 `setMarchSpeed(int blocksPerDay)`。
+理由：100 格间距下 4 格/天 = 25 天，1× 速约 50 秒走到、4× 速约 12 秒，既有行军过程又不磨人；
+城间距 100 和「成熟城邦 80–150 格」的尺度都不改。
 
-1. 门禁改成 `tick 150`——不改代码，但「50 天」这个验收值就没意义了；
-2. **（建议）** 行军速度做成配置项（默认 1 格/天，演示/门禁时设 4），战斗数值不用动；
-3. 城间距默认值下调到 20~30——会和「成熟城邦 80–150 格见方」的尺度打架。
+**落地**：
+
+- `SandboxSim.updateArmies()` 每天最多走 `marchSpeed` 步（Chebyshev），到城下结算，**一天只打一仗**；
+  行军天数 = `ceil(城距 / speed)`。
+- `SimHost.create()` 读 `Config.SIM_MARCH_SPEED` 后 `setMarchSpeed(...)`；`settleMinDistance` 保持默认 100。
+- 调试指令加了 `/worldbox sim march`（不带参数查当前值，带参数设 1~16），`sim info` 末尾也带上了行军速度。
+- 单测实测（`marchSpeed`，城距 100 格、**默认间距 100**）：
+  **4 格/天 → 第 25 天接敌；8 格/天 → 第 13 天接敌**（`ceil(100/8)`），断言见 §3。
+- 真客户端实测（默认配置）：第 100 天 `attack 1 2`，目标 `#2 霜谷堡8 @612,512`，切比雪夫 100 格，
+  4 格/天 → **第 125 天接敌**，`sim battle` 原文 `战斗 国1 打 国2 @612,512 攻损8 守损2 城守住`；
+  随后 `tick 50` 到第 150 天，城 23 → 41 座，战争没拖垮节奏，原文见 §2.4。
+- M2-6 正式验收已按默认配置重跑（间距 100、行军 4），原文见 §2.4。
 
 ### 6.2 数值上我做的取舍（工单没给死数，先这么跑通，请过目）
 
@@ -311,8 +455,8 @@ M3 要做的「把数字变成房子」需要的最小信息，`City` 里都有�
 |---|---|
 | M2-1 `build` + jarjar 0 条 | ✅ BUILD SUCCESSFUL，`META-INF/jarjar/` 计数 0 |
 | M2-2 `runData` | ✅ BUILD SUCCESSFUL |
-| M2-3 `test` 七条 | ✅ 7/7 PASSED |
+| M2-3 `test` 八条 | ✅ 8/8 PASSED（六条契约 + `perf` + `marchSpeed`） |
 | M2-4 perf < 2ms | ✅ 平均 0.25~0.27 ms |
 | M2-5 GameTest 8 条 | ✅ `All 8 required tests passed :)` |
-| M2-6 真客户端跑 sim 指令 | ✅ 两次 `city list` 见 §2，截图 `docs/debug_shots/m2_*.png` |
+| M2-6 真客户端跑 sim 指令 | ✅ 默认配置（间距 100、行军 4）复跑，两次 `city list` 见 §2.4，截图 `docs/debug_shots/m2b_*.png` |
 | M2-7 七条不变量 | ✅ `stability` 里全断言 |

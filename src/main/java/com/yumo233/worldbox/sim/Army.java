@@ -8,7 +8,7 @@ package com.yumo233.worldbox.sim;
  *   <li>{@link #id} —— 军队编号，1 起自增，0 表示没有。</li>
  *   <li>{@link #polityId} —— 所属王国。</li>
  *   <li>{@link #homeCityId} —— 出发的城；回家 / 城池易主时要用。</li>
- *   <li>{@link #x} / {@link #z} —— 当前格坐标。v0 速度 1 格/天，所以先用整数格。</li>
+ *   <li>{@link #x} / {@link #z} —— 当前格坐标。v0 行军速度 1~16 格/天（默认 4），所以先用整数格。</li>
  *   <li>{@link #strength} —— 兵力/战力。归零当 tick 消失。</li>
  *   <li>{@link #targetCityId} —— 目标城 id，0 表示没有目标。</li>
  *   <li>{@link #marching} —— 是否还在行军（走到目标就变 false，然后结算战斗）。</li>

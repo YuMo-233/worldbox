@@ -70,6 +70,12 @@ public class Config {
                     "Tech level at which food production gains +10% (default 100).")
             .defineInRange("sim.techFoodThreshold", 100, 1, 10000);
 
+    // 军队每天走几格。对应 SimRules.MARCH_SPEED_*。100 格默认城距 → 25 天接敌。
+    public static final ModConfigSpec.IntValue SIM_MARCH_SPEED = BUILDER
+            .comment("军队每天走几格（格/天），默认 4。范围 1 ~ 16。越大接敌越快。",
+                    "How many blocks an army marches per day (default 4). Range 1 ~ 16.")
+            .defineInRange("sim.marchSpeedBlocksPerDay", 4, 1, 16);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     private static boolean validateItemName(final Object obj) {

@@ -110,8 +110,17 @@ public final class SimRules {
     /** 驻军 = 人口 / 10（向下取整），City.troops 由模拟核心每天重算。 */
     public static final int GARRISON_PER_POPULATION = 10;
 
-    /** 军队每天走几格。v0 固定 1 格/天，所以真实城距就是行军天数。 */
-    public static final int ARMY_SPEED_PER_DAY = 1;
+    /**
+     * 军队每天走几格（默认 4）。行军天数 ≈ Chebyshev 城距 / marchSpeed，向上取整。
+     * 100 格的默认城距 → 25 天；1× 速约 50 秒、4× 速约 12 秒，既有过程又不磨人。
+     */
+    public static final int MARCH_SPEED_DEFAULT = 4;
+
+    /** 行军速度下限（格/天）。 */
+    public static final int MARCH_SPEED_MIN = 1;
+
+    /** 行军速度上限（格/天）。 */
+    public static final int MARCH_SPEED_MAX = 16;
 
     /** 城墙防御加成：每个城墙 +30%。 */
     public static final double WALL_DEFENSE_BONUS = 0.3d;
