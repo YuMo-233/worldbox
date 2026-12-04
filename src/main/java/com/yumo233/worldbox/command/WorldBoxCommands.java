@@ -126,7 +126,8 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
                 .then(SandboxGodCommands.node()).then(SandboxGodCommands.settleNode()).then(SandboxGodCommands.orderNode()).then(SandboxGodCommands.statusNode())
                 // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
-                .then(SandboxUiCommands.node()));
+                .then(SandboxUiCommands.node())
+                .then(SandboxTravelCommands.node()));
     }
 
     // ---------------------------------------------------------------- pixel
