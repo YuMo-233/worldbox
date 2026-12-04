@@ -160,6 +160,11 @@ dependencies {
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
     implementation "com.yumo233:yumoai:1.0.2"
 
+    // 模拟核心的 JUnit 测试（M2）。测试只 new SandboxSim 跑纯数据，不起 Minecraft 服务端。
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
     // compileOnly "mezz.jei:jei-${mc_version}-common-api:${jei_version}"
@@ -225,6 +230,18 @@ publishing {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
+}
+
+// 模拟核心的单元测试用 JUnit 5；把每条测试的名字和 stdout（perf 数字）打进控制台，门禁要抄原文。
+tasks.named('test', Test).configure {
+    useJUnitPlatform()
+    // 注意：Gradle 自己的控制台统一按系统原生编码（GBK）落盘，测试 JVM 就算用 UTF-8 输出，
+    // 进到 .log 里也是 GBK 字节。中文要原样抄进报告，从 build/test-results/test/*.xml（UTF-8）里取。
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+        showStandardStreams = true
+        exceptionFormat = 'full'
+    }
 }
 
 // IDEA no longer automatically downloads sources/javadoc jars for dependencies, so we need to explicitly enable the behavior.

@@ -7,6 +7,7 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -95,6 +96,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SandboxChunkManager.class);
         // /worldbox enter|leave|god|info（RegisterCommandsEvent）
         NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
+        // 模拟核心：ServerTickEvent.Post 里推进 /worldbox sim 的数据（静态方法，挂 NeoForge 总线）
+        NeoForge.EVENT_BUS.register(SimHost.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

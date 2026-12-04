@@ -126,6 +126,74 @@
 > **补建**这一层再断言（补建本身也就验证了这两个 JSON 合法、注册表里真存在）。正常 `runServer` /
 > 客户端启动路径不吃这套，维度是数据包直接加载的，实测日志里有 `Saving chunks for level ... worldbox:sandbox`。
 
+## M2 门禁（模拟核心 v0，2026-12-04）
+
+> 这一关一行方块都不碰：所有模拟跑在内存里（`com.yumo233.worldbox.sim`），
+> 门禁只认两件事——纯数据的契约测试过，M1 的老流程没被打坏。
+> 测试代码在 `src/test/java/com/yumo233/worldbox/sim/SandboxSimTest.java`，**不起 Minecraft 服务端**，
+> 直接 `new SandboxSim(seed, 256)`；地形依赖走 `SimTerrain` 接口，测试里给假实现。
+
+- [x] M2-1: 能编译打包，且仍然不嵌任何 jar
+  CHECK: ./gradlew build --console=plain; unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
+  EXPECT: 含 "BUILD SUCCESSFUL"；jarjar 计数 **0**
+  CWD: .
+  实测：`BUILD SUCCESSFUL`，`META-INF/jarjar/` 计数 0（jar 里也没有任何嵌套 `.jar`）。
+
+- [x] M2-2: 数据生成器没被改坏
+  CHECK: ./gradlew runData --console=plain
+  EXPECT: 含 "BUILD SUCCESSFUL"
+  CWD: .
+  实测：`BUILD SUCCESSFUL in 17s`。
+
+- [x] M2-3: 契约 §6 六条测试 + perf 全绿
+  CHECK: ./gradlew test --console=plain
+  EXPECT: 七条 `PASSED`：`determinism` `growth` `famine` `colonize` `warAndBattle` `stability` `perf`，
+  收尾 "BUILD SUCCESSFUL"
+  CWD: .
+  实测：7/7 PASSED（输出原文见 `REPORT-m2.md`）。
+  只跑这一组：`./gradlew test --tests "*SandboxSimTest*"`。
+
+- [x] M2-4: `tick()` 性能 < 2ms（64 城 8 军队）
+  CHECK: ./gradlew test --tests "*perf*" --console=plain
+  EXPECT: 日志里 `[perf]` 那一行的「平均」< 2.000 ms
+  CWD: .
+  场景：1024 棋盘、8×8 格点铺 64 座城（间距 100、人口 300）、8 个王国、每城抽 20 兵共 8 支军队；
+  先跑 200 tick 预热，再量 1000 tick 的 `System.nanoTime()`。
+  实测：平均 **0.25~0.27 ms**（多次 0.246 / 0.249 / 0.251 / 0.267 / 0.287 / 0.266，最慢单次 1.6~2.7 ms），远低于 2 ms。
+
+- [x] M2-5: 老 GameTest 一条不许回退
+  CHECK: ./gradlew runGameTestServer --console=plain | grep -a "required tests passed"
+  EXPECT: 含 "All 8 required tests passed :)"
+  CWD: .
+  实测：`========= 8 GAME TESTS COMPLETE IN 51.38 s ======================` + `All 8 required tests passed :)`。
+  没改任何一条 GameTest。
+
+- [x] M2-6: 真客户端里跑一遍 sim 指令，人口/等级/战斗都能看见
+  CHECK: 起 `./gradlew runClient`（aiscaffold 端口 25604）→ `/worldbox enter` →
+  `/worldbox sim info` → `/worldbox sim tick 100` → `/worldbox sim city list` →
+  `/worldbox sim attack <a> <b>` → `/worldbox sim tick 50` → 再 `/worldbox sim city list`
+  EXPECT: 第二次列表里人口比第一次大、至少一座城 tier 变了、日志里出现 Battle 结算；
+  截图存 `docs/debug_shots/m2_*.png`
+  CWD: .
+  实测：2026-12-04 12:01 客户端实跑，`runClient` + aiscaffold 25604，存档 `m2sim`（seed `worldbox-m2`）。
+  `sim info` → `模拟 第0天 · 速度0 · 城3座 · 军0支 · 国3个 · 间距20格`；
+  `sim tick 100` → `推进 100 天 → 第100天（城24座，军0支，耗时 0 ms）`，第一次 `city list` 24 行；
+  `sim attack 1 2` → `出兵：军#1 国1 家#1 @512,512 兵力8 目标#2 行军中`；
+  `sim tick 50` → `推进 50 天 → 第150天（城65座，军0支，耗时 1 ms）`，日志出现
+  `[worldbox] sim battle: 战斗 国1 打 国2 @535,516 攻损8 守损2 城守住`；第二次 `city list` 65 行。
+  两次列表原文见 `REPORT-m2.md` §2；截图 `docs/debug_shots/m2_after_100.png` / `m2_after_attack.png`。
+  注意：为了让「攻→50 天内打完」成立，这一跑把 `run/config/worldbox-common.toml` 的
+  `sim.settleMinDistance` 设成 20（可配置项合法范围 20~500）；默认值仍是 100。
+
+- [x] M2-7: 七条不变量在测试里全断言过
+  CHECK: ./gradlew test --tests "*stability*" --console=plain
+  EXPECT: PASSED
+  CWD: .
+  覆盖：①城→王国引用双向一致；②`army.strength > 0`、归零当 tick 消失；③关系对称 + 自反 ALLIANCE；
+  ④`population >= 1`、`happiness ∈ [0,100]`、tier↔population 映射、tier↔walls 映射；
+  ⑤同格唯一 + 城间距 ≥ `settleMinDistance`；⑥无指令 1000 tick 不抛异常、无负人口、无悬空 id；
+  ⑦`drainGrowth()`/`drainBattles()` 连调两次第二次必空。外加 `snapshot()` 是深拷贝、不随主线程变。
+
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
 
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
