@@ -2,7 +2,6 @@ package com.yumo233.worldbox.build;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -123,9 +122,19 @@ public final class CityBuilder {
 
     // ---------------------------------------------------------------- 对外 API
 
+    /**
+     * 运行统计。{@code maxTickNanos} 是最慢的一帧，{@code secondTickNanos}/{@code thirdTickNanos}
+     * 是第二、第三慢的帧（M3b-10 要的「最长三帧」），单位都是纳秒。
+     */
     public record Stats(int trackedCities, int queued, long totalApplied, int lastTickApplied,
                         int maxTickApplied, long lastTickNanos, long maxTickNanos, long maxReplanNanos,
-                        int ticks, int plannedBlocks) {}
+                        int ticks, int plannedBlocks, long secondTickNanos, long thirdTickNanos) {
+        /** 最长三帧（毫秒），降序，不足三帧时补 0。 */
+        public double[] slowestThreeMillis() {
+            return new double[] {maxTickNanos / 1_000_000.0, secondTickNanos / 1_000_000.0,
+                    thirdTickNanos / 1_000_000.0};
+        }
+    }
 
     /** 跑一帧对账 + 铺方块。测试直接调这个，不用等服务器 tick。 */
     public static Stats tick(MinecraftServer server, ServerLevel sandbox, SandboxSim sim) {
@@ -192,7 +201,14 @@ public final class CityBuilder {
             state.maxApplied = applied;
         }
         if (nanos > state.maxNanos) {
+            state.slowest3 = state.slowest2;
+            state.slowest2 = state.maxNanos;
             state.maxNanos = nanos;
+        } else if (nanos > state.slowest2) {
+            state.slowest3 = state.slowest2;
+            state.slowest2 = nanos;
+        } else if (nanos > state.slowest3) {
+            state.slowest3 = nanos;
         }
         int planned = 0;
         for (CityRecord rec : state.cities.values()) {
@@ -201,7 +217,8 @@ public final class CityBuilder {
             }
         }
         return new Stats(state.cities.size(), state.queue.size(), state.totalApplied, applied,
-                state.maxApplied, nanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned);
+                state.maxApplied, nanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned,
+                state.slowest2, state.slowest3);
     }
 
     public static void forceActive(MinecraftServer server, boolean value) {
@@ -243,7 +260,8 @@ public final class CityBuilder {
             }
         }
         return new Stats(state.cities.size(), state.queue.size(), state.totalApplied, state.lastApplied,
-                state.maxApplied, state.lastTickNanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned);
+                state.maxApplied, state.lastTickNanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned,
+                state.slowest2, state.slowest3);
     }
 
     public static CityLayout.Plan planOf(MinecraftServer server, int cityId) {
@@ -385,6 +403,8 @@ public final class CityBuilder {
         } else {
             rec.terrain.ensureHalf(level, map, half);
         }
+        rec.centerX = city.x;
+        rec.centerZ = city.z;
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population, city.food,
                 size, seaLevel, rec.terrain);
     }
@@ -428,7 +448,9 @@ public final class CityBuilder {
                 removals[removalCount++] = pos;
             }
         }
-        java.util.Arrays.sort(removals, 0, removalCount);
+        // 拆除自上而下：从城市中心往外一圈圈拆，同一环内 y 降序（屋顶 → 墙 → 地基）。
+        // 双格植物例外：下半先立、上半后立（见 orderRemovals）。
+        orderRemovals(rec.original, removals, removalCount, rec.centerX, rec.centerZ);
         for (int i = 0; i < removalCount; i++) {
             long pos = removals[i];
             BlockState original = rec.original.get(pos);
@@ -453,7 +475,9 @@ public final class CityBuilder {
                 additions[additionCount++] = entry.getKey();
             }
         }
-        java.util.Arrays.sort(additions, 0, additionCount);
+        // 新增自下而上：从城市中心往外长（切比雪夫距离升序），同一环内 y 升序（地基 → 墙 → 屋顶）。
+        // 按 x 横扫在实机里看着像「水平打印」，M3b-look 换成按环推进。
+        CityPlots.sortByRingBottomUp(additions, additionCount, rec.centerX, rec.centerZ);
         int skippedOwner = 0;
         for (int i = 0; i < additionCount; i++) {
             long pos = additions[i];
@@ -472,16 +496,69 @@ public final class CityBuilder {
         }
     }
 
+    /**
+     * 拆除顺序：整体自上而下（屋顶 → 墙 → 地基），同一层按坐标定序，保证两遍完全一样。
+     * 唯一的例外是双格植物：Minecraft 的 tall_grass 上半格要求脚下已经站好下半格，
+     * 任何一次邻居通知都会把它判成空气（见 {@code DoublePlantBlock.updateShape}）。
+     * 所以同一株里把下半格挪到上半格前面去落地。
+     */
+    private static void orderRemovals(Map<Long, BlockState> originals, long[] positions, int count,
+                                      int centerX, int centerZ) {
+        CityPlots.sortByRingTopDown(positions, count, centerX, centerZ);
+        boolean hasUpper = false;
+        for (int i = 0; i < count; i++) {
+            BlockState state = originals.get(positions[i]);
+            if (state != null && isPlantHalf(state, DoubleBlockHalf.UPPER)) {
+                hasUpper = true;
+                break;
+            }
+        }
+        if (!hasUpper) {
+            return;
+        }
+        Map<Long, Integer> index = new HashMap<>(Math.max(16, count * 2));
+        for (int i = 0; i < count; i++) {
+            index.put(positions[i], i);
+        }
+        for (int i = 0; i < count; i++) {
+            long upperPos = positions[i];
+            BlockState state = originals.get(upperPos);
+            if (state == null || !isPlantHalf(state, DoubleBlockHalf.UPPER)) {
+                continue;
+            }
+            Integer lowerIndex = index.get(BlockPos.asLong(BlockPos.getX(upperPos), BlockPos.getY(upperPos) - 1, BlockPos.getZ(upperPos)));
+            if (lowerIndex == null || lowerIndex <= i) {
+                continue;
+            }
+            int j = lowerIndex;
+            long lowerPos = positions[j];
+            positions[i] = lowerPos;
+            positions[j] = upperPos;
+            index.put(lowerPos, i);
+            index.put(upperPos, j);
+        }
+    }
+
+    private static boolean isPlantHalf(BlockState state, DoubleBlockHalf half) {
+        return state.getBlock() instanceof DoublePlantBlock && state.getValue(DoublePlantBlock.HALF) == half;
+    }
+
     private static void removeCity(State state, int cityId) {
         CityRecord rec = state.cities.remove(cityId);
         if (rec == null) {
             return;
         }
         rec.version++;
-        List<Long> positions = new ArrayList<>(rec.original.keySet());
-        Collections.sort(positions);
+        // 拆城同样先从中心往外、同环内自上而下（屋顶 → 墙 → 地基），两遍顺序一致。
+        long[] positions = new long[rec.original.size()];
+        int positionCount = 0;
+        for (long pos : rec.original.keySet()) {
+            positions[positionCount++] = pos;
+        }
+        orderRemovals(rec.original, positions, positionCount, rec.centerX, rec.centerZ);
         int plants = 0;
-        for (long pos : positions) {
+        for (int i = 0; i < positionCount; i++) {
+            long pos = positions[i];
             BlockState original = rec.original.get(pos);
             if (original.getBlock() instanceof net.minecraft.world.level.block.DoublePlantBlock) {
                 plants++;
@@ -489,13 +566,12 @@ public final class CityBuilder {
             state.queue.addLast(new Change(pos, original, flagsFor(original), cityId, rec.version, false));
             state.owner.remove(pos);
         }
-        LOGGER.info("[worldbox] 拆除城#{}：还原账本 {} 格（其中双格植物 {} 格），队列 {} 条", cityId, positions.size(), plants, state.queue.size());
+        LOGGER.info("[worldbox] 拆除城#{}：还原账本 {} 格（其中双格植物 {} 格），队列 {} 条", cityId, positionCount, plants, state.queue.size());
         rec.placed.clear();
         rec.original.clear();
     }
 
-    private static void enqueueClearAll(State state) {
-        List<Integer> ids = new ArrayList<>(state.cities.keySet());
+    private static void enqueueClearAll(State state) {        List<Integer> ids = new ArrayList<>(state.cities.keySet());
         ids.sort(Integer::compare);
         for (Integer id : ids) {
             removeCity(state, id);
@@ -546,10 +622,23 @@ public final class CityBuilder {
             }
             Change change = state.queue.pollFirst();
             CityRecord rec = state.cities.get(change.cityId);
-            boolean stale = change.addition ? (rec == null || rec.version != change.version)
-                    : (rec != null && rec.version != change.version);
-            if (stale) {
+            // 新增：城没了或版本翻篇就作废（新布局里多半已经另有安排）。
+            // 拆除：只要这座城的账本还在就照样执行 —— 早先这里是「版本不符就丢」，
+            // 于是 tier 变化重规划时上一版排的拆除任务被静默吃掉，旧墙旧房永远留在原地。
+            if (CityPlots.dropFromQueue(change.addition, rec != null, rec == null ? 0L : rec.version, change.version)) {
                 continue;
+            }
+            // 版本翻篇的拆除再看一眼当前账本：这一格在新布局里还要、而且要的就是现在这个样子，
+            // 那就跳过。不然拆完会把账本条目抹掉，而新布局因为「本来就在」不会再排一次新增，
+            // 结果这一格凭空消失。
+            if (!change.addition && rec != null && rec.version != change.version && rec.plan != null) {
+                int px = BlockPos.getX(change.pos);
+                int py = BlockPos.getY(change.pos);
+                int pz = BlockPos.getZ(change.pos);
+                BlockState current = rec.placed.get(change.pos);
+                if (current != null && current == rec.plan.at(px, py, pz)) {
+                    continue;
+                }
             }
             // 这一格所在的区块（以及上下左右四个邻块）还没生成就排队。
             // 生成区块 + 首次光照是慢帧的大头（实测 GameTest 里一次同步生成要 60~174 ms），
@@ -779,6 +868,8 @@ public final class CityBuilder {
         int maxApplied;
         long lastTickNanos;
         long maxNanos;
+        long slowest2;
+        long slowest3;
         long maxReplanNanos;
         long totalApplied;
     }
@@ -789,6 +880,8 @@ public final class CityBuilder {
         final Map<Long, BlockState> original = new HashMap<>();
         CachedTerrain terrain;
         CityLayout.Plan plan;
+        int centerX;
+        int centerZ;
         long fingerprint = Long.MIN_VALUE;
         long version;
         int overlapped;
