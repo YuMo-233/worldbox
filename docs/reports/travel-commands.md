@@ -4,7 +4,7 @@ M3b 合并时留下的坑：棋盘边长最大 1024，玩家城到外缘动辄�
 这一单只做「瞬移」：城与城之间、城与棋盘中心之间。城外传送门、载具不在范围内。
 
 - 分支：`YuMo/travel-commands`（从 `master` 切出，`git merge master` = Already up to date）
-- 提交：`a1d77c9` 城间瞬移指令
+- 提交：`9f322bd` 城间瞬移指令（代码与报告主体都在这个提交里；这一行提交号是随后补的）
 - 本仓库无 remote，没有 push
 - 新增文件
   - `src/main/java/com/yumo233/worldbox/sandbox/TravelTargets.java` — 纯逻辑（不 import 任何 Minecraft 类）
