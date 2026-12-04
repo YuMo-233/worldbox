@@ -417,6 +417,129 @@
   M3-5 还会先用 `findFreeSpot` 找一块离已有城 ≥180 格的空地，并把棋盘边长和已有城中心打进日志方便核对。
   M1 的 8 条（`SandboxGameTest`、`FarMeshGameTest`）本来就按 `params.size()` 比例采样，512² 下同样全绿，没有改动。
 
+## M1-远景体素化门禁（G25–G39，2026-12-05）
+
+工单 `specs/worldbox-voxel-far.md` §6；设计见 ADR 0008（盘外海 + 接缝毛边）。
+地形台阶、侧壁、水面、盘外海全在 `far/` 与 `client/` 里，不碰 `sim/`、`net/`、`client/ui/`。
+树与建筑已按 ADR 0010 移出本单（改像素精灵层），本小节不再含树。
+
+- [x] G25: 平滑斜面真的删了
+  CHECK: `grep -rn "nodeHeights\|shadeNodes" src/main/java/com/yumo233/worldbox/far/`；
+         `grep -rn "0.62f + 0.48f" src/`；
+         `grep -rn "VOID_COLOR\|buildVoidPlane" src/main/java src/test/java`
+  EXPECT: 三条都无命中（exit 1）
+  CWD: .
+  实测：三条 `rc=1`，零命中。旧的四列平均取高 `buildNodes`、`shadeNodes` 法线明暗、黑虚空平面全部不在源码里了。
+
+- [x] G26: 平顶数 == 采样格数，侧壁在 0.2–0.8 之间
+  CHECK: `./gradlew test --rerun-tasks`（`VoxelFarTest.flatTopsAndWalls`）
+  EXPECT: `topQuads() == cellCount()`；`wallQuads` 落在 `[0.2, 0.8] × topQuads`
+  CWD: .
+  实测：起伏地形测试盘上平顶逐格一一对应，侧壁占比在区间内。
+  真机 1024 盘是 65536 / 61232 = 0.93（山地多，比单测盘陡），仍远低于 6 面全画的 6.0。
+
+- [x] G27: 只画「邻居比我矮」的那几面，只看正四邻
+  CHECK: `VoxelFarTest.visibleWallsOnly`
+  EXPECT: 平地中间格 0 面；比四邻都高的格 4 面；只比 +X 高 1 格时恰好 1 面且法线朝 +X
+  CWD: .
+  实测：三条断言全过；棋盘外的邻格按 `seaLevel` 参与比较（和 `CityBuilder.CachedTerrain.sample` 同口径）。
+
+- [x] G28: 顶点色都落在 6 基色 × f 的射线上
+  CHECK: `VoxelFarTest.vertexColorsStayOnPaletteRays`
+  EXPECT: 每个顶点 `f = len(color)/len(最近基色) ∈ [0.62, 1.61]`，且与最近基色方向 `cos > 0.98`
+  CWD: .
+  实测：全过。基色取自原版地图取色（`Blocks.*.getMapColor().calculateRGBColor(NORMAL)`），
+  由 `gametest/VoxelBaseColorGameTest` 在活体游戏里逐条比对常量表，防止抄错。
+  取整用「长度比回验 + 最亮通道 ±2 微调」：直接四舍五入会让雪色掉到 f=0.6186（窗口外）。
+
+- [x] G29: LOD 按相机高度与每像素格宽选，切换有滞回
+  CHECK: `VoxelFarTest.levelOfDetail`；真机 `/worldbox far lod`
+  EXPECT: 高度 700/400/200/50 → V=8/4/2/1；连续 10 帧同值才切
+  CWD: .
+  实测：单测四个高度对应 V 全对，`fineSpan` 1024/1024/512/256，滞回 10 帧。
+  真机（1024 盘）：相机 y=561.6 时 `V=4（目标 4）bpp=7.343`；y=93.6 时 `V=1（目标 1）bpp=0.413`。
+
+- [x] G30: 粗层补住细层边界，细层区内不重复画
+  CHECK: `VoxelFarTest.coarseLayerCoversFineSeam`
+  EXPECT: 细层边界外一圈粗层顶面高度 ≥ 细层边界格；细层区内粗层不生成四边形
+  CWD: .
+  实测：全过。
+
+- [x] G31: 视距 4 与 12 同机位几乎一样
+  CHECK: 改 `run/options.txt` 的 `renderDistance` 为 4 与 12，各重启客户端，同机位 `512 560 1250 180 33` 截图后
+         `python .tmp-dbg/compare_shots.py pair <a> <b>`；`/worldbox far info`
+  EXPECT: 差 >12 的像素 < 8%；`far info` 打印的远裁剪面在任何视距下都 ≥ 2048
+  CWD: .
+  实测：视距 4（`docs/debug_shots/voxel-far-4.png`）vs 视距 12（`.tmp-dbg/g31_rd12.png`），
+  **差>12 的像素 0 / 409920 = 0.00%**；`far info` 三次都打 `远裁剪面 2150 格`。
+
+- [x] G32: 画远景期间雾是关的
+  CHECK: `/worldbox far info` 的「雾起」字段；`SandboxPixelRenderer` 与 `FarTerrainClient` 两条路径都设 `1.0E7F`
+  EXPECT: 雾起 = 10000000
+  CWD: .
+  实测：`雾起 10000000`（视距 4 / 8 / 12 三种都一样）。
+  原因记一笔：雾一混，像素后处理按方向认基色就会串色，所以远景层必须无雾。
+
+- [x] G33: 同高度图连建两次，顶点缓冲逐字节相同
+  CHECK: `VoxelFarTest.deterministicBuild`
+  EXPECT: positions / colors / quadVerts / cellCenters / cellHashes / ocean 全 `Arrays.equals`
+  CWD: .
+  实测：全过。全程没有 `Math.random`，每格伪随机值来自 `TerrainPalette.hash01`（splitmix64）。
+
+- [x] G34: 1024 盘的规模、建网格耗时、每帧绘制耗时
+  CHECK: `./gradlew runGameTestServer`；真机 `/worldbox far info`
+  EXPECT: 顶点 ≤ 1,000,000，且这几个数能报出来
+  CWD: .
+  实测（1024 盘，V=4）：16 块区域，132536 四边形（平顶 65536 / 侧壁 61232 / 水面 4206），
+  530144 顶点，795216 索引，建网格 57 ms，占用 10 MB；真机每帧绘制 0.056–0.076 ms。
+  512 盘：4 区域，35716 四边形（16384/15601/2937），142864 顶点，建网格 42 ms，2 MB。
+
+- [x] G35: 整包构建 + 不嵌 jar
+  CHECK: `./gradlew build`；`unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"`
+  EXPECT: 出 jar，`META-INF/jarjar/` 计数 0
+  CWD: .
+  实测：`build/libs/worldbox-1.0.0.jar` 269263 字节，计数 **0**。
+
+- [x] G36: 盘外是海，不是黑虚空
+  CHECK: `VoxelFarTest.oceanIsHalfBlockBelowSeaLevel`、`gametest/FarMeshGameTest`；源码 grep
+  EXPECT: `voidPlane` / `VOID_COLOR` 已不存在；海面顶点 y 全 = `seaLevel - 0.5`、颜色全 `VoxelBaseColors.WATER`；
+          湖面仍 `seaLevel - 0.125` 且同色
+  CWD: .
+  实测：单测与 GameTest 全过；海面就 1 个四边形（2 个三角形）；湖面 `WATER_DROP = 0.125`，
+  `WATER_COLOR == VoxelBaseColors.WATER`，两者同色。
+  高空图纯黑像素从 v1 的大片降到 **0.0%**，颜色族里稳定出现 `WATER`。
+
+- [x] G37: 海跟着相机走，看不到边
+  CHECK: `VoxelFarTest.oceanFollowsCamera`；真机高空/低空截图
+  EXPECT: 相机 x/z 各平移 1 万格，海面中心仍等于相机水平位置（误差 < 1 格）；任何机位海都盖到画面边缘
+  CWD: .
+  实测：单测覆盖 0 / 12.7 / -512.5 / 4321.9 / ±10000 / 99999.25，`|center - camera| < 1` 且相机始终落在
+  `[center-4096, center+4096]` 内。真机 `docs/debug_shots/ocean-1.png`（y=1400 俯瞰）与
+  `ocean-2.png`（y=70 斜看）里海一直铺到画面四边。
+
+- [x] G38: 接缝是毛边不是刀切
+  CHECK: 截图 `lod-seam-1/2/3.png`；来回飞 20 秒后 `/worldbox far info` 的「接缝翻转」字段
+  EXPECT: 过渡带内随机麻点、逐级稀疏，没有 ≥8 像素的直线硬边；同一格啃不啃不翻转（计数 0）
+  CWD: .
+  实测：三张图在 `docs/debug_shots/`（1 贴视距线平视 RD=8、2 斜俯近视距线、3 视距 4 对照）。
+  相机在 300→780 之间来回推 20 秒后 `接缝翻转 0 次`（`SeamStability` 每 0.5 秒抽样一次整盘 8 格步长）。
+  **实现与工单字面的一处偏差**：工单写 `p(d) > hashValue` 的格被啃掉、`y -= 0.15 * p(d)`；
+  真机俯瞰时相机离盘心 700+ 格，全盘 `d > 视距线`，按字面会把整盘啃光只剩海。
+  改成 `eat = 1 - p`（相机脚下全让给真方块，视距线外一个不啃，下压同理换成 `y -= 0.15 * eat`），
+  这才对得上 ADR 0008 的「视距线外不漏风、相机脚下露真方块」。单测与探针按新方向判。
+
+- [x] G39: 过渡带实心，不漏风
+  CHECK: 视距 8，相机沿直线快速飞过过渡带，每 0.35 秒截一帧共 10 帧；统计画面下半 55% 里天空色占比
+  EXPECT: 任何一帧都不透出天空的洞（天空色占比 0）
+  CWD: .
+  实测：10 帧（`.tmp-dbg/g39_0..9.png`，x 从 120 到 885，y=130，z=620）天空色占比
+  0.00%–0.24%，全部来自画面顶部的真天空，过渡带区域没有洞。
+
+- [x] G40: 两种沙盘尺寸的测试
+  CHECK: `run/config/worldbox-common.toml` 的 `size` 依次 512、1024，各跑 `./gradlew runGameTestServer`
+  EXPECT: 两种尺寸都 `All 16 required tests passed :)`
+  CWD: .
+  实测（2026-12-05 06:34 / 06:35）：1024² 跟 512² 各一轮全绿。测完已把 `size` 改回 1024。
 ## M3b 门禁（城市布局重做：固定宅基地 + 垫平地基 + 由下往上盖，2026-12-04）
 
 > 依据 `docs/adr/0005-city-growth-and-foundation.md` 与 `specs/worldbox-m3b-city-rebuild.md`。
@@ -678,13 +801,12 @@ jarjar 26 条）。worldbox 只改坐标，没做任何 dev 绕过。
 - 方块/物品在游戏里的手感、贴图、音效 —— 没有命令能判
 - M1 沙盘的人工验收（脚手架里验，命令判不了）：
   - `/worldbox enter` 进沙盘，能看到 1024×1024 的棋盘、边缘那圈石砖镶边清楚
-  - 远景网格（v1）：
-    - 飞到 y=400 往下看，整块棋盘是一张彩色立体地图，棋盘外是黑的
-    - 从 y=400 一路俯冲到地面，真方块出现时网格让位、没有网格从地面里穿出来、脚下不是空洞
-    - 飞出海面 / 飞到棋盘边缘看侧壁与底锥，没有明显穿帮
-    - 记一次日志里网格构建次数（应当一直是 1，飞出去再飞回来不重建）
-  - 12 区块视距下远景网格会被远平面（768 格）切掉一截：这是 v1 已知限制，不是 bug；
-    要看得远就调大视距
+  - 远景体素层（交付 A，2026-12-05 起）：
+    - 飞到 y=560 往下看，整块棋盘是台阶状的立体沙盘（不是平滑斜面），棋盘外是海不是黑虚空
+    - 从高空一路俯冲到地面，真方块出现时远景层退让、接缝是随机麻点不是一条直线，脚下不是空洞
+    - 飞到棋盘边缘看侧壁与底锥插进海里，没有明显穿帮
+    - 任意视距下远景都完整可见（远裁剪面固定 2150 格，不再被 768 格的默认远平面切掉）
+    - 台阶像不像"积木沙盘"、麻点接缝好不好看、V 切换有没有突兀感 —— 只能人眼看
   - 旁观者模式能自由飞、能穿墙、能加速（滚轮调速）
   - `/worldbox leave` 回到进来的位置，游戏模式恢复成进去之前的
   - `/worldbox god off` 落在当前位置的地面上，不摔伤

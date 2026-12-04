@@ -7,9 +7,9 @@
   ],
   "uniforms": [
     { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
-    { "name": "TerrainCount", "type": "int", "count": 1, "values": [6] },
-    { "name": "TerrainColors", "type": "float", "count": 18, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
-    { "name": "TerrainSlots", "type": "float", "count": 6, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    { "name": "TerrainCount", "type": "int", "count": 1, "values": [7] },
+    { "name": "TerrainColors", "type": "float", "count": 21, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    { "name": "TerrainSlots", "type": "float", "count": 7, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
     { "name": "RampMax", "type": "int", "count": 1, "values": [4] },
     { "name": "ShadeMin", "type": "float", "count": 1, "values": [0.62] },
     { "name": "ShadeMax", "type": "float", "count": 1, "values": [1.61] },
@@ -20,8 +20,11 @@
     { "name": "Stop0", "type": "float", "count": 1, "values": [0.0] },
     { "name": "Stop1", "type": "float", "count": 1, "values": [0.5] },
     { "name": "Stop2", "type": "float", "count": 1, "values": [1.0] },
-    { "name": "TerrainSlotLo", "type": "float", "count": 6, "values": [0.0, 4.0, 2.0, 1.0, 2.0, 4.0] },
-    { "name": "TerrainSlotHi", "type": "float", "count": 6, "values": [1.0, 4.0, 3.0, 2.0, 3.0, 4.0] },
+    { "name": "TerrainSlotLo", "type": "float", "count": 7, "values": [0.0, 4.0, 2.0, 1.0, 2.0, 4.0, 0.0] },
+    { "name": "TerrainSlotHi", "type": "float", "count": 7, "values": [1.0, 4.0, 3.0, 2.0, 3.0, 4.0, 1.0] },
+    { "name": "SeaIndex", "type": "int", "count": 1, "values": [6] },
+    { "name": "SeaLight", "type": "float", "count": 3, "values": [0.216, 0.216, 0.863] },
+    { "name": "SeaDark", "type": "float", "count": 3, "values": [0.134, 0.134, 0.535] },
     { "name": "DebugMode", "type": "int", "count": 1, "values": [0] },
     { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
   ]

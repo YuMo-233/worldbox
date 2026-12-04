@@ -1,7 +1,6 @@
 package com.yumo233.worldbox.client;
 
 import com.mojang.blaze3d.vertex.ByteBufferBuilder;
-import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
@@ -18,10 +17,11 @@ import com.yumo233.worldbox.far.FarGeometry;
 
 /**
  * {@link MeshUploader} 的原版实现：直接用 {@link VertexBuffer} + {@link ByteBufferBuilder} 把顶点写进显存，
- * 着色器用原版 {@code position_color}（不依赖 Sodium，见 docs/adr/0004）。
+ * 着色器用 {@link FarVoxelShaders} 注册的那个（不依赖 Sodium，见 docs/adr/0004）。
  *
- * <p>顶点布局：POSITION_COLOR，一个顶点 16 字节（12 坐标 + 4 ABGR 颜色），
- * 一个四边形 6 个索引（两个三角形），索引类型固定 INT（区域最多 65536 个四边形，顶点编号超 short 了）。</p>
+ * <p>顶点布局见 {@link FarVoxelFormat}：一个顶点 28 字节（12 坐标 + 4 ABGR 颜色 + 8 格心 + 4 每格伪随机值），
+ * 一个四边形 6 个索引（两个三角形），索引类型固定 INT（区域最多 65536 个四边形，顶点编号超 short 了）。
+ * 接缝毛边的判定完全在显卡里做，所以这里只管把格心和伪随机值老实写进去，一次上传不再重建。</p>
  */
 public final class VanillaMeshUploader implements MeshUploader {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -40,20 +40,29 @@ public final class VanillaMeshUploader implements MeshUploader {
         int quadCount = geometry.quadCount();
         long start = System.nanoTime();
 
-        ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * 16));
+        int stride = FarVoxelFormat.STRIDE;
+        ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * stride));
         ByteBufferBuilder indexBuilder = new ByteBufferBuilder(Math.max(1024, quadCount * 24));
         ByteBufferBuilder.Result vertexResult;
         ByteBufferBuilder.Result indexResult;
         try {
-            long vertexPointer = vertexBuilder.reserve(vertexCount * 16);
+            long vertexPointer = vertexBuilder.reserve(vertexCount * stride);
             float[] positions = geometry.positions;
             int[] colors = geometry.colors;
+            float[] centers = geometry.cellCenters;
+            float[] hashes = geometry.cellHashes;
+            if (centers == null || hashes == null) {
+                throw new IllegalStateException("远景几何没带格心/伪随机值，画不出接缝毛边");
+            }
             for (int i = 0; i < vertexCount; i++) {
-                long offset = i * 16L;
+                long offset = i * (long) stride;
                 MemoryUtil.memPutFloat(vertexPointer + offset, positions[i * 3]);
                 MemoryUtil.memPutFloat(vertexPointer + offset + 4L, positions[i * 3 + 1]);
                 MemoryUtil.memPutFloat(vertexPointer + offset + 8L, positions[i * 3 + 2]);
                 MemoryUtil.memPutInt(vertexPointer + offset + 12L, colors[i]);
+                MemoryUtil.memPutFloat(vertexPointer + offset + 16L, centers[i * 2]);
+                MemoryUtil.memPutFloat(vertexPointer + offset + 20L, centers[i * 2 + 1]);
+                MemoryUtil.memPutFloat(vertexPointer + offset + 24L, hashes[i]);
             }
             vertexResult = vertexBuilder.build();
 
@@ -73,7 +82,7 @@ public final class VanillaMeshUploader implements MeshUploader {
         }
 
         // 索引长度写死（含看不见的四边形，退化成零面积三角形）：之后只换索引、不重建缓冲
-        MeshData.DrawState drawState = new MeshData.DrawState(DefaultVertexFormat.POSITION_COLOR,
+        MeshData.DrawState drawState = new MeshData.DrawState(FarVoxelFormat.FORMAT,
                 vertexCount, quadCount * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
         MeshData mesh = new MeshData(vertexResult, drawState);
         VertexBuffer vertexBuffer = new VertexBuffer(VertexBuffer.Usage.STATIC);

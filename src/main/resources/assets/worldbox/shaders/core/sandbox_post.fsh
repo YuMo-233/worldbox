@@ -7,18 +7,18 @@
 //   luma 权重 0.30 / 0.55 / 0.15、cutoff 重映射、stops 阶梯查找、share >= threshold、
 //   threshold = 0.5 + (rank - 0.5) * amount、rank = (bayer[y&3][x&3] + 0.5) / 16。
 // 差别只有一处：Ink 的 luma 是绝对亮度，我们沙盘的地形色是「基色 x 0.62~1.10 的受光系数」，
-// 所以这里先把颜色按方向归类到 TerrainPalette 的 6 个基色，再用长度比还原出受光系数当 value，
+// 所以这里先把颜色按方向归类到 7 个基色（地形 6 + 海面 1），再用长度比还原出受光系数当 value，
 // 阶梯的每一级落到调色板上相邻的槽位（基色槽 -1 / 基色槽 / 基色槽 +1）。
 
 uniform sampler2D ArtColor;   // 艺术分辨率的颜色（远景层）
 uniform sampler2D ArtDepth;   // 艺术分辨率的深度（GL_DEPTH_COMPONENT32F）
 
 uniform vec2 ArtSize;         // 艺术分辨率（像素）
-uniform int TerrainCount;     // TerrainPalette 的色号数量（6）
-uniform float TerrainColors[18];  // 6 个基色，RGB 归一化，按色号顺序
-uniform float TerrainSlots[6];    // 每个色号对应的调色板槽位
-uniform float TerrainSlotLo[6];   // 每个色号抖动能到的最暗槽位
-uniform float TerrainSlotHi[6];   // 每个色号抖动能到的最亮槽位
+uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 = 7）
+uniform float TerrainColors[21];  // 7 个基色，RGB 归一化：地形 6 + 海面
+uniform float TerrainSlots[7];    // 每个基色对应的调色板槽位
+uniform float TerrainSlotLo[7];   // 每个基色抖动能到的最暗槽位
+uniform float TerrainSlotHi[7];   // 每个基色抖动能到的最亮槽位
 uniform int RampMax;          // 阶梯能爬到的最亮槽位（Moss 前 5 个槽，后 3 个是红色点缀，不许碰）
 uniform float ShadeMin;       // 受光系数归一化窗口下限（0.62）
 uniform float ShadeMax;       // 上限（1.61，标定过的，不是 shadeNodes 的 1.10）
@@ -33,6 +33,13 @@ uniform float Stop1;
 uniform float Stop2;
 uniform float ToneColors[24]; // 调色板颜色，RGB 归一化
 uniform int DebugMode;        // 调试输出：0 正常，1 原样输出艺术缓冲，2 输出分类结果（排查用）
+
+// 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
+// 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
+// 配同一套 bayer 抖动。（ADR 0008：盘外是海）
+uniform int SeaIndex;         // 海面在基色表里的下标（恒为最后一个）
+uniform vec3 SeaLight;        // 海的亮档
+uniform vec3 SeaDark;         // 海的暗档
 
 in vec2 vUv;
 out vec4 fragColor;
@@ -125,6 +132,12 @@ void main() {
     if (DebugMode == 4) {
         // 排查用：确认 ArtSize 这两个 uniform 真的传进来了（R = x/1024，G = y/512）
         fragColor = vec4(ArtSize.x / 1024.0, ArtSize.y / 512.0, 0.0, 1.0);
+        return;
+    }
+
+    if (best == SeaIndex) {
+        // 海面：不走调色板，两档蓝按同一套 bayer 阈值混
+        fragColor = vec4(share >= threshold ? SeaLight : SeaDark, 1.0);
         return;
     }
 

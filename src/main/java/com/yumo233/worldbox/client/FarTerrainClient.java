@@ -1,15 +1,14 @@
 package com.yumo233.worldbox.client;
 
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.VertexSorting;
 import net.minecraft.client.renderer.ShaderInstance;
 
 import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -19,9 +18,16 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
+import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
 import com.yumo233.worldbox.far.FarTerrainMap;
-import com.yumo233.worldbox.far.FarRegionMesh;
+import com.yumo233.worldbox.far.OceanPlane;
+import com.yumo233.worldbox.far.SeamMask;
+import com.yumo233.worldbox.far.SeamStability;
+import com.yumo233.worldbox.far.VoxelFarPlane;
+import com.yumo233.worldbox.far.VoxelLod;
+import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -35,10 +41,16 @@ import java.util.concurrent.atomic.AtomicReference;
  * <ol>
  *   <li>把服务端发来的高度图<b>解包 + 建几何</b>（放在后台线程，别卡主线程）；</li>
  *   <li>在主线程/渲染线程把几何<b>传上显卡</b>；</li>
- *   <li>每帧按<b>区块粒度</b>更新剔除标记（已加载区块盖住的地方不画），<b>不重建几何</b>。</li>
+ *   <li>按 LOD 决定细层格宽，格宽或细层窗口大改时整盘重建；</li>
+ *   <li>每帧把整盘画满——<b>不按视距剔除、也不按区块剔除</b>（§2.3 / §3.10），
+ *       与真方块交界处的毛边交给显卡按距离啃（{@code far_voxel} 着色器）。</li>
  * </ol>
  *
  * <p>坐标全是世界坐标（棋盘左下角在 x=0, z=0），渲染时整体平移 -相机位置。</p>
+ *
+ * <p><b>远裁剪面</b>：MC 默认 {@code getDepthFar() = renderDistance * 4}（视距 8 只有 512 格），
+ * 而 1024 沙盘的对角线有 1448 格，画远景时会被裁掉。所以画之前换成
+ * {@code max(2048, size*1.6+512)} 的投影矩阵，画完恢复（§2.1）。</p>
  */
 @OnlyIn(Dist.CLIENT)
 public final class FarTerrainClient {
@@ -50,23 +62,50 @@ public final class FarTerrainClient {
         return thread;
     });
 
+    /** 远景画多远的绝对下限（格）。 */
+    public static final float MIN_FAR_PLANE = VoxelFarPlane.MIN_FAR_PLANE;
+    /** 画远景期间把雾推到多远（等同关雾）。 */
+    public static final float FOG_OFF = VoxelFarPlane.FOG_OFF;
+
     /** 后台线程建好的几何，等主线程上传。 */
     private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
-    /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌要按地表取高度）。 */
+    /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌 / 军队按地表取高度；LOD 切换也拿它重建）。 */
     private static volatile SandboxHeightmap heightmap;
     /** 高度图换过几次（M4 用它判断贴地圆盘要不要重建）。 */
     private static volatile long heightmapStamp;
     private static MeshUploader.MeshHandle[] regionHandles;
     private static MeshUploader.MeshHandle solidHandle;
-    private static MeshUploader.MeshHandle voidHandle;
+    /** 盘外那张海面（一个四边形，每帧跟着相机平移）。 */
+    private static MeshUploader.MeshHandle oceanHandle;
+
+    /** 建网格的请求序号，避免旧请求覆盖新结果。 */
+    private static volatile int buildRequest;
+    /** LOD 滞回跟踪器。 */
+    private static final VoxelLod.Hysteresis LOD = new VoxelLod.Hysteresis();
+    /**
+     * 最后一次<b>发出去的请求</b>要的细层窗口原点（格宽 + X + Z），三者都相同才算「不漂」。
+     *
+     * <p>漂移判据必须比这里，不能比 {@link #ready}：{@link #requestBuild} 每发一次就自增
+     * {@link #buildRequest} 作废上一次后台任务，若拿「已上传的窗口」当基线，后台永远建不完、
+     * 基线永远不动，于是每帧都判漂移、每帧重发（实测 1 秒 110+ 次）。
+     */
+    private static volatile int requestedLod = -1;
+    private static volatile int requestedX0 = Integer.MIN_VALUE;
+    private static volatile int requestedZ0 = Integer.MIN_VALUE;
 
     /** 上一次剔除时的相机区块，没动就不用重算。 */
     private static int lastCameraChunkX = Integer.MIN_VALUE;
     private static int lastCameraChunkZ = Integer.MIN_VALUE;
-    private static int lastRadius = -1;
     private static long lastIndexRefreshMillis = -1L;
+    /** 海面这一帧该挪到哪（格）：相机水平位置向下取整。 */
+    private static float oceanCenterX;
+    private static float oceanCenterZ;
+
+    /** G38 的「同一格啃不啃不翻转」探针，每秒抽一批格子比对。 */
+    private static final SeamStability SEAM_PROBE = new SeamStability();
+    private static long lastSeamProbeMillis;
 
     private FarTerrainClient() {}
 
@@ -75,26 +114,67 @@ public final class FarTerrainClient {
         if (compressed == null || compressed.length == 0) {
             return;
         }
-        long receivedAt = System.nanoTime();
         WORKER.execute(() -> {
             try {
                 long decodeStart = System.nanoTime();
                 SandboxHeightmap map = SandboxHeightmap.decode(compressed);
                 long decodeNanos = System.nanoTime() - decodeStart;
-                FarTerrainMap built = FarTerrainMap.build(map);
                 heightmap = map;
                 heightmapStamp++;
-                LOGGER.info("[worldbox] 远景网格建好：{}×{}，区域 {} 块，四边形 {}，顶点 {}，解包 {} ms，建网格 {} ms",
-                        map.size(), map.size(), built.regionCount(), built.quadCount(), built.vertexCount(),
-                        decodeNanos / 1_000_000L, built.buildNanos() / 1_000_000L);
-                PENDING.set(built);
+                LOD.reset(VoxelLod.MAX_LOD);
+                requestBuild(map, VoxelLod.MAX_LOD, map.size() * 0.5, map.size() * 0.5, decodeNanos);
             } catch (RuntimeException e) {
                 LOGGER.error("[worldbox] 远景网格建失败", e);
             }
         });
     }
 
-    /** 每帧渲染前调：收新图、上传待上传的几何、按区块更新剔除。 */
+    /** 在 WORKER 线程上按给定 LOD 重建，结果丢进 PENDING。 */
+    private static void requestBuild(SandboxHeightmap map, int lod, double cameraX, double cameraZ, long decodeNanos) {
+        int request = ++buildRequest;
+        // 先记下这次请求要的窗口，windowDrifted 以此为准（见 requestedLod 的注释）。
+        int span = VoxelLod.fineSpan(lod, map.size());
+        requestedLod = lod;
+        requestedX0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraX);
+        requestedZ0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraZ);
+        WORKER.execute(() -> {
+            if (request != buildRequest) {
+                return;
+            }
+            try {
+                FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
+                if (request != buildRequest) {
+                    return;
+                }
+                LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
+                                + "顶点 {}，解包 {} ms，建网格 {} ms",
+                        map.size(), map.size(), built.lod(), built.regionCount(),
+                        built.quadCount(), built.topQuads(), built.wallQuads(), built.waterQuads(),
+                        built.vertexCount(), decodeNanos / 1_000_000L, built.buildNanos() / 1_000_000L);
+                FarDebugStats.lod = built.lod();
+                FarDebugStats.fineX0 = built.fineX0();
+                FarDebugStats.fineZ0 = built.fineZ0();
+                FarDebugStats.fineSpan = built.fineSpan();
+                FarDebugStats.cells = built.cellCount();
+                FarDebugStats.topQuads = built.topQuads();
+                FarDebugStats.wallQuads = built.wallQuads();
+                FarDebugStats.waterQuads = built.waterQuads();
+                FarDebugStats.quadCount = built.quadCount();
+                FarDebugStats.vertexCount = built.vertexCount();
+                FarDebugStats.buildMillis = built.buildNanos() / 1_000_000L;
+                FarDebugStats.bytes = estimateBytes(built);
+                PENDING.set(built);
+            } catch (RuntimeException e) {
+                LOGGER.error("[worldbox] 远景网格重建失败（V={}）", lod, e);
+            }
+        });
+    }
+
+    private static long estimateBytes(FarTerrainMap built) {
+        return built.estimatedBytes();
+    }
+
+    /** 每帧渲染前调：收新图、上传待上传的几何、按 LOD 决定要不要重建、按区块更新剔除。 */
     public static void frame(Minecraft minecraft) {
         byte[] freshlyReceived = FarTerrainInbox.poll();
         if (freshlyReceived != null) {
@@ -111,10 +191,117 @@ public final class FarTerrainClient {
             }
             return;
         }
-        updateCulling(minecraft);
+        updateLod(minecraft);
+        probeSeamStability(minecraft);
     }
 
-    /** 画远景网格：调用前必须已经 setupRenderState（见 {@link #render}）。 */
+    /**
+     * G38 探针：每秒抽一批格子，记下「格子 + 距离档 → 啃不啃」，同键不同值就记一次翻转。
+     *
+     * <p>判定只依赖格子固定 hash 与到相机的距离，两者都没变结论就该一样，
+     * 所以这个计数只要非 0 就说明判定链路上混进了随机源。镜头来回移动 20 秒后应为 0。
+     */
+    private static void probeSeamStability(Minecraft minecraft) {
+        long now = System.currentTimeMillis();
+        if (now - lastSeamProbeMillis < 1000L) {
+            return;
+        }
+        lastSeamProbeMillis = now;
+        Camera camera = minecraft.gameRenderer.getMainCamera();
+        Vec3 pos = camera.getPosition();
+        int renderDistance = minecraft.options.getEffectiveRenderDistance();
+        float radius = SeamMask.radiusInBlocks(renderDistance);
+        SEAM_PROBE.sample(pos.x, pos.z, radius, 8);
+        FarDebugStats.seamFlipCount = SEAM_PROBE.flips();
+    }
+
+    /** 算这一帧的 LOD，够久没变就重建整盘。 */
+    private static void updateLod(Minecraft minecraft) {
+        FarTerrainMap map = ready;
+        SandboxHeightmap source = heightmap;
+        if (map == null || source == null) {
+            return;
+        }
+        Camera camera = minecraft.gameRenderer.getMainCamera();
+        Vec3 pos = camera.getPosition();
+        int artHeight = SandboxPixelRenderer.artHeight(minecraft);
+        float fovY = fovY(minecraft);
+        float bpp = VoxelLod.blocksPerPixel(pos.x, pos.z, map.size(), fovY, artHeight);
+        int target = VoxelLod.choose((float) pos.y, bpp);
+        FarDebugStats.blocksPerPixel = bpp;
+        FarDebugStats.cameraY = (float) pos.y;
+        FarDebugStats.targetLod = target;
+
+        boolean lodChanged = LOD.update(target);
+        int lod = LOD.current();
+        // 注意：窗口漂移重建时**不能** reset 滞回计数器，否则目标格宽永远攒不满 10 帧。
+        boolean drifted = windowDrifted(map.size(), lod, pos.x, pos.z);
+        if (!lodChanged && !drifted) {
+            return;
+        }
+        FarDebugStats.rebuildCount++;
+        LOGGER.info("[worldbox] 远景 LOD 重建：V={}（目标 {}，bpp {}，相机高度 {}，原因 {}）",
+                lod, target, String.format("%.3f", bpp), String.format("%.1f", pos.y),
+                lodChanged ? "格宽变了" : "细层窗口漂移");
+        requestBuild(source, lod, pos.x, pos.z, 0L);
+    }
+
+    /**
+     * 相机走远了、细层窗口该挪窝了就该重建。
+     *
+     * <p>判据是「按当前相机算出来的窗口原点」和「<b>最后一次发出去的请求</b>要的窗口原点」不一致，
+     * 而不是和「已上传的网格」比——后台请求一发出就作废前一个，已上传的窗口可能永远追不上，
+     * 拿它当基线会每帧重发。也不比「相机离窗口中心太远」——后者在相机飞出棋盘外时永远成立。
+     */
+    private static boolean windowDrifted(int size, int lod, double cameraX, double cameraZ) {
+        int span = VoxelLod.fineSpan(lod, size);
+        if (span >= size) {
+            return false;
+        }
+        int wantX = VoxelSurface.windowOrigin(size, span, cameraX);
+        int wantZ = VoxelSurface.windowOrigin(size, span, cameraZ);
+        return lod != requestedLod || wantX != requestedX0 || wantZ != requestedZ0;
+    }
+
+    /** 取当前投影的 fovY（弧度）：{@code GameRenderer.getFov} 是私有的，只能从投影矩阵反解。 */
+    public static float fovY(Minecraft minecraft) {
+        return VoxelFarPlane.fovYFromM11(currentProjection(minecraft).m11());
+    }
+
+    private static Matrix4f currentProjection(Minecraft minecraft) {
+        return RenderSystem.getProjectionMatrix();
+    }
+
+    /**
+     * 远景专用投影：把小近裁剪、超大远裁剪面配上和当前画面一样的视锥。
+     *
+     * @param base       事件给的投影矩阵（只用来反解 fovY）
+     * @param boardSize  沙盘边长（格）
+     * @param aspect     画面宽高比
+     */
+    public static Matrix4f farProjection(Matrix4f base, int boardSize, float aspect) {
+        float fovY = VoxelFarPlane.fovYFromM11(base.m11());
+        float far = farPlane(boardSize);
+        return new Matrix4f().perspective(fovY, aspect, VoxelFarPlane.NEAR_PLANE, far);
+    }
+
+    /** 远景的远裁剪面：至少 2048 格，1024 盘要 2150 格才装得下对角线。 */
+    public static float farPlane(int boardSize) {
+        return VoxelFarPlane.farPlane(boardSize);
+    }
+
+    /** 把任意投影换成远景专用投影；没有网格时原样返回。 */
+    public static Matrix4f wideProjection(Matrix4f base) {
+        FarTerrainMap map = ready;
+        if (map == null) {
+            return base;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        float aspect = (float) minecraft.getWindow().getWidth() / Math.max(1.0f, minecraft.getWindow().getHeight());
+        return farProjection(base, map.size(), aspect);
+    }
+
+    /** 画远景（老路径：直接画进主帧缓冲）。画之前换投影 + 关雾，画完恢复。 */
     public static void draw(RenderLevelStageEvent event) {
         FarTerrainMap map = ready;
         MeshUploader.MeshHandle[] handles = regionHandles;
@@ -130,39 +317,90 @@ public final class FarTerrainClient {
         // 事件给的是「只有相机旋转、没有平移」的视图矩阵，所以这里自己补上 -相机位置。
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+        // 远裁剪面、关雾都在 drawMeshes 里统一处理（两条渲染路径共用）。
         drawMeshes(modelView, event.getProjectionMatrix());
     }
 
     /**
-     * 用给定的视图/投影矩阵把远景网格画进<b>当前绑定的帧缓冲</b>。
+     * 用给定的视图/投影矩阵把远景网格画进<b>当前绑定的帧缓冲</b>，并保证画的时候雾是关的。
      *
-     * <p>拆出来是为了让像素风那条路（{@code SandboxPixelRenderer}）能先把远景画进低分辨率的
-     * 离屏缓冲再放大：它自己算好矩阵、自己换帧缓冲，其余（几何、剔除、绘制状态）完全不变。</p>
+     * <p>像素风那条路（{@code SandboxPixelRenderer}）也会调这里：它自己算矩阵、自己换帧缓冲，
+     * 其余（几何、绘制状态、关雾）完全一致。</p>
+     *
+     * <p>接缝毛边全在显卡里算（{@code worldbox:far_voxel}）：这里只把相机位置、过渡带区间、
+     * 下压量、海面位移这几个 uniform 传进去，几何一次上传再也不重建。着色器没加载成功时
+     * 退回原版 {@code position_color}（多出来的两个属性没人读，不碍事），只是没有毛边。</p>
      */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
         MeshUploader.MeshHandle[] handles = regionHandles;
-        if (handles == null) {
+        FarTerrainMap map = ready;
+        if (handles == null || map == null) {
             return;
         }
+        Matrix4f wide = wideProjection(projection);
+        FarDebugStats.farPlane = farPlane(map.size());
 
+        float oldFogStart = RenderSystem.getShaderFogStart();
+        float oldFogEnd = RenderSystem.getShaderFogEnd();
+        RenderSystem.setShaderFogStart(FOG_OFF);
+        RenderSystem.setShaderFogEnd(FOG_OFF + 1.0f);
+        FarDebugStats.fogStartDuringDraw = RenderSystem.getShaderFogStart();
+        FarDebugStats.fogEndDuringDraw = RenderSystem.getShaderFogEnd();
+
+        long start = System.nanoTime();
+        // 海面每帧都跟着相机水平位置走（向下取整），换成哪套着色器都一样
+        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        oceanCenterX = OceanPlane.centerFor(cameraPos.x);
+        oceanCenterZ = OceanPlane.centerFor(cameraPos.z);
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
+        // 全局投影也换成远景投影（与传给 drawWithShader 的一致）：有任何没显式传矩阵的绘制
+        // （比如调试线框）也不会被 512 格的老远裁剪面切掉。画完恢复。
+        Matrix4f previousProjection = RenderSystem.getProjectionMatrix();
+        RenderSystem.setProjectionMatrix(wide, VertexSorting.DISTANCE_TO_ORIGIN);
         try {
-            ShaderInstance shader = RenderSystem.getShader();
+            ShaderInstance shader = FarVoxelShaders.shader();
+            if (shader == null) {
+                shader = RenderSystem.getShader();
+            } else {
+                applyFarUniforms(shader);
+            }
             for (MeshUploader.MeshHandle handle : handles) {
                 if (handle != null) {
-                    UPLOADER.draw(handle, modelView, projection, shader);
+                    UPLOADER.draw(handle, modelView, wide, shader);
                 }
             }
             if (solidHandle != null) {
-                UPLOADER.draw(solidHandle, modelView, projection, shader);
+                UPLOADER.draw(solidHandle, modelView, wide, shader);
             }
-            if (voidHandle != null) {
-                UPLOADER.draw(voidHandle, modelView, projection, shader);
+            if (oceanHandle != null) {
+                // 海面几何建在原点，每帧靠模型矩阵挪到相机脚下（向下取整，不抖）
+                Matrix4f oceanView = new Matrix4f(modelView)
+                        .translate(oceanCenterX, 0.0f, oceanCenterZ);
+                UPLOADER.draw(oceanHandle, oceanView, wide, shader);
             }
         } finally {
             renderType.clearRenderState();
+            RenderSystem.setProjectionMatrix(previousProjection, VertexSorting.DISTANCE_TO_ORIGIN);
+            RenderSystem.setShaderFogStart(oldFogStart);
+            RenderSystem.setShaderFogEnd(oldFogEnd);
+            FarDebugStats.drawMicros = (System.nanoTime() - start) / 1000L;
         }
+    }
+
+    /** 把接缝与海面要的几个 uniform 塞进远景着色器（没登记的名字会静默忽略）。 */
+    private static void applyFarUniforms(ShaderInstance shader) {
+        Minecraft minecraft = Minecraft.getInstance();
+        Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
+        float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
+        shader.safeGetUniform("CameraXZ").set((float) cameraPos.x, (float) cameraPos.z);
+        shader.safeGetUniform("SeamStart").set(SeamMask.fadeStart(radius));
+        shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
+        shader.safeGetUniform("SinkDepth").set(SeamMask.SINK_DEPTH);
+        shader.safeGetUniform("OceanShift").set(oceanCenterX, oceanCenterZ);
+        float far = farPlane(ready == null ? 1024 : ready.size());
+        shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
+        shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
     }
 
     /**
@@ -197,9 +435,16 @@ public final class FarTerrainClient {
         heightmap = null;
         heightmapStamp = 0L;
         PENDING.set(null);
+        buildRequest++;
+        LOD.reset(VoxelLod.MIN_LOD);
+        requestedLod = -1;
+        requestedX0 = Integer.MIN_VALUE;
+        requestedZ0 = Integer.MIN_VALUE;
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
-        lastRadius = -1;
+        FarDebugStats.lod = -1;
+        FarDebugStats.hasMesh = false;
+        FarDebugStats.rebuildCount = 0;
     }
 
     private static void upload(FarTerrainMap map) {
@@ -210,15 +455,15 @@ public final class FarTerrainClient {
             handles[i] = UPLOADER.upload(map.region(i));
         }
         MeshUploader.MeshHandle solid = UPLOADER.upload(map.solid());
-        MeshUploader.MeshHandle voidPlane = UPLOADER.upload(map.voidPlane());
+        MeshUploader.MeshHandle ocean = UPLOADER.upload(map.ocean());
         regionHandles = handles;
         solidHandle = solid;
-        voidHandle = voidPlane;
+        oceanHandle = ocean;
         ready = map;
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
-        lastRadius = -1;
-        LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 侧壁 + 虚空，共 {} 四边形 / {} 顶点，上传 {} ms",
+        FarDebugStats.hasMesh = true;
+        LOGGER.info("[worldbox] 远景网格上显卡：{} 块区域 + 岩壁 + 海面，共 {} 四边形 / {} 顶点，上传 {} ms",
                 handles.length, map.quadCount(), map.vertexCount(), (System.nanoTime() - start) / 1_000_000L);
     }
 
@@ -233,68 +478,17 @@ public final class FarTerrainClient {
         if (solidHandle != null) {
             UPLOADER.close(solidHandle);
         }
-        if (voidHandle != null) {
-            UPLOADER.close(voidHandle);
+        if (oceanHandle != null) {
+            UPLOADER.close(oceanHandle);
         }
         regionHandles = null;
         solidHandle = null;
-        voidHandle = null;
+        oceanHandle = null;
         ready = null;
+        FarDebugStats.hasMesh = false;
     }
 
-    /**
-     * 按区块更新剔除标记：网格一次性建好，这里只换索引，<b>不重建几何</b>（G16）。
-     *
-     * <p>相机区块和渲染距离都没变就整个跳过 —— 大多数帧什么也不做。</p>
-     */
-    private static void updateCulling(Minecraft minecraft) {
-        FarTerrainMap map = ready;
-        MeshUploader.MeshHandle[] handles = regionHandles;
-        ClientLevel level = minecraft.level;
-        if (map == null || handles == null || level == null) {
-            return;
-        }
-        Camera camera = minecraft.gameRenderer.getMainCamera();
-        Vec3 cameraPos = camera.getPosition();
-        int cameraChunkX = Mth.floor(cameraPos.x) >> 4;
-        int cameraChunkZ = Mth.floor(cameraPos.z) >> 4;
-        int radius = Math.max(2, minecraft.options.getEffectiveRenderDistance());
-        if (cameraChunkX == lastCameraChunkX && cameraChunkZ == lastCameraChunkZ && radius == lastRadius) {
-            return;
-        }
-        lastCameraChunkX = cameraChunkX;
-        lastCameraChunkZ = cameraChunkZ;
-        lastRadius = radius;
-
-        int chunksPerSide = (map.size() + 15) / 16;
-        long start = System.nanoTime();
-        int[] dirty = map.updateVisibility(chunkId -> {
-            int chunkX = chunkId % chunksPerSide;
-            int chunkZ = chunkId / chunksPerSide;
-            // 渲染距离外的区块一定没加载，远景网格必须画；距离内已加载的区块由真方块负责，网格让位。
-            // （这里以前写反了：距离外返回 false 导致远处没网格，距离内 hasChunk 返回 true 导致
-            //   网格盖住脚下真方块。语义按 FarRegionMesh 类注释「真方块盖住的地方网格不再画」修正。）
-            if (Math.abs(chunkX - cameraChunkX) > radius || Math.abs(chunkZ - cameraChunkZ) > radius) {
-                return true;
-            }
-            return !level.getChunkSource().hasChunk(chunkX, chunkZ);
-        });
-        for (int regionIndex : dirty) {
-            FarRegionMesh region = map.region(regionIndex);
-            MeshUploader.MeshHandle handle = handles[regionIndex];
-            if (handle != null) {
-                UPLOADER.updateIndices(handle, region.buildIndices());
-            }
-        }
-        long millis = (System.nanoTime() - start) / 1_000_000L;
-        lastIndexRefreshMillis = millis;
-        if (dirty.length > 0) {
-            LOGGER.info("[worldbox] 远景网格剔除更新：{} 块区域换了索引，{} ms（网格构建次数 {}）",
-                    dirty.length, millis, FarTerrainMap.buildCount());
-        }
-    }
-
-    /** 上一次剔除刷新用了多少毫秒。 */
+    /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */
     public static long lastIndexRefreshMillis() {
         return lastIndexRefreshMillis;
     }

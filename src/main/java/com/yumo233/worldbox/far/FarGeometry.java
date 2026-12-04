@@ -18,17 +18,42 @@ public class FarGeometry {
     public final int[] colors;
     /** 每个四边形 4 个顶点下标，顺序是「俯视逆时针」：v00, v10, v11, v01。 */
     public final int[] quadVerts;
+    /**
+     * 每顶点所属「采样格」的中心水平坐标，每顶点 2 个 float（x, z，世界坐标）。
+     * 没有格子概念的几何（岩壁、底锥、海面）为 {@code null}。
+     */
+    public final float[] cellCenters;
+    /** 每顶点所属采样格的固定伪随机值（{@code [0,1)}），每顶点 1 个 float；同上可空。 */
+    public final float[] cellHashes;
 
     public FarGeometry(float[] positions, int[] colors, int[] quadVerts) {
+        this(positions, colors, quadVerts, null, null);
+    }
+
+    public FarGeometry(float[] positions, int[] colors, int[] quadVerts,
+                       float[] cellCenters, float[] cellHashes) {
         if (positions.length != colors.length * 3) {
             throw new IllegalArgumentException("位置数组长度不对：" + positions.length + "，顶点数 " + colors.length);
         }
         if (quadVerts.length % 4 != 0) {
             throw new IllegalArgumentException("四边形数组长度不是 4 的倍数：" + quadVerts.length);
         }
+        if (cellCenters != null && cellCenters.length != colors.length * 2) {
+            throw new IllegalArgumentException("格心数组长度不对：" + cellCenters.length + "，顶点数 " + colors.length);
+        }
+        if (cellHashes != null && cellHashes.length != colors.length) {
+            throw new IllegalArgumentException("格伪随机数组长度不对：" + cellHashes.length + "，顶点数 " + colors.length);
+        }
         this.positions = positions;
         this.colors = colors;
         this.quadVerts = quadVerts;
+        this.cellCenters = cellCenters;
+        this.cellHashes = cellHashes;
+    }
+
+    /** 这份几何是否带格子属性（远景地形要用显卡按格啃接缝）。 */
+    public boolean hasCells() {
+        return this.cellCenters != null && this.cellHashes != null;
     }
 
     public int vertexCount() {

@@ -245,8 +245,18 @@ public class SandboxGameTest {
         }
         helper.assertTrue(true, "/worldbox info 跑通了");
 
+        // 远景那两条也得能在没有网格的时候安全跑完（G29/G31 的读数是客户端写进 FarDebugStats 的）。
+        for (String command : new String[] { "/worldbox far lod", "/worldbox far info" }) {
+            try {
+                server.getCommands().performPrefixedCommand(source, command);
+            } catch (RuntimeException e) {
+                helper.fail(command + " 抛了异常：" + e);
+                return;
+            }
+        }
+
         // 子指令一个都不能少
-        for (String child : new String[] { "enter", "leave", "god", "info" }) {
+        for (String child : new String[] { "enter", "leave", "god", "info", "far" }) {
             boolean hasChild = root.getRoot().getChildren().stream()
                     .filter(node -> "worldbox".equals(node.getName()))
                     .anyMatch(node -> node.getChildren().stream().anyMatch(grandChild -> child.equals(grandChild.getName())));

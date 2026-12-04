@@ -9,6 +9,7 @@ import net.minecraft.server.packs.resources.ResourceProvider;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
+import com.yumo233.worldbox.far.VoxelBaseColors;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
@@ -38,7 +39,7 @@ public final class SandboxPixelLook {
      * 海床是唯一一处手调：最近色是 2，但压到 1（几乎黑）——海水本来就该是全图最深的一层，
      * 和森林同色会让海和陆地糊在一起。岩石只占四边形不到 2%，绿一点不影响读图。</p>
      */
-    public static final int[] TERRAIN_SLOTS = {1, 4, 3, 2, 3, 4};
+    public static final int[] TERRAIN_SLOTS = {1, 4, 3, 2, 3, 4, 0};
 
     /**
      * 每类地形允许抖动到的槽位窗口（闭区间），下标同 {@link #TERRAIN_SLOTS}。
@@ -51,8 +52,8 @@ public final class SandboxPixelLook {
      * </ul>
      * <p>代价：沙滩和雪在 Moss 里同色（都是米白）。要分开得自建一套调色板，见报告的「这条路的边界」。</p>
      */
-    public static final int[] TERRAIN_SLOT_LO = {0, 4, 2, 1, 2, 4};
-    public static final int[] TERRAIN_SLOT_HI = {1, 4, 3, 2, 3, 4};
+    public static final int[] TERRAIN_SLOT_LO = {0, 4, 2, 1, 2, 4, 0};
+    public static final int[] TERRAIN_SLOT_HI = {1, 4, 3, 2, 3, 4, 0};
 
     /** 可用槽位上限：Moss 的 5..7 是红色点缀，用在沙盘上会把亮沙抖成暗红，所以只用 0..4。 */
     public static final int RAMP_MAX = 4;
@@ -87,10 +88,10 @@ public final class SandboxPixelLook {
     public static final float[] LADDER = {0.0f, 0.5f, 1.0f};
 
     /** 地形色号的名字，只用于日志（{@link TerrainPalette} 没给名字表，不想为日志改它）。 */
-    public static final String[] TERRAIN_NAMES = {"SEABED", "SAND", "GRASS", "FOREST", "ROCK", "SNOW"};
+    public static final String[] TERRAIN_NAMES = {"SEABED", "SAND", "GRASS", "FOREST", "ROCK", "SNOW", "WATER"};
 
     /** 着色器里地形色数组的定长。 */
-    public static final int MAX_TERRAIN = 6;
+    public static final int MAX_TERRAIN = 7;
     /** 着色器里调色板色数组的定长。 */
     public static final int MAX_TONE = 8;
 
@@ -119,15 +120,15 @@ public final class SandboxPixelLook {
         log("选中调色板 {}：{}", chosen.name(), hexList(chosen));
         log("地形槽位 {}", slotList());
         log("槽位窗口 {}", windowList());
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
-            int rgb = terrainRgb(i);
+        for (int i = 0; i < MAX_TERRAIN; i++) {
+            int rgb = pixelRgb(i);
             int nearest = nearestSlot(chosen, rgb);
             log("地形 {} #{} -> 槽 {}（最近槽 {}）{}", TERRAIN_NAMES[i], String.format(Locale.ROOT, "%06X", rgb),
                     TERRAIN_SLOTS[i], nearest, nearest == TERRAIN_SLOTS[i] ? "" : "← 手调的，不是最近色");
         }
         // 自检：拿每个地形的原色跑一遍 toneIndex，看抖动前的落点是否合理（报告里要用）
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
-            int rgb = terrainRgb(i);
+        for (int i = 0; i < MAX_TERRAIN; i++) {
+            int rgb = pixelRgb(i);
             float r = ((rgb >> 16) & 0xFF) / 255.0f;
             float g = ((rgb >> 8) & 0xFF) / 255.0f;
             float b = (rgb & 0xFF) / 255.0f;
@@ -171,8 +172,8 @@ public final class SandboxPixelLook {
 
         float[] terrainColors = new float[MAX_TERRAIN * 3];
         float[] terrainSlots = new float[MAX_TERRAIN];
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
-            int rgb = terrainRgb(i);
+        for (int i = 0; i < MAX_TERRAIN; i++) {
+            int rgb = pixelRgb(i);
             terrainColors[i * 3] = ((rgb >> 16) & 0xFF) / 255.0f;
             terrainColors[i * 3 + 1] = ((rgb >> 8) & 0xFF) / 255.0f;
             terrainColors[i * 3 + 2] = (rgb & 0xFF) / 255.0f;
@@ -180,21 +181,29 @@ public final class SandboxPixelLook {
         }
         shader.safeGetUniform("TerrainColors").set(terrainColors);
         shader.safeGetUniform("TerrainSlots").set(terrainSlots);
-        shader.safeGetUniform("TerrainCount").set(TerrainPalette.COUNT);
+        shader.safeGetUniform("TerrainCount").set(MAX_TERRAIN);
 
         // 抖动窗口：每类地形能抖到哪几格，见 TERRAIN_SLOT_LO/HI
         float[] slotLo = new float[MAX_TERRAIN];
         float[] slotHi = new float[MAX_TERRAIN];
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
+        for (int i = 0; i < MAX_TERRAIN; i++) {
             slotLo[i] = TERRAIN_SLOT_LO[i];
             slotHi[i] = TERRAIN_SLOT_HI[i];
         }
+        // 海面不落调色板（Moss 没蓝），单独灌两档蓝
+        shader.safeGetUniform("SeaIndex").set(TerrainPalette.COUNT);
+        int sea = VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+        float sr = ((sea >> 16) & 0xFF) / 255.0f;
+        float sg = ((sea >> 8) & 0xFF) / 255.0f;
+        float sb = (sea & 0xFF) / 255.0f;
+        shader.safeGetUniform("SeaLight").set(sr, sg, sb);
+        shader.safeGetUniform("SeaDark").set(sr * 0.62f, sg * 0.62f, sb * 0.62f);
         shader.safeGetUniform("TerrainSlotLo").set(slotLo);
         shader.safeGetUniform("TerrainSlotHi").set(slotHi);
 
         // 灌进去的值打到日志：G21/G22 排查时先确认 GPU 真拿到了这些数
         StringBuilder fed = new StringBuilder();
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
+        for (int i = 0; i < MAX_TERRAIN; i++) {
             fed.append(i == 0 ? "" : " ").append(TERRAIN_NAMES[i]).append('=')
                     .append(String.format(Locale.ROOT, "%.3f/%.3f/%.3f", terrainColors[i * 3],
                             terrainColors[i * 3 + 1], terrainColors[i * 3 + 2]));
@@ -213,8 +222,8 @@ public final class SandboxPixelLook {
         float shade = 0.0f;
         if (len >= 0.02f) {
             float bestDot = -2.0f;
-            for (int i = 0; i < TerrainPalette.COUNT; i++) {
-                int rgb = terrainRgb(i);
+            for (int i = 0; i < MAX_TERRAIN; i++) {
+                int rgb = pixelRgb(i);
                 float br = ((rgb >> 16) & 0xFF) / 255.0f;
                 float bg = ((rgb >> 8) & 0xFF) / 255.0f;
                 float bb = (rgb & 0xFF) / 255.0f;
@@ -250,7 +259,20 @@ public final class SandboxPixelLook {
 
     /** 地形色号的 {@code 0xRRGGBB}。 */
     public static int terrainRgb(int index) {
-        return TerrainPalette.rgb(TerrainPalette.color(index));
+        return VoxelBaseColors.rgb(VoxelBaseColors.color(index));
+    }
+
+    /**
+     * 像素风「分类基色」表的第 {@code index} 项：前 {@link TerrainPalette#COUNT} 项是地形色号，
+     * 第 6 项是海面（{@link VoxelBaseColors#WATER}，原版图上色）。
+     *
+     * <p>单列一项是因为海面是<b>整块平面</b>，面积大得离谱：按颜色方向归类时它会被最近的雪/沙
+     * 吃掉（水蓝和冰白的夹角只有 20°），落成满屏米白，看起来像一片沙原。给它独立一档、落到
+     * 深色槽，海才读得出来。</p>
+     */
+    public static int pixelRgb(int index) {
+        return index < TerrainPalette.COUNT ? terrainRgb(index)
+                : VoxelBaseColors.rgb(VoxelBaseColors.WATER);
     }
 
     /** 一套调色板到地形六色的配色距离和，越小越贴。 */
@@ -300,7 +322,7 @@ public final class SandboxPixelLook {
 
     private static String slotList() {
         StringBuilder builder = new StringBuilder("{");
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
+        for (int i = 0; i < MAX_TERRAIN; i++) {
             if (i > 0) {
                 builder.append(", ");
             }
@@ -311,7 +333,7 @@ public final class SandboxPixelLook {
 
     private static String windowList() {
         StringBuilder builder = new StringBuilder("{");
-        for (int i = 0; i < TerrainPalette.COUNT; i++) {
+        for (int i = 0; i < MAX_TERRAIN; i++) {
             if (i > 0) {
                 builder.append(", ");
             }
