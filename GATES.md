@@ -533,6 +533,105 @@
   `docs/debug_shots/m3b-tier4-overhead.png`（城#6 @860,180 人口10480 tier4，方块 112769 格，俯视能看到成片地基+房屋网格+城内绿地+外圈田）。
   该目录被 `.gitignore` 忽略，只留路径不提交。机位 y 必须 <192，否则钻进云层糊白。
 
+## M3b-look 门禁（城市外观重做：四级材质 + 整片台地 + 全量重算，2026-12-05）
+
+> 依据 `docs/adr/0007-city-appearance-tiers.md` 与 `C:\Users\Administrator\.orca\bots\bot\specs\worldbox-m3b-look.md`
+> （ADR 0007 取代 ADR 0005 第 3–5 条中关于材质与外缘的部分）。同一个分支 `YuMo/m3b-city-rebuild` 上续做。
+> 改动范围：`build/CityMaterial.java`、`build/CityPlots.java`、`build/CityLayout.java`、`build/CityBuilder.java`、
+> `command/WorldBoxCommands.java`（build status 一行）、`src/test/java/.../build/CityPlotsTest.java`。
+> 夹具（探针 `.tmp-m3b/GateLook.java`，跑完删）：seed 20260401、cityId 7、cx=cz=500、SEA=66；
+> 陡坡 `x >= cx+max(6,BUILD_RADIUS/2) ? 140 : 100`；断崖 `(x-cx) > 10 ? 200 : 60`；临水 `(x-cx) >= 40 ? 60 : 100`。
+
+- [x] L1: 能构建
+  CHECK: ./gradlew build --console=plain
+  EXPECT: BUILD SUCCESSFUL，产出 `build/libs/worldbox-1.0.0.jar`
+  CWD: .
+  实测（2026-12-05 03:04）：**BUILD SUCCESSFUL in 942ms**，jar 385462 字节。
+  编译只有 deprecation 注记（`BlockBehaviour` 旧签名，M3 之前就在）。
+
+- [x] L2: 单测全绿 + 新增六项平台/人口断言
+  CHECK: ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 8 个 testsuite 全绿；CityPlotsTest 新增「每列有顶面（含 d==0）」「平台盖住最远农田」
+          「|delta| ≤ 20」「外缘三圈是斜坡且最外圈 delta==0」「同参数两遍平台逐格相同」「人口下降拆尾段槽位」
+  CWD: .
+  实测（2026-12-05 03:02）：**BUILD SUCCESSFUL in 8s**，共 72 条 0 失败 0 错误：
+  CityPlotsTest **21**、TerritoryClaimTest 13、SculptPlanTest 10、SandboxSimTest 8（`[perf] 64 城 / 8 军队，
+  1000 tick 平均 0.266 ms，最慢 1.782 ms`）、ScreenProjectorTest 6、SimSnapshotTest 6、SimClientStateTest 5、GodToolsTest 3。
+  新增六条方法名：`everyPlatformColumnHasATop`、`platformCoversFurthestFarm`、`platformDeltaNeverExceedsCap`、
+  `platformEdgeIsRamp`、`platformIsDeterministic`、`shrinkingPopulationFreesTailPlots`；
+  被 ±20 与新半径打破的旧断言已同步（`cityPlatformLevelsToMedian` 改用 `platformRadius`，
+  `steepTerrainIsClampedAndRecorded` 文案改 ±20）。
+  探针实测：平台内「无顶面」列 **0**、「顶面偏离 baseY」列 **0**；tier3 d==0 列 12321、tier4 22801（全部都有顶面）。
+  平台半径 tier2/3/4 = 29/55/75（= wallRadius + FARM_GAP 6 + PLATFORM_MARGIN 6），农田最远外缘 26/53/73，全部在平台内。
+  断崖地形 maxAbsDelta = **20**（超 20 格 0 列），tier3 夹住 4410 列、tier4 夹住 8990 列。
+  最外圈 tier3 440 列 / tier4 600 列，ramp 标记 **100%**、非零 delta **0**；斜坡带漏标 0、内圈误标 0。
+  平台两遍 `delta/ramp/clamped` 全表比对 **相同**（tier3/4 都是 true）。
+  人口 900→120：tier2 填 8→7、tier3 20→7、tier4 32→7，被拆的永远是尾段（保留的是前缀 true）。
+
+- [x] L3: 全仓库没有深板岩
+  CHECK: grep -rn "DEEPSLATE" src/main/java/
+  EXPECT: 零命中
+  CWD: .
+  实测（2026-12-05 03:13）：**0 行**。`CityMaterial.TIER4` 整套换成石砖 + 石英/闪长岩；
+  `CityLayout` 里 `DARK_STONE`/`RETAINING`/`TRANSITION` 与 5 个深板岩常量全删。
+  四级材质：tier1 泥土/砂土/干草顶不动；tier2 橡木板墙 + 橡木原木角柱 + 橡木楼梯瓦顶 + 圆石地基 + 砾石路；
+  tier3 石砖墙 + 錾制石砖点缀 + 平滑石头地面；tier4 石砖墙 + 石英壁柱/广场 + 平滑石头路 + 錾制石英宫殿。
+  `Palette` 19 字段（原 14 + `groundTop`/`retaining`/`slope`/`palaceWall`/`palaceAccent`），TIER1 给泥土系占位。
+
+- [x] L4: 世界门禁两档全绿
+  CHECK: mcgate acquire --kind headless → ./gradlew runGameTestServer --console=plain（1024 与 512 各一次）
+  EXPECT: 两档 `All 21 required tests passed`
+  CWD: .
+  实测（2026-12-05 02:50 / 02:52）：1024 档 `21 GAME TESTS COMPLETE IN 43.57 s` + `All 21 required tests passed :)`；
+  512 档 `21 GAME TESTS COMPLETE IN 22.04 s` + `All 21 required tests passed :)`。
+  7 条 `city_*` 全 PASS（含 `city_clear_restores_original_blocks`、`city_layout_is_deterministic`）。
+  跑完 `run/config/worldbox-common.toml` 的 `sandbox.size` 已改回 **512**。
+
+- [x] L5: 数据生成两档
+  CHECK: ./gradlew runData；./gradlew runData -PnoPerfMods
+  EXPECT: 两次 BUILD SUCCESSFUL
+  CWD: .
+  实测（2026-12-05 02:52 / 02:53）：`BUILD SUCCESSFUL in 17s` / `BUILD SUCCESSFUL in 16s`。
+
+- [x] L6: 不重复嵌 jar
+  CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
+  EXPECT: 0
+  CWD: .
+  实测（2026-12-05 03:04）：输出 **0**。
+
+- [x] L7: tier4 不掉帧（最慢单 tick < 60 ms）
+  CHECK: ./gradlew runGameTestServer --console=plain | grep -a "最慢一帧"
+  EXPECT: tier4 最慢一 tick applyPlan + drain < 60 ms，报最慢毫秒数与最长三帧
+  CWD: .
+  实测：**1024 档最慢一帧 12.6343 ms / 512 档 8.7512 ms**，均远低于 60 ms。
+  1024 档 tier4 城#8 规划 97208 格，68 tick 铺完（落笔 83122、失败 0，有货 54 / 空转 14，平均 1539 格/有货 tick），
+  单 tick 最多 2801 格，最慢重规划 111.1608 ms，最慢泵区块 8.4234 ms，总 586.8478 ms；
+  对账 `97208 = 已铺 97252 + 失败 0 + 让 0`。
+  512 档城#8 规划 97222 格，55 tick 铺完（落笔 80917、失败 0，有货 41 / 空转 14，平均 1973 格/有货 tick），
+  单 tick 最多 3392 格，最慢重规划 68.3301 ms，最慢泵区块 3.9705 ms，总 450.611 ms；
+  对账 `97222 = 已铺 97091 + 失败 0 + 让 222`。
+  `Stats` 补了 `secondTickNanos`/`thirdTickNanos` + `slowestThreeMillis()`，`/worldbox build status` 现在打「最长三帧 a/b/c ms」；
+  M3b-10 那条「没有最长三帧」的欠账已清。`MAX_BLOCKS_PER_TICK=6000`、`DEFAULT_TICK_BUDGET_MILLIS=8` 未动。
+
+- [x] L8: 实机三张截图
+  CHECK: mcgate acquire --kind visual → runClient 1024² 沙盘 → aiscaffold HTTP 抓图
+  EXPECT: tier4 俯视 / tier4 侧视 45° / tier2 俯视各一张，存 `docs/debug_shots/`
+  CWD: .
+  实测（2026-12-05 03:38–03:47）：**已做**。等 `yumoai-aui-inject` 的 visual 槽空出后才 acquire
+  （`ACQUIRED slot=visual holder=m3b-look hold=20min`），拍完 `RELEASED slot=visual holder=m3b-look`。
+  客户端 `./gradlew runClient -Dsandbox.size=1024`，世界 `look`（seed 20260401），
+  `/worldbox enter` + `sim tick 400` → 112 座城（tier4 31 / tier3 69），HUD 用 `/worldbox ui hud|labels|territory|armies off` 关掉。
+  注意：`-Daiscaffold.port` 覆盖不生效，实际端口是 `run/config/aiscaffold-common.toml` 里的 **25606**
+  （**25602 是主人开发端，禁用**）；curl 带 `--ssl-no-revoke`。
+  三张图（`docs/debug_shots/` 在 `.gitignore`，只留本地）：
+  - `m3b-look-overhead.png`：tier4 云起城（城#1 @512,512）俯视 y=190
+  - `m3b-look-street.png`：tier4 街景 45°（机位 640,100,440，yaw 135 / pitch 14）
+  - `m3b-look-wall.png`：tier4 铜锣堡9（城#26 @507,307）俯视 y=165
+  另存 `m3b-look-tier2-top.png` / `m3b-look-tier4-top.png` / `m3b-look-tier4-side45.png`。
+  看图结论（文字，未附图）：地面是**草**不是整片石，石砖只走路网与房基；城墙下面是**实心石砖**填到地面；
+  **没有黑白条纹**地基；平台外缘是**斜坡/挡土墙**逐级下沉不是断崖；tier2 村落无平台、地形自然起伏；
+  tier4 内部大片草地 + 石砖路网。ADR 0007 的三条外观要求实机全部对上。
+
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
 
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"

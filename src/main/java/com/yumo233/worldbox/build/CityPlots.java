@@ -34,8 +34,12 @@ public final class CityPlots {
 
     public static final int WALL_RING_GAP = 4;
     public static final int FARM_GAP = 6;
-    /** 垫平每列最多填/削多少格。 */
-    public static final int PLATFORM_DELTA_CAP = 12;
+    /** 平台半径相对城墙外扩的余量：平台要把城墙和农田都包进来（ADR 0007）。 */
+    public static final int PLATFORM_MARGIN = 6;
+    /** 平台外缘做几圈下坡接回原始地形。 */
+    public static final int PLATFORM_RAMP_RINGS = 3;
+    /** 垫平每列最多填/削多少格（M3b-look 从 12 放宽到 20，超出的列改挡土墙）。 */
+    public static final int PLATFORM_DELTA_CAP = 20;
     /** 水位（{@code SandboxParams.SEA_LEVEL}）。临水的宅基地改 DOCK。 */
     public static final int WATER_LEVEL = 66;
     /** 一座城最多几座附属建筑。 */
@@ -229,7 +233,8 @@ public final class CityPlots {
      * 一张垫平方块表：{@code delta[dx][dz]} 是相对 {@code baseY} 的填削量（正填负削）。
      * 表格覆盖 {@code [minX, minX+size)} × {@code [minZ, minZ+size)}。
      */
-    public record PlatformSpec(int baseY, int[][] delta, boolean[][] clamped, int minX, int minZ, int size) {
+    public record PlatformSpec(int baseY, int[][] delta, boolean[][] clamped, int minX, int minZ, int size,
+                               boolean[][] ramp) {
         public int deltaAt(int x, int z) {
             int dx = x - minX;
             int dz = z - minZ;
@@ -252,25 +257,71 @@ public final class CityPlots {
             return clamped[dx][dz];
         }
 
+        /** 这一列是不是外缘斜坡（斜坡用碎石铺，不是草顶）。 */
+        public boolean rampAt(int x, int z) {
+            int dx = x - minX;
+            int dz = z - minZ;
+            if (dx < 0 || dz < 0 || dx >= size || dz >= size) {
+                return false;
+            }
+            return ramp[dx][dz];
+        }
+
         /** 垫平之后这一列的「第一格空气」高度。 */
         public int levelAt(int x, int z, int rawGround) {
             return rawGround + deltaAt(x, z);
         }
+
+        /** 这一列的施工单：原始地面 {@code raw} 之上填到 {@code raw + delta}。 */
+        public ColumnPlan columnAt(int x, int z, int rawGround) {
+            int d = deltaAt(x, z);
+            return new ColumnPlan(x, z, rawGround + d, rawGround, rampAt(x, z), clampedAt(x, z));
+        }
+
+        /**
+         * 平台范围内<strong>每一列</strong>的施工单，一格不漏（含 {@code delta == 0} 的列，
+         * 那些列也必须盖顶面）。顺序按行优先，确定性。
+         */
+        public List<ColumnPlan> columns(Height terrain) {
+            List<ColumnPlan> out = new ArrayList<>(size * size);
+            for (int dz = 0; dz < size; dz++) {
+                for (int dx = 0; dx < size; dx++) {
+                    int x = minX + dx;
+                    int z = minZ + dz;
+                    out.add(columnAt(x, z, terrain.groundY(x, z)));
+                }
+            }
+            return out;
+        }
     }
 
     /**
-     * 生成垫平平台：只有 tier3/tier4 有，范围是半径 {@code BUILD_RADIUS[tier]} 的方形。
+     * 平台内一列的施工单：{@code topY} 是顶面所在层（草顶/斜坡），{@code fillFromY} 是填充起始层
+     * （往下填到 {@code topY - 1}）；{@code delta == 0} 的列同样有顶面，{@code fillFromY == topY}。
+     */
+    public record ColumnPlan(int x, int z, int topY, int fillFromY, boolean ramp, boolean clamped) {}
+
+    /**
+     * 平台半径：把城墙（{@code wallRadius}）和农田（最远外缘 {@code wallRadius + FARM_GAP + 9}）
+     * 都包进来，是方形平台的半边长（ADR 0007 定的 {@code wallRadius + FARM_GAP + 6}）。
+     */
+    public static int platformRadius(int tier) {
+        return wallRadius(tier) + FARM_GAP + PLATFORM_MARGIN;
+    }
+
+    /**
+     * 生成垫平平台：只有 tier3/tier4 有，范围是半径 {@link #platformRadius(int)} 的方形。
      *
-     * <p>标高取范围内地面标高的<strong>中位数</strong>；每列填削都夹在 ±12 格内，
-     * 夹到边界的列在 {@code clamped} 里记 true（这些列垫不平，交给附属建筑处理）。
-     * 最外一圈完全不动、次外圈只垫一半，再用碎石盖顶做出 1~2 格自然过渡。</p>
+     * <p>标高取范围内地面标高的<strong>中位数</strong>；每列填削都夹在 ±{@link #PLATFORM_DELTA_CAP} 格内，
+     * 夹到边界的列在 {@code clamped} 里记 true（这些列改挡土墙/附属建筑处理）。
+     * 最外 {@link #PLATFORM_RAMP_RINGS} 圈是斜坡：按地形落差逐级递减，接到原始地形为止。</p>
      */
     public static PlatformSpec platform(int tier, int cx, int cz, Height terrain, int seaLevel) {
         int t = clampTier(tier);
         if (t < 3) {
             return null;
         }
-        int r = BUILD_RADIUS[t];
+        int r = platformRadius(t);
         int size = 2 * r + 1;
         int minX = cx - r;
         int minZ = cz - r;
@@ -284,19 +335,24 @@ public final class CityPlots {
         Arrays.sort(sorted);
         int baseY = sorted[sorted.length / 2];
 
+        int maxRing = Math.max(1, r - PLATFORM_RAMP_RINGS);
         int[][] delta = new int[size][size];
         boolean[][] clamped = new boolean[size][size];
+        boolean[][] ramp = new boolean[size][size];
         for (int dz = 0; dz < size; dz++) {
             for (int dx = 0; dx < size; dx++) {
                 int raw = heights[dz * size + dx];
                 int want = baseY - raw;
                 int cheb = Math.max(Math.abs(dx - r), Math.abs(dz - r));
-                if (cheb == r) {
-                    delta[dx][dz] = 0;
+                if (cheb > maxRing) {
+                    // 外缘斜坡：最外一圈完全不动，往里每圈补一段，形成逐级下沉的碎石坡接回地形。
+                    int depth = r - cheb;                       // 0..PLATFORM_RAMP_RINGS-1
+                    int span = PLATFORM_RAMP_RINGS + 1;
+                    int step = want * depth / span;
+                    // 斜坡也不许超 ±CAP，否则「逐级」变成断崖。
+                    delta[dx][dz] = Math.max(-PLATFORM_DELTA_CAP, Math.min(PLATFORM_DELTA_CAP, step));
+                    ramp[dx][dz] = true;
                     continue;
-                }
-                if (cheb == r - 1) {
-                    want = want / 2;
                 }
                 if (want > PLATFORM_DELTA_CAP) {
                     want = PLATFORM_DELTA_CAP;
@@ -308,7 +364,7 @@ public final class CityPlots {
                 delta[dx][dz] = want;
             }
         }
-        return new PlatformSpec(baseY, delta, clamped, minX, minZ, size);
+        return new PlatformSpec(baseY, delta, clamped, minX, minZ, size, ramp);
     }
 
     private static int clampGround(int y, int seaLevel) {
@@ -452,21 +508,90 @@ public final class CityPlots {
 
     /** 新增方块：y 升序（自下而上），同一层按坐标定序，保证两遍顺序一模一样。 */
     public static void sortBottomUp(long[] positions, int count) {
-        countingSort(positions, count, true);
+        countingSortRange(positions, 0, count, true);
     }
 
     /** 拆除方块：y 降序（自上而下，先屋顶后地基）。 */
     public static void sortTopDown(long[] positions, int count) {
-        countingSort(positions, count, false);
+        countingSortRange(positions, 0, count, false);
     }
 
-    private static void countingSort(long[] positions, int count, boolean ascending) {
+    /** 打包坐标里取 x（{@code x:26 | z:26 | y:12}，x 在最高 26 位且带符号）。 */
+    public static int packedX(long packed) {
+        return (int) (packed >> 38);
+    }
+
+    /** 打包坐标里取 z（中间 26 位，带符号）。 */
+    public static int packedZ(long packed) {
+        return (int) (packed << 26 >> 38);
+    }
+
+    /** 到城市中心的切比雪夫距离（方形环号），施工按这个从小往大扫。 */
+    public static int ring(long packed, int cx, int cz) {
+        return Math.max(Math.abs(packedX(packed) - cx), Math.abs(packedZ(packed) - cz));
+    }
+
+    /**
+     * 新增方块排序：按到中心的切比雪夫距离升序，同一环内 y 升序。
+     *
+     * <p>这是 M3b-look 定的施工观感：从城市中心往外一圈圈长出来，而不是按 x 横扫
+     * （后者在实机里看着像「水平打印」）。</p>
+     */
+    public static void sortByRingBottomUp(long[] positions, int count, int cx, int cz) {
+        sortByRing(positions, count, cx, cz, true);
+    }
+
+    /** 拆除方块排序：按到中心的切比雪夫距离升序，同一环内 y 降序（先屋顶后地基）。 */
+    public static void sortByRingTopDown(long[] positions, int count, int cx, int cz) {
+        sortByRing(positions, count, cx, cz, false);
+    }
+
+    private static void sortByRing(long[] positions, int count, int cx, int cz, boolean bottomUp) {
+        if (count <= 1) {
+            return;
+        }
+        int maxRing = 0;
+        int[] rings = new int[count];
+        for (int i = 0; i < count; i++) {
+            int r = ring(positions[i], cx, cz);
+            rings[i] = r;
+            if (r > maxRing) {
+                maxRing = r;
+            }
+        }
+        int[] counts = new int[maxRing + 1];
+        for (int i = 0; i < count; i++) {
+            counts[rings[i]]++;
+        }
+        int[] starts = new int[maxRing + 1];
+        int acc = 0;
+        for (int r = 0; r <= maxRing; r++) {
+            starts[r] = acc;
+            acc += counts[r];
+        }
+        int[] cursor = starts.clone();
+        long[] out = new long[count];
+        for (int i = 0; i < count; i++) {
+            out[cursor[rings[i]]++] = positions[i];
+        }
+        System.arraycopy(out, 0, positions, 0, count);
+        for (int r = 0; r <= maxRing; r++) {
+            int from = starts[r];
+            int to = from + counts[r];
+            if (to - from > 1) {
+                countingSortRange(positions, from, to, bottomUp);
+            }
+        }
+    }
+
+    private static void countingSortRange(long[] positions, int from, int to, boolean ascending) {
+        int count = to - from;
         if (count <= 1) {
             return;
         }
         int[] counts = new int[256];
-        for (int i = 0; i < count; i++) {
-            counts[packedY(positions[i])]++;
+        for (int i = from; i < to; i++) {
+            counts[packedY(positions[i]) & 0xFF]++;
         }
         int[] starts = new int[256];
         int acc = 0;
@@ -475,24 +600,24 @@ public final class CityPlots {
             acc += counts[y];
         }
         long[] out = new long[count];
-        for (int i = 0; i < count; i++) {
-            int y = packedY(positions[i]);
+        for (int i = from; i < to; i++) {
+            int y = packedY(positions[i]) & 0xFF;
             out[starts[y]++] = positions[i];
         }
-        int from = 0;
+        int cursor = 0;
         for (int y = 0; y < 256; y++) {
-            int to = from + counts[y];
-            if (to - from > 1) {
-                Arrays.sort(out, from, to);
+            int end = cursor + counts[y];
+            if (end - cursor > 1) {
+                Arrays.sort(out, cursor, end);
             }
-            from = to;
+            cursor = end;
         }
         if (ascending) {
-            System.arraycopy(out, 0, positions, 0, count);
+            System.arraycopy(out, 0, positions, from, count);
             return;
         }
         for (int i = 0; i < count; i++) {
-            positions[i] = out[count - 1 - i];
+            positions[from + i] = out[count - 1 - i];
         }
     }
 

@@ -122,9 +122,19 @@ public final class CityBuilder {
 
     // ---------------------------------------------------------------- 对外 API
 
+    /**
+     * 运行统计。{@code maxTickNanos} 是最慢的一帧，{@code secondTickNanos}/{@code thirdTickNanos}
+     * 是第二、第三慢的帧（M3b-10 要的「最长三帧」），单位都是纳秒。
+     */
     public record Stats(int trackedCities, int queued, long totalApplied, int lastTickApplied,
                         int maxTickApplied, long lastTickNanos, long maxTickNanos, long maxReplanNanos,
-                        int ticks, int plannedBlocks) {}
+                        int ticks, int plannedBlocks, long secondTickNanos, long thirdTickNanos) {
+        /** 最长三帧（毫秒），降序，不足三帧时补 0。 */
+        public double[] slowestThreeMillis() {
+            return new double[] {maxTickNanos / 1_000_000.0, secondTickNanos / 1_000_000.0,
+                    thirdTickNanos / 1_000_000.0};
+        }
+    }
 
     /** 跑一帧对账 + 铺方块。测试直接调这个，不用等服务器 tick。 */
     public static Stats tick(MinecraftServer server, ServerLevel sandbox, SandboxSim sim) {
@@ -191,7 +201,14 @@ public final class CityBuilder {
             state.maxApplied = applied;
         }
         if (nanos > state.maxNanos) {
+            state.slowest3 = state.slowest2;
+            state.slowest2 = state.maxNanos;
             state.maxNanos = nanos;
+        } else if (nanos > state.slowest2) {
+            state.slowest3 = state.slowest2;
+            state.slowest2 = nanos;
+        } else if (nanos > state.slowest3) {
+            state.slowest3 = nanos;
         }
         int planned = 0;
         for (CityRecord rec : state.cities.values()) {
@@ -200,7 +217,8 @@ public final class CityBuilder {
             }
         }
         return new Stats(state.cities.size(), state.queue.size(), state.totalApplied, applied,
-                state.maxApplied, nanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned);
+                state.maxApplied, nanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned,
+                state.slowest2, state.slowest3);
     }
 
     public static void forceActive(MinecraftServer server, boolean value) {
@@ -242,7 +260,8 @@ public final class CityBuilder {
             }
         }
         return new Stats(state.cities.size(), state.queue.size(), state.totalApplied, state.lastApplied,
-                state.maxApplied, state.lastTickNanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned);
+                state.maxApplied, state.lastTickNanos, state.maxNanos, state.maxReplanNanos, state.ticks, planned,
+                state.slowest2, state.slowest3);
     }
 
     public static CityLayout.Plan planOf(MinecraftServer server, int cityId) {
@@ -384,8 +403,10 @@ public final class CityBuilder {
         } else {
             rec.terrain.ensureHalf(level, map, half);
         }
+        rec.centerX = city.x;
+        rec.centerZ = city.z;
         return CityLayout.plan(sim.seed(), city.id, city.x, city.z, city.tier, city.population, city.food,
-                size, seaLevel, rec.terrain, rec.plan == null ? 0 : rec.plan.filledEver());
+                size, seaLevel, rec.terrain);
     }
 
     /**
@@ -427,9 +448,9 @@ public final class CityBuilder {
                 removals[removalCount++] = pos;
             }
         }
-        // 拆除自上而下：屋顶 → 墙 → 地基。按 y 降序，同一层再用坐标定序，保证两遍完全一样。
+        // 拆除自上而下：从城市中心往外一圈圈拆，同一环内 y 降序（屋顶 → 墙 → 地基）。
         // 双格植物例外：下半先立、上半后立（见 orderRemovals）。
-        orderRemovals(rec.original, removals, removalCount);
+        orderRemovals(rec.original, removals, removalCount, rec.centerX, rec.centerZ);
         for (int i = 0; i < removalCount; i++) {
             long pos = removals[i];
             BlockState original = rec.original.get(pos);
@@ -454,8 +475,9 @@ public final class CityBuilder {
                 additions[additionCount++] = entry.getKey();
             }
         }
-        // 新增自下而上：地基 → 墙 → 屋顶。y 升序，同层按坐标定序。
-        CityPlots.sortBottomUp(additions, additionCount);
+        // 新增自下而上：从城市中心往外长（切比雪夫距离升序），同一环内 y 升序（地基 → 墙 → 屋顶）。
+        // 按 x 横扫在实机里看着像「水平打印」，M3b-look 换成按环推进。
+        CityPlots.sortByRingBottomUp(additions, additionCount, rec.centerX, rec.centerZ);
         int skippedOwner = 0;
         for (int i = 0; i < additionCount; i++) {
             long pos = additions[i];
@@ -480,8 +502,9 @@ public final class CityBuilder {
      * 任何一次邻居通知都会把它判成空气（见 {@code DoublePlantBlock.updateShape}）。
      * 所以同一株里把下半格挪到上半格前面去落地。
      */
-    private static void orderRemovals(Map<Long, BlockState> originals, long[] positions, int count) {
-        CityPlots.sortTopDown(positions, count);
+    private static void orderRemovals(Map<Long, BlockState> originals, long[] positions, int count,
+                                      int centerX, int centerZ) {
+        CityPlots.sortByRingTopDown(positions, count, centerX, centerZ);
         boolean hasUpper = false;
         for (int i = 0; i < count; i++) {
             BlockState state = originals.get(positions[i]);
@@ -526,13 +549,13 @@ public final class CityBuilder {
             return;
         }
         rec.version++;
-        // 拆城同样自上而下（屋顶 → 墙 → 地基），同层按坐标定序，两遍顺序一致。
+        // 拆城同样先从中心往外、同环内自上而下（屋顶 → 墙 → 地基），两遍顺序一致。
         long[] positions = new long[rec.original.size()];
         int positionCount = 0;
         for (long pos : rec.original.keySet()) {
             positions[positionCount++] = pos;
         }
-        orderRemovals(rec.original, positions, positionCount);
+        orderRemovals(rec.original, positions, positionCount, rec.centerX, rec.centerZ);
         int plants = 0;
         for (int i = 0; i < positionCount; i++) {
             long pos = positions[i];
@@ -845,6 +868,8 @@ public final class CityBuilder {
         int maxApplied;
         long lastTickNanos;
         long maxNanos;
+        long slowest2;
+        long slowest3;
         long maxReplanNanos;
         long totalApplied;
     }
@@ -855,6 +880,8 @@ public final class CityBuilder {
         final Map<Long, BlockState> original = new HashMap<>();
         CachedTerrain terrain;
         CityLayout.Plan plan;
+        int centerX;
+        int centerZ;
         long fingerprint = Long.MIN_VALUE;
         long version;
         int overlapped;

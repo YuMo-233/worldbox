@@ -511,10 +511,13 @@ public final class WorldBoxCommands {
     private static int buildStatus(CommandSourceStack source) {
         MinecraftServer server = source.getServer();
         CityBuilder.Stats st = CityBuilder.stats(server);
+        double[] slow = st.slowestThreeMillis();
         String text = String.format(Locale.ROOT,
-                "建造器：跟踪 %d 座城 · 排队 %d 格 · 已铺 %d 格 · 上一 tick 铺 %d 格（%d ms）· 已规划 %d 格 · 单 tick 上限 %d 格",
+                "建造器：跟踪 %d 座城 · 排队 %d 格 · 已铺 %d 格 · 上一 tick 铺 %d 格（%d ms）· 已规划 %d 格 · "
+                        + "单 tick 上限 %d 格 · 最长三帧 %.2f/%.2f/%.2f ms · 最慢重规划 %.2f ms",
                 st.trackedCities(), st.queued(), st.totalApplied(), st.lastTickApplied(),
-                st.lastTickNanos() / 1_000_000L, st.plannedBlocks(), CityBuilder.MAX_BLOCKS_PER_TICK);
+                st.lastTickNanos() / 1_000_000L, st.plannedBlocks(), CityBuilder.MAX_BLOCKS_PER_TICK,
+                slow[0], slow[1], slow[2], st.maxReplanNanos() / 1_000_000.0);
         WorldBoxMod.LOGGER.info("[worldbox] build status: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;

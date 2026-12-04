@@ -76,11 +76,6 @@ public final class CityLayout {
     private static final BlockState STONE_BRICKS = Blocks.STONE_BRICKS.defaultBlockState();
     private static final BlockState CHISELED_STONE_BRICKS = Blocks.CHISELED_STONE_BRICKS.defaultBlockState();
     private static final BlockState STONE_BRICK_STAIRS = Blocks.STONE_BRICK_STAIRS.defaultBlockState();
-    private static final BlockState DEEPSLATE_BRICKS = Blocks.DEEPSLATE_BRICKS.defaultBlockState();
-    private static final BlockState CHISELED_DEEPSLATE = Blocks.CHISELED_DEEPSLATE.defaultBlockState();
-    private static final BlockState POLISHED_DEEPSLATE = Blocks.POLISHED_DEEPSLATE.defaultBlockState();
-    private static final BlockState DEEPSLATE_TILES = Blocks.DEEPSLATE_TILES.defaultBlockState();
-    private static final BlockState DEEPSLATE_TILE_STAIRS = Blocks.DEEPSLATE_TILE_STAIRS.defaultBlockState();
     private static final BlockState GLASS = Blocks.GLASS.defaultBlockState();
     private static final BlockState GLASS_PANE = Blocks.GLASS_PANE.defaultBlockState();
     private static final BlockState COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState();
@@ -100,9 +95,6 @@ public final class CityLayout {
     private static final BlockState OAK_SLAB = Blocks.OAK_SLAB.defaultBlockState();
     private static final BlockState RAIL = Blocks.RAIL.defaultBlockState();
     private static final BlockState DEAD_BUSH = Blocks.DEAD_BUSH.defaultBlockState();
-    private static final BlockState DARK_STONE = Blocks.DEEPSLATE_BRICKS.defaultBlockState();
-    /** 平台外缘过渡：碎石 + 土坡（工单 §1.3「外缘 1~2 格自然过渡」）。 */
-    private static final BlockState TRANSITION = Blocks.GRAVEL.defaultBlockState();
 
     private CityLayout() {}
 
@@ -222,7 +214,7 @@ public final class CityLayout {
         }
     }
 
-    public record Plan(int cityId, int tier, int population, int plotsTotal, int filledPlots, int filledEver,
+    public record Plan(int cityId, int tier, int population, int plotsTotal, int filledPlots,
                        int gates, int towers, int farms, boolean planted, int clippedBlocks, int blockCount,
                        long fingerprint, Platform platform, List<Annex> annexes, List<FarmSlot> farmSlots,
                        Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings) {
@@ -234,9 +226,9 @@ public final class CityLayout {
             return index >= 0 && index < houses.size() ? houses.get(index) : null;
         }
 
-        /** 兼容旧调用点：这一版想填几个宅基地槽。 */
+        /** 兼容旧调用点：这一版想填几个宅基地槽（M3b-look 起就等于当前人口算出的 {@code filledPlots}）。 */
         public int housesRequested() {
-            return filledEver;
+            return filledPlots;
         }
 
         /** 兼容旧调用点：实际盖了几栋房。 */
@@ -249,20 +241,15 @@ public final class CityLayout {
      * 规划一座城。{@code terrain} 必须是「建城前的原始地形」，同一座城后续重规划要一直用同一份缓存，
      * 不能每 tick 重新读被我们自己改过的世界。
      */
-    public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
-                            int boardSize, int seaLevel, TerrainHeight terrain) {
-        return plan(seed, cityId, cityX, cityZ, tier, population, food, boardSize, seaLevel, terrain, 0);
-    }
-
     /**
-     * 同上，但带上「以前最多填过几个槽」：人口跌下来时不拆房，填过的槽只增不减。
-     *
-     * @param minFilledPlots 这座城历史上填到过的宅基地槽数（{@code 0} 表示没有历史）
+     * 规划一座城。M3b-look 起语义是「按当前 tier + 人口全量重算」：人口跌了就少盖几栋，
+     * 由 {@link CityBuilder} 拿新旧两份 Plan 做 diff 去拆（ADR 0007 作废了 ADR 0005
+     * 「人口跌不拆房」的单调机制）。
      */
     public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
-                            int boardSize, int seaLevel, TerrainHeight terrain, int minFilledPlots) {
+                            int boardSize, int seaLevel, TerrainHeight terrain) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
-                food, boardSize, seaLevel, terrain, Math.max(0, minFilledPlots));
+                food, boardSize, seaLevel, terrain);
         return builder.build();
     }
 
@@ -279,7 +266,6 @@ public final class CityLayout {
         final int boardSize;
         final int seaLevel;
         final TerrainHeight terrain;
-        final int minFilledPlots;
 
         final Map<Long, BlockState> blocks = new LinkedHashMap<>();
         final List<House> houses = new ArrayList<>();
@@ -295,7 +281,7 @@ public final class CityLayout {
         int towers;
 
         Builder(long seed, int cityId, int cx, int cz, int tier, int population, int food,
-                int boardSize, int seaLevel, TerrainHeight terrain, int minFilledPlots) {
+                int boardSize, int seaLevel, TerrainHeight terrain) {
             this.seed = seed;
             this.cityId = cityId;
             this.cx = cx;
@@ -306,7 +292,6 @@ public final class CityLayout {
             this.boardSize = boardSize;
             this.seaLevel = seaLevel;
             this.terrain = terrain;
-            this.minFilledPlots = minFilledPlots;
         }
 
         Plan build() {
@@ -314,15 +299,14 @@ public final class CityLayout {
             buildPlatform();
             int plazaFloor = buildPlaza();
             buildPalace(plazaFloor);
-            int wanted = Math.max(CityPlots.filledPlots(tier, population), minFilledPlots);
-            wanted = Math.min(CityPlots.HOUSE_CAP[tier], wanted);
+            int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
             buildHouses(wanted);
             buildRoads();
             buildWalls();
             buildFarms();
             buildAnnexes();
             long fp = fingerprint(tier, population, food);
-            return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted, wanted,
+            return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
                     gates, towers, farmSlots.size(), planted, clipped.size(), blocks.size(),
                     fp, platform, List.copyOf(annexes), List.copyOf(farmSlots),
                     Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings));
@@ -330,7 +314,18 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 平台（垫平）
 
-        /** tier3/tier4 把城墙内整片建成区垫成同一高度：低填高削，每列最多 ±12 格。 */
+        /**
+         * 垫平平台（ADR 0007）：tier3/tier4 把城墙 + 农田整片垫成同一高度。
+         *
+         * <ul>
+         *   <li>半径是 {@link CityPlots#platformRadius(int)}（把城墙和农田都包进来），不再只是 BUILD_RADIUS；</li>
+         *   <li>{@code d == 0} 的列也铺顶面，避免「填出来的石砖 + 原始草地」补丁布；</li>
+         *   <li>填方体同色不分层（删掉了原来每三夹一块深板岩的横条）；</li>
+         *   <li>顶面一律盖草，主路/广场/房巷由后面的建造步骤盖石；</li>
+         *   <li>±{@link CityPlots#PLATFORM_DELTA_CAP} 之外卡住的列，落差面立挡土墙；</li>
+         *   <li>水底下的列照常填到平台顶（堤岸直立）。</li>
+         * </ul>
+         */
         private void buildPlatform() {
             CityPlots.PlatformSpec spec = CityPlots.platform(tier, cx, cz, terrain::groundY, seaLevel);
             if (spec == null) {
@@ -339,52 +334,83 @@ public final class CityLayout {
             platformSpec = spec;
             int size = spec.size();
             int[][] delta = new int[size][size];
+            int[][] topY = new int[size][size];
+            CityMaterial.Palette palette = CityMaterial.of(tier);
+            BlockState fill = palette.foundation();
+            BlockState slope = palette.slope();
+            BlockState grassTop = palette.groundTop();
             for (int dz = 0; dz < size; dz++) {
                 for (int dx = 0; dx < size; dx++) {
                     int x = spec.minX() + dx;
                     int z = spec.minZ() + dz;
                     int d = spec.deltaAt(x, z);
                     delta[dx][dz] = d;
-                    if (d == 0 || !inBoard(x, z)) {
+                    // delta 的口径是「相对原始地面加多少」，不是相对 baseY
+                    int raw = rawGround(x, z);
+                    int top = raw + d;
+                    topY[dx][dz] = top;
+                    if (!inBoard(x, z)) {
                         continue;
                     }
-                    int raw = ground(x, z);
-                    int top = spec.baseY() + d;
                     if (d > 0) {
-                        // 低处填起来：每层交替 foundation / 深色石，最上层压 foundation
-                        for (int y = raw; y <= top; y++) {
-                            boolean cap = y == top;
-                            boolean alt = Math.floorMod(y - raw, 3) == 2;
-                            put(x, y, z, cap ? foundationState() : (alt ? DARK_STONE : foundationState()));
+                        // 低处填起来：整根同色，不分层
+                        for (int y = raw; y < top; y++) {
+                            put(x, y, z, fill);
                         }
-                    } else {
-                        // 高处削掉：把顶上多余的挖成空气
+                    } else if (d < 0) {
+                        // 高处削掉
                         for (int y = top + 1; y <= raw; y++) {
                             clear(x, y, z);
                         }
                     }
+                    put(x, top, z, spec.rampAt(x, z) ? slope : grassTop);
                 }
             }
-            // 外缘 1~2 格过渡：紧贴平台的圈用碎石盖顶，让削出来的断崖有个土坡
-            int r = size / 2;
-            for (int dz = 0; dz < size; dz++) {
-                for (int dx = 0; dx < size; dx++) {
-                    int cheb = Math.max(Math.abs(dx - r), Math.abs(dz - r));
-                    if (cheb < r - 1) {
-                        continue;
-                    }
-                    int x = spec.minX() + dx;
-                    int z = spec.minZ() + dz;
-                    if (!inBoard(x, z)) {
-                        continue;
-                    }
-                    int top = spec.baseY() + delta[dx][dz];
-                    if (delta[dx][dz] < 0) {
-                        put(x, top, z, TRANSITION);
-                    }
-                }
-            }
+            buildRetainingWalls(spec, topY, palette.retaining());
             platform = new Platform(spec.baseY(), delta);
+        }
+
+        /** 建城之前的原始地面标高（不含平台 delta），和 {@link CityPlots#platform} 用同一口径。 */
+        private int rawGround(int x, int z) {
+            if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
+                return seaLevel;
+            }
+            int y = terrain.groundY(x, z);
+            int base = y <= 0 ? seaLevel : y;
+            return Math.max(MIN_Y, Math.min(MAX_Y - 1, base));
+        }
+
+        /**
+         * 挡土墙：被 ±CAP 夹住的列填削不到平台高度，落差面上立墙收边，
+         * 不让玩家看到裸露的石砖断崖（ADR 0007「卡住的用挡土墙」）。
+         */
+        private void buildRetainingWalls(CityPlots.PlatformSpec spec, int[][] topY, BlockState retaining) {
+            int size = spec.size();
+            for (int dz = 1; dz < size - 1; dz++) {
+                for (int dx = 1; dx < size - 1; dx++) {
+                    if (!inBoard(spec.minX() + dx, spec.minZ() + dz)) {
+                        continue;
+                    }
+                    int t = topY[dx][dz];
+                    int[][] neighbours = {{dx + 1, dz}, {dx - 1, dz}, {dx, dz + 1}, {dx, dz - 1}};
+                    for (int[] nb : neighbours) {
+                        int nx = spec.minX() + nb[0];
+                        int nz = spec.minZ() + nb[1];
+                        if (!inBoard(nx, nz)) {
+                            continue;
+                        }
+                        int nt = topY[nb[0]][nb[1]];
+                        if (t - nt <= 1) {
+                            // 只差一格是自然台阶（草方块侧面本来就是土），不用砌墙
+                            continue;
+                        }
+                        // 把落差面（nt 之上、t 之下）用挡土墙包起来，不给玩家看裸露的悬崖侧面
+                        for (int y = nt + 1; y <= t - 1; y++) {
+                            put(nx, y, nz, retaining);
+                        }
+                    }
+                }
+            }
         }
 
         // ------------------------------------------------------------ 基础工具
@@ -394,10 +420,7 @@ public final class CityLayout {
          * 这样道路/城墙/房屋地面才会落在同一层上；平台外还是原始地形。
          */
         private int ground(int x, int z) {
-            if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
-                return seaLevel;
-            }
-            int raw = Math.max(MIN_Y, Math.min(MAX_Y - 1, terrain.groundY(x, z)));
+            int raw = rawGround(x, z);
             if (platform == null) {
                 return raw;
             }
@@ -505,7 +528,7 @@ public final class CityLayout {
                     for (int dz = -half; dz <= half; dz += Math.max(1, half)) {
                         int px = cx + dx;
                         int pz = cz + dz;
-                        put(px, floor + 1, pz, tier >= 3 ? STONE_BRICKS : OAK_FENCE);
+                        put(px, floor + 1, pz, tier >= 3 ? CityMaterial.of(tier).wall() : OAK_FENCE);
                         put(px, postTop, pz, LANTERN);
                     }
                 }
@@ -522,6 +545,7 @@ public final class CityLayout {
             int minX = cx - width / 2;
             int minZ = cz - depth / 2;
             int wallTop = floor + 4;
+            CityMaterial.Palette palette = CityMaterial.of(tier);
             for (int z = minZ; z < minZ + depth; z++) {
                 for (int x = minX; x < minX + width; x++) {
                     boolean edge = x == minX || x == minX + width - 1 || z == minZ || z == minZ + depth - 1;
@@ -531,8 +555,8 @@ public final class CityLayout {
                     boolean corner = (x == minX || x == minX + width - 1) && (z == minZ || z == minZ + depth - 1);
                     for (int y = floor + 1; y <= wallTop; y++) {
                         BlockState state = corner || y == wallTop
-                                ? (tier == 3 ? CHISELED_STONE_BRICKS : CHISELED_DEEPSLATE)
-                                : (tier == 3 ? STONE_BRICKS : DEEPSLATE_BRICKS);
+                                ? palette.palaceAccent()
+                                : palette.palaceWall();
                         if (y == floor + 2 && !corner && (x + z) % 4 == 0) {
                             state = GLASS;
                         }
@@ -549,15 +573,14 @@ public final class CityLayout {
             put(doorX, floor + 1, doorZ, doorState(Direction.SOUTH, DoubleBlockHalf.LOWER));
             put(doorX, floor + 2, doorZ, doorState(Direction.SOUTH, DoubleBlockHalf.UPPER));
             // 屋顶（人字）
-            buildGableRoof(minX, minZ, width, depth, floor + 5, tier == 3 ? STONE_BRICK_STAIRS : DEEPSLATE_TILE_STAIRS,
-                    tier == 3 ? STONE_BRICKS : DEEPSLATE_TILES);
+            buildGableRoof(minX, minZ, width, depth, floor + 5, palette.roofStair(), palette.roofFull());
             // 殿内：红毯 + 王座 + 灯
             for (int z = minZ + 2; z <= minZ + depth - 3; z++) {
                 for (int x = cx - 1; x <= cx + 1; x++) {
                     put(x, floor + 1, z, RED_CARPET);
                 }
             }
-            put(cx, floor + 1, minZ + 2, stairState(tier == 3 ? STONE_BRICK_STAIRS : DEEPSLATE_TILE_STAIRS, Direction.SOUTH));
+            put(cx, floor + 1, minZ + 2, stairState(palette.roofStair(), Direction.SOUTH));
             put(cx - 2, floor + 1, minZ + 2, LANTERN);
             put(cx + 2, floor + 1, minZ + 2, LANTERN);
         }
@@ -650,6 +673,7 @@ public final class CityLayout {
             BlockState wall = wallState(minX, minZ);
             BlockState floorState = floorState(minX, minZ);
             BlockState foundation = foundationState();
+            CityMaterial.Palette palette = CityMaterial.of(tier);
 
             // 地基 + 地板
             for (int z = minZ; z <= maxZ; z++) {
@@ -673,7 +697,7 @@ public final class CityLayout {
 
             // 角柱（tier2 起用原木，更像木屋）
             if (tier >= 2) {
-                BlockState log = tier == 2 ? SPRUCE_LOG : OAK_LOG;
+                BlockState log = palette.post();
                 for (int y = floor + 1; y <= floor + 3; y++) {
                     put(minX, y, minZ, log);
                     put(maxX, y, minZ, log);
@@ -729,7 +753,6 @@ public final class CityLayout {
                     }
                 }
             } else {
-                CityMaterial.Palette palette = CityMaterial.of(tier);
                 buildGableRoof(minX, minZ, size, size, floor + 4, palette.roofStair(), palette.roofFull());
             }
         }
@@ -962,11 +985,14 @@ public final class CityLayout {
                 return;
             }
             int y = ground(x, z);
-            if (blocks.containsKey(BlockPos.asLong(x, y, z))) {
+            CityMaterial.Palette palette = CityMaterial.of(tier);
+            long pos = BlockPos.asLong(x, y, z);
+            BlockState existing = blocks.get(pos);
+            // 平台给每列都盖了草顶，路要能盖在自己的草顶/斜坡上；别的方块一律让开。
+            if (existing != null && existing != palette.groundTop() && existing != palette.slope()) {
                 return;
             }
-            BlockState state = CityMaterial.of(tier).road();
-            put(x, y, z, state);
+            put(x, y, z, palette.road());
         }
 
         // ------------------------------------------------------------ 城墙
@@ -1051,6 +1077,14 @@ public final class CityLayout {
                 return;
             }
             buildFoundationColumn(x, z, base);
+            if (tier == 2) {
+                // tier2 是木栅栏：圆石基座 1 格 + 栅栏 2 格（ADR 0007）
+                put(x, base, z, CityMaterial.of(tier).foundation());
+                BlockState fence = CityMaterial.of(tier).fence();
+                put(x, base + 1, z, fence);
+                put(x, base + 2, z, fence);
+                return;
+            }
             for (int y = base; y < base + height; y++) {
                 put(x, y, z, wallState(x, z));
             }
