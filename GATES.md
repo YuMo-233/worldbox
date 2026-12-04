@@ -556,3 +556,245 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
 ./gradlew runGameTestServer --console=plain
 ./gradlew runGameTestServer -PnoPerfMods --console=plain
 ```
+
+## M5 门禁（世界盒子神级干预，2026-12-04）
+
+> 三招落在新包 `src/main/java/com/yumo233/worldbox/god/`：
+> `SculptPlan`（纯地形规划，不引用任何 `net.minecraft` 类型）+ `SculptService`（分帧落方块、改完立刻重发高度图、撤销栈深 8）
+> + `SculptUndoStack` + `SettleService`（放移民立城，建完直接喂给 CityBuilder）+ `OrderService`（对城下令，只调 `SimControl`）
+> + `GodTools` / `GodPermissions`（权限判定与状态文本）+ `SandboxGodCommands`（指令层）。
+> 挂载只在 `WorldBoxCommands.onRegisterCommands` 那条链上加了 `.then(SandboxGodCommands.node())`、
+> `.then(SandboxGodCommands.settleNode())`、`.then(SandboxGodCommands.orderNode())`、`.then(SandboxGodCommands.statusNode())`，
+> pixel / sim / build / ui 四段一行没动；sim 包的数学也没动。
+> 新增两项配置：`sandbox.minSurfaceY`（默认 40）、`sandbox.maxSurfaceY`（默认 95），捏地形夹在这个区间里。
+> 纯逻辑断言走 JUnit（21 条），真方块 / 真行军走 `runGameTestServer`（`M5GameTest.java` 五条，并入原有 15 条共 20 条）。
+> 日志先转码再 grep：`sed 's/\x1b\[[0-9;]*m//g' <log> | iconv -f GBK -t UTF-8`。
+
+- [x] M5-1: 整体编译不碎
+  CHECK: ./gradlew build --console=plain
+  EXPECT: `BUILD SUCCESSFUL`，JUnit 全绿
+  CWD: .
+  实测（2026-12-04 21:11）：`BUILD SUCCESSFUL in 1s` / `7 actionable tasks: 1 executed, 6 up-to-date`。
+  JUnit 明细见 M5-3 那一轮（`--rerun-tasks` 原文，21 条全 PASSED）。
+
+- [x] M5-2: 数据生成不碎
+  CHECK: ./gradlew runData --console=plain
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: .
+  实测（2026-12-04 21:02）：`BUILD SUCCESSFUL in 22s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
+  过程记录：本机第一次跑这条卡了 28 分钟才 `BUILD FAILED`（`Process 'command ...java.exe' finished with non-zero exit value -1`）。
+  `jcmd <pid> Thread.print` 抓到主线程停在 `oshi.driver.windows.wmi.Win32Processor.queryProcessorId`
+  ← `com.ishland.c2me.base.ModuleEntryPoint.tryFetchCoreCount0`，日志原文：
+  `[main/WARN] [os.ut.pl.wi.WmiQueryHandler/]: COM exception querying Win32_Processor, which might not be on your system. Will not attempt to query it again. Error was -2147217358: Failed to enumerate results.`
+  —— 是 WMI 间歇性挂起，不是代码问题；WMI 恢复后同一条命令 22 秒过。同机另一个坑是内存不足时 JVM 直接崩：
+  `Native memory allocation (mmap) failed to map 98566144 bytes for G1 virtual space` / `页面文件太小，无法完成操作`，
+  所以本机跑 Gradle 一律带 `JAVA_TOOL_OPTIONS="-Xmx1g"`。
+
+- [x] M5-3: 纯逻辑单测（SculptPlan / GodTools）
+  CHECK: ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 21 条全 PASSED；SculptPlanTest 10 条覆盖半径形状、上下边界夹紧、flatten 取中心、undo 往返与栈深 8、盘外与禁改列跳过、非法参数；GodToolsTest 3 条覆盖 `allowed(int)` 权限判定、拒绝文本、状态行格式
+  CWD: .
+  实测（2026-12-04 21:02）：`BUILD SUCCESSFUL in 7s` / `6 actionable tasks: 6 executed`，21 条原文：
+  ```
+  GodToolsTest > statusLineMatchesGateFormat() PASSED
+  GodToolsTest > onlyPermissionTwoAndAboveMayTouchTheWorld() PASSED
+  GodToolsTest > denyMessageIsExact() PASSED
+  SculptPlanTest > lowerIsClampedAtMin() PASSED
+  SculptPlanTest > undoStackKeepsDepthEightAndDropsOldest() PASSED
+  SculptPlanTest > raiseIsClampedAtMaxWithCorrectCount() PASSED
+  SculptPlanTest > forbiddenColumnsAndOutsideBoardAreSkipped() PASSED
+  SculptPlanTest > modeParseIsCaseInsensitive() PASSED
+  SculptPlanTest > radiusShapeIsACircleWithinTenPercent() PASSED
+  SculptPlanTest > flattenUsesCenterHeight() PASSED
+  SculptPlanTest > undoStackPopOnEmptyReturnsNullAndClearWorks() PASSED
+  SculptPlanTest > applyThenUndoRestoresEveryCell() PASSED
+  SculptPlanTest > invalidArgumentsThrow() PASSED
+  SandboxSimTest > marchSpeed() PASSED
+  SandboxSimTest > famine() PASSED
+  SandboxSimTest > growth() PASSED
+  SandboxSimTest > colonize() PASSED
+  SandboxSimTest > perf() PASSED
+  SandboxSimTest > determinism() PASSED
+  SandboxSimTest > warAndBattle() PASSED
+  SandboxSimTest > stability() PASSED
+  ```
+  断言口径：半径形状那条，半径 8 的 raise 改的列数要在 π·r² 的 ±10% 内
+  （`changed >= expected * 0.9 && changed <= expected * 1.1`），并逐列断言 `dx*dx + dz*dz <= 64`、`oldTop==70`、`newTop==74`；
+  夹紧两条分别用中心高度 93 + raise 8、中心高度 41 + lower 8，逐列断言 `newTop==95` / `newTop==40` 且 `clamped == columns().size()`；
+  flatten 那条断言圆内每列 `newTop` 都等于中心列原高度；undo 往返那条先 `SculptPlan.apply` 落到高度数组，再 `SculptPlan.undo`，
+  用 `assertArrayEquals` 逐格比原数组；栈深那条连压 10 次只有 8 条留下、最老的被丢。
+  权限那条：`GodTools.allowed(-1/0/1)` 全 false，`allowed(2/3/4)` 全 true。
+
+- [x] M5-4: sculpt 抬地形，undo 逐格复原
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_sculpt_raise_and_undo`）
+  EXPECT: 中心列抬高 8 格、半径外列方块不变、盘外不变；`worldbox sculpt undo` 后圆内每一格回到原方块状态
+  CWD: .
+  实测（2026-12-04 21:03）日志原文：
+  ```
+  M5-4 捏地形选址 x=512 z=64 top=65 cities={#1@(512,512)t1, #2@(612,512)t1, #3@(612,612)t1, #4@(256,768)t3, #5@(4,4)t3, #6@(256,256)t3}
+  M5-4 抬高后中心=73 半径外=62 改了 197 列
+  PASS m5_sculpt_raise_and_undo
+  ```
+  说明：工单写的是 `sculpt at 512 <中心z>`，但开局玩家城可能就压在 (512,512)，所以沿 x=512 找一块离所有城建筑足迹最远的空地再捏，
+  日志里把当时六座城的坐标一起打出来，方便复现。断言细节：`plan.clamped()==0`（选的点不碰边界）、`pending()==0`（分帧全铺完）、
+  重发序号 +1、撤销栈 1 → `undo` 后 0、半径外列 `x+12` 前后高度相同。undo 是逐格比 `BlockState`（不是只比高度），
+  圆内每列录 `oldTop..oldTop+8` 共 9 格。
+  这条第一次跑是红的：`M5-4 撤销后 (507,70,73) 没复原：原 Block{minecraft:short_grass}，现 Block{minecraft:air}`。
+  根因是 `SculptService` 正着升高时「边读原方块边 setBlock」，flag=2 的邻接更新会把上方的小草提前弹掉，存进撤销表的是 air。
+  改成两遍写：先把整列原方块读进 `BlockState[] removed`，再整列写入，之后就绿了。
+
+- [x] M5-5: settle 放移民建城并铺第一版房屋
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_settle_founds_city`）
+  EXPECT: 城市数 +1、归属玩家王国，CityBuilder 跑 tick 跑到铺完后，该城范围内非空气方块 ≥100 且都属于该城 tier 的材质族
+  CWD: .
+  实测（2026-12-04 21:03）日志原文：
+  ```
+  M5-5 建城选址 (464,96) 现有城 6 座，玩家王国 #1
+  M5-5 城 #7「M5新城」@(464,96) 国#1 人口20
+  M5-5 铺完 709 格，plan 键位非空气 657 格
+  PASS m5_settle_founds_city
+  ```
+  统计口径：取 `CityLayout.Plan.blocks()` 的键位集合，逐格读世界里现在的方块，数非空气的（657 ≥ 100），
+  并断言全部属于 `paletteBlocks(CityMaterial.of(city.tier))`；材质族里补进了 CityLayout 直接放的
+  FARMLAND / WHEAT / WATER / CRAFTING_TABLE / FURNACE / TORCH / WALL_TORCH / RED_WOOL / RED_CARPET / RED_BED。
+  归属断言：`city.polityId == sim.playerPolityId()` 且不为 0。
+
+- [x] M5-6: order attack 出 marching 军队
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_order_attack_creates_marching_army`）
+  EXPECT: 20 tick 内 `SimView#armies()` 出现 `marching == true` 且 `targetCityId` 正确的军队
+  CWD: .
+  实测（2026-12-04 21:03）日志原文：
+  ```
+  M5-6 攻方 #9 @(864,96) 兵30 → 守方 #2 @(612,512)
+  M5-6 tick=0 军 #1 兵力30 目标#2 行军中
+  PASS m5_order_attack_creates_marching_army
+  ```
+  断言：`army.homeCityId == attackerId && army.targetCityId == target.id && army.marching`，逐 tick 找，最多 21 次；
+  回执里的兵力数字必须 > 0。下令走 `OrderService` → `SimControl`，sim 包的数学一行没改。
+
+- [x] M5-7: sculpt 后立刻重发高度图且与真方块一致
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_sculpt_resends_heightmap`）
+  EXPECT: 重发序号 +1，新高度图尺寸 = 沙盘尺寸，中心列高度 = 世界里真方块高度 = 改前 + 2
+  CWD: .
+  实测（2026-12-04 21:03）日志原文：
+  ```
+  M5-7 重发 seq=1 高度图中心=67 真方块=67
+  PASS m5_sculpt_resends_heightmap
+  ```
+  用例用的是半径 4、抬高 2 的小改动，断言 `after == before + 1`、`sent.size() == params.size()`、
+  `mapTop == realTop == oldTop + 2`。末尾补了一次 `SculptService.undo(...)` + flush，免得 +2 格地形残留影响后面的用例。
+
+- [x] M5-8: 实跑客户端同机位前后截图
+  CHECK: 起客户端（aiscaffold 端口 25609）→ `/worldbox enter` → F1 隐 HUD → 截图 → `/worldbox sculpt at 512 64 raise 16 12` → 截图
+  EXPECT: `docs/debug_shots/m5-before.png` / `m5-after.png` 地形肉眼可见变化，附像素差数字
+  CWD: .
+  实测（2026-12-04 21:47~21:50，真客户端 + mcgate visual 槽 holder=m5-god，非读代码）：
+  起客户端 `JAVA_TOOL_OPTIONS="-Xmx2g" ./gradlew runClient --console=plain`，
+  `/api/health` 返回 `{"ok":true,"mod":"aiscaffold","version":"1.0.0","port":25609,"side":"client","world":false,"client":true,"instance":"Dev","functions":28}`；
+  `client.createWorld`(seed 12345/creative/default) 返回 `{"ok":true,"world":"scaffold",...}`；
+  `/worldbox enter` / `/worldbox info` / `/worldbox sim city list` 均 `{"ok":true,"executed":"server"}`；
+  机位 `/tp @s 512 125 46.5 0 70`、`/time set noon`、`/weather clear`、F1 收 HUD。
+  服务端日志原文（同一次 sculpt + undo + 再 sculpt）：
+  ```
+  [worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 321 列，还剩 476 列，分帧继续
+  [worldbox] 高度图发给 Dev：1024×1024，原始 3145742 字节 → 压缩 259996 字节（8.3%，2 片），传输号 2
+  [worldbox] 重发高度图 seq=1（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  [worldbox] sculpt undo queued: 撤销排上队了：本 tick 还原 426 列，还剩 371 列，分帧继续
+  [worldbox] 撤销后重发高度图 seq=2（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  [worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 338 列，还剩 459 列，分帧继续
+  [worldbox] 重发高度图 seq=3（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  ```
+  `cols=797` = 半径 16 圆内列数；`本 tick 改了 321/338 列` = 时间预算分帧在跑；`clamped=0 skipped=0` = 没撞沙盘上下限、没跳过有城的列。
+  两张图（854×480，同机位）落在 `docs/debug_shots/m5-before.png`(950,564 B) / `m5-after.png`(935,383 B)
+  （该目录在 `.gitignore` 里，图不进库，只留本机）。
+  像素差（PIL，`tools/shot_diff.py`）：
+  ```
+  总像素 409920 有差异 31664 占比 7.72%
+  差异包围盒(阈值>8) (317, 148, 535, 344)   最大通道差 112
+  ```
+  包围盒 218×196 px 正好是圆心在画面正中、半径 16 格那个圆台；4×4 网格只有正中 4 格有差异（24.5% / 31.9% / 32.4% / 31.7%），
+  其余 12 格 0% —— 说明改动只落在 sculpt 范围内，画面其余部分一像素没动。
+  肉眼：before 是绿色苔原俯视，after 中央立起一块灰色石头阶梯圆台。
+  另：sculpt 触发的重发高度图会让客户端重建远景网格，日志同步出现
+  `远景网格建好：1024×1024，区域 16 块，四边形 1090967…建网格 61 ms` + `网格构建次数 3`（undo 后 `次数 4`），
+  近处方块与远景网格同步更新。
+
+- [x] M5-9: 非 op 动不了这个世界
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_non_op_cannot_touch_world`）
+  EXPECT: `sculpt` / `settle` / `order expand` / `order attack` 四个入口都回「只有裁判能动这个世界」，且方块、城市数、军队数、撤销栈全不变
+  CWD: .
+  实测（2026-12-04 21:04）：`M5-9 四个入口都回了「只有裁判能动这个世界」，世界无变化` / `PASS m5_non_op_cannot_touch_world`。
+  用的是 `server.createCommandSourceStack().withPermission(0)` 的假 source，直接打服务层四个入口，
+  断言每个都是 `ok()==false` 且 `message()` 精确等于 `GodTools.DENY_MESSAGE`。
+
+整轮 GameTest 汇总（2026-12-04 21:03–21:04，一条命令跑完 20 条）：
+```
+========= 20 GAME TESTS COMPLETE IN 1.565 min ======================
+All 20 required tests passed :)
+BUILD SUCCESSFUL in 1m 57s
+```
+
+### M5 两种沙盘尺寸复验（2026-12-04 23:52 / 23:55，回炉后重跑）
+
+> 背景：`gametest/M5GameTest.java` 原来只按 1024 的棋盘写死落点（`x = size >= 1024 ? 512 : size / 2`、
+> `findFreeSpot` 兜底 `(size/2 + size/4)`），在 `worldbox-common.toml` 的 `[sandbox] size = 512` 下
+> M5-4 / M5-5 / M5-6 三条红（候选点全落进已有城的建筑足迹）。现在候选点一律从模拟层真实数据现算：
+> 读 `sim.cities()` 每座城的 `(x, z)` 与 `territoryRadius()` / `CityLayout.wallRadius(tier)` 取大的再 +16 格余量，
+> 圆内每列都要求地表实心且真实方块高度 == 高度图读数；整张棋盘扫完都没有完全干净的点时，退让到「离所有城最远」那一个
+> （`rankSpots` 按余量降序，最多真正读方块验证前 48 个），不再有任何固定坐标兜底。
+> settle 用例改成先 `CityBuilder.clearAll` + `resetTracking` 清场，再取 ≥3 个互距 ≥ `max(100, settleMinDistance)` 的候选位，
+> 断言「新城数 +1 且新城的 pos 落在候选位集合里」而不比具体坐标；order attack 的目标城改成
+> `nearestOtherCity(sim, ...)` 从 `sim.cities()` 里按距离挑最近的另一座。
+> M5-4 额外在圆内先种一棵两格高的 `tall_grass`（`DoublePlantBlock.placeAt(..., flags = 2|16)`，带 16 跳过邻接形状更新，
+> 否则下半会被上半的支撑检查弹掉），基线在种完之后录，用来证明撤销把 `tall_grass[half=lower]` 这种双半方块按
+> `BlockState` 原样写回、不是只写 air。
+
+- CHECK: sed -i 's/^\tsize = 512$/\tsize = 1024/' run/config/worldbox-common.toml ←（先 512 跑一遍，再改 1024 跑一遍；`run/` 在 `.gitignore` 里，不进库）
+  CWD: .
+  命令：`JAVA_TOOL_OPTIONS="-Xmx1g" ./gradlew runGameTestServer --console=plain`
+
+  第一轮 `[sandbox] size = 512`（2026-12-04 23:52），日志原文：
+  ```
+  [worldbox] 模拟开局：seed 7327465613917847934，棋盘 512，玩家城 #1 @256,256（间距 100 格，AI 王国 2 个）
+  M5-5 候选建城位 3 个，取 (40,16)；现有城 4 座，玩家王国 #1
+  M5-5 城 #5「M5新城」@(40,16) 国#1 人口20
+  M5-5 铺完 425 格，plan 键位非空气 395 格
+  PASS m5_settle_founds_city
+  PASS m5_sculpt_resends_heightmap
+  M5-6 攻方 #9 @(496,8) 兵30 → 守方 #2 @(356,256)
+  M5-6 tick=0 军 #1 兵力30 目标#2 行军中
+  PASS m5_order_attack_creates_marching_army
+  PASS m5_non_op_cannot_touch_world
+  M5-4 在 (288,16) 种了 tall_grass 覆盖双半方块
+  M5-4 捏地形选址 x=296 z=16 top=63 cities={#1@(256,256)t1, #2@(356,256)t1, #3@(356,356)t1, #4@(128,384)t3, #5@(40,16)t1, #6@(4,4)t3, #7@(128,128)t3, #8@(384,384)t4, #9@(496,8)t3}
+  M5-4 抬高后中心=71 半径外=65 改了 197 列
+  PASS m5_sculpt_raise_and_undo
+  ========= 20 GAME TESTS COMPLETE IN 30.14 s ======================
+  All 20 required tests passed :)
+  BUILD SUCCESSFUL in 51s
+  ```
+
+  第二轮 `[sandbox] size = 1024`（2026-12-04 23:54~23:55），日志原文：
+  ```
+  [worldbox] 模拟开局：seed 7327465613917847934，棋盘 1024，玩家城 #1 @512,512（间距 100 格，AI 王国 2 个）
+  PASS m5_sculpt_resends_heightmap
+  M5-5 候选建城位 3 个，取 (1008,8)；现有城 6 座，玩家王国 #1
+  M5-5 城 #7「M5新城」@(1008,8) 国#1 人口20
+  M5-5 铺完 463 格，plan 键位非空气 412 格
+  PASS m5_settle_founds_city
+  M5-6 攻方 #9 @(1008,1008) 兵30 → 守方 #3 @(612,612)
+  M5-6 tick=0 军 #1 兵力30 目标#3 行军中
+  PASS m5_order_attack_creates_marching_army
+  PASS m5_non_op_cannot_touch_world
+  M5-4 在 (1000,400) 种了 tall_grass 覆盖双半方块
+  M5-4 捏地形选址 x=1000 z=408 top=71 cities={#1@(512,512)t1, #2@(612,512)t1, #3@(612,612)t1, #4@(256,768)t3, #5@(4,4)t3, #6@(256,256)t3, #7@(1008,8)t1, #8@(448,96)t4, #9@(1008,1008)t3}
+  M5-4 抬高后中心=79 半径外=74 改了 197 列
+  PASS m5_sculpt_raise_and_undo
+  ========= 20 GAME TESTS COMPLETE IN 1.532 min ======================
+  All 20 required tests passed :)
+  BUILD SUCCESSFUL in 1m 56s
+  ```
+
+  两轮结论：20 条用例在 512 与 1024 两种棋盘尺寸下都全绿；`m5_sculpt_raise_and_undo` 圆内 197 列、
+  高度 +8 后逐格 `BlockState` 逐格复原（含那棵 `tall_grass[half=lower]`）。512 那轮更快（30.14 s vs 1.532 min），
+  因为棋盘小、开局 AI 王国只有 2 个、`CityBuilder` 铺房量也小（425 格 vs 463 格）。
