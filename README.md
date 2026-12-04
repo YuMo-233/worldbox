@@ -1,40 +1,116 @@
-# WorldBox — NeoForge 1.21.1 模组工作区
+# WorldBox · 世界盒子
 
-基于 NeoForge MDK（ModDevGradle）初始化的 Minecraft 1.21.1 模组工程。
+把《WorldBox》式的上帝模拟搬进 Minecraft 的 NeoForge 模组。
 
-## 环境
+一块浮在虚空里的立体沙盘悬在你面前：从高处俯视，几个王国在地面上自己长城、抢地、结盟、开战；你也可以飞近，看清每一块砖、每一面旗。你决定大方向，不去微操任何一个居民——这就是「世界盒子」。
 
-- Minecraft 1.21.1 / NeoForge 21.1.268
-- Java 21（已在 `gradle.properties` 中通过 `org.gradle.java.home` 固定为 `C:/Program Files/Java/jdk-21.0.11`）
-- Gradle 9.2.1（wrapper 已改为腾讯云镜像下载）
+- 游戏版本：Minecraft 1.21.1
+- 模组加载器：NeoForge 21.1.268
+- 运行环境：Java 21
 
-## 常用命令
+## 这是什么
+
+- **沙盘**：一整块悬浮在虚空中的棋盘（默认 1024×1024 格），外圈是海，棋盘之外是黑虚空。拉远看，远景是程序化生成的光滑 3D 地形网格，带像素风着色，一眼能看出山川、河流和疆域颜色；飞近了，同一块地无缝变成真实的 Minecraft 方块——同一块地，两套画法。
+- **上帝视角**：进沙盘即旁观者模式，像创造模式一样自由飞。`WASD` 移动、`空格` 上升、`Shift` 下降，滚轮调速，移动速度随缩放变化——飞得越高，一下就划过越远。
+- **会自己生长的世界**：模拟核心独立于画面运转，管着天数、人口、粮食、城市、王国和军队。城市人口满了会自己盖房、扩墙；王国之间会起摩擦、宣战，军队自己行军、接战、攻城。
+- **神级干预**（开发中）：亲手升降地形、投放移民建立新城、对城市下扩张或攻击指令，指令立刻反映到世界与后续模拟里。
+
+## 安装
+
+1. 装好 **Minecraft 1.21.1 + NeoForge 21.1.268**（官方安装器即可）。
+2. 把 `worldbox-1.0.0.jar` 丢进 `.minecraft/mods/` 文件夹。
+3. **必须同时安装 `yumoai` 客户端模组**（1.0.2 及以上）——聊天面板、HUD 与本地 AI 引擎由它提供，worldbox 只做接入。缺了它游戏会在加载阶段报依赖错误。
+4. 启动游戏，进一个世界后执行 `/worldbox enter` 进入沙盘。
+
+> 这是客户端模组：单人游戏直接装即可。联机时客户端与服务端都要装 worldbox（`yumoai` 只在客户端需要）。
+
+## 玩法与指令
+
+所有指令以 `/worldbox` 开头，需要权限等级 2（单人开作弊 / 服务器 OP）。
+
+### 进出沙盘
+
+| 指令 | 作用 |
+| --- | --- |
+| `/worldbox enter` | 传送到沙盘棋盘中心上方，进入上帝视角；会记住你原来的位置 |
+| `/worldbox leave` | 离开沙盘，回到进入前的位置与游戏模式 |
+| `/worldbox god on\|off` | 开关上帝视角（旁观者 / 创造模式并落到地面） |
+| `/worldbox info` | 查看沙盘尺寸与当前坐标 |
+
+### 模拟世界
+
+| 指令 | 作用 |
+| --- | --- |
+| `/worldbox sim info` | 第几天、速度、城/军/国数量、建城间距、行军速度 |
+| `/worldbox sim tick <天数>` | 立刻推进 N 天（1–1000），暂停时也能推 |
+| `/worldbox sim speed <0\|1\|2\|4>` | 时间流速；0 = 暂停 |
+| `/worldbox sim city list` | 列出所有城市与其人口、粮食、军队等状态 |
+| `/worldbox sim city found <x> <z>` | 在指定坐标建一座新城（走正常建城校验） |
+| `/worldbox sim attack <from> <to>` | 命令 `from` 城出兵攻打 `to` 城 |
+| `/worldbox sim march [格/天]` | 查看或设置军队每天行军几格 |
+
+### 城市建造
+
+模拟里的城市会由建造器逐块铺成真实方块（小屋、围墙、塔、农田），按时间预算分帧施工，不卡主线程。
+
+| 指令 | 作用 |
+| --- | --- |
+| `/worldbox build status` | 建造器这一 tick 的账：跟踪城市数、排队方块、已铺格数 |
+| `/worldbox build info <城市ID>` | 查看某座城算出来的布局规模（房/门/塔/田） |
+| `/worldbox build flush [轮数]` | 把排队的方块一次铺完（调试 / 截图用） |
+| `/worldbox build on\|off` | 强制开关建造器（沙盘里没人时也能铺） |
+| `/worldbox build clear` | 把建造器铺过的方块全部还原 |
+
+### 画面调试
+
+| 指令 | 作用 |
+| --- | --- |
+| `/worldbox pixel on\|off` | 开关远景像素风着色 |
+| `/worldbox pixel debug <0–4>` | 远景调试输出（原色 / 分类 / 抖动 / 分辨率） |
+| `/worldbox pixel shade <min> <max>` | 标定受光系数映射窗口 |
+
+## 配置
+
+首次启动会生成 `config/worldbox-common.toml`，常用项：
+
+- `sandbox.size`：沙盘边长（默认 1024，128–2048），只在新建世界时生效
+- `sim.settleMinDistance`：新城之间最小间距（默认 100 格）
+- `sim.aiPolities`：开局额外放置的 AI 王国数量（默认 2，0 = 只有玩家）
+- `sim.startPopulation`：开局每国初始人口（默认 20）
+- `sim.marchSpeedBlocksPerDay`：军队行军速度（默认 4 格/天）
+- `build.tickBudgetMillis`：建造器每 tick 铺方块的时间预算（默认 8 ms）
+
+## 路线图
+
+- [x] M1 沙盘世界与上帝相机（浮空棋盘、远景网格、进出沙盘）
+- [x] M2 模拟核心（人口、粮食、城市、王国、军队、战斗）
+- [x] M3 城市建造器（模拟数字 → 真实方块，分帧施工）
+- [ ] M4 沙盘呈现与 HUD（疆域染色、城市标签、军队旗帜、选中信息）
+- [ ] M5 神级干预（升降地形、投放部落、下扩张/攻击指令）
+- [ ] M6 三国开局、选点流程与存档
+
+## 从源码构建
+
+需要 JDK 21。首次构建会下载 Minecraft / NeoForge 工件并反编译，耗时较长属正常现象。
 
 ```bash
-./gradlew build          # 编译并打包，产物在 build/libs/
-./gradlew runClient      # 启动带模组的客户端
-./gradlew runServer      # 启动带模组的服务端（--nogui）
-./gradlew runData        # 运行数据生成器
-./gradlew --refresh-dependencies  # 依赖异常时刷新缓存
+./gradlew build        # 编译打包 → build/libs/worldbox-1.0.0.jar
+./gradlew runClient    # 启动带模组的客户端
+./gradlew runServer    # 启动带模组的服务端
+./gradlew runData      # 运行数据生成器
 ```
 
-首次构建需要下载 Minecraft/NeoForge 工件与反编译，耗时较长属正常现象。
+构建依赖 `yumoai` 与 `ApricityUI` 的本地 Maven 工件（`com.yumo233:yumoai:1.0.2`），需先在对应工程执行 `publishToMavenLocal`，详见 `build.gradle` 内注释。
 
-## 国内网络适配
+## 许可证
 
-`maven.neoforged.net` 在国内多地直连不通，`build.gradle` 已自动把该域名
-重定向到 NeoForged 官方 CDN 镜像 `neoforged.forgecdn.net`，并追加了
-Parchment 仓库与阿里云 Maven Central 镜像。若镜像失效，可把重定向地址
-换回 `https://maven.neoforged.net/releases/`（需要能直连或代理）。
+本项目采用 [Business Source License 1.1](LICENSE)。
 
-## 模组信息
+源码可见，但**不是开源**：你可以免费游玩，也可以为个人或公开服务器、整合包平台修改与再分发（包括通过广告、捐赠、订阅或平台分成获得的收入）；但不能把本项目或其修改版当作独立付费产品出售或做成付费托管服务。每个版本自首次公开发布起满 **四年** 后，自动转为 **GPL-3.0-or-later**。
 
-- mod id：`worldbox`
-- 主类：`com.yumo233.worldbox.WorldBoxMod`
-- 资源命名空间：`assets/worldbox/`（含 `en_us` / `zh_cn` 语言文件）
+来自 NeoForge MDK 的模板文件仍按 [TEMPLATE_LICENSE.txt](TEMPLATE_LICENSE.txt) 的 MIT 许可。
 
-## 参考资料
+## 链接
 
-- NeoForge 文档：https://docs.neoforged.net/
-- ModDevGradle：https://github.com/neoforged/ModDevGradle
-- 官方 Discord：https://discord.neoforged.net/
+- 问题反馈：https://github.com/YuMo-233/worldbox/issues
+- 项目主页：https://github.com/YuMo-233/worldbox

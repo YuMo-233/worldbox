@@ -28,6 +28,14 @@ public final class VanillaMeshUploader implements MeshUploader {
 
     @Override
     public MeshHandle upload(FarGeometry geometry) {
+        return upload(geometry, true);
+    }
+
+    /**
+     * 同 {@link #upload(FarGeometry)}，但可以关掉日志 —— 军队旗帜这种每帧重建的小网格
+     * 不想刷屏。
+     */
+    public MeshHandle upload(FarGeometry geometry, boolean log) {
         int vertexCount = geometry.vertexCount();
         int quadCount = geometry.quadCount();
         long start = System.nanoTime();
@@ -88,8 +96,10 @@ public final class VanillaMeshUploader implements MeshUploader {
         indexBuilder.close();
 
         long uploadNanos = System.nanoTime() - start;
-        LOGGER.info("[worldbox] 远景网格上传：{} 顶点 / {} 四边形，{} ms",
-                vertexCount, quadCount, uploadNanos / 1_000_000L);
+        if (log) {
+            LOGGER.info("[worldbox] 远景网格上传：{} 顶点 / {} 四边形，{} ms",
+                    vertexCount, quadCount, uploadNanos / 1_000_000L);
+        }
         return new VanillaHandle(vertexBuffer, quadCount, uploadNanos);
     }
 

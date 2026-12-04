@@ -30,6 +30,7 @@ import com.yumo233.worldbox.far.VoxelLod;
 import com.yumo233.worldbox.far.VoxelSurface;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -70,13 +71,15 @@ public final class FarTerrainClient {
     private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
+    /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌 / 军队按地表取高度；LOD 切换也拿它重建）。 */
+    private static volatile SandboxHeightmap heightmap;
+    /** 高度图换过几次（M4 用它判断贴地圆盘要不要重建）。 */
+    private static volatile long heightmapStamp;
     private static MeshUploader.MeshHandle[] regionHandles;
     private static MeshUploader.MeshHandle solidHandle;
     /** 盘外那张海面（一个四边形，每帧跟着相机平移）。 */
     private static MeshUploader.MeshHandle oceanHandle;
 
-    /** 最近一次解包出来的高度图，LOD 切换时要拿它重建。 */
-    private static volatile SandboxHeightmap heightmap;
     /** 建网格的请求序号，避免旧请求覆盖新结果。 */
     private static volatile int buildRequest;
     /** LOD 滞回跟踪器。 */
@@ -117,6 +120,7 @@ public final class FarTerrainClient {
                 SandboxHeightmap map = SandboxHeightmap.decode(compressed);
                 long decodeNanos = System.nanoTime() - decodeStart;
                 heightmap = map;
+                heightmapStamp++;
                 LOD.reset(VoxelLod.MAX_LOD);
                 requestBuild(map, VoxelLod.MAX_LOD, map.size() * 0.5, map.size() * 0.5, decodeNanos);
             } catch (RuntimeException e) {
@@ -399,11 +403,38 @@ public final class FarTerrainClient {
         shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
     }
 
+    /**
+     * 该格的地表 y（和远景网格同一张高度图）。还没收到高度图时返回 -1。
+     * M4 的疆域圆盘、城市名牌、军队旗帜都用它贴地。
+     */
+    public static int surfaceYAt(int x, int z) {
+        SandboxHeightmap map = heightmap;
+        if (map == null) {
+            return -1;
+        }
+        int size = map.size();
+        int cx = Math.max(0, Math.min(size - 1, x));
+        int cz = Math.max(0, Math.min(size - 1, z));
+        return map.surfaceY(cx, cz);
+    }
+
+    /** 高度图换过几次（0 = 还没有）。 */
+    public static long heightmapStamp() {
+        return heightmapStamp;
+    }
+
+    /** 海平面高度：有高度图就听高度图的，否则退回客户端参数（世界盒子的水线判据）。 */
+    public static int seaLevel() {
+        SandboxHeightmap map = heightmap;
+        return map != null ? map.seaLevel() : SandboxParams.get().seaLevel();
+    }
+
     /** 换世界 / 退出时清干净。 */
     public static void reset() {
         release();
-        PENDING.set(null);
         heightmap = null;
+        heightmapStamp = 0L;
+        PENDING.set(null);
         buildRequest++;
         LOD.reset(VoxelLod.MIN_LOD);
         requestedLod = -1;
