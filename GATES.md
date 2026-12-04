@@ -190,3 +190,78 @@ jarjar 26 条）。worldbox 只改坐标，没做任何 dev 绕过。
 - 首次构建/换依赖会下载 Minecraft 工件，慢是正常的
 - 版本号改了 `mod_version` 之后，G4 里的 jar 名和期望版本要一起改
 - yumoai 是本地 Maven 坐标（`com.yumo233:yumoai`），先在 yumoai 工程跑 `./gradlew publishToMavenLocal`；解析不到就**停下来报告**，别换版本、别改 yumoai 迁就
+
+## 开发性能模组档（P1–P5）
+
+开发环境的 `run*` 任务默认加载性能模组；`-PnoPerfMods` 一键关掉，回到纯净环境。
+门禁照常在**装模组的环境**下跑，每条给出两档结果并列；任一条出现「带模组红 / 纯净绿」必须两个结果并列照抄，
+不许改测试迁就。
+
+- Sodium `0.8.13+mc1.21.1`（`maven.modrinth:sodium`，**仅客户端**）
+- FerriteCore `7.0.3`（`maven.modrinth:ferrite-core`，双端）
+- C2ME `0.4.0-alpha.0.124+1.21.1`（`maven.modrinth:c2me-neoforge`，双端）
+
+三条只进开发运行时（Sodium → `clientAdditionalRuntimeClasspath`，FerriteCore/C2ME → `localRuntime`），
+禁 `implementation`、禁 `jarJar`：发布 jar 必须与开关无关、字节级一致
+（本仓库不嵌 jar，`META-INF/jarjar/` 基线就是 0，改完仍是 0）。
+
+| # | 命令 | 期望 | 结果 |
+|---|---|---|---|
+| P1 | `./gradlew clean build` 与 `./gradlew clean build -PnoPerfMods` | 两档 jar 逐字节相同；`META-INF/jarjar/` 计数与基线相同（**基线 0**）；jar 内无性能模组条目 | ✅ 改动前基线 `worldbox-1.0.0.jar` = 104,207 B / sha256 `0a7132d0…89dcde0ab9`；两档与基线三份 `cmp` 全 IDENTICAL，同 104,207 B 同 sha；`META-INF/jarjar/` = 0；`unzip -l \| grep -icE 'sodium\|ferrite\|c2me'` = 0 |
+| P2 | `./gradlew runClient --console=plain` → 再 `./gradlew runClient -PnoPerfMods --console=plain` | 默认档 Mod List 读到三个模组；纯净档三个都 0 命中 | ✅ 默认档 Mod List **32** 条（Sodium 0.8.13+mc1.21.1 / Ferrite Core 7.0.3 / C2ME 0.4.0-alpha.0.124+1.21.1 + 20 个 c2me 子模块 + 4 个 Forgified Fabric API），`mc.mods` count=32，`grep -cE 'ferritecore\|c2me\|sodium'` = **1237**；纯净档 Mod List **6** 条（aiscaffold / ApricityUI / Minecraft / NeoForge / WorldBox / Yumo AI），`mc.mods` count=6，同一条 grep = **0** |
+| P3 | `./gradlew runData` / `runData -PnoPerfMods` / `runGameTestServer` / `runGameTestServer -PnoPerfMods`（**8 条 GameTest 两档都跑**） | 四条都 `BUILD SUCCESSFUL`；8 条测试两档全绿，数字并列照抄 | ✅ runData：默认档 18s、Mod List 27 条、`grep -cE 'ferritecore\|c2me\|sodium'` = 694；纯净档 13s、Mod List 6 条、grep = 0。GameTest：默认档 **8/8 全绿 49.18s**（第二次 45.24s），纯净档 **8/8 全绿 49.76s**（第二、三次 47.81s / 47.28s），两档都打印 `All 8 required tests passed :)`。全部数字并列见下表 |
+| P4 | 默认档 `runClient` 里经 aiscaffold 的 HTTP 造世界 + `/worldbox enter` 进沙盘 + 开视频设置，用 `/api/screen/shot` 取证 | 画面正常、沙盘远景网格与真方块都渲染出来、视频设置被 Sodium 接管；纯净档同场景同画面、视频设置是原版 | ✅ `docs/debug_shots/worldbox-perf-01-world.png`（出生点世界正常渲染，非黑非倒置）、`worldbox-perf-02-sandbox.png`（沙盘 y=40 看地形底面 + 进入提示「远景网格高度图：1024×1024，原始 3145742 字节 → 压缩 255973 字节」）、`worldbox-perf-03-sandbox-top.png`（y=220 俯视 1024 棋盘，远景网格彩色地形 + 棋盘外黑虚空 + 石砖镶边）；`worldbox-perf-04-sodium-video.png` 打开的是 `net.caffeinemc.mods.sodium.client.gui.VideoSettingsScreen`（侧栏 Sodium 0.8.13 / General / Quality / Performance / Advanced）；对照 `worldbox-pure-04-vanilla-video.png` 是原版 `net.minecraft.client.gui.screens.options.VideoSettingsScreen` |
+| P5 | 默认档客户端跑着，`curl -s --ssl-no-revoke -o shot.png http://127.0.0.1:25606/api/screen/shot` | 返回非全黑 PNG | ✅ HTTP 200，298,189 B，854×480，平均 RGB `[111.1, 133.8, 141.0]`，非黑像素 405,494/409,920 = **99.0%**（`docs/debug_shots/worldbox-perf-01-world.png`）；同一次运行里沙盘俯视图 710,085 B、非黑 99.4% |
+
+### P3 数字并列（8 条 GameTest，两档各跑，逐条对照）
+
+| 用例 | 默认档（Sodium + FerriteCore + C2ME） | 纯净档 |
+|---|---|---|
+| `far_mesh_shots_and_colors` | PASS，16 块区域，1,166,279 四边形 / 2,105,008 顶点 / 6,997,674 索引，建网格 **214 ms** | PASS，同 16 块区域 / 同 1,166,279 四边形 / 2,105,008 顶点 / 6,997,674 索引，建网格 **189 ms** |
+| `far_mesh_height_matches_terrain` | PASS，高度图生成 **63 ms**，12 点最大差 1 格 | PASS，高度图生成 **94 ms**，12 点最大差 1 格（12 点取值与默认档逐点相同） |
+| `far_mesh_build_count_stable` | PASS，剔除演练 50 轮、800 块换索引，网格构建次数 **1** | PASS，同 50 轮 / 800 块 / 构建次数 **1** |
+| `sandbox_border_rim_placed` | PASS，镶边 156 区块，西 5/5、东 5/5 抽样命中 | PASS，同 156 区块、同 5/5、5/5 |
+| `sandbox_commands_registered` | PASS | PASS |
+| `sandbox_terrain_has_relief` | PASS，中心 y=71；8 点 `[65,68,73,74,71,74,71,75]` 极差 10；全盘 **y∈[57,88]**（最高在 `712,88,776`），有水 85 列 8.30%；直方图 `56-59:11 60-63:47 64-67:144 68-71:296 72-75:298 76-79:188 80-83:39 88-91:1` | PASS，中心 y=71；8 点同 `[65,68,73,74,71,74,71,75]` 极差 10；全盘 **y∈[57,93]**（最高在 `128,93,768`），有水 85 列 8.30%；直方图 `56-59:11 60-63:49 64-67:142 68-71:296 72-75:298 76-79:186 80-83:39 88-91:2 92-95:1` |
+| `far_mesh_heightmap_packing` | PASS，1024×1024 原始 3,145,742 B → 压缩 255,718 B（8.1%），生成 58 ms + 打包 139 ms = **197 ms** | PASS，同 3,145,742 B → 255,718 B（8.1%），生成 59 ms + 打包 120 ms = **179 ms** |
+| `sandbox_outside_board_is_void` | PASS | PASS |
+
+`All 8 required tests passed :)` 与耗时：默认档 49.18 s / 45.24 s；纯净档 49.76 s / 47.81 s / 47.28 s。
+
+**这里有一条必须交代的差异，不是失败，也没改测试：** `sandbox_terrain_has_relief` 的全盘扫描极值在两档间稳定不同——
+默认档最高 y=88，纯净档最高 y=93（都满足断言 `boardMax ≤ 95`；≥90% 列落在 y=60~91 也两档都满足）。
+隔离实验：
+
+- 默认档只去掉 C2ME（只用 FerriteCore）→ 结果与纯净档完全相同（y∈[57,93]，最高 `128,93,768`）；
+- 默认档保留 C2ME、把 `run/config/c2me.toml` 的 `[vanillaWorldGenOptimizations] useDensityFunctionCompiler = "false"` → 也变成 y∈[57,93]、最高 `128,93,768`；
+- 两次实验 8 条测试都仍然全绿。
+
+结论：差异来自 C2ME 的密度函数编译器（DFC）改了原版噪声的极值细节，不是 FerriteCore，也不是世界生成坏了。
+默认档内部是确定性的（两次跑数字完全一致），纯净档内部也确定（低桶 ±2 的抖动只在 60~67 这两档）。
+
+### 客户端这道门禁怎么跑（本仓库没有自己的 HTTP 接口）
+
+P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。做法和 yumoai 一样：
+把 `aiscaffold-1.0.0.jar`（185,425 B，由 mc-ai-scaffold 构建产出）放进 `run/mods/`，两档客户端都带着它跑，
+所以 P2 的 Mod List 两档都会多一个 `AI Scaffold 1.0.0`，对照只看性能模组那几行。
+
+- 端口本档用 **25606**（`run/config/aiscaffold-common.toml` 里 `[http] port = 25606`；
+  注意文件名是 `aiscaffold-common.toml`，写 `aiscaffold.toml` 不生效，会回退默认 25599）。
+- 起客户端前先拿机器级槽位：`mcgate.cmd acquire --holder "<任务名>" --kind visual --hold 30`，跑完 `release`。
+- 造世界：`POST /api/call`，体形状 `{"name":"client.createWorld","args":{"name":"perf-check","seed":"12345","gamemode":"creative","worldType":"default"}}`
+  （实际生成的存档名是 `scaffold` / 第二次 `scaffold-2`，不是传进去的 `perf-check`）。
+- 进沙盘：`{"name":"client.command","args":{"command":"/worldbox enter"}}`，玩家会被切旁观者并传送到中心上方 40 格。
+- 开视频设置：`client.key ESC` → `client.tap 160,144`（Options...）→ `client.tap 134,121`（Video Settings...），
+  GUI 坐标是 427×240 缩放空间。
+- 截图：`curl -s --ssl-no-revoke -o shot.png http://127.0.0.1:25606/api/screen/shot`（854×480）。
+
+复跑 P1–P3：
+
+```bash
+./gradlew clean build --console=plain && cp build/libs/worldbox-1.0.0.jar /tmp/perf.jar
+./gradlew clean build -PnoPerfMods --console=plain && cmp /tmp/perf.jar build/libs/worldbox-1.0.0.jar && echo IDENTICAL
+./gradlew runData --console=plain
+./gradlew runData -PnoPerfMods --console=plain
+./gradlew runGameTestServer --console=plain
+./gradlew runGameTestServer -PnoPerfMods --console=plain
+```
