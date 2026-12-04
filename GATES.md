@@ -707,7 +707,7 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
   `cols=797` = 半径 16 圆内列数；`本 tick 改了 321/338 列` = 时间预算分帧在跑；`clamped=0 skipped=0` = 没撞沙盘上下限、没跳过有城的列。
   两张图（854×480，同机位）落在 `docs/debug_shots/m5-before.png`(950,564 B) / `m5-after.png`(935,383 B)
   （该目录在 `.gitignore` 里，图不进库，只留本机）。
-  像素差（PIL，`.tmp-m5-diff.py`）：
+  像素差（PIL，`tools/shot_diff.py`）：
   ```
   总像素 409920 有差异 31664 占比 7.72%
   差异包围盒(阈值>8) (317, 148, 535, 344)   最大通道差 112
