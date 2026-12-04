@@ -733,3 +733,68 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
 All 20 required tests passed :)
 BUILD SUCCESSFUL in 1m 57s
 ```
+
+### M5 两种沙盘尺寸复验（2026-12-04 23:52 / 23:55，回炉后重跑）
+
+> 背景：`gametest/M5GameTest.java` 原来只按 1024 的棋盘写死落点（`x = size >= 1024 ? 512 : size / 2`、
+> `findFreeSpot` 兜底 `(size/2 + size/4)`），在 `worldbox-common.toml` 的 `[sandbox] size = 512` 下
+> M5-4 / M5-5 / M5-6 三条红（候选点全落进已有城的建筑足迹）。现在候选点一律从模拟层真实数据现算：
+> 读 `sim.cities()` 每座城的 `(x, z)` 与 `territoryRadius()` / `CityLayout.wallRadius(tier)` 取大的再 +16 格余量，
+> 圆内每列都要求地表实心且真实方块高度 == 高度图读数；整张棋盘扫完都没有完全干净的点时，退让到「离所有城最远」那一个
+> （`rankSpots` 按余量降序，最多真正读方块验证前 48 个），不再有任何固定坐标兜底。
+> settle 用例改成先 `CityBuilder.clearAll` + `resetTracking` 清场，再取 ≥3 个互距 ≥ `max(100, settleMinDistance)` 的候选位，
+> 断言「新城数 +1 且新城的 pos 落在候选位集合里」而不比具体坐标；order attack 的目标城改成
+> `nearestOtherCity(sim, ...)` 从 `sim.cities()` 里按距离挑最近的另一座。
+> M5-4 额外在圆内先种一棵两格高的 `tall_grass`（`DoublePlantBlock.placeAt(..., flags = 2|16)`，带 16 跳过邻接形状更新，
+> 否则下半会被上半的支撑检查弹掉），基线在种完之后录，用来证明撤销把 `tall_grass[half=lower]` 这种双半方块按
+> `BlockState` 原样写回、不是只写 air。
+
+- CHECK: sed -i 's/^\tsize = 512$/\tsize = 1024/' run/config/worldbox-common.toml ←（先 512 跑一遍，再改 1024 跑一遍；`run/` 在 `.gitignore` 里，不进库）
+  CWD: .
+  命令：`JAVA_TOOL_OPTIONS="-Xmx1g" ./gradlew runGameTestServer --console=plain`
+
+  第一轮 `[sandbox] size = 512`（2026-12-04 23:52），日志原文：
+  ```
+  [worldbox] 模拟开局：seed 7327465613917847934，棋盘 512，玩家城 #1 @256,256（间距 100 格，AI 王国 2 个）
+  M5-5 候选建城位 3 个，取 (40,16)；现有城 4 座，玩家王国 #1
+  M5-5 城 #5「M5新城」@(40,16) 国#1 人口20
+  M5-5 铺完 425 格，plan 键位非空气 395 格
+  PASS m5_settle_founds_city
+  PASS m5_sculpt_resends_heightmap
+  M5-6 攻方 #9 @(496,8) 兵30 → 守方 #2 @(356,256)
+  M5-6 tick=0 军 #1 兵力30 目标#2 行军中
+  PASS m5_order_attack_creates_marching_army
+  PASS m5_non_op_cannot_touch_world
+  M5-4 在 (288,16) 种了 tall_grass 覆盖双半方块
+  M5-4 捏地形选址 x=296 z=16 top=63 cities={#1@(256,256)t1, #2@(356,256)t1, #3@(356,356)t1, #4@(128,384)t3, #5@(40,16)t1, #6@(4,4)t3, #7@(128,128)t3, #8@(384,384)t4, #9@(496,8)t3}
+  M5-4 抬高后中心=71 半径外=65 改了 197 列
+  PASS m5_sculpt_raise_and_undo
+  ========= 20 GAME TESTS COMPLETE IN 30.14 s ======================
+  All 20 required tests passed :)
+  BUILD SUCCESSFUL in 51s
+  ```
+
+  第二轮 `[sandbox] size = 1024`（2026-12-04 23:54~23:55），日志原文：
+  ```
+  [worldbox] 模拟开局：seed 7327465613917847934，棋盘 1024，玩家城 #1 @512,512（间距 100 格，AI 王国 2 个）
+  PASS m5_sculpt_resends_heightmap
+  M5-5 候选建城位 3 个，取 (1008,8)；现有城 6 座，玩家王国 #1
+  M5-5 城 #7「M5新城」@(1008,8) 国#1 人口20
+  M5-5 铺完 463 格，plan 键位非空气 412 格
+  PASS m5_settle_founds_city
+  M5-6 攻方 #9 @(1008,1008) 兵30 → 守方 #3 @(612,612)
+  M5-6 tick=0 军 #1 兵力30 目标#3 行军中
+  PASS m5_order_attack_creates_marching_army
+  PASS m5_non_op_cannot_touch_world
+  M5-4 在 (1000,400) 种了 tall_grass 覆盖双半方块
+  M5-4 捏地形选址 x=1000 z=408 top=71 cities={#1@(512,512)t1, #2@(612,512)t1, #3@(612,612)t1, #4@(256,768)t3, #5@(4,4)t3, #6@(256,256)t3, #7@(1008,8)t1, #8@(448,96)t4, #9@(1008,1008)t3}
+  M5-4 抬高后中心=79 半径外=74 改了 197 列
+  PASS m5_sculpt_raise_and_undo
+  ========= 20 GAME TESTS COMPLETE IN 1.532 min ======================
+  All 20 required tests passed :)
+  BUILD SUCCESSFUL in 1m 56s
+  ```
+
+  两轮结论：20 条用例在 512 与 1024 两种棋盘尺寸下都全绿；`m5_sculpt_raise_and_undo` 圆内 197 列、
+  高度 +8 后逐格 `BlockState` 逐格复原（含那棵 `tall_grass[half=lower]`）。512 那轮更快（30.14 s vs 1.532 min），
+  因为棋盘小、开局 AI 王国只有 2 个、`CityBuilder` 铺房量也小（425 格 vs 463 格）。

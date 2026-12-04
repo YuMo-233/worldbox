@@ -17,6 +17,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -43,9 +44,14 @@ import com.yumo233.worldbox.sim.SimHost;
 /**
  * M5「世界盒子神级干预」的 GameTest（{@code ./gradlew runGameTestServer}）。
  *
- * <p>覆盖门禁 M5-4 ~ M5-7、M5-9。M5-4 工单要求 {@code sculpt at 512 <中心z> raise 8 8}：
- * 开局玩家城可能就在 (512,512)，所以这里沿 x=512 找一块远离所有城建筑足迹的空地再捏，
- * 断言口径不变（中心抬高 8、半径外 / 盘外不变、undo 逐格复原）。</p>
+ * <p>覆盖门禁 M5-4 ~ M5-7、M5-9。用例不许写死坐标：棋盘可能是
+ * {@code [sandbox] size = 512} 也可能是 1024，开局的城市（玩家城 + AI 环形王国，
+ * 加上前面用例自己造的城）位置随种子和棋盘尺寸变，所以每个用例的落点一律从
+ * 模拟层的真实数据现算 —— 读 {@code sim.cities()} 的中心与 {@code territoryRadius()}，
+ * 再扫整张棋盘挑「离所有城都够远、而且地表干净得能逐格复原」的位置。</p>
+ *
+ * <p>同一个 GameTest 批次里所有用例共用一个沙盘维度，方块和城市会互相留着，
+ * 所以选点必须按「当前」的城市集合算，而且找不到时按离城最远退让，不做固定坐标兜底。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -54,6 +60,14 @@ public class M5GameTest {
 
     private static final int SCULPT_RADIUS = 8;
     private static final int SCULPT_AMOUNT = 8;
+    /** 捏地形 / 选新城位时，离城中心至少要留出「领地半径 + 这么多格」。 */
+    private static final int CITY_KEEP_OUT = 16;
+    /** 新城候选位之间至少隔这么多格。 */
+    private static final int SETTLE_SPACING = 100;
+    /** 扫棋盘的步长（找落点用，不要求逐格）。 */
+    private static final int SPOT_STEP = 8;
+    /** 便宜筛选过关的候选点里，最多真正去读方块验证多少个（读方块比算距离贵得多）。 */
+    private static final int SPOT_VERIFY_LIMIT = 48;
 
     // ------------------------------------------------------------ M5-4
 
@@ -69,18 +83,24 @@ public class M5GameTest {
         SculptService.reset(server);
 
         SandboxSim sim = SimHost.get(server);
-        int x = params.size() >= 1024 ? 512 : params.size() / 2;
-        int z = findSculptSpot(sandbox, sim, params, x, SCULPT_RADIUS);
+        int[] spot = findSculptSpot(sandbox, sim, params, SCULPT_RADIUS);
+        int x = spot[0];
+        int z = spot[1];
         SandboxHeightmap beforeMap = SandboxHeightmapSender.map(sandbox);
         int centerBefore = solidTop(sandbox, beforeMap, x, z);
-        LOGGER.info("[worldbox-gametest] M5-4 捏地形选址 x={} z={} top={} cities={}",
-                x, z, centerBefore, describeCities(sim));
 
-        // 捏之前把圆内每一列 oldTop..oldTop+8 的方块状态全录下来，撤销后逐格比对。
+        // 门禁要求撤销「按 BlockState 原样写回」，只写 air 的话双半方块会悄悄丢一半。
+        // 所以圆内自己种一棵 tall_grass（下半在 top+1、上半在 top+2），基线在种完之后录，
+        // 撤销后必须逐格还原成这棵草 —— 这是 M5-4 对双半方块的覆盖。
+        plantTallGrass(sandbox, beforeMap, x, z);
+
+        // 捏之前把圆内每一列 top..top+8 的方块状态全录下来，撤销后逐格比对。
         Map<Long, BlockState[]> beforeStates = new HashMap<>();
+        Map<Long, Integer> tops = new HashMap<>();
         List<int[]> columns = columnsInCircle(x, z, SCULPT_RADIUS);
         for (int[] column : columns) {
-            int top = beforeMap.topSolidAt(column[0], column[1]);
+            int top = solidTop(sandbox, beforeMap, column[0], column[1]);
+            tops.put(key(column[0], column[1]), top);
             BlockState[] states = new BlockState[SCULPT_AMOUNT + 1];
             for (int i = 0; i <= SCULPT_AMOUNT; i++) {
                 states[i] = sandbox.getBlockState(new BlockPos(column[0], top + i, column[1]));
@@ -88,6 +108,8 @@ public class M5GameTest {
             beforeStates.put(key(column[0], column[1]), states);
         }
         int outsideBefore = solidTop(sandbox, beforeMap, x + SCULPT_RADIUS + 4, z);
+        LOGGER.info("[worldbox-gametest] M5-4 捏地形选址 x={} z={} top={} cities={}",
+                x, z, centerBefore, describeCities(sim));
 
         long sequenceBefore = SculptService.resendSeq(server);
         server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
@@ -104,12 +126,13 @@ public class M5GameTest {
                     + " after=" + SculptService.resendSeq(server));
         }
 
-        int centerAfter = solidTop(sandbox, beforeMap, x, z);
+        int centerAfter = solidTop(sandbox, SandboxHeightmapSender.map(sandbox), x, z);
         if (centerAfter != centerBefore + SCULPT_AMOUNT) {
             throw new AssertionError("M5-4 中心列高度应为 " + (centerBefore + SCULPT_AMOUNT)
                     + "，实际 " + centerAfter);
         }
-        if (solidTop(sandbox, beforeMap, x + SCULPT_RADIUS + 4, z) != outsideBefore) {
+        if (solidTop(sandbox, SandboxHeightmapSender.map(sandbox), x + SCULPT_RADIUS + 4, z)
+                != outsideBefore) {
             throw new AssertionError("M5-4 半径外的列被改了");
         }
         SculptPlan.Result plan = SculptService.lastPlan(server);
@@ -132,12 +155,12 @@ public class M5GameTest {
         if (SculptService.undoDepth(server) != 0) {
             throw new AssertionError("M5-4 撤销后栈深应为 0，实际 " + SculptService.undoDepth(server));
         }
-        if (solidTop(sandbox, beforeMap, x, z) != centerBefore) {
+        if (solidTop(sandbox, SandboxHeightmapSender.map(sandbox), x, z) != centerBefore) {
             throw new AssertionError("M5-4 撤销后中心列没复原");
         }
         for (int[] column : columns) {
             BlockState[] states = beforeStates.get(key(column[0], column[1]));
-            int top = beforeMap.topSolidAt(column[0], column[1]);
+            int top = tops.get(key(column[0], column[1]));
             for (int i = 0; i <= SCULPT_AMOUNT; i++) {
                 BlockState now = sandbox.getBlockState(new BlockPos(column[0], top + i, column[1]));
                 if (!now.equals(states[i])) {
@@ -146,7 +169,8 @@ public class M5GameTest {
                 }
             }
         }
-        if (solidTop(sandbox, beforeMap, x + SCULPT_RADIUS + 4, z) != outsideBefore) {
+        if (solidTop(sandbox, SandboxHeightmapSender.map(sandbox), x + SCULPT_RADIUS + 4, z)
+                != outsideBefore) {
             throw new AssertionError("M5-4 撤销把半径外的列改了");
         }
         LOGGER.info("[worldbox-gametest] PASS m5_sculpt_raise_and_undo");
@@ -167,8 +191,9 @@ public class M5GameTest {
         SculptService.reset(server);
 
         SandboxSim sim = SimHost.get(server);
-        int x = params.size() >= 1024 ? 512 : params.size() / 2;
-        int z = findSculptSpot(sandbox, sim, params, x, 4);
+        int[] spot = findSculptSpot(sandbox, sim, params, 4);
+        int x = spot[0];
+        int z = spot[1];
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         int oldTop = solidTop(sandbox, map, x, z);
         long before = SculptService.resendSeq(server);
@@ -209,7 +234,7 @@ public class M5GameTest {
 
     // ------------------------------------------------------------ M5-5
 
-    /** M5-5：settle 放移民建城 → 城市数 +1、归属玩家王国、CityBuilder 铺出至少 100 格城材质。 */
+    /** M5-5：settle 放移民建城 → 城市数 +1、新城落在候选位里、归属玩家王国、CityBuilder 铺出至少 100 格城材质。 */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void m5_settle_founds_city(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -220,12 +245,23 @@ public class M5GameTest {
         CityBuilder.forceActive(server, true);
         SculptService.reset(server);
 
+        // 先把前面用例留下的房子铲了：不铲的话同一批次的旧建筑会落在新城的规划键位上，
+        // 「铺出来的都是这座城的材质族」这条断言会被别人的方块污染。
+        CityBuilder.clearAll(server);
+        CityBuilder.resetTracking(server);
+
         SandboxSim sim = SimHost.get(server);
-        int[] spot = findSettleSpot(sim, params);
+        List<int[]> candidates = findSettleSpots(sim, params, 3);
+        if (candidates.size() < 3) {
+            throw new AssertionError("M5-5 棋盘 " + params.size() + "×" + params.size()
+                    + " 上凑不出 3 个互距 ≥ " + Math.max(SETTLE_SPACING, sim.settleMinDistance())
+                    + " 格的可建位，只找到 " + candidates.size() + " 个（cities=" + describeCities(sim) + "）");
+        }
+        int[] spot = candidates.get(0);
         int citiesBefore = sim.cities().size();
         int playerPolity = sim.playerPolityId();
-        LOGGER.info("[worldbox-gametest] M5-5 建城选址 ({},{}) 现有城 {} 座，玩家王国 #{}",
-                spot[0], spot[1], citiesBefore, playerPolity);
+        LOGGER.info("[worldbox-gametest] M5-5 候选建城位 {} 个，取 ({},{})；现有城 {} 座，玩家王国 #{}",
+                candidates.size(), spot[0], spot[1], citiesBefore, playerPolity);
 
         SettleService.Outcome outcome = SettleService.settle(server.createCommandSourceStack(),
                 spot[0], spot[1], "M5新城", null);
@@ -239,6 +275,17 @@ public class M5GameTest {
         City city = sim.city(outcome.cityId());
         if (city == null) {
             throw new AssertionError("M5-5 回执里的城 #" + outcome.cityId() + " 不存在");
+        }
+        boolean inCandidates = false;
+        for (int[] candidate : candidates) {
+            if (candidate[0] == city.x && candidate[1] == city.z) {
+                inCandidates = true;
+                break;
+            }
+        }
+        if (!inCandidates) {
+            throw new AssertionError("M5-5 新城 #" + city.id + " 落在 (" + city.x + "," + city.z
+                    + ")，不在候选位集合里");
         }
         if (city.polityId != sim.playerPolityId() || city.polityId == 0) {
             throw new AssertionError("M5-5 新城应归属玩家王国 #" + sim.playerPolityId()
@@ -307,27 +354,21 @@ public class M5GameTest {
         SculptService.reset(server);
 
         SandboxSim sim = SimHost.get(server);
-        int[] spot = findFreeSpot(sim, params);
+        int[] spot = findOpenSpot(sim, params);
         int playerPolity = sim.playerPolityId();
         if (playerPolity == 0) {
             playerPolity = sim.foundPolity("M5玩家国", 0xFF4FA3FF);
             sim.setPlayerPolity(playerPolity);
         }
         int attackerId = sim.foundCityForce(playerPolity, spot[0], spot[1], 300, "M5攻击城");
-        City target = null;
-        for (City candidate : sim.cities()) {
-            if (candidate.id != attackerId && candidate.polityId != playerPolity) {
-                target = candidate;
-                break;
-            }
-        }
+        City attacker = sim.city(attackerId);
+        City target = nearestOtherCity(sim, playerPolity, attackerId, attacker);
         if (target == null) {
             int enemyPolity = sim.foundPolity("M5敌国", 0xFFFF6B4A);
-            int[] enemySpot = findFreeSpot(sim, params);
+            int[] enemySpot = findOpenSpot(sim, params);
             int targetId = sim.foundCityForce(enemyPolity, enemySpot[0], enemySpot[1], 100, "M5敌城");
             target = sim.city(targetId);
         }
-        City attacker = sim.city(attackerId);
         LOGGER.info("[worldbox-gametest] M5-6 攻方 #{} @({},{}) 兵{} → 守方 #{} @({},{})",
                 attacker.id, attacker.x, attacker.z, attacker.troops, target.id, target.x, target.z);
 
@@ -374,7 +415,7 @@ public class M5GameTest {
         SculptService.reset(server);
 
         SandboxSim sim = SimHost.get(server);
-        int[] spot = findFreeSpot(sim, params);
+        int[] spot = findOpenSpot(sim, params);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         int topBefore = solidTop(sandbox, map, spot[0], spot[1]);
         int citiesBefore = sim.cities().size();
@@ -441,91 +482,181 @@ public class M5GameTest {
     }
 
     /**
-     * 沿固定的 x 找一块捏地形空地：离所有城的建筑足迹至少 radius+6 格，中心实际地表和高度图一致、
-     * 抬高 8 格不会碰到上限。
+     * 扫整张棋盘挑捏地形空地，全部按模拟层的真实数据算：
+     * 圆心到每座城的距离要扣掉「领地半径 / 建筑足迹取大者 + {@link #CITY_KEEP_OUT}」，再扣掉圆半径还富余；
+     * 圆内每列地表都必须是实心、高度在允许区间、而且真实方块和高度图读数一致。
+     * 从离城最远的地方开始验证，验证不合格就换下一个；一个合格的都没有时，退让到离城最远的那个点
+     * （仍然是扫出来的，不是写死的坐标），并把退让原因打进日志。
      */
-    private static int findSculptSpot(ServerLevel sandbox, SandboxSim sim, SandboxParams params,
-                                      int x, int radius) {
-        int size = params.size();
+    private static int[] findSculptSpot(ServerLevel sandbox, SandboxSim sim, SandboxParams params,
+                                        int radius) {
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         int minTop = GodTools.minSurfaceY();
         int maxTop = GodTools.maxSurfaceY();
-        int margin = Math.max(64, radius + 8);
-        for (int z = margin; z < size - margin; z += 4) {
-            if (tooCloseToCity(sim, x, z, radius + 6)) {
-                continue;
+        List<int[]> ranked = rankSpots(sim, params, radius);
+        int verified = 0;
+        for (int[] spot : ranked) {
+            if (verified++ >= SPOT_VERIFY_LIMIT) {
+                break;
             }
-            int top = map.topSolidAt(x, z);
-            if (top < minTop + 2 || top > maxTop - SCULPT_AMOUNT - 2) {
-                continue;
-            }
-            if (solidTop(sandbox, map, x, z) != top) {
-                continue;
-            }
-            return z;
-        }
-        throw new IllegalStateException("找不到合适的捏地形空地（x=" + x + "，cities="
-                + describeCities(sim) + "）");
-    }
-
-    /** 找一块能建城的地方：离现有城远、地形可建城。 */
-    private static int[] findSettleSpot(SandboxSim sim, SandboxParams params) {
-        int size = params.size();
-        int gap = 180;
-        for (int z = 96; z < size - 96; z += 16) {
-            for (int x = 96; x < size - 96; x += 16) {
-                if (tooCloseToCity(sim, x, z, 0)) {
-                    continue;
-                }
-                boolean far = true;
-                for (City city : sim.cities()) {
-                    if (Math.abs(city.x - x) < gap && Math.abs(city.z - z) < gap) {
-                        far = false;
-                        break;
-                    }
-                }
-                if (far && sim.isSettleable(x, z)) {
-                    return new int[]{x, z};
-                }
+            if (circleIsClean(sandbox, map, spot[0], spot[1], radius, minTop, maxTop)) {
+                return new int[]{spot[0], spot[1]};
             }
         }
-        throw new IllegalStateException("找不到能建城的空地（cities=" + describeCities(sim) + "）");
-    }
-
-    /** 和 CityBuildGameTest 同款：离所有城足够远的空地。 */
-    private static int[] findFreeSpot(SandboxSim sim, SandboxParams params) {
-        int gap = 180;
-        int margin = 96;
-        int size = params.size();
-        for (int z = margin; z <= size - margin; z += 32) {
-            for (int x = margin; x <= size - margin; x += 32) {
-                boolean free = true;
-                for (City city : sim.cities()) {
-                    if (Math.abs(city.x - x) < gap && Math.abs(city.z - z) < gap) {
-                        free = false;
-                        break;
-                    }
-                }
-                if (free) {
-                    return new int[]{x, z};
-                }
-            }
+        if (ranked.isEmpty()) {
+            throw new IllegalStateException("整张 " + params.size() + "×" + params.size()
+                    + " 棋盘上找不到离所有城都够远的捏地形空地（cities=" + describeCities(sim) + "）");
         }
-        return new int[]{size / 2 + size / 4, size / 2 + size / 4};
+        int[] fallback = ranked.get(0);
+        LOGGER.warn("[worldbox-gametest] 没有完全干净的地形落点，退让到离城最远的 ({},{})（cities={}）",
+                fallback[0], fallback[1], describeCities(sim));
+        return new int[]{fallback[0], fallback[1]};
     }
 
     /**
-     * 城的建筑足迹（{@link CityLayout#wallRadius} 再 +2 余量，和 SculptService.cityGuard 同口径）
-     * 往外扩 {@code extra} 格后，点是否落在里面。
+     * 全盘扫描，按「离城的余量」从大到小排出候选落点。余量 = 到每座城的距离 - 城的禁入半径 - 圆半径，
+     * 取所有城里最小的那个。没有城时所有点余量都一样，按扫描顺序。
      */
-    private static boolean tooCloseToCity(SandboxSim sim, int x, int z, int extra) {
-        for (City city : sim.cities()) {
-            int radius = CityLayout.wallRadius(city.tier) + 2 + extra;
-            if (Math.abs(city.x - x) <= radius && Math.abs(city.z - z) <= radius) {
-                return true;
+    private static List<int[]> rankSpots(SandboxSim sim, SandboxParams params, int radius) {
+        int size = params.size();
+        int margin = Math.max(radius + 1, Math.min(size / 2, radius + 8));
+        List<int[]> ranked = new ArrayList<>();
+        for (int z = margin; z < size - margin; z += SPOT_STEP) {
+            for (int x = margin; x < size - margin; x += SPOT_STEP) {
+                int room = clearance(sim, x, z, radius);
+                if (room < 0) {
+                    continue;
+                }
+                ranked.add(new int[]{x, z, room});
             }
         }
-        return false;
+        ranked.sort((a, b) -> Integer.compare(b[2], a[2]));
+        return ranked;
+    }
+
+    /** 以 (x,z) 为圆心、半径 radius 画圆，离最近一座城的余量（已扣掉城的禁入半径和圆半径）。 */
+    private static int clearance(SandboxSim sim, int x, int z, int radius) {
+        int best = Integer.MAX_VALUE / 2;
+        for (City city : sim.cities()) {
+            int keepOut = cityKeepOut(city) + radius;
+            best = Math.min(best, (int) Math.round(Math.hypot(city.x - x, city.z - z)) - keepOut);
+        }
+        return best;
+    }
+
+    /** 一座城的禁入半径：领地半径和建筑足迹取大的，再加 {@link #CITY_KEEP_OUT} 格余量。 */
+    private static int cityKeepOut(City city) {
+        return Math.max(city.territoryRadius(), CityLayout.wallRadius(city.tier) + 2) + CITY_KEEP_OUT;
+    }
+
+    /** 圆内每列都能捏：地表是实心、真实方块和高度图读数一致、抬高 {@link #SCULPT_AMOUNT} 格不撞上限。 */
+    private static boolean circleIsClean(ServerLevel sandbox, SandboxHeightmap map, int centerX, int centerZ,
+                                         int radius, int minTop, int maxTop) {
+        for (int[] column : columnsInCircle(centerX, centerZ, radius)) {
+            int mapTop = map.topSolidAt(column[0], column[1]);
+            if (mapTop < minTop + 2 || mapTop > maxTop - SCULPT_AMOUNT - 2) {
+                return false;
+            }
+            if (solidTop(sandbox, map, column[0], column[1]) != mapTop) {
+                return false;
+            }
+            if (!sandbox.getBlockState(new BlockPos(column[0], mapTop, column[1])).isSolid()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 找一组新城候选位：每个位都必须地形可建（{@link SandboxSim#isSettleable}）、离每座城至少
+     * {@code max(settleMinDistance, 城的禁入半径)}，而且候选位互相隔 {@link #SETTLE_SPACING} 格以上。
+     * 先按离城余量从大到小排，再贪心挑互距够的。
+     */
+    private static List<int[]> findSettleSpots(SandboxSim sim, SandboxParams params, int wanted) {
+        int size = params.size();
+        int spacing = Math.max(SETTLE_SPACING, sim.settleMinDistance());
+        List<int[]> open = new ArrayList<>();
+        for (int z = 8; z < size - 8; z += SPOT_STEP) {
+            for (int x = 8; x < size - 8; x += SPOT_STEP) {
+                if (!siteIsOpen(sim, x, z)) {
+                    continue;
+                }
+                open.add(new int[]{x, z, clearance(sim, x, z, 0)});
+            }
+        }
+        open.sort((a, b) -> Integer.compare(b[2], a[2]));
+        List<int[]> picked = new ArrayList<>();
+        for (int[] site : open) {
+            boolean apart = true;
+            for (int[] other : picked) {
+                if (Math.hypot(other[0] - site[0], other[1] - site[1]) < spacing) {
+                    apart = false;
+                    break;
+                }
+            }
+            if (apart) {
+                picked.add(new int[]{site[0], site[1]});
+            }
+            if (picked.size() >= wanted) {
+                break;
+            }
+        }
+        return picked;
+    }
+
+    /** 这个点能不能放新城：地形可建，并且离每座城都 ≥ {@code max(建城间距, 城的禁入半径)}。 */
+    private static boolean siteIsOpen(SandboxSim sim, int x, int z) {
+        if (!sim.isSettleable(x, z)) {
+            return false;
+        }
+        int spacing = sim.settleMinDistance();
+        for (City city : sim.cities()) {
+            double limit = Math.max(spacing, cityKeepOut(city));
+            if (Math.hypot(city.x - x, city.z - z) < limit) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 找一块「离所有城最远」的空地（只按距离算，全盘扫描后取余量最大的点，不写死坐标）。
+     * 用来给测试自己建攻方城 / 试探点，保证不会撞上已有的城。
+     */
+    private static int[] findOpenSpot(SandboxSim sim, SandboxParams params) {
+        int size = params.size();
+        int[] best = null;
+        int bestRoom = Integer.MIN_VALUE;
+        for (int z = 8; z < size - 8; z += SPOT_STEP) {
+            for (int x = 8; x < size - 8; x += SPOT_STEP) {
+                int room = clearance(sim, x, z, 0);
+                if (room > bestRoom) {
+                    bestRoom = room;
+                    best = new int[]{x, z};
+                }
+            }
+        }
+        if (best == null) {
+            throw new IllegalStateException("棋盘 " + size + "×" + size + " 太小，扫不出空地");
+        }
+        return best;
+    }
+
+    /** 离 {@code from} 最近的、不算 {@code excludeCityId} 且不属于 {@code polityId} 的城；没有返回 null。 */
+    private static City nearestOtherCity(SandboxSim sim, int polityId, int excludeCityId, City from) {
+        City best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (City city : sim.cities()) {
+            if (city.id == excludeCityId || city.polityId == polityId) {
+                continue;
+            }
+            double dist = Math.hypot(city.x - from.x, city.z - from.z);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = city;
+            }
+        }
+        return best;
     }
 
     /**
@@ -542,6 +673,33 @@ public class M5GameTest {
             }
         }
         return probe;
+    }
+
+    /**
+     * 在圆内找一列空地种一棵两格高的 tall_grass（下半在 top+1、上半在 top+2），
+     * 专门用来验证撤销把双半方块按 BlockState 原样写回、而不是只写 air。
+     * 写的时候带 16 旗标（=2|16）跳过邻接形状更新，否则刚种上的下半会被上半的支撑检查弹掉。
+     */
+    private static void plantTallGrass(ServerLevel sandbox, SandboxHeightmap map, int centerX, int centerZ) {
+        for (int[] column : columnsInCircle(centerX, centerZ, SCULPT_RADIUS)) {
+            int top = solidTop(sandbox, map, column[0], column[1]);
+            if (top != map.topSolidAt(column[0], column[1])) {
+                continue;
+            }
+            BlockPos lower = new BlockPos(column[0], top + 1, column[1]);
+            if (!sandbox.getBlockState(lower).isAir()
+                    || !sandbox.getBlockState(lower.above()).isAir()) {
+                continue;
+            }
+            DoublePlantBlock.placeAt(sandbox, Blocks.TALL_GRASS.defaultBlockState(), lower, 18);
+            BlockState planted = sandbox.getBlockState(lower);
+            if (planted.is(Blocks.TALL_GRASS)) {
+                LOGGER.info("[worldbox-gametest] M5-4 在 ({},{}) 种了 tall_grass 覆盖双半方块",
+                        column[0], column[1]);
+                return;
+            }
+        }
+        throw new IllegalStateException("M5-4 圆内找不到能种 tall_grass 的空地，测不了双半方块");
     }
 
     private static List<int[]> columnsInCircle(int centerX, int centerZ, int radius) {

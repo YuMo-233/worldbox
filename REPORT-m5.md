@@ -257,3 +257,81 @@ M5-8 那两张图一眼能看出远景地形「脏、花、像等高线」——
 3. 地形改造补丁（`SandboxHeightmapSender.setColumnOverride`）是进程级静态单例，多沙盘并存时不成立；目前服务端只有一个沙盘维度，
    真要支持多个得改成按维度存表。
 4. `SettleService` 建完城会同步踢最多 512 轮建造预算，大城可能占掉一 tick 的预算；可以考虑改成「先铺一小片、其余交给自动 tick」。
+
+## 8. 两种尺寸门禁结果
+
+复验反馈：`gametest/M5GameTest.java` 只按 1024 的棋盘适配过，在 `run/config/worldbox-common.toml` 的
+`[sandbox] size = 512` 下 M5-4 / M5-5 / M5-6 三条红。回炉只改这个测试文件（`god` 包一行没动），
+实测两种尺寸现在都全绿。
+
+### 8.1 改了什么
+
+1. **落点不再写死**。删掉 `x = params.size() >= 1024 ? 512 : params.size() / 2`，也删掉 `findFreeSpot` 的兜底
+   `return new int[]{size / 2 + size / 4, size / 2 + size / 4}`（512 下正好是 (384,384)，第二次调用撞上第一次建的城）。
+   现在 `rankSpots` 把整张棋盘按 `SPOT_STEP = 8` 扫一遍，每点的「余量」= 到最近一座城的欧氏距离减去
+   `cityKeepOut(city) + radius`，其中 `cityKeepOut(city) = max(city.territoryRadius(), CityLayout.wallRadius(tier) + 2) + 16`；
+   按余量降序排，最多真正读方块验证前 `SPOT_VERIFY_LIMIT = 48` 个（`circleIsClean`：圆内每列高度图读数在
+   `[minTop + 2, maxTop - 8 - 2]` 内、真实 `solidTop` == 高度图读数、那一格 `isSolid()`）。
+   整盘都不干净时 `LOGGER.warn` 后退让到余量最大的那个点，仍然不是固定坐标。
+2. **settle 先清场，断言改成「落在候选集合里」**。用例开头 `CityBuilder.clearAll(server)` + `resetTracking(server)`
+   （不清的话同批次旧房会压在规划键位上，把「全是城材质族」那条断言污染）；然后
+   `findSettleSpots(sim, params, 3)` 全盘扫可建点（`sim.isSettleable` 且离每座城 ≥ `max(settleMinDistance, cityKeepOut)`），
+   按余量降序贪心挑出互距 ≥ `max(100, settleMinDistance)` 的 3 个。凑不到 3 个直接 `AssertionError` 报出棋盘尺寸和城列表。
+   断言从「比具体坐标」改成「城市数 +1 && `city.x/city.z` 在候选集合里」。
+3. **order attack 目标改最近的另一座城**。`nearestOtherCity(sim, playerPolity, attackerId, attacker)` 从 `sim.cities()` 里
+   按欧氏距离挑最近的、不同王国且不是自己的城；只有一座都挑不出来时才现场造敌国 + 敌城（同样落点由 `findOpenSpot` 现算）。
+4. **M5-4 覆盖双半方块**。`plantTallGrass` 在圆内找一列 `top+1`/`top+2` 都是空气的平地，
+   用 `DoublePlantBlock.placeAt(sandbox, Blocks.TALL_GRASS.defaultBlockState(), lower, 18)` 种一棵两格高的草
+   （`flags = 2 | 16`：带 16 才跳过邻接形状更新，否则刚写下去的下半会被上半的 `canSurvive` 支撑检查弹成 air —— 这正是原版
+   `TallGrassBlock.performBonemeal` 用 flags=2 时双半方块活不下来的原因）。基线在**种完之后**录（每列 `top..top+8` 共 9 格），
+   撤销后逐格 `BlockState.equals` 比对。这条现在真的覆盖了 `tall_grass[half=lower]`，因为基线里就有它。
+
+### 8.2 两轮实测
+
+命令（两轮一样，只有 `run/config/worldbox-common.toml` 的 `[sandbox] size` 不同；`run/` 在 `.gitignore` 里，不进库）：
+
+```
+JAVA_TOOL_OPTIONS="-Xmx1g" ./gradlew runGameTestServer --console=plain
+```
+
+`[sandbox] size = 512`（2026-12-04 23:52）：
+```
+[worldbox] 模拟开局：seed 7327465613917847934，棋盘 512，玩家城 #1 @256,256（间距 100 格，AI 王国 2 个）
+M5-5 候选建城位 3 个，取 (40,16)；现有城 4 座，玩家王国 #1
+M5-5 铺完 425 格，plan 键位非空气 395 格 → PASS m5_settle_founds_city
+M5-6 攻方 #9 @(496,8) 兵30 → 守方 #2 @(356,256) → PASS m5_order_attack_creates_marching_army
+M5-4 在 (288,16) 种了 tall_grass 覆盖双半方块
+M5-4 捏地形选址 x=296 z=16 top=63 → 抬高后中心=71 半径外=65 改了 197 列 → PASS m5_sculpt_raise_and_undo
+========= 20 GAME TESTS COMPLETE IN 30.14 s ======================
+All 20 required tests passed :)
+BUILD SUCCESSFUL in 51s
+```
+
+`[sandbox] size = 1024`（2026-12-04 23:54~23:55）：
+```
+[worldbox] 模拟开局：seed 7327465613917847934，棋盘 1024，玩家城 #1 @512,512（间距 100 格，AI 王国 2 个）
+M5-5 候选建城位 3 个，取 (1008,8)；现有城 6 座，玩家王国 #1
+M5-5 铺完 463 格，plan 键位非空气 412 格 → PASS m5_settle_founds_city
+M5-6 攻方 #9 @(1008,1008) 兵30 → 守方 #3 @(612,612) → PASS m5_order_attack_creates_marching_army
+M5-4 在 (1000,400) 种了 tall_grass 覆盖双半方块
+M5-4 捏地形选址 x=1000 z=408 top=71 → 抬高后中心=79 半径外=74 改了 197 列 → PASS m5_sculpt_raise_and_undo
+========= 20 GAME TESTS COMPLETE IN 1.532 min ======================
+All 20 required tests passed :)
+BUILD SUCCESSFUL in 1m 56s
+```
+
+两轮都是 20/20（含 M5 五条），512 那轮 30.14 s、1024 那轮 1.532 min（棋盘小、开局 AI 王国 2 个、铺房量 425 vs 463 格）。
+`m5_sculpt_resends_heightmap` 与 `m5_non_op_cannot_touch_world` 两轮也都 PASS。
+
+### 8.3 三个坑（写下来免得下一个人再踩）
+
+1. **`flags = 2` 会触发邻接形状更新**。`Level.markAndNotifyBlock` 里 `(flags & 16) == 0 && recursionLeft > 0`
+   就一定调 `updateNeighbourShapes`，跟 `flags & 1`（方块更新）没关系。所以 `SculptService.SET_FLAGS = 2`
+   落方块时，双半方块（`tall_grass` / `large_fern` / 门 / 床）会被 `DoublePlantBlock.updateShape` 弹成 air。
+   测试里自己种东西必须带 16。
+2. **`SandboxHeightmapSender.map()` 是生成器原图 + override 两层**。生成器原图按 `size`/`seaLevel` 静态缓存，
+   不受方块改动影响；`SculptService` 改完地形是通过 `setColumnOverride` 往上叠的。所以「捏之前录基线」要
+   `solidTop(sandbox, beforeMap, ...)` 读真方块，捏之后再 `SandboxHeightmapSender.map(sandbox)` 重取那张图，
+   否则拿到的是没叠 override 的老图。
+3. **同批 GameTest 串行、共用一个沙盘维度**。前面用例 `foundCityForce` 造的城会留在 `sim` 里给后面用例添堵，
+   所以每个用例都要在自己开头清场 / 重新算候选点。原来写死坐标的写法就是被这点坑死的。
