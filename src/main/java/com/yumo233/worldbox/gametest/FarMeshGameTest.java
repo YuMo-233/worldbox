@@ -24,9 +24,13 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.FarTerrainRasterizer;
+import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.far.VoxelBaseColors;
+import com.yumo233.worldbox.far.VoxelTerrainMap;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -193,15 +197,37 @@ public class FarMeshGameTest {
 
         SandboxHeightmap heightmap = SandboxHeightmapFactory.build(sandbox, size, params.seaLevel());
         FarTerrainMap terrain = FarTerrainMap.build(heightmap);
-        LOGGER.info("[worldbox-gametest] 远景网格：{} 块区域，{} 四边形，{} 顶点，{} 索引，建网格 {} ms",
-                terrain.regionCount(), terrain.quadCount(), terrain.vertexCount(), terrain.indexCount(),
-                terrain.buildNanos() / 1_000_000L);
+        LOGGER.info("[worldbox-gametest] 远景网格：V={}，{} 块区域，{} 四边形（平顶 {} / 侧壁 {} / 水面 {}），"
+                        + "{} 顶点，{} 索引，建网格 {} ms，占用 {} MB",
+                terrain.lod(), terrain.regionCount(), terrain.quadCount(), terrain.topQuads(), terrain.wallQuads(),
+                terrain.waterQuads(), terrain.vertexCount(), terrain.indexCount(),
+                terrain.buildNanos() / 1_000_000L, terrain.estimatedBytes() / 1048576L);
 
-        // G14 的「没有空洞」：每格都至少有一个地形四边形，侧壁和虚空也在。
-        helper.assertTrue(terrain.quadCount() >= size * size,
-                "四边形只有 " + terrain.quadCount() + " 个，少于棋盘格数 " + (size * size) + "（有空格？）");
-        helper.assertTrue(terrain.solid().quadCount() > 0, "浮空岛的侧壁 / 底锥没生成");
-        helper.assertTrue(terrain.voidPlane().quadCount() > 0, "棋盘外的黑虚空平面没生成");
+        // 每格一张平顶：平顶数必须正好等于采样格总数（G26）。
+        helper.assertTrue(terrain.topQuads() == terrain.cellCount(),
+                "平顶 " + terrain.topQuads() + " 个，采样格 " + terrain.cellCount() + " 个，应该一一对应");
+        helper.assertTrue(terrain.solid().quadCount() > 0, "浮空岛的岩壁 / 底锥没生成");
+        // 盘外是海（G36）：一个四边形（两个三角形）盖住整个远方，高度统一比 seaLevel 低半格，颜色统一用原版水色
+        FarGeometry ocean = terrain.ocean();
+        helper.assertTrue(ocean.quadCount() == 1, "盘外海面应该是 1 个四边形，实际 " + ocean.quadCount());
+        float oceanY = OceanPlane.height(terrain.seaLevel());
+        for (int i = 0; i < ocean.vertexCount(); i++) {
+            float y = ocean.positions[i * 3 + 1];
+            helper.assertTrue(Math.abs(y - oceanY) < 1.0e-4f,
+                    "海面第 " + i + " 个顶点 y=" + y + "，应该全是 " + oceanY + "（= seaLevel - 0.5）");
+            helper.assertTrue(ocean.colors[i] == VoxelBaseColors.WATER,
+                    "海面第 " + i + " 个顶点颜色不是原版水色");
+        }
+        helper.assertTrue(ocean.hasCells(), "海面没带格心 / 伪随机属性，着色器读不到");
+        for (float hash : ocean.cellHashes) {
+            helper.assertTrue(hash < 0.0f, "海面的伪随机值应该是负数（永不啃、永不下压）");
+        }
+        helper.assertTrue(Math.abs(VoxelTerrainMap.WATER_DROP - 0.125f) < 1.0e-6f,
+                "棋盘内湖面应该比 seaLevel 低 0.125 格，实际 " + VoxelTerrainMap.WATER_DROP);
+        helper.assertTrue(terrain.waterQuads() > 0, "棋盘内的湖面没生成");
+        helper.assertTrue(VoxelTerrainMap.WATER_COLOR == VoxelBaseColors.WATER, "湖面和海面颜色不一致");
+        helper.assertTrue(terrain.vertexCount() <= 1_000_000,
+                "顶点 " + terrain.vertexCount() + " 个，超过 100 万预算");
 
         Path shots = shotsDir();
         int[] top;
@@ -242,8 +268,8 @@ public class FarMeshGameTest {
         }
 
         // G15：高空图里认得出 ≥4 个颜色族。
-        // 取色规则出处：sandbox/TerrainPalette.java 的 COLORS（草绿 / 森林深绿 / 沙滩黄 / 岩石灰 / 雪白 / 海床蓝）
-        // 加 far/FarRegionMesh.WATER_COLOR（水面蓝），顶点色都乘过一个 0.62~1.10 的光照标量，
+        // 取色规则出处：far/VoxelBaseColors.java（原版地图取色：海床 / 沙 / 草 / 森林 / 岩石 / 雪）加水面色，
+        // 顶点色都乘过一个 0.62~1.61 的光照标量，
         // 所以按颜色方向（归一化后比余弦）认族，不按精确 RGB 认。
         Map<String, Integer> families = FarTerrainRasterizer.countColorFamilies(top, 0.001);
         LOGGER.info("[worldbox-gametest] 高空图颜色族（占比 ≥0.1%）：{}", families);
@@ -257,9 +283,11 @@ public class FarMeshGameTest {
             }
         }
         double blackRatio = (double) black / (double) top.length;
-        LOGGER.info("[worldbox-gametest] 高空图里棋盘外纯黑虚空占 {}%", String.format(Locale.ROOT, "%.1f", blackRatio * 100.0));
-        helper.assertTrue(blackRatio >= 0.02, "棋盘外几乎看不到黑虚空（只占 " + (blackRatio * 100.0) + "%）");
-        helper.assertTrue(blackRatio <= 0.6, "黑虚空占了 " + (blackRatio * 100.0) + "%，棋盘没画出来？");
+        LOGGER.info("[worldbox-gametest] 高空图里纯黑像素（盘外已经改成海，不该再有大片黑）占 {}%",
+                String.format(Locale.ROOT, "%.1f", blackRatio * 100.0));
+        helper.assertTrue(blackRatio <= 0.02,
+                "盘外该是海，还有 " + String.format(Locale.ROOT, "%.1f", blackRatio * 100.0) + "% 的纯黑像素");
+        helper.assertTrue(families.containsKey("WATER"), "高空图里看不到海面（没有 WATER 颜色族）：" + families);
 
         LOGGER.info("[worldbox-gametest] PASS {}", "far_mesh_shots_and_colors");
         helper.succeed();

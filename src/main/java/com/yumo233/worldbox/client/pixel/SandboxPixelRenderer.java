@@ -84,6 +84,23 @@ public final class SandboxPixelRenderer {
                 Float.toString(SandboxPixelLook.SHADE_MAX)));
     }
 
+    /** 像素风缩放倍数（2..6）。 */
+    public static int scale() {
+        return Mth.clamp(Config.SANDBOX_PIXEL_SCALE.getAsInt(), 2, 6);
+    }
+
+    /**
+     * 艺术画面的高度（像素）。LOD 的 bpp 要用它：一个艺术像素覆盖多少方块。
+     * 像素风关掉时退回窗口高度（等价于 1 倍缩放）。
+     */
+    public static int artHeight(Minecraft minecraft) {
+        int height = minecraft.getWindow().getHeight();
+        if (disabled()) {
+            return Math.max(1, height);
+        }
+        return Math.max(1, Math.round(height / (float) scale()));
+    }
+
     /** 离屏缓冲，尺寸跟着窗口走。 */
     private static RenderTarget art;
 

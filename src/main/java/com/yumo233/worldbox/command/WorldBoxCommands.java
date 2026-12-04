@@ -29,6 +29,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -108,6 +109,10 @@ public final class WorldBoxCommands {
                                                 .executes(context -> shade(context.getSource(),
                                                         FloatArgumentType.getFloat(context, "min"),
                                                         FloatArgumentType.getFloat(context, "max")))))))
+                // ---- 体素远景（M4）：LOD 与资源报告 ----
+                .then(Commands.literal("far")
+                        .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
+                        .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
                 // ---- 城市建造器（M3）：把模拟数字变成方块 ----
                 .then(Commands.literal("build")
                         .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
@@ -161,6 +166,27 @@ public final class WorldBoxCommands {
         String text = String.format(Locale.ROOT, "受光窗口：%.3f ~ %.3f",
                 Float.parseFloat(System.getProperty(PROP_SHADE_MIN, "0.62")),
                 Float.parseFloat(System.getProperty(PROP_SHADE_MAX, "1.61")));
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- far
+
+    /**
+     * 打印远景当前的体素格宽与 bpp（G29）。
+     *
+     * <p>数据来自 {@link FarDebugStats}：客户端每帧刷新一次静态字段，这里直接读，
+     * 不用在公共代码里引用 {@code @OnlyIn(CLIENT)} 的渲染类。专职服务器上会打印「还没有网格」。</p>
+     */
+    private static int farLod(CommandSourceStack source) {
+        String text = FarDebugStats.lodReport();
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 打印远景资源的实测数字：远裁剪面、面数、建网格/每帧耗时、占用（G31/G34）。 */
+    private static int farInfo(CommandSourceStack source) {
+        String text = FarDebugStats.infoReport();
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

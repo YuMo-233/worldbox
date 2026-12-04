@@ -66,7 +66,7 @@ public final class FarTerrainRasterizer {
             drawGeometry(map.region(i), camera, pixels, depth, width, height);
         }
         drawGeometry(map.solid(), camera, pixels, depth, width, height);
-        drawGeometry(map.voidPlane(), camera, pixels, depth, width, height);
+        drawGeometry(map.ocean(), camera, pixels, depth, width, height);
         return pixels;
     }
 
@@ -92,7 +92,7 @@ public final class FarTerrainRasterizer {
     public static Map<String, Integer> countColorFamilies(int[] pixels, double minShare) {
         Map<String, double[]> families = new LinkedHashMap<>();
         for (int i = 0; i < TerrainPalette.COUNT; i++) {
-            families.put(paletteName(i), direction(toArgb(TerrainPalette.color(i))));
+            families.put(paletteName(i), direction(toArgb(VoxelBaseColors.color(i))));
         }
         families.put("WATER", direction(toArgb(FarRegionMesh.WATER_COLOR)));
 

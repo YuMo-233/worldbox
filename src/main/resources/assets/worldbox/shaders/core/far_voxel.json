@@ -1,0 +1,17 @@
+{
+  "vertex": "worldbox:far_voxel",
+  "fragment": "worldbox:far_voxel",
+  "samplers": [],
+  "uniforms": [
+    { "name": "ModelViewMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+    { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+    { "name": "ColorModulator", "type": "float", "count": 4, "values": [1.0, 1.0, 1.0, 1.0] },
+    { "name": "CameraXZ", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "SeamStart", "type": "float", "count": 1, "values": [128.0] },
+    { "name": "SeamSpan", "type": "float", "count": 1, "values": [64.0] },
+    { "name": "SinkDepth", "type": "float", "count": 1, "values": [0.15] },
+    { "name": "OceanShift", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "OceanFadeStart", "type": "float", "count": 1, "values": [1200.0] },
+    { "name": "OceanFadeEnd", "type": "float", "count": 1, "values": [1900.0] }
+  ]
+}
