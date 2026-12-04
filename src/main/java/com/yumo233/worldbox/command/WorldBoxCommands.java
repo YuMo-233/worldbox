@@ -27,6 +27,8 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -105,7 +107,22 @@ public final class WorldBoxCommands {
                                         .then(Commands.argument("max", FloatArgumentType.floatArg(0.0F, 4.0F))
                                                 .executes(context -> shade(context.getSource(),
                                                         FloatArgumentType.getFloat(context, "min"),
-                                                        FloatArgumentType.getFloat(context, "max"))))))));
+                                                        FloatArgumentType.getFloat(context, "max")))))))
+                // ---- 城市建造器（M3）：把模拟数字变成方块 ----
+                .then(Commands.literal("build")
+                        .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
+                        .then(Commands.literal("flush")
+                                .executes(context -> buildFlush(context.getSource(), 8))
+                                .then(Commands.argument("rounds", IntegerArgumentType.integer(1, 4096))
+                                        .executes(context -> buildFlush(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "rounds")))))
+                        .then(Commands.literal("info")
+                                .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
+                                        .executes(context -> buildInfo(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "cityId")))))
+                        .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
+                        .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
+                        .then(Commands.literal("clear").executes(context -> buildClear(context.getSource())))));
     }
 
     // ---------------------------------------------------------------- pixel
@@ -480,6 +497,70 @@ public final class WorldBoxCommands {
                 ? "速度 0：时间暂停（用 /worldbox sim tick <n> 手动推）"
                 : "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天";
         WorldBoxMod.LOGGER.info("[worldbox] sim speed: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- build（M3 城市建造器）
+
+    /** {@code /worldbox build status}：建造器这一 tick 的账。 */
+    private static int buildStatus(CommandSourceStack source) {
+        MinecraftServer server = source.getServer();
+        CityBuilder.Stats st = CityBuilder.stats(server);
+        String text = String.format(Locale.ROOT,
+                "建造器：跟踪 %d 座城 · 排队 %d 格 · 已铺 %d 格 · 上一 tick 铺 %d 格（%d ms）· 已规划 %d 格 · 单 tick 上限 %d 格",
+                st.trackedCities(), st.queued(), st.totalApplied(), st.lastTickApplied(),
+                st.lastTickNanos() / 1_000_000L, st.plannedBlocks(), CityBuilder.MAX_BLOCKS_PER_TICK);
+        WorldBoxMod.LOGGER.info("[worldbox] build status: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox build flush [rounds]}：把排队的方块一次铺完（调试/截图用）。 */
+    private static int buildFlush(CommandSourceStack source, int rounds) {
+        int applied = CityBuilder.flush(source.getServer(), rounds);
+        String text = "建造器：铺完排队方块 " + applied + " 格（最多 " + rounds + " 轮）";
+        WorldBoxMod.LOGGER.info("[worldbox] build flush: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox build info <cityId>}：看某座城算出来的布局规模。 */
+    private static int buildInfo(CommandSourceStack source, int cityId) {
+        CityLayout.Plan plan = CityBuilder.planOf(source.getServer(), cityId);
+        if (plan == null) {
+            source.sendFailure(Component.literal("城#" + cityId + " 还没排上建造（城里得有人，或者等一 tick）"));
+            return 0;
+        }
+        CityLayout.House first = plan.house(0);
+        String house = first == null
+                ? "还没排房"
+                : String.format(Locale.ROOT, "首栋房 %d×%d 在 (%d,%d)，屋心 (%d,%d) 地面 y=%d，门朝 %s",
+                first.size(), first.size(), first.minX(), first.minZ(),
+                first.centerX(), first.centerZ(), first.floorY(), first.doorFacing());
+        String text = String.format(Locale.ROOT,
+                "城#%d · tier%d · 人口%d · 房 %d/%d 栋 · 门%d · 塔%d · 田%d 块 · 方块 %d（越界丢弃 %d） · %s",
+                plan.cityId(), plan.tier(), plan.population(), plan.housesPlaced(), plan.housesRequested(),
+                plan.gates(), plan.towers(), plan.farms(), plan.blockCount(), plan.clippedBlocks(), house);
+        WorldBoxMod.LOGGER.info("[worldbox] build info: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox build on|off}：沙盘里没人时也强制建造（GameTest / 截图用）。 */
+    private static int buildForce(CommandSourceStack source, boolean on) {
+        CityBuilder.forceActive(source.getServer(), on);
+        String text = "建造器：强制运行 " + (on ? "开" : "关");
+        WorldBoxMod.LOGGER.info("[worldbox] build force: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox build clear}：把铺过的方块全部还原（等同于 leave 时的清理）。 */
+    private static int buildClear(CommandSourceStack source) {
+        CityBuilder.clearAll(source.getServer());
+        String text = "建造器：已把所有城按原样还原";
+        WorldBoxMod.LOGGER.info("[worldbox] build clear: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

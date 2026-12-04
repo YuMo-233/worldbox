@@ -282,6 +282,141 @@
   ⑤同格唯一 + 城间距 ≥ `settleMinDistance`；⑥无指令 1000 tick 不抛异常、无负人口、无悬空 id；
   ⑦`drainGrowth()`/`drainBattles()` 连调两次第二次必空。外加 `snapshot()` 是深拷贝、不随主线程变。
 
+## M3 门禁（城市建造器 v1，2026-12-04）
+
+> 主判据在 `runGameTestServer`：七条新 GameTest 加在 `src/main/java/com/yumo233/worldbox/gametest/CityBuildGameTest.java`，
+> 全部通过 `SandboxLevelFixture` 补建的 `worldbox:sandbox` 维度真跑方块。
+> 选择 GameTest 而不是 JUnit + 假 `Level`：M3 的核心是「真的落到方块上」，用假 Level 断言再多也证明不了门/床/双格植物这些原版行为。
+> 跑法：`./gradlew runGameTestServer --console=plain`（日志按 GBK 转码：`sed 's/\x1b\[[0-9;]*m//g' log | iconv -f GBK -t UTF-8`）。
+
+- [x] M3-1: 长大真的长房
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_houses_grow_with_population"
+  EXPECT: 含 "PASS city_houses_grow_with_population"，且人口 20→800 时住所数单调增加、tier4 边长 > tier1
+  CWD: .
+  实测（2026-12-04 15:05）：`人口20 → tier1 房3栋（规划3栋）` `人口60 → tier2 房5栋（规划5栋）`
+  `人口250 → tier3 房11栋（规划11栋）` `人口900 → tier4 房32栋（规划32栋）` → `PASS city_houses_grow_with_population`。
+  边长契约：`HOUSE_MIN={0,3,5,9,11}`、`HOUSE_MAX={0,5,7,13,15}`（tier1 3–5 格、tier2 5–7、tier3 9–13、tier4 11–15）。
+
+- [x] M3-2: 升级真的立墙
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_walls_follow_tier"
+  EXPECT: tier1 城墙 0 道；tier2 1 道墙且城门 ≥2；tier3 2 道墙
+  CWD: .
+  实测：`tier1 墙0道（应0道）门0 塔0` / `tier2 墙1道（应1道）门4 塔4` / `tier3 墙2道（应2道）门8 塔8` → `PASS city_walls_follow_tier`。
+  墙数来自 `SimRules.wallsForTier`（和 M2 的城等级表同一份），M3 不另立一套。
+
+- [x] M3-3: 确定性
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_layout_is_deterministic"
+  EXPECT: 含 "PASS city_layout_is_deterministic"，两次规划逐格相同且换 seed 不同
+  CWD: .
+  实测：`PASS city_layout_is_deterministic（13508 格逐格相同，换 seed 不同）`。
+  实现上布局是纯函数：`CityLayout.plan(seed, cityId, x, z, tier, population, food, size, seaLevel, terrain)`，
+  随机数只来自 `(seed, cityId, x, z, tier, pop)` 派生的坐标哈希，代码里没有 `Math.random`/`Random` 实例。
+
+- [x] M3-4: 只改沙盘
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_build_only_touches_sandbox"
+  EXPECT: 含 "PASS city_build_only_touches_sandbox"，主世界 8 个采样点前后一致
+  CWD: .
+  实测：`主世界 8 个采样点前后一致：(10,-60,10)=minecraft:air；(200,-64,30)=minecraft:bedrock；(500,-64,400)=minecraft:bedrock；(60,-64,120)=minecraft:bedrock；(300,-64,300)=minecraft:bedrock；(30,-64,200)=minecraft:bedrock；(180,-64,90)=minecraft:bedrock；(256,-64,256)=minecraft:bedrock`
+  → `PASS city_build_only_touches_sandbox`。同一测试里还断言了「沙盘城#7 规划21220格，铺进世界18963格，本 tick 铺6000格」。
+
+- [x] M3-5: 分帧不卡（按时间预算）
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "tier4 城"
+  EXPECT: 单 tick 花满 `build.tickBudgetMillis`（默认 8 ms）就收手，剩下的排队到下一 tick；大城铺完不许出现整秒级卡帧
+  CWD: .
+  实测（2026-12-04 18:32–18:43，两种沙盘尺寸各跑两轮，都是 `All 15 required tests passed :)`；
+  下面各抄最后一轮原文）：
+  - 沙盘 1024²（默认配置）：
+    `棋盘1024×1024 tier4 城#5 规划64470格：预算 8 ms/tick，40 tick 铺完（落笔54916格、失败0格，有货 30 tick、空转 10 tick，平均1830格/有货 tick），单 tick 最多铺3564格，最慢一帧 9.5411 ms（9541100 ns），最慢铺方块帧 9.5411 ms，最慢重规划 84.2115 ms，超预算 26 tick，开铺时世界里本来就对 11700 格，最慢泵区块 12.623 ms，总耗时 361.5322 ms`
+    `城#5 收工对账：规划 64470 格 = 已铺 64488 格 + 失败 0 格 + 让给别的城 0 格`
+    `========= 15 GAME TESTS COMPLETE IN 57.68 s ======================` + `All 15 required tests passed :)`
+  - 沙盘 512²（`run/config/worldbox-common.toml` 临时改 `size = 512`）：
+    `棋盘512×512 tier4 城#5 规划63789格：预算 8 ms/tick，49 tick 铺完（落笔52779格、失败0格，有货 32 tick、空转 17 tick，平均1649格/有货 tick），单 tick 最多铺3319格，最慢一帧 11.1894 ms（11189400 ns），最慢铺方块帧 11.1894 ms，最慢重规划 51.7292 ms，超预算 29 tick，开铺时世界里本来就对 11369 格，最慢泵区块 22.9321 ms，总耗时 458.5639 ms`
+    `城#5 收工对账：规划 63789 格 = 已铺 63428 格 + 失败 0 格 + 让给别的城 380 格`
+    `========= 15 GAME TESTS COMPLETE IN 35.18 s ======================` + `All 15 required tests passed :)`
+    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `REPORT-m3.md` §7。）
+  **结论**：tier4 大城（6.4~7.0 万格布局、实写 5.3~5.9 万格）**40~52 tick 铺完**（四轮实测：40 / 45 / 49 / 52），
+  满预算的 tick 写 1650~1950 格；**最慢一帧 8.56~23.11 ms**（同一批四轮分别为 9.54 / 8.56 / 11.19 / 23.11 ms），
+  改造前同一座城最慢 781.73 ms，压到 1/34~1/90。
+  预算机制：`CityBuilder.tick` 开头算 deadline，`drain` 每写一格前看表，过点就收手、剩下的留在队列下一 tick。
+  配置项 `build.tickBudgetMillis` 默认 8、范围 1~50；`MAX_BLOCKS_PER_TICK = 6000` 留着当硬上限兜底。
+  为什么还会超预算几十毫秒（如实记）：
+  ① 预算是在「格与格之间」看的，单次 `setBlock` 不可打断，碰上区块边界那一格要连带同步算邻块光照，
+     实测单次最长 15~23 ms，所以最慢一帧会比 8 ms 高一截；
+  ② 重规划（`CityLayout.plan` + 入队）是一次性整城算的，单次 42~84 ms，靠 `MAX_REPLANS_PER_TICK = 2` 限流，
+     没拆成增量规划（那要改工单定案过的布局算法）。
+  **顺带查清了慢帧元凶**：不是光照算法本身，而是 `level.setBlock` 的光照/形状传播摸到**尚未生成的邻接区块**，
+  原版就在 tick 线程里同步把它生成出来（实测单块 60~174 ms，坐标全落在 `x%16==15` 这类区块边界列）。
+  修法是改成 **region ticket 预约**（`TicketType "worldbox_city_build"`，寿命 2 tick，还在铺就一直挂、铺完不挂自动过期
+  不钉区块），tick 线程绝不 `getChunk`；只有 `flush`/`clearAll` 这类「一次做完」的路径才同步补块。
+  测试本身也改过：原来在同一个服务端 tick 里连调 8000 次 `CityBuilder.tick`，区块管线一次都跑不到，
+  票永远不兑现（实测「8000 tick 只铺 1.6 万格」）；现在每轮先 `pumpChunks`（`ServerChunkCache.tick` + `pollTask`）
+  再 tick，测的是真实一帧。
+
+- [x] M3-6: 边界不越界
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_border_does_not_leave_board"
+  EXPECT: 含 "PASS city_border_does_not_leave_board"，棋盘外 3 格扫描带全空
+  CWD: .
+  实测：`角落城#6 规划6528格，越界0格（截断丢弃663格）` + `棋盘外扫描带非空0格（应为 0），种类: {}`
+  → `PASS city_border_does_not_leave_board`。
+  截断发生在 `CityLayout.put`（`CityLayout.java:289`）：越界只累加 `clippedBlocks` 计数、不写入。
+
+- [x] M3-7: 清理还原
+  CHECK: ./gradlew runGameTestServer --console=plain | sed 's/\x1b\[[0-9;]*m//g' | iconv -f GBK -t UTF-8 | grep -a "PASS city_clear_restores_original_blocks"
+  EXPECT: 含 "PASS city_clear_restores_original_blocks"，账本逐格与建城前一致
+  CWD: .
+  实测：`城#4 规划18777格，账本记了18791格原样（其中双格植物66格）` →
+  `clear 后 18791 格逐格还原一致（建城时改动了 16393 格）` → `PASS city_clear_restores_original_blocks`。
+  **工单 §5 的前提落了空**：工单写「离开沙盘复用 M1 现有清理」，但 M1 只铺了边缘镶边、
+  `WorldBoxCommands.leave()` 原本一个方块都不清。所以 M3 自己建了账本（`CityBuildSavedData` 存
+  `originals[]`），`leave()` 调 `CityBuilder.clearAll(server)` 走的就是这条还原路径。
+  实机 leave→再 enter 的一致性在 M3-9 里另外用截图对比验过。
+
+- [x] M3-8: 不回退
+  CHECK: ./gradlew build --console=plain; unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"; ./gradlew test --console=plain; ./gradlew runGameTestServer --console=plain
+  EXPECT: 含 "BUILD SUCCESSFUL"；jarjar 计数 **0**；JUnit tests=8 failures=0；GameTest 收尾 "All 15 required tests passed :)"
+  CWD: .
+  实测（2026-12-04 15:05–15:08）：
+  - `./gradlew build --offline` → `BUILD SUCCESSFUL`；`META-INF/jarjar/` 计数 **0**。
+  - `./gradlew test --rerun-tasks --offline` → `tests="8" skipped="0" failures="0" errors="0" time="0.446"`，
+    `[perf] 64 城 / 8 军队，1000 tick 平均 0.258 ms，最慢 1.602 ms`。
+  - `./gradlew runGameTestServer --offline` → `========= 15 GAME TESTS COMPLETE IN 59.87 s ======================` +
+    `All 15 required tests passed :)`（M1 的 8 条 + M3 的 7 条）。
+
+- [x] M3-9: 实机看（三张截图）
+  CHECK: ./gradlew runClient（aiscaffold 端口 25606）→ 进沙盘 → 造城 → 截图存 `docs/debug_shots/`
+  EXPECT: 三张图：①部落（tier1）②城邦（tier3，含城墙城门）③走进房子里看到的室内
+  CWD: .
+  实测（2026-12-04 15:39–16:00，真客户端 `./gradlew runClient`，aiscaffold 端口 25606，
+  世界 `m3city` seed 20260401，沙盘 1024×1024，`time set 6000` + 关昼夜/天气/随机刻）：
+  - 三张图都在 `docs/debug_shots/`：
+    - `m3-tier1-village.png`：城#1 云起城 @512,512 人口20 等级1，机位 `(494, 75, 505) yaw 272 pitch 4`。
+    - `m3-tier3-city.png`：城#4 白鹭城7 @512,780 人口250 等级3，机位 `(512, 100, 830) yaw 180 pitch 25`。
+    - `m3-interior.png`：城#4 首栋房 11×11 的屋里，机位 `(477.5, 84, 751.5) yaw 225 pitch 10`。
+  - 建城原文：`build info: 城#4 · tier3 · 人口250 · 房 11/11 栋 · 门8 · 塔8 · 田5 块 · 方块 20635（越界丢弃 0） · 首栋房 11×11 在 (475,743)，屋心 (480,748) 地面 y=83，门朝 west`；
+    `build info: 城#1 · tier1 · 人口20 · 房 3/3 栋 · 门0 · 塔0 · 田2 块 · 方块 537（越界丢弃 0） · 首栋房 5×5 在 (503,503)，屋心 (505,505) 地面 y=71，门朝 west`。
+  - 室内是真的在屋里（不靠肉眼）：`execute if block … run say` 打出 `[Dev] BED_OK`、`[Dev] TABLE_OK`、
+    `[Dev] FURNACE_OK`、`[Dev] TORCH_OK`（床/工作台/熔炉/火把就在预测的坐标上）；
+    相机格 `execute unless block 483 84 751 minecraft:air` **没**触发（= 该格是空气，人站在屋里）。
+    截图里红床像素 263（步长 2 采样 102480 点），整图平均亮度 62.8 / 标准差 42.1，室外同机位量级是 100+。
+  - 逐格相同（真机版）：`build clear` → 原文 `建造器：已把所有城按原样还原`，下一 tick 自动重规划重铺
+    （`已铺 19343 → 38686`），同机位再拍，与清空前那张比：**差>12 的像素 1.93%**，通道平均差 0.65/1.14/0.66
+    （残差是云和草的风动）；对照换一个机位差 66.80%，说明这个指标是灵敏的。
+  - `leave` → 再 `enter` 一致性：`worldbox leave` 打出 `拆除城#4：还原账本 20647 格（其中双格植物 66 格），队列 22099 条`
+    （#1/#2/#3 也各一条），人回到主世界 (306.5, 64, 99.5)；再 `enter` + `flush` 后又长回同样的 22086 格，
+    对齐时间后同机位差>12 的像素 **3.40%**（没对齐时间时 28.46%，差的全是亮度）。
+
+- [x] M3-10: 测试不依赖外部配置
+  CHECK: 把 `run/config/worldbox-common.toml` 的 `size` 依次改成 512、1024，各跑一次 `./gradlew runGameTestServer --console=plain`
+  EXPECT: 两种尺寸都 `All 15 required tests passed :)`；测试坐标必须跟着 `params.size()` 走，不许写死棋盘尺寸
+  CWD: .
+  实测（2026-12-04 18:32 / 18:34）：512² 与 1024² 各一轮全绿，M3-5 原文见上一条。
+  曾经挂过：`city_build_respects_tick_budget failed at 4724394, -60, -1572658! 超出沙盘范围 0..511`，
+  `city_clear_restores_original_blocks` 同样 —— 这两条测试用 `params.centerBlockX() ± 256` 定位城，
+  只有沙盘 ≥1024 才成立，而 master 的 `run` 目录里留着历史遗留的 `size = 512`。
+  现在的做法：`CityBuildGameTest.cityOffset(params) = Math.max(32, params.size() / 4)` 跟着配置走；
+  M3-5 还会先用 `findFreeSpot` 找一块离已有城 ≥180 格的空地，并把棋盘边长和已有城中心打进日志方便核对。
+  M1 的 8 条（`SandboxGameTest`、`FarMeshGameTest`）本来就按 `params.size()` 比例采样，512² 下同样全绿，没有改动。
+
 ## 打包自检：worldbox 只当使用方，自己不嵌任何 jar
 
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"

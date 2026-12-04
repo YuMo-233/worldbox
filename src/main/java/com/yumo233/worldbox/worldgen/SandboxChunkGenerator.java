@@ -85,6 +85,15 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
     }
 
     @Override
+    public void applyBiomeDecoration(WorldGenLevel level, ChunkAccess chunk, StructureManager structureManager) {
+        // 棋盘外的区块连花草、晶洞这类特征也不生成——只靠高度查询拦不住不依赖地表高度的特征。
+        if (outsideBoard(chunk)) {
+            return;
+        }
+        super.applyBiomeDecoration(level, chunk, structureManager);
+    }
+
+    @Override
     public void createStructures(RegistryAccess registryAccess, ChunkGeneratorStructureState structureState,
             StructureManager structureManager, ChunkAccess chunk, StructureTemplateManager structureTemplateManager) {
         // 空沙盘不生成任何原版建筑（村庄、矿井、掠夺者哨塔……）。M3 的城市建造器要自己摆房子，

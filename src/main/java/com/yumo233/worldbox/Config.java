@@ -76,6 +76,18 @@ public class Config {
                     "How many blocks an army marches per day (default 4). Range 1 ~ 16.")
             .defineInRange("sim.marchSpeedBlocksPerDay", 4, 1, 16);
 
+    // ---- 城市建造（WorldBox M3）----
+    // 单 tick 铺方块的时间预算。6000 格/L 一刀切在真机上能让一帧涨到 780 ms（原版每格 setBlock
+    // 要维护光照和高度图，50~90 µs/格），玩家能明显感到卡顿；所以真正的闸是时间，花完就排队到下一 tick。
+    public static final ModConfigSpec.IntValue BUILD_TICK_BUDGET_MILLIS = BUILDER
+            .comment("城市建造单 tick 铺方块的时间预算（毫秒），默认 8。范围 1 ~ 50。",
+                    "每 tick 最多花这么多毫秒铺方块，花完剩下的排队到下一 tick；另有一条 6000 格/tick 的硬上限。",
+                    "极端情况下会略超：单次 setBlock 不可打断，碰上区块边界要同步算邻块光照，个别帧会顶出几十毫秒。",
+                    "Per-tick time budget for placing city blocks, in milliseconds (default 8, range 1-50).",
+                    "Remaining blocks are queued for later ticks. A hard cap of 6000 blocks/tick also applies,",
+                    "A single setBlock cannot be interrupted, so frames that hit a chunk border can run some tens of ms over.")
+            .defineInRange("build.tickBudgetMillis", 8, 1, 50);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     // ---- 客户端（只管画面，服务端不读）----
