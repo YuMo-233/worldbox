@@ -22,9 +22,8 @@
 |---|---|---|
 | 世界盒子 · 沙盘（M1 上帝相机 + 沙盘世界） | `sandbox_debug.md` | M1 施工中；文档已建但锚点是**工单约定、未实测**，合入后补真实采样 |
 | 世界盒子 · 模拟核心 v0（M2） | 未建 | 纯数据层，验收靠 JUnit 与 `runGameTestServer`，无界面可调试；等有了 headless 快进脚本再建 |
-| AI 对话小窗（yumoai 核心模组 + worldbox 作为使用方） | `D:\app\yumoai\docs\debug_md\yumoai_debug.md` | 已建（2026-12-04 实测采样）：面板 / 设置页 / 指令 / 引擎判定已写；整轮对话链路未验 |
-| AI 脚手架模组（mc-ai-scaffold，独立项目 `D:\app\mc-ai-scaffold`） | 未建 | 它自己就是调试通道，调试地图讲「怎么测它自己」 |
-| yumoai 核心模组（独立项目 `D:\app\yumoai`） | `D:\app\yumoai\docs\debug_md\yumoai_debug.md` | 已建（2026-12-04 实测采样）：同上一行，两份指向同一份文档 |
+| AI 对话小窗 / yumoai 核心模组（独立项目 `D:\app\yumoai`） | `D:\app\yumoai\docs\debug_md\yumoai_debug.md` | 已建（2026-12-04 实测采样）：面板 / 设置页 / 指令 / 引擎判定已写；整轮对话链路未验 |
+| AI 脚手架模组（mc-ai-scaffold，独立项目 `D:\app\mc-ai-scaffold`） | `D:\app\mc-ai-scaffold\docs\debug_md\aiscaffold_debug.md` | 已建（2026-12-04 实测采样）：讲「怎么测它自己」；通道用法看本文档 `common_debug.md` §1.1 |
 
 ## 跟其他文档的关系
 
