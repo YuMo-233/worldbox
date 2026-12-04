@@ -684,11 +684,40 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
   用例用的是半径 4、抬高 2 的小改动，断言 `after == before + 1`、`sent.size() == params.size()`、
   `mapTop == realTop == oldTop + 2`。末尾补了一次 `SculptService.undo(...)` + flush，免得 +2 格地形残留影响后面的用例。
 
-- [ ] M5-8: 实跑客户端同机位前后截图
-  CHECK: 起客户端（aiscaffold 端口 25609）→ `/worldbox enter` → 截图 → `/worldbox sculpt at <x> <z> raise 8 8` → 截图
+- [x] M5-8: 实跑客户端同机位前后截图
+  CHECK: 起客户端（aiscaffold 端口 25609）→ `/worldbox enter` → F1 隐 HUD → 截图 → `/worldbox sculpt at 512 64 raise 16 12` → 截图
   EXPECT: `docs/debug_shots/m5-before.png` / `m5-after.png` 地形肉眼可见变化，附像素差数字
   CWD: .
-  实测：待补 —— mcgate 的 visual 槽被并行做 M4 的工人占着，正在排队；拿到槽后补原文与像素差。
+  实测（2026-12-04 21:47~21:50，真客户端 + mcgate visual 槽 holder=m5-god，非读代码）：
+  起客户端 `JAVA_TOOL_OPTIONS="-Xmx2g" ./gradlew runClient --console=plain`，
+  `/api/health` 返回 `{"ok":true,"mod":"aiscaffold","version":"1.0.0","port":25609,"side":"client","world":false,"client":true,"instance":"Dev","functions":28}`；
+  `client.createWorld`(seed 12345/creative/default) 返回 `{"ok":true,"world":"scaffold",...}`；
+  `/worldbox enter` / `/worldbox info` / `/worldbox sim city list` 均 `{"ok":true,"executed":"server"}`；
+  机位 `/tp @s 512 125 46.5 0 70`、`/time set noon`、`/weather clear`、F1 收 HUD。
+  服务端日志原文（同一次 sculpt + undo + 再 sculpt）：
+  ```
+  [worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 321 列，还剩 476 列，分帧继续
+  [worldbox] 高度图发给 Dev：1024×1024，原始 3145742 字节 → 压缩 259996 字节（8.3%，2 片），传输号 2
+  [worldbox] 重发高度图 seq=1（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  [worldbox] sculpt undo queued: 撤销排上队了：本 tick 还原 426 列，还剩 371 列，分帧继续
+  [worldbox] 撤销后重发高度图 seq=2（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  [worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 338 列，还剩 459 列，分帧继续
+  [worldbox] 重发高度图 seq=3（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+  ```
+  `cols=797` = 半径 16 圆内列数；`本 tick 改了 321/338 列` = 时间预算分帧在跑；`clamped=0 skipped=0` = 没撞沙盘上下限、没跳过有城的列。
+  两张图（854×480，同机位）落在 `docs/debug_shots/m5-before.png`(950,564 B) / `m5-after.png`(935,383 B)
+  （该目录在 `.gitignore` 里，图不进库，只留本机）。
+  像素差（PIL，`.tmp-m5-diff.py`）：
+  ```
+  总像素 409920 有差异 31664 占比 7.72%
+  差异包围盒(阈值>8) (317, 148, 535, 344)   最大通道差 112
+  ```
+  包围盒 218×196 px 正好是圆心在画面正中、半径 16 格那个圆台；4×4 网格只有正中 4 格有差异（24.5% / 31.9% / 32.4% / 31.7%），
+  其余 12 格 0% —— 说明改动只落在 sculpt 范围内，画面其余部分一像素没动。
+  肉眼：before 是绿色苔原俯视，after 中央立起一块灰色石头阶梯圆台。
+  另：sculpt 触发的重发高度图会让客户端重建远景网格，日志同步出现
+  `远景网格建好：1024×1024，区域 16 块，四边形 1090967…建网格 61 ms` + `网格构建次数 3`（undo 后 `次数 4`），
+  近处方块与远景网格同步更新。
 
 - [x] M5-9: 非 op 动不了这个世界
   CHECK: ./gradlew runGameTestServer --console=plain （用例 `m5_non_op_cannot_touch_world`）

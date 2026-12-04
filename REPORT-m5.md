@@ -160,10 +160,40 @@ PASS m5_non_op_cannot_touch_world
 - **M5-9**：用 `server.createCommandSourceStack().withPermission(0).withSuppressedOutput()` 的假 source 直接打四个服务层入口，
   断言每个都 `ok()==false` 且 `message()` 精确等于 `GodTools.DENY_MESSAGE`，之后高度、城市数、军队数、撤销栈都没变。
 
-### M5-8 实跑截图
+### M5-8 实跑截图（2026-12-04 21:47~21:50，真客户端）
 
-见 §6，目前状态是「等 mcgate 的 visual 槽」——同一时间另一个工人在同一台机器上跑 M4 的客户端截图，机器只允许一个 MC 窗口。
-拿到槽之后的步骤已经备好：`run/mods/aiscaffold-1.0.0.jar` 已就位，`run/config/aiscaffold-common.toml` 的 `[http] port` 改成 25609。
+起了真客户端（`JAVA_TOOL_OPTIONS="-Xmx2g" ./gradlew runClient`），aiscaffold 端口 25609，
+`/api/health` 回 `{"ok":true,"mod":"aiscaffold","version":"1.0.0","port":25609,"side":"client","client":true,"functions":28}`。
+流程：`client.createWorld`(seed 12345/creative/default) → `/worldbox enter` → F1 收 HUD →
+机位 `/tp @s 512 125 46.5 0 70` + `/time set noon` + `/weather clear` → 截图 before →
+`/worldbox sculpt at 512 64 raise 16 12` → 等 10 秒 → 截图 after。
+
+服务端日志原文：
+
+```
+[worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 321 列，还剩 476 列，分帧继续
+[worldbox] 高度图发给 Dev：1024×1024，原始 3145742 字节 → 压缩 259996 字节（8.3%，2 片），传输号 2
+[worldbox] 重发高度图 seq=1（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+[worldbox] sculpt undo queued: 撤销排上队了：本 tick 还原 426 列，还剩 371 列，分帧继续
+[worldbox] 撤销后重发高度图 seq=2（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+[worldbox] sculpt queued: 地形排上队了：raise 圆心(512,64) 半径16 → 本 tick 改了 338 列，还剩 459 列，分帧继续
+[worldbox] 重发高度图 seq=3（raise@512,64 r=16 cols=797 clamped=0 skipped=0），发给了 1 个玩家
+```
+
+`cols=797` 是半径 16 圆内的列数；`本 tick 改了 321/338 列` 证明分帧时间预算在起作用；`clamped=0 skipped=0`
+证明这次没撞沙盘上下限、圆心周围没有城的列。
+
+同机位两张图（854×480）：`docs/debug_shots/m5-before.png`（950,564 B）/ `m5-after.png`（935,383 B）。
+像素差（PIL）：
+
+```
+总像素 409920 有差异 31664 占比 7.72%
+差异包围盒(阈值>8) (317, 148, 535, 344)   最大通道差 112
+```
+
+包围盒 218×196 px 正中一块，正是那个半径 16 格的圆台；4×4 网格里只有正中 4 格有差异
+（24.5% / 31.9% / 32.4% / 31.7%），其余 12 格 0% —— 改动严格限定在 sculpt 范围内。
+肉眼：before 绿色苔原，after 中央立起灰色石头阶梯圆台。
 
 ## 5. 踩到的坑（写下来免得下一个人再踩）
 
@@ -186,11 +216,12 @@ PASS m5_non_op_cannot_touch_world
 
 ## 6. 没做到的 / 待补
 
-- **M5-8 实跑截图未完成。** 需要独占 MC 客户端窗口（`mcgate` 的 `visual` 槽），而同一时间另一个工人在同机做 M4 的呈现与 HUD，
-  一直占着这个槽（`[visual] BUSY holder=m4-hud ...`）。已按工单排队（`acquire --holder "m5-god" --kind visual`），
-  拿到槽就补 `docs/debug_shots/m5-before.png` / `m5-after.png` 两张同机位截图和像素差数字，并在 `GATES.md` 的 M5-8 条目、
-  本节同步补上。**所以在补完之前，M5-8 是「未验」状态，不算过。**
-- 除 M5-8 外，M5-1~M5-7、M5-9 全部实测通过。
+- **M5-1~M5-9 九条门禁全部实测通过**，含 M5-8 真客户端截图（见 §4 末）。
+- 待补的小事：`run/config/aiscaffold-common.toml` 的端口 25609 与 `run/mods/aiscaffold-1.0.0.jar` 是为跑门禁临时放进
+  `run/` 的，都没进版本库（`run/` 本来就在 `.gitignore`），别人要复现跑一遍照 §4 末的步骤放文件即可。
+- 已知限制（不是 bug，是设计取舍）：`sculpt` 只改地表高度那一层，圆边缘不做坡度过渡，视觉上边界比较硬。
+  远景网格会跟着重发的高度图重建（日志 `远景网格建好：1024×1024，区域 16 块…建网格 61 ms` + `网格构建次数 3/4`），
+  所以「近处真实方块」和「远处远景网格」是同步变的，不会出现接缝。
 
 ## 7. 下一步建议
 
