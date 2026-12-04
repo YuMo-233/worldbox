@@ -216,7 +216,7 @@ class TerritoryClaimTest {
             }
         }
         assertTrue(samples > 0, "取样片里得有陆地");
-        assertTrue(levels.size() >= 3, "抖动 + 深浅两档必须造出至少 3 级亮度，实测 " + levels.size() + " 级");
+        assertTrue(levels.size() >= 3, "每格亮度微扰必须造出至少 3 级亮度，实测 " + levels.size() + " 级");
         System.out.println("M4-5b(a) 陆地取样 " + samples + " 格，亮度级数 = " + levels.size() + " 种");
 
         // (b) 20 个相邻格对，交界位置与「两城垂直平分线 x=500」的偏差
@@ -242,36 +242,6 @@ class TerritoryClaimTest {
         assertTrue(median <= 2.0, "交界与垂直平分线的偏差中位数必须 ≤ 2 采样格，实测 " + median);
         System.out.println("M4-5b(b) " + deviations.size() + " 个交界格对，偏差中位数 = " + median
                 + " 采样格（上限 2），最大 " + deviations.get(deviations.size() - 1));
-    }
-
-    @Test
-    void toneBandsSplitKingdomIntoLightAndDark() {
-        SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
-        TerritoryClaim claim = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
-
-        int light = 0;
-        int dark = 0;
-        for (int gz = cell(480); gz < cell(544); gz++) {
-            for (int gx = cell(480); gx < cell(544); gx++) {
-                int color = claim.fillColorAt(gx, gz);
-                if (color == 0) {
-                    continue;
-                }
-                int sum = (color & 0xFF) + ((color >>> 8) & 0xFF) + ((color >>> 16) & 0xFF);
-                // 王国色 0xFF3366CC → 深色基准 0x33+0x66+0xCC = 0x165 = 357（±4% 抖动）
-                if (sum > 357 * 1.08F) {
-                    light++;
-                } else {
-                    dark++;
-                }
-            }
-        }
-        assertTrue(light > 0 && dark > 0, "同王国必须有深浅两档（浅 " + light + " / 深 " + dark + "）");
-        double share = light / (double) (light + dark);
-        assertTrue(share > 0.10 && share < 0.30,
-                "浅色（已宣称未同化）约占 1/5，实测 " + Math.round(share * 100) + "%");
-        System.out.println("M4-5b(c) 深浅两档：浅 " + light + " 格 / 深 " + dark + " 格，浅色占比 "
-                + Math.round(share * 100) + "%");
     }
 
     @Test

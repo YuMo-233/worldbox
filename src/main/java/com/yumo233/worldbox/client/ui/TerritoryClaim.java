@@ -18,10 +18,9 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *   <li>地表高度 ≤ 海平面 → 不宣称（海岸线成为天然边界）。</li>
  *   <li>陡坡阻断：从该格走向最近城，按 4 格步长采样，任一步高差 &gt; {@link #STEEP_STEP} → 不宣称（山脊当边界）。</li>
  *   <li>外缘噪声：半径阈值 × (1 + value-noise)，种子 = polityId，约每 8 格一个起伏，幅度 ±{@link #NOISE_AMPLITUDE}。</li>
- *   <li>同一王国内分深浅两档：约 1/5 的格子是「已宣称未同化」的浅色，其余是「已同化」的常态色，
- *       两档亮度差 {@link #TONE_GAP} ≈ 15%（判定见 {@link #assimilatedAt}，确定性哈希）。</li>
  *   <li>每格一个贴地四边形，四角高度取高度图、整体抬 {@link #LIFT} 格；填充色 = 王国色、alpha 0.30，
- *       再叠 ±4% 亮度微扰（{@link #fillColor}）。</li>
+ *       再叠 ±4% 亮度微扰（{@link #fillColor}）。原版看到的深浅不一其实是透明覆盖层跟底下地形混色，
+ *       不是状态区分，所以这里只有一档颜色。</li>
  *   <li>相邻格归属不同（含「归属 A vs 无主」）时，在各自一侧画一条 {@link #BORDER_WIDTH} 格宽的提亮窄条。</li>
  *   <li>{@link Mode#OUTLINE} 只产边界窄条、不填内部格 —— 相机拉到最远视图时用它，省顶点也少闪烁。</li>
  * </ul>
@@ -54,10 +53,6 @@ public final class TerritoryClaim {
     public static final float NOISE_AMPLITUDE = 0.18F;
     /** 每格亮度微扰幅度（±4%）。 */
     public static final float JITTER_AMPLITUDE = 0.04F;
-    /** 深浅两档的亮度差（15%）。 */
-    public static final float TONE_GAP = 0.15F;
-    /** 未同化（浅色）格子的判定模数：每 5 格里 1 格。 */
-    public static final int TONE_PERIOD = 5;
 
     /** 出几何的两种画法。 */
     public enum Mode {
@@ -206,26 +201,12 @@ public final class TerritoryClaim {
         return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /**
-     * 这一格是不是「已同化」（常态深色）。确定性哈希，每 {@link #TONE_PERIOD} 格里
-     * 有 ({@code TONE_PERIOD - 1}) 格是同化的；剩下的 1/5 是「已宣称未同化」的浅色。
-     */
-    public static boolean assimilatedAt(int cellX, int cellZ) {
-        return Math.floorMod(cellX * 13 + cellZ * 29, TONE_PERIOD) != 0;
-    }
-
-    /** 填充色：王国色 × 深浅档 × ±4% 抖动，alpha 0.30，返回 {@code 0xAABBGGRR}。 */
+    /** 填充色：王国色 × ±4% 抖动，alpha 0.30，返回 {@code 0xAABBGGRR}。 */
     static int fillColor(int argb, int cellX, int cellZ, int polityId) {
-        return fillColor(argb, assimilatedAt(cellX, cellZ), cellX, cellZ, polityId);
-    }
-
-    static int fillColor(int argb, boolean assimilated, int cellX, int cellZ, int polityId) {
-        // 未同化（浅）= 提亮 15%；已同化（深）= 本色
-        float tone = assimilated ? 1.0F : 1.0F + TONE_GAP;
         float jitter = 1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
-        int red = clampChannel(((argb >> 16) & 0xFF) * tone * jitter);
-        int green = clampChannel(((argb >> 8) & 0xFF) * tone * jitter);
-        int blue = clampChannel((argb & 0xFF) * tone * jitter);
+        int red = clampChannel(((argb >> 16) & 0xFF) * jitter);
+        int green = clampChannel(((argb >> 8) & 0xFF) * jitter);
+        int blue = clampChannel((argb & 0xFF) * jitter);
         return (ALPHA << 24) | (blue << 16) | (green << 8) | red;
     }
 
