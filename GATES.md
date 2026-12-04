@@ -116,6 +116,90 @@
   断言每轮都有变化、buildCount 仍是 1、四边形/顶点数一个不变。
   实测：50 轮 50 次都有变化、构建次数恒 1、四边形 1166279、顶点 2105008。
 
+- [x] G17: 像素风不回退既有东西
+  CHECK: ./gradlew build; ./gradlew runData; unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"; unzip -p build/libs/worldbox-1.0.0.jar META-INF/neoforge.mods.toml | grep -n 'modId="worldbox"'
+  EXPECT: 两次 BUILD SUCCESSFUL；jarjar 计数 0；modId 行命中
+  CWD: .
+  断言内容：接入像素风之后没有任何一条既有链路退化——编译/打包、数据生成、jar 里不嵌第三方 jar、
+  元数据里的 modId 不变。
+  实测：见 `REPORT-ink-look.md` 的「G17」。`META-INF/jarjar/` 0 条、`neoforge.mods.toml` 第 24 行
+  `modId="worldbox"`，jar 里多出来的只有 `assets/worldbox/palette/sandbox.json` 和
+  `assets/worldbox/shaders/core/sandbox_post.{json,vsh,fsh}` 四个自家资源。
+
+- [x] G18: 既有 8 条测试仍全绿
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All 8 required tests passed" build/gametest.log
+  EXPECT: 含 "All 8 required tests passed :)"
+  CWD: .
+  断言内容：像素风一行代码都不许碰远景网格的数据、几何、上传和剔除，也不许松断言。
+  实测（最终一次全量复跑，`2026-12-04 13:51`）：`========= 8 GAME TESTS COMPLETE IN 50.01 s ======================` /
+  `All 8 required tests passed :)`，测试文件一行没改。
+
+- [x] G19: 艺术分辨率生效
+  CHECK: 进沙盘后查 `run/logs/latest.log` 里的 `sandbox art`
+  EXPECT: 形如 `[worldbox] sandbox art 341x192 from 1024x576 scale 3` 的一行
+  CWD: .
+  断言内容：远景层不是直接画到窗口分辨率，而是画进 `视口 / scale` 的离屏缓冲再放大。
+  实测（`run/logs/latest.log` 原文）：
+  `[13:14:05] [Render thread/INFO] [co.yu.wo.cl.pi.SandboxPixelRenderer/]: [worldbox] sandbox art 285x160 from 854x480 scale 3`
+  客户端窗口 854×480、`client.sandboxPixelScale=3` ⇒ 离屏缓冲 285×160（854/3、480/3 向下取整）。
+
+- [x] G20: 最近邻放大
+  CHECK: 从俯视截图裁 40×40 再 6 倍 NEAREST 放大，数方块边
+  EXPECT: 每个原像素变成 6×6 的实心方块，边是刀切直角，没有过渡渐变
+  CWD: .
+  断言内容：`TextureTarget` 的颜色纹理在构造时就被强制成 `GL_NEAREST`，所以放大是最近邻。
+  实测：`docs/debug_shots/g20_nearest_zoom.png` —— 从 `g21_after.png` 裁 120×72 屏幕像素
+  （= 40×24 个艺术像素）再 6 倍 NEAREST 放大成 720×432。屏幕像素放大后是 6×6 的实心方块，
+  换算到艺术像素是 18×18（游戏内 3 倍放大 × 截图 6 倍），边是刀切直角、无过渡渐变；该块里只有 4 种 RGB。
+
+- [x] G21: 调色板生效（颜色种数明显下降）
+  CHECK: python tools/shot_tool.py count <量化前.png> --crop <远景区域>; python tools/shot_tool.py count <量化后.png> --crop <同一区域>
+  EXPECT: 量化后不同颜色种数 ≤ 32
+  CWD: .
+  断言内容：同一机位、同一块远景区域，开像素风前后统计不同 RGB 种数。
+  实测：机位 `/tp @s 512.5 150 512.5 0 50`、渲染距离 12、F1 隐藏 HUD、晴天固定 6000 tick。
+  同一块远景区域（`--crop 60,8,700,50`，35000 像素）：
+  `g21_before.png`（`/worldbox pixel off`）distinct **2102** → `g21_after.png`（`pixel on`）distinct **5**。
+  量化后明细：`#356b36 19559 55.88%`、`#1c3626 11594 33.13%`、`#82b552 3809 10.88%`、
+  `#b5d1ff 29 0.08%`（天空）、`#dff0c4 9 0.03%`。5 ≤ 32，达标。
+
+- [x] G22: 抖动可见
+  CHECK: 从量化后的俯视截图裁一块大片草地再放大
+  EXPECT: 色块内部是规律的 4×4 bayer 点阵/棋盘，不是纯色
+  CWD: .
+  断言内容：`toneIndex` 的阈值抖动在色阶段中间按 share 比例落点，同一块地形因此有两种调色板色交替。
+  实测：`docs/debug_shots/g22_dither_zoom.png` —— 从 `g21_after.png` 裁 120×48 屏幕像素（40×16 艺术像素）
+  再 8 倍 NEAREST 放大成 960×384。整块只有 4 种 RGB，`#356b36` 底上散布 `#82b552` 小方块形成
+  规律的 4×4 bayer 棋盘/点阵，不是纯色。按艺术像素（40×16 = 640 个）重采样只有 4 种 RGB：
+  `#356b36` 363 / `#1c3626` 221 / `#82b552` 55 / `#dff0c4` 1；
+  同色块内两色按阈值逐格交替，肉眼能数出周期 2 的棋盘（同一行里 `o.o.o.o` 与 `#.#.#.#`）。
+
+- [x] G23: 近景不受影响
+  CHECK: 第一人称站在地面截一张（像素风开）/ 一张（像素风关）
+  EXPECT: 脚下的真方块纹理、光照、雾完全一致
+  CWD: .
+  断言内容：像素风只在 `worldbox:sandbox` 维度、且远景网格存在时生效，且只改动远景层的画法；
+  近景真方块走原版渲染，两张图脚下部分应逐像素一致。
+  实测：机位 `/tp @s 512.5 74 512.5 0 60`（第一人称低头看脚下真方块）、F1 隐藏 HUD。
+  `docs/debug_shots/g23_off.png`（pixel off）与 `docs/debug_shots/g23_on.png`（pixel on）
+  **md5 完全相同**：`5dc53bf59e0e2e2eb7334ea2d702273c`，逐像素 diff **0 / 409920 = 0.00%**。
+  同机位不隐 HUD 复测（`g23b_before/after`）diff 5.05%，差异框 (0,346)-(663,400)，只在底部远景带。
+  另：`g23_far_off/on`（y=90、pitch 15 平视）diff 3.92%，差异框 (0,164)-(853,213)——
+  只有地平线那条远景带被量化，近景与天空逐像素相同。
+
+- [x] G24: 远景层与真方块交接不闪
+  CHECK: 从高空俯冲到贴地，连拍 3 帧
+  EXPECT: 交接处没有颜色突变闪烁，远景层与真方块在交接带颜色接近
+  CWD: .
+  断言内容：远景层画进离屏缓冲后按 `gl_FragDepth` 贴回主画面（深度取自同一个离屏缓冲），
+  所以和真方块的遮挡关系与直画时一致，不会出现「远景盖住近景」或「一帧有一帧没有」。
+  实测：pixel on、pitch 15，同一俯冲路线连拍三帧 `/tp @s 512.5 {150,145,140} 512.5 0 15`：
+  `docs/debug_shots/g24_dive_150.png`、`g24_dive_145.png`、`g24_dive_140.png`，
+  三段拼图 `docs/debug_shots/_g24_dive_montage.png`（每段裁 (0,180)-(854,300) 竖叠，2× NEAREST）。
+  三帧里调色板色占比 >2% 的纵向区间是 **204–339 / 201–328 / 198–318**（上沿 204→201→198、下沿 339→328→318，
+  随高度单调上移，无来回跳）；区间下沿再往下的 6 行，非调色板像素占比 0.98/0.98/0.99/0.99/0.99/1.00（三帧同形），
+  也就是远景层到此为止、下面立刻换成近景真方块的原版颜色；交界处没有出现「一帧有、一帧没有」的第三种颜色。
+
 > G6–G16 是同一次 `runGameTestServer` 里跑的 8 条测试（G6 地形起伏、G7 界外虚空、G8 指令、G9 镶边、
 > G11 高度一致、G12 打包、G13/G14/G15 截图、G16 不重建），全部通过时的收尾两行是
 > `========= 8 GAME TESTS COMPLETE IN <耗时> ======================` 和 `All 8 required tests passed :)`。

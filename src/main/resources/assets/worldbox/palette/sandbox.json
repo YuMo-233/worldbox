@@ -1,0 +1,52 @@
+{
+  "_comment": [
+    "Ink Studio 像素风的调色板数据（纯数据，不含任何代码；JSON 不支持注释，所以放在 _comment 里）。",
+    "来源仓库: https://github.com/siliconjungle/shapeshift-labs-ink-studio",
+    "来源文件: src/builder.js 第 8-13 行（PAL_HEX / PALETTES 的导出值），commit 8e4b878322fce7d377a208d7ca31574eac72cea9 (2026-11-26)",
+    "许可证: MIT",
+    "导出时间: 2026-12-04",
+    "颜色写成 #RRGGBB 字符串，等价于原仓库里的 0xRRGGBB 整数；字节序见 builder.js:101 [$PAL_HEX.map(h => [(h >> 16) & 255, (h >> 8) & 255, h & 255])]",
+    "tone 块是 PixelLook 的调色参数（src/pixel-look.js）：cutoff / amount / pattern / bayer 矩阵原样搬过来。",
+    "色阶 stops 是 {0, 0.5, 1}（Ink 原值），放在 SandboxPixelLook.LADDER 里，JSON 的 tone 块只收 cutoff/amount/pattern/bayer。",
+    "运行期不依赖 Ink Studio：这里只有调色板数值和参数，算法在 SandboxPixelLook 里按 PixelLook.toneIndex 的语义自己实现。"
+  ],
+
+  "palHex": [
+    "#0b1114", "#1c3626", "#356b36", "#82b552",
+    "#dff0c4", "#4a0d1a", "#ad1f36", "#ff6474"
+  ],
+
+  "palettes": [
+    {
+      "name": "Moss",
+      "luma": false,
+      "spread": 0.3,
+      "colors": ["#0b1114", "#1c3626", "#356b36", "#82b552", "#dff0c4", "#4a0d1a", "#ad1f36", "#ff6474"]
+    },
+    {
+      "name": "Bone",
+      "luma": true,
+      "spread": 0.4,
+      "colors": ["#0e0d12", "#3a3540", "#7d7482", "#c4bdb6", "#f4efe0"]
+    },
+    {
+      "name": "Ember",
+      "luma": true,
+      "spread": 0.4,
+      "colors": ["#100808", "#4a1418", "#9c2a24", "#e6772e", "#ffe2a0"]
+    },
+    {
+      "name": "One bit",
+      "luma": true,
+      "spread": 1.0,
+      "colors": ["#0b1114", "#dff0c4"]
+    }
+  ],
+
+  "tone": {
+    "cutoff": 0.18,
+    "amount": 0.62,
+    "pattern": "bayer",
+    "bayer": [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+  }
+}

@@ -3,6 +3,8 @@ package com.yumo233.worldbox.command;
 import java.util.Locale;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.FloatArgumentType;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -50,7 +52,61 @@ public final class WorldBoxCommands {
                 .then(Commands.literal("god")
                         .then(Commands.literal("on").executes(context -> god(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> god(context.getSource(), false))))
-                .then(Commands.literal("info").executes(context -> info(context.getSource()))));
+                .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
+                .then(Commands.literal("pixel")
+                        .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
+                        .then(Commands.literal("off").executes(context -> pixel(context.getSource(), true, null)))
+                        .then(Commands.literal("debug")
+                                .then(Commands.argument("mode", IntegerArgumentType.integer(0, 4))
+                                        .executes(context -> pixel(context.getSource(), null,
+                                                IntegerArgumentType.getInteger(context, "mode")))))
+                        .then(Commands.literal("shade")
+                                .then(Commands.argument("min", FloatArgumentType.floatArg(0.0F, 4.0F))
+                                        .then(Commands.argument("max", FloatArgumentType.floatArg(0.0F, 4.0F))
+                                                .executes(context -> shade(context.getSource(),
+                                                        FloatArgumentType.getFloat(context, "min"),
+                                                        FloatArgumentType.getFloat(context, "max"))))))));
+    }
+
+    // ---------------------------------------------------------------- pixel
+
+    private static final String PROP_OFF = "worldbox.sandboxPixelLook.off";
+    private static final String PROP_DEBUG = "worldbox.sandboxPixelLook.debug";
+
+    /**
+     * 远景层像素风的运行期开关（只影响渲染，不动任何几何/数据）。
+     *
+     * <p>为什么用系统属性：{@code SandboxPixelRenderer} 只活在客户端，而这条指令跑在（单机里同一个 JVM 的）
+     * 服务端线程上；走系统属性就不用在公共代码里引用 {@code @OnlyIn(CLIENT)} 的类，专职服务器也不会出事。</p>
+     */
+    private static int pixel(CommandSourceStack source, Boolean off, Integer debug) {
+        if (off != null) {
+            System.setProperty(PROP_OFF, Boolean.toString(off));
+        }
+        if (debug != null) {
+            System.setProperty(PROP_DEBUG, Integer.toString(debug));
+        }
+        String text = String.format(Locale.ROOT, "远景像素风：%s，调试输出 %d（0 正常 / 1 原色 / 2 分类 / 3 bayer / 4 ArtSize）",
+                Boolean.getBoolean(PROP_OFF) ? "关（改动前直画）" : "开", Integer.getInteger(PROP_DEBUG, 0));
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    private static final String PROP_SHADE_MIN = "worldbox.sandboxPixelLook.shadeMin";
+    private static final String PROP_SHADE_MAX = "worldbox.sandboxPixelLook.shadeMax";
+
+    /** 标定受光系数的映射窗口（调试用，不进最终玩法路径）。 */
+    private static int shade(CommandSourceStack source, float min, float max) {
+        if (min <= max) {
+            System.setProperty(PROP_SHADE_MIN, Float.toString(min));
+            System.setProperty(PROP_SHADE_MAX, Float.toString(max));
+        }
+        String text = String.format(Locale.ROOT, "受光窗口：%.3f ~ %.3f",
+                Float.parseFloat(System.getProperty(PROP_SHADE_MIN, "0.62")),
+                Float.parseFloat(System.getProperty(PROP_SHADE_MAX, "1.61")));
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
     }
 
     // ---------------------------------------------------------------- enter
@@ -62,8 +118,16 @@ public final class WorldBoxCommands {
             return 0;
         }
         if (SandboxDimension.isSandbox(player.level())) {
+            // 已经在沙盘里也别急着走：客户端可能是刚重启的新进程，手上没有远景网格，
+            // 而这条指令是玩家唯一能主动要高度图的入口（重进存档时玩家本来就站在沙盘里）。
+            SandboxHeightmapSender.SendReport again = SandboxHeightmapSender.send((ServerLevel) player.level(), player);
+            if (again != null) {
+                source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                        "远景网格高度图：%d×%d，原始 %d 字节 → 压缩 %d 字节（%d 片）",
+                        again.size(), again.size(), again.rawBytes(), again.compressedBytes(), again.partCount())), false);
+            }
             source.sendSuccess(() -> Component.literal("你已经在沙盘里了，回原来世界用 /worldbox leave"), false);
-            return 0;
+            return 1;
         }
 
         ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
