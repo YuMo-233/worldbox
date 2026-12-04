@@ -1,0 +1,493 @@
+package com.yumo233.worldbox.god;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+
+/**
+ * 上帝工具「捏地形」的服务端执行器：规划 → 分帧落方块 → 重发高度图 → 记账进撤销栈。
+ *
+ * <p>工单 §2.1 的硬指标：</p>
+ * <ul>
+ *   <li>单次最多 {@value #MAX_BLOCKS_PER_CALL} 列，超了按 {@code build.tickBudgetMillis}
+ *       的时间预算分帧；</li>
+ *   <li>改完立刻重发高度图（含所有沙盘玩家），并把城市建造器的地形缓存作废；</li>
+ *   <li>撤销栈深 {@value #UNDO_DEPTH}，丢最旧的写日志。</li>
+ * </ul>
+ *
+ * <p>方块一律 {@code level.setBlock(pos, state, 2)}（工单原文），地表材质按
+ * {@link TerrainPalette} 的色号选，看起来和远处网格一致。</p>
+ */
+@EventBusSubscriber(modid = WorldBoxMod.MODID)
+public final class SculptService {
+
+    /** 一次指令最多改多少格方块（超过就分帧）。 */
+    public static final int MAX_BLOCKS_PER_CALL = SculptPlan.MAX_BLOCKS_PER_CALL;
+    /** 撤销栈深度。 */
+    public static final int UNDO_DEPTH = SculptUndoStack.MAX_DEPTH;
+    /** 抓方块时的 flag：2 = 只发通知给客户端，不触发邻块更新（工单指定）。 */
+    private static final int SET_FLAGS = 2;
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
+
+    static {
+        // 高度图补丁：捏过的列覆盖生成器高度，/worldbox enter 和重发都读得到。
+        SandboxHeightmapSender.setColumnOverride(SculptService::overrideAt);
+    }
+
+    private SculptService() {}
+
+    // ---------------------------------------------------------------- 对外 API
+
+    /** 一次捏地形的回执，指令层照着回话。 */
+    public record Submission(boolean ok, String message, SculptPlan.Result plan,
+                             int appliedColumns, boolean finished, long resendSeq) {}
+
+    /**
+     * 捏一次地形。权限不够、沙盘没加载、范围内没列可改都返回 {@code ok=false}。
+     */
+    public static Submission submit(CommandSourceStack source, int centerX, int centerZ,
+                                    int radius, SculptPlan.Mode mode, int amount) {
+        if (!GodPermissions.allowed(source)) {
+            return fail(GodTools.DENY_MESSAGE);
+        }
+        if (source == null) {
+            return fail("指令来源丢了");
+        }
+        MinecraftServer server = source.getServer();
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载，动不了地形（看服务端日志）");
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            return fail("模拟核心没起来，动不了地形（看服务端日志）");
+        }
+        int size = SandboxParams.get().size();
+        if (centerX < 0 || centerZ < 0 || centerX >= size || centerZ >= size) {
+            return fail(String.format(Locale.ROOT,
+                    "圆心 (%d,%d) 不在沙盘 %d×%d 里，挪一下再捏", centerX, centerZ, size, size));
+        }
+
+        State state = state(server);
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        SculptPlan.Result plan = SculptPlan.plan(size, centerX, centerZ, radius, mode, amount,
+                GodTools.minSurfaceY(), GodTools.maxSurfaceY(), map::topSolidAt, cityGuard(sim));
+        if (plan.columns().isEmpty()) {
+            return fail(String.format(Locale.ROOT,
+                    "圆心 (%d,%d) 半径 %d 里全是有城的列或棋盘外，捏不了", centerX, centerZ, radius));
+        }
+
+        UndoEntry entry = new UndoEntry(plan, new ArrayList<>(plan.columns().size()));
+        for (SculptPlan.Column column : plan.columns()) {
+            Change change = new Change(column.x(), column.z(), column.oldTop(), column.newTop());
+            entry.changes().add(change);
+            state.queue.add(new Queued(change, false, entry));
+        }
+        state.lastPlan = plan;
+        state.batchApplied = 0;
+        DrainResult drained = drain(state, sandbox, true);
+        if (drained.finished) {
+            finishForward(server, sandbox, state, entry, plan);
+            return new Submission(true, forwardMessage(plan, state.lastResendSeq),
+                    plan, plan.columns().size(), true, state.lastResendSeq);
+        }
+        String text = String.format(Locale.ROOT,
+                "地形排上队了：%s 圆心(%d,%d) 半径%d → 本 tick 改了 %d 列，还剩 %d 列，分帧继续",
+                mode.id(), centerX, centerZ, radius, drained.columns, drained.remaining);
+        LOGGER.info("[worldbox] sculpt queued: {}", text);
+        return new Submission(true, text, plan, drained.columns, false, 0L);
+    }
+
+    /**
+     * 撤销最近一次捏地形。没有记录时 {@code ok=false}。
+     */
+    public static Submission undo(CommandSourceStack source) {
+        if (!GodPermissions.allowed(source)) {
+            return fail(GodTools.DENY_MESSAGE);
+        }
+        if (source == null) {
+            return fail("指令来源丢了");
+        }
+        MinecraftServer server = source.getServer();
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载，动不了地形（看服务端日志）");
+        }
+        State state = state(server);
+        if (!state.queue.isEmpty()) {
+            return fail("上一次捏地形还在铺（还剩 " + state.queue.size() + " 列），等它铺完再撤销");
+        }
+        SculptPlan.Result popped = state.undo.pop();
+        UndoEntry entry = popped == null ? null : state.entries.remove(popped);
+        if (entry == null) {
+            return fail("没有可以撤销的捏地形记录（栈深 " + state.undo.depth() + "/" + UNDO_DEPTH + "）");
+        }
+        for (Change change : entry.changes()) {
+            state.queue.add(new Queued(change, true, entry));
+        }
+        DrainResult drained = drain(state, sandbox, true);
+        if (drained.finished) {
+            finishUndo(server, sandbox, state, entry);
+            String text = String.format(Locale.ROOT,
+                    "撤销完成：还原 %d 列，重发高度图 seq=%d（栈里还剩 %d 次）",
+                    entry.plan().columns().size(), state.lastResendSeq, state.undo.depth());
+            LOGGER.info("[worldbox] sculpt undo: {}", text);
+            return new Submission(true, text, entry.plan(), entry.plan().columns().size(), true,
+                    state.lastResendSeq);
+        }
+        String text = String.format(Locale.ROOT,
+                "撤销排上队了：本 tick 还原 %d 列，还剩 %d 列，分帧继续",
+                drained.columns, drained.remaining);
+        LOGGER.info("[worldbox] sculpt undo queued: {}", text);
+        return new Submission(true, text, entry.plan(), drained.columns, false, 0L);
+    }
+
+    /** 把排队的捏地形一次跑完（最多 {@code maxRounds} 轮），返回处理了多少列。测试用。 */
+    public static int flush(MinecraftServer server, int maxRounds) {
+        State state = STATES.get(server);
+        if (state == null) {
+            return 0;
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return 0;
+        }
+        int columns = 0;
+        for (int round = 0; round < maxRounds && !state.queue.isEmpty(); round++) {
+            DrainResult result = drain(state, sandbox, true);
+            columns += result.columns;
+            if (result.finished && state.lastBatch != null) {
+                if (state.lastBatch.undo()) {
+                    finishUndo(server, sandbox, state, state.lastBatch.entry());
+                } else {
+                    finishForward(server, sandbox, state, state.lastBatch.entry(), state.lastBatch.plan());
+                }
+                state.lastBatch = null;
+            }
+        }
+        return columns;
+    }
+
+    /** 当前这台服务器撤销栈里还有几次。 */
+    public static int undoDepth(MinecraftServer server) {
+        State state = STATES.get(server);
+        return state == null ? 0 : state.undo.depth();
+    }
+
+    /** 最近一次捏地形的规划（没捏过返回 null）。 */
+    public static SculptPlan.Result lastPlan(MinecraftServer server) {
+        State state = STATES.get(server);
+        return state == null ? null : state.lastPlan;
+    }
+
+    /** 最近一次重发高度图的序号（没重发过是 0）。 */
+    public static long resendSeq(MinecraftServer server) {
+        State state = STATES.get(server);
+        return state == null ? 0L : state.lastResendSeq;
+    }
+
+    /** 最近一次重发出去的高度图（M5-7 断言中心列与真方块一致用）。 */
+    public static SandboxHeightmap lastHeightmap(MinecraftServer server) {
+        State state = STATES.get(server);
+        return state == null ? null : state.lastMap;
+    }
+
+    /** 排队里还剩多少列。 */
+    public static int pending(MinecraftServer server) {
+        State state = STATES.get(server);
+        return state == null ? 0 : state.queue.size();
+    }
+
+    /** 清掉一台服务器的全部捏地形状态（测试用；不还原方块）。 */
+    public static void reset(MinecraftServer server) {
+        STATES.remove(server);
+        SandboxHeightmapSender.bumpOverlayVersion();
+    }
+
+    // ---------------------------------------------------------------- 事件
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        State state = STATES.get(server);
+        if (state == null || state.queue.isEmpty()) {
+            return;
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return;
+        }
+        DrainResult result = drain(state, sandbox, true);
+        if (result.finished && state.lastBatch != null) {
+            if (state.lastBatch.undo()) {
+                finishUndo(server, sandbox, state, state.lastBatch.entry());
+            } else {
+                finishForward(server, sandbox, state, state.lastBatch.entry(), state.lastBatch.plan());
+            }
+            state.lastBatch = null;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        STATES.remove(event.getServer());
+    }
+
+    // ---------------------------------------------------------------- 执行
+
+    private record DrainResult(int columns, int remaining, boolean finished) {}
+
+    /** 按时间预算落方块；返回本 tick 改了多少列、还剩多少列、是不是全干完了。 */
+    private static DrainResult drain(State state, ServerLevel sandbox, boolean budgeted) {
+        long deadline = budgeted
+                ? System.nanoTime() + CityBuilder.tickBudgetMillis() * 1_000_000L
+                : Long.MAX_VALUE;
+        int blocksThisCall = 0;
+        int columnsThisCall = 0;
+        int seaLevel = SandboxParams.get().seaLevel();
+
+        while (!state.queue.isEmpty() && blocksThisCall < MAX_BLOCKS_PER_CALL) {
+            if (budgeted && columnsThisCall > 0 && System.nanoTime() > deadline) {
+                return new DrainResult(columnsThisCall, state.queue.size(), state.queue.isEmpty());
+            }
+            Queued queued = state.queue.peek();
+            Change change = queued.change();
+            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+            if (!queued.undo()) {
+                // 正着改：升就往上填，降就把上面挖掉（挖掉的方块状态存下来给撤销还原）。
+                if (change.newTop > change.oldTop) {
+                    BlockState material = surfaceState(change.x, change.z, change.newTop, seaLevel);
+                    BlockState[] removed = new BlockState[change.newTop - change.oldTop];
+                    // 先把整列原方块读下来再动手：flag=2 会触发邻接更新，边读边写的话
+                    // 上面那格的小草可能在轮到它之前就被支撑更新弹掉了，撤销就还原不回来。
+                    for (int y = change.oldTop + 1; y <= change.newTop; y++) {
+                        removed[y - change.oldTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
+                    }
+                    for (int y = change.oldTop + 1; y <= change.newTop; y++) {
+                        set(sandbox, pos, change.x, y, change.z, material);
+                        blocksThisCall++;
+                    }
+                    change.removed = removed;
+                } else if (change.newTop < change.oldTop) {
+                    BlockState[] removed = new BlockState[change.oldTop - change.newTop];
+                    for (int y = change.newTop + 1; y <= change.oldTop; y++) {
+                        removed[y - change.newTop - 1] = sandbox.getBlockState(pos.set(change.x, y, change.z));
+                    }
+                    for (int y = change.newTop + 1; y <= change.oldTop; y++) {
+                        set(sandbox, pos, change.x, y, change.z, Blocks.AIR.defaultBlockState());
+                        blocksThisCall++;
+                    }
+                    change.removed = removed;
+                }
+                state.overrides.put(columnKey(change.x, change.z), change.newTop);
+            } else {
+                // 撤销：升过的清掉，降过的把当时挖掉的状态放回去。
+                if (change.newTop > change.oldTop) {
+                    BlockState[] removed = change.removed;
+                    for (int y = change.oldTop + 1; y <= change.newTop; y++) {
+                        BlockState restore = removed == null ? null : removed[y - change.oldTop - 1];
+                        set(sandbox, pos, change.x, y, change.z,
+                                restore == null ? Blocks.AIR.defaultBlockState() : restore);
+                        blocksThisCall++;
+                    }
+                } else if (change.newTop < change.oldTop) {
+                    BlockState[] removed = change.removed;
+                    for (int y = change.newTop + 1; y <= change.oldTop; y++) {
+                        BlockState restore = removed == null ? null : removed[y - change.newTop - 1];
+                        if (restore == null) {
+                            restore = surfaceState(change.x, change.z, change.oldTop, seaLevel);
+                        }
+                        set(sandbox, pos, change.x, y, change.z, restore);
+                        blocksThisCall++;
+                    }
+                }
+                state.overrides.put(columnKey(change.x, change.z), change.oldTop);
+            }
+            state.queue.poll();
+            columnsThisCall++;
+            state.batchApplied++;
+            state.lastBatch = queued;
+            if (budgeted && blocksThisCall >= MAX_BLOCKS_PER_CALL) {
+                break;
+            }
+        }
+        return new DrainResult(columnsThisCall, state.queue.size(), state.queue.isEmpty());
+    }
+
+    /** 正着捏完：压撤销栈、作废城市地形缓存、重发高度图。 */
+    private static void finishForward(MinecraftServer server, ServerLevel sandbox, State state,
+                                      UndoEntry entry, SculptPlan.Result plan) {
+        SculptPlan.Result dropped = state.undo.push(plan);
+        state.entries.put(plan, entry);
+        if (dropped != null) {
+            state.entries.remove(dropped);
+            LOGGER.info("[worldbox] 撤销栈满 {} 次，丢掉最旧的一次：{}", UNDO_DEPTH,
+                    String.format(Locale.ROOT, "%s@%d,%d r=%d",
+                            dropped.mode().id(), dropped.centerX(), dropped.centerZ(), dropped.radius()));
+        }
+        resend(server, sandbox, state, plan, false);
+    }
+
+    /** 撤销完：作废城市地形缓存、重发高度图。 */
+    private static void finishUndo(MinecraftServer server, ServerLevel sandbox, State state,
+                                   UndoEntry entry) {
+        resend(server, sandbox, state, entry.plan(), true);
+    }
+
+    private static void resend(MinecraftServer server, ServerLevel sandbox, State state,
+                               SculptPlan.Result plan, boolean afterUndo) {
+        CityBuilder.invalidateTerrain(server);
+        SandboxHeightmapSender.bumpOverlayVersion();
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        state.lastMap = map;
+        state.lastResendSeq++;
+        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.broadcast(sandbox);
+        String action = afterUndo ? "撤销后重发高度图" : "重发高度图";
+        String text = String.format(Locale.ROOT,
+                "%s seq=%d（%s@%d,%d r=%d cols=%d clamped=%d skipped=%d），发给了 %d 个玩家",
+                action, state.lastResendSeq, plan.mode().id(), plan.centerX(), plan.centerZ(),
+                plan.radius(), plan.columns().size(), plan.clamped(), plan.skipped(),
+                report == null ? 0 : report.players());
+        LOGGER.info("[worldbox] {}", text);
+    }
+
+    private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
+                            int x, int y, int z, BlockState state) {
+        if (!sandbox.setBlock(pos.set(x, y, z), state, SET_FLAGS)) {
+            WorldBoxMod.LOGGER.debug("[worldbox] sculpt setBlock 没生效：{},{},{}", x, y, z);
+        }
+    }
+
+    /** 地表材质：按高度图色号挑，和远处网格一个颜色口径。 */
+    private static BlockState surfaceState(int x, int z, int top, int seaLevel) {
+        int color = TerrainPalette.colorIndex(top + 1, seaLevel, TerrainPalette.patchNoise(x, z));
+        return switch (color) {
+            case TerrainPalette.SAND -> Blocks.SAND.defaultBlockState();
+            case TerrainPalette.GRASS, TerrainPalette.FOREST -> Blocks.GRASS_BLOCK.defaultBlockState();
+            case TerrainPalette.ROCK -> Blocks.STONE.defaultBlockState();
+            case TerrainPalette.SNOW -> Blocks.SNOW_BLOCK.defaultBlockState();
+            default -> Blocks.SAND.defaultBlockState();
+        };
+    }
+
+    /**
+     * 「有城的列」判定：城的建筑足迹（{@link CityLayout#wallRadius} 再加 2 格余量）一律不动，
+     * 免得把房子埋了或悬空。
+     */
+    private static SculptPlan.Forbidden cityGuard(SandboxSim sim) {
+        List<int[]> boxes = new ArrayList<>();
+        for (City city : sim.cities()) {
+            int radius = CityLayout.wallRadius(city.tier) + 2;
+            boxes.add(new int[]{city.x - radius, city.x + radius, city.z - radius, city.z + radius});
+        }
+        return (x, z) -> {
+            for (int[] box : boxes) {
+                if (x >= box[0] && x <= box[1] && z >= box[2] && z <= box[3]) {
+                    return true;
+                }
+            }
+            return false;
+        };
+    }
+
+    private static long columnKey(int x, int z) {
+        return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
+    }
+
+    private static int overrideAt(ServerLevel level, int x, int z) {
+        State state = level == null ? null : STATES.get(level.getServer());
+        if (state == null) {
+            return -1;
+        }
+        Integer top = state.overrides.get(columnKey(x, z));
+        return top == null ? -1 : top;
+    }
+
+    private static String forwardMessage(SculptPlan.Result plan, long seq) {
+        return String.format(Locale.ROOT,
+                "地形捏好了：%s 圆心(%d,%d) 半径%d → 改了 %d 列（夹紧 %d，跳过 %d），重发高度图 seq=%d",
+                plan.mode().id(), plan.centerX(), plan.centerZ(), plan.radius(),
+                plan.columns().size(), plan.clamped(), plan.skipped(), seq);
+    }
+
+    private static Submission fail(String message) {
+        return new Submission(false, message, null, 0, false, 0L);
+    }
+
+    private static State state(MinecraftServer server) {
+        return STATES.computeIfAbsent(server, s -> new State());
+    }
+
+    // ---------------------------------------------------------------- 内部结构
+
+    private static final class State {
+        final SculptUndoStack undo = new SculptUndoStack();
+        /** 规划对象 -> 撤销所需的逐列明细（SculptUndoStack 只存纯规划，明细按身份查）。 */
+        final Map<SculptPlan.Result, UndoEntry> entries = new IdentityHashMap<>();
+        final ArrayDeque<Queued> queue = new ArrayDeque<>();
+        final Map<Long, Integer> overrides = new HashMap<>();
+        SculptPlan.Result lastPlan;
+        SandboxHeightmap lastMap;
+        long lastResendSeq;
+        int batchApplied;
+        Queued lastBatch;
+    }
+
+    private record UndoEntry(SculptPlan.Result plan, List<Change> changes) {}
+
+    private record Queued(Change change, boolean undo, UndoEntry entry) {
+        SculptPlan.Result plan() {
+            return this.entry.plan();
+        }
+    }
+
+    private static final class Change {
+        final int x;
+        final int z;
+        final int oldTop;
+        final int newTop;
+        /** 往下挖时保存的原始方块（从上到下：y = newTop+1 .. oldTop），撤销时原样放回。 */
+        BlockState[] removed;
+
+        Change(int x, int z, int oldTop, int newTop) {
+            this.x = x;
+            this.z = z;
+            this.oldTop = oldTop;
+            this.newTop = newTop;
+        }
+    }
+}

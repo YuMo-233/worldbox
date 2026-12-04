@@ -1,0 +1,178 @@
+package com.yumo233.worldbox.god;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.HitResult;
+
+/**
+ * 上帝工具（M5）的指令树：
+ *
+ * <pre>
+ * /worldbox sculpt raise|lower|flatten &lt;radius&gt; &lt;amount&gt;
+ * /worldbox sculpt at &lt;x&gt; &lt;z&gt; raise|lower|flatten &lt;radius&gt; &lt;amount&gt;
+ * /worldbox sculpt undo
+ * /worldbox settle &lt;name&gt;
+ * /worldbox settle for &lt;polityId&gt; &lt;name&gt;
+ * /worldbox order expand &lt;cityId&gt;
+ * /worldbox order attack &lt;cityId&gt; &lt;targetCityId&gt;
+ * /worldbox god status
+ * </pre>
+ *
+ * <p>指令层只做解析和回话，真正的判定/执行在 {@link SculptService}、{@link SettleService}、
+ * {@link OrderService}；权限用 {@link GodPermissions#allowed(CommandSourceStack)} 显式再过一遍。</p>
+ *
+ * <p><b>挂载方式</b>：{@code WorldBoxCommands} 的链上只加一行
+ * {@code .then(SandboxGodCommands.node())}（另外三个分类各占一个根子节点，同样是那一行里挂的），
+ * 不改 pixel/sim/build/ui 四段。</p>
+ */
+public final class SandboxGodCommands {
+
+    /** 半径上限 256（工单 §2.1：1..256）。 */
+    private static final int RADIUS_MAX = 256;
+    /** 升降量上限 32（工单 §2.1：1..32）。 */
+    private static final int AMOUNT_MAX = 32;
+    /** 视线落点最远看多少格。 */
+    private static final double REACH = 256.0d;
+
+    private SandboxGodCommands() {}
+
+    /** 捏地形那一支（{@code /worldbox sculpt ...}）。 */
+    public static LiteralArgumentBuilder<CommandSourceStack> node() {
+        return Commands.literal("sculpt")
+                .then(Commands.literal("undo").executes(SandboxGodCommands::undo))
+                .then(Commands.literal("at")
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                        .then(modeBranches(true)))))
+                .then(modeBranches(false));
+    }
+
+    /** 放移民建城（{@code /worldbox settle ...}）。 */
+    public static LiteralArgumentBuilder<CommandSourceStack> settleNode() {
+        return Commands.literal("settle")
+                // 「for」先挂：Brigadier 按子节点插入顺序尝试，否则会被后面的 greedy name 抢走。
+                .then(Commands.literal("for")
+                        .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
+                                .then(Commands.argument("name", StringArgumentType.greedyString())
+                                        .executes(context -> settle(context,
+                                                IntegerArgumentType.getInteger(context, "polityId"),
+                                                StringArgumentType.getString(context, "name"))))))
+                .then(Commands.argument("name", StringArgumentType.greedyString())
+                        .executes(context -> settle(context, null,
+                                StringArgumentType.getString(context, "name"))));
+    }
+
+    /** 对城下令（{@code /worldbox order ...}）。 */
+    public static LiteralArgumentBuilder<CommandSourceStack> orderNode() {
+        return Commands.literal("order")
+                .then(Commands.literal("expand")
+                        .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
+                                .executes(SandboxGodCommands::expand)))
+                .then(Commands.literal("attack")
+                        .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
+                                .then(Commands.argument("targetCityId", IntegerArgumentType.integer(1))
+                                        .executes(context -> attack(context)))));
+    }
+
+    /** 一行状态（{@code /worldbox god status}，和已有的 god on/off 合并）。 */
+    public static LiteralArgumentBuilder<CommandSourceStack> statusNode() {
+        return Commands.literal("god")
+                .then(Commands.literal("status").executes(SandboxGodCommands::status));
+    }
+
+    // ---------------------------------------------------------------- 实现
+
+    private static ArgumentBuilder<CommandSourceStack, ?> modeBranches(boolean at) {
+        LiteralArgumentBuilder<CommandSourceStack> root = modeBranch(at, SculptPlan.Mode.RAISE);
+        root.then(modeBranch(at, SculptPlan.Mode.LOWER));
+        root.then(modeBranch(at, SculptPlan.Mode.FLATTEN));
+        return root;
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> modeBranch(boolean at, SculptPlan.Mode mode) {
+        return Commands.literal(mode.id())
+                .then(Commands.argument("radius", IntegerArgumentType.integer(1, RADIUS_MAX))
+                        .then(Commands.argument("amount", IntegerArgumentType.integer(1, AMOUNT_MAX))
+                                .executes(context -> sculpt(context, at, mode))));
+    }
+
+    private static int sculpt(CommandContext<CommandSourceStack> context, boolean at, SculptPlan.Mode mode) {
+        CommandSourceStack source = context.getSource();
+        int radius = IntegerArgumentType.getInteger(context, "radius");
+        int amount = IntegerArgumentType.getInteger(context, "amount");
+        int centerX;
+        int centerZ;
+        if (at) {
+            centerX = IntegerArgumentType.getInteger(context, "x");
+            centerZ = IntegerArgumentType.getInteger(context, "z");
+        } else {
+            BlockPos pos = pick(source);
+            centerX = pos.getX();
+            centerZ = pos.getZ();
+        }
+        SculptService.Submission submission = SculptService.submit(source, centerX, centerZ, radius, mode, amount);
+        return reply(source, submission.ok(), submission.message());
+    }
+
+    private static int undo(CommandContext<CommandSourceStack> context) {
+        SculptService.Submission submission = SculptService.undo(context.getSource());
+        return reply(context.getSource(), submission.ok(), submission.message());
+    }
+
+    private static int settle(CommandContext<CommandSourceStack> context, Integer polityId, String name) {
+        CommandSourceStack source = context.getSource();
+        BlockPos pos = pick(source);
+        SettleService.Outcome outcome = SettleService.settle(source, pos.getX(), pos.getZ(), name, polityId);
+        return reply(source, outcome.ok(), outcome.message());
+    }
+
+    private static int expand(CommandContext<CommandSourceStack> context) {
+        int cityId = IntegerArgumentType.getInteger(context, "cityId");
+        OrderService.Outcome outcome = OrderService.expand(context.getSource(), cityId);
+        return reply(context.getSource(), outcome.ok(), outcome.message());
+    }
+
+    private static int attack(CommandContext<CommandSourceStack> context) {        int cityId = IntegerArgumentType.getInteger(context, "cityId");
+        int targetCityId = IntegerArgumentType.getInteger(context, "targetCityId");
+        OrderService.Outcome outcome = OrderService.attack(context.getSource(), cityId, targetCityId);
+        return reply(context.getSource(), outcome.ok(), outcome.message());
+    }
+
+    private static int status(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        MinecraftServer server = source.getServer();
+        String text = GodTools.status(GodPermissions.allowed(source), SculptService.undoDepth(server),
+                SculptService.lastPlan(server), SculptService.resendSeq(server));
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 玩家看视线的落点；不是玩家（控制台 / 测试）就用 source 自己的坐标。 */
+    private static BlockPos pick(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        if (player != null) {
+            HitResult hit = player.pick(REACH, 0.0f, false);
+            return BlockPos.containing(hit.getLocation());
+        }
+        return BlockPos.containing(source.getPosition());
+    }
+
+    private static int reply(CommandSourceStack source, boolean ok, String message) {
+        if (ok) {
+            source.sendSuccess(() -> Component.literal(message), false);
+            return 1;
+        }
+        source.sendFailure(Component.literal(message));
+        return 0;
+    }
+}

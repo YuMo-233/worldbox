@@ -43,6 +43,18 @@ public class Config {
                     "Only applied when a world is created; changing it does not regenerate existing worlds.")
             .defineInRange("sandbox.size", 1024, 128, 2048);
 
+    // 上帝工具捏地形的高度夹紧区间（M5）。生成器出来的地表在 40..95 之间（M1 门禁：最高不超过 95），
+    // 捏的时候也不许把这个棋盘捏穿或捏到天上。
+    public static final ModConfigSpec.IntValue SANDBOX_MIN_SURFACE_Y = BUILDER
+            .comment("上帝工具捏地形允许的最低地表高度（y），默认 40。范围 1 ~ 250。",
+                    "Lowest terrain surface height (y) the M5 god tools may sculpt to (default 40).")
+            .defineInRange("sandbox.minSurfaceY", 40, 1, 250);
+
+    public static final ModConfigSpec.IntValue SANDBOX_MAX_SURFACE_Y = BUILDER
+            .comment("上帝工具捏地形允许的最高地表高度（y），默认 95（与 M1 生成地形上限一致）。范围 1 ~ 250。",
+                    "Highest terrain surface height (y) the M5 god tools may sculpt to (default 95).")
+            .defineInRange("sandbox.maxSurfaceY", 95, 1, 250);
+
     // ---- 模拟核心（WorldBox M2，纯数据层）----
     // 新城之间的最小间距：沙盘上两座城之间至少隔多少格。太小城挤成一团，太大世界太空。
     public static final ModConfigSpec.IntValue SIM_SETTLE_MIN_DISTANCE = BUILDER
