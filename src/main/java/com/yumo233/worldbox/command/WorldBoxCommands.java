@@ -24,6 +24,7 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
@@ -82,6 +83,14 @@ public final class WorldBoxCommands {
         // 先切旁观者再传送：40 格高掉下去也不会摔（旁观者无碰撞、无摔伤）。
         player.setGameMode(GameType.SPECTATOR);
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
+
+        // 整块棋盘的地形高度图（zlib 压一次）发给这个玩家，客户端拿它建远景网格。
+        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.send(sandbox, player);
+        if (report != null) {
+            source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
+                    "远景网格高度图：%d×%d，原始 %d 字节 → 压缩 %d 字节（%d 片）",
+                    report.size(), report.size(), report.rawBytes(), report.compressedBytes(), report.partCount())), false);
+        }
 
         source.sendSuccess(() -> Component.literal(
                 "已进入世界盒子沙盘 " + params.size() + "×" + params.size() + "（上帝视角）\n" + GOD_HINT), false);

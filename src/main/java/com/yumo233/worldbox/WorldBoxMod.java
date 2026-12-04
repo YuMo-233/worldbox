@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import com.yumo233.worldbox.command.WorldBoxCommands;
+import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 
@@ -82,6 +83,9 @@ public class WorldBoxMod {
 
         // 沙盘的区块生成器（worldbox:sandbox，继承原版噪声生成器，只把棋盘外改成虚空）
         WorldBoxWorldgen.CHUNK_GENERATORS.register(modEventBus);
+
+        // 自己的网络包：服务端把沙盘高度图切片发给客户端（RegisterPayloadHandlersEvent）
+        modEventBus.addListener(WorldBoxNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.

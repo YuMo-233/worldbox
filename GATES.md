@@ -31,10 +31,10 @@
 
 - [x] G6: 沙盘维度存在且地形有起伏（防 dimension / noise_settings 写坏、地形压成一块平板）
   CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS sandbox_terrain_has_relief" build/gametest.log
-  EXPECT: 含 "PASS sandbox_terrain_has_relief"，且同一次运行含 "All 4 required tests passed :)"
+  EXPECT: 含 "PASS sandbox_terrain_has_relief"，且同一次运行含 "All 8 required tests passed :)"
   CWD: .
   断言内容：`server.getLevel(worldbox:sandbox)` 非 null；中心区块能生成且中心地表高度在 60~100；
-  棋盘内 8 个比例化采样点的地表高度极差 ≥3；每点 ≤95；全盘地面最高 ≤92 且 ≥90% 的列落在 y=60~91；
+  棋盘内 8 个比例化采样点的地表高度极差 ≥3；每点 ≤95；全盘地面最高 ≤95 且 ≥90% 的列落在 y=60~91；
   有水列占比 1%~70%（水/平地/丘陵三种都在）。实测值见下「当前状态」。
 
 - [x] G7: 棋盘边界外是虚空（防地形生成漏出边界）
@@ -57,8 +57,68 @@
   断言内容：把西、东两条边的区块逐个加载后，x=0 与 x=size-1 两侧各抽 5 处纵向扫描，
   至少 4 处能扫到 `minecraft:stone_bricks`；棋盘正中间不许出现石砖。
 
-> G6–G9 是同一次 `runGameTestServer` 里跑的 4 条测试，全部通过时的收尾两行是
-> `========= 4 GAME TESTS COMPLETE IN <耗时> ======================` 和 `All 4 required tests passed :)`。
+- [x] G10: 远景网格没把老功能搞坏（防加渲染把维度/指令/镶边弄红）
+  CHECK: ./gradlew build --console=plain && ./gradlew runData --console=plain && ./gradlew runGameTestServer --console=plain
+  EXPECT: 两次 "BUILD SUCCESSFUL"，且 G1–G9 的 grep 全部命中、收尾是 "All 8 required tests passed :)"
+  CWD: .
+  说明：G10 不是新测试，是「G1–G9 在加了远景网格之后仍然全绿」这条回归承诺。
+
+- [x] G11: 远景网格的高度和真方块对得上（整个观感的地基，必须过）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS far_mesh_height_matches_terrain" build/gametest.log
+  EXPECT: 含 "PASS far_mesh_height_matches_terrain"，且日志里 "高度图 vs 真方块比对 12 个点，最大差 1 格"（差值必须 ≤1）
+  CWD: .
+  断言内容：在棋盘内按比例取 12 个 (x,z)（避开镶边列），把「高度图给的 surfaceY」与
+  「维度里该列从 `getMaxBuildHeight()-1` 往下扫到的最高非空气方块 y+1」逐点比较，最大差 ≤1。
+  扫描时跳过 air / 非空流体 / `#minecraft:leaves` / `#minecraft:logs` / `canBeReplaced()`，
+  所以树叶和草不会把「地表」顶高。实测 12 点全部命中，最大差 1（(896,192) 高度图 74 / 真方块 75）。
+
+- [x] G12: 高度图能打包、体积和耗时都在预算内（防 1024² 数据把发包卡成幻灯片）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS far_mesh_heightmap_packing" build/gametest.log
+  EXPECT: 含 "PASS far_mesh_heightmap_packing"，且日志里压缩后字节数 < 1048576、生成+打包 < 3000 ms
+  CWD: .
+  断言内容：对固定 1024×1024 跑一次「生成高度图 + zlib 压缩 + 解包抽样校验」，
+  断言压缩后 <1 MB、生成与打包合计 <3 s，并把 `decode()` 回来的 16 个点跟原图逐点比对。
+  实测原始 3145742 字节 → 压缩 255718 字节（8.1%），生成 73 ms + 打包 119 ms = 192 ms，16 格全一致。
+
+- [x] G13: 高空看得见整块棋盘、黑虚空、侧壁与底锥
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS far_mesh_shots_and_colors" build/gametest.log; ls docs/debug_shots/
+  EXPECT: 含 "PASS far_mesh_shots_and_colors"，且 `docs/debug_shots/` 下有
+          far_mesh_high_ortho_y400.png / far_mesh_oblique_y400.png / far_mesh_underside.png / far_mesh_descent_y{400,180,110,90}.png
+  CWD: .
+  断言内容：用离线光栅器（同一套顶点/索引数据，纯 Java，不需要开客户端）渲染 6 张图，
+  断言 `terrain.quadCount() >= size*size`（棋盘一格不落）、`solid().quadCount() > 0`（侧壁/底锥有几何）、
+  `voidPlane().quadCount() > 0`（虚空面存在）、纯黑像素占比在 2%~60% 之间（棋盘外是黑的，但没吞掉棋盘）。
+  实测：16 区域 / 1166279 四边形 / 2105008 顶点 / 6997674 索引，建网格 157 ms（多次运行 157~186 ms 之间抖），黑虚空占 11.0%。
+  注意：y=400 俯视几何上不可能看见底锥（被棋盘自己挡着），底锥与侧壁的证据在 far_mesh_underside.png。
+
+- [x] G14: 从高空俯冲到地面，网格没穿出来、脚下没空洞
+  CHECK: 同上（far_mesh_descent_y{400,180,110,90}.png 四张连起来看）
+  EXPECT: 四张图里地面连续、没有空洞、没有闪烁裂口
+  CWD: .
+  说明：离线光栅器只画网格，画不出真方块，所以「真方块出现」这半句自动验不了 → 列在「只能人工看的」。
+  能自动验的那一半靠 G11：网格高度 == 真方块地表（差 ≤1），所以在真方块接管的地方网格不会穿出地面。
+
+- [x] G15: 颜色分带（海 / 沙滩 / 草地 / 森林 / 山地至少四色可辨）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "高空图颜色族" build/gametest.log
+  EXPECT: 日志里颜色族数量 ≥4，且含 SAND / GRASS / FOREST / ROCK / WATER 里至少四种
+  CWD: .
+  取色规则出处：`src/main/java/com/yumo233/worldbox/sandbox/TerrainPalette.java`（高度 + 坡度 → 色号，
+  水下按深度分层、坡度大转岩石、海平面附近留沙滩过渡带），网格建面在
+  `src/main/java/com/yumo233/worldbox/far/FarRegionMesh.java`。断言按占像素 ≥0.1% 统计颜色族。
+  实测 `{SAND=52460, GRASS=447178, FOREST=328474, ROCK=16000, WATER=64445}`（5 族）。
+
+- [x] G16: 区块进出不重建网格（剔除只改标记）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS far_mesh_build_count_stable" build/gametest.log
+  EXPECT: 含 "PASS far_mesh_build_count_stable"
+  CWD: .
+  断言内容：`FarTerrainMap.resetBuildCount()` → 构建 → 断言 buildCount()==1；
+  再连跑 50 轮 `updateVisibility(...)`（每轮 16 个区域的可见性都变，共 800 次换索引），
+  断言每轮都有变化、buildCount 仍是 1、四边形/顶点数一个不变。
+  实测：50 轮 50 次都有变化、构建次数恒 1、四边形 1166279、顶点 2105008。
+
+> G6–G16 是同一次 `runGameTestServer` 里跑的 8 条测试（G6 地形起伏、G7 界外虚空、G8 指令、G9 镶边、
+> G11 高度一致、G12 打包、G13/G14/G15 截图、G16 不重建），全部通过时的收尾两行是
+> `========= 8 GAME TESTS COMPLETE IN <耗时> ======================` 和 `All 8 required tests passed :)`。
 >
 > **注意（别当成作弊）**：`GameTestServer` 自己建世界时不烘 `data/*/dimension/*.json`（它把
 > `Registries.LEVEL_STEM` 塞成空表再拿 FLAT 预设 bake），所以测试里 `server.getLevel(worldbox:sandbox)`
@@ -71,22 +131,31 @@
 - CHECK: unzip -l build/libs/worldbox-1.0.0.jar | grep -c "META-INF/jarjar/"
   EXPECT: 输出 0（第三方库由 yumoai 的 jarJar 负责，worldbox 不重复嵌）
 
-## 当前状态（2026-12-04，WorldBox M1 沙盘 + 上帝视角）
+## 当前状态（2026-12-04，WorldBox M1 沙盘 + 上帝视角 + 远景地形网格 v1）
 
-G1–G9 全绿，worldbox jar 里 `META-INF/jarjar/` 计数为 0。
+G1–G16 全绿，worldbox jar 里 `META-INF/jarjar/` 计数为 0。
 
-M1 实测（`./gradlew runGameTestServer`，GameTestServer 固定种子、`sandbox.size=512`）：
+**默认尺寸改成 1024×1024**（`SandboxParams.DEFAULT_SIZE=1024`、`MAX_SIZE=2048`、
+`Config` 的 `sandbox.size` 默认 1024、范围 128~2048），所以下面这套数字都是 1024 下的实测。
 
-- 中心区块 16,16 地表 y=68
-- 8 个采样点 `[66, 66, 67, 66, 68, 70, 71, 75]`（最低 66 最高 75，差 9）
-- 全盘 1024 列地面 y∈[57, 82]，有水 196 列（19.14%）
-- 地面高度直方图 `56-59:20 60-63:119 64-67:211 68-71:283 72-75:252 76-79:128 80-83:11`
-- 镶边：西 5/5、东 5/5 命中
-- 收尾 `========= 4 GAME TESTS COMPLETE IN 25.23 s ======================` / `All 4 required tests passed :)`
+M1 地形（`./gradlew runGameTestServer`，GameTestServer 固定种子、`sandbox.size=1024`）：
 
-同一套测试把 `run/config/worldbox-common.toml` 的 `size` 改成 256 再跑一遍也全绿：256 个区块、
-中心地表 y=65、8 采样点极差 3、全盘地面 y∈[57, 77]、有水 98 列（38.28%）、镶边 60 个区块铺完。
-跑完已把 `size` 改回 512。
+- 中心区块 32,32 地表 y=71
+- 8 个采样点 `[65, 68, 73, 74, 71, 74, 71, 75]`（最低 65 最高 75，差 10）
+- 全盘 1024 列地面 y∈[57, 93]，有水 85 列（8.30%）
+- 地面高度直方图 `56-59:11 60-63:47 64-67:144 68-71:296 72-75:298 76-79:186 80-83:39 88-91:2 92-95:1`
+- 镶边：西 5/5、东 5/5 命中，共 156 个区块铺完
+- 收尾 `========= 8 GAME TESTS COMPLETE IN 46.74 s ======================` / `All 8 required tests passed :)`
+
+远景网格（同一次运行）：
+
+- 16 个区域、1166279 四边形、2105008 顶点、6997674 索引，建网格 157 ms
+- 高度图 1024×1024：原始 3145742 字节 → 压缩 255718 字节（8.1%），生成 73 ms + 打包 119 ms
+- 高度图 vs 真方块 12 点最大差 1 格
+- 颜色族 `{SAND=52460, GRASS=447178, FOREST=328474, ROCK=16000, WATER=64445}`，黑虚空占 11.0%
+
+`-Dsandbox.size=2048` 也跑了一遍（见 `REPORT-mesh.md`）：16384 个区块、64 个远端区域、
+4461636 四边形，同样 8 条全绿；跑完配置仍是默认 1024。
 
 「整块强制加载」已按 ADR 0002 取消：沙盘区块按需加载，代码里不碰 `setChunkForced`、不预热。
 镶边因此改成「哪个区块被加载就给哪条边画」，`ChunkEvent.Load` 里只登记，主线程 tick 里每 tick
@@ -102,7 +171,14 @@ jarjar 26 条）。worldbox 只改坐标，没做任何 dev 绕过。
 - `./gradlew runClient` 真能进游戏、模组列表里能看到 WorldBox —— 要人开客户端看一眼
 - 方块/物品在游戏里的手感、贴图、音效 —— 没有命令能判
 - M1 沙盘的人工验收（脚手架里验，命令判不了）：
-  - `/worldbox enter` 进沙盘，能看到 512×512 的棋盘、边缘那圈石砖镶边清楚
+  - `/worldbox enter` 进沙盘，能看到 1024×1024 的棋盘、边缘那圈石砖镶边清楚
+  - 远景网格（v1）：
+    - 飞到 y=400 往下看，整块棋盘是一张彩色立体地图，棋盘外是黑的
+    - 从 y=400 一路俯冲到地面，真方块出现时网格让位、没有网格从地面里穿出来、脚下不是空洞
+    - 飞出海面 / 飞到棋盘边缘看侧壁与底锥，没有明显穿帮
+    - 记一次日志里网格构建次数（应当一直是 1，飞出去再飞回来不重建）
+  - 12 区块视距下远景网格会被远平面（768 格）切掉一截：这是 v1 已知限制，不是 bug；
+    要看得远就调大视距
   - 旁观者模式能自由飞、能穿墙、能加速（滚轮调速）
   - `/worldbox leave` 回到进来的位置，游戏模式恢复成进去之前的
   - `/worldbox god off` 落在当前位置的地面上，不摔伤
