@@ -1,6 +1,8 @@
 # ADR 0005 · 城市生长：固定宅基地 + 整片垫平
 
 - 状态：已采纳 2026-12-04
+- **部分被取代**：第 3 条（垫平范围与材质）、第 4 条（±12 上限）、第 5 条（高差超 12 格改附属）、
+  第 8 条（人口跌不拆房）已被 [ADR 0007](0007-city-appearance-tiers.md) 改掉。以 0007 为准。
 - 相关：`0001-simulation-core-free-of-minecraft.md`、M2 模拟核心（`ee5970e`）、M3 城市建造器（`ebdc12c`）
 - 上下文文件：`src/main/java/com/yumo233/worldbox/build/CityLayout.java`、`src/main/java/com/yumo233/worldbox/build/CityBuilder.java`
 

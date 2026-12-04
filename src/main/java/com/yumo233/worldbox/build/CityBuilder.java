@@ -211,6 +211,23 @@ public final class CityBuilder {
         persistenceEnabled = value;
     }
 
+    /**
+     * 地形被上帝工具改过了：把整盘高度图和每座城的采样缓存都作废，下一 tick 重新算。
+     *
+     * <p>M5 捏地形之后必须调它，否则城还按旧地形铺，房屋会悬空 / 被埋。
+     * 只清缓存，不动已铺的方块；城自己会在下一 tick 按新指纹重新规划。</p>
+     */
+    public static void invalidateTerrain(MinecraftServer server) {
+        State state = STATES.get(server);
+        if (state == null) {
+            return;
+        }
+        state.heightmap = null;
+        for (CityRecord rec : state.cities.values()) {
+            rec.terrain = null;
+        }
+    }
+
     public static int trackedCities(MinecraftServer server) {
         return state(server).cities.size();
     }
