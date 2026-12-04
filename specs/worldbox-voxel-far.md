@@ -48,7 +48,7 @@ RenderSystem.setProjectionMatrix(proj, VertexSorting.DISTANCE_TO_ORIGIN);
 
 `FarTerrainClient.updateCulling` 现在是 `int radius = Math.max(2, minecraft.options.getEffectiveRenderDistance());`，距离内查 `hasChunk` → 高空俯瞰会出现一圈跟着视距大小变来变去的细腻区域。
 
-**远景体素层不参与任何基于视距的剔除**：可见性只按「视锥 + 距离 > far」判，`renderDistance` 不参与。真方块遮挡远景本来就靠深度测试（`FarTerrainRenderer` 类注释写的就是这个机制），不需要再按区块剔。
+**远景体素层不参与任何基于视距的剔除**：可见性只按「视锥 + 距离 > far + 过渡带（3.10）」判，`renderDistance` 不参与；**也不再按「区块是否已加载」剔**（那条 `!hasChunk` 一并去掉，永远画满整盘）。真方块遮挡远景本来就靠深度测试（`FarTerrainRenderer` 类注释写的就是这个机制），不需要再按区块剔。
 
 ## 3. 几何：体素怎么建
 
@@ -113,7 +113,9 @@ V    = clamp(2^floor(log2(bpp)), 1, 8)                            // 不超过 b
 
 ### 3.5 水面
 
-保留现有做法：水下格子上加一张 y = `seaLevel - 0.125` 的平面，颜色 `TerrainPalette.pack(58,110,165)`。体素化后水面按 V 合并成大四边形（3.4 的细层/粗层各按自己的 V 合并），不要一格一张。
+保留现有做法：水下格子上加一张 y = `seaLevel - 0.125` 的平面，体素化后水面按 V 合并成大四边形（3.4 的细层/粗层各按自己的 V 合并），不要一格一张。
+
+**颜色改成本模组统一的水色** `VoxelBaseColors.WATER`（原版地图水方块的取色，跟 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md) 里棋盘外的海同一个色），不再用旧的 `TerrainPalette.pack(58,110,165)`。棋盘内的湖与盘外的海必须是同一个颜色。
 
 ### 3.6 树（程序化，仓库里没有树数据）
 
@@ -156,6 +158,32 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 - 树：`FOREST` 基色。
 - 会掉到 `SAND` / `FOREST` / `ROCK` 三个基色上，靠 `f` 的明暗档和地形区分。
 
+### 3.9 盘外海（取代黑虚空）
+
+见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)。**`FarTerrainMap.buildVoidPlane` 整段删掉**，`VOID_COLOR` 一起删。
+
+- **一张跟着相机走的大平面**：4096×4096 格量级，每帧把它的水平位置对齐到相机（`floor(cameraX)` / `floor(cameraZ)` 再减半边长），两个三角形，y = `seaLevel - 0.5`。
+- 颜色 `VoxelBaseColors.WATER`，**一块纯色**：不加波浪、不加花纹、不加法线明暗，只让像素管线去抖色阶。
+- **低半格**：`seaLevel - 0.5`。棋盘内的湖面仍 `seaLevel - 0.125`，同高会闪。
+- 相机怎么飞都在它中间，海永远延伸出远裁剪面，天接海、没有尽头。**不要**做成固定铺在盘外那一圈的静态面（飞到另一侧就看见边了）。
+- 天边：远处海面按距离用 3.10 同一套判定稀疏化、淡出到天空，不做硬地平线、不额外拉远裁剪面。天空（昼夜/天气/云）完全不动。
+- **纯视觉**：不铺真水方块、不改碰撞、不改 `sim/`。玩家能飞过去、能穿过去。
+- 底锥/侧裙仍可保留（被水面挡住看不见），不再为了遮虚空把海面压到 `lowest - 184`。
+- 门禁 `gametest/FarMeshGameTest.java` 里 `terrain.voidPlane().quadCount() > 0` 那条改成断言**海面存在且 y = seaLevel - 0.5**。
+
+### 3.10 接缝：远景高度不变，只在视距边啃成毛边
+
+见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)。**不改远景高度**，只在过渡带把一部分远景格「啃掉」，露出底下真方块的地面。
+
+- **过渡带 = 视距的 60% → 100%**（`radiusInBlocks = max(2, getEffectiveRenderDistance()) * 16`；77 格开始淡，128 格处啃光）。留 40% 余量防飞太快、区块没加载漏风。
+- **啃的依据是「每格一个固定伪随机值」**，不是严格屏幕 4×4 网点（主人明确：不闪优先，呈随机麻点）。建网格时给每格算 `hash(x, z)`（确定性，同一格永远同一个值），存进顶点属性。
+- 判定：`p(d) = clamp((d - 0.6R) / (0.4R), 0, 1)`；`p(d) > hashValue` 的格被啃掉。每格只翻一次，来回推镜头不跳。
+- **判定在显卡里**：新建一套远景专用 `RenderType` + 顶点着色器，多带两个顶点属性（格子中心 `vec2`、每格伪随机值 `float`），在 GPU 里算距离与啃除。**禁止 CPU 每隔一段重建网格**（六万五千格重建会卡）。CPU 只负责建网格时把这两个属性写进去。
+- **重叠区让真方块稳赢**：带内远景整体下压 **0.15 格**（在顶点着色器里 `y -= 0.15 * p(d)`），同高度处真方块永远在深度上赢、不闪；没真方块的地方远景顶上、不漏空。
+- **远景层彻底不按区块剔除**（`FarTerrainClient.updateCulling` 里那条 `!hasChunk` 也去掉），永远画满整盘；可见度只按距离算。
+- **远景自己内部的细层/粗层交界走同一套判定**（同一个带、同一个伪随机值口径）。
+- **啃不啃只看距离，不看投影**——正交相机上线时这里不用改。
+
 ## 4. 删掉什么
 
 - `far/FarTerrainMap.buildNodes` 里「取四列地表 y 平均」的整段逻辑（javadoc 原文「所以网格面是斜的而不是台阶」）。
@@ -171,7 +199,9 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 
 不碰 `net/`、`sim/`、`client/ui/`，与 M4 分支零冲突（唯一碰点是 `client/FarTerrainClient.java`，M4 那边只加了 heightmap 访问器，解起来是加法）。
 
-内容 = §3.1–3.8（房子除外）+ §2 全部 + §4。
+内容 = §3.1–3.10（房子除外）+ §2 全部 + §4。
+
+> 追加需求（2026-12-05 加，见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)）：§3.9 盘外海取代黑虚空、§3.10 接缝毛边过渡。这两条改的是同一批文件（`FarTerrainMap` / `VoxelSurface` / `VoxelMeshBuilder` / `FarTerrainClient` / 新增远景着色器），所以并进本单，不另开单。
 
 ### 交付 B（等 M4 合入 master 再派）：房子、城墙、塔楼进体素
 
@@ -210,6 +240,10 @@ M4 的 `net/SimSnapshot.CityInfo(int id, int polityId, String name, int x, int z
 | G33 | 确定性 | 同高度图连建两次，顶点缓冲逐字节相同（`Arrays.equals`） |
 | G34 | 性能与预算 | 报告写数字：1024 盘 V=4 的四边形/顶点数、建网格 ms、每帧 `drawMeshes` ms；顶点数 ≤ 100 万 |
 | G35 | 不回退 | G1–G24 全绿（M1 8 条 GameTest + M2 8 条单测 + M3 15 条 GameTest + Ink 像素风）；`./gradlew build` 出 jar，`META-INF/jarjar/` 计数 0 |
+| G36 | 盘外是海 | 单测/GameTest：`voidPlane` 已不存在（源码里 grep 不到 `VOID_COLOR` / `buildVoidPlane`）；海面顶点 y 全等于 `seaLevel - 0.5`，颜色全为 `VoxelBaseColors.WATER`；湖面仍为 `seaLevel - 0.125` 且同色 |
+| G37 | 海跟着相机 | 把相机 x/z 各平移 10000 格，海面平面中心始终等于相机水平位置（误差 < 1 格）；从任何机位截图里海都盖到画面边缘，看不到海的边 |
+| G38 | 接缝是毛边不是刀切 | 截图 `lod-seam-1.png`（贴视距线平视）、`lod-seam-2.png`（斜俯近视距线）、`lod-seam-3.png`（视距 4 对照）：过渡带内远景呈随机麻点、逐级稀疏，**没有 ≥ 8 像素的直线硬边**；来回移动相机 20 秒同一格啃不啃不翻转（调试打印计数为 0） |
+| G39 | 过渡带实心不漏风 | 视距 8，相机沿直线快速飞过过渡带，录 10 秒截图序列：**任何一帧都没有透出天空的洞**（每帧像素采样，天空色在过渡带区域的占比 = 0） |
 
 截图（人工看，但必须交）：`docs/debug_shots/` 下
 
@@ -218,6 +252,9 @@ M4 的 `net/SimSnapshot.CityInfo(int id, int polityId, String name, int x, int z
 - `voxel-far-3.png` 贴地近景（V=1，台阶一格一格清楚）
 - `voxel-far-4.png` 视距 4 的俯瞰（对照 G31）
 - `voxel-far-5.png` 树与地形（森林格上的体素树冠）
+- `ocean-1.png` 高空俯瞰：棋盘外是海，看不到海的边（对照 G36/G37）
+- `ocean-2.png` 低空斜看岛的侧壁插进海里
+- `lod-seam-1.png` / `lod-seam-2.png` / `lod-seam-3.png` 接缝毛边三张（对照 G38/G39）
 
 ## 7. 验证方式（工人必须照做）
 
