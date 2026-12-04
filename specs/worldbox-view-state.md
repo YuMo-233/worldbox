@@ -7,7 +7,7 @@
 
 ## 0. 一句话
 
-把「按相机高度、屏幕 bpp、区块加载表连续算」的渲染档位，换成**俯瞰段 / 近景段两个状态的锁存 + 停留时间 + 渐变**：俯瞰段藏真方块、远景铺满整盘；近景段真方块全画、远景只在视距外出现；城的体量进远景高度图。
+把「按相机高度、屏幕 bpp、区块加载表连续算」的渲染档位，换成**俯瞰段 / 近景段两个状态的锁存 + 停留时间 + 渐变**：俯瞰段藏真方块、远景铺满整盘；近景段真方块全画、远景只在视距外出现；城市地坪进远景高度图（建筑与树走 ADR 0010 的像素精灵层，不进高度图）。
 
 ## 1. 要修的红圈（背景）
 
@@ -86,12 +86,11 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 - **俯瞰段关闭接缝**：`far_voxel.vsh` 的 `SeamStart` 传一个极大负值（使 `p` 恒为 1、`eat` 恒为 0），`SinkDepth` 传 0；近景段恢复 `SeamMask.fadeStart(radius)` / `SeamMask.SINK_DEPTH`。
 - 接缝开关也跟 `progress` 走：过渡时 `SinkDepth` 与 `SeamStart` 平顺插值，不许突变。
 
-## 5. 城的体量进远景
+## 5. 城的体量进远景（2026-12-05 改：建筑不进地图取色）
 
-目标：俯瞰段能看见城的体量（房子、城墙、塔楼），近景段视距外的城也能看见轮廓。
+目标：俯瞰段能看见城（用像素精灵，不用体素建筑、不取 MapColor），近景段视距外的城也能看见图标。
 
-- 服务端高度图把城市方块算进去：现在只有生成器地形（`SandboxHeightmapFactory`），城里铺的方块不在里面。
-- 远的列取该列**最顶上那个方块的 MapColor** 当颜色（石头灰 / 木板棕 / 茅草黄……），与 Item 64 已定的「按原版地图取色」同一套规则（`BlockState#getMapColor` → `MapColor.Brightness` → `calculateRGBColor`）。
+- 本条只做**地形**：服务端高度图把城市地坪**整平后的高度**算进去（`SandboxHeightmapFactory` 现在只有生成器地形）。**建筑体积和建筑顶面的 MapColor 一律不进高度图**——改走独立的像素精灵层，见 [ADR 0010](../docs/adr/0010-pixel-sprites-for-buildings-and-trees.md) 与 `specs/worldbox-pixel-sprites.md`。
 - 与现有 `SandboxHeightmapSender.ColumnOverride`（雕塑服务）**可组合**：不要用新 override 覆盖掉雕塑的那一条。做成一个有序链或合并器，先问雕塑、再问城市。
 - 刷新节奏：
   - 城市铺完**一批**方块后打脏标（不要每放一个方块就打）；
@@ -124,7 +123,7 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 | G43 | 近景段一切正常 | 近景段截图与交付 A 的 `voxel-far-3.png` 同机位观感一致；真方块、实体、方块实体（箱子/告示牌）都在 |
 | G44 | LOD 状态驱动 | `/worldbox far lod`：俯瞰段 V=4 全盘；近景段 V=1、窗口 512、原点按 128 对齐；`/worldbox view force` 切换后 400 ms 内目标变化，`byCameraHeight`/`byBlocksPerPixel` 源码里 grep 不到 |
 | G45 | 接缝只在近景段 | 调试打印：俯瞰段 `SeamStart <= -1e5`、`SinkDepth == 0`；近景段 `SeamStart == 0.6R`、`SinkDepth == 0.15` |
-| G46 | 城体量进远景 | 单测/GameTest：造一座城后，城占地内 `heightmap.topSolid >=` 该城地面 y；颜色等于屋顶方块 MapColor；注入时钟验证两次广播间隔 ≥ 5 s；服务端单次处理 ≤ 10 ms |
+| G46 | 城地坪进远景 | 单测/GameTest：造一座城后，城占地内 `heightmap.topSolid` 等于该城**地坪**高度（不是屋顶高度）；城占地内不存在建筑方块颜色；注入时钟验证两次广播间隔 ≥ 5 s；服务端单次处理 ≤ 10 ms |
 | G47 | 红圈消失 | 同一机位（原红圈截图）before/after 各一张：城中地面无低分辨率绿色斑块；我亲自看图 |
 | G48 | 切换过程不黑屏 | 从 y=250 飞到 y=60 再飞回，全程录 10 秒截图序列：任何一帧远景都没有整屏缺失（远景像素占比 > 0），也没有突然跳变 |
 | G49 | 不回退 | G1–G39 全绿（含交付 A 的 8 条 GameTest + 两种沙盘尺寸 512/1024）；`./gradlew build` 出 jar；`META-INF/jarjar/` 计数 0 |
@@ -137,7 +136,7 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 - `view-transition-down-1.png` 往下飞渐变中（约 150 ms 处）
 - `view-transition-up-1.png` 往上飞渐变中
 - `view-seam-1.png` 近景段接缝麻点
-- `view-city-far-1.png` 俯瞰段把城体量画进远景
+- `view-city-far-1.png` 俯瞰段城市位置（城图标/房子精灵由 ADR 0010 的精灵层画，本单只保证地坪高度对）
 - `view-redcircle-1.png` 原红圈机位复现
 
 ## 9. 验证方式（工人必须照做）

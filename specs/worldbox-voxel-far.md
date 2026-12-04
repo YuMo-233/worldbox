@@ -1,6 +1,6 @@
 # 远景改体素渲染（进像素管线）
 
-状态：交付 A 待派工 ｜ 交付 B 等 M4 合入 master
+状态：交付 A 待派工 ｜ 交付 B 已作废（建筑/树改像素精灵，见 ADR 0010）
 日期：2026-12-04
 上游：主人 m09003「那个沙盒渲染我要换个方向，之前说的是 3D 坡面渲染然后进像素管线，现在我想了想感觉还是改成体素渲染然后进像素管线吧」
 
@@ -117,16 +117,9 @@ V    = clamp(2^floor(log2(bpp)), 1, 8)                            // 不超过 b
 
 **颜色改成本模组统一的水色** `VoxelBaseColors.WATER`（原版地图水方块的取色，跟 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md) 里棋盘外的海同一个色），不再用旧的 `TerrainPalette.pack(58,110,165)`。棋盘内的湖与盘外的海必须是同一个颜色。
 
-### 3.6 树（程序化，仓库里没有树数据）
+### 3.6 树（已移出本单）
 
-仓库里没有任何自定义树：`worldgen/SandboxChunkGenerator.applyCarvers` 空实现、`createStructures`/`createReferences` 空、`applyBiomeDecoration` 直接 `super`（草原 biome 撒草，树极少）。
-
-所以体素层的树**程序化放**：
-
-- 只在 `colorAt(x, z) == FOREST` 的格上长；可放概率用 `hash(seed, x, z) < 1/6` 判定（确定性，不用 `Math.random`）。
-- 一棵树 = 1 格宽的树干柱（高 3–5 体素，`hash` 定）+ 树冠 2–3 层盒子（半径 1–2 体素）。
-- 颜色：树干 `FOREST` 基色 × 0.85，树冠 `FOREST` 基色 × 1.0（顶面 1.0、侧面按 3.7 的三档）。
-- **只在距离相机 > 128 格时画**（再近就是真方块的地盘，体素树会和真方块打架）。
+**2026-12-05 改**：树不再体素化。主人定「建筑和树不入地图取色，改用像素 emoji 精灵」，见 [ADR 0010](../docs/adr/0010-pixel-sprites-for-buildings-and-trees.md) 与 `specs/worldbox-pixel-sprites.md`。本单**不要实现体素树**；原来这一节的程序化树干/树冠做法作废。
 
 ### 3.7 面光：三档 + 太阳
 
@@ -155,7 +148,7 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 **不许用任意 RGB**，否则量化会认错基色、整片掉档或串色。
 
 - 地形：`colorAt(x, z)` 直接给基色。
-- 树：`FOREST` 基色。
+- （树已移出本单：改由 ADR 0010 的像素精灵层画，不进体素网格、不参与基色量化。）
 - 会掉到 `SAND` / `FOREST` / `ROCK` 三个基色上，靠 `f` 的明暗档和地形区分。
 
 ### 3.9 盘外海（取代黑虚空）
@@ -195,35 +188,19 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 
 ## 5. 交付拆分
 
-### 交付 A（本工单，现在就能派）：地形体素 + 树 + 渲染层修正
+### 交付 A（本工单，现在就能派）：地形体素 + 渲染层修正
 
 不碰 `net/`、`sim/`、`client/ui/`，与 M4 分支零冲突（唯一碰点是 `client/FarTerrainClient.java`，M4 那边只加了 heightmap 访问器，解起来是加法）。
 
-内容 = §3.1–3.10（房子除外）+ §2 全部 + §4。
+内容 = §3.1–3.10（3.6 树、房子除外）+ §2 全部 + §4。
 
 > 追加需求（2026-12-05 加，见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)）：§3.9 盘外海取代黑虚空、§3.10 接缝毛边过渡。这两条改的是同一批文件（`FarTerrainMap` / `VoxelSurface` / `VoxelMeshBuilder` / `FarTerrainClient` / 新增远景着色器），所以并进本单，不另开单。
+>
+> 2026-12-05 二次追加：树移出本单，改走 [ADR 0010](../docs/adr/0010-pixel-sprites-for-buildings-and-trees.md) 的像素精灵层；本单只做地形。
 
-### 交付 B（等 M4 合入 master 再派）：房子、城墙、塔楼进体素
+### 交付 B（作废，2026-12-05）
 
-M4 的 `net/SimSnapshot.CityInfo(int id, int polityId, String name, int x, int z, int population, int food, int troops, int happiness, int tech, int tier, int walls, int territoryRadius)` 有 population/food/tier，**但没有 `seed`**，而客户端要复现房子必须调 `CityLayout.plan(seed, cityId, cityX, cityZ, tier, population, food, boardSize, seaLevel, terrain)`。
-
-交付 B 要做：
-
-1. `SimSnapshot` 加 `long seed`，`SimSnapshot.VERSION` 2 → 3。
-2. 客户端实现 `CityLayout.TerrainHeight`：
-   ```java
-   final class HeightmapTerrain implements CityLayout.TerrainHeight {
-       // 口径必须和服务端 CityBuilder.CachedTerrain 完全一致：
-       //   棋盘外 → seaLevel
-       //   clamp 到 [CityLayout.MIN_Y, CityLayout.MAX_Y - 1]
-       //   surfaceY(x, z) = topSolidAt + 1
-   }
-   ```
-3. 客户端按 `(cityId, Plan.fingerprint)` 缓存 `CityLayout.Plan`，只在 fingerprint 变时重算；把 `Plan.houses`（`record House(int index, int minX, int minZ, int size, int floorY, int doorX, int doorZ, Direction doorFacing)`）与 `Plan.rings`（`record WallRing(int radius, int height, int baseY, int gates, int towers)`）转成体素盒子。
-4. 房子 = 边长 3–15 格、2–3 层的盒子，屋顶比墙浅一档；城墙 = 按 ring 的半径画一圈高 `ring.height` 的墙体，塔楼加高 3 格。
-5. 颜色仍是 §3.8 的「基色 × f」，不许引新基色。
-
-门禁见 §7.2。
+原「房子、城墙、塔楼进体素」作废。建筑不进远景高度图、不取 MapColor，改由像素精灵层画（见 [ADR 0010](../docs/adr/0010-pixel-sprites-for-buildings-and-trees.md) 与 `specs/worldbox-pixel-sprites.md`）。`SimSnapshot` 也不需要加 `seed` 字段。
 
 ## 6. 门禁（交付 A，G25–G35）
 
@@ -251,7 +228,7 @@ M4 的 `net/SimSnapshot.CityInfo(int id, int polityId, String name, int x, int z
 - `voxel-far-2.png` 中景过渡（远景体素 ↔ 真方块接缝处）
 - `voxel-far-3.png` 贴地近景（V=1，台阶一格一格清楚）
 - `voxel-far-4.png` 视距 4 的俯瞰（对照 G31）
-- `voxel-far-5.png` 树与地形（森林格上的体素树冠）
+- `voxel-far-5.png` 不再要求（树改精灵层，见 ADR 0010）
 - `ocean-1.png` 高空俯瞰：棋盘外是海，看不到海的边（对照 G36/G37）
 - `ocean-2.png` 低空斜看岛的侧壁插进海里
 - `lod-seam-1.png` / `lod-seam-2.png` / `lod-seam-3.png` 接缝毛边三张（对照 G38/G39）
@@ -267,5 +244,5 @@ M4 的 `net/SimSnapshot.CityInfo(int id, int polityId, String name, int x, int z
 ## 8. 已知不能自动验的
 
 - 「台阶看着像不像沙盘」—— 主人看截图定。
-- 体素树冠的形状好不好看。
+- 树的形状好不好看（改由精灵层负责，不在本单）。
 - V 切换时的观感是否有跳变（滞回只能防抖，不能保证观感）。
