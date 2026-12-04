@@ -122,7 +122,9 @@ public final class WorldBoxCommands {
                                                 IntegerArgumentType.getInteger(context, "cityId")))))
                         .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
-                        .then(Commands.literal("clear").executes(context -> buildClear(context.getSource())))));
+                        .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
+                // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
+                .then(SandboxUiCommands.node()));
     }
 
     // ---------------------------------------------------------------- pixel

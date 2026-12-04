@@ -1,0 +1,476 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.List;
+
+import com.yumo233.worldbox.far.FarGeometry;
+import com.yumo233.worldbox.net.SimSnapshot;
+
+/**
+ * 疆域的「按格宣称」图（纯 Java，几何在 CPU 上算好再交给显卡）。
+ *
+ * <p>原版观感的核心是疆域一格一格宣称出来、边界沿海岸线和山脊走、同色区能看出一块一块的方格质感。
+ * 这里就是那个算法，逐条对应工单：</p>
+ *
+ * <ul>
+ *   <li>采样格 {@link #CELL} = 2 格；1024 棋盘即 512×512 个采样格（一格一格的小方块像素云）。</li>
+ *   <li>每个采样格在所有城里找平面最近的一座；距离 ≤ 那座的疆域半径（再乘一层外缘噪声）才归它所属王国，
+ *       否则是无主荒野、不染色。⇒ 两城之间沿垂直平分线分割，三城交界自然成三角。</li>
+ *   <li>地表高度 ≤ 海平面 → 不宣称（海岸线成为天然边界）。</li>
+ *   <li>陡坡阻断：从该格走向最近城，按 4 格步长采样，任一步高差 &gt; {@link #STEEP_STEP} → 不宣称（山脊当边界）。</li>
+ *   <li>外缘噪声：半径阈值 × (1 + value-noise)，种子 = polityId，约每 8 格一个起伏，幅度 ±{@link #NOISE_AMPLITUDE}。</li>
+ *   <li>同一王国内分深浅两档：约 1/5 的格子是「已宣称未同化」的浅色，其余是「已同化」的常态色，
+ *       两档亮度差 {@link #TONE_GAP} ≈ 15%（判定见 {@link #assimilatedAt}，确定性哈希）。</li>
+ *   <li>每格一个贴地四边形，四角高度取高度图、整体抬 {@link #LIFT} 格；填充色 = 王国色、alpha 0.30，
+ *       再叠 ±4% 亮度微扰（{@link #fillColor}）。</li>
+ *   <li>相邻格归属不同（含「归属 A vs 无主」）时，在各自一侧画一条 {@link #BORDER_WIDTH} 格宽的提亮窄条。</li>
+ *   <li>{@link Mode#OUTLINE} 只产边界窄条、不填内部格 —— 相机拉到最远视图时用它，省顶点也少闪烁。</li>
+ * </ul>
+ *
+ * <p>顶点格式跟 {@link FarGeometry} 一致：颜色 {@code 0xAABBGGRR}，每四边形 4 个顶点下标。</p>
+ */
+public final class TerritoryClaim {
+
+    /** 采样格边长（方块）。1024 棋盘 → 512×512 采样格。 */
+    public static final int CELL = 2;
+    /** 填充四边形整体离地多少格（防 z-fighting）。 */
+    public static final float LIFT = 0.08F;
+    /** 边界窄条再高一点，免得和填充面 z-fighting。 */
+    public static final float BORDER_LIFT = 0.10F;
+    /** 填充 alpha：0.30 → 77。 */
+    public static final int ALPHA = 77;
+    /** 边界 alpha：0.55 → 140。 */
+    public static final int BORDER_ALPHA = 140;
+    /** 边界窄条宽度（格）。 */
+    public static final float BORDER_WIDTH = 0.6F;
+    /** 「无主荒野」的归属值。 */
+    public static final int UNCLAIMED = 0;
+    /** 陡坡阈值（格）：从该格走向最近城，任一步高差超过它就阻断宣称。 */
+    public static final int STEEP_STEP = 3;
+    /** 高度未知时的兜底高度（M3 城市建造器把平地钉在 100）。 */
+    public static final int FALLBACK_Y = 100;
+    /** 外缘噪声的晶格间距（采样格数）：4 × 2 格 = 8 方块一个起伏。 */
+    public static final int NOISE_LATTICE = 4;
+    /** 外缘噪声幅度（±18%）。 */
+    public static final float NOISE_AMPLITUDE = 0.18F;
+    /** 每格亮度微扰幅度（±4%）。 */
+    public static final float JITTER_AMPLITUDE = 0.04F;
+    /** 深浅两档的亮度差（15%）。 */
+    public static final float TONE_GAP = 0.15F;
+    /** 未同化（浅色）格子的判定模数：每 5 格里 1 格。 */
+    public static final int TONE_PERIOD = 5;
+
+    /** 出几何的两种画法。 */
+    public enum Mode {
+        /** 一格一个填充四边形 + 边界窄条（默认，近景）。 */
+        FILL,
+        /** 只画外轮廓与王国边界，不填内部格（最远视图，省顶点、抗闪烁）。 */
+        OUTLINE
+    }
+
+    /** 高度查询（客户端接高度图，测试里给个常量）。未知返回负数。 */
+    public interface Height {
+        int surfaceY(int x, int z);
+    }
+
+    private final int gridWidth;
+    private final int gridHeight;
+    private final int size;
+    private final int[] owners;
+    private final int[] fills;
+    private final int[] baseColors;
+    private final int claimedCells;
+    private final Height height;
+
+    private FarGeometry fillGeometry;
+    private FarGeometry outlineGeometry;
+
+    private TerritoryClaim(int gridWidth, int gridHeight, int size, int[] owners, int[] fills,
+                           int[] baseColors, int claimedCells, Height height) {
+        this.gridWidth = gridWidth;
+        this.gridHeight = gridHeight;
+        this.size = size;
+        this.owners = owners;
+        this.fills = fills;
+        this.baseColors = baseColors;
+        this.claimedCells = claimedCells;
+        this.height = height;
+    }
+
+    // ------------------------------------------------------------------ 构建
+
+    /** 按快照里的城宣称整张图（只算归属与颜色，几何按需生成）。 */
+    public static TerritoryClaim build(SimSnapshot snapshot, Height height, int size, int seaLevel) {
+        int grid = size <= 0 ? 0 : (size + CELL - 1) / CELL;
+        int[] owners = new int[grid * grid];
+        int[] fills = new int[grid * grid];
+        int[] baseColors = new int[grid * grid];
+        if (snapshot == null || height == null || grid <= 0) {
+            return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, 0, height);
+        }
+
+        List<SimSnapshot.CityInfo> cities = snapshot.cities();
+        int count = cities.size();
+        int[] cityX = new int[count];
+        int[] cityZ = new int[count];
+        int[] radius = new int[count];
+        int[] polity = new int[count];
+        for (int i = 0; i < count; i++) {
+            SimSnapshot.CityInfo city = cities.get(i);
+            cityX[i] = city.x();
+            cityZ[i] = city.z();
+            radius[i] = city.territoryRadius();
+            polity[i] = city.polityId();
+        }
+
+        int claimed = 0;
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                int idx = gz * grid + gx;
+                int blockX = gx * CELL + CELL / 2;
+                int blockZ = gz * CELL + CELL / 2;
+
+                int best = -1;
+                double bestDistance2 = Double.MAX_VALUE;
+                for (int i = 0; i < count; i++) {
+                    double dx = blockX - cityX[i];
+                    double dz = blockZ - cityZ[i];
+                    double distance2 = dx * dx + dz * dz;
+                    if (distance2 < bestDistance2) {
+                        bestDistance2 = distance2;
+                        best = i;
+                    }
+                }
+                if (best < 0 || radius[best] <= 0) {
+                    continue;
+                }
+
+                int surface = height.surfaceY(blockX, blockZ);
+                if (surface < 0 || surface <= seaLevel) {
+                    continue;
+                }
+
+                double limit = radius[best] * (1.0
+                        + NOISE_AMPLITUDE * valueNoise(gx, gz, polity[best]));
+                if (bestDistance2 > limit * limit) {
+                    continue;
+                }
+                if (blockedByRidge(cityX[best], cityZ[best], blockX, blockZ, surface, height)) {
+                    continue;
+                }
+
+                int polityId = polity[best];
+                int argb = snapshot.polityColor(polityId);
+                owners[idx] = polityId;
+                baseColors[idx] = argb;
+                fills[idx] = fillColor(argb, gx, gz, polityId);
+                claimed++;
+            }
+        }
+
+        return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, claimed, height);
+    }
+
+    /** 该格到最近城之间有没有一道翻不过去的山脊（按 4 格步长走一遍）。 */
+    static boolean blockedByRidge(int cityX, int cityZ, int blockX, int blockZ, int startY, Height height) {
+        double dx = cityX - blockX;
+        double dz = cityZ - blockZ;
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        int steps = (int) Math.ceil(distance / 4.0);
+        if (steps <= 0) {
+            return false;
+        }
+        int previous = startY;
+        for (int i = 1; i <= steps; i++) {
+            double t = (double) i / steps;
+            int x = (int) Math.round(blockX + dx * t);
+            int z = (int) Math.round(blockZ + dz * t);
+            int y = height.surfaceY(x, z);
+            if (y < 0) {
+                return false; // 没高度图就别乱阻断
+            }
+            if (Math.abs(y - previous) > STEEP_STEP) {
+                return true;
+            }
+            previous = y;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------ 颜色
+
+    /** 把 ARGB 主色换成 {@link FarGeometry} 要的 {@code 0xAABBGGRR}，alpha 由调用方给。 */
+    public static int packColor(int argb, int alpha) {
+        int red = (argb >> 16) & 0xFF;
+        int green = (argb >> 8) & 0xFF;
+        int blue = argb & 0xFF;
+        return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /**
+     * 这一格是不是「已同化」（常态深色）。确定性哈希，每 {@link #TONE_PERIOD} 格里
+     * 有 ({@code TONE_PERIOD - 1}) 格是同化的；剩下的 1/5 是「已宣称未同化」的浅色。
+     */
+    public static boolean assimilatedAt(int cellX, int cellZ) {
+        return Math.floorMod(cellX * 13 + cellZ * 29, TONE_PERIOD) != 0;
+    }
+
+    /** 填充色：王国色 × 深浅档 × ±4% 抖动，alpha 0.30，返回 {@code 0xAABBGGRR}。 */
+    static int fillColor(int argb, int cellX, int cellZ, int polityId) {
+        return fillColor(argb, assimilatedAt(cellX, cellZ), cellX, cellZ, polityId);
+    }
+
+    static int fillColor(int argb, boolean assimilated, int cellX, int cellZ, int polityId) {
+        // 未同化（浅）= 提亮 15%；已同化（深）= 本色
+        float tone = assimilated ? 1.0F : 1.0F + TONE_GAP;
+        float jitter = 1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
+        int red = clampChannel(((argb >> 16) & 0xFF) * tone * jitter);
+        int green = clampChannel(((argb >> 8) & 0xFF) * tone * jitter);
+        int blue = clampChannel((argb & 0xFF) * tone * jitter);
+        return (ALPHA << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /** 边界条颜色：王国色提亮 1.35 倍，alpha 0.55。 */
+    static int borderColor(int argb, int cellX, int cellZ, int polityId) {
+        float factor = 1.35F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
+        int red = clampChannel(((argb >> 16) & 0xFF) * factor);
+        int green = clampChannel(((argb >> 8) & 0xFF) * factor);
+        int blue = clampChannel((argb & 0xFF) * factor);
+        return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    private static int clampChannel(float value) {
+        int rounded = Math.round(value);
+        return Math.max(0, Math.min(255, rounded));
+    }
+
+    /**
+     * 确定性亮度台阶 {@code -4..4}（对应 ±4%）。
+     *
+     * <p>抖动源就是工单写的 {@code (cellX * 31 + cellZ * 17 + polityId)}，不用随机数 ——
+     * 同一份快照重算出来的颜色必须一模一样，否则每次重建都闪一下。</p>
+     */
+    public static int jitterStep(int cellX, int cellZ, int polityId) {
+        int h = cellX * 31 + cellZ * 17 + polityId;
+        h ^= h >>> 15;
+        h *= 0x2545F491;
+        h ^= h >>> 13;
+        return Math.floorMod(h, 9) - 4;
+    }
+
+    // ------------------------------------------------------------------ 外缘噪声
+
+    /**
+     * 值噪声，返回 {@code [-1, 1]}。晶格间距 {@link #NOISE_LATTICE} 个采样格，
+     * 种子 = 王国 id —— 同一王国的外缘起伏形状固定，重算不会跳。
+     */
+    public static float valueNoise(int cellX, int cellZ, int seed) {
+        float fx = (float) cellX / NOISE_LATTICE;
+        float fz = (float) cellZ / NOISE_LATTICE;
+        int x0 = (int) Math.floor(fx);
+        int z0 = (int) Math.floor(fz);
+        float tx = smoothstep(fx - x0);
+        float tz = smoothstep(fz - z0);
+        float v00 = latticeValue(x0, z0, seed);
+        float v10 = latticeValue(x0 + 1, z0, seed);
+        float v01 = latticeValue(x0, z0 + 1, seed);
+        float v11 = latticeValue(x0 + 1, z0 + 1, seed);
+        float low = v00 + (v10 - v00) * tx;
+        float high = v01 + (v11 - v01) * tx;
+        return low + (high - low) * tz;
+    }
+
+    private static float smoothstep(float t) {
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    private static float latticeValue(int x, int z, int seed) {
+        long h = seed * 0x9E3779B97F4A7C15L;
+        h ^= (long) x * 0xC2B2AE3D27D4EB4FL;
+        h ^= (long) z * 0x165667B19E3779F9L;
+        h ^= h >>> 29;
+        h *= 0xBF58476D1CE4E5B9L;
+        h ^= h >>> 32;
+        return ((h >>> 40) / 8388608.0F) - 1.0F;
+    }
+
+    // ------------------------------------------------------------------ 几何
+
+    /** 填充版几何（首次调用时算，之后复用）。 */
+    public FarGeometry geometry() {
+        if (this.fillGeometry == null) {
+            this.fillGeometry = buildGeometry(Mode.FILL);
+        }
+        return this.fillGeometry;
+    }
+
+    /** 只画边界版几何（首次调用时算，之后复用）。 */
+    public FarGeometry outlineGeometry() {
+        if (this.outlineGeometry == null) {
+            this.outlineGeometry = buildGeometry(Mode.OUTLINE);
+        }
+        return this.outlineGeometry;
+    }
+
+    /** 按指定画法生成几何。 */
+    public FarGeometry buildGeometry(Mode mode) {
+        int grid = this.gridWidth;
+        if (grid <= 0) {
+            return empty();
+        }
+        // 顶点高度：先把 (grid+1)² 个角的高度采一遍，格子共用角、不会裂缝
+        int cornerSide = grid + 1;
+        int[] corners = new int[cornerSide * cornerSide];
+        for (int cz = 0; cz < cornerSide; cz++) {
+            for (int cx = 0; cx < cornerSide; cx++) {
+                int blockX = Math.min(cx * CELL, this.size - 1);
+                int blockZ = Math.min(cz * CELL, this.size - 1);
+                int y = this.heightAt(blockX, blockZ);
+                corners[cz * cornerSide + cx] = y < 0 ? FALLBACK_Y : y;
+            }
+        }
+
+        boolean fill = mode == Mode.FILL;
+        Builder out = new Builder(fill ? Math.max(1024, this.claimedCells) : Math.max(1024, this.claimedCells / 6));
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                int idx = gz * grid + gx;
+                int polityId = this.owners[idx];
+                if (polityId == UNCLAIMED) {
+                    continue;
+                }
+                float x0 = gx * CELL;
+                float z0 = gz * CELL;
+                float x1 = Math.min(this.size, x0 + CELL);
+                float z1 = Math.min(this.size, z0 + CELL);
+                int y00 = corners[gz * cornerSide + gx];
+                int y10 = corners[gz * cornerSide + gx + 1];
+                int y11 = corners[(gz + 1) * cornerSide + gx + 1];
+                int y01 = corners[(gz + 1) * cornerSide + gx];
+
+                if (fill) {
+                    int color = this.fills[idx];
+                    int a = out.vertex(x0, y00 + LIFT, z0, color);
+                    int b = out.vertex(x1, y10 + LIFT, z0, color);
+                    int c = out.vertex(x1, y11 + LIFT, z1, color);
+                    int d = out.vertex(x0, y01 + LIFT, z1, color);
+                    out.quad(a, b, c, d);
+                }
+
+                // 边界描边：右边、下边各看一次邻居，归属不同就在自己这一侧画窄条
+                int argb = this.baseColors[idx];
+                if (gx + 1 < grid && neighborOwner(gx + 1, gz) != polityId) {
+                    int border = borderColor(argb, gx, gz, polityId);
+                    out.quad(
+                            out.vertex(x1 - BORDER_WIDTH, y10 + BORDER_LIFT, z0, border),
+                            out.vertex(x1, y10 + BORDER_LIFT, z0, border),
+                            out.vertex(x1, y11 + BORDER_LIFT, z1, border),
+                            out.vertex(x1 - BORDER_WIDTH, y11 + BORDER_LIFT, z1, border));
+                }
+                if (gz + 1 < grid && neighborOwner(gx, gz + 1) != polityId) {
+                    int border = borderColor(argb, gx, gz, polityId);
+                    out.quad(
+                            out.vertex(x0, y01 + BORDER_LIFT, z1 - BORDER_WIDTH, border),
+                            out.vertex(x1, y11 + BORDER_LIFT, z1 - BORDER_WIDTH, border),
+                            out.vertex(x1, y11 + BORDER_LIFT, z1, border),
+                            out.vertex(x0, y01 + BORDER_LIFT, z1, border));
+                }
+            }
+        }
+        return out.toGeometry();
+    }
+
+    /** 采角高用。 */
+    private int heightAt(int x, int z) {
+        return this.height == null ? -1 : this.height.surfaceY(x, z);
+    }
+
+    private int neighborOwner(int gx, int gz) {
+        if (gx < 0 || gz < 0 || gx >= this.gridWidth || gz >= this.gridHeight) {
+            return UNCLAIMED;
+        }
+        return this.owners[gz * this.gridWidth + gx];
+    }
+
+    private static FarGeometry empty() {
+        return new FarGeometry(new float[0], new int[0], new int[0]);
+    }
+
+    // ------------------------------------------------------------------ 查询（测试 / 门禁用）
+
+    /** 采样格列数（= 行数）。 */
+    public int gridWidth() {
+        return this.gridWidth;
+    }
+
+    public int gridHeight() {
+        return this.gridHeight;
+    }
+
+    /** 该采样格归属的王国 id，{@link #UNCLAIMED} 表示无主。越界也算无主。 */
+    public int ownerAt(int cellX, int cellZ) {
+        if (cellX < 0 || cellZ < 0 || cellX >= this.gridWidth || cellZ >= this.gridHeight) {
+            return UNCLAIMED;
+        }
+        return this.owners[cellZ * this.gridWidth + cellX];
+    }
+
+    /** 该采样格的填充色（{@code 0xAABBGGRR}），无主返回 0。 */
+    public int fillColorAt(int cellX, int cellZ) {
+        if (cellX < 0 || cellZ < 0 || cellX >= this.gridWidth || cellZ >= this.gridHeight) {
+            return 0;
+        }
+        return this.fills[cellZ * this.gridWidth + cellX];
+    }
+
+    /** 被宣称的采样格数。 */
+    public int claimedCells() {
+        return this.claimedCells;
+    }
+
+    // ------------------------------------------------------------------ 攒顶点
+
+    private static final class Builder {
+        private float[] positions;
+        private int[] colors;
+        private int[] quadVerts;
+        private int vertices;
+        private int quads;
+
+        Builder(int quadHint) {
+            int vertexHint = Math.max(1024, quadHint * 4);
+            this.positions = new float[vertexHint * 3];
+            this.colors = new int[vertexHint];
+            this.quadVerts = new int[Math.max(1024, quadHint) * 4];
+        }
+
+        int vertex(float x, float y, float z, int color) {
+            if ((this.vertices + 1) * 3 > this.positions.length) {
+                this.positions = java.util.Arrays.copyOf(this.positions, this.positions.length * 2);
+                this.colors = java.util.Arrays.copyOf(this.colors, this.colors.length * 2);
+            }
+            this.positions[this.vertices * 3] = x;
+            this.positions[this.vertices * 3 + 1] = y;
+            this.positions[this.vertices * 3 + 2] = z;
+            this.colors[this.vertices] = color;
+            return this.vertices++;
+        }
+
+        void quad(int a, int b, int c, int d) {
+            if ((this.quads + 1) * 4 > this.quadVerts.length) {
+                this.quadVerts = java.util.Arrays.copyOf(this.quadVerts, this.quadVerts.length * 2);
+            }
+            this.quadVerts[this.quads * 4] = a;
+            this.quadVerts[this.quads * 4 + 1] = b;
+            this.quadVerts[this.quads * 4 + 2] = c;
+            this.quadVerts[this.quads * 4 + 3] = d;
+            this.quads++;
+        }
+
+        FarGeometry toGeometry() {
+            return new FarGeometry(
+                    java.util.Arrays.copyOf(this.positions, this.vertices * 3),
+                    java.util.Arrays.copyOf(this.colors, this.vertices),
+                    java.util.Arrays.copyOf(this.quadVerts, this.quads * 4));
+        }
+    }
+}
