@@ -9,6 +9,7 @@ import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimSyncService;
 import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -101,6 +102,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SimHost.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
         NeoForge.EVENT_BUS.register(CityBuilder.class);
+        // 模拟状态同步（M4）：给沙盘里的客户端发 SimSnapshot（ServerTickEvent.Post，有变化才发）
+        NeoForge.EVENT_BUS.register(SimSyncService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);
