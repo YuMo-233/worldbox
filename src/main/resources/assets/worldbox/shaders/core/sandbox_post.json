@@ -1,0 +1,28 @@
+{
+  "vertex": "worldbox:sandbox_post",
+  "fragment": "worldbox:sandbox_post",
+  "samplers": [
+    { "name": "ArtColor" },
+    { "name": "ArtDepth" }
+  ],
+  "uniforms": [
+    { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+    { "name": "TerrainCount", "type": "int", "count": 1, "values": [6] },
+    { "name": "TerrainColors", "type": "float", "count": 18, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    { "name": "TerrainSlots", "type": "float", "count": 6, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
+    { "name": "RampMax", "type": "int", "count": 1, "values": [4] },
+    { "name": "ShadeMin", "type": "float", "count": 1, "values": [0.62] },
+    { "name": "ShadeMax", "type": "float", "count": 1, "values": [1.61] },
+    { "name": "ToneCount", "type": "int", "count": 1, "values": [8] },
+    { "name": "ToneCutoff", "type": "float", "count": 1, "values": [0.18] },
+    { "name": "ToneAmount", "type": "float", "count": 1, "values": [0.62] },
+    { "name": "StopCount", "type": "int", "count": 1, "values": [3] },
+    { "name": "Stop0", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "Stop1", "type": "float", "count": 1, "values": [0.5] },
+    { "name": "Stop2", "type": "float", "count": 1, "values": [1.0] },
+    { "name": "TerrainSlotLo", "type": "float", "count": 6, "values": [0.0, 4.0, 2.0, 1.0, 2.0, 4.0] },
+    { "name": "TerrainSlotHi", "type": "float", "count": 6, "values": [1.0, 4.0, 3.0, 2.0, 3.0, 4.0] },
+    { "name": "DebugMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+  ]
+}

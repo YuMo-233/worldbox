@@ -78,6 +78,19 @@ public class Config {
 
     static final ModConfigSpec SPEC = BUILDER.build();
 
+    // ---- 客户端（只管画面，服务端不读）----
+    private static final ModConfigSpec.Builder CLIENT_BUILDER = new ModConfigSpec.Builder();
+
+    // 沙盘远景层的像素缩放：艺术分辨率 = 窗口分辨率 / N。N 越大像素格越粗。
+    public static final ModConfigSpec.IntValue SANDBOX_PIXEL_SCALE = CLIENT_BUILDER
+            .comment("沙盘远景层的像素风缩放系数：艺术分辨率 = 窗口分辨率 / N，放大用最近邻。",
+                    "Sandbox far-layer pixel look: art resolution = window resolution / N, upscaled with nearest-neighbour.",
+                    "N 越大像素格越粗。范围 2 ~ 6，默认 3。",
+                    "Range 2 ~ 6, default 3. Larger N = chunkier pixels.")
+            .defineInRange("client.sandboxPixelScale", 3, 2, 6);
+
+    static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
+
     private static boolean validateItemName(final Object obj) {
         return obj instanceof String itemName && BuiltInRegistries.ITEM.containsKey(ResourceLocation.parse(itemName));
     }

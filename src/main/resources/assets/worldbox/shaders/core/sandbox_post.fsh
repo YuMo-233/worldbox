@@ -1,0 +1,145 @@
+#version 150
+
+// 沙盘远景层的「像素风」后处理：把低分辨率缓冲里的颜色按 Ink Studio 的 PixelLook 规则
+// 量化到调色板 + 4x4 有序抖动，并把远景层自己的深度写回去，让主画面的深度缓冲完成遮挡。
+//
+// 对应 Ink Studio 源码（src/pixel-look.js）里的 PixelLook.toneIndex(prepared, r, g, b, x, y)：
+//   luma 权重 0.30 / 0.55 / 0.15、cutoff 重映射、stops 阶梯查找、share >= threshold、
+//   threshold = 0.5 + (rank - 0.5) * amount、rank = (bayer[y&3][x&3] + 0.5) / 16。
+// 差别只有一处：Ink 的 luma 是绝对亮度，我们沙盘的地形色是「基色 x 0.62~1.10 的受光系数」，
+// 所以这里先把颜色按方向归类到 TerrainPalette 的 6 个基色，再用长度比还原出受光系数当 value，
+// 阶梯的每一级落到调色板上相邻的槽位（基色槽 -1 / 基色槽 / 基色槽 +1）。
+
+uniform sampler2D ArtColor;   // 艺术分辨率的颜色（远景层）
+uniform sampler2D ArtDepth;   // 艺术分辨率的深度（GL_DEPTH_COMPONENT32F）
+
+uniform vec2 ArtSize;         // 艺术分辨率（像素）
+uniform int TerrainCount;     // TerrainPalette 的色号数量（6）
+uniform float TerrainColors[18];  // 6 个基色，RGB 归一化，按色号顺序
+uniform float TerrainSlots[6];    // 每个色号对应的调色板槽位
+uniform float TerrainSlotLo[6];   // 每个色号抖动能到的最暗槽位
+uniform float TerrainSlotHi[6];   // 每个色号抖动能到的最亮槽位
+uniform int RampMax;          // 阶梯能爬到的最亮槽位（Moss 前 5 个槽，后 3 个是红色点缀，不许碰）
+uniform float ShadeMin;       // 受光系数归一化窗口下限（0.62）
+uniform float ShadeMax;       // 上限（1.61，标定过的，不是 shadeNodes 的 1.10）
+uniform int ToneCount;        // 调色板颜色数量
+uniform float ToneCutoff;     // PixelLook 的 cutoff
+uniform float ToneAmount;     // PixelLook 的 amount（抖动强度）
+uniform int StopCount;        // 阶梯 stops 的数量（恒为 3）
+// 阶梯位置拆成三个标量：小长度数组（count 2..4）在 1.21.1 的 Uniform 上传链上会变成 vecN
+// 走 glUniformN，实测 ToneStops[3] 传不到 GPU（量到恒为 0，害得 share 除零）。标量最稳。
+uniform float Stop0;
+uniform float Stop1;
+uniform float Stop2;
+uniform float ToneColors[24]; // 调色板颜色，RGB 归一化
+uniform int DebugMode;        // 调试输出：0 正常，1 原样输出艺术缓冲，2 输出分类结果（排查用）
+
+in vec2 vUv;
+out vec4 fragColor;
+
+// 阶梯第 i 级的位置
+float stopAt(int i) {
+    if (i <= 0) {
+        return Stop0;
+    }
+    return i == 1 ? Stop1 : Stop2;
+}
+
+void main() {
+    vec4 art = texture(ArtColor, vUv);
+    if (art.a < 0.5) {
+        // 这一格远景层没画东西（天空、或者被别的东西挡住的空白）：整块丢掉，保留主画面
+        discard;
+    }
+
+    // 远景层自己的深度：写进主深度缓冲，交给主画面里已经画好的真方块做遮挡
+    gl_FragDepth = texture(ArtDepth, vUv).r;
+
+    // PixelLook 的 4x4 bayer 矩阵（行优先，[y * 4 + x]）。放在函数里初始化，兼容性最好。
+    const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+
+    // 抖动的采样点必须是「艺术分辨率」的像素坐标，左上原点
+    ivec2 pix = ivec2(floor(vUv * ArtSize));
+    pix = clamp(pix, ivec2(0), ivec2(ArtSize) - 1);
+    int flipY = int(ArtSize.y) - 1 - pix.y;
+    int bayerIndex = (pix.x & 3) + ((flipY & 3) << 2);
+
+    vec3 color = art.rgb;
+    float len = length(color);
+
+    if (DebugMode == 1) {
+        // 排查用：原样输出低分辨率缓冲里的颜色，用来确认远景网格本身的顶点色对不对
+        fragColor = vec4(color, 1.0);
+        return;
+    }
+
+    int baseSlot = 0;
+    int best = 0;
+    float shade = 0.0;
+    if (len < 0.02) {
+        // 虚空面 / 棋盘外的纯黑：直接压到最暗一档
+        baseSlot = 0;
+        shade = 0.0;
+    } else {
+        // 1) 归类到最像的地形基色（只看颜色方向，不看亮度）
+        vec3 dir = color / len;
+        float bestDot = -2.0;
+        for (int i = 0; i < TerrainCount; i++) {
+            vec3 base = vec3(TerrainColors[i * 3], TerrainColors[i * 3 + 1], TerrainColors[i * 3 + 2]);
+            float d = dot(dir, normalize(base));
+            if (d > bestDot) {
+                bestDot = d;
+                best = i;
+            }
+        }
+        baseSlot = int(TerrainSlots[best]);
+
+        // 2) 长度比还原受光系数，再归一化到 0..1
+        vec3 base = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
+        shade = (len / length(base) - ShadeMin) / (ShadeMax - ShadeMin);
+        shade = clamp(shade, 0.0, 1.0);
+    }
+
+    // 3) PixelLook.toneIndex 的阶梯查找 + 抖动
+    float value = 0.0;
+    if (shade > ToneCutoff) {
+        value = (shade - ToneCutoff) / (1.0 - ToneCutoff);
+    }
+    int low = 0;
+    while (low < StopCount - 2 && value > stopAt(low + 1)) {
+        low++;
+    }
+    float lo = stopAt(low);
+    float hi = stopAt(low + 1);
+    float share = (value - lo) / max(hi - lo, 0.000001);
+
+    float rank = (float(BAYER[bayerIndex]) + 0.5) * 0.0625;
+    float threshold = 0.5 + (rank - 0.5) * ToneAmount;
+    int step = low + (share >= threshold ? 1 : 0);
+
+    if (DebugMode == 3) {
+        // 排查用：R = bayerIndex/16，G = threshold，B = share
+        fragColor = vec4(float(bayerIndex) / 16.0, threshold, share, 1.0);
+        return;
+    }
+    if (DebugMode == 4) {
+        // 排查用：确认 ArtSize 这两个 uniform 真的传进来了（R = x/1024，G = y/512）
+        fragColor = vec4(ArtSize.x / 1024.0, ArtSize.y / 512.0, 0.0, 1.0);
+        return;
+    }
+
+    // 阶梯的中间一级就是基色自己的槽位，所以 step-1 是偏移
+    int slot = baseSlot + step - 1;
+    // 只许在本类地形的窗口里抖：沙/雪往下抖一格会变绿，草地往上抖一格会变米白
+    int slotLo = max(0, int(TerrainSlotLo[best]));
+    int slotHi = min(min(RampMax, ToneCount - 1), int(TerrainSlotHi[best]));
+    slot = clamp(slot, slotLo, slotHi);
+
+    if (DebugMode == 2) {
+        // 排查用：R = 基色槽，G = 最终槽，B = value
+        fragColor = vec4(float(baseSlot) / 8.0, float(slot) / 8.0, value, 1.0);
+        return;
+    }
+
+    fragColor = vec4(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2], 1.0);
+}

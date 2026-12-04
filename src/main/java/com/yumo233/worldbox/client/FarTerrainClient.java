@@ -123,7 +123,20 @@ public final class FarTerrainClient {
         // 事件给的是「只有相机旋转、没有平移」的视图矩阵，所以这里自己补上 -相机位置。
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
-        Matrix4f projection = event.getProjectionMatrix();
+        drawMeshes(modelView, event.getProjectionMatrix());
+    }
+
+    /**
+     * 用给定的视图/投影矩阵把远景网格画进<b>当前绑定的帧缓冲</b>。
+     *
+     * <p>拆出来是为了让像素风那条路（{@code SandboxPixelRenderer}）能先把远景画进低分辨率的
+     * 离屏缓冲再放大：它自己算好矩阵、自己换帧缓冲，其余（几何、剔除、绘制状态）完全不变。</p>
+     */
+    public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
+        MeshUploader.MeshHandle[] handles = regionHandles;
+        if (handles == null) {
+            return;
+        }
 
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
@@ -223,10 +236,13 @@ public final class FarTerrainClient {
         int[] dirty = map.updateVisibility(chunkId -> {
             int chunkX = chunkId % chunksPerSide;
             int chunkZ = chunkId / chunksPerSide;
+            // 渲染距离外的区块一定没加载，远景网格必须画；距离内已加载的区块由真方块负责，网格让位。
+            // （这里以前写反了：距离外返回 false 导致远处没网格，距离内 hasChunk 返回 true 导致
+            //   网格盖住脚下真方块。语义按 FarRegionMesh 类注释「真方块盖住的地方网格不再画」修正。）
             if (Math.abs(chunkX - cameraChunkX) > radius || Math.abs(chunkZ - cameraChunkZ) > radius) {
-                return false;
+                return true;
             }
-            return level.getChunkSource().hasChunk(chunkX, chunkZ);
+            return !level.getChunkSource().hasChunk(chunkX, chunkZ);
         });
         for (int regionIndex : dirty) {
             FarRegionMesh region = map.region(regionIndex);
