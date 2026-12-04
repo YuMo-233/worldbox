@@ -1,6 +1,13 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.net.SimSelectPayload;
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimSnapshotInbox;
+import com.yumo233.worldbox.net.SimSnapshotPayload;
+import com.yumo233.worldbox.sim.SimSyncService;
+
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.handling.IPayloadContext;
 
@@ -12,18 +19,50 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * 所以这个类里<b>没有一行客户端专属代码</b>，专用服务器上加载也没问题。</p>
  */
 public final class WorldBoxNetwork {
-    /** 网络协议版本，改包结构时跟着改。 */
-    private static final String VERSION = "1";
+    /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"）。 */
+    private static final String VERSION = "2";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
     private WorldBoxNetwork() {}
 
     public static void onRegisterPayloads(RegisterPayloadHandlersEvent event) {
-        event.registrar(VERSION).playToClient(
-                SandboxHeightmapPayload.TYPE,
-                SandboxHeightmapPayload.STREAM_CODEC,
-                WorldBoxNetwork::handleHeightmap);
+        event.registrar(VERSION)
+                .playToClient(
+                        SandboxHeightmapPayload.TYPE,
+                        SandboxHeightmapPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleHeightmap)
+                // M4：模拟状态快照（服务端 → 客户端），网络线程解包后丢进 inbox，渲染帧再取
+                .playToClient(
+                        SimSnapshotPayload.TYPE,
+                        SimSnapshotPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleSnapshot)
+                // M4：点选（客户端 → 服务端），切到服务端主线程改选中并立刻回推快照
+                .playToServer(
+                        SimSelectPayload.TYPE,
+                        SimSelectPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleSelect);
+    }
+
+    /** 模拟快照：解包失败只记日志，不让一个坏包把连接踢了。 */
+    private static void handleSnapshot(SimSnapshotPayload payload, IPayloadContext context) {
+        SimSnapshot snapshot;
+        try {
+            snapshot = SimSnapshot.decode(payload.data());
+        } catch (RuntimeException e) {
+            WorldBoxMod.LOGGER.error("[worldbox] 模拟快照解包失败（{} 字节）", payload.data().length, e);
+            return;
+        }
+        SimSnapshotInbox.offer(snapshot);
+    }
+
+    /** 点选：必须在服务端主线程改（会读模拟 / 发包）。 */
+    private static void handleSelect(SimSelectPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer player) {
+                SimSyncService.select(player.getServer(), payload.kind(), payload.id());
+            }
+        });
     }
 
     private static void handleHeightmap(SandboxHeightmapPayload payload, IPayloadContext context) {

@@ -1,6 +1,7 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.worldbox.client.ui.SandboxHud;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -21,6 +22,8 @@ public class WorldBoxModClient {
         // The config screen is accessed by going to the Mods screen > clicking on your mod > clicking on config.
         // Do not forget to add translations for your config options to the en_us.json file.
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        // M4：顶部 HUD + 左上选中面板（RegisterGuiLayersEvent 走 mod 总线，只能在这儿挂）
+        SandboxHud.register(container.getEventBus());
     }
 
     @SubscribeEvent

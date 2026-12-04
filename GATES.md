@@ -557,6 +557,128 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
 ./gradlew runGameTestServer -PnoPerfMods --console=plain
 ```
 
+## M4 门禁（沙盘呈现与 HUD，2026-12-05）
+
+分支 `YuMo/sanddab-m4-hud`，基线 `master` = `ebdc12c`。全部条目为本机实跑输出原文。
+
+- [x] M4-1: 编译与 JUnit 全绿
+  CHECK: ./gradlew build test --console=plain
+  EXPECT: BUILD SUCCESSFUL，且 M4 新增单测全过
+  CWD: .
+  实测（2026-12-05 00:04）：
+  ```
+  > Task :check
+  > Task :build
+  BUILD SUCCESSFUL in 11s
+  7 actionable tasks: 2 executed, 5 up-to-date
+  Configuration cache entry reused.
+  ```
+  单测统计（同一轮 JUnit 输出）：`ScreenProjectorTest` 6、`SimClientStateTest` 5、
+  `TerritoryClaimTest` 14、`SimSnapshotTest` 6、`SandboxSimTest` 8，`failures=0 errors=0`。
+
+- [x] M4-2: 数据生成（runData）不报错
+  CHECK: ./gradlew runData --console=plain
+  EXPECT: BUILD SUCCESSFUL
+  CWD: .
+  实测（2026-12-05 00:05）：`BUILD SUCCESSFUL in 14s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
+
+- [x] M4-3: 纯逻辑单测覆盖编解码、投影、剔除、点选
+  CHECK: ./gradlew test --tests '*SimSnapshotTest*' --tests '*ScreenProjectorTest*' --tests '*SimClientStateTest*'
+  EXPECT: 编解码（含空列表 / 500 城）、投影方向与剔除、点选最近者胜全部通过
+  CWD: .
+  实测：见 M4-1 统计。用例清单 —
+  `SimSnapshotTest`：roundTripEmptyLists / roundTripAllFields / roundTripFiveHundredCities /
+  longNameGetsTruncatedNotBroken / rejectsBadMagicAndTruncatedData / signatureChangesWithState；
+  `ScreenProjectorTest`：centerPointProjectsToScreenCenter / rightAndUpProjectInRightDirections /
+  behindCameraIsNull / cullingRules / pickChoosesNearestWithinRadius / pickSkipsPointsBehindCamera；
+  `SimClientStateTest`：clean / periodFollowsSpeed / interpFractionGrowsFromZeroToOne /
+  armyPositionInterpolatesBetweenSnapshots / missingPreviousSnapshotUsesCurrentPosition /
+  localSelectionOverridesUntilServerConfirms。
+
+- [x] M4-4: GameTest 校验下发快照与模拟核心一致
+  CHECK: ./gradlew runGameTestServer --console=plain
+  EXPECT: 新增 `sim_sync_snapshot_matches_sim` 通过，其余 M1/M3 测试不回归
+  CWD: .
+  实测（2026-12-05 00:06，run/logs/latest.log 原文）：
+  ```
+  [worldbox-gametest] PASS sim_sync_snapshot_matches_sim day=0 speed=0 cities=7 armies=0 polities=3
+  ========= 16 GAME TESTS COMPLETE IN 31.84 s ======================
+  All 16 required tests passed :)
+  ```
+
+- [x] M4-5: 真客户端截图——疆域、名牌、顶栏同时在画面里
+  CHECK: ./gradlew runClient（aiscaffold 端口 25608）→ 进世界 `m3city` →
+        `execute as Dev at Dev run worldbox enter` → `worldbox sim speed 4` 跑到 day117 → `sim speed 0` →
+        `execute in worldbox:sandbox run tp Dev 562 150 512 180 90` → 截图
+  EXPECT: ≥2 片不同颜色疆域 + ≥2 个带人口的名牌 + 顶栏含「第 N 天」
+  CWD: .
+  实测（2026-12-05 00:08）：`docs/debug_shots/m45-final2.png`。
+  - 顶栏原文：`第 117 天 · 已暂停 · 城 29 座 · 在外军队 1 支`。
+  - 左上：`未选中（左键点城/军队，Tab 切城）`。
+  - 名牌两块清晰可读：`云起城 · 97人 / 兵力 1`、`霜谷堡5 · 98人 / 兵力 9`（另有同屏 4 块被裁边）。
+  - 疆域两片不同色：左半「云起城」一片青蓝色块，右半「霜谷堡5」一片橙褐色块，均贴着地形逐格铺开。
+
+- [x] M4-5b: 疆域是按格宣称的拼图，不是圆圈，也不是一片死色
+  CHECK: ./gradlew test --tests '*TerritoryClaimTest*'（gateM45bJitterAndVoronoi 用例直接打数字）
+  EXPECT: (a) 一片陆地亮度级数 ≥3；(b) 相邻格对归属跳变与垂直平分线偏差中位数 ≤2 采样格
+  CWD: .
+  实测原文（CELL=2，1024 沙盘 = 512×512 采样格）：
+  ```
+  M4-5b(a) 陆地取样 400 格，亮度级数 = 18 种
+  M4-5b(b) 25 个交界格对，偏差中位数 = 1.0 采样格（上限 2），最大 1
+  M4-5b(c) 深浅两档：浅 205 格 / 深 819 格，浅色占比 20%
+  ```
+  说明：深浅两档已在提交 `5435ce6` 撤回（(c) 只作历史记录）；现役画法是单色 + ±4% 每格抖动。
+  实机侧佐证：客户端日志 `[worldbox] 疆域宣称重建（逐格填充）：112 城 / 249119 采样格有主 /
+  256500 四边形 / 1026000 顶点，232 ms`。
+
+- [x] M4-6: 军队旗帜随时间移动（两次截图屏幕位置不同）
+  CHECK: `worldbox sim attack 1 2` 出兵 → `worldbox sim speed 1` → 隔 5 秒连拍两张
+  EXPECT: 旗帜在两张图里的屏幕位置不同
+  CWD: .
+  实测（2026-12-05 23:55，机位 `tp Dev 537 90 523 141 45`，军 #1 沿 x 轴行军）：
+  - `docs/debug_shots/m46-a.png`：旗面（王国 1 蓝 `#4FA3FF`）像素质心 **(497.5, 260.0)**，
+    像素数 1426，bbox=(475,245)-(520,275)。
+  - `docs/debug_shots/m46-b.png`：质心 **(647.0, 380.0)**，像素数 1855，bbox=(621,363)-(673,397)。
+  - 屏幕位移 **Δ=(+149.5, +120.0) px，直线 191.7 px**；同一窗口内军队世界坐标从 x≈532 走到 x≈544（+12 格）。
+  - 两图整帧 `diff>8 = 7122` 像素（top 1531 / mid 2642 / bottom 2949）。
+  - 放大件：`m46-a-z.png`、`m46-b-z.png`（×6 裁剪），可见黑色旗杆 + 3×2 蓝色旗面 + 脚下蓝色地面圈弧线。
+  - 噪声基线：同一机位不做任何操作连拍两张 `diff>8 ≈ 234`，本组 7122 远高于基线。
+
+- [x] M4-7: 点选 / 切换城，左上选中面板跟着变
+  CHECK: aiscaffold `client.key {"key":"TAB"}` → `worldbox ui status` → 再 Tab → 再 status + 截图
+  EXPECT: `selected` 从 none 变成 city:<id>，面板内容换成该城
+  CWD: .
+  实测（2026-12-05 23:59–00:00，日志原文）：
+  ```
+  [23:59:49] [worldbox] ui status day=117 speed=0 cities=29 armies=1 selected=city:1 hud=on labels=on territory=fill armiesOn=on
+  [00:00:02] [worldbox] ui status day=117 speed=0 cities=29 armies=1 selected=city:2 hud=on labels=on territory=fill armiesOn=on
+  ```
+  `client.key {"key":"TAB"}` 返回 `{"ok":true,"key":"TAB","code":258,"mode":"keyboard"}`。
+  截图 `m47-sel1.png` / `m47-sel2.png`，裁剪放大 `m47-sel1z.png` / `m47-sel2z.png`：
+  面板从 `城市 #1 云起城 / 王国: 玩家部落 / 人口: 97 …` 换成 `城市 #2 霜谷堡5 / 王国: 银杉联盟 / 人口: 98 …`。
+  **已知限制**：aiscaffold 的 `client.tap {"x":300,"y":235}` 返回 `{"ok":true,"x":300,"y":235,"button":0,"mode":"world"}`，
+  之后 `selected` 仍是 none —— 它走 `InputInjector` 的 `worldClick` 分支，合成不出 NeoForge
+  `InputEvent.MouseButton.Pre`，所以「鼠标左键 40 像素内点选最近城/军队」这条在本环境无法自动化验证，
+  本轮只验到键盘 Tab 切城 + 命令 `ui select "city:N"` / `ui select "army:N"`（早前实测
+  `ui select "army:5"` 后面板正确显示 `军队 #5 / 兵力 / 出发城 / 目标城 / 行军 / 坐标`）。
+  鼠标路径的代码是 `SandboxInputHandler.onMouseButton`，40 像素阈值 + 最近者胜由
+  `ScreenProjector.pickNearest` 单测覆盖（pickChoosesNearestWithinRadius）。
+
+- [x] M4-8: HUD 开关前后画面有像素差
+  CHECK: `worldbox ui hud on` → 截图 → `worldbox ui hud off` → 截图 → 比像素
+  EXPECT: 差异 > 0 并给出 Diff 数字
+  CWD: .
+  实测（2026-12-05 00:00，机位 `tp Dev 537 90 523 141 45`，单变量、间隔 4 秒）：
+  ```
+  size=854x480 total=409920 diff>0=47734 diff>8=39096
+  diff>8 bbox=(6, 8, 702, 467)
+    top(0-160)=33470
+    mid(160-320)=5352
+    bottom(320-480)=274
+  ```
+  截图 `docs/debug_shots/m48-on.png` / `m48-off.png`；差异集中在顶栏（top 33470）与左上选中面板（mid 5352）。
+
 ## M5 门禁（世界盒子神级干预，2026-12-04）
 
 > 三招落在新包 `src/main/java/com/yumo233/worldbox/god/`：

@@ -24,6 +24,7 @@ import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.FarRegionMesh;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,6 +54,10 @@ public final class FarTerrainClient {
     private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
+    /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌要按地表取高度）。 */
+    private static volatile SandboxHeightmap heightmap;
+    /** 高度图换过几次（M4 用它判断贴地圆盘要不要重建）。 */
+    private static volatile long heightmapStamp;
     private static MeshUploader.MeshHandle[] regionHandles;
     private static MeshUploader.MeshHandle solidHandle;
     private static MeshUploader.MeshHandle voidHandle;
@@ -77,6 +82,8 @@ public final class FarTerrainClient {
                 SandboxHeightmap map = SandboxHeightmap.decode(compressed);
                 long decodeNanos = System.nanoTime() - decodeStart;
                 FarTerrainMap built = FarTerrainMap.build(map);
+                heightmap = map;
+                heightmapStamp++;
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，区域 {} 块，四边形 {}，顶点 {}，解包 {} ms，建网格 {} ms",
                         map.size(), map.size(), built.regionCount(), built.quadCount(), built.vertexCount(),
                         decodeNanos / 1_000_000L, built.buildNanos() / 1_000_000L);
@@ -158,9 +165,37 @@ public final class FarTerrainClient {
         }
     }
 
+    /**
+     * 该格的地表 y（和远景网格同一张高度图）。还没收到高度图时返回 -1。
+     * M4 的疆域圆盘、城市名牌、军队旗帜都用它贴地。
+     */
+    public static int surfaceYAt(int x, int z) {
+        SandboxHeightmap map = heightmap;
+        if (map == null) {
+            return -1;
+        }
+        int size = map.size();
+        int cx = Math.max(0, Math.min(size - 1, x));
+        int cz = Math.max(0, Math.min(size - 1, z));
+        return map.surfaceY(cx, cz);
+    }
+
+    /** 高度图换过几次（0 = 还没有）。 */
+    public static long heightmapStamp() {
+        return heightmapStamp;
+    }
+
+    /** 海平面高度：有高度图就听高度图的，否则退回客户端参数（世界盒子的水线判据）。 */
+    public static int seaLevel() {
+        SandboxHeightmap map = heightmap;
+        return map != null ? map.seaLevel() : SandboxParams.get().seaLevel();
+    }
+
     /** 换世界 / 退出时清干净。 */
     public static void reset() {
         release();
+        heightmap = null;
+        heightmapStamp = 0L;
         PENDING.set(null);
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
