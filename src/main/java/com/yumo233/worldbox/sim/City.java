@@ -1,0 +1,105 @@
+package com.yumo233.worldbox.sim;
+
+/**
+ * 沙盘里的一座城。契约 §「城市」定稿。
+ *
+ * <p>字段含义：</p>
+ * <ul>
+ *   <li>{@link #id} —— 城的编号，1 起自增，0 表示「没有」；世界生命周期内不复用。</li>
+ *   <li>{@link #polityId} —— 归属王国。攻陷会改写它（所以不是 final，见 REPORT 合同改动）。</li>
+ *   <li>{@link #x} / {@link #z} —— 城中心在沙盘上的格坐标，一格 = 一个 Minecraft 方块。</li>
+ *   <li>{@link #name} —— 显示名，确定性生成，玩家城可以自己起。</li>
+ *   <li>{@link #population} —— 人口，恒 &ge; 1。</li>
+ *   <li>{@link #food} —— 粮食库存，可以记成负数表示饥荒。</li>
+ *   <li>{@link #troops} —— 驻军，每天按人口重算（人口 / 10）。</li>
+ *   <li>{@link #happiness} —— 幸福度，0..100，影响人口增长与科技。</li>
+ *   <li>{@link #tech} —— 科技点，到阈值后粮食产出 +10%。</li>
+ *   <li>{@link #tier} —— 城市等级 1..4（部落/村镇/城邦/大城），由人口决定。</li>
+ *   <li>{@link #walls} —— 城墙道数 0..3，M3 拿它盖墙，战斗里给防守加成。</li>
+ *   <li>{@link #foundedDay} —— 建城那一天。</li>
+ * </ul>
+ *
+ * <p>这些字段由模拟核心在 {@code tick()} 里直接改；外部（指令、界面）通过
+ * {@link SimView#snapshot()} 拿只读快照，别持有这个对象跨线程读。</p>
+ */
+public final class City {
+
+    public final int id;
+
+    /** 归属王国。攻陷后会被改成攻击方的 id，所以这里不是 final。 */
+    public int polityId;
+
+    public final int x;
+    public final int z;
+
+    public String name;
+    public int population;
+    public int food;
+    public int troops;
+    public int happiness;
+    public int tech;
+    public int tier;
+    public int walls;
+    public long foundedDay;
+
+    /** 模拟核心内部构造用。 */
+    City(int id, int polityId, int x, int z, String name, int population,
+         int food, int happiness, int tech, long foundedDay) {
+        this.id = id;
+        this.polityId = polityId;
+        this.x = x;
+        this.z = z;
+        this.name = name;
+        this.population = Math.max(1, population);
+        this.food = food;
+        this.happiness = SimRules.clampHappiness(happiness);
+        this.tech = tech;
+        this.tier = SimRules.tierForPopulation(this.population);
+        this.walls = SimRules.wallsForTier(this.tier);
+        this.troops = SimRules.garrisonForPopulation(this.population);
+        this.foundedDay = foundedDay;
+    }
+
+    /** 深拷贝，给 {@link SimView#snapshot()} 用。 */
+    City(City other) {
+        this.id = other.id;
+        this.polityId = other.polityId;
+        this.x = other.x;
+        this.z = other.z;
+        this.name = other.name;
+        this.population = other.population;
+        this.food = other.food;
+        this.troops = other.troops;
+        this.happiness = other.happiness;
+        this.tech = other.tech;
+        this.tier = other.tier;
+        this.walls = other.walls;
+        this.foundedDay = other.foundedDay;
+    }
+
+    /** 疆域半径（格），由等级决定。M3 画领土范围也用它。 */
+    public int territoryRadius() {
+        return SimRules.territoryRadiusForTier(tier);
+    }
+
+    /**
+     * 一行文字描述，给调试指令、日志、测试断言用。字段顺序固定，便于逐字比对。
+     */
+    public String describe() {
+        return "#" + id + " " + name
+                + " 国" + polityId
+                + " @" + x + "," + z
+                + " 人口" + population
+                + " 等级" + tier
+                + " 粮" + food
+                + " 幸福" + happiness
+                + " 科技" + tech
+                + " 兵" + troops
+                + " 墙" + walls;
+    }
+
+    @Override
+    public String toString() {
+        return describe();
+    }
+}

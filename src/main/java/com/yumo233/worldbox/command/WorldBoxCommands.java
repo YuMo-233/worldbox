@@ -3,6 +3,7 @@ package com.yumo233.worldbox.command;
 import java.util.Locale;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -24,9 +25,15 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
+import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
 
 /**
  * {@code /worldbox} 指令：进沙盘、出沙盘、切上帝视角、看状态。
@@ -50,7 +57,40 @@ public final class WorldBoxCommands {
                 .then(Commands.literal("god")
                         .then(Commands.literal("on").executes(context -> god(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> god(context.getSource(), false))))
-                .then(Commands.literal("info").executes(context -> info(context.getSource()))));
+                .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                // ---- 模拟核心（M2）：全在服务端跑，聊天栏回一行结论 ----
+                .then(Commands.literal("sim")
+                        .then(Commands.literal("info").executes(context -> simInfo(context.getSource())))
+                        .then(Commands.literal("tick")
+                                .then(Commands.argument("days", IntegerArgumentType.integer(1, SIM_TICK_MAX))
+                                        .executes(context -> simTick(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "days")))))
+                        .then(Commands.literal("city")
+                                .then(Commands.literal("list").executes(context -> simCityList(context.getSource())))
+                                .then(Commands.literal("found")
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                        .executes(context -> simCityFound(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "z")))))))
+                        .then(Commands.literal("attack")
+                                .then(Commands.argument("from", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("to", IntegerArgumentType.integer(1))
+                                                .executes(context -> simAttack(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "from"),
+                                                        IntegerArgumentType.getInteger(context, "to"))))))
+                        .then(Commands.literal("march")
+                                .executes(context -> simMarch(context.getSource(), -1))
+                                .then(Commands.argument("blocksPerDay",
+                                                IntegerArgumentType.integer(SimRules.MARCH_SPEED_MIN,
+                                                        SimRules.MARCH_SPEED_MAX))
+                                        .executes(context -> simMarch(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "blocksPerDay")))))
+                        .then(Commands.literal("speed")
+                                .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
+                                .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
+                                .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
+                                .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4))))));
     }
 
     // ---------------------------------------------------------------- enter
@@ -210,6 +250,173 @@ public final class WorldBoxCommands {
         String text = String.format(Locale.ROOT, "沙盘 %d×%d · 位置 %.1f %.1f %.1f",
                 params.size(), params.size(),
                 position.x, position.y, position.z);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- sim（M2 模拟核心）
+
+    /** {@code /worldbox sim tick} 一次最多推多少天。 */
+    private static final int SIM_TICK_MAX = 1000;
+
+    private static SandboxSim sim(CommandSourceStack source) {
+        SandboxSim sim = SimHost.get(source.getServer());
+        if (sim == null) {
+            source.sendFailure(Component.literal("沙盘维度没加载，模拟核心起不来（看服务端日志）"));
+        }
+        return sim;
+    }
+
+    /** {@code /worldbox sim info}：day / speed / 城数 / 军队数。 */
+    private static int simInfo(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String text = String.format(Locale.ROOT, "模拟 第%d天 · 速度%d · 城%d座 · 军%d支 · 国%d个 · 间距%d格 · 行军%d格/天",
+                sim.day(), sim.speed(), sim.cities().size(), sim.armies().size(),
+                sim.polities().size(), sim.settleMinDistance(), sim.marchSpeed());
+        WorldBoxMod.LOGGER.info("[worldbox] sim info: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim tick <n>}：立刻推进 n 天，暂停状态也能推。 */
+    private static int simTick(CommandSourceStack source, int days) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (days < 1 || days > SIM_TICK_MAX) {
+            source.sendFailure(Component.literal("一次最多推 " + SIM_TICK_MAX + " 天，收到 " + days));
+            return 0;
+        }
+        long before = System.nanoTime();
+        SimHost.advance(source.getServer(), days);
+        long millis = (System.nanoTime() - before) / 1_000_000L;
+        String text = String.format(Locale.ROOT, "推进 %d 天 → 第%d天（城%d座，军%d支，耗时 %d ms）",
+                days, sim.day(), sim.cities().size(), sim.armies().size(), millis);
+        WorldBoxMod.LOGGER.info("[worldbox] sim tick: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim city list}：所有城一行一座，同时抄一份进服务端日志。 */
+    private static int simCityList(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (sim.cities().isEmpty()) {
+            source.sendSuccess(() -> Component.literal("第" + sim.day() + "天：还没有城"), false);
+            return 1;
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] sim city list · 第{}天 · 共{}座", sim.day(), sim.cities().size());
+        for (City city : sim.cities()) {
+            String line = city.describe();
+            WorldBoxMod.LOGGER.info("[worldbox] sim city: {}", line);
+        }
+        source.sendSuccess(() -> Component.literal("第" + sim.day() + "天 · 共" + sim.cities().size() + "座城"), false);
+        for (City city : sim.cities()) {
+            String line = city.describe();
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /** {@code /worldbox sim city found <x> <z>}：在指定位置建一座新城（走 foundCity，间距不合会拒）。 */
+    private static int simCityFound(CommandSourceStack source, int x, int z) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        int polityId = sim.playerPolityId();
+        if (polityId == 0 && !sim.polities().isEmpty()) {
+            polityId = sim.polities().iterator().next().id;
+        }
+        if (polityId == 0) {
+            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
+            return 0;
+        }
+        try {
+            int cityId = sim.foundCity(polityId, x, z, 20, null);
+            City city = sim.city(cityId);
+            String text = "建城成功：" + city.describe();
+            WorldBoxMod.LOGGER.info("[worldbox] sim city found: {}", text);
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("建不了城：" + e.getMessage()));
+            return 0;
+        }
+    }
+
+    /** {@code /worldbox sim attack <from> <to>}：下攻击指令。 */
+    private static int simAttack(CommandSourceStack source, int from, int to) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        try {
+            sim.orderAttack(from, to);
+            Army army = null;
+            for (Army a : sim.armies()) {
+                if (a.homeCityId == from && a.targetCityId == to) {
+                    army = a;
+                }
+            }
+            String text = army == null
+                    ? "出兵指令已下：城#" + from + " → 城#" + to
+                    : "出兵：" + army.describe();
+            WorldBoxMod.LOGGER.info("[worldbox] sim attack: {}", text);
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("出不了兵：" + e.getMessage()));
+            return 0;
+        }
+    }
+
+    /**
+     * {@code /worldbox sim march [blocksPerDay]}：查 / 设军队每天走几格（格/天）。
+     * 不带参数只查；带参数走 {@link SandboxSim#setMarchSpeed(int)} 的校验。
+     */
+    private static int simMarch(CommandSourceStack source, int blocksPerDay) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (blocksPerDay >= 0) {
+            try {
+                sim.setMarchSpeed(blocksPerDay);
+            } catch (IllegalArgumentException e) {
+                source.sendFailure(Component.literal(e.getMessage()));
+                return 0;
+            }
+        }
+        String text = "行军速度 " + sim.marchSpeed() + " 格/天（可用 /worldbox sim march <"
+                + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + "> 改）";
+        WorldBoxMod.LOGGER.info("[worldbox] sim march: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim speed <0|1|2|4>}：设速度。 */
+    private static int simSpeed(CommandSourceStack source, int speed) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        try {
+            sim.setSpeed(speed);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        String text = speed == 0
+                ? "速度 0：时间暂停（用 /worldbox sim tick <n> 手动推）"
+                : "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天";
+        WorldBoxMod.LOGGER.info("[worldbox] sim speed: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

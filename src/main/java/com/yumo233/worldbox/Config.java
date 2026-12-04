@@ -43,6 +43,39 @@ public class Config {
                     "Only applied when a world is created; changing it does not regenerate existing worlds.")
             .defineInRange("sandbox.size", 1024, 128, 2048);
 
+    // ---- 模拟核心（WorldBox M2，纯数据层）----
+    // 新城之间的最小间距：沙盘上两座城之间至少隔多少格。太小城挤成一团，太大世界太空。
+    public static final ModConfigSpec.IntValue SIM_SETTLE_MIN_DISTANCE = BUILDER
+            .comment("新城之间的最小间距（格），默认 100。范围 20 ~ 500。",
+                    "Minimum spacing between cities, in blocks (default 100). Range 20 ~ 500.",
+                    "与 SandboxSim 的 MIN/MAX_SETTLE_DISTANCE 一致，改错了建城会被拒。",
+                    "Must stay inside SandboxSim.MIN/MAX_SETTLE_DISTANCE or city founding is refused.")
+            .defineInRange("sim.settleMinDistance", 100, 20, 500);
+
+    // 世界生成时除了玩家部落之外，再放几个野生 AI 王国。0 = 只有你一个部落，方便调试。
+    public static final ModConfigSpec.IntValue SIM_AI_POLITIES = BUILDER
+            .comment("世界生成时额外放置的野生 AI 王国数量，默认 2。范围 0 ~ 8。0 = 只有玩家部落。",
+                    "How many wild AI kingdoms to place at world generation, on top of the player's (default 2). 0 = player only.")
+            .defineInRange("sim.aiPolities", 2, 0, 8);
+
+    // 开局每个王国的初始人口。工单要求 15 ~ 25。
+    public static final ModConfigSpec.IntValue SIM_START_POPULATION = BUILDER
+            .comment("开局每个王国的初始人口，默认 20。范围 1 ~ 500。工单要求 15 ~ 25。",
+                    "Starting population of each kingdom's first city (default 20). Range 1 ~ 500.")
+            .defineInRange("sim.startPopulation", 20, 1, 500);
+
+    // 科技达到这个值之后粮食产出 +10%。对应 SimRules.TECH_FOOD_THRESHOLD。
+    public static final ModConfigSpec.IntValue SIM_TECH_FOOD_THRESHOLD = BUILDER
+            .comment("科技达到这个值之后粮食产出 +10%，默认 100。",
+                    "Tech level at which food production gains +10% (default 100).")
+            .defineInRange("sim.techFoodThreshold", 100, 1, 10000);
+
+    // 军队每天走几格。对应 SimRules.MARCH_SPEED_*。100 格默认城距 → 25 天接敌。
+    public static final ModConfigSpec.IntValue SIM_MARCH_SPEED = BUILDER
+            .comment("军队每天走几格（格/天），默认 4。范围 1 ~ 16。越大接敌越快。",
+                    "How many blocks an army marches per day (default 4). Range 1 ~ 16.")
+            .defineInRange("sim.marchSpeedBlocksPerDay", 4, 1, 16);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     private static boolean validateItemName(final Object obj) {
