@@ -2081,68 +2081,131 @@ build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
     人口 `[192,62,127]`；TENSION 第 **185** 天（1 vs 3），WAR 第 **200** 天（1 vs 3），
     出兵 第 **230** 天（王国 1 → 城 62，54 兵），宣战时 89 城，跑完 91 城。
 
-## M6 返工（图标最小屏幕尺寸，2026-12-05）
+## M6 返工（俯瞰看不见城 → 城改画小房子堆，2026-12-05）
 
 ### 为什么返工
 
-`sprites-overview-1.png`（512.5 900 512.5，1024 盘面 20 城）里城堡图标在屏幕上只有 6 px，
-放大 8 倍就是个蓝灰斑点，俯瞰全盘认不出是座城 ——「远景俯瞰能看见一座座城」这条不成立。
+`sprites-overview-1.png`（512.5 900 512.5，1024 盘面 20 城）里城堡图标在屏幕上只有 **6 px**，
+放大 8 倍就是几个蓝灰像素点，俯瞰全盘认不出是座城 ——「远景俯瞰能看见一座座城」不成立。
 
-根因在 LOD 判据和绘制宽度用的不是同一个量：`cityLod` 判的是**疆域直径**（`territoryRadius * 2` = 80 格）
-投影到 48 px，画的时候用的却是城堡自己 **20 格**宽 → 阈值边界处城堡只有 20/80 = 1/4，
-48 × 1/4 = 12 px，再远就掉到 6~7 px。
+根因在 LOD 判据和绘制宽度用的不是同一个量：`cityLod` 判的是**疆域直径**（`territoryRadius * 2`
+= 80 格）投影到 48 px，画的时候用的却是城堡自己 **20 格**宽 → 阈值边界处 `48 × 20 / 80 = 12 px`，
+再远掉到 6~7 px。
 
-### 改法：图标按屏幕像素兜底 + 1.15 倍档位量化
+中途方向变了（主人拍板，依据 `docs/reports/worldbox-visuals-research.md` §1/§6/P0-1：
+15 张官方截图 + 236 帧视频主画面**零次**出现城图标，原版城市拉远就是房子变小、更远整片不画）：
+**不再画单一图标**，改成「一坨 3~5 栋现有房子精灵」。上一轮按「图标最小屏幕尺寸」写的
+`iconWorldBlocks` 实现（`3bc746f`）整段被 `7ce8ee7` 取代，`castle.png` 留在 jar 里但不再绘制
+（城墙 v1 未做，城垛贴图以后可能还要用）。
+
+### 现在的做法
+
+- `CityLod{ICON, SCATTER}` → `CityLod{PILE, SCATTER}`；删掉 `CityIcon` 枚举与 `cityIcon()`。
+- 每座城先算一个**房子块数下限**，保证屏幕上不小于 24 px：
 
 ```java
-// SpriteMath.iconWorldBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks)
-wanted = minScreenPx / pixelsPerBlock * distance;     // 屏幕上至少 minScreenPx 需要多宽
-iconWorld = max(base, 向上取档(wanted, base * 1.15^k))
+// SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks[, previous])
+wanted   = minScreenPx / pixelsPerBlock * distance;   // 屏幕上够 minScreenPx 要多宽
+floor    = max(base, 向上取档(wanted, base * 1.15^k)); // 档位量化，跨档才重建
 ```
 
-- `MIN_ICON_SCREEN_PX_CASTLE = 20` / `MIN_ICON_SCREEN_PX_HOUSE = 14`，基数仍是工单的 20 / 10 格（下限，贴近时不许更小）。
-- `distance` 用 `updateCities` 里已经算好的**三维**距离（上一轮修掉过退回水平距离的 bug，这里没再退）。
-- 量化：`ICON_TIER_RATIO = 1.15`，档位值进 `cityStamp`（`Float.floatToIntBits(iconBlocks)`），
-  只有跨档才重建顶点；不量化的话 iconWorld 每帧随距离连续变，stamp 每帧都新，G58 的 3 ms 直接超。
-- 迟滞：`ICON_STICKY_RATIO = 1.15 × 1.1 = 1.265`，上一次的档位兜住 `wanted ∈ (previous/1.265, previous]`。
-  纯量化在档位下沿附近，距离抖 5% 就会翻档（单测第一版就撞上了：830 格处 wanted 只比下沿高 4.6%，
-  −5% 直接翻到下一档 46.26）——加 10% 粘滞后 ±5% 绝对不动。
-- 排查口：`-Dworldbox.sprites.iconpx=<px>`（城堡/房子统一覆盖；`<=0` 或非数字退回默认）。
+  实测调用：`minScreenBlocks(distance, ppb, SpriteMath.MIN_HOUSE_SCREEN_PX, SpriteMath.HOUSE_MIN_BLOCKS, 上次值)`，
+  每栋画的时候 `blocks = max(house.blocks(), floor)`。base 用 `HOUSE_MIN_BLOCKS = 4` 而**不是** 10/20 格，
+  否则贴近时房子会被撑到 20 格大。两个 LOD 分支都套同一个下限 ⇒ PILE↔SCATTER 切换时大小不跳。
+- `pileHouseCount(cityId)` ∈ [3,5]（`mix64(cityId * 0x9E3779B97F4A7C15L + 0x51ED270BL) % 3 + 3`），
+  `pileHouses(cityId, territoryRadius)` 撒点半径 `min(12, max(4, r * 0.3))` 格、两两间距 < 2 格重摇（最多 24 次），
+  哈希基值与 `scatterHouses` 同源 → PILE↔SCATTER 切换位置不跳。
+- 房子块数变大会互相盖住，撒点半径随之下限放大：
+  `spread = min(min(3, floorBlocks / HOUSE_MIN_BLOCKS), max(1, r * 0.075))`，`wx = cx + h.dx() * spread`。
+- 量化/迟滞保留：`ICON_TIER_RATIO = 1.15`、`ICON_STICKY_RATIO = 1.15 × 1.1 = 1.265`，
+  上次档位兜住 `wanted ∈ (previous / 1.265, previous]`；档位值 `Float.floatToIntBits(...)` 进 `cityStamp`，
+  静止时 stamp 不变、不重建顶点。
+- 排查口：`-Dworldbox.sprites.housepx=<px>`（统一覆盖 24 px 下限；`<= 0` 或非数字退回默认）。
 
-### 单测（`SpriteMathTest`，新增 3 条）
+### 单测（`SpriteMathTest`，13 条全 PASSED）
 
 ```
 $ ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteMathTest" --rerun-tasks --console=plain
-SpriteMathTest > iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild() PASSED
-SpriteMathTest > iconGrowsWithDistanceToTheQuantizedTier() PASSED
-SpriteMathTest > iconKeepsBaseSizeUpClose() PASSED
+SpriteMathTest > minScreenBlocksKeepsBaseSizeUpClose() PASSED
+SpriteMathTest > minScreenBlocksGrowsWithDistanceToTheQuantizedTier() PASSED
+SpriteMathTest > minScreenBlocksIsQuantizedSoDistanceJitterDoesNotRebuild() PASSED
+SpriteMathTest > pileHouseCountIsThreeToFiveAndDeterministic() PASSED
+SpriteMathTest > pileHousesClusterNearCentreAndNeverOverlap() PASSED
 SpriteMathTest > lodThresholdsMatchSpec() PASSED
 SpriteMathTest > lodHysteresisHoldsPreviousInsideBand() PASSED
 SpriteMathTest > pixelsPerBlockMatchesPerspectiveProjection() PASSED
-SpriteMathTest > capitalAndHighTierUseCastle() PASSED
 SpriteMathTest > houseCountGrowsWithTierAndPopulation() PASSED
 SpriteMathTest > houseScatterIsDeterministicAndCitySpecific() PASSED
 SpriteMathTest > houseCountCappedAndInsideRadius() PASSED
 SpriteMathTest > treesOnlyOnForestAndDeterministic() PASSED
 SpriteMathTest > treeSizesStayInRange() PASSED
-BUILD SUCCESSFUL in 6s
+BUILD SUCCESSFUL in 5s
 ```
 
 | 用例 | 钉住什么 | 实测 |
 | --- | --- | --- |
-| `iconKeepsBaseSizeUpClose` | 1 格处返回 20 / 10 格（不被抬大、也不比工单小）；50 格处城堡投 120 px ≫ 20 px 兜底，同样不抬 | 20.0000 / 10.0000 / 20.0000 |
-| `iconGrowsWithDistanceToTheQuantizedTier` | 830 格：返回值 ≥ 连续解、是 `20 × 1.15^k` 档位、且上一档吃不饱；屏幕尺寸 ≥ 20 px | 830 格 → wanted 48.43 格 → 档位 53.2004 格（k=7）→ 屏幕 21.97 px；上一档 46.26 < 48.43 |
-| `iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild` | 单测先取 830 格档位 53.2004，再 ±5%（788.5 / 871.5）都原样返回；距离翻倍必须换档；从高檔位往回抖 5% 也不掉档 | 830→53.2004；+5% 与 −5% 都返回 53.2004（差 0.0）；1660 格 → 107.005（屏幕 22.09 px）；1660 格的 −5% 仍 107.005 |
+| `minScreenBlocksKeepsBaseSizeUpClose` | 1 格处返回基数 4 格（不被抬大）；50 格处房子投 120 px ≫ 24 px 兜底，同样不抬 | 4.0000 / 4.0000 |
+| `minScreenBlocksGrowsWithDistanceToTheQuantizedTier` | 830 格：返回值 ≥ 连续解、是 `4 × 1.15^k` 档位、上一档吃不饱、屏幕 ≥ 24 px | 830 格 → wanted 9.687 格 → 档位 10.6433（k=7）→ 屏幕 26.37 px；上一档 9.2550 < 9.687 |
+| `minScreenBlocksIsQuantizedSoDistanceJitterDoesNotRebuild` | 取 830 格档位后 ±5%（788.5 / 871.5）原样返回；距离翻倍必换档；从高檔位往回抖 5% 不掉档 | 830→10.6433；±5% 都返回 10.6433（差 0.0）；1660 格 → 21.4002（屏幕 26.51 px）；1660 的 −5% 仍 21.4002 |
+| `pileHouseCountIsThreeToFiveAndDeterministic` | cityId 0..199 栋数都在 [3,5]、同一 id 两次一致、3/4/5 都出现过 | 3、4、5 三档均出现 |
+| `pileHousesClusterNearCentreAndNeverOverlap` | 50 座城：栋数与 `pileHouseCount` 一致、两次撒点完全相同、离城心 ≤ 12 格、两两间距 ≥ 2 格 | 全过 |
 
-`PPB = SpriteMath.pixelsPerBlock(480, 70°) = 342.7555`（480 高屏、垂直 70° 视场）。日志里的
-「每格 301.7 px」是另一组屏参（640 高 + 另一档 FOV）下的读数，别拿它反推这个单测。
+`PPB = SpriteMath.pixelsPerBlock(480, 70°) = 342.7555`（480 高屏、垂直 70° 视场）；日志里的
+「每格 301.7 px」是实机 480 高 + 另一档 FOV 下的读数，别拿它反推单测。
 
-### 全量单测
+### 实机读数（2026-12-05 20:19–20:27，1024 盘面 20 城）
+
+俯瞰机位 `execute in worldbox:sandbox run tp Dev 512.5 900 512.5 0 90` 的重建日志原文：
+
+```
+[worldbox] 像素精灵：城网格重建 20 座城（小房子堆 20 座 / 81 个四边形；散房 0 座 / 0 个四边形）｜城#1 半径 40 格 距 832 格 → 投影 29.0 px → 小房子堆（房子下限 75.3 格 → 屏幕 27.3 px）；城#2 半径 40 格 距 839 格 → 投影 28.8 px → 小房子堆（房子下限 75.3 格 → 屏幕 27.1 px）；城#3 半径 40 格 距 842 格 → 投影 28.7 px → 小房子堆（房子下限 75.3 格 → 屏幕 27.0 px）
+[worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 74196（树 74115 / 小房子堆 81 / 散房 0），城 20 座；每帧 CPU 0.047 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1 格；重建 26 次
+```
+
+中距机位 `tp Dev 200.5 700 200.5 0 90`（正对城 #4 @200,200）：城投影 29~40 px 一档，
+每栋房子 24~27 px 挤成一坨；`sprites-pile-40px.png` 里离屏幕中心最近的那块房子色块
+bbox 22×22、对角 **31.1 px**（质心离屏幕中心 7.4 px，城心与机位差 0.5 格）。
+近景 187~291 格：`散房（房子下限 14.1~24.6 格 → 屏幕 25.3~29.0 px）`，同样吃 24 px 兜底。
+
+**G58 静止复测**：停在俯瞰机位不动，20:27:03 / 20:27:08 / 20:27:13 三条帧读数
+`重建 26 次` 完全不变，`每帧 CPU 0.056 / 0.056 / 0.071 ms`（上限 3 ms）。
+
+**截图量化**（PIL，`house.png` 六个主色 tol=8：`(255,232,182)(102,117,127)(159,160,148)(85,172,238)(193,105,79)(169,167,151)`，
+故意不含绿屋顶 `(92,145,59)`——和树冠同色会糊成一片；只存盘未回看）：
+
+| 截图 | 命中像素 | 连通块 | 对角 ≥ 16 px 的块 | 最大对角 |
+| --- | --- | --- | --- | --- |
+| `sprites-overview-1.png`（512.5 900 512.5） | 10269 | 142 | **26** | 54.5 px（bbox 40×34 @ (280,103)） |
+| `sprites-overview-2.png`（456.5 260 456.5） | 13979 | 144 | **29** | 略 |
+| `sprites-city-1.png`（456.5 96 668.5，俯角 10°） | 820 | 123 | 5 | 略 |
+| `sprites-forest-1.png`（600.5 190 400.5） | 4746 | 100 | 12 | 略 |
+| `sprites-seam-1.png`（448.5 140 96.5，俯角 3°） | 2190 | 172 | 30 | 略 |
+| `sprites-pile-40px.png`（200.5 700 200.5） | 10715 | 150 | 30 | 31.1 px（城中心） |
+| `sprites-compare-1.png`（= overview-1 机位，`worldbox sprite off`） | **32** | 25 | **0** | — |
+
+对照那张是强证据：同机位关掉精灵后 16 px 以上的块从 26 个掉到 **0**，说明这些大块全是精灵、不是地形。
+
+> 返工通知里「PIL 量城堡蓝 `(34,102,153)` + 城堡石 `(204,214,221)` 的最大连通块 ≥ 16 px」这条指标
+> 已随「不画图标」作废：城堡精灵不再绘制（新图里城堡蓝命中 0 px），改用上面的房子色块口径。
+
+### 收工门禁（2026-12-05 20:28–20:32）
 
 ```
 $ ./gradlew test --rerun-tasks --console=plain
-BUILD SUCCESSFUL in 17s
-JUnit tests 196 failures 0
+BUILD SUCCESSFUL in 12s
+JUnit 共 197 条，失败 0，错误 0，跳过 0
+
+$ ./gradlew runGameTestServer --console=plain --no-daemon      # size = 512
+========= 37 GAME TESTS COMPLETE IN 27.67 s ======================
+All 37 required tests passed :)
+
+$ ./gradlew runGameTestServer --console=plain --no-daemon      # size = 1024
+========= 37 GAME TESTS COMPLETE IN 55.01 s ======================
+All 37 required tests passed :)
+
+$ ./gradlew build --console=plain
+BUILD SUCCESSFUL in 805ms
+build/libs/worldbox-1.0.0.jar  646432 字节 / 315 entries / META-INF/jarjar 0
 ```
 
-196 = 合并 master（M6b）后的 182 + 本次新增 3 + master 新增 11。之前记的 182 条是合并前 master 的数。
+（37 条 GameTest = 上一轮 36 条 + master 合进来的 1 条。）

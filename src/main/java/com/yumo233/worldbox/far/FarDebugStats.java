@@ -70,10 +70,10 @@ public final class FarDebugStats {
     public static volatile boolean spriteHasMesh;
     /** 精灵层每帧 CPU 耗时（微秒）：算 LOD + 必要时重建顶点 + 出 draw call，G58 要求 ≤ 3 ms。 */
     public static volatile long spriteDrawMicros;
-    /** 在画的四边形总数 / 树 / 城图标 / 散房。 */
+    /** 在画的四边形总数 / 树 / 小房子堆 / 散房。 */
     public static volatile int spriteQuads;
     public static volatile int spriteTreeQuads;
-    public static volatile int spriteIconQuads;
+    public static volatile int spritePileQuads;
     public static volatile int spriteHouseQuads;
     /** 有精灵的城数。 */
     public static volatile int spriteCityCount;
@@ -95,10 +95,10 @@ public final class FarDebugStats {
             return "像素精灵：这一帧没画（没有高度图 / 精灵层关着 / 不在沙盘）。";
         }
         return String.format(
-                "像素精灵：%s；四边形 %d（树 %d / 城图标 %d / 散房 %d），城 %d 座；"
+                "像素精灵：%s；四边形 %d（树 %d / 小房子堆 %d / 散房 %d），城 %d 座；"
                         + "每帧 CPU %.3f ms（G58 上限 3 ms），每格 %.1f px，近景剔除 %.0f 格；重建 %d 次",
                 spriteOverview ? "俯瞰段（全画）" : "近景段（只画视距外）",
-                spriteQuads, spriteTreeQuads, spriteIconQuads, spriteHouseQuads, spriteCityCount,
+                spriteQuads, spriteTreeQuads, spritePileQuads, spriteHouseQuads, spriteCityCount,
                 spriteDrawMicros / 1000.0, (double) spritePixelsPerBlock, (double) spriteNearCullRadius,
                 spriteRebuilds);
     }

@@ -342,7 +342,7 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteHasMesh = true;
         FarDebugStats.spriteQuads = HOUSES.quads + TREES.quads;
         FarDebugStats.spriteTreeQuads = TREES.quads;
-        FarDebugStats.spriteIconQuads = lastPileQuads;
+        FarDebugStats.spritePileQuads = lastPileQuads;
         FarDebugStats.spriteHouseQuads = lastHouseQuads;
         FarDebugStats.spriteCityCount = LOD_BY_CITY.size();
         FarDebugStats.spriteOverview = overview;
