@@ -5,7 +5,8 @@
 
 - 工单：`specs/worldbox-aui-hud-nameplate.md`
 - 分支：`YuMo/aui-hud-nameplate`（从 `master` 切出，基线含远景体素交付 A `87e7f3b`）
-- 提交：`caae148` 名牌立体化并换HUD（主改动）、`b9d55ea` 城墙边水改石（顺带修 master 遗留的偶发失败）
+- 提交：`caae148` 名牌立体化并换HUD（主改动）、`b9d55ea` 城墙边水改石（顺带修 master 遗留的偶发失败）、
+  `2691b73` 修名牌牌面朝向并补实跑证据（验收返工）
 - 本仓库无 remote，没有 push
 
 ## 做了什么
