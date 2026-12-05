@@ -198,22 +198,57 @@ class SpriteMathTest {
     }
 
     @Test
-    void pileHousesClusterNearCentreAndNeverOverlap() {
+    void pileHousesSpreadOutSoEachHouseIsCountable() {
+        // 24 px 下限 + 800 格机位的实际档位：4 * 1.15^21 ≈ 75.3 格，一座城一堆房子就这么宽
+        float houseBlocks = 75.3f;
+        double minGap = SpriteMath.pileMinGap(houseBlocks);
+        double radius = SpriteMath.pileRadius(40, houseBlocks);
+        double outer = radius * 1.15 + 1.0E-3; // 半径各自外抖 ≤12%，外接圆再多一点余量
         for (int cityId = 0; cityId < 50; cityId++) {
-            List<HousePlacement> pile = SpriteMath.pileHouses(cityId, 40);
-            assertEquals(SpriteMath.pileHouseCount(cityId), pile.size(), "栋数必须跟 pileHouseCount 一致");
-            assertEquals(pile, SpriteMath.pileHouses(cityId, 40), "同一座城同一套位置（不许重撒）");
+            List<HousePlacement> pile = SpriteMath.pileHouses(cityId, 40, houseBlocks);
+            assertTrue(pile.size() >= 2, "城 " + cityId + " 的小房子堆只剩 " + pile.size() + " 栋，屏幕上一栋看不出是城");
+            assertTrue(pile.size() <= SpriteMath.pileHouseCount(cityId), "不会比 pileHouseCount 多");
+            assertEquals(pile, SpriteMath.pileHouses(cityId, 40, houseBlocks), "同一座城同一套位置（不许重撒）");
             for (HousePlacement house : pile) {
                 double r = Math.hypot(house.dx(), house.dz());
-                assertTrue(r <= 12.0 + 1.0E-3, "城 " + cityId + " 的房子离城心 " + r + " 格，太散了");
+                assertTrue(r <= outer, "城 " + cityId + " 的房子离城心 " + r + " 格，超出堆半径 " + radius);
             }
             for (int i = 0; i < pile.size(); i++) {
                 for (int j = i + 1; j < pile.size(); j++) {
                     double gap = Math.hypot(pile.get(i).dx() - pile.get(j).dx(),
                             pile.get(i).dz() - pile.get(j).dz());
-                    assertTrue(gap >= 2.0 - 1.0E-3, "城 " + cityId + " 的两栋房子挤在一起：" + gap + " 格");
+                    assertTrue(gap >= minGap - 1.0E-3,
+                            "城 " + cityId + " 的两栋房子中心距只有 " + gap + " 格，屋子会叠成一坨（下限 " + minGap + "）");
                 }
             }
         }
+    }
+
+    @Test
+    void pileGapAndRadiusFollowHouseWidth() {
+        // 间距 = 两栋半宽之和 × 1.1：房子多大，缝就多大（写死 2 格会被兜底放大后的房子叠穿）
+        assertEquals(4.0 * 1.1, SpriteMath.pileMinGap(4.0f), 1.0E-9, "最小房子 4 格");
+        assertEquals(75.3 * 1.1, SpriteMath.pileMinGap(75.3f), 1.0E-3, "俯瞰档位 75.3 格");
+        // 近处（房子只有 4 格）半径仍然只跟疆域走，不被间距撑大
+        assertEquals(SpriteMath.houseRadius(40), SpriteMath.pileRadius(40, 4.0f), 1.0E-9);
+        assertEquals(22.0, SpriteMath.pileRadius(40, 4.0f), 1.0E-9, "疆域 40 → 22 格（跟散房同一口径）");
+        // 远处（房子 75.3 格）半径必须让三栋摆成三角：≥ gap / √3
+        assertTrue(SpriteMath.pileRadius(40, 75.3f) >= SpriteMath.pileMinGap(75.3f) / Math.sqrt(3.0),
+                "堆半径撑不开三栋，一堆必然叠成一团");
+    }
+
+    @Test
+    void treeExclusionRadiusFollowsHouseFootprintPlusHalfTree() {
+        // 近景（房子 4 格宽）：散房半径 22 + 半栋房子 2 + 半棵树 3 = 27
+        assertEquals(27.0, SpriteMath.treeExclusionRadius(40, (float) SpriteMath.HOUSE_MIN_BLOCKS), 1.0E-9);
+        assertEquals(13.0, SpriteMath.treeExclusionRadius(1, (float) SpriteMath.HOUSE_MIN_BLOCKS), 1.0E-9,
+                "小城散房保底 8 + 2 + 3");
+        // 俯瞰（房子兜底到 75.3 格宽）：堆半径 49.7 + 半栋房子 37.65 + 半棵树 3 ≈ 90.4
+        float overviewHouse = 75.3f;
+        double expected = SpriteMath.pileRadius(40, overviewHouse) + overviewHouse / 2.0
+                + SpriteMath.TREE_MAX_BLOCKS / 2.0;
+        assertEquals(expected, SpriteMath.treeExclusionRadius(40, overviewHouse), 1.0E-9);
+        assertTrue(SpriteMath.treeExclusionRadius(40, overviewHouse) > 90.0,
+                "俯瞰时禁区必须罩住整堆房子（堆半径 49.7 + 房子半宽 37.6），不然树照旧长在房子中间");
     }
 }

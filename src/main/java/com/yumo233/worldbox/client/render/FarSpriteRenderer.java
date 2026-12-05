@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.render;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -123,6 +125,12 @@ public final class FarSpriteRenderer {
 
     /** 日志节流：{@code -Dworldbox.sprites.log=true} 时每 5 秒打一行读数（G58 的计时器证据）。 */
     public static final String PROP_LOG = "worldbox.sprites.log";
+
+    /**
+     * 排查用：{@code -Dworldbox.sprites.allcities=true} 时「城网格重建」那行把每座城的
+     * 「距离 / 房子世界宽 / 屏幕 px / 堆半径」都打出来（默认只打前三座，免得 20 座城刷一屏）。
+     */
+    public static final String PROP_ALL_CITIES = "worldbox.sprites.allcities";
     private static long lastStatsLogMillis;
     private static boolean loggedFirstFrame;
     /** 「这一帧没画」的日志节流。 */
@@ -322,8 +330,11 @@ public final class FarSpriteRenderer {
         boolean overview = view.progress() >= 1.0f;
         float nearCull = overview ? SeamMask.NEVER_CULL : SeamMask.fadeEnd(seamRadius);
 
-        updateTrees(map);
-        updateCities(map, cameraPos, pixelsPerBlock);
+        // 城列表一帧只取一次：树禁区（城禁区）和城网格都吃同一份，避免两处各取一次出现不一致
+        SimSnapshot snapshot = SimClientState.snapshot();
+        List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
+        updateTrees(map, cities, cameraPos, pixelsPerBlock);
+        updateCities(map, snapshot, cities, cameraPos, pixelsPerBlock);
 
         if (HOUSES.quads == 0 && TREES.quads == 0) {
             FarDebugStats.spriteHasMesh = false;
@@ -403,13 +414,17 @@ public final class FarSpriteRenderer {
     // ------------------------------------------------------------ 树网格
 
     /**
-     * 树：只在高度图换版时重建。
+     * 树：只在「高度图换版 / 城列表（id + 疆域半径 + 房子兜底档位）变过」时重建。
      *
-     * <p>逐格扫高度图（1024² = 104 万格，扫一遍几毫秒），只对 {@code FOREST} 色号且 hash < 1/6 的格出树。
-     * 摄像机怎么动都不重建 —— 剔除条件（< 2 像素、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
+     * <p>逐格扫高度图（1024² = 104 万格，扫一遍十几毫秒），只对 {@code FOREST} 色号且 hash < 1/6 的格出树；
+     * 落在城禁区（见 {@link #cityZones}）里的格直接跳过 —— 城地坪是按地形调色板重算的，城心本来就可能
+     * 是 FOREST 绿，不挡的话树会长进城、压住房子。禁区判定只在重建时跑一次，不进每帧。
+     * 摄像机怎么动都不重建 —— 剔除条件（&lt; 2 像素、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
      */
-    private static void updateTrees(SandboxHeightmap map) {
-        long stamp = FarTerrainClient.heightmapStamp();
+    private static void updateTrees(SandboxHeightmap map, List<SimSnapshot.CityInfo> cities,
+                                    Vec3 cameraPos, float pixelsPerBlock) {
+        List<CityZone> zones = cityZones(cities, cameraPos, pixelsPerBlock);
+        long stamp = treeStampOf(zones);
         if (stamp == treeStamp) {
             return;
         }
@@ -420,12 +435,22 @@ public final class FarSpriteRenderer {
         int size = map.size();
         float lift = lift();
         firstTreeAnchor = null;
+        int zoneTrees = 0;
         // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
         int buriedTrees = 0;
         int buriedMax = 0;
         for (int z = 0; z < size; z++) {
             for (int x = 0; x < size; x++) {
                 int color = map.colorAt(x, z);
+                // 城禁区先挡：城里一格树都不长（平方距离比较，不开平方）。
+                // 计数只数「本来真会长出来的树」—— 先过 treeAt 再计，不然这儿数出来的是禁区格子数，
+                // 日志里会写成「砍掉 39220 棵」（实际砍掉 2751 棵，差一个数量级）。
+                if (insideAnyZone(zones, x, z)) {
+                    if (SpriteMath.treeAt(SpriteMath.TREE_SALT, x, z, color)) {
+                        zoneTrees++;
+                    }
+                    continue;
+                }
                 if (!SpriteMath.treeAt(SpriteMath.TREE_SALT, x, z, color)) {
                     continue;
                 }
@@ -451,8 +476,112 @@ public final class FarSpriteRenderer {
         lastTreeQuads = quads;
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版）{} 棵 / {} ms；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平",
-                stamp, quads, FarDebugStats.spriteBuildMillis, buriedTrees, buriedMax);
+        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 城 {} 座）{} 棵 / {} ms；"
+                        + "城禁区里砍掉 {} 棵（坑半径 {}~{} 格，约 {} 万格）；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平",
+                stamp, cities.size(), quads, FarDebugStats.spriteBuildMillis,
+                zoneTrees, String.format(Locale.ROOT, "%.1f", minZoneRadius(zones)),
+                String.format(Locale.ROOT, "%.1f", maxZoneRadius(zones)),
+                String.format(Locale.ROOT, "%.1f", zoneAreaBlocks(zones) / 10000.0),
+                buriedTrees, buriedMax);
+    }
+
+    /**
+     * 树禁区：一座城一块圆。{@code radiusSquared} 直接存平方，逐格比较时不开平方（104 万格 × 20 城）。
+     *
+     * <p>{@code cityId} / {@code territoryRadius} / {@code houseBlocks} 只给 stamp 用：禁区半径跟着
+     * 房子兜底档位走（俯瞰时房子 75 格宽、近景 4 格宽），档位一变禁区就变，树网格得跟着重建。</p>
+     */
+    private record CityZone(float x, float z, double radiusSquared,
+                            int cityId, int territoryRadius, float houseBlocks) {
+    }
+
+    /**
+     * 城禁区表：城心 + 半径 {@link SpriteMath#treeExclusionRadius(int, float)}。
+     *
+     * <p>半径取「城的建筑脚印（堆半径 + 半栋房子）」再加半棵树 —— 房子撒到哪儿，树就退到哪儿，
+     * 树冠不会搭在房子上。房子的世界宽度是屏幕兜底后的档位（每帧由相机距离决定），所以禁区半径
+     * 也随相机距离变；不做多边形，圆形就够（工单允许正方形/圆两种）。</p>
+     */
+    private static List<CityZone> cityZones(List<SimSnapshot.CityInfo> cities,
+                                            Vec3 cameraPos, float pixelsPerBlock) {
+        List<CityZone> zones = new ArrayList<>(cities.size());
+        float minScreenPx = minHouseScreenPx();
+        for (SimSnapshot.CityInfo city : cities) {
+            double dx = city.x() + 0.5 - cameraPos.x;
+            double dz = city.z() + 0.5 - cameraPos.z;
+            double dy = FarTerrainClient.renderedTopYAt(city.x(), city.z()) - cameraPos.y;
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            // 跟 updateCities 里那次取档用同一口径（含同一份滞回记忆），不然禁区会和实际画的房子错档
+            float houseBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx,
+                    SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
+            double r = SpriteMath.treeExclusionRadius(city.territoryRadius(), houseBlocks);
+            zones.add(new CityZone(city.x() + 0.5f, city.z() + 0.5f, r * r,
+                    city.id(), city.territoryRadius(), houseBlocks));
+        }
+        return zones;
+    }
+
+    /** 这一格在不在任意一座城的禁区里（平方距离，不开平方）。 */
+    private static boolean insideAnyZone(List<CityZone> zones, int x, int z) {
+        for (CityZone zone : zones) {
+            float dx = x + 0.5f - zone.x();
+            float dz = z + 0.5f - zone.z();
+            if (dx * dx + dz * dz <= zone.radiusSquared()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 树网格的 stamp：高度图版本 + 城列表的指纹（{@code id}、疆域半径、房子兜底档位排序后逐城混）。
+     *
+     * <p>禁区会砍树，所以建成一座城、疆域缩大、相机退到房子换档，树网格都得重建；但人口 / 等级 / 兵粮
+     * 这些每帧都在动的字段<b>不能</b>进 stamp —— 否则人口一涨就重建，G58「静止 3 秒重建次数停原地」会破。
+     * 房子宽度取的是吸附到 1.15 倍档位的值（{@link SpriteMath#minScreenBlocks}），静止时是常量，
+     * 只有真的跨档才换 stamp。</p>
+     */
+    private static long treeStampOf(List<CityZone> zones) {
+        long[] keys = new long[zones.size()];
+        for (int i = 0; i < zones.size(); i++) {
+            CityZone zone = zones.get(i);
+            keys[i] = SpriteMath.mix64(zone.cityId() * 0x9E3779B97F4A7C15L
+                    ^ (zone.territoryRadius() * 4099L)
+                    ^ ((long) Float.floatToIntBits(zone.houseBlocks()) * 2654435761L));
+        }
+        Arrays.sort(keys);
+        long h = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + zones.size());
+        for (long key : keys) {
+            h = SpriteMath.mix64(h ^ key);
+        }
+        return h;
+    }
+
+    /** 禁区最小半径（日志用）。 */
+    private static double minZoneRadius(List<CityZone> zones) {
+        double min = Double.MAX_VALUE;
+        for (CityZone zone : zones) {
+            min = Math.min(min, Math.sqrt(zone.radiusSquared()));
+        }
+        return zones.isEmpty() ? 0.0 : min;
+    }
+
+    /** 禁区最大半径（日志用）。 */
+    private static double maxZoneRadius(List<CityZone> zones) {
+        double max = 0.0;
+        for (CityZone zone : zones) {
+            max = Math.max(max, Math.sqrt(zone.radiusSquared()));
+        }
+        return max;
+    }
+
+    /** 禁区总面积（各城圆面积直接相加，重叠没去重，日志里写「约」）。 */
+    private static double zoneAreaBlocks(List<CityZone> zones) {
+        double sum = 0.0;
+        for (CityZone zone : zones) {
+            sum += Math.PI * zone.radiusSquared();
+        }
+        return sum;
     }
 
     // ------------------------------------------------------------ 城网格
@@ -461,9 +590,8 @@ public final class FarSpriteRenderer {
      * 城：先按本帧相机算每座城的屏幕投影直径（带 ±10% 滞回），
      * 只有「某座城的画法翻面」或「城数据/高度图变了」才重建顶点。
      */
-    private static void updateCities(SandboxHeightmap map, Vec3 cameraPos, float pixelsPerBlock) {
-        SimSnapshot snapshot = SimClientState.snapshot();
-        List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
+    private static void updateCities(SandboxHeightmap map, SimSnapshot snapshot, List<SimSnapshot.CityInfo> cities,
+                                     Vec3 cameraPos, float pixelsPerBlock) {
         float lift = lift();
         float minScreenPx = minHouseScreenPx();
 
@@ -485,12 +613,20 @@ public final class FarSpriteRenderer {
             float floorBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx,
                     SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
             HOUSE_BLOCKS_BY_CITY.put(city.id(), floorBlocks);
-            if (lodNote != null && seen.size() < 3) {
+            boolean logThisCity = lodNote != null
+                    && (Boolean.getBoolean(PROP_ALL_CITIES) || seen.size() < 3);
+            if (logThisCity) {
+                String extra = "";
+                if (lod == CityLod.PILE) {
+                    extra = String.format(Locale.ROOT, " / 堆半径 %.1f 格 / %d 栋",
+                            SpriteMath.pileRadius(city.territoryRadius(), floorBlocks),
+                            SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks).size());
+                }
                 lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
-                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s（房子下限 %.1f 格 → 屏幕 %.1f px）",
+                        "城#%d 疆域 %d 格 距 %.0f 格 → 投影 %.1f px → %s（房子 %.1f 格 → 屏幕 %.1f px%s）",
                         city.id(), city.territoryRadius(), distance, diameterPx,
                         lod == CityLod.PILE ? "小房子堆" : "散房", floorBlocks,
-                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock)));
+                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock), extra));
             }
             LOD_BY_CITY.put(city.id(), lod);
             seen.add(city.id());
@@ -519,6 +655,7 @@ public final class FarSpriteRenderer {
         // 3) 重建：远城画「一坨小房子」（3–5 栋挤在城心），近城照旧撒房子
         Builder houses = new Builder();
         int pileCities = 0;
+        int pileHouses = 0;
         int pileQuads = 0;
         for (SimSnapshot.CityInfo city : cities) {
             CityLod lod = LOD_BY_CITY.get(city.id());
@@ -532,17 +669,15 @@ public final class FarSpriteRenderer {
                 continue;
             }
             float floorBlocks = HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), (float) SpriteMath.HOUSE_MIN_BLOCKS);
+            // 小房子堆的落点已经是世界坐标（半径和间距都按当前房子宽度算好了，见 SpriteMath#pileHouses），
+            // 散房仍是「疆域内的相对落点」，两者都不再额外缩放。
             List<HousePlacement> placements = lod == CityLod.PILE
-                    ? SpriteMath.pileHouses(city.id(), city.territoryRadius())
+                    ? SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks)
                     : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
             int before = houses.quads;
             for (HousePlacement house : placements) {
-                // 兜底把房子抬大以后，原来 ≤12 格的撒点半径相对房子就太小了（几栋会叠成一坨），
-                // 所以撒点半径跟着放大（最多 3 倍），但整堆仍留在疆域内——远看是「一堆房子」。
-                float spreadCap = Math.max(1.0f, city.territoryRadius() * 0.075f);
-                float spread = Math.min(Math.min(3.0f, floorBlocks / (float) SpriteMath.HOUSE_MIN_BLOCKS), spreadCap);
-                float wx = cx + house.dx() * spread;
-                float wz = cz + house.dz() * spread;
+                float wx = cx + house.dx();
+                float wz = cz + house.dz();
                 int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
                 if (houseGroundY < 0) {
                     houseGroundY = groundY;
@@ -553,6 +688,7 @@ public final class FarSpriteRenderer {
             }
             if (lod == CityLod.PILE) {
                 pileCities++;
+                pileHouses += placements.size();
                 pileQuads += houses.quads - before;
             }
         }
@@ -562,8 +698,9 @@ public final class FarSpriteRenderer {
         lastPileCities = pileCities;
         lastHouseQuads = houseQuads;
         FarDebugStats.spriteRebuilds++;
-        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（小房子堆 {} 座 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
-                cities.size(), pileCities, pileQuads, LOD_BY_CITY.size() - pileCities, houseQuads,
+        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（小房子堆 {} 座 / {} 栋 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
+                cities.size(), pileCities, pileHouses,
+                pileQuads, LOD_BY_CITY.size() - pileCities, houseQuads,
                 lodNote == null || lodNote.isEmpty() ? "" : "｜" + lodNote);
     }
 

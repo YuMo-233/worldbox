@@ -161,52 +161,130 @@ public final class SpriteMath {
     }
 
     /**
-     * 小房子堆的落点/尺寸/朝向：3–5 栋紧紧挤在城心周围，按城 id 确定性撒点。
+     * 小房子堆里两栋房子的中心距下限（格）：两栋半宽之和的 1.1 倍。
+     *
+     * <p>房子在多远都得在屏幕上留出一条缝，一堆里才数得出「几栋」；缝的大小跟着房子实际多大走，
+     * 不能写死 2 格 —— 远看兜底会把房子从 4 格抬到 70 多格宽，写死 2 格必然叠成一坨色块。</p>
+     */
+    public static double pileMinGap(float houseBlocks) {
+        return Math.max((double) HOUSE_MIN_BLOCKS, houseBlocks) * 1.1;
+    }
+
+    /**
+     * 小房子堆的撒点半径（格）：跟散房同一口径（{@link #houseRadius}），但要先保证三栋摆得开。
+     *
+     * <p>三栋中心距都为 {@link #pileMinGap} 时外接圆半径是 {@code gap / √3}；这里取 {@code gap * 0.6}
+     * （约 1.04 倍外接圆），随机撒点才有富余。疆域给不出这么大的圈时（近处房子才 4–8 格）还是按疆域那口径走。
+     * 放宽这一条是必须的：24 px 下限下房子宽 75 格，半径若还封在疆域的一半，第二栋就放不进去，
+     * 一堆退回一栋，「每座城 ≥2 栋」的达标线直接崩。</p>
+     */
+    public static double pileRadius(int territoryRadius, float houseBlocks) {
+        return Math.max(houseRadius(territoryRadius), pileMinGap(houseBlocks) * 0.6);
+    }
+
+    /**
+     * 一堆房子最多能摊到多远（格）：疆域半径的 1.2 倍（但不少于散房那口径）。
+     *
+     * <p>再大就跟隔壁城的房子撞在一起，屏幕上分不出「哪几栋是一座城」。</p>
+     */
+    public static double pileSpreadBudget(int territoryRadius) {
+        return Math.max(houseRadius(territoryRadius), territoryRadius * 1.2);
+    }
+
+    /**
+     * 这一堆实际放得下几栋：从 {@link #pileHouseCount} 往下试，直到「n 栋摆成正 n 边形」的圈
+     * 装得进 {@link #pileSpreadBudget}。装不下就少放一栋 —— 宁可不摆，也不许叠成一团色块。
+     */
+    public static int pileHouseFit(int cityId, int territoryRadius, float houseBlocks) {
+        double gap = pileMinGap(houseBlocks);
+        double budget = pileSpreadBudget(territoryRadius);
+        int count = Math.max(1, pileHouseCount(cityId));
+        while (count > 1 && ringRadius(gap, count) > budget) {
+            count--;
+        }
+        return count;
+    }
+
+    /** n 栋中心距都为 {@code gap} 摆成正 n 边形时的外接圆半径（n = 2 就是半个间距）。 */
+    public static double ringRadius(double gap, int count) {
+        if (count <= 1) {
+            return 0.0;
+        }
+        if (count == 2) {
+            return gap * 0.5;
+        }
+        return gap / (2.0 * Math.sin(Math.PI / count));
+    }
+
+    /**
+     * 小房子堆的落点/尺寸/朝向：3–5 栋（装不下就少几栋）摊在城心周围，按城 id 确定性撒点。
+     *
+     * <p>位置不是「随机撒 + 撞了重摇」—— 24 px 下限下房子宽 75 格、间距下限 82 格，纯随机撒点
+     * 第二次就几乎放不进去（实测城 0 只剩 1 栋）。这里改成构造式：把 n 栋摆成一个正 n 边形
+     * （外接圆半径见 {@link #ringRadius}），角度严格等分、半径各自往外抖 0~12% ——
+     * 外抖只会把两两距离拉大，所以间距一定 ≥ {@link #pileMinGap}，永远不会叠。</p>
      *
      * <p>哈希基值跟 {@link #scatterHouses} 完全一样（{@code mix64(cityId * 0x9E3779B97F4A7C15L + i)}），
-     * 所以 PILE ↔ SCATTER 切换时前几栋房子位置不变，只是簇变密，不会有「重撒一遍」的跳动。
-     * 半径取疆域半径的 0.3 倍并夹在 4–12 格：远了看着散，近了挤成一团。</p>
+     * 所以 PILE ↔ SCATTER 切换时前几栋房子位置不变，只是簇变密，不会有「重撒一遍」的跳动。</p>
+     *
+     * @param cityId          城 id
+     * @param territoryRadius 疆域半径（格）
+     * @param houseBlocks     这一堆房子当前的世界宽度（格，已按屏幕兜底取过档）
      */
-    public static List<HousePlacement> pileHouses(int cityId, int territoryRadius) {
-        int count = pileHouseCount(cityId);
-        double radius = Math.min(12.0, Math.max(4.0, territoryRadius * 0.3));
-        List<HousePlacement> out = new ArrayList<>(count);
+    public static List<HousePlacement> pileHouses(int cityId, int territoryRadius, float houseBlocks) {
+        int count = pileHouseFit(cityId, territoryRadius, houseBlocks);
+        double gap = pileMinGap(houseBlocks);
+        double radius = Math.max(houseRadius(territoryRadius), ringRadius(gap, count));
+        long seed = mix64(cityId * 0x9E3779B97F4A7C15L);
+        double phase = ((seed >>> 11) & 0x1FFFFFFFFFFFFFL) * 0x1.0p-53 * Math.PI * 2.0;
+        double slot = Math.PI * 2.0 / count;
+        double[] px = new double[count];
+        double[] pz = new double[count];
+        long[] hashes = new long[count];
         for (int i = 0; i < count; i++) {
-            long base = mix64(cityId * 0x9E3779B97F4A7C15L + i);
-            HousePlacement placed = null;
-            for (int attempt = 0; attempt < 24; attempt++) {
-                long h = attempt == 0 ? base : mix64(base + attempt * 0x94D049BB133111EBL);
-                double angle = ((h >>> 11) & 0x1FFFFFFFFFFFFFL) * 0x1.0p-53 * Math.PI * 2.0;
-                double radial = ((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L;
-                double r = radius * Math.sqrt(radial);
-                float dx = (float) (Math.cos(angle) * r);
-                float dz = (float) (Math.sin(angle) * r);
-                boolean overlaps = false;
-                for (HousePlacement other : out) {
-                    double ox = dx - other.dx();
-                    double oz = dz - other.dz();
-                    // 堆得比散房紧：间距 2 格就够，允许边缘贴着，看着像连片的房子。
-                    if (ox * ox + oz * oz < 4.0) {
-                        overlaps = true;
-                        break;
-                    }
-                }
-                if (!overlaps) {
-                    int span = HOUSE_MAX_BLOCKS - HOUSE_MIN_BLOCKS + 1;
-                    int blocks = HOUSE_MIN_BLOCKS + (int) Math.floorMod(h >>> 24, (long) span);
-                    placed = new HousePlacement(dx, dz, blocks, (int) (h >>> 62));
-                    break;
-                }
+            long h = mix64(seed + i * 0x9E3779B97F4A7C15L);
+            hashes[i] = h;
+            // 角度严格等分（正 n 边形）：任何角度抖动都会让弦长缩到间距以下；变化靠「整堆相位 + 半径外抖」
+            double angle = phase + slot * i;
+            // 只往外抖：抖大了间距只会更宽，抖小了下面统等比放大
+            double r = radius * (1.0 + 0.12 * (((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L));
+            px[i] = Math.cos(angle) * r;
+            pz[i] = Math.sin(angle) * r;
+        }
+        double minDist = Double.MAX_VALUE;
+        for (int i = 0; i < count; i++) {
+            for (int j = i + 1; j < count; j++) {
+                minDist = Math.min(minDist, Math.hypot(px[i] - px[j], pz[i] - pz[j]));
             }
-            if (placed == null) {
-                long h = mix64(base + 31 * 0x94D049BB133111EBL);
-                double angle = (h >>> 11) * 0x1.0p-53 * Math.PI * 2.0;
-                double r = radius * Math.sqrt(((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L);
-                placed = new HousePlacement((float) (Math.cos(angle) * r), (float) (Math.sin(angle) * r), 5, 0);
-            }
-            out.add(placed);
+        }
+        double scale = minDist < gap ? gap / minDist : 1.0;
+        List<HousePlacement> out = new ArrayList<>(count);
+        int span = HOUSE_MAX_BLOCKS - HOUSE_MIN_BLOCKS + 1;
+        for (int i = 0; i < count; i++) {
+            int blocks = HOUSE_MIN_BLOCKS + (int) Math.floorMod(hashes[i] >>> 24, (long) span);
+            out.add(new HousePlacement((float) (px[i] * scale), (float) (pz[i] * scale),
+                    blocks, (int) (hashes[i] >>> 62)));
         }
         return out;
+    }
+
+    /**
+     * 城禁区半径（格）：城的<b>建筑脚印</b>（堆半径 + 半栋房子）再加半棵树。
+     *
+     * <p>城地坪是按地形调色板重算的，城心本来就可能落在 FOREST 绿上，光判高度图颜色挡不住树；
+     * 禁区按这个半径圆一圈，树冠搭不到房子上。</p>
+     *
+     * <p>半径必须跟「房子实际撒到哪儿」走，不能只按 {@link #houseRadius}（那是近景散房的口径）：
+     * 俯瞰时一栋房子被屏幕兜底吹到 75 格宽、堆半径 50 格，若还按疆域口径的 22 格圈禁区，
+     * 树照旧长在三栋房子中间 —— 实拍量到城 bbox 内树绿 11~18%（判据 ≤3%）。</p>
+     *
+     * @param territoryRadius 疆域半径（格）
+     * @param houseBlocks     这一档房子的世界宽度（格，已按屏幕兜底取过档）
+     */
+    public static double treeExclusionRadius(int territoryRadius, float houseBlocks) {
+        double spread = Math.max(houseRadius(territoryRadius),
+                pileRadius(territoryRadius, houseBlocks) + houseBlocks / 2.0);
+        return spread + TREE_MAX_BLOCKS / 2.0;
     }
 
     /**
