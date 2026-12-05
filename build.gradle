@@ -197,6 +197,11 @@ dependencies {
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
     implementation "com.yumo233:yumoai:1.0.2"
 
+    // ApricityUI：HUD 用的 HTML/CSS 渲染引擎（Item 65）。
+    // 以前是从 yumoai 传递过来的，现在 worldbox 自己声明——HUD 直接依赖它，不该靠别人的传递依赖。
+    // 坐标与仓库见上方 repositories 里的 Apricity（https://maven.sighs.cc/repository/maven-public/）。
+    implementation "com.sighs:ApricityUI-neoforge-1.21.1:1.3.2"
+
     // ---------------------------------------------------------------------------
     // 性能模组档：只塞进开发运行时，两条配置分工。
     //
@@ -230,6 +235,8 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // 名牌基向量那段的单测要摆 4×4 矩阵；主代码本来就通过 Minecraft 拿到 joml，测试里明说一份。
+    testImplementation 'org.joml:joml:1.10.5'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime

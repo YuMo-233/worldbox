@@ -26,6 +26,11 @@ public final class SeamMask {
     public static final float SINK_DEPTH = 0.15f;
     /** 「永不啃、永不下压」的伪随机哨兵：海面、岩壁、底锥用。 */
     public static final float NEVER_CULL = -1.0f;
+    /**
+     * 「不参与接缝判定」的伪随机哨兵：疆域宣称这类<b>注记</b>网格用。顶点照样带格心，
+     * 但既不当海面、也不在过渡带里被啃掉、也不下压——注记是贴在地上的信息，相机脚下必须看得见。
+     */
+    public static final float ANNOTATION = 2.0f;
 
     private SeamMask() {
     }

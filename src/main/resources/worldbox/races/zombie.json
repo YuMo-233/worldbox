@@ -1,0 +1,8 @@
+{
+  "id": "zombie",
+  "name": "僵尸",
+  "avatar": "entity",
+  "texture": "minecraft:textures/entity/zombie/zombie.png",
+  "face": [8, 8, 8, 8],
+  "tint": "FFFFFFFF"
+}

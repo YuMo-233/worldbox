@@ -9,6 +9,7 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -77,6 +78,11 @@ public final class SettleService {
             targetPolity = polity.id;
         } else {
             targetPolity = ensurePlayerPolity(sim, source.getTextName());
+            // Item 65：把王国和玩家 UUID 绑上，名牌拿它去拉皮肤。只写字段，不影响模拟。
+            ServerPlayer player = source.getPlayer();
+            if (player != null) {
+                sim.bindPlayerPolity(player.getUUID().toString(), targetPolity);
+            }
         }
 
         int cityId;

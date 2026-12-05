@@ -1,0 +1,841 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderStateShard;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.client.resources.PlayerSkin;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
+
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+
+/**
+ * 城市 / 军队的世界空间立体名牌（工单 §3）。
+ *
+ * <p>牌子是挂在相机 right/up 基向量上的四边形：不管相机怎么转，牌面永远平行屏幕，
+ * 所以「透视段真 billboard」和「正交段屏幕对齐」在几何上是同一件事，区别只在
+ * {@link NameplateLayout#worldPerPixel} 封不封顶、以及剔除规则（工单 §3.3 / §3.2）。</p>
+ *
+ * <p>一次绘制分三层：① 底色与描边走纯色四边形（自建 {@code POSITION_COLOR} 渲染类型，只写颜色
+ * 不写深度）；② 头像和图标走贴图四边形（自建 {@code POSITION_COLOR_TEX_LIGHTMAP} 渲染类型，纹理
+ * 状态 blur=false、mipmap=false，即最近邻）；③ 文字走原版点阵字体，{@code Font#drawInBatch}，
+ * 用的也是最近邻的 {@code RenderType.text}，放大后是硬边像素，不糊。</p>
+ *
+ * <p>选中的那块单独一趟：关深度测试画在最上层，穿透地形（工单 §3.6）。</p>
+ */
+@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
+public final class NameplateRenderer {
+
+    private static final int KIND_CITY = 1;
+    private static final int KIND_ARMY = 2;
+
+    /** 牌面尺寸（像素）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
+    private static final float PLATE_W = NameplateLayout.PLATE_WIDTH_PIXELS;
+    private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
+
+    /** 牌子离地表多高（格）。 */
+    private static final double LIFT = 7.0;
+    private static final int BG_ALPHA = 191;
+
+    /** 版面（单位：牌面像素，原点在牌面中心，y 轴朝下）。 */
+    private static final float AVATAR_SIZE = 18F;
+    private static final float AVATAR_X = 4F;
+    private static final float AVATAR_Y = 4F;
+    private static final float NAME_X = 26F;
+    private static final float NAME_Y = 5F;
+    private static final int NAME_MAX_WIDTH = 58;
+    private static final float POP_ICON = 12F;
+    private static final float POP_ICON_X = 88F;
+    private static final float POP_ICON_Y = 8F;
+    private static final float POP_TEXT_X = 102F;
+    private static final float POP_TEXT_Y = 9F;
+    private static final float ROW2_ICON = 10F;
+    private static final float ROW2_ICON_X = 4F;
+    private static final float ROW2_ICON_Y = 21F;
+    private static final float ROW2_TEXT_X = 16F;
+    private static final float ROW2_TEXT_Y = 22F;
+    private static final float ROW2_SCALE = 0.75F;
+    private static final float TARGET_ICON_X = 44F;
+    private static final float TARGET_TEXT_X = 57F;
+    private static final float ALLY_CELL = 11F;
+    private static final float ALLY_Y = 21F;
+    private static final int MAX_ALLY_CELLS = 5;
+
+    private static final int COLOR_TEXT = 0xFFFFFFFF;
+    private static final int COLOR_TEXT_DIM = 0xFFD8DEE9;
+
+    /** 满亮度：牌面不吃世界光照。 */
+    private static final int FULL_BRIGHT = 0x00F000F0;
+
+    private static final ResourceLocation ICON_POPULATION = icon("population");
+    private static final ResourceLocation ICON_TROOPS = icon("troops");
+    private static final ResourceLocation ICON_TARGET = icon("target");
+    private static final ResourceLocation ICON_CROWN = icon("crown");
+
+    private static final Map<TypeKey, RenderType> TYPE_CACHE = new HashMap<>();
+    private static final Map<ResourceLocation, int[]> TEXTURE_SIZE = new HashMap<>();
+    private static final Map<Integer, Occlusion> OCCLUSION = new HashMap<>();
+
+    private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
+    private static double frameWorldPerPixel = 1.0;
+    private static int lastDrawn;
+    private static int lastOccluded;
+    private static int lastPlates;
+    private static int lastCandidates;
+    private static String lastReason = "还没到渲染阶段";
+    private static String lastDetail = "";
+    private static long lastFailureNanos;
+    private static long lastAnnounceNanos;
+
+    private NameplateRenderer() {}
+
+    private record TypeKey(ResourceLocation texture, boolean seeThrough) {}
+
+    private record Occlusion(long cameraCell, long plateCell, boolean occluded) {}
+
+    /** 一块要画的牌子：世界位置 + 牌面内容。 */
+    private record Plate(int kind, int id, int polityId, String name, String race, String playerUuid,
+            List<String> allyUuids, int population, int troops, String targetName,
+            boolean capital, boolean selected, double x, double y, double z) {}
+
+    /** 头像贴图及其 UV 窗口（原版皮肤/实体贴图的脸都在 (8,8)-(16,16)）。 */
+    private record Avatar(ResourceLocation texture, float u0, float v0, float u1, float v1,
+            ResourceLocation overlay, float ou0, float ov0, float ou1, float ov1) {}
+
+    private record Job(Plate plate, double distance, Matrix4f origin) {}
+
+    @SubscribeEvent
+    public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        try {
+            render(event);
+        } catch (RuntimeException exception) {
+            // 画名牌炸了不许把整局带下去：一秒最多抱怨一次，画面照常
+            reportFailure(exception);
+        }
+    }
+
+    private static void reportFailure(RuntimeException exception) {
+        long now = System.nanoTime();
+        if (now - lastFailureNanos < 1_000_000_000L) {
+            return;
+        }
+        lastFailureNanos = now;
+        WorldBoxMod.LOGGER.warn("worldbox 名牌渲染出错（本秒只报一次）", exception);
+    }
+
+    private static void render(RenderLevelStageEvent event) {
+        try {
+            draw(event);
+        } finally {
+            announce();
+        }
+    }
+
+    /** 每 5 秒报一次诊断：为什么一块都没画、画了多少块、被遮挡剔掉多少块。 */
+    private static void announce() {
+        long now = System.nanoTime();
+        if (now - lastAnnounceNanos < 5_000_000_000L) {
+            return;
+        }
+        lastAnnounceNanos = now;
+        WorldBoxMod.LOGGER.info(
+                "worldbox 名牌诊断: 模式 {}，牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（遮挡剔除 {} 块）{}", mode,
+                lastPlates, lastCandidates, lastDrawn, lastOccluded, lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
+    }
+
+    private static void reason(String text) {
+        lastReason = text;
+    }
+
+    private static void draw(RenderLevelStageEvent event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            reason("不在沙盘维度");
+            reset();
+            return;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            reason("还没收到模拟快照");
+            reset();
+            return;
+        }
+        if (!snapshot.labels()) {
+            reason("名牌开关关着（/worldbox ui labels on）");
+            reset();
+            return;
+        }
+        ScreenProjector.Camera projectionCamera = SandboxInputHandler.camera(minecraft);
+        if (projectionCamera == null) {
+            reason("相机没就绪");
+            reset();
+            return;
+        }
+
+        Camera camera = event.getCamera();
+        Vec3 cameraPos = camera.getPosition();
+        Vector3f look = camera.getLookVector();
+        double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
+        mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
+        double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
+        frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
+
+        List<Plate> plates = collect(snapshot);
+        lastPlates = plates.size();
+        if (plates.isEmpty()) {
+            reason("快照里没有城也没有军队");
+            lastDrawn = 0;
+            lastOccluded = 0;
+            return;
+        }
+
+        List<NameplateLayout.Candidate> candidates = new ArrayList<>(plates.size());
+        Map<Integer, Double> distances = new LinkedHashMap<>();
+        StringBuilder detail = new StringBuilder();
+        for (Plate plate : plates) {
+            double distance = Math.sqrt(sq(plate.x() - cameraPos.x) + sq(plate.y() - cameraPos.y)
+                    + sq(plate.z() - cameraPos.z));
+            distances.put(key(plate), distance);
+            int rank = plate.kind() == KIND_CITY ? plate.population() : plate.troops();
+            ScreenProjector.Projected projected = ScreenProjector.project(projectionCamera, plate.x(),
+                    plate.y(), plate.z());
+            if (detail.length() < 240) {
+                detail.append(' ').append(plate.kind() == KIND_CITY ? "城" : "军").append(plate.id())
+                        .append(",世界 ").append(Math.round(plate.x())).append('/')
+                        .append(Math.round(plate.y())).append('/').append(Math.round(plate.z()))
+                        .append(",距 ").append(Math.round(distance))
+                        .append(",屏幕 ").append(projected == null ? "背后"
+                                : Math.round(projected.screenX()) + "/" + Math.round(projected.screenY()));
+            }
+            candidates.add(new NameplateLayout.Candidate(plate.kind(), plate.id(), distance, rank,
+                    plate.selected(), onScreen(projectionCamera, plate)));
+        }
+        lastDetail = detail.toString();
+        List<NameplateLayout.Candidate> chosen = NameplateLayout.choose(candidates, mode);
+        lastCandidates = chosen.size();
+        if (chosen.isEmpty()) {
+            reason("候选全被剔掉（屏幕外或超出视距）");
+            lastDrawn = 0;
+            return;
+        }
+
+        Map<Integer, Plate> byKey = new HashMap<>();
+        for (Plate plate : plates) {
+            byKey.put(key(plate), plate);
+        }
+
+        List<Job> jobs = new ArrayList<>(chosen.size());
+        int occluded = 0;
+        for (NameplateLayout.Candidate candidate : chosen) {
+            Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
+            if (plate == null) {
+                continue;
+            }
+            if (!plate.selected() && isOccluded(minecraft, cameraPos, plate)) {
+                occluded++;
+                continue;
+            }
+            double distance = distances.getOrDefault(key(plate), candidate.distance());
+            jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
+                    .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
+                            (float) (plate.z() - cameraPos.z))));
+        }
+        lastDrawn = jobs.size();
+        lastOccluded = occluded;
+        if (jobs.isEmpty()) {
+            return;
+        }
+        lastReason = "";
+
+        Vector3f left = camera.getLeftVector();
+        Vector3f up = camera.getUpVector();
+        Vector3f right = new Vector3f(-left.x(), -left.y(), -left.z());
+        Vector3f down = new Vector3f(-up.x(), -up.y(), -up.z());
+        MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
+        Font font = minecraft.font;
+
+        RenderType solid = solidType(false);
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        RenderSystem.disableCull();
+        // 牌面内部不写深度：底色 / 头像 / 文字三层靠绘制顺序叠，写深度会自己咬自己
+        RenderSystem.depthMask(false);
+        try {
+            for (Job job : jobs) {
+                if (!job.plate().selected()) {
+                    drawBackdrop(buffer, job, right, down, snapshot, solid);
+                }
+            }
+            buffer.endBatch(solid);
+
+            for (Job job : jobs) {
+                if (!job.plate().selected()) {
+                    drawAvatar(buffer, job, minecraft, right, down);
+                    drawIcons(buffer, job, right, down);
+                }
+            }
+            buffer.endBatch();
+
+            for (Job job : jobs) {
+                if (!job.plate().selected()) {
+                    drawText(font, buffer, job, right, down, Font.DisplayMode.NORMAL);
+                }
+            }
+            buffer.endBatch();
+
+            drawSelected(minecraft, buffer, font, jobs, right, down, snapshot);
+        } finally {
+            buffer.endBatch();
+            RenderSystem.depthMask(true);
+            RenderSystem.enableCull();
+            RenderSystem.disableBlend();
+        }
+    }
+
+    /** 选中的那块：关深度测试，穿透地形画在最上层（工单 §3.6）。 */
+    private static void drawSelected(Minecraft minecraft, MultiBufferSource.BufferSource buffer, Font font,
+            List<Job> jobs, Vector3f right, Vector3f down, SimSnapshot snapshot) {
+        Job selected = null;
+        for (Job job : jobs) {
+            if (job.plate().selected()) {
+                selected = job;
+            }
+        }
+        if (selected == null) {
+            return;
+        }
+        RenderType solid = solidType(true);
+        RenderSystem.disableDepthTest();
+        RenderSystem.depthMask(false);
+        try {
+            drawBackdrop(buffer, selected, right, down, snapshot, solid);
+            buffer.endBatch(solid);
+            drawAvatar(buffer, selected, minecraft, right, down);
+            drawIcons(buffer, selected, right, down);
+            buffer.endBatch();
+            drawText(font, buffer, selected, right, down, Font.DisplayMode.SEE_THROUGH);
+            buffer.endBatch();
+        } finally {
+            RenderSystem.depthMask(true);
+            RenderSystem.enableDepthTest();
+        }
+    }
+
+    // ---------------------------------------------------------------- 三层绘制
+
+    private static void drawBackdrop(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
+            Vector3f down, SimSnapshot snapshot, RenderType type) {
+        Matrix4f matrix = transform(job, right, down, 0F);
+        int argb = snapshot.polityColor(job.plate().polityId());
+        int body = darken(argb, BG_ALPHA);
+        int accent = 0xFF000000 | (argb & 0x00FFFFFF);
+        VertexConsumer quads = buffer.getBuffer(type);
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        quad(quads, matrix, -hw, -hh, hw, hh, body);
+        // 黑色渐变：越往下越暗，两档叠出来（工单 §3.5）
+        quad(quads, matrix, -hw, hh / 3F, hw, hh * 2F / 3F, 0x3A000000);
+        quad(quads, matrix, -hw, hh * 2F / 3F, hw, hh, 0x66000000);
+        // 顶边王国色亮条
+        quad(quads, matrix, -hw, -hh, hw, -hh + 2F, accent);
+        if (job.plate().selected()) {
+            border(quads, matrix, -hw, -hh, hw, hh, 2.2F, 0xFFFFD24A);
+            border(quads, matrix, -hw + 2.8F, -hh + 2.8F, hw - 2.8F, hh - 2.8F, 0.8F, 0xCCFFFFFF);
+        } else {
+            border(quads, matrix, -hw, -hh, hw, hh, 1.0F, 0xE6FFFFFF);
+        }
+        // 头像框
+        quad(quads, matrix, -hw + AVATAR_X - 1F, -hh + AVATAR_Y - 1F,
+                -hw + AVATAR_X + AVATAR_SIZE + 1F, -hh + AVATAR_Y + AVATAR_SIZE + 1F, 0xCC000000);
+    }
+
+    private static void drawAvatar(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
+            Vector3f right, Vector3f down) {
+        Avatar avatar = avatar(minecraft, job.plate());
+        if (avatar == null) {
+            return;
+        }
+        boolean through = job.plate().selected();
+        Matrix4f matrix = transform(job, right, down, 0.06F);
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        float x0 = -hw + AVATAR_X;
+        float y0 = -hh + AVATAR_Y;
+        float x1 = x0 + AVATAR_SIZE;
+        float y1 = y0 + AVATAR_SIZE;
+        textured(buffer, avatar.texture(), through, matrix, x0, y0, x1, y1,
+                avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
+        if (avatar.overlay() != null) {
+            textured(buffer, avatar.overlay(), through, matrix, x0, y0, x1, y1,
+                    avatar.ou0(), avatar.ov0(), avatar.ou1(), avatar.ov1(), 0xFFFFFFFF);
+        }
+        if (job.plate().capital()) {
+            // 首都：头像左上角挂皇冠（工单 §3.5）
+            icon(buffer, ICON_CROWN, through, matrix, x0 - 2F, y0 - 6F, 11F, 0xFFFFFFFF);
+        }
+    }
+
+    private static void drawIcons(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
+            Vector3f down) {
+        Matrix4f matrix = transform(job, right, down, 0.06F);
+        Plate plate = job.plate();
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        boolean through = plate.selected();
+        icon(buffer, ICON_POPULATION, through, matrix,
+                -hw + POP_ICON_X, -hh + POP_ICON_Y, POP_ICON, 0xFF9FD4FF);
+        icon(buffer, ICON_TROOPS, through, matrix,
+                -hw + ROW2_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFEDEDED);
+        if (hasTarget(plate)) {
+            icon(buffer, ICON_TARGET, through, matrix,
+                    -hw + TARGET_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFFFFFFF);
+        }
+        drawAllyMosaic(buffer, job, minecraft(), right, down, matrix);
+    }
+
+    private static void drawText(Font font, MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
+            Vector3f down, Font.DisplayMode displayMode) {
+        Matrix4f matrix = transform(job, right, down, 0.10F);
+        Plate plate = job.plate();
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        String name = font.plainSubstrByWidth(plate.name(), NAME_MAX_WIDTH);
+        font.drawInBatch(name, -hw + NAME_X, -hh + NAME_Y, COLOR_TEXT, false, matrix, buffer,
+                displayMode, 0, FULL_BRIGHT);
+        font.drawInBatch(Integer.toString(plate.population()), -hw + POP_TEXT_X, -hh + POP_TEXT_Y,
+                COLOR_TEXT, false, matrix, buffer, displayMode, 0, FULL_BRIGHT);
+        // 第二行小字（0.75 倍）：兵力 + 目标城
+        Matrix4f small = new Matrix4f(matrix).scale(ROW2_SCALE);
+        float s = 1F / ROW2_SCALE;
+        font.drawInBatch(Integer.toString(plate.troops()), (-hw + ROW2_TEXT_X) * s,
+                (-hh + ROW2_TEXT_Y) * s, COLOR_TEXT_DIM, false, small, buffer, displayMode, 0, FULL_BRIGHT);
+        if (hasTarget(plate)) {
+            String target = font.plainSubstrByWidth(plate.targetName(), 38);
+            font.drawInBatch(target, (-hw + TARGET_TEXT_X) * s, (-hh + ROW2_TEXT_Y) * s,
+                    COLOR_TEXT_DIM, false, small, buffer, displayMode, 0, FULL_BRIGHT);
+        }
+    }
+
+    /** 同盟成员头像拼图：平分牌面第二行右侧（工单 §3.5）。 */
+    private static void drawAllyMosaic(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
+            Vector3f right, Vector3f down, Matrix4f matrix) {
+        List<String> uuids = job.plate().allyUuids();
+        if (uuids.isEmpty()) {
+            return;
+        }
+        int count = Math.min(uuids.size(), MAX_ALLY_CELLS);
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        float startX = hw - 4F - count * ALLY_CELL;
+        boolean through = job.plate().selected();
+        for (int i = 0; i < count; i++) {
+            Avatar avatar = playerAvatar(minecraft, uuids.get(i));
+            float x0 = startX + i * ALLY_CELL;
+            float y0 = -hh + ALLY_Y;
+            textured(buffer, avatar.texture(), through, matrix, x0, y0,
+                    x0 + ALLY_CELL - 1F, y0 + ALLY_CELL - 1F,
+                    avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
+        }
+    }
+
+    // ---------------------------------------------------------------- 数据
+
+    private static List<Plate> collect(SimSnapshot snapshot) {
+        Map<Integer, SimSnapshot.PolityInfo> polities = new HashMap<>();
+        for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
+            polities.put(polity.id(), polity);
+        }
+        Map<Integer, String> cityNames = new HashMap<>();
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            cityNames.put(city.id(), city.name());
+        }
+        int selectedKind = SimClientState.selectedKind();
+        int selectedId = SimClientState.selectedId();
+
+        List<Plate> plates = new ArrayList<>(snapshot.cities().size() + snapshot.armies().size());
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            SimSnapshot.PolityInfo polity = polities.get(city.polityId());
+            double y = surfaceY(city.x(), city.z()) + LIFT;
+            boolean selected = selectedKind == SimSnapshot.SELECT_CITY && selectedId == city.id();
+            boolean capital = polity != null && polity.capitalCityId() == city.id();
+            plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(), race(polity),
+                    ownerUuid(polity), allyUuids(polities, polity), city.population(), city.troops(), null,
+                    capital, selected, city.x() + 0.5, y, city.z() + 0.5));
+        }
+        if (snapshot.armiesOn()) {
+            for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
+                SimSnapshot.PolityInfo polity = polities.get(army.polityId());
+                double x = SimClientState.armyX(army.id());
+                double z = SimClientState.armyZ(army.id());
+                double y = surfaceY((int) Math.floor(x), (int) Math.floor(z)) + LIFT;
+                boolean selected = selectedKind == SimSnapshot.SELECT_ARMY && selectedId == army.id();
+                String target = army.targetCityId() == 0 ? null : cityNames.get(army.targetCityId());
+                plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), "军队 " + army.id(), race(polity),
+                        ownerUuid(polity), allyUuids(polities, polity), army.strength(), army.strength(),
+                        target, false, selected, x, y, z));
+            }
+        }
+        return plates;
+    }
+
+    private static String race(SimSnapshot.PolityInfo polity) {
+        return polity == null ? SimSnapshot.PolityInfo.DEFAULT_RACE : polity.race();
+    }
+
+    private static String ownerUuid(SimSnapshot.PolityInfo polity) {
+        return polity == null ? "" : polity.playerUuid();
+    }
+
+    private static List<String> allyUuids(Map<Integer, SimSnapshot.PolityInfo> polities,
+            SimSnapshot.PolityInfo self) {
+        if (self == null) {
+            return List.of();
+        }
+        List<String> uuids = new ArrayList<>();
+        if (!self.playerUuid().isBlank()) {
+            uuids.add(self.playerUuid());
+        }
+        for (int allyId : self.allyPolityIds()) {
+            SimSnapshot.PolityInfo ally = polities.get(allyId);
+            if (ally != null && !ally.playerUuid().isBlank() && !uuids.contains(ally.playerUuid())) {
+                uuids.add(ally.playerUuid());
+            }
+        }
+        // 只有自己（= 没盟）就不占牌面位置
+        return uuids.size() > 1 ? uuids : List.of();
+    }
+
+    private static boolean hasTarget(Plate plate) {
+        return plate.targetName() != null && !plate.targetName().isBlank();
+    }
+
+    private static double surfaceY(int x, int z) {
+        int groundY = FarTerrainClient.surfaceYAt(x, z);
+        return groundY < 0 ? TerritoryClaim.FALLBACK_Y : groundY;
+    }
+
+    // ---------------------------------------------------------------- 遮挡
+
+    private static boolean isOccluded(Minecraft minecraft, Vec3 cameraPos, Plate plate) {
+        long camera = cameraCell(cameraPos.x, cameraPos.y, cameraPos.z);
+        long position = cameraCell(plate.x(), plate.y(), plate.z());
+        int plateKey = key(plate);
+        Occlusion cached = OCCLUSION.get(plateKey);
+        if (cached != null && cached.cameraCell() == camera && cached.plateCell() == position) {
+            return cached.occluded();
+        }
+        boolean occluded = mode == NameplateLayout.Mode.ORTHO
+                ? occludedByHeightmap(cameraPos, plate)
+                : occludedByBlocks(minecraft, cameraPos, plate);
+        OCCLUSION.put(plateKey, new Occlusion(camera, position, occluded));
+        return occluded;
+    }
+
+    /** 正俯视时用高度图射线（工单 §3.6）：几百格开外的 level.clip 又慢又打不到远地形。 */
+    private static boolean occludedByHeightmap(Vec3 cameraPos, Plate plate) {
+        Vec3 target = new Vec3(plate.x(), plate.y(), plate.z());
+        Vec3 delta = target.subtract(cameraPos);
+        double length = delta.length();
+        if (length < 1.0E-4) {
+            return false;
+        }
+        int steps = (int) Math.ceil(length / 2.0);
+        for (int i = 2; i < steps - 1; i++) {
+            double t = i / (double) steps;
+            double x = cameraPos.x + delta.x * t;
+            double y = cameraPos.y + delta.y * t;
+            double z = cameraPos.z + delta.z * t;
+            int ground = FarTerrainClient.surfaceYAt((int) Math.floor(x), (int) Math.floor(z));
+            if (ground > 0 && ground + 1.5 > y) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean occludedByBlocks(Minecraft minecraft, Vec3 cameraPos, Plate plate) {
+        if (minecraft.level == null) {
+            return false;
+        }
+        LocalPlayer player = minecraft.player;
+        Vec3 target = new Vec3(plate.x(), plate.y(), plate.z());
+        BlockHitResult hit = minecraft.level.clip(
+                new ClipContext(cameraPos, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
+        if (hit.getType() != HitResult.Type.BLOCK) {
+            return false;
+        }
+        // 留 2 格的余量：牌子自己贴着地面，别把脚下的方块算成遮挡
+        return hit.getLocation().distanceToSqr(cameraPos) < target.distanceToSqr(cameraPos) - 4.0;
+    }
+
+    private static long cameraCell(double x, double y, double z) {
+        long cx = (long) Math.floor(x / 8.0);
+        long cy = (long) Math.floor(y / 8.0);
+        long cz = (long) Math.floor(z / 8.0);
+        return (cx * 73856093L) ^ (cy * 19349663L) ^ (cz * 83492791L);
+    }
+
+    // ---------------------------------------------------------------- 几何
+
+    private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
+        float wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
+        Vector3f normal = new Vector3f(down).cross(right);
+        normal.normalize();
+        // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
+        Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
+        return new Matrix4f(job.origin()).mul(basis).translate(0F, 0F, localZ);
+    }
+
+    private static void quad(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
+            int argb) {
+        consumer.addVertex(matrix, x0, y0, 0F).setColor(argb);
+        consumer.addVertex(matrix, x0, y1, 0F).setColor(argb);
+        consumer.addVertex(matrix, x1, y1, 0F).setColor(argb);
+        consumer.addVertex(matrix, x1, y0, 0F).setColor(argb);
+    }
+
+    private static void border(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
+            float width, int argb) {
+        quad(consumer, matrix, x0, y0, x1, y0 + width, argb);
+        quad(consumer, matrix, x0, y1 - width, x1, y1, argb);
+        quad(consumer, matrix, x0, y0, x0 + width, y1, argb);
+        quad(consumer, matrix, x1 - width, y0, x1, y1, argb);
+    }
+
+    private static void icon(MultiBufferSource.BufferSource buffer, ResourceLocation icon, boolean seeThrough,
+            Matrix4f matrix, float x, float y, float size, int tint) {
+        textured(buffer, icon, seeThrough, matrix, x, y, x + size, y + size, 0F, 0F, 1F, 1F, tint);
+    }
+
+    private static void textured(MultiBufferSource.BufferSource buffer, ResourceLocation texture,
+            boolean seeThrough, Matrix4f matrix, float x0, float y0, float x1, float y1,
+            float u0, float v0, float u1, float v1, int tint) {
+        VertexConsumer consumer = buffer.getBuffer(texturedType(texture, seeThrough));
+        consumer.addVertex(matrix, x0, y0, 0F).setColor(tint).setUv(u0, v0).setLight(FULL_BRIGHT);
+        consumer.addVertex(matrix, x0, y1, 0F).setColor(tint).setUv(u0, v1).setLight(FULL_BRIGHT);
+        consumer.addVertex(matrix, x1, y1, 0F).setColor(tint).setUv(u1, v1).setLight(FULL_BRIGHT);
+        consumer.addVertex(matrix, x1, y0, 0F).setColor(tint).setUv(u1, v0).setLight(FULL_BRIGHT);
+    }
+
+    /**
+     * 贴图四边形用的渲染类型：原版 {@code RenderType.text} 那套贴图状态（blur=false、mipmap=false，
+     * 即最近邻采样）+ 不剔除背面 + 不写深度（牌面内部靠 z 顺序叠，写深度会互相打架）。
+     */
+    private static RenderType texturedType(ResourceLocation texture, boolean seeThrough) {
+        return TYPE_CACHE.computeIfAbsent(new TypeKey(texture, seeThrough), key -> RenderType.create(
+                "worldbox_plate",
+                DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                VertexFormat.Mode.QUADS,
+                8192,
+                false,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RenderStateShard.RENDERTYPE_TEXT_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(key.texture(), false, false))
+                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .setDepthTestState(key.seeThrough() ? RenderStateShard.NO_DEPTH_TEST
+                                : RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .createCompositeState(false)));
+    }
+
+    /**
+     * 纯色四边形用的渲染类型：顶点格式同 {@link RenderType#debugQuads()}，但
+     * <b>只写颜色不写深度</b>——牌面里的三层靠绘制顺序叠，写深度会把后面的层挡住。
+     */
+    private static RenderType solidType(boolean seeThrough) {
+        return TYPE_CACHE.computeIfAbsent(new TypeKey(null, seeThrough), key -> RenderType.create(
+                "worldbox_plate_solid",
+                DefaultVertexFormat.POSITION_COLOR,
+                VertexFormat.Mode.QUADS,
+                8192,
+                false,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RenderStateShard.POSITION_COLOR_SHADER)
+                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .setDepthTestState(key.seeThrough() ? RenderStateShard.NO_DEPTH_TEST
+                                : RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .createCompositeState(false)));
+    }
+
+    // ---------------------------------------------------------------- 头像
+
+    private static Avatar avatar(Minecraft minecraft, Plate plate) {
+        String race = plate.race() == null ? SimSnapshot.PolityInfo.DEFAULT_RACE : plate.race();
+        if (!SimSnapshot.PolityInfo.DEFAULT_RACE.equals(race)) {
+            ResourceLocation texture = RaceProfiles.entityTexture(race);
+            if (texture != null) {
+                int[] size = textureSize(minecraft, texture);
+                int[] face = RaceProfiles.faceWindow(race);
+                return new Avatar(texture,
+                        face[0] / (float) size[0], face[1] / (float) size[1],
+                        (face[0] + face[2]) / (float) size[0], (face[1] + face[3]) / (float) size[1],
+                        null, 0F, 0F, 0F, 0F);
+            }
+        }
+        return playerAvatar(minecraft, plate.playerUuid());
+    }
+
+    private static Avatar playerAvatar(Minecraft minecraft, String uuid) {
+        ResourceLocation texture = null;
+        if (uuid != null && !uuid.isBlank()) {
+            try {
+                UUID id = UUID.fromString(uuid);
+                if (minecraft.getConnection() != null) {
+                    PlayerInfo info = minecraft.getConnection().getPlayerInfo(id);
+                    if (info != null) {
+                        PlayerSkin skin = info.getSkin();
+                        if (skin != null) {
+                            texture = skin.texture();
+                        }
+                    }
+                }
+                if (texture == null) {
+                    texture = DefaultPlayerSkin.get(id).texture();
+                }
+            } catch (IllegalArgumentException ignored) {
+                texture = null;
+            }
+        }
+        if (texture == null) {
+            texture = DefaultPlayerSkin.getDefaultTexture();
+        }
+        int[] size = textureSize(minecraft, texture);
+        // 64 高的皮肤才有第二层（帽子/头发，贴图 40,8 起 8×8）
+        boolean overlay = size[1] >= 64;
+        return new Avatar(texture, 8F / size[0], 8F / size[1], 16F / size[0], 16F / size[1],
+                overlay ? texture : null,
+                overlay ? 40F / size[0] : 0F, overlay ? 8F / size[1] : 0F,
+                overlay ? 48F / size[0] : 0F, overlay ? 16F / size[1] : 0F);
+    }
+
+    private static int[] textureSize(Minecraft minecraft, ResourceLocation texture) {
+        int[] cached = TEXTURE_SIZE.get(texture);
+        if (cached != null) {
+            return cached;
+        }
+        int[] size = {64, 64};
+        Optional<Resource> optional = minecraft.getResourceManager().getResource(texture);
+        if (optional.isPresent()) {
+            try (InputStream stream = optional.get().open();
+                    NativeImage image = NativeImage.read(stream)) {
+                size = new int[] {image.getWidth(), image.getHeight()};
+            } catch (Exception ignored) {
+                // 读不到就当 64×64
+            }
+        }
+        TEXTURE_SIZE.put(texture, size);
+        return size;
+    }
+
+    // ---------------------------------------------------------------- 杂项
+
+    private static int key(Plate plate) {
+        return key(plate.kind(), plate.id());
+    }
+
+    private static int key(int kind, int id) {
+        return (kind << 24) | (id & 0xFFFFFF);
+    }
+
+    private static boolean onScreen(ScreenProjector.Camera camera, Plate plate) {
+        ScreenProjector.Projected projected = ScreenProjector.project(camera, plate.x(), plate.y(), plate.z());
+        if (projected == null) {
+            return false;
+        }
+        double marginX = PLATE_W * 0.5;
+        double marginY = PLATE_H * 0.5;
+        return projected.screenX() >= -marginX && projected.screenX() <= camera.screenWidth() + marginX
+                && projected.screenY() >= -marginY && projected.screenY() <= camera.screenHeight() + marginY;
+    }
+
+    private static Minecraft minecraft() {
+        return Minecraft.getInstance();
+    }
+
+    /** 王国色压到 25% 亮度当牌底（工单 §3.5）。 */
+    private static int darken(int argb, int alpha) {
+        int r = (int) (((argb >> 16) & 0xFF) * 0.25F);
+        int g = (int) (((argb >> 8) & 0xFF) * 0.25F);
+        int b = (int) ((argb & 0xFF) * 0.25F);
+        return (alpha << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static double sq(double value) {
+        return value * value;
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return value < min ? min : Math.min(value, max);
+    }
+
+    private static ResourceLocation icon(String name) {
+        return ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "textures/gui/icons/" + name + ".png");
+    }
+
+    private static void reset() {
+        lastDrawn = 0;
+        lastOccluded = 0;
+        lastPlates = 0;
+        lastCandidates = 0;
+        OCCLUSION.clear();
+        mode = NameplateLayout.Mode.PERSPECTIVE;
+    }
+
+    public static int lastDrawn() {
+        return lastDrawn;
+    }
+
+    public static int lastOccluded() {
+        return lastOccluded;
+    }
+
+    public static NameplateLayout.Mode mode() {
+        return mode;
+    }
+}

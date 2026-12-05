@@ -1,0 +1,159 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+
+import com.sighs.apricityui.loader.ClientLoader;
+
+import net.neoforged.fml.loading.FMLPaths;
+
+import com.yumo233.worldbox.WorldBoxMod;
+
+/**
+ * 把 jar 里的 AUI 页面、图标、种族数据释放到 {@code <gameDir>/apricity/worldbox/}（工单 §2）。
+ *
+ * <p>抄的是 yumoai 的 {@code YumoAiRuntime#extractPages()}：先比 {@code version.txt}，
+ * 版本变了或缺文件才重拷；每个文件先写 {@code .tmp} 再原子替换，不会留下半个文件。</p>
+ *
+ * <p>图标只存一份：{@code assets/worldbox/textures/gui/icons/*.png} 既是 MC 纹理管理器给
+ * 世界名牌加载的图，也在这里复制成 AUI 页面能 {@code <img src>} 的文件。</p>
+ */
+public final class HudResources {
+
+    /** 改了页面/图标就要 +1，客户端下次启动会重拷。 */
+    public static final String UI_VERSION = "1";
+
+    private static final String VERSION_FILE = "version.txt";
+    private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
+    private static final String APRICITY_ROOT = "apricity/worldbox/";
+
+    /** 页面（相对 {@code apricity/worldbox/hud/}）。 */
+    private static final List<String> UI_FILES = List.of(
+            "status.html",
+            "selection.html",
+            "hud.css",
+            VERSION_FILE);
+
+    /** AUI 页面里用到的图标名（图源是 assets 里的同一批 PNG）。 */
+    private static final List<String> ICON_NAMES = List.of(
+            "day", "speed", "city", "army", "clock", "population", "food", "happiness",
+            "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally");
+
+    /** 种族数据（相对 {@code apricity/worldbox/races/}）。 */
+    private static final List<String> RACE_FILES = List.of("human.json", "zombie.json", "skeleton.json",
+            "pillager.json");
+
+    private static boolean extracted;
+
+    private HudResources() {}
+
+    public static Path root() {
+        return FMLPaths.GAMEDIR.get().resolve(APRICITY_ROOT);
+    }
+
+    public static Path racesDirectory() {
+        return root().resolve("races");
+    }
+
+    public static Path iconsDirectory() {
+        return root().resolve("icons");
+    }
+
+    /**
+     * 释放资源。返回 true 表示写过文件，调用方要 {@link ClientLoader#reloadResources()}。
+     * 每个客户端进程只干一次。
+     */
+    public static boolean ensureExtracted() {
+        if (extracted) {
+            return false;
+        }
+        extracted = true;
+        Path root = root();
+        boolean changed = false;
+        try {
+            Files.createDirectories(root.resolve("hud"));
+            Files.createDirectories(iconsDirectory());
+            Files.createDirectories(racesDirectory());
+            Path hudDirectory = root.resolve("hud");
+            String wanted = UI_VERSION;
+            String current = readString(root.resolve(VERSION_FILE));
+            boolean refresh = !wanted.equals(current);
+            if (!refresh) {
+                for (String file : UI_FILES) {
+                    if (!Files.isRegularFile(hudDirectory.resolve(file))) {
+                        refresh = true;
+                        break;
+                    }
+                }
+            }
+            if (refresh) {
+                for (String file : UI_FILES) {
+                    if (VERSION_FILE.equals(file)) {
+                        continue;
+                    }
+                    changed |= copyClasspath(JAR_UI_PREFIX + file, hudDirectory.resolve(file));
+                }
+                changed |= writeString(hudDirectory.resolve(VERSION_FILE), wanted);
+            }
+            for (String name : ICON_NAMES) {
+                changed |= copyClasspath("assets/worldbox/textures/gui/icons/" + name + ".png",
+                        iconsDirectory().resolve(name + ".png"));
+            }
+            for (String file : RACE_FILES) {
+                changed |= copyClasspath("worldbox/races/" + file, racesDirectory().resolve(file));
+            }
+        } catch (IOException exception) {
+            WorldBoxMod.LOGGER.warn("worldbox AUI 资源释放失败", exception);
+            return false;
+        }
+        return changed;
+    }
+
+    /** 从 jar（classpath）里读文本；读不到返回空串。 */
+    private static String readString(Path path) {
+        try {
+            return Files.isRegularFile(path) ? Files.readString(path) : "";
+        } catch (IOException exception) {
+            return "";
+        }
+    }
+
+    private static boolean writeString(Path path, String text) throws IOException {
+        Path tmp = path.resolveSibling(path.getFileName() + ".tmp");
+        Files.writeString(tmp, text);
+        Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
+        return true;
+    }
+
+    /** 拷一个 classpath 资源，内容一样就跳过。 */
+    private static boolean copyClasspath(String resource, Path target) throws IOException {
+        if (Files.isRegularFile(target) && Files.size(target) > 0 && sameAsClasspath(resource, target)) {
+            return false;
+        }
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
+        try (InputStream stream = HudResources.class.getClassLoader().getResourceAsStream(resource)) {
+            if (stream == null) {
+                WorldBoxMod.LOGGER.warn("worldbox AUI 资源缺失: {}", resource);
+                return false;
+            }
+            Files.copy(stream, tmp, StandardCopyOption.REPLACE_EXISTING);
+        }
+        Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+        return true;
+    }
+
+    private static boolean sameAsClasspath(String resource, Path target) {
+        try (InputStream stream = HudResources.class.getClassLoader().getResourceAsStream(resource)) {
+            if (stream == null) {
+                return false;
+            }
+            return java.util.Arrays.equals(stream.readAllBytes(), Files.readAllBytes(target));
+        } catch (IOException exception) {
+            return false;
+        }
+    }
+}

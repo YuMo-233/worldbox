@@ -108,6 +108,12 @@ public final class SandboxSim implements SimView, SimControl {
     /** 玩家王国 id，0 表示还没定。AI 之间才会自动宣战，玩家王国默认不被打。 */
     private int playerPolityId;
 
+    /**
+     * 每个玩家 UUID 名下的王国 id（Item 65 只加字段，不参与任何模拟决策）。
+     * 名牌要按玩家 UUID 拉皮肤，多人时各自有各自的国，不能只有 {@link #playerPolityId} 一个。
+     */
+    private final Map<String, Integer> playerPolities = new LinkedHashMap<>();
+
     /** 上一次自动推进的系统时刻（毫秒），只给界面倒计时用，不参与任何决策。 */
     private long lastAdvanceMillis = System.currentTimeMillis();
 
@@ -533,6 +539,35 @@ public final class SandboxSim implements SimView, SimControl {
             throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
         }
         this.playerPolityId = polityId;
+    }
+
+    /**
+     * 这个玩家 UUID 名下的王国 id，0 表示还没有。
+     *
+     * <p>Item 65 加的只读查询：名牌拿它去找玩家皮肤，模拟逻辑不看它。</p>
+     */
+    public int playerPolityId(String playerUuid) {
+        if (playerUuid == null || playerUuid.isBlank()) {
+            return 0;
+        }
+        Integer id = playerPolities.get(playerUuid);
+        return id == null ? 0 : id;
+    }
+
+    /**
+     * 把这个王国记到某个玩家 UUID 名下，同时把王国自己的 {@code playerUuid} 写上，
+     * 这样快照里的王国就带着「哪块皮肤」。不改变 {@link #playerPolityId()}。
+     */
+    public void bindPlayerPolity(String playerUuid, int polityId) {
+        if (playerUuid == null || playerUuid.isBlank()) {
+            return;
+        }
+        Polity polity = polities.get(polityId);
+        if (polity == null) {
+            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
+        }
+        playerPolities.put(playerUuid, polityId);
+        polity.playerUuid = playerUuid;
     }
 
     /** 新城间距（格），契约要求做成配置项。 */

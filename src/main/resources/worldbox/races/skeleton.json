@@ -1,0 +1,8 @@
+{
+  "id": "skeleton",
+  "name": "骷髅",
+  "avatar": "entity",
+  "texture": "minecraft:textures/entity/skeleton/skeleton.png",
+  "face": [8, 8, 8, 8],
+  "tint": "FFFFFFFF"
+}
