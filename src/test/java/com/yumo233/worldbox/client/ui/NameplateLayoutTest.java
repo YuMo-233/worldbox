@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /** {@link NameplateLayout} 的纯数学部分：模式滞回、牌面尺寸、120 块取舍。 */
 class NameplateLayoutTest {
@@ -98,5 +100,31 @@ class NameplateLayoutTest {
         assertEquals(2, chosen.get(0).id());
         assertEquals(3, chosen.get(1).id());
         assertEquals(1, chosen.get(2).id());
+    }
+
+    /**
+     * 基向量必须落在矩阵的列上：local(1,0,0) → right、local(0,1,0) → down、local(0,0,1) → normal。
+     *
+     * <p>用一组斜的基（相机带偏航 + 俯仰时的样子），而不是 (1,0,0)/(0,1,0)/(0,0,1)：
+     * 只有斜着才照得出「把列填成行」的转置错误——正俯视时两者恰好等价，看着像没毛病。</p>
+     */
+    @Test
+    void basisMatrixPutsAxisVectorsInColumns() {
+        Vector3f right = new Vector3f(0.8F, 0.0F, 0.6F);
+        Vector3f down = new Vector3f(-0.36F, -0.8F, 0.48F);
+        Vector3f normal = new Vector3f(down).cross(right).normalize();
+        float scale = 0.05F;
+
+        Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, scale);
+
+        assertVectorEquals(new Vector3f(right).mul(scale), basis.transformPosition(new Vector3f(1F, 0F, 0F)));
+        assertVectorEquals(new Vector3f(down).mul(scale), basis.transformPosition(new Vector3f(0F, 1F, 0F)));
+        assertVectorEquals(new Vector3f(normal).mul(scale), basis.transformPosition(new Vector3f(0F, 0F, 1F)));
+    }
+
+    private static void assertVectorEquals(Vector3f expected, Vector3f actual) {
+        assertEquals((double) expected.x, (double) actual.x, 1.0E-5, "x");
+        assertEquals((double) expected.y, (double) actual.y, 1.0E-5, "y");
+        assertEquals((double) expected.z, (double) actual.z, 1.0E-5, "z");
     }
 }

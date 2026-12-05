@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+
 /**
- * 名牌的纯数学部分：两套朝向怎么切、牌面多大、谁能上屏。
+ * 名牌的纯数学部分：两套朝向怎么切、牌面多大、谁能上屏、基向量怎么摆进 4×4 矩阵。
  *
  * <p>这个类<b>不 import 任何 net.minecraft</b>，JUnit 直接 new 出来测。真正画几何的是
  * {@link NameplateRenderer}。工单 §3.2 / §3.3 / §3.4 的规矩都落在这里，改数值只改这一个文件。</p>
@@ -86,6 +89,26 @@ public final class NameplateLayout {
             return 1.0;
         }
         return 2.0 * REFERENCE_DISTANCE * tanHalfFovY / framebufferHeight * SCREEN_SCALE;
+    }
+
+    /**
+     * 把「右 / 下 / 法线 + 每像素世界尺寸」拼成 4×4 矩阵：列 0 = right、列 1 = down、列 2 = normal，
+     * 三个基向量都乘上 {@code scale}（每牌面像素多少格）。
+     *
+     * <p>于是 local(1,0,0) 落在 right 方向、local(0,1,0) 落在 down 方向、local(0,0,1) 落在 normal 方向，
+     * 牌面就是 132×34 个像素的横牌，跟着相机转。</p>
+     *
+     * <p><b>坑：</b>{@code Matrix4f(m00, m01, m02, m03, m10, ...)} 的参数是<b>按列</b>给的
+     * （m01 是「第 0 列第 1 行」，不是第一行第二列）。所以前三组参数写列 0 的 x/y/z，
+     * 也就是 right 的三个分量；写成「行」就是基向量矩阵的转置，牌面会被拧成一条斜的窄条，
+     * 而且只有在相机轴正好对齐世界轴（比如正俯视）时才看不出毛病。</p>
+     */
+    public static Matrix4f basisMatrix(Vector3f right, Vector3f down, Vector3f normal, float scale) {
+        return new Matrix4f(
+                right.x * scale, right.y * scale, right.z * scale, 0F,
+                down.x * scale, down.y * scale, down.z * scale, 0F,
+                normal.x * scale, normal.y * scale, normal.z * scale, 0F,
+                0F, 0F, 0F, 1F);
     }
 
     /** 一块待选的牌子。{@code onScreen} 由渲染器投影算好（纯数学这边不碰相机）。 */

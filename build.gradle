@@ -228,6 +228,8 @@ dependencies {
     testImplementation platform('org.junit:junit-bom:5.10.2')
     testImplementation 'org.junit.jupiter:junit-jupiter'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // 名牌基向量那段的单测要摆 4×4 矩阵；主代码本来就通过 Minecraft 拿到 joml，测试里明说一份。
+    testImplementation 'org.joml:joml:1.10.5'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime

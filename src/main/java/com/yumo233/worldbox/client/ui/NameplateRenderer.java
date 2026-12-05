@@ -621,11 +621,8 @@ public final class NameplateRenderer {
         float wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
         Vector3f normal = new Vector3f(down).cross(right);
         normal.normalize();
-        Matrix4f basis = new Matrix4f(
-                right.x * wpp, down.x * wpp, normal.x * wpp, 0F,
-                right.y * wpp, down.y * wpp, normal.y * wpp, 0F,
-                right.z * wpp, down.z * wpp, normal.z * wpp, 0F,
-                0F, 0F, 0F, 1F);
+        // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
+        Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
         return new Matrix4f(job.origin()).mul(basis).translate(0F, 0F, localZ);
     }
 
