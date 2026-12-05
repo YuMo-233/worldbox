@@ -31,9 +31,12 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.Stance;
 
 /**
  * M6「三国开局 / 选点 / 存档」的 GameTest（{@code ./gradlew runGameTestServer}）。
@@ -140,19 +143,21 @@ public class M6GameTest {
         LOGGER.info("[worldbox-gametest] M6-4 高度图对照汇总：完全一致 {}，差 1 格 {}，差更多 {}",
                 exact, offByOne, other);
 
-        // 1) 三个王国、三座城，全 tier2、人口 60
+        // 1) 三个王国、三座城，全 tier2；人口按种子算出来（M6b 起故意不等，不写死 60/61）
+        int[] expectedPopulations = SimRules.setupThreePopulations(THREE_SEED);
         List<City> cities = new ArrayList<>(sim.cities());
         if (sim.polities().size() != THREE_COUNT || cities.size() != THREE_COUNT) {
             throw new AssertionError("M6-4 应开局 3 王国 3 城，实际 " + sim.polities().size() + " 国 / "
                     + cities.size() + " 城（" + describe(sim) + "）");
         }
-        for (City city : cities) {
+        for (int i = 0; i < cities.size(); i++) {
+            City city = cities.get(i);
             if (city.tier != 2) {
                 throw new AssertionError("M6-4 城 #" + city.id + " 应为 tier2，实际 tier " + city.tier);
             }
-            if (city.population != SetupService.SETUP_POPULATION) {
-                throw new AssertionError("M6-4 城 #" + city.id + " 人口应为 "
-                        + SetupService.SETUP_POPULATION + "，实际 " + city.population);
+            if (city.population != expectedPopulations[i]) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 人口应为按种子算出的 "
+                        + expectedPopulations[i] + "，实际 " + city.population);
             }
             if (city.walls < 1) {
                 throw new AssertionError("M6-4 城 #" + city.id + " 应有墙圈，walls=" + city.walls);
@@ -414,6 +419,107 @@ public class M6GameTest {
     }
 
     // ------------------------------------------------------------ 工具
+
+    // ------------------------------------------------------------ M6b
+
+    /**
+     * M6b：真世界（512/1024 真实地形高度图 + 真实铺城）里三国也得打起来。
+     *
+     * <p>轻量做法：不自己铺砖也不跑满 300 天——直接走 {@link SetupService#three}（M6-4 已验过铺砖），
+     * 然后手动驱动 {@link SandboxSim#tick()}，达成「紧张过、宣战过、真出过兵」就收。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6d")
+    public static void m6b_war_breaks_out_in_real_world(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SetupService.Outcome started = SetupService.three(server, THREE_SEED);
+        if (!started.ok()) {
+            throw new AssertionError("M6b setup three 失败：" + started.message());
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            throw new AssertionError("M6b 模拟核心没起来");
+        }
+        int[] populations = new int[sim.cities().size()];
+        int[][] sites = new int[sim.cities().size()][];
+        int at = 0;
+        for (City city : sim.cities()) {
+            populations[at] = city.population;
+            sites[at] = new int[] {city.x, city.z};
+            at++;
+        }
+        LOGGER.info("[worldbox-gametest] M6b 真实落点 {} 人口 {}",
+                Arrays.deepToString(sites), Arrays.toString(populations));
+
+        int tensionDay = -1;
+        int warDay = -1;
+        int armyDay = -1;
+        int armyPolity = 0;
+        int armyTarget = 0;
+        int armyStrength = 0;
+        String tensionPair = "";
+        String warPair = "";
+        int cityCountAtWar = 0;
+
+        for (int step = 0; step < 300; step++) {
+            sim.tick();
+            int day = (int) sim.day();
+            if (tensionDay < 0 || warDay < 0) {
+                for (City a : sim.cities()) {
+                    for (City b : sim.cities()) {
+                        if (a.polityId >= b.polityId) {
+                            continue;
+                        }
+                        Stance stance = sim.stance(a.polityId, b.polityId);
+                        if (tensionDay < 0 && stance == Stance.TENSION) {
+                            tensionDay = day;
+                            tensionPair = a.polityId + "-" + b.polityId;
+                        }
+                        if (warDay < 0 && stance == Stance.WAR) {
+                            warDay = day;
+                            warPair = a.polityId + "-" + b.polityId;
+                            cityCountAtWar = sim.cities().size();
+                        }
+                    }
+                }
+            }
+            if (armyDay < 0 && warDay >= 0) {
+                for (Army army : sim.armies()) {
+                    if (army.targetCityId == 0) {
+                        continue;
+                    }
+                    armyDay = day;
+                    armyPolity = army.polityId;
+                    armyTarget = army.targetCityId;
+                    armyStrength = army.strength;
+                    break;
+                }
+            }
+            if (tensionDay > 0 && warDay > 0 && armyDay > 0) {
+                break;
+            }
+        }
+
+        LOGGER.info("[worldbox-gametest] M6b 结果：TENSION 第 {} 天（{}），WAR 第 {} 天（{}），"
+                        + "出兵 第 {} 天（王国 {} → 城 {}，兵力 {}），宣战时 {} 城，当前 {} 城",
+                tensionDay, tensionPair, warDay, warPair, armyDay, armyPolity, armyTarget,
+                armyStrength, cityCountAtWar, sim.cities().size());
+
+        if (tensionDay <= 0) {
+            throw new AssertionError("M6b-1 真世界里 300 天内没有一对国家进过 TENSION（落点 "
+                    + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(populations) + "）");
+        }
+        if (warDay <= 0) {
+            throw new AssertionError("M6b-2 真世界里 300 天内没有一对国家进到 WAR（TENSION 第 "
+                    + tensionDay + " 天 " + tensionPair + "）");
+        }
+        if (armyDay <= 0) {
+            throw new AssertionError("M6b-3 真世界里宣战后没有真出过兵（WAR 第 " + warDay + " 天）");
+        }
+        if (armyDay < warDay) {
+            throw new AssertionError("M6b-3 真世界里出兵日 " + armyDay + " 早于宣战日 " + warDay);
+        }
+        helper.succeed();
+    }
 
     private static final int THREE_COUNT = SetupService.THREE_COUNT;
 
