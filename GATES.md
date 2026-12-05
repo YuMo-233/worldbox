@@ -1838,3 +1838,29 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   build/libs/worldbox-1.0.0.jar 488483 entries 233 jarjar 0
   sprite entries: assets/worldbox/shaders/core/sprite.{json,vsh,fsh} + assets/worldbox/textures/sprites/{castle,house,tree}.png + 三个 .png.mcmeta
   ```
+
+### 合并后复验（2026-12-05 14:48–14:52，`a63bbcf`，交付 B 已在树上）
+
+- `./gradlew test --rerun-tasks --console=plain` → `BUILD SUCCESSFUL in 13s`，**178 条 JUnit、0 失败 0 错误**
+  （合并前 115 条；master 的视角状态机 / 人口上限 / 地坪单测并进来后变 178 条）。
+- `runGameTestServer`（512 棋盘，`run/config/worldbox-common.toml` 的 `[sandbox] size = 512`）：
+  ```
+  [worldbox-gametest] 城#10 地坪进高度图：取样 361 列，高度不符 0 列，颜色不符 0 列，地坪上方有建筑 196 列；城心 (456,456) 地坪高 74
+  [worldbox-gametest] 地坪增量刷新：170×170，1 次处理，最慢 4 ms（预算 10 ms），城心 topSolid 78 → 81
+  [worldbox-gametest] 地坪重发节流：广播 2 次，最近间隔 5000 ms
+  ========= 36 GAME TESTS COMPLETE IN 23.97 s ======================
+  All 36 required tests passed :)
+  ```
+- `runGameTestServer`（1024 棋盘）：
+  ```
+  [worldbox-gametest] 城#10 地坪进高度图：取样 441 列，高度不符 0 列，颜色不符 0 列，地坪上方有建筑 126 列；城心 (640,96) 地坪高 69
+  [worldbox-gametest] 地坪增量刷新：300×300，2 次处理，最慢 10 ms（预算 10 ms），城心 topSolid 67 → 70
+  [worldbox-gametest] 地坪重发节流：广播 2 次，最近间隔 5000 ms
+  ========= 36 GAME TESTS COMPLETE IN 48.41 s ======================
+  All 36 required tests passed :)
+  ```
+- `./gradlew build --console=plain` → `BUILD SUCCESSFUL in 1s`，`build/libs/worldbox-1.0.0.jar` **592488 字节 / 276 entries / META-INF/jarjar 0**
+  （python `zipfile` 统计），三张 PNG + 三个 `.png.mcmeta` + `sprite.{json,vsh,fsh}` 都在 jar 里。
+- 合计：两档棋盘的 36 条 GameTest（含 master 的 G40–G47 与我的 G50/G51 由 G46 承担）全过，
+  G52–G55 的 13 条精灵单测并入 178 条 JUnit 全绿。
+- G56/G57/G58 的实机复验（合并后重拍 6 张截图 + `ViewState.progress()>=1` 口径下的帧读数）见下一节补充。
