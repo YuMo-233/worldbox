@@ -297,23 +297,80 @@ public final class FarTerrainClient {
         return lod != requestedLod || wantX != requestedX0 || wantZ != requestedZ0;
     }
 
+    /** 当前帧的投影模式（正交接管后的远景要跟着换投影）。 */
+    public enum ProjectionMode {
+        PERSPECTIVE,
+        BLEND,
+        ORTHO
+    }
+
+    /** 正交远景的远裁剪面：1024 盘对角 1448，8192 留足余量。 */
+    public static final float ORTHO_FAR_PLANE = 8192.0f;
+
     /** 取当前投影的 fovY（弧度）：{@code GameRenderer.getFov} 是私有的，只能从投影矩阵反解。 */
     public static float fovY(Minecraft minecraft) {
+        if (currentProjectionMode() != ProjectionMode.PERSPECTIVE) {
+            // 正交矩阵的 m11 是 1/halfHeight，反解会得到垃圾值；正交下没有视场角，回用户设置
+            return (float) Math.toRadians(minecraft.options.fov().get());
+        }
         return VoxelFarPlane.fovYFromM11(currentProjection(minecraft).m11());
+    }
+
+    /**
+     * 当前帧远景该走哪种投影：透视 / 渐变 / 纯正交。读的是和
+     * {@code GameRendererMixin} 同一份 {@link ViewState#orthoWeight()}，排障开关也一致。
+     */
+    public static ProjectionMode currentProjectionMode() {
+        if (ProjectionMorph.isOrthoDisabled()) {
+            return ProjectionMode.PERSPECTIVE;
+        }
+        float weight = ViewState.get().orthoWeight();
+        if (weight <= 0.0f) {
+            return ProjectionMode.PERSPECTIVE;
+        }
+        if (weight >= 1.0f) {
+            return ProjectionMode.ORTHO;
+        }
+        return ProjectionMode.BLEND;
     }
 
     private static Matrix4f currentProjection(Minecraft minecraft) {
         return RenderSystem.getProjectionMatrix();
     }
 
+    /** 当前相机的正交视野半高（和主投影同一公式：离海平面高度 × tan(fov/2)）。 */
+    private static float orthoHalfHeight(Minecraft minecraft) {
+        return ProjectionMorph.viewHalfHeight(
+                minecraft.gameRenderer.getMainCamera().getPosition().y,
+                SandboxParams.get().seaLevel(),
+                minecraft.options.fov().get());
+    }
+
     /**
      * 远景专用投影：把小近裁剪、超大远裁剪面配上和当前画面一样的视锥。
      *
-     * @param base       事件给的投影矩阵（只用来反解 fovY）
+     * <p>正交段（含渐变）不能用 {@code m11} 反解 fovY——正交的 {@code m11 = 1/halfHeight}，
+     * 反解出来是垃圾值。直接用同一 halfHeight/aspect 生成正交矩阵；渐变段把「用户 fov 的
+     * 透视远景」和正交远景按同一个 weight 插值，和主画面同步。</p>
+     *
+     * @param base       事件给的投影矩阵（透视时只用来反解 fovY）
      * @param boardSize  沙盘边长（格）
      * @param aspect     画面宽高比
      */
     public static Matrix4f farProjection(Matrix4f base, int boardSize, float aspect) {
+        ProjectionMode mode = currentProjectionMode();
+        if (mode != ProjectionMode.PERSPECTIVE) {
+            Minecraft minecraft = Minecraft.getInstance();
+            float halfHeight = orthoHalfHeight(minecraft);
+            if (mode == ProjectionMode.ORTHO) {
+                return ProjectionMorph.ortho(halfHeight, aspect, VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
+            }
+            float fovY = (float) Math.toRadians(minecraft.options.fov().get());
+            Matrix4f perspective = new Matrix4f().perspective(fovY, aspect,
+                    VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
+            return ProjectionMorph.blend(perspective, ViewState.get().orthoWeight(), halfHeight, aspect,
+                    VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
+        }
         float fovY = VoxelFarPlane.fovYFromM11(base.m11());
         float far = farPlane(boardSize);
         return new Matrix4f().perspective(fovY, aspect, VoxelFarPlane.NEAR_PLANE, far);

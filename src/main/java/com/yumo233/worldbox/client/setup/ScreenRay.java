@@ -35,9 +35,19 @@ public final class ScreenRay {
         if (direction == null) {
             return null;
         }
-        double px = camera.x();
-        double py = camera.y();
-        double pz = camera.z();
+        double[] origin;
+        if (camera.orthographic()) {
+            // 正交是平行射线：起点按屏幕像素在近平面（同深度）上铺开，方向一律相机 forward
+            origin = originOf(camera, mouseX, mouseY);
+            if (origin == null) {
+                return null;
+            }
+        } else {
+            origin = new double[]{camera.x(), camera.y(), camera.z()};
+        }
+        double px = origin[0];
+        double py = origin[1];
+        double pz = origin[2];
         for (double travelled = 0.0D; travelled <= MAX_RANGE; travelled += STEP) {
             double x = px + direction[0] * travelled;
             double y = py + direction[1] * travelled;
@@ -58,10 +68,19 @@ public final class ScreenRay {
 
     /**
      * 屏幕像素 → 归一化视线方向。相机背后 / 相机参数退化时返回 {@code null}。
+     *
+     * <p>正交投影下所有射线平行：直接返回相机 forward，不按屏幕点偏转。</p>
      */
     public static double[] directionOf(ScreenProjector.Camera camera, double mouseX, double mouseY) {
         if (camera.screenWidth() <= 0 || camera.screenHeight() <= 0) {
             return null;
+        }
+        double[] forward = normalize(camera.lookX(), camera.lookY(), camera.lookZ());
+        if (forward == null) {
+            return null;
+        }
+        if (camera.orthographic()) {
+            return forward;
         }
         double fov = Math.toRadians(camera.fovYDegrees()) * 0.5D;
         double tanHalf = Math.tan(fov);
@@ -72,10 +91,6 @@ public final class ScreenRay {
         double ndcX = mouseX / camera.screenWidth() * 2.0D - 1.0D;
         double ndcY = 1.0D - mouseY / camera.screenHeight() * 2.0D;
 
-        double[] forward = normalize(camera.lookX(), camera.lookY(), camera.lookZ());
-        if (forward == null) {
-            return null;
-        }
         double[] right = normalize(
                 forward[1] * camera.upZ() - forward[2] * camera.upY(),
                 forward[2] * camera.upX() - forward[0] * camera.upZ(),
@@ -97,6 +112,48 @@ public final class ScreenRay {
                 forward[0] + right[0] * sx + up[0] * sy,
                 forward[1] + right[1] * sx + up[1] * sy,
                 forward[2] + right[2] * sx + up[2] * sy);
+    }
+
+    /**
+     * 正交射线的起点：相机位置 + 屏幕像素在近平面上的偏移
+     * （{@code right * ndcX * halfWidth + up * ndcY * halfHeight}）。
+     *
+     * <p>透视相机没有「平行射线」这回事，直接返回相机位置，让老路径保持原样。
+     * 相机参数退化（宽高为 0、look/up 共线）时返回 {@code null}。</p>
+     */
+    public static double[] originOf(ScreenProjector.Camera camera, double mouseX, double mouseY) {
+        if (!camera.orthographic()) {
+            return new double[]{camera.x(), camera.y(), camera.z()};
+        }
+        if (camera.screenWidth() <= 0 || camera.screenHeight() <= 0) {
+            return null;
+        }
+        double[] forward = normalize(camera.lookX(), camera.lookY(), camera.lookZ());
+        if (forward == null) {
+            return null;
+        }
+        double[] right = normalize(
+                forward[1] * camera.upZ() - forward[2] * camera.upY(),
+                forward[2] * camera.upX() - forward[0] * camera.upZ(),
+                forward[0] * camera.upY() - forward[1] * camera.upX());
+        if (right == null) {
+            return null;
+        }
+        double[] up = normalize(
+                right[1] * forward[2] - right[2] * forward[1],
+                right[2] * forward[0] - right[0] * forward[2],
+                right[0] * forward[1] - right[1] * forward[0]);
+        if (up == null) {
+            return null;
+        }
+        double ndcX = mouseX / camera.screenWidth() * 2.0D - 1.0D;
+        double ndcY = 1.0D - mouseY / camera.screenHeight() * 2.0D;
+        double halfHeight = camera.orthoHalfHeight();
+        double halfWidth = halfHeight * camera.aspect();
+        return new double[]{
+                camera.x() + right[0] * ndcX * halfWidth + up[0] * ndcY * halfHeight,
+                camera.y() + right[1] * ndcX * halfWidth + up[1] * ndcY * halfHeight,
+                camera.z() + right[2] * ndcX * halfWidth + up[2] * ndcY * halfHeight};
     }
 
     private static double[] normalize(double x, double y, double z) {

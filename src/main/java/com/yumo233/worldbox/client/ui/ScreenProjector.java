@@ -14,14 +14,34 @@ import java.util.List;
  */
 public final class ScreenProjector {
 
-    /** 一帧相机的全部信息。全是 double，测试里想怎么摆就怎么摆。 */
+    /**
+     * 一帧相机的全部信息。全是 double，测试里想怎么摆就怎么摆。
+     *
+     * <p>{@code orthoHalfHeight > 0} 走正交投影：{@code ndc = cam / halfHeight}，不再除以
+     * 深度；{@code <= 0} 保持原来的透视行为。旧构造（不带该字段）默认透视，老测试和
+     * 老调用点不用改。</p>
+     */
     public record Camera(double x, double y, double z,
                          double lookX, double lookY, double lookZ,
                          double upX, double upY, double upZ,
-                         double fovYDegrees, int screenWidth, int screenHeight) {
+                         double fovYDegrees, int screenWidth, int screenHeight,
+                         double orthoHalfHeight) {
+
+        /** 兼容旧调用：不带正交半高 = 纯透视。 */
+        public Camera(double x, double y, double z,
+                      double lookX, double lookY, double lookZ,
+                      double upX, double upY, double upZ,
+                      double fovYDegrees, int screenWidth, int screenHeight) {
+            this(x, y, z, lookX, lookY, lookZ, upX, upY, upZ, fovYDegrees, screenWidth, screenHeight, -1.0);
+        }
 
         public double aspect() {
             return screenHeight == 0 ? 1.0 : (double) screenWidth / (double) screenHeight;
+        }
+
+        /** 当前帧是不是正交投影。 */
+        public boolean orthographic() {
+            return orthoHalfHeight > 0.0;
         }
     }
 
@@ -89,7 +109,8 @@ public final class ScreenProjector {
         }
 
         double tanHalf = Math.tan(Math.toRadians(camera.fovYDegrees()) * 0.5);
-        if (tanHalf < EPSILON) {
+        boolean ortho = camera.orthographic();
+        if (!ortho && tanHalf < EPSILON) {
             return null;
         }
         double aspect = camera.aspect();
@@ -97,8 +118,16 @@ public final class ScreenProjector {
         double camX = dx * rx + dy * ry + dz * rz;
         double camY = dx * upx + dy * upy + dz * upz;
 
-        double ndcX = camX / (depth * tanHalf * aspect);
-        double ndcY = camY / (depth * tanHalf);
+        double ndcX;
+        double ndcY;
+        if (ortho) {
+            // 正交：视野半高固定，屏幕位置不随深度变化
+            ndcX = camX / (camera.orthoHalfHeight() * aspect);
+            ndcY = camY / camera.orthoHalfHeight();
+        } else {
+            ndcX = camX / (depth * tanHalf * aspect);
+            ndcY = camY / (depth * tanHalf);
+        }
 
         double screenX = (ndcX + 1.0) * 0.5 * camera.screenWidth();
         double screenY = (1.0 - ndcY) * 0.5 * camera.screenHeight();

@@ -42,6 +42,7 @@ import org.joml.Vector3f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -114,6 +115,8 @@ public final class NameplateRenderer {
 
     private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
     private static double frameWorldPerPixel = 1.0;
+    /** 正交段 >0：本帧一个牌面像素该占多少世界格（常数，不随距离变）。 */
+    private static double frameOrthoHalfHeight = -1.0;
     private static int lastDrawn;
     private static int lastOccluded;
     private static int lastPlates;
@@ -219,6 +222,10 @@ public final class NameplateRenderer {
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
+        // 正交下世界格/像素是常数：不按 distance 放大，否则远处城牌会越远越大（G63）
+        boolean ortho = !com.yumo233.worldbox.client.ProjectionMorph.isOrthoDisabled()
+                && ViewState.get().orthoWeight() >= 1.0f;
+        frameOrthoHalfHeight = ortho ? 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11()) : -1.0;
 
         List<Plate> plates = collect(snapshot);
         lastPlates = plates.size();
@@ -618,7 +625,14 @@ public final class NameplateRenderer {
     // ---------------------------------------------------------------- 几何
 
     private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
-        float wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
+        float wpp;
+        if (frameOrthoHalfHeight > 0.0) {
+            // 正交：屏幕像素对应的世界格恒定；和透视一样保留 1.25 倍的牌面字号
+            wpp = (float) (2.0 * frameOrthoHalfHeight
+                    / Math.max(1, minecraft().getWindow().getHeight()) * NameplateLayout.SCREEN_SCALE);
+        } else {
+            wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
+        }
         Vector3f normal = new Vector3f(down).cross(right);
         normal.normalize();
         // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边

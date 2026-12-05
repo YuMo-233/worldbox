@@ -20,6 +20,8 @@ import org.lwjgl.glfw.GLFW;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.ProjectionMorph;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -143,12 +145,21 @@ public final class SandboxInputHandler {
     public static ScreenProjector.Camera camera(Minecraft minecraft) {
         Camera camera = minecraft.gameRenderer.getMainCamera();
         Vec3 position = camera.getPosition();
+        double fovYDegrees = minecraft.options.fov().get();
+        // 正交段（且没被排障开关关掉）才填半高；渐变中用透视近似，300ms 内点选误差可接受
+        double orthoHalfHeight = -1.0;
+        if (!ProjectionMorph.isOrthoDisabled()
+                && ViewState.get().orthoWeight() >= 1.0f) {
+            orthoHalfHeight = ProjectionMorph.viewHalfHeight(
+                    position.y, com.yumo233.worldbox.sandbox.SandboxParams.get().seaLevel(), fovYDegrees);
+        }
         return new ScreenProjector.Camera(
                 position.x, position.y, position.z,
                 camera.getLookVector().x(), camera.getLookVector().y(), camera.getLookVector().z(),
                 camera.getUpVector().x(), camera.getUpVector().y(), camera.getUpVector().z(),
-                minecraft.options.fov().get(),
+                fovYDegrees,
                 minecraft.getWindow().getGuiScaledWidth(),
-                minecraft.getWindow().getGuiScaledHeight());
+                minecraft.getWindow().getGuiScaledHeight(),
+                orthoHalfHeight);
     }
 }
