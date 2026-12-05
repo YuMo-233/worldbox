@@ -35,12 +35,11 @@ import com.yumo233.worldbox.far.SandboxHeightmapSender;
  *
  * <p>镶边因此也只能「谁被加载就给谁画」：区块加载时登记，主线程 tick 里落笔
  * （{@link ChunkEvent.Load} 是在区块还没升到 FULL 时发的，在事件里直接改方块会死锁）。
- * 每 tick 最多画 {@value #RIM_CHUNKS_PER_TICK} 个区块，摊开主线程开销。</p>
+ * 登记过的区块在同一 tick 里全部铺完 —— 镶边同时是把棋盘封死的墙，晚几个 tick 边缘的
+ * 水/岩浆就可能顺着棋盘外流出去（见 {@code SandboxHygiene} 的说明）。</p>
  */
 public final class SandboxChunkManager {
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox");
-    /** 每 tick 最多画多少个镶边区块（32 个边界区块摊到 8 tick，别卡主线程）。 */
-    private static final int RIM_CHUNKS_PER_TICK = 4;
     /** 调试用系统属性名：临时压过配置文件的沙盘边长（平时不带）。 */
     private static final String SIZE_PROPERTY = "sandbox.size";
 
@@ -130,7 +129,10 @@ public final class SandboxChunkManager {
         if (pendingRimChunks.isEmpty() || sandboxLevel == null) {
             return;
         }
-        int done = placePendingRim(RIM_CHUNKS_PER_TICK);
+        // 整批处理：镶边不只是「好看」，它还是把棋盘封成盒子的墙 —— 边缘那一列里的水/岩浆
+        // 会顺着棋盘外的空气流出去（贴边城市一施工就扰动它们），M3 的 city_border 门禁就会红。
+        // 区块一升到 FULL 就得赶紧封，晚几个 tick 就可能已经漏了，所以这里不再按 4 个一批摊。
+        int done = placePendingRim(Integer.MAX_VALUE);
         rimPlacedChunks += done;
         if (done > 0 && pendingRimChunks.isEmpty()) {
             LOGGER.info("[worldbox] 棋盘镶边铺完：{} 个区块", rimPlacedChunks);
@@ -227,6 +229,18 @@ public final class SandboxChunkManager {
         }
         // 立在地面上一格高（而不是替换地面），水下的列抬到水面 —— 上帝视角一眼能看出边界。
         int y = Math.max(groundY + 1, SandboxParams.SEA_LEVEL);
+        // 光在顶上放一格砖挡不住流体：边界列里的水/岩浆（往上到海面，往下到棋盘底部）会把
+        // 棋盘外的空气当出口，贴边城市一施工，边缘的海水/岩浆就顺着缝流到棋盘外，
+        // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。所以整列从底到墙顶的
+        // 非实心格（空气/水/岩浆）一并填成石砖，让棋盘是个封死的盒子。
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y0 = level.getMinBuildHeight(); y0 <= y; y0++) {
+            pos.set(x, y0, z);
+            BlockState state = level.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty()) {
+                level.setBlock(pos, Blocks.STONE_BRICKS.defaultBlockState(), 3);
+            }
+        }
         level.setBlock(new BlockPos(x, y, z), Blocks.STONE_BRICKS.defaultBlockState(), 3);
     }
 

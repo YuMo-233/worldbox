@@ -13,11 +13,13 @@ import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SimSavedData;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
 /**
@@ -64,9 +66,95 @@ public final class SimHost {
         if (level == null) {
             return null;
         }
-        sim = create(server, level);
+        sim = restoreOrCreate(server, level);
         SIMS.put(server, sim);
         return sim;
+    }
+
+    /**
+     * 有存档就先恢复，没有才走自动开局。读档失败（版本不认识 / 数据坏了）当没存档，
+     * 该记的日志在 {@code SimSavedData} 里记过了。
+     *
+     * <p>「空局」存档（一个王国一座城都没有）不恢复，改走自动开局：{@code setup start}
+     * 之后直接退出世界的话存档就是空的，选点进度只活在内存里，重进时接着摆一个空棋盘
+     * 只会让玩家对着空世界发呆 —— 不如重新自动开局，想选点再跑一次 {@code setup start}。</p>
+     */
+    private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level) {
+        try {
+            SimSavedData saved = SimSavedData.get(server);
+            if (saved.hasState()) {
+                com.yumo233.worldbox.net.SimStateRecord state = saved.state();
+                if (state.cities.isEmpty() && state.polities.isEmpty()) {
+                    LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
+                } else {
+                    SandboxSim sim = shell(level);
+                    sim.restoreState(state);
+                    LOGGER.info("[worldbox] 模拟从存档恢复：seed {}，day {}，城 {} 座，军队 {} 支",
+                            sim.seed(), sim.day(), sim.cities().size(), sim.armies().size());
+                    return sim;
+                }
+            }
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 模拟存档恢复失败，改走自动开局", e);
+        }
+        return create(server, level);
+    }
+
+    /**
+     * 起一个<b>空局</b>：不投玩家部落、不投 AI 王国，直接把模拟换成一无所有的状态。
+     * {@code /worldbox setup start} 与 {@code setup three} 用它替换掉自动开局，
+     * 否则世界里会多出好几座本来不该存在的城。
+     *
+     * <p>已经存在模拟核心时也照样换掉（旧的那个连王国一起扔）。
+     */
+    public static SandboxSim startEmpty(MinecraftServer server) {
+        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        if (level == null) {
+            return null;
+        }
+        SandboxSim sim = shell(level);
+        sim.resetToEmpty();
+        SIMS.put(server, sim);
+        return sim;
+    }
+
+    /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
+    private static SandboxSim shell(ServerLevel level) {
+        SandboxParams params = SandboxParams.get();
+        int size = params.size();
+        int seaLevel = params.seaLevel();
+        SandboxSim sim = new SandboxSim(deriveSeed(level), size, buildTerrain(level, size, seaLevel));
+        sim.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
+        sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
+        sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+        sim.setSpeed(0);
+        return sim;
+    }
+
+    /**
+     * 立刻把当前模拟状态写进存档（{@code /worldbox save now} 与每个世界存档点都走它）。
+     *
+     * @return 写下去的城数；没有模拟核心返回 -1
+     */
+    public static int saveNow(MinecraftServer server) {
+        SandboxSim sim = get(server);
+        if (sim == null) {
+            return -1;
+        }
+        SimSavedData.get(server).setState(sim.currentState());
+        return sim.cities().size();
+    }
+
+    /** 当前的存档快照（内存里的那份，不落盘）；没有存档返回 null。 */
+    public static com.yumo233.worldbox.net.SimStateRecord savedState(MinecraftServer server) {
+        return server == null ? null : SimSavedData.get(server).state();
+    }
+
+    /** 丢掉存档（{@code setup reset} 用）。 */
+    public static void clearSaved(MinecraftServer server) {
+        if (server != null) {
+            SimSavedData.get(server).clear();
+        }
     }
 
     /**
@@ -133,13 +221,51 @@ public final class SimHost {
             int battlesBefore = sim.battleTotal();
             sim.tick();
             logNewBattles(sim, battlesBefore);
+            autosave(event.getServer(), sim);
         }
     }
 
-    /** 服务器停下就把模拟扔掉（下次开档重新初始化，seed 一样结果一样）。 */
+    /** 每隔这么多天往存档里写一次，退出世界时再补一次，防止崩服丢一局。 */
+    private static final int AUTOSAVE_EVERY_DAYS = 30;
+
+    private static long lastAutosaveDay = -1L;
+
+    private static void autosave(MinecraftServer server, SandboxSim sim) {
+        long day = sim.day();
+        if (day - lastAutosaveDay < AUTOSAVE_EVERY_DAYS && day >= lastAutosaveDay) {
+            return;
+        }
+        lastAutosaveDay = day;
+        writeState(server, sim);
+    }
+
+    private static void writeState(MinecraftServer server, SandboxSim sim) {
+        try {
+            SimSavedData.get(server).setState(sim.currentState());
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
+        }
+    }
+
+    /**
+     * 世界要保存了：先把模拟状态塞进 {@link SimSavedData}，这样紧随其后的世界存档
+     * 会把这一份一起写下去（退出世界前不会丢最后一局）。
+     */
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        SandboxSim sim = SIMS.get(event.getServer());
+        if (sim == null) {
+            return;
+        }
+        writeState(event.getServer(), sim);
+        LOGGER.info("[worldbox] 退出前存下模拟状态：day {}，城 {} 座", sim.day(), sim.cities().size());
+    }
+
+    /** 服务器停下就把模拟扔掉（下次开档从存档恢复；没存档才重新初始化）。 */
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         SandboxSim removed = SIMS.remove(event.getServer());
+        lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
                     removed.day(), removed.cities().size());
@@ -160,21 +286,13 @@ public final class SimHost {
         long seed = deriveSeed(level);
         SandboxParams params = SandboxParams.get();
         int size = params.size();
-        int seaLevel = params.seaLevel();
 
         int settleDistance = Config.SIM_SETTLE_MIN_DISTANCE.getAsInt();
         int aiPolities = Config.SIM_AI_POLITIES.getAsInt();
         int startPopulation = Config.SIM_START_POPULATION.getAsInt();
-        int techThreshold = Config.SIM_TECH_FOOD_THRESHOLD.getAsInt();
-        int marchSpeed = Config.SIM_MARCH_SPEED.getAsInt();
 
-        SimTerrain terrain = buildTerrain(level, size, seaLevel);
-
-        SandboxSim sim = new SandboxSim(seed, size, terrain);
+        SandboxSim sim = shell(level);
         sim.setSettleMinDistance(settleDistance);
-        sim.setTechFoodThreshold(techThreshold);
-        sim.setMarchSpeed(marchSpeed);
-        sim.setSpeed(0);
 
         // 玩家部落：世界中心附近的合法陆地
         int playerPolity = sim.foundPolity("玩家部落", 0xFF4FA3FF);
@@ -216,16 +334,25 @@ public final class SimHost {
     }
 
     /** AI 王国旗色，按顺序取。 */
-    private static final int[] AI_COLORS = {
+    static final int[] AI_COLORS = {
             0xFFFF6B4A, 0xFF59C36A, 0xFFB06BFF, 0xFFFFC94A,
             0xFF4AD9E0, 0xFFE04A8F, 0xFF8FD34A, 0xFFB0B0B0
     };
 
     private static final int AI_RING_DIRECTIONS = 12;
 
-    /** 世界 seed：优先用世界自己的，亏了就用 0。所有派生都基于它，保证同存档同开局。 */
-    private static long deriveSeed(ServerLevel level) {
+    /**
+     * 世界 seed 派生的模拟种子。所有随机都从它往下派生，保证同存档同开局。
+     * {@code /worldbox setup three} 省略 seed 参数时用的也是这个值。
+     */
+    public static long deriveSeed(ServerLevel level) {
         return SimRules.mix(level.getSeed(), 0x57424D32L, 0, 0);
+    }
+
+    /** 取这台服务器沙盘世界派生的模拟种子；没有沙盘返回 0。 */
+    public static long seedOf(MinecraftServer server) {
+        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        return level == null ? 0L : deriveSeed(level);
     }
 
     /**

@@ -90,3 +90,49 @@
 - 靠近边界建的城缺一角：这是边界截断，故意不生成到棋盘外；换到离边界远一点的地方重建。
 - 离开再进来城的样子变了：正常应「先还原、再按同一布局重铺」，和第一次完全一样；不一样就看日志里「拆除城#…：还原账本」那行有没有报错。
 - 城里某格有半截高草/花残留：双格植物被城市覆盖时会连上下两半一起记账、清理时一起还原；看到残留就报 bug。
+
+## 7. 三国开局 / 选点 / 存档（M6）
+
+> M6 新增：`/worldbox setup …` 五个动作、鼠标选点界面、模拟状态存档（`/worldbox save …`）。
+> 代码入口：`sandbox/SetupService`（动作）、`sandbox/SetupSites`（选点纯逻辑）、`sandbox/SetupSession`（本局进度）、
+> `sandbox/SimSavedData`（存档）、`net/SimStateRecord`（存档字节流）、`client/setup/*`（界面）、
+> `command/SandboxSetupCommands`（指令树）。
+
+### 7.1 最短路径
+
+1. `/worldbox setup three` —— 三家 AI 王国各一座 tier2 城、人口 60、两两 ≥100 格，方块当场铺完，然后 `/worldbox setup go` 开跑。
+2. `/worldbox setup start` —— 世界清空进「选点模式」：屏幕底部一行提示，地上绿/红格子标出能不能建；鼠标左键放下自己的部落（每人一次）。
+3. `/worldbox setup status` —— 一行 `phase=… mode=… players=… cities=… day=…`。
+4. `/worldbox setup reset` —— 回到选点模式重来（房主才能用，会连存档一起清掉）。
+5. `/worldbox save info` / `/worldbox save now` —— 看/立刻写模拟存档（平时每 30 天自动存一次，退出世界前也会存）。
+
+### 7.2 锚点
+
+| 想改什么 | 看哪里 |
+|---|---|
+| 选点合不合法（水/坡/离城太近/出界） | `sandbox/SetupSites.classify`，栅格 `buildGrid` 每 8 格采样 |
+| 三座城怎么挑位置 | `sandbox/SetupSites.planTriangle`（最远点采样，种子决定，无随机数） |
+| 开局都干了什么 | `sandbox/SetupService.start / three / go / reset / placeTribe` |
+| 客户端高亮与提示 | `client/setup/PlacementOverlay`（贴地绿红格 + 33×33 预览框 + 底部文案） |
+| 鼠标点到哪一格 | `client/setup/ScreenRay.pick`（屏幕 → 地面反投影） |
+| 谁能改时间/重置 | `command/HostGate.isHost`（纯判定）+ `command/HostCheck`（MC 适配） |
+| 存档写了什么 | `net/SimStateRecord`（`dataVersion = 1`，带 `nextCityId/nextArmyId/nextPolityId`） |
+| 存档存哪 | `sandbox/SimSavedData`（`worldbox_sim`，挂 overworld） |
+
+### 7.3 为什么模拟存档挂在 overworld（不是沙盘维度）
+
+1. 模拟核心每服务器只有一份，它不属于任何一个维度；挂沙盘维度会在「沙盘还没加载」时读不到，而自动开局/恢复恰恰发生在服务器刚起来的时候。
+2. overworld 一定存在、一定先加载，`server.overworld().getDataStorage()` 随时可读可写。
+3. 建城账本 `CityBuildSavedData` 也挂在 `overworld().getDataStorage()`，两份档同生共死 —— 不会出现「城账本还在、模拟状态丢了」的半截状态。
+4. 沙盘维度被卸载/重建、或换维度进出，都不影响这份档。
+
+### 7.4 常见异常
+
+- **进世界发现城没了 / 只有一座城**：看日志有没有 `[worldbox] 模拟从存档恢复：seed …`。选点进度只在内存，
+  `setup start` 之后直接退出世界会存下空局；下次进来会打 `[worldbox] 存档是空局（没王国没城），改走自动开局` 并重新自动开局（不然就是死局）。
+- **选点界面没有绿红格子**：栅格只在「沙盘维度里有玩家 + 处于选点模式」时下发；先 `/worldbox setup start` 再进沙盘。
+- **左键点了没反应**：只有在选点模式、鼠标悬停在格子上才发请求；每人只能投一次，要重投得 `setup reset`（房主）。
+- **`/worldbox setup go` 报「只有房主能改时间」**：房主 = 单机 op / 联机里第一个 op；普通玩家不能解除暂停。
+- **城只铺了一半**：`CityBuilder` 每 tick 有 6000 格 / 8 ms 预算；`setup three` 内部会连跑到三座城都规划完，
+  实跑时用 `/worldbox build status` 看排队。
+- **自己 dump 存档**：`/worldbox save info` 打的是 `SimStateRecord.summary()`（`day=… speed=… cities=… armies=… version=…`）。
