@@ -1,6 +1,8 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.worldbox.client.ViewCommands;
+import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.SandboxHud;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -28,6 +30,11 @@ public class WorldBoxModClient {
         // 沙盘 HUD 的每 tick 处理要挂游戏总线：网络线程收的快照靠它搬进 SimClientState，
         // 世界空间名牌也读 SimClientState（没这一步，快照永远停在「没收过」）
         NeoForge.EVENT_BUS.register(SandboxHud.class);
+        // 交付 B：视角状态机每帧在画地形之前推进（AFTER_SKY），mixin 与远景读同一份 progress
+        NeoForge.EVENT_BUS.register(ViewStateClient.class);
+        NeoForge.EVENT_BUS.register(ViewCommands.class);
+        // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
+        com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
     }
 
     @SubscribeEvent

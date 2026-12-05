@@ -98,6 +98,9 @@ public final class FarTerrainClient {
     /** 上一次剔除时的相机区块，没动就不用重算。 */
     private static int lastCameraChunkX = Integer.MIN_VALUE;
     private static int lastCameraChunkZ = Integer.MIN_VALUE;
+    /** 上一帧相机水平位置（WORKER 线程建初始网格时要用，避免从中心开始建错窗口）。 */
+    private static volatile double lastCameraX = Double.NaN;
+    private static volatile double lastCameraZ = Double.NaN;
     private static long lastIndexRefreshMillis = -1L;
     /** 海面这一帧该挪到哪（格）：相机水平位置向下取整。 */
     private static float oceanCenterX;
@@ -121,8 +124,12 @@ public final class FarTerrainClient {
                 long decodeNanos = System.nanoTime() - decodeStart;
                 heightmap = map;
                 heightmapStamp++;
-                LOD.reset(VoxelLod.MAX_LOD);
-                requestBuild(map, VoxelLod.MAX_LOD, map.size() * 0.5, map.size() * 0.5, decodeNanos);
+                // 初始网格按当前视角状态给的格宽建（以前固定 MAX_LOD=8，现在只有 V=1 / V=4 两档）
+                int lod = ViewState.get().gridWidth();
+                LOD.reset(lod);
+                double cx = Double.isNaN(lastCameraX) ? map.size() * 0.5 : lastCameraX;
+                double cz = Double.isNaN(lastCameraZ) ? map.size() * 0.5 : lastCameraZ;
+                requestBuild(map, lod, cx, cz, decodeNanos);
             } catch (RuntimeException e) {
                 LOGGER.error("[worldbox] 远景网格建失败", e);
             }
@@ -193,6 +200,33 @@ public final class FarTerrainClient {
         }
         updateLod(minecraft);
         probeSeamStability(minecraft);
+        publishViewStats(minecraft);
+    }
+
+    /**
+     * 把这一帧视角状态机的值抄到 {@link FarDebugStats}：
+     * {@code /worldbox view info} 是通用代码（服务端也能注册），不能直接摸客户端类。
+     */
+    private static void publishViewStats(Minecraft minecraft) {
+        ViewState view = ViewState.get();
+        float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
+        long now = System.nanoTime() / 1_000_000L;
+        ViewState.Snapshot snap = view.snapshot(now, radius);
+        FarDebugStats.viewPhase = snap.phase().name();
+        FarDebugStats.viewProgress = snap.progress();
+        FarDebugStats.viewTransitioning = snap.transitioning();
+        FarDebugStats.viewDwellMillis = snap.dwellHeldMillis();
+        FarDebugStats.viewGridWidth = snap.gridWidth();
+        FarDebugStats.viewPixelScale = snap.pixelScale();
+        FarDebugStats.viewQuantize = snap.quantize();
+        FarDebugStats.viewSeamStart = snap.seamStart();
+        FarDebugStats.viewSinkDepth = snap.sinkDepth();
+        FarDebugStats.viewHideRealBlocks = snap.hideRealBlocks();
+        FarDebugStats.viewHiddenCalls = ViewState.hiddenLayerCalls.get();
+        FarDebugStats.viewSeamRadius = radius;
+        FarDebugStats.viewCameraY = (float) minecraft.gameRenderer.getMainCamera().getPosition().y;
+        FarDebugStats.viewFadeMillis = view.fadeMillis();
+        FarDebugStats.viewDwellTargetMillis = view.dwellMillis();
     }
 
     /**
@@ -224,11 +258,11 @@ public final class FarTerrainClient {
         }
         Camera camera = minecraft.gameRenderer.getMainCamera();
         Vec3 pos = camera.getPosition();
-        int artHeight = SandboxPixelRenderer.artHeight(minecraft);
-        float fovY = fovY(minecraft);
-        float bpp = VoxelLod.blocksPerPixel(pos.x, pos.z, map.size(), fovY, artHeight);
-        int target = VoxelLod.choose((float) pos.y, bpp);
-        FarDebugStats.blocksPerPixel = bpp;
+        lastCameraX = pos.x;
+        lastCameraZ = pos.z;
+        // 格宽不再自己算：近景 V=1 / 俯瞰 V=4，由视角状态机的同一个 progress 给
+        ViewState view = ViewState.get();
+        int target = view.gridWidth();
         FarDebugStats.cameraY = (float) pos.y;
         FarDebugStats.targetLod = target;
 
@@ -240,8 +274,8 @@ public final class FarTerrainClient {
             return;
         }
         FarDebugStats.rebuildCount++;
-        LOGGER.info("[worldbox] 远景 LOD 重建：V={}（目标 {}，bpp {}，相机高度 {}，原因 {}）",
-                lod, target, String.format("%.3f", bpp), String.format("%.1f", pos.y),
+        LOGGER.info("[worldbox] 远景 LOD 重建：V={}（目标 {}，相机高度 {}，progress {}，原因 {}）",
+                lod, target, String.format("%.1f", pos.y), String.format("%.2f", view.progress()),
                 lodChanged ? "格宽变了" : "细层窗口漂移");
         requestBuild(source, lod, pos.x, pos.z, 0L);
     }
@@ -393,10 +427,12 @@ public final class FarTerrainClient {
         Minecraft minecraft = Minecraft.getInstance();
         Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
         float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
+        ViewState view = ViewState.get();
+        // 接缝开关跟 progress 走：近景 0.6R / 下压 0.15 → 俯瞰推到极大负值 / 下压 0
         shader.safeGetUniform("CameraXZ").set((float) cameraPos.x, (float) cameraPos.z);
-        shader.safeGetUniform("SeamStart").set(SeamMask.fadeStart(radius));
+        shader.safeGetUniform("SeamStart").set(view.seamStart(radius));
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
-        shader.safeGetUniform("SinkDepth").set(SeamMask.SINK_DEPTH);
+        shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         shader.safeGetUniform("OceanShift").set(oceanCenterX, oceanCenterZ);
         float far = farPlane(ready == null ? 1024 : ready.size());
         shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);

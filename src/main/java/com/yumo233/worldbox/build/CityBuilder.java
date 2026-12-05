@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -89,6 +90,8 @@ public final class CityBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
     private static boolean persistenceEnabled = true;
+    /** 城市地坪覆盖层是否已经挂进高度图装饰链。 */
+    private static boolean plateHooked;
 
     private CityBuilder() {}
 
@@ -110,6 +113,8 @@ public final class CityBuilder {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         MinecraftServer server = event.getServer();
+        CityPlateRefresher.reset();
+        plateHooked = false;
         State state = STATES.remove(server);
         if (state != null && persistenceEnabled) {
             try {
@@ -161,6 +166,23 @@ public final class CityBuilder {
     }
 
     private static Stats tick(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, State state) {
+        ensurePlateHooked();
+        Stats stats = tickCore(server, sandbox, sim, state);
+        // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
+        // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。
+        CityPlateRefresher.tick(sandbox);
+        return stats;
+    }
+
+    /** 城市地坪进远景高度图的那条链只挂一次（重复挂会一直搓补丁版本号、把装饰缓存搓没）。 */
+    private static void ensurePlateHooked() {
+        if (!plateHooked) {
+            plateHooked = true;
+            SandboxHeightmapSender.setCityPlate(CityPlateOverlay.get());
+        }
+    }
+
+    private static Stats tickCore(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, State state) {
         long start = System.nanoTime();
         long deadline = start + tickBudgetMillis() * 1_000_000L;
         if (!state.loaded) {
@@ -170,7 +192,7 @@ public final class CityBuilder {
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
         if (!active) {
             if (!state.cities.isEmpty()) {
-                enqueueClearAll(state);
+                enqueueClearAll(sandbox, state);
             }
             int applied = drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline);
             return finishTick(state, applied, start);
@@ -300,7 +322,7 @@ public final class CityBuilder {
         if (!state.loaded) {
             loadSaved(server, sandbox, state);
         }
-        enqueueClearAll(state);
+        enqueueClearAll(sandbox, state);
         int guard = 0;
         while (!state.queue.isEmpty() && guard++ < 20_000) {
             drain(sandbox, state, MAX_BLOCKS_PER_TICK);
@@ -352,9 +374,26 @@ public final class CityBuilder {
                                   long deadlineNanos) {
         List<City> cities = new ArrayList<>(sim.cities());
         cities.sort(Comparator.comparingInt(c -> c.id));
+        // 轮转游标：每 tick 只重规划最多 MAX_REPLANS_PER_TICK 座脏城（预算是硬上限，见类注释），
+        // 所以必须轮着来，否则第 3 座城会被后面的城永远挤掉、永远拿不到 plan。
+        int total = cities.size();
+        int cursor = total == 0 ? 0 : Math.floorMod(state.nextCityIndex, total);
+        int considered = 0;
+        int[] window = ReplanRotation.window(cursor, total, MAX_REPLANS_PER_TICK);
+        // alive 必须按「模拟里现在有哪些城」一次算全：本 tick 因为时间预算没轮到的城
+        // 只是「这帧没重规划」，不是城没了，绝不能让它落进下面的 removeCity 名单
+        // （以前用 continue 跳过，这些城同样不会进 alive，是同一个坑）。
         Set<Integer> alive = new HashSet<>();
         for (City city : cities) {
             alive.add(city.id);
+        }
+        for (int k = 0; k < window.length; k++) {
+            // 预算用完就本轮收工，游标停在第一个还没看的城上，下一 tick 接着从它开始。
+            if (state.replansThisTick >= MAX_REPLANS_PER_TICK || state.queue.size() > MAX_QUEUE) {
+                break;
+            }
+            City city = cities.get(window[k]);
+            considered++;
             CityRecord rec = state.cities.get(city.id);
             if (rec == null) {
                 rec = new CityRecord(city.id);
@@ -362,17 +401,15 @@ public final class CityBuilder {
             }
             long fp = CityLayout.fingerprint(city.tier, city.population, city.food);
             if (rec.plan == null || rec.fingerprint != fp) {
-                if (state.replansThisTick >= MAX_REPLANS_PER_TICK || state.queue.size() > MAX_QUEUE) {
-                    continue;
-                }
                 // 重新规划本身要采样地形，也要算进这一 tick 的时间预算；预算花完就留到下一 tick
                 // （每 tick 至少放行一座城，免得排队永无止境）。
                 if (state.replansThisTick > 0 && System.nanoTime() >= deadlineNanos) {
-                    continue;
+                    considered--;
+                    break;
                 }
                 long replanStart = System.nanoTime();
                 CityLayout.Plan plan = planCity(sandbox, sim, city, rec);
-                applyPlan(state, rec, plan);
+                applyPlan(sandbox, state, rec, plan);
                 long replanNanos = System.nanoTime() - replanStart;
                 if (replanNanos > state.maxReplanNanos) {
                     state.maxReplanNanos = replanNanos;
@@ -389,8 +426,34 @@ public final class CityBuilder {
         }
         gone.sort(Integer::compare);
         for (Integer id : gone) {
-            removeCity(state, id);
+            removeCity(sandbox, state, id);
         }
+        // 游标落在「下一 tick 第一个该看的城」；考虑过的城数就是本 tick 扫过的个数，
+        // 被预算打断时正好停在下一个候选上，不会重复也不会漏掉。
+        state.nextCityIndex = ReplanRotation.advance(cursor, total, considered);
+    }
+
+    /**
+     * 开局流程 / 测试用：模拟里的每座城是不是都已经拿到 plan 可以铺了。
+     *
+     * <p>{@link #reconcile} 每 tick 只重规划少数几座城，所以刚 founded 的城要过几 tick 才有 plan；
+     * 开局命令要等它铺完才能算「就绪」。这里只看账本，不推进模拟。</p>
+     */
+    public static boolean allCitiesPlanned(MinecraftServer server) {
+        State state = STATES.get(server);
+        if (state == null) {
+            return true;
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim != null && state.cities.size() != sim.cities().size()) {
+            return false;
+        }
+        for (CityRecord rec : state.cities.values()) {
+            if (rec.plan == null) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static CityLayout.Plan planCity(ServerLevel level, SandboxSim sim, City city, CityRecord rec) {
@@ -432,7 +495,7 @@ public final class CityBuilder {
         return state.heightmap;
     }
 
-    private static void applyPlan(State state, CityRecord rec, CityLayout.Plan plan) {
+    private static void applyPlan(ServerLevel level, State state, CityRecord rec, CityLayout.Plan plan) {
         rec.plan = plan;
         rec.fingerprint = plan.fingerprint();
         rec.version++;
@@ -489,6 +552,10 @@ public final class CityBuilder {
             BlockState wanted = target.get(pos);
             state.queue.addLast(new Change(pos, wanted, flagsFor(wanted), rec.cityId, version, true));
         }
+        // 城占地内的地坪整平要进远景高度图（只进地形，建筑体积/屋顶颜色走像素精灵）。
+        // 登记后打一个脏标，由 CityPlateRefresher 按 5 秒节流、按变化矩形增量重发。
+        CityPlateOverlay.put(rec.cityId, rec.centerX, rec.centerZ, plan.platform());
+        CityPlateRefresher.markDirty();
         rec.overlapped = skippedOwner;
         if (skippedOwner > 0) {
             LOGGER.info("[worldbox] 城#{} 的布局有 {} 格压在别的城头上（那些格子让给先铺的那座城），本次共规划 {} 格",
@@ -543,11 +610,14 @@ public final class CityBuilder {
         return state.getBlock() instanceof DoublePlantBlock && state.getValue(DoublePlantBlock.HALF) == half;
     }
 
-    private static void removeCity(State state, int cityId) {
+    private static void removeCity(ServerLevel level, State state, int cityId) {
         CityRecord rec = state.cities.remove(cityId);
         if (rec == null) {
             return;
         }
+        // 拆掉的城要把自己占的高度图那几列还给生成器地形，否则远景上会留一块「地坪幽灵」。
+        CityPlateOverlay.remove(cityId);
+        CityPlateRefresher.markDirty();
         rec.version++;
         // 拆城同样先从中心往外、同环内自上而下（屋顶 → 墙 → 地基），两遍顺序一致。
         long[] positions = new long[rec.original.size()];
@@ -571,10 +641,10 @@ public final class CityBuilder {
         rec.original.clear();
     }
 
-    private static void enqueueClearAll(State state) {        List<Integer> ids = new ArrayList<>(state.cities.keySet());
+    private static void enqueueClearAll(ServerLevel level, State state) {        List<Integer> ids = new ArrayList<>(state.cities.keySet());
         ids.sort(Integer::compare);
         for (Integer id : ids) {
-            removeCity(state, id);
+            removeCity(level, state, id);
         }
     }
 
@@ -713,6 +783,11 @@ public final class CityBuilder {
             for (int i = deferred.size() - 1; i >= 0; i--) {
                 state.queue.addFirst(deferred.get(i));
             }
+        }
+        if (applied > 0) {
+            // 这一批动过方块：整片铺完只打一个脏标（不逐块打），由 CityPlateRefresher 按 5 秒
+            // 节流把城市地坪那次高度图重发安排上。
+            CityPlateRefresher.markDirty();
         }
         return applied;
     }
@@ -863,6 +938,8 @@ public final class CityBuilder {
         boolean dirty;
         int saveTimer;
         int replansThisTick;
+        /** 重规划轮转游标：下一 tick 从它开始挑脏城（见 {@link #reconcile}）。 */
+        int nextCityIndex;
         int ticks;
         int lastApplied;
         int maxApplied;

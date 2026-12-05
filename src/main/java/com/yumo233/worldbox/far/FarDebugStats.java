@@ -12,8 +12,22 @@ public final class FarDebugStats {
     public static volatile int lod = -1;
     /** LOD 逻辑算出来的目标格宽（滞回前）。 */
     public static volatile int targetLod = -1;
-    /** 屏幕上每像素覆盖多少方块（bpp）。 */
-    public static volatile float blocksPerPixel;
+    /** 视角状态机这一帧的派生值（客户端每帧写，{@code /worldbox view info} 直接读）。 */
+    public static volatile String viewPhase = "-";
+    public static volatile float viewProgress;
+    public static volatile boolean viewTransitioning;
+    public static volatile long viewDwellMillis;
+    public static volatile int viewGridWidth = -1;
+    public static volatile int viewPixelScale = -1;
+    public static volatile float viewQuantize;
+    public static volatile float viewSeamStart;
+    public static volatile float viewSinkDepth;
+    public static volatile boolean viewHideRealBlocks;
+    public static volatile long viewHiddenCalls;
+    public static volatile float viewSeamRadius;
+    public static volatile float viewCameraY;
+    public static volatile long viewFadeMillis;
+    public static volatile long viewDwellTargetMillis;
     /** 相机高度（格）。 */
     public static volatile float cameraY;
     /** 实际使用的远裁剪面（格）。 */
@@ -59,8 +73,9 @@ public final class FarDebugStats {
             return "远景：还没有网格。";
         }
         return String.format(
-                "远景 LOD：V=%d（目标 %d）bpp=%.3f 相机高度=%.1f；细层 %d×%d @ (%d,%d)；重建 %d 次",
-                lod, targetLod, blocksPerPixel, cameraY, fineSpan, fineSpan, fineX0, fineZ0, rebuildCount);
+                "远景 LOD：V=%d（状态 %s 给的格宽，目标 %d）相机高度=%.1f；细层 %d×%d @ (%d,%d)（原点 %d 格对齐）；重建 %d 次",
+                lod, viewPhase, targetLod, cameraY, fineSpan, fineSpan, fineX0, fineZ0,
+                lod >= 4 ? 0 : VoxelLod.WINDOW_ALIGN, rebuildCount);
     }
 
     /** 一句话资源报告（/worldbox far info）。 */
