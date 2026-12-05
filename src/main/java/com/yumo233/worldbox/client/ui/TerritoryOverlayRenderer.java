@@ -19,6 +19,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
+import com.yumo233.worldbox.client.pixel.TerritoryArtLayer;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -37,6 +38,11 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图 / 画法」变了才重建，而且两次重建至少隔
  * {@value #MIN_REBUILD_INTERVAL_MS} 毫秒；平时每帧就是一次 {@code drawWithShader}，没有 CPU 几何开销。
  * 画在 {@code AFTER_LEVEL}：要压在像素风远景合成之后，不然会被那张全屏四边形盖掉。</p>
+ *
+ * <p><b>注意：这是老路径。</b>ADR 0012 要求远景一切落在同一套艺术像素网格，所以领土现在画在
+ * {@code SandboxPixelRenderer} 的 art RT 里（{@code TerritoryArtLayer}）。本类只在 art RT 不可用时
+ * 兜底（像素风关了 {@code -Dworldbox.sandboxPixelLook.off=true} / 着色器没编译过 / 远景网格还没到），
+ * 见 {@code TerritoryArtLayer#artPathActive()}；两条路径绝不会同时画。</p>
  *
  * <p>城多到 {@value #FILL_MAX_CITIES} 座以上也自动降成 outline：逐格填充的顶点数是按采样格算的，
  * speed 4 跑十几分钟就 60+ 座城、五十多万顶点，每次重建要几十 MB 临时数组，客户端 2G 堆会被直接打爆
@@ -82,6 +88,12 @@ public final class TerritoryOverlayRenderer {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            release();
+            return;
+        }
+        // 老路径守门：art RT 画得通时领土归 TerritoryArtLayer 画，这里一根线都不许再画
+        // （同一块领土叠两遍 = 原生分辨率那层盖住像素网格，ADR 0012 白做）
+        if (TerritoryArtLayer.artPathActive()) {
             release();
             return;
         }

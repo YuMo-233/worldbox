@@ -1885,3 +1885,66 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: `GameFrameworkGameTest.g91_time_limit_pauses_once` PASS：注入假墙钟把 1 分钟推到 61 分钟，连续两次 `GameService.tick` 后模拟暂停、`timeLimitPauseCount == 1`、`timeLimitAnnouncementCount == 1`，阶段仍是 `RUNNING`
   CWD: .
   实测（2026-12-06）：`g91_time_limit_pauses_once` 过；暂停计数 1、公告计数 1，阶段 `RUNNING`（未切 `ENDED`）。
+
+## 领土显示门禁（G100 ~ G110，2026-12-06）
+
+> 本单把领土填充 / 边界 / 城市竖直光束全部画进 `SandboxPixelRenderer` 的 art RT（ADR 0012），
+> 并按报告 §7 P1-1 加宽加亮边界、按报告结论给远景加竖直光束。M4 那套（`TerritoryClaim` +
+> `TerritoryOverlayRenderer`）的几何、采样格、宣称规则一条没动，只是换了个更宽的边界参数和一个
+> 新的画法（art RT 优先，老路径降级）。分支 `YuMo-233/territory-display`。
+
+- [x] G100: 构建与全量测试基线不回退
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 都含 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 0 failures / 0 errors；`./gradlew runGameTestServer` 含 `All 47 required tests passed :)`
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 14s`；聚合 **tests=222 failures=0 errors=0 skipped=0**（工单写的基线 188 是旧数，动手前实测基线 203；本单新增 19 个 = 222）；`[02:32:38] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
+- [x] G101: M4 领土测试一条没动
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryClaimTest"
+  EXPECT: `TerritoryClaimTest` 全绿，采样格 2×2 / 声明格数 / Voronoi 分割判据等原断言一条不改
+  CWD: .
+  实测（2026-12-06）：该测试文件 `git status` 无改动（未出现在变更清单里）；13 个测试在 222 个总数内全绿。
+- [x] G102: 光束几何存在性（三城快照）
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: 三城投影宽 40 / 96 / 200 px 时只有第一座产生光束四边形且 alpha > 0；=96 px 那座 alpha = 0 且 quad 数 0；三座都 ≥96 px 时 quad 数为 0
+  CWD: .
+  实测（2026-12-06）：`onlyTheSmallCityEmitsABeam`（1 座 quad，alpha 在 (0, 217]）、`exactlyNinetySixPixelsIsFullyFadedOut`、`allCitiesTooBigMeansNoQuads` 全绿。
+- [x] G103: 光束高度与宽度是常量与具名计算
+  CHECK: grep -n "BEAM_HEIGHT_BLOCKS\|WIDTH_SCREEN_RATIO\|MIN_WIDTH_PX\|widthPixels" src/main/java/com/yumo233/worldbox/client/ui/TerritoryBeam.java
+  EXPECT: 高度为 `BEAM_HEIGHT_BLOCKS = 64`；宽度为 `Math.max(MIN_WIDTH_PX, Math.round(w * WIDTH_SCREEN_RATIO))`，三个具名常量 + 一个具名方法，不是散落魔法数字
+  CWD: .
+  实测（2026-12-06）：`:29 BEAM_HEIGHT_BLOCKS = 64`、`:31 FADE_OUT_SCREEN_WIDTH = 96.0`、`:33 MIN_WIDTH_PX = 2`、`:35 WIDTH_SCREEN_RATIO = 0.5F`、`:67 widthPixels(...)`，`:133 float top = bottom + BEAM_HEIGHT_BLOCKS;`。
+- [x] G104: 正交相机下光束不画、领土照画
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: 喂正交标志 + 投影参数，断言光束 quad 数 = 0，且同一份 `SimSnapshot` 造出的领土填充 quad 数 > 0
+  CWD: .
+  实测（2026-12-06）：`orthographicCameraDrawsNoBeamButTerritoryFillStillDraws`（正交 `build(..., true).quadCount() == 0`，同快照 `countFillQuads(fill) > 0`）、`orthographicCameraUsesHalfHeightPerPixel`（正交下 `worldPerScreenPixel == 2 * orthoHalfHeight / H`）全绿。
+- [x] G105: 边界加宽加亮但不许纯白
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBorderColorTest"
+  EXPECT: `BORDER_WIDTH == 1.4F`、`BORDER_ALPHA == 190`；四种王国色（含白与黑）下边界 `max(r,g,b) < 255` 且 `min(r,g,b) > 0`
+  CWD: .
+  实测（2026-12-06）：`borderWidthAndAlphaMatchTheWorkOrder`、`borderIsBrightButNeverPureWhite`（断言 `max<255` 且 `min>0`）、`borderIsBrighterThanTheBaseKingdomColor`、`jitterStillWorksOnTheBorder` 全绿。
+- [x] G106: 领土只画 art RT 一条路径
+  CHECK: grep -n "artPathActive\|drawTerritory\|debugQuads" src/main/java/com/yumo233/worldbox/client/ui/TerritoryOverlayRenderer.java src/main/java/com/yumo233/worldbox/client/pixel/SandboxPixelRenderer.java
+  EXPECT: `TerritoryOverlayRenderer` 开头 `if (TerritoryArtLayer.artPathActive()) { release(); return; }` 老路径守门（并注释「两条路径绝不会同时画」），`SandboxPixelRenderer` 里有一处 `drawTerritory(...)` 调用 + 一个方法定义
+  CWD: .
+  实测（2026-12-06）：`TerritoryOverlayRenderer.java:42-45` 类注释写明「这是老路径」，`:96` 守门 return，`:128 debugQuads()` 只在守门不触发时执行；`SandboxPixelRenderer.java:171 drawTerritory(modelView, event.getProjectionMatrix());`、`:188 private static void drawTerritory(...)`。
+- [x] G107: 领土不参与调色盘量化
+  CHECK: grep -n "Quantize" src/main/java/com/yumo233/worldbox/client/pixel/TerritoryArtLayer.java src/main/java/com/yumo233/worldbox/client/pixel/SandboxPixelRenderer.java
+  EXPECT: `TerritoryArtLayer` 一个 uniform 都不碰（本步只画颜色）；`SandboxPixelRenderer` 的 `Quantize` 仍是远景地形那一份，本单没改过它的值
+  CWD: .
+  实测（2026-12-06）：`TerritoryArtLayer` 里只有 `public static final float QUANTIZE = 0.0F;` 这个契约常量（注释：本步只往 art RT 里画颜色，一个 uniform 都不碰），全文无 `set(`；`SandboxPixelRenderer.java:198 shader.safeGetUniform("Quantize").set(quantize());` 未被本单改动。
+- [x] G108: 城数过多时光束整体关闭（防 OOM）
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: `disabledByCityCount(64) == false`、`disabledByCityCount(65) == true`，65 城快照产出 quad 数 0（填充照常）
+  CWD: .
+  实测（2026-12-06）：`moreThanSixtyFourCitiesTurnsBeamsOffEntirely` 全绿；运行期侧 `TerritoryArtLayer.drawBeams` 在降级时只打一次 `[worldbox] 城数 {} 超过 {}，城市光束整体关闭（防 OOM）` 日志，不再每帧上传。
+- [x] G109: 指令 `/worldbox ui territory beam on|off`
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.sim.SettingsBeamTest"
+  EXPECT: 默认 `territoryBeam == true`、`beamText() == "on"`；`setTerritoryBeam(false)` 后读回 `"off"`，`flag("beam")` / `setFlag("beam", ...)` 与之一致
+  CWD: .
+  实测（2026-12-06）：`beamDefaultsToOnAndTextReadsBack`、`beamCanBeTurnedOffAndBackOn` 全绿；`SandboxUiCommands` 里 `beam on|off` 挂在 `territory` 节点下，回执「城市光束：on|off」并打日志，`status()` 多了 `beam=%s`。
+- [x] G110: 正交 + 近景混合序列真机 10 张截图
+  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item-territory-display.md` 的截图清单）
+  EXPECT: 存 `docs/debug_shots/territory/` 十张图：正交俯瞰 / 正透视近景 / 正透视远景 / 城多 40 座 / 光束淡入边界 / beam off 对照 / 沙盘内 / 沙盘外 / 极端种子 / resize 窗口
+  CWD: .
+  实测（2026-12-06）：10 张已存盘（`docs/debug_shots/territory/01-overview-ortho.png` … `10-resize.png`，854×480、最后一张 resize 后 1732×978）。光束开/关对照帧差分：25924 px 变化，变化集中在竖直列（top columns x=823~830 各 100+ px），即光束确实是竖直亮条。观感归监工判读，未 Read 回看。

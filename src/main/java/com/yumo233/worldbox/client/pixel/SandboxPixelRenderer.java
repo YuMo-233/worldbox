@@ -167,6 +167,8 @@ public final class SandboxPixelRenderer {
             // 远景网格的颜色是「基色 × 明暗」，不能被残留的 shader color 再乘一遍，否则量化会认错基色
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             FarTerrainClient.drawMeshes(modelView, event.getProjectionMatrix());
+            // 领土步骤：填充 / 边界 / 城市光束也在这张 art RT 里画（ADR 0012：远景一切同一套像素网格）
+            drawTerritory(modelView, event.getProjectionMatrix());
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
@@ -175,6 +177,16 @@ public final class SandboxPixelRenderer {
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面 ----
         composite(shader, target, artWidth, artHeight);
+    }
+
+    /**
+     * 领土步骤（ADR 0012：领土与地形共用同一套艺术像素网格，不做调色盘量化）。
+     *
+     * <p>一笔调用交给 {@link TerritoryArtLayer}：领土填充、边界、城市竖直光束都在这一张 art RT 里，
+     * 位置是「远景网格之后、量化合成之前」。这里只转发，不持有任何状态，免得跟精灵层的改动打架。</p>
+     */
+    private static void drawTerritory(Matrix4f modelView, Matrix4f baseProjection) {
+        TerritoryArtLayer.render(modelView, baseProjection);
     }
 
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight) {

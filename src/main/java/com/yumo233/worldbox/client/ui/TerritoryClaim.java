@@ -35,12 +35,29 @@ public final class TerritoryClaim {
     public static final float LIFT = 0.08F;
     /** 边界窄条再高一点，免得和填充面 z-fighting。 */
     public static final float BORDER_LIFT = 0.10F;
-    /** 填充 alpha：0.30 → 77。 */
+    /**
+     * 填充 alpha：0.30 → 77。
+     *
+     * <p>原版蒸汽-08 王国染色占 6.6% 像素，见 {@code docs/reports/worldbox-visuals-research.md}
+     * §7 P1-1；浓度先沿用 0.30，等实测再调。</p>
+     */
     public static final int ALPHA = 77;
-    /** 边界 alpha：0.55 → 140。 */
-    public static final int BORDER_ALPHA = 140;
-    /** 边界窄条宽度（格）。 */
-    public static final float BORDER_WIDTH = 0.6F;
+    /** 边界 alpha：0.75 → 190（原版边界是浅色窄带，不能像 0.55 那样糊在填充里）。 */
+    public static final int BORDER_ALPHA = 190;
+    /** 边界窄条宽度（格）：0.6 太细，原版是浅色窄带，1.4 格在 art RT 里刚好可读。 */
+    public static final float BORDER_WIDTH = 1.4F;
+    /** 边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
+    public static final float BORDER_WHITE_MIX = 0.55F;
+    /** 混白之后再乘的提亮系数。 */
+    public static final float BORDER_BRIGHTEN = 1.35F;
+    /**
+     * 边界单通道上限。
+     *
+     * <p>工单写的是「clamp 到 255」，但夹到 255 会让饱和王国色的某个通道顶成纯白 ——
+     * {@code 0xFF3366CC} 的蓝通道混白 0.55 再 ×1.35 ≈ 313，直接违反「不许纯白细线」。
+     * 这里留 5 级 headroom 取 250：提亮效果肉眼一样，却保证 {@code max(r,g,b) < 255}。</p>
+     */
+    public static final int BORDER_CHANNEL_CEIL = 250;
     /** 「无主荒野」的归属值。 */
     public static final int UNCLAIMED = 0;
     /** 陡坡阈值（格）：从该格走向最近城，任一步高差超过它就阻断宣称。 */
@@ -210,13 +227,30 @@ public final class TerritoryClaim {
         return (ALPHA << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /** 边界条颜色：王国色提亮 1.35 倍，alpha 0.55。 */
+    /**
+     * 边界条颜色：王国色与白按 {@link #BORDER_WHITE_MIX} 混、再乘 {@link #BORDER_BRIGHTEN}，
+     * 每通道夹到 {@link #BORDER_CHANNEL_CEIL}（不是 255，见该常量注释），alpha 0.75。
+     *
+     * <p>每格 ±4% 亮度抖动沿用 {@link #jitterStep}，不另写一份 —— 抖动源和填充完全一致，
+     * 同一个格子的填充与边界永远一起亮一起暗。</p>
+     */
     static int borderColor(int argb, int cellX, int cellZ, int polityId) {
-        float factor = 1.35F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
-        int red = clampChannel(((argb >> 16) & 0xFF) * factor);
-        int green = clampChannel(((argb >> 8) & 0xFF) * factor);
-        int blue = clampChannel((argb & 0xFF) * factor);
+        float factor = BORDER_BRIGHTEN * (1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F);
+        int red = clampBorderChannel(whiteMix((argb >> 16) & 0xFF) * factor);
+        int green = clampBorderChannel(whiteMix((argb >> 8) & 0xFF) * factor);
+        int blue = clampBorderChannel(whiteMix(argb & 0xFF) * factor);
         return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /** 单通道与白按 {@link #BORDER_WHITE_MIX} 混。 */
+    private static float whiteMix(int channel) {
+        return channel * (1.0F - BORDER_WHITE_MIX) + 255.0F * BORDER_WHITE_MIX;
+    }
+
+    /** 边界通道夹取：下限 1（永不为黑）、上限 {@link #BORDER_CHANNEL_CEIL}（永不纯白）。 */
+    private static int clampBorderChannel(float value) {
+        int rounded = Math.round(value);
+        return Math.max(1, Math.min(BORDER_CHANNEL_CEIL, rounded));
     }
 
     private static int clampChannel(float value) {
