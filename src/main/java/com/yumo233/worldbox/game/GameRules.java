@@ -1,0 +1,321 @@
+package com.yumo233.worldbox.game;
+
+import java.util.Locale;
+
+import net.minecraft.nbt.CompoundTag;
+
+/**
+ * 一局对局的规则。跟 {@link com.yumo233.worldbox.sim.SimRules}（公式常量）不同，这里的值
+ * 每局都能改、要存档，并且分「地图项」和「热项」：地图项开局后锁死，热项随时改、立即生效。
+ *
+ * <p>默认值按主人拍板：{@code wildAiPolities = 0}（野生 AI 默认关）、
+ * {@code godToolsEnabled = false}（玩家自己的上帝按钮默认关，AI 不受影响）。</p>
+ */
+public final class GameRules {
+
+    public static final int WORLD_SIZE_DEFAULT = 1024;
+    public static final int WORLD_SIZE_MIN = 128;
+    public static final int WORLD_SIZE_MAX = 2048;
+
+    public static final int START_POPULATION_DEFAULT = 20;
+    public static final int START_POPULATION_MIN = 1;
+    public static final int START_POPULATION_MAX = 500;
+
+    public static final int SETTLE_MIN_DISTANCE_DEFAULT = 100;
+    public static final int SETTLE_MIN_DISTANCE_MIN = 16;
+    public static final int SETTLE_MIN_DISTANCE_MAX = 512;
+
+    public static final int MARCH_SPEED_DEFAULT = 4;
+    public static final int MARCH_SPEED_MIN = 1;
+    public static final int MARCH_SPEED_MAX = 32;
+
+    public static final int WILD_AI_POLITIES_DEFAULT = 0;
+    public static final int WILD_AI_POLITIES_MIN = 0;
+    public static final int WILD_AI_POLITIES_MAX = 8;
+
+    public static final int MAX_GAME_MINUTES_DEFAULT = 60;
+    public static final int MAX_GAME_MINUTES_MIN = 0;
+    public static final int MAX_GAME_MINUTES_MAX = 600;
+
+    public static final int GLOBAL_SPEED_DEFAULT = 1;
+
+    public static final boolean GOD_TOOLS_ENABLED_DEFAULT = false;
+
+    /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
+    public enum Field {
+        WORLD_SIZE("worldSize", true),
+        WORLD_SEED("worldSeed", true),
+        START_POPULATION("startPopulation", false),
+        SETTLE_MIN_DISTANCE("settleMinDistance", false),
+        MARCH_SPEED_BLOCKS_PER_DAY("marchSpeedBlocksPerDay", false),
+        WILD_AI_POLITIES("wildAiPolities", false),
+        MAX_GAME_MINUTES("maxGameMinutes", false),
+        GLOBAL_SPEED("globalSpeed", false),
+        GOD_TOOLS_ENABLED("godToolsEnabled", false);
+
+        public final String key;
+        public final boolean mapLocked;
+
+        Field(String key, boolean mapLocked) {
+            this.key = key;
+            this.mapLocked = mapLocked;
+        }
+
+        public static Field byKey(String key) {
+            if (key == null) {
+                return null;
+            }
+            for (Field field : values()) {
+                if (field.key.equals(key)) {
+                    return field;
+                }
+            }
+            return null;
+        }
+
+        public static String keys() {
+            StringBuilder builder = new StringBuilder();
+            for (Field field : values()) {
+                if (builder.length() > 0) {
+                    builder.append('、');
+                }
+                builder.append(field.key);
+            }
+            return builder.toString();
+        }
+    }
+
+    /** 改一条规则的结果；{@code message} 直接给指令回执。 */
+    public record Result(boolean ok, String message) {
+        public static Result ok(String message) {
+            return new Result(true, message);
+        }
+
+        public static Result fail(String message) {
+            return new Result(false, message);
+        }
+    }
+
+    private int worldSize = WORLD_SIZE_DEFAULT;
+    private long worldSeed = 0L;
+    private int startPopulation = START_POPULATION_DEFAULT;
+    private int settleMinDistance = SETTLE_MIN_DISTANCE_DEFAULT;
+    private int marchSpeedBlocksPerDay = MARCH_SPEED_DEFAULT;
+    private int wildAiPolities = WILD_AI_POLITIES_DEFAULT;
+    private int maxGameMinutes = MAX_GAME_MINUTES_DEFAULT;
+    private int globalSpeed = GLOBAL_SPEED_DEFAULT;
+    private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
+
+    public int worldSize() {
+        return worldSize;
+    }
+
+    public long worldSeed() {
+        return worldSeed;
+    }
+
+    public int startPopulation() {
+        return startPopulation;
+    }
+
+    public int settleMinDistance() {
+        return settleMinDistance;
+    }
+
+    public int marchSpeedBlocksPerDay() {
+        return marchSpeedBlocksPerDay;
+    }
+
+    public int wildAiPolities() {
+        return wildAiPolities;
+    }
+
+    public int maxGameMinutes() {
+        return maxGameMinutes;
+    }
+
+    public int globalSpeed() {
+        return globalSpeed;
+    }
+
+    public boolean godToolsEnabled() {
+        return godToolsEnabled;
+    }
+
+    /**
+     * 按玩家输入的字符串改一个字段。范围之外一律拒绝且不改值。
+     */
+    public Result set(Field field, String raw) {
+        if (field == null) {
+            return Result.fail("没有这个规则字段。可用字段：" + Field.keys());
+        }
+        if (raw == null || raw.isBlank()) {
+            return Result.fail("缺少 " + field.key + " 的值");
+        }
+        String text = raw.trim();
+        try {
+            switch (field) {
+                case WORLD_SIZE -> {
+                    int value = Integer.parseInt(text);
+                    if (value < WORLD_SIZE_MIN || value > WORLD_SIZE_MAX) {
+                        return rangeFail(field.key, WORLD_SIZE_MIN, WORLD_SIZE_MAX, text);
+                    }
+                    worldSize = value;
+                }
+                case WORLD_SEED -> worldSeed = Long.parseLong(text);
+                case START_POPULATION -> {
+                    int value = Integer.parseInt(text);
+                    if (value < START_POPULATION_MIN || value > START_POPULATION_MAX) {
+                        return rangeFail(field.key, START_POPULATION_MIN, START_POPULATION_MAX, text);
+                    }
+                    startPopulation = value;
+                }
+                case SETTLE_MIN_DISTANCE -> {
+                    int value = Integer.parseInt(text);
+                    if (value < SETTLE_MIN_DISTANCE_MIN || value > SETTLE_MIN_DISTANCE_MAX) {
+                        return rangeFail(field.key, SETTLE_MIN_DISTANCE_MIN, SETTLE_MIN_DISTANCE_MAX, text);
+                    }
+                    settleMinDistance = value;
+                }
+                case MARCH_SPEED_BLOCKS_PER_DAY -> {
+                    int value = Integer.parseInt(text);
+                    if (value < MARCH_SPEED_MIN || value > MARCH_SPEED_MAX) {
+                        return rangeFail(field.key, MARCH_SPEED_MIN, MARCH_SPEED_MAX, text);
+                    }
+                    marchSpeedBlocksPerDay = value;
+                }
+                case WILD_AI_POLITIES -> {
+                    int value = Integer.parseInt(text);
+                    if (value < WILD_AI_POLITIES_MIN || value > WILD_AI_POLITIES_MAX) {
+                        return rangeFail(field.key, WILD_AI_POLITIES_MIN, WILD_AI_POLITIES_MAX, text);
+                    }
+                    wildAiPolities = value;
+                }
+                case MAX_GAME_MINUTES -> {
+                    int value = Integer.parseInt(text);
+                    if (value < MAX_GAME_MINUTES_MIN || value > MAX_GAME_MINUTES_MAX) {
+                        return rangeFail(field.key, MAX_GAME_MINUTES_MIN, MAX_GAME_MINUTES_MAX, text);
+                    }
+                    maxGameMinutes = value;
+                }
+                case GLOBAL_SPEED -> {
+                    int value = Integer.parseInt(text);
+                    if (value != 1 && value != 2 && value != 4 && value != 8) {
+                        return Result.fail("globalSpeed 只能是 1 / 2 / 4 / 8，收到 " + text);
+                    }
+                    globalSpeed = value;
+                }
+                case GOD_TOOLS_ENABLED -> {
+                    Boolean value = parseBoolean(text);
+                    if (value == null) {
+                        return Result.fail("godToolsEnabled 只能是 true / false，收到 " + text);
+                    }
+                    godToolsEnabled = value;
+                }
+            }
+        } catch (NumberFormatException e) {
+            return Result.fail(field.key + " 需要整数，收到「" + text + "」");
+        }
+        return Result.ok("已改 " + field.key + " = " + display(field));
+    }
+
+    public String display(Field field) {
+        return switch (field) {
+            case WORLD_SIZE -> Integer.toString(worldSize);
+            case WORLD_SEED -> Long.toString(worldSeed);
+            case START_POPULATION -> Integer.toString(startPopulation);
+            case SETTLE_MIN_DISTANCE -> Integer.toString(settleMinDistance);
+            case MARCH_SPEED_BLOCKS_PER_DAY -> Integer.toString(marchSpeedBlocksPerDay);
+            case WILD_AI_POLITIES -> Integer.toString(wildAiPolities);
+            case MAX_GAME_MINUTES -> Integer.toString(maxGameMinutes);
+            case GLOBAL_SPEED -> Integer.toString(globalSpeed);
+            case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
+        };
+    }
+
+    /** 一行摘要，给 {@code game status} / {@code game} 用。 */
+    public String summary() {
+        return String.format(Locale.ROOT,
+                "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
+                        + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameMinutes=%d "
+                        + "globalSpeed=%d godToolsEnabled=%s",
+                worldSize, worldSeed, startPopulation, settleMinDistance,
+                marchSpeedBlocksPerDay, wildAiPolities, maxGameMinutes,
+                globalSpeed, godToolsEnabled);
+    }
+
+    /** 给 {@code game rules} 逐行打印。 */
+    public String describeLines() {
+        StringBuilder builder = new StringBuilder();
+        appendLine(builder, "worldSize", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX + "，开局后锁死");
+        appendLine(builder, "worldSeed", worldSeed, "任意整数，0=随机，开局后锁死");
+        appendLine(builder, "startPopulation", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
+        appendLine(builder, "settleMinDistance", settleMinDistance,
+                SETTLE_MIN_DISTANCE_MIN + "~" + SETTLE_MIN_DISTANCE_MAX);
+        appendLine(builder, "marchSpeedBlocksPerDay", marchSpeedBlocksPerDay,
+                MARCH_SPEED_MIN + "~" + MARCH_SPEED_MAX);
+        appendLine(builder, "wildAiPolities", wildAiPolities,
+                WILD_AI_POLITIES_MIN + "~" + WILD_AI_POLITIES_MAX);
+        appendLine(builder, "maxGameMinutes", maxGameMinutes,
+                MAX_GAME_MINUTES_MIN + "~" + MAX_GAME_MINUTES_MAX + "，0=不限");
+        appendLine(builder, "globalSpeed", globalSpeed, "1 / 2 / 4 / 8");
+        appendLine(builder, "godToolsEnabled", godToolsEnabled, "true / false");
+        return builder.toString();
+    }
+
+    public CompoundTag save(CompoundTag tag) {
+        tag.putInt("worldSize", worldSize);
+        tag.putLong("worldSeed", worldSeed);
+        tag.putInt("startPopulation", startPopulation);
+        tag.putInt("settleMinDistance", settleMinDistance);
+        tag.putInt("marchSpeedBlocksPerDay", marchSpeedBlocksPerDay);
+        tag.putInt("wildAiPolities", wildAiPolities);
+        tag.putInt("maxGameMinutes", maxGameMinutes);
+        tag.putInt("globalSpeed", globalSpeed);
+        tag.putBoolean("godToolsEnabled", godToolsEnabled);
+        return tag;
+    }
+
+    /** 从存档读回；坏值逐字段跳过，保留默认值。 */
+    public void loadFrom(CompoundTag tag) {
+        if (tag == null) {
+            return;
+        }
+        loadField(tag, Field.WORLD_SIZE, Long.toString(tag.getInt("worldSize")));
+        loadField(tag, Field.WORLD_SEED, Long.toString(tag.getLong("worldSeed")));
+        loadField(tag, Field.START_POPULATION, Integer.toString(tag.getInt("startPopulation")));
+        loadField(tag, Field.SETTLE_MIN_DISTANCE, Integer.toString(tag.getInt("settleMinDistance")));
+        loadField(tag, Field.MARCH_SPEED_BLOCKS_PER_DAY, Integer.toString(tag.getInt("marchSpeedBlocksPerDay")));
+        loadField(tag, Field.WILD_AI_POLITIES, Integer.toString(tag.getInt("wildAiPolities")));
+        loadField(tag, Field.MAX_GAME_MINUTES, Integer.toString(tag.getInt("maxGameMinutes")));
+        loadField(tag, Field.GLOBAL_SPEED, Integer.toString(tag.getInt("globalSpeed")));
+        loadField(tag, Field.GOD_TOOLS_ENABLED, Boolean.toString(tag.getBoolean("godToolsEnabled")));
+    }
+
+    private void loadField(CompoundTag tag, Field field, String raw) {
+        if (tag.contains(field.key)) {
+            set(field, raw);
+        }
+    }
+
+    private static Result rangeFail(String key, int min, int max, String raw) {
+        return Result.fail(key + " 必须在 " + min + "~" + max + " 之间，收到 " + raw);
+    }
+
+    private static Boolean parseBoolean(String text) {
+        if ("true".equalsIgnoreCase(text) || "on".equalsIgnoreCase(text) || "1".equals(text)) {
+            return Boolean.TRUE;
+        }
+        if ("false".equalsIgnoreCase(text) || "off".equalsIgnoreCase(text) || "0".equals(text)) {
+            return Boolean.FALSE;
+        }
+        return null;
+    }
+
+    private static void appendLine(StringBuilder builder, String key, Object value, String note) {
+        if (builder.length() > 0) {
+            builder.append('\n');
+        }
+        builder.append(key).append(" = ").append(value).append("（").append(note).append("）");
+    }
+}

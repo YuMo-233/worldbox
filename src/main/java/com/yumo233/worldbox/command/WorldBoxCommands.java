@@ -7,6 +7,7 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -34,6 +35,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -59,21 +61,20 @@ public final class WorldBoxCommands {
     public static void onRegisterCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("worldbox")
-                .requires(source -> source.hasPermission(2))
-                .then(Commands.literal("enter").executes(context -> enter(context.getSource())))
-                .then(Commands.literal("leave").executes(context -> leave(context.getSource())))
-                .then(Commands.literal("god")
+                .then(gated("enter").executes(context -> enter(context.getSource())))
+                .then(gated("leave").executes(context -> leave(context.getSource())))
+                .then(gated("god")
                         .then(Commands.literal("on").executes(context -> god(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> god(context.getSource(), false))))
-                .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                .then(gated("info").executes(context -> info(context.getSource())))
                 // ---- 时间控制：速度档 0/1/2/4/8 + 按天/年跳跃 ----
-                .then(Commands.literal("speed")
+                .then(gated("speed")
                         .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                         .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
                         .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
                         .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
                         .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8))))
-                .then(Commands.literal("time")
+                .then(gated("time")
                         .then(Commands.literal("jump")
                                 .then(Commands.argument("duration", StringArgumentType.word())
                                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(
@@ -81,7 +82,7 @@ public final class WorldBoxCommands {
                                         .executes(context -> timeJump(context.getSource(),
                                                 StringArgumentType.getString(context, "duration"))))))
                 // ---- 模拟核心（M2）：全在服务端跑，聊天栏回一行结论 ----
-                .then(Commands.literal("sim")
+                .then(gated("sim")
                         .then(Commands.literal("info").executes(context -> simInfo(context.getSource())))
                         .then(Commands.literal("tick")
                                 .then(Commands.argument("days", IntegerArgumentType.integer(1, SIM_TICK_MAX))
@@ -115,7 +116,7 @@ public final class WorldBoxCommands {
                                 .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
                                 .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8)))))
                 // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
-                .then(Commands.literal("pixel")
+                .then(gated("pixel")
                         .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
                         .then(Commands.literal("off").executes(context -> pixel(context.getSource(), true, null)))
                         .then(Commands.literal("debug")
@@ -129,11 +130,11 @@ public final class WorldBoxCommands {
                                                         FloatArgumentType.getFloat(context, "min"),
                                                         FloatArgumentType.getFloat(context, "max")))))))
                 // ---- 体素远景（M4）：LOD 与资源报告 ----
-                .then(Commands.literal("far")
+                .then(gated("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
                         .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
                 // ---- 城市建造器（M3）：把模拟数字变成方块 ----
-                .then(Commands.literal("build")
+                .then(gated("build")
                         .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
                         .then(Commands.literal("flush")
                                 .executes(context -> buildFlush(context.getSource(), 8))
@@ -147,14 +148,35 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
-                .then(SandboxGodCommands.node()).then(SandboxGodCommands.settleNode()).then(SandboxGodCommands.orderNode()).then(SandboxGodCommands.statusNode())
+                .then(gated(SandboxGodCommands.node()))
+                .then(gated(SandboxGodCommands.settleNode()))
+                .then(gated(SandboxGodCommands.orderNode()))
+                .then(gated(SandboxGodCommands.statusNode()))
                 // ---- 开局与存档（M6）：setup start|three|go|reset|status、save info|now ----
                 // setup 与 save 在 /worldbox 下是平级的两条（工单 §三 的指令表就是这么写的），
                 // 所以这里一口气挂两个兄弟节点，仍然只是根链上的一行。
-                .then(SandboxSetupCommands.node()).then(SandboxSetupCommands.saveNode())
+                .then(gated(SandboxSetupCommands.node())).then(gated(SandboxSetupCommands.saveNode()))
+                // ---- 对局框架（第一批）：game start|end|next|status|rules|rule ----
+                // start/end/next/rule 在 executor 里判「房主或上帝」；status/rules 人人可看。
+                .then(GameCommands.node())
                 // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
-                .then(SandboxUiCommands.node())
-                .then(SandboxTravelCommands.node()));
+                .then(gated(SandboxUiCommands.node()))
+                .then(gated(SandboxTravelCommands.node())));
+    }
+
+    /** 既有节点保留原来的「op 才能用」门槛，另加带 god 标签的玩家。 */
+    private static boolean opOrGod(CommandSourceStack source) {
+        return source.hasPermission(2) || GodPermissions.isGod(source);
+    }
+
+    /** 生成一个带 {@link #opOrGod} 门槛的字面量节点。 */
+    private static LiteralArgumentBuilder<CommandSourceStack> gated(String name) {
+        return Commands.literal(name).requires(WorldBoxCommands::opOrGod);
+    }
+
+    /** 给别的类返回的节点补上 {@link #opOrGod} 门槛。 */
+    private static LiteralArgumentBuilder<CommandSourceStack> gated(LiteralArgumentBuilder<CommandSourceStack> node) {
+        return node.requires(WorldBoxCommands::opOrGod);
     }
 
     // ---------------------------------------------------------------- pixel

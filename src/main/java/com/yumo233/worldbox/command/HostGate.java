@@ -26,8 +26,19 @@ public final class HostGate {
         return permissionLevel >= OP_LEVEL && isFirstOp;
     }
 
+    /**
+     * 房主 <b>或</b> 带 god 标签。带 god 标签的玩家不用是 op、也不用是第一个 op。
+     *
+     * @param permissionLevel 玩家在当前命令来源的权限等级
+     * @param isFirstOp       true = 这个 op 是服务器记录里的第一个 op（联机房主）
+     * @param hasGodTag       true = 玩家实体带 {@code god} 标签
+     */
+    public static boolean isHost(int permissionLevel, boolean isFirstOp, boolean hasGodTag) {
+        return isHost(permissionLevel, isFirstOp) || hasGodTag;
+    }
+
     /** 拒绝文案，统一从这里出，避免各指令各写一套。 */
-    public static final String DENY_MESSAGE = "只有房主能改时间";
+    public static final String DENY_MESSAGE = "只有房主或上帝能用这个";
 
     /** 是否允许改时间（暂停/1x/2x/4x）。 */
     public static boolean canControlTime(int permissionLevel, boolean isFirstOp) {
