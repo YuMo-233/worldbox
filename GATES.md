@@ -1992,3 +1992,33 @@ G56 口径（近景不许精灵穿进真方块）：近景段 `nearCull = SeamMa
   （聊天栏发同样的指令才行）。截图不要指望 force：相机 y 抬到「海平面 + 120」以上就自然进俯瞰段。
 - 同一位置连拍第一张可能是未重绘的空帧（整屏灰白、原色命中 0）。tp 之后等 3–4 s 再截，
   或连截两张取第二张。
+
+### 收工门禁复跑（2026-12-05 19:00–19:06，`f736ff9`）
+
+`f736ff9` 之后（只动了客户端渲染阶段 + 文档）两档棋盘各跑一遍，`run/config/worldbox-common.toml`
+第 19 行 `size` 分别设 512 / 1024：
+
+```
+$ ./gradlew test --rerun-tasks --console=plain
+BUILD SUCCESSFUL in 14s          # JUnit 182 条 0 失败（178 + VoxelSurfaceTopTest 4）
+
+# size = 512
+$ ./gradlew runGameTestServer --console=plain --no-daemon
+========= 36 GAME TESTS COMPLETE IN 26.01 s ======================
+All 36 required tests passed :)
+BUILD SUCCESSFUL in 52s
+
+# size = 1024
+$ ./gradlew runGameTestServer --console=plain --no-daemon
+========= 36 GAME TESTS COMPLETE IN 45.75 s ======================
+All 36 required tests passed :)
+BUILD SUCCESSFUL in 1m 12s
+
+$ ./gradlew build --console=plain
+BUILD SUCCESSFUL in 896ms
+build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
+```
+
+`size` 那行在 `[sandbox]` 段里带一个制表符缩进（`\tsize = 512`），`sed 's/^size = .../'` 匹配不上，
+必须写 `sed 's/^\(\s*\)size = 512/\1size = 1024/'`——期间有一次改完没生效，跑出来的批次条数不对，
+按 36 条对上了才算数。改完记得改回 1024（世界尺寸只在建世界时用，但别把配置留给下一个人踩）。
