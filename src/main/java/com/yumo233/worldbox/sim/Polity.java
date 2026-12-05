@@ -48,6 +48,19 @@ public final class Polity {
      */
     int troops;
 
+    /**
+     * 声望（renown）。外交门槛全靠它：宣战 50、结盟 60（见 {@link SimRules#WAR_RENOWN_MIN}）。
+     * 每天自然涨 {@link SimRules#RENOWN_PER_DAY} 点，上限 {@link SimRules#RENOWN_MAX}；
+     * 背盟 / 造反再扣 {@link SimRules#BETRAY_RENOWN_PENALTY}。要存档，改它会影响外交判定。
+     */
+    public int renown = 0;
+
+    /**
+     * 宗主国 id，0 表示不是附庸（原版 WorldBox 没有附庸，这是自造的）。
+     * 只有附庸自己是附庸；宗主那边不记反向表，要查「谁是我的附庸」遍历 polities 即可。
+     */
+    public int vassalOf = 0;
+
     Polity(int id, String name, int colorArgb, int capitalCityId) {
         this.id = id;
         this.name = name;
@@ -64,6 +77,8 @@ public final class Polity {
         this.troops = other.troops;
         this.race = other.race;
         this.playerUuid = other.playerUuid;
+        this.renown = other.renown;
+        this.vassalOf = other.vassalOf;
         this.cityIds.addAll(other.cityIds);
     }
 

@@ -24,6 +24,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.FarTerrainRasterizer;
@@ -70,6 +71,9 @@ public class FarMeshGameTest {
     @GameTest(template = "empty", timeoutTicks = 1800)
     public static void far_mesh_height_matches_terrain(GameTestHelper helper) {
         ServerLevel sandbox = sandboxLevel(helper);
+        // 世界是跨用例共用的：前面的用例（造城/跳天）会把城市方块留在棋盘上，
+        // 高度图只按地形噪声算，不清就会把别人的城墙当成地形对不上。
+        CityBuilder.clearAll(sandbox.getServer());
         SandboxParams params = SandboxParams.get();
 
         long start = System.nanoTime();

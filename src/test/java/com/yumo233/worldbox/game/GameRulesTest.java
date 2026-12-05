@@ -28,6 +28,28 @@ class GameRulesTest {
         assertFalse(rules.godToolsEnabled(), "上帝工具默认必须是关");
     }
 
+    /** 第十项规则 warPrepDays：默认 5，范围 3~7，不是 mapLocked（开局后能改）。 */
+    @Test
+    void war_prep_days_defaults_to_five_and_is_not_map_locked() {
+        GameRules rules = new GameRules();
+        assertEquals(5, rules.warPrepDays(), "warPrepDays 默认必须是 5");
+        assertFalse(GameRules.Field.WAR_PREP_DAYS.mapLocked, "warPrepDays 必须是热项，开局后也能改");
+
+        GameRules.Result low = rules.set(GameRules.Field.WAR_PREP_DAYS, "2");
+        assertFalse(low.ok(), "2 天在范围外，必须被拒");
+        assertTrue(low.message().contains("3~7"), "拒绝原因要写清范围，实际：" + low.message());
+        assertEquals(5, rules.warPrepDays(), "被拒之后旧值不许变");
+
+        GameRules.Result high = rules.set(GameRules.Field.WAR_PREP_DAYS, "8");
+        assertFalse(high.ok(), "8 天在范围外，必须被拒");
+        assertTrue(high.message().contains("3~7"));
+        assertEquals(5, rules.warPrepDays());
+
+        GameRules.Result ok = rules.set(GameRules.Field.WAR_PREP_DAYS, "7");
+        assertTrue(ok.ok(), "7 天在范围内，必须成功：" + ok.message());
+        assertEquals(7, rules.warPrepDays());
+    }
+
     @Test
     void out_of_range_values_are_rejected_without_changing_the_old_value() {
         GameRules rules = new GameRules();

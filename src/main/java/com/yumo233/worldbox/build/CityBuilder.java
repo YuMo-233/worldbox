@@ -359,9 +359,17 @@ public final class CityBuilder {
         return total;
     }
 
-    /** 测试/命令用：清掉内存账本，不还方块（方块由世界本身保留）。 */
+    /** 测试/命令用：清掉内存账本；账本里还记着的方块先还原，别把上一个用例的城留在世界里。 */
     public static void resetTracking(MinecraftServer server) {
         State state = state(server);
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox != null && (!state.queue.isEmpty() || !state.cities.isEmpty())) {
+            enqueueClearAll(sandbox, state);
+            int guard = 0;
+            while (!state.queue.isEmpty() && guard++ < 20_000) {
+                drain(sandbox, state, MAX_BLOCKS_PER_TICK);
+            }
+        }
         state.cities.clear();
         state.queue.clear();
         state.owner.clear();

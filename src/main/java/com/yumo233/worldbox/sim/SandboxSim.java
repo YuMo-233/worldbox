@@ -124,6 +124,12 @@ public final class SandboxSim implements SimView, SimControl {
      */
     private final Map<String, Integer> playerPolities = new LinkedHashMap<>();
 
+    /**
+     * 外交：信箱、联盟、备战倒计时、停战冷却、附庸上缴账本。
+     * 本类只负责「每天调一次」和「存档带走」，规则全在 {@link DiplomacyOffice} 里。
+     */
+    private final DiplomacyOffice diplomacy = new DiplomacyOffice();
+
     /** 上一次自动推进的系统时刻（毫秒），只给界面倒计时用，不参与任何决策。 */
     private long lastAdvanceMillis = System.currentTimeMillis();
 
@@ -401,6 +407,7 @@ public final class SandboxSim implements SimView, SimControl {
         pendingJumpDays = 0;
         playerPolityId = 0;
         lastAdvanceMillis = System.currentTimeMillis();
+        diplomacy.clear();
     }
 
     /**
@@ -433,6 +440,8 @@ public final class SandboxSim implements SimView, SimControl {
 
         for (com.yumo233.worldbox.net.SimStateRecord.PolityRecord record : state.polities) {
             Polity polity = new Polity(record.id(), record.name(), record.colorArgb(), record.capitalCityId());
+            polity.renown = Math.max(0, Math.min(SimRules.RENOWN_MAX, record.renown()));
+            polity.vassalOf = Math.max(0, record.vassalOf());
             polities.put(polity.id, polity);
         }
 
@@ -466,8 +475,64 @@ public final class SandboxSim implements SimView, SimControl {
         this.nextCityId = Math.max(state.nextCityId, maxId(cities.keySet()));
         this.nextArmyId = Math.max(state.nextArmyId, maxId(armies.keySet()));
         this.nextPolityId = Math.max(state.nextPolityId, maxId(polities.keySet()));
+        restoreDiplomacy(state);
         recomputePolityTroops();
         this.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    /** 把存档里的外交切片灌回 {@link #diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
+    private void restoreDiplomacy(com.yumo233.worldbox.net.SimStateRecord state) {
+        List<DiplomacyMail> mails = new ArrayList<>();
+        if (state.mails != null) {
+            MailType[] types = MailType.values();
+            MailStatus[] statuses = MailStatus.values();
+            for (com.yumo233.worldbox.net.SimStateRecord.MailRecord record : state.mails) {
+                if (record.typeOrdinal() < 0 || record.typeOrdinal() >= types.length) {
+                    continue;
+                }
+                if (record.statusOrdinal() < 0 || record.statusOrdinal() >= statuses.length) {
+                    continue;
+                }
+                mails.add(new DiplomacyMail(record.id(), record.fromPolityId(), record.toPolityId(),
+                        types[record.typeOrdinal()], record.createdDay(), statuses[record.statusOrdinal()],
+                        record.counterId(), record.note()));
+            }
+        }
+        List<Alliance> alliances = new ArrayList<>();
+        if (state.alliances != null) {
+            for (com.yumo233.worldbox.net.SimStateRecord.AllianceRecord record : state.alliances) {
+                Alliance alliance = new Alliance(record.id(), record.name(), record.colorArgb(), record.foundedDay());
+                if (record.memberPolityIds() != null) {
+                    for (Integer member : record.memberPolityIds()) {
+                        if (member != null && member > 0) {
+                            alliance.memberPolityIds.add(member);
+                        }
+                    }
+                }
+                alliance.level = Math.max(1, Math.min(SimRules.ALLIANCE_MAX_LEVEL, record.level()));
+                alliances.add(alliance);
+            }
+        }
+        Map<Long, Long> warStart = new LinkedHashMap<>();
+        Map<Long, Long> cooldown = new LinkedHashMap<>();
+        if (state.diploTimers != null) {
+            for (com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord record : state.diploTimers) {
+                if (record.warStartDay() >= 0L) {
+                    warStart.put(record.stanceKey(), record.warStartDay());
+                }
+                if (record.peaceCooldownUntil() >= 0L) {
+                    cooldown.put(record.stanceKey(), record.peaceCooldownUntil());
+                }
+            }
+        }
+        Map<Integer, Long> tributes = new LinkedHashMap<>();
+        if (state.tributes != null) {
+            for (com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord record : state.tributes) {
+                tributes.put(record.vassalPolityId(), record.lastTributeDay());
+            }
+        }
+        diplomacy.restore(mails, state.nextMailId, alliances, state.nextAllianceId,
+                warStart, cooldown, tributes, state.warPrepDays);
     }
 
     /** 导出当前状态。导的是「现在」，不是开局参数。 */
@@ -476,7 +541,8 @@ public final class SandboxSim implements SimView, SimControl {
         List<com.yumo233.worldbox.net.SimStateRecord.PolityRecord> polityRecords = new ArrayList<>(polities.size());
         for (Polity polity : polities.values()) {
             polityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.PolityRecord(
-                    polity.id, polity.name, polity.colorArgb, polity.capitalCityId));
+                    polity.id, polity.name, polity.colorArgb, polity.capitalCityId,
+                    polity.renown, polity.vassalOf));
         }
         List<com.yumo233.worldbox.net.SimStateRecord.CityRecord> cityRecords = new ArrayList<>(cities.size());
         for (City city : cities.values()) {
@@ -490,10 +556,53 @@ public final class SandboxSim implements SimView, SimControl {
                     army.id, army.polityId, army.homeCityId, army.x, army.z, army.strength,
                     army.targetCityId, army.marching));
         }
-        return new com.yumo233.worldbox.net.SimStateRecord(
+        com.yumo233.worldbox.net.SimStateRecord state = new com.yumo233.worldbox.net.SimStateRecord(
                 com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION,
                 seed, day, speed, settleMinDistance, marchSpeed, techFoodThreshold, playerPolityId,
                 nextCityId, nextArmyId, nextPolityId, polityRecords, cityRecords, armyRecords);
+        exportDiplomacy(state);
+        return state;
+    }
+
+    /** 把 {@link #diplomacy} 的账本摊平进存档。 */
+    private void exportDiplomacy(com.yumo233.worldbox.net.SimStateRecord state) {
+        state.nextMailId = diplomacy.nextMailId();
+        state.nextAllianceId = diplomacy.nextAllianceId();
+        state.warPrepDays = diplomacy.warPrepDays();
+
+        List<com.yumo233.worldbox.net.SimStateRecord.MailRecord> mails = new ArrayList<>();
+        for (DiplomacyMail mail : diplomacy.mailList()) {
+            mails.add(new com.yumo233.worldbox.net.SimStateRecord.MailRecord(mail.id, mail.fromPolityId,
+                    mail.toPolityId, mail.type.ordinal(), mail.createdDay, mail.status.ordinal(),
+                    mail.counterId, mail.note));
+        }
+        state.mails = mails;
+
+        List<com.yumo233.worldbox.net.SimStateRecord.AllianceRecord> alliances = new ArrayList<>();
+        for (Alliance alliance : diplomacy.allianceList()) {
+            alliances.add(new com.yumo233.worldbox.net.SimStateRecord.AllianceRecord(alliance.id,
+                    alliance.name, alliance.colorArgb, alliance.foundedDay, alliance.level,
+                    new ArrayList<>(alliance.memberPolityIds)));
+        }
+        state.alliances = alliances;
+
+        // 备战倒计时和停战冷却共用一张 key 表，一条记录带两个「没有就是 -1」的日号
+        Map<Long, Long> warStart = diplomacy.warStartDayView();
+        Map<Long, Long> cooldown = diplomacy.peaceCooldownView();
+        java.util.Set<Long> keys = new java.util.LinkedHashSet<>(warStart.keySet());
+        keys.addAll(cooldown.keySet());
+        List<com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord> timers = new ArrayList<>(keys.size());
+        for (Long key : keys) {
+            timers.add(new com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord(key,
+                    warStart.getOrDefault(key, -1L), cooldown.getOrDefault(key, -1L)));
+        }
+        state.diploTimers = timers;
+
+        List<com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord> tributes = new ArrayList<>();
+        for (Map.Entry<Integer, Long> entry : diplomacy.lastTributeDayView().entrySet()) {
+            tributes.add(new com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord(entry.getKey(), entry.getValue()));
+        }
+        state.tributes = tributes;
     }
 
     /** 集合里最大的 id；空集合返回 1（下一个可用 id）。 */
@@ -525,6 +634,14 @@ public final class SandboxSim implements SimView, SimControl {
     /** 玩家王国 id，0 表示还没定。AI 之间才会自动宣战，玩家王国默认不被打。 */
     public int playerPolityId() {
         return playerPolityId;
+    }
+
+    /**
+     * 外交层（信箱 / 联盟 / 备战倒计时 / 停战冷却 / 附庸）。契约 §「SimControl」没有这一项，
+     * 是外交第一批加的口子，见 REPORT。
+     */
+    public DiplomacyOffice diplomacy() {
+        return diplomacy;
     }
 
     /**
@@ -769,6 +886,10 @@ public final class SandboxSim implements SimView, SimControl {
         if (day % SimRules.AI_DIPLOMACY_PERIOD == 0L) {
             updateAiDiplomacy();
         }
+
+        // ⑤b 信箱外交：备战倒计时转 WAR、联盟涨级、附庸上缴、信件过期、声望自然增长。
+        // 独立于 ⑤，两边写的是不同的表（AI 只认自己写过的 tensionSince，见 DiplomacyOffice 的类注释）。
+        diplomacy.dailyTick(this);
 
         // ⑥ AI 出兵
         updateAiArmies();
