@@ -89,6 +89,10 @@ public final class SimHost {
                 } else {
                     SandboxSim sim = shell(level);
                     sim.restoreState(state);
+                    // 选点进度（谁投过、手动还是三国）不进存档：按恢复出来的局面补一个说得通的会话状态，
+                    // 免得重进后棋盘上明明已经有城，客户端还画「左键放下你的部落」的网格。
+                    com.yumo233.worldbox.sandbox.SetupSession.get(server)
+                            .restoreFromSaved(!state.cities.isEmpty(), sim.speed() > 0);
                     LOGGER.info("[worldbox] 模拟从存档恢复：seed {}，day {}，城 {} 座，军队 {} 支",
                             sim.seed(), sim.day(), sim.cities().size(), sim.armies().size());
                     return sim;

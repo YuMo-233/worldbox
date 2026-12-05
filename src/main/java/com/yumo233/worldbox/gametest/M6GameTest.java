@@ -383,6 +383,13 @@ public class M6GameTest {
                         + before.tier + "，恢复后 " + after.tier);
             }
         }
+        // 选点会话不进存档，但恢复时要按存档局面复位成「三国 + 跑着」：不然重进后棋盘已有城，
+        // 客户端还会画「左键放下你的部落」的网格。
+        String sessionStatus = SetupService.status(server);
+        if (!sessionStatus.startsWith("phase=running mode=three")) {
+            throw new AssertionError("M6-6 重进后的开局会话该是 phase=running mode=three，实际 " + sessionStatus);
+        }
+        LOGGER.info("[worldbox-gametest] M6-6 重进后的开局会话：{}", sessionStatus);
         LOGGER.info("[worldbox-gametest] M6-6 存档往返：day {} speed {} 城 {} 军队 {} nextCityId {}",
                 dayBefore, speedBefore, citiesBefore.size(), armiesBefore, nextCityIdBefore);
 

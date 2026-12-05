@@ -42,6 +42,7 @@ class Client:
     def __init__(self, port=DEFAULT_PORT, dry_run=False):
         self.base = "http://127.0.0.1:%d" % port
         self.dry_run = dry_run
+        self.world = WORLD
 
     # ---------------------------------------------------------------- 基础
 
@@ -116,20 +117,72 @@ class Client:
     def create_world(self, world=WORLD, seed=WORLD_SEED):
         print("[m6] 新建存档：%s（创造模式 = 带作弊，自己是第一个 op）" % world)
         if self.dry_run:
-            return
-        self._post("/api/game/create", {"name": world, "seed": seed,
-                                        "gamemode": "creative", "worldType": "normal"},
-                   timeout=300)
+            return world
+        body = self._post("/api/game/create", {"name": world, "seed": seed,
+                                               "gamemode": "creative", "worldType": "normal"},
+                          timeout=300)
+        print("[m6]   %s" % body)
+        try:
+            actual = json.loads(body).get("world") or world
+        except Exception:
+            actual = world
+        self.world = actual
         self.wait_in_world()
         time.sleep(10)
+        return actual
 
-    def enter_world(self, world=WORLD):
+    def enter_world(self, world=None):
+        world = world or getattr(self, "world", WORLD)
         print("[m6] 进入存档：%s" % world)
         if self.dry_run:
             return
-        self._post("/api/game/enter", {"world": world}, timeout=300)
+        body = self._post("/api/game/enter", {"world": world}, timeout=300)
+        print("[m6]   %s" % body)
+        self.dismiss_backup_confirm()
         self.wait_in_world()
         time.sleep(10)
+
+    def screen_name(self):
+        state = self.state() or {}
+        return ((state.get("screen") or {}).get("name") or "")
+
+    def click_widget(self, widget_id):
+        """点 /api/screen/ui 里某个按钮的正中（坐标是 gui 坐标，Screen.mouseClicked 口径）。"""
+        try:
+            ui = json.loads(self._get("/api/screen/ui").decode("utf-8", "replace"))
+        except Exception as error:
+            print("[m6]   读界面失败：%s" % error)
+            return False
+        for widget in (ui.get("result") or {}).get("widgets") or []:
+            if widget.get("id") != widget_id:
+                continue
+            x = int(widget["x"] + widget["w"] // 2)
+            y = int(widget["y"] + widget["h"] // 2)
+            print("[m6]   点按钮 %s (%d,%d)" % (widget_id, x, y))
+            self._post("/api/input/tap", {"x": x, "y": y})
+            return True
+        print("[m6]   界面上没有按钮 %s" % widget_id)
+        return False
+
+    def dismiss_backup_confirm(self, tries=6):
+        """旧档进世界会弹 BackupConfirmScreen；点「I know what I'm doing!」直接进（不备份）。"""
+        for _ in range(tries):
+            if "BackupConfirmScreen" not in self.screen_name():
+                return True
+            if not self.click_widget("button.i_know_what_i'm_doing!"):
+                return False
+            time.sleep(4)
+        return "BackupConfirmScreen" not in self.screen_name()
+
+    def current_world(self):
+        state = self.state() or {}
+        return (state.get("world") or {}).get("name")
+
+    def log_size(self, log_file=LOG_FILE):
+        try:
+            return os.path.getsize(log_file)
+        except OSError:
+            return 0
 
     def wait_in_world(self, timeout=300):
         deadline = time.time() + timeout
@@ -183,13 +236,17 @@ CITY_LIST = re.compile(r"sim city list · 第(\d+)天 · 共(\d+)座")
 CITY_ROW = re.compile(r"sim city: #(\d+) .*? 人口(\d+) ")
 
 
-def population_series(log_file=LOG_FILE):
-    """把日志里每一轮 sim city list 汇总成「第几天 / 几座城 / 总人口」，M6-9 用它看单调性。"""
+def population_series(log_file=LOG_FILE, since=0):
+    """把日志里每一轮 sim city list 汇总成「第几天 / 几座城 / 总人口」，M6-9 用它看单调性。
+
+    `since` 是字节偏移：只要这个偏移之后的内容，避免读到上一轮的旧行（M6-8 前后比对必须）。
+    """
     if not os.path.exists(log_file):
         return []
     rows = []
     current = None
     with open(log_file, "rb") as handle:
+        handle.seek(max(0, since))
         for line in handle.read().decode("utf-8", "replace").splitlines():
             match = CITY_LIST.search(line)
             if match:
@@ -222,16 +279,16 @@ def phase7(client, board=1024):
     client.command("worldbox enter", wait=8)
     client.command("worldbox god on", wait=2)
     # 棋盘正中上方往下看：准星落在棋盘中心，选点栅格铺满视野
-    client.aim(board // 2, board // 2 + 170, board // 2, 0, 62)
+    client.aim(board // 2, 210, board // 2, 0, 70)
     client.command("worldbox setup start", wait=5)
     client.shot("placement")          # 绿/红栅格 + 悬停提示
-    client.aim(board // 4, board // 4 + 150, board // 4, 35, 58)
+    client.aim(board // 4, 190, board // 4, 35, 62)
     client.shot("placement-hover")    # 换个朝向看悬停框跟着走
 
     client.command("worldbox setup three 12345", wait=30)
     spots = cities_from_log()
     print("[m6] 日志里的落点：%s" % spots)
-    client.aim(board // 2, 260, board // 2, 0, 55)
+    client.aim(board // 2, 270, board // 2, 0, 50)
     client.shot("three-wide")         # 远景看三城疆域（远到能同框就同框）
     for index, spot in enumerate(spots, start=1):
         client.command("worldbox god on", wait=1)
@@ -245,19 +302,26 @@ def phase7(client, board=1024):
 def phase8(client):
     """M6-8：真存档——跑一段、save info / setup status、退世界、重进、再对一次。"""
     if not client.in_world():
-        client.enter_world()
+        client.create_world()
+    world = client.current_world() or client.world
+    client.world = world
+    print("[m6] 本轮存档名：%s" % world)
     client.command("worldbox enter", wait=6)
     client.command("worldbox setup three 12345", wait=30)
     client.command("worldbox sim speed 1", wait=2)
     # speed 1：一天 60 tick ≈ 3 秒，等它跑几天
     time.sleep(25)
+    # 存档比对必须在暂停态做，否则退出前的快照和存档本身之间还会多跑几天
+    client.command("worldbox sim speed 0", wait=4)
     before = snapshot_lines(client)
     client.shot("save-before")
     client.command("worldbox save now", wait=4)
+    mark = client.log_size()
     client.leave_world()
-    client.enter_world()
+    client.enter_world(world)
+    client.command("worldbox sim speed 0", wait=2)
     client.command("worldbox enter", wait=8)
-    after = snapshot_lines(client)
+    after = snapshot_lines(client, since=mark)
     client.shot("save-after")
     print("[m6] 退出前：%s" % before)
     print("[m6] 重进后：%s" % after)
@@ -265,12 +329,14 @@ def phase8(client):
           "`[worldbox] setup status` 两段原文贴进 GATES.md")
 
 
-def snapshot_lines(client):
+def snapshot_lines(client, since=None):
     """打 save info / setup status / sim city list 三行摘要，返回文本（M6-8 前后各来一次）。"""
+    if since is None:
+        since = client.log_size()
     client.command("worldbox save info", wait=2)
     client.command("worldbox setup status", wait=2)
     client.command("worldbox sim city list", wait=2)
-    rows = population_series()
+    rows = population_series(since=since)
     return "day=%s cities=%s population=%s" % (
         rows[-1]["day"] if rows else "?",
         rows[-1]["cities"] if rows else "?",

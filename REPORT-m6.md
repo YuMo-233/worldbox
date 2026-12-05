@@ -124,6 +124,18 @@ M6 只是把「新开局的城都是 tier2 + 人口 60」这件事钉住，没�
    跟别的用例同批会把对方世界的城一起清掉 —— M5-4 的捏地形落点因此退让到角落里种着树、装饰物高过高度图的位置，
    报「中心高度应为 83，实际 75」。给三个 M6 用例各自挂独立 `batch`（`m6a`/`m6b`/`m6c`）后，1024 档连跑两轮、
    512 档连跑两轮全绿。
+7. **M6-9 十分钟自跑把客户端 2G 堆打爆**（`java.lang.OutOfMemoryError: Java heap space` @
+   `TerritoryClaim$Builder.vertex` → `TerritoryOverlayRenderer.rebuild`）：speed 4 挂十分钟，城从 3 座涨到 60~100 座，
+   疆域逐格填充的顶点数按采样格算（66 城时 50 万+ 顶点、每次重建几十 MB 临时数组），而城每多一座签名就变一次，
+   重建几乎停不下来。两处修（都在 `client/ui/TerritoryOverlayRenderer.java`）：
+   ① 重建节流从固定 500 ms 改成**按上次耗时自适应** `max(500, min(5000, lastMillis * 8))`（城少时重建几毫秒不受影响，
+   城多时把重建 CPU 压在 12% 以内，否则渲染线程 96% 在重建、连客户端指令都超时）；
+   ② 城数 > `FILL_MAX_CITIES = 32` 自动降成只画王国轮廓（与「相机离地 > 600 格降 outline」同一条思路），顶点量降一个数量级。
+   实测同一台机器、同样 2G 堆，改前 2 分半钟 OOM，改后跑满 10 分钟不崩（数字见 GATES 的 M6-9）。
+8. **重进世界后开局会话还停在「手动选点」**：`SetupSession` 是内存态、不进存档，恢复后默认 PAUSED/MANUAL，
+   客户端会在已有城的世界里继续画选点网格、还能再投部落。加 `SetupSession.restoreFromSaved(hasCities, running)`：
+   有城 → `mode=three`，模拟在跑 → `phase=running`，选点记录清空；`SimHost.restoreOrCreate` 恢复模拟后调用。
+   GameTest M6-6 加了 `phase=running mode=three` 的断言。
 
 ## 5. 门禁结果（原文见 `GATES.md` 的 `## M6` 一节）
 
@@ -137,7 +149,9 @@ M6 只是把「新开局的城都是 tier2 + 人口 60」这件事钉住，没�
 | M6-5 | `PASS m6_setup_start_pauses_and_only_host_can_go speed=1`（两档都是） |
 | M6-6 | `M6-6 存档往返：day 40 speed 1 城 9 军队 0 nextCityId 10` + PASS（两档都是） |
 | 稳定性 | 512 连跑 2 轮、1024 连跑 2 轮，每轮 `24 GAME TESTS COMPLETE`、`failed at` 0 条 |
-| M6-7 / M6-8 / M6-9 | 待跑（要真实客户端窗口，等视觉槽），结果补在 `GATES.md` 与后续提交 |
+| M6-7 | 已跑（2026-12-05 09:11，真客户端）：`推送选点栅格：128×128 格（步长 8），合法 14949/16384`，三城 `@760,584 / @24,24 / @24,1000`；截图 10 张存 `docs/debug_shots/m6-*.png`（`m6-placement.png` 677382 B、`m6-three-wide.png` 150210 B 等，原文见 GATES） |
+| M6-8 | 已跑（2026-12-05 11:13~11:16，真存档往返）：`save now` → 退到标题界面 → 重进，`day=10 cities=6 armies=0 version=1`、`setup status phase=paused mode=three players=0 cities=6 day=10`、六城 `人口 61/61/61/17/16/15`（合计 231）**逐字相同**；原文见 GATES |
+| M6-9 | 已跑（2026-12-05 11:17~11:28，真客户端 `-Xmx3g`）：城数 `3 → 42 → 95 → 98`（第 352 天后不再长），第 1154 天；客户端日志 `OutOfMemory` / `Exception in thread` / `Undeliverable` / `[com.yumo233` ERROR 全 0 条；人口见 §6 第 2 条 |
 
 `run/config/worldbox-common.toml` 的 `[sandbox] size` 全程保持 **1024**（512 档是用 `-Dsandbox.size=512` 覆盖跑的，没改配置文件）。
 
@@ -146,6 +160,26 @@ M6 只是把「新开局的城都是 tier2 + 人口 60」这件事钉住，没�
 - **棋盘外虚空里有晶洞溢出的方块**：`smooth_basalt` 这类晶洞方块会在区块生成时被写到棋盘外（实测 512 盘 794 格、
   1024 盘 635 格，都在边界外 4 格内），由 `SandboxHygiene.clearOutsideBand` 在开局/铺城后清掉；M3 的 `city_border`
   扫描带（棋盘外 3 格）实测 0 格，`sandbox_outside_board_is_void` 也过。属既有世界生成行为，M6 没改生成器的晶洞逻辑。
-- **M6-7 ~ M6-9 还没跑**：这三条要开真实客户端（截图 / 退出重进 / 挂十分钟），等协调者放视觉槽。
+- **M6-7 ~ M6-9 都已跑完**（2026-12-05 上午，真客户端 + aiscaffold HTTP）：截图 10 张在 `docs/debug_shots/m6-*.png`，
+  存档往返与十分钟自跑的门禁原文都在 `GATES.md` 的 `## M6` 一节。下面几条是这轮跑出来的现象。
+- **人口会指数爆炸（既有 sim 数学，M6 没动）**：`SandboxSim.updateCityDaily` 在 `food > 0` 时做
+  `population += ceil(population * GROWTH_RATE(0.01) * happiness/100)`，粮产又跟人口成正比，于是只要不闹饥荒就是
+  「每天 +1%」的正反馈、没有任何承载上限。`sim speed 4` 跑十分钟 = 第 1154 天，单城 `430562 ~ 7562068`、98 城合计
+  `198570061`（`60 × 1.01^1154 ≈ 6.2M`，与实测吻合）。M6 按约束不动 sim 算法，建议单独开一条：
+  人口上限跟粮食库存/农田数挂钩（比如 `capacity = 农田数 × 常数`，接近上限时增长率衰减）。
+- **全程 `军0支`**：十分钟自跑和 M6-8 的存档快照里军队数都是 0，这一版 sim 没触发过出兵；属既有行为，留给战争那条线。
+- **2G 堆撑不住上百座城的领土填充**：2G 客户端跑十分钟时没崩，但日志里有 6 条
+  `Exception in thread "worldbox_sandbox - Light" java.lang.OutOfMemoryError: Java heap space`
+  （`SkyLightSectionStorage$SkyDataLayerStorageMap.copy`）和 `c2me-worker-2` 的 `UndeliverableException`
+  （`PalettedContainer.pack`）。这一轮补了两处：`TerritoryOverlayRenderer` 的重建间隔改成自适应
+  （`lastBuildMillis * 8`，夹在 500~5000 ms），以及城数超过 `FILL_MAX_CITIES = 32` 只画描边不画填充；
+  3G 下重跑十分钟 0 异常。自跑/演示建议 `-Xmx3g`。
+- **`/worldbox save info` 原先挂错了层**：`saveNode()` 被塞在 `setup` 子树里，实际路径是
+  `/worldbox setup save info`，客户端敲 `/worldbox save info` 报 `Incorrect argument for command`。
+  现在 `Save` 与 `setup` 在 `/worldbox` 下平级（`WorldBoxCommands` 根链仍是
+  `.then(SandboxSetupCommands.node()).then(SandboxSetupCommands.saveNode())` 一行）。
+- **重进存档后 `setup status` 会退回 `mode=manual`**：`SetupSession` 只活在内存里。已加
+  `SetupSession.restoreFromSaved(boolean hasCities, boolean running)`，由 `SimHost.restoreOrCreate` 恢复成功后调用，
+  现在重进是 `phase=paused mode=three`（M6-6 也加了这条断言）。
 - `ScreenRay`（屏幕 → 地面反投影）目前只有 GameTest 之外的人工验证渠道，没写单测；如果后续要动选点手感，
   建议先给它补一条纯数学单测（相机在原点、屏幕中心应命中正前方那一格）。

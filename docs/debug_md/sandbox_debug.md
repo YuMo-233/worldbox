@@ -128,6 +128,13 @@
 
 ### 7.4 常见异常
 
+- **`/worldbox save info` 报 `Incorrect argument for command`（`worldbox save info<--[HERE]`）**：`save` 在 `/worldbox` 根链平级，
+  别再往 `setup` 后面挂；`setup` 子树只认 `start|three|go|reset|status`。挂在 `setup` 下面时客户端实际输入的是
+  `/worldbox setup save info`，会当成参数校验失败。
+- **城一多就卡、最后 OOM**：领土填充是按采样格算顶点的，几十座城时一次重建几十万顶点 + 几十 MB 临时数组。
+  `TerritoryOverlayRenderer` 把重建间隔自适应成 `lastBuildMillis * 8`（夹在 `MIN_REBUILD_INTERVAL_MS=500` /
+  `MAX_REBUILD_INTERVAL_MS=5000`），并且城数超过 `FILL_MAX_CITIES=32` 就只画描边、不画填充。
+  2G 堆在城数上百时会 OOM（light 引擎和 `c2me-worker` 线程都会抛），10 分钟自跑建议 `-Xmx3g`。
 - **进世界发现城没了 / 只有一座城**：看日志有没有 `[worldbox] 模拟从存档恢复：seed …`。选点进度只在内存，
   `setup start` 之后直接退出世界会存下空局；下次进来会打 `[worldbox] 存档是空局（没王国没城），改走自动开局` 并重新自动开局（不然就是死局）。
 - **选点界面没有绿红格子**：栅格只在「沙盘维度里有玩家 + 处于选点模式」时下发；先 `/worldbox setup start` 再进沙盘。

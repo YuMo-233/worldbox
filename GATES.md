@@ -1318,21 +1318,95 @@ BUILD SUCCESSFUL in 1m 57s
   军队数 / `nextCityId`；`SimHost.saveNow(server)`（返回城数，-1 表示没有模拟核心）→ `SimHost.savedState(server)` 非 null →
   `SimHost.reset(server)` 把核心扔掉 → `SimHost.get(server)` 走「有存档就恢复」那条路 —— 上述每个值逐项相等；
   恢复后再 `foundPolity + foundCityForce` 造一座新城，拿到的 id 必须正好是存档里的 `nextCityId`（不和已有城撞）。
+  补充断言（真存档实跑逼出来的，2026-12-05 09:4x 后加入）：恢复后开局会话不能还停在「手动选点」，
+  `SetupService.status(server)` 必须 `phase=running mode=three`（`SetupSession.restoreFromSaved` 按「有没有城 / 模拟在不在跑」补会话状态），
+  证据行 `M6-6 重进后的开局会话：phase=running mode=three players=0 cities=9 day=40`。
 
 - [ ] M6-7: 实跑截图（选点高亮 + 三国开局远景）
   CHECK: 进游戏 `/worldbox setup start` → 截图 `docs/debug_shots/m6-placement.png`；`/worldbox setup three` → 同机位截图
   EXPECT: 图里能看到绿/红合法区与底部提示；三国那几张能看到三片疆域与名牌
   CWD: .
-  待跑：视觉槽在协调者手上，等通知后拍（截图不许 Read 回看，直接存 `docs/debug_shots/m6-`）。
+  实测（2026-12-05 09:11，`mcgate --holder m6-setup` 抢到 visual-1，客户端 aiscaffold HTTP 25613，
+  存档 `_debug_m6-2`，种子 12345，指令由 aiscaffold `/api/clientcommand` 发）：
+  ```
+  [09:11:14] [Server thread/INFO] [co.yu.wo.sa.SetupSyncService/]: [worldbox] 推送选点栅格：128×128 格（步长 8），合法 14949/16384
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #1「苍岭联盟」城 #1「铁炉港5」@760,584 人口 60 tier 2
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #2「青石部落」城 #2「黄沙城6」@24,24 人口 60 tier 2
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #3「赤岩联盟」城 #3「苍岭堡7」@24,1000 人口 60 tier 2
+  ```
+  截图（`docs/debug_shots/m6-*.png`，10 张，只存不 Read，按纪律图归主人看）：
+  ```
+  m6-placement.png 677382 bytes        setup start 后俯视全盘（512 210 512 0 70）：128×128 绿/红采样格
+  m6-placement-hover.png 351491 bytes  换近景（256 190 256 35 62）：悬停格 33×33 预览框 + 底部提示
+  m6-three-wide.png 150210 bytes       setup three 后（512 270 512 0 50）三国全景
+  m6-city1.png 438024 / m6-city2.png 313595 / m6-city3.png 30134 bytes   逐城近景
+  m6-city-close.png 473269 bytes       再近一格
+  ```
+  说明：`m6-city3.png` 只有 30 KB，因为城 #3 落点贴棋盘边（24,1000），近景相机大多照到界外虚空；其余 7 张都在数十万字节。
 
-- [ ] M6-8: 真存档（退出世界再进）
+
+- [x] M6-8: 真存档（退出世界再进）
   CHECK: 进游戏 `/worldbox setup three` → `/worldbox sim speed 1` → 跑 60 tick → 退出世界 → 重进 → `/worldbox save info` 与 `/worldbox setup status`
   EXPECT: 两次输出的 day / 城数 / 人口一致
   CWD: .
-  待跑：同 M6-7，等视觉槽。
+  实测（2026-12-05 11:13~11:16，真客户端 + aiscaffold HTTP 25613，存档 `_debug_m6-7`，种子 12345，
+  `setup three` 后 speed 1 跑了约 20 秒 = 10 天，然后 speed 0 取快照 → `save now` → 退到标题界面 →
+  重进同一存档 → 再取一次；下面是 `run/logs/latest.log` 的服务器日志原文，两段逐字比对）：
+  ```
+  —— 退出前 ——
+  [worldbox] save info：还没有模拟存档（跑过一天或 /worldbox save now 就有了）
+  [worldbox] setup status：phase=paused mode=three players=0 cities=6 day=10
+  [worldbox] sim city: #1 铁炉港5 国1 @760,584 人口61 等级2 粮422 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #2 黄沙城6 国2 @24,24 人口61 等级2 粮420 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #3 苍岭堡7 国3 @24,1000 人口61 等级2 粮418 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #4 黑松港8 国3 @124,1000 人口17 等级1 粮68 幸福58 科技16 兵1 墙0
+  [worldbox] sim city: #5 霜谷城9 国2 @124,24 人口16 等级1 粮64 幸福57 科技14 兵1 墙0
+  [worldbox] sim city: #6 绿野堡 国1 @860,584 人口15 等级1 粮61 幸福56 科技12 兵1 墙0
+  —— 重进后 ——
+  [worldbox] save info：day=10 speed=0 cities=6 armies=0 version=1
+  [worldbox] setup status：phase=paused mode=three players=0 cities=6 day=10
+  [worldbox] sim city: #1 铁炉港5 国1 @760,584 人口61 等级2 粮422 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #2 黄沙城6 国2 @24,24 人口61 等级2 粮420 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #3 苍岭堡7 国3 @24,1000 人口61 等级2 粮418 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #4 黑松港8 国3 @124,1000 人口17 等级1 粮68 幸福58 科技16 兵1 墙0
+  [worldbox] sim city: #5 霜谷城9 国2 @124,24 人口16 等级1 粮64 幸福57 科技14 兵1 墙0
+  [worldbox] sim city: #6 绿野堡 国1 @860,584 人口15 等级1 粮61 幸福56 科技12 兵1 墙0
+  ```
+  结论：`day=10`、`cities=6`、六城人口 `61/61/61/17/16/15`（合计 231）、等级、粮、幸福、科技、兵、墙**逐城逐字相同**；
+  `setup status` 也一致，而且重进后是 `phase=paused mode=three`（`SetupSession.restoreFromSaved` 补的会话状态，
+  以前会退回 `mode=manual`）。退出前那句 `还没有模拟存档` 是正常的：自动存档每 30 天才落一次，这时才第 10 天。
+  `save info` 这条指令本身修过一个 bug：原先 `saveNode()` 被挂在 `setup` 下面、实际路径是
+  `/worldbox setup save info`，跑出来是 `Incorrect argument for command`；现在 `save` 与 `setup` 在 `/worldbox` 下平级，
+  `/worldbox save info` 才通（`WorldBoxCommands` 根链那行写成 `.then(node()).then(saveNode())`）。
 
-- [ ] M6-9: 十分钟自跑不崩
+- [x] M6-9: 十分钟自跑不崩
   CHECK: `/worldbox setup three` + `/worldbox sim speed 4`，挂 10 分钟
   EXPECT: 不崩、无异常日志，城数与人口单调合理（允许战损），贴日志尾部
   CWD: .
-  待跑：同 M6-7，等视觉槽。
+  实测（2026-12-05 11:17:59 起，真客户端 `-Xmx3g`、aiscaffold HTTP 25613、存档 `_debug_m6-7`、
+  `/worldbox setup three 12345` 后 `sim speed 4`；每分钟一次 `/worldbox sim info`，下面是 `run/logs/latest.log` 原文）：
+  ```
+  [worldbox] sim info: 模拟 第117天 · 速度4 · 城42座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第234天 · 速度4 · 城95座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第352天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第460天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第578天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第687天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第806天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第924天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第1034天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第1154天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  ```
+  客户端日志（`.tmp/m6-client10.log`，UTF-8）里 `OutOfMemory` 0 次、`Exception in thread` 0 次、
+  `Undeliverable` 0 次、`[com.yumo233` 的 ERROR 0 条；十分钟后进程仍活着（还继续应答 `/worldbox sim city list`）。
+  城数：3 → 42 → 95 → 98（之后不动，1024 棋盘 + 间距 100 格能摆的点位就这些），单调不减。
+  人口：单调增，但第 1154 天单城 `430562 ~ 7562068`、98 城合计 `198570061` —— 这是既有 sim 的粮-人正反馈
+  （`SandboxSim.updateCityDaily`：`food > 0` 时 `population += ceil(population * GROWTH_RATE(0.01) * happiness/100)`，
+  没有承载上限），`60 × 1.01^1154 ≈ 6.2M` 与实测吻合；M6 按约束不动 sim 数学，所以这条按「观测到的既有行为」记，
+  修法留给后续工单（见 `REPORT-m6.md` 的后续建议）。
+  另：全程 `军0支` —— 这版 sim 从没触发过出兵，同样是既有行为，不是 M6 引入。
+  踩过的坑：2G 堆跑同样十分钟，客户端**没崩但日志有 6 条 `OutOfMemoryError`**
+  （`Exception in thread "worldbox_sandbox - Light" java.lang.OutOfMemoryError: Java heap space` @
+  `SkyLightSectionStorage$SkyDataLayerStorageMap.copy`、`c2me-worker-2` 的 `UndeliverableException` @
+  `PalettedContainer.pack`）：城数上百后领土填充顶点量太大。这一轮顺手做了渲染节流 + `FILL_MAX_CITIES=32`
+  （城多只画描边），3G 下不再出现。自跑请给到 `-Xmx3g`。

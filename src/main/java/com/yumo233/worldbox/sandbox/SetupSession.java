@@ -95,6 +95,17 @@ public final class SetupSession {
         this.phase = Phase.RUNNING;
     }
 
+    /**
+     * 从模拟存档恢复时调用：选点进度本身不进存档，所以这里按模拟的样子补一个说得通的会话状态。
+     * 有城就说明开局已经摆过了（走三国），别再让客户端画「点左键投部落」的网格；没城就仍是一次没开局的
+     * 手动选点。速度决定是不是正在跑：暂停态重进仍然是暂停态，等房主 {@code setup go}。
+     */
+    public void restoreFromSaved(boolean hasCities, boolean running) {
+        this.mode = hasCities ? Mode.THREE : Mode.MANUAL;
+        this.phase = running ? Phase.RUNNING : Phase.PAUSED;
+        this.placed.clear();
+    }
+
     /** 一行状态：{@code phase=paused mode=manual players=0 cities=0 day=0}。 */
     public String describe(int cities, long day) {
         return "phase=" + (phase == Phase.PAUSED ? "paused" : "running")

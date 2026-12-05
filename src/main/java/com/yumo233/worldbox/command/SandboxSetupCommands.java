@@ -20,7 +20,8 @@ import com.yumo233.worldbox.sim.SimHost;
  *
  * <p>工单 §四.2：{@link WorldBoxCommands} 只在主链上加一行
  * {@code .then(SandboxSetupCommands.node())}，{@code sim}/{@code pixel}/{@code build}/{@code ui}
- * 这些段一个字不动。</p>
+ * 这些段一个字不动。{@code save} 和 {@code setup} 在 {@code /worldbox} 下是平级的两条，
+ * 所以那一行写成了 {@code .then(node()).then(saveNode())} —— 仍然只占一行。</p>
  *
  * <p>本类只做三件事：权限（房主判定走 {@link HostGate} 的纯函数）、把参数交给
  * {@link SetupService}、把回执说给玩家听。真正动世界的逻辑全在 {@code SetupService} 里，
@@ -41,8 +42,7 @@ public final class SandboxSetupCommands {
                                         LongArgumentType.getLong(context, "seed")))))
                 .then(Commands.literal("go").executes(context -> go(context.getSource())))
                 .then(Commands.literal("reset").executes(context -> reset(context.getSource())))
-                .then(Commands.literal("status").executes(context -> status(context.getSource())))
-                .then(saveNode());
+                .then(Commands.literal("status").executes(context -> status(context.getSource())));
     }
 
     /**

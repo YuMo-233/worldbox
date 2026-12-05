@@ -208,6 +208,12 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         }
         FarGeometry geometry = builder.toGeometry();
         lastGridQuads = geometry.quadCount();
+        if (geometry.quadCount() == 0) {
+            // 高度图还没到（FarTerrainClient.surfaceYAt 全 -1）时一格都画不出来，
+            // 空网格交给 VanillaMeshUploader 会在 GL 上传里 NPE 崩客户端；等下一帧
+            // 高度图 stamp 变了自然重建。
+            return null;
+        }
         return UPLOADER.upload(geometry);
     }
 
@@ -236,7 +242,11 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         builder.strip(x0, z1 - 1, x1, z1, color);
         builder.strip(x0, z0 + 1, x0 + 1, z1 - 1, color);
         builder.strip(x1 - 1, z0 + 1, x1, z1 - 1, color);
-        return UPLOADER.upload(builder.toGeometry());
+        FarGeometry geometry = builder.toGeometry();
+        if (geometry.quadCount() == 0) {
+            return null; // 同上：高度图没到时边框一条线也画不出来
+        }
+        return UPLOADER.upload(geometry);
     }
 
     private static void release() {
