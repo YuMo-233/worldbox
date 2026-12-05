@@ -37,19 +37,50 @@
 - 实机 `sprites-upright-1.png`（856×480，`512.5 342 512.5`）：房子色 36 个连通块 bbox 宽高**全为 4 的倍数**，树色 2296 块仅 8 块非 4 倍数（被房子盖住的碎片，x≈217–223），量不出斜边。
 - **取舍**：这张没按「和 overview-1 同机位」拍——overview-1 机位 20 座城全在 DOT 档，只有点没有边，量不出摆正。故改在 PILE 档量边，报告里写明。
 
-## 四、门禁读数
+## 四、返工 4：精灵按相机 yaw 摆正，不钉死世界轴（2026-12-06）
+
+`msg_b5f8f1a0b546`：主人实机截图里房子上下颠倒（180° 转反）。根因在 `sprite.vsh` 的映射：
+
+```glsl
+// 返工 3 的旧写法
+vec3 world = vec3(Anchor.x + local.x, Anchor.y, Anchor.z - local.y);
+```
+
+它把「图内右 → 世界 +X、图内上 → 世界 -Z」钉死，**只在相机 yaw = 180° 时恰好等于屏幕坐标系**。ADR 0014 的前提「沙盒已禁止转头」是错的：代码只锁了 pitch（`client/OverviewCameraLock.java:27 LOCKED_X_ROT = 90.0F`，注释原文「横向 yaw 照常转地图」），yaw 是自由的；实机机位（`512.5 900 512.5 0 90`）都是 yaw = 0，于是整张图上下、左右各翻一次 = 180° 旋转。
+
+- **改法**：`sprite.vsh` 新增 `uniform vec2 YawCS;   // (cos yaw, sin yaw)`（GLSL 里不做三角函数），映射改成
+  `世界右 = (-cos yaw, -sin yaw)`、`世界上 = (-sin yaw, cos yaw)`，`world.x = Anchor.x + local.x*(-YawCS.x) + local.y*(-YawCS.y)`、`world.z = Anchor.z + local.x*(-YawCS.y) + local.y*(YawCS.x)`。yaw = 180° 时逐字段退化成旧映射，yaw = 0° 时 180° 翻转被抵消。
+- **uniform 默认值** `[-1.0, 0.0]`（等价 yaw = 180°，保持旧默认行为）写进 `sprite.json` 与 `sprite_dot.json`。
+- **纯函数** `SpriteMath.uprightBasis(float yawDegrees, float[] out4)`：输出 `right = (-cos, -sin)`、`up = (-sin, cos)`；90° 整数倍直接写精确 0/±1（`Math.sin(Math.PI)` 是 1.22e-16 不是 0），其余角度连续三角函数，-0.0 归一成 +0.0。`FarSpriteRenderer.frame` 用 `camera.getYRot()`（度）算，主 shader 与 `dotShader` 两处 `safeGetUniform("YawCS")` 都在 `draw(...)` 里设；**不从 Matrix4f 反解**。
+- **不做 snapping**：非 90° 整倍时精灵允许连续旋转（真机正常行为）；相机转头本身归 Item 64 那单管。
+- `SpriteUprightTest` 重写为 10 条：yaw 0/90/180/270 各一条（期望值写死：yaw 0 上=(0,+1)、右=(-1,0)；yaw 90 上=(-1,0)；yaw 180 上=(0,-1)；yaw 270 上=(+1,0)）；任意 yaw 单位正交；45° 连续值；yaw=180 的 basis 与旧行为逐字段相等；vsh/json 含 `YawCS`；vsh 用 yaw 映射且不再含旧的世界轴式子。
+- 文档：`docs/adr/0014-sprites-always-upright.md` 加「2026-12-06 修订」整节（世界轴钉死只在 yaw=180 成立；被否掉的「保留随相机旋转」理由作废；真正让画面歪的是 hash 四向旋转；原「删 `sprite.vsh` 相机朝向 uniform」的结论被取代）；`CONTEXT.md`「像素精灵」词条改成「图内『上』永远对屏幕上方（每帧跟随相机 yaw，不是世界轴钉死、也不是 billboard、也不按 hash 转向）」。
+- **G65 实拍**（机位 512.5 342 512.5、pitch 90、只换 yaw，四张 856×480）：
+
+| 截图 | 房子块（过/总） | 烟囱质心在上 40% | 草地质心在下 35% | 墙压在草上 / 墙在草下 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| `sprites-yaw-0.png` | 4/4 | 全 True | 全 True | 789 / 12 | PASS |
+| `sprites-yaw-90.png` | 2/2 | 全 True | 全 True | 648 / 24 | PASS |
+| `sprites-yaw-180.png` | 5/5 | 全 True | 全 True | 732 / 24 | PASS |
+| `sprites-yaw-270.png` | 1/1 | 全 True | 全 True | 573 / 0 | PASS |
+
+  负对照：返工 3 的旧截图 `sprites-upright-1.png`（世界轴钉死 = 倒立）同一个脚本量出 `house_blocks=0`、墙在草上 12 / 墙在草下 432 ⇒ `G65 FAIL`，判据抓得住反转。
+  树的子项记 N/A：正常机位里树永远 <12 艺术像素、走 DOT 档（一个艺术像素的点），四张图 `tree_blocks=0`，没有树干棕 (102,33,19) 像素可量；要让树进图标档得改 LOD 阈值，那是本单禁改的东西。
+
+## 五、门禁读数
 
 ```
-$ ./gradlew build --console=plain                                  → BUILD SUCCESSFUL in 8s
-$ ./gradlew test --no-build-cache --rerun-tasks --console=plain    → BUILD SUCCESSFUL in 29s（30 suites / tests 229 / fail 0 / err 0 / skip 0）
-$ ./gradlew runGameTestServer --console=plain   # size=1024        → 47 GAME TESTS COMPLETE IN 51.66 s / All 47 required tests passed :)
-$ ./gradlew runGameTestServer --console=plain   # size=512          → 首次红：far_mesh_height_matches_terrain（高度图 70 vs 真方块 66，差 4）
-$ ./gradlew runGameTestServer --console=plain   # size=512（串行复跑）→ 47 GAME TESTS COMPLETE IN 27.47 s / All 47 required tests passed :)
+$ ./gradlew build --console=plain                                  → BUILD SUCCESSFUL（返工 4 后复跑）
+$ ./gradlew test --no-build-cache --rerun-tasks --console=plain    → BUILD SUCCESSFUL in 31s（tests 242 / fail 0 / err 0 / skip 0；SpriteUprightTest 10 条全绿）
+$ ./gradlew runGameTestServer --console=plain   # size=512          → 48 GAME TESTS COMPLETE IN 35.15 s / All 48 required tests passed :)
+$ ./gradlew runGameTestServer --console=plain   # size=1024         → 48 GAME TESTS COMPLETE IN 1.279 min / All 48 required tests passed :)
 ```
 
-512 首跑那一条是 `docs/GATES.md:1308` 已记的并发 flake（停掉重复任务后串行复跑 36/36 绿过）；我的改动全在客户端渲染与 `SpriteMath`，没碰服务端、没碰高度图。G60~G64 五条新条目已追加进 `GATES.md`。
+G65（四张 yaw 截图）：`python tools/g65_sprites_yaw.py docs/debug_shots/sprites-yaw-{0,90,180,270}.png` → 四张全 PASS，末行 `G65 PASS`（读数见上一节表格）。
 
-## 五、截图清单（`docs/debug_shots/`，只存盘未回看）
+512 首跑那一条是 `docs/GATES.md:1308` 已记的并发 flake（停掉重复任务后串行复跑 36/36 绿过）；我的改动全在客户端渲染与 `SpriteMath`，没碰服务端、没碰高度图。G60~G65 六条新条目已追加进 `GATES.md`。
+
+## 六、截图清单（`docs/debug_shots/`，只存盘未回看）
 
 | 文件 | 机位 (x y z yaw pitch) | 档位 / 读数 |
 | --- | --- | --- |
@@ -61,10 +92,12 @@ $ ./gradlew runGameTestServer --console=plain   # size=512（串行复跑）→ 
 | `sprites-forest-1.png` | 500.5 220 250.5 0 90 | 森林：树绿 22157 px、米黄 6058 px |
 | `sprites-seam-1.png` | 512.5 400 512.5 0 90 | 缓冲带（force near）：外圈精灵（树绿 6818 / 米黄 9909），中心真方块 |
 | `sprites-upright-1.png` | 512.5 342 512.5 0 90 | PILE 档对照：精灵边全平行屏幕横竖轴（见第三节） |
+| `sprites-yaw-0/90/180/270.png` | 512.5 342 512.5，yaw 分别 0/90/180/270，pitch 90 | G65：四张房子块 4/4、2/2、5/5、1/1 全过；墙压在草上 789/648/732/573 px vs 墙在草下 12/24/24/0 px |
 | `sprites-compare-1.png` | overview-1 机位 + `farSprites=false` | 三主色全 0 |
 
-## 六、没做到 / 需要人定
+## 七、没做到 / 需要人定
 
 - **城堡贴图从此不进画面**（`castle.png` 留 jar 不画），城墙（工单 §4.4 v1 不做）空着；「一堆小房子」读不读得出「城」要人看截图。
 - **G56 不是机器判定**：靠截图 + 原色命中数，没有自动化断言。`sprites-city-1.png` 与 `sprites-seam-1.png` 因为近景点批剔除半径 192 格大于该高度可视半径，画面里一个精灵像素都没有，这两张只能当「近景没被精灵污染」的负证据。
+- **G65 的树子项量不到**：当前 LOD 下树在任何俯瞰机位都 <12 艺术像素（走点批，一个艺术像素一个点），贴图里树干棕 (102,33,19) 根本不进画面（四张 yaw 图 `tree_blocks=0`）。要让树进图标档得改 LOD 阈值，本单禁改，所以树只能记 N/A；房子块（4/2/5/1 个）全部摆正才是这条门禁的实测内容。
 - 实机两个坑（记在 `GATES.md` 排查小节）：`/worldbox view force` 从 aiscaffold 的 `mc.runCommand` 发出去会超时且不生效，聊天栏发才行；相机要 `/gamemode spectator` 再 `/tp`，creative 飞行照样会掉、相机会往下飘、城全退化成 DOT。

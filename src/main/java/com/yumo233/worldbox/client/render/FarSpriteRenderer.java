@@ -55,11 +55,10 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  * <p>地形归远景体素管，建筑和树不碰地形网格：每座城 / 每棵树是<b>一张躺在 XZ 平面上的贴地四边形</b>
  * （不是 billboard，不随俯仰角立起来），贴图是 Twemoji 的最近邻放大图。</p>
  *
- * <h2>朝向：固定在世界坐标上（ADR 0014）</h2>
- * 图内「右」= 世界 {@code +X}（东），图内「上」= 世界 {@code -Z}（北）。顶点里存的图内坐标
- * <b>直接就是</b>以锚点为原点的世界 XZ 偏移，顶点着色器只做「锚点 + 偏移」，
- * <b>不吃任何相机朝向</b>。沙盒里相机不转头（ADR 0013），屏幕右永远是世界东、屏幕上方永远是世界北，
- * 所有精灵同一套朝向 —— 主人要的「在玩家视角一定是摆正的」。
+ * <h2>朝向：图内「上」永远对屏幕上方（ADR 0014，2026-12-06 修订）</h2>
+ * 顶点里存的图内坐标 {@code (右, 远)} 不直接当世界偏移用：{@code sprite.vsh} 每帧按相机 yaw 算出
+ * 屏幕的 up/right 方向，再乘上去。所以无论相机转到哪个 yaw，图内「上」都朝屏幕上方，
+ * 主人在玩家视角看到的就是正的（yaw = 180° 时恰好退化成旧的世界轴映射）。
  *
  * <p>顺带的好处：顶点与相机无关，1024 盘上几万棵树相机怎么动都不用重传；
  * 也不再需要「正下方看时水平朝向退化为 0 要退回 yaw 算」那种兜底。</p>
@@ -350,6 +349,12 @@ public final class FarSpriteRenderer {
         }
 
         Vec3 cameraPos = camera.getPosition();
+        // 精灵的图内「上」永远对屏幕上方（ADR 0014 修订）：屏幕 up/right 只由相机 yaw 决定。
+        // 不在着色器里做三角函数，也不从矩阵反解——正交相机那次反解事件矩阵就出过坑。
+        float[] yawBasis = new float[4];
+        SpriteMath.uprightBasis(camera.getYRot(), yawBasis);
+        float yawCos = yawBasis[3];    // up.z  = cos(yaw)
+        float yawSin = -yawBasis[2];   // -up.x = sin(yaw)
         // 每格在艺术缓冲上多少像素：三档阈值（12 / 48 艺术像素）与房子最小屏幕像素都换算到这个口径
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
         float minHouseArtPx = Math.max(1.0f, minHouseScreenPx() / Math.max(1.0f, pixelScale));
@@ -376,7 +381,7 @@ public final class FarSpriteRenderer {
         }
 
         draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
-                minHouseArtPx, viewWidth, viewHeight);
+                yawCos, yawSin, minHouseArtPx, viewWidth, viewHeight);
 
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
@@ -847,6 +852,7 @@ public final class FarSpriteRenderer {
      */
     private static void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
                              Vec3 cameraPos, float pixelsPerBlock, float nearCull,
+                             float yawCos, float yawSin,
                              float minHouseArtPx, int viewWidth, int viewHeight) {
         float probe = probe();
         boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
@@ -875,6 +881,7 @@ public final class FarSpriteRenderer {
             if (dotShader != null) {
                 RenderSystem.disableDepthTest();
                 dotShader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
+                dotShader.safeGetUniform("YawCS").set(yawCos, yawSin);
                 dotShader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
                 dotShader.safeGetUniform("NearCullRadius").set(radius);
                 dotShader.safeGetUniform("ArtSize").set((float) viewWidth, (float) viewHeight);
@@ -891,6 +898,7 @@ public final class FarSpriteRenderer {
                 RenderSystem.enableDepthTest();
             }
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
+            shader.safeGetUniform("YawCS").set(yawCos, yawSin);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
             shader.safeGetUniform("NearCullRadius").set(radius);
             shader.safeGetUniform("DebugMode").set(probe);
@@ -1069,8 +1077,9 @@ public final class FarSpriteRenderer {
      * 顶点/索引攒批器：先往两个 float/int 数组里塞，最后整块上传。
      *
      * <p>摆法只有一种：{@link #centered}，图心对准锚点（散房、小房子堆、树）。</p>
-     * <p>四边形的四个角顺序固定 TL / BL / BR / TR；图内坐标直接当世界 XZ 偏移用
-     * （右 = 东 +X、上 = 北 -Z，ADR 0014），所以不再有任何旋转或 UV 轮换。</p>
+     * <p>四边形的四个角顺序固定 TL / BL / BR / TR；顶点里存图内坐标（右, 远），世界位置由
+     * {@code sprite.vsh} 按相机 yaw 的屏幕 up/right 算出来（ADR 0014 修订），所以 CPU 侧不旋转、
+     * 也不做 UV 轮换。</p>
      */
     private static final class Builder {
         private float[] data = new float[SpriteFormat.FLOATS * 4 * 64];
@@ -1106,7 +1115,7 @@ public final class FarSpriteRenderer {
 
         private void vertex(int index, float rightHalf, float awayMin, float awayMax,
                             float x, float y, float z, float blocks, int corner) {
-            // corner 0=图左上 1=左下 2=右下 3=右上；图片「上」= 图内远 = 世界 -Z（北）
+            // corner 0=图左上 1=左下 2=右下 3=右上；图片「上」= 图内远，由着色器按相机 yaw 摆到屏幕上方
             float right = (corner == 0 || corner == 1) ? -rightHalf : rightHalf;
             float away = (corner == 0 || corner == 3) ? awayMax : awayMin;
             float u = (corner == 0 || corner == 1) ? 0.0f : 1.0f;

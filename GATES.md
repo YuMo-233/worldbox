@@ -2354,6 +2354,18 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
 
 - [x] G64: 精灵永远摆正
   CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.*"；截图 `sprites-upright-1.png`（856×480，512.5 342 512.5）
-  EXPECT: `SpriteUprightTest` 三条全 PASS；截图里精灵块边平行屏幕横竖轴，量不出斜边
+  EXPECT: `SpriteUprightTest` 十条全 PASS（含 yaw=180 basis 与旧世界轴映射逐字段相等）；截图里精灵块边平行屏幕横竖轴，量不出斜边
   CWD: .
-  实测（2026-12-06）：`SpriteUprightTest` tests="3" 全 PASSED；upright-1 房子色 36 个连通块 bbox 宽高全为 4 的倍数，树色 2296 块里仅 8 块非 4 倍数（被房子盖住的碎片，x≈217–223）。
+  实测（2026-12-06）：`SpriteUprightTest` tests="10" fail="0" 全 PASSED（yaw 0/90/180/270 期望、单位正交、连续旋转、yaw=180 与旧行为逐字段相等、shader 含 `YawCS`）；upright-1 房子色 36 个连通块 bbox 宽高全为 4 的倍数，树色 2296 块里仅 8 块非 4 倍数（被房子盖住的碎片，x≈217–223）。
+
+- [x] G65: 精灵屏幕摆正（任意 yaw）
+  CHECK: 机位在 4 个 yaw 各拍一张 `sprites-yaw-0.png` / `sprites-yaw-90.png` / `sprites-yaw-180.png` / `sprites-yaw-270.png`（同机位同俯瞰，仅 `/tp @s x y z yaw` 不同），python `tools/g65_sprites_yaw.py` 量图
+  EXPECT: 每张图 ≥1 个房子块（房屋结构连通域 + 紧贴其下方的草地绿带，面积 ≥16 艺术像素²）；块内红烟囱 (160,4,30) 质心行在块高上 40%、草地绿 (92,145,59) 质心行在块高 65% 以下；交叉核对「墙直接压在草地上」的像素数 ≥100 且 ≥5×「墙在草下面」的像素数（整图聚合，倒立时两者互换）。四张图全过才算过
+  CWD: .
+  实测（2026-12-06）：四张 856×480、机位 512.5 342 512.5、pitch 90、仅 yaw 不同 → `G65 PASS`
+    yaw 0   ：house_blocks=4 house_ok=4  chimney_top40/grass_bot35 全 True；wall_above=789 wall_below=12
+    yaw 90  ：house_blocks=2 house_ok=2  全 True；wall_above=648 wall_below=24
+    yaw 180 ：house_blocks=5 house_ok=5  全 True；wall_above=732 wall_below=24
+    yaw 270 ：house_blocks=1 house_ok=1  全 True；wall_above=573 wall_below=0
+    负对照：返工 3 的旧图 `sprites-upright-1.png`（世界轴钉死、实为倒立）→ house_blocks=0、wall_above=12 / wall_below=432 → `G65 FAIL`，说明判据能抓住反转。
+    树的子项：树在正常机位永远 <12 艺术像素（DOT 档，单艺术像素点），没有树干棕 (102,33,19) 像素，四张图 tree_blocks 均为 0，记 N/A；改 LOD 阈值不属本单，见报告「没做到」。

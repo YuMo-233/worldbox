@@ -81,8 +81,9 @@ public final class SpriteMath {
     /**
      * 一栋房子的落点：相对城中心的偏移（格）、边长（格）。
      *
-     * <p>没有朝向字段 —— 精灵在世界里永远摆正（ADR 0014）：图内「右」= 世界 +X、图内「上」= 世界 -Z。
-     * hash 只决定位置、尺寸和造型，不决定朝向。</p>
+     * <p>没有朝向字段 —— 精灵在屏幕上永远摆正（ADR 0014 2026-12-06 修订）：图内「右」「上」在世界里的
+     * 方向由 {@link #uprightBasis(float, float[])} 按当前相机 yaw 算，hash 只决定位置、尺寸和造型，
+     * 不决定朝向。</p>
      */
     public record HousePlacement(float dx, float dz, int blocks) {}
 
@@ -115,6 +116,61 @@ public final class SpriteMath {
     }
 
     // ------------------------------------------------------------ 相机 / 投影（G58 的判定口径）
+
+    /**
+     * 相机 yaw → 精灵图内「右」和「上」在世界 XZ 平面上的方向（ADR 0014 2026-12-06 修订）。
+     *
+     * <p>pitch = 90° 正俯时，屏幕「上」就是相机的水平朝向 {@code (-sin yaw, cos yaw)}，
+     * 屏幕「右」是 {@code (-cos yaw, -sin yaw)}（MC yaw 约定：0 = +Z 南、90 = -X 西、
+     * 180 = -Z 北、270 = +X 东）。把图内坐标乘到这两个方向上，精灵在<b>任何 yaw</b> 的
+     * 俯视画面里都正着朝屏幕上方，而不是钉死在某个世界轴上。</p>
+     *
+     * <p>输出布局：{@code out4[0] = rightX, out4[1] = rightZ, out4[2] = upX, out4[3] = upZ}。
+     * yaw 是 90° 整数倍时直接写精确的 0/±1（不是对任意角度 snapping：非整倍仍连续三角函数），
+     * 保证四个正方向下四边形边严格平行像素网格。</p>
+     *
+     * @param yawDegrees 相机 yaw（度）
+     * @param out4       长度至少 4 的数组，写 right/up 的 XZ 分量
+     */
+    public static void uprightBasis(float yawDegrees, float[] out4) {
+        if (out4 == null || out4.length < 4) {
+            throw new IllegalArgumentException("out4 至少要有 4 个分量，实际 " + (out4 == null ? "null" : out4.length));
+        }
+        float yaw = yawDegrees % 360.0f;
+        if (yaw < 0.0f) {
+            yaw += 360.0f;
+        }
+        float cos;
+        float sin;
+        // 90° 整数倍走精确值：Math.cos(Math.PI) 是 -1 但 Math.sin(Math.PI) 是 1.22e-16，不精确归零
+        if (yaw == 0.0f) {
+            cos = 1.0f;
+            sin = 0.0f;
+        } else if (yaw == 90.0f) {
+            cos = 0.0f;
+            sin = 1.0f;
+        } else if (yaw == 180.0f) {
+            cos = -1.0f;
+            sin = 0.0f;
+        } else if (yaw == 270.0f) {
+            cos = 0.0f;
+            sin = -1.0f;
+        } else {
+            double radians = Math.toRadians(yaw);
+            cos = (float) Math.cos(radians);
+            sin = (float) Math.sin(radians);
+        }
+        out4[0] = -cos; // rightX
+        out4[1] = -sin; // rightZ
+        out4[2] = -sin; // upX
+        out4[3] = cos;  // upZ
+        // -0.0 归一成 +0.0：数值上没区别，但便于「逐字段相等」的测试直接比数组
+        for (int i = 0; i < 4; i++) {
+            if (out4[i] == 0.0f) {
+                out4[i] = 0.0f;
+            }
+        }
+    }
 
     /**
      * 每格世界长度在屏幕上摊多少像素：{@code 屏幕高度 / (2 tan(fovY/2))}。
