@@ -2369,3 +2369,56 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
     yaw 270 ：house_blocks=1 house_ok=1  全 True；wall_above=573 wall_below=0
     负对照：返工 3 的旧图 `sprites-upright-1.png`（世界轴钉死、实为倒立）→ house_blocks=0、wall_above=12 / wall_below=432 → `G65 FAIL`，说明判据能抓住反转。
     树的子项：树在正常机位永远 <12 艺术像素（DOT 档，单艺术像素点），没有树干棕 (102,33,19) 像素，四张图 tree_blocks 均为 0，记 N/A；改 LOD 阈值不属本单，见报告「没做到」。
+## 外交系统第一批门禁（G92 ~ G99，2026-12-06）
+
+信箱（`DiplomacyMail`）、宣战/求和/联盟/附庸的服务端数据与规则、以及 `/worldbox diplo`
+指令的验收。七个用例都在 `DiplomacyGameTest`，每个独占一个 batch（都会重建沙盘维度，
+不能跟别的用例同批并行）。G92 ~ G98 共用同一次 `runGameTestServer` 的运行结果，G99 是回归门禁。
+
+- [x] G92: 信箱发信存盘读回一致
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_mailbox_persists" build/gametest.log
+  EXPECT: 含 `PASS diplo_mailbox_persists`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_mailbox_persists`；断言 `type/status/createdDay/from/to` 五元组存盘后逐字相同。
+
+- [x] G93: 宣战要有 50 声望
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_war_requires_renown" build/gametest.log
+  EXPECT: 含 `PASS diplo_war_requires_renown`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_war_requires_renown`；声望 49 宣战被拒（原因含「声望」），调到 50 成功。
+
+- [x] G94: 宣战有固定 5 天备战倒计时
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_war_prep_countdown" build/gametest.log
+  EXPECT: 含 `PASS diplo_war_prep_countdown`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_war_prep_countdown`；宣战后 `TENSION`、第 4 天仍 `TENSION`、第 5 天变 `WAR`，公告计数恰为 1（只发一次）。
+
+- [x] G95: 结盟要 60 声望且联盟随天数升级
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_alliance_renown_and_level" build/gametest.log
+  EXPECT: 含 `PASS diplo_alliance_renown_and_level`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_alliance_renown_and_level`；声望 59 拒、60 过，`Alliance.level` 随天数到 1..5，`allianceBonuses()` 在 5 级读出全部五条加成。
+
+- [x] G96: 附庸的收编与跟随之规则
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_vassal_rules" build/gametest.log
+  EXPECT: 含 `PASS diplo_vassal_rules`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_vassal_rules`；兵力比不达标拒收编、达标接受后附庸宣战被拒（原因含「附庸」）、宗主宣战后附庸 stance 变 `TENSION`、缴纳日按比例转移、`rootPolityOf(附庸)` 返回宗主。
+
+- [x] G97: 求和停战有冷却
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_peace_cooldown" build/gametest.log
+  EXPECT: 含 `PASS diplo_peace_cooldown`
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_peace_cooldown`；接受求和后 stance 回 `PEACE`，冷却期内再宣战被拒（原因含「冷却」），过了冷却期可以。
+
+- [x] G98: `/worldbox diplo` 及其子节点都注册了
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "PASS diplo_commands_registered" build/gametest.log
+  EXPECT: 含 `PASS diplo_commands_registered`，且同一次运行含 `All N required tests passed :)`（N ≥ 45）
+  CWD: .
+  实测（2026-12-06）：`[worldbox-gametest] PASS diplo_commands_registered`；同一次运行 `All 54 required tests passed :)`（54 ≥ 45）。
+
+- [x] G99: 构建与单测回归
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两次都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors
+  CWD: .
+  实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **204 tests / 0 failures / 0 errors / 0 skipped**。

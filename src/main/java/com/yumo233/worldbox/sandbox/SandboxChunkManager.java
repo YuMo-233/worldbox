@@ -257,6 +257,11 @@ public final class SandboxChunkManager {
             if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
                 continue;
             }
+            // 镶边砖自己也是实心的：区块重新生成时这一列会被再镶一遍，
+            // 不跳过就会把上一遍的砖当地面，边界一截截往上长（实测每跑一遍 +1~2 格）。
+            if (state.is(Blocks.STONE_BRICKS)) {
+                continue;
+            }
             return y;
         }
         return level.getMinBuildHeight() - 1;

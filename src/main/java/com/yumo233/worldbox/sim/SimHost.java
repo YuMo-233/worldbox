@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -162,7 +164,60 @@ public final class SimHost {
         sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
         sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
         sim.setSpeed(0);
+        // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
+        sim.diplomacy().setWarPrepDays(prepDays(level));
         return sim;
+    }
+
+    /** 对局规则里的备战期天数；规则读不出来时退回模拟层默认值。 */
+    private static int prepDays(ServerLevel level) {
+        MinecraftServer server = level == null ? null : level.getServer();
+        if (server == null) {
+            return SimRules.WAR_PREP_DAYS_DEFAULT;
+        }
+        try {
+            GameRules rules = GameService.state(server).rules();
+            return rules == null ? SimRules.WAR_PREP_DAYS_DEFAULT : rules.warPrepDays();
+        } catch (RuntimeException e) {
+            return SimRules.WAR_PREP_DAYS_DEFAULT;
+        }
+    }
+
+    /**
+     * 把 {@code warPrepDays} 的热改动同步进模拟核心。规则是热项（{@code mapLocked=false}），
+     * 但 {@code GameService.applyHotRule} 是别人的地盘（本批不改），所以在每次推进前读一次。
+     */
+    private static void syncDiplomacyRules(MinecraftServer server, SandboxSim sim) {
+        int wanted = SimRules.WAR_PREP_DAYS_DEFAULT;
+        try {
+            GameRules rules = GameService.state(server).rules();
+            if (rules != null) {
+                wanted = rules.warPrepDays();
+            }
+        } catch (RuntimeException ignored) {
+            // 规则还没初始化（开局之前），用默认值
+        }
+        if (sim.diplomacy().warPrepDays() != wanted) {
+            sim.diplomacy().setWarPrepDays(wanted);
+        }
+    }
+
+    /**
+     * 把外交层攒下的公告发到全服（原版 WorldBox 用世界日志播报，多人就用全服消息复刻）。
+     * 只发没发过的：{@code drainAnnouncements()} 是游标式的，不会重复。
+     */
+    private static void flushAnnouncements(MinecraftServer server, SandboxSim sim) {
+        List<String> lines = sim.diplomacy().drainAnnouncements();
+        if (lines.isEmpty()) {
+            return;
+        }
+        for (String line : lines) {
+            LOGGER.info("[worldbox] diplo: {}", line);
+            if (server != null && server.getPlayerList() != null) {
+                server.getPlayerList().broadcastSystemMessage(
+                        net.minecraft.network.chat.Component.literal(line), false);
+            }
+        }
     }
 
     /**
@@ -215,7 +270,8 @@ public final class SimHost {
         if (sim == null) {
             return 0;
         }
-        tickDays(sim, days);
+        syncDiplomacyRules(server, sim);
+        tickDays(server, sim, days);
         return days;
     }
 
@@ -234,7 +290,8 @@ public final class SimHost {
             return 0;
         }
         int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
-        tickDays(sim, immediate);
+        syncDiplomacyRules(server, sim);
+        tickDays(server, sim, immediate);
         if (days > immediate) {
             sim.enqueueJumpDays(days - immediate);
         }
@@ -243,7 +300,7 @@ public final class SimHost {
     }
 
     /** 同步推 {@code days} 天并把新打的仗抄进日志。 */
-    private static void tickDays(SandboxSim sim, int days) {
+    private static void tickDays(MinecraftServer server, SandboxSim sim, int days) {
         if (days <= 0) {
             return;
         }
@@ -252,6 +309,7 @@ public final class SimHost {
             sim.tick();
         }
         logNewBattles(sim, battlesBefore);
+        flushAnnouncements(server, sim);
     }
 
     /**
@@ -284,7 +342,8 @@ public final class SimHost {
         int pending = sim.pendingJumpDays();
         if (pending > 0) {
             int batch = sim.takeJumpDays(JUMP_DRAIN_PER_TICK);
-            tickDays(sim, batch);
+            syncDiplomacyRules(event.getServer(), sim);
+            tickDays(event.getServer(), sim, batch);
             autosave(event.getServer(), sim);
         }
 
@@ -292,9 +351,11 @@ public final class SimHost {
             return;
         }
         if (sim.pollAdvance()) {
+            syncDiplomacyRules(event.getServer(), sim);
             int battlesBefore = sim.battleTotal();
             sim.tick();
             logNewBattles(sim, battlesBefore);
+            flushAnnouncements(event.getServer(), sim);
             autosave(event.getServer(), sim);
         }
     }

@@ -41,6 +41,18 @@ public final class GameRules {
 
     public static final boolean GOD_TOOLS_ENABLED_DEFAULT = false;
 
+    /**
+     * 宣战后的备战天数（第十项规则）。默认 5 天，范围 3~7。
+     *
+     * <p>原版 WorldBox 没有固定准备期（它靠不公开的 war plot 进度 + 军队凑满编来拖时间），
+     * 多人对局需要一个所有人都看得见的确定倒计时，所以单列成规则。和 {@code globalSpeed}、
+     * {@code settleMinDistance} 一样是热项：开局后改立即对下一次宣战生效
+     * （已经在倒计时的那场战争仍按宣战时记下的日子走）。</p>
+     */
+    public static final int WAR_PREP_DAYS_DEFAULT = 5;
+    public static final int WAR_PREP_DAYS_MIN = 3;
+    public static final int WAR_PREP_DAYS_MAX = 7;
+
     /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
     public enum Field {
         WORLD_SIZE("worldSize", true),
@@ -51,7 +63,8 @@ public final class GameRules {
         WILD_AI_POLITIES("wildAiPolities", false),
         MAX_GAME_MINUTES("maxGameMinutes", false),
         GLOBAL_SPEED("globalSpeed", false),
-        GOD_TOOLS_ENABLED("godToolsEnabled", false);
+        GOD_TOOLS_ENABLED("godToolsEnabled", false),
+        WAR_PREP_DAYS("warPrepDays", false);
 
         public final String key;
         public final boolean mapLocked;
@@ -105,6 +118,7 @@ public final class GameRules {
     private int maxGameMinutes = MAX_GAME_MINUTES_DEFAULT;
     private int globalSpeed = GLOBAL_SPEED_DEFAULT;
     private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
+    private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
 
     public int worldSize() {
         return worldSize;
@@ -140,6 +154,11 @@ public final class GameRules {
 
     public boolean godToolsEnabled() {
         return godToolsEnabled;
+    }
+
+    /** 宣战后的备战天数（3~7）。热项，改了对下一次宣战立即生效。 */
+    public int warPrepDays() {
+        return warPrepDays;
     }
 
     /**
@@ -212,6 +231,13 @@ public final class GameRules {
                     }
                     godToolsEnabled = value;
                 }
+                case WAR_PREP_DAYS -> {
+                    int value = Integer.parseInt(text);
+                    if (value < WAR_PREP_DAYS_MIN || value > WAR_PREP_DAYS_MAX) {
+                        return rangeFail(field.key, WAR_PREP_DAYS_MIN, WAR_PREP_DAYS_MAX, text);
+                    }
+                    warPrepDays = value;
+                }
             }
         } catch (NumberFormatException e) {
             return Result.fail(field.key + " 需要整数，收到「" + text + "」");
@@ -230,6 +256,7 @@ public final class GameRules {
             case MAX_GAME_MINUTES -> Integer.toString(maxGameMinutes);
             case GLOBAL_SPEED -> Integer.toString(globalSpeed);
             case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
+            case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
         };
     }
 
@@ -238,10 +265,10 @@ public final class GameRules {
         return String.format(Locale.ROOT,
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
                         + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameMinutes=%d "
-                        + "globalSpeed=%d godToolsEnabled=%s",
+                        + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
                 marchSpeedBlocksPerDay, wildAiPolities, maxGameMinutes,
-                globalSpeed, godToolsEnabled);
+                globalSpeed, godToolsEnabled, warPrepDays);
     }
 
     /** 给 {@code game rules} 逐行打印。 */
@@ -260,6 +287,8 @@ public final class GameRules {
                 MAX_GAME_MINUTES_MIN + "~" + MAX_GAME_MINUTES_MAX + "，0=不限");
         appendLine(builder, "globalSpeed", globalSpeed, "1 / 2 / 4 / 8");
         appendLine(builder, "godToolsEnabled", godToolsEnabled, "true / false");
+        appendLine(builder, "warPrepDays", warPrepDays,
+                WAR_PREP_DAYS_MIN + "~" + WAR_PREP_DAYS_MAX + "，热项：改了对下一次宣战生效");
         return builder.toString();
     }
 
@@ -273,6 +302,7 @@ public final class GameRules {
         tag.putInt("maxGameMinutes", maxGameMinutes);
         tag.putInt("globalSpeed", globalSpeed);
         tag.putBoolean("godToolsEnabled", godToolsEnabled);
+        tag.putInt("warPrepDays", warPrepDays);
         return tag;
     }
 
@@ -290,6 +320,7 @@ public final class GameRules {
         loadField(tag, Field.MAX_GAME_MINUTES, Integer.toString(tag.getInt("maxGameMinutes")));
         loadField(tag, Field.GLOBAL_SPEED, Integer.toString(tag.getInt("globalSpeed")));
         loadField(tag, Field.GOD_TOOLS_ENABLED, Boolean.toString(tag.getBoolean("godToolsEnabled")));
+        loadField(tag, Field.WAR_PREP_DAYS, Integer.toString(tag.getInt("warPrepDays")));
     }
 
     private void loadField(CompoundTag tag, Field field, String raw) {

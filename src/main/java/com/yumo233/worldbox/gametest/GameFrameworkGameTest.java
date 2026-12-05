@@ -330,6 +330,7 @@ public class GameFrameworkGameTest {
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
         CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
         SandboxSim sim = SimHost.get(server);
@@ -341,6 +342,8 @@ public class GameFrameworkGameTest {
 
     /** 把棋盘恢复成自动开局 + IDLE，避免影响同一服务器上后面的既有 GameTest。 */
     private static void cleanup(MinecraftServer server) {
+        // 世界是跨用例共用的：先把本用例铺进世界的东西还原，别把地形类门禁踩红。
+        CityBuilder.clearAll(server);
         GameService.resetForTesting(server);
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
