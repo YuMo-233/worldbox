@@ -136,3 +136,9 @@
 - **城只铺了一半**：`CityBuilder` 每 tick 有 6000 格 / 8 ms 预算；`setup three` 内部会连跑到三座城都规划完，
   实跑时用 `/worldbox build status` 看排队。
 - **自己 dump 存档**：`/worldbox save info` 打的是 `SimStateRecord.summary()`（`day=… speed=… cities=… armies=… version=…`）。
+  同一条摘要也会被 `[worldbox] save info：…` 打进 `run/logs/latest.log`，`/worldbox setup status` 同理（`[worldbox] setup status：…`）——
+  实跑门禁要比对两次输出的原文时 grep 日志，不用截图。
+- **`./gradlew test` 全挂 `Could not execute test class`**：别给测试任务加 `JAVA_TOOL_OPTIONS=-Dfile.encoding=UTF-8`。
+  本工作区路径带中文（`…\workspaces\小游戏mod\kelpfish`），Gradle 用 `@argfile` 传测试类路径、按 JVM 默认字符集解码，
+  改成 UTF-8 就读成乱码 → `ClassNotFoundException: com.yumo233.worldbox.build.CityPlotsTest`。
+  单测直接 `./gradlew cleanTest test`；只有 `runGameTestServer` 可以带 `-Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8`。

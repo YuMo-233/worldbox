@@ -101,7 +101,11 @@ public final class SandboxSetupCommands {
     }
 
     private static int status(CommandSourceStack source) {
-        source.sendSuccess(() -> Component.literal(SetupService.status(source.getServer())), false);
+        String line = SetupService.status(source.getServer());
+        // 回执同时也打在服务端日志里：真存档那条门禁（M6-8）要拿两次输出的原文比对，
+        // 而聊天框里的字只能截图看，日志能直接 grep。
+        WorldBoxMod.LOGGER.info("[worldbox] setup status：{}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
         return 1;
     }
 
@@ -111,9 +115,12 @@ public final class SandboxSetupCommands {
         MinecraftServer server = source.getServer();
         com.yumo233.worldbox.net.SimStateRecord state = SimHost.savedState(server);
         if (state == null) {
-            source.sendSuccess(() -> Component.literal("还没有模拟存档（跑过一天或 /worldbox save now 就有了）"), false);
+            String text = "还没有模拟存档（跑过一天或 /worldbox save now 就有了）";
+            WorldBoxMod.LOGGER.info("[worldbox] save info：{}", text);
+            source.sendSuccess(() -> Component.literal(text), false);
             return 0;
         }
+        WorldBoxMod.LOGGER.info("[worldbox] save info：{}", state.summary());
         source.sendSuccess(() -> Component.literal(state.summary()), false);
         return 1;
     }
@@ -137,6 +144,7 @@ public final class SandboxSetupCommands {
     }
 
     private static void reply(CommandSourceStack source, SetupService.Outcome outcome) {
+        WorldBoxMod.LOGGER.info("[worldbox] setup 回执（{}）：{}", outcome.ok() ? "成功" : "失败", outcome.message());
         if (outcome.ok()) {
             source.sendSuccess(() -> Component.literal(outcome.message()), false);
         } else {
