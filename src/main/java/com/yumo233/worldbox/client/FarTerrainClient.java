@@ -28,6 +28,8 @@ import com.yumo233.worldbox.far.SeamStability;
 import com.yumo233.worldbox.far.VoxelFarPlane;
 import com.yumo233.worldbox.far.VoxelLod;
 import com.yumo233.worldbox.far.VoxelSurface;
+import org.jetbrains.annotations.Nullable;
+
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -421,6 +423,22 @@ public final class FarTerrainClient {
     /** 高度图换过几次（0 = 还没有）。 */
     public static long heightmapStamp() {
         return heightmapStamp;
+    }
+
+    /**
+     * 当前高度图（只读，没人改它）；还没收到时返回 null。
+     *
+     * <p>像素精灵层要用它找森林格（{@code colorAt == FOREST}）和每格地表高度。
+     * 别拿着它跨帧用：{@link #reset()} 会换掉引用。</p>
+     */
+    @Nullable
+    public static SandboxHeightmap heightmap() {
+        return heightmap;
+    }
+
+    /** 当前远景 LOD 档位（1..8，还没建过网格时是 1）。 */
+    public static int currentLod() {
+        return LOD.current();
     }
 
     /** 海平面高度：有高度图就听高度图的，否则退回客户端参数（世界盒子的水线判据）。 */

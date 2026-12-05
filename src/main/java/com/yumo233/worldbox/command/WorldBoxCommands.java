@@ -114,6 +114,11 @@ public final class WorldBoxCommands {
                 .then(Commands.literal("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
                         .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
+                // ---- 像素精灵层（Item 69）：运行期开关与逐帧耗时 ----
+                .then(Commands.literal("sprite")
+                        .then(Commands.literal("on").executes(context -> sprite(context.getSource(), false)))
+                        .then(Commands.literal("off").executes(context -> sprite(context.getSource(), true)))
+                        .then(Commands.literal("info").executes(context -> spriteInfo(context.getSource()))))
                 // ---- 城市建造器（M3）：把模拟数字变成方块 ----
                 .then(Commands.literal("build")
                         .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
@@ -192,6 +197,36 @@ public final class WorldBoxCommands {
     /** 打印远景资源的实测数字：远裁剪面、面数、建网格/每帧耗时、占用（G31/G34）。 */
     private static int farInfo(CommandSourceStack source) {
         String text = FarDebugStats.infoReport();
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- sprite
+
+    private static final String PROP_SPRITES_OFF = "worldbox.sprites.off";
+
+    /**
+     * 像素精灵层的运行期开关（只影响渲染，不动任何几何/数据）。
+     *
+     * <p>跟 {@code /worldbox pixel} 一个理由：渲染器只活在客户端，这些指令跑在（单机里同一个 JVM 的）
+     * 服务端线程上，走系统属性就不用让公共代码去引用 {@code @OnlyIn(CLIENT)} 的类，专职服务器也不会出事。
+     * 拍 {@code sprites-compare-1.png} 那张对照图就是把它关掉。</p>
+     *
+     * <p>注意这不写配置文件：真关掉（跨重启）要改 {@code run/config/worldbox-client.toml} 的
+     * {@code client.farSprites}。</p>
+     */
+    private static int sprite(CommandSourceStack source, boolean off) {
+        System.setProperty(PROP_SPRITES_OFF, Boolean.toString(off));
+        String text = String.format(Locale.ROOT,
+                "像素精灵：%s（运行期开关，重启失效；要长期关掉改 worldbox-client.toml 的 client.farSprites）",
+                off ? "关" : "开");
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 打印精灵层这一帧的实测耗时与面数（G58）。 */
+    private static int spriteInfo(CommandSourceStack source) {
+        String text = FarDebugStats.spriteReport();
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

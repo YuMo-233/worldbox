@@ -217,7 +217,8 @@ public final class CityLayout {
     public record Plan(int cityId, int tier, int population, int plotsTotal, int filledPlots,
                        int gates, int towers, int farms, boolean planted, int clippedBlocks, int blockCount,
                        long fingerprint, Platform platform, List<Annex> annexes, List<FarmSlot> farmSlots,
-                       Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings) {
+                       Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings,
+                       int plazaFloor) {
         public BlockState at(int x, int y, int z) {
             return blocks.get(BlockPos.asLong(x, y, z));
         }
@@ -309,7 +310,7 @@ public final class CityLayout {
             return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
                     gates, towers, farmSlots.size(), planted, clipped.size(), blocks.size(),
                     fp, platform, List.copyOf(annexes), List.copyOf(farmSlots),
-                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings));
+                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings), plazaFloor);
         }
 
         // ------------------------------------------------------------ 平台（垫平）

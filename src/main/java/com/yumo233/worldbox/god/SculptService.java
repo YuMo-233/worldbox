@@ -459,7 +459,11 @@ public final class SculptService {
         /** 规划对象 -> 撤销所需的逐列明细（SculptUndoStack 只存纯规划，明细按身份查）。 */
         final Map<SculptPlan.Result, UndoEntry> entries = new IdentityHashMap<>();
         final ArrayDeque<Queued> queue = new ArrayDeque<>();
-        final Map<Long, Integer> overrides = new HashMap<>();
+        /**
+         * 捏过的列 → 新地表高度。用 {@link ConcurrentHashMap}：城市地坪那条路会把这个回调
+         * 放到后台线程去跑（重建整张高度图），和主线程的写入并发读不能碰坏 HashMap。
+         */
+        final Map<Long, Integer> overrides = new java.util.concurrent.ConcurrentHashMap<>();
         SculptPlan.Result lastPlan;
         SandboxHeightmap lastMap;
         long lastResendSeq;

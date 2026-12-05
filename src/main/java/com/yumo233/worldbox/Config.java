@@ -113,6 +113,14 @@ public class Config {
                     "Range 2 ~ 6, default 3. Larger N = chunkier pixels.")
             .defineInRange("client.sandboxPixelScale", 3, 2, 6);
 
+    // 远景建筑与树的像素精灵层（ADR 0010）：关掉就是改动前的样子（远近都不画精灵）。
+    public static final ModConfigSpec.BooleanValue FAR_SPRITES = CLIENT_BUILDER
+            .comment("沙盘远景的建筑与树是否画像素精灵层（ADR 0010）。",
+                    "关掉之后远景只剩地形体素：城和树都不画，拍对照图用。",
+                    "Sandbox far layer: draw pixel sprites for buildings and trees (ADR 0010).",
+                    "When off, the far layer shows terrain voxels only; useful for before/after shots.")
+            .define("client.farSprites", true);
+
     static final ModConfigSpec CLIENT_SPEC = CLIENT_BUILDER.build();
 
     private static boolean validateItemName(final Object obj) {

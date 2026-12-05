@@ -49,6 +49,7 @@ repo/
 # 调试临时产物（日志/探针/截图对比脚本），不进 git
 .tmp-dbg/
 .tmp-inspect/
+.tmp-sprites/
 
 ### 调试地图产物（调试地图本体入库，截图/日志/崩溃报告不入库）
 docs/debug_shots/

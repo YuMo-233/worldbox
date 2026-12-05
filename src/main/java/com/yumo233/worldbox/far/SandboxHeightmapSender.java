@@ -10,8 +10,10 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -36,7 +38,14 @@ public final class SandboxHeightmapSender {
     private static int cachedSeaLevel = -1;
     private static SandboxHeightmap cached;
 
-    private static volatile ColumnOverride columnOverride;
+    /**
+     * 按列覆盖地表高度的来源表，按 {@code priority} 升序问：第一个给出非 {@code -1} 的赢。
+     *
+     * <p>目前两条：{@code sculpt}（0，上帝工具捏过的列）和 {@code city}（10，城市地坪）。
+     * 用有序链而不是单例，是为了两边各管各的、谁也不把谁顶掉（工单 §6「先问雕塑、再问城市」）。</p>
+     */
+    private static final List<Source> SOURCES = new CopyOnWriteArrayList<>();
+
     private static long decoratedVersion = -1;
     private static SandboxHeightmap decoratedBase;
     private static SandboxHeightmap decorated;
@@ -46,17 +55,69 @@ public final class SandboxHeightmapSender {
     /**
      * 按列覆盖地表高度（最高固体方块 y）。返回 {@code -1} 表示这一列不覆盖。
      *
-     * <p>由 M5 的 {@code SculptService} 注册；服务端只有一个，所以是静态单例。</p>
+     * <p>注册时要带一个 {@code id} 和 {@code priority}：同 id 再注册就是替换，priority 小的先问。</p>
      */
     @FunctionalInterface
     public interface ColumnOverride {
         int topSolid(ServerLevel level, int x, int z);
     }
 
-    /** 注册/替换地形补丁。传 {@code null} 取消。 */
+    /** 一条覆盖来源；{@code id} 唯一，{@code priority} 小的先问。 */
+    public record Source(String id, int priority, ColumnOverride override) {}
+
+    /** 雕塑服务的优先级：最先问，捏过的列以它为准。 */
+    public static final int PRIORITY_SCULPT = 0;
+    /** 城市地坪的优先级：雕塑没管的列才轮到城市。 */
+    public static final int PRIORITY_CITY = 10;
+
+    /**
+     * 注册/替换地形补丁（不带 id 的老接口，等价于雕塑那条）。
+     * 传 {@code null} 等于把雕塑那条注销。
+     */
     public static void setColumnOverride(ColumnOverride override) {
-        columnOverride = override;
+        if (override == null) {
+            clearColumnOverride("sculpt");
+            return;
+        }
+        setColumnOverride("sculpt", PRIORITY_SCULPT, override);
+    }
+
+    /** 按 id 注册/替换一条覆盖来源。同 id 覆盖旧的，{@code override == null} 等于注销。 */
+    public static void setColumnOverride(String id, int priority, ColumnOverride override) {
+        if (id == null) {
+            return;
+        }
+        SOURCES.removeIf(source -> source.id().equals(id));
+        if (override != null) {
+            SOURCES.add(new Source(id, priority, override));
+            SOURCES.sort(Comparator.comparingInt(Source::priority));
+        }
         bumpOverlayVersion();
+    }
+
+    /** 注销一条覆盖来源（例如城市全拆了）。 */
+    public static void clearColumnOverride(String id) {
+        setColumnOverride(id, 0, null);
+    }
+
+    /** 当前注册了几条覆盖来源（调试 / 测试用）。 */
+    public static List<String> sourceIds() {
+        List<String> ids = new ArrayList<>(SOURCES.size());
+        for (Source source : SOURCES) {
+            ids.add(source.id());
+        }
+        return ids;
+    }
+
+    /** 按优先级问所有来源，第一个给出非负高度的胜出；全都没有返回 {@code -1}。 */
+    private static int overrideTop(ServerLevel level, int x, int z) {
+        for (Source source : SOURCES) {
+            int top = source.override().topSolid(level, x, z);
+            if (top >= 0) {
+                return top;
+            }
+        }
+        return -1;
     }
 
     /** 地形补丁变了：下次取图时重算装饰层。 */
@@ -119,7 +180,35 @@ public final class SandboxHeightmapSender {
         long encodeStart = System.nanoTime();
         byte[] compressed = map.encode();
         long encodeNanos = System.nanoTime() - encodeStart;
+        return sendParts(map, compressed, players, encodeNanos);
+    }
 
+    /**
+     * 把「已经算好、已经压好」的高度图发出去（城市地坪那条路会在后台线程先把 map + encode 做完，
+     * 主线程只做这一步：分片 + 塞进网络队列，实测 &lt; 1 ms）。
+     *
+     * @param compressed  {@link SandboxHeightmap#encode()} 的结果
+     * @param encodeNanos 那次 encode 花了多少纳秒（只用来填回执）
+     */
+    public static SendReport broadcastEncoded(ServerLevel sandbox, SandboxHeightmap map,
+                                              byte[] compressed, long encodeNanos) {
+        if (sandbox == null || map == null || compressed == null) {
+            return null;
+        }
+        return sendParts(map, compressed, List.copyOf(sandbox.players()), encodeNanos);
+    }
+
+    /** 基础（未装饰）高度图已经算过了吗：后台线程只许在算过之后干活，免得在后台读区块。 */
+    public static boolean isBaseCached() {
+        int size = SandboxParams.get().size();
+        int seaLevel = SandboxParams.get().seaLevel();
+        synchronized (CACHE_LOCK) {
+            return cached != null && cachedSize == size && cachedSeaLevel == seaLevel;
+        }
+    }
+
+    private static SendReport sendParts(SandboxHeightmap map, byte[] compressed,
+                                        List<ServerPlayer> players, long encodeNanos) {
         int rawBytes = map.rawByteSize();
         int partCount = Math.max(1, (compressed.length + SandboxHeightmapPayload.MAX_PART_BYTES - 1)
                 / SandboxHeightmapPayload.MAX_PART_BYTES);
@@ -159,8 +248,7 @@ public final class SandboxHeightmapSender {
      * 把地形补丁套到生成器高度图上。补丁没有变化时直接复用上次的结果（1M 列的拷贝不必每次做）。
      */
     private static SandboxHeightmap decorate(ServerLevel sandbox, SandboxHeightmap base) {
-        ColumnOverride override = columnOverride;
-        if (override == null) {
+        if (SOURCES.isEmpty()) {
             return base;
         }
         long version = OVERLAY_VERSION.get();
@@ -177,7 +265,7 @@ public final class SandboxHeightmapSender {
                 int row = z * width;
                 for (int x = 0; x < size; x++) {
                     int index = row + x;
-                    int top = override.topSolid(sandbox, x, z);
+                    int top = overrideTop(sandbox, x, z);
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);

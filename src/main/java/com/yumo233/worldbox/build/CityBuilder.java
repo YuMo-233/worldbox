@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -89,6 +90,31 @@ public final class CityBuilder {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<MinecraftServer, State> STATES = new IdentityHashMap<>();
     private static boolean persistenceEnabled = true;
+
+    /**
+     * 两次「城市地坪」重发之间至少隔这么久（工单 §6）。
+     *
+     * <p>城市是分帧慢慢铺的，一铺就是几百帧；每铺一批就重发一次 1024×1024 高度图（1M 列 + 压缩）
+     * 比铺方块本身还贵。所以攒脏标、按 5 秒节流。</p>
+     */
+    public static final long FLOOR_BROADCAST_MIN_MILLIS = 5_000L;
+
+    /**
+     * 重建高度图的活（装饰 1M 列 + 序列化 + deflate）放后台线程，主线程只负责
+     * 「换栅格 → 发网络包」。实测 1024 全盘一次要几十毫秒，直接在主线程做会卡帧。
+     */
+    private static final java.util.concurrent.ExecutorService FLOOR_WORKER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(runnable -> {
+                Thread thread = new Thread(runnable, "worldbox-city-floor");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    static {
+        // 城市地坪接进高度图：雕塑（priority 0）先问，没管的列才看城市（priority 10）。
+        SandboxHeightmapSender.setColumnOverride("city", SandboxHeightmapSender.PRIORITY_CITY,
+                CityBuilder::plazaTopAt);
+    }
 
     private CityBuilder() {}
 
@@ -180,6 +206,7 @@ public final class CityBuilder {
         }
         reconcile(server, sandbox, sim, state, deadline);
         int applied = drain(sandbox, state, MAX_BLOCKS_PER_TICK, deadline);
+        scheduleFloorBroadcast(server, sandbox, state);
         state.saveTimer++;
         if (state.saveTimer >= SAVE_PERIOD_TICKS) {
             state.saveTimer = 0;
@@ -343,7 +370,165 @@ public final class CityBuilder {
         state.cities.clear();
         state.queue.clear();
         state.owner.clear();
+        state.floors = CityFloorOverlay.empty();
+        state.floorsDirty = false;
+        state.lastFloorBroadcastMillis = Long.MIN_VALUE / 2;
+        state.floorRebuildInFlight = false;
         state.loaded = false;
+    }
+
+    // ---------------------------------------------------------------- 城市地坪（远景高度图）
+
+    /**
+     * 城市地坪高度图的一页账（调试 / 门禁用）。
+     *
+     * @param broadcasts      一共重发过几次
+     * @param coveredColumns  最近一次栅格盖住了多少列
+     * @param rebuildNanos    最近一次后台重建（装饰 + 序列化 + 压缩）花了多久
+     * @param mainThreadNanos 最近一次主线程这半边（重建栅格 + 标版本号）花了多久
+     * @param inFlight        后台重建是不是还在跑
+     */
+    public record FloorStats(int broadcasts, int coveredColumns, long rebuildNanos, long mainThreadNanos,
+                             boolean inFlight) {}
+
+    public static FloorStats floorStats(MinecraftServer server) {
+        State state = state(server);
+        return new FloorStats(state.floorBroadcasts, state.lastFloorCovered, state.lastFloorRebuildNanos,
+                state.lastFloorMainThreadNanos, state.floorRebuildInFlight);
+    }
+
+    /** 当前城地坪栅格（测试 / 调试用；不可变快照）。 */
+    public static CityFloorOverlay floors(MinecraftServer server) {
+        return state(server).floors;
+    }
+
+    /**
+     * 立刻重建一次城地坪栅格并标高度图版本号（<b>不等</b> {@link #FLOOR_BROADCAST_MIN_MILLIS} 节流、
+     * 也不发包）。
+     *
+     * <p>游戏里这活由 {@link #tick} 里的 {@link #scheduleFloorBroadcast} 按节流自动排；
+     * 这个入口给测试与调试用（门禁 G50/G51 要在同一帧里核「城铺完 + 高度图跟上」，等不了 5 秒）。
+     * 它只碰主线程的东西：栅格 + 版本号，不读区块。</p>
+     */
+    public static FloorStats rebuildFloorsNow(MinecraftServer server, ServerLevel sandbox) {
+        State state = state(server);
+        long start = System.nanoTime();
+        rebuildFloors(state, SandboxParams.get().size());
+        SandboxHeightmapSender.bumpOverlayVersion();
+        state.lastFloorMainThreadNanos = System.nanoTime() - start;
+        state.lastFloorBroadcastMillis = System.currentTimeMillis();
+        state.floorsDirty = false;
+        return floorStats(server);
+    }
+
+    /**
+     * 这一列的城市地坪高度（{@code -1} = 不归城市管）。接给
+     * {@link SandboxHeightmapSender#setColumnOverride(String, int, SandboxHeightmapSender.ColumnOverride)}。
+     */
+    private static int plazaTopAt(ServerLevel level, int x, int z) {
+        State state = level == null ? null : STATES.get(level.getServer());
+        if (state == null) {
+            return CityFloorOverlay.NONE;
+        }
+        return state.floors.topAt(x, z);
+    }
+
+    /**
+     * 用当前所有城的 plan 重建地坪栅格（主线程，只在 {@code floorsDirty} 时调）。
+     *
+     * <p>栅格整张重建而不是增量改：一块 1024² 的 int 表 4 MB，重建约 1~2 ms，
+     * 而每 5 秒才做一次，比维护「拆掉一座城时要把它压住的那部分还给邻居」的增量逻辑划算得多。</p>
+     */
+    private static void rebuildFloors(State state, int boardSize) {
+        List<CityFloorOverlay.Rect> rects = new ArrayList<>(state.cities.size());
+        List<Integer> ids = new ArrayList<>(state.cities.keySet());
+        ids.sort(Integer::compare);
+        for (Integer id : ids) {
+            CityRecord rec = state.cities.get(id);
+            if (rec == null || rec.plan == null) {
+                continue;
+            }
+            CityLayout.Plan plan = rec.plan;
+            int half = CityPlots.floorHalf(plan.tier(), plan.platform() != null);
+            rects.add(new CityFloorOverlay.Rect(id, rec.centerX, rec.centerZ, half, plan.plazaFloor()));
+        }
+        CityFloorOverlay overlay = CityFloorOverlay.of(boardSize, rects);
+        state.floors = overlay;
+        state.lastFloorCovered = overlay.coveredColumns();
+        state.floorsDirty = false;
+    }
+
+    /**
+     * 城市布局变过就排一次地坪重发：两次至少隔 {@link #FLOOR_BROADCAST_MIN_MILLIS}，
+     * 主线程只做「重建栅格 + 标版本号 + 起后台任务」，剩下的在 {@link #FLOOR_WORKER} 上做。
+     */
+    private static void scheduleFloorBroadcast(MinecraftServer server, ServerLevel sandbox, State state) {
+        if (!state.floorsDirty || state.floorRebuildInFlight) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - state.lastFloorBroadcastMillis < FLOOR_BROADCAST_MIN_MILLIS) {
+            return;
+        }
+        // 基础高度图还没在主线程算过时不能扔给后台：那会从后台线程读区块。
+        // 等下一 tick（玩家 /worldbox enter 之后基础图就有缓存了）。
+        if (!SandboxHeightmapSender.isBaseCached()) {
+            return;
+        }
+        state.lastFloorBroadcastMillis = now;
+        state.floorRebuildInFlight = true;
+        long start = System.nanoTime();
+        rebuildFloors(state, SandboxParams.get().size());
+        SandboxHeightmapSender.bumpOverlayVersion();
+        long mainNanos = System.nanoTime() - start;
+        state.lastFloorMainThreadNanos = mainNanos;
+        if (mainNanos > 10_000_000L) {
+            LOGGER.warn("[worldbox] 城市地坪主线程这半边花了 {} ms（工单要求 ≤ 10 ms），看看是不是城太多",
+                    mainNanos / 1_000_000.0d);
+        }
+        try {
+            FLOOR_WORKER.execute(() -> rebuildFloorsOffThread(server, sandbox, state));
+        } catch (RuntimeException e) {
+            state.floorRebuildInFlight = false;
+            LOGGER.warn("[worldbox] 城市地坪重建任务没排上队", e);
+        }
+    }
+
+    /** 后台线程：整张高度图装饰 + 序列化 + 压缩；算完回主线程发包。 */
+    private static void rebuildFloorsOffThread(MinecraftServer server, ServerLevel sandbox, State state) {
+        long start = System.nanoTime();
+        SandboxHeightmap map;
+        byte[] compressed;
+        try {
+            map = SandboxHeightmapSender.map(sandbox);
+            compressed = map.encode();
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] 城市地坪高度图重建失败（下一轮再试）", t);
+            state.floorRebuildInFlight = false;
+            return;
+        }
+        long nanos = System.nanoTime() - start;
+        try {
+            server.execute(() -> {
+                try {
+                    if (!server.isRunning()) {
+                        return;
+                    }
+                    SandboxHeightmapSender.SendReport report =
+                            SandboxHeightmapSender.broadcastEncoded(sandbox, map, compressed, nanos);
+                    state.floorBroadcasts++;
+                    state.lastFloorRebuildNanos = nanos;
+                    LOGGER.info("[worldbox] 城市地坪重发高度图 #{}：{} 列地坪，后台 {} ms（含压缩），发给 {} 人",
+                            state.floorBroadcasts, state.lastFloorCovered, nanos / 1_000_000.0d,
+                            report == null ? 0 : report.players());
+                } finally {
+                    state.floorRebuildInFlight = false;
+                }
+            });
+        } catch (RuntimeException e) {
+            // 服务端队列已经不收了（比如正在关服）：直接收尾，别把 inFlight 卡成 true。
+            state.floorRebuildInFlight = false;
+        }
     }
 
     // ---------------------------------------------------------------- 对账
@@ -436,6 +621,8 @@ public final class CityBuilder {
         rec.plan = plan;
         rec.fingerprint = plan.fingerprint();
         rec.version++;
+        // 城地坪（广场/平台）变了：远景高度图要跟着重算。只打脏标，真正重建走 5 秒节流的后台线程。
+        state.floorsDirty = true;
         long version = rec.version;
         Map<Long, BlockState> target = plan.blocks();
 
@@ -549,6 +736,7 @@ public final class CityBuilder {
             return;
         }
         rec.version++;
+        state.floorsDirty = true;
         // 拆城同样先从中心往外、同环内自上而下（屋顶 → 墙 → 地基），两遍顺序一致。
         long[] positions = new long[rec.original.size()];
         int positionCount = 0;
@@ -858,6 +1046,15 @@ public final class CityBuilder {
         long setBlockFailures;
         int failureLogLimit;
         SandboxHeightmap heightmap;
+        /** 城市地坪栅格（远景高度图用）；布局一变就重建换引用，后台线程读的是不可变快照。 */
+        volatile CityFloorOverlay floors = CityFloorOverlay.empty();
+        volatile boolean floorsDirty;
+        volatile boolean floorRebuildInFlight;
+        long lastFloorBroadcastMillis = Long.MIN_VALUE / 2;
+        int floorBroadcasts;
+        long lastFloorRebuildNanos;
+        long lastFloorMainThreadNanos;
+        int lastFloorCovered;
         boolean loaded;
         boolean forcedActive;
         boolean dirty;
