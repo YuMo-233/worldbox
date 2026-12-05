@@ -77,7 +77,7 @@ public final class FarTerrainClient {
     private static volatile long heightmapStamp;
     private static MeshUploader.MeshHandle[] regionHandles;
     private static MeshUploader.MeshHandle solidHandle;
-    /** 盘外那张海面（一个四边形，每帧跟着相机平移）。 */
+    /** 盘外那圈回字形的海（世界坐标，棋盘那块是洞；不跟相机走）。 */
     private static MeshUploader.MeshHandle oceanHandle;
 
     /** 建网格的请求序号，避免旧请求覆盖新结果。 */
@@ -102,9 +102,6 @@ public final class FarTerrainClient {
     private static volatile double lastCameraX = Double.NaN;
     private static volatile double lastCameraZ = Double.NaN;
     private static long lastIndexRefreshMillis = -1L;
-    /** 海面这一帧该挪到哪（格）：相机水平位置向下取整。 */
-    private static float oceanCenterX;
-    private static float oceanCenterZ;
 
     /** G38 的「同一格啃不啃不翻转」探针，每秒抽一批格子比对。 */
     private static final SeamStability SEAM_PROBE = new SeamStability();
@@ -419,7 +416,7 @@ public final class FarTerrainClient {
      * 其余（几何、绘制状态、关雾）完全一致。</p>
      *
      * <p>接缝毛边全在显卡里算（{@code worldbox:far_voxel}）：这里只把相机位置、过渡带区间、
-     * 下压量、海面位移这几个 uniform 传进去，几何一次上传再也不重建。着色器没加载成功时
+     * 下压量、海面淡出半径这几个 uniform 传进去，几何一次上传再也不重建。着色器没加载成功时
      * 退回原版 {@code position_color}（多出来的两个属性没人读，不碍事），只是没有毛边。</p>
      */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
@@ -439,10 +436,6 @@ public final class FarTerrainClient {
         FarDebugStats.fogEndDuringDraw = RenderSystem.getShaderFogEnd();
 
         long start = System.nanoTime();
-        // 海面每帧都跟着相机水平位置走（向下取整），换成哪套着色器都一样
-        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        oceanCenterX = OceanPlane.centerFor(cameraPos.x);
-        oceanCenterZ = OceanPlane.centerFor(cameraPos.z);
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
         // 全局投影也换成远景投影（与传给 drawWithShader 的一致）：有任何没显式传矩阵的绘制
@@ -456,6 +449,11 @@ public final class FarTerrainClient {
             } else {
                 applyFarUniforms(shader);
             }
+            // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
+            // 万一深度精度打平也是地形赢，海盖不住棋盘。
+            if (oceanHandle != null) {
+                UPLOADER.draw(oceanHandle, modelView, wide, shader);
+            }
             for (MeshUploader.MeshHandle handle : handles) {
                 if (handle != null) {
                     UPLOADER.draw(handle, modelView, wide, shader);
@@ -463,12 +461,6 @@ public final class FarTerrainClient {
             }
             if (solidHandle != null) {
                 UPLOADER.draw(solidHandle, modelView, wide, shader);
-            }
-            if (oceanHandle != null) {
-                // 海面几何建在原点，每帧靠模型矩阵挪到相机脚下（向下取整，不抖）
-                Matrix4f oceanView = new Matrix4f(modelView)
-                        .translate(oceanCenterX, 0.0f, oceanCenterZ);
-                UPLOADER.draw(oceanHandle, oceanView, wide, shader);
             }
         } finally {
             renderType.clearRenderState();
@@ -490,7 +482,6 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamStart").set(view.seamStart(radius));
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
-        shader.safeGetUniform("OceanShift").set(oceanCenterX, oceanCenterZ);
         float far = farPlane(ready == null ? 1024 : ready.size());
         shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
         shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);

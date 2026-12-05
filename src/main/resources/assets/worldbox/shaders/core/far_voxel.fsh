@@ -7,7 +7,6 @@ in vec3 vWorld;
 in float vOcean;
 
 uniform vec2 CameraXZ;
-uniform vec2 OceanShift;      // 海面模型位移（跟着相机走的那一份）
 uniform float OceanFadeStart;
 uniform float OceanFadeEnd;
 
@@ -20,7 +19,7 @@ float dither(vec2 p) {
 
 void main() {
     if (vOcean > 0.5) {
-        float d = length(vWorld.xz + OceanShift - CameraXZ);
+        float d = length(vWorld.xz - CameraXZ);
         float t = (d - OceanFadeStart) / max(OceanFadeEnd - OceanFadeStart, 1.0);
         if (t > dither(gl_FragCoord.xy)) {
             discard;
