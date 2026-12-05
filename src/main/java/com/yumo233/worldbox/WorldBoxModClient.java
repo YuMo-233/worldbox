@@ -1,6 +1,7 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.worldbox.client.OverviewCameraLock;
 import com.yumo233.worldbox.client.ViewCommands;
 import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.SandboxHud;
@@ -32,6 +33,8 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(SandboxHud.class);
         // 交付 B：视角状态机每帧在画地形之前推进（AFTER_SKY），mixin 与远景读同一份 progress
         NeoForge.EVENT_BUS.register(ViewStateClient.class);
+        // Item 64：纯俯瞰段锁 90° 正俯（RenderFrameEvent.Pre，早于 GameRenderer.render）
+        NeoForge.EVENT_BUS.register(OverviewCameraLock.class);
         NeoForge.EVENT_BUS.register(ViewCommands.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());

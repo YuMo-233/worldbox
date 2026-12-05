@@ -43,7 +43,7 @@ public interface SimControl {
     int spawnArmy(int cityId, int strength);
 
     /**
-     * 设速度档位，只接受 0 / 1 / 2 / 4。
+     * 设速度档位，只接受 0 / 1 / 2 / 4 / 8（0 = 暂停）。
      *
      * @throws IllegalArgumentException 其它值
      */

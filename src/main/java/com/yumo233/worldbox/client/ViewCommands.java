@@ -5,6 +5,7 @@ import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.CommandSourceStack;
@@ -32,13 +33,22 @@ public final class ViewCommands {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> view = Commands.literal("view")
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                .then(Commands.literal("picktest")
+                        .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .executes(context -> pickTest(context.getSource(),
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"))))))
                 .then(Commands.literal("force")
                         .then(Commands.literal("overview").executes(context -> force(context.getSource(), ViewState.Phase.OVERVIEW)))
                         .then(Commands.literal("near").executes(context -> force(context.getSource(), ViewState.Phase.NEAR)))
                         .then(Commands.literal("auto").executes(context -> force(context.getSource(), null))))
                 .then(Commands.literal("mixin")
                         .then(Commands.literal("on").executes(context -> mixin(context.getSource(), true)))
-                        .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))));
+                        .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))))
+                .then(Commands.literal("ortho")
+                        .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
+                        .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -50,6 +60,31 @@ public final class ViewCommands {
             return;
         }
         event.getDispatcher().register(Commands.literal("worldbox").then(view));
+    }
+
+    /**
+     * 临时取证口（G65）：按屏幕像素跑与左键同一条点选/地标求解路径，结果写日志。
+     * 环境里的合成鼠标按键进不了 GLFW，只能用这个入口复现同一套坐标换算。
+     */
+    private static int pickTest(CommandSourceStack source, int x, int y) {
+        Minecraft minecraft = Minecraft.getInstance();
+        com.yumo233.worldbox.net.SimSnapshot snapshot = com.yumo233.worldbox.client.ui.SimClientState.snapshot();
+        com.yumo233.worldbox.client.ui.ScreenProjector.Camera camera = com.yumo233.worldbox.client.ui.SandboxInputHandler.camera(minecraft);
+        com.yumo233.worldbox.client.ui.ScreenProjector.Candidate hit = snapshot == null ? null
+                : com.yumo233.worldbox.client.ui.ScreenProjector.pick(
+                        com.yumo233.worldbox.client.ui.SandboxInputHandler.pickCandidates(snapshot, camera),
+                        x, y, com.yumo233.worldbox.client.ui.SandboxInputHandler.PICK_RADIUS_PIXELS);
+        int[] ground = com.yumo233.worldbox.client.setup.ScreenRay.pick(camera, x, y,
+                com.yumo233.worldbox.client.FarTerrainClient::surfaceYAt);
+        String line = String.format(java.util.Locale.ROOT,
+                "点选测试 screen=(%d,%d) hit=%s ground=%s halfHeight=%.2f",
+                x, y,
+                hit == null ? "null" : (hit.kind() == com.yumo233.worldbox.net.SimSnapshot.SELECT_CITY ? "city:" : "army:") + hit.id(),
+                ground == null ? "null" : "(" + ground[0] + "," + ground[1] + ")",
+                camera.orthoHalfHeight());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
     }
 
     private static int info(CommandSourceStack source) {
@@ -74,6 +109,34 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(line), false);
         // 聊天栏看得到不够：门禁要用脚本从 run/logs/latest.log 里查同一行
         LOGGER.info("[worldbox] {}", line);
+        // 投影模式独立一行，G62/G63/G64 直接 grep「投影 PERSPECTIVE|ORTHO」和 halfHeight/pitch
+        float weight = ProjectionMorph.isOrthoDisabled() ? 0.0f : ViewState.get().orthoWeight();
+        String projectionMode = weight <= 0.0f ? "PERSPECTIVE"
+                : (weight >= 1.0f ? "ORTHO" : "BLEND");
+        net.minecraft.client.Camera mainCamera = minecraft.gameRenderer.getMainCamera();
+        double pitch = Math.toDegrees(Math.asin(
+                Math.max(-1.0D, Math.min(1.0D, -mainCamera.getLookVector().y()))));
+        float halfHeight = ProjectionMorph.viewHalfHeight(
+                mainCamera.getPosition().y, SandboxParams.get().seaLevel(), minecraft.options.fov().get());
+        double yaw = minecraft.player == null ? 0.0D : minecraft.player.getYRot();
+        String projectionLine = String.format(java.util.Locale.ROOT,
+                "投影 %s weight=%.2f halfHeight=%.2f pitch=%.1f yaw=%.1f active=%s",
+                projectionMode, weight, halfHeight, pitch, yaw, minecraft.isWindowActive());
+        source.sendSuccess(() -> Component.literal(projectionLine), false);
+        LOGGER.info("[worldbox] {}", projectionLine);
+        // G65 点选取证：把当前本地选中项打进日志（正交下左键连点后应跟着变）
+        int selectedKind = com.yumo233.worldbox.client.ui.SimClientState.selectedKind();
+        int selectedId = com.yumo233.worldbox.client.ui.SimClientState.selectedId();
+        String selectionLine = String.format(java.util.Locale.ROOT, "点选 selected=%s:%d",
+                selectedKind == com.yumo233.worldbox.net.SimSnapshot.SELECT_CITY ? "city"
+                        : (selectedKind == com.yumo233.worldbox.net.SimSnapshot.SELECT_ARMY ? "army" : "none"),
+                selectedId);
+        LOGGER.info("[worldbox] {}", selectionLine);
+        // G68 性能读数：同一机位对比正交开/关的帧时间和 FPS
+        String perfLine = String.format(java.util.Locale.ROOT,
+                "性能 fps=%d frameMs=%.2f", minecraft.getFps(), minecraft.getFrameTimeNs() / 1.0e6);
+        source.sendSuccess(() -> Component.literal(perfLine), false);
+        LOGGER.info("[worldbox] {}", perfLine);
         LOGGER.info("[worldbox] {}", FarDebugStats.lodReport());
         return 1;
     }
@@ -83,6 +146,13 @@ public final class ViewCommands {
         ViewState.MIXIN_ENABLED = on;
         source.sendSuccess(() -> Component.literal("真方块层 mixin：" + (on ? "开（俯瞰段藏真方块）"
                 : "关（回到交付 A 的行为，俯瞰段也画真方块）")), false);
+        return 1;
+    }
+
+    /** G68 对照 / 排障：运行时开关正交投影，不必重启客户端。 */
+    private static int ortho(CommandSourceStack source, boolean on) {
+        ProjectionMorph.setOrthoDisabled(on ? Boolean.FALSE : Boolean.TRUE);
+        source.sendSuccess(() -> Component.literal("正交投影：" + (on ? "开" : "关（回到纯透视）")), false);
         return 1;
     }
 

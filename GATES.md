@@ -2209,3 +2209,43 @@ build/libs/worldbox-1.0.0.jar  646432 字节 / 315 entries / META-INF/jarjar 0
 ```
 
 （37 条 GameTest = 上一轮 36 条 + master 合进来的 1 条。）
+
+## 时间加速门禁（G-TIME-1 ~ G-TIME-5，2026-12-05）
+
+推进口径：每收到一个服务端 tick，速度档往账本里攒同样多的「单位」；攒满
+`SandboxSim.TICKS_PER_DAY_AT_1X = 40`（20 TPS × 2 秒）过一天。所以推进跟墙钟无关、掉 TPS 不追帧，
+同样 N 个 tick 下 8× 正好是 1× 的 8 倍。
+
+- [x] G-TIME-1: 1×/2×/4×/8× 与暂停 0× 都是合法档，非法档被拒
+  CHECK: ./gradlew test --console=plain --tests "com.yumo233.worldbox.sim.SpeedAdvanceTest"
+  EXPECT: `speedPeriodMillis` 对 0/1/2/4/8 返回 0/2000/1000/500/250；`setSpeed(3)` 抛 `IllegalArgumentException`
+  CWD: .
+  实测（2026-12-05）：`SpeedAdvanceTest` 全绿；8× 周期 250 ms，3 档抛异常且速度保持原值。
+
+- [x] G-TIME-2: 同样 tick 数，8× 推进的模拟日正好是 1× 的 8 倍
+  CHECK: 同上
+  EXPECT: 400 tick 下 1× = 10 天、8× = 80 天；各档 `pollAdvance` 账本等于 `daysForTicks`
+  CWD: .
+  实测（2026-12-05）：1× 400 tick → **10** 天，8× → **80** 天；2× = 20、4× = 40；
+  速度 0 跑 400 tick 仍是 0 天；换档会清掉攒了一半的进度。
+
+- [x] G-TIME-3: `/worldbox time jump` 的 N / Nd / Ny / N天 / N年 解析
+  CHECK: ./gradlew test --console=plain --tests "com.yumo233.worldbox.command.TimeJumpTest"
+  EXPECT: `1y = 365`、`2年 = 730`、上限 3650；空串 / 0 / 负数 / 小数 / 非数字全部拒绝
+  CWD: .
+  实测（2026-12-05）：`TimeJumpTest` 全绿（`10y` 吃下、`11y` 报「最多 3650 天」）。
+
+- [x] G-TIME-4: 真发指令：`speed 4` 读回 4、`jump 1d` 日 +1、暂停后 tick 不推进
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1
+  EXPECT: `TimeControlGameTest.speed_and_jump_commands_work` PASS；`All 38 required tests passed :)`
+  CWD: .
+  实测（2026-12-05）：`PASS speed_and_jump_commands_work pausedDay=373`；
+  `speed 4`/`speed 8` 读回一致，非房主改不动速度；`jump 1d` 当场 +1；
+  `jump 1y` 同步推 20 天、余下 345 天由服务端 tick 在 60 tick 内补完；
+  暂停后等 40 个真实服务端 tick，模拟日停在 373 不动；全程 `All 38 required tests passed :)`。
+
+- [x] G-TIME-5: 全量构建不回归
+  CHECK: ./gradlew build --console=plain && ./gradlew test --console=plain
+  EXPECT: 两条都 `BUILD SUCCESSFUL`，单测 0 failed
+  CWD: .
+  实测（2026-12-05）：`BUILD SUCCESSFUL`；单测全过（含新增 `SpeedAdvanceTest`、`TimeJumpTest`）。

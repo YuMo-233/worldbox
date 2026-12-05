@@ -239,6 +239,24 @@ public final class ViewState {
         return transitioning;
     }
 
+    /**
+     * 投影正交权重：0 = 纯透视，1 = 纯正交，中间 smoothstep。
+     *
+     * <p>只是从同一个 {@link #progress()} 派生的视觉值，<b>不参与</b>状态判定；
+     * 阈值、停留、渐变时长一个字都没动（工单 §3 / ADR 0011）。</p>
+     */
+    public float orthoWeight() {
+        return ProjectionMorph.orthoWeight(progress);
+    }
+
+    /**
+     * 90° 正俯锁定只在「纯俯瞰段」生效：{@code phase == OVERVIEW && !transitioning}。
+     * 往近景切的一瞬间就放开，玩家可以自由抬头（工单 §5）。
+     */
+    public boolean overviewCameraLocked() {
+        return phase == Phase.OVERVIEW && !transitioning;
+    }
+
     public boolean initialized() {
         return initialized;
     }
