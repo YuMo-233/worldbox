@@ -1,13 +1,16 @@
 package com.yumo233.worldbox.command;
 
+import java.util.List;
 import java.util.Locale;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
@@ -63,6 +66,20 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("on").executes(context -> god(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> god(context.getSource(), false))))
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                // ---- 时间控制：速度档 0/1/2/4/8 + 按天/年跳跃 ----
+                .then(Commands.literal("speed")
+                        .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
+                        .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
+                        .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
+                        .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
+                        .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8))))
+                .then(Commands.literal("time")
+                        .then(Commands.literal("jump")
+                                .then(Commands.argument("duration", StringArgumentType.word())
+                                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("1d", "7d", "30d", "1y", "10y"), builder))
+                                        .executes(context -> timeJump(context.getSource(),
+                                                StringArgumentType.getString(context, "duration"))))))
                 // ---- 模拟核心（M2）：全在服务端跑，聊天栏回一行结论 ----
                 .then(Commands.literal("sim")
                         .then(Commands.literal("info").executes(context -> simInfo(context.getSource())))
@@ -95,7 +112,8 @@ public final class WorldBoxCommands {
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
                                 .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
-                                .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))))
+                                .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
+                                .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8)))))
                 // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
                 .then(Commands.literal("pixel")
                         .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
@@ -362,9 +380,14 @@ public final class WorldBoxCommands {
         SandboxParams params = SandboxParams.get();
         Vec3 position = source.getPosition();
         // 沙盘是按需加载的（不整块强制加载），所以这里没有「已加载 n/total 区块」可报。
-        String text = String.format(Locale.ROOT, "沙盘 %d×%d · 位置 %.1f %.1f %.1f",
+        // peek 不触发初始化：单纯看一眼进度，不该顺手把模拟核心拉起来。
+        SandboxSim sim = SimHost.peek(source.getServer());
+        String time = sim == null
+                ? " · 速度 —（沙盘还没开局）"
+                : String.format(Locale.ROOT, " · 第%d天 · 速度%d", sim.day(), sim.speed());
+        String text = String.format(Locale.ROOT, "沙盘 %d×%d · 位置 %.1f %.1f %.1f%s",
                 params.size(), params.size(),
-                position.x, position.y, position.z);
+                position.x, position.y, position.z, time);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
@@ -516,7 +539,7 @@ public final class WorldBoxCommands {
         return 1;
     }
 
-    /** {@code /worldbox sim speed <0|1|2|4>}：设速度（只有房主能改时间，工单 §三）。 */
+    /** {@code /worldbox speed <0|1|2|4|8>}（也兼容 {@code /worldbox sim speed}）：只有房主能改时间。 */
     private static int simSpeed(CommandSourceStack source, int speed) {
         if (!HostCheck.requireHost(source)) {
             return 0;
@@ -532,9 +555,43 @@ public final class WorldBoxCommands {
             return 0;
         }
         String text = speed == 0
-                ? "速度 0：时间暂停（用 /worldbox sim tick <n> 手动推）"
-                : "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天";
-        WorldBoxMod.LOGGER.info("[worldbox] sim speed: {}", text);
+                ? "速度 0：时间暂停（用 /worldbox time jump <n>d 或 /worldbox sim tick <n> 手动推）"
+                : "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天（每 "
+                        + (SandboxSim.TICKS_PER_DAY_AT_1X / speed) + " tick 一天）";
+        WorldBoxMod.LOGGER.info("[worldbox] speed: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox time jump <n>d|ny}：按当前进度批量推进若干天/年。
+     *
+     * <p>先同步推一小段（玩家立刻看到结果），剩下的由 {@link SimHost#jump} 排队，在之后的 tick 里补完 ——
+     * 跳一年也不会卡住服务端主线程。</p>
+     */
+    private static int timeJump(CommandSourceStack source, String raw) {
+        if (!HostCheck.requireHost(source)) {
+            return 0;
+        }
+        int days;
+        try {
+            days = TimeJump.parseDays(raw);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        long started = System.nanoTime();
+        SimHost.jump(source.getServer(), days);
+        long millis = (System.nanoTime() - started) / 1_000_000L;
+        int queued = sim.pendingJumpDays();
+        String tail = queued > 0 ? "，余下 " + queued + " 天在接下来几秒内推完" : "";
+        String text = String.format(Locale.ROOT, "跳过 %s → 第%d天（城%d座，军%d支，同步耗时 %d ms%s）",
+                TimeJump.describe(days), sim.day(), sim.cities().size(), sim.armies().size(), millis, tail);
+        WorldBoxMod.LOGGER.info("[worldbox] time jump: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

@@ -72,6 +72,11 @@ public final class SimHost {
         return sim;
     }
 
+    /** 只看一眼已经建好的模拟核心，不触发初始化（{@code /worldbox info} 用）。 */
+    public static SandboxSim peek(MinecraftServer server) {
+        return server == null ? null : SIMS.get(server);
+    }
+
     /** 已经为它清过盘上存档的服务器（GameTest 每轮起一台新服务器，WeakHashMap 不会留垃圾）。 */
     private static final java.util.Set<MinecraftServer> DISK_STATE_DROPPED =
             java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
@@ -210,12 +215,43 @@ public final class SimHost {
         if (sim == null) {
             return 0;
         }
+        tickDays(sim, days);
+        return days;
+    }
+
+    /**
+     * 跳 {@code days} 天：先同步推最多 {@link #JUMP_IMMEDIATE_DAYS} 天（让玩家立刻看到结果，单测/GameTest
+     * 也能在同一条指令里读回 day+1），剩下的塞进模拟核心的跳跃队列，由 {@link #onServerTick} 每 tick
+     * 补推 {@link #JUMP_DRAIN_PER_TICK} 天。这样 {@code jump 10y} 也不会把服务端主线程卡住。
+     *
+     * <p>跳的是模拟日，和当前速度档无关：速度只决定「时间自己流多快」，不改变「跳多远」。</p>
+     *
+     * @return 这条指令一共要推的天数（含排队部分）
+     */
+    public static int jump(MinecraftServer server, int days) {
+        SandboxSim sim = get(server);
+        if (sim == null || days <= 0) {
+            return 0;
+        }
+        int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
+        tickDays(sim, immediate);
+        if (days > immediate) {
+            sim.enqueueJumpDays(days - immediate);
+        }
+        autosave(server, sim);
+        return days;
+    }
+
+    /** 同步推 {@code days} 天并把新打的仗抄进日志。 */
+    private static void tickDays(SandboxSim sim, int days) {
+        if (days <= 0) {
+            return;
+        }
         int battlesBefore = sim.battleTotal();
         for (int i = 0; i < days; i++) {
             sim.tick();
         }
         logNewBattles(sim, battlesBefore);
-        return days;
     }
 
     /**
@@ -236,13 +272,22 @@ public final class SimHost {
 
     // ---------------------------------------------------------------- 事件
 
-    /** 服务端主线程，每 tick 一次。只有速度不是 0 才自动推进。 */
+    /** 服务端主线程，每 tick 一次。跳跃余量无条件补推；自动推进只看速度档。 */
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         SandboxSim sim = get(event.getServer());
         if (sim == null) {
             return;
         }
+
+        // 跳跃余量：暂停时也照推 —— jump 是玩家显式下的指令，不该被暂停吞掉。
+        int pending = sim.pendingJumpDays();
+        if (pending > 0) {
+            int batch = sim.takeJumpDays(JUMP_DRAIN_PER_TICK);
+            tickDays(sim, batch);
+            autosave(event.getServer(), sim);
+        }
+
         if (sim.speed() == 0) {
             return;
         }
@@ -253,6 +298,12 @@ public final class SimHost {
             autosave(event.getServer(), sim);
         }
     }
+
+    /** 一条 jump 指令同步推的上限；再多就排队到后续 tick，免得一条指令卡住服务端。 */
+    private static final int JUMP_IMMEDIATE_DAYS = 20;
+
+    /** 跳跃余量每 tick 补推几天（1 年 = 20 + 345/8 ≈ 2.2 秒补完，每秒 160 天）。 */
+    private static final int JUMP_DRAIN_PER_TICK = 8;
 
     /** 每隔这么多天往存档里写一次，退出世界时再补一次，防止崩服丢一局。 */
     private static final int AUTOSAVE_EVERY_DAYS = 30;

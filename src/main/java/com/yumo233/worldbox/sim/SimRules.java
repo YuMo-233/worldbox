@@ -205,12 +205,18 @@ public final class SimRules {
     // ---------------------------------------------------------------- 速度
 
     /**
-     * 速度档位 → 每 tick 的毫秒数。契约：0=∞（暂停，不自动推进）、1=2000ms、2=1000ms、4=500ms。
+     * 速度档位 → 每模拟日的毫秒数（按 20 TPS 折算）。契约：
+     * 0=∞（暂停，不自动推进）、1=2000ms、2=1000ms、4=500ms、8=250ms。
+     *
+     * <p>真正推进用的是 tick 账本（{@link com.yumo233.worldbox.sim.SandboxSim#TICKS_PER_DAY_AT_1X}）：
+     * 1× 每 40 个服务端 tick 过一天，8× 每 5 个 tick 过一天。毫秒数只用于 HUD 倒计时和指令反馈，
+     * 服务器掉 TPS 时时间会跟着 tick 变慢，不会凭空追帧。</p>
      */
     public static final long SPEED_PAUSED = 0L;
     public static final long SPEED_1_MILLIS = 2000L;
     public static final long SPEED_2_MILLIS = 1000L;
     public static final long SPEED_4_MILLIS = 500L;
+    public static final long SPEED_8_MILLIS = 250L;
 
     // ---------------------------------------------------------------- 工具方法
 
