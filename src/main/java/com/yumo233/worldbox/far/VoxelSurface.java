@@ -7,7 +7,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  *
  * <p>分两层：
  * <ul>
- *   <li>细层：相机周边（V=8/4 时全盘）的一格 V×V，高度取格原点方块的 surfaceY；</li>
+ *   <li>细层：相机周边 512×512（俯瞰 V=4 时铺满整盘）的一格 V×V，高度取格原点方块的 surfaceY；</li>
  *   <li>粗层：其余地方固定 8×8，高度取整个 8×8 足迹里最高的 surfaceY —— 绝不比底下任何细格低，
  *       所以细/粗接缝不会露洞。紧贴细层的那圈粗格额外把足迹外扩 2 格，保证不比相邻细格矮。</li>
  * </ul>
@@ -45,12 +45,12 @@ public final class VoxelSurface {
     }
 
     /**
-     * 按 LOD 与相机位置建采样面。细层窗口对齐到 8 的倍数（这样粗格要么整格在里、要么整格在外），
-     * 贴到棋盘边时整体平移，窗口尺寸不变。
+     * 按 LOD 与相机位置建采样面。细层窗口对齐到 {@link VoxelLod#WINDOW_ALIGN} 的倍数（是粗层 8 的整数倍，
+     * 所以粗格要么整格在里、要么整格在外），贴到棋盘边时整体平移，窗口尺寸不变。
      */
     public static VoxelSurface create(SandboxHeightmap map, int lod, double cameraX, double cameraZ) {
         int size = map.size();
-        int clampedLod = Math.max(VoxelLod.MIN_LOD, Math.min(VoxelLod.MAX_LOD, lod));
+        int clampedLod = Math.max(VoxelLod.MIN_LOD, lod);
         int span = VoxelLod.fineSpan(clampedLod, size);
         int x0 = windowOrigin(size, span, cameraX);
         int z0 = windowOrigin(size, span, cameraZ);
@@ -66,7 +66,8 @@ public final class VoxelSurface {
     }
 
     private static int alignDown(double value, int size, int span) {
-        int v = (int) Math.floor(value / COARSE) * COARSE;
+        int align = VoxelLod.WINDOW_ALIGN;
+        int v = (int) Math.floor(value / align) * align;
         return Math.max(0, Math.min(size - span, v));
     }
 

@@ -25,6 +25,7 @@ import org.lwjgl.opengl.GL11;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -84,9 +85,23 @@ public final class SandboxPixelRenderer {
                 Float.toString(SandboxPixelLook.SHADE_MAX)));
     }
 
-    /** 像素风缩放倍数（2..6）。 */
+    /**
+     * 像素风缩放倍数（1..6）。
+     *
+     * <p>默认跟着视角状态机走：近景 1（基本不糊）、俯瞰 4（粗像素块）。
+     * 配置项 {@code client.sandboxPixelScale} 写成 &gt;0 时当手动覆盖用（调试/截图固定档位）。</p>
+     */
     public static int scale() {
-        return Mth.clamp(Config.SANDBOX_PIXEL_SCALE.getAsInt(), 2, 6);
+        int override = Config.SANDBOX_PIXEL_SCALE.getAsInt();
+        if (override > 0) {
+            return Mth.clamp(override, 1, 6);
+        }
+        return Mth.clamp(ViewState.get().pixelScale(), 1, 6);
+    }
+
+    /** 调色板量化强度：近景 0（原色直出）→ 俯瞰 1（完整量化 + 抖动）。 */
+    public static float quantize() {
+        return Mth.clamp(ViewState.get().quantize(), 0.0f, 1.0f);
     }
 
     /**
@@ -124,7 +139,7 @@ public final class SandboxPixelRenderer {
 
         int screenWidth = minecraft.getWindow().getWidth();
         int screenHeight = minecraft.getWindow().getHeight();
-        int scale = Mth.clamp(Config.SANDBOX_PIXEL_SCALE.getAsInt(), 2, 6);
+        int scale = scale();
         int artWidth = Math.max(1, Math.round(screenWidth / (float) scale));
         int artHeight = Math.max(1, Math.round(screenHeight / (float) scale));
 
@@ -167,6 +182,8 @@ public final class SandboxPixelRenderer {
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
         shader.safeGetUniform("DebugMode").set(debugMode());
+        // 0 = 不量化直出原色（近景），1 = 完整调色板量化 + 抖动（俯瞰）。端点与交付 A 完全一致。
+        shader.safeGetUniform("Quantize").set(quantize());
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
 

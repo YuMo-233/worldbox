@@ -26,6 +26,7 @@
     { "name": "SeaLight", "type": "float", "count": 3, "values": [0.216, 0.216, 0.863] },
     { "name": "SeaDark", "type": "float", "count": 3, "values": [0.134, 0.134, 0.535] },
     { "name": "DebugMode", "type": "int", "count": 1, "values": [0] },
+    { "name": "Quantize", "type": "float", "count": 1, "values": [1.0] },
     { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
   ]
 }
