@@ -2,6 +2,10 @@
 
 日期：2026-12-05 · 分支 `YuMo-233/heap-check` · 基线 `3efa740`
 
+> 已过时：2G 在 M6 十分钟自跑下报过 6 条 `OutOfMemoryError: Java heap space`，
+> 同一天已抬到 3G，见 `REPORT-pop-cap.md` 与 `GATES.md` 的 G-MEM-1。
+> 本文件保留当时 2G 的取证过程。
+
 ## 结论
 
 `build.gradle` 的 `runs.client` 现在显式带 `-Xmx2G -Xms512M`，`prepareClientRun` 生成的
