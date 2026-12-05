@@ -25,6 +25,7 @@ import com.yumo233.worldbox.far.FarGeometry;
  */
 public final class VanillaMeshUploader implements MeshUploader {
     private static final Logger LOGGER = LogUtils.getLogger();
+    private static boolean warnedNoCellData = false;
 
     @Override
     public MeshHandle upload(FarGeometry geometry) {
@@ -52,7 +53,15 @@ public final class VanillaMeshUploader implements MeshUploader {
             float[] centers = geometry.cellCenters;
             float[] hashes = geometry.cellHashes;
             if (centers == null || hashes == null) {
-                throw new IllegalStateException("远景几何没带格心/伪随机值，画不出接缝毛边");
+                // 疆域宣称这类覆盖层网格只填了位置和颜色，没带格心：填 0 上显卡，
+                // 片元着色器里的接缝毛边会自动退化成「不算麻点」，层本身照画。
+                if (!warnedNoCellData) {
+                    warnedNoCellData = true;
+                    LOGGER.warn("[worldbox] 有几何没带格心/伪随机值（顶点 {} 个），按不画接缝毛边处理", vertexCount);
+                }
+                centers = new float[vertexCount * 2];
+                hashes = new float[vertexCount];
+                java.util.Arrays.fill(hashes, -1.0f);
             }
             for (int i = 0; i < vertexCount; i++) {
                 long offset = i * (long) stride;

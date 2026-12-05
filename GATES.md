@@ -1258,6 +1258,56 @@ BUILD SUCCESSFUL in 1m 57s
   高度 +8 后逐格 `BlockState` 逐格复原（含那棵 `tall_grass[half=lower]`）。512 那轮更快（30.14 s vs 1.532 min），
   因为棋盘小、开局 AI 王国只有 2 个、`CityBuilder` 铺房量也小（425 格 vs 463 格）。
 
+## 视角状态机门禁（Item 68 交付 B，2026-12-05，分支 YuMo/view-state）
+
+工单 `specs/worldbox-view-state.md` §8；设计 `docs/adr/0009-view-state-machine.md`。
+一句话：渲染档位不再各算各的，改成「俯瞰段 / 近景段」两个状态的锁存 + 400 ms 停留 + 300 ms 渐变，
+所有子系统（像素 scale、量化、远景格宽 V、接缝 SeamStart/SinkDepth、真方块层显隐）全部从同一个 `progress` 派生。
+
+### 逐条实测
+
+| 编号 | CHECK | EXPECT | 实测 |
+| --- | --- | --- | --- |
+| G40 | 停留 400 ms 防抖、40 格缓冲带、反向从当前进度回走 | 单测全绿 | `./gradlew test` 120 tests / 0 failures；`src/test/java/com/yumo233/worldbox/client/ViewStateTest.java` 11 条，含 `overviewNeedsTheFullDwell`、`theBufferBandKeepsTheCurrentState`、`nearNeedsTheFullDwell`、`belowTheBufferIsANearCandidateNotABuffer`、`reversesFromTheCurrentProgress`、`forceSkipsTheDwell` |
+| G41 | 一个 progress 驱动全部档位，且与调试打印对得上 | 派生值可由 progress 复算 | `ViewStateTest.oneProgressDrivesEverything` / `derivedValuesAtBothEnds`；游戏内 `ViewStateGameTest.everyDerivedValueFollowsOneProgress` 打 `近景 SeamStart=115.20 SinkDepth=0.150 V=1 scale=1 量化=0.0；俯瞰 SeamStart=-1000000.00 SinkDepth=0.000 V=4 scale=4 量化=1.0`，与真客户端 `/worldbox view info` 的这两行逐字一致 |
+| G42 | 俯瞰段静止 1 秒 `renderSectionLayer` cancel 次数 > 0，近景段 == 0 | 真客户端计数 | `tools/view_shots.sh g42`：`overview: t0=230710 t1=232305 delta=1595`、`near: t0=233040 t1=233040 delta=0`（读数来自 `/worldbox view info` 的「本帧累计 cancel N 次」） |
+| G43 | 近景段与交付 A `voxel-far-3.png` 同机位观感一致；真方块 / 实体 / 方块实体都在 | 图 + 服务端证据 | 图 `docs/debug_shots/view-near-1.png`（464948 B，机位 512.5 / 92 / 470，`/worldbox pixel off`）；服务端 `ViewStateGameTest.nearSegmentKeepsRealBlocksAndBlockEntities` 断言箱子 `ChestBlockEntity`、告示牌 `SignBlockEntity`、掉落物 `ItemEntity` 都在，且近景 `shouldHideRealBlocks()==false`（观感判读归监工） |
+| G44 | `/worldbox far lod` 俯瞰 V=4 全盘、近景 V=1 窗口 512 原点 128 对齐；force 后 400 ms 内目标变化；源码无 `byCameraHeight`/`byBlocksPerPixel` | 日志两行 | `远景 LOD：V=4（状态 OVERVIEW 给的格宽，目标 4）相机高度=251.6；细层 1024×1024 @ (0,0)（原点 0 格对齐）；重建 N 次`；`远景 LOD：V=1（状态 NEAR 给的格宽，目标 1）… 细层 512×512 @ (256,256)（原点 128 格对齐）`；force 后只等 0.4 s 再读，`目标 4` / `目标 1` 已变；`grep -rn "byCameraHeight\|byBlocksPerPixel" src/` 零命中 |
+| G45 | 俯瞰 `SeamStart <= -1e5` 且 `SinkDepth == 0`；近景 `SeamStart == 0.6R` 且 `SinkDepth == 0.15` | 调试打印 | 近景 `SeamStart=115.20 SinkDepth=0.150（半径 192.0）`（0.6×192=115.2）；俯瞰 `SeamStart=-1000000.00 SinkDepth=0.000（半径 192.0）` |
+| G46 | 城地坪只进地形、不进屋顶；与雕塑有序组合；批量脏标；两次广播 ≥5 s；后台重建；单次 ≤10 ms；不整图重算 | GameTest 4 条 | `CityPlateGameTest`（batch `viewplateA/B/C`）全绿；日志 `城市地坪高度图重发 #1/#2/#3：1024×1024，间隔 7451 ms / 5411 ms，重算 0/2/5 ms`；`高度图 vs 真方块比对 12 个点，最大差 1 格` |
+| G47 | 原红圈机位 before/after 各一张，城中地面无低分辨率绿色斑块 | 同机位两张 | `docs/debug_shots/view-redcircle-before.png`（88336 B，`/worldbox view mixin off`＝交付 A 行为）与 `view-redcircle-1.png`（94458 B，`view mixin on`），机位同为 512.5 / 240 / 512.5，俯仰 55°；观感判读归监工 |
+| G48 | y=250→60→250 十秒序列，每帧远景占比 > 0 且不跳变 | 序列分析 | `.tmp-g48/` 32 帧，`python tools/g48_check.py .tmp-g48` → 最低远景占比 88.49%（阈值 2%）、最大帧间跳变 2.09× 中位数（阈值 3×）→ `G48 通过` |
+| G49 | G1–G39 不回退；512 / 1024 两种沙盘尺寸全绿；`./gradlew build` 出 jar 且 `META-INF/jarjar/` 计数 0 | 两轮 + 构建 | 512：`32 GAME TESTS COMPLETE IN 22.89 s`、`All 32 required tests passed`；1024：`32 GAME TESTS COMPLETE IN 41.89 s`、`All 32 required tests passed`；`./gradlew test` 120 / 0；`./gradlew build` → `build/libs/worldbox-1.0.0.jar`（481523 B），`unzip -l | grep -c META-INF/jarjar/` = 0，jar 内含 `worldbox.mixins.json` 且无 refmap |
+
+### 截图清单（只落盘，`docs/debug_shots/`，不进对话）
+
+`view-overview-1.png`(91648) 高空俯瞰城市+海、`view-overview-2.png`(91631) 同机位真方块已藏（`view mixin off` 对照）、
+`view-near-1.png`(464948) 贴地近景、`view-transition-down-1.png`(212438) 下飞渐变中、`view-transition-up-1.png`(218913) 上飞渐变中、
+`view-seam-1.png`(455509) 近景接缝、`view-city-far-1.png`(102575) 俯瞰段城市位置、`view-redcircle-1.png`(94458) 红圈机位改后、
+另有 `view-redcircle-before.png`(88336) 红圈机位改前。
+
+### 这单踩到的两个坑（下一个人别再踩）
+
+1. **`/tp` 必须走客户端指令**。用控制台（`mc.runCommand`）发 `/tp Dev x y z` 会把玩家踢出 `worldbox:sandbox`，沙盘随之拆除、`ViewStateClient` 调 `forget()`，现象是「状态机卡在 NEAR、force 不生效」。正确写法：`mcadb -s <id> call client.command '{"command":"/tp @s 512.5 250 512.5"}'`。
+2. **沙盘里 `mc.getBlock`/`mc.setBlock` 一律 `chunk not loaded`**。它们读客户端区块缓存，而沙盘客户端不持有真区块；要查/改方块得用服务端指令（`mc.runCommand` 的 `/execute if block`、`/setblock`），或者干脆写 GameTest。
+
+### 合并 master 后复跑（2026-12-05，HEAD bda3002）
+
+master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限）后重跑，全部 `--rerun-tasks`，
+不复用旧结果；两轮都在这台机器上串行跑、跑之前 `mcgate` 拿 headless 槽。
+
+| 项 | 实测 |
+| --- | --- |
+| `./gradlew test --rerun-tasks` | 166 tests / 0 failures |
+| `runGameTestServer` 512 | `36 GAME TESTS COMPLETE IN 23.56 s`、`All 36 required tests passed` |
+| `runGameTestServer` 1024 | `36 GAME TESTS COMPLETE IN 44.79 s`、`All 36 required tests passed` |
+| `./gradlew build` | `BUILD SUCCESSFUL`；`build/libs/worldbox-1.0.0.jar` 562739 B；`META-INF/jarjar/` 计数 0；jar 内含 `worldbox.mixins.json` |
+| G42–G48 复跑 | 本轮只重跑机器可判的部分（GameTest / 单测 / 构建），实机截图未重拍；结论沿用上面 2026-12-05 那次真机取证 |
+
+并发踩坑：这轮一度有两个 worker 共用同一个 worktree 的 `run/world` 与 gradle 守护进程，
+`far_mesh_height_matches_terrain` 报过一次红（高度图 70 vs 真方块 66），停掉重复任务后串行复跑 36/36 全绿。
+以后门禁必须独占 worktree 与 headless 槽，否则世界方块会被另一轮同时改写。
+
 ## 内存门禁（G-MEM-1，2026-12-05）
 
 > 来历：item 72 第一件。`runs.client` 原来没写堆上限，JVM 默认 `MaxHeapSize = 物理内存/4`，

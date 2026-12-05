@@ -110,42 +110,31 @@ class VoxelFarTest {
 
     // ------------------------------------------------------------------ G29
 
-    /** 高度兜底表 700/400/200/50 → 8/4/2/1；bpp 越大越粗；切换要 10 帧滞回。 */
+    /**
+     * LOD 只有一个来源：视角状态机给的格宽（近景 V=1、俯瞰 V=4）。
+     * 这里只验「格宽 → 细层跨度」和滞回本身；状态判定见 {@code ViewStateTest}。
+     */
     @Test
     void levelOfDetail() {
-        assertEquals(8, VoxelLod.byCameraHeight(700));
-        assertEquals(4, VoxelLod.byCameraHeight(400));
-        assertEquals(2, VoxelLod.byCameraHeight(200));
-        assertEquals(1, VoxelLod.byCameraHeight(50));
-        assertEquals(8, VoxelLod.choose(700, 0.01f));
-        assertEquals(4, VoxelLod.choose(50, 5.0f));
-
-        int last = 0;
-        for (float bpp : new float[]{0.5f, 1.9f, 2.0f, 3.9f, 4.0f, 7.9f, 8.0f, 40.0f}) {
-            int lod = VoxelLod.byBlocksPerPixel(bpp);
-            assertTrue(lod == 1 || lod == 2 || lod == 4 || lod == 8, "V 必须是 1/2/4/8：" + lod);
-            assertTrue(lod >= last, "bpp 越大 V 不能变小");
-            last = lod;
-        }
-        assertEquals(8, VoxelLod.byBlocksPerPixel(9.0f));
-
-        // 细层覆盖：V≥4 全盘，V=2 512 格，V=1 256 格。
-        assertEquals(1024, VoxelLod.fineSpan(8, 1024));
-        assertEquals(1024, VoxelLod.fineSpan(4, 1024));
-        assertEquals(512, VoxelLod.fineSpan(2, 1024));
-        assertEquals(256, VoxelLod.fineSpan(1, 1024));
+        // 细层覆盖：V=4 铺满整盘，V=1 是 512 格窗口（盘小于 512 就整盘）。
+        assertEquals(1024, VoxelLod.fineSpan(VoxelLod.OVERVIEW_LOD, 1024));
+        assertEquals(512, VoxelLod.fineSpan(VoxelLod.OVERVIEW_LOD, 512));
+        assertEquals(512, VoxelLod.fineSpan(VoxelLod.MIN_LOD, 1024));
+        assertEquals(256, VoxelLod.fineSpan(VoxelLod.MIN_LOD, 256), "盘比窗口小就整盘");
+        // 近景窗口原点按 128 格步长对齐（spec §2.5）
+        assertEquals(128, VoxelLod.WINDOW_ALIGN);
 
         // 滞回：只差一帧不切换，连续 10 帧才切。
         VoxelLod.Hysteresis hysteresis = new VoxelLod.Hysteresis();
-        hysteresis.reset(2);
-        assertFalse(hysteresis.update(8), "单帧不同不该切");
-        assertEquals(2, hysteresis.current());
+        hysteresis.reset(VoxelLod.MIN_LOD);
+        assertFalse(hysteresis.update(VoxelLod.OVERVIEW_LOD), "单帧不同不该切");
+        assertEquals(VoxelLod.MIN_LOD, hysteresis.current());
         for (int frame = 0; frame < VoxelLod.HYSTERESIS_FRAMES - 2; frame++) {
-            assertFalse(hysteresis.update(8), "第 " + (frame + 2) + " 帧还不该切");
+            assertFalse(hysteresis.update(VoxelLod.OVERVIEW_LOD), "第 " + (frame + 2) + " 帧还不该切");
         }
-        assertTrue(hysteresis.update(8), "连续 10 帧同值之后应该切");
-        assertEquals(8, hysteresis.current());
-        assertFalse(hysteresis.update(8), "已经切过去了，再问就不算变化");
+        assertTrue(hysteresis.update(VoxelLod.OVERVIEW_LOD), "连续 10 帧同值之后应该切");
+        assertEquals(VoxelLod.OVERVIEW_LOD, hysteresis.current());
+        assertFalse(hysteresis.update(VoxelLod.OVERVIEW_LOD), "已经切过去了，再问就不算变化");
     }
 
     // ------------------------------------------------------------------ 指令报告
@@ -158,7 +147,6 @@ class VoxelFarTest {
 
         FarDebugStats.lod = 4;
         FarDebugStats.targetLod = 4;
-        FarDebugStats.blocksPerPixel = 7.343f;
         FarDebugStats.cameraY = 561.6f;
         FarDebugStats.fineSpan = 1024;
         FarDebugStats.fineX0 = 0;
@@ -177,7 +165,7 @@ class VoxelFarTest {
         FarDebugStats.fogStartDuringDraw = VoxelFarPlane.FOG_OFF;
 
         String lod = FarDebugStats.lodReport();
-        assertTrue(lod.contains("V=4") && lod.contains("bpp=7.343"), "LOD 报告内容不对：" + lod);
+        assertTrue(lod.contains("V=4") && lod.contains("状态"), "LOD 报告内容不对：" + lod);
         String info = FarDebugStats.infoReport();
         assertTrue(info.contains("2150") && info.contains("138861"), "资源报告内容不对：" + info);
         assertTrue(info.contains("10000000"), "雾起要打出来（G32）：" + info);
@@ -216,9 +204,10 @@ class VoxelFarTest {
     /** 细层外的粗层不比自己覆盖的细格矮；细层区内粗层一张四边形都不出。 */
     @Test
     void coarseLayerCoversFineSeam() {
-        SandboxHeightmap map = rolling(512);
+        // 盘要大于近景窗口（512），细层外面才有粗层可查
+        SandboxHeightmap map = rolling(1024);
         VoxelSurface surface = VoxelSurface.create(map, 1, 120, 120);
-        assertEquals(256, surface.fineSpan(), "V=1 的细层窗口应覆盖 256 格");
+        assertEquals(512, surface.fineSpan(), "V=1 的细层窗口应覆盖 512 格");
 
         int coarse = VoxelSurface.COARSE;
         int checked = 0;
@@ -250,11 +239,11 @@ class VoxelFarTest {
 
         // 细层区内粗层不生成四边形：总格数 = 细层格数 + 细层外的粗格数。
         VoxelTerrainMap.Built built = VoxelTerrainMap.build(map, 1, 120, 120);
-        int fineCells = (256 / 1) * (256 / 1);
-        int coarseCells = (512 / coarse) * (512 / coarse);
+        int fineCells = (surface.fineSpan() / 1) * (surface.fineSpan() / 1);
+        int coarseCells = (surface.size() / coarse) * (surface.size() / coarse);
         int coveredCoarseCells = 0;
-        for (int cz = 0; cz < 512 / coarse; cz++) {
-            for (int cx = 0; cx < 512 / coarse; cx++) {
+        for (int cz = 0; cz < surface.size() / coarse; cz++) {
+            for (int cx = 0; cx < surface.size() / coarse; cx++) {
                 int x = cx * coarse;
                 int z = cz * coarse;
                 if (x >= surface.fineX0() && x + coarse <= surface.fineX1()
