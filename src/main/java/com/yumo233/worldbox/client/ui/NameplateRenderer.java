@@ -42,8 +42,11 @@ import org.joml.Vector3f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.ProjectionMorph;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 /**
  * 城市 / 军队的世界空间立体名牌（工单 §3）。
@@ -114,6 +117,8 @@ public final class NameplateRenderer {
 
     private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
     private static double frameWorldPerPixel = 1.0;
+    /** 正交段 >0：本帧一个牌面像素该占多少世界格（常数，不随距离变）。 */
+    private static double frameOrthoHalfHeight = -1.0;
     private static int lastDrawn;
     private static int lastOccluded;
     private static int lastPlates;
@@ -219,6 +224,14 @@ public final class NameplateRenderer {
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
+        // 正交下世界格/像素是常数：不按 distance 放大，否则远处城牌会越远越大（G63）
+        boolean ortho = !ProjectionMorph.isOrthoDisabled()
+                && ViewState.get().orthoWeight() >= 1.0f;
+        // 工单要求：不从事件投影矩阵反解（该阶段矩阵未必是正交主投影），
+        // 直接用主投影同一份 halfHeight，保证牌面尺寸与画面比例一致。
+        double orthoHalfHeight = ProjectionMorph.viewHalfHeight(cameraPos.y,
+                SandboxParams.get().seaLevel(), minecraft.options.fov().get());
+        frameOrthoHalfHeight = ortho ? orthoHalfHeight : -1.0;
 
         List<Plate> plates = collect(snapshot);
         lastPlates = plates.size();
@@ -294,7 +307,8 @@ public final class NameplateRenderer {
         MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
         Font font = minecraft.font;
 
-        RenderType solid = solidType(false);
+        // 正交俯瞰时地面/建筑挡在城市牌子前面，牌子必须穿透地形画在最上层
+        RenderType solid = solidType(frameOrthoHalfHeight > 0.0);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
@@ -318,7 +332,8 @@ public final class NameplateRenderer {
 
             for (Job job : jobs) {
                 if (!job.plate().selected()) {
-                    drawText(font, buffer, job, right, down, Font.DisplayMode.NORMAL);
+                    drawText(font, buffer, job, right, down,
+                            frameOrthoHalfHeight > 0.0 ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.NORMAL);
                 }
             }
             buffer.endBatch();
@@ -395,7 +410,7 @@ public final class NameplateRenderer {
         if (avatar == null) {
             return;
         }
-        boolean through = job.plate().selected();
+        boolean through = job.plate().selected() || frameOrthoHalfHeight > 0.0;
         Matrix4f matrix = transform(job, right, down, 0.06F);
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
@@ -421,7 +436,7 @@ public final class NameplateRenderer {
         Plate plate = job.plate();
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
-        boolean through = plate.selected();
+        boolean through = plate.selected() || frameOrthoHalfHeight > 0.0;
         icon(buffer, ICON_POPULATION, through, matrix,
                 -hw + POP_ICON_X, -hh + POP_ICON_Y, POP_ICON, 0xFF9FD4FF);
         icon(buffer, ICON_TROOPS, through, matrix,
@@ -467,7 +482,7 @@ public final class NameplateRenderer {
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
         float startX = hw - 4F - count * ALLY_CELL;
-        boolean through = job.plate().selected();
+        boolean through = job.plate().selected() || frameOrthoHalfHeight > 0.0;
         for (int i = 0; i < count; i++) {
             Avatar avatar = playerAvatar(minecraft, uuids.get(i));
             float x0 = startX + i * ALLY_CELL;
@@ -618,12 +633,30 @@ public final class NameplateRenderer {
     // ---------------------------------------------------------------- 几何
 
     private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
-        float wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
-        Vector3f normal = new Vector3f(down).cross(right);
-        normal.normalize();
-        // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
-        Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
-        return new Matrix4f(job.origin()).mul(basis).translate(0F, 0F, localZ);
+        float wpp;
+        if (frameOrthoHalfHeight > 0.0) {
+            // 正交：屏幕像素对应的世界格恒定；和透视一样保留 1.25 倍的牌面字号
+            wpp = (float) (2.0 * frameOrthoHalfHeight
+                    / Math.max(1, minecraft().getWindow().getHeight()) * NameplateLayout.SCREEN_SCALE);
+        } else {
+            wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
+        }
+        Matrix4f result;
+        if (frameOrthoHalfHeight > 0.0) {
+            // 正交段相机几乎垂直向下：世界基向量经过相机旋转后会把牌面压成一条线，
+            // 这里直接在视图空间里按屏幕轴缩放（x 向右，y 向下），牌面永远正对相机。
+            // job.origin() 是带相机旋转的 modelview，不能直接拿来做屏幕平面；
+            // 只取它的平移分量，再按屏幕轴缩放，牌面才真正正对相机。
+            result = new Matrix4f().translation(job.origin().m30(), job.origin().m31(), job.origin().m32())
+                    .scale(wpp, -wpp, wpp).translate(0F, 0F, localZ / wpp);
+        } else {
+            Vector3f normal = new Vector3f(down).cross(right);
+            normal.normalize();
+            // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
+            Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
+            result = new Matrix4f(job.origin()).mul(basis).translate(0F, 0F, localZ);
+        }
+        return result;
     }
 
     private static void quad(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
