@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.god;
 
+import java.util.Collection;
 import java.util.Locale;
 
 import com.yumo233.worldbox.Config;
@@ -20,6 +21,9 @@ public final class GodTools {
     /** 非管理员执行上帝工具时的统一回话。 */
     public static final String DENY_MESSAGE = "只有裁判能动这个世界";
 
+    /** 玩家实体上的 god 标签：带这个标签的玩家算上帝，不要求 op。 */
+    public static final String GOD_TAG = "god";
+
     /** 允许区间没读到配置时的兜底：M1 生成地形在 40..95。 */
     public static final int FALLBACK_MIN_SURFACE_Y = 40;
     public static final int FALLBACK_MAX_SURFACE_Y = 95;
@@ -38,6 +42,21 @@ public final class GodTools {
     /** 纯判定：权限等级 ≥ 2 才许动这个世界。 */
     public static boolean allowed(int permissionLevel) {
         return permissionLevel >= REQUIRED_PERMISSION;
+    }
+
+    /** 实体标签里有没有 {@code god}。 */
+    public static boolean hasGodTag(Collection<String> tags) {
+        return tags != null && tags.contains(GOD_TAG);
+    }
+
+    /**
+     * 带实体的来源用标签判定；没有实体（控制台 / 命令方块）时退回权限判定。
+     *
+     * @param tags             实体标签集合；{@code null} 表示没有实体
+     * @param permissionAtLeastTwo 没有实体时，权限是否 ≥ 2
+     */
+    public static boolean allowed(Collection<String> tags, boolean permissionAtLeastTwo) {
+        return tags != null ? hasGodTag(tags) : permissionAtLeastTwo;
     }
 
     /** 捏地形允许的最低地表高度（读配置，配置没加载时用兜底值）。 */

@@ -38,7 +38,14 @@ class HostGateTest {
     }
 
     @Test
+    void god_tag_bypasses_op_and_first_op_requirements() {
+        assertTrue(HostGate.isHost(0, false, true));
+        assertFalse(HostGate.isHost(0, false, false));
+        assertTrue(HostGate.isHost(2, true, false));
+    }
+
+    @Test
     void deny_message_is_fixed() {
-        assertEquals("只有房主能改时间", HostGate.DENY_MESSAGE);
+        assertEquals("只有房主或上帝能用这个", HostGate.DENY_MESSAGE);
     }
 }

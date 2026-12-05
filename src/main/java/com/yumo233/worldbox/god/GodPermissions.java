@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.world.entity.Entity;
 
 /**
  * 把 {@link GodTools#allowed(int)} 的纯判定套到指令来源上。
@@ -15,5 +16,18 @@ public final class GodPermissions {
     /** 指令 source 的显式判定；不抛异常。 */
     public static boolean allowed(CommandSourceStack source) {
         return source != null && source.hasPermission(GodTools.REQUIRED_PERMISSION);
+    }
+
+    /**
+     * 是不是「上帝」：玩家实体带 {@code god} 标签，或没有实体的控制台 / 命令方块有 op 权限。
+     * 这是给对局指令用的身份判定，不改变 {@link #allowed(CommandSourceStack)} 原有的上帝工具门槛。
+     */
+    public static boolean isGod(CommandSourceStack source) {
+        if (source == null) {
+            return false;
+        }
+        Entity entity = source.getEntity();
+        return GodTools.allowed(entity == null ? null : entity.getTags(),
+                source.hasPermission(GodTools.REQUIRED_PERMISSION));
     }
 }

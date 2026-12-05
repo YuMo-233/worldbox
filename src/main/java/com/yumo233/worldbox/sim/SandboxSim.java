@@ -130,9 +130,12 @@ public final class SandboxSim implements SimView, SimControl {
     /** 契约里的默认新城间距。配置项 {@code sim.settleMinDistance} 的默认值也用它。 */
     public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
 
-    /** 配置项允许的最新城间距范围，与 {@code Config} 里的 {@code defineInRange} 保持一致。 */
-    public static final int MIN_SETTLE_DISTANCE = 20;
-    public static final int MAX_SETTLE_DISTANCE = 500;
+    /**
+     * 模拟层允许的新城间距范围。比配置项（{@code sim.settleMinDistance}，20~500）宽，
+     * 是为了让对局规则里的 {@code settleMinDistance}（16~512）整段都能热生效。
+     */
+    public static final int MIN_SETTLE_DISTANCE = 16;
+    public static final int MAX_SETTLE_DISTANCE = 512;
 
     /** 战斗历史保留多少场（只影响调试打印，不影响模拟结果）。 */
     public static final int BATTLE_HISTORY_LIMIT = 64;
