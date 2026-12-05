@@ -154,8 +154,11 @@ public final class SimRules {
     /** 行军速度下限（格/天）。 */
     public static final int MARCH_SPEED_MIN = 1;
 
-    /** 行军速度上限（格/天）。 */
-    public static final int MARCH_SPEED_MAX = 16;
+    /**
+     * 行军速度上限（格/天）。取 32 是为了覆盖对局规则里的 {@code marchSpeedBlocksPerDay}
+     * （1~32）整段；配置项 {@code sim.marchSpeed} 仍然只开到 16。
+     */
+    public static final int MARCH_SPEED_MAX = 32;
 
     /** 城墙防御加成：每个城墙 +30%。 */
     public static final double WALL_DEFENSE_BONUS = 0.3d;

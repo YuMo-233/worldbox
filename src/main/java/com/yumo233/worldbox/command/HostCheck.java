@@ -3,6 +3,7 @@ package com.yumo233.worldbox.command;
 import java.util.List;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.yumo233.worldbox.god.GodPermissions;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
@@ -33,6 +34,24 @@ public final class HostCheck {
     /** 不是房主就往来源回一句统一的拒绝文案。 */
     public static boolean requireHost(CommandSourceStack source) {
         if (isHost(source)) {
+            return true;
+        }
+        source.sendFailure(net.minecraft.network.chat.Component.literal(HostGate.DENY_MESSAGE));
+        return false;
+    }
+
+    /** 当前来源是不是房主或带 god 标签（对局 start/end/next/rule 用）。 */
+    public static boolean isHostOrGod(CommandSourceStack source) {
+        if (source == null) {
+            return false;
+        }
+        int level = source.hasPermission(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
+        return HostGate.isHost(level, isFirstOp(source), GodPermissions.isGod(source));
+    }
+
+    /** 不是房主/上帝就往来源回一句统一的拒绝文案。 */
+    public static boolean requireHostOrGod(CommandSourceStack source) {
+        if (isHostOrGod(source)) {
             return true;
         }
         source.sendFailure(net.minecraft.network.chat.Component.literal(HostGate.DENY_MESSAGE));

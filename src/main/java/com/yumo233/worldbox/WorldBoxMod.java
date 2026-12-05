@@ -7,6 +7,7 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimHost;
@@ -101,6 +102,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
         // 模拟核心：ServerTickEvent.Post 里推进 /worldbox sim 的数据（静态方法，挂 NeoForge 总线）
         NeoForge.EVENT_BUS.register(SimHost.class);
+        // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
+        NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
         NeoForge.EVENT_BUS.register(CityBuilder.class);
         // 模拟状态同步（M4）：给沙盘里的客户端发 SimSnapshot（ServerTickEvent.Post，有变化才发）

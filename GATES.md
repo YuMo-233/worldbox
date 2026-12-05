@@ -2249,3 +2249,81 @@ build/libs/worldbox-1.0.0.jar  646432 字节 / 315 entries / META-INF/jarjar 0
   EXPECT: 两条都 `BUILD SUCCESSFUL`，单测 0 failed
   CWD: .
   实测（2026-12-05）：`BUILD SUCCESSFUL`；单测全过（含新增 `SpeedAdvanceTest`、`TimeJumpTest`）。
+
+## 对局框架门禁（G80 ~ G91，2026-12-06）
+
+对局状态机、规则、指令、权限、存档的第一批验收。G82 ~ G88、G90、G91 都在
+`GameFrameworkGameTest` 里，每个用例独占一个 batch（都会替换模拟核心，不能跟别的用例同批并行）；
+G89 是纯 JUnit，G80/G81 是回归门禁。
+
+- [x] G80: 构建通过且既有测试没红
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两次都含 `BUILD SUCCESSFUL`，测试 0 failures / 0 errors
+  CWD: .
+  实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **203 tests / 0 failures / 0 errors / 0 skipped**。
+
+- [x] G81: 既有 GameTest 仍全绿
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: 含 `All` 且 `required tests passed`
+  CWD: .
+  实测（2026-12-06）：`All 47 required tests passed :)`（改动前 38 个，新增 9 个 GameTest）。
+
+- [x] G82: 非 op 用 `game start` 被拒
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g82_non_op_cannot_start_and_god_can` PASS：permissionLevel=0、不带 god 的假玩家返回「只有房主或上帝能用这个」，阶段仍是 `IDLE`
+  CWD: .
+  实测（2026-12-06）：非 op 回 `只有房主或上帝能用这个`，阶段 `IDLE`；同一假玩家加上 `god` 标签后成功进 `PLACING`、速度 0。
+
+- [x] G83: op 用 `game start` 能进 `PLACING`，且时间被暂停
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g83_op_start_enters_placing_and_pauses` PASS：`GamePhase.PLACING`；`SandboxSim.speed() == 0`
+  CWD: .
+  实测（2026-12-06）：`g83_op_start_enters_placing_and_pauses` 过；阶段 `PLACING`，速度 0。
+
+- [x] G84: `PLACING` 下时间确实不推进
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g84_placing_does_not_advance_time` PASS：跑 100 tick 前后 `sim.day()` 不变
+  CWD: .
+  实测（2026-12-06）：`g84_placing_does_not_advance_time` 过；100 tick 后仍是第 0 天，速度 0。
+
+- [x] G85: 地图规则开局后被拒，其他规则能改
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g85_map_rule_locked_but_hot_rules_apply` PASS：`RUNNING` 下 `game rule worldSize 512` 回「地图已锁定，要改就重建世界」且值不变；`marchSpeedBlocksPerDay 8` 成功且规则值与 `sim.marchSpeed()` 都变成 8
+  CWD: .
+  实测（2026-12-06）：`g85_map_rule_locked_but_hot_rules_apply` 过；另测 `settleMinDistance 64` 让模拟层间距变 64、`globalSpeed 4` 让模拟速度变 4×。
+
+- [x] G86: 规则越界被拒
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g86_out_of_range_rules_are_rejected` PASS：`worldSize 99999` 回 `128~2048` 提示且值不变；`wildAiPolities 99` 回 `0~8` 提示且值不变
+  CWD: .
+  实测（2026-12-06）：`g86_out_of_range_rules_are_rejected` 过；两条越界都只回范围提示，旧值保持 1024 / 0。
+
+- [x] G87: 状态持久化
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g87_state_survives_saved_data_round_trip` PASS：切到 `RUNNING` 并存盘后，用新的 `GameSavedData` 实例读回仍是 `RUNNING`，9 个规则字段全部对得上
+  CWD: .
+  实测（2026-12-06）：`g87_state_survives_saved_data_round_trip` 过；`GameSavedData.load` 读回阶段 `RUNNING`，规则 `summary()` 与存盘前逐字相同。
+
+- [x] G88: 状态流转正确
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g88_phase_transitions_are_correct` PASS：`IDLE --start--> PLACING`；`PLACING --next(应被拒)--> PLACING`；`PLACING --end--> ENDED --next--> PLACING`；`IDLE` 下 `end` 被拒
+  CWD: .
+  实测（2026-12-06）：`g88_phase_transitions_are_correct` 过；每步回执与阶段都对，`next` 后第 0 天、王国清空；`ENDED --start--> PLACING` 也验证通过。
+
+- [x] G89: 野生 AI 默认 0、上帝工具默认关
+  CHECK: ./gradlew test --console=plain --tests "com.yumo233.worldbox.game.GameRulesTest"
+  EXPECT: `GameRulesTest.wild_ai_and_god_tools_default_off` PASS：`wildAiPolities == 0 && godToolsEnabled == false`
+  CWD: .
+  实测（2026-12-06）：`GameRulesTest` 全绿；`wild_ai_and_god_tools_default_off` 断言 `wildAiPolities == 0 && godToolsEnabled == false`。
+
+- [x] G90: 只剩一国发一次公告
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g90_last_survivor_announced_once` PASS：构造 2 个王国后灭掉 1 个，连续触发两次存活检查，`GameService.survivorAnnouncementCount(server) == 1`
+  CWD: .
+  实测（2026-12-06）：`g90_last_survivor_announced_once` 过；两国时计数 0，灭掉乙国后连查两次计数恰好 1，阶段仍 `RUNNING`、速度仍 1×（不强制停局）。
+
+- [x] G91: 时长上限到点只暂停一次
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: `GameFrameworkGameTest.g91_time_limit_pauses_once` PASS：注入假墙钟把 1 分钟推到 61 分钟，连续两次 `GameService.tick` 后模拟暂停、`timeLimitPauseCount == 1`、`timeLimitAnnouncementCount == 1`，阶段仍是 `RUNNING`
+  CWD: .
+  实测（2026-12-06）：`g91_time_limit_pauses_once` 过；暂停计数 1、公告计数 1，阶段 `RUNNING`（未切 `ENDED`）。

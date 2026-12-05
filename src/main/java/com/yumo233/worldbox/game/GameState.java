@@ -1,0 +1,109 @@
+package com.yumo233.worldbox.game;
+
+import net.minecraft.nbt.CompoundTag;
+
+/**
+ * 一局对局的完整服务端状态：阶段 + 规则 + 公告/时长上限的一次性 flag。
+ *
+ * <p>阶段是服务端唯一真相；客户端要读只走现有同步通道（第一批只读，不做 UI）。</p>
+ */
+public final class GameState {
+
+    public static final int DATA_VERSION = 1;
+
+    private static final String TAG_VERSION = "dataVersion";
+    private static final String TAG_PHASE = "phase";
+    private static final String TAG_RULES = "rules";
+    private static final String TAG_SURVIVOR_ANNOUNCED = "survivorAnnounced";
+    private static final String TAG_TIME_LIMIT_PAUSE_APPLIED = "timeLimitPauseApplied";
+    private static final String TAG_RUN_STARTED_AT_MILLIS = "runStartedAtMillis";
+    private static final String TAG_TIME_LIMIT_PAUSED_AT_MILLIS = "timeLimitPausedAtMillis";
+
+    private GamePhase phase = GamePhase.IDLE;
+    private final GameRules rules = new GameRules();
+    private boolean survivorAnnounced;
+    private boolean timeLimitPauseApplied;
+    private long runStartedAtMillis;
+    private long timeLimitPausedAtMillis;
+
+    public GamePhase phase() {
+        return phase;
+    }
+
+    public void setPhase(GamePhase phase) {
+        this.phase = phase == null ? GamePhase.IDLE : phase;
+    }
+
+    public GameRules rules() {
+        return rules;
+    }
+
+    public boolean survivorAnnounced() {
+        return survivorAnnounced;
+    }
+
+    public void setSurvivorAnnounced(boolean survivorAnnounced) {
+        this.survivorAnnounced = survivorAnnounced;
+    }
+
+    public boolean timeLimitPauseApplied() {
+        return timeLimitPauseApplied;
+    }
+
+    public void setTimeLimitPauseApplied(boolean timeLimitPauseApplied) {
+        this.timeLimitPauseApplied = timeLimitPauseApplied;
+    }
+
+    public long runStartedAtMillis() {
+        return runStartedAtMillis;
+    }
+
+    public void setRunStartedAtMillis(long runStartedAtMillis) {
+        this.runStartedAtMillis = runStartedAtMillis;
+    }
+
+    public long timeLimitPausedAtMillis() {
+        return timeLimitPausedAtMillis;
+    }
+
+    public void setTimeLimitPausedAtMillis(long timeLimitPausedAtMillis) {
+        this.timeLimitPausedAtMillis = timeLimitPausedAtMillis;
+    }
+
+    /** 新一局开始前把一次性 flag 全部清掉。 */
+    public void resetRunFlags() {
+        survivorAnnounced = false;
+        timeLimitPauseApplied = false;
+        runStartedAtMillis = 0L;
+        timeLimitPausedAtMillis = 0L;
+    }
+
+    public CompoundTag save(CompoundTag tag) {
+        tag.putInt(TAG_VERSION, DATA_VERSION);
+        tag.putString(TAG_PHASE, phase.name());
+        tag.put(TAG_RULES, rules.save(new CompoundTag()));
+        tag.putBoolean(TAG_SURVIVOR_ANNOUNCED, survivorAnnounced);
+        tag.putBoolean(TAG_TIME_LIMIT_PAUSE_APPLIED, timeLimitPauseApplied);
+        tag.putLong(TAG_RUN_STARTED_AT_MILLIS, runStartedAtMillis);
+        tag.putLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS, timeLimitPausedAtMillis);
+        return tag;
+    }
+
+    public static GameState load(CompoundTag tag) {
+        GameState state = new GameState();
+        if (tag == null || tag.getInt(TAG_VERSION) != DATA_VERSION) {
+            return state;
+        }
+        try {
+            state.phase = GamePhase.valueOf(tag.getString(TAG_PHASE));
+        } catch (IllegalArgumentException e) {
+            state.phase = GamePhase.IDLE;
+        }
+        state.rules.loadFrom(tag.getCompound(TAG_RULES));
+        state.survivorAnnounced = tag.getBoolean(TAG_SURVIVOR_ANNOUNCED);
+        state.timeLimitPauseApplied = tag.getBoolean(TAG_TIME_LIMIT_PAUSE_APPLIED);
+        state.runStartedAtMillis = tag.getLong(TAG_RUN_STARTED_AT_MILLIS);
+        state.timeLimitPausedAtMillis = tag.getLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS);
+        return state;
+    }
+}
