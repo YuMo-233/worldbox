@@ -227,6 +227,95 @@ public class ViewStateGameTest {
         helper.succeed();
     }
 
+    /**
+     * Item 88 / G102：{@code /worldbox view force} 必须<strong>跨维度失效</strong>。
+     *
+     * <p>换维度 / 重进世界时 {@code ViewStateClient} 每帧调 {@link ViewState#forget()}，
+     * 所以 forget 就是「换维度」这条通路。原来的 forget 只重置进度、不清 forced，
+     * 于是一条调试脚本发下去的 {@code force overview} 会粘着玩家进下一个世界：
+     * 相机在海平面上 3.6 格、本该判近景（scale 1、接缝 0.6R、真方块照画），
+     * 却按 forced 继续跑俯瞰——真方块被藏、精灵按 4 倍格宽画，屏幕上就是一片巨大的像素房子。</p>
+     *
+     * <p>单独占一个 batch：{@link ViewState} 是单例，同 batch 会互相踩。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "viewstateC")
+    public static void forcedViewDoesNotSurviveADimensionChange(GameTestHelper helper) {
+        SandboxParams params = SandboxParams.get();
+        double sea = params.seaLevel();
+        float radius = 192.0f;
+        ViewState view = ViewState.get();
+        view.forget();
+        view.clearForce();
+
+        long t = 3_000_000L;
+        // 上一个世界：脚本把视角按成俯瞰并跑满（真方块藏了）
+        view.update(sea + 20.0, t);
+        view.force(ViewState.Phase.OVERVIEW);
+        view.update(sea + 300.0, t + 50L);
+        view.update(sea + 300.0, t + 50L + 400L);
+        if (view.phase() != ViewState.Phase.OVERVIEW || !view.shouldHideRealBlocks()) {
+            helper.fail("前置没成立：force overview 后没切到俯瞰，state=" + view.phase()
+                    + " progress=" + view.progress());
+            return;
+        }
+
+        // 换维度：ViewStateClient 在别的维度每帧走的就是 forget()
+        view.forget();
+        if (view.forced() != null) {
+            helper.fail("换维度后 forced 还挂着：" + view.forced() + "（下一个维度会被继续按住）");
+            return;
+        }
+
+        // 新维度：相机在海平面上 3.6 格（工单现场的 69.6 / 海平面 66）
+        view.update(sea + 3.6, t + 1000L);
+        ViewState.Snapshot fresh = view.snapshot(t + 1000L, radius);
+        if (fresh.phase() != ViewState.Phase.NEAR || Math.abs(fresh.progress()) > 1e-4f) {
+            helper.fail("新维度按高度应判近景，实际 " + fresh.phase() + " progress=" + fresh.progress());
+            return;
+        }
+        if (fresh.forced() != null) {
+            helper.fail("新维度 snapshot 里 forced 还是 " + fresh.forced());
+            return;
+        }
+        if (fresh.pixelScale() != ViewState.SCALE_NEAR || fresh.gridWidth() != ViewState.NEAR_GRID) {
+            helper.fail("新维度精灵档位不对：scale=" + fresh.pixelScale() + "（应 1）V=" + fresh.gridWidth()
+                    + "（应 1）");
+            return;
+        }
+        if (Math.abs(fresh.seamStart() - SeamMask.fadeStart(radius)) > 1e-3f) {
+            helper.fail("新维度接缝没回近景值：SeamStart=" + fresh.seamStart()
+                    + "（应 " + SeamMask.fadeStart(radius) + "）");
+            return;
+        }
+        if (fresh.hideRealBlocks() || ViewState.HIDE_REAL_BLOCKS) {
+            helper.fail("新维度还在藏真方块：近景段必须照画（这就是巨大像素房子的成因）");
+            return;
+        }
+
+        // 清 force 不等于废掉视角档：同一个新维度里相机升高，照样按高度判成俯瞰
+        view.update(sea + 300.0, t + 2000L);
+        holdFrames(view, sea + 300.0, t + 2001L, t + 2400L);
+        view.update(sea + 300.0, t + 2700L);
+        if (view.phase() != ViewState.Phase.OVERVIEW) {
+            helper.fail("高处该正常切俯瞰，实际 " + view.phase() + " progress=" + view.progress());
+            return;
+        }
+
+        view.clearForce();
+        view.forget();
+        LOGGER.info("[worldbox] Item 88：force 跨维度失效——换维度后按高度重判 NEAR（scale={} V={} SeamStart={}），"
+                        + "升高后仍能正常切俯瞰", fresh.pixelScale(), fresh.gridWidth(),
+                String.format(java.util.Locale.ROOT, "%.2f", fresh.seamStart()));
+        helper.succeed();
+    }
+
+    /** 站着不动喂若干帧（服务端侧没有真时钟，只能手动推进时间戳）。 */
+    private static void holdFrames(ViewState view, double cameraY, long from, long to) {
+        for (long now = from; now <= to; now++) {
+            view.update(cameraY, now);
+        }
+    }
+
     // ------------------------------------------------------------ 小工具
 
     private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("worldbox-gametest");

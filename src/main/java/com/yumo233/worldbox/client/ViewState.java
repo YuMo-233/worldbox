@@ -353,6 +353,12 @@ public final class ViewState {
     /**
      * 进世界 / 换维度：忘掉初始化，下一次 {@link #update} 按当时高度直接定状态。
      * 同时把 mixin 的静态开关关掉，避免在别的维度把地形藏了。
+     *
+     * <p>这里必须连 {@code forced} 一起清：{@code /worldbox view force} 只是调试手段，
+     * 一换维度/重进世界就该失效，否则「脚本发的 force overview 忘了收尾」会跟着玩家
+     * 一起回到低空，按 forced 跑俯瞰——近景被当成俯瞰段，真方块全藏、精灵按 4 倍格宽画，
+     * 屏幕上就是一排巨大的像素房子（Item 88）。清掉之后 {@link #update} 会走
+     * {@link #initialize}，按当时的相机高度重判。</p>
      */
     public void forget() {
         initialized = false;
@@ -364,6 +370,7 @@ public final class ViewState {
         fadeStart = 0L;
         candidate = null;
         candidateSince = 0L;
+        forced = null;
         HIDE_REAL_BLOCKS = false;
     }
 

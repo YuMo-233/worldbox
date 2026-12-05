@@ -17,6 +17,8 @@ import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.ViewState.Phase;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -121,6 +123,9 @@ public final class SandboxHud implements LayeredDraw.Layer {
 
     /**
      * 兜底层：AUI 页面可用时什么都不画；不可用时退回纯文字，免得 HUD 整个消失。
+     *
+     * <p>唯一的例外是「视角被强制」提示行：它必须在 AUI 可用时也画，因为平时能看见的 HUD
+     * 就是 AUI，提示只放在兜底分支等于永远看不见（Item 88）。</p>
      */
     @Override
     public void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
@@ -128,12 +133,37 @@ public final class SandboxHud implements LayeredDraw.Layer {
         if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
+        renderForcedBanner(graphics, minecraft);
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud() || AuiHud.available()) {
             return;
         }
         renderTopBar(graphics, minecraft, snapshot);
         renderSelectedPanel(graphics, minecraft, snapshot);
+    }
+
+    /**
+     * 视角被 {@code /worldbox view force overview|near} 按住时常驻的一行提示。
+     *
+     * <p>为什么要有：force 是调试口子，脚本发完忘了收尾的话，相机降到近景高度仍然按 forced
+     * 跑俯瞰——真方块层被藏、精灵按 4 倍格宽画，屏幕上就是一片巨大的像素房子，
+     * 看上去像渲染坏了，实际只是状态机被人按住。auto 时不出现。</p>
+     *
+     * <p>位置刻意「单独一行」：不塞进顶部状态条（那是 AUI 的页面，改文案要动 HTML），
+     * 也不跟左上角选中面板抢位置，放在状态条下面、屏幕水平居中的一行。</p>
+     */
+    private static void renderForcedBanner(GuiGraphics graphics, Minecraft minecraft) {
+        Phase forced = ViewState.get().forced();
+        if (forced == null) {
+            return;
+        }
+        String line = "视角被强制：" + forced.name() + "（/worldbox view force auto 恢复）";
+        int width = minecraft.font.width(line);
+        int x = (minecraft.getWindow().getGuiScaledWidth() - width) / 2;
+        int y = MARGIN + LINE_HEIGHT + 4;
+        // 底色比普通状态条更实一点，让这行「跳出来」；字号和字色跟现有 HUD 一致
+        graphics.fill(x - 4, y - 2, x + width + 4, y + LINE_HEIGHT, 0xC0000000);
+        graphics.drawString(minecraft.font, line, x, y, 0xFFFFFFFF, true);
     }
 
     private static void renderTopBar(GuiGraphics graphics, Minecraft minecraft, SimSnapshot snapshot) {
