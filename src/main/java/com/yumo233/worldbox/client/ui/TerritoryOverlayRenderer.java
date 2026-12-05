@@ -142,6 +142,9 @@ public final class TerritoryOverlayRenderer {
                 (x, z) -> FarTerrainClient.surfaceYAt(x, z),
                 snapshot.size(), FarTerrainClient.seaLevel());
         var geometry = outline ? claim.outlineGeometry() : claim.geometry();
+        if (geometry.quadCount() > 0 && !geometry.hasCells()) {
+            geometry = geometry.asAnnotation();
+        }
         builtSignature = signature;
         lastClaim = claim;
         lastClaimedCells = claim.claimedCells();

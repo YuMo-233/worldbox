@@ -11,6 +11,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
 
 // This class will not load on dedicated servers. Accessing client side code from here is safe.
 @Mod(value = WorldBoxMod.MODID, dist = Dist.CLIENT)
@@ -24,6 +25,9 @@ public class WorldBoxModClient {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         // M4：顶部 HUD + 左上选中面板（RegisterGuiLayersEvent 走 mod 总线，只能在这儿挂）
         SandboxHud.register(container.getEventBus());
+        // 沙盘 HUD 的每 tick 处理要挂游戏总线：网络线程收的快照靠它搬进 SimClientState，
+        // 世界空间名牌也读 SimClientState（没这一步，快照永远停在「没收过」）
+        NeoForge.EVENT_BUS.register(SandboxHud.class);
     }
 
     @SubscribeEvent

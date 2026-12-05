@@ -202,6 +202,8 @@ public final class SimHost {
                 }
                 int polity = sim.foundPolity(SimRules.polityName(seed, placed + 1),
                         AI_COLORS[placed % AI_COLORS.length]);
+                // 种族只影响名牌头像，不参与模拟（工单 §4）
+                sim.polity(polity).race = AI_RACES[placed % AI_RACES.length];
                 int cityId = sim.foundCityForce(polity, site[0], site[1], startPopulation, null);
                 LOGGER.info("[worldbox] 开局 AI 王国 #{}（{}）城 #{} @{},{}",
                         polity, sim.polity(polity).name, cityId, site[0], site[1]);
@@ -222,6 +224,11 @@ public final class SimHost {
     };
 
     private static final int AI_RING_DIRECTIONS = 12;
+
+    /** 开局 AI 王国按顺序轮流用的种族（只影响名牌头像，不参与模拟）。 */
+    private static final String[] AI_RACES = {
+            Polity.RACE_HUMAN, "zombie", "skeleton", "pillager"
+    };
 
     /** 世界 seed：优先用世界自己的，亏了就用 0。所有派生都基于它，保证同存档同开局。 */
     private static long deriveSeed(ServerLevel level) {

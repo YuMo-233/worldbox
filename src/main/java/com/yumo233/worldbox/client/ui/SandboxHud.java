@@ -2,17 +2,16 @@ package com.yumo233.worldbox.client.ui;
 
 import java.util.List;
 
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.LayeredDraw;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.util.Mth;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers;
@@ -22,21 +21,51 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 顶部 HUD + 左上角选中面板（M4 的第四样画面）。
+ * 沙盘 HUD 的挂载点（工单 §2）。
  *
- * <p>顶部一行：{@code 第 N 天 · 速度 x2 · 城 5 座 · 在外军队 2 支 · 下次推进 0.8s}，
- * 暂停时显示「已暂停」。左上角是选中面板：选城时列城名 / 王国 / 人口 / 粮食 / 兵力 / 幸福 /
- * 科技 / 等级 / 城墙 / 疆域半径 / 坐标，选军队时列王国 / 兵力 / 出发城 / 目标城 / 是否行军 / 坐标。
- * 切换选中立刻换内容（本地乐观更新，不用等服务端往返）。</p>
- *
- * <p>用 {@link RegisterGuiLayersEvent#registerAboveAll} 挂在原版 HUD 最上面；整层只在
- * 「沙盘维度 + 收到快照 + {@code /worldbox ui hud on}」时画东西，平时是空的。</p>
+ * <p>画面本体已经交给 AUI（{@link AuiHud}）：顶部状态条和选中面板都是 HTML 页面。
+ * 这个类只干三件事：</p>
+ * <ol>
+ *   <li>每 tick 把网络线程收到的快照搬进 {@link SimClientState}，再驱动 {@link AuiHud}；</li>
+ *   <li>沙盘维度里把原版 HUD 各层包一层「什么都不画」，物品栏 / 血条 / 护甲 / 经验 / 准星 /
+ *       聊天全隐（用 {@link RegisterGuiLayersEvent#wrapLayer}，不用取消 {@code RenderGuiEvent.Pre}
+ *       ——那样会连带把 AUI 画 HUD 用的 Post 钩子一起杀掉）；</li>
+ *   <li>AUI 页面万一没建出来时，兜底画一行纯文字，至少不至于什么都看不见。</li>
+ * </ol>
  */
 @OnlyIn(Dist.CLIENT)
 public final class SandboxHud implements LayeredDraw.Layer {
 
     public static final ResourceLocation LAYER_ID =
             ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "sandbox_hud");
+
+    /** 沙盘里要藏掉的原版 HUD 层（1.21.1 的全部 25 层，工单 §2「一律不显示」）。 */
+    private static final List<ResourceLocation> VANILLA_LAYERS = List.of(
+            VanillaGuiLayers.CAMERA_OVERLAYS,
+            VanillaGuiLayers.CROSSHAIR,
+            VanillaGuiLayers.HOTBAR,
+            VanillaGuiLayers.JUMP_METER,
+            VanillaGuiLayers.EXPERIENCE_BAR,
+            VanillaGuiLayers.PLAYER_HEALTH,
+            VanillaGuiLayers.ARMOR_LEVEL,
+            VanillaGuiLayers.FOOD_LEVEL,
+            VanillaGuiLayers.VEHICLE_HEALTH,
+            VanillaGuiLayers.AIR_LEVEL,
+            VanillaGuiLayers.SELECTED_ITEM_NAME,
+            VanillaGuiLayers.SPECTATOR_TOOLTIP,
+            VanillaGuiLayers.EXPERIENCE_LEVEL,
+            VanillaGuiLayers.EFFECTS,
+            VanillaGuiLayers.BOSS_OVERLAY,
+            VanillaGuiLayers.SLEEP_OVERLAY,
+            VanillaGuiLayers.DEMO_OVERLAY,
+            VanillaGuiLayers.DEBUG_OVERLAY,
+            VanillaGuiLayers.SCOREBOARD_SIDEBAR,
+            VanillaGuiLayers.OVERLAY_MESSAGE,
+            VanillaGuiLayers.TITLE,
+            VanillaGuiLayers.CHAT,
+            VanillaGuiLayers.TAB_LIST,
+            VanillaGuiLayers.SUBTITLE_OVERLAY,
+            VanillaGuiLayers.SAVING_INDICATOR);
 
     private static final SandboxHud INSTANCE = new SandboxHud();
     private static final int MARGIN = 6;
@@ -45,37 +74,52 @@ public final class SandboxHud implements LayeredDraw.Layer {
     private SandboxHud() {}
 
     /** 在客户端构造时调到 mod 总线：{@code container.getEventBus().addListener(SandboxHud::register);} */
-    public static void register(net.neoforged.bus.api.IEventBus modBus) {
+    public static void register(IEventBus modBus) {
         modBus.addListener(SandboxHud::onRegisterGuiLayers);
     }
 
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
+        int wrapped = 0;
+        for (ResourceLocation id : VANILLA_LAYERS) {
+            try {
+                event.wrapLayer(id, original -> (graphics, delta) -> {
+                    if (SandboxDimension.isSandbox(Minecraft.getInstance().level)) {
+                        return;
+                    }
+                    original.render(graphics, delta);
+                });
+                wrapped++;
+            } catch (IllegalArgumentException exception) {
+                // 该版本没有这一层：跳过就行，不影响别的层
+                WorldBoxMod.LOGGER.warn("worldbox: 原版 HUD 层 {} 不存在，跳过隐藏", id);
+            }
+        }
+        WorldBoxMod.LOGGER.info("worldbox: 沙盘维度里隐藏原版 HUD 层 {}/{}", wrapped, VANILLA_LAYERS.size());
         event.registerAboveAll(LAYER_ID, INSTANCE);
     }
 
-    /** 每 tick 把网络线程收到的快照搬进 {@link SimClientState}（点选逻辑也靠它）。 */
+    /** 每 tick 把网络线程收到的快照搬进 {@link SimClientState}，再驱动 AUI 页面。 */
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
         SimClientState.frame();
+        AuiHud.tick();
     }
 
+    /**
+     * 兜底层：AUI 页面可用时什么都不画；不可用时退回纯文字，免得 HUD 整个消失。
+     */
     @Override
-    public void render(GuiGraphics graphics, net.minecraft.client.DeltaTracker deltaTracker) {
-        SimClientState.frame();
+    public void render(GuiGraphics graphics, DeltaTracker deltaTracker) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+        if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null) {
+        if (snapshot == null || !snapshot.hud() || AuiHud.available()) {
             return;
         }
-        // 城市名牌先画（会被顶栏和选中面板压住），HUD 永远在最上层
-        CityLabelRenderer.render(graphics);
-        if (snapshot.hud()) {
-            renderTopBar(graphics, minecraft, snapshot);
-            renderSelectedPanel(graphics, minecraft, snapshot);
-        }
+        renderTopBar(graphics, minecraft, snapshot);
+        renderSelectedPanel(graphics, minecraft, snapshot);
     }
 
     private static void renderTopBar(GuiGraphics graphics, Minecraft minecraft, SimSnapshot snapshot) {
@@ -158,10 +202,5 @@ public final class SandboxHud implements LayeredDraw.Layer {
         }
         SimSnapshot.CityInfo city = snapshot.city(cityId);
         return city == null ? "#" + cityId : city.name();
-    }
-
-    /** 顶部栏宽（调试用）。 */
-    static int topBarWidth(Minecraft minecraft, SimSnapshot snapshot) {
-        return Mth.clamp(minecraft.font.width("第 " + snapshot.day() + " 天 · 速度 x4 · 城 999 座 · 在外军队 64 支 · 下次推进 0.0s"), 0, 10000);
     }
 }

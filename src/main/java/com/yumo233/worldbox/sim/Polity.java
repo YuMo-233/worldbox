@@ -3,11 +3,15 @@ package com.yumo233.worldbox.sim;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 一个王国（城邦联盟 / 王国 / 部落）。契约 §「Polity」定稿。
  *
  * <p>{@link #colorArgb} 是 ABGR 还是 ARGB 在 M4 再定；这里只存数字，M3/M5 渲染时再解释。</p>
+ *
+ * <p>Item 65 只<b>加字段</b>：{@link #race}（名牌头像用哪套种族贴图）和 {@link #playerUuid}
+ * （人类王国取玩家皮肤）。这两个字段不参与任何模拟计算，改它们不会让同 seed 的结果变样。</p>
  */
 public final class Polity {
 
@@ -19,6 +23,21 @@ public final class Polity {
 
     /** 首都城 id，0 表示还没有城。 */
     public int capitalCityId;
+
+    /**
+     * 种族 id（对应 {@code worldbox/races/*.json} 的文件名），默认 {@code human}。
+     * 只给界面挑头像用，模拟逻辑一律不看它。
+     */
+    public String race = RACE_HUMAN;
+
+    /**
+     * 人类王国的玩家 UUID（36 位字符串，空串表示没有）；名牌的人类头像用它去拉玩家皮肤。
+     * 只给界面用，模拟逻辑一律不看它。
+     */
+    public String playerUuid = "";
+
+    /** 默认种族。 */
+    public static final String RACE_HUMAN = "human";
 
     /** 名下所有城 id，用 {@link LinkedHashSet} 保持插入顺序（确定性）。 */
     public final Set<Integer> cityIds = new LinkedHashSet<>();
@@ -43,6 +62,8 @@ public final class Polity {
         this.colorArgb = other.colorArgb;
         this.capitalCityId = other.capitalCityId;
         this.troops = other.troops;
+        this.race = other.race;
+        this.playerUuid = other.playerUuid;
         this.cityIds.addAll(other.cityIds);
     }
 
