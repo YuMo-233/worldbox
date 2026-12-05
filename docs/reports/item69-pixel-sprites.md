@@ -66,7 +66,7 @@ vec3 world = vec3(Anchor.x + local.x, Anchor.y, Anchor.z - local.y);
 | `sprites-yaw-270.png` | 1/1 | 全 True | 全 True | 573 / 0 | PASS |
 
   负对照：返工 3 的旧截图 `sprites-upright-1.png`（世界轴钉死 = 倒立）同一个脚本量出 `house_blocks=0`、墙在草上 12 / 墙在草下 432 ⇒ `G65 FAIL`，判据抓得住反转。
-  树的子项记 N/A：正常机位里树永远 <12 艺术像素、走 DOT 档（一个艺术像素的点），四张图 `tree_blocks=0`，没有树干棕 (102,33,19) 像素可量；要让树进图标档得改 LOD 阈值，那是本单禁改的东西。
+  树的子项：正常俯瞰机位里树永远 <12 艺术像素、走 DOT 档（一个艺术像素的点），贴图里树干棕 (102,33,19) 根本不进画面（四张 yaw 图 `tree_blocks=0`），量不了朝向；要让树进图标档得改 LOD 阈值，那是本单禁改的东西。补拍方案已定：走 `/worldbox pixel off` 的回退直画路径（`SandboxPixelRenderer.java:147-157`，pixelScale=1、同一条 `sprite.vsh`），机位沿用返工 3 的 `600.5 190 400.5`（pitch 90），yaw 0 / 90 各拍一张 `sprites-tree-yaw-0.png` / `sprites-tree-yaw-90.png`；量法用新写的 `tools/g65_sprites_tree.py`——按 tree.png 原色（树干棕 (102,33,19)、树冠绿 (92,145,59)/(62,114,29)/(64,116,31)/(86,139,53)，都不在地形调色盘里）切块（comp：树冠∪树干 8 连通块；trunk：树干簇外扩 1.6 倍后填树冠，防森林连片合成一块），块面积 ≥16 艺术像素、高 ≥6，判树干棕质心行比 > 0.5、树冠绿质心 < 0.5，报 块数 / 通过数 / 失败块最大偏差。量法已用合成图自检：直立树树干质心 0.842 → PASS，垂直翻转 0.158 → FAIL。**读数待补**：2026-12-06 07:05Z 拿到 visual 槽，但可用内存一直在 1.0–2.0GB（别的工区的 GameTestServer 1.7GB + 客户端 2.6GB），按「free ≥3GB 才起、别加第三个」的规矩没起客户端，07:11Z 把槽 release 给排队的 langouste；下一轮窗口（07:50）拍完只补读数与两张 png。
 
 ## 五、门禁读数
 
@@ -94,11 +94,12 @@ G65（四张 yaw 截图）：`python tools/g65_sprites_yaw.py docs/debug_shots/s
 | `sprites-seam-1.png` | 512.5 400 512.5 0 90 | 缓冲带（force near）：外圈精灵（树绿 6818 / 米黄 9909），中心真方块 |
 | `sprites-upright-1.png` | 512.5 342 512.5 0 90 | PILE 档对照：精灵边全平行屏幕横竖轴（见第三节） |
 | `sprites-yaw-0/90/180/270.png` | 512.5 342 512.5，yaw 分别 0/90/180/270，pitch 90 | G65：四张房子块 4/4、2/2、5/5、1/1 全过；墙压在草上 789/648/732/573 px vs 墙在草下 12/24/24/0 px |
+| `sprites-tree-yaw-0/90.png` | 600.5 190 400.5，yaw 0 / 90，pitch 90，`/worldbox pixel off` | 待拍（下一轮窗口）：G65 树子项，量树干棕/树冠绿质心行比 |
 | `sprites-compare-1.png` | overview-1 机位 + `farSprites=false` | 三主色全 0 |
 
 ## 七、没做到 / 需要人定
 
 - **城堡贴图从此不进画面**（`castle.png` 留 jar 不画），城墙（工单 §4.4 v1 不做）空着；「一堆小房子」读不读得出「城」要人看截图。
 - **G56 不是机器判定**：靠截图 + 原色命中数，没有自动化断言。`sprites-city-1.png` 与 `sprites-seam-1.png` 因为近景点批剔除半径 192 格大于该高度可视半径，画面里一个精灵像素都没有，这两张只能当「近景没被精灵污染」的负证据。
-- **G65 的树子项量不到**：当前 LOD 下树在任何俯瞰机位都 <12 艺术像素（走点批，一个艺术像素一个点），贴图里树干棕 (102,33,19) 根本不进画面（四张 yaw 图 `tree_blocks=0`）。要让树进图标档得改 LOD 阈值，本单禁改，所以树只能记 N/A；房子块（4/2/5/1 个）全部摆正才是这条门禁的实测内容。
+- **G65 的树子项读数待补**：当前 LOD 下树在任何俯瞰机位都 <12 艺术像素（走点批，一个艺术像素一个点），贴图里树干棕 (102,33,19) 根本不进画面（四张 yaw 图 `tree_blocks=0`）。补拍走 `pixel off` 回退路 + `tools/g65_sprites_tree.py`，方案与量法自检见第四节；2026-12-06 07:11Z 因内存不足没起客户端，下一轮 visual 窗口拍完补读数。房子块（4/2/5/1 个）全部摆正才是这条门禁当前的实测内容。
 - 实机两个坑（记在 `GATES.md` 排查小节）：`/worldbox view force` 从 aiscaffold 的 `mc.runCommand` 发出去会超时且不生效，聊天栏发才行；相机要 `/gamemode spectator` 再 `/tp`，creative 飞行照样会掉、相机会往下飘、城全退化成 DOT。

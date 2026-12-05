@@ -2368,7 +2368,10 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
     yaw 180 ：house_blocks=5 house_ok=5  全 True；wall_above=732 wall_below=24
     yaw 270 ：house_blocks=1 house_ok=1  全 True；wall_above=573 wall_below=0
     负对照：返工 3 的旧图 `sprites-upright-1.png`（世界轴钉死、实为倒立）→ house_blocks=0、wall_above=12 / wall_below=432 → `G65 FAIL`，说明判据能抓住反转。
-    树的子项：树在正常机位永远 <12 艺术像素（DOT 档，单艺术像素点），没有树干棕 (102,33,19) 像素，四张图 tree_blocks 均为 0，记 N/A；改 LOD 阈值不属本单，见报告「没做到」。
+    树的子项（近景直画路径，读数待补）：
+      俯瞰机位里树永远 <12 艺术像素（DOT 档，一个艺术像素一个点），四张 yaw 图 `tree_blocks=0`，量不了朝向。补拍走 `/worldbox pixel off` 的回退路（pixelScale=1、同一条 `sprite.vsh`），机位 600.5 190 400.5、pitch 90，yaw 0 / 90 各拍一张 `sprites-tree-yaw-0.png` / `sprites-tree-yaw-90.png`；`tools/g65_sprites_tree.py` 按 tree.png 原色切块（comp 模式 = 树冠绿∪树干棕的 8 连通块；trunk 模式 = 每个树干棕簇外扩 1.6 倍后填树冠），块面积 ≥16 艺术像素、高 ≥6，逐块判树干棕 (102,33,19) 质心行比 > 0.5（下半区）、树冠绿四色质心 < 0.5（上半区）；报每张的 块数 / 通过数 / 失败块最大偏差，两张全过才算树子项通过。
+      量法自检（合成图）：直立树树干质心行比 0.842 → PASS；同一棵树垂直翻转 0.158 → FAIL，判据抓得住倒置。
+      实测读数：待补（2026-12-06 07:11Z 因可用内存只有 1.0–2.0GB 起不了客户端，槽已归还；下一轮窗口拍完补读数与两张 png）。此处不记 N/A，也不算通过。
 ## 外交系统第一批门禁（G92 ~ G99，2026-12-06）
 
 信箱（`DiplomacyMail`）、宣战/求和/联盟/附庸的服务端数据与规则、以及 `/worldbox diplo`
