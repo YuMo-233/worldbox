@@ -35,6 +35,29 @@ public final class SpriteMath {
     public static final double ICON_HYSTERESIS = 0.10;
     /** 屏幕投影小于这么多像素的精灵不画（工单 §5）。 */
     public static final float MIN_PIXELS = 2.0f;
+    /**
+     * 城图标在屏幕上的最小直径（像素）：城堡 20、房子 14。
+     *
+     * <p>LOD 阈值 48 px 是拿疆域直径（80 格）算的，图标却只画 20 格宽 —— 于是图标态下城堡在屏幕上
+     * 只有 12 px 上下，俯瞰全盘时根本认不出是座城。这两个兜底值把图标的世界尺寸按距离抬到
+     * 「屏幕上至少这么大」，见 {@link #iconWorldBlocks}。</p>
+     */
+    public static final float MIN_ICON_SCREEN_PX_CASTLE = 20.0f;
+    public static final float MIN_ICON_SCREEN_PX_HOUSE = 14.0f;
+    /**
+     * 图标世界尺寸的档位倍率：{@code iconWorld = base * 1.15^k}。
+     *
+     * <p>不量化的话 iconWorld 每帧随 distance 连续变，stamp 每帧都变、顶点每帧重建，G58 的 3 ms 直接超。
+     * 吸附到档位后只有跨档才重建。</p>
+     */
+    public static final double ICON_TIER_RATIO = 1.15;
+    /**
+     * 图标档位的「粘滞」倍率：往回走要跨过这么远才降档，往远走一超就升档。
+     *
+     * <p>比 {@link #ICON_TIER_RATIO} 再宽 10%，是为了让相机距离抖 ±5% 时档位绝对不动
+     * （只宽 1.15 的话，值落在档位下沿附近时 5% 抖动仍会翻档）。</p>
+     */
+    public static final double ICON_STICKY_RATIO = ICON_TIER_RATIO * 1.1;
     /** 城的两种画法。 */
     public enum CityLod {
         /** 屏幕投影直径 < 48 px：画一个城图标。 */
@@ -133,6 +156,60 @@ public final class SpriteMath {
     /** 首都（{@code city.id == polity.capitalCityId}）或 tier≥3 用城堡，其余房子。 */
     public static CityIcon cityIcon(int cityId, int polityCapitalCityId, int tier) {
         return (cityId == polityCapitalCityId || tier >= 3) ? CityIcon.CASTLE : CityIcon.HOUSE;
+    }
+
+    /**
+     * 图标态的世界宽度（格）：{@code max(base, minScreenPx / pixelsPerBlock * distance)}，向上吸附到
+     * {@code base * 1.15^k} 的档位。
+     *
+     * <p>近距离（屏幕上本来就够大）返回 {@code baseWorldBlocks}，不会比工单的 20 / 10 格更小；
+     * 远距离把图标吹大到屏幕上至少 {@code minScreenPx} 像素，俯瞰全盘时城还能认出来。
+     * 返回的是档位值，不是连续值——相机静止时同一档位不变，stamp 才稳得住。</p>
+     *
+     * @param distance        城到相机的三维距离（格）
+     * @param pixelsPerBlock  {@link #pixelsPerBlock}（距离 1 格处的像素焦距）
+     * @param minScreenPx     这个图标在屏幕上的最小直径（像素）
+     * @param baseWorldBlocks 工单基准宽度（城堡 20 / 房子 10 格）
+     */
+    public static float iconWorldBlocks(double distance, float pixelsPerBlock, float minScreenPx, float baseWorldBlocks) {
+        float base = Math.max(0.5f, baseWorldBlocks);
+        float ppb = Math.max(pixelsPerBlock, 1.0E-4f);
+        double wanted = (double) Math.max(0.0f, minScreenPx) / ppb * Math.max(distance, 1.0);
+        if (!(wanted > base)) {
+            return base;
+        }
+        // 向上取档：base * ratio^k >= wanted。（减 1e-9 是为了别让浮点误差把正好压线的值顶到下一档）
+        double k = Math.ceil(Math.log(wanted / base) / Math.log(ICON_TIER_RATIO) - 1.0E-9);
+        if (k <= 0) {
+            return base;
+        }
+        return (float) (base * StrictMath.pow(ICON_TIER_RATIO, k));
+    }
+
+    /**
+     * 带迟滞的版本：相机原地小幅抖动时图标尺寸不动，只有真正跨过一整档才换。
+     *
+     * <p>纯量化（上一版）有个边界问题：{@code wanted} 正好压在档位下沿时，距离抖 1% 都会翻档，
+     * 翻了档 stamp 就变、顶点就重建，静态画面下相机微抖会一直重建。这里照 {@link #cityLod} 的做法
+     * 用上一次的档位兜住：</p>
+     * <ul>
+     *   <li>{@code wanted} 落在 {@code (previous / 1.265, previous]} 里 → 保持 {@code previous}
+     *       （此时屏幕尺寸只比 {@code minScreenPx} 更大，兜底不会破）；</li>
+     *   <li>超出这个带 → 按 {@link #iconWorldBlocks(double, float, float, float)} 重新取档。</li>
+     * </ul>
+     *
+     * @param previous 上一次的档位值；{@code <= 0} = 第一次算
+     */
+    public static float iconWorldBlocks(double distance, float pixelsPerBlock, float minScreenPx,
+                                        float baseWorldBlocks, float previous) {
+        if (previous > 0.0f) {
+            float ppb = Math.max(pixelsPerBlock, 1.0E-4f);
+            double wanted = (double) Math.max(0.0f, minScreenPx) / ppb * Math.max(distance, 1.0);
+            if (wanted > 0.0 && wanted <= previous && wanted > previous / ICON_STICKY_RATIO) {
+                return previous;
+            }
+        }
+        return iconWorldBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks);
     }
 
     // ------------------------------------------------------------ 散房（G54）

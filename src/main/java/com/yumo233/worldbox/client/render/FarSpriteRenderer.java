@@ -108,6 +108,9 @@ public final class FarSpriteRenderer {
     /** 每座城上一次的画法（滞回记忆，按城 id）。 */
     private static final Map<Integer, CityLod> LOD_BY_CITY = new HashMap<>();
 
+    /** 每座城图标这一档的世界宽度（格，已吸附到 1.15 倍档位）；散房城不在表里。 */
+    private static final Map<Integer, Float> ICON_BLOCKS_BY_CITY = new HashMap<>();
+
     /** 树网格是按哪一版高度图建的。 */
     private static long treeStamp = Long.MIN_VALUE;
     /** 城网格是按「哪一版高度图 + 哪一套城 + 各自什么画法」建的。 */
@@ -134,6 +137,8 @@ public final class FarSpriteRenderer {
     public static final String PROP_LIFT = "worldbox.sprites.lift";
     /** 最小屏幕像素，默认 {@link SpriteMath#MIN_PIXELS}。 */
     public static final String PROP_MIN_PX = "worldbox.sprites.minpx";
+    /** 图标最小屏幕直径（像素），默认城堡 20 / 房子 14，见 {@link SpriteMath#iconWorldBlocks}。 */
+    public static final String PROP_ICON_PX = "worldbox.sprites.iconpx";
     /** 关掉深度测试：{@code -Dworldbox.sprites.nodepth=true}。 */
     public static final String PROP_NO_DEPTH = "worldbox.sprites.nodepth";
 
@@ -201,6 +206,28 @@ public final class FarSpriteRenderer {
             return Float.parseFloat(raw);
         } catch (NumberFormatException e) {
             return SpriteMath.MIN_PIXELS;
+        }
+    }
+
+    /**
+     * 图标的最小屏幕直径（像素）：城堡 / 房子各有默认值，排查时可被 {@code -Dworldbox.sprites.iconpx} 统一改。
+     *
+     * <p>「图标不能小到认不出是座城」这条要求写在这里而不是工单的 LOD 阈值里：阈值管的是
+     * 「画图标还是撒房子」，这里管的是「图标本身多大」。</p>
+     */
+    static float minIconScreenPx(SpriteMath.CityIcon icon) {
+        float fallback = icon == SpriteMath.CityIcon.CASTLE
+                ? SpriteMath.MIN_ICON_SCREEN_PX_CASTLE
+                : SpriteMath.MIN_ICON_SCREEN_PX_HOUSE;
+        String raw = System.getProperty(PROP_ICON_PX);
+        if (raw == null) {
+            return fallback;
+        }
+        try {
+            float parsed = Float.parseFloat(raw);
+            return parsed > 0.0f ? parsed : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
         }
     }
 
@@ -453,16 +480,35 @@ public final class FarSpriteRenderer {
             double diameterPx = SpriteMath.projectedDiameterPx(
                     Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
             CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
+            // 图标态的世界宽度按距离抬到「屏幕上至少 minIconScreenPx」：LOD 阈值拿疆域直径（80 格）判，
+            // 图标却只画 20 格宽，不抬的话俯瞰全盘时城堡只剩 6~12 px，认不出是座城。
+            float iconBlocks = 0.0f;
+            String iconNote = "";
+            if (lod == CityLod.ICON) {
+                SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
+                int capitalId = polity == null ? -1 : polity.capitalCityId();
+                CityIcon icon = SpriteMath.cityIcon(city.id(), capitalId, city.tier());
+                SpriteAssets asset = icon == CityIcon.CASTLE ? SpriteAssets.CASTLE : SpriteAssets.HOUSE;
+                iconBlocks = SpriteMath.iconWorldBlocks(distance, pixelsPerBlock,
+                        minIconScreenPx(icon), asset.iconBlocks(),
+                        ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
+                ICON_BLOCKS_BY_CITY.put(city.id(), iconBlocks);
+                iconNote = String.format(Locale.ROOT, "（图标 %.1f 格 → 屏幕 %.1f px）",
+                        iconBlocks, SpriteMath.projectedDiameterPx(iconBlocks, distance, pixelsPerBlock));
+            } else {
+                ICON_BLOCKS_BY_CITY.remove(city.id());
+            }
             if (lodNote != null && seen.size() < 3) {
                 lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
-                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s",
+                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s%s",
                         city.id(), city.territoryRadius(), distance, diameterPx,
-                        lod == CityLod.ICON ? "图标" : "散房"));
+                        lod == CityLod.ICON ? "图标" : "散房", iconNote));
             }
             LOD_BY_CITY.put(city.id(), lod);
             seen.add(city.id());
         }
         LOD_BY_CITY.keySet().retainAll(seen);
+        ICON_BLOCKS_BY_CITY.keySet().retainAll(seen);
 
         // 2) 这一套城 + 各自画法 + 高度图版本 → 一个 long；没变就不重建
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + cities.size());
@@ -472,7 +518,12 @@ public final class FarSpriteRenderer {
                     ^ (city.id() * 0x9E3779B97F4A7C15L)
                     ^ (city.x() * 131L + city.z())
                     ^ (city.tier() * 8191L + city.population())
-                    ^ (city.territoryRadius() * 4099L + (lod == null ? 0 : lod.ordinal() + 1)));
+                    ^ (city.territoryRadius() * 4099L + (lod == null ? 0 : lod.ordinal() + 1))
+                    // 图标档位（1.15 倍吸附后的世界宽度）也进 stamp：只有跨档才重建，
+                    // 不吸附的话这里每帧都是新值，顶点就得每帧重建（G58）。
+                    + (lod == CityLod.ICON
+                            ? Float.floatToIntBits(ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f))
+                            : 0L));
         }
         if (stamp == cityStamp) {
             return;
@@ -498,9 +549,9 @@ public final class FarSpriteRenderer {
                 SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
                 int capitalId = polity == null ? -1 : polity.capitalCityId();
                 CityIcon icon = SpriteMath.cityIcon(city.id(), capitalId, city.tier());
-                float blocks = icon == CityIcon.CASTLE
-                        ? SpriteAssets.CASTLE.iconBlocks()
-                        : SpriteAssets.HOUSE.iconBlocks();
+                SpriteAssets asset = icon == CityIcon.CASTLE ? SpriteAssets.CASTLE : SpriteAssets.HOUSE;
+                // 世界宽度用第 1 步算好、已吸附到 1.15 倍档位的值（远距离会被抬高到屏幕上够看的大小）。
+                float blocks = ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), asset.iconBlocks());
                 // 图标：底边中点钉在城中心，往相机反方向铺开（图内远 = 远离相机）
                 (icon == CityIcon.CASTLE ? castles : houses)
                         .icon(cx, groundY + lift, cz, blocks, 0);

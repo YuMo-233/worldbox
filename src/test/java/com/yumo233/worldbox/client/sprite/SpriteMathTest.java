@@ -143,4 +143,52 @@ class SpriteMathTest {
         }
         assertEquals(Set.of(4, 5, 6), sizes, "4/5/6 三档都要出现");
     }
+
+    // ------------------------------------------------------------ 返工：图标最小屏幕尺寸
+
+    /** 真实的「距离 1 格处像素焦距」（480 px 高、70° 垂直视场）——GATES.md 里那个 301.7 px。 */
+    private static final float PPB = SpriteMath.pixelsPerBlock(480.0f, (float) Math.toRadians(70.0));
+
+    @Test
+    void iconKeepsBaseSizeUpClose() {
+        // 近距离：屏幕上本来就够大，不许被抬大，也不许比工单的 20 / 10 格更小。
+        assertEquals(20.0f, SpriteMath.iconWorldBlocks(1.0, PPB, 20.0f, 20.0f), 1.0E-4f, "城堡近景应保持 20 格");
+        assertEquals(10.0f, SpriteMath.iconWorldBlocks(1.0, PPB, 14.0f, 10.0f), 1.0E-4f, "房子近景应保持 10 格");
+        assertEquals(20.0f, SpriteMath.iconWorldBlocks(50.0, PPB, 20.0f, 20.0f), 1.0E-4f,
+                "50 格处城堡只投 120 px，比 20 px 兜底大得多，不该被抬");
+    }
+
+    @Test
+    void iconGrowsWithDistanceToTheQuantizedTier() {
+        double distance = 830.0;
+        float blocks = SpriteMath.iconWorldBlocks(distance, PPB, 20.0f, 20.0f);
+        double wanted = 20.0 / PPB * distance;
+        assertTrue(blocks >= wanted, "返回值必须不小于连续解：" + blocks + " < " + wanted);
+        assertTrue(blocks >= 20.0f, "不许比工单基准小");
+        // 是 20 * 1.15^k 的档位，且是「向上取到的第一档」。
+        double k = Math.round(Math.log(blocks / 20.0) / Math.log(SpriteMath.ICON_TIER_RATIO));
+        assertEquals(blocks, 20.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k), 1.0E-3, "必须是 1.15 倍档位");
+        assertTrue(20.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k - 1) < wanted,
+                "上一档应当还满足不了需求，否则就该停在上一档");
+        double onScreen = SpriteMath.projectedDiameterPx(blocks, distance, PPB);
+        assertTrue(onScreen >= 20.0 * 0.999, "屏幕上至少 20 px，实际 " + onScreen);
+    }
+
+    @Test
+    void iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild() {
+        double distance = 830.0;
+        float center = SpriteMath.iconWorldBlocks(distance, PPB, 20.0f, 20.0f);
+        // 先在 center 这一档上「记住」它，然后距离抖 ±5%：带内必须原样返回，不许翻档。
+        assertEquals(center, SpriteMath.iconWorldBlocks(distance * 1.05, PPB, 20.0f, 20.0f, center), 0.0f,
+                "距离 +5% 不许跨档（跨档就每帧重建）");
+        assertEquals(center, SpriteMath.iconWorldBlocks(distance * 0.95, PPB, 20.0f, 20.0f, center), 0.0f,
+                "距离 -5% 不许跨档");
+        // 跨到下一档才算数：距离翻倍必须真的换了档位。
+        assertTrue(SpriteMath.iconWorldBlocks(distance * 2.0, PPB, 20.0f, 20.0f, center) > center * 1.15f * 0.99f,
+                "距离翻倍应该抬到更高的档位");
+        // 反过来也稳：从更高的档位回看，往回 5% 同样不许掉档。
+        float far = SpriteMath.iconWorldBlocks(distance * 2.0, PPB, 20.0f, 20.0f, center);
+        assertEquals(far, SpriteMath.iconWorldBlocks(distance * 2.0 * 0.95, PPB, 20.0f, 20.0f, far), 0.0f,
+                "从高档位往回抖 5% 也不许掉档");
+    }
 }
