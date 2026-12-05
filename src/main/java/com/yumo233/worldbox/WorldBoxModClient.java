@@ -35,6 +35,8 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(ViewStateClient.class);
         // Item 64：纯俯瞰段锁 90° 正俯（RenderFrameEvent.Pre，早于 GameRenderer.render）
         NeoForge.EVENT_BUS.register(OverviewCameraLock.class);
+        // Item 64：鼠标释放 + 滚轮升降 + 拖拽平移/转向的相机姿态（同一套 RenderFrameEvent.Pre）
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.SandboxCameraController.class);
         NeoForge.EVENT_BUS.register(ViewCommands.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());

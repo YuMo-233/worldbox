@@ -6,7 +6,9 @@
   "mixins": [],
   "client": [
     "LevelRendererMixin",
-    "GameRendererMixin"
+    "GameRendererMixin",
+    "GuiMixin",
+    "MouseHandlerMixin"
   ],
   "injectors": {
     "defaultRequire": 1

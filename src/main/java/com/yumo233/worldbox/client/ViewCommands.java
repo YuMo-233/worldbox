@@ -48,7 +48,47 @@ public final class ViewCommands {
                         .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))))
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
-                        .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))));
+                        .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
+                // ---- Item 64：鼠标 / 滚轮 / 拖拽的取证口子（合成事件进不了 GLFW，走同一套代码路径）
+                .then(Commands.literal("mouse").executes(context -> mouse(context.getSource())))
+                .then(Commands.literal("wheel")
+                        .then(Commands.literal("up")
+                                .executes(context -> wheel(context.getSource(), 1.0D, 1))
+                                .then(Commands.argument("steps",
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 64))
+                                        .executes(context -> wheel(context.getSource(), 1.0D,
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "steps")))))
+                        .then(Commands.literal("down")
+                                .executes(context -> wheel(context.getSource(), -1.0D, 1))
+                                .then(Commands.argument("steps",
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.integer(1, 64))
+                                        .executes(context -> wheel(context.getSource(), -1.0D,
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "steps"))))))
+                .then(Commands.literal("drag")
+                        .then(Commands.literal("press")
+                                .then(Commands.literal("left").executes(context -> dragPress(context.getSource(),
+                                        org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT)))
+                                .then(Commands.literal("right").executes(context -> dragPress(context.getSource(),
+                                        org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT))))
+                        .then(Commands.literal("move")
+                                .then(Commands.argument("dx", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("dy", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .executes(context -> dragMove(context.getSource(),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dx"),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy"))))))
+                        .then(Commands.literal("release").executes(context -> dragRelease(context.getSource())))
+                        .then(Commands.literal("gesture")
+                                .then(Commands.literal("left")
+                                        .then(dragGestureArgs(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT)))
+                                .then(Commands.literal("right")
+                                        .then(dragGestureArgs(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT)))))
+                .then(Commands.literal("click")
+                        .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .executes(context -> click(context.getSource(),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
+                .then(Commands.literal("candidates").executes(context -> candidates(context.getSource())));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -166,5 +206,123 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal("视角状态机：强制 " + phase.name().toLowerCase(java.util.Locale.ROOT)
                 + "（下一次渲染帧开始 300 ms 渐变）"), false);
         return 1;
+    }
+
+    // ------------------------------------------------------------------ Item 64 取证口子
+
+    /** G71：鼠标抓没抓、在第几段、相机多高。 */
+    private static int mouse(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        boolean sandbox = minecraft.level != null
+                && com.yumo233.worldbox.sandbox.SandboxDimension.isSandbox(minecraft.level);
+        net.minecraft.client.Camera camera = minecraft.gameRenderer.getMainCamera();
+        double pitch = Math.toDegrees(Math.asin(
+                Math.max(-1.0D, Math.min(1.0D, -camera.getLookVector().y()))));
+        double yaw = minecraft.player == null ? 0.0D : minecraft.player.getYRot();
+        double cameraY = com.yumo233.worldbox.client.ui.SandboxCameraController.cameraHeight(minecraft);
+        int seaLevel = SandboxParams.get().seaLevel();
+        String line = String.format(java.util.Locale.ROOT,
+                "鼠标 grabbed=%s sandbox=%s pitch=%.1f yaw=%.1f 相机高度=%.2f 离海平面=%.2f"
+                        + " 拖动=%s 按着=%d 阈值=%.1f",
+                minecraft.mouseHandler.isMouseGrabbed(), sandbox, pitch, yaw, cameraY, cameraY - seaLevel,
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.dragging(),
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.pressedButton(),
+                com.yumo233.worldbox.client.ui.CameraDragMath.CLICK_PIXEL_THRESHOLD);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** G73 / G74：按同一套滚轮路径连滚 n 格（每一步 {@code scrollStep} 自己写「相机高度」日志）。 */
+    private static int wheel(CommandSourceStack source, double direction, int steps) {
+        double before = com.yumo233.worldbox.client.ui.SandboxCameraController.cameraHeight(Minecraft.getInstance());
+        for (int i = 0; i < steps; i++) {
+            com.yumo233.worldbox.client.ui.SandboxCameraController.scrollStep(direction);
+        }
+        double after = com.yumo233.worldbox.client.ui.SandboxCameraController.cameraHeight(Minecraft.getInstance());
+        String line = String.format(java.util.Locale.ROOT,
+                "滚轮 dir=%.0f steps=%d 相机高度 %.2f → %.2f fov=%.2f",
+                Math.signum(direction), steps, before, after, Minecraft.getInstance().options.fov().get());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    private static int dragPress(CommandSourceStack source, int button) {
+        com.yumo233.worldbox.client.ui.SandboxInputHandler.debugPress(button);
+        source.sendSuccess(() -> Component.literal("拖拽模拟：按下 " + button), false);
+        return 1;
+    }
+
+    private static int dragMove(CommandSourceStack source, double dx, double dy) {
+        com.yumo233.worldbox.client.ui.SandboxInputHandler.debugMove(dx, dy);
+        source.sendSuccess(() -> Component.literal(String.format(java.util.Locale.ROOT,
+                "拖拽模拟：移动 dx=%.1f dy=%.1f", dx, dy)), false);
+        return 1;
+    }
+
+    private static int dragRelease(CommandSourceStack source) {
+        double moved = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugRelease();
+        source.sendSuccess(() -> Component.literal(String.format(java.util.Locale.ROOT,
+                "拖拽模拟：松开，位移 %.1f px", moved)), false);
+        return 1;
+    }
+
+    /** 一次完整的按下-拖动-松开（G75 / G76 用）。 */
+    private static int dragGesture(CommandSourceStack source, int button, double dx, double dy) {
+        com.yumo233.worldbox.client.ui.SandboxInputHandler.debugPress(button);
+        com.yumo233.worldbox.client.ui.SandboxInputHandler.debugMove(dx, dy);
+        double moved = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugRelease();
+        String line = String.format(java.util.Locale.ROOT,
+                "拖拽模拟：%s dx=%.1f dy=%.1f 位移=%.1f px",
+                button == org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT ? "左键" : "右键", dx, dy, moved);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** G77：在指定屏幕坐标（GUI 像素）走一次左键单击的点城路径。 */
+    private static int click(CommandSourceStack source, double x, double y) {
+        com.yumo233.worldbox.client.ui.SandboxInputHandler.debugClickAt(x, y);
+        source.sendSuccess(() -> Component.literal(String.format(java.util.Locale.ROOT,
+                "点击模拟：gui=(%.1f,%.1f)", x, y)), false);
+        return 1;
+    }
+
+    /** G77：把每座城 / 每支军队的屏幕坐标打出来，脚本照这个坐标点。 */
+    private static int candidates(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        com.yumo233.worldbox.net.SimSnapshot snapshot = com.yumo233.worldbox.client.ui.SimClientState.snapshot();
+        if (snapshot == null) {
+            source.sendSuccess(() -> Component.literal("候选：还没有快照"), false);
+            return 0;
+        }
+        com.yumo233.worldbox.client.ui.ScreenProjector.Camera camera =
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.camera(minecraft);
+        java.util.List<com.yumo233.worldbox.client.ui.ScreenProjector.Candidate> candidates =
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.pickCandidates(snapshot, camera);
+        String line = String.format(java.util.Locale.ROOT,
+                "候选 共 %d 个（城 %d / 军队 %d）halfHeight=%.2f",
+                candidates.size(), snapshot.cities().size(), snapshot.armies().size(),
+                camera.orthoHalfHeight());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        for (com.yumo233.worldbox.client.ui.ScreenProjector.Candidate candidate : candidates) {
+            String row = String.format(java.util.Locale.ROOT, "候选 %s:%d screen=(%.2f,%.2f)",
+                    candidate.kind() == com.yumo233.worldbox.net.SimSnapshot.SELECT_CITY ? "city" : "army",
+                    candidate.id(), candidate.projected().screenX(), candidate.projected().screenY());
+            LOGGER.info("[worldbox] {}", row);
+        }
+        return 1;
+    }
+
+    /** {@code view drag gesture <left|right> <dx> <dy>} 的参数链。 */
+    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, Double> dragGestureArgs(
+            int button) {
+        return Commands.argument("dx", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                .then(Commands.argument("dy", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                        .executes(context -> dragGesture(context.getSource(), button,
+                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dx"),
+                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy"))));
     }
 }
