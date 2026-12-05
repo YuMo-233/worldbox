@@ -6,7 +6,7 @@
 - 工单：`specs/worldbox-aui-hud-nameplate.md`
 - 分支：`YuMo/aui-hud-nameplate`（从 `master` 切出，基线含远景体素交付 A `87e7f3b`）
 - 提交：`caae148` 名牌立体化并换HUD（主改动）、`b9d55ea` 城墙边水改石（顺带修 master 遗留的偶发失败）、
-  `2691b73` 修名牌牌面朝向并补实跑证据（验收返工）
+  `2691b73` 修名牌牌面朝向并补实跑证据（验收返工）、`9ffa2ea` 合入 master（视角状态机 / 选点 / 人口上限那批）
 - 本仓库无 remote，没有 push
 
 ## 做了什么
@@ -72,51 +72,70 @@ AI 建国时按环形顺序轮换种族（`SimHost.AI_RACES`）。模拟计算�
 
 ## 门禁（工单 §5）
 
-四条门禁的实跑命令与输出原文如下。
+四条门禁的实跑命令与输出原文如下。最后一轮是在合入 master（合并提交 `9ffa2ea`）之后跑的，
+读数就是下面的数字。
 
 ### 1. 构建
 
 ```
 $ ./gradlew build --console=plain
-BUILD SUCCESSFUL in 1s
-7 actionable tasks: 7 up-to-date
+BUILD SUCCESSFUL in 9s
+7 actionable tasks: 2 executed, 5 up-to-date
 ```
 
 `build/libs/worldbox-1.0.0.jar` 内含 16 个图标 PNG、4 个种族 JSON、`worldbox/ui/version.txt`、
 `worldbox/ui/pages/{hud.css,selection.html,status.html}`；`META-INF/neoforge.mods.toml` 里
 `[[dependencies.worldbox]] modId="apricityui" type="required" versionRange="[1.3.2,)" ordering="AFTER" side="CLIENT"`。
 
-单元测试：`./gradlew cleanTest test` 全绿，11 个测试类 110 条 0 失败
-（CityPlotsTest 21、NameplateLayoutTest 8、ScreenProjectorTest 6、SimClientStateTest 5、TerritoryClaimTest 13、
-VoxelFarTest 13、GodToolsTest 3、SculptPlanTest 10、SimSnapshotTest 6、TravelTargetsTest 17、SandboxSimTest 8）。
+单元测试：`./gradlew test --no-build-cache --rerun-tasks` 全绿，19 个测试类 174 条 0 失败
+（CityPlotsTest 21、TravelTargetsTest 17、SetupSitesTest 14、TerritoryClaimTest 13、VoxelFarTest 13、
+ViewStateTest 10、SculptPlanTest 10、SimStateRecordTest 9、NameplateLayoutTest 8、CityPlateTest 8、
+SandboxSimTest 8、RestoreStateTest 7、ScreenProjectorTest 6、SimSnapshotTest 6、PopulationCapTest 6、
+ReplanRotationTest 5、SimClientStateTest 5、HostGateTest 5、GodToolsTest 3）。
 其中 `NameplateLayoutTest.basisMatrixPutsAxisVectorsInColumns` 是这次返工加的：拿一组斜的基向量
 （偏航 + 俯仰）钉住「局部 (1,0,0)/(0,1,0)/(0,0,1) 必须落在矩阵的列上」。把 `basisMatrix` 临时改回按行填，
 这条立刻红：`expected: <0.0> but was: <-0.018000001087784767>`；改回来即绿。
 
 ### 2. GameTest 两档棋盘
 
-跑前抢 headless 槽（`mcgate acquire --holder aui-hud-nameplate --kind headless --hold 45 --timeout 240`），跑完释放。
+跑前抢 headless 槽（`mcgate acquire --holder aui-hud-merge --kind headless --hold 30 --timeout 240`），跑完释放。
 
 1024（`run/config/worldbox-common.toml` 第 19 行 `size = 1024`）：
 
 ```
-$ ./gradlew runGameTestServer --console=plain > build/gate-1024.log 2>&1; echo "exit=$?"
+$ ./gradlew runGameTestServer --console=plain > build/gate-merge-1024.log 2>&1; echo "exit=$?"
 exit=0
-[11:55:25] [Server thread/INFO] [minecraft/GameTestServer]: ========= 27 GAME TESTS COMPLETE IN 41.39 s ======================
-[11:55:25] [Server thread/INFO] [minecraft/GameTestServer]: All 27 required tests passed :)
+[14:59:06] [Server thread/INFO] [minecraft/GameTestServer]: ========= 36 GAME TESTS COMPLETE IN 47.42 s ======================
+[14:59:06] [Server thread/INFO] [minecraft/GameTestServer]: All 36 required tests passed :)
 ```
 
 512（临时把 `size` 改 512，跑完已还原成 1024）：
 
 ```
-$ ./gradlew runGameTestServer --console=plain > build/gate-512.log 2>&1; echo "exit=$?"
+$ ./gradlew runGameTestServer --console=plain > build/gate-merge-512.log 2>&1; echo "exit=$?"
 exit=0
-[11:57:00] [Server thread/INFO] [minecraft/GameTestServer]: ========= 27 GAME TESTS COMPLETE IN 21.92 s ======================
-[11:57:00] [Server thread/INFO] [minecraft/GameTestServer]: All 27 required tests passed :)
+[15:00:08] [Server thread/INFO] [minecraft/GameTestServer]: ========= 36 GAME TESTS COMPLETE IN 24.82 s ======================
+[15:00:08] [Server thread/INFO] [minecraft/GameTestServer]: All 36 required tests passed :)
 ```
 
-两档各 27 条全绿，既有断言一条没改。修 `CityLayout` 之前 512 档偶发红在
+两档各 36 条全绿（合入 master 后多了视角状态机、选点、人口上限那批，从 27 条涨到 36 条），
+既有断言一条没改。修 `CityLayout` 之前 512 档偶发红在
 `city_border_does_not_leave_board`，就是上面第 2 条遗留缺陷。
+
+### 2.1 合入 master
+
+`git merge master` 有两个文件冲突，两边功能都保住：
+
+- `src/main/java/com/yumo233/worldbox/WorldBoxModClient.java`：HEAD 侧是 `NeoForge.EVENT_BUS.register(SandboxHud.class)`
+  （每 tick 搬快照进 `SimClientState`，名牌读它），master 侧是 `ViewStateClient` / `ViewCommands` 的注册和
+  `PlacementOverlay.register(container.getEventBus())`。四处全留，HUD 那两行在前、视角状态机与选点层在后。
+- `src/main/java/com/yumo233/worldbox/sim/SimHost.java`：HEAD 侧新增 `AI_RACES` 常量，master 把 `deriveSeed`
+  从 private 提成 public 并改了注释（`/worldbox setup three` 要用）。常量保留，`deriveSeed` 取 master 的
+  public 版本。
+
+合并后 `NameplateRenderer`、`NameplateLayout`、`AuiHud`、`HudResources` 与 HUD 页面/图标资源一个字没动，
+所以第 3 节的截图仍然代表当前实现。master 只改了 `TerritoryOverlayRenderer` 的重建节流与「城多于 32 座
+降级为轮廓」，那是领地色块的性能守卫，不涉及名牌与 HUD，因此没有重拍。
 
 ### 3. 实跑截图
 
