@@ -1291,6 +1291,23 @@ BUILD SUCCESSFUL in 1m 57s
 1. **`/tp` 必须走客户端指令**。用控制台（`mc.runCommand`）发 `/tp Dev x y z` 会把玩家踢出 `worldbox:sandbox`，沙盘随之拆除、`ViewStateClient` 调 `forget()`，现象是「状态机卡在 NEAR、force 不生效」。正确写法：`mcadb -s <id> call client.command '{"command":"/tp @s 512.5 250 512.5"}'`。
 2. **沙盘里 `mc.getBlock`/`mc.setBlock` 一律 `chunk not loaded`**。它们读客户端区块缓存，而沙盘客户端不持有真区块；要查/改方块得用服务端指令（`mc.runCommand` 的 `/execute if block`、`/setblock`），或者干脆写 GameTest。
 
+### 合并 master 后复跑（2026-12-05，HEAD bda3002）
+
+master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限）后重跑，全部 `--rerun-tasks`，
+不复用旧结果；两轮都在这台机器上串行跑、跑之前 `mcgate` 拿 headless 槽。
+
+| 项 | 实测 |
+| --- | --- |
+| `./gradlew test --rerun-tasks` | 166 tests / 0 failures |
+| `runGameTestServer` 512 | `36 GAME TESTS COMPLETE IN 23.56 s`、`All 36 required tests passed` |
+| `runGameTestServer` 1024 | `36 GAME TESTS COMPLETE IN 44.79 s`、`All 36 required tests passed` |
+| `./gradlew build` | `BUILD SUCCESSFUL`；`build/libs/worldbox-1.0.0.jar` 562739 B；`META-INF/jarjar/` 计数 0；jar 内含 `worldbox.mixins.json` |
+| G42–G48 复跑 | 本轮只重跑机器可判的部分（GameTest / 单测 / 构建），实机截图未重拍；结论沿用上面 2026-12-05 那次真机取证 |
+
+并发踩坑：这轮一度有两个 worker 共用同一个 worktree 的 `run/world` 与 gradle 守护进程，
+`far_mesh_height_matches_terrain` 报过一次红（高度图 70 vs 真方块 66），停掉重复任务后串行复跑 36/36 全绿。
+以后门禁必须独占 worktree 与 headless 槽，否则世界方块会被另一轮同时改写。
+
 ## 内存门禁（G-MEM-1，2026-12-05）
 
 > 来历：item 72 第一件。`runs.client` 原来没写堆上限，JVM 默认 `MaxHeapSize = 物理内存/4`，
