@@ -207,9 +207,9 @@ public class FarMeshGameTest {
         helper.assertTrue(terrain.topQuads() == terrain.cellCount(),
                 "平顶 " + terrain.topQuads() + " 个，采样格 " + terrain.cellCount() + " 个，应该一一对应");
         helper.assertTrue(terrain.solid().quadCount() > 0, "浮空岛的岩壁 / 底锥没生成");
-        // 盘外是海（G36）：一个四边形（两个三角形）盖住整个远方，高度统一比 seaLevel 低半格，颜色统一用原版水色
+        // 盘外是海（G36）：回字形四条边共四个四边形，中间把棋盘挖掉；高度统一比 seaLevel 低半格，颜色统一用原版水色
         FarGeometry ocean = terrain.ocean();
-        helper.assertTrue(ocean.quadCount() == 1, "盘外海面应该是 1 个四边形，实际 " + ocean.quadCount());
+        helper.assertTrue(ocean.quadCount() == 4, "盘外海面应该是回字形的 4 个四边形，实际 " + ocean.quadCount());
         float oceanY = OceanPlane.height(terrain.seaLevel());
         for (int i = 0; i < ocean.vertexCount(); i++) {
             float y = ocean.positions[i * 3 + 1];
