@@ -5,13 +5,16 @@ import java.util.concurrent.CompletableFuture;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.BiomeSource;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.ChunkGenerator;
@@ -91,6 +94,63 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
             return;
         }
         super.applyBiomeDecoration(level, chunk, structureManager);
+        // 生成完立刻把棋盘最外一圈封成石砖墙。光在顶上放一格砖是挡不住流体的：边缘那一列里的
+        // 水/岩浆会把棋盘外的空气当出口，贴边城市一施工扰动，海水/岩浆就顺着缝流到棋盘外，
+        // M3 的 city_border 门禁（扫棋盘外有没有方块）就会红。在这里封是因为区块生成时还没有
+        // 任何邻居更新，流体来不及流动；等区块加载后再补，早漏出去了。
+        sealEdgeColumns(chunk);
+    }
+
+    /** 把这一区块里落在棋盘最外一圈的列，从地基到墙顶的非实心格填成石砖。 */
+    private static void sealEdgeColumns(ChunkAccess chunk) {
+        int size = SandboxParams.get().size();
+        int last = size - 1;
+        int minX = chunk.getPos().getMinBlockX();
+        int minZ = chunk.getPos().getMinBlockZ();
+        for (int offset = 0; offset < SandboxParams.CHUNK_SIZE; offset++) {
+            int x = minX + offset;
+            int z = minZ + offset;
+            if (minX <= 0 && x == 0) {
+                sealColumn(chunk, 0, z);
+            }
+            if (minX + SandboxParams.CHUNK_SIZE > last && x == last) {
+                sealColumn(chunk, last, z);
+            }
+            if (minZ <= 0 && z == 0) {
+                sealColumn(chunk, x, 0);
+            }
+            if (minZ + SandboxParams.CHUNK_SIZE > last && z == last) {
+                sealColumn(chunk, x, last);
+            }
+        }
+    }
+
+    private static void sealColumn(ChunkAccess chunk, int x, int z) {
+        int minY = chunk.getMinBuildHeight();
+        int top = Math.min(chunk.getMaxBuildHeight() - 1, SandboxParams.SEA_LEVEL + 64);
+        int groundY = minY - 1;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = top; y >= minY; y--) {
+            pos.set(x, y, z);
+            BlockState state = chunk.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty()) {
+                continue;
+            }
+            if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+                continue;
+            }
+            groundY = y;
+            break;
+        }
+        int sealTop = Math.max(groundY + 1, SandboxParams.SEA_LEVEL);
+        for (int y = minY; y <= sealTop; y++) {
+            pos.set(x, y, z);
+            BlockState state = chunk.getBlockState(pos);
+            if (state.isAir() || !state.getFluidState().isEmpty()) {
+                chunk.setBlockState(pos, Blocks.STONE_BRICKS.defaultBlockState(), false);
+            }
+        }
+        chunk.setBlockState(new BlockPos(x, sealTop, z), Blocks.STONE_BRICKS.defaultBlockState(), false);
     }
 
     @Override

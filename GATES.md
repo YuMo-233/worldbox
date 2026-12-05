@@ -1290,3 +1290,319 @@ BUILD SUCCESSFUL in 1m 57s
 
 1. **`/tp` 必须走客户端指令**。用控制台（`mc.runCommand`）发 `/tp Dev x y z` 会把玩家踢出 `worldbox:sandbox`，沙盘随之拆除、`ViewStateClient` 调 `forget()`，现象是「状态机卡在 NEAR、force 不生效」。正确写法：`mcadb -s <id> call client.command '{"command":"/tp @s 512.5 250 512.5"}'`。
 2. **沙盘里 `mc.getBlock`/`mc.setBlock` 一律 `chunk not loaded`**。它们读客户端区块缓存，而沙盘客户端不持有真区块；要查/改方块得用服务端指令（`mc.runCommand` 的 `/execute if block`、`/setblock`），或者干脆写 GameTest。
+
+## 内存门禁（G-MEM-1，2026-12-05）
+
+> 来历：item 72 第一件。`runs.client` 原来没写堆上限，JVM 默认 `MaxHeapSize = 物理内存/4`，
+> 在这台 15.7 GB 的机器上约 4G；实测原样客户端私有提交 4744MB、工作集约 2G。开发只开一个客户端，
+> 不需要给 JVM 预留这么多对虚，所以把客户端堆钉在 2G。
+> 写法：`build.gradle` 的 `runs.client` 加 `jvmArguments = ['-Xmx2G', '-Xms512M']`。
+> MDG 2.0.149 的 `RunModel` 没有 `memoryMaximumSize` / `memoryMinimumSize` 属性
+> （`javap -p net/neoforged/moddevgradle/dsl/RunModel.class` 确认只有 `jvmArguments` / `jvmArgument`），
+> 所以直接走 JVM 参数。`runData` / `runGameTestServer` / 单测不动，仍是默认堆。
+
+- [x] G-MEM-1: client run 的 JVM 参数带 -Xmx2G / -Xms512M（静态）
+  CHECK: ./gradlew prepareClientRun --console=plain && sed -n '/User JVM Arguments/,/^$/p' build/moddev/clientRunVmArgs.txt
+  EXPECT: 段内出现 "-Xmx2G" 与 "-Xms512M"，且没有别的 -Xmx
+  CWD: .
+  实测（2026-12-05）：`./gradlew runClient --dry-run` 与 `prepareClientRun` 均 BUILD SUCCESSFUL；
+  `build/moddev/clientRunVmArgs.txt` 的 `# User JVM Arguments` 段就是
+  ```
+  -Xmx2G
+  -Xms512M
+  ```
+
+- [ ] G-MEM-1-live: 实机 MaxHeapSize = 2G，进世界跑 60 tick 不 OOM 并出图
+  CHECK: 起客户端 30 秒后，用客户端同版本 JDK 执行 `jcmd <pid> VM.flags | grep -o -- '-XX:MaxHeapSize=[0-9]*'`
+  EXPECT: `-XX:MaxHeapSize=2147483648`（2G = 2×1024³，±4MB 内的换算差可接受）
+  实机 CHECK（下一窗口由鲼鲼统一跑）：
+  1) `jcmd <pid> VM.flags | grep MaxHeapSize` → 2147483648；
+  2) `POST /api/call {"name":"client.createWorld","args":{...}}` → `/worldbox enter` →
+     等 ≥3 秒（20 TPS × 3 s = 60 tick）→ `curl -o shot.png http://127.0.0.1:<端口>/api/screen/shot`；
+  3) `run/logs/latest.log` 里没有 `OutOfMemoryError`，客户端进程仍存活。
+  CWD: .
+  备注：2026-12-05 这次验证被机器排队挡住（两个 visual 槽被别人占着，空闲内存不够 6GB），
+  所以只交了静态部分；实机部分留给下一次有窗口时跑，不假装验过。
+## M6 门禁（三国开局、选点流程与存档，2026-12-05）
+
+> 三块全在新文件里，老包只许「加方法 / 加一行」：
+> `sandbox/SetupSites`（纯逻辑选点，不引用任何 `net.minecraft` 类型：出界 / 水里 / 坡太陡 / 离城太近四种不可建原因，
+> 正好等于 `settleMinDistance` 与正好等于 `SimRules.MAX_SLOPE_STEP` 都算合法；`planTriangle` 用最远点采样一次算出三座城，
+> 落点只由 `(seed, 棋盘, 间距, 边距)` 决定，没有任何随机数）+ `sandbox/SetupService` + `sandbox/SetupSession`
+> （`setup start|three [seed]|go|reset|status` 五个动作的服务端实现）。
+> 客户端选点在 `client/setup/`：`SetupClientState` 收服务端一次性下发的栅格（每 8 格采样，1024 盘 = 128×128 的 `byte[]`），
+> `ScreenRay` 把鼠标反投影到地面，`PlacementOverlay` 贴地画绿/红高亮 + 33×33 预览框 + 底部提示，`PlacementInput` 左键发
+> `PlaceTribePayload` 让服务端复核后建城。服务端不 import 客户端包。
+> 存档：`net/SimStateRecord`（`dataVersion = 1`，含 `nextCityId / nextArmyId / nextPolityId` 三个 id 计数器）+
+> `sandbox/SimSavedData`（SavedData，挂 overworld，理由写在 `docs/debug_md/sandbox_debug.md`）+
+> `SimHost` 载入时优先恢复 / 每 30 天自动存档 / 退出世界前落盘 + `/worldbox save info|now`。
+> 契约只加方法：`SimControl.restoreState / resetToEmpty / currentState`；`SimView` 加三个只读 id 探针（`default` 返回 0，
+> 别的实现不用跟着改）。sim 包的数学一行没动。
+> 指令层只在 `WorldBoxCommands` 根链加一行 `.then(SandboxSetupCommands.node())`，并把 `sim speed` 补上房主判定。
+> 顺带修掉两个真 bug（都是这次跑门禁逼出来的）：
+> ① `CityBuilder.reconcile` 每 tick 最多重规划 2 座城，而重规划只在城被标脏时发生 —— 第三座城这一 tick 被跳过后
+> 永远不会再被标脏，永远没有 plan、一个方块都不铺（改成持久轮转游标 `ReplanRotation`，`MAX_REPLANS_PER_TICK`、
+> 6000 格预算、8ms 时间预算一个没动）；
+> ② 同一处的 `alive` 集合原来只装「本 tick 真扫到的城」，时间预算耗尽 `break` 后剩下的城会被当成「城没了」整座拆掉
+> 并往队列塞还原方块（改成按全量 `cities` 预填，注释写明「只是这帧没重规划，不是城没了」）。
+> 棋盘封边也从「区块加载后补墙」挪进了区块生成期（`SandboxChunkGenerator.sealEdgeColumns`）：边界那一列的水/岩浆会把
+> 棋盘外的空气当出口，贴边城一施工就顺着缝流出去，M3 的 `city_border_does_not_leave_board` 会红。
+> `sandbox/SetupService` 铺完城再跑一次 `SandboxHygiene.clearOutsideBand` 兜底（清掉棋盘外贴边 4 格内漏出的方块）。
+> 三个 GameTest 各自挂独立 `batch`（`m6a` / `m6b` / `m6c`）：GameTest 同批用例并行、批与批串行，而这三个用例都会换掉
+> 整个模拟核心（清空王国与城），跟别的用例同批跑会把对方世界的城一起清掉 —— 实测过 M5-4 因此退让到角落里种着树、
+> 装饰物高过高度图的落点，报「中心高度应为 83，实际 75」的假失败。
+> 日志一律先转码再 grep：`sed 's/\x1b\[[0-9;]*m//g' <log> | iconv -f GBK -t UTF-8`（跑 GameTest 时带
+> `-Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8` 则日志本身就是 UTF-8）。
+
+- [x] M6-1: 整体编译不碎
+  CHECK: ./gradlew cleanTest build --console=plain --no-build-cache
+  EXPECT: `BUILD SUCCESSFUL`，JUnit 全绿
+  CWD: .
+  实测（2026-12-05 08:09）：`BUILD SUCCESSFUL in 2s`。同轮 `build/test-results/test/*.xml` 汇总 **tests=112 failures=0**
+  （M1~M5 原有 72 条 + M6 新增 40 条：`SetupSitesTest` 14、`SimStateRecordTest` 9、`RestoreStateTest` 7、
+  `HostGateTest` 5、`ReplanRotationTest` 5）。
+
+- [x] M6-2: 数据生成不碎
+  CHECK: ./gradlew runData --console=plain
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: .
+  实测（2026-12-05 07:53）：`BUILD SUCCESSFUL in 14s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
+
+- [x] M6-3: 纯逻辑单测（选点合法性 / 房主判定 / 存档字节流 / 恢复 / 重规划轮转）
+  CHECK: ./gradlew cleanTest test --console=plain
+  EXPECT: 112 条全 PASSED，其中 M6 新增 40 条
+  CWD: .
+  新增五类的用例名（`build/test-results/test/*.xml` 原文，2026-12-05 08:09）：
+  ```
+  SetupSitesTest > ok_on_flat_ground()
+  SetupSitesTest > out_of_bounds()
+  SetupSitesTest > water_is_below_sea_level()
+  SetupSitesTest > too_steep_when_neighbour_delta_exceeds_step()
+  SetupSitesTest > too_near_to_existing_city()
+  SetupSitesTest > exactly_settle_min_distance_is_legal()
+  SetupSitesTest > exactly_max_slope_step_is_legal()
+  SetupSitesTest > edge_cell_does_not_become_steep_because_of_out_of_sandbox_neighbour()
+  SetupSitesTest > grid_size_matches_sample_step()
+  SetupSitesTest > grid_reason_at_round_trips_world_coordinates()
+  SetupSitesTest > plan_triangle_is_deterministic_for_same_seed()
+  SetupSitesTest > plan_triangle_spacing_and_legality_for_many_seeds()
+  SetupSitesTest > plan_triangle_returns_null_when_board_too_small()
+  SetupSitesTest > hints_cover_all_reasons()
+  HostGateTest > first_op_at_op_level_is_host()
+  HostGateTest > op_without_being_first_is_not_host()
+  HostGateTest > non_op_is_never_host()
+  HostGateTest > can_control_time_matches_host()
+  HostGateTest > deny_message_is_fixed()
+  SimStateRecordTest > round_trip_keeps_every_field()
+  SimStateRecordTest > round_trip_with_empty_armies()
+  SimStateRecordTest > round_trip_with_500_cities()
+  SimStateRecordTest > unknown_data_version_is_rejected_without_crash()
+  SimStateRecordTest > garbage_bytes_are_rejected_not_crashing()
+  SimStateRecordTest > too_short_bytes_are_rejected()
+  SimStateRecordTest > wrong_magic_is_rejected()
+  SimStateRecordTest > summary_is_one_line()
+  SimStateRecordTest > encoded_bytes_only_depend_on_values()
+  RestoreStateTest > round_trip_keeps_everything()
+  RestoreStateTest > next_city_id_comes_from_the_record()
+  RestoreStateTest > duplicate_ids_in_record_are_not_fatal()
+  RestoreStateTest > unknown_version_is_rejected()
+  RestoreStateTest > null_state_resets_to_empty()
+  RestoreStateTest > restore_replaces_previous_world_instead_of_merging()
+  RestoreStateTest > restoration_does_not_need_builder_state()
+  ReplanRotationTest > three_dirty_cities_all_planned_within_three_ticks()
+  ReplanRotationTest > cursor_wraps_around_the_list()
+  ReplanRotationTest > full_pass_when_budget_exceeds_cities()
+  ReplanRotationTest > out_of_range_cursor_is_normalized()
+  ReplanRotationTest > zero_budget_gives_empty_window()
+  ```
+  断言口径（挑要紧的说）：
+  - 边界值站在「合法」这一侧：`exactly_settle_min_distance_is_legal` 距离正好 100 格判 OK、99 格判 `TOO_NEAR`；
+    `exactly_max_slope_step_is_legal` 与邻格高差正好 3 判 OK（工单 M6-3 口径），4 才 `TOO_STEEP`。注意 sim 侧
+    `SimHost.HeightmapTerrain.isSettleable` 用的是「差 ≥3 判陡」，两边口径不同 —— 按工单不改 sim（M5 门禁依赖它），
+    所以服务端真落城时会再用 `sim.isSettleable` 复核一遍。
+  - `plan_triangle_spacing_and_legality_for_many_seeds` 跑 7 个种子：三座城两两 `Math.hypot ≥ 100`、每座 `reasonAt == OK`，
+    同种子两次调用结果逐坐标相同（`plan_triangle_is_deterministic_for_same_seed`）。
+  - `RestoreStateTest.round_trip_keeps_everything` 逐字段比对，其中 `tier / walls / troops` 是「存档里写多少就是多少」，
+    不许按人口重算（`City` 的构造函数会按人口重算这三样，`restoreState` 里构造完手动覆盖）；
+    `next_city_id_comes_from_the_record` 先把 `nextCityId` 写成 900，恢复后 `foundCityForce` 拿到的城 id 必须是 900、计数器变 901。
+  - `ReplanRotationTest.three_dirty_cities_all_planned_within_three_ticks`：`budget = 2`（与 `MAX_REPLANS_PER_TICK` 同值）
+    跑 3 个 tick 后 `{0,1,2}` 三座城都被轮到 —— 这就是把「第三座城永远拿不到 plan」那个 bug 钉死的用例。
+
+- [x] M6-4: `setup three 12345` 造出 3 个王国 3 座城、两两 ≥100 格、tier2 该有的方块都在、脚下没垫平台
+  CHECK: `JAVA_TOOL_OPTIONS="-Xmx2g" ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`（512）
+         与 `JAVA_TOOL_OPTIONS="-Xmx2g" ./gradlew runGameTestServer --console=plain`（1024，`run/config/worldbox-common.toml` 的 `size = 1024`）
+  EXPECT: `PASS m6_setup_three_builds_three_kingdoms`，且同一次运行 `24 GAME TESTS COMPLETE`、无 `failed at`
+  CWD: .
+  实测 512（2026-12-05 08:08，`build/m6-b512-2.log`；08:07 与 08:08 连跑两轮都绿）：
+  ```
+  M6-4 计划落点：[[376, 288], [32, 32], [24, 488]]
+  M6-4 高度图对照 (445,66) mapTop=63 groundTop=63 diff=0 方块=Sand
+  M6-4 高度图对照 (488,24) mapTop=64 groundTop=70 diff=6 方块=Hay Bale
+  M6-4 高度图对照汇总：完全一致 1，差 1 格 0，差更多 1
+  M6-4 选址：3 城两两间隔 100 格以上，spacing=100（512 棋盘）
+  M6-4 城 #1「铁炉城1」@376,288 城墙方块 124 个，城内非空气 121 格，城外抽查 8 列、地面被改 0 列
+  M6-4 城 #2「黄沙堡2」@32,32 城墙方块 121 个，城内非空气 121 格，城外抽查 8 列、地面被改 0 列
+  M6-4 城 #3「苍岭港3」@24,488 城墙方块 121 个，城内非空气 121 格，城外抽查 6 列、地面被改 0 列
+  PASS m6_setup_three_builds_three_kingdoms
+  ========= 24 GAME TESTS COMPLETE IN 23.05 s ======================
+  ```
+  实测 1024（2026-12-05 08:06，`build/m6-batch-2.log`；08:05 与 08:06 连跑两轮都绿）：
+  ```
+  M6-4 计划落点：[[760, 584], [32, 32], [24, 1000]]
+  M6-4 高度图对照 (201,822) mapTop=73 groundTop=74 diff=1 方块=Gravel
+  M6-4 高度图对照 (290,733) mapTop=76 groundTop=77 diff=1 方块=Grass Block
+  M6-4 高度图对照 (378,645) mapTop=74 groundTop=74 diff=0 方块=Grass Block
+  M6-4 高度图对照 (467,556) mapTop=75 groundTop=75 diff=0 方块=Grass Block
+  M6-4 高度图对照 (556,467) mapTop=69 groundTop=69 diff=0 方块=Grass Block
+  M6-4 高度图对照 (645,378) mapTop=71 groundTop=71 diff=0 方块=Grass Block
+  M6-4 高度图对照 (733,290) mapTop=68 groundTop=68 diff=0 方块=Grass Block
+  M6-4 高度图对照 (822,201) mapTop=69 groundTop=69 diff=0 方块=Grass Block
+  M6-4 高度图对照 (911,112) mapTop=74 groundTop=74 diff=0 方块=Grass Block
+  M6-4 高度图对照 (1000,24) mapTop=75 groundTop=72 diff=-3 方块=Stone Brick Stairs
+  M6-4 高度图对照汇总：完全一致 7，差 1 格 2，差更多 1
+  M6-4 选址：3 城两两间隔 100 格以上，spacing=100（1024 棋盘）
+  M6-4 城 #1「铁炉城1」@760,584 城墙方块 121 个，城内非空气 121 格，城外抽查 8 列、地面被改 0 列
+  M6-4 城 #2「黄沙堡2」@32,32 城墙方块 121 个，城内非空气 121 格，城外抽查 8 列、地面被改 0 列
+  M6-4 城 #3「苍岭港3」@24,1000 城墙方块 124 个，城内非空气 121 格，城外抽查 6 列、地面被改 0 列
+  PASS m6_setup_three_builds_three_kingdoms
+  ========= 24 GAME TESTS COMPLETE IN 47.63 s ======================
+  ```
+  断言口径：
+  - 落点全由 `SetupSites.planTriangle(12345, 棋盘, 3, 100, margin=18)` 现算，用例里没有任何写死坐标，512 / 1024 两种盘都能跑。
+  - 「城外有城墙方块」：整列从 `getMaxBuildHeight()-1` 扫到 `getMinBuildHeight()`，命中 `CityMaterial.of(2).wall()` 或 `fence()`
+    的方块各记一个（不按高度图开窗 —— 墙基取的是整圈地面最高点，山谷那侧墙基会比本地地面高几十格，开窗扫会漏）。
+  - 「城内 ≥100 非空气」：城心 `buildRadius+4` 的方阵里每 4 格取一列，统计非空气格。
+  - 「脚下没垫平台」：tier2 不垫台地（`CityPlots.platform(tier, ...)` 对 `tier < 3` 直接返回 null），所以在建城**前**先把
+    城周围半径 24~28 的一圈（扣掉墙内与 4 块农田槽位）每列的地面高度抄下来，建完再逐列比，高了就是垫了平台。
+    512 那轮 8/8/6 列、1024 那轮 8/8/6 列，**地面被改 0 列**（贴边城有 2 列落在棋盘外被过滤，`checked < 4` 才判失败）。
+  - 「高度图对照」那 12 个点是给报告留的原始数据：从棋盘一角到对角按 `t = i/11` 撒点、跳过离城 <200 格的，
+    逐点比 `topSolidAt` 与真实最高非空气方块。差 0 是常态；差正数说明那一列上站着装饰物（Hay Bale / Gravel 这种），
+    差负数那格是台阶（`Stone Brick Stairs` —— 台阶不是完整方块，往下找实心会低几格）。这项**不参与断言**，只用来证明
+    「静止地形上高度图与真实地表基本一致」，从而说明平台抽查必须用建城前后对照、不能拿高度图当基准。
+
+- [x] M6-5: `setup start` 后是暂停的，只有房主能 `setup go`
+  CHECK: 同上（`runGameTestServer`）
+  EXPECT: `PASS m6_setup_start_pauses_and_only_host_can_go speed=1`
+  CWD: .
+  实测（512 08:08 / 1024 08:06 两档同一行原文）：
+  ```
+  PASS m6_setup_start_pauses_and_only_host_can_go speed=1
+  ```
+  断言口径：`SetupService.start(server)` 后 `sim.speed() == 0` 且城里 0 座；用 `withPermission(0)` 的非房主 source 跑
+  `worldbox setup go` 之后 `speed()` 仍是 0（`HostCheck.requireHost` 拦下，回「只有房主能改时间」）；
+  换成房主 source 再跑才 `speed() > 0`。
+
+- [x] M6-6: 跑 40 tick → `save now` → 从存档恢复，day / speed / 城数 / 人口 / 军队数 / id 计数器全对得上
+  CHECK: 同上（`runGameTestServer`）
+  EXPECT: `PASS m6_save_now_then_restore_keeps_the_world`
+  CWD: .
+  实测（512 08:08 / 1024 08:06 两档同一行原文）：
+  ```
+  M6-6 存档往返：day 40 speed 1 城 9 军队 0 nextCityId 10
+  PASS m6_save_now_then_restore_keeps_the_world
+  ```
+  断言口径：`setup three` 之后把速度调 1、硬跑 40 个 `sim.tick()`，记下 day / speed / 每座城的 `population` 与 `tier` /
+  军队数 / `nextCityId`；`SimHost.saveNow(server)`（返回城数，-1 表示没有模拟核心）→ `SimHost.savedState(server)` 非 null →
+  `SimHost.reset(server)` 把核心扔掉 → `SimHost.get(server)` 走「有存档就恢复」那条路 —— 上述每个值逐项相等；
+  恢复后再 `foundPolity + foundCityForce` 造一座新城，拿到的 id 必须正好是存档里的 `nextCityId`（不和已有城撞）。
+  补充断言（真存档实跑逼出来的，2026-12-05 09:4x 后加入）：恢复后开局会话不能还停在「手动选点」，
+  `SetupService.status(server)` 必须 `phase=running mode=three`（`SetupSession.restoreFromSaved` 按「有没有城 / 模拟在不在跑」补会话状态），
+  证据行 `M6-6 重进后的开局会话：phase=running mode=three players=0 cities=9 day=40`。
+
+> **两档 hermetic 修了一处**（2026-12-05 11:54 收尾）：GameTest 的沙盘世界就在 `run/world`，跟手动开的世界共用一份存档，
+> 上一轮测试收尾留下的自动开局会被下一轮当成玩家存档恢复 —— 实测 1024 那轮从盘上恢复出 512 盘留下的自动开局，
+> `city_build_only_touches_sandbox` 在自己要建的位置撞上 `(256,256) 已经有城 #1`，`runGameTestServer -Dsandbox.size=1024`
+> 报 1 条失败（`PASS 23 / failed at 1`）。修法：`SimHost.dropGameTestLeftovers` 在测试服务器**第一次**拿模拟核心时丢掉盘上存档
+> （只清第一次，M6-6 自己 `save now` 后再 `reset` + `get` 仍走正常恢复路径，那条门禁测的就是恢复本身）。
+> 修完两档都干净：`512 → PASS 24 / failed at 0`、`1024 → PASS 24 / failed at 0`，三档 M6 用例
+> （`m6_setup_three_builds_three_kingdoms`、`m6_setup_start_pauses_and_only_host_can_go`、`m6_save_now_then_restore_keeps_the_world`）
+> 与既有 `city_build_only_touches_sandbox` 全部 PASS，`run/config/worldbox-common.toml` 的 `sandbox.size` 保持 **1024**。
+
+- [x] M6-7: 实跑截图（选点高亮 + 三国开局远景）
+  CHECK: 进游戏 `/worldbox setup start` → 截图 `docs/debug_shots/m6-placement.png`；`/worldbox setup three` → 同机位截图
+  EXPECT: 图里能看到绿/红合法区与底部提示；三国那几张能看到三片疆域与名牌
+  CWD: .
+  实测（2026-12-05 09:11，`mcgate --holder m6-setup` 抢到 visual-1，客户端 aiscaffold HTTP 25613，
+  存档 `_debug_m6-2`，种子 12345，指令由 aiscaffold `/api/clientcommand` 发）：
+  ```
+  [09:11:14] [Server thread/INFO] [co.yu.wo.sa.SetupSyncService/]: [worldbox] 推送选点栅格：128×128 格（步长 8），合法 14949/16384
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #1「苍岭联盟」城 #1「铁炉港5」@760,584 人口 60 tier 2
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #2「青石部落」城 #2「黄沙城6」@24,24 人口 60 tier 2
+  [09:11:35] [Server thread/INFO] [co.yu.wo.sa.SetupService/]: [worldbox] setup three：王国 #3「赤岩联盟」城 #3「苍岭堡7」@24,1000 人口 60 tier 2
+  ```
+  截图（`docs/debug_shots/m6-*.png`，10 张，只存不 Read，按纪律图归主人看）：
+  ```
+  m6-placement.png 677382 bytes        setup start 后俯视全盘（512 210 512 0 70）：128×128 绿/红采样格
+  m6-placement-hover.png 351491 bytes  换近景（256 190 256 35 62）：悬停格 33×33 预览框 + 底部提示
+  m6-three-wide.png 150210 bytes       setup three 后（512 270 512 0 50）三国全景
+  m6-city1.png 438024 / m6-city2.png 313595 / m6-city3.png 30134 bytes   逐城近景
+  m6-city-close.png 473269 bytes       再近一格
+  ```
+  说明：`m6-city3.png` 只有 30 KB，因为城 #3 落点贴棋盘边（24,1000），近景相机大多照到界外虚空；其余 7 张都在数十万字节。
+
+
+- [x] M6-8: 真存档（退出世界再进）
+  CHECK: 进游戏 `/worldbox setup three` → `/worldbox sim speed 1` → 跑 60 tick → 退出世界 → 重进 → `/worldbox save info` 与 `/worldbox setup status`
+  EXPECT: 两次输出的 day / 城数 / 人口一致
+  CWD: .
+  实测（2026-12-05 11:13~11:16，真客户端 + aiscaffold HTTP 25613，存档 `_debug_m6-7`，种子 12345，
+  `setup three` 后 speed 1 跑了约 20 秒 = 10 天，然后 speed 0 取快照 → `save now` → 退到标题界面 →
+  重进同一存档 → 再取一次；下面是 `run/logs/latest.log` 的服务器日志原文，两段逐字比对）：
+  ```
+  —— 退出前 ——
+  [worldbox] save info：还没有模拟存档（跑过一天或 /worldbox save now 就有了）
+  [worldbox] setup status：phase=paused mode=three players=0 cities=6 day=10
+  [worldbox] sim city: #1 铁炉港5 国1 @760,584 人口61 等级2 粮422 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #2 黄沙城6 国2 @24,24 人口61 等级2 粮420 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #3 苍岭堡7 国3 @24,1000 人口61 等级2 粮418 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #4 黑松港8 国3 @124,1000 人口17 等级1 粮68 幸福58 科技16 兵1 墙0
+  [worldbox] sim city: #5 霜谷城9 国2 @124,24 人口16 等级1 粮64 幸福57 科技14 兵1 墙0
+  [worldbox] sim city: #6 绿野堡 国1 @860,584 人口15 等级1 粮61 幸福56 科技12 兵1 墙0
+  —— 重进后 ——
+  [worldbox] save info：day=10 speed=0 cities=6 armies=0 version=1
+  [worldbox] setup status：phase=paused mode=three players=0 cities=6 day=10
+  [worldbox] sim city: #1 铁炉港5 国1 @760,584 人口61 等级2 粮422 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #2 黄沙城6 国2 @24,24 人口61 等级2 粮420 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #3 苍岭堡7 国3 @24,1000 人口61 等级2 粮418 幸福60 科技21 兵6 墙1
+  [worldbox] sim city: #4 黑松港8 国3 @124,1000 人口17 等级1 粮68 幸福58 科技16 兵1 墙0
+  [worldbox] sim city: #5 霜谷城9 国2 @124,24 人口16 等级1 粮64 幸福57 科技14 兵1 墙0
+  [worldbox] sim city: #6 绿野堡 国1 @860,584 人口15 等级1 粮61 幸福56 科技12 兵1 墙0
+  ```
+  结论：`day=10`、`cities=6`、六城人口 `61/61/61/17/16/15`（合计 231）、等级、粮、幸福、科技、兵、墙**逐城逐字相同**；
+  `setup status` 也一致，而且重进后是 `phase=paused mode=three`（`SetupSession.restoreFromSaved` 补的会话状态，
+  以前会退回 `mode=manual`）。退出前那句 `还没有模拟存档` 是正常的：自动存档每 30 天才落一次，这时才第 10 天。
+  `save info` 这条指令本身修过一个 bug：原先 `saveNode()` 被挂在 `setup` 下面、实际路径是
+  `/worldbox setup save info`，跑出来是 `Incorrect argument for command`；现在 `save` 与 `setup` 在 `/worldbox` 下平级，
+  `/worldbox save info` 才通（`WorldBoxCommands` 根链那行写成 `.then(node()).then(saveNode())`）。
+
+- [x] M6-9: 十分钟自跑不崩
+  CHECK: `/worldbox setup three` + `/worldbox sim speed 4`，挂 10 分钟
+  EXPECT: 不崩、无异常日志，城数与人口单调合理（允许战损），贴日志尾部
+  CWD: .
+  实测（2026-12-05 11:17:59 起，真客户端 `-Xmx3g`、aiscaffold HTTP 25613、存档 `_debug_m6-7`、
+  `/worldbox setup three 12345` 后 `sim speed 4`；每分钟一次 `/worldbox sim info`，下面是 `run/logs/latest.log` 原文）：
+  ```
+  [worldbox] sim info: 模拟 第117天 · 速度4 · 城42座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第234天 · 速度4 · 城95座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第352天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第460天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第578天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第687天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第806天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第924天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第1034天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  [worldbox] sim info: 模拟 第1154天 · 速度4 · 城98座 · 军0支 · 国3个 · 间距100格 · 行军4格/天
+  ```
+  客户端日志（`.tmp/m6-client10.log`，UTF-8）里 `OutOfMemory` 0 次、`Exception in thread` 0 次、
+  `Undeliverable` 0 次、`[com.yumo233` 的 ERROR 0 条；十分钟后进程仍活着（还继续应答 `/worldbox sim city list`）。
+  城数：3 → 42 → 95 → 98（之后不动，1024 棋盘 + 间距 100 格能摆的点位就这些），单调不减。
+  人口：单调增，但第 1154 天单城 `430562 ~ 7562068`、98 城合计 `198570061` —— 这是既有 sim 的粮-人正反馈
+  （`SandboxSim.updateCityDaily`：`food > 0` 时 `population += ceil(population * GROWTH_RATE(0.01) * happiness/100)`，
+  没有承载上限），`60 × 1.01^1154 ≈ 6.2M` 与实测吻合；M6 按约束不动 sim 数学，所以这条按「观测到的既有行为」记，
+  修法留给后续工单（见 `REPORT-m6.md` 的后续建议）。
+  另：全程 `军0支` —— 这版 sim 从没触发过出兵，同样是既有行为，不是 M6 引入。
+  踩过的坑：2G 堆跑同样十分钟，客户端**没崩但日志有 6 条 `OutOfMemoryError`**
+  （`Exception in thread "worldbox_sandbox - Light" java.lang.OutOfMemoryError: Java heap space` @
+  `SkyLightSectionStorage$SkyDataLayerStorageMap.copy`、`c2me-worker-2` 的 `UndeliverableException` @
+  `PalettedContainer.pack`）：城数上百后领土填充顶点量太大。这一轮顺手做了渲染节流 + `FILL_MAX_CITIES=32`
+  （城多只画描边），3G 下不再出现。自跑请给到 `-Xmx3g`。

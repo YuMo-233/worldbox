@@ -61,4 +61,32 @@ public interface SimControl {
 
     /** 取走积累的战斗结果，取完即清。连调两次第二次必空。 */
     List<Battle> drainBattles();
+
+    // ---------------------------------------------------------------- M6 加的三个口子
+    // 契约 §四.1 明确只允许加这三个方法，不改 sim 既有的数学。
+
+    /**
+     * 把一份存档快照整体灌回模拟核心：清掉当前所有王国/城/军队/关系，再按快照原样建回来。
+     * 灌完后 {@code nextCityId} / {@code nextArmyId} / {@code nextPolityId} 用快照里的值，
+     * 这样恢复后再 {@link #foundCity} 得到的新 id 不会撞车。
+     *
+     * <p>{@code state} 里的 {@code dataVersion} 必须是模拟核心认得的版本（模拟核心只认
+     * {@link com.yumo233.worldbox.net.SimStateRecord#DATA_VERSION}），不认就整份丢弃（调用方负责）。
+     * 必须在服务端主线程调用。{@code null} 当空局处理。
+     */
+    void restoreState(com.yumo233.worldbox.net.SimStateRecord state);
+
+    /**
+     * 把当前模拟核心清成「空局」：一个王国都没有、一座城都没有，day 归零，速度归零，
+     * 但地形和种子保留（地形是高度图算出来的，重算必然一样，不必丢）。
+     * 供 {@code /worldbox setup start} 清掉自动开局，和存档读档失败后的兜底。
+     */
+    void resetToEmpty();
+
+    /**
+     * 把当前模拟核心导出成一份可落盘的快照。
+     * 导出的对象是<b>当前值</b>（不是构造时的参数）：day/speed/人口/城墙都会跟着跑到现在。
+     * 必须在服务端主线程调用。
+     */
+    com.yumo233.worldbox.net.SimStateRecord currentState();
 }
