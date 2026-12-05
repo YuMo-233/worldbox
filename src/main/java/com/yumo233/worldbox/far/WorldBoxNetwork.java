@@ -1,10 +1,15 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.net.PlaceTribePayload;
+import com.yumo233.worldbox.net.SetupGridInbox;
+import com.yumo233.worldbox.net.SetupGridPayload;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
+import com.yumo233.worldbox.sandbox.SetupService;
+import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimSyncService;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -19,8 +24,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * 所以这个类里<b>没有一行客户端专属代码</b>，专用服务器上加载也没问题。</p>
  */
 public final class WorldBoxNetwork {
-    /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"）。 */
-    private static final String VERSION = "2";
+    /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"）。 */
+    private static final String VERSION = "3";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -41,7 +46,40 @@ public final class WorldBoxNetwork {
                 .playToServer(
                         SimSelectPayload.TYPE,
                         SimSelectPayload.STREAM_CODEC,
-                        WorldBoxNetwork::handleSelect);
+                        WorldBoxNetwork::handleSelect)
+                // M6：选点栅格（服务端 → 客户端），一次性下发，客户端只负责画绿/红
+                .playToClient(
+                        SetupGridPayload.TYPE,
+                        SetupGridPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleSetupGrid)
+                // M6：投部落（客户端 → 服务端），服务端复核合法性后建城
+                .playToServer(
+                        PlaceTribePayload.TYPE,
+                        PlaceTribePayload.STREAM_CODEC,
+                        WorldBoxNetwork::handlePlaceTribe);
+    }
+
+    /** 选点栅格：网络线程只丢进 inbox，渲染帧再取（跟快照一个套路）。 */
+    private static void handleSetupGrid(SetupGridPayload payload, IPayloadContext context) {
+        SetupGridInbox.offer(payload);
+    }
+
+    /**
+     * 投部落：切到服务端主线程，复核合法性 → 建王国/建城 → 回一句结果。
+     * 失败不踢人，只回一条系统消息。
+     */
+    private static void handlePlaceTribe(PlaceTribePayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer player)) {
+                return;
+            }
+            SetupService.Outcome outcome = SetupService.placeTribe(player, payload.x(), payload.z(), payload.name());
+            player.displayClientMessage(
+                    net.minecraft.network.chat.Component.literal(outcome.message()), false);
+            if (outcome.ok()) {
+                SetupSyncService.pushGrid(player.getServer());
+            }
+        });
     }
 
     /** 模拟快照：解包失败只记日志，不让一个坏包把连接踢了。 */

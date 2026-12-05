@@ -1,71 +1,34 @@
 package com.yumo233.worldbox.far;
 
 /**
- * 体素远景的 LOD 选择。
+ * 体素远景的 LOD 表。
  *
- * <p>V ∈ {1,2,4,8}：一格覆盖 V×V 个方块。取值由两件事兜底取较大者：
- * 屏幕上的方块每像素（bpp）和相机高度表；切换要连续 {@value #HYSTERESIS_FRAMES} 帧同值才生效，
- * 因为每次切换都意味着整盘重建。
+ * <p>档位不再由相机高度 / 屏幕 bpp 连续算（那套算法已经删掉，见 ADR 0009）：
+ * 现在只有两个值 —— 近景 V=1（512×512 细层窗口跟着相机走）、俯瞰 V=4（铺满整盘），
+ * 由 {@code client.ViewState#gridWidth()} 给出。这个类只负责「格宽 → 细层窗口多大」
+ * 和「切之前先稳 {@value #HYSTERESIS_FRAMES} 帧」。</p>
  */
 public final class VoxelLod {
     public static final int MIN_LOD = 1;
-    public static final int MAX_LOD = 8;
+    /** 俯瞰段格宽（V=4）。 */
+    public static final int OVERVIEW_LOD = 4;
     public static final int HYSTERESIS_FRAMES = 10;
 
-    /** 细层覆盖的方块边长：V=8/4 全盘，V=2 相机周边 512，V=1 相机周边 256。 */
-    public static final int FINE_SPAN_V2 = 512;
-    public static final int FINE_SPAN_V1 = 256;
+    /** 近景细层窗口边长：512×512 跟着相机（原点按 128 格对齐）。 */
+    public static final int FINE_SPAN_NEAR = 512;
+
+    /** 窗口原点对齐步长（16 的整数倍，也是粗层 8 的整数倍）。 */
+    public static final int WINDOW_ALIGN = 128;
 
     private VoxelLod() {
     }
 
-    /** 相机高度兜底表：≥600→8、300–600→4、100–300→2、<100→1。 */
-    public static int byCameraHeight(float cameraY) {
-        if (cameraY >= 600.0f) {
-            return 8;
-        }
-        if (cameraY >= 300.0f) {
-            return 4;
-        }
-        if (cameraY >= 100.0f) {
-            return 2;
-        }
-        return 1;
-    }
-
-    /** bpp = 2 × 到沙盘中心的距离 × tan(fovY/2) ÷ 画面高度。 */
-    public static float blocksPerPixel(double cameraX, double cameraZ, int size, float fovY, int artHeight) {
-        double dx = cameraX - size * 0.5;
-        double dz = cameraZ - size * 0.5;
-        double distance = Math.sqrt(dx * dx + dz * dz);
-        double tan = Math.tan(fovY * 0.5);
-        double h = Math.max(1, artHeight);
-        return (float) (2.0 * distance * tan / h);
-    }
-
-    /** V = clamp(2^floor(log2(bpp)), 1, 8)。 */
-    public static int byBlocksPerPixel(float bpp) {
-        if (!(bpp >= 2.0f)) {
-            return MIN_LOD;
-        }
-        int lod = MIN_LOD;
-        while (lod < MAX_LOD && lod * 2 <= bpp) {
-            lod *= 2;
-        }
-        return lod;
-    }
-
-    /** 两个依据取较大者（高度表管高处，bpp 管远处）。 */
-    public static int choose(float cameraY, float bpp) {
-        return Math.max(byCameraHeight(cameraY), byBlocksPerPixel(bpp));
-    }
-
-    /** 细层覆盖边长：V≥4 全盘，V=2 取 512，V=1 取 256。 */
+    /** 细层覆盖边长：V≥4 铺满整盘，其余（近景 V=1）是 512 窗口。 */
     public static int fineSpan(int lod, int size) {
-        if (lod >= 4) {
+        if (lod >= OVERVIEW_LOD) {
             return size;
         }
-        return Math.min(size, lod == 2 ? FINE_SPAN_V2 : FINE_SPAN_V1);
+        return Math.min(size, FINE_SPAN_NEAR);
     }
 
     /** 带滞回的 LOD 跟踪器：连续 N 帧同值才切换。 */

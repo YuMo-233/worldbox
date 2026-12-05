@@ -1,0 +1,589 @@
+package com.yumo233.worldbox.gametest;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.block.state.BlockState;
+
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.build.CityMaterial;
+import com.yumo233.worldbox.build.CityPlots;
+import com.yumo233.worldbox.sandbox.SetupService;
+import com.yumo233.worldbox.sandbox.SetupSites;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+
+/**
+ * M6「三国开局 / 选点 / 存档」的 GameTest（{@code ./gradlew runGameTestServer}）。
+ *
+ * <p>覆盖门禁 M6-4 ~ M6-6。用例不许写死坐标：沙盘可能是 {@code size = 512} 也可能是 1024，
+ * 三个落点全由 {@link SetupSites#planTriangle} 按种子算出来，所以一律从 {@code sim.cities()}
+ * 现读城心再判方块。</p>
+ *
+ * <p>同批次所有用例共用同一个沙盘维度，所以每个用例自己先 {@link SetupService#start} 或
+ * {@code setup three} 清干净再算。</p>
+ *
+ * <p>每个用例挂在自己的 {@code batch} 里：GameTest 是同一批用例并行跑、批与批串行的，
+ * 而这三个用例都会把模拟核心换掉（{@code setup start} / {@code setup three} 会清空王国与城），
+ * 跟别的用例同批并行会把对方世界的城一并清掉 —— 实测过：M5-4 的捏地形落点会因此退让到
+ * 棋盘角落的树下，导致「中心高度应为 83，实际 75」的假失败。</p>
+ */
+@GameTestHolder(WorldBoxMod.MODID)
+@PrefixGameTestTemplate(false)
+public class M6GameTest {
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
+
+    /** setup three 用的种子（工单 M6-4 写死它）。 */
+    private static final long THREE_SEED = 12345L;
+
+    // ------------------------------------------------------------ M6-4
+
+    /** M6-4：setup three 12345 —— 3 王国 3 城、tier2、两两隔 ≥100 格、城外有城墙方块、城内 ≥100 非空气、脚下没平台。 */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6a")
+    public static void m6_setup_three_builds_three_kingdoms(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+
+        // 先按同一套确定性算法把落点算出来，好赶在建城之前把「原始地面高度」抄下来：
+        // 高度图（SandboxHeightmapFactory）是从密度函数的节点插值来的近似值，跟真实地形的
+        // 高度会差 0~1 格，拿它当基准去比「有没有垫平台」会误判。前后对照才是不依赖口径的判法。
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        if (map == null) {
+            throw new AssertionError("M6-4 高度图没就绪");
+        }
+        SandboxSim planner = SimHost.startEmpty(server);
+        SetupSites.Grid planGrid = SetupService.gridOf(server, planner);
+        if (planGrid == null) {
+            throw new AssertionError("M6-4 高度图没就绪，算不出落点");
+        }
+        int margin = CityPlots.buildRadius(2) + 2;
+        int[][] sites = SetupSites.planTriangle(THREE_SEED, planGrid, THREE_COUNT,
+                planner.settleMinDistance(), margin);
+        if (sites == null) {
+            throw new AssertionError("M6-4 按种子 " + THREE_SEED + " 算不出三个落点");
+        }
+        Map<Long, Integer> groundBefore = new HashMap<>();
+        for (int[] site : sites) {
+            for (int[] probe : platformRing(site[0], site[1], map.size())) {
+                groundBefore.put(pack(probe[0], probe[1]), groundTop(sandbox, map, probe[0], probe[1]));
+            }
+        }
+        LOGGER.info("[worldbox-gametest] M6-4 计划落点：{}", Arrays.deepToString(sites));
+
+        SetupService.Outcome outcome = SetupService.three(server, THREE_SEED);
+        if (!outcome.ok()) {
+            throw new AssertionError("M6-4 setup three 失败：" + outcome.message());
+        }
+
+        SandboxSim sim = SimHost.get(server);
+        int spacing = sim.settleMinDistance();
+
+        // 高度图口径对照：离所有城 200 格以外的空地采 12 个点，看「高度图读数 vs 真实地表」差多少。
+        // 差 0 说明那张图够准；差 1 说明它是密度插值出来的近似值（SandboxHeightmapFactory），
+        // 所以「有没有垫平台」不能拿它当基准，只能前后对照。
+        int boardSize = params.size();
+        int exact = 0;
+        int offByOne = 0;
+        int other = 0;
+        for (int i = 0; i < 12; i++) {
+            double t = i / 11.0;
+            int px = (int) (24 + t * (boardSize - 48));
+            int pz = (int) (24 + (1 - t) * (boardSize - 48));
+            boolean tooClose = false;
+            for (City c : sim.cities()) {
+                if (Math.hypot(c.x - px, c.z - pz) < 200) {
+                    tooClose = true;
+                }
+            }
+            if (tooClose) {
+                continue;
+            }
+            int top = groundTop(sandbox, map, px, pz);
+            int diff = top - map.topSolidAt(px, pz);
+            if (diff == 0) {
+                exact++;
+            } else if (Math.abs(diff) == 1) {
+                offByOne++;
+            } else {
+                other++;
+            }
+            LOGGER.info("[worldbox-gametest] M6-4 高度图对照 ({},{}) mapTop={} groundTop={} diff={} 方块={}",
+                    px, pz, map.topSolidAt(px, pz), top, diff,
+                    sandbox.getBlockState(new BlockPos(px, top, pz)).getBlock().getName().getString());
+        }
+        LOGGER.info("[worldbox-gametest] M6-4 高度图对照汇总：完全一致 {}，差 1 格 {}，差更多 {}",
+                exact, offByOne, other);
+
+        // 1) 三个王国、三座城，全 tier2、人口 60
+        List<City> cities = new ArrayList<>(sim.cities());
+        if (sim.polities().size() != THREE_COUNT || cities.size() != THREE_COUNT) {
+            throw new AssertionError("M6-4 应开局 3 王国 3 城，实际 " + sim.polities().size() + " 国 / "
+                    + cities.size() + " 城（" + describe(sim) + "）");
+        }
+        for (City city : cities) {
+            if (city.tier != 2) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 应为 tier2，实际 tier " + city.tier);
+            }
+            if (city.population != SetupService.SETUP_POPULATION) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 人口应为 "
+                        + SetupService.SETUP_POPULATION + "，实际 " + city.population);
+            }
+            if (city.walls < 1) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 应有墙圈，walls=" + city.walls);
+            }
+        }
+        // 落点要和计划的一致（确定性）
+        for (int[] site : sites) {
+            boolean hit = false;
+            for (City city : cities) {
+                if (city.x == site[0] && city.z == site[1]) {
+                    hit = true;
+                }
+            }
+            if (!hit) {
+                throw new AssertionError("M6-4 实际落点里找不到计划点 " + site[0] + "," + site[1]);
+            }
+        }
+
+        // 2) 两两距离 ≥ 间距
+        for (int i = 0; i < cities.size(); i++) {
+            for (int j = i + 1; j < cities.size(); j++) {
+                double dist = Math.hypot(cities.get(i).x - cities.get(j).x, cities.get(i).z - cities.get(j).z);
+                if (dist < spacing) {
+                    throw new AssertionError("M6-4 城 #" + cities.get(i).id + " 与 #" + cities.get(j).id
+                            + " 只隔 " + dist + " 格，小于间距 " + spacing);
+                }
+            }
+        }
+        LOGGER.info("[worldbox-gametest] M6-4 选址：3 城两两间隔 {} 格以上，spacing={}（{} 棋盘）",
+                spacing, spacing, params.size());
+
+        // 3) 城外有城墙方块、城内 ≥100 非空气、脚下没平台
+        CityMaterial.Palette palette = CityMaterial.of(2);
+        for (City city : cities) {
+            int wallBlocks = countWallBlocks(sandbox, map, city, palette);
+            int nonAir = 0;
+            for (int[] probe : probes(city)) {
+                int x = probe[0];
+                int z = probe[1];
+                int top = solidTop(sandbox, map, x, z);
+                if (top < 0) {
+                    continue;
+                }
+                if (!sandbox.getBlockState(new BlockPos(x, top, z)).isAir()) {
+                    nonAir++;
+                }
+            }
+            if (wallBlocks < 8) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 周围没扫到城墙方块（"
+                        + palette.wall().getBlock() + " / " + palette.fence().getBlock() + "），"
+                        + "建到一半了吗？铺的格数：" + describe(sim));
+            }
+            if (nonAir < 100) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 城内只铺了 " + nonAir
+                        + " 个非空气方块（应 ≥100），建到一半了吗？");
+            }
+
+            // 脚下没平台：tier2 不垫平（CityPlots.platform 对 tier 3 以下直接返回 null），
+            // 所以城外那一圈原始地面的高度必须和建城前一模一样。
+            int checked = 0;
+            int moved = 0;
+            for (int[] probe : platformRing(city.x, city.z, map.size())) {
+                Integer before = groundBefore.get(pack(probe[0], probe[1]));
+                if (before == null) {
+                    continue;
+                }
+                int now = groundTop(sandbox, map, probe[0], probe[1]);
+                checked++;
+                if (now != before) {
+                    moved++;
+                    if (moved <= 4) {
+                        LOGGER.info("[worldbox-gametest] M6-4 地面被动了 ({},{}) 建城前 {} 建城后 {}",
+                                probe[0], probe[1], before, now);
+                    }
+                }
+                if (checked >= 8) {
+                    break;
+                }
+            }
+            if (checked < 4) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 平台抽查只量到 " + checked
+                        + " 列（要求 ≥4），抽查带被吃光了，得换口径");
+            }
+            if (moved > 0) {
+                throw new AssertionError("M6-4 城 #" + city.id + " 脚下像垫了平台：" + checked
+                        + " 列里有 " + moved + " 列原始地面高度被改了");
+            }
+            LOGGER.info("[worldbox-gametest] M6-4 城 #{}「{}」@{},{} 城墙方块 {} 个，城内非空气 {} 格，"
+                            + "城外抽查 {} 列、地面被改 {} 列", city.id, city.name, city.x, city.z,
+                    wallBlocks, nonAir, checked, moved);
+        }
+
+        restoreAutoStart(server);
+        LOGGER.info("[worldbox-gametest] PASS m6_setup_three_builds_three_kingdoms");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ M6-5
+
+    /**
+     * M6-5：setup start → 暂停；非房主的 setup go 被挡住、速度不变；房主的 setup go 之后速度 &gt; 0。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6b")
+    public static void m6_setup_start_pauses_and_only_host_can_go(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+
+        SetupService.Outcome started = SetupService.start(server);
+        if (!started.ok()) {
+            throw new AssertionError("M6-5 setup start 失败：" + started.message());
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            throw new AssertionError("M6-5 setup start 之后模拟核心没了");
+        }
+        if (sim.speed() != 0) {
+            throw new AssertionError("M6-5 setup start 后应暂停（speed 0），实际 " + sim.speed());
+        }
+        if (sim.cities().size() != 0) {
+            throw new AssertionError("M6-5 setup start 要清掉自动开局，实际还有 "
+                    + sim.cities().size() + " 座城：" + describe(sim));
+        }
+
+        // 非房主（命令方块源，权限 0）发 go：连 root 都过不去，速度必须原样
+        server.getCommands().performPrefixedCommand(
+                server.createCommandSourceStack().withPermission(0).withSuppressedOutput(),
+                "worldbox setup go");
+        if (sim.speed() != 0) {
+            throw new AssertionError("M6-5 非房主 go 之后速度被改成了 " + sim.speed() + "，权限判定漏了");
+        }
+
+        // 房主发 go：速度必须开跑
+        server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "worldbox setup go");
+        if (sim.speed() <= 0) {
+            throw new AssertionError("M6-5 setup go 之后速度仍是 " + sim.speed() + "，应 > 0");
+        }
+
+        restoreAutoStart(server);
+        LOGGER.info("[worldbox-gametest] PASS m6_setup_start_pauses_and_only_host_can_go speed={}", sim.speed());
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ M6-6
+
+    /**
+     * M6-6：存档往返 —— 跑 40 tick → save now → 丢掉内存核心 → 重新 get（从 SimSavedData 恢复）→
+     * day / 速度 / 城数 / 每城人口 / 军队数一致，且 nextCityId 仍是存档里的值（恢复后开城不撞 id）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6c")
+    public static void m6_save_now_then_restore_keeps_the_world(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+
+        SetupService.Outcome started = SetupService.three(server, THREE_SEED);
+        if (!started.ok()) {
+            throw new AssertionError("M6-6 setup three 失败：" + started.message());
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            throw new AssertionError("M6-6 模拟核心没起来");
+        }
+
+        // 让世界跑一阵，攒出 day / 军队 / 变化
+        sim.setSpeed(1);
+        for (int i = 0; i < 40; i++) {
+            sim.tick();
+        }
+        long dayBefore = sim.day();
+        int speedBefore = sim.speed();
+        List<City> citiesBefore = new ArrayList<>(sim.cities());
+        if (citiesBefore.isEmpty()) {
+            throw new AssertionError("M6-6 setup three 之后一座城都没有，测不了存档：" + describe(sim));
+        }
+        int nextCityIdBefore = sim.nextCityId();
+        int armiesBefore = sim.armies().size();
+
+        int saved = SimHost.saveNow(server);
+        if (saved <= 0) {
+            throw new AssertionError("M6-6 save now 没写出任何东西（返回 " + saved + "）");
+        }
+        if (SimHost.savedState(server) == null) {
+            throw new AssertionError("M6-6 save now 之后 SimSavedData 里没东西");
+        }
+
+        // 丢掉内存里的核心：get() 必须走「读 SimSavedData → restoreState」这条路
+        SimHost.reset(server);
+        SandboxSim restored = SimHost.get(server);
+        if (restored == null || restored == sim) {
+            throw new AssertionError("M6-6 重新 get 没从存档恢复出核心");
+        }
+
+        if (restored.day() != dayBefore) {
+            throw new AssertionError("M6-6 day 不一致：存档 " + dayBefore + "，恢复后 " + restored.day());
+        }
+        if (restored.speed() != speedBefore) {
+            throw new AssertionError("M6-6 speed 不一致：存档 " + speedBefore + "，恢复后 " + restored.speed());
+        }
+        if (restored.cities().size() != citiesBefore.size()) {
+            throw new AssertionError("M6-6 城数不一致：存档 " + citiesBefore.size()
+                    + "，恢复后 " + restored.cities().size());
+        }
+        if (restored.armies().size() != armiesBefore) {
+            throw new AssertionError("M6-6 军队数不一致：存档 " + armiesBefore
+                    + "，恢复后 " + restored.armies().size());
+        }
+        if (restored.nextCityId() != nextCityIdBefore) {
+            throw new AssertionError("M6-6 nextCityId 不一致：存档 " + nextCityIdBefore
+                    + "，恢复后 " + restored.nextCityId());
+        }
+        for (City before : citiesBefore) {
+            City after = restored.city(before.id);
+            if (after == null) {
+                throw new AssertionError("M6-6 恢复后找不到城 #" + before.id);
+            }
+            if (after.population != before.population) {
+                throw new AssertionError("M6-6 城 #" + before.id + " 人口不一致：存档 "
+                        + before.population + "，恢复后 " + after.population);
+            }
+            if (after.tier != before.tier) {
+                throw new AssertionError("M6-6 城 #" + before.id + " tier 不一致：存档 "
+                        + before.tier + "，恢复后 " + after.tier);
+            }
+        }
+        // 选点会话不进存档，但恢复时要按存档局面复位成「三国 + 跑着」：不然重进后棋盘已有城，
+        // 客户端还会画「左键放下你的部落」的网格。
+        String sessionStatus = SetupService.status(server);
+        if (!sessionStatus.startsWith("phase=running mode=three")) {
+            throw new AssertionError("M6-6 重进后的开局会话该是 phase=running mode=three，实际 " + sessionStatus);
+        }
+        LOGGER.info("[worldbox-gametest] M6-6 重进后的开局会话：{}", sessionStatus);
+        LOGGER.info("[worldbox-gametest] M6-6 存档往返：day {} speed {} 城 {} 军队 {} nextCityId {}",
+                dayBefore, speedBefore, citiesBefore.size(), armiesBefore, nextCityIdBefore);
+
+        // 恢复后开城：id 必须接着存档里的 nextCityId 走，不许撞
+        int polity = restored.foundPolity("存档测试国", 0xFF123456);
+        City first = citiesBefore.get(0);
+        int newCityId = restored.foundCityForce(polity, first.x + 3, first.z + 3, 60, "新存档城");
+        if (newCityId != nextCityIdBefore) {
+            throw new AssertionError("M6-6 恢复后新开的城 id 是 " + newCityId + "，应为 "
+                    + nextCityIdBefore + "（存档里的 nextCityId 要原样保住）");
+        }
+        for (City city : restored.cities()) {
+            if (city.id != newCityId && restored.city(city.id) == null) {
+                throw new AssertionError("M6-6 恢复后城 id 串了");
+            }
+        }
+
+        // 把棋盘恢复成「自动开局」的样子（玩家部落 + AI 王国），别的用例默认开局是有城的
+        restoreAutoStart(server);
+        LOGGER.info("[worldbox-gametest] PASS m6_save_now_then_restore_keeps_the_world");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ 工具
+
+    private static final int THREE_COUNT = SetupService.THREE_COUNT;
+
+    private static ServerLevel sandboxLevel(GameTestHelper helper) {
+        ServerLevel level = SandboxLevelFixture.get(helper.getLevel().getServer());
+        if (level == null) {
+            throw new IllegalStateException("沙盘维度 " + SandboxDimension.ID + " 没注册出来");
+        }
+        return level;
+    }
+
+    /**
+     * 扫一座城：建成区（{@link CityLayout#buildRadius}）内的格 + 外圈几个点。
+     * 读不到方块高度就退到高度图读数上。
+     */
+    private static List<int[]> probes(City city) {
+        int half = CityLayout.buildRadius(city.tier) + 4;
+        List<int[]> out = new ArrayList<>();
+        for (int dz = -half; dz <= half; dz += 4) {
+            for (int dx = -half; dx <= half; dx += 4) {
+                out.add(new int[]{city.x + dx, city.z + dz});
+            }
+        }
+        return out;
+    }
+
+    /** 半径 radius 的 8 列（正北起顺时针），用来量「外圈有没有被垫高」。 */
+    private static List<int[]> ring(City city, int radius) {
+        List<int[]> out = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            double angle = 2 * Math.PI * i / 8;
+            out.add(new int[]{city.x + (int) Math.round(Math.cos(angle) * radius),
+                    city.z + (int) Math.round(Math.sin(angle) * radius)});
+        }
+        return out;
+    }
+
+    /**
+     * 真实地表的「最高固体方块 y」。用 {@link BlockState#isSolid()} 跳过草/花这类非固体装饰，
+     * 口径和高度图一致。只在高度图读数附近上下扫，避免全列扫描。
+     */
+    private static int solidTop(ServerLevel sandbox, SandboxHeightmap map, int x, int z) {
+        int probe = map.topSolidAt(x, z);
+        int from = Math.min(sandbox.getMaxBuildHeight() - 1, probe + 16);
+        int to = Math.max(sandbox.getMinBuildHeight(), probe - 16);
+        for (int y = from; y >= to; y--) {
+            if (sandbox.getBlockState(new BlockPos(x, y, z)).isSolid()) {
+                return y;
+            }
+        }
+        return probe;
+    }
+
+    /**
+     * 数城墙方块：沿 {@code CityLayout.wallRadius(2)} 那一圈方框逐格扫，钱一圈墙是
+     * 「圆石基座 1 格 + 木栅栏 2 格」，所以从地面往上扫 5 格，命中圆石/栅栏就算。
+     */
+    private static int countWallBlocks(ServerLevel sandbox, SandboxHeightmap map, City city,
+            CityMaterial.Palette palette) {
+        int radius = CityPlots.wallRadius(2);
+        int count = 0;
+        for (int dz = -radius; dz <= radius; dz++) {
+            for (int dx = -radius; dx <= radius; dx++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                    continue;
+                }
+                int x = city.x + dx;
+                int z = city.z + dz;
+                // 墙的基准高度是「整圈地面的最高点」（CityLayout.buildRing 里的 base），
+                // 所以山谷那一侧会比本地地面高不少，竖向留足余量，每格最多算一次。
+                // 整列扫：墙的基准高度取「整圈地面最高点」，山谷那侧可能比本地地面高几十格，
+                // 干脆从上往下整列找，每格最多算一次。
+                boolean hit = false;
+                for (int y = sandbox.getMaxBuildHeight() - 1; y > sandbox.getMinBuildHeight() && !hit; y--) {
+                    BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
+                    if (state.getBlock() == palette.wall().getBlock()
+                            || state.getBlock() == palette.fence().getBlock()) {
+                        hit = true;
+                    }
+                }
+                if (hit) {
+                    count++;
+                }
+            }
+        }
+        return count;
+    }
+
+    /**
+     * 「如果被垫了平台，会露出马脚」的那一圈列：切比雪夫半径 24~28、8 个方向，
+     * 扣掉城墙（CityPlots.wallRadius(2) + 2 以内）与所有农田槽（tier2 共 4 块，占半径 23 一带）。
+     * tier2 没有平台，这一圈本来就该是纯原始地形。
+     */
+    private static List<int[]> platformRing(int cx, int cz, int boardSize) {
+        List<CityPlots.FarmSlot> farms = CityPlots.farmSlots(2, cx, cz);
+        int wallReach = CityPlots.wallRadius(2) + 2;
+        List<int[]> out = new ArrayList<>();
+        for (int radius = 24; radius <= 28; radius++) {
+            for (int i = 0; i < 8; i++) {
+                double angle = 2 * Math.PI * i / 8;
+                int x = cx + (int) Math.round(Math.cos(angle) * radius);
+                int z = cz + (int) Math.round(Math.sin(angle) * radius);
+                if (x < 0 || z < 0 || x >= boardSize || z >= boardSize) {
+                    continue;
+                }
+                if (Math.max(Math.abs(x - cx), Math.abs(z - cz)) <= wallReach) {
+                    continue;
+                }
+                boolean onFarm = false;
+                for (CityPlots.FarmSlot slot : farms) {
+                    if (x >= slot.minX() - 1 && x <= slot.minX() + slot.width()
+                            && z >= slot.minZ() - 1 && z <= slot.minZ() + slot.depth()) {
+                        onFarm = true;
+                    }
+                }
+                if (!onFarm) {
+                    out.add(new int[]{x, z});
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 这一列的「原始地面」高度：从高度图读数往上放宽 20 格往下扫，跳过树干与树叶
+     * （树冠会把地表抬高，量树顶就把树算成平台了），返回第一个固体方块。
+     */
+    private static int groundTop(ServerLevel sandbox, SandboxHeightmap map, int x, int z) {
+        int from = Math.min(sandbox.getMaxBuildHeight() - 1, map.topSolidAt(x, z) + 24);
+        int to = Math.max(sandbox.getMinBuildHeight(), map.topSolidAt(x, z) - 24);
+        for (int y = from; y >= to; y--) {
+            BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
+            if (state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) {
+                continue;
+            }
+            if (state.isSolid()) {
+                return y;
+            }
+        }
+        return map.topSolidAt(x, z);
+    }
+
+    /** 把 (x,z) 压成一个键：x 与 z 都在 [-2048, 2048] 内，32 位够用。 */
+    private static long pack(int x, int z) {
+        return ((long) x << 32) | (z & 0xFFFFFFFFL); 
+    }
+
+    /**
+     * 把棋盘恢复成自动开局那套：{@code setup start} / {@code setup three} 会把世界清成空局，
+     * 而同批次里别的用例（例如 CityBuildGameTest 里的 {@code forceCity}）默认开局是有城的，
+     * 所以收尾时要重新造一次自动开局。走的是既有 API：{@code clearSaved} 免得从 SimSavedData 恢复。
+     */
+    private static void restoreAutoStart(MinecraftServer server) {
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null || sim.cities().isEmpty()) {
+            throw new IllegalStateException("M6 收尾没把自动开局造回来：" + describe(sim == null ? null : sim));
+        }
+        // 世界状态是跨用例累积的：本用例建过的贴边城可能惊动边缘海水/岩浆，清掉棋盘外的溢流，
+        // 免得后面的 city_border 门禁（扫棋盘外有没有方块）看见别人留下的水。
+        com.yumo233.worldbox.sandbox.SandboxHygiene.clearOutsideBand(server);
+    }
+
+    private static String describe(SandboxSim sim) {
+        StringBuilder sb = new StringBuilder("{");
+        for (City city : sim.cities()) {
+            sb.append('#').append(city.id).append('@').append(city.x).append(',').append(city.z)
+                    .append('t').append(city.tier).append(' ');
+        }
+        return sb.append('}').toString();
+    }
+}

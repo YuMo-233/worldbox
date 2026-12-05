@@ -103,13 +103,6 @@ class SpriteMathTest {
                 1e-6, "距离 0 按 1 处理，不许炸");
     }
 
-    @Test
-    void overviewSwitchesOnCameraHeight() {
-        assertTrue(SpriteMath.isOverview(200, 100), "高出地表 100 格算俯瞰");
-        assertFalse(SpriteMath.isOverview(110, 100), "只高 10 格算近景");
-        assertTrue(SpriteMath.isOverview(60, -1), "没有高度图按俯瞰处理（全画不吃亏）");
-    }
-
     // ------------------------------------------------------------ G55
 
     @Test

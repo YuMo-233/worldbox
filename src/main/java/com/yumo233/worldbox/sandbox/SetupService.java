@@ -1,0 +1,299 @@
+package com.yumo233.worldbox.sandbox;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.god.GodTools;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+
+/**
+ * 开局流程的服务端实现：清自动开局、摆三国、投部落、解除暂停。
+ *
+ * <p>指令层（{@code command/SandboxSetupCommands}）只做权限与文本，
+ * 这里才是真正动世界的地方。工单 §二 与 §三 的每一条都落在这几个方法上。</p>
+ */
+public final class SetupService {
+
+    /** 初始城人口：60 → tier 2（{@code TIER2_POPULATION=50} ≤ 60 &lt; 200）。 */
+    public static final int SETUP_POPULATION = 60;
+
+    /** 三国开局摆几座。 */
+    public static final int THREE_COUNT = 3;
+
+    /** 摆完立刻铺方块最多铺几轮（每轮一整份建造预算）。 */
+    private static final int FIRST_BUILD_ROUNDS = 4096;
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** 三国的旗色，与 AI 王国同一套。 */
+    private static final int[] THREE_COLORS = {
+            0xFFFF6B4A, 0xFF59C36A, 0xFFB06BFF
+    };
+
+    private SetupService() {
+    }
+
+    /** 一次操作的成败 + 给玩家看的一句话。 */
+    public record Outcome(boolean ok, String message) {}
+
+    // ---------------------------------------------------------------- setup start
+
+    /**
+     * 进选点模式：清掉自动开局 → 空局 → 暂停。
+     *
+     * @return 成功时 {@code message} 是给玩家的一行提示
+     */
+    public static Outcome start(MinecraftServer server) {
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+        }
+        SandboxSim sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            return fail("模拟核心没起来，开不了局（看服务端日志）");
+        }
+        CityBuilder.clearAll(server);
+        sim.setSpeed(0);
+        long seed = SimHost.seedOf(server);
+        SetupSession.get(server).reset(SetupSession.Mode.MANUAL, seed);
+        LOGGER.info("[worldbox] setup start：清空成空局，暂停时间，进选点模式（seed {}, 间距 {} 格）",
+                seed, sim.settleMinDistance());
+        return ok("开局已重置：世界暂停，进选点模式（每次点一下投一个部落，投完房主 /worldbox setup go）");
+    }
+
+    // ---------------------------------------------------------------- setup three
+
+    /** 三国开局：三个 AI 王国各一座 tier2 的城。 */
+    public static Outcome three(MinecraftServer server, Long seedArg) {
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+        }
+        long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
+        SandboxSim sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            return fail("模拟核心没起来，开不了局（看服务端日志）");
+        }
+        CityBuilder.clearAll(server);
+        sim.setSpeed(0);
+
+        SetupSites.Grid grid = gridOf(server, sim);
+        if (grid == null) {
+            return fail("高度图没就绪，算不出落点（看服务端日志）");
+        }
+        // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
+        int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
+        int[][] sites = SetupSites.planTriangle(seed, grid, THREE_COUNT, sim.settleMinDistance(), margin);
+        if (sites == null) {
+            return fail("找不到三个互相隔开 " + sim.settleMinDistance() + " 格的合法落点，棋盘水面太多？");
+        }
+
+        List<Integer> cityIds = new ArrayList<>();
+        for (int i = 0; i < sites.length; i++) {
+            int polityId = sim.foundPolity(com.yumo233.worldbox.sim.SimRules.polityName(seed, i + 1),
+                    THREE_COLORS[i % THREE_COLORS.length]);
+            int cityId = sim.foundCityForce(polityId, sites[i][0], sites[i][1], SETUP_POPULATION, null);
+            cityIds.add(cityId);
+            City city = sim.city(cityId);
+            LOGGER.info("[worldbox] setup three：王国 #{}「{}」城 #{}「{}」@{},{} 人口 {} tier {}",
+                    polityId, sim.polity(polityId).name, cityId, city.name, city.x, city.z,
+                    city.population, city.tier);
+        }
+        CityBuilder.forceActive(server, true);
+        int rounds = buildUntilSettled(server, sandbox, sim);
+        // 贴边城市会惊动边缘海水/岩浆，清掉棋盘外一圈漏出的流体（M3 的 city_border 门禁扫这个）。
+        SandboxHygiene.clearOutsideBand(server);
+
+        SetupSession session = SetupSession.get(server);
+        session.reset(SetupSession.Mode.THREE, seed);
+        StringBuilder detail = new StringBuilder();
+        for (int cityId : cityIds) {
+            City city = sim.city(cityId);
+            detail.append(String.format(Locale.ROOT, "%s#%d(%d,%d) ", city.name, cityId, city.x, city.z));
+        }
+        LOGGER.info("[worldbox] setup three 完成：seed {}，3 城 {}，铺了 {} 轮",
+                seed, detail.toString().trim(), rounds);
+        return ok("三国开局就绪（seed " + seed + "）：" + detail.toString().trim()
+                + "；房主 /worldbox setup go 开跑");
+    }
+
+    // ---------------------------------------------------------------- setup go / reset / status
+
+    /** 解除暂停。权限判定在指令层。 */
+    public static Outcome go(MinecraftServer server) {
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            return fail("模拟核心没起来（看服务端日志）");
+        }
+        try {
+            sim.setSpeed(1);
+        } catch (IllegalArgumentException e) {
+            return fail(e.getMessage());
+        }
+        SetupSession.get(server).markRunning();
+        LOGGER.info("[worldbox] setup go：解除暂停，day {}，城 {} 座", sim.day(), sim.cities().size());
+        return ok("时间开跑（1×）。城 " + sim.cities().size() + " 座，day " + sim.day());
+    }
+
+    /** 清空玩家部落，重新选点。权限判定在指令层。 */
+    public static Outcome reset(MinecraftServer server) {
+        Outcome started = start(server);
+        SimHost.clearSaved(server);
+        return started;
+    }
+
+    /** 一行状态：{@code phase=paused mode=manual players=0 cities=0 day=0}。 */
+    public static String status(MinecraftServer server) {
+        SetupSession session = SetupSession.get(server);
+        SandboxSim sim = SimHost.get(server);
+        int cities = sim == null ? 0 : sim.cities().size();
+        long day = sim == null ? 0L : sim.day();
+        return session.describe(cities, day);
+    }
+
+    // ---------------------------------------------------------------- 投部落
+
+    /**
+     * 玩家点了一下地图：校验通过就建王国 + 建城 + 立刻铺方块。
+     *
+     * <p>每人只能投一次（{@link SetupSession#markPlaced} 挡住第二次），投过要重来走
+     * {@code setup reset}。</p>
+     */
+    public static Outcome placeTribe(ServerPlayer player, int x, int z, String name) {
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return fail("服务端没就绪");
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载");
+        }
+        SetupSession session = SetupSession.get(server);
+        if (!session.selecting()) {
+            return fail("现在不是选点阶段");
+        }
+        if (session.hasPlaced(player.getUUID())) {
+            return fail("你已经投过部落了，想重来请房主 /worldbox setup reset");
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            return fail("模拟核心没起来（看服务端日志）");
+        }
+
+        SetupSites.Grid grid = gridOf(server, sim);
+        SetupSites.Reason reason = grid == null
+                ? SetupSites.Reason.OK
+                : grid.reasonAt(x, z);
+        if (reason != SetupSites.Reason.OK) {
+            String hint = SetupSites.hint(reason, -1, sim.settleMinDistance());
+            LOGGER.info("[worldbox] 投部落被拒：{} @{},{} —— {}", player.getGameProfile().getName(), x, z, hint);
+            return fail(hint);
+        }
+
+        String polityName = trimName(name, player.getGameProfile().getName() + "的国");
+        String cityName = trimName(null, player.getGameProfile().getName() + "的城");
+        int polityId = sim.foundPolity(polityName, GodTools.nextPolityColor(sim));
+        int cityId;
+        try {
+            cityId = sim.foundCity(polityId, x, z, SETUP_POPULATION, cityName);
+        } catch (IllegalArgumentException e) {
+            LOGGER.info("[worldbox] 投部落失败：{} @{},{} —— {}", player.getGameProfile().getName(), x, z,
+                    e.getMessage());
+            return fail("这儿建不了城：" + e.getMessage());
+        }
+        sim.setPlayerPolity(polityId);
+
+        CityBuilder.forceActive(server, true);
+        buildUntilSettled(server, sandbox, sim);
+        SandboxHygiene.clearOutsideBand(server);
+        int blocks = CityBuilder.placedOf(server, cityId);
+        session.markPlaced(player.getUUID());
+
+        City city = sim.city(cityId);
+        String text = String.format(Locale.ROOT, "城 #%d「%s」立起来了 @%d,%d 人口 %d；铺了 %d 格",
+                cityId, city.name, city.x, city.z, city.population, blocks);
+        LOGGER.info("[worldbox] 投部落成功：{} → 王国 #{}「{}」{}（已投 {} 人）",
+                player.getGameProfile().getName(), polityId, polityName, text, session.placedCount());
+        return ok(text);
+    }
+
+    /**
+     * 把当前所有城都铺完：{@link CityBuilder} 每 tick 只重规划少数几座城（时间预算是硬上限，
+     * M3b 门禁要求最慢一帧 {@code applyPlan + drain} 小于 60 ms），所以开局/投部落这种「要立刻看到
+     * 成品」的场合得连续 tick 几轮，直到每座城都拿到 plan、队列也铺空。
+     *
+     * @return 一共跑了几轮 tick（日志用）
+     */
+    private static int buildUntilSettled(MinecraftServer server, ServerLevel sandbox, SandboxSim sim) {
+        int rounds = 0;
+        while (rounds < FIRST_BUILD_ROUNDS) {
+            CityBuilder.tick(server, sandbox, sim);
+            rounds++;
+            int placed;
+            do {
+                placed = CityBuilder.flush(server, 64);
+            } while (placed > 0);
+            if (CityBuilder.allCitiesPlanned(server)) {
+                return rounds;
+            }
+        }
+        LOGGER.warn("[worldbox] 铺城跑了 {} 轮还没规划完，先这样（城 {} 座）", rounds, sim.cities().size());
+        return rounds;
+    }
+
+    // ---------------------------------------------------------------- 栅格
+
+    /** 算一份当前世界的合法性栅格（每 8 格一格）。高度图没就绪返回 null。 */
+    public static SetupSites.Grid gridOf(MinecraftServer server, SandboxSim sim) {
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return null;
+        }
+        SandboxHeightmap map;
+        try {
+            map = SandboxHeightmapSender.map(sandbox);
+        } catch (RuntimeException e) {
+            LOGGER.warn("[worldbox] 算合法性栅格时高度图不可用", e);
+            return null;
+        }
+        if (map == null) {
+            return null;
+        }
+        List<City> cities = new ArrayList<>(sim.cities());
+        int[] cityCoords = new int[cities.size() * 2];
+        for (int i = 0; i < cities.size(); i++) {
+            cityCoords[i * 2] = cities.get(i).x;
+            cityCoords[i * 2 + 1] = cities.get(i).z;
+        }
+        return SetupSites.buildGrid(map.size(), map.seaLevel(), sim.settleMinDistance(),
+                map::topSolidAt, cityCoords);
+    }
+
+    private static String trimName(String name, String fallback) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) {
+            trimmed = fallback;
+        }
+        return trimmed.length() > 24 ? trimmed.substring(0, 24) : trimmed;
+    }
+
+    private static Outcome ok(String message) {
+        return new Outcome(true, message);
+    }
+
+    private static Outcome fail(String message) {
+        return new Outcome(false, message);
+    }
+}

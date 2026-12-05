@@ -135,6 +135,10 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
                 .then(SandboxGodCommands.node()).then(SandboxGodCommands.settleNode()).then(SandboxGodCommands.orderNode()).then(SandboxGodCommands.statusNode())
+                // ---- 开局与存档（M6）：setup start|three|go|reset|status、save info|now ----
+                // setup 与 save 在 /worldbox 下是平级的两条（工单 §三 的指令表就是这么写的），
+                // 所以这里一口气挂两个兄弟节点，仍然只是根链上的一行。
+                .then(SandboxSetupCommands.node()).then(SandboxSetupCommands.saveNode())
                 // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
                 .then(SandboxUiCommands.node())
                 .then(SandboxTravelCommands.node()));
@@ -547,8 +551,11 @@ public final class WorldBoxCommands {
         return 1;
     }
 
-    /** {@code /worldbox sim speed <0|1|2|4>}：设速度。 */
+    /** {@code /worldbox sim speed <0|1|2|4>}：设速度（只有房主能改时间，工单 §三）。 */
     private static int simSpeed(CommandSourceStack source, int speed) {
+        if (!HostCheck.requireHost(source)) {
+            return 0;
+        }
         SandboxSim sim = sim(source);
         if (sim == null) {
             return 0;

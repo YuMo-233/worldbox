@@ -310,22 +310,6 @@ public final class CityPlots {
     }
 
     /**
-     * 「城地坪」的半边长：远景高度图里整平成 {@code Plan.plazaFloor} 的那片方形。
-     *
-     * <p>有平台（tier3/tier4）时取平台的平坦核心（去掉最外 {@link #PLATFORM_RAMP_RINGS} 圈斜坡，
-     * 斜坡本来就是逐级接回原始地形的，压平了反而突兀）；没平台（tier1/tier2）时只有广场是平的，
-     * 取 {@link #PLAZA_HALF}。两种情况下这片方块都真的被 {@code buildPlaza} / {@code buildPlatform}
-     * 铺成同一层，所以高度图照抄不会和真方块打架。</p>
-     */
-    public static int floorHalf(int tier, boolean hasPlatform) {
-        int t = clampTier(tier);
-        if (!hasPlatform) {
-            return PLAZA_HALF[t];
-        }
-        return Math.max(1, platformRadius(t) - PLATFORM_RAMP_RINGS);
-    }
-
-    /**
      * 生成垫平平台：只有 tier3/tier4 有，范围是半径 {@link #platformRadius(int)} 的方形。
      *
      * <p>标高取范围内地面标高的<strong>中位数</strong>；每列填削都夹在 ±{@link #PLATFORM_DELTA_CAP} 格内，

@@ -22,7 +22,7 @@ import java.util.Set;
  * <h2>确定性</h2>
  * <p>同 seed + 同指令 + 同 tick 数 → 状态逐字段相同。为此：</p>
  * <ul>
- *   <li>不用 {@code Math.random()}，随机数一律 {@code new Random(mix(seed, day, x, z))}；</li>
+ *   <li>不用无种子的全局随机源，随机数一律 {@code new Random(mix(seed, day, x, z))}；</li>
  *   <li>不读系统时钟做决策（时钟只用于 {@link #nextTickInMillis()} 的倒计时显示）；</li>
  *   <li>所有集合都是 {@link LinkedHashMap}，遍历顺序 = 插入顺序 = id 升序。</li>
  * </ul>
@@ -233,6 +233,23 @@ public final class SandboxSim implements SimView, SimControl {
         return new Snap(this);
     }
 
+    // M6：三个 id 计数器要能被存档写出去（契约 §四.1 允许 SimView 加这类只读探针）
+
+    @Override
+    public int nextCityId() {
+        return nextCityId;
+    }
+
+    @Override
+    public int nextArmyId() {
+        return nextArmyId;
+    }
+
+    @Override
+    public int nextPolityId() {
+        return nextPolityId;
+    }
+
     // ---------------------------------------------------------------- SimControl
 
     @Override
@@ -322,6 +339,142 @@ public final class SandboxSim implements SimView, SimControl {
         List<Battle> out = new ArrayList<>(battleQueue);
         battleQueue.clear();
         return out;
+    }
+
+    // ---------------------------------------------------------------- M6 存档三口子
+
+    /**
+     * 清成空局：一个王国、一座城、一支军队都不剩，day 和 speed 归零。
+     *
+     * <p>地形和种子是 {@code final}，不动 —— 高度图由世界 seed 决定，重进必然一致；
+     * 关系表、冷却表、事件队列一并清掉，否则读档后会带着上一局的战争状态。
+     */
+    @Override
+    public void resetToEmpty() {
+        cities.clear();
+        armies.clear();
+        polities.clear();
+        stances.clear();
+        tensionSince.clear();
+        warDelay.clear();
+        lastExpandDay.clear();
+        lastAttackDay.clear();
+        expandRequested.clear();
+        growthQueue.clear();
+        battleQueue.clear();
+        battleHistory.clear();
+        battleTotal = 0;
+        nextCityId = 1;
+        nextArmyId = 1;
+        nextPolityId = 1;
+        day = 0L;
+        speed = 0;
+        playerPolityId = 0;
+        lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    /**
+     * 按快照整体恢复。先 {@link #resetToEmpty()}，再原样建回王国/城/军队。
+     *
+     * <p>城的 {@code tier} / {@code walls} / {@code troops} 在 {@link City} 的构造里是按人口重算的，
+     * 存档记的是当时的值，所以建完还要按快照覆盖回去 —— 不然一座正在施工的城重进后会莫名其妙变级。
+     * 王国的 {@code cityIds} 从城的归属重新拼。
+     */
+    @Override
+    public void restoreState(com.yumo233.worldbox.net.SimStateRecord state) {
+        if (state == null) {
+            resetToEmpty();
+            return;
+        }
+        if (state.dataVersion != com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
+            throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
+                    + com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION + "）");
+        }
+        resetToEmpty();
+
+        this.day = Math.max(0L, state.day);
+        if (speedPeriodMillis(state.speed) >= 0L) {
+            this.speed = state.speed;
+        }
+        this.settleMinDistance = clamp(state.settleMinDistance, MIN_SETTLE_DISTANCE, MAX_SETTLE_DISTANCE);
+        this.marchSpeed = Math.max(SimRules.MARCH_SPEED_MIN, state.marchSpeedBlocksPerDay);
+        this.techFoodThreshold = Math.max(1, state.techFoodThreshold);
+        this.playerPolityId = state.playerPolityId;
+
+        for (com.yumo233.worldbox.net.SimStateRecord.PolityRecord record : state.polities) {
+            Polity polity = new Polity(record.id(), record.name(), record.colorArgb(), record.capitalCityId());
+            polities.put(polity.id, polity);
+        }
+
+        for (com.yumo233.worldbox.net.SimStateRecord.CityRecord record : state.cities) {
+            int x = clamp(record.x(), 0, size - 1);
+            int z = clamp(record.z(), 0, size - 1);
+            City city = new City(record.id(), record.polityId(), x, z, record.name(),
+                    record.population(), record.food(), record.happiness(), record.tech(),
+                    record.foundedDay());
+            city.troops = Math.max(0, record.troops());
+            city.tier = clamp(record.tier(), 1, 4);
+            city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
+            cities.put(city.id, city);
+            Polity owner = polities.get(city.polityId);
+            if (owner != null) {
+                owner.cityIds.add(city.id);
+                if (owner.capitalCityId == 0) {
+                    owner.capitalCityId = city.id;
+                }
+            }
+        }
+
+        for (com.yumo233.worldbox.net.SimStateRecord.ArmyRecord record : state.armies) {
+            Army army = new Army(record.id(), record.polityId(), record.homeCityId(),
+                    record.x(), record.z(), record.strength(), record.targetCityId());
+            army.marching = record.marching();
+            armies.put(army.id, army);
+        }
+
+        // next*Id 必须用存档值，且不能小于现有最大 id + 1（防止手改档把 id 撞了）
+        this.nextCityId = Math.max(state.nextCityId, maxId(cities.keySet()));
+        this.nextArmyId = Math.max(state.nextArmyId, maxId(armies.keySet()));
+        this.nextPolityId = Math.max(state.nextPolityId, maxId(polities.keySet()));
+        recomputePolityTroops();
+        this.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    /** 导出当前状态。导的是「现在」，不是开局参数。 */
+    @Override
+    public com.yumo233.worldbox.net.SimStateRecord currentState() {
+        List<com.yumo233.worldbox.net.SimStateRecord.PolityRecord> polityRecords = new ArrayList<>(polities.size());
+        for (Polity polity : polities.values()) {
+            polityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.PolityRecord(
+                    polity.id, polity.name, polity.colorArgb, polity.capitalCityId));
+        }
+        List<com.yumo233.worldbox.net.SimStateRecord.CityRecord> cityRecords = new ArrayList<>(cities.size());
+        for (City city : cities.values()) {
+            cityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CityRecord(
+                    city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
+                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay));
+        }
+        List<com.yumo233.worldbox.net.SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
+        for (Army army : armies.values()) {
+            armyRecords.add(new com.yumo233.worldbox.net.SimStateRecord.ArmyRecord(
+                    army.id, army.polityId, army.homeCityId, army.x, army.z, army.strength,
+                    army.targetCityId, army.marching));
+        }
+        return new com.yumo233.worldbox.net.SimStateRecord(
+                com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION,
+                seed, day, speed, settleMinDistance, marchSpeed, techFoodThreshold, playerPolityId,
+                nextCityId, nextArmyId, nextPolityId, polityRecords, cityRecords, armyRecords);
+    }
+
+    /** 集合里最大的 id；空集合返回 1（下一个可用 id）。 */
+    private static int maxId(java.util.Collection<Integer> ids) {
+        int max = 0;
+        for (int id : ids) {
+            if (id > max) {
+                max = id;
+            }
+        }
+        return max + 1;
     }
 
     /** 从开局到现在一共打过多少场仗（含已从 {@link #drainBattles()} 取走的）。 */
@@ -536,19 +689,41 @@ public final class SandboxSim implements SimView, SimControl {
         }
         int produced = (int) Math.floor(city.population * perCapita);
         int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
-        city.food += produced - consumed;
+        // 用 long 累加：旧存档的 food 可能已接近 int 上限，直接 += 会溢出成负数触发假饥荒。
+        long foodAfter = (long) city.food + produced - consumed;
+        city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
         // --- 战争标记：本国与任何别国处于 WAR
         boolean atWar = isAtWar(city.polityId);
 
-        // --- 人口
+        // --- 人口：logistic 增长，承载上限按地形肥力算
+        int capacity = SimRules.capacityFor(yield);
         if (city.food > 0) {
-            int gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
-                    * city.happiness / 100.0d);
+            double room = 1.0d - (double) city.population / capacity;
+            int gain;
+            if (room <= 0.0d) {
+                gain = 0;
+            } else {
+                gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
+                        * city.happiness / 100.0d * room);
+            }
             city.population += Math.max(0, gain);
         } else {
             int loss = Math.max(1, city.population / SimRules.FAMINE_DIVISOR);
             city.population = Math.max(1, city.population - loss);
+        }
+
+        // --- 超承载回流：旧存档 / 战斗 / 分城后的存量每天回落一点
+        if (city.population > capacity) {
+            int over = city.population - capacity;
+            int back = Math.max(1, (int) Math.ceil(over * SimRules.OVERCAPACITY_SHRINK));
+            city.population = Math.max(1, city.population - back);
+        }
+
+        // --- 粮库上限：最多存这么多天的口粮（population 用更新后的当日值；food 仍可为负）
+        long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
+        if (city.food > foodLimit) {
+            city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
         }
 
         // --- 幸福

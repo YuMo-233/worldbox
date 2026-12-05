@@ -8,6 +8,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimSyncService;
 import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
@@ -104,6 +105,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(CityBuilder.class);
         // 模拟状态同步（M4）：给沙盘里的客户端发 SimSnapshot（ServerTickEvent.Post，有变化才发）
         NeoForge.EVENT_BUS.register(SimSyncService.class);
+        // 选点栅格同步（M6）：进沙盘 / 进选点模式时给客户端发合法性栅格（一次性，不常推）
+        NeoForge.EVENT_BUS.register(SetupSyncService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

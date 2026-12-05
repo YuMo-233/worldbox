@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.sandbox.HeightmapOverlay;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
@@ -10,10 +11,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
@@ -38,86 +37,58 @@ public final class SandboxHeightmapSender {
     private static int cachedSeaLevel = -1;
     private static SandboxHeightmap cached;
 
-    /**
-     * 按列覆盖地表高度的来源表，按 {@code priority} 升序问：第一个给出非 {@code -1} 的赢。
-     *
-     * <p>目前两条：{@code sculpt}（0，上帝工具捏过的列）和 {@code city}（10，城市地坪）。
-     * 用有序链而不是单例，是为了两边各管各的、谁也不把谁顶掉（工单 §6「先问雕塑、再问城市」）。</p>
-     */
-    private static final List<Source> SOURCES = new CopyOnWriteArrayList<>();
-
+    private static volatile ColumnOverride columnOverride;
+    private static volatile ColumnPlate cityPlate;
     private static long decoratedVersion = -1;
     private static SandboxHeightmap decoratedBase;
     private static SandboxHeightmap decorated;
+    /** 装饰层的工作数组：{@link #decorated} 与它们共用同一份数据，增量刷新就地改。 */
+    private static short[] decoratedTops;
+    private static byte[] decoratedColors;
 
     private SandboxHeightmapSender() {}
 
     /**
      * 按列覆盖地表高度（最高固体方块 y）。返回 {@code -1} 表示这一列不覆盖。
      *
-     * <p>注册时要带一个 {@code id} 和 {@code priority}：同 id 再注册就是替换，priority 小的先问。</p>
+     * <p>由 M5 的 {@code SculptService} 注册；服务端只有一个，所以是静态单例。</p>
      */
     @FunctionalInterface
     public interface ColumnOverride {
         int topSolid(ServerLevel level, int x, int z);
     }
 
-    /** 一条覆盖来源；{@code id} 唯一，{@code priority} 小的先问。 */
-    public record Source(String id, int priority, ColumnOverride override) {}
-
-    /** 雕塑服务的优先级：最先问，捏过的列以它为准。 */
-    public static final int PRIORITY_SCULPT = 0;
-    /** 城市地坪的优先级：雕塑没管的列才轮到城市。 */
-    public static final int PRIORITY_CITY = 10;
-
     /**
-     * 注册/替换地形补丁（不带 id 的老接口，等价于雕塑那条）。
-     * 传 {@code null} 等于把雕塑那条注销。
+     * 按列给出「相对生成器地表的抬高量」（城市整平过的地坪用它）。
+     *
+     * <p>和 {@link ColumnOverride} 是两条独立的链，顺序固定：<b>先问雕塑、再问城市</b>，
+     * 雕塑给的绝对高度永远优先，城市只在生成器高度上做加减，绝不会把雕塑那一笔盖掉。</p>
+     *
+     * <p>返回值是「生成器 topSolid 之外再加多少」；{@link #NO_PLATE} 表示这一列不归城市管。</p>
      */
-    public static void setColumnOverride(ColumnOverride override) {
-        if (override == null) {
-            clearColumnOverride("sculpt");
-            return;
-        }
-        setColumnOverride("sculpt", PRIORITY_SCULPT, override);
+    @FunctionalInterface
+    public interface ColumnPlate {
+        /** 这一列不归城市管（和纯逻辑层 {@link HeightmapOverlay#NO_PLATE} 同一个值）。 */
+        int NO_PLATE = HeightmapOverlay.NO_PLATE;
+
+        int topDelta(ServerLevel level, int x, int z);
     }
 
-    /** 按 id 注册/替换一条覆盖来源。同 id 覆盖旧的，{@code override == null} 等于注销。 */
-    public static void setColumnOverride(String id, int priority, ColumnOverride override) {
-        if (id == null) {
-            return;
-        }
-        SOURCES.removeIf(source -> source.id().equals(id));
-        if (override != null) {
-            SOURCES.add(new Source(id, priority, override));
-            SOURCES.sort(Comparator.comparingInt(Source::priority));
-        }
+    /** 注册/替换地形补丁。传 {@code null} 取消。 */
+    public static void setColumnOverride(ColumnOverride override) {
+        columnOverride = override;
         bumpOverlayVersion();
     }
 
-    /** 注销一条覆盖来源（例如城市全拆了）。 */
-    public static void clearColumnOverride(String id) {
-        setColumnOverride(id, 0, null);
+    /** 注册/替换城市地坪那一条。传 {@code null} 取消。 */
+    public static void setCityPlate(ColumnPlate plate) {
+        cityPlate = plate;
+        bumpOverlayVersion();
     }
 
-    /** 当前注册了几条覆盖来源（调试 / 测试用）。 */
-    public static List<String> sourceIds() {
-        List<String> ids = new ArrayList<>(SOURCES.size());
-        for (Source source : SOURCES) {
-            ids.add(source.id());
-        }
-        return ids;
-    }
-
-    /** 按优先级问所有来源，第一个给出非负高度的胜出；全都没有返回 {@code -1}。 */
-    private static int overrideTop(ServerLevel level, int x, int z) {
-        for (Source source : SOURCES) {
-            int top = source.override().topSolid(level, x, z);
-            if (top >= 0) {
-                return top;
-            }
-        }
-        return -1;
+    /** 城市地坪补丁的版本号搓一下（内容改了但不想重建整图时用增量刷新，见 {@link #refreshColumns}）。 */
+    public static void bumpCityPlateVersion() {
+        bumpOverlayVersion();
     }
 
     /** 地形补丁变了：下次取图时重算装饰层。 */
@@ -127,6 +98,8 @@ public final class SandboxHeightmapSender {
             decorated = null;
             decoratedBase = null;
             decoratedVersion = -1L;
+            decoratedTops = null;
+            decoratedColors = null;
         }
     }
 
@@ -173,6 +146,8 @@ public final class SandboxHeightmapSender {
             decorated = null;
             decoratedBase = null;
             decoratedVersion = -1L;
+            decoratedTops = null;
+            decoratedColors = null;
         }
     }
 
@@ -180,35 +155,7 @@ public final class SandboxHeightmapSender {
         long encodeStart = System.nanoTime();
         byte[] compressed = map.encode();
         long encodeNanos = System.nanoTime() - encodeStart;
-        return sendParts(map, compressed, players, encodeNanos);
-    }
 
-    /**
-     * 把「已经算好、已经压好」的高度图发出去（城市地坪那条路会在后台线程先把 map + encode 做完，
-     * 主线程只做这一步：分片 + 塞进网络队列，实测 &lt; 1 ms）。
-     *
-     * @param compressed  {@link SandboxHeightmap#encode()} 的结果
-     * @param encodeNanos 那次 encode 花了多少纳秒（只用来填回执）
-     */
-    public static SendReport broadcastEncoded(ServerLevel sandbox, SandboxHeightmap map,
-                                              byte[] compressed, long encodeNanos) {
-        if (sandbox == null || map == null || compressed == null) {
-            return null;
-        }
-        return sendParts(map, compressed, List.copyOf(sandbox.players()), encodeNanos);
-    }
-
-    /** 基础（未装饰）高度图已经算过了吗：后台线程只许在算过之后干活，免得在后台读区块。 */
-    public static boolean isBaseCached() {
-        int size = SandboxParams.get().size();
-        int seaLevel = SandboxParams.get().seaLevel();
-        synchronized (CACHE_LOCK) {
-            return cached != null && cachedSize == size && cachedSeaLevel == seaLevel;
-        }
-    }
-
-    private static SendReport sendParts(SandboxHeightmap map, byte[] compressed,
-                                        List<ServerPlayer> players, long encodeNanos) {
         int rawBytes = map.rawByteSize();
         int partCount = Math.max(1, (compressed.length + SandboxHeightmapPayload.MAX_PART_BYTES - 1)
                 / SandboxHeightmapPayload.MAX_PART_BYTES);
@@ -246,9 +193,14 @@ public final class SandboxHeightmapSender {
 
     /**
      * 把地形补丁套到生成器高度图上。补丁没有变化时直接复用上次的结果（1M 列的拷贝不必每次做）。
+     *
+     * <p>两条链的顺序是硬规矩：先问雕塑（{@link ColumnOverride}），雕塑答了就用它的绝对高度，
+     * 只有它不答（{@code -1}）才轮到城市地坪（{@link ColumnPlate}）在生成器高度上做加减。</p>
      */
     private static SandboxHeightmap decorate(ServerLevel sandbox, SandboxHeightmap base) {
-        if (SOURCES.isEmpty()) {
+        ColumnOverride sculpt = columnOverride;
+        ColumnPlate city = cityPlate;
+        if (sculpt == null && city == null) {
             return base;
         }
         long version = OVERLAY_VERSION.get();
@@ -265,7 +217,9 @@ public final class SandboxHeightmapSender {
                 int row = z * width;
                 for (int x = 0; x < size; x++) {
                     int index = row + x;
-                    int top = overrideTop(sandbox, x, z);
+                    int sculptTop = sculpt == null ? -1 : sculpt.topSolid(sandbox, x, z);
+                    int plateDelta = city == null ? ColumnPlate.NO_PLATE : city.topDelta(sandbox, x, z);
+                    int top = resolveTop(base.topSolidAt(x, z), sculptTop, plateDelta);
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);
@@ -276,12 +230,156 @@ public final class SandboxHeightmapSender {
                     }
                 }
             }
+            decoratedTops = topSolid;
+            decoratedColors = colors;
             decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors);
             decoratedBase = base;
             decoratedVersion = version;
             return decorated;
         }
     }
+
+    /**
+     * 一条链的最终高度：<b>雕塑先答</b>（它给绝对高度，答了就用），雕塑不答才轮到城市地坪
+     * 在生成器高度上加抬高量，两个都不管就返回 {@code -1}（保持生成器原值）。
+     *
+     * <p>顺序是死规矩：城市永远盖不掉雕塑捏过的列。判定本身在纯逻辑层 {@link HeightmapOverlay#resolveTop}，
+     * 单测走那里；这里只是装饰链内调用。</p>
+     */
+    public static int resolveTop(int generatorTop, int sculptTop, int plateDelta) {
+        return HeightmapOverlay.resolveTop(generatorTop, sculptTop, plateDelta);
+    }
+
+    /**
+     * 只重算给定矩形里的列（城市地坪刷新走这条路，绝不做整图 1024×1024 重算）。
+     *
+     * <p>就地改装饰层数组，超时（{@code deadlineNanos}）就收手，下一 tick 从上次停的地方接着算；
+     * 全部算完才把 {@link #decorated} 换成新的包装对象（数组是同一份，换壳不费时）。</p>
+     *
+     * @return true = 这一批矩形都算完了
+     */
+    public static boolean refreshColumns(ServerLevel sandbox, List<int[]> rects, long deadlineNanos) {
+        if (rects == null || rects.isEmpty()) {
+            return true;
+        }
+        ColumnOverride sculpt = columnOverride;
+        ColumnPlate city = cityPlate;
+        synchronized (CACHE_LOCK) {
+            SandboxHeightmap base = decoratedBase;
+            short[] tops = decoratedTops;
+            byte[] colors = decoratedColors;
+            if (base == null || tops == null || colors == null) {
+                // 还没有装饰层（没人取过图）：直接走整图那一遍，反正只发生一次。
+                SandboxHeightmap star = cacheGet(SandboxParams.get().size(), SandboxParams.get().seaLevel(),
+                        () -> SandboxHeightmapFactory.build(sandbox, SandboxParams.get().size(),
+                                SandboxParams.get().seaLevel()));
+                decorate(sandbox, star);
+                return true;
+            }
+            int size = base.size();
+            int seaLevel = base.seaLevel();
+            for (int[] rect : rects) {
+                int minX = Math.max(0, rect[0]);
+                int minZ = Math.max(0, rect[1]);
+                int maxX = Math.min(size - 1, rect[2]);
+                int maxZ = Math.min(size - 1, rect[3]);
+                for (int z = minZ; z <= maxZ; z++) {
+                    int row = z * size;
+                    for (int x = minX; x <= maxX; x++) {
+                        int index = row + x;
+                        int sculptTop = sculpt == null ? -1 : sculpt.topSolid(sandbox, x, z);
+                        int plateDelta = city == null ? ColumnPlate.NO_PLATE : city.topDelta(sandbox, x, z);
+                        int top = resolveTop(base.topSolidAt(x, z), sculptTop, plateDelta);
+                        if (top < 0) {
+                            tops[index] = (short) base.topSolidAt(x, z);
+                            colors[index] = (byte) base.colorAt(x, z);
+                        } else {
+                            tops[index] = (short) top;
+                            colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
+                                    TerrainPalette.patchNoise(x, z));
+                        }
+                    }
+                    if (System.nanoTime() > deadlineNanos) {
+                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
+                        return false;
+                    }
+                }
+            }
+            decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
+            return true;
+        }
+    }
+
+    /**
+     * 后台线程用：把当前装饰层快照出来并压成字节（压缩在 worker 上做，服务端线程只换结果）。
+     *
+     * <p>此方法不碰世界，只读缓存数组，所以可以离开服务端线程调用；
+     * 用 {@code synchronized(CACHE_LOCK)} 保证拿到的是同一刻的一致快照。</p>
+     */
+    public static Prepared prepare(ServerLevel sandbox) {
+        int size;
+        int seaLevel;
+        short[] tops;
+        byte[] colors;
+        synchronized (CACHE_LOCK) {
+            SandboxHeightmap map = map(sandbox);
+            size = map.size();
+            seaLevel = map.seaLevel();
+            tops = decoratedTops != null ? decoratedTops.clone() : null;
+            colors = decoratedColors != null ? decoratedColors.clone() : null;
+            if (tops == null || colors == null) {
+                // 没有任何补丁（decorate 直接返回生成器图）：照样复制一份再压。
+                tops = new short[map.cellCount()];
+                colors = new byte[map.cellCount()];
+                for (int z = 0; z < size; z++) {
+                    for (int x = 0; x < size; x++) {
+                        tops[z * size + x] = (short) map.topSolidAt(x, z);
+                        colors[z * size + x] = (byte) map.colorAt(x, z);
+                    }
+                }
+            }
+        }
+        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors);
+        long encodeStart = System.nanoTime();
+        byte[] compressed = snapshot.encode();
+        long encodeNanos = System.nanoTime() - encodeStart;
+        int partCount = Math.max(1, (compressed.length + SandboxHeightmapPayload.MAX_PART_BYTES - 1)
+                / SandboxHeightmapPayload.MAX_PART_BYTES);
+        return new Prepared(size, seaLevel, snapshot.rawByteSize(), compressed, partCount,
+                TRANSFER_IDS.incrementAndGet(), encodeNanos);
+    }
+
+    /** 服务端线程用：把 {@link #prepare} 压好的字节分片发给沙盘里的所有玩家。 */
+    public static SendReport sendPrepared(ServerLevel sandbox, Prepared prepared) {
+        if (sandbox == null || prepared == null) {
+            return null;
+        }
+        List<ServerPlayer> players = List.copyOf(sandbox.players());
+        for (ServerPlayer player : players) {
+            for (int i = 0; i < prepared.partCount(); i++) {
+                int start = i * SandboxHeightmapPayload.MAX_PART_BYTES;
+                int end = Math.min(prepared.compressed().length, start + SandboxHeightmapPayload.MAX_PART_BYTES);
+                byte[] part = new byte[end - start];
+                System.arraycopy(prepared.compressed(), start, part, 0, part.length);
+                PacketDistributor.sendToPlayer(player,
+                        new SandboxHeightmapPayload(prepared.transferId(), i, prepared.partCount(),
+                                prepared.compressed().length, part));
+            }
+            WorldBoxMod.LOGGER.info("[worldbox] 高度图发给 {}：{}×{}，原始 {} 字节 → 压缩 {} 字节（{}%，{} 片），传输号 {}",
+                    player.getGameProfile().getName(), prepared.size(), prepared.size(), prepared.rawBytes(),
+                    prepared.compressed().length,
+                    prepared.rawBytes() == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
+                            prepared.compressed().length * 100.0d / prepared.rawBytes()),
+                    prepared.partCount(), prepared.transferId());
+        }
+        return new SendReport(prepared.size(), prepared.seaLevel(), prepared.rawBytes(),
+                prepared.compressed().length, prepared.partCount(), prepared.transferId(),
+                players.size(), 0L, prepared.encodeNanos());
+    }
+
+    /** 后台压好的高度图（{@link #prepare} 的产物）。 */
+    public record Prepared(int size, int seaLevel, int rawBytes, byte[] compressed, int partCount,
+                           int transferId, long encodeNanos) {}
 
     /**
      * 一次发送的信息，日志和调试用。

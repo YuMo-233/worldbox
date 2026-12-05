@@ -60,4 +60,22 @@ public interface SimView {
      * 但也别每帧调，网络同步按秒调就够。
      */
     SimView snapshot();
+
+    // ---------------------------------------------------------------- M6 存档探针
+    // 默认返回 0：快照对象不背 id 计数器（读档只读 SandboxSim 本体），这样别处实现 SimView 不用跟着改。
+
+    /** 下一个可用的城 id（存档记它，重进后接着发）。 */
+    default int nextCityId() {
+        return 0;
+    }
+
+    /** 下一个可用的军队 id。 */
+    default int nextArmyId() {
+        return 0;
+    }
+
+    /** 下一个可用的王国 id。 */
+    default int nextPolityId() {
+        return 0;
+    }
 }

@@ -109,9 +109,9 @@ public class Config {
     public static final ModConfigSpec.IntValue SANDBOX_PIXEL_SCALE = CLIENT_BUILDER
             .comment("沙盘远景层的像素风缩放系数：艺术分辨率 = 窗口分辨率 / N，放大用最近邻。",
                     "Sandbox far-layer pixel look: art resolution = window resolution / N, upscaled with nearest-neighbour.",
-                    "N 越大像素格越粗。范围 2 ~ 6，默认 3。",
-                    "Range 2 ~ 6, default 3. Larger N = chunkier pixels.")
-            .defineInRange("client.sandboxPixelScale", 3, 2, 6);
+                    "0 = 跟随视角状态机（近景 1、俯瞰 4，见 specs/worldbox-view-state.md）；1 ~ 6 = 手动固定档位。",
+                    "0 = follow the view state machine (1 near, 4 overview); 1-6 pins a fixed scale.")
+            .defineInRange("client.sandboxPixelScale", 0, 0, 6);
 
     // 远景建筑与树的像素精灵层（ADR 0010）：关掉就是改动前的样子（远近都不画精灵）。
     public static final ModConfigSpec.BooleanValue FAR_SPRITES = CLIENT_BUILDER

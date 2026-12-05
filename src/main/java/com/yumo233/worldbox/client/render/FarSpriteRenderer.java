@@ -35,6 +35,7 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
@@ -201,12 +202,14 @@ public final class FarSpriteRenderer {
             fz /= horizontal;
         }
 
-        // 俯瞰 / 近景：俯瞰段全画；近景段只画视距线以外（近处真方块和真建筑自己会画）
-        int surfaceY = FarTerrainClient.surfaceYAt(Mth.floor(cameraPos.x), Mth.floor(cameraPos.z));
-        boolean overview = SpriteMath.isOverview(cameraPos.y, surfaceY);
-        float nearCull = overview
-                ? SeamMask.NEVER_CULL
-                : SeamMask.fadeEnd(SeamMask.radiusInBlocks(minecraft.options.renderDistance().get()));
+        // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。
+        // 俯瞰段全画；近景段只画视距线以外（近处的真方块和真建筑自己会画）。
+        // progress 没满 1 之前真方块层还在画（mixin 判的就是 progress >= 1 && !transitioning），
+        // 所以精灵也用同一条线让位，免得接缝处两层同时出现。
+        float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
+        ViewState.Snapshot view = ViewState.get().snapshot(Util.getMillis(), seamRadius);
+        boolean overview = view.progress() >= 1.0f;
+        float nearCull = overview ? SeamMask.NEVER_CULL : SeamMask.fadeEnd(seamRadius);
 
         updateTrees(map);
         updateCities(map, cameraPos, pixelsPerBlock);

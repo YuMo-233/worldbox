@@ -1,6 +1,8 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.worldbox.client.ViewCommands;
+import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.SandboxHud;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -11,6 +13,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
+import net.neoforged.neoforge.common.NeoForge;
 
 // This class will not load on dedicated servers. Accessing client side code from here is safe.
 @Mod(value = WorldBoxMod.MODID, dist = Dist.CLIENT)
@@ -24,6 +27,11 @@ public class WorldBoxModClient {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         // M4：顶部 HUD + 左上选中面板（RegisterGuiLayersEvent 走 mod 总线，只能在这儿挂）
         SandboxHud.register(container.getEventBus());
+        // 交付 B：视角状态机每帧在画地形之前推进（AFTER_SKY），mixin 与远景读同一份 progress
+        NeoForge.EVENT_BUS.register(ViewStateClient.class);
+        NeoForge.EVENT_BUS.register(ViewCommands.class);
+        // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
+        com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
     }
 
     @SubscribeEvent

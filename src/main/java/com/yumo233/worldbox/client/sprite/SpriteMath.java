@@ -35,9 +35,6 @@ public final class SpriteMath {
     public static final double ICON_HYSTERESIS = 0.10;
     /** 屏幕投影小于这么多像素的精灵不画（工单 §5）。 */
     public static final float MIN_PIXELS = 2.0f;
-    /** 相机比脚下地表高过这么多格就算「俯瞰段」（工单 §3：俯瞰段精灵全画，近景段只画视距外）。 */
-    public static final float OVERVIEW_DEPTH = 48.0f;
-
     /** 城的两种画法。 */
     public enum CityLod {
         /** 屏幕投影直径 < 48 px：画一个城图标。 */
@@ -110,15 +107,6 @@ public final class SpriteMath {
      */
     public static double projectedDiameterPx(double diameterBlocks, double distance, float pixelsPerBlock) {
         return diameterBlocks * pixelsPerBlock / Math.max(distance, 1.0);
-    }
-
-    /**
-     * 是不是「俯瞰段」：相机比脚下地表高出 {@link #OVERVIEW_DEPTH} 格以上。
-     *
-     * <p>没有高度图（{@code surfaceY < 0}）也当俯瞰 —— 那时候没有近景真方块可言，精灵全画不吃亏。</p>
-     */
-    public static boolean isOverview(double cameraY, int surfaceY) {
-        return surfaceY < 0 || cameraY - surfaceY > OVERVIEW_DEPTH;
     }
 
     // ------------------------------------------------------------ 城 LOD（G53）

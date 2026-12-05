@@ -33,6 +33,9 @@ uniform float Stop1;
 uniform float Stop2;
 uniform float ToneColors[24]; // 调色板颜色，RGB 归一化
 uniform int DebugMode;        // 调试输出：0 正常，1 原样输出艺术缓冲，2 输出分类结果（排查用）
+// 量化强度 0..1（由视角状态机的 progress 给）：0 = 完全不量化、直出艺术缓冲原色（近景段）；
+// 1 = 完整调色板量化 + 抖动（俯瞰段，与交付 A 逐像素一致）；中间值线性收窄抖动阈值并把结果和原色混回去。
+uniform float Quantize;
 
 // 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
 // 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
@@ -80,6 +83,8 @@ void main() {
         return;
     }
 
+    float q = clamp(Quantize, 0.0, 1.0);
+
     int baseSlot = 0;
     int best = 0;
     float shade = 0.0;
@@ -121,7 +126,8 @@ void main() {
     float share = (value - lo) / max(hi - lo, 0.000001);
 
     float rank = (float(BAYER[bayerIndex]) + 0.5) * 0.0625;
-    float threshold = 0.5 + (rank - 0.5) * ToneAmount;
+    // 量化强度越小，抖动阈值越收窄（q=0 时恒为 0.5，等于不抖）
+    float threshold = 0.5 + (rank - 0.5) * ToneAmount * q;
     int step = low + (share >= threshold ? 1 : 0);
 
     if (DebugMode == 3) {
@@ -137,7 +143,8 @@ void main() {
 
     if (best == SeaIndex) {
         // 海面：不走调色板，两档蓝按同一套 bayer 阈值混
-        fragColor = vec4(share >= threshold ? SeaLight : SeaDark, 1.0);
+        vec3 sea = share >= threshold ? SeaLight : SeaDark;
+        fragColor = vec4(mix(color, sea, q), 1.0);
         return;
     }
 
@@ -154,5 +161,7 @@ void main() {
         return;
     }
 
-    fragColor = vec4(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2], 1.0);
+    vec3 tone = vec3(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2]);
+    // 端点：q=1 就是原地板色（俯瞰段观感不许变），q=0 直出艺术缓冲原色（近景段）
+    fragColor = vec4(mix(color, tone, q), 1.0);
 }
