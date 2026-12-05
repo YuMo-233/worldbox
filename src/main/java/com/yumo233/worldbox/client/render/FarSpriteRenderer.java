@@ -30,7 +30,6 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
-import org.joml.Vector3f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 import org.slf4j.Logger;
@@ -56,19 +55,14 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  * <p>地形归远景体素管，建筑和树不碰地形网格：每座城 / 每棵树是<b>一张躺在 XZ 平面上的贴地四边形</b>
  * （不是 billboard，不随俯仰角立起来），贴图是 Twemoji 的最近邻放大图。</p>
  *
- * <h2>为什么顶点里存「图内坐标」而不是世界坐标</h2>
- * 精灵的朝向跟着相机水平转向走：图片「上边」永远指向远处、「右边」永远指向屏幕右。
- * 如果每转一点相机就重算一遍世界坐标，1024 盘上几万棵树每帧重传顶点，CPU 直接爆。
- * 所以顶点里存的是「以锚点为原点的图内 (右, 远)」，世界坐标在顶点着色器里转出来
- * （{@code sprite.vsh}）：相机转圈时一个顶点都不用碰。
+ * <h2>朝向：固定在世界坐标上（ADR 0014）</h2>
+ * 图内「右」= 世界 {@code +X}（东），图内「上」= 世界 {@code -Z}（北）。顶点里存的图内坐标
+ * <b>直接就是</b>以锚点为原点的世界 XZ 偏移，顶点着色器只做「锚点 + 偏移」，
+ * <b>不吃任何相机朝向</b>。沙盒里相机不转头（ADR 0013），屏幕右永远是世界东、屏幕上方永远是世界北，
+ * 所有精灵同一套朝向 —— 主人要的「在玩家视角一定是摆正的」。
  *
- * <h2>转轴推导</h2>
- * 记相机水平朝向 {@code f = (fx, fz)}（已归一化），图内「右」在世界里是屏幕右
- * {@code (-fz, fx)}，图内「远」是 {@code (fx, fz)}。这两个方向加上世界上方 {@code +Y} 构成左手系，
- * 不能直接当成绕 Y 轴旋转的 X/Z 轴；换成「图内右 + 指向相机的 -远」就正好是绕 Y 轴的标准旋转：
- * {@code rot = (lx*cos + la*sin, lx*sin - la*cos)}，其中 {@code cos = -fz}、{@code sin = fx}、
- * {@code lx} = 图内右、{@code la} = 图内远。校验：朝北（f=(0,-1)）→ 图内右投到东、图内远投到北；
- * 朝东（f=(1,0)）→ 图内右投到南、图内远投到东。</p>
+ * <p>顺带的好处：顶点与相机无关，1024 盘上几万棵树相机怎么动都不用重传；
+ * 也不再需要「正下方看时水平朝向退化为 0 要退回 yaw 算」那种兜底。</p>
  *
  * <h2>三档（ADR 0012 / 工单 §4）</h2>
  * <ul>
@@ -360,20 +354,6 @@ public final class FarSpriteRenderer {
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
         float minHouseArtPx = Math.max(1.0f, minHouseScreenPx() / Math.max(1.0f, pixelScale));
 
-        // 相机水平朝向（朝正下方时 XZ 约等于 0，退回 yaw 算，免得归一化炸掉）
-        Vector3f look = camera.getLookVector();
-        float fx = look.x;
-        float fz = look.z;
-        float horizontal = (float) Math.sqrt(fx * fx + fz * fz);
-        if (horizontal < 1.0E-4f) {
-            float yaw = camera.getYRot() * Mth.DEG_TO_RAD;
-            fx = -Mth.sin(yaw);
-            fz = Mth.cos(yaw);
-        } else {
-            fx /= horizontal;
-            fz /= horizontal;
-        }
-
         // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。
         // 俯瞰段全画；近景段只画视距线以外（近处的真方块和真建筑自己会画）。
         float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
@@ -395,7 +375,7 @@ public final class FarSpriteRenderer {
             return false;
         }
 
-        draw(modelView, projection, shader, cameraPos, fx, fz, pixelsPerBlock, nearCull,
+        draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
                 minHouseArtPx, viewWidth, viewHeight);
 
         long micros = (System.nanoTime() - startNanos) / 1000L;
@@ -613,7 +593,7 @@ public final class FarSpriteRenderer {
                 if (firstTreeAnchor == null) {
                     firstTreeAnchor = new float[]{wx, wy, wz, blocks};
                 }
-                builder.centered(wx, wy, wz, blocks, 0);
+                builder.centered(wx, wy, wz, blocks);
                 int cellX = x >> DOT_CELL_SHIFT;
                 int cellZ = z >> DOT_CELL_SHIFT;
                 if (SpriteMath.dotCellKeeps(cellX, cellZ, cellMod) && dotCells.add(cellKey(cellX, cellZ))) {
@@ -793,7 +773,7 @@ public final class FarSpriteRenderer {
                 }
                 // 屏幕兜底：自己那档（4–8 格）和整城房子的下限取大者，远看就是一排能认出来的房子。
                 float blocks = Math.max(house.blocks(), floorBlocks);
-                houses.centered(wx, houseGroundY + lift, wz, blocks, house.quarterTurns());
+                houses.centered(wx, houseGroundY + lift, wz, blocks);
             }
             if (view.lod() == CityLod.PILE) {
                 pileCities++;
@@ -866,7 +846,7 @@ public final class FarSpriteRenderer {
      * 因为城的档位是 CPU 侧带滞回定好的。</p>
      */
     private static void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
-                             Vec3 cameraPos, float fx, float fz, float pixelsPerBlock, float nearCull,
+                             Vec3 cameraPos, float pixelsPerBlock, float nearCull,
                              float minHouseArtPx, int viewWidth, int viewHeight) {
         float probe = probe();
         boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
@@ -911,8 +891,6 @@ public final class FarSpriteRenderer {
                 RenderSystem.enableDepthTest();
             }
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
-            shader.safeGetUniform("YawCos").set(-fz);
-            shader.safeGetUniform("YawSin").set(fx);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
             shader.safeGetUniform("NearCullRadius").set(radius);
             shader.safeGetUniform("DebugMode").set(probe);
@@ -1090,13 +1068,9 @@ public final class FarSpriteRenderer {
     /**
      * 顶点/索引攒批器：先往两个 float/int 数组里塞，最后整块上传。
      *
-     * <p>两种摆法：</p>
-     * <ul>
-     *   <li>{@link #centered}：图心对准锚点（散房、树）；</li>
-     *   <li>{@link #icon}：底边中点对准锚点、并向图内「远」的一侧铺开（城图标，工单 §4.2）。</li>
-     * </ul>
-     * <p>四边形的四个角顺序固定 TL / BL / BR / TR，{@code quarterTurns} 只轮换 UV，
-     * 于是「随机转 90°」不需要重算任何坐标。</p>
+     * <p>摆法只有一种：{@link #centered}，图心对准锚点（散房、小房子堆、树）。</p>
+     * <p>四边形的四个角顺序固定 TL / BL / BR / TR；图内坐标直接当世界 XZ 偏移用
+     * （右 = 东 +X、上 = 北 -Z，ADR 0014），所以不再有任何旋转或 UV 轮换。</p>
      */
     private static final class Builder {
         private float[] data = new float[SpriteFormat.FLOATS * 4 * 64];
@@ -1104,25 +1078,20 @@ public final class FarSpriteRenderer {
         private int vertices;
         private int quads;
 
-        void centered(float x, float y, float z, float blocks, int quarterTurns) {
+        void centered(float x, float y, float z, float blocks) {
             float half = blocks * 0.5f;
-            quad(x, y, z, blocks, half, -half, half, quarterTurns);
-        }
-
-        void icon(float x, float y, float z, float blocks, int quarterTurns) {
-            quad(x, y, z, blocks, blocks * 0.5f, 0.0f, blocks, quarterTurns);
+            quad(x, y, z, blocks, half, -half, half);
         }
 
         private void quad(float x, float y, float z, float blocks,
-                          float rightHalf, float awayMin, float awayMax, int quarterTurns) {
+                          float rightHalf, float awayMin, float awayMax) {
             ensure(1);
             int base = vertices;
-            int turn = quarterTurns & 3;
             // TL / BL / BR / TR
-            vertex(base, rightHalf, awayMin, awayMax, x, y, z, blocks, turn, 0);
-            vertex(base + 1, rightHalf, awayMin, awayMax, x, y, z, blocks, turn, 1);
-            vertex(base + 2, rightHalf, awayMin, awayMax, x, y, z, blocks, turn, 2);
-            vertex(base + 3, rightHalf, awayMin, awayMax, x, y, z, blocks, turn, 3);
+            vertex(base, rightHalf, awayMin, awayMax, x, y, z, blocks, 0);
+            vertex(base + 1, rightHalf, awayMin, awayMax, x, y, z, blocks, 1);
+            vertex(base + 2, rightHalf, awayMin, awayMax, x, y, z, blocks, 2);
+            vertex(base + 3, rightHalf, awayMin, awayMax, x, y, z, blocks, 3);
 
             int indexBase = quads * 6;
             indices[indexBase] = base;
@@ -1136,13 +1105,12 @@ public final class FarSpriteRenderer {
         }
 
         private void vertex(int index, float rightHalf, float awayMin, float awayMax,
-                            float x, float y, float z, float blocks, int turn, int corner) {
-            // corner 0=图左上 1=左下 2=右下 3=右上；图片「上」= 图内远
+                            float x, float y, float z, float blocks, int corner) {
+            // corner 0=图左上 1=左下 2=右下 3=右上；图片「上」= 图内远 = 世界 -Z（北）
             float right = (corner == 0 || corner == 1) ? -rightHalf : rightHalf;
             float away = (corner == 0 || corner == 3) ? awayMax : awayMin;
-            int uvIndex = (corner + turn) & 3;
-            float u = (uvIndex == 0 || uvIndex == 1) ? 0.0f : 1.0f;
-            float v = (uvIndex == 0 || uvIndex == 3) ? 0.0f : 1.0f;
+            float u = (corner == 0 || corner == 1) ? 0.0f : 1.0f;
+            float v = (corner == 0 || corner == 3) ? 0.0f : 1.0f;
 
             int offset = index * SpriteFormat.FLOATS;
             data[offset] = right;

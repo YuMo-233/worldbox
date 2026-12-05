@@ -2327,3 +2327,33 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: `GameFrameworkGameTest.g91_time_limit_pauses_once` PASS：注入假墙钟把 1 分钟推到 61 分钟，连续两次 `GameService.tick` 后模拟暂停、`timeLimitPauseCount == 1`、`timeLimitAnnouncementCount == 1`，阶段仍是 `RUNNING`
   CWD: .
   实测（2026-12-06）：`g91_time_limit_pauses_once` 过；暂停计数 1、公告计数 1，阶段 `RUNNING`（未切 `ENDED`）。
+
+- [x] G60: 像素格统一（俯瞰 pixelScale=4，最小方块边 == 4 设备像素）
+  CHECK: 截图 `docs/debug_shots/sprites-overview-1.png`（856×480，art 214×120，pixelScale=4），按 4×4 网格切块统计精灵主色连通块
+  EXPECT: 城点块正好 4×4 设备像素；非 4 倍网格对齐的块 0
+  CWD: .
+  实测（2026-12-06）：城米黄 320 px、20 个连通块全部 16 px = 4×4，非网格对齐 0 块；树绿 59552 px，21 块 16 px（4×4），其余为相邻树点连片（16/32/48/64/…全为 4 的倍数）。
+
+- [x] G61: DOT 档生效
+  CHECK: 同上截图，主色命中像素 ÷ 16 与城连通块数比
+  EXPECT: 两数相等（每城 1 个 4×4 点）
+  CWD: .
+  实测（2026-12-06）：320 ÷ 16 = 20.0，正好 20 座城；帧读数「点 9594（树 9574 / 城 20），城 20 座」。
+
+- [x] G62: 点与图标不入调色盘
+  CHECK: 精灵层 composite 的 Quantize；截图统计贴图原色与中点混色
+  EXPECT: 精灵层 Quantize = 0；点颜色等于贴图主色；中点混色 0 px
+  CWD: .
+  实测（2026-12-06）：`SandboxPixelRenderer:219` 精灵层 `composite(shader, spriteTarget, artWidth, artHeight, 0.0F)`；overview-1 米黄命中全是 (255,232,182)、树绿 (92,145,59)，`analyze.py` 的 mid_blend_px = 0。
+
+- [x] G63: 森林不空
+  CHECK: 截图 `sprites-overview-1.png` / `sprites-forest-1.png`，统计树精灵像素
+  EXPECT: 森林里树精灵像素显著 > 0；远档由 DOT 点承接，不再「屏幕 < 2 px 不画」
+  CWD: .
+  实测（2026-12-06）：overview-1 树绿 59552 px；forest-1（500.5 220 250.5）树绿 22157 px；`sprite.vsh` 只剩按档位的 `MinPixels`（点批 12 px / 图标批 24 艺术 px），远档退化成 1 艺术像素的点。
+
+- [x] G64: 精灵永远摆正
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.*"；截图 `sprites-upright-1.png`（856×480，512.5 342 512.5）
+  EXPECT: `SpriteUprightTest` 三条全 PASS；截图里精灵块边平行屏幕横竖轴，量不出斜边
+  CWD: .
+  实测（2026-12-06）：`SpriteUprightTest` tests="3" 全 PASSED；upright-1 房子色 36 个连通块 bbox 宽高全为 4 的倍数，树色 2296 块里仅 8 块非 4 倍数（被房子盖住的碎片，x≈217–223）。

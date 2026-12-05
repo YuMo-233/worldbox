@@ -78,8 +78,13 @@ public final class SpriteMath {
         SCATTER
     }
 
-    /** 一栋散房：相对城中心的偏移（格）、边长（格）、绕竖轴旋转的 90° 份数。 */
-    public record HousePlacement(float dx, float dz, int blocks, int quarterTurns) {}
+    /**
+     * 一栋房子的落点：相对城中心的偏移（格）、边长（格）。
+     *
+     * <p>没有朝向字段 —— 精灵在世界里永远摆正（ADR 0014）：图内「右」= 世界 +X、图内「上」= 世界 -Z。
+     * hash 只决定位置、尺寸和造型，不决定朝向。</p>
+     */
+    public record HousePlacement(float dx, float dz, int blocks) {}
 
     private SpriteMath() {}
 
@@ -289,8 +294,7 @@ public final class SpriteMath {
         int span = HOUSE_MAX_BLOCKS - HOUSE_MIN_BLOCKS + 1;
         for (int i = 0; i < count; i++) {
             int blocks = HOUSE_MIN_BLOCKS + (int) Math.floorMod(hashes[i] >>> 24, (long) span);
-            out.add(new HousePlacement((float) (px[i] * scale), (float) (pz[i] * scale),
-                    blocks, (int) (hashes[i] >>> 62)));
+            out.add(new HousePlacement((float) (px[i] * scale), (float) (pz[i] * scale), blocks));
         }
         return out;
     }
@@ -417,7 +421,7 @@ public final class SpriteMath {
                 if (!overlaps) {
                     int span = HOUSE_MAX_BLOCKS - HOUSE_MIN_BLOCKS + 1;
                     int blocks = HOUSE_MIN_BLOCKS + (int) Math.floorMod(h >>> 24, (long) span);
-                    placed = new HousePlacement(dx, dz, blocks, (int) (h >>> 62));
+                    placed = new HousePlacement(dx, dz, blocks);
                     break;
                 }
             }
@@ -426,7 +430,7 @@ public final class SpriteMath {
                 long h = mix64(base + 31 * 0x94D049BB133111EBL);
                 double angle = (h >>> 11) * 0x1.0p-53 * Math.PI * 2.0;
                 double r = radius * 0.92 * Math.sqrt(((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L);
-                placed = new HousePlacement((float) (Math.cos(angle) * r), (float) (Math.sin(angle) * r), 4, 0);
+                placed = new HousePlacement((float) (Math.cos(angle) * r), (float) (Math.sin(angle) * r), 4);
             }
             out.add(placed);
         }
