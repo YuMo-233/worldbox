@@ -22,7 +22,7 @@ import java.util.Set;
  * <h2>确定性</h2>
  * <p>同 seed + 同指令 + 同 tick 数 → 状态逐字段相同。为此：</p>
  * <ul>
- *   <li>不用 {@code Math.random()}，随机数一律 {@code new Random(mix(seed, day, x, z))}；</li>
+ *   <li>不用无种子的全局随机源，随机数一律 {@code new Random(mix(seed, day, x, z))}；</li>
  *   <li>不读系统时钟做决策（时钟只用于 {@link #nextTickInMillis()} 的倒计时显示）；</li>
  *   <li>所有集合都是 {@link LinkedHashMap}，遍历顺序 = 插入顺序 = id 升序。</li>
  * </ul>
@@ -689,19 +689,41 @@ public final class SandboxSim implements SimView, SimControl {
         }
         int produced = (int) Math.floor(city.population * perCapita);
         int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
-        city.food += produced - consumed;
+        // 用 long 累加：旧存档的 food 可能已接近 int 上限，直接 += 会溢出成负数触发假饥荒。
+        long foodAfter = (long) city.food + produced - consumed;
+        city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
 
         // --- 战争标记：本国与任何别国处于 WAR
         boolean atWar = isAtWar(city.polityId);
 
-        // --- 人口
+        // --- 人口：logistic 增长，承载上限按地形肥力算
+        int capacity = SimRules.capacityFor(yield);
         if (city.food > 0) {
-            int gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
-                    * city.happiness / 100.0d);
+            double room = 1.0d - (double) city.population / capacity;
+            int gain;
+            if (room <= 0.0d) {
+                gain = 0;
+            } else {
+                gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
+                        * city.happiness / 100.0d * room);
+            }
             city.population += Math.max(0, gain);
         } else {
             int loss = Math.max(1, city.population / SimRules.FAMINE_DIVISOR);
             city.population = Math.max(1, city.population - loss);
+        }
+
+        // --- 超承载回流：旧存档 / 战斗 / 分城后的存量每天回落一点
+        if (city.population > capacity) {
+            int over = city.population - capacity;
+            int back = Math.max(1, (int) Math.ceil(over * SimRules.OVERCAPACITY_SHRINK));
+            city.population = Math.max(1, city.population - back);
+        }
+
+        // --- 粮库上限：最多存这么多天的口粮（population 用更新后的当日值；food 仍可为负）
+        long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
+        if (city.food > foodLimit) {
+            city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
         }
 
         // --- 幸福
