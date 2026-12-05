@@ -40,7 +40,6 @@ import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
-import com.yumo233.worldbox.client.sprite.SpriteMath.CityIcon;
 import com.yumo233.worldbox.client.sprite.SpriteMath.CityLod;
 import com.yumo233.worldbox.client.sprite.SpriteMath.HousePlacement;
 import com.yumo233.worldbox.client.ui.SimClientState;
@@ -101,15 +100,16 @@ public final class FarSpriteRenderer {
     public static final String SAMPLER = "SpriteMap";
 
     /** 三张贴图各一批：同一批里顶点共用一次 draw call。 */
-    private static final SpriteBatch CASTLES = new SpriteBatch("城堡", SpriteAssets.CASTLE);
+    // 城堡那张图不再画：「城图标」这一档在原版里根本不存在（官方截图 + 视频里主画面零次出现），
+    // 远景城现在统一是「一堆小房子」。贴图文件留着（工单里城堡精灵还在，将来城墙做细化时会用到）。
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
     private static final SpriteBatch TREES = new SpriteBatch("树", SpriteAssets.TREE);
 
     /** 每座城上一次的画法（滞回记忆，按城 id）。 */
     private static final Map<Integer, CityLod> LOD_BY_CITY = new HashMap<>();
 
-    /** 每座城图标这一档的世界宽度（格，已吸附到 1.15 倍档位）；散房城不在表里。 */
-    private static final Map<Integer, Float> ICON_BLOCKS_BY_CITY = new HashMap<>();
+    /** 每座城房子的屏幕兜底宽度（格，已吸附到 1.15 倍档位；等于「这城房子的世界宽度下限」）。 */
+    private static final Map<Integer, Float> HOUSE_BLOCKS_BY_CITY = new HashMap<>();
 
     /** 树网格是按哪一版高度图建的。 */
     private static long treeStamp = Long.MIN_VALUE;
@@ -117,7 +117,8 @@ public final class FarSpriteRenderer {
     private static long cityStamp = Long.MIN_VALUE;
 
     private static int lastTreeQuads;
-    private static int lastIconCount;
+    private static int lastPileQuads;
+    private static int lastPileCities;
     private static int lastHouseQuads;
 
     /** 日志节流：{@code -Dworldbox.sprites.log=true} 时每 5 秒打一行读数（G58 的计时器证据）。 */
@@ -137,8 +138,8 @@ public final class FarSpriteRenderer {
     public static final String PROP_LIFT = "worldbox.sprites.lift";
     /** 最小屏幕像素，默认 {@link SpriteMath#MIN_PIXELS}。 */
     public static final String PROP_MIN_PX = "worldbox.sprites.minpx";
-    /** 图标最小屏幕直径（像素），默认城堡 20 / 房子 14，见 {@link SpriteMath#iconWorldBlocks}。 */
-    public static final String PROP_ICON_PX = "worldbox.sprites.iconpx";
+    /** 房子精灵最小屏幕直径（像素），默认 {@link SpriteMath#MIN_HOUSE_SCREEN_PX}（24）。 */
+    public static final String PROP_HOUSE_PX = "worldbox.sprites.housepx";
     /** 关掉深度测试：{@code -Dworldbox.sprites.nodepth=true}。 */
     public static final String PROP_NO_DEPTH = "worldbox.sprites.nodepth";
 
@@ -210,24 +211,22 @@ public final class FarSpriteRenderer {
     }
 
     /**
-     * 图标的最小屏幕直径（像素）：城堡 / 房子各有默认值，排查时可被 {@code -Dworldbox.sprites.iconpx} 统一改。
+     * 房子精灵的最小屏幕直径（像素）：默认 {@link SpriteMath#MIN_HOUSE_SCREEN_PX}，
+     * 排查时可被 {@code -Dworldbox.sprites.housepx} 改。
      *
-     * <p>「图标不能小到认不出是座城」这条要求写在这里而不是工单的 LOD 阈值里：阈值管的是
-     * 「画图标还是撒房子」，这里管的是「图标本身多大」。</p>
+     * <p>「远处的城看着像一堆建筑、而不是几个小点」这条要求落在这里：每栋房子的世界宽度按距离抬到
+     * 屏幕上至少这么大（见 {@link SpriteMath#minScreenBlocks}）。</p>
      */
-    static float minIconScreenPx(SpriteMath.CityIcon icon) {
-        float fallback = icon == SpriteMath.CityIcon.CASTLE
-                ? SpriteMath.MIN_ICON_SCREEN_PX_CASTLE
-                : SpriteMath.MIN_ICON_SCREEN_PX_HOUSE;
-        String raw = System.getProperty(PROP_ICON_PX);
+    static float minHouseScreenPx() {
+        String raw = System.getProperty(PROP_HOUSE_PX);
         if (raw == null) {
-            return fallback;
+            return SpriteMath.MIN_HOUSE_SCREEN_PX;
         }
         try {
             float parsed = Float.parseFloat(raw);
-            return parsed > 0.0f ? parsed : fallback;
+            return parsed > 0.0f ? parsed : SpriteMath.MIN_HOUSE_SCREEN_PX;
         } catch (NumberFormatException e) {
-            return fallback;
+            return SpriteMath.MIN_HOUSE_SCREEN_PX;
         }
     }
 
@@ -253,14 +252,14 @@ public final class FarSpriteRenderer {
 
     /** 世界卸载：把显存里的三批网格放掉，滞回记忆清空。 */
     public static void reset() {
-        CASTLES.release();
         HOUSES.release();
         TREES.release();
         LOD_BY_CITY.clear();
         treeStamp = Long.MIN_VALUE;
         cityStamp = Long.MIN_VALUE;
         lastTreeQuads = 0;
-        lastIconCount = 0;
+        lastPileQuads = 0;
+        lastPileCities = 0;
         lastHouseQuads = 0;
         loggedFirstFrame = false;
         lastStatsLogMillis = 0L;
@@ -326,7 +325,7 @@ public final class FarSpriteRenderer {
         updateTrees(map);
         updateCities(map, cameraPos, pixelsPerBlock);
 
-        if (CASTLES.quads == 0 && HOUSES.quads == 0 && TREES.quads == 0) {
+        if (HOUSES.quads == 0 && TREES.quads == 0) {
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
             return;
@@ -341,9 +340,9 @@ public final class FarSpriteRenderer {
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
         FarDebugStats.spriteHasMesh = true;
-        FarDebugStats.spriteQuads = CASTLES.quads + HOUSES.quads + TREES.quads;
+        FarDebugStats.spriteQuads = HOUSES.quads + TREES.quads;
         FarDebugStats.spriteTreeQuads = TREES.quads;
-        FarDebugStats.spriteIconQuads = CASTLES.quads + Math.max(0, lastIconCount - CASTLES.quads);
+        FarDebugStats.spriteIconQuads = lastPileQuads;
         FarDebugStats.spriteHouseQuads = lastHouseQuads;
         FarDebugStats.spriteCityCount = LOD_BY_CITY.size();
         FarDebugStats.spriteOverview = overview;
@@ -466,10 +465,11 @@ public final class FarSpriteRenderer {
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
         float lift = lift();
+        float minScreenPx = minHouseScreenPx();
 
-        // 1) 逐城算 LOD（滞回记忆就地更新）
+        // 1) 逐城算 LOD + 房子的屏幕兜底宽度（滞回记忆就地更新）
         // 距离要用真正的三维距离（含相机高度）：俯瞰时机位在几百格高空，只按水平距离算会把城算得比实际
-        // 大好几倍，永远落在「散房」那侧，图标一次都不出。
+        // 大好几倍，永远落在「散房」那侧。
         Set<Integer> seen = new HashSet<>();
         StringBuilder lodNote = Boolean.getBoolean(PROP_LOG) ? new StringBuilder() : null;
         for (SimSnapshot.CityInfo city : cities) {
@@ -480,35 +480,23 @@ public final class FarSpriteRenderer {
             double diameterPx = SpriteMath.projectedDiameterPx(
                     Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
             CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
-            // 图标态的世界宽度按距离抬到「屏幕上至少 minIconScreenPx」：LOD 阈值拿疆域直径（80 格）判，
-            // 图标却只画 20 格宽，不抬的话俯瞰全盘时城堡只剩 6~12 px，认不出是座城。
-            float iconBlocks = 0.0f;
-            String iconNote = "";
-            if (lod == CityLod.ICON) {
-                SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
-                int capitalId = polity == null ? -1 : polity.capitalCityId();
-                CityIcon icon = SpriteMath.cityIcon(city.id(), capitalId, city.tier());
-                SpriteAssets asset = icon == CityIcon.CASTLE ? SpriteAssets.CASTLE : SpriteAssets.HOUSE;
-                iconBlocks = SpriteMath.iconWorldBlocks(distance, pixelsPerBlock,
-                        minIconScreenPx(icon), asset.iconBlocks(),
-                        ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
-                ICON_BLOCKS_BY_CITY.put(city.id(), iconBlocks);
-                iconNote = String.format(Locale.ROOT, "（图标 %.1f 格 → 屏幕 %.1f px）",
-                        iconBlocks, SpriteMath.projectedDiameterPx(iconBlocks, distance, pixelsPerBlock));
-            } else {
-                ICON_BLOCKS_BY_CITY.remove(city.id());
-            }
+            // 每栋房子的世界宽度按距离抬到「屏幕上至少 minScreenPx」：原版远景没有城图标，城拉远就是
+            // 房子变小；不兜底的话 800 格外每栋房子只有 1~3 px，整座城什么都看不见。
+            float floorBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx,
+                    SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
+            HOUSE_BLOCKS_BY_CITY.put(city.id(), floorBlocks);
             if (lodNote != null && seen.size() < 3) {
                 lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
-                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s%s",
+                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s（房子下限 %.1f 格 → 屏幕 %.1f px）",
                         city.id(), city.territoryRadius(), distance, diameterPx,
-                        lod == CityLod.ICON ? "图标" : "散房", iconNote));
+                        lod == CityLod.PILE ? "小房子堆" : "散房", floorBlocks,
+                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock)));
             }
             LOD_BY_CITY.put(city.id(), lod);
             seen.add(city.id());
         }
         LOD_BY_CITY.keySet().retainAll(seen);
-        ICON_BLOCKS_BY_CITY.keySet().retainAll(seen);
+        HOUSE_BLOCKS_BY_CITY.keySet().retainAll(seen);
 
         // 2) 这一套城 + 各自画法 + 高度图版本 → 一个 long；没变就不重建
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + cities.size());
@@ -519,21 +507,19 @@ public final class FarSpriteRenderer {
                     ^ (city.x() * 131L + city.z())
                     ^ (city.tier() * 8191L + city.population())
                     ^ (city.territoryRadius() * 4099L + (lod == null ? 0 : lod.ordinal() + 1))
-                    // 图标档位（1.15 倍吸附后的世界宽度）也进 stamp：只有跨档才重建，
-                    // 不吸附的话这里每帧都是新值，顶点就得每帧重建（G58）。
-                    + (lod == CityLod.ICON
-                            ? Float.floatToIntBits(ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f))
-                            : 0L));
+                    // 房子的屏幕兜底档位也进 stamp：只有跨档才重建，不吸附的话这里每帧都是新值，
+                    // 顶点就得每帧重建（G58）。
+                    + Float.floatToIntBits(HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f)));
         }
         if (stamp == cityStamp) {
             return;
         }
         cityStamp = stamp;
 
-        // 3) 重建
-        Builder castles = new Builder();
+        // 3) 重建：远城画「一坨小房子」（3–5 栋挤在城心），近城照旧撒房子
         Builder houses = new Builder();
-        int icons = 0;
+        int pileCities = 0;
+        int pileQuads = 0;
         for (SimSnapshot.CityInfo city : cities) {
             CityLod lod = LOD_BY_CITY.get(city.id());
             if (lod == null) {
@@ -545,38 +531,39 @@ public final class FarSpriteRenderer {
             if (groundY < 0) {
                 continue;
             }
-            if (lod == CityLod.ICON) {
-                SimSnapshot.PolityInfo polity = snapshot.polity(city.polityId());
-                int capitalId = polity == null ? -1 : polity.capitalCityId();
-                CityIcon icon = SpriteMath.cityIcon(city.id(), capitalId, city.tier());
-                SpriteAssets asset = icon == CityIcon.CASTLE ? SpriteAssets.CASTLE : SpriteAssets.HOUSE;
-                // 世界宽度用第 1 步算好、已吸附到 1.15 倍档位的值（远距离会被抬高到屏幕上够看的大小）。
-                float blocks = ICON_BLOCKS_BY_CITY.getOrDefault(city.id(), asset.iconBlocks());
-                // 图标：底边中点钉在城中心，往相机反方向铺开（图内远 = 远离相机）
-                (icon == CityIcon.CASTLE ? castles : houses)
-                        .icon(cx, groundY + lift, cz, blocks, 0);
-                icons++;
-            } else {
-                for (HousePlacement house : SpriteMath.scatterHouses(
-                        city.id(), city.tier(), city.population(), city.territoryRadius())) {
-                    float wx = cx + house.dx();
-                    float wz = cz + house.dz();
-                    int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
-                    if (houseGroundY < 0) {
-                        houseGroundY = groundY;
-                    }
-                    houses.centered(wx, houseGroundY + lift, wz, house.blocks(), house.quarterTurns());
+            float floorBlocks = HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), (float) SpriteMath.HOUSE_MIN_BLOCKS);
+            List<HousePlacement> placements = lod == CityLod.PILE
+                    ? SpriteMath.pileHouses(city.id(), city.territoryRadius())
+                    : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
+            int before = houses.quads;
+            for (HousePlacement house : placements) {
+                // 兜底把房子抬大以后，原来 ≤12 格的撒点半径相对房子就太小了（几栋会叠成一坨），
+                // 所以撒点半径跟着放大（最多 3 倍），但整堆仍留在疆域内——远看是「一堆房子」。
+                float spreadCap = Math.max(1.0f, city.territoryRadius() * 0.075f);
+                float spread = Math.min(Math.min(3.0f, floorBlocks / (float) SpriteMath.HOUSE_MIN_BLOCKS), spreadCap);
+                float wx = cx + house.dx() * spread;
+                float wz = cz + house.dz() * spread;
+                int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
+                if (houseGroundY < 0) {
+                    houseGroundY = groundY;
                 }
+                // 屏幕兜底：自己那档（4–8 格）和整城房子的下限取大者，远看就是一排能认出来的房子。
+                float blocks = Math.max(house.blocks(), floorBlocks);
+                houses.centered(wx, houseGroundY + lift, wz, blocks, house.quarterTurns());
+            }
+            if (lod == CityLod.PILE) {
+                pileCities++;
+                pileQuads += houses.quads - before;
             }
         }
-        int castleQuads = castles.quads;
-        int houseQuads = houses.quads;
-        CASTLES.upload(castles);
+        int houseQuads = houses.quads - pileQuads;
         HOUSES.upload(houses);
-        lastIconCount = icons;
+        lastPileQuads = pileQuads;
+        lastPileCities = pileCities;
         lastHouseQuads = houseQuads;
         FarDebugStats.spriteRebuilds++;
-        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（图标 {} / 散房 {}）{}", cities.size(), icons, houseQuads,
+        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（小房子堆 {} 座 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
+                cities.size(), pileCities, pileQuads, LOD_BY_CITY.size() - pileCities, houseQuads,
                 lodNote == null || lodNote.isEmpty() ? "" : "｜" + lodNote);
     }
 
@@ -613,7 +600,6 @@ public final class FarSpriteRenderer {
 
             TREES.draw(modelView, projection, shader);
             HOUSES.draw(modelView, projection, shader);
-            CASTLES.draw(modelView, projection, shader);
         } finally {
             int glErrorAfter = GL11.glGetError();
             if (noDepth) {
@@ -660,7 +646,7 @@ public final class FarSpriteRenderer {
         }
         LOGGER.info("[worldbox] 精灵诊断 ── 探针 {} / 抬升 {} / 最小像素 {} / 近景线 {} / 关深度 {}；"
                         + "格式 {}（{} 字节，锚点元素 {}/{}）；相机 ({}, {}, {}) 每格 {} px；第一棵树 {}；GL 错误 {}→{}；"
-                        + "三批 {} / {} / {} 个四边形，贴图 id {} / {} / {}",
+                        + "两批 {} / {} 个四边形，贴图 id {} / {}",
                 probe, lift(), minPixels(), radius, Boolean.getBoolean(PROP_NO_DEPTH),
                 SpriteFormat.FORMAT, SpriteFormat.STRIDE,
                 SpriteFormat.ELEMENT_ANCHOR.index(), SpriteFormat.ELEMENT_ANCHOR.toString(),
@@ -669,8 +655,8 @@ public final class FarSpriteRenderer {
                 String.format(Locale.ROOT, "%.1f", cameraPos.z),
                 String.format(Locale.ROOT, "%.1f", pixelsPerBlock), projected,
                 glErrorBefore, glErrorAfter,
-                TREES.quads, HOUSES.quads, CASTLES.quads,
-                TREES.textureIdString(), HOUSES.textureIdString(), CASTLES.textureIdString());
+                TREES.quads, HOUSES.quads,
+                TREES.textureIdString(), HOUSES.textureIdString());
     }
 
     // ------------------------------------------------------------ 一批网格

@@ -2080,3 +2080,69 @@ build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
   - **1024 档**：`All 32 required tests passed`；真实落点 `[[760,584],[32,32],[24,1000]]`（两两距离 845 / 914 / 968），
     人口 `[192,62,127]`；TENSION 第 **185** 天（1 vs 3），WAR 第 **200** 天（1 vs 3），
     出兵 第 **230** 天（王国 1 → 城 62，54 兵），宣战时 89 城，跑完 91 城。
+
+## M6 返工（图标最小屏幕尺寸，2026-12-05）
+
+### 为什么返工
+
+`sprites-overview-1.png`（512.5 900 512.5，1024 盘面 20 城）里城堡图标在屏幕上只有 6 px，
+放大 8 倍就是个蓝灰斑点，俯瞰全盘认不出是座城 ——「远景俯瞰能看见一座座城」这条不成立。
+
+根因在 LOD 判据和绘制宽度用的不是同一个量：`cityLod` 判的是**疆域直径**（`territoryRadius * 2` = 80 格）
+投影到 48 px，画的时候用的却是城堡自己 **20 格**宽 → 阈值边界处城堡只有 20/80 = 1/4，
+48 × 1/4 = 12 px，再远就掉到 6~7 px。
+
+### 改法：图标按屏幕像素兜底 + 1.15 倍档位量化
+
+```java
+// SpriteMath.iconWorldBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks)
+wanted = minScreenPx / pixelsPerBlock * distance;     // 屏幕上至少 minScreenPx 需要多宽
+iconWorld = max(base, 向上取档(wanted, base * 1.15^k))
+```
+
+- `MIN_ICON_SCREEN_PX_CASTLE = 20` / `MIN_ICON_SCREEN_PX_HOUSE = 14`，基数仍是工单的 20 / 10 格（下限，贴近时不许更小）。
+- `distance` 用 `updateCities` 里已经算好的**三维**距离（上一轮修掉过退回水平距离的 bug，这里没再退）。
+- 量化：`ICON_TIER_RATIO = 1.15`，档位值进 `cityStamp`（`Float.floatToIntBits(iconBlocks)`），
+  只有跨档才重建顶点；不量化的话 iconWorld 每帧随距离连续变，stamp 每帧都新，G58 的 3 ms 直接超。
+- 迟滞：`ICON_STICKY_RATIO = 1.15 × 1.1 = 1.265`，上一次的档位兜住 `wanted ∈ (previous/1.265, previous]`。
+  纯量化在档位下沿附近，距离抖 5% 就会翻档（单测第一版就撞上了：830 格处 wanted 只比下沿高 4.6%，
+  −5% 直接翻到下一档 46.26）——加 10% 粘滞后 ±5% 绝对不动。
+- 排查口：`-Dworldbox.sprites.iconpx=<px>`（城堡/房子统一覆盖；`<=0` 或非数字退回默认）。
+
+### 单测（`SpriteMathTest`，新增 3 条）
+
+```
+$ ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteMathTest" --rerun-tasks --console=plain
+SpriteMathTest > iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild() PASSED
+SpriteMathTest > iconGrowsWithDistanceToTheQuantizedTier() PASSED
+SpriteMathTest > iconKeepsBaseSizeUpClose() PASSED
+SpriteMathTest > lodThresholdsMatchSpec() PASSED
+SpriteMathTest > lodHysteresisHoldsPreviousInsideBand() PASSED
+SpriteMathTest > pixelsPerBlockMatchesPerspectiveProjection() PASSED
+SpriteMathTest > capitalAndHighTierUseCastle() PASSED
+SpriteMathTest > houseCountGrowsWithTierAndPopulation() PASSED
+SpriteMathTest > houseScatterIsDeterministicAndCitySpecific() PASSED
+SpriteMathTest > houseCountCappedAndInsideRadius() PASSED
+SpriteMathTest > treesOnlyOnForestAndDeterministic() PASSED
+SpriteMathTest > treeSizesStayInRange() PASSED
+BUILD SUCCESSFUL in 6s
+```
+
+| 用例 | 钉住什么 | 实测 |
+| --- | --- | --- |
+| `iconKeepsBaseSizeUpClose` | 1 格处返回 20 / 10 格（不被抬大、也不比工单小）；50 格处城堡投 120 px ≫ 20 px 兜底，同样不抬 | 20.0000 / 10.0000 / 20.0000 |
+| `iconGrowsWithDistanceToTheQuantizedTier` | 830 格：返回值 ≥ 连续解、是 `20 × 1.15^k` 档位、且上一档吃不饱；屏幕尺寸 ≥ 20 px | 830 格 → wanted 48.43 格 → 档位 53.2004 格（k=7）→ 屏幕 21.97 px；上一档 46.26 < 48.43 |
+| `iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild` | 单测先取 830 格档位 53.2004，再 ±5%（788.5 / 871.5）都原样返回；距离翻倍必须换档；从高檔位往回抖 5% 也不掉档 | 830→53.2004；+5% 与 −5% 都返回 53.2004（差 0.0）；1660 格 → 107.005（屏幕 22.09 px）；1660 格的 −5% 仍 107.005 |
+
+`PPB = SpriteMath.pixelsPerBlock(480, 70°) = 342.7555`（480 高屏、垂直 70° 视场）。日志里的
+「每格 301.7 px」是另一组屏参（640 高 + 另一档 FOV）下的读数，别拿它反推这个单测。
+
+### 全量单测
+
+```
+$ ./gradlew test --rerun-tasks --console=plain
+BUILD SUCCESSFUL in 17s
+JUnit tests 196 failures 0
+```
+
+196 = 合并 master（M6b）后的 182 + 本次新增 3 + master 新增 11。之前记的 182 条是合并前 master 的数。

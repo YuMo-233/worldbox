@@ -48,7 +48,7 @@ public enum SpriteAssets {
         return pixelSize;
     }
 
-    /** 作为城图标时的世界宽度（格）。 */
+    /** 作为城图标时的世界宽度（格）；城图标这一档已废弃，现在只当房子的下限基数用。 */
     public float iconBlocks() {
         return iconBlocks;
     }

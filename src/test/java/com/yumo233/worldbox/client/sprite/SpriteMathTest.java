@@ -11,7 +11,6 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.worldbox.client.sprite.SpriteMath.CityIcon;
 import com.yumo233.worldbox.client.sprite.SpriteMath.CityLod;
 import com.yumo233.worldbox.client.sprite.SpriteMath.HousePlacement;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
@@ -23,28 +22,22 @@ class SpriteMathTest {
 
     @Test
     void lodThresholdsMatchSpec() {
-        assertEquals(CityLod.ICON, SpriteMath.cityLod(43.0, null), "43px 应画城图标");
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(43.0, null), "43px 应画小房子堆");
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(53.0, null), "53px 应撒房子");
-        assertEquals(CityLod.ICON, SpriteMath.cityLod(47.9, null));
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(47.9, null));
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(48.1, null));
     }
 
     @Test
     void lodHysteresisHoldsPreviousInsideBand() {
         // 48±10% = 43.2..52.8：带内保持上次。
-        assertEquals(CityLod.ICON, SpriteMath.cityLod(50.0, CityLod.ICON));
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(50.0, CityLod.PILE));
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(45.0, CityLod.SCATTER));
         // 明确越过另一沿才切。
-        assertEquals(CityLod.SCATTER, SpriteMath.cityLod(53.0, CityLod.ICON));
-        assertEquals(CityLod.ICON, SpriteMath.cityLod(43.0, CityLod.SCATTER));
+        assertEquals(CityLod.SCATTER, SpriteMath.cityLod(53.0, CityLod.PILE));
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(43.0, CityLod.SCATTER));
     }
 
-    @Test
-    void capitalAndHighTierUseCastle() {
-        assertEquals(CityIcon.CASTLE, SpriteMath.cityIcon(7, 7, 1), "首都用城堡");
-        assertEquals(CityIcon.CASTLE, SpriteMath.cityIcon(9, 7, 3), "tier3 用城堡");
-        assertEquals(CityIcon.HOUSE, SpriteMath.cityIcon(9, 7, 2), "非首都 tier2 用房子");
-    }
 
     // ------------------------------------------------------------ G54
 
@@ -144,51 +137,83 @@ class SpriteMathTest {
         assertEquals(Set.of(4, 5, 6), sizes, "4/5/6 三档都要出现");
     }
 
-    // ------------------------------------------------------------ 返工：图标最小屏幕尺寸
+    // ------------------------------------------------------------ 返工：房子的屏幕最小尺寸 + 小房子堆
 
-    /** 真实的「距离 1 格处像素焦距」（480 px 高、70° 垂直视场）——GATES.md 里那个 301.7 px。 */
+    /** 真实的「距离 1 格处像素焦距」（480 px 高、70° 垂直视场）。 */
     private static final float PPB = SpriteMath.pixelsPerBlock(480.0f, (float) Math.toRadians(70.0));
 
     @Test
-    void iconKeepsBaseSizeUpClose() {
-        // 近距离：屏幕上本来就够大，不许被抬大，也不许比工单的 20 / 10 格更小。
-        assertEquals(20.0f, SpriteMath.iconWorldBlocks(1.0, PPB, 20.0f, 20.0f), 1.0E-4f, "城堡近景应保持 20 格");
-        assertEquals(10.0f, SpriteMath.iconWorldBlocks(1.0, PPB, 14.0f, 10.0f), 1.0E-4f, "房子近景应保持 10 格");
-        assertEquals(20.0f, SpriteMath.iconWorldBlocks(50.0, PPB, 20.0f, 20.0f), 1.0E-4f,
-                "50 格处城堡只投 120 px，比 20 px 兜底大得多，不该被抬");
+    void minScreenBlocksKeepsBaseSizeUpClose() {
+        // 近距离：屏幕上本来就够大，不许被抬大，也不许比房子的基准尺寸更小。
+        assertEquals(4.0f, SpriteMath.minScreenBlocks(1.0, PPB, 24.0f, 4.0f), 1.0E-4f, "1 格处应保持 4 格");
+        assertEquals(4.0f, SpriteMath.minScreenBlocks(50.0, PPB, 24.0f, 4.0f), 1.0E-4f,
+                "50 格处 4 格宽的房子投 27 px，已经超过 24 px 兜底，不该被抬");
     }
 
     @Test
-    void iconGrowsWithDistanceToTheQuantizedTier() {
+    void minScreenBlocksGrowsWithDistanceToTheQuantizedTier() {
         double distance = 830.0;
-        float blocks = SpriteMath.iconWorldBlocks(distance, PPB, 20.0f, 20.0f);
-        double wanted = 20.0 / PPB * distance;
+        float blocks = SpriteMath.minScreenBlocks(distance, PPB, 24.0f, 4.0f);
+        double wanted = 24.0 / PPB * distance;
         assertTrue(blocks >= wanted, "返回值必须不小于连续解：" + blocks + " < " + wanted);
-        assertTrue(blocks >= 20.0f, "不许比工单基准小");
-        // 是 20 * 1.15^k 的档位，且是「向上取到的第一档」。
-        double k = Math.round(Math.log(blocks / 20.0) / Math.log(SpriteMath.ICON_TIER_RATIO));
-        assertEquals(blocks, 20.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k), 1.0E-3, "必须是 1.15 倍档位");
-        assertTrue(20.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k - 1) < wanted,
+        assertTrue(blocks >= 4.0f, "不许比基准小");
+        // 是 4 * 1.15^k 的档位，且是「向上取到的第一档」。
+        double k = Math.round(Math.log(blocks / 4.0) / Math.log(SpriteMath.ICON_TIER_RATIO));
+        assertEquals(blocks, 4.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k), 1.0E-3, "必须是 1.15 倍档位");
+        assertTrue(4.0 * StrictMath.pow(SpriteMath.ICON_TIER_RATIO, k - 1) < wanted,
                 "上一档应当还满足不了需求，否则就该停在上一档");
         double onScreen = SpriteMath.projectedDiameterPx(blocks, distance, PPB);
-        assertTrue(onScreen >= 20.0 * 0.999, "屏幕上至少 20 px，实际 " + onScreen);
+        assertTrue(onScreen >= 24.0 * 0.999, "屏幕上至少 24 px，实际 " + onScreen);
     }
 
     @Test
-    void iconSizeIsQuantizedSoDistanceJitterDoesNotRebuild() {
+    void minScreenBlocksIsQuantizedSoDistanceJitterDoesNotRebuild() {
         double distance = 830.0;
-        float center = SpriteMath.iconWorldBlocks(distance, PPB, 20.0f, 20.0f);
+        float center = SpriteMath.minScreenBlocks(distance, PPB, 24.0f, 4.0f);
         // 先在 center 这一档上「记住」它，然后距离抖 ±5%：带内必须原样返回，不许翻档。
-        assertEquals(center, SpriteMath.iconWorldBlocks(distance * 1.05, PPB, 20.0f, 20.0f, center), 0.0f,
+        assertEquals(center, SpriteMath.minScreenBlocks(distance * 1.05, PPB, 24.0f, 4.0f, center), 0.0f,
                 "距离 +5% 不许跨档（跨档就每帧重建）");
-        assertEquals(center, SpriteMath.iconWorldBlocks(distance * 0.95, PPB, 20.0f, 20.0f, center), 0.0f,
+        assertEquals(center, SpriteMath.minScreenBlocks(distance * 0.95, PPB, 24.0f, 4.0f, center), 0.0f,
                 "距离 -5% 不许跨档");
         // 跨到下一档才算数：距离翻倍必须真的换了档位。
-        assertTrue(SpriteMath.iconWorldBlocks(distance * 2.0, PPB, 20.0f, 20.0f, center) > center * 1.15f * 0.99f,
+        assertTrue(SpriteMath.minScreenBlocks(distance * 2.0, PPB, 24.0f, 4.0f, center) > center * 1.15f * 0.99f,
                 "距离翻倍应该抬到更高的档位");
         // 反过来也稳：从更高的档位回看，往回 5% 同样不许掉档。
-        float far = SpriteMath.iconWorldBlocks(distance * 2.0, PPB, 20.0f, 20.0f, center);
-        assertEquals(far, SpriteMath.iconWorldBlocks(distance * 2.0 * 0.95, PPB, 20.0f, 20.0f, far), 0.0f,
+        float far = SpriteMath.minScreenBlocks(distance * 2.0, PPB, 24.0f, 4.0f, center);
+        assertEquals(far, SpriteMath.minScreenBlocks(distance * 2.0 * 0.95, PPB, 24.0f, 4.0f, far), 0.0f,
                 "从高档位往回抖 5% 也不许掉档");
+    }
+
+    @Test
+    void pileHouseCountIsThreeToFiveAndDeterministic() {
+        Set<Integer> seen = new HashSet<>();
+        for (int cityId = 0; cityId < 200; cityId++) {
+            int count = SpriteMath.pileHouseCount(cityId);
+            seen.add(count);
+            assertTrue(count >= SpriteMath.PILE_MIN_HOUSES && count <= SpriteMath.PILE_MAX_HOUSES,
+                    "城 " + cityId + " 的小房子堆越界：" + count);
+            assertEquals(count, SpriteMath.pileHouseCount(cityId), "同一座城每帧必须一样（不许闪）");
+        }
+        assertEquals(Set.of(3, 4, 5), seen, "3/4/5 三档都要出现");
+    }
+
+    @Test
+    void pileHousesClusterNearCentreAndNeverOverlap() {
+        for (int cityId = 0; cityId < 50; cityId++) {
+            List<HousePlacement> pile = SpriteMath.pileHouses(cityId, 40);
+            assertEquals(SpriteMath.pileHouseCount(cityId), pile.size(), "栋数必须跟 pileHouseCount 一致");
+            assertEquals(pile, SpriteMath.pileHouses(cityId, 40), "同一座城同一套位置（不许重撒）");
+            for (HousePlacement house : pile) {
+                double r = Math.hypot(house.dx(), house.dz());
+                assertTrue(r <= 12.0 + 1.0E-3, "城 " + cityId + " 的房子离城心 " + r + " 格，太散了");
+            }
+            for (int i = 0; i < pile.size(); i++) {
+                for (int j = i + 1; j < pile.size(); j++) {
+                    double gap = Math.hypot(pile.get(i).dx() - pile.get(j).dx(),
+                            pile.get(i).dz() - pile.get(j).dz());
+                    assertTrue(gap >= 2.0 - 1.0E-3, "城 " + cityId + " 的两栋房子挤在一起：" + gap + " 格");
+                }
+            }
+        }
     }
 }

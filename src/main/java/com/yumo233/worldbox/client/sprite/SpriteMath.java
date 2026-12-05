@@ -36,23 +36,25 @@ public final class SpriteMath {
     /** 屏幕投影小于这么多像素的精灵不画（工单 §5）。 */
     public static final float MIN_PIXELS = 2.0f;
     /**
-     * 城图标在屏幕上的最小直径（像素）：城堡 20、房子 14。
+     * 房子精灵在屏幕上的最小直径（像素）：24。
      *
-     * <p>LOD 阈值 48 px 是拿疆域直径（80 格）算的，图标却只画 20 格宽 —— 于是图标态下城堡在屏幕上
-     * 只有 12 px 上下，俯瞰全盘时根本认不出是座城。这两个兜底值把图标的世界尺寸按距离抬到
-     * 「屏幕上至少这么大」，见 {@link #iconWorldBlocks}。</p>
+     * <p>原版远景没有「城图标」这一档（15 张官方截图 + 236 帧视频里主画面零次出现图标），城市拉远就是
+     * 房子变小，再远整片不画。所以远城画「一坨小房子」，每栋都按距离把世界尺寸抬到屏幕上至少 24 px，
+     * 见 {@link #minScreenBlocks}。</p>
      */
-    public static final float MIN_ICON_SCREEN_PX_CASTLE = 20.0f;
-    public static final float MIN_ICON_SCREEN_PX_HOUSE = 14.0f;
+    public static final float MIN_HOUSE_SCREEN_PX = 24.0f;
+    /** 小房子堆的栋数范围（城 LOD 在 PILE 时）。 */
+    public static final int PILE_MIN_HOUSES = 3;
+    public static final int PILE_MAX_HOUSES = 5;
     /**
-     * 图标世界尺寸的档位倍率：{@code iconWorld = base * 1.15^k}。
+     * 屏幕兜底尺寸的档位倍率：{@code blocks = base * 1.15^k}。
      *
-     * <p>不量化的话 iconWorld 每帧随 distance 连续变，stamp 每帧都变、顶点每帧重建，G58 的 3 ms 直接超。
+     * <p>不量化的话尺寸每帧随 distance 连续变，stamp 每帧都变、顶点每帧重建，G58 的 3 ms 直接超。
      * 吸附到档位后只有跨档才重建。</p>
      */
     public static final double ICON_TIER_RATIO = 1.15;
     /**
-     * 图标档位的「粘滞」倍率：往回走要跨过这么远才降档，往远走一超就升档。
+     * 屏幕兜底尺寸档位的「粘滞」倍率：往回走要跨过这么远才降档，往远走一超就升档。
      *
      * <p>比 {@link #ICON_TIER_RATIO} 再宽 10%，是为了让相机距离抖 ±5% 时档位绝对不动
      * （只宽 1.15 的话，值落在档位下沿附近时 5% 抖动仍会翻档）。</p>
@@ -60,16 +62,10 @@ public final class SpriteMath {
     public static final double ICON_STICKY_RATIO = ICON_TIER_RATIO * 1.1;
     /** 城的两种画法。 */
     public enum CityLod {
-        /** 屏幕投影直径 < 48 px：画一个城图标。 */
-        ICON,
+        /** 屏幕投影直径 < 48 px：画一坨 3–5 栋小房子（原版的远景城就是这个观感，没有单独图标）。 */
+        PILE,
         /** ≥ 48 px：在城建范围内撒房子精灵。 */
         SCATTER
-    }
-
-    /** 城图标用哪张图。 */
-    public enum CityIcon {
-        CASTLE,
-        HOUSE
     }
 
     /** 一栋散房：相对城中心的偏移（格）、边长（格）、绕竖轴旋转的 90° 份数。 */
@@ -135,43 +131,98 @@ public final class SpriteMath {
     // ------------------------------------------------------------ 城 LOD（G53）
 
     /**
-     * 城 LOD 判定（带迟滞）：直径 < 48→图标、≥ 48→散房；落在 48±10% 带里保持上次。
+     * 城 LOD 判定（带迟滞）：直径 < 48→小房子堆、≥ 48→散房；落在 48±10% 带里保持上次。
      *
      * @param diameterPx 城的屏幕投影直径（像素）
      * @param previous   上一次的画法；{@code null} = 第一次判定
      */
     public static CityLod cityLod(double diameterPx, CityLod previous) {
         if (previous == null) {
-            return diameterPx < ICON_THRESHOLD_PX ? CityLod.ICON : CityLod.SCATTER;
+            return diameterPx < ICON_THRESHOLD_PX ? CityLod.PILE : CityLod.SCATTER;
         }
         double lower = ICON_THRESHOLD_PX * (1.0 - ICON_HYSTERESIS); // 43.2
         double upper = ICON_THRESHOLD_PX * (1.0 + ICON_HYSTERESIS); // 52.8
-        if (previous == CityLod.ICON) {
-            // 只有明确超过上沿才切散房；43~52.8 都继续画图标。
-            return diameterPx > upper ? CityLod.SCATTER : CityLod.ICON;
+        if (previous == CityLod.PILE) {
+            // 只有明确超过上沿才切散房；43~52.8 都继续画小房子堆。
+            return diameterPx > upper ? CityLod.SCATTER : CityLod.PILE;
         }
-        return diameterPx < lower ? CityLod.ICON : CityLod.SCATTER;
-    }
-
-    /** 首都（{@code city.id == polity.capitalCityId}）或 tier≥3 用城堡，其余房子。 */
-    public static CityIcon cityIcon(int cityId, int polityCapitalCityId, int tier) {
-        return (cityId == polityCapitalCityId || tier >= 3) ? CityIcon.CASTLE : CityIcon.HOUSE;
+        return diameterPx < lower ? CityLod.PILE : CityLod.SCATTER;
     }
 
     /**
-     * 图标态的世界宽度（格）：{@code max(base, minScreenPx / pixelsPerBlock * distance)}，向上吸附到
+     * 小房子堆的栋数：3–5 栋，按城 id 定死（同一座城每帧一样，不会闪）。
+     *
+     * <p>原版远景城就是「一坨小房子」，没有单独图标；投影小于 48 px 时用这一坨顶上，
+     * 观感上仍是一堆建筑而不是一个符号。</p>
+     */
+    public static int pileHouseCount(int cityId) {
+        long h = mix64(cityId * 0x9E3779B97F4A7C15L + 0x51ED270BL);
+        return PILE_MIN_HOUSES + (int) Math.floorMod(h >>> 33, (long) (PILE_MAX_HOUSES - PILE_MIN_HOUSES + 1));
+    }
+
+    /**
+     * 小房子堆的落点/尺寸/朝向：3–5 栋紧紧挤在城心周围，按城 id 确定性撒点。
+     *
+     * <p>哈希基值跟 {@link #scatterHouses} 完全一样（{@code mix64(cityId * 0x9E3779B97F4A7C15L + i)}），
+     * 所以 PILE ↔ SCATTER 切换时前几栋房子位置不变，只是簇变密，不会有「重撒一遍」的跳动。
+     * 半径取疆域半径的 0.3 倍并夹在 4–12 格：远了看着散，近了挤成一团。</p>
+     */
+    public static List<HousePlacement> pileHouses(int cityId, int territoryRadius) {
+        int count = pileHouseCount(cityId);
+        double radius = Math.min(12.0, Math.max(4.0, territoryRadius * 0.3));
+        List<HousePlacement> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            long base = mix64(cityId * 0x9E3779B97F4A7C15L + i);
+            HousePlacement placed = null;
+            for (int attempt = 0; attempt < 24; attempt++) {
+                long h = attempt == 0 ? base : mix64(base + attempt * 0x94D049BB133111EBL);
+                double angle = ((h >>> 11) & 0x1FFFFFFFFFFFFFL) * 0x1.0p-53 * Math.PI * 2.0;
+                double radial = ((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L;
+                double r = radius * Math.sqrt(radial);
+                float dx = (float) (Math.cos(angle) * r);
+                float dz = (float) (Math.sin(angle) * r);
+                boolean overlaps = false;
+                for (HousePlacement other : out) {
+                    double ox = dx - other.dx();
+                    double oz = dz - other.dz();
+                    // 堆得比散房紧：间距 2 格就够，允许边缘贴着，看着像连片的房子。
+                    if (ox * ox + oz * oz < 4.0) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (!overlaps) {
+                    int span = HOUSE_MAX_BLOCKS - HOUSE_MIN_BLOCKS + 1;
+                    int blocks = HOUSE_MIN_BLOCKS + (int) Math.floorMod(h >>> 24, (long) span);
+                    placed = new HousePlacement(dx, dz, blocks, (int) (h >>> 62));
+                    break;
+                }
+            }
+            if (placed == null) {
+                long h = mix64(base + 31 * 0x94D049BB133111EBL);
+                double angle = (h >>> 11) * 0x1.0p-53 * Math.PI * 2.0;
+                double r = radius * Math.sqrt(((h >>> 40) & 0xFFFFFFL) / (double) 0x1000000L);
+                placed = new HousePlacement((float) (Math.cos(angle) * r), (float) (Math.sin(angle) * r), 5, 0);
+            }
+            out.add(placed);
+        }
+        return out;
+    }
+
+    /**
+     * 屏幕兜底后的世界宽度（格）：{@code max(base, minScreenPx / pixelsPerBlock * distance)}，向上吸附到
      * {@code base * 1.15^k} 的档位。
      *
      * <p>近距离（屏幕上本来就够大）返回 {@code baseWorldBlocks}，不会比工单的 20 / 10 格更小；
-     * 远距离把图标吹大到屏幕上至少 {@code minScreenPx} 像素，俯瞰全盘时城还能认出来。
+     * 远距离把精灵吹大到屏幕上至少 {@code minScreenPx} 像素，俯瞰全盘时一排小房子还认得出是城。
      * 返回的是档位值，不是连续值——相机静止时同一档位不变，stamp 才稳得住。</p>
      *
      * @param distance        城到相机的三维距离（格）
      * @param pixelsPerBlock  {@link #pixelsPerBlock}（距离 1 格处的像素焦距）
-     * @param minScreenPx     这个图标在屏幕上的最小直径（像素）
-     * @param baseWorldBlocks 工单基准宽度（城堡 20 / 房子 10 格）
+     * @param minScreenPx     这个精灵在屏幕上的最小直径（像素）
+     * @param baseWorldBlocks 基准宽度（房子精灵 10 格）
      */
-    public static float iconWorldBlocks(double distance, float pixelsPerBlock, float minScreenPx, float baseWorldBlocks) {
+    public static float minScreenBlocks(double distance, float pixelsPerBlock, float minScreenPx, float baseWorldBlocks) {
         float base = Math.max(0.5f, baseWorldBlocks);
         float ppb = Math.max(pixelsPerBlock, 1.0E-4f);
         double wanted = (double) Math.max(0.0f, minScreenPx) / ppb * Math.max(distance, 1.0);
@@ -187,7 +238,7 @@ public final class SpriteMath {
     }
 
     /**
-     * 带迟滞的版本：相机原地小幅抖动时图标尺寸不动，只有真正跨过一整档才换。
+     * 带迟滞的版本：相机原地小幅抖动时尺寸不动，只有真正跨过一整档才换。
      *
      * <p>纯量化（上一版）有个边界问题：{@code wanted} 正好压在档位下沿时，距离抖 1% 都会翻档，
      * 翻了档 stamp 就变、顶点就重建，静态画面下相机微抖会一直重建。这里照 {@link #cityLod} 的做法
@@ -195,12 +246,12 @@ public final class SpriteMath {
      * <ul>
      *   <li>{@code wanted} 落在 {@code (previous / 1.265, previous]} 里 → 保持 {@code previous}
      *       （此时屏幕尺寸只比 {@code minScreenPx} 更大，兜底不会破）；</li>
-     *   <li>超出这个带 → 按 {@link #iconWorldBlocks(double, float, float, float)} 重新取档。</li>
+     *   <li>超出这个带 → 按 {@link #minScreenBlocks(double, float, float, float)} 重新取档。</li>
      * </ul>
      *
      * @param previous 上一次的档位值；{@code <= 0} = 第一次算
      */
-    public static float iconWorldBlocks(double distance, float pixelsPerBlock, float minScreenPx,
+    public static float minScreenBlocks(double distance, float pixelsPerBlock, float minScreenPx,
                                         float baseWorldBlocks, float previous) {
         if (previous > 0.0f) {
             float ppb = Math.max(pixelsPerBlock, 1.0E-4f);
@@ -209,7 +260,7 @@ public final class SpriteMath {
                 return previous;
             }
         }
-        return iconWorldBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks);
+        return minScreenBlocks(distance, pixelsPerBlock, minScreenPx, baseWorldBlocks);
     }
 
     // ------------------------------------------------------------ 散房（G54）
