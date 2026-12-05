@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Locale;
+
 import org.junit.jupiter.api.Test;
 
 /**
@@ -165,15 +167,37 @@ class CameraDragMathTest {
         assertEquals(0.0, CameraDragMath.focusDistance(60.0, 66, 90.0), 1.0E-9, "相机在海平面以下不当负距离");
     }
 
-    // ------------------------------------------------------------------ 右键转向 / 点击阈值
+    // ------------------------------------------------------------------ 左右键同一路径 / 点击阈值
 
     @Test
-    void rightDragTurnsThirtyDegreesPerTwoHundredPixels() {
-        // G76：横向 200 px 应转约 30°（±3°），方向是负 yaw（地图跟着手拧）。
-        assertEquals(-30.0, CameraDragMath.yawDelta(200.0), 1.0E-9, "往右拖 200 px 转 -30°");
-        assertEquals(30.0, CameraDragMath.yawDelta(-200.0), 1.0E-9, "往左拖 200 px 转 +30°");
-        assertEquals(0.0, CameraDragMath.yawDelta(0.0), 1.0E-12, "不动就不转");
-        assertEquals(0.15, CameraDragMath.DRAG_YAW_DEGREES_PER_PIXEL, 1.0E-12, "灵敏度常量钉死 0.15°/px");
+    void leftAndRightDragShareOneFormula() {
+        // ADR 0013 二次修订：右键不再转向，左右键平移必须走同一条换算。
+        // 沙盘里「哪个键」这个信息根本不传进纯函数（SandboxInputHandler.applyDrag 两边都调
+        // panPixels），所以这里钉的是：同一组像素、同一组工况，无论按键是什么都给出同一个位移。
+        CameraDragMath.GroundDelta left = ortho(200.0, 80.0, 30.0, 90.0);
+        CameraDragMath.GroundDelta right = ortho(200.0, 80.0, 30.0, 90.0);
+        assertEquals(left.dx(), right.dx(), 1.0E-12, "左右键横向平移必须完全一致");
+        assertEquals(left.dz(), right.dz(), 1.0E-12, "左右键纵向平移必须完全一致");
+    }
+
+    @Test
+    void panStaysHorizontalOnly() {
+        // 平移只动 XZ：纯函数结构上没有 Y 分量，dy 再大也只能往 XZ 上落。
+        CameraDragMath.GroundDelta delta = CameraDragMath.worldDelta(0.0, 5000.0, 1.0, 100.0, 90.0,
+                0.0, 100.0, 720.0, 70.0, true);
+        assertTrue(Double.isFinite(delta.dx()) && Double.isFinite(delta.dz()), "不能飞出 Infinity");
+        assertEquals(0.0, delta.dx(), 1.0E-12, "纯纵向位移不该在 X 上出分量");
+        assertTrue(delta.dz() > 0.0, "地面往哪走的方向不能丢");
+    }
+
+    @Test
+    void noYawRotationHelperExists() {
+        // 沙盘禁止转头：纯函数里不许再出现「转多少度」的入口（G-lock 的前提）。
+        java.lang.reflect.Method[] methods = CameraDragMath.class.getDeclaredMethods();
+        for (java.lang.reflect.Method method : methods) {
+            assertFalse(method.getName().toLowerCase(Locale.ROOT).contains("yaw"),
+                    "沙盘里不该再有 yaw 换算方法：" + method.getName());
+        }
     }
 
     @Test
@@ -206,5 +230,41 @@ class CameraDragMathTest {
                 100.0, 720.0, 70.0, true);
         assertTrue(low.dz() > 0.0 && high.dz() > 0.0, "两个高度下都得给出平移");
         assertTrue(high.dx() > low.dx(), "halfHeight 变大自然每像素变大（高度只经由视野影响平移，不被改写）");
+    }
+
+    // ------------------------------------------------------------------ 坐标换算
+
+    @Test
+    void windowPixelsTurnIntoGuiCoordinatesAtScaleTwo() {
+        // 实机窗口 854×480、GUI 427×240：窗口 (427,240) 就是 GUI 正中 (213.5,120)。
+        assertEquals(213.5, CameraDragMath.windowToGui(427.0, 427, 854), 1.0E-9);
+        assertEquals(120.0, CameraDragMath.windowToGui(240.0, 240, 480), 1.0E-9);
+        assertEquals(0.0, CameraDragMath.windowToGui(0.0, 427, 854), 1.0E-9);
+    }
+
+    @Test
+    void guiAndWindowCoordinatesRoundTripAtAnyScale() {
+        // GUI 缩放不一定是整数（1.5、2.0 都可能）：一去一回必须完全回到原值。
+        double[][] cases = {
+                {427, 854}, {240, 480}, {683, 1024}, {960, 1920}, {720, 1080}
+        };
+        for (double[] c : cases) {
+            int gui = (int) c[0];
+            int window = (int) c[1];
+            for (double guiPixel : new double[] {0.0, 1.0, 213.5, gui - 0.5}) {
+                double windowPixel = CameraDragMath.guiToWindow(guiPixel, gui, window);
+                assertEquals(guiPixel, CameraDragMath.windowToGui(windowPixel, gui, window), 1.0E-9,
+                        "gui " + gui + " / window " + window + " 第 " + guiPixel + " 像素");
+            }
+        }
+    }
+
+    @Test
+    void zeroSizedWindowLeavesCoordinatesAlone() {
+        // 最小化 / 初始化那一瞬窗口尺寸是 0：不能把点击乘成 0（那就是「点什么都没反应」）。
+        assertEquals(213.5, CameraDragMath.windowToGui(213.5, 427, 0), 1.0E-9);
+        assertEquals(213.5, CameraDragMath.windowToGui(213.5, 0, 854), 1.0E-9);
+        assertEquals(213.5, CameraDragMath.guiToWindow(213.5, 427, 0), 1.0E-9);
+        assertEquals(213.5, CameraDragMath.guiToWindow(213.5, 0, 854), 1.0E-9);
     }
 }

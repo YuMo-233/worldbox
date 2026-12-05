@@ -32,12 +32,12 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 沙盘的鼠标手势：按下 → 拖动 → 松开（工单 §4，ADR 0013）。
+ * 沙盘的鼠标手势：按下 → 拖动 → 松开（工单 §4，ADR 0013 二次修订版）。
  *
- * <p>三种结局：</p>
+ * <p>两种结局：</p>
  * <ul>
- *   <li><b>左键拖</b>：地面跟手平移（{@link SandboxCameraController#panPixels}），不改 yaw/pitch；</li>
- *   <li><b>右键拖</b>：只转 yaw（{@link SandboxCameraController#yawPixels}），俯仰不动；</li>
+ *   <li><b>拖</b>：左右键<b>都走同一条平移路径</b>（{@link SandboxCameraController#panPixels}），
+ *       地面跟手走，朝向一律不动（沙盘里禁止转头，见 {@code SandboxCameraController} 的相机 trap）；</li>
  *   <li><b>点一下</b>（按下到松开直线位移 &lt; {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）：
  *       左键照旧点城/取消选中（{@code PICK_RADIUS_PIXELS} 不变），右键原样交给原版，
  *       也就是「使用物品 / 交互」。</li>
@@ -48,9 +48,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * {@code KeyMapping} 的按下态清掉，免得右键拖完 {@code keyUse} 还挂着、每 tick 触发
  * {@code startUseItem}。点一下则完全不拦，右键照旧交给原版。</p>
  *
- * <p>位移都在<b>窗口像素</b>里算（{@code mouseHandler.xpos()/ypos()} 原值），4 像素阈值与
- * 0.15°/px 灵敏度都按这个口径，跟 GUI 缩放无关。点击换算成 GUI 坐标再去投影
- * （{@link ScreenProjector} 一直用 GUI 缩放后的坐标系）。</p>
+ * <p>位移都在<b>窗口像素</b>里算（{@code mouseHandler.xpos()/ypos()} 原值），4 像素阈值按这个
+ * 口径，跟 GUI 缩放无关。点击换算成 GUI 坐标再去投影（{@link ScreenProjector} 一直用 GUI
+ * 缩放后的坐标系）。</p>
  *
  * <p>Tab 循环切换城市沿用原逻辑。</p>
  */
@@ -223,11 +223,8 @@ public final class SandboxInputHandler {
     }
 
     private static void applyDrag(double dxPixels, double dyPixels) {
-        if (pressedButton == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            SandboxCameraController.panPixels(dxPixels, dyPixels);
-        } else if (pressedButton == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
-            SandboxCameraController.yawPixels(dxPixels);
-        }
+        // 左右键同一个动作：平移地面（ADR 0013 二次修订 §3）
+        SandboxCameraController.panPixels(dxPixels, dyPixels);
     }
 
     private static void reset() {
@@ -259,15 +256,16 @@ public final class SandboxInputHandler {
         if (snapshot == null) {
             return;
         }
-        double scaleX = minecraft.getWindow().getGuiScaledWidth()
-                / (double) Math.max(1, minecraft.getWindow().getScreenWidth());
-        double scaleY = minecraft.getWindow().getGuiScaledHeight()
-                / (double) Math.max(1, minecraft.getWindow().getScreenHeight());
-        double mouseX = windowPixelX * scaleX;
-        double mouseY = windowPixelY * scaleY;
+        double mouseX = CameraDragMath.windowToGui(windowPixelX,
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        double mouseY = CameraDragMath.windowToGui(windowPixelY,
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
         ScreenProjector.Camera camera = camera(minecraft);
         List<ScreenProjector.Candidate> candidates = pickCandidates(snapshot, camera);
         ScreenProjector.Candidate hit = ScreenProjector.pick(candidates, mouseX, mouseY, PICK_RADIUS_PIXELS);
+        LOGGER.info("[worldbox] 点选换算 window=({},{}) gui=({},{}) 候选={} 命中={}",
+                fmt(windowPixelX), fmt(windowPixelY), fmt(mouseX), fmt(mouseY), candidates.size(),
+                hit == null ? "null" : hit.id());
         if (hit == null) {
             select(SimSnapshot.SELECT_NONE, 0);
         } else {
@@ -368,10 +366,10 @@ public final class SandboxInputHandler {
      */
     public static void debugClickAt(double guiX, double guiY) {
         Minecraft minecraft = Minecraft.getInstance();
-        double windowX = guiX * minecraft.getWindow().getScreenWidth()
-                / (double) Math.max(1, minecraft.getWindow().getGuiScaledWidth());
-        double windowY = guiY * minecraft.getWindow().getScreenHeight()
-                / (double) Math.max(1, minecraft.getWindow().getGuiScaledHeight());
+        double windowX = CameraDragMath.guiToWindow(guiX,
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        double windowY = CameraDragMath.guiToWindow(guiY,
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
         beginPress(GLFW.GLFW_MOUSE_BUTTON_LEFT, windowX, windowY);
         finishGesture(windowX, windowY);
         pickAt(minecraft, windowX, windowY);

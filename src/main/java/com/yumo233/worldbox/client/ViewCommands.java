@@ -51,6 +51,17 @@ public final class ViewCommands {
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
                 // ---- Item 64：鼠标 / 滚轮 / 拖拽的取证口子（合成事件进不了 GLFW，走同一套代码路径）
                 .then(Commands.literal("mouse").executes(context -> mouse(context.getSource())))
+                .then(Commands.literal("grab").executes(context -> grab(context.getSource())))
+                .then(Commands.literal("pitch")
+                        .then(Commands.argument("degrees",
+                                        com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(-90.0D, 90.0D))
+                                .executes(context -> pitch(context.getSource(),
+                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "degrees")))))
+                .then(Commands.literal("yaw")
+                        .then(Commands.argument("degrees",
+                                        com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(-180.0D, 180.0D))
+                                .executes(context -> yaw(context.getSource(),
+                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "degrees")))))
                 .then(Commands.literal("wheel")
                         .then(Commands.literal("up")
                                 .executes(context -> wheel(context.getSource(), 1.0D, 1))
@@ -221,13 +232,73 @@ public final class ViewCommands {
         double yaw = minecraft.player == null ? 0.0D : minecraft.player.getYRot();
         double cameraY = com.yumo233.worldbox.client.ui.SandboxCameraController.cameraHeight(minecraft);
         int seaLevel = SandboxParams.get().seaLevel();
+        // G75 / G76 / G-lock 要证明「平移只动 XZ」「朝向一动不动」：
+        // 位置与相机自带的角度一起打出来，脚本直接比数字
+        double posX = camera.getPosition().x;
+        double posZ = camera.getPosition().z;
+        Float lockedYaw = com.yumo233.worldbox.client.ui.SandboxCameraController.lockedYaw();
         String line = String.format(java.util.Locale.ROOT,
                 "鼠标 grabbed=%s sandbox=%s pitch=%.1f yaw=%.1f 相机高度=%.2f 离海平面=%.2f"
-                        + " 拖动=%s 按着=%d 阈值=%.1f",
+                        + " 相机XZ=(%.2f,%.2f) 相机角=(%.2f,%.2f) 锁定yaw=%s 拖动=%s 按着=%d 阈值=%.1f",
                 minecraft.mouseHandler.isMouseGrabbed(), sandbox, pitch, yaw, cameraY, cameraY - seaLevel,
+                posX, posZ, camera.getYRot(), camera.getXRot(),
+                lockedYaw == null ? "none" : String.format(java.util.Locale.ROOT, "%.2f", lockedYaw),
                 com.yumo233.worldbox.client.ui.SandboxInputHandler.dragging(),
                 com.yumo233.worldbox.client.ui.SandboxInputHandler.pressedButton(),
                 com.yumo233.worldbox.client.ui.CameraDragMath.CLICK_PIXEL_THRESHOLD);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+        /** G71：让原版去抓一次鼠标，验沙盘里被 mixin 拦住（{@code grabbed} 仍是 {@code false}）。 */
+    private static int grab(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.mouseHandler.grabMouse();
+        String line = String.format(java.util.Locale.ROOT,
+                "抓取测试 调 grabMouse() 之后 grabbed=%s", minecraft.mouseHandler.isMouseGrabbed());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * G-lock：直接改一次玩家俯仰，等于「原版抬头低头 / 别的 mixin 写 pitch」想动朝向。
+     * 沙盘里下一帧会被 {@code SandboxCameraController} 按回 90°（俯瞰、近景都一样）。
+     */
+    private static int pitch(CommandSourceStack source, double degrees) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            source.sendFailure(Component.literal("没有玩家"));
+            return 0;
+        }
+        float before = minecraft.player.getXRot();
+        minecraft.player.setXRot((float) degrees);
+        minecraft.player.xRotO = (float) degrees;
+        String line = String.format(java.util.Locale.ROOT,
+                "俯仰写入 pitch %.1f → %.1f（沙盘里下一帧必须被按回 %.1f）",
+                before, minecraft.player.getXRot(),
+                com.yumo233.worldbox.client.ui.SandboxCameraController.LOCKED_PITCH);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** G-lock：直接改一次玩家 yaw，验「沙盘里任何路径都改不动朝向」。 */
+    private static int yaw(CommandSourceStack source, double degrees) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            source.sendFailure(Component.literal("没有玩家"));
+            return 0;
+        }
+        float before = minecraft.player.getYRot();
+        minecraft.player.setYRot((float) degrees);
+        minecraft.player.yRotO = (float) degrees;
+        Float locked = com.yumo233.worldbox.client.ui.SandboxCameraController.lockedYaw();
+        String line = String.format(java.util.Locale.ROOT,
+                "朝向写入 yaw %.1f → %.1f（锁定值=%s，沙盘里下一帧必须变回锁定值）",
+                before, minecraft.player.getYRot(),
+                locked == null ? "none" : String.format(java.util.Locale.ROOT, "%.1f", locked));
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;
@@ -242,7 +313,7 @@ public final class ViewCommands {
         double after = com.yumo233.worldbox.client.ui.SandboxCameraController.cameraHeight(Minecraft.getInstance());
         String line = String.format(java.util.Locale.ROOT,
                 "滚轮 dir=%.0f steps=%d 相机高度 %.2f → %.2f fov=%.2f",
-                Math.signum(direction), steps, before, after, Minecraft.getInstance().options.fov().get());
+                Math.signum(direction), steps, before, after, (double) Minecraft.getInstance().options.fov().get());
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

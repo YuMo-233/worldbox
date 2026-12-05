@@ -15,6 +15,7 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
+import net.neoforged.neoforge.client.event.ViewportEvent;
 
 import org.slf4j.Logger;
 
@@ -30,9 +31,9 @@ import org.slf4j.Logger;
  *       {@code 海平面 + 2} 到 {@code 海平面 + 2048 / tan(fovY / 2)}（即正交半高不超过
  *       {@link ProjectionMorph#MAX_HALF_HEIGHT} 反解出来的相机高度）之间。只改玩家 Y，
  *       不改 fov、不改正交参数。</li>
- *   <li><b>平移与朝向</b>：左键拖平移 XZ（不动 yaw/pitch），右键拖只改 yaw
- *       （{@link CameraDragMath#yawDelta}）。真正读鼠标位置的是
- *       {@link SandboxInputHandler}，它只把像素位移交过来。</li>
+ *   <li><b>平移</b>：左右键拖拽走同一条平移路径（{@link CameraDragMath#worldDelta}），
+ *       只动 XZ，绝不碰朝向。真正读鼠标位置的是 {@link SandboxInputHandler}，
+ *       它只把像素位移交过来。</li>
  * </ol>
  *
  * <p>高度变化怎么喂给状态机：{@code ViewStateClient} 每帧拿相机 Y 调
@@ -40,9 +41,10 @@ import org.slf4j.Logger;
  * 跨过阈值时额外用既有调试入口 {@link ViewState#force} 起渐变（不停留 400 ms），
  * 渐变结束（{@code phase()} 到位且不在过渡）就 {@link ViewState#clearForce()} 交回自动。</p>
  *
- * <p>这里<b>不碰</b> {@code camera.setRotation}：俯仰由 {@code OverviewCameraLock}
- * 每帧钉 90°，yaw 与位置写玩家实体，原版相机路径（{@code Camera#setup} 读实体眼睛位置与朝向）
- * 自然跟着走。</p>
+ * <p>这里<b>不碰</b> {@code camera.setRotation}：朝向锁死在
+ * {@link #onComputeCameraAngles}（{@code Camera#setup} 里那一次角度计算，所有路径
+ * ——鼠标、{@code /tp}、别的 mixin——都要过它），pitch 恒 90°、yaw 恒等于进沙盘那帧的值；
+ * 玩家实体的 yaw/pitch 每帧也按同一个值写回去，WASD 飞行因此沿锁定朝向走。</p>
  */
 @OnlyIn(Dist.CLIENT)
 public final class SandboxCameraController {
@@ -64,6 +66,18 @@ public final class SandboxCameraController {
     /** 我们借 {@link ViewState#force} 顶着的目标状态；{@code null} = 没借。 */
     private static ViewState.Phase wheelForced;
 
+    /** 沙盘里钉死的俯仰（ADR 0013 二次修订：全程 90°，近景段也不放开）。 */
+    public static final float LOCKED_PITCH = 90.0F;
+
+    /** 沙盘里钉死的 yaw：进沙盘第一帧记下，之后不许变；{@code null} = 还没记。 */
+    private static Float lockedYaw;
+
+    /** 上一次打「相机 trap」日志的时间（毫秒），免得每帧刷屏。 */
+    private static long lastTrapLogMillis;
+
+    /** trap 日志最短间隔。 */
+    private static final long TRAP_LOG_INTERVAL_MILLIS = 1000L;
+
     private SandboxCameraController() {
     }
 
@@ -80,12 +94,52 @@ public final class SandboxCameraController {
         if (!minecraft.mouseHandler.isMouseGrabbed()) {
             releasedBySandbox = true;
         }
+        // 进沙盘第一帧：把此刻的朝向记成锁定值（之后任何输入都不许改）
+        if (lockedYaw == null) {
+            lockedYaw = player.getYRot();
+            LOGGER.info("[worldbox] 沙盒相机锁定 yaw={} pitch={}", lockedYaw, LOCKED_PITCH);
+        }
+        lockPlayerRotation(player);
         // 进沙盘 / 关掉界面回来：原版会想把鼠标抓回去，这里保持自由
         if (minecraft.mouseHandler.isMouseGrabbed() && minecraft.screen == null) {
             minecraft.mouseHandler.releaseMouse();
         }
         clampHeight(minecraft, player);
         settleWheelForce();
+    }
+
+    /**
+     * 相机层的朝向锁（ADR 0013 二次修订 / G-lock）。
+     *
+     * <p>{@code Camera#setup} 算角度时会先发 {@link ViewportEvent.ComputeCameraAngles}，我们在
+     * <b>返回前</b>把 yaw/pitch 改回来 —— 这是唯一一处能兜住所有路径的地方：鼠标转头、
+     * {@code /tp @s x y z yaw pitch}、别的 mod 的 mixin，改完都会在这里被夹平。</p>
+     */
+    @SubscribeEvent
+    public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!active(minecraft)) {
+            return;
+        }
+        // 极端时序（相机比 RenderFrameEvent.Pre 还早一帧）下 lockedYaw 可能还没记：
+        // 那就把这一帧看到的 yaw 当锁定值，绝不能往 setYaw 里塞 NaN
+        if (lockedYaw == null) {
+            lockedYaw = event.getYaw();
+        }
+        float locked = lockedYaw.floatValue();
+        boolean clamped = Math.abs(event.getYaw() - locked) > 1.0e-4F
+                || Math.abs(event.getPitch() - LOCKED_PITCH) > 1.0e-4F;
+        event.setYaw(locked);
+        event.setPitch(LOCKED_PITCH);
+        event.setRoll(0.0F);
+        // 日志只在真的被夹过时打，且最多每秒一行，免得 60 fps 把 run 日志写爆
+        if (clamped) {
+            long now = System.currentTimeMillis();
+            if (now - lastTrapLogMillis >= TRAP_LOG_INTERVAL_MILLIS) {
+                lastTrapLogMillis = now;
+                LOGGER.info("[worldbox] 沙盒相机 trap: pitch={} yaw={}", LOCKED_PITCH, locked);
+            }
+        }
     }
 
     /** 滚轮：只认沙盘、只认没有界面的时候，其余情况交还原版（快捷键、物品栏切换）。 */
@@ -197,9 +251,9 @@ public final class SandboxCameraController {
         wheelForced = null;
     }
 
-    // ------------------------------------------------------------------ 平移 / 转向
+    // ------------------------------------------------------------------ 平移
 
-    /** 左键拖：相机在地面平面上跟手走，只动 XZ。 */
+    /** 左键 / 右键拖：相机在地面平面上跟手走，只动 XZ，朝向一律不碰。 */
     public static void panPixels(double dxPixels, double dyPixels) {
         Minecraft minecraft = Minecraft.getInstance();
         LocalPlayer player = minecraft.player;
@@ -226,19 +280,30 @@ public final class SandboxCameraController {
         player.setPos(player.getX() + delta.dx(), player.getY(), player.getZ() + delta.dz());
     }
 
-    /** 右键拖：只转 yaw，俯仰一律不碰。 */
-    public static void yawPixels(double dxPixels) {
-        Minecraft minecraft = Minecraft.getInstance();
-        LocalPlayer player = minecraft.player;
-        if (player == null || !active(minecraft)) {
+    /**
+     * 把玩家实体的 yaw/pitch 每帧钉回锁定值。
+     *
+     * <p>相机本身由 {@link #onComputeCameraAngles} 兜着，这里管的是<b>实体</b>：旁观者飞行的方向、
+     * 名牌朝向、别的读 {@code player.getYRot()} 的地方都看这两个字段。</p>
+     */
+    public static void lockPlayerRotation(LocalPlayer player) {
+        if (lockedYaw == null) {
             return;
         }
-        if (Math.abs(dxPixels) < 1.0e-6D) {
-            return;
+        float yaw = lockedYaw.floatValue();
+        if (Float.compare(player.getYRot(), yaw) != 0) {
+            player.setYRot(yaw);
+            player.yRotO = yaw;
         }
-        float yaw = player.getYRot() + (float) CameraDragMath.yawDelta(dxPixels);
-        player.setYRot(yaw);
-        player.yRotO = yaw;
+        if (Float.compare(player.getXRot(), LOCKED_PITCH) != 0) {
+            player.setXRot(LOCKED_PITCH);
+            player.xRotO = LOCKED_PITCH;
+        }
+    }
+
+    /** 沙盘里锁定的 yaw（没进沙盘 / 还没记时为 {@code null}）。 */
+    public static Float lockedYaw() {
+        return lockedYaw;
     }
 
     // ------------------------------------------------------------------ 进出沙盘
@@ -257,6 +322,11 @@ public final class SandboxCameraController {
                 ViewState.get().clearForce();
             }
             wheelForced = null;
+        }
+        // 退出沙盘：朝向锁解开，原版自由视角立刻回来
+        if (lockedYaw != null) {
+            LOGGER.info("[worldbox] 沙盒相机解锁 yaw={}", lockedYaw);
+            lockedYaw = null;
         }
     }
 

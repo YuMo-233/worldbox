@@ -1,10 +1,13 @@
 package com.yumo233.worldbox.client.ui;
 
 /**
- * 鼠标位移 → 相机位移的纯换算（工单 §4 / ADR 0013 §4）。
+ * 鼠标位移 → 相机位移的纯换算（工单 §4 / ADR 0013 修订版 §3）。
  *
  * <p>这个类里<b>没有</b> {@code Minecraft}、没有事件、没有状态，只有 double 进 double 出，
  * 所以能直接拿 JUnit 钉死数值；实机路径由 {@link SandboxCameraController} 调用。</p>
+ *
+ * <p>只算<b>平移</b>：ADR 0013 二次修订后沙盘里禁止转头（pitch 恒 90°、yaw 锁死），
+ * 所以这里没有、也不该有「转多少度」的换算。左右键拖拽走同一条平移公式。</p>
  *
  * <h2>坐标系</h2>
  * <p>屏幕像素的 x 向右、y 向下（GLFW 的 {@code xpos()/ypos()} 同向）。世界是 Minecraft 的
@@ -32,9 +35,6 @@ public final class CameraDragMath {
 
     /** 按下到松开的直线位移小于这个值（屏幕像素）算「点一下」，不算拖拽（工单 §4）。 */
     public static final double CLICK_PIXEL_THRESHOLD = 4.0;
-
-    /** 右键拖拽灵敏度：每屏幕像素转多少度。横向 200 px ≈ 30°（工单 §4 / G76）。 */
-    public static final double DRAG_YAW_DEGREES_PER_PIXEL = 0.15;
 
     /**
      * {@code 1 / sin(pitch)} 的上限保护：pitch 接近 0（平视/抬头）时地面在无穷远处，
@@ -120,15 +120,30 @@ public final class CameraDragMath {
     }
 
     /**
-     * 右键横向拖拽要转多少 yaw（度）。往右拖（dx &gt; 0）视角往左转（负 yaw），
-     * 观感是「把地图往右拧」。俯仰一律不动。
+     * 按下到松开的直线位移算不算拖拽（{@code >= 4.0} 像素算拖，严格小于算点）。
      */
-    public static double yawDelta(double dxPixels) {
-        return -dxPixels * DRAG_YAW_DEGREES_PER_PIXEL;
-    }
-
-    /** 按下到松开的直线位移算不算拖拽（{@code >= 4.0} 像素算拖，严格小于算点）。 */
     public static boolean isDrag(double dxPixels, double dyPixels) {
         return Math.hypot(dxPixels, dyPixels) >= CLICK_PIXEL_THRESHOLD;
+    }
+
+    /**
+     * 窗口像素 → GUI 缩放坐标（{@link ScreenProjector} 全程用 GUI 坐标，鼠标事件给的是窗口像素）。
+     *
+     * <p>窗口尺寸为 0（最小化、初始化那一瞬）时原样返回：宁可当作已经在 GUI 坐标里，
+     * 也不要乘出一个 0 把点击扔到屏幕左上角。</p>
+     */
+    public static double windowToGui(double windowPixels, int guiScaledPixels, int screenPixels) {
+        if (guiScaledPixels <= 0 || screenPixels <= 0) {
+            return windowPixels;
+        }
+        return windowPixels * guiScaledPixels / (double) screenPixels;
+    }
+
+    /** GUI 缩放坐标 → 窗口像素（{@link #windowToGui} 的逆；窗口尺寸为 0 时原样返回）。 */
+    public static double guiToWindow(double guiPixels, int guiScaledPixels, int screenPixels) {
+        if (guiScaledPixels <= 0 || screenPixels <= 0) {
+            return guiPixels;
+        }
+        return guiPixels * screenPixels / (double) guiScaledPixels;
     }
 }
