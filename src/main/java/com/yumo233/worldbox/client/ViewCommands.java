@@ -23,6 +23,8 @@ import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
  */
 @OnlyIn(Dist.CLIENT)
 public final class ViewCommands {
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+
     private ViewCommands() {
     }
 
@@ -57,7 +59,7 @@ public final class ViewCommands {
         ViewState.Snapshot snap = ViewState.get().snapshot(now, radius);
         int scale = SandboxPixelRenderer.scale();
         float quantize = SandboxPixelRenderer.quantize();
-        source.sendSuccess(() -> Component.literal(String.format(java.util.Locale.ROOT,
+        String line = String.format(java.util.Locale.ROOT,
                 "视角状态：%s（progress=%.3f，%s）｜停留已挂 %d ms（需 %d ms）｜目标格宽 V=%d"
                         + "｜像素 scale=%d 量化=%.3f｜接缝 SeamStart=%.2f SinkDepth=%.3f（半径 %.1f）"
                         + "｜真方块层%s（本帧累计 cancel %d 次）｜渐变 %d ms｜force=%s",
@@ -68,7 +70,11 @@ public final class ViewCommands {
                 snap.hideRealBlocks() ? "隐藏" : "在画",
                 ViewState.hiddenLayerCalls.get(),
                 FarDebugStats.viewFadeMillis,
-                snap.forced() == null ? "auto" : snap.forced().name().toLowerCase(java.util.Locale.ROOT))), false);
+                snap.forced() == null ? "auto" : snap.forced().name().toLowerCase(java.util.Locale.ROOT));
+        source.sendSuccess(() -> Component.literal(line), false);
+        // 聊天栏看得到不够：门禁要用脚本从 run/logs/latest.log 里查同一行
+        LOGGER.info("[worldbox] {}", line);
+        LOGGER.info("[worldbox] {}", FarDebugStats.lodReport());
         return 1;
     }
 

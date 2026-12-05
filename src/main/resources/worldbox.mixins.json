@@ -3,7 +3,6 @@
   "minVersion": "0.8",
   "package": "com.yumo233.worldbox.mixin",
   "compatibilityLevel": "JAVA_21",
-  "refmap": "worldbox.refmap.json",
   "mixins": [],
   "client": [
     "LevelRendererMixin"
