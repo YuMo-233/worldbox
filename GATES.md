@@ -1886,7 +1886,7 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   CWD: .
   实测（2026-12-06）：`g91_time_limit_pauses_once` 过；暂停计数 1、公告计数 1，阶段 `RUNNING`（未切 `ENDED`）。
 
-## 领土显示门禁（G100 ~ G110，2026-12-06）
+## 领土显示门禁（G100 ~ G114，2026-12-06）
 
 > 本单把领土填充 / 边界 / 城市竖直光束全部画进 `SandboxPixelRenderer` 的 art RT（ADR 0012），
 > 并按报告 §7 P1-1 加宽加亮边界、按报告结论给远景加竖直光束。M4 那套（`TerritoryClaim` +
@@ -1898,6 +1898,7 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: 都含 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 0 failures / 0 errors；`./gradlew runGameTestServer` 含 `All 47 required tests passed :)`
   CWD: .
   实测（2026-12-06）：`BUILD SUCCESSFUL in 14s`；聚合 **tests=222 failures=0 errors=0 skipped=0**（工单写的基线 188 是旧数，动手前实测基线 203；本单新增 19 个 = 222）；`[02:32:38] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
+  第二期复跑（2026-12-06 07:37，返工后）：`BUILD SUCCESSFUL in 10s`；聚合 **tests=228 failures=0 errors=0 skipped=0**（本期新增 6 个 = 228）；`[07:38:55] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
 - [x] G101: M4 领土测试一条没动
   CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryClaimTest"
   EXPECT: `TerritoryClaimTest` 全绿，采样格 2×2 / 声明格数 / Voronoi 分割判据等原断言一条不改
@@ -1947,4 +1948,34 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item-territory-display.md` 的截图清单）
   EXPECT: 存 `docs/debug_shots/territory/` 十张图：正交俯瞰 / 正透视近景 / 正透视远景 / 城多 40 座 / 光束淡入边界 / beam off 对照 / 沙盘内 / 沙盘外 / 极端种子 / resize 窗口
   CWD: .
-  实测（2026-12-06）：10 张已存盘（`docs/debug_shots/territory/01-overview-ortho.png` … `10-resize.png`，854×480、最后一张 resize 后 1732×978）。光束开/关对照帧差分：25924 px 变化，变化集中在竖直列（top columns x=823~830 各 100+ px），即光束确实是竖直亮条。观感归监工判读，未 Read 回看。
+  实测（2026-12-06 第一期）：10 张已存盘，光束开/关对照帧差分 25924 px 集中在竖直列。
+  第二期重拍（2026-12-06 07:22–07:36，`docs/debug_shots/territory/`）：`01-ortho-overview-fill.png`（1898×1024，y=300 正交俯瞰 25 城）、`01b-overview-off.png`（同机位 off 对照）、`02-near-perspective-fill.png`（y=92 透视近景）、`03-far-perspective-fill.png`（y=150 / z=760 yaw180 透视远眺）、`04-cities-25-overview.png`（25 城斜俯瞰）、`05-beam-on-far.png` + `05b-beam-on-repeat.png` + `06-beam-off-far.png`（光束对照，y=110 稳定近景段）、`07-in-sandbox-near.png`（沙盘内贴地）、`08-outside-sandbox.png`（沙盘外回望）、`09-edge-overview.png`（棋盘边缘高空）、`10-resize.png`（窗口 1280×720 后，1898×1024）。光束开/关差分 **5407 px (1.32%)**，同状态重复拍摄（on vs on）只有 **360 px (0.088%)**，信噪比 15×，差分集中在 x≈427~433 / 533~536 的竖直列（每列 40~50 px 高）。观感归监工判读，全部只存盘未 Read 回看。
+
+## 领土显示返工（G111 ~ G114，2026-12-06 第二期）
+
+> 监工看过第一期的图：光束合格，但领土填充与边界在俯瞰段完全看不见。本期先取证（同机位三连拍差分），
+> 再按三条根因返工：① 画领土用的是 `RenderSystem.getShader()` 残留的着色器（几何没有 `CellHash`，被地形着色器
+> 刷成平色）；② 30% 半透明色先混进 art RT 再走调色板量化 ≈ 没画，且 alpha 在透明缓冲里被二次衰减；
+> ③ `FILL_MAX_CITIES=32` 把常态 42 城整天降级成 outline。现在领土画进独立 RT，在 `sandbox_post.fsh`
+> 量化<b>之后</b>按预乘 alpha 合成。分支仍是 `YuMo-233/territory-display`。
+
+- [x] G111: 同机位三连拍差分取证（领土真的到屏幕，且画面稳定）
+  CHECK: 同一机位（`/tp @s 512.5 188 512.5 0 90` + `view force overview` + `pixel on`，云层 192 之下故无云噪声）依次 `/worldbox ui territory mode off|fill|outline|off`，每次等 9 秒后 `mcadb shot`
+  EXPECT: 四张存 `docs/debug_shots/territory2/g1-off.png` … `g4-off.png`；首尾两张（同为 off）差分必须 ≈ 0，证明画面稳定；off→fill 与 off→outline 都应有可见差分
+  CWD: .
+  实测（2026-12-06 07:19，854×480）：`g1-off → g2-fill` **56312 px (13.74%)**、`g2-fill → g3-outline` 54508 px (13.30%)、`g3-outline → g4-off` 3332 px (0.81%)、**`g1-off → g4-off` 闭合 0 px (0.00%)** —— 场景逐像素稳定，三连拍差分可信（此前 3.4%~17% 的「噪声」是云层漂移 + 窗口 resize 造成的，已用 y=188 机位排除）。颜色方向复核：差分 top deltas `(38,-22,-2)`（粉 0xFFFF4FA3 叠亮地）、`(7,16,59)`/`(8,18,61)`（蓝 0xFF6B4AFF）、`(61,1,7)`（红 0xFFC35959），与 `0.30 × (王国色 − 量化基色)` 逐通道吻合。
+- [x] G112: 俯瞰段 fill on/off 差分 ≥ 画面 5% 像素
+  CHECK: 同一俯瞰机位、同一世界状态，只切 `/worldbox ui territory mode fill|off`，逐对差分
+  EXPECT: `docs/debug_shots/territory/01-ortho-overview-fill.png` vs `01b-overview-off.png` 差分 ≥ 5%（阈值 8/通道）；同时断言叠的是「预乘 alpha」公式而不是被量化吞掉
+  CWD: .
+  实测（2026-12-06 07:36，1898×1024，`/tp @s 512.5 300 512.5 0 90` + `view force overview`，25 城）：差分 **13.72%（266687 px）**；另一机位（854×480，y=188，20 城）13.74%。预乘签名探测 `0.30×(王国色 − 基色)`：蓝 25317 px（tol 26）/ 8077 px（tol 20），红 31397 / 18082 px —— 30% 半透明王国色确实叠在量化之后（`sandbox_post.fsh` 末尾 `territory.rgb + base * (1.0 - territory.a)`）。
+- [x] G113: 多城规模仍有填充（`FILL_MAX_CITIES` 重新评估 + 不 OOM 的证据）
+  CHECK: 单测 `src/test/java/com/yumo233/worldbox/client/pixel/TerritoryPipelineTest.java`（`fortyTwoCitiesStillFill` / `moreThanSixtyFourCitiesDegrade` / `cellBudgetDegradesToOutline`）+ 真机 `04-cities-25-overview.png`
+  EXPECT: 42 城不触发降级（仍走 fill）；>64 城才整体降级；降级另一道闸是采样格预算 `FILL_MAX_CELLS = 64_000`
+  CWD: .
+  实测（2026-12-06）：`FILL_MAX_CITIES` 由 **32 提到 64**（常态 42 城不再被降级），并新增第二道闸 `FILL_MAX_CELLS = 64_000`（`TerritoryClaim.cityBudgetExceeded / fillBudgetExceeded`，纯 Java 便于单测）；真机 25 城实测 **31217 采样格 / 34138 四边形 / 136552 顶点**，按线性外推 42 城 ≈ 5.2 万采样格 < 6.4 万闸值，仍走 fill；真机内存无异常（JVM 稳定 2.6 GB）。真机构造不出 42 城：建城要求彼此间距 ≥100 格且地形可建，本盘 64 个候选点绝大多数被「离别的城太近 / 水或坡太陡」拒绝，只能到 **25 城**（截图 04），故 42 城一档由单测覆盖。
+- [x] G114: 俯瞰段王国边界差分可见（浅色窄带）
+  CHECK: 同机位 `/worldbox ui territory mode outline` vs `off` 差分 + 32×18 粗网格密度图
+  EXPECT: 差分 > 0 且呈「细窄、成条」分布（不是全屏噪声）；颜色是浅色（各通道相对基色上升）
+  CWD: .
+  实测（2026-12-06 07:19，854×480，y=188）：`g3-outline` vs `g4-off` = **3332 px (0.81%)**，密度图上是零散的细长条（王国边界线本身只占 1.4 格宽，2~3 条线跨屏即这个量级）；top deltas `(165,146,143)`、`(146,106,134)`、`(89,51,112)` 全是「整体变亮」方向，符合 `BORDER_WIDTH=1.4` / `BORDER_ALPHA=190` / 混白 0.55 的浅色窄带设定，不是纯白细线（`BORDER_CHANNEL_CEIL=250`，单测断言 `max(r,g,b) < 255` 且 `min(r,g,b) > 0`）。

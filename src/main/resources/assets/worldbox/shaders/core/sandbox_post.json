@@ -3,7 +3,8 @@
   "fragment": "worldbox:sandbox_post",
   "samplers": [
     { "name": "ArtColor" },
-    { "name": "ArtDepth" }
+    { "name": "ArtDepth" },
+    { "name": "TerritoryColor" }
   ],
   "uniforms": [
     { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },

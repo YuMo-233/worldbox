@@ -4,7 +4,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -44,9 +46,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 兜底（像素风关了 {@code -Dworldbox.sandboxPixelLook.off=true} / 着色器没编译过 / 远景网格还没到），
  * 见 {@code TerritoryArtLayer#artPathActive()}；两条路径绝不会同时画。</p>
  *
- * <p>城多到 {@value #FILL_MAX_CITIES} 座以上也自动降成 outline：逐格填充的顶点数是按采样格算的，
- * speed 4 跑十几分钟就 60+ 座城、五十多万顶点，每次重建要几十 MB 临时数组，客户端 2G 堆会被直接打爆
- * （实测 `java.lang.OutOfMemoryError: Java heap space` @ TerritoryClaim$Builder.vertex）。</p>
+ * <p>城多到 {@value #FILL_MAX_CITIES} 座以上、或采样格超过 {@value #FILL_MAX_CELLS} 格就自动降成
+ * outline：逐格填充的顶点数是按采样格算的，早期 speed 4 跑十几分钟到 60+ 座城、五十多万顶点，每次重建
+ * 要几十 MB 临时数组，客户端 2G 堆被打爆过（`java.lang.OutOfMemoryError: Java heap space` @
+ * TerritoryClaim$Builder.vertex）。现在城数粗筛 64 座 + 采样格硬预算 6.4 万格两道闸。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -57,7 +60,10 @@ public final class TerritoryOverlayRenderer {
     /** 相机离地超过这么多格 → 自动只画轮廓（最远视图）。 */
     public static final double OUTLINE_DISTANCE = 600.0;
     /** 城数超过这个值就只画轮廓：逐格填充的顶点数按采样格算，城一多就几十万顶点、每帧几十 MB 临时数组。 */
-    public static final int FILL_MAX_CITIES = 32;
+    public static final int FILL_MAX_CITIES = TerritoryClaim.FILL_MAX_CITIES;
+
+    /** 逐格填充的采样格预算（定义在 {@link TerritoryClaim}，跟填充几何一起走）。 */
+    public static final int FILL_MAX_CELLS = TerritoryClaim.FILL_MAX_CELLS;
 
     /**
      * 两次重建之间的最小间隔（毫秒）。签名变了就立刻重建，但城多的时候（实测 speed 4 十四分钟
@@ -93,7 +99,7 @@ public final class TerritoryOverlayRenderer {
         }
         // 老路径守门：art RT 画得通时领土归 TerritoryArtLayer 画，这里一根线都不许再画
         // （同一块领土叠两遍 = 原生分辨率那层盖住像素网格，ADR 0012 白做）
-        if (TerritoryArtLayer.artPathActive()) {
+        if (TerritoryArtLayer.fillInArtPath()) {
             release();
             return;
         }
@@ -128,12 +134,17 @@ public final class TerritoryOverlayRenderer {
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
         try {
+            // 着色器必须自己钉死：RenderSystem.getShader() 是上一个渲染步骤留下的那个，俯瞰段实测拿到
+            // 的是地形着色器，领土几何只有 Position + Color，会被它采样成一片平色（看起来像没画）。
+            ShaderInstance shader = GameRenderer.getPositionColorShader();
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             // debugQuads 自带的透明状态是 NO_TRANSPARENCY，这里补上混合，alpha 0.30 才看得见地面
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
             RenderSystem.depthMask(false);
             RenderSystem.disableCull();
-            UPLOADER.draw(handle, modelView, event.getProjectionMatrix(), RenderSystem.getShader());
+            UPLOADER.draw(handle, modelView, event.getProjectionMatrix(), shader);
         } finally {
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);

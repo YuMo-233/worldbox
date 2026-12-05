@@ -3,10 +3,14 @@ package com.yumo233.worldbox.client.pixel;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.mojang.blaze3d.platform.GlStateManager.DestFactor;
+import com.mojang.blaze3d.platform.GlStateManager.SourceFactor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -25,6 +29,7 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.client.ui.TerritoryBeam;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
+import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.TerritoryOverlayRenderer;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -59,6 +64,8 @@ public final class TerritoryArtLayer {
      * {@code upload(geometry, log=false)} 这个重载，不然每帧一条「远景网格上传」日志就刷屏了
      * （军队旗帜也是这么干的）。
      */
+    /** 诊断计数：每 120 帧打一次领土层读回。 */
+
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
     /** 领土填充 + 边界的几何缓存（跟 {@link TerritoryOverlayRenderer} 同一套签名 / 节流思路）。 */
@@ -80,12 +87,25 @@ public final class TerritoryArtLayer {
      *
      * <p>走通了领土就在 art RT 里画，{@link TerritoryOverlayRenderer} 的旧路径必须让位 —— 否则
      * 同一块领土会在主画面上叠一遍原生分辨率的透明层，像素网格就白做了（ADR 0012）。</p>
+     *
+     * <p>只问「这条缓冲通不通」，不问画的是哪一段 —— 城市光束只在 art RT 里有，远景段必须能画。</p>
      */
     public static boolean artPathActive() {
         if (SandboxPixelRenderer.disabled()) {
             return false;
         }
         return SandboxPixelShaders.shader() != null && FarTerrainClient.hasMesh();
+    }
+
+    /**
+     * 领土<b>填充与边界</b>是不是该由 art RT 画（俯瞰段）。
+     *
+     * <p>art RT 的深度只来自远景网格那层壳，近景段相机贴地时壳和地表高度对不上，领土四边形会被深度
+     * 整片挡掉（实机读回 alpha 全 0）。所以近景段把填充/边界交回 {@link TerritoryOverlayRenderer}
+     * 用主帧缓冲的真实深度画；城市光束是远景专用的，不受这条影响。</p>
+     */
+    public static boolean fillInArtPath() {
+        return artPathActive() && ViewState.get().progress() >= 0.5F;
     }
 
     /**
@@ -103,16 +123,19 @@ public final class TerritoryArtLayer {
         }
 
         Matrix4f projection = FarTerrainClient.wideProjection(baseProjection);
-        boolean outline = outlineFor(snapshot);
-        long signature = signature(snapshot, outline);
-        long now = System.currentTimeMillis();
-        if (handle == null || signature != builtSignature) {
-            if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                rebuild(snapshot, signature, outline);
+        // 填充/边界只在俯瞰段走 art RT；近景段让位给旧路径（见 fillInArtPath 的注释）。
+        if (fillInArtPath()) {
+            boolean outline = outlineFor(snapshot);
+            long signature = signature(snapshot, outline);
+            long now = System.currentTimeMillis();
+            if (handle == null || signature != builtSignature) {
+                if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
+                    rebuild(snapshot, signature, outline);
+                }
             }
-        }
-        if (handle != null) {
-            drawGeometry(handle, modelView, projection);
+            if (handle != null) {
+                drawGeometry(handle, modelView, projection);
+            }
         }
 
         if (snapshot.territoryBeam()) {
@@ -126,7 +149,17 @@ public final class TerritoryArtLayer {
         double cameraY = minecraft.gameRenderer.getMainCamera().getPosition().y;
         return snapshot.territoryOutline()
                 || cameraY - FarTerrainClient.seaLevel() > TerritoryOverlayRenderer.OUTLINE_DISTANCE
-                || snapshot.cities().size() > TerritoryOverlayRenderer.FILL_MAX_CITIES;
+                || cityBudgetExceeded(snapshot.cities().size());
+    }
+
+    /** 城数超上限就只画轮廓（粗筛）。 */
+    public static boolean cityBudgetExceeded(int cityCount) {
+        return TerritoryClaim.cityBudgetExceeded(cityCount);
+    }
+
+    /** 采样格超预算就只画轮廓。逐格填充的顶点数按格算，这才是 OOM 的真开关。 */
+    public static boolean fillBudgetExceeded(int claimedCells) {
+        return TerritoryClaim.fillBudgetExceeded(claimedCells);
     }
 
     /** 城市竖直光束：每帧重建（顶点极少，一城一个四边形）。 */
@@ -179,16 +212,26 @@ public final class TerritoryArtLayer {
         }
     }
 
+
     /** 半透明 + 不写深度 + 不剔除，和旧路径同一套渲染状态。 */
     private static void drawGeometry(MeshUploader.MeshHandle mesh, Matrix4f modelView, Matrix4f projection) {
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
         try {
+            // 着色器必须自己钉死。原先用 RenderSystem.getShader() 拿的是上一个渲染步骤留下的那个，
+            // 俯瞰段实测是地形着色器：领土几何只有 Position + Color，被它当成缺 UV/法线的地形采样成
+            // 一片平色（海蓝/浅绿），看起来就像「领土根本没画」。position_color 正好匹配这个格式。
+            ShaderInstance shader = GameRenderer.getPositionColorShader();
+            RenderSystem.setShader(GameRenderer::getPositionColorShader);
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             RenderSystem.enableBlend();
-            RenderSystem.defaultBlendFunc();
+            // 画进透明缓冲必须用分离的 alpha 混合：颜色按 SRC_ALPHA 预乘，alpha 按 1 累积。
+            // 用 defaultBlendFunc() 会把 alpha 也乘一遍（0.30 -> 0.09），合成时等于二次衰减，领土直接看不见。
+            RenderSystem.blendFuncSeparate(SourceFactor.SRC_ALPHA, DestFactor.ONE_MINUS_SRC_ALPHA,
+                    SourceFactor.ONE, DestFactor.ONE_MINUS_SRC_ALPHA);
             RenderSystem.depthMask(false);
             RenderSystem.disableCull();
-            UPLOADER.draw(mesh, modelView, projection, RenderSystem.getShader());
+            UPLOADER.draw(mesh, modelView, projection, shader);
         } finally {
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);
@@ -203,20 +246,23 @@ public final class TerritoryArtLayer {
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot,
                 (x, z) -> FarTerrainClient.surfaceYAt(x, z), snapshot.size(), FarTerrainClient.seaLevel());
-        FarGeometry geometry = outline ? claim.outlineGeometry() : claim.geometry();
+        // 城数之外的兜底：真正吃内存的是采样格数（每格 4 顶点 × 28 字节）。格数超预算就降轮廓，
+        // 这样把城数上限从 32 提到 64 也不会在超大棋盘上 OOM。
+        boolean mode = outline || TerritoryClaim.fillBudgetExceeded(claim.claimedCells());
+        FarGeometry geometry = mode ? claim.outlineGeometry() : claim.geometry();
         if (geometry.quadCount() > 0 && !geometry.hasCells()) {
             geometry = geometry.asAnnotation();
         }
         builtSignature = signature;
         lastClaim = claim;
-        lastOutline = outline;
+        lastOutline = mode;
         if (geometry.quadCount() == 0) {
             return;
         }
         handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
         LOGGER.info("[worldbox] 疆域宣称重建（{}）：{} 城 / {} 采样格有主 / {} 四边形 / {} 顶点，{} ms",
-                outline ? "轮廓" : "填充", snapshot.cities().size(), claim.claimedCells(),
+                mode ? "轮廓" : "填充", snapshot.cities().size(), claim.claimedCells(),
                 geometry.quadCount(), geometry.vertexCount(), lastBuildMillis);
     }
 

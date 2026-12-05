@@ -429,6 +429,29 @@ public final class TerritoryClaim {
         return this.owners[cellZ * this.gridWidth + cellX];
     }
 
+    /**
+     * 逐格填充的城数上限：超过就只画轮廓（老路径与艺术路径共用这一条）。
+     *
+     * <p>32 → 64 是 2026-12-06 返工时放的：实测世界常态 42 座城，卡在 32 会把填充整体降级。</p>
+     */
+    public static final int FILL_MAX_CITIES = 64;
+
+    /**
+     * 逐格填充的采样格预算：超过就只画轮廓。城数只是粗筛，真正吃内存的是采样格数
+     * （每格 4 顶点 × 28 字节；20 城实测 2.7 万四边形 ≈ 3 MB，6.4 万格约 22 MB）。
+     */
+    public static final int FILL_MAX_CELLS = 64_000;
+
+    /** 城数超上限就降轮廓。 */
+    public static boolean cityBudgetExceeded(int cityCount) {
+        return cityCount > FILL_MAX_CITIES;
+    }
+
+    /** 采样格超预算就降轮廓（防 OOM 的真开关）。 */
+    public static boolean fillBudgetExceeded(int claimedCells) {
+        return claimedCells > FILL_MAX_CELLS;
+    }
+
     /** 该采样格的填充色（{@code 0xAABBGGRR}），无主返回 0。 */
     public int fillColorAt(int cellX, int cellZ) {
         if (cellX < 0 || cellZ < 0 || cellX >= this.gridWidth || cellZ >= this.gridHeight) {

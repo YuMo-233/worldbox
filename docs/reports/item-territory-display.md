@@ -152,3 +152,127 @@ G110（真机 10 张截图）见下节。
 4. **`TerritoryOverlayRenderer` 保留为老路径**：见第 3 节，删它会丢 M4 的退化语义。
 5. **截图（G110）已取 10 张，观感待监工判读**：截图只存盘未回看；机器可判的 G100~G109 全绿。
 6. **art RT 的 `discard` 规则影响领土填充**：`assets/worldbox/shaders/core/sandbox_post.fsh` 里 `vec4 art = texture(ArtColor, vUv); if (art.a < 0.5) discard;`，art RT 里 alpha < 0.5 的像素整块丢弃。领土填充 alpha 是 0.30，叠在天空（alpha=0）上合成后约 0.30，**在无地形背景处会被整块丢掉**；叠在不透明地形像素上才显示。光束最亮 alpha 0.85（217/255）不受影响，所以远景光束能看见，但悬在天空上的那道填充会缺。这是像素风合成管线的既有规则，本单没改（改成 <0.5 就 discard 是给精灵透明边用的），**监工看 G110 时留意远景领土色是否只在陆地上出现**。
+
+
+---
+
+# 第二期返工：俯瞰段领土看不见（2026-12-06）
+
+> 第一期交活后监工看图：**光束合格**（04/05/07/09 有，06 关掉就没有），**但领土填充和边界在俯瞰段完全看不见**。
+> 本期先取证再改：同机位 `off → fill → outline → off` 三连拍 + 逐对像素差分，确认「领土根本没到屏幕」，
+> 再按三条根因返工。分支仍是 `YuMo-233/territory-display`，不 push、不开 PR。
+
+## 10. 取证：三连拍与差分（先证明病在哪）
+
+机位：`/tp @s 512.5 188 512.5 0 90` + `/worldbox view force overview` + `/worldbox pixel on`。
+y=188 是刻意选的：云层在 y≈192，`ViewState` 的俯瞰判据是 `cameraY > sea+120`，所以 184 < y < 192 是
+「既在俯瞰段（量化 q≈1、正交权重高）、又没有云夹在镜头和棋盘之间」的唯一干净窗口。
+
+| 对 | 差分像素 | 占比 | 说明 |
+|---|---|---|---|
+| `g1-off → g2-fill` | 56312 | 13.74% | 填充确实改了画面 |
+| `g2-fill → g3-outline` | 54508 | 13.30% | 填充与边界是两套几何 |
+| `g3-outline → g4-off` | 3332 | 0.81% | 边界本身只占这么点（细窄带） |
+| `g1-off → g4-off`（首尾闭合） | **0** | **0.00%** | **场景逐像素稳定，差分可信** |
+
+颜色方向也对得上：差分 top deltas `(38,-22,-2)` 是粉王国 `0xFFFF4FA3` 叠亮地、`(7,16,59)`/`(8,18,61)` 是蓝王国
+`0xFF6B4AFF`、`(61,1,7)` 是红王国 `0xFFC35959`，与 `0.30 × (王国色 − 量化基色)` 逐通道吻合。
+
+> 教训：第一轮取证时同机位连拍噪声高达 3.4%~17%，一度以为「差分不可用」。真因是**云层漂移**（相机 y=260 在云上方）
+> 加上一次意外的窗口 resize。换到 y=188 之后首尾闭合 0 px。
+
+## 11. 三条根因（每条都有实测）
+
+### 11.1 画领土用错了着色器（决定性）
+
+`TerritoryArtLayer.drawGeometry` 和旧路径 `TerritoryOverlayRenderer.draw` 都用 `RenderSystem.getShader()` 取
+「上一个渲染步骤遗留」的 shader。领土几何只有 Position + Color 两个属性、`CellHash = -1`，交给地形类着色器后
+被当成「无格心、非海洋」的几何刷成一片平色（实测出现浅海蓝 `(181,209,255)`、海面 dither 色 `(55,55,220)`/`(197,204,248)`）。
+这就是俯瞰段领土「完全看不见」的真因。
+
+- 修：两条路径都钉死 `ShaderInstance shader = GameRenderer.getPositionColorShader();` + `RenderSystem.setShader(GameRenderer::getPositionColorShader);`
+- 旁证：`/worldbox pixel off`（走旧路径、主帧缓冲）时，近景 fill vs off 差分 **57616 px (14.06%)** 完全正常 —— 同一批几何，
+  只有俯瞰/正交段失效，指向投影与 shader 而不是几何本身。
+
+### 11.2 30% 半透明色被量化吞掉 + alpha 二次衰减
+
+`sandbox_post.fsh` 末尾原来是 `fragColor = vec4(mix(color, tone, q), 1.0)`：q=1 时直接输出调色板色，
+先混进 art RT 的 30% 王国色在量化阶段被「归到最近的槽」重新算一遍，等于没画。
+
+诊断代码（临时，已删）读回领土 RT 左下 128×128：**alpha>0 3389 px / alpha>128 199 px** —— 几何确实画进去了，
+问题在合成。进一步：领土 RT 是透明缓冲，`defaultBlendFunc()` 让 alpha 也乘 `SRC_ALPHA`，0.30 落盘成 **0.09**；
+shader 再按非预乘公式 `mix(base, territory.rgb, territory.a)` 用一次 → 覆盖度平方，0.30 → 0.09 → ≈0。
+
+- 修 1（写）：`RenderSystem.blendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA)` —— 颜色照常插值，**alpha 直通**。
+- 修 2（读）：`sandbox_post.fsh` 改成**量化之后**按预乘 alpha 合成：
+
+```
+vec3 base     = mix(color, tone, q);              // 远景地形照旧量化
+vec4 territory = texture(TerritoryColor, vUv);    // 领土独立 RT
+fragColor      = vec4(territory.rgb + base * (1.0 - territory.a), 1.0);
+```
+
+  对应单测 `TerritoryPipelineTest.postShaderCompositesTerritoryAfterQuantize` 断言 `texture(TerritoryColor, vUv)`
+  的索引位置**在** `mix(color, tone, q)` **之后**（防止以后有人把叠层挪回量化之前）。
+
+### 11.3 `FILL_MAX_CITIES = 32` 把常态 42 城整天降级
+
+本盘常态 25~42 城，32 的阈值等于「绝大多数时候只有边界线」。改为 **64**，并补第二道按遮挡成本的闸
+`FILL_MAX_CELLS = 64_000`（采样格预算，比城数更贴近真实开销）。两道闸都放在 `TerritoryClaim`（纯 Java，单测可加载），
+由 `cityBudgetExceeded(int)` / `fillBudgetExceeded(int)` 暴露。
+
+## 12. 管线改造 before / after
+
+| 项 | before（第一期） | after（第二期） |
+|---|---|---|
+| 领土画在哪 | 直接画进 art RT（和地形同一张） | **独立 `RenderTarget territory`**（`TextureTarget(w,h,true,ON_OSX)`，尺寸变则 `resize`） |
+| 深度 | art RT 自身深度 | `territory.copyDepthFrom(artTarget)` 复制地形深度，领土被地形正确遮挡 |
+| 合成时机 | 量化之前（被吃掉） | **量化之后**，`sandbox_post.fsh` 预乘 alpha 叠加；新增 sampler `TerritoryColor` |
+| 着色器 | `RenderSystem.getShader()`（残留） | `GameRenderer.getPositionColorShader()`（钉死） |
+| 近景 | 也走 art RT → 深度对不上、整片被拒（读回 alpha 全 0、fill 差分 0 px） | `fillInArtPath()` = `artPathActive() && ViewState.get().progress() >= 0.5F`，**近景交回旧路径**（主帧缓冲真实深度，实测 14.06% 正常）；光束仍始终由 art RT 画 |
+| `FILL_MAX_CITIES` | `32` | `64` + 新增 `FILL_MAX_CELLS = 64_000` |
+| `Quantize` | 0（精灵层规则） | 0（未动） |
+
+`TerritoryArtLayer.fillInArtPath()` 是唯一判据，旧路径 `TerritoryOverlayRenderer` 的守门也读它 —— **两条路径绝不重叠**：
+俯瞰段 art RT 画、近景段主帧缓冲画。
+
+## 13. 门禁读数（第二期）
+
+- `./gradlew build --console=plain` → `BUILD SUCCESSFUL in 10s`
+- `./gradlew test --rerun-tasks --console=plain` → 聚合 **tests=228 failures=0 errors=0 skipped=0**（本期新增 6 个 `TerritoryPipelineTest`）
+- `./gradlew runGameTestServer` → `[07:38:55] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
+- **G111**：见第 10 节三连拍（首尾闭合 0 px）
+- **G112**：俯瞰 fill on/off 差分 **13.72%（266687 px，1898×1024，y=300 正交，25 城）**、另一机位 13.74%（854×480，y=188，20 城）≥ 5% 达标；预乘签名 `0.30×(王国色−基色)` 命中：蓝 25317 px（tol 26）/ 8077 px（tol 20），红 31397 / 18082 px
+- **G113**：`FILL_MAX_CITIES` 32→64；真机 25 城实测 **31217 采样格 / 34138 四边形 / 136552 顶点 / 30 ms**，线性外推 42 城 ≈ 5.2 万格 < 6.4 万闸值 → 仍走 fill；42 城一档由单测 `fortyTwoCitiesStillFill` 覆盖（真机构造不出：建城要求间距 ≥100 格且地形可建，64 个候选点多数被拒，最多到 25 城）
+- **G114**：outline vs off = **3332 px (0.81%)**，32×18 密度图上是零散细长条；top deltas `(165,146,143)`/`(146,106,134)`/`(89,51,112)` 全为「变亮」方向 = 浅色窄带，不是纯白细线
+- **光束**（第二期复核）：`05-beam-on-far` vs `06-beam-off-far` = **5407 px (1.32%)**，同状态重复拍摄（`05b`）只 **360 px (0.088%)**，信噪比 15×；差分集中在 x≈427~433 / 533~536 的竖直列，每列 40~50 px 高
+
+## 14. 真机截图清单（第二期重拍，`docs/debug_shots/territory/`）
+
+| # | 文件 | 机位/状态 | 想证明什么 |
+|---|---|---|---|
+| 1 | `01-ortho-overview-fill.png` | `/tp @s 512.5 300 512.5 0 90` + overview，fill | 俯瞰段王国领土色成片可见（1898×1024） |
+| 1b | `01b-overview-off.png` | 同机位，`territory mode off` | G112 对照帧（与 01 差 13.72%） |
+| 2 | `02-near-perspective-fill.png` | `/tp @s 512.5 92 470 0 0` + near，fill | 近景 q≈0 是半透明染色、不是硬色块 |
+| 3 | `03-far-perspective-fill.png` | `/tp @s 512.5 150 760 180 12` + near，fill | 远景透视下领土色与边界仍在 |
+| 4 | `04-cities-25-overview.png` | `/tp @s 512.5 300 780 180 55` + overview，fill | 25 城斜俯瞰，无降级、无 OOM |
+| 5 | `05-beam-on-far.png` | `/tp @s 512.5 110 900 180 12` + near，beam on | 城市竖直光束（淡入后的远景） |
+| 5b | `05b-beam-on-repeat.png` | 同 5，重复拍 | 噪声对照（差 0.088%） |
+| 6 | `06-beam-off-far.png` | 同 5，`territory beam off` | 光束对照（与 5 差 1.32%） |
+| 7 | `07-in-sandbox-near.png` | `/tp @s 400.5 85 400.5 270 25` + near | 沙盘内部：art RT 与主帧缓冲切换不错位 |
+| 8 | `08-outside-sandbox.png` | `/tp @s 1200.5 150 1200.5 135 25` + near | 沙盘外回望：远景降级不崩 |
+| 9 | `09-edge-overview.png` | `/tp @s 900.5 300 900.5 315 45` + overview | 棋盘边缘高空大角度 |
+| 10 | `10-resize.png` | Win32 `MoveWindow` 拉到 1280×720 后截图 | 窗口尺寸变化后领土层不错位（1898×1024） |
+
+> 全部只存盘、未 Read 回看；观感判读归监工。G111 的三连拍在 `docs/debug_shots/territory2/g1-off.png` … `g4-off.png`。
+
+## 15. 第二期已知偏离 / 待确认
+
+1. **真机 42 城不可复现**：建城要求间距 ≥100 格且地形可建，本盘最多到 25 城。42 城一档只能由单测覆盖（见 G113）。
+2. **临时诊断代码已删**：`TerritoryArtLayer.logTerritoryCoverage(RenderTarget)`、`coverageFrames` 字段、
+   `SandboxPixelRenderer` 里的那一行调用与 `ByteBuffer/RenderTarget/GL11/MemoryUtil` import 全部移除，
+   删后重新 `build` + `test` + `runGameTestServer` 全绿（第 13 节读数即删后读数）。
+3. **近景走旧路径**：`ViewState.progress() < 0.5` 时领土填充/边界由 `TerritoryOverlayRenderer` 画在主帧缓冲。
+   这不是「两条路径同时画」，而是同一判据下二选一；代价是近景段领土不落在艺术像素网格里（贴地时像素网格本来也不可见）。
+4. **`art.a < 0.5 discard` 仍然作用在 ArtColor 上**（第一期已记）：领土填充现在走独立 RT、在量化后合成，
+   不再受这条丢弃规则影响，但**地形**本身 art alpha 不足的地方照旧丢弃。
