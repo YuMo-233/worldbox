@@ -673,6 +673,16 @@ public final class SandboxSim implements SimView, SimControl {
 
         // ⑦ 王国兵力汇总（给界面与外交判定用）
         recomputePolityTroops();
+
+        // ⑧ 粮库收口：战斗的平民伤亡（③）和自动分城的迁出（④）都会在当日城市结算之后改人口，
+        // 统一按 tick 结束时的人口再压一次「最多存 30 天口粮」——否则 G-POP-2 的
+        // city.food <= population * FOOD_STORE_MAX_DAYS 会在战后那一天瞬间破掉。
+        for (City city : cities.values()) {
+            long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
+            if (city.food > foodLimit) {
+                city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- ① 城市日常
@@ -1026,7 +1036,7 @@ public final class SandboxSim implements SimView, SimControl {
     // ---------------------------------------------------------------- ⑤ AI 外交
 
     /**
-     * AI 外交：对每一对「都不是玩家」的王国，看疆域是否接壤 + 兵力差是否 &ge; 2 倍。
+     * AI 外交：对每一对「都不是玩家」的王国，看疆域是否接壤 + 兵力差是否 &ge; 1.4 倍。
      * 满足就进 TENSION，并抽一个 3..14 天的宣战倒计时；倒计时到了变 WAR。
      */
     private void updateAiDiplomacy() {
