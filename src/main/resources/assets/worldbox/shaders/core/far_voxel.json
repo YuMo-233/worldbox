@@ -10,7 +10,6 @@
     { "name": "SeamStart", "type": "float", "count": 1, "values": [128.0] },
     { "name": "SeamSpan", "type": "float", "count": 1, "values": [64.0] },
     { "name": "SinkDepth", "type": "float", "count": 1, "values": [0.15] },
-    { "name": "OceanShift", "type": "float", "count": 2, "values": [0.0, 0.0] },
     { "name": "OceanFadeStart", "type": "float", "count": 1, "values": [1200.0] },
     { "name": "OceanFadeEnd", "type": "float", "count": 1, "values": [1900.0] }
   ]

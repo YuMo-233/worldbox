@@ -289,35 +289,20 @@ class VoxelFarTest {
     void oceanIsHalfBlockBelowSeaLevel() {
         assertEquals(SEA - 0.5f, OceanPlane.height(SEA), 1.0e-6f, "海面该在 seaLevel - 0.5");
         assertEquals(0.5f, OceanPlane.DROP, 1.0e-6f);
-        FarGeometry ocean = OceanPlane.build(SEA);
-        assertEquals(1, ocean.quadCount(), "海面只有一个四边形");
-        assertEquals(4, ocean.vertexCount());
-        for (int i = 0; i < 4; i++) {
+        FarGeometry ocean = OceanPlane.build(SEA, 1024);
+        assertEquals(4, ocean.quadCount(), "回字形海面是四条边、四个四边形");
+        assertEquals(16, ocean.vertexCount());
+        for (int i = 0; i < ocean.vertexCount(); i++) {
             assertEquals(SEA - 0.5f, ocean.positions[i * 3 + 1], 1.0e-6f, "海面顶点高度不对");
             assertEquals(VoxelBaseColors.WATER, ocean.colors[i], "海面颜色该是原版水色");
             assertTrue(ocean.cellHashes[i] < 0.0f, "海面不该被接缝啃掉");
         }
-        // 平面够大：比 1024 盘的对角线（1448）和远裁剪面（2150）都宽得多
+        // 环够大：比 1024 盘的对角线（1448）和远裁剪面（2150）都宽得多
         assertTrue(OceanPlane.EXTENT * 2.0f > 4096.0f, "海面半边长 " + OceanPlane.EXTENT + " 太窄了");
         // 棋盘内湖面还是低 0.125，和海面差 0.375 格，不会闪
         assertEquals(0.125f, VoxelTerrainMap.WATER_DROP, 1.0e-6f);
         assertTrue(Math.abs(OceanPlane.DROP - VoxelTerrainMap.WATER_DROP) > 0.05f, "海面和湖面不能同高");
         assertEquals(VoxelTerrainMap.WATER_COLOR, VoxelBaseColors.WATER, "湖面和海面必须同一个颜色");
-    }
-
-    /** 海面跟着相机走：水平位置向下取整，误差恒为 0；相机平移一万格也照样跟上。 */
-    @Test
-    void oceanFollowsCamera() {
-        assertEquals(0.0f, OceanPlane.centerFor(0.99), 1.0e-6f);
-        assertEquals(-1.0f, OceanPlane.centerFor(-0.01), 1.0e-6f, "负数也要向下取整");
-        double[] samples = { 0.0, 12.7, -512.5, 4321.9, 10000.0, -10000.0, 99999.25 };
-        for (double camera : samples) {
-            float center = OceanPlane.centerFor(camera);
-            assertTrue(Math.abs(center - camera) < 1.0, "相机 " + camera + " 时海面中心 " + center + " 差超过 1 格");
-            // 几何本身就在原点附近，靠模型矩阵平移：挪过去之后相机一定落在海面范围内
-            assertTrue(camera >= center - OceanPlane.EXTENT && camera <= center + OceanPlane.EXTENT,
-                    "相机 " + camera + " 跑出海面范围了");
-        }
     }
 
     // ------------------------------------------------------------------ G38 / G39：接缝毛边

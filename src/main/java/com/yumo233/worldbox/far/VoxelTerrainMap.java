@@ -111,9 +111,9 @@ public final class VoxelTerrainMap {
         emitLayer(builder, surface, map, false, cameraX, cameraZ, counters);
         buildSolidSkirt(builder, surface);
         FarGeometry solid = builder.solid();
-        // 盘外不是黑虚空了，是一张跟着相机走的海（§3.9）：高度只跟 seaLevel 有关。
-        // 海面建在原点：客户端每帧用 translate(centerFor(camX), 0, centerFor(camZ)) 把它挪到相机脚下。
-        FarGeometry ocean = OceanPlane.build(surface.seaLevel());
+        // 盘外不是黑虚空了，是棋盘外围一圈回字形的海（§3.9）：高度只跟 seaLevel 有关，
+        // 几何直接建在世界坐标上、中间挖掉棋盘那块，客户端不再每帧平移它。
+        FarGeometry ocean = OceanPlane.build(surface.seaLevel(), map.size());
 
         long nanos = System.nanoTime() - start;
         return new Built(
