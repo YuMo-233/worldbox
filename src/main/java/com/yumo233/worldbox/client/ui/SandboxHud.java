@@ -160,7 +160,9 @@ public final class SandboxHud implements LayeredDraw.Layer {
         String line = "视角被强制：" + forced.name() + "（/worldbox view force auto 恢复）";
         int width = minecraft.font.width(line);
         int x = (minecraft.getWindow().getGuiScaledWidth() - width) / 2;
-        int y = MARGIN + LINE_HEIGHT + 4;
+        // AUI 状态条是 fixed top:8px、chip 约 20px 高（hud.css），占到 28 左右；
+        // 这一行压到它下面，别叠在一起。
+        int y = MARGIN + LINE_HEIGHT * 3;
         // 底色比普通状态条更实一点，让这行「跳出来」；字号和字色跟现有 HUD 一致
         graphics.fill(x - 4, y - 2, x + width + 4, y + LINE_HEIGHT, 0xC0000000);
         graphics.drawString(minecraft.font, line, x, y, 0xFFFFFFFF, true);
