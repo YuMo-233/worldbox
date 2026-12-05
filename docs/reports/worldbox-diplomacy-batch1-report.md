@@ -1,6 +1,6 @@
 # worldbox 外交系统第一批 · 服务端 · 交活报告
 
-分支：`YuMo-233/worldbox-diplomacy-server-batch1`　commit：`d775776`（基于 master `b0fe9ee`「合并对局框架第一批」）
+分支：`YuMo-233/worldbox-diplomacy-server-batch1`　commit：`b33dafd`（基于 master `b0fe9ee`「合并对局框架第一批」）
 门禁文件：仓库根 `GATES.md` 已追加「G92 ~ G99」一节，每条带实测命令与输出行。
 
 ## 一、做了什么
