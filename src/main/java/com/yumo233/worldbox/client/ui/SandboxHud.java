@@ -70,10 +70,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
     private static final SandboxHud INSTANCE = new SandboxHud();
     private static final int MARGIN = 6;
     private static final int LINE_HEIGHT = 10;
-    /** 进沙盘后继续清 toast 的 tick 数（约 5 秒），够覆盖原版延迟弹出的提示。 */
-    private static final int TOAST_CLEAR_TICKS = 100;
+    /** 上一 tick 是否在沙盘：只用来在刚进沙盘时打一条日志。 */
     private static boolean wasSandbox;
-    private static int toastClearTicks;
 
     private SandboxHud() {}
 
@@ -108,17 +106,16 @@ public final class SandboxHud implements LayeredDraw.Layer {
         SimClientState.frame();
         Minecraft minecraft = Minecraft.getInstance();
         boolean sandbox = SandboxDimension.isSandbox(minecraft.level);
+        // 新手教程提示（"Move with W, A, S and D"）是 toast，不走那 25 个 HUD 层，wrapLayer 拦不住。
+        // 原版在进维度后还会补弹，时间窗堵不住；ToastComponent 1.21.1 没有查询接口，
+        // 所以沙盘里直接每 tick clear（本 mod 不用 toast，清掉不会误伤自己）。
+        if (sandbox) {
+            minecraft.getToasts().clear();
+        }
         if (sandbox && !wasSandbox) {
-            // 新手教程提示（"Move with W, A, S and D"）是 toast，不走那 25 个 HUD 层，wrapLayer 拦不住。
-            // 进沙盘先把它们清掉；刚进门的几秒里原版还可能补弹一条，所以留一小段窗口继续清。
-            toastClearTicks = TOAST_CLEAR_TICKS;
             WorldBoxMod.LOGGER.info("worldbox: 进沙盘维度，清掉原版提示弹窗（toast）");
         }
         wasSandbox = sandbox;
-        if (toastClearTicks > 0 && sandbox) {
-            minecraft.getToasts().clear();
-            toastClearTicks--;
-        }
         AuiHud.tick();
     }
 
