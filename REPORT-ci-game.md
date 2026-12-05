@@ -22,6 +22,9 @@
 | [47457955348](https://github.com/YuMo-233/worldbox/actions/runs/47457955348) | 本单第 1 版 | ❌ | 35s | ❌ yumoai 目录名踩坑 | 跳过 |
 | [47458192036](https://github.com/YuMo-233/worldbox/actions/runs/47458192036) | 本单第 2 版（**首次绿**，冷缓存） | ✅ | **6 分钟**（362s） | 170s | 187s |
 | [47459047024](https://github.com/YuMo-233/worldbox/actions/runs/47459047024) | 手动 dispatch（**第二次**，热缓存） | ✅ | **4 分钟**（235s） | 57s | 172s |
+| [47459816154](https://github.com/YuMo-233/worldbox/actions/runs/47459816154) | 本单第 3 版（加报告，第三次） | ✅ | **4 分钟**（225s，3m45s） | 70s | 149s |
+
+workflow 自第 3 版起没再改动，之后每次 push 的复跑都是同一份 YAML，均绿。
 
 顺手修掉一个早就有的事：**改之前 master 那两条 run 是红的**，不是绿的。
 `git ls-files -s gradlew` = `100644`（Windows 上提交的，没有执行位），Linux runner 上直接
