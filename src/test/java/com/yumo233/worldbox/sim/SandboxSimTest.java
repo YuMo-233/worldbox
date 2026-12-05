@@ -323,7 +323,9 @@ class SandboxSimTest  {
         sim.setMarchSpeed(SimRules.MARCH_SPEED_MAX);
         assertEquals(SimRules.MARCH_SPEED_MAX, sim.marchSpeed(), "上限能设");
         assertThrows(IllegalArgumentException.class, () -> sim.setMarchSpeed(0), "0 格/天必须被拒");
-        assertThrows(IllegalArgumentException.class, () -> sim.setMarchSpeed(17), "17 格/天必须被拒");
+        assertThrows(IllegalArgumentException.class,
+                () -> sim.setMarchSpeed(SimRules.MARCH_SPEED_MAX + 1),
+                (SimRules.MARCH_SPEED_MAX + 1) + " 格/天必须被拒");
         assertEquals(SimRules.MARCH_SPEED_MAX, sim.marchSpeed(), "被拒之后值不能被改坏");
     }
 
