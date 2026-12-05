@@ -23,6 +23,8 @@ env:
   # 仓库里没有这个制品、也没有公开 Maven 源，所以 CI 上必须先检出 yumoai 源码 publishToMavenLocal。
   # ref 钉死 commit：这个 commit 的 gradle.properties 里 mod_version 是 1.0.2，和上面坐标对齐。
   # （yumoai 升到 1.0.3 时，build.gradle 的依赖坐标和这里的 ref 要一起改。）
+  # 检出的目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒
+  # （"The project name '.yumoai' must not start or end with a '.'"），所以叫 yumoai-src。
   YUMOAI_REPO: YuMo-233/yumoai
   YUMOAI_REF: 311d074d7c5aa3d4c4dc7985089f592fd448081f
   # GameTest 进程的堆。Gradle 的 JavaExec 会 fork 一个新 JVM 跑游戏，build.gradle 的 runs 块
@@ -68,10 +70,10 @@ jobs:
         with:
           repository: ${{ env.YUMOAI_REPO }}
           ref: ${{ env.YUMOAI_REF }}
-          path: .yumoai
+          path: yumoai-src
 
       - name: 构建 yumoai 并发布到本地 Maven 仓库
-        working-directory: .yumoai
+        working-directory: yumoai-src
         run: |
           chmod +x gradlew
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
@@ -115,10 +117,10 @@ jobs:
         with:
           repository: ${{ env.YUMOAI_REPO }}
           ref: ${{ env.YUMOAI_REF }}
-          path: .yumoai
+          path: yumoai-src
 
       - name: 构建 yumoai 并发布到本地 Maven 仓库
-        working-directory: .yumoai
+        working-directory: yumoai-src
         run: |
           chmod +x gradlew
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
