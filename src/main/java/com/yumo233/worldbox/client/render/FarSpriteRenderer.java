@@ -28,7 +28,6 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
@@ -71,21 +70,35 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  * {@code lx} = 图内右、{@code la} = 图内远。校验：朝北（f=(0,-1)）→ 图内右投到东、图内远投到北；
  * 朝东（f=(1,0)）→ 图内右投到南、图内远投到东。</p>
  *
+ * <h2>三档（ADR 0012 / 工单 §4）</h2>
+ * <ul>
+ *   <li><b>DOT</b>：屏幕投影 &lt; 12 艺术像素 —— 只画<b>一个艺术像素</b>的点（城米黄、树冠绿），
+ *       顶点着色器里取整到艺术像素格再铺 1 格，所以永远「正好一格」且零重建；</li>
+ *   <li><b>PILE</b>：12~48 艺术像素 —— 城画 3~5 栋最小房子的堆，树画整株图标；</li>
+ *   <li><b>SCATTER</b>：≥ 48 艺术像素 —— 城照旧撒一疆域的房子。</li>
+ * </ul>
+ * <p>阈值和「最小屏幕像素」全按<b>艺术像素</b>算：按设备像素算的话，俯瞰 1024 盘上城的投影只有
+ * 二三十设备像素，永远进不了 DOT，和「最小画面里城和树只是一个点」直接矛盾。</p>
+ *
  * <h2>每帧干什么</h2>
  * <ul>
- *   <li>树网格：<b>只在高度图换过时重建</b>（{@code heightmapStamp} 变一次重建一次），
- *       视野剔除、2px 剔除、近景剔除全在顶点着色器里按相机算，所以相机随便动都不用重建（G58）；</li>
+ *   <li>树网格：<b>只在高度图 / 城列表（禁区）换过时重建</b>，视野剔除、档位剔除、近景剔除全在顶点着色器里
+ *       按相机算，所以相机随便动都不用重建（G58）；</li>
  *   <li>城网格：每帧只算 20 来座城的屏幕投影直径 + 滞回判定，<b>只有某座城的画法翻转时才重建</b>；</li>
- *   <li>绘制：按贴图分三批（城堡 / 房子 / 树），一批一次 draw call，吃主帧缓冲的深度测试。</li>
+ *   <li>点批：树点 / 城点各一批，也只在高度图或城列表变过时重建；</li>
+ *   <li>绘制：树点 → 城点 → 树图标 → 房子图标，一批一次 draw call，吃像素缓冲里的深度测试。</li>
  * </ul>
  *
- * <p>画在 {@code AFTER_PARTICLES}：这时主帧缓冲里已经有真方块、水和合成回来的远景体素，
- * 精灵层因此在所有地形之上、且<b>不吃</b>像素风后处理（emoji 的红/橙会被量化成沙/岩石色）。</p>
+ * <h2>谁调、画在哪</h2>
+ * <p>不再自己挂 {@code RenderLevelStageEvent}：入口是 {@link #frame}，由
+ * {@code SandboxPixelRenderer} 在远景地形<b>之后</b>调 —— 像素管线开着时，地形先画进低分辨率的
+ * 艺术缓冲，精灵层紧跟着画进<b>同尺寸</b>的第二张缓冲（同样的投影、同样的每格像素数），合成时
+ * 地形走调色盘、精灵层 {@code Quantize = 0}（点与图标不入调色盘，G62）。{@code -Dworldbox.sandboxPixelLook.off=true}
+ * 退回直画路径时，同一个入口按 pixelScale = 1 画在主画面上。</p>
  *
- * <p><b>为什么不用 {@code AFTER_TRANSLUCENT_BLOCKS}</b>：这一局的渲染管线里区块各层是 Sodium 画的，
- * NeoForge 那几个「区块层画完」的阶段（solid / cutout / translucent）压根不派发，实机只剩
- * {@code after_sky / after_entities / after_block_entities / after_particles / after_weather / after_level}
- * 六个阶段（见 G56 的实测）。挂在 translucent 上会一帧都不触发，精灵层直接零像素。</p>
+ * <p><b>为什么不能自己挂渲染阶段</b>：那样精灵画在主帧缓冲的原生分辨率上，和踩在 4 倍像素网格上的
+ * 地形/方块混在一屏，最小像素单位不统一（主人原话「画面混素了」）；而且 emoji 的红/橙会被地形那套
+ * 调色板量化成沙/岩石色。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -107,6 +120,21 @@ public final class FarSpriteRenderer {
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
     private static final SpriteBatch TREES = new SpriteBatch("树", SpriteAssets.TREE);
 
+    /**
+     * DOT 档的点批：树点和城点各一批（两批的「多大就交给图标」判据不一样）。
+     *
+     * <p>树点<b>全量都建</b>（每 8×8 格最多一棵），够大时由顶点着色器丢掉，交给图标批；城点只装
+     * 当前真的在 DOT 档的城（城有 3~5 栋房子的堆，跳档时房子要一起消失，不能让着色器各判各的，
+     * 否则滞回带里会出现「城一栋房子都没有、点也不画」的空窗）。</p>
+     */
+    private static final DotBatch TREE_DOTS = new DotBatch("树点");
+    private static final DotBatch CITY_DOTS = new DotBatch("城点");
+
+    /** 树点颜色：树冠绿 (92,145,59)，按 ABGR 存（顶点色在内存里是小端 R,G,B,A）。 */
+    private static final int TREE_DOT_COLOR = 0xFF3B915C;
+    /** 城点颜色：房子米黄 (255,232,182)，工单 §4.2 指定。 */
+    private static final int CITY_DOT_COLOR = 0xFFB6E8FF;
+
     /** 每座城上一次的画法（滞回记忆，按城 id）。 */
     private static final Map<Integer, CityLod> LOD_BY_CITY = new HashMap<>();
 
@@ -117,11 +145,15 @@ public final class FarSpriteRenderer {
     private static long treeStamp = Long.MIN_VALUE;
     /** 城网格是按「哪一版高度图 + 哪一套城 + 各自什么画法」建的。 */
     private static long cityStamp = Long.MIN_VALUE;
+    /** 城点批是按「哪几座城在 DOT 档」建的。 */
+    private static long dotStamp = Long.MIN_VALUE;
 
     private static int lastTreeQuads;
     private static int lastPileQuads;
     private static int lastPileCities;
     private static int lastHouseQuads;
+    private static int lastTreeDots;
+    private static int lastCityDots;
 
     /** 日志节流：{@code -Dworldbox.sprites.log=true} 时每 5 秒打一行读数（G58 的计时器证据）。 */
     public static final String PROP_LOG = "worldbox.sprites.log";
@@ -135,8 +167,6 @@ public final class FarSpriteRenderer {
     private static boolean loggedFirstFrame;
     /** 「这一帧没画」的日志节流。 */
     private static long lastNotReadyLogMillis;
-    /** 排查用：本 JVM 已经见过哪些渲染阶段。 */
-    private static final Set<RenderLevelStageEvent.Stage> SEEN_STAGES = new HashSet<>();
 
     // ---- 排查用的运行期旋钮（只在实机定位渲染问题时由 /worldbox sprite ... 打开，正常玩都是默认值）----
 
@@ -150,6 +180,15 @@ public final class FarSpriteRenderer {
     public static final String PROP_HOUSE_PX = "worldbox.sprites.housepx";
     /** 关掉深度测试：{@code -Dworldbox.sprites.nodepth=true}。 */
     public static final String PROP_NO_DEPTH = "worldbox.sprites.nodepth";
+
+    /** 树点稀疏化模数（1 = 每格一棵都留）：{@code -Dworldbox.sprites.dotstride=4} 时 1/4 格。 */
+    public static final String PROP_DOT_STRIDE = "worldbox.sprites.dotstride";
+
+    /** 点格的边长（格，2 的幂）：一个艺术像素约 10 格，8×8 的格最多落一棵树，正好一像素一颗。 */
+    private static final int DOT_CELL_SHIFT = 3;
+
+    /** 上一次建树点用的稀疏化模数（改了就重建）。 */
+    private static int lastDotStride = Integer.MIN_VALUE;
 
     /** 上一次建网格用的抬升：抬升一变就重建（{@code /worldbox sprite lift}）。 */
     private static float lastLift = Float.NaN;
@@ -239,45 +278,52 @@ public final class FarSpriteRenderer {
     }
 
     @SubscribeEvent
-    public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        // 排查用：-Dworldbox.sprites.log=true 时把本 JVM 见过的渲染阶段各打一行，
-        // 用来确认挂的那个阶段到底派不派发（Sodium 接管区块渲染时区块层阶段会消失）。
-        if (Boolean.getBoolean(PROP_LOG) && SEEN_STAGES.add(event.getStage())) {
-            LOGGER.info("[worldbox] 渲染阶段出现：{}", event.getStage());
-        }
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
-            return;
-        }
-        render(event);
-    }
-
-    @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
             reset();
         }
     }
 
-    /** 世界卸载：把显存里的三批网格放掉，滞回记忆清空。 */
+    /** 世界卸载：把显存里的几批网格放掉，滞回记忆清空。 */
     public static void reset() {
         HOUSES.release();
         TREES.release();
+        TREE_DOTS.release();
+        CITY_DOTS.release();
         LOD_BY_CITY.clear();
         treeStamp = Long.MIN_VALUE;
         cityStamp = Long.MIN_VALUE;
+        dotStamp = Long.MIN_VALUE;
+        lastLift = Float.NaN;
+        lastDotStride = Integer.MIN_VALUE;
         lastTreeQuads = 0;
         lastPileQuads = 0;
         lastPileCities = 0;
         lastHouseQuads = 0;
+        lastTreeDots = 0;
+        lastCityDots = 0;
         loggedFirstFrame = false;
         lastStatsLogMillis = 0L;
         FarDebugStats.spriteHasMesh = false;
         FarDebugStats.spriteQuads = 0;
+        FarDebugStats.spriteTreeDots = 0;
+        FarDebugStats.spriteCityDots = 0;
     }
 
     // ------------------------------------------------------------ 主流程
 
-    private static void render(RenderLevelStageEvent event) {
+    /**
+     * 画一帧精灵层，返回这一帧到底出没出图。
+     *
+     * <p><b>入口只有一个</b>：{@code SandboxPixelRenderer} 在远景地形画完之后调这里 —— 像素管线开着时
+     * 传的是艺术缓冲的宽高（{@code pixelScale} = 1 个艺术像素几设备像素），退回直画路径时传窗口宽高 + 1。
+     * 三档阈值、房子最小屏幕像素、每格像素数全按传进来的视口算，所以两条路径画出来的精灵在屏幕上一样大。</p>
+     *
+     * <p>{@code modelView} / {@code projection} 必须和地形那一遍<b>完全一致</b>（同一个
+     * {@code wideProjection}、同一个 {@code translate(-cameraPos)}），精灵才踩在地形上。</p>
+     */
+    public static boolean frame(Camera camera, Matrix4f modelView, Matrix4f projection,
+                                int viewWidth, int viewHeight, float pixelScale) {
         long startNanos = System.nanoTime();
         // 抬升一变（/worldbox sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
@@ -285,6 +331,13 @@ public final class FarSpriteRenderer {
             lastLift = liftNow;
             treeStamp = Long.MIN_VALUE;
             cityStamp = Long.MIN_VALUE;
+            dotStamp = Long.MIN_VALUE;
+        }
+        int stride = dotStride();
+        if (stride != lastDotStride) {
+            lastDotStride = stride;
+            // 树点是跟树网格同一趟扫盘建的，模数改了就把树网格也判成「要重建」
+            treeStamp = Long.MIN_VALUE;
         }
         Minecraft minecraft = Minecraft.getInstance();
         ShaderInstance shader = SpriteShaders.shader();
@@ -299,13 +352,13 @@ public final class FarSpriteRenderer {
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
             logNotReady(minecraft, shader, map);
-            return;
+            return false;
         }
 
-        Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        float screenHeight = Math.max(1, minecraft.getWindow().getHeight());
-        float pixelsPerBlock = SpriteMath.pixelsPerBlock(screenHeight, FarTerrainClient.fovY(minecraft));
+        // 每格在艺术缓冲上多少像素：三档阈值（12 / 48 艺术像素）与房子最小屏幕像素都换算到这个口径
+        float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
+        float minHouseArtPx = Math.max(1.0f, minHouseScreenPx() / Math.max(1.0f, pixelScale));
 
         // 相机水平朝向（朝正下方时 XZ 约等于 0，退回 yaw 算，免得归一化炸掉）
         Vector3f look = camera.getLookVector();
@@ -323,30 +376,27 @@ public final class FarSpriteRenderer {
 
         // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。
         // 俯瞰段全画；近景段只画视距线以外（近处的真方块和真建筑自己会画）。
-        // progress 没满 1 之前真方块层还在画（mixin 判的就是 progress >= 1 && !transitioning），
-        // 所以精灵也用同一条线让位，免得接缝处两层同时出现。
         float seamRadius = SeamMask.radiusInBlocks(minecraft.options.renderDistance().get());
         ViewState.Snapshot view = ViewState.get().snapshot(Util.getMillis(), seamRadius);
         boolean overview = view.progress() >= 1.0f;
         float nearCull = overview ? SeamMask.NEVER_CULL : SeamMask.fadeEnd(seamRadius);
 
-        // 城列表一帧只取一次：树禁区（城禁区）和城网格都吃同一份，避免两处各取一次出现不一致
+        // 城列表一帧只取一次：树禁区、城网格、城点批都吃同一份，免得三处各取一次出现不一致
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
-        updateTrees(map, cities, cameraPos, pixelsPerBlock);
-        updateCities(map, snapshot, cities, cameraPos, pixelsPerBlock);
+        List<CityView> views = refreshCityViews(cities, cameraPos, pixelsPerBlock, minHouseArtPx);
+        updateTrees(map, views);
+        updateCities(views);
+        updateCityDots(views);
 
-        if (HOUSES.quads == 0 && TREES.quads == 0) {
+        if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0) {
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
-            return;
+            return false;
         }
 
-        Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
-                .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
-        Matrix4f projection = FarTerrainClient.wideProjection(event.getProjectionMatrix());
-
-        draw(modelView, projection, shader, cameraPos, fx, fz, pixelsPerBlock, nearCull);
+        draw(modelView, projection, shader, cameraPos, fx, fz, pixelsPerBlock, nearCull,
+                minHouseArtPx, viewWidth, viewHeight);
 
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
@@ -355,11 +405,28 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteTreeQuads = TREES.quads;
         FarDebugStats.spritePileQuads = lastPileQuads;
         FarDebugStats.spriteHouseQuads = lastHouseQuads;
+        FarDebugStats.spriteTreeDots = TREE_DOTS.count;
+        FarDebugStats.spriteCityDots = CITY_DOTS.count;
         FarDebugStats.spriteCityCount = LOD_BY_CITY.size();
         FarDebugStats.spriteOverview = overview;
         FarDebugStats.spritePixelsPerBlock = pixelsPerBlock;
         FarDebugStats.spriteNearCullRadius = nearCull;
         logStats();
+        return true;
+    }
+
+    /** 树点稀疏化模数，见 {@link #PROP_DOT_STRIDE}。 */
+    static int dotStride() {
+        String raw = System.getProperty(PROP_DOT_STRIDE);
+        if (raw == null) {
+            return 1;
+        }
+        try {
+            int parsed = Integer.parseInt(raw);
+            return Math.max(1, parsed);
+        } catch (NumberFormatException e) {
+            return 1;
+        }
     }
 
     /**
@@ -414,16 +481,91 @@ public final class FarSpriteRenderer {
     // ------------------------------------------------------------ 树网格
 
     /**
+     * 本帧每座城的画法：距离、档位（带滞回）、房子的世界宽度下限。
+     *
+     * <p>一次算好，给树禁区 / 城网格 / 城点批三处共用 —— 三处各算一次的话，禁区半径和实际画的房子
+     * 很容易错档（上一轮实机就是这样：禁区按近景 4 格宽算，房子按俯瞰 75 格宽画，树全压在房子上）。</p>
+     */
+    private record CityView(SimSnapshot.CityInfo city, float cx, float cz, int groundY,
+                            double distance, double diameterPx, CityLod lod, float floorBlocks) {
+        /** 这城在当前档位下真实的建筑半径（DOT 档只画一个点，按最小房子算地盘）。 */
+        double footprintBlocks() {
+            return lod == CityLod.DOT ? SpriteMath.HOUSE_MIN_BLOCKS : floorBlocks;
+        }
+    }
+
+    /**
+     * 逐城算档位：投影直径（艺术像素）→ {@link SpriteMath#cityLod} 三档（±10% 滞回）→ 房子的屏幕兜底宽度。
+     *
+     * <p>距离用真正的三维距离（含相机高度）：俯瞰时机位在几百格高空，只按水平距离算会把城算得比实际
+     * 大好几倍，永远落在「散房」那侧。</p>
+     */
+    private static List<CityView> refreshCityViews(List<SimSnapshot.CityInfo> cities, Vec3 cameraPos,
+                                                   float pixelsPerBlock, float minHouseArtPx) {
+        List<CityView> views = new ArrayList<>(cities.size());
+        Set<Integer> seen = new HashSet<>();
+        StringBuilder lodNote = Boolean.getBoolean(PROP_LOG) ? new StringBuilder() : null;
+        for (SimSnapshot.CityInfo city : cities) {
+            float cx = city.x() + 0.5f;
+            float cz = city.z() + 0.5f;
+            int groundY = FarTerrainClient.renderedTopYAt(city.x(), city.z());
+            double dx = cx - cameraPos.x;
+            double dz = cz - cameraPos.z;
+            double dy = groundY - cameraPos.y;
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            double diameterPx = SpriteMath.projectedDiameterPx(
+                    Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
+            CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
+            // 每栋房子的世界宽度按距离抬到「屏幕上至少 minHouseArtPx 艺术像素」：原版远景没有城图标，
+            // 城拉远就是房子变小；不兜底的话 800 格外每栋房子只有零点几个艺术像素，整座城什么都看不见。
+            float floorBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minHouseArtPx,
+                    SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
+            HOUSE_BLOCKS_BY_CITY.put(city.id(), floorBlocks);
+            boolean logThisCity = lodNote != null
+                    && (Boolean.getBoolean(PROP_ALL_CITIES) || seen.size() < 3);
+            if (logThisCity) {
+                String extra = "";
+                if (lod == CityLod.PILE) {
+                    extra = String.format(Locale.ROOT, " / 堆半径 %.1f 格 / %d 栋",
+                            SpriteMath.pileRadius(city.territoryRadius(), floorBlocks),
+                            SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks).size());
+                }
+                lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
+                        "城#%d 疆域 %d 格 距 %.0f 格 → 投影 %.1f px → %s（房子 %.1f 格 → 屏幕 %.1f px%s）",
+                        city.id(), city.territoryRadius(), distance, diameterPx,
+                        lod == CityLod.DOT ? "点" : (lod == CityLod.PILE ? "小房子堆" : "散房"),
+                        floorBlocks,
+                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock), extra));
+            }
+            LOD_BY_CITY.put(city.id(), lod);
+            seen.add(city.id());
+            views.add(new CityView(city, cx, cz, groundY, distance, diameterPx, lod, floorBlocks));
+        }
+        LOD_BY_CITY.keySet().retainAll(seen);
+        HOUSE_BLOCKS_BY_CITY.keySet().retainAll(seen);
+        if (lodNote != null && !lodNote.isEmpty()) {
+            lastLodNote = lodNote.toString();
+        }
+        return views;
+    }
+
+    /** 上一帧的逐城读数（有日志开关时才有），城网格重建那行把它带上。 */
+    private static String lastLodNote = "";
+
+    /**
      * 树：只在「高度图换版 / 城列表（id + 疆域半径 + 房子兜底档位）变过」时重建。
      *
      * <p>逐格扫高度图（1024² = 104 万格，扫一遍十几毫秒），只对 {@code FOREST} 色号且 hash < 1/6 的格出树；
      * 落在城禁区（见 {@link #cityZones}）里的格直接跳过 —— 城地坪是按地形调色板重算的，城心本来就可能
-     * 是 FOREST 绿，不挡的话树会长进城、压住房子。禁区判定只在重建时跑一次，不进每帧。
-     * 摄像机怎么动都不重建 —— 剔除条件（&lt; 2 像素、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
+     * 是 FOREST 绿，不挡的话树会长进城、压住房子。</p>
+     *
+     * <p>同一趟顺便把 DOT 档的<b>树点</b>也建了：每 8×8 格最多留一棵（{@link SpriteMath#dotCellKeeps} +
+     * 去重）。俯瞰时一个艺术像素约十格，正好一像素一颗，森林是一层绿噪点而不是一坨实心绿。</p>
+     *
+     * <p>摄像机怎么动都不重建 —— 剔除条件（档位、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
      */
-    private static void updateTrees(SandboxHeightmap map, List<SimSnapshot.CityInfo> cities,
-                                    Vec3 cameraPos, float pixelsPerBlock) {
-        List<CityZone> zones = cityZones(cities, cameraPos, pixelsPerBlock);
+    private static void updateTrees(SandboxHeightmap map, List<CityView> views) {
+        List<CityZone> zones = cityZones(views);
         long stamp = treeStampOf(zones);
         if (stamp == treeStamp) {
             return;
@@ -432,6 +574,7 @@ public final class FarSpriteRenderer {
         treeStamp = stamp;
 
         Builder builder = new Builder();
+        DotBuilder dots = new DotBuilder(TREE_DOT_COLOR);
         int size = map.size();
         float lift = lift();
         firstTreeAnchor = null;
@@ -439,6 +582,8 @@ public final class FarSpriteRenderer {
         // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
         int buriedTrees = 0;
         int buriedMax = 0;
+        int cellMod = dotStride();
+        Set<Long> dotCells = new HashSet<>();
         for (int z = 0; z < size; z++) {
             for (int x = 0; x < size; x++) {
                 int color = map.colorAt(x, z);
@@ -469,20 +614,33 @@ public final class FarSpriteRenderer {
                     firstTreeAnchor = new float[]{wx, wy, wz, blocks};
                 }
                 builder.centered(wx, wy, wz, blocks, 0);
+                int cellX = x >> DOT_CELL_SHIFT;
+                int cellZ = z >> DOT_CELL_SHIFT;
+                if (SpriteMath.dotCellKeeps(cellX, cellZ, cellMod) && dotCells.add(cellKey(cellX, cellZ))) {
+                    dots.point(wx, wy, wz, blocks);
+                }
             }
         }
         int quads = builder.quads;
         TREES.upload(builder);
+        TREE_DOTS.upload(dots);
         lastTreeQuads = quads;
+        lastTreeDots = dots.count;
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
         LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 城 {} 座）{} 棵 / {} ms；"
-                        + "城禁区里砍掉 {} 棵（坑半径 {}~{} 格，约 {} 万格）；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平",
-                stamp, cities.size(), quads, FarDebugStats.spriteBuildMillis,
+                        + "城禁区里砍掉 {} 棵（坑半径 {}~{} 格，约 {} 万格）；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平；"
+                        + "树点 {} 颗（{}×{} 格最多一颗）",
+                stamp, views.size(), quads, FarDebugStats.spriteBuildMillis,
                 zoneTrees, String.format(Locale.ROOT, "%.1f", minZoneRadius(zones)),
                 String.format(Locale.ROOT, "%.1f", maxZoneRadius(zones)),
                 String.format(Locale.ROOT, "%.1f", zoneAreaBlocks(zones) / 10000.0),
-                buriedTrees, buriedMax);
+                buriedTrees, buriedMax, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT);
+    }
+
+    /** 点格去重用的 key。 */
+    static long cellKey(int cellX, int cellZ) {
+        return ((long) cellX << 32) | (cellZ & 0xFFFFFFFFL);
     }
 
     /**
@@ -502,21 +660,13 @@ public final class FarSpriteRenderer {
      * 树冠不会搭在房子上。房子的世界宽度是屏幕兜底后的档位（每帧由相机距离决定），所以禁区半径
      * 也随相机距离变；不做多边形，圆形就够（工单允许正方形/圆两种）。</p>
      */
-    private static List<CityZone> cityZones(List<SimSnapshot.CityInfo> cities,
-                                            Vec3 cameraPos, float pixelsPerBlock) {
-        List<CityZone> zones = new ArrayList<>(cities.size());
-        float minScreenPx = minHouseScreenPx();
-        for (SimSnapshot.CityInfo city : cities) {
-            double dx = city.x() + 0.5 - cameraPos.x;
-            double dz = city.z() + 0.5 - cameraPos.z;
-            double dy = FarTerrainClient.renderedTopYAt(city.x(), city.z()) - cameraPos.y;
-            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            // 跟 updateCities 里那次取档用同一口径（含同一份滞回记忆），不然禁区会和实际画的房子错档
-            float houseBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx,
-                    SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
-            double r = SpriteMath.treeExclusionRadius(city.territoryRadius(), houseBlocks);
-            zones.add(new CityZone(city.x() + 0.5f, city.z() + 0.5f, r * r,
-                    city.id(), city.territoryRadius(), houseBlocks));
+    private static List<CityZone> cityZones(List<CityView> views) {
+        List<CityZone> zones = new ArrayList<>(views.size());
+        for (CityView view : views) {
+            float footprint = (float) view.footprintBlocks();
+            double r = SpriteMath.treeExclusionRadius(view.city().territoryRadius(), footprint);
+            zones.add(new CityZone(view.cx(), view.cz(), r * r,
+                    view.city().id(), view.city().territoryRadius(), footprint));
         }
         return zones;
     }
@@ -587,91 +737,50 @@ public final class FarSpriteRenderer {
     // ------------------------------------------------------------ 城网格
 
     /**
-     * 城：先按本帧相机算每座城的屏幕投影直径（带 ±10% 滞回），
-     * 只有「某座城的画法翻面」或「城数据/高度图变了」才重建顶点。
+     * 城：只有「某座城的画法翻面」或「城数据 / 高度图变了」才重建顶点。
+     *
+     * <p>DOT 档（投影直径 &lt; 12 艺术像素）<b>不建房子</b> —— 那一段交给 {@link #updateCityDots}
+     * 一城一个像素点；12 像素以下房子本来也认不出来，建了只是白烧顶点。</p>
      */
-    private static void updateCities(SandboxHeightmap map, SimSnapshot snapshot, List<SimSnapshot.CityInfo> cities,
-                                     Vec3 cameraPos, float pixelsPerBlock) {
+    private static void updateCities(List<CityView> views) {
         float lift = lift();
-        float minScreenPx = minHouseScreenPx();
 
-        // 1) 逐城算 LOD + 房子的屏幕兜底宽度（滞回记忆就地更新）
-        // 距离要用真正的三维距离（含相机高度）：俯瞰时机位在几百格高空，只按水平距离算会把城算得比实际
-        // 大好几倍，永远落在「散房」那侧。
-        Set<Integer> seen = new HashSet<>();
-        StringBuilder lodNote = Boolean.getBoolean(PROP_LOG) ? new StringBuilder() : null;
-        for (SimSnapshot.CityInfo city : cities) {
-            double dx = city.x() + 0.5 - cameraPos.x;
-            double dz = city.z() + 0.5 - cameraPos.z;
-            double dy = FarTerrainClient.renderedTopYAt(city.x(), city.z()) - cameraPos.y;
-            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            double diameterPx = SpriteMath.projectedDiameterPx(
-                    Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
-            CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
-            // 每栋房子的世界宽度按距离抬到「屏幕上至少 minScreenPx」：原版远景没有城图标，城拉远就是
-            // 房子变小；不兜底的话 800 格外每栋房子只有 1~3 px，整座城什么都看不见。
-            float floorBlocks = SpriteMath.minScreenBlocks(distance, pixelsPerBlock, minScreenPx,
-                    SpriteMath.HOUSE_MIN_BLOCKS, HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f));
-            HOUSE_BLOCKS_BY_CITY.put(city.id(), floorBlocks);
-            boolean logThisCity = lodNote != null
-                    && (Boolean.getBoolean(PROP_ALL_CITIES) || seen.size() < 3);
-            if (logThisCity) {
-                String extra = "";
-                if (lod == CityLod.PILE) {
-                    extra = String.format(Locale.ROOT, " / 堆半径 %.1f 格 / %d 栋",
-                            SpriteMath.pileRadius(city.territoryRadius(), floorBlocks),
-                            SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks).size());
-                }
-                lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
-                        "城#%d 疆域 %d 格 距 %.0f 格 → 投影 %.1f px → %s（房子 %.1f 格 → 屏幕 %.1f px%s）",
-                        city.id(), city.territoryRadius(), distance, diameterPx,
-                        lod == CityLod.PILE ? "小房子堆" : "散房", floorBlocks,
-                        SpriteMath.projectedDiameterPx(floorBlocks, distance, pixelsPerBlock), extra));
-            }
-            LOD_BY_CITY.put(city.id(), lod);
-            seen.add(city.id());
-        }
-        LOD_BY_CITY.keySet().retainAll(seen);
-        HOUSE_BLOCKS_BY_CITY.keySet().retainAll(seen);
-
-        // 2) 这一套城 + 各自画法 + 高度图版本 → 一个 long；没变就不重建
-        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + cities.size());
-        for (SimSnapshot.CityInfo city : cities) {
-            CityLod lod = LOD_BY_CITY.get(city.id());
+        // 1) 这一套城 + 各自画法 + 高度图版本 → 一个 long；没变就不重建
+        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + views.size());
+        for (CityView view : views) {
+            SimSnapshot.CityInfo city = view.city();
             stamp = SpriteMath.mix64(stamp
                     ^ (city.id() * 0x9E3779B97F4A7C15L)
                     ^ (city.x() * 131L + city.z())
                     ^ (city.tier() * 8191L + city.population())
-                    ^ (city.territoryRadius() * 4099L + (lod == null ? 0 : lod.ordinal() + 1))
+                    ^ (city.territoryRadius() * 4099L + view.lod().ordinal() + 1)
                     // 房子的屏幕兜底档位也进 stamp：只有跨档才重建，不吸附的话这里每帧都是新值，
                     // 顶点就得每帧重建（G58）。
-                    + Float.floatToIntBits(HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), 0.0f)));
+                    ^ Float.floatToIntBits(view.floorBlocks()));
         }
         if (stamp == cityStamp) {
             return;
         }
         cityStamp = stamp;
 
-        // 3) 重建：远城画「一坨小房子」（3–5 栋挤在城心），近城照旧撒房子
+        // 2) 重建：PILE 画「一坨小房子」（3–5 栋摊在城心），SCATTER 照旧撒房子，DOT 一栋不建
         Builder houses = new Builder();
         int pileCities = 0;
         int pileHouses = 0;
         int pileQuads = 0;
-        for (SimSnapshot.CityInfo city : cities) {
-            CityLod lod = LOD_BY_CITY.get(city.id());
-            if (lod == null) {
+        int scatterCities = 0;
+        for (CityView view : views) {
+            SimSnapshot.CityInfo city = view.city();
+            if (view.lod() == CityLod.DOT || view.groundY() < 0) {
                 continue;
             }
-            float cx = city.x() + 0.5f;
-            float cz = city.z() + 0.5f;
-            int groundY = FarTerrainClient.renderedTopYAt(city.x(), city.z());
-            if (groundY < 0) {
-                continue;
-            }
-            float floorBlocks = HOUSE_BLOCKS_BY_CITY.getOrDefault(city.id(), (float) SpriteMath.HOUSE_MIN_BLOCKS);
+            float cx = view.cx();
+            float cz = view.cz();
+            int groundY = view.groundY();
+            float floorBlocks = view.floorBlocks();
             // 小房子堆的落点已经是世界坐标（半径和间距都按当前房子宽度算好了，见 SpriteMath#pileHouses），
             // 散房仍是「疆域内的相对落点」，两者都不再额外缩放。
-            List<HousePlacement> placements = lod == CityLod.PILE
+            List<HousePlacement> placements = view.lod() == CityLod.PILE
                     ? SpriteMath.pileHouses(city.id(), city.territoryRadius(), floorBlocks)
                     : SpriteMath.scatterHouses(city.id(), city.tier(), city.population(), city.territoryRadius());
             int before = houses.quads;
@@ -686,10 +795,12 @@ public final class FarSpriteRenderer {
                 float blocks = Math.max(house.blocks(), floorBlocks);
                 houses.centered(wx, houseGroundY + lift, wz, blocks, house.quarterTurns());
             }
-            if (lod == CityLod.PILE) {
+            if (view.lod() == CityLod.PILE) {
                 pileCities++;
                 pileHouses += placements.size();
                 pileQuads += houses.quads - before;
+            } else {
+                scatterCities++;
             }
         }
         int houseQuads = houses.quads - pileQuads;
@@ -698,20 +809,70 @@ public final class FarSpriteRenderer {
         lastPileCities = pileCities;
         lastHouseQuads = houseQuads;
         FarDebugStats.spriteRebuilds++;
-        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（小房子堆 {} 座 / {} 栋 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
-                cities.size(), pileCities, pileHouses,
-                pileQuads, LOD_BY_CITY.size() - pileCities, houseQuads,
-                lodNote == null || lodNote.isEmpty() ? "" : "｜" + lodNote);
+        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（点 {} 座 / 小房子堆 {} 座 / {} 栋 / {} 个四边形；散房 {} 座 / {} 个四边形）{}",
+                views.size(), views.size() - pileCities - scatterCities, pileCities, pileHouses,
+                pileQuads, scatterCities, houseQuads,
+                lastLodNote.isEmpty() ? "" : "｜" + lastLodNote);
+        lastLodNote = "";
+    }
+
+    /**
+     * 城点批：DOT 档一城一个点，颜色用房子主色（工单 §4.2）。
+     *
+     * <p>只装 {@code lod == DOT} 的城，而且点批的剔除阈值给到「永不剔除」（{@code DotMaxPixels} = 1e9）
+     * —— 档位已经由带滞回的 {@link SpriteMath#cityLod} 定过了，着色器再按尺寸判一次会在滞回带里
+     * 出现「房子没了、点也不画」的空窗。</p>
+     */
+    private static void updateCityDots(List<CityView> views) {
+        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + 7L);
+        DotBuilder dots = new DotBuilder(CITY_DOT_COLOR);
+        int dotCities = 0;
+        for (CityView view : views) {
+            SimSnapshot.CityInfo city = view.city();
+            if (view.lod() != CityLod.DOT) {
+                continue;
+            }
+            stamp = SpriteMath.mix64(stamp
+                    ^ (city.id() * 0x9E3779B97F4A7C15L)
+                    ^ (city.x() * 131L + city.z())
+                    ^ (city.territoryRadius() * 4099L));
+            if (view.groundY() < 0) {
+                continue;
+            }
+            dotCities++;
+            // 世界边长填城的投影直径：顶点着色器只拿它做「该不该剔除」的尺寸判断，点永远是 1 个艺术像素，
+            // 填多大都不影响屏幕上的大小（城点批的剔除阈值还给到永不剔除，见方法注释）。
+            dots.point(view.cx(), view.groundY() + lift(), view.cz(),
+                    Math.max(1, city.territoryRadius()) * 2.0f);
+        }
+        if (stamp == dotStamp && dots.count == lastCityDots) {
+            return;
+        }
+        dotStamp = stamp;
+        CITY_DOTS.upload(dots);
+        lastCityDots = dots.count;
+        if (dotCities > 0) {
+            LOGGER.info("[worldbox] 像素精灵：城点批重建 {} 颗（DOT 档 {} 座城）", dots.count, dotCities);
+        }
     }
 
     // ------------------------------------------------------------ 绘制
 
+    /**
+     * 画这一帧：<b>点批（树点 → 城点）→ 树图标 → 房子</b>。
+     *
+     * <p>同一种精灵在同一时刻只走一条路：顶点着色器按 12 艺术像素分界（点批 {@code px >= 12} 丢，
+     * 图标批 {@code px < 12} 丢），所以树上不会出现「点叠在图标上」；城点批的阈值给到永不剔除，
+     * 因为城的档位是 CPU 侧带滞回定好的。</p>
+     */
     private static void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
-                             Vec3 cameraPos, float fx, float fz, float pixelsPerBlock, float nearCull) {
+                             Vec3 cameraPos, float fx, float fz, float pixelsPerBlock, float nearCull,
+                             float minHouseArtPx, int viewWidth, int viewHeight) {
         float probe = probe();
         boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
-        float minPixels = probe >= 1.5f ? 0.0f : minPixels();
+        float iconMinPixels = probe >= 1.5f ? 0.0f : minPixels();
         float radius = probe >= 1.5f ? -1.0f : nearCull;
+        ShaderInstance dotShader = SpriteShaders.dotShader();
 
         // 状态：深度测试开（和地形、真方块比深度）、不剔除（贴地四边形两面都看得到）、
         //      关混合（片元里 alpha < 0.5 直接丢，硬边；开了混合反而会让边缘糊）
@@ -727,15 +888,37 @@ public final class FarSpriteRenderer {
         int glErrorBefore = GL11.glGetError();
 
         try {
+            // 1) 点批：顶点着色器把世界中心换算到艺术像素格上，铺正好 1 个艺术像素。
+            //    点批不测深度：一个艺术像素在俯瞰段盖住七八个世界格，点落在中心那一格，
+            //    同一像素里只要有一格坡比中心高，深度比较就会把点整块啃掉（实测 20 座城只剩 13 块）。
+            //    点代表的就是这一格地皮（森林 / 城池），盖在自己的地形上才是对的。
+            if (dotShader != null) {
+                RenderSystem.disableDepthTest();
+                dotShader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
+                dotShader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
+                dotShader.safeGetUniform("NearCullRadius").set(radius);
+                dotShader.safeGetUniform("ArtSize").set((float) viewWidth, (float) viewHeight);
+                dotShader.safeGetUniform("DebugMode").set(probe);
+                dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
+                TREE_DOTS.draw(modelView, projection, dotShader);
+                // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
+                dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);
+                CITY_DOTS.draw(modelView, projection, dotShader);
+            }
+
+            // 2) 图标批：树小于 12 艺术像素就只剩点，交给上面那批。图标要测深度（山能挡住它）。
+            if (!noDepth) {
+                RenderSystem.enableDepthTest();
+            }
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
             shader.safeGetUniform("YawCos").set(-fz);
             shader.safeGetUniform("YawSin").set(fx);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
-            shader.safeGetUniform("MinPixels").set(minPixels);
             shader.safeGetUniform("NearCullRadius").set(radius);
             shader.safeGetUniform("DebugMode").set(probe);
-
+            shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : (float) SpriteMath.DOT_THRESHOLD_PX);
             TREES.draw(modelView, projection, shader);
+            shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));
             HOUSES.draw(modelView, projection, shader);
         } finally {
             int glErrorAfter = GL11.glGetError();
@@ -986,6 +1169,140 @@ public final class FarSpriteRenderer {
             if ((quads + extraQuads) * 6 > indices.length) {
                 int size = indices.length;
                 while ((quads + extraQuads) * 6 > size) {
+                    size *= 2;
+                }
+                indices = java.util.Arrays.copyOf(indices, size);
+            }
+        }
+    }
+    // ------------------------------------------------------------ 一批点
+
+    /**
+     * 一批点精灵：每颗点 4 个顶点（角由顶点着色器按 {@code gl_VertexID & 3} 铺开），共用一个
+     * {@link VertexBuffer}。数据量比图标批小一个数量级（一颗点 20 字节 × 4），树点全量也只有几百 KB。
+     */
+    private static final class DotBatch {
+        private final String label;
+        private VertexBuffer buffer;
+        private int count;
+
+        DotBatch(String label) {
+            this.label = label;
+        }
+
+        void upload(DotBuilder builder) {
+            release();
+            count = builder.count;
+            int vertexCount = builder.vertices;
+            if (count == 0) {
+                return;
+            }
+            int stride = DotFormat.STRIDE;
+            ByteBufferBuilder vertexBuilder = new ByteBufferBuilder(Math.max(1024, vertexCount * stride));
+            ByteBufferBuilder indexBuilder = new ByteBufferBuilder(Math.max(1024, count * 24));
+            ByteBufferBuilder.Result vertexResult;
+            ByteBufferBuilder.Result indexResult;
+            try {
+                long pointer = vertexBuilder.reserve(vertexCount * stride);
+                for (int i = 0; i < vertexCount; i++) {
+                    long base = pointer + (long) i * stride;
+                    MemoryUtil.memPutFloat(base, builder.positions[i * 3]);
+                    MemoryUtil.memPutFloat(base + 4L, builder.positions[i * 3 + 1]);
+                    MemoryUtil.memPutFloat(base + 8L, builder.positions[i * 3 + 2]);
+                    // COLOR 是 UBYTE4（normalized），内存里按 R,G,B,A 排；builder 里存的就是这个字节序
+                    MemoryUtil.memPutInt(base + 12L, builder.abgr);
+                    MemoryUtil.memPutFloat(base + 16L, builder.anchors[i]);
+                }
+                vertexResult = vertexBuilder.build();
+                long indexPointer = indexBuilder.reserve(count * 24);
+                for (int i = 0; i < count * 6; i++) {
+                    MemoryUtil.memPutInt(indexPointer + (long) i * 4, builder.indices[i]);
+                }
+                indexResult = indexBuilder.build();
+            } catch (RuntimeException e) {
+                vertexBuilder.close();
+                indexBuilder.close();
+                throw e;
+            }
+            MeshData.DrawState drawState = new MeshData.DrawState(DotFormat.FORMAT,
+                    vertexCount, count * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
+            MeshData mesh = new MeshData(vertexResult, drawState);
+            VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            created.bind();
+            created.upload(mesh);
+            created.uploadIndexBuffer(indexResult);
+            VertexBuffer.unbind();
+            mesh.close();
+            indexResult.close();
+            buffer = created;
+        }
+
+        void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {
+            if (buffer == null || count == 0) {
+                return;
+            }
+            buffer.bind();
+            buffer.drawWithShader(modelView, projection, shader);
+            VertexBuffer.unbind();
+        }
+
+        void release() {
+            count = 0;
+            if (buffer != null) {
+                buffer.close();
+                buffer = null;
+            }
+        }
+    }
+
+    /** 点批的顶点拼装（位置 + 顶点色 + 世界边长，见 {@link DotFormat}）。 */
+    private static final class DotBuilder {
+        private final int abgr;
+        private float[] positions = new float[3 * 4 * 256];
+        private float[] anchors = new float[4 * 256];
+        private int[] indices = new int[6 * 256];
+        private int count;
+        private int vertices;
+
+        DotBuilder(int abgr) {
+            this.abgr = abgr;
+        }
+
+        /** 一颗点：世界中心 + 世界边长（只有顶点着色器的「该不该画成点」用得到）。 */
+        void point(float x, float y, float z, float blocks) {
+            ensure();
+            int base = vertices;
+            for (int i = 0; i < 4; i++) {
+                int v = base + i;
+                positions[v * 3] = x;
+                positions[v * 3 + 1] = y;
+                positions[v * 3 + 2] = z;
+                anchors[v] = blocks;
+            }
+            int indexBase = count * 6;
+            indices[indexBase] = base;
+            indices[indexBase + 1] = base + 1;
+            indices[indexBase + 2] = base + 2;
+            indices[indexBase + 3] = base + 2;
+            indices[indexBase + 4] = base + 3;
+            indices[indexBase + 5] = base;
+            vertices += 4;
+            count++;
+        }
+
+        private void ensure() {
+            int needVertices = vertices + 4;
+            if (needVertices * 3 > positions.length) {
+                int size = positions.length;
+                while (needVertices * 3 > size) {
+                    size *= 2;
+                }
+                positions = java.util.Arrays.copyOf(positions, size);
+                anchors = java.util.Arrays.copyOf(anchors, size / 3);
+            }
+            if ((count + 1) * 6 > indices.length) {
+                int size = indices.length;
+                while ((count + 1) * 6 > size) {
                     size *= 2;
                 }
                 indices = java.util.Arrays.copyOf(indices, size);

@@ -22,20 +22,51 @@ class SpriteMathTest {
 
     @Test
     void lodThresholdsMatchSpec() {
-        assertEquals(CityLod.PILE, SpriteMath.cityLod(43.0, null), "43px 应画小房子堆");
-        assertEquals(CityLod.SCATTER, SpriteMath.cityLod(53.0, null), "53px 应撒房子");
+        // 工单 G53：d = 10 → DOT、20 → PILE、60 → SCATTER（两条边界 12 / 48，单位是艺术像素）
+        assertEquals(CityLod.DOT, SpriteMath.cityLod(10.0, null), "10px 应只画一个点");
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(20.0, null), "20px 应画小房子堆");
+        assertEquals(CityLod.SCATTER, SpriteMath.cityLod(60.0, null), "60px 应撒房子");
+        // 边界两侧
+        assertEquals(CityLod.DOT, SpriteMath.cityLod(11.9, null));
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(12.1, null));
         assertEquals(CityLod.PILE, SpriteMath.cityLod(47.9, null));
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(48.1, null));
     }
 
     @Test
     void lodHysteresisHoldsPreviousInsideBand() {
-        // 48±10% = 43.2..52.8：带内保持上次。
+        // 两条边界各 ±10%：12 → 10.8..13.2，48 → 43.2..52.8，带内保持上次档。
+        assertEquals(CityLod.DOT, SpriteMath.cityLod(12.6, CityLod.DOT));
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(11.4, CityLod.PILE));
         assertEquals(CityLod.PILE, SpriteMath.cityLod(50.0, CityLod.PILE));
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(45.0, CityLod.SCATTER));
         // 明确越过另一沿才切。
+        assertEquals(CityLod.PILE, SpriteMath.cityLod(13.3, CityLod.DOT));
+        assertEquals(CityLod.DOT, SpriteMath.cityLod(10.7, CityLod.PILE));
         assertEquals(CityLod.SCATTER, SpriteMath.cityLod(53.0, CityLod.PILE));
         assertEquals(CityLod.PILE, SpriteMath.cityLod(43.0, CityLod.SCATTER));
+        // 一帧跨两档（俯瞰拉近 / 拉远）也要对
+        assertEquals(CityLod.SCATTER, SpriteMath.cityLod(60.0, CityLod.DOT));
+        assertEquals(CityLod.DOT, SpriteMath.cityLod(5.0, CityLod.SCATTER));
+    }
+
+    @Test
+    void dotCellsAreStableAndSparserWithStride() {
+        assertTrue(SpriteMath.dotCellKeeps(17, 23, 1), "模数 1 = 每格都留");
+        boolean first = SpriteMath.dotCellKeeps(17, 23, 4);
+        for (int i = 0; i < 10; i++) {
+            assertEquals(first, SpriteMath.dotCellKeeps(17, 23, 4), "同一格必须永远同一个结论");
+        }
+        int kept = 0;
+        for (int x = 0; x < 40; x++) {
+            for (int z = 0; z < 40; z++) {
+                if (SpriteMath.dotCellKeeps(x, z, 4)) {
+                    kept++;
+                }
+            }
+        }
+        // 1600 格留下约 1/4；二项分布标准差约 17，±100 是很宽的界
+        assertTrue(kept > 300 && kept < 500, "1600 格里留下 " + kept + " 格，应在 1/4 附近");
     }
 
 

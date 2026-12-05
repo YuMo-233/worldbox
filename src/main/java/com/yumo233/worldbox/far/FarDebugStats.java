@@ -75,6 +75,9 @@ public final class FarDebugStats {
     public static volatile int spriteTreeQuads;
     public static volatile int spritePileQuads;
     public static volatile int spriteHouseQuads;
+    /** DOT 档：树点 / 城点各多少个（G61「点生效」的读数）。 */
+    public static volatile int spriteTreeDots;
+    public static volatile int spriteCityDots;
     /** 有精灵的城数。 */
     public static volatile int spriteCityCount;
     /** 这次是俯瞰段还是近景段。 */
@@ -95,10 +98,11 @@ public final class FarDebugStats {
             return "像素精灵：这一帧没画（没有高度图 / 精灵层关着 / 不在沙盘）。";
         }
         return String.format(
-                "像素精灵：%s；四边形 %d（树 %d / 小房子堆 %d / 散房 %d），城 %d 座；"
+                "像素精灵：%s；四边形 %d（树 %d / 小房子堆 %d / 散房 %d），点 %d（树 %d / 城 %d），城 %d 座；"
                         + "每帧 CPU %.3f ms（G58 上限 3 ms），每格 %.1f px，近景剔除 %.0f 格；重建 %d 次",
                 spriteOverview ? "俯瞰段（全画）" : "近景段（只画视距外）",
-                spriteQuads, spriteTreeQuads, spritePileQuads, spriteHouseQuads, spriteCityCount,
+                spriteQuads, spriteTreeQuads, spritePileQuads, spriteHouseQuads,
+                spriteTreeDots + spriteCityDots, spriteTreeDots, spriteCityDots, spriteCityCount,
                 spriteDrawMicros / 1000.0, (double) spritePixelsPerBlock, (double) spriteNearCullRadius,
                 spriteRebuilds);
     }

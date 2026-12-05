@@ -29,7 +29,15 @@ public final class SpriteMath {
     public static final int HOUSE_MAX_BLOCKS = 8;
     /** 散房数量上限（ADR 0010 §4）。 */
     public static final int HOUSE_CAP = 48;
-    /** 城 LOD 阈值：屏幕投影直径（像素）。 */
+    /**
+     * DOT 档阈值（艺术像素）：投影直径小于这个值就缩成一个点。
+     *
+     * <p>工单 §4.1 的三档边界 12 / 48 px 是<b>艺术像素</b>，不是设备像素。理由：俯瞰时 pixelScale = 4，
+     * 1024 盘整块只有 90 来个艺术像素宽，一座 80 格的城投影 6~7 个艺术像素 —— 按设备像素（26 px）
+     * 永远进不了 DOT 档，与「最小画面时房子和树都只是一个点」直接矛盾。</p>
+     */
+    public static final double DOT_THRESHOLD_PX = 12.0;
+    /** 城 LOD 阈值：屏幕投影直径（艺术像素），PILE ↔ SCATTER 的分界。 */
     public static final double ICON_THRESHOLD_PX = 48.0;
     /** 迟滞带宽度（±10%）：进带时保持上次状态，防抖。 */
     public static final double ICON_HYSTERESIS = 0.10;
@@ -60,11 +68,13 @@ public final class SpriteMath {
      * （只宽 1.15 的话，值落在档位下沿附近时 5% 抖动仍会翻档）。</p>
      */
     public static final double ICON_STICKY_RATIO = ICON_TIER_RATIO * 1.1;
-    /** 城的两种画法。 */
+    /** 城的三档画法（工单 §4.1 / ADR 0012）。树借用同一套档位判定。 */
     public enum CityLod {
-        /** 屏幕投影直径 < 48 px：画一坨 3–5 栋小房子（原版的远景城就是这个观感，没有单独图标）。 */
+        /** < 12 艺术像素：整个城 / 整棵树缩成<b>一个艺术像素</b>的点（房子米黄 / 树冠绿）。 */
+        DOT,
+        /** 12 ~ 48 艺术像素：画一坨 3–5 栋小房子、树画单株图标。 */
         PILE,
-        /** ≥ 48 px：在城建范围内撒房子精灵。 */
+        /** ≥ 48 艺术像素：在城建范围内撒房子精灵、树按真实尺寸画。 */
         SCATTER
     }
 
@@ -131,22 +141,39 @@ public final class SpriteMath {
     // ------------------------------------------------------------ 城 LOD（G53）
 
     /**
-     * 城 LOD 判定（带迟滞）：直径 < 48→小房子堆、≥ 48→散房；落在 48±10% 带里保持上次。
+     * 精灵三档判定（带迟滞）：&lt; 12 → 点、12 ~ 48 → 图标 / 小房子堆、≥ 48 → 原尺寸散房。
      *
-     * @param diameterPx 城的屏幕投影直径（像素）
-     * @param previous   上一次的画法；{@code null} = 第一次判定
+     * <p>两个边界都带 ±10% 滞回带（10.8 / 13.2 与 43.2 / 52.8）：上一次在哪一档，就只有在明确越过
+     * 带子另一侧的边界时才换档。城和树共用这一条判定，只是树的直径取「树图标自身世界宽度的投影」。</p>
+     *
+     * <p>树在实机上不走这条带滞回的路径（树的顶点批是静态的，`sprite.vsh` 里按硬阈值剔），
+     * 但纯函数本身对树和城是同一套数字，G53 就照这里测。</p>
+     *
+     * @param diameterPx 精灵的屏幕投影直径（<b>艺术像素</b>）
+     * @param previous   上一次的档位；{@code null} = 第一次判定
      */
     public static CityLod cityLod(double diameterPx, CityLod previous) {
+        double dotLower = DOT_THRESHOLD_PX * (1.0 - ICON_HYSTERESIS);  // 10.8
+        double dotUpper = DOT_THRESHOLD_PX * (1.0 + ICON_HYSTERESIS);  // 13.2
+        double iconLower = ICON_THRESHOLD_PX * (1.0 - ICON_HYSTERESIS); // 43.2
+        double iconUpper = ICON_THRESHOLD_PX * (1.0 + ICON_HYSTERESIS); // 52.8
         if (previous == null) {
+            if (diameterPx < DOT_THRESHOLD_PX) {
+                return CityLod.DOT;
+            }
             return diameterPx < ICON_THRESHOLD_PX ? CityLod.PILE : CityLod.SCATTER;
         }
-        double lower = ICON_THRESHOLD_PX * (1.0 - ICON_HYSTERESIS); // 43.2
-        double upper = ICON_THRESHOLD_PX * (1.0 + ICON_HYSTERESIS); // 52.8
-        if (previous == CityLod.PILE) {
-            // 只有明确超过上沿才切散房；43~52.8 都继续画小房子堆。
-            return diameterPx > upper ? CityLod.SCATTER : CityLod.PILE;
-        }
-        return diameterPx < lower ? CityLod.PILE : CityLod.SCATTER;
+        return switch (previous) {
+            // 点：只有明确超过 13.2 才升级，且一步跨过 43.2 就直接落散房
+            case DOT -> diameterPx <= dotUpper ? CityLod.DOT
+                    : (diameterPx < iconLower ? CityLod.PILE : CityLod.SCATTER);
+            // 中间档：10.8 以下降成点、52.8 以上升成散房，带子里都维持
+            case PILE -> diameterPx < dotLower ? CityLod.DOT
+                    : (diameterPx > iconUpper ? CityLod.SCATTER : CityLod.PILE);
+            // 散房：掉到 43.2 以下降成堆，再掉到 10.8 以下才降成点
+            case SCATTER -> diameterPx >= iconLower ? CityLod.SCATTER
+                    : (diameterPx < dotLower ? CityLod.DOT : CityLod.PILE);
+        };
     }
 
     /**
@@ -404,6 +431,21 @@ public final class SpriteMath {
             out.add(placed);
         }
         return out;
+    }
+
+    /**
+     * 树的「点」要不要画：DOT 档一棵树一个艺术像素，1024 盘上 7 万棵树会把森林糊成实心绿，
+     * 所以按 8×8 格一个「点格」抽稀 —— 同一个点格里每棵树算出来的答案一不一样无所谓，
+     * 顶点批里用 {@code Set<Long>} 去重，一格只留一个点。
+     *
+     * @param cellMod 抽稀分母：{@code 1} = 每格都出点、{@code 16} = 十六分之一
+     */
+    public static boolean dotCellKeeps(int cellX, int cellZ, int cellMod) {
+        if (cellMod <= 1) {
+            return true;
+        }
+        long h = mix64(cellX * 0x9E3779B97F4A7C15L ^ cellZ * 0xC2B2AE3D27D4EB4FL);
+        return Math.floorMod(h >>> 11, (long) cellMod) == 0L;
     }
 
     // ------------------------------------------------------------ 树（G55）

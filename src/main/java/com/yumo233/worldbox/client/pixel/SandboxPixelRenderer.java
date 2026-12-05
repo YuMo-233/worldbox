@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -119,6 +120,18 @@ public final class SandboxPixelRenderer {
     /** 离屏缓冲，尺寸跟着窗口走。 */
     private static RenderTarget art;
 
+    /**
+     * 精灵层离屏缓冲：和 {@link #art} 同尺寸、同一套投影，单独画一遍。
+     *
+     * <p><b>为什么要第二张</b>：影子/房子/树必须落在和地形<b>同一套艺术像素网格</b>上（ADR 0012
+     * 决定 1），合成时却不能跟着地形一起量化（决定 3：点与图标不入调色盘）。同一张缓冲做不到
+     * 「进去时粗、出来时不量化」，所以精灵单独画一张，合成时 {@code Quantize = 0} 原色叠上去。</p>
+     *
+     * <p>深度从地形那张 {@code copyDepthFrom} 过来：山能挡住后面的精灵，精灵之间也按深度互相挡；
+     * 合成时写进 {@code gl_FragDepth} 的也是这份深度，和主画面里已画的真方块继续比。</p>
+     */
+    private static RenderTarget spriteArt;
+
     private static int loggedScreenWidth = -1;
     private static int loggedScreenHeight = -1;
     private static int loggedScale = -1;
@@ -131,14 +144,22 @@ public final class SandboxPixelRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         ShaderInstance shader = SandboxPixelShaders.shader();
         ClientLevel level = minecraft.level;
+        int screenWidth = minecraft.getWindow().getWidth();
+        int screenHeight = minecraft.getWindow().getHeight();
         if (disabled() || shader == null || level == null || !SandboxDimension.isSandbox(level) || !FarTerrainClient.hasMesh()) {
-            // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）
+            // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）。
+            // 精灵层也跟着直画：pixelScale = 1，尺寸口径退化成「1 设备像素 = 1 艺术像素」，
+            // 所以像素风关掉时三档精灵照样对（只是没有像素格）。
             FarTerrainClient.draw(event);
+            Vec3 cameraPos = event.getCamera().getPosition();
+            Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
+                    .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+            FarSpriteRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    screenWidth, screenHeight, 1.0f);
             return;
         }
 
-        int screenWidth = minecraft.getWindow().getWidth();
-        int screenHeight = minecraft.getWindow().getHeight();
         int scale = scale();
         int artWidth = Math.max(1, Math.round(screenWidth / (float) scale));
         int artHeight = Math.max(1, Math.round(screenHeight / (float) scale));
@@ -173,17 +194,39 @@ public final class SandboxPixelRenderer {
             main.bindWrite(true);
         }
 
-        // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面 ----
-        composite(shader, target, artWidth, artHeight);
+        // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
+        RenderTarget spriteTarget = ensureSpriteTarget(artWidth, artHeight);
+        try {
+            spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+            spriteTarget.clear(Minecraft.ON_OSX);
+            // 地形的深度搬过来：精灵被山挡住、精灵之间也按深度互相挡（搬运会解绑帧缓冲，所以随后重新 bindWrite）
+            spriteTarget.copyDepthFrom(target);
+            spriteTarget.bindWrite(true);
+            RenderSystem.setShaderFogStart(1.0E7F);
+            RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            FarSpriteRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    artWidth, artHeight, scale);
+        } finally {
+            RenderSystem.setShaderFogStart(fogStart);
+            RenderSystem.setShaderFogEnd(fogEnd);
+            main.bindWrite(true);
+        }
+
+        // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
+        composite(shader, target, artWidth, artHeight, quantize());
+        composite(shader, spriteTarget, artWidth, artHeight, 0.0F);
     }
 
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight) {
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
         shader.safeGetUniform("DebugMode").set(debugMode());
-        // 0 = 不量化直出原色（近景），1 = 完整调色板量化 + 抖动（俯瞰）。端点与交付 A 完全一致。
-        shader.safeGetUniform("Quantize").set(quantize());
+        // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
+        shader.safeGetUniform("Quantize").set(quantizeAmount);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
 
@@ -212,6 +255,17 @@ public final class SandboxPixelRenderer {
         RenderSystem.defaultBlendFunc();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         RenderSystem.depthMask(true);
+    }
+
+    /** 精灵层缓冲：和地形缓冲同尺寸，深度也要（copyDepthFrom + 合成时写 gl_FragDepth）。 */
+    private static RenderTarget ensureSpriteTarget(int width, int height) {
+        if (spriteArt == null) {
+            spriteArt = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        }
+        if (spriteArt.width != width || spriteArt.height != height) {
+            spriteArt.resize(width, height, Minecraft.ON_OSX);
+        }
+        return spriteArt;
     }
 
     private static RenderTarget ensureTarget(int width, int height) {
@@ -251,6 +305,10 @@ public final class SandboxPixelRenderer {
         if (art != null) {
             art.destroyBuffers();
             art = null;
+        }
+        if (spriteArt != null) {
+            spriteArt.destroyBuffers();
+            spriteArt = null;
         }
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;
