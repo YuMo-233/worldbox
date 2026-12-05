@@ -44,6 +44,16 @@ public final class SandboxSim implements SimView, SimControl {
     private long day;
     private int speed;
 
+    /**
+     * 速度节拍器账本：攒够 {@link #TICKS_PER_DAY_AT_1X} 就推一天。
+     * 每次服务端 tick 由 {@link #pollAdvance()} 加 {@link #speed}，与墙钟无关 ——
+     * 服务器掉 TPS 时时间跟着慢，不会一口气追好几天的帧。换速度档时清零，避免旧档的零头串味。
+     */
+    private int advanceUnits;
+
+    /** 还没补完的跳跃天数（{@code /worldbox time jump} 大跳排队用）。不进存档：重开一局就作废。 */
+    private int pendingJumpDays;
+
     /** 城：插入顺序 = id 升序，遍历即确定性。key 是城 id。 */
     private final Map<Integer, City> cities = new LinkedHashMap<>();
 
@@ -126,6 +136,14 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 战斗历史保留多少场（只影响调试打印，不影响模拟结果）。 */
     public static final int BATTLE_HISTORY_LIMIT = 64;
+
+    /**
+     * 1× 速度下过一个模拟日要攒多少个服务端 tick。20 TPS × 2 秒 = 40。
+     *
+     * <p>速度 N 每天攒 N 个单位，所以 2× = 20 tick、4× = 10 tick、8× = 5 tick 过一天；
+     * 同样 N 个 tick，8× 推进的模拟日数正好是 1× 的 8 倍。改这个常数等于整体改节奏。</p>
+     */
+    public static final int TICKS_PER_DAY_AT_1X = 40;
 
     // ---------------------------------------------------------------- 构造
 
@@ -321,9 +339,10 @@ public final class SandboxSim implements SimView, SimControl {
     @Override
     public void setSpeed(int speed) {
         if (speedPeriodMillis(speed) < 0L) {
-            throw new IllegalArgumentException("速度只能是 0 / 1 / 2 / 4，收到 " + speed);
+            throw new IllegalArgumentException("速度只能是 0 / 1 / 2 / 4 / 8，收到 " + speed);
         }
         this.speed = speed;
+        this.advanceUnits = 0;
         this.lastAdvanceMillis = System.currentTimeMillis();
     }
 
@@ -375,6 +394,8 @@ public final class SandboxSim implements SimView, SimControl {
         nextPolityId = 1;
         day = 0L;
         speed = 0;
+        advanceUnits = 0;
+        pendingJumpDays = 0;
         playerPolityId = 0;
         lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -649,20 +670,63 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /**
-     * 自动推进的节拍器：距离上次推进已经够一个周期就返回 {@code true} 并把计时重置。
-     * 暂停（速度 0）时永远返回 {@code false}。
+     * 自动推进的节拍器：每调一次代表过了一个服务端 tick，按当前速度往账本里攒单位；
+     * 攒够 {@link #TICKS_PER_DAY_AT_1X} 就返回 {@code true}（调用方随后 {@link #tick()} 推一天）。
+     * 暂停（速度 0）时永远返回 {@code false}，并把零头清掉。
+     *
+     * <p>之所以用 tick 账本而不是墙钟：同样 N 个 tick，8× 推进的日数正好是 1× 的 8 倍，
+     * 单测能钉死；服务器掉 TPS 时也不会为了追墙钟一口气连推好几天。</p>
      */
     public boolean pollAdvance() {
-        long period = speedPeriodMillis(speed);
-        if (period <= 0L) {
+        if (speed <= 0) {
+            advanceUnits = 0;
             return false;
         }
-        long now = System.currentTimeMillis();
-        if (now - lastAdvanceMillis < period) {
+        advanceUnits += speed;
+        if (advanceUnits < TICKS_PER_DAY_AT_1X) {
             return false;
         }
-        lastAdvanceMillis = now;
+        // 最高 8× 时 advanceUnits 最多 47，减一次就落到 0..7，一 tick 最多推一天。
+        advanceUnits -= TICKS_PER_DAY_AT_1X;
         return true;
+    }
+
+    /**
+     * 给定速度档和 tick 数，算出应推进的模拟日数（向下取整）。与 {@link #pollAdvance()}
+     * 的账本口径一致：从零开始数，每 {@link #TICKS_PER_DAY_AT_1X} 个「单位」一天，
+     * 每 tick 加 {@code speed} 个单位。
+     *
+     * <p>{@code daysForTicks(8, n) == 8 * daysForTicks(1, n)}（n 是 40 的整数倍时严格成立）。</p>
+     */
+    public static int daysForTicks(int speed, long ticks) {
+        if (speed <= 0 || ticks <= 0L) {
+            return 0;
+        }
+        return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X);
+    }
+
+    /** 还没补完的跳跃天数（{@code /worldbox time jump} 大跳排队那部分）。 */
+    public int pendingJumpDays() {
+        return pendingJumpDays;
+    }
+
+    /** 往跳跃队列里追加天数（只加，不立刻推）。 */
+    public void enqueueJumpDays(int days) {
+        if (days <= 0) {
+            return;
+        }
+        long sum = (long) pendingJumpDays + days;
+        pendingJumpDays = (int) Math.min(Integer.MAX_VALUE, sum);
+    }
+
+    /**
+     * 从跳跃队列里取走最多 {@code maxDays} 天，返回实际取走的数量；调用方负责真的推进这些天。
+     * 先取后推：推到一半抛异常也不会把同一批天数再推一次。
+     */
+    public int takeJumpDays(int maxDays) {
+        int take = Math.min(Math.max(0, maxDays), pendingJumpDays);
+        pendingJumpDays -= take;
+        return take;
     }
 
     // ---------------------------------------------------------------- 主循环
@@ -708,6 +772,16 @@ public final class SandboxSim implements SimView, SimControl {
 
         // ⑦ 王国兵力汇总（给界面与外交判定用）
         recomputePolityTroops();
+
+        // ⑧ 粮库收口：战斗的平民伤亡（③）和自动分城的迁出（④）都会在当日城市结算之后改人口，
+        // 统一按 tick 结束时的人口再压一次「最多存 30 天口粮」——否则 G-POP-2 的
+        // city.food <= population * FOOD_STORE_MAX_DAYS 会在战后那一天瞬间破掉。
+        for (City city : cities.values()) {
+            long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
+            if (city.food > foodLimit) {
+                city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- ① 城市日常
@@ -1061,7 +1135,7 @@ public final class SandboxSim implements SimView, SimControl {
     // ---------------------------------------------------------------- ⑤ AI 外交
 
     /**
-     * AI 外交：对每一对「都不是玩家」的王国，看疆域是否接壤 + 兵力差是否 &ge; 2 倍。
+     * AI 外交：对每一对「都不是玩家」的王国，看疆域是否接壤 + 兵力差是否 &ge; 1.4 倍。
      * 满足就进 TENSION，并抽一个 3..14 天的宣战倒计时；倒计时到了变 WAR。
      */
     private void updateAiDiplomacy() {
@@ -1307,13 +1381,14 @@ public final class SandboxSim implements SimView, SimControl {
         return Math.min(value, max);
     }
 
-    /** 速度档位 → 毫秒周期。-1 表示非法值。 */
+    /** 速度档位 → 毫秒周期（按 20 TPS 折算，只给倒计时/文案用）。-1 表示非法值。 */
     public static long speedPeriodMillis(int speed) {
         return switch (speed) {
             case 0 -> SimRules.SPEED_PAUSED;
             case 1 -> SimRules.SPEED_1_MILLIS;
             case 2 -> SimRules.SPEED_2_MILLIS;
             case 4 -> SimRules.SPEED_4_MILLIS;
+            case 8 -> SimRules.SPEED_8_MILLIS;
             default -> -1L;
         };
     }

@@ -1708,3 +1708,102 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   - `runGameTestServer -Dsandbox.size=1024`：`All 31 required tests passed :)`。
   - 两档日志 `OutOfMemoryError` 均 0 条。
   - `build/libs/worldbox-1.0.0.jar` 产出行正常（522,195 字节）；`unzip -l` 里 `META-INF/jarjar/` 0 条。
+
+## M6b 门禁（三国开局真的打起来，2026-12-05）
+
+> 工单：item 42 / 答问 e541「两个都做：开局三城故意不等 + 门槛降到 1.4 倍」。
+> 死锁根因（M6b 开工前已定位）：`SetupService.three` 三城都用 `SETUP_POPULATION = 60` → 驻军都是 6 →
+> 兵力比恒 1.0，`AI_TENSION_TROOP_RATIO = 2.0` 永远过不去；`AI_ATTACK_MIN_TROOPS = 10` 也让 6 兵国出不了门。
+> 改动范围：只碰 `sim/` 与点名的 `SetupService` / `M6GameTest` / 本文件 / 新增测试 / REPORT / ADR：
+> - `SimRules.AI_TENSION_TROOP_RATIO` 2.0 → **1.4**；
+> - `SimRules.setupThreePopulations(seed)`：58/124/191 三档各自 ±8 抖动，再按种子在「中强弱 / 强弱中」两种循环里挑一种
+>   （全程只用 `mix`，同 seed 可复现；弱中强那种排列实测是死局，排除）；
+> - `SetupService.three` 用这组人口；`setup start` / `placeTribe` / 玩家投落仍用 `SETUP_POPULATION = 60`，没动；
+> - `SandboxSim.tick()` 末尾补一次粮库收口：战斗平民伤亡（③）和自动分城迁出（④）都在城市日结算之后改人口，
+>   不补的话 `G-POP-2` 的 `food <= population × FOOD_STORE_MAX_DAYS` 会在开战当天瞬破。**判据一个字没改**，
+>   修的是生产代码（把本来就在城市日结算末尾的 30 天上限，改成整 tick 结束后再按最终人口压一次）；
+> - `M6GameTest` 的 M6-4 / M6-6 不再把 60/61 写死，改为先读 `SimRules.setupThreePopulations(THREE_SEED)` 得到的实际值再比对存档往返。
+
+- [x] M6b-1: 300 天内至少一对国家从 PEACE 进过 TENSION
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.WarIgnitionTest" --console=plain
+  EXPECT: `WarIgnitionTest.threeWaySetupIgnitesWarWithin300Days` 绿；`tensionDay > 0`
+  CWD: .
+  实测（2026-12-05）：seed 12345，人口 `[192, 62, 127]`、兵力 `[19, 6, 12]`；第 **210** 天王国 1 vs 2 进 TENSION。
+
+- [x] M6b-2: 300 天内至少一对国家进到 WAR
+  CHECK: 同上
+  EXPECT: `warDay > 0`，且 ≥ `tensionDay`
+  CWD: .
+  实测（2026-12-05）：第 **215** 天王国 1 vs 3 进 WAR，当时全国 25 城。
+
+- [x] M6b-3: 宣战后真正出过一次兵
+  CHECK: 同上
+  EXPECT: 宣战后存在 `Army.targetCityId != 0` 且目标国处于 WAR 的军队；`armyDay >= warDay`
+  CWD: .
+  实测（2026-12-05）：第 **245** 天王国 3 派出 64 兵打城 14（城 14 属王国 1，WAR 中）。
+
+- [x] M6b-4: 同种子重跑，事件天数与参与国 id 逐字相同
+  CHECK: 同上
+  EXPECT: `ignitionIsDeterministicForSameSeed` 两次 `trace()` 相等
+  CWD: .
+  实测（2026-12-05）：两次都是 `210:1-2|215:1-3|245:3->14x64`。
+
+- [x] M6b-5: 三城人口约束（互不相同、全 tier2、兵力比 ≥ 1.5、至少一国有 ≥ 10 兵）
+  CHECK: 同上
+  EXPECT: `setupThreePopulationsAreUnequalTier2AndDeterministic` 对 seed 0..999 全绿；`Math.random` / 时钟 0 处
+  CWD: .
+  实测（2026-12-05）：1000 个种子全绿；seed 12345 = `[192, 62, 127]` / 兵力 `[19, 6, 12]`。
+
+- [x] M6b-6: 真世界（GameTest）里也打得起来，512 / 1024 两档都过
+  CHECK: ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain
+         && ./gradlew runGameTestServer --console=plain
+  EXPECT: 两档 `All 32 required tests passed :)`（改动前 31，新增 `m6b_war_breaks_out_in_real_world`），
+          该用例直接调 `SetupService.three` 真铺城后手动驱动模拟，TENSION / WAR / 出兵三条断言都过
+  CWD: .
+  实测（2026-12-05）：
+  - **512 档**：`All 32 required tests passed`；真实落点 `[[376,288],[32,32],[24,488]]`（三城两两距离 405 / 429 / 456），
+    人口 `[192,62,127]`；TENSION 第 **100** 天（2 vs 3），WAR 第 **105** 天（2 vs 3），
+    出兵 第 **150** 天（王国 2 → 城 17，28 兵），宣战时 23 城，跑完 24 城。
+  - **1024 档**：`All 32 required tests passed`；真实落点 `[[760,584],[32,32],[24,1000]]`（两两距离 845 / 914 / 968），
+    人口 `[192,62,127]`；TENSION 第 **185** 天（1 vs 3），WAR 第 **200** 天（1 vs 3），
+    出兵 第 **230** 天（王国 1 → 城 62，54 兵），宣战时 89 城，跑完 91 城。
+
+## 时间加速门禁（G-TIME-1 ~ G-TIME-5，2026-12-05）
+
+推进口径：每收到一个服务端 tick，速度档往账本里攒同样多的「单位」；攒满
+`SandboxSim.TICKS_PER_DAY_AT_1X = 40`（20 TPS × 2 秒）过一天。所以推进跟墙钟无关、掉 TPS 不追帧，
+同样 N 个 tick 下 8× 正好是 1× 的 8 倍。
+
+- [x] G-TIME-1: 1×/2×/4×/8× 与暂停 0× 都是合法档，非法档被拒
+  CHECK: ./gradlew test --console=plain --tests "com.yumo233.worldbox.sim.SpeedAdvanceTest"
+  EXPECT: `speedPeriodMillis` 对 0/1/2/4/8 返回 0/2000/1000/500/250；`setSpeed(3)` 抛 `IllegalArgumentException`
+  CWD: .
+  实测（2026-12-05）：`SpeedAdvanceTest` 全绿；8× 周期 250 ms，3 档抛异常且速度保持原值。
+
+- [x] G-TIME-2: 同样 tick 数，8× 推进的模拟日正好是 1× 的 8 倍
+  CHECK: 同上
+  EXPECT: 400 tick 下 1× = 10 天、8× = 80 天；各档 `pollAdvance` 账本等于 `daysForTicks`
+  CWD: .
+  实测（2026-12-05）：1× 400 tick → **10** 天，8× → **80** 天；2× = 20、4× = 40；
+  速度 0 跑 400 tick 仍是 0 天；换档会清掉攒了一半的进度。
+
+- [x] G-TIME-3: `/worldbox time jump` 的 N / Nd / Ny / N天 / N年 解析
+  CHECK: ./gradlew test --console=plain --tests "com.yumo233.worldbox.command.TimeJumpTest"
+  EXPECT: `1y = 365`、`2年 = 730`、上限 3650；空串 / 0 / 负数 / 小数 / 非数字全部拒绝
+  CWD: .
+  实测（2026-12-05）：`TimeJumpTest` 全绿（`10y` 吃下、`11y` 报「最多 3650 天」）。
+
+- [x] G-TIME-4: 真发指令：`speed 4` 读回 4、`jump 1d` 日 +1、暂停后 tick 不推进
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1
+  EXPECT: `TimeControlGameTest.speed_and_jump_commands_work` PASS；`All 38 required tests passed :)`
+  CWD: .
+  实测（2026-12-05）：`PASS speed_and_jump_commands_work pausedDay=373`；
+  `speed 4`/`speed 8` 读回一致，非房主改不动速度；`jump 1d` 当场 +1；
+  `jump 1y` 同步推 20 天、余下 345 天由服务端 tick 在 60 tick 内补完；
+  暂停后等 40 个真实服务端 tick，模拟日停在 373 不动；全程 `All 38 required tests passed :)`。
+
+- [x] G-TIME-5: 全量构建不回归
+  CHECK: ./gradlew build --console=plain && ./gradlew test --console=plain
+  EXPECT: 两条都 `BUILD SUCCESSFUL`，单测 0 failed
+  CWD: .
+  实测（2026-12-05）：`BUILD SUCCESSFUL`；单测全过（含新增 `SpeedAdvanceTest`、`TimeJumpTest`）。
