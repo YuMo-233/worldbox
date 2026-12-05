@@ -55,6 +55,7 @@ vec3 world = vec3(Anchor.x + local.x, Anchor.y, Anchor.z - local.y);
 - **不做 snapping**：非 90° 整倍时精灵允许连续旋转（真机正常行为）；相机转头本身归 Item 64 那单管。
 - `SpriteUprightTest` 重写为 10 条：yaw 0/90/180/270 各一条（期望值写死：yaw 0 上=(0,+1)、右=(-1,0)；yaw 90 上=(-1,0)；yaw 180 上=(0,-1)；yaw 270 上=(+1,0)）；任意 yaw 单位正交；45° 连续值；yaw=180 的 basis 与旧行为逐字段相等；vsh/json 含 `YawCS`；vsh 用 yaw 映射且不再含旧的世界轴式子。
 - 文档：`docs/adr/0014-sprites-always-upright.md` 加「2026-12-06 修订」整节（世界轴钉死只在 yaw=180 成立；被否掉的「保留随相机旋转」理由作废；真正让画面歪的是 hash 四向旋转；原「删 `sprite.vsh` 相机朝向 uniform」的结论被取代）；`CONTEXT.md`「像素精灵」词条改成「图内『上』永远对屏幕上方（每帧跟随相机 yaw，不是世界轴钉死、也不是 billboard、也不按 hash 转向）」。
+- **提交**：`7ae132d`（精灵按相机 yaw 摆正；随后 `git merge master` 合入外交第一批，合并提交 `f785721`）。
 - **G65 实拍**（机位 512.5 342 512.5、pitch 90、只换 yaw，四张 856×480）：
 
 | 截图 | 房子块（过/总） | 烟囱质心在上 40% | 草地质心在下 35% | 墙压在草上 / 墙在草下 | 判定 |
@@ -70,15 +71,15 @@ vec3 world = vec3(Anchor.x + local.x, Anchor.y, Anchor.z - local.y);
 ## 五、门禁读数
 
 ```
-$ ./gradlew build --console=plain                                  → BUILD SUCCESSFUL（返工 4 后复跑）
-$ ./gradlew test --no-build-cache --rerun-tasks --console=plain    → BUILD SUCCESSFUL in 31s（tests 242 / fail 0 / err 0 / skip 0；SpriteUprightTest 10 条全绿）
-$ ./gradlew runGameTestServer --console=plain   # size=512          → 48 GAME TESTS COMPLETE IN 35.15 s / All 48 required tests passed :)
-$ ./gradlew runGameTestServer --console=plain   # size=1024         → 48 GAME TESTS COMPLETE IN 1.279 min / All 48 required tests passed :)
+$ ./gradlew build --console=plain                                  → BUILD SUCCESSFUL in 26s（merge master 之后复跑）
+$ ./gradlew test --no-build-cache --rerun-tasks --console=plain    → BUILD SUCCESSFUL in 27s（tests 243 / fail 0 / err 0 / skip 0；SpriteUprightTest 10 条全绿）
+$ ./gradlew runGameTestServer --console=plain   # size=512          → 55 GAME TESTS COMPLETE IN 29.27 s / All 55 required tests passed :)
+$ ./gradlew runGameTestServer --console=plain   # size=1024         → 55 GAME TESTS COMPLETE IN 57.46 s / All 55 required tests passed :)
 ```
 
 G65（四张 yaw 截图）：`python tools/g65_sprites_yaw.py docs/debug_shots/sprites-yaw-{0,90,180,270}.png` → 四张全 PASS，末行 `G65 PASS`（读数见上一节表格）。
 
-512 首跑那一条是 `docs/GATES.md:1308` 已记的并发 flake（停掉重复任务后串行复跑 36/36 绿过）；我的改动全在客户端渲染与 `SpriteMath`，没碰服务端、没碰高度图。G60~G65 六条新条目已追加进 `GATES.md`。
+返工 4 这次两档 GameTest 都是首跑全绿（55/55），没有再撞 `docs/GATES.md:1308` 记的那个并发 flake；数从 48 变 55 是 `git merge master` 合进来的外交第一批用例。我的改动全在客户端渲染与 `SpriteMath`，没碰服务端、没碰高度图。G60~G65 六条新条目已追加进 `GATES.md`。
 
 ## 六、截图清单（`docs/debug_shots/`，只存盘未回看）
 
