@@ -1,6 +1,7 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.worldbox.client.ViewCommands;
 import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.SandboxHud;
 import net.minecraft.client.Minecraft;
@@ -28,6 +29,7 @@ public class WorldBoxModClient {
         SandboxHud.register(container.getEventBus());
         // 交付 B：视角状态机每帧在画地形之前推进（AFTER_SKY），mixin 与远景读同一份 progress
         NeoForge.EVENT_BUS.register(ViewStateClient.class);
+        NeoForge.EVENT_BUS.register(ViewCommands.class);
     }
 
     @SubscribeEvent

@@ -30,6 +30,10 @@ public abstract class LevelRendererMixin {
     @Inject(method = "renderSectionLayer", at = @At("HEAD"), cancellable = true)
     private void worldbox$hideRealTerrain(RenderType renderType, double x, double y, double z,
                                           Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo ci) {
+        // 总开关只给 G47 的 before 截图用：关掉等于回到交付 A 的行为（俯瞰段也画真方块）
+        if (!ViewState.MIXIN_ENABLED) {
+            return;
+        }
         // 每帧由 ViewState 写好的静态开关：真方块只在「progress 满 1 且不在渐变」时藏
         if (!ViewState.HIDE_REAL_BLOCKS || !isTerrainLayer(renderType)) {
             return;

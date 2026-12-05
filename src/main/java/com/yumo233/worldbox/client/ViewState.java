@@ -55,6 +55,13 @@ public final class ViewState {
     /** 被 mixin 掐掉的方块层绘制次数（G42 实机计数：俯瞰段每秒 >0，近景段 ==0）。 */
     public static final AtomicLong hiddenLayerCalls = new AtomicLong();
 
+    /**
+     * mixin 总开关：只给 G47「红圈 before/after」截图用。
+     * 关掉就等于回到交付 A 的行为（俯瞰段也画真方块），好让同一机位拍出「改之前」那一眼。
+     * 系统属性 {@code worldbox.view.mixin.off} 或 {@code /worldbox view mixin off} 都能关。
+     */
+    public static volatile boolean MIXIN_ENABLED = !Boolean.getBoolean("worldbox.view.mixin.off");
+
     private final int overviewAbove;
     private final int nearBelow;
     private final long dwellMillis;
