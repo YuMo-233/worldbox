@@ -1257,3 +1257,36 @@ BUILD SUCCESSFUL in 1m 57s
   两轮结论：20 条用例在 512 与 1024 两种棋盘尺寸下都全绿；`m5_sculpt_raise_and_undo` 圆内 197 列、
   高度 +8 后逐格 `BlockState` 逐格复原（含那棵 `tall_grass[half=lower]`）。512 那轮更快（30.14 s vs 1.532 min），
   因为棋盘小、开局 AI 王国只有 2 个、`CityBuilder` 铺房量也小（425 格 vs 463 格）。
+
+## 内存门禁（G-MEM-1，2026-12-05）
+
+> 来历：item 72 第一件。`runs.client` 原来没写堆上限，JVM 默认 `MaxHeapSize = 物理内存/4`，
+> 在这台 15.7 GB 的机器上约 4G；实测原样客户端私有提交 4744MB、工作集约 2G。开发只开一个客户端，
+> 不需要给 JVM 预留这么多对虚，所以把客户端堆钉在 2G。
+> 写法：`build.gradle` 的 `runs.client` 加 `jvmArguments = ['-Xmx2G', '-Xms512M']`。
+> MDG 2.0.149 的 `RunModel` 没有 `memoryMaximumSize` / `memoryMinimumSize` 属性
+> （`javap -p net/neoforged/moddevgradle/dsl/RunModel.class` 确认只有 `jvmArguments` / `jvmArgument`），
+> 所以直接走 JVM 参数。`runData` / `runGameTestServer` / 单测不动，仍是默认堆。
+
+- [x] G-MEM-1: client run 的 JVM 参数带 -Xmx2G / -Xms512M（静态）
+  CHECK: ./gradlew prepareClientRun --console=plain && sed -n '/User JVM Arguments/,/^$/p' build/moddev/clientRunVmArgs.txt
+  EXPECT: 段内出现 "-Xmx2G" 与 "-Xms512M"，且没有别的 -Xmx
+  CWD: .
+  实测（2026-12-05）：`./gradlew runClient --dry-run` 与 `prepareClientRun` 均 BUILD SUCCESSFUL；
+  `build/moddev/clientRunVmArgs.txt` 的 `# User JVM Arguments` 段就是
+  ```
+  -Xmx2G
+  -Xms512M
+  ```
+
+- [ ] G-MEM-1-live: 实机 MaxHeapSize = 2G，进世界跑 60 tick 不 OOM 并出图
+  CHECK: 起客户端 30 秒后，用客户端同版本 JDK 执行 `jcmd <pid> VM.flags | grep -o -- '-XX:MaxHeapSize=[0-9]*'`
+  EXPECT: `-XX:MaxHeapSize=2147483648`（2G = 2×1024³，±4MB 内的换算差可接受）
+  实机 CHECK（下一窗口由鲼鲼统一跑）：
+  1) `jcmd <pid> VM.flags | grep MaxHeapSize` → 2147483648；
+  2) `POST /api/call {"name":"client.createWorld","args":{...}}` → `/worldbox enter` →
+     等 ≥3 秒（20 TPS × 3 s = 60 tick）→ `curl -o shot.png http://127.0.0.1:<端口>/api/screen/shot`；
+  3) `run/logs/latest.log` 里没有 `OutOfMemoryError`，客户端进程仍存活。
+  CWD: .
+  备注：2026-12-05 这次验证被机器排队挡住（两个 visual 槽被别人占着，空闲内存不够 6GB），
+  所以只交了静态部分；实机部分留给下一次有窗口时跑，不假装验过。
