@@ -33,6 +33,41 @@ public final class SimRules {
     /** 饥荒时每天减 {@code max(1, pop / FAMINE_DIVISOR)}，但不会低于 1。 */
     public static final int FAMINE_DIVISOR = 50;
 
+    // ---------------------------------------------------------------- 人口承载 / 粮库
+
+    /**
+     * 人口承载基数：粮食产出 1.0 的城最多住这么多人。
+     *
+     * <p>取 1200 的理由：4 级大城门槛是 {@link #TIER4_POPULATION} = 800，承载上限在门槛之上再留
+     * 1.5 倍（800 × 1.5 = 1200），既保证正常经营能顺利升到 4 级、又让大城有继续成长的余地；
+     * 同时 1200 × 128 城（1024 棋盘上限）≈ 15.4 万，比改前十分钟自跑的 1.98 亿小三个数量级，
+     * 长跑不会再把内存和存档撑爆。</p>
+     */
+    public static final int CAPACITY_BASE = 1200;
+
+    /**
+     * 人口承载下限：再贫瘠的地（{@code yield} 接近 0）也至少能住 200 人。
+     * 200 正好是 3 级城邦门槛 {@link #TIER3_POPULATION}，避免低产地一建城就永远卡在 2 级。
+     */
+    public static final int CAPACITY_MIN = 200;
+
+    /**
+     * 粮库上限：存粮最多 = 人口 × 这个天数。
+     *
+     * <p>改前 {@code city.food} 无上限且净结余恒为正，十分钟自跑就堆出天文数字。留 30 天口粮
+     * 够撑过一场 25 天的跨图行军（默认城距 100 格、4 格/天）加战后恢复，多余存粮直接封顶，
+     * 既防溢出也不改变「粮够就涨人」的手感。</p>
+     */
+    public static final int FOOD_STORE_MAX_DAYS = 30;
+
+    /**
+     * 超承载时每天回落超载部分的 2%。
+     *
+     * <p>只用来消化旧存档 / 战斗结算留下的超载存量：每天回落 2% 意味着超载部分约 35 天减半、
+     * 约 7 天回落 13%，肉眼可见但不至于一夜之间把城打空。</p>
+     */
+    public static final double OVERCAPACITY_SHRINK = 0.02d;
+
     /** 粮足时幸福 +1。 */
     public static final int HAPPINESS_FOOD_GAIN = 1;
 
@@ -174,6 +209,24 @@ public final class SimRules {
     public static final long SPEED_4_MILLIS = 500L;
 
     // ---------------------------------------------------------------- 工具方法
+
+    /**
+     * 粮食产出 → 人口承载上限：{@code clamp(round(CAPACITY_BASE * yield), CAPACITY_MIN, CAPACITY_BASE * 2)}。
+     *
+     * <p>用整数承载值（四舍五入）而不是浮点比较，避免「刚好等于上限」时因浮点误差在
+     * 涨/不涨之间抖动。{@code yield <= 0} 的荒地按 {@link #CAPACITY_MIN} 算。</p>
+     */
+    public static int capacityFor(double yield) {
+        if (!(yield > 0.0d)) {
+            return CAPACITY_MIN;
+        }
+        long scaled = Math.round(CAPACITY_BASE * yield);
+        long max = (long) CAPACITY_BASE * 2L;
+        if (scaled <= CAPACITY_MIN) {
+            return CAPACITY_MIN;
+        }
+        return (int) Math.min(scaled, max);
+    }
 
     /** 人口 → 城市等级。单调，边界值照工单。 */
     public static int tierForPopulation(int population) {

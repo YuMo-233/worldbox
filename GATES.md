@@ -1300,23 +1300,28 @@ BUILD SUCCESSFUL in 1m 57s
 > MDG 2.0.149 的 `RunModel` 没有 `memoryMaximumSize` / `memoryMinimumSize` 属性
 > （`javap -p net/neoforged/moddevgradle/dsl/RunModel.class` 确认只有 `jvmArguments` / `jvmArgument`），
 > 所以直接走 JVM 参数。`runData` / `runGameTestServer` / 单测不动，仍是默认堆。
+>
+> 2026-12-05 追加（item 72 后续）：M6-9 十分钟自跑在 2G 堆下出现 6 条
+> `java.lang.OutOfMemoryError: Java heap space`（线程 `worldbox_sandbox - Light`），
+> 堆上限从 2G 抬到 3G：`jvmArguments = ['-Xmx3G', '-Xms512M']`。G-MEM-1 的判据同步改成
+> 「长跑期间日志 0 条 `OutOfMemoryError`」，不再写死 2G。
 
-- [x] G-MEM-1: client run 的 JVM 参数带 -Xmx2G / -Xms512M（静态）
+- [x] G-MEM-1: client run 的 JVM 参数带 -Xmx3G / -Xms512M（静态）
   CHECK: ./gradlew prepareClientRun --console=plain && sed -n '/User JVM Arguments/,/^$/p' build/moddev/clientRunVmArgs.txt
-  EXPECT: 段内出现 "-Xmx2G" 与 "-Xms512M"，且没有别的 -Xmx
+  EXPECT: 段内出现 "-Xmx3G" 与 "-Xms512M"，且没有别的 -Xmx
   CWD: .
-  实测（2026-12-05）：`./gradlew runClient --dry-run` 与 `prepareClientRun` 均 BUILD SUCCESSFUL；
+  实测（2026-12-05）：`./gradlew prepareClientRun --console=plain` BUILD SUCCESSFUL；
   `build/moddev/clientRunVmArgs.txt` 的 `# User JVM Arguments` 段就是
   ```
-  -Xmx2G
+  -Xmx3G
   -Xms512M
   ```
 
-- [ ] G-MEM-1-live: 实机 MaxHeapSize = 2G，进世界跑 60 tick 不 OOM 并出图
+- [ ] G-MEM-1-live: 实机 MaxHeapSize = 3G，长跑期间日志 0 条 OutOfMemoryError
   CHECK: 起客户端 30 秒后，用客户端同版本 JDK 执行 `jcmd <pid> VM.flags | grep -o -- '-XX:MaxHeapSize=[0-9]*'`
-  EXPECT: `-XX:MaxHeapSize=2147483648`（2G = 2×1024³，±4MB 内的换算差可接受）
+  EXPECT: `-XX:MaxHeapSize=3221225472`（3G = 3×1024³，±4MB 内的换算差可接受），且长跑期间日志 `OutOfMemoryError` 0 条
   实机 CHECK（下一窗口由鲼鲼统一跑）：
-  1) `jcmd <pid> VM.flags | grep MaxHeapSize` → 2147483648；
+  1) `jcmd <pid> VM.flags | grep MaxHeapSize` → 3221225472；
   2) `POST /api/call {"name":"client.createWorld","args":{...}}` → `/worldbox enter` →
      等 ≥3 秒（20 TPS × 3 s = 60 tick）→ `curl -o shot.png http://127.0.0.1:<端口>/api/screen/shot`；
   3) `run/logs/latest.log` 里没有 `OutOfMemoryError`，客户端进程仍存活。
@@ -1606,3 +1611,83 @@ BUILD SUCCESSFUL in 1m 57s
   `SkyLightSectionStorage$SkyDataLayerStorageMap.copy`、`c2me-worker-2` 的 `UndeliverableException` @
   `PalettedContainer.pack`）：城数上百后领土填充顶点量太大。这一轮顺手做了渲染节流 + `FILL_MAX_CITIES=32`
   （城多只画描边），3G 下不再出现。自跑请给到 `-Xmx3g`。
+
+## 人口承载门禁（G-POP-1 ~ G-POP-6，2026-12-05）
+
+> 来历：M6-9 十分钟自跑把人口跑成单城 620 万、全图 1.98 亿。根因是
+> `SandboxSim.updateCityDaily` 在 `food > 0` 时按 `population += ceil(population × GROWTH_RATE(0.01) × happiness/100)`
+> 纯指数增长，粮产 1.0/人/天、耗 0.8/人/天且 `foodYield` 恒 1.0 → 净结余恒正、`city.food` 无上限，
+> 人口也没有承载上限。
+>
+> 改法（决策见 `docs/adr/0008-population-capacity.md`）：
+> `SimRules` 新增 `CAPACITY_BASE = 1200`、`CAPACITY_MIN = 200`、`FOOD_STORE_MAX_DAYS = 30`、
+> `OVERCAPACITY_SHRINK = 0.02` 与 `capacityFor(double yield)`（`round(1200×yield)` 后夹在 200..2400，
+> yield ≤ 0 / NaN 一律 200）；`updateCityDaily` 的增长乘 `room = 1 - population/capacity`（logistic），
+> 超承载每天回落超载量的 2%，粮库按 `population × 30` 天封顶。口径没动 tier / 兵力 / 扩张 / 存档格式。
+>
+> 全部测试：`src/test/java/com/yumo233/worldbox/sim/PopulationCapTest.java`（G-POP-1/3/4/5）+
+> `src/main/java/com/yumo233/worldbox/gametest/PopulationCapGameTest.java`（G-POP-2）。
+
+- [x] G-POP-1: 承载上限生效，任何城不得超 `capacityFor(yield)`
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.PopulationCapTest" --console=plain
+  EXPECT: capacityFor 按肥力缩放并夹紧；构造 population=5000（承载 1200）的城跑一天，人口必须下降且最终回到 ≤1200
+  CWD: .
+  实测（2026-12-05）：
+  - `capacityFor`：yield 1.0→1200、0.5→600、0.8333→1000（四舍五入）、0.01→200、0.0→200、-3.0→200、
+    NaN→200、3.0→2400、100.0→2400、+∞→2400，全部通过。
+  - 超载城 5000 人第二天 `5000 - ceil(3800×0.02) = 4924`；持续超载第 600 天前回到 ≤1200。
+
+- [x] G-POP-2: 长跑有界（1024 沙盘、3 城开局、跑 ≥1500 天）
+  CHECK: ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain；再用 1024 跑一遍，GameTest `population_cap_long_run`
+  EXPECT: 所有城 `population <= capacityFor(yield)`；全图合计 < `maxCities × 1200 = 153600`；
+          每城 `food <= population × 30`；城数 ≤ `maxCities`
+  CWD: .
+  实测（2026-12-05，两档各跑一次）：
+  ```
+  [worldbox-gametest] G-POP-2 1024 沙盘 1500 天：108 城（上限 128），总人口 129600（理论上限 153600），最大单城 1200，最大粮库 36000
+  ```
+  逐 250 天抽查（250/500/750/1000/1250/1500）全部满足；城数 108 未超 128；
+  总人口 129,600 = 108 × 1200，最大单城正好压在承载线 1200，最大粮库 36,000 = 1200 × 30。
+
+- [x] G-POP-3: 不丢曲线手感（新局 60 人长到 tier4=800）
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.PopulationCapTest" --console=plain
+  EXPECT: 60 → 800 用 150–600 天；tier3(200) → tier4(800) 至少 100 天
+  CWD: .
+  实测（2026-12-05）：
+  ```
+  [pop-cap] 60 → 200：96 天；60 → 800：305 天（tier3→tier4 209 天）
+  ```
+  305 天落在 150–600 中间，209 天 ≥ 100，两项都过。
+
+- [x] G-POP-4: 饥荒仍掉人
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.PopulationCapTest" --console=plain
+  EXPECT: `food <= 0` 时人口下降量 ≥ `max(1, population / FAMINE_DIVISOR(50))`，且事后人口 ≥ 1，饥荒日绝不增长
+  CWD: .
+  实测（2026-12-05）：yield=0 的旱地建 500 人城，100 天内每遇 `food <= 0` 都满足上述判据，幸福最终跌到 0。
+  其中一 tick 从 449 → 436 共掉 13 人：饥荒 8 人（449/50=8）+ 超承载回流 5 人
+  （旱地 `capacityFor(0)=200`，441 人仍超载 241，`ceil(241×0.02)=5`）；断言按「总降幅 ≥ 饥荒那部分」写，
+  不去卡死其它规则同时掉人。
+
+- [x] G-POP-5: 确定性不变
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.PopulationCapTest" --console=plain
+         && grep -rn "Math.random" src/main/java/com/yumo233/worldbox/sim/
+  EXPECT: 同 seed 同指令跑两次 2000 tick，`SimSnapshot.encode()` 逐字相同；sim/ 包内 `Math.random` 0 条；
+          `System.nanoTime` 不参与任何判定
+  CWD: .
+  实测（2026-12-05）：`determinismOver2000Ticks` 两次快照 `assertArrayEquals` 通过；
+  `grep -rn "Math.random" src/main/java/com/yumo233/worldbox/sim/` 无输出（0 条）。
+  `System.nanoTime` 只剩 `SimHost.java:393-395` 给高度图生成计时打日志，不进入任何模拟判定。
+
+- [x] G-POP-6: 既有门禁不回退
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+         && ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain
+         && ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain
+  EXPECT: build/test 绿；两档 GameTest 全绿且条数 ≥ 改动前 30 条；jar 正常产出且 `META-INF/jarjar/` 0 条
+  CWD: .
+  实测（2026-12-05）：
+  - `./gradlew build`：BUILD SUCCESSFUL（7 tasks）。
+  - `./gradlew test --rerun-tasks`：BUILD SUCCESSFUL（6 tasks，含新增 6 条 PopulationCapTest）。
+  - `runGameTestServer -Dsandbox.size=512`：`All 31 required tests passed :)`（改动前 30，新增 `population_cap_long_run`）。
+  - `runGameTestServer -Dsandbox.size=1024`：`All 31 required tests passed :)`。
+  - 两档日志 `OutOfMemoryError` 均 0 条。
+  - `build/libs/worldbox-1.0.0.jar` 产出行正常（522,195 字节）；`unzip -l` 里 `META-INF/jarjar/` 0 条。

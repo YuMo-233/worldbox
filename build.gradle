@@ -100,11 +100,12 @@ neoForge {
             // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
 
-            // 堆上限钉死 2G（item 72）。不写的话 JVM 默认取物理内存 1/4 ≈ 4G，
-            // 实测客户端私有提交 4744MB、工作集约 2G —— 开发只开一个客户端，没必要预留这么多。
-            // MDG 2.0.149 的 RunModel 没有 memoryMaximumSize/memoryMinimumSize 属性（反编译确认），
-            // 只能走 jvmArguments。runData / runGameTestServer / 单测不动，仍是默认堆。
-            jvmArguments = ['-Xmx2G', '-Xms512M']
+            // 堆上限钉死 3G（item 72 后续）。2G 下 M6 十分钟自跑出现 6 条
+            // java.lang.OutOfMemoryError: Java heap space（线程 worldbox_sandbox - Light），
+            // 抬到 3G。开发只开一个客户端；MDG 2.0.149 的 RunModel 没有
+            // memoryMaximumSize/memoryMinimumSize 属性（反编译确认），只能走 jvmArguments。
+            // runData / runGameTestServer / 单测不动，仍是默认堆。
+            jvmArguments = ['-Xmx3G', '-Xms512M']
         }
 
         server {
