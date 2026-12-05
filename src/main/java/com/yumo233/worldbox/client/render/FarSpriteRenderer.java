@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client.render;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -116,6 +117,27 @@ public final class FarSpriteRenderer {
     private static long lastStatsLogMillis;
     private static boolean loggedFirstFrame;
 
+    // ---- 排查用的运行期旋钮（只在实机定位渲染问题时由 /worldbox sprite ... 打开，正常玩都是默认值）----
+
+    /** 渲染探针：0 正常，1 = 不剔除 + 洋红，2 = 不剔除但走贴图，3 = 无视顶点数据铺半屏洋红。 */
+    public static final String PROP_DEBUG = "worldbox.sprites.debug";
+    /** 抬升（格），默认 {@link #LIFT}；改完要 {@code /worldbox sprite rebuild} 才生效。 */
+    public static final String PROP_LIFT = "worldbox.sprites.lift";
+    /** 最小屏幕像素，默认 {@link SpriteMath#MIN_PIXELS}。 */
+    public static final String PROP_MIN_PX = "worldbox.sprites.minpx";
+    /** 关掉深度测试：{@code -Dworldbox.sprites.nodepth=true}。 */
+    public static final String PROP_NO_DEPTH = "worldbox.sprites.nodepth";
+
+    /** 上一次建网格用的抬升：抬升一变就重建（{@code /worldbox sprite lift}）。 */
+    private static float lastLift = Float.NaN;
+    /** 诊断打过的签名（旋钮组合），同一组只打一行。 */
+    private static String lastDiagnosticsSignature;
+    /**
+     * 第一棵树的锚点 {@code (wx, y, wz, 边长)}，诊断用：把 CPU 侧算出来的屏幕像素打出来，
+     * 就知道几何到底在屏幕里还是屏幕外。没树时是 null。
+     */
+    private static float[] firstTreeAnchor;
+
     private FarSpriteRenderer() {
     }
 
@@ -129,6 +151,47 @@ public final class FarSpriteRenderer {
         } catch (RuntimeException e) {
             // 配置还没加载（极端情况）：当开处理，别把画面弄没了
             return false;
+        }
+    }
+
+    // ------------------------------------------------------------ 排查旋钮
+
+    /** 精灵贴地抬升：默认 {@link #LIFT}，排查时可被 {@code -Dworldbox.sprites.lift} 改。 */
+    static float lift() {
+        String raw = System.getProperty(PROP_LIFT);
+        if (raw == null) {
+            return LIFT;
+        }
+        try {
+            return Float.parseFloat(raw);
+        } catch (NumberFormatException e) {
+            return LIFT;
+        }
+    }
+
+    /** 渲染探针档位，见 {@link #PROP_DEBUG}。 */
+    static float probe() {
+        String raw = System.getProperty(PROP_DEBUG);
+        if (raw == null) {
+            return 0.0f;
+        }
+        try {
+            return Float.parseFloat(raw);
+        } catch (NumberFormatException e) {
+            return 0.0f;
+        }
+    }
+
+    /** 最小屏幕像素：默认 {@link SpriteMath#MIN_PIXELS}，排查时可被 {@code -Dworldbox.sprites.minpx} 改。 */
+    static float minPixels() {
+        String raw = System.getProperty(PROP_MIN_PX);
+        if (raw == null) {
+            return SpriteMath.MIN_PIXELS;
+        }
+        try {
+            return Float.parseFloat(raw);
+        } catch (NumberFormatException e) {
+            return SpriteMath.MIN_PIXELS;
         }
     }
 
@@ -168,6 +231,13 @@ public final class FarSpriteRenderer {
 
     private static void render(RenderLevelStageEvent event) {
         long startNanos = System.nanoTime();
+        // 抬升一变（/worldbox sprite lift）：重建网格，顶点里的世界高度才会跟着变
+        float liftNow = lift();
+        if (liftNow != lastLift) {
+            lastLift = liftNow;
+            treeStamp = Long.MIN_VALUE;
+            cityStamp = Long.MIN_VALUE;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         ShaderInstance shader = SpriteShaders.shader();
         SandboxHeightmap map = FarTerrainClient.heightmap();
@@ -279,6 +349,11 @@ public final class FarSpriteRenderer {
 
         Builder builder = new Builder();
         int size = map.size();
+        float lift = lift();
+        firstTreeAnchor = null;
+        // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
+        int buriedTrees = 0;
+        int buriedMax = 0;
         for (int z = 0; z < size; z++) {
             for (int x = 0; x < size; x++) {
                 int color = map.colorAt(x, z);
@@ -288,7 +363,18 @@ public final class FarSpriteRenderer {
                 float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
                 float wx = x + 0.5f + SpriteMath.jitter(SpriteMath.TREE_SALT, x, z, 1);
                 float wz = z + 0.5f + SpriteMath.jitter(SpriteMath.TREE_SALT, x, z, 2);
-                builder.centered(wx, map.surfaceY(x, z) + LIFT, wz, blocks, 0);
+                // 贴的是「远景地形画出来的那张顶面」，不是高度图这一列 —— 粗格取 8×8 最高、
+                // 细格取格原点那列，用 map.surfaceY 会让精灵埋在凸出来的地皮里（实机零像素的根因）。
+                int renderedTop = FarTerrainClient.renderedTopYAt(x, z);
+                float wy = renderedTop + lift;
+                if (renderedTop > map.surfaceY(x, z)) {
+                    buriedTrees++;
+                    buriedMax = Math.max(buriedMax, renderedTop - map.surfaceY(x, z));
+                }
+                if (firstTreeAnchor == null) {
+                    firstTreeAnchor = new float[]{wx, wy, wz, blocks};
+                }
+                builder.centered(wx, wy, wz, blocks, 0);
             }
         }
         int quads = builder.quads;
@@ -296,8 +382,8 @@ public final class FarSpriteRenderer {
         lastTreeQuads = quads;
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版）{} 棵 / {} ms",
-                stamp, quads, FarDebugStats.spriteBuildMillis);
+        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版）{} 棵 / {} ms；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平",
+                stamp, quads, FarDebugStats.spriteBuildMillis, buriedTrees, buriedMax);
     }
 
     // ------------------------------------------------------------ 城网格
@@ -309,6 +395,7 @@ public final class FarSpriteRenderer {
     private static void updateCities(SandboxHeightmap map, Vec3 cameraPos, float pixelsPerBlock) {
         SimSnapshot snapshot = SimClientState.snapshot();
         List<SimSnapshot.CityInfo> cities = snapshot == null ? List.of() : snapshot.cities();
+        float lift = lift();
 
         // 1) 逐城算 LOD（滞回记忆就地更新）
         Set<Integer> seen = new HashSet<>();
@@ -349,7 +436,7 @@ public final class FarSpriteRenderer {
             }
             float cx = city.x() + 0.5f;
             float cz = city.z() + 0.5f;
-            int groundY = FarTerrainClient.surfaceYAt(city.x(), city.z());
+            int groundY = FarTerrainClient.renderedTopYAt(city.x(), city.z());
             if (groundY < 0) {
                 continue;
             }
@@ -362,18 +449,18 @@ public final class FarSpriteRenderer {
                         : SpriteAssets.HOUSE.iconBlocks();
                 // 图标：底边中点钉在城中心，往相机反方向铺开（图内远 = 远离相机）
                 (icon == CityIcon.CASTLE ? castles : houses)
-                        .icon(cx, groundY + LIFT, cz, blocks, 0);
+                        .icon(cx, groundY + lift, cz, blocks, 0);
                 icons++;
             } else {
                 for (HousePlacement house : SpriteMath.scatterHouses(
                         city.id(), city.tier(), city.population(), city.territoryRadius())) {
                     float wx = cx + house.dx();
                     float wz = cz + house.dz();
-                    int houseGroundY = FarTerrainClient.surfaceYAt(Mth.floor(wx), Mth.floor(wz));
+                    int houseGroundY = FarTerrainClient.renderedTopYAt(Mth.floor(wx), Mth.floor(wz));
                     if (houseGroundY < 0) {
                         houseGroundY = groundY;
                     }
-                    houses.centered(wx, houseGroundY + LIFT, wz, house.blocks(), house.quarterTurns());
+                    houses.centered(wx, houseGroundY + lift, wz, house.blocks(), house.quarterTurns());
                 }
             }
         }
@@ -391,34 +478,96 @@ public final class FarSpriteRenderer {
 
     private static void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader,
                              Vec3 cameraPos, float fx, float fz, float pixelsPerBlock, float nearCull) {
+        float probe = probe();
+        boolean noDepth = Boolean.getBoolean(PROP_NO_DEPTH);
+        float minPixels = probe >= 1.5f ? 0.0f : minPixels();
+        float radius = probe >= 1.5f ? -1.0f : nearCull;
+
         // 状态：深度测试开（和地形、真方块比深度）、不剔除（贴地四边形两面都看得到）、
         //      关混合（片元里 alpha < 0.5 直接丢，硬边；开了混合反而会让边缘糊）
         RenderSystem.enableDepthTest();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
+        if (noDepth) {
+            RenderSystem.disableDepthTest();
+        }
         RenderSystem.disableCull();
         RenderSystem.disableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+        int glErrorBefore = GL11.glGetError();
 
         try {
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
             shader.safeGetUniform("YawCos").set(-fz);
             shader.safeGetUniform("YawSin").set(fx);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
-            shader.safeGetUniform("MinPixels").set(SpriteMath.MIN_PIXELS);
-            shader.safeGetUniform("NearCullRadius").set(nearCull);
+            shader.safeGetUniform("MinPixels").set(minPixels);
+            shader.safeGetUniform("NearCullRadius").set(radius);
+            shader.safeGetUniform("DebugMode").set(probe);
 
             TREES.draw(modelView, projection, shader);
             HOUSES.draw(modelView, projection, shader);
             CASTLES.draw(modelView, projection, shader);
         } finally {
+            int glErrorAfter = GL11.glGetError();
+            if (noDepth) {
+                RenderSystem.enableDepthTest();
+            }
+            RenderSystem.enableBlend();
             RenderSystem.enableCull();
             RenderSystem.setShaderColor(1.0f, 1.0f, 1.0f, 1.0f);
+            logDiagnostics(modelView, projection, cameraPos, pixelsPerBlock, radius, probe,
+                    glErrorBefore, glErrorAfter);
         }
     }
 
-    // ------------------------------------------------------------ 一批网格
+    /**
+     * 渲染诊断：把「顶点格式、第一批锚点、第一棵树投到屏幕上的像素坐标、GL 错误」打一行。
+     *
+     * <p>只在这一组旋钮（探针档位/抬升/最小像素/近景线）变了以后打一次，不刷屏。
+     * 排查“精灵层一个像素都不出”时靠它区分三种情况：顶点数据没绑上（锚点全 0）、
+     * 几何被裁到屏幕外（像素坐标跑到 0..宽高 之外）、片元被全丢（GL 错误码）。</p>
+     */
+    private static void logDiagnostics(Matrix4f modelView, Matrix4f projection, Vec3 cameraPos,
+                                       float pixelsPerBlock, float radius, float probe,
+                                       int glErrorBefore, int glErrorAfter) {
+        String signature = probe + "|" + lift() + "|" + minPixels() + "|" + Math.round(radius)
+                + "|" + Boolean.getBoolean(PROP_NO_DEPTH);
+        if (signature.equals(lastDiagnosticsSignature)) {
+            return;
+        }
+        lastDiagnosticsSignature = signature;
+        Minecraft minecraft = Minecraft.getInstance();
+        int width = minecraft.getWindow().getWidth();
+        int height = minecraft.getWindow().getHeight();
+        String projected = "没有树";
+        float[] anchor = firstTreeAnchor;
+        if (anchor != null) {
+            Matrix4f viewProj = new Matrix4f(projection).mul(modelView);
+            var clip = viewProj.transform(new org.joml.Vector4f(anchor[0], anchor[1], anchor[2], 1.0f));
+            float ndcX = clip.w == 0.0f ? Float.NaN : clip.x / clip.w;
+            float ndcY = clip.w == 0.0f ? Float.NaN : clip.y / clip.w;
+            projected = String.format(Locale.ROOT,
+                    "锚点(%.2f, %.2f, %.2f) 边长 %.1f → 裁剪 w=%.1f → 屏幕(%.0f, %.0f) 尺寸 %dx%d",
+                    anchor[0], anchor[1], anchor[2], anchor[3], clip.w,
+                    (ndcX * 0.5f + 0.5f) * width, (0.5f - ndcY * 0.5f) * height, width, height);
+        }
+        LOGGER.info("[worldbox] 精灵诊断 ── 探针 {} / 抬升 {} / 最小像素 {} / 近景线 {} / 关深度 {}；"
+                        + "格式 {}（{} 字节，锚点元素 {}/{}）；相机 ({}, {}, {}) 每格 {} px；第一棵树 {}；GL 错误 {}→{}；"
+                        + "三批 {} / {} / {} 个四边形，贴图 id {} / {} / {}",
+                probe, lift(), minPixels(), radius, Boolean.getBoolean(PROP_NO_DEPTH),
+                SpriteFormat.FORMAT, SpriteFormat.STRIDE,
+                SpriteFormat.ELEMENT_ANCHOR.index(), SpriteFormat.ELEMENT_ANCHOR.toString(),
+                String.format(Locale.ROOT, "%.1f", cameraPos.x),
+                String.format(Locale.ROOT, "%.1f", cameraPos.y),
+                String.format(Locale.ROOT, "%.1f", cameraPos.z),
+                String.format(Locale.ROOT, "%.1f", pixelsPerBlock), projected,
+                glErrorBefore, glErrorAfter,
+                TREES.quads, HOUSES.quads, CASTLES.quads,
+                TREES.textureIdString(), HOUSES.textureIdString(), CASTLES.textureIdString());
+    }
 
+    // ------------------------------------------------------------ 一批网格
     /**
      * 一张贴图的一批精灵：一个 {@link VertexBuffer} + 顶点/索引一次性上传。
      *
@@ -486,6 +635,10 @@ public final class FarSpriteRenderer {
 
             buffer = created;
             quads = quadCount;
+        }
+
+        String textureIdString() {
+            return textureId + "（" + (texture == null ? "未取" : "id " + texture.getId()) + "）";
         }
 
         void draw(Matrix4f modelView, Matrix4f projection, ShaderInstance shader) {

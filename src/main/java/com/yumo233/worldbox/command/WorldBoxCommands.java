@@ -118,7 +118,24 @@ public final class WorldBoxCommands {
                 .then(Commands.literal("sprite")
                         .then(Commands.literal("on").executes(context -> sprite(context.getSource(), false)))
                         .then(Commands.literal("off").executes(context -> sprite(context.getSource(), true)))
-                        .then(Commands.literal("info").executes(context -> spriteInfo(context.getSource()))))
+                        .then(Commands.literal("info").executes(context -> spriteInfo(context.getSource())))
+                        .then(Commands.literal("debug")
+                                .then(Commands.argument("mode", IntegerArgumentType.integer(0, 3))
+                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_DEBUG,
+                                                Integer.toString(IntegerArgumentType.getInteger(context, "mode"))))))
+                        .then(Commands.literal("lift")
+                                .then(Commands.argument("blocks", FloatArgumentType.floatArg(-1.0F, 4.0F))
+                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_LIFT,
+                                                Float.toString(FloatArgumentType.getFloat(context, "blocks"))))))
+                        .then(Commands.literal("minpx")
+                                .then(Commands.argument("pixels", FloatArgumentType.floatArg(0.0F, 64.0F))
+                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_MIN_PX,
+                                                Float.toString(FloatArgumentType.getFloat(context, "pixels"))))))
+                        .then(Commands.literal("nodepth")
+                                .then(Commands.literal("on").executes(context -> spriteKnob(context.getSource(),
+                                        PROP_SPRITE_NO_DEPTH, "true")))
+                                .then(Commands.literal("off").executes(context -> spriteKnob(context.getSource(),
+                                        PROP_SPRITE_NO_DEPTH, "false")))))
                 // ---- 城市建造器（M3）：把模拟数字变成方块 ----
                 .then(Commands.literal("build")
                         .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
@@ -208,6 +225,14 @@ public final class WorldBoxCommands {
     // ---------------------------------------------------------------- sprite
 
     private static final String PROP_SPRITES_OFF = "worldbox.sprites.off";
+    /** 渲染探针：0 正常 / 1 不剔除 + 洋红 / 2 不剔除但走贴图 / 3 无视顶点铺半屏洋红（排查用）。 */
+    private static final String PROP_SPRITE_DEBUG = "worldbox.sprites.debug";
+    /** 精灵抬升（格）：改完下一帧会自动重建网格。 */
+    private static final String PROP_SPRITE_LIFT = "worldbox.sprites.lift";
+    /** 精灵最小屏幕像素。 */
+    private static final String PROP_SPRITE_MIN_PX = "worldbox.sprites.minpx";
+    /** 关掉精灵层深度测试。 */
+    private static final String PROP_SPRITE_NO_DEPTH = "worldbox.sprites.nodepth";
 
     /**
      * 像素精灵层的运行期开关（只影响渲染，不动任何几何/数据）。
@@ -224,6 +249,23 @@ public final class WorldBoxCommands {
         String text = String.format(Locale.ROOT,
                 "像素精灵：%s（运行期开关，重启失效；要长期关掉改 worldbox-client.toml 的 client.farSprites）",
                 off ? "关" : "开");
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
+     * 精灵层的排查旋钮：清空时打印当前值，带值时改一个系统属性。
+     *
+     * <p>跟 {@link #sprite} 一个路子（只写系统属性、不碰客户端类）：渲染器每帧自己读，
+     * 抬升一变就自动重建网格，所以这些旋钮不用重启客户端。</p>
+     */
+    private static int spriteKnob(CommandSourceStack source, String property, String value) {
+        if (value != null) {
+            System.setProperty(property, value);
+        }
+        String text = String.format(Locale.ROOT,
+                "精灵旋钮 %s = %s（探针 0 正常 / 1 不剔剔除+洋红 / 2 不剔但走贴图 / 3 无视顶点铺半屏洋红）",
+                property, System.getProperty(property, "默认"));
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

@@ -12,10 +12,16 @@ in vec2 vUv;
 // 精灵就会去采别人的贴图。自定义名不在那 12 个里，setSampler 才活得到 apply()。
 uniform sampler2D SpriteMap;
 uniform vec4 ColorModulator;
+uniform float DebugMode;   // > 0.5 时直接吐洋红：只在排查时由 /worldbox sprite debug 打开
 
 out vec4 fragColor;
 
 void main() {
+    if (DebugMode > 0.5) {
+        // 探针：几何走到了片元这一关没有？走得到就整块洋红，跟贴图无关
+        fragColor = vec4(1.0, 0.0, 1.0, 1.0);
+        return;
+    }
     vec4 c = texture(SpriteMap, vUv) * ColorModulator;
     if (c.a < 0.5) {
         discard;

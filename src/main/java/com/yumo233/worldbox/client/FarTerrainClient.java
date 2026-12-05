@@ -73,6 +73,9 @@ public final class FarTerrainClient {
     private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
+
+    /** 已上显卡网格的采样面（窗口 / LOD 跟网格一模一样），贴地靠它。 */
+    private static volatile VoxelSurface renderedSurface;
     /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌 / 军队按地表取高度；LOD 切换也拿它重建）。 */
     private static volatile SandboxHeightmap heightmap;
     /** 高度图换过几次（M4 用它判断贴地圆盘要不要重建）。 */
@@ -473,8 +476,36 @@ public final class FarTerrainClient {
     }
 
     /** 当前远景 LOD 档位（1..8，还没建过网格时是 1）。 */
+    /**
+     * 当前远景 LOD 档位（1..8，还没建过网格时是 1）。
+     */
     public static int currentLod() {
         return LOD.current();
+    }
+
+    /**
+     * 已经上显卡的那份网格的采样面（窗口 / LOD 完全一致），贴地要用它。
+     * 还没上传过网格时返回 null。
+     */
+    @Nullable
+    public static VoxelSurface renderedSurface() {
+        return renderedSurface;
+    }
+
+    /**
+     * 远景地形<b>画出来</b>的顶面在这根柱子上有多高（不是高度图里那一列的高度）。
+     *
+     * <p>细层取格原点那列、粗层取整格最高 —— 都和网格的建法一致。研发货：像素精灵贴地要的就是它，
+     * 用 {@code map.surfaceY} 会站到格内低处被凸出来的地皮挡掉（Item 69 实机零像素就是这么来的）。</p>
+     *
+     * @return 还没高度图 / 还没网格时返回 -1
+     */
+    public static int renderedTopYAt(int x, int z) {
+        VoxelSurface surface = renderedSurface;
+        if (surface == null) {
+            return surfaceYAt(x, z);
+        }
+        return surface.renderedTopY(x, z);
     }
 
     /** 海平面高度：有高度图就听高度图的，否则退回客户端参数（世界盒子的水线判据）。 */
@@ -514,6 +545,7 @@ public final class FarTerrainClient {
         solidHandle = solid;
         oceanHandle = ocean;
         ready = map;
+        refreshRenderedSurface(map);
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.hasMesh = true;
@@ -539,7 +571,32 @@ public final class FarTerrainClient {
         solidHandle = null;
         oceanHandle = null;
         ready = null;
+        renderedSurface = null;
         FarDebugStats.hasMesh = false;
+    }
+
+    /**
+     * 把「已上显卡网格」的采样面准备好，给贴地的东西用。
+     *
+     * <p>窗口 / LOD 与网格一模一样，不按当前相机重算。同一套参数重复上传时直接复用，
+     * 免得每重建一次就重算 128×128 个粗格高度。</p>
+     */
+    private static void refreshRenderedSurface(FarTerrainMap map) {
+        SandboxHeightmap source = heightmap;
+        if (source == null) {
+            renderedSurface = null;
+            return;
+        }
+        VoxelSurface current = renderedSurface;
+        if (current != null
+                && current.size() == source.size()
+                && current.lod() == map.lod()
+                && current.fineX0() == map.fineX0()
+                && current.fineZ0() == map.fineZ0()
+                && current.fineSpan() == map.fineSpan()) {
+            return;
+        }
+        renderedSurface = VoxelSurface.of(source, map.lod(), map.fineX0(), map.fineZ0(), map.fineSpan());
     }
 
     /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */
