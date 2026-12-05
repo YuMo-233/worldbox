@@ -1894,3 +1894,101 @@ BUILD SUCCESSFUL in 2s
 `coarseCellUsesFootprintMaximum` 用 640 棋盘 + V=1（细层 512 窗口，外面一圈才是粗层）确认粗层路径也被走到；
 `fineGroundIsBuriedUnderRenderedTop` 钉住「起伏地形上必须有一批格子按 `surfaceY` 贴地会被埋」这件事，
 将来远景改成逐列平顶它就变 0，那时抬地逻辑该一起下线。
+
+### 零像素的真根因：Sodium 让区块层阶段整段不派发（2026-12-05 18:10–18:50，`AFTER_PARTICLES`）
+
+上面那一节的「贴地取错列」是个真 bug（61% 的树会被地皮埋住，已修、已回归），但**它不是零像素的原因**。
+把探针挂进 `RenderLevelStageEvent`，把本 JVM 收到过的阶段各打一行，一整局只有六个（`-Dworldbox.sprites.log=true`）：
+
+```
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_sky
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_entities
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_block_entities
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_particles
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_weather
+[18:28:27] [worldbox] 渲染阶段出现：minecraft:after_level
+```
+
+`after_solid_blocks` / `after_cutout_mipped` / `after_cutout` / `after_translucent_blocks` **一个都不派发**：
+这一局的区块各层由 Sodium（进程命令行里带 `net.caffeinemc.sodium`）自己画，NeoForge 靠原版
+`LevelRenderer` 打点的这几个「区块层画完」阶段随之消失。精灵层挂在 `AFTER_TRANSLUCENT_BLOCKS`
+⇒ `render()` 一帧都没被调用 ⇒ 实机零像素；同一帧里远景体素网格挂在 `AFTER_ENTITIES`
+（`client/FarTerrainRenderer.java:28`）所以一直正常——这就是「地形有、精灵没有」的全部原因，
+跟顶点格式、属性绑定、采样器、深度都没关系。
+
+修复：`client/render/FarSpriteRenderer.java` 的阶段过滤改 `RenderLevelStageEvent.Stage.AFTER_PARTICLES`
+（六个阶段里唯一稳定派发、又晚于 `AFTER_ENTITIES` 与远景合成的），类注释写清「为什么不能用
+`AFTER_TRANSLUCENT_BLOCKS`」。修完首帧即出图：
+
+```
+[18:28:30] [worldbox] 像素精灵层已出图（首帧）
+[18:28:30] [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 74151（树 74115 / 城图标 0 / 散房 36），
+           城 3 座；每帧 CPU 122.476 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1 格
+[18:28:35] [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 74151（树 74115 / 城图标 0 / 散房 36），
+           城 3 座；每帧 CPU 0.030 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1 格；重建 7 次
+```
+
+（首帧 122 ms 是首帧上传 + 首次建网格，之后稳态 0.03–0.07 ms。）
+
+出图之后用**贴图原色命中数**验收（判「屏幕上那坨是不是真从 PNG 里采的色」）：
+同一机位 `sprite on` 数到 树绿 `(92,145,59)` 56598、树深绿 `(62,114,29)` 9215、树干 `(102,33,19)` 10098、
+房米黄 `(255,232,182)` 46；切成 `sprite off` 同样统计**全 0**。逐像素 diff 在这套抖动/动画场景里
+同状态两张也有 1–17% 噪声，只有原色命中数能当判据。
+
+### 城 LOD 的距离口径（第二处真 bug，同日修）
+
+`updateCities` 原来只用水平距离 `Math.sqrt(dx*dx + dz*dz)` 算投影直径，相机在几百格高空俯视时
+dy 被整个丢掉 ⇒ 投影直径被高估好几倍 ⇒ 每座城都判「散房」，城堡/房子图标一次都出不来。
+改成三维距离（`double dy = FarTerrainClient.renderedTopYAt(city.x(), city.z()) - cameraPos.y;`）后：
+
+```
+[18:50:59] [worldbox] 像素精灵：城网格重建 20 座城（图标 20 / 散房 17）
+           ｜城#1 半径 40 格 距 830 格 → 投影 29.1 px → 图标；城#2 半径 40 格 距 836 格 → 投影 28.9 px → 图标；
+             城#3 半径 40 格 距 842 格 → 投影 28.7 px → 图标
+```
+
+「半径 40 格」是 `territoryRadius`（工单 §4.1 的 `r` 就是它），不是城堡的 20 格。按工单口径这必然导致
+**图标态下城堡精灵只有 ~7–13 px**（d 早已低于 48 px 阈值，而 castle 图只有 territory 直径的 1/4）——
+观感偏小，是否要把城堡吹大/换判据属工单外的产品决定，这里先照口径做。
+
+### G56 / G57：六张交付截图（`docs/debug_shots/`，854×480）
+
+全部用 `curl -s --ssl-no-revoke -o docs/debug_shots/<名>.png http://127.0.0.1:25614/api/screen/shot` 存盘，
+同帧用 PIL `Counter` 数贴图原色命中作为「精灵真在画」的凭据：
+
+| 文件 | 机位（x y z yaw pitch） | 相位 / 内容 | 原色命中 |
+| --- | --- | --- | --- |
+| `sprites-overview-1.png` | 512.5 900 512.5 0 90 | 俯瞰段全盘：20 座城的城堡图标 + 成片树 | 城堡蓝 2 / 城堡石 6 / 房米黄 38 / 树绿 6655 / 树干 907 |
+| `sprites-overview-2.png` | 456.5 260 456.5 0 90 | 俯瞰段、城拉到 130 px 投影：同城 LOD 翻成散房（米黄成片） | 房米黄 568 / 树绿 50714 / 树干 9830 |
+| `sprites-city-1.png` | 456.5 96 668.5 180 10 | 近景段（nearCull 192）：城中心 192 格内是**真方块**、精灵只出现在视距外 | 房米黄 23 / 树绿 1220 / 树干 112 |
+| `sprites-forest-1.png` | 600.5 190 400.5 0 90 | 俯瞰段俯视森林：树精灵铺满，树干清晰可辨 | 树绿 53980 / 树深绿 8510 / 树干 8759 |
+| `sprites-seam-1.png` | 448.5 140 96.5 0 3 | 近景段贴地平视：远处林线与地形接缝处无穿模 | 树绿 2327 / 树干 344 |
+| `sprites-compare-1.png` | 同 overview-1 | `run/config/worldbox-client.toml` 里 `farSprites = false` 重启后同机位（对照） | 树绿/城堡蓝/城堡石 **全 0** |
+
+G56 口径（近景不许精灵穿进真方块）：近景段 `nearCull = SeamMask.fadeEnd(seamRadius) = 192` 格
+（`radiusInBlocks(12) = max(2,12)*16`），192 格内的精灵整片剔除，所以 `sprites-city-1` 里真方块覆盖的
+城中心一个精灵像素都没有；`sprites-seam-1` 在地面平视时同样只在 192 格外开始接上精灵。
+
+### G58 复测：1024 盘面 + 20 座城 + 全部森林
+
+`run/config/worldbox-common.toml` `size = 1024`，世界里用 `worldbox sim city found <x> <z>` 摆到 20 座城，
+相机抬到 `y=900`（相对海平面 836 > `worldbox.view.overviewAbove=120`）自然进俯瞰段（`nearCull = -1`），
+满屏 1024×1024 全画：
+
+```
+[18:56:33] [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 74333（树 74115 / 城图标 2 / 散房 218），
+           城 20 座；每帧 CPU 0.056 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1 格；重建 34 次
+[18:51:03] [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 74135（树 74115 / 城图标 20 / 散房 17），
+           城 20 座；每帧 CPU 0.066 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1 格；重建 24 次
+```
+
+74k 四边形、每帧 CPU 0.05–0.07 ms（上限 3 ms）。「每格 301.7 px」是 `pixelsPerBlock(480, 70°)`
+= 480 / (2·tan35°) 的**距离 1 格处**焦距，不是每格屏幕像素，别拿它跟「48 px 阈值」直接比。
+
+两个操作口径的坑，记下来省下次：
+
+- `/worldbox view force overview` 从 aiscaffold 的 `mc.runCommand` 发出去会
+  `{"ok":false,"error":"command timed out after 10s: worldbox view force overview"}`，且**不生效**
+  （聊天栏发同样的指令才行）。截图不要指望 force：相机 y 抬到「海平面 + 120」以上就自然进俯瞰段。
+- 同一位置连拍第一张可能是未重绘的空帧（整屏灰白、原色命中 0）。tp 之后等 3–4 s 再截，
+  或连截两张取第二张。

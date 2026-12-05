@@ -78,8 +78,13 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
  *   <li>绘制：按贴图分三批（城堡 / 房子 / 树），一批一次 draw call，吃主帧缓冲的深度测试。</li>
  * </ul>
  *
- * <p>画在 {@code AFTER_TRANSLUCENT_BLOCKS}：这时主帧缓冲里已经有真方块、水和合成回来的远景体素，
+ * <p>画在 {@code AFTER_PARTICLES}：这时主帧缓冲里已经有真方块、水和合成回来的远景体素，
  * 精灵层因此在所有地形之上、且<b>不吃</b>像素风后处理（emoji 的红/橙会被量化成沙/岩石色）。</p>
+ *
+ * <p><b>为什么不用 {@code AFTER_TRANSLUCENT_BLOCKS}</b>：这一局的渲染管线里区块各层是 Sodium 画的，
+ * NeoForge 那几个「区块层画完」的阶段（solid / cutout / translucent）压根不派发，实机只剩
+ * {@code after_sky / after_entities / after_block_entities / after_particles / after_weather / after_level}
+ * 六个阶段（见 G56 的实测）。挂在 translucent 上会一帧都不触发，精灵层直接零像素。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -116,6 +121,10 @@ public final class FarSpriteRenderer {
     public static final String PROP_LOG = "worldbox.sprites.log";
     private static long lastStatsLogMillis;
     private static boolean loggedFirstFrame;
+    /** 「这一帧没画」的日志节流。 */
+    private static long lastNotReadyLogMillis;
+    /** 排查用：本 JVM 已经见过哪些渲染阶段。 */
+    private static final Set<RenderLevelStageEvent.Stage> SEEN_STAGES = new HashSet<>();
 
     // ---- 排查用的运行期旋钮（只在实机定位渲染问题时由 /worldbox sprite ... 打开，正常玩都是默认值）----
 
@@ -197,7 +206,12 @@ public final class FarSpriteRenderer {
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_TRANSLUCENT_BLOCKS) {
+        // 排查用：-Dworldbox.sprites.log=true 时把本 JVM 见过的渲染阶段各打一行，
+        // 用来确认挂的那个阶段到底派不派发（Sodium 接管区块渲染时区块层阶段会消失）。
+        if (Boolean.getBoolean(PROP_LOG) && SEEN_STAGES.add(event.getStage())) {
+            LOGGER.info("[worldbox] 渲染阶段出现：{}", event.getStage());
+        }
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) {
             return;
         }
         render(event);
@@ -250,6 +264,7 @@ public final class FarSpriteRenderer {
         if (!ready) {
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
+            logNotReady(minecraft, shader, map);
             return;
         }
 
@@ -308,6 +323,34 @@ public final class FarSpriteRenderer {
         FarDebugStats.spritePixelsPerBlock = pixelsPerBlock;
         FarDebugStats.spriteNearCullRadius = nearCull;
         logStats();
+    }
+
+    /**
+     * 精灵层这一帧不出图时，每 2 秒往日志写一行「到底哪个条件没满足」。
+     *
+     * <p>排查实机「屏幕上没有精灵」时最费时间的就是分不清「没画」和「画了但看不见」，
+     * 这一行把 {@link #render} 的 ready 五项逐个列出来，一眼能看出卡在哪。</p>
+     */
+    private static void logNotReady(Minecraft minecraft, ShaderInstance shader, SandboxHeightmap map) {
+        if (!Boolean.getBoolean(PROP_LOG)) {
+            return;
+        }
+        long now = Util.getMillis();
+        if (now - lastNotReadyLogMillis < 2_000L) {
+            return;
+        }
+        lastNotReadyLogMillis = now;
+        LOGGER.info("[worldbox] 像素精灵这一帧没画：有世界={} 在沙盘={} 精灵关着={} 着色器就绪={} 有高度图={} 有远景网格={}"
+                        + "（客户端维度={} 玩家维度={} 维度键={}）",
+                minecraft.level != null,
+                minecraft.level != null && SandboxDimension.isSandbox(minecraft.level),
+                disabled(),
+                shader != null,
+                map != null,
+                FarTerrainClient.hasMesh(),
+                minecraft.level == null ? "-" : minecraft.level.dimension().location(),
+                minecraft.player == null ? "-" : minecraft.player.level().dimension().location(),
+                SandboxDimension.KEY.location());
     }
 
     /**
@@ -398,14 +441,25 @@ public final class FarSpriteRenderer {
         float lift = lift();
 
         // 1) 逐城算 LOD（滞回记忆就地更新）
+        // 距离要用真正的三维距离（含相机高度）：俯瞰时机位在几百格高空，只按水平距离算会把城算得比实际
+        // 大好几倍，永远落在「散房」那侧，图标一次都不出。
         Set<Integer> seen = new HashSet<>();
+        StringBuilder lodNote = Boolean.getBoolean(PROP_LOG) ? new StringBuilder() : null;
         for (SimSnapshot.CityInfo city : cities) {
             double dx = city.x() + 0.5 - cameraPos.x;
             double dz = city.z() + 0.5 - cameraPos.z;
-            double distance = Math.sqrt(dx * dx + dz * dz);
+            double dy = FarTerrainClient.renderedTopYAt(city.x(), city.z()) - cameraPos.y;
+            double distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
             double diameterPx = SpriteMath.projectedDiameterPx(
                     Math.max(1, city.territoryRadius()) * 2.0, distance, pixelsPerBlock);
-            LOD_BY_CITY.put(city.id(), SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id())));
+            CityLod lod = SpriteMath.cityLod(diameterPx, LOD_BY_CITY.get(city.id()));
+            if (lodNote != null && seen.size() < 3) {
+                lodNote.append(lodNote.isEmpty() ? "" : "；").append(String.format(Locale.ROOT,
+                        "城#%d 半径 %d 格 距 %.0f 格 → 投影 %.1f px → %s",
+                        city.id(), city.territoryRadius(), distance, diameterPx,
+                        lod == CityLod.ICON ? "图标" : "散房"));
+            }
+            LOD_BY_CITY.put(city.id(), lod);
             seen.add(city.id());
         }
         LOD_BY_CITY.keySet().retainAll(seen);
@@ -471,7 +525,8 @@ public final class FarSpriteRenderer {
         lastIconCount = icons;
         lastHouseQuads = houseQuads;
         FarDebugStats.spriteRebuilds++;
-        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（图标 {} / 散房 {}）", cities.size(), icons, houseQuads);
+        LOGGER.info("[worldbox] 像素精灵：城网格重建 {} 座城（图标 {} / 散房 {}）{}", cities.size(), icons, houseQuads,
+                lodNote == null || lodNote.isEmpty() ? "" : "｜" + lodNote);
     }
 
     // ------------------------------------------------------------ 绘制
