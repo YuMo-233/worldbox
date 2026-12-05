@@ -80,6 +80,7 @@ public final class SimClientState {
             case 1 -> 2000L;
             case 2 -> 1000L;
             case 4 -> 500L;
+            case 8 -> 250L;
             default -> 0L;
         };
     }
