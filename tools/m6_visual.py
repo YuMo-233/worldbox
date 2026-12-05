@@ -179,6 +179,29 @@ def cities_from_log(log_file=LOG_FILE):
     return found[-3:] if found else []
 
 
+CITY_LIST = re.compile(r"sim city list · 第(\d+)天 · 共(\d+)座")
+CITY_ROW = re.compile(r"sim city: #(\d+) .*? 人口(\d+) ")
+
+
+def population_series(log_file=LOG_FILE):
+    """把日志里每一轮 sim city list 汇总成「第几天 / 几座城 / 总人口」，M6-9 用它看单调性。"""
+    if not os.path.exists(log_file):
+        return []
+    rows = []
+    current = None
+    with open(log_file, "rb") as handle:
+        for line in handle.read().decode("utf-8", "replace").splitlines():
+            match = CITY_LIST.search(line)
+            if match:
+                current = {"day": int(match.group(1)), "cities": int(match.group(2)), "population": 0}
+                rows.append(current)
+                continue
+            match = CITY_ROW.search(line)
+            if match and current is not None:
+                current["population"] += int(match.group(2))
+    return rows
+
+
 def tail_log(lines=40, log_file=LOG_FILE):
     if not os.path.exists(log_file):
         print("[m6] 没有 %s" % log_file)
@@ -228,17 +251,30 @@ def phase8(client):
     client.command("worldbox sim speed 1", wait=2)
     # speed 1：一天 60 tick ≈ 3 秒，等它跑几天
     time.sleep(25)
-    client.command("worldbox save info", wait=2)
-    client.command("worldbox setup status", wait=2)
+    before = snapshot_lines(client)
     client.shot("save-before")
     client.command("worldbox save now", wait=4)
     client.leave_world()
     client.enter_world()
     client.command("worldbox enter", wait=8)
+    after = snapshot_lines(client)
+    client.shot("save-after")
+    print("[m6] 退出前：%s" % before)
+    print("[m6] 重进后：%s" % after)
+    print("[m6] 两串相同 = 存档往返一致；把 run/logs/latest.log 里的 `[worldbox] save info` 与 "
+          "`[worldbox] setup status` 两段原文贴进 GATES.md")
+
+
+def snapshot_lines(client):
+    """打 save info / setup status / sim city list 三行摘要，返回文本（M6-8 前后各来一次）。"""
     client.command("worldbox save info", wait=2)
     client.command("worldbox setup status", wait=2)
-    client.shot("save-after")
-    print("[m6] 把 run/logs/latest.log 里的 `[worldbox] save info` 与 `[worldbox] setup status` 两段原文贴进 GATES.md")
+    client.command("worldbox sim city list", wait=2)
+    rows = population_series()
+    return "day=%s cities=%s population=%s" % (
+        rows[-1]["day"] if rows else "?",
+        rows[-1]["cities"] if rows else "?",
+        rows[-1]["population"] if rows else "?")
 
 
 def phase9(client, minutes=10):
@@ -252,9 +288,14 @@ def phase9(client, minutes=10):
     for minute in range(1, minutes + 1):
         time.sleep(60)
         client.command("worldbox sim info", wait=2)
+        client.command("worldbox sim city list", wait=2)
         client.command("worldbox save info", wait=2)
         print("[m6] 已跑 %d 分钟（%.0f 秒）" % (minute, time.time() - started))
     client.shot("run-10min")
+    series = population_series()
+    print("[m6] 人口走势（第几天 / 城数 / 总人口）：")
+    for row in series:
+        print("    day=%d cities=%d population=%d" % (row["day"], row["cities"], row["population"]))
     tail_log(60)
 
 
