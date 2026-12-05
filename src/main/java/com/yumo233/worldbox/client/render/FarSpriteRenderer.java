@@ -121,7 +121,7 @@ public final class FarSpriteRenderer {
 
     /** 渲染探针：0 正常，1 = 不剔除 + 洋红，2 = 不剔除但走贴图，3 = 无视顶点数据铺半屏洋红。 */
     public static final String PROP_DEBUG = "worldbox.sprites.debug";
-    /** 抬升（格），默认 {@link #LIFT}；改完要 {@code /worldbox sprite rebuild} 才生效。 */
+    /** 抬升（格），默认 {@link #LIFT}；改完下一帧自动重建网格。 */
     public static final String PROP_LIFT = "worldbox.sprites.lift";
     /** 最小屏幕像素，默认 {@link SpriteMath#MIN_PIXELS}。 */
     public static final String PROP_MIN_PX = "worldbox.sprites.minpx";
