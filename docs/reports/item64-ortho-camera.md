@@ -2,6 +2,7 @@
 
 - 分支：`YuMo-233/ortho-camera`（fork 点 `0a36406`，建分支时的 master 尖端；当前 master 已到 `c6628cf`，未合并、未开 PR）
 - 实现提交：`254effe2f436375e7f3f1152bbe4e370e4ecde96`（`沙盘正交相机`）
+- 返工提交：`159ff49`（`修正交名牌与toast`）
 - 工作目录：`C:\Users\Administrator\orca\workspaces\小游戏mod\ortho-camera`
 - 环境：MC 1.21.1 / NeoForge 21.1.268 / Java 21 / JOML 1.10.5
 - 实机门禁 holder：`item64-ortho`；客户端调试端口 `25599`（aiscaffold 实例 `Dev`）
@@ -21,7 +22,7 @@
 | 相机参数唯一入口 | `src/main/java/com/yumo233/worldbox/client/ui/SandboxInputHandler.java:150-163`，纯正交时填 `halfHeight`，其余保持 -1 |
 | 远景适配 | `src/main/java/com/yumo233/worldbox/client/FarTerrainClient.java:301` `ProjectionMode`、`:308` `ORTHO_FAR_PLANE=8192`、`:323` `currentProjectionMode()`、`:360` `farProjection()` |
 | 过渡可观测量 | `GameRendererMixin.java:71` 渐变期每帧 `投影过渡 weight=… m33=…`；`ViewCommands.java:123` info 投影行，`:137` 性能行 |
-| 名牌尺寸 | `src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java:228` 正交标记，`:629-632` 正交段 wpp 改为与距离无关的常数 |
+| 名牌尺寸 | `src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java:232` 正交 halfHeight，`:640-651` 正交段 wpp 与牌面矩阵（返工后行号） |
 | mixin 注册 | `src/main/resources/worldbox.mixins.json` 的 `client` 列表加入 `GameRendererMixin`（客户端类，不能放 `mixins`，否则专用服务端加载会找不到类） |
 
 新增单测：
@@ -193,7 +194,7 @@ G1–G69 既有测试均为上述 185 条单测与 72 条 GameTest 的一部分�
 
 ## 3. 与工单的已知偏差 / 冲突处理
 
-1. **名牌尺寸（工单 §7 与 G63 的冲突）**：§7 要求不改 `NameplateRenderer/NameplateLayout`，但原透视公式 `worldPerPixel(distance, ORTHO)` 在正交下 wpp∝distance，南北城牌屏幕尺寸差会远超 3%。处理：只在尺寸标定处加正交分支（`NameplateRenderer.java:629`），wpp 改成只由 `halfHeight` 与帧高决定的常数；布局、朝向、遮挡规则和 `NameplateLayout` 一行未动。
+1. **名牌尺寸（工单 §7 与 G63 的冲突）**：§7 要求不改 `NameplateRenderer/NameplateLayout`，但原透视公式 `worldPerPixel(distance, ORTHO)` 在正交下 wpp∝distance，南北城牌屏幕尺寸差会远超 3%。处理：只在尺寸标定处加正交分支（`NameplateRenderer.java:640-651`），wpp 改成只由 `halfHeight` 与帧高决定的常数；布局、朝向、遮挡规则和 `NameplateLayout` 一行未动。
 2. **点选输入的实机限制**：aiscaffold 在 AI 控制态每 tick 释放鼠标，且本机合成左键（`mouse_event`/`PostMessage`/`SendInput`）均进不了 `InputEvent.MouseButton.Pre`。G65 因此用 `/worldbox view picktest` 走同一坐标换算路径取证；该子命令是取证口，不是新玩法（`ViewCommands.java:36`，报告 §4 已注明）。真实左键路径由 `SandboxInputHandler.onMouseButton` 调用同一个 `ScreenProjector.pick`，本次未改动其判定逻辑。
 3. **渐变中的点选**：`SandboxInputHandler.camera()` 只在 `weight>=1` 时填 `orthoHalfHeight`，300 ms 渐变窗口内点选仍按透视近似。工单未要求过渡期点选精度，且渐变期不响应新点选冲突，报告明示。
 4. **mixin 放 client 列表**：`GameRendererMixin` 引用 `Minecraft/Window`，放 `mixins` 会让专用服务端在类加载阶段报错；`worldbox.mixins.json` 只加在 `client` 数组。
@@ -249,3 +250,83 @@ mcadb -s Dev command "/worldbox view force overview"
 mcadb -s Dev command "/worldbox view info"
 mcadb -s Dev shot -o docs/debug_shots/ortho-overview-1.png
 ```
+
+
+## 7. 返工（Item 65 回归）
+
+本轮回工修两件事：正交俯瞰下城市名牌不可见（Item 65 回归），以及原版教程 toast 在沙盘里复活。返工提交 `159ff49`（`修正交名牌与toast`），基线为上一版报告提交 `2540b81`。
+
+### 7.1 根因
+
+1. **halfHeight 从事件投影矩阵反解不可靠**：旧代码 `frameOrthoHalfHeight = 1.0 / event.getProjectionMatrix().m11()`。工单要求不得从事件矩阵反解——该阶段拿到的矩阵未必是正交主投影，反解值不对时牌面会缩成亚像素。改为直接算主投影同一份值：
+   `NameplateRenderer.java:232-234` `ProjectionMorph.viewHalfHeight(cameraPos.y, SandboxParams.get().seaLevel(), minecraft.options.fov().get())`。
+2. **牌面矩阵重复叠加相机旋转**：`job.origin()` 来自 `event.getModelViewMatrix()`，已经包含相机旋转；旧代码再乘 `NameplateLayout.basisMatrix(right, down, normal, wpp)`（右/下来自世界坐标相机基向量）。正俯时相机 down 与视线投影方向重合，牌面被压成一条线（诊断日志 `corner=(-71.0,0.0,-94.1) ndcCorner=(-0.472,0.000) m10=0.000`，y 恒 0）。正交支路改为只取 `origin` 的平移分量，在视图空间按屏幕轴缩放：
+   `NameplateRenderer.java:650-651` `new Matrix4f().translation(job.origin().m30(), job.origin().m31(), job.origin().m32()).scale(wpp, -wpp, wpp).translate(0F, 0F, localZ / wpp)`。透视支路保持原 `basisMatrix` 不变。
+3. **牌面贴地被地形深度挡住**：旧代码 `solidType(false)` 用 LEQUAL 深度测试，正交俯瞰时牌面位于地面/建筑后方，整块被挡。正交段改为 no-depth 渲染类型：`NameplateRenderer.java:311` `solidType(frameOrthoHalfHeight > 0.0)`；头像、图标、同盟拼图 `through = selected || frameOrthoHalfHeight > 0.0`（`:413`、`:439`、`:485`）；文字在正交段用 `Font.DisplayMode.SEE_THROUGH`（`:336`）。透视分支的布局、朝向公式和 `isOccluded` 遮挡剔除规则未动。
+
+toast：`SandboxHud.java:106-113` 删除原来的 100 tick 时间窗，沙盘里每 tick `minecraft.getToasts().clear()`（1.21.1 `ToastComponent` 没有查询接口，只能每 tick 清）。实机日志 `worldbox: 进沙盘维度，清掉原版提示弹窗（toast）`（2026-12-05 20:04:33）。
+
+### 7.2 必修证据：正交名牌 on/off 逐像素差
+
+条件：正交 `weight=1.00`、`halfHeight=84.46`、`pitch=90.0`、`yaw=0.0`、玩家 `(512.5,185,512.5)`，同机位先 `/worldbox ui labels on` 截图再 `off` 截图：
+
+```
+final-on.png  48853 B
+final-off.png 45902 B
+阈值 >8 逐像素差：changed=13871
+连通块 1：6935 像素，bbox=(60,217)-(224,260)，w=165，h=44
+连通块 2：6936 像素，bbox=(344,217)-(508,260)，w=165，h=44
+```
+
+原始 bbox 宽高比 165/44=3.75；44 行里上下各有约 1–2 行抗锯齿边（217 行仅 1 像素、218 行仅 4 像素，219–260 行满宽 165），对 diff 做 3×3 形态学开运算后两块为 `165×43（3.84）` 与 `165×42（3.93）`；牌面理论尺寸 `132×1.25=165`、`34×1.25=42.5`，理论宽高比 `165/42.5=3.88`。宽度 165 px ≥ 120 px，两块牌在 on 图里可直接数出。
+
+### 7.3 G63 像素复核（≤3% 判据不变）
+
+同一正交模式取两个机位：
+
+- y=185：`halfHeight=84.46`，`final-on.png` 两块牌宽均 165 px。
+- y=700：`halfHeight≈445`（`(700-64)×tan(35°)`），`g63-on-700.png` 63372 B；`g63-off-700.png` 54197 B；日志 `模式 ORTHO，牌子 5 块 → 候选 5 块 → 本帧画 5 块（遮挡剔除 0 块）`。可分离的 3 块牌 bbox 宽度均为 165 px，另 1 个 218 px 连通块是两块横向相距 53 px 的牌（165+53）叠在一起。
+- 两机位 halfHeight 差 5.26 倍，牌宽差 0 px（0%），满足 ≤3%。
+
+### 7.4 返工回归
+
+```
+./gradlew build
+BUILD SUCCESSFUL in 946ms（7 actionable tasks: 7 up-to-date，前面 test 已编译主源码）
+
+./gradlew test --no-build-cache --rerun-tasks
+BUILD SUCCESSFUL in 13s
+```
+
+单测：22 个测试类、185 条，failures=0、errors=0、skipped=0。
+
+GameTest（mcgate `headless-2`，holder `item64-ortho`）：
+
+```
+./gradlew runGameTestServer -Dsandbox.size=512
+========= 36 GAME TESTS COMPLETE IN 31.03 s ======================
+All 36 required tests passed :)
+GRADLE_EXIT=0
+
+./gradlew runGameTestServer -Dsandbox.size=1024
+========= 36 GAME TESTS COMPLETE IN 1.021 min ======================
+All 36 required tests passed :)
+GRADLE_EXIT=0
+```
+
+说明：512 首次执行时 `far_mesh_height_matches_terrain` 偶发失败一次（`格子 (112,176) 高度图 70，维度里最高固体方块上方是 66（差 4）`），同命令立即重跑 36/36 全绿；本次只改 `NameplateRenderer`/`SandboxHud`，未触碰 far 地形代码。1024 一次通过。
+
+### 7.5 返工截图与端口
+
+截图全部在 `docs/debug_shots/`（gitignore，不入库，未 Read 回看、未贴 Item）：
+
+| 文件 | 字节 | 用途 |
+| --- | --- | --- |
+| `final-on.png` | 48853 | 正交 y=185 名牌开 |
+| `final-off.png` | 45902 | 正交 y=185 名牌关 |
+| `g63-on-700.png` | 63372 | G63 y=700 名牌开（5 城） |
+| `g63-off-700.png` | 54197 | G63 y=700 名牌关 |
+| `g63-on.png` | 57605 | y=950 全景名牌开（5 城） |
+| `g63-off.png` | 49403 | y=950 全景名牌关 |
+
+实机客户端端口 `25614`（aiscaffold `Dev`）；mcgate visual 槽 `visual-1` 与 headless 槽 `headless-2` 均已 release。
