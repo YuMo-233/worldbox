@@ -1,0 +1,8 @@
+{
+  "id": "human",
+  "name": "人类",
+  "avatar": "player",
+  "texture": "",
+  "face": [8, 8, 8, 8],
+  "tint": "FFFFFFFF"
+}

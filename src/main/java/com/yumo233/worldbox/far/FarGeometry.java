@@ -101,4 +101,22 @@ public class FarGeometry {
     public int[] buildIndices() {
         return buildIndices(null);
     }
+
+    /**
+     * 补齐成「注记」几何：格心取顶点自己的水平坐标，伪随机值全部填 {@link SeamMask#ANNOTATION}。
+     *
+     * <p>疆域宣称这种贴地信息没有采样格的概念，但远景管线要求顶点带格属性；填成注记哨兵后
+     * 顶点着色器既不啃也不下压，相机脚下照样看得见（工单 §4 的注记网格）。</p>
+     */
+    public FarGeometry asAnnotation() {
+        int vertices = colors.length;
+        float[] centers = new float[vertices * 2];
+        float[] hashes = new float[vertices];
+        for (int i = 0; i < vertices; i++) {
+            centers[i * 2] = this.positions[i * 3];
+            centers[i * 2 + 1] = this.positions[i * 3 + 2];
+            hashes[i] = SeamMask.ANNOTATION;
+        }
+        return new FarGeometry(this.positions, this.colors, this.quadVerts, centers, hashes);
+    }
 }

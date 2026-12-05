@@ -88,11 +88,19 @@ config="${mod_id}.mixins.json"
     side="BOTH"
 
 # AI 对话核心模组：聊天面板 / HUD / 本地引擎都由它提供，worldbox 只做接入。
-# AUI 的依赖由 yumoai 自己声明，这里不重复写。
 [[dependencies.${mod_id}]]
     modId="yumoai"
     type="required"
     versionRange="[1.0.0,)"
+    ordering="AFTER"
+    side="CLIENT"
+
+# ApricityUI：HUD 的 HTML/CSS 渲染引擎（Item 65 起 worldbox 自己声明，不再靠 yumoai 传递）。
+# 只用于客户端画面，专用服务器不需要它。
+[[dependencies.${mod_id}]]
+    modId="apricityui"
+    type="required"
+    versionRange="[1.3.2,)"
     ordering="AFTER"
     side="CLIENT"
 

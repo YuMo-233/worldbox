@@ -1,0 +1,8 @@
+{
+  "id": "pillager",
+  "name": "掠夺者",
+  "avatar": "entity",
+  "texture": "minecraft:textures/entity/illager/pillager.png",
+  "face": [8, 8, 8, 8],
+  "tint": "FFFFFFFF"
+}

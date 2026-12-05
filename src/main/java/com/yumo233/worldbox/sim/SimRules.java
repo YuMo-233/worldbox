@@ -177,8 +177,12 @@ public final class SimRules {
     /** AI 外交每几天看一次世界局势。 */
     public static final int AI_DIPLOMACY_PERIOD = 5;
 
-    /** 兵力差到这个倍数（并且接壤）才会紧张。 */
-    public static final double AI_TENSION_TROOP_RATIO = 2.0d;
+    /**
+     * 兵力差到这个倍数（并且接壤）才会紧张。M6b 从 2.0 降到 1.4：三国开局人口 58/124/191，
+     * 三城驻军 5 / 12 / 19，2.0 倍只有最强对最弱够格（19 ≥ 5 × 2），1.4 倍让中等国
+     * 对最弱也够格（12 ≥ 5 × 1.4 = 7），三国之间才有更多组合能进 TENSION。
+     */
+    public static final double AI_TENSION_TROOP_RATIO = 1.4d;
 
     /** 接壤判定半径 = 两城疆域半径之和 + 这个余量（格）。 */
     public static final int AI_BORDER_MARGIN = 0;
@@ -319,5 +323,48 @@ public final class SimRules {
         h *= 0xC4CEB9FE1A85EC53L;
         h ^= h >>> 33;
         return h;
+    }
+
+    // ---------------------------------------------------------------- 三国开局
+
+    /**
+     * 三国开局的三档人口基准：58（tier2 下限 +8）/ 124（中位）/ 191（tier3 门槛 -9）。
+     * 三档差得够开：抖 ±8 后最弱 50、最强 199，驻军 5 vs 19，最强/最弱兵力比 ≥ 3。
+     */
+    private static final int[] SETUP_THREE_POPULATION_BASE = {58, 124, 191};
+
+    /** 三档人口各自的种子抖动幅度（±8 人）；基准 ±8 后仍严格落在 [50, 200)。 */
+    private static final int SETUP_THREE_POPULATION_JITTER = 8;
+
+    /**
+     * 三国开局的三座城人口：弱 / 中 / 强三档（58 / 124 / 191），各自按种子抖 ±8 人，
+     * 再按种子循环挪位到三个方位。
+     *
+     * <p>约束（M6b）：三个值互不相同；全部落在
+     * {@code [TIER2_POPULATION, TIER3_POPULATION)} = {@code [50, 200)}；
+     * 最强与最弱的兵力比 &ge; 1.5；至少一国总兵力 &ge; {@link #AI_ATTACK_MIN_TROOPS}。
+     * 全程只用 {@link #mix}，同 seed 永远同一组值，不碰时钟和 {@code Math.random}。</p>
+     *
+     * <p>为什么只抽「中强弱」和「强弱中」两种排列，不抽「弱中强」：
+     * 实测「弱中强」（弱国占 1 号落点、强国占 2 号落点）300 天一次都没紧张起来
+     * （强国在左上角往东推，够不着另外两家）；另外两种 200 个种子全部打起来了。
+     * 两种轮换既保住「每局强弱站的位置不一样」，又不会抽到那个死局。</p>
+     */
+    public static int[] setupThreePopulations(long seed) {
+        int[] values = new int[SETUP_THREE_POPULATION_BASE.length];
+        for (int i = 0; i < values.length; i++) {
+            long h = mix(seed, 0x5E7A11L, i, 0);
+            int jitter = (int) Math.floorMod(h, (long) (SETUP_THREE_POPULATION_JITTER * 2 + 1))
+                    - SETUP_THREE_POPULATION_JITTER;
+            values[i] = SETUP_THREE_POPULATION_BASE[i] + jitter;
+        }
+        // 按种子挑一个循环挪位：1 = 中强弱，2 = 强弱中。
+        // 不抽「弱中强」：弱国站在 1 号落点（棋盘正中偏右）那组实测常常 300 天也打不起来。
+        int rotation = 1 + (int) Math.floorMod(mix(seed, 0x5E7B22L, 0, 0), 2L);
+        int[] out = new int[values.length];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = values[(i + rotation) % values.length];
+        }
+        return out;
     }
 }

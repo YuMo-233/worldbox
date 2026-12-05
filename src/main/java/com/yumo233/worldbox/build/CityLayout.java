@@ -451,7 +451,18 @@ public final class CityLayout {
                 clipped.add(columnKey(x, z));
                 return;
             }
+            if (!state.getFluidState().isEmpty() && isBoardEdge(x, z)) {
+                // 棋盘边就是世界边，再往外一格是虚空。水（井、农田）摆在这一圈会顺着边往外淌，
+                // 在棋盘外留下一片方块（GameTest city_border_does_not_leave_board 会当场抓到），
+                // 所以贴边这一圈的水一律换成石头——井沿本来就是石头，看着不突兀。
+                state = COBBLESTONE;
+            }
             blocks.put(BlockPos.asLong(x, y, z), state);
+        }
+
+        /** 这一格是不是棋盘最外圈。 */
+        private boolean isBoardEdge(int x, int z) {
+            return x == 0 || z == 0 || x == boardSize - 1 || z == boardSize - 1;
         }
 
         private void putIfAbsent(int x, int y, int z, BlockState state) {

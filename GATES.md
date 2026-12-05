@@ -2022,3 +2022,61 @@ build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
 `size` 那行在 `[sandbox]` 段里带一个制表符缩进（`\tsize = 512`），`sed 's/^size = .../'` 匹配不上，
 必须写 `sed 's/^\(\s*\)size = 512/\1size = 1024/'`——期间有一次改完没生效，跑出来的批次条数不对，
 按 36 条对上了才算数。改完记得改回 1024（世界尺寸只在建世界时用，但别把配置留给下一个人踩）。
+## M6b 门禁（三国开局真的打起来，2026-12-05）
+
+> 工单：item 42 / 答问 e541「两个都做：开局三城故意不等 + 门槛降到 1.4 倍」。
+> 死锁根因（M6b 开工前已定位）：`SetupService.three` 三城都用 `SETUP_POPULATION = 60` → 驻军都是 6 →
+> 兵力比恒 1.0，`AI_TENSION_TROOP_RATIO = 2.0` 永远过不去；`AI_ATTACK_MIN_TROOPS = 10` 也让 6 兵国出不了门。
+> 改动范围：只碰 `sim/` 与点名的 `SetupService` / `M6GameTest` / 本文件 / 新增测试 / REPORT / ADR：
+> - `SimRules.AI_TENSION_TROOP_RATIO` 2.0 → **1.4**；
+> - `SimRules.setupThreePopulations(seed)`：58/124/191 三档各自 ±8 抖动，再按种子在「中强弱 / 强弱中」两种循环里挑一种
+>   （全程只用 `mix`，同 seed 可复现；弱中强那种排列实测是死局，排除）；
+> - `SetupService.three` 用这组人口；`setup start` / `placeTribe` / 玩家投落仍用 `SETUP_POPULATION = 60`，没动；
+> - `SandboxSim.tick()` 末尾补一次粮库收口：战斗平民伤亡（③）和自动分城迁出（④）都在城市日结算之后改人口，
+>   不补的话 `G-POP-2` 的 `food <= population × FOOD_STORE_MAX_DAYS` 会在开战当天瞬破。**判据一个字没改**，
+>   修的是生产代码（把本来就在城市日结算末尾的 30 天上限，改成整 tick 结束后再按最终人口压一次）；
+> - `M6GameTest` 的 M6-4 / M6-6 不再把 60/61 写死，改为先读 `SimRules.setupThreePopulations(THREE_SEED)` 得到的实际值再比对存档往返。
+
+- [x] M6b-1: 300 天内至少一对国家从 PEACE 进过 TENSION
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.WarIgnitionTest" --console=plain
+  EXPECT: `WarIgnitionTest.threeWaySetupIgnitesWarWithin300Days` 绿；`tensionDay > 0`
+  CWD: .
+  实测（2026-12-05）：seed 12345，人口 `[192, 62, 127]`、兵力 `[19, 6, 12]`；第 **210** 天王国 1 vs 2 进 TENSION。
+
+- [x] M6b-2: 300 天内至少一对国家进到 WAR
+  CHECK: 同上
+  EXPECT: `warDay > 0`，且 ≥ `tensionDay`
+  CWD: .
+  实测（2026-12-05）：第 **215** 天王国 1 vs 3 进 WAR，当时全国 25 城。
+
+- [x] M6b-3: 宣战后真正出过一次兵
+  CHECK: 同上
+  EXPECT: 宣战后存在 `Army.targetCityId != 0` 且目标国处于 WAR 的军队；`armyDay >= warDay`
+  CWD: .
+  实测（2026-12-05）：第 **245** 天王国 3 派出 64 兵打城 14（城 14 属王国 1，WAR 中）。
+
+- [x] M6b-4: 同种子重跑，事件天数与参与国 id 逐字相同
+  CHECK: 同上
+  EXPECT: `ignitionIsDeterministicForSameSeed` 两次 `trace()` 相等
+  CWD: .
+  实测（2026-12-05）：两次都是 `210:1-2|215:1-3|245:3->14x64`。
+
+- [x] M6b-5: 三城人口约束（互不相同、全 tier2、兵力比 ≥ 1.5、至少一国有 ≥ 10 兵）
+  CHECK: 同上
+  EXPECT: `setupThreePopulationsAreUnequalTier2AndDeterministic` 对 seed 0..999 全绿；`Math.random` / 时钟 0 处
+  CWD: .
+  实测（2026-12-05）：1000 个种子全绿；seed 12345 = `[192, 62, 127]` / 兵力 `[19, 6, 12]`。
+
+- [x] M6b-6: 真世界（GameTest）里也打得起来，512 / 1024 两档都过
+  CHECK: ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain
+         && ./gradlew runGameTestServer --console=plain
+  EXPECT: 两档 `All 32 required tests passed :)`（改动前 31，新增 `m6b_war_breaks_out_in_real_world`），
+          该用例直接调 `SetupService.three` 真铺城后手动驱动模拟，TENSION / WAR / 出兵三条断言都过
+  CWD: .
+  实测（2026-12-05）：
+  - **512 档**：`All 32 required tests passed`；真实落点 `[[376,288],[32,32],[24,488]]`（三城两两距离 405 / 429 / 456），
+    人口 `[192,62,127]`；TENSION 第 **100** 天（2 vs 3），WAR 第 **105** 天（2 vs 3），
+    出兵 第 **150** 天（王国 2 → 城 17，28 兵），宣战时 23 城，跑完 24 城。
+  - **1024 档**：`All 32 required tests passed`；真实落点 `[[760,584],[32,32],[24,1000]]`（两两距离 845 / 914 / 968），
+    人口 `[192,62,127]`；TENSION 第 **185** 天（1 vs 3），WAR 第 **200** 天（1 vs 3），
+    出兵 第 **230** 天（王国 1 → 城 62，54 兵），宣战时 89 城，跑完 91 城。

@@ -14,6 +14,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.sim.Stance;
 
 /**
  * 一份发给客户端的模拟状态快照（M4 的「数据链路」）。
@@ -31,8 +32,8 @@ public final class SimSnapshot {
 
     /** 包内魔数 "WBS1"（WorldBox Sim snapshot v1）。 */
     public static final int MAGIC = 0x57425331;
-    /** 编码版本，改字段时 +1（v2：加了疆域画法）。 */
-    public static final int VERSION = 2;
+    /** 编码版本，改字段时 +1（v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表）。 */
+    public static final int VERSION = 3;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -52,9 +53,32 @@ public final class SimSnapshot {
     public static final int TERRITORY_FILL = 1;
     public static final int TERRITORY_OUTLINE = 2;
 
-    /** 一个王国在界面上的样子。 */
+    /**
+     * 一个王国在界面上的样子。
+     *
+     * <p>v3 加了三个只给名牌用的字段：{@link #race()}（挑头像用哪套种族贴图）、
+     * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有）、
+     * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画「同盟」角标）。</p>
+     */
     public record PolityInfo(int id, String name, int colorArgb, int capitalCityId,
-                             int cityCount, int totalTroops) {}
+                             int cityCount, int totalTroops,
+                             String race, String playerUuid, List<Integer> allyPolityIds) {
+
+        /** 默认种族。 */
+        public static final String DEFAULT_RACE = "human";
+
+        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友。 */
+        public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
+                          int cityCount, int totalTroops) {
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of());
+        }
+
+        public PolityInfo {
+            race = race == null || race.isBlank() ? DEFAULT_RACE : race;
+            playerUuid = playerUuid == null ? "" : playerUuid;
+            allyPolityIds = allyPolityIds == null ? List.of() : List.copyOf(allyPolityIds);
+        }
+    }
 
     /** 一座城在界面上的样子。 */
     public record CityInfo(int id, int polityId, String name, int x, int z,
@@ -122,7 +146,8 @@ public final class SimSnapshot {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
-                    p.cityIds.size(), p.totalTroops()));
+                    p.cityIds.size(), p.totalTroops(),
+                    p.race, p.playerUuid, alliesOf(view, p)));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
@@ -224,6 +249,16 @@ public final class SimSnapshot {
         h = mix(h, selectedId);
         h = mix(h, (hud ? 1 : 0) | (labels ? 2 : 0) | (this.territory ? 4 : 0) | (armiesOn ? 8 : 0)
                 | (territoryOutline ? 16 : 0));
+        // v3：王国也进指纹，首都是谁的皇冠 / 同盟角标变了要重发
+        h = mix(h, polities.size());
+        for (PolityInfo p : polities) {
+            h = mix(h, p.id());
+            h = mix(h, p.capitalCityId());
+            h = mix(h, p.cityCount());
+            h = mix(h, p.totalTroops());
+            h = mix(h, p.allyPolityIds().size());
+            h = mix(h, p.race().hashCode());
+        }
         h = mix(h, cities.size());
         for (CityInfo c : cities) {
             h = mix(h, c.id());
@@ -251,6 +286,25 @@ public final class SimSnapshot {
         return h;
     }
 
+    /**
+     * 某个王国的盟友（{@code stance == ALLIANCE} 的国家）id 升序列表，不含自己。
+     *
+     * <p>{@link SimView#stance(int, int)} 约定自己跟自己也算 ALLIANCE，所以这里必须先排掉自己，
+     * 否则每块牌子都会给自己画一个同盟角标。</p>
+     */
+    private static List<Integer> alliesOf(SimView view, Polity self) {
+        List<Integer> allies = new ArrayList<>();
+        for (Polity other : view.polities()) {
+            if (other.id != self.id && view.stance(self.id, other.id) == Stance.ALLIANCE) {
+                allies.add(other.id);
+            }
+        }
+        if (allies.size() > 1) {
+            allies.sort(Integer::compareTo);
+        }
+        return allies;
+    }
+
     /** 编成字节，交给 {@link SimSnapshotPayload} 发出去。 */
     public byte[] encode() {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(256 + cities.size() * 40);
@@ -276,6 +330,13 @@ public final class SimSnapshot {
                 writeVarInt(out, p.capitalCityId());
                 writeVarInt(out, p.cityCount());
                 writeVarInt(out, p.totalTroops());
+                // v3：名牌要的三个字段
+                writeString(out, p.race());
+                writeString(out, p.playerUuid());
+                writeVarInt(out, p.allyPolityIds().size());
+                for (int ally : p.allyPolityIds()) {
+                    writeVarInt(out, ally);
+                }
             }
 
             writeVarInt(out, cities.size());
@@ -354,7 +415,18 @@ public final class SimSnapshot {
                 int capital = readVarInt(in);
                 int cityCount = readVarInt(in);
                 int troops = readVarInt(in);
-                polities.add(new PolityInfo(id, name, color, capital, cityCount, troops));
+                String race = readString(in);
+                String playerUuid = readString(in);
+                int allyCount = readVarInt(in);
+                if (allyCount < 0 || allyCount > MAX_POLITIES) {
+                    throw new IllegalArgumentException("worldbox 快照盟友数越界: " + allyCount);
+                }
+                List<Integer> allies = new ArrayList<>(allyCount);
+                for (int a = 0; a < allyCount; a++) {
+                    allies.add(readVarInt(in));
+                }
+                polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
+                        race, playerUuid, allies));
             }
 
             int cityCount = readVarInt(in);

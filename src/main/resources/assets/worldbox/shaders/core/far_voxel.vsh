@@ -28,9 +28,10 @@ void main() {
     // 早先写成 p > hash 往远处啃，俯瞰时全盘都超出视距 → 整盘被啃光只剩海，已翻过来。
     float eat = 1.0 - p;
     vec3 pos = Position;
+    bool annotation = CellHash >= 2.0;   // 2.0 是「注记」哨兵：不进接缝带、不下压、不当海（见 SeamMask.ANNOTATION）
     bool ocean = CellHash < 0.0;
     vOcean = ocean ? 1.0 : 0.0;
-    if (!ocean) {
+    if (!ocean && !annotation) {
         if (eat > CellHash) {
             // 啃掉：丢到裁剪空间外，四个顶点同时消失，不会留半个四边形
             gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

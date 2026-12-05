@@ -101,10 +101,13 @@ public final class SetupService {
         }
 
         List<Integer> cityIds = new ArrayList<>();
+        // M6b：三国人口故意不等（58/124/191 三档按种子抖动并循环挪位），否则三城驻军一样多，
+        // AI 永远进不了 TENSION。具体值由 SimRules 的纯函数给，同 seed 可复现。
+        int[] populations = com.yumo233.worldbox.sim.SimRules.setupThreePopulations(seed);
         for (int i = 0; i < sites.length; i++) {
             int polityId = sim.foundPolity(com.yumo233.worldbox.sim.SimRules.polityName(seed, i + 1),
                     THREE_COLORS[i % THREE_COLORS.length]);
-            int cityId = sim.foundCityForce(polityId, sites[i][0], sites[i][1], SETUP_POPULATION, null);
+            int cityId = sim.foundCityForce(polityId, sites[i][0], sites[i][1], populations[i], null);
             cityIds.add(cityId);
             City city = sim.city(cityId);
             LOGGER.info("[worldbox] setup three：王国 #{}「{}」城 #{}「{}」@{},{} 人口 {} tier {}",
