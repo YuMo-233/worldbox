@@ -1864,3 +1864,33 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
 - 合计：两档棋盘的 36 条 GameTest（含 master 的 G40–G47 与我的 G50/G51 由 G46 承担）全过，
   G52–G55 的 13 条精灵单测并入 178 条 JUnit 全绿。
 - G56/G57/G58 的实机复验（合并后重拍 6 张截图 + `ViewState.progress()>=1` 口径下的帧读数）见下一节补充。
+
+### 零像素根因与修复（2026-12-05 16:40–16:55，`9147bb1`）
+
+实机验证时发现「精灵层日志在报四边形几万，屏幕上却一个像素都不出」：冻结世界、等聊天栏淡出后，
+同一机位 sprite on/off 两张截图的逐像素 diff = **0 / 409920**（854×480）。一路排掉顶点格式、
+属性绑定、上传路径、采样器、贴图透明度、双平移矩阵之后，根因在**贴地高度取错了列**：
+
+- 远景地形每格只铺一块平顶：细格 V×V 的高度在**格原点**那一列采一次
+  （`VoxelTerrainMap.emitLayer`：`int h = fine ? surface.fineHeight(x, z) : surface.coarseHeight(x, z);`，
+  而循环 `x += cell` 走的是格原点），粗格 8×8 取整格最高（贴细层时再外扩 2 格 margin）。
+- 精灵原来用 `map.surfaceY(x, z)`（自己那一列）+ 3 cm 抬地 ⇒ 格内低处的精灵整棵埋在凸出的平顶里，
+  深度测试全败：顶点全过、draw 在跑、CPU 有耗时，屏幕上零像素。
+- 修复：`far/VoxelSurface.renderedTopY(x, z)` 按网格真正画出来的顶面取高度（细格取格原点那列、
+  粗格取整格最高、窗口外/淹水退回海平面），`FarTerrainClient` 缓存这份 `VoxelSurface`
+  （`renderedSurface()` / `renderedTopYAt(x, z)`，上传远景网格时刷新、释放时清空），
+  `FarSpriteRenderer` 的树 / 城图标 / 散房三处贴地全部改用它。
+
+离线回归（不开游戏，`./gradlew test --tests "com.yumo233.worldbox.far.VoxelSurfaceTopTest"`）：
+```
+VoxelSurfaceTopTest > fineGroundIsBuriedUnderRenderedTop() PASSED
+VoxelSurfaceTopTest > coarseCellUsesFootprintMaximum() PASSED
+VoxelSurfaceTopTest > fineCellUsesOriginColumn() PASSED
+VoxelSurfaceTopTest > renderedTopMatchesMeshEverywhere() PASSED
+BUILD SUCCESSFUL in 2s
+```
+口径：`renderedTopMatchesMeshEverywhere` 直接扫 `terrain.region(i)` 与 `terrain.solid()` 的顶点
+（每块四边形 12 个 float、四顶点同高且覆盖 (x+0.5, z+0.5) 才算平顶），跟 `renderedTopY` 逐列对账；
+`coarseCellUsesFootprintMaximum` 用 640 棋盘 + V=1（细层 512 窗口，外面一圈才是粗层）确认粗层路径也被走到；
+`fineGroundIsBuriedUnderRenderedTop` 钉住「起伏地形上必须有一批格子按 `surfaceY` 贴地会被埋」这件事，
+将来远景改成逐列平顶它就变 0，那时抬地逻辑该一起下线。
