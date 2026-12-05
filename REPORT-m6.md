@@ -2,7 +2,7 @@
 
 工单：`specs/worldbox-m6-three-kingdoms.md`（按 M3b 改写过的版本，未改动）
 分支：`YuMo/sanddab-m6-setup`（从 `master` / `b450848`（基线 `e063f20` + 工单改写）开，未合 master、未开 PR）
-实现提交：`452c7e0`
+实现提交：`452c7e0`（主体）、`90f6f22`（实跑收尾：save 挂回根链、渲染节流、会话状态恢复、门禁原文）
 日期：2026-12-05
 
 ## 1. 一句话
