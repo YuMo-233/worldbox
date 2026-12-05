@@ -57,6 +57,10 @@ public final class SandboxInputHandler {
         if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
+        // 选点模式（M6）下左键归 PlacementInput 放部落，不在这里点城
+        if (com.yumo233.worldbox.client.setup.SetupClientState.selecting()) {
+            return;
+        }
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return;

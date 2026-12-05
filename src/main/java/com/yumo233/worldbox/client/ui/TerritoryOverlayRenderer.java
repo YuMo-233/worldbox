@@ -34,9 +34,13 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 即便开关是 fill 也自动降成 outline —— 最远视图下逐格四边形会在屏幕上挤成一团闪烁，
  * 只留边界线反而更清楚，也省顶点。</p>
  *
- * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图 / 画法」变了才重建，平时每帧就是一次
- * {@code drawWithShader}，没有 CPU 几何开销。画在 {@code AFTER_LEVEL}：要压在像素风远景
- * 合成之后，不然会被那张全屏四边形盖掉。</p>
+ * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图 / 画法」变了才重建，而且两次重建至少隔
+ * {@value #MIN_REBUILD_INTERVAL_MS} 毫秒；平时每帧就是一次 {@code drawWithShader}，没有 CPU 几何开销。
+ * 画在 {@code AFTER_LEVEL}：要压在像素风远景合成之后，不然会被那张全屏四边形盖掉。</p>
+ *
+ * <p>城多到 {@value #FILL_MAX_CITIES} 座以上也自动降成 outline：逐格填充的顶点数是按采样格算的，
+ * speed 4 跑十几分钟就 60+ 座城、五十多万顶点，每次重建要几十 MB 临时数组，客户端 2G 堆会被直接打爆
+ * （实测 `java.lang.OutOfMemoryError: Java heap space` @ TerritoryClaim$Builder.vertex）。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -46,9 +50,23 @@ public final class TerritoryOverlayRenderer {
 
     /** 相机离地超过这么多格 → 自动只画轮廓（最远视图）。 */
     public static final double OUTLINE_DISTANCE = 600.0;
+    /** 城数超过这个值就只画轮廓：逐格填充的顶点数按采样格算，城一多就几十万顶点、每帧几十 MB 临时数组。 */
+    public static final int FILL_MAX_CITIES = 32;
+
+    /**
+     * 两次重建之间的最小间隔（毫秒）。签名变了就立刻重建，但城多的时候（实测 speed 4 十四分钟
+     * 自跑到 98 城）每帧都要重建一遍几何（约 32MB），客户端 2g 堆会被反复分配压爆：
+     * {@code OutOfMemoryError: Java heap space} at {@code TerritoryClaim$Builder.vertex}。
+     * 所以最差每 500ms 重建一次，中间的帧继续画旧句柄 —— 画面最多慢半拍，不崩。
+     */
+    public static final long MIN_REBUILD_INTERVAL_MS = 500L;
+
+    /** 重建间隔的上限：一次重建太贵（城多）时按上次耗时自适应放宽，最多这么久重建一次。 */
+    public static final long MAX_REBUILD_INTERVAL_MS = 5000L;
 
     private static MeshUploader.MeshHandle handle;
     private static long builtSignature = Long.MIN_VALUE;
+    private static long lastRebuildAtMillis = 0L;
     private static long lastBuildMillis = -1L;
     private static int lastClaimedCells = -1;
     private static int lastQuads = -1;
@@ -77,11 +95,16 @@ public final class TerritoryOverlayRenderer {
         Vec3 cameraPos = camera.getPosition();
         // 最远视图：相机离地 > 600 格就只画轮廓，逐格填充在这个距离上会闪成一片
         boolean outline = snapshot.territoryOutline()
-                || cameraPos.y - FarTerrainClient.seaLevel() > OUTLINE_DISTANCE;
+                || cameraPos.y - FarTerrainClient.seaLevel() > OUTLINE_DISTANCE
+                || snapshot.cities().size() > FILL_MAX_CITIES;
 
         long signature = signature(snapshot, outline);
         if (handle == null || signature != builtSignature) {
-            rebuild(snapshot, signature, outline);
+            long now = System.currentTimeMillis();
+            // handle 为空（第一次 / 刚切出过沙盘）必须立刻重建，不等节流窗口
+            if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
+                rebuild(snapshot, signature, outline);
+            }
         }
         if (handle == null) {
             return;
@@ -135,8 +158,23 @@ public final class TerritoryOverlayRenderer {
         return h;
     }
 
+    /**
+     * 本次允许的重建间隔：上次重建花了多久就至少等它 8 倍时间，夹在
+     * {@value #MIN_REBUILD_INTERVAL_MS}~{@value #MAX_REBUILD_INTERVAL_MS} 之间。
+     * 城少时（重建几毫秒）不受影响，城多时（一次 400ms+）把重建 CPU 压在 12% 以内，
+     * 不然渲染线程 96% 都花在重建上，连客户端指令都会超时。
+     */
+    private static long rebuildIntervalMillis() {
+        if (lastBuildMillis <= 0L) {
+            return MIN_REBUILD_INTERVAL_MS;
+        }
+        long wanted = lastBuildMillis * 8L;
+        return Math.max(MIN_REBUILD_INTERVAL_MS, Math.min(MAX_REBUILD_INTERVAL_MS, wanted));
+    }
+
     private static void rebuild(SimSnapshot snapshot, long signature, boolean outline) {
         release();
+        lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot,
                 (x, z) -> FarTerrainClient.surfaceYAt(x, z),
