@@ -66,9 +66,34 @@ public final class SimHost {
         if (level == null) {
             return null;
         }
+        dropGameTestLeftovers(server);
         sim = restoreOrCreate(server, level);
         SIMS.put(server, sim);
         return sim;
+    }
+
+    /** 已经为它清过盘上存档的服务器（GameTest 每轮起一台新服务器，WeakHashMap 不会留垃圾）。 */
+    private static final java.util.Set<MinecraftServer> DISK_STATE_DROPPED =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
+    /**
+     * GameTest 的沙盘世界就在 {@code run/world}，跟手动开的世界共用同一份存档。上一轮测试收尾留下的
+     * 自动开局（玩家城在最中心 + 几个 AI 城）会被下一轮当成玩家存档恢复出来，于是「512 盘留下的
+     * 城心 (256,256)」进了 1024 盘的那轮，{@code city_build_only_touches_sandbox} 在自己要建的位置
+     * 撞上「(256,256) 已经有城 #1」。所以测试服务器第一次拿模拟核心时把盘上的存档丢掉，每轮都从
+     * {@link #create} 的自动开局重新起跑。
+     *
+     * <p>只清第一次：M6-6 自己 {@code save now} 之后 {@code reset} 再 {@link #get} 仍然走正常恢复路径，
+     * 那条门禁要测的就是恢复本身。</p>
+     */
+    private static void dropGameTestLeftovers(MinecraftServer server) {
+        if (!(server instanceof net.minecraft.gametest.framework.GameTestServer)) {
+            return;
+        }
+        if (DISK_STATE_DROPPED.add(server)) {
+            SimSavedData.get(server).clear();
+            LOGGER.info("[worldbox] 测试服务器：丢掉盘上的旧模拟存档，这一轮从自动开局起跑");
+        }
     }
 
     /**

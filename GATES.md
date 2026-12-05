@@ -1322,7 +1322,16 @@ BUILD SUCCESSFUL in 1m 57s
   `SetupService.status(server)` 必须 `phase=running mode=three`（`SetupSession.restoreFromSaved` 按「有没有城 / 模拟在不在跑」补会话状态），
   证据行 `M6-6 重进后的开局会话：phase=running mode=three players=0 cities=9 day=40`。
 
-- [ ] M6-7: 实跑截图（选点高亮 + 三国开局远景）
+> **两档 hermetic 修了一处**（2026-12-05 11:54 收尾）：GameTest 的沙盘世界就在 `run/world`，跟手动开的世界共用一份存档，
+> 上一轮测试收尾留下的自动开局会被下一轮当成玩家存档恢复 —— 实测 1024 那轮从盘上恢复出 512 盘留下的自动开局，
+> `city_build_only_touches_sandbox` 在自己要建的位置撞上 `(256,256) 已经有城 #1`，`runGameTestServer -Dsandbox.size=1024`
+> 报 1 条失败（`PASS 23 / failed at 1`）。修法：`SimHost.dropGameTestLeftovers` 在测试服务器**第一次**拿模拟核心时丢掉盘上存档
+> （只清第一次，M6-6 自己 `save now` 后再 `reset` + `get` 仍走正常恢复路径，那条门禁测的就是恢复本身）。
+> 修完两档都干净：`512 → PASS 24 / failed at 0`、`1024 → PASS 24 / failed at 0`，三档 M6 用例
+> （`m6_setup_three_builds_three_kingdoms`、`m6_setup_start_pauses_and_only_host_can_go`、`m6_save_now_then_restore_keeps_the_world`）
+> 与既有 `city_build_only_touches_sandbox` 全部 PASS，`run/config/worldbox-common.toml` 的 `sandbox.size` 保持 **1024**。
+
+- [x] M6-7: 实跑截图（选点高亮 + 三国开局远景）
   CHECK: 进游戏 `/worldbox setup start` → 截图 `docs/debug_shots/m6-placement.png`；`/worldbox setup three` → 同机位截图
   EXPECT: 图里能看到绿/红合法区与底部提示；三国那几张能看到三片疆域与名牌
   CWD: .

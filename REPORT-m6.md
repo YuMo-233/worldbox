@@ -181,5 +181,10 @@ M6 只是把「新开局的城都是 tier2 + 人口 60」这件事钉住，没�
 - **重进存档后 `setup status` 会退回 `mode=manual`**：`SetupSession` 只活在内存里。已加
   `SetupSession.restoreFromSaved(boolean hasCities, boolean running)`，由 `SimHost.restoreOrCreate` 恢复成功后调用，
   现在重进是 `phase=paused mode=three`（M6-6 也加了这条断言）。
+- **GameTest 两档原先不 hermetic（已修）**：GameTest 的沙盘世界就在 `run/world`，和手动开的世界共用一份存档，上一轮测试收尾留下的
+  自动开局会被下一轮当成玩家存档恢复。1024 那轮就恢复出了 512 盘留下的城，`city_build_only_touches_sandbox`
+  在自己要建的位置撞上 `(256,256) 已经有城 #1`。修法是 `SimHost.dropGameTestLeftovers`：测试服务器第一次拿模拟核心时
+  丢掉盘上存档（只清第一次，M6-6 的「save now → reset → get 恢复」仍然照原路走）。修完两档都是
+  `PASS 24 / failed at 0`，`run/config/worldbox-common.toml` 的 `sandbox.size` 保持 1024。
 - `ScreenRay`（屏幕 → 地面反投影）目前只有 GameTest 之外的人工验证渠道，没写单测；如果后续要动选点手感，
   建议先给它补一条纯数学单测（相机在原点、屏幕中心应命中正前方那一格）。
