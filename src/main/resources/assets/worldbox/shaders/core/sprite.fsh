@@ -6,13 +6,17 @@
 //     放大也只用最近邻，一个像素就是一块色。
 in vec2 vUv;
 
-uniform sampler2D Sampler0;
+// 采样器故意叫 SpriteMap 而不叫 Sampler0：VertexBuffer._drawWithShader 会先跑
+// ShaderInstance.setDefaultUniforms()，那段把 Sampler0..Sampler11 全改写成
+// RenderSystem.getShaderTexture(i)（当前绑着的方块图集/上一遍离屏图），再把我们的 Sampler0 冲掉，
+// 精灵就会去采别人的贴图。自定义名不在那 12 个里，setSampler 才活得到 apply()。
+uniform sampler2D SpriteMap;
 uniform vec4 ColorModulator;
 
 out vec4 fragColor;
 
 void main() {
-    vec4 c = texture(Sampler0, vUv) * ColorModulator;
+    vec4 c = texture(SpriteMap, vUv) * ColorModulator;
     if (c.a < 0.5) {
         discard;
     }

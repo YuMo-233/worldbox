@@ -17,6 +17,7 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.Util;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -89,6 +90,9 @@ public final class FarSpriteRenderer {
     /** 精灵贴地的抬升（格）：压着远景体素顶面又低于真方块顶面，防止 z-fighting。 */
     public static final float LIFT = 0.03f;
 
+    /** 精灵贴图采样器名，必须和 sprite.fsh 里的 uniform 对上（详见 {@link SpriteBatch#draw}）。 */
+    public static final String SAMPLER = "SpriteMap";
+
     /** 三张贴图各一批：同一批里顶点共用一次 draw call。 */
     private static final SpriteBatch CASTLES = new SpriteBatch("城堡", SpriteAssets.CASTLE);
     private static final SpriteBatch HOUSES = new SpriteBatch("房子", SpriteAssets.HOUSE);
@@ -105,6 +109,11 @@ public final class FarSpriteRenderer {
     private static int lastTreeQuads;
     private static int lastIconCount;
     private static int lastHouseQuads;
+
+    /** 日志节流：{@code -Dworldbox.sprites.log=true} 时每 5 秒打一行读数（G58 的计时器证据）。 */
+    public static final String PROP_LOG = "worldbox.sprites.log";
+    private static long lastStatsLogMillis;
+    private static boolean loggedFirstFrame;
 
     private FarSpriteRenderer() {
     }
@@ -148,6 +157,8 @@ public final class FarSpriteRenderer {
         lastTreeQuads = 0;
         lastIconCount = 0;
         lastHouseQuads = 0;
+        loggedFirstFrame = false;
+        lastStatsLogMillis = 0L;
         FarDebugStats.spriteHasMesh = false;
         FarDebugStats.spriteQuads = 0;
     }
@@ -223,6 +234,28 @@ public final class FarSpriteRenderer {
         FarDebugStats.spriteOverview = overview;
         FarDebugStats.spritePixelsPerBlock = pixelsPerBlock;
         FarDebugStats.spriteNearCullRadius = nearCull;
+        logStats();
+    }
+
+    /**
+     * 往日志打精灵层读数。
+     *
+     * <p>第一帧必打一行（确认这一局精灵层起来了）；之后只在 {@code -Dworldbox.sprites.log=true}
+     * 时每 5 秒打一次，给 G58 留「每帧 CPU 耗时」的原文证据。平常玩不刷屏。</p>
+     */
+    private static void logStats() {
+        long now = Util.getMillis();
+        if (!loggedFirstFrame) {
+            loggedFirstFrame = true;
+            lastStatsLogMillis = now;
+            LOGGER.info("[worldbox] 像素精灵层已出图（首帧）── {}", FarDebugStats.spriteReport());
+            return;
+        }
+        if (!Boolean.getBoolean(PROP_LOG) || now - lastStatsLogMillis < 5_000L) {
+            return;
+        }
+        lastStatsLogMillis = now;
+        LOGGER.info("[worldbox] 像素精灵帧读数 ── {}", FarDebugStats.spriteReport());
     }
 
     // ------------------------------------------------------------ 树网格
@@ -460,7 +493,11 @@ public final class FarSpriteRenderer {
             if (texture == null) {
                 texture = minecraft.getTextureManager().getTexture(textureId);
             }
-            shader.setSampler("Sampler0", texture);
+            // 采样器名必须跟 sprite.fsh 里的 SpriteMap 对上，不能叫 Sampler0：
+            // VertexBuffer.drawWithShader 内部先调 ShaderInstance.setDefaultUniforms()，
+            // 那段会把 Sampler0..Sampler11 改写成 RenderSystem.getShaderTexture(i)（也就是当前
+            // 绑着的方块图集 / 上一遍离屏贴图），我们的 setSampler 会被冲掉，精灵就去采别人的图。
+            shader.setSampler(SAMPLER, texture);
             buffer.bind();
             buffer.drawWithShader(modelView, projection, shader);
             VertexBuffer.unbind();

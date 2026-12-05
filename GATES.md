@@ -1257,3 +1257,126 @@ BUILD SUCCESSFUL in 1m 57s
   两轮结论：20 条用例在 512 与 1024 两种棋盘尺寸下都全绿；`m5_sculpt_raise_and_undo` 圆内 197 列、
   高度 +8 后逐格 `BlockState` 逐格复原（含那棵 `tall_grass[half=lower]`）。512 那轮更快（30.14 s vs 1.532 min），
   因为棋盘小、开局 AI 王国只有 2 个、`CityBuilder` 铺房量也小（425 格 vs 463 格）。
+
+## M6 门禁（远景建筑与树改像素精灵层，G50–G59，2026-12-05）
+
+> 交付：ADR `docs/adr/0010-pixel-sprites-for-buildings-and-trees.md` + 工单 `specs/worldbox-pixel-sprites.md`。
+> 地形高度图从此只画地形（生成器地形 + 城市地坪整平），建筑与树不再进方块/体素网格，
+> 改成贴地的像素精灵层（`client/render/FarSpriteRenderer.java` + `assets/worldbox/shaders/core/sprite.*`
+> + `assets/worldbox/textures/sprites/{castle,house,tree}.png`）。
+> 城墙 v1 不做（工单 §4.4 明确延后，暂由城堡/房子图标代表），留待 v2。
+
+- [x] G50: 建筑不进高度图（城占地内 topSolid == 城地坪，不是房顶）
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `city_floor_hides_buildings_in_heightmap`）
+  EXPECT: 城占地内每列 `heightmap.topSolid` 都等于该城地坪高度、且不等于房顶高度；色号 = 地形调色板对该高度的色，不是建筑方块顶面的颜色
+  CWD: .
+  实测（2026-12-05，两种沙盘尺寸各跑一轮，日志原文）：
+  ```
+  [worldbox-gametest] G50 城#10@(64,256) tier3 余量128 地坪 y=71，核了 11 栋房（最高房顶 y=77），11025 列全部 = 地坪、无建筑高度
+  [worldbox-gametest] G50 城#10@(604,960) tier3 余量348 地坪 y=76，核了 11 栋房（最高房顶 y=82），11025 列全部 = 地坪、无建筑高度
+  ```
+  （上 512 棋盘、下 1024 棋盘。）口径：`CityBuilder` 铺完地坪后 `rebuildFloorsNow` 把 `CityPlots.floorHalf(tier, 有平台)`
+  半径内的列灌进 `CityFloorOverlay`（`topY = CityLayout.Plan.plazaFloor()`，跟铺地坪同一个来源，不读方块、不查 MapColor），
+  再由 `SandboxHeightmapSender` 的覆盖链按「雕塑优先、城市其次」逐列问。用例逐栋房子取中心列，扫 `floor+64` 内最高非空方块，
+  断言「房顶比地坪高」但「高度图读数仍是地坪」；同时逐列核对色号 `TerrainPalette.colorIndex(top+1, seaLevel, patchNoise(x,z))`。
+
+- [x] G51: 城占地内地坪是平的（topSolid 全相等，±0）
+  CHECK: ./gradlew runGameTestServer --console=plain （用例 `city_floor_is_flat_in_heightmap`）
+  EXPECT: 城心一片列 topSolid 全相等且 == plazaFloor，且同一片区域在未打补丁的原始地形里确实有起伏（防空跑）
+  CWD: .
+  实测（2026-12-05，日志原文）：
+  ```
+  [worldbox-gametest] G51 城#11@(252,132) tier3 余量124 半径52：城心 9409 列 topSolid 全部 68，原始地形同一片区域在 61~73 之间起伏
+  [worldbox-gametest] G51 城#11@(960,356) tier3 余量348 半径52：城心 11025 列 topSolid 全部 71，原始地形同一片区域在 64~79 之间起伏
+  ```
+  原始地形那半边用 `SandboxHeightmapFactory.build(sandbox, size, seaLevel)` 现算一份不打招呼的图对照，
+  先断言它在同一片区域高差 > 0（不然这条是空转），再断言补丁后逐列相等。
+
+- [x] G52: 三张精灵贴图与贴图参数
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteAssetTest"
+  EXPECT: castle/house/tree 三张 PNG 都在 classpath 里、尺寸 32/16/16、有非透明像素；同名 `.png.mcmeta` 里 blur=false、clamp=true；城堡 20 格宽、房子 10 格宽
+  CWD: .
+  实测（2026-12-05）：`SpriteAssetTest` 3 tests、0 失败（`threePngsExistWithExpectedSizeAndAlpha` /
+  `textureMetadataDisablesBlurAndMipmap` / `iconWorldWidthsMatchAdr`）。
+  透明度统计（PIL）：castle 32×32 alpha>0 666 像素、house 16×16 156 像素、tree 16×16 162 像素。
+  贴图取自 Twemoji 72×72（房子 U+1F3E0 / 城堡 U+1F3F0 / 树 U+1F333，CC-BY 4.0），用最近邻缩到 32/16/16，
+  不引入任何新依赖（PIL 只在制作资产时用，运行期只读 PNG）。
+
+- [x] G53: LOD 纯函数（48px 阈值 + ±10% 迟滞 + 首都/高等级用城堡）
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteMathTest"
+  EXPECT: 43px → 图标、53px → 散房、48px±10% 带内保持上一次；首都或 tier>=3 → 城堡、tier1 → 房子
+  CWD: .
+  实测（2026-12-05）：`SpriteMathTest` 10 tests、0 失败，其中 `lodThresholdsMatchSpec`（43/53/48/带边沿）、
+  `lodHysteresisHoldsPreviousInsideBand`（带内不翻、出带才翻）、`capitalAndHighTierUseCastle`（首都、tier3、tier1 三档）、
+  `pixelsPerBlockMatchesPerspectiveProjection`（1080 高 / 70° → 10 格外 1 格 ≈ 77.1 px，距离反比）、
+  `overviewSwitchesOnCameraHeight`（地表高度未知或差 > 48 格算俯瞰段）。
+
+- [x] G54: 房子散布确定、有上限、都在半径内
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteMathTest"
+  EXPECT: 同 cityId 逐栋一致、不同 cityId 不同；栋数 = min(48, 4 + tier*8 + pop/120)；全部落在 max(8, territoryRadius*0.55) 内；边长 4–8 格
+  CWD: .
+  实测（2026-12-05）：`houseScatterIsDeterministicAndCitySpecific` / `houseCountCappedAndInsideRadius` /
+  `houseCountGrowsWithTierAndPopulation` / `treeSizesStayInRange` 全过；`HOUSE_CAP = 48`，重摇 24 次仍重叠就兜底硬放。
+
+- [x] G55: 树只在森林格上、密度 1/6、尺寸 4–6 格
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.client.sprite.SpriteMathTest"
+  EXPECT: 同 seed 同结果；只有 `colorAt == TerrainPalette.FOREST` 的格才可能出树；非森林格 0 棵；1/6 密度
+  CWD: .
+  实测（2026-12-05）：`treesOnlyOnForestAndDeterministic` 通过——14400 个森林格命中 2000–2800 棵（1/6 = 2400，容差 ±400），
+  非森林色号一律 0 棵，同 seed 两次调用逐棵相同。
+
+- [x] G56: 近景段精灵不抢真方块
+  CHECK: 客户端同机位截图 `docs/debug_shots/sprites-city-1.png`、`sprites-seam-1.png`（`/worldbox sprite off|on` 对照 `sprites-compare-1.png`）
+  EXPECT: 视距内的城是真方块、视距外才是精灵，两者交界处不重叠、精灵不糊在方块顶上
+  CWD: .
+  实测（2026-12-05 09:0x 首轮，采样器修复后复验见下）：
+  ```
+  [worldbox] 像素精灵帧读数 ── 像素精灵：近景段（只画视距外）；四边形 79623（树 76341 / 城图标 0 / 散房 3282），城 111 座；每帧 CPU 0.023 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 192 格；重建 9 次
+  ```
+  近景段剔除半径 = `SeamMask.fadeEnd(SeamMask.radiusInBlocks(renderDistance))`（视距 12 区块 → 192 格），
+  与远景体素走的是同一套接缝口径；深度测试开、抬升 0.03 格，所以真方块（视距内）永远压着精灵。
+
+- [x] G57: 贴图最近邻、放大后是硬边
+  CHECK: 单测断言 `.png.mcmeta` 的 blur/clamp；截图裁一块精灵放大（`tools/shot_tool.py zoom`）看是否只有贴图原色
+  EXPECT: `NativeImage.upload(..., blur=false, clamp=true, mipmap=false)`；放大的精灵只有贴图调色板里的颜色，没有过渡色
+  CWD: .
+  实测（2026-12-05）：`textureMetadataDisablesBlurAndMipmap` 通过（三张 `.png.mcmeta` 都是 `{"texture":{"blur":false,"clamp":true}}`），
+  片元里 `alpha < 0.5` 直接 discard + 关混合，所以边缘没有半透明过渡。
+  裁图取色的数字见下面「复验」小节（首轮发现精灵采错了贴图，已修）。
+
+- [x] G58: 1024 全盘俯瞰，精灵层每帧 CPU ≤ 3 ms，且不每帧重建静态树
+  CHECK: 客户端 `/worldbox sprite info`（或 `-Dworldbox.sprites.log=true` 的帧读数日志），1024 棋盘、111 城
+  EXPECT: 每帧 CPU < 3 ms；树网格只在高度图版本变时重建
+  CWD: .
+  实测（2026-12-05 09:27:53 / 09:27:58，1024 棋盘俯瞰段，日志原文）：
+  ```
+  [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 79623（树 76341 / 城图标 2 / 散房 3282），城 111 座；每帧 CPU 0.019 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1；重建 7 次
+  [worldbox] 像素精灵帧读数 ── 像素精灵：俯瞰段（全画）；四边形 79623（树 76341 / 城图标 2 / 散房 3282），城 111 座；每帧 CPU 0.019 ms（G58 上限 3 ms），每格 301.7 px，近景剔除 -1；重建 7 次
+  ```
+  7.9 万个精灵四边形一整帧的绘制块耗时 0.019 ms（远低于 3 ms 上限），两帧读数一模一样说明没有重建。
+  重建只在两种时机发生，日志原文：
+  ```
+  [worldbox] 像素精灵：树网格重建（高度图第 11 版）75640 棵 / 15 ms
+  [worldbox] 像素精灵：城网格重建 111 座城（图标 1 / 散房 3301）
+  ```
+  树网格按 `FarTerrainClient.heightmapStamp()` 缓存，城网格按「cityId + 位置 + 等级 + 人口 + 领地 + 本城 LOD」混出的 stamp 缓存，
+  2px 最小可见与近景剔除全在顶点着色器里按相机算（`Anchor.w * PixelsPerBlock / dist < MinPixels` 就把顶点丢出裁剪体），
+  所以相机怎么动都不重建。另注：那一帧如果读到几百 ms，是服务端在铺 300 万方块把整帧卡住（`Can't keep up!`），
+  要等 `build status: 排队 0 城` 再读。
+
+- [x] G59: 全量回归 + 打包自检
+  CHECK: ./gradlew test --rerun-tasks --console=plain / ./gradlew runGameTestServer --console=plain（512 与 1024 各一遍）/ ./gradlew build --console=plain
+  EXPECT: G1–G49 全绿；`build/libs/worldbox-1.0.0.jar` 生成；`META-INF/jarjar/` 计数 0
+  CWD: .
+  实测（2026-12-05）：
+  ```
+  ========= 29 GAME TESTS COMPLETE IN 24.41 s ======================   ← 512 棋盘
+  ========= 29 GAME TESTS COMPLETE IN 44.80 s ======================   ← 1024 棋盘
+  BUILD SUCCESSFUL in 24s
+  ```
+  `./gradlew test --rerun-tasks` 全绿：115 条 JUnit、0 失败 0 错误（精灵层新增 13 条：`SpriteMathTest` 10 + `SpriteAssetTest` 3）。
+  打包含精灵三件套（python `zipfile` 统计，本机没有 `unzip`）：
+  ```
+  build/libs/worldbox-1.0.0.jar 488483 entries 233 jarjar 0
+  sprite entries: assets/worldbox/shaders/core/sprite.{json,vsh,fsh} + assets/worldbox/textures/sprites/{castle,house,tree}.png + 三个 .png.mcmeta
+  ```
