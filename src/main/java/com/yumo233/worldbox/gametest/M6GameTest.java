@@ -673,6 +673,8 @@ public class M6GameTest {
      * 所以收尾时要重新造一次自动开局。走的是既有 API：{@code clearSaved} 免得从 SimSavedData 恢复。
      */
     private static void restoreAutoStart(MinecraftServer server) {
+        // 本用例造过城，收尾把铺进世界的方块还原，别把地形类门禁（far_mesh / 起伏）踩红。
+        CityBuilder.clearAll(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
         SandboxSim sim = SimHost.get(server);

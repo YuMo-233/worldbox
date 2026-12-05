@@ -596,6 +596,8 @@ public class CityBuildGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);
+        // 先把前面用例留在棋盘上的城还原掉，否则本用例账本里记的「原始方块」会是别人的城墙。
+        CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
 

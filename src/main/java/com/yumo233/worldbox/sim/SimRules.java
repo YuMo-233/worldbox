@@ -205,6 +205,92 @@ public final class SimRules {
     /** 每座城最多同时有多少支军队在外（防止每天派一支出门把军队表刷爆）。 */
     public static final int MAX_ARMIES_PER_CITY = 1;
 
+    // ---------------------------------------------------------------- 外交：信箱 / 联盟 / 附庸
+
+    /**
+     * 宣战门槛（renown &ge; 这个数）。原版 war plot 也是 50 声望起步。
+     * 多人对局没有「声望自然涨」的 UI，所以这里每天补一点（见 {@link #RENOWN_PER_DAY}），
+     * 让一个新部落大约一两周后摸得到宣战门槛。
+     */
+    public static final int WAR_RENOWN_MIN = 50;
+
+    /** 结盟门槛（renown &ge; 这个数）。原版 alliance plot 是 60。 */
+    public static final int ALLIANCE_RENOWN_MIN = 60;
+
+    /** 背盟 / 造反扣的声望（原版里背叛同盟也会掉名望）。 */
+    public static final int BETRAY_RENOWN_PENALTY = 20;
+
+    /**
+     * 每天自然涨的声望。取 1 是为了让 0 声望的新国在第 50 天摸到宣战门槛、
+     * 第 60 天摸到结盟门槛；调平衡只改这一个数。
+     */
+    public static final int RENOWN_PER_DAY = 1;
+
+    /** 声望上限（renown 存盘是 int，给个天花板防溢出）。 */
+    public static final int RENOWN_MAX = 100;
+
+    /**
+     * 联盟每存在多少天升一级。原版没写数值（它按在线时长给的），这里取 20 天：
+     * 5 级封顶就是 100 天，一局中档时长（maxGameMinutes=60 ≈ 60 天）大概能爬到 3 级。
+     */
+    public static final int ALLIANCE_LEVEL_UP_DAYS = 20;
+
+    /** 联盟等级上限。 */
+    public static final int ALLIANCE_MAX_LEVEL = 5;
+
+    /** 1 级：兵上限 +5（原版 MAX_WARRIORS 上限 +5）。 */
+    public static final int ALLIANCE_WARRIOR_BONUS_1 = 5;
+
+    /** 2 级：塔上限 +1（原版 TOWER_LIMIT +1）。 */
+    public static final int ALLIANCE_TOWER_BONUS_2 = 1;
+
+    /** 3 级：护甲 +10%（原版 ARMOR +10%）。 */
+    public static final double ALLIANCE_ARMOR_BONUS_3 = 0.10d;
+
+    /** 4 级：伤害 +10%（原版 DAMAGE +10%）。 */
+    public static final double ALLIANCE_DAMAGE_BONUS_4 = 0.10d;
+
+    /** 5 级：单位等级 +1（原版 UNIT_LEVEL +1）。 */
+    public static final int ALLIANCE_UNIT_LEVEL_5 = 1;
+
+    /** 附庸每多少天上缴一次。取 30 = 一个月一缴，够频让玩家看得见、又不至于天天刷公告。 */
+    public static final int VASSAL_TRIBUTE_DAYS = 30;
+
+    /** 附庸上缴：粮食比例。 */
+    public static final int VASSAL_TRIBUTE_FOOD_PERCENT = 20;
+
+    /** 附庸上缴：兵力比例。 */
+    public static final int VASSAL_TRIBUTE_TROOPS_PERCENT = 10;
+
+    /**
+     * 要求附庸时的兵力门槛：对方总兵力必须 &le; 自己总兵力的这个倍数。
+     * 取 0.5 对应工单「对方总兵力 ≤ 自己总兵力的 50%」。
+     */
+    public static final double VASSAL_STRENGTH_RATIO = 0.5d;
+
+    /** 接受求和后多少天内双方不能再互相宣战（停战冷却）。取 10 天 ≈ 一旬。 */
+    public static final int PEACE_COOLDOWN_DAYS = 10;
+
+    /**
+     * 备战倒计时默认天数，也就是对局规则 {@code warPrepDays} 的默认值。
+     * 原版没有固定准备期（它用不公开的 plot 进度代替），多人要的是确定倒计时。
+     * 对局规则里允许 3~7 天，这里是模拟层的兜底默认。
+     */
+    public static final int WAR_PREP_DAYS_DEFAULT = 5;
+
+    /** 备战倒计时的下限 / 上限（和 GameRules.warPrepDays 的范围一致）。 */
+    public static final int WAR_PREP_DAYS_MIN = 3;
+    public static final int WAR_PREP_DAYS_MAX = 7;
+
+    /**
+     * 待回复的信多少天后过期（PENDING → EXPIRED）。
+     * 取 30：够长，玩家不会因为几天不上线就错过求和 / 结盟请求。
+     */
+    public static final int MAIL_EXPIRE_DAYS = 30;
+
+    /** 备注最多几个字符（存盘用 {@link #MAX_NAME_BYTES} 限制字节数，这里再卡字符数防超长中文）。 */
+    public static final int MAX_MAIL_NOTE_CHARS = 32;
+
     // ---------------------------------------------------------------- 速度
 
     /**

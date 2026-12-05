@@ -147,6 +147,8 @@ public class TimeControlGameTest {
 
     /** 收尾：清掉盘上存档 + 内存核心，重新走自动开局，别把速度和天数留给下一批用例。 */
     private static void restoreAutoStart(MinecraftServer server) {
+        // 跳了 373 天，城里已经铺进世界的方块要还原，否则后面的地形类门禁会把城墙当地形。
+        CityBuilder.clearAll(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
         SandboxSim sim = SimHost.get(server);

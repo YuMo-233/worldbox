@@ -237,6 +237,7 @@ public class CityPlateGameTest {
             LOGGER.info("[worldbox-gametest] PASS {}", "cityPlateEntersHeightmapAsGroundNotRoof");
             helper.succeed();
         } finally {
+            CityBuilder.clearAll(server);
             CityPlateRefresher.setAsync(true);
             CityPlateRefresher.setClock(null);
             CityPlateRefresher.reset();
@@ -297,6 +298,7 @@ public class CityPlateGameTest {
             LOGGER.info("[worldbox-gametest] PASS {}", "cityPlateResendIsThrottledToFiveSeconds");
             helper.succeed();
         } finally {
+            CityBuilder.clearAll(server);
             CityPlateRefresher.setAsync(true);
             CityPlateRefresher.setClock(null);
             CityPlateRefresher.reset();
@@ -362,6 +364,7 @@ public class CityPlateGameTest {
             LOGGER.info("[worldbox-gametest] PASS {}", "cityPlateRefreshStepStaysWithinBudget");
             helper.succeed();
         } finally {
+            CityBuilder.clearAll(server);
             CityPlateRefresher.setAsync(true);
             CityPlateRefresher.setClock(null);
             CityPlateRefresher.reset();

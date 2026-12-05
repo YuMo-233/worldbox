@@ -27,7 +27,7 @@ class SimStateRecordTest {
         cities.add(new SimStateRecord.CityRecord(1, 1, 512, 512, "云起城", 60, 300, 6, 50, 0, 2, 1, 0L));
         List<SimStateRecord.ArmyRecord> armies = new ArrayList<>();
         armies.add(new SimStateRecord.ArmyRecord(1, 2, 2, 600, 500, 30, 3, true));
-        return new SimStateRecord(1, 12345L, 1200L, 1, 100, 4, 100, 1, 2, 2, 3, polities, cities, armies);
+        return new SimStateRecord(SimStateRecord.DATA_VERSION, 12345L, 1200L, 1, 100, 4, 100, 1, 2, 2, 3, polities, cities, armies);
     }
 
     @Test
@@ -35,7 +35,7 @@ class SimStateRecordTest {
         SimStateRecord original = sample();
         SimStateRecord back = SimStateRecord.decode(original.encode());
 
-        assertEquals(1, back.dataVersion);
+        assertEquals(SimStateRecord.DATA_VERSION, back.dataVersion);
         assertEquals(12345L, back.seed);
         assertEquals(1200L, back.day);
         assertEquals(1, back.speed);
@@ -148,7 +148,7 @@ class SimStateRecordTest {
     @Test
     void summary_is_one_line() {
         String summary = sample().summary();
-        assertEquals("day=1200 speed=1 cities=1 armies=1 version=1", summary);
+        assertEquals("day=1200 speed=1 cities=1 armies=1 version=" + SimStateRecord.DATA_VERSION, summary);
     }
 
     @Test

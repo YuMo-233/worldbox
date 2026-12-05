@@ -20,13 +20,26 @@ import java.util.List;
  */
 public final class SimStateRecord {
 
-    /** 当前存档格式版本。改字段就 +1，旧档自动作废（v1 还没有兼容包袱）。 */
-    public static final int DATA_VERSION = 1;
+    /**
+     * 当前存档格式版本。改字段就 +1，旧档自动作废（v1 还没有兼容包袱）。
+     *
+     * <p>版本史：</p>
+     * <ul>
+     *   <li>v1：对局框架第一批 —— 王国 / 城 / 军队。</li>
+     *   <li>v2：外交第一批 —— 王国加 {@code renown} / {@code vassalOf}；末尾追加外交信箱
+     *       （信 / 联盟 / 备战倒计时 / 停战冷却 / 附庸上缴账本）。</li>
+     * </ul>
+     */
+    public static final int DATA_VERSION = 2;
 
     private static final int MAGIC = 0x57425A31;
     private static final int MAX_CITIES = 4096;
     private static final int MAX_ARMIES = 4096;
     private static final int MAX_POLITIES = 1024;
+    private static final int MAX_MAILS = 4096;
+    private static final int MAX_ALLIANCES = 1024;
+    private static final int MAX_DIPLO_TIMERS = 8192;
+    private static final int MAX_TRIBUTES = 1024;
     private static final int MAX_NAME_BYTES = 128;
 
     // 字段全部 public 且非 final + 有无参构造：Gson 能直接灌（工单 §二.3 要的「Gson 友好纯数据」），
@@ -45,6 +58,18 @@ public final class SimStateRecord {
     public List<PolityRecord> polities;
     public List<CityRecord> cities;
     public List<ArmyRecord> armies;
+
+    // ---- v2（外交第一批）追加 ----
+    /** 下一封信的 id。不存下来的话重开一局会和旧信撞号。 */
+    public long nextMailId = 1L;
+    /** 下一个联盟 id。 */
+    public int nextAllianceId = 1;
+    /** 备战期天数（{@code GameRules.warPrepDays} 的模拟层副本）。默认 5 见 {@code SimRules.WAR_PREP_DAYS_DEFAULT}。 */
+    public int warPrepDays = 5;
+    public List<MailRecord> mails = new ArrayList<>();
+    public List<AllianceRecord> alliances = new ArrayList<>();
+    public List<DiploTimerRecord> diploTimers = new ArrayList<>();
+    public List<VassalTributeRecord> tributes = new ArrayList<>();
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -74,8 +99,17 @@ public final class SimStateRecord {
         this.armies = new ArrayList<>(armies == null ? List.of() : armies);
     }
 
-    /** 王国。 */
-    public record PolityRecord(int id, String name, int colorArgb, int capitalCityId) {
+    /**
+     * 王国。
+     *
+     * <p>{@code renown} / {@code vassalOf} 是 v2（外交第一批）加的。老的 4 参构造保留，
+     * 当成「声望 0、不是附庸」，免得所有既有调用点都得改。</p>
+     */
+    public record PolityRecord(int id, String name, int colorArgb, int capitalCityId, int renown, int vassalOf) {
+
+        public PolityRecord(int id, String name, int colorArgb, int capitalCityId) {
+            this(id, name, colorArgb, capitalCityId, 0, 0);
+        }
     }
 
     /** 城。 */
@@ -87,6 +121,27 @@ public final class SimStateRecord {
     /** 军队。 */
     public record ArmyRecord(int id, int polityId, int homeCityId, int x, int z, int strength,
                              int targetCityId, boolean marching) {
+    }
+
+    /** 一封信。类型 / 状态存 ordinal，省字节也省得写两套名字映射。 */
+    public record MailRecord(long id, int fromPolityId, int toPolityId, int typeOrdinal, long createdDay,
+                             int statusOrdinal, long counterId, String note) {
+    }
+
+    /** 一个联盟。成员表按入盟顺序存。 */
+    public record AllianceRecord(int id, String name, int colorArgb, long foundedDay, int level,
+                                 List<Integer> memberPolityIds) {
+    }
+
+    /**
+     * 一对国家的两个外交计时器，合成一条存：{@code warStartDay}（备战到期日）和
+     * {@code peaceCooldownUntil}（停战冷却结束日）。没有的都写 -1。
+     */
+    public record DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil) {
+    }
+
+    /** 附庸的上缴账本：上次上缴是哪天。 */
+    public record VassalTributeRecord(int vassalPolityId, long lastTributeDay) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -128,6 +183,8 @@ public final class SimStateRecord {
                 writeString(out, polity.name());
                 out.writeInt(polity.colorArgb());
                 out.writeInt(polity.capitalCityId());
+                out.writeInt(polity.renown());
+                out.writeInt(polity.vassalOf());
             }
             out.writeInt(cities.size());
             for (CityRecord city : cities) {
@@ -155,6 +212,46 @@ public final class SimStateRecord {
                 out.writeInt(army.strength());
                 out.writeInt(army.targetCityId());
                 out.writeBoolean(army.marching());
+            }
+
+            // ---- v2：外交切片 ----
+            out.writeLong(nextMailId);
+            out.writeInt(nextAllianceId);
+            out.writeInt(warPrepDays);
+            out.writeInt(mails.size());
+            for (MailRecord mail : mails) {
+                out.writeLong(mail.id());
+                out.writeInt(mail.fromPolityId());
+                out.writeInt(mail.toPolityId());
+                out.writeInt(mail.typeOrdinal());
+                out.writeLong(mail.createdDay());
+                out.writeInt(mail.statusOrdinal());
+                out.writeLong(mail.counterId());
+                writeString(out, mail.note());
+            }
+            out.writeInt(alliances.size());
+            for (AllianceRecord alliance : alliances) {
+                out.writeInt(alliance.id());
+                writeString(out, alliance.name());
+                out.writeInt(alliance.colorArgb());
+                out.writeLong(alliance.foundedDay());
+                out.writeInt(alliance.level());
+                List<Integer> members = alliance.memberPolityIds() == null ? List.of() : alliance.memberPolityIds();
+                out.writeInt(members.size());
+                for (Integer member : members) {
+                    out.writeInt(member == null ? 0 : member);
+                }
+            }
+            out.writeInt(diploTimers.size());
+            for (DiploTimerRecord timer : diploTimers) {
+                out.writeLong(timer.stanceKey());
+                out.writeLong(timer.warStartDay());
+                out.writeLong(timer.peaceCooldownUntil());
+            }
+            out.writeInt(tributes.size());
+            for (VassalTributeRecord tribute : tributes) {
+                out.writeInt(tribute.vassalPolityId());
+                out.writeLong(tribute.lastTributeDay());
             }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
@@ -189,7 +286,8 @@ public final class SimStateRecord {
             int polityCount = readCount(in, MAX_POLITIES, "王国");
             List<PolityRecord> polities = new ArrayList<>(polityCount);
             for (int i = 0; i < polityCount; i++) {
-                polities.add(new PolityRecord(in.readInt(), readString(in), in.readInt(), in.readInt()));
+                polities.add(new PolityRecord(in.readInt(), readString(in), in.readInt(), in.readInt(),
+                        in.readInt(), in.readInt()));
             }
             int cityCount = readCount(in, MAX_CITIES, "城");
             List<CityRecord> cities = new ArrayList<>(cityCount);
@@ -204,11 +302,55 @@ public final class SimStateRecord {
                 armies.add(new ArmyRecord(in.readInt(), in.readInt(), in.readInt(), in.readInt(),
                         in.readInt(), in.readInt(), in.readInt(), in.readBoolean()));
             }
-            return new SimStateRecord(dataVersion, seed, day, speed, settleMinDistance, marchSpeed,
+            SimStateRecord state = new SimStateRecord(dataVersion, seed, day, speed, settleMinDistance, marchSpeed,
                     techFoodThreshold, playerPolityId, nextCityId, nextArmyId, nextPolityId,
                     polities, cities, armies);
+            readDiplomacy(in, state);
+            return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
+        }
+    }
+
+    /** 读 v2 才有的外交切片，直接灌进 {@code state}（v1 的流里没有这一段，但 v1 已被版本闸门挡掉）。 */
+    private static void readDiplomacy(DataInputStream in, SimStateRecord state) throws IOException {
+        state.nextMailId = in.readLong();
+        state.nextAllianceId = in.readInt();
+        state.warPrepDays = in.readInt();
+
+        int mailCount = readCount(in, MAX_MAILS, "外交信");
+        state.mails = new ArrayList<>(mailCount);
+        for (int i = 0; i < mailCount; i++) {
+            state.mails.add(new MailRecord(in.readLong(), in.readInt(), in.readInt(), in.readInt(),
+                    in.readLong(), in.readInt(), in.readLong(), readString(in)));
+        }
+
+        int allianceCount = readCount(in, MAX_ALLIANCES, "联盟");
+        state.alliances = new ArrayList<>(allianceCount);
+        for (int i = 0; i < allianceCount; i++) {
+            int id = in.readInt();
+            String name = readString(in);
+            int colorArgb = in.readInt();
+            long foundedDay = in.readLong();
+            int level = in.readInt();
+            int memberCount = readCount(in, MAX_POLITIES, "联盟成员");
+            List<Integer> members = new ArrayList<>(memberCount);
+            for (int m = 0; m < memberCount; m++) {
+                members.add(in.readInt());
+            }
+            state.alliances.add(new AllianceRecord(id, name, colorArgb, foundedDay, level, members));
+        }
+
+        int timerCount = readCount(in, MAX_DIPLO_TIMERS, "外交计时器");
+        state.diploTimers = new ArrayList<>(timerCount);
+        for (int i = 0; i < timerCount; i++) {
+            state.diploTimers.add(new DiploTimerRecord(in.readLong(), in.readLong(), in.readLong()));
+        }
+
+        int tributeCount = readCount(in, MAX_TRIBUTES, "附庸上缴账本");
+        state.tributes = new ArrayList<>(tributeCount);
+        for (int i = 0; i < tributeCount; i++) {
+            state.tributes.add(new VassalTributeRecord(in.readInt(), in.readLong()));
         }
     }
 

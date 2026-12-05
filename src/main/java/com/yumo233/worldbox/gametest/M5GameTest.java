@@ -338,6 +338,8 @@ public class M5GameTest {
         }
         LOGGER.info("[worldbox-gametest] M5-5 铺完 {} 格，plan 键位非空气 {} 格", placed, nonAir);
         LOGGER.info("[worldbox-gametest] PASS m5_settle_founds_city");
+        // 世界跨用例共用：本用例铺的城要还原，别把地形类门禁踩红。
+        CityBuilder.clearAll(server);
         helper.succeed();
     }
 
