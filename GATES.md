@@ -3107,7 +3107,7 @@ Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTes
   CHECK: 扫 `.md` / `.java` 里形如 `specs/*.md`、`docs/reports/*.md`、`docs/adr/*.md` 的相对路径与 `X:/…` 绝对路径，逐个 `test -e`
   EXPECT: 断链数不比改动前多；改动引入的 0 条
   CWD: .
-  实测（2026-12-06）：worldbox `refs=64 broken=10`（master 基线 `refs=53 broken=10`，同样 10 条）；yumoai `refs=12 broken=2`（main 基线 `refs=5 broken=2`，同样 2 条）；scaffold `refs=8 broken=1`（唯一一条是 `GATES.md:533` 的绝对路径 `D:/app/yumoai/docs/reports/item57-aui-input.md`，yumoai 主检出还停在 main 旧布局，合入 docs-tidy 后即通）。既有 10 条 = 5 份从未入库的工单（`specs/dev-perf-sentinel.md`、`specs/worldbox-m3b-look.md`、`specs/aiscaffold-client-v1.md`、`specs/worldbox-nameplate-readability.md`、`specs/worldbox-sim-api.md`，工单在 `C:/Users/Administrator/.orca/bots/bot/specs/`）+ 5 份只存在于其它分支的报告（`item64-sandbox-controls.md`、`item104-war-visuals.md`、`item110-residents-a1.md`、`item114-sandbox-controls-v2.md`、`item115-transition-fade.md`）。yumoai 的 2 条同理：`specs/yumoai-node-failover.md`、`specs/yumoai-ci-e2e-llama.md` 主干的 `specs/` 里本来就没有。
+  实测（2026-12-06）：worldbox `refs=75 broken=10`（master 基线 `refs=53 broken=10`，同样 10 条；多出的引用来自本单新增的 `docs/reports/docs-tidy.md` 清单，指向的都是新路径、全部存在）；yumoai `refs=12 broken=2`（main 基线 `refs=5 broken=2`，同样 2 条）；scaffold `refs=8 broken=1`（唯一一条是 `GATES.md:533` 那条 yumoai 侧 item57 报告的绝对路径，yumoai 主检出还停在 main 旧布局，合入 docs-tidy 后即通）。既有 10 条 = 5 份从未入库的工单（`specs/` 下 `dev-perf-sentinel`、`specs/` 下 `worldbox-m3b-look`、`specs/` 下 `aiscaffold-client-v1`、`specs/` 下 `worldbox-nameplate-readability`、`specs/` 下 `worldbox-sim-api`，工单在 `C:/Users/Administrator/.orca/bots/bot/specs/`）+ 5 份只存在于其它分支的报告（`item64-sandbox-controls`、`item104-war-visuals`、`item110-residents-a1`、`item114-sandbox-controls-v2`、`item115-transition-fade`（都在 `docs/reports/` 下，只是主干没有））。yumoai 的 2 条同理：`specs/` 下 `yumoai-node-failover`、`yumoai-ci-e2e-llama` 两份，主干的 `specs/` 里本来就没有。
 
 - [x] G169: ADR 编号不重号
   CHECK: `ls docs/adr | cut -c1-4 | sort | uniq -d`；再 `grep -rn "0008-population-capacity\|0011-war-ignition"` 三仓
@@ -3154,10 +3154,10 @@ Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTes
   实测（2026-12-06）：二级标题 `4` 个（硬规则 / 知识入口 / 验证与调试入口 / 文档与记忆同步规则）；关键词命中 `docs/debug_md/INDEX.md=2 GATES.md=3 docs/adr/=3 docs/reports/=3 docs/debug_shots/=1 硬规则=1 事实分级=1 冲突=4`；`68` 行。
 
 - [x] G175: 两仓 debug-map.md 是同一份（硬链接）
-  CHECK: `stat -c '%i %n' <yumoai>/docs/reports/debug-map.md <scaffold>/docs/reports/debug-map.md`；`diff -q <两边>`；`head -3 <任一份>`
+  CHECK: `stat -c '%i %n'` 分别作用于 yumoai 侧与 scaffold 侧的 debug-map.md；`diff -q` 比两边；`head -3` 看任一份
   EXPECT: inode 相同；diff 无输出；首 3 行带「硬链接」说明行与原标题
   CWD: .
-  实测（2026-12-06）：`65302194596993898 D:/app/yumoai-docs-tidy/docs/reports/debug-map.md` 与 `65302194596993898 D:/app/mc-ai-scaffold-docs-tidy/docs/reports/debug-map.md`；`diff -q` 后打印 `SAME`；首行 `> 同一份报告，yumoai 与 mc-ai-scaffold 各存一份（硬链接）；改一边必须同步另一边，验收跑 diff 确认。`，第 3 行 `# 调试地图交付报告（yumoai / mc-ai-scaffold）`。注意：硬链接建在两个临时工作树之间，主检出的 `D:/app/yumoai/docs/reports/debug-map.md` 要等 `docs-tidy` 合入 `main` 后才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
+  实测（2026-12-06）：`65302194596993898 D:/app/yumoai-docs-tidy/docs/reports/debug-map.md` 与 `65302194596993898 D:/app/mc-ai-scaffold-docs-tidy/docs/reports/debug-map.md`；`diff -q` 后打印 `SAME`；首行 `> 同一份报告，yumoai 与 mc-ai-scaffold 各存一份（硬链接）；改一边必须同步另一边，验收跑 diff 确认。`，第 3 行 `# 调试地图交付报告（yumoai / mc-ai-scaffold）`。注意：硬链接建在两个临时工作树之间，主检出的那份 debug-map.md（`D:/app/yumoai` 下）要等 `docs-tidy` 合入 `main` 后才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
 
 - [x] G176: README 只剩事实更正
   CHECK: `grep -n "光滑 3D 地形网格\|黑虚空\|开发中" README.md`；`grep -c '^- \[x\] M[456]' README.md`

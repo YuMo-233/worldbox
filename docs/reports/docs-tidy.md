@@ -77,7 +77,7 @@
 - `specs/` 六份工单（`worldbox-m3-city-builder.md`、`worldbox-m3b-city-rebuild.md`、`worldbox-m4-render-hud.md`、`worldbox-m5-god-tools.md`、`worldbox-m6-three-kingdoms.md`、`worldbox-residents-a1.md`）
 - 4 个 Java 的注释路径：`src/main/java/com/yumo233/worldbox/far/FarTerrainRasterizer.java`、`client/ui/TerritoryBeam.java`、`client/ui/TerritoryClaim.java`、`sim/AllianceBonuses.java`
 
-yumoai 命中 4 个文件（`GATES.md` 5 处、`README.md`、`docs/debug_md/yumoai_debug.md` 4 处、`docs/reports/vision-mmproj.md`）；scaffold 命中 7 个文件（`GATES.md` 5 处，含把 `D:/app/yumoai/REPORT-item57.md` 改成 `D:/app/yumoai/docs/reports/item57-aui-input.md`；`docs/reports/channel-fixes.md`、`mcgate-no-multi-client.md`、`mcgate-vendored.md`、`perf-mods.md`、`v3-expose.md`；`src/main/java/com/yumo233/aiscaffold/builtin/DiscoveryFunctions.java` 注释）。
+yumoai 命中 4 个文件（`GATES.md` 5 处、`README.md`、`docs/debug_md/yumoai_debug.md` 4 处、yumoai 的 `docs/reports/` 下那份 vision-mmproj）；scaffold 命中 7 个文件（`GATES.md` 5 处，含把 `D:/app/yumoai/REPORT-item57.md` 改成指向 yumoai 侧的 item57 报告；`channel-fixes`、`mcgate-no-multi-client.md`、`mcgate-vendored.md`、`perf-mods.md`、`v3-expose.md`；`src/main/java/com/yumo233/aiscaffold/builtin/DiscoveryFunctions.java` 注释）。
 
 刻意**没**改的非路径文字：报告的 H1 里留着旧名当历史标记，例如 `docs/reports/ci-gametest.md` 首行仍是「# GameTest 上 GitHub Actions（REPORT-ci-game）」、`docs/reports/perf-mods.md` 首行仍是「# 开发者性能模组档（REPORT-perfmods）」；`docs/reports/item97-playability-batch1.md` 里的分支名 `playability-batch1` 是分支不是文件，保持原样。
 
@@ -109,11 +109,11 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 
 说明行原文：`> 同一份报告，yumoai 与 mc-ai-scaffold 各存一份（硬链接）；改一边必须同步另一边，验收跑 diff 确认。`
 
-注意：硬链接建在两个临时工作树之间。主检出的 `D:/app/yumoai/docs/reports/debug-map.md` 要等 `docs-tidy` 合入 `main` 才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
+注意：硬链接建在两个临时工作树之间。主检出的那份 debug-map.md 要等 `docs-tidy` 合入 `main` 才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
 
 ## 9. scaffold 的 12 份搬移
 
-`REPORT.md`→`docs/reports/v1-implementation.md`；`REPORT-activity-stamp`→`activity-stamp.md`；`REPORT-channel-fixes`→`channel-fixes.md`；`REPORT-debugmap`→`debug-map.md`（硬链接）；`REPORT-mcadb-launch`→`mcadb-launch.md`；`REPORT-mcgate-no-multi-client`→`mcgate-no-multi-client.md`；`REPORT-mcgate-vendored`→`mcgate-vendored.md`；`REPORT-mouse-takeover`→`mouse-takeover.md`；`REPORT-perfmods`→`perf-mods.md`；`REPORT-v2-discovery`→`v2-discovery.md`；`REPORT-v3-expose`→`v3-expose.md`；`REPORT-v4-mcadb`→`v4-mcadb.md`。yumoai 的 14 份同理：`REPORT-ci.md`→`ci-non-gui.md`、`REPORT-idle`→`item72-idle-stop.md`、`REPORT-item57`→`item57-aui-input.md`、`REPORT-item66`→`item66-node-failover.md`，其余按报告本名去掉 `REPORT-` 前缀。
+`REPORT.md`→`v1-implementation.md`；`REPORT-activity-stamp`→`activity-stamp.md`；`REPORT-channel-fixes`→`channel-fixes.md`；`REPORT-debugmap`→`debug-map.md`（硬链接）；`REPORT-mcadb-launch`→`mcadb-launch.md`；`REPORT-mcgate-no-multi-client`→`mcgate-no-multi-client.md`；`REPORT-mcgate-vendored`→`mcgate-vendored.md`；`REPORT-mouse-takeover`→`mouse-takeover.md`；`REPORT-perfmods`→`perf-mods.md`；`REPORT-v2-discovery`→`v2-discovery.md`；`REPORT-v3-expose`→`v3-expose.md`；`REPORT-v4-mcadb`→`v4-mcadb.md`。yumoai 的 14 份同理：`REPORT-ci.md`→`ci-non-gui.md`、`REPORT-idle`→`item72-idle-stop.md`、`REPORT-item57`→`item57-aui-input.md`、`REPORT-item66`→`item66-node-failover.md`，其余按报告本名去掉 `REPORT-` 前缀。
 
 ## 10. 断链扫描
 
@@ -121,14 +121,14 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 
 | 仓库 | docs-tidy | 主干基线 | 新增断链 |
 | --- | --- | --- | --- |
-| 世界盒子 | `refs=64 broken=10` | master `refs=53 broken=10` | 0 |
+| 世界盒子 | `refs=75 broken=10` | master `refs=53 broken=10` | 0 |
 | yumoai | `refs=12 broken=2` | main `refs=5 broken=2` | 0 |
 | scaffold | `refs=8 broken=1` | main `refs=1 broken=0` | 1（见下） |
 
-- 世界盒子那 10 条是既有断链：5 份工单从来没入库（`specs/dev-perf-sentinel.md`、`specs/worldbox-m3b-look.md`、`specs/aiscaffold-client-v1.md`、`specs/worldbox-nameplate-readability.md`、`specs/worldbox-sim-api.md`，正文在 `C:/Users/Administrator/.orca/bots/bot/specs/`），5 份报告只存在于其它分支（`item64-sandbox-controls.md`、`item104-war-visuals.md`、`item110-residents-a1.md`、`item114-sandbox-controls-v2.md`、`item115-transition-fade.md`）。
-- yumoai 那 2 条同理：`specs/yumoai-node-failover.md`、`specs/yumoai-ci-e2e-llama.md`，主干的 `specs/` 只有 `yumoai-hardware-preset.md` 与 `yumoai-node-sharing.md`。
-- scaffold 那 1 条是 `GATES.md:533` 的绝对路径 `D:/app/yumoai/docs/reports/item57-aui-input.md`：原来写的是 `D:/app/yumoai/REPORT-item57.md`（当时存在），改名后要等 yumoai 主检出切到 `docs-tidy` 才通。yumoai 合并后立刻归零。
-- 扫描器的一个坑：先用的正则会把 `C:/Users/.../bot/specs/worldbox-population-cap.md` 这种绝对路径截尾成相对路径，误报成断链；加了「左边界不能是路径字符」的负向后顾（`(?<![A-Za-z0-9._\/-])`）后误报消失，上表是修正后的数字。
+- 世界盒子那 10 条是既有断链（`refs` 比施工前多 11 条，多出来的是本报告自己列的清单，指向的新路径都存在）：5 份工单从来没入库（`specs/` 下 `dev-perf-sentinel`、`worldbox-m3b-look`、`aiscaffold-client-v1`、`worldbox-nameplate-readability`、`worldbox-sim-api` 五份，正文在 `C:/Users/Administrator/.orca/bots/bot/specs/`），5 份报告只存在于其它分支（`item64-sandbox-controls`、`item104-war-visuals`、`item110-residents-a1`、`item114-sandbox-controls-v2`、`item115-transition-fade`）。
+- yumoai 那 2 条同理：`specs/` 下 `yumoai-node-failover`、`yumoai-ci-e2e-llama` 两份，主干的 `specs/` 只有 `yumoai-hardware-preset.md` 与 `yumoai-node-sharing.md`。
+- scaffold 那 1 条是 `GATES.md:533` 那条指向 yumoai 侧 item57 报告的绝对路径（`D:/app/yumoai` 下）：原来写的是根目录的 `REPORT-item57.md`（当时存在），改名后要等 yumoai 主检出切到 `docs-tidy` 才通。yumoai 合并后立刻归零。
+- 扫描器的一个坑：先用的正则会把 `C:/Users/.../bot/specs/` 下 `worldbox-population-cap.md` 这种写法截尾成相对路径，误报成断链；加了「左边界不能是路径字符」的负向后顾（`(?<![A-Za-z0-9._\/-])`）后误报消失，上表是修正后的数字。
 
 ## 11. 门禁实测（G165 ~ G178 / G14 ~ G27 / G46 ~ G59）
 
@@ -162,6 +162,6 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 
 ## 14. 合并后要补的手续
 
-1. 三仓合入 `docs-tidy` 后，在 `D:/app/yumoai` 与 `D:/app/mc-ai-scaffold` 主检出里重建 `docs/reports/debug-map.md` 硬链接（`git rm` 掉文件后 `ln` 一份）。
+1. 三仓合入 `docs-tidy` 后，在 `D:/app/yumoai` 与 `D:/app/mc-ai-scaffold` 主检出里重建 `docs/reports/` 下那份 debug-map.md 的硬链接（`git rm` 掉文件后 `ln` 一份）。
 2. 复核 `D:/app/mc-ai-scaffold/GATES.md:533` 的绝对路径能打开——yumoai 一合并就通。
 3. 两个临时工作树 `D:/app/yumoai-docs-tidy`、`D:/app/mc-ai-scaffold-docs-tidy` 确认没用了再 `git worktree remove`。
