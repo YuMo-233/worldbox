@@ -186,3 +186,6 @@ G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志
   整块牌被挡（`isOccluded`）时字一起不画，这是工单允许的路线 A 行为。
 - 贴脸（牌面缩到 24×10 设备像素以下）时 `NameplateTextLayout.layout` 返回 null，不画字，
   避免字比牌还大糊成一团。
+- CI 的 GameTest 里 `cityPlateRefreshStepStaysWithinBudget`（`CityPlateGameTest.java:312`，G46-4 服务端
+  地坪增量刷新的性能预算）偶发红：冷 JVM 第一次处理读到 26 ms，超过 10 ms 预算，rerun 即绿。
+  该用例走服务端 `CityPlateRefresher`，与本单的客户端渲染改动无关，属既有 flaky。
