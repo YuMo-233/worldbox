@@ -66,7 +66,7 @@
 | `tools/g242_icon_detail.py` | 早期截图内图标量测，牌底半透明串色导致无区分力，**不再作 G242 主判据**，仅留作目视参考 |
 | `tools/g243_behavior.py` | G243：金圈随选中走（选中图 ≥30 金且 ≥3× 无选中图）+ 解析日志里的避让/遮挡帧数 |
 | `tools/g244_sprite_run.py` | G244：远景截图同色横向游程众数必须是 4（精灵 1 像素放大成 4 设备像素） |
-| `tools/g167_plate_shape.py` | 复用旧工具判胶囊 / 矩形（正交军牌 `top_ratio=0.733` 判 CAPSULE） |
+| `tools/g167_plate_shape.py` | 复用旧工具判胶囊 / 矩形（正交军牌 `top_ratio=0.733` 判 CAPSULE）；新增 `--expect "CAPSULE:1,RECTANGLE:2"` 显式声明形状计数，透视段两块军牌用 `--expect "CAPSULE:2"` |
 
 ## 图标：高清 Twemoji
 
