@@ -140,6 +140,41 @@ public final class SimRules {
     /** 每座城（含 AI）都要留的最低存粮天数，低于它就不分城。 */
     public static final int EXPAND_MIN_FOOD_DAYS = 2;
 
+    // ---------------------------------------------------------------- 城策（G140 批）
+    // 每座城三选一（城策），只动一组系数，不动任何公式形状。默认档 EXPAND 全是 1.0，
+    // 所以改造前的七十条 GameTest 数值一个不变；另外两档才改数。
+
+    /** 征兵：驻军系数 ×1.5。 */
+    public static final double CITY_POLICY_GARRISON_MUSTER = 1.5d;
+    /** 扩张：默认档，驻军系数 ×1.0。 */
+    public static final double CITY_POLICY_GARRISON_EXPAND = 1.0d;
+    /** 守城：驻军系数 ×1.2。 */
+    public static final double CITY_POLICY_GARRISON_DEFEND = 1.2d;
+
+    /** 征兵：粮食消耗系数 ×1.10（养兵多吃一点）。 */
+    public static final double CITY_POLICY_FOOD_MUSTER = 1.10d;
+    /** 扩张：默认档，粮食消耗系数 ×1.0。 */
+    public static final double CITY_POLICY_FOOD_EXPAND = 1.0d;
+    /** 守城：粮食消耗系数 ×0.95。 */
+    public static final double CITY_POLICY_FOOD_DEFEND = 0.95d;
+
+    /** 征兵：人口增长系数 ×0.90（人当兵去了，生得慢）。 */
+    public static final double CITY_POLICY_GROWTH_MUSTER = 0.90d;
+    /** 扩张：默认档，人口增长系数 ×1.0。 */
+    public static final double CITY_POLICY_GROWTH_EXPAND = 1.0d;
+    /** 守城：人口增长系数 ×0.95。 */
+    public static final double CITY_POLICY_GROWTH_DEFEND = 0.95d;
+
+    /** 征兵：城防系数 ×1.0。 */
+    public static final double CITY_POLICY_DEFENSE_MUSTER = 1.0d;
+    /** 扩张：默认档，城防系数 ×1.0。 */
+    public static final double CITY_POLICY_DEFENSE_EXPAND = 1.0d;
+    /** 守城：城防系数 ×1.15。 */
+    public static final double CITY_POLICY_DEFENSE_DEFEND = 1.15d;
+
+    /** 征兵档的自动分城冷却倍数（{@link #EXPAND_COOLDOWN_DAYS} 的两倍）。 */
+    public static final int CITY_POLICY_MUSTER_COOLDOWN_FACTOR = 2;
+
     // ---------------------------------------------------------------- 驻军 / 军队 / 战斗
 
     /** 驻军 = 人口 / 10（向下取整），City.troops 由模拟核心每天重算。 */
@@ -378,6 +413,93 @@ public final class SimRules {
     /** 驻军数：人口 / 10，至少 0。 */
     public static int garrisonForPopulation(int population) {
         return Math.max(0, population / GARRISON_PER_POPULATION);
+    }
+
+    // ---------------------------------------------------------------- 城策查表
+
+    /** 城策 → 驻军系数。{@code null} 当默认档。 */
+    public static double garrisonMultiplier(CityPolicy policy) {
+        switch (CityPolicy.orDefault(policy)) {
+            case MUSTER:
+                return CITY_POLICY_GARRISON_MUSTER;
+            case DEFEND:
+                return CITY_POLICY_GARRISON_DEFEND;
+            case EXPAND:
+            default:
+                return CITY_POLICY_GARRISON_EXPAND;
+        }
+    }
+
+    /** 城策 → 粮食消耗系数。{@code null} 当默认档。 */
+    public static double foodConsumptionMultiplier(CityPolicy policy) {
+        switch (CityPolicy.orDefault(policy)) {
+            case MUSTER:
+                return CITY_POLICY_FOOD_MUSTER;
+            case DEFEND:
+                return CITY_POLICY_FOOD_DEFEND;
+            case EXPAND:
+            default:
+                return CITY_POLICY_FOOD_EXPAND;
+        }
+    }
+
+    /** 城策 → 人口增长系数。{@code null} 当默认档。 */
+    public static double growthMultiplier(CityPolicy policy) {
+        switch (CityPolicy.orDefault(policy)) {
+            case MUSTER:
+                return CITY_POLICY_GROWTH_MUSTER;
+            case DEFEND:
+                return CITY_POLICY_GROWTH_DEFEND;
+            case EXPAND:
+            default:
+                return CITY_POLICY_GROWTH_EXPAND;
+        }
+    }
+
+    /** 城策 → 城防系数（战斗里乘在 defense 上）。{@code null} 当默认档。 */
+    public static double defenseMultiplier(CityPolicy policy) {
+        switch (CityPolicy.orDefault(policy)) {
+            case MUSTER:
+                return CITY_POLICY_DEFENSE_MUSTER;
+            case DEFEND:
+                return CITY_POLICY_DEFENSE_DEFEND;
+            case EXPAND:
+            default:
+                return CITY_POLICY_DEFENSE_EXPAND;
+        }
+    }
+
+    /**
+     * 按城策算驻军。
+     *
+     * <p>默认档直接返回 {@link #garrisonForPopulation(int)} 的整数除结果，一位不差；
+     * 另外两档在「先按人口地板除、再乘系数」上取整——这样系数就是字面意义的倍数。</p>
+     */
+    public static int garrisonForPopulation(int population, CityPolicy policy) {
+        int base = garrisonForPopulation(population);
+        double multiplier = garrisonMultiplier(policy);
+        if (multiplier == 1.0d) {
+            return base;
+        }
+        return Math.max(0, (int) Math.round(base * multiplier));
+    }
+
+    /** 这座城允不允许自动分城（守城档关闭）。 */
+    public static boolean allowsAutoExpand(CityPolicy policy) {
+        return CityPolicy.orDefault(policy) != CityPolicy.DEFEND;
+    }
+
+    /** AI 允不允许从这座城自动出兵（守城档跳过）。玩家显式下令不受这条限制。 */
+    public static boolean allowsAutoAttack(CityPolicy policy) {
+        return CityPolicy.orDefault(policy) != CityPolicy.DEFEND;
+    }
+
+    /** 自动分城冷却天数：征兵档放宽到两倍，其它照旧。 */
+    public static int expandCooldownDays(CityPolicy policy) {
+        if (CityPolicy.orDefault(policy) == CityPolicy.MUSTER) {
+            return EXPAND_COOLDOWN_DAYS * CITY_POLICY_MUSTER_COOLDOWN_FACTOR;
+        }
+        return EXPAND_COOLDOWN_DAYS;
     }
 
     /** 关系表的 key：把无序的两个王国 id 压成一个 long，保证 {@code stance(a,b)==stance(b,a)}。 */

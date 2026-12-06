@@ -304,6 +304,27 @@ public final class SandboxSim implements SimView, SimControl {
         expandRequested.add(cityId);
     }
 
+    /**
+     * 改城策。只换一个枚举，并立刻按新系数重算一次驻军（跟 tick 里同一个公式、同样扣掉在外行军的兵），
+     * 这样指令回话里报的兵数就是改完后的真值，不用等下一次每日结算。
+     *
+     * @throws IllegalArgumentException 城不存在 / 政策为 {@code null}
+     */
+    public void setCityPolicy(int cityId, CityPolicy policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("城策不能为空");
+        }
+        City city = requireCity(cityId);
+        city.policy = policy;
+        int outStrength = 0;
+        for (Army army : armies.values()) {
+            if (army.homeCityId == city.id) {
+                outStrength += army.strength;
+            }
+        }
+        city.troops = Math.max(0, SimRules.garrisonForPopulation(city.population, policy) - outStrength);
+    }
+
     @Override
     public void orderAttack(int cityId, int targetCityId) {
         City from = requireCity(cityId);
@@ -423,7 +444,9 @@ public final class SandboxSim implements SimView, SimControl {
             resetToEmpty();
             return;
         }
-        if (state.dataVersion != com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
+        // v2（外交第一批）存档照样能灌：城策字段缺了按 expand 补，见 CityRecord.policyId()。
+        if (state.dataVersion < 2
+                || state.dataVersion > com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
             throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
                     + com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION + "）");
         }
@@ -454,6 +477,8 @@ public final class SandboxSim implements SimView, SimControl {
             city.troops = Math.max(0, record.troops());
             city.tier = clamp(record.tier(), 1, 4);
             city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
+            // v2 老档没有政策字段（policyId() 回 expand），读不出来也按默认档补，不报错。
+            city.policy = CityPolicy.fromIdOrDefault(record.policyId());
             cities.put(city.id, city);
             Polity owner = polities.get(city.polityId);
             if (owner != null) {
@@ -548,7 +573,8 @@ public final class SandboxSim implements SimView, SimControl {
         for (City city : cities.values()) {
             cityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
-                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay));
+                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
+                    CityPolicy.orDefault(city.policy).id()));
         }
         List<com.yumo233.worldbox.net.SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
         for (Army army : armies.values()) {
@@ -872,7 +898,7 @@ public final class SandboxSim implements SimView, SimControl {
             outStrength.merge(army.homeCityId, army.strength, Integer::sum);
         }
         for (City city : cities.values()) {
-            int garrison = SimRules.garrisonForPopulation(city.population);
+            int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
             city.troops = Math.max(0, garrison - outStrength.getOrDefault(city.id, 0));
         }
 
@@ -921,7 +947,9 @@ public final class SandboxSim implements SimView, SimControl {
             perCapita *= 1.0d + SimRules.TECH_FOOD_BONUS;
         }
         int produced = (int) Math.floor(city.population * perCapita);
-        int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
+        // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
+        int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
+                * SimRules.foodConsumptionMultiplier(city.policy));
         // 用 long 累加：旧存档的 food 可能已接近 int 上限，直接 += 会溢出成负数触发假饥荒。
         long foodAfter = (long) city.food + produced - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
@@ -938,7 +966,8 @@ public final class SandboxSim implements SimView, SimControl {
                 gain = 0;
             } else {
                 gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
-                        * city.happiness / 100.0d * room);
+                        * city.happiness / 100.0d * room
+                        * SimRules.growthMultiplier(city.policy));
             }
             city.population += Math.max(0, gain);
         } else {
@@ -1077,7 +1106,8 @@ public final class SandboxSim implements SimView, SimControl {
         // 顺序固定：先 jitter、再乘联盟加成；NONE 时两个乘数都是 1.0，等价于旧公式
         double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
-                * defendJitter * defenderBonuses.defenseMultiplier();
+                * defendJitter * defenderBonuses.defenseMultiplier()
+                * SimRules.defenseMultiplier(target.policy);
 
         int attackerLosses;
         int defenderLosses;
@@ -1176,6 +1206,11 @@ public final class SandboxSim implements SimView, SimControl {
         // 快照一份 id 列表：分城会往 cities 里加东西，不能边遍历边加
         List<City> candidates = new ArrayList<>(cities.values());
         for (City city : candidates) {
+            // 守城档永不自动分城；顺手把之前排进来的分城令也撤掉，免得以后改成扩张时突然补一次旧账。
+            if (!SimRules.allowsAutoExpand(city.policy)) {
+                expandRequested.remove(city.id);
+                continue;
+            }
             if (cities.size() >= cap) {
                 return;
             }
@@ -1195,7 +1230,7 @@ public final class SandboxSim implements SimView, SimControl {
                 continue;
             }
             Long last = lastExpandDay.get(city.id);
-            if (last != null && day - last < SimRules.EXPAND_COOLDOWN_DAYS) {
+            if (last != null && day - last < SimRules.expandCooldownDays(city.policy)) {
                 continue;
             }
             int[] site = findExpansionSite(city);
@@ -1381,6 +1416,9 @@ public final class SandboxSim implements SimView, SimControl {
                 City c = cities.get(id);
                 if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) {
                     continue;
+                }
+                if (!SimRules.allowsAutoAttack(c.policy)) {
+                    continue; // 守城档：AI 不从这座城自动出兵（玩家显式下令仍可）
                 }
                 if (countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) {
                     continue;

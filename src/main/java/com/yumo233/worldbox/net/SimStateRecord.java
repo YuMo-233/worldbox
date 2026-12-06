@@ -28,9 +28,18 @@ public final class SimStateRecord {
      *   <li>v1：对局框架第一批 —— 王国 / 城 / 军队。</li>
      *   <li>v2：外交第一批 —— 王国加 {@code renown} / {@code vassalOf}；末尾追加外交信箱
      *       （信 / 联盟 / 备战倒计时 / 停战冷却 / 附庸上缴账本）。</li>
+     *   <li>v3：城策 —— 每座城的城策词（{@code muster} / {@code expand} / {@code defend}），
+     *       写在城块的 {@code foundedDay} 之后。<b>v2 老档仍然能读</b>，城策一律补成 {@code expand}；
+     *       v1 没有兼容包袱，继续整份作废。</li>
      * </ul>
      */
-    public static final int DATA_VERSION = 2;
+    public static final int DATA_VERSION = 3;
+
+    /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
+    public static final int CITY_POLICY_VERSION = 3;
+
+    /** 老档 / 读不出来时的城策词（与 {@code sim.CityPolicy.EXPAND.id()} 同字）。 */
+    public static final String DEFAULT_CITY_POLICY = "expand";
 
     private static final int MAGIC = 0x57425A31;
     private static final int MAX_CITIES = 4096;
@@ -112,10 +121,27 @@ public final class SimStateRecord {
         }
     }
 
-    /** 城。 */
+    /**
+     * 城。
+     *
+     * <p>{@code policy} 是 v3 加的城策词（{@code muster} / {@code expand} / {@code defend}）。
+     * 老的 13 参构造保留 = 「默认档（expand）」，既有的构造点一行都不用改。</p>
+     */
     public record CityRecord(int id, int polityId, int x, int z, String name, int population,
                              int food, int troops, int happiness, int tech, int tier, int walls,
-                             long foundedDay) {
+                             long foundedDay, String policy) {
+
+        public CityRecord(int id, int polityId, int x, int z, String name, int population,
+                          int food, int troops, int happiness, int tech, int tier, int walls,
+                          long foundedDay) {
+            this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
+                    foundedDay, DEFAULT_CITY_POLICY);
+        }
+
+        /** 存档用的政策词；{@code null} / 空串一律当默认档。 */
+        public String policyId() {
+            return policy == null || policy.isEmpty() ? DEFAULT_CITY_POLICY : policy;
+        }
     }
 
     /** 军队。 */
@@ -201,6 +227,9 @@ public final class SimStateRecord {
                 out.writeInt(city.tier());
                 out.writeInt(city.walls());
                 out.writeLong(city.foundedDay());
+                if (dataVersion >= CITY_POLICY_VERSION) {
+                    writeString(out, city.policyId());
+                }
             }
             out.writeInt(armies.size());
             for (ArmyRecord army : armies) {
@@ -270,7 +299,7 @@ public final class SimStateRecord {
                 throw new IllegalArgumentException("存档魔数不对：0x" + Integer.toHexString(magic));
             }
             int dataVersion = in.readInt();
-            if (dataVersion != DATA_VERSION) {
+            if (dataVersion < 2 || dataVersion > DATA_VERSION) {
                 throw new UnsupportedVersionException("存档版本 " + dataVersion + " 不认识（当前 " + DATA_VERSION + "）");
             }
             long seed = in.readLong();
@@ -292,9 +321,23 @@ public final class SimStateRecord {
             int cityCount = readCount(in, MAX_CITIES, "城");
             List<CityRecord> cities = new ArrayList<>(cityCount);
             for (int i = 0; i < cityCount; i++) {
-                cities.add(new CityRecord(in.readInt(), in.readInt(), in.readInt(), in.readInt(),
-                        readString(in), in.readInt(), in.readInt(), in.readInt(), in.readInt(),
-                        in.readInt(), in.readInt(), in.readInt(), in.readLong()));
+                int id = in.readInt();
+                int polityId = in.readInt();
+                int x = in.readInt();
+                int z = in.readInt();
+                String name = readString(in);
+                int population = in.readInt();
+                int food = in.readInt();
+                int troops = in.readInt();
+                int happiness = in.readInt();
+                int tech = in.readInt();
+                int tier = in.readInt();
+                int walls = in.readInt();
+                long foundedDay = in.readLong();
+                // v2 老档没有这一段：整座城按默认档（expand）补，不报错。
+                String policy = dataVersion >= CITY_POLICY_VERSION ? readString(in) : DEFAULT_CITY_POLICY;
+                cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
+                        happiness, tech, tier, walls, foundedDay, policy));
             }
             int armyCount = readCount(in, MAX_ARMIES, "军队");
             List<ArmyRecord> armies = new ArrayList<>(armyCount);
