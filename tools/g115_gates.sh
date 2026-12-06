@@ -25,12 +25,14 @@ mkdir -p "$OUTDIR"
 
 now_ms() { date +%s%3N 2>/dev/null || echo "$(($(date +%s) * 1000))"; }
 
+LAST_TOOK=0
 shot() {
     local path="$1" label="$2" t0 t1
     t0=$(now_ms)
     "$MCADB" -s "$INST" shot -o "$path" > /dev/null 2>&1
     t1=$(now_ms)
-    echo "$label t=$t1 took=$((t1 - t0))ms file=$path"
+    LAST_TOOK=$((t1 - t0))
+    echo "$label t=$t1 took=${LAST_TOOK}ms file=$path"
 }
 
 send() { "$MCADB" -s "$INST" command "$1" > /dev/null 2>&1; }
@@ -102,10 +104,15 @@ dim)
     if wait_fade_start "$BASE" 8000; then
         i=2
         while [ "$i" -le "$COUNT" ]; do
+            # 帧间隔按 INTERVAL_MS 摊开（上一张的拍摄耗时本身也算在里面）
+            if [ "$i" -gt 2 ]; then
+                sleep "$(awk -v ms="$INTERVAL_MS" -v took="$LAST_TOOK" \
+                    'BEGIN { d = (ms - took) / 1000; if (d > 0) printf "%.3f", d; else printf "0" }')"
+            fi
             shot "$OUTDIR/$PREFIX-$i.png" "frame$i"
             i=$((i + 1))
         done
-        sleep "$(awk -v ms="$INTERVAL_MS" 'BEGIN { printf "%.3f", ms / 1000 }')"
+        sleep 1.5
         shot "$OUTDIR/$PREFIX-post.png" "post"
     else
         echo "没等到 fade start，画面可能没过渡；补拍 post"
