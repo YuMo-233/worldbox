@@ -8,7 +8,7 @@ import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
-import com.yumo233.worldbox.sandbox.SetupService;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimSyncService;
 
@@ -73,7 +73,8 @@ public final class WorldBoxNetwork {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
-            SetupService.Outcome outcome = SetupService.placeTribe(player, payload.x(), payload.z(), payload.name());
+            // 对局选点阶段和 /worldbox game place 走同一个服务端入口（G128）。
+            GameService.Outcome outcome = GameService.placeFromClient(player, payload.x(), payload.z(), payload.name());
             player.displayClientMessage(
                     net.minecraft.network.chat.Component.literal(outcome.message()), false);
             if (outcome.ok()) {

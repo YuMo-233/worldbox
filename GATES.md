@@ -1939,3 +1939,70 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: 两次都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors
   CWD: .
   实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **204 tests / 0 failures / 0 errors / 0 skipped**。
+
+---
+
+## 对局框架第二批门禁（G120 ~ G129，2026-12-06）
+
+- [x] G120: 构建与单测回归
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两处都 BUILD SUCCESSFUL，单测 0 failures / 0 errors（基线 210 tests，只许加）
+  CWD: .
+  实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **212 tests / 0 failures / 0 errors / 0 skipped**（基线 210 + PlacementChannels 2 条）。
+
+- [x] G121: 全量 GameTest 回归
+  CHECK: ./gradlew runGameTestServer --console=plain > .tmp-run/gametest.log 2>&1; grep -aE "All [0-9]+ required tests passed" .tmp-run/gametest.log; grep -ac "failed at" .tmp-run/gametest.log
+  EXPECT: `All 63 required tests passed :)`（基线 55 + 本批 8），无 FAILED，跑完能出总结行
+  CWD: .
+  实测（2026-12-06 09:21）：`All 63 required tests passed :)`（基线 55 + 本批 8），`failed at` 计数 0，`Running test batch` 37 批、`BUILD SUCCESSFUL in 1m 8s`、退出码 0；本轮修掉了 C2ME 关旧层的三处坑（丢弃式关层、每局换新存档目录、清 `SandboxChunkManager` 悬空层引用），见报告「遗留风险」第 6 条。
+
+- [x] G122: game_start_enters_placing_and_teleports
+  CHECK: ./gradlew runGameTestServer --console=plain > .tmp-run/gametest.log 2>&1; grep -a "PASS game_start_enters_placing_and_teleports" .tmp-run/gametest.log
+  EXPECT: 含 `PASS game_start_enters_placing_and_teleports`
+  CWD: .
+  实测（2026-12-06）：两个假玩家在线，`game start` 后阶段 PLACING、两人 `dimension()==worldbox:sandbox`、y > 100、模拟速度 0、两人被送去俯瞰位。（全量日志有 `[worldbox-gametest] PASS game_start_enters_placing_and_teleports`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G123: game_place_two_players_starts_running
+  CHECK: grep -a "PASS game_place_two_players_starts_running" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：两人各领一个合法点 → 阶段自动 RUNNING、速度=globalSpeed、两人名下各有王国+城、王国数恰 2。（全量日志有 `[worldbox-gametest] PASS game_place_two_players_starts_running`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G124: game_place_rejects_bad_spot
+  CHECK: grep -a "PASS game_place_rejects_bad_spot" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：已有城上重投、水面/陡坡点都被拒，提示非空，阶段仍 PLACING，`placedCount` 仍为 1。（全量日志有 `[worldbox-gametest] PASS game_place_rejects_bad_spot`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G125: game_next_rebuilds_and_back_to_placing
+  CHECK: grep -a "PASS game_next_rebuilds_and_back_to_placing" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：`end`→`next` 后阶段 PLACING、`day==0`、王国清零、`roundSeed` 变化、规则写回同一种子、高度图 64 采样有差异；收尾按世界种子重建沙盘。（全量日志有 `[worldbox-gametest] PASS game_next_rebuilds_and_back_to_placing`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G126: game_next_rejects_while_running
+  CHECK: grep -a "PASS game_next_rejects_while_running" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：RUNNING 中 `next` 失败，文案含「只有已结束的对局才能开下一局」。（全量日志有 `[worldbox-gametest] PASS game_next_rejects_while_running`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G127: game_wild_ai_spawns_per_rule
+  CHECK: grep -a "PASS game_wild_ai_spawns_per_rule" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：`wildAiPolities=2` 开跑后多两个无 UUID 的野生王国；=0 时一个都不多。（全量日志有 `[worldbox-gametest] PASS game_wild_ai_spawns_per_rule`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G128: game_place_command_and_click_payload
+  CHECK: grep -a "PASS game_place_command_and_click_payload" .tmp-run/gametest.log && ./gradlew test --tests com.yumo233.worldbox.game.PlacementChannelsTest --console=plain
+  EXPECT: 两条都过；`status` 含「已选 1/2」与「种子」
+  CWD: .
+  实测（2026-12-06）：以真玩家身份跑 `/worldbox game place x z` 后 `placedCount==1`、`status` 含「已选 1/2」「种子」；点击包经 `GameService.placeFromClient` → `GameService.placePlayer` 同一入口；`PlacementChannelsTest` 2 条单测过。（全量日志有 `[worldbox-gametest] PASS game_place_command_and_click_payload`，2026-12-06 09:20–09:21，`failed at` 0）
+
+- [x] G129: game_start_requires_op_or_god
+  CHECK: grep -a "PASS game_start_requires_op_or_god" .tmp-run/gametest.log
+  EXPECT: 含该 PASS
+  CWD: .
+  实测（2026-12-06）：非 op、无 `god` 标签的真玩家执行 `game start` 被拒，阶段仍 IDLE。（全量日志有 `[worldbox-gametest] PASS game_start_requires_op_or_god`，2026-12-06 09:20–09:21，`failed at` 0）
+
+---
+
