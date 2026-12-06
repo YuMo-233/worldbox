@@ -93,6 +93,13 @@
 
 - `NameplateTextLayout`：`NAME_FONT_PX=1.5`（不变）、`BODY_FONT_PX=1.0`（第二行原来 0.8）、`EDGE_MARGIN=4`、
   `GAP=3`、`MAX_TEXT_SCALE=8`、`GLYPH_LINE_PX=9`。
+- 图标不再乘 tint：旧代码给人口图标乘 `0xFF9FD4FF`（淡蓝）、兵力图标乘 `0xFFEDEDED`（灰白），
+  那是给单色点阵图染色的做法；高清 Twemoji 自带配色，再染会变成一块蓝糊，故按原色画。
+- 军牌（胶囊）改用自身宽度 `162` 排版（旧代码两行文字一律按城牌 `148` 居中算，军牌右边会差 7 牌面像素）；
+  位置差异只有几个设备像素，肉眼是「更居中」而不是「挪了位置」。
+- 新增 `NameplateTextLayout.snap()`：文字与图标的左上角对齐到 GUI 像素整数倍。`pose` 的单位是 GUI 像素，
+  只有落在网格上字形的每条边才落在整数设备像素上；差半个设备像素时最近邻过滤会把同一笔的竖线画成
+  2/3 像素混着，正是本工单要消灭的现象。
 - 牌面尺寸（`NameplateLayout.PLATE_WIDTH_PIXELS=148` / `ARMY_PLATE_WIDTH_PIXELS=162` / `SCREEN_SCALE=1.25`）
   **一个没动**——屏幕上的牌子仍是 185×50 设备像素，观感大小不变（工单 §2.3 允许 ±15%，这里不需要动）。
 - `HudResources.UI_VERSION`：`"4"` → `"5"`。
