@@ -46,15 +46,32 @@
 - **士兵**：在皮肤外面加铁盔甲（`armorCutoutNoCull` + 原版 `iron_layer_1/2`）；非玩家皮肤的士兵用默认皮肤打底，保证「一眼能看出穿甲」。
 - 降级链：玩家皮肤 → 默认皮肤（steve）→ 这档不画（模型烘焙失败时）。
 
-## 2. 门禁读数
+## 2. 门禁读数（2026-12-07）
 
-（见 §3 与 `GATES.md` G210-1 ~ G210-8；每条命令、真实输出、日期都在 GATES 里，这里只留一行摘要。）
+| 门禁 | 命令 | 读数 |
+|---|---|---|
+| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 14s` |
+| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 18s`；`tests=336 skipped=0 failures=0 errors=0 files=44`（基线 325 + 新增 11） |
+| G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s` |
+| G210-4 GameTest 512 | `-Dsandbox.size=512` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；跑完 `run/config/worldbox-common.toml:19: size = 1024` |
+| G210-5 快照 v6 往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿 |
+| G210-6 命令读数 | `/worldbox view residents` | **待补：需要 visual 槽，尚未拍** |
+| G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：需要 visual 槽，尚未拍** |
+| G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：需要 visual 槽，尚未拍** |
+
+新增 11 条单测：`net/SimSnapshotTest`（6→10）——`roundTripResidents`、`clipsResidentsToHardLimit`、`decodeTruncatesOversizedResidentBlock`、`emptyResidentsRoundTrip`；新建 `sim/ResidentDutyTest`（7 条）——兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12。
+
+### 待补：代码已实现、视觉未取证
+
+G210-6/7/8 三条都是**真机取证**，需要 `mcadb.cmd launch` 起沙盘客户端。本轮执行期间 `visual-1` 窗口槽一直被另一个工人的客户端占着（对方在活跃使用），按项目硬规则「同一时刻只允许一个 MC 客户端实例」不能硬起第二个，所以这三条**没有跑，也没有编造读数**，`GATES.md` 里明确标成未勾选的待补项。
+
+涉及的部分是**代码已实现、编译与单测通过、视觉上尚未取证**：近景（原版生物模型 + 玩家皮肤/村民/僵尸 + 士兵铁甲）、中档（皮肤正面纸片走 `SandboxPixelRenderer` 艺术缓冲、`QUANTIZE = 0`）、俯瞰不画。取证脚本已经写好并自测过判定逻辑（合成图：30 px 判定 near PASS、3 个 10 px 判定 mid PASS、全等图判定 far PASS），槽位一空跑一遍即可。
 
 ## 3. 截图取证（不用肉眼看图，脚本量像素）
 
-`tools/g210_residents_shots.sh`：同一机位先 `/worldbox view residents off` 拍一张、再 `on` 拍一张，三档各一对；`tools/g210_residents_measure.py` 用 `numpy + scipy.ndimage` 做两张的差分，连通域包围盒高度 = 人物高度。
+`tools/g210_residents_shots.sh`：同一机位先 `/worldbox view residents off` 拍一张、再 `on` 拍一张，三档各一对，另在中档机位分别拍「居民关」与「居民开」各 3 秒 fps。`tools/g210_residents_measure.py` 用 `numpy + scipy.ndimage` 做两张的差分（单通道差 > 8 才算），连通域包围盒高度 = 人物高度：near 要求最高连通域 ≥ 24 px，mid 要求 6..24 px 的连通域 ≥ 3 个，far 要求差分占比 < 0.01%。
 
-（读数见 GATES G210-7。）
+读数待补（见 §2）。
 
 ## 4. 明确没做的
 
