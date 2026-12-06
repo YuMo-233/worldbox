@@ -25,7 +25,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 public final class HudResources {
 
     /** 改了页面/图标就要 +1，客户端下次启动会重拷。v2：+ 事件日志页 / 选中信息面板页（item 97/98）。 */
-    public static final String UI_VERSION = "2";
+    public static final String UI_VERSION = "4";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
