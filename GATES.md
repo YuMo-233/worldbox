@@ -2767,6 +2767,64 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 
 ---
 
+
+## 城市名牌正交修复（G120 ~ G126 复跑，2026-12-06，分支 YuMo/nameplate-ortho）
+
+> 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
+> 正交下 screenBox 用透视投影投四角不可信。根因是两把刀叠加（雾把整块牌混成雾色 +
+> 像素风合成把整屏深度写成 0.5 挡住远处的牌），已分别用关雾与显式 disableDepthTest 修掉；
+> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item-nameplate-readability.md 第四节。
+
+- [x] G120: 构建通过且 jar 里带 mixins
+  CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
+  EXPECT: BUILD SUCCESSFUL，jar 内含 worldbox.mixins.json
+  CWD: .
+  实测（2026-12-06，nameplate-ortho）：BUILD SUCCESSFUL in 1s；jar 791522 字节，含 worldbox.mixins.json。
+
+- [x] G121: 单测全绿
+  CHECK: ./gradlew test --rerun-tasks --console=plain 并汇总 build/test-results/test/*.xml
+  EXPECT: failures=0 errors=0 skipped=0
+  CWD: .
+  实测：36 个 XML，tests=278 failures=0 errors=0 skipped=0。
+
+- [x] G122: GameTest 沙盘回归
+  CHECK: run/config/worldbox-common.toml 的 size 分别设 512 与 1024，各跑 ./gradlew runGameTestServer --console=plain
+  EXPECT: 两档都出现 "All 55 required tests passed :)"
+  CWD: .
+  实测：512 档 All 55 required tests passed（BUILD SUCCESSFUL in 45s）；
+  1024 档 All 55 required tests passed（BUILD SUCCESSFUL in 1m 7s）。跑完已把 size 还原为 1024。
+
+- [x] G123: 名牌单测点名
+  CHECK: ./gradlew test --tests com.yumo233.worldbox.client.ui.NameplateLayoutTest --rerun-tasks
+  EXPECT: 15 条全 PASSED（含新增 orthoPlateAtScreenEdgeIsNotDropped、orthoPlateBoxSizeStaysReasonable）
+  CWD: .
+  实测：15 tests failures=0 errors=0。
+
+- [x] G124: 源码自查
+  CHECK: grep PLATE_WIDTH_PIXELS / PLATE_HEIGHT_PIXELS / NAME_TEXT_SCALE src/main/java/com/yumo233/worldbox/client/ui/NameplateLayout.java;
+         grep avoidOverlaps src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java;
+         grep orthoProject / boxTouchesScreen 两个文件
+  EXPECT: 148×40、1.5F、避让已接入渲染层、正交投影与屏幕判定同源
+  CWD: .
+  实测：NameplateLayout.java:42/43/46 为 148/40/1.5F；NameplateRenderer.java:319 调 avoidOverlaps；
+        NameplateLayout.java:190/206 与 NameplateRenderer.java:281/749 是正交投影与屏幕判定。
+
+- [x] G125: 实机截图五张（真正交）
+  CHECK: mcgate acquire --holder nameplate-ortho --kind visual；客户端 y=900 下 /worldbox view info 或日志确认
+         「投影 ORTHO weight=1.00」并等 ≥1s 后拍 01/02/03，透视近景拍 04，05 由 01/02 差分 bbox 外扩 8px 裁 4×
+  EXPECT: 01/02 差分出三块约 185×50 的牌；03 多城日志报移动/丢弃数；04 透视模式一块牌
+  CWD: .
+  实测（16:36 那一窗口）：01/02 差分 27461 像素，三块 185×51/51/50；
+  03 日志「模式 ORTHO，牌子 26 块 → 候选 26 块 → 本帧画 11 块…移动 7 块，丢弃 15 块」；
+  04 日志「模式 PERSPECTIVE，牌子 3 块 → 候选 1 块 → 本帧画 1 块」；05 已生成（2012×1872）。
+  拍完即 mcgate release --holder nameplate-ortho，槽位已释放。
+
+- [x] G126: 术语表一句话
+  CHECK: grep 城市名牌 CONTEXT.md
+  EXPECT: 行为 + 尺寸 + 阴影表述仍在
+  CWD: .
+  实测：CONTEXT.md「城市名牌」条保持既有表述，本分支未改动。
+
 ## 城策三选一门禁（G140 ~ G149，2026-12-06）
 
 ### 一句话
