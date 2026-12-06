@@ -66,9 +66,9 @@
 
 ## 三、实机截图取证
 
-窗口只有 08:22~08:34 这 12 分钟（mcgate `visual-1`，拍照期间独占），五种图里拍到四张，
-缺一张透视近景，原因见本节末。截图只存盘在 `docs/debug_shots/nameplate` 下（不进提交，仓库里
-`docs/debug_shots` 历来不入库），量出来的数字全部写在这里。
+窗口只有 08:22~08:34 这 12 分钟（mcgate `visual-1`，拍照期间独占），当场拍到四张；透视近景
+（04）在 08:53 之后的第二个窗口补拍完成。截图只存盘在 `docs/debug_shots/nameplate` 下（不进提交，
+仓库里 `docs/debug_shots` 历来不入库），量出来的数字全部写在这里。
 
 ### 关键结论：名牌是画出来的，上一轮「看不见」没有被复现
 
@@ -102,14 +102,26 @@
 | `01-fresh-3city-labels-on.png` | 三城，名牌开 | md5 `077c714408a1`；三块牌 185×51/51/52 |
 | `02-fresh-3city-labels-off.png` | 同一机位，名牌关 | md5 `b976d8bdf1b0`；与 01 差分 27568 像素 |
 | `03-many-cities-labels-on.png` | 5×5 共 27 块牌（三城 + 25 座新城），名牌开 | 日志 `牌子 27 块 → 候选 27 块 → 本帧画 11 块…重叠避让：移动 7 块，丢弃 16 块`：27 块挤在一屏时按优先级错开 7 块、放不下丢 16 块，屏幕上限 120 块里这一帧实际落 11 块 |
-| `04-perspective-near.png` | 近景（本应是透视），名牌开 | 实际仍是正交俯瞰：`/worldbox view force near` 之后连续 12 秒日志一直是 `模式 ORTHO` |
+| `04-perspective-near.png` | 城边近景，透视，名牌开 | 日志 `投影 PERSPECTIVE weight=0.00 halfHeight=38.95 pitch=45.0 yaw=135.0 active=true`、`名牌诊断: 模式 PERSPECTIVE，牌子 3 块 → 候选 1 块 → 本帧画 1 块`（远处两块按既有距离规则不收，只画最近一块）；牌子实测 186×52、放大比例 1.26×1.30，城名区亮像素 2096、亮行高 26 屏幕像素 |
+| `04c-perspective-near-labels-off.png` / `04d-perspective-near-labels-on.png` | 同机位关/开对照 | 逐像素差分（阈值 8）**5957 像素**，最大连通域即那块 186×52 的牌（@x334,y183） |
 
-### 缺的一张：透视近景
+### 透视近景（04）补拍：`view force` 之前一直没生效，原因是发错命令通道
 
-`/worldbox view force near`（`ViewCommands.java:44`）发出去、相机也 `tp` 到城边
-(795.5, 120, 619.5) pitch 45 了，`名牌诊断` 连续 12 秒仍然打 `模式 ORTHO`，说明视角状态机没把
-`orthoWeight` 降下来（`FarTerrainClient.currentProjectionMode()` 读的就是它）。窗口到点（08:38 硬截止，
-要让给下一个工人），所以透视近景这一张**没拍到**，03/04 两张都是正交。这不是名牌改动带来的问题
-（名牌在正交/透视两套矩阵下走的是同一套 `transform()`），但要补拍，且补拍前得先弄清
-`view force near` 为什么不生效。
+第一次拍 04 时 `/worldbox view force near` 连发数次全报 `Incorrect argument for command`。根因不是
+视角状态机：`ViewCommands` 注册在 `RegisterClientCommandsEvent`（`ViewCommands.java:33`），`view` 是
+**纯客户端命令树**；当时用 `mcadb call mc.runCommand` 发，命令走的是**服务端**命令派发器，服务端那棵
+`/worldbox` 根本没有 `view` 子节点，所以在解析 `view` 后面就报了「参数不对」，状态机一次都没收到。
+
+正确发法是走客户端的命令通道：
+
+```bash
+mcadb -s Dev call client.command '{"command":"/worldbox view force near"}'
+# → {"ok":true,"executed":"client","command":"worldbox view force near"}
+```
+
+补拍时用这条命令一次成功，日志立刻出现 `视角状态：NEAR（progress=0.000，静止）… force=near` 与
+`投影 PERSPECTIVE weight=0.00 halfHeight=38.95 pitch=45.0 yaw=135.0 active=true`，随后的 `名牌诊断`
+从 `模式 ORTHO` 切成 `模式 PERSPECTIVE`。相机位：`tp 795.5 120 619.5 135 45`。
+因此上一版记录里「`view force near` 不生效、`orthoWeight` 降不下来」的猜测**不成立**，视角状态机
+没有缺陷，是调试脚本用错了命令通道。
 
