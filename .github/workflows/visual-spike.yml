@@ -43,8 +43,10 @@ env:
   YUMOAI_REF: 311d074d7c5aa3d4c4dc7985089f592fd448081f
   # ↓ 拍照/取景/指令全靠 mc-ai-scaffold 的 HTTP 接口。它不发布 Maven 制品，
   #   本机是「把 jar 丢进 run/mods」，云端照样：这里只负责把它构建出来。
+  #   ref 必须指**已经推到 GitHub 上**的 commit：本地 HEAD 比 origin/main 多 5 个未推提交，
+  #   钉本地 HEAD 会报 `upload-pack: not our ref`（第一轮实测）。
   SCAFFOLD_REPO: YuMo-233/mc-ai-scaffold
-  SCAFFOLD_REF: 18b1c29686ef7722017b387551c517df483d5724
+  SCAFFOLD_REF: 3f0784a08e7dc538ccd25279e03280261c026b24
   SCAFFOLD_SRC: aiscaffold-src
   # ↓ 通用层/场景层的口径（lib.sh 认这些变量）
   VB_PORT: '25599'
