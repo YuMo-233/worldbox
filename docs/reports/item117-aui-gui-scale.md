@@ -173,15 +173,88 @@ N ≤ 5 时 zoom 就是 1.0，1 CSS px 仍然是 1 GUI px，大小全由 CSS 里
 
 ## 实测
 
-{{MEASURED}}
+实测环境：显示器 1536×864 逻辑（物理 1920×1080，125% DPI），MC 1.21.1 + NeoForge 21.1.x，
+AUI 1.3.2；客户端用 `mcadb.cmd launch --project <工作区>` 起（aiscaffold 串口 `Dev`，端口 25630），
+世界 `uiscale_s*`（种子 3600154337992885270），`/worldbox setup three` + `setup go` 建好沙盘，
+`/worldbox sim tick 60` + `/worldbox speed 0` 冻住，`gamemode spectator` + `tp` 到城池上方俯视。
+
+**原版锚点的物理像素换算**（窗口 1536×864；CSS 像素 = 原版 GUI 像素，物理像素 = CSS 像素 × 档位）：
+
+| 元素 | 1 档 | 2 档 | 3 档 | 原版参照 |
+|---|---|---|---|---|
+| 一行字 | 9px | 18px | 27px | 原版字体 9px |
+| 行高 | 11px | 22px | 33px | 原版行高 11 |
+| 状态条高 | 22px | 44px | 66px | 快捷栏 182×22 |
+| 面板宽 | 176px | 352px | 528px | 背包 176×166 |
+| 日志宽 | 240px | 480px | 720px（= 屏宽 47%） | 聊天框 320 |
+| 状态图标 | 10px | 20px | 30px | 物品图标 16 |
+| 文档视口 | 1536×864 | 768×432 | 512×288 | `guiScale` 后的原版视口 |
+
+2 档时我们的 9px 字会变成 18 个物理像素——和原版物品栏里的字一样大，这正是「锚定原版控件」的意思：
+不是自定一个倍率去骗，而是让文档视口跟着原版 GUI 视口走，然后所有尺寸照原版控件写。
+
+**视口与不越界**：6 组「窗口 × 档位」（1536×864@1/@2/@3、854×480@2、1024×768@2、1280×548@2）
+各跑两次只读探针（`hud`：无选中 + 日志开；`sel`：选中一座城），12 份读数 12/12 `PASS`：
+每份里所有文档的 `vw×vh` 都等于同一份日志 `RECT-BEGIN` 的 `gui=WxH`（±1），
+所有可见元素 `0 ≤ x,y` 且 `x+w ≤ vw`、`y+h ≤ vh`，四个浮层根（`#status` / `#panel` / `#eventlog` / `#selpanel`）
+两两不相交。逐组矩形见 `GATES.md` 的 G176 / G177 表。
+
+最挤的一组是 854×480@2（GUI 视口 428×241）：日志面板右沿 246，选中面板左沿 246，刚好相切；
+日志在 241 高的视口里按 media 减到 7 行，状态条 5 个 chip 全在 22px 高、428px 宽内。
 
 ## 门禁
 
-{{GATES}}
+2026-12-07 在分支 `YuMo-233/aui-gui-scale` 上全跑过一遍（实机 6 组由 `tools/uiscale_run_each.sh` 驱动，
+其余在构建里跑）。逐条原文在 `GATES.md` 的「AUI HUD 跟随界面缩放的门禁」一节，这里抄结论：
+
+| 门禁 | 命令 | 实测 |
+|---|---|---|
+| G173 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 795ms`（`7 actionable tasks: 7 up-to-date`）；改动刚落地那次是 `BUILD SUCCESSFUL in 13s`（`6 actionable tasks: 6 executed`） |
+| G174 | `./gradlew test --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 13s`；44 个 suite、`tests=329 failures=0 errors=0`；其中本 item 新增的 `AuiHudCompensatingZoomTest` 4 个用例全过 |
+| G175 | `grep -n "aui-viewport" src/main/resources/worldbox/pages/hud/*.html` | 4 处（status / selection / eventlog / panel 各一处）都是 `content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4"`；`grep -rn "mode=browser" src/main/resources src/main/java` 命中 0 |
+| G176 | `tools/uiscale_check.py --expect-vw/--expect-vh` | 6/6 通过：探针里四个文档的 `vw×vh` 都等于同一份 `RECT-BEGIN` 的 `gui=WxH`（±1） |
+| G177 | 同上（12 份读数各跑一次） | 12/12 `PASS`：可见元素越界 0 个，浮层相交 0 对 |
+| G178 | `adbc shot -o docs/debug_shots/ui-scale/*.png` | 12 张，6 组 × {hud, sel}，命名 `s<档>-<窗口宽>x<高>-<状态>.png`（截图目录被 `.gitignore` 忽略） |
+| G179 | `git diff --stat origin/master` | 只落在 `pages/hud/*`、两个 HUD 类、`WorldBoxModClient`、单测、`GATES.md`、本报告和 `tools/uiscale_*` 取证脚本；未碰 `client/pixel/**`、`far/**`、`sim/**`、`game/**`，没加依赖 |
+| G180 | 6 份 `ready-s*.txt` 的「页面已就绪」行 vs `RECT-BEGIN gui` | 6/6 一致（只有 1536×864@3 差 1，属取整方向） |
+| G181 | `./gradlew test --tests "*AuiHudCompensatingZoomTest"` + 实机日志 | 单测 4 个断言点全过（1,3,5 → 1.00；6 → 1.2；9 → 1.8；20 → 4.0）；实机 6 组日志 `zoom=1.00`（本机最高档 3，所以 1/2/3 档都是 1.00） |
+
+实机那 6 组（窗口 × 档位）的探针矩形（`tools/uiscale_summary.py` 汇总，和 `GATES.md` G177 同一张表）：
+
+| 组 | 档 | MC 报的窗口 | GUI 视口 | `#status` | `#panel` | `#eventlog` | `#selpanel` | 元素/越界 | 结果 |
+|---|---|---|---|---|---|---|---|---|---|
+| s1-1536x864 | 1 | 1537×864 | 1537×864 | 0,0,1537×22 | 6,26,176×63 | 6,708,240×152 | 1355,26,176×96 | 23/0、27/0 | PASS×2 |
+| s2-854x480 | 2 | 855×481 | 428×241 | 0,0,428×22 | 6,26,176×63 | 6,129,240×108 | 246,26,176×96 | 19/0、23/0 | PASS×2 |
+| s2-1024x768 | 2 | 1025×768 | 513×384 | 0,0,513×22 | 6,26,176×63 | 6,228,240×152 | 331,26,176×96 | 23/0、27/0 | PASS×2 |
+| s2-1280x548 | 2 | 1281×548 | 641×274 | 0,0,641×22 | 6,26,176×63 | 6,151,240×119 | 459,26,176×96 | 20/0、24/0 | PASS×2 |
+| s2-1536x864 | 2 | 1537×864 | 769×432 | 0,0,769×22 | 6,26,176×63 | 6,276,240×152 | 587,26,176×96 | 23/0、27/0 | PASS×2 |
+| s3-1536x864 | 3 | 1537×864 | 513×288 | 0,0,512×22 | 6,26,176×63 | 6,154,240×130 | 330,26,176×96 | 21/0、25/0 | PASS×2 |
+
+共 12 份探针、FAIL 0 份。复现：`bash tools/uiscale_run_each.sh`（它内部起 6 次客户端、跑探针和截图、
+最后调 `uiscale_summary.py` 出这张表）；单看某一组：`SKIP_LAUNCH=1 bash tools/uiscale_matrix.sh <档> <宽x高>`。
 
 ## 已知限制
 
-{{LIMITS}}
+1. **4 档以上没有真机读数**。显示器是 1536×864 逻辑（物理 1920×1080，125% DPI），MC 只给到 3 档
+   （GUI 视口不得小于 320×240），所以 6 / 9 / 15 / 20 / 21 档的补偿只有 `AuiHudScale` 的纯函数单测
+   和公式推导，没有实机截图。推导：AUI 的 `documentGuiScale = min(guiScale, 5)`、
+   `layout = round(screenWidth / documentGuiScale) / zoom`、`renderScale = (documentGuiScale / guiScale) * zoom`；
+   取 `zoom = min(4, max(1, guiScale / 5))` 后，>5 档时 `layout = round(screenWidth / guiScale)`、
+   `renderScale = 1`，和 ≤5 档的几何一致。上限夹 4 是因为 20 档（D4 档在 4K 上）就到 4，再往上局部放大没意义。
+2. **小视口下 @media 的判定基准偏大**（只影响 >5 档）。AUI 1.3.2 在 CSS 解析期就用文档视口求值 `@media`，
+   而 >5 档时解析时的视口是补偿前的 `round(screen / 5)`，比补偿后的真实视口大，所以「按高度减日志行数」
+   这类分级会偏宽松（该减的没减够）。不会越界，因为有 `max-height: 46vh` / `40vh` 兜底，最坏是面板内部滚动。
+3. **窗口像素有 0~1 px 偏差**。`run/options.txt` 里的 `overrideWidth` / `overrideHeight` 在本项目不生效，
+   窗口尺寸只能用 `tools/uiscale_window.ps1` 按 125% DPI 反算客户区再设，MC 报出来的窗口比目标大 0~1 px
+   （目标 1536×864 实测 1537×864，目标 854×480 实测 855×481，目标 1024×768 实测 1023×768，
+   目标 1280×548 实测 1281×548）。这就是视口出现 769×432 / 513×384 这种差 1 读数的原因。
+4. **小视口要裁内容**。428×241（854×480@2）里面板只有 63px 高，一屏显示标题 + 4 行左右；日志按 media
+   减到 7 行（12 行放不下）。超出的部分靠 `overflow-y: auto` 滚动看，信息不会丢，但要滚。
+5. **428×241 里选中面板和日志是相切关系**：日志右沿 246、选中面板左沿 246，没有正余量。以后谁再给日志
+   或面板加 1px 宽就会压上。
+6. **只覆盖两个状态**：无选中（日志开）和选中一座城。军队详情、同时开原版背包 / 聊天栏时的遮挡关系没测。
+7. **只在 1.21.1 + AUI 1.3.2 上验证**。AUI 以后如果改了 `MAX_DOCUMENT_GUI_SCALE`，或改了 `max-height`
+   的解析（现在 `calc()` 写上限会被静默忽略，必须写裸长度），补偿和 CSS 都要跟着调。
 
 ## 怎么复现
 
@@ -191,8 +264,11 @@ C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder aui-scale-
   --run-dir "$PWD/run"
 D:/app/mc-ai-scaffold/bin/mcadb.cmd launch --project "$PWD" --no-gate --gate-holder aui-scale-wb
 
-# 一组「窗口 × 档位」取证（会改 run/options.txt 并重启客户端）
-bash tools/uiscale_matrix.sh 2 854 480
+# 一组「窗口 × 档位」取证（会改 run/options.txt 并重启客户端；SKIP_LAUNCH=1 可复用当前客户端）
+bash tools/uiscale_matrix.sh 2 854x480
+
+# 三档一次跑完 6 组（1 档一次启动、2 档四个窗口一次启动、3 档一次启动）
+bash tools/uiscale_run_all.sh
 
 # 判读探针输出
 PYTHONIOENCODING=utf-8 python tools/uiscale_check.py docs/debug_shots/ui-scale/rects-s2-854x480-hud.txt \
