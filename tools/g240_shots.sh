@@ -5,16 +5,22 @@
 #   * 透视段（_q-*）：相机 (560,120,560) 瞄准 (540,86,730) → 诊断报「牌子 7 → 候选 3 → 本帧画 3」，
 #     画面里有两块牌 (278,244,222,56) 和 (407,137,209,65)，后者是选中牌。
 #   * 正交段（_o-*）：相机 (520,190,730) 俯视 + /worldbox view force overview，
-#     画面里有军牌胶囊 (218,328,202,55) 与两块城牌 (171,111,185,50)/(444,110,185,51)，
-#     并且同一张图里带「视角被强制：OVERVIEW」提示行（SandboxHud#renderForcedBanner，
-#     只在 ViewState.forced() != null 时画）——这就是 G240 的整数基准。
+#     画面里有军牌胶囊 (218,328,202,55) 与两块城牌 (171,111,185,50)/(444,110,185,51)。
 #   * 远景段（05-far-sprites）：相机 (520,400,730) 瞄准 (520,60,730)，G244 量像素块。
 #
 # 出图用 labels on/off 各拍一张，差集就是牌子屏幕矩形（tools/g240_plate_boxes.py），
 # G240 量文字密度、G241 量外框、G243 数金圈都不靠肉眼。
 #
-# 注意：/worldbox view 是客户端命令树（ViewCommands），必须用 client.command；
-# /worldbox ui 走服务端树，用 mc.runCommand。发反了会 10 秒超时。
+# 命令树（发歪就静默失效，脚本会硬失败）：
+#   * /worldbox view … 是**客户端**命令树（ViewCommands，注册在 RegisterClientCommandsEvent），
+#     必须走 client.command。走服务端树时 Brigadier 照样报成功（服务端树里 worldbox 下没有 view
+#     子节点时是 Unknown，但有些构建里服务端也会接住），结果是 ViewState.forced() 一直是 null、
+#     「视角被强制」横幅不画、正交投影也不切 —— G240 的整数基准就没了。
+#     所以 ccmd_checked 只认 JSON 里的 executed:"client"，连试 3 次还不对就 exit 2。
+#   * /worldbox ui … 走**服务端**树，用 mc.runCommand。
+#   * 生效证据不看聊天栏（措辞各版本不一样），改看 run/logs/latest.log 里 ViewCommands.info()
+#     的 LOGGER.info 行：force=… 与「投影 ORTHO weight=1.00 …」（ASCII，可直接 grep）。
+#     注意 latest.log 是 GBK，所以断言只用 ASCII 子串。
 # 用法：bash tools/g240_shots.sh [serial]，输出 docs/debug_shots/nameplate-hd/
 set -eu
 ROOT="C:/Users/Administrator/orca/workspaces/小游戏mod/geoduck"
@@ -22,13 +28,57 @@ M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
 S="${1:-${MCADB_SERIAL:-Dev}}"
 OUT="$ROOT/docs/debug_shots/nameplate-hd"
 TMP="$ROOT/.tmp-hd"
+LOG="$ROOT/run/logs/latest.log"
 mkdir -p "$OUT" "$TMP"
 
-ccmd() { "$M" -s "$S" call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1; }
 scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1; }
 shot() { "$M" -s "$S" shot -o "$1" >/dev/null 2>&1; }
 
+# 客户端命令树：拿 JSON，断言 executed=="client"，重试 3 次，全错就硬退出（宁可停拍不拍错证）
+ccmd_checked() {
+  local cmd="$1" out exec i
+  for i in 1 2 3; do
+    out=$("$M" -s "$S" call client.command "{\"command\":\"$cmd\"}" 2>/dev/null || true)
+    exec=$(printf '%s' "$out" | python -c 'import sys,json
+try:
+    d=json.load(sys.stdin); print(d.get("executed",""))
+except Exception:
+    print("")' 2>/dev/null || true)
+    if [ "$exec" = "client" ]; then echo "  [ok] $cmd  → executed=client"; return 0; fi
+    echo "  [warn] $cmd 第 $i 次没走客户端树（executed=$exec）"
+    sleep 1
+  done
+  echo "  [FATAL] $cmd 3 次都没落到客户端命令树（ViewCommands）；ViewState.forced() 不会变、横幅不画" >&2
+  echo "          最后一次返回：$out" >&2
+  exit 2
+}
+
+# latest.log 里 ViewCommands.info() 打的两行：force=… 与「投影 … weight=1.00」
+log_mark() { wc -l < "$LOG" | tr -d ' '; }
+log_assert() { # 参数：ASCII 子串  说明
+  local pat="$1" desc="$2" mark="$3"
+  sleep 1
+  if tail -n +"$(($mark + 1))" "$LOG" | grep -a -q "$pat"; then
+    echo "  [ok] 日志里出现 $pat（$desc）"
+  else
+    echo "  [FATAL] 日志里没出现 $pat（$desc）" >&2
+    exit 3
+  fi
+}
+
+# 横幅是 G240 的整数倍基准：拍完必须能定位出来，定位不出就说明 force 没生效，硬退出
+verify_banner() { # 参数：截图  牌矩形文件
+  local shot="$1" boxes="$2"
+  python "$ROOT/tools/g240_banner.py" --shot "$shot" --gui-scale "$GSCALE" --plates "$boxes" \
+    --json "$TMP/banner.json" --crop-out "$TMP/_banner-crop.png" >/dev/null
+  echo "  [ok] 横幅已定位：$TMP/banner.json"
+  python "$ROOT/tools/g240_banner.py" --shot "$shot" --gui-scale "$GSCALE" --plates "$boxes" | grep -a 汉字基准框
+}
+
 echo "== 冻结世界 =="
+GSCALE=$(grep -a "^guiScale:" "$ROOT/run/options.txt" | cut -d: -f2 | tr -d ' ')
+GSCALE="${GSCALE:-2}"
+echo "  GUI 缩放 $GSCALE（G240 的字号 = 该值的整数倍，写在 GATES.md）"
 scmd "/gamemode spectator"
 scmd "/gamerule doDaylightCycle false"
 scmd "/gamerule doWeatherCycle false"
@@ -46,16 +96,22 @@ aim 560 120 560 540 86 730
 sleep 2
 scmd "/worldbox ui select none"; sleep 1
 scmd "/worldbox ui labels off"; sleep 1
-shot "$TMP/_q-off.png"
 shot "$OUT/_q-off.png"
+shot "$TMP/_q-off.png"
 scmd "/worldbox ui labels on"; sleep 1
 shot "$OUT/_q-on.png"
 shot "$TMP/_q-on.png"
+cp "$OUT/_q-on.png" "$OUT/01-perspective.png"
 echo "-- _q 差集（牌子矩形） --"
 python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_q-off.png" "$TMP/_q-on.png"
 
-echo "== _o 正交名牌 + 提示行 =="
-ccmd "/worldbox view force overview"; sleep 2
+echo "== _o 正交名牌 + 提示行（G240 的整数基准必须在这里） =="
+MARK=$(log_mark)
+ccmd_checked "/worldbox view force overview"
+sleep 2   # force 里写的是「下一次渲染帧开始 300 ms 渐变」
+ccmd_checked "/worldbox view info"
+log_assert "force=overview" "force 生效" "$MARK"
+log_assert "ORTHO weight=1.00" "投影已切到 ORTHO" "$MARK"
 aim 520 190 730 520 86 730
 sleep 2
 scmd "/worldbox ui labels off"; sleep 1
@@ -64,28 +120,37 @@ shot "$TMP/_o-off.png"
 scmd "/worldbox ui labels on"; sleep 1
 shot "$OUT/_o-on.png"
 shot "$TMP/_o-on.png"
+cp "$OUT/_o-on.png" "$OUT/02-ortho.png"
 echo "-- _o 差集（牌子矩形） --"
-python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_o-off.png" "$TMP/_o-on.png"
-# 提示行基准（G240 的整数倍对照）：同图里的「视角被强制」横幅
-shot "$OUT/02-ortho.png"
+python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_o-off.png" "$TMP/_o-on.png" | tee "$TMP/o_boxes.txt"
+# 提示行基准：横幅汉字自己（G240 --ref-region）。横幅框若落在任何牌框上说明切段错了，脚本会失败
+verify_banner "$OUT/02-ortho.png" "$TMP/o_boxes.txt"
+MARK2=$(log_mark)
+ccmd_checked "/worldbox view info"
+log_assert "ORTHO weight=1.00" "拍 02-ortho 时确实是正交段" "$MARK2"
 
 echo "== _s 选中态（金圈随选中走） =="
 aim 560 120 560 540 86 730
 scmd '/worldbox ui select "army:1"'; sleep 1
 shot "$OUT/_s-army.png"
+cp "$OUT/_s-army.png" "$OUT/03-select-army.png"
 scmd '/worldbox ui select "city:1"'; sleep 1
 shot "$OUT/_s-city.png"
+cp "$OUT/_s-city.png" "$OUT/04-select-city.png"
 scmd "/worldbox ui select none"; sleep 1
 shot "$OUT/_s-none.png"
 
 echo "== 05 远景精灵（G244：像素层不被牵连） =="
 aim 520 400 730 520 60 730
 shot "$OUT/05-far-sprites.png"
+cp "$OUT/05-far-sprites.png" "$OUT/05-far.png"
 sleep 1
 shot "$OUT/_05-far-sprites-again.png"
 
 echo "== 收尾：恢复 auto，回安全机位 =="
-ccmd "/worldbox view force auto"
+MARK=$(log_mark)
+ccmd_checked "/worldbox view force auto"
+log_assert "force=auto" "恢复自动投影" "$MARK"
 scmd "/worldbox ui labels on"
 echo "== 文件 =="
 ls -la "$OUT" | grep -a png
