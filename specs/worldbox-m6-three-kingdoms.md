@@ -123,7 +123,7 @@ SimStateRecord currentState();
 ## 七、交付
 
 - 分支 `YuMo/sanddab-m6-setup` 自己提交，**不开 PR**（无远程），不合 master，我合并。
-- 写 `REPORT-m6.md`：做了什么、契约加了哪几个方法、门禁实测原文、没做到的（如实写）、下一步建议。
+- 写 `docs/reports/m6-three-kingdoms.md`：做了什么、契约加了哪几个方法、门禁实测原文、没做到的（如实写）、下一步建议。
 - 交活时报「门禁命令 + 实测输出 + commit id」。
 - **别再把几十张截图 Read 回看**（会话上下文 32MB 会被撑爆）：截图存盘，看图归我。最终回复只许纯文字。
 

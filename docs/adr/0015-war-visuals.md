@@ -14,7 +14,7 @@
 - 行军在快照里就只是 `ArmyInfo(..., targetCityId, marching)`，客户端拿它画了旗帜，没有路线。
 - 快照 `net/SimSnapshot.java`（VERSION 5）有 `PolityInfo/CityInfo/ArmyInfo/EventInfo`，有 `WAR_DECLARED` / `WAR_ENDED` 事件，但**没有「当前哪两个王国在打」这份关系表**。
 
-原版参照（`docs/reports/worldbox-visuals-research.md`）：世界盒子原版**没有浮动战斗图标**，战场痕迹只有地上血色斑点（会淡）、城破火焰、烧黑树与骷髅；原版也没有行军虚线（兵是真人一步步走过去的）。所以血迹和火焰是「照原版」，红线与虚线是我们自己加的、原版没有的东西。
+原版参照（`docs/reports/visuals-research.md`）：世界盒子原版**没有浮动战斗图标**，战场痕迹只有地上血色斑点（会淡）、城破火焰、烧黑树与骷髅；原版也没有行军虚线（兵是真人一步步走过去的）。所以血迹和火焰是「照原版」，红线与虚线是我们自己加的、原版没有的东西。
 
 ## 决定
 

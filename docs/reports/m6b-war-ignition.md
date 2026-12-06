@@ -28,7 +28,7 @@
 | `src/main/java/com/yumo233/worldbox/gametest/M6GameTest.java` | M6-4 / M6-6 不再写死 60/61，改为读 `setupThreePopulations(THREE_SEED)` 的实际值；新增 `m6b_war_breaks_out_in_real_world` GameTest |
 | `src/test/java/com/yumo233/worldbox/sim/WarIgnitionTest.java` | 新增纯 JUnit 门禁 M6b-1..4 + 三城人口约束（1000 个种子） |
 | `GATES.md` | 追加 M6b 门禁段 |
-| `docs/adr/0011-war-ignition.md` | 新增 ADR（工单写 0009，但 `0009-view-state-machine.md` 与 `0010-pixel-sprites...` 已存在，顺延为 0011） |
+| `docs/adr/0020-war-ignition.md` | 新增 ADR（工单写 0009，但 `0009-view-state-machine.md` 与 `0010-pixel-sprites...` 已存在，顺延为 0011） |
 
 ## 实测数据
 
@@ -62,7 +62,7 @@
 
 ## 说明与取舍
 
-- **为什么不选无条件互殴**：会废掉「接壤 + 兵力差」两条 AI 判断，隔着小半个地图也宣战，玩家看不到铺城过程；详见 `docs/adr/0011-war-ignition.md`。
+- **为什么不选无条件互殴**：会废掉「接壤 + 兵力差」两条 AI 判断，隔着小半个地图也宣战，玩家看不到铺城过程；详见 `docs/adr/0020-war-ignition.md`。
 - **1.4 怎么来的**：三城驻军 5 / 12 / 19；1.4 让中等国对最弱也够格（12 ≥ 5 × 1.4 = 7），2.0 时只有最强打最弱够格。再低（1.2）几乎接壤就开战，失去「强国欺负弱国」的选择性。
 - **58 / 124 / 191**：几何级差，抖 ±8 后最弱 50 正好 tier2 下限、最强 199 正好不到 tier3，三城都是 tier2；驻军 5 / 12 / 19 至少差 2 兵，没有「人不一样兵一样」的假不等。
 - **只抽两种排列**：实测「弱中强」排列（弱国占 1 号落点、强国占 2 号落点）300 天一次都不打；另外两种 200 个种子全部打起来。
@@ -74,6 +74,6 @@
 - [x] `./gradlew build` BUILD SUCCESSFUL
 - [x] `./gradlew test --rerun-tasks` 全绿（151 条，含 M6b）
 - [x] `./gradlew runGameTestServer` 512 与 1024 两档都绿（各 32 条）
-- [x] `REPORT-m6b.md`（本文件）
-- [x] `docs/adr/0011-war-ignition.md`
+- [x] `docs/reports/m6b-war-ignition.md`（本文件）
+- [x] `docs/adr/0020-war-ignition.md`
 - [x] 分支 `YuMo-233/war-ignition`，提交后再自测并报

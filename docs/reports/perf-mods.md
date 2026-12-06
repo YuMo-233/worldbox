@@ -345,7 +345,7 @@ HTTP 200
 14. **退出重进 / 反复启动**。没做「装模组情况下连开连关 10 次」的稳定性回归。
     中途还遇到一次 Gradle daemon 被别人的 `--stop` 干掉，说明这类共享资源问题不在模组本身，但也没系统测。
 15. **沙盘尺寸 2048 及其他 `-Dsandbox.size` 值**。本次只在默认 1024 下跑了两档。
-    2048 在纯净档有历史记录（`REPORT-mesh.md`），**性能档下的 2048 没跑过**。
+    2048 在纯净档有历史记录（`docs/reports/far-mesh-v1.md`），**性能档下的 2048 没跑过**。
 
 ## 复现命令
 
@@ -391,7 +391,7 @@ curl -s --ssl-no-revoke -o shot.png http://127.0.0.1:25606/api/screen/shot
 | `gradle.properties` | 末尾三条版本号 `perf_sodium_version` / `perf_ferritecore_version` / `perf_c2me_version`，附 Modrinth 取版本接口注释 |
 | `.gitignore` | 加 `.tmp-perf/`（`docs/debug_shots/` 本来就有） |
 | `GATES.md` | 新增「开发性能模组档（P1–P5）」一节：三道模组版本、P1–P5 表格与实测数字、8 条 GameTest 并列表、DFC 差异与隔离实验、客户端门禁怎么跑、复跑命令 |
-| `REPORT-perfmods.md` | 本文件 |
+| `docs/reports/perf-mods.md` | 本文件 |
 
 没动：`src/`、`docs/adr/`、`CONTEXT.md`、`docs/debug_md/`、`build.gradle` 顶部 forgecdn 重定向块、
 `implementation "com.yumo233:yumoai:1.0.2"` 那一行。

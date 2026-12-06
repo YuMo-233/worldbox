@@ -201,7 +201,7 @@ git diff --stat
 - `src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）
 - `src/main/java/com/yumo233/worldbox/gametest/AllianceBonusCombatGameTest.java`（新增）
 - `GATES.md`
-- `docs/reports/worldbox-alliance-bonus-combat-report.md`（本文件）
+- `docs/reports/alliance-bonus-combat.md`（本文件）
 
 没有碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
 

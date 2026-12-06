@@ -11,7 +11,7 @@ package com.yumo233.worldbox.sim;
  * <p><b>本模拟无兵力上限与塔，这两项 N/A</b>：{@code maxWarriors} / {@code towerLimit} 只作为原版
  * 数据保留在结构里供指令展示，不参与本模拟的任何战斗或建城逻辑，也没有为它们硬造字段或接口。</p>
  *
- * <p>字段含义照抄原版 WorldBox 的联盟等级收益（见 {@code docs/reports/worldbox-diplomacy-research.md} §3）：</p>
+ * <p>字段含义照抄原版 WorldBox 的联盟等级收益（见 {@code docs/reports/diplomacy-research.md} §3）：</p>
  * <ul>
  *   <li>1 级：{@code maxWarriors +5}（兵力上限 +5，本模拟 N/A）</li>
  *   <li>2 级：{@code towerLimit +1}（塔上限 +1，本模拟 N/A）</li>

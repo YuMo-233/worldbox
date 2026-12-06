@@ -7,7 +7,7 @@ import com.yumo233.worldbox.far.FarGeometry;
 
 /**
  * 城市竖直光束（原版远景「一眼数出有几座城」的主要手段，见
- * {@code docs/reports/worldbox-visuals-research.md} §7 P1-1）。
+ * {@code docs/reports/visuals-research.md} §7 P1-1）。
  *
  * <p>几何极简：每座城一条竖直四边形，从城地面顶到 {@link #BEAM_HEIGHT_BLOCKS} 格高，
  * 水平方向沿相机右矢量展开，宽度 = 「屏幕像素宽 × 每像素多少格」。像素宽跟屏幕投影走，

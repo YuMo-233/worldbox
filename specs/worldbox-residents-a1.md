@@ -1,7 +1,7 @@
 # 工单 · 居民个体化 A1：名册是真相
 
 - 单号：Item 110（分期 A1）
-- 设计依据：`docs/adr/0018-resident-individuals.md`、调研 `docs/reports/worldbox-units-research.md`
+- 设计依据：`docs/adr/0018-resident-individuals.md`、调研 `docs/reports/units-research.md`
 - 起点：`origin/master`（含 `8dec30b 合并单位实现调研`）
 - 分支：`YuMo/residents-a1`，不开 PR，做完推到 origin 并报分支名
 - 工作区：新开
@@ -63,7 +63,7 @@
 
 - `CONTEXT.md` 加词条 **名册**（一座城当前活着的居民的清单；人口是它的长度；_Avoid_: 人口表、列表）。
 - `docs/adr/0002-one-world-two-look.md` 里「个体全无」改成「无模拟个体；可有表现层纸片」——**只改这一句**，别动别的。
-- `docs/adr/0008-population-capacity.md` 开头加一行注记：人口自 ADR 0018 起是名册长度，本节公式不变。
+- `docs/adr/0019-population-capacity.md` 开头加一行注记：人口自 ADR 0018 起是名册长度，本节公式不变。
 - 报告 `docs/reports/item110-residents-a1.md`：改了什么、不变量怎么保证、门禁读数（真实命令输出，不许编）。
 
 ## 七、门禁（GATES.md 新节，前缀 `G200`，编号 G200-1 ~ G200-8）

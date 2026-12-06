@@ -122,7 +122,7 @@
   CWD: .
   断言内容：接入像素风之后没有任何一条既有链路退化——编译/打包、数据生成、jar 里不嵌第三方 jar、
   元数据里的 modId 不变。
-  实测：见 `REPORT-ink-look.md` 的「G17」。`META-INF/jarjar/` 0 条、`neoforge.mods.toml` 第 24 行
+  实测：见 `docs/reports/sandbox-ink-look.md` 的「G17」。`META-INF/jarjar/` 0 条、`neoforge.mods.toml` 第 24 行
   `modId="worldbox"`，jar 里多出来的只有 `assets/worldbox/palette/sandbox.json` 和
   `assets/worldbox/shaders/core/sandbox_post.{json,vsh,fsh}` 四个自家资源。
 
@@ -234,7 +234,7 @@
   EXPECT: 八条 `PASSED`：`determinism` `growth` `famine` `colonize` `warAndBattle` `stability` `perf` `marchSpeed`，
   收尾 "BUILD SUCCESSFUL"
   CWD: .
-  实测（2026-12-04 12:20）：8/8 PASSED，0.457 s（输出原文见 `REPORT-m2.md` §3）。
+  实测（2026-12-04 12:20）：8/8 PASSED，0.457 s（输出原文见 `docs/reports/m2-sim-core.md` §3）。
   只跑这一组：`./gradlew test --tests "*SandboxSimTest*"`。
 
 - [x] M2-4: `tick()` 性能 < 2ms（64 城 8 军队）
@@ -269,9 +269,9 @@
   `[worldbox] sim battle: 战斗 国1 打 国2 @612,512 攻损8 守损2 城守住`（第 125 天接敌，落在 50 tick 内）；
   第二次 `city list` 41 行。`#1 云起城` 人口 80 → 159、粮 1676 → 3362、兵 8 → 15，
   一批城从 `等级1 墙0` 升到 `等级2 墙1`。
-  两次列表原文见 `REPORT-m2.md` §2.4；截图 `docs/debug_shots/m2b_after_100.png` / `m2b_after_attack.png`。
+  两次列表原文见 `docs/reports/m2-sim-core.md` §2.4；截图 `docs/debug_shots/m2b_after_100.png` / `m2b_after_attack.png`。
   另发 `sim march`（回 4 格/天）→ `sim march 8` → `sim info`（回 行军8格/天），指令能查能设。
-  上一版 2026-12-04 12:01 那次临时把 `settleMinDistance` 设成 20 的记录，保留在 `REPORT-m2.md` §2.1–§2.3。
+  上一版 2026-12-04 12:01 那次临时把 `settleMinDistance` 设成 20 的记录，保留在 `docs/reports/m2-sim-core.md` §2.1–§2.3。
 
 - [x] M2-7: 七条不变量在测试里全断言过
   CHECK: ./gradlew test --tests "*stability*" --console=plain
@@ -333,7 +333,7 @@
     `棋盘512×512 tier4 城#5 规划63789格：预算 8 ms/tick，49 tick 铺完（落笔52779格、失败0格，有货 32 tick、空转 17 tick，平均1649格/有货 tick），单 tick 最多铺3319格，最慢一帧 11.1894 ms（11189400 ns），最慢铺方块帧 11.1894 ms，最慢重规划 51.7292 ms，超预算 29 tick，开铺时世界里本来就对 11369 格，最慢泵区块 22.9321 ms，总耗时 458.5639 ms`
     `城#5 收工对账：规划 63789 格 = 已铺 63428 格 + 失败 0 格 + 让给别的城 380 格`
     `========= 15 GAME TESTS COMPLETE IN 35.18 s ======================` + `All 15 required tests passed :)`
-    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `REPORT-m3.md` §7。）
+    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `docs/reports/m3-city-builder.md` §7。）
   **结论**：tier4 大城（6.4~7.0 万格布局、实写 5.3~5.9 万格）**40~52 tick 铺完**（四轮实测：40 / 45 / 49 / 52），
   满预算的 tick 写 1650~1950 格；**最慢一帧 8.56~23.11 ms**（同一批四轮分别为 9.54 / 8.56 / 11.19 / 23.11 ms），
   改造前同一座城最慢 781.73 ms，压到 1/34~1/90。
@@ -783,7 +783,7 @@ M1 地形（`./gradlew runGameTestServer`，GameTestServer 固定种子、`sandb
 - 高度图 vs 真方块 12 点最大差 1 格
 - 颜色族 `{SAND=52460, GRASS=447178, FOREST=328474, ROCK=16000, WATER=64445}`，黑虚空占 11.0%
 
-`-Dsandbox.size=2048` 也跑了一遍（见 `REPORT-mesh.md`）：16384 个区块、64 个远端区域、
+`-Dsandbox.size=2048` 也跑了一遍（见 `docs/reports/far-mesh-v1.md`）：16384 个区块、64 个远端区域、
 4461636 四边形，同样 8 条全绿；跑完配置仍是默认 1024。
 
 「整块强制加载」已按 ADR 0002 取消：沙盘区块按需加载，代码里不碰 `setChunkForced`、不预热。
@@ -1621,7 +1621,7 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   人口：单调增，但第 1154 天单城 `430562 ~ 7562068`、98 城合计 `198570061` —— 这是既有 sim 的粮-人正反馈
   （`SandboxSim.updateCityDaily`：`food > 0` 时 `population += ceil(population * GROWTH_RATE(0.01) * happiness/100)`，
   没有承载上限），`60 × 1.01^1154 ≈ 6.2M` 与实测吻合；M6 按约束不动 sim 数学，所以这条按「观测到的既有行为」记，
-  修法留给后续工单（见 `REPORT-m6.md` 的后续建议）。
+  修法留给后续工单（见 `docs/reports/m6-three-kingdoms.md` 的后续建议）。
   另：全程 `军0支` —— 这版 sim 从没触发过出兵，同样是既有行为，不是 M6 引入。
   踩过的坑：2G 堆跑同样十分钟，客户端**没崩但日志有 6 条 `OutOfMemoryError`**
   （`Exception in thread "worldbox_sandbox - Light" java.lang.OutOfMemoryError: Java heap space` @
@@ -1636,7 +1636,7 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
 > 纯指数增长，粮产 1.0/人/天、耗 0.8/人/天且 `foodYield` 恒 1.0 → 净结余恒正、`city.food` 无上限，
 > 人口也没有承载上限。
 >
-> 改法（决策见 `docs/adr/0008-population-capacity.md`）：
+> 改法（决策见 `docs/adr/0019-population-capacity.md`）：
 > `SimRules` 新增 `CAPACITY_BASE = 1200`、`CAPACITY_MIN = 200`、`FOOD_STORE_MAX_DAYS = 30`、
 > `OVERCAPACITY_SHRINK = 0.02` 与 `capacityFor(double yield)`（`round(1200×yield)` 后夹在 200..2400，
 > yield ≤ 0 / NaN 一律 200）；`updateCityDaily` 的增长乘 `room = 1 - population/capacity`（logistic），
@@ -2092,7 +2092,7 @@ build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
 = 80 格）投影到 48 px，画的时候用的却是城堡自己 **20 格**宽 → 阈值边界处 `48 × 20 / 80 = 12 px`，
 再远掉到 6~7 px。
 
-中途方向变了（主人拍板，依据 `docs/reports/worldbox-visuals-research.md` §1/§6/P0-1：
+中途方向变了（主人拍板，依据 `docs/reports/visuals-research.md` §1/§6/P0-1：
 15 张官方截图 + 236 帧视频主画面**零次**出现城图标，原版城市拉远就是房子变小、更远整片不画）：
 **不再画单一图标**，改成「一坨 3~5 栋现有房子精灵」。上一轮按「图标最小屏幕尺寸」写的
 `iconWorldBlocks` 实现（`3bc746f`）整段被 `7ce8ee7` 取代，`castle.png` 留在 jar 里但不再绘制
@@ -2488,7 +2488,7 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   CWD: .
   实测（2026-12-06）：`beamDefaultsToOnAndTextReadsBack`、`beamCanBeTurnedOffAndBackOn` 全绿；`SandboxUiCommands` 里 `beam on|off` 挂在 `territory` 节点下，回执「城市光束：on|off」并打日志，`status()` 多了 `beam=%s`。
 - [x] G110: 正交 + 近景混合序列真机 10 张截图
-  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item-territory-display.md` 的截图清单）
+  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item86-territory-display.md` 的截图清单）
   EXPECT: 存 `docs/debug_shots/territory/` 十张图：正交俯瞰 / 正透视近景 / 正透视远景 / 城多 40 座 / 光束淡入边界 / beam off 对照 / 沙盘内 / 沙盘外 / 极端种子 / resize 窗口
   CWD: .
   实测（2026-12-06 第一期）：10 张已存盘，光束开/关对照帧差分 25924 px 集中在竖直列。
@@ -2763,7 +2763,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   CHECK: git status --short && git diff --stat
   EXPECT: 只含 `sim/`、`src/test/java/com/yumo233/worldbox/sim/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、`docs/reports/`
   CWD: .
-  实测（2026-12-06）：改动为 `sim/SimRules.java`、`sim/AllianceBonuses.java`、`sim/SandboxSim.java`、`src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）、`gametest/AllianceBonusCombatGameTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-alliance-bonus-combat-report.md`；未碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
+  实测（2026-12-06）：改动为 `sim/SimRules.java`、`sim/AllianceBonuses.java`、`sim/SandboxSim.java`、`src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）、`gametest/AllianceBonusCombatGameTest.java`（新增）、`GATES.md`、`docs/reports/alliance-bonus-combat.md`；未碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
 
 ---
 
@@ -2818,7 +2818,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 > 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
 > 正交下 screenBox 用透视投影投四角不可信。根因是两把刀叠加（雾把整块牌混成雾色 +
 > 像素风合成把整屏深度写成 0.5 挡住远处的牌），已分别用关雾与显式 disableDepthTest 修掉；
-> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item-nameplate-readability.md 第四节。
+> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item91-nameplate.md 第四节。
 
 - [x] G120: 构建通过且 jar 里带 mixins
   CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
@@ -2940,7 +2940,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   CHECK: git diff --stat <基线>..HEAD（基线 `1d0a977`）
   EXPECT: 只含 `sim/`、`command/`、`net/SimStateRecord.java`、`src/test/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、报告文件
   CWD: .
-  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-city-policy-report.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
+  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/city-policy.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
 
 ---
 

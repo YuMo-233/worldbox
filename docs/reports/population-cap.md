@@ -80,7 +80,7 @@ long 中转 + int 夹紧。
 ### 4. 文档
 
 - `GATES.md` 新增 `## 人口承载门禁（G-POP-1 ~ G-POP-6，2026-12-05）`，每条都有判据、CHECK、EXPECT 和实测数字。
-- `docs/adr/0008-population-capacity.md`：为什么选 logistic + 承载上限而不是硬砍人口，以及
+- `docs/adr/0019-population-capacity.md`：为什么选 logistic + 承载上限而不是硬砍人口，以及
   1200 / 200 / 30 / 2% 四个数值的理由。
   **注意**：仓库里 `0008` 已被 `0008-ocean-and-lod-seam.md` 占用，本文件按工单指定文件名落盘，
   合入时请统一改号（例如 0011）。
