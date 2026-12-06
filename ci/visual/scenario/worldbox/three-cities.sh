@@ -66,6 +66,28 @@ check_in_sandbox() {
     esac
 }
 
+# 等名牌渲染稳定：客户端每 5 秒报一条「本帧画 N 块」，连续两次同一个 N>0 才算稳定。
+# llvmpipe 下区块/实体流式加载很慢，机位一挪就要几十秒才把牌子都画出来；
+# 不等就拍，会拍到「牌子只画了一半」的中间态（第五轮实测：差分量只有本机的 1/6，
+# 像素门禁因此判不出牌）。
+wait_plates_stable() {
+    local limit="${1:-180}" waited=0 log="${VB_RUN_LOG:-build/visual-client.log}" prev='' cur=''
+    [ -f "$log" ] || return 0
+    while [ "$waited" -lt "$limit" ]; do
+        cur=$(grep -a '名牌诊断' "$log" | tail -1 | sed -E 's/.*本帧画 ([0-9]+) 块.*/\1/')
+        case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
+        if [ "$cur" -gt 0 ] && [ "$cur" = "$prev" ]; then
+            echo "  名牌稳定：本帧画 $cur 块（等了 ${waited}s）"
+            return 0
+        fi
+        prev="$cur"
+        sleep 5
+        waited=$((waited + 5))
+    done
+    echo "  【警告】等了 ${limit}s 名牌仍未稳定（最后 本帧画 ${cur} 块）" >&2
+    return 1
+}
+
 echo "== 建世界（种子 $SEED，创造） =="
 # 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
@@ -105,7 +127,8 @@ check_in_sandbox
 
 echo "== 画面 01：透视（城牌 + 军牌同屏） =="
 tp "${PERSP[@]}"
-sleep 15          # llvmpipe 下区块生成 + 首帧都很慢，等足
+sleep 10          # llvmpipe 下区块生成 + 首帧都很慢，等足
+wait_plates_stable 180
 shot 01-city-and-army-perspective.png
 sleep 1
 srv '/worldbox ui labels off'
@@ -116,7 +139,8 @@ sleep 2
 
 echo "== 画面 02：正交俯瞰 =="
 tp "${ORTHO[@]}"
-sleep 18
+sleep 10
+wait_plates_stable 180
 shot 02-city-and-army-ortho.png
 sleep 1
 srv '/worldbox ui labels off'
@@ -128,6 +152,7 @@ sleep 2
 echo "== 画面 03 / 04：选中态 =="
 tp "${PERSP[@]}"
 sleep 10
+wait_plates_stable 120
 srv '/worldbox ui select "army:1"'
 sleep 2
 shot 03-army-selected.png
