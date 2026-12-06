@@ -24,6 +24,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.net.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
@@ -229,52 +230,74 @@ public class CityBuildGameTest {
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
 
-        ServerLevel overworld = server.overworld();
-        helper.assertTrue(overworld != null, "GameTestServer 没有主世界，无法验证「只动沙盘」");
-        int[][] mainPts = {{10, 10}, {200, 30}, {500, 400}, {60, 120}, {300, 300}, {30, 200},
-                {180, 90}, {256, 256}};
-        Map<Long, BlockState> mainBefore = new LinkedHashMap<>();
-        for (int[] p : mainPts) {
-            int y = overworld.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p[0], p[1]);
-            BlockPos pos = new BlockPos(p[0], y, p[1]);
-            mainBefore.put(pos.asLong(), overworld.getBlockState(pos));
-        }
-
-        int cityId = forceCity(server, params.centerBlockX() - cityOffset(params),
-                params.centerBlockZ() - cityOffset(params), 250);
-        CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
-        CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
-        CityBuilder.flush(server, 4096);
-
-        helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
-        int inWorld = 0;
-        for (Map.Entry<Long, BlockState> e : plan.blocks().entrySet()) {
-            if (!sandbox.getBlockState(BlockPos.of(e.getKey())).isAir()) {
-                inWorld++;
+        // 这个用例会往棋盘上真铺一座城，铺完必须自己收拾干净：以前的版本把城留在世界里，
+        // 靠 city_clear_restores_original_blocks 顺手擦；defaultBatch 里的用例顺序每次都不一样，
+        // 高度对拍用例（far_mesh_height_matches_terrain）一旦排在后头，就会在同一批坐标上
+        // 量到别人的城墙（512 档就是 (112,176) 那一格：高度图 70，维度里最高固体方块上方 66）。
+        //
+        // 收尾要还原两样东西，缺一不可：
+        // 1. 方块：CityBuilder 的账本记着每座城改过的格子和建城前的原始方块，clearAll 逐格写回；
+        // 2. 模拟层：城还留在 SandboxSim 里的话，建造器下一 tick 会按老布局把方块重新铺回来，
+        //    清方块等于白清。这里在铺城之前把模拟局面抄一份，收尾时整份退回去。
+        SandboxSim sim = SimHost.get(server);
+        SimStateRecord simBefore = sim.currentState();
+        try {
+            ServerLevel overworld = server.overworld();
+            helper.assertTrue(overworld != null, "GameTestServer 没有主世界，无法验证「只动沙盘」");
+            int[][] mainPts = {{10, 10}, {200, 30}, {500, 400}, {60, 120}, {300, 300}, {30, 200},
+                    {180, 90}, {256, 256}};
+            Map<Long, BlockState> mainBefore = new LinkedHashMap<>();
+            for (int[] p : mainPts) {
+                int y = overworld.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p[0], p[1]);
+                BlockPos pos = new BlockPos(p[0], y, p[1]);
+                mainBefore.put(pos.asLong(), overworld.getBlockState(pos));
             }
-        }
-        LOGGER.info("[worldbox-gametest] 棋盘{}² 沙盘城#{} 规划{}格，铺进世界{}格，本 tick 铺{}格",
-                params.size(), cityId, plan.blockCount(), inWorld, st.lastTickApplied());
-        helper.assertTrue(inWorld >= plan.blockCount() / 2,
-                "沙盘里没真正长出城：规划 " + plan.blockCount() + " 格，只有 " + inWorld + " 格非空");
-        helper.assertTrue(st.lastTickApplied() <= CityBuilder.MAX_BLOCKS_PER_TICK,
-                "单 tick 铺了 " + st.lastTickApplied() + " 格，超过 6000 上限");
 
-        StringBuilder mainDump = new StringBuilder();
-        for (Map.Entry<Long, BlockState> e : mainBefore.entrySet()) {
-            BlockPos pos = BlockPos.of(e.getKey());
-            BlockState now = overworld.getBlockState(pos);
-            helper.assertTrue(now.equals(e.getValue()),
-                    "主世界 " + pos + " 被城市建造器改动了：" + e.getValue() + " → " + now);
-            if (mainDump.length() > 0) {
-                mainDump.append("；");
+            int cityId = forceCity(server, params.centerBlockX() - cityOffset(params),
+                    params.centerBlockZ() - cityOffset(params), 250);
+            CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
+            CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
+            CityBuilder.flush(server, 4096);
+
+            helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
+            int inWorld = 0;
+            for (Map.Entry<Long, BlockState> e : plan.blocks().entrySet()) {
+                if (!sandbox.getBlockState(BlockPos.of(e.getKey())).isAir()) {
+                    inWorld++;
+                }
             }
-            mainDump.append('(').append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ())
-                    .append(")=").append(now.getBlock().builtInRegistryHolder().key().location());
+            LOGGER.info("[worldbox-gametest] 棋盘{}² 沙盘城#{} 规划{}格，铺进世界{}格，本 tick 铺{}格",
+                    params.size(), cityId, plan.blockCount(), inWorld, st.lastTickApplied());
+            helper.assertTrue(inWorld >= plan.blockCount() / 2,
+                    "沙盘里没真正长出城：规划 " + plan.blockCount() + " 格，只有 " + inWorld + " 格非空");
+            helper.assertTrue(st.lastTickApplied() <= CityBuilder.MAX_BLOCKS_PER_TICK,
+                    "单 tick 铺了 " + st.lastTickApplied() + " 格，超过 6000 上限");
+
+            StringBuilder mainDump = new StringBuilder();
+            for (Map.Entry<Long, BlockState> e : mainBefore.entrySet()) {
+                BlockPos pos = BlockPos.of(e.getKey());
+                BlockState now = overworld.getBlockState(pos);
+                helper.assertTrue(now.equals(e.getValue()),
+                        "主世界 " + pos + " 被城市建造器改动了：" + e.getValue() + " → " + now);
+                if (mainDump.length() > 0) {
+                    mainDump.append("；");
+                }
+                mainDump.append('(').append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ())
+                        .append(")=").append(now.getBlock().builtInRegistryHolder().key().location());
+            }
+            LOGGER.info("[worldbox-gametest] 主世界 8 个采样点前后一致：{}", mainDump);
+            LOGGER.info("[worldbox-gametest] PASS {}", "city_build_only_touches_sandbox");
+            helper.succeed();
+        } finally {
+            // 两件事一起做才算真还原：账本里的方块逐格写回建城前，再把模拟退回建城前。
+            // 少了后面这半步，城还留在 SandboxSim 里，建造器会在两次用例之间的空闲 tick
+            // 重新把它规划、铺出来，前面的清理等于白做。
+            int toRestore = CityBuilder.trackedCities(server);
+            CityBuilder.clearAll(server);
+            sim.restoreState(simBefore);
+            LOGGER.info("[worldbox-gametest] 收尾：账本里的 {} 座城已还原成建城前方块，模拟退回建城前（城 {} 座）",
+                    toRestore, sim.cities().size());
         }
-        LOGGER.info("[worldbox-gametest] 主世界 8 个采样点前后一致：{}", mainDump);
-        LOGGER.info("[worldbox-gametest] PASS {}", "city_build_only_touches_sandbox");
-        helper.succeed();
     }
 
     /**

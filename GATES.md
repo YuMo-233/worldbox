@@ -2768,6 +2768,51 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 ---
 
 
+## GameTest 用例隔离（G140，2026-12-06）
+
+> 来历：`far_mesh_height_matches_terrain` 在 512 档时红时绿，红的那格恒是 `(112,176)`：
+> `高度图 70，维度里最高固体方块上方是 66（差 4）`。旧记录把它归给并发抢世界（`GATES.md:1305` 附近），
+> 串行复跑确实绿了，但真正的原因是用例之间的顺序依赖：`city_build_only_touches_sandbox` 在 512 档把城心
+> 建在 `(128,128)`（`cityOffset = max(32, size/4) = 128`），`(112,176)` 落在它的地坪里；建城用例铺完不还原，
+> 复原是 `city_clear_restores_original_blocks` 干的。batch 内顺序每次不同，建城用例排前 → 对拍用例踩雷。
+>
+> 改动：`gametest/CityBuildGameTest.java` 的 `city_build_only_touches_sandbox` 用 `try/finally` 自己收尾——
+> `CityBuilder.clearAll(server)` 把账本里的方块逐格写回建城前，`sim.restoreState(simBefore)` 把模拟退回建城前
+> （只清方块不行：城还挂在 `SandboxSim` 里，建造器会在两次用例之间的空闲 tick 把城重新铺回来）。
+> 断言一行未改，没改读侧已有的 `clearAll` 兜底。
+
+- [x] G140: 建城用例自收尾，与对拍用例的顺序无关
+  CHECK: grep -a "收尾：账本里的" build/gametest.log && grep -a "PASS far_mesh_height_matches_terrain" build/gametest.log
+  EXPECT: 每条 `city_build_only_touches_sandbox` 之后都有收尾日志；无论它在 defaultBatch 里排前还是排后，
+          `far_mesh_height_matches_terrain` 都 PASS
+  CWD: .
+  实测（2026-12-06，分支 `YuMo-233/gametest-isolation` @ `fa1933a`）：
+  512 档连跑 10 轮（9 轮完整、1 轮中断）。9 轮完整里 `far_mesh_height_matches_terrain` 全绿，
+  其中 run5（`city_build` 第 1 个、`far_mesh` 第 26 个）与 run10（`city_build` 第 2 个、`far_mesh` 第 23 个）
+  是建城用例排前的反序样本。收尾日志恒为
+  `收尾：账本里的 5 座城已还原成建城前方块，模拟退回建城前（城 4 座）`。
+  对照：`b0fe9ee` 原样（`FarMeshGameTest` 还没有读侧 `clearAll`）同参数下，建城用例排前 → 对拍用例报
+  `格子 (112,176) 高度图 70，维度里最高固体方块上方是 66（差 4）`；排后 → 全绿；加上本补丁后**反序**也全绿。
+  详见 `docs/reports/gametest-isolation.md`。
+
+- [ ] G141: 512 档 `game_place` 三条既有红（与本单无关，未处理）
+  CHECK: grep -a "failed at" build/gametest-logs/runN.log
+  EXPECT: 把本补丁 stash 掉、`fa1933a` 原样跑 512 档，失败集合与本分支一致
+  CWD: .
+  实测（2026-12-06）：`game_place_rejects_bad_spot`、`game_place_two_players_starts_running`、
+  `game_place_command_and_click_payload` 三条在 512 档恒红，未打补丁的基线同样这三条红，本单不碰；
+  1024 档（默认尺寸）全绿，`All 70 required tests passed`。
+  行末 `- [ ]` 是有意留的：这三条还没人认领，认领了再勾。
+
+- [ ] G142: 云端 512 段在 `g88` 之后挂死（既有，与本单无关，未处理）
+  CHECK: gh run view <id> --log | grep -a "Running test batch 'g88:0'" 之后是否还有输出
+  EXPECT: 现在没有：`对局结束 → 拆沙盘 → C2ME 存储线程停` 之后进程静默到被取消
+  CWD: .
+  实测（2026-12-06）：本分支 workflow_dispatch 两次（run `47627514522` 静默 50 分钟、
+  `47632282823` 静默 36 分钟）、`YuMo/sandbox-controls` 一次（run `47624557467`，07:50:07 → 08:30:13）
+  都停在 `GameFrameworkGameTest.g88_phase_transitions_are_correct` 拆沙盘之后，1024 段因此都没跑到。
+  本地 Windows 同代码 10 轮 512 未复现。三次同一位置，属于这一代基线在 Linux runner + 512 档的稳定挂死。
+
 ## 城市名牌正交修复（G120 ~ G126 复跑，2026-12-06，分支 YuMo/nameplate-ortho）
 
 > 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
