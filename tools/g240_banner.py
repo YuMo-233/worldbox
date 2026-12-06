@@ -142,6 +142,14 @@ def stroke_mode_of(mask, max_run=30):
     return max(hist.items(), key=lambda kv: kv[1])[0]
 
 
+def cluster_ink(band_mask, cluster):
+    """单个字簇的 (墨迹高, 笔画众数)。"""
+    sub = band_mask[:, cluster[0]:cluster[1]]
+    rows = np.where(sub.any(axis=1))[0]
+    h = int(rows.max() - rows.min() + 1) if len(rows) else 0
+    return h, stroke_mode_of(sub)
+
+
 def pick_cjk_run(clusters, band_mask):
     """切出「从行首到第一个非汉字处」的字簇数。返回 (k, 用的哪条规则)。"""
     if not clusters:
@@ -154,11 +162,19 @@ def pick_cjk_run(clusters, band_mask):
     # 规则 1：汉字满格、相邻字常连成一片；ASCII 字母逐字分开 → 首簇特别宽
     if w0 >= 2.5 * med:
         return 1, "首簇 %d 像素 ≥2.5×其后字宽中位数 %d（汉字连片）" % (w0, int(med))
-    # 规则 2：行首到第一个 >CJK_GAP_MAX 的空隙
+    # 规则 2：汉字之间的列间隙随字号变（guiScale=2 时 3~5 像素，字与标点之间更大），
+    # 所以阈值按字宽缩放；只有「空隙够大 **且** 后面那个簇不像汉字」才算换段，
+    # 免得把「被」这种字距偏大的汉字切掉半句。
+    glyph_w = max(w0, 6)
+    gap_max = max(CJK_GAP_MAX, int(round(0.45 * glyph_w)))
     for i in range(1, len(clusters)):
         gap = clusters[i][0] - clusters[i - 1][1]
-        if gap > CJK_GAP_MAX:
-            return i, "第 %d 簇前有 %d 像素空隙" % (i, gap)
+        if gap <= gap_max:
+            continue
+        h, stroke = cluster_ink(band_mask, clusters[i])
+        if h >= 12 and (clusters[i][1] - clusters[i][0]) >= 5 and stroke == 1:
+            continue   # 还是汉字（字距偏大而已）
+        return i, "第 %d 簇前有 %d 像素空隙且不像汉字（字高 %d 笔画 %d）" % (i, gap, h, stroke)
     # 规则 3：笔画众数（ASCII 笔画 2 设备像素，汉字 1）
     for i in range(3, len(clusters)):
         c = clusters[i]

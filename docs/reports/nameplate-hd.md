@@ -182,6 +182,13 @@ G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志
 
 ## 已知限制
 
+- **`/worldbox view force` 只能走客户端命令树**。用服务端口子（`mcadb call mc.runCommand`）发
+  `worldbox view force overview` 时 Brigadier 只在服务端报 `unknown/incomplete`（日志留 `<--[HERE]`），
+  客户端 `ViewState.forced()` 保持 null：横幅不画、投影不切，于是「正交段」其实还是俯视透视，
+  G240 的整数基准会找不到横幅、退回拿名牌跟自己比（2026-12-07 因此被打回过一次）。
+  脚本现在只认 `mcadb call client.command` 返回的 `executed:"client"`，并从 `run/logs/latest.log`
+  断言 `force=overview` 与 `投影 ORTHO weight=1.00` 两行（`ViewCommands.info()` 打的），缺一条就停拍。
+  `ViewCommands.force()` 本身只发聊天栏成功提示、不写 LOGGER，所以日志证据要靠 `view info`。
 - 文字在 GUI 层画，天然压在世界画面之上；牌底被地形挡住一角时，字仍可能完整可见——
   整块牌被挡（`isOccluded`）时字一起不画，这是工单允许的路线 A 行为。
 - 贴脸（牌面缩到 24×10 设备像素以下）时 `NameplateTextLayout.layout` 返回 null，不画字，

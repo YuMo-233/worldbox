@@ -32,6 +32,8 @@ LOG="$ROOT/run/logs/latest.log"
 mkdir -p "$OUT" "$TMP"
 
 scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1; }
+# 可能会失败但失败也不算错的（沙盘里 gamemode 被锁，count=0）
+scmd_soft() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1 || true; }
 shot() { "$M" -s "$S" shot -o "$1" >/dev/null 2>&1; }
 
 # 客户端命令树：拿 JSON，断言 executed=="client"，重试 3 次，全错就硬退出（宁可停拍不拍错证）
@@ -92,12 +94,22 @@ echo "== 冻结世界 =="
 GSCALE=$(grep -a "^guiScale:" "$ROOT/run/options.txt" | cut -d: -f2 | tr -d ' ')
 GSCALE="${GSCALE:-2}"
 echo "  GUI 缩放 $GSCALE（G240 的字号 = 该值的整数倍，写在 GATES.md）"
-scmd "/gamemode spectator"
+# 存档刚打开时玩家在**主世界**，不是沙盘维度：SandboxHud 与 view 状态机都只在沙盘里工作
+# （ViewStateClient 每帧对着非沙盘维度调 forget()，会把 forced 一起清掉），必须先真的进沙盘。
+# 服务端控制台执行 /worldbox enter 时 source 不是玩家（count=0 不生效），要 execute as @a 借玩家当 source。
+scmd "/execute as @a run worldbox enter"
+sleep 2
+# 沙盘里 gamemode 被锁（/execute as @a run gamemode spectator 也是 count=0），所以只尽力而为
+scmd_soft "/execute as @a run gamemode spectator"
 scmd "/gamerule doDaylightCycle false"
 scmd "/gamerule doWeatherCycle false"
 scmd "/time set 6000"
 scmd "/weather clear"
 scmd "/worldbox ui labels on"
+# 进沙盘的确证：view info 必须报 active=true（不在沙盘时 ViewState 每帧被 forget，投影不激活）
+MARK0=$(log_mark)
+ccmd_checked "/worldbox view info"
+log_assert "active=true" "已在沙盘维度、投影激活" "$MARK0"
 
 # 对准函数：给相机与目标格，算 yaw/pitch 再 /tp（MC 的 yaw/pitch 与 atan2 的符号见 tools/g240_aim.py）
 aim() {
@@ -127,6 +139,9 @@ log_assert "force=overview" "force 生效" "$MARK"
 log_assert "ORTHO weight=1.00" "投影已切到 ORTHO" "$MARK"
 aim 520 190 730 520 86 730
 sleep 2
+# AUI HUD 左上角那块面板和提示行处在同一带高度上，会把「文字整体居中」判据带偏；
+# 提示行基准这一张把 HUD 关掉（labels 是另一个开关，名牌不受影响），拍完再开回来
+scmd "/worldbox ui hud off"; sleep 1
 scmd "/worldbox ui labels off"; sleep 1
 shot "$OUT/_o-off.png"
 shot "$TMP/_o-off.png"
