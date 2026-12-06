@@ -32,6 +32,14 @@ public interface SimControl {
     /** 让这座城下次满足条件时分出一座新城（v0 主要走自动分城，这个是给玩家指令用的开关）。 */
     void orderExpand(int cityId);
 
+    /**
+     * 改这座城的城策（征兵 / 扩张 / 守城）。只换一个枚举，系数全在 {@link SimRules}；
+     * 驻军会立刻按新系数重算一次，其余状态不动。
+     *
+     * @throws IllegalArgumentException 城不存在
+     */
+    void setCityPolicy(int cityId, CityPolicy policy);
+
     /** 这座城的驻军全体变成一支军队，向目标城行军，到了就打。 */
     void orderAttack(int cityId, int targetCityId);
 

@@ -2767,3 +2767,76 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 
 ---
 
+## 城策三选一门禁（G140 ~ G149，2026-12-06）
+
+### 一句话
+
+每座城挂一个城策（征兵 `muster` / 扩张 `expand` / 守城 `defend`），互斥三选一；默认 `expand` 且三个系数全是 1.0，既有 70 条 GameTest 一条断言都没改。系数表：
+
+| 城策 | 驻军 | 粮耗 | 人口 | 自动分城 | 自动出兵 | 城防 |
+|---|---|---|---|---|---|---|
+| `muster` 征兵 | ×1.5 | ×1.10 | ×0.90 | 冷却 ×2（40 天） | 照常 | ×1.0 |
+| `expand` 扩张 | ×1.0 | ×1.0 | ×1.0 | 照常（20 天） | 照常 | ×1.0 |
+| `defend` 守城 | ×1.2 | ×0.95 | ×0.95 | 关闭 | 跳过 | ×1.15 |
+
+- [x] G140: 全量单测
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两次 BUILD SUCCESSFUL；聚合 build/test-results/test/*.xml 的 failures=0 / errors=0
+  CWD: .
+  实测（2026-12-06 17:10–17:11）：`BUILD SUCCESSFUL in 10s`（build）、`BUILD SUCCESSFUL in 14s`（test --rerun-tasks）；聚合 **tests=302 skipped=0 failures=0 errors=0**（39 个 XML；基线 284 + 本批 `CityPolicyTest` 18 条）。
+
+- [x] G141: 全量 GameTest 回归
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log; grep -ac "failed at" build/gametest.log
+  EXPECT: 含 `All N required tests passed :)` 且 N ≥ 70；`failed at` 计数 0
+  CWD: .
+  实测（2026-12-06 17:18，拿 headless 锁跑的，日志留在 `build/gametest.log`）：`All 75 required tests passed :)`（基线 70 + 本批 5），`failed at` 计数 0，`75 GAME TESTS COMPLETE IN 48.26 s`，`BUILD SUCCESSFUL in 1m 12s`，退出码 0；本批 5 条 PASS 全在。同日 17:13 另跑过一次，同样 75 条全过（`45.97 s` / `1m 5s`）。
+
+- [x] G142: 基线不动
+  CHECK: git status --short（既有 gametest 与 test 文件一条都不许出现在改动里）
+  EXPECT: 默认城策是 `expand`，既有 70 条 GameTest 一条不改就全绿
+  CWD: .
+  实测（2026-12-06）：`CityPolicy.DEFAULT == EXPAND`；`git status --short` 里 `src/main/java/com/yumo233/worldbox/gametest/` 只多出新增的 `CityPolicyGameTest.java`，其余 16 个 GameTest 文件与全部既有单测文件均无改动；75 = 70 既有 + 5 新增，零断言返工。
+
+- [x] G143: city_policy_muster_raises_garrison
+  CHECK: grep -a "PASS city_policy_muster_raises_garrison" build/gametest.log
+  EXPECT: 同人口下 `muster` 城驻军数 > `expand` 城，比例符合系数（±1）
+  CWD: .
+  实测（2026-12-06）：100 人城 `expand=10` / `muster=15` / `defend=12`；`|15 - 10×1.5| = 0 ≤ 1`；过一天 tick 重算后仍是 15 > 10，城策没被抹掉。单测 `muster_raises_garrison_and_defend_also_lifts_it_a_bit` 同结论。
+
+- [x] G144: city_policy_defend_blocks_auto_attack
+  CHECK: grep -a "PASS city_policy_defend_blocks_auto_attack" build/gametest.log
+  EXPECT: `defend` 城在 WAR 中不会被 `updateAiArmies` 选为出兵源
+  CWD: .
+  实测（2026-12-06）：同一局面（300 人城 36 兵、与邻国 WAR、跑 3 天）`defend` 派出 **0** 支、`expand` 派出 **1** 支（对照）。玩家显式 `orderAttack` 不受影响（只关了 AI 的选源循环）。
+
+- [x] G145: city_policy_expand_keeps_baseline
+  CHECK: grep -a "PASS city_policy_expand_keeps_baseline" build/gametest.log
+  EXPECT: `expand` 城与改造前逐位一致（既有测试兜住，不新写大回归）
+  CWD: .
+  实测（2026-12-06）：四个系数全 `== 1.0`（精确相等）；`expandCooldownDays(EXPAND) == EXPAND_COOLDOWN_DAYS`；人口 0..500 全区间 `garrisonForPopulation(pop, EXPAND) == garrisonForPopulation(pop)` 逐位相等；新建城默认 `EXPAND`。
+
+- [x] G146: city_policy_survives_save_load
+  CHECK: grep -a "PASS city_policy_survives_save_load" build/gametest.log
+  EXPECT: 改政策后 `SimControl.currentState()` → `restoreState()` 政策原样；v2 存档恢复时每城都是 `expand`
+  CWD: .
+  实测（2026-12-06）：`DATA_VERSION=3`，存出去 `policyId()=="muster"`，encode→decode→restoreState 后政策仍是 `MUSTER`、驻军仍是 18（120 人 → 12 × 1.5）；把 `dataVersion` 改成 2 再 encode（城块不写政策词）后 decode 成功、`policyId()=="expand"`、restore 后全城 `EXPAND`，且老档里的驻军数字原样保留（14），过一天 tick 重算回 12；v1 仍按 `UnsupportedVersionException` 拒绝。
+
+- [x] G147: city_policy_command_roundtrip
+  CHECK: grep -a "PASS city_policy_command_roundtrip" build/gametest.log
+  EXPECT: 指令改政策后再读回来是新的，权限不足被拒
+  CWD: .
+  实测（2026-12-06）：`/worldbox city policy <城号> muster` 回「城 #N「甲城」城策改成 征兵（兵 10 → 15）」，读回 `MUSTER`、驻军立即 15；再改 `expand` 读回 `EXPAND`；`999` 回「没有 999 号城」；`xyz` 回「城策只认 muster / expand / defend，收到「xyz」」且城策不变；非 op（permission 0）走 `CityPolicyCommands.apply` 回「只有裁判能动这个世界」且城策不变；`city.describe()` 尾巴带「策扩张」。
+
+- [x] G148: sim 包不 import net.minecraft
+  CHECK: grep -rn "import net.minecraft" src/main/java/com/yumo233/worldbox/sim/CityPolicy.java src/main/java/com/yumo233/worldbox/sim/City.java src/main/java/com/yumo233/worldbox/sim/SimRules.java src/main/java/com/yumo233/worldbox/sim/SandboxSim.java src/main/java/com/yumo233/worldbox/sim/SimControl.java src/main/java/com/yumo233/worldbox/net/SimStateRecord.java
+  EXPECT: 无命中（退出码 1）
+  CWD: .
+  实测（2026-12-06）：退出码 1，0 命中。本批新增的 `sim/CityPolicy.java` 是纯枚举，一处 Minecraft 引用都没有。
+
+- [x] G149: 改动范围
+  CHECK: git diff --stat <基线>..HEAD（基线 `1d0a977`）
+  EXPECT: 只含 `sim/`、`command/`、`net/SimStateRecord.java`、`src/test/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、报告文件
+  CWD: .
+  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-city-policy-report.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
+
+---
