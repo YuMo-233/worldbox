@@ -63,8 +63,15 @@ idle)
     done
     ;;
 phase)
+    # G115-6：视角段切换连拍 5 张。
+    # 工单写的是「俯瞰滚轮降到近景」，但 aiscaffold 没有滚轮注入端点；滚轮在这里的作用
+    # 只是让相机高度变化、把 ViewState 的 phase 从俯瞰切到近景。`/worldbox view force`
+    # 走的是同一条 beginFade → transitionGeneration++ 通路（ViewState.java:156-163），
+    # 所以拿它当等价触发手段，报告里会写明这一点。
     TARGET="${3:?需要 near 或 overview}"
     BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
+    # 过渡前的旧画面参考帧（此时还是原来那个视角段）
+    shot "$OUTDIR/phase-pre.png" "phase-pre"
     send "/worldbox view force $TARGET"
     # 视角段过渡只有 300ms：盯日志的 fade start，抢在 progress 还小的时候开拍
     wait_fade_start "$BASE" 4000 || echo "没等到 fade start（视角段没触发过渡？）"
@@ -76,12 +83,16 @@ phase)
     done
     sleep 1.5
     shot "$OUTDIR/phase-post.png" "phase-post"
-    echo "phase 连拍完成（5 张 + 收尾帧）。日志基线行=$BASE"
+    # 收尾：把 forced 状态清掉，别把整个世界留在强制视角里
+    send "/worldbox view force auto"
+    echo "phase 连拍完成（5 张 + 过渡前参考帧 + 收尾帧）。日志基线行=$BASE"
     ;;
 dim)
     ACTION="${3:?需要 enter 或 leave}"
+    # COUNT 是最后一个文件名序号：prefix-1（过渡前）已经拍过，循环补 prefix-2..prefix-COUNT，
+    # 所以总数正好是 COUNT 张（默认 6 = 工单要求的「前 1 张 + 之后 5 张」）。
     COUNT="${4:-6}"
-    INTERVAL_MS="${5:-90}"
+    INTERVAL_MS="${5:-120}"
     if [ "$ACTION" = "enter" ]; then CMD="/worldbox enter"; PREFIX=enter; else CMD="/worldbox leave"; PREFIX=leave; fi
 
     BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
