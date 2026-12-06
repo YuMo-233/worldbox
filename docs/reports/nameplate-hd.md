@@ -57,7 +57,7 @@
 |---|---|
 | `tools/g240_shots.sh` | 全套验收截图（透视 on/off / 正交 on/off 带提示行 / 选中三态 / 远景精灵），写到 `docs/debug_shots/nameplate-hd/`；开头统一冻结世界（spectator、关昼夜与天气、固定时间） |
 | `tools/g240_aim.py` | 给相机与目标格算 yaw/pitch 并 `/tp`，机位可复现 |
-| `tools/g240_plate_boxes.py` | labels on/off 两张图做差集、连通块就是牌子屏幕矩形（`g240_find_plates.py` 的暗度法已失效，被它取代） |
+| `tools/g240_plate_boxes.py` | labels on/off 两张图做差集、连通块就是牌子屏幕矩形（先前按暗度找牌的做法会漏牌，已删） |
 | `tools/g240_text_lines.py` | 按 y 聚行切出每行文字的行框（字高、亮像素、笔画游程直方图），喂取样框 |
 | `tools/g240_text_density.py` | G240 主判据：汉字段「与提示行同签名」（笔画游程众数相同 + 字高差 ≤3）、ASCII/数字段「偶游程占比 ≥0.85」，退出码 0/1 |
 | `tools/g240_text_density_selftest.py` | 判据自检：合成 2.000× / 3.000× 必须 PASS、1.875× / 1.500× 必须 FAIL |
