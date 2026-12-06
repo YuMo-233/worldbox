@@ -1,5 +1,19 @@
-/* WorldBox —— status.html / selection.html 共用样式。
-   沙盘里的 HUD（工单 §2）：图标 + 文字排版，纯展示，不拦鼠标（默认不写 aui-mouse-events meta）。 */
+/* WorldBox —— 4 个 HUD 页面（status / selection / eventlog / panel）共用的样式。
+   item 117：页面 meta 是 mode=gui，1 个 CSS px == 1 个 GUI px，所以这里所有尺寸都按
+   「原版控件」锚定（2026-12-06 主人定）：字号 9px 一行（= 原版字体），状态条高 22px
+   （= 快捷栏），选中面板宽 176px（= 背包），行高 11px，内边距 2~4px。
+   档位由 MC 自己放大物理像素，本表不写死任何分辨率/档位。
+
+   纵向按 GUI 视口高度切**两套确定布局**，任何视口下浮层都不互相压：
+       vh >= 400： 状态条 [0,22) → 左右面板 [26, 26+40vh) → 事件日志左列中部居中
+                   （top: calc(50% - 53px)，高 106 = 标题 + 8 行）
+       vh <  400： 状态条 0..22 → 日志 26..99（5 行、高 73）→ 信息面板 103..（右侧面板不动）
+   事件日志一律在**左列中部**，绝不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，
+   贴底会挡住它（item 117 主人反馈）。
+
+   AUI 1.3.2 的坑（本仓库实测）：max-height / max-width 只有写「裸长度」才会被夹住，
+   calc() / min() / clamp() 的 numberValue() 是 null，夹紧被静默跳过，高度上限直接失效、
+   面板会长到压住下面的日志。所以这里 max-* 一律写单个 vh，只有位置（top/left）用 calc。 */
 
 html,
 body {
@@ -11,134 +25,193 @@ body {
 body.wb-body {
     color: #e8eef7;
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-    font-size: 12px;
-    line-height: 1.3;
+    font-size: 9px;
+    line-height: 1.22;
 }
 
 .wb-ico {
     image-rendering: pixelated;
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
     flex: 0 0 auto;
 }
 
-/* ==================== 顶部状态条 ==================== */
+/* ==================== 顶部状态条（status.html） ==================== */
+/* 高 22px = 原版快捷栏；一行 5 个 chip 居中，只有超窄视口才收内边距。 */
 
-/* 全宽容器里居中放一条，不用 Java 去量宽度 */
 .wb-status {
     position: fixed;
     left: 0;
     right: 0;
-    top: 8px;
+    top: 0;
+    height: 22px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: row;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
-    gap: 8px;
+    gap: 3px;
+    padding: 2px 4px 0 4px;
     pointer-events: none;
 }
 
 .wb-chip {
+    box-sizing: border-box;
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 5px;
-    padding: 3px 9px;
+    gap: 3px;
+    padding: 1px 4px;
     background: rgba(9, 12, 20, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .wb-txt {
-    font-size: 13px;
-    color: #eef3fa;
+    font-size: 9px;
+    white-space: nowrap;
 }
 
 .wb-num {
     color: #ffd24a;
 }
 
-/* ==================== 左上角选中面板 ==================== */
+/* ==================== 左 #panel（selection.html）/ 右 #selpanel（panel.html） ==================== */
+/* 左右两块各 176px（= 背包宽），贴边 6px；高度上限 40vh，底边 = 26px + 40vh，永远停在
+   事件日志顶（100vh - 4px - 46vh）之上，两带之间至少隔 4px。 */
 
-.wb-panel {
+.wb-panel,
+.wb-sel {
     position: fixed;
-    left: 8px;
-    top: 44px;
-    width: 210px;
+    top: 26px;
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 8px 10px 9px 10px;
+    gap: 0;
+    padding: 3px 5px;
     background: rgba(9, 12, 20, 0.80);
     border: 1px solid rgba(255, 255, 255, 0.18);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.wb-panel {
+    left: 6px;
+    width: 176px;
+    max-height: 40vh;
+}
+
+.wb-sel {
+    right: 6px;
+    width: 176px;
+    max-height: 40vh;
 }
 
 .wb-title {
-    font-size: 14px;
+    font-size: 9px;
+    line-height: 1.22;
+    font-weight: bold;
     color: #ffd24a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 0 auto;
 }
 
 .wb-hint {
-    font-size: 11px;
+    font-size: 9px;
     color: #9fb0c4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 0 0 auto;
 }
 
 .wb-row {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
-    height: 16px;
+    gap: 4px;
+    height: 11px;
+    flex: 0 0 auto;
 }
 
 .wb-key {
-    width: 58px;
+    width: 40px;
     flex: 0 0 auto;
-    font-size: 11px;
+    font-size: 9px;
     color: #9fb0c4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .wb-val {
-    font-size: 12px;
+    min-width: 0;
+    flex: 1 1 auto;
+    font-size: 9px;
     color: #eef3fa;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wb-sel .wb-key {
+    width: 44px;
 }
 
 .wb-hidden {
     display: none;
 }
 
-/* ==================== 左侧中部事件日志（item 97） ==================== */
-/* 主人要求：从左下角挪到左侧中部，别压住左下角的聊天面板，也别顶到顶部状态条。
-   AUI 的 CssLength 支持 calc/百分比，所以竖向摆位用 50% 减「半个面板高 + 一段余量」；
-   面板本体高约 220px，聊天栏在 854×480 下从 y≈296 起，所以再往上让 150px（面板底边离聊天栏留出约 20px）。 */
+/* ==================== 左侧中部事件日志（eventlog.html，item 97） ==================== */
+/* 位置锚在**左侧中部**（不是左下角）：左下角留给 yumoai 的 LLM 聊天面板，贴底会挡住它。
+   尺寸按原版锚点：宽 176（= 背包宽）、行高 11、字 9。
+   两套确定布局（按视口高度切，见文件末尾 @media 段）：
+     - vh >= 400：露 8 行、高 106（标题 12 + 8×11 + 内边距 6），top: calc(50% - 53px) 垂直居中；
+     - vh <  400：露 5 行、高 73，top: 26px 贴状态条下方（#panel 顺延到 top: 103px），
+                 给底部 LLM 面板留出 vh-100 的竖向预算。
+   多出来的旧行由 `nth-child` 直接不显示，不靠滚动。 */
 
 .wb-log {
     position: fixed;
     left: 8px;
-    top: calc(50% - 150px);
-    width: 320px;
+    top: calc(50% - 53px);
+    box-sizing: border-box;
+    width: 176px;
+    max-height: 106px;
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    padding: 7px 9px 8px 9px;
+    gap: 0;
+    padding: 3px 5px 3px 5px;
     background: rgba(9, 12, 20, 0.74);
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.40);
+    overflow-x: hidden;
+    overflow-y: auto;
 }
 
 .wb-log-title {
-    font-size: 12px;
+    font-size: 9px;
+    line-height: 1.22;
+    font-weight: bold;
     color: #ffd24a;
-    margin-bottom: 2px;
+    margin-bottom: 1px;
+    flex: 0 0 auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .wb-log-row {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 5px;
-    height: 15px;
-    padding: 0 3px;
+    gap: 4px;
+    height: 11px;
+    padding: 0 2px;
+    flex: 0 0 auto;
 }
 
 /* 新事件进来时高亮这 1.5 秒（Java 每个客户端 tick 摘/挂这个类，不靠 CSS 动画） */
@@ -149,31 +222,66 @@ body.wb-body {
 
 .wb-log-day {
     flex: 0 0 auto;
-    font-size: 11px;
+    font-size: 9px;
     color: #9fb0c4;
+    white-space: nowrap;
 }
 
 .wb-log-text {
-    font-size: 12px;
+    min-width: 0;
+    flex: 1 1 auto;
+    font-size: 9px;
     color: #eef3fa;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
-/* ==================== 右上角选中信息面板（item 98） ==================== */
+/* ==================== 视口自适应（@media 按文档视口求值，mode=gui 下就是 GUI 视口） ==================== */
 
-.wb-sel {
-    position: fixed;
-    right: 8px;
-    top: 44px;
-    width: 200px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 8px 10px 9px 10px;
-    background: rgba(9, 12, 20, 0.80);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+/* 超窄视口（320 这类）：状态条 chip 再收一圈，保证 5 个仍在一行；两块侧栏收到 44vw，
+   中间留缝，左右不会碰上。 */
+@media (max-width: 400px) {
+    .wb-status {
+        gap: 2px;
+        padding: 1px 2px 0 2px;
+    }
+
+    .wb-chip {
+        gap: 2px;
+        padding: 0 3px;
+    }
+
+    .wb-panel,
+    .wb-sel {
+        width: 44vw;
+    }
 }
 
-.wb-sel .wb-key {
-    width: 66px;
+/* 露 8 行：`.wb-log-row` 里 #log-title 算第 1 个孩子，所以第 9 行是第 10 个孩子；
+   多出来的旧行直接不显示（不滚动）。 */
+.wb-log-row:nth-child(n+10) {
+    display: none;
 }
+
+/* ==================== 矮视口（vh < 400）的第二套确定布局 ==================== */
+/* 居中放不下 8 行的原因：状态条 22 + 日志 106 + 底部 LLM 面板约 192 在 288 高的视口里根本排不开。
+   所以矮视口整列自上而下重排：状态条 0..22 → 日志 26..99（5 行）→ 信息面板 103..，
+   日志底边恒 99，满足「底边 <= vh - 100」，底部留给 LLM 面板。 */
+@media (max-height: 400px) {
+    .wb-log {
+        top: 26px;
+        max-height: 73px;
+    }
+
+    /* 特指度高于上面的 (0,2,0)，所以不依赖书写顺序也能覆盖成 5 行 */
+    .wb-log .wb-log-row:nth-child(n+8) {
+        display: none;
+    }
+
+    /* 左上信息面板顺延到日志下方（26 + 73 + 4 = 103），右侧选中面板不动 */
+    #panel {
+        top: 103px;
+    }
+}
+

@@ -3293,6 +3293,7 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 两个哈希相同
   CWD: 各仓
   实测（2026-12-06）：worldbox 两行 `64418fc4c1218fcbabcdd4c3ee6f9ca54e730521`；yumoai 两行 `aa191725d0309ce07b26c4bc7ca602c131d28084`；scaffold 两行 `a7b2d57e0b84ec7187a1954009b9f16d092cb4ab`。只推 `docs-tidy`，没合主干。记录时是本条门禁所在提交之前一次提交；门禁条文提交后哈希自然前进一条，命令重跑仍是两行相同。
+
 ---
 
 ## 进出沙盘与视角段的中心渐变（G115-1 ~ G115-8，2026-12-06）
@@ -3384,3 +3385,168 @@ Item 115 / ADR 0017：维度进出与俯瞰↔近景切换时，旧画面从**�
   贴图计数从 `18/18` 走到 `58/58`（+40 建 / +40 废，完全配对）；窗口内 `fade start reason=DIMENSION` 40 条、
   `fade end reason=DIMENSION` 40 条；`GL error|GL_INVALID|Exception|crash|FATAL` 0 条；
   收尾 `/worldbox view fade` → `过渡状态=IDLE progress=0.000 时长=0ms 原因=无 贴图=0x0 ｜ 贴图 建/废=58/58`。
+
+---
+
+## AUI HUD 跟随界面缩放的门禁（G173 ~ G181，2026-12-06）
+
+Item 117：worldbox 的 4 个 AUI HUD 页面（`status` / `selection` / `eventlog` / `panel`）改成
+`mode=gui` + vw/vh 自适应布局，并对 AUI 1.3.2 的「GUI 档位封顶 5」做运行时 zoom 补偿。
+活体读数一律来自只读探针 `/worldbox ui rects`（客户端命令，打到 `run/logs/latest.log`，
+行前缀 `[worldbox] RECT-*`），判读用 `tools/uiscale_check.py`。
+（`run/logs/latest.log` 是 GBK，取行要 `iconv -f GBK -t UTF-8 -c`。）
+
+- [x] G173: 整个工程能构建
+  CHECK: ./gradlew build --console=plain
+  EXPECT: 输出 `BUILD SUCCESSFUL`
+  CWD: .
+  实测（2026-12-07）：改完事件日志布局首次 `BUILD SUCCESSFUL in 14s`（`7 actionable tasks: 3 executed, 4 up-to-date`）；
+  全部改动落地后收尾再跑 `BUILD SUCCESSFUL in 935ms`（`7 actionable tasks: 7 up-to-date`，configuration cache 复用）。
+
+- [x] G174: 单测全绿且不少于 master 基线
+  CHECK: ./gradlew test --rerun-tasks --console=plain；再数 build/test-results/test/TEST-*.xml 的 tests/failures/errors
+  EXPECT: BUILD SUCCESSFUL，failures=0 errors=0，用例数 ≥ master 基线 311
+  CWD: .
+  实测（2026-12-07）：`BUILD SUCCESSFUL in 14s`（`6 actionable tasks: 6 executed`）；
+  汇总 44 个 suite、`tests=329 failures=0 errors=0`。其中本 item 新增的
+  `TEST-com.yumo233.worldbox.client.ui.AuiHudCompensatingZoomTest.xml`：`tests="4" failures="0" errors="0"`。
+  329 比合并 master 前记录的 311 多，是因为合并 `origin/master` 时把别处新增的单测一起带进来了（不是本 item 加的）。
+
+- [x] G175: 4 个 HUD 页面都切到 gui 模式
+  CHECK: grep -n "aui-viewport" src/main/resources/worldbox/pages/hud/*.html
+         grep -rn "mode=browser" src/main/resources src/main/java | wc -l
+  EXPECT: 4 处都带 `mode=gui`（以及 `user-scalable=false`、`min-zoom=0.1`、`max-zoom=4`）；`mode=browser` 计数 0
+  CWD: .
+  实测（2026-12-06）：4 个文件都是第 5 行
+  `content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4"`（eventlog / panel / selection / status）；
+  `mode=browser` 计数 `0`。
+
+- [x] G176: 6 组「窗口 × 档位」的文档视口 == 原版 GUI 视口
+  CHECK: 每组跑 `bash tools/uiscale_matrix.sh <档> <宽>x<高> [...]` 取 `/worldbox ui rects` 日志，
+         再 `PYTHONIOENCODING=utf-8 python tools/uiscale_check.py <rects.txt> --expect-vw <W> --expect-vh <H>`
+  EXPECT: 每份读数里每个文档的 `RECT-VIEW vw×vh` == 同一份 `RECT-BEGIN` 的 `gui=WxH`（±1），
+          且等于该组期望的 GUI 视口（±1）
+  CWD: .
+  实测（2026-12-06，显示器 1536×864 逻辑 / 物理 1920×1080 @125% DPI）：
+
+  | 读数文件 | 窗口像素 | 档 | BEGIN gui | 文档 vw×vh | 期望 | 结果 |
+  |---|---|---|---|---|---|---|
+  | rects-s1-1536x864-hud.txt | 1537×864 | 1 | 1537×864 | 1537×864（3 个文档） | 1536×864 | OK |
+  | rects-s2-1536x864-hud.txt | 1537×864 | 2 | 769×432 | 769×432（3 个文档） | 768×432 | OK |
+  | rects-s2-854x480-hud.txt | 854×480 | 2 | 427×240 | 427×240（3 个文档） | 427×240 | OK |
+  | rects-s2-1024x768-hud.txt | 1025×768 | 2 | 513×384 | 513×384（3 个文档） | 512×384 | OK |
+  | rects-s2-1280x548-hud.txt | 1280×547 | 2 | 640×274 | 640×274（3 个文档） | 640×274 | OK |
+  | rects-s3-1536x864-hud.txt | 1537×864 | 3 | 513×288 | 512×288（3 个文档） | 512×288 | OK |
+
+  窗口像素那列有 ±1 偏差，是 Windows 边框 + 125% DPI 反算出来的（`tools/uiscale_window.ps1` 设完后
+  GetWindowRect 回读的实测值），不是我们用写死值凑的；文档视口始终等于同一份日志里的 `gui=WxH`。
+  `sel` 那批读数在 `panel.html` 文档打开后再多一行 `RECT-VIEW`，值同表。
+
+- [x] G177: 6 组 × 2 状态都不越界、浮层互不压
+  CHECK: 同一份 `tools/uiscale_check.py`（每份读数跑一次，`sel` 状态先 `/worldbox ui select "city:1"`）
+  EXPECT: 每份读数 `PASS`：所有可见元素 0 ≤ x,y 且 x+w ≤ vw、y+h ≤ vh；`#status/#panel/#eventlog/#selpanel`
+          两两不相交；日志底边给左下角 LLM 聊天面板留位（`vh ≥ 400` 时 ≤ `vh-110`，`vh < 400` 时 ≤ `vh-100`）
+  CWD: .
+  实测（2026-12-07）：12 份读数 12/12 `PASS`，越界 0 个元素，相交 0 对：
+
+  | 读数 | 档 | GUI 视口 | 可见元素/越界 | `#status` | `#panel` | `#eventlog` | `#selpanel` | 日志底边 / 允许 |
+  |---|---|---|---|---|---|---|---|---|
+  | s1-1536x864-hud | 1 | 1537×864 | 19/0 | 0,0,1537,22 | 6,26,176,63 | 8,379,176,106 | —（未选中） | 485 / 754 |
+  | s1-1536x864-sel | 1 | 1537×864 | 23/0 | 0,0,1537,22 | 隐藏 | 8,379,176,106 | 1355,26,176,96 | 485 / 754 |
+  | s2-1536x864-hud | 2 | 769×432 | 19/0 | 0,0,769,22 | 6,26,176,63 | 8,163,176,106 | — | 269 / 322 |
+  | s2-1536x864-sel | 2 | 769×432 | 23/0 | 0,0,769,22 | 隐藏 | 8,163,176,106 | 587,26,176,96 | 269 / 322 |
+  | s2-1024x768-hud | 2 | 513×384 | 17/0 | 0,0,513,22 | 6,103,176,63 | 8,26,176,73 | — | 99 / 284 |
+  | s2-1024x768-sel | 2 | 513×384 | 21/0 | 0,0,513,22 | 隐藏 | 8,26,176,73 | 331,26,176,96 | 99 / 284 |
+  | s2-1280x548-hud | 2 | 640×274 | 17/0 | 0,0,640,22 | 6,103,176,63 | 8,26,176,73 | — | 99 / 174 |
+  | s2-1280x548-sel | 2 | 640×274 | 21/0 | 0,0,640,22 | 隐藏 | 8,26,176,73 | 458,26,176,96 | 99 / 174 |
+  | s2-854x480-hud | 2 | 427×240 | 17/0 | 0,0,427,22 | 6,103,176,63 | 8,26,176,73 | — | 99 / 140 |
+  | s2-854x480-sel | 2 | 427×240 | 21/0 | 0,0,427,22 | 隐藏 | 8,26,176,73 | 245,26,176,96 | 99 / 140 |
+  | s3-1536x864-hud | 3 | 513×288 | 17/0 | 0,0,512,22 | 6,103,176,63 | 8,26,176,73 | — | 99 / 188 |
+  | s3-1536x864-sel | 3 | 513×288 | 21/0 | 0,0,512,22 | 隐藏 | 8,26,176,73 | 330,26,176,96 | 99 / 188 |
+
+  第 4 条判据（2026-12-07 主人反馈后新增）：日志不能压住左下角的 LLM 聊天面板。
+  `tools/uiscale_check.py` 里 `LLM-ROOM` 一段：`vh ≥ 400` 时日志底边必须 ≤ `vh - 110`
+  （LLM 面板高 192 + 底边距 10，取整预留 110），`vh < 400` 时 ≤ `vh - 100`（yumoai 那边小视口会把
+  LLM 面板收到 100 CSS px 高）。12 份读数全部 OK。
+
+  几点读法：
+  - `#panel` 是 `selection.html` 里的旧信息面板，选中单位后会被 `selection.html` 让位（`wb-hidden`），
+    所以 `sel` 状态它不参与判定；`#selpanel` 是 `panel.html` 的单位详情面板，只有选中时才建文档。
+  - 日志位置分两套（按视口高度切）：`vh ≥ 400` 居中 8 行（`top:calc(50% - 53px)`，高 106）；
+    `vh < 400` 贴状态条下方 5 行（`top:26px`，高 73），左上信息面板顺延到 `top:103px`。
+    所以 1024×768@2（vh 384）、1280×548@2（vh 274）现在走矮布局，不再是居中 8 行。
+  - `#status` 高度恒为 22（= 原版快捷栏高度），日志宽恒 176（= 背包宽度），两个面板宽恒 176。
+  - 相切不再出现：矮布局下日志在顶部（底边 99），选中面板在右侧 y 26 起，两者竖向错开。
+  - 上限必须写裸长度：`max-height:calc(...)` 会被 AUI 1.3.2 静默忽略
+    （`Size.clampContentExtent` 取 `CssLength.numberValue()`，KIND_CALC/KIND_MATH 返回 null），
+    上一版就是因此让 `#selpanel` 长到 117px 压住日志（FAIL）。
+
+- [x] G178: 6 组 × 2 状态都有截图（≥10 张）
+  CHECK: ls docs/debug_shots/ui-scale/*.png
+  EXPECT: ≥10 张，命名 `s<档>-<窗口宽>x<高>-<状态>.png`，覆盖 6 组 × {hud, sel}
+  CWD: .
+  实测（2026-12-07）：12 张，正好 6 组 × 2 状态：
+  `s1-1536x864-hud.png` `s1-1536x864-sel.png` `s2-1536x864-hud.png` `s2-1536x864-sel.png`
+  `s2-854x480-hud.png` `s2-854x480-sel.png` `s2-1024x768-hud.png` `s2-1024x768-sel.png`
+  `s2-1280x548-hud.png` `s2-1280x548-sel.png` `s3-1536x864-hud.png` `s3-1536x864-sel.png`。
+  同批还有 12 份 `rects-*.txt` 探针原文。目录在 `.gitignore` 里（`docs/debug_shots/`），截图不入库。
+
+- [x] G179: 改动范围没越界
+  CHECK: git status --short; git diff --stat
+  EXPECT: 改动只落在 `src/main/resources/worldbox/pages/hud/*`、`GATES.md`、本报告、`AuiHud.java` /
+          `AuiHudScale.java`（纯算术）、`WorldBoxModClient.java`（注册 1 行）、新单测、取证脚本
+  CWD: .
+  实测（2026-12-07）：`git diff --stat origin/master` 共 20 个文件、+1534 −62（统计时点是本条改写前一刻，
+  本条自身收尾还会再加几行），逐文件：
+
+  | 文件 | 改动 |
+  |---|---|
+  | `src/main/resources/worldbox/pages/hud/hud.css` | +229 −52 的大头，整份重写成原版锚点 + vw/vh 自适应 |
+  | `src/main/resources/worldbox/pages/hud/{status,selection,eventlog,panel}.html` | 各 ±1 行（只改第 5 行 `aui-viewport` 的 meta） |
+  | `src/main/java/com/yumo233/worldbox/client/ui/AuiHud.java` | +186（补偿 tick + `rects` 探针） |
+  | `src/main/java/com/yumo233/worldbox/client/ui/AuiHudScale.java`（新） | +41（纯算术，零 MC 依赖，供单测） |
+  | `src/main/java/com/yumo233/worldbox/WorldBoxModClient.java` | +2（注册 `AuiHud` 监听） |
+  | `src/test/java/com/yumo233/worldbox/client/ui/AuiHudCompensatingZoomTest.java`（新） | +55（G181 单测） |
+  | `GATES.md` | 本段 G173–G181（含 2026-12-07 事件日志布局这一次重跑读数） |
+  | `docs/reports/item117-aui-gui-scale.md`（新） | 本报告 |
+  | `tools/uiscale_{check,summary}.py`、`uiscale_{matrix,run_all,run_each,wait_and_run,ensure_slot,keepalive}.sh`、`uiscale_window.ps1`（新） | 只用于本报告复现的取证脚本 |
+
+  没有改 `build.gradle`、没有升级 AUI。
+
+- [x] G180: 启动日志里的「页面已就绪（视口 WxH）」和探针读数一致
+  CHECK: `grep "页面已就绪" docs/debug_shots/ui-scale/ready-s*.txt`，和对应 `rects-s*.txt` 的 `RECT-BEGIN gui=WxH` 比
+  EXPECT: 两者一致（差 ≤1 属 Windows 边框 + 125% DPI 反算，见 G176）
+  CWD: .
+  实测（2026-12-07，6 组都抓的是「入场那一刻」的日志）：
+
+  | 组 | 窗口 × 档位 | 「页面已就绪」视口 | 探针 `RECT-BEGIN gui` | 结果 |
+  |---|---|---|---|---|
+  | s1-1536x864 | 1536×864 @1 | `1537.0x864.0` | 1537×864 | 一致 |
+  | s2-1536x864 | 1536×864 @2 | `769.0x432.0` | 769×432 | 一致 |
+  | s2-854x480 | 854×480 @2 | `427.0x240.0` | 427×240 | 一致 |
+  | s2-1024x768 | 1024×768 @2 | `513.0x384.0` | 513×384 | 一致 |
+  | s2-1280x548 | 1280×548 @2 | `640.0x274.0` | 640×274 | 一致 |
+  | s3-1536x864 | 1536×864 @3 | `512.0x288.0` | 513×288 | 差 1（取整方向） |
+
+  6/6 一致；`zoom=1.00`（本机最高档 3，见 G181）。窗口像素那列有 ±1 偏差是 DPI 反算出来的，
+  不是写死值：目标 1536×864 实测窗口 1537×864、目标 854×480 实测窗口 854×480、
+  目标 1024×768 实测 1025×768、目标 1280×548 实测 1280×547。
+
+  这次 6 组 12 份探针里 `viewport=1x1` 出现 0 次，没有再复现第一遍那次窗口时序竞态
+  （那次是入场瞬间 AUI 取到一次 0 尺寸、之后不重算；我们的补偿 tick 只是如实记录视口，不做兜底重算）。
+  另外 `wait_no_client` 的判据已修：上一轮它等「`mc clients running: 0`」，结果把自己刚起的那组客户端也算了进去，
+  每组白等 10 分钟；现在改成先认槽是我手上就直接进下一组（`SPECS_OVERRIDE` 还支持只跑子集）。
+
+- [x] G181: >5 档补偿是纯函数 + 本机 1/2/3 档实机 zoom=1.0
+  CHECK: ./gradlew test --rerun-tasks --tests "*AuiHudCompensatingZoomTest*"；再 grep 各档日志的 `AUI 视口` 行
+  EXPECT: 单测覆盖 1/3/5→1.0、6→1.2、9→1.8、15→3.0、20/21→4.0；本机 1/2/3 档日志里每个文档
+          `guiScale=<N> zoom=1.00`
+  CWD: .
+  实测（2026-12-07，和 G174 同一次 `./gradlew test --rerun-tasks`）：
+  `AuiHudCompensatingZoomTest` 4 个用例全过（`tests="4" failures="0" errors="0"`），
+  断言值就是上表那串。实机 6 组日志里每个文档都是 `zoom=1.00`：
+  档 1 `guiScale=1 zoom=1.00 viewport=1537x864`、档 2 `guiScale=2 zoom=1.00 viewport=769x432/427x240/513x384/640x274`、
+  档 3 `guiScale=3 zoom=1.00 viewport=512x288`。
+  （3 档探针 `RECT-BEGIN` 报的 `gui=513x288` 和就绪日志的 `512x288` 差 1，是 `getGuiScaledWidth()` 取整方向不同，
+  判定用 ±1 容差，见 G176。）
+  4 档以上本机测不了（显示器 1536×864 只到 3 档），只有纯函数单测 + 公式推导，见报告「已知限制」。

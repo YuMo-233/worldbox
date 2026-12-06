@@ -3,9 +3,27 @@ package com.yumo233.worldbox.client.ui;
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.loader.ClientLoader;
 
+import com.mojang.blaze3d.platform.Window;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.tree.CommandNode;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
 import net.minecraft.client.Minecraft;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.neoforged.bus.api.EventPriority;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -132,6 +150,9 @@ public final class AuiHud {
         statusGeneration = -1L;
         selectionGeneration = -1L;
         lastKind = Integer.MIN_VALUE;
+        // 先按当前 GUI 档位把 zoom 拨到位，下面的「视口 WxH」和第一帧排版才用得上补偿后的视口（item 117）
+        applyGuiScaleCompensation(statusDoc, STATUS_PATH);
+        applyGuiScaleCompensation(selectionDoc, SELECTION_PATH);
         if (!announced) {
             announced = true;
             WorldBoxMod.LOGGER.info("worldbox AUI HUD 页面已就绪: {} / {}（视口 {}x{}）", STATUS_PATH,
@@ -332,5 +353,170 @@ public final class AuiHud {
         }
         SimSnapshot.CityInfo city = snapshot.city(cityId);
         return city == null ? "#" + cityId : city.name();
+    }
+
+    // ------------------------------------------------------------------ 界面缩放（item 117）
+
+    /** 事件日志 / 选中信息两块浮层的模板路径（它们由各自的 Panel 类建文档，这里只用来扫）。 */
+    private static final String EVENTLOG_PATH = "worldbox/hud/eventlog.html";
+    private static final String PANEL_PATH = "worldbox/hud/panel.html";
+
+    /** 4 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
+    private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH);
+
+    /** 每个页面上次打日志时的「档位 + 视口尺寸」，用来避免每 tick 刷屏。 */
+    private static final Map<String, String> zoomLoggedKey = new HashMap<>();
+
+    /**
+     * 每 tick 收尾（{@link EventPriority#LOWEST}）：把 4 个 HUD 文档的 zoom 对齐到当前 GUI 档位。
+     *
+     * <p>放在最后是因为事件日志 / 选中信息两块浮层是在 {@code SandboxHud} 的 tick 里才建文档的，
+     * 早于它跑就会漏掉刚建出来的文档。文档没变化时 {@code setViewportZoom} 内部直接返回，
+     * 不会触发重排，所以每 tick 调一次很便宜。</p>
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onClientTickLate(ClientTickEvent.Post event) {
+        compensateHudDocuments();
+    }
+
+    /**
+     * 文档建好 / 重载后立刻补偿一次，不等 tick（重载后视口可能还是旧的，先拨到位再排版）。
+     */
+    private static void applyGuiScaleCompensation(Document document, String path) {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        Window window = minecraft == null ? null : minecraft.getWindow();
+        if (window == null) {
+            return;
+        }
+        int guiScale = (int) Math.round(window.getGuiScale());
+        double zoom = AuiHudScale.compensatingZoom(guiScale);
+        boolean relaid = document.setViewportZoom(zoom);
+        Size size = document.getViewportSize();
+        // 视口尺寸也会随窗口变化（同档位下改窗口大小不换档），所以日志键带上宽高：
+        // 门禁 G180 读的就是这条「AUI 视口」日志里的 WxH。
+        String key = guiScale + "|" + Math.round(size.width()) + "x" + Math.round(size.height());
+        if (!relaid && key.equals(zoomLoggedKey.get(path))) {
+            return;
+        }
+        zoomLoggedKey.put(path, key);
+        WorldBoxMod.LOGGER.info("[worldbox] AUI 视口 doc={} guiScale={} zoom={} viewport={}x{}", path, guiScale,
+                String.format(Locale.ROOT, "%.2f", zoom), Math.round(size.width()), Math.round(size.height()));
+    }
+
+    /** 扫一遍已打开的 HUD 文档，逐个对齐 zoom（按 {@link #HUD_PATHS} 白名单，别的文档不碰）。 */
+    private static void compensateHudDocuments() {
+        for (Document document : Document.getAll()) {
+            if (document == null || document.isDisposed()) {
+                continue;
+            }
+            String path = document.getPath();
+            if (path == null || !HUD_PATHS.contains(path)) {
+                continue;
+            }
+            applyGuiScaleCompensation(document, path);
+        }
+    }
+
+    /**
+     * {@code /worldbox ui rects}：只读探针，把每个 HUD 文档的视口尺寸和各浮层元素的
+     * 包围盒一行一个打到日志（门禁 G176 / G177 靠它取数）。
+     *
+     * <p>照 {@code ViewCommands} 的挂法：挂到服务端已经建好的 {@code worldbox → ui} 上，
+     * 别整棵 register 把同名根顶掉。命令在客户端线程之外被调用时切回渲染线程再取几何。</p>
+     */
+    @SubscribeEvent
+    public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
+        LiteralArgumentBuilder<CommandSourceStack> rects = Commands.literal("rects")
+                .executes(context -> printRects(context.getSource()));
+        CommandNode<CommandSourceStack> worldbox = event.getDispatcher().getRoot().getChild("worldbox");
+        if (worldbox == null) {
+            // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
+            // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
+            event.getDispatcher().register(Commands.literal("worldbox").then(Commands.literal("ui").then(rects)));
+            return;
+        }
+        CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
+        if (ui == null) {
+            worldbox.addChild(Commands.literal("ui").then(rects).build());
+            return;
+        }
+        if (ui.getChild("rects") == null) {
+            ui.addChild(rects.build());
+        }
+    }
+
+    private static int printRects(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(AuiHud::dumpRects);
+        source.sendSuccess(() -> Component.literal("HUD 元素矩形已写进日志（搜 RECT-）"), false);
+        return 1;
+    }
+
+    /** 逐文档打印视口 + body + 各浮层根 + 各行的包围盒；单行 ASCII，方便脚本 grep。 */
+    private static void dumpRects() {
+        Minecraft minecraft = Minecraft.getInstance();
+        Window window = minecraft.getWindow();
+        WorldBoxMod.LOGGER.info("[worldbox] RECT-BEGIN guiScale={} window={}x{} gui={}x{}",
+                (int) Math.round(window.getGuiScale()),
+                window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight());
+        for (Document document : Document.getAll()) {
+            if (document == null || document.isDisposed()) {
+                continue;
+            }
+            String path = document.getPath();
+            if (path == null || !HUD_PATHS.contains(path)) {
+                continue;
+            }
+            Size size = document.getViewportSize();
+            WorldBoxMod.LOGGER.info("[worldbox] RECT-VIEW doc={} vw={} vh={}", path, Math.round(size.width()),
+                    Math.round(size.height()));
+            logRect(path, "body", document.documentElement);
+            for (String id : rootIds(path)) {
+                logRect(path, "#" + id, document.getElementById(id));
+            }
+            for (String className : rowClasses(path)) {
+                for (Element element : document.getElementsByClassName(className)) {
+                    logRect(path, className + ':' + (element.id == null ? "-" : element.id), element);
+                }
+            }
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] RECT-END");
+    }
+
+    private static void logRect(String path, String label, Element element) {
+        if (element == null) {
+            return;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        WorldBoxMod.LOGGER.info("[worldbox] RECT doc={} el={} x={} y={} w={} h={}", path, label, oneDecimal(rect.x),
+                oneDecimal(rect.y), oneDecimal(rect.width), oneDecimal(rect.height));
+    }
+
+    private static String oneDecimal(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    /** 每个页面里各浮层的根元素 id（探针只认这几个，别的 id 不打印）。 */
+    private static List<String> rootIds(String path) {
+        return switch (path) {
+            case STATUS_PATH -> List.of("status");
+            case SELECTION_PATH -> List.of("panel");
+            case EVENTLOG_PATH -> List.of("eventlog");
+            case PANEL_PATH -> List.of("selpanel");
+            default -> List.of();
+        };
+    }
+
+    /** 每个页面里代表「一行」的 class（探针按它遍历，日志里带行 id 方便对号）。 */
+    private static List<String> rowClasses(String path) {
+        return switch (path) {
+            case STATUS_PATH -> List.of("wb-chip");
+            case EVENTLOG_PATH -> List.of("wb-log-row");
+            case SELECTION_PATH, PANEL_PATH -> List.of("wb-row");
+            default -> List.of();
+        };
     }
 }
