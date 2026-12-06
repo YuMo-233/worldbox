@@ -154,14 +154,14 @@ command="gamemode creative Dev"` 再降近景段，否则会把「旁观者不�
 （原工单写「上滚 12 格」，按协调方 05:44 的口径修正为「朝抬高方向滚（下滚）」，拍板 1
 与 ADR 0016 §1 为准。）
 
-**「滚轮不切物品栏」这一条只有代码级证据**：`onMouseScrolling` 在 `scrollStep` 之前
+**「滚轮不切物品栏」这一条只有代码级证据（待补：需窗口）**：`onMouseScrolling` 在 `scrollStep` 之前
 无条件 `event.setCanceled(true)`，原版 `MouseHandler.onScroll` 见 canceled 即不再走物品栏切换，
 所以滚轮在两段都只动相机。本轮没有留「滚前/滚后 `点选 selected` 一致」的实测读数，列为待补
 （判据：`view info` 打两行 `点选 selected=%s:%d`，12 格前后相等）。
 
 ## 5. 未覆盖 / 存疑（如实记）
 
-1. **「近景段左键整段不接管」没有客户端实证。** 客户端在 05:40:45 的最后一条滚轮日志后
+1. **「近景段左键整段不接管」没有客户端实证（待补：需窗口）。** 客户端在 05:40:45 的最后一条滚轮日志后
    消失（`run/logs/latest.log` 停在 `[worldbox] 滚轮 dir=-1 相机高度=126.16 离海平面=60.16`，
    无 `crash-report`，进程不在表里；当时全机可用内存掉到 0.8 GB、`visual` 槽被 `aui-scale-ya`
    pid 22548 占着 —— 判为别人抢槽 / 内存压力杀掉）。这条目前只有代码证据：

@@ -406,3 +406,22 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   实测（2026-12-07 05:40）：12 条 `滚轮` 日志高度 `148.91→155.54→162.71→170.44→178.80→187.82→197.57→208.09
   →219.46→231.74→245.00→259.32`（严格单调），`视角段` 从 `NEAR` → `NEAR(渐变中)` → `OVERVIEW`，
   每行 `fov=77.00` 不变。
+
+### 待补：需窗口（只差真窗口，本轮不自己想办法绕）
+
+协调方 2026-12-07 06:00 明确：这两条目前只有代码级证据，等 visual 槽空出来（战争截图后台队列拍完）再叫
+起客户端，本轮不再起。判据照抄，别改口径。
+
+- [ ] 近景段左键不接管（原工单 §3：回到地面变成 3D 后由 mc 原版逻辑接管左右键）
+  CHECK: 相机先在近景段（`view info` 显示 `视角段=NEAR`），再
+  `mcadb call mc.runCommand command="execute as Dev run worldbox view drag gesture left 200 0"`
+  EXPECT: 日志 `被接管=false 视角段=NEAR`；前后截图画面一致（没有平移）
+  代码证据（已有）：`SandboxInputHandler.gestureAllowed = screen==null && level!=null
+  && ViewPhase.overview(minecraft)`，PRESS / RELEASE / 帧轮询三处都从这里放行；`onRenderFramePre` 里
+  `!gestureAllowed` 直接 `reset()`，所以近景段按着的手也不会在落地瞬间补一段位移。
+
+- [ ] 近景段滚轮不切物品栏（原工单 §4：近景段里滚轮不切物品栏，但仍升降相机）
+  CHECK: 近景段滚 12 格前后各取一次 `view info`，读 `点选 selected=%s:%d`
+  EXPECT: 两行 `selected` 完全一致（滚轮只动相机，没动快捷栏）
+  代码证据（已有）：`onMouseScrolling` 在 `scrollStep` 之前无条件 `event.setCanceled(true)`，
+  原版 `MouseHandler.onScroll` 见 canceled 即返回，不走到物品栏切换。
