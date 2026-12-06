@@ -8,6 +8,7 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.NoiseColumn;
@@ -28,6 +29,7 @@ import net.minecraft.world.level.levelgen.blending.Blender;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.WorldGenRegion;
 import net.minecraft.world.level.WorldGenLevel;
 
@@ -46,8 +48,68 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
                             NoiseGeneratorSettings.CODEC.fieldOf("settings").forGetter(NoiseBasedChunkGenerator::generatorSettings))
                     .apply(instance, SandboxChunkGenerator::new));
 
+    /** 本局种子；0 表示没开对局，地形照旧跟服务器世界种子走。 */
+    private long gameSeed;
+    /** 按 {@link #gameSeed} 建的地形噪波状态；null 表示用调用方传进来的那个。 */
+    private RandomState seededState;
+
     public SandboxChunkGenerator(BiomeSource biomeSource, Holder<NoiseGeneratorSettings> settings) {
         super(biomeSource, settings);
+    }
+
+    /**
+     * 钉住本生成器的地形种子。换过之后，区块填充/地表/高度查询全部按这个种子算，
+     * 不再看 {@code ChunkMap} 用世界种子建的那个 {@link RandomState}。
+     *
+     * @param seed      对局种子，0 表示恢复原版行为
+     * @param registries 取噪波参数表用（{@code server.registryAccess()}）
+     */
+    public void setGameSeed(long seed, RegistryAccess registries) {
+        this.gameSeed = seed;
+        if (seed == 0L || registries == null) {
+            this.seededState = null;
+        } else {
+            this.seededState = RandomState.create(
+                    generatorSettings().value(),
+                    registries.lookupOrThrow(Registries.NOISE),
+                    seed);
+        }
+    }
+
+    /** 本局地形种子；0 表示没设过。 */
+    public long gameSeed() {
+        return gameSeed;
+    }
+
+    /** 真正生效的地形噪波状态：钉过对局种子就用那份，否则用调用方（ChunkMap 按世界种子建的）那份。 */
+    public RandomState randomState(RandomState fallback) {
+        return seededState != null ? seededState : fallback;
+    }
+
+    /**
+     * 这层沙盘当前用的地形种子。<b>地形种子唯一事实来源就是生成器自己</b>：
+     * 生成器钉过就对局种子，没钉过就是服务器世界种子。
+     *
+     * <p>高度图工厂、模拟核心派生种子都必须从这里取，否则会出现「方块按 A 种子的噪波生成、
+     * 高度图按 B 种子算」的错位（第一批 GameTest 的 far_mesh_height_matches_terrain 就是这么翻的）。</p>
+     */
+    public static long effectiveSeed(ServerLevel level) {
+        if (level == null) {
+            return 0L;
+        }
+        if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator
+                && generator.gameSeed != 0L) {
+            return generator.gameSeed;
+        }
+        return level.getSeed();
+    }
+
+    /** 把这层沙盘真正在用的噪波状态交出去；不是沙盘生成器就原样返回 fallback。 */
+    public static RandomState randomStateFor(ServerLevel level, RandomState fallback) {
+        if (level != null && level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator) {
+            return generator.randomState(fallback);
+        }
+        return fallback;
     }
 
     @Override
@@ -69,7 +131,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(chunk)) {
             return CompletableFuture.completedFuture(chunk);
         }
-        return super.fillFromNoise(blender, randomState, structureManager, chunk);
+        return super.fillFromNoise(blender, randomState(randomState), structureManager, chunk);
     }
 
     @Override
@@ -77,7 +139,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(chunk)) {
             return;
         }
-        super.buildSurface(level, structureManager, random, chunk);
+        super.buildSurface(level, structureManager, randomState(random), chunk);
     }
 
     @Override
@@ -170,7 +232,7 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(x, z)) {
             return level.getMinBuildHeight();
         }
-        return super.getBaseHeight(x, z, type, level, random);
+        return super.getBaseHeight(x, z, type, level, randomState(random));
     }
 
     @Override
@@ -178,6 +240,6 @@ public class SandboxChunkGenerator extends NoiseBasedChunkGenerator {
         if (outsideBoard(x, z)) {
             return new NoiseColumn(height.getMinBuildHeight(), new BlockState[0]);
         }
-        return super.getBaseColumn(x, z, height, random);
+        return super.getBaseColumn(x, z, height, randomState(random));
     }
 }

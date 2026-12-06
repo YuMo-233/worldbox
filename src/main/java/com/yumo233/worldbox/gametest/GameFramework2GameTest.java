@@ -1,0 +1,512 @@
+package com.yumo233.worldbox.gametest;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+import com.mojang.authlib.GameProfile;
+
+import io.netty.channel.embedded.EmbeddedChannel;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.minecraft.commands.CommandSource;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.Connection;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+
+import net.neoforged.neoforge.gametest.GameTestHolder;
+import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxLevels;
+import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+
+/**
+ * 对局框架第二批的 GameTest：G122 ~ G129。
+ *
+ * <p>每个用例独占一个 batch：它们都会换模拟核心、挪沙盘维度，跟别的用例同批并行会互相踩。
+ * 开头统一 {@link #freshGame}，结尾统一 {@link #cleanup}（重建过沙盘的用例传 {@code true}，
+ * 收尾时把沙盘按世界种子重建回来，免得后面的既有 GameTest 看到一张陌生地图）。</p>
+ */
+@GameTestHolder(WorldBoxMod.MODID)
+@PrefixGameTestTemplate(false)
+public class GameFramework2GameTest {
+
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
+
+    // ------------------------------------------------------------ G122
+
+    /** G122：两个玩家在线，game start 后阶段 PLACING、两人都在沙盘、模拟速度 0。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g122")
+    public static void game_start_enters_placing_and_teleports(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "g122-a");
+        ServerPlayer b = detachedPlayer(server, sandbox, "g122-b");
+        GameService.setParticipantsForTesting(server, List.of(a, b));
+
+        String out = run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+        check(out.contains("进入选点阶段"), "game start 应回选点阶段提示，实际：" + out);
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "应在 PLACING，实际：" + GameService.state(server).phase());
+        check(SandboxDimension.KEY.equals(a.level().dimension()), "玩家 A 应在沙盘，实际：" + a.level().dimension());
+        check(SandboxDimension.KEY.equals(b.level().dimension()), "玩家 B 应在沙盘，实际：" + b.level().dimension());
+        check(a.getY() > 100.0 && b.getY() > 100.0,
+                "俯瞰位应该在高空，实际 A.y=" + a.getY() + " B.y=" + b.getY());
+        SandboxSim sim = SimHost.get(server);
+        check(sim.speed() == 0, "PLACING 应把模拟速度压成 0，实际：" + sim.speed());
+        check(GameService.participants(server).size() == 2,
+                "参与者应是两个人，实际：" + GameService.participants(server).size());
+
+        cleanup(server, false);
+        pass("game_start_enters_placing_and_teleports");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G123
+
+    /** G123：两人各领一个合法点 → 自动 RUNNING、速度 = 全局速度、两人名下各有王国 + 城。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g123")
+    public static void game_place_two_players_starts_running(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "g123-a");
+        ServerPlayer b = detachedPlayer(server, sandbox, "g123-b");
+        GameService.setParticipantsForTesting(server, List.of(a, b));
+        run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+
+        SandboxSim sim = SimHost.get(server);
+        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotB = settleableSpot(sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
+        GameService.Outcome first = GameService.placePlayer(a, spotA[0], spotA[1]);
+        check(first.ok(), "玩家 A 落子应成功，实际：" + first.message());
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "只选了一个人时仍应 PLACING，实际：" + GameService.state(server).phase());
+
+        GameService.Outcome second = GameService.placePlayer(b, spotB[0], spotB[1]);
+        check(second.ok(), "玩家 B 落子应成功，实际：" + second.message());
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "全员落子后应自动 RUNNING，实际：" + GameService.state(server).phase());
+        check(sim.speed() == GameService.state(server).rules().globalSpeed(),
+                "RUNNING 后速度应恢复成全局速度，实际：" + sim.speed());
+        check(sim.polity(sim.playerPolityId(a.getUUID().toString())) != null,
+                "玩家 A 名下应有王国，实际：" + sim.playerPolityId(a.getUUID().toString()));
+        check(sim.polity(sim.playerPolityId(b.getUUID().toString())) != null,
+                "玩家 B 名下应有王国，实际：" + sim.playerPolityId(b.getUUID().toString()));
+        check(sim.polities().size() == 2, "应正好有两个王国，实际：" + sim.polities().size());
+
+        cleanup(server, false);
+        pass("game_place_two_players_starts_running");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G124
+
+    /** G124：水面 / 离已有城太近的点被拒，提示非空，阶段仍 PLACING。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g124")
+    public static void game_place_rejects_bad_spot(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "g124-a");
+        ServerPlayer b = detachedPlayer(server, sandbox, "g124-b");
+        GameService.setParticipantsForTesting(server, List.of(a, b));
+        run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+
+        SandboxSim sim = SimHost.get(server);
+        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
+        check(GameService.placePlayer(a, spotA[0], spotA[1]).ok(), "玩家 A 落子应成功");
+
+        GameService.Outcome tooClose = GameService.placePlayer(b, spotA[0], spotA[1]);
+        check(!tooClose.ok(), "在已有城头上再落一子应被拒，实际：" + tooClose.message());
+        check(!tooClose.message().isBlank(), "被拒应有提示文案");
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "被拒后阶段应仍是 PLACING，实际：" + GameService.state(server).phase());
+
+        int[] bad = unbuildableSpot(sim);
+        GameService.Outcome onWater = GameService.placePlayer(b, bad[0], bad[1]);
+        check(!onWater.ok(), "水面/陡坡上落子应被拒，实际：" + onWater.message());
+        check(!onWater.message().isBlank(), "被拒应有提示文案");
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "被拒后阶段应仍是 PLACING，实际：" + GameService.state(server).phase());
+        check(GameService.placedCount(server) == 1,
+                "只有 A 算选过，实际：" + GameService.placedCount(server));
+
+        cleanup(server, false);
+        pass("game_place_rejects_bad_spot");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G125
+
+    /** G125：end → next 后回到 PLACING、天数归零、旧城清空、地形与上一局不同、种子换了。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g125")
+    public static void game_next_rebuilds_and_back_to_placing(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+        GameService.setParticipantsForTesting(server, List.of());
+        FakeSource op = fakeSource(server, sandbox, 4, false);
+
+        run(server, op, "worldbox game start");
+        SandboxSim before = SimHost.get(server);
+        check(before.polities().isEmpty(), "空局开局时不该有王国");
+        long seedBefore = GameService.state(server).roundSeed();
+        int[] heightsBefore = sampleHeights(sandbox, before.size());
+        run(server, op, "worldbox game end");
+
+        String out = run(server, op, "worldbox game next");
+        check(out.contains("已重置天数和王国"), "next 应回「已重置天数和王国」，实际：" + out);
+        check(out.contains("进入选点阶段"), "next 应回到选点阶段，实际：" + out);
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "next 后应在 PLACING，实际：" + GameService.state(server).phase());
+
+        SandboxSim after = SimHost.get(server);
+        check(after.day() == 0, "新一局天数应归零，实际：" + after.day());
+        check(after.polities().isEmpty(), "旧城应全没了，实际：" + after.polities().size());
+        long seedAfter = GameService.state(server).roundSeed();
+        check(seedAfter != seedBefore, "随机模式下 next 应换种子，前 " + seedBefore + " 后 " + seedAfter);
+        check(GameService.state(server).rules().worldSeed() == seedAfter,
+                "随机掷出的种子应写回规则，方便 status 看，实际规则 " + GameService.state(server).rules().worldSeed());
+        ServerLevel rebuilt = SandboxLevels.level(server);
+        check(rebuilt != null, "重建后沙盘维度应还在");
+        int[] heightsAfter = sampleHeights(rebuilt, after.size());
+        check(!java.util.Arrays.equals(heightsBefore, heightsAfter),
+                "换种子后地形高度图应有差异（采样 " + heightsBefore.length + " 点）");
+
+        cleanup(server, true);
+        pass("game_next_rebuilds_and_back_to_placing");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G126
+
+    /** G126：RUNNING 中 next 被拒。 */
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "g126")
+    public static void game_next_rejects_while_running(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+        FakeSource op = fakeSource(server, sandbox, 4, false);
+
+        run(server, op, "worldbox game start");
+        GameService.beginRunning(server);
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "beginRunning 后应在 RUNNING，实际：" + GameService.state(server).phase());
+
+        GameService.Outcome outcome = GameService.next(server);
+        check(!outcome.ok(), "RUNNING 中 next 应失败，实际：" + outcome.message());
+        check(outcome.message().contains("只有已结束的对局才能开下一局"),
+                "应回「只有已结束的对局才能开下一局」，实际：" + outcome.message());
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "被拒后阶段应不变，实际：" + GameService.state(server).phase());
+
+        cleanup(server, false);
+        pass("game_next_rejects_while_running");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G127
+
+    /** G127：wildAiPolities=2 开跑后多两个野生王国；=0 一个都不多。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g127")
+    public static void game_wild_ai_spawns_per_rule(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        freshGame(server);
+        GameService.setParticipantsForTesting(server, List.of());
+        FakeSource op = fakeSource(server, sandboxLevel(helper), 4, false);
+
+        GameService.setRule(server, "settleMinDistance", "16");
+        GameService.setRule(server, "wildAiPolities", "2");
+        run(server, op, "worldbox game start");
+        SandboxSim sim = SimHost.get(server);
+        check(sim.polities().isEmpty(), "开局前不该有王国（空局）");
+        GameService.beginRunning(server);
+        check(sim.polities().size() == 2,
+                "wildAiPolities=2 时开跑后应多两个野生王国，实际：" + sim.polities().size());
+        for (var polity : sim.polities()) {
+            check(polity.playerUuid == null || polity.playerUuid.isBlank(),
+                    "野生 AI 王国不应挂玩家 UUID，实际：" + polity.playerUuid);
+        }
+
+        cleanup(server, false);
+
+        // 第二段：=0 时一个都不多。
+        freshGame(server);
+        GameService.setParticipantsForTesting(server, List.of());
+        FakeSource op2 = fakeSource(server, sandboxLevel(helper), 4, false);
+        GameService.setRule(server, "settleMinDistance", "16");
+        GameService.setRule(server, "wildAiPolities", "0");
+        run(server, op2, "worldbox game start");
+        SandboxSim sim2 = SimHost.get(server);
+        GameService.beginRunning(server);
+        check(sim2.polities().isEmpty(),
+                "wildAiPolities=0 时一个野生王国都不该有，实际：" + sim2.polities().size());
+
+        cleanup(server, false);
+        pass("game_wild_ai_spawns_per_rule");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G128
+
+    /** G128：指令与客户端 payload 走同一服务端入口；status 含选点进度与种子。 */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g128")
+    public static void game_place_command_and_click_payload(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "g128-a");
+        ServerPlayer b = detachedPlayer(server, sandbox, "g128-b");
+        GameService.setParticipantsForTesting(server, List.of(a, b));
+        run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+
+        SandboxSim sim = SimHost.get(server);
+        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotB = settleableSpot(sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
+
+        // 指令通道：以真玩家身份跑 /worldbox game place <x> <z>。
+        server.getCommands().performPrefixedCommand(a.createCommandSourceStack(),
+                "worldbox game place " + spotA[0] + " " + spotA[1]);
+        check(GameService.placedCount(server) == 1,
+                "指令落子后应算一个人选过，实际：" + GameService.placedCount(server));
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "一个人选完应仍 PLACING，实际：" + GameService.state(server).phase());
+
+        String status = GameService.status(server);
+        check(status.contains("已选 1/2"), "status 应含「已选 1/2」，实际：" + status);
+        check(status.contains("种子"), "status 应含「种子」，实际：" + status);
+
+        // 点击通道：payload 解析后走的也是 GameService.placePlayer。
+        GameService.Outcome click = GameService.placeFromClient(b, spotB[0], spotB[1], "g128-b");
+        check(click.ok(), "客户端通道落子应成功，实际：" + click.message());
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "两人都选完应自动 RUNNING，实际：" + GameService.state(server).phase());
+
+        cleanup(server, false);
+        pass("game_place_command_and_click_payload");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G129
+
+    /** G129：非 op 非 god 的真人玩家执行 game start 被拒。 */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g129")
+    public static void game_start_requires_op_or_god(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer player = detachedPlayer(server, sandbox, "g129-player");
+        server.getCommands().performPrefixedCommand(player.createCommandSourceStack(), "worldbox game start");
+        check(GameService.state(server).phase() == GamePhase.IDLE,
+                "非 op 非 god 玩家的 game start 应被拒（阶段仍 IDLE），实际：" + GameService.state(server).phase());
+
+        cleanup(server, false);
+        pass("game_start_requires_op_or_god");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ 工具
+
+    private static SandboxSim freshGame(MinecraftServer server) {
+        GameService.resetForTesting(server);
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SandboxSim sim = SimHost.startEmpty(server);
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.clearAll(server);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        return SimHost.get(server);
+    }
+
+    /** 把棋盘恢复成自动开局 + IDLE，避免影响同一服务器上后面的既有 GameTest。 */
+    private static void cleanup(MinecraftServer server, boolean rebuiltTerrain) {
+        CityBuilder.clearAll(server);
+        if (rebuiltTerrain) {
+            // 本用例换过地形：把沙盘按世界种子重建回来，别让后面的用例看到一张陌生地图。
+            SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
+        }
+        GameService.resetForTesting(server);
+        GameService.resetClockForTesting();
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SimHost.get(server);
+    }
+
+    private static ServerLevel sandboxLevel(GameTestHelper helper) {
+        ServerLevel sandbox = SandboxLevelFixture.get(helper.getLevel().getServer());
+        if (sandbox == null) {
+            throw new AssertionError("沙盘维度 " + SandboxDimension.ID + " 没注册出来");
+        }
+        return sandbox;
+    }
+
+    /**
+     * 造一个「脱离玩家列表」的真 ServerPlayer：只挂内存连接，不调 placeNewPlayer。
+     *
+     * <p>不能走 {@code helper.makeMockServerPlayerInLevel()}：它进 placeNewPlayer 会触发
+     * PlayerLoggedInEvent，dev 环境里的 yumoai 会借这个事件推自定义 payload，伪造连接的协议协商
+     * 没做过，NeoForge 直接抛 {@code UnsupportedOperationException: Payload yumoai:node_query
+     * may not be sent to the client!}。这里只建对象、挂 listener。</p>
+     */
+    private static ServerPlayer detachedPlayer(MinecraftServer server, ServerLevel level, String name) {
+        GameProfile profile = new GameProfile(UUID.randomUUID(), name);
+        CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
+        ServerPlayer player = new ServerPlayer(server, level, profile, cookie.clientInformation());
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        new EmbeddedChannel(connection);
+        new ServerGamePacketListenerImpl(server, connection, player, cookie);
+        return player;
+    }
+
+    /** 从 (cx,cz) 往外螺旋找第一个可建点；{@code avoid} 非空时还要跟它拉开新城间距。 */
+    private static int[] settleableSpot(SandboxSim sim, int cx, int cz, int[] avoid) {
+        int size = sim.size();
+        int minDistance = sim.settleMinDistance();
+        for (int radius = 0; radius < size / 2; radius += 4) {
+            for (int dx = -radius; dx <= radius; dx += 4) {
+                for (int dz = -radius; dz <= radius; dz += 4) {
+                    int x = cx + dx;
+                    int z = cz + dz;
+                    if (x < 4 || z < 4 || x >= size - 4 || z >= size - 4) {
+                        continue;
+                    }
+                    if (!sim.isSettleable(x, z)) {
+                        continue;
+                    }
+                    if (avoid != null && distanceSq(avoid[0], avoid[1], x, z) < (long) minDistance * minDistance) {
+                        continue;
+                    }
+                    return new int[] { x, z };
+                }
+            }
+        }
+        throw new AssertionError("棋盘上找不到可建点，size=" + size);
+    }
+
+    /** 找一个建不了城的格子（水 / 陡坡 / 棋盘边缘）。 */
+    private static int[] unbuildableSpot(SandboxSim sim) {
+        int size = sim.size();
+        for (int x = 4; x < size - 4; x += 8) {
+            for (int z = 4; z < size - 4; z += 8) {
+                if (!sim.isSettleable(x, z)) {
+                    return new int[] { x, z };
+                }
+            }
+        }
+        throw new AssertionError("棋盘上找不到建不了城的格子，size=" + size);
+    }
+
+    private static long distanceSq(int ax, int az, int bx, int bz) {
+        long dx = ax - bx;
+        long dz = az - bz;
+        return dx * dx + dz * dz;
+    }
+
+    /** 沿对角线等距采 64 个格子的地面高度，用来对比两局地形是不是同一张。 */
+    private static int[] sampleHeights(ServerLevel sandbox, int size) {
+        SandboxHeightmap map;
+        try {
+            map = SandboxHeightmapFactory.build(sandbox, size, SandboxParams.get().seaLevel());
+        } catch (RuntimeException e) {
+            throw new AssertionError("采高度图失败：" + e);
+        }
+        int[] heights = new int[64];
+        for (int i = 0; i < heights.length; i++) {
+            int x = (int) ((long) (i + 1) * (size - 1) / (heights.length + 1));
+            int z = (int) ((long) (i + 1) * (size - 1) / (heights.length + 1));
+            x = Math.max(0, Math.min(size - 1, x + i % 7));
+            z = Math.max(0, Math.min(size - 1, z + (i * 3) % 11));
+            heights[i] = map.topSolidAt(x, z);
+        }
+        return heights;
+    }
+
+    private static FakeSource fakeSource(MinecraftServer server, ServerLevel level,
+                                          int permission, boolean godTag) {
+        Recorder recorder = new Recorder();
+        ArmorStand stand = new ArmorStand(EntityType.ARMOR_STAND, level);
+        stand.setPos(0.0, 100.0, 0.0);
+        if (godTag) {
+            stand.addTag("god");
+        }
+        CommandSourceStack stack = new CommandSourceStack(recorder, Vec3.ZERO, Vec2.ZERO, level, permission,
+                "gametest", Component.literal("gametest"), server, stand);
+        return new FakeSource(stack, recorder);
+    }
+
+    private static String run(MinecraftServer server, FakeSource source, String command) {
+        source.recorder.messages.clear();
+        server.getCommands().performPrefixedCommand(source.stack, command);
+        return String.join("\n", source.recorder.messages);
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) {
+            throw new AssertionError(message);
+        }
+    }
+
+    /** 打一行门禁能 grep 到的 PASS（NeoForge 的 GameTestRunner 本身不逐条打印用例名）。 */
+    private static void pass(String name) {
+        LOGGER.info("[worldbox-gametest] PASS {}", name);
+    }
+
+    private record FakeSource(CommandSourceStack stack, Recorder recorder) {
+    }
+
+    private static final class Recorder implements CommandSource {
+        private final List<String> messages = new ArrayList<>();
+
+        @Override
+        public void sendSystemMessage(Component component) {
+            messages.add(component.getString());
+        }
+
+        @Override
+        public boolean acceptsSuccess() {
+            return true;
+        }
+
+        @Override
+        public boolean acceptsFailure() {
+            return true;
+        }
+
+        @Override
+        public boolean shouldInformAdmins() {
+            return false;
+        }
+    }
+}
