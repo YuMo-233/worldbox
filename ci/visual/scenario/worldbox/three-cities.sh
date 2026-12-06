@@ -127,7 +127,7 @@ check_in_sandbox
 
 echo "== 画面 01：透视（城牌 + 军牌同屏） =="
 tp "${PERSP[@]}"
-sleep 10          # llvmpipe 下区块生成 + 首帧都很慢，等足
+sleep 20          # llvmpipe 下区块生成 + 首帧都很慢，等足
 wait_plates_stable 180
 shot 01-city-and-army-perspective.png
 sleep 1
@@ -160,6 +160,20 @@ srv '/worldbox ui select "city:16"'
 sleep 2
 shot 04-city-selected.png
 srv '/worldbox ui select none'
+
+echo "== 画面 05：回透视机位再拍一次（对照 01，看「首拍 vs 末拍」差多少） =="
+# 01 这一张是在刚进沙盘、区块还没流式加载完时拍的，云端的牌是一堆几像素的碎片
+# （G167 因此找不到牌）。隔两分钟、整场都热了再拍同一机位，用来判断这是预热问题
+# 还是渲染差异。
+tp "${PERSP[@]}"
+sleep 15
+wait_plates_stable 180
+shot 05-perspective-rewarm.png
+sleep 1
+srv '/worldbox ui labels off'
+sleep 2
+shot 05-perspective-rewarm-labels-off.png
+srv '/worldbox ui labels on'
 
 echo "== 场景结束，产物 =="
 ls -l "$OUT"

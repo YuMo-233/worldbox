@@ -273,6 +273,8 @@ jobs:
                             "$VB_SHOT_DIR/01-city-and-army-perspective-labels-off.png"
           run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho.png" \
                             "$VB_SHOT_DIR/02-city-and-army-ortho-labels-off.png"
+          run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm.png" \
+                            "$VB_SHOT_DIR/05-perspective-rewarm-labels-off.png"
           cat build/g167-gate.txt
           {
             echo '### 二级判据 G167（本机基线：两组都 exit=0）'
