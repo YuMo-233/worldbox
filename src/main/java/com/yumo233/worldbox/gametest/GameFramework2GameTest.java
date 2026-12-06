@@ -41,6 +41,8 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SetupService;
+import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -103,8 +105,8 @@ public class GameFramework2GameTest {
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
         SandboxSim sim = SimHost.get(server);
-        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
-        int[] spotB = settleableSpot(sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
+        int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
         GameService.Outcome first = GameService.placePlayer(a, spotA[0], spotA[1]);
         check(first.ok(), "玩家 A 落子应成功，实际：" + first.message());
         check(GameService.state(server).phase() == GamePhase.PLACING,
@@ -142,7 +144,7 @@ public class GameFramework2GameTest {
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
         SandboxSim sim = SimHost.get(server);
-        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         check(GameService.placePlayer(a, spotA[0], spotA[1]).ok(), "玩家 A 落子应成功");
 
         GameService.Outcome tooClose = GameService.placePlayer(b, spotA[0], spotA[1]);
@@ -151,7 +153,7 @@ public class GameFramework2GameTest {
         check(GameService.state(server).phase() == GamePhase.PLACING,
                 "被拒后阶段应仍是 PLACING，实际：" + GameService.state(server).phase());
 
-        int[] bad = unbuildableSpot(sim);
+        int[] bad = unbuildableSpot(server, sim);
         GameService.Outcome onWater = GameService.placePlayer(b, bad[0], bad[1]);
         check(!onWater.ok(), "水面/陡坡上落子应被拒，实际：" + onWater.message());
         check(!onWater.message().isBlank(), "被拒应有提示文案");
@@ -291,8 +293,8 @@ public class GameFramework2GameTest {
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
         SandboxSim sim = SimHost.get(server);
-        int[] spotA = settleableSpot(sim, sim.size() / 4, sim.size() / 4, null);
-        int[] spotB = settleableSpot(sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
+        int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
 
         // 指令通道：以真玩家身份跑 /worldbox game place <x> <z>。
         server.getCommands().performPrefixedCommand(a.createCommandSourceStack(),
@@ -390,10 +392,27 @@ public class GameFramework2GameTest {
         return player;
     }
 
-    /** 从 (cx,cz) 往外螺旋找第一个可建点；{@code avoid} 非空时还要跟它拉开新城间距。 */
-    private static int[] settleableSpot(SandboxSim sim, int cx, int cz, int[] avoid) {
+    /** 生产侧判可建的同一份栅格：真实沙盘维度的高度图（{@link SetupService#gridOf}）。 */
+    private static SetupSites.Grid terrainGrid(MinecraftServer server, SandboxSim sim) {
+        SetupSites.Grid grid = SetupService.gridOf(server, sim);
+        if (grid == null) {
+            throw new AssertionError("真实沙盘高度图不可用，算不出可建栅格");
+        }
+        return grid;
+    }
+
+    /**
+     * 从 (cx,cz) 往外螺旋找第一个可建点；{@code avoid} 非空时还要跟它拉开新城间距。
+     *
+     * <p>判可建必须用 {@link SetupService#gridOf} 的栅格，不能用 {@code sim.isSettleable}：
+     * 后者按精确格子判，而 {@code SetupService.placeTribe} 是按 8 格采样格的格点判
+     * （{@link SetupSites#classify} 只看格点那一列）。512 档两者会在同一片水边给出不同答案，
+     * 测试选中的点会被生产侧以「不可建立：水里」拒掉。</p>
+     */
+    private static int[] settleableSpot(MinecraftServer server, SandboxSim sim, int cx, int cz, int[] avoid) {
         int size = sim.size();
         int minDistance = sim.settleMinDistance();
+        SetupSites.Grid grid = terrainGrid(server, sim);
         for (int radius = 0; radius < size / 2; radius += 4) {
             for (int dx = -radius; dx <= radius; dx += 4) {
                 for (int dz = -radius; dz <= radius; dz += 4) {
@@ -402,6 +421,11 @@ public class GameFramework2GameTest {
                     if (x < 4 || z < 4 || x >= size - 4 || z >= size - 4) {
                         continue;
                     }
+                    if (grid.reasonAt(x, z) != SetupSites.Reason.OK) {
+                        continue;
+                    }
+                    // placeTribe 先按栅格拦，随后 foundCity 还会按模拟核心的精确地形再拦一次；
+                    // 两边都点头才算真的能落子。
                     if (!sim.isSettleable(x, z)) {
                         continue;
                     }
@@ -415,12 +439,21 @@ public class GameFramework2GameTest {
         throw new AssertionError("棋盘上找不到可建点，size=" + size);
     }
 
-    /** 找一个建不了城的格子（水 / 陡坡 / 棋盘边缘）。 */
-    private static int[] unbuildableSpot(SandboxSim sim) {
+    /** 找一个建不了城的格子（水 / 陡坡；实在没有就退而求其次找离城太近的）。 */
+    private static int[] unbuildableSpot(MinecraftServer server, SandboxSim sim) {
         int size = sim.size();
+        SetupSites.Grid grid = terrainGrid(server, sim);
         for (int x = 4; x < size - 4; x += 8) {
             for (int z = 4; z < size - 4; z += 8) {
-                if (!sim.isSettleable(x, z)) {
+                SetupSites.Reason reason = grid.reasonAt(x, z);
+                if (reason == SetupSites.Reason.WATER || reason == SetupSites.Reason.TOO_STEEP) {
+                    return new int[] { x, z };
+                }
+            }
+        }
+        for (int x = 4; x < size - 4; x += 8) {
+            for (int z = 4; z < size - 4; z += 8) {
+                if (grid.reasonAt(x, z) != SetupSites.Reason.OK) {
                     return new int[] { x, z };
                 }
             }

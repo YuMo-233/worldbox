@@ -137,7 +137,9 @@ jobs:
       - name: GameTest sandbox.size=512
         env:
           _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
-        run: ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-512.log"
+        run: |
+          set -o pipefail
+          ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-512.log"
 
       - name: GameTest 结果 512
         if: always()
@@ -150,7 +152,9 @@ jobs:
       - name: GameTest sandbox.size=1024
         env:
           _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
-        run: ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-1024.log"
+        run: |
+          set -o pipefail
+          ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-1024.log"
 
       - name: GameTest 结果 1024
         if: always()
