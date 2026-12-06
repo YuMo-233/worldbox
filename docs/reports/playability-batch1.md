@@ -110,7 +110,7 @@
 2. 把 TRUCE 做成真正的 `stances` 条目落档，或至少在 `SimStateRecord` 里显式记录停战到期日，避免依赖「冷却」语义。
 3. 信息面板补「地形食物产出」「单军速度覆写」「城墙加成百分比」，让数字能直接解释战斗结果。
 4. 事件日志接战报：点击一条 `CITY_CAPTURED` 能把镜头/选中跳到那座城。
-## 六、G152 实机截图记录
+## 六、G152 实机截图记录（旧一轮，已被 §七 重拍替换）
 
 三张图都用 `mcadb.cmd launch --project <工作区>` 起的真客户端截的（1.21.1 + Sodium，窗口模式），不是示意图；`docs/debug_shots/` 被 `.gitignore:57` 忽略，所以只落在本机磁盘，不进仓库。
 
@@ -132,3 +132,47 @@
 2. **`mcadb launch` 与手工持槽互斥**：手动 `mcgate acquire --kind visual` 期间再让 `mcadb launch` 自己抢槽会双向等待卡死，要 `--no-gate` 起；收工 `mcadb stop` + `mcgate release --kind visual`。
 3. **客户端 `run/mods` 缺 aiscaffold jar 时没有 HTTP 接口**：日志只有一句「没安装 aiscaffold」，`mcadb devices` 里看不到实例；从已有客户端实例拷 `aiscaffold-1.0.0.jar` 过去再重启即可。
 4. 服务端过载时（`Can't keep up! ... 199 ticks behind`）指令回调也会变慢，截图前先 `/worldbox speed 0` 停自动模拟，用 `sim tick N` 手工推进，读数更稳。
+
+## 七、选中面板去重 + 日志挪位（item 98 复查，2026-12-06 第二轮）
+
+主人复看第一轮证据时发现：选中一座城/一支军队后，屏幕左上角旧 `AuiHud` 的 `selection.html` 选中框（`#panel`）和右上角新 `SelectionPanel` 的 `panel.html` 同时出现，两套面板数字重复；事件日志面板压得太低，挤到聊天栏上沿。本轮只处理这两件事。
+
+### 做了什么
+
+1. **旧选中框让位**（`src/main/java/com/yumo233/worldbox/client/ui/AuiHud.java`）：加 `private static boolean oldPanelYielded`，在 `updateSelection(...)` 里「新面板开着（`snapshot.panel()`）且当前选中是城市或军队（`SELECT_CITY` / `SELECT_ARMY`）」时调 `setOldPanelYielded(true)`，只对 `selectionDoc.getElementById("panel")` 加 `wb-hidden` 类（`hud.css:106` 已是 `display:none`），**不改数值、不删元素**。取消选中、切到 `SELECT_NONE`、或 `/worldbox ui panel off` 时 `setOldPanelYielded(false)`，旧面板原样恢复；选中目标 generation 变化时先把标志复位，避免上一轮的隐藏状态粘住。
+2. **日志挪到左侧中部**（`src/main/resources/worldbox/pages/hud/hud.css` `.wb-log`）：`bottom: 8px` 改成 `top: calc(50% - 150px)`，`left: 8px`、`width: 320px` 不变。854×480 下聊天栏首行在 y≈296，面板底边落在 y≈282，留约 14px 空隙；面板不再压聊天栏，也不顶到顶部状态条。
+3. **`HudResources.UI_VERSION` 从 `"2"` 提到 `"4"`**：页面/CSS 改过，老客户端本地拷贝的 hud 资源要重拷，否则看不到新布局。
+4. **新增两个像素门禁工具**（`tools/g163_panel_diff.py`、`tools/g164_log_layout.py`），把「双面板没了」「日志在左侧中部」变成可复跑的自动判据，不靠人眼看图。
+
+### 门禁读数（2026-12-06，本轮实跑）
+
+| 门禁 | 命令 | 读数 |
+| --- | --- | --- |
+| G140 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 33s`（7 tasks: 2 executed, 5 up-to-date） |
+| G141 | `./gradlew test --rerun-tasks --console=plain` + 聚合 42 个 XML | `tests=309 failures=0 errors=0 skipped=0`（= master 基线 309） |
+| G142 | `./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1` | 退出码 0，`All 80 required tests passed :)`，`grep -ac "failed at"` = 0（= master 基线 80） |
+| G162 | 四张实机截图 | 全部落盘，两两像素差 10671–46946，每张状态不同（见 §七 截图表） |
+| G163 | `python tools/g163_panel_diff.py 02-select-city.png 04-deselect.png` | `G163 PASS`：`changed=44309 bbox=(4,24,849,282)`，`select_left=0.005 select_right=0.553 deselect_left=0.249 deselect_right=0.000`；`03 vs 04` 同样 PASS（`changed=46946`、`0.005 / 0.423 / 0.249 / 0.000`） |
+| G164 | `python tools/g164_log_layout.py 01-eventlog.png 04-deselect.png` | `G164 PASS`：日志差分 `bbox=(4,157,192,282)`，宽 189px、高 126px，`x1=192<285`、`y0=157>=120`、`y1=282<=298` |
+
+工具判据：G163 把左上旧面板区 `(4,30,220,150)`、右上新面板区 `(700,24,854,140)` 分别求「暗色底像素占比」，要求选中态左上 ≤0.05（旧框消失）、右上 ≥0.30（新面板在场），取消选中后反过来（左上 ≥0.15、右上 ≤0.05）；G164 只有「开/关日志」一个变量，要求差分落在左半屏、宽 ≥150px、高 ≥80px、不出屏、y0 ≥ 25% 屏高、y1 ≤ 62% 屏高（聊天栏之上）。
+
+### 截图（重拍，只存盘不入库）
+
+`docs/debug_shots/playability/`，854×480，真客户端（aiscaffold 25690）截屏；世界 `p2`（seed 3600154337992885270 / normal / creative / 玩家 `Dev`），沙盘 `setup three` + `sim tick 60`（day=60、19 城、19 条事件）后 `speed 0` 冻结，关昼夜/天气循环并 `time set noon`，`tp Dev 416 150 272 0 90` 固定机位。
+
+| 文件 | 字节 | 状态 | 怎么造 |
+| --- | --- | --- | --- |
+| `01-eventlog.png` | 787566 | 无选中、`log on`，事件日志在左侧中部（19 条） | 直接截 |
+| `02-select-city.png` | 788155 | 选中 #1 黄沙集9（国1 白鹭联盟），只剩右上信息面板 | `/worldbox ui select 'city:1'` |
+| `03-select-army.png` | 788511 | 选中军#1（国1 家#1 @416,272 兵力 21 目标#2 行军中），只剩右上信息面板 | `/worldbox sim attack 1 2` → `/worldbox ui select 'army:1'` |
+| `04-deselect.png` | 788161 | 取消选中 + `log off`：旧左上选中框恢复、右上新面板消失 | `/worldbox ui select none` → `/worldbox log off` |
+
+四张两两像素差（thr>20，854×480）：01vs02=20858、01vs03=23497、01vs04=23451、02vs03=10671、02vs04=44309、03vs04=46946。上一轮 `01-vs-02` 只有几百像素、看起来像同一张的问题不存在了。
+
+### 已知限制（本轮新增）
+
+1. 旧左上选中框只是 `display:none`，元素和数值刷新照旧，DOM 里仍有两套节点；彻底合一要等 `AuiHud` 的 `selection.html` 退役（有别的工人在改 `Nameplate*`/`Territory*`，本轮按约束不碰）。
+2. `top: calc(50% - 150px)` 是按 854×480 估的；窗口更矮（<420px）时面板可能压到顶部状态条，没做响应式夹紧。
+3. G163/G164 靠固定像素框判位置，窗口尺寸/UI 缩放变了要同步改 `LEFT_BOX`/`RIGHT_BOX`/屏高比例；它们是「本轮这台机器这个分辨率」的证据门禁，不是跨分辨率通用视觉回归。
+4. 客户端 `run/options.txt` 是 `lang:zh_cn`，但 AUI 页仍可能按 `en_us` 兜底渲染；文案本身全走 lang key（`worldbox.panel.*`、`worldbox.log.*`），没硬编码。

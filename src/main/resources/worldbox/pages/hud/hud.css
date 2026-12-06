@@ -107,12 +107,15 @@ body.wb-body {
     display: none;
 }
 
-/* ==================== 左下角事件日志（item 97） ==================== */
+/* ==================== 左侧中部事件日志（item 97） ==================== */
+/* 主人要求：从左下角挪到左侧中部，别压住左下角的聊天面板，也别顶到顶部状态条。
+   AUI 的 CssLength 支持 calc/百分比，所以竖向摆位用 50% 减「半个面板高 + 一段余量」；
+   面板本体高约 220px，聊天栏在 854×480 下从 y≈296 起，所以再往上让 150px（面板底边离聊天栏留出约 20px）。 */
 
 .wb-log {
     position: fixed;
     left: 8px;
-    bottom: 8px;
+    top: calc(50% - 150px);
     width: 320px;
     display: flex;
     flex-direction: column;
