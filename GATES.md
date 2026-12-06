@@ -3111,9 +3111,9 @@ Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTes
 
 - [x] G169: ADR 编号不重号
   CHECK: `ls docs/adr | cut -c1-4 | sort | uniq -d`；再 `grep -rn "0008-population-capacity\|0011-war-ignition"` 三仓
-  EXPECT: 前一条无输出；后一条 0 命中
+  EXPECT: 前一条无输出；后一条 0 命中（GATES.md 里这条规则自身、以及 `docs/reports/docs-tidy.md` 的改名清单会命中这两个串，那是记录不是旧引用，实测时用 `grep -vE 'GATES\.md:|docs/reports/docs-tidy\.md:'` 排掉）
   CWD: .
-  实测（2026-12-06）：三仓重复项均空；旧编号三仓 0 命中（`0008-population-capacity.md` → `0019-population-capacity.md`、`0011-war-ignition.md` → `0020-war-ignition.md`，`docs/adr` 现为 0001–0020 连号）。
+  实测（2026-12-06）：三仓重复项均空；排掉那两处记录后三仓 0 命中（两份 ADR 已顺延到 0019 / 0020，`docs/adr` 现为 0001–0020 连号）。
 
 - [x] G170: 代码注释里的报告路径同步
   CHECK: `grep -rn "REPORT-" src`

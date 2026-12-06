@@ -138,7 +138,7 @@ yumoai 的 README 有两处版本号事实错误：`yumoai-1.0.2.jar` 和依赖�
 - G166：根目录 md 分别是 `CLAUDE.md CONTEXT.md GATES.md README.md` / `CONTEXT.md GATES.md README.md` / `GATES.md README.md`。
 - G167：映射表逐条 `test -f` 全 OK（34 / 15 / 12 条）；`ls docs/reports | grep -E '^(REPORT|worldbox-)'` 三仓无输出；`find docs/reports -name '*report*'` 只回显目录自身 `docs/reports`（目录名带 reports），无文件命中。
 - G168：`refs=64 broken=10` / `refs=12 broken=2` / `refs=8 broken=1`，新增断链 0（明细见第 10 节）。
-- G169：`ls docs/adr | cut -c1-4 | sort | uniq -d` 三仓空；旧编号 `0008-population-capacity` / `0011-war-ignition` 三仓 0 命中。
+- G169：`ls docs/adr | cut -c1-4 | sort | uniq -d` 三仓空；旧编号 `0008-population-capacity` / `0011-war-ignition` 排掉 GATES.md 本条规则自身与本报告改名清单后三仓 0 命中。
 - G170：`grep -rn "REPORT-" src` 三仓 0 命中。
 - G171：`BUILD SUCCESSFUL in 55s`（7 tasks executed）；`build/libs/worldbox-1.0.0.jar` 894925 字节；`worldbox.mixins.json` 计数 `1`。
 - G172：hook 五条命令 —— `mcadb devices` 首触发输出完整提醒（`{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"⚠ 这看起来是要操作 Minecraft 实例。…"}}`）；随后 `mcgate.cmd status` 与 `./gradlew build` 在 15 分钟窗口内都没有输出；`reset.sh` 后 `mcadb devices` 又给完整提醒，且与第一条逐字相同。
