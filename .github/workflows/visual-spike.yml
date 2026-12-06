@@ -28,10 +28,10 @@ on:
         description: '冷启动模式：换一个空的 GRADLE_USER_HOME，量真冷启动耗时'
         type: boolean
         default: false
-  # 【临时·仅 spike 自测期存在，进 PR 前删掉】
-  # workflow_dispatch 要求工作流文件已经在默认分支上，否则 gh workflow run 直接 404。
-  # spike 阶段不方便为了跑一次就往 master 上塞东西，所以先在**本分支**上用 push 触发。
-  # 只挂这一个分支名，不会影响别人，也不会在 master / PR 上自动跑。
+# 注意：workflow_dispatch 要求本文件已经存在于**默认分支**（master）上，否则
+# `gh workflow run visual-spike.yml --ref <分支>` 直接 404「not found on the default branch」。
+# spike 开发期为了能跑，临时挂了一条 push 触发（只挂开发分支），**进 PR 前必须删掉**；
+# 合到 master 之后就能正常手动触发。
   push:
     branches: ['YuMo-233/visual-spike']
 
@@ -275,6 +275,10 @@ jobs:
                             "$VB_SHOT_DIR/02-city-and-army-ortho-labels-off.png"
           run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm.png" \
                             "$VB_SHOT_DIR/05-perspective-rewarm-labels-off.png"
+          # 06 是 A/B 诊断（关掉像素风合成），不是交付画面：它 PASS 说明「牌本来画得出来，
+          # 是合成 pass 写坏深度才整块消失」，用来区分「云端渲染能力不足」和「我们自己的深度写入」。
+          run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff.png" \
+                            "$VB_SHOT_DIR/06-perspective-pixeloff-labels-off.png"
           cat build/g167-gate.txt
           {
             echo '### 二级判据 G167（本机基线：两组都 exit=0）'

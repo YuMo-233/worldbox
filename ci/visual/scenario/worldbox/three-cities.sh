@@ -175,5 +175,27 @@ sleep 2
 shot 05-perspective-rewarm-labels-off.png
 srv '/worldbox ui labels on'
 
+echo "== 画面 06：透视 + 关掉像素风合成（A/B 诊断） =="
+# 【诊断用，不是交付画面】
+# 云端透视机位一块牌都拍不出来，而正交 / 选中态（这两条路径都关了深度测试）正常。
+# 怀疑点：像素风合成 pass（SandboxPixelRenderer.composite）把 gl_FragDepth 写成
+# 深度贴图采样值，若 llvmpipe 上 DEPTH_COMPONENT32F 采样回 0，整屏深度变 0，
+# 之后所有带深度测试的绘制（= 透视牌，solidType(false) → LEQUAL）全被剔掉。
+# /worldbox pixel off 让合成 pass 整条跳过、远景直画，深度缓冲回到真实值：
+# 牌重新出现 → 根因确认在合成 pass 的深度写入；牌仍然没有 → 怀疑点排除。
+srv '/worldbox pixel off'
+sleep 5
+tp "${PERSP[@]}"
+sleep 15
+wait_plates_stable 180
+shot 06-perspective-pixeloff.png
+sleep 1
+srv '/worldbox ui labels off'
+sleep 2
+shot 06-perspective-pixeloff-labels-off.png
+srv '/worldbox ui labels on'
+srv '/worldbox pixel on'
+sleep 2
+
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
