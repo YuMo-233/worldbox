@@ -89,7 +89,7 @@
 5. **`defend` 连玩家显式 `orderExpand` 也关**：工单说「自动分城关闭」；我把玩家一次性 `expand` 指令也算作「分城」一并挡住（`defend` 是守城姿态），但保留了玩家显式 `orderAttack`（工单明确要求允许强攻）。若后续希望 `defend` 城仍能手动分城，改 `allowsAutoExpand` 的调用位置即可（把 `expandRequested` 的请求分支放在判断之前）。
 6. **`CityPolicyCommands.apply` 返回 `Outcome` record**：指令入口和测试共用同一段逻辑，测试可以断言具体消息与前后驻军数，不用解析聊天组件。
 7. **v2 老档驻军不在 restore 时重算**：`restoreState` 只恢复存档里的 `troops/tier/walls`，政策补 `expand` 后第一次 tick 才按新公式重算；这保持了「restore 不改存档数字」的既有语义（G146 测试也按此断言）。
-8. **报告路径**：按仓库惯例放 `docs/reports/worldbox-city-policy-report.md`（工单只说「报告文件」，G149 允许）。
+8. **报告路径**：按仓库惯例放 `docs/reports/city-policy.md`（工单只说「报告文件」，G149 允许）。
 
 ## 八、没做的事
 

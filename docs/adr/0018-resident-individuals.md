@@ -1,14 +1,14 @@
 # ADR 0018 · 居民个体化：服务端名册 + 活跃集 + 逐个体战斗
 
 - 状态：已定（2026-12-06）
-- 相关：Item 110；调研报告 `docs/reports/worldbox-units-research.md`；工单 `specs/worldbox-residents-a1.md`
-- 影响：`docs/adr/0002-one-world-two-look.md`（「个体全无」）、`docs/adr/0008-population-capacity.md`（人口标量）、`docs/adr/0010-pixel-sprites-for-buildings-and-trees.md`（单位层）
+- 相关：Item 110；调研报告 `docs/reports/units-research.md`；工单 `specs/worldbox-residents-a1.md`
+- 影响：`docs/adr/0002-one-world-two-look.md`（「个体全无」）、`docs/adr/0019-population-capacity.md`（人口标量）、`docs/adr/0010-pixel-sprites-for-buildings-and-trees.md`（单位层）
 
 ## 问题
 
 现在模拟里的「人」只是一个数字：`City.population` 一个标量，`Army.strength` 一个标量，画面上一个具体的人都没有。主人要的是世界盒子原版那样：3D 世界里居民和军人显示成生物，村民与士兵套对应玩家的皮肤、士兵穿盔甲；沙盒俯瞰时显示成同一批人的皮肤纸片；并且**战斗也要像原版那样逐个体结算**。
 
-调研（`docs/reports/worldbox-units-research.md`，证据来自原版反编译源码）确认原版：每个居民/士兵都是一个真 Actor（编号、坐标、属性、AI、寿命、死亡流程），人口 = 活着的、属于本城的 Actor 数；战斗逐个体结算；国王/领袖只是换了职业，模组英雄 = 克隆单位模板改数值；画面每个可见单位各画一张贴图，最低档普通单位整体不画、只留国王/领袖的地图图标；模拟不按距离降频，靠批处理扛性能。
+调研（`docs/reports/units-research.md`，证据来自原版反编译源码）确认原版：每个居民/士兵都是一个真 Actor（编号、坐标、属性、AI、寿命、死亡流程），人口 = 活着的、属于本城的 Actor 数；战斗逐个体结算；国王/领袖只是换了职业，模组英雄 = 克隆单位模板改数值；画面每个可见单位各画一张贴图，最低档普通单位整体不画、只留国王/领袖的地图图标；模拟不按距离降频，靠批处理扛性能。
 
 ## 决定
 
@@ -40,5 +40,5 @@
 ## 与其他 ADR 的关系
 
 - 修订 `docs/adr/0002-one-world-two-look.md` 里「个体全无」的说法：最远层仍是「不画个体」，但依据不再是「没有个体」，而是「有，但按原版不画」。
-- 修订 `docs/adr/0008-population-capacity.md`：人口从那以后是「名册长度」，logistic 增长规则本身不变，只是每天的增长/死亡要落到具体的人。
+- 修订 `docs/adr/0019-population-capacity.md`：人口从那以后是「名册长度」，logistic 增长规则本身不变，只是每天的增长/死亡要落到具体的人。
 - `docs/adr/0010-pixel-sprites-for-buildings-and-trees.md` 的单位层（A2 实现）。

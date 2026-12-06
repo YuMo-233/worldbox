@@ -122,7 +122,7 @@
   CWD: .
   断言内容：接入像素风之后没有任何一条既有链路退化——编译/打包、数据生成、jar 里不嵌第三方 jar、
   元数据里的 modId 不变。
-  实测：见 `REPORT-ink-look.md` 的「G17」。`META-INF/jarjar/` 0 条、`neoforge.mods.toml` 第 24 行
+  实测：见 `docs/reports/sandbox-ink-look.md` 的「G17」。`META-INF/jarjar/` 0 条、`neoforge.mods.toml` 第 24 行
   `modId="worldbox"`，jar 里多出来的只有 `assets/worldbox/palette/sandbox.json` 和
   `assets/worldbox/shaders/core/sandbox_post.{json,vsh,fsh}` 四个自家资源。
 
@@ -234,7 +234,7 @@
   EXPECT: 八条 `PASSED`：`determinism` `growth` `famine` `colonize` `warAndBattle` `stability` `perf` `marchSpeed`，
   收尾 "BUILD SUCCESSFUL"
   CWD: .
-  实测（2026-12-04 12:20）：8/8 PASSED，0.457 s（输出原文见 `REPORT-m2.md` §3）。
+  实测（2026-12-04 12:20）：8/8 PASSED，0.457 s（输出原文见 `docs/reports/m2-sim-core.md` §3）。
   只跑这一组：`./gradlew test --tests "*SandboxSimTest*"`。
 
 - [x] M2-4: `tick()` 性能 < 2ms（64 城 8 军队）
@@ -269,9 +269,9 @@
   `[worldbox] sim battle: 战斗 国1 打 国2 @612,512 攻损8 守损2 城守住`（第 125 天接敌，落在 50 tick 内）；
   第二次 `city list` 41 行。`#1 云起城` 人口 80 → 159、粮 1676 → 3362、兵 8 → 15，
   一批城从 `等级1 墙0` 升到 `等级2 墙1`。
-  两次列表原文见 `REPORT-m2.md` §2.4；截图 `docs/debug_shots/m2b_after_100.png` / `m2b_after_attack.png`。
+  两次列表原文见 `docs/reports/m2-sim-core.md` §2.4；截图 `docs/debug_shots/m2b_after_100.png` / `m2b_after_attack.png`。
   另发 `sim march`（回 4 格/天）→ `sim march 8` → `sim info`（回 行军8格/天），指令能查能设。
-  上一版 2026-12-04 12:01 那次临时把 `settleMinDistance` 设成 20 的记录，保留在 `REPORT-m2.md` §2.1–§2.3。
+  上一版 2026-12-04 12:01 那次临时把 `settleMinDistance` 设成 20 的记录，保留在 `docs/reports/m2-sim-core.md` §2.1–§2.3。
 
 - [x] M2-7: 七条不变量在测试里全断言过
   CHECK: ./gradlew test --tests "*stability*" --console=plain
@@ -333,7 +333,7 @@
     `棋盘512×512 tier4 城#5 规划63789格：预算 8 ms/tick，49 tick 铺完（落笔52779格、失败0格，有货 32 tick、空转 17 tick，平均1649格/有货 tick），单 tick 最多铺3319格，最慢一帧 11.1894 ms（11189400 ns），最慢铺方块帧 11.1894 ms，最慢重规划 51.7292 ms，超预算 29 tick，开铺时世界里本来就对 11369 格，最慢泵区块 22.9321 ms，总耗时 458.5639 ms`
     `城#5 收工对账：规划 63789 格 = 已铺 63428 格 + 失败 0 格 + 让给别的城 380 格`
     `========= 15 GAME TESTS COMPLETE IN 35.18 s ======================` + `All 15 required tests passed :)`
-    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `REPORT-m3.md` §7。）
+    （512 那轮多出 380 格「让给别的城」：两块棋盘上城挨得近，地皮重叠时后规划的那座让出被先占的格子，说明见 `docs/reports/m3-city-builder.md` §7。）
   **结论**：tier4 大城（6.4~7.0 万格布局、实写 5.3~5.9 万格）**40~52 tick 铺完**（四轮实测：40 / 45 / 49 / 52），
   满预算的 tick 写 1650~1950 格；**最慢一帧 8.56~23.11 ms**（同一批四轮分别为 9.54 / 8.56 / 11.19 / 23.11 ms），
   改造前同一座城最慢 781.73 ms，压到 1/34~1/90。
@@ -783,7 +783,7 @@ M1 地形（`./gradlew runGameTestServer`，GameTestServer 固定种子、`sandb
 - 高度图 vs 真方块 12 点最大差 1 格
 - 颜色族 `{SAND=52460, GRASS=447178, FOREST=328474, ROCK=16000, WATER=64445}`，黑虚空占 11.0%
 
-`-Dsandbox.size=2048` 也跑了一遍（见 `REPORT-mesh.md`）：16384 个区块、64 个远端区域、
+`-Dsandbox.size=2048` 也跑了一遍（见 `docs/reports/far-mesh-v1.md`）：16384 个区块、64 个远端区域、
 4461636 四边形，同样 8 条全绿；跑完配置仍是默认 1024。
 
 「整块强制加载」已按 ADR 0002 取消：沙盘区块按需加载，代码里不碰 `setChunkForced`、不预热。
@@ -1621,7 +1621,7 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   人口：单调增，但第 1154 天单城 `430562 ~ 7562068`、98 城合计 `198570061` —— 这是既有 sim 的粮-人正反馈
   （`SandboxSim.updateCityDaily`：`food > 0` 时 `population += ceil(population * GROWTH_RATE(0.01) * happiness/100)`，
   没有承载上限），`60 × 1.01^1154 ≈ 6.2M` 与实测吻合；M6 按约束不动 sim 数学，所以这条按「观测到的既有行为」记，
-  修法留给后续工单（见 `REPORT-m6.md` 的后续建议）。
+  修法留给后续工单（见 `docs/reports/m6-three-kingdoms.md` 的后续建议）。
   另：全程 `军0支` —— 这版 sim 从没触发过出兵，同样是既有行为，不是 M6 引入。
   踩过的坑：2G 堆跑同样十分钟，客户端**没崩但日志有 6 条 `OutOfMemoryError`**
   （`Exception in thread "worldbox_sandbox - Light" java.lang.OutOfMemoryError: Java heap space` @
@@ -1636,7 +1636,7 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
 > 纯指数增长，粮产 1.0/人/天、耗 0.8/人/天且 `foodYield` 恒 1.0 → 净结余恒正、`city.food` 无上限，
 > 人口也没有承载上限。
 >
-> 改法（决策见 `docs/adr/0008-population-capacity.md`）：
+> 改法（决策见 `docs/adr/0019-population-capacity.md`）：
 > `SimRules` 新增 `CAPACITY_BASE = 1200`、`CAPACITY_MIN = 200`、`FOOD_STORE_MAX_DAYS = 30`、
 > `OVERCAPACITY_SHRINK = 0.02` 与 `capacityFor(double yield)`（`round(1200×yield)` 后夹在 200..2400，
 > yield ≤ 0 / NaN 一律 200）；`updateCityDaily` 的增长乘 `room = 1 - population/capacity`（logistic），
@@ -2092,7 +2092,7 @@ build/libs/worldbox-1.0.0.jar  598346 字节 / 276 entries / META-INF/jarjar 0
 = 80 格）投影到 48 px，画的时候用的却是城堡自己 **20 格**宽 → 阈值边界处 `48 × 20 / 80 = 12 px`，
 再远掉到 6~7 px。
 
-中途方向变了（主人拍板，依据 `docs/reports/worldbox-visuals-research.md` §1/§6/P0-1：
+中途方向变了（主人拍板，依据 `docs/reports/visuals-research.md` §1/§6/P0-1：
 15 张官方截图 + 236 帧视频主画面**零次**出现城图标，原版城市拉远就是房子变小、更远整片不画）：
 **不再画单一图标**，改成「一坨 3~5 栋现有房子精灵」。上一轮按「图标最小屏幕尺寸」写的
 `iconWorldBlocks` 实现（`3bc746f`）整段被 `7ce8ee7` 取代，`castle.png` 留在 jar 里但不再绘制
@@ -2488,7 +2488,7 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   CWD: .
   实测（2026-12-06）：`beamDefaultsToOnAndTextReadsBack`、`beamCanBeTurnedOffAndBackOn` 全绿；`SandboxUiCommands` 里 `beam on|off` 挂在 `territory` 节点下，回执「城市光束：on|off」并打日志，`status()` 多了 `beam=%s`。
 - [x] G110: 正交 + 近景混合序列真机 10 张截图
-  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item-territory-display.md` 的截图清单）
+  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item86-territory-display.md` 的截图清单）
   EXPECT: 存 `docs/debug_shots/territory/` 十张图：正交俯瞰 / 正透视近景 / 正透视远景 / 城多 40 座 / 光束淡入边界 / beam off 对照 / 沙盘内 / 沙盘外 / 极端种子 / resize 窗口
   CWD: .
   实测（2026-12-06 第一期）：10 张已存盘，光束开/关对照帧差分 25924 px 集中在竖直列。
@@ -2763,7 +2763,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   CHECK: git status --short && git diff --stat
   EXPECT: 只含 `sim/`、`src/test/java/com/yumo233/worldbox/sim/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、`docs/reports/`
   CWD: .
-  实测（2026-12-06）：改动为 `sim/SimRules.java`、`sim/AllianceBonuses.java`、`sim/SandboxSim.java`、`src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）、`gametest/AllianceBonusCombatGameTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-alliance-bonus-combat-report.md`；未碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
+  实测（2026-12-06）：改动为 `sim/SimRules.java`、`sim/AllianceBonuses.java`、`sim/SandboxSim.java`、`src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）、`gametest/AllianceBonusCombatGameTest.java`（新增）、`GATES.md`、`docs/reports/alliance-bonus-combat.md`；未碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
 
 ---
 
@@ -2818,7 +2818,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 > 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
 > 正交下 screenBox 用透视投影投四角不可信。根因是两把刀叠加（雾把整块牌混成雾色 +
 > 像素风合成把整屏深度写成 0.5 挡住远处的牌），已分别用关雾与显式 disableDepthTest 修掉；
-> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item-nameplate-readability.md 第四节。
+> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item91-nameplate.md 第四节。
 
 - [x] G120: 构建通过且 jar 里带 mixins
   CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
@@ -2940,7 +2940,7 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   CHECK: git diff --stat <基线>..HEAD（基线 `1d0a977`）
   EXPECT: 只含 `sim/`、`command/`、`net/SimStateRecord.java`、`src/test/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、报告文件
   CWD: .
-  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-city-policy-report.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
+  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/city-policy.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
 
 ---
 
@@ -3163,3 +3163,100 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   实测（2026-12-06）：`[g200] sim residents 9999: 没有城 #9999，用 /worldbox sim city list 看现有城`，
   恰好一行（用例断言行数与文案）。
 
+---
+
+## 文档归位门禁（G165 ~ G178，2026-12-06）
+
+三仓（世界盒子、yumoai、mc-ai-scaffold）的报告统一搬进 `docs/reports/`、统一命名；本组门禁三仓各跑一遍，只按仓库前缀换编号。实测机位：win32 / Git Bash，三仓检出分别是 `C:/Users/Administrator/orca/workspaces/小游戏mod/porcupinefish`、`D:/app/yumoai-docs-tidy`、`D:/app/mc-ai-scaffold-docs-tidy`（后两个是 `git worktree add -b docs-tidy` 的临时检出，主检出没动）。
+
+- [x] G165: 三仓都在 docs-tidy 分支、工作树干净、有提交
+  CHECK: `for r in <三仓路径>; do git -C "$r" branch --show-current; git -C "$r" status --porcelain; git -C "$r" log -1 --oneline; done`
+  EXPECT: 三行分支全是 `docs-tidy`；`status --porcelain` 全空；每仓最后一条提交就是本次文档归位
+  CWD: .
+  实测（2026-12-06）：worldbox → `docs-tidy` / 空 / `64418fc 接调试提醒`；yumoai → `docs-tidy` / 空 / `aa19172 文档归位`；scaffold → `docs-tidy` / 空 / `a7b2d57 文档归位`。
+
+- [x] G166: 三仓根目录只剩允许的 md
+  CHECK: `for r in <三仓路径>; do git -C "$r" ls-tree --name-only HEAD | grep -E '^[^/]+\.md$'; done`
+  EXPECT: worldbox `CONTEXT.md GATES.md README.md CLAUDE.md`；yumoai `CONTEXT.md GATES.md README.md`；scaffold `GATES.md README.md`；三仓都不能再有 `REPORT*`
+  CWD: .
+  实测（2026-12-06）：worldbox `CLAUDE.md CONTEXT.md GATES.md README.md`；yumoai `CONTEXT.md GATES.md README.md`；scaffold `GATES.md README.md`。
+
+- [x] G167: 报告都在新路径上、命名不再带 REPORT/worldbox- 前缀
+  CHECK: 按各仓映射表逐条 `test -f <新路径>`；再 `ls docs/reports | grep -E '^(REPORT|worldbox-)'`；再 `find docs/reports -name '*report*'`
+  EXPECT: 映射表每条都 OK；前缀检查无输出；`find` 无文件命中
+  CWD: .
+  实测（2026-12-06）：映射表逐条 `OK` —— worldbox 34 条、yumoai 15 条、scaffold 12 条（含原地不动的 `item64-ortho-camera.md` / `vision-mmproj.md` 等）。前缀检查三仓均「(无 REPORT/worldbox- 前缀)」。`find docs/reports -name '*report*'` 只回显目录自身 `docs/reports`（目录名里带 reports），没有任何文件命中。
+
+- [x] G168: 全仓没有断链引用
+  CHECK: 扫 `.md` / `.java` 里形如 `specs/*.md`、`docs/reports/*.md`、`docs/adr/*.md` 的相对路径与 `X:/…` 绝对路径，逐个 `test -e`
+  EXPECT: 断链数不比改动前多；改动引入的 0 条
+  CWD: .
+  实测（2026-12-06）：worldbox `refs=75 broken=10`（master 基线 `refs=53 broken=10`，同样 10 条；多出的引用来自本单新增的 `docs/reports/docs-tidy.md` 清单，指向的都是新路径、全部存在）；yumoai `refs=12 broken=2`（main 基线 `refs=5 broken=2`，同样 2 条）；scaffold `refs=8 broken=1`（唯一一条是 `GATES.md:533` 那条 yumoai 侧 item57 报告的绝对路径，yumoai 主检出还停在 main 旧布局，合入 docs-tidy 后即通）。既有 10 条 = 5 份从未入库的工单（`specs/` 下 `dev-perf-sentinel`、`specs/` 下 `worldbox-m3b-look`、`specs/` 下 `aiscaffold-client-v1`、`specs/` 下 `worldbox-nameplate-readability`、`specs/` 下 `worldbox-sim-api`，工单在 `C:/Users/Administrator/.orca/bots/bot/specs/`）+ 5 份只存在于其它分支的报告（`item64-sandbox-controls`、`item104-war-visuals`、`item110-residents-a1`、`item114-sandbox-controls-v2`、`item115-transition-fade`（都在 `docs/reports/` 下，只是主干没有））。yumoai 的 2 条同理：`specs/` 下 `yumoai-node-failover`、`yumoai-ci-e2e-llama` 两份，主干的 `specs/` 里本来就没有。
+
+- [x] G169: ADR 编号不重号
+  CHECK: `ls docs/adr | cut -c1-4 | sort | uniq -d`；再 `grep -rn "0008-population-capacity\|0011-war-ignition"` 三仓
+  EXPECT: 前一条无输出；后一条 0 命中（GATES.md 里这条规则自身、以及 `docs/reports/docs-tidy.md` 的改名清单会命中这两个串，那是记录不是旧引用，实测时用 `grep -vE 'GATES\.md:|docs/reports/docs-tidy\.md:'` 排掉）
+  CWD: .
+  实测（2026-12-06）：三仓重复项均空；排掉那两处记录后三仓 0 命中（两份 ADR 已顺延到 0019 / 0020，`docs/adr` 现为 0001–0020 连号）。
+
+- [x] G170: 代码注释里的报告路径同步
+  CHECK: `grep -rn "REPORT-" src`
+  EXPECT: 三仓 0 命中
+  CWD: .
+  实测（2026-12-06）：三仓均 0 命中（worldbox 4 个 Java 注释、scaffold 1 个 Java 注释里的旧路径已改成 `docs/reports/…`）。
+
+- [x] G171: 世界盒子仍能构建
+  CHECK: `./gradlew build --console=plain`；`ls build/libs/*.jar`；`unzip -l build/libs/worldbox-1.0.0.jar | grep -c worldbox.mixins.json`
+  EXPECT: `BUILD SUCCESSFUL`；jar 存在；计数 ≥1
+  CWD: worldbox 检出根
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 55s`，7 tasks executed；`build/libs/worldbox-1.0.0.jar` 894925 字节；`worldbox.mixins.json` 计数 `1`。
+
+- [x] G172: 调试提醒 hook 实测五条命令
+  CHECK:
+  ```bash
+  SID=gt
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcadb devices"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcgate.cmd status"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"./gradlew build"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  printf '{"session_id":"%s"}' "$SID" | bash .claude/hooks/debug-hint/reset.sh
+  printf '{"session_id":"%s","tool_name":"Bash","tool_input":{"command":"mcadb devices"}}' "$SID" | bash .claude/hooks/debug-hint/remind.sh
+  ```
+  EXPECT: 第 1 条输出含 `docs/debug_md/INDEX.md` 的完整提醒；第 2、3 条在 15 分钟内静默（无输出）；`reset.sh` 后第 5 条又是完整提醒
+  CWD: worldbox 检出根
+  实测（2026-12-06）：第 1 条 `{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"⚠ 这看起来是要操作 Minecraft 实例。动手前先读 \`docs/debug_md/INDEX.md\`（入口、受控边界、已知坑），再打开 \`common_debug.md\` / \`sandbox_debug.md\`；起客户端或 GameTest 前先取机器槽位（mcgate），完事释放。"}}`；第 2、3 条无输出；`reset.sh` 无输出；第 5 条与第 1 条逐字相同。
+
+- [x] G173: hook 挂载与可执行位
+  CHECK: `grep -c '"PreToolUse"\|"PostCompact"' .claude/settings.json`；`git ls-files -s .claude/hooks/debug-hint/remind.sh`
+  EXPECT: 计数 `2`；索引模式 `100755`
+  CWD: worldbox 检出根
+  实测（2026-12-06）：计数 `2`；`100755 b80195c43313ad865090144819d5d2f47ddb0f35 0	.claude/hooks/debug-hint/remind.sh`（`reset.sh` 同为 100755）。
+
+- [x] G174: 项目 CLAUDE.md 结构齐
+  CHECK: `grep -c '^## ' CLAUDE.md`；`grep -c 'docs/debug_md/INDEX.md\|GATES.md\|docs/adr/\|docs/reports/\|docs/debug_shots/\|硬规则\|事实分级\|冲突' CLAUDE.md`；`wc -l < CLAUDE.md`
+  EXPECT: 二级标题 ≥4；关键条目都在；行数 ≤110
+  CWD: worldbox 检出根
+  实测（2026-12-06）：二级标题 `4` 个（硬规则 / 知识入口 / 验证与调试入口 / 文档与记忆同步规则）；关键词命中 `docs/debug_md/INDEX.md=2 GATES.md=3 docs/adr/=3 docs/reports/=3 docs/debug_shots/=1 硬规则=1 事实分级=1 冲突=4`；`68` 行。
+
+- [x] G175: 两仓 debug-map.md 是同一份（硬链接）
+  CHECK: `stat -c '%i %n'` 分别作用于 yumoai 侧与 scaffold 侧的 debug-map.md；`diff -q` 比两边；`head -3` 看任一份
+  EXPECT: inode 相同；diff 无输出；首 3 行带「硬链接」说明行与原标题
+  CWD: .
+  实测（2026-12-06）：`65302194596993898 D:/app/yumoai-docs-tidy/docs/reports/debug-map.md` 与 `65302194596993898 D:/app/mc-ai-scaffold-docs-tidy/docs/reports/debug-map.md`；`diff -q` 后打印 `SAME`；首行 `> 同一份报告，yumoai 与 mc-ai-scaffold 各存一份（硬链接）；改一边必须同步另一边，验收跑 diff 确认。`，第 3 行 `# 调试地图交付报告（yumoai / mc-ai-scaffold）`。注意：硬链接建在两个临时工作树之间，主检出的那份 debug-map.md（`D:/app/yumoai` 下）要等 `docs-tidy` 合入 `main` 后才出现，届时需在主检出里重建同一条硬链接（工单 §5 已写明）。
+
+- [x] G176: README 只剩事实更正
+  CHECK: `grep -n "光滑 3D 地形网格\|黑虚空\|开发中" README.md`；`grep -c '^- \[x\] M[456]' README.md`
+  EXPECT: 前一条 0 命中；后一条 `3`
+  CWD: .
+  实测（2026-12-06）：worldbox 前一条 0 命中、后一条 `3`（M4 / M5 / M6 三行都已是 `[x]`）。远景句已改成体素地形 + 像素精灵、盘外改成回字形海；「神级干预（开发中）」去掉「（开发中）」。yumoai 只把 `yumoai-1.0.2.jar`、`com.yumo233:yumoai:1.0.2` 更正成 `1.1.1`（`gradle.properties` 的 `mod_version=1.1.1`），scaffold README 核对后无事实错误、未改。
+
+- [x] G177: 改动只碰文档
+  CHECK: `git diff --stat <主干>...docs-tidy`
+  EXPECT: 只出现 `.md`、`.claude/`、`CLAUDE.md`，以及仅注释路径变化的 `src/**/*.java`；不动 `build.gradle`、CI workflow、`src` 代码逻辑
+  CWD: 各仓
+  实测（2026-12-06）：worldbox `48 files changed, 210 insertions(+), 60 deletions(-)`（搬移多数是改名零改动；4 个 Java 全是注释路径：`client/ui/TerritoryBeam.java`、`client/ui/TerritoryClaim.java`、`far/FarTerrainRasterizer.java`、`sim/AllianceBonuses.java`）；yumoai `18 files changed, 15 insertions(+), 13 deletions(-)`；scaffold `14 files changed, 16 insertions(+), 14 deletions(-)`（1 个 Java 注释 `builtin/DiscoveryFunctions.java`）。三仓都没有 `build.gradle`、`.github/` 变动。
+
+- [x] G178: 三仓分支已推 origin
+  CHECK: `git rev-parse docs-tidy origin/docs-tidy`
+  EXPECT: 两个哈希相同
+  CWD: 各仓
+  实测（2026-12-06）：worldbox 两行 `64418fc4c1218fcbabcdd4c3ee6f9ca54e730521`；yumoai 两行 `aa191725d0309ce07b26c4bc7ca602c131d28084`；scaffold 两行 `a7b2d57e0b84ec7187a1954009b9f16d092cb4ab`。只推 `docs-tidy`，没合主干。记录时是本条门禁所在提交之前一次提交；门禁条文提交后哈希自然前进一条，命令重跑仍是两行相同。

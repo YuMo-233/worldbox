@@ -38,7 +38,7 @@ public final class TerritoryClaim {
     /**
      * 填充 alpha：0.30 → 77。
      *
-     * <p>原版蒸汽-08 王国染色占 6.6% 像素，见 {@code docs/reports/worldbox-visuals-research.md}
+     * <p>原版蒸汽-08 王国染色占 6.6% 像素，见 {@code docs/reports/visuals-research.md}
      * §7 P1-1；浓度先沿用 0.30，等实测再调。</p>
      */
     public static final int ALPHA = 77;
