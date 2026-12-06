@@ -3047,6 +3047,39 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   实测（2026-12-06）：`size=854x480 changed=23451`，`log panel bbox=(4, 157, 192, 282)`，宽 189px、高 126px；`x1=192 < 285`、`y0=157 >= 120`、`y1=282 <= 298`（聊天栏首行实测 y≈296/480），7 条 ok 全过 → `G164 PASS`。
   - 参考图：`.tmp-gate-logoff.png`（= 04 原图）、`.tmp-gate-paneloff.png`（选中 + `ui panel off`）、`.tmp-gate-hudoff.png`（`ui hud off`），均为同机位真机截图，未入库。
 
+- [x] G165: build + 单测全绿
+  CHECK: ./gradlew cleanTest test && ./gradlew build
+  EXPECT: 两条都 exit=0（BUILD SUCCESSFUL），测试 failures=0
+  CWD: .
+  实测（2026-12-06）：`cleanTest test` exit=0，汇总 `build/test-results/test/*.xml` 共 42 个文件 → tests=317 failures=0 errors=0 skipped=0；`build` exit=0、BUILD SUCCESSFUL。基线核对：`git diff --stat master...HEAD -- src/test` 为空，即分支相对 master 没动测试，317 = 311（HEAD a591743 实测基线）+ 6（本次新增胶囊/矩形单测）；工单里写的 309 是更早读数。
+  取证：`tools/g167_gates_run.sh`，日志 `docs/debug_shots/nameplate-shape/gates-run.log`（headless 槽 holder=nameplate-shape-gates，跑完已 release）。
+
+- [x] G166: runGameTestServer 全过
+  CHECK: ./gradlew runGameTestServer
+  EXPECT: exit=0，日志有 `All 80 required tests passed`
+  CWD: .
+  实测（2026-12-06）：exit=0，`========= 80 GAME TESTS COMPLETE IN 1.082 min =====`、`All 80 required tests passed :)`、`BUILD SUCCESSFUL in 1m 30s`。
+
+- [x] G167: 像素判形状（军牌=胶囊、城牌=矩形、文字没被裁）
+  CHECK: python tools/g167_plate_shape.py docs/debug_shots/nameplate-shape/01-city-and-army-perspective.png --off docs/debug_shots/nameplate-shape/01-city-and-army-perspective-labels-off.png --json
+  EXPECT: 退出码 0；恰好 1 块 CAPSULE + 至少 1 块 RECTANGLE，无 AMBIGUOUS，每块文字区亮像素 > 0
+  CWD: .
+  判据（`tools/g167_plate_shape.py`）：同一机位拍「名牌开 / 名牌关」两张（`/worldbox ui labels off`），掩膜 = 任一通道 |开-关| > 12；8 邻域连通块、面积 ≥ 400；认牌条件 w∈[100,420]、h∈[28,130]、宽高比∈[2.0,6.0]（滤掉右侧 AUI 面板等大块）。主判据 `top_ratio` = 首条真实行宽 / 最大行宽（跳过 <0.2×最大宽的抗锯齿假首行）：≤ 0.85 → CAPSULE，≥ 0.98 → RECTANGLE；辅判据顶角覆盖率（patch 边长 max(3, round(min(w,h)×0.10))、内缩 1px）：矩形 1.00、胶囊 0.00。文字区 = 牌框内缩 3px 后 x∈[+0.14w,+0.80w]、y∈[+0.10h,+0.58h]，三通道全 ≥ 200 的像素数，须 > 0。
+  实测（2026-12-06，退出码 0）：透视机位（749,100,697）yaw135 pitch8 —— 城牌 bbox (102,203)-(327,248) 226×46、top_ratio=1.000、顶角(1.0,1.0)、文字 324 px；军牌 bbox (514,206)-(760,248) 247×43、top_ratio=0.757（首行宽 187 / 最大 247）、顶角(0.0,0.0)、文字 287 px。正交机位（650,400,598）—— 军牌 bbox (368,121)-(569,175) 202×55、top_ratio=0.802（162/202）、顶角(0.0,0.0)、文字 129 px；5 块城牌全部 185×50、top_ratio=1.000、顶角(1.0,1.0)。
+  尺寸佐证：正交图里城 185×50 px = 148×40×1.25、军 202×55 px = 162×44×1.25，与改动后的版面像素尺寸逐项吻合（宽比 202/185=1.092 ≈ 162/148=1.095，高比 55/50=1.10 = 44/40）。
+  透明度更正：透视两张图里军牌高度读 43 px 是差分掩膜吃掉了底部弱对比行（牌身 75% 不透明叠深色地面），不是牌变矮；高度以正交读数和像素尺寸公式为准。
+
+- [x] G168: 透视 / 正交各一张截图落盘（只存盘，不 Read 回看）
+  CHECK: ls -la docs/debug_shots/nameplate-shape/
+  EXPECT: 01 透视同屏城+军、02 正交同屏城+军、03 军队选中、04 城市选中，各一张 854×480 PNG
+  CWD: .
+  实测（2026-12-06）：四张全部落盘（`docs/debug_shots/` 被 .gitignore 第 57 行忽略，只存盘不入库），另留两张 `*-labels-off.png` 作 G167 对照底图。
+  - `01-city-and-army-perspective.png`：`client.createWorld shape seed 20261206` → `/worldbox setup three 20261206`（银杉堡4#1 480,768 / 白泉港5#2 1000,24 / 金沙城6#3 24,24）→ `/worldbox sim attack 1 2` + `sim tick 40` 推到第 60 天（18 城、军#1 在 720,82,528）；相机 tp `749 100 697 135 8` → 日志 `模式 PERSPECTIVE`。
+  - `02-city-and-army-ortho.png`：同世界，相机 tp `650 400 598` 再补一次 pitch 89（OVERVIEW 阶段相机锁会把 pitch 钉成 90，所以要两次 tp）→ 日志 `模式 ORTHO`、`[worldbox] 投影过渡 weight=0.944 m33=0.9443`，牌面尺寸与纯正交一致。
+  - `03-army-selected.png`：`/worldbox ui select "army:1"`（引号不能省，否则 mc.runCommand 报 command timed out）→ 金圈 2.2px + 内圈 0.8px。
+  - `04-city-selected.png`：`/worldbox ui select "city:16"`，矩形牌的金圈未变。
+  - 取证前置：`/gamerule doDaylightCycle false`、`doWeatherCycle false`、`/time set 6000`、`/weather clear`、`/gamemode spectator Dev`（不冻结时昼夜推进会整屏差分）。分辨率 854×480、FOV 默认（窗口截图另为 1782×966）。人眼复核由主人做（按纪律会话里不 Read 图片）。
+
 ---
 
 ---
