@@ -122,6 +122,120 @@ class NameplateLayoutTest {
         assertVectorEquals(new Vector3f(normal).mul(scale), basis.transformPosition(new Vector3f(0F, 0F, 1F)));
     }
 
+    // ---------------------------------------------------------------- 屏幕空间重叠避让（工单改动 B）
+
+    private static NameplateLayout.ScreenBox box(int id, double x, double y, int rank, boolean selected) {
+        return new NameplateLayout.ScreenBox(1, id, x, y,
+                NameplateLayout.PLATE_WIDTH_PIXELS, NameplateLayout.PLATE_HEIGHT_PIXELS, rank, selected);
+    }
+
+    private static NameplateLayout.Placement byId(List<NameplateLayout.Placement> placements, int id) {
+        for (NameplateLayout.Placement placement : placements) {
+            if (placement.box().id() == id) {
+                return placement;
+            }
+        }
+        throw new AssertionError("结果里没有 id=" + id + " 的牌");
+    }
+
+    @Test
+    void overlapAvoidanceKeepsSelectedAnchored() {
+        // 选中的牌被三块高优先级的牌围在中间：它必须原地不动、且一定在结果里
+        NameplateLayout.ScreenBox selected = new NameplateLayout.ScreenBox(1, 99, 427, 240,
+                NameplateLayout.PLATE_WIDTH_PIXELS, NameplateLayout.PLATE_HEIGHT_PIXELS, 1, true);
+        List<NameplateLayout.ScreenBox> boxes = List.of(
+                selected,
+                box(1, 427, 240, 9000, false),
+                box(2, 427, 245, 8000, false),
+                box(3, 427, 235, 7000, false));
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(boxes, 854, 480);
+
+        NameplateLayout.Placement anchored = byId(placements, 99);
+        assertEquals(0.0, anchored.offsetY(), 1.0E-9, "选中的牌永远不挪");
+        assertEquals(427.0, anchored.box().centerX(), 1.0E-9);
+        assertEquals(240.0, anchored.box().centerY(), 1.0E-9);
+        assertEquals(boxes.size(), placements.size(), "选中的牌在场时，其他牌照样上下错开、不丢");
+    }
+
+    @Test
+    void overlapAvoidanceDropsWhenNoRoom() {
+        // 屏幕只有 60px 高，三块 40px 的牌叠在同一点：只留优先级最高的那块，其余不画
+        List<NameplateLayout.ScreenBox> boxes = List.of(
+                box(1, 100, 30, 300, false),
+                box(2, 100, 30, 200, false),
+                box(3, 100, 30, 100, false));
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(boxes, 200, 60);
+        assertEquals(1, placements.size(), "所有候选位置都压住就不画，绝不留叠字");
+        assertEquals(1, placements.get(0).box().id(), "优先级最高的先占原位");
+        assertEquals(0.0, placements.get(0).offsetY(), 1.0E-9);
+    }
+
+    @Test
+    void overlapAvoidanceStaysInsideScreen() {
+        // 牌叠在屏幕顶端附近：往上错会出屏，只能往下，且任何结果都要完整留在屏内（4px 边距）
+        List<NameplateLayout.ScreenBox> boxes = List.of(
+                box(1, 200, 25, 400, false),
+                box(2, 200, 25, 300, false),
+                box(3, 200, 25, 200, false),
+                box(4, 200, 25, 100, false));
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(boxes, 400, 200);
+        assertEquals(4, placements.size(), "四块 40px 的牌在 200px 高的屏里应该错得开");
+        for (NameplateLayout.Placement placement : placements) {
+            NameplateLayout.ScreenBox placed = placement.box();
+            double top = placed.centerY() + placement.offsetY() - placed.height() / 2.0;
+            double bottom = placed.centerY() + placement.offsetY() + placed.height() / 2.0;
+            double left = placed.centerX() - placed.width() / 2.0;
+            double right = placed.centerX() + placed.width() / 2.0;
+            assertTrue(top >= 4.0, "上边不能出屏，top=" + top);
+            assertTrue(bottom <= 196.0, "下边不能出屏，bottom=" + bottom);
+            assertTrue(left >= 4.0 && right <= 396.0, "左右也不许出屏");
+        }
+    }
+
+    @Test
+    void overlapAvoidanceMovesOnlyVertically() {
+        List<NameplateLayout.ScreenBox> boxes = List.of(
+                box(10, 300, 120, 500, false),
+                box(20, 300, 120, 400, false),
+                box(30, 300, 120, 300, false));
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(boxes, 600, 400);
+        assertEquals(3, placements.size());
+        double step = NameplateLayout.PLATE_HEIGHT_PIXELS + 2.0;
+        for (int i = 0; i < placements.size(); i++) {
+            NameplateLayout.Placement placement = placements.get(i);
+            assertEquals(boxes.get(i).id(), placement.box().id(), "输出顺序必须等于输入顺序");
+            assertEquals(300.0, placement.box().centerX(), 1.0E-9, "只许上下挪，横坐标不动");
+            assertEquals(120.0, placement.box().centerY(), 1.0E-9, "原中心不动，偏移只记在 offsetY 里");
+            double steps = placement.offsetY() / step;
+            assertEquals(Math.rint(steps), steps, 1.0E-9, "偏移只能是整档，步长 = 牌高 + 2px");
+        }
+        assertTrue(placements.stream().anyMatch(placement -> placement.offsetY() != 0.0), "有重叠时必须至少挪一块");
+    }
+
+    @Test
+    void plateIsBigEnoughForReadableName() {
+        // 工单硬指标：参考距离 32 格（1 牌面像素 = SCREEN_SCALE 屏幕像素）下，
+        // 城名汉字屏幕高 ≥13px；4 个汉字不截断；单牌宽 ≤200 屏幕像素。
+        int plateWidth = NameplateLayout.PLATE_WIDTH_PIXELS;
+        int plateHeight = NameplateLayout.PLATE_HEIGHT_PIXELS;
+        float nameScale = NameplateLayout.NAME_TEXT_SCALE;
+        assertEquals(148, plateWidth);
+        assertEquals(40, plateHeight);
+        assertEquals(1.5F, nameScale, 1.0E-6);
+
+        // 默认点阵字 9 个牌面像素高：放大 1.5 倍再乘参考距离的屏幕倍率，就是汉字的屏幕高
+        double glyphScreenHeight = 9.0 * nameScale * NameplateLayout.SCREEN_SCALE;
+        assertTrue(glyphScreenHeight >= 13.0, "城名汉字屏幕高要 ≥13px，实际 " + glyphScreenHeight);
+        // 牌面宽 × 参考倍率 = 屏幕上多宽
+        assertTrue(plateWidth * NameplateLayout.SCREEN_SCALE <= 200.0, "单牌宽要 ≤200 屏幕像素");
+
+        // 城名区 x=26 → 人口图标左缘 106，共 80 牌面像素；截断按 NAME_MAX_WIDTH / 1.5 折算
+        int nameArea = 106 - 26;
+        int truncateWidth = (int) (nameArea / nameScale);
+        assertTrue(4 * 9 <= truncateWidth, "4 个汉字（9px/字）不能被截断，允许 " + truncateWidth + "px");
+        assertTrue(26 + nameArea + 11 <= plateWidth, "城名区 + 人口图标要能塞进牌面");
+    }
+
     private static void assertVectorEquals(Vector3f expected, Vector3f actual) {
         assertEquals((double) expected.x, (double) actual.x, 1.0E-5, "x");
         assertEquals((double) expected.y, (double) actual.y, 1.0E-5, "y");

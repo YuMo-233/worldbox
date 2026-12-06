@@ -39,6 +39,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -81,23 +82,24 @@ public final class NameplateRenderer {
     private static final float AVATAR_X = 4F;
     private static final float AVATAR_Y = 4F;
     private static final float NAME_X = 26F;
-    private static final float NAME_Y = 5F;
-    private static final int NAME_MAX_WIDTH = 58;
-    private static final float POP_ICON = 12F;
-    private static final float POP_ICON_X = 88F;
-    private static final float POP_ICON_Y = 8F;
-    private static final float POP_TEXT_X = 102F;
-    private static final float POP_TEXT_Y = 9F;
-    private static final float ROW2_ICON = 10F;
+    private static final float NAME_Y = 3F;
+    /** 城名区从 x=26 到人口图标左边（约 x=106），1.5 倍绘制，按原始字宽折算截断。 */
+    private static final int NAME_MAX_WIDTH = 80;
+    private static final float POP_ICON = 11F;
+    private static final float POP_ICON_X = 106F;
+    private static final float POP_ICON_Y = 6F;
+    private static final float POP_TEXT_X = 118F;
+    private static final float POP_TEXT_Y = 7F;
+    private static final float ROW2_ICON = 11F;
     private static final float ROW2_ICON_X = 4F;
-    private static final float ROW2_ICON_Y = 21F;
-    private static final float ROW2_TEXT_X = 16F;
-    private static final float ROW2_TEXT_Y = 22F;
-    private static final float ROW2_SCALE = 0.75F;
-    private static final float TARGET_ICON_X = 44F;
-    private static final float TARGET_TEXT_X = 57F;
+    private static final float ROW2_ICON_Y = 25F;
+    private static final float ROW2_TEXT_X = 17F;
+    private static final float ROW2_TEXT_Y = 26F;
+    private static final float ROW2_SCALE = 0.8F;
+    private static final float TARGET_ICON_X = 46F;
+    private static final float TARGET_TEXT_X = 59F;
     private static final float ALLY_CELL = 11F;
-    private static final float ALLY_Y = 21F;
+    private static final float ALLY_Y = 25F;
     private static final int MAX_ALLY_CELLS = 5;
 
     private static final int COLOR_TEXT = 0xFFFFFFFF;
@@ -121,6 +123,8 @@ public final class NameplateRenderer {
     private static double frameOrthoHalfHeight = -1.0;
     private static int lastDrawn;
     private static int lastOccluded;
+    private static int lastAvoidMoved;
+    private static int lastAvoidDropped;
     private static int lastPlates;
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
@@ -143,7 +147,9 @@ public final class NameplateRenderer {
     private record Avatar(ResourceLocation texture, float u0, float v0, float u1, float v1,
             ResourceLocation overlay, float ou0, float ov0, float ou1, float ov1) {}
 
-    private record Job(Plate plate, double distance, Matrix4f origin) {}
+    private record Job(Plate plate, double distance, Matrix4f origin, double offsetY) {}
+
+
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -183,8 +189,9 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（遮挡剔除 {} 块）{}", mode,
-                lastPlates, lastCandidates, lastDrawn, lastOccluded, lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
+                "worldbox 名牌诊断: 模式 {}，牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（遮挡剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
+                mode, lastPlates, lastCandidates, lastDrawn, lastOccluded, lastAvoidMoved, lastAvoidDropped,
+                lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
     }
 
     private static void reason(String text) {
@@ -239,6 +246,8 @@ public final class NameplateRenderer {
             reason("快照里没有城也没有军队");
             lastDrawn = 0;
             lastOccluded = 0;
+            lastAvoidMoved = 0;
+            lastAvoidDropped = 0;
             return;
         }
 
@@ -269,6 +278,8 @@ public final class NameplateRenderer {
         if (chosen.isEmpty()) {
             reason("候选全被剔掉（屏幕外或超出视距）");
             lastDrawn = 0;
+            lastAvoidMoved = 0;
+            lastAvoidDropped = 0;
             return;
         }
 
@@ -277,6 +288,41 @@ public final class NameplateRenderer {
             byKey.put(key(plate), plate);
         }
 
+        Vector3f left = camera.getLeftVector();
+        Vector3f up = camera.getUpVector();
+        Vector3f right = new Vector3f(-left.x(), -left.y(), -left.z());
+        Vector3f down = new Vector3f(-up.x(), -up.y(), -up.z());
+
+        // 屏幕空间重叠避让（工单改动 B）：先把每个候选按实际投影投成屏幕矩形，
+        // 宽高用当前模式的 wpp 乘 148×40（四个角投到屏幕取 bbox）
+        List<NameplateLayout.ScreenBox> screenBoxes = new ArrayList<>(chosen.size());
+        Map<Integer, NameplateLayout.ScreenBox> boxByKey = new HashMap<>();
+        for (NameplateLayout.Candidate candidate : chosen) {
+            Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
+            if (plate == null) {
+                continue;
+            }
+            double distance = distances.getOrDefault(key(plate), candidate.distance());
+            NameplateLayout.ScreenBox box = screenBox(projectionCamera, right, down, plate, distance);
+            if (box != null) {
+                screenBoxes.add(box);
+                boxByKey.put(key(plate), box);
+            }
+        }
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(screenBoxes,
+                projectionCamera.screenWidth(), projectionCamera.screenHeight());
+        Map<Integer, Double> offsetByKey = new HashMap<>();
+        int moved = 0;
+        for (NameplateLayout.Placement placement : placements) {
+            NameplateLayout.ScreenBox box = placement.box();
+            offsetByKey.put(key(box.kind(), box.id()), placement.offsetY());
+            if (placement.offsetY() != 0.0) {
+                moved++;
+            }
+        }
+        lastAvoidMoved = moved;
+        lastAvoidDropped = boxByKey.size() - placements.size();
+
         List<Job> jobs = new ArrayList<>(chosen.size());
         int occluded = 0;
         for (NameplateLayout.Candidate candidate : chosen) {
@@ -284,14 +330,25 @@ public final class NameplateRenderer {
             if (plate == null) {
                 continue;
             }
+            int plateKey = key(plate);
+            NameplateLayout.ScreenBox box = boxByKey.get(plateKey);
+            if (box != null && !offsetByKey.containsKey(plateKey)) {
+                // 所有候选位置都压着别的牌：这块不画，绝不留叠字
+                continue;
+            }
             if (!plate.selected() && isOccluded(minecraft, cameraPos, plate)) {
                 occluded++;
                 continue;
             }
-            double distance = distances.getOrDefault(key(plate), candidate.distance());
+            double distance = distances.getOrDefault(plateKey, candidate.distance());
+            double localOffsetY = 0.0;
+            if (box != null && box.height() > 1.0E-6) {
+                // 屏幕像素 → 牌面局部像素：这块牌在屏幕上高 = PLATE_H 个牌面像素
+                localOffsetY = offsetByKey.getOrDefault(plateKey, 0.0) * PLATE_H / box.height();
+            }
             jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
                     .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
-                            (float) (plate.z() - cameraPos.z))));
+                            (float) (plate.z() - cameraPos.z)), localOffsetY));
         }
         lastDrawn = jobs.size();
         lastOccluded = occluded;
@@ -299,11 +356,6 @@ public final class NameplateRenderer {
             return;
         }
         lastReason = "";
-
-        Vector3f left = camera.getLeftVector();
-        Vector3f up = camera.getUpVector();
-        Vector3f right = new Vector3f(-left.x(), -left.y(), -left.z());
-        Vector3f down = new Vector3f(-up.x(), -up.y(), -up.z());
         MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
         Font font = minecraft.font;
 
@@ -314,6 +366,7 @@ public final class NameplateRenderer {
         RenderSystem.disableCull();
         // 牌面内部不写深度：底色 / 头像 / 文字三层靠绘制顺序叠，写深度会自己咬自己
         RenderSystem.depthMask(false);
+
         try {
             for (Job job : jobs) {
                 if (!job.plate().selected()) {
@@ -454,20 +507,24 @@ public final class NameplateRenderer {
         Plate plate = job.plate();
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
-        String name = font.plainSubstrByWidth(plate.name(), NAME_MAX_WIDTH);
-        font.drawInBatch(name, -hw + NAME_X, -hh + NAME_Y, COLOR_TEXT, false, matrix, buffer,
-                displayMode, 0, FULL_BRIGHT);
+        // 城名 1.5 倍 + 阴影：默认点阵字只有 9 个牌面像素高，汉字笔画会糊
+        float nameScale = NameplateLayout.NAME_TEXT_SCALE;
+        float nameInverse = 1F / nameScale;
+        String name = font.plainSubstrByWidth(plate.name(), (int) (NAME_MAX_WIDTH / nameScale));
+        Matrix4f nameMatrix = new Matrix4f(matrix).scale(nameScale);
+        font.drawInBatch(name, (-hw + NAME_X) * nameInverse, (-hh + NAME_Y) * nameInverse, COLOR_TEXT, true,
+                nameMatrix, buffer, displayMode, 0, FULL_BRIGHT);
         font.drawInBatch(Integer.toString(plate.population()), -hw + POP_TEXT_X, -hh + POP_TEXT_Y,
-                COLOR_TEXT, false, matrix, buffer, displayMode, 0, FULL_BRIGHT);
-        // 第二行小字（0.75 倍）：兵力 + 目标城
+                COLOR_TEXT, true, matrix, buffer, displayMode, 0, FULL_BRIGHT);
+        // 第二行小字（0.8 倍）：兵力 + 目标城，全部带阴影
         Matrix4f small = new Matrix4f(matrix).scale(ROW2_SCALE);
         float s = 1F / ROW2_SCALE;
         font.drawInBatch(Integer.toString(plate.troops()), (-hw + ROW2_TEXT_X) * s,
-                (-hh + ROW2_TEXT_Y) * s, COLOR_TEXT_DIM, false, small, buffer, displayMode, 0, FULL_BRIGHT);
+                (-hh + ROW2_TEXT_Y) * s, COLOR_TEXT_DIM, true, small, buffer, displayMode, 0, FULL_BRIGHT);
         if (hasTarget(plate)) {
             String target = font.plainSubstrByWidth(plate.targetName(), 38);
             font.drawInBatch(target, (-hw + TARGET_TEXT_X) * s, (-hh + ROW2_TEXT_Y) * s,
-                    COLOR_TEXT_DIM, false, small, buffer, displayMode, 0, FULL_BRIGHT);
+                    COLOR_TEXT_DIM, true, small, buffer, displayMode, 0, FULL_BRIGHT);
         }
     }
 
@@ -632,15 +689,54 @@ public final class NameplateRenderer {
 
     // ---------------------------------------------------------------- 几何
 
-    private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
-        float wpp;
-        if (frameOrthoHalfHeight > 0.0) {
-            // 正交：屏幕像素对应的世界格恒定；和透视一样保留 1.25 倍的牌面字号
-            wpp = (float) (2.0 * frameOrthoHalfHeight
-                    / Math.max(1, minecraft().getWindow().getHeight()) * NameplateLayout.SCREEN_SCALE);
-        } else {
-            wpp = (float) NameplateLayout.worldPerPixel(job.distance(), mode, frameWorldPerPixel);
+    /**
+     * 一块牌在当前帧屏幕上的外接矩形：四个角 = 城/军队位置 ± 相机 right/down × 半宽半高
+     * （世界单位），投到屏幕后取 bbox。和 {@link #transform} 用的是同一套基向量与 wpp，
+     * 所以 bbox 就是这块牌实际画出来的范围。任意一个角投不出来（在相机背后）就返回 null，
+     * 这块牌不参与避让、照旧按原位画。
+     */
+    private static NameplateLayout.ScreenBox screenBox(ScreenProjector.Camera camera, Vector3f right,
+            Vector3f down, Plate plate, double distance) {
+        double wpp = plateWorldPerPixel(distance);
+        double halfWidth = NameplateLayout.PLATE_WIDTH_PIXELS / 2.0 * wpp;
+        double halfHeight = NameplateLayout.PLATE_HEIGHT_PIXELS / 2.0 * wpp;
+        double minX = Double.MAX_VALUE;
+        double minY = Double.MAX_VALUE;
+        double maxX = -Double.MAX_VALUE;
+        double maxY = -Double.MAX_VALUE;
+        for (int ix = -1; ix <= 1; ix += 2) {
+            for (int iy = -1; iy <= 1; iy += 2) {
+                double x = plate.x() + right.x() * halfWidth * ix + down.x() * halfHeight * iy;
+                double y = plate.y() + right.y() * halfWidth * ix + down.y() * halfHeight * iy;
+                double z = plate.z() + right.z() * halfWidth * ix + down.z() * halfHeight * iy;
+                ScreenProjector.Projected projected = ScreenProjector.project(camera, x, y, z);
+                if (projected == null) {
+                    return null;
+                }
+                minX = Math.min(minX, projected.screenX());
+                minY = Math.min(minY, projected.screenY());
+                maxX = Math.max(maxX, projected.screenX());
+                maxY = Math.max(maxY, projected.screenY());
+            }
         }
+        int rank = plate.kind() == KIND_CITY ? plate.population() : plate.troops();
+        return new NameplateLayout.ScreenBox(plate.kind(), plate.id(),
+                (minX + maxX) / 2.0, (minY + maxY) / 2.0,
+                maxX - minX, maxY - minY, rank, plate.selected());
+    }
+
+    /** 一个牌面像素占多少世界格：正交段是常数，透视段按距离走（与 {@link #transform} 同一份公式）。 */
+    private static double plateWorldPerPixel(double distance) {
+        if (frameOrthoHalfHeight > 0.0) {
+            return 2.0 * frameOrthoHalfHeight
+                    / Math.max(1, minecraft().getWindow().getHeight()) * NameplateLayout.SCREEN_SCALE;
+        }
+        return NameplateLayout.worldPerPixel(distance, mode, frameWorldPerPixel);
+    }
+
+    private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
+        float wpp = (float) plateWorldPerPixel(job.distance());
+        float offsetY = (float) job.offsetY();
         Matrix4f result;
         if (frameOrthoHalfHeight > 0.0) {
             // 正交段相机几乎垂直向下：世界基向量经过相机旋转后会把牌面压成一条线，
@@ -648,13 +744,13 @@ public final class NameplateRenderer {
             // job.origin() 是带相机旋转的 modelview，不能直接拿来做屏幕平面；
             // 只取它的平移分量，再按屏幕轴缩放，牌面才真正正对相机。
             result = new Matrix4f().translation(job.origin().m30(), job.origin().m31(), job.origin().m32())
-                    .scale(wpp, -wpp, wpp).translate(0F, 0F, localZ / wpp);
+                    .scale(wpp, -wpp, wpp).translate(0F, offsetY, localZ / wpp);
         } else {
             Vector3f normal = new Vector3f(down).cross(right);
             normal.normalize();
             // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
             Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
-            result = new Matrix4f(job.origin()).mul(basis).translate(0F, 0F, localZ);
+            result = new Matrix4f(job.origin()).mul(basis).translate(0F, offsetY, localZ);
         }
         return result;
     }
@@ -854,6 +950,8 @@ public final class NameplateRenderer {
     private static void reset() {
         lastDrawn = 0;
         lastOccluded = 0;
+        lastAvoidMoved = 0;
+        lastAvoidDropped = 0;
         lastPlates = 0;
         lastCandidates = 0;
         OCCLUSION.clear();

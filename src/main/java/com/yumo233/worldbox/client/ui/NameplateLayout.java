@@ -39,8 +39,11 @@ public final class NameplateLayout {
     public static final double MAX_PERSPECTIVE_DISTANCE = 1600.0;
 
     /** 牌面尺寸（CSS 像素，两张行）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
-    public static final int PLATE_WIDTH_PIXELS = 132;
-    public static final int PLATE_HEIGHT_PIXELS = 34;
+    public static final int PLATE_WIDTH_PIXELS = 148;
+    public static final int PLATE_HEIGHT_PIXELS = 40;
+
+    /** 城名按 1.5 倍绘制（默认点阵字只有 9 个牌面像素高，放大后才看得清汉字笔画）。 */
+    public static final float NAME_TEXT_SCALE = 1.5F;
 
     /** 同屏最多几块牌（工单 §3.2：超出按人口取前 120）。 */
     public static final int MAX_PLATES = 120;
@@ -160,5 +163,123 @@ public final class NameplateLayout {
         }
         chosen.sort(DRAW_ORDER);
         return chosen;
+    }
+
+    /** 一块牌在屏幕上的矩形：中心点 + 宽高（屏幕像素）。 */
+    public record ScreenBox(int kind, int id, double centerX, double centerY,
+                            double width, double height, int rank, boolean selected) {}
+
+    /** 避让结果：offsetY 是屏幕像素，正 = 往下挪；被丢弃的牌不出现在结果里。 */
+    public record Placement(ScreenBox box, double offsetY) {}
+
+    /** 垂直错开时两块牌之间至少留的间距（屏幕像素）。 */
+    private static final double OVERLAP_GAP = 2.0;
+    /** 每块牌最多上下试几档（挪太远就和城对不上了）。 */
+    private static final int MAX_AVOID_STEPS = 3;
+    /** 牌离屏幕边缘至少留的边距（屏幕像素）。 */
+    private static final double SCREEN_MARGIN = 4.0;
+
+    /**
+     * 屏幕空间重叠避让：只上下错开，不左右挪。
+     *
+     * <p>优先级：选中的牌永远第一；其余按 {@code rank}（城=人口，军队=兵力）从大到小，
+     * 再按离屏幕中心近的优先，最后按 {@code id} 小的优先。按优先级依次摆放，每块先试原位；
+     * 被已摆好的牌压住就依次试 +1 步、-1 步、+2 步、-2 步、+3 步、-3 步（步长 = 该牌高度 + 2px）。
+     * 任何候选位置都必须让牌完整落在屏幕内（留 4px 边距）；所有位置都不行就<b>不画</b>，
+     * 绝不留叠字。矩形相交判定留 2px 余量（贴边不算压）。</p>
+     *
+     * <p>输出顺序与输入顺序一致（渲染层仍按原来的远→近顺序画），被丢弃的牌不出现在结果里。
+     * 选中的牌永远不挪（offsetY = 0）、永远不丢。</p>
+     */
+    public static List<Placement> avoidOverlaps(List<ScreenBox> boxes, int screenWidth, int screenHeight) {
+        if (boxes == null || boxes.isEmpty()) {
+            return List.of();
+        }
+        int count = boxes.size();
+        double screenCenterX = screenWidth / 2.0;
+        double screenCenterY = screenHeight / 2.0;
+        Comparator<ScreenBox> priority = Comparator
+                .comparing(ScreenBox::selected).reversed()
+                .thenComparing(Comparator.comparingInt(ScreenBox::rank).reversed())
+                .thenComparingDouble(box -> sq(box.centerX() - screenCenterX) + sq(box.centerY() - screenCenterY))
+                .thenComparingInt(ScreenBox::id);
+
+        List<Integer> order = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            if (boxes.get(i) != null) {
+                order.add(i);
+            }
+        }
+        order.sort((a, b) -> priority.compare(boxes.get(a), boxes.get(b)));
+
+        boolean[] placed = new boolean[count];
+        double[] offsets = new double[count];
+        for (int index : order) {
+            ScreenBox box = boxes.get(index);
+            if (box.selected()) {
+                // 选中的永远不挪、永远不丢：原位就是唯一位置
+                placed[index] = true;
+                offsets[index] = 0.0;
+                continue;
+            }
+            double step = box.height() + OVERLAP_GAP;
+            for (int attempt = 0; attempt <= MAX_AVOID_STEPS * 2; attempt++) {
+                double offset = attempt == 0 ? 0.0 : candidateOffset(attempt, step);
+                if (!insideScreen(box, offset, screenWidth, screenHeight)) {
+                    continue;
+                }
+                if (!collides(box, offset, boxes, placed, offsets)) {
+                    placed[index] = true;
+                    offsets[index] = offset;
+                    break;
+                }
+            }
+        }
+
+        List<Placement> placements = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            if (placed[i]) {
+                placements.add(new Placement(boxes.get(i), offsets[i]));
+            }
+        }
+        return placements;
+    }
+
+    /** attempt 1..6 → +1 步、-1 步、+2 步、-2 步、+3 步、-3 步。 */
+    private static double candidateOffset(int attempt, double step) {
+        int magnitude = (attempt + 1) / 2;
+        return attempt % 2 == 1 ? magnitude * step : -magnitude * step;
+    }
+
+    private static boolean insideScreen(ScreenBox box, double offsetY, int screenWidth, int screenHeight) {
+        double left = box.centerX() - box.width() / 2.0;
+        double right = box.centerX() + box.width() / 2.0;
+        double top = box.centerY() + offsetY - box.height() / 2.0;
+        double bottom = box.centerY() + offsetY + box.height() / 2.0;
+        return left >= SCREEN_MARGIN && right <= screenWidth - SCREEN_MARGIN
+                && top >= SCREEN_MARGIN && bottom <= screenHeight - SCREEN_MARGIN;
+    }
+
+    /** 和已摆好的牌比：两个方向都压住超过 2px 才算「压」，贴边不算。 */
+    private static boolean collides(ScreenBox box, double offsetY, List<ScreenBox> boxes,
+            boolean[] placed, double[] offsets) {
+        for (int i = 0; i < boxes.size(); i++) {
+            if (!placed[i]) {
+                continue;
+            }
+            ScreenBox other = boxes.get(i);
+            double dx = Math.abs(box.centerX() - other.centerX());
+            double dy = Math.abs(box.centerY() + offsetY - other.centerY() - offsets[i]);
+            double limitX = (box.width() + other.width()) / 2.0 - OVERLAP_GAP;
+            double limitY = (box.height() + other.height()) / 2.0 - OVERLAP_GAP;
+            if (dx < limitX && dy < limitY) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static double sq(double value) {
+        return value * value;
     }
 }
