@@ -103,13 +103,20 @@ class NameplateTextLayoutTest {
     void layoutPixelsAreDevicePixelsAnchoredToThePlate() {
         Layout at1 = layoutOf(baseCity(1, 3), 1, WIDE);
         Layout at2 = layoutOf(baseCity(2, 3), 2, WIDE);
-        // 设备像素口径：GUI 缩放 2 的所有坐标正好是缩放 1 的两倍（同一块牌、同一个位置）
-        assertEquals(at1.left() * 2, at2.left());
-        assertEquals(at1.top() * 2, at2.top());
-        assertEquals(at1.width() * 2, at2.width());
-        assertEquals(at1.height() * 2, at2.height());
-        assertEquals(at1.nameX() * 2, at2.nameX());
-        assertEquals(at1.popIconSize() * 2, at2.popIconSize());
+        // 设备像素口径：GUI 缩放 2 的所有坐标正好是缩放 1 的两倍（同一块牌、同一个位置）。
+        // 容差 2 个设备像素：缩放 1 那一侧要把 26 × 1.25 = 32.5 这类半像素四舍五入，
+        // 缩放 2 那一侧是 26 × 2.5 = 65 正好整数，两边差 1 是取整差、不是量纲混用。
+        assertCloseToDouble(at1.left(), at2.left());
+        assertCloseToDouble(at1.top(), at2.top());
+        assertCloseToDouble(at1.width(), at2.width());
+        assertCloseToDouble(at1.height(), at2.height());
+        assertCloseToDouble(at1.nameX(), at2.nameX());
+        assertCloseToDouble(at1.popIconSize(), at2.popIconSize());
+    }
+
+    /** 断言 {@code big == small × 2}，允许 ±2 个设备像素的取整差。 */
+    private static void assertCloseToDouble(int small, int big) {
+        assertTrue(Math.abs(small * 2 - big) <= 2, "guiScale=2 的读数 " + big + " 应约等于 guiScale=1 的 " + small + " × 2");
     }
 
     @Test
