@@ -19,7 +19,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 左下角的事件日志面板（item 97）。
+ * 左侧中部的事件日志面板（item 97；按主人要求从左下角上移，避开聊天面板）。
  *
  * <p>纯展示的 AUI 平面文档：不写 {@code aui-mouse-events} meta，所以不拦鼠标、不抢焦点；
  * 数值全部来自服务端快照（{@link SimSnapshot#events()}），本地不复制模拟状态。

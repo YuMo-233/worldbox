@@ -2768,6 +2768,51 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 ---
 
 
+## GameTest 用例隔离（G140，2026-12-06）
+
+> 来历：`far_mesh_height_matches_terrain` 在 512 档时红时绿，红的那格恒是 `(112,176)`：
+> `高度图 70，维度里最高固体方块上方是 66（差 4）`。旧记录把它归给并发抢世界（`GATES.md:1305` 附近），
+> 串行复跑确实绿了，但真正的原因是用例之间的顺序依赖：`city_build_only_touches_sandbox` 在 512 档把城心
+> 建在 `(128,128)`（`cityOffset = max(32, size/4) = 128`），`(112,176)` 落在它的地坪里；建城用例铺完不还原，
+> 复原是 `city_clear_restores_original_blocks` 干的。batch 内顺序每次不同，建城用例排前 → 对拍用例踩雷。
+>
+> 改动：`gametest/CityBuildGameTest.java` 的 `city_build_only_touches_sandbox` 用 `try/finally` 自己收尾——
+> `CityBuilder.clearAll(server)` 把账本里的方块逐格写回建城前，`sim.restoreState(simBefore)` 把模拟退回建城前
+> （只清方块不行：城还挂在 `SandboxSim` 里，建造器会在两次用例之间的空闲 tick 把城重新铺回来）。
+> 断言一行未改，没改读侧已有的 `clearAll` 兜底。
+
+- [x] G140: 建城用例自收尾，与对拍用例的顺序无关
+  CHECK: grep -a "收尾：账本里的" build/gametest.log && grep -a "PASS far_mesh_height_matches_terrain" build/gametest.log
+  EXPECT: 每条 `city_build_only_touches_sandbox` 之后都有收尾日志；无论它在 defaultBatch 里排前还是排后，
+          `far_mesh_height_matches_terrain` 都 PASS
+  CWD: .
+  实测（2026-12-06，分支 `YuMo-233/gametest-isolation` @ `fa1933a`）：
+  512 档连跑 10 轮（9 轮完整、1 轮中断）。9 轮完整里 `far_mesh_height_matches_terrain` 全绿，
+  其中 run5（`city_build` 第 1 个、`far_mesh` 第 26 个）与 run10（`city_build` 第 2 个、`far_mesh` 第 23 个）
+  是建城用例排前的反序样本。收尾日志恒为
+  `收尾：账本里的 5 座城已还原成建城前方块，模拟退回建城前（城 4 座）`。
+  对照：`b0fe9ee` 原样（`FarMeshGameTest` 还没有读侧 `clearAll`）同参数下，建城用例排前 → 对拍用例报
+  `格子 (112,176) 高度图 70，维度里最高固体方块上方是 66（差 4）`；排后 → 全绿；加上本补丁后**反序**也全绿。
+  详见 `docs/reports/gametest-isolation.md`。
+
+- [ ] G141: 512 档 `game_place` 三条既有红（与本单无关，未处理）
+  CHECK: grep -a "failed at" build/gametest-logs/runN.log
+  EXPECT: 把本补丁 stash 掉、`fa1933a` 原样跑 512 档，失败集合与本分支一致
+  CWD: .
+  实测（2026-12-06）：`game_place_rejects_bad_spot`、`game_place_two_players_starts_running`、
+  `game_place_command_and_click_payload` 三条在 512 档恒红，未打补丁的基线同样这三条红，本单不碰；
+  1024 档（默认尺寸）全绿，`All 70 required tests passed`。
+  行末 `- [ ]` 是有意留的：这三条还没人认领，认领了再勾。
+
+- [ ] G142: 云端 512 段在 `g88` 之后挂死（既有，与本单无关，未处理）
+  CHECK: gh run view <id> --log | grep -a "Running test batch 'g88:0'" 之后是否还有输出
+  EXPECT: 现在没有：`对局结束 → 拆沙盘 → C2ME 存储线程停` 之后进程静默到被取消
+  CWD: .
+  实测（2026-12-06）：本分支 workflow_dispatch 两次（run `47627514522` 静默 50 分钟、
+  `47632282823` 静默 36 分钟）、`YuMo/sandbox-controls` 一次（run `47624557467`，07:50:07 → 08:30:13）
+  都停在 `GameFrameworkGameTest.g88_phase_transitions_are_correct` 拆沙盘之后，1024 段因此都没跑到。
+  本地 Windows 同代码 10 轮 512 未复现。三次同一位置，属于这一代基线在 Linux runner + 512 档的稳定挂死。
+
 ## 城市名牌正交修复（G120 ~ G126 复跑，2026-12-06，分支 YuMo/nameplate-ortho）
 
 > 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
@@ -2974,15 +3019,33 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   实测（2026-12-06）：0 命中。
 
 - [x] G162: 截图证据（只存盘，不 Read 回看）
-  CHECK: ls docs/debug_shots/playability/01-eventlog.png docs/debug_shots/playability/02-panel-city.png docs/debug_shots/playability/03-panel-army.png
-  EXPECT: 三张真客户端截图：有事件的事件日志面板、选中城市的信息面板、选中军队的信息面板
+  CHECK: ls docs/debug_shots/playability/01-eventlog.png docs/debug_shots/playability/02-select-city.png docs/debug_shots/playability/03-select-army.png docs/debug_shots/playability/04-deselect.png
+  EXPECT: 四张真客户端截图：有事件的事件日志面板、选中一座城、选中一支军队、取消选中（旧面板恢复）
   CWD: .
-  实测（2026-12-06）：三张真机截图全部落盘，`docs/debug_shots/` 已被 .gitignore 第 57 行忽略，只存盘不入库。
-  - `01-eventlog.png` 356998 字节：世界 `scaffold`（normal 地形 / creative / 玩家 `Dev`），`/worldbox setup three` 后多次 `sim tick` 推进到第 138 天、64 城、3 政体、事件总数 79；`/worldbox log latest 15` 在服务端控制台回读到 `[127天] 云杉堡2 was captured by 云杉王国 (defender 青石部落)`（CITY_CAPTURED）与多条 CITY_FOUNDED / POPULATION_MILESTONE。
-  - `02-panel-city.png` 356969 字节：`/worldbox ui select "city:1"` 选中铁炉港1（国1 @744,408 人口 231 兵 23 墙 2），信息面板在场。
-  - `03-panel-army.png` 354397 字节：`/worldbox sim attack 4 12` 出兵军#2（国3 家#4 @124,24 兵力 16 目标#12），`/worldbox ui select "army:2"` 后截图。
-  - 面板确实加载：客户端日志 `[AUI Open] ... path=worldbox/hud/eventlog.html ... stage=READY_PAINT`、`path=worldbox/hud/panel.html ... stage=READY_PAINT`，`/worldbox ui status` 回读 `panel=on log=on`。人眼复核由主人做（按纪律会话里不 Read 图片）。
-  - 收工：`mcadb.cmd stop` 停客户端（PID 27000），`mcgate.cmd release --holder playability1 --kind visual` 释放 visual-1 槽。
+  实测（2026-12-06，全部重拍）：四张真机截图落盘，`docs/debug_shots/` 被 .gitignore 第 57 行忽略，只存盘不入库。客户端 `mcadb -s Dev`（aiscaffold 25690）、世界 `p2`（seed 3600154337992885270，normal 地形 / creative / 玩家 `Dev`），`/execute as Dev at Dev run worldbox enter` 进沙盘后 `/worldbox setup three` → `/worldbox setup go` → `/worldbox sim tick 60`（day=60、19 城、19 条事件），再 `/worldbox speed 0` 冻结，`doDaylightCycle=false` + `time set noon` + `weather clear` + `doWeatherCycle=false` 固定光照，`tp Dev 416 150 272 0 90` 俯视 1 号城。
+  - `01-eventlog.png` 787566 字节：无选中、`log on`，左侧中部事件日志面板在场（19 条事件）。
+  - `02-select-city.png` 788155 字节：`/worldbox ui select 'city:1'` 选中黄沙集9（国1 白鹭联盟），右上信息面板显示城市数值。
+  - `03-select-army.png` 788511 字节：`/worldbox sim attack 1 2` 出兵军#1（国1 家#1 @416,272 兵力 21 目标#2 行军中），`/worldbox ui select 'army:1'` 后截图。
+  - `04-deselect.png` 788161 字节：`/worldbox ui select none` + `/worldbox log off`（取消选中、旧左上选中框恢复、日志关闭；同时充当 G164 的「关日志」参考图）。
+  - 四张两两像素差（thr>20 计数，854×480）：01vs02=20858、01vs03=23497、01vs04=23451、02vs03=10671、02vs04=44309、03vs04=46946 —— 每张都是不同状态，不再是「两张几乎一样」。
+  - 面板确实加载：客户端日志 `[AUI Open] ... path=worldbox/hud/panel.html ... stage=READY_PAINT ... status=ready resourceFailures=0`；`/worldbox ui status` 回读 `panel=on log=on`。人眼复核由主人做（按纪律会话里不 Read 图片）。
+  - 收工：`mcadb.cmd stop` 停客户端（PID 4680），视觉槽已到期并被 `vision-mmproj` 占用，未续；GameTest 用 headless 槽。
+
+- [x] G163: 选中态只有一套面板（旧左上选中框让位，新右上信息面板在场）
+  CHECK: python tools/g163_panel_diff.py docs/debug_shots/playability/02-select-city.png docs/debug_shots/playability/04-deselect.png
+  EXPECT: 输出 `G163 PASS`；差分集中在左上旧面板区与右上新面板区；选中态左上旧面板底色比例 <= 0.05、右上新面板 > 0.3；取消选中后左上恢复 >= 0.15、右上 < 0.05
+  CWD: .
+  实测（2026-12-06）：
+  - 02 vs 04：`size=854x480 diff: changed=44309 bbox=(4, 24, 849, 282)`，`panel-dark ratio: select_left=0.005 select_right=0.553 deselect_left=0.249 deselect_right=0.000`，7 条 ok 全过 → `G163 PASS`。
+  - 03 vs 04：`changed=46946 bbox=(4, 24, 849, 320)`，`select_left=0.005 select_right=0.423 deselect_left=0.249 deselect_right=0.000`，7 条 ok 全过 → `G163 PASS`。
+  - 工具参数：`LEFT_BOX=(4,30,220,150)`（旧 AuiHud `#panel` 左上角）、`RIGHT_BOX=(700,24,854,140)`（新 `SelectionPanel` 右上角）、`DIFF_THRESHOLD=20`；「底色比例」= 区域内暗色像素（面板底）占该区面积比。
+
+- [x] G164: 事件日志面板挪到左侧中部（不压聊天栏、不出屏）
+  CHECK: python tools/g164_log_layout.py docs/debug_shots/playability/01-eventlog.png docs/debug_shots/playability/04-deselect.png
+  EXPECT: 输出 `G164 PASS`；开/关日志的差分在左半屏（x1 < w/3）、宽 >= 150px、高 >= 80px、不出屏、顶边不低于 25% 高度、底边不压聊天栏
+  CWD: .
+  实测（2026-12-06）：`size=854x480 changed=23451`，`log panel bbox=(4, 157, 192, 282)`，宽 189px、高 126px；`x1=192 < 285`、`y0=157 >= 120`、`y1=282 <= 298`（聊天栏首行实测 y≈296/480），7 条 ok 全过 → `G164 PASS`。
+  - 参考图：`.tmp-gate-logoff.png`（= 04 原图）、`.tmp-gate-paneloff.png`（选中 + `ui panel off`）、`.tmp-gate-hudoff.png`（`ui hud off`），均为同机位真机截图，未入库。
 
 - [x] G165: build + 单测全绿
   CHECK: ./gradlew cleanTest test && ./gradlew build
