@@ -249,7 +249,8 @@ public final class TerritoryArtLayer {
         // 城数之外的兜底：真正吃内存的是采样格数（每格 4 顶点 × 28 字节）。格数超预算就降轮廓，
         // 这样把城数上限从 32 提到 64 也不会在超大棋盘上 OOM。
         boolean mode = outline || TerritoryClaim.fillBudgetExceeded(claim.claimedCells());
-        FarGeometry geometry = mode ? claim.outlineGeometry() : claim.geometry();
+        // 艺术路径用加浓版填充（ART_ALPHA 0.55）：俯瞰段是远看分国，0.30 在量化后只剩一层灰调。
+        FarGeometry geometry = mode ? claim.outlineGeometry() : claim.artGeometry();
         if (geometry.quadCount() > 0 && !geometry.hasCells()) {
             geometry = geometry.asAnnotation();
         }

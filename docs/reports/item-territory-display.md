@@ -276,3 +276,72 @@ fragColor      = vec4(territory.rgb + base * (1.0 - territory.a), 1.0);
    这不是「两条路径同时画」，而是同一判据下二选一；代价是近景段领土不落在艺术像素网格里（贴地时像素网格本来也不可见）。
 4. **`art.a < 0.5 discard` 仍然作用在 ArtColor 上**（第一期已记）：领土填充现在走独立 RT、在量化后合成，
    不再受这条丢弃规则影响，但**地形**本身 art alpha 不足的地方照旧丢弃。
+
+## 16. 第三期：只调浓度（俯瞰段加浓，近景不动）
+
+> 工单：监工判读第二期「到屏幕了但浓度不够」，要求俯瞰段一眼分得出王国，近景保持淡度。
+> 本期只改一个常量并让它只作用在 art RT 路径上。
+
+### 16.1 改动（before / after）
+
+| 项 | before | after | 依据 |
+| --- | --- | --- | --- |
+| 俯瞰填充 alpha | `TerritoryClaim.ALPHA = 77`（0.30）用于 art 路径 | art 路径改用 `TerritoryClaim.ART_ALPHA = 140`（0.55），近景 `ALPHA = 77` 不动 | 0.30 时 `sandbox_post.fsh` 把 7 色量化，半透明王国色只把基色向槽色推 30%，整屏看不出归属；0.55 让王国色主导 |
+| 几何缓存 | `fillGeometry()` 一份 | `geometry()`（= `buildGeometry(FILL, 77)`，老路径用）与 `artGeometry()`（= `buildGeometry(FILL, 140)`，art 路径用）分开缓存 | 两条路径 alpha 不同，几何不能共用；各约 2 MB |
+| 填充色生成 | `fillColor(argb, cellX, cellZ, polityId)` 用 `ALPHA` | 新增重载 `fillColor(argb, cellX, cellZ, polityId, alpha)`，`alpha == ALPHA` 时复用 `this.fills[idx]` 缓存 | 抖动（`jitterStep`）仍按 cell/polity 计算，只是 alpha 参数化 |
+| 边界 / 光束 / 量化 / 精灵层 | — | **一律未动**（`BORDER_WIDTH=1.4`、`BORDER_ALPHA=190`、`BORDER_CHANNEL_CEIL=250`、`QUANTIZE=0.0F`） | 监工只说浓度 |
+
+代码落点：`src/main/java/com/yumo233/worldbox/client/ui/TerritoryClaim.java:46`（`ART_ALPHA`）、`:66`（`artGeometry()`）、
+`fillColor(...)` 两个重载；`src/main/java/com/yumo233/worldbox/client/pixel/TerritoryArtLayer.java:252`
+（`mode ? claim.outlineGeometry() : claim.artGeometry()`）；老路径 `TerritoryOverlayRenderer.java:205`
+仍是 `claim.geometry()`。
+
+### 16.2 新单测（3 个，`TerritoryAlphaTest`）
+
+1. `artAlphaIsHeavierWhileNearAlphaStaysPut`：`ALPHA == 77`、`ART_ALPHA == 140`、`ART_ALPHA > ALPHA`。
+2. `artGeometryFillsWithArtAlphaAndNearGeometryKeepsAlpha`：两份几何四边形数相等（同一块领土）；art 填充面 alpha 全为 140、
+   near 填充面 alpha 全为 77；无 alpha 0 或 255 的填充面；边界 alpha 仍为 190。
+3. `heavierFillSeparatesKingdomsAndKeepsShading`：按 `sandbox_post.fsh` 的合成式离线算
+   `out = kingdom*a + base*(1-a)`，两种基色（草地 (109,153,48) / 密林 (0,106,0)）× 两个王国（蓝 0xFF3366CC /
+   红 0xFFCC6633）× a∈{0.30, 0.55}，断言 a=0.55 时同地形相邻两块色差 ≥40、两国间 ≥25、且 a=0.55 的色差是 a=0.30 的
+   1.7~1.9 倍（线性），饱和度 `max-min ≥ 40`（不糊成灰）。
+
+### 16.3 真机取证读数（第三期，2825×1480）
+
+机位 `/tp @s 512.5 300 512.5 0 90` + `/worldbox view force overview` + `/worldbox pixel on`，
+25 城（存档 viewstate / 世界 psprites），`gamerule doDaylightCycle false`、`sim speed 0`、`ui hud/labels/armies off`、
+`mode fill`、`beam off`。
+
+| 指标 | before（alpha 0.30） | after（alpha 0.55） | 判据 |
+| --- | --- | --- | --- |
+| 画面稳定性（fill vs fill 重复拍 mean|d| / share>20） | — | 4.58 / 2.69%（off 重复 4.90 / 2.75%） | 噪声 ≪ 信号 |
+| G112 fill vs off 差分占比（阈值 8/通道） | 13.72%（1898×1024 机位） | **12.62%** | ≥5% |
+| 单像素平均色偏（同机位） | 9.80 | **16.74** | — |
+| 干净领土内部块数（64×64，块内 share(|Δ|>10) ≥ 0.9 且均值差 ≥40） | **0 / 15397** | **70** | ≥1 |
+| 最优 64×64 块 fill vs off 色差 | 100.1（块内只 50% 像素变化，非干净内部） | **183.4**（fill (121,160,187) vs off (41,70,50)，share 0.96） | ≥40 |
+| 相邻同地形两王国 fill 色差 | 0 个可用块（弱判据最好 26.6） | **50.0 / 46.8 / 41.1**（块心距 23~51 px，off 基差 8.8~20.2）；另一机位 61.0 / 54.0 / 52.2 | ≥25 |
+| 领土内部饱和度（fill vs off） | — | 74.8 vs 46.6（不塌灰） | 不糊灰 |
+| 领土内部近白像素占比（min>240） | — | 0.0000（off 同为 0.0000） | 不糊白 |
+| 近景淡度（`02b-near` vs `02b-near-off` mean|d| / share>20） | — | 9.80 / 13.23%，1012 块 median 0.0 / p90 42.9 / p99 71.5 / max 146.7 | 保持淡度 |
+
+差分占比从 13.72% 降到 12.62% 不是退步：浓度加浓后王国色更均匀，跨量化槽翻转的像素变少了（这正是「浓度够」的表现），
+但每像素的平均色偏从 9.80 升到 16.74，两者都远高于 5% 线。
+
+### 16.4 第三期截图清单（`docs/debug_shots/territory2/`，只存盘未回看）
+
+| 文件 | 一句描述 |
+| --- | --- |
+| `01b2-overview-fill.png` | 加浓后俯瞰：正交 y=300，25 城，`mode fill`、`beam off`、`pixel on`，2825×1480 |
+| `01b2b-fill-repeat.png` | 同状态再拍一张（稳定性基线） |
+| `01b3-overview-off.png` | 同机位 `mode off` 对照 |
+| `01b3b-off-repeat.png` | off 再拍一张（稳定性基线） |
+| `04b-cities-25.png` | 加浓后俯瞰 + 光束开（覆盖旧 04） |
+| `02b-near.png` | 近景 y=92 透视，`pixel off`（老路径），加浓后仍为淡染色 |
+| `02b-near-off.png` | 近景 off 对照 |
+| `05b-frontier-fill.png` / `05c-frontier-off.png` | 王国边界机位（340/480）fill/off，用于两王国色差 |
+| `.tmp-cal-a.png` / `.tmp-cal-b.png` | 世界-屏幕比例标定试验（未解出有效位移，已废弃，未入 .gitignore 但为临时文件） |
+
+第三期重跑了 G100 全部三条命令：`build` → `BUILD SUCCESSFUL in 4s`（缓存）；
+`test --rerun-tasks` → 聚合 **tests=231 failures=0 errors=0 skipped=0**（第二期 228 + 3）；
+`runGameTestServer` → `[08:21:55] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`。
+G101~G114 未改代码路径故未复跑。观感判读归监工。

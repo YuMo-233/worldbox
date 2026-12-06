@@ -42,6 +42,14 @@ public final class TerritoryClaim {
      * §7 P1-1；浓度先沿用 0.30，等实测再调。</p>
      */
     public static final int ALPHA = 77;
+    /**
+     * 艺术路径（俯瞰段，叠在量化之后）的填充 alpha：140 → 0.55。
+     *
+     * <p>0.30 在俯瞰段「到屏幕了但认不出是哪国的地」（监工 2026-12-06 判读）：量化基色本身
+     * 就有明暗抖动，30% 王国色混进去只剩一层灰调。俯瞰是远看分国，加浓到 0.55 才能一眼分色；
+     * 近景段不跟着加浓（{@link #ALPHA} 不动），近看要真实。</p>
+     */
+    public static final int ART_ALPHA = 140;
     /** 边界 alpha：0.75 → 190（原版边界是浅色窄带，不能像 0.55 那样糊在填充里）。 */
     public static final int BORDER_ALPHA = 190;
     /** 边界窄条宽度（格）：0.6 太细，原版是浅色窄带，1.4 格在 art RT 里刚好可读。 */
@@ -94,6 +102,7 @@ public final class TerritoryClaim {
     private final Height height;
 
     private FarGeometry fillGeometry;
+    private FarGeometry artFillGeometry;
     private FarGeometry outlineGeometry;
 
     private TerritoryClaim(int gridWidth, int gridHeight, int size, int[] owners, int[] fills,
@@ -218,13 +227,18 @@ public final class TerritoryClaim {
         return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /** 填充色：王国色 × ±4% 抖动，alpha 0.30，返回 {@code 0xAABBGGRR}。 */
+    /** 填充色：王国色 × ±4% 抖动，alpha {@link #ALPHA}（近景），返回 {@code 0xAABBGGRR}。 */
     static int fillColor(int argb, int cellX, int cellZ, int polityId) {
+        return fillColor(argb, cellX, cellZ, polityId, ALPHA);
+    }
+
+    /** 填充色，alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}），抖动源不变。 */
+    static int fillColor(int argb, int cellX, int cellZ, int polityId, int alpha) {
         float jitter = 1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
         int red = clampChannel(((argb >> 16) & 0xFF) * jitter);
         int green = clampChannel(((argb >> 8) & 0xFF) * jitter);
         int blue = clampChannel((argb & 0xFF) * jitter);
-        return (ALPHA << 24) | (blue << 16) | (green << 8) | red;
+        return (alpha << 24) | (blue << 16) | (green << 8) | red;
     }
 
     /**
@@ -310,24 +324,41 @@ public final class TerritoryClaim {
 
     // ------------------------------------------------------------------ 几何
 
-    /** 填充版几何（首次调用时算，之后复用）。 */
+    /** 填充版几何（首次调用时算，之后复用）：近景老路径用它，alpha {@link #ALPHA}。 */
     public FarGeometry geometry() {
         if (this.fillGeometry == null) {
-            this.fillGeometry = buildGeometry(Mode.FILL);
+            this.fillGeometry = buildGeometry(Mode.FILL, ALPHA);
         }
         return this.fillGeometry;
+    }
+
+    /**
+     * 填充版几何，填充 alpha 换成 {@link #ART_ALPHA}：只给艺术路径（俯瞰段，量化之后合成）用。
+     *
+     * <p>两份几何分开缓存：近景/俯瞰切换时不用每帧重建，代价是每份约 2 MB。</p>
+     */
+    public FarGeometry artGeometry() {
+        if (this.artFillGeometry == null) {
+            this.artFillGeometry = buildGeometry(Mode.FILL, ART_ALPHA);
+        }
+        return this.artFillGeometry;
     }
 
     /** 只画边界版几何（首次调用时算，之后复用）。 */
     public FarGeometry outlineGeometry() {
         if (this.outlineGeometry == null) {
-            this.outlineGeometry = buildGeometry(Mode.OUTLINE);
+            this.outlineGeometry = buildGeometry(Mode.OUTLINE, ALPHA);
         }
         return this.outlineGeometry;
     }
 
-    /** 按指定画法生成几何。 */
+    /** 按指定画法生成几何（填充一律用近景的 {@link #ALPHA}）。 */
     public FarGeometry buildGeometry(Mode mode) {
+        return buildGeometry(mode, ALPHA);
+    }
+
+    /** 按指定画法生成几何，填充 alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}）。 */
+    public FarGeometry buildGeometry(Mode mode, int fillAlpha) {
         int grid = this.gridWidth;
         if (grid <= 0) {
             return empty();
@@ -363,7 +394,8 @@ public final class TerritoryClaim {
                 int y01 = corners[(gz + 1) * cornerSide + gx];
 
                 if (fill) {
-                    int color = this.fills[idx];
+                    int color = fillAlpha == ALPHA ? this.fills[idx]
+                            : fillColor(this.baseColors[idx], gx, gz, polityId, fillAlpha);
                     int a = out.vertex(x0, y00 + LIFT, z0, color);
                     int b = out.vertex(x1, y10 + LIFT, z0, color);
                     int c = out.vertex(x1, y11 + LIFT, z1, color);

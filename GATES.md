@@ -1979,3 +1979,24 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: 差分 > 0 且呈「细窄、成条」分布（不是全屏噪声）；颜色是浅色（各通道相对基色上升）
   CWD: .
   实测（2026-12-06 07:19，854×480，y=188）：`g3-outline` vs `g4-off` = **3332 px (0.81%)**，密度图上是零散的细长条（王国边界线本身只占 1.4 格宽，2~3 条线跨屏即这个量级）；top deltas `(165,146,143)`、`(146,106,134)`、`(89,51,112)` 全是「整体变亮」方向，符合 `BORDER_WIDTH=1.4` / `BORDER_ALPHA=190` / 混白 0.55 的浅色窄带设定，不是纯白细线（`BORDER_CHANNEL_CEIL=250`，单测断言 `max(r,g,b) < 255` 且 `min(r,g,b) > 0`）。
+
+## 领土显示浓度（G115，2026-12-06 第三期）
+
+> 监工看过第二期的图：链路对了（领土确实到屏幕），但俯瞰段 0.30 的王国色浓度不够，整屏认不出哪片属于哪个王国。
+> 本期只加浓度：art RT 路径改用新的 `TerritoryClaim.ART_ALPHA = 140`（0.55）填充几何 `artGeometry()`，
+> 近景老路径继续用 `ALPHA = 77`（0.30）的 `geometry()`；边界参数、量化口径、精灵层一律不动。
+> 分支仍是 `YuMo-233/territory-display`。
+
+- [x] G115: 俯瞰段领土浓度一眼分得出王国，近景保持淡度
+  CHECK: 同机位同世界状态只切 `mode off|fill` 各拍一张（`docs/debug_shots/territory2/01b3-overview-off.png` vs `01b2-overview-fill.png`，2825×1480），离线统计：① 画面稳定性（fill/fill 重复拍、off/off 重复拍的 mean|d| 与 share(|Δ|>20)）；② G112 差分占比（阈值 8/通道，≥5%）；③ 指标一：64×64 块 fill 与 off 均值欧氏色差 ≥40，且块内 |Δ|>10 像素占比 ≥0.9 才算「干净的领土内部」；④ 指标二：两个不同王国地块相邻（块心距 ≤120 px 且 off 基色差 ≤25，即同地形）时两王国 fill 平均色差 ≥25；⑤ 领土内部像素不糊成纯白/纯灰；⑥ 近景 `02b-near.png` vs `02b-near-off.png` 的块色差分布仍是淡度。
+  EXPECT: ①② 噪声远小于信号、差分 ≥5%；③④ 远过线；⑤ 饱和度不塌、无近白；⑥ 近景与加浓前同量级
+  CWD: .
+  实测（2026-12-06 08:03–08:11，2825×1480，`/tp @s 512.5 300 512.5 0 90` + `/worldbox view force overview` + `pixel on`，25 城，存档 viewstate / 世界 psprites）：
+  - ① 稳定性：fill vs fill-repeat `mean|d|=4.58`、`share>20=2.69%`；off vs off-repeat `4.90`、`2.75%` —— 信号（fill vs off 的 16.74）是噪声的 3.7 倍。
+  - ② G112 差分：`mean|d|=16.74`、`share(|Δ|>20)=12.62%`（第二期 13.72%），两者都远超 5% 线；加浓后颜色更均匀、跨量化槽翻转的像素变少，占比略降，但单像素平均色偏从 9.80 升到 16.74。
+  - ③ 指标一：最优 64×64 块（y=760 x=2352）fill (121,160,187) vs off (41,70,50) → **183.4**（第二期同机位最佳块 100.1，且该块只有 50% 像素变化，不是干净内部）。满足 share≥0.9 的干净领土内部块数：第二期 **0 / 15397**，第三期 **70**。
+  - ④ 指标二：相邻同地形两块（块心距 23~51 px、off 基色差 8.8~20.2）fill 均值色差 **50.0 / 46.8 / 41.1**，全部 ≥25；另一机位（`05b-frontier-fill.png` vs `05c-frontier-off.png`，中心 340/480）为 **61.0 / 54.0 / 52.2**。第二期同严判据下 0 个可用块（领土内部测不出来），弱判据最好相邻异国对只有 26.6（勉强过 25）。
+  - ⑤ 领土内部（净内部块并集）：饱和度均值 fill **74.8** vs off 46.6（不塌灰）；近白像素（min>240）占比 fill = off = **0.0000**，糊不成纯白纯灰。
+  - ⑥ 近景：`02b-near.png` vs `02b-near-off.png` `mean|d|=9.80`、`share>20=13.23%`，1012 个 64×64 块 median 0.0 / p90 42.9 / p99 71.5 / max 146.7（max 是城市承载板等非地形像素），整体仍是淡染色；`ALPHA = 77` 未动（单测 `TerritoryAlphaTest` 钉死）。
+  - 回归：`./gradlew build --console=plain` → `BUILD SUCCESSFUL`；`./gradlew test --rerun-tasks` → 聚合 **tests=231 failures=0 errors=0**（第二期 228 + `TerritoryAlphaTest` 3）；`./gradlew runGameTestServer` → `[08:21:55] ... All 47 required tests passed :)`。
+  观感判读归监工。真机图全部只存盘，未 Read 回看。
