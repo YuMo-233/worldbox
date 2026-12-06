@@ -53,6 +53,19 @@ tp() {
     cli "/tp @s $1 $2 $3 $4 $5"
 }
 
+# 客户端每 5 秒打一条「名牌诊断」，末尾会写明在不在沙盘维度。
+# 不在沙盘维度 → 棋盘和名牌一个都不渲染，拍出来是纯天空（第三轮踩过）。
+check_in_sandbox() {
+    local log="${VB_RUN_LOG:-build/visual-client.log}" last
+    [ -f "$log" ] || return 0
+    last=$(grep -a '名牌诊断' "$log" | tail -1)
+    echo "  沙盘核对: ${last:-（日志里还没有名牌诊断）}"
+    case "$last" in
+        *不在沙盘维度*)
+            echo "  【警告】玩家还在主世界：棋盘与名牌不会渲染，后面的图会是天空" >&2 ;;
+    esac
+}
+
 echo "== 建世界（种子 $SEED，创造） =="
 # 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
@@ -60,13 +73,22 @@ VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
 echo
 sleep 3
 
+echo "== 进沙盘维度 =="
+# /worldbox enter 的 source 必须是玩家（源码：WorldBoxCommands.enter() 取 source.getPlayer()，
+# 控制台执行会回「这条指令要玩家来执行」），而 scaffold 的 client.command 又只发给客户端指令表，
+# 所以用 execute as @a 把控制台的执行源换成本地玩家。
+srv '/execute as @a run worldbox enter'
+sleep 5
+check_in_sandbox
+
 echo "== 冻结世界（时间 / 天气 / 旁观） =="
-# 不冻结的话昼夜推进会整屏差分，像素门禁直接假红
+# 不冻结的话昼夜推进会整屏差分，像素门禁直接假红。
+# 时间、天气、gamerule 都是逐维度存的，进沙盘之后要按沙盘那一层重新钉一遍。
 srv '/gamemode spectator Dev'
-srv '/gamerule doDaylightCycle false'
-srv '/gamerule doWeatherCycle false'
-srv '/time set 6000'
-srv '/weather clear'
+srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+srv '/execute in worldbox:sandbox run time set 6000'
+srv '/execute in worldbox:sandbox run weather clear'
 
 echo "== 铺场景：三城 -> 第 60 天（18 城 + 军队#1） =="
 srv "/worldbox setup three $SEED"
@@ -75,9 +97,11 @@ srv '/worldbox sim attack 1 2'
 srv '/worldbox sim tick 40'
 sleep 3
 # sim 会推进昼夜，重设一次保证和基线是同一时刻
-srv '/time set 6000'
-srv '/weather clear'
+srv '/execute in worldbox:sandbox run time set 6000'
+srv '/execute in worldbox:sandbox run weather clear'
 srv '/worldbox ui labels on'
+sleep 3
+check_in_sandbox
 
 echo "== 画面 01：透视（城牌 + 军牌同屏） =="
 tp "${PERSP[@]}"

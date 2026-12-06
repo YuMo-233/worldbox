@@ -235,25 +235,37 @@ jobs:
         # GitHub 当成 false —— 上一轮就是这样被静默跳过的），所以显式按事件来源分支。
         if: always() && (github.event_name == 'push' || inputs.pixel_gate != false)
         run: |
-          set -uo pipefail
+          # 这一步只出数字、不判红绿：Actions 默认带 -e + pipefail，门禁退出码非 0 会把整步
+          # 打断（上一轮就是这样红的），所以显式 set +e 把码抓下来再说。
+          set +e
           . ci/visual/lib.sh
           python3 -m pip install --quiet --disable-pip-version-check \
-            'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.18.1'
+            'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.18.1' || echo '【警告】pip 装包有失败，继续'
           ON="$VB_SHOT_DIR/01-city-and-army-perspective.png"
           OFF="$VB_SHOT_DIR/01-city-and-army-perspective-labels-off.png"
           if [ ! -f "$ON" ] || [ ! -f "$OFF" ]; then
             echo "【二级跳过】缺对照组：$ON / $OFF" | tee build/g167-gate.txt
             exit 0
           fi
-          python3 tools/g167_plate_shape.py "$ON" --off "$OFF" --json 2>&1 | tee build/g167-gate.txt
-          CODE=${PIPESTATUS[0]}
+          python3 tools/g167_plate_shape.py "$ON" --off "$OFF" --json >build/g167-gate.txt 2>&1
+          CODE=$?
+          cat build/g167-gate.txt
           echo "g167 exit=$CODE" | tee -a build/g167-gate.txt
+          # 本机基线（同一场景、同一工具）：exit=0，两块牌
+          #   城牌 RECTANGLE 226x46 bbox[102,203,327,248] text=324
+          #   军牌 CAPSULE   247x43 bbox[514,206,760,248] text=287   diff_pixels=26544
+          case "$CODE" in
+            0) VERDICT='云端 GREEN，与本机一致' ;;
+            3) VERDICT='云端 RED（没找到名牌），本机 GREEN → 红绿不一致' ;;
+            4) VERDICT='云端 RED（判不出形状 / 文字区为空），本机 GREEN → 红绿不一致' ;;
+            *) VERDICT="云端退出码 $CODE，本机 GREEN → 红绿不一致" ;;
+          esac
           {
-            echo '### 二级判据 G167'
+            echo '### 二级判据 G167（本机基线：exit=0 / 2 块牌 / diff_pixels=26544）'
             echo '```'
-            tail -n 40 build/g167-gate.txt
+            cat build/g167-gate.txt
             echo '```'
-            echo "退出码 $CODE（0=红绿与本机一致；3=没找到牌；4=判不出）"
+            echo "结论：$VERDICT"
           } >>"$GITHUB_STEP_SUMMARY"
           exit 0
 
