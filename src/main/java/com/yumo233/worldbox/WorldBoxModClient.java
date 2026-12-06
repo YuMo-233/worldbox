@@ -36,6 +36,8 @@ public class WorldBoxModClient {
         // Item 64：纯俯瞰段锁 90° 正俯（RenderFrameEvent.Pre，早于 GameRenderer.render）
         NeoForge.EVENT_BUS.register(OverviewCameraLock.class);
         NeoForge.EVENT_BUS.register(ViewCommands.class);
+        // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
     }
