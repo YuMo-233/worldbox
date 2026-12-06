@@ -1939,6 +1939,121 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: 两次都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors
   CWD: .
   实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **204 tests / 0 failures / 0 errors / 0 skipped**。
+## 领土显示门禁（G100 ~ G114，2026-12-06）
+
+> 本单把领土填充 / 边界 / 城市竖直光束全部画进 `SandboxPixelRenderer` 的 art RT（ADR 0012），
+> 并按报告 §7 P1-1 加宽加亮边界、按报告结论给远景加竖直光束。M4 那套（`TerritoryClaim` +
+> `TerritoryOverlayRenderer`）的几何、采样格、宣称规则一条没动，只是换了个更宽的边界参数和一个
+> 新的画法（art RT 优先，老路径降级）。分支 `YuMo-233/territory-display`。
+
+- [x] G100: 构建与全量测试基线不回退
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 都含 `BUILD SUCCESSFUL`；`build/test-results/test/*.xml` 聚合 0 failures / 0 errors；`./gradlew runGameTestServer` 含 `All 47 required tests passed :)`
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 14s`；聚合 **tests=222 failures=0 errors=0 skipped=0**（工单写的基线 188 是旧数，动手前实测基线 203；本单新增 19 个 = 222）；`[02:32:38] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
+  第二期复跑（2026-12-06 07:37，返工后）：`BUILD SUCCESSFUL in 10s`；聚合 **tests=228 failures=0 errors=0 skipped=0**（本期新增 6 个 = 228）；`[07:38:55] [Server thread/INFO] [minecraft/GameTestServer]: All 47 required tests passed :)`
+- [x] G101: M4 领土测试一条没动
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryClaimTest"
+  EXPECT: `TerritoryClaimTest` 全绿，采样格 2×2 / 声明格数 / Voronoi 分割判据等原断言一条不改
+  CWD: .
+  实测（2026-12-06）：该测试文件 `git status` 无改动（未出现在变更清单里）；13 个测试在 222 个总数内全绿。
+- [x] G102: 光束几何存在性（三城快照）
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: 三城投影宽 40 / 96 / 200 px 时只有第一座产生光束四边形且 alpha > 0；=96 px 那座 alpha = 0 且 quad 数 0；三座都 ≥96 px 时 quad 数为 0
+  CWD: .
+  实测（2026-12-06）：`onlyTheSmallCityEmitsABeam`（1 座 quad，alpha 在 (0, 217]）、`exactlyNinetySixPixelsIsFullyFadedOut`、`allCitiesTooBigMeansNoQuads` 全绿。
+- [x] G103: 光束高度与宽度是常量与具名计算
+  CHECK: grep -n "BEAM_HEIGHT_BLOCKS\|WIDTH_SCREEN_RATIO\|MIN_WIDTH_PX\|widthPixels" src/main/java/com/yumo233/worldbox/client/ui/TerritoryBeam.java
+  EXPECT: 高度为 `BEAM_HEIGHT_BLOCKS = 64`；宽度为 `Math.max(MIN_WIDTH_PX, Math.round(w * WIDTH_SCREEN_RATIO))`，三个具名常量 + 一个具名方法，不是散落魔法数字
+  CWD: .
+  实测（2026-12-06）：`:29 BEAM_HEIGHT_BLOCKS = 64`、`:31 FADE_OUT_SCREEN_WIDTH = 96.0`、`:33 MIN_WIDTH_PX = 2`、`:35 WIDTH_SCREEN_RATIO = 0.5F`、`:67 widthPixels(...)`，`:133 float top = bottom + BEAM_HEIGHT_BLOCKS;`。
+- [x] G104: 正交相机下光束不画、领土照画
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: 喂正交标志 + 投影参数，断言光束 quad 数 = 0，且同一份 `SimSnapshot` 造出的领土填充 quad 数 > 0
+  CWD: .
+  实测（2026-12-06）：`orthographicCameraDrawsNoBeamButTerritoryFillStillDraws`（正交 `build(..., true).quadCount() == 0`，同快照 `countFillQuads(fill) > 0`）、`orthographicCameraUsesHalfHeightPerPixel`（正交下 `worldPerScreenPixel == 2 * orthoHalfHeight / H`）全绿。
+- [x] G105: 边界加宽加亮但不许纯白
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBorderColorTest"
+  EXPECT: `BORDER_WIDTH == 1.4F`、`BORDER_ALPHA == 190`；四种王国色（含白与黑）下边界 `max(r,g,b) < 255` 且 `min(r,g,b) > 0`
+  CWD: .
+  实测（2026-12-06）：`borderWidthAndAlphaMatchTheWorkOrder`、`borderIsBrightButNeverPureWhite`（断言 `max<255` 且 `min>0`）、`borderIsBrighterThanTheBaseKingdomColor`、`jitterStillWorksOnTheBorder` 全绿。
+- [x] G106: 领土只画 art RT 一条路径
+  CHECK: grep -n "artPathActive\|drawTerritory\|debugQuads" src/main/java/com/yumo233/worldbox/client/ui/TerritoryOverlayRenderer.java src/main/java/com/yumo233/worldbox/client/pixel/SandboxPixelRenderer.java
+  EXPECT: `TerritoryOverlayRenderer` 开头 `if (TerritoryArtLayer.artPathActive()) { release(); return; }` 老路径守门（并注释「两条路径绝不会同时画」），`SandboxPixelRenderer` 里有一处 `drawTerritory(...)` 调用 + 一个方法定义
+  CWD: .
+  实测（2026-12-06）：`TerritoryOverlayRenderer.java:42-45` 类注释写明「这是老路径」，`:96` 守门 return，`:128 debugQuads()` 只在守门不触发时执行；`SandboxPixelRenderer.java:171 drawTerritory(modelView, event.getProjectionMatrix());`、`:188 private static void drawTerritory(...)`。
+- [x] G107: 领土不参与调色盘量化
+  CHECK: grep -n "Quantize" src/main/java/com/yumo233/worldbox/client/pixel/TerritoryArtLayer.java src/main/java/com/yumo233/worldbox/client/pixel/SandboxPixelRenderer.java
+  EXPECT: `TerritoryArtLayer` 一个 uniform 都不碰（本步只画颜色）；`SandboxPixelRenderer` 的 `Quantize` 仍是远景地形那一份，本单没改过它的值
+  CWD: .
+  实测（2026-12-06）：`TerritoryArtLayer` 里只有 `public static final float QUANTIZE = 0.0F;` 这个契约常量（注释：本步只往 art RT 里画颜色，一个 uniform 都不碰），全文无 `set(`；`SandboxPixelRenderer.java:198 shader.safeGetUniform("Quantize").set(quantize());` 未被本单改动。
+- [x] G108: 城数过多时光束整体关闭（防 OOM）
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.client.ui.TerritoryBeamTest"
+  EXPECT: `disabledByCityCount(64) == false`、`disabledByCityCount(65) == true`，65 城快照产出 quad 数 0（填充照常）
+  CWD: .
+  实测（2026-12-06）：`moreThanSixtyFourCitiesTurnsBeamsOffEntirely` 全绿；运行期侧 `TerritoryArtLayer.drawBeams` 在降级时只打一次 `[worldbox] 城数 {} 超过 {}，城市光束整体关闭（防 OOM）` 日志，不再每帧上传。
+- [x] G109: 指令 `/worldbox ui territory beam on|off`
+  CHECK: ./gradlew test --rerun-tasks --console=plain --tests "com.yumo233.worldbox.sim.SettingsBeamTest"
+  EXPECT: 默认 `territoryBeam == true`、`beamText() == "on"`；`setTerritoryBeam(false)` 后读回 `"off"`，`flag("beam")` / `setFlag("beam", ...)` 与之一致
+  CWD: .
+  实测（2026-12-06）：`beamDefaultsToOnAndTextReadsBack`、`beamCanBeTurnedOffAndBackOn` 全绿；`SandboxUiCommands` 里 `beam on|off` 挂在 `territory` 节点下，回执「城市光束：on|off」并打日志，`status()` 多了 `beam=%s`。
+- [x] G110: 正交 + 近景混合序列真机 10 张截图
+  CHECK: ./gradlew runClient --console=plain（端口 25626 的 mcadb 客户端，见 `docs/reports/item-territory-display.md` 的截图清单）
+  EXPECT: 存 `docs/debug_shots/territory/` 十张图：正交俯瞰 / 正透视近景 / 正透视远景 / 城多 40 座 / 光束淡入边界 / beam off 对照 / 沙盘内 / 沙盘外 / 极端种子 / resize 窗口
+  CWD: .
+  实测（2026-12-06 第一期）：10 张已存盘，光束开/关对照帧差分 25924 px 集中在竖直列。
+  第二期重拍（2026-12-06 07:22–07:36，`docs/debug_shots/territory/`）：`01-ortho-overview-fill.png`（1898×1024，y=300 正交俯瞰 25 城）、`01b-overview-off.png`（同机位 off 对照）、`02-near-perspective-fill.png`（y=92 透视近景）、`03-far-perspective-fill.png`（y=150 / z=760 yaw180 透视远眺）、`04-cities-25-overview.png`（25 城斜俯瞰）、`05-beam-on-far.png` + `05b-beam-on-repeat.png` + `06-beam-off-far.png`（光束对照，y=110 稳定近景段）、`07-in-sandbox-near.png`（沙盘内贴地）、`08-outside-sandbox.png`（沙盘外回望）、`09-edge-overview.png`（棋盘边缘高空）、`10-resize.png`（窗口 1280×720 后，1898×1024）。光束开/关差分 **5407 px (1.32%)**，同状态重复拍摄（on vs on）只有 **360 px (0.088%)**，信噪比 15×，差分集中在 x≈427~433 / 533~536 的竖直列（每列 40~50 px 高）。观感归监工判读，全部只存盘未 Read 回看。
+
+## 领土显示返工（G111 ~ G114，2026-12-06 第二期）
+
+> 监工看过第一期的图：光束合格，但领土填充与边界在俯瞰段完全看不见。本期先取证（同机位三连拍差分），
+> 再按三条根因返工：① 画领土用的是 `RenderSystem.getShader()` 残留的着色器（几何没有 `CellHash`，被地形着色器
+> 刷成平色）；② 30% 半透明色先混进 art RT 再走调色板量化 ≈ 没画，且 alpha 在透明缓冲里被二次衰减；
+> ③ `FILL_MAX_CITIES=32` 把常态 42 城整天降级成 outline。现在领土画进独立 RT，在 `sandbox_post.fsh`
+> 量化<b>之后</b>按预乘 alpha 合成。分支仍是 `YuMo-233/territory-display`。
+
+- [x] G111: 同机位三连拍差分取证（领土真的到屏幕，且画面稳定）
+  CHECK: 同一机位（`/tp @s 512.5 188 512.5 0 90` + `view force overview` + `pixel on`，云层 192 之下故无云噪声）依次 `/worldbox ui territory mode off|fill|outline|off`，每次等 9 秒后 `mcadb shot`
+  EXPECT: 四张存 `docs/debug_shots/territory2/g1-off.png` … `g4-off.png`；首尾两张（同为 off）差分必须 ≈ 0，证明画面稳定；off→fill 与 off→outline 都应有可见差分
+  CWD: .
+  实测（2026-12-06 07:19，854×480）：`g1-off → g2-fill` **56312 px (13.74%)**、`g2-fill → g3-outline` 54508 px (13.30%)、`g3-outline → g4-off` 3332 px (0.81%)、**`g1-off → g4-off` 闭合 0 px (0.00%)** —— 场景逐像素稳定，三连拍差分可信（此前 3.4%~17% 的「噪声」是云层漂移 + 窗口 resize 造成的，已用 y=188 机位排除）。颜色方向复核：差分 top deltas `(38,-22,-2)`（粉 0xFFFF4FA3 叠亮地）、`(7,16,59)`/`(8,18,61)`（蓝 0xFF6B4AFF）、`(61,1,7)`（红 0xFFC35959），与 `0.30 × (王国色 − 量化基色)` 逐通道吻合。
+- [x] G112: 俯瞰段 fill on/off 差分 ≥ 画面 5% 像素
+  CHECK: 同一俯瞰机位、同一世界状态，只切 `/worldbox ui territory mode fill|off`，逐对差分
+  EXPECT: `docs/debug_shots/territory/01-ortho-overview-fill.png` vs `01b-overview-off.png` 差分 ≥ 5%（阈值 8/通道）；同时断言叠的是「预乘 alpha」公式而不是被量化吞掉
+  CWD: .
+  实测（2026-12-06 07:36，1898×1024，`/tp @s 512.5 300 512.5 0 90` + `view force overview`，25 城）：差分 **13.72%（266687 px）**；另一机位（854×480，y=188，20 城）13.74%。预乘签名探测 `0.30×(王国色 − 基色)`：蓝 25317 px（tol 26）/ 8077 px（tol 20），红 31397 / 18082 px —— 30% 半透明王国色确实叠在量化之后（`sandbox_post.fsh` 末尾 `territory.rgb + base * (1.0 - territory.a)`）。
+- [x] G113: 多城规模仍有填充（`FILL_MAX_CITIES` 重新评估 + 不 OOM 的证据）
+  CHECK: 单测 `src/test/java/com/yumo233/worldbox/client/pixel/TerritoryPipelineTest.java`（`fortyTwoCitiesStillFill` / `moreThanSixtyFourCitiesDegrade` / `cellBudgetDegradesToOutline`）+ 真机 `04-cities-25-overview.png`
+  EXPECT: 42 城不触发降级（仍走 fill）；>64 城才整体降级；降级另一道闸是采样格预算 `FILL_MAX_CELLS = 64_000`
+  CWD: .
+  实测（2026-12-06）：`FILL_MAX_CITIES` 由 **32 提到 64**（常态 42 城不再被降级），并新增第二道闸 `FILL_MAX_CELLS = 64_000`（`TerritoryClaim.cityBudgetExceeded / fillBudgetExceeded`，纯 Java 便于单测）；真机 25 城实测 **31217 采样格 / 34138 四边形 / 136552 顶点**，按线性外推 42 城 ≈ 5.2 万采样格 < 6.4 万闸值，仍走 fill；真机内存无异常（JVM 稳定 2.6 GB）。真机构造不出 42 城：建城要求彼此间距 ≥100 格且地形可建，本盘 64 个候选点绝大多数被「离别的城太近 / 水或坡太陡」拒绝，只能到 **25 城**（截图 04），故 42 城一档由单测覆盖。
+- [x] G114: 俯瞰段王国边界差分可见（浅色窄带）
+  CHECK: 同机位 `/worldbox ui territory mode outline` vs `off` 差分 + 32×18 粗网格密度图
+  EXPECT: 差分 > 0 且呈「细窄、成条」分布（不是全屏噪声）；颜色是浅色（各通道相对基色上升）
+  CWD: .
+  实测（2026-12-06 07:19，854×480，y=188）：`g3-outline` vs `g4-off` = **3332 px (0.81%)**，密度图上是零散的细长条（王国边界线本身只占 1.4 格宽，2~3 条线跨屏即这个量级）；top deltas `(165,146,143)`、`(146,106,134)`、`(89,51,112)` 全是「整体变亮」方向，符合 `BORDER_WIDTH=1.4` / `BORDER_ALPHA=190` / 混白 0.55 的浅色窄带设定，不是纯白细线（`BORDER_CHANNEL_CEIL=250`，单测断言 `max(r,g,b) < 255` 且 `min(r,g,b) > 0`）。
+
+## 领土显示浓度（G115，2026-12-06 第三期）
+
+> 监工看过第二期的图：链路对了（领土确实到屏幕），但俯瞰段 0.30 的王国色浓度不够，整屏认不出哪片属于哪个王国。
+> 本期只加浓度：art RT 路径改用新的 `TerritoryClaim.ART_ALPHA = 140`（0.55）填充几何 `artGeometry()`，
+> 近景老路径继续用 `ALPHA = 77`（0.30）的 `geometry()`；边界参数、量化口径、精灵层一律不动。
+> 分支仍是 `YuMo-233/territory-display`。
+
+- [x] G115: 俯瞰段领土浓度一眼分得出王国，近景保持淡度
+  CHECK: 同机位同世界状态只切 `mode off|fill` 各拍一张（`docs/debug_shots/territory2/01b3-overview-off.png` vs `01b2-overview-fill.png`，2825×1480），离线统计：① 画面稳定性（fill/fill 重复拍、off/off 重复拍的 mean|d| 与 share(|Δ|>20)）；② G112 差分占比（阈值 8/通道，≥5%）；③ 指标一：64×64 块 fill 与 off 均值欧氏色差 ≥40，且块内 |Δ|>10 像素占比 ≥0.9 才算「干净的领土内部」；④ 指标二：两个不同王国地块相邻（块心距 ≤120 px 且 off 基色差 ≤25，即同地形）时两王国 fill 平均色差 ≥25；⑤ 领土内部像素不糊成纯白/纯灰；⑥ 近景 `02b-near.png` vs `02b-near-off.png` 的块色差分布仍是淡度。
+  EXPECT: ①② 噪声远小于信号、差分 ≥5%；③④ 远过线；⑤ 饱和度不塌、无近白；⑥ 近景与加浓前同量级
+  CWD: .
+  实测（2026-12-06 08:03–08:11，2825×1480，`/tp @s 512.5 300 512.5 0 90` + `/worldbox view force overview` + `pixel on`，25 城，存档 viewstate / 世界 psprites）：
+  - ① 稳定性：fill vs fill-repeat `mean|d|=4.58`、`share>20=2.69%`；off vs off-repeat `4.90`、`2.75%` —— 信号（fill vs off 的 16.74）是噪声的 3.7 倍。
+  - ② G112 差分：`mean|d|=16.74`、`share(|Δ|>20)=12.62%`（第二期 13.72%），两者都远超 5% 线；加浓后颜色更均匀、跨量化槽翻转的像素变少，占比略降，但单像素平均色偏从 9.80 升到 16.74。
+  - ③ 指标一：最优 64×64 块（y=760 x=2352）fill (121,160,187) vs off (41,70,50) → **183.4**（第二期同机位最佳块 100.1，且该块只有 50% 像素变化，不是干净内部）。满足 share≥0.9 的干净领土内部块数：第二期 **0 / 15397**，第三期 **70**。
+  - ④ 指标二：相邻同地形两块（块心距 23~51 px、off 基色差 8.8~20.2）fill 均值色差 **50.0 / 46.8 / 41.1**，全部 ≥25；另一机位（`05b-frontier-fill.png` vs `05c-frontier-off.png`，中心 340/480）为 **61.0 / 54.0 / 52.2**。第二期同严判据下 0 个可用块（领土内部测不出来），弱判据最好相邻异国对只有 26.6（勉强过 25）。
+  - ⑤ 领土内部（净内部块并集）：饱和度均值 fill **74.8** vs off 46.6（不塌灰）；近白像素（min>240）占比 fill = off = **0.0000**，糊不成纯白纯灰。
+  - ⑥ 近景：`02b-near.png` vs `02b-near-off.png` `mean|d|=9.80`、`share>20=13.23%`，1012 个 64×64 块 median 0.0 / p90 42.9 / p99 71.5 / max 146.7（max 是城市承载板等非地形像素），整体仍是淡染色；`ALPHA = 77` 未动（单测 `TerritoryAlphaTest` 钉死）。
+  - 回归：`./gradlew build --console=plain` → `BUILD SUCCESSFUL`；`./gradlew test --rerun-tasks` → 聚合 **tests=231 failures=0 errors=0**（第二期 228 + `TerritoryAlphaTest` 3）；`./gradlew runGameTestServer` → `[08:21:55] ... All 47 required tests passed :)`。
+  观感判读归监工。真机图全部只存盘，未 Read 回看。
+
 
 ## 城市名牌可读性门禁（G120 ~ G126，2026-12-06）
 
@@ -1949,20 +2064,21 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
   EXPECT: `BUILD SUCCESSFUL`，`build/libs/worldbox-1.0.0.jar` 存在且在，jar 内含 `worldbox.mixins.json`
   CWD: .
-  实测（2026-12-06）：`BUILD SUCCESSFUL`；jar 724788 字节，内含 `worldbox.mixins.json`。
+  实测（2026-12-06，合入 master 后）：`BUILD SUCCESSFUL`；jar 737936 字节，内含 `worldbox.mixins.json`。
 
 - [x] G121: 单测全绿
   CHECK: ./gradlew test --rerun-tasks --console=plain; 汇总 build/test-results/test/*.xml
-  EXPECT: 0 failures / 0 errors，测试数不低于基线 209 + 6（新增 5 条避让 + 1 条尺寸）
+  EXPECT: 0 failures / 0 errors，测试数不低于 master 基线 238 + 5（避让 4 条 + 尺寸 1 条）
   CWD: .
-  实测（2026-12-06）：`BUILD SUCCESSFUL`；27 个 XML 合计 **tests=215 failures=0 errors=0 skipped=0**
-  （master 基线 209，净增 6 条）。
+  实测（2026-12-06，合入 master 后）：`BUILD SUCCESSFUL`；32 个 XML 合计
+  **tests=243 failures=0 errors=0 skipped=0**（master `62b1e8b` 基线 238，净增 5 条，全在
+  `NameplateLayoutTest`；合入前的旧基点 3df7747 上是 tests=215，基点 209 + 6）。
 
 - [x] G122: GameTest 沙盘回归
   CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
   EXPECT: 含 `All 55 required tests passed :)`
   CWD: .
-  实测（2026-12-06）：`All 55 required tests passed :)`（`runGameTestServer`，`size = 1024`，从
+  实测（2026-12-06，合入 master 后）：`All 55 required tests passed :)`（`runGameTestServer`，`size = 1024`，从
   `run/config/worldbox-common.toml` 第 19 行读）；另用 `size = 512` 也跑过一遍，
   首跑有一条 `cityplaterefreshstepstayswithinbudget` 因 15ms > 10ms 的墙钟抖动失败，重跑通过，
   说明是机器抖动不是回归；跑完已把 `size` 还原成 1024。

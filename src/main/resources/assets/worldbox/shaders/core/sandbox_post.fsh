@@ -12,6 +12,9 @@
 
 uniform sampler2D ArtColor;   // 艺术分辨率的颜色（远景层）
 uniform sampler2D ArtDepth;   // 艺术分辨率的深度（GL_DEPTH_COMPONENT32F）
+// 领土层（填充 / 边界 / 城市光束）：单独一张同尺寸缓冲，量化之后才叠上来，所以半透明王国色
+// 不会被调色板量化吃掉（ADR 0012：领土和精灵层同一条「不做量化」规则）。
+uniform sampler2D TerritoryColor;
 
 uniform vec2 ArtSize;         // 艺术分辨率（像素）
 uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 = 7）
@@ -163,5 +166,9 @@ void main() {
 
     vec3 tone = vec3(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2]);
     // 端点：q=1 就是原地板色（俯瞰段观感不许变），q=0 直出艺术缓冲原色（近景段）
-    fragColor = vec4(mix(color, tone, q), 1.0);
+    vec3 base = mix(color, tone, q);
+    // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
+    // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
+    vec4 territory = texture(TerritoryColor, vUv);
+    fragColor = vec4(territory.rgb + base * (1.0 - territory.a), 1.0);
 }
