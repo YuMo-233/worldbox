@@ -27,6 +27,7 @@ import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
@@ -75,7 +76,7 @@ public class AdvisorActionGameTest {
         check(sim.city(theirs).policy == CityPolicy.EXPAND, "被拒之后别人的城策不该变");
 
         // 别人的军队也不许调
-        int theirArmy = sim.spawnArmy(theirs, 20);
+        int theirArmy = sim.spawnArmy(theirs, 5);
         AiActionResultPayload army = AiActionService.apply(sim, me, action(
                 AiActionService.KIND_ORDER_ARMY, Integer.toString(theirArmy), Integer.toString(mine)));
         check(!army.ok(), "调别人的军队必须被拒，实际：" + army.message());
@@ -131,7 +132,7 @@ public class AdvisorActionGameTest {
         check(sim.city(b).policy == CityPolicy.MUSTER, "城乙应变成征兵，实际 " + sim.city(b).policy);
 
         // 调兵：军队从城甲出发去打敌城
-        int army = sim.spawnArmy(a, 30);
+        int army = sim.spawnArmy(a, 10);
         AiActionResultPayload order = AiActionService.apply(sim, me, action(
                 AiActionService.KIND_ORDER_ARMY, Integer.toString(army), Integer.toString(target)));
         check(order.ok(), "调自己的军队应成功，实际：" + order.message());
@@ -158,6 +159,9 @@ public class AdvisorActionGameTest {
         int enemy = sim.foundPolity("敌", 0xFF0000FF);
         sim.foundCityForce(me, 60, 60, 100, "城甲");
         sim.foundCityForce(enemy, 160, 60, 100, "敌城");
+        // 宣战有外交门槛（SimRules.WAR_RENOWN_MIN = 50 声望），对局里是每天涨一点慢慢攒的。
+        // 这里直接给够，测的是「确认前后生不生效」，不是声望怎么涨。
+        sim.polity(me).renown = SimRules.WAR_RENOWN_MIN;
 
         // 就算客户端直接把宣战包发上来也没用：没 confirmed 就不执行
         AiActionResultPayload unconfirmed = AiActionService.apply(sim, me, action(
