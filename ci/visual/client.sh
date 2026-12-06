@@ -7,7 +7,12 @@
 #
 # 可变项（环境变量）：
 #   VB_GRADLE_TASK   默认 runClient
-#   VB_CLIENT_ARGS   传给游戏的程序参数，默认 "--width 854 --height 480"
+#   VB_CLIENT_ARGS   额外程序参数，默认空。
+#                    【别在这里传 --width/--height】MDG 的 run 任务不是普通 JavaExec：
+#                    它用 net.neoforged.devlaunch.Main 当入口，第一个程序参数被当成主类名。
+#                    JavaExec 的 --args 是**覆盖**任务里已声明的 args，一传就把入口参数吃没了，
+#                    实测报 `Could not find main class or main method. Given main class: --width`。
+#                    MC 默认窗口本来就是 854×480，不传即可（本机基线也是这么拍的）。
 #   VB_RUN_LOG       客户端 stdout/stderr 落盘位置，默认 build/visual-client.log
 #   VB_RUN_TIMEOUT   等接口就绪的上限秒数，默认 900
 set -uo pipefail
@@ -16,7 +21,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib.sh"
 
 VB_GRADLE_TASK="${VB_GRADLE_TASK:-runClient}"
-VB_CLIENT_ARGS="${VB_CLIENT_ARGS:---width 854 --height 480}"
+VB_CLIENT_ARGS="${VB_CLIENT_ARGS:-}"
 VB_RUN_LOG="${VB_RUN_LOG:-build/visual-client.log}"
 VB_RUN_TIMEOUT="${VB_RUN_TIMEOUT:-900}"
 VB_PIDFILE="${VB_PIDFILE:-build/visual-client.pid}"
@@ -30,8 +35,10 @@ cmd_start() {
     echo "[vb] 启动前 java 进程：$(wc -l <"$VB_JAVA_BEFORE") 个"
 
     : >"$VB_RUN_LOG"
-    # --args 是 Gradle JavaExec 的标准口子；MDG 的 runClient 任务直接继承。
-    nohup ./gradlew "$VB_GRADLE_TASK" --console=plain --args="$VB_CLIENT_ARGS" \
+    # --args 只在显式给了 VB_CLIENT_ARGS 时加（理由见文件头：MDG run 任务吃不起 --args）
+    local -a extra_args=()
+    if [ -n "$VB_CLIENT_ARGS" ]; then extra_args=("--args=$VB_CLIENT_ARGS"); fi
+    nohup ./gradlew "$VB_GRADLE_TASK" --console=plain "${extra_args[@]}" \
         >>"$VB_RUN_LOG" 2>&1 &
     echo $! >"$VB_PIDFILE"
     echo "[vb] gradle 包装进程 pid=$(cat "$VB_PIDFILE")，日志 $VB_RUN_LOG"

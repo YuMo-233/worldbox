@@ -101,7 +101,7 @@ sleep 10
 send '/worldbox ui select "army:1"'
 sleep 2
 shot 03-army-selected.png
-send '/worldbox ui select "city:1"'
+send '/worldbox ui select "city:16"'
 sleep 2
 shot 04-city-selected.png
 send '/worldbox ui select none'

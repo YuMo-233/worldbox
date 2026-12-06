@@ -72,8 +72,10 @@ vb_mark() {
 # 读标记表，按固定配对打印分段耗时（秒），并可选写进 $GITHUB_STEP_SUMMARY。
 vb_timing_summary() {
     [ -f "$VB_TIMING_FILE" ] || { echo "(没有计时数据 $VB_TIMING_FILE)"; return 0; }
-    awk -F'\t' -v OFS='' '
+    awk -F'\t' '
         { t[$1] = $2 }
+        # 两端标记都在才算得出耗时；缺一端就报「未测到」，不要把缺项当 0 算成天文数字
+        function span(a, b) { return ((a in t) && (b in t)) ? (t[b] - t[a]) / 1000.0 : -1 }
         END {
             n = split("env build client shoot teardown total", names, " ")
             label["env"]      = "环境准备"
@@ -82,20 +84,21 @@ vb_timing_summary() {
             label["shoot"]    = "拍图"
             label["teardown"] = "收尾"
             label["total"]    = "一轮总耗时"
-            span["env"]      = (t["env_end"]    ? t["env_end"]        - t["t0"]           : -1)
-            span["build"]    = (t["build_end"]  ? t["build_end"]      - t["build_start"]  : -1)
-            span["client"]   = (t["client_ready"] ? t["client_ready"] - t["client_start"] : -1)
-            span["shoot"]    = (t["shoot_end"]  ? t["shoot_end"]      - t["client_ready"] : -1)
-            span["teardown"] = (t["teardown_end"] ? t["teardown_end"] - t["shoot_end"]    : -1)
-            span["total"]    = (t["teardown_end"] ? t["teardown_end"] - t["t0"]           : -1)
+            d["env"]      = span("t0",           "env_end")
+            d["build"]    = span("build_start",  "build_end")
+            d["client"]   = span("client_start", "client_ready")
+            d["shoot"]    = span("client_ready", "shoot_end")
+            d["teardown"] = span("shoot_end",    "teardown_end")
+            d["total"]    = span("t0",           "teardown_end")
             print "分段耗时（秒）"
             for (i = 1; i <= n; i++) {
                 k = names[i]
-                if (span[k] < 0) printf "  %-12s  未测到\n", label[k]
-                else             printf "  %-12s  %6.1f\n", label[k], span[k] / 1000.0
+                if (d[k] < 0) printf "  %-12s  未测到\n", label[k]
+                else          printf "  %-12s  %6.1f\n", label[k], d[k]
             }
         }
-    ' "$VB_TIMING_FILE" | tee "${VB_TIMING_FILE%.tsv}.txt"
+    ' "$VB_TIMING_FILE" >"${VB_TIMING_FILE%.tsv}.txt"
+    cat "${VB_TIMING_FILE%.tsv}.txt"
 
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "${VB_TIMING_FILE%.tsv}.txt" ]; then
         {
