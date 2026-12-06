@@ -91,6 +91,8 @@ public class WorldBoxMod {
 
         // 自己的网络包：服务端把沙盘高度图切片发给客户端（RegisterPayloadHandlersEvent）
         modEventBus.addListener(WorldBoxNetwork::onRegisterPayloads);
+        // item 97：事件日志面板的清空包（单独一个 registrar，因为 far/** 这一轮不许碰）
+        modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.

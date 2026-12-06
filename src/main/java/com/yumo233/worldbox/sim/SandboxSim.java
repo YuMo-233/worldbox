@@ -72,6 +72,21 @@ public final class SandboxSim implements SimView, SimControl {
     /** 进 TENSION 时抽好的宣战延迟天数（确定性，抽一次就定死）。 */
     private final Map<Long, Integer> warDelay = new LinkedHashMap<>();
 
+    /**
+     * 事件日志（item 97）：最近 {@link EventLog#MAX_EVENTS} 条，同步给客户端看。
+     * 只在主线程写；别的线程先 {@link #snapshot()}。
+     */
+    private final EventLog events = new EventLog();
+
+    /** 外交台账（item 99）：同盟 + 停战冷却。 */
+    private final DiplomacyOffice diplomacy = new DiplomacyOffice();
+
+    /**
+     * 待结算的灭国：政体 id → {@code {凶手政体 id, x, z}}。
+     * 攻城发生在 {@link #updateArmies()} 的遍历里，不能当场删集合，攒到这里统一处理。
+     */
+    private final Map<Integer, int[]> pendingEliminations = new LinkedHashMap<>();
+
     /** 每座城上次分城是哪天，用来算冷却。 */
     private final Map<Integer, Long> lastExpandDay = new LinkedHashMap<>();
 
@@ -123,12 +138,6 @@ public final class SandboxSim implements SimView, SimControl {
      * 名牌要按玩家 UUID 拉皮肤，多人时各自有各自的国，不能只有 {@link #playerPolityId} 一个。
      */
     private final Map<String, Integer> playerPolities = new LinkedHashMap<>();
-
-    /**
-     * 外交：信箱、联盟、备战倒计时、停战冷却、附庸上缴账本。
-     * 本类只负责「每天调一次」和「存档带走」，规则全在 {@link DiplomacyOffice} 里。
-     */
-    private final DiplomacyOffice diplomacy = new DiplomacyOffice();
 
     /** 上一次自动推进的系统时刻（毫秒），只给界面倒计时用，不参与任何决策。 */
     private long lastAdvanceMillis = System.currentTimeMillis();
@@ -283,6 +292,31 @@ public final class SandboxSim implements SimView, SimControl {
         return nextPolityId;
     }
 
+    // ---------------------------------------------------------------- item 97/98 只读探针
+
+    /** 最近 {@code n} 条事件，按时间正序（最早的在最前）。 */
+    @Override
+    public List<SimEvent> recentEvents(int n) {
+        return events.recent(n);
+    }
+
+    /** 从开局到现在一共产生过多少条事件（含已被环形缓冲挤掉的）。 */
+    @Override
+    public long eventCount() {
+        return events.addedCount();
+    }
+
+    /** 这个王国所属同盟的等级，没入盟返回 0（界面显示「无」）。 */
+    @Override
+    public int allianceLevel(int polityId) {
+        return diplomacy.allianceLevel(polityId);
+    }
+
+    /** 外交台账（只读，测试与调试用）。 */
+    public DiplomacyOffice diplomacy() {
+        return diplomacy;
+    }
+
     // ---------------------------------------------------------------- SimControl
 
     @Override
@@ -304,6 +338,27 @@ public final class SandboxSim implements SimView, SimControl {
         expandRequested.add(cityId);
     }
 
+    /**
+     * 改城策。只换一个枚举，并立刻按新系数重算一次驻军（跟 tick 里同一个公式、同样扣掉在外行军的兵），
+     * 这样指令回话里报的兵数就是改完后的真值，不用等下一次每日结算。
+     *
+     * @throws IllegalArgumentException 城不存在 / 政策为 {@code null}
+     */
+    public void setCityPolicy(int cityId, CityPolicy policy) {
+        if (policy == null) {
+            throw new IllegalArgumentException("城策不能为空");
+        }
+        City city = requireCity(cityId);
+        city.policy = policy;
+        int outStrength = 0;
+        for (Army army : armies.values()) {
+            if (army.homeCityId == city.id) {
+                outStrength += army.strength;
+            }
+        }
+        city.troops = Math.max(0, SimRules.garrisonForPopulation(city.population, policy) - outStrength);
+    }
+
     @Override
     public void orderAttack(int cityId, int targetCityId) {
         City from = requireCity(cityId);
@@ -317,6 +372,11 @@ public final class SandboxSim implements SimView, SimControl {
         }
         if (countArmiesFrom(cityId) >= SimRules.MAX_ARMIES_PER_CITY) {
             throw new IllegalArgumentException("城 #" + cityId + " 已经有军队在外了");
+        }
+        if (isInTruce(from.polityId, target.polityId)) {
+            throw new IllegalArgumentException("王国 " + from.polityId + " 与 " + target.polityId
+                    + " 还在停战期（第 " + diplomacy.truceUntilDay(from.polityId, target.polityId)
+                    + " 天才结束），不能出兵");
         }
         if (from.troops < SimRules.ATTACK_MIN_STRENGTH) {
             throw new IllegalArgumentException("城 #" + cityId + " 驻军只有 " + from.troops
@@ -397,6 +457,9 @@ public final class SandboxSim implements SimView, SimControl {
         growthQueue.clear();
         battleQueue.clear();
         battleHistory.clear();
+        events.clear();
+        diplomacy.clear();
+        pendingEliminations.clear();
         battleTotal = 0;
         nextCityId = 1;
         nextArmyId = 1;
@@ -423,7 +486,9 @@ public final class SandboxSim implements SimView, SimControl {
             resetToEmpty();
             return;
         }
-        if (state.dataVersion != com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
+        // v2（外交第一批）存档照样能灌：城策字段缺了按 expand 补，见 CityRecord.policyId()。
+        if (state.dataVersion < 2
+                || state.dataVersion > com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
             throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
                     + com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION + "）");
         }
@@ -454,6 +519,8 @@ public final class SandboxSim implements SimView, SimControl {
             city.troops = Math.max(0, record.troops());
             city.tier = clamp(record.tier(), 1, 4);
             city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
+            // v2 老档没有政策字段（policyId() 回 expand），读不出来也按默认档补，不报错。
+            city.policy = CityPolicy.fromIdOrDefault(record.policyId());
             cities.put(city.id, city);
             Polity owner = polities.get(city.polityId);
             if (owner != null) {
@@ -548,7 +615,8 @@ public final class SandboxSim implements SimView, SimControl {
         for (City city : cities.values()) {
             cityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
-                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay));
+                    city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
+                    CityPolicy.orDefault(city.policy).id()));
         }
         List<com.yumo233.worldbox.net.SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
         for (Army army : armies.values()) {
@@ -637,14 +705,6 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /**
-     * 外交层（信箱 / 联盟 / 备战倒计时 / 停战冷却 / 附庸）。契约 §「SimControl」没有这一项，
-     * 是外交第一批加的口子，见 REPORT。
-     */
-    public DiplomacyOffice diplomacy() {
-        return diplomacy;
-    }
-
-    /**
      * 直接改两国关系（调试指令 / 测试 / M3 的玩家外交都走它）。写入是对称的：
      * {@code setStance(a,b,WAR)} 之后 {@code stance(b,a)} 也是 WAR。
      *
@@ -664,6 +724,7 @@ public final class SandboxSim implements SimView, SimControl {
             throw new IllegalArgumentException("王国 #" + polityA + " 或 #" + polityB + " 不存在");
         }
         long key = SimRules.stanceKey(polityA, polityB);
+        Stance before = stances.getOrDefault(key, Stance.PEACE);
         if (stance == Stance.PEACE) {
             // PEACE 是默认值，直接删掉省内存
             stances.remove(key);
@@ -671,6 +732,19 @@ public final class SandboxSim implements SimView, SimControl {
             warDelay.remove(key);
         } else {
             stances.put(key, stance);
+        }
+        // item 97：关系变化留一条事件（只有「真的变了」才记，反复设同一个值不会刷屏）
+        if (stance == Stance.WAR && before != Stance.WAR) {
+            emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+        } else if (before == Stance.WAR && stance != Stance.WAR) {
+            emit(SimEventKind.WAR_ENDED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
+        }
+        if (stance == Stance.ALLIANCE) {
+            diplomacy.formAlliance(polityA, polityB, day, polityName(polityA), 0);
+            emit(SimEventKind.ALLIANCE_FORMED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_ALLIANCE_FORMED, polityName(polityA), polityName(polityB));
         }
     }
 
@@ -726,6 +800,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 军队每天走几格（格/天），默认 {@link SimRules#MARCH_SPEED_DEFAULT}。 */
+    @Override
     public int marchSpeed() {
         return marchSpeed;
     }
@@ -861,6 +936,9 @@ public final class SandboxSim implements SimView, SimControl {
         day++;
         lastAdvanceMillis = System.currentTimeMillis();
 
+        // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
+        updateTruces();
+
         // ① 城市日常结算
         for (City city : cities.values()) {
             updateCityDaily(city);
@@ -872,12 +950,15 @@ public final class SandboxSim implements SimView, SimControl {
             outStrength.merge(army.homeCityId, army.strength, Integer::sum);
         }
         for (City city : cities.values()) {
-            int garrison = SimRules.garrisonForPopulation(city.population);
+            int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
             city.troops = Math.max(0, garrison - outStrength.getOrDefault(city.id, 0));
         }
 
         // ③ 军队行军 / 战斗
         updateArmies();
+
+        // ③b 灭国结算（item 99）：战斗里只登记，出了遍历再删集合，避免 ConcurrentModificationException
+        flushEliminations();
 
         // ④ 自动分城
         updateExpansion();
@@ -921,7 +1002,9 @@ public final class SandboxSim implements SimView, SimControl {
             perCapita *= 1.0d + SimRules.TECH_FOOD_BONUS;
         }
         int produced = (int) Math.floor(city.population * perCapita);
-        int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA);
+        // 城策只在这里乘一个系数；扩张档系数 1.0，乘 1.0 在 IEEE 下逐位不变。
+        int consumed = (int) Math.floor(city.population * SimRules.FOOD_CONSUMPTION_PER_CAPITA
+                * SimRules.foodConsumptionMultiplier(city.policy));
         // 用 long 累加：旧存档的 food 可能已接近 int 上限，直接 += 会溢出成负数触发假饥荒。
         long foodAfter = (long) city.food + produced - consumed;
         city.food = (int) Math.max(Integer.MIN_VALUE, Math.min(foodAfter, Integer.MAX_VALUE));
@@ -938,7 +1021,8 @@ public final class SandboxSim implements SimView, SimControl {
                 gain = 0;
             } else {
                 gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
-                        * city.happiness / 100.0d * room);
+                        * city.happiness / 100.0d * room
+                        * SimRules.growthMultiplier(city.policy));
             }
             city.population += Math.max(0, gain);
         } else {
@@ -952,6 +1036,9 @@ public final class SandboxSim implements SimView, SimControl {
             int back = Math.max(1, (int) Math.ceil(over * SimRules.OVERCAPACITY_SHRINK));
             city.population = Math.max(1, city.population - back);
         }
+
+        // --- 人口里程碑（item 97）：100 / 500 / 1000，只报「往上跨过」的那一次
+        notePopulationMilestones(city, popBefore);
 
         // --- 粮库上限：最多存这么多天的口粮（population 用更新后的当日值；food 仍可为负）
         long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
@@ -1077,7 +1164,8 @@ public final class SandboxSim implements SimView, SimControl {
         // 顺序固定：先 jitter、再乘联盟加成；NONE 时两个乘数都是 1.0，等价于旧公式
         double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
-                * defendJitter * defenderBonuses.defenseMultiplier();
+                * defendJitter * defenderBonuses.defenseMultiplier()
+                * SimRules.defenseMultiplier(target.policy);
 
         int attackerLosses;
         int defenderLosses;
@@ -1116,6 +1204,9 @@ public final class SandboxSim implements SimView, SimControl {
         boolean captured = target.troops <= 0 && army.strength > 0;
         if (captured) {
             captureCity(target, army);
+            emit(SimEventKind.CITY_CAPTURED, attackerPolity, defenderPolity, target.x, target.z,
+                    SimEvent.KEY_CITY_CAPTURED,
+                    target.name, polityName(attackerPolity), polityName(defenderPolity));
         }
         Battle battle = new Battle(attackerPolity, defenderPolity, target.x, target.z,
                 attackerLosses, defenderLosses, captured);
@@ -1126,6 +1217,9 @@ public final class SandboxSim implements SimView, SimControl {
             battleHistory.remove(0);
         }
         battleHistory.add(battle);
+
+        // item 99：一场攻城打完，无论占没占下，两国都进 10 天停战（TRUCE）
+        startTruceBetween(attackerPolity, defenderPolity);
     }
 
     /**
@@ -1150,6 +1244,10 @@ public final class SandboxSim implements SimView, SimControl {
             if (oldOwner.capitalCityId == city.id) {
                 oldOwner.capitalCityId = oldOwner.cityIds.isEmpty()
                         ? 0 : oldOwner.cityIds.iterator().next();
+            }
+            // item 99：最后一个城也没了 → 登记灭国，出了战斗遍历再统一收拾
+            if (oldOwner.cityIds.isEmpty()) {
+                pendingEliminations.put(oldPolity, new int[]{newPolity, city.x, city.z});
             }
         }
 
@@ -1176,6 +1274,11 @@ public final class SandboxSim implements SimView, SimControl {
         // 快照一份 id 列表：分城会往 cities 里加东西，不能边遍历边加
         List<City> candidates = new ArrayList<>(cities.values());
         for (City city : candidates) {
+            // 守城档永不自动分城；顺手把之前排进来的分城令也撤掉，免得以后改成扩张时突然补一次旧账。
+            if (!SimRules.allowsAutoExpand(city.policy)) {
+                expandRequested.remove(city.id);
+                continue;
+            }
             if (cities.size() >= cap) {
                 return;
             }
@@ -1195,7 +1298,7 @@ public final class SandboxSim implements SimView, SimControl {
                 continue;
             }
             Long last = lastExpandDay.get(city.id);
-            if (last != null && day - last < SimRules.EXPAND_COOLDOWN_DAYS) {
+            if (last != null && day - last < SimRules.expandCooldownDays(city.policy)) {
                 continue;
             }
             int[] site = findExpansionSite(city);
@@ -1299,10 +1402,13 @@ public final class SandboxSim implements SimView, SimControl {
                     continue;
                 }
                 if (cur == Stance.TENSION) {
+                    if (diplomacy.inTruce(a.id, b.id, day)) {
+                        continue; // item 99：停战期不能推进到宣战
+                    }
                     Long since = tensionSince.get(key);
                     int delay = warDelay.getOrDefault(key, SimRules.AI_WAR_DELAY_MIN);
                     if (since != null && day - since >= delay) {
-                        stances.put(key, Stance.WAR);
+                        enterWar(a.id, b.id);
                         tensionSince.remove(key);
                         warDelay.remove(key);
                         // 宣战当天不动手：两边都得先集结，出兵冷却从宣战日重新算
@@ -1311,7 +1417,10 @@ public final class SandboxSim implements SimView, SimControl {
                     }
                     continue;
                 }
-                // PEACE / TRUCE：看要不要紧张
+                // PEACE / TRUCE：看要不要紧张（item 99：停战期不能发起）
+                if (diplomacy.inTruce(a.id, b.id, day)) {
+                    continue;
+                }
                 if (a.cityIds.isEmpty() || b.cityIds.isEmpty()) {
                     continue;
                 }
@@ -1381,6 +1490,9 @@ public final class SandboxSim implements SimView, SimControl {
                 City c = cities.get(id);
                 if (c == null || c.troops < SimRules.ATTACK_MIN_STRENGTH) {
                     continue;
+                }
+                if (!SimRules.allowsAutoAttack(c.policy)) {
+                    continue; // 守城档：AI 不从这座城自动出兵（玩家显式下令仍可）
                 }
                 if (countArmiesFrom(c.id) >= SimRules.MAX_ARMIES_PER_CITY) {
                     continue;
@@ -1514,8 +1626,227 @@ public final class SandboxSim implements SimView, SimControl {
         if (polity.capitalCityId == 0) {
             polity.capitalCityId = id;
         }
+        // item 97：建城（含自动分城）都在这儿记账，事件顺序 = 建城顺序
+        emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,
+                cityName, polity.name);
         return id;
     }
+
+    // ---------------------------------------------------------------- item 97/98/99 对外 API
+
+    /**
+     * 让两个王国结盟（item 97）：写进 {@link DiplomacyOffice}、留一条 {@code ALLIANCE_FORMED}。
+     * 重复调用只是复用已有同盟，不重复记事件。
+     *
+     * @return 同盟 id
+     * @throws IllegalArgumentException 王国不存在或自己跟自己结盟
+     */
+    public int formAlliance(int polityA, int polityB) {
+        if (!polities.containsKey(polityA) || !polities.containsKey(polityB)) {
+            throw new IllegalArgumentException("王国 #" + polityA + " 或 #" + polityB + " 不存在");
+        }
+        if (polityA == polityB) {
+            throw new IllegalArgumentException("自己跟自己不用结盟：" + polityA);
+        }
+        Alliance alliance = diplomacy.formAlliance(polityA, polityB, day,
+                polityName(polityA), polities.get(polityA) == null ? 0 : polities.get(polityA).colorArgb);
+        emit(SimEventKind.ALLIANCE_FORMED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_ALLIANCE_FORMED, polityName(polityA), polityName(polityB));
+        return alliance.id;
+    }
+
+    /**
+     * 同盟升一级，满级（{@link DiplomacyOffice#MAX_ALLIANCE_LEVEL}）或没入盟返回 {@code false}。
+     * 升成功记一条 {@code ALLIANCE_LEVEL_UP}。
+     */
+    public boolean raiseAllianceLevel(int polityId) {
+        if (!diplomacy.raiseAllianceLevel(polityId)) {
+            return false;
+        }
+        emit(SimEventKind.ALLIANCE_LEVEL_UP, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_ALLIANCE_LEVEL_UP, polityName(polityId), diplomacy.allianceLevel(polityId));
+        return true;
+    }
+
+    /**
+     * 这一对王国现在还能不能开战（item 99）：停战期、已经是战争、同盟、附庸都算不能。
+     * AI 外交与指令层都走它，规则只有这一份。
+     */
+    public boolean canDeclareWar(int polityA, int polityB) {
+        if (polityA == polityB) {
+            return false;
+        }
+        if (!polities.containsKey(polityA) || !polities.containsKey(polityB)) {
+            return false;
+        }
+        Stance current = stance(polityA, polityB);
+        if (current == Stance.WAR || current == Stance.ALLIANCE || current == Stance.VASSAL) {
+            return false;
+        }
+        return !diplomacy.inTruce(polityA, polityB, day);
+    }
+
+    /**
+     * 按正规流程宣战：停战期直接拒绝。
+     *
+     * @return 宣战成功返回 {@code true}，被停战挡下返回 {@code false}
+     */
+    public boolean declareWar(int polityA, int polityB) {
+        if (!canDeclareWar(polityA, polityB)) {
+            return false;
+        }
+        enterWar(polityA, polityB);
+        return true;
+    }
+
+    /** 这对王国现在是不是在停战期（item 99）。 */
+    public boolean isInTruce(int polityA, int polityB) {
+        return diplomacy.inTruce(polityA, polityB, day);
+    }
+
+    /** 停战还有几天到期（0 = 没停战）。 */
+    public int truceDaysLeft(int polityA, int polityB) {
+        long until = diplomacy.truceUntilDay(polityA, polityB);
+        return until <= 0L ? 0 : (int) Math.max(0L, until - day);
+    }
+
+    // ---------------------------------------------------------------- item 97/99 内部
+
+    /** 进入 WAR 并记一条 {@code WAR_DECLARED}（重复调用不重复记）。 */
+    private void enterWar(int polityA, int polityB) {
+        long key = SimRules.stanceKey(polityA, polityB);
+        if (stances.getOrDefault(key, Stance.PEACE) == Stance.WAR) {
+            return;
+        }
+        stances.put(key, Stance.WAR);
+        emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+    }
+
+    /**
+     * 一场攻城结束：两国进 {@link DiplomacyOffice#PEACE_COOLDOWN_DAYS} 天停战。
+     * 原本在打仗的，同时记一条 {@code WAR_ENDED}。
+     */
+    private void startTruceBetween(int polityA, int polityB) {
+        if (polityA == polityB || polityA <= 0 || polityB <= 0) {
+            return;
+        }
+        long key = SimRules.stanceKey(polityA, polityB);
+        Stance before = stances.getOrDefault(key, Stance.PEACE);
+        diplomacy.startTruce(polityA, polityB, day);
+        stances.put(key, Stance.TRUCE);
+        tensionSince.remove(key);
+        warDelay.remove(key);
+        if (before == Stance.WAR) {
+            emit(SimEventKind.WAR_ENDED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                    SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
+        }
+    }
+
+    /** 停战到期回 PEACE（关系表里还是 TRUCE 的那些）。 */
+    private void updateTruces() {
+        for (long key : diplomacy.takeExpiredTruces(day)) {
+            if (stances.getOrDefault(key, Stance.PEACE) == Stance.TRUCE) {
+                stances.remove(key);
+            }
+        }
+    }
+
+    /**
+     * 灭国结算（item 99）：把王国连同它的军队、关系、同盟位置、玩家绑定一起清掉，
+     * 再记一条 {@code POLITY_DESTROYED}。id 计数器不回退（{@link #nextPolityId} 只增不减）。
+     *
+     * <p>只处理「一个城都不剩」的王国；在 {@link #updateArmies()} 之后调用，
+     * 因为攻城是在那个遍历里发生的，当场删集合会炸。</p>
+     */
+    private void flushEliminations() {
+        if (pendingEliminations.isEmpty()) {
+            return;
+        }
+        List<Integer> ids = new ArrayList<>(pendingEliminations.keySet());
+        List<int[]> doomed = new ArrayList<>(pendingEliminations.values());
+        pendingEliminations.clear();
+        for (int i = 0; i < ids.size(); i++) {
+            int id = ids.get(i);
+            int killerId = doomed.get(i)[0];
+            int x = doomed.get(i)[1];
+            int z = doomed.get(i)[2];
+            Polity polity = polities.get(id);
+            if (polity == null || !polity.cityIds.isEmpty()) {
+                continue; // 不存在 / 还有城：不动
+            }
+            // 1) 它的军队全部解散
+            List<Integer> goneArmies = null;
+            for (Army army : armies.values()) {
+                if (army.polityId == id) {
+                    if (goneArmies == null) {
+                        goneArmies = new ArrayList<>();
+                    }
+                    goneArmies.add(army.id);
+                }
+            }
+            if (goneArmies != null) {
+                for (int armyId : goneArmies) {
+                    armies.remove(armyId);
+                }
+            }
+            // 2) 关系表：跟它有关的条目全清，还在打仗的补一条 WAR_ENDED
+            for (long key : new ArrayList<>(stances.keySet())) {
+                int low = DiplomacyOffice.lowIdOf(key);
+                int high = DiplomacyOffice.highIdOf(key);
+                if (low != id && high != id) {
+                    continue;
+                }
+                int other = low == id ? high : low;
+                if (stances.get(key) == Stance.WAR) {
+                    emit(SimEventKind.WAR_ENDED, other, id, SimEvent.NO_POS, SimEvent.NO_POS,
+                            SimEvent.KEY_WAR_ENDED, polityName(other), polity.name);
+                }
+                stances.remove(key);
+                tensionSince.remove(key);
+                warDelay.remove(key);
+            }
+            // 3) 外交台账：停战记录 + 所有同盟里的位置
+            diplomacy.clearTrucesFor(id);
+            diplomacy.removePolity(id);
+            // 4) 玩家绑定与冷却
+            playerPolities.values().removeIf(bound -> bound == id);
+            if (playerPolityId == id) {
+                playerPolityId = 0;
+            }
+            lastAttackDay.remove(id);
+            polities.remove(id);
+            // 5) 公告（id 计数器不回退，下一个王国照样往后发号）
+            emit(SimEventKind.POLITY_DESTROYED, id, killerId, x, z,
+                    SimEvent.KEY_POLITY_DESTROYED, polity.name,
+                    killerId > 0 ? polityName(killerId) : "不明军队");
+        }
+    }
+
+    /** 人口跨过 100 / 500 / 1000 时记一条里程碑（只记往上跨的那一次）。 */
+    private void notePopulationMilestones(City city, int populationBefore) {
+        for (int milestone : POPULATION_MILESTONES) {
+            if (populationBefore < milestone && city.population >= milestone) {
+                emit(SimEventKind.POPULATION_MILESTONE, city.polityId, 0, city.x, city.z,
+                        SimEvent.KEY_POPULATION_MILESTONE, city.name, milestone);
+            }
+        }
+    }
+
+    /** 记一条事件。只有主线程会调（{@link #tick()} 与指令）。 */
+    private void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z,
+                      String messageKey, Object... params) {
+        events.add(new SimEvent(day, kind, polityId, otherPolityId, x, z, messageKey, params));
+    }
+
+    /** 王国名，找不到给个能认出来的占位。 */
+    private String polityName(int polityId) {
+        Polity polity = polities.get(polityId);
+        return polity == null ? "王国#" + polityId : polity.name;
+    }
+
+    /** 人口里程碑档位（item 97）。 */
+    private static final int[] POPULATION_MILESTONES = {100, 500, 1000};
 
     /** 新城的初始幸福度。取中间值，粮足每天 +1，约 50 天满。 */
     private static final int HAPPINESS_START = 50;
@@ -1556,11 +1887,20 @@ public final class SandboxSim implements SimView, SimControl {
         private final Map<Long, Stance> stances = new LinkedHashMap<>();
         private final long nextTickInMillis;
         private final int settleMinDistance;
+        /** 最近事件（正序，最多 {@link EventLog#MAX_EVENTS} 条）。 */
+        private final List<SimEvent> events;
+        /** 历史事件总条数，网络层拿它算每条事件的序号。 */
+        private final long eventsAdded;
+        /** 王国 id → 同盟等级（0 = 没入盟）。 */
+        private final Map<Integer, Integer> allianceLevels = new LinkedHashMap<>();
+        /** 军队每天走几格。 */
+        private final int marchSpeed;
 
         Snap(SandboxSim sim) {
             this.day = sim.day;
             this.size = sim.size;
             this.speed = sim.speed;
+            this.marchSpeed = sim.marchSpeed;
             this.nextTickInMillis = sim.nextTickInMillis();
             this.settleMinDistance = sim.settleMinDistance;
             for (Map.Entry<Integer, City> e : sim.cities.entrySet()) {
@@ -1571,8 +1911,11 @@ public final class SandboxSim implements SimView, SimControl {
             }
             for (Map.Entry<Integer, Polity> e : sim.polities.entrySet()) {
                 this.polities.put(e.getKey(), new Polity(e.getValue()));
+                this.allianceLevels.put(e.getKey(), sim.diplomacy.allianceLevel(e.getKey()));
             }
             this.stances.putAll(sim.stances);
+            this.events = sim.events.recent(EventLog.MAX_EVENTS);
+            this.eventsAdded = sim.events.addedCount();
         }
 
         @Override
@@ -1643,6 +1986,31 @@ public final class SandboxSim implements SimView, SimControl {
         @Override
         public SimView snapshot() {
             return this; // 已经是一份独立拷贝了
+        }
+
+        @Override
+        public List<SimEvent> recentEvents(int n) {
+            if (n <= 0 || events.isEmpty()) {
+                return List.of();
+            }
+            int from = Math.max(0, events.size() - n);
+            return List.copyOf(events.subList(from, events.size()));
+        }
+
+        @Override
+        public long eventCount() {
+            return eventsAdded;
+        }
+
+        @Override
+        public int allianceLevel(int polityId) {
+            Integer level = allianceLevels.get(polityId);
+            return level == null ? 0 : level;
+        }
+
+        @Override
+        public int marchSpeed() {
+            return marchSpeed;
         }
 
         /** 快照自己的新城间距，测试与调试面板用。 */

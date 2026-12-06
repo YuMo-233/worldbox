@@ -138,6 +138,125 @@ public final class DiplomacyOffice {
         return null;
     }
 
+    /** 联盟等级上限（跟 {@link SimRules#ALLIANCE_MAX_LEVEL} 一致，方便外部引用）。 */
+    public static final int MAX_ALLIANCE_LEVEL = SimRules.ALLIANCE_MAX_LEVEL;
+
+    /** {@code polityId} 所在联盟的等级，不在联盟返回 0。 */
+    public int allianceLevel(int polityId) {
+        Alliance alliance = allianceOf(polityId);
+        return alliance == null ? 0 : alliance.level;
+    }
+
+    /**
+     * 让两个王国结盟（item 97）：已有共同联盟就复用，没有就新建一个。
+     * 不写 stance —— 调用方 {@code SandboxSim.setStance(ALLIANCE)} 负责。
+     *
+     * @return 同盟
+     */
+    public Alliance formAlliance(int polityA, int polityB, long day, String name, int colorArgb) {
+        Alliance alliance = allianceOf(polityA);
+        if (alliance == null) {
+            alliance = allianceOf(polityB);
+        }
+        if (alliance == null) {
+            alliance = new Alliance(nextAllianceId++, name == null ? "联盟" : name, colorArgb, day);
+            alliances.put(alliance.id, alliance);
+        }
+        alliance.memberPolityIds.add(polityA);
+        alliance.memberPolityIds.add(polityB);
+        return alliance;
+    }
+
+    /**
+     * 把 {@code polityId} 所在联盟升一级，满级或不在联盟返回 {@code false}。
+     * 只给调试 / 事件演示用；正常升级由 {@link #tickAlliances} 按存在天数推。
+     */
+    public boolean raiseAllianceLevel(int polityId) {
+        Alliance alliance = allianceOf(polityId);
+        if (alliance == null || alliance.level >= MAX_ALLIANCE_LEVEL) {
+            return false;
+        }
+        alliance.level++;
+        return true;
+    }
+
+    /**
+     * 一场攻城结束后的停战（item 99）：记 {@link SimRules#PEACE_COOLDOWN_DAYS} 天冷却，
+     * 期间 {@link #declareWar} 会被拦。stance 由 {@code SandboxSim} 置成 {@link Stance#TRUCE}。
+     */
+    public void startTruce(int polityA, int polityB, long day) {
+        peaceCooldownUntil.put(SimRules.stanceKey(polityA, polityB),
+                day + SimRules.PEACE_COOLDOWN_DAYS);
+    }
+
+    /** 这一对王国现在是不是在停战 / 冷却期（{@code day <= 结束日} 都算）。 */
+    public boolean inTruce(int polityA, int polityB, long day) {
+        Long until = peaceCooldownUntil.get(SimRules.stanceKey(polityA, polityB));
+        return until != null && day <= until;
+    }
+
+    /** 停战结束日（含当天），没有返回 -1。 */
+    public long truceUntilDay(int polityA, int polityB) {
+        Long until = peaceCooldownUntil.get(SimRules.stanceKey(polityA, polityB));
+        return until == null ? -1L : until;
+    }
+
+    /**
+     * 清掉今天已经过期的停战冷却，返回被清的 key（逗号分隔的高低 id 打包）。
+     * {@code SandboxSim} 拿它把还在 TRUCE 的关系改回 PEACE。
+     */
+    public List<Long> takeExpiredTruces(long day) {
+        List<Long> expired = new ArrayList<>();
+        for (Map.Entry<Long, Long> entry : peaceCooldownUntil.entrySet()) {
+            if (entry.getValue() < day) {
+                expired.add(entry.getKey());
+            }
+        }
+        for (Long key : expired) {
+            peaceCooldownUntil.remove(key);
+        }
+        return expired;
+    }
+
+    /** 灭国时清掉跟它有关的停战记录。 */
+    public void clearTrucesFor(int polityId) {
+        for (Long key : new ArrayList<>(peaceCooldownUntil.keySet())) {
+            if (lowIdOf(key) == polityId || highIdOf(key) == polityId) {
+                peaceCooldownUntil.remove(key);
+            }
+        }
+        for (Long key : new ArrayList<>(warStartDay.keySet())) {
+            if (lowIdOf(key) == polityId || highIdOf(key) == polityId) {
+                warStartDay.remove(key);
+            }
+        }
+    }
+
+    /**
+     * 灭国后的外交台账清理：从所有联盟的成员表里摘掉它，联盟不足两人就解散；
+     * 附庸记录、停战记录一并清。不留悬挂引用。
+     */
+    public void removePolity(int polityId) {
+        for (Alliance alliance : new ArrayList<>(alliances.values())) {
+            alliance.memberPolityIds.remove(polityId);
+            if (alliance.memberPolityIds.size() < 2) {
+                alliances.remove(alliance.id);
+            }
+        }
+        lastTributeDay.remove(polityId);
+        clearTrucesFor(polityId);
+    }
+
+    /** stanceKey 里的低 id。 */
+    public static int lowIdOf(long stanceKey) {
+        return (int) (stanceKey >>> 32);
+    }
+
+    /** stanceKey 里的高 id。 */
+    public static int highIdOf(long stanceKey) {
+        return (int) stanceKey;
+    }
+
     /** {@code polityId} 的附庸们（按 id 升序）。 */
     public List<Polity> vassalsOf(SandboxSim sim, int overlordPolityId) {
         List<Polity> out = new ArrayList<>();

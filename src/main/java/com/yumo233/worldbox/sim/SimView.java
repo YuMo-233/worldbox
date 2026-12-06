@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.sim;
 
 import java.util.Collection;
+import java.util.List;
 
 /**
  * 模拟核心的只读视图。契约 §「SimView」定稿。
@@ -77,5 +78,28 @@ public interface SimView {
     /** 下一个可用的王国 id。 */
     default int nextPolityId() {
         return 0;
+    }
+
+    /**
+     * 最近 {@code n} 条事件（item 97），按时间正序。默认实现返回空表；
+     * 快照只拷最近一段（{@link EventLog#MAX_EVENTS}），别的实现不用跟着改。
+     */
+    default List<SimEvent> recentEvents(int n) {
+        return List.of();
+    }
+
+    /** 从开局到现在一共产生过多少条事件（含已被环形缓冲挤掉的）。 */
+    default long eventCount() {
+        return 0L;
+    }
+
+    /** 这个王国所属同盟的等级，没入盟返回 0（界面显示「无」）。 */
+    default int allianceLevel(int polityId) {
+        return 0;
+    }
+
+    /** 军队每天走几格（信息面板显示「每步行进格数」用）。 */
+    default int marchSpeed() {
+        return SimRules.MARCH_SPEED_DEFAULT;
     }
 }
