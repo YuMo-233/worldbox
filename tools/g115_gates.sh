@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # G115-4~8 实机门禁总驱动。客户端已经在世界里时用，一次跑一个门禁。
 #
+#   tools/g115_gates.sh diag  <实例>                                  # 只打诊断行 + 当前界面
 #   tools/g115_gates.sh idle  <实例>                                  # G115-7：静止连拍 3 张
 #   tools/g115_gates.sh phase <实例> <near|overview>                   # G115-6：视角段切换连拍 5 张
-#   tools/g115_gates.sh dim   <实例> <enter|leave> [帧数=6] [间隔ms=90] # G115-4/5：连拍 + 收尾帧
+#   tools/g115_gates.sh dim   <实例> <enter|leave> [帧数=6] [间隔ms=120] # G115-4/5：连拍 + 收尾帧
 #   tools/g115_gates.sh cycles <实例> [轮数=20]                        # G115-8：反复进出
 #
 # 截图目录默认 docs/debug_shots/fade/，可用 OUTDIR 覆盖；日志默认 run/logs/latest.log，可用 LOGFILE 覆盖。
@@ -27,15 +28,23 @@ now_ms() { date +%s%3N 2>/dev/null || echo "$(($(date +%s) * 1000))"; }
 
 LAST_TOOK=0
 shot() {
-    local path="$1" label="$2" t0 t1
+    local path="$1" label="$2" t0 t1 size
+    rm -f "$path"
     t0=$(now_ms)
     "$MCADB" -s "$INST" shot -o "$path" > /dev/null 2>&1
     t1=$(now_ms)
     LAST_TOOK=$((t1 - t0))
-    echo "$label t=$t1 took=${LAST_TOOK}ms file=$path"
+    size=$(stat -c %s "$path" 2>/dev/null || echo 0)
+    echo "$label t=$t1 took=${LAST_TOOK}ms bytes=$size file=$path"
 }
 
 send() { "$MCADB" -s "$INST" command "$1" > /dev/null 2>&1; }
+
+# 发指令并把返回原文打出来（诊断行靠它取证）
+send_out() {
+    echo "--- $1"
+    "$MCADB" -s "$INST" command "$1" 2>&1 | tr -d '\r' | tail -4
+}
 
 # 等日志里出现第 n 行之后的 "fade start"，最多等 $2 毫秒
 wait_fade_start() {
@@ -57,6 +66,12 @@ wait_fade_start() {
 }
 
 case "$MODE" in
+diag)
+    # 只打诊断行（/worldbox view fade）与当前界面，用来记录「过渡结束时状态回到 IDLE」
+    send_out "/worldbox view fade"
+    echo "--- /api/screen/ui"
+    "$MCADB" -s "$INST" ui 2>&1 | tr -d '\r' | head -20
+    ;;
 idle)
     # G115-7：什么都不按，连拍 3 张
     for i in 1 2 3; do
@@ -122,6 +137,7 @@ dim)
     ;;
 cycles)
     ROUNDS="${3:-20}"
+    BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
     i=1
     while [ "$i" -le "$ROUNDS" ]; do
         send "/worldbox enter"
@@ -131,7 +147,16 @@ cycles)
         echo "cycle $i/$ROUNDS done at $(date +%H:%M:%S)"
         i=$((i + 1))
     done
-    send "/worldbox view fade"
+    sleep 1.0
+    send_out "/worldbox view fade"
+    # 贴图建/废配对（只统计本轮新增的日志行）
+    echo "--- 本轮 fade 日志计数"
+    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
+        | grep -o "fade 贴图创建\|fade start reason=dimension\|fade start reason=view\|fade end reason=[^ ]*" \
+        | sort | uniq -c
+    echo "--- 本轮 GL 报错（应为空）"
+    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
+        | grep -i "GL_INVALID\|OpenGL error\|fade 抓帧抛异常\|fade 贴图释放失败" || echo "（无）"
     ;;
 *)
     echo "未知模式: $MODE" >&2
