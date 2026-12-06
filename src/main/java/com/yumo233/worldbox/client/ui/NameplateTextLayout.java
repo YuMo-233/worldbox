@@ -175,11 +175,12 @@ public final class NameplateTextLayout {
         int crownY = top + px(CROWN_Y, u);
 
         return new Layout(left, top, width, height, scale, nameScale, rowScale, nameFontDev, rowFontDev,
-                nameX, nameY, nameMaxFontPx,
-                popIconX, popIconY, popIconSize, popX, popY,
-                row2IconX, row2IconY, row2IconSize,
-                troopsX, row2Y, targetIconX, targetX, targetMaxFontPx,
-                crownX, crownY, crownSize, mosaicLeft, drawTarget);
+                snap(nameX, scale), snap(nameY, scale), nameMaxFontPx,
+                snap(popIconX, scale), snap(popIconY, scale), popIconSize, snap(popX, scale), snap(popY, scale),
+                snap(row2IconX, scale), snap(row2IconY, scale), row2IconSize,
+                snap(troopsX, scale), snap(row2Y, scale), snap(targetIconX, scale), snap(targetX, scale),
+                targetMaxFontPx,
+                snap(crownX, scale), snap(crownY, scale), crownSize, mosaicLeft, drawTarget);
     }
 
     /**
@@ -199,6 +200,17 @@ public final class NameplateTextLayout {
     /** 牌面像素 → 设备像素，四舍五入（不想让字形、图标边界落在半像素上）。 */
     public static int px(float platePixels, double devicePerPlatePixel) {
         return (int) Math.round(platePixels * devicePerPlatePixel);
+    }
+
+    /**
+     * 把设备像素坐标对齐到 GUI 像素整数倍。
+     *
+     * <p>pose 的单位是 GUI 像素，只有落在这个网格上，字形的每条边才落在整数设备像素上；
+     * 差半个设备像素时最近邻过滤会把同一笔的竖线画成 2/3 像素混着，正是 G240 要消灭的东西。</p>
+     */
+    public static int snap(int devicePixel, int guiScale) {
+        int scale = Math.max(1, guiScale);
+        return Math.round(devicePixel / (float) scale) * scale;
     }
 
     /** 图标边长：牌面像素 → 设备像素，至少 6 个设备像素。 */
