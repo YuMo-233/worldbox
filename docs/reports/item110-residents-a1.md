@@ -47,7 +47,7 @@
 
 - `CONTEXT.md` 新增词条 **名册**（人口是名册的长度；_Avoid_: 人口表、列表）。
 - `docs/adr/0002-one-world-two-look.md`：「个体全无」→「无模拟个体；可有表现层纸片」（只改这一句）。
-- `docs/adr/0008-population-capacity.md`：开头加注记「人口自 ADR 0018 起是名册长度，本节公式不变」。
+- `docs/adr/0019-population-capacity.md`：开头加注记「人口自 ADR 0018 起是名册长度，本节公式不变」。
 
 ### 没动的
 
