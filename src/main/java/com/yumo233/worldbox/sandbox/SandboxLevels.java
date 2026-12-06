@@ -74,6 +74,14 @@ public final class SandboxLevels {
     private static Field storageSourceField;
     private static boolean storageSourceProbed;
 
+    /**
+     * 关旧层最多等多久（毫秒）；超时就认定这条关层卡死了，记一笔继续重建。
+     *
+     * <p>可用 {@code -Dworldbox.sandbox.closeTimeoutMs=...} 调。正常关一局是毫秒级的，
+     * 5 秒已经宽松到不会误伤；同时 3 次重建全卡死也只有 15 秒，压得住门禁「512 档 2 分钟内」。</p>
+     */
+    private static final long CLOSE_BUDGET_MS = Long.getLong("worldbox.sandbox.closeTimeoutMs", 5_000L);
+
     private SandboxLevels() {
     }
 
@@ -144,11 +152,7 @@ public final class SandboxLevels {
             SandboxChunkManager.onLevelReplaced();
             int discarded = discard(old);
             LOGGER.info("[worldbox] 拆沙盘：{} 个区块按丢弃处理（不落盘）", discarded);
-            try {
-                old.close();
-            } catch (Throwable t) {
-                LOGGER.warn("[worldbox] 关闭旧沙盘层时出错（继续重建）", t);
-            }
+            closeQuietly(old);
             // 数据包声明的那条老路径（world/dimensions/worldbox/sandbox）也一并弃用：
             // 以后沙盘都住 worldbox-sandbox/round-N，留着老目录只会让下次启动读到过期地形。
             LevelStorageSource.LevelStorageAccess shared = sharedAccess(server);
@@ -267,6 +271,101 @@ public final class SandboxLevels {
             }
         }
         return cleared;
+    }
+
+    /**
+     * 在带超时的支线线程上关旧层；卡住了就记一笔、打线程栈，然后返回 false 让调用方继续重建。
+     *
+     * <p>为什么不能直接在主线程 {@code old.close()}：关层的最后一步必然走到
+     * {@code PersistentEntitySectionManager.saveAll() → EntityStorage.flush() →
+     * SimpleRegionStorage.synchronize() → C2ME 的 C2MEStorageThread.flush0() →
+     * RegionFileStorage.flush() → RegionFile.flush() → FileChannel.force(true)}。
+     * C2ME 的 {@code C2MEStorageVanillaInterface.synchronize(boolean)} 压根不看传进来的
+     * sync 参数，一律 {@code backend.flush(true)}，所以连 {@code flush(false)} 也会 force；
+     * 而实体存储是三个存储里唯一用 DSYNC 打开区域文件的（vanilla 在
+     * {@code ServerLevel} 构造 EntityStorage 时写死 sync=true，区块和 POI 都是 false）。
+     * 这条 force 在 GitHub Actions 的 Linux runner 上从不返回（run 47632012687 卡在 g88 /
+     * g125，run 47635635158 卡在 1024 档重建），本机把 C2ME 并行度压到 2 也复现过
+     * （间歇性，同一份代码换个进程再跑可能就绿了，命中率大约一半）：
+     * 主线程停在 {@code CompletableFuture.join()}，C2ME 存储线程停在内核态
+     * {@code FileDispatcherImpl.force0}（实测线程在内核态持续烧 CPU，磁盘同期 fsync 只要
+     * 零点几毫秒，所以不是盘的问题，是这个句柄上的那次 force 回不来）。</p>
+     *
+     * <p>沙盘这一层马上连目录一起删掉、实体数据本来也不打算落盘，所以这里不值得陪它耗：
+     * 关层丢到守护线程上，最多等 {@link #CLOSE_BUDGET_MS}。超时就把卡住的线程栈打进日志
+     * （CI 上只能看日志，这一条很关键），然后继续重建 —— 新层用的是全新的 round-N 目录，
+     * 不依赖旧层是否关干净；旧层已经从世界表里摘掉，也没人再引用它。真卡死的那条守护线程
+     * 不会挡住服务器退出。</p>
+     *
+     * @return 是否在预算内关完（关层抛异常也算关完，异常只记日志）
+     */
+    private static boolean closeQuietly(ServerLevel level) {
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread closer = new Thread(() -> {
+            try {
+                level.close();
+            } catch (Throwable t) {
+                failure.compareAndSet(null, t);
+            }
+        }, "worldbox-sandbox-close");
+        closer.setDaemon(true);
+        closer.start();
+        try {
+            closer.join(CLOSE_BUDGET_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (closer.isAlive()) {
+            LOGGER.warn("[worldbox] 关旧沙盘层超时（等了 {} ms 还没回来），继续重建。卡住的栈：{}",
+                    CLOSE_BUDGET_MS, stuckStacks(closer));
+            return false;
+        }
+        Throwable error = failure.get();
+        if (error != null) {
+            LOGGER.warn("[worldbox] 关闭旧沙盘层时出错（继续重建）", error);
+        }
+        return true;
+    }
+
+    /**
+     * 打一份「谁在卡着」的栈：关层线程本身，加上所有还停在文件 I/O 里的线程。
+     *
+     * <p>只挑有用的，不然日志会被一堆空闲的 C2ME 存储线程撑爆：栈里出现
+     * {@code RegionFile} / {@code FileDispatcherImpl} / {@code FileChannelImpl} 的线程才打，
+     * 每个线程最多 24 帧。</p>
+     */
+    private static String stuckStacks(Thread closer) {
+        StringBuilder out = new StringBuilder();
+        for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
+            Thread thread = entry.getKey();
+            StackTraceElement[] stack = entry.getValue();
+            if (thread != closer && !touchesFileIo(stack)) {
+                continue;
+            }
+            out.append("\n  \"").append(thread.getName()).append("\" ").append(thread.getState());
+            int frames = 0;
+            for (StackTraceElement frame : stack) {
+                if (frames++ >= 24) {
+                    out.append("\n    ...");
+                    break;
+                }
+                out.append("\n    at ").append(frame);
+            }
+        }
+        return out.length() == 0 ? "（没有线程停在文件 I/O 上）" : out.toString();
+    }
+
+    /** 栈里有没有落到区域文件 I/O 上。 */
+    private static boolean touchesFileIo(StackTraceElement[] stack) {
+        for (StackTraceElement frame : stack) {
+            String cls = frame.getClassName();
+            if (cls.startsWith("net.minecraft.world.level.chunk.storage.")
+                    || cls.startsWith("sun.nio.ch.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static LevelStem stem(MinecraftServer server) {

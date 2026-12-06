@@ -134,11 +134,25 @@ jobs:
       # providers.systemProperty('sandbox.size') 接住 -D，MDG 会把它写进
       # build/moddev/gameTestServerRunVmArgs.txt（实测有 -Dsandbox.size=512），
       # 游戏侧 SandboxChunkManager.readConfiguredSize() 优先读这个系统属性。
+      #
+      # 死锁看门狗：沙盘重建一旦卡死，日志会静止在「拆沙盘：N 个区块…」那行，
+      # 之前只能等人肉发现再取消，现场全靠猜。这里 8 分钟还没跑完就抓一次所有
+      # JVM 的线程栈打进日志，配合 step 级 timeout-minutes 让卡住的 run 当场失败。
       - name: GameTest sandbox.size=512
         env:
           _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
+        timeout-minutes: 15
         run: |
           set -o pipefail
+          ( sleep 480
+            echo "===== 8 分钟还没结束，抓线程栈（沙盘重建疑似卡死）====="
+            for pid in $(jps -q); do
+              echo "----- jcmd $pid Thread.print -l -----"
+              jcmd "$pid" Thread.print -l || true
+            done
+          ) &
+          WATCHDOG=$!
+          trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
           ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-512.log"
 
       - name: GameTest 结果 512
@@ -152,8 +166,18 @@ jobs:
       - name: GameTest sandbox.size=1024
         env:
           _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
+        timeout-minutes: 20
         run: |
           set -o pipefail
+          ( sleep 480
+            echo "===== 8 分钟还没结束，抓线程栈（沙盘重建疑似卡死）====="
+            for pid in $(jps -q); do
+              echo "----- jcmd $pid Thread.print -l -----"
+              jcmd "$pid" Thread.print -l || true
+            done
+          ) &
+          WATCHDOG=$!
+          trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
           ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-1024.log"
 
       - name: GameTest 结果 1024
