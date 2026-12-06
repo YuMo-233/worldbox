@@ -73,25 +73,39 @@ diag)
     "$MCADB" -s "$INST" ui 2>&1 | tr -d '\r' | head -20
     ;;
 idle)
-    # G115-7：什么都不按，连拍 3 张
+    # G115-7：什么都不按，连拍 3 张。顺带确认这段时间没有任何 fade 日志（不该过渡时不过渡）。
+    BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
     for i in 1 2 3; do
         shot "$OUTDIR/idle-$i.png" "idle$i"
         sleep 0.25
     done
+    echo "--- 这三张期间新增的 fade 日志（应为空）"
+    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
     ;;
 phase)
     # G115-6：视角段切换连拍 5 张。
-    # 工单写的是「俯瞰滚轮降到近景」，但 aiscaffold 没有滚轮注入端点；滚轮在这里的作用
-    # 只是让相机高度变化、把 ViewState 的 phase 从俯瞰切到近景。`/worldbox view force`
-    # 走的是同一条 beginFade → transitionGeneration++ 通路（ViewState.java:156-163），
-    # 所以拿它当等价触发手段，报告里会写明这一点。
+    # 工单写的是「俯瞰滚轮降到近景」，但 aiscaffold 没有滚轮注入端点。滚轮在这个模组里唯一的作用
+    # 就是改相机高度、让 ViewState 按高度换 phase，所以这里有两种等价触发手段：
+    #   tp    —— 首选：/tp 把相机挪到高/低两档，走完整的 dwell 400ms → beginFade 自动通路
+    #   force —— 备选：/worldbox view force 走同一条 beginFade → transitionGeneration++ 通路
+    #            （ViewState.java:156-163），立刻开始不等 400ms
+    # 报告里要写明实际用的是哪一种。
     TARGET="${3:?需要 near 或 overview}"
+    HOW="${4:-tp}"
     BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
     # 过渡前的旧画面参考帧（此时还是原来那个视角段）
     shot "$OUTDIR/phase-pre.png" "phase-pre"
-    send "/worldbox view force $TARGET"
+    if [ "$HOW" = "tp" ]; then
+        # 沙盘海平面 y=66：y=200 → 相对 134 → 俯瞰；y=70 → 相对 4 → 近景
+        if [ "$TARGET" = "overview" ]; then HEIGHT=200; else HEIGHT=70; fi
+        send "/worldbox view force auto"
+        send "/tp @s ~ $HEIGHT ~"
+        echo "tp 到 y=$HEIGHT（$TARGET）at t=$(now_ms)"
+    else
+        send "/worldbox view force $TARGET"
+    fi
     # 视角段过渡只有 300ms：盯日志的 fade start，抢在 progress 还小的时候开拍
-    wait_fade_start "$BASE" 4000 || echo "没等到 fade start（视角段没触发过渡？）"
+    wait_fade_start "$BASE" 6000 || echo "没等到 fade start（视角段没触发过渡？）"
     COUNT=5
     i=1
     while [ "$i" -le "$COUNT" ]; do
@@ -100,9 +114,11 @@ phase)
     done
     sleep 1.5
     shot "$OUTDIR/phase-post.png" "phase-post"
-    # 收尾：把 forced 状态清掉，别把整个世界留在强制视角里
+    # 收尾：清掉 forced，别把整个世界留在强制视角里
     send "/worldbox view force auto"
-    echo "phase 连拍完成（5 张 + 过渡前参考帧 + 收尾帧）。日志基线行=$BASE"
+    echo "phase 连拍完成（5 张 + 过渡前参考帧 + 收尾帧，触发方式=$HOW）。日志基线行=$BASE"
+    echo "--- 本轮新增的 fade 日志"
+    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
     ;;
 dim)
     ACTION="${3:?需要 enter 或 leave}"
@@ -134,6 +150,8 @@ dim)
         sleep 1.5
         shot "$OUTDIR/$PREFIX-post.png" "post"
     fi
+    echo "--- 本轮新增的 fade 日志"
+    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
     ;;
 cycles)
     ROUNDS="${3:-20}"
