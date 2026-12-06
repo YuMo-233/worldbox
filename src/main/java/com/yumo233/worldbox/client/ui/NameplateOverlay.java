@@ -111,19 +111,20 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
             return;
         }
         String name = font.plainSubstrByWidth(entry.name(), layout.nameMaxFontPx());
-        drawText(graphics, font, name, layout.nameX(), layout.nameY(), COLOR_TEXT, layout.nameScale(), guiScale);
+        drawText(graphics, font, name, layout.nameX(), layout.nameY(), COLOR_TEXT,
+                layout.nameDevicePerFontPixel(), guiScale);
         drawText(graphics, font, Integer.toString(entry.population()), layout.popX(), layout.popY(),
-                COLOR_TEXT, layout.rowScale(), guiScale);
+                COLOR_TEXT, layout.rowDevicePerFontPixel(), guiScale);
         blitIcon(graphics, ICON_POPULATION, layout.popIconX(), layout.popIconY(), layout.popIconSize(), guiScale);
 
         blitIcon(graphics, ICON_TROOPS, layout.row2IconX(), layout.row2IconY(), layout.row2IconSize(), guiScale);
         drawText(graphics, font, Integer.toString(entry.troops()), layout.troopsX(), layout.row2Y(),
-                COLOR_TEXT_DIM, layout.rowScale(), guiScale);
+                COLOR_TEXT_DIM, layout.rowDevicePerFontPixel(), guiScale);
         if (layout.drawTarget()) {
             blitIcon(graphics, ICON_TARGET, layout.targetIconX(), layout.row2IconY(), layout.row2IconSize(), guiScale);
             String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
             drawText(graphics, font, target, layout.targetX(), layout.row2Y(), COLOR_TEXT_DIM,
-                    layout.rowScale(), guiScale);
+                    layout.rowDevicePerFontPixel(), guiScale);
         }
         if (entry.capital()) {
             blitIcon(graphics, ICON_CROWN, layout.crownX(), layout.crownY(), layout.crownSize(), guiScale);
@@ -131,14 +132,16 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     }
 
     /**
-     * 按整数设备像素画文字：先把左上角挪到整数设备像素，再用 pose 放大 {@code scale} 倍
-     * （pose 的单位是 GUI 像素，所以 {@code scale} 个 GUI 像素 = {@code scale × guiScale} 个设备像素）。
+     * 按整数设备像素画文字：先把左上角挪到整数设备像素，再用 pose 放大
+     * {@code devPerFont / guiScale} 倍（pose 的单位是 GUI 像素，乘上 GUI 缩放正好是
+     * {@code devPerFont} 个设备像素/字体像素，整数 → 笔画不糊）。
      */
     private static void drawText(GuiGraphics graphics, Font font, String text, int xDev, int yDev, int color,
-            int scale, int guiScale) {
+            int devPerFont, int guiScale) {
         if (text.isEmpty()) {
             return;
         }
+        float scale = devPerFont / (float) Math.max(1, guiScale);
         graphics.pose().pushPose();
         graphics.pose().translate(xDev / (float) guiScale, yDev / (float) guiScale, 0F);
         graphics.pose().scale(scale, scale, 1F);

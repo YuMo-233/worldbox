@@ -5,8 +5,8 @@ package com.yumo233.worldbox.client.ui;
  *
  * <p>为什么要有这个类：世界空间里「1 个字体像素 = 牌面像素 × 距离系数」算出来是 1.875 这种
  * 非整数倍，汉字笔画一会儿 1 像素一会儿 2 像素，糊成一坨（工单 §1）。改成在 GUI 层画之后，
- * 位置一律先按 <b>设备像素</b>取整，字号只允许整数倍 {@code k}，于是
- * {@code 1 个字体像素 = k × guiScale 个设备像素}，永远是整数 —— 这就是 G240 量的东西。</p>
+ * 位置一律先按 <b>设备像素</b>取整，字号只允许 <b>整数个设备像素</b>，于是
+ * 1 个字体像素恒等于整数个设备像素 —— 这就是 G240 量的东西。</p>
  *
  * <p>版面坐标沿用改之前世界层的牌面像素坐标（{@code NAME_X=26} 那一套），所以观感不变；
  * 只是出口单位换成设备像素。</p>
@@ -73,11 +73,12 @@ public final class NameplateTextLayout {
     /**
      * 一帧的版面读数，单位一律是设备像素。单测拿它断言「不截断、不重叠、整数倍」。
      *
-     * @param nameScale 城名：1 个字体像素 = {@code nameScale × guiScale} 个设备像素（整数）
-     * @param rowScale  人口 / 兵力 / 目标：同上
+     * @param guiScale     本帧的 GUI 缩放（≥1）
+     * @param nameFontDev  城名：1 个字体像素 = {@code nameFontDev} 个<b>设备</b>像素（整数，G240 量的就是它）
+     * @param rowFontDev   人口 / 兵力 / 目标：同上
      */
     public record Layout(int left, int top, int width, int height, int guiScale,
-            int nameScale, int rowScale, int nameFontDev, int rowFontDev,
+            int nameFontDev, int rowFontDev,
             int nameX, int nameY, int nameMaxFontPx,
             int popIconX, int popIconY, int popIconSize, int popX, int popY,
             int row2IconX, int row2IconY, int row2IconSize,
@@ -92,6 +93,16 @@ public final class NameplateTextLayout {
         /** 小字（人口 / 兵力 / 目标）的设备像素/字体像素（G240 判据：整数）。 */
         public int rowDevicePerFontPixel() {
             return rowFontDev;
+        }
+
+        /** 城名 pose 的缩放倍数（单位是 GUI 像素，乘上 GUI 缩放就是 {@link #nameDevicePerFontPixel()}）。 */
+        public float nameScaleFactor() {
+            return nameFontDev / (float) Math.max(1, guiScale);
+        }
+
+        /** 小字 pose 的缩放倍数（同上）。 */
+        public float rowScaleFactor() {
+            return rowFontDev / (float) Math.max(1, guiScale);
         }
 
         /** 城名文字右边界（设备像素，不含阴影）。 */
@@ -131,20 +142,30 @@ public final class NameplateTextLayout {
         if (width < 24 || height < 10) {
             return null;
         }
-        // 设备像素 / 牌面像素：常规机位 = 1.25 × guiScale，近处按距离缩小、远端按封顶放大。
+        // 设备像素 / 牌面像素：常规机位 = 1.25（牌面恒按物理像素打底，与 GUI 缩放无关），
+        // 近处按距离缩小、远端按封顶放大。
         // 注意 width 上面已经乘过 guiScale（设备像素），所以 u 也是设备像素口径。
         double u = width / (double) plateW;
-        int nameScale = textScale(u, scale, NAME_FONT_PX);
-        int rowScale = textScale(u, scale, BODY_FONT_PX);
-        int nameFontDev = nameScale * scale;
-        int rowFontDev = rowScale * scale;
 
         int right = left + width;
+        int bottom = top + height;
         int margin = px(EDGE_MARGIN, u);
         int gap = px(GAP, u);
 
         int nameX = left + px(NAME_X, u);
         int nameY = top + px(NAME_Y, u);
+        int row2Y = top + px(ROW2_TEXT_Y, u);
+
+        int nameFontDev = textDevicePixels(u, scale, NAME_FONT_PX);
+        int rowFontDev = textDevicePixels(u, scale, BODY_FONT_PX);
+        // 竖向兜底：牌面在屏幕上只有 40～44 牌面像素 × 1.25 = 50 设备像素高，GUI 缩放 ≥3 时
+        // 两行「至少 1 个 GUI 像素」的字塞不下 —— 按剩下的高度收字号，仍是整数个设备像素，
+        // 只是比提示行小一档；GUI 缩放 1/2（主人常用）时这条兜底不生效，字与提示行同档。
+        // 用的起点是 snap 之后的 y：字实际从那儿开始画，按没 snap 的坐标算会少留 1～(guiScale-1) 像素。
+        int nameYSnap = snap(nameY, scale);
+        int row2YSnap = snap(row2Y, scale);
+        nameFontDev = Math.min(nameFontDev, Math.max(1, (row2YSnap - nameYSnap) / GLYPH_LINE_PX));
+        rowFontDev = Math.min(rowFontDev, Math.max(1, (bottom - row2YSnap) / (GLYPH_LINE_PX - 1)));
 
         int popW = metrics.population() * rowFontDev;
         int popX = right - margin - popW;
@@ -158,7 +179,6 @@ public final class NameplateTextLayout {
         int row2IconSize = iconPx(ROW2_ICON, u);
         int row2IconX = left + px(ROW2_ICON_X, u);
         int row2IconY = top + px(ROW2_ICON_Y, u);
-        int row2Y = top + px(ROW2_TEXT_Y, u);
         int troopsX = left + px(ROW2_TEXT_X, u);
         int troopsRight = troopsX + metrics.troops() * rowFontDev;
 
@@ -174,7 +194,7 @@ public final class NameplateTextLayout {
         int crownX = left + px(CROWN_X, u);
         int crownY = top + px(CROWN_Y, u);
 
-        return new Layout(left, top, width, height, scale, nameScale, rowScale, nameFontDev, rowFontDev,
+        return new Layout(left, top, width, height, scale, nameFontDev, rowFontDev,
                 snap(nameX, scale), snap(nameY, scale), nameMaxFontPx,
                 snap(popIconX, scale), snap(popIconY, scale), popIconSize, snap(popX, scale), snap(popY, scale),
                 snap(row2IconX, scale), snap(row2IconY, scale), row2IconSize,
@@ -184,17 +204,17 @@ public final class NameplateTextLayout {
     }
 
     /**
-     * 1 个字体像素放大成几个 GUI 像素（正整数 k）。
+     * 1 个字体像素占几个<b>设备</b>像素（正整数，G240 判据量到的就是它）。
      *
-     * <p>按「牌面这一帧一个牌面像素等于多少设备像素」反推，让字号跟着牌面一起长：
-     * 常规机位（{@code u = 1.25 × guiScale}）配 {@code plateFontPx = 1.5} 得
-     * {@code k = round(1.875) = 2}，配 {@code 1.0} 得 {@code k = round(1.25) = 1}。
-     * 乘上整数 GUI 缩放后一定是整数个设备像素。</p>
+     * <p>先按牌面大小定（{@code platePixelsPerFontPixel × devicePerPlatePixel} 四舍五入），
+     * 再抬到至少 1 个 GUI 像素：GUI 缩放 2 时城名与正文都是 2 设备像素，和「视角被强制…」
+     * 提示行一模一样，也不会出现半个字体像素的糊字。牌面被放大时字号跟着长，
+     * 封顶 {@link #MAX_TEXT_SCALE} 个 GUI 像素。</p>
      */
-    public static int textScale(double devicePerPlatePixel, int guiScale, double platePixelsPerFontPixel) {
-        double fontDev = platePixelsPerFontPixel * devicePerPlatePixel;
-        int scale = (int) Math.round(fontDev / Math.max(1, guiScale));
-        return scale < 1 ? 1 : Math.min(scale, MAX_TEXT_SCALE);
+    public static int textDevicePixels(double devicePerPlatePixel, int guiScale, double platePixelsPerFontPixel) {
+        int scale = Math.max(1, guiScale);
+        int dev = (int) Math.round(platePixelsPerFontPixel * devicePerPlatePixel);
+        return Math.max(scale, Math.min(dev, MAX_TEXT_SCALE * scale));
     }
 
     /** 牌面像素 → 设备像素，四舍五入（不想让字形、图标边界落在半像素上）。 */
