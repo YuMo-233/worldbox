@@ -3,7 +3,7 @@
 - 分支：`YuMo-233/territory-display`
 - 基线：M4 的 `TerritoryClaim` + `TerritoryOverlayRenderer`（`TERRITORY_FILL` 默认开）
 - 目标：把原版远景的「领土色 + 边界 + 城市竖直光束」补齐并画进 art RT（ADR 0012 的同一套艺术像素网格）
-- 参考：`docs/reports/worldbox-visuals-research.md` §0 第 5 条 / §6 / §7 **P1-1**
+- 参考：`docs/reports/visuals-research.md` §0 第 5 条 / §6 / §7 **P1-1**
 
 ---
 
@@ -17,7 +17,7 @@
 | `ALPHA`（领土填充） | `77`（0.30） | `77`（**未动**） | 我们没有 kingdom 染色面积真值，改浓度是纯手感活；等真机截图量过再调 |
 | 光束 | **不存在** | `TerritoryBeam.build(...)`，每城 1 个四边形 | 原版远景「一眼数出有几座城」的主要手段（蒸汽-04 亮度 0.61% 峰） |
 
-`ALPHA` 上加了一行注释：`原版蒸汽-08 王国染色占 6.6% 像素，见 docs/reports/worldbox-visuals-research.md §7 P1-1；浓度先沿用 0.30，等实测再调`。
+`ALPHA` 上加了一行注释：`原版蒸汽-08 王国染色占 6.6% 像素，见 docs/reports/visuals-research.md §7 P1-1；浓度先沿用 0.30，等实测再调`。
 
 ---
 

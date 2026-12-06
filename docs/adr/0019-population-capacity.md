@@ -1,4 +1,6 @@
-# ADR 0008 · 人口用 logistic 增长 + 承载上限，粮库按 30 天封顶
+# ADR 0019 · 人口用 logistic 增长 + 承载上限，粮库按 30 天封顶
+
+> 注记（ADR 0018 之后）：人口自 ADR 0018 起是名册长度（名册里活人的个数），本节公式不变。
 
 - 状态：已采纳 2026-12-05
 - 相关：工单 `C:/Users/Administrator/.orca/bots/bot/specs/worldbox-population-cap.md`（看板 Item #74）、`GATES.md` 的 G-POP-1~6

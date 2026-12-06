@@ -73,6 +73,18 @@ public final class NameplateRenderer {
     private static final float PLATE_W = NameplateLayout.PLATE_WIDTH_PIXELS;
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
 
+    /**
+     * 军队牌的胶囊外轮廓（像素，item 113）。<b>只影响底色那一层的轮廓</b>：
+     * 版面坐标（头像 / 图标 / 文字 / 选中框的内缩量）还是按 {@link #PLATE_W}×{@link #PLATE_H} 摆，
+     * 所以字号、图标位置、重叠避让的判据全都不动，胶囊只是把牌的底色换成两端半圆。
+     */
+    private static final float ARMY_PLATE_W = NameplateLayout.ARMY_PLATE_WIDTH_PIXELS;
+    private static final float ARMY_PLATE_H = NameplateLayout.ARMY_PLATE_HEIGHT_PIXELS;
+    /** 胶囊沿 y 切成多薄的横条：0.5 牌面像素一条，弧边最多差 0.13 像素，放大也不出棱。 */
+    private static final float CAPSULE_SLICE = 0.5F;
+    /** 两端半圆各切几段。 */
+    private static final int CAPSULE_ARC_STEPS = 16;
+
     /** 牌子离地表多高（格）。 */
     private static final double LIFT = 7.0;
     private static final int BG_ALPHA = 191;
@@ -350,8 +362,8 @@ public final class NameplateRenderer {
             double distance = distances.getOrDefault(plateKey, candidate.distance());
             double localOffsetY = 0.0;
             if (box != null && box.height() > 1.0E-6) {
-                // 屏幕像素 → 牌面局部像素：这块牌在屏幕上高 = PLATE_H 个牌面像素
-                localOffsetY = offsetByKey.getOrDefault(plateKey, 0.0) * PLATE_H / box.height();
+                // 屏幕像素 → 牌面局部像素：这块牌在屏幕上高 = 牌高 个牌面像素
+                localOffsetY = offsetByKey.getOrDefault(plateKey, 0.0) * plateHeight(plate) / box.height();
             }
             jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
                     .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
@@ -462,6 +474,38 @@ public final class NameplateRenderer {
         int body = darken(argb, BG_ALPHA);
         int accent = 0xFF000000 | (argb & 0x00FFFFFF);
         VertexConsumer quads = buffer.getBuffer(type);
+        // 牌身：城牌是矩形，军队牌是胶囊（左右两端半圆，item 113）。两套都从同一个中心、同一套颜色
+        // 叠出来，只是轮廓不同，所以切换只发生在这一行。
+        if (shape(job.plate()) == NameplateLayout.PlateShape.CAPSULE) {
+            capsuleBackdrop(quads, matrix, job.plate().selected(), body, accent);
+        } else {
+            rectangleBackdrop(quads, matrix, job.plate().selected(), body, accent);
+        }
+        // 头像框：两套形状共用，位置照旧按版面坐标
+        float hw = PLATE_W / 2F;
+        float hh = PLATE_H / 2F;
+        quad(quads, matrix, -hw + AVATAR_X - 1F, -hh + AVATAR_Y - 1F,
+                -hw + AVATAR_X + AVATAR_SIZE + 1F, -hh + AVATAR_Y + AVATAR_SIZE + 1F, 0xCC000000);
+    }
+
+    /** 牌面形状：城市牌一直是矩形，只有军队牌换胶囊（工单要求城市牌保持矩形）。 */
+    private static NameplateLayout.PlateShape shape(Plate plate) {
+        return plate.kind() == KIND_ARMY
+                ? NameplateLayout.PlateShape.CAPSULE
+                : NameplateLayout.PlateShape.RECTANGLE;
+    }
+
+    private static float plateWidth(Plate plate) {
+        return plate.kind() == KIND_ARMY ? ARMY_PLATE_W : PLATE_W;
+    }
+
+    private static float plateHeight(Plate plate) {
+        return plate.kind() == KIND_ARMY ? ARMY_PLATE_H : PLATE_H;
+    }
+
+    /** 矩形牌身（城牌，工单 §3.5）。 */
+    private static void rectangleBackdrop(VertexConsumer quads, Matrix4f matrix, boolean selected,
+            int body, int accent) {
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
         quad(quads, matrix, -hw, -hh, hw, hh, body);
@@ -470,15 +514,105 @@ public final class NameplateRenderer {
         quad(quads, matrix, -hw, hh * 2F / 3F, hw, hh, 0x66000000);
         // 顶边王国色亮条
         quad(quads, matrix, -hw, -hh, hw, -hh + 2F, accent);
-        if (job.plate().selected()) {
+        if (selected) {
             border(quads, matrix, -hw, -hh, hw, hh, 2.2F, 0xFFFFD24A);
             border(quads, matrix, -hw + 2.8F, -hh + 2.8F, hw - 2.8F, hh - 2.8F, 0.8F, 0xCCFFFFFF);
         } else {
             border(quads, matrix, -hw, -hh, hw, hh, 1.0F, 0xE6FFFFFF);
         }
-        // 头像框
-        quad(quads, matrix, -hw + AVATAR_X - 1F, -hh + AVATAR_Y - 1F,
-                -hw + AVATAR_X + AVATAR_SIZE + 1F, -hh + AVATAR_Y + AVATAR_SIZE + 1F, 0xCC000000);
+    }
+
+    /**
+     * 胶囊牌身（军队牌，item 113）：上下两条直边、左右两个半圆。
+     *
+     * <p>画的顺序和矩形那套一模一样——底色 → 两档黑色渐变 → 顶边亮条 → 描边，所以颜色、
+     * 渐变位置、选中高亮都和原来一个观感，变的只有轮廓：所有横条都按
+     * {@link NameplateLayout.PlateShape#halfWidthAt(double)} 收口，四角自然空出来（像素判据 G167）。
+     * 描边用「两条同心的胶囊之间一圈」，等宽且贴着弧边走，不会像矩形四条边那样在角上戳出去。</p>
+     */
+    private static void capsuleBackdrop(VertexConsumer quads, Matrix4f matrix, boolean selected,
+            int body, int accent) {
+        float hw = ARMY_PLATE_W / 2F;
+        float radius = ARMY_PLATE_H / 2F;
+        capsuleFill(quads, matrix, hw, radius, body);
+        // 黑色渐变：按胶囊自己的高度三等分，最下面那档一直压到下弧线
+        capsuleBand(quads, matrix, hw, radius, radius / 3F, radius * 2F / 3F, 0x3A000000);
+        capsuleBand(quads, matrix, hw, radius, radius * 2F / 3F, radius, 0x66000000);
+        // 顶边王国色亮条：贴着上弧线走，宽度仍是 2 像素
+        capsuleBand(quads, matrix, hw, radius, -radius, -radius + 2F, accent);
+        if (selected) {
+            capsuleRing(quads, matrix, hw, radius, 0F, 2.2F, 0xFFFFD24A);
+            capsuleRing(quads, matrix, hw, radius, 2.8F, 0.8F, 0xCCFFFFFF);
+        } else {
+            capsuleRing(quads, matrix, hw, radius, 0F, 1.0F, 0xE6FFFFFF);
+        }
+    }
+
+    /** 胶囊实心填充：沿 y 切薄条，每条的左右边界取该行的半宽（矩形就是一次 quad）。 */
+    private static void capsuleFill(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
+            int argb) {
+        capsuleBand(consumer, matrix, halfWidth, radius, -radius, radius, argb);
+    }
+
+    /**
+     * 胶囊的横条填充：把 {@code [y0, y1]} 夹到牌高以内，按 {@link #CAPSULE_SLICE} 一条条梯形的横条画，
+     * 左右边界 = 该行半宽。弧线上相邻两条之间存在微小台阶（≤0.13 像素），肉眼看不出来。
+     */
+    private static void capsuleBand(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
+            float y0, float y1, int argb) {
+        float top = Math.max(y0, -radius);
+        float bottom = Math.min(y1, radius);
+        if (bottom - top <= 0F) {
+            return;
+        }
+        int slices = Math.max(1, (int) Math.ceil((bottom - top) / CAPSULE_SLICE));
+        float step = (bottom - top) / slices;
+        for (int i = 0; i < slices; i++) {
+            float ya = top + i * step;
+            float yb = i == slices - 1 ? bottom : ya + step;
+            float wa = capsuleHalfWidth(halfWidth, radius, ya);
+            float wb = capsuleHalfWidth(halfWidth, radius, yb);
+            trapezoid(consumer, matrix, -wa, ya, wa, -wb, yb, wb, argb);
+        }
+    }
+
+    /**
+     * 胶囊的描边：外轮廓 {@code halfWidth/radius} 与内轮廓（各缩 {@code inset + width}）之间那一圈。
+     * 直边部分是矩形，弧边部分按 {@link #CAPSULE_ARC_STEPS} 段多边形铺，宽度沿法线方向等于 {@code width}。
+     */
+    private static void capsuleRing(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
+            float inset, float width, int argb) {
+        float outerHalf = halfWidth - inset;
+        float outerRadius = radius - inset;
+        float innerHalf = outerHalf - width;
+        float innerRadius = outerRadius - width;
+        if (innerRadius <= 0F || innerHalf <= 0F) {
+            return;
+        }
+        // 直边：两端的圆心一直待在 ±(halfWidth - radius)，所以直边长度不随内缩变化，
+        // 收缩只发生在半径上——这一圈才等宽。
+        float straight = halfWidth - radius;
+        quad(consumer, matrix, -straight, -outerRadius, straight, -innerRadius, argb);
+        quad(consumer, matrix, -straight, innerRadius, straight, outerRadius, argb);
+        for (int i = 0; i < CAPSULE_ARC_STEPS; i++) {
+            double a0 = -Math.PI / 2.0 + Math.PI * i / CAPSULE_ARC_STEPS;
+            double a1 = -Math.PI / 2.0 + Math.PI * (i + 1) / CAPSULE_ARC_STEPS;
+            arcRingQuad(consumer, matrix, straight, outerRadius, innerRadius, a0, a1, 1F, argb);
+            arcRingQuad(consumer, matrix, straight, outerRadius, innerRadius, a0, a1, -1F, argb);
+        }
+    }
+
+    private static void arcRingQuad(VertexConsumer consumer, Matrix4f matrix, float straight, float outerRadius,
+            float innerRadius, double a0, double a1, float side, int argb) {
+        float ox0 = straight * side + (float) (outerRadius * Math.cos(a0)) * side;
+        float oy0 = (float) (outerRadius * Math.sin(a0));
+        float ox1 = straight * side + (float) (outerRadius * Math.cos(a1)) * side;
+        float oy1 = (float) (outerRadius * Math.sin(a1));
+        float ix0 = straight * side + (float) (innerRadius * Math.cos(a0)) * side;
+        float iy0 = (float) (innerRadius * Math.sin(a0));
+        float ix1 = straight * side + (float) (innerRadius * Math.cos(a1)) * side;
+        float iy1 = (float) (innerRadius * Math.sin(a1));
+        quad4(consumer, matrix, ox0, oy0, ox1, oy1, ix1, iy1, ix0, iy0, argb);
     }
 
     private static void drawAvatar(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
@@ -726,8 +860,8 @@ public final class NameplateRenderer {
     private static NameplateLayout.ScreenBox screenBox(ScreenProjector.Camera camera, Vector3f right,
             Vector3f down, Plate plate, double distance) {
         double wpp = plateWorldPerPixel(distance);
-        double halfWidth = NameplateLayout.PLATE_WIDTH_PIXELS / 2.0 * wpp;
-        double halfHeight = NameplateLayout.PLATE_HEIGHT_PIXELS / 2.0 * wpp;
+        double halfWidth = plateWidth(plate) / 2.0 * wpp;
+        double halfHeight = plateHeight(plate) / 2.0 * wpp;
         boolean ortho = frameOrthoHalfHeight > 0.0;
         double aspect = frameOrthoAspect > 0.0 ? frameOrthoAspect : camera.aspect();
         double minX = Double.MAX_VALUE;
@@ -794,6 +928,28 @@ public final class NameplateRenderer {
         consumer.addVertex(matrix, x0, y1, 0F).setColor(argb);
         consumer.addVertex(matrix, x1, y1, 0F).setColor(argb);
         consumer.addVertex(matrix, x1, y0, 0F).setColor(argb);
+    }
+
+    /** 上下边各一个 x 区间的梯形（胶囊切片）：上边 {@code [-x0, x0]}、下边 {@code [-x1, x1]}。 */
+    private static void trapezoid(VertexConsumer consumer, Matrix4f matrix, float xl0, float y0, float xr0,
+            float xl1, float y1, float xr1, int argb) {
+        consumer.addVertex(matrix, xl0, y0, 0F).setColor(argb);
+        consumer.addVertex(matrix, xl1, y1, 0F).setColor(argb);
+        consumer.addVertex(matrix, xr1, y1, 0F).setColor(argb);
+        consumer.addVertex(matrix, xr0, y0, 0F).setColor(argb);
+    }
+
+    /** 任意四点组成的四边形（胶囊弧边的描边用）。 */
+    private static void quad4(VertexConsumer consumer, Matrix4f matrix, float ax, float ay, float bx, float by,
+            float cx, float cy, float dx, float dy, int argb) {
+        consumer.addVertex(matrix, ax, ay, 0F).setColor(argb);
+        consumer.addVertex(matrix, bx, by, 0F).setColor(argb);
+        consumer.addVertex(matrix, cx, cy, 0F).setColor(argb);
+        consumer.addVertex(matrix, dx, dy, 0F).setColor(argb);
+    }
+
+    private static float capsuleHalfWidth(float halfWidth, float radius, float y) {
+        return (float) NameplateLayout.capsuleHalfWidth(halfWidth, radius, y);
     }
 
     private static void border(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
@@ -950,8 +1106,8 @@ public final class NameplateRenderer {
         if (projected == null) {
             return false;
         }
-        double marginX = PLATE_W * 0.5;
-        double marginY = PLATE_H * 0.5;
+        double marginX = plateWidth(plate) * 0.5;
+        double marginY = plateHeight(plate) * 0.5;
         return projected.screenX() >= -marginX && projected.screenX() <= camera.screenWidth() + marginX
                 && projected.screenY() >= -marginY && projected.screenY() <= camera.screenHeight() + marginY;
     }

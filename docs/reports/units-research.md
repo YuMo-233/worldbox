@@ -834,19 +834,19 @@ public List<MapRegion> current_path_global;                     // 10392
 
 > 只点名，不改 ADR / 不改已有报告结论。ADR 由主人审完再定。
 
-1. **`docs/reports/worldbox-visuals-research.md:13`（以及 `:34`）说「单位永远画，再远也画成几个像素的点」「单位在任何缩放下都画，只是变成点」——需要加限定。**
+1. **`docs/reports/visuals-research.md:13`（以及 `:34`）说「单位永远画，再远也画成几个像素的点」「单位在任何缩放下都画，只是变成点」——需要加限定。**
    代码里拉远进入低分辨率后，`MapBox.isRenderGameplay()` 为 false，普通单位不进入 `visible_units`（`ActorManager.fillVisibleObjects` 的 `tRenderNormalUnits` 条件），普通单位 sprite 层整体不画；仍画的是国王/领袖/队长/船的地图图标（`drawKings` / `drawLeaders` 等，`render_map = true`）。所以准确说法是「正常画质下，可见 zone 内每个单位都画；低分辨率下普通单位不画，只留关键单位图标」。
 
-2. **`docs/reports/worldbox-mechanics-research.md:17` 说「单位是真个体」——这条是对的，但后半句「1 个王国 ≤ 3 个真状态关键个体（王/英雄）+ 其余表现层假人」是我们的取舍，不是原版做法。**
+2. **`docs/reports/mechanics-research.md:17` 说「单位是真个体」——这条是对的，但后半句「1 个王国 ≤ 3 个真状态关键个体（王/英雄）+ 其余表现层假人」是我们的取舍，不是原版做法。**
    原版是全量 Actor：城市人口就是 Actor 列表长度（§1），战斗按个体结算（§2），模组英雄也是普通 Actor（§3）。如果主人要「按世界盒子原版」，就不能把「其余表现层假人」说成原版；它是我们为了性能做的降级，需要在 ADR/spec 里明确标注为偏离。
 
-3. **`docs/reports/worldbox-mechanics-research.md:68` 说单位「头顶名字牌」——不准确。**
+3. **`docs/reports/mechanics-research.md:68` 说单位「头顶名字牌」——不准确。**
    `NameplateManager` 是按 `MetaType` 给城市/王国/军队等 meta 挂名牌（`NameplateManager.cs:39-45`、`getCurrentMode()` 240 起），不是每个 Actor 一个常驻世界名牌。单位名字的展示不在世界名牌系统里（选中面板/提示由 UI 层负责，本次未逐行取证）。
 
-4. **`docs/reports/worldbox-mechanics-research.md:81` 说交战时「血条、飘字」——血条默认不画。**
+4. **`docs/reports/mechanics-research.md:81` 说交战时「血条、飘字」——血条默认不画。**
    `drawHealthbars`（`QuantumSpriteLibrary.cs:2102` 起）只在 `SelectedUnit.isSet()` 或 `HotkeyLibrary.isHoldingAlt()` 时执行；普通战斗画面没有满屏血条。飘字/伤害数字是另一套特效，不能和血条混为一谈。
 
-5. **`docs/reports/worldbox-visuals-research.md:92` 说「原版单位没有头顶血条，靠角色变红 + 状态图标」——这条与代码一致，保留。**
+5. **`docs/reports/visuals-research.md:92` 说「原版单位没有头顶血条，靠角色变红 + 状态图标」——这条与代码一致，保留。**
    补充：选中/按 Alt 时是有血条的；状态图标走 `visible_units_with_status`，favourite 星标走 `visible_units_with_favorite`（`ActorManager.cs:274-332`）。
 
 6. **`docs/adr/0002-one-world-two-look.md:66` 说最远档「个体全无」——如果我们要在远景画「纸片居民」，这句需要重新措辞。**
@@ -855,7 +855,7 @@ public List<MapRegion> current_path_global;                     // 10392
 7. **`CONTEXT.md:46`「不控制单个居民」与代码不冲突，保留。**
    原版有 `ControllableUnit`（`fillVisibleObjects` 里 `ControllableUnit.isControllingUnit(tActor)` 会排除 favourite 图标），说明原版确实可以附身控制单个单位；我们 v1 不做，是产品取舍，不是原版没有。
 
-8. **`docs/adr/0008-population-capacity.md:13-14` 和 `:44-45` 把人口写成 `population` 标量并按 logistic 增长/回落——这是聚合模型，不是原版做法。**
+8. **`docs/adr/0019-population-capacity.md:13-14` 和 `:44-45` 把人口写成 `population` 标量并按 logistic 增长/回落——这是聚合模型，不是原版做法。**
    原版的人口是 `City.units` 的 Actor 列表长度（§1），出生/死亡改的是个体。若采用路线 A，ADR 0008 需要改成「人口 = 居民名册长度；logistic 只作为出生率/承载上限的参数」，否则 `population` 标量和名册会成两套真相。**本单不改 ADR。**
 
 9. **`docs/adr/0010-pixel-sprites-for-buildings-and-trees.md:40` 说 `SimSnapshot` 不需要加种子字段，`CityInfo` 已有 population 等就够用——这条只覆盖建筑精灵层，不代表单位层够用。**

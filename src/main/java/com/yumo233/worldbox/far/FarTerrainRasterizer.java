@@ -30,7 +30,7 @@ public final class FarTerrainRasterizer {
     /**
      * 远平面：游戏里 {@code GameRenderer.getDepthFar() = 视距区块数 × 16 × 4}，12 区块视距只有 768 格。
      * 离线截图按 32 区块视距（2048 格）裁，为的是能在一张图里装下 1024 的整块棋盘；
-     * 12 区块视距下远处那一截会被远平面切掉，这是 v1 的已知限制，写进 REPORT-mesh.md。
+     * 12 区块视距下远处那一截会被远平面切掉，这是 v1 的已知限制，写进 docs/reports/far-mesh-v1.md。
      */
     private static final float FAR = 2048f;
 

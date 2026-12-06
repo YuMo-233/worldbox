@@ -31,9 +31,15 @@ public final class SimStateRecord {
      *   <li>v3：城策 —— 每座城的城策词（{@code muster} / {@code expand} / {@code defend}），
      *       写在城块的 {@code foundedDay} 之后。<b>v2 老档仍然能读</b>，城策一律补成 {@code expand}；
      *       v1 没有兼容包袱，继续整份作废。</li>
+     *   <li>v4：居民名册 —— 末尾追加居民块（编号 / 所属城 / 名字 / 职业 / 生日）。
+     *       <b>v2 / v3 老档仍然能读</b>，按每城 {@code population} 用 {@code ResidentNames}
+     *       一次性补齐；没有居民块的档读进来和 v4 看到的世界一样。</li>
      * </ul>
      */
-    public static final int DATA_VERSION = 3;
+    public static final int DATA_VERSION = 4;
+
+    /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
+    public static final int RESIDENT_VERSION = 4;
 
     /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
     public static final int CITY_POLICY_VERSION = 3;
@@ -50,6 +56,10 @@ public final class SimStateRecord {
     private static final int MAX_DIPLO_TIMERS = 8192;
     private static final int MAX_TRIBUTES = 1024;
     private static final int MAX_NAME_BYTES = 128;
+    /** 居民条数上限。超了整份存档作废（和 {@code MAX_CITIES} 同一套处理），别让坏档吃光内存。 */
+    public static final int MAX_RESIDENTS = 200_000;
+    /** 居民名长度上限（字节，UTF-8）。中文名最多三字 = 9 字节，64 留足余量。 */
+    private static final int MAX_RESIDENT_NAME_BYTES = 64;
 
     // 字段全部 public 且非 final + 有无参构造：Gson 能直接灌（工单 §二.3 要的「Gson 友好纯数据」），
     // 同时手写字节流留给 SavedData 落盘和单测往返用。
@@ -79,6 +89,10 @@ public final class SimStateRecord {
     public List<AllianceRecord> alliances = new ArrayList<>();
     public List<DiploTimerRecord> diploTimers = new ArrayList<>();
     public List<VassalTributeRecord> tributes = new ArrayList<>();
+
+    // ---- v4（居民名册）追加 ----
+    /** 全世界活着的居民。顺序 = 城创建顺序 + 城内出生顺序，编码逐字节确定。 */
+    public List<ResidentRecord> residents = new ArrayList<>();
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -168,6 +182,15 @@ public final class SimStateRecord {
 
     /** 附庸的上缴账本：上次上缴是哪天。 */
     public record VassalTributeRecord(int vassalPolityId, long lastTributeDay) {
+    }
+
+    /**
+     * 一个居民（v4）。A1 只存身份：编号 / 所属城 / 名字 / 职业 / 生日；位置、装备、家人是 A2 / A3 的事。
+     *
+     * <p>{@code dutyOrdinal} 存 {@code ResidentDuty} 的 ordinal；读取时越界落回 {@code CITIZEN}，
+     * 不让手改档炸掉整份存档。</p>
+     */
+    public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -282,6 +305,19 @@ public final class SimStateRecord {
                 out.writeInt(tribute.vassalPolityId());
                 out.writeLong(tribute.lastTributeDay());
             }
+
+            // ---- v4：居民名册（放最后；v3 老档写到这儿就结束了）----
+            if (dataVersion >= RESIDENT_VERSION) {
+                List<ResidentRecord> people = residents == null ? List.of() : residents;
+                writeVarInt(out, people.size());
+                for (ResidentRecord resident : people) {
+                    out.writeInt(resident.id());
+                    out.writeInt(resident.cityId());
+                    writeString(out, resident.name(), MAX_RESIDENT_NAME_BYTES);
+                    out.writeByte(resident.dutyOrdinal());
+                    writeVarLong(out, resident.bornDay());
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -349,6 +385,7 @@ public final class SimStateRecord {
                     techFoodThreshold, playerPolityId, nextCityId, nextArmyId, nextPolityId,
                     polities, cities, armies);
             readDiplomacy(in, state);
+            readResidents(in, state);
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -405,19 +442,100 @@ public final class SimStateRecord {
         return count;
     }
 
+    /** 读 v4 才有的居民块。v2 / v3 的流里没有这一段，留空交给 {@code SandboxSim} 按人口补齐。 */
+    private static void readResidents(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < RESIDENT_VERSION) {
+            state.residents = new ArrayList<>();
+            return;
+        }
+        int count = readVarInt(in);
+        if (count < 0 || count > MAX_RESIDENTS) {
+            throw new IllegalArgumentException("居民数量不合法：" + count);
+        }
+        state.residents = new ArrayList<>(Math.min(count, 4096));
+        for (int i = 0; i < count; i++) {
+            int id = in.readInt();
+            int cityId = in.readInt();
+            String name = readString(in, MAX_RESIDENT_NAME_BYTES);
+            int dutyOrdinal = in.readUnsignedByte();
+            long bornDay = readVarLong(in);
+            state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
+        }
+    }
+
+    /**
+     * 无符号 varint（LEB128）：计数和生日用它省字节。普通数值 1~3 字节，
+     * 200_000 条名册的计数也就 3 字节。
+     */
+    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
+        while ((value & ~0x7F) != 0) {
+            out.writeByte((value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        out.writeByte(value);
+    }
+
+    private static int readVarInt(DataInputStream in) throws IOException {
+        int result = 0;
+        int shift = 0;
+        while (true) {
+            int b = in.readUnsignedByte();
+            result |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+            shift += 7;
+            if (shift >= 35) {
+                throw new IllegalArgumentException("varint 太长");
+            }
+        }
+    }
+
+    private static void writeVarLong(DataOutputStream out, long value) throws IOException {
+        while ((value & ~0x7FL) != 0) {
+            out.writeByte((int) (value & 0x7F) | 0x80);
+            value >>>= 7;
+        }
+        out.writeByte((int) value);
+    }
+
+    private static long readVarLong(DataInputStream in) throws IOException {
+        long result = 0;
+        int shift = 0;
+        while (true) {
+            int b = in.readUnsignedByte();
+            result |= (long) (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                return result;
+            }
+            shift += 7;
+            if (shift >= 70) {
+                throw new IllegalArgumentException("varlong 太长");
+            }
+        }
+    }
+
     private static void writeString(DataOutputStream out, String value) throws IOException {
+        writeString(out, value, MAX_NAME_BYTES);
+    }
+
+    private static void writeString(DataOutputStream out, String value, int maxBytes) throws IOException {
         String text = value == null ? "" : value;
         byte[] bytes = text.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        if (bytes.length > MAX_NAME_BYTES) {
-            throw new IllegalArgumentException("名字太长：" + bytes.length + " 字节（上限 " + MAX_NAME_BYTES + "）");
+        if (bytes.length > maxBytes) {
+            throw new IllegalArgumentException("名字太长：" + bytes.length + " 字节（上限 " + maxBytes + "）");
         }
         out.writeShort(bytes.length);
         out.write(bytes);
     }
 
     private static String readString(DataInputStream in) throws IOException {
+        return readString(in, MAX_NAME_BYTES);
+    }
+
+    private static String readString(DataInputStream in, int maxBytes) throws IOException {
         int length = in.readUnsignedShort();
-        if (length > MAX_NAME_BYTES) {
+        if (length > maxBytes) {
             throw new IllegalArgumentException("名字长度不合法：" + length);
         }
         byte[] bytes = new byte[length];

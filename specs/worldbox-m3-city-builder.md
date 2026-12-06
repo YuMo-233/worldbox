@@ -117,7 +117,7 @@ tier 由 M2 按人口给出（`TIER2_POPULATION=50`、`TIER3=200`、`TIER4=800`�
   `./gradlew build` SUCCESSFUL 且 `build/libs/*.jar` 里 `META-INF/jarjar/` **仍然 0 条**。
 - **M3-9 实机看**：`runClient` 进沙盘（`/worldbox enter` + `/worldbox sim` 造城），
   截图存档到 `docs/debug_shots/`：① 部落（tier1）② 城邦（tier3，含城墙城门）③ 走进房子里看到的室内。
-  三张截图文件名写进 `REPORT-m3.md`。**室内那张是硬要求**——「房子能进、里面是满的」是本里程碑的核心观感。
+  三张截图文件名写进 `docs/reports/m3-city-builder.md`。**室内那张是硬要求**——「房子能进、里面是满的」是本里程碑的核心观感。
 
 人工项（我来看）：像不像一座城、房子能不能进、室内有没有生活痕迹。
 
@@ -134,7 +134,7 @@ tier 由 M2 按人口给出（`TIER2_POPULATION=50`、`TIER3=200`、`TIER4=800`�
 1. 代码：新包 `com.yumo233.worldbox.build`（或你更合适的命名，报告里说明理由），
    含布局纯函数、材质表、方块铺设计划、对账/分帧执行器。
 2. `GATES.md` 追加 M3 段（M3-1~M3-9 实测原文）。
-3. `REPORT-m3.md`：做了什么、布局规则、性能实测数字、截图清单、已知缺陷、给 M4 的接缝说明。
+3. `docs/reports/m3-city-builder.md`：做了什么、布局规则、性能实测数字、截图清单、已知缺陷、给 M4 的接缝说明。
 4. `docs/debug_md/sandbox_debug.md` 追加：怎么造一座城、怎么让它长大/升级、怎么看布局、常见异常。
 5. 分支提交（不要合并 master，不要 push），报告里给 commit。
 

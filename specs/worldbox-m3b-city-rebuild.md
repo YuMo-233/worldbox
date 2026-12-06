@@ -17,7 +17,7 @@
 - 起游戏前拿机器闸：`C:\Users\Administrator\.orca\bots\bot\bin\mcgate.cmd acquire --holder <你的名字> --kind visual|headless --hold <分钟>`，收工 `release`。规则见 `C:\Users\Administrator\.orca\bots\bot\specs\machine-mc-gate.md`。
   拿不到就等，别硬开；10 分钟拿不到就在报告里标「未做，卡在机器窗口槽位」。
 - **不许改别人正在改的文件**。M4 工人在改 `client/` 与 `net/`，M5 在改 `god/`，体素远景在改 `far/` + `client/FarTerrainClient.java` + `client/pixel/`。
-  你只动 `build/` 包（可新增类）、`WorldBoxCommands.java` 的 `build` 子树、`GATES.md` 的 M3 一节、你自己的 `REPORT-m3b.md`。
+  你只动 `build/` 包（可新增类）、`WorldBoxCommands.java` 的 `build` 子树、`GATES.md` 的 M3 一节、你自己的 `docs/reports/m3b-city-rebuild.md`。
 
 ## 1. 要修的四件事（逐条对着 ADR 0005）
 
@@ -154,7 +154,7 @@ java.util.Arrays.sort(additions, 0, additionCount);
 - 代码（`build/` 包 + `WorldBoxCommands` 的 `build` 子树）。
 - `GATES.md` 追加 `## M3b` 一节，逐条打勾并写实测数字（M3b-1 两个集合大小、M3b-10 最慢帧毫秒数、
   M3b-4 采样列数）。
-- `REPORT-m3b.md`：改了什么、每个门禁的实测值、三张截图路径、遗留问题。
+- `docs/reports/m3b-city-rebuild.md`：改了什么、每个门禁的实测值、三张截图路径、遗留问题。
 - 一个 commit，标题 ≤ 10 字，正文写详细。
 
 ## 5. 报告纪律

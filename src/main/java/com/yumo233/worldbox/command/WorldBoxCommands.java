@@ -41,6 +41,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
@@ -96,6 +97,11 @@ public final class WorldBoxCommands {
                                                         .executes(context -> simCityFound(context.getSource(),
                                                                 IntegerArgumentType.getInteger(context, "x"),
                                                                 IntegerArgumentType.getInteger(context, "z")))))))
+                        .then(Commands.literal("residents")
+                                .executes(context -> simResidents(context.getSource(), -1))
+                                .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
+                                        .executes(context -> simResidents(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "cityId")))))
                         .then(Commands.literal("attack")
                                 .then(Commands.argument("from", IntegerArgumentType.integer(1))
                                         .then(Commands.argument("to", IntegerArgumentType.integer(1))
@@ -564,6 +570,48 @@ public final class WorldBoxCommands {
         source.sendSuccess(() -> Component.literal("第" + sim.day() + "天 · 共" + sim.cities().size() + "座城"), false);
         for (City city : sim.cities()) {
             String line = city.describe();
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox sim residents}：全局名册读数（总人数 / 城数 / 平均每城 / 最大编号）。
+     * 带 {@code cityId} 时打该城人口和前 10 个居民。
+     */
+    private static int simResidents(CommandSourceStack source, int cityId) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (cityId <= 0) {
+            int total = sim.residentCount();
+            int cityCount = sim.cities().size();
+            String average = cityCount == 0
+                    ? "0"
+                    : String.format(Locale.ROOT, "%.1f", (double) total / cityCount);
+            String text = String.format(Locale.ROOT,
+                    "第%d天 · 居民%d人 · 城%d座 · 平均每城%s人 · 最大编号#%d",
+                    sim.day(), total, cityCount, average, sim.maxResidentId());
+            WorldBoxMod.LOGGER.info("[worldbox] sim residents: {}", text);
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        }
+        City city = sim.city(cityId);
+        if (city == null) {
+            source.sendSuccess(() -> Component.literal(
+                    "没有城 #" + cityId + "，用 /worldbox sim city list 看现有城"), false);
+            return 1;
+        }
+        List<Resident> roster = sim.residentsOf(cityId);
+        String head = String.format(Locale.ROOT, "城#%d %s · 人口%d · 居民%d人",
+                city.id, city.name, city.population, roster.size());
+        WorldBoxMod.LOGGER.info("[worldbox] sim residents {}: {}", cityId, head);
+        source.sendSuccess(() -> Component.literal(head), false);
+        int shown = Math.min(10, roster.size());
+        for (int i = 0; i < shown; i++) {
+            String line = roster.get(i).describe();
+            WorldBoxMod.LOGGER.info("[worldbox] sim resident: {}", line);
             source.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;

@@ -9,9 +9,15 @@
 
 ## 起点
 
-- 这批功能现在在分支 `YuMo/sandbox-controls` 上，**还没合进 master**。
-- 开工前先确认：`git log --oneline origin/master -1` 里应该有「拖拽平移慢 28 倍 + 状态机」那次修复的合并提交。**如果没有，先别动手，回报协调者等合并**（另一个工人正在改同一批文件）。
-- 从那时最新的 master 开分支 `YuMo/sandbox-controls-v2`。
+- 主人 2026-12-06 22:10 拍板：**沙盒操控以本单（Item 114）为主**，Item 64 那条拖拽线不再往合并走（分支 `YuMo/sandbox-controls` 只作参考停放，不合并、不开 PR）。所以本单**不需要等任何合并**。
+- 从最新 `origin/master`（至少 `bd104fa 合并 GameTest 用例隔离`）开分支 `YuMo/sandbox-controls-v2`。
+- 参考：`YuMo/sandbox-controls` 分支上已有一个工人改好的 fov 修复（见下节），实现可以照抄思路，但以本单为准重新实现。
+
+## 必须吸收的既有发现（来自 Item 64 的拖拽排查）
+
+- 相机飞行时**活投影 fov 是 77°，不是配置里的 70°**（原版旁观者飞行会把 fov 乘 1.1）。旧 `CameraDragMath.worldPerPixel` / `SandboxCameraController.panPixels` 拿滑块值 70 算 ⇒ 拖 200 px 只走 176 px，差 1.14 倍。
+- 本单实现平移时必须取**实际投影矩阵 / 实际 fov**（例如从 `ProjectionMorph` 或事件投影矩阵反解，或统一由一处暴露「当前活 fov」），不许再读配置值。
+- 验收要用「同一世界参考点拖前拖后各投一次屏幕」当主证据；图像逐像素差、相位相关只作辅助（近景正俯视时地面接近纯色，图像差值天然接近 0，不能当判据）。另外每次拖前拖后各打一次 `/worldbox view picktest 213 120`，世界偏移三者要一致。
 
 ## 要改的
 
