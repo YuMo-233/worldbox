@@ -34,6 +34,10 @@ public final class ViewCommands {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> view = Commands.literal("view")
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                .then(Commands.literal("residents")
+                        .executes(context -> residents(context.getSource()))
+                        .then(Commands.literal("on").executes(context -> residentsToggle(context.getSource(), true)))
+                        .then(Commands.literal("off").executes(context -> residentsToggle(context.getSource(), false))))
                 .then(Commands.literal("picktest")
                         .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
                                 .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
@@ -166,6 +170,25 @@ public final class ViewCommands {
         String line = com.yumo233.worldbox.client.pixel.WarArtLayer.diagnosticsLine();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] war {}", line);
+        return 1;
+    }
+
+    /**
+     * 居民三档对账：活跃（快照里下发的活跃集）/ 近景模型 / 中档纸片 / 跳过 / 皮肤来源。
+     * 数字来自上一帧 {@code ResidentRenderer.frame}，所以要在沙盘里、看过一帧再敲。
+     */
+    private static int residentsToggle(CommandSourceStack source, boolean on) {
+        com.yumo233.worldbox.client.render.ResidentRenderer.setEnabled(on);
+        String line = "居民渲染：" + (on ? "开" : "关（统计照算，一个像素都不画）");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    private static int residents(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.render.ResidentRenderer.statsLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
         return 1;
     }
 

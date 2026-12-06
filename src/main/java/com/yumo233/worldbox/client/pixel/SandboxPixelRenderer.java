@@ -28,6 +28,7 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
+import com.yumo233.worldbox.client.render.ResidentRenderer;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -161,6 +162,11 @@ public final class SandboxPixelRenderer {
             FarSpriteRenderer.frame(event.getCamera(), modelView,
                     FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                     screenWidth, screenHeight, 1.0f);
+            // 居民：中档纸片走同一遍（这里 pixelScale = 1，口径退化成 1 设备像素 = 1 艺术像素），
+            // 近景模型的清单也在这里算好，等 AFTER_ENTITIES 的 LOWEST 阶段画主画面
+            ResidentRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    screenWidth, screenHeight, 1.0f);
             return;
         }
 
@@ -212,6 +218,10 @@ public final class SandboxPixelRenderer {
             RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             FarSpriteRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    artWidth, artHeight, scale);
+            // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
+            ResidentRenderer.frame(event.getCamera(), modelView,
                     FarTerrainClient.wideProjection(event.getProjectionMatrix()),
                     artWidth, artHeight, scale);
         } finally {
@@ -396,5 +406,7 @@ public final class SandboxPixelRenderer {
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;
         loggedScale = -1;
+        // 居民层的纸片显卡缓冲和外观缓存也跟着扔（下一次 frame 重建）
+        ResidentRenderer.reset();
     }
 }

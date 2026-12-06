@@ -772,6 +772,20 @@ public final class SandboxSim implements SimView, SimControl {
 
     // ---------------------------------------------------------------- 居民名册（ADR 0018）
 
+    /** 活跃半径（格）：沙盘里每个玩家周围这么多格内的居民才发给客户端（ADR 0018）。 */
+    public static final double ACTIVE_RADIUS = 96.0;
+
+    /**
+     * 一个世界平面坐标点（格，双精度）。
+     *
+     * <p>只给 {@link #activeResidents} 当入参用 —— sim 层不 import Minecraft 的 {@code Vec3}，
+     * 单测可以直接 new。</p>
+     */
+    public record Spot(double x, double z) {}
+
+    /** 一个活跃居民连同它这一档的世界坐标（格）。 */
+    public record ResidentSpot(Resident resident, double x, double z) {}
+
     /** 某城当前活着的居民，按出生顺序。返回只读副本 —— 调用方改不到内部名册。 */
     public List<Resident> residentsOf(int cityId) {
         List<Resident> roster = residentsByCity.get(cityId);
@@ -803,6 +817,122 @@ public final class SandboxSim implements SimView, SimControl {
     /** 下一个居民编号（编号只增不复用）。测试与诊断用。 */
     public int nextResidentId() {
         return nextResidentId;
+    }
+
+    /**
+     * 按驻军数把每城名册<b>前 N 个（id 升序）</b>标成 {@link ResidentDuty#SOLDIER}，其余 {@link ResidentDuty#CITIZEN}。
+     *
+     * <p>判据是 {@link City#troops}（tick ② 重算过的驻军数，已经扣掉在外行军的兵）。<b>幂等</b>：
+     * 同一天算几次结果都一样 —— 谁当兵只由「驻军数 + id 排序」决定，和上次是什么职业无关，
+     * 所以不会出现「一天里兵越算越多」。</p>
+     *
+     * <p>名册平时就是 id 升序（出生追加、尾部删除），但读档 / 迁移后不保证，这里先判有序、
+     * 无序才拷一份排序：日常路径不分配。</p>
+     */
+    public void syncResidentDuties() {
+        for (City city : cities.values()) {
+            syncDuties(city);
+        }
+    }
+
+    /** 单城版（{@code updateCityDaily} 里用，别在城循环里再套一层全城循环）。 */
+    private void syncDuties(City city) {
+        List<Resident> roster = residentsByCity.get(city.id);
+        if (roster == null || roster.isEmpty()) {
+            return;
+        }
+        int soldiers = Math.max(0, Math.min(city.troops, roster.size()));
+        if (isSortedById(roster)) {
+            applyDuties(roster, soldiers);
+        } else {
+            List<Resident> sorted = new ArrayList<>(roster);
+            sorted.sort(java.util.Comparator.comparingInt(r -> r.id));
+            applyDuties(sorted, soldiers);
+        }
+    }
+
+    private static void applyDuties(List<Resident> roster, int soldiers) {
+        for (int i = 0; i < roster.size(); i++) {
+            ResidentDuty want = i < soldiers ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
+            if (roster.get(i).duty != want) {
+                roster.get(i).duty = want;
+            }
+        }
+    }
+
+    private static boolean isSortedById(List<Resident> roster) {
+        for (int i = 1; i < roster.size(); i++) {
+            if (roster.get(i).id < roster.get(i - 1).id) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * 以每个玩家为圆心、{@code radius} 格内的居民<b>并集</b>，按 id 升序，最多 {@code limit} 个。
+     *
+     * <p>位置由 {@link ResidentPlacement} 从城中心撒出来（离城中心最多 12 格），所以先用
+     * 「玩家到城中心 ≤ radius + 12」筛城，再逐个居民算精确距离 —— 城多的时候省掉大部分算术。
+     * <b>没有玩家 → 空集</b>：沙盘里没人看的时候一份居民都不发，不退化成全图全量。</p>
+     */
+    public List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) {
+        List<ResidentSpot> spots = activeResidentSpots(centers, radius, limit);
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<Resident> out = new ArrayList<>(spots.size());
+        for (ResidentSpot spot : spots) {
+            out.add(spot.resident());
+        }
+        return List.copyOf(out);
+    }
+
+    /** 活跃居民 + 世界坐标（格）。{@code activeResidents} 的带坐标版，下发快照用。 */
+    public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        double reach = Math.max(0.0, radius) + ResidentPlacement.MAX_OFFSET;
+        double reachSq = reach * reach;
+        double radiusSq = Math.max(0.0, radius) * Math.max(0.0, radius);
+        java.util.TreeMap<Integer, ResidentSpot> hit = new java.util.TreeMap<>();
+        for (City city : cities.values()) {
+            if (!anyWithin(centers, city.x, city.z, reachSq)) {
+                continue;
+            }
+            List<Resident> roster = residentsByCity.get(city.id);
+            if (roster == null || roster.isEmpty()) {
+                continue;
+            }
+            int territory = city.territoryRadius();
+            for (Resident resident : roster) {
+                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
+                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
+                if (anyWithin(centers, rx, rz, radiusSq)) {
+                    hit.putIfAbsent(resident.id, new ResidentSpot(resident, rx, rz));
+                }
+            }
+        }
+        if (hit.isEmpty()) {
+            return List.of();
+        }
+        List<ResidentSpot> out = new ArrayList<>(hit.values());
+        if (out.size() > limit) {
+            out = out.subList(0, limit);
+        }
+        return List.copyOf(out);
+    }
+
+    private static boolean anyWithin(java.util.Collection<Spot> centers, double x, double z, double distanceSq) {
+        for (Spot spot : centers) {
+            double dx = spot.x() - x;
+            double dz = spot.z() - z;
+            if (dx * dx + dz * dz <= distanceSq) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1202,6 +1332,10 @@ public final class SandboxSim implements SimView, SimControl {
             city.troops = Math.max(0, garrison - outStrength.getOrDefault(city.id, 0));
         }
 
+        // ②-b 兵民分工：这次同步用的是当天最终的驻军数（① 里那次是拿昨天的数定的），
+        // 只重排职业、不动人口，幂等。
+        syncResidentDuties();
+
         // ③ 军队行军 / 战斗
         updateArmies();
 
@@ -1326,6 +1460,11 @@ public final class SandboxSim implements SimView, SimControl {
         if (city.tier != tierBefore) {
             growthQueue.add(new CityGrowth(city.id, popBefore, city.population, tierBefore, city.tier));
         }
+
+        // --- 兵民分工：人口 / 兵源算完后按 id 升序重排职业（幂等）。
+        // 这里读到的是昨天的驻军数，tick ② 重算驻军后还会再同步一次 —— 那次才是当天的最终值；
+        // 但直接调 updateCityDaily 的地方（测试 / 手动结算）也能立刻拿到一致的职业。
+        syncDuties(city);
     }
 
     // ---------------------------------------------------------------- ③ 军队
