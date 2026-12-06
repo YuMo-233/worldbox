@@ -10,6 +10,9 @@
   2. 可见元素不许越界：x ≥ -0.5、y ≥ -0.5、x+w ≤ vw+0.5、y+h ≤ vh+0.5。
   3. 四个浮层根（#status/#panel/#eventlog/#selpanel，跨文档一起算）两两不相交（重叠 ≤ 0.5px）。
      宽或高为 0 的元素是 wb-hidden，直接跳过。
+  4. 事件日志给底部留给 yumoai 的 LLM 聊天面板（贴 left:10/bottom:10、宽 380、小视口高 ≤ 100）：
+     - vh >= 400：日志整块必须在面板上方，即 y+h <= vh - 110（10px 边距 + 100 面板高）；
+     - vh <  400：判据放宽成 y+h <= vh - 100（矮视口另有一套 5 行布局贴状态条，见 hud.css）。
 """
 import argparse
 import re
@@ -19,6 +22,10 @@ BEGIN = re.compile(r"RECT-BEGIN guiScale=(\d+) window=(\d+)x(\d+) gui=(\d+)x(\d+
 VIEW = re.compile(r"RECT-VIEW doc=(\S+) vw=(\d+) vh=(\d+)")
 RECT = re.compile(r"RECT doc=(\S+) el=(\S+) x=(-?[\d.]+) y=(-?[\d.]+) w=([\d.]+) h=([\d.]+)")
 ROOTS = ("#status", "#panel", "#eventlog", "#selpanel")
+LOG_ROOT = "#eventlog"
+# yumoai 的 LLM 聊天 HUD：贴 left:10 / bottom:10，小视口高度收到 <= 100 CSS px（协调者 2026-12-07 定）。
+LLM_PANEL_BOTTOM_MARGIN = 10
+LLM_PANEL_HEIGHT = 100
 EPS = 0.5
 
 
@@ -113,6 +120,21 @@ def main():
     print("ROOTS " + ", ".join(f"{l}[{d1.split('/')[-1]}]={x:.0f},{y:.0f},{w:.0f},{h:.0f}"
                                for d1, l, x, y, w, h in roots))
     print(f"OVERLAP 可见根 {len(roots)} 个，相交 {overlaps} 对")
+
+    # 4. 底部留给 LLM 聊天面板
+    logs = [(doc, x, y, w, h) for doc, label, x, y, w, h in rects
+            if label == LOG_ROOT and w > EPS and h > EPS]
+    if not logs:
+        fails.append("找不到可见的 #eventlog：事件日志没开？")
+    for doc, x, y, w, h in logs:
+        vw, vh = viewport.get(doc, (gui_w, gui_h))
+        budget = LLM_PANEL_BOTTOM_MARGIN + LLM_PANEL_HEIGHT if vh >= 400 else LLM_PANEL_HEIGHT
+        limit = vh - budget
+        ok = y + h <= limit + EPS
+        print(f"LLM-ROOM {doc} 日志底边={y + h:.1f} 允许<={limit} (vh={vh}, 预留 {budget}) "
+              f"{'OK' if ok else 'INTRUDE'}")
+        if not ok:
+            fails.append(f"{doc} 事件日志底边 {y + h:.1f} 压进 LLM 面板保留区（上限 {limit}，vh={vh}）")
 
     if fails:
         for f in fails:
