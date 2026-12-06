@@ -1,234 +1,285 @@
 #!/usr/bin/env python3
-"""G240 / G241 取证：量「1 个字体像素 = 几个设备像素」。
+# -*- coding: utf-8 -*-
+"""G240 判据：名牌文字与「视角被强制」提示行是不是同一种像素密度。
 
-原理：Minecraft 的点阵字没有抗锯齿，一个字体像素落屏后是一块 k×k 的纯色方块。
-把区域里「亮色文字像素」取出来（白色字 + 深色牌底/提示条底，阴影是 25% 亮度，被阈值挡掉），
-再看这些像素在 x / y 方向的边界位置：它们必然落在 x0 + k·i 的网格上，
-于是「相邻边界间距的最大公约数」就是 k。k 是整数 → 字体像素 = 整数个设备像素。
+## 为什么不用「k×k 实心亮块」
+MC 原版字体是点阵字，但没有 2×2 的实心块：汉字（unifont 图集）在 GUI 层
+guiScale=2 下是 **1 个图集像素 = 1 个设备像素**，笔画宽 1 设备像素；
+只有 ASCII 字形才是 1 字体像素 = guiScale 设备像素（笔画 2 设备像素）。
+所以「找 2×2 实心块」连基准（提示行）都判不过——这个判据在 v1 里被实测证伪。
+
+## 现在的判据（两条，都靠像素统计）
+1. **笔画的整数倍性**（`stroke_multiple`）：量墨迹的横向/纵向游程直方图，
+   取众数 k，算「游程长度能被 k 整除的比例」`mult_frac`。
+   k≥2 且 mult_frac≥0.95 → 整数倍成立（合成图实测：2.000× 与 3.000× 都是 1.00；
+   1.875× 只有 0.75，1.500× 众数掉到 1）。
+   汉字本身的笔画就是 1 图集像素，众数常为 1，这条对它不成立，
+   所以汉字区域必须靠判据 2。
+2. **与基准同签名**（`--ref`，主人指定「视角被强制」提示行为同款，主判据）：
+   同图里取提示行汉字当基准，名牌每段比「笔画游程众数」「墨迹字高」「偶游程占比」，
+   三项都在容差内才算同款。汉字是 unifont 点阵、笔画 1 设备像素宽，
+   新旧基线这一项都长一样，**分不出新旧**，所以汉字必须靠这条跟基准比，不能自证。
+3. **ASCII / 数字段的整数倍性**（`--even`，只喂 ASCII 与数字区域）：
+   1 个字体像素 = 2 个设备像素 ⇒ 每条墨水游程必须是偶长度 ⇒ 偶游程占比 = 1.00。
+   合成图实测 2.000× 是 1.00、1.875× 只有 0.75、1.500× 只有 0.47；
+   真图实测新牌数字 1.00、旧基线 0.47~0.64。**这条是 G240 唯一能把新旧分开的硬指标。**
+
+实测踩过的坑：
+- 判据 1、3 都要 **四周留余量、按墨迹裁框**（`analyse` 里已经裁到 ink_bbox），
+  否则把牌面白描边/地形一起量进去，读数全废；
+- 阈值必须 ≤230：暗白（`COLOR_TEXT_DIM=0xFFD8DEE9`，最大通道 233）在 thr 245 下会消失；
+- 汉字段在 thr 245/250 下偶游程占比 ≈0.16，这是正常的（笔画 1 像素），不是 FAIL。
+
+`pair_frac`（相邻行/列完全相等的比例，奇偶相位各扫一次取大）只作辅助读数：
+提示行 ASCII 段 1.000、非整数倍合成图 0.875。
 
 用法：
-    python tools/g240_text_density.py --shot docs/debug_shots/nameplate-hd/02-ortho.png \
-        --region city-name=300,60,200,40 --region banner=100,20,600,20 [--json out.json]
+    python tools/g240_text_density.py --shot x.png \
+        --region banner=344,86,180,20 --region name=250,332,120,18 \
+        [--ref banner] [--thr 200] [--json out.json]
 
-    # 只量亮度连通块的外框（G241：文字完整可见、不出界）
-    python tools/g240_text_density.py --shot a.png --region troops=250,150,200,30 --bbox
-
-退出码：0 = 所有区域都量到整数 k；1 = 有区域的 k 不是整数（或量不出来）。
+退出码 0 = 所有 region 都通过；1 = 有 region 不过。
 """
-
 import argparse
 import json
-import math
 import sys
+from collections import Counter
 
+import numpy as np
 from PIL import Image
 
-# Windows 控制台默认 GBK，中文/符号混排会 UnicodeEncodeError：先钉成 UTF-8
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 except Exception:
     pass
 
-# 文字像素的亮度阈值：白色字是 255，阴影约 63，深色牌底 < 40
-BRIGHT = 190
+PAIR_MIN = 0.90      # 2×复制比例下限（仅作辅助读数，不单独判）
+MULT_MIN = 0.95      # 笔画游程能被众数整除的比例下限（合成图 2.000×/3.000× 实测 1.00）
+STROKE_MODE_MAX_DIFF = 0     # 与基准的笔画游程众数必须相同
+INK_HEIGHT_TOL = 3           # 字形墨迹高度允许差（设备像素，因 region 裁剪差异）
+EVEN_MIN = 0.85              # ASCII/数字段偶游程占比下限（基准 1.00、新牌 0.91、旧基线 0.64）
 
 
-def load_pixels(path):
-    image = Image.open(path).convert("RGB")
-    return image
+def load_lum(path):
+    a = np.asarray(Image.open(path).convert("RGB")).astype(np.int32)
+    return a.max(axis=2)
 
 
-def bright_mask(image, region, bright=BRIGHT):
-    x, y, w, h = region
-    crop = image.crop((x, y, x + w, y + h))
-    pixels = crop.load()
-    mask = [[False] * w for _ in range(h)]
-    for j in range(h):
-        for i in range(w):
-            r, g, b = pixels[i, j]
-            if r >= bright and g >= bright and b >= bright:
-                mask[j][i] = True
-    return mask
+def parse_region(spec):
+    """名字=x,y,w,h[@阈值]。阈值可省（返回 None），省了用 --thr。
 
-
-def edges_1d(flags):
-    """返回 flags 里 True/False 翻转处的下标（相对区域原点）。"""
-    out = []
-    for i in range(1, len(flags)):
-        if flags[i] != flags[i - 1]:
-            out.append(i)
-    return out
-
-
-def column_has(mask, w, h):
-    return [any(mask[j][i] for j in range(h)) for i in range(w)]
-
-
-def row_has(mask, w, h):
-    return [any(mask[i][j] for j in range(w)) for i in range(h)]
-
-
-def gcd_of(values):
-    g = 0
-    for value in values:
-        g = math.gcd(g, value)
-    return g
-
-
-def run_histogram(flags):
-    """连续 True 段的长度分布（只统计非零段）。"""
-    hist = {}
-    run = 0
-    for flag in flags:
-        if flag:
-            run += 1
-        elif run:
-            hist[run] = hist.get(run, 0) + 1
-            run = 0
-    if run:
-        hist[run] = hist.get(run, 0) + 1
-    return dict(sorted(hist.items()))
-
-
-def bbox(mask, w, h):
-    xs = [i for i in range(w) if any(mask[j][i] for j in range(h))]
-    ys = [j for j in range(h) if any(mask[j][i] for i in range(w))]
-    if not xs:
-        return None
-    return (xs[0], ys[0], xs[-1], ys[-1])
-
-
-def grid_offsets(mask, w, h):
-    """亮像素坐标相对区域原点，按 k 取模要一致才可能是 k×k 实心块。"""
-    return [(i, j) for j in range(h) for i in range(w) if mask[j][i]]
-
-
-def block_test(mask, w, h, k):
-    """整块判据：每个亮像素所在的 k×k 整块全部是亮的。
-
-    网格相位取自文字外框左上角（真字体在屏幕上就是整格对齐的，所有字形共用一套网格），
-    再要求**没有一个亮像素落在半像素边界上**，即整幅字确实由 k×k 实心块拼成。
-    比「相邻边界间距最大公约数」硬：间距是 k 的倍数只说明「可能是 k 倍」。
-    返回 (是否通过, 通过的亮像素数, 总亮像素数)。
+    暗白文字（`COLOR_TEXT_DIM`，最大通道 233）在 245 下会消失，所以同一张牌上
+    「纯白城名」和「暗白人口/兵力」必须用不同阈值分别量 —— 这是 @阈值 的用途。
     """
-    points = grid_offsets(mask, w, h)
-    if not points:
-        return False, 0, 0
-    box = bbox(mask, w, h)
-    ox = box[0] % k
-    oy = box[1] % k
-    total = len(points)
-    ok = 0
-    judged = 0
-    for i, j in points:
-        bx = i - ((i - ox) % k)
-        by = j - ((j - oy) % k)
-        if bx < 0 or by < 0 or bx + k > w or by + k > h:
-            # 整块越出裁剪区，判不了，跳过（不当作失败）
+    name, _, box = spec.partition("=")
+    thr = None
+    if "@" in box:
+        box, _, t = box.partition("@")
+        thr = int(t)
+    x, y, w, h = (int(v) for v in box.split(","))
+    return name, (x, y, w, h), thr
+
+
+def runs_hist(mask, axis):
+    """axis=1 横向游程，axis=0 纵向游程。返回 {长度: 次数}。"""
+    hist = Counter()
+    if axis == 1:
+        for row in mask:
+            n = len(row)
+            i = 0
+            while i < n:
+                if row[i]:
+                    j = i
+                    while j < n and row[j]:
+                        j += 1
+                    hist[j - i] += 1
+                    i = j
+                else:
+                    i += 1
+    else:
+        for col in mask.T:
+            n = len(col)
+            i = 0
+            while i < n:
+                if col[i]:
+                    j = i
+                    while j < n and col[j]:
+                        j += 1
+                    hist[j - i] += 1
+                    i = j
+                else:
+                    i += 1
+    return hist
+
+
+def pair_frac(mask, axis):
+    """相邻行（axis=0）/相邻列（axis=1）完全相等的比例，奇偶相位各扫取大。"""
+    n = mask.shape[0] if axis == 0 else mask.shape[1]
+    best = 0.0
+    for off in (0, 1):
+        idx = np.arange(off, n - 1, 2)
+        if len(idx) == 0:
             continue
-        judged += 1
-        solid = True
-        for a in range(k):
-            for b in range(k):
-                if not mask[by + b][bx + a]:
-                    solid = False
-                    break
-            if not solid:
-                break
-        if not solid:
-            return False, ok, total
-        ok += 1
-    return (judged > 0 and ok == judged), ok, total
+        if axis == 0:
+            a, b = mask[idx, :], mask[idx + 1, :]
+        else:
+            a, b = mask[:, idx], mask[:, idx + 1]
+        eq = (a == b).all(axis=1).mean()
+        best = max(best, float(eq))
+    return best
 
 
-def measure(image, name, region, bright=BRIGHT):
-    x, y, w, h = region
-    mask = bright_mask(image, region, bright)
-    cols = column_has(mask, w, h)
-    rows = row_has(mask, w, h)
-    xs = edges_1d(cols)
-    ys = edges_1d(rows)
-    dx = [b - a for a, b in zip(xs, xs[1:])]
-    dy = [b - a for a, b in zip(ys, ys[1:])]
-    kx = gcd_of(dx) if dx else 0
-    ky = gcd_of(dy) if dy else 0
-    box = bbox(mask, w, h)
-    passing = [k for k in range(1, 9) if block_test(mask, w, h, k)[0]]
+def ink_bbox(mask):
+    rows = np.where(mask.any(axis=1))[0]
+    cols = np.where(mask.any(axis=0))[0]
+    if len(rows) == 0:
+        return None
+    return int(cols[0]), int(rows[0]), int(cols[-1] - cols[0] + 1), int(rows[-1] - rows[0] + 1)
+
+
+def analyse(mask, max_run=30):
+    h_hist, v_hist = runs_hist(mask, 1), runs_hist(mask, 0)
+    # 长游程是牌面描边/暗底长条被算进墨迹，不是笔画，统计前剔掉（默认 >30 设备像素）。
+    h_hist = Counter({k: c for k, c in h_hist.items() if k <= max_run})
+    v_hist = Counter({k: c for k, c in v_hist.items() if k <= max_run})
+    hist = h_hist + v_hist
+    total = sum(hist.values())
+    even = sum(c for k, c in hist.items() if k % 2 == 0)
+    mode = hist.most_common(1)[0][0] if hist else 0
+    # 整数倍性：游程长度能被众数 k 整除的比例。k=2 时等价于「全偶数」。
+    mult = (sum(c for k, c in hist.items() if mode and k % mode == 0) / total) if total else 0.0
+    bb = ink_bbox(mask)
     return {
-        "name": name,
-        "region": [x, y, w, h],
-        "device_pixels_per_font_pixel_x": kx,
-        "device_pixels_per_font_pixel_y": ky,
-        "min_edge_gap_x": min(dx) if dx else 0,
-        "min_edge_gap_y": min(dy) if dy else 0,
-        "edge_gaps_x": dx,
-        "edge_gaps_y": dy,
-        "run_lengths_x": run_histogram(cols),
-        "run_lengths_y": run_histogram(rows),
-        "block_passing_k": passing,
-        "text_bbox": box,
-        "bright_pixels": sum(1 for j in range(h) for i in range(w) if mask[j][i]),
+        "ink": int(mask.sum()),
+        "ink_bbox": bb,
+        "ink_height": bb[3] if bb else 0,
+        "runs_h": dict(sorted(h_hist.items())),
+        "runs_v": dict(sorted(v_hist.items())),
+        "stroke_mode": mode,
+        "mult_frac": round(mult, 3),
+        "even_frac": round(even / total, 3) if total else 0.0,
+        "pair_rows": round(pair_frac(mask, 0), 3),
+        "pair_cols": round(pair_frac(mask, 1), 3),
     }
 
 
-def parse_region(text):
-    name, _, numbers = text.partition("=")
-    if not numbers:
-        raise argparse.ArgumentTypeError("区域要写成 名字=x,y,w,h：" + text)
-    parts = [int(part) for part in numbers.split(",")]
-    if len(parts) != 4:
-        raise argparse.ArgumentTypeError("区域要四个数（x,y,w,h）：" + text)
-    return name, tuple(parts)
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--shot", required=True)
+    ap.add_argument("--region", action="append", required=True, help="名字=x,y,w,h")
+    ap.add_argument("--ref", help="基准 region 名（通常是提示行）")
+    ap.add_argument("--ref-region", action="append", default=[],
+                    help="基准 region，名字=x,y,w,h；配合 --ref-shot 可跨图取基准")
+    ap.add_argument("--ref-shot", help="基准 region 所在的另一张截图（默认与 --shot 同图）")
+    ap.add_argument("--even", action="append", default=[],
+                    help="按「偶游程占比」判的 region 名（ASCII/数字段），可多次")
+    ap.add_argument("--no-edge", action="store_true",
+                    help="跳过截断检查（区域是紧贴墨迹裁的取证小块时用）")
+    ap.add_argument("--thr", type=int, default=200, help="亮像素阈值（0-255，取 RGB 最大通道）")
+    ap.add_argument("--json")
+    args = ap.parse_args()
+    even_regions = set(args.even)
 
+    lum = load_lum(args.shot)
+    H, W = lum.shape
+    out = {"shot": args.shot, "thr": args.thr, "regions": {}}
+    for spec in args.region:
+        name, (x, y, w, h), rthr = parse_region(spec)
+        thr = rthr if rthr is not None else args.thr
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(W, x + w), min(H, y + h)
+        mask = lum[y0:y1, x0:x1] >= thr
+        r = analyse(mask)
+        r["thr"] = thr
+        # 每个 region 各自记尺寸，截断检查不能用循环残留的最后一块尺寸。
+        r["region_size"] = [int(x1 - x0), int(y1 - y0)]
+        out["regions"][name] = r
 
-def main(argv):
-    parser = argparse.ArgumentParser(description="量名牌 / 提示行的字体像素密度")
-    parser.add_argument("--shot", required=True, help="截图 PNG")
-    parser.add_argument("--region", action="append", type=parse_region, default=[],
-                        help="名字=x,y,w,h（可重复）")
-    parser.add_argument("--bright", type=int, default=BRIGHT, help="文字像素亮度阈值，默认 190")
-    parser.add_argument("--json", help="把读数写到这个文件")
-    parser.add_argument("--bbox", action="store_true", help="只报文字外框（G241 用）")
-    args = parser.parse_args(argv)
+    ref = out["regions"].get(args.ref) if args.ref else None
+    if args.ref_region:
+        ref_name, ref_box, ref_thr = parse_region(args.ref_region[0])
+        ref_thr = ref_thr if ref_thr is not None else args.thr
+        ref_shot = args.ref_shot or args.shot
+        ref_lum = load_lum(ref_shot)
+        rx, ry, rw_, rh_ = ref_box
+        ry1 = min(ref_lum.shape[0], ry + rh_)
+        rx1 = min(ref_lum.shape[1], rx + rw_)
+        ref_mask = ref_lum[ry:ry1, rx:rx1] >= ref_thr
+        ref = analyse(ref_mask)
+        ref["shot"] = ref_shot
+        ref["ink_bbox"] = ink_bbox(ref_mask)
+        ref["ink"] = int(ref_mask.sum())
+        if ref["ink"] >= 40:
+            ref["problems"] = []
+            ref["pass"] = True
+        out["ref"] = ref
+    ok = True
+    for name, r in out["regions"].items():
+        problems = []
+        if r["ink"] < 40:
+            problems.append("亮像素太少(%d)" % r["ink"])
+        evidence = ""
+        # 截断检查（G241）：墨迹不得贴到 region 边界，否则说明文字被裁了。
+        bb = r["ink_bbox"]
+        rw, rh = r["region_size"]
+        if bb and r["ink"] >= 40 and not args.no_edge:
+            bx, by, bw, bh = bb
+            touch = []
+            if bx <= 1:
+                touch.append("左")
+            if by <= 1:
+                touch.append("上")
+            if bx + bw >= rw - 1:
+                touch.append("右")
+            if by + bh >= rh - 1:
+                touch.append("下")
+            if touch:
+                problems.append("墨迹贴边(可能截断)：%s" % "".join(touch))
+        if name in even_regions:
+            # 判据 C（ASCII/数字段）：1 字体像素 = 2 设备像素 ⇒ 每条墨水游程必为偶长。
+            # 新牌实测 1.00，旧基线（guiScale 1 + 世界层 1.875 倍）实测 0.47~0.64。
+            if r["even_frac"] < EVEN_MIN:
+                problems.append("偶游程占比 %.2f < %.2f（游程混了奇数长度 = 非整数倍放大）"
+                                % (r["even_frac"], EVEN_MIN))
+            evidence = "ASCII/数字段，按偶游程判据（需 ≥%.2f）" % EVEN_MIN
+        elif ref is not None and name != args.ref:
+            # 判据 A（主）：与基准同签名 —— 笔画游程众数相同 + 字形墨迹高差在容差内。
+            # 基准就是主人指定的「视角被强制」提示行，同款即通过。
+            # 不比较 even_frac：汉字段读数随具体字面（笔画多寡）漂移，同一渲染下
+            # 牌名 0.13、横幅 0.27 都会出现，拿它当判据会假红。
+            if abs(r["stroke_mode"] - ref["stroke_mode"]) > STROKE_MODE_MAX_DIFF:
+                problems.append("笔画众数 %d≠基准 %d" % (r["stroke_mode"], ref["stroke_mode"]))
+            if abs(r["ink_height"] - ref["ink_height"]) > INK_HEIGHT_TOL:
+                problems.append("字形高 %d≠基准 %d±%d" % (r["ink_height"], ref["ink_height"], INK_HEIGHT_TOL))
+            evidence = "基准（众数 %d / 字高 %d）" % (ref["stroke_mode"], ref["ink_height"])
+        else:
+            # 判据 B（无基准时）：必须能证明整数倍放大 —— 笔画众数 k≥2 且游程几乎全能被 k 整除。
+            # 汉字笔画天然 1 图集像素宽，众数常为 1，这条对它不成立，所以要给 --ref。
+            if r["stroke_mode"] < 2 or r["mult_frac"] < MULT_MIN:
+                problems.append("未能证明整数倍放大（众数 %d / 整除比 %.2f，需 ≥2 / ≥%.2f）"
+                                % (r["stroke_mode"], r["mult_frac"], MULT_MIN))
+            evidence = "无基准，按整数倍判据"
+        r["problems"] = problems
+        r["pass"] = not problems
+        ok = ok and r["pass"]
 
-    if not args.region:
-        parser.error("至少要给一个 --region")
+        print("[%s] %s  (%s)" % ("PASS" if r["pass"] else "FAIL", name, evidence))
+        print("   亮像素=%d 外框=%s 字形高=%d 笔画众数=%d 整除比=%.2f even=%.2f pair(行/列)=%.3f/%.3f"
+              % (r["ink"], r["ink_bbox"], r["ink_height"], r["stroke_mode"],
+                 r["mult_frac"], r["even_frac"], r["pair_rows"], r["pair_cols"]))
+        print("   横向游程=%s" % r["runs_h"])
+        print("   纵向游程=%s" % r["runs_v"])
+        if problems:
+            print("   不合格：" + "；".join(problems))
 
-    image = load_pixels(args.shot)
-    results = []
-    bad = []
-    for name, region in args.region:
-        reading = measure(image, name, region, args.bright)
-        results.append(reading)
-        if args.bbox:
-            print(f"[{name}] 区域={region} 亮像素={reading['bright_pixels']} 外框={reading['text_bbox']}")
-            if reading["bright_pixels"] == 0:
-                bad.append(name)
-            continue
-        kx = reading["device_pixels_per_font_pixel_x"]
-        ky = reading["device_pixels_per_font_pixel_y"]
-        passing = reading["block_passing_k"]
-        k_min = min(passing) if passing else 0
-        k_max = max(passing) if passing else 0
-        # k=1 恒成立（每个像素自己就是 1×1 块），真正有信息量的是「能过到多大」
-        verdict = f"整块网格 {k_max}× OK" if k_max >= 2 else "像素没对齐 FAIL"
-        print(f"[{name}] 区域={region} 整块 k={passing} k_max={k_max}"
-              f"  gcd x={kx} y={ky}  {verdict}"
-              f"  亮像素={reading['bright_pixels']} 外框={reading['text_bbox']}")
-        if k_max < 2:
-            bad.append(name)
-
+    out["pass"] = ok
     if args.json:
-        with open(args.json, "w", encoding="utf-8") as handle:
-            json.dump(results, handle, ensure_ascii=False, indent=2)
-        print("读数已写入 " + args.json)
-
-    if bad:
-        print("不合格区域：" + ", ".join(bad))
-        return 1
-    print("全部区域都是整数倍字体像素 OK")
-    return 0
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, indent=2)
+        print("读数写入 %s" % args.json)
+    print("总判定：%s" % ("通过" if ok else "不通过"))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())

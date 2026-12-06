@@ -55,10 +55,18 @@
 
 | 工具 | 干什么 |
 |---|---|
-| `tools/g240_shots.sh` | 六张验收截图（透视 / 正交带提示行 / 选中军牌 / 选中城牌 / 远景精灵），写到 `docs/debug_shots/nameplate-hd/` |
-| `tools/g240_find_plates.py` | 按暗底连通块定位名牌与横幅的屏幕矩形，给量测脚本喂区域（`--labels` 先不画字，量出来的就是纯牌底） |
-| `tools/g240_text_density.py` | G240 主判据：量「1 字体像素 = 几个设备像素」（亮像素掩码 → 整块 k×k 判据），退出码 0/1 直接进 CI |
-| `tools/g242_icon_detail.py` | G242 主判据：颜色数 / 最长同色游程 / 中间色比例，判定「还是不是 16×16 块状放大」 |
+| `tools/g240_shots.sh` | 全套验收截图（透视 on/off / 正交 on/off 带提示行 / 选中三态 / 远景精灵），写到 `docs/debug_shots/nameplate-hd/`；开头统一冻结世界（spectator、关昼夜与天气、固定时间） |
+| `tools/g240_aim.py` | 给相机与目标格算 yaw/pitch 并 `/tp`，机位可复现 |
+| `tools/g240_plate_boxes.py` | labels on/off 两张图做差集、连通块就是牌子屏幕矩形（`g240_find_plates.py` 的暗度法已失效，被它取代） |
+| `tools/g240_text_lines.py` | 按 y 聚行切出每行文字的行框（字高、亮像素、笔画游程直方图），喂取样框 |
+| `tools/g240_text_density.py` | G240 主判据：汉字段「与提示行同签名」（笔画游程众数相同 + 字高差 ≤3）、ASCII/数字段「偶游程占比 ≥0.85」，退出码 0/1 |
+| `tools/g240_text_density_selftest.py` | 判据自检：合成 2.000× / 3.000× 必须 PASS、1.875× / 1.500× 必须 FAIL |
+| `tools/g241_segments.py` | G241：每段墨迹外框非空、字高 12..24、完全在牌内、两两不相交 |
+| `tools/g242_icon_assets.py` | G242：量图标源资产（边长 ≥64、mcmeta `blur=true`、颜色数 ≥10、alpha 档 ≥4、半透明占比 ≥0.003）；`--expect-fail` 反向验证旧 16×16 全部不达标 |
+| `tools/g242_icon_detail.py` | 早期截图内图标量测，牌底半透明串色导致无区分力，**不再作 G242 主判据**，仅留作目视参考 |
+| `tools/g243_behavior.py` | G243：金圈随选中走（选中图 ≥30 金且 ≥3× 无选中图）+ 解析日志里的避让/遮挡帧数 |
+| `tools/g244_sprite_run.py` | G244：远景截图同色横向游程众数必须是 4（精灵 1 像素放大成 4 设备像素） |
+| `tools/g167_plate_shape.py` | 复用旧工具判胶囊 / 矩形（正交军牌 `top_ratio=0.733` 判 CAPSULE） |
 
 ## 图标：高清 Twemoji
 
@@ -115,7 +123,19 @@
 
 ## 门禁读数
 
-（见 `GATES.md` 的 G240–G244；截图在 `docs/debug_shots/nameplate-hd/`，该目录不入库。）
+完整命令与读数在 `GATES.md` 的 G240–G244；截图在 `docs/debug_shots/nameplate-hd/`（该目录不入库）。
+摘要：
+
+| 门禁 | 结论 | 关键读数 |
+|---|---|---|
+| G240 文字像素密度 | 通过 | 汉字笔画众数 1、与提示行基准（众数 1 / 字高 18）同签名；ASCII/数字段 even 1.00（人口）与 0.94（兵力）；判据自检 2.000×/3.000× PASS、1.875×/1.500× FAIL |
+| G241 四段不截断 | 通过 | 四块牌 14 段全 PASS，字高 14~20，全在牌内、两两不相交 |
+| G242 图标高清 | 通过 | 新 16 张 72×72、颜色 14~62、alpha 档 7~20、半透明 0.0062~0.0573；旧 16 张（`--from-git 4fc3c4f^`）颜色 2~4、alpha 档恒 2、半透明恒 0，`--expect-fail` 16/16 不达标 |
+| G243 行为回归 | 通过 | 正交军牌判 CAPSULE（`top_ratio=0.733`）、城牌判 RECTANGLE；金圈牌2 79 金 vs 无选中 12 金；日志 269 帧、避让移动 227 块 |
+| G244 精灵层没动 | 通过 | 远景截图同色横向游程众数 4（占 0.723，4 的整数倍占 0.936）；`textures/sprites` 相对 master 零改动 |
+
+G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志里遮挡剔除恒 0，镜头里没有遮挡物），
+以代码路径为准：`NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
 
 ## 已知限制
 

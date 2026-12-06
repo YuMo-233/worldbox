@@ -1,61 +1,91 @@
 #!/usr/bin/env bash
-# G240–G244 取证：名牌高清化改后截图。
-# 机位沿用 G167/G168 名牌形状那轮的坐标（560,90,640 yaw35 pitch25 / 正交 560,190,640 yaw0 pitch88），
-# 目的：改后图能和 docs/debug_shots/nameplate-shape/ 里的改前图逐像素对照。
+# G240–G244 取证：名牌高清化改后截图（工具脚本，入库）。
+#
+# 机位经过实机校准（2026-12-07，读 NameplateRenderer 的诊断日志挑出来的）：
+#   * 透视段（_q-*）：相机 (560,120,560) 瞄准 (540,86,730) → 诊断报「牌子 7 → 候选 3 → 本帧画 3」，
+#     画面里有两块牌 (278,244,222,56) 和 (407,137,209,65)，后者是选中牌。
+#   * 正交段（_o-*）：相机 (520,190,730) 俯视 + /worldbox view force overview，
+#     画面里有军牌胶囊 (218,328,202,55) 与两块城牌 (171,111,185,50)/(444,110,185,51)，
+#     并且同一张图里带「视角被强制：OVERVIEW」提示行（SandboxHud#renderForcedBanner，
+#     只在 ViewState.forced() != null 时画）——这就是 G240 的整数基准。
+#   * 远景段（05-far-sprites）：相机 (520,400,730) 瞄准 (520,60,730)，G244 量像素块。
+#
+# 出图用 labels on/off 各拍一张，差集就是牌子屏幕矩形（tools/g240_plate_boxes.py），
+# G240 量文字密度、G241 量外框、G243 数金圈都不靠肉眼。
+#
+# 注意：/worldbox view 是客户端命令树（ViewCommands），必须用 client.command；
+# /worldbox ui 走服务端树，用 mc.runCommand。发反了会 10 秒超时。
 # 用法：bash tools/g240_shots.sh [serial]，输出 docs/debug_shots/nameplate-hd/
-set -u
+set -eu
 ROOT="C:/Users/Administrator/orca/workspaces/小游戏mod/geoduck"
 M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
 S="${1:-${MCADB_SERIAL:-Dev}}"
 OUT="$ROOT/docs/debug_shots/nameplate-hd"
-mkdir -p "$OUT"
+TMP="$ROOT/.tmp-hd"
+mkdir -p "$OUT" "$TMP"
 
-PX=560; PY=90; PZ=640; PYAW=35; PPITCH=25
-OX=560; OY=190; OZ=640; OYAW=0; OPITCH=88
+ccmd() { "$M" -s "$S" call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1; }
+scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1; }
+shot() { "$M" -s "$S" shot -o "$1" >/dev/null 2>&1; }
 
-ccmd() { "$M" -s "$S" call client.command "{\"command\":\"$1\"}" 2>&1 | grep -a '"ok"' | head -1; }
-scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" 2>&1 | grep -a '"result"' | head -1; }
-shot() { "$M" -s "$S" shot -o "$OUT/$1" 2>&1 | tail -1; }
-tp()   { ccmd "/tp @s $1 $2 $3 $4 $5" >/dev/null; sleep 2; }
-
-echo "== 冻结世界（时间/天气/旁观，两张对照图除了名牌之外都不动） =="
-scmd "/gamemode spectator $S"
+echo "== 冻结世界 =="
+scmd "/gamemode spectator"
 scmd "/gamerule doDaylightCycle false"
 scmd "/gamerule doWeatherCycle false"
 scmd "/time set 6000"
 scmd "/weather clear"
 scmd "/worldbox ui labels on"
-scmd "/worldbox view force auto"
 
-echo "== 透视机位 ($PX,$PY,$PZ) yaw=$PYAW pitch=$PPITCH =="
-tp "$PX" "$PY" "$PZ" "$PYAW" "$PPITCH"
-shot "01-perspective.png"
-scmd "/worldbox ui labels off" >/dev/null; sleep 1
-shot "_01-labels-off.png"
-scmd "/worldbox ui labels on" >/dev/null; sleep 1
+# 对准函数：给相机与目标格，算 yaw/pitch 再 /tp（MC 的 yaw/pitch 与 atan2 的符号见 tools/g240_aim.py）
+aim() {
+  python "$ROOT/tools/g240_aim.py" "$1" "$2" "$3" "$4" "$5" "$6" --serial "$S" >/dev/null
+}
 
-echo "== 正交机位 ($OX,$OY,$OZ) yaw=$OYAW pitch=$OPITCH（这里有「视角被强制」提示行） =="
-# 提示行只在 view 被 force 住时画（SandboxHud#renderForcedBanner），所以这张图必须先 force overview：
-# 同一张图里既有正交名牌、又有提示行，G240 才能拿两者互相比像素密度。
-scmd "/worldbox view force overview" >/dev/null
-tp "$OX" "$OY" "$OZ" "$OYAW" "$OPITCH"
-shot "02-ortho.png"
-scmd "/worldbox view force auto" >/dev/null
+echo "== _q 透视名牌（两块牌 + 选中牌金圈） =="
+aim 560 120 560 540 86 730
+sleep 2
+scmd "/worldbox ui select none"; sleep 1
+scmd "/worldbox ui labels off"; sleep 1
+shot "$TMP/_q-off.png"
+shot "$OUT/_q-off.png"
+scmd "/worldbox ui labels on"; sleep 1
+shot "$OUT/_q-on.png"
+shot "$TMP/_q-on.png"
+echo "-- _q 差集（牌子矩形） --"
+python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_q-off.png" "$TMP/_q-on.png"
 
-echo "== 选中态（军牌 / 城牌） =="
-tp "$PX" "$PY" "$PZ" "$PYAW" "$PPITCH"
-scmd "/worldbox ui select army:1" >/dev/null; sleep 1
-shot "03-army-selected.png"
-scmd "/worldbox ui select city:1" >/dev/null; sleep 1
-shot "04-city-selected.png"
-scmd "/worldbox ui select none" >/dev/null
+echo "== _o 正交名牌 + 提示行 =="
+ccmd "/worldbox view force overview"; sleep 2
+aim 520 190 730 520 86 730
+sleep 2
+scmd "/worldbox ui labels off"; sleep 1
+shot "$OUT/_o-off.png"
+shot "$TMP/_o-off.png"
+scmd "/worldbox ui labels on"; sleep 1
+shot "$OUT/_o-on.png"
+shot "$TMP/_o-on.png"
+echo "-- _o 差集（牌子矩形） --"
+python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_o-off.png" "$TMP/_o-on.png"
+# 提示行基准（G240 的整数倍对照）：同图里的「视角被强制」横幅
+shot "$OUT/02-ortho.png"
 
-echo "== 远景精灵（G244：像素层不许被牵连） =="
-tp "$OX" 400 "$OZ" "$OYAW" 90
-shot "05-far-sprites.png"
-shot "_05-far-sprites-again.png"
+echo "== _s 选中态（金圈随选中走） =="
+aim 560 120 560 540 86 730
+scmd '/worldbox ui select "army:1"'; sleep 1
+shot "$OUT/_s-army.png"
+scmd '/worldbox ui select "city:1"'; sleep 1
+shot "$OUT/_s-city.png"
+scmd "/worldbox ui select none"; sleep 1
+shot "$OUT/_s-none.png"
 
-echo "== 屏幕读数 =="
-"$M" -s "$S" call client.command '{"command":"/tp @s 560 90 640 35 25"}' >/dev/null 2>&1
+echo "== 05 远景精灵（G244：像素层不被牵连） =="
+aim 520 400 730 520 60 730
+shot "$OUT/05-far-sprites.png"
+sleep 1
+shot "$OUT/_05-far-sprites-again.png"
+
+echo "== 收尾：恢复 auto，回安全机位 =="
+ccmd "/worldbox view force auto"
+scmd "/worldbox ui labels on"
 echo "== 文件 =="
 ls -la "$OUT" | grep -a png
