@@ -1048,6 +1048,12 @@ public final class SandboxSim implements SimView, SimControl {
     /**
      * 一场战斗的结算。攻方 = 军队，守方 = 城的驻军（城墙加成 30%/道）。
      * 扰动取自 {@code new Random(SimRules.mix(seed, day, x, z))}，同一天同一格结果固定。
+     *
+     * <p><b>联盟等级加成（外交第二批）</b>：3 级护甲乘守方 {@code defense}、4 级伤害乘攻方
+     * {@code attack}、5 级单位等级按 {@link SimRules#ALLIANCE_UNIT_LEVEL_STRENGTH_BONUS} 折算攻守双方战力；
+     * 攻守各按自己所在联盟的等级取，不在任何联盟里走 {@link AllianceBonuses#NONE}（乘 1.0）。
+     * 顺序固定为「先算 jitter，再乘联盟加成」，jitter 是 ±{@link SimRules#COMBAT_JITTER} 随机补正，
+     * 乘在加成之上不影响同 seed 同天同格的可复现性。</p>
      */
     private void resolveBattle(Army army, City target) {
         int attackerPolity = army.polityId;
@@ -1059,14 +1065,19 @@ public final class SandboxSim implements SimView, SimControl {
             return;
         }
 
+        // 攻守各取自己所在联盟的等级加成；没联盟就是 NONE（乘 1.0，结果与接线前一位不差）
+        AllianceBonuses attackerBonuses = allianceBonusesOf(attackerPolity);
+        AllianceBonuses defenderBonuses = allianceBonusesOf(defenderPolity);
+
         Random rng = new Random(SimRules.mix(seed, day, target.x, target.z));
 
         double attackJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
         double defendJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
 
-        double attack = army.strength * attackJitter;
+        // 顺序固定：先 jitter、再乘联盟加成；NONE 时两个乘数都是 1.0，等价于旧公式
+        double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
-                * defendJitter;
+                * defendJitter * defenderBonuses.defenseMultiplier();
 
         int attackerLosses;
         int defenderLosses;
@@ -1115,6 +1126,17 @@ public final class SandboxSim implements SimView, SimControl {
             battleHistory.remove(0);
         }
         battleHistory.add(battle);
+    }
+
+    /**
+     * 取某王国所在联盟的等级加成；不在任何联盟里返回 {@link AllianceBonuses#NONE}。
+     *
+     * <p>只认「联盟成员」这一条路：没联盟的王国 {@code allianceOf} 返回 {@code null}，
+     * 这里直接落到 {@code NONE}，绝不 NPE。联盟等级升级后下一场战斗立刻生效（不缓存）。</p>
+     */
+    private AllianceBonuses allianceBonusesOf(int polityId) {
+        Alliance alliance = diplomacy.allianceOf(polityId);
+        return alliance == null ? AllianceBonuses.NONE : alliance.allianceBonuses();
     }
 
     /** 城池易主：改归属、搬 cityIds、必要时换首都，攻方余兵并入守军，军队解散。 */
