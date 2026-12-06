@@ -23,15 +23,21 @@ mkdir -p "$OUT"
 PERSP=("749" "100" "697" "135" "8")     # x y z yaw pitch —— 透视，同屏城牌 + 军牌
 ORTHO=("650" "400" "598" "135" "89")    # x y z yaw pitch —— 正交俯瞰
 
-send() {
-    local reply
-    reply=$(vb_cmd "$1")
-    echo "  > $1  =>  $reply"
+log_reply() {
+    local reply="$1" cmd="$2"
+    echo "  > $cmd  =>  $reply"
     case "$reply" in
         *'"ok":true'*) ;;
-        *) echo "  【非 ok】$1 => $reply" >&2 ;;
+        *) echo "  【非 ok】$cmd => $reply" >&2 ;;
     esac
 }
+
+# 服务端指令（/worldbox、/gamerule、/time、/weather、/gamemode …）走控制台：
+# client.command 会被「客户端指令表里有同名根节点」的规则截胡，见 lib.sh 的 vb_server_cmd。
+srv() { log_reply "$(vb_server_cmd "$1")" "$1"; }
+
+# 客户端指令：/tp @s 这类要用玩家自己的执行源
+cli() { log_reply "$(vb_cmd "$1")" "$1"; }
 
 shot() {
     vb_shot "$OUT/$1"
@@ -42,9 +48,9 @@ shot() {
 
 tp() {
     # 发两次：OVERVIEW 阶段的相机锁会把 pitch 钉回 90，第一次会被吃掉（G168 实测）
-    send "/tp @s $1 $2 $3 $4 $5"
+    cli "/tp @s $1 $2 $3 $4 $5"
     sleep 1
-    send "/tp @s $1 $2 $3 $4 $5"
+    cli "/tp @s $1 $2 $3 $4 $5"
 }
 
 echo "== 建世界（种子 $SEED，创造） =="
@@ -56,32 +62,32 @@ sleep 3
 
 echo "== 冻结世界（时间 / 天气 / 旁观） =="
 # 不冻结的话昼夜推进会整屏差分，像素门禁直接假红
-send '/gamemode spectator @s'
-send '/gamerule doDaylightCycle false'
-send '/gamerule doWeatherCycle false'
-send '/time set 6000'
-send '/weather clear'
+srv '/gamemode spectator Dev'
+srv '/gamerule doDaylightCycle false'
+srv '/gamerule doWeatherCycle false'
+srv '/time set 6000'
+srv '/weather clear'
 
 echo "== 铺场景：三城 -> 第 60 天（18 城 + 军队#1） =="
-send "/worldbox setup three $SEED"
+srv "/worldbox setup three $SEED"
 sleep 3
-send '/worldbox sim attack 1 2'
-send '/worldbox sim tick 40'
+srv '/worldbox sim attack 1 2'
+srv '/worldbox sim tick 40'
 sleep 3
 # sim 会推进昼夜，重设一次保证和基线是同一时刻
-send '/time set 6000'
-send '/weather clear'
-send '/worldbox ui labels on'
+srv '/time set 6000'
+srv '/weather clear'
+srv '/worldbox ui labels on'
 
 echo "== 画面 01：透视（城牌 + 军牌同屏） =="
 tp "${PERSP[@]}"
 sleep 15          # llvmpipe 下区块生成 + 首帧都很慢，等足
 shot 01-city-and-army-perspective.png
 sleep 1
-send '/worldbox ui labels off'
+srv '/worldbox ui labels off'
 sleep 2
 shot 01-city-and-army-perspective-labels-off.png   # G167 差分的对照底图
-send '/worldbox ui labels on'
+srv '/worldbox ui labels on'
 sleep 2
 
 echo "== 画面 02：正交俯瞰 =="
@@ -89,22 +95,22 @@ tp "${ORTHO[@]}"
 sleep 18
 shot 02-city-and-army-ortho.png
 sleep 1
-send '/worldbox ui labels off'
+srv '/worldbox ui labels off'
 sleep 2
 shot 02-city-and-army-ortho-labels-off.png
-send '/worldbox ui labels on'
+srv '/worldbox ui labels on'
 sleep 2
 
 echo "== 画面 03 / 04：选中态 =="
 tp "${PERSP[@]}"
 sleep 10
-send '/worldbox ui select "army:1"'
+srv '/worldbox ui select "army:1"'
 sleep 2
 shot 03-army-selected.png
-send '/worldbox ui select "city:16"'
+srv '/worldbox ui select "city:16"'
 sleep 2
 shot 04-city-selected.png
-send '/worldbox ui select none'
+srv '/worldbox ui select none'
 
 echo "== 场景结束，产物 =="
 ls -l "$OUT"

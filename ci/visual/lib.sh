@@ -37,6 +37,20 @@ vb_cmd() {
     vb_post /api/clientcommand "$body"
 }
 
+# 以**服务端控制台**身份（权限 4）执行一条指令：scaffold 的 mc.runCommand。
+#
+# 为什么要这个而不只用 vb_cmd：vb_cmd 走 /api/clientcommand，它先在客户端指令表里找，
+# 找不到才转发服务端 —— 但只要指令的**第一个词**同时存在于客户端指令表（NeoForge 把
+# 客户端 / 服务端两张表并给补全用），scaffold 就判「这是客户端指令」，直接回
+# unknown_command，永远到不了服务端。worldbox 的客户端侧注册了 /worldbox view，
+# 于是所有 /worldbox 服务端子指令都会被这条规则吃掉（实测：setup / sim / ui 全是
+# unknown_command）。服务端指令一律走这里。
+vb_server_cmd() {
+    local args
+    args=$(python3 -c 'import json,sys; print(json.dumps({"command": sys.argv[1]}))' "$1")
+    vb_call mc.runCommand "$args"
+}
+
 # 拍一张整帧 PNG 到 <file>。只存盘，绝不回看。
 vb_shot() { vb_curl --max-time 120 -o "$1" "$VB_BASE/api/screen/shot"; }
 

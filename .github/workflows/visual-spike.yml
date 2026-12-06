@@ -24,6 +24,10 @@ on:
         description: '二级判据：跑 G167 像素门禁（要装 numpy/pillow/scipy）'
         type: boolean
         default: true
+      cold:
+        description: '冷启动模式：换一个空的 GRADLE_USER_HOME，量真冷启动耗时'
+        type: boolean
+        default: false
   # 【临时·仅 spike 自测期存在，进 PR 前删掉】
   # workflow_dispatch 要求工作流文件已经在默认分支上，否则 gh workflow run 直接 404。
   # spike 阶段不方便为了跑一次就往 master 上塞东西，所以先在**本分支**上用 push 触发。
@@ -53,6 +57,9 @@ env:
   VB_WORLD_SEED: ${{ inputs.seed }}
   VB_WORLD_NAME: visual-spike
   VB_SHOT_DIR: docs/debug_shots/cloud-spike
+  # 冷启动开关：手动触发看 inputs.cold；push 触发（spike 自测期）看提交标题里有没有 [cold]。
+  # 两者都是 false 时走正常的缓存路径（热启动）。
+  VB_COLD: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[cold]')) || inputs.cold || false }}
 
 jobs:
   visual-spike:
@@ -77,6 +84,15 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
+
+      # 冷启动：把 Gradle 用户目录换成空目录，缓存命中率归零。
+      # 注意**顺序**——必须在 Setup Gradle 之后：它自己会 export GRADLE_USER_HOME，
+      # 放它后面才能覆盖掉，而且 $GITHUB_ENV 里的值对该步之后才生效。
+      - name: 冷启动模式（空 GRADLE_USER_HOME）
+        if: env.VB_COLD == 'true'
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-cold" >>"$GITHUB_ENV"
+          echo "冷启动：改用空的 Gradle 用户目录，跳过依赖缓存（这一步会多花几分钟下依赖）"
 
       # 缓存 ~/.gradle/caches。第一次跑是冷缓（冷启动耗时），第二次起命中（热启动耗时）。
       - name: Setup Gradle
@@ -215,7 +231,9 @@ jobs:
           PY
 
       - name: 二级判据：G167 像素门禁（云端红绿 vs 本机红绿）
-        if: always() && inputs.pixel_gate != false
+        # push 触发时没有 inputs 上下文（inputs.pixel_gate 是 null，`null != false` 会被
+        # GitHub 当成 false —— 上一轮就是这样被静默跳过的），所以显式按事件来源分支。
+        if: always() && (github.event_name == 'push' || inputs.pixel_gate != false)
         run: |
           set -uo pipefail
           . ci/visual/lib.sh
