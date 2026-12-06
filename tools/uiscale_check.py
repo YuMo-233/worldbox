@@ -22,17 +22,12 @@ ROOTS = ("#status", "#panel", "#eventlog", "#selpanel")
 EPS = 0.5
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("path")
-    ap.add_argument("--expect-vw", type=int, default=None)
-    ap.add_argument("--expect-vh", type=int, default=None)
-    args = ap.parse_args()
-
+def parse(path):
+    """把一份探针输出解析成 (begin, views, rects)，供 uiscale_summary 复用。"""
     begin = None
     views = []
     rects = []
-    for line in open(args.path, encoding="utf-8", errors="replace"):
+    for line in open(path, encoding="utf-8", errors="replace"):
         m = BEGIN.search(line)
         if m:
             begin = tuple(int(x) for x in m.groups())
@@ -44,10 +39,21 @@ def main():
         m = RECT.search(line)
         if m:
             rects.append((m.group(1), m.group(2), *(float(x) for x in m.groups()[2:])))
+    return begin, views, rects
 
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("path")
+    ap.add_argument("--expect-vw", type=int, default=None)
+    ap.add_argument("--expect-vh", type=int, default=None)
+    args = ap.parse_args()
+
+    begin, views, rects = parse(args.path)
     if begin is None:
         print("FAIL 没有 RECT-BEGIN：探针没跑？")
         return 1
+
     gui_scale, win_w, win_h, gui_w, gui_h = begin
     print(f"BEGIN guiScale={gui_scale} window={win_w}x{win_h} gui={gui_w}x{gui_h}")
 
