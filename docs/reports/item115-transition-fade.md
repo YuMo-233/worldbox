@@ -79,7 +79,153 @@
 
 ## 6. 门禁结果（原始读数）
 
-见 `GATES.md` 的 `G115-1` ~ `G115-8` 节，每条都写了日志原文与像素差数值。
+八条全过。命令、期望与逐条原始读数写在 `GATES.md` 的 G115 节；这里放关键数值与证据文件。
+所有视觉门禁都在 854×480、客户端端口 25641、存档 `fade115` 上跑，截图走
+`/api/screen/shot` 直连，文件在 `docs/debug_shots/fade/`（该目录 gitignore，不入库），
+每批的毫秒时间戳与字节数在同名 `.manifest.tsv` 里。
+
+| 门禁 | 结果 | 关键读数 | 证据文件 |
+|---|---|---|---|
+| G115-1 构建 | 过 | `BUILD SUCCESSFUL in 9s` | — |
+| G115-2 单测 | 过 | `xml files=45 tests=333 failures=0 errors=0 skipped=0` | — |
+| G115-3 GameTest | 过 | 1024：81 条 / 1.056 min；512：81 条 / 42.93 s，两档 `All 81 required tests passed :)` | — |
+| G115-4 维度进 | 过 | enter-2 内 0.00 / 外 0.55 / 边缘 1.00；enter-3 内 0.00 / 外 0.44 / 边缘 1.20 | `enter-1..6.png`、`enter-ref.png`、`enter-post.png` |
+| G115-5 维度出 | 过 | leave-1/2/3 内 0.00，外 0.71 / 0.60 / 0.40，孔边缘 0.46 / 0.86 / 1.19 | `leave-1..6.png`、`leave-ref.png`、`leave-post.png` |
+| G115-6 视角段 | 过 | phase-2/3/4 中心度 0.74 / 0.84 / 0.94，四角 0.56 / 0.63 / 0.75 | `phase-1..5.png`、`phase-ref.png`、`phase-post.png` |
+| G115-7 静止 | 过 | 三张两两 differing px=0、maxdiff=0、mae=0.000000 | `idle-1..3.png` |
+| G115-8 二十轮 | 过 | 40 次翻转，贴图 18/18→58/58，GL 报错 0 | `tools/g115_cycles.py` 输出 |
+
+判读口径：`tools/g115_fade_radial.py` 把画面按到中心距离分成 10 个环，算每环 RGB 平均绝对差，
+按 `view_fade.fsh` 的公式反推 progress（半径、羽化都按同一套公式），并给出孔边缘位置。
+视角段那条另用 `--score`：每像素按「更像旧参考还是更像新参考」算 0~1 的中心度，
+因为 300 ms `ProjectionMorph` 与 fade 同源叠加，绝对差模型会把整帧变化误当成过渡。
+
+### 6.1 G115-4 维度进（05:01:04）
+
+```
+enter-ref.png 212971 B（旧画面：主世界 y=120 朝前）
+marker 'fade start' at 1796590864878
+frame1 124 ms 256657 B   frame2 319 ms 236977 B   frame3 377 ms 199942 B
+frame4 510 ms 169250 B   frame5 619 ms 141784 B   frame6 722 ms 203854 B
+post 1736 ms 247354 B（新画面：沙盘）
+```
+
+```
+帧        内圈   外圈   拟合p  rmse   边缘   判定
+enter-1   0.83   0.85   0.02   0.127   -     其它（过渡刚起步，孔还没张开）
+enter-2   0.00   0.55   0.45   0.001   1.00  圆形扩散 中心新四角旧
+enter-3   0.00   0.44   0.56   0.002   1.20  圆形扩散 中心新四角旧
+enter-4   0.00   0.11   0.78   0.001   -     整屏新
+enter-5   0.00   0.00   0.98   0.000   -     整屏新
+enter-6   0.00   0.00   0.98   0.000   -     整屏新
+```
+
+中心度：enter-2 中心 0.97 / 四角 0.46，enter-3 中心 0.97 / 四角 0.56 —— 中心已是新画面、四角还是旧的。
+
+日志原文：
+
+```
+05:01:04.688 fade 贴图创建 854x480（建/废=59/58）
+05:01:04.688 fade armed dim minecraft:overworld -> worldbox:sandbox，等新世界露出来再计时
+05:01:04.868 fade start reason=DIMENSION duration=600ms texture=854x480
+05:01:05.515 fade end reason=DIMENSION cause=放完 duration=600ms 贴图 建/废=59/59
+```
+
+### 6.2 G115-5 维度出（05:01:21）
+
+```
+leave-ref.png 247414 B（旧画面：沙盘）
+marker 'fade start' at 1796590881438
+frame1 155 ms 311726 B   frame2 259 ms 336736 B   frame3 380 ms 338221 B
+frame4 505 ms 285246 B   frame5 594 ms 243966 B   frame6 735 ms 241863 B
+post 2350 ms 238595 B（新画面：主世界）
+```
+
+```
+帧        内圈   外圈   拟合p  rmse   边缘   判定
+leave-1   0.00   0.71   0.23   0.168   0.46  圆形扩散 中心新四角旧
+leave-2   0.00   0.60   0.42   0.028   0.86  圆形扩散 中心新四角旧
+leave-3   0.00   0.40   0.60   0.016   1.19  圆形扩散 中心新四角旧
+leave-4   0.00   0.12   0.80   0.026   -     整屏新
+leave-5   0.00   0.07   0.90   0.032   -     整屏新
+leave-6   0.00   0.06   0.90   0.029   -     整屏新
+```
+
+孔边缘 0.46→0.86→1.19 单调外推；中心度 leave-1/2/3 为 0.91 / 0.96 / 1.00，四角 0.36 / 0.45 / 0.59。
+leave-1 的 rmse 偏大是新主世界还在流式加载，外圈参考不干净，但不影响「内低外高」的形态判定。
+
+日志原文：
+
+```
+05:01:21.329 fade 贴图创建 854x480（建/废=60/59）
+05:01:21.329 fade armed dim worldbox:sandbox -> minecraft:overworld，等新世界露出来再计时
+05:01:21.429 fade start reason=DIMENSION duration=600ms texture=854x480
+05:01:22.035 fade end reason=DIMENSION cause=放完 duration=600ms 贴图 建/废=60/60
+```
+
+### 6.3 G115-6 视角段（05:03:26）
+
+工单写的是「俯瞰滚轮降到近景」，但滚轮在本项目里不控制相机高度（`MouseScrollingEvent` 只被
+过渡组件用来吞输入），所以改用同一条状态机的高度通路：`/tp @s ~ 200 ~` 站到俯瞰，等 2 s，
+再 `/tp @s ~ 70 ~` 降到近景。另外也用 `/worldbox view force overview|near` 复核过一遍，
+两次都拿到合格中间帧，下面记高度通路这一组。
+
+```
+phase-ref.png 41494 B（俯瞰，正交）
+marker 'fade start' at 1796591006281
+frame1 95 ms 176595 B   frame2 155 ms 105685 B   frame3 221 ms 78500 B
+frame4 285 ms 53161 B   frame5 352 ms 66175 B
+post 1912 ms 66207 B（近景，透视）
+```
+
+```
+帧        中心度  四角  判定
+phase-1   0.68   0.55  无明显径向偏置（差 0.13，差一点点）
+phase-2   0.74   0.56  中心偏新 四角偏旧
+phase-3   0.84   0.63  中心偏新 四角偏旧
+phase-4   0.94   0.75  中心偏新 四角偏旧
+phase-5   1.00   0.99  无明显径向偏置（已放完）
+```
+
+径向绝对差那一列在这条上全是「其它」（拟合 rmse 0.08~0.26）：正交→透视的投影形变本身就从中心往外扩，
+跟遮罩孔叠在一起，参考帧对不上整帧。所以视角段以中心度为准，三帧中间态成立。
+
+日志原文：
+
+```
+05:03:26.271 fade 贴图创建 854x480（建/废=69/68）
+05:03:26.271 fade start reason=VIEW duration=300ms texture=854x480
+05:03:26.597 fade end reason=VIEW cause=放完 duration=300ms 贴图 建/废=69/69
+```
+
+### 6.4 G115-7 静止不过渡（05:00）
+
+主世界 `/tick freeze`、F1 隐藏 HUD、脚下铺 13×13 石地板朝下看，连拍三张：
+
+```
+idle-1 vs idle-2: differing px=0 maxdiff=0 mae=0.000000
+idle-2 vs idle-3: differing px=0 maxdiff=0 mae=0.000000
+idle-1 vs idle-3: differing px=0 maxdiff=0 mae=0.000000
+```
+
+不铺地板时会有约 0.07% 像素差 1~2 级（云、水这类按真实时间走的贴图动画），那是画面本身的动画，
+不是过渡；铺纯石地板把变量去掉后严格为 0。
+
+### 6.5 G115-8 二十轮进出（04:58–04:59）
+
+```
+start dimension='minecraft:overworld' cycles=20 first=enter
+cycle 01..20 enter/leave 全 OK，wait_dimension 全在 0.2 s 内返回
+done in 58.4s failures=0
+texture counters 建/废=58/58
+diag: [worldbox] 过渡状态=IDLE progress=0.000 时长=0ms 原因=无 贴图=0x0 ｜ 贴图 建/废=58/58
+GL/异常行 0 条
+RESULT PASS
+```
+
+窗口内计数：`fade start reason=DIMENSION` 40 条、`fade end reason=DIMENSION` 40 条；
+贴图从 18/18 起，每轮 +2 建 +2 废，收在 58/58，没有只建不废的条目。
+脚本每次翻转后等 1.2 s，避免新世界还在加载时下一条聊天指令被吞（第一版就栽在这）。
 
 ## 7. 没做 / 边界
 

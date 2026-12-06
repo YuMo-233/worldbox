@@ -1,112 +1,184 @@
-#!/usr/bin/env python3
-"""G115 中心渐变门禁的像素判读：给一串过渡期间的连拍帧，量「中间/四角」分别更像旧画面还是新画面。
+"""G115 过渡中间态判读：比较每帧的「中心块」与「四角块」分别更像旧画面还是新画面。
 
-    python tools/g115_fade_check.py --old pre.png --new post.png frame-2.png frame-3.png ...
+几何口径（与 ViewFadeMath / view_fade.fsh 一致）：屏幕中心为原点、半高为 1、
+x 按宽高比拉伸；遮罩是圆，半径 = progress * sqrt(aspect^2 + 1)。
 
-口径：
-- 参考帧 `--old` = 过渡开始前的旧画面，`--new` = 过渡结束、画面稳定后的新画面。
-- 区域：中心块（默认宽 32%、高 28%）与四角块（默认 18% × 18%）。
-- 指标：区域内每像素 RGB 三通道绝对差的平均值（0~255）。数值越小越像该参考帧。
+要判「中间态」，采样块必须落在遮罩洞的内外两侧：
+  - 中心块取屏幕正中最内 16% x 16%（ndc 半宽 0.08）→ 对角距离 ~0.16，
+    p >= 0.08 就整块进洞（露新画面）。
+  - 四角块取每个角最外 8% x 8%（ndc 0.92..1.0）→ 最近角距离 ~1.88，
+    p <= 0.92 时整块仍在洞外（画旧画面并按 (1-p) 淡出）。
 
-判定（中心先揭、四角后揭 = ADR 0017 的中心渐变）：
-- `中间态`：中心已经更像新画面，同时四角还更像旧画面；
-- `全旧` / `全新`：整块都贴着一头；
-- `其它`：两不像（比如加载画面），需要人看截图。
-
-只做算术，不生成图片，也不改任何输入文件。
+用法: python tools/g115_fade_check.py --old ref.png --new post.png <frames...>
 """
-import argparse
 
-import numpy as np
-from PIL import Image
+from __future__ import annotations
 
-CENTER_W = 0.32
-CENTER_H = 0.28
-CORNER_W = 0.18
-CORNER_H = 0.18
+import struct
+import sys
+import zlib
 
 
-def load(path):
-    img = Image.open(path).convert("RGB")
-    return np.asarray(img, dtype=np.int16)
+def read_png(path: str) -> tuple:
+    with open(path, "rb") as fh:
+        data = fh.read()
+    if len(data) < 8 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"not a png: {path} ({len(data)} bytes)")
+    pos = 8
+    width = height = depth = ctype = 0
+    idat = b""
+    while pos < len(data):
+        (length,) = struct.unpack(">I", data[pos : pos + 4])
+        ctag = data[pos + 4 : pos + 8]
+        chunk = data[pos + 8 : pos + 8 + length]
+        if ctag == b"IHDR":
+            width, height, depth, ctype = struct.unpack(">IIBB", chunk[:10])
+        elif ctag == b"IDAT":
+            idat += chunk
+        elif ctag == b"IEND":
+            break
+        pos += 12 + length
+    if depth != 8 or ctype not in (2, 6):
+        raise ValueError(f"unsupported png depth={depth} ctype={ctype}")
+    channels = 3 if ctype == 2 else 4
+    raw = zlib.decompress(idat)
+    stride = width * channels
+    out = bytearray(width * height * 3)
+    prev = bytearray(stride)
+    p = 0
+    for y in range(height):
+        f = raw[p]
+        p += 1
+        line = bytearray(raw[p : p + stride])
+        p += stride
+        if f == 1:
+            for i in range(channels, stride):
+                line[i] = (line[i] + line[i - channels]) & 0xFF
+        elif f == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 0xFF
+        elif f == 3:
+            for i in range(stride):
+                left = line[i - channels] if i >= channels else 0
+                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif f == 4:
+            for i in range(stride):
+                a = line[i - channels] if i >= channels else 0
+                b = prev[i]
+                c = prev[i - channels] if i >= channels else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 0xFF
+        base = y * width * 3
+        for x in range(width):
+            s = x * channels
+            d = base + x * 3
+            out[d] = line[s]
+            out[d + 1] = line[s + 1]
+            out[d + 2] = line[s + 2]
+        prev = line
+    return width, height, out
 
 
-def region_masks(h, w):
-    """返回 (中心块, 四角块) 两个布尔掩码。"""
-    center = np.zeros((h, w), dtype=bool)
-    cw = int(w * CENTER_W) // 2
-    ch = int(h * CENTER_H) // 2
-    center[h // 2 - ch:h // 2 + ch, w // 2 - cw:w // 2 + cw] = True
-
-    corners = np.zeros((h, w), dtype=bool)
-    kw = int(w * CORNER_W)
-    kh = int(h * CORNER_H)
-    for ys in (slice(0, kh), slice(h - kh, h)):
-        for xs in (slice(0, kw), slice(w - kw, w)):
-            corners[ys, xs] = True
-    return center, corners
-
-
-def mean_abs_diff(a, b, mask):
-    d = np.abs(a - b).mean(axis=2)  # (h, w)
-    return float(d[mask].mean())
+def block(img: tuple, fx0: float, fy0: float, fx1: float, fy1: float) -> list:
+    width, height, px = img
+    x0, x1 = int(fx0 * width), max(int(fx1 * width), int(fx0 * width) + 1)
+    y0, y1 = int(fy0 * height), max(int(fy1 * height), int(fy0 * height) + 1)
+    acc = [0.0, 0.0, 0.0]
+    n = 0
+    for y in range(y0, y1):
+        base = y * width * 3
+        for x in range(x0, x1):
+            d = base + x * 3
+            acc[0] += px[d]
+            acc[1] += px[d + 1]
+            acc[2] += px[d + 2]
+            n += 1
+    return [v / max(n, 1) for v in acc]
 
 
-def verdict(center_old, center_new, corner_old, corner_new, center_scale, corner_scale):
-    """中心已经贴住新画面、同时四角还明显不是新画面 = 中间态。
-
-    用 old/new 两帧在该区域自身的差（scale）做归一，避免阈值跟场景差多少挂钩：
-    - 中心：`|frame-new| < 0.25×scale` 视为「已经是新画面」；
-    - 四角：`|frame-new| >= 0.35×scale` 视为「还不是新画面」（四角旧帧以 alpha=(1-p) 淡出，
-      进度 p 越大越淡；p 超过约 0.65 之后四角已经淡到看不出来，就不再算中间态）。
-    """
-    center_is_new = center_scale > 4.0 and center_new < 0.25 * center_scale
-    corner_not_new = corner_scale > 4.0 and corner_new >= 0.35 * corner_scale
-    if center_is_new and corner_not_new:
-        return "中间态"
-    if center_old < 12.0 and corner_old < 12.0:
-        return "全旧"
-    if center_new < 12.0 and corner_new < 12.0:
-        return "全新"
-    return "其它"
+def diff(a: list, b: list) -> float:
+    return sum(abs(a[i] - b[i]) for i in range(3)) / 3.0
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--old", required=True, help="过渡前那一帧")
-    ap.add_argument("--new", required=True, help="过渡结束后稳定那一帧")
-    ap.add_argument("frames", nargs="+", help="待判读的连拍帧")
-    args = ap.parse_args()
+def regions(img: tuple) -> dict:
+    return {
+        "center": block(img, 0.42, 0.42, 0.58, 0.58),
+        "tl": block(img, 0.0, 0.0, 0.08, 0.08),
+        "tr": block(img, 0.92, 0.0, 1.0, 0.08),
+        "bl": block(img, 0.0, 0.92, 0.08, 1.0),
+        "br": block(img, 0.92, 0.92, 1.0, 1.0),
+    }
 
-    old = load(args.old)
-    new = load(args.new)
-    h, w = old.shape[:2]
-    if new.shape[:2] != (h, w):
-        print(f"!! 参考帧尺寸不一致 old={w}x{h} new={new.shape[1]}x{new.shape[0]}，按左上角裁剪")
-        h = min(h, new.shape[0])
-        w = min(w, new.shape[1])
-        old = old[:h, :w]
-        new = new[:h, :w]
-    center, corners = region_masks(h, w)
-    everything = np.ones((h, w), dtype=bool)
-    center_scale = mean_abs_diff(old, new, center)
-    corner_scale = mean_abs_diff(old, new, corners)
-    print(f"参考帧 {w}x{h}  中心块={int(center.sum())}px  四角块={int(corners.sum())}px")
-    print(f"整图 |old-new| 平均 {mean_abs_diff(old, new, everything):.1f}"
-          f"  （中心块 {center_scale:.1f} / 四角块 {corner_scale:.1f}）")
-    print("frame                                  中心@旧  中心@新   四角@旧  四角@新  判定")
-    for path in args.frames:
-        frame = load(path)
-        if frame.shape[:2] != (h, w):
-            print(f"  {path:36s} 尺寸不符 {frame.shape[1]}x{frame.shape[0]}，跳过")
+
+def main() -> int:
+    args = sys.argv[1:]
+    old_path = new_path = None
+    frames = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--old":
+            old_path = args[i + 1]
+            i += 2
+        elif args[i] == "--new":
+            new_path = args[i + 1]
+            i += 2
+        else:
+            frames.append(args[i])
+            i += 1
+    if not (old_path and new_path and frames):
+        print(__doc__)
+        return 2
+
+    old = read_png(old_path)
+    new = read_png(new_path)
+    ro, rn = regions(old), regions(new)
+    corners_o = [ro[k] for k in ("tl", "tr", "bl", "br")]
+    corners_n = [rn[k] for k in ("tl", "tr", "bl", "br")]
+
+    scale_c = diff(ro["center"], rn["center"])
+    scale_k = sum(diff(corners_o[j], corners_n[j]) for j in range(4)) / 4.0
+    print(f"尺寸 {old[0]}x{old[1]}")
+    print(f"参考对比度 中心={scale_c:.2f} 四角={scale_k:.2f}")
+    print("file\tcenter@old\tcenter@new\tcorner@old\tcorner@new\tverdict")
+    verdicts = []
+    for path in frames:
+        try:
+            r = regions(read_png(path))
+        except Exception as exc:  # noqa: BLE001
+            print(f"{path}\tERROR {exc}")
             continue
-        co = mean_abs_diff(frame, old, center)
-        cn = mean_abs_diff(frame, new, center)
-        ko = mean_abs_diff(frame, old, corners)
-        kn = mean_abs_diff(frame, new, corners)
-        print(f"  {path:36s} {co:7.1f} {cn:8.1f} {ko:8.1f} {kn:8.1f}"
-              f"  {verdict(co, cn, ko, kn, center_scale, corner_scale)}")
+        c_old = diff(r["center"], ro["center"])
+        c_new = diff(r["center"], rn["center"])
+        k_old = sum(diff(r[k], ro[k]) for k in ("tl", "tr", "bl", "br")) / 4.0
+        k_new = sum(diff(r[k], rn[k]) for k in ("tl", "tr", "bl", "br")) / 4.0
+        # 遮罩洞内 = 纯新；洞外 = 旧帧按 (1-p) 叠在新画面上 = 新旧都像一点。
+        # 中间态的特征：中心几乎就是新画面，四角既不像纯旧也不像纯新。
+        if scale_c > 4 and scale_k > 4:
+            mid = (
+                c_new < 0.15 * scale_c
+                and k_new > 0.15 * scale_k
+                and k_old > 0.15 * scale_k
+            )
+        else:
+            mid = False
+        if c_old < 1.5 and k_old < 1.5:
+            verdict = "纯旧"
+        elif c_new < 1.5 and k_new < 1.5:
+            verdict = "纯新"
+        elif mid:
+            verdict = "中间态"
+        else:
+            verdict = "混杂"
+        verdicts.append(verdict)
+        cn = c_new / scale_c if scale_c else 0.0
+        kn = k_new / scale_k if scale_k else 0.0
+        ko = k_old / scale_k if scale_k else 0.0
+        print(f"{path}\t{c_old:.2f}\t{c_new:.2f}\t{k_old:.2f}\t{k_new:.2f}\t{verdict}"
+              f"\t中心新={cn:.2f} 四角旧={ko:.2f} 四角新={kn:.2f}")
+    print(f"中间态帧数: {verdicts.count('中间态')}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

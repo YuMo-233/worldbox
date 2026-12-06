@@ -3323,3 +3323,64 @@ Item 115 / ADR 0017：维度进出与俯瞰↔近景切换时，旧画面从**�
   `All 81 required tests passed :)`（`BUILD SUCCESSFUL in 1m 28s`）；
   512 → `========= 81 GAME TESTS COMPLETE IN 42.93 s ======================`、
   `All 81 required tests passed :)`（`BUILD SUCCESSFUL in 1m 9s`）。跑完已把 `size` 还原成 `1024`。
+
+- [x] G115-4: 维度进过渡（中心先露新画面）
+  CHECK: 主世界 y=120 朝前站定，跑
+         `python tools/g115_radial_burst.py --prefix enter --count 6 --inflight 1 --spacing-ms 120
+         --delay-ms 60 --command "/worldbox enter"`
+  EXPECT: 至少一帧「画面中心已是新画面、四角还是旧画面」
+  CWD: .
+  实测（2026-12-07 05:01）：6 张之间隔 124 / 319 / 377 / 510 / 619 / 722 ms。
+  `enter-2.png` 内圈 0.00、外圈 0.55、拟合 p=0.45、rmse 0.001、孔边缘 1.00；
+  `enter-3.png` 内圈 0.00、外圈 0.44、p=0.56、rmse 0.002、孔边缘 1.20，中心度 0.97 / 四角 0.56
+  → 两帧都判「圆形扩散 中心新四角旧」，孔边缘 1.00→1.20 外推。`enter-4..6` 已整屏新。
+  日志原文：`fade armed dim minecraft:overworld -> worldbox:sandbox，等新世界露出来再计时`、
+  `fade start reason=DIMENSION duration=600ms texture=854x480`（05:01:04.868）、
+  `fade end reason=DIMENSION cause=放完 duration=600ms 贴图 建/废=59/59`（05:01:05.515）。
+
+- [x] G115-5: 维度出过渡（方向相反）
+  CHECK: 沙盘里跑 `python tools/g115_radial_burst.py --prefix leave --count 6 --inflight 1
+         --spacing-ms 120 --delay-ms 60 --command "/worldbox leave"`
+  EXPECT: 同 G115-4，中心先回旧画面
+  CWD: .
+  实测（2026-12-07 05:01）：6 张之间隔 155 / 259 / 380 / 505 / 594 / 735 ms。
+  `leave-1` 内 0.00 / 外 0.71、p=0.23、孔边缘 0.46；`leave-2` 0.00 / 0.60、p=0.42、边缘 0.86；
+  `leave-3` 0.00 / 0.40、p=0.60、边缘 1.19 —— 三帧全判「圆形扩散 中心新四角旧」，
+  孔边缘单调外推 0.46→0.86→1.19，中心度 0.91 / 0.96 / 1.00 对四角 0.36 / 0.45 / 0.59。`leave-4..6` 整屏新。
+  日志原文：`fade armed dim worldbox:sandbox -> minecraft:overworld，等新世界露出来再计时`、
+  `fade start reason=DIMENSION duration=600ms texture=854x480`（05:01:21.429）、
+  `fade end reason=DIMENSION cause=放完 duration=600ms 贴图 建/废=60/60`（05:01:22.035）。
+
+- [x] G115-6: 视角段过渡
+  CHECK: 沙盘内 `/tp @s ~ 200 ~` 站到俯瞰，等 2 s（400 ms 停留 + 300 ms 形变走完），再跑
+         `python tools/g115_radial_burst.py --prefix phase --count 5 --inflight 1 --spacing-ms 60
+         --delay-ms 50 --command "/tp @s ~ 70 ~"`（高度降到近景，走的是同一条状态机；
+         滚轮不控制相机高度，故用高度通路代替）
+  EXPECT: 至少一帧中心新、四角旧
+  CWD: .
+  实测（2026-12-07 05:03）：5 张之间隔 95 / 155 / 221 / 285 / 352 ms。中心度/四角：phase-1 0.68/0.55、
+  phase-2 0.74/0.56、phase-3 0.84/0.63、phase-4 0.94/0.75、phase-5 1.00/0.99
+  —— phase-2 / 3 / 4 三帧「中心偏新 四角偏旧」，达标。
+  这条不能用径向绝对差模型判：300 ms `ProjectionMorph` 与 fade 同源叠加，参考帧是过渡前的正交画面，
+  整帧都在变（拟合 rmse 0.08~0.26），所以用 `--score` 的相对中心度。
+  日志原文：`fade 贴图创建 854x480（建/废=69/68）`、
+  `fade start reason=VIEW duration=300ms texture=854x480`（05:03:26.271）、
+  `fade end reason=VIEW cause=放完 duration=300ms 贴图 建/废=69/69`（05:03:26.597）。
+
+- [x] G115-7: 不该过渡时不过渡
+  CHECK: 主世界 `/tick freeze`、F1 隐藏 HUD、脚下铺 13x13 石地板并朝下看，连拍 3 张
+         （`docs/debug_shots/fade/idle-1..3.png`）
+  EXPECT: 三张完全一样（像素差 0）
+  CWD: .
+  实测（2026-12-07 05:00）：两两比对 differing px=0、maxdiff=0、mae=0.000000。
+  不铺地板时云/水这类按真实时间走的贴图动画会让约 0.07% 像素差 1~2 级，那是画面动画不是过渡，
+  所以用纯石地板把变量去掉。
+
+- [x] G115-8: 反复进出不泄显存
+  CHECK: `python tools/g115_cycles.py --cycles 20 --start enter`
+  EXPECT: 40 次翻转全过、贴图创建/释放配平、无 GL 报错
+  CWD: .
+  实测（2026-12-07 04:58–04:59）：20 轮 40 次翻转 failures=0，总耗时 58.4 s；
+  贴图计数从 `18/18` 走到 `58/58`（+40 建 / +40 废，完全配对）；窗口内 `fade start reason=DIMENSION` 40 条、
+  `fade end reason=DIMENSION` 40 条；`GL error|GL_INVALID|Exception|crash|FATAL` 0 条；
+  收尾 `/worldbox view fade` → `过渡状态=IDLE progress=0.000 时长=0ms 原因=无 贴图=0x0 ｜ 贴图 建/废=58/58`。

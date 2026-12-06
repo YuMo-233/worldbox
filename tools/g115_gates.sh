@@ -10,6 +10,10 @@
 # 截图目录默认 docs/debug_shots/fade/，可用 OUTDIR 覆盖；日志默认 run/logs/latest.log，可用 LOGFILE 覆盖。
 set -u
 
+# Git Bash 会把 "/worldbox ..." 当成路径改写成 "C:/Program Files/Git/worldbox ..."，
+# 指令就发不出去了（客户端只会回 unknown_command）。必须关掉 MSYS 的路径转换。
+export MSYS_NO_PATHCONV=1
+
 MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
 OUTDIR="${OUTDIR:-docs/debug_shots/fade}"
 LOGFILE="${LOGFILE:-run/logs/latest.log}"
@@ -27,18 +31,56 @@ mkdir -p "$OUTDIR"
 now_ms() { date +%s%3N 2>/dev/null || echo "$(($(date +%s) * 1000))"; }
 
 LAST_TOOK=0
+# 截图直接打 HTTP：mcadb.cmd 每张要 0.7 秒（PowerShell 启动开销），120ms 的连拍节奏根本跟不上；
+# curl 打 /api/screen/shot 只要 ~95ms，一帧一张够用。端口默认 25641（本工区 aiscaffold 配置）。
+PORT="${PORT:-25641}"
 shot() {
     local path="$1" label="$2" t0 t1 size
     rm -f "$path"
     t0=$(now_ms)
-    "$MCADB" -s "$INST" shot -o "$path" > /dev/null 2>&1
+    curl.exe -s -S --max-time 10 --ssl-no-revoke -o "$path" "http://127.0.0.1:$PORT/api/screen/shot" > /dev/null 2>&1
     t1=$(now_ms)
     LAST_TOOK=$((t1 - t0))
     size=$(stat -c %s "$path" 2>/dev/null || echo 0)
     echo "$label t=$t1 took=${LAST_TOOK}ms bytes=$size file=$path"
 }
 
-send() { "$MCADB" -s "$INST" command "$1" > /dev/null 2>&1; }
+# /worldbox enter|leave 这类服务端指令走不了 /api/clientcommand：那个接口先查「指令表第一个词」，
+# 客户端指令表里没有 worldbox 的服务端子节点就直接回 unknown_command（不是权限问题）。
+# 所以改走聊天栏注入：先 /api/input/text 打字（没界面时它自己按 T 开聊天栏），再按 ENTER 提交。
+chat_command() {
+    curl.exe -s -S --max-time 10 --ssl-no-revoke -X POST "http://127.0.0.1:$PORT/api/input/text" \
+        -H "Content-Type: application/json" \
+        -d "{\"text\":\"$1\"}" > /dev/null 2>&1
+    sleep 0.05
+    curl.exe -s -S --max-time 10 --ssl-no-revoke -X POST "http://127.0.0.1:$PORT/api/input/key" \
+        -H "Content-Type: application/json" \
+        -d '{"key":"ENTER"}' > /dev/null 2>&1
+}
+
+# 优先直通；直通说 unknown_command 就落回聊天栏（服务端指令）
+send() {
+    local out
+    out=$(curl.exe -s -S --max-time 10 --ssl-no-revoke -X POST "http://127.0.0.1:$PORT/api/clientcommand" \
+        -H "Content-Type: application/json" \
+        -d "{\"command\":\"$1\"}" 2>/dev/null | tr -d '\r')
+    case "$out" in
+        *unknown_command*|"") chat_command "$1" ;;
+    esac
+}
+
+# 发指令并把返回原文打出来（诊断行靠它取证）
+send_out() {
+    echo "--- $1"
+    local out
+    out=$(curl.exe -s -S --max-time 10 --ssl-no-revoke -X POST "http://127.0.0.1:$PORT/api/clientcommand" \
+        -H "Content-Type: application/json" \
+        -d "{\"command\":\"$1\"}" 2>&1 | tr -d '\r')
+    echo "$out"
+    case "$out" in
+        *unknown_command*) echo "（客户端指令表里没有，改走聊天栏注入）"; chat_command "$1" ;;
+    esac
+}
 
 # MC 的 latest.log 在这台机器上是 GBK 写的，脚本里的中文 pattern 是 UTF-8。
 # 凡是要匹配中文日志行，先过一遍 iconv；iconv 不可用就退回原文（英文 pattern 仍能命中）。
@@ -46,12 +88,6 @@ log_tail_utf8() {
     local base="$1"
     tail -n +$((base + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
         | { iconv -f GBK -t UTF-8 2>/dev/null || cat; }
-}
-
-# 发指令并把返回原文打出来（诊断行靠它取证）
-send_out() {
-    echo "--- $1"
-    "$MCADB" -s "$INST" command "$1" 2>&1 | tr -d '\r' | tail -4
 }
 
 # 等日志里出现第 n 行之后的 "fade start"，最多等 $2 毫秒
