@@ -1,7 +1,7 @@
 # 云端拍图 spike：GitHub Actions + Xvfb + Mesa llvmpipe
 
 **性质**：可行性 spike（工单：视觉槽扩容）。不是最终实现。
-**分支/入口**：`YuMo-233/visual-spike`，workflow `.github/workflows/visual-spike.yml`（手动触发）。
+**分支/入口**：`YuMo-233/visual-spike`，PR #9，workflow `.github/workflows/visual-spike.yml`（手动触发）。
 **日期**：2026-12-07。
 
 ## 一句话结论
