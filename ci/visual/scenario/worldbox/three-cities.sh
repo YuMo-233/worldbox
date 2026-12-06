@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# worldbox 专属层：固定场景 + 拍照序列。
+#
+# 这一段**不通用**——世界种子、模组指令、机位坐标、门禁要求的画面全是本项目的。
+# 搬到 mc-ai-scaffold 时这一段要原地留下（将来由 worldbox 的薄调用方 workflow
+# 传一个场景脚本路径给通用 workflow）。
+#
+# 场景来源：GATES.md G168（透视 / 正交各一张，只存盘不 Read 回看）。
+# 重放要求：同种子 + 同机位 + 冻结时间天气 + 854×480，两次跑出来的图应当逐像素接近。
+#
+# 用法：ci/visual/scenario/worldbox/three-cities.sh [输出目录]
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../../lib.sh
+. "$HERE/../../lib.sh"
+
+SEED="${VB_WORLD_SEED:-20261206}"
+WORLD="${VB_WORLD_NAME:-visual-spike}"
+OUT="${1:-docs/debug_shots/cloud-spike}"
+mkdir -p "$OUT"
+
+# 相机机位（G168 实测坐标，写死，不用相对位置）
+PERSP=("749" "100" "697" "135" "8")     # x y z yaw pitch —— 透视，同屏城牌 + 军牌
+ORTHO=("650" "400" "598" "135" "89")    # x y z yaw pitch —— 正交俯瞰
+
+send() {
+    local reply
+    reply=$(vb_cmd "$1")
+    echo "  > $1  =>  $reply"
+    case "$reply" in
+        *'"ok":true'*) ;;
+        *) echo "  【非 ok】$1 => $reply" >&2 ;;
+    esac
+}
+
+shot() {
+    vb_shot "$OUT/$1"
+    local size
+    size=$(stat -c%s "$OUT/$1" 2>/dev/null || echo '?')
+    echo "  拍下 $OUT/$1 (${size} B)"
+}
+
+tp() {
+    # 发两次：OVERVIEW 阶段的相机锁会把 pitch 钉回 90，第一次会被吃掉（G168 实测）
+    send "/tp @s $1 $2 $3 $4 $5"
+    sleep 1
+    send "/tp @s $1 $2 $3 $4 $5"
+}
+
+echo "== 建世界（种子 $SEED，创造） =="
+# 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
+VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+echo
+sleep 3
+
+echo "== 冻结世界（时间 / 天气 / 旁观） =="
+# 不冻结的话昼夜推进会整屏差分，像素门禁直接假红
+send '/gamemode spectator @s'
+send '/gamerule doDaylightCycle false'
+send '/gamerule doWeatherCycle false'
+send '/time set 6000'
+send '/weather clear'
+
+echo "== 铺场景：三城 -> 第 60 天（18 城 + 军队#1） =="
+send "/worldbox setup three $SEED"
+sleep 3
+send '/worldbox sim attack 1 2'
+send '/worldbox sim tick 40'
+sleep 3
+# sim 会推进昼夜，重设一次保证和基线是同一时刻
+send '/time set 6000'
+send '/weather clear'
+send '/worldbox ui labels on'
+
+echo "== 画面 01：透视（城牌 + 军牌同屏） =="
+tp "${PERSP[@]}"
+sleep 15          # llvmpipe 下区块生成 + 首帧都很慢，等足
+shot 01-city-and-army-perspective.png
+sleep 1
+send '/worldbox ui labels off'
+sleep 2
+shot 01-city-and-army-perspective-labels-off.png   # G167 差分的对照底图
+send '/worldbox ui labels on'
+sleep 2
+
+echo "== 画面 02：正交俯瞰 =="
+tp "${ORTHO[@]}"
+sleep 18
+shot 02-city-and-army-ortho.png
+sleep 1
+send '/worldbox ui labels off'
+sleep 2
+shot 02-city-and-army-ortho-labels-off.png
+send '/worldbox ui labels on'
+sleep 2
+
+echo "== 画面 03 / 04：选中态 =="
+tp "${PERSP[@]}"
+sleep 10
+send '/worldbox ui select "army:1"'
+sleep 2
+shot 03-army-selected.png
+send '/worldbox ui select "city:1"'
+sleep 2
+shot 04-city-selected.png
+send '/worldbox ui select none'
+
+echo "== 场景结束，产物 =="
+ls -l "$OUT"

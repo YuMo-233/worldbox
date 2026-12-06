@@ -62,3 +62,6 @@ docs/debug_shots/
 
 # 无扩展名的临时日志（.tmp-*/ 只匹配目录）
 .tmp-*
+
+# Python 字节码
+__pycache__/
