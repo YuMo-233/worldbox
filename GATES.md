@@ -314,3 +314,41 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 两轮 fps 中位数相差 ≤ 10%
   CWD: worldbox 检出根
   实测：待补 —— 本机 visual 槽被扩容任务独占，等槽释放后补拍（同 G210-6）。取证脚本里的 fps 采样段已写好，`view residents off` 那一轮即合并前基线（统计循环照跑，只不落笔）。
+
+---
+
+## 沙盒操控第二轮门禁（Item 114，G114-1 ~ G114-9，2026-12-07）
+
+ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 降低靠近、下滚 = 抬高拉远）、
+俯瞰段右键不参与、近景段整体交还原版（抓鼠标 + 准星 + 左右键 + 抬头低头）、滚轮两段都生效。
+分支 `YuMo/sandbox-controls-v2`，起点 `45e51ef`（origin/master）。GameTest 前用
+`mcgate.cmd acquire --holder sandbox114 --kind headless --hold 30` 拿槽（`ACQUIRED slot=headless-1`），
+两轮跑完 `RELEASED slot=headless-1 holder=sandbox114`。客户端门禁（G114-5 ~ 9）用
+`mcadb.cmd launch --project <工区> --port 25599 --hold 45` 起，`mcadb.cmd stop` 收。
+
+- [x] G114-1: 构建
+  CHECK: `./gradlew build --console=plain`
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: .
+  实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 11s`，`7 actionable tasks: 3 executed, 4 up-to-date`。
+
+- [x] G114-2: 单测全量重跑
+  CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`（不用 `cleanTest test`）
+  EXPECT: 0 failures 0 errors
+  CWD: .
+  实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件
+  `tests=341 failures=0 errors=0 skipped=0`（含新增 `CameraDragMathTest` 16 例，日志逐条 `PASSED`）。
+
+- [x] G114-3: GameTest 1024
+  CHECK: `./gradlew runGameTestServer --console=plain`
+  EXPECT: 全过
+  CWD: .
+  实测（2026-12-07 00:19）：日志 `.tmp-g114/gametest-1024.log` 末行
+  `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s`。
+
+- [x] G114-4: GameTest 512
+  CHECK: `run/config/worldbox-common.toml` 的 `size` 改 512 再跑 `./gradlew runGameTestServer --console=plain`，跑完还原 1024
+  EXPECT: 全过，跑完配置回到 1024
+  CWD: .
+  实测（2026-12-07 00:21）：改前 `sed -n '19p'` 为 `	size = 512`；日志 `.tmp-g114/gametest-512.log` 末行
+  `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完改回，`sed -n '19p'` 为 `	size = 1024`。

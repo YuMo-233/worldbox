@@ -5,11 +5,13 @@ package com.yumo233.worldbox.client.ui;
  *
  * <p>不引用任何 {@code net.minecraft} 类，JUnit 直接喂数字。</p>
  *
- * <p>一个屏幕像素对应多少世界单位，<b>只从当前活的投影来</b>：俯视正交段是
- * {@code 2·halfHeight / 屏幕高像素}，透视段是 {@code 2·距离·tan(fovY/2) / 屏幕高像素}；
- * 这两件事在投影矩阵里是同一个数——{@code m11}（透视 {@code 1/tan(fovY/2)}、
- * 正交 {@code 1/halfHeight}），所以直接反解 {@code m11} 就两段通吃，也不会拿错 70°/77°
- * （Item 64：拖 200 px 只走 176 px，差 1.14 倍）。</p>
+ * <p>一个屏幕像素对应多少世界单位：俯视正交段是 {@code 2·halfHeight / 屏幕高像素}；
+ * 透视段是 {@code 2·距离·tan(fovY/2) / 屏幕高像素}。正交段的 {@code m11 = 1/halfHeight}，
+ * 反解出来正好是前者（{@link #worldPerPixelFromM11}），所以平移取
+ * {@link ProjectionMorph#viewHalfHeight} 的活半高就与屏幕 1:1；透视段 m11 只等于
+ * 「距离 1 时」的比例，需要另乘距离，故平移只在俯瞰段（且正俯）里成立，
+ * 渐变那 300 ms 内按正交近似。都不读配置 fov——旁观者飞行的活 fov 是 77°，配置写 70°，
+ * 用配置值会让拖 200 px 只走 176 px（Item 64）。</p>
  */
 public final class CameraDragMath {
 

@@ -31,8 +31,9 @@ import org.slf4j.Logger;
  *       往下滚 = 抬高（拉远）。从近景升回俯瞰也只有这条路。</li>
  *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），放开鼠标（不画准星、不抓鼠标）。</li>
  *   <li><b>近景段</b>：朝向、抓鼠标、左右键全部交还原版；这里只负责「放锁」和「抓回鼠标」。</li>
- *   <li><b>平移</b>：{@link #panPixels} 一格像素多少世界单位取自活投影矩阵的 {@code m11}，
- *       不读配置 fov（旁观者飞行实际 77°，配置写 70°，用配置值差 1.14 倍）。</li>
+ *   <li><b>平移</b>：{@link #panPixels} 用活半高 {@link ProjectionMorph#viewHalfHeight} 配活 fov
+ *       （{@link LiveFov}）算一格像素多少世界单位，不读配置 fov（旁观者飞行实际 77°，
+ *       配置写 70°，用配置值差 1.14 倍）；活投影矩阵 {@code m11} 的反解只打进日志做对照。</li>
  * </ul>
  *
  * <p>两段判定一律问 {@link ViewPhase}（状态机的 phase），这里不写任何高度阈值。</p>
