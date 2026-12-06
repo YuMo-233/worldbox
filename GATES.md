@@ -3322,10 +3322,10 @@ Item 117：worldbox 的 4 个 AUI HUD 页面（`status` / `selection` / `eventlo
 - [x] G175: 4 个 HUD 页面都切到 gui 模式
   CHECK: grep -n "aui-viewport" src/main/resources/worldbox/pages/hud/*.html
          grep -rn "mode=browser" src/main/resources src/main/java | wc -l
-  EXPECT: 4 处都带 `mode=gui`（以及 `user-scalable=false`、`max-zoom=4`）；`mode=browser` 计数 0
+  EXPECT: 4 处都带 `mode=gui`（以及 `user-scalable=false`、`min-zoom=0.1`、`max-zoom=4`）；`mode=browser` 计数 0
   CWD: .
   实测（2026-12-06）：4 个文件都是第 5 行
-  `content="mode=gui, user-scalable=false, max-zoom=4"`（eventlog / panel / selection / status）；
+  `content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4"`（eventlog / panel / selection / status）；
   `mode=browser` 计数 `0`。
 
 - [x] G176: 6 组「窗口 × 档位」的文档视口 == 原版 GUI 视口
@@ -3394,7 +3394,7 @@ Item 117：worldbox 的 4 个 AUI HUD 页面（`status` / `selection` / `eventlo
   实测（2026-12-06）：`git diff --stat` 8 个文件、+399 −52：
   `GATES.md` +12、`WorldBoxModClient.java` +2、`AuiHud.java` +186、4 个 `.html` 各 ±1、`hud.css` +243/−52 里的大头。
   未跟踪新增：`AuiHudScale.java`、`AuiHudCompensatingZoomTest.java`、`docs/reports/item117-aui-gui-scale.md`、
-  `tools/uiscale_check.py` / `uiscale_matrix.sh` / `uiscale_matrix_all.sh` / `uiscale_window.ps1`（只用于本报告复现）。
+  `tools/uiscale_check.py` / `uiscale_matrix.sh` / `uiscale_run_all.sh` / `uiscale_summary.py` / `uiscale_window.ps1`（只用于本报告复现）。
   没有碰 `client/pixel/**`、`client/ui/Nameplate* / Territory*`、`far/**`、`client/input/**`、`sim/**`、`game/**`，
   没有改 `build.gradle`、没有升级 AUI。
 
