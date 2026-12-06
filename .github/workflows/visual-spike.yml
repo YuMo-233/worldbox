@@ -30,10 +30,9 @@ on:
         default: false
 # 注意：workflow_dispatch 要求本文件已经存在于**默认分支**（master）上，否则
 # `gh workflow run visual-spike.yml --ref <分支>` 直接 404「not found on the default branch」。
-# spike 开发期为了能跑，临时挂了一条 push 触发（只挂开发分支），**进 PR 前必须删掉**；
+# spike 开发期为了能跑，临时挂过一条 push 触发（只挂开发分支），**进 PR 前已删掉**；
 # 合到 master 之后就能正常手动触发。
-  push:
-    branches: ['YuMo-233/visual-spike']
+# 报告里所有实测数据都来自那条临时 push 触发的 run —— 两者跑的是同一个 job，内容不受触发方式影响。
 
 # 手动触发的 run 天然独立分组，谁也取消不了谁
 concurrency:
@@ -57,9 +56,8 @@ env:
   VB_WORLD_SEED: ${{ inputs.seed }}
   VB_WORLD_NAME: visual-spike
   VB_SHOT_DIR: docs/debug_shots/cloud-spike
-  # 冷启动开关：手动触发看 inputs.cold；push 触发（spike 自测期）看提交标题里有没有 [cold]。
-  # 两者都是 false 时走正常的缓存路径（热启动）。
-  VB_COLD: ${{ (github.event_name == 'push' && contains(github.event.head_commit.message, '[cold]')) || inputs.cold || false }}
+  # 冷启动开关：为真时换一个空的 GRADLE_USER_HOME，量真冷启动耗时（spike 实测冷轮 371.6s / 热轮 244.4s）。
+  VB_COLD: ${{ inputs.cold || false }}
 
 jobs:
   visual-spike:
@@ -231,9 +229,10 @@ jobs:
           PY
 
       - name: 二级判据：G167 像素门禁（云端红绿 vs 本机红绿）
-        # push 触发时没有 inputs 上下文（inputs.pixel_gate 是 null，`null != false` 会被
-        # GitHub 当成 false —— 上一轮就是这样被静默跳过的），所以显式按事件来源分支。
-        if: always() && (github.event_name == 'push' || inputs.pixel_gate != false)
+        # 只有 workflow_dispatch 一种触发，inputs 一定存在。注意别写 `!= false` 之外的变体：
+        # 一旦将来挂了 push 触发，push 事件没有 inputs 上下文，`null != false` 会被 GitHub
+        # 当成 false 而静默跳过整步（spike 期踩过）。
+        if: always() && inputs.pixel_gate != false
         run: |
           # 这一步只出数字、不判红绿：Actions 默认带 -e + pipefail，门禁退出码非 0 会把整步
           # 打断（上一轮就是这样红的），所以显式 set +e 把码抓下来再说。
