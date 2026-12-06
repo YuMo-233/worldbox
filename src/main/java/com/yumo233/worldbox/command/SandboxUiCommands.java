@@ -28,7 +28,7 @@ import com.yumo233.worldbox.sim.SimSyncService;
  */
 public final class SandboxUiCommands {
 
-    private static final String[] FLAGS = {"hud", "labels", "territory", "armies"};
+    private static final String[] FLAGS = {"hud", "labels", "territory", "armies", "panel"};
 
     private static final SuggestionProvider<CommandSourceStack> SELECT_SUGGESTIONS =
             (context, builder) -> {
@@ -178,11 +178,12 @@ public final class SandboxUiCommands {
         }
         SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
         String text = String.format(Locale.ROOT,
-                "day=%d speed=%d cities=%d armies=%d selected=%s hud=%s labels=%s territory=%s beam=%s armiesOn=%s",
+                "day=%d speed=%d cities=%d armies=%d selected=%s hud=%s labels=%s territory=%s beam=%s armiesOn=%s panel=%s log=%s events=%d",
                 snapshot.day(), snapshot.speed(), snapshot.cities().size(), snapshot.armies().size(),
                 settings.selectedText(),
                 onOff(settings.hud), onOff(settings.labels), settings.territoryModeText(),
-                settings.beamText(), onOff(settings.armiesOn));
+                settings.beamText(), onOff(settings.armiesOn), onOff(settings.panel), onOff(settings.log),
+                snapshot.events().size());
         source.sendSuccess(() -> Component.literal(text), false);
         WorldBoxMod.LOGGER.info("[worldbox] ui status {}", text);
         return 1;

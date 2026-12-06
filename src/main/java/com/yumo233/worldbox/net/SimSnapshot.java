@@ -13,6 +13,9 @@ import java.util.List;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.sim.Stance;
 
@@ -21,27 +24,38 @@ import com.yumo233.worldbox.sim.Stance;
  *
  * <p>这个类是<b>纯 Java</b>：不 import 任何 {@code net.minecraft}，服务端打包、客户端解包、
  * JUnit 直接 new，都能用。字段是 M4 界面要画的全部信息 —— 天数 / 速度 / 下次推进倒计时、
- * 王国（名称、颜色、首都、城数、总兵力）、城（人口、粮食、驻军、幸福、科技、等级、城墙、疆域半径）、
- * 在外军队（坐标、兵力、目标、是否行军、出发城），外加服务端记着的界面开关和当前选中。</p>
+ * 王国（名称、颜色、首都、城数、总兵力、种族、玩家 UUID、盟友、同盟等级）、城（人口、粮食、
+ * 驻军、幸福、科技、等级、城墙、疆域半径）、在外军队（坐标、兵力、目标、是否行军、出发城），
+ * 外加服务端记着的界面开关、当前选中、行军速度、最近事件（item 97/98）。</p>
  *
  * <p>编码：magic {@code WBS1} + 版本 + 一票 varint / 短字符串，具体见 {@link #encode()}。
- * 解码对数量做硬上限（城 ≤ 4096、军 ≤ 4096），超了直接抛 {@link IllegalArgumentException}
- * —— 宁可拒包，也不让客户端拿着乱数据去建几何。</p>
+ * 解码对数量做硬上限（城 ≤ 4096、军 ≤ 4096、事件 ≤ {@link #MAX_EVENTS_IN_SNAPSHOT}），
+ * 超了直接抛 {@link IllegalArgumentException} —— 宁可拒包，也不让客户端拿着乱数据去建几何。</p>
  */
 public final class SimSnapshot {
 
     /** 包内魔数 "WBS1"（WorldBox Sim snapshot v1）。 */
     public static final int MAGIC = 0x57425331;
-    /** 编码版本，改字段时 +1（v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；v4：加了城市光束开关）。 */
-    public static final int VERSION = 4;
+    /**
+     * 编码版本，改字段时 +1。
+     * v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；
+     * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
+     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）。
+     */
+    public static final int VERSION = 5;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
-    /** 单个字符串（城名 / 王国名）最多多少字节 UTF-8。 */
+    /** 单个字符串（城名 / 王国名 / 事件文案 key）最多多少字节 UTF-8。 */
     public static final int MAX_NAME_BYTES = 128;
     /** 整包最大字节数，解包时用来挡炸弹。 */
     public static final int MAX_BYTES = 2 * 1024 * 1024;
+
+    /** 一份快照里最多带多少条事件（item 97：只传最近的，别每 tick 全量推）。 */
+    public static final int MAX_EVENTS_IN_SNAPSHOT = 60;
+    /** 单条事件最多带几个文案参数。 */
+    public static final int MAX_PARAMS_PER_EVENT = 8;
 
     /** 选中的是什么：没有 / 城 / 军队。 */
     public static final int SELECT_NONE = 0;
@@ -58,25 +72,36 @@ public final class SimSnapshot {
      *
      * <p>v3 加了三个只给名牌用的字段：{@link #race()}（挑头像用哪套种族贴图）、
      * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有）、
-     * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画「同盟」角标）。</p>
+     * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画「同盟」角标）。
+     * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。</p>
      */
     public record PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                              int cityCount, int totalTroops,
-                             String race, String playerUuid, List<Integer> allyPolityIds) {
+                             String race, String playerUuid, List<Integer> allyPolityIds,
+                             int allianceLevel) {
 
         /** 默认种族。 */
         public static final String DEFAULT_RACE = "human";
 
-        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友。 */
+        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops) {
-            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of());
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0);
+        }
+
+        /** v3 的构造（没有同盟等级）。 */
+        public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
+                          int cityCount, int totalTroops,
+                          String race, String playerUuid, List<Integer> allyPolityIds) {
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
+                    allyPolityIds, 0);
         }
 
         public PolityInfo {
             race = race == null || race.isBlank() ? DEFAULT_RACE : race;
             playerUuid = playerUuid == null ? "" : playerUuid;
             allyPolityIds = allyPolityIds == null ? List.of() : List.copyOf(allyPolityIds);
+            allianceLevel = Math.max(0, allianceLevel);
         }
     }
 
@@ -88,6 +113,27 @@ public final class SimSnapshot {
     /** 一支在外军队在界面上的样子。 */
     public record ArmyInfo(int id, int polityId, int homeCityId, int x, int z,
                            int strength, int targetCityId, boolean marching) {}
+
+    /**
+     * 一条事件在界面上的样子（item 97）。
+     *
+     * <p>{@link #seq()} 是从开局数下来的绝对序号（1 起）：客户端拿它判断「哪几条是新来的」
+     * 好做短暂高亮，不用自己猜。</p>
+     */
+    public record EventInfo(long seq, long day, int kind, int polityId, int otherPolityId,
+                            int x, int z, String messageKey, List<String> params) {
+
+        public EventInfo {
+            messageKey = messageKey == null ? "" : messageKey;
+            params = params == null ? List.of() : List.copyOf(params);
+        }
+
+        /** 事件种类（按 {@link SimEventKind#ordinal()} 编的）。 */
+        public SimEventKind eventKind() {
+            SimEventKind[] all = SimEventKind.values();
+            return kind >= 0 && kind < all.length ? all[kind] : SimEventKind.POPULATION_MILESTONE;
+        }
+    }
 
     private final long day;
     private final int speed;
@@ -101,33 +147,42 @@ public final class SimSnapshot {
     private final boolean territoryOutline;
     private final boolean armiesOn;
     private final boolean territoryBeam;
+    private final boolean panel;
+    private final boolean log;
+    private final int marchSpeed;
     private final List<PolityInfo> polities;
     private final List<CityInfo> cities;
     private final List<ArmyInfo> armies;
+    private final List<EventInfo> events;
 
+    /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean armiesOn,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
-                hud, labels, territory, false, armiesOn, true, polities, cities, armies);
+                hud, labels, territory, false, armiesOn, true, true, true,
+                SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
-    /** 不带光束开关的老构造：光束默认开（原版远景就有光柱）。 */
+    /** v2 构造（15 个参数）：多一个「疆域只画轮廓」。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                        boolean armiesOn,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
-                hud, labels, territory, territoryOutline, armiesOn, true, polities, cities, armies);
+                hud, labels, territory, territoryOutline, armiesOn, true, true, true,
+                SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
+    /** v4 完整构造。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
-                       boolean armiesOn, boolean territoryBeam,
-                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
+                       boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                       List<EventInfo> events) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -140,33 +195,39 @@ public final class SimSnapshot {
         this.territoryOutline = territoryOutline;
         this.armiesOn = armiesOn;
         this.territoryBeam = territoryBeam;
+        this.panel = panel;
+        this.log = log;
+        this.marchSpeed = marchSpeed;
         this.polities = List.copyOf(polities);
         this.cities = List.copyOf(cities);
         this.armies = List.copyOf(armies);
+        this.events = List.copyOf(events);
     }
 
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean armiesOn) {
-        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn, true);
+        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn,
+                true, true, true);
     }
 
     /** 同上，多一个「疆域只画轮廓」开关（相机离地很远时自动打开）。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn) {
-        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn, true);
+        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
+                armiesOn, true, true, true);
     }
 
-    /** 同上，多一个「城市竖直光束」开关（{@code /worldbox ui territory beam on|off}）。 */
+    /** v5：带上城市光束、信息面板 / 日志开关与最近事件。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
-                                   boolean armiesOn, boolean territoryBeam) {
+                                   boolean armiesOn, boolean territoryBeam, boolean panel, boolean log) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
                     p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p)));
+                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id)));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
@@ -181,7 +242,33 @@ public final class SimSnapshot {
         }
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                territoryBeam, pol, cts, arms);
+                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+    }
+
+    /**
+     * 最近 {@link #MAX_EVENTS_IN_SNAPSHOT} 条事件，按时间正序，并给每条算出绝对序号：
+     * 总条数是 {@code view.eventCount()}，最后一条的序号就是它，往前依次递减。
+     */
+    private static List<EventInfo> eventsOf(SimView view) {
+        List<SimEvent> recent = view.recentEvents(MAX_EVENTS_IN_SNAPSHOT);
+        if (recent.isEmpty()) {
+            return List.of();
+        }
+        long total = view.eventCount();
+        long base = Math.max(0L, total - recent.size());
+        List<EventInfo> out = new ArrayList<>(recent.size());
+        for (int i = 0; i < recent.size(); i++) {
+            SimEvent event = recent.get(i);
+            Object[] raw = event.params();
+            List<String> params = new ArrayList<>(Math.min(raw.length, MAX_PARAMS_PER_EVENT));
+            for (int p = 0; p < raw.length && p < MAX_PARAMS_PER_EVENT; p++) {
+                params.add(String.valueOf(raw[p]));
+            }
+            out.add(new EventInfo(base + i + 1, event.day(), event.kind().ordinal(),
+                    event.polityId(), event.otherPolityId(), event.x(), event.z(),
+                    event.messageKey(), params));
+        }
+        return out;
     }
 
     public long day() { return day; }
@@ -213,14 +300,26 @@ public final class SimSnapshot {
     /** 军队旗帜开关。名字避开 {@link #armies()} 这个列表访问器。 */
     public boolean armiesOn() { return armiesOn; }
 
-    /** 城市竖直光束开关（默认开；正俯视角下自动不画，见 {@code TerritoryBeam}）。 */
+    /** 城市竖直光束开关（v5）。 */
     public boolean territoryBeam() { return territoryBeam; }
+
+    /** 选中信息面板开关（item 98）。 */
+    public boolean panel() { return panel; }
+
+    /** 事件日志面板开关（item 97）。 */
+    public boolean log() { return log; }
+
+    /** 军队每天走几格（信息面板显示「每步行进格数」用）。 */
+    public int marchSpeed() { return marchSpeed; }
 
     public List<PolityInfo> polities() { return polities; }
 
     public List<CityInfo> cities() { return cities; }
 
     public List<ArmyInfo> armies() { return armies; }
+
+    /** 最近事件，按时间正序（最早的在前）。 */
+    public List<EventInfo> events() { return events; }
 
     /** 按 id 找城，没有返回 null。 */
     public CityInfo city(int id) {
@@ -260,7 +359,7 @@ public final class SimSnapshot {
 
     /**
      * 「这一份快照和上一份有没有实质差别」的指纹。服务端拿它决定要不要发包：
-     * 天数 / 速度 / 城数 / 军数 / 归属 / 选中 / 开关任一变化都会变。
+     * 天数 / 速度 / 城数 / 军数 / 归属 / 选中 / 开关 / 事件任一变化都会变。
      */
     public long signature() {
         long h = 1125899906842597L;
@@ -270,7 +369,9 @@ public final class SimSnapshot {
         h = mix(h, selectedKind);
         h = mix(h, selectedId);
         h = mix(h, (hud ? 1 : 0) | (labels ? 2 : 0) | (this.territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0));
+                | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
+                | (panel ? 64 : 0) | (log ? 128 : 0)
+                | ((long) marchSpeed << 8));
         // v3：王国也进指纹，首都是谁的皇冠 / 同盟角标变了要重发
         h = mix(h, polities.size());
         for (PolityInfo p : polities) {
@@ -280,6 +381,7 @@ public final class SimSnapshot {
             h = mix(h, p.totalTroops());
             h = mix(h, p.allyPolityIds().size());
             h = mix(h, p.race().hashCode());
+            h = mix(h, p.allianceLevel());
         }
         h = mix(h, cities.size());
         for (CityInfo c : cities) {
@@ -299,6 +401,14 @@ public final class SimSnapshot {
             h = mix(h, a.strength());
             h = mix(h, a.marching() ? 1 : 0);
             h = mix(h, a.targetCityId());
+        }
+        // item 97：事件变了也要重发（只比「最新一条的序号 + 种类」，够用且便宜）
+        h = mix(h, events.size());
+        if (!events.isEmpty()) {
+            EventInfo last = events.get(events.size() - 1);
+            h = mix(h, last.seq());
+            h = mix(h, last.kind());
+            h = mix(h, last.messageKey().hashCode());
         }
         return h;
     }
@@ -342,7 +452,9 @@ public final class SimSnapshot {
             writeVarInt(out, selectedKind);
             writeVarInt(out, selectedId);
             writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                    | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0));
+                    | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
+                    | (panel ? 64 : 0) | (log ? 128 : 0));
+            writeVarInt(out, marchSpeed);
 
             writeVarInt(out, polities.size());
             for (PolityInfo p : polities) {
@@ -359,6 +471,8 @@ public final class SimSnapshot {
                 for (int ally : p.allyPolityIds()) {
                     writeVarInt(out, ally);
                 }
+                // v4：同盟等级
+                writeVarInt(out, p.allianceLevel());
             }
 
             writeVarInt(out, cities.size());
@@ -388,6 +502,23 @@ public final class SimSnapshot {
                 writeVarInt(out, a.strength());
                 writeVarInt(out, a.targetCityId());
                 out.writeBoolean(a.marching());
+            }
+
+            // v4：最近事件（正序，最多 MAX_EVENTS_IN_SNAPSHOT 条）
+            writeVarInt(out, events.size());
+            for (EventInfo e : events) {
+                writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.seq()));
+                writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.day()));
+                writeVarInt(out, e.kind());
+                writeVarInt(out, e.polityId());
+                writeVarInt(out, e.otherPolityId());
+                writeVarInt(out, e.x() == SimEvent.NO_POS ? -1 : e.x());
+                writeVarInt(out, e.z() == SimEvent.NO_POS ? -1 : e.z());
+                writeString(out, e.messageKey());
+                writeVarInt(out, e.params().size());
+                for (String param : e.params()) {
+                    writeString(out, param);
+                }
             }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
@@ -424,6 +555,7 @@ public final class SimSnapshot {
             int selectedKind = readVarInt(in);
             int selectedId = readVarInt(in);
             int flags = readVarInt(in);
+            int marchSpeed = readVarInt(in);
 
             int polityCount = readVarInt(in);
             if (polityCount < 0 || polityCount > MAX_POLITIES) {
@@ -447,8 +579,9 @@ public final class SimSnapshot {
                 for (int a = 0; a < allyCount; a++) {
                     allies.add(readVarInt(in));
                 }
+                int allianceLevel = readVarInt(in);
                 polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
-                        race, playerUuid, allies));
+                        race, playerUuid, allies, allianceLevel));
             }
 
             int cityCount = readVarInt(in);
@@ -490,10 +623,37 @@ public final class SimSnapshot {
                 boolean marching = in.readBoolean();
                 armies.add(new ArmyInfo(id, polityId, homeCityId, x, z, strength, targetCityId, marching));
             }
+
+            int eventCount = readVarInt(in);
+            if (eventCount < 0 || eventCount > MAX_EVENTS_IN_SNAPSHOT) {
+                throw new IllegalArgumentException("worldbox 快照事件数越界: " + eventCount);
+            }
+            List<EventInfo> events = new ArrayList<>(eventCount);
+            for (int i = 0; i < eventCount; i++) {
+                long seq = readVarInt(in) & 0xFFFFFFFFL;
+                long eventDay = readVarInt(in) & 0xFFFFFFFFL;
+                int kind = readVarInt(in);
+                int polityId = readVarInt(in);
+                int otherPolityId = readVarInt(in);
+                int x = readVarInt(in);
+                int z = readVarInt(in);
+                String key = readString(in);
+                int paramCount = readVarInt(in);
+                if (paramCount < 0 || paramCount > MAX_PARAMS_PER_EVENT) {
+                    throw new IllegalArgumentException("worldbox 快照事件参数越界: " + paramCount);
+                }
+                List<String> params = new ArrayList<>(paramCount);
+                for (int p = 0; p < paramCount; p++) {
+                    params.add(readString(in));
+                }
+                events.add(new EventInfo(seq, eventDay, kind, polityId, otherPolityId,
+                        x == -1 ? SimEvent.NO_POS : x, z == -1 ? SimEvent.NO_POS : z, key, params));
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
-                    (flags & 8) != 0, (flags & 32) != 0,
-                    polities, cities, armies);
+                    (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
+                    marchSpeed, polities, cities, armies, events);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

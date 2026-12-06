@@ -2840,3 +2840,88 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-city-policy-report.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
 
 ---
+
+## 「能玩」第一批（item 97 / 98 / 99）：事件日志 + 信息面板 + 战争结束条件
+
+- [x] G150: 全量构建
+  CHECK: ./gradlew build --console=plain
+  EXPECT: BUILD SUCCESSFUL
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 13s`。
+
+- [x] G151: 全量单测回归（≥ 284）
+  CHECK: ./gradlew test --rerun-tasks --console=plain; 聚合 build/test-results/test/*.xml
+  EXPECT: BUILD SUCCESSFUL；tests ≥ 284，failures=0 / errors=0
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 22s`；41 个 XML 聚合 **tests=291 failures=0 errors=0 skipped=0**（master 基线 284 + 本批 7：EventLogCapacityTest 4、EventLogDeterminismTest 2、WarBaselineUnchangedTest 1）。
+
+- [x] G152: 全量 GameTest 回归（≥ 70）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log; grep -ac "failed at" build/gametest.log
+  EXPECT: 含 `All N required tests passed :)` 且 N ≥ 70；`failed at` 计数 0
+  CWD: .
+  实测（2026-12-06）：`All 75 required tests passed :)`（master 基线 70 + 本批 5），`failed at` 0，退出码 0。
+
+- [x] G153: 事件确定性
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.EventLogDeterminismTest"
+  EXPECT: 同 seed 跑 200 天两次，事件序列逐条相同；不同 seed 可以不同
+  CWD: .
+  实测（2026-12-06）：`sameSeedSameEventSequence`、`differentSeedCanDiffer` 均 PASS（trace 用 `SimEvent.stableKey() + "|" + kind.name()` 逐条比对）。
+
+- [x] G154: 事件日志容量
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.EventLogCapacityTest"
+  EXPECT: 加 500 条后只剩 200 条且顺序正确
+  CWD: .
+  实测（2026-12-06）：4 条用例 PASS —— 加 500 条后 size=200、首条 day=300、尾条 day=499、严格 +1 递增；`recent` 边界；`clear` 不清 `addedCount`；被挤掉的旧事件不再回来。
+
+- [x] G155: event_log_records_war_and_capture
+  CHECK: grep -a "PASS event_log_records_war_and_capture" build/gametest.log
+  EXPECT: 触发一次宣战 + 攻城，日志里能找到 WAR_DECLARED 与 CITY_CAPTURED
+  CWD: .
+  实测（2026-12-06）：PASS；`CITY_CAPTURED.polityId=1`（攻方）、`otherPolityId=2`（守方）。
+
+- [x] G156: war_truce_blocks_redeclare
+  CHECK: grep -a "PASS war_truce_blocks_redeclare" build/gametest.log
+  EXPECT: 攻城后双方进入 TRUCE，期间再宣战被拒
+  CWD: .
+  实测（2026-12-06）：PASS；`stance=TRUCE`、`isInTruce=true`、`canDeclareWar=false`、`orderAttack` 抛含「停战」、外交层 `declareWar` 失败且 message 含「停战」。
+
+- [x] G157: war_truce_expires_to_peace
+  CHECK: grep -a "PASS war_truce_expires_to_peace" build/gametest.log
+  EXPECT: 跳 10 天后回 PEACE 且可再宣战
+  CWD: .
+  实测（2026-12-06）：PASS；`truceUntilDay = day + 10`，到期日当天仍 TRUCE，次日 `PEACE`，再宣战成功进 `WAR`。
+
+- [x] G158: polity_destroyed_removes_entity_and_alliance
+  CHECK: grep -a "PASS polity_destroyed_removes_entity_and_alliance" build/gametest.log
+  EXPECT: 把某政体最后一座城占掉，政体消失、联盟里没有它、无 NPE
+  CWD: .
+  实测（2026-12-06）：PASS；`polity(victim)==null`、`cities/armies` 无残留、`allianceOf(victim)==null`、联盟整个消失、`snapshot()` 不 NPE、日志有 `POLITY_DESTROYED`。
+
+- [x] G159: polity_destroyed_keeps_id_monotonic
+  CHECK: grep -a "PASS polity_destroyed_keeps_id_monotonic" build/gametest.log
+  EXPECT: 灭国后 nextPolityId / nextCityId 不回退
+  CWD: .
+  实测（2026-12-06）：PASS；两个计数器均 ≥ 灭国前且 > 被灭 id，新国/新城拿到更大的号。
+
+- [x] G160: 无战争基线不变
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.WarBaselineUnchangedTest"
+  EXPECT: 不打仗的世界跑 200 天，人口/城数与改动前基线一致（基线数字写死）
+  CWD: .
+  实测（2026-12-06）：PASS；seed=20261206、全陆地形、城距 100，200 天后 4 城 / 2 政体 / 0 军 / 0 战斗；赤 2 城 91 兵、蓝 2 城 92 兵；四城 pop/food/troops/hap/tech/tier/walls 与改动前逐项一致（575/17250/57/100/913/3/2 等），且无 WAR_DECLARED / WAR_ENDED / CITY_CAPTURED / POLITY_DESTROYED。
+
+- [x] G161: 新 sim 文件不 import net.minecraft
+  CHECK: grep -rn "import net.minecraft" src/main/java/com/yumo233/worldbox/sim/EventLog.java src/main/java/com/yumo233/worldbox/sim/SimEvent.java src/main/java/com/yumo233/worldbox/sim/SimEventKind.java
+  EXPECT: 无命中（退出码 1）
+  CWD: .
+  实测（2026-12-06）：0 命中。
+
+- [x] G162: 截图证据（只存盘，不 Read 回看）
+  CHECK: ls docs/debug_shots/playability/01-eventlog.png docs/debug_shots/playability/02-panel-city.png docs/debug_shots/playability/03-panel-army.png
+  EXPECT: 三张真客户端截图：有事件的事件日志面板、选中城市的信息面板、选中军队的信息面板
+  CWD: .
+  实测（2026-12-06）：三张真机截图全部落盘，`docs/debug_shots/` 已被 .gitignore 第 57 行忽略，只存盘不入库。
+  - `01-eventlog.png` 356998 字节：世界 `scaffold`（normal 地形 / creative / 玩家 `Dev`），`/worldbox setup three` 后多次 `sim tick` 推进到第 138 天、64 城、3 政体、事件总数 79；`/worldbox log latest 15` 在服务端控制台回读到 `[127天] 云杉堡2 was captured by 云杉王国 (defender 青石部落)`（CITY_CAPTURED）与多条 CITY_FOUNDED / POPULATION_MILESTONE。
+  - `02-panel-city.png` 356969 字节：`/worldbox ui select "city:1"` 选中铁炉港1（国1 @744,408 人口 231 兵 23 墙 2），信息面板在场。
+  - `03-panel-army.png` 354397 字节：`/worldbox sim attack 4 12` 出兵军#2（国3 家#4 @124,24 兵力 16 目标#12），`/worldbox ui select "army:2"` 后截图。
+  - 面板确实加载：客户端日志 `[AUI Open] ... path=worldbox/hud/eventlog.html ... stage=READY_PAINT`、`path=worldbox/hud/panel.html ... stage=READY_PAINT`，`/worldbox ui status` 回读 `panel=on log=on`。人眼复核由主人做（按纪律会话里不 Read 图片）。
+  - 收工：`mcadb.cmd stop` 停客户端（PID 27000），`mcgate.cmd release --holder playability1 --kind visual` 释放 visual-1 槽。
