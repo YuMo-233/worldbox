@@ -121,6 +121,8 @@ public final class NameplateRenderer {
     private static double frameWorldPerPixel = 1.0;
     /** 正交段 >0：本帧一个牌面像素该占多少世界格（常数，不随距离变）。 */
     private static double frameOrthoHalfHeight = -1.0;
+    /** 与主投影同一份宽高比（帧缓冲宽/高）；非正交帧为 -1。 */
+    private static double frameOrthoAspect = -1.0;
     private static int lastDrawn;
     private static int lastOccluded;
     private static int lastAvoidMoved;
@@ -148,8 +150,6 @@ public final class NameplateRenderer {
             ResourceLocation overlay, float ou0, float ov0, float ou1, float ov1) {}
 
     private record Job(Plate plate, double distance, Matrix4f origin, double offsetY) {}
-
-
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -239,6 +239,15 @@ public final class NameplateRenderer {
         double orthoHalfHeight = ProjectionMorph.viewHalfHeight(cameraPos.y,
                 SandboxParams.get().seaLevel(), minecraft.options.fov().get());
         frameOrthoHalfHeight = ortho ? orthoHalfHeight : -1.0;
+        // 正交投影的宽高比必须与 GameRendererMixin 塞给主投影的那一份同源（帧缓冲宽高）
+        frameOrthoAspect = ortho
+                ? (double) minecraft.getWindow().getWidth() / Math.max(1, minecraft.getWindow().getHeight())
+                : -1.0;
+        // 牌面基向量：相机 right / down，屏幕框与牌面顶点都用这一份
+        Vector3f left = camera.getLeftVector();
+        Vector3f up = camera.getUpVector();
+        Vector3f right = new Vector3f(-left.x(), -left.y(), -left.z());
+        Vector3f down = new Vector3f(-up.x(), -up.y(), -up.z());
 
         List<Plate> plates = collect(snapshot);
         lastPlates = plates.size();
@@ -253,24 +262,34 @@ public final class NameplateRenderer {
 
         List<NameplateLayout.Candidate> candidates = new ArrayList<>(plates.size());
         Map<Integer, Double> distances = new LinkedHashMap<>();
+        // 屏幕框每块只算一次：候选判定（onScreen）与重叠避让吃同一份数据，不会各说各话。
+        // 正交段尤其重要——用透视口径投出来的矩形根本不在正确位置（G127）
+        Map<Integer, NameplateLayout.ScreenBox> boxByKey = new HashMap<>();
+        int screenWidth = projectionCamera.screenWidth();
+        int screenHeight = projectionCamera.screenHeight();
         StringBuilder detail = new StringBuilder();
         for (Plate plate : plates) {
             double distance = Math.sqrt(sq(plate.x() - cameraPos.x) + sq(plate.y() - cameraPos.y)
                     + sq(plate.z() - cameraPos.z));
             distances.put(key(plate), distance);
             int rank = plate.kind() == KIND_CITY ? plate.population() : plate.troops();
-            ScreenProjector.Projected projected = ScreenProjector.project(projectionCamera, plate.x(),
-                    plate.y(), plate.z());
+            NameplateLayout.ScreenBox box = screenBox(projectionCamera, right, down, plate, distance);
+            if (box != null) {
+                boxByKey.put(key(plate), box);
+            }
+            boolean onScreen = box != null
+                    ? NameplateLayout.boxTouchesScreen(box, screenWidth, screenHeight)
+                    : onScreen(projectionCamera, plate);
             if (detail.length() < 240) {
                 detail.append(' ').append(plate.kind() == KIND_CITY ? "城" : "军").append(plate.id())
                         .append(",世界 ").append(Math.round(plate.x())).append('/')
                         .append(Math.round(plate.y())).append('/').append(Math.round(plate.z()))
                         .append(",距 ").append(Math.round(distance))
-                        .append(",屏幕 ").append(projected == null ? "背后"
-                                : Math.round(projected.screenX()) + "/" + Math.round(projected.screenY()));
+                        .append(",屏幕 ").append(box == null ? "背后"
+                                : Math.round(box.centerX()) + "/" + Math.round(box.centerY()));
             }
             candidates.add(new NameplateLayout.Candidate(plate.kind(), plate.id(), distance, rank,
-                    plate.selected(), onScreen(projectionCamera, plate)));
+                    plate.selected(), onScreen));
         }
         lastDetail = detail.toString();
         List<NameplateLayout.Candidate> chosen = NameplateLayout.choose(candidates, mode);
@@ -288,25 +307,13 @@ public final class NameplateRenderer {
             byKey.put(key(plate), plate);
         }
 
-        Vector3f left = camera.getLeftVector();
-        Vector3f up = camera.getUpVector();
-        Vector3f right = new Vector3f(-left.x(), -left.y(), -left.z());
-        Vector3f down = new Vector3f(-up.x(), -up.y(), -up.z());
-
-        // 屏幕空间重叠避让（工单改动 B）：先把每个候选按实际投影投成屏幕矩形，
-        // 宽高用当前模式的 wpp 乘 148×40（四个角投到屏幕取 bbox）
+        // 屏幕空间重叠避让（工单改动 B）：屏幕框上面已经按当前投影口径算过一次，
+        // 这里只把选中的那些挑出来（不再重复投影，避免和 onScreen 判定对不上）
         List<NameplateLayout.ScreenBox> screenBoxes = new ArrayList<>(chosen.size());
-        Map<Integer, NameplateLayout.ScreenBox> boxByKey = new HashMap<>();
         for (NameplateLayout.Candidate candidate : chosen) {
-            Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
-            if (plate == null) {
-                continue;
-            }
-            double distance = distances.getOrDefault(key(plate), candidate.distance());
-            NameplateLayout.ScreenBox box = screenBox(projectionCamera, right, down, plate, distance);
+            NameplateLayout.ScreenBox box = boxByKey.get(key(candidate.kind(), candidate.id()));
             if (box != null) {
                 screenBoxes.add(box);
-                boxByKey.put(key(plate), box);
             }
         }
         List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(screenBoxes,
@@ -321,7 +328,7 @@ public final class NameplateRenderer {
             }
         }
         lastAvoidMoved = moved;
-        lastAvoidDropped = boxByKey.size() - placements.size();
+        lastAvoidDropped = screenBoxes.size() - placements.size();
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         int occluded = 0;
@@ -366,6 +373,18 @@ public final class NameplateRenderer {
         RenderSystem.disableCull();
         // 牌面内部不写深度：底色 / 头像 / 文字三层靠绘制顺序叠，写深度会自己咬自己
         RenderSystem.depthMask(false);
+        // 雾：position_color 会把顶点色往雾色上混，俯瞰时牌子离相机好几百格，
+        // 不关雾整块牌会被雾吃掉（远景网格那边同样处理）。画完恢复。
+        float fogStartBefore = RenderSystem.getShaderFogStart();
+        float fogEndBefore = RenderSystem.getShaderFogEnd();
+        RenderSystem.setShaderFogStart(1.0E7F);
+        RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+        // 正交俯瞰时整屏深度被像素风合成写成 0.5，牌在视空间里离相机很远，
+        // 光靠 RenderType 的 NO_DEPTH_TEST 实测不生效（G127），这里显式关深度测试。
+        boolean depthOff = frameOrthoHalfHeight > 0.0;
+        if (depthOff) {
+            RenderSystem.disableDepthTest();
+        }
 
         try {
             for (Job job : jobs) {
@@ -394,6 +413,11 @@ public final class NameplateRenderer {
             drawSelected(minecraft, buffer, font, jobs, right, down, snapshot);
         } finally {
             buffer.endBatch();
+            RenderSystem.setShaderFogStart(fogStartBefore);
+            RenderSystem.setShaderFogEnd(fogEndBefore);
+            if (depthOff) {
+                RenderSystem.enableDepthTest();
+            }
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
             RenderSystem.disableBlend();
@@ -692,14 +716,20 @@ public final class NameplateRenderer {
     /**
      * 一块牌在当前帧屏幕上的外接矩形：四个角 = 城/军队位置 ± 相机 right/down × 半宽半高
      * （世界单位），投到屏幕后取 bbox。和 {@link #transform} 用的是同一套基向量与 wpp，
-     * 所以 bbox 就是这块牌实际画出来的范围。任意一个角投不出来（在相机背后）就返回 null，
-     * 这块牌不参与避让、照旧按原位画。
+     * 所以 bbox 就是这块牌实际画出来的范围。
+     *
+     * <p>投影口径必须和当前帧真正用的投影一致：正交段自己按正交口径投（和
+     * {@code ProjectionMorph.ortho} 同一份 halfHeight / aspect），不能借
+     * {@code ScreenProjector} 的透视公式——正交下它会把看得见的牌算到屏幕外（G127）。
+     * 透视段照旧。任意一个角投不出来（在相机背后）就返回 null，这块牌不参与避让、照旧按原位画。</p>
      */
     private static NameplateLayout.ScreenBox screenBox(ScreenProjector.Camera camera, Vector3f right,
             Vector3f down, Plate plate, double distance) {
         double wpp = plateWorldPerPixel(distance);
         double halfWidth = NameplateLayout.PLATE_WIDTH_PIXELS / 2.0 * wpp;
         double halfHeight = NameplateLayout.PLATE_HEIGHT_PIXELS / 2.0 * wpp;
+        boolean ortho = frameOrthoHalfHeight > 0.0;
+        double aspect = frameOrthoAspect > 0.0 ? frameOrthoAspect : camera.aspect();
         double minX = Double.MAX_VALUE;
         double minY = Double.MAX_VALUE;
         double maxX = -Double.MAX_VALUE;
@@ -709,14 +739,26 @@ public final class NameplateRenderer {
                 double x = plate.x() + right.x() * halfWidth * ix + down.x() * halfHeight * iy;
                 double y = plate.y() + right.y() * halfWidth * ix + down.y() * halfHeight * iy;
                 double z = plate.z() + right.z() * halfWidth * ix + down.z() * halfHeight * iy;
-                ScreenProjector.Projected projected = ScreenProjector.project(camera, x, y, z);
-                if (projected == null) {
-                    return null;
+                NameplateLayout.ScreenPoint screenPoint;
+                if (ortho) {
+                    double dx = x - camera.x();
+                    double dy = y - camera.y();
+                    double dz = z - camera.z();
+                    double offsetRight = dx * right.x() + dy * right.y() + dz * right.z();
+                    double offsetUp = -(dx * down.x() + dy * down.y() + dz * down.z());
+                    screenPoint = NameplateLayout.orthoProject(offsetRight, offsetUp,
+                            frameOrthoHalfHeight, aspect, camera.screenWidth(), camera.screenHeight());
+                } else {
+                    ScreenProjector.Projected projected = ScreenProjector.project(camera, x, y, z);
+                    if (projected == null) {
+                        return null;
+                    }
+                    screenPoint = new NameplateLayout.ScreenPoint(projected.screenX(), projected.screenY());
                 }
-                minX = Math.min(minX, projected.screenX());
-                minY = Math.min(minY, projected.screenY());
-                maxX = Math.max(maxX, projected.screenX());
-                maxY = Math.max(maxY, projected.screenY());
+                minX = Math.min(minX, screenPoint.screenX());
+                minY = Math.min(minY, screenPoint.screenY());
+                maxX = Math.max(maxX, screenPoint.screenX());
+                maxY = Math.max(maxY, screenPoint.screenY());
             }
         }
         int rank = plate.kind() == KIND_CITY ? plate.population() : plate.troops();
@@ -737,22 +779,13 @@ public final class NameplateRenderer {
     private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
         float wpp = (float) plateWorldPerPixel(job.distance());
         float offsetY = (float) job.offsetY();
-        Matrix4f result;
-        if (frameOrthoHalfHeight > 0.0) {
-            // 正交段相机几乎垂直向下：世界基向量经过相机旋转后会把牌面压成一条线，
-            // 这里直接在视图空间里按屏幕轴缩放（x 向右，y 向下），牌面永远正对相机。
-            // job.origin() 是带相机旋转的 modelview，不能直接拿来做屏幕平面；
-            // 只取它的平移分量，再按屏幕轴缩放，牌面才真正正对相机。
-            result = new Matrix4f().translation(job.origin().m30(), job.origin().m31(), job.origin().m32())
-                    .scale(wpp, -wpp, wpp).translate(0F, offsetY, localZ / wpp);
-        } else {
-            Vector3f normal = new Vector3f(down).cross(right);
-            normal.normalize();
-            // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边
-            Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
-            result = new Matrix4f(job.origin()).mul(basis).translate(0F, offsetY, localZ);
-        }
-        return result;
+        Vector3f normal = new Vector3f(down).cross(right);
+        normal.normalize();
+        // 基向量摆进矩阵的坑（按列还是按行）与单测都在 NameplateLayout.basisMatrix 那边。
+        // 正交段也走这一份：job.origin() 已经是本帧 modelview 下的视图空间位置，
+        // 正交投影矩阵自己会把视图空间映射到裁剪空间，不能再自己拼一套屏幕轴变换（G127 修）。
+        Matrix4f basis = NameplateLayout.basisMatrix(right, down, normal, wpp);
+        return new Matrix4f(job.origin()).mul(basis).translate(0F, offsetY, localZ);
     }
 
     private static void quad(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
