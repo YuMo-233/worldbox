@@ -40,6 +40,14 @@ shot() {
 
 send() { "$MCADB" -s "$INST" command "$1" > /dev/null 2>&1; }
 
+# MC 的 latest.log 在这台机器上是 GBK 写的，脚本里的中文 pattern 是 UTF-8。
+# 凡是要匹配中文日志行，先过一遍 iconv；iconv 不可用就退回原文（英文 pattern 仍能命中）。
+log_tail_utf8() {
+    local base="$1"
+    tail -n +$((base + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
+        | { iconv -f GBK -t UTF-8 2>/dev/null || cat; }
+}
+
 # 发指令并把返回原文打出来（诊断行靠它取证）
 send_out() {
     echo "--- $1"
@@ -87,7 +95,7 @@ idle)
     echo "--- /tick unfreeze"
     "$MCADB" -s "$INST" command "/tick unfreeze" 2>&1 | tr -d '\r' | tail -3
     echo "--- 这三张期间新增的 fade 日志（应为空）"
-    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
+    log_tail_utf8 "$BASE" | grep "fade" || echo "（无）"
     ;;
 phase)
     # G115-6：视角段切换连拍 5 张。
@@ -125,7 +133,7 @@ phase)
     send "/worldbox view force auto"
     echo "phase 连拍完成（5 张 + 过渡前参考帧 + 收尾帧，触发方式=$HOW）。日志基线行=$BASE"
     echo "--- 本轮新增的 fade 日志"
-    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
+    log_tail_utf8 "$BASE" | grep "fade" || echo "（无）"
     ;;
 dim)
     ACTION="${3:?需要 enter 或 leave}"
@@ -158,7 +166,7 @@ dim)
         shot "$OUTDIR/$PREFIX-post.png" "post"
     fi
     echo "--- 本轮新增的 fade 日志"
-    tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
+    log_tail_utf8 "$BASE" | grep "fade" || echo "（无）"
     ;;
 cycles)
     ROUNDS="${3:-20}"
@@ -177,10 +185,12 @@ cycles)
     # 贴图建/废配对（只统计本轮新增的日志行）
     echo "--- 本轮 fade 日志计数"
     tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
+        | { iconv -f GBK -t UTF-8 2>/dev/null || cat; } \
         | grep -o "fade 贴图创建\|fade start reason=dimension\|fade start reason=view\|fade end reason=[^ ]*" \
         | sort | uniq -c
     echo "--- 本轮 GL 报错（应为空）"
     tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' \
+        | { iconv -f GBK -t UTF-8 2>/dev/null || cat; } \
         | grep -i "GL_INVALID\|OpenGL error\|fade 抓帧抛异常\|fade 贴图释放失败" || echo "（无）"
     ;;
 *)
