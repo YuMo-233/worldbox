@@ -23,6 +23,12 @@ import sys
 
 from PIL import Image
 
+# Windows 控制台默认 GBK，中文/符号混排会 UnicodeEncodeError：先钉成 UTF-8
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 # 文字像素的亮度阈值：白色字是 255，阴影约 63，深色牌底 < 40
 BRIGHT = 190
 
@@ -92,6 +98,49 @@ def bbox(mask, w, h):
     return (xs[0], ys[0], xs[-1], ys[-1])
 
 
+def grid_offsets(mask, w, h):
+    """亮像素坐标相对区域原点，按 k 取模要一致才可能是 k×k 实心块。"""
+    return [(i, j) for j in range(h) for i in range(w) if mask[j][i]]
+
+
+def block_test(mask, w, h, k):
+    """整块判据：每个亮像素所在的 k×k 整块全部是亮的。
+
+    网格相位取自文字外框左上角（真字体在屏幕上就是整格对齐的，所有字形共用一套网格），
+    再要求**没有一个亮像素落在半像素边界上**，即整幅字确实由 k×k 实心块拼成。
+    比「相邻边界间距最大公约数」硬：间距是 k 的倍数只说明「可能是 k 倍」。
+    返回 (是否通过, 通过的亮像素数, 总亮像素数)。
+    """
+    points = grid_offsets(mask, w, h)
+    if not points:
+        return False, 0, 0
+    box = bbox(mask, w, h)
+    ox = box[0] % k
+    oy = box[1] % k
+    total = len(points)
+    ok = 0
+    judged = 0
+    for i, j in points:
+        bx = i - ((i - ox) % k)
+        by = j - ((j - oy) % k)
+        if bx < 0 or by < 0 or bx + k > w or by + k > h:
+            # 整块越出裁剪区，判不了，跳过（不当作失败）
+            continue
+        judged += 1
+        solid = True
+        for a in range(k):
+            for b in range(k):
+                if not mask[by + b][bx + a]:
+                    solid = False
+                    break
+            if not solid:
+                break
+        if not solid:
+            return False, ok, total
+        ok += 1
+    return (judged > 0 and ok == judged), ok, total
+
+
 def measure(image, name, region, bright=BRIGHT):
     x, y, w, h = region
     mask = bright_mask(image, region, bright)
@@ -104,6 +153,7 @@ def measure(image, name, region, bright=BRIGHT):
     kx = gcd_of(dx) if dx else 0
     ky = gcd_of(dy) if dy else 0
     box = bbox(mask, w, h)
+    passing = [k for k in range(1, 9) if block_test(mask, w, h, k)[0]]
     return {
         "name": name,
         "region": [x, y, w, h],
@@ -115,6 +165,7 @@ def measure(image, name, region, bright=BRIGHT):
         "edge_gaps_y": dy,
         "run_lengths_x": run_histogram(cols),
         "run_lengths_y": run_histogram(rows),
+        "block_passing_k": passing,
         "text_bbox": box,
         "bright_pixels": sum(1 for j in range(h) for i in range(w) if mask[j][i]),
     }
@@ -156,11 +207,15 @@ def main(argv):
             continue
         kx = reading["device_pixels_per_font_pixel_x"]
         ky = reading["device_pixels_per_font_pixel_y"]
-        verdict = "整数 ✔" if kx >= 1 and ky >= 1 else "量不出 ✘"
-        print(f"[{name}] 区域={region} k_x={kx} k_y={ky} {verdict}"
-              f"  最小间距 x={reading['min_edge_gap_x']} y={reading['min_edge_gap_y']}"
-              f"  横向游程={reading['run_lengths_x']}  文字外框={reading['text_bbox']}")
-        if not (kx >= 2 and ky >= 2 and kx == ky):
+        passing = reading["block_passing_k"]
+        k_min = min(passing) if passing else 0
+        k_max = max(passing) if passing else 0
+        # k=1 恒成立（每个像素自己就是 1×1 块），真正有信息量的是「能过到多大」
+        verdict = f"整块网格 {k_max}× OK" if k_max >= 2 else "像素没对齐 FAIL"
+        print(f"[{name}] 区域={region} 整块 k={passing} k_max={k_max}"
+              f"  gcd x={kx} y={ky}  {verdict}"
+              f"  亮像素={reading['bright_pixels']} 外框={reading['text_bbox']}")
+        if k_max < 2:
             bad.append(name)
 
     if args.json:
@@ -171,7 +226,7 @@ def main(argv):
     if bad:
         print("不合格区域：" + ", ".join(bad))
         return 1
-    print("全部区域都是整数倍字体像素 ✔")
+    print("全部区域都是整数倍字体像素 OK")
     return 0
 
 

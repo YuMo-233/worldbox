@@ -35,8 +35,12 @@ shot "_01-labels-off.png"
 scmd "/worldbox ui labels on" >/dev/null; sleep 1
 
 echo "== 正交机位 ($OX,$OY,$OZ) yaw=$OYAW pitch=$OPITCH（这里有「视角被强制」提示行） =="
+# 提示行只在 view 被 force 住时画（SandboxHud#renderForcedBanner），所以这张图必须先 force overview：
+# 同一张图里既有正交名牌、又有提示行，G240 才能拿两者互相比像素密度。
+scmd "/worldbox view force overview" >/dev/null
 tp "$OX" "$OY" "$OZ" "$OYAW" "$OPITCH"
 shot "02-ortho.png"
+scmd "/worldbox view force auto" >/dev/null
 
 echo "== 选中态（军牌 / 城牌） =="
 tp "$PX" "$PY" "$PZ" "$PYAW" "$PPITCH"
