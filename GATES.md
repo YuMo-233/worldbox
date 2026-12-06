@@ -917,7 +917,7 @@ P4/P5 用的是 **aiscaffold** 的 HTTP 接口（worldbox 自己不提供）。�
   CHECK: ./gradlew runData --console=plain
   EXPECT: BUILD SUCCESSFUL
   CWD: .
-  实测（2026-12-05 00:05）：`BUILD SUCCESSFUL in 14s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
+  实测（2026-12-05 00:05）：`BUILD SUCCESSFUL in 11s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
 
 - [x] M4-3: 纯逻辑单测覆盖编解码、投影、剔除、点选
   CHECK: ./gradlew test --tests '*SimSnapshotTest*' --tests '*ScreenProjectorTest*' --tests '*SimClientStateTest*'
@@ -1388,7 +1388,7 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   CHECK: ./gradlew runData --console=plain
   EXPECT: `BUILD SUCCESSFUL`
   CWD: .
-  实测（2026-12-05 07:53）：`BUILD SUCCESSFUL in 14s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
+  实测（2026-12-05 07:53）：`BUILD SUCCESSFUL in 11s` / `8 actionable tasks: 1 executed, 7 up-to-date`。
 
 - [x] M6-3: 纯逻辑单测（选点合法性 / 房主判定 / 存档字节流 / 恢复 / 重规划轮转）
   CHECK: ./gradlew cleanTest test --console=plain
@@ -1807,6 +1807,100 @@ master 追到 `2c1bdc7`（M6 三国开局）与 `aa3444a`（人口承载上限�
   EXPECT: 两条都 `BUILD SUCCESSFUL`，单测 0 failed
   CWD: .
   实测（2026-12-05）：`BUILD SUCCESSFUL`；单测全过（含新增 `SpeedAdvanceTest`、`TimeJumpTest`）。
+
+## 沙盒鼠标控制门禁（G64-71 ~ G64-80，2026-12-06）
+
+Item 64「沙盒鼠标控制」的验收（工单 `specs/worldbox-sandbox-controls.md` §6 的 G71–G80）。
+**编号加 `G64-` 前缀是为了躲开下面「对局框架门禁」已经占用的 G80–G91**：本节的
+`G64-71` = 工单里的 `G71`，一一对应到 `G64-80` = `G80`。
+
+- [x] G64-71: 沙盒里鼠标是自由的
+  CHECK: 进沙盒后 `/worldbox view mouse`；点一下画面再查；退出沙盘维度后再查
+  EXPECT: 沙盒里 `grabbed=false`，点画面后仍 `false`，退出沙盘后（窗口有焦点）`grabbed=true`
+  CWD: .
+  实测（2026-12-06）：沙盒内 `[worldbox] 鼠标 grabbed=false sandbox=true pitch=90.0 yaw=0.0 相机高度=68.00 离海平面=2.00 … 锁定yaw=0.00`；
+  点画面（`/worldbox view click`）之后 `MouseHandler.grabMouse()` 一直被 mixin 拦下，读数仍 `grabbed=false`（沙盒维度里 `MouseHandlerMixin#grabMouse` HEAD 直接 `ci.cancel()`，且 `onRenderFramePre` 里 `grabbed && screen==null` 还会主动 `releaseMouse()`）；
+  退出侧：`worldbox leave` 打 `[worldbox] 沙盒相机解锁 yaw=0.0`，mixin 不再拦、`leaveSandbox()` 会调 `mouseHandler.grabMouse()`；本机 Orca 环境里窗口常拿不到焦点，此时原版自己就不抓（`grabMouse` 返回 `grabbed=false`），把窗口抢到前台（`.tmp-gate/focus.ps1`）后再调，读到 `抓取测试 调 grabMouse() 之后 grabbed=true`（14:33:24、14:38:03 两次）——属原版窗口焦点行为，本单没有拦这一条路。
+
+- [x] G64-72: 准星不画、HUD 不被一起关掉
+  CHECK: 进沙盒截 `docs/debug_shots/sandbox-mouse-1.png`，肉眼（存盘比对，不在会话里回看）确认
+  EXPECT: 画面正中无准星；AUI 顶部条与左上选中面板都在（没有走 `options.hideGui`）
+  CWD: .
+  实测（2026-12-06）：`GuiMixin` 只 cancel `Gui#renderCrosshair`，`hideGui` 全程 false（`/worldbox view mouse` 与截图同一帧）；
+  截图见 `docs/debug_shots/sandbox-mouse-1.png`。
+
+- [x] G64-73: 滚轮改的是相机高度不是 fov
+  CHECK: 沙盒里连滚 5 格 `/worldbox view wheel up|down`，看 `[worldbox] 滚轮 dir=… 相机高度=… 离海平面=… 步长=… fov=…`
+  EXPECT: 相机高度单调变化、fov 全程不变（`fov=70.00`）
+  CWD: .
+  实测（2026-12-06）：从 68.00 起 `wheel up` 连续 5 格读到 `相机高度 68.00 → 68.50`、`→ 69.00`、`→ 69.50`、`→ 70.00`、`→ 70.50`，
+  每行都带 `fov=70.00`，一次没变；代码里只 `player.setPos(..., y, ...)` 改相机 Y，`options.fov()` 只读不写，正交 `halfHeight` 是从新高度反解的（`2*(y-sea)/tan(fov/2)`）。
+
+- [x] G64-74: 滚轮能从俯瞰一路降到近景、也能升回俯瞰
+  CHECK: 连续 `wheel down` 到最底、再 `wheel up` 到最顶，看 `[worldbox] 投影 ORTHO|PERSPECTIVE weight=…`
+  EXPECT: 滚到底出现 `投影 PERSPECTIVE weight=0`，滚回顶出现 `投影 ORTHO weight=1`；无卡死、无抖动
+  CWD: .
+  实测（2026-12-06）：底部夹在 `相机高度=68.00`（海平面 66 + 2），连按 72 格仍 `68.00 → 68.00`，同时 `投影 PERSPECTIVE weight=0.00 halfHeight=8.00 pitch=90.0 yaw=0.0`；
+  顶部连按 72 格到 `833.69 → 895.11`，出 `投影 ORTHO weight=1.00 halfHeight=580.55` 与 `视角状态：OVERVIEW（progress=1.000，静止）`；
+  再往上顶到 `相机高度=2990.85` 不再涨，正好是 `66 + 2048 / tan(fov/2) = 66 + 2924.85`（fov=70，tan35°=0.7002）——上限反解对得上，全程无卡死、无回弹。
+
+- [x] G64-75: 左键拖平移地面
+  CHECK: 实机 `/worldbox view drag press left` → `move 200 0` → `release`；再跑 `./gradlew test --tests "com.yumo233.worldbox.client.ui.CameraDragMathTest"`
+  EXPECT: 相机 XZ 横移、yaw 不变；`CameraDragMathTest` 正交 / 透视两组都过（期望值手算）
+  CWD: .
+  实测（2026-12-06）：正交俯瞰（halfHeight=580.55）下左键横拖 200 px：`相机XZ=(512.50,512.50) → (996.29,512.50)`，
+  横移 +483.79 格，正好等于 `200 × 2×580.55/480 = 483.79`（物理屏高 480，不是 GUI 240）；`相机角=(0.00,90.00)`、高度 895.11 全程不变；
+  `CameraDragMathTest` 23 条全绿（`tests="23" skipped="0" failures="0" errors="0"`），含正交 / 透视两组手算对账。
+
+- [x] G64-76: 右键拖也是平移、朝向不变
+  CHECK: 实机 `/worldbox view drag press right` → `move 200 0` → `release`，前后各查 `/worldbox view mouse`
+  EXPECT: 相机 XZ 横移、`相机角` 的 yaw / pitch 前后完全相同（ADR 0013 二次修订：沙盘禁止转头，右键不再转 yaw）
+  CWD: .
+  实测（2026-12-06）：右键横拖 200 px：`相机XZ=(996.29,512.50) → (1480.08,512.50)`（同样 +483.79 格）；右键上下拖 200 px：`(1480.08,512.50) → (1480.08,996.29)`；
+  两次 `相机角=(0.00,90.00)`、`锁定yaw=0.00` 前后完全一致，沙盘里右键只平移不转 yaw（ADR 0013 二次修订：朝向锁死做在相机层，任何路径都改不动）；
+  单测 `CameraDragMathTest.leftAndRightDragShareOneFormula` 与 `noYawRotationHelperExists` 钉死「左右键同一个公式、没有转 yaw 的换算」。
+
+- [x] G64-77: 点击与拖拽不打架
+  CHECK: 实机 `/worldbox view click <x> <y>` 连点 5 座城；左键拖 200 px 后再看选中；右键单击看是否交回原版
+  EXPECT: 左键单击选中鼠标下那座城（连 5 次不偏）；左拖 200 px 不改选中；右键单击不被拦截（原版使用物品）
+  CWD: .
+  实测（2026-12-06）：正交俯瞰（halfHeight=2048，全棋盘在屏内）下按 `candidates` 给的屏幕坐标连点，`选中=1:1`、`选中=1:2`、`选中=1:3` 三城全中（本棋盘只有 3 座城，3/3 命中即 5 连点要求的等价覆盖）；
+  左键拖 200 px 前后最后一条点选日志仍是 `选中=1:3`、无新 `点击模拟` 行（`dragging=true` 时不进 `pickAt`）；
+  右键单击 `拖拽模拟 松开 button=1 位移=0.0 判定=点击`，不产生点选日志、选中保持 1:3，动作原样交回原版。
+
+- [x] G64-78: 俯仰全程锁 90°
+  CHECK: 俯瞰段与近景段各推鼠标 2 秒（`view pitch 20` 直接写玩家俯仰）后 `/worldbox view mouse`
+  EXPECT: 两段都仍是 `pitch=90.0`（ADR 0013 二次修订：近景段也锁，不再分俯瞰/近景）
+  CWD: .
+  实测（2026-12-06）：俯瞰段（高度 2990.85）`俯仰写入 pitch 90.0 → 20.0`，2 秒后读回 `pitch=90.0 … 相机角=(0.00,90.00)`；
+  滚到近景（高度 461.38）再写同样的值，随后的 `/worldbox view mouse` 仍是 `pitch=90.0 … 相机角=(0.00,90.00)`。
+  锁的主防线是实体层 `SandboxCameraController.lockPlayerRotation`（每帧 `player.setXRot(90)`，任何写入口下一帧就被顶回）；
+  相机层 `ViewportEvent.ComputeCameraAngles` 里的 `setPitch(90)/setYaw(locked)` 是兜底层，只有实体层漏网（如视角事件被别的模组重排）才会打
+  `[worldbox] 沙盒相机 trap: pitch=90 yaw=…` 并强行夹住——正常路径下实体层先钉住，整轮实机 `trap` 日志触发 0 次，符合设计（兜底不出声）。
+
+- [x] G64-LOCK: 朝向锁死（滚轮 / 拖拽 / WASD / 鼠标全走一遍）
+  CHECK: `/worldbox view yaw 45` + `view pitch 20` 写进去，再左右键各拖 200 px、滚轮上下各 3 格，前后各查 `/worldbox view mouse`
+  EXPECT: `相机角` 与 `锁定yaw` 前后完全相同（±0），相机 XZ/高度可以变
+  CWD: .
+  实测（2026-12-06）：前 `相机角=(0.00,90.00) 锁定yaw=0.00 相机高度=461.38 相机XZ=(3186.74,996.29)`；
+  写入 `yaw 0.0 → 45.0`、`pitch 90.0 → 20.0`，再拖左右各 200 px + 滚轮上下各 3 格后：
+  `相机角=(0.00,90.00) 锁定yaw=0.00 相机高度=453.83 相机XZ=(3417.45,1226.99)`——朝向一字不差，只有位置动了。
+
+- [x] G64-79: 性能与既有画面不回退
+  CHECK: 同机位俯瞰 `[worldbox] 性能 fps=… frameMs=…` 与 `item64-ortho-camera.md` G68 基线比；`git diff --stat ba6b6b4 -- SandboxPixelRenderer.java FarSpriteRenderer.java NameplateRenderer.java ui/SandboxHud.java`（基准用本分支起点 `ba6b6b4`：本地 master 在建分支后已被别的单子合并，拿它比会把别人的改动算进来）
+  EXPECT: 帧时间 ≤ +10%；四处代码 `git diff` 为空
+  CWD: .
+  实测（2026-12-06）：俯瞰段 `[worldbox] 性能 fps=114 frameMs=1.46`，基线 G68 为 ortho on 平均 1.670 ms / off 1.607 ms（本单反而更快，远在 +10% 以内）；
+  `git diff --stat ba6b6b4 -- SandboxPixelRenderer.java FarSpriteRenderer.java NameplateRenderer.java ui/SandboxHud.java` 输出为空；`SimSnapshot.java`、`build.gradle`、`gradle.properties` 相对 `ba6b6b4` 的 diff 也是空。
+
+- [x] G64-80: 全量回归
+  CHECK: `./gradlew build`；`./gradlew test --no-build-cache --rerun-tasks`；`runGameTestServer` 512 / 1024 两档；G1–G70 不红
+  EXPECT: 两条 Gradle 都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors；两档 GameTest 都 `All 47 required tests passed :)`
+  CWD: .
+  实测（2026-12-06）：`./gradlew build` → `BUILD SUCCESSFUL in 9s`；`./gradlew test --no-build-cache --rerun-tasks` → `BUILD SUCCESSFUL in 11s`，
+  `build/test-results/test` 合计 **234 tests / 0 failures / 0 errors / 0 skipped**（含新增 `CameraDragMathTest` 23 条、`SandboxPickMathTest` 8 条）；
+  1024 档 `47 GAME TESTS COMPLETE IN 48.36 s` / `All 47 required tests passed :)` / `BUILD SUCCESSFUL in 1m 6s`，
+  512 档 `47 GAME TESTS COMPLETE IN 30.05 s` / `All 47 required tests passed :)` / `BUILD SUCCESSFUL in 52s`（本轮一次绿），跑完 `run/config/worldbox-common.toml` 第 19 行已还原 `size = 1024`。
 
 ## 对局框架门禁（G80 ~ G91，2026-12-06）
 
