@@ -46,9 +46,11 @@ def bbox(mask: np.ndarray) -> list[int] | None:
 
 
 def near(rgb: np.ndarray, target: tuple[int, int, int], tol: int) -> np.ndarray:
-    return (np.abs(rgb[:, :, 0].astype(int) - target[0]) <= tol
-            & np.abs(rgb[:, :, 1].astype(int) - target[1]) <= tol
-            & np.abs(rgb[:, :, 2].astype(int) - target[2]) <= tol)
+    # 每段比较都要自己带括号：`&` 的优先级比 `<=` 高，漏了括号就会变成
+    # `abs(...) <= (tol & abs(...) <= ...)`，报 "truth value of an array is ambiguous"。
+    return ((np.abs(rgb[:, :, 0].astype(int) - target[0]) <= tol)
+            & (np.abs(rgb[:, :, 1].astype(int) - target[1]) <= tol)
+            & (np.abs(rgb[:, :, 2].astype(int) - target[2]) <= tol))
 
 
 def main(argv: list[str]) -> int:
