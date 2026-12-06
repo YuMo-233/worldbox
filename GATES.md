@@ -3033,3 +3033,88 @@ Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTes
   实测（2026-12-06）：两处都在（`build.yml` 的 `GameTest sandbox.size=512` / `=1024` 步骤），
   模拟命令退出码 `1`；改动前同一模拟退出码为 `0`。反例 run 47626508452 就是 gradle 非零、
   步骤仍绿。其它 job 与命令风格未动。
+
+## 居民名册门禁（G200-1 ~ G200-8，2026-12-06）
+
+Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名册，居民有编号/名字/职业/出生日；
+人口是名册长度，`city.population` 降成缓存。存档升 v4，v3 老档读进来补齐名册。画面零变化
+（渲染、走动、寻路、逐个体战斗留给 A2/A3）。跑 GameTest 前先拿了 `mcgate.cmd acquire
+--holder residents-a1 --kind headless --hold 120`（`ACQUIRED slot=headless-1`），跑完已 `release`
+（`RELEASED slot=headless-1 holder=residents-a1`）。
+
+- [x] G200-1: 全量构建通过
+  CHECK: `./gradlew build --console=plain`
+  EXPECT: `BUILD SUCCESSFUL`，编译 + 检查全过
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 1s`，`7 actionable tasks: 1 executed, 6 up-to-date`
+  （紧接 G200-2 后跑，任务复用上一次结果；改动前首次构建为 `BUILD SUCCESSFUL in 11s`）。日志 `build/g200-1-build.log`。
+
+- [x] G200-2: 单测全量重跑全绿
+  CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`（不用 `cleanTest test`）
+  EXPECT: `BUILD SUCCESSFUL`，`build/test-results/test/TEST-*.xml` 全 PASSED、0 FAILED
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 15s`；319 个用例、319 PASSED、0 FAILED
+  （含新增 `ResidentLedgerTest` 8 条）。日志 `build/g200-2-test.log`。
+
+- [x] G200-3: 名册账本单测 ≥ 6 条
+  CHECK: `./gradlew test --tests com.yumo233.worldbox.sim.ResidentLedgerTest --console=plain`
+  EXPECT: 名字确定性、名字差异率、出生加人、饥荒减人、tick 后人口 == 名册长度、存盘往返（含
+          `nextResidentId` 不撞）都有用例，且全 PASSED
+  CWD: .
+  实测（2026-12-06）：8 条全 PASSED——`name_is_deterministic_for_same_arguments`、
+  `names_are_at_least_90_percent_distinct_across_city_and_serial`、
+  `founding_a_city_spawns_one_resident_per_population`、
+  `famine_removes_residents_and_never_reuses_ids`、
+  `every_tick_keeps_population_equal_to_roster_size`、`save_round_trip_keeps_roster_and_next_id`、
+  `v3_stream_is_read_and_roster_is_backfilled`、`residents_of_is_a_copy`。
+
+- [x] G200-4: v3 字节流能读并补齐名册
+  CHECK: `ResidentLedgerTest.v3_stream_is_read_and_roster_is_backfilled`
+  EXPECT: 构造一份 v3 数据（正常跑出 v4 状态 → 把 `dataVersion` 改成 3 再 `encode()`，编码器按
+          版本号跳过居民块，产出无居民块的 v3 流）→ `decode()` 后 `residents` 为空 →
+          `restoreState` 后每城名册长度 == `CityRecord.population`、名字 ==
+          `ResidentNames.name(seed, cityId, i)`、生日 == `max(0, day - (i % 20))`、
+          `nextResidentId` == 总人数 + 1；再 tick 10 天不变量仍成立
+  CWD: .
+  实测（2026-12-06）：该用例 PASSED（8 条里的第 7 条），补齐后连续 tick 10 天每城
+  `population == residentsOf(cityId).size()` 全成立。
+
+- [x] G200-5: GameTest 1024 档全过
+  CHECK: `./gradlew runGameTestServer --console=plain`（`run/config/worldbox-common.toml` 第 19 行
+         `size = 1024`）
+  EXPECT: `All N required tests passed :)`，无 FAIL
+  CWD: .
+  实测（2026-12-06）：`========= 81 GAME TESTS COMPLETE IN 1.189 min ======================` +
+  `All 81 required tests passed :)`，含新增 `g200_resident_command_readings`。日志 `build/gametest-1024.log`。
+  （G107 当时写的 70 是当时的用例总数，本期新增 GameTest 后为 81。）
+
+- [x] G200-6: GameTest 512 档全过并还原配置
+  CHECK: 把第 19 行 `size` 改成 `512`，跑同一条命令；跑完再改回 `1024`
+  EXPECT: `All 81 required tests passed :)`；`grep -n "size" run/config/worldbox-common.toml` 第 19 行为 `1024`
+  CWD: .
+  实测（2026-12-06）：`========= 81 GAME TESTS COMPLETE IN 38.58 s ======================` +
+  `All 81 required tests passed :)`。日志 `build/gametest-512.log`。跑完已还原，第 19 行复核为 `size = 1024`。
+
+- [x] G200-7: 命令读数对账（总数 == 各城人口之和，tick 后仍相等）
+  CHECK: 服务端里依次跑 `/worldbox sim residents`、`/worldbox sim city list`、`/worldbox sim tick 10`、
+         再跑前两条；读数以 `ResidentCommandsGameTest` 抄进服务端日志的形式留存
+  EXPECT: 每城人口之和 == 居民总数（tick 前、tick 10 天后各一次）；单城头部「人口N · 居民N人」
+          与名册一致；前 10 行 `#id 名字 生于第N天` 与名册逐条一致
+  CWD: .
+  实测（2026-12-06，1024 档，服务端真实输出）：
+          `[g200] sim residents: 第0天 · 居民60人 · 城3座 · 平均每城20.0人 · 最大编号#60`
+          `[g200] sim city list: #1 云起城 国1 @512,512 人口20 ...`
+          `[g200] sim city list: #2 黄沙堡2 国2 @612,512 人口20 ...`
+          `[g200] sim city list: #3 苍岭港3 国3 @612,612 人口20 ...`
+          tick 前 `20+20+20 = 60` == 总人数 60；`sim tick 10` 后
+          `[g200] sim residents (after tick 10): 第10天 · 居民90人 · 城3座 · 平均每城30.0人 · 最大编号#90`，
+          各城 `人口30`，`30+30+30 = 90` == 总人数 90。512 档读数相同（60 → 90）。
+          完整输出见 `docs/reports/item110-residents-a1.md` §6。
+
+- [x] G200-8: 不存在的城回一行中文拒绝、不抛异常
+  CHECK: `/worldbox sim residents 9999`
+  EXPECT: 恰好一行 `没有城 #9999，用 /worldbox sim city list 看现有城`，不抛异常
+  CWD: .
+  实测（2026-12-06）：`[g200] sim residents 9999: 没有城 #9999，用 /worldbox sim city list 看现有城`，
+  恰好一行（用例断言行数与文案）。
+
