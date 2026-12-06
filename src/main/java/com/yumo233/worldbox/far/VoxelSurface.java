@@ -131,6 +131,42 @@ public final class VoxelSurface {
         return inFine(x, z) ? fineHeight(x, z) : coarseHeight(x, z);
     }
 
+    /**
+     * 网格<b>实际画出来</b>的那张顶面在这根柱子上有多高。
+     *
+     * <p>和 {@link #height} 的差别是采样口径，不是随手取整：</p>
+     * <ul>
+     *   <li>细层一格 {@code lod×lod} 块，网格只在<b>格原点</b>那一列采一次高度（见
+     *       {@code VoxelTerrainMap.emitLayer}），整格铺一块平顶 —— 所以格内任何一点都得按格原点算；</li>
+     *   <li>粗层一格 8×8 取整格最高的 surfaceY —— 所以粗格里站在低处的东西会被本格的高处地皮盖住。</li>
+     * </ul>
+     * <p>贴地的东西（像素精灵、牌子、旗帜）必须用这个而不是 {@code map.surfaceY}，
+     * 否则在粗格里会被凸出来的地皮挡掉、在细格里会被格内高处挡掉。</p>
+     *
+     * <p>棋盘外按 seaLevel（和网格一致：盘外是海）。</p>
+     */
+    public int renderedTopY(int x, int z) {
+        if (x < 0 || z < 0 || x >= size || z >= size) {
+            return seaLevel;
+        }
+        if (!inFine(x, z)) {
+            return coarseHeight(x, z);
+        }
+        int cellX = fineX0 + Math.floorDiv(x - fineX0, lod) * lod;
+        int cellZ = fineZ0 + Math.floorDiv(z - fineZ0, lod) * lod;
+        return fineHeight(cellX, cellZ);
+    }
+
+    /**
+     * 按已经建好的窗口参数拼回一张采样面。
+     *
+     * <p>客户端贴地要和<b>已经上显卡的那份网格</b>用同一套窗口 / LOD，不能按当前相机重算
+     * （相机一动窗口就变，网格还是旧的，贴地就会整体错位）。</p>
+     */
+    public static VoxelSurface of(SandboxHeightmap map, int lod, int fineX0, int fineZ0, int fineSpan) {
+        return new VoxelSurface(map, Math.max(VoxelLod.MIN_LOD, lod), fineX0, fineZ0, fineSpan);
+    }
+
     /** 新渲染从哪一层采这一格。 */
     public boolean isCoarse(int x, int z) {
         return !inFine(x, z);

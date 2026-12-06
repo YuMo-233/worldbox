@@ -249,6 +249,59 @@ class ViewStateTest {
         assertTrue(mid.seamStart(radius) > ViewState.SEAM_OFF, "过渡段接缝要小于无穷远");
     }
 
+    /**
+     * Item 88 / G103：{@code forget()}（换维度 / 重进世界）必须连 force 一起清掉。
+     *
+     * <p>原来的 bug：调试脚本发了 {@code /worldbox view force overview} 忘了收尾，
+     * {@code forget()} 只重置进度、不清 forced，玩家回到近景相机高度仍按 forced 跑俯瞰——
+     * 真方块全被藏、精灵按 4 倍格宽画，屏幕上一片巨大的像素房子。</p>
+     */
+    @Test
+    void forgetClearsTheForcedViewAndRejudgesByHeight() {
+        ViewState view = machine();
+        // 先按近景高度起步，然后被强制成俯瞰段并跑满
+        view.update(at(10.0), 0L);
+        view.force(ViewState.Phase.OVERVIEW);
+        assertEquals(ViewState.Phase.OVERVIEW, view.forced());
+        hold(view, 150.0, 1L, 700L);
+        assertEquals(ViewState.Phase.OVERVIEW, view.phase(), "force 后该立刻开始切俯瞰");
+        assertTrue(view.shouldHideRealBlocks());
+
+        // 换维度 / 重进世界：force 失效，回 auto
+        view.forget();
+        assertNull(view.forced(), "forget() 必须连 forced 一起清，否则下一个维度还被按住");
+        assertEquals(0.0f, view.progress(), 1.0e-6f, "换维度不该带着上一次的渐变尾巴");
+
+        // 回到近景相机高度（工单现场：69.6，海平面 66，relative 3.6）：按高度重判，判 NEAR
+        view.update(at(3.6), 1000L);
+        assertEquals(ViewState.Phase.NEAR, view.phase(), "forget 之后必须按当时高度重判，不该还在俯瞰");
+        assertEquals(ViewState.SCALE_NEAR, view.pixelScale(), "近景段 scale 必须是 1（否则精灵被放大）");
+        float radius = SEAM_RADIUS;
+        assertEquals(SeamMask.fadeStart(radius), view.seamStart(radius), 1.0e-3f,
+                "近景接缝该回到 0.6R 附近，不该留在 -1e6 的俯瞰值");
+        assertFalse(view.shouldHideRealBlocks(), "近景段必须照画真方块，不能藏");
+
+        // 高处的下一个维度照样按高度判到俯瞰：说明清 force 不是「永远关掉视角档」，只是不再粘住
+        ViewState elsewhere = machine();
+        elsewhere.update(at(200.0), 2000L);
+        assertEquals(ViewState.Phase.OVERVIEW, elsewhere.phase());
+        assertNull(elsewhere.forced());
+    }
+
+    /** 高停留缓冲带里被 force 的档，forget 之后不该靠残留 forced 顶住。 */
+    @Test
+    void forgetDropsForceEvenWhenTheCameraIsInTheBufferBand() {
+        ViewState view = machine();
+        view.update(at(200.0), 0L);
+        view.force(ViewState.Phase.OVERVIEW);
+        view.forget();
+
+        // 缓冲带（相对 94）上 force 失效：交给高度判定，低于中点 100 就按近景起
+        view.update(at(94.0), 100L);
+        assertEquals(ViewState.Phase.NEAR, view.phase(), "缓冲带按中点判，不该被上一次的 forced 拉成俯瞰");
+        assertNull(view.forced());
+    }
+
     /** 真方块只在「progress 满 1 且不在渐变」时藏。 */
     @Test
     void hidesRealBlocksOnlyWhenSettled() {

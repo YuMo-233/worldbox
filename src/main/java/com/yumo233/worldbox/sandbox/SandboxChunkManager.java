@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.ChunkPos;
@@ -72,6 +73,17 @@ public final class SandboxChunkManager {
         if (event.getLevel() == sandboxLevel) {
             reset();
         }
+    }
+
+    /**
+     * 沙盘层被整个换掉时（对局重建维度）由 {@link SandboxLevels} 调用。
+     *
+     * <p>手动 close 掉的层不会走 {@link LevelEvent.Unload}，不主动清就等于抱着一个已关闭的层，
+     * 下一 tick 往它里面 setBlock 会触发区块加载，C2ME 那边存储线程已经随旧层关掉，
+     * 只能抛 CancellationException（实测能把服务器打崩）。</p>
+     */
+    public static void onLevelReplaced() {
+        reset();
     }
 
     private static void reset() {
@@ -147,6 +159,12 @@ public final class SandboxChunkManager {
      */
     public static int placePendingRim(int quota) {
         if (pendingRimChunks.isEmpty() || sandboxLevel == null || quota <= 0) {
+            return 0;
+        }
+        // 手里这层已经不是服务器上那层了（被换掉/关掉了）：别再往里面塞方块，直接丢队列。
+        MinecraftServer server = sandboxLevel.getServer();
+        if (server == null || server.getLevel(SandboxDimension.KEY) != sandboxLevel) {
+            reset();
             return 0;
         }
         // 先把队列整个摘出来再处理：getChunk 会同步加载区块，加载过程中 ChunkEvent.Load
@@ -255,6 +273,11 @@ public final class SandboxChunkManager {
                 continue;
             }
             if (state.is(BlockTags.LEAVES) || state.is(BlockTags.LOGS)) {
+                continue;
+            }
+            // 镶边砖自己也是实心的：区块重新生成时这一列会被再镶一遍，
+            // 不跳过就会把上一遍的砖当地面，边界一截截往上长（实测每跑一遍 +1~2 格）。
+            if (state.is(Blocks.STONE_BRICKS)) {
                 continue;
             }
             return y;

@@ -27,6 +27,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -118,6 +119,22 @@ public final class SandboxPixelRenderer {
 
     /** 离屏缓冲，尺寸跟着窗口走。 */
     private static RenderTarget art;
+    /** 领土层自己的缓冲：量化之后才叠到成品上，半透明王国色不会被调色板吃掉。 */
+    private static RenderTarget territory;
+    /** 全透明的 1×1 缓冲：精灵层合成时绑给 TerritoryColor，等价于「这一遍不叠领土」。 */
+    private static RenderTarget transparentLayer;
+
+    /**
+     * 精灵层离屏缓冲：和 {@link #art} 同尺寸、同一套投影，单独画一遍。
+     *
+     * <p><b>为什么要第二张</b>：影子/房子/树必须落在和地形<b>同一套艺术像素网格</b>上（ADR 0012
+     * 决定 1），合成时却不能跟着地形一起量化（决定 3：点与图标不入调色盘）。同一张缓冲做不到
+     * 「进去时粗、出来时不量化」，所以精灵单独画一张，合成时 {@code Quantize = 0} 原色叠上去。</p>
+     *
+     * <p>深度从地形那张 {@code copyDepthFrom} 过来：山能挡住后面的精灵，精灵之间也按深度互相挡；
+     * 合成时写进 {@code gl_FragDepth} 的也是这份深度，和主画面里已画的真方块继续比。</p>
+     */
+    private static RenderTarget spriteArt;
 
     private static int loggedScreenWidth = -1;
     private static int loggedScreenHeight = -1;
@@ -131,14 +148,22 @@ public final class SandboxPixelRenderer {
         Minecraft minecraft = Minecraft.getInstance();
         ShaderInstance shader = SandboxPixelShaders.shader();
         ClientLevel level = minecraft.level;
+        int screenWidth = minecraft.getWindow().getWidth();
+        int screenHeight = minecraft.getWindow().getHeight();
         if (disabled() || shader == null || level == null || !SandboxDimension.isSandbox(level) || !FarTerrainClient.hasMesh()) {
-            // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）
+            // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）。
+            // 精灵层也跟着直画：pixelScale = 1，尺寸口径退化成「1 设备像素 = 1 艺术像素」，
+            // 所以像素风关掉时三档精灵照样对（只是没有像素格）。
             FarTerrainClient.draw(event);
+            Vec3 cameraPos = event.getCamera().getPosition();
+            Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
+                    .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+            FarSpriteRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    screenWidth, screenHeight, 1.0f);
             return;
         }
 
-        int screenWidth = minecraft.getWindow().getWidth();
-        int screenHeight = minecraft.getWindow().getHeight();
         int scale = scale();
         int artWidth = Math.max(1, Math.round(screenWidth / (float) scale));
         int artHeight = Math.max(1, Math.round(screenHeight / (float) scale));
@@ -167,23 +192,114 @@ public final class SandboxPixelRenderer {
             // 远景网格的颜色是「基色 × 明暗」，不能被残留的 shader color 再乘一遍，否则量化会认错基色
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             FarTerrainClient.drawMeshes(modelView, event.getProjectionMatrix());
+            // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
+            drawTerritory(modelView, event.getProjectionMatrix(), target);
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
             main.bindWrite(true);
         }
 
-        // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面 ----
-        composite(shader, target, artWidth, artHeight);
+        // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
+        RenderTarget spriteTarget = ensureSpriteTarget(artWidth, artHeight);
+        try {
+            spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+            spriteTarget.clear(Minecraft.ON_OSX);
+            // 地形的深度搬过来：精灵被山挡住、精灵之间也按深度互相挡（搬运会解绑帧缓冲，所以随后重新 bindWrite）
+            spriteTarget.copyDepthFrom(target);
+            spriteTarget.bindWrite(true);
+            RenderSystem.setShaderFogStart(1.0E7F);
+            RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            FarSpriteRenderer.frame(event.getCamera(), modelView,
+                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                    artWidth, artHeight, scale);
+        } finally {
+            RenderSystem.setShaderFogStart(fogStart);
+            RenderSystem.setShaderFogEnd(fogEnd);
+            main.bindWrite(true);
+        }
+
+        // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
+        composite(shader, target, artWidth, artHeight, quantize());
+        composite(shader, spriteTarget, artWidth, artHeight, 0.0F);
     }
 
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight) {
+    /**
+     * 领土步骤（ADR 0012：领土与地形共用同一套艺术像素网格，不做调色盘量化）。
+     *
+     * <p>领土画在自己的同尺寸缓冲里，深度从 art RT 拷过来（和远景网格同一个投影，深度可比），
+     * 这样既按地形正确遮挡，又能在 {@link #composite} 里<b>量化之后</b>再叠上去 —— 30% 的半透明
+     * 王国色如果先混进 art RT 再走调色板，会被最近的调色板槽整个吃掉（俯瞰段实测等于没画）。</p>
+     */
+    private static void drawTerritory(Matrix4f modelView, Matrix4f baseProjection, RenderTarget artTarget) {
+        RenderTarget layer = ensureTerritoryTarget(artTarget.width, artTarget.height);
+        layer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        layer.clear(Minecraft.ON_OSX);
+        if (!TerritoryArtLayer.artPathActive()) {
+            // 像素风关掉（或远景网格没就绪）：art RT 压根不存在，领土交给旧路径。
+            artTarget.bindWrite(true);
+            return;
+        }
+        layer.copyDepthFrom(artTarget);
+        layer.bindWrite(true);
+        try {
+            TerritoryArtLayer.render(modelView, baseProjection);
+        } finally {
+            artTarget.bindWrite(true);
+        }
+    }
+
+    private static RenderTarget ensureTerritoryTarget(int width, int height) {
+        if (territory == null) {
+            territory = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        }
+        if (territory.width != width || territory.height != height) {
+            territory.resize(width, height, Minecraft.ON_OSX);
+        }
+        return territory;
+    }
+
+    /**
+     * 一张全透明的 1×1 缓冲（惰性建一次）。{@link #composite} 的精灵层那一遍用它顶替
+     * TerritoryColor：着色器最后一行是 {@code territory.rgb + base * (1 - territory.a)}，
+     * 采样到 (0,0,0,0) 就正好原样输出 base。
+     */
+    private static int transparentColorTexture() {
+        if (transparentLayer == null) {
+            transparentLayer = new TextureTarget(1, 1, false, Minecraft.ON_OSX);
+            transparentLayer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+            transparentLayer.clear(Minecraft.ON_OSX);
+        }
+        return transparentLayer.getColorTextureId();
+    }
+
+    /**
+     * 合成一遍，默认叠领土层（地形那一遍走这个）。
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount) {
+        composite(shader, target, artWidth, artHeight, quantizeAmount, true);
+    }
+
+    /**
+     * 合成一遍。{@code withTerritory = false} 是精灵层那一遍：精灵本来就是原色直出（量化只作用于
+     * 地形），领土再叠一次会把房子/树也染上王国色，破坏贴图原色 —— G65 就是按贴图原色（红烟囱
+     * (160,4,30)、树干棕 (102,33,19)）量的，染过就量不出来。所以那一遍绑一张全透明的 1×1 缓冲，
+     * shader 里 {@code territory.rgb + base * (1 - territory.a)} 退化成恒等。
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount, boolean withTerritory) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
+        // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
+        // 精灵层那一遍绑透明缓冲，等价于这遍不叠领土）
+        shader.setSampler("TerritoryColor", withTerritory && territory != null
+                ? territory.getColorTextureId() : transparentColorTexture());
         shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
         shader.safeGetUniform("DebugMode").set(debugMode());
-        // 0 = 不量化直出原色（近景），1 = 完整调色板量化 + 抖动（俯瞰）。端点与交付 A 完全一致。
-        shader.safeGetUniform("Quantize").set(quantize());
+        // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
+        shader.safeGetUniform("Quantize").set(quantizeAmount);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
 
@@ -212,6 +328,17 @@ public final class SandboxPixelRenderer {
         RenderSystem.defaultBlendFunc();
         RenderSystem.depthFunc(GL11.GL_LEQUAL);
         RenderSystem.depthMask(true);
+    }
+
+    /** 精灵层缓冲：和地形缓冲同尺寸，深度也要（copyDepthFrom + 合成时写 gl_FragDepth）。 */
+    private static RenderTarget ensureSpriteTarget(int width, int height) {
+        if (spriteArt == null) {
+            spriteArt = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        }
+        if (spriteArt.width != width || spriteArt.height != height) {
+            spriteArt.resize(width, height, Minecraft.ON_OSX);
+        }
+        return spriteArt;
     }
 
     private static RenderTarget ensureTarget(int width, int height) {
@@ -251,6 +378,18 @@ public final class SandboxPixelRenderer {
         if (art != null) {
             art.destroyBuffers();
             art = null;
+        }
+        if (spriteArt != null) {
+            spriteArt.destroyBuffers();
+            spriteArt = null;
+        }
+        if (territory != null) {
+            territory.destroyBuffers();
+            territory = null;
+        }
+        if (transparentLayer != null) {
+            transparentLayer.destroyBuffers();
+            transparentLayer = null;
         }
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;

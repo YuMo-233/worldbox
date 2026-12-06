@@ -35,12 +35,37 @@ public final class TerritoryClaim {
     public static final float LIFT = 0.08F;
     /** 边界窄条再高一点，免得和填充面 z-fighting。 */
     public static final float BORDER_LIFT = 0.10F;
-    /** 填充 alpha：0.30 → 77。 */
+    /**
+     * 填充 alpha：0.30 → 77。
+     *
+     * <p>原版蒸汽-08 王国染色占 6.6% 像素，见 {@code docs/reports/worldbox-visuals-research.md}
+     * §7 P1-1；浓度先沿用 0.30，等实测再调。</p>
+     */
     public static final int ALPHA = 77;
-    /** 边界 alpha：0.55 → 140。 */
-    public static final int BORDER_ALPHA = 140;
-    /** 边界窄条宽度（格）。 */
-    public static final float BORDER_WIDTH = 0.6F;
+    /**
+     * 艺术路径（俯瞰段，叠在量化之后）的填充 alpha：140 → 0.55。
+     *
+     * <p>0.30 在俯瞰段「到屏幕了但认不出是哪国的地」（监工 2026-12-06 判读）：量化基色本身
+     * 就有明暗抖动，30% 王国色混进去只剩一层灰调。俯瞰是远看分国，加浓到 0.55 才能一眼分色；
+     * 近景段不跟着加浓（{@link #ALPHA} 不动），近看要真实。</p>
+     */
+    public static final int ART_ALPHA = 140;
+    /** 边界 alpha：0.75 → 190（原版边界是浅色窄带，不能像 0.55 那样糊在填充里）。 */
+    public static final int BORDER_ALPHA = 190;
+    /** 边界窄条宽度（格）：0.6 太细，原版是浅色窄带，1.4 格在 art RT 里刚好可读。 */
+    public static final float BORDER_WIDTH = 1.4F;
+    /** 边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
+    public static final float BORDER_WHITE_MIX = 0.55F;
+    /** 混白之后再乘的提亮系数。 */
+    public static final float BORDER_BRIGHTEN = 1.35F;
+    /**
+     * 边界单通道上限。
+     *
+     * <p>工单写的是「clamp 到 255」，但夹到 255 会让饱和王国色的某个通道顶成纯白 ——
+     * {@code 0xFF3366CC} 的蓝通道混白 0.55 再 ×1.35 ≈ 313，直接违反「不许纯白细线」。
+     * 这里留 5 级 headroom 取 250：提亮效果肉眼一样，却保证 {@code max(r,g,b) < 255}。</p>
+     */
+    public static final int BORDER_CHANNEL_CEIL = 250;
     /** 「无主荒野」的归属值。 */
     public static final int UNCLAIMED = 0;
     /** 陡坡阈值（格）：从该格走向最近城，任一步高差超过它就阻断宣称。 */
@@ -77,6 +102,7 @@ public final class TerritoryClaim {
     private final Height height;
 
     private FarGeometry fillGeometry;
+    private FarGeometry artFillGeometry;
     private FarGeometry outlineGeometry;
 
     private TerritoryClaim(int gridWidth, int gridHeight, int size, int[] owners, int[] fills,
@@ -201,22 +227,44 @@ public final class TerritoryClaim {
         return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /** 填充色：王国色 × ±4% 抖动，alpha 0.30，返回 {@code 0xAABBGGRR}。 */
+    /** 填充色：王国色 × ±4% 抖动，alpha {@link #ALPHA}（近景），返回 {@code 0xAABBGGRR}。 */
     static int fillColor(int argb, int cellX, int cellZ, int polityId) {
+        return fillColor(argb, cellX, cellZ, polityId, ALPHA);
+    }
+
+    /** 填充色，alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}），抖动源不变。 */
+    static int fillColor(int argb, int cellX, int cellZ, int polityId, int alpha) {
         float jitter = 1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
         int red = clampChannel(((argb >> 16) & 0xFF) * jitter);
         int green = clampChannel(((argb >> 8) & 0xFF) * jitter);
         int blue = clampChannel((argb & 0xFF) * jitter);
-        return (ALPHA << 24) | (blue << 16) | (green << 8) | red;
+        return (alpha << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /** 边界条颜色：王国色提亮 1.35 倍，alpha 0.55。 */
+    /**
+     * 边界条颜色：王国色与白按 {@link #BORDER_WHITE_MIX} 混、再乘 {@link #BORDER_BRIGHTEN}，
+     * 每通道夹到 {@link #BORDER_CHANNEL_CEIL}（不是 255，见该常量注释），alpha 0.75。
+     *
+     * <p>每格 ±4% 亮度抖动沿用 {@link #jitterStep}，不另写一份 —— 抖动源和填充完全一致，
+     * 同一个格子的填充与边界永远一起亮一起暗。</p>
+     */
     static int borderColor(int argb, int cellX, int cellZ, int polityId) {
-        float factor = 1.35F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
-        int red = clampChannel(((argb >> 16) & 0xFF) * factor);
-        int green = clampChannel(((argb >> 8) & 0xFF) * factor);
-        int blue = clampChannel((argb & 0xFF) * factor);
+        float factor = BORDER_BRIGHTEN * (1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F);
+        int red = clampBorderChannel(whiteMix((argb >> 16) & 0xFF) * factor);
+        int green = clampBorderChannel(whiteMix((argb >> 8) & 0xFF) * factor);
+        int blue = clampBorderChannel(whiteMix(argb & 0xFF) * factor);
         return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /** 单通道与白按 {@link #BORDER_WHITE_MIX} 混。 */
+    private static float whiteMix(int channel) {
+        return channel * (1.0F - BORDER_WHITE_MIX) + 255.0F * BORDER_WHITE_MIX;
+    }
+
+    /** 边界通道夹取：下限 1（永不为黑）、上限 {@link #BORDER_CHANNEL_CEIL}（永不纯白）。 */
+    private static int clampBorderChannel(float value) {
+        int rounded = Math.round(value);
+        return Math.max(1, Math.min(BORDER_CHANNEL_CEIL, rounded));
     }
 
     private static int clampChannel(float value) {
@@ -276,24 +324,41 @@ public final class TerritoryClaim {
 
     // ------------------------------------------------------------------ 几何
 
-    /** 填充版几何（首次调用时算，之后复用）。 */
+    /** 填充版几何（首次调用时算，之后复用）：近景老路径用它，alpha {@link #ALPHA}。 */
     public FarGeometry geometry() {
         if (this.fillGeometry == null) {
-            this.fillGeometry = buildGeometry(Mode.FILL);
+            this.fillGeometry = buildGeometry(Mode.FILL, ALPHA);
         }
         return this.fillGeometry;
+    }
+
+    /**
+     * 填充版几何，填充 alpha 换成 {@link #ART_ALPHA}：只给艺术路径（俯瞰段，量化之后合成）用。
+     *
+     * <p>两份几何分开缓存：近景/俯瞰切换时不用每帧重建，代价是每份约 2 MB。</p>
+     */
+    public FarGeometry artGeometry() {
+        if (this.artFillGeometry == null) {
+            this.artFillGeometry = buildGeometry(Mode.FILL, ART_ALPHA);
+        }
+        return this.artFillGeometry;
     }
 
     /** 只画边界版几何（首次调用时算，之后复用）。 */
     public FarGeometry outlineGeometry() {
         if (this.outlineGeometry == null) {
-            this.outlineGeometry = buildGeometry(Mode.OUTLINE);
+            this.outlineGeometry = buildGeometry(Mode.OUTLINE, ALPHA);
         }
         return this.outlineGeometry;
     }
 
-    /** 按指定画法生成几何。 */
+    /** 按指定画法生成几何（填充一律用近景的 {@link #ALPHA}）。 */
     public FarGeometry buildGeometry(Mode mode) {
+        return buildGeometry(mode, ALPHA);
+    }
+
+    /** 按指定画法生成几何，填充 alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}）。 */
+    public FarGeometry buildGeometry(Mode mode, int fillAlpha) {
         int grid = this.gridWidth;
         if (grid <= 0) {
             return empty();
@@ -329,7 +394,8 @@ public final class TerritoryClaim {
                 int y01 = corners[(gz + 1) * cornerSide + gx];
 
                 if (fill) {
-                    int color = this.fills[idx];
+                    int color = fillAlpha == ALPHA ? this.fills[idx]
+                            : fillColor(this.baseColors[idx], gx, gz, polityId, fillAlpha);
                     int a = out.vertex(x0, y00 + LIFT, z0, color);
                     int b = out.vertex(x1, y10 + LIFT, z0, color);
                     int c = out.vertex(x1, y11 + LIFT, z1, color);
@@ -393,6 +459,29 @@ public final class TerritoryClaim {
             return UNCLAIMED;
         }
         return this.owners[cellZ * this.gridWidth + cellX];
+    }
+
+    /**
+     * 逐格填充的城数上限：超过就只画轮廓（老路径与艺术路径共用这一条）。
+     *
+     * <p>32 → 64 是 2026-12-06 返工时放的：实测世界常态 42 座城，卡在 32 会把填充整体降级。</p>
+     */
+    public static final int FILL_MAX_CITIES = 64;
+
+    /**
+     * 逐格填充的采样格预算：超过就只画轮廓。城数只是粗筛，真正吃内存的是采样格数
+     * （每格 4 顶点 × 28 字节；20 城实测 2.7 万四边形 ≈ 3 MB，6.4 万格约 22 MB）。
+     */
+    public static final int FILL_MAX_CELLS = 64_000;
+
+    /** 城数超上限就降轮廓。 */
+    public static boolean cityBudgetExceeded(int cityCount) {
+        return cityCount > FILL_MAX_CITIES;
+    }
+
+    /** 采样格超预算就降轮廓（防 OOM 的真开关）。 */
+    public static boolean fillBudgetExceeded(int claimedCells) {
+        return claimedCells > FILL_MAX_CELLS;
     }
 
     /** 该采样格的填充色（{@code 0xAABBGGRR}），无主返回 0。 */

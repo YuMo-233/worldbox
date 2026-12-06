@@ -57,6 +57,8 @@ public final class SimSyncService {
         /** 疆域画法：{@link SimSnapshot#TERRITORY_OFF} / FILL / OUTLINE，默认填满（近景）。 */
         public int territoryMode = SimSnapshot.TERRITORY_FILL;
         public boolean armiesOn = true;
+        /** 城市竖直光束：远景一眼数出有几座城（默认开）。正俯视角下自动不画。 */
+        public boolean territoryBeam = true;
         public int selectedKind = SimSnapshot.SELECT_NONE;
         public int selectedId = 0;
         long lastBuildMillis;
@@ -78,6 +80,7 @@ public final class SimSyncService {
                 case "labels" -> labels;
                 case "territory" -> territory();
                 case "armies" -> armiesOn;
+                case "beam" -> territoryBeam;
                 default -> false;
             };
         }
@@ -88,8 +91,24 @@ public final class SimSyncService {
                 case "labels" -> labels = value;
                 case "territory" -> territoryMode = value ? SimSnapshot.TERRITORY_FILL : SimSnapshot.TERRITORY_OFF;
                 case "armies" -> armiesOn = value;
+                case "beam" -> territoryBeam = value;
                 default -> throw new IllegalArgumentException("未知界面开关: " + name);
             }
+        }
+
+        /** {@code territory beam on|off}。 */
+        public void setTerritoryBeam(boolean on) {
+            this.territoryBeam = on;
+        }
+
+        /** 城市竖直光束开着没。 */
+        public boolean territoryBeam() {
+            return this.territoryBeam;
+        }
+
+        /** 光束开着的字符串（回显用）。 */
+        public String beamText() {
+            return this.territoryBeam ? "on" : "off";
         }
 
         /** {@code territory mode fill|outline|off}。 */
@@ -136,7 +155,7 @@ public final class SimSyncService {
         Settings st = settings(server);
         normalizeSelection(view, st);
         return SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn);
+                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn, st.territoryBeam());
     }
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人发一份（改开关 / 改选中后用）。 */
@@ -218,7 +237,7 @@ public final class SimSyncService {
         SimView view = sim.snapshot();
         normalizeSelection(view, st);
         SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn);
+                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn, st.territoryBeam());
         st.lastBuildMillis = now;
         if (players.isEmpty()) {
             return;

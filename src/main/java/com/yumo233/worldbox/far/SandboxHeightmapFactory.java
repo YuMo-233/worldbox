@@ -44,7 +44,11 @@ public final class SandboxHeightmapFactory {
     /** 用世界自己的生成器算一张 {@code size × size} 的高度图。 */
     public static SandboxHeightmap build(ServerLevel level, int size, int seaLevel) {
         ChunkGenerator generator = level.getChunkSource().getGenerator();
-        RandomState randomState = level.getChunkSource().randomState();
+        // 沙盘生成器钉过对局种子，地形噪波就跟那份种子走（见 SandboxChunkGenerator#setGameSeed），
+        // 不再是服务器世界种子；没钉过就照旧用 ChunkMap 按世界种子建的那份。
+        // 必须问生成器拿，不能自己另建 RandomState，否则高度图和真方块会对不上。
+        RandomState randomState = com.yumo233.worldbox.worldgen.SandboxChunkGenerator.randomStateFor(
+                level, level.getChunkSource().randomState());
         int cellWidth = DEFAULT_CELL_WIDTH;
         boolean aquifers = false;
         if (generator instanceof NoiseBasedChunkGenerator noiseGenerator) {

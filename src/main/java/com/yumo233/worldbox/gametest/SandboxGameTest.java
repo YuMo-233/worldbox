@@ -22,6 +22,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -64,6 +65,7 @@ public class SandboxGameTest {
             return;
         }
 
+        CityBuilder.clearAll(sandbox.getServer());
         SandboxParams params = SandboxParams.get();
 
         // 1) 中心区块能生成出来，地表高度在 60~100 之间

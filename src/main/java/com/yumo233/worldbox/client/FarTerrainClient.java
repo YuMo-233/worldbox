@@ -28,6 +28,8 @@ import com.yumo233.worldbox.far.SeamStability;
 import com.yumo233.worldbox.far.VoxelFarPlane;
 import com.yumo233.worldbox.far.VoxelLod;
 import com.yumo233.worldbox.far.VoxelSurface;
+import org.jetbrains.annotations.Nullable;
+
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -71,13 +73,16 @@ public final class FarTerrainClient {
     private static final AtomicReference<FarTerrainMap> PENDING = new AtomicReference<>();
     /** 已经在显卡上的几何（null = 没网格）。 */
     private static volatile FarTerrainMap ready;
+
+    /** 已上显卡网格的采样面（窗口 / LOD 跟网格一模一样），贴地靠它。 */
+    private static volatile VoxelSurface renderedSurface;
     /** 最近一次收到的原始高度图（M4 贴地圆盘 / 名牌 / 军队按地表取高度；LOD 切换也拿它重建）。 */
     private static volatile SandboxHeightmap heightmap;
     /** 高度图换过几次（M4 用它判断贴地圆盘要不要重建）。 */
     private static volatile long heightmapStamp;
     private static MeshUploader.MeshHandle[] regionHandles;
     private static MeshUploader.MeshHandle solidHandle;
-    /** 盘外那张海面（一个四边形，每帧跟着相机平移）。 */
+    /** 盘外那圈回字形的海（世界坐标，棋盘那块是洞；不跟相机走）。 */
     private static MeshUploader.MeshHandle oceanHandle;
 
     /** 建网格的请求序号，避免旧请求覆盖新结果。 */
@@ -102,9 +107,6 @@ public final class FarTerrainClient {
     private static volatile double lastCameraX = Double.NaN;
     private static volatile double lastCameraZ = Double.NaN;
     private static long lastIndexRefreshMillis = -1L;
-    /** 海面这一帧该挪到哪（格）：相机水平位置向下取整。 */
-    private static float oceanCenterX;
-    private static float oceanCenterZ;
 
     /** G38 的「同一格啃不啃不翻转」探针，每秒抽一批格子比对。 */
     private static final SeamStability SEAM_PROBE = new SeamStability();
@@ -419,7 +421,7 @@ public final class FarTerrainClient {
      * 其余（几何、绘制状态、关雾）完全一致。</p>
      *
      * <p>接缝毛边全在显卡里算（{@code worldbox:far_voxel}）：这里只把相机位置、过渡带区间、
-     * 下压量、海面位移这几个 uniform 传进去，几何一次上传再也不重建。着色器没加载成功时
+     * 下压量、海面淡出半径这几个 uniform 传进去，几何一次上传再也不重建。着色器没加载成功时
      * 退回原版 {@code position_color}（多出来的两个属性没人读，不碍事），只是没有毛边。</p>
      */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
@@ -439,10 +441,6 @@ public final class FarTerrainClient {
         FarDebugStats.fogEndDuringDraw = RenderSystem.getShaderFogEnd();
 
         long start = System.nanoTime();
-        // 海面每帧都跟着相机水平位置走（向下取整），换成哪套着色器都一样
-        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
-        oceanCenterX = OceanPlane.centerFor(cameraPos.x);
-        oceanCenterZ = OceanPlane.centerFor(cameraPos.z);
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
         // 全局投影也换成远景投影（与传给 drawWithShader 的一致）：有任何没显式传矩阵的绘制
@@ -456,6 +454,11 @@ public final class FarTerrainClient {
             } else {
                 applyFarUniforms(shader);
             }
+            // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
+            // 万一深度精度打平也是地形赢，海盖不住棋盘。
+            if (oceanHandle != null) {
+                UPLOADER.draw(oceanHandle, modelView, wide, shader);
+            }
             for (MeshUploader.MeshHandle handle : handles) {
                 if (handle != null) {
                     UPLOADER.draw(handle, modelView, wide, shader);
@@ -463,12 +466,6 @@ public final class FarTerrainClient {
             }
             if (solidHandle != null) {
                 UPLOADER.draw(solidHandle, modelView, wide, shader);
-            }
-            if (oceanHandle != null) {
-                // 海面几何建在原点，每帧靠模型矩阵挪到相机脚下（向下取整，不抖）
-                Matrix4f oceanView = new Matrix4f(modelView)
-                        .translate(oceanCenterX, 0.0f, oceanCenterZ);
-                UPLOADER.draw(oceanHandle, oceanView, wide, shader);
             }
         } finally {
             renderType.clearRenderState();
@@ -490,7 +487,6 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamStart").set(view.seamStart(radius));
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
-        shader.safeGetUniform("OceanShift").set(oceanCenterX, oceanCenterZ);
         float far = farPlane(ready == null ? 1024 : ready.size());
         shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
         shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
@@ -514,6 +510,50 @@ public final class FarTerrainClient {
     /** 高度图换过几次（0 = 还没有）。 */
     public static long heightmapStamp() {
         return heightmapStamp;
+    }
+
+    /**
+     * 当前高度图（只读，没人改它）；还没收到时返回 null。
+     *
+     * <p>像素精灵层要用它找森林格（{@code colorAt == FOREST}）和每格地表高度。
+     * 别拿着它跨帧用：{@link #reset()} 会换掉引用。</p>
+     */
+    @Nullable
+    public static SandboxHeightmap heightmap() {
+        return heightmap;
+    }
+
+    /** 当前远景 LOD 档位（1..8，还没建过网格时是 1）。 */
+    /**
+     * 当前远景 LOD 档位（1..8，还没建过网格时是 1）。
+     */
+    public static int currentLod() {
+        return LOD.current();
+    }
+
+    /**
+     * 已经上显卡的那份网格的采样面（窗口 / LOD 完全一致），贴地要用它。
+     * 还没上传过网格时返回 null。
+     */
+    @Nullable
+    public static VoxelSurface renderedSurface() {
+        return renderedSurface;
+    }
+
+    /**
+     * 远景地形<b>画出来</b>的顶面在这根柱子上有多高（不是高度图里那一列的高度）。
+     *
+     * <p>细层取格原点那列、粗层取整格最高 —— 都和网格的建法一致。研发货：像素精灵贴地要的就是它，
+     * 用 {@code map.surfaceY} 会站到格内低处被凸出来的地皮挡掉（Item 69 实机零像素就是这么来的）。</p>
+     *
+     * @return 还没高度图 / 还没网格时返回 -1
+     */
+    public static int renderedTopYAt(int x, int z) {
+        VoxelSurface surface = renderedSurface;
+        if (surface == null) {
+            return surfaceYAt(x, z);
+        }
+        return surface.renderedTopY(x, z);
     }
 
     /** 海平面高度：有高度图就听高度图的，否则退回客户端参数（世界盒子的水线判据）。 */
@@ -553,6 +593,7 @@ public final class FarTerrainClient {
         solidHandle = solid;
         oceanHandle = ocean;
         ready = map;
+        refreshRenderedSurface(map);
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.hasMesh = true;
@@ -578,7 +619,32 @@ public final class FarTerrainClient {
         solidHandle = null;
         oceanHandle = null;
         ready = null;
+        renderedSurface = null;
         FarDebugStats.hasMesh = false;
+    }
+
+    /**
+     * 把「已上显卡网格」的采样面准备好，给贴地的东西用。
+     *
+     * <p>窗口 / LOD 与网格一模一样，不按当前相机重算。同一套参数重复上传时直接复用，
+     * 免得每重建一次就重算 128×128 个粗格高度。</p>
+     */
+    private static void refreshRenderedSurface(FarTerrainMap map) {
+        SandboxHeightmap source = heightmap;
+        if (source == null) {
+            renderedSurface = null;
+            return;
+        }
+        VoxelSurface current = renderedSurface;
+        if (current != null
+                && current.size() == source.size()
+                && current.lod() == map.lod()
+                && current.fineX0() == map.fineX0()
+                && current.fineZ0() == map.fineZ0()
+                && current.fineSpan() == map.fineSpan()) {
+            return;
+        }
+        renderedSurface = VoxelSurface.of(source, map.lod(), map.fineX0(), map.fineZ0(), map.fineSpan());
     }
 
     /** 最后一条剔除记录用了多少毫秒（远景层已不做剔除，恒为 -1；留着给老调用方）。 */

@@ -64,7 +64,47 @@ public final class FarDebugStats {
      */
     public static volatile int seamFlipCount;
 
+    // ---------------------------------------------------------------- 像素精灵层（Item 69 / G58）
+
+    /** 精灵层这一帧有没有画东西。 */
+    public static volatile boolean spriteHasMesh;
+    /** 精灵层每帧 CPU 耗时（微秒）：算 LOD + 必要时重建顶点 + 出 draw call，G58 要求 ≤ 3 ms。 */
+    public static volatile long spriteDrawMicros;
+    /** 在画的四边形总数 / 树 / 小房子堆 / 散房。 */
+    public static volatile int spriteQuads;
+    public static volatile int spriteTreeQuads;
+    public static volatile int spritePileQuads;
+    public static volatile int spriteHouseQuads;
+    /** DOT 档：树点 / 城点各多少个（G61「点生效」的读数）。 */
+    public static volatile int spriteTreeDots;
+    public static volatile int spriteCityDots;
+    /** 有精灵的城数。 */
+    public static volatile int spriteCityCount;
+    /** 这次是俯瞰段还是近景段。 */
+    public static volatile boolean spriteOverview;
+    /** 每格摊多少像素、近景剔除半径（格，≤0 = 不剔）。 */
+    public static volatile float spritePixelsPerBlock;
+    public static volatile float spriteNearCullRadius;
+    /** 累计重建次数（拉开一次树 / 一次城就 +1）与最近一次重建耗时。 */
+    public static volatile int spriteRebuilds;
+    public static volatile long spriteBuildMillis;
+
     private FarDebugStats() {
+    }
+
+    /** 一句话精灵层报告（/worldbox sprite info）。 */
+    public static String spriteReport() {
+        if (!spriteHasMesh && spriteQuads == 0) {
+            return "像素精灵：这一帧没画（没有高度图 / 精灵层关着 / 不在沙盘）。";
+        }
+        return String.format(
+                "像素精灵：%s；四边形 %d（树 %d / 小房子堆 %d / 散房 %d），点 %d（树 %d / 城 %d），城 %d 座；"
+                        + "每帧 CPU %.3f ms（G58 上限 3 ms），每格 %.1f px，近景剔除 %.0f 格；重建 %d 次",
+                spriteOverview ? "俯瞰段（全画）" : "近景段（只画视距外）",
+                spriteQuads, spriteTreeQuads, spritePileQuads, spriteHouseQuads,
+                spriteTreeDots + spriteCityDots, spriteTreeDots, spriteCityDots, spriteCityCount,
+                spriteDrawMicros / 1000.0, (double) spritePixelsPerBlock, (double) spriteNearCullRadius,
+                spriteRebuilds);
     }
 
     /** 一句话 LOD 报告（/worldbox far lod）。 */
