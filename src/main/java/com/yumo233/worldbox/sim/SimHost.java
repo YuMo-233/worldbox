@@ -13,6 +13,7 @@ import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SimSavedData;
@@ -147,6 +148,17 @@ public final class SimHost {
         ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
         if (level == null) {
             return null;
+        }
+        SandboxSim existing = SIMS.get(server);
+        int size = SandboxParams.get().size();
+        // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
+        // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
+        if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
+            existing.resetToEmpty();
+            existing.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
+            existing.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
+            existing.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+            return existing;
         }
         SandboxSim sim = shell(level);
         sim.resetToEmpty();
@@ -447,11 +459,34 @@ public final class SimHost {
         LOGGER.info("[worldbox] 模拟开局：seed {}，棋盘 {}，玩家城 #{} @{},{}（间距 {} 格，AI 王国 {} 个）",
                 seed, size, playerCity, playerSite[0], playerSite[1], settleDistance, aiPolities);
 
-        // 野生 AI 王国：每国一座城，与已有城至少隔 settleDistance
+        // 野生 AI 王国
+        int placed = spawnWildPolities(sim, seed, aiPolities, startPopulation);
+        if (placed < aiPolities) {
+            LOGGER.warn("[worldbox] 只放下了 {} 个 AI 王国（配置要求 {}），棋盘可能太小或水太多",
+                    placed, aiPolities);
+        }
+        return sim;
+    }
+
+    /**
+     * 在棋盘上撒 {@code count} 个野生 AI 王国（每国一座城，离所有已有城至少
+     * {@link SandboxSim#settleMinDistance()} 格）。开局那一批和「选完点开跑时按规则补的那批」
+     * 用的是同一段逻辑，所以两边的判定完全一致。
+     *
+     * @param seed            用来派生国名，同种子同国名
+     * @param startPopulation 新城人口
+     * @return 实际放下的王国数（地方不够会小于 {@code count}）
+     */
+    public static int spawnWildPolities(SandboxSim sim, long seed, int count, int startPopulation) {
+        if (sim == null || count <= 0) {
+            return 0;
+        }
+        int size = sim.size();
+        int settleDistance = sim.settleMinDistance();
         int placed = 0;
         int step = Math.max(settleDistance, 16);
-        for (int ring = 1; ring <= size / step + 1 && placed < aiPolities; ring++) {
-            for (int i = 0; i < AI_RING_DIRECTIONS && placed < aiPolities; i++) {
+        for (int ring = 1; ring <= size / step + 1 && placed < count; ring++) {
+            for (int i = 0; i < AI_RING_DIRECTIONS && placed < count; i++) {
                 double angle = Math.PI * 2.0d * i / AI_RING_DIRECTIONS;
                 int cx = (int) Math.round(size / 2.0d + Math.cos(angle) * ring * step);
                 int cz = (int) Math.round(size / 2.0d + Math.sin(angle) * ring * step);
@@ -464,16 +499,12 @@ public final class SimHost {
                 // 种族只影响名牌头像，不参与模拟（工单 §4）
                 sim.polity(polity).race = AI_RACES[placed % AI_RACES.length];
                 int cityId = sim.foundCityForce(polity, site[0], site[1], startPopulation, null);
-                LOGGER.info("[worldbox] 开局 AI 王国 #{}（{}）城 #{} @{},{}",
+                LOGGER.info("[worldbox] AI 王国 #{}（{}）城 #{} @{},{}",
                         polity, sim.polity(polity).name, cityId, site[0], site[1]);
                 placed++;
             }
         }
-        if (placed < aiPolities) {
-            LOGGER.warn("[worldbox] 只放下了 {} 个 AI 王国（配置要求 {}），棋盘可能太小或水太多",
-                    placed, aiPolities);
-        }
-        return sim;
+        return placed;
     }
 
     /** AI 王国旗色，按顺序取。 */
@@ -494,7 +525,10 @@ public final class SimHost {
      * {@code /worldbox setup three} 省略 seed 参数时用的也是这个值。
      */
     public static long deriveSeed(ServerLevel level) {
-        return SimRules.mix(level.getSeed(), 0x57424D32L, 0, 0);
+        // 地形种子只在生成器里有一份（见 SandboxChunkGenerator#effectiveSeed）：
+        // 开过对局就是本局种子，没开过就是服务器世界种子。
+        // 这样「重建一局」连 AI 国名/国色那一套也跟着换，不会两局同名同色。
+        return SimRules.mix(SandboxChunkGenerator.effectiveSeed(level), 0x57424D32L, 0, 0);
     }
 
     /** 取这台服务器沙盘世界派生的模拟种子；没有沙盘返回 0。 */

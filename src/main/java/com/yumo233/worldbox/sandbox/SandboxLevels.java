@@ -1,0 +1,411 @@
+package com.yumo233.worldbox.sandbox;
+
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import net.minecraft.Util;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerChunkCache;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.progress.LoggerChunkProgressListener;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.biome.FixedBiomeSource;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
+import net.minecraft.world.level.storage.DerivedLevelData;
+import net.minecraft.world.level.storage.LevelStorageSource;
+import net.minecraft.world.level.storage.ServerLevelData;
+
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
+
+/**
+ * 沙盘那一层的「拆了重建」工具。
+ *
+ * <p>为什么要重建整个 {@code ServerLevel}，而不是换个种子接着用：区块的噪波状态
+ * （{@code ChunkMap.randomState}）是 {@code final} 字段，且是拿 {@code level.getSeed()}
+ * 建的；{@code getSeed()} 永远返回服务器世界种子，跟层没有关系。也就是说，
+ * 「原地换种子」在原版里没有接口，唯一的干净做法是丢掉整层、按新种子重新 new 一层，
+ * 顺便让所有已加载区块全部作废 —— 下一局的地形才不会和被缓存/落盘的旧区块混着用。</p>
+ *
+ * <p>重建流程：把旧层从 {@code server.forgeGetWorldMap()} 里摘掉 → {@code close()} 放掉
+ * 区块与区域文件句柄 → 删掉这一维度的存档目录 → 按新的 {@link LevelStem} 建层 → 让生成器
+ * 钉上本局地形种子 → 挂回世界表。</p>
+ *
+ * <p>存档目录优先复用服务器自己的 {@code LevelStorageAccess}（不重开、不抢
+ * {@code session.lock}，沙盘照旧跟着存档走）；万一拿不到，就退到
+ * {@code <存档目录同级>/worldbox-sandbox} 这种独立目录，行为等价，只是不跟存档一起搬家。</p>
+ */
+public final class SandboxLevels {
+    private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-sandbox");
+
+    /** 拿不到服务器 storageSource 时自己开的那份 access，按服务器记着（ile 也要跟着关）。 */
+    private static final Map<MinecraftServer, LevelStorageSource.LevelStorageAccess> OWN_ACCESS =
+            new IdentityHashMap<>();
+
+    /** 自建的沙盘存档根目录（每局一个 round-N 子目录），按服务器记着。 */
+    private static final Map<MinecraftServer, Path> OWN_ROOT = new IdentityHashMap<>();
+
+    /** 每重建一次就换一个存档子目录，N 从这里递增。 */
+    private static final Map<MinecraftServer, Integer> ROUNDS = new IdentityHashMap<>();
+
+    /** 已经废弃的旧存档目录，等下一次重建时统一删（那时候它对应的层早就关干净了）。 */
+    private static final Map<MinecraftServer, List<Path>> STALE = new IdentityHashMap<>();
+
+    /** 场上这层是用哪个地形种子建的；没有记录（= 从来没重建过）就是世界种子。 */
+    private static final Map<MinecraftServer, Long> BUILT = new IdentityHashMap<>();
+
+    /** 反射找 {@code MinecraftServer.storageSource} 用的缓存：找不到就一直是 null，只探一次。 */
+    private static Field storageSourceField;
+    private static boolean storageSourceProbed;
+
+    private SandboxLevels() {
+    }
+
+    /** 一局重建的结果。 */
+    public record Result(boolean ok, String message) {
+        public static Result ok(String message) {
+            return new Result(true, message);
+        }
+
+        public static Result fail(String message) {
+            return new Result(false, message);
+        }
+    }
+
+    /** 沙盘那一层；没建过返回 null。 */
+    public static ServerLevel level(MinecraftServer server) {
+        return server == null ? null : server.getLevel(SandboxDimension.KEY);
+    }
+
+    /**
+     * 场上这层的地形种子。
+     *
+     * <p>没重建过的话就是服务器世界种子（原版行为）；重建过就是我们钉的那个。</p>
+     */
+    public static long builtSeed(MinecraftServer server) {
+        if (server == null) {
+            return 0L;
+        }
+        Long built = BUILT.get(server);
+        if (built != null) {
+            return built;
+        }
+        ServerLevel level = level(server);
+        return level == null ? 0L : level.getSeed();
+    }
+
+    /** 沙盘维度落盘目录；沙盘层还没建过也能算出来。 */
+    public static Path directory(MinecraftServer server) {
+        if (server == null) {
+            return null;
+        }
+        LevelStorageSource.LevelStorageAccess own = OWN_ACCESS.get(server);
+        if (own != null) {
+            return own.getDimensionPath(SandboxDimension.KEY);
+        }
+        LevelStorageSource.LevelStorageAccess shared = sharedAccess(server);
+        return shared == null ? null : shared.getDimensionPath(SandboxDimension.KEY);
+    }
+
+    /**
+     * 把沙盘整个拆了重建：新的地形种子、空的区块、空的存档目录。
+     *
+     * <p>调用前请先把玩家传送走（这一层会被 close，玩家的层引用就悬空了）。</p>
+     *
+     * @param seed 本局地形种子；0 表示「跟服务器世界种子一致」（GameTest 的世界种子就是 0）
+     */
+    public static Result rebuild(MinecraftServer server, long seed) {
+        if (server == null) {
+            return Result.fail("没有服务器实例");
+        }
+
+        ServerLevel old = server.getLevel(SandboxDimension.KEY);
+        if (old != null) {
+            // 先摘表再关：关的时候还挂着的话，别的线程/事件还会拿到一个已经死掉的层。
+            server.forgeGetWorldMap().remove(SandboxDimension.KEY);
+            // 镶边队列/层引用是 static 的，手动 close 不会走 LevelEvent.Unload 自己清；
+            // 不清的话下一 tick 会往已关闭的层里 setBlock，C2ME 那边直接抛 CancellationException。
+            SandboxChunkManager.onLevelReplaced();
+            int discarded = discard(old);
+            LOGGER.info("[worldbox] 拆沙盘：{} 个区块按丢弃处理（不落盘）", discarded);
+            try {
+                old.close();
+            } catch (Throwable t) {
+                LOGGER.warn("[worldbox] 关闭旧沙盘层时出错（继续重建）", t);
+            }
+            // 数据包声明的那条老路径（world/dimensions/worldbox/sandbox）也一并弃用：
+            // 以后沙盘都住 worldbox-sandbox/round-N，留着老目录只会让下次启动读到过期地形。
+            LevelStorageSource.LevelStorageAccess shared = sharedAccess(server);
+            if (shared != null) {
+                stale(server).add(shared.getDimensionPath(SandboxDimension.KEY));
+            }
+        }
+
+        // 上一局自己开的那份 access 也要关（只放 session.lock），它的目录进待删队列。
+        LevelStorageSource.LevelStorageAccess previous = OWN_ACCESS.remove(server);
+        if (previous != null) {
+            Path prevDir = previous.getDimensionPath(SandboxDimension.KEY);
+            try {
+                previous.close();
+            } catch (Throwable ignored) {
+                // 关不掉也就是锁多挂一会儿，下次重启自然清掉。
+            }
+            stale(server).add(prevDir);
+        }
+
+        // 每局换一个全新的存档目录：C2ME 的存储线程是按目录缓存的，同一个目录的层关过一次
+        // 之后线程会被取消，新层再从这个目录读区块就永远等不到结果（读线程抛
+        // CancellationException，区块 future 不完成，主线程 managedBlock 死等）。
+        // 换目录 = 换一条新存储线程，从根上绕开这个坑；反正沙盘每局本来就要重生成。
+        LevelStorageSource.LevelStorageAccess access = openAccess(server);
+        if (access == null) {
+            return Result.fail("拿不到存档访问句柄，重建不了沙盘");
+        }
+        Path dir = access.getDimensionPath(SandboxDimension.KEY);
+
+        try {
+            LevelStem stem = stem(server);
+            if (stem == null) {
+                return Result.fail("注册表里缺沙盘维度类型或噪声配置");
+            }
+            ServerLevelData worldData =
+                    new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData());
+            ServerLevel level = new ServerLevel(
+                    server,
+                    // 必须是真正的线程池：MinecraftServer 自己是 BlockableEventLoop，
+                    // 往它身上提交的区块任务只有主线程轮询才会跑，而主线程这时候正卡在
+                    // managedBlock 等区块 —— 会活锁。原版 createLevels 用的也是这个。
+                    Util.backgroundExecutor(),
+                    access,
+                    worldData,
+                    SandboxDimension.KEY,
+                    stem,
+                    LoggerChunkProgressListener.createCompleted(),
+                    false,
+                    BiomeManager.obfuscateSeed(server.getWorldData().worldGenOptions().seed()),
+                    List.of(),
+                    false,
+                    null);
+
+            // 地形种子钉在生成器上：区块填充、地表、高度查询从此都按它算，
+            // 不再看 ChunkMap 用服务器世界种子建的那个 RandomState。
+            if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator) {
+                generator.setGameSeed(seed, server.registryAccess());
+            } else {
+                LOGGER.warn("[worldbox] 沙盘生成器不是 SandboxChunkGenerator，地形种子注入失败");
+            }
+
+            server.forgeGetWorldMap().put(SandboxDimension.KEY, level);
+            server.markWorldsDirty();
+            BUILT.put(server, seed);
+            LOGGER.info("[worldbox] 沙盘已重建：种子 {}，目录 {}", seed, dir);
+            wipeStale(server);
+            return Result.ok("沙盘已重建（种子 " + seed + "）");
+        } catch (Throwable t) {
+            LOGGER.error("[worldbox] 重建沙盘层失败", t);
+            return Result.fail("重建沙盘层失败：" + t);
+        }
+    }
+
+    /** 让场上这层的生成器跟当前的种子对齐（服务器启动读档、或种子被外部改过时用）。 */
+    public static void syncGeneratorSeed(MinecraftServer server, long seed) {
+        ServerLevel level = level(server);
+        if (level == null) {
+            return;
+        }
+        if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator) {
+            generator.setGameSeed(seed, server.registryAccess());
+        }
+    }
+
+    /**
+     * 关层前把整块棋盘上的区块标成「干净」，让 {@code close()} 里的
+     * {@code saveAllChunks(true)} 变成空转。
+     *
+     * <p>这一层马上连目录一起删掉，落盘是纯浪费：一局 1024×1024 是 4096 个区块，
+     * 建城、铺方块、跑模拟之后基本全是脏的，close 会老老实实把它们序列化 + 写区域文件。
+     * 实测在带 C2ME 的运行时里，这条异步刷盘路径会卡死在
+     * {@code C2MEStorageThread.flush0 → RegionFile.flush → FileChannel.force}
+     * 上（磁盘本身没问题，同一时刻手工 fsync 64MB 只要 61ms），服务器主线程就跟着
+     * 堵在 {@code CompletableFuture.join()} 里，next 永远返回不了。</p>
+     *
+     * <p>只清 LevelChunk（完整区块）。半成品区块留给原版逻辑自己判断，它们本来
+     * 也不会被写。</p>
+     *
+     * @return 被标干净（原本是脏的）的区块数
+     */
+    private static int discard(ServerLevel level) {
+        level.noSave = true;
+        ServerChunkCache cache = level.getChunkSource();
+        int side = SandboxParams.get().chunksPerSide();
+        // 棋盘外还挂着视距/建城越界的零星区块，多扫一圈边。
+        int margin = 8;
+        int cleared = 0;
+        for (int cx = -margin; cx < side + margin; cx++) {
+            for (int cz = -margin; cz < side + margin; cz++) {
+                LevelChunk chunk = cache.getChunkNow(cx, cz);
+                if (chunk != null && chunk.isUnsaved()) {
+                    chunk.setUnsaved(false);
+                    cleared++;
+                }
+            }
+        }
+        return cleared;
+    }
+
+    private static LevelStem stem(MinecraftServer server) {
+        Holder<Biome> plains = server.registryAccess()
+                .registryOrThrow(Registries.BIOME)
+                .getHolderOrThrow(Biomes.PLAINS);
+        Holder<DimensionType> dimensionType =
+                server.registryAccess().registryOrThrow(Registries.DIMENSION_TYPE)
+                        .getHolder(SandboxDimension.ID).orElse(null);
+        Holder<NoiseGeneratorSettings> noiseSettings =
+                server.registryAccess().registryOrThrow(Registries.NOISE_SETTINGS)
+                        .getHolder(SandboxDimension.ID).orElse(null);
+        if (dimensionType == null || noiseSettings == null) {
+            return null;
+        }
+        return new LevelStem(dimensionType,
+                new SandboxChunkGenerator(new FixedBiomeSource(plains), noiseSettings));
+    }
+
+    /**
+     * 给这一局开一份全新的沙盘存档目录（{@code <世界目录>/worldbox-sandbox/round-N}）。
+     *
+     * <p>不用服务器自己的 storageSource：那是给主世界那把 session.lock 用的，而且沙盘每局
+     * 都要换目录，自己开最省事。目录名带序号，保证每局都是没被任何人打开过的新目录。</p>
+     */
+    private static LevelStorageSource.LevelStorageAccess openAccess(MinecraftServer server) {
+        try {
+            Path root = OWN_ROOT.computeIfAbsent(server, s -> s
+                    .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .resolve("worldbox-sandbox"));
+            Files.createDirectories(root);
+            int round = ROUNDS.merge(server, 1, Integer::sum);
+            Path dir = root.resolve("round-" + round);
+            Files.createDirectories(dir);
+            LevelStorageSource source = LevelStorageSource.createDefault(root);
+            LevelStorageSource.LevelStorageAccess created =
+                    source.createAccess(dir.getFileName().toString());
+            OWN_ACCESS.put(server, created);
+            LOGGER.info("[worldbox] 沙盘本局存档目录：{}", dir);
+            return created;
+        } catch (Throwable t) {
+            LOGGER.error("[worldbox] 打不开沙盘的存档目录", t);
+            return null;
+        }
+    }
+
+    /** 待删的旧目录清单。 */
+    private static List<Path> stale(MinecraftServer server) {
+        return STALE.computeIfAbsent(server, s -> new java.util.ArrayList<>());
+    }
+
+    /** 把攒下来的旧目录删掉（best effort；删不掉就留着下次再试）。 */
+    private static void wipeStale(MinecraftServer server) {
+        List<Path> dirs = STALE.get(server);
+        if (dirs == null || dirs.isEmpty()) {
+            return;
+        }
+        for (int i = dirs.size() - 1; i >= 0; i--) {
+            Path dir = dirs.get(i);
+            if (wipe(dir)) {
+                dirs.remove(i);
+            }
+        }
+    }
+
+    /**
+     * 反射挖出 {@code MinecraftServer.storageSource}。
+     *
+     * <p>不用 AccessTransformer 是因为字段名在映射之间会变（SRG / mojmap 都有可能），
+     * 按类型找最稳：{@code MinecraftServer} 里类型正好是该内部类的字段只有一个。</p>
+     */
+    private static LevelStorageSource.LevelStorageAccess sharedAccess(MinecraftServer server) {
+        if (!storageSourceProbed) {
+            storageSourceProbed = true;
+            for (Field field : MinecraftServer.class.getDeclaredFields()) {
+                if (field.getType() == LevelStorageSource.LevelStorageAccess.class) {
+                    try {
+                        field.setAccessible(true);
+                        storageSourceField = field;
+                    } catch (Throwable t) {
+                        LOGGER.warn("[worldbox] 拿不到 MinecraftServer 的存档句柄字段（{}）", t.toString());
+                    }
+                    break;
+                }
+            }
+        }
+        if (storageSourceField == null) {
+            return null;
+        }
+        try {
+            return (LevelStorageSource.LevelStorageAccess) storageSourceField.get(server);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 递归删目录；不存在也算成功。 */
+    public static boolean wipe(Path dir) {
+        if (dir == null || !Files.exists(dir)) {
+            return true;
+        }
+        try (Stream<Path> walk = Files.walk(dir)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException e) {
+                    LOGGER.warn("[worldbox] 删不掉 {}：{}", path, e.toString());
+                }
+            });
+        } catch (IOException e) {
+            LOGGER.warn("[worldbox] 清理目录 {} 失败：{}", dir, e.toString());
+        }
+        return !Files.exists(dir) || isEmptyQuietly(dir);
+    }
+
+    private static boolean isEmptyQuietly(Path dir) {
+        try (Stream<Path> children = Files.list(dir)) {
+            return children.findAny().isEmpty();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** 服务器停了就把自建的 access 和沙盘存档目录一起清掉。 */
+    public static void clear(MinecraftServer server) {
+        BUILT.remove(server);
+        LevelStorageSource.LevelStorageAccess own = OWN_ACCESS.remove(server);
+        if (own != null) {
+            try {
+                own.close();
+            } catch (Throwable ignored) {
+                // 关不掉也没别的办法，下次启动会重建这把锁。
+            }
+        }
+        Path root = OWN_ROOT.remove(server);
+        if (root != null) {
+            wipe(root);
+        }
+        STALE.remove(server);
+        ROUNDS.remove(server);
+    }
+}

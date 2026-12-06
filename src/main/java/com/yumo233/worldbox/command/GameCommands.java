@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.command;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
@@ -10,6 +11,8 @@ import net.minecraft.network.chat.Component;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
+
+import net.minecraft.server.level.ServerPlayer;
 
 /**
  * {@code /worldbox game ...}：对局阶段、状态、规则。
@@ -35,6 +38,14 @@ public final class GameCommands {
                 .then(Commands.literal("start").executes(context -> start(context.getSource())))
                 .then(Commands.literal("end").executes(context -> end(context.getSource())))
                 .then(Commands.literal("next").executes(context -> next(context.getSource())))
+                .then(Commands.literal("place")
+                        // 不给坐标就用玩家脚下这一格；给坐标主要给 GameTest 和调试用。
+                        .executes(context -> placeHere(context.getSource()))
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                        .executes(context -> place(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "z"))))))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("rules").executes(context -> rules(context.getSource())))
                 .then(Commands.literal("rule")
@@ -72,6 +83,24 @@ public final class GameCommands {
             return 0;
         }
         return reply(source, GameService.next(source.getServer()));
+    }
+
+    // ---------------------------------------------------------------- 选点
+
+    private static int placeHere(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return reply(source, GameService.Outcome.fail("这条指令要玩家来执行"));
+        }
+        return place(source, player.blockPosition().getX(), player.blockPosition().getZ());
+    }
+
+    private static int place(CommandSourceStack source, int x, int z) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return reply(source, GameService.Outcome.fail("这条指令要玩家来执行"));
+        }
+        return reply(source, GameService.placePlayer(player, x, z));
     }
 
     // ---------------------------------------------------------------- 只读

@@ -217,6 +217,8 @@ public final class SetupService {
             return fail("这儿建不了城：" + e.getMessage());
         }
         sim.setPlayerPolity(polityId);
+        // 多人局里每人一个国：按 UUID 记好，名牌/快照才知道哪个国是谁的。
+        sim.bindPlayerPolity(player.getUUID().toString(), polityId);
 
         CityBuilder.forceActive(server, true);
         buildUntilSettled(server, sandbox, sim);
