@@ -9,7 +9,7 @@
 
 - 工单：Orca item 113（主人 2026-12-07 评论）
 - 分支：`YuMo-233/feat-nameplate-hd-tex`，PR #8
-- 提交：`4fc3c4f` 名牌文字图标改高清、`def4058` 修版面单测取整容差、`816694c` 量测工具、`3a5f181` 文字锚设备像素网格、`c8fc557` 图标高清判据脚本
+- 提交：`4fc3c4f` 名牌文字图标改高清、`def4058` 修版面单测取整容差、`816694c` 量测工具、`3a5f181` 文字锚设备像素网格、`c8fc557` 图标高清判据脚本、`08f78f8` 报告补取证工具与提交列表、`f0bbfe7` G240-G244 门禁与取证工具
 
 ## 渲染路线：A（屏幕层画文字与图标）
 
@@ -136,6 +136,22 @@
 
 G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志里遮挡剔除恒 0，镜头里没有遮挡物），
 以代码路径为准：`NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
+
+### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
+
+| 文件 | 内容 |
+|---|---|
+| `_o-on.png` / `_o-off.png` | 正交俯视，名牌开 / 关（差集 = 牌矩形，G240、G241、G243 的输入） |
+| `_q-on.png` / `_q-off.png` | 透视机位，名牌开 / 关（含一块选中牌的金圈） |
+| `02-ortho.png` | 正交带「视角被强制：OVERVIEW」提示行，G240 的整数像素基准 |
+| `_s-army.png` / `_s-city.png` / `_s-none.png` | 选中军牌 / 选中城牌 / 不选，G243 金圈证据 |
+| `05-far-sprites.png` / `_05-far-sprites-again.png` | 远景精灵层，G244 |
+| `_p1.png` / `_p1-on.png` / `_p1-off.png` | 机位标定用的过程图 |
+
+这批图取自本机客户端 02:35–02:57 那一轮（`build/classes/.../NameplateOverlay.class` 时间戳 02:04，
+确证跑的是改后代码）；当轮收尾时客户端退出、visual-1 槽位此后一直被别的 worker 占着（`mcadb:bonefish`），
+所以没能重拍。`tools/g240_shots.sh` 已把这一轮用的机位、冻结世界步骤与出图序列全部固化，拿到槽位后
+`bash tools/g240_shots.sh` 一条命令即可复现同一批图。
 
 ## 已知限制
 
