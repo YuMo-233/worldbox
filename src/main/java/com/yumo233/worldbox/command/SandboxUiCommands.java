@@ -61,6 +61,10 @@ public final class SandboxUiCommands {
                         .then(Commands.literal("fill").executes(context -> territoryMode(context, "fill")))
                         .then(Commands.literal("outline").executes(context -> territoryMode(context, "outline")))
                         .then(Commands.literal("off").executes(context -> territoryMode(context, "off"))));
+                // /worldbox ui territory beam on|off（城市竖直光束，远景用；正俯视自动不画）
+                flagNode.then(Commands.literal("beam")
+                        .then(Commands.literal("on").executes(context -> beam(context, true)))
+                        .then(Commands.literal("off").executes(context -> beam(context, false))));
             }
             ui.then(flagNode);
         }
@@ -82,6 +86,18 @@ public final class SandboxUiCommands {
         String text = "疆域画法：" + settings.territoryModeText();
         source.sendSuccess(() -> Component.literal(text), false);
         WorldBoxMod.LOGGER.info("[worldbox] ui territory mode {}", settings.territoryModeText());
+        return 1;
+    }
+
+    /** {@code /worldbox ui territory beam on|off}。 */
+    private static int beam(CommandContext<CommandSourceStack> context, boolean on) {
+        CommandSourceStack source = context.getSource();
+        SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
+        settings.setTerritoryBeam(on);
+        SimSyncService.pushNow(source.getServer());
+        String text = "城市光束：" + settings.beamText();
+        source.sendSuccess(() -> Component.literal(text), false);
+        WorldBoxMod.LOGGER.info("[worldbox] ui territory beam {}", settings.beamText());
         return 1;
     }
 
@@ -162,11 +178,11 @@ public final class SandboxUiCommands {
         }
         SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
         String text = String.format(Locale.ROOT,
-                "day=%d speed=%d cities=%d armies=%d selected=%s hud=%s labels=%s territory=%s armiesOn=%s panel=%s log=%s events=%d",
+                "day=%d speed=%d cities=%d armies=%d selected=%s hud=%s labels=%s territory=%s beam=%s armiesOn=%s panel=%s log=%s events=%d",
                 snapshot.day(), snapshot.speed(), snapshot.cities().size(), snapshot.armies().size(),
                 settings.selectedText(),
                 onOff(settings.hud), onOff(settings.labels), settings.territoryModeText(),
-                onOff(settings.armiesOn), onOff(settings.panel), onOff(settings.log),
+                settings.beamText(), onOff(settings.armiesOn), onOff(settings.panel), onOff(settings.log),
                 snapshot.events().size());
         source.sendSuccess(() -> Component.literal(text), false);
         WorldBoxMod.LOGGER.info("[worldbox] ui status {}", text);

@@ -39,9 +39,10 @@ public final class SimSnapshot {
     /**
      * 编码版本，改字段时 +1。
      * v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；
-     * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）。
+     * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
+     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）。
      */
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -145,6 +146,7 @@ public final class SimSnapshot {
     private final boolean territory;
     private final boolean territoryOutline;
     private final boolean armiesOn;
+    private final boolean territoryBeam;
     private final boolean panel;
     private final boolean log;
     private final int marchSpeed;
@@ -159,7 +161,8 @@ public final class SimSnapshot {
                        boolean hud, boolean labels, boolean territory, boolean armiesOn,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
-                hud, labels, territory, false, armiesOn, polities, cities, armies);
+                hud, labels, territory, false, armiesOn, true, true, true,
+                SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
     /** v2 构造（15 个参数）：多一个「疆域只画轮廓」。 */
@@ -169,7 +172,7 @@ public final class SimSnapshot {
                        boolean armiesOn,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
-                hud, labels, territory, territoryOutline, armiesOn, true, true,
+                hud, labels, territory, territoryOutline, armiesOn, true, true, true,
                 SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
@@ -177,7 +180,7 @@ public final class SimSnapshot {
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
-                       boolean armiesOn, boolean panel, boolean log, int marchSpeed,
+                       boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
                        List<EventInfo> events) {
         this.day = day;
@@ -191,6 +194,7 @@ public final class SimSnapshot {
         this.territory = territory;
         this.territoryOutline = territoryOutline;
         this.armiesOn = armiesOn;
+        this.territoryBeam = territoryBeam;
         this.panel = panel;
         this.log = log;
         this.marchSpeed = marchSpeed;
@@ -203,7 +207,8 @@ public final class SimSnapshot {
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean armiesOn) {
-        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn);
+        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn,
+                true, true, true);
     }
 
     /** 同上，多一个「疆域只画轮廓」开关（相机离地很远时自动打开）。 */
@@ -211,13 +216,13 @@ public final class SimSnapshot {
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn) {
         return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
-                armiesOn, true, true);
+                armiesOn, true, true, true);
     }
 
-    /** v4：带上信息面板 / 日志开关与最近事件。 */
+    /** v5：带上城市光束、信息面板 / 日志开关与最近事件。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
-                                   boolean armiesOn, boolean panel, boolean log) {
+                                   boolean armiesOn, boolean territoryBeam, boolean panel, boolean log) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
@@ -237,7 +242,7 @@ public final class SimSnapshot {
         }
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
     }
 
     /**
@@ -294,6 +299,9 @@ public final class SimSnapshot {
 
     /** 军队旗帜开关。名字避开 {@link #armies()} 这个列表访问器。 */
     public boolean armiesOn() { return armiesOn; }
+
+    /** 城市竖直光束开关（v5）。 */
+    public boolean territoryBeam() { return territoryBeam; }
 
     /** 选中信息面板开关（item 98）。 */
     public boolean panel() { return panel; }
@@ -361,8 +369,9 @@ public final class SimSnapshot {
         h = mix(h, selectedKind);
         h = mix(h, selectedId);
         h = mix(h, (hud ? 1 : 0) | (labels ? 2 : 0) | (this.territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                | (territoryOutline ? 16 : 0) | (panel ? 32 : 0) | (log ? 64 : 0)
-                | ((long) marchSpeed << 7));
+                | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
+                | (panel ? 64 : 0) | (log ? 128 : 0)
+                | ((long) marchSpeed << 8));
         // v3：王国也进指纹，首都是谁的皇冠 / 同盟角标变了要重发
         h = mix(h, polities.size());
         for (PolityInfo p : polities) {
@@ -443,7 +452,8 @@ public final class SimSnapshot {
             writeVarInt(out, selectedKind);
             writeVarInt(out, selectedId);
             writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                    | (territoryOutline ? 16 : 0) | (panel ? 32 : 0) | (log ? 64 : 0));
+                    | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
+                    | (panel ? 64 : 0) | (log ? 128 : 0));
             writeVarInt(out, marchSpeed);
 
             writeVarInt(out, polities.size());
@@ -642,8 +652,8 @@ public final class SimSnapshot {
 
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
-                    (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, marchSpeed,
-                    polities, cities, armies, events);
+                    (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
+                    marchSpeed, polities, cities, armies, events);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

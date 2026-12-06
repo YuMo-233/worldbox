@@ -10,7 +10,10 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SimSavedData;
@@ -146,6 +149,17 @@ public final class SimHost {
         if (level == null) {
             return null;
         }
+        SandboxSim existing = SIMS.get(server);
+        int size = SandboxParams.get().size();
+        // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
+        // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
+        if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
+            existing.resetToEmpty();
+            existing.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
+            existing.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
+            existing.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+            return existing;
+        }
         SandboxSim sim = shell(level);
         sim.resetToEmpty();
         SIMS.put(server, sim);
@@ -162,7 +176,60 @@ public final class SimHost {
         sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
         sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
         sim.setSpeed(0);
+        // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
+        sim.diplomacy().setWarPrepDays(prepDays(level));
         return sim;
+    }
+
+    /** 对局规则里的备战期天数；规则读不出来时退回模拟层默认值。 */
+    private static int prepDays(ServerLevel level) {
+        MinecraftServer server = level == null ? null : level.getServer();
+        if (server == null) {
+            return SimRules.WAR_PREP_DAYS_DEFAULT;
+        }
+        try {
+            GameRules rules = GameService.state(server).rules();
+            return rules == null ? SimRules.WAR_PREP_DAYS_DEFAULT : rules.warPrepDays();
+        } catch (RuntimeException e) {
+            return SimRules.WAR_PREP_DAYS_DEFAULT;
+        }
+    }
+
+    /**
+     * 把 {@code warPrepDays} 的热改动同步进模拟核心。规则是热项（{@code mapLocked=false}），
+     * 但 {@code GameService.applyHotRule} 是别人的地盘（本批不改），所以在每次推进前读一次。
+     */
+    private static void syncDiplomacyRules(MinecraftServer server, SandboxSim sim) {
+        int wanted = SimRules.WAR_PREP_DAYS_DEFAULT;
+        try {
+            GameRules rules = GameService.state(server).rules();
+            if (rules != null) {
+                wanted = rules.warPrepDays();
+            }
+        } catch (RuntimeException ignored) {
+            // 规则还没初始化（开局之前），用默认值
+        }
+        if (sim.diplomacy().warPrepDays() != wanted) {
+            sim.diplomacy().setWarPrepDays(wanted);
+        }
+    }
+
+    /**
+     * 把外交层攒下的公告发到全服（原版 WorldBox 用世界日志播报，多人就用全服消息复刻）。
+     * 只发没发过的：{@code drainAnnouncements()} 是游标式的，不会重复。
+     */
+    private static void flushAnnouncements(MinecraftServer server, SandboxSim sim) {
+        List<String> lines = sim.diplomacy().drainAnnouncements();
+        if (lines.isEmpty()) {
+            return;
+        }
+        for (String line : lines) {
+            LOGGER.info("[worldbox] diplo: {}", line);
+            if (server != null && server.getPlayerList() != null) {
+                server.getPlayerList().broadcastSystemMessage(
+                        net.minecraft.network.chat.Component.literal(line), false);
+            }
+        }
     }
 
     /**
@@ -215,7 +282,8 @@ public final class SimHost {
         if (sim == null) {
             return 0;
         }
-        tickDays(sim, days);
+        syncDiplomacyRules(server, sim);
+        tickDays(server, sim, days);
         return days;
     }
 
@@ -234,7 +302,8 @@ public final class SimHost {
             return 0;
         }
         int immediate = Math.min(days, JUMP_IMMEDIATE_DAYS);
-        tickDays(sim, immediate);
+        syncDiplomacyRules(server, sim);
+        tickDays(server, sim, immediate);
         if (days > immediate) {
             sim.enqueueJumpDays(days - immediate);
         }
@@ -243,7 +312,7 @@ public final class SimHost {
     }
 
     /** 同步推 {@code days} 天并把新打的仗抄进日志。 */
-    private static void tickDays(SandboxSim sim, int days) {
+    private static void tickDays(MinecraftServer server, SandboxSim sim, int days) {
         if (days <= 0) {
             return;
         }
@@ -252,6 +321,7 @@ public final class SimHost {
             sim.tick();
         }
         logNewBattles(sim, battlesBefore);
+        flushAnnouncements(server, sim);
     }
 
     /**
@@ -284,7 +354,8 @@ public final class SimHost {
         int pending = sim.pendingJumpDays();
         if (pending > 0) {
             int batch = sim.takeJumpDays(JUMP_DRAIN_PER_TICK);
-            tickDays(sim, batch);
+            syncDiplomacyRules(event.getServer(), sim);
+            tickDays(event.getServer(), sim, batch);
             autosave(event.getServer(), sim);
         }
 
@@ -292,9 +363,11 @@ public final class SimHost {
             return;
         }
         if (sim.pollAdvance()) {
+            syncDiplomacyRules(event.getServer(), sim);
             int battlesBefore = sim.battleTotal();
             sim.tick();
             logNewBattles(sim, battlesBefore);
+            flushAnnouncements(event.getServer(), sim);
             autosave(event.getServer(), sim);
         }
     }
@@ -386,11 +459,34 @@ public final class SimHost {
         LOGGER.info("[worldbox] 模拟开局：seed {}，棋盘 {}，玩家城 #{} @{},{}（间距 {} 格，AI 王国 {} 个）",
                 seed, size, playerCity, playerSite[0], playerSite[1], settleDistance, aiPolities);
 
-        // 野生 AI 王国：每国一座城，与已有城至少隔 settleDistance
+        // 野生 AI 王国
+        int placed = spawnWildPolities(sim, seed, aiPolities, startPopulation);
+        if (placed < aiPolities) {
+            LOGGER.warn("[worldbox] 只放下了 {} 个 AI 王国（配置要求 {}），棋盘可能太小或水太多",
+                    placed, aiPolities);
+        }
+        return sim;
+    }
+
+    /**
+     * 在棋盘上撒 {@code count} 个野生 AI 王国（每国一座城，离所有已有城至少
+     * {@link SandboxSim#settleMinDistance()} 格）。开局那一批和「选完点开跑时按规则补的那批」
+     * 用的是同一段逻辑，所以两边的判定完全一致。
+     *
+     * @param seed            用来派生国名，同种子同国名
+     * @param startPopulation 新城人口
+     * @return 实际放下的王国数（地方不够会小于 {@code count}）
+     */
+    public static int spawnWildPolities(SandboxSim sim, long seed, int count, int startPopulation) {
+        if (sim == null || count <= 0) {
+            return 0;
+        }
+        int size = sim.size();
+        int settleDistance = sim.settleMinDistance();
         int placed = 0;
         int step = Math.max(settleDistance, 16);
-        for (int ring = 1; ring <= size / step + 1 && placed < aiPolities; ring++) {
-            for (int i = 0; i < AI_RING_DIRECTIONS && placed < aiPolities; i++) {
+        for (int ring = 1; ring <= size / step + 1 && placed < count; ring++) {
+            for (int i = 0; i < AI_RING_DIRECTIONS && placed < count; i++) {
                 double angle = Math.PI * 2.0d * i / AI_RING_DIRECTIONS;
                 int cx = (int) Math.round(size / 2.0d + Math.cos(angle) * ring * step);
                 int cz = (int) Math.round(size / 2.0d + Math.sin(angle) * ring * step);
@@ -403,16 +499,12 @@ public final class SimHost {
                 // 种族只影响名牌头像，不参与模拟（工单 §4）
                 sim.polity(polity).race = AI_RACES[placed % AI_RACES.length];
                 int cityId = sim.foundCityForce(polity, site[0], site[1], startPopulation, null);
-                LOGGER.info("[worldbox] 开局 AI 王国 #{}（{}）城 #{} @{},{}",
+                LOGGER.info("[worldbox] AI 王国 #{}（{}）城 #{} @{},{}",
                         polity, sim.polity(polity).name, cityId, site[0], site[1]);
                 placed++;
             }
         }
-        if (placed < aiPolities) {
-            LOGGER.warn("[worldbox] 只放下了 {} 个 AI 王国（配置要求 {}），棋盘可能太小或水太多",
-                    placed, aiPolities);
-        }
-        return sim;
+        return placed;
     }
 
     /** AI 王国旗色，按顺序取。 */
@@ -433,7 +525,10 @@ public final class SimHost {
      * {@code /worldbox setup three} 省略 seed 参数时用的也是这个值。
      */
     public static long deriveSeed(ServerLevel level) {
-        return SimRules.mix(level.getSeed(), 0x57424D32L, 0, 0);
+        // 地形种子只在生成器里有一份（见 SandboxChunkGenerator#effectiveSeed）：
+        // 开过对局就是本局种子，没开过就是服务器世界种子。
+        // 这样「重建一局」连 AI 国名/国色那一套也跟着换，不会两局同名同色。
+        return SimRules.mix(SandboxChunkGenerator.effectiveSeed(level), 0x57424D32L, 0, 0);
     }
 
     /** 取这台服务器沙盘世界派生的模拟种子；没有沙盘返回 0。 */

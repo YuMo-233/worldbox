@@ -24,6 +24,16 @@ scmd() { adbc call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1; }
 tp() { ccmd "/tp @s $1 $2 $3 ${4:-0} ${5:-0}"; }
 shot() { adbc shot -o "$SHOTS/$1" >/dev/null 2>&1 && echo "  shot $SHOTS/$1"; }
 info() { ccmd "/worldbox view info"; }
+
+# 收尾兜底（Item 88）：不管脚本怎么退出——正常跑完、某个函数 return 1、Ctrl-C——
+# 都把视角强制档退回 auto。主路径上每个函数的末步本来就发 force auto（见各函数结尾），
+# trap 只管「中途挂掉」这种半路退出：否则 forced 会跟着客户端留在那儿，
+# 下一次换个维度/换个高度就按旧档跑（本次「近处巨大像素房子」就是这么来的）。
+# 用 timeout 包一层：客户端已经没了也不至于把脚本卡死。
+force_auto_on_exit() {
+    timeout 10 adbc call client.command '{"command":"/worldbox view force auto"}' >/dev/null 2>&1 || true
+}
+trap force_auto_on_exit EXIT
 # 日志是 GBK 编码：直接 grep 中文命中不了，必须先 iconv（-c 丢掉非法字节）。
 logu() { iconv -f GBK -t UTF-8 -c "$LOG" 2>/dev/null; }
 view_line() { logu | grep -a "视角状态：" | tail -1; }

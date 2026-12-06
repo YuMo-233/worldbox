@@ -18,6 +18,9 @@ public final class GameState {
     private static final String TAG_TIME_LIMIT_PAUSE_APPLIED = "timeLimitPauseApplied";
     private static final String TAG_RUN_STARTED_AT_MILLIS = "runStartedAtMillis";
     private static final String TAG_TIME_LIMIT_PAUSED_AT_MILLIS = "timeLimitPausedAtMillis";
+    private static final String TAG_ROUND = "round";
+    private static final String TAG_ROUND_SEED = "roundSeed";
+    private static final String TAG_RANDOM_SEED = "randomSeed";
 
     private GamePhase phase = GamePhase.IDLE;
     private final GameRules rules = new GameRules();
@@ -25,6 +28,13 @@ public final class GameState {
     private boolean timeLimitPauseApplied;
     private long runStartedAtMillis;
     private long timeLimitPausedAtMillis;
+
+    /** 第几局，从 0 起；{@code /worldbox game start} 与 {@code game next} 各加一。 */
+    private int round;
+    /** 本局真正用的地形种子（0 表示还没定）。 */
+    private long roundSeed;
+    /** 本局种子是不是随机掷出来的（是的话每局换新的，否则按规则里定的来）。 */
+    private boolean randomSeed;
 
     public GamePhase phase() {
         return phase;
@@ -36,6 +46,30 @@ public final class GameState {
 
     public GameRules rules() {
         return rules;
+    }
+
+    public int round() {
+        return round;
+    }
+
+    public void setRound(int round) {
+        this.round = Math.max(0, round);
+    }
+
+    public long roundSeed() {
+        return roundSeed;
+    }
+
+    public void setRoundSeed(long roundSeed) {
+        this.roundSeed = roundSeed;
+    }
+
+    public boolean randomSeed() {
+        return randomSeed;
+    }
+
+    public void setRandomSeed(boolean randomSeed) {
+        this.randomSeed = randomSeed;
     }
 
     public boolean survivorAnnounced() {
@@ -86,6 +120,9 @@ public final class GameState {
         tag.putBoolean(TAG_TIME_LIMIT_PAUSE_APPLIED, timeLimitPauseApplied);
         tag.putLong(TAG_RUN_STARTED_AT_MILLIS, runStartedAtMillis);
         tag.putLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS, timeLimitPausedAtMillis);
+        tag.putInt(TAG_ROUND, round);
+        tag.putLong(TAG_ROUND_SEED, roundSeed);
+        tag.putBoolean(TAG_RANDOM_SEED, randomSeed);
         return tag;
     }
 
@@ -104,6 +141,10 @@ public final class GameState {
         state.timeLimitPauseApplied = tag.getBoolean(TAG_TIME_LIMIT_PAUSE_APPLIED);
         state.runStartedAtMillis = tag.getLong(TAG_RUN_STARTED_AT_MILLIS);
         state.timeLimitPausedAtMillis = tag.getLong(TAG_TIME_LIMIT_PAUSED_AT_MILLIS);
+        // 这三个键是第二批加的，老存档没有，缺了就按 0/false 起 —— 不因为缺键把整局状态丢掉。
+        state.round = tag.getInt(TAG_ROUND);
+        state.roundSeed = tag.getLong(TAG_ROUND_SEED);
+        state.randomSeed = tag.getBoolean(TAG_RANDOM_SEED);
         return state;
     }
 }
