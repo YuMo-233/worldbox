@@ -20,7 +20,6 @@ import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
 import net.neoforged.neoforge.client.event.ViewportEvent;
 
-import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
 /**
@@ -231,6 +230,11 @@ public final class SandboxCameraController {
     /**
      * 把一次「按下-拖动」的手势位移换成相机地面位移（只动 XZ，不动高度）。
      *
+     * <p>「一格像素多少世界单位」取当前正交半高（{@link ProjectionMorph#viewHalfHeight}）
+     * 配活 fov（{@link LiveFov}）——不读配置 fov，否则旁观者飞行的 77° 会被按 70° 算，
+     * 拖 200 px 只走 176 px。同时把活投影矩阵 {@code m11} 反解的同一个数打进日志，
+     * 两者在纯正交段必须相等（G114-7 的读数）。</p>
+     *
      * @param dxPixels 窗口像素（x 向右为正）
      * @param dyPixels 窗口像素（y 向下为正）
      */
@@ -243,27 +247,19 @@ public final class SandboxCameraController {
         int seaLevel = SandboxParams.get().seaLevel();
         double screenHeightPixels = Math.max(1.0D, minecraft.getWindow().getGuiScaledHeight())
                 * Math.max(1.0D, minecraft.getWindow().getGuiScale());
-        Matrix4f projection = RenderSystem.getProjectionMatrix();
-        double perPixel = CameraDragMath.worldPerPixelFromM11(projection.m11(), screenHeightPixels);
-        boolean ortho = !ProjectionMorph.isOrthoDisabled() && ViewState.get().orthoWeight() >= 1.0F;
-        boolean fallback = !Double.isFinite(perPixel) || perPixel <= 0.0D;
+        double fovY = LiveFov.fovY(minecraft);
+        double halfHeight = ProjectionMorph.viewHalfHeight(player.getEyeY(), seaLevel, fovY);
+        double perPixel = CameraDragMath.worldPerPixel(halfHeight, screenHeightPixels);
+        double m11PerPixel = CameraDragMath.worldPerPixelFromM11(
+                RenderSystem.getProjectionMatrix().m11(), screenHeightPixels);
         double pitch = player.getXRot();
         double yaw = player.getYRot();
-        CameraDragMath.GroundDelta delta;
-        if (fallback) {
-            // 投影矩阵读不到（理论上不会）：按活 fov / 正交半高现算一遍
-            double halfHeight = ProjectionMorph.viewHalfHeight(player.getEyeY(), seaLevel, LiveFov.fovY(minecraft));
-            delta = CameraDragMath.pan(dxPixels, dyPixels, minecraft.getWindow().getGuiScale(),
-                    halfHeight, pitch, yaw,
-                    CameraDragMath.focusDistance(player.getEyeY(), seaLevel, pitch),
-                    minecraft.getWindow().getGuiScaledHeight(), LiveFov.fovY(minecraft), ortho);
-        } else {
-            delta = CameraDragMath.pan(dxPixels, dyPixels, perPixel, pitch, yaw);
-        }
+        CameraDragMath.GroundDelta delta = CameraDragMath.pan(dxPixels, dyPixels, perPixel, pitch, yaw);
         player.setPos(player.getX() + delta.dx(), player.getY(), player.getZ() + delta.dz());
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "拖拽平移 dx=%.1f dy=%.1f worldPerPixel=%.4f%s 世界位移=(%.2f,%.2f) 相机XZ=(%.2f,%.2f) 视角段=%s",
-                dxPixels, dyPixels, delta.worldPerPixel(), fallback ? "(兜底)" : "",
+                "拖拽平移 dx=%.1f dy=%.1f worldPerPixel=%.4f m11反解=%.4f 半高=%.2f fov=%.2f"
+                        + " 世界位移=(%.2f,%.2f) 相机XZ=(%.2f,%.2f) 视角段=%s",
+                dxPixels, dyPixels, delta.worldPerPixel(), m11PerPixel, halfHeight, fovY,
                 delta.dx(), delta.dz(), player.getX(), player.getZ(),
                 ViewPhase.describe(minecraft)));
     }
