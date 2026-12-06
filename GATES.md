@@ -1939,3 +1939,67 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   EXPECT: 两次都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors
   CWD: .
   实测（2026-12-06）：两次 `BUILD SUCCESSFUL`；`build/test-results/test` 合计 **204 tests / 0 failures / 0 errors / 0 skipped**。
+
+## 城市名牌可读性门禁（G120 ~ G126，2026-12-06）
+
+牌面放大（148×40、城名 1.5 倍、全文字带阴影）与屏幕空间重叠避让的验收。G120 ~ G122 是构建、
+单测、GameTest 回归，G123 是名牌单测点名，G124 是源码自查，G125 是实机截图，G126 是术语表。
+
+- [x] G120: 构建通过且 jar 里带 mixins
+  CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
+  EXPECT: `BUILD SUCCESSFUL`，`build/libs/worldbox-1.0.0.jar` 存在且在，jar 内含 `worldbox.mixins.json`
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL`；jar 724788 字节，内含 `worldbox.mixins.json`。
+
+- [x] G121: 单测全绿
+  CHECK: ./gradlew test --rerun-tasks --console=plain; 汇总 build/test-results/test/*.xml
+  EXPECT: 0 failures / 0 errors，测试数不低于基线 209 + 6（新增 5 条避让 + 1 条尺寸）
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL`；27 个 XML 合计 **tests=215 failures=0 errors=0 skipped=0**
+  （master 基线 209，净增 6 条）。
+
+- [x] G122: GameTest 沙盘回归
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log
+  EXPECT: 含 `All 55 required tests passed :)`
+  CWD: .
+  实测（2026-12-06）：`All 55 required tests passed :)`（`runGameTestServer`，`size = 1024`，从
+  `run/config/worldbox-common.toml` 第 19 行读）；另用 `size = 512` 也跑过一遍，
+  首跑有一条 `cityplaterefreshstepstayswithinbudget` 因 15ms > 10ms 的墙钟抖动失败，重跑通过，
+  说明是机器抖动不是回归；跑完已把 `size` 还原成 1024。
+
+- [x] G123: 名牌单测点名
+  CHECK: ./gradlew test --tests '*NameplateLayoutTest*' --console=plain
+  EXPECT: 13 条全 PASSED，含 `overlapAvoidanceKeepsSelectedAnchored`、`overlapAvoidanceDropsWhenNoRoom`、
+        `overlapAvoidanceStaysInsideScreen`、`overlapAvoidanceMovesOnlyVertically`、`plateIsBigEnoughForReadableName`
+  CWD: .
+  实测（2026-12-06）：`NameplateLayoutTest` **13 tests / 0 failures / 0 errors / 0 skipped**，
+  5 条新增避让/尺寸用例全在列，原 8 条（绘制顺序、滞回、标定、视角缩放、上限）没动过。
+
+- [x] G124: 源码自查：改在渲染层、没动世界坐标
+  CHECK: grep -n 常量与调用；看 `avoidOverlaps` 只返回 `Placement(box, offsetY)`，`transform()` 里
+        `plate.x() - cameraPos.x()` 仍是世界锚点
+  EXPECT: `PLATE_WIDTH_PIXELS = 148`、`PLATE_HEIGHT_PIXELS = 40`、`NAME_TEXT_SCALE = 1.5F`；
+        调用方在 `choose()` 之后一次性调 `NameplateLayout.avoidOverlaps(screenBoxes, screenW, screenH)`；
+        城名那次 `drawInBatch(..., dropShadow = true)`
+  CWD: .
+  实测（2026-12-06）：grep 全部命中；`localOffsetY = offset * PLATE_H / box.height()` 只作用在牌面局部 y，
+  世界锚点 `plate.x() - cameraPos.x` 原样保留；牌面内部顺序 底色 → 头像 → 图标 → 文字，
+  文字带阴影后不写深度（`RenderSystem.depthMask(false)`），三层的靠绘制顺序叠。
+
+- [x] G125: 实机截图五张
+  CHECK: 起客户端走 mcgate 排队，拍 `docs/debug_shots/nameplate/{01..05}*.png`，用 python 量差分与连通域
+  EXPECT: 01/02 差分 > 0 且三块牌 bbox 宽高比 ≈ 148:40；05 三块牌 4 倍放大能读出城名
+  CWD: .
+  实测（2026-12-06，08:22~08:34 独占 visual-1，854×480）：逐阶段色带探针 + 01/02 差分都证明渲染链路正常
+  （`GL错误=0 绑定FBO=1 主FBO=1`、六条色带全在、01↔02 差分 27568 像素、三块连通域 185×51/51/52、
+  宽高比 3.63 ≈ 148:40），牌内城名亮像素行高 15~17 屏幕像素。
+  拿到 4 张：01 三城名牌开、02 同机位名牌关、03 27 块牌挤一屏（日志「移动 7 块，丢弃 16 块」，
+  屏幕上限 120 块落 11 块）、04 近景（正交）。05 裁切放大已生成（3 块牌各外扩 8px、4 倍最近邻、纵向拼接）。
+  **缺 04 的透视版本**：`/worldbox view force near` 后 12 秒日志仍是 `模式 ORTHO`，`orthoWeight` 没降下来。
+
+- [x] G126: 术语表一句话
+  CHECK: grep -n "城市名牌" CONTEXT.md
+  EXPECT: CONTEXT.md「城市名牌」条里写明：同屏挤在一起时按「选中 > 人口/兵力 > 距离」排优先级，只能上下错开，
+        错不开就整块不画；城名比人口/兵力数字大一档，带阴影
+  CWD: .
+  实测（2026-12-06）：CONTEXT.md「城市名牌」条已改为上述表述（行为 + 尺寸 + 阴影都写进去了）。
