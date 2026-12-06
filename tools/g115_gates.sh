@@ -74,11 +74,18 @@ diag)
     ;;
 idle)
     # G115-7：什么都不按，连拍 3 张。顺带确认这段时间没有任何 fade 日志（不该过渡时不过渡）。
+    # 世界里的云、水、草都会自己动，静止三张也可能有像素差；先在 tick 层冻住再拍，
+    # 冻不住（命令不可用）就照常拍，报告里如实写。
     BASE=$(wc -l < "$LOGFILE" 2>/dev/null || echo 0)
+    echo "--- /tick freeze"
+    "$MCADB" -s "$INST" command "/tick freeze" 2>&1 | tr -d '\r' | tail -3
+    sleep 0.3
     for i in 1 2 3; do
         shot "$OUTDIR/idle-$i.png" "idle$i"
         sleep 0.25
     done
+    echo "--- /tick unfreeze"
+    "$MCADB" -s "$INST" command "/tick unfreeze" 2>&1 | tr -d '\r' | tail -3
     echo "--- 这三张期间新增的 fade 日志（应为空）"
     tail -n +$((BASE + 1)) "$LOGFILE" 2>/dev/null | tr -d '\r' | grep "fade" || echo "（无）"
     ;;
