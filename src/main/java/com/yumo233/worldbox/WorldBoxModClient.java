@@ -3,6 +3,7 @@ package com.yumo233.worldbox;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.worldbox.client.ViewCommands;
 import com.yumo233.worldbox.client.ViewStateClient;
+import com.yumo233.worldbox.client.ui.NameplateOverlay;
 import com.yumo233.worldbox.client.ui.SandboxHud;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -26,6 +27,8 @@ public class WorldBoxModClient {
         // Do not forget to add translations for your config options to the en_us.json file.
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
         // M4：顶部 HUD + 左上选中面板（RegisterGuiLayersEvent 走 mod 总线，只能在这儿挂）
+        // 名牌文字/图标层先注册，AUI HUD 后注册 → HUD 永远盖在名牌上面（G242）
+        NameplateOverlay.register(container.getEventBus());
         SandboxHud.register(container.getEventBus());
         // 沙盘 HUD 的每 tick 处理要挂游戏总线：网络线程收的快照靠它搬进 SimClientState，
         // 世界空间名牌也读 SimClientState（没这一步，快照永远停在「没收过」）

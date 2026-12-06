@@ -17,7 +17,6 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
@@ -53,10 +52,13 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  * 所以「透视段真 billboard」和「正交段屏幕对齐」在几何上是同一件事，区别只在
  * {@link NameplateLayout#worldPerPixel} 封不封顶（工单 §3.3 / §3.2）。</p>
  *
- * <p>一次绘制分三层：① 底色与描边走纯色四边形（自建 {@code POSITION_COLOR} 渲染类型，只写颜色
- * 不写深度）；② 头像和图标走贴图四边形（自建 {@code POSITION_COLOR_TEX_LIGHTMAP} 渲染类型，纹理
- * 状态 blur=false、mipmap=false，即最近邻）；③ 文字走原版点阵字体，{@code Font#drawInBatch}，
- * 用的也是最近邻的 {@code RenderType.text}，放大后是硬边像素，不糊。</p>
+ * <p>一次绘制分两层：① 底色与描边走纯色四边形（自建 {@code POSITION_COLOR} 渲染类型，只写颜色
+ * 不写深度）；② 头像与同盟拼图走贴图四边形（自建 {@code POSITION_COLOR_TEX_LIGHTMAP} 渲染类型，
+ * 纹理状态 blur=false、mipmap=false，即最近邻——头像本来就是像素贴图）。</p>
+ *
+ * <p><b>文字与图标不在这里画</b>：世界空间里 1 个字体像素会落成 1.5×1.25 这种非整数屏幕像素，
+ * 汉字笔画必然糊（G240）。它们由 {@link NameplateOverlay} 在 GUI 层按整数设备像素重新排版，
+ * 世界层每帧只把这一帧的牌面屏幕矩形交给它（{@link NameplateOverlay#publish}）。</p>
  *
  * <p>深度策略：透视和正交一样，全部关深度测试、永远画在方块上面（2026-12-07 主人拍板）；
  * 「该不该画」只看距离——牌面投到屏幕后小于可读下限就剔除（{@link NameplateLayout#MIN_READABLE_SCREEN_SCALE}），
@@ -65,8 +67,8 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class NameplateRenderer {
 
-    private static final int KIND_CITY = 1;
-    private static final int KIND_ARMY = 2;
+    static final int KIND_CITY = 1;
+    static final int KIND_ARMY = 2;
 
     /** 牌面尺寸（像素）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
     private static final float PLATE_W = NameplateLayout.PLATE_WIDTH_PIXELS;
@@ -88,41 +90,17 @@ public final class NameplateRenderer {
     private static final double LIFT = 7.0;
     private static final int BG_ALPHA = 191;
 
-    /** 版面（单位：牌面像素，原点在牌面中心，y 轴朝下）。 */
+    /** 版面（单位：牌面像素，原点在牌面中心，y 轴朝下）。文字与图标的版面在 {@link NameplateOverlay}。 */
     private static final float AVATAR_SIZE = 18F;
     private static final float AVATAR_X = 4F;
     private static final float AVATAR_Y = 4F;
-    private static final float NAME_X = 26F;
-    private static final float NAME_Y = 3F;
-    /** 城名区从 x=26 到人口图标左边（约 x=106），1.5 倍绘制，按原始字宽折算截断。 */
-    private static final int NAME_MAX_WIDTH = 80;
-    private static final float POP_ICON = 11F;
-    private static final float POP_ICON_X = 106F;
-    private static final float POP_ICON_Y = 6F;
-    private static final float POP_TEXT_X = 118F;
-    private static final float POP_TEXT_Y = 7F;
-    private static final float ROW2_ICON = 11F;
-    private static final float ROW2_ICON_X = 4F;
-    private static final float ROW2_ICON_Y = 25F;
-    private static final float ROW2_TEXT_X = 17F;
-    private static final float ROW2_TEXT_Y = 26F;
-    private static final float ROW2_SCALE = 0.8F;
-    private static final float TARGET_ICON_X = 46F;
-    private static final float TARGET_TEXT_X = 59F;
+    /** 同盟拼图：第二行右端往左排，一格 11 牌面像素（拼图本身仍画在世界层，头像本来就是像素贴图）。 */
     private static final float ALLY_CELL = 11F;
     private static final float ALLY_Y = 25F;
     private static final int MAX_ALLY_CELLS = 5;
 
-    private static final int COLOR_TEXT = 0xFFFFFFFF;
-    private static final int COLOR_TEXT_DIM = 0xFFD8DEE9;
-
     /** 满亮度：牌面不吃世界光照。 */
     private static final int FULL_BRIGHT = 0x00F000F0;
-
-    private static final ResourceLocation ICON_POPULATION = icon("population");
-    private static final ResourceLocation ICON_TROOPS = icon("troops");
-    private static final ResourceLocation ICON_TARGET = icon("target");
-    private static final ResourceLocation ICON_CROWN = icon("crown");
 
     private static final Map<TypeKey, RenderType> TYPE_CACHE = new HashMap<>();
     private static final Map<ResourceLocation, int[]> TEXTURE_SIZE = new HashMap<>();
@@ -221,6 +199,8 @@ public final class NameplateRenderer {
 
     private static void draw(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // 先清空上一帧的屏幕层排版：任何一条提前返回都不会留下过期的文字
+        NameplateOverlay.clear();
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             reason("不在沙盘维度");
             reset();
@@ -372,6 +352,7 @@ public final class NameplateRenderer {
         lastAvoidDropped = screenBoxes.size() - placements.size();
 
         List<Job> jobs = new ArrayList<>(chosen.size());
+        List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
         for (NameplateLayout.Candidate candidate : chosen) {
             Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
             if (plate == null) {
@@ -392,14 +373,24 @@ public final class NameplateRenderer {
             jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
                     .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
                             (float) (plate.z() - cameraPos.z)), localOffsetY));
+            if (box != null) {
+                // 文字与图标交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去
+                double screenOffsetY = offsetByKey.getOrDefault(plateKey, 0.0);
+                overlay.add(new NameplateTextLayout.Entry(plate.kind(), plate.name(), plate.population(),
+                        plate.troops(), hasTarget(plate) ? plate.targetName() : "", plate.capital(),
+                        Math.min(plate.allyUuids().size(), MAX_ALLY_CELLS),
+                        box.centerX() - box.width() / 2.0,
+                        box.centerY() + screenOffsetY - box.height() / 2.0,
+                        box.width(), box.height()));
+            }
         }
         lastDrawn = jobs.size();
+        NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
         }
         lastReason = "";
         MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
-        Font font = minecraft.font;
 
         // 深度策略统一（2026-12-07 主人拍板）：名牌永远画在方块上面，透视和正交都走
         // NO_DEPTH_TEST + 显式关深度测试。远近观感靠距离剔除（见候选循环），不靠和地形比深度。
@@ -432,19 +423,12 @@ public final class NameplateRenderer {
             for (Job job : jobs) {
                 if (!job.plate().selected()) {
                     drawAvatar(buffer, job, minecraft, right, down);
-                    drawIcons(buffer, job, right, down);
+                    drawAllyMosaic(buffer, job, minecraft, right, down);
                 }
             }
             buffer.endBatch();
 
-            for (Job job : jobs) {
-                if (!job.plate().selected()) {
-                    drawText(font, buffer, job, right, down, Font.DisplayMode.SEE_THROUGH);
-                }
-            }
-            buffer.endBatch();
-
-            drawSelected(minecraft, buffer, font, jobs, right, down, snapshot);
+            drawSelected(minecraft, buffer, jobs, right, down, snapshot);
         } finally {
             buffer.endBatch();
             RenderSystem.setShaderFogStart(fogStartBefore);
@@ -456,9 +440,9 @@ public final class NameplateRenderer {
         }
     }
 
-    /** 选中的那块单独一趟，最后画（现在所有牌都关深度测试，这一趟只保证它压在最上面）。 */
-    private static void drawSelected(Minecraft minecraft, MultiBufferSource.BufferSource buffer, Font font,
-            List<Job> jobs, Vector3f right, Vector3f down, SimSnapshot snapshot) {
+    /** 选中的那块：关深度测试，穿透地形画在最上层（工单 §3.6）。文字/图标由 {@link NameplateOverlay} 叠在上面。 */
+    private static void drawSelected(Minecraft minecraft, MultiBufferSource.BufferSource buffer, List<Job> jobs,
+            Vector3f right, Vector3f down, SimSnapshot snapshot) {
         Job selected = null;
         for (Job job : jobs) {
             if (job.plate().selected()) {
@@ -475,9 +459,7 @@ public final class NameplateRenderer {
             drawBackdrop(buffer, selected, right, down, snapshot, solid);
             buffer.endBatch(solid);
             drawAvatar(buffer, selected, minecraft, right, down);
-            drawIcons(buffer, selected, right, down);
-            buffer.endBatch();
-            drawText(font, buffer, selected, right, down, Font.DisplayMode.SEE_THROUGH);
+            drawAllyMosaic(buffer, selected, minecraft, right, down);
             buffer.endBatch();
         } finally {
             RenderSystem.depthMask(true);
@@ -654,63 +636,17 @@ public final class NameplateRenderer {
             textured(buffer, avatar.overlay(), true, matrix, x0, y0, x1, y1,
                     avatar.ou0(), avatar.ov0(), avatar.ou1(), avatar.ov1(), 0xFFFFFFFF);
         }
-        if (job.plate().capital()) {
-            // 首都：头像左上角挂皇冠（工单 §3.5）
-            icon(buffer, ICON_CROWN, true, matrix, x0 - 2F, y0 - 6F, 11F, 0xFFFFFFFF);
-        }
+        // 首都皇冠是图标，跟其他图标一起交给 GUI 层画高清版（G242）
     }
 
-    private static void drawIcons(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
-            Vector3f down) {
-        Matrix4f matrix = transform(job, right, down, 0.06F);
-        Plate plate = job.plate();
-        float hw = PLATE_W / 2F;
-        float hh = PLATE_H / 2F;
-        icon(buffer, ICON_POPULATION, true, matrix,
-                -hw + POP_ICON_X, -hh + POP_ICON_Y, POP_ICON, 0xFF9FD4FF);
-        icon(buffer, ICON_TROOPS, true, matrix,
-                -hw + ROW2_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFEDEDED);
-        if (hasTarget(plate)) {
-            icon(buffer, ICON_TARGET, true, matrix,
-                    -hw + TARGET_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFFFFFFF);
-        }
-        drawAllyMosaic(buffer, job, minecraft(), right, down, matrix);
-    }
-
-    private static void drawText(Font font, MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
-            Vector3f down, Font.DisplayMode displayMode) {
-        Matrix4f matrix = transform(job, right, down, 0.10F);
-        Plate plate = job.plate();
-        float hw = PLATE_W / 2F;
-        float hh = PLATE_H / 2F;
-        // 城名 1.5 倍 + 阴影：默认点阵字只有 9 个牌面像素高，汉字笔画会糊
-        float nameScale = NameplateLayout.NAME_TEXT_SCALE;
-        float nameInverse = 1F / nameScale;
-        String name = font.plainSubstrByWidth(plate.name(), (int) (NAME_MAX_WIDTH / nameScale));
-        Matrix4f nameMatrix = new Matrix4f(matrix).scale(nameScale);
-        font.drawInBatch(name, (-hw + NAME_X) * nameInverse, (-hh + NAME_Y) * nameInverse, COLOR_TEXT, true,
-                nameMatrix, buffer, displayMode, 0, FULL_BRIGHT);
-        font.drawInBatch(Integer.toString(plate.population()), -hw + POP_TEXT_X, -hh + POP_TEXT_Y,
-                COLOR_TEXT, true, matrix, buffer, displayMode, 0, FULL_BRIGHT);
-        // 第二行小字（0.8 倍）：兵力 + 目标城，全部带阴影
-        Matrix4f small = new Matrix4f(matrix).scale(ROW2_SCALE);
-        float s = 1F / ROW2_SCALE;
-        font.drawInBatch(Integer.toString(plate.troops()), (-hw + ROW2_TEXT_X) * s,
-                (-hh + ROW2_TEXT_Y) * s, COLOR_TEXT_DIM, true, small, buffer, displayMode, 0, FULL_BRIGHT);
-        if (hasTarget(plate)) {
-            String target = font.plainSubstrByWidth(plate.targetName(), 38);
-            font.drawInBatch(target, (-hw + TARGET_TEXT_X) * s, (-hh + ROW2_TEXT_Y) * s,
-                    COLOR_TEXT_DIM, true, small, buffer, displayMode, 0, FULL_BRIGHT);
-        }
-    }
-
-    /** 同盟成员头像拼图：平分牌面第二行右侧（工单 §3.5）。 */
+    /** 同盟成员头像拼图：平分牌面第二行右侧（工单 §3.5）。拼图用玩家皮肤的像素脸，仍走世界层最近邻。 */
     private static void drawAllyMosaic(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
-            Vector3f right, Vector3f down, Matrix4f matrix) {
+            Vector3f right, Vector3f down) {
         List<String> uuids = job.plate().allyUuids();
         if (uuids.isEmpty()) {
             return;
         }
+        Matrix4f matrix = transform(job, right, down, 0.06F);
         int count = Math.min(uuids.size(), MAX_ALLY_CELLS);
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
@@ -921,11 +857,6 @@ public final class NameplateRenderer {
         quad(consumer, matrix, x1 - width, y0, x1, y1, argb);
     }
 
-    private static void icon(MultiBufferSource.BufferSource buffer, ResourceLocation icon, boolean seeThrough,
-            Matrix4f matrix, float x, float y, float size, int tint) {
-        textured(buffer, icon, seeThrough, matrix, x, y, x + size, y + size, 0F, 0F, 1F, 1F, tint);
-    }
-
     private static void textured(MultiBufferSource.BufferSource buffer, ResourceLocation texture,
             boolean seeThrough, Matrix4f matrix, float x0, float y0, float x1, float y1,
             float u0, float v0, float u1, float v1, int tint) {
@@ -1093,10 +1024,6 @@ public final class NameplateRenderer {
         return value < min ? min : Math.min(value, max);
     }
 
-    private static ResourceLocation icon(String name) {
-        return ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "textures/gui/icons/" + name + ".png");
-    }
-
     private static void reset() {
         lastDrawn = 0;
         lastTooSmall = 0;
@@ -1105,6 +1032,7 @@ public final class NameplateRenderer {
         lastPlates = 0;
         lastCandidates = 0;
         mode = NameplateLayout.Mode.PERSPECTIVE;
+        NameplateOverlay.clear();
     }
 
     public static int lastDrawn() {

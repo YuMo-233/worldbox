@@ -30,7 +30,9 @@ body.wb-body {
 }
 
 .wb-ico {
-    image-rendering: pixelated;
+    /* 高清 Twemoji 大图缩着画：这里不能开 image-rendering: pixelated，否则高清图会被
+       当 16×16 块放大（item 113 / G242；像素化只属于地图上的精灵层）。尺寸跟 item 117
+       的「按原版控件锚定」表走：10px = 状态条 chip 的行高基准。 */
     width: 10px;
     height: 10px;
     flex: 0 0 auto;
