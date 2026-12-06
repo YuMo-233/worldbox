@@ -48,6 +48,8 @@
 
 完整门禁表见 `GATES.md` 的「沙盒鼠标控制门禁（G64-71 ~ G64-80，2026-12-06）」小节（编号加 `G64-` 前缀是为了躲开「对局框架门禁」已占用的 G80–G91）。
 
+**合并 master 后的一行小结：** `build` 14s 绿；`test --no-build-cache --rerun-tasks` **315 条全绿（0 failures / 0 errors / 0 skipped）**；GameTest 1024 档 `70 GAME TESTS COMPLETE IN 1.005 min` / `All 70 required tests passed :)`；GameTest 512 档 `70 GAME TESTS COMPLETE IN 30.42 s` / `3 required tests failed :(` —— 这三条红全是 master 第二批 `GameFramework2GameTest` 的既有问题（干净 master `fa1933a` 单独跑同样红，详见 §4.2）。
+
 ### G64-80 全量回归（构建 / 单测 / GameTest 两档，2026-12-06 合并 master 后复跑）
 
 分支先并入最新 master（本地 master 尖端 `fa1933a`：对局框架第二批 + 联盟加成；合并提交 `b432bc0`）。`origin/master` 当时停在 `b0fe9ee`（对局框架第一批），已在本分支早先的 `ba6b6b4` 合并里，所以这次多合进来的是 `fc5a8b4` 的第二批与 `7895ada` 的联盟加成。
@@ -77,6 +79,8 @@ GameTest 512 档（第 19 行改 `size = 512`，跑完还原 1024）：
 3 required tests failed :(
 BUILD FAILED in 54s
 ```
+
+云端复核：同一份 master `fa1933a` 推到临时分支 `tmp/master-check-fa1933a`、用同一个 workflow 跑了一遍（run `47626508452`），build 绿、1024 档 `All 70 required tests passed`；512 档内部同样这 3 条红（`game_place_rejects_bad_spot` 等），`3 required tests failed :(`、`BUILD FAILED in 1m 34s`。但要小心：`.github/workflows/build.yml` 里 `./gradlew runGameTestServer ... | tee` 没有 `set -o pipefail`，gradle 的失败码被 `tee` 吞掉，所以这个 run 的结论仍是 success —— 云端「绿」不构成 512 全绿的证据。
 
 512 的三条红全部来自 master 第二批新增的 `GameFramework2GameTest`（`game_place_rejects_bad_spot` / `game_place_two_players_starts_running` / `game_place_command_and_click_payload`），失败原因都是「玩家 A 落子应成功，实际：不可建立：水里」。已把同一份 master（`fa1933a`）单独检出到临时 worktree、`-Dsandbox.size=512` 跑了一遍，同样 3 条红（`70 GAME TESTS COMPLETE IN 40.37 s` / `3 required tests failed :(` / `BUILD FAILED in 1m 6s`），证明是 master 自带的、与本单无关；详见 §4。
 
@@ -116,6 +120,7 @@ game_place_command_and_click_payload failed at <随机坐标>, -60, <随机>! �
 ```
 
 - 根因在用例取点方式：`src/main/java/com/yumo233/worldbox/gametest/GameFramework2GameTest.java:394` 的 `settleableSpot(sim, sim.size()/4, sim.size()/4, null)` 只在 `SandboxSim` 的空壳地形上判可建；512 档它给出 `(128,132)`，而真实沙盘维度该格是水，`GameService.placePlayer` 按真实地形拒掉，于是「玩家 A 落子应成功」直接红。1024 档四分之一点 `(256,256)` 刚好是陆地，所以一直绿。
+- 云端同样复现：把 master `fa1933a` 单独推到临时分支 `tmp/master-check-fa1933a` 跑 workflow（run `47626508452`），512 档 `3 required tests failed :(`、1024 档全绿；说明这 3 条红与我们的单子完全无关，是 `c22333e 对局框架第二批` 自带的用例地盘问题。另外该 workflow 把 gradle 输出 `| tee` 而没有 `set -o pipefail`，gradle 的失败码被吞，run 结论仍是 success —— 云端「绿」不能当 512 全绿的证据，验收要看 512 档内部的 `GAME TESTS COMPLETE` / `required tests` 行。
 - 这属于 `c22333e 对局框架第二批` 的用例，不在本单地盘；本单未改一行（`git diff ba6b6b4 1070028 -- src/main/java/com/yumo233/worldbox/gametest/GameFramework2GameTest.java` 为空）。
 - 建议修法（给另开的单子）：`settleableSpot` 不要只看 `SandboxSim` 的空壳地形，改为查询真实沙盘维度的 `SandboxHeightmapFactory`/`level.getBlockState`；或把坐标按尺寸换算出确实的陆地（如从棋盘中心向外扫真实高度图）；或给这三条用例显式限制只跑 1024。
 
