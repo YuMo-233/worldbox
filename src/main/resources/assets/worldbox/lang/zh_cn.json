@@ -22,6 +22,7 @@
   "worldbox.log.alliance_level_up": "%s 的同盟升到 %s 级",
   "worldbox.log.polity_destroyed": "%s 亡国了，最后一城被 %s 拿下",
   "worldbox.log.population_milestone": "%s 人口突破 %s",
+  "worldbox.log.battle": "一场战斗：攻方损失 %s，守方损失 %s",
 
   "worldbox.panel.title": "选中信息",
   "worldbox.panel.city": "城市",

@@ -22,6 +22,7 @@
   "worldbox.log.alliance_level_up": "%s's alliance reached level %s",
   "worldbox.log.polity_destroyed": "%s has fallen, its last city taken by %s",
   "worldbox.log.population_milestone": "%s passed %s people",
+  "worldbox.log.battle": "A battle was fought: attacker lost %s, defender lost %s",
 
   "worldbox.panel.title": "Selection",
   "worldbox.panel.city": "City",

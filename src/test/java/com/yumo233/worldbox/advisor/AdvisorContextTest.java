@@ -117,6 +117,6 @@ class AdvisorContextTest {
             List<ArmyInfo> armies, List<EventInfo> events, List<StanceInfo> stances) {
         return new SimSnapshot(42L, 2, 1024, 1234L, SimSnapshot.SELECT_NONE, 0,
                 true, true, true, false, true, true, true, true, 4,
-                polities, cities, armies, events, SimSnapshot.PHASE_RUNNING, stances);
+                polities, cities, armies, events, SimSnapshot.PHASE_RUNNING, stances, List.of());
     }
 }

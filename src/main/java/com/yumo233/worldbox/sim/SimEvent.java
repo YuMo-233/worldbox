@@ -36,6 +36,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_ALLIANCE_LEVEL_UP = "worldbox.log.alliance_level_up";
     public static final String KEY_POLITY_DESTROYED = "worldbox.log.polity_destroyed";
     public static final String KEY_POPULATION_MILESTONE = "worldbox.log.population_milestone";
+    /** item 104：战斗事件，params 依次是攻方伤亡、守方伤亡、是否破城（"1" / "0"）。 */
+    public static final String KEY_BATTLE = "worldbox.log.battle";
 
     private static final Object[] NO_PARAMS = new Object[0];
 
@@ -57,6 +59,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case ALLIANCE_LEVEL_UP -> KEY_ALLIANCE_LEVEL_UP;
             case POLITY_DESTROYED -> KEY_POLITY_DESTROYED;
             case POPULATION_MILESTONE -> KEY_POPULATION_MILESTONE;
+            case BATTLE -> KEY_BATTLE;
         };
     }
 
