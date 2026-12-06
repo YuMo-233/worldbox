@@ -253,6 +253,16 @@ public final class SimRules {
     /** 5 级：单位等级 +1（原版 UNIT_LEVEL +1）。 */
     public static final int ALLIANCE_UNIT_LEVEL_5 = 1;
 
+    /**
+     * 5 级联盟「单位等级 +1」在战斗里的战力折算：每级单位等级 +10% 战力。
+     *
+     * <p><b>原版单位等级无对应物，这里按战力折算，是我们的映射不是原版数值。</b>
+     * 原版的单位等级改的是单位面板的成长，本模拟没有「单位等级」这一层，只能折算成
+     * 攻守双方各乘 {@code 1 + 本常量 × unitLevel}。取 10% 是与 3 级护甲 / 4 级伤害同一量级，
+     * 让玩家感觉得到、又不至于让 5 级联盟一边倒。</p>
+     */
+    public static final double ALLIANCE_UNIT_LEVEL_STRENGTH_BONUS = 0.10d;
+
     /** 附庸每多少天上缴一次。取 30 = 一个月一缴，够频让玩家看得见、又不至于天天刷公告。 */
     public static final int VASSAL_TRIBUTE_DAYS = 30;
 

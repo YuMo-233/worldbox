@@ -2696,3 +2696,74 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
 
 ---
 
+
+---
+
+## 联盟等级加成进战斗门禁（G130 ~ G139，2026-12-06）
+
+外交第二批：外交第一批算出来的联盟 3/4/5 级加成，本批真正乘进 `SandboxSim.resolveBattle`。
+1 级兵力上限 / 2 级塔上限本模拟没有对应物，明确 N/A。全部数值门禁用固定 seed `20261206`、
+day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，同 seed 同天同格 jitter 可复现。
+
+- [x] G130: 构建与单测回归
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两次都 BUILD SUCCESSFUL；解析 build/test-results/test/*.xml，failures=0 / errors=0
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 9s`；聚合 **tests=284 failures=0 errors=0 skipped=0**（38 个 XML；基线 278 + 本批 `AllianceBonusCombatTest` 6 条）。
+
+- [x] G131: 全量 GameTest 回归
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log; grep -ac "failed at" build/gametest.log
+  EXPECT: 含 `All N required tests passed :)` 且 N ≥ 63；`failed at` 计数 0
+  CWD: .
+  实测（2026-12-06 14:20）：`All 70 required tests passed :)`（基线 63 + 本批 7），`failed at` 0，`BUILD SUCCESSFUL in 51s`，退出码 0；本批 7 条 PASS 全在。
+
+- [x] G132: alliance_armor_bonus_applied_to_defense
+  CHECK: grep -a "PASS alliance_armor_bonus_applied_to_defense" build/gametest.log
+  EXPECT: 同 seed / 同天 / 同格，守方联盟 3 级比无联盟守方损失严格更少
+  CWD: .
+  实测（2026-12-06）：无联盟 `defenderLosses=18`，守方 3 级 `defenderLosses=16`，严格更少；单测与 GameTest 同名用例都 PASS。
+
+- [x] G133: alliance_damage_bonus_applied_to_attack
+  CHECK: grep -a "PASS alliance_damage_bonus_applied_to_attack" build/gametest.log
+  EXPECT: 攻方联盟 4 级比无联盟守方损失严格更多
+  CWD: .
+  实测（2026-12-06）：无联盟 `defenderLosses=18`，攻方 4 级 `defenderLosses=19`，严格更多；单测与 GameTest 同名用例都 PASS。
+
+- [x] G134: alliance_bonus_absent_matches_baseline
+  CHECK: grep -a "PASS alliance_bonus_absent_matches_baseline" build/gametest.log
+  EXPECT: 双方无联盟时 Battle 的 attackerLosses / defenderLosses / cityCaptured 与改动前完全一致，固定 seed 钉期望值
+  CWD: .
+  实测（2026-12-06）：`attackerLosses=100`、`defenderLosses=18`、`cityCaptured=false`；`AllianceBonuses.NONE.attackMultiplier()==1.0`、`defenseMultiplier()==1.0`（精确相等）；单测与 GameTest 都 PASS，既有测试断言未改。
+
+- [x] G135: alliance_unit_level_bonus_scales_both_sides
+  CHECK: grep -a "PASS alliance_unit_level_bonus_scales_both_sides" build/gametest.log
+  EXPECT: 5 级时攻守两侧都乘上 `ALLIANCE_UNIT_LEVEL_STRENGTH_BONUS`，常量被改就红
+  CWD: .
+  实测（2026-12-06）：断言常量 `==0.10`；`five.attackMultiplier()/four.attackMultiplier()==1.10`、`five.defenseMultiplier()/three.defenseMultiplier()==1.10`（误差<1e-12）；实战守方 5 级守损 15<18、攻方 5 级守损 20>18。
+
+- [x] G136: alliance_bonus_uses_members_own_level
+  CHECK: grep -a "PASS alliance_bonus_uses_members_own_level" build/gametest.log
+  EXPECT: A 在 1 级联盟、B 在 4 级联盟，同一场仗里各按自己等级生效，不是同一等级套两边
+  CWD: .
+  实测（2026-12-06）：守方 1 级 + 攻方 4 级 `defenderLosses=19`，与「仅攻方 4 级」完全一致；两边同 4 级 `=18`（1.1 攻 × 1.1 守互相抵消），与 19 不同，证明没有拿同一个等级套两边。
+
+- [x] G137: alliance_bonus_without_alliance_is_none
+  CHECK: grep -a "PASS alliance_bonus_without_alliance_is_none" build/gametest.log
+  EXPECT: 不在联盟里的王国 `allianceOf` 返回 null → `NONE`，战斗断言无 NPE
+  CWD: .
+  实测（2026-12-06）：两边 `allianceOf(...)==null`；双方无联盟、仅攻方有联盟两条路径都跑过，无 NPE；单测与 GameTest 都 PASS。
+
+- [x] G138: sim 包不 import net.minecraft
+  CHECK: grep -rn "import net.minecraft" src/main/java/com/yumo233/worldbox/sim/SimRules.java src/main/java/com/yumo233/worldbox/sim/AllianceBonuses.java src/main/java/com/yumo233/worldbox/sim/SandboxSim.java src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java
+  EXPECT: 无命中（退出码 1）
+  CWD: .
+  实测（2026-12-06）：本批新增/修改文件 0 命中。**基线例外**：对整个 `src/main/java/com/yumo233/worldbox/sim/` 跑同一条 grep 有 4 条命中，全在 `SimHost.java:21-22` 与 `SimSyncService.java:17-18`；这两个类是外交第一批就存在的 Minecraft 桥接层（服务器生命周期/存档、发包），不是本批新增也不在本批范围，未改动。
+
+- [x] G139: 改动范围
+  CHECK: git status --short && git diff --stat
+  EXPECT: 只含 `sim/`、`src/test/java/com/yumo233/worldbox/sim/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、`docs/reports/`
+  CWD: .
+  实测（2026-12-06）：改动为 `sim/SimRules.java`、`sim/AllianceBonuses.java`、`sim/SandboxSim.java`、`src/test/java/com/yumo233/worldbox/sim/AllianceBonusCombatTest.java`（新增）、`gametest/AllianceBonusCombatGameTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-alliance-bonus-combat-report.md`；未碰 `client/`、`view/`、`far/`、`sandbox/`、`game/`。
+
+---
+
