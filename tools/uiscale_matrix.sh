@@ -13,6 +13,12 @@ SCALE=${1:?需要 guiScale}
 shift
 WINDOWS=("$@")
 [ ${#WINDOWS[@]} -gt 0 ] || { echo "至少给一个 WxH"; exit 2; }
+FIRST=${WINDOWS[0]}
+FW=${FIRST%x*}
+FH=${FIRST#*x}
+# READY_BEFORE_JOIN=1（默认）：进程一起来就把窗口调到第一组的尺寸，再入场。
+# 这样日志里「AUI HUD 页面已就绪…（视口 WxH）」记的就是本组的目标视口，G180 才能逐组核对。
+READY_BEFORE_JOIN=${READY_BEFORE_JOIN:-1}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
@@ -129,9 +135,13 @@ for attempt in $(seq 1 40); do
 done
 wait_api || exit 1
 say "API 就绪"
+if [ "$READY_BEFORE_JOIN" = "1" ]; then
+    resize_window "$FW" "$FH"
+    sleep 4
+fi
 
 # --- 2. 新世界 + 沙盘 ---------------------------------------------------------
-WORLD="uiscale_s${SCALE}"
+WORLD="uiscale_s${SCALE}_${FW}x${FH}"
 adbc call client.createWorld "{\"name\":\"$WORLD\",\"seed\":\"3600154337992885270\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null 2>&1
 sleep 30
 wait_sandbox || exit 1
@@ -162,8 +172,12 @@ for spec in "${WINDOWS[@]}"; do
     H=${spec#*x}
     TAG="s${SCALE}-${W}x${H}"
     say "=== $TAG"
-    resize_window "$W" "$H"
-    sleep 4
+    if [ "$READY_BEFORE_JOIN" = "1" ] && [ "$spec" = "$FIRST" ]; then
+        say "窗口已在入场前调好，跳过 resize"
+    else
+        resize_window "$W" "$H"
+        sleep 4
+    fi
     scmd "/worldbox ui select none"
     sleep 2
     probe "$TAG" hud
@@ -172,6 +186,8 @@ for spec in "${WINDOWS[@]}"; do
     sleep 3
     probe "$TAG" sel
     shot "$TAG" sel
+    iconv -f GBK -t UTF-8 -c "$LOG" 2>/dev/null | grep -aE "AUI HUD 页面已就绪|AUI 视口" > "$SHOTS/ready-${TAG}.txt" 2>/dev/null
+    say "ready -> $SHOTS/ready-${TAG}.txt"
     $GATE renew --holder aui-scale-wb --hold 30 >/dev/null 2>&1
 done
 
