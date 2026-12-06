@@ -161,6 +161,8 @@ public final class WorldBoxCommands {
                 .then(GameCommands.node())
                 // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
                 .then(gated(SandboxUiCommands.node()))
+                // ---- 事件日志（item 97）：log on|off、log latest [n]、log clear ----
+                .then(gated(EventLogCommands.node()))
                 .then(gated(SandboxTravelCommands.node())));
     }
 

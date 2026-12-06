@@ -82,6 +82,9 @@ public final class AuiHud {
     }
 
     private static void remove(String reason) {
+        // item 97/98 的两块浮层也一起拆（它们各管各的文档，但生命周期跟 HUD 绑死）
+        EventLogPanel.detach();
+        SelectionPanel.detach();
         if (statusDoc == null && selectionDoc == null) {
             return;
         }

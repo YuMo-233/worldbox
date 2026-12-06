@@ -106,3 +106,71 @@ body.wb-body {
 .wb-hidden {
     display: none;
 }
+
+/* ==================== 左下角事件日志（item 97） ==================== */
+
+.wb-log {
+    position: fixed;
+    left: 8px;
+    bottom: 8px;
+    width: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 7px 9px 8px 9px;
+    background: rgba(9, 12, 20, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.40);
+}
+
+.wb-log-title {
+    font-size: 12px;
+    color: #ffd24a;
+    margin-bottom: 2px;
+}
+
+.wb-log-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 15px;
+    padding: 0 3px;
+}
+
+/* 新事件进来时高亮这 1.5 秒（Java 每个客户端 tick 摘/挂这个类，不靠 CSS 动画） */
+.wb-log-new {
+    background: rgba(255, 210, 74, 0.22);
+    border-left: 2px solid #ffd24a;
+}
+
+.wb-log-day {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: #9fb0c4;
+}
+
+.wb-log-text {
+    font-size: 12px;
+    color: #eef3fa;
+}
+
+/* ==================== 右上角选中信息面板（item 98） ==================== */
+
+.wb-sel {
+    position: fixed;
+    right: 8px;
+    top: 44px;
+    width: 200px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px 9px 10px;
+    background: rgba(9, 12, 20, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.wb-sel .wb-key {
+    width: 66px;
+}

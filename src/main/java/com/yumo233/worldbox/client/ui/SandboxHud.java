@@ -117,6 +117,9 @@ public final class SandboxHud implements LayeredDraw.Layer {
         }
         wasSandbox = sandbox;
         AuiHud.tick();
+        // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位
+        EventLogPanel.tick();
+        SelectionPanel.tick();
     }
 
     /**

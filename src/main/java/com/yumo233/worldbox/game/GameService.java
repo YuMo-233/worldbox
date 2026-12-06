@@ -12,6 +12,8 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.network.chat.Component;
@@ -38,6 +40,15 @@ public final class GameService {
     private static final Map<MinecraftServer, Integer> SURVIVOR_ANNOUNCEMENTS = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Integer> TIME_LIMIT_PAUSES = new IdentityHashMap<>();
     private static final Map<MinecraftServer, Integer> TIME_LIMIT_ANNOUNCEMENTS = new IdentityHashMap<>();
+
+    /**
+     * 灭国公告的水位线（item 99）：这个服务器已经播报到第几条事件（{@link SandboxSim#eventCount()}）。
+     * 灭国即胜只公告、不停局，所以这里只负责「每人看到一条全服日志」。
+     */
+    private static final Map<MinecraftServer, Long> DESTROYED_WATERMARK = new IdentityHashMap<>();
+
+    /** 一次 tick 最多扫这么多条新事件，防止极端情况下扫全量（环形缓冲也就 200 条）。 */
+    private static final int EventLogWindow = 200;
 
     /** 可注入的墙钟，G91 用假时钟把 60 分钟一秒跑完。 */
     private static LongSupplier clock = System::currentTimeMillis;
@@ -76,6 +87,7 @@ public final class GameService {
         SURVIVOR_ANNOUNCEMENTS.remove(server);
         TIME_LIMIT_PAUSES.remove(server);
         TIME_LIMIT_ANNOUNCEMENTS.remove(server);
+        DESTROYED_WATERMARK.remove(server);
         clock = System::currentTimeMillis;
     }
 
@@ -234,6 +246,7 @@ public final class GameService {
         if (state.phase() == GamePhase.RUNNING) {
             checkTimeLimit(server, state, sim);
             checkSurvivors(server);
+            announceDestructions(server, sim);
         }
     }
 
@@ -295,7 +308,41 @@ public final class GameService {
         }
     }
 
+    /**
+     * 灭国公告（item 99）：把模拟核心新产生的 {@link SimEventKind#POLITY_DESTROYED} 转成
+     * 一条全服聊天。规则已定「灭国即胜只公告、不停局」，所以只播报、不改状态。
+     *
+     * <p>水位线用的是 {@code eventCount()}（累计产生条数）：新事件一定是最近那几条，
+     * 所以拿 {@code total - seen} 当窗口，逐条过滤灭国事件即可，不用扫全量。</p>
+     */
+    private static void announceDestructions(MinecraftServer server, SandboxSim sim) {
+        long total = sim.eventCount();
+        long seen = DESTROYED_WATERMARK.getOrDefault(server, total);
+        if (total < seen) {
+            seen = total; // 模拟被重置过（新开一局），从头再看一遍
+        }
+        DESTROYED_WATERMARK.put(server, total);
+        if (total == seen) {
+            return;
+        }
+        int fresh = (int) Math.min(total - seen, EventLogWindow);
+        for (SimEvent event : sim.recentEvents(fresh)) {
+            if (event.kind() != SimEventKind.POLITY_DESTROYED) {
+                continue;
+            }
+            Object[] params = event.params();
+            String victim = params.length > 0 ? String.valueOf(params[0]) : "";
+            String killer = params.length > 1 && !String.valueOf(params[1]).isEmpty()
+                    ? String.valueOf(params[1]) : null;
+            broadcast(server, killer == null
+                    ? "「" + victim + "」亡国了，天下再无此国！"
+                    : "「" + victim + "」亡国了，最后一城被「" + killer + "」拿下！");
+            LOGGER.info("[worldbox] 灭国公告：{}", victim);
+        }
+    }
+
     // ---------------------------------------------------------------- 只读文本
+
 
     /** {@code /worldbox game} 的简短状态。 */
     public static String brief(MinecraftServer server) {

@@ -57,6 +57,10 @@ public final class SimSyncService {
         /** 疆域画法：{@link SimSnapshot#TERRITORY_OFF} / FILL / OUTLINE，默认填满（近景）。 */
         public int territoryMode = SimSnapshot.TERRITORY_FILL;
         public boolean armiesOn = true;
+        /** 选中信息面板（item 98）显示开关，默认开。 */
+        public boolean panel = true;
+        /** 事件日志面板（item 97）显示开关，默认开。 */
+        public boolean log = true;
         public int selectedKind = SimSnapshot.SELECT_NONE;
         public int selectedId = 0;
         long lastBuildMillis;
@@ -78,6 +82,8 @@ public final class SimSyncService {
                 case "labels" -> labels;
                 case "territory" -> territory();
                 case "armies" -> armiesOn;
+                case "panel" -> panel;
+                case "log" -> log;
                 default -> false;
             };
         }
@@ -88,6 +94,8 @@ public final class SimSyncService {
                 case "labels" -> labels = value;
                 case "territory" -> territoryMode = value ? SimSnapshot.TERRITORY_FILL : SimSnapshot.TERRITORY_OFF;
                 case "armies" -> armiesOn = value;
+                case "panel" -> panel = value;
+                case "log" -> log = value;
                 default -> throw new IllegalArgumentException("未知界面开关: " + name);
             }
         }
@@ -136,7 +144,8 @@ public final class SimSyncService {
         Settings st = settings(server);
         normalizeSelection(view, st);
         return SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn);
+                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
+                st.panel, st.log);
     }
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人发一份（改开关 / 改选中后用）。 */
@@ -218,7 +227,8 @@ public final class SimSyncService {
         SimView view = sim.snapshot();
         normalizeSelection(view, st);
         SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn);
+                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
+                st.panel, st.log);
         st.lastBuildMillis = now;
         if (players.isEmpty()) {
             return;
