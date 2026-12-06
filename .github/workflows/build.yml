@@ -13,10 +13,13 @@ on:
   pull_request:
   workflow_dispatch:
 
-# 同一分支连续 push 时取消排队中的旧 run，省 runner 时间
+# 手动触发（workflow_dispatch）的 run 不参与取消：
+#   - 它的 group 带 run_id 后缀，每次手动触发都是独立分组，既不会取消别人，也不会被别人取消；
+#   - cancel-in-progress 对手动触发恒为 false。
+# push / PR 仍按分支分组，同分支连续 push 照旧取消排队中的旧 run，省 runner 时间。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || 'auto' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
   # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.0.2"，靠 mavenLocal() 解析，
