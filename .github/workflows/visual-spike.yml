@@ -24,6 +24,12 @@ on:
         description: '二级判据：跑 G167 像素门禁（要装 numpy/pillow/scipy）'
         type: boolean
         default: true
+  # 【临时·仅 spike 自测期存在，进 PR 前删掉】
+  # workflow_dispatch 要求工作流文件已经在默认分支上，否则 gh workflow run 直接 404。
+  # spike 阶段不方便为了跑一次就往 master 上塞东西，所以先在**本分支**上用 push 触发。
+  # 只挂这一个分支名，不会影响别人，也不会在 master / PR 上自动跑。
+  push:
+    branches: ['YuMo-233/visual-spike']
 
 # 手动触发的 run 天然独立分组，谁也取消不了谁
 concurrency:
@@ -207,7 +213,7 @@ jobs:
           PY
 
       - name: 二级判据：G167 像素门禁（云端红绿 vs 本机红绿）
-        if: always() && inputs.pixel_gate
+        if: always() && inputs.pixel_gate != false
         run: |
           set -uo pipefail
           . ci/visual/lib.sh
