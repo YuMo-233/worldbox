@@ -42,6 +42,82 @@ public final class NameplateLayout {
     public static final int PLATE_WIDTH_PIXELS = 148;
     public static final int PLATE_HEIGHT_PIXELS = 40;
 
+    /**
+     * 军队牌的胶囊外轮廓尺寸（牌面像素）。城牌还是 {@link #PLATE_WIDTH_PIXELS}×{@link #PLATE_HEIGHT_PIXELS}
+     * 的矩形，军队牌换成左右两端半圆的胶囊（item 113）。
+     *
+     * <p>比版面本身大一圈，是因为版面坐标还按 148×40 摆（字号、图标、选中态一个像素都不动），
+     * 而胶囊两端的半圆往里收：半径 22、直边半长 {@code (162-44)/2 = 59}，
+     * 在 y=±17（头像框上沿 / 兵力图标下沿）处半宽 {@code 59+sqrt(22²-17²) = 72.96}，
+     * 刚好把 x=-71 的头像框和 x=±70 的图标 / 同盟头像拼图包进去。宽 +9.5%、高 +10%，都在工单的 ±10% 里。</p>
+     */
+    public static final int ARMY_PLATE_WIDTH_PIXELS = 162;
+    public static final int ARMY_PLATE_HEIGHT_PIXELS = 44;
+
+    /** 牌面形状：城市牌矩形、军队牌胶囊（左右两端半圆，不是小圆角矩形）。 */
+    public enum PlateShape {
+
+        /** 矩形：四角是直角，四角的牌底色顶到外接框边上。 */
+        RECTANGLE(PLATE_WIDTH_PIXELS, PLATE_HEIGHT_PIXELS),
+
+        /** 胶囊：上下两条直边 + 左右两个半圆，半圆半径 = 半高。 */
+        CAPSULE(ARMY_PLATE_WIDTH_PIXELS, ARMY_PLATE_HEIGHT_PIXELS);
+
+        private final double width;
+        private final double height;
+
+        PlateShape(int width, int height) {
+            this.width = width;
+            this.height = height;
+        }
+
+        public double width() {
+            return width;
+        }
+
+        public double height() {
+            return height;
+        }
+
+        public double halfWidth() {
+            return width / 2.0;
+        }
+
+        public double halfHeight() {
+            return height / 2.0;
+        }
+
+        /** 两端半圆的半径（矩形没有圆角，返回 0）。 */
+        public double cornerRadius() {
+            return this == CAPSULE ? height / 2.0 : 0.0;
+        }
+
+        /**
+         * 局部坐标 y（原点牌面中心、y 朝下）处的半宽，也就是这一行形状真正铺到哪儿。
+         *
+         * <p>矩形整列都是半宽；胶囊按两端半圆的方程收口：
+         * {@code (width-height)/2 + sqrt(r² - y²)}，到 {@code |y| = r}（上下边）只剩直边半长。</p>
+         *
+         * @param y 局部 y（牌面像素）
+         * @return 该行的半宽；{@code |y|} 超出牌高时返回 0（形状外面）
+         */
+        public double halfWidthAt(double y) {
+            double half = halfHeight();
+            if (Math.abs(y) > half) {
+                return 0.0;
+            }
+            if (this == RECTANGLE) {
+                return halfWidth();
+            }
+            return capsuleHalfWidth(halfWidth(), cornerRadius(), y);
+        }
+
+        /** 局部坐标点是否落在形状里（给单测和像素判据用）。 */
+        public boolean contains(double x, double y) {
+            return Math.abs(x) <= halfWidthAt(y);
+        }
+    }
+
     /** 城名按 1.5 倍绘制（默认点阵字只有 9 个牌面像素高，放大后才看得清汉字笔画）。 */
     public static final float NAME_TEXT_SCALE = 1.5F;
 
@@ -49,6 +125,25 @@ public final class NameplateLayout {
     public static final int MAX_PLATES = 120;
 
     private NameplateLayout() {}
+
+    /**
+     * 胶囊（上下两条直边 + 左右两个半圆）在局部 y 处的半宽：
+     * {@code (halfWidth - radius) + sqrt(radius² - y²)}，直边半长 + 圆弧在这一行的弦长。
+     *
+     * <p>形状常量走 {@link PlateShape#halfWidthAt(double)}，这里这份是给渲染器按像素切片时用的
+     * 参数化版本，两边共用同一个公式，单测直接测这个。</p>
+     *
+     * @param halfWidth 胶囊外接框的半宽（含两端半圆）
+     * @param radius 两端半圆的半径（= 外接框半高）
+     * @param y 局部 y（牌面像素，原点在中心）
+     * @return 该行的半宽；{@code |y| > radius} 返回 0
+     */
+    public static double capsuleHalfWidth(double halfWidth, double radius, double y) {
+        if (radius <= 0.0 || Math.abs(y) > radius) {
+            return 0.0;
+        }
+        return (halfWidth - radius) + Math.sqrt(Math.max(0.0, radius * radius - y * y));
+    }
 
     /**
      * 带滞回的模式切换：已经在正交段时门槛低一点，没进的时候门槛高一点。

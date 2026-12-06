@@ -273,6 +273,93 @@ class NameplateLayoutTest {
         assertTrue(26 + nameArea + 11 <= plateWidth, "城名区 + 人口图标要能塞进牌面");
     }
 
+    // ---------------------------------------------------------------- 牌面形状（item 113：军队牌胶囊）
+
+    private static final NameplateLayout.PlateShape CAPSULE = NameplateLayout.PlateShape.CAPSULE;
+    private static final NameplateLayout.PlateShape RECTANGLE = NameplateLayout.PlateShape.RECTANGLE;
+
+    @Test
+    void cityPlateStaysRectangle() {
+        assertEquals(148.0, RECTANGLE.width(), 1.0E-9);
+        assertEquals(40.0, RECTANGLE.height(), 1.0E-9);
+        assertEquals(0.0, RECTANGLE.cornerRadius(), 1.0E-9, "城市牌没有圆角，还是矩形");
+        assertTrue(RECTANGLE.contains(73.0, 19.0), "矩形牌的四个角照样是牌底色（G167 判据）");
+        assertTrue(RECTANGLE.contains(-73.0, -19.0));
+        assertFalse(RECTANGLE.contains(75.0, 0.0), "矩形也不许超出外接框");
+    }
+
+    @Test
+    void armyPlateIsCapsuleNotRoundedRectangle() {
+        assertEquals(162.0, CAPSULE.width(), 1.0E-9);
+        assertEquals(44.0, CAPSULE.height(), 1.0E-9);
+        assertEquals(22.0, CAPSULE.cornerRadius(), 1.0E-9, "两端半圆半径 = 半高，才是胶囊不是小圆角");
+        // 中间最宽，正好顶到外接框左右边
+        assertEquals(81.0, CAPSULE.halfWidthAt(0.0), 1.0E-9);
+        // 上下两条直边只剩「半宽 - 半径」
+        assertEquals(59.0, CAPSULE.halfWidthAt(22.0), 1.0E-9);
+        assertEquals(59.0, CAPSULE.halfWidthAt(-22.0), 1.0E-9);
+        // 四角必须空出来：外接框四角都在形状外（像素判据 G167 要求那里透出背景）
+        assertFalse(CAPSULE.contains(80.0, 21.0), "右上角要在胶囊外面");
+        assertFalse(CAPSULE.contains(-80.0, 21.0), "左上角要在胶囊外面");
+        assertFalse(CAPSULE.contains(80.0, -21.0));
+        assertFalse(CAPSULE.contains(-80.0, -21.0));
+        // 小圆角矩形的对照：y=21 处若只圆 12 像素，半宽会是 69；胶囊只有 65.6，收口明显更狠
+        assertTrue(CAPSULE.halfWidthAt(21.0) < 66.0, "y=21 处要收得很窄，实际 " + CAPSULE.halfWidthAt(21.0));
+    }
+
+    @Test
+    void capsuleHalfWidthIsSymmetricAndShrinksTowardEnds() {
+        assertEquals(CAPSULE.halfWidthAt(-13.0), CAPSULE.halfWidthAt(13.0), 1.0E-9, "上下对称");
+        double previous = Double.MAX_VALUE;
+        for (double y = 0.0; y <= 22.0; y += 1.0) {
+            double halfWidth = CAPSULE.halfWidthAt(y);
+            assertTrue(halfWidth <= previous + 1.0E-9, "越靠近上下边越窄，y=" + y);
+            previous = halfWidth;
+        }
+        assertEquals(0.0, CAPSULE.halfWidthAt(22.5), 1.0E-9, "牌高以外不属于牌面");
+    }
+
+    /**
+     * 胶囊必须把现有版面整个包进去——字号、图标一个像素都不动，椭圆不许裁到字。
+     *
+     * <p>这些坐标是从 {@code NameplateRenderer} 的版面常量算出来的实测极值：
+     * 头像黑框左上 (-71,-17)、第二行兵力图标下沿 (-70,16)、同盟头像拼图右下 (70,15)、
+     * 人口数字右缘 (62,-13)、城名区右下 (32,-3.5)。</p>
+     */
+    @Test
+    void capsuleKeepsExistingContentInside() {
+        assertTrue(CAPSULE.contains(-71.0, -17.0), "头像框左上角不许被胶囊切掉");
+        assertTrue(CAPSULE.contains(-70.0, 16.0), "兵力图标下沿不许被胶囊切掉");
+        assertTrue(CAPSULE.contains(70.0, 15.0), "同盟头像拼图右下角不许被胶囊切掉");
+        assertTrue(CAPSULE.contains(62.0, -13.0), "人口数字右缘要在牌里");
+        assertTrue(CAPSULE.contains(32.0, -3.5), "城名右下要在牌里");
+        // 留的余量：两处最紧的地方（y=±17）还有 1.9 个牌面像素
+        assertTrue(CAPSULE.halfWidthAt(-17.0) - 71.0 > 1.5, "头像框那行至少留 1.5px 余量");
+        assertTrue(CAPSULE.halfWidthAt(16.0) - 70.0 > 3.0, "兵力图标那行至少留 3px 余量");
+    }
+
+    @Test
+    void capsuleBoundingBoxGrowsAtMostTenPercent() {
+        double widthGrowth = (double) NameplateLayout.ARMY_PLATE_WIDTH_PIXELS
+                / NameplateLayout.PLATE_WIDTH_PIXELS - 1.0;
+        double heightGrowth = (double) NameplateLayout.ARMY_PLATE_HEIGHT_PIXELS
+                / NameplateLayout.PLATE_HEIGHT_PIXELS - 1.0;
+        assertTrue(widthGrowth <= 0.1 + 1.0E-9, "外接框宽度涨幅要 ≤10%，实际 " + widthGrowth);
+        assertTrue(heightGrowth <= 0.1 + 1.0E-9, "外接框高度涨幅要 ≤10%，实际 " + heightGrowth);
+        assertTrue(widthGrowth > 0.0 && heightGrowth > 0.0, "胶囊为了不裁字只能比版面大一点，不该缩");
+    }
+
+    @Test
+    void capsuleHalfWidthHelperMatchesShape() {
+        // 渲染器按像素切片时用的参数化版本，必须和形状常量算出来的一模一样
+        for (double y = -22.0; y <= 22.0; y += 1.5) {
+            assertEquals(CAPSULE.halfWidthAt(y),
+                    NameplateLayout.capsuleHalfWidth(CAPSULE.halfWidth(), CAPSULE.cornerRadius(), y), 1.0E-9,
+                    "y=" + y);
+        }
+        assertEquals(0.0, NameplateLayout.capsuleHalfWidth(81.0, 22.0, 30.0), 1.0E-9, "超出半径范围返回 0");
+    }
+
     private static void assertVectorEquals(Vector3f expected, Vector3f actual) {
         assertEquals((double) expected.x, (double) actual.x, 1.0E-5, "x");
         assertEquals((double) expected.y, (double) actual.y, 1.0E-5, "y");
