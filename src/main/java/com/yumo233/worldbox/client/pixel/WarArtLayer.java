@@ -1,7 +1,6 @@
 package com.yumo233.worldbox.client.pixel;
 
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 
@@ -39,8 +38,8 @@ import com.yumo233.worldbox.sim.SimEventKind;
  *
  * <ul>
  *   <li><b>战线</b>：交战两国互相接壤的那段国界描红（俯瞰段）。</li>
- *   <li><b>血迹 / 破城火焰</b>：按快照里的 {@link SimEventKind#BATTLE} 事件在本地养一份战场痕迹，
- *       墙钟 10 秒后自行消失（两段都画，近景段只留这个）。</li>
+ *   <li><b>血迹 / 破城火焰</b>：按快照里的 {@link SimEventKind#BATTLE} 事件在本地养一份战场痕迹
+ *       （状态机在 {@link WarTraceBook}，这里只负责画），墙钟 10 秒后自行消失（两段都画，近景段只留这个）。</li>
  *   <li><b>行军虚线</b>：从军队当前位置到目标城，颜色取该军王国色（俯瞰段）。</li>
  * </ul>
  *
@@ -56,20 +55,10 @@ public final class WarArtLayer {
     /** 战争层跟领土层同一条路：量化系数 0，只往 art RT 里画颜色。 */
     public static final float QUANTIZE = 0.0F;
 
-    /** 战斗痕迹生存期（墙钟，10 秒）。 */
-    public static final long TRACE_LIFETIME_NANOS = 10_000_000_000L;
-    /** 同屏痕迹上限：超了丢最旧的，长局不会攒出上千个点。 */
-    public static final int MAX_TRACES = 64;
-
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
-    /** 本地战场痕迹（只增不减直到过期 / 超上限）。 */
-    private static final List<WarArtGeometry.Trace> traces = new ArrayList<>();
-
-    /** 已经见过的事件最大 seq：只对新事件留下痕迹。 */
-    private static long lastSeq = Long.MIN_VALUE;
-    /** 第一条快照只做水位线，不为历史战斗补痕迹。 */
-    private static boolean seqInitialized;
+    /** 本地战场痕迹表（水位线 / 生存期 / 上限都在里面，纯逻辑，单测直接跑）。 */
+    private static final WarTraceBook traceBook = new WarTraceBook();
 
     private static TerritoryClaim claim;
     private static long claimSignature = Long.MIN_VALUE;
@@ -97,16 +86,17 @@ public final class WarArtLayer {
             release();
             return;
         }
-        harvest(snapshot);
         long now = System.nanoTime();
-        prune(now);
+        traceBook.harvest(snapshot.events(), now);
+        traceBook.prune(now);
 
         boolean overview = overviewPhase();
         Matrix4f projection = FarTerrainClient.wideProjection(baseProjection);
         TerritoryClaim.Height height = (x, z) -> FarTerrainClient.surfaceYAt(x, z);
 
         // 1) 血迹与火焰：两段都画
-        FarGeometry blood = WarArtGeometry.blood(traces, now, TRACE_LIFETIME_NANOS, height);
+        FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
+                WarTraceBook.TRACE_LIFETIME_NANOS, height);
         bloodHandle = reupload(bloodHandle, blood, false);
         lastBloodQuads = blood.quadCount();
         if (bloodHandle != null) {
@@ -146,55 +136,6 @@ public final class WarArtLayer {
         marchHandle = reupload(marchHandle, march, false);
         if (marchHandle != null) {
             drawGeometry(marchHandle, modelView, projection, true);
-        }
-    }
-
-    // ------------------------------------------------------------------ 战场痕迹
-
-    /** 从快照事件里挑出新的 BATTLE，记进本地痕迹表。 */
-    private static void harvest(SimSnapshot snapshot) {
-        long maxSeq = Long.MIN_VALUE;
-        for (SimSnapshot.EventInfo event : snapshot.events()) {
-            if (event.seq() > maxSeq) {
-                maxSeq = event.seq();
-            }
-        }
-        if (maxSeq == Long.MIN_VALUE) {
-            return;
-        }
-        if (!seqInitialized) {
-            // 进世界第一条快照：只记水位线，不给历史战斗补一堆血迹
-            seqInitialized = true;
-            lastSeq = maxSeq;
-            return;
-        }
-        if (maxSeq < lastSeq) {
-            // 快照重置（回主菜单重进 / 换存档）：痕迹全部作废
-            traces.clear();
-            lastSeq = Long.MIN_VALUE;
-        }
-        for (SimSnapshot.EventInfo event : snapshot.events()) {
-            if (event.seq() <= lastSeq || event.eventKind() != SimEventKind.BATTLE) {
-                continue;
-            }
-            boolean captured = event.params().size() > 2 && "1".equals(event.params().get(2));
-            traces.add(new WarArtGeometry.Trace(event.seq(), event.x(), event.z(),
-                    System.nanoTime(), captured));
-            lastSeq = event.seq();
-        }
-    }
-
-    /** 丢掉过期的，再按上限丢最旧的。 */
-    private static void prune(long nowNanos) {
-        long oldest = nowNanos - TRACE_LIFETIME_NANOS;
-        Iterator<WarArtGeometry.Trace> iterator = traces.iterator();
-        while (iterator.hasNext()) {
-            if (iterator.next().bornNanos() < oldest) {
-                iterator.remove();
-            }
-        }
-        while (traces.size() > MAX_TRACES) {
-            traces.remove(0);
         }
     }
 
@@ -302,9 +243,9 @@ public final class WarArtLayer {
     public static String diagnosticsLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
         int wars = snapshot == null ? 0 : snapshot.wars().size();
-        int live = traces.size();
+        int live = traceBook.size();
         int stains = 0;
-        for (WarArtGeometry.Trace trace : traces) {
+        for (WarArtGeometry.Trace trace : traceBook.traces()) {
             stains += trace.captured() ? 40 : 35;
         }
         int line = lastLineCount;
@@ -317,7 +258,7 @@ public final class WarArtLayer {
 
     /** 存活痕迹数（门禁 / 测试用）。 */
     public static int liveTraces() {
-        return traces.size();
+        return traceBook.size();
     }
 
     /** 最近一帧画出来的血点四边形数（门禁取证用）。 */
@@ -346,9 +287,7 @@ public final class WarArtLayer {
             bloodHandle = null;
         }
         lastBloodQuads = 0;
-        traces.clear();
-        seqInitialized = false;
-        lastSeq = Long.MIN_VALUE;
+        traceBook.clear();
         claim = null;
         claimSignature = Long.MIN_VALUE;
     }
