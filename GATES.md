@@ -2359,8 +2359,8 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
   实测（2026-12-06）：`SpriteUprightTest` tests="10" fail="0" 全 PASSED（yaw 0/90/180/270 期望、单位正交、连续旋转、yaw=180 与旧行为逐字段相等、shader 含 `YawCS`）；upright-1 房子色 36 个连通块 bbox 宽高全为 4 的倍数，树色 2296 块里仅 8 块非 4 倍数（被房子盖住的碎片，x≈217–223）。
 
 - [x] G65: 精灵屏幕摆正（任意 yaw）
-  CHECK: 机位在 4 个 yaw 各拍一张 `sprites-yaw-0.png` / `sprites-yaw-90.png` / `sprites-yaw-180.png` / `sprites-yaw-270.png`（同机位同俯瞰，仅 `/tp @s x y z yaw` 不同），python `tools/g65_sprites_yaw.py` 量图
-  EXPECT: 每张图 ≥1 个房子块（房屋结构连通域 + 紧贴其下方的草地绿带，面积 ≥16 艺术像素²）；块内红烟囱 (160,4,30) 质心行在块高上 40%、草地绿 (92,145,59) 质心行在块高 65% 以下；交叉核对「墙直接压在草地上」的像素数 ≥100 且 ≥5×「墙在草下面」的像素数（整图聚合，倒立时两者互换）。四张图全过才算过
+  CHECK: 机位在 4 个 yaw 各拍一张 `sprites-yaw-0.png` / `sprites-yaw-90.png` / `sprites-yaw-180.png` / `sprites-yaw-270.png`（同机位同俯瞰，仅 `/tp @s x y z yaw` 不同），python `tools/g65_sprites_yaw.py` 量图；树子项另在 `pixel off` 回退路拍 `sprites-tree-yaw-0.png` / `sprites-tree-yaw-90.png`，python `tools/g65_sprites_tree.py` 量图
+  EXPECT: 每张图 ≥1 个房子块（房屋结构连通域 + 紧贴其下方的草地绿带，面积 ≥16 艺术像素²）；块内红烟囱 (160,4,30) 质心行在块高上 40%、草地绿 (92,145,59) 质心行在块高 65% 以下；交叉核对「墙直接压在草地上」的像素数 ≥100 且 ≥5×「墙在草下面」的像素数（整图聚合，倒立时两者互换）。四张图全过才算过；树子项：≥1 个单树块时树干棕质心 > 0.5、树冠绿 < 0.5，逐树干簇局部法无 below>above 的簇
   CWD: .
   实测（2026-12-06）：四张 856×480、机位 512.5 342 512.5、pitch 90、仅 yaw 不同 → `G65 PASS`
     yaw 0   ：house_blocks=4 house_ok=4  chimney_top40/grass_bot35 全 True；wall_above=789 wall_below=12
@@ -2368,10 +2368,13 @@ G89 是纯 JUnit，G80/G81 是回归门禁。
     yaw 180 ：house_blocks=5 house_ok=5  全 True；wall_above=732 wall_below=24
     yaw 270 ：house_blocks=1 house_ok=1  全 True；wall_above=573 wall_below=0
     负对照：返工 3 的旧图 `sprites-upright-1.png`（世界轴钉死、实为倒立）→ house_blocks=0、wall_above=12 / wall_below=432 → `G65 FAIL`，说明判据能抓住反转。
-    树的子项（近景直画路径，读数待补）：
-      俯瞰机位里树永远 <12 艺术像素（DOT 档，一个艺术像素一个点），四张 yaw 图 `tree_blocks=0`，量不了朝向。补拍走 `/worldbox pixel off` 的回退路（pixelScale=1、同一条 `sprite.vsh`），机位 600.5 190 400.5、pitch 90，yaw 0 / 90 各拍一张 `sprites-tree-yaw-0.png` / `sprites-tree-yaw-90.png`；`tools/g65_sprites_tree.py` 按 tree.png 原色切块（comp 模式 = 树冠绿∪树干棕的 8 连通块；trunk 模式 = 每个树干棕簇外扩 1.6 倍后填树冠），块面积 ≥16 艺术像素、高 ≥6，逐块判树干棕 (102,33,19) 质心行比 > 0.5（下半区）、树冠绿四色质心 < 0.5（上半区）；报每张的 块数 / 通过数 / 失败块最大偏差，两张全过才算树子项通过。
+    树的子项（近景直画路径）：
+      俯瞰机位里树永远 <12 艺术像素（DOT 档，一个艺术像素一个点），四张 yaw 图 `tree_blocks=0`，量不了朝向。补拍走 `/worldbox pixel off` 的回退路（pixelScale=1、同一条 `sprite.vsh`），机位 600.5 190 400.5、pitch 90，yaw 0 / 90 各拍一张 `sprites-tree-yaw-0.png` / `sprites-tree-yaw-90.png`；`tools/g65_sprites_tree.py` 按 tree.png 原色切块（树冠绿 (92,145,59)/(62,114,29)/(64,116,31)/(86,139,53)、树干棕 (102,33,19)，都不在地形调色盘里），块面积 ≥16 艺术像素、高 ≥6，逐块判树干棕质心行比 > 0.5（下半区）、树冠绿质心 < 0.5（上半区）；密林里相邻树在屏幕上挨得比贴图还近，8 连通块会把 2–4 棵树合成一块，这类「合并块」只判树干质心（每棵都正立时仍 > 0.5），单棵树朝向另用「逐树干簇局部法」核：树干簇正上方 3 行 vs 正下方 3 行的树冠绿像素，above > below 判正立。报每张的 单树块 块数 / 通过数 / 最大偏差 + 逐树干簇 通过数，两张全过才算树子项通过。
       量法自检（合成图）：直立树树干质心行比 0.842 → PASS；同一棵树垂直翻转 0.158 → FAIL，判据抓得住倒置。
-      实测读数：待补（2026-12-06 07:11Z 因可用内存只有 1.0–2.0GB 起不了客户端，槽已归还；下一轮窗口拍完补读数与两张 png）。此处不记 N/A，也不算通过。
+      实测读数（2026-12-06 08:43，856×480）→ 树子项 PASS：
+        yaw 0 ：逐树干簇 24（above>below=23、below>above=0、tie=1；树冠绿 上 355 px vs 下 109 px，3.26:1）；单树块 4/4 过（树干质心最小 0.800，max_dev=-0.300）；合并块 5/5 树干过（质心最小 0.623，max_dev=-0.123）
+        yaw 90：逐树干簇 26（24 / 0 / tie=2；347 vs 80，4.34:1）；单树块 5/5（最小 0.833，max_dev=-0.333）；合并块 4/4（最小 0.711，max_dev=-0.211）
+        负对照（同两张图整图垂直翻转）：逐树干簇 above>below 掉到 0、below>above 23/24，树冠绿对调成 上 109/80 vs 下 355/347，单树块 0/4、0/5 → FAIL，判据抓得住整图倒置。
 ## 外交系统第一批门禁（G92 ~ G99，2026-12-06）
 
 信箱（`DiplomacyMail`）、宣战/求和/联盟/附庸的服务端数据与规则、以及 `/worldbox diplo`
