@@ -338,6 +338,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: .
   实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件
   `tests=341 failures=0 errors=0 skipped=0`（含新增 `CameraDragMathTest` 16 例，日志逐条 `PASSED`）。
+  复跑（2026-12-07 06:13，修完 §5 第 3 条朝向存档后）：`BUILD SUCCESSFUL in 14s`；45 个套件
+  `tests=347 failures=0 errors=0 skipped=0`（新增 `OverviewOrientationTest` 6 例全 `PASSED`）。
 
 - [x] G114-3: GameTest 1024
   CHECK: `./gradlew runGameTestServer --console=plain`
@@ -385,6 +387,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   同一行日志里的 `m11反解=0.5000` 与 `worldPerPixel=1.5931` 不等**不是缺陷**：纯正交时两者
   离线逐位相等（探针 `1.5931250` vs `1.5931250`），客户端指令跑到时 `RenderSystem.getProjectionMatrix()`
   已被 GUI 那趟矩阵覆盖，这一格只当反向自查（详见 `docs/reports/item114-sandbox-controls-v2.md` §3.4）。
+  注意：这一格**已按协调方拍板改名**为 `m11反解(非世界投影,仅参考)=`（2026-12-07 06:03），
+  上面抄的是改名前的原始日志行；重新跑同一条手势时，同名数值会以新标签出现，位置不变。
 
 - [x] G114-8: 近景段回原版
   CHECK: 相机降到近景段后截图 + `/worldbox view info`

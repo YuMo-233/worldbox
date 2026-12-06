@@ -43,7 +43,7 @@
 | 门禁 | 命令 | 原始读数 |
 |---|---|---|
 | G114-1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 11s`，`7 actionable tasks: 3 executed, 4 up-to-date` |
-| G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件 `tests=341 failures=0 errors=0 skipped=0`（含 `CameraDragMathTest` 16 例） |
+| G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件 `tests=341 failures=0 errors=0 skipped=0`（含 `CameraDragMathTest` 16 例）。修完 §5 第 3 条后重跑：`BUILD SUCCESSFUL in 14s`，45 个套件 `tests=347 failures=0 errors=0 skipped=0`（多了 `OverviewOrientationTest` 6 例） |
 | G114-3 | `./gradlew runGameTestServer --console=plain`（1024） | `.tmp-g114/gametest-1024.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s` |
 | G114-4 | `size` 改 512 后同上 | 改前 `sed -n '19p'` → `	size = 512`；`.tmp-g114/gametest-512.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完还原 `	size = 1024` |
 
@@ -172,13 +172,26 @@ command="gamemode creative Dev"` 再降近景段，否则会把「旁观者不�
 2. **`m11反解` 那格日志的读数不可当世界比例用**（见 §3.4）。`worldPerPixelFromM11` 本身没
    错（离线探针：纯正交时与 `worldPerPixel` 逐位相等 1.5931250），错在取值时机 ——
    `RenderSystem.getProjectionMatrix()` 在客户端指令执行时返回的是后一趟 GUI 绘制的矩阵。
-   不属于本单门禁，但日志容易误读，建议改名或删掉这一格。
-3. **近景段里 `pitch=90.0` 的残留**：进俯瞰前玩家视角是 `-0.0`，但 05:36:04
-   `放开朝向 pitch=90.0` 说明 `savedPitch` 存进去的是 90（`enterOverview` 被调用时
-   `lockPlayerRotation` 已经先跑过一次，把 `xRot` 写成 90，随后 `savedPitch = player.getXRot()`
-   取到的就是 90）。回近景后玩家是「低头看地」的状态，抬头要自己抬。功能上不算违规
-   （原版接管、不锁 yaw/pitch），但手感上是「落地先看脚」，要不要在 `enterOverview` 里
-   先存 `savedPitch` 再 `lockPlayerRotation`，留给协调方定。
+   不属于本单门禁，但日志容易误读，**已按协调方 2026-12-07 06:03 拍板改名**为
+   `m11反解(非世界投影,仅参考)=`，`SandboxCameraController` 类注释与 `panPixels` 的
+   javadoc 同步改口径；§3.4 抄的原始日志行是改名前的，字段位置不变。
+3. **进俯瞰时把 90° 存进 `savedPitch`（已修）**：进俯瞰前玩家视角是 `-0.0`，但 05:36:04
+   `放开朝向 pitch=90.0` 说明 `savedPitch` 存进去的是 90。根因不在 `enterOverview` 的语句
+   顺序，而在 `client/OverviewCameraLock.java` —— 它用
+   `NeoForge.EVENT_BUS.register(...)` 在 `WorldBoxModClient` 构造里**手工**注册，比
+   `SandboxCameraController` 的 `@EventBusSubscriber` 自动注册更早进总线，于是同一帧它先把
+   `xRot` 写成 90，控制器再读 `getXRot()` 就拿到 90。修法（协调方拍板）：
+   - 朝向存档抽成纯类 `client/ui/OverviewOrientation.java`（`enter` 只在第一次进入时存档、
+     重复调用不覆盖，`exit` 交还并清空，`clear` 直接丢），控制器持有一个实例；
+   - `enterOverview` 先存档再 `lockPlayerRotation`，日志多打一格
+     `存档 yaw=%.1f pitch=%.1f`；
+   - **删掉 `client/OverviewCameraLock.java`** 及 `WorldBoxModClient` 里的注册行 —— 它是
+     第二个写 `xRot=90°` 的地方，俯瞰段钉死由 `lockPlayerRotation`（每帧
+     `overviewCameraLocked()` 时）唯一承担，覆盖面不变；
+   - 新增单测 `OverviewOrientationTest` 6 例，钉住「进俯瞰再回近景 pitch 与进入前同值」
+     「重复 `enter` 不覆盖存档」等。
+   判据 `./gradlew test --no-build-cache --rerun-tasks`：45 套件 `tests=347 failures=0
+   errors=0 skipped=0`（比 §3.1 的 341 多这 6 例）。
 
 ## 6. 复现步骤
 

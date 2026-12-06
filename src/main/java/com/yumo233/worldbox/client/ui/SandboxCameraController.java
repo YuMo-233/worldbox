@@ -33,7 +33,10 @@ import org.slf4j.Logger;
  *   <li><b>近景段</b>：朝向、抓鼠标、左右键全部交还原版；这里只负责「放锁」和「抓回鼠标」。</li>
  *   <li><b>平移</b>：{@link #panPixels} 用活半高 {@link ProjectionMorph#viewHalfHeight} 配活 fov
  *       （{@link LiveFov}）算一格像素多少世界单位，不读配置 fov（旁观者飞行实际 77°，
- *       配置写 70°，用配置值差 1.14 倍）；活投影矩阵 {@code m11} 的反解只打进日志做对照。</li>
+ *       配置写 70°，用配置值差 1.14 倍）；活投影矩阵 {@code m11} 的反解不是世界投影比例
+ *       （透视段差一个距离因子），只打进日志做参考。</li>
+ *   <li><b>朝向存档</b>：{@link OverviewOrientation}，进俯瞰段前先存玩家朝向再钉 90°，
+ *       回近景段原样还回去。</li>
  * </ul>
  *
  * <p>两段判定一律问 {@link ViewPhase}（状态机的 phase），这里不写任何高度阈值。</p>
@@ -60,10 +63,7 @@ public final class SandboxCameraController {
     /** 滚轮跨阈值时立刻强制过去的那一段；渐变走完再清掉。 */
     private static ViewState.Phase wheelForced;
     /** 俯瞰段锁住的 yaw；{@code null} = 现在没锁。 */
-    private static Float lockedYaw;
-    /** 进俯瞰段之前的朝向，回近景段时还回去。 */
-    private static Float savedYaw;
-    private static Float savedPitch;
+    private static final OverviewOrientation ORIENTATION = new OverviewOrientation();
     private static long lastTrapLogMillis;
 
     private SandboxCameraController() {
@@ -100,7 +100,7 @@ public final class SandboxCameraController {
     @SubscribeEvent
     public static void onComputeCameraAngles(ViewportEvent.ComputeCameraAngles event) {
         Minecraft minecraft = Minecraft.getInstance();
-        Float yaw = lockedYaw;
+        Float yaw = ORIENTATION.lockedYaw();
         if (yaw == null || !ViewPhase.overview(minecraft) || !ViewState.get().overviewCameraLocked()) {
             return;
         }
@@ -233,8 +233,9 @@ public final class SandboxCameraController {
      *
      * <p>「一格像素多少世界单位」取当前正交半高（{@link ProjectionMorph#viewHalfHeight}）
      * 配活 fov（{@link LiveFov}）——不读配置 fov，否则旁观者飞行的 77° 会被按 70° 算，
-     * 拖 200 px 只走 176 px。同时把活投影矩阵 {@code m11} 反解的同一个数打进日志，
-     * 两者在纯正交段必须相等（G114-7 的读数）。</p>
+     * 拖 200 px 只走 176 px。正交段下活投影矩阵 {@code m11 = 1/halfHeight} 反解出来的
+     * 正是同一个数，所以把它一起打进日志；但它<em>不是世界投影比例</em>（透视段还差一个
+     * 距离因子），只当参考，别拿它判读世界位移。</p>
      *
      * @param dxPixels 窗口像素（x 向右为正）
      * @param dyPixels 窗口像素（y 向下为正）
@@ -258,7 +259,7 @@ public final class SandboxCameraController {
         CameraDragMath.GroundDelta delta = CameraDragMath.pan(dxPixels, dyPixels, perPixel, pitch, yaw);
         player.setPos(player.getX() + delta.dx(), player.getY(), player.getZ() + delta.dz());
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "拖拽平移 dx=%.1f dy=%.1f worldPerPixel=%.4f m11反解=%.4f 半高=%.2f fov=%.2f"
+                "拖拽平移 dx=%.1f dy=%.1f worldPerPixel=%.4f m11反解(非世界投影,仅参考)=%.4f 半高=%.2f fov=%.2f"
                         + " 世界位移=(%.2f,%.2f) 相机XZ=(%.2f,%.2f) 视角段=%s",
                 dxPixels, dyPixels, delta.worldPerPixel(), m11PerPixel, halfHeight, fovY,
                 delta.dx(), delta.dz(), player.getX(), player.getZ(),
@@ -268,22 +269,25 @@ public final class SandboxCameraController {
     // ------------------------------------------------------------------ 朝向 / 鼠标
 
     private static void enterOverview(LocalPlayer player) {
-        if (lockedYaw != null) {
+        if (ORIENTATION.lockedYaw() != null) {
             lockPlayerRotation(player);
             return;
         }
-        lockedYaw = player.getYRot();
-        savedYaw = player.getYRot();
-        savedPitch = player.getXRot();
+        // 存档必须在任何写 xRot = 90° 的路径之前：旧实现里 OverviewCameraLock 也盯
+        // 90°，它先跑就把 getXRot() 变成 90，savedPitch 存成 90 后回近景段落地就低头看脚
+        // （Item 114 §5 第 3 条）。现在写 90° 的只有 lockPlayerRotation 一处。
+        float yaw = player.getYRot();
+        float pitch = player.getXRot();
+        ORIENTATION.enter(yaw, pitch);
         lockPlayerRotation(player);
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "沙盒相机锁定 yaw=%.1f pitch=%.1f（俯瞰段钉死；近景段交还原版）",
-                lockedYaw, LOCKED_PITCH));
+                "沙盒相机锁定 yaw=%.1f pitch=%.1f（俯瞰段钉死；近景段交还原版）存档 yaw=%.1f pitch=%.1f",
+                yaw, LOCKED_PITCH, yaw, pitch));
     }
 
     /** 俯瞰段把玩家朝向钉住（yaw 锁、pitch 钉 90°）；渐变一开始就不钉俯仰（ADR 0011 §5）。 */
     public static void lockPlayerRotation(LocalPlayer player) {
-        Float yaw = lockedYaw;
+        Float yaw = ORIENTATION.lockedYaw();
         if (yaw == null || !ViewState.get().overviewCameraLocked()) {
             return;
         }
@@ -293,27 +297,21 @@ public final class SandboxCameraController {
         player.xRotO = LOCKED_PITCH;
     }
 
-    /** 回近景段：停止钉朝向，把进俯瞰前的朝向还回去（不然玩家一落地就在看自己的脚）。 */
+    /** 回近景段：停止钉朝向，把进俯瞰前的朝向原样还回去（不然玩家一落地就在看自己的脚）。 */
     private static void releaseRotation(LocalPlayer player) {
-        if (lockedYaw == null) {
+        OverviewOrientation.Saved restored = ORIENTATION.exit();
+        if (restored == null) {
             return;
         }
-        Float yaw = savedYaw;
-        Float pitch = savedPitch;
-        lockedYaw = null;
-        savedYaw = null;
-        savedPitch = null;
-        if (yaw != null) {
-            player.setYRot(yaw);
-            player.yRotO = yaw;
-        }
-        if (pitch != null) {
-            player.setXRot(pitch);
-            player.xRotO = pitch;
-        }
+        float yaw = restored.yaw();
+        float pitch = restored.pitch();
+        player.setYRot(yaw);
+        player.yRotO = yaw;
+        player.setXRot(pitch);
+        player.xRotO = pitch;
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "沙盒相机放开朝向 yaw=%s pitch=%s（近景段交还原版）",
-                fmt(yaw), fmt(pitch)));
+                "沙盒相机放开朝向 yaw=%.1f pitch=%.1f（近景段交还原版）",
+                yaw, pitch));
     }
 
     /** 俯瞰段放开鼠标（{@code MouseHandlerMixin} 同时拦住原版自己抓回去）。 */
@@ -341,22 +339,20 @@ public final class SandboxCameraController {
 
     /** 离开沙盘：鼠标抓回去、朝向还回去、滚轮的强制撤掉。 */
     private static void leaveSandbox(Minecraft minecraft) {
-        if (lockedYaw != null || savedYaw != null || savedPitch != null) {
-            Float yaw = savedYaw;
-            Float pitch = savedPitch;
-            lockedYaw = null;
-            savedYaw = null;
-            savedPitch = null;
+        if (ORIENTATION.isLocked()) {
+            OverviewOrientation.Saved saved = ORIENTATION.saved();
+            ORIENTATION.clear();
             LocalPlayer player = minecraft.player;
-            if (player != null && yaw != null) {
-                player.setYRot(yaw);
-                player.yRotO = yaw;
+            if (player != null && saved != null) {
+                player.setYRot(saved.yaw());
+                player.yRotO = saved.yaw();
+                player.setXRot(saved.pitch());
+                player.xRotO = saved.pitch();
             }
-            if (player != null && pitch != null) {
-                player.setXRot(pitch);
-                player.xRotO = pitch;
-            }
-            LOGGER.info("[worldbox] 离开沙盘 还原朝向 yaw={} pitch={}", fmt(yaw), fmt(pitch));
+            LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+                    "离开沙盘 还原朝向 yaw=%s pitch=%s",
+                    saved == null ? "null" : String.format(Locale.ROOT, "%.1f", saved.yaw()),
+                    saved == null ? "null" : String.format(Locale.ROOT, "%.1f", saved.pitch())));
         }
         if (wheelForced != null) {
             wheelForced = null;
@@ -374,7 +370,7 @@ public final class SandboxCameraController {
 
     /** 俯瞰段锁着的 yaw；没锁返回 {@code null}。 */
     public static Float lockedYaw() {
-        return lockedYaw;
+        return ORIENTATION.lockedYaw();
     }
 
     /** 相机眼睛高度；玩家没就绪返回 {@link Double#NaN}。 */
@@ -386,9 +382,5 @@ public final class SandboxCameraController {
     /** 鼠标是我们放开的吗（调试打印用）。 */
     public static boolean releasedMouse() {
         return releasedBySandbox;
-    }
-
-    private static String fmt(Float value) {
-        return value == null ? "null" : String.format(Locale.ROOT, "%.1f", value);
     }
 }
