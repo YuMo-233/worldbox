@@ -22,7 +22,10 @@ public final class NameplateTextLayout {
     /** 版面（牌面像素，原点 = 牌面左上角，y 朝下），沿用改之前世界层的版面坐标。 */
     public static final float NAME_X = 26F;
     public static final float NAME_Y = 3F;
-    /** 城名字号：改之前是 1.5 倍牌面像素，继续保持「城名比正文大」的层级。 */
+    /**
+     * 城名字号：改之前是 1.5 倍牌面像素。常规机位取整后与正文同为 1 个 GUI 像素，
+     * 「城名看着大一档」靠的是汉字字形本身更高（行盒 9 vs 7 个字体像素），不是字号倍数。
+     */
     public static final float NAME_FONT_PX = 1.5F;
     public static final float POP_ICON = 11F;
     public static final float POP_ICON_X = 106F;

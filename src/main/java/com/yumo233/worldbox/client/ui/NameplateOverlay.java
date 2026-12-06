@@ -26,8 +26,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * <p>文字和图标不再画在世界空间的牌面矩阵里，而是等世界画完之后，按 <b>GUI 像素坐标</b>
  * 重画在牌子屏幕矩形的同一位置。原因只有一个：世界层里「1 个字体像素 = 牌面像素 × 距离系数」
  * 算出来是 1.875 这种非整数倍，汉字笔画一会儿 1 像素一会儿 2 像素，糊成一坨；
- * GUI 层里 {@code drawString} 的 1 个字体像素恒等于整数个 GUI 像素，乘上整数 GUI 缩放
- * 就是 <b>整数个设备像素</b>，和「视角被强制…」提示行同款清晰。版面数学全在
+ * GUI 层里 pose 的缩放是「整数个设备像素 / GUI 缩放」（{@link NameplateTextLayout.Layout#nameScaleFactor()}），
+ * 乘上整数 GUI 缩放就是 <b>整数个设备像素</b>，和「视角被强制…」提示行同款清晰。
+ * 版面数学全在
  * {@link NameplateTextLayout}（纯函数，单测覆盖），这里只负责画。</p>
  *
  * <p>图标走 {@link GuiGraphics#blit} 直接画 72×72 的高清 Twemoji（贴图 {@code .png.mcmeta} 里
