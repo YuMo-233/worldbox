@@ -101,3 +101,20 @@ run: |
 （对局框架第二批还只在本地 `master` / `YuMo-233/gametest-isolation` 等分支上）。
 本单要修的测试文件只存在于本地 `master = 1d0a977`，所以分支从本地 `master` 开出；
 `origin/master` 与本地 `master` 之间相差 20 个未推送提交（含 `fc5a8b4 合并对局框架第二批`）。
+## 7. CI 实跑观察（既有问题，未在本单修）
+
+- 推送后手动触发 `build.yml`（workflow 只监听 master push / PR，故用 `workflow_dispatch`）：
+  run [47632012687](https://github.com/YuMo-233/worldbox/actions/runs/47632012687)。
+- 512 步骤两次都卡在 `SandboxLevels.rebuild`：日志停在
+  `[worldbox] 拆沙盘：N 个区块按丢弃处理（不落盘）`，随后只有
+  `C2ME Storage #NN ... stopped`，没有 `沙盘本局存档目录` / `沙盘已重建`；
+  `old.close()` 一直不返回，21 分钟无新日志后手动取消。第一次卡在 `g88`，
+  rerun 卡在 `g125:0 game_next_rebuilds_and_back_to_placing`。
+- 对照：从 `YuMo-233/gametest-isolation`（eaef687）触发 run 47635635158，其 512 档 72 s
+  通过，1024 档在同一个 g125 重建处同样卡死。两边 `sandbox` / `far` / `sim` 的代码
+  `git diff` 为空，差异只有词表文档提交和本单改动，故该卡死是第二批
+  `SandboxLevels.rebuild` 在 Linux CI 上的既有 C2ME 关层死锁，与本单取点/ workflow
+  改动无关；本机 Windows 两档均不复现。
+- 结论：`set -o pipefail` 只影响退出码传递，需等上述死锁单独处理后才能拿到全绿的
+  CI run。管道语义本地以 `bash -c 'set -o pipefail; false | tee /dev/null'` 验证：
+  退出码 1（改前为 0）。
