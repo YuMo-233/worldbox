@@ -2339,10 +2339,11 @@ Item 64「沙盒鼠标控制」的验收（工单 `specs/worldbox-sandbox-contro
   CHECK: `./gradlew build`；`./gradlew test --no-build-cache --rerun-tasks`；`runGameTestServer` 512 / 1024 两档；G1–G70 不红
   EXPECT: 两条 Gradle 都 `BUILD SUCCESSFUL`，单测 0 failures / 0 errors；两档 GameTest 都 `All 47 required tests passed :)`
   CWD: .
-  实测（2026-12-06）：`./gradlew build` → `BUILD SUCCESSFUL in 9s`；`./gradlew test --no-build-cache --rerun-tasks` → `BUILD SUCCESSFUL in 11s`，
-  `build/test-results/test` 合计 **234 tests / 0 failures / 0 errors / 0 skipped**（含新增 `CameraDragMathTest` 23 条、`SandboxPickMathTest` 8 条）；
-  1024 档 `47 GAME TESTS COMPLETE IN 48.36 s` / `All 47 required tests passed :)` / `BUILD SUCCESSFUL in 1m 6s`，
-  512 档 `47 GAME TESTS COMPLETE IN 30.05 s` / `All 47 required tests passed :)` / `BUILD SUCCESSFUL in 52s`（本轮一次绿），跑完 `run/config/worldbox-common.toml` 第 19 行已还原 `size = 1024`。
+  实测（2026-12-06，合并 master `fa1933a` 后的最终代码，合并提交 `b432bc0`）：`./gradlew build` → `BUILD SUCCESSFUL in 14s`；`./gradlew test --no-build-cache --rerun-tasks` → `BUILD SUCCESSFUL in 13s`，
+  `build/test-results/test` 合计 **315 tests / 0 failures / 0 errors / 0 skipped**（40 个测试类，含本单新增 `CameraDragMathTest` 23 条、`SandboxPickMathTest` 8 条）；
+  1024 档 `70 GAME TESTS COMPLETE IN 1.005 min` / `All 70 required tests passed :)` / `BUILD SUCCESSFUL in 1m 26s`；
+  512 档 `70 GAME TESTS COMPLETE IN 30.42 s` / `3 required tests failed :(` / `BUILD FAILED in 54s`，红的 3 条全是 master 第二批自带的 `GameFramework2GameTest`（`game_place_rejects_bad_spot`、`game_place_two_players_starts_running`、`game_place_command_and_click_payload`，均报「不可建立：水里」）；把同一份 master `fa1933a` 单独检出用 `-Dsandbox.size=512` 跑得到同样 3 条红（`70 GAME TESTS COMPLETE IN 40.37 s` / `3 required tests failed :(` / `BUILD FAILED in 1m 6s`），确属 master 既有、与本单无关，详见 `docs/reports/item64-sandbox-controls.md` §4.2；
+  跑完 `run/config/worldbox-common.toml` 第 19 行已还原 `size = 1024`。
 
 ## 对局框架门禁（G80 ~ G91，2026-12-06）
 

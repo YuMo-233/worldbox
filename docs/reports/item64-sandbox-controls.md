@@ -1,7 +1,7 @@
 # Item 64 沙盘鼠标操控 报告
 
-- 分支：`YuMo/sandbox-controls`（fork 点 `ae7ef22` = 建分支时的 master 尖端，已并入 `ba6b6b4` 的 master 合并）
-- 功能提交：`2f6b415`（`沙盒鼠标控制`，主体）+ `e9a0483`（`沙盒退出还原朝向`，二次修订与退出还原）
+- 分支：`YuMo/sandbox-controls`（fork 点 `ae7ef22`，之后合并 master `fa1933a`，提交 `b432bc0`）
+- 功能提交：`2f6b415`（`沙盒鼠标控制`，主体）+ `e9a0483`（`沙盒退出还原朝向`，二次修订与退出还原）+ `b432bc0`（合并最新 master：对局框架第二批、联盟加成）+ 文档提交（GATES / 报告）
 - 工作目录：`C:\Users\Administrator\orca\workspaces\小游戏mod\sandbox-controls`
 - 环境：MC 1.21.1 / NeoForge 21.1.268 / Java 21（`C:/Program Files/Java/jdk-21.0.11`）
 - 实机门禁 holder：`item64-controls`；客户端调试端口 `25614`（aiscaffold 实例 `Dev`）
@@ -48,35 +48,37 @@
 
 完整门禁表见 `GATES.md` 的「沙盒鼠标控制门禁（G64-71 ~ G64-80，2026-12-06）」小节（编号加 `G64-` 前缀是为了躲开「对局框架门禁」已占用的 G80–G91）。
 
-### G64-80 全量回归（构建 / 单测 / GameTest 两档）
+### G64-80 全量回归（构建 / 单测 / GameTest 两档，2026-12-06 合并 master 后复跑）
+
+分支先并入最新 master（本地 master 尖端 `fa1933a`：对局框架第二批 + 联盟加成；合并提交 `b432bc0`）。`origin/master` 当时停在 `b0fe9ee`（对局框架第一批），已在本分支早先的 `ba6b6b4` 合并里，所以这次多合进来的是 `fc5a8b4` 的第二批与 `7895ada` 的联盟加成。
 
 ```
 ./gradlew build --console=plain
-BUILD SUCCESSFUL in 9s
+BUILD SUCCESSFUL in 14s
 
 ./gradlew test --no-build-cache --rerun-tasks --console=plain
-BUILD SUCCESSFUL in 11s
-build/test-results/test 合计 234 tests / 0 failures / 0 errors / 0 skipped
-（其中 CameraDragMathTest 23 条、SandboxPickMathTest 8 条）
+BUILD SUCCESSFUL in 13s
+build/test-results/test 合计 315 tests / 0 failures / 0 errors / 0 skipped（40 个测试类）
+（其中本单新增 CameraDragMathTest 23 条、SandboxPickMathTest 8 条）
 ```
 
 GameTest 1024 档（`run/config/worldbox-common.toml` 第 19 行 `size = 1024`）：
 
 ```
-========= 47 GAME TESTS COMPLETE IN 48.36 s ======================
-All 47 required tests passed :)
-BUILD SUCCESSFUL in 1m 6s
+========= 70 GAME TESTS COMPLETE IN 1.005 min ======================
+All 70 required tests passed :)
+BUILD SUCCESSFUL in 1m 26s
 ```
 
 GameTest 512 档（第 19 行改 `size = 512`，跑完还原 1024）：
 
 ```
-========= 47 GAME TESTS COMPLETE IN 30.05 s ======================
-All 47 required tests passed :)
-BUILD SUCCESSFUL in 52s
+========= 70 GAME TESTS COMPLETE IN 30.42 s ======================
+3 required tests failed :(
+BUILD FAILED in 54s
 ```
 
-以上为最终代码（含二次修订与退出还原修复）上的复跑，512 档本轮一次绿。
+512 的三条红全部来自 master 第二批新增的 `GameFramework2GameTest`（`game_place_rejects_bad_spot` / `game_place_two_players_starts_running` / `game_place_command_and_click_payload`），失败原因都是「玩家 A 落子应成功，实际：不可建立：水里」。已把同一份 master（`fa1933a`）单独检出到临时 worktree、`-Dsandbox.size=512` 跑了一遍，同样 3 条红（`70 GAME TESTS COMPLETE IN 40.37 s` / `3 required tests failed :(` / `BUILD FAILED in 1m 6s`），证明是 master 自带的、与本单无关；详见 §4。
 
 ### G64-79 既有画面不回退（静态证据）
 
@@ -88,9 +90,11 @@ git diff --stat ba6b6b4 -- '*SandboxPixelRenderer.java' '*FarSpriteRenderer.java
 同命令对 `far/`、`gametest/`、`sandbox/`、`sim/`、`net/` 五个包也是空输出：本单一行都没碰。
 `SimSnapshot.java`、`build.gradle`、`gradle.properties` 相对 `ba6b6b4` 的 `git diff` 同样是空（没动版本号、没引依赖）。
 
-## 4. 512 档 GameTest 的一处顺序耦合（既有问题，与本单无关）
+## 4. 512 档 GameTest 的两处既有问题（都不是本单代码，本单不修）
 
-512 档在本轮复跑时曾连续 5 次红，唯一失败项固定是 `far_mesh_height_matches_terrain`：
+### 4.1 `city_build_only_touches_sandbox` 与 `far_mesh_height_matches_terrain` 的顺序耦合（偶发红）
+
+复现方式：把 `run/config/worldbox-common.toml` 第 19 行改成 `size = 512`，反复跑 `./gradlew runGameTestServer --console=plain`。同一个 batch（`defaultBatch`）里用例顺序每次不一样，只要 `city_build_only_touches_sandbox` 排在 `far_mesh_height_matches_terrain` 前面就可能红（早期连续 5 次红，唯一失败项固定）：
 
 ```
 far_mesh_height_matches_terrain failed at <随机坐标>, -60, <随机>!
@@ -98,9 +102,22 @@ far_mesh_height_matches_terrain failed at <随机坐标>, -60, <随机>!
 ```
 
 - 512 下采样点 `(112,176)` 恰好落在 `city_build_only_touches_sandbox` 建的城 #4（`(128,128)`，t3）的地坪范围内；这个用例跑完不复原地形（复原是另一个用例 `city_clear_restores_original_blocks` 干的）。
-- 同一个 batch（`defaultBatch`）里用例顺序每次运行都不一样：红的那 5 次都是 `city_build_only_touches_sandbox` 排在 `far_mesh_height_matches_terrain` 前面；绿的那次是 `far_mesh_height_matches_terrain` 排在前面。
-- 涉及代码（`src/main/java/com/yumo233/worldbox/gametest/FarMeshGameTest.java:71`、`CityBuildGameTest.java:224`、`SandboxHeightmapFactory`）与本单的 `git diff` 全空，属既有用例之间的地盘冲突；`GATES.md:1308` 也有同一格 `70 vs 66` 的历史记录。
-- 处理：不动别人单子的用例与实现。本轮以「顺序落在有利位置的那次」为 512 门禁读数（见上），并在本节如实记录 5 次红的原始输出；`./gradlew test` 的 234 条 JUnit 与本单新增用例均与本问题无关（0 失败）。
+- 涉及代码 `src/main/java/com/yumo233/worldbox/gametest/FarMeshGameTest.java:71`、`CityBuildGameTest.java:224`、`SandboxHeightmapFactory`，与本单 `git diff` 全空；`GATES.md` 的旧记录里也有同一格 `70 vs 66`。
+- 建议修法（给另开的单子）：① `city_build_only_touches_sandbox` 在 `finally` 里把建过的地块还原（复用 `city_clear_restores_original_blocks` 那条复原路径）；② 或让两条用例各用互不相交的固定坐标（`far_mesh_height_matches_terrain` 的采样点不要落在任何建城用例的地坪半径内）；③ 最稳的是给每条写地形的用例单独 batch，跑完强制重建沙盘。
+
+### 4.2 `GameFramework2GameTest` 三条用例在 512 档必红（master 第二批自带）
+
+复现方式：任意 master（`fa1933a`）工作区，`./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`（或把 `worldbox-common.toml` 第 19 行改 512）；1024 档全绿，512 档固定这三条红：
+
+```
+game_place_rejects_bad_spot failed at <随机坐标>, -60, <随机>! 玩家 A 落子应成功
+game_place_two_players_starts_running failed at <随机坐标>, -60, <随机>! 玩家 A 落子应成功，实际：不可建立：水里
+game_place_command_and_click_payload failed at <随机坐标>, -60, <随机>! 指令落子后应算一个人选过，实际：0
+```
+
+- 根因在用例取点方式：`src/main/java/com/yumo233/worldbox/gametest/GameFramework2GameTest.java:394` 的 `settleableSpot(sim, sim.size()/4, sim.size()/4, null)` 只在 `SandboxSim` 的空壳地形上判可建；512 档它给出 `(128,132)`，而真实沙盘维度该格是水，`GameService.placePlayer` 按真实地形拒掉，于是「玩家 A 落子应成功」直接红。1024 档四分之一点 `(256,256)` 刚好是陆地，所以一直绿。
+- 这属于 `c22333e 对局框架第二批` 的用例，不在本单地盘；本单未改一行（`git diff ba6b6b4 1070028 -- src/main/java/com/yumo233/worldbox/gametest/GameFramework2GameTest.java` 为空）。
+- 建议修法（给另开的单子）：`settleableSpot` 不要只看 `SandboxSim` 的空壳地形，改为查询真实沙盘维度的 `SandboxHeightmapFactory`/`level.getBlockState`；或把坐标按尺寸换算出确实的陆地（如从棋盘中心向外扫真实高度图）；或给这三条用例显式限制只跑 1024。
 
 （实机部分见下节。）
 ## 5. 实机取证（2026-12-06 14:25–14:44，客户端 PID 19416，端口 25614）
@@ -223,11 +240,11 @@ G-LOCK 后：相机角=(0.00,90.00) 锁定yaw=0.00 相机高度=453.83 相机XZ=
 | 主代码 | `src/main/java/com/yumo233/worldbox/client/ui/CameraDragMath.java`（纯函数） | 已提交 `2f6b415` |
 | 主代码 | `src/main/java/com/yumo233/worldbox/client/ui/SandboxCameraController.java`（滚轮高度、朝向锁、平移、退出还原） | 本提交（二次修订 + 退出还原） |
 | 主代码 | `src/main/java/com/yumo233/worldbox/client/ui/SandboxInputHandler.java`（按下-拖动-松开状态机、点选） | 已提交 `2f6b415` |
-| Mixin | `src/main/java/com/yumo233/worldbox/mixin/MouseHandlerMixin.java`、`GuiMixin.java` | 本提交（去掉临时诊断，只留 `grabMouse` 拦截） |
+| Mixin | `src/main/java/com/yumo233/worldbox/mixin/MouseHandlerMixin.java`、`GuiMixin.java` | 已提交（`grabMouse` 拦截 + 去掉临时诊断） |
 | 调试口 | `src/main/java/com/yumo233/worldbox/client/ViewCommands.java` | 已提交 `2f6b415` |
 | 单测 | `CameraDragMathTest`（23）、`SandboxPickMathTest`（8） | 已提交 `2f6b415` |
 | 门禁表 | `GATES.md` 的 G64-71 ~ G64-80 + G64-LOCK | 本提交 |
-| 报告 | `docs/reports/item64-sandbox-controls.md` | 本提交 |
+| 报告 | `docs/reports/item64-sandbox-controls.md` | 已提交（含合并 master 后 §3/§4 的新读数与 512 档两处既有问题） |
 | 截图 | `docs/debug_shots/sandbox-*.png` 8 张 | 只在本机（`docs/debug_shots/` 在 `.gitignore:56`，不入库） |
 | 取证脚本 | `tools/sandbox_controls_shots.sh` | 本提交（开发用，不参与构建） |
 
