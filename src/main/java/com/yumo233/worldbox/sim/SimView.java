@@ -98,6 +98,16 @@ public interface SimView {
         return 0;
     }
 
+    /**
+     * 停战期还剩几天（含当天）；不在停战期返回 0。
+     *
+     * <p>v6 快照要带「战争 / 停战中(剩N天)」，只有 {@link SandboxSim} 有这张表，
+     * 别的实现（测试桩）默认 0 就行。</p>
+     */
+    default int truceDaysLeft(int polityA, int polityB) {
+        return 0;
+    }
+
     /** 军队每天走几格（信息面板显示「每步行进格数」用）。 */
     default int marchSpeed() {
         return SimRules.MARCH_SPEED_DEFAULT;

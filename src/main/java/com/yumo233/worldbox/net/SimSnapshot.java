@@ -10,8 +10,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
@@ -40,9 +42,10 @@ public final class SimSnapshot {
      * 编码版本，改字段时 +1。
      * v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；
      * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
-     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）。
+     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）；
+     * v6：flags 里塞对局阶段、末尾带非和平的两国关系（AI 参谋读局势用）。
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -66,6 +69,23 @@ public final class SimSnapshot {
     public static final int TERRITORY_OFF = 0;
     public static final int TERRITORY_FILL = 1;
     public static final int TERRITORY_OUTLINE = 2;
+
+    /** 对局阶段（v6，编进 flags 高两位）：跟 {@code GamePhase} 的 ordinal 对齐。 */
+    public static final int PHASE_IDLE = 0;
+    public static final int PHASE_PLACING = 1;
+    public static final int PHASE_RUNNING = 2;
+    public static final int PHASE_ENDED = 3;
+
+    /** 阶段代号 → 界面 / 参谋上下文里写的英文名。 */
+    public static String phaseName(int phase) {
+        return switch (phase) {
+            case PHASE_IDLE -> "IDLE";
+            case PHASE_PLACING -> "PLACING";
+            case PHASE_RUNNING -> "RUNNING";
+            case PHASE_ENDED -> "ENDED";
+            default -> "UNKNOWN";
+        };
+    }
 
     /**
      * 一个王国在界面上的样子。
@@ -108,7 +128,20 @@ public final class SimSnapshot {
     /** 一座城在界面上的样子。 */
     public record CityInfo(int id, int polityId, String name, int x, int z,
                            int population, int food, int troops, int happiness, int tech,
-                           int tier, int walls, int territoryRadius) {}
+                           int tier, int walls, int territoryRadius, String policy) {
+
+        /** v5 及以前的构造：城策按默认档（expand）。 */
+        public CityInfo(int id, int polityId, String name, int x, int z,
+                        int population, int food, int troops, int happiness, int tech,
+                        int tier, int walls, int territoryRadius) {
+            this(id, polityId, name, x, z, population, food, troops, happiness, tech,
+                    tier, walls, territoryRadius, "expand");
+        }
+
+        public CityInfo {
+            policy = policy == null || policy.isBlank() ? "expand" : policy;
+        }
+    }
 
     /** 一支在外军队在界面上的样子。 */
     public record ArmyInfo(int id, int polityId, int homeCityId, int x, int z,
@@ -135,10 +168,31 @@ public final class SimSnapshot {
         }
     }
 
+    /**
+     * 两国之间不是「和平」的那种关系（v6）。
+     *
+     * <p>只带 {@code a < b} 的、{@code stance != PEACE} 的对子 —— 参谋要回答「谁在打我 / 我跟谁结盟」，
+     * 而 {@link PolityInfo#allyPolityIds()} 只有同盟、没有战争。{@link #daysLeft()} 只在
+     * {@code TRUCE} 时有意义（停战还剩几天），其余给 0。</p>
+     */
+    public record StanceInfo(int polityA, int polityB, int stance, int daysLeft) {
+
+        public StanceInfo {
+            daysLeft = Math.max(0, daysLeft);
+        }
+
+        /** 关系枚举（{@link Stance} 按 ordinal 编的）。 */
+        public Stance stanceEnum() {
+            Stance[] all = Stance.values();
+            return stance >= 0 && stance < all.length ? all[stance] : Stance.PEACE;
+        }
+    }
+
     private final long day;
     private final int speed;
     private final int size;
     private final long nextTickInMillis;
+    private final int phase;
     private final int selectedKind;
     private final int selectedId;
     private final boolean hud;
@@ -154,6 +208,7 @@ public final class SimSnapshot {
     private final List<CityInfo> cities;
     private final List<ArmyInfo> armies;
     private final List<EventInfo> events;
+    private final List<StanceInfo> stances;
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -183,6 +238,18 @@ public final class SimSnapshot {
                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
                        List<EventInfo> events) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log,
+                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of());
+    }
+
+    /** v6 完整构造：多一个对局阶段和非和平关系。 */
+    public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                       int selectedKind, int selectedId,
+                       boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                       boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                       List<EventInfo> events, int phase, List<StanceInfo> stances) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -202,6 +269,8 @@ public final class SimSnapshot {
         this.cities = List.copyOf(cities);
         this.armies = List.copyOf(armies);
         this.events = List.copyOf(events);
+        this.phase = Math.max(0, Math.min(3, phase));
+        this.stances = List.copyOf(stances);
     }
 
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
@@ -233,7 +302,7 @@ public final class SimSnapshot {
         for (City c : view.cities()) {
             cts.add(new CityInfo(c.id, c.polityId, c.name, c.x, c.z,
                     c.population, c.food, c.troops, c.happiness, c.tech,
-                    c.tier, c.walls, c.territoryRadius()));
+                    c.tier, c.walls, c.territoryRadius(), CityPolicy.orDefault(c.policy).id()));
         }
         List<ArmyInfo> arms = new ArrayList<>();
         for (Army a : view.armies()) {
@@ -243,6 +312,39 @@ public final class SimSnapshot {
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
                 territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+    }
+
+    /** v6：再带对局阶段和非和平关系（AI 参谋上下文用）。 */
+    public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
+                                   boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                                   boolean armiesOn, boolean territoryBeam, boolean panel, boolean log,
+                                   GamePhase phase) {
+        SimSnapshot base = from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
+                armiesOn, territoryBeam, panel, log);
+        int ordinal = phase == null ? PHASE_IDLE : Math.max(PHASE_IDLE, Math.min(PHASE_ENDED, phase.ordinal()));
+        return new SimSnapshot(base.day(), base.speed(), base.size(), base.nextTickInMillis(),
+                base.selectedKind(), base.selectedId(), base.hud(), base.labels(), base.territory(),
+                base.territoryOutline(), base.armiesOn(), base.territoryBeam(), base.panel(), base.log(),
+                base.marchSpeed(), base.polities(), base.cities(), base.armies(), base.events(),
+                ordinal, stancesOf(view));
+    }
+
+    /** 所有 {@code a < b} 且不是和平的对子。 */
+    private static List<StanceInfo> stancesOf(SimView view) {
+        List<Polity> all = new ArrayList<>(view.polities());
+        List<StanceInfo> out = new ArrayList<>();
+        for (int i = 0; i < all.size(); i++) {
+            for (int j = i + 1; j < all.size(); j++) {
+                Polity a = all.get(i);
+                Polity b = all.get(j);
+                Stance stance = view.stance(a.id, b.id);
+                if (stance == Stance.PEACE) {
+                    continue;
+                }
+                out.add(new StanceInfo(a.id, b.id, stance.ordinal(), view.truceDaysLeft(a.id, b.id)));
+            }
+        }
+        return out;
     }
 
     /**
@@ -274,6 +376,12 @@ public final class SimSnapshot {
     public long day() { return day; }
 
     public int speed() { return speed; }
+
+    /** 对局阶段（{@link #PHASE_IDLE} / PLACING / RUNNING / ENDED）。 */
+    public int phase() { return phase; }
+
+    /** 非和平的两国关系（{@code a < b}）。 */
+    public List<StanceInfo> stances() { return stances; }
 
     public int size() { return size; }
 
@@ -366,6 +474,7 @@ public final class SimSnapshot {
         h = mix(h, day);
         h = mix(h, speed);
         h = mix(h, size);
+        h = mix(h, phase);
         h = mix(h, selectedKind);
         h = mix(h, selectedId);
         h = mix(h, (hud ? 1 : 0) | (labels ? 2 : 0) | (this.territory ? 4 : 0) | (armiesOn ? 8 : 0)
@@ -391,6 +500,7 @@ public final class SimSnapshot {
             h = mix(h, c.z());
             h = mix(h, c.population());
             h = mix(h, c.tier());
+            h = mix(h, c.policy().hashCode());
         }
         h = mix(h, armies.size());
         for (ArmyInfo a : armies) {
@@ -403,6 +513,13 @@ public final class SimSnapshot {
             h = mix(h, a.targetCityId());
         }
         // item 97：事件变了也要重发（只比「最新一条的序号 + 种类」，够用且便宜）
+        h = mix(h, stances.size());
+        for (StanceInfo stance : stances) {
+            h = mix(h, stance.polityA());
+            h = mix(h, stance.polityB());
+            h = mix(h, stance.stance());
+            h = mix(h, stance.daysLeft());
+        }
         h = mix(h, events.size());
         if (!events.isEmpty()) {
             EventInfo last = events.get(events.size() - 1);
@@ -453,7 +570,8 @@ public final class SimSnapshot {
             writeVarInt(out, selectedId);
             writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
                     | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
-                    | (panel ? 64 : 0) | (log ? 128 : 0));
+                    | (panel ? 64 : 0) | (log ? 128 : 0)
+                    | (phase << 8));
             writeVarInt(out, marchSpeed);
 
             writeVarInt(out, polities.size());
@@ -490,6 +608,7 @@ public final class SimSnapshot {
                 writeVarInt(out, c.tier());
                 writeVarInt(out, c.walls());
                 writeVarInt(out, c.territoryRadius());
+                writeString(out, c.policy());
             }
 
             writeVarInt(out, armies.size());
@@ -519,6 +638,15 @@ public final class SimSnapshot {
                 for (String param : e.params()) {
                     writeString(out, param);
                 }
+            }
+
+            // v6：非和平的两国关系
+            writeVarInt(out, stances.size());
+            for (StanceInfo s : stances) {
+                writeVarInt(out, s.polityA());
+                writeVarInt(out, s.polityB());
+                writeVarInt(out, s.stance());
+                writeVarInt(out, s.daysLeft());
             }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
@@ -555,6 +683,7 @@ public final class SimSnapshot {
             int selectedKind = readVarInt(in);
             int selectedId = readVarInt(in);
             int flags = readVarInt(in);
+            int phase = (flags >> 8) & 3;
             int marchSpeed = readVarInt(in);
 
             int polityCount = readVarInt(in);
@@ -603,8 +732,9 @@ public final class SimSnapshot {
                 int tier = readVarInt(in);
                 int walls = readVarInt(in);
                 int radius = readVarInt(in);
+                String policy = readString(in);
                 cities.add(new CityInfo(id, polityId, name, x, z, population, food, troops,
-                        happiness, tech, tier, walls, radius));
+                        happiness, tech, tier, walls, radius, policy));
             }
 
             int armyCount = readVarInt(in);
@@ -650,10 +780,19 @@ public final class SimSnapshot {
                         x == -1 ? SimEvent.NO_POS : x, z == -1 ? SimEvent.NO_POS : z, key, params));
             }
 
+            int stanceCount = readVarInt(in);
+            if (stanceCount < 0 || stanceCount > MAX_POLITIES) {
+                throw new IllegalArgumentException("worldbox 快照关系数越界: " + stanceCount);
+            }
+            List<StanceInfo> stances = new ArrayList<>(stanceCount);
+            for (int i = 0; i < stanceCount; i++) {
+                stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events);
+                    marchSpeed, polities, cities, armies, events, phase, stances);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

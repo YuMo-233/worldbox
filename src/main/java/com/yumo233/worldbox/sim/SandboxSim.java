@@ -417,6 +417,39 @@ public final class SandboxSim implements SimView, SimControl {
         return army.id;
     }
 
+    /**
+     * 给一支已经在外的军队换目标（AI 参谋的「调兵」用）。
+     *
+     * <p>跟 {@link #orderAttack(int, int)} 的区别：这里不新拉队伍、不动城里驻军，只改方向，
+     * 所以城里有没有兵、有没有军队在外都不影响。{@code targetCityId == 0} 表示原地驻守
+     * （清掉目标，下一 tick 起不再走路）。</p>
+     *
+     * @throws IllegalArgumentException 军队不存在 / 目标城不存在 / 目标是自己的城 / 还在停战期
+     */
+    public void orderArmy(int armyId, int targetCityId) {
+        Army army = army(armyId);
+        if (army == null) {
+            throw new IllegalArgumentException("军队 #" + armyId + " 不存在");
+        }
+        if (targetCityId == 0) {
+            army.targetCityId = 0;
+            army.marching = false;
+            return;
+        }
+        City target = requireCity(targetCityId);
+        if (target.polityId == army.polityId) {
+            throw new IllegalArgumentException("同国不相攻：军队 #" + armyId + " 属于国 " + army.polityId
+                    + "，城 #" + targetCityId + " 也是自己的");
+        }
+        if (isInTruce(army.polityId, target.polityId)) {
+            throw new IllegalArgumentException("王国 " + army.polityId + " 与 " + target.polityId
+                    + " 还在停战期（第 " + diplomacy.truceUntilDay(army.polityId, target.polityId)
+                    + " 天才结束），不能出兵");
+        }
+        army.targetCityId = targetCityId;
+        army.marching = true;
+    }
+
     @Override
     public void setSpeed(int speed) {
         if (speedPeriodMillis(speed) < 0L) {
@@ -1904,6 +1937,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 停战还有几天到期（0 = 没停战）。 */
+    @Override
     public int truceDaysLeft(int polityA, int polityB) {
         long until = diplomacy.truceUntilDay(polityA, polityB);
         return until <= 0L ? 0 : (int) Math.max(0L, until - day);
