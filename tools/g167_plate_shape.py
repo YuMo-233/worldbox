@@ -171,6 +171,11 @@ def main() -> int:
     parser.add_argument("on")
     parser.add_argument("--off", required=True)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--expect",
+        help="期望的形状数量，如 CAPSULE:1,RECTANGLE:2；给了就按它判，"
+        "否则默认要求恰好 1 块胶囊 + 至少 1 块矩形（旧机位的老规矩）",
+    )
     args = parser.parse_args()
 
     report = describe(args.on, args.off)
@@ -194,6 +199,19 @@ def main() -> int:
     if not plates:
         return 3
     ok = all(p["shape"] != "AMBIGUOUS" and p["text_pixels"] > 0 for p in plates)
+    if args.expect:
+        want = {}
+        for item in args.expect.split(","):
+            name, _, count = item.partition(":")
+            want[name.strip()] = int(count)
+        got = {}
+        for plate in plates:
+            got[plate["shape"]] = got.get(plate["shape"], 0) + 1
+        if ok and got == want:
+            print(f"结论：PASS，形状计数 {got} 与期望一致")
+            return 0
+        print(f"结论：FAIL，形状计数 {got}，期望 {want}")
+        return 4
     shapes = sorted(p["shape"] for p in plates)
     capsules = shapes.count("CAPSULE")
     if ok and capsules == 1 and "RECTANGLE" in shapes:
