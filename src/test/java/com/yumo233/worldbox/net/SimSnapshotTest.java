@@ -135,4 +135,94 @@ class SimSnapshotTest {
                 List.of(), List.of(), List.of());
         assertTrue(a.signature() != b.signature(), "天数变了签名必须变");
     }
+
+    // ------------------------------------------------------------------ A2：居民活跃集（G210-5）
+
+    private static SimSnapshot withResidents(List<SimSnapshot.ResidentInfo> residents) {
+        List<SimSnapshot.PolityInfo> polities = List.of(
+                new SimSnapshot.PolityInfo(7, "玩家部落", 0xFF4FA3FF, 3, 3, 480));
+        List<SimSnapshot.CityInfo> cities = List.of(
+                new SimSnapshot.CityInfo(3, 7, "首府", 500, 510, 120, 567, 30, 72, 4, 2, 1, 60),
+                new SimSnapshot.CityInfo(4, 7, "边境哨所", 800, 200, 60, 120, 12, 55, 1, 1, 0, 40),
+                new SimSnapshot.CityInfo(5, 7, "牧场", 640, 380, 40, 200, 5, 60, 1, 1, 0, 40));
+        return new SimSnapshot(42L, 2, 1024, 1234L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, false,
+                true, true, true, true, 100,
+                polities, cities, List.of(), List.of(), residents);
+    }
+
+    @Test
+    void roundTripResidents() {
+        List<SimSnapshot.ResidentInfo> residents = List.of(
+                new SimSnapshot.ResidentInfo(1, 3, (byte) 0, 501.25f, 509.5f),
+                new SimSnapshot.ResidentInfo(2, 3, (byte) 1, 505.75f, 512.125f),
+                new SimSnapshot.ResidentInfo(3, 4, (byte) 0, 798.5f, 201.0f),
+                new SimSnapshot.ResidentInfo(4, 4, (byte) 1, 801.5f, 199.0f),
+                new SimSnapshot.ResidentInfo(5, 5, (byte) 0, 640.0f, 380.0f),
+                new SimSnapshot.ResidentInfo(6, 5, (byte) 0, 641.0f, 381.0f));
+        SimSnapshot snapshot = withResidents(residents);
+        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
+
+        assertEquals(residents, decoded.residents(), "人数 / id / cityId / duty / 坐标必须逐条一致");
+        assertEquals(6, decoded.residents().size());
+        assertFalse(decoded.residents().get(0).soldier(), "duty=0 是平民");
+        assertTrue(decoded.residents().get(1).soldier(), "duty=1 是士兵");
+        assertEquals(3, decoded.residents().get(0).cityId());
+    }
+
+    @Test
+    void clipsResidentsToHardLimit() {
+        List<SimSnapshot.ResidentInfo> many = new ArrayList<>();
+        // 故意倒序塞，验证截断按 id 升序挑前 256 个
+        for (int i = 400; i >= 1; i--) {
+            many.add(new SimSnapshot.ResidentInfo(i, 3, (byte) (i % 2), 500.0f + i * 0.25f, 510.0f));
+        }
+        SimSnapshot snapshot = withResidents(many);
+        assertEquals(SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT, snapshot.residents().size());
+        assertEquals(1, snapshot.residents().get(0).id(), "截断后必须从最小的 id 开始");
+        assertEquals(256, snapshot.residents().get(255).id());
+
+        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
+        assertEquals(SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT, decoded.residents().size());
+        assertEquals(snapshot.residents(), decoded.residents());
+    }
+
+    @Test
+    void decodeTruncatesOversizedResidentBlock() {
+        List<SimSnapshot.ResidentInfo> full = new ArrayList<>();
+        for (int i = 1; i <= SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT; i++) {
+            full.add(new SimSnapshot.ResidentInfo(i, 3, (byte) 0, 500.0f, 510.0f));
+        }
+        List<SimSnapshot.ResidentInfo> fewer = new ArrayList<>(
+                full.subList(0, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT - 1));
+
+        byte[] empty = withResidents(List.of()).encode();
+        byte[] payload256 = withResidents(full).encode();
+        byte[] payload255 = withResidents(fewer).encode();
+        int countOffset = empty.length - 1;
+        // 编码是确定性的：255 / 256 两版只有最后一条记录不同、count varint 都是 2 字节，
+        // 所以第 256 条记录 = 256 版尾巴那一截。
+        byte[] record = java.util.Arrays.copyOfRange(payload256, payload255.length, payload256.length);
+
+        // 造一个「声明 300 人、实际跟了 300 条记录」的流：解码必须只取前 256 条，且不报错
+        byte[] stream = new byte[payload255.length + 45 * record.length];
+        System.arraycopy(payload256, 0, stream, 0, payload255.length);
+        stream[countOffset] = (byte) 0xAC; // 300
+        stream[countOffset + 1] = 0x02;
+        int cursor = payload255.length;
+        for (int i = 0; i < 45; i++) {
+            System.arraycopy(record, 0, stream, cursor, record.length);
+            cursor += record.length;
+        }
+
+        SimSnapshot decoded = SimSnapshot.decode(stream);
+        assertEquals(SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT, decoded.residents().size(),
+                "解码对人数做同样的硬上限，超了直接截断不报错");
+    }
+
+    @Test
+    void emptyResidentsRoundTrip() {
+        SimSnapshot decoded = SimSnapshot.decode(withResidents(List.of()).encode());
+        assertTrue(decoded.residents().isEmpty(), "没有玩家在沙盘里时活跃集为空，不该退回全图全量");
+    }
 }

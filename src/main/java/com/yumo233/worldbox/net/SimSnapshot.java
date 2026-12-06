@@ -40,9 +40,10 @@ public final class SimSnapshot {
      * 编码版本，改字段时 +1。
      * v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；
      * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
-     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）。
+     * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）；
+     * v6：末尾加居民活跃集（{@link ResidentInfo}，A2「把人画出来」）。
      */
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -56,6 +57,12 @@ public final class SimSnapshot {
     public static final int MAX_EVENTS_IN_SNAPSHOT = 60;
     /** 单条事件最多带几个文案参数。 */
     public static final int MAX_PARAMS_PER_EVENT = 8;
+
+    /**
+     * 一份快照里最多带多少个居民（v6）。只放<b>活跃集</b>（沙盘里玩家周围
+     * {@code ACTIVE_RADIUS} 格的并集），再多客户端也没必要画：三档渲染的判定距离摆在那。
+     */
+    public static final int MAX_RESIDENTS_IN_SNAPSHOT = 256;
 
     /** 选中的是什么：没有 / 城 / 军队。 */
     public static final int SELECT_NONE = 0;
@@ -115,6 +122,21 @@ public final class SimSnapshot {
                            int strength, int targetCityId, boolean marching) {}
 
     /**
+     * 一个居民在界面上的样子（v6）。
+     *
+     * <p>{@link #duty()} 是 {@code ResidentDuty} 的序号（A2 只会有 CITIZEN / SOLDIER），
+     * {@link #x()} / {@link #z()} 是人在世界里的位置（格，浮点）。A2 不传名字：名牌是下一步的事，
+     * 256 个人名每条都要占字节，包里不划算。</p>
+     */
+    public record ResidentInfo(int id, int cityId, byte duty, float x, float z) {
+
+        /** 是不是兵（{@code ResidentDuty.SOLDIER.ordinal() == 1}）。 */
+        public boolean soldier() {
+            return duty == 1;
+        }
+    }
+
+    /**
      * 一条事件在界面上的样子（item 97）。
      *
      * <p>{@link #seq()} 是从开局数下来的绝对序号（1 起）：客户端拿它判断「哪几条是新来的」
@@ -154,6 +176,7 @@ public final class SimSnapshot {
     private final List<CityInfo> cities;
     private final List<ArmyInfo> armies;
     private final List<EventInfo> events;
+    private final List<ResidentInfo> residents;
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -176,13 +199,25 @@ public final class SimSnapshot {
                 SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
-    /** v4 完整构造。 */
+    /** v4 完整构造（没有居民）。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
                        List<EventInfo> events) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, List.of());
+    }
+
+    /** v6 完整构造：末尾多一个居民活跃集。 */
+    public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                       int selectedKind, int selectedId,
+                       boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                       boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                       List<EventInfo> events, List<ResidentInfo> residents) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -202,6 +237,25 @@ public final class SimSnapshot {
         this.cities = List.copyOf(cities);
         this.armies = List.copyOf(armies);
         this.events = List.copyOf(events);
+        this.residents = clipResidents(residents);
+    }
+
+    /**
+     * 只留 id 升序的前 {@link #MAX_RESIDENTS_IN_SNAPSHOT} 个。
+     *
+     * <p>上限在<b>构造</b>这里做，编码 / 测试 / 手搓快照都走同一道闸，不会出现「encode 前没截、
+     * decode 时再截」两套口径。</p>
+     */
+    private static List<ResidentInfo> clipResidents(List<ResidentInfo> residents) {
+        if (residents == null || residents.isEmpty()) {
+            return List.of();
+        }
+        if (residents.size() <= MAX_RESIDENTS_IN_SNAPSHOT) {
+            return List.copyOf(residents);
+        }
+        List<ResidentInfo> sorted = new ArrayList<>(residents);
+        sorted.sort(java.util.Comparator.comparingInt(ResidentInfo::id));
+        return List.copyOf(sorted.subList(0, MAX_RESIDENTS_IN_SNAPSHOT));
     }
 
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
@@ -223,6 +277,20 @@ public final class SimSnapshot {
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn, boolean territoryBeam, boolean panel, boolean log) {
+        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
+                armiesOn, territoryBeam, panel, log, List.of());
+    }
+
+    /**
+     * v6：再带上居民活跃集。
+     *
+     * <p>{@code residents} 由服务端按玩家位置筛好再传进来（{@code SandboxSim#activeResidents}）；
+     * 这里只负责按 id 升序截到 {@link #MAX_RESIDENTS_IN_SNAPSHOT}。</p>
+     */
+    public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
+                                   boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                                   boolean armiesOn, boolean territoryBeam, boolean panel, boolean log,
+                                   List<ResidentInfo> residents) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
@@ -242,7 +310,8 @@ public final class SimSnapshot {
         }
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
+                residents);
     }
 
     /**
@@ -320,6 +389,9 @@ public final class SimSnapshot {
 
     /** 最近事件，按时间正序（最早的在前）。 */
     public List<EventInfo> events() { return events; }
+
+    /** 活跃居民（v6），id 升序、最多 {@link #MAX_RESIDENTS_IN_SNAPSHOT} 个。 */
+    public List<ResidentInfo> residents() { return residents; }
 
     /** 按 id 找城，没有返回 null。 */
     public CityInfo city(int id) {
@@ -409,6 +481,13 @@ public final class SimSnapshot {
             h = mix(h, last.seq());
             h = mix(h, last.kind());
             h = mix(h, last.messageKey().hashCode());
+        }
+        // v6：居民挪了 / 兵民换岗 / 有人出生死亡都要重发（位置只跟 id 有关，比 id+duty 就够）
+        h = mix(h, residents.size());
+        for (ResidentInfo r : residents) {
+            h = mix(h, r.id());
+            h = mix(h, r.cityId());
+            h = mix(h, r.duty());
         }
         return h;
     }
@@ -519,6 +598,16 @@ public final class SimSnapshot {
                 for (String param : e.params()) {
                     writeString(out, param);
                 }
+            }
+
+            // v6：居民活跃集（放最后，老客户端/老服务端交界时也不影响前面的块）
+            writeVarInt(out, residents.size());
+            for (ResidentInfo r : residents) {
+                writeVarInt(out, r.id());
+                writeVarInt(out, r.cityId());
+                out.writeByte(r.duty());
+                out.writeFloat(r.x());
+                out.writeFloat(r.z());
             }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
@@ -650,10 +739,27 @@ public final class SimSnapshot {
                         x == -1 ? SimEvent.NO_POS : x, z == -1 ? SimEvent.NO_POS : z, key, params));
             }
 
+            // v6：居民活跃集。人数超过硬上限时只读前 MAX 个（它在块末尾，剩下的不再消费），
+            // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
+            int residentCount = readVarInt(in);
+            if (residentCount < 0) {
+                throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
+            }
+            int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
+            List<ResidentInfo> residents = new ArrayList<>(residentKeep);
+            for (int i = 0; i < residentKeep; i++) {
+                int id = readVarInt(in);
+                int cityId = readVarInt(in);
+                byte duty = in.readByte();
+                float rx = in.readFloat();
+                float rz = in.readFloat();
+                residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events);
+                    marchSpeed, polities, cities, armies, events, residents);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

@@ -3293,3 +3293,35 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 两个哈希相同
   CWD: 各仓
   实测（2026-12-06）：worldbox 两行 `64418fc4c1218fcbabcdd4c3ee6f9ca54e730521`；yumoai 两行 `aa191725d0309ce07b26c4bc7ca602c131d28084`；scaffold 两行 `a7b2d57e0b84ec7187a1954009b9f16d092cb4ab`。只推 `docs-tidy`，没合主干。记录时是本条门禁所在提交之前一次提交；门禁条文提交后哈希自然前进一条，命令重跑仍是两行相同。
+
+## 居民实体化 A2（Item 110）· G210-1 ~ G210-8
+
+- [x] G210-1: 构建通过
+  CHECK: `./gradlew build --console=plain`
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: worldbox 检出根
+  实测（2026-12-07）：`BUILD SUCCESSFUL in 14s`（`7 actionable tasks: 3 executed, 4 up-to-date`）。
+
+- [x] G210-2: 单测全绿（含 A2 新增）
+  CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`，再汇总 `build/test-results/test/*.xml` 的 tests/failures/errors
+  EXPECT: `BUILD SUCCESSFUL`；tests = 基线 325 + A2 新增 11 = 336，failures=0、errors=0、skipped=0
+  CWD: worldbox 检出根
+  实测（2026-12-07）：`BUILD SUCCESSFUL in 18s`；汇总 `tests=336 skipped=0 failures=0 errors=0 files=44`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 325 由 `git show HEAD:src/test/.../SimSnapshotTest.java | grep -c @Test` 与 HEAD 全量跑核对。
+
+- [x] G210-3: GameTest 1024 档全过
+  CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain`
+  EXPECT: `All 81 required tests passed :)`，`BUILD SUCCESSFUL`
+  CWD: worldbox 检出根（跑前已取 mcgate headless 槽）
+  实测（2026-12-07）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`。
+
+- [x] G210-4: GameTest 512 档全过，跑完配置还原 1024
+  CHECK: `./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`，跑完 `grep -n "size" run/config/worldbox-common.toml`
+  EXPECT: `All 81 required tests passed :)`；配置里 `size = 1024`
+  CWD: worldbox 检出根
+  实测（2026-12-07）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；`run/config/worldbox-common.toml:19:	size = 1024`（本轮 `-Dsandbox.size` 不落盘，配置本来就停在 1024，无需手工还原）。
+
+- [x] G210-5: 快照 v6 往返 + 活跃集上限
+  CHECK: `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest" --console=plain`
+  EXPECT: `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿
+  CWD: worldbox 检出根
+  实测（2026-12-07）：四条均绿（随 G210-2 的 336 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。
