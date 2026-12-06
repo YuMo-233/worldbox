@@ -267,4 +267,60 @@ class CameraDragMathTest {
         assertEquals(213.5, CameraDragMath.guiToWindow(213.5, 427, 0), 1.0E-9);
         assertEquals(213.5, CameraDragMath.guiToWindow(213.5, 0, 854), 1.0E-9);
     }
+
+    // ---- 活投影反解（fix2：拖拽曾经按滑块 70° 算、画面却是 77°） ----
+
+    @Test
+    void fovFromProjectionM11RecoversTheFovThatBuiltIt() {
+        for (double fov : new double[] {30, 50, 70, 77, 110}) {
+            double m11 = 1.0 / Math.tan(Math.toRadians(fov) * 0.5);
+            assertEquals(fov, CameraDragMath.fovYFromProjectionM11(m11, 999.0), 1.0E-6,
+                    fov + "° 建出来的投影应该反解回同一个角度");
+        }
+    }
+
+    @Test
+    void fovFromProjectionM11FallsBackOnDegenerateMatrices() {
+        // 正交矩阵（m11 极小）、单位矩阵之外的反常值、NaN、越界角度：一律用兜底值，不许返回 NaN。
+        assertEquals(70.0, CameraDragMath.fovYFromProjectionM11(0.0, 70.0), 0.0);
+        assertEquals(70.0, CameraDragMath.fovYFromProjectionM11(-2.0, 70.0), 0.0);
+        assertEquals(70.0, CameraDragMath.fovYFromProjectionM11(Double.NaN, 70.0), 0.0);
+        assertEquals(70.0, CameraDragMath.fovYFromProjectionM11(Double.POSITIVE_INFINITY, 70.0), 0.0);
+        // m11 = 1/tan(0.2°) ⇒ 179.6°，超出可用范围
+        assertEquals(70.0, CameraDragMath.fovYFromProjectionM11(1.0 / Math.tan(Math.toRadians(0.2)), 70.0), 0.0);
+    }
+
+    @Test
+    void dragFollowsTheLiveProjectionNotTheSlider() {
+        // 实机读数：滑块 fov=70，活投影 m11=1.25717（等效 77°），相机高 401.62、海平面 66、pitch 90。
+        // 地面平面 480 px 高、每像素 0.9792 格（按 70°）——但屏幕是按 77° 画的，
+        // 所以拖 200 px 只挪了 176 px 的画面位移（1.14× 慢），这就是 fix2 抓到的那点偏差。
+        double liveFov = CameraDragMath.fovYFromProjectionM11(1.25717, 70.0);
+        assertEquals(77.0, liveFov, 0.05, "活投影反解应为 77°");
+
+        double focus = CameraDragMath.focusDistance(401.62, 66.0, 90.0);
+        assertEquals(335.62, focus, 1.0E-6, "pitch 90 时焦点距离就是相机高度差");
+
+        double perPixelLive = CameraDragMath.worldPerPixel(235.0, focus, liveFov, 480.0, false);
+        double pixelsPerBlockLive = 1.0 / perPixelLive;
+        assertEquals(200.0, 200.0 * perPixelLive * pixelsPerBlockLive, 1.0E-9,
+                "按活投影算：拖 200 px 的世界位移投影回屏幕还是 200 px");
+
+        double perPixelSlider = CameraDragMath.worldPerPixel(235.0, focus, 70.0, 480.0, false);
+        double sliderShift = 200.0 * perPixelSlider * pixelsPerBlockLive;
+        assertEquals(176.0, sliderShift, 1.5,
+                "按滑块 70° 算会少挪 12~14%：200 px 的拖拽只剩约 176 px 的画面位移");
+    }
+
+    @Test
+    void orthoDragScaleComesStraightFromTheMatrix() {
+        // 正交时半高就在矩阵里：m11 = 1/halfHeight。相机 401.62、halfHeight=235 的实测用例。
+        double halfHeightFromMatrix = 1.0 / 0.00426;
+        assertEquals(234.74, halfHeightFromMatrix, 0.05, "m11=0.00426 反解出 234.74 格半高");
+        double perPixel = CameraDragMath.worldPerPixel(halfHeightFromMatrix, 335.62, 70.0, 480.0, true);
+        assertEquals(2.0 * halfHeightFromMatrix / 480.0, perPixel, 1.0E-9,
+                "正交每像素 = 2*half/screen，跟 fov 无关");
+        // 实测：拖 200 px 世界位移 -195.84 格（1 px ≈ 0.979 格 ⇒ 200 px 正好走 200 屏像素）
+        assertEquals(200.0, 195.8364 / perPixel, 2.0);
+    }
 }

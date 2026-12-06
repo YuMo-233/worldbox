@@ -311,13 +311,21 @@ public final class SandboxInputHandler {
     public static ScreenProjector.Camera camera(Minecraft minecraft) {
         Camera camera = minecraft.gameRenderer.getMainCamera();
         Vec3 position = camera.getPosition();
-        double fovYDegrees = minecraft.options.fov().get();
+        // 视角跟「真正在用的投影」走：滑块值和活投影能差 10% 以上（实测 70° vs 77°），
+        // 按滑块算会让点击/拖拽的落点偏离光标。
+        double liveM11 = SandboxCameraController.worldProjectionM11;
+        if (!Double.isFinite(liveM11) || liveM11 <= 1.0e-6 || liveM11 > 8.0) {
+            liveM11 = Double.NaN;
+        }
+        double fovYDegrees = CameraDragMath.fovYFromProjectionM11(liveM11, minecraft.options.fov().get());
         // 正交段（且没被排障开关关掉）才填半高；渐变中用透视近似，300ms 内点选误差可接受
         double orthoHalfHeight = -1.0;
         if (!ProjectionMorph.isOrthoDisabled()
                 && ViewState.get().orthoWeight() >= 1.0f) {
-            orthoHalfHeight = ProjectionMorph.viewHalfHeight(
-                    position.y, com.yumo233.worldbox.sandbox.SandboxParams.get().seaLevel(), fovYDegrees);
+            orthoHalfHeight = (liveM11 > 1.0e-6 && liveM11 < 0.2)
+                    ? 1.0 / liveM11
+                    : ProjectionMorph.viewHalfHeight(
+                            position.y, com.yumo233.worldbox.sandbox.SandboxParams.get().seaLevel(), fovYDegrees);
         }
         return new ScreenProjector.Camera(
                 position.x, position.y, position.z,

@@ -264,6 +264,15 @@ public final class SandboxCameraController {
 
     // ------------------------------------------------------------------ 平移
 
+    /**
+     * 上一帧**世界渲染**用的投影矩阵 {@code m11}（{@code ViewStateClient} 在 AFTER_SKY 抓的）。
+     *
+     * <p>为什么不直接读 {@code RenderSystem.getProjectionMatrix()}：输入事件到达时那一格
+     * 可能已经换成 GUI 的二维正交投影（m11 ≈ 2/屏高），反解出来是 179° 这种垃圾值。
+     * AFTER_SKY 那一刻单独抓一份，才是画面真正在用的数。</p>
+     */
+    public static volatile double worldProjectionM11 = Double.NaN;
+
     /** 左键 / 右键拖：相机在地面平面上跟手走，只动 XZ，朝向一律不碰。 */
     public static void panPixels(double dxPixels, double dyPixels) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -275,12 +284,26 @@ public final class SandboxCameraController {
             return;
         }
         int seaLevel = SandboxParams.get().seaLevel();
-        double fovY = minecraft.options.fov().get();
         Camera mainCamera = minecraft.gameRenderer.getMainCamera();
         double cameraY = mainCamera.getPosition().y;
         boolean ortho = !ProjectionMorph.isOrthoDisabled()
                 && ViewState.get().orthoWeight() >= 1.0F;
-        float halfHeight = ProjectionMorph.viewHalfHeight(cameraY, seaLevel, fovY);
+        // 换算必须跟着「真正在用的投影」走，不能跟滑块：原版会把选项值再改一刀
+        // （实测滑块 70° 时活投影 m11 反解出 77°）。正交时 m11 = 1/halfHeight，直接读出来。
+        double liveM11 = worldProjectionM11;
+        if (!Double.isFinite(liveM11) || liveM11 <= 1.0e-6 || liveM11 > 8.0) {
+            // 还没抓到（进沙盘第一帧前）或值不像投影矩阵：退回滑块值，行为与改前一致
+            liveM11 = Double.NaN;
+        }
+        double fovY;
+        float halfHeight;
+        if (ortho && liveM11 > 1.0e-6 && liveM11 < 0.2) {
+            halfHeight = (float) (1.0 / liveM11);
+            fovY = minecraft.options.fov().get();
+        } else {
+            fovY = CameraDragMath.fovYFromProjectionM11(liveM11, minecraft.options.fov().get());
+            halfHeight = ProjectionMorph.viewHalfHeight(cameraY, seaLevel, fovY);
+        }
         double pitch = player.getXRot();
         double yaw = player.getYRot();
         double focus = CameraDragMath.focusDistance(cameraY, seaLevel, pitch);
@@ -288,7 +311,21 @@ public final class SandboxCameraController {
                 dxPixels, dyPixels, minecraft.getWindow().getGuiScale(),
                 halfHeight, pitch, yaw, focus,
                 minecraft.getWindow().getGuiScaledHeight(), fovY, ortho);
+        double beforeX = player.getX();
+        double beforeZ = player.getZ();
         player.setPos(player.getX() + delta.dx(), player.getY(), player.getZ() + delta.dz());
+        // 门禁 G64-75 要量「拖 N px → 画面挪 N px」，这一行把换算的全部输入与结果都摊开
+        double screenHeightPixels = minecraft.getWindow().getGuiScaledHeight()
+                * minecraft.getWindow().getGuiScale();
+        LOGGER.info("[worldbox] 平移 dx={} dy={} 相机Y={} ortho={} half={} pitch={} yaw={} focus={}"
+                        + " 每像素={} 世界位移={} 相机XZ=({},{})→({},{}) 屏高物理={}",
+                fmt(dxPixels), fmt(dyPixels), fmt(cameraY), ortho, fmt(halfHeight),
+                fmt(pitch), fmt(yaw), fmt(focus),
+                String.format(java.util.Locale.ROOT, "%.6f", CameraDragMath.worldPerPixel(
+                        halfHeight, focus, fovY, screenHeightPixels, ortho)),
+                String.format(java.util.Locale.ROOT, "(%.4f,%.4f)", delta.dx(), delta.dz()),
+                fmt(beforeX), fmt(beforeZ), fmt(player.getX()), fmt(player.getZ()),
+                fmt(screenHeightPixels));
     }
 
     /**

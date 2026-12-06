@@ -21,6 +21,13 @@ public final class ViewStateClient {
     private ViewStateClient() {
     }
 
+    /** 探针：这一帧的 {@code update()} 到底有没有被调到（门禁与排障都靠它，别删）。 */
+    public static volatile long updateCalls;
+    /** 探针：非沙盘分支（{@code forget()}）被调到的次数。 */
+    public static volatile long forgetCalls;
+    /** 探针：最后一次喂给状态机的相机 y。 */
+    public static volatile double lastCameraY = Double.NaN;
+
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_SKY) {
@@ -31,9 +38,16 @@ public final class ViewStateClient {
                 || !SandboxDimension.KEY.equals(minecraft.level.dimension())) {
             // 不在沙盘里：状态机复位，别在别的维度把地形藏了
             ViewState.get().forget();
+            forgetCalls++;
             return;
         }
         double cameraY = minecraft.gameRenderer.getMainCamera().getPosition().y;
+        // AFTER_SKY 这一刻 RenderSystem 里是**世界**投影（还没换成 GUI 的二维正交）：
+        // 拖拽平移与点选都拿这一份反解视角/半高，才跟画面完全同口径。
+        com.yumo233.worldbox.client.ui.SandboxCameraController.worldProjectionM11 =
+                com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix().m11();
+        lastCameraY = cameraY;
+        updateCalls++;
         ViewState.get().update(cameraY, System.nanoTime() / 1_000_000L);
     }
 }

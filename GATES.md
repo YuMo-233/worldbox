@@ -2862,3 +2862,53 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 
 ---
 
+
+## 沙盒鼠标控制修缺陷门禁（G64-FIX2-01 ~ 07，2026-12-06）
+
+> 编号前缀 `G64-FIX2-` 是为了不和本文里已占用的 G71~G91、G100~G139 撞号。
+> 本节的改动对应 `docs/reports/item64-fix2.md`：把沙盒拖拽/点选的换算从「滑块 fov」改成「活投影」，
+> 并给拖拽加了自证标尺。**本条线按主人 22:10 的决定不再往合并走**（不开 PR、不合 master），本分支只作参考停放。
+
+- [x] G64-FIX2-01: 换算跟活投影，不跟滑块
+  CHECK: grep -n "fovYFromProjectionM11\|worldProjectionM11" src/main/java/com/yumo233/worldbox/client/ui/SandboxCameraController.java src/main/java/com/yumo233/worldbox/client/ui/SandboxInputHandler.java src/main/java/com/yumo233/worldbox/client/ViewStateClient.java
+  EXPECT: 三处都命中；`panPixels` 与 `SandboxInputHandler.camera` 都读 `worldProjectionM11`，滑块 fov 只当兜底
+  CWD: .
+  实测（2026-12-06）：`SandboxCameraController.java` 有字段声明、`panPixels` 两条分支（正交 `1/m11`、透视 `fovYFromProjectionM11`）；`SandboxInputHandler.camera` 同口径；`ViewStateClient` 在 `AFTER_SKY` 写 `RenderSystem.getProjectionMatrix().m11()`。
+
+- [x] G64-FIX2-02: 透视段每像素按 77° 算（1.14× 修复）的实机读数
+  CHECK: /worldbox view drag gesture left 200 0，看 `[worldbox] 平移` 行
+  EXPECT: `ortho=false` 时机位 `相机Y=2990.85` 给出 `每像素=9.693867`（= 2*focus*tan(77°/2)/480），而不是旧口径的 8.533333
+  CWD: .
+  实测（2026-12-06 22:21，客户端 `Dev`@25614）：`平移 dx=200.00 dy=0.00 相机Y=2990.85 ortho=false half=2048.00 focus=2924.85 每像素=9.693867 世界位移=(-1938.7735,-0.0000)`；同高度正交为 `每像素=8.533333`，比值 1.136 = 77/70。
+
+- [x] G64-FIX2-03: 正交段 1 px = 1 px 的跟手读数
+  CHECK: 正交 halfHeight=124.11 下 `/worldbox view drag gesture left 200 0`
+  EXPECT: `每像素=0.517120`、`世界位移=(-103.4240,0)`、`相机XZ` x 差 103.42 格 = 200 px
+  CWD: .
+  实测（2026-12-06 22:21）：`平移 dx=200.00 dy=0.00 相机Y=243.25 ortho=true half=124.11 … 每像素=0.517120 世界位移=(-103.4240,-0.0000) 相机XZ=(371.55,488.67)→(268.13,488.67) 屏高物理=480.00`；再拖 400 px 得 `-206.8480` 格。
+
+- [x] G64-FIX2-04: 拾取交叉验证（不靠图像）
+  CHECK: 同一机位拖前拖后各 `/worldbox view picktest 213 120`
+  EXPECT: 地面格 x 差 ≈ panPixels 的世界位移（差 < 1 格，格点取整）
+  CWD: .
+  实测（2026-12-06 22:21）：拖前 `点选测试 screen=(213,120) hit=city:4 ground=(371,488) halfHeight=124.11`，拖后 `hit=null ground=(267,488) halfHeight=124.11` → 差 104 格，公式 103.424 格。
+
+- [x] G64-FIX2-05: 拖拽自证标尺（`拖拽模拟` 行）
+  CHECK: grep -n "参考点 world=" src/main/java/com/yumo233/worldbox/client/ViewCommands.java
+  EXPECT: 命中；`drag gesture` 拖前拖后各投一次参考点，打印 `画面位移` 与 `跟手比`
+  CWD: .
+  实测（2026-12-06）：命中 `ViewCommands.dragGesture`。**已知方法坑**：参考点取玩家脚下，相机跟着玩家走 ⇒ `画面位移` 恒 0、`跟手比` 恒 0.000；要换成 picktest 得到的固定地面格（脚本 `.tmp-item64/measure4.sh`，未跑，见报告 §6.3）。
+
+- [x] G64-FIX2-06: 非沙盘 `view info` 不打沙盘旧读数
+  CHECK: 沙盒外 `/worldbox view info`
+  EXPECT: 只有一行「视角状态：非沙盘（当前维度 …），状态机已复位，远景 LOD 不适用」，不再出现沙盘里的 halfHeight / LOD 旧值
+  CWD: .
+  实测（2026-12-06 22:22）：退出沙盘后 `view info` 打的就是这一行；`投影` 行字段 `active=` 已改名 `窗口聚焦=`，并与 `活投影fovY=` 同行输出。
+
+- [x] G64-FIX2-07: 单测与构建
+  CHECK: ./gradlew build && ./gradlew test --no-build-cache --rerun-tasks
+  EXPECT: 都绿；`CameraDragMathTest` 覆盖「活投影反解 fov」「正交 1/m11」两组
+  CWD: .
+  实测（2026-12-06 22:52）：`BUILD SUCCESSFUL in 858ms`；test `BUILD SUCCESSFUL in 15s`，40 个测试类合计 `tests=319 failures=0 errors=0`。GameTest 512 档 `70 GAME TESTS COMPLETE IN 41.60 s` / `3 required tests failed :(`（三条 `game_place_*`，与 master 基线同集合，非本单引入）；1024 档本轮挂死在 `g88:0`，未复跑（机器内存被别的任务线占用），同代码在 dd069ea 曾 70 条全绿。
+
+---

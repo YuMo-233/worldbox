@@ -30,6 +30,9 @@ public final class FarDebugStats {
     public static volatile long viewDwellTargetMillis;
     /** 相机高度（格）。 */
     public static volatile float cameraY;
+
+    /** 临时探针：drawMeshes 调用计数。 */
+    public static volatile long drawCalls;
     /** 实际使用的远裁剪面（格）。 */
     public static volatile float farPlane;
     /** 细层窗口：起点 x/z 与边长。 */
@@ -54,6 +57,10 @@ public final class FarDebugStats {
     public static volatile float fogStartDuringDraw = -1.0f;
     /** 画远景期间雾终点。 */
     public static volatile float fogEndDuringDraw = -1.0f;
+    /** 排障：远景实际用的投影 m11（事件给的 base / 换过的 wide）与宽高比。 */
+    public static volatile float projectionBaseM11;
+    public static volatile float projectionWideM11;
+    public static volatile float projectionAspect;
     /** 是否有网格画在屏幕上。 */
     public static volatile boolean hasMesh;
     /**

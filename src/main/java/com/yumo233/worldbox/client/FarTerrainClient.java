@@ -336,6 +336,7 @@ public final class FarTerrainClient {
         return ProjectionMode.BLEND;
     }
 
+
     private static Matrix4f currentProjection(Minecraft minecraft) {
         return RenderSystem.getProjectionMatrix();
     }
@@ -391,7 +392,12 @@ public final class FarTerrainClient {
         }
         Minecraft minecraft = Minecraft.getInstance();
         float aspect = (float) minecraft.getWindow().getWidth() / Math.max(1.0f, minecraft.getWindow().getHeight());
-        return farProjection(base, map.size(), aspect);
+        Matrix4f wide = farProjection(base, map.size(), aspect);
+        // 三个投影读数留给 /worldbox view info 打印（活投影 fov 的口径见 SandboxCameraController.worldProjectionM11）
+        FarDebugStats.projectionBaseM11 = base.m11();
+        FarDebugStats.projectionWideM11 = wide.m11();
+        FarDebugStats.projectionAspect = aspect;
+        return wide;
     }
 
     /** 画远景（老路径：直接画进主帧缓冲）。画之前换投影 + 关雾，画完恢复。 */
@@ -432,6 +438,7 @@ public final class FarTerrainClient {
         }
         Matrix4f wide = wideProjection(projection);
         FarDebugStats.farPlane = farPlane(map.size());
+        FarDebugStats.drawCalls++;
 
         float oldFogStart = RenderSystem.getShaderFogStart();
         float oldFogEnd = RenderSystem.getShaderFogEnd();

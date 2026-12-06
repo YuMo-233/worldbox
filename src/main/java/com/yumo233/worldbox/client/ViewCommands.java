@@ -3,6 +3,8 @@ package com.yumo233.worldbox.client;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.ui.CameraDragMath;
+import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -100,6 +102,14 @@ public final class ViewCommands {
                                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
                                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
                 .then(Commands.literal("candidates").executes(context -> candidates(context.getSource())));
+        view = view.then(Commands.literal("project")
+                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("z", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .executes(context -> project(context.getSource(),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "z")))))));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -140,6 +150,16 @@ public final class ViewCommands {
 
     private static int info(CommandSourceStack source) {
         Minecraft minecraft = Minecraft.getInstance();
+        // 非沙盘时状态机已经 forget、远景 LOD 也不再更新：再打那些数就是上一次沙盘里的陈旧值，
+        // 最容易把人带沟里（真有人拿主世界的读数当「状态机不跟高度」的证据）。这里直接说清楚。
+        if (minecraft.level == null || !com.yumo233.worldbox.sandbox.SandboxDimension.isSandbox(minecraft.level)) {
+            String outLine = String.format(java.util.Locale.ROOT,
+                    "视角状态：非沙盘（当前维度 %s），状态机已复位，远景 LOD 不适用",
+                    minecraft.level == null ? "无世界" : minecraft.level.dimension().location().toString());
+            source.sendSuccess(() -> Component.literal(outLine), false);
+            LOGGER.info("[worldbox] {}", outLine);
+            return 1;
+        }
         float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
         long now = System.nanoTime() / 1_000_000L;
         ViewState.Snapshot snap = ViewState.get().snapshot(now, radius);
@@ -160,6 +180,11 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(line), false);
         // 聊天栏看得到不够：门禁要用脚本从 run/logs/latest.log 里查同一行
         LOGGER.info("[worldbox] {}", line);
+        // 探针：状态机每帧推进到底有没有在跑（update 次数应随帧数增长；一直不动就是通路断了）
+        String tickLine = String.format(java.util.Locale.ROOT,
+                "状态机 每帧推进=%d 次（非沙盘复位=%d 次）末次相机Y=%.2f",
+                ViewStateClient.updateCalls, ViewStateClient.forgetCalls, ViewStateClient.lastCameraY);
+        LOGGER.info("[worldbox] {}", tickLine);
         // 投影模式独立一行，G62/G63/G64 直接 grep「投影 PERSPECTIVE|ORTHO」和 halfHeight/pitch
         float weight = ProjectionMorph.isOrthoDisabled() ? 0.0f : ViewState.get().orthoWeight();
         String projectionMode = weight <= 0.0f ? "PERSPECTIVE"
@@ -167,14 +192,28 @@ public final class ViewCommands {
         net.minecraft.client.Camera mainCamera = minecraft.gameRenderer.getMainCamera();
         double pitch = Math.toDegrees(Math.asin(
                 Math.max(-1.0D, Math.min(1.0D, -mainCamera.getLookVector().y()))));
+        // 活投影反解的视角：滑块值不一定等于真正在用的那个（实测 70° vs 77°），
+        // 这里跟平移换算保持同一口径，免得两个数打出来互相矛盾。
+        double liveFovY = CameraDragMath.fovYFromProjectionM11(
+                com.mojang.blaze3d.systems.RenderSystem.getProjectionMatrix().m11(),
+                minecraft.options.fov().get());
         float halfHeight = ProjectionMorph.viewHalfHeight(
-                mainCamera.getPosition().y, SandboxParams.get().seaLevel(), minecraft.options.fov().get());
+                mainCamera.getPosition().y, SandboxParams.get().seaLevel(), liveFovY);
         double yaw = minecraft.player == null ? 0.0D : minecraft.player.getYRot();
         String projectionLine = String.format(java.util.Locale.ROOT,
-                "投影 %s weight=%.2f halfHeight=%.2f pitch=%.1f yaw=%.1f active=%s",
-                projectionMode, weight, halfHeight, pitch, yaw, minecraft.isWindowActive());
+                "投影 %s weight=%.2f halfHeight=%.2f pitch=%.1f yaw=%.1f 窗口聚焦=%s 活投影fovY=%.2f°",
+                projectionMode, weight, halfHeight, pitch, yaw, minecraft.isWindowActive(), liveFovY);
         source.sendSuccess(() -> Component.literal(projectionLine), false);
         LOGGER.info("[worldbox] {}", projectionLine);
+        // 探针：远景实际用的投影是不是画面用的那个（宽高比错位 / fov 反解成垃圾都会在画面尺度上放大）
+        String farProjLine = String.format(java.util.Locale.ROOT,
+                "远景投影 baseM11=%.5f wideM11=%.5f aspect=%.4f 等效fovY=%.2f° 窗口=%dx%d 相机Y(相机)=%.2f 相机Y(实体眼)=%.2f",
+                FarDebugStats.projectionBaseM11, FarDebugStats.projectionWideM11, FarDebugStats.projectionAspect,
+                Math.toDegrees(com.yumo233.worldbox.far.VoxelFarPlane.fovYFromM11(FarDebugStats.projectionWideM11)),
+                minecraft.getWindow().getWidth(), minecraft.getWindow().getHeight(),
+                mainCamera.getPosition().y,
+                minecraft.player == null ? Double.NaN : minecraft.player.getEyeY());
+        LOGGER.info("[worldbox] {}", farProjLine);
         // G65 点选取证：把当前本地选中项打进日志（正交下左键连点后应跟着变）
         int selectedKind = com.yumo233.worldbox.client.ui.SimClientState.selectedKind();
         int selectedId = com.yumo233.worldbox.client.ui.SimClientState.selectedId();
@@ -341,15 +380,46 @@ public final class ViewCommands {
 
     /** 一次完整的按下-拖动-松开（G75 / G76 用）。 */
     private static int dragGesture(CommandSourceStack source, int button, double dx, double dy) {
+        Minecraft minecraft = Minecraft.getInstance();
+        // 跟手判定不能靠整图相关（纯色场、像素量化都会骗人）：拿一个「拖之前就在画面里的
+        // 世界点」做标尺，拖完再投影一次——它的屏幕位移就是画面应有的位移，与拖拽像素数一比即可。
+        double refX = minecraft.player == null ? 512.5 : minecraft.player.getX();
+        double refY = minecraft.player == null ? 66.0 : minecraft.player.getY() + 1.0;
+        double refZ = minecraft.player == null ? 512.5 : minecraft.player.getZ();
+        double[] before = projectToScreen(minecraft, refX, refY, refZ);
+        double beforeCamX = minecraft.player == null ? 0.0 : minecraft.player.getX();
+        double beforeCamZ = minecraft.player == null ? 0.0 : minecraft.player.getZ();
         com.yumo233.worldbox.client.ui.SandboxInputHandler.debugPress(button);
         com.yumo233.worldbox.client.ui.SandboxInputHandler.debugMove(dx, dy);
         double moved = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugRelease();
+        double[] after = projectToScreen(minecraft, refX, refY, refZ);
+        double guiShiftX = after[0] - before[0];
+        double guiShiftY = after[1] - before[1];
+        double scale = minecraft.getWindow().getGuiScale();
         String line = String.format(java.util.Locale.ROOT,
-                "拖拽模拟：%s dx=%.1f dy=%.1f 位移=%.1f px",
-                button == org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT ? "左键" : "右键", dx, dy, moved);
+                "拖拽模拟：%s dx=%.1f dy=%.1f 位移=%.1f px ｜参考点 world=(%.2f,%.2f,%.2f) 屏幕GUI=(%.2f,%.2f)→(%.2f,%.2f)"
+                        + " 画面位移=(%.2f,%.2f) GUI像素 = (%.2f,%.2f) 物理像素（跟手比=%.3f）"
+                        + " ｜相机XZ=(%.2f,%.2f)→(%.2f,%.2f) 视距=%.3f",
+                button == org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT ? "左键" : "右键", dx, dy, moved,
+                refX, refY, refZ, before[0], before[1], after[0], after[1],
+                guiShiftX, guiShiftY, guiShiftX * scale, guiShiftY * scale,
+                dx == 0.0 ? 0.0 : guiShiftX * scale / dx,
+                beforeCamX, beforeCamZ,
+                minecraft.player == null ? 0.0 : minecraft.player.getX(),
+                minecraft.player == null ? 0.0 : minecraft.player.getZ(), refY - 66.0);
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;
+    }
+
+    /** 把一个世界点投到当前画面（GUI 坐标）；投不到返回 {@code NaN,NaN}。 */
+    private static double[] projectToScreen(Minecraft minecraft, double x, double y, double z) {
+        ScreenProjector.Projected projected = ScreenProjector.project(
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.camera(minecraft), x, y, z);
+        if (projected == null) {
+            return new double[] {Double.NaN, Double.NaN};
+        }
+        return new double[] {projected.screenX(), projected.screenY()};
     }
 
     /** G77：在指定屏幕坐标（GUI 像素）走一次左键单击的点城路径。 */
@@ -387,8 +457,35 @@ public final class ViewCommands {
         return 1;
     }
 
-    /** {@code view drag gesture <left|right> <dx> <dy>} 的参数链。 */
-    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, Double> dragGestureArgs(
+    /**
+     * G64-75 的量尺：把一个世界坐标投到屏幕上。
+     *
+     * <p>拖拽前后各打一次，两次 {@code screen} 的差就是「画面<b>应该</b>挪多少像素」，
+     * 拿去和截图相位相关量出来的「<b>实际</b>挪了多少」对，一比就知道账算在哪一步不对。</p>
+     */
+    private static int project(CommandSourceStack source, double x, double y, double z) {
+        Minecraft minecraft = Minecraft.getInstance();
+        com.yumo233.worldbox.client.ui.ScreenProjector.Camera camera =
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.camera(minecraft);
+        com.yumo233.worldbox.client.ui.ScreenProjector.Projected projected =
+                com.yumo233.worldbox.client.ui.ScreenProjector.project(camera, x, y, z);
+        String screen = projected == null ? "null"
+                : String.format(java.util.Locale.ROOT, "(%.2f,%.2f) 深度=%.3f 距离=%.3f",
+                        projected.screenX(), projected.screenY(), projected.depth(), projected.distance());
+        String line = String.format(java.util.Locale.ROOT,
+                "投影点 world=(%.2f,%.2f,%.2f) screen=%s 相机=(%.3f,%.3f,%.3f) 看=(%.3f,%.3f,%.3f)"
+                        + " fov=%.2f 正交半高=%.2f 屏=%dx%d",
+                x, y, z, screen,
+                camera.x(), camera.y(), camera.z(),
+                camera.lookX(), camera.lookY(), camera.lookZ(),
+                camera.fovYDegrees(), camera.orthoHalfHeight(),
+                camera.screenWidth(), camera.screenHeight());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code view drag gesture <left|right> <dx> <dy>} 的参数链。 */    private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, Double> dragGestureArgs(
             int button) {
         return Commands.argument("dx", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
                 .then(Commands.argument("dy", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())

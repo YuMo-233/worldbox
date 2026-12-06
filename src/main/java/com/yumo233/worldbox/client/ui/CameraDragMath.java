@@ -108,6 +108,28 @@ public final class CameraDragMath {
     }
 
     /**
+     * 从投影矩阵的 {@code m11} 反解**真正在用的**竖直视角（度）。
+     *
+     * <p>{@code m11 = 1 / tan(fovY/2)}（透视），所以 {@code fovY = 2 * atan(1 / m11)}。
+     * 为什么不用 {@code options.fov()}：那是滑块上的数字，原版会按效果、速度、窗口宽高比
+     * 再改一刀，实际投影经常不等于滑块值（实测滑块 70° 时活投影是 77°）。截图动的是活投影，
+     * 「拖 N 像素画面挪 N 像素」就必须跟着活投影算。</p>
+     *
+     * @param m11             活投影矩阵的 {@code m11}
+     * @param fallbackDegrees 反解不出来（正交、退化矩阵）时用的兜底视角
+     */
+    public static double fovYFromProjectionM11(double m11, double fallbackDegrees) {
+        if (!(m11 > 1.0e-6) || !Double.isFinite(m11)) {
+            return fallbackDegrees;
+        }
+        double fov = 2.0 * Math.toDegrees(Math.atan(1.0 / m11));
+        if (!Double.isFinite(fov) || fov < 1.0 || fov > 179.0) {
+            return fallbackDegrees;
+        }
+        return fov;
+    }
+
+    /**
      * 相机到地面交点的距离：{@code (相机高 - 海平面) / sin(pitch)}。
      *
      * <p>地面按海平面算（和 {@code ProjectionMorph.viewHalfHeight} 一个口径），不查真地形——
