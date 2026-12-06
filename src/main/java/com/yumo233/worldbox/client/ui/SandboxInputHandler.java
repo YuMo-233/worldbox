@@ -95,7 +95,7 @@ public final class SandboxInputHandler {
             if (pressedButton == null || pressedButton != event.getButton()) {
                 return;
             }
-            finishGesture(event.getButton());
+            finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
             return;
         }
         reset();
@@ -199,13 +199,13 @@ public final class SandboxInputHandler {
         SandboxCameraController.panPixels(dx, dy);
     }
 
-    /** 松手：拖过就是平移（位移已经按帧补完），没拖过就是点选。 */
-    private static void finishGesture(int button) {
+    /** 松手：拖过就是平移（位移已经按帧补完），没拖过就是点选（按松开落点算，ADR 0016 §4）。 */
+    private static void finishGesture(int button, double releaseX, double releaseY) {
         int pressed = pressedButton;
         boolean wasDragging = dragging;
         boolean wasSimulated = simulated;
-        double x = pressX;
-        double y = pressY;
+        double x = releaseX;
+        double y = releaseY;
         reset();
         if (pressed != button || wasSimulated) {
             return;
@@ -356,8 +356,9 @@ public final class SandboxInputHandler {
         dragTo(cx + dxPixels, cy + dyPixels);
         int pressed = pressedButton;
         reset();
-        LOGGER.info("[worldbox] 拖拽手势 button={} 位移=(%.1f,%.1f) 已接管（松手不点选）",
-                pressed, dxPixels, dyPixels);
+        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+                "拖拽手势 button=%d 位移=(%.1f,%.1f) 已接管（松手不点选）",
+                pressed, dxPixels, dyPixels));
         return true;
     }
 
