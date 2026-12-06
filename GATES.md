@@ -2767,3 +2767,33 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
 
 ---
 
+
+---
+
+## 512 档对局选点与 CI 失败码门禁（G107-1 ~ G107-2，2026-12-06）
+
+Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTest 步骤不许再被 `tee` 吞掉失败码。
+（编号带连字符，和既有领土门禁的 `G107` 区分。）
+
+- [x] G107-1: 512 / 1024 两档对局选点 GameTest 全绿
+  CHECK: 把 `run/config/worldbox-common.toml` 第 19 行 `size` 依次改成 `512`、`1024`，各跑
+         `./gradlew runGameTestServer --console=plain > build/gametest-<size>.log 2>&1`；
+         再 `grep -a "PASS game_place_" build/gametest-<size>.log`
+  EXPECT: 两档都含 `All 70 required tests passed :)` 与 `70 GAME TESTS COMPLETE`；512 档必须含
+          `PASS game_place_rejects_bad_spot`、`PASS game_place_two_players_starts_running`、
+          `PASS game_place_command_and_click_payload`
+  CWD: .
+  实测（2026-12-06）：512 → `All 70 required tests passed :)`（25.71 s），三条给定用例全 PASS；
+  1024 → `All 70 required tests passed :)`（47.75 s），三条同样 PASS。512 档实际落点
+  `@128,136`、`@384,384`，被拒点 `@4,4`（「不可建立：水里」）；1024 档落点 `@256,256`、`@768,768`。
+  跑完已把 `size` 还原成 `1024`。
+
+- [x] G107-2: CI 的 GameTest 步骤不再吞 gradle 失败码
+  CHECK: `grep -n "set -o pipefail" .github/workflows/build.yml`；再本地模拟
+         `bash -c 'set -o pipefail; false | tee /dev/null'; echo $?`
+  EXPECT: workflow 的 512 与 1024 两个 GameTest 步骤各有一行 `set -o pipefail`（共 2 处），
+          模拟命令输出 `1`；`tee` 仍照常写日志
+  CWD: .
+  实测（2026-12-06）：两处都在（`build.yml` 的 `GameTest sandbox.size=512` / `=1024` 步骤），
+  模拟命令退出码 `1`；改动前同一模拟退出码为 `0`。反例 run 47626508452 就是 gradle 非零、
+  步骤仍绿。其它 job 与命令风格未动。
