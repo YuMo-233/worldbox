@@ -42,6 +42,13 @@ public final class City {
     public int walls;
     public long foundedDay;
 
+    /**
+     * 城策：征兵 / 扩张 / 守城，三选一互斥。默认 {@link CityPolicy#EXPAND}（等于改造前的行为）。
+     *
+     * <p>这里只存枚举，系数全在 {@link SimRules}；改政策不动任何已有状态，下一次每日结算自动按新系数走。</p>
+     */
+    public CityPolicy policy = CityPolicy.DEFAULT;
+
     /** 模拟核心内部构造用。 */
     City(int id, int polityId, int x, int z, String name, int population,
          int food, int happiness, int tech, long foundedDay) {
@@ -58,6 +65,7 @@ public final class City {
         this.walls = SimRules.wallsForTier(this.tier);
         this.troops = SimRules.garrisonForPopulation(this.population);
         this.foundedDay = foundedDay;
+        this.policy = CityPolicy.DEFAULT;
     }
 
     /** 深拷贝，给 {@link SimView#snapshot()} 用。 */
@@ -75,6 +83,7 @@ public final class City {
         this.tier = other.tier;
         this.walls = other.walls;
         this.foundedDay = other.foundedDay;
+        this.policy = other.policy;
     }
 
     /** 疆域半径（格），由等级决定。M3 画领土范围也用它。 */
@@ -95,7 +104,8 @@ public final class City {
                 + " 幸福" + happiness
                 + " 科技" + tech
                 + " 兵" + troops
-                + " 墙" + walls;
+                + " 墙" + walls
+                + " 策" + CityPolicy.orDefault(policy).displayName();
     }
 
     @Override

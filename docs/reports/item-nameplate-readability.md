@@ -125,3 +125,83 @@ mcadb -s Dev call client.command '{"command":"/worldbox view force near"}'
 因此上一版记录里「`view force near` 不生效、`orthoWeight` 降不下来」的猜测**不成立**，视角状态机
 没有缺陷，是调试脚本用错了命令通道。
 
+
+## 四、正交修复（YuMo/nameplate-ortho）
+
+协调者复验发现两个问题：① 真正交投影（`ProjectionMorph` weight=1.00）下名牌一块不显示，日志却报「本帧画 3 块」；
+② 正交下 `screenBox()` 用透视投影投四角不可信（屏外误判、牌被丢）。本节记录这两处的定位与修复。
+
+### 问题 1：正交下牌子「画了但看不见」——雾 + 深度两把刀
+
+牌子的几何和矩阵一直是好的：探针实测 y=900 时牌 1 的四角 NDC 为
+`(0.490,-0.628,-0.600) / (0.924,-0.628) / (0.924,-0.836) / (0.490,-0.836)`，全部落在屏幕内（w=1），
+`model` 矩阵无 NaN；AFTER_LEVEL 阶段用自建 `solidType(true)` 画的阶段色带在 y=120 也能正常落屏。
+真正的遮蔽来自两层叠加：
+
+1. **雾**：名牌用 `position_color` 着色器，它会把顶点色往雾色上混。正交俯瞰时整块牌在视空间里离相机
+   七八百格（探针实测牌 1 视空间 z≈-825），默认雾区间的终点远小于这个距离，整块牌被混成雾色，等于隐形。
+   修法照抄 `SandboxPixelRenderer` 处理远景网格的招：画牌前
+   `RenderSystem.setShaderFogStart(1.0E7F); RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);`，`finally` 里恢复。
+2. **深度**：像素风管线在 `AFTER_ENTITIES` 末尾的 `SandboxPixelRenderer.composite()` 用全屏 quad 以
+   `depthMask(true)/LEQUAL` 合成，把整屏深度写成 0.5。正交下牌在视空间里离相机很远，深度落在 0.5 之后，
+   被整屏深度挡掉。`RenderType` 里带的 `NO_DEPTH_TEST` 在这个管线里实测不生效（把 `solidType(false)` 改成
+   深度档位能改变差分结果，但牌仍不可靠）。最终修法：正交时在画牌前显式
+   `RenderSystem.disableDepthTest()`，`finally` 里 `enableDepthTest()` 恢复。
+3. **transform 统一**：正交分支原来用 `translation(origin).scale(wpp,-wpp,wpp).translate(0,offsetY,localZ/wpp)`
+   单独一套口径，容易与 `screenBox()` 的屏幕轴口径不一致；现统一成与透视同一份
+   `new Matrix4f(job.origin()).mul(NameplateLayout.basisMatrix(right, down, normal, wpp)).translate(0, offsetY, localZ)`，
+   两套投影共用同一套基向量。
+
+修复后的实测（854×480，y=900，`投影 ORTHO weight=1.00 halfHeight=585.11`）：
+`_v-on.png` vs `_v-off.png` 差分 **27767 像素**，连通域正好三块 **185×51** 的牌
+（@(517,396)-(701,447)、@(517,50)-(701,101)、@(216,167)-(400,217)）——三座城的牌子全部回到画面。
+同一构建下 y=120 正交、透视近景也都正常。
+
+### 问题 2：正交屏幕框必须用正交公式
+
+`NameplateLayout` 新增：
+
+- `public record ScreenPoint(double screenX, double screenY) {}`
+- `public static ScreenPoint orthoProject(double offsetRight, double offsetUp, double halfHeight, double aspect, int screenWidth, int screenHeight)`
+  —— 正交口径：`halfWidth = halfHeight × aspect`，`ndcX = offsetRight / halfWidth`，`ndcY = offsetUp / halfHeight`，
+  屏幕坐标 `((ndcX+1)×0.5×w, (1−ndcY)×0.5×h)`；`halfHeight` 用 `ProjectionMorph.viewHalfHeight(...)`，
+  `aspect` 取窗口宽高比，与相机同源。
+- `public static boolean boxTouchesScreen(ScreenBox box, int screenWidth, int screenHeight)` —— 框与屏幕矩形是否相交。
+
+`NameplateRenderer.screenBox()` 增加正交分支：把牌的四角相对相机的视空间偏移 `(x−camX, y−camY, z−camZ)`
+分别点乘 right/up 得到 `offsetRight/offsetUp`，再走 `orthoProject`；透视分支保持 `ScreenProjector.project` 不变。
+`onScreen` 判定与 `screenBox` 现在同源：先算唯一的 `ScreenBox`，正交用 `boxTouchesScreen`、透视保留原单点投影兜底，
+不会再出现「框按透视算、画按正交算」的错位。
+
+### 单测（NameplateLayoutTest，15 条全绿）
+
+新增 2 条正交专项：
+
+- `orthoPlateAtScreenEdgeIsNotDropped()`：`halfHeight=585.107421875`、`aspect=854/480`，牌中心放在屏幕右边缘
+  `orthoProject(halfHeight*aspect, 0, ...)` 必须投出 `screenX=854.0`，`ScreenBox(0,1,854,240,185,50,0,false)`
+  经 `boxTouchesScreen` 为 true；再往右 400 像素的框必须为 false（边缘不被误丢、真出屏要丢）。
+- `orthoPlateBoxSizeStaysReasonable()`：`wpp = 2×halfHeight×SCREEN_SCALE/480`，把牌两角投影后
+  宽 ≈185±1、高 ≈50±1、宽高比 ≈148/40±0.02（正交屏幕框尺寸与牌面比例对得上）。
+
+### 实机截图（854×480，每张拍前日志确认 `投影 ORTHO weight=1.00` 且等 ≥1s）
+
+| 文件 | 内容 | 实测 |
+| ---- | ---- | ---- |
+| `01-ortho-3city-labels-on.png` | y=900 三城，名牌开，真正交 | 与 02 差分 **27461 像素**；三块牌 185×51/185×51/185×50 @ (334,213)(636,389)(636,43) |
+| `02-ortho-3city-labels-off.png` | 同一机位，名牌关 | 差分见上 |
+| `03-ortho-many-cities.png` | y=900，5×5 共 26 块牌 | 日志 `模式 ORTHO，牌子 26 块 → 候选 26 块 → 本帧画 11 块…移动 7 块，丢弃 15 块`：挤一屏时按优先级错开 7 块、放不下丢 15 块 |
+| `04-perspective-near.png` | 城边近景，透视 | 日志 `模式 PERSPECTIVE，牌子 3 块 → 候选 1 块 → 本帧画 1 块` |
+| `05-crop-3city.png` | 01/02 差分 bbox 外扩 8px 裁切 4× | 2012×1872 |
+
+### 门禁复跑（2026-12-06，分支 YuMo/nameplate-ortho，master 823ad36 之上）
+
+- G120 `./gradlew build`：`BUILD SUCCESSFUL`；jar 791522 字节，含 `worldbox.mixins.json`。
+- G121 `./gradlew test --rerun-tasks`：36 个 XML，**tests=278 failures=0 errors=0 skipped=0**。
+- G122 `runGameTestServer`：**512 与 1024 两档都 `All 55 required tests passed :)`**。
+- G123 `NameplateLayoutTest`：**15 条全 PASSED**。
+- G124 源码自查：`PLATE_WIDTH_PIXELS=148`、`PLATE_HEIGHT_PIXELS=40`、`NAME_TEXT_SCALE=1.5F` 在
+  `NameplateLayout.java:42/43/46`；渲染层 `avoidOverlaps` 在 `NameplateRenderer.java:319`；城名
+  `drawInBatch(..., true, ...)` 阴影参数为 true；正交投影 `orthoProject` 在 `NameplateLayout.java:190`、
+  `NameplateRenderer.java:749`，`boxTouchesScreen` 在 `NameplateLayout.java:206`、`NameplateRenderer.java:281`。
+- G125 五张图如上表（01/02 差分 27461 像素、三块 185×51、03 26 块牌移动 7 丢 15、04 透视）。
+- G126 `CONTEXT.md`「城市名牌」条保持既有表述（本分支未改动）。

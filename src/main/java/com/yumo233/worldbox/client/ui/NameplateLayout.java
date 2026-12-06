@@ -172,6 +172,47 @@ public final class NameplateLayout {
     /** 避让结果：offsetY 是屏幕像素，正 = 往下挪；被丢弃的牌不出现在结果里。 */
     public record Placement(ScreenBox box, double offsetY) {}
 
+    /** 屏幕上的一点（左上角原点，y 向下），单位与调用方给的分辨率一致。 */
+    public record ScreenPoint(double screenX, double screenY) {}
+
+    /**
+     * 正交投影口径：视图空间里「相机右边 / 相机上方」的偏移 → 屏幕像素。
+     *
+     * <p>为什么要有这一份：透视投影下屏幕位置和深度强相关，{@code ScreenProjector} 那套
+     * （除以 {@code depth * tan(fov/2)}）是对的；正交下来多少格就是多少格，再也不除深度，
+     * 拿透视口径去投会把牌算到屏幕外（G127 的实测：city1 在 y=240 被算成屏幕 x=-46，
+     * 明明看得见却被当成出屏丢掉）。</p>
+     *
+     * <p>{@code halfHeight} 必须和 {@code ProjectionMorph.ortho} 用同一份（即
+     * {@code ProjectionMorph.viewHalfHeight}），{@code aspect} = 宽 / 高；屏幕位置
+     * {@code = 中心 + (偏移 / 半宽半高) × 半屏}，不做任何深度缩放。</p>
+     */
+    public static ScreenPoint orthoProject(double offsetRight, double offsetUp,
+            double halfHeight, double aspect, int screenWidth, int screenHeight) {
+        double safeHalfHeight = Math.max(1.0E-6, halfHeight);
+        double safeAspect = aspect > 1.0E-6 ? aspect : 1.0;
+        double halfWidth = safeHalfHeight * safeAspect;
+        double ndcX = offsetRight / halfWidth;
+        double ndcY = offsetUp / safeHalfHeight;
+        return new ScreenPoint((ndcX + 1.0) * 0.5 * screenWidth, (1.0 - ndcY) * 0.5 * screenHeight);
+    }
+
+    /**
+     * 一块牌在屏幕上的矩形是否和屏幕相交（只要压到一点就算看得见）。
+     *
+     * <p>和 {@link #avoidOverlaps} 吃的是同一份 {@link ScreenBox}，所以「算不算在屏内」
+     * 与「能不能摆得下」不会各说各话。</p>
+     */
+    public static boolean boxTouchesScreen(ScreenBox box, int screenWidth, int screenHeight) {
+        if (box == null) {
+            return false;
+        }
+        double halfWidth = box.width() * 0.5;
+        double halfHeight = box.height() * 0.5;
+        return box.centerX() + halfWidth >= 0.0 && box.centerX() - halfWidth <= screenWidth
+                && box.centerY() + halfHeight >= 0.0 && box.centerY() - halfHeight <= screenHeight;
+    }
+
     /** 垂直错开时两块牌之间至少留的间距（屏幕像素）。 */
     private static final double OVERLAP_GAP = 2.0;
     /** 每块牌最多上下试几档（挪太远就和城对不上了）。 */

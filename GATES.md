@@ -2812,3 +2812,251 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   `47632282823` 静默 36 分钟）、`YuMo/sandbox-controls` 一次（run `47624557467`，07:50:07 → 08:30:13）
   都停在 `GameFrameworkGameTest.g88_phase_transitions_are_correct` 拆沙盘之后，1024 段因此都没跑到。
   本地 Windows 同代码 10 轮 512 未复现。三次同一位置，属于这一代基线在 Linux runner + 512 档的稳定挂死。
+
+## 城市名牌正交修复（G120 ~ G126 复跑，2026-12-06，分支 YuMo/nameplate-ortho）
+
+> 协调者复验发现：真正交投影（ProjectionMorph weight=1.00）下名牌一块不显示但日志报「画了」；
+> 正交下 screenBox 用透视投影投四角不可信。根因是两把刀叠加（雾把整块牌混成雾色 +
+> 像素风合成把整屏深度写成 0.5 挡住远处的牌），已分别用关雾与显式 disableDepthTest 修掉；
+> 屏幕框改用正交公式 orthoProject。详见 docs/reports/item-nameplate-readability.md 第四节。
+
+- [x] G120: 构建通过且 jar 里带 mixins
+  CHECK: ./gradlew build --console=plain; ls -l build/libs/worldbox-1.0.0.jar && unzip -l build/libs/worldbox-1.0.0.jar | grep worldbox.mixins.json
+  EXPECT: BUILD SUCCESSFUL，jar 内含 worldbox.mixins.json
+  CWD: .
+  实测（2026-12-06，nameplate-ortho）：BUILD SUCCESSFUL in 1s；jar 791522 字节，含 worldbox.mixins.json。
+
+- [x] G121: 单测全绿
+  CHECK: ./gradlew test --rerun-tasks --console=plain 并汇总 build/test-results/test/*.xml
+  EXPECT: failures=0 errors=0 skipped=0
+  CWD: .
+  实测：36 个 XML，tests=278 failures=0 errors=0 skipped=0。
+
+- [x] G122: GameTest 沙盘回归
+  CHECK: run/config/worldbox-common.toml 的 size 分别设 512 与 1024，各跑 ./gradlew runGameTestServer --console=plain
+  EXPECT: 两档都出现 "All 55 required tests passed :)"
+  CWD: .
+  实测：512 档 All 55 required tests passed（BUILD SUCCESSFUL in 45s）；
+  1024 档 All 55 required tests passed（BUILD SUCCESSFUL in 1m 7s）。跑完已把 size 还原为 1024。
+
+- [x] G123: 名牌单测点名
+  CHECK: ./gradlew test --tests com.yumo233.worldbox.client.ui.NameplateLayoutTest --rerun-tasks
+  EXPECT: 15 条全 PASSED（含新增 orthoPlateAtScreenEdgeIsNotDropped、orthoPlateBoxSizeStaysReasonable）
+  CWD: .
+  实测：15 tests failures=0 errors=0。
+
+- [x] G124: 源码自查
+  CHECK: grep PLATE_WIDTH_PIXELS / PLATE_HEIGHT_PIXELS / NAME_TEXT_SCALE src/main/java/com/yumo233/worldbox/client/ui/NameplateLayout.java;
+         grep avoidOverlaps src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java;
+         grep orthoProject / boxTouchesScreen 两个文件
+  EXPECT: 148×40、1.5F、避让已接入渲染层、正交投影与屏幕判定同源
+  CWD: .
+  实测：NameplateLayout.java:42/43/46 为 148/40/1.5F；NameplateRenderer.java:319 调 avoidOverlaps；
+        NameplateLayout.java:190/206 与 NameplateRenderer.java:281/749 是正交投影与屏幕判定。
+
+- [x] G125: 实机截图五张（真正交）
+  CHECK: mcgate acquire --holder nameplate-ortho --kind visual；客户端 y=900 下 /worldbox view info 或日志确认
+         「投影 ORTHO weight=1.00」并等 ≥1s 后拍 01/02/03，透视近景拍 04，05 由 01/02 差分 bbox 外扩 8px 裁 4×
+  EXPECT: 01/02 差分出三块约 185×50 的牌；03 多城日志报移动/丢弃数；04 透视模式一块牌
+  CWD: .
+  实测（16:36 那一窗口）：01/02 差分 27461 像素，三块 185×51/51/50；
+  03 日志「模式 ORTHO，牌子 26 块 → 候选 26 块 → 本帧画 11 块…移动 7 块，丢弃 15 块」；
+  04 日志「模式 PERSPECTIVE，牌子 3 块 → 候选 1 块 → 本帧画 1 块」；05 已生成（2012×1872）。
+  拍完即 mcgate release --holder nameplate-ortho，槽位已释放。
+
+- [x] G126: 术语表一句话
+  CHECK: grep 城市名牌 CONTEXT.md
+  EXPECT: 行为 + 尺寸 + 阴影表述仍在
+  CWD: .
+  实测：CONTEXT.md「城市名牌」条保持既有表述，本分支未改动。
+
+## 城策三选一门禁（G140 ~ G149，2026-12-06）
+
+### 一句话
+
+每座城挂一个城策（征兵 `muster` / 扩张 `expand` / 守城 `defend`），互斥三选一；默认 `expand` 且三个系数全是 1.0，既有 70 条 GameTest 一条断言都没改。系数表：
+
+| 城策 | 驻军 | 粮耗 | 人口 | 自动分城 | 自动出兵 | 城防 |
+|---|---|---|---|---|---|---|
+| `muster` 征兵 | ×1.5 | ×1.10 | ×0.90 | 冷却 ×2（40 天） | 照常 | ×1.0 |
+| `expand` 扩张 | ×1.0 | ×1.0 | ×1.0 | 照常（20 天） | 照常 | ×1.0 |
+| `defend` 守城 | ×1.2 | ×0.95 | ×0.95 | 关闭 | 跳过 | ×1.15 |
+
+- [x] G140: 全量单测
+  CHECK: ./gradlew build --console=plain && ./gradlew test --rerun-tasks --console=plain
+  EXPECT: 两次 BUILD SUCCESSFUL；聚合 build/test-results/test/*.xml 的 failures=0 / errors=0
+  CWD: .
+  实测（2026-12-06 17:10–17:11）：`BUILD SUCCESSFUL in 10s`（build）、`BUILD SUCCESSFUL in 14s`（test --rerun-tasks）；聚合 **tests=302 skipped=0 failures=0 errors=0**（39 个 XML；基线 284 + 本批 `CityPolicyTest` 18 条）。
+
+- [x] G141: 全量 GameTest 回归
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log; grep -ac "failed at" build/gametest.log
+  EXPECT: 含 `All N required tests passed :)` 且 N ≥ 70；`failed at` 计数 0
+  CWD: .
+  实测（2026-12-06 17:18，拿 headless 锁跑的，日志留在 `build/gametest.log`）：`All 75 required tests passed :)`（基线 70 + 本批 5），`failed at` 计数 0，`75 GAME TESTS COMPLETE IN 48.26 s`，`BUILD SUCCESSFUL in 1m 12s`，退出码 0；本批 5 条 PASS 全在。同日 17:13 另跑过一次，同样 75 条全过（`45.97 s` / `1m 5s`）。
+
+- [x] G142: 基线不动
+  CHECK: git status --short（既有 gametest 与 test 文件一条都不许出现在改动里）
+  EXPECT: 默认城策是 `expand`，既有 70 条 GameTest 一条不改就全绿
+  CWD: .
+  实测（2026-12-06）：`CityPolicy.DEFAULT == EXPAND`；`git status --short` 里 `src/main/java/com/yumo233/worldbox/gametest/` 只多出新增的 `CityPolicyGameTest.java`，其余 16 个 GameTest 文件与全部既有单测文件均无改动；75 = 70 既有 + 5 新增，零断言返工。
+
+- [x] G143: city_policy_muster_raises_garrison
+  CHECK: grep -a "PASS city_policy_muster_raises_garrison" build/gametest.log
+  EXPECT: 同人口下 `muster` 城驻军数 > `expand` 城，比例符合系数（±1）
+  CWD: .
+  实测（2026-12-06）：100 人城 `expand=10` / `muster=15` / `defend=12`；`|15 - 10×1.5| = 0 ≤ 1`；过一天 tick 重算后仍是 15 > 10，城策没被抹掉。单测 `muster_raises_garrison_and_defend_also_lifts_it_a_bit` 同结论。
+
+- [x] G144: city_policy_defend_blocks_auto_attack
+  CHECK: grep -a "PASS city_policy_defend_blocks_auto_attack" build/gametest.log
+  EXPECT: `defend` 城在 WAR 中不会被 `updateAiArmies` 选为出兵源
+  CWD: .
+  实测（2026-12-06）：同一局面（300 人城 36 兵、与邻国 WAR、跑 3 天）`defend` 派出 **0** 支、`expand` 派出 **1** 支（对照）。玩家显式 `orderAttack` 不受影响（只关了 AI 的选源循环）。
+
+- [x] G145: city_policy_expand_keeps_baseline
+  CHECK: grep -a "PASS city_policy_expand_keeps_baseline" build/gametest.log
+  EXPECT: `expand` 城与改造前逐位一致（既有测试兜住，不新写大回归）
+  CWD: .
+  实测（2026-12-06）：四个系数全 `== 1.0`（精确相等）；`expandCooldownDays(EXPAND) == EXPAND_COOLDOWN_DAYS`；人口 0..500 全区间 `garrisonForPopulation(pop, EXPAND) == garrisonForPopulation(pop)` 逐位相等；新建城默认 `EXPAND`。
+
+- [x] G146: city_policy_survives_save_load
+  CHECK: grep -a "PASS city_policy_survives_save_load" build/gametest.log
+  EXPECT: 改政策后 `SimControl.currentState()` → `restoreState()` 政策原样；v2 存档恢复时每城都是 `expand`
+  CWD: .
+  实测（2026-12-06）：`DATA_VERSION=3`，存出去 `policyId()=="muster"`，encode→decode→restoreState 后政策仍是 `MUSTER`、驻军仍是 18（120 人 → 12 × 1.5）；把 `dataVersion` 改成 2 再 encode（城块不写政策词）后 decode 成功、`policyId()=="expand"`、restore 后全城 `EXPAND`，且老档里的驻军数字原样保留（14），过一天 tick 重算回 12；v1 仍按 `UnsupportedVersionException` 拒绝。
+
+- [x] G147: city_policy_command_roundtrip
+  CHECK: grep -a "PASS city_policy_command_roundtrip" build/gametest.log
+  EXPECT: 指令改政策后再读回来是新的，权限不足被拒
+  CWD: .
+  实测（2026-12-06）：`/worldbox city policy <城号> muster` 回「城 #N「甲城」城策改成 征兵（兵 10 → 15）」，读回 `MUSTER`、驻军立即 15；再改 `expand` 读回 `EXPAND`；`999` 回「没有 999 号城」；`xyz` 回「城策只认 muster / expand / defend，收到「xyz」」且城策不变；非 op（permission 0）走 `CityPolicyCommands.apply` 回「只有裁判能动这个世界」且城策不变；`city.describe()` 尾巴带「策扩张」。
+
+- [x] G148: sim 包不 import net.minecraft
+  CHECK: grep -rn "import net.minecraft" src/main/java/com/yumo233/worldbox/sim/CityPolicy.java src/main/java/com/yumo233/worldbox/sim/City.java src/main/java/com/yumo233/worldbox/sim/SimRules.java src/main/java/com/yumo233/worldbox/sim/SandboxSim.java src/main/java/com/yumo233/worldbox/sim/SimControl.java src/main/java/com/yumo233/worldbox/net/SimStateRecord.java
+  EXPECT: 无命中（退出码 1）
+  CWD: .
+  实测（2026-12-06）：退出码 1，0 命中。本批新增的 `sim/CityPolicy.java` 是纯枚举，一处 Minecraft 引用都没有。
+
+- [x] G149: 改动范围
+  CHECK: git diff --stat <基线>..HEAD（基线 `1d0a977`）
+  EXPECT: 只含 `sim/`、`command/`、`net/SimStateRecord.java`、`src/test/`、`src/main/java/com/yumo233/worldbox/gametest/`、`GATES.md`、报告文件
+  CWD: .
+  实测（2026-12-06）：`sim/CityPolicy.java`（新增）、`sim/City.java`、`sim/SimRules.java`、`sim/SandboxSim.java`、`sim/SimControl.java`、`net/SimStateRecord.java`、`command/CityPolicyCommands.java`（新增）、`command/WorldBoxCommands.java`、`gametest/CityPolicyGameTest.java`（新增）、`src/test/java/com/yumo233/worldbox/sim/CityPolicyTest.java`（新增）、`GATES.md`、`docs/reports/worldbox-city-policy-report.md`；未碰 `client/`、`sandbox/`、`game/`、`god/`、`view/`、`far/`、`diplomacy/`。
+
+---
+
+## 「能玩」第一批（item 97 / 98 / 99）：事件日志 + 信息面板 + 战争结束条件
+
+- [x] G150: 全量构建
+  CHECK: ./gradlew build --console=plain
+  EXPECT: BUILD SUCCESSFUL
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 13s`。
+
+- [x] G151: 全量单测回归（≥ 284）
+  CHECK: ./gradlew test --rerun-tasks --console=plain; 聚合 build/test-results/test/*.xml
+  EXPECT: BUILD SUCCESSFUL；tests ≥ 284，failures=0 / errors=0
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 22s`；41 个 XML 聚合 **tests=291 failures=0 errors=0 skipped=0**（master 基线 284 + 本批 7：EventLogCapacityTest 4、EventLogDeterminismTest 2、WarBaselineUnchangedTest 1）。
+
+- [x] G152: 全量 GameTest 回归（≥ 70）
+  CHECK: ./gradlew runGameTestServer --console=plain > build/gametest.log 2>&1; grep -a "All .* required tests passed" build/gametest.log; grep -ac "failed at" build/gametest.log
+  EXPECT: 含 `All N required tests passed :)` 且 N ≥ 70；`failed at` 计数 0
+  CWD: .
+  实测（2026-12-06）：`All 75 required tests passed :)`（master 基线 70 + 本批 5），`failed at` 0，退出码 0。
+
+- [x] G153: 事件确定性
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.EventLogDeterminismTest"
+  EXPECT: 同 seed 跑 200 天两次，事件序列逐条相同；不同 seed 可以不同
+  CWD: .
+  实测（2026-12-06）：`sameSeedSameEventSequence`、`differentSeedCanDiffer` 均 PASS（trace 用 `SimEvent.stableKey() + "|" + kind.name()` 逐条比对）。
+
+- [x] G154: 事件日志容量
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.EventLogCapacityTest"
+  EXPECT: 加 500 条后只剩 200 条且顺序正确
+  CWD: .
+  实测（2026-12-06）：4 条用例 PASS —— 加 500 条后 size=200、首条 day=300、尾条 day=499、严格 +1 递增；`recent` 边界；`clear` 不清 `addedCount`；被挤掉的旧事件不再回来。
+
+- [x] G155: event_log_records_war_and_capture
+  CHECK: grep -a "PASS event_log_records_war_and_capture" build/gametest.log
+  EXPECT: 触发一次宣战 + 攻城，日志里能找到 WAR_DECLARED 与 CITY_CAPTURED
+  CWD: .
+  实测（2026-12-06）：PASS；`CITY_CAPTURED.polityId=1`（攻方）、`otherPolityId=2`（守方）。
+
+- [x] G156: war_truce_blocks_redeclare
+  CHECK: grep -a "PASS war_truce_blocks_redeclare" build/gametest.log
+  EXPECT: 攻城后双方进入 TRUCE，期间再宣战被拒
+  CWD: .
+  实测（2026-12-06）：PASS；`stance=TRUCE`、`isInTruce=true`、`canDeclareWar=false`、`orderAttack` 抛含「停战」、外交层 `declareWar` 失败且 message 含「停战」。
+
+- [x] G157: war_truce_expires_to_peace
+  CHECK: grep -a "PASS war_truce_expires_to_peace" build/gametest.log
+  EXPECT: 跳 10 天后回 PEACE 且可再宣战
+  CWD: .
+  实测（2026-12-06）：PASS；`truceUntilDay = day + 10`，到期日当天仍 TRUCE，次日 `PEACE`，再宣战成功进 `WAR`。
+
+- [x] G158: polity_destroyed_removes_entity_and_alliance
+  CHECK: grep -a "PASS polity_destroyed_removes_entity_and_alliance" build/gametest.log
+  EXPECT: 把某政体最后一座城占掉，政体消失、联盟里没有它、无 NPE
+  CWD: .
+  实测（2026-12-06）：PASS；`polity(victim)==null`、`cities/armies` 无残留、`allianceOf(victim)==null`、联盟整个消失、`snapshot()` 不 NPE、日志有 `POLITY_DESTROYED`。
+
+- [x] G159: polity_destroyed_keeps_id_monotonic
+  CHECK: grep -a "PASS polity_destroyed_keeps_id_monotonic" build/gametest.log
+  EXPECT: 灭国后 nextPolityId / nextCityId 不回退
+  CWD: .
+  实测（2026-12-06）：PASS；两个计数器均 ≥ 灭国前且 > 被灭 id，新国/新城拿到更大的号。
+
+- [x] G160: 无战争基线不变
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.sim.WarBaselineUnchangedTest"
+  EXPECT: 不打仗的世界跑 200 天，人口/城数与改动前基线一致（基线数字写死）
+  CWD: .
+  实测（2026-12-06）：PASS；seed=20261206、全陆地形、城距 100，200 天后 4 城 / 2 政体 / 0 军 / 0 战斗；赤 2 城 91 兵、蓝 2 城 92 兵；四城 pop/food/troops/hap/tech/tier/walls 与改动前逐项一致（575/17250/57/100/913/3/2 等），且无 WAR_DECLARED / WAR_ENDED / CITY_CAPTURED / POLITY_DESTROYED。
+
+- [x] G161: 新 sim 文件不 import net.minecraft
+  CHECK: grep -rn "import net.minecraft" src/main/java/com/yumo233/worldbox/sim/EventLog.java src/main/java/com/yumo233/worldbox/sim/SimEvent.java src/main/java/com/yumo233/worldbox/sim/SimEventKind.java
+  EXPECT: 无命中（退出码 1）
+  CWD: .
+  实测（2026-12-06）：0 命中。
+
+- [x] G162: 截图证据（只存盘，不 Read 回看）
+  CHECK: ls docs/debug_shots/playability/01-eventlog.png docs/debug_shots/playability/02-panel-city.png docs/debug_shots/playability/03-panel-army.png
+  EXPECT: 三张真客户端截图：有事件的事件日志面板、选中城市的信息面板、选中军队的信息面板
+  CWD: .
+  实测（2026-12-06）：三张真机截图全部落盘，`docs/debug_shots/` 已被 .gitignore 第 57 行忽略，只存盘不入库。
+  - `01-eventlog.png` 356998 字节：世界 `scaffold`（normal 地形 / creative / 玩家 `Dev`），`/worldbox setup three` 后多次 `sim tick` 推进到第 138 天、64 城、3 政体、事件总数 79；`/worldbox log latest 15` 在服务端控制台回读到 `[127天] 云杉堡2 was captured by 云杉王国 (defender 青石部落)`（CITY_CAPTURED）与多条 CITY_FOUNDED / POPULATION_MILESTONE。
+  - `02-panel-city.png` 356969 字节：`/worldbox ui select "city:1"` 选中铁炉港1（国1 @744,408 人口 231 兵 23 墙 2），信息面板在场。
+  - `03-panel-army.png` 354397 字节：`/worldbox sim attack 4 12` 出兵军#2（国3 家#4 @124,24 兵力 16 目标#12），`/worldbox ui select "army:2"` 后截图。
+  - 面板确实加载：客户端日志 `[AUI Open] ... path=worldbox/hud/eventlog.html ... stage=READY_PAINT`、`path=worldbox/hud/panel.html ... stage=READY_PAINT`，`/worldbox ui status` 回读 `panel=on log=on`。人眼复核由主人做（按纪律会话里不 Read 图片）。
+  - 收工：`mcadb.cmd stop` 停客户端（PID 27000），`mcgate.cmd release --holder playability1 --kind visual` 释放 visual-1 槽。
+
+---
+
+---
+
+## 512 档对局选点与 CI 失败码门禁（G107-1 ~ G107-2，2026-12-06）
+
+Item 107：512 档三条选点用例按真实维度地形取点；CI 的 GameTest 步骤不许再被 `tee` 吞掉失败码。
+（编号带连字符，和既有领土门禁的 `G107` 区分。）
+
+- [x] G107-1: 512 / 1024 两档对局选点 GameTest 全绿
+  CHECK: 把 `run/config/worldbox-common.toml` 第 19 行 `size` 依次改成 `512`、`1024`，各跑
+         `./gradlew runGameTestServer --console=plain > build/gametest-<size>.log 2>&1`；
+         再 `grep -a "PASS game_place_" build/gametest-<size>.log`
+  EXPECT: 两档都含 `All 70 required tests passed :)` 与 `70 GAME TESTS COMPLETE`；512 档必须含
+          `PASS game_place_rejects_bad_spot`、`PASS game_place_two_players_starts_running`、
+          `PASS game_place_command_and_click_payload`
+  CWD: .
+  实测（2026-12-06）：512 → `All 70 required tests passed :)`（25.71 s），三条给定用例全 PASS；
+  1024 → `All 70 required tests passed :)`（47.75 s），三条同样 PASS。512 档实际落点
+  `@128,136`、`@384,384`，被拒点 `@4,4`（「不可建立：水里」）；1024 档落点 `@256,256`、`@768,768`。
+  跑完已把 `size` 还原成 `1024`。
+
+- [x] G107-2: CI 的 GameTest 步骤不再吞 gradle 失败码
+  CHECK: `grep -n "set -o pipefail" .github/workflows/build.yml`；再本地模拟
+         `bash -c 'set -o pipefail; false | tee /dev/null'; echo $?`
+  EXPECT: workflow 的 512 与 1024 两个 GameTest 步骤各有一行 `set -o pipefail`（共 2 处），
+          模拟命令输出 `1`；`tee` 仍照常写日志
+  CWD: .
+  实测（2026-12-06）：两处都在（`build.yml` 的 `GameTest sandbox.size=512` / `=1024` 步骤），
+  模拟命令退出码 `1`；改动前同一模拟退出码为 `0`。反例 run 47626508452 就是 gradle 非零、
+  步骤仍绿。其它 job 与命令风格未动。

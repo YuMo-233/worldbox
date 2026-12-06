@@ -1,0 +1,98 @@
+package com.yumo233.worldbox.sim;
+
+import java.util.Objects;
+
+/**
+ * 一条沙盘事件（item 97）。不可变，跨线程安全；服务端写进 {@link EventLog}，
+ * 网络层只传最近若干条，客户端按 {@link #messageKey()} 去语言文件里取文案。
+ *
+ * <p><b>确定性</b>：所有字段都来自模拟状态（天数、id、坐标、名字），不含墙钟时间、不含无种子的随机，
+ * 所以「同 seed + 同 tick 序列」跑两遍，事件序列逐条相同（见 {@code EventLogDeterminismTest}）。</p>
+ *
+ * <p><b>params</b>：文案模板的占位参数，v1 只放 {@link Integer} 与 {@link String}
+ * （网络层按字符串传，客户端再塞回 {@code Component.translatable}）。</p>
+ *
+ * @param day           发生当天（{@link SimView#day()} 的口径，1 起）
+ * @param kind          事件种类
+ * @param polityId      主方王国 id（攻方 / 建城方 / 被灭的一方），0 表示不适用
+ * @param otherPolityId 次方王国 id（守方 / 另一方），0 表示不适用
+ * @param x             事件所在格的 x（城事件用城的坐标），{@link #NO_POS} 表示不适用
+ * @param z             事件所在格的 z
+ * @param messageKey    语言文件 key，空则按 {@link #kind()} 取默认 key
+ * @param params        文案占位参数
+ */
+public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolityId,
+                       int x, int z, String messageKey, Object... params) {
+
+    /** 坐标不适用的哨兵值。 */
+    public static final int NO_POS = Integer.MIN_VALUE;
+
+    public static final String KEY_CITY_FOUNDED = "worldbox.log.city_founded";
+    public static final String KEY_CITY_CAPTURED = "worldbox.log.city_captured";
+    public static final String KEY_CITY_DESTROYED = "worldbox.log.city_destroyed";
+    public static final String KEY_WAR_DECLARED = "worldbox.log.war_declared";
+    public static final String KEY_WAR_ENDED = "worldbox.log.war_ended";
+    public static final String KEY_ALLIANCE_FORMED = "worldbox.log.alliance_formed";
+    public static final String KEY_ALLIANCE_LEVEL_UP = "worldbox.log.alliance_level_up";
+    public static final String KEY_POLITY_DESTROYED = "worldbox.log.polity_destroyed";
+    public static final String KEY_POPULATION_MILESTONE = "worldbox.log.population_milestone";
+
+    private static final Object[] NO_PARAMS = new Object[0];
+
+    public SimEvent {
+        Objects.requireNonNull(kind, "kind");
+        messageKey = (messageKey == null || messageKey.isBlank()) ? defaultKey(kind) : messageKey;
+        params = params == null ? NO_PARAMS : params.clone();
+    }
+
+    /** 每种事件的默认语言 key。 */
+    public static String defaultKey(SimEventKind kind) {
+        return switch (kind) {
+            case CITY_FOUNDED -> KEY_CITY_FOUNDED;
+            case CITY_CAPTURED -> KEY_CITY_CAPTURED;
+            case CITY_DESTROYED -> KEY_CITY_DESTROYED;
+            case WAR_DECLARED -> KEY_WAR_DECLARED;
+            case WAR_ENDED -> KEY_WAR_ENDED;
+            case ALLIANCE_FORMED -> KEY_ALLIANCE_FORMED;
+            case ALLIANCE_LEVEL_UP -> KEY_ALLIANCE_LEVEL_UP;
+            case POLITY_DESTROYED -> KEY_POLITY_DESTROYED;
+            case POPULATION_MILESTONE -> KEY_POPULATION_MILESTONE;
+        };
+    }
+
+    /** 文案参数（拷贝，改不到内部）。 */
+    @Override
+    public Object[] params() {
+        return params.clone();
+    }
+
+    /** 参数按 {@code |} 拼成一串，给「两条事件是否逐字相同」比对用。 */
+    public String paramsText() {
+        if (params.length == 0) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < params.length; i++) {
+            if (i > 0) {
+                sb.append('|');
+            }
+            sb.append(params[i]);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * 事件的稳定指纹：同一天 + 同种类 + 同两个王国 + 同坐标 + 同 key + 同参数 → 同一个串。
+     * record 自带的 {@code equals} 对 {@code Object[]} 是引用比较，比不了，所以用这个。
+     */
+    public String stableKey() {
+        return day + ":" + kind.ordinal() + ":" + polityId + ":" + otherPolityId + ":"
+                + x + ":" + z + ":" + messageKey + ":" + paramsText();
+    }
+
+    @Override
+    public String toString() {
+        return "D" + day + " " + kind + "[" + polityId + "/" + otherPolityId + "] "
+                + messageKey + "(" + paramsText() + ")";
+    }
+}

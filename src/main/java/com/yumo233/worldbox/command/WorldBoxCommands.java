@@ -174,6 +174,9 @@ public final class WorldBoxCommands {
                 .then(gated(SandboxGodCommands.settleNode()))
                 .then(gated(SandboxGodCommands.orderNode()))
                 .then(gated(SandboxGodCommands.statusNode()))
+                // ---- 城策（G140 批）：/worldbox city policy <城号> <城策> ----
+                // 三选一：muster / expand / defend。挂在根链上的一行，跟 god 那支一样过 opOrGod 门槛。
+                .then(gated(CityPolicyCommands.node()))
                 // ---- 开局与存档（M6）：setup start|three|go|reset|status、save info|now ----
                 // setup 与 save 在 /worldbox 下是平级的两条（工单 §三 的指令表就是这么写的），
                 // 所以这里一口气挂两个兄弟节点，仍然只是根链上的一行。
@@ -186,6 +189,8 @@ public final class WorldBoxCommands {
                 .then(DiplomacyCommands.node())
                 // ---- 界面（M4）：hud / labels / territory / armies 开关、select、status ----
                 .then(gated(SandboxUiCommands.node()))
+                // ---- 事件日志（item 97）：log on|off、log latest [n]、log clear ----
+                .then(gated(EventLogCommands.node()))
                 .then(gated(SandboxTravelCommands.node())));
     }
 

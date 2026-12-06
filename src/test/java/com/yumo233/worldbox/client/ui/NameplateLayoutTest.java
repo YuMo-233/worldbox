@@ -54,6 +54,43 @@ class NameplateLayoutTest {
     }
 
     @Test
+    void orthoPlateAtScreenEdgeIsNotDropped() {
+        // 正交下屏幕右边缘的一块牌：中心正好压在边上，牌身还有一半在屏内，必须算「看得见」
+        double halfHeight = 585.107421875;
+        double aspect = 854.0 / 480.0;
+        NameplateLayout.ScreenPoint edge = NameplateLayout.orthoProject(halfHeight * aspect, 0.0,
+                halfHeight, aspect, 854, 480);
+        assertEquals(854.0, edge.screenX(), 1.0E-6, "正交右边缘应正好落在屏幕右边界");
+        NameplateLayout.ScreenBox box = new NameplateLayout.ScreenBox(0, 1, edge.screenX(), edge.screenY(),
+                185.0, 50.0, 0, false);
+        assertTrue(NameplateLayout.boxTouchesScreen(box, 854, 480), "压在屏幕边上的牌不许被当成出屏丢掉");
+        NameplateLayout.ScreenPoint outside = NameplateLayout.orthoProject(halfHeight * aspect + 400.0, 0.0,
+                halfHeight, aspect, 854, 480);
+        NameplateLayout.ScreenBox gone = new NameplateLayout.ScreenBox(0, 2, outside.screenX(), outside.screenY(),
+                185.0, 50.0, 0, false);
+        assertFalse(NameplateLayout.boxTouchesScreen(gone, 854, 480), "完全出屏的牌才丢");
+    }
+
+    @Test
+    void orthoPlateBoxSizeStaysReasonable() {
+        // 正交 854×480、半高 585.1 下 1 个牌面像素 ≈ 3.05 格；148×40 的牌投影到屏幕应是约 185×50
+        double halfHeight = 585.107421875;
+        double aspect = 854.0 / 480.0;
+        double wpp = 2.0 * halfHeight * NameplateLayout.SCREEN_SCALE / 480.0;
+        double halfWorldWidth = NameplateLayout.PLATE_WIDTH_PIXELS * wpp * 0.5;
+        double halfWorldHeight = NameplateLayout.PLATE_HEIGHT_PIXELS * wpp * 0.5;
+        NameplateLayout.ScreenPoint left = NameplateLayout.orthoProject(-halfWorldWidth, halfWorldHeight,
+                halfHeight, aspect, 854, 480);
+        NameplateLayout.ScreenPoint right = NameplateLayout.orthoProject(halfWorldWidth, -halfWorldHeight,
+                halfHeight, aspect, 854, 480);
+        double width = right.screenX() - left.screenX();
+        double height = right.screenY() - left.screenY();
+        assertEquals(185.0, width, 1.0, "正交牌面宽度应约 185 屏幕像素");
+        assertEquals(50.0, height, 1.0, "正交牌面高度应约 50 屏幕像素");
+        assertEquals(148.0 / 40.0, width / height, 0.02, "投影后宽高比保持 148:40");
+    }
+
+    @Test
     void baseWorldPerPixelFollowsResolutionAndFov() {
         double low = NameplateLayout.baseWorldPerPixel(0.7, 720);
         double high = NameplateLayout.baseWorldPerPixel(0.7, 1440);
