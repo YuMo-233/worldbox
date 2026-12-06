@@ -71,6 +71,16 @@ wait_sandbox() {
     return 1
 }
 
+# 把本工区客户端窗口拉到前台（GLFW 只在窗口 active 时才抓鼠标）
+focus_client() {
+    pid=$(powershell -NoProfile -Command "(Get-NetTCPConnection -LocalPort $PORT -State Listen -ErrorAction SilentlyContinue).OwningProcess" 2>/dev/null | tr -d '\r' | head -1)
+    if [ -n "${pid:-}" ]; then
+        powershell -NoProfile -ExecutionPolicy Bypass -File .tmp-gate/focus.ps1 -TargetPid "$pid" 2>/dev/null | sed 's/^/  /'
+    else
+        echo "  没找到占着 $PORT 的客户端，跳过拉前台" >&2
+    fi
+}
+
 case "${1:-health}" in
 health)
     wait_api "${2:-90}"
@@ -88,19 +98,26 @@ up)
     wait_api 180
     ;;
 world)
-    echo "== 建世界 viewstate（已有同名存档就跳过）"
+    echo "== 进世界 viewstate（已有存档就读，读不到再新开）"
     if state | grep -q '"world":true'; then
         echo "已有世界在跑，跳过建世界"
     else
-        call client.createWorld '{"name":"viewstate","seed":"20260406","gamemode":"creative"}'
+        call client.enterWorld '{"world":"viewstate"}'
+        sleep 4
+        if ! state | grep -q '"world":true'; then
+            echo "  没找到存档，新开一个"
+            call client.createWorld '{"name":"viewstate","seed":"20260406","gamemode":"creative"}'
+        fi
     fi
     sleep 3
     state | head -c 500; echo
     ;;
 enter)
-    echo "== 进沙盘（客户端指令，别用控制台）"
+    # /worldbox enter 带权限树 host 门：client.command 跑会 unknown_command，
+    # 必须再套一层 /execute as <玩家> at <玩家> run 走服务端身份。
+    echo "== 进沙盘（/execute as … run worldbox enter）"
     if ! state 2>/dev/null | grep -q 'worldbox:sandbox'; then
-        cmd "/worldbox enter"
+        cmd "/execute as Dev at Dev run worldbox enter"
         sleep 2
     fi
     wait_sandbox
@@ -136,28 +153,29 @@ wheel)
     echo "  $(last '性能 fps=')"
     ;;
 sweep)
-    # G74：一路滚到底再一路滚回顶，读数各记一次
-    echo "== G74 滚到底"
-    for i in $(seq 1 24); do cmd "/worldbox view wheel down"; done
-    sleep 2
+    # G74：一路滚到底（PERSPECTIVE weight=0）再一路滚回顶（ORTHO weight=1，fov 不变）
+    echo "== G74 滚到底（下 ×72）"
+    for i in $(seq 1 72); do cmd "/worldbox view wheel down"; done
+    sleep 2.5
     cmd "/worldbox view info"; sleep 0.4
     echo "  底: $(last '滚轮 dir=')"
     echo "  底: $(last '投影 PERSPECTIVE\|投影 ORTHO\|投影 BLEND')"
     echo "  底: $(last '视角状态：')"
-    echo "== G74 滚回顶"
-    for i in $(seq 1 40); do cmd "/worldbox view wheel up"; done
-    sleep 2
+    echo "== G74 滚回顶（上 ×72）"
+    for i in $(seq 1 72); do cmd "/worldbox view wheel up"; done
+    sleep 2.5
     cmd "/worldbox view info"; sleep 0.4
     echo "  顶: $(last '滚轮 dir=')"
     echo "  顶: $(last '投影 PERSPECTIVE\|投影 ORTHO\|投影 BLEND')"
     echo "  顶: $(last '视角状态：')"
+    echo "  顶: $(last '投影 ORTHO weight=')"
     ;;
 dragpan)
     echo "== G75 左键横拖 200 px（平移只动 XZ、yaw 不变）"
     cmd "/worldbox view mouse"; sleep 0.3
     echo "  前: $(last '鼠标 grabbed=')"
     cmd "/worldbox view drag gesture left 200 0"; sleep 1.0
-    echo "  动作: $(last '拖拽模拟：')"
+    echo "  动作: $(last '拖拽模拟')"
     cmd "/worldbox view mouse"; sleep 0.3
     echo "  后: $(last '鼠标 grabbed=')"
     ;;
@@ -166,7 +184,7 @@ dragright)
     cmd "/worldbox view mouse"; sleep 0.3
     echo "  前: $(last '鼠标 grabbed=')"
     cmd "/worldbox view drag gesture right 200 0"; sleep 1.0
-    echo "  动作: $(last '拖拽模拟：')"
+    echo "  动作: $(last '拖拽模拟')"
     cmd "/worldbox view mouse"; sleep 0.3
     echo "  后: $(last '鼠标 grabbed=')"
     echo "== G76b 右键上下拖 200 px（同样只平移）"
@@ -177,12 +195,36 @@ dragright)
     echo "  后: $(last '鼠标 grabbed=')"
     ;;
 click5)
-    echo "== G77 连点 5 座城"
-    cmd "/worldbox view candidates"; sleep 0.5
-    last "候选 共"
-    grep_n "候选 city:" 12 | sed 's/^/  /'
+    echo "== G77 连点 5 座城（先滚到正交俯瞰，坐标取自 /worldbox view candidates 的 screen=(x,y)）"
+    for i in $(seq 1 6); do cmd "/worldbox view wheel up 6"; done
+    sleep 2.5
+    cmd "/worldbox view info"; sleep 0.4
+    echo "  投影: $(last '投影 PERSPECTIVE\|投影 ORTHO\|投影 BLEND')"
+    cmd "/worldbox view candidates"; sleep 0.8
+    echo "  $(last '候选 共')"
+    coords=$(logu | grep -a "候选 city:" | tail -10 | sed -n 's/.*候选 city:\([0-9]*\) screen=(\([0-9.]*\),\([0-9.]*\)).*/\1 \2 \3/p')
+    echo "$coords" | sed 's/^/  候选 /'
+    n=0
+    while read -r id cx cz; do
+        [ -z "${id:-}" ] && continue
+        n=$((n+1))
+        [ "$n" -gt 5 ] && break
+        cmd "/worldbox view click $cx $cz"; sleep 0.6
+        echo "  点城 #$id ($cx,$cz) → $(last '点击模拟 gui=')"
+    done <<< "$coords"
+    echo "== 左键拖 200 px 之后选中不许变"
+    echo "  拖前: $(last '点击模拟 gui=')"
+    cmd "/worldbox view drag gesture left 200 0"; sleep 1.2
+    echo "  拖动作: $(last '拖拽模拟')"
+    echo "  拖后仍无新的点选日志（拖拽不进 pickAt）：$(last '点击模拟 gui=')"
+    echo "== 右键单击（位移 0 < 4 px）：交给原版使用物品，不进 pickAt"
+    echo "  右键点前: $(last '点击模拟 gui=')"
+    cmd "/worldbox view drag press right"; sleep 0.35
+    cmd "/worldbox view drag release"; sleep 0.8
+    echo "  右键松开: $(last '拖拽模拟 松开')"
+    echo "  右键点后（选中不许变）: $(last '点击模拟 gui=')"
     cmd "/worldbox view mouse"; sleep 0.3
-    echo "  拖前选中: $(last '点选 selected=')"
+    echo "  右键点后鼠标仍自由: $(last '鼠标 grabbed=')"
     ;;
 pitchtest)
     echo "== G78 俯瞰段写 pitch，下一帧必须被按回 90（ADR 0013 二次修订：近景段也锁）"
@@ -263,13 +305,20 @@ shots8)
     ;;
 leave)
     echo "== 退出沙盘（鼠标必须被抓回来、准星回来）"
-    cmd "/worldbox leave"; sleep 3
-    # 窗口失焦时 GLFW 抓不回来（原版行为）：先拉到前台再读
-    powershell -NoProfile -Command "\$w=New-Object -ComObject WScript.Shell; \$null=\$w.AppActivate('Minecraft')" >/dev/null 2>&1
+    # 先把窗口拉前台：GLFW 在非 active 窗口上不抓鼠标，leaveSandbox 也就抓不回来
+    focus_client
     sleep 1
+    cmd "/worldbox view mouse"; sleep 0.3
+    echo "  退出前: $(last '鼠标 grabbed=')"
+    cmd "/execute as Dev at Dev run worldbox leave"; sleep 3
     cmd "/worldbox view mouse"; sleep 0.5
     echo "  退出后: $(last '鼠标 grabbed=')"
+    echo "  解锁日志: $(last '沙盒相机解锁')"
+    echo "  还原朝向: $(last '沙盒相机还原朝向')"
     shot sandbox-exit-1.png
+    ;;
+focus)
+    focus_client
     ;;
 all)
     echo "全部步骤请逐个跑：enter → basemouse → grab → wheel → sweep → dragpan → dragright → click5 → pitchtest → locktest → shot …"

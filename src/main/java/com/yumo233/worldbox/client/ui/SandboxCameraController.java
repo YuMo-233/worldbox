@@ -72,6 +72,14 @@ public final class SandboxCameraController {
     /** 沙盘里钉死的 yaw：进沙盘第一帧记下，之后不许变；{@code null} = 还没记。 */
     private static Float lockedYaw;
 
+    /**
+     * 进沙盘前那一刻的朝向（yaw/pitch）。退出沙盘时要还回去，否则出了沙盘还顶着
+     * 俯瞰角看脚尖（工单硬约束：退出沙盒必须恢复原版）。
+     */
+    private static Float savedYaw;
+
+    private static Float savedPitch;
+
     /** 上一次打「相机 trap」日志的时间（毫秒），免得每帧刷屏。 */
     private static long lastTrapLogMillis;
 
@@ -97,7 +105,10 @@ public final class SandboxCameraController {
         // 进沙盘第一帧：把此刻的朝向记成锁定值（之后任何输入都不许改）
         if (lockedYaw == null) {
             lockedYaw = player.getYRot();
-            LOGGER.info("[worldbox] 沙盒相机锁定 yaw={} pitch={}", lockedYaw, LOCKED_PITCH);
+            savedYaw = player.getYRot();
+            savedPitch = player.getXRot();
+            LOGGER.info("[worldbox] 沙盒相机锁定 yaw={} pitch={}（进沙盘前朝向 yaw={} pitch={} 已记下）",
+                    lockedYaw, LOCKED_PITCH, savedYaw, savedPitch);
         }
         lockPlayerRotation(player);
         // 进沙盘 / 关掉界面回来：原版会想把鼠标抓回去，这里保持自由
@@ -323,11 +334,30 @@ public final class SandboxCameraController {
             }
             wheelForced = null;
         }
-        // 退出沙盘：朝向锁解开，原版自由视角立刻回来
+        // 退出沙盘：朝向锁解开，原版自由视角立刻回来；进沙盘前的朝向也还回去
         if (lockedYaw != null) {
             LOGGER.info("[worldbox] 沙盒相机解锁 yaw={}", lockedYaw);
             lockedYaw = null;
+            restoreRotation(minecraft.player);
         }
+    }
+
+    /** 把进沙盘前记下的朝向还给玩家（退出沙盘时用一次）。 */
+    private static void restoreRotation(LocalPlayer player) {
+        if (player == null || savedYaw == null || savedPitch == null) {
+            savedYaw = null;
+            savedPitch = null;
+            return;
+        }
+        float yaw = savedYaw.floatValue();
+        float pitch = savedPitch.floatValue();
+        player.setYRot(yaw);
+        player.yRotO = yaw;
+        player.setXRot(pitch);
+        player.xRotO = pitch;
+        LOGGER.info("[worldbox] 沙盒相机还原朝向 yaw={} pitch={}", yaw, pitch);
+        savedYaw = null;
+        savedPitch = null;
     }
 
     // ------------------------------------------------------------------ 查询

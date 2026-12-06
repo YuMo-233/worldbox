@@ -27,7 +27,8 @@ public abstract class MouseHandlerMixin {
     @Inject(method = "grabMouse", at = @At("HEAD"), cancellable = true)
     private void worldbox$keepMouseFreeInSandbox(CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level != null && SandboxDimension.isSandbox(minecraft.level)) {
+        boolean sandbox = minecraft.level != null && SandboxDimension.isSandbox(minecraft.level);
+        if (sandbox) {
             ci.cancel();
         }
     }
