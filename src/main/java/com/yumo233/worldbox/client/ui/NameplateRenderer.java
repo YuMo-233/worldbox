@@ -43,6 +43,7 @@ import org.joml.Vector4f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -249,7 +250,7 @@ public final class NameplateRenderer {
         // 工单要求：不从事件投影矩阵反解（该阶段矩阵未必是正交主投影），
         // 直接用主投影同一份 halfHeight，保证牌面尺寸与画面比例一致。
         double orthoHalfHeight = ProjectionMorph.viewHalfHeight(cameraPos.y,
-                SandboxParams.get().seaLevel(), minecraft.options.fov().get());
+                SandboxParams.get().seaLevel(), LiveFov.fovY(minecraft));
         frameOrthoHalfHeight = ortho ? orthoHalfHeight : -1.0;
         // 正交投影的宽高比必须与 GameRendererMixin 塞给主投影的那一份同源（帧缓冲宽高）
         frameOrthoAspect = ortho
