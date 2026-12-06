@@ -197,5 +197,27 @@ srv '/worldbox ui labels on'
 srv '/worldbox pixel on'
 sleep 2
 
+echo "== 画面 07 / 08：透视沿同一视线拉近（距离判别） =="
+# 【诊断用】06 证明「关像素风合成」救不回来，深度写入的怀疑点排除。
+# 剩下的可能里最容易分辨的是「远近」：G168 机位到城#1 约 278 格，牌子几乎在地平线上。
+# 沿同一条视线（朝向 yaw 75 不变）分别退到约 139 格、约 41 格再拍：
+#   - 拉近后牌子出现 → 是远距离下的深度/精度问题（llvmpipe 深度缓冲或远景遮挡）
+#   - 拉近后仍然一块都没有 → 与距离无关，是透视这条路径本身在软件渲染下不出像素
+pair() {
+    local name="$1"; shift
+    tp "$@"
+    sleep 12
+    wait_plates_stable 120
+    shot "$name.png"
+    sleep 1
+    srv '/worldbox ui labels off'
+    sleep 2
+    shot "$name-labels-off.png"
+    srv '/worldbox ui labels on'
+    sleep 2
+}
+pair 07-perspective-mid  615 100 733 75 5      # 城#1 约 139 格
+pair 08-perspective-near 520 100 758 75 14     # 城#1 约 41 格
+
 echo "== 场景结束，产物 =="
 ls -l "$OUT"

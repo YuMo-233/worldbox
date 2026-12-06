@@ -279,6 +279,12 @@ jobs:
           # 是合成 pass 写坏深度才整块消失」，用来区分「云端渲染能力不足」和「我们自己的深度写入」。
           run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff.png" \
                             "$VB_SHOT_DIR/06-perspective-pixeloff-labels-off.png"
+          # 07 / 08 是距离判别诊断：同一条视线拉近到约 139 格、约 41 格。
+          # 出现牌 = 远距离深度精度问题；仍为空 = 透视路径本身在 llvmpipe 下不出像素。
+          run_gate 07-透视中距 "$VB_SHOT_DIR/07-perspective-mid.png" \
+                            "$VB_SHOT_DIR/07-perspective-mid-labels-off.png"
+          run_gate 08-透视近距 "$VB_SHOT_DIR/08-perspective-near.png" \
+                            "$VB_SHOT_DIR/08-perspective-near-labels-off.png"
           cat build/g167-gate.txt
           {
             echo '### 二级判据 G167（本机基线：两组都 exit=0）'
