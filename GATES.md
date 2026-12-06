@@ -2803,3 +2803,12 @@ day 1、守城 `(100,100)`、攻城 `(20,20)`、人口 `1000`、兵力 `100`，�
   `game_place_command_and_click_payload` 三条在 512 档恒红，未打补丁的基线同样这三条红，本单不碰；
   1024 档（默认尺寸）全绿，`All 70 required tests passed`。
   行末 `- [ ]` 是有意留的：这三条还没人认领，认领了再勾。
+
+- [ ] G142: 云端 512 段在 `g88` 之后挂死（既有，与本单无关，未处理）
+  CHECK: gh run view <id> --log | grep -a "Running test batch 'g88:0'" 之后是否还有输出
+  EXPECT: 现在没有：`对局结束 → 拆沙盘 → C2ME 存储线程停` 之后进程静默到被取消
+  CWD: .
+  实测（2026-12-06）：本分支 workflow_dispatch 两次（run `47627514522` 静默 50 分钟、
+  `47632282823` 静默 36 分钟）、`YuMo/sandbox-controls` 一次（run `47624557467`，07:50:07 → 08:30:13）
+  都停在 `GameFrameworkGameTest.g88_phase_transitions_are_correct` 拆沙盘之后，1024 段因此都没跑到。
+  本地 Windows 同代码 10 轮 512 未复现。三次同一位置，属于这一代基线在 Linux runner + 512 档的稳定挂死。

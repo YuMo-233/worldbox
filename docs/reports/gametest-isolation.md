@@ -146,13 +146,44 @@ run4 的 defaultBatch 只跑到 7 条就断了，`far_mesh_height_matches_terrai
 也没有 `GAME TESTS COMPLETE` 汇总行，Gradle 以 `EXIT=1` 退出（这个退出码在正常轮次里也会出现，
 因为那三条既有红会让 gameTestServer 任务判失败，所以不能当判据）。
 
-本补丁跑过 8 次 512 + 3 次 `b0fe9ee` 对照，只有这一次中断，同代码随后又连跑 4 轮（run5–run10 中除去 run4 的部分）都完整。
+本补丁在本地跑过 10 次 512，只有这一次中断，其余 9 轮都完整跑完。
 按偶发记，没有定位到与本补丁相关的证据：收尾只在用例结束时跑 `clearAll` + `restoreState`，
 两者都走既有接口、无 `System.exit`、无阻塞等待外部资源。
 
-## 六、没做的事
+## 六、云端 CI
+
+`build.yml` 的 push 触发只认 master，所以推完分支用
+`gh workflow run "Build & GameTest" --ref YuMo-233/gametest-isolation` 手动触发。
+
+- run `47627514522`（https://github.com/YuMo-233/worldbox/actions/runs/47627514522）：
+  `build` job 绿；`game-test` 的 512 段跑到 `Running test batch 'defaultBatch:0' (27 tests)...` 整批跑完，
+  本用例 `PASS city_build_only_touches_sandbox` 并打出收尾日志
+  `收尾：账本里的 6 座城已还原成建城前方块，模拟退回建城前（城 5 座）`，
+  同一批里 `PASS far_mesh_height_matches_terrain`；随后 `game_place` 三条既有红照旧红（与本地一致）。
+  之后下一个批 `g88:0`（`GameFrameworkGameTest.g88_phase_transitions_are_correct`）跑完
+  「对局结束 → 拆沙盘」那几行，**进程再没输出，静默 50 分钟**，只能手动取消，1024 段没跑到。
+
+- 对照 run `47624557467`（`YuMo/sandbox-controls` 分支的 CI，**不含本补丁**）：
+  512 段同样是 52 条 PASS、`game_place` 三条红，同样卡在 `g88:0` 拆沙盘之后
+  （`07:50:07` 最后一行 → `08:30:13` 被取消）。
+
+两条不同分支、同一位置静默，说明这是这一代基线在 Linux runner + 512 档上的既有挂死，
+跟本补丁无关（本用例在挂死之前已经 PASS 并打完收尾日志）。本地 Windows 上同一份代码 512 档
+10 轮里没有一次挂在这一处（run4 那次中断在本用例之后就没再进任何批）。
+这个挂死不在本单范围，没有去查，只留读数。
+
+- 复跑 run `47632282823`：同样症状。512 段 `09:19:21` 打完「对局结束 → 拆沙盘 → C2ME 存储线程停」
+  之后没有任何输出，到 `09:55:17` 被取消（36 分钟静默），1024 段 skipped。
+
+三次（本分支两次 + `YuMo/sandbox-controls` 一次）都停在同一个位置，是稳定复现而不是偶发。
+云端因此拿不到「512 全绿」的读数；本补丁的云端证据只有：本用例在 512 段 PASS 且打出收尾日志、
+同一批里 `far_mesh_height_matches_terrain` PASS、失败集合与本地一致（`game_place` 三条）。
+1024 档的全绿读数来自本地：`All 70 required tests passed`。
+
+## 七、没做的事
 
 - 没碰 512 档那三条 `game_place`
+- 没查云端 512 档卡在 `g88:0` 的挂死（既有的、与补丁无关，见第六节），没在 Linux 上定位
 - 没碰 `cityplaterefreshstepstayswithinbudget`（run1 的 12 ms 是 JVM 预热抖动，1024 档与后续 8 轮 512 都没再现）
 - 没加新依赖、没改 `build.gradle`、没动 `GATES.md` 里既有的门禁节（只在文件末尾追加了本单的小节）
 - 没开 PR
