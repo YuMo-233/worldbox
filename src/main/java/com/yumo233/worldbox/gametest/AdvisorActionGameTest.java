@@ -176,8 +176,19 @@ public class AdvisorActionGameTest {
                 AiActionService.KIND_SEND_MAIL, Integer.toString(enemy), "declare_war", "看你不爽",
                 AiActionService.CONFIRMED));
         check(confirmed.ok(), "带确认标记的宣战应成功，实际：" + confirmed.message());
+        // 宣战不是立刻打起来：DiplomacyOffice.declareWar 先把双方置 TENSION，记下 warStartDay = 今天 +
+        // warPrepDays（默认 5 天），到日子由 dailyTick 才转 WAR。所以确认后应该马上看到 TENSION。
+        check(sim.stance(me, enemy) == Stance.TENSION,
+                "确认后两国应先进入备战（TENSION），实际 " + sim.stance(me, enemy));
+        // 备战期满转正式开战：tick 一天 = 一天。
+        for (int i = 0; i <= SimRules.WAR_PREP_DAYS_MAX; i++) {
+            sim.tick();
+            if (sim.stance(me, enemy) == Stance.WAR) {
+                break;
+            }
+        }
         check(sim.stance(me, enemy) == Stance.WAR,
-                "确认后两国应在战争状态，实际 " + sim.stance(me, enemy));
+                "备战期满两国应转入战争，实际 " + sim.stance(me, enemy));
 
         // 不改变世界的那几种信不需要确认
         AiActionResultPayload threat = AiActionService.apply(sim, me, action(
