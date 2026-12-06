@@ -118,6 +118,8 @@ public final class SandboxPixelRenderer {
 
     /** 离屏缓冲，尺寸跟着窗口走。 */
     private static RenderTarget art;
+    /** 领土层自己的缓冲：量化之后才叠到成品上，半透明王国色不会被调色板吃掉。 */
+    private static RenderTarget territory;
 
     private static int loggedScreenWidth = -1;
     private static int loggedScreenHeight = -1;
@@ -167,6 +169,8 @@ public final class SandboxPixelRenderer {
             // 远景网格的颜色是「基色 × 明暗」，不能被残留的 shader color 再乘一遍，否则量化会认错基色
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             FarTerrainClient.drawMeshes(modelView, event.getProjectionMatrix());
+            // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
+            drawTerritory(modelView, event.getProjectionMatrix(), target);
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
@@ -177,9 +181,46 @@ public final class SandboxPixelRenderer {
         composite(shader, target, artWidth, artHeight);
     }
 
+    /**
+     * 领土步骤（ADR 0012：领土与地形共用同一套艺术像素网格，不做调色盘量化）。
+     *
+     * <p>领土画在自己的同尺寸缓冲里，深度从 art RT 拷过来（和远景网格同一个投影，深度可比），
+     * 这样既按地形正确遮挡，又能在 {@link #composite} 里<b>量化之后</b>再叠上去 —— 30% 的半透明
+     * 王国色如果先混进 art RT 再走调色板，会被最近的调色板槽整个吃掉（俯瞰段实测等于没画）。</p>
+     */
+    private static void drawTerritory(Matrix4f modelView, Matrix4f baseProjection, RenderTarget artTarget) {
+        RenderTarget layer = ensureTerritoryTarget(artTarget.width, artTarget.height);
+        layer.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+        layer.clear(Minecraft.ON_OSX);
+        if (!TerritoryArtLayer.artPathActive()) {
+            // 像素风关掉（或远景网格没就绪）：art RT 压根不存在，领土交给旧路径。
+            artTarget.bindWrite(true);
+            return;
+        }
+        layer.copyDepthFrom(artTarget);
+        layer.bindWrite(true);
+        try {
+            TerritoryArtLayer.render(modelView, baseProjection);
+        } finally {
+            artTarget.bindWrite(true);
+        }
+    }
+
+    private static RenderTarget ensureTerritoryTarget(int width, int height) {
+        if (territory == null) {
+            territory = new TextureTarget(width, height, true, Minecraft.ON_OSX);
+        }
+        if (territory.width != width || territory.height != height) {
+            territory.resize(width, height, Minecraft.ON_OSX);
+        }
+        return territory;
+    }
+
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
+        // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理）
+        shader.setSampler("TerritoryColor", territory == null ? 0 : territory.getColorTextureId());
         shader.safeGetUniform("ArtSize").set((float) artWidth, (float) artHeight);
         shader.safeGetUniform("DebugMode").set(debugMode());
         // 0 = 不量化直出原色（近景），1 = 完整调色板量化 + 抖动（俯瞰）。端点与交付 A 完全一致。
@@ -251,6 +292,10 @@ public final class SandboxPixelRenderer {
         if (art != null) {
             art.destroyBuffers();
             art = null;
+        }
+        if (territory != null) {
+            territory.destroyBuffers();
+            territory = null;
         }
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;

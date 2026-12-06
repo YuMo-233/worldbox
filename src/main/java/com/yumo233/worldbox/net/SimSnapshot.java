@@ -32,8 +32,8 @@ public final class SimSnapshot {
 
     /** 包内魔数 "WBS1"（WorldBox Sim snapshot v1）。 */
     public static final int MAGIC = 0x57425331;
-    /** 编码版本，改字段时 +1（v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表）。 */
-    public static final int VERSION = 3;
+    /** 编码版本，改字段时 +1（v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；v4：加了城市光束开关）。 */
+    public static final int VERSION = 4;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -100,6 +100,7 @@ public final class SimSnapshot {
     private final boolean territory;
     private final boolean territoryOutline;
     private final boolean armiesOn;
+    private final boolean territoryBeam;
     private final List<PolityInfo> polities;
     private final List<CityInfo> cities;
     private final List<ArmyInfo> armies;
@@ -109,13 +110,23 @@ public final class SimSnapshot {
                        boolean hud, boolean labels, boolean territory, boolean armiesOn,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
-                hud, labels, territory, false, armiesOn, polities, cities, armies);
+                hud, labels, territory, false, armiesOn, true, polities, cities, armies);
+    }
+
+    /** 不带光束开关的老构造：光束默认开（原版远景就有光柱）。 */
+    public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                       int selectedKind, int selectedId,
+                       boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                       boolean armiesOn,
+                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, true, polities, cities, armies);
     }
 
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
-                       boolean armiesOn,
+                       boolean armiesOn, boolean territoryBeam,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies) {
         this.day = day;
         this.speed = speed;
@@ -128,6 +139,7 @@ public final class SimSnapshot {
         this.territory = territory;
         this.territoryOutline = territoryOutline;
         this.armiesOn = armiesOn;
+        this.territoryBeam = territoryBeam;
         this.polities = List.copyOf(polities);
         this.cities = List.copyOf(cities);
         this.armies = List.copyOf(armies);
@@ -136,13 +148,20 @@ public final class SimSnapshot {
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean armiesOn) {
-        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn);
+        return from(view, selectedKind, selectedId, hud, labels, territory, false, armiesOn, true);
     }
 
     /** 同上，多一个「疆域只画轮廓」开关（相机离地很远时自动打开）。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn) {
+        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn, true);
+    }
+
+    /** 同上，多一个「城市竖直光束」开关（{@code /worldbox ui territory beam on|off}）。 */
+    public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
+                                   boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                                   boolean armiesOn, boolean territoryBeam) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
@@ -162,7 +181,7 @@ public final class SimSnapshot {
         }
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                pol, cts, arms);
+                territoryBeam, pol, cts, arms);
     }
 
     public long day() { return day; }
@@ -193,6 +212,9 @@ public final class SimSnapshot {
 
     /** 军队旗帜开关。名字避开 {@link #armies()} 这个列表访问器。 */
     public boolean armiesOn() { return armiesOn; }
+
+    /** 城市竖直光束开关（默认开；正俯视角下自动不画，见 {@code TerritoryBeam}）。 */
+    public boolean territoryBeam() { return territoryBeam; }
 
     public List<PolityInfo> polities() { return polities; }
 
@@ -248,7 +270,7 @@ public final class SimSnapshot {
         h = mix(h, selectedKind);
         h = mix(h, selectedId);
         h = mix(h, (hud ? 1 : 0) | (labels ? 2 : 0) | (this.territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                | (territoryOutline ? 16 : 0));
+                | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0));
         // v3：王国也进指纹，首都是谁的皇冠 / 同盟角标变了要重发
         h = mix(h, polities.size());
         for (PolityInfo p : polities) {
@@ -320,7 +342,7 @@ public final class SimSnapshot {
             writeVarInt(out, selectedKind);
             writeVarInt(out, selectedId);
             writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                    | (territoryOutline ? 16 : 0));
+                    | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0));
 
             writeVarInt(out, polities.size());
             for (PolityInfo p : polities) {
@@ -470,7 +492,7 @@ public final class SimSnapshot {
             }
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
-                    (flags & 8) != 0,
+                    (flags & 8) != 0, (flags & 32) != 0,
                     polities, cities, armies);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
