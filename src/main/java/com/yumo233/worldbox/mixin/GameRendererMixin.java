@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -73,5 +74,19 @@ public abstract class GameRendererMixin {
                     String.format(java.util.Locale.ROOT, "%.4f", result.m33()));
         }
         cir.setReturnValue(result);
+    }
+
+    /**
+     * 中心渐变过渡的落笔点（ADR 0017 / Item 115）：放在 {@code render} 的 TAIL。
+     *
+     * <p>这一行是「本帧所有像素都画完、但还没 {@code blitToScreen} 上屏」的唯一位置：
+     * 旧帧抓下来的是完整的一帧，遮罩盖上去也在同一帧就生效，不会晚一帧抖。
+     * 抓帧（离屏 blit）和画遮罩都在这儿，{@link com.yumo233.worldbox.client.render.ViewTransition}
+     * 自己判该不该画。</p>
+     */
+    @Inject(method = "render(Lnet/minecraft/client/DeltaTracker;Z)V", at = @At("TAIL"))
+    private void worldbox$transitionOverlay(net.minecraft.client.DeltaTracker deltaTracker,
+            boolean renderLevel, CallbackInfo ci) {
+        com.yumo233.worldbox.client.render.ViewTransition.onFrameEnd(renderLevel);
     }
 }

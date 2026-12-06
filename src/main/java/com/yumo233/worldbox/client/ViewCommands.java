@@ -3,6 +3,7 @@ package com.yumo233.worldbox.client;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -48,7 +49,8 @@ public final class ViewCommands {
                         .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))))
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
-                        .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))));
+                        .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
+                .then(Commands.literal("fade").executes(context -> fade(context.getSource())));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -84,6 +86,22 @@ public final class ViewCommands {
                 camera.orthoHalfHeight());
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * 中心渐变过渡的读数（Item 115 / ADR 0017）。
+     *
+     * <p>一行：{@code 过渡状态=RUNNING progress=0.420 时长=600ms 原因=维度 贴图=854x480}。
+     * 这是已有 {@code view info} 家族里的诊断行，格式被门禁脚本 grep，跟 info 一样中文字面量直接写。</p>
+     */
+    private static int fade(CommandSourceStack source) {
+        ViewTransition.Report report = ViewTransition.report();
+        source.sendSuccess(() -> Component.translatable("worldbox.view.fade.line",
+                report.state(), report.progress(), report.durationMillis(),
+                Component.translatable("worldbox.view.fade.reason." + report.reason()),
+                report.texture(), report.created(), report.released()), false);
+        LOGGER.info("[worldbox] {}", report.logLine());
         return 1;
     }
 

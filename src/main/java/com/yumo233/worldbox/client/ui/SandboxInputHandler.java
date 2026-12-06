@@ -63,6 +63,10 @@ public final class SandboxInputHandler {
         if (com.yumo233.worldbox.client.setup.SetupClientState.selecting()) {
             return;
         }
+        // 中心渐变过渡期间输入全部吃掉（ADR 0017）：这里不查 isCanceled，得自己让路
+        if (com.yumo233.worldbox.client.render.ViewTransition.active()) {
+            return;
+        }
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return;
@@ -88,6 +92,10 @@ public final class SandboxInputHandler {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            return;
+        }
+        if (com.yumo233.worldbox.client.render.ViewTransition.active()) {
+            // 过渡期间不切选中（同一条「输入全部吃掉」）
             return;
         }
         SimSnapshot snapshot = SimClientState.snapshot();

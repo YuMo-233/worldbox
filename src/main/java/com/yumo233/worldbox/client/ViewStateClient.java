@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client;
 
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.client.Minecraft;
@@ -18,6 +19,9 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 @OnlyIn(Dist.CLIENT)
 public final class ViewStateClient {
 
+    /** 上一次看到的 {@link ViewState#transitionGeneration()}：变了就说明刚起了一次视角段渐变。 */
+    private static long lastGeneration;
+
     private ViewStateClient() {
     }
 
@@ -34,6 +38,14 @@ public final class ViewStateClient {
             return;
         }
         double cameraY = minecraft.gameRenderer.getMainCamera().getPosition().y;
-        ViewState.get().update(cameraY, System.nanoTime() / 1_000_000L);
+        ViewState state = ViewState.get();
+        state.update(cameraY, System.nanoTime() / 1_000_000L);
+        // 视角段切换（俯瞰↔近景）也走一遍中心渐变（ADR 0017，0.3 秒，和 ProjectionMorph 叠加）。
+        // 这里只发个信号：真正抓帧要等本帧画完（GameRenderer.render 的 TAIL），抓到的才是旧画面。
+        long generation = state.transitionGeneration();
+        if (generation != lastGeneration) {
+            lastGeneration = generation;
+            ViewTransition.beginView();
+        }
     }
 }

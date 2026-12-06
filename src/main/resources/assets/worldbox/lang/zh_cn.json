@@ -38,5 +38,9 @@
   "worldbox.panel.none": "无",
   "worldbox.panel.garrison": "驻扎",
   "worldbox.panel.alliance_level": "第 %s 级",
-  "worldbox.panel.march_value": "%s 格/天"
+  "worldbox.panel.march_value": "%s 格/天",
+  "worldbox.view.fade.line": "过渡状态=%s progress=%s 时长=%sms 原因=%s 贴图=%s ｜ 贴图 建/废=%s/%s",
+  "worldbox.view.fade.reason.dimension": "维度",
+  "worldbox.view.fade.reason.view": "视角",
+  "worldbox.view.fade.reason.none": "无"
 }

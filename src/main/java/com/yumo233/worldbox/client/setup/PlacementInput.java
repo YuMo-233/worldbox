@@ -14,6 +14,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import org.lwjgl.glfw.GLFW;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.net.PlaceTribePayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -36,6 +37,10 @@ public final class PlacementInput {
         }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            return;
+        }
+        if (ViewTransition.active()) {
+            // 中心渐变过渡期间输入全部吃掉（ADR 0017）：这个处理口不看 isCanceled，得自己让路
             return;
         }
         if (!SetupClientState.selecting() || !SetupClientState.hasHover()) {

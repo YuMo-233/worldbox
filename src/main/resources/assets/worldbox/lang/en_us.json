@@ -38,5 +38,9 @@
   "worldbox.panel.none": "none",
   "worldbox.panel.garrison": "stationed",
   "worldbox.panel.alliance_level": "Level %s",
-  "worldbox.panel.march_value": "%s blocks/day"
+  "worldbox.panel.march_value": "%s blocks/day",
+  "worldbox.view.fade.line": "Fade state=%s progress=%s duration=%sms reason=%s texture=%s | textures created/released=%s/%s",
+  "worldbox.view.fade.reason.dimension": "dimension",
+  "worldbox.view.fade.reason.view": "view",
+  "worldbox.view.fade.reason.none": "none"
 }
