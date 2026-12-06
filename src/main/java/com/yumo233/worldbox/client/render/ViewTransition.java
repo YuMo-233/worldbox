@@ -259,13 +259,14 @@ public final class ViewTransition {
                     GL11.GL_COLOR_BUFFER_BIT, GL11.GL_NEAREST);
             snapshotWidth = width;
             snapshotHeight = height;
-            // 主缓冲的绑定/viewport 还回去，后面的 GUI、blitToScreen 照旧
-            main.bindWrite(true);
             return true;
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] fade 抓帧抛异常，跳过过渡", e);
             releaseSnapshot();
             return false;
+        } finally {
+            // 无论成败都把主缓冲的绑定/viewport 还回去；否则后面的 GUI 和 blitToScreen 会画到贴图上
+            main.bindWrite(true);
         }
     }
 
@@ -298,6 +299,12 @@ public final class ViewTransition {
         shader.safeGetUniform("Progress").set(progress);
         shader.safeGetUniform("Aspect").set(aspect);
 
+        // 这里是 GameRenderer 的尾巴，身上的 GL 状态是 GUI 留下的；用完必须原样还回去
+        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean depthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
+        boolean depthWrite = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+        boolean cull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean blend = GL11.glIsEnabled(GL11.GL_BLEND);
         RenderSystem.disableScissor();
         RenderSystem.disableDepthTest();
         RenderSystem.depthMask(false);
@@ -315,10 +322,28 @@ public final class ViewTransition {
             BufferUploader.draw(builder.buildOrThrow());
         } finally {
             shader.clear();
-            RenderSystem.disableBlend();
-            RenderSystem.enableDepthTest();
-            RenderSystem.depthMask(true);
-            RenderSystem.enableCull();
+            if (blend) {
+                RenderSystem.enableBlend();
+            } else {
+                RenderSystem.disableBlend();
+            }
+            if (cull) {
+                RenderSystem.enableCull();
+            } else {
+                RenderSystem.disableCull();
+            }
+            RenderSystem.depthMask(depthWrite);
+            if (depthTest) {
+                RenderSystem.enableDepthTest();
+            } else {
+                RenderSystem.disableDepthTest();
+            }
+            // 只开关测试，scissor 框没动过，重新打开就是原样
+            if (scissor) {
+                GlStateManager._enableScissorTest();
+            } else {
+                GlStateManager._disableScissorTest();
+            }
         }
     }
 

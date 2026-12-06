@@ -3305,20 +3305,21 @@ Item 115 / ADR 0017：维度进出与俯瞰↔近景切换时，旧画面从**�
   CHECK: ./gradlew build --console=plain
   EXPECT: 包含 "BUILD SUCCESSFUL"
   CWD: .
-  实测（2026-12-06）：`BUILD SUCCESSFUL in 25s`（6 actionable tasks）。
+  实测（2026-12-07）：`BUILD SUCCESSFUL in 9s`（6 actionable tasks）。
 
 - [x] G115-2: 单测全绿
   CHECK: ./gradlew test --no-build-cache --rerun-tasks --console=plain
   EXPECT: 0 failures 0 errors
   CWD: .
-  实测（2026-12-06）：`BUILD SUCCESSFUL in 22s`；JUnit XML 汇总 `xml files=44 tests=319 failures=0 errors=0`
+  实测（2026-12-07）：`BUILD SUCCESSFUL in 15s`；JUnit XML 汇总 `xml files=45 tests=333 failures=0 errors=0 skipped=0`
   （其中新增 `ViewFadeMathTest` 6 条、`ViewStateTransitionGenerationTest` 2 条）。
 
 - [x] G115-3: GameTest 1024 / 512 两档全过
   CHECK: `run/config/worldbox-common.toml` 第 19 行 `size` 分别改 1024 / 512，各跑
          `./gradlew runGameTestServer --console=plain`，跑完还原成 1024
-  EXPECT: 两档都含 "All 80 required tests passed :)"
+  EXPECT: 两档都含 "All 81 required tests passed :)"
   CWD: .
-  实测（2026-12-06）：1024 → `========= 80 GAME TESTS COMPLETE IN 1.086 min ======================`、
-  `All 80 required tests passed :)`（`BUILD SUCCESSFUL in 1m 31s`）；
-  512 → 同样 `All 80 required tests passed :)`（`BUILD SUCCESSFUL in 1m 1s`）。跑完已把 `size` 还原成 `1024`。
+  实测（2026-12-07）：1024 → `========= 81 GAME TESTS COMPLETE IN 1.056 min ======================`、
+  `All 81 required tests passed :)`（`BUILD SUCCESSFUL in 1m 28s`）；
+  512 → `========= 81 GAME TESTS COMPLETE IN 42.93 s ======================`、
+  `All 81 required tests passed :)`（`BUILD SUCCESSFUL in 1m 9s`）。跑完已把 `size` 还原成 `1024`。

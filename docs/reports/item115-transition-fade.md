@@ -1,9 +1,9 @@
 # Item 115 中心渐变过渡（进出沙盘 / 视角段切换）报告
 
-- 分支：`YuMo-233/yumo-115-sandbox-view`（Orca 工区 `C:\Users\Administrator\orca\workspaces\小游戏mod\bonefish`）
+- 分支：`YuMo/transition-fade`（Orca 工区 `C:\Users\Administrator\orca\workspaces\小游戏mod\bonefish`）
 - ADR：`docs/adr/0017-transition-fades.md`（2026-12-06 采纳）
 - 环境：MC 1.21.1 / NeoForge 21.1.268 / Java 21（`C:/Program Files/Java/jdk-21.0.11`）
-- 门禁编号：`G115-1` ~ `G115-8`（写在 `GATES.md` 本节）
+- 门禁编号：`G115-1` ~ `G115-8`（写在 `GATES.md` 的 G115 节）
 
 ## 1. 做了什么（一句话）
 
