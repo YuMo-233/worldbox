@@ -30,6 +30,7 @@ public final class AuiHud {
     private static String statusKey = "";
     private static String selectionKey = "";
     private static int lastKind = Integer.MIN_VALUE;
+    private static boolean oldPanelYielded;
     private static long statusGeneration = -1L;
     private static long selectionGeneration = -1L;
     private static int retryCooldown;
@@ -196,7 +197,12 @@ public final class AuiHud {
             selectionGeneration = generation;
             selectionKey = "";
             lastKind = Integer.MIN_VALUE;
+            oldPanelYielded = false;
         }
+        // item 98 收口：右上角新面板在场时，左上角这套旧面板让位，同一时刻只留一套。
+        // 新面板被 /worldbox ui panel off 关掉、或者没选中，旧面板恢复原样（工单 G163）。
+        setOldPanelYielded(snapshot.panel()
+                && (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY));
         boolean geometryChanged = kind != lastKind;
         if (!geometryChanged && key.toString().equals(selectionKey)) {
             return;
@@ -266,6 +272,29 @@ public final class AuiHud {
     private static void showRows(Document document, int kind) {
         toggleRows(document, "wb-city", kind == SimSnapshot.SELECT_CITY);
         toggleRows(document, "wb-army", kind == SimSnapshot.SELECT_ARMY);
+    }
+
+    /**
+     * 旧左上角面板整体让位 / 恢复：只改 {@code #panel} 根元素的 {@code wb-hidden}，
+     * 不动里面任何数值，所以新面板一关、选中一撤，旧面板立刻原样回来。
+     */
+    private static void setOldPanelYielded(boolean yielded) {
+        if (yielded == oldPanelYielded) {
+            return;
+        }
+        oldPanelYielded = yielded;
+        if (selectionDoc == null) {
+            return;
+        }
+        Element panel = selectionDoc.getElementById("panel");
+        if (panel == null) {
+            return;
+        }
+        if (yielded) {
+            panel.getClassList().add("wb-hidden");
+        } else {
+            panel.getClassList().remove("wb-hidden");
+        }
     }
 
     private static void toggleRows(Document document, String className, boolean visible) {
