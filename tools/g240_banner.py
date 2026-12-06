@@ -363,10 +363,11 @@ def main():
     print("截图：%s（%dx%d，guiScale=%d）" % (args.shot, W, H, args.gui_scale))
     print("横幅带：y=%d..%d 高=%d（期望 ≈%d），带内纯白文字外框=%s 居中偏移=%+.1f"
           % (y0, y1, y1 - y0, expect_h, text_box, center - W / 2.0))
-    print("字簇：共 %d 个，汉字段 %d 个（间隙 >%d 处断开），ASCII 段 %d 个"
-          % (len(clusters), len(cjk_clusters), CJK_GAP_MAX, len(ascii_clusters)))
+    print("字簇：共 %d 个（汉字段 %d 个 / ASCII 段 %d 个），断点规则：%s"
+          % (len(clusters), len(cjk_clusters), len(ascii_clusters), how))
     print("字簇明细：" + " ".join("[%d..%d]" % (c[0], c[1]) for c in clusters))
-    print("汉字基准框：%s" % out["cjk_region"])
+    print("汉字基准框：%s（字高 %d 设备像素，笔画众数 %d）"
+          % (out["cjk_region"], out.get("crop_ink_height", 0), out.get("crop_stroke_mode", 0)))
     if out.get("plates") is not None:
         print("牌矩形 %d 个，与基准相交 %d 个" % (len(out["plates"]), len(out.get("plate_hits") or [])))
     print("总判定：%s" % ("通过" if out["pass"] else "不通过"))

@@ -75,6 +75,19 @@ verify_banner() { # 参数：截图  牌矩形文件
   python "$ROOT/tools/g240_banner.py" --shot "$shot" --gui-scale "$GSCALE" --plates "$boxes" | grep -a 汉字基准框
 }
 
+echo "== 进世界（sandbox 存档 shape；新起的客户端停在标题界面，不进去连 HUD 都没有） =="
+"$M" -s "$S" call client.enterWorld world=shape >/dev/null 2>&1 || true
+# getWorldInfo 是服务端口子，标题界面上会失败/没维度；拿到「dimension」就说明世界加载完了
+for i in $(seq 1 40); do
+  info=$("$M" -s "$S" call mc.getWorldInfo 2>/dev/null || true)
+  if echo "$info" | grep -q '"dimension"'; then
+    echo "  [ok] 世界已加载（第 $i 次探测）：$(echo "$info" | tr -d '[:space:]' | cut -c1-120)"; break
+  fi
+  sleep 2
+  [ "$i" = 40 ] && { echo "  [FATAL] 80 秒还没进世界，最后返回：$info" >&2; exit 4; }
+done
+sleep 3
+
 echo "== 冻结世界 =="
 GSCALE=$(grep -a "^guiScale:" "$ROOT/run/options.txt" | cut -d: -f2 | tr -d ' ')
 GSCALE="${GSCALE:-2}"
@@ -123,6 +136,9 @@ shot "$TMP/_o-on.png"
 cp "$OUT/_o-on.png" "$OUT/02-ortho.png"
 echo "-- _o 差集（牌子矩形） --"
 python "$ROOT/tools/g240_plate_boxes.py" "$TMP/_o-off.png" "$TMP/_o-on.png" | tee "$TMP/o_boxes.txt"
+NB=$(grep -ac "x=" "$TMP/o_boxes.txt" || true)
+[ "${NB:-0}" -ge 1 ] || { echo "  [FATAL] 正交段没量到任何牌矩形（世界没进？机位不对？）" >&2; exit 5; }
+echo "  [ok] 正交段牌矩形 $NB 块"
 # 提示行基准：横幅汉字自己（G240 --ref-region）。横幅框若落在任何牌框上说明切段错了，脚本会失败
 verify_banner "$OUT/02-ortho.png" "$TMP/o_boxes.txt"
 MARK2=$(log_mark)
