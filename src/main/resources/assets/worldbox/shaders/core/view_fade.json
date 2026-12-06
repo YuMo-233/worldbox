@@ -1,0 +1,11 @@
+{
+  "vertex": "worldbox:view_fade",
+  "fragment": "worldbox:view_fade",
+  "samplers": [
+    { "name": "OldFrame" }
+  ],
+  "uniforms": [
+    { "name": "Progress", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "Aspect", "type": "float", "count": 1, "values": [1.7777778] }
+  ]
+}

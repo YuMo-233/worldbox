@@ -3293,3 +3293,32 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 两个哈希相同
   CWD: 各仓
   实测（2026-12-06）：worldbox 两行 `64418fc4c1218fcbabcdd4c3ee6f9ca54e730521`；yumoai 两行 `aa191725d0309ce07b26c4bc7ca602c131d28084`；scaffold 两行 `a7b2d57e0b84ec7187a1954009b9f16d092cb4ab`。只推 `docs-tidy`，没合主干。记录时是本条门禁所在提交之前一次提交；门禁条文提交后哈希自然前进一条，命令重跑仍是两行相同。
+---
+
+## 进出沙盘与视角段的中心渐变（G115-1 ~ G115-8，2026-12-06）
+
+Item 115 / ADR 0017：维度进出与俯瞰↔近景切换时，旧画面从**屏幕中心**圆形揭开、向外淡出，
+新画面从中心露出来；过渡期吃输入、结束即释放贴图。触发点两处：`Minecraft.setLevel`（维度换的那一刻，
+不是发指令那一刻）、`ViewState.transitionGeneration()` 变化（视角段真切换）。
+
+- [x] G115-1: 能构建
+  CHECK: ./gradlew build --console=plain
+  EXPECT: 包含 "BUILD SUCCESSFUL"
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 25s`（6 actionable tasks）。
+
+- [x] G115-2: 单测全绿
+  CHECK: ./gradlew test --no-build-cache --rerun-tasks --console=plain
+  EXPECT: 0 failures 0 errors
+  CWD: .
+  实测（2026-12-06）：`BUILD SUCCESSFUL in 22s`；JUnit XML 汇总 `xml files=44 tests=319 failures=0 errors=0`
+  （其中新增 `ViewFadeMathTest` 6 条、`ViewStateTransitionGenerationTest` 2 条）。
+
+- [x] G115-3: GameTest 1024 / 512 两档全过
+  CHECK: `run/config/worldbox-common.toml` 第 19 行 `size` 分别改 1024 / 512，各跑
+         `./gradlew runGameTestServer --console=plain`，跑完还原成 1024
+  EXPECT: 两档都含 "All 80 required tests passed :)"
+  CWD: .
+  实测（2026-12-06）：1024 → `========= 80 GAME TESTS COMPLETE IN 1.086 min ======================`、
+  `All 80 required tests passed :)`（`BUILD SUCCESSFUL in 1m 31s`）；
+  512 → 同样 `All 80 required tests passed :)`（`BUILD SUCCESSFUL in 1m 1s`）。跑完已把 `size` 还原成 `1024`。

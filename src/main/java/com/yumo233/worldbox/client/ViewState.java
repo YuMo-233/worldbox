@@ -84,6 +84,15 @@ public final class ViewState {
     /** 上一帧 update() 的时间戳：{@link #force} 不走 update，得用同一个时钟。 */
     private long lastNowMillis;
 
+    /**
+     * 「开始一次视角段渐变」的次数，只增不减（{@link #forget} 也不回退）。
+     *
+     * <p>这是给中心渐变过渡用的触发信号（ADR 0017）：客户端每帧比对它有没有变，
+     * 变了就在本帧尾巴抓一帧旧画面开 0.3 秒淡出。用计数器而不是「正在渐变」布尔，
+     * 是因为渐变可能在两帧之间就开始并结束（卡顿/首帧），计数器不会漏；</p>
+     */
+    private long transitionGeneration;
+
     public ViewState() {
         this(intProperty("worldbox.view.overviewAbove", 120),
                 intProperty("worldbox.view.nearBelow", 80),
@@ -197,6 +206,15 @@ public final class ViewState {
         fadeTo = target == Phase.OVERVIEW ? 1.0f : 0.0f;
         fadeStart = nowMillis;
         transitioning = true;
+        transitionGeneration++;
+    }
+
+    /**
+     * 视角段渐变开始过几次（单调递增）。客户端拿它当「该抓一帧做中心渐变」的信号，
+     * 见 {@code ViewStateClient} 与 {@code ViewTransition#beginView()}。
+     */
+    public long transitionGeneration() {
+        return transitionGeneration;
     }
 
     private void advanceFade(long nowMillis) {
