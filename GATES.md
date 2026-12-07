@@ -500,4 +500,4 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CHECK: `git diff --stat origin/master...HEAD`；`git diff origin/master...HEAD --name-only -- src/main/resources/worldbox/pages/hud src/main/java/com/yumo233/worldbox/sim src/main/java/com/yumo233/worldbox/game src/main/java/com/yumo233/worldbox/client`
   EXPECT: diff 只含 `build.gradle`（若本次没动就是没有）、`.github/workflows/build.yml`、`GATES.md`、`docs/reports/`；若编译不过逼出了最小代码改动，每处单独列明并写原因；上面第二条命令输出为空（HUD 页面与 sim/game/client 一行没动）
   CWD: worldbox 检出根
-  实测（2026-12-07，HEAD=5131c5e）：`3 files changed, 157 insertions(+), 2 deletions(-)`，文件是 `.github/workflows/build.yml`、`GATES.md`、`docs/reports/item117-yumoai-bump.md`；第二条命令输出为空。`build.gradle` 没在 diff 里（master 上坐标已是 1.1.2，本次没动）。补写本行实测后 GATES.md 再多 1 行，其余不变。
+  实测（2026-12-07，HEAD=c6faa15）：`3 files changed, 159 insertions(+), 2 deletions(-)`，文件是 `.github/workflows/build.yml`、`GATES.md`、`docs/reports/item117-yumoai-bump.md`；第二条命令输出为空。`build.gradle` 没在 diff 里（master 上坐标已是 1.1.2，本次没动）。本行补写会让 GATES.md 再多 1 行，文件清单不变。
