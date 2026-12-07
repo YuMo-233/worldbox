@@ -2,8 +2,9 @@
 
 > 工单：Item 114（`specs/worldbox-sandbox-controls-v2.md`）。ADR 0016 修订 0013 §1/§5。
 > 分支 `YuMo/sandbox-controls-v2`，起点 `45e51ef`（origin/master，含 `bd104fa`）。
-> 2026-12-07 10:05 rebase 到 `origin/master` `0ffb293`：GATES.md 冲突取 master 版（136 行），
-> 只在末尾追加本单门禁段（旧 G165–G178 历史段不带回）；rebase 后 HEAD `0e2a4a9`。
+> 2026-12-07 10:42 二次 rebase 到 `origin/master` `5c688da`（AI 参谋接线合并后）：GATES.md 冲突一律取
+> master 版（186 行，含 G256/G257），只在末尾追加本单门禁段（旧 G165–G178 历史段不带回）；
+> rebase 后 HEAD `7ca88a9`。（首次 rebase 的基是 `0ffb293`、HEAD `0e2a4a9`，已随 master 前滚作废。）
 > 本文每条门禁都附原始日志行或截图文件名；截图在 `docs/debug_shots/controls2/`。
 
 ## 0. 一句话结论
@@ -49,17 +50,18 @@
 | G114-3 | `./gradlew runGameTestServer --console=plain`（1024） | `.tmp-g114/gametest-1024.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s` |
 | G114-4 | `size` 改 512 后同上 | 改前 `sed -n '19p'` → `	size = 512`；`.tmp-g114/gametest-512.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完还原 `	size = 1024` |
 
-### 3.1.1 rebase 后复跑（2026-12-07 10:05 ~ 10:07，HEAD `0e2a4a9`）
+### 3.1.1 rebase 后复跑（2026-12-07 10:42 ~ 10:45，基 `5c688da`，HEAD `7ca88a9`）
 
 | 门禁 | 命令 | 读数 |
 |---|---|---|
-| G114-1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 17s`，`7 actionable tasks: 5 executed, 2 up-to-date`（日志 `.tmp-sandboxv2/build.log`） |
-| G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 18s`；`build/test-results/test/*.xml` 汇总 48 个套件 `tests=359 failures=0 errors=0 skipped=0`（比 rebase 前多 12 例，来自 master 侧新套件；`CameraDragMathTest` 16、`OverviewOrientationTest` 6 仍全过） |
-| G114-3 | 1024 档 GameTest | **未复跑**：rebase 后 visual 槽被扩容任务独占、可用内存 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」；沿用 rebase 前读数 `All 81 required tests passed :)`（见 §3.1） |
-| G114-4 | 512 档 GameTest | `sed -n '19p'` 改前 `	size = 1024` → `	size = 512`；日志 `.tmp-sandboxv2/gametest-512.log` 含 `========= 81 GAME TESTS COMPLETE IN 55.47 s`、`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 23s`；跑完还原 `	sed -n '19p'` = `	size = 1024` |
+| G114-1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 16s`，`7 actionable tasks: 4 executed, 3 up-to-date`（日志 `.tmp-sandboxv2/build2.log`） |
+| G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 15s`；`build/test-results/test/*.xml` 汇总 50 个套件 `tests=370 failures=0 errors=0 skipped=0`（比首次 rebase 后多 2 个套件 11 例，来自 master 侧 advisor 接线；`CameraDragMathTest` 16、`OverviewOrientationTest` 6 仍全过；日志 `.tmp-sandboxv2/test2.log`） |
+| G114-3 | 1024 档 GameTest | **未复跑**：rebase 后 visual 槽被扩容任务独占、空余内存一度只有 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，本轮只跑了 512 档；1024 档沿用 rebase 前 81 条用例的读数（见 §3.1），master 侧 advisor 合并后 86 条用例由 PR 的 CI `game-test` job（512+1024 双尺寸）覆盖 |
+| G114-4 | 512 档 GameTest | `sed -n '19p'` 改前 `	size = 1024` → `	size = 512`；日志 `.tmp-sandboxv2/gametest-512-r2.log` 含 `========= 86 GAME TESTS COMPLETE IN 29.23 s`、`All 86 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完还原 `	sed -n '19p'` = `	size = 1024` |
 
-环境：headless 槽 `mcgate.cmd acquire --holder sandbox-v2-headless --kind headless` → `ACQUIRED slot=headless-1`，512 档跑完
-`mcgate.cmd release --holder sandbox-v2-headless --kind headless` → `RELEASED slot=headless-1`。
+环境：headless 槽 `mcgate.cmd acquire --holder sandbox-v2-headless --kind headless` →
+`ACQUIRED slot=headless-1 holder=sandbox-v2-headless hold=40min`，512 档跑完
+`mcgate.cmd release --holder sandbox-v2-headless --kind headless` → `RELEASED slot=headless-1 holder=sandbox-v2-headless`。
 近景段两条真窗口门禁（§5 第 1 条与新增的「滚轮不切物品栏」）本轮没拍：协调方 2026-12-07 10:27 指示本机
 visual 槽归视觉槽扩容任务独占（`holder=visual-spike-nodp`），本线停止抢槽、不做假读数，等对方喊槽空了再补。
 
