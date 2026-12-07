@@ -36,7 +36,9 @@ log_reply() {
 # client.command 会被「客户端指令表里有同名根节点」的规则截胡，见 lib.sh 的 vb_server_cmd。
 srv() { log_reply "$(vb_server_cmd "$1")" "$1"; }
 
-# 客户端指令：/tp @s 这类要用玩家自己的执行源
+# 客户端指令通道（/api/clientcommand）。**别拿它发 /tp**：客户端指令表里 `tp` 根节点
+# 也存在（服务端指令会同步给补全），scaffold 判成客户端指令就回 unknown_command，
+# 可同一句在云端又能转发成功——靠不住。位移动一律用 srv 的 execute as @a。
 cli() { log_reply "$(vb_cmd "$1")" "$1"; }
 
 shot() {
@@ -58,10 +60,11 @@ dump_diag() {
 }
 
 tp() {
-    # 发两次：OVERVIEW 阶段的相机锁会把 pitch 钉回 90，第一次会被吃掉（G168 实测）
-    cli "/tp @s $1 $2 $3 $4 $5"
+    # 走控制台 + execute as @a：/tp 需要玩家执行源，而 player 源只能这么拿。
+    # 发两次：OVERVIEW 阶段的相机锁会把 pitch 钉回 90，第一次会被吃掉（G168 实测）。
+    srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
     sleep 1
-    cli "/tp @s $1 $2 $3 $4 $5"
+    srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
     sleep 2
     dump_diag '  机位'
 }

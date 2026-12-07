@@ -8,11 +8,30 @@
 #
 # 用法：在别的脚本里 `. "$(dirname "$0")/lib.sh"`，调用者自己负责 set -euo pipefail。
 
+# Windows 的 Git Bash（MSYS2）会在启动原生程序前「猜路径」：任何含 / 的参数都被
+# 改写成 C:/Program Files/Git/...，于是 JSON 体里的 "/execute ..." 到了游戏里变成
+# "C:/Program Files/Git/execute ..."（实测回包原文）。含冒号的字符串它不动，所以
+# 只有一部分指令会坏——最难查。这一层发的全是 JSON 体和 URL，一律关掉这项改写。
+# Linux/云端没有这个变量，设了也无副作用。
+export MSYS_NO_PATHCONV=1
+export MSYS2_ARG_CONV_EXCL='*'
+export MSYS2_ENV_CONV_EXCL='*'
+
 # ---------------------------------------------------------------- HTTP 客户端
 VB_PORT="${VB_PORT:-25599}"
 VB_BASE="${VB_BASE:-http://127.0.0.1:${VB_PORT}}"
 # 建世界最长 180 s（scaffold 侧的 CREATE_TIMEOUT_MS），HTTP 超时必须比它宽。
 VB_HTTP_TIMEOUT="${VB_HTTP_TIMEOUT:-60}"
+# JSON 字符串转义只做两件事：反斜杠、双引号。游戏指令里不会有控制字符，
+# 所以**不用 python**——Windows 的 Git Bash（MSYS2）会把带 / 的字符串当路径改写
+# （参数和环境变量都改），`/execute ...` 到游戏里变成 `C:/Program Files/Git/execute ...`
+# （实测回包原文）。纯 bash + sed 转义，压根不经过原生程序的参数，绕开这条改写。
+vb_json_str() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    printf '%s' "$s"
+}
 
 vb_curl() { curl -sS --max-time "$VB_HTTP_TIMEOUT" "$@"; }
 
@@ -30,11 +49,14 @@ vb_call() {
 }
 
 # 发一条游戏指令（客户端指令优先，否则交服务端）。参数里带引号/空格也安全：
-# JSON 转义交给 python3 的标准库，不吃 shell 的亏。
+# JSON 转义交给 python 的标准库，不吃 shell 的亏。
+#
+# 指令文本走**环境变量**递给 python，不走命令行参数：Windows 的 Git Bash（MSYS2）
+# 会把以 / 开头的参数当路径改写成 C:/Program Files/Git/...，于是 `/execute ...`
+# 到游戏里变成 `C:/Program Files/Git/execute ...`（实测：回包原文就是这句）。
+# 环境变量不过那条改写。
 vb_cmd() {
-    local body
-    body=$(python3 -c 'import json,sys; print(json.dumps({"command": sys.argv[1]}))' "$1")
-    vb_post /api/clientcommand "$body"
+    vb_post /api/clientcommand "{\"command\":\"$(vb_json_str "$1")\"}"
 }
 
 # 以**服务端控制台**身份（权限 4）执行一条指令：scaffold 的 mc.runCommand。
@@ -46,9 +68,7 @@ vb_cmd() {
 # 于是所有 /worldbox 服务端子指令都会被这条规则吃掉（实测：setup / sim / ui 全是
 # unknown_command）。服务端指令一律走这里。
 vb_server_cmd() {
-    local args
-    args=$(python3 -c 'import json,sys; print(json.dumps({"command": sys.argv[1]}))' "$1")
-    vb_call mc.runCommand "$args"
+    vb_call mc.runCommand "{\"command\":\"$(vb_json_str "$1")\"}"
 }
 
 # 拍一张整帧 PNG 到 <file>。只存盘，绝不回看。
