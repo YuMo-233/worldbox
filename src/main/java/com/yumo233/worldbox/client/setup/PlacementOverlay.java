@@ -32,12 +32,17 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SetupSites;
 
 /**
- * 选点模式的画面（M6）：绿色/红色地表网格 + 鼠标预览框 + 屏幕下方提示。
+ * 选点模式的画面（M6 + ADR 0021 二次确认）：绿色/红色地表网格 + 鼠标预览框 + 屏幕下方提示。
  *
  * <p>绿/红数据是服务端一次性推下来的 {@link SetupGridPayload}（每 8 格一格，byte[] 原因码），
  * 这里把每个采样格铺成一块贴地四边形：合法绿、非法红，相机看得见就看，看不见自然被剔除。
  * 悬停格用 {@link ScreenRay} 从鼠标反查地面，预览框边长 = 初始城建成区边长
  * （tier2 {@code BUILD_RADIUS=16} → 33×33）。底部提示文案直接来自 {@link SetupSites#hint}。</p>
+ *
+ * <p><b>ADR 0021</b>：左键单击只把预览框钉到悬停格（{@link PlacementConfirm} 进预览态，
+ * 之后幽灵营地跟着预览落点走、不跟鼠标），点「确定」按钮（{@link PlacementConfirmHud}）
+ * 才真正建部落；取消 / ESC / 右键短按撤掉预览。AUI 面板在场时文字与按钮都由它画，
+ * 这里只在 AUI 缺席时画纯文字 + 原版风格按钮兜底（命中矩形与 AUI 共用同一套坐标）。</p>
  *
  * <p>本类只在客户端加载；服务端不 import 任何 {@code client.*}（工单硬约束）。</p>
  */
@@ -174,9 +179,16 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
     private static long previewSignature() {
         long h = 1469598103934665603L;
         h = mix(h, SetupClientState.revision());
-        h = mix(h, SetupClientState.hasHover() ? 1 : 0);
-        h = mix(h, SetupClientState.hoverX());
-        h = mix(h, SetupClientState.hoverZ());
+        if (PlacementConfirm.previewing()) {
+            // 预览态：幽灵营地钉在确认落点上，不跟鼠标（点别处才会挪）
+            h = mix(h, 2);
+            h = mix(h, PlacementConfirm.x());
+            h = mix(h, PlacementConfirm.z());
+        } else {
+            h = mix(h, SetupClientState.hasHover() ? 1 : 0);
+            h = mix(h, SetupClientState.hoverX());
+            h = mix(h, SetupClientState.hoverZ());
+        }
         h = mix(h, FarTerrainClient.heightmapStamp());
         return h;
     }
@@ -218,22 +230,30 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
     }
 
     private static MeshUploader.MeshHandle rebuildPreview() {
-        if (!SetupClientState.hasHover()) {
-            return null;
-        }
+        int anchorX;
+        int anchorZ;
         SetupGridPayload grid = SetupClientState.grid();
         if (grid == null) {
             return null;
         }
+        if (PlacementConfirm.previewing()) {
+            anchorX = PlacementConfirm.x();
+            anchorZ = PlacementConfirm.z();
+        } else if (SetupClientState.hasHover()) {
+            anchorX = SetupClientState.hoverX();
+            anchorZ = SetupClientState.hoverZ();
+        } else {
+            return null;
+        }
         int step = grid.step();
-        int centerX = SetupClientState.hoverX() / step * step + step / 2;
-        int centerZ = SetupClientState.hoverZ() / step * step + step / 2;
+        int centerX = anchorX / step * step + step / 2;
+        int centerZ = anchorZ / step * step + step / 2;
         int half = PREVIEW_SIDE / 2; // 16
         int x0 = centerX - half;
         int z0 = centerZ - half;
         int x1 = x0 + PREVIEW_SIDE;
         int z1 = z0 + PREVIEW_SIDE;
-        SetupSites.Reason reason = grid.reasonAt(SetupClientState.hoverX(), SetupClientState.hoverZ());
+        SetupSites.Reason reason = grid.reasonAt(anchorX, anchorZ);
         int color = reason == SetupSites.Reason.OK ? LEGAL_PREVIEW : ILLEGAL_PREVIEW;
 
         GeometryBuilder builder = new GeometryBuilder(8);
@@ -274,19 +294,62 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         if (!SetupClientState.selecting()) {
             return;
         }
-        String hint = SetupClientState.hasHover() ? SetupClientState.hoverHint() : "移动鼠标选个地方";
-        int width = minecraft.font.width(hint);
-        int x = (minecraft.getWindow().getGuiScaledWidth() - width) / 2;
-        int y = minecraft.getWindow().getGuiScaledHeight() - 32;
-        int color = 0xFFFFFFFF;
-        if (SetupClientState.hasHover()) {
-            color = SetupClientState.hoverReason() == SetupSites.Reason.OK ? 0xFF55FF88 : 0xFFFF7777;
+        // AUI 放置面板在场时，文字与「确定 / 取消」按钮都由它画，这里不重复画一份
+        if (PlacementConfirmHud.auiAvailable()) {
+            return;
         }
+        int guiWidth = minecraft.getWindow().getGuiScaledWidth();
+        int guiHeight = minecraft.getWindow().getGuiScaledHeight();
+        boolean preview = PlacementConfirm.previewing();
+        String hint;
+        boolean legal = true;
+        if (preview) {
+            int px = PlacementConfirm.x();
+            int pz = PlacementConfirm.z();
+            SetupGridPayload grid = SetupClientState.grid();
+            SetupSites.Reason reason = grid == null ? SetupSites.Reason.OUT_OF_BOUNDS : grid.reasonAt(px, pz);
+            legal = reason == SetupSites.Reason.OK;
+            hint = "落点 (" + px + ", " + pz + ")：" + (legal ? "点「确定」在这里建部落"
+                    : SetupSites.hint(reason, grid == null ? 0 : grid.settleMinDistance(),
+                            grid == null ? 0 : grid.settleMinDistance()));
+        } else if (SetupClientState.hasHover()) {
+            hint = SetupClientState.hoverHint();
+            legal = SetupClientState.hoverReason() == SetupSites.Reason.OK;
+        } else {
+            hint = "移动鼠标选个地方";
+        }
+        int color = legal ? 0xFF55FF88 : 0xFFFF7777;
+        if (!preview && !SetupClientState.hasHover()) {
+            color = 0xFFFFFFFF;
+        }
+        int width = minecraft.font.width(hint);
+        int x = (guiWidth - width) / 2;
+        int y = guiHeight - 32;
         graphics.fill(x - 5, y - 3, x + width + 5, y + 9, 0x90000000);
         graphics.drawString(minecraft.font, hint, x, y, color, true);
-        String tip = "左键放下你的部落（每人一个）";
+        String tip = preview ? "右键 / ESC 取消 · 左键点别处挪预览" : "左键单击只挪预览（不建城），点「确定」才建部落";
         int tipWidth = minecraft.font.width(tip);
-        graphics.drawString(minecraft.font, tip, (minecraft.getWindow().getGuiScaledWidth() - tipWidth) / 2, y + 12, 0xFFCCCCCC, true);
+        graphics.drawString(minecraft.font, tip, (guiWidth - tipWidth) / 2, y + 12, 0xFFCCCCCC, true);
+        if (preview) {
+            // AUI 缺席时的原版风格按钮：命中走 PlacementConfirmHud.fallback*Rect 同一套矩形
+            drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackConfirmRect(guiWidth, guiHeight),
+                    "确定", legal, true);
+            drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackCancelRect(guiWidth, guiHeight),
+                    "取消", true, false);
+        }
+    }
+
+    private static void drawFallbackButton(GuiGraphics graphics, Minecraft minecraft,
+            PlacementConfirmHud.ButtonRect rect, String label, boolean enabled, boolean primary) {
+        int x = (int) rect.x();
+        int y = (int) rect.y();
+        int w = (int) rect.width();
+        int h = (int) rect.height();
+        graphics.fill(x - 1, y - 1, x + w + 1, y + h + 1, 0xFF000000);
+        int background = !enabled ? 0xCC464646 : primary ? 0xCC008C3C : 0xCC2E3646;
+        graphics.fill(x, y, x + w, y + h, background);
+        int textColor = enabled ? 0xFFFFFFFF : 0xFF9FB0C4;
+        graphics.drawString(minecraft.font, label, x + (w - minecraft.font.width(label)) / 2, y + 3, textColor, true);
     }
 
     /** 调试探针：当前绿/红网格的四边形数。 */

@@ -361,8 +361,9 @@ public final class AuiHud {
     private static final String EVENTLOG_PATH = "worldbox/hud/eventlog.html";
     private static final String PANEL_PATH = "worldbox/hud/panel.html";
 
-    /** 4 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
-    private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH);
+    /** 5 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
+    private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH,
+            com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH);
 
     /** 每个页面上次打日志时的「档位 + 视口尺寸」，用来避免每 tick 刷屏。 */
     private static final Map<String, String> zoomLoggedKey = new HashMap<>();

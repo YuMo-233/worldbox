@@ -237,6 +237,70 @@ body.wb-body {
     text-overflow: ellipsis;
 }
 
+/* ==================== 底部放置确认面板（place.html，item 138） ====================
+   只在选点模式出现；「确定」按钮是 AUI 元素，但 AUI 平面文档不收鼠标分发，
+   命中由 PlacementInput 拿包围盒自己算 —— 所以别给它加 pointer-events，
+   尺寸变了也无所谓，命中每 tick 读一次包围盒。
+   位置：底部居中，悬在原版提示文字（overlay 画的 y=vh-32 一行）上方；
+   AUI 1.3.2 的坑（见文件头）：max-* 只写裸长度，位置可用 calc。 */
+
+.wb-place {
+    position: fixed;
+    left: 50%;
+    bottom: 52px;
+    box-sizing: border-box;
+    width: 220px;
+    margin-left: -110px; /* 宽 220 的一半：不依赖 transform 的居中 */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 5px;
+    background: rgba(9, 12, 20, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    pointer-events: none;
+}
+
+.wb-place .wb-hint {
+    max-width: 208px; /* 裸长度，别写 calc（AUI 1.3.2 会静默跳过） */
+}
+
+/* 非法落点时把提示标红（Java 挂/摘 wb-bad） */
+.wb-bad {
+    color: #ff7777 !important;
+}
+
+.wb-place-actions {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+    margin-top: 1px;
+}
+
+.wb-btn {
+    box-sizing: border-box;
+    width: 44px;
+    height: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    background: rgba(46, 54, 70, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.wb-btn-ok {
+    background: rgba(0, 140, 60, 0.90);
+}
+
+/* 落点非法时「确定」置灰（只是视觉，命中后 PlacementConfirm 还会再核一次合法性） */
+.wb-btn-off {
+    background: rgba(70, 70, 70, 0.90);
+    color: #9fb0c4;
+}
+
 /* ==================== 视口自适应（@media 按文档视口求值，mode=gui 下就是 GUI 视口） ==================== */
 
 /* 超窄视口（320 这类）：状态条 chip 再收一圈，保证 5 个仍在一行；两块侧栏收到 44vw，
