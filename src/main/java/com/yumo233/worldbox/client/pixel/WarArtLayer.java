@@ -68,7 +68,10 @@ public final class WarArtLayer {
     private static MeshUploader.MeshHandle bloodHandle;
     private static MeshUploader.MeshHandle marchHandle;
     private static int lastBloodQuads;
+    private static int lastMarchQuads;
     private static int lastLineCount;
+    /** 首条虚线的两端（世界格，起点是军队插值位置）。门禁取证用，没有虚线时留 null。 */
+    private static WarArtGeometry.March lastMarch;
 
     private WarArtLayer() {
     }
@@ -132,8 +135,10 @@ public final class WarArtLayer {
         // 3) 行军虚线：军队端点每帧插值，所以每帧重建
         List<WarArtGeometry.March> lines = marchLines(snapshot);
         lastLineCount = lines.size();
+        lastMarch = lines.isEmpty() ? null : lines.get(0);
         FarGeometry march = WarArtGeometry.marchLines(lines, height);
         marchHandle = reupload(marchHandle, march, false);
+        lastMarchQuads = marchHandle == null ? 0 : march.quadCount();
         if (marchHandle != null) {
             drawGeometry(marchHandle, modelView, projection, true);
         }
@@ -203,6 +208,8 @@ public final class WarArtLayer {
             marchHandle = null;
         }
         lastLineCount = 0;
+        lastMarchQuads = 0;
+        lastMarch = null;
     }
 
     /** 和 {@link TerritoryArtLayer} 同款渲染状态：透明缓冲必须用分离 alpha 混合。 */
@@ -238,22 +245,37 @@ public final class WarArtLayer {
 
     /**
      * {@code /worldbox view war} 的一行读数：
-     * {@code wars=交战对数 battles_live=存活痕迹数 stains=当前血点四边形数 line=行军虚线数 phase=...}。
+     * {@code wars=交战对数 battles_live=存活痕迹数 stains=当前血点四边形数 line=行军虚线数 phase=...}，
+     * 后面跟取证用的明细：{@code bloodq=上一帧血点四边形数 marchq=上一帧虚线四边形数 captured=破城痕迹数
+     * march0=首条虚线 起点x,起点z->终点x,终点z}（没有虚线时 {@code march0=none}）。
      */
     public static String diagnosticsLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
         int wars = snapshot == null ? 0 : snapshot.wars().size();
         int live = traceBook.size();
         int stains = 0;
+        int captured = 0;
         for (WarArtGeometry.Trace trace : traceBook.traces()) {
             stains += trace.captured() ? 40 : 35;
+            if (trace.captured()) {
+                captured++;
+            }
         }
         int line = lastLineCount;
+        WarArtGeometry.March first = lastMarch;
         if (snapshot != null && overviewPhase()) {
-            line = marchLines(snapshot).size();
+            List<WarArtGeometry.March> lines = marchLines(snapshot);
+            line = lines.size();
+            first = lines.isEmpty() ? null : lines.get(0);
         }
-        return String.format(Locale.ROOT, "wars=%d battles_live=%d stains=%d line=%d phase=%s",
-                wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR");
+        String march0 = first == null ? "none"
+                : String.format(Locale.ROOT, "%.1f,%.1f->%d,%d",
+                first.fromX(), first.fromZ(), first.toX(), first.toZ());
+        return String.format(Locale.ROOT,
+                "wars=%d battles_live=%d stains=%d line=%d phase=%s"
+                        + " bloodq=%d marchq=%d captured=%d march0=%s",
+                wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR",
+                lastBloodQuads, lastMarchQuads, captured, march0);
     }
 
     /** 存活痕迹数（门禁 / 测试用）。 */
