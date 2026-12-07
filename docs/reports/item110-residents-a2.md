@@ -50,20 +50,20 @@
 
 | 门禁 | 命令 | 读数 |
 |---|---|---|
-| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 14s` |
-| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 18s`；`tests=336 skipped=0 failures=0 errors=0 files=44`（基线 325 + 新增 11） |
+| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 20s`（rebase 到 origin/master `0ffb293` 后；rebase 前 14s） |
+| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 24s`；`tests=348 skipped=0 failures=0 errors=0 files=47`（origin/master 基线 337 + 新增 11；rebase 前基线 325，读数 336） |
 | G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s` |
 | G210-4 GameTest 512 | `-Dsandbox.size=512` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；跑完 `run/config/worldbox-common.toml:19: size = 1024` |
 | G210-5 快照 v6 往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿 |
-| G210-6 命令读数 | `/worldbox view residents` | **待补：需要 visual 槽，尚未拍** |
-| G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：需要 visual 槽，尚未拍** |
-| G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：需要 visual 槽，尚未拍** |
+| G210-6 命令读数 | `/worldbox view residents` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
+| G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
+| G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 
 新增 11 条单测：`net/SimSnapshotTest`（6→10）——`roundTripResidents`、`clipsResidentsToHardLimit`、`decodeTruncatesOversizedResidentBlock`、`emptyResidentsRoundTrip`；新建 `sim/ResidentDutyTest`（7 条）——兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12。
 
 ### 待补：代码已实现、视觉未取证
 
-G210-6/7/8 三条都是**真机取证**，需要 `mcadb.cmd launch` 起沙盘客户端。本轮执行期间 `visual-1` 窗口槽先后被两个别的工人占着（`mcgate status` 实测：01:09 起 `holder=mcadb:sculpin remaining≈1709s`，01:37 该槽到期后立刻被 `holder=mcadb:bonefish remaining=1794s` 接手），按项目硬规则「同一时刻只允许一个 MC 客户端实例」不许 `--force` 硬起第二个，只能盯槽等空；按约定只等了 40 分钟（01:01→01:41），到点收工，所以这三条**没有跑，也没有编造读数**，`GATES.md` 里明确标成未勾选的待补项。取证脚本已经写死流程（进沙盘 → `setup three`+`go` → 三档机位各拍「居民关/开」一对 → 抓 `view residents` 与 `view info` 的 fps → 量像素），槽一空直接 `bash tools/g210_residents_shots.sh <serial>` 补拍即可。
+G210-6/7/8 三条都是**真机取证**，需要 `mcadb.cmd launch` 起沙盘客户端。2026-12-07 协调人下令：本机 visual 槽这段时间归「视觉槽扩容」任务独占（`mcgate status` 实测 10:27 `holder=visual-spike-nodp`，机器上 1 个客户端、可用内存 0.9GB），其他人不许起客户端、不许抢槽，命令到就停拍；本轮因此**没有跑，也没有编造读数**，`GATES.md` 里明确标成未勾选的待补项，槽释放后再补。此前 01:09–01:41 也曾被 `mcadb:sculpin` / `mcadb:bonefish` 依次占满。取证脚本已经写死流程（进沙盘 → `setup three`+`go` → 三档机位各拍「居民关/开」一对 → 抓 `view residents` 与 `view info` 的 fps → 量像素），槽一空直接 `bash tools/g210_residents_shots.sh <serial>` 补拍即可。
 
 涉及的部分是**代码已实现、编译与单测通过、视觉上尚未取证**：近景（原版生物模型 + 玩家皮肤/村民/僵尸 + 士兵铁甲）、中档（皮肤正面纸片走 `SandboxPixelRenderer` 艺术缓冲、`QUANTIZE = 0`）、俯瞰不画。取证脚本已经写好并自测过判定逻辑（合成图：30 px 判定 near PASS、3 个 10 px 判定 mid PASS、全等图判定 far PASS），槽位一空跑一遍即可。
 
