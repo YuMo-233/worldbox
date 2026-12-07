@@ -1,0 +1,166 @@
+package com.yumo233.worldbox.advisor;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.yumo233.worldbox.sim.CityPolicy;
+
+/**
+ * 工具参数的解析与校验（工单 §3）。
+ *
+ * <p>模型给的 JSON 什么都可能：少字段、字符串里混空格、数组里塞 200 个 id、policy 写个
+ * 不存在的词。这里把「能收」和「不能收」一次性定死，出错只抛
+ * {@link IllegalArgumentException}，由 {@link AdvisorTools} 转成一句中文失败回执；</p>
+ *
+ * <p>纯 Java（只依赖 Gson），单测直接喂字符串。上限：一次最多改
+ * {@value #MAX_CITY_IDS} 座城、信正文最多 {@value #MAX_MAIL_CHARS} 字。</p>
+ */
+public final class AdvisorToolArgs {
+
+    /** 一次 {@code set_city_policy} 最多改几座城。 */
+    public static final int MAX_CITY_IDS = 64;
+    /** 信件正文最多多少字。 */
+    public static final int MAX_MAIL_CHARS = 200;
+
+    private AdvisorToolArgs() {}
+
+    /** 工具名 → 参数对象；空串 / 空对象都当「没有参数」。 */
+    public static JsonObject object(String inputJson) {
+        if (inputJson == null || inputJson.isBlank()) {
+            return new JsonObject();
+        }
+        JsonElement parsed;
+        try {
+            parsed = com.google.gson.JsonParser.parseString(inputJson);
+        } catch (RuntimeException e) {
+            throw new IllegalArgumentException("参数不是合法 JSON");
+        }
+        if (!parsed.isJsonObject()) {
+            throw new IllegalArgumentException("参数得是一个 JSON 对象");
+        }
+        return parsed.getAsJsonObject();
+    }
+
+    /** 必填的正整数 id。 */
+    public static int requireId(JsonObject args, String field, String label) {
+        JsonElement element = args.get(field);
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 " + field + "（" + label + "）");
+        }
+        int value = asInt(element, field);
+        if (value <= 0) {
+            throw new IllegalArgumentException(field + " 得是正整数（" + label + "），收到 " + value);
+        }
+        return value;
+    }
+
+    /** 可选 id：缺省 / 0 / null 都返回 0。 */
+    public static int optionalId(JsonObject args, String field, String label) {
+        JsonElement element = args.get(field);
+        if (element == null || element.isJsonNull()) {
+            return 0;
+        }
+        int value = asInt(element, field);
+        if (value < 0) {
+            throw new IllegalArgumentException(field + " 不能是负数（" + label + "），收到 " + value);
+        }
+        return value;
+    }
+
+    /**
+     * {@code cityIds}：非空、最多 {@value #MAX_CITY_IDS} 个、每个都是正整数，重复的只留第一次。
+     */
+    public static List<Integer> cityIds(JsonObject args) {
+        JsonElement element = args.get("cityIds");
+        if (element == null || element.isJsonNull() || !element.isJsonArray()) {
+            throw new IllegalArgumentException("缺少参数 cityIds（要一个城 id 数组）");
+        }
+        JsonArray array = element.getAsJsonArray();
+        if (array.isEmpty()) {
+            throw new IllegalArgumentException("cityIds 不能是空数组");
+        }
+        if (array.size() > MAX_CITY_IDS) {
+            throw new IllegalArgumentException("一次最多改 " + MAX_CITY_IDS + " 座城，收到 " + array.size());
+        }
+        List<Integer> out = new ArrayList<>(array.size());
+        for (JsonElement item : array) {
+            int id = asInt(item, "cityIds");
+            if (id <= 0) {
+                throw new IllegalArgumentException("cityIds 里有不合法的城 id：" + id);
+            }
+            if (!out.contains(id)) {
+                out.add(id);
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    /** {@code policy}：只认 muster / expand / defend（大小写不敏感）。 */
+    public static CityPolicy policy(JsonObject args) {
+        JsonElement element = args.get("policy");
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 policy（muster / expand / defend）");
+        }
+        String raw = element.getAsString();
+        CityPolicy policy = CityPolicy.fromId(raw);
+        if (policy == null) {
+            throw new IllegalArgumentException("policy 只能是 muster / expand / defend，收到「"
+                    + (raw == null ? "" : raw.trim()) + "」");
+        }
+        return policy;
+    }
+
+    /** {@code kind}：五种信之一。 */
+    public static AdvisorMailKind mailKind(JsonObject args) {
+        JsonElement element = args.get("kind");
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 kind（threat / negotiate / peace / declare_war / betray）");
+        }
+        AdvisorMailKind kind = AdvisorMailKind.parse(element.getAsString());
+        if (kind == null) {
+            throw new IllegalArgumentException("kind 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+                    + element.getAsString() + "」");
+        }
+        return kind;
+    }
+
+    /** 信正文：去掉首尾空白后不能为空，最长 {@value #MAX_MAIL_CHARS} 字（超出截断）。 */
+    public static String mailText(JsonObject args) {
+        JsonElement element = args.get("text");
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 text（信件正文）");
+        }
+        String text = element.getAsString().trim();
+        if (text.isEmpty()) {
+            throw new IllegalArgumentException("text 不能是空的");
+        }
+        return text.length() <= MAX_MAIL_CHARS ? text : text.substring(0, MAX_MAIL_CHARS);
+    }
+
+    /** 截到 {@code max} 字（换行变「；」，省得回执里堆成一大段）。 */
+    public static String shorten(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        String oneLine = text.replace('\n', '；');
+        return oneLine.length() <= max ? oneLine : oneLine.substring(0, Math.max(0, max - 1)) + "…";
+    }
+
+    private static int asInt(JsonElement element, String field) {
+        if (element instanceof JsonPrimitive primitive && primitive.isNumber()) {
+            return primitive.getAsInt();
+        }
+        if (element instanceof JsonPrimitive primitive && primitive.isString()) {
+            try {
+                return Integer.parseInt(primitive.getAsString().trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(field + " 得是整数，收到「" + primitive.getAsString() + "」");
+            }
+        }
+        throw new IllegalArgumentException(field + " 得是整数");
+    }
+}

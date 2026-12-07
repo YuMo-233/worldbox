@@ -1,0 +1,464 @@
+package com.yumo233.worldbox.advisor;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.net.AiActionPayload;
+import com.yumo233.worldbox.net.AiActionResultInbox;
+import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
+import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
+import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.yumoai.ContextProvider;
+import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.tool.ToolObserver;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.network.chat.Component;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * 客户端这头的「AI 参谋接线」（工单 §2 / §3 / §5）。
+ *
+ * <p>四件事，全在这一个类里：</p>
+ * <ol>
+ *   <li><b>上下文</b>：给 yumoai 注册 {@link ContextProvider}，每轮说话前现拼一份自己的局势；</li>
+ *   <li><b>工具</b>：进对局（{@code phase == RUNNING}）注册五个工具，离开或对局结束立刻注销 ——
+ *       不在局里的时候模型手里不该有能改世界的按钮；</li>
+ *   <li><b>动作</b>：工具在 yumoai 的工作线程上跑，这里把请求排进队列，客户端 tick 再发包
+ *       （别在网络线程之外直接碰连接），然后等工作线程等回执；</li>
+ *   <li><b>计划确认</b>：宣战 / 背叛不直接发，先记成 pending，让模型走 {@code submit_plan} 弹卡片；
+ *       玩家点「就这么干」后 {@link #onPlanConfirmed} 才把 pending 动作补上
+ *       {@value AiActionService#CONFIRMED} 标记发出去。</li>
+ * </ol>
+ *
+ * <p>为什么不在确认回调里解析计划文本：{@code AiPlan} 只有 summary / steps / risk 三个自由文本字段，
+ * 解析中文步骤等于猜。改成「工具先记住要干什么，确认后原样执行」—— 简单、确定，
+ * 代价是一次对话只能挂一个待确认动作（同时宣战两国得分两次问）。</p>
+ */
+public final class AdvisorClient {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** 动作等回执最多等多久（模型那边的工具超时是 15 秒，这里留足余量）。 */
+    public static final int ACTION_TIMEOUT_MILLIS = 4000;
+
+    /** {@code query_world} 的详细摘要最多多少字（普通工具回执是 200，这个是例外，见报告）。 */
+    public static final int MAX_DETAIL_CHARS = 600;
+
+    /** 详细摘要里最多列几条事件。 */
+    public static final int MAX_DETAIL_EVENTS = 20;
+
+    private static final AtomicInteger NEXT_ACTION_ID = new AtomicInteger(1);
+
+    /** 已经发出、还在等回执的动作。 */
+    private static final Map<Integer, CompletableFuture<AiActionResultPayload>> WAITING = new ConcurrentHashMap<>();
+    /** 确认后补发的动作（没人等回执），actionId → 给人看的名字，回执到了弹一句系统消息。 */
+    private static final Map<Integer, String> DETACHED = new ConcurrentHashMap<>();
+    /** 待发包，客户端 tick 统一发。 */
+    private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
+    /** 等玩家确认的大动作（同一时间只有一个）。 */
+    private static final AtomicReference<PendingPlan> PENDING_PLAN = new AtomicReference<>();
+
+    private static volatile int selfPolityId;
+    private static boolean toolsOn;
+
+    /** 一条等确认的大动作。 */
+    private record PendingPlan(int toPolityId, AdvisorMailKind kind, String text) {}
+
+    private AdvisorClient() {}
+
+    /** 客户端初始化时调一次：注册上下文、计划回调、工具观察者（工具本身进对局才注册）。 */
+    public static void install() {
+        YumoAi.setContextProvider((ContextProvider) question -> contextText());
+        // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
+        YumoAi.setPlanListener(plan -> LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary));
+        YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
+        YumoAi.setToolObserver(new ToolObserver() {
+            @Override
+            public void onToolStart(String name, String label) {
+                LOGGER.info("[worldbox] 参谋调用工具 {}（{}）", name, label);
+            }
+
+            @Override
+            public void onToolResult(String name, boolean ok, String brief) {
+                LOGGER.info("[worldbox] 工具 {} 结束：{}（{}）", name, ok ? "成功" : "失败", brief);
+            }
+        });
+        LOGGER.info("[worldbox] 参谋已接上电（进对局后注册工具）");
+    }
+
+    // ---------------------------------------------------------------- 每 tick
+
+    /** 客户端 tick：进/出对局时换工具表、发排队动作、收服务端回执。 */
+    @SubscribeEvent
+    public static void onClientTick(ClientTickEvent.Post event) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        selfPolityId = resolveSelfPolity(snapshot);
+        boolean inGame = snapshot != null && snapshot.phase() == SimSnapshot.PHASE_RUNNING;
+        if (inGame != toolsOn) {
+            if (inGame) {
+                registerTools();
+            } else {
+                unregisterTools();
+            }
+        }
+        flushOutbound();
+        drainResults();
+    }
+
+    private static void registerTools() {
+        if (toolsOn) {
+            return;
+        }
+        for (AiTool tool : AdvisorTools.all(new SnapshotBackend())) {
+            YumoAi.registerTool(tool);
+        }
+        toolsOn = true;
+        LOGGER.info("[worldbox] 参谋工具已注册（5 个）");
+    }
+
+    private static void unregisterTools() {
+        if (!toolsOn) {
+            return;
+        }
+        for (AiTool tool : AdvisorTools.all(new SnapshotBackend())) {
+            YumoAi.unregisterTool(tool.name());
+        }
+        toolsOn = false;
+        PENDING_PLAN.set(null);
+        LOGGER.info("[worldbox] 参谋工具已注销");
+    }
+
+    private static void flushOutbound() {
+        AiActionPayload payload;
+        while ((payload = OUTBOUND.poll()) != null) {
+            PacketDistributor.sendToServer(payload);
+        }
+    }
+
+    private static void drainResults() {
+        AiActionResultPayload result;
+        while ((result = AiActionResultInbox.poll()) != null) {
+            CompletableFuture<AiActionResultPayload> future = WAITING.remove(result.actionId());
+            if (future != null) {
+                future.complete(result);
+                continue;
+            }
+            String label = DETACHED.remove(result.actionId());
+            if (label != null) {
+                showMessage(label + "：" + result.message());
+                LOGGER.info("[worldbox] 确认后补发的「{}」回执：{} {}", label,
+                        result.ok() ? "成功" : "失败", result.message());
+            } else {
+                LOGGER.warn("[worldbox] 收到一条对不上号的动作回执 #{}：{}", result.actionId(), result.message());
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 上下文
+
+    /** 每轮对话的世界上下文（yumoai 在模型请求前调）。 */
+    public static String contextText() {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        return AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+    }
+
+    /** 事件文案：走语言文件，跟左侧日志面板同一套模板。 */
+    private static String eventText(EventInfo event) {
+        try {
+            return Component.translatable(event.messageKey(), event.params().toArray()).getString();
+        } catch (RuntimeException e) {
+            return event.messageKey();
+        }
+    }
+
+    /** 自己是谁：快照里 playerUuid 对得上自己 UUID 的那个王国。 */
+    static int resolveSelfPolity(SimSnapshot snapshot) {
+        if (snapshot == null) {
+            return 0;
+        }
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            return 0;
+        }
+        UUID me = player.getUUID();
+        for (PolityInfo polity : snapshot.polities()) {
+            if (polity.playerUuid().equals(me.toString())) {
+                return polity.id();
+            }
+        }
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- 计划确认
+
+    /**
+     * 玩家在计划卡片上点了「就这么干」：把刚才记住的那条宣战 / 背叛原样发出去（带 confirmed）。
+     * 没有待确认动作就什么也不做 —— 比如模型自己交了一份纯建议的计划。
+     */
+    static void onPlanConfirmed(com.yumo233.yumoai.plan.AiPlan plan) {
+        PendingPlan pending = PENDING_PLAN.getAndSet(null);
+        if (pending == null) {
+            LOGGER.info("[worldbox] 计划已确认，但没有待执行的动作：{}", plan == null ? "" : plan.summary);
+            return;
+        }
+        List<String> args = List.of(
+                Integer.toString(pending.toPolityId()),
+                pending.kind().kind(),
+                pending.text(),
+                AiActionService.CONFIRMED);
+        submit(AiActionService.KIND_SEND_MAIL, args, "对 #" + pending.toPolityId() + " " + pending.kind().displayName());
+    }
+
+    // ---------------------------------------------------------------- 工具后端
+
+    /** 工具的客户端实现：读本地快照 / 把动作排进队列等回执。 */
+    static final class SnapshotBackend implements AdvisorTools.Backend {
+
+        @Override
+        public String worldSummary() {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            if (snapshot == null || selfPolityId <= 0) {
+                return AdvisorContext.NOT_IN_GAME;
+            }
+            return AdvisorToolArgs.shorten(detailText(snapshot, selfPolityId), MAX_DETAIL_CHARS);
+        }
+
+        @Override
+        public String politySummary(int polityId) {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            if (snapshot == null) {
+                return AdvisorContext.NOT_IN_GAME;
+            }
+            return AdvisorTools.shorten(polityText(snapshot, selfPolityId, polityId));
+        }
+
+        @Override
+        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy) {
+            List<String> args = new ArrayList<>(cityIds.size() + 1);
+            args.add(policy.id());
+            for (Integer id : cityIds) {
+                args.add(Integer.toString(id));
+            }
+            return send(AiActionService.KIND_SET_CITY_POLICY, args);
+        }
+
+        @Override
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId) {
+            return send(AiActionService.KIND_ORDER_ARMY,
+                    List.of(Integer.toString(armyId), Integer.toString(Math.max(0, targetCityId))));
+        }
+
+        @Override
+        public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text) {
+            if (kind.needsPlan()) {
+                PENDING_PLAN.set(new PendingPlan(toPolityId, kind, text));
+                return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住「对 #" + toPolityId
+                        + " " + kind.displayName() + "」。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，"
+                        + "steps 写 3 到 6 条），玩家点确认后才会真的发出；在确认之前别说已经宣战。");
+            }
+            return send(AiActionService.KIND_SEND_MAIL,
+                    List.of(Integer.toString(toPolityId), kind.kind(), text));
+        }
+    }
+
+    // ---------------------------------------------------------------- 动作收发
+
+    private static AdvisorTools.Result send(String kind, List<String> args) {
+        int actionId = NEXT_ACTION_ID.getAndIncrement();
+        CompletableFuture<AiActionResultPayload> future = new CompletableFuture<>();
+        WAITING.put(actionId, future);
+        OUTBOUND.add(new AiActionPayload(actionId, kind, args));
+        try {
+            AiActionResultPayload result = future.get(ACTION_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+            return new AdvisorTools.Result(result.ok(), result.message());
+        } catch (TimeoutException e) {
+            return AdvisorTools.Result.fail("服务端 " + (ACTION_TIMEOUT_MILLIS / 1000)
+                    + " 秒没回话，这次动作大概率没执行，别跟玩家说已经做完");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return AdvisorTools.Result.fail("等待服务端回话被打断");
+        } catch (Exception e) {
+            return AdvisorTools.Result.fail("动作发不出去：" + e);
+        } finally {
+            WAITING.remove(actionId);
+        }
+    }
+
+    /** 确认后补发：不等回执，结果到了在聊天框里报一句。 */
+    private static void submit(String kind, List<String> args, String label) {
+        int actionId = NEXT_ACTION_ID.getAndIncrement();
+        DETACHED.put(actionId, label);
+        OUTBOUND.add(new AiActionPayload(actionId, kind, args));
+        showMessage("已按计划执行：" + label);
+    }
+
+    private static void showMessage(String text) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player != null) {
+            player.displayClientMessage(Component.literal(text), false);
+        }
+    }
+
+    // ---------------------------------------------------------------- 文本组装
+
+    /** {@code query_world} 的详细版：上下文那套 + 全量城列表 + 全部军队 + 全部外交 + 更多事件。 */
+    static String detailText(SimSnapshot snapshot, int selfPolityId) {
+        List<String> lines = new ArrayList<>();
+        PolityInfo self = findPolity(snapshot, selfPolityId);
+        if (self == null) {
+            return AdvisorContext.NOT_IN_GAME;
+        }
+        lines.add("第 " + snapshot.day() + " 天，速度 x" + snapshot.speed()
+                + "，阶段 " + SimSnapshot.phaseName(snapshot.phase()));
+        List<CityInfo> cities = citiesOf(snapshot, selfPolityId);
+        lines.add("我是「" + self.name() + "」(#" + self.id() + ")：" + cities.size() + " 城，总兵 "
+                + self.totalTroops() + "，粮 " + sumFood(cities) + "，城策 "
+                + policyMix(cities));
+        lines.add("我的城（全量）：");
+        for (CityInfo city : cities) {
+            lines.add("#" + city.id() + " " + city.name() + " (" + city.x() + "," + city.z() + ") 人口 "
+                    + city.population() + " 粮 " + city.food() + " 兵 " + city.troops()
+                    + " 城策 " + AdvisorContext.policyOf(city).displayName()
+                    + " 墙 " + city.walls() + " 幸福 " + city.happiness());
+        }
+        List<ArmyInfo> armies = armiesOf(snapshot, selfPolityId);
+        if (armies.isEmpty()) {
+            lines.add("在外军队：没有");
+        } else {
+            for (ArmyInfo army : armies) {
+                lines.add("在外军队：#" + army.id() + " 兵力 " + army.strength() + " 在 (" + army.x() + ","
+                        + army.z() + ") " + (army.targetCityId() > 0
+                        ? "正前往 #" + army.targetCityId() + (army.marching() ? "" : "（已停下）")
+                        : "驻守"));
+            }
+        }
+        lines.add("各国：");
+        for (PolityInfo other : snapshot.polities()) {
+            if (other.id() == selfPolityId) {
+                continue;
+            }
+            lines.add("#" + other.id() + " " + other.name() + "，城 " + other.cityCount() + " 兵 "
+                    + other.totalTroops() + " 首都 #" + other.capitalCityId() + " "
+                    + AdvisorContext.stanceText(snapshot, selfPolityId, other));
+        }
+        List<EventInfo> events = snapshot.events();
+        if (events.isEmpty()) {
+            lines.add("最近事件：没有");
+        } else {
+            int from = Math.max(0, events.size() - MAX_DETAIL_EVENTS);
+            lines.add("最近事件：");
+            for (int i = from; i < events.size(); i++) {
+                EventInfo event = events.get(i);
+                lines.add("[第" + event.day() + "天] " + eventText(event));
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    /** {@code query_polity}：某个国家的城、兵、跟我什么关系。 */
+    static String polityText(SimSnapshot snapshot, int selfPolityId, int polityId) {
+        PolityInfo target = findPolity(snapshot, polityId);
+        if (target == null) {
+            return "没有 #" + polityId + " 这个国家";
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("#" + target.id() + " " + target.name() + "：城 " + target.cityCount() + "，总兵 "
+                + target.totalTroops() + "，首都 #" + target.capitalCityId()
+                + (selfPolityId > 0 && selfPolityId != polityId
+                ? "，跟我 " + AdvisorContext.stanceText(snapshot, selfPolityId, target)
+                : ""));
+        for (CityInfo city : citiesOf(snapshot, polityId)) {
+            lines.add("城：#" + city.id() + " " + city.name() + " 人口 " + city.population() + " 兵 "
+                    + city.troops() + " 城策 " + AdvisorContext.policyOf(city).displayName()
+                    + " 墙 " + city.walls());
+        }
+        for (ArmyInfo army : armiesOf(snapshot, polityId)) {
+            lines.add("军队：#" + army.id() + " 兵力 " + army.strength() + (army.targetCityId() > 0
+                    ? " 正前往 #" + army.targetCityId() : " 驻守"));
+        }
+        for (PolityInfo other : snapshot.polities()) {
+            if (other.id() == polityId) {
+                continue;
+            }
+            lines.add("与 #" + other.id() + " " + other.name() + "："
+                    + AdvisorContext.stanceText(snapshot, polityId, other));
+        }
+        return String.join("\n", lines);
+    }
+
+    private static String policyMix(List<CityInfo> cities) {
+        int muster = 0;
+        int expand = 0;
+        int defend = 0;
+        for (CityInfo city : cities) {
+            switch (AdvisorContext.policyOf(city)) {
+                case MUSTER -> muster++;
+                case DEFEND -> defend++;
+                default -> expand++;
+            }
+        }
+        return "征兵 " + muster + " / 扩张 " + expand + " / 守城 " + defend;
+    }
+
+    private static int sumFood(List<CityInfo> cities) {
+        int total = 0;
+        for (CityInfo city : cities) {
+            total += city.food();
+        }
+        return total;
+    }
+
+    private static PolityInfo findPolity(SimSnapshot snapshot, int id) {
+        for (PolityInfo polity : snapshot.polities()) {
+            if (polity.id() == id) {
+                return polity;
+            }
+        }
+        return null;
+    }
+
+    private static List<CityInfo> citiesOf(SimSnapshot snapshot, int polityId) {
+        List<CityInfo> out = new ArrayList<>();
+        for (CityInfo city : snapshot.cities()) {
+            if (city.polityId() == polityId) {
+                out.add(city);
+            }
+        }
+        out.sort((a, b) -> Integer.compare(a.id(), b.id()));
+        return out;
+    }
+
+    private static List<ArmyInfo> armiesOf(SimSnapshot snapshot, int polityId) {
+        List<ArmyInfo> out = new ArrayList<>();
+        for (ArmyInfo army : snapshot.armies()) {
+            if (army.polityId() == polityId) {
+                out.add(army);
+            }
+        }
+        out.sort((a, b) -> Integer.compare(a.id(), b.id()));
+        return out;
+    }
+}

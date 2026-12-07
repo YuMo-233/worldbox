@@ -165,22 +165,52 @@ public final class GameService {
         setParticipantsForTesting(server, null);
     }
 
-    /** 这一局要落子的玩家：在线且不是旁观者（旁观者/GM 不参与选点）。 */
+    /**
+     * 这一局要落子的玩家。
+     *
+     * <p>名单在开局那一刻（{@code game start} / {@code game next}）拍成 UUID 快照存进
+     * {@link GameState}，之后只按快照认人。不能再拿「现在是不是旁观者」当身份：选点阶段本来就把
+     * 人切成旁观者去看棋盘，玩家自己也能随手 {@code /gamemode} 改模式 —— 按模式现算的话开局永远
+     * 凑不齐人，落完子也进不了 RUNNING。</p>
+     *
+     * <p>还没拍过快照（从没开过局、或老存档）时退回「在线且不是旁观者」。快照里有、但人不在线的
+     * 直接跳过，不挡这一局开跑。</p>
+     */
     public static List<ServerPlayer> participants(MinecraftServer server) {
         if (server == null) {
             return List.of();
         }
-        List<ServerPlayer> injected = PARTICIPANTS.get(server);
-        if (injected != null) {
-            return injected;
-        }
+        List<String> roster = state(server).participants();
         List<ServerPlayer> out = new ArrayList<>();
-        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (player.gameMode.getGameModeForPlayer() != GameType.SPECTATOR) {
+        for (ServerPlayer player : online(server)) {
+            boolean keep = roster.isEmpty()
+                    ? player.gameMode.getGameModeForPlayer() != GameType.SPECTATOR
+                    : roster.contains(player.getUUID().toString());
+            if (keep) {
                 out.add(player);
             }
         }
         return out;
+    }
+
+    /** 当前在场的人：GameTest 注入过就用注入的，否则是服务端玩家列表（含旁观者）。 */
+    private static List<ServerPlayer> online(MinecraftServer server) {
+        List<ServerPlayer> injected = PARTICIPANTS.get(server);
+        return injected != null ? injected : server.getPlayerList().getPlayers();
+    }
+
+    /**
+     * 把这一刻在场的人拍成本局参与者快照。
+     *
+     * <p>不看 gamemode：开局时谁在线谁就进这一局，之后随他怎么改模式都不影响名单。</p>
+     */
+    private static void snapshotParticipants(MinecraftServer server, GameState state) {
+        List<UUID> ids = new ArrayList<>();
+        for (ServerPlayer player : online(server)) {
+            ids.add(player.getUUID());
+        }
+        state.setParticipants(ids);
+        LOGGER.info("[worldbox] 本局参与者 {} 人：{}", ids.size(), ids);
     }
 
     /** 已经落子的参与者数量。 */
@@ -240,6 +270,8 @@ public final class GameService {
         state.setRound(state.round() + 1);
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
+        // 参与者名单在这里定死，之后把人切成旁观者、或玩家自己改模式，都不影响「谁要落子」。
+        snapshotParticipants(server, state);
         pauseTime(server);
         persist(server, state);
 
@@ -266,6 +298,8 @@ public final class GameService {
             return Outcome.fail("对局已经结束了");
         }
         state.setPhase(GamePhase.ENDED);
+        // 局散了名单也散：下一局重新拍（结束后新进来的人也算下一局的）。
+        state.clearParticipants();
         pauseTime(server);
         persist(server, state);
         // ENDED 不把玩家传送走：留在沙盘里看结果（工单 §2.4）。
@@ -306,6 +340,7 @@ public final class GameService {
         state.setRound(state.round() + 1);
         state.setPhase(GamePhase.PLACING);
         state.resetRunFlags();
+        snapshotParticipants(server, state);
         pauseTime(server);
         persist(server, state);
 
@@ -507,7 +542,9 @@ public final class GameService {
 
     private static void enterOverview(ServerLevel sandbox, ServerPlayer player, double x, double y, double z) {
         GameType current = player.gameMode.getGameModeForPlayer();
-        if (current != GameType.CREATIVE && current != GameType.SPECTATOR) {
+        // 创造模式也要记：选点期间一律切成旁观者看棋盘，开跑时得把创造还回去，
+        // 否则进来是创造的玩家会一直挂在旁观里，落地动不了。
+        if (current != GameType.SPECTATOR) {
             PREVIOUS_MODES.put(player.getUUID(), current);
         }
         // 旁观者：无碰撞无摔伤，可以从高空看整张棋盘，还拆不了方块。

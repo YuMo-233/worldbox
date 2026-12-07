@@ -1,6 +1,13 @@
 package com.yumo233.worldbox.game;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.UUID;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 
 /**
  * 一局对局的完整服务端状态：阶段 + 规则 + 公告/时长上限的一次性 flag。
@@ -21,6 +28,7 @@ public final class GameState {
     private static final String TAG_ROUND = "round";
     private static final String TAG_ROUND_SEED = "roundSeed";
     private static final String TAG_RANDOM_SEED = "randomSeed";
+    private static final String TAG_PARTICIPANTS = "participants";
 
     private GamePhase phase = GamePhase.IDLE;
     private final GameRules rules = new GameRules();
@@ -35,6 +43,8 @@ public final class GameState {
     private long roundSeed;
     /** 本局种子是不是随机掷出来的（是的话每局换新的，否则按规则里定的来）。 */
     private boolean randomSeed;
+    /** 本局参与者（UUID 字符串）快照，开局时定死。 */
+    private final List<String> participants = new ArrayList<>();
 
     public GamePhase phase() {
         return phase;
@@ -70,6 +80,31 @@ public final class GameState {
 
     public void setRandomSeed(boolean randomSeed) {
         this.randomSeed = randomSeed;
+    }
+
+    /**
+     * 本局参与者 UUID 快照（开局那一刻定死）。
+     *
+     * <p>只存字符串，读的人自己拿在线玩家列表去对；这样存档里不会混进玩家对象。</p>
+     */
+    public List<String> participants() {
+        return List.copyOf(participants);
+    }
+
+    public void setParticipants(Collection<UUID> uuids) {
+        participants.clear();
+        if (uuids == null) {
+            return;
+        }
+        for (UUID uuid : uuids) {
+            if (uuid != null) {
+                participants.add(uuid.toString());
+            }
+        }
+    }
+
+    public void clearParticipants() {
+        participants.clear();
     }
 
     public boolean survivorAnnounced() {
@@ -123,6 +158,11 @@ public final class GameState {
         tag.putInt(TAG_ROUND, round);
         tag.putLong(TAG_ROUND_SEED, roundSeed);
         tag.putBoolean(TAG_RANDOM_SEED, randomSeed);
+        ListTag roster = new ListTag();
+        for (String uuid : participants) {
+            roster.add(StringTag.valueOf(uuid));
+        }
+        tag.put(TAG_PARTICIPANTS, roster);
         return tag;
     }
 
@@ -145,6 +185,13 @@ public final class GameState {
         state.round = tag.getInt(TAG_ROUND);
         state.roundSeed = tag.getLong(TAG_ROUND_SEED);
         state.randomSeed = tag.getBoolean(TAG_RANDOM_SEED);
+        state.participants.clear();
+        for (Tag entry : tag.getList(TAG_PARTICIPANTS, Tag.TAG_STRING)) {
+            String uuid = entry.getAsString();
+            if (!uuid.isBlank()) {
+                state.participants.add(uuid);
+            }
+        }
         return state;
     }
 }

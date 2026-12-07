@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -164,7 +165,7 @@ public final class SimSyncService {
         normalizeSelection(view, st);
         return SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log);
+                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase());
     }
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人发一份（改开关 / 改选中后用）。 */
@@ -247,7 +248,7 @@ public final class SimSyncService {
         normalizeSelection(view, st);
         SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log);
+                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase());
         st.lastBuildMillis = now;
         if (players.isEmpty()) {
             return;

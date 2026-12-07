@@ -1,0 +1,223 @@
+package com.yumo233.worldbox.advisor;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
+import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
+import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
+import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.Stance;
+
+/**
+ * 把一份 {@link SimSnapshot} 折成给 AI 参谋看的「世界上下文」（工单 §2）。
+ *
+ * <p>每段一行、总量压到 {@link #MAX_CHARS} 字以内：模型每轮都要吃这一整段，
+ * 写长了不但贵，还会把真正要看的数字淹掉。所以：</p>
+ * <ul>
+ *   <li>自己的城最多列 {@value #MAX_CITY_LINES} 座，多的折成「另 N 座：总人口 X 总兵 Y」；</li>
+ *   <li>事件只留最近 {@value #MAX_EVENT_LINES} 条；</li>
+ *   <li>纯函数，不 import 任何 Minecraft 类，单测直接喂快照。</li>
+ * </ul>
+ *
+ * <p>没有信箱数据：客户端目前没有邮件同步通道，硬编一个「0 封」等于骗模型，所以这一段不写。</p>
+ */
+public final class AdvisorContext {
+
+    /** 城列表最多列几座。 */
+    public static final int MAX_CITY_LINES = 12;
+    /** 最近事件最多几条。 */
+    public static final int MAX_EVENT_LINES = 10;
+    /** 整段上下文最多多少字符。 */
+    public static final int MAX_CHARS = 1200;
+    /** 没进对局 / 找不到自己的王国时的回话。 */
+    public static final String NOT_IN_GAME = "玩家不在对局中";
+
+    /** 事件文案怎么变人话：客户端用语言文件，单测给个假的。 */
+    public interface EventText {
+        String of(EventInfo event);
+    }
+
+    /** 兜底：语言文件以外的地方（单测 / 服务端）就读 key 和参数。 */
+    private static final EventText RAW = event -> {
+        List<String> params = event.params();
+        return params.isEmpty() ? event.messageKey() : event.messageKey() + " " + String.join(" ", params);
+    };
+
+    private AdvisorContext() {}
+
+    /** 不带文案替换的版本（单测 / 服务端）。 */
+    public static String build(SimSnapshot snapshot, int selfPolityId) {
+        return build(snapshot, selfPolityId, RAW);
+    }
+
+    public static String build(SimSnapshot snapshot, int selfPolityId, EventText text) {
+        if (snapshot == null) {
+            return NOT_IN_GAME;
+        }
+        PolityInfo self = polity(snapshot, selfPolityId);
+        if (self == null) {
+            return NOT_IN_GAME;
+        }
+        EventText resolver = text == null ? RAW : text;
+        List<String> lines = new ArrayList<>();
+
+        lines.add("第 " + snapshot.day() + " 天，速度 x" + snapshot.speed()
+                + "，阶段 " + SimSnapshot.phaseName(snapshot.phase()));
+
+        List<CityInfo> cities = citiesOf(snapshot, selfPolityId);
+        lines.add("我是「" + self.name() + "」(#" + self.id() + ")：" + self.cityCount() + " 城，总兵 "
+                + self.totalTroops() + "，粮 " + sumFood(cities));
+
+        int shown = Math.min(cities.size(), MAX_CITY_LINES);
+        for (int i = 0; i < shown; i++) {
+            CityInfo c = cities.get(i);
+            lines.add("我的城：#" + c.id() + " " + c.name() + " 人口 " + c.population()
+                    + " 粮 " + c.food() + " 兵 " + c.troops()
+                    + " 城策 " + CityPolicy.orDefault(CityPolicy.fromId(c.policy())).displayName()
+                    + " 墙 " + c.walls());
+        }
+        if (cities.size() > shown) {
+            List<CityInfo> rest = cities.subList(shown, cities.size());
+            int pop = 0;
+            int troops = 0;
+            for (CityInfo c : rest) {
+                pop += c.population();
+                troops += c.troops();
+            }
+            lines.add("另 " + rest.size() + " 座：总人口 " + pop + " 总兵 " + troops);
+        }
+
+        for (ArmyInfo army : armiesOf(snapshot, selfPolityId)) {
+            String where = army.targetCityId() > 0
+                    ? "正前往 #" + army.targetCityId() + (army.marching() ? "" : "（已停下）")
+                    : "驻守";
+            lines.add("在外军队：#" + army.id() + " 兵力 " + army.strength() + " " + where);
+        }
+
+        for (PolityInfo other : snapshot.polities()) {
+            if (other.id() == selfPolityId) {
+                continue;
+            }
+            lines.add("各国：#" + other.id() + " " + other.name() + "，城 " + other.cityCount()
+                    + " 兵 " + other.totalTroops() + " " + stanceText(snapshot, selfPolityId, other));
+        }
+
+        List<EventInfo> events = snapshot.events();
+        if (!events.isEmpty()) {
+            int from = Math.max(0, events.size() - MAX_EVENT_LINES);
+            for (int i = from; i < events.size(); i++) {
+                EventInfo event = events.get(i);
+                lines.add("最近事件：[第" + event.day() + "天] " + resolver.of(event));
+            }
+        }
+
+        return clamp(String.join("\n", lines));
+    }
+
+    /** 某座城的城策（给 {@code query_world} 用）。 */
+    public static CityPolicy policyOf(CityInfo city) {
+        return CityPolicy.orDefault(CityPolicy.fromId(city == null ? null : city.policy()));
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private static PolityInfo polity(SimSnapshot snapshot, int id) {
+        for (PolityInfo p : snapshot.polities()) {
+            if (p.id() == id) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    private static List<CityInfo> citiesOf(SimSnapshot snapshot, int polityId) {
+        List<CityInfo> out = new ArrayList<>();
+        for (CityInfo c : snapshot.cities()) {
+            if (c.polityId() == polityId) {
+                out.add(c);
+            }
+        }
+        out.sort(Comparator.comparingInt(CityInfo::id));
+        return out;
+    }
+
+    private static List<ArmyInfo> armiesOf(SimSnapshot snapshot, int polityId) {
+        List<ArmyInfo> out = new ArrayList<>();
+        for (ArmyInfo a : snapshot.armies()) {
+            if (a.polityId() == polityId) {
+                out.add(a);
+            }
+        }
+        out.sort(Comparator.comparingInt(ArmyInfo::id));
+        return out;
+    }
+
+    private static int sumFood(List<CityInfo> cities) {
+        int total = 0;
+        for (CityInfo c : cities) {
+            total += c.food();
+        }
+        return total;
+    }
+
+    /** 「我」跟某个国家现在什么关系。 */
+    public static String stanceText(SimSnapshot snapshot, int selfPolityId, PolityInfo other) {
+        if (other.allyPolityIds().contains(selfPolityId)) {
+            return "同盟";
+        }
+        StanceInfo pair = stanceBetween(snapshot, selfPolityId, other.id());
+        if (pair == null) {
+            return "和平";
+        }
+        return switch (pair.stanceEnum()) {
+            case WAR -> "战争中";
+            case TRUCE -> "停战中(剩" + pair.daysLeft() + "天)";
+            case ALLIANCE -> "同盟";
+            case TENSION -> "关系紧张";
+            case VASSAL -> "附庸";
+            case PEACE -> "和平";
+        };
+    }
+
+    /** 快照里的两国关系；查不到（和平）返回 null。 */
+    public static StanceInfo stanceBetween(SimSnapshot snapshot, int a, int b) {
+        int low = Math.min(a, b);
+        int high = Math.max(a, b);
+        for (StanceInfo pair : snapshot.stances()) {
+            if (pair.polityA() == low && pair.polityB() == high) {
+                return pair;
+            }
+        }
+        return null;
+    }
+
+    /** 我打谁 / 谁打我（给 {@code query_world} 用）。 */
+    public static Set<Integer> warOpponents(SimSnapshot snapshot, int selfPolityId) {
+        Set<Integer> out = new HashSet<>();
+        for (StanceInfo pair : snapshot.stances()) {
+            if (pair.stanceEnum() != Stance.WAR) {
+                continue;
+            }
+            if (pair.polityA() == selfPolityId) {
+                out.add(pair.polityB());
+            } else if (pair.polityB() == selfPolityId) {
+                out.add(pair.polityA());
+            }
+        }
+        return out;
+    }
+
+    private static String clamp(String text) {
+        if (text.length() <= MAX_CHARS) {
+            return text;
+        }
+        return text.substring(0, MAX_CHARS - 1) + "…";
+    }
+}

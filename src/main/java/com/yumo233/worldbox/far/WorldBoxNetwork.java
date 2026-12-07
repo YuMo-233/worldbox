@@ -1,6 +1,9 @@
 package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.advisor.AiActionService;
+import com.yumo233.worldbox.net.AiActionPayload;
+import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.net.PlaceTribePayload;
 import com.yumo233.worldbox.net.SetupGridInbox;
 import com.yumo233.worldbox.net.SetupGridPayload;
@@ -24,8 +27,9 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  * 所以这个类里<b>没有一行客户端专属代码</b>，专用服务器上加载也没问题。</p>
  */
 public final class WorldBoxNetwork {
-    /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"）。 */
-    private static final String VERSION = "3";
+    /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
+     * 顾问：+AI 动作 / 回执 → "4"）。 */
+    private static final String VERSION = "4";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -56,7 +60,36 @@ public final class WorldBoxNetwork {
                 .playToServer(
                         PlaceTribePayload.TYPE,
                         PlaceTribePayload.STREAM_CODEC,
-                        WorldBoxNetwork::handlePlaceTribe);
+                        WorldBoxNetwork::handlePlaceTribe)
+                // 顾问：AI 参谋的动作（客户端 → 服务端），服务端校验归属后执行
+                .playToServer(
+                        AiActionPayload.TYPE,
+                        AiActionPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleAiAction)
+                // 顾问：动作回执（服务端 → 客户端），客户端拿去回话给模型
+                .playToClient(
+                        AiActionResultPayload.TYPE,
+                        AiActionResultPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleAiActionResult);
+    }
+
+    /**
+     * 参谋动作：切到服务端主线程 → 交给 {@link AiActionService}（阶段 / 归属 / 防刷都在那边）→
+     * 结果原路发回给这个玩家。失败不踢人，只回一条带 actionId 的失败回执。
+     */
+    private static void handleAiAction(AiActionPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (!(context.player() instanceof ServerPlayer player)) {
+                return;
+            }
+            AiActionResultPayload result = AiActionService.handle(player.getServer(), player, payload);
+            net.neoforged.neoforge.network.PacketDistributor.sendToPlayer(player, result);
+        });
+    }
+
+    /** 动作回执：网络线程只丢进 inbox，顾问在客户端 tick 里取（跟快照一个套路）。 */
+    private static void handleAiActionResult(AiActionResultPayload payload, IPayloadContext context) {
+        com.yumo233.worldbox.net.AiActionResultInbox.offer(payload);
     }
 
     /** 选点栅格：网络线程只丢进 inbox，渲染帧再取（跟快照一个套路）。 */

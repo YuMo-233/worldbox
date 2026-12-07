@@ -48,7 +48,13 @@ public class WorldBoxModClient {
         WorldBoxMod.LOGGER.info("HELLO FROM CLIENT SETUP");
         WorldBoxMod.LOGGER.info("MINECRAFT NAME >> {}", Minecraft.getInstance().getUser().getName());
         // 给 yumoai 写世界盒子的人格设定；所有走 YumoAi.chat(...) 的对话都以这个身份回答。
-        // v1 只接这一句话，动作层还没接。
-        YumoAi.setSystemPrompt("你是世界盒子的战场指挥官，负责统筹战场局势、调度单位与资源，用简洁有力的简体中文回答玩家。");
+        // 动作层（上下文 / 五个工具 / 计划确认）在 AdvisorClient 里接，见 onClientSetup 末尾。
+        YumoAi.setSystemPrompt("""
+                你是玩家在世界盒子里的参谋。说话用大白话，先给结论，最多 3 句。
+                能改的就直接改（城策、调兵、发信），改完一句话汇报；宣战、背叛只出计划，玩家点确认后才生效。
+                数字先查工具再报，别编；不复述工具输出，不说数字以外的废话。""");
+        // 顾问：上下文提供者 + 计划回调 + 工具观察者（工具本身进对局才注册）
+        com.yumo233.worldbox.advisor.AdvisorClient.install();
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.advisor.AdvisorClient.class);
     }
 }
