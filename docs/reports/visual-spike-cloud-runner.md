@@ -662,3 +662,24 @@ PR #9 在 master `c34e3b6`（GATES.md 移出 git 的 PR #17）之上 squash 成�
 09-perspective-groundlevel-clean-dup.png	1	1.0
 09-perspective-groundlevel-clean-labels-off.png	1	1.0
 ```
+
+### 6.12 本机 01 补拍成功与正式薄壳（2026-12-07 17:09–17:25）
+
+本机 01 补拍（`local-nodp9`，只跑 `VB_SCENES="01"`，带上 `VB_RUN_LOG=build/visual-client-local.log`）：
+- 重拍机制真实生效：clean 与 dup 第一帧都黑带（0.867901），第二次拿到 1.0；labels-off 第一次就干净。
+  没有手动挑图。
+- 01 clean unique=6867 亮度 113.74 非黑 1.0000；labels-off unique=6487 亮度 119.35 非黑 1.0000；
+  G167 **exit=0**，四块牌 CAPSULE 230×62 [479,209,709,271] t=206、RECT 219×55 [124,268,343,323] t=228、
+  RECT 201×53 [50,131,251,184] t=190、RECT 186×51 [194,191,380,242] t=160，diff=53517，
+  与 06 那组逐块一致（同机位）。连拍噪声底 mean_abs_diff=0.37、frac_gt_12=1.3%。
+- 本机基线分工：**01 看 `local-nodp9`，06 看 `local-nodp8`，02/05/09 看 `local-nodp7`**。
+
+正式薄壳（分支 `YuMo-233/visual-thin-shell`，基于 master 2feb5a0）：
+- `.github/workflows/visual.yml`：`workflow_dispatch` 输入 `scene`（默认 `worldbox/three-cities`，
+  scenario 路径派生为 `ci/visual/scenario/<scene>.sh`）、`seed`、`cold`；
+  `uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1`，`scaffold_ref: visual-v1`。
+- worldbox 只新增场景侧 `prep-yumoai.sh` 与 `g167-gate.sh`（判据常量留在本仓库）；
+  `ci/visual` 通用工具脚本未改，`visual-spike.yml` 保留为 spike 存档。
+- 行为变更落在 `docs/adr/0021-nameplate-always-on-top.md`，`CONTEXT.md` 名牌词条同步。
+- 三档口径（UI 观感只能本机 / UI 交互逻辑可上云 / 世界内画面云端主力）与同机位同世界时间硬要求
+  写进脚手架 `docs/visual-shot.md`（mc-ai-scaffold PR #13，docs-only，不动 visual-v1 tag）。
