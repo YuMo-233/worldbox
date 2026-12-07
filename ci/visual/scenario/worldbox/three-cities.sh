@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-OUT="${1:-docs/debug_shots/cloud-spike}"
+OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
 mkdir -p "$OUT"
 
 # 相机机位（G168 实测坐标，写死，不用相对位置）
@@ -235,8 +235,13 @@ wait_plates_stable() {
 #   <name>-clean-dup.png          隔 3 s 连拍一张     —— 量同状态噪声（frame_diff 的 A 图）
 #   <name>-clean-labels-off.png   名牌关             —— G167 的 B 图（差分底图）
 #   <name>-full.png               浮层全开            —— 只进 artifact，不进门禁
+# 只跑指定画面组：VB_SCENES="01 06" 时其余组整组跳过（本机槽只有 15 分钟时用）。
+# 默认 all，行为与之前完全一致。
+want() { [[ "${VB_SCENES:-all}" == "all" || " ${VB_SCENES} " == *" $1 "* ]]; }
+
 assert_scene() {
     local name="$1"; shift
+    want "${name%%-*}" || { echo "== 跳过 $name（VB_SCENES=${VB_SCENES:-all}） =="; return 0; }
     tp "$@"
     sleep 12
     wait_plates_stable 180
@@ -308,6 +313,7 @@ echo "== 画面 02b：正交同机位只关 hud（A/B 诊断，隔离事件日�
 # 定位结论（run 19/20）：02 里两块牌 text=0 是 AUI 浮层在 llvmpipe 下糊在牌上，
 # 关 hud + panel 之后牌体亮度回到本机量级。这一组只关 hud，用来把「事件日志」
 # 和「选中面板」两层分开——关 hud 之后如果某块牌还是黑的，压它的就是 panel。
+if want 02b; then
 srv '/worldbox ui hud off'
 sleep 4
 wait_plates_stable 120
@@ -319,7 +325,9 @@ shot 02b-city-and-army-ortho-hudoff-labels-off.png
 srv '/worldbox ui labels on'
 srv '/worldbox ui hud on'
 sleep 3
+fi
 
+if want 03; then
 echo "== 画面 03 / 04：选中态 =="
 tp "${PERSP[@]}"
 sleep 10
@@ -331,6 +339,7 @@ srv '/worldbox ui select "city:16"'
 sleep 2
 shot 04-city-selected.png
 srv '/worldbox ui select none'
+fi
 
 echo "== 画面 05：回透视机位再拍一次（对照 01，看「首拍 vs 末拍」差多少） =="
 # 01 这一张是在刚进沙盘、区块还没流式加载完时拍的，云端的牌是一堆几像素的碎片
@@ -360,6 +369,7 @@ echo "== 画面 07 / 08：透视沿同一视线拉近（距离判别） =="
 #   - 拉近后仍然一块都没有 → 与距离无关，是透视这条路径本身在软件渲染下不出像素
 pair() {
     local name="$1"; shift
+    want "${name%%-*}" || { echo "== 跳过 $name =="; return 0; }
     tp "$@"
     sleep 12
     wait_plates_stable 120
