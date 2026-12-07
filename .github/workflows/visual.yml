@@ -1,0 +1,37 @@
+name: Visual (云端拍图)
+
+# 正式薄壳：通用能力（Xvfb/llvmpipe、起客户端、HTTP 拍图、有效帧重拍、统计与耗时）
+# 全部在 mc-ai-scaffold 的 reusable workflow；本仓库只给场景脚本与判据常量。
+# 版本钉 tag @visual-v1，不写 @main，也不写开发分支名。
+# visual-spike.yml 是 spike 存档（同一场景的早期全量版），正式跑请用本文件。
+on:
+  # 临时：只在这条分支上靠 push 触发做「钉 tag 能否跑通」的验证
+  # （workflow_dispatch 要求工作流文件已在默认分支）。进 PR 前删掉这段。
+  workflow_dispatch:
+    inputs:
+      scene:
+        description: '场景 id（对应 ci/visual/scenario/<scene>.sh）'
+        type: string
+        default: 'worldbox/three-cities'
+      seed:
+        description: '世界种子'
+        type: string
+        default: '20261206'
+      cold:
+        description: '冷启动：用空 GRADLE_USER_HOME 重新下依赖'
+        type: boolean
+        default: false
+
+jobs:
+  shot:
+    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1
+    with:
+      scene: ${{ inputs.scene || 'worldbox/three-cities' }}
+      scenario: ci/visual/scenario/${{ inputs.scene || 'worldbox/three-cities' }}.sh
+      prep_script: ci/visual/scenario/worldbox/prep-yumoai.sh
+      gate_script: ci/visual/scenario/worldbox/g167-gate.sh
+      seed: ${{ inputs.seed || '20261206' }}
+      cold: ${{ inputs.cold || false }}
+      java_version: '21'
+      mc_major: '1.21'
+      scaffold_ref: visual-v1
