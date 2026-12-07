@@ -5,7 +5,7 @@
 > 范围：worldbox 的依赖坐标与 CI 检出 ref 对齐到 yumoai 1.1.3（PR #12「聊天显示工具记录 + 计划面板改版」），
 > 并静态验证计划卡（节点链 + 人话清洗 + 三按钮详情页）在 worldbox 里能走通。
 > 验收：G270 ~ G275（见 `GATES.md` 末尾「Item 120」段）。
-> 分支：`YuMo-233/item120-yumoai-113`。PR：（待补）。
+> 分支：`YuMo-233/item120-yumoai-113`。PR：https://github.com/YuMo-233/worldbox/pull/27
 
 ## 一句话
 
@@ -99,7 +99,7 @@ worldbox 的 `PlanConfirm`（1.1.2 时代写的）决策只看 `AiPlan.summary` 
 - **真机截图一张没拍**：本机单槽被名牌线占用，按任务要求不起客户端。计划卡实际长什么样（字号、行距、箭头对齐、
   金线边框）只能人眼看，云端软件渲染不代表最终观感。
 - 计划卡交互（点卡片开详情页、点「执行计划」真的执行）只做了静态契约验证，没做点击链路验证。
-- CI：本次分支上的 run 号与结论见 G275。
+- CI：PR #27，run 47862218486（head f9c66b2）`success`，`build` 1m17s / `game-test` 4m52s。
 
 ## 5. 读数
 
@@ -131,3 +131,18 @@ XML=61 tests=426 failures=0 errors=0 skipped=0
 
 `PlanCardChainTest` 放在 `com.yumo233.yumoai.ui` 包里是故意的：`PlanCard` 与它的 `connector`/`chainHtml` 是包私有的，
 worldbox 侧调不到；被测物是 yumoai 的 jar，这样写的唯一代价是测试类名带了别人的包名。
+
+## CI（PR #27，run 47862218486，head f9c66b2）
+
+`conclusion = success`，`build` 1m17s / `game-test` 4m52s。日志里的硬证据：
+
+```
+[build]       Run ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.3/
+[build]       -rw-r--r-- 1 runner runner 54855676 Dec  7 16:07 yumoai-1.1.3.jar
+[game-test]   Considering mod file candidate .../com/yumo233/yumoai/1.1.3/yumoai-1.1.3.jar
+[game-test]   Found valid mod file yumoai-1.1.3.jar with {yumoai} mods - versions {1.1.3}
+[game-test]   GameTest sandbox.size=512  ... All 87 required tests passed :)
+[game-test]   GameTest sandbox.size=1024 ... All 87 required tests passed :)
+```
+
+两个 job 都真的检出并构建了 `309026e…` 上的 yumoai、并且加载到的是 1.1.3 制品，不是缓存里的旧版本。
