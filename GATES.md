@@ -265,3 +265,52 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   CWD: .
   待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。`tools/g104_war_gates.py` 已就位
   （近景同机位帧量纯红与血迹两带），重跑后补 `docs/debug_shots/war/gates/g172-near.png`。
+## 居民实体化 A2（Item 110）· G210-1 ~ G210-8
+
+- [x] G210-1: 构建通过
+  CHECK: `./gradlew build --console=plain`
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: worldbox 检出根
+  实测（2026-12-07，改挂到 origin/YuMo/war-visuals `af6d905` 后）：`BUILD SUCCESSFUL in 12s`。同一分支早前基于 origin/master `5c688da` 的读数是 24s，基于 `0ffb293` 是 20s（再早 14s）。
+
+- [x] G210-2: 单测全绿（含 A2 新增）
+  CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`，再汇总 `build/test-results/test/*.xml` 的 tests/failures/errors
+  EXPECT: `BUILD SUCCESSFUL`；tests = origin/YuMo/war-visuals 基线 361 + A2 新增 11 = 372，failures=0、errors=0、skipped=0
+  CWD: worldbox 检出根
+  实测（2026-12-07，改挂到 origin/YuMo/war-visuals `af6d905` 后）：`BUILD SUCCESSFUL in 15s`；汇总 `tests=372 failures=0 errors=0 skipped=0 files=51`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 361 由 `git grep -h "@Test" origin/YuMo/war-visuals -- 'src/test/*.java' | wc -l` 核对；改挂前基于 origin/master `5c688da` 的读数是 359（基线 348），更早基线 337（读数 348）来自 `0ffb293`，325（读数 336）再往前。
+
+- [x] G210-3: GameTest 1024 档全过
+  CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain`
+  EXPECT: `All 86 required tests passed :)`（合并 master 参谋分支后用例数 81→86），`BUILD SUCCESSFUL`
+  CWD: worldbox 检出根（本机跑要先取 mcgate headless 槽；本轮走 CI）
+  实测（2026-12-07）：CI run [47738005765](https://github.com/YuMo-233/worldbox/actions/runs/47738005765)（PR #12 头 `5c5509f`，`game-test` job `success`，4m44s）——512 与 1024 两档都打印 `All 86 required tests passed :)`。更早基于 `0ffb293` 的本机读数是 `All 81 required tests passed :)` / `1m 27s`。
+
+- [x] G210-4: GameTest 512 档全过，跑完配置还原 1024
+  CHECK: `./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`，跑完 `grep -n "size" run/config/worldbox-common.toml`
+  EXPECT: `All 86 required tests passed :)`；配置里 `size = 1024`
+  CWD: worldbox 检出根
+  实测（2026-12-07）：CI run 47738005765 的 512 档同样 `All 86 required tests passed :)`（job `success`）。更早基于 `0ffb293` 的本机读数是 `All 81 required tests passed :)` / `1m 24s`，跑完 `run/config/worldbox-common.toml:19:	size = 1024`（`-Dsandbox.size` 不落盘，配置本来就停在 1024）。
+
+- [x] G210-5: 快照往返 + 活跃集上限（v6 底座合并后为 v7）
+  CHECK: `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest" --console=plain`
+  EXPECT: `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿
+  CWD: worldbox 检出根
+  实测（2026-12-07）：四条均绿（随 G210-2 的 372 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。版本号：master 的参谋分支占了 v6（对局阶段 + 两国关系），Item 104 的战争分支与 A2 又都把 v7 用在自己那套字段上，故本分支改挂到 `origin/YuMo/war-visuals` 之上统一成**一份 v7**：`SimSnapshot.VERSION = 7`、`VERSION_WITHOUT_WARS = 6`，编码顺序「事件块 → 两国关系块 → 交战对表 → 居民块」，`decode` 同时接受 6 和 7（v6 补空交战表 + 空居民表），`versionSixDataStillDecodesWithEmptyWarsAndResidents` 钉住这条兼容。
+
+- [ ] G210-6: `/worldbox view residents` 打出四档人数
+  CHECK: 沙盘里执行 `/worldbox view residents`，看聊天与日志里的那一行
+  EXPECT: `居民 活跃=A 近景=B 纸片=C 跳过=D 皮肤=玩家xP/默认xQ`，且 `B + C <= A <= 256`
+  CWD: worldbox 检出根（需 `mcadb.cmd launch` 起客户端进沙盘）
+  实测：待补 —— 本机 visual 槽被扩容任务独占（2026-12-07 10:27 `visual-1` holder=`visual-spike-nodp`，机器上 1 个客户端、可用内存 0.9GB；协调人明确要求停拍），等槽释放后补拍。命令与渲染开关的代码已实现并编译通过，读数不许先编。
+
+- [ ] G210-7: 三档截图 + 脚本量像素
+  CHECK: `tools/g210_residents_shots.sh`（同机位拍 `res-{near,mid,far}-{off,on}.png`）后 `python tools/g210_residents_measure.py`
+  EXPECT: near 最高连通域 ≥ 24 px；mid 高度 6..24 px 的连通域 ≥ 3 个；far 差分占比 < 0.01%
+  CWD: worldbox 检出根
+  实测：待补 —— 本机 visual 槽被扩容任务独占，等槽释放后补拍（同 G210-6；此前 2026-12-07 01:09 起 `visual-1` 被 `mcadb:sculpin` 占到 01:37，到期后立刻被 `mcadb:bonefish` 接手 1794 s）。测量脚本本身用合成图自测过三种判定（30 px 方块判 near PASS、3 个 10 px 方块判 mid PASS、全等图判 far PASS）；截图脚本已加 F1 藏 HUD，避免聊天回显被差分当成假人。
+
+- [ ] G210-8: 同机位连拍 3 秒 fps 与基线差 ≤ 10%
+  CHECK: 中档机位连发 7 次 `/worldbox view info`（每 0.5 s），分别在 `view residents off`（≈ 合并前基线，统计循环照跑）与 `on` 下各取一轮
+  EXPECT: 两轮 fps 中位数相差 ≤ 10%
+  CWD: worldbox 检出根
+  实测：待补 —— 本机 visual 槽被扩容任务独占，等槽释放后补拍（同 G210-6）。取证脚本里的 fps 采样段已写好，`view residents off` 那一轮即合并前基线（统计循环照跑，只不落笔）。

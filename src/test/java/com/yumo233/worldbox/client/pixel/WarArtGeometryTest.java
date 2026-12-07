@@ -34,7 +34,7 @@ class WarArtGeometryTest {
                 POLITIES,
                 List.of(new SimSnapshot.CityInfo(10, 1, "甲城", 60, 60, 100, 100, 50, 60, 1, 1, 0, 160),
                         new SimSnapshot.CityInfo(11, 2, "乙城", 156, 60, 100, 100, 50, 60, 1, 1, 0, 160)),
-                List.of(), List.of(), 0, List.of(), wars);
+                List.of(), List.of(), 0, List.of(), wars, List.of());
     }
 
     @Test
