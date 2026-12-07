@@ -53,21 +53,35 @@
 
 ## 6. 计划确认（选了哪种）
 
-工单给了两条路（解析 steps 里的机器关键字 / 确认后再让模型发一次）。实现选了**第二条的确定性变体**：
+工单给了两条路（解析 steps 里的机器关键字 / 确认后再让模型发一次）。都做了，但**主次颠倒**：
+主力是「暂存参数 → 确认后原样执行」，第二条只当兜底。理由是 `AiPlan` 只有 `summary/steps/risk`
+三段自由文本（没有机器可读的 action 字段），把执行权交给模型复述等于让玩家点一次按钮却全看模型心情；
+反过来，工具调用那一刻的参数是确定的，存下来就是确定的。
 
-1. `send_mail` 遇到宣战/背叛时不发，只把请求存进客户端的 pending 槽（`{to, kind, text}`），回模型「这是要玩家点头的大动作，现在用 submit_plan 交一份计划」；
-2. 模型调 `submit_plan` → yumoai 的计划卡片（`#ya-plan`，按钮「就这么干」）自动弹出；
-3. `YumoAi.setPlanConfirmHandler` 拿到确认后，把 pending 原样补上 `confirmed` 标记发给服务端执行。
+三条路（`advisor/PlanConfirm.decide`，纯 Java，单测直接调）：
 
-这样不依赖 `AiPlan.steps` 的文本格式（它只有 `title/detail`，没有机器可读的 action 字段），也不要求模型在确认后再走一轮。代价：**同一时间只挂一个待确认动作**（后一个覆盖前一个），且计划文本与真正执行的动作可能不完全一致（执行的是工具调用时记下的参数，不是卡片文案）。
+1. **有暂存 → 原样执行**（`Step.EXECUTE`）：`send_mail` 说宣战/背叛时不发，只把 `{to, kind, text}`
+   存进 `PENDING_PLAN` 并回模型「这是要玩家点头的大动作，现在用 submit_plan 交一份计划」；玩家点
+   「就这么干」后按存下的参数补 `confirmed` 标记发给服务端，不看模型在这一轮里说了什么。
+2. **暂存空 → 兜底一轮**（`Step.ASK_MODEL`）：模型直接交了计划、没先调工具时，客户端开一个 8 分钟的
+   「已确认额度」（`grantCredit`，CAS 只能用一次）并向模型再发一句「这是玩家已经点头的动作，直接执行，
+   带上 confirmed=true」，让它重走一遍 `send_mail`。没有额度时 `confirmed=true` 一律打回、重新暂存。
+3. **参谋还在上一轮里 → 明说没执行**（`Step.NOTHING`）：`YumoAi.isBusy()` 为真时不发兜底（会被挡），
+   聊天里明说「计划已确认，但参谋还在上一轮里，这次什么都没执行；等它说完再问一次」。
+
+**不许骗人**：确认回调里没有任何可执行的东西时，界面与日志都只说「计划已确认，但没有可执行的动作」，
+绝不显示「已宣战」。这条有单测钉着（`PlanConfirmTest.busyAdvisorSaysNothingWasExecuted`）。
+
+代价：**同一时间只挂一个待确认动作**（后一个覆盖前一个），且计划卡文案与真正执行的动作可能不完全一致
+（执行的是工具调用时记下的参数）。
 
 ## 7. 测试与门禁
 
-- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条，全量 `./gradlew test` 348 条
-  （48 个 XML 汇总 `tests` 相加）0 失败 0 错误。
+- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条、`PlanConfirmTest` 3 条，
+  全量 `./gradlew test` **398 条**（54 个 XML 汇总 `tests` 相加）0 失败 0 错误。
 - GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）；`GameFramework2GameTest.game_start_then_place_enters_running`（G257）。
-- CI：run [47731733720](https://github.com/YuMo-233/worldbox/actions/runs/47731733720) `success`，512/1024 两个尺寸都 `All 86 required tests passed`。
-- 门禁逐条读数见 `GATES.md`「AI 参谋接线」段（G250–G257）。
+- CI：run [47790405692](https://github.com/YuMo-233/worldbox/actions/runs/47790405692) `success`（head `ac82e9c`，已含 master `2feb5a0`），512/1024 两个尺寸都 `All 86 required tests passed`。
+- 门禁逐条读数见 `GATES.md`「AI 参谋接线」段（G250–G258）。
 
 ### 7.1 顺手修掉的真 bug：开局后阶段永远进不了 RUNNING
 
@@ -105,9 +119,9 @@ GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍�
 铺设剧本（每条命令都是真实执行的）：
 
 ```
-# 0. aiscaffold 的 client.createWorld 用 LevelSettings(..., allowCommands=false, ...) 建存档，
-#    本地玩家因此不是 op，/worldbox game rule 这类房主指令会被统一拒绝文案挡掉。
-#    解法：建完先 leave，把 run/saves/<存档>/level.dat 里 allowCommands 那个字节改成 1，再 enter。
+# 0. 建世界走 aiscaffold 的 client.createWorld：LevelSettings 的 allowCommands 参数是
+#    gameType == CREATIVE，所以创造局建的存档本来就允许指令、本地玩家就是 op（脚本里的
+#    allowCommands 补丁只当保险，实测打印 already 1）。非创造局建的存档得补这一字节。
 /worldbox game rule wildAiPolities 2      # 拉两个野生国，给宣战找对象（要 op；这一步同时是权限探针）
 /worldbox game start                       # → PLACING，传送到俯瞰（人被切成旁观者）
 /worldbox game place 512 512                # 沙盘本地坐标（1024 盘的中心；Grid.indexOf 直接吃世界坐标，负数必越界）
@@ -171,7 +185,22 @@ GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍�
 
 ### 8.3 落盘与读数
 
-<!--SHOTS-->
+全在 `docs/debug_shots/advisor/`（该目录 `.gitignore`，只在盘上）：
+
+| 文件 | 证什么 | 判据读数（`.tmp-shots/verify.py`） |
+|---|---|---|
+| `01-situation.png` | 问「我现在什么情况」，答复里的城数/兵力与 `sim city list` 对得上 | `size=1920x1080 green=20552 dark=225860 (1.3%/14.4%) panel=YES`；`nonblack=0.9746` |
+| `02-city-policy.png` | 「把我所有城改成征兵」→ 答复说改完了 | `green=35024 dark=245556 (2.2%/15.7%) panel=YES` |
+| `03-order-army.png` | 调兵后答复说改了目标 | `green=49576 dark=264232 (3.2%/16.9%) panel=YES` |
+| `03b-army-panel.png` | 关掉聊天面板后选中信息面板读出「目标城 城 2」 | `green=100 dark=186680 (0.0%/11.9%) panel=NO`（这里**就该是 NO**：为看清右侧信息面板故意关了聊天面板）；`nonblack=0.9998` |
+| `04-plan-card.png` | 「宣战 2 号」→ 计划卡片出现（金框 + 步骤 + 风险 + 两个按钮） | `green=35456 dark=210644 (2.3%/13.4%) panel=YES`；`gold_lower=3936 base=0 delta=+3936 card=YES` |
+| `05-war-declared.png` | 点「就这么干」→ 全服公告出现宣战 | **废片，待重拍**：面板在（`panel=YES`、非黑 0.9745），但确认回调空转，`diplo` 前后都是和平 |
+
+判空帧口径：这批图带半透明黑底面板 + 深色棋盘，`nonblack` 落在 0.93~1.00 之间都正常，
+探针（纯棋盘、无 UI）是 0.9347 —— 所以**空帧不靠 0.99 硬线判**，看 `panel`（绿气泡 ≥1500 px 且深灰底 ≥15000 px）
+与 `plan`（下半区金相对基准图有 2500 px 以上增量）这两个语义判据。
+
+05 废片的根因与修法见 §6 / `GATES.md` G258。
 
 ## 9. 已知限制 / 下一步
 

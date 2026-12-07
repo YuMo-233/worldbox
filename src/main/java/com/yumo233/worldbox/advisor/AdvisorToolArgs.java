@@ -141,6 +141,24 @@ public final class AdvisorToolArgs {
         return text.length() <= MAX_MAIL_CHARS ? text : text.substring(0, MAX_MAIL_CHARS);
     }
 
+    /** 可选的 {@code confirmed}：缺省 / null / 假都当 false。 */
+    public static boolean mailConfirmed(JsonObject args) {
+        JsonElement element = args.get("confirmed");
+        if (element == null || element.isJsonNull()) {
+            return false;
+        }
+        if (element instanceof JsonPrimitive primitive) {
+            if (primitive.isBoolean()) {
+                return primitive.getAsBoolean();
+            }
+            if (primitive.isString()) {
+                String raw = primitive.getAsString().trim();
+                return "true".equalsIgnoreCase(raw) || "1".equals(raw) || "是".equals(raw);
+            }
+        }
+        return false;
+    }
+
     /** 截到 {@code max} 字（换行变「；」，省得回执里堆成一大段）。 */
     public static String shorten(String text, int max) {
         if (text == null) {
