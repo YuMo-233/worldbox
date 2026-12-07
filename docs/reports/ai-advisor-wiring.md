@@ -2,7 +2,8 @@
 
 > 范围：worldbox 侧把 yumoai 1.1.2 的对话能力接到沙盘上——世界上下文、五个工具、服务端执行与权限、宣战/背叛的计划确认。
 > 验收：`GATES.md` G250–G256；截图落 `docs/debug_shots/advisor/`（该目录 gitignore）。
-> 分支 `YuMo-233/feature-ai-advisor-wiring`，PR [#7](https://github.com/YuMo-233/worldbox/pull/7)。
+> 分支 `YuMo-233/feature-ai-advisor-wiring`。PR [#7](https://github.com/YuMo-233/worldbox/pull/7)（接线主体，已合入），
+> 计划确认修法与六张真机图收在 PR [#23](https://github.com/YuMo-233/worldbox/pull/23)。
 
 ## 1. 玩家能看到什么
 
