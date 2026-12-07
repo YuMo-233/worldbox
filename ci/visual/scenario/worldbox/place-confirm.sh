@@ -93,7 +93,11 @@ tap_button() { # confirm|cancel
   # gui=/物理=/guiScale= 三项只当日志留痕：tap 吃 GUI 缩放坐标，rect 中心直接用，不做任何换算
   scale=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
   echo "  tap ${label} rect=($x,$y,$w,$h) 中心GUI=($cx,$cy) guiScale=${scale:-未知} 来源=$(field "$RECT_LINE" 来源)"
-  vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}" >/dev/null
+  local resp
+  resp=$(vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}")
+  # 诊断：tap 返回里有 mode=hook|world|screen（hook=模组钩子吃掉；world=钩子没接走
+  # 走了世界点击——两种来源就是「钩子被问到没吃到」和「钩子没被问到」的分界），别再丢掉
+  echo "    tap 返回：$resp"
   sleep 1
 }
 
@@ -149,6 +153,8 @@ if [ "$(cities)" = "$BASE" ]; then
 fi
 assert_eq "确定后城数+1" "$(cities)" "$((BASE + 1))"
 assert_eq "确定后预览=否" "$(preview)" "否"
+# 诊断（主控要求）：tap 点了没反应时，抓 /api/screen/state 与客户端 [worldbox] 行一起看
+echo "  诊断 /api/screen/state：$(vb_get /api/screen/state 2>/dev/null)"
 shot "$OUT/place-confirmed.png"
 
 echo "== 断言 3：tap 取消 → 城数不变、预览消失 =="
