@@ -340,6 +340,15 @@ def diff_report(before_path: str, after_path: str, thr: int = 12) -> dict:
     return out
 
 
+def pair_band_diff(before_path: str, after_path: str, thr: int = 8, band: str = "blood") -> tuple[int, int]:
+    """同机位两帧：色带取两帧并集（防止「血点闪没了」只在后帧取掩膜时漏数），返回（差异像素, 色带像素）。"""
+    a = load_rgb(before_path)
+    b = load_rgb(after_path)
+    diff = np.abs(b - a).max(axis=2) > thr
+    mask = band_masks(a)[band] | band_masks(b)[band]
+    return int((mask & diff).sum()), int(mask.sum())
+
+
 def run_shot_stats(before: str, after: str, colors: list[str] | None = None) -> dict:
     """调 tools/war_shot_stats.py 拿一份「门禁口径」读数（--json）。"""
     cmd = [sys.executable, STATS_TOOL, "--before", before, "--after", after, "--json"]
@@ -1443,9 +1452,24 @@ def measure_battle(res: dict, state: dict) -> dict:
     # 防 z-fight：同机位连拍两张（g169-2s 与 g169-2s-b），世界不推进。
     # diff_px 是全画面噪声基线，blood_diff_px 是血迹色带里两帧不一致的像素数。
     zf = diff_report(shots["g169_2s"], shots["g169_2s_b"])
-    out["zfight"] = {"diff_px": zf["diff_px"], "blood_diff_px": zf["blood"]["count"],
+    out["zfight"] = {"diff_px": zf["diff"], "blood_diff_px": zf["blood"]["count"],
                      "blood_px_a": out["blood_2s_px"], "blood_px_b": out["blood_2s_b_px"],
                      "flame_diff_px": zf["flame"]["count"], "thr": 12}
+    # 判据口径（协调者 2026-12-07 定）：噪声基线取同一对同机位帧在 thr=8 下的全画面差异，
+    # 血迹色带里的差异不得超过它；两帧各自的血迹像素数差不超过 5%。噪声基线本身很大时
+    # 这组读数会留档，口径按读数再定 —— 工具先给判定，不只打读数。
+    zf8 = diff_report(shots["g169_2s"], shots["g169_2s_b"], thr=8)
+    z_base = zf8["diff"]
+    z_bdiff, z_area = pair_band_diff(shots["g169_2s"], shots["g169_2s_b"], 8, "blood")
+    a_px, b_px = out["blood_2s_px"], out["blood_2s_b_px"]
+    z_ok = None
+    if a_px > 0 and b_px > 0:
+        z_ok = z_bdiff <= max(z_base, 0) and abs(a_px - b_px) <= 0.05 * max(a_px, b_px)
+    out["zfight8"] = {"thr": 8, "noise_baseline_px": z_base, "blood_diff_px": z_bdiff,
+                      "blood_band_px": z_area,
+                      "blood_px_a": a_px, "blood_px_b": b_px,
+                      "blood_rel_delta": (abs(a_px - b_px) / float(max(a_px, b_px))) if a_px and b_px else None,
+                      "ok": z_ok}
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
     out["near_blood_px"] = out["near_bands"]["blood"]["count"]
     out["near_frontline_diff_px"] = out["near_bands"]["frontline"]["count"]
@@ -1456,6 +1480,14 @@ def measure_battle(res: dict, state: dict) -> dict:
     out["nearq"] = {k: vw[k].get("nearq") for k in vw}
     out["marchq"] = {k: vw[k].get("marchq") for k in vw}
     out["capturedq"] = {k: vw[k].get("captured") for k in vw}
+    # 覆盖层与 art RT 必须互斥：同一帧 bloodq（art RT）与 nearq（主帧缓冲）不许同时 > 0，
+    # 同时 > 0 就是两遍叠画。旧客户端没有 nearq 字段时只报「未判定」，不当通过。
+    overlap = {k: {"bloodq": vw[k].get("bloodq"), "nearq": vw[k].get("nearq")}
+               for k in vw
+               if (vw[k].get("bloodq") or 0) > 0 and (vw[k].get("nearq") or 0) > 0}
+    nearq_seen = any(vw[k].get("nearq") is not None for k in vw)
+    out["overlay"] = {"overlap": overlap, "nearq_seen": nearq_seen,
+                      "ok": False if overlap else (True if nearq_seen else None)}
     # G169：2s 有血、13s 消失（stains 读数与像素两头都要对得上）
     g169_ok = out["blood_2s_px"] > 0 and out["blood_13s_px"] == 0 and out["stains"]["s13"] == 0
     # G170：破城帧真的 captured，且差分里数得到火焰色带
@@ -1464,7 +1496,10 @@ def measure_battle(res: dict, state: dict) -> dict:
     g172_ok = out["near_frontline_diff_px"] == 0 and out["near_blood_px"] > 0
     out["verdicts"] = {"g169": "通过" if g169_ok else "未通过",
                        "g170": "通过" if g170_ok else "未通过",
-                       "g172": "通过" if g172_ok else "未通过"}
+                       "g172": "通过" if g172_ok else "未通过",
+                       # 附加断言（不进 GATES.md 判据）：叠加会红，缺读数记「未判定」
+                       "overlay": "通过" if out["overlay"]["ok"] else ("未通过" if out["overlay"]["ok"] is False else "未判定"),
+                       "zfight": "通过" if out["zfight8"]["ok"] else ("未通过" if out["zfight8"]["ok"] is False else "未判定")}
     return out
 
 
@@ -1499,7 +1534,14 @@ def save_readings(data: dict) -> None:
 def run_summary(readings: dict, source: str = "") -> dict:
     """压成一条「一批读数」的记录：只留 meta / 判定 / 关键读数，别把几十个像素桶全带上。"""
     measured = readings.get("measured") or {}
-    verdicts = {k: v.get("verdict") for k, v in measured.items() if isinstance(v, dict)}
+    verdicts = {}
+    for gate, val in measured.items():
+        if not isinstance(val, dict):
+            continue
+        if val.get("verdict"):
+            verdicts[gate] = val["verdict"]
+        if isinstance(val.get("verdicts"), dict):   # battle 的判定是 g169/g170/g172/overlay/zfight
+            verdicts.update(val["verdicts"])
     keys = ("blood_2s_px", "blood_13s_px", "near_blood_px", "near_frontline_diff_px",
             "flame_px", "flame_hot_px", "length_error_blocks", "tip_delta_blocks",
             "army_move_blocks", "before_window_frontline_px", "after_window_frontline_px")
@@ -1515,6 +1557,10 @@ def run_summary(readings: dict, source: str = "") -> dict:
             keep["g171"]["pre_march_blocks"] = geo.get("pre_march_blocks")
         if src.get("zfight"):
             keep.setdefault("battle", {})["zfight"] = src["zfight"]
+        if src.get("zfight8"):
+            keep.setdefault("battle", {})["zfight8"] = src["zfight8"]
+        if src.get("overlay"):
+            keep.setdefault("battle", {})["overlay"] = src["overlay"]
     meta = dict(readings.get("meta") or {})
     if source:
         meta["source"] = source
