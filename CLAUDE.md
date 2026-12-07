@@ -30,6 +30,25 @@
 - **GameTest 必须自己钉死世界尺寸**：用例按 `center ± 256` 定位，别读 run 配置（worktree 与主检出目录生成的尺寸不同，会假红）。
 - 需要起实例的验证先取 mcgate；纯静态检查（grep / `git` / 读文件）**不占**槽位。
 
+### 云端拍图（视觉槽扩容）
+
+- **画面/截图验收一律先走云端**：`gh workflow run visual-spike.yml -f seed=20261206`，别为拍图抢本机 visual 槽。
+  通用层落在 mc-ai-scaffold 的 reusable workflow `visual-shot.yml`，本仓库只放薄壳调用方与场景脚本；
+  版本写 `@<tag>`，不写 `@main`。
+- **云端只跑软件渲染**（Xvfb + Mesa llvmpipe），不代表最终画面；本机槽只留人眼观感、手感调参、合并前真机终验。
+- **像素级门禁只认透视干净帧**（01 / 05 / 06）；正交（02 / 02b）与贴地（09）退**结构判据**
+  （≥2 块牌、含 RECTANGLE、文字区非空、非黑帧），07 / 08 只诊断。理由见 `GATES.md` G258 与
+  `docs/reports/visual-spike-cloud-runner.md`。
+- **基线取法**：同机位 `labels on` / `labels off` 两张 PNG + `tools/g167_plate_shape.py`，`hud` / `panel` 全关，
+  中间不动相机；`options.txt` 抄本机（云端缺键会用内置默认值回填，一比就假红）。
+- 一轮约 7 分钟；失败时 `gh run download <run-id>` 取 artifact，看 `client.log` 与统计数字，**图只存盘不回看**。
+- **本机补拍同一套场景**：`mcgate acquire` 后起客户端，跑场景脚本时 `VB_RUN_LOG` 必须指到本机日志
+  （如 `build/visual-client-local.log`），否则「等名牌画稳定」空等 180 秒；脚本里调 Windows python
+  一律 `cygpath -w` 转路径（`/c/...` 它打不开，会让非黑比例恒为 0、重拍机制失效）。本机日志是 GBK，
+  读中文先 `iconv -f GBK -t UTF-8`。
+- **新项目接入与边开发边接入**：每加一个画面特性，同一 PR 加一条场景（固定种子 / 固定机位 / 干净帧）跑一次出基线；
+  云端独有渲染差异设 **30 分钟排查上限**，超时记「云端已知差异」改结构判据或留本机，**不为软件渲染改产品渲染**。
+
 ## 文档与记忆同步规则
 
 ### 1. 事实分级存储

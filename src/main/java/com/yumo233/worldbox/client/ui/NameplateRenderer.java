@@ -19,7 +19,6 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
@@ -27,9 +26,6 @@ import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.client.resources.PlayerSkin;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
-import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -55,14 +51,16 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  *
  * <p>牌子是挂在相机 right/up 基向量上的四边形：不管相机怎么转，牌面永远平行屏幕，
  * 所以「透视段真 billboard」和「正交段屏幕对齐」在几何上是同一件事，区别只在
- * {@link NameplateLayout#worldPerPixel} 封不封顶、以及剔除规则（工单 §3.3 / §3.2）。</p>
+ * {@link NameplateLayout#worldPerPixel} 封不封顶（工单 §3.3 / §3.2）。</p>
  *
  * <p>一次绘制分三层：① 底色与描边走纯色四边形（自建 {@code POSITION_COLOR} 渲染类型，只写颜色
  * 不写深度）；② 头像和图标走贴图四边形（自建 {@code POSITION_COLOR_TEX_LIGHTMAP} 渲染类型，纹理
  * 状态 blur=false、mipmap=false，即最近邻）；③ 文字走原版点阵字体，{@code Font#drawInBatch}，
  * 用的也是最近邻的 {@code RenderType.text}，放大后是硬边像素，不糊。</p>
  *
- * <p>选中的那块单独一趟：关深度测试画在最上层，穿透地形（工单 §3.6）。</p>
+ * <p>深度策略：透视和正交一样，全部关深度测试、永远画在方块上面（2026-12-07 主人拍板）；
+ * 「该不该画」只看距离——牌面投到屏幕后小于可读下限就剔除（{@link NameplateLayout#MIN_READABLE_SCREEN_SCALE}），
+ * 不再跟地形比深度、也不做遮挡判定。选中的那块永远不剔，最后一趟单独画。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class NameplateRenderer {
@@ -128,7 +126,6 @@ public final class NameplateRenderer {
 
     private static final Map<TypeKey, RenderType> TYPE_CACHE = new HashMap<>();
     private static final Map<ResourceLocation, int[]> TEXTURE_SIZE = new HashMap<>();
-    private static final Map<Integer, Occlusion> OCCLUSION = new HashMap<>();
 
     private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
     private static double frameWorldPerPixel = 1.0;
@@ -137,21 +134,27 @@ public final class NameplateRenderer {
     /** 与主投影同一份宽高比（帧缓冲宽/高）；非正交帧为 -1。 */
     private static double frameOrthoAspect = -1.0;
     private static int lastDrawn;
-    private static int lastOccluded;
+    /** 本帧因「牌面投影太小、读不清」被距离剔除的块数（2026-12-07 起遮挡剔除改距离剔除）。 */
+    private static int lastTooSmall;
     private static int lastAvoidMoved;
     private static int lastAvoidDropped;
     private static int lastPlates;
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
+    /** 诊断用：本帧相机的俯仰角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
+    private static double lastPitchDegrees;
+    private static double lastCameraX;
+    private static double lastCameraY;
+    private static double lastCameraZ;
+    private static double lastGuiScale = 1.0;
+    private static float lastOrthoWeight;
     private static long lastFailureNanos;
     private static long lastAnnounceNanos;
 
     private NameplateRenderer() {}
 
     private record TypeKey(ResourceLocation texture, boolean seeThrough) {}
-
-    private record Occlusion(long cameraCell, long plateCell, boolean occluded) {}
 
     /** 一块要画的牌子：世界位置 + 牌面内容。 */
     private record Plate(int kind, int id, int polityId, String name, String race, String playerUuid,
@@ -194,7 +197,7 @@ public final class NameplateRenderer {
         }
     }
 
-    /** 每 5 秒报一次诊断：为什么一块都没画、画了多少块、被遮挡剔掉多少块。 */
+    /** 每 5 秒报一次诊断：为什么一块都没画、画了多少块、被距离剔掉多少块。 */
     private static void announce() {
         long now = System.nanoTime();
         if (now - lastAnnounceNanos < 5_000_000_000L) {
@@ -202,8 +205,13 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（遮挡剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
-                mode, lastPlates, lastCandidates, lastDrawn, lastOccluded, lastAvoidMoved, lastAvoidDropped,
+                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}px，"
+                        + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
+                mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
+                Math.round(lastPitchDegrees), String.format("%.2f", lastOrthoWeight),
+                Math.round(lastGuiScale),
+                Math.round(Math.min(PLATE_H, ARMY_PLATE_H) * NameplateLayout.MIN_READABLE_SCREEN_SCALE),
+                lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
                 lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
     }
 
@@ -241,6 +249,12 @@ public final class NameplateRenderer {
         Vector3f look = camera.getLookVector();
         double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
         mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        lastPitchDegrees = pitchDegrees;
+        lastCameraX = cameraPos.x;
+        lastCameraY = cameraPos.y;
+        lastCameraZ = cameraPos.z;
+        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
+        lastOrthoWeight = ViewState.get().orthoWeight();
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
@@ -267,7 +281,7 @@ public final class NameplateRenderer {
         if (plates.isEmpty()) {
             reason("快照里没有城也没有军队");
             lastDrawn = 0;
-            lastOccluded = 0;
+            lastTooSmall = 0;
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
             return;
@@ -281,6 +295,7 @@ public final class NameplateRenderer {
         int screenWidth = projectionCamera.screenWidth();
         int screenHeight = projectionCamera.screenHeight();
         StringBuilder detail = new StringBuilder();
+        int tooSmall = 0;
         for (Plate plate : plates) {
             double distance = Math.sqrt(sq(plate.x() - cameraPos.x) + sq(plate.y() - cameraPos.y)
                     + sq(plate.z() - cameraPos.z));
@@ -290,20 +305,33 @@ public final class NameplateRenderer {
             if (box != null) {
                 boxByKey.put(key(plate), box);
             }
-            boolean onScreen = box != null
+            // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投影到屏幕上还读不读得清」，
+            // 不再拿地形遮挡当依据——牌本来就画在最上层（见下方深度策略）。
+            // 判据是牌面高度（牌面像素）投到屏幕后还剩多少：小于可读下限就不画。
+            // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
+            // 门槛是物理屏幕像素（牌面像素 × 缩放比），所以换算时乘 GUI 缩放（run12 就是漏了这个，整屏的牌全被剔）。
+            // 选中的那块不剔：它是玩家点出来的，再远也得看得见自己在选谁。
+            boolean unreadable = box != null && !plate.selected()
+                    && box.height() * lastGuiScale < plateHeight(plate) * NameplateLayout.MIN_READABLE_SCREEN_SCALE;
+            if (unreadable) {
+                tooSmall++;
+            }
+            boolean onScreen = !unreadable && (box != null
                     ? NameplateLayout.boxTouchesScreen(box, screenWidth, screenHeight)
-                    : onScreen(projectionCamera, plate);
-            if (detail.length() < 240) {
+                    : onScreen(projectionCamera, plate));
+            if (detail.length() < 420) {
                 detail.append(' ').append(plate.kind() == KIND_CITY ? "城" : "军").append(plate.id())
                         .append(",世界 ").append(Math.round(plate.x())).append('/')
                         .append(Math.round(plate.y())).append('/').append(Math.round(plate.z()))
                         .append(",距 ").append(Math.round(distance))
                         .append(",屏幕 ").append(box == null ? "背后"
-                                : Math.round(box.centerX()) + "/" + Math.round(box.centerY()));
+                                : Math.round(box.centerX()) + "/" + Math.round(box.centerY())
+                                        + ",高" + Math.round(box.height() * lastGuiScale));
             }
             candidates.add(new NameplateLayout.Candidate(plate.kind(), plate.id(), distance, rank,
                     plate.selected(), onScreen));
         }
+        lastTooSmall = tooSmall;
         lastDetail = detail.toString();
         List<NameplateLayout.Candidate> chosen = NameplateLayout.choose(candidates, mode);
         lastCandidates = chosen.size();
@@ -344,7 +372,6 @@ public final class NameplateRenderer {
         lastAvoidDropped = screenBoxes.size() - placements.size();
 
         List<Job> jobs = new ArrayList<>(chosen.size());
-        int occluded = 0;
         for (NameplateLayout.Candidate candidate : chosen) {
             Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
             if (plate == null) {
@@ -354,10 +381,6 @@ public final class NameplateRenderer {
             NameplateLayout.ScreenBox box = boxByKey.get(plateKey);
             if (box != null && !offsetByKey.containsKey(plateKey)) {
                 // 所有候选位置都压着别的牌：这块不画，绝不留叠字
-                continue;
-            }
-            if (!plate.selected() && isOccluded(minecraft, cameraPos, plate)) {
-                occluded++;
                 continue;
             }
             double distance = distances.getOrDefault(plateKey, candidate.distance());
@@ -371,7 +394,6 @@ public final class NameplateRenderer {
                             (float) (plate.z() - cameraPos.z)), localOffsetY));
         }
         lastDrawn = jobs.size();
-        lastOccluded = occluded;
         if (jobs.isEmpty()) {
             return;
         }
@@ -379,8 +401,9 @@ public final class NameplateRenderer {
         MultiBufferSource.BufferSource buffer = minecraft.renderBuffers().bufferSource();
         Font font = minecraft.font;
 
-        // 正交俯瞰时地面/建筑挡在城市牌子前面，牌子必须穿透地形画在最上层
-        RenderType solid = solidType(frameOrthoHalfHeight > 0.0);
+        // 深度策略统一（2026-12-07 主人拍板）：名牌永远画在方块上面，透视和正交都走
+        // NO_DEPTH_TEST + 显式关深度测试。远近观感靠距离剔除（见候选循环），不靠和地形比深度。
+        RenderType solid = solidType(true);
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
@@ -392,12 +415,11 @@ public final class NameplateRenderer {
         float fogEndBefore = RenderSystem.getShaderFogEnd();
         RenderSystem.setShaderFogStart(1.0E7F);
         RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
-        // 正交俯瞰时整屏深度被像素风合成写成 0.5，牌在视空间里离相机很远，
+        // 正交往常整屏深度被像素风合成写成 0.5，牌在视空间里离相机很远，
         // 光靠 RenderType 的 NO_DEPTH_TEST 实测不生效（G127），这里显式关深度测试。
-        boolean depthOff = frameOrthoHalfHeight > 0.0;
-        if (depthOff) {
-            RenderSystem.disableDepthTest();
-        }
+        // 透视段同理：llvmpipe（云端 Xvfb 软件渲染）下带 LEQUAL 深度测试的牌一个像素都不出，
+        // 统一关掉后两条路径行为一致（视觉槽扩容 spike 的结论）。
+        RenderSystem.disableDepthTest();
 
         try {
             for (Job job : jobs) {
@@ -417,8 +439,7 @@ public final class NameplateRenderer {
 
             for (Job job : jobs) {
                 if (!job.plate().selected()) {
-                    drawText(font, buffer, job, right, down,
-                            frameOrthoHalfHeight > 0.0 ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.NORMAL);
+                    drawText(font, buffer, job, right, down, Font.DisplayMode.SEE_THROUGH);
                 }
             }
             buffer.endBatch();
@@ -428,16 +449,14 @@ public final class NameplateRenderer {
             buffer.endBatch();
             RenderSystem.setShaderFogStart(fogStartBefore);
             RenderSystem.setShaderFogEnd(fogEndBefore);
-            if (depthOff) {
-                RenderSystem.enableDepthTest();
-            }
+            RenderSystem.enableDepthTest();
             RenderSystem.depthMask(true);
             RenderSystem.enableCull();
             RenderSystem.disableBlend();
         }
     }
 
-    /** 选中的那块：关深度测试，穿透地形画在最上层（工单 §3.6）。 */
+    /** 选中的那块单独一趟，最后画（现在所有牌都关深度测试，这一趟只保证它压在最上面）。 */
     private static void drawSelected(Minecraft minecraft, MultiBufferSource.BufferSource buffer, Font font,
             List<Job> jobs, Vector3f right, Vector3f down, SimSnapshot snapshot) {
         Job selected = null;
@@ -622,7 +641,6 @@ public final class NameplateRenderer {
         if (avatar == null) {
             return;
         }
-        boolean through = job.plate().selected() || frameOrthoHalfHeight > 0.0;
         Matrix4f matrix = transform(job, right, down, 0.06F);
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
@@ -630,15 +648,15 @@ public final class NameplateRenderer {
         float y0 = -hh + AVATAR_Y;
         float x1 = x0 + AVATAR_SIZE;
         float y1 = y0 + AVATAR_SIZE;
-        textured(buffer, avatar.texture(), through, matrix, x0, y0, x1, y1,
+        textured(buffer, avatar.texture(), true, matrix, x0, y0, x1, y1,
                 avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
         if (avatar.overlay() != null) {
-            textured(buffer, avatar.overlay(), through, matrix, x0, y0, x1, y1,
+            textured(buffer, avatar.overlay(), true, matrix, x0, y0, x1, y1,
                     avatar.ou0(), avatar.ov0(), avatar.ou1(), avatar.ov1(), 0xFFFFFFFF);
         }
         if (job.plate().capital()) {
             // 首都：头像左上角挂皇冠（工单 §3.5）
-            icon(buffer, ICON_CROWN, through, matrix, x0 - 2F, y0 - 6F, 11F, 0xFFFFFFFF);
+            icon(buffer, ICON_CROWN, true, matrix, x0 - 2F, y0 - 6F, 11F, 0xFFFFFFFF);
         }
     }
 
@@ -648,13 +666,12 @@ public final class NameplateRenderer {
         Plate plate = job.plate();
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
-        boolean through = plate.selected() || frameOrthoHalfHeight > 0.0;
-        icon(buffer, ICON_POPULATION, through, matrix,
+        icon(buffer, ICON_POPULATION, true, matrix,
                 -hw + POP_ICON_X, -hh + POP_ICON_Y, POP_ICON, 0xFF9FD4FF);
-        icon(buffer, ICON_TROOPS, through, matrix,
+        icon(buffer, ICON_TROOPS, true, matrix,
                 -hw + ROW2_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFEDEDED);
         if (hasTarget(plate)) {
-            icon(buffer, ICON_TARGET, through, matrix,
+            icon(buffer, ICON_TARGET, true, matrix,
                     -hw + TARGET_ICON_X, -hh + ROW2_ICON_Y, ROW2_ICON, 0xFFFFFFFF);
         }
         drawAllyMosaic(buffer, job, minecraft(), right, down, matrix);
@@ -698,12 +715,11 @@ public final class NameplateRenderer {
         float hw = PLATE_W / 2F;
         float hh = PLATE_H / 2F;
         float startX = hw - 4F - count * ALLY_CELL;
-        boolean through = job.plate().selected() || frameOrthoHalfHeight > 0.0;
         for (int i = 0; i < count; i++) {
             Avatar avatar = playerAvatar(minecraft, uuids.get(i));
             float x0 = startX + i * ALLY_CELL;
             float y0 = -hh + ALLY_Y;
-            textured(buffer, avatar.texture(), through, matrix, x0, y0,
+            textured(buffer, avatar.texture(), true, matrix, x0, y0,
                     x0 + ALLY_CELL - 1F, y0 + ALLY_CELL - 1F,
                     avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
         }
@@ -785,66 +801,10 @@ public final class NameplateRenderer {
         return groundY < 0 ? TerritoryClaim.FALLBACK_Y : groundY;
     }
 
-    // ---------------------------------------------------------------- 遮挡
-
-    private static boolean isOccluded(Minecraft minecraft, Vec3 cameraPos, Plate plate) {
-        long camera = cameraCell(cameraPos.x, cameraPos.y, cameraPos.z);
-        long position = cameraCell(plate.x(), plate.y(), plate.z());
-        int plateKey = key(plate);
-        Occlusion cached = OCCLUSION.get(plateKey);
-        if (cached != null && cached.cameraCell() == camera && cached.plateCell() == position) {
-            return cached.occluded();
-        }
-        boolean occluded = mode == NameplateLayout.Mode.ORTHO
-                ? occludedByHeightmap(cameraPos, plate)
-                : occludedByBlocks(minecraft, cameraPos, plate);
-        OCCLUSION.put(plateKey, new Occlusion(camera, position, occluded));
-        return occluded;
-    }
-
-    /** 正俯视时用高度图射线（工单 §3.6）：几百格开外的 level.clip 又慢又打不到远地形。 */
-    private static boolean occludedByHeightmap(Vec3 cameraPos, Plate plate) {
-        Vec3 target = new Vec3(plate.x(), plate.y(), plate.z());
-        Vec3 delta = target.subtract(cameraPos);
-        double length = delta.length();
-        if (length < 1.0E-4) {
-            return false;
-        }
-        int steps = (int) Math.ceil(length / 2.0);
-        for (int i = 2; i < steps - 1; i++) {
-            double t = i / (double) steps;
-            double x = cameraPos.x + delta.x * t;
-            double y = cameraPos.y + delta.y * t;
-            double z = cameraPos.z + delta.z * t;
-            int ground = FarTerrainClient.surfaceYAt((int) Math.floor(x), (int) Math.floor(z));
-            if (ground > 0 && ground + 1.5 > y) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean occludedByBlocks(Minecraft minecraft, Vec3 cameraPos, Plate plate) {
-        if (minecraft.level == null) {
-            return false;
-        }
-        LocalPlayer player = minecraft.player;
-        Vec3 target = new Vec3(plate.x(), plate.y(), plate.z());
-        BlockHitResult hit = minecraft.level.clip(
-                new ClipContext(cameraPos, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
-        if (hit.getType() != HitResult.Type.BLOCK) {
-            return false;
-        }
-        // 留 2 格的余量：牌子自己贴着地面，别把脚下的方块算成遮挡
-        return hit.getLocation().distanceToSqr(cameraPos) < target.distanceToSqr(cameraPos) - 4.0;
-    }
-
-    private static long cameraCell(double x, double y, double z) {
-        long cx = (long) Math.floor(x / 8.0);
-        long cy = (long) Math.floor(y / 8.0);
-        long cz = (long) Math.floor(z / 8.0);
-        return (cx * 73856093L) ^ (cy * 19349663L) ^ (cz * 83492791L);
-    }
+    // ---------------------------------------------------------------- 距离剔除
+    // 牌面要不要画，只看「投影到屏幕后还剩多高」（候选循环里的 unreadable 判据），
+    // 不再做地形遮挡判定——深度策略已统一为「永远画在最上层」，遮挡判断既多余，
+    // 又在软件渲染（llvmpipe）下被深度测试坑掉一整批牌（视觉槽扩容 spike，见报告）。
 
     // ---------------------------------------------------------------- 几何
 
@@ -1139,12 +1099,11 @@ public final class NameplateRenderer {
 
     private static void reset() {
         lastDrawn = 0;
-        lastOccluded = 0;
+        lastTooSmall = 0;
         lastAvoidMoved = 0;
         lastAvoidDropped = 0;
         lastPlates = 0;
         lastCandidates = 0;
-        OCCLUSION.clear();
         mode = NameplateLayout.Mode.PERSPECTIVE;
     }
 
@@ -1152,8 +1111,8 @@ public final class NameplateRenderer {
         return lastDrawn;
     }
 
-    public static int lastOccluded() {
-        return lastOccluded;
+    public static int lastTooSmall() {
+        return lastTooSmall;
     }
 
     public static NameplateLayout.Mode mode() {

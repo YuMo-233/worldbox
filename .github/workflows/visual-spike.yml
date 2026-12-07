@@ -1,0 +1,407 @@
+name: Visual Spike (云端拍图可行性)
+
+# 【可行性 spike，不是正式功能】
+# 目的：验证「GitHub Actions + Xvfb + Mesa llvmpipe 能不能拍出可用画面」，
+# 好把 854×480 画面类工单（104/110/114/115）从本机唯一的 visual 槽上挪走。
+#
+# 只手动触发，绝不挂 push / PR —— 一轮要跑十几分钟，还吃 runner 的 CPU 渲染。
+#
+# 分层（对应主控定下的最终形态）：
+#   ci/visual/*               通用层：环境、起停客户端、HTTP 拍照、PNG 统计
+#                             —— 将来整块搬到 mc-ai-scaffold 做成 reusable workflow
+#   ci/visual/scenario/worldbox/*  worldbox 专属：种子、指令序列、机位、options 基线
+#                             —— 搬的时候原地留下
+#   本文件                     薄调用方：只做编排和耗时统计
+
+on:
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: '世界种子（默认与 G168 本机基线一致）'
+        required: false
+        default: '20261206'
+      pixel_gate:
+        description: '二级判据：跑 G167 像素门禁（要装 numpy/pillow/scipy）'
+        type: boolean
+        default: true
+      cold:
+        description: '冷启动模式：换一个空的 GRADLE_USER_HOME，量真冷启动耗时'
+        type: boolean
+        default: false
+# 注意：workflow_dispatch 要求本文件已经存在于**默认分支**（master）上，否则
+# `gh workflow run visual-spike.yml --ref <分支>` 直接 404「not found on the default branch」。
+# spike 开发期为了能跑，临时挂过一条 push 触发（只挂开发分支），**进 PR 前已删掉**；
+# 合到 master 之后就能正常手动触发。
+# 报告里所有实测数据都来自那条临时 push 触发的 run —— 两者跑的是同一个 job，内容不受触发方式影响。
+
+# 手动触发的 run 天然独立分组，谁也取消不了谁
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ format('dispatch-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+env:
+  # ↓ 照抄 build.yml：yumoai 只发布到 mavenLocal，没有公开 Maven 源，CI 上必须先 publishToMavenLocal。
+  #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.2，和 build.gradle 的依赖坐标对齐）。
+  #   worldbox 升版本时要跟着改这里：master 的 build.yml 用同一个 ref，照它抄。
+  YUMOAI_REPO: YuMo-233/yumoai
+  YUMOAI_REF: f997189c0b1d0bfcb74482577019808003628c6d
+  # ↓ 拍照/取景/指令全靠 mc-ai-scaffold 的 HTTP 接口。它不发布 Maven 制品，
+  #   本机是「把 jar 丢进 run/mods」，云端照样：这里只负责把它构建出来。
+  #   ref 必须指**已经推到 GitHub 上**的 commit：本地 HEAD 比 origin/main 多 5 个未推提交，
+  #   钉本地 HEAD 会报 `upload-pack: not our ref`（第一轮实测）。
+  SCAFFOLD_REPO: YuMo-233/mc-ai-scaffold
+  SCAFFOLD_REF: 3f0784a08e7dc538ccd25279e03280261c026b24
+  SCAFFOLD_SRC: aiscaffold-src
+  # ↓ 通用层/场景层的口径（lib.sh 认这些变量）
+  VB_PORT: '25599'
+  VB_WORLD_SEED: ${{ inputs.seed }}
+  VB_WORLD_NAME: visual-spike
+  VB_SHOT_DIR: docs/debug_shots/cloud-spike
+  # 冷启动开关：为真时换一个空的 GRADLE_USER_HOME，量真冷启动耗时（spike 实测冷轮 371.6s / 热轮 244.4s）。
+  VB_COLD: ${{ inputs.cold || false }}
+
+jobs:
+  visual-spike:
+    name: visual-spike
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 计时起点
+        run: |
+          . ci/visual/lib.sh
+          vb_mark t0
+          echo "workspace=$(pwd)"; nproc; free -m | head -2
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # 冷启动：把 Gradle 用户目录换成空目录，缓存命中率归零。
+      # 注意**顺序**——必须在 Setup Gradle 之后：它自己会 export GRADLE_USER_HOME，
+      # 放它后面才能覆盖掉，而且 $GITHUB_ENV 里的值对该步之后才生效。
+      - name: 冷启动模式（空 GRADLE_USER_HOME）
+        if: env.VB_COLD == 'true'
+        run: |
+          echo "GRADLE_USER_HOME=$RUNNER_TEMP/gradle-cold" >>"$GITHUB_ENV"
+          echo "冷启动：改用空的 Gradle 用户目录，跳过依赖缓存（这一步会多花几分钟下依赖）"
+
+      # 缓存 ~/.gradle/caches。第一次跑是冷缓（冷启动耗时），第二次起命中（热启动耗时）。
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Setup Python（二级判据要 numpy/pillow/scipy）
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # gradlew 是 Windows 上提交的（100644，没有执行位）；gradle.properties 里写死了
+      # 本机路径 org.gradle.java.home（禁止改仓库），CI 上必须删掉。两件事都照抄 build.yml。
+      - name: 修 gradlew 执行位 / 去掉本机 JDK 路径
+        run: |
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 系统环境准备（Xvfb + llvmpipe + 空音频）
+        run: |
+          . ci/visual/lib.sh
+          bash ci/visual/headless.sh
+          vb_mark env_end
+          vb_mark build_start
+
+      # ---------------------------------------------------------------- 构建
+      # 检出别的仓一律走 actions/checkout（和 build.yml 一样）：它自己处理 ref 解析与浅克隆，
+      # 比手写 git init + fetch <sha> 稳。
+      - name: Checkout yumoai
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.YUMOAI_REPO }}
+          ref: ${{ env.YUMOAI_REF }}
+          path: yumoai-src
+
+      - name: 发布 yumoai 到 mavenLocal（worldbox 专属依赖）
+        run: |
+          set -euo pipefail
+          cd yumoai-src
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+          ./gradlew publishToMavenLocal --console=plain
+          ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.2/
+
+      - name: Checkout mc-ai-scaffold
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SCAFFOLD_REPO }}
+          ref: ${{ env.SCAFFOLD_REF }}
+          path: aiscaffold-src
+
+      - name: 构建 mc-ai-scaffold（拍照用的 HTTP 接口模组）
+        run: |
+          set -euo pipefail
+          cd "$SCAFFOLD_SRC"
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+          ./gradlew jar --console=plain
+          ls -l build/libs/
+
+      - name: Build worldbox
+        run: ./gradlew build --console=plain
+
+      - name: 准备运行目录（options 基线 + scaffold jar 进 mods）
+        run: |
+          set -euo pipefail
+          . ci/visual/lib.sh
+          vb_mark build_end
+          mkdir -p run/mods
+          cp ci/visual/scenario/worldbox/options.txt run/options.txt
+          JAR=$(ls "$SCAFFOLD_SRC"/build/libs/*.jar | grep -v -e sources -e javadoc | head -1)
+          cp "$JAR" run/mods/
+          echo "run/mods："; ls -l run/mods/
+          echo "run/options.txt："; grep -E '^(guiScale|renderDistance|particles|lang):' run/options.txt
+
+      # ---------------------------------------------------------------- 起客户端 + 拍图
+      # 客户端进程要活过多个 step（起 → 拍 → 收尾），所以放一个 step 里跑完，
+      # 用 trap 保证任何一步炸了都会收尾（不然 runner 上会留一个吃满 CPU 的 llvmpipe 客户端）。
+      - name: 起客户端 + 跑固定场景 + 收尾
+        run: |
+          set -euo pipefail
+          . ci/visual/lib.sh
+          cleanup() {
+            bash ci/visual/client.sh stop && vb_mark teardown_end || true
+          }
+          trap cleanup EXIT
+          vb_mark client_start
+          bash ci/visual/client.sh start
+          vb_mark client_ready
+          # 相机缩放自证：GUI scale 与 GUI 尺寸（和本机基线比对用）
+          echo "screen: $(vb_get /api/screen/state)"
+          bash ci/visual/scenario/worldbox/three-cities.sh "$VB_SHOT_DIR"
+          vb_mark shoot_end
+
+      # ---------------------------------------------------------------- 判据与产物
+      - name: 画面统计（一级判据：三个数字）
+        if: always()
+        run: |
+          set -uo pipefail
+          . ci/visual/lib.sh
+          mkdir -p build
+          shopt -s nullglob
+          SHOTS=("$VB_SHOT_DIR"/*.png)
+          if [ ${#SHOTS[@]} -eq 0 ]; then
+            echo "【一级失败】一张 PNG 都没拍出来" | tee build/png-stats.txt
+            { echo '### 一级判据'; echo '**失败：没拍出任何 PNG**'; } >>"$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 ci/visual/png_stats.py "${SHOTS[@]}" | tee build/png-stats.txt
+          python3 ci/visual/png_stats.py "${SHOTS[@]}" --json >build/png-stats.json
+          # 判定：854×480 + 非全黑
+          python3 - build/png-stats.json "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          rows = json.load(open(sys.argv[1], encoding='utf-8'))
+          bad = []
+          for r in rows:
+              size_ok = (r['width'], r['height']) == (854, 480)
+              lit = r['nonblack_ratio'] > 0.5 and not r['black']
+              print(f"[L1] {r['file']}: {r['width']}x{r['height']} "
+                    f"{'OK' if size_ok else '尺寸不符'} "
+                    f"unique={r['unique_colors']} nonblack={r['nonblack_ratio']:.4f} "
+                    f"brightness={r['mean_brightness']} {'亮' if lit else '全黑'} ")
+              if not (size_ok and lit):
+                  bad.append(r['file'])
+          summary = sys.argv[2]
+          with open(summary, 'a', encoding='utf-8') as fh:
+              fh.write('### 一级判据（854×480 且非全黑）\n\n')
+              fh.write('| 图 | 尺寸 | 唯一颜色 | 非黑比例 | 平均亮度 | 判定 |\n')
+              fh.write('|---|---|---|---|---|---|\n')
+              for r in rows:
+                  ok = (r['width'], r['height']) == (854, 480) and r['nonblack_ratio'] > 0.5
+                  fh.write(f"| {r['file'].split('/')[-1]} | {r['width']}x{r['height']} | "
+                           f"{r['unique_colors']} | {r['nonblack_ratio']:.4f} | "
+                           f"{r['mean_brightness']} | {'PASS' if ok else 'FAIL'} |\n")
+              fh.write(f"\n结论：{'PASS' if not bad else 'FAIL（' + ', '.join(bad) + '）'}\n")
+          sys.exit(0 if not bad else 1)
+          PY
+
+      - name: 二级判据：G167 像素门禁（云端红绿 vs 本机红绿）
+        # 只有 workflow_dispatch 一种触发，inputs 一定存在。注意别写 `!= false` 之外的变体：
+        # 一旦将来挂了 push 触发，push 事件没有 inputs 上下文，`null != false` 会被 GitHub
+        # 当成 false 而静默跳过整步（spike 期踩过）。
+        if: always() && (github.event_name == 'push' || inputs.pixel_gate != false)
+        run: |
+          # 这一步只出数字、不判红绿：Actions 默认带 -e + pipefail，门禁退出码非 0 会把整步
+          # 打断（上一轮就是这样红的），所以显式 set +e 把码抓下来再说。
+          set +e
+          . ci/visual/lib.sh
+          python3 -m pip install --quiet --disable-pip-version-check \
+            'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.18.1' || echo '【警告】pip 装包有失败，继续'
+          : >build/g167-gate.txt
+          : >build/g167-summary.md
+          # 本机基线（同一场景、同一工具、同一组图）：
+          #   01 透视：exit=0，2 块牌 RECTANGLE 226x46 bbox[102,203,327,248] text=324
+          #                          CAPSULE   247x43 bbox[514,206,760,248] text=287  diff=26544
+          #   02 正交：exit=0，6 块牌 CAPSULE 202x55 + 5×RECTANGLE 185x50            diff=56492
+          run_gate() {
+            local name="$1" on="$2" off="$3" role="$4" code out
+            if [ ! -f "$on" ] || [ ! -f "$off" ]; then
+              echo "== $name 缺对照组：$on / $off ==" >>build/g167-gate.txt
+              echo "| $name | $role | — | 缺图 | 跳过 |" >>build/g167-summary.md
+              return
+            fi
+            # 只跑一次：输出同时进汇总文本和逐图的 JSON（plate_stats.py 拿 JSON 里的 bbox 用）。
+            out=$(python3 tools/g167_plate_shape.py "$on" --off "$off" --json 2>&1)
+            code=$?
+            printf '%s\n' "$out" >"build/g167-$(basename "$on" .png).json"
+            {
+              echo "== $name =="
+              printf '%s\n' "$out"
+            } >>build/g167-gate.txt
+            echo "-> $name exit=$code" >>build/g167-gate.txt
+            local plates
+            case "$code" in
+              0) plates='PASS（与本机同为 GREEN）' ;;
+              3) plates='RED：没找到名牌' ;;
+              4) plates='RED：判不出形状 / 文字区为空' ;;
+              *) plates="RED：退出码 $code" ;;
+            esac
+            echo "| $name | $role | $code | $plates |" >>build/g167-summary.md
+          }
+          # 断言画面一律用「干净帧」（AUI 浮层全关）那一对：-clean 与 -clean-labels-off。
+          # 全量帧（-full）浮层全开，只进 artifact 给人眼观感，不进食门禁。
+          # 第 4 个参数是归类：01/05/06 是**云端像素门禁**（本机同为 GREEN）；02 记已知差异
+          # （正交帧在 llvmpipe 下会整块没画完，13% 纯黑，像素门禁不可靠）；09 记已知差异
+          # （判型对像素差异敏感）；02b/07/08 只是诊断，不作交付。
+          run_gate 01-透视 "$VB_SHOT_DIR/01-city-and-army-perspective-clean.png" \
+                            "$VB_SHOT_DIR/01-city-and-army-perspective-clean-labels-off.png" 云端门禁
+          run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho-clean.png" \
+                            "$VB_SHOT_DIR/02-city-and-army-ortho-clean-labels-off.png" 已知差异
+          # 02b 是 A/B 诊断：同一机位只关 hud（panel 留着）。它只用来把「事件日志」和
+          # 「选中面板」两层分开，**不作交付**——门禁不能靠拍之前关 HUD 过关。
+          run_gate 02b-正交只关hud "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff.png" \
+                            "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff-labels-off.png" 诊断
+          run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm-clean.png" \
+                            "$VB_SHOT_DIR/05-perspective-rewarm-clean-labels-off.png" 云端门禁
+          # 06 是 A/B 诊断（关掉像素风合成），不是交付画面：它 PASS 说明「牌本来画得出来，
+          # 是合成 pass 写坏深度才整块消失」，用来区分「云端渲染能力不足」和「我们自己的深度写入」。
+          run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff-clean.png" \
+                            "$VB_SHOT_DIR/06-perspective-pixeloff-clean-labels-off.png" 云端门禁
+          # 07 / 08 是距离判别诊断：同一条视线拉近到约 139 格、约 41 格。
+          # 出现牌 = 远距离深度精度问题；仍为空 = 透视路径本身在 llvmpipe 下不出像素。
+          run_gate 07-透视中距 "$VB_SHOT_DIR/07-perspective-mid.png" \
+                            "$VB_SHOT_DIR/07-perspective-mid-labels-off.png" 诊断
+          run_gate 08-透视近距 "$VB_SHOT_DIR/08-perspective-near.png" \
+                            "$VB_SHOT_DIR/08-perspective-near-labels-off.png" 诊断
+          # 09 是「贴地低机位」：相机 y≈90、俯仰 8°，牌压在山脊/地面上。
+          # 旧行为的遮挡剔除会把这些牌整块丢掉，新行为只按可读尺寸剔 → 牌照样画出来。
+          run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel-clean.png" \
+                            "$VB_SHOT_DIR/09-perspective-groundlevel-clean-labels-off.png" 已知差异
+          cat build/g167-gate.txt
+          # 画面稳定性：每个干净帧都有一段 3 s 连拍（-clean vs -clean-dup，中间不发任何指令）。
+          # 这两个数字是 G167 能不能用的**前提**：连拍两帧自己就差很多的话，牌开/牌关的差分
+          # 掩膜会被背景噪声撑满，门禁读数（牌数、blob 大小、文字区亮像素）全是噪声的函数，
+          # 不能当渲染差异的证据。--expect 只作参考不判红。
+          : >build/frame-stability.txt
+          for base in 01-city-and-army-perspective 02-city-and-army-ortho \
+                      05-perspective-rewarm 06-perspective-pixeloff 09-perspective-groundlevel; do
+            a="$VB_SHOT_DIR/${base}-clean.png"
+            d="$VB_SHOT_DIR/${base}-clean-dup.png"
+            b="$VB_SHOT_DIR/${base}-clean-labels-off.png"
+            [ -f "$a" ] || continue
+            {
+              echo "== ${base} =="
+              if [ -f "$d" ]; then
+                echo "-- 同状态连拍（3 s 间隔，噪声底）"
+                python3 ci/visual/frame_diff.py "$a" "$d"
+              else
+                echo "-- 同状态连拍：缺 -clean-dup.png"
+              fi
+              if [ -f "$b" ]; then
+                echo "-- 牌开 vs 牌关（门禁真正吃的差分）"
+                python3 ci/visual/frame_diff.py "$a" "$b"
+              fi
+            } >>build/frame-stability.txt 2>&1
+          done
+          cat build/frame-stability.txt
+          {
+            echo '### 画面稳定性（同状态连拍是噪声底，门禁差分应明显大于它）'
+            echo '```'
+            cat build/frame-stability.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          # 牌面像素统计（只出数字）：同一块牌在 HUD 开 / 关两组里的亮度、RGB、亮像素数。
+          # 用来区分「整块被上层半透明的东西压暗」（比值处处一致）和「牌本身画成半透明」
+          # （牌体比值低、背景比值高）。不改 png_stats.py 的输出格式，本步独立写文件。
+          : >build/plate-stats.txt
+          for base in 01-city-and-army-perspective-clean 02-city-and-army-ortho-clean \
+                      02b-city-and-army-ortho-hudoff 05-perspective-rewarm-clean \
+                      06-perspective-pixeloff-clean 09-perspective-groundlevel-clean; do
+            on="$VB_SHOT_DIR/${base}.png"
+            off="$VB_SHOT_DIR/${base}-labels-off.png"
+            json="build/g167-${base}.json"
+            if [ -f "$on" ] && [ -f "$off" ] && [ -f "$json" ]; then
+              {
+                echo "== 牌面像素 ${base} =="
+                python3 ci/visual/plate_stats.py --on "$on" --off "$off" --g167 "$json"
+              } >>build/plate-stats.txt 2>&1
+            else
+              echo "== 牌面像素 ${base}：缺图或缺 G167 报告，跳过 ==" >>build/plate-stats.txt
+            fi
+          done
+          cat build/plate-stats.txt
+          {
+            echo '### 牌面像素统计（诊断，只出数字）'
+            echo '```'
+            cat build/plate-stats.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          {
+            echo '### 二级判据 G167（云端像素门禁 = 01/05/06 三组透视；02/09 记已知差异）'
+            echo '| 图 | 归类 | 云端退出码 | 结论 |'
+            echo '|---|---|---|---|'
+            cat build/g167-summary.md
+            echo
+            echo '```'
+            cat build/g167-gate.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
+          exit 0
+
+      - name: 分段耗时汇总
+        if: always()
+        run: |
+          . ci/visual/lib.sh
+          vb_mark end
+          vb_timing_summary
+
+      - name: 上传产物
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-spike-run${{ github.run_number }}
+          path: |
+            docs/debug_shots/cloud-spike/
+            build/visual-client.log
+            build/visual-timing.tsv
+            build/visual-timing.txt
+            build/png-stats.txt
+            build/png-stats.json
+            build/g167-gate.txt
+            build/g167-summary.md
+            build/g167-*.json
+            build/plate-stats.txt
+            build/frame-stability.txt
+            run/logs/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 失败时打印客户端日志尾部
+        if: failure()
+        run: |
+          echo "===== build/visual-client.log (tail 200) ====="
+          tail -n 200 build/visual-client.log || true
