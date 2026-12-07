@@ -642,3 +642,23 @@ mc-ai-scaffold PR：<https://github.com/YuMo-233/mc-ai-scaffold/pull/10>（分�
 PR #9 在 master `c34e3b6`（GATES.md 移出 git 的 PR #17）之上 squash 成一笔 + 两笔后续修复，
 `git diff origin/master` 不含 GATES.md；`.gitignore` 两边条目都保留。原始 33 笔开发历史在本地
 `bak-visual-spike-pre-rebase`。`visual-spike.yml` 只留 `workflow_dispatch`。
+
+云端末轮（47782289870）`resample.tsv` 原文——「重拍机制真起作用」的证据：
+
+```
+01-city-and-army-perspective-clean.png	1	1.0
+01-city-and-army-perspective-clean-dup.png	1	1.0
+01-city-and-army-perspective-clean-labels-off.png	1	1.0
+02-city-and-army-ortho-clean.png	2	0.999876
+02-city-and-army-ortho-clean-dup.png	1	0.999876
+02-city-and-army-ortho-clean-labels-off.png	1	1.0
+05-perspective-rewarm-clean.png	1	1.0
+05-perspective-rewarm-clean-dup.png	1	1.0
+05-perspective-rewarm-clean-labels-off.png	1	1.0
+06-perspective-pixeloff-clean.png	1	1.0
+06-perspective-pixeloff-clean-dup.png	1	1.0
+06-perspective-pixeloff-clean-labels-off.png	1	1.0
+09-perspective-groundlevel-clean.png	1	1.0
+09-perspective-groundlevel-clean-dup.png	1	1.0
+09-perspective-groundlevel-clean-labels-off.png	1	1.0
+```
