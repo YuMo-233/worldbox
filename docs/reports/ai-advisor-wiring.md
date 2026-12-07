@@ -81,7 +81,8 @@
 - 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条、`PlanConfirmTest` 3 条，
   全量 `./gradlew test` **398 条**（54 个 XML 汇总 `tests` 相加）0 失败 0 错误。
 - GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）；`GameFramework2GameTest.game_start_then_place_enters_running`（G257）。
-- CI：run [47790405692](https://github.com/YuMo-233/worldbox/actions/runs/47790405692) `success`（head `ac82e9c`，已含 master `2feb5a0`），512/1024 两个尺寸都 `All 86 required tests passed`。
+- CI：run [47810828959](https://github.com/YuMo-233/worldbox/actions/runs/47810828959) `success`（head `0eddd17`，计划确认修法那版）；
+  收尾版 run [47825904784](https://github.com/YuMo-233/worldbox/actions/runs/47825904784) `success`（head `e1d3280`，`build` 47s / `game-test` 4m54s），512/1024 两个尺寸都 `All 86 required tests passed`。
 - 门禁逐条读数见 `GATES.md`「AI 参谋接线」段（G250–G258）。
 
 ### 7.1 顺手修掉的真 bug：开局后阶段永远进不了 RUNNING
