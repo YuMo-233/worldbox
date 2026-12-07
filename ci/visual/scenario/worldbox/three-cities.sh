@@ -61,11 +61,17 @@ shot() {
 # resample.tsv（通用层 workflow 会汇总进 step summary）。
 if python3 -c 'import json' >/dev/null 2>&1; then PY=python3; else PY=python; fi
 STATS_PY="${VB_LIB_DIR:-$HERE/../../}/png_stats.py"
+# 本机 Git Bash 的 HERE 是 /c/... 形式的 MSYS 路径，Windows 版 python 打不开，
+# 会让 frame_nonblack 一直返回 0（表现为「每张都黑带、重拍 3 次仍失败」）。
+# 有 cygpath 就转成 Windows 路径；云端 Linux 没有 cygpath，走原样。
+if command -v cygpath >/dev/null 2>&1; then STATS_PY="$(cygpath -w "$STATS_PY")"; fi
 RESAMPLE_FILE="${VB_OUT_DIR:-build}/resample.tsv"
 mkdir -p "$(dirname "$RESAMPLE_FILE")"
 
 frame_nonblack() {
-    "$PY" "$STATS_PY" "$1" --json 2>/dev/null \
+    local img="$1"
+    if command -v cygpath >/dev/null 2>&1; then img="$(cygpath -w "$img")"; fi
+    "$PY" "$STATS_PY" "$img" --json 2>/dev/null \
         | "$PY" -c 'import json,sys; print(json.load(sys.stdin)[0]["nonblack_ratio"])' 2>/dev/null || echo 0
 }
 
