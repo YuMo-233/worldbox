@@ -83,9 +83,13 @@ assert_eq() { # name actual expected
 tap_button() { # confirm|cancel
   local label x y w h cx cy scale
   if [ "$1" = confirm ]; then label=确定; else label=取消; fi
-  read -r x y w h <<<"$(echo "$RECT_LINE" | grep -oE "${label}rect=\([0-9]+,[0-9]+,[0-9]+,[0-9]+\)" | tr -dc '0-9,' | tr ',' ' ')"
-  if [ -z "${x:-}" ]; then echo "【失败】读不到 ${label}rect：$RECT_LINE" | tee -a "$RESULT"; return 1; fi
-  cx=$((x + w / 2)); cy=$((y + h / 2))
+  # rect 是 GUI 缩放坐标、可能带小数（AUI 量出来是 CSS px）：中心直接算，不取整也不乘 guiScale
+  local rect
+  rect=$(echo "$RECT_LINE" | grep -oE "${label}rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)" | head -1)
+  if [ -z "$rect" ]; then echo "【失败】读不到 ${label}rect：$RECT_LINE" | tee -a "$RESULT"; VERDICT=1; return 1; fi
+  cx=$(echo "$rect" | awk -F'[(,)]' '{printf "%.2f", $2+$4/2}')
+  cy=$(echo "$rect" | awk -F'[(,)]' '{printf "%.2f", $3+$5/2}')
+  read -r x y w h <<<"$(echo "$rect" | tr -d '()' | tr ',' ' ')"
   # gui=/物理=/guiScale= 三项只当日志留痕：tap 吃 GUI 缩放坐标，rect 中心直接用，不做任何换算
   scale=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
   echo "  tap ${label} rect=($x,$y,$w,$h) 中心GUI=($cx,$cy) guiScale=${scale:-未知} 来源=$(field "$RECT_LINE" 来源)"
