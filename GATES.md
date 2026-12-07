@@ -271,13 +271,13 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   CHECK: `./gradlew build --console=plain`
   EXPECT: `BUILD SUCCESSFUL`
   CWD: worldbox 检出根
-  实测（2026-12-07，rebase 到 origin/master `5c688da` 后）：`BUILD SUCCESSFUL in 24s`（`7 actionable tasks: 2 executed, 5 up-to-date`）。同一分支早前基于 `0ffb293` 的读数是 20s（再早 14s）。
+  实测（2026-12-07，改挂到 origin/YuMo/war-visuals `af6d905` 后）：`BUILD SUCCESSFUL in 12s`。同一分支早前基于 origin/master `5c688da` 的读数是 24s，基于 `0ffb293` 是 20s（再早 14s）。
 
 - [x] G210-2: 单测全绿（含 A2 新增）
   CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`，再汇总 `build/test-results/test/*.xml` 的 tests/failures/errors
-  EXPECT: `BUILD SUCCESSFUL`；tests = origin/master 基线 348 + A2 新增 11 = 359，failures=0、errors=0、skipped=0
+  EXPECT: `BUILD SUCCESSFUL`；tests = origin/YuMo/war-visuals 基线 361 + A2 新增 11 = 372，failures=0、errors=0、skipped=0
   CWD: worldbox 检出根
-  实测（2026-12-07，rebase 到 origin/master `5c688da` 后）：`BUILD SUCCESSFUL in 19s`；汇总 `tests=359 failures=0 errors=0 skipped=0 files=49`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 348 由 `git grep -h "@Test" origin/master -- 'src/test/*.java' | wc -l` 核对；更早的基线 337（读数 348）来自 `0ffb293`，325（读数 336）再往前。
+  实测（2026-12-07，改挂到 origin/YuMo/war-visuals `af6d905` 后）：`BUILD SUCCESSFUL in 15s`；汇总 `tests=372 failures=0 errors=0 skipped=0 files=51`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 361 由 `git grep -h "@Test" origin/YuMo/war-visuals -- 'src/test/*.java' | wc -l` 核对；改挂前基于 origin/master `5c688da` 的读数是 359（基线 348），更早基线 337（读数 348）来自 `0ffb293`，325（读数 336）再往前。
 
 - [x] G210-3: GameTest 1024 档全过
   CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain`
@@ -295,7 +295,7 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   CHECK: `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest" --console=plain`
   EXPECT: `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿
   CWD: worldbox 检出根
-  实测（2026-12-07）：四条均绿（随 G210-2 的 359 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。版本号：master 的参谋分支先占了 v6（阶段 + 两国关系），A2 的居民块因此随合并排到 v7，`SimSnapshot.VERSION = 7`，两条特性同包共存。
+  实测（2026-12-07）：四条均绿（随 G210-2 的 372 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。版本号：master 的参谋分支占了 v6（对局阶段 + 两国关系），Item 104 的战争分支与 A2 又都把 v7 用在自己那套字段上，故本分支改挂到 `origin/YuMo/war-visuals` 之上统一成**一份 v7**：`SimSnapshot.VERSION = 7`、`VERSION_WITHOUT_WARS = 6`，编码顺序「事件块 → 两国关系块 → 交战对表 → 居民块」，`decode` 同时接受 6 和 7（v6 补空交战表 + 空居民表），`versionSixDataStillDecodesWithEmptyWarsAndResidents` 钉住这条兼容。
 
 - [ ] G210-6: `/worldbox view residents` 打出四档人数
   CHECK: 沙盘里执行 `/worldbox view residents`，看聊天与日志里的那一行

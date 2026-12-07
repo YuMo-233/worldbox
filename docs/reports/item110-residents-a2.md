@@ -52,11 +52,11 @@
 
 | 门禁 | 命令 | 读数 |
 |---|---|---|
-| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 24s`（rebase 到 origin/master `5c688da` 后；此前基于 `0ffb293` 是 20s、再早 14s） |
-| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 19s`；`tests=359 failures=0 errors=0 skipped=0 files=49`（origin/master 基线 348 + 新增 11；更早基线 337/325） |
+| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 12s`（rebase 到 origin/YuMo/war-visuals `af6d905` 后；此前基于 origin/master `5c688da` 是 24s、基于 `0ffb293` 是 20s、再早 14s） |
+| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 15s`；`tests=372 failures=0 errors=0 skipped=0 files=51`（war-visuals `af6d905` 基线 361 + 新增 11；master `5c688da` 基线 348 → 359 是改挂前的读数） |
 | G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | CI run 47738005765（PR #12）：512 与 1024 两档都 `All 86 required tests passed :)`，`game-test` job `success`（4m44s）；更早基于 `0ffb293` 的本机读数是 81 条 / `1m 27s` |
 | G210-4 GameTest 512 | `-Dsandbox.size=512` | 同上 CI：`All 86 required tests passed :)`；更早本机读数 81 条 / `1m 24s`，跑完 `run/config/worldbox-common.toml:19: size = 1024` |
-| G210-5 快照往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿（v7 底座） |
+| G210-5 快照往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿（v7 统一底座，`versionSixDataStillDecodesWithEmptyWarsAndResidents` 同时验 v6 补双空表） |
 | G210-6 命令读数 | `/worldbox view residents` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 | G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 | G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
@@ -70,6 +70,17 @@ master `5c688da` 先合了「AI 参谋接线」，它把快照升到 v6（flags 
 - 版本号抬到 **v7**，编码顺序固定为「事件块 → 两国关系块 → 居民块」，解码同序；两边的块都只是末尾追加，老块字节位置不变。
 - 构造函数合成一个：`SimSnapshot(..., List<EventInfo> events, int phase, List<StanceInfo> stances, List<ResidentInfo> residents)`，`from(...)` 也一样（`phase` 收 `int` 常量，`SimSyncService` 传 `GameService.state(server).phase().ordinal()`），旧 14/15/21 参重载照旧委派。
 - `AdvisorContextTest` 与 `SimSnapshotTest` 的构造调用各补一个参数；两边的单测都绿（359 条）。
+
+### 与 Item 104 战争可视化分支的合并（2026-12-07，PR #11）
+
+`origin/YuMo/war-visuals`（PR #11）同样把快照抬到 v7，末尾放**交战对表**；A2 的 v7 末尾放**居民活跃集**。两套 v7 字段布局不同，先后合进 master 会让后来的客户端把交战对表当居民表解——静默错包，不报错。处理：本分支改挂到 `af6d905` 之上，两条分支共用同一份 `SimSnapshot`，master 里只会有一份 v7。
+
+- 统一编码顺序：**事件块 → 两国关系块 → 交战对表 → 居民块**（前两块是 v6 的，位置不变；交战对、居民都在最末尾，逐块追加）。
+- `VERSION = 7`，`VERSION_WITHOUT_WARS = 6`；`decode` 同时接受 6 和 7，v6 老数据按**空交战表 + 空居民表**补，不会因缺块解不出来。
+- 构造与 `from(...)` 合成一套：全参构造多收 `List<WarInfo> wars, List<ResidentInfo> residents`，旧的 14/15/20 参重载照旧委派；`from(..., int phase, List<ResidentInfo> residents)` 内部从 `SimView.wars()` 现取交战对（`WarInfo` 与 `ResidentInfo` 参数位置不同，不撞签名擦除）。
+- `normalizeWars()`（排序 / 去重 / 截到 256）与 `clipResidents()`（截到 256）各守自己那道闸，客户端解码对人数再做一次同样的硬截断，超了只取前 256 不抛错。
+- 冲突期间改过的调用点：`SimSnapshot.java:297` 的 v4 委派重载补第 4 个空表参数；`AdvisorContextTest.java:118` 与 `WarArtGeometryTest.java:32` 各补一个空表参数。
+- `GATES.md` 的战争可视化段（G163~G172）与居民段（G210-1~8）都保留，谁也不删。
 
 ### 待补：代码已实现、视觉未取证
 

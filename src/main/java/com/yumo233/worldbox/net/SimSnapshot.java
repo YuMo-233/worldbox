@@ -294,7 +294,7 @@ public final class SimSnapshot {
                        List<EventInfo> events) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log,
-                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of(), List.of());
+                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of(), List.of(), List.of());
     }
 
     /** v7 完整构造：多一个对局阶段、非和平关系、交战对表和居民活跃集。 */
