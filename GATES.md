@@ -141,7 +141,7 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   CHECK: `grep -n "yumoai:1" build.gradle`；`grep -n "YUMOAI_REF:" .github/workflows/build.yml`；`gh run view 47683119586 --json conclusion,jobs -q '.conclusion, (.jobs[]|.name+" "+.conclusion)'`
   EXPECT: 依赖是 `1.1.2`；`YUMOAI_REF` 是 `f997189c0b1d0bfcb74482577019808003628c6d`（它的 `gradle.properties` 里 `mod_version=1.1.2`）；CI 总结论 `success`，`build` / `game-test` 两个 job 都 `success`
   CWD: worldbox 检出根
-  实测（2026-12-07）：`198:    implementation "com.yumo233:yumoai:1.1.2"`；`32:  YUMOAI_REF: f997189c0b1d0bfcb74482577019808003628c6d`；CI run 47683119586 输出 `success` + `build success` + `game-test success`（512 与 1024 两个尺寸都是 `All 85 required tests passed`）。
+  实测（2026-12-07）：`198:    implementation "com.yumo233:yumoai:1.1.2"`；`32:  YUMOAI_REF: f997189c0b1d0bfcb74482577019808003628c6d`；CI run 47683119586 输出 `success` + `build success` + `game-test success`（512 与 1024 两个尺寸都是 `All 85 required tests passed`）。rebase 到 master `0ffb293` 之后复验：run 47731733720 同样 `build success` + `game-test success`（`All 86 required tests passed`，多出的是 G257 那条）。
 
 - [x] G251: 参谋上下文组装单测
   CHECK: `./gradlew test --tests "com.yumo233.worldbox.advisor.AdvisorContextTest" --console=plain`；再从 `build/test-results/test/TEST-com.yumo233.worldbox.advisor.AdvisorContextTest.xml` 读 `tests/failures/errors`
@@ -172,3 +172,15 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: `ok`；没带确认标记的 `send_mail declare_war` 被拒、文案含「确认」、两国仍和平；带确认标记后立刻转备战（`Stance.TENSION`，`DiplomacyOffice` 的 warPrepDays 倒计时），备战时满转 `WAR`；威胁信不需要确认直接发出
   CWD: worldbox 检出根
   实测（2026-12-07）：512 与 1024 两个尺寸都打印 `[advisor] war_needs_confirmation ok`。
+
+- [ ] G256: 真机截图落盘（不要求 CI）
+  CHECK: `ls -l docs/debug_shots/advisor/`
+  EXPECT: `01-situation.png` / `02-city-policy.png` / `03-order-army.png` / `03b-army-panel.png` / `04-plan-card.png`（+ 点确认后的 `05-war-declared.png`）都在，全是 1920×1080 全屏、guiScale 2（`/api/screen/state` 报 `"width":960,"height":540,"scale":2.0`），聊天面板整块在画内；整条流程走干净开局（`game start` → `game place` → 阶段自己进 `RUNNING`），不许用 `/gamemode` 绕
+  CWD: worldbox 检出根
+  实测（2026-12-07）：待拍
+
+- [x] G257: 开局落子后阶段自己进 RUNNING（GameTest）
+  CHECK: GitHub Actions `build.yml` 的 game-test job：`gh run view 47731733720 --log | grep -a "game_start_then_place_enters_running\|required tests passed"`；用例 `GameFramework2GameTest.game_start_then_place_enters_running`
+  EXPECT: 512 与 1024 两个尺寸都打印 `[worldbox-gametest] PASS game_start_then_place_enters_running`，总结行 `All 86 required tests passed`；用例断言 `game start` 把人切成旁观者之后本局名单里仍有人、中途改 gamemode 也不掉人、落子后阶段是 RUNNING 且模式被还原
+  CWD: worldbox 检出根（用例在 CI 上跑，不在本机跑全量）
+  实测（2026-12-07）：run 47731733720（`build` / `game-test` 都 `success`）。512 档 `[01:53:37] ... [worldbox-gametest] PASS game_start_then_place_enters_running` + `All 86 required tests passed :)`；1024 档 `[01:54:39] ... PASS game_start_then_place_enters_running` + `All 86 required tests passed :)`。修复前是 85 条用例，这条是第 86 条。日志里 `给 g257-player 推远景高度图失败（不影响选点）` 是 detached 测试玩家没连接、推 payload 失败，用例照样过。
