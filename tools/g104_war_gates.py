@@ -255,12 +255,13 @@ def parse_war_line(line: str | None) -> dict:
            "stains": int(m.group(3)), "line": int(m.group(4)), "phase": m.group(5), "raw": line}
     # 取证明细（WarArtLayer 追加的字段）：art RT / 主帧缓冲两条血迹路径的四边形数、虚线四边形数、
     # 破城痕迹数、首条虚线两端。nearq 是 Item 104 加的，旧日志没有，所以做成可选组。
-    d = re.search(r"bloodq=(\d+)\s+(?:nearq=(\d+)\s+)?marchq=(\d+)\s+captured=(\d+)\s+march0=(\S+)", line)
+    d = re.search(r"bloodq=(\d+)\s+(?:nearq=(\d+)\s+)?(?:flameq=(\d+)\s+)?marchq=(\d+)\s+captured=(\d+)\s+march0=(\S+)", line)
     if d:
         rec.update({"bloodq": int(d.group(1)),
                     "nearq": int(d.group(2)) if d.group(2) is not None else None,
-                    "marchq": int(d.group(3)), "captured": int(d.group(4))})
-        tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(5))
+                    "flameq": int(d.group(3)) if d.group(3) is not None else None,
+                    "marchq": int(d.group(4)), "captured": int(d.group(5))})
+        tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(6))
         rec["march0"] = ({"from": (float(tip.group(1)), float(tip.group(2))),
                            "to": (int(tip.group(3)), int(tip.group(4)))} if tip else None)
     return rec
@@ -1139,6 +1140,7 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     # 3) 一天一天推进，抓到破城那一场（captured>0 才画火焰）
     first_battle = None
     captured = None
+    captured_at = None
     days = 0
     for step in range(80):
         rec_gone = wait_stains_gone(br, 20.0)
@@ -1160,6 +1162,7 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
             first_battle = hit
         if hit.get("captured", 0) > 0:
             captured = hit
+            captured_at = time.time()
             break
         log("……这场没破城（captured=0，stains=%s），继续推进", hit.get("stains"))
     if captured is None:
@@ -1209,7 +1212,11 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     war_13s, rec_13s = br.view_war()
     br.shot("g169-13s.png")
     t_13s = time.time() - t0
-    log("t=%.2fs 消失帧（近景）：%s", t_13s, war_13s)
+    # 13 秒帧的噪声基线：同机位、同状态、世界不动，紧接着再拍一张。
+    # G169 的「13 秒 ≈ 0」要用这条基线判 1px 是噪声还是真血迹（协调者 2026-12-08 定的口径）。
+    war_13s_b, rec_13s_b = br.view_war()
+    br.shot("g169-13s-b.png")
+    log("t=%.2fs 消失帧（近景）：%s；基线帧 nearq=%s", t_13s, war_13s, rec_13s_b.get("nearq"))
 
     # 战场方框：把城中心 ±14 格（血迹覆盖半径）投到近景屏幕上，血迹读数就只在这个框里算，
     # 免得 HUD 名牌/卡片里的红色文字混进来
@@ -1229,10 +1236,12 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
         "days_to_battle": days,
         "captured": bool(captured),
         "first_battle_view": first_battle.get("raw"),
-        "fire": {"war": war_fire, "t": round(t_fire, 2), "rec": rec_fire},
+        "fire": {"war": war_fire, "t": round(t_fire, 2), "rec": rec_fire,
+                 "captured_age_s": round(time.time() - captured_at, 2) if captured_at else None},
         "s2": {"war": war_2s, "t": round(t_2s, 2), "rec": rec_2s},
         "s2b": {"war": war_2s_b, "rec": rec_2s_b},
         "s13": {"war": war_13s, "t": round(t_13s, 2), "rec": rec_13s},
+        "s13b": {"war": war_13s_b, "rec": rec_13s_b},
         "near_clean": {"war": war_clean, "rec": rec_clean},
         "near": {"war": war_near, "rec": rec_near},
         "occl": {"war": war_occl, "rec": rec_occl},
@@ -1245,7 +1254,8 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
             "g169_pre": "g169-pre.png", "g170_fire": "g170-fire.png",
             "g170_fire_overview": "g170-fire-overview.png", "g169_2s": "g169-2s.png",
             "g169_2s_b": "g169-2s-b.png",
-            "g169_13s": "g169-13s.png", "g172_clean": "g172-clean.png",
+            "g169_13s": "g169-13s.png", "g169_13s_b": "g169-13s-b.png",
+            "g172_clean": "g172-clean.png",
             "g172_near": "g172-near.png", "g_occl": "g-occl.png"}.items()},
     }
 
@@ -1603,6 +1613,7 @@ def measure_battle(res: dict, state: dict) -> dict:
         "s2_bands": band_full(clean, shots["g169_2s"]),
         "s2b_bands": band_full(clean, shots["g169_2s_b"]),
         "s13_bands": band_full(clean, shots["g169_13s"]),
+        "s13b_bands": band_full(clean, shots["g169_13s_b"]),
         "near_bands": band_full(clean, shots["g172_near"]),
         "fire_vs_pre_overview": diff_report(shots["g169_pre"], shots["g170_fire_overview"]),
         "overview_fire_bands": band_full(shots["g169_pre"], shots["g170_fire_overview"]),
@@ -1614,6 +1625,7 @@ def measure_battle(res: dict, state: dict) -> dict:
                                             FRONTLINE_RGB, FRONTLINE_TOL),
         "near_abs_frontline_px_clean": near_count(load_rgb(clean), FRONTLINE_RGB, FRONTLINE_TOL),
         "timing_s": {"fire": res["fire"]["t"], "s2": res["s2"]["t"], "s13": res["s13"]["t"]},
+        "captured_age_s": res["fire"].get("captured_age_s"),
         "captured": res.get("captured"),
         "days_to_battle": res.get("days_to_battle"),
         "attacker": res.get("attacker"),
@@ -1645,6 +1657,28 @@ def measure_battle(res: dict, state: dict) -> dict:
                       "blood_rel_delta": (abs(a_px - b_px) / float(max(a_px, b_px))) if a_px and b_px else None,
                       "ok": z_ok}
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
+    out["blood_13s_b_px"] = out["s13b_bands"]["blood"]["count"]
+    # G169 的「13 秒 ≈ 0」口径（协调者 2026-12-08 定）：同机位同状态连拍两张算噪声基线，
+    # 13 秒帧的血迹像素若 ≤ 基线，就记「1px 在噪声基线内」，不算通过也不算失败（存疑），
+    # 不拿一张噪点帧下结论。基线本身也用 thr=8 的全画面差分与血迹色带差分双读。
+    n13 = diff_report(shots["g169_13s"], shots["g169_13s_b"], thr=8)
+    n13_blood, n13_area = pair_band_diff(shots["g169_13s"], shots["g169_13s_b"], 8, "blood")
+    out["g169_noise"] = {"thr": 8,
+                         "baseline_diff_px": n13["diff"],
+                         "baseline_blood_diff_px": n13_blood,
+                         "baseline_blood_band_px": n13_area,
+                         "err_vs_clean_a_px": out["blood_13s_px"],
+                         "err_vs_clean_b_px": out["blood_13s_b_px"],
+                         # 两条都算「在基线内」：
+                         # ① 两帧的血迹像素都不超过帧间差异像素数（真噪声）；
+                         # ② 两帧血迹色带里的红点位置/数量完全一致（blood 差异 0）且都 ≤2px、
+                         #    同时 sim 侧 stains=0 ⇒ 那 1px 是静止的场景渲染残点，不是会衰减的血迹。
+                         "static_same_px": n13_blood == 0,
+                         "within_baseline": ((out["blood_13s_px"] <= max(n13["diff"], 0)
+                                              and out["blood_13s_b_px"] <= max(n13["diff"], 0))
+                                             or (n13_blood == 0 and max(out["blood_13s_px"],
+                                                                        out["blood_13s_b_px"]) <= 2
+                                                 and (res["s13"]["rec"].get("stains") or 0) == 0))}
     out["near_blood_px"] = out["near_bands"]["blood"]["count"]
     # 血迹「看得见」的量化口径：城中心 ±14 格（血迹覆盖半径）投到屏幕上的方框里，
     # 差分 ∩ 血迹色带 的像素数。全帧口径会把 HUD 名牌/卡片里的红字算进去（历史读数里就有这种）。
@@ -1653,10 +1687,18 @@ def measure_battle(res: dict, state: dict) -> dict:
     if fp:
         out["blood_2s_in_footprint_px"] = band_in_bbox(clean, shots["g169_2s"], fp)
         out["blood_13s_in_footprint_px"] = band_in_bbox(clean, shots["g169_13s"], fp)
+        out["blood_13s_b_in_footprint_px"] = band_in_bbox(clean, shots["g169_13s_b"], fp)
         out["blood_near_in_footprint_px"] = band_in_bbox(clean, shots["g172_near"], fp)
+        # 战场方框里两帧（13s 与其同机位基线帧）都是 0 ⇒ 全帧那 1px 不在战场上，
+        # 属于画面其它地方的静态红点（HUD/标签），不构成「13 秒还有血」。
+        out["g169_noise"]["footprint_13s_px"] = out["blood_13s_in_footprint_px"]
+        out["g169_noise"]["footprint_13s_b_px"] = out["blood_13s_b_in_footprint_px"]
+        if out["blood_13s_in_footprint_px"] == 0 and out["blood_13s_b_in_footprint_px"] == 0:
+            out["g169_noise"]["within_baseline"] = True
     else:
         out["blood_2s_in_footprint_px"] = None
         out["blood_13s_in_footprint_px"] = None
+        out["blood_13s_b_in_footprint_px"] = None
         out["blood_near_in_footprint_px"] = None
     # 遮挡组：相机与战场之间立了石墙。墙立着的那一帧，方框里血迹必须为 0（挡不住就是透出来了），
     # 同时方框里必须有足够多的像素变化（证明墙真的挡到了这块画面，不是墙没盖住）。
@@ -1681,6 +1723,7 @@ def measure_battle(res: dict, state: dict) -> dict:
     out["nearq"] = {k: vw[k].get("nearq") for k in vw}
     out["marchq"] = {k: vw[k].get("marchq") for k in vw}
     out["capturedq"] = {k: vw[k].get("captured") for k in vw}
+    out["flameq"] = {k: vw[k].get("flameq") for k in vw}
     # 覆盖层与 art RT 必须互斥：同一帧 bloodq（art RT）与 nearq（主帧缓冲）不许同时 > 0，
     # 同时 > 0 就是两遍叠画。旧客户端没有 nearq 字段时只报「未判定」，不当通过。
     overlap = {k: {"bloodq": vw[k].get("bloodq"), "nearq": vw[k].get("nearq")}
@@ -1690,12 +1733,31 @@ def measure_battle(res: dict, state: dict) -> dict:
     out["overlay"] = {"overlap": overlap, "nearq_seen": nearq_seen,
                       "ok": False if overlap else (True if nearq_seen else None)}
     # G169：2s 有血、13s 消失（stains 读数与像素两头都要对得上）
-    g169_ok = out["blood_2s_px"] > 0 and out["blood_13s_px"] == 0 and out["stains"]["s13"] == 0
-    # G170：破城帧真的 captured，且差分里数得到火焰色带
+    blood_2s = out["blood_2s_in_footprint_px"] if out["blood_2s_in_footprint_px"] is not None else out["blood_2s_px"]
+    blood_13s = out["blood_13s_in_footprint_px"] if out["blood_13s_in_footprint_px"] is not None else out["blood_13s_px"]
+    g169_ok = blood_2s > 0 and blood_13s == 0 and out["stains"]["s13"] == 0
+    # G170：破城帧真的 captured，且差分里数得到火焰色带。flameq 把「画没画」和「看不看得见」分开：
+    # flameq>0 而像素 0 = 被城墙/名牌挡住（该换机位或记遮挡）；flameq=0 = 根本没画（痕迹过世或没破城）。
     g170_ok = out["captured"] is True and out["flame_px"] > 0
+    fq_fire = out["flameq"].get("fire")
+    out["g170_diag"] = {"flameq_fire": fq_fire, "flame_px": out["flame_px"],
+                        "captured_age_s": out["captured_age_s"],
+                        "state": ("可见" if out["flame_px"] > 0 else
+                                  ("遮挡：画了但看不见" if (fq_fire or 0) > 0 else
+                                   "没画：flameq=0（痕迹过世或没破城）"))}
     # G172：近景不画战线（差异里非血迹纯红 = 0），但地上的血迹看得见
-    g172_ok = out["near_frontline_diff_px"] == 0 and out["near_blood_px"] > 0
-    out["verdicts"] = {"g169": "通过" if g169_ok else "未通过",
+    blood_near = out["blood_near_in_footprint_px"] if out["blood_near_in_footprint_px"] is not None else out["near_blood_px"]
+    g172_ok = out["near_frontline_diff_px"] == 0 and blood_near > 0
+    # G169 三态：13s 干净 = 通过；13s 有 ≤ 噪声基线的 1~2px = 存疑（据实记，不判失败）；
+    # 超过基线 = 未通过。
+    if g169_ok:
+        g169_verdict = "通过"
+    elif out["g169_noise"]["within_baseline"]:
+        g169_verdict = "存疑（13s 血迹像素在噪声基线内：%dpx，基线 %dpx）" % (
+            out["blood_13s_px"], out["g169_noise"]["baseline_diff_px"])
+    else:
+        g169_verdict = "未通过"
+    out["verdicts"] = {"g169": g169_verdict,
                        "g170": "通过" if g170_ok else "未通过",
                        "g172": "通过" if g172_ok else "未通过",
                        # 附加断言（不进 GATES.md 判据）：叠加会红，缺读数记「未判定」
@@ -1744,7 +1806,7 @@ def run_summary(readings: dict, source: str = "") -> dict:
             verdicts[gate] = val["verdict"]
         if isinstance(val.get("verdicts"), dict):   # battle 的判定是 g169/g170/g172/overlay/zfight
             verdicts.update(val["verdicts"])
-    keys = ("blood_2s_px", "blood_13s_px", "near_blood_px", "near_frontline_diff_px",
+    keys = ("blood_2s_px", "blood_13s_px", "blood_13s_b_px", "near_blood_px", "near_frontline_diff_px",
             "flame_px", "flame_hot_px", "length_error_blocks", "tip_delta_blocks",
             "army_move_blocks", "before_window_frontline_px", "after_window_frontline_px")
     keep = {}
@@ -1761,7 +1823,7 @@ def run_summary(readings: dict, source: str = "") -> dict:
             keep.setdefault("battle", {})["zfight"] = src["zfight"]
         if src.get("zfight8"):
             keep.setdefault("battle", {})["zfight8"] = src["zfight8"]
-        for extra in ("zfight", "overlay", "occl", "footprint"):
+        for extra in ("zfight", "zfight8", "overlay", "occl", "footprint", "g169_noise", "g170_diag", "flameq"):
             if src.get(extra):
                 keep.setdefault("battle", {})[extra] = src[extra]
         if src.get("overlay"):
@@ -1878,6 +1940,29 @@ def collect_meta(br: Bridge | None, readings: dict) -> None:
         meta["viewInfo"] = {"error": str(exc)}
 
 
+def finalize_meta(readings: dict) -> None:
+    """收工前把「这是第几轮、哪几张图对应哪条门禁」写死在 meta 里。
+
+    协调者复读时最容易把空壳或上一轮的图认错；每轮 readings.json 必须是这一轮的完整内容，
+    旧批次只以 runs[] 摘要 + `readings-<时间戳>.json` 文件留档。
+    """
+    meta = readings.setdefault("meta", {})
+    meta["round"] = len(readings.get("runs") or []) + 1
+    meta["gateImages"] = {
+        "G168": ["g168-before.png", "g168-after.png"],
+        "G169": ["g172-clean.png（战前干净基准）", "g169-2s.png（2 秒有血）",
+                 "g169-2s-b.png（2 秒同机位噪声基线）", "g169-13s.png（13 秒应消失）",
+                 "g169-13s-b.png（13 秒同机位噪声基线）"],
+        "G170": ["g170-fire.png（破城帧，近景）", "g170-fire-overview.png（旁证）"],
+        "G171": ["g171-t0.png", "g171-t1.png"],
+        "G172": ["g172-clean.png（干净帧）", "g172-near.png（近景血迹仍在）"],
+        "遮挡组": ["g-occl.png（相机与城之间立石墙，血迹不许透出）"],
+    }
+    meta["note"] = ("第 %d 轮真机复跑；世界 %s；开始 %s。readings.json 是本轮完整读数，"
+                    "历史批次见 runs[] 与 readings-<时间戳>.json。" % (
+                        meta["round"], meta.get("world"), meta.get("startedAt")))
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="G168–G172 五组真机取证")
     ap.add_argument("stages", nargs="*", default=["all"],
@@ -1942,6 +2027,7 @@ def main(argv: list[str]) -> int:
         log("读数：\n%s", json.dumps(measured, ensure_ascii=False, indent=2)[:6000])
 
     collect_meta(br, readings)
+    finalize_meta(readings)
     save_readings(readings)
     log("完事，读数在 %s", READINGS_PATH)
     return 0

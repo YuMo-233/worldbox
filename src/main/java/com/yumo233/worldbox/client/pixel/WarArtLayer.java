@@ -77,9 +77,16 @@ public final class WarArtLayer {
     private static MeshUploader.MeshHandle bloodHandle;
     /** 近景段的血迹句柄（画在主帧缓冲的覆盖层，见 onRenderLevelStage）。 */
     private static MeshUploader.MeshHandle nearBloodHandle;
+    /** 俯瞰段的破城火焰竖片句柄（与 bloodHandle 同一条 art RT 路径）。 */
+    private static MeshUploader.MeshHandle flameHandle;
+    /** 近景段的破城火焰竖片句柄（与 nearBloodHandle 同一条覆盖层路径）。 */
+    private static MeshUploader.MeshHandle nearFlameHandle;
     private static MeshUploader.MeshHandle marchHandle;
     private static int lastBloodQuads;
     private static int lastNearBloodQuads;
+    /** 上一帧画进去的火焰四边形数：art RT 与主帧缓冲两条路径各记一份，和血迹一样互斥。 */
+    private static int lastFlameQuads;
+    private static int lastNearFlameQuads;
     /**
      * 本帧血迹已经画进 art RT（俯瞰段）。覆盖层据此让路：同一帧血迹只许有一个来源，
      * 哪怕 {@code ViewState} 的 progress 在同一帧里跨过 0.5 也不会叠两遍。
@@ -120,14 +127,19 @@ public final class WarArtLayer {
         //      art.a 恒 0，sandbox_post.fsh 的 art.a<0.5 discard 会连画在 TerritoryColor 里的血迹一起丢掉
         //      （Item 104 / G169 / G172）。所以近景不往 art RT 画，改由 onRenderLevelStage 盖在主帧缓冲上。
         if (overview) {
-            FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
+            WarArtGeometry.BattleArt art = WarArtGeometry.bloodArt(traceBook.traces(), now,
                     WarTraceBook.TRACE_LIFETIME_NANOS, height);
-            bloodHandle = reupload(bloodHandle, blood, false);
-            lastBloodQuads = blood.quadCount();
+            bloodHandle = reupload(bloodHandle, art.blood(), false);
+            flameHandle = reupload(flameHandle, art.flames(), false);
+            lastBloodQuads = art.blood().quadCount();
+            lastFlameQuads = art.flames().quadCount();
             if (bloodHandle != null) {
                 drawGeometry(bloodHandle, modelView, projection, true);
             }
-            artBloodThisFrame = bloodHandle != null;
+            if (flameHandle != null) {
+                drawGeometry(flameHandle, modelView, projection, true);
+            }
+            artBloodThisFrame = bloodHandle != null || flameHandle != null;
         } else {
             releaseBlood();
         }
@@ -241,7 +253,12 @@ public final class WarArtLayer {
             UPLOADER.close(bloodHandle);
             bloodHandle = null;
         }
+        if (flameHandle != null) {
+            UPLOADER.close(flameHandle);
+            flameHandle = null;
+        }
         lastBloodQuads = 0;
+        lastFlameQuads = 0;
         artBloodThisFrame = false;
     }
 
@@ -251,7 +268,12 @@ public final class WarArtLayer {
             UPLOADER.close(nearBloodHandle);
             nearBloodHandle = null;
         }
+        if (nearFlameHandle != null) {
+            UPLOADER.close(nearFlameHandle);
+            nearFlameHandle = null;
+        }
         lastNearBloodQuads = 0;
+        lastNearFlameQuads = 0;
     }
 
     /** 和 {@link TerritoryArtLayer} 同款渲染状态：透明缓冲必须用分离 alpha 混合。 */
@@ -293,8 +315,10 @@ public final class WarArtLayer {
      * {@code /worldbox view war} 的一行读数：
      * {@code wars=交战对数 battles_live=存活痕迹数 stains=当前血点四边形数 line=行军虚线数 phase=...}，
      * 后面跟取证用的明细：{@code bloodq=上一帧画进 art RT 的血点四边形数 nearq=上一帧画进主帧缓冲的血点
-     * 四边形数 marchq=上一帧虚线四边形数 captured=破城痕迹数 march0=首条虚线 起点x,起点z->终点x,终点z}
-     * （没有虚线时 {@code march0=none}）。bloodq 与 nearq 互斥：近景 bloodq=0、俯瞰 nearq=0。
+     * 四边形数 flameq=上一帧画进去的火焰竖片四边形数 marchq=上一帧虚线四边形数 captured=破城痕迹数
+     * march0=首条虚线 起点x,起点z->终点x,终点z}（没有虚线时 {@code march0=none}）。
+     * bloodq 与 nearq 互斥：近景 bloodq=0、俯瞰 nearq=0；flameq 跟着当前阶段的血迹路径走。
+     * flameq&gt;0 而图上没有橙黄像素 = 被城墙挡住；flameq=0 = 这一帧根本没画火焰（痕迹过世或没破城）。
      */
     public static String diagnosticsLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -320,9 +344,9 @@ public final class WarArtLayer {
                 first.fromX(), first.fromZ(), first.toX(), first.toZ());
         return String.format(Locale.ROOT,
                 "wars=%d battles_live=%d stains=%d line=%d phase=%s"
-                        + " bloodq=%d nearq=%d marchq=%d captured=%d march0=%s",
+                        + " bloodq=%d nearq=%d flameq=%d marchq=%d captured=%d march0=%s",
                 wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR",
-                lastBloodQuads, lastNearBloodQuads, lastMarchQuads, captured, march0);
+                lastBloodQuads, lastNearBloodQuads, flameQuadCount(), lastMarchQuads, captured, march0);
     }
 
     /** 存活痕迹数（门禁 / 测试用）。 */
@@ -333,6 +357,11 @@ public final class WarArtLayer {
     /** 最近一帧画进 art RT 的血点四边形数（俯瞰段；近景恒 0，见 {@link #lastNearBloodQuads()}）。 */
     public static int lastBloodQuads() {
         return lastBloodQuads;
+    }
+
+    /** 上一帧画进去的火焰竖片四边形数（跟当前阶段的血迹路径走；门禁取证用）。 */
+    public static int flameQuadCount() {
+        return overviewPhase() ? lastFlameQuads : lastNearFlameQuads;
     }
 
     /** 当前行军虚线数。 */
@@ -393,18 +422,25 @@ public final class WarArtLayer {
         TerritoryClaim.Height height = (x, z) -> WarArtGeometry.nearSurfaceY(
                 world.getHeight(Heightmap.Types.WORLD_SURFACE, x, z),
                 minBuildHeight, FarTerrainClient.surfaceYAt(x, z));
-        FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
+        WarArtGeometry.BattleArt art = WarArtGeometry.bloodArt(traceBook.traces(), now,
                 WarTraceBook.TRACE_LIFETIME_NANOS, height);
-        lastNearBloodQuads = blood.quadCount();
-        nearBloodHandle = reupload(nearBloodHandle, blood, false);
-        if (nearBloodHandle == null) {
+        lastNearBloodQuads = art.blood().quadCount();
+        lastNearFlameQuads = art.flames().quadCount();
+        nearBloodHandle = reupload(nearBloodHandle, art.blood(), false);
+        nearFlameHandle = reupload(nearFlameHandle, art.flames(), false);
+        if (nearBloodHandle == null && nearFlameHandle == null) {
             return;
         }
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
-        drawGeometry(nearBloodHandle, modelView, event.getProjectionMatrix(), true);
+        if (nearBloodHandle != null) {
+            drawGeometry(nearBloodHandle, modelView, event.getProjectionMatrix(), true);
+        }
+        if (nearFlameHandle != null) {
+            drawGeometry(nearFlameHandle, modelView, event.getProjectionMatrix(), true);
+        }
     }
 
     @SubscribeEvent
