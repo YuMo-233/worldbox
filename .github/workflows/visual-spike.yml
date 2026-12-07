@@ -14,6 +14,10 @@ name: Visual Spike (云端拍图可行性)
 #   本文件                     薄调用方：只做编排和耗时统计
 
 on:
+  # 【临时】spike 开发期挂的开发分支 push 触发，进 PR 前删掉（见下方说明）
+  push:
+    branches:
+      - 'YuMo-233/visual-spike'
   workflow_dispatch:
     inputs:
       seed:
