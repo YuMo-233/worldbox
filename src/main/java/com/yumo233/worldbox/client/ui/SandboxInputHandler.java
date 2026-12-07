@@ -37,10 +37,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
 /**
  * 沙盘鼠标手势 + Tab 循环切城。
  *
- * <p><b>俯瞰段</b>（{@link ViewPhase#overview}）：左键按下-拖动-松开。没越过
- * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD} 的短按 = 点选（城 / 军队，40 像素内最近者胜，
- * 没命中就取消选中）；越过阈值 = 平移相机。右键<b>完全不参与</b>，直接放给原版
- * （ADR 0016 §2：天上也没有能点的东西）。</p>
+ * <p><b>俯瞰段</b>（{@link ViewPhase#overview}，ADR 0021）：
+ * <b>右键</b>按下-拖动 = 平移相机；<b>左键</b>短按（没越过
+ * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD}）= 点选（城 / 军队，40 像素内最近者胜，
+ * 没命中就取消选中）或移动放置预览，左键拖动<b>不平移</b>（交还原版，松手也不点选）；
+ * 右键短按 = 取消放置预览（没有预览时什么都不做）。</p>
  *
  * <p><b>近景段</b>（{@link ViewPhase#near}）：整段不接管左右键，原版挖/用/选照旧。从俯瞰降到
  * 近景的那一刻手势状态立刻作废，免得按着的手拖到地面后补一段位移。</p>
@@ -57,7 +58,7 @@ public final class SandboxInputHandler {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 正在按的键（{@code null} = 没按）；只可能是左键。 */
+    /** 正在按的键（{@code null} = 没按）；左键（点选）或右键（平移）。 */
     private static Integer pressedButton;
     private static double pressX;
     private static double pressY;
@@ -81,8 +82,8 @@ public final class SandboxInputHandler {
                 reset();
                 return;
             }
-            // 只有左键能进手势；右键不拦，交还原版（ADR 0016 §2）
-            if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            // 左键（点选 / 放置预览）与右键（平移）进手势；其余键不拦，交还原版
+            if (!SandboxDragButtons.gestureButton(event.getButton())) {
                 return;
             }
             if (pressedButton != null) {
@@ -160,7 +161,7 @@ public final class SandboxInputHandler {
     }
 
     private static void beginGesture(int button, double windowX, double windowY) {
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+        if (!SandboxDragButtons.gestureButton(button)) {
             return;
         }
         pressedButton = button;
@@ -186,7 +187,7 @@ public final class SandboxInputHandler {
             double dy = windowY - pressY;
             lastX = windowX;
             lastY = windowY;
-            SandboxCameraController.panPixels(dx, dy);
+            panBy(dx, dy);
             return;
         }
         double dx = windowX - lastX;
@@ -196,10 +197,21 @@ public final class SandboxInputHandler {
         if (dx == 0.0D && dy == 0.0D) {
             return;
         }
-        SandboxCameraController.panPixels(dx, dy);
+        panBy(dx, dy);
     }
 
-    /** 松手：拖过就是平移（位移已经按帧补完），没拖过就是点选（按松开落点算，ADR 0016 §4）。 */
+    /** 只有右键拖动会平移（ADR 0021）；左键越过阈值只是「这次松手不算点击」，不平移。 */
+    private static void panBy(double dxPixels, double dyPixels) {
+        if (pressedButton == null || !SandboxDragButtons.panButton(pressedButton)) {
+            return;
+        }
+        SandboxCameraController.panPixels(dxPixels, dyPixels);
+    }
+
+    /**
+     * 松手：拖过就收尾（右键的位移已经按帧补完，左键拖动什么都不做），
+     * 没拖过就是短按 —— 左键 = 点选（按松开落点算，ADR 0016 §4），右键 = 取消放置预览。
+     */
     private static void finishGesture(int button, double releaseX, double releaseY) {
         int pressed = pressedButton;
         boolean wasDragging = dragging;
@@ -213,7 +225,12 @@ public final class SandboxInputHandler {
         if (wasDragging) {
             return;
         }
-        pickAt(Minecraft.getInstance(), x, y);
+        if (SandboxDragButtons.clickSelectButton(pressed)) {
+            pickAt(Minecraft.getInstance(), x, y);
+            return;
+        }
+        // 右键短按：只取消放置预览（不点选、不平移）；右键长拖是平移，走不到这儿
+        com.yumo233.worldbox.client.setup.PlacementInput.cancelPreview();
     }
 
     /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
@@ -332,10 +349,13 @@ public final class SandboxInputHandler {
     /**
      * 模拟一次「按下 → 拖动 → 松开」（给 {@code /worldbox view drag gesture} 用）。
      *
+     * <p>ADR 0021 之后：{@code right} 拖动 = 平移（返回 {@code true}），{@code left}
+     * 拖动不平移（返回 {@code false}，相机 XZ 不动），近景段两个键都交还原版。</p>
+     *
      * @param button    GLFW 鼠标键
      * @param dxPixels  窗口像素位移（右为正）
      * @param dyPixels  窗口像素位移（下为正）
-     * @return 这次手势有没有被沙盒接管（右键 / 近景段都是 {@code false}）
+     * @return 这次拖动有没有被沙盒接管成平移（左键 / 近景段都是 {@code false}）
      */
     public static boolean debugGesture(int button, double dxPixels, double dyPixels) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -350,14 +370,20 @@ public final class SandboxInputHandler {
         beginGesture(button, cx, cy);
         if (pressedButton == null) {
             reset();
-            LOGGER.info("[worldbox] 拖拽手势 button={} 未接管（不是左键，交还原版）", button);
+            LOGGER.info("[worldbox] 拖拽手势 button={} 未接管（不是左右键，交还原版）", button);
             return false;
         }
         dragTo(cx + dxPixels, cy + dyPixels);
         int pressed = pressedButton;
+        boolean taken = dragging && SandboxDragButtons.panButton(pressed);
         reset();
+        if (!taken) {
+            LOGGER.info("[worldbox] 拖拽手势 button={} 位移=({},{}) 未接管（左键拖动不平移，交还原版）",
+                    button, dxPixels, dyPixels);
+            return false;
+        }
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
-                "拖拽手势 button=%d 位移=(%.1f,%.1f) 已接管（松手不点选）",
+                "拖拽手势 button=%d 位移=(%.1f,%.1f) 已接管（右键平移，松手不点选）",
                 pressed, dxPixels, dyPixels));
         return true;
     }

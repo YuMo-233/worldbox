@@ -2,7 +2,8 @@
 
 > 范围：worldbox 侧把 yumoai 1.1.2 的对话能力接到沙盘上——世界上下文、五个工具、服务端执行与权限、宣战/背叛的计划确认。
 > 验收：`GATES.md` G250–G256；截图落 `docs/debug_shots/advisor/`（该目录 gitignore）。
-> 分支 `YuMo-233/feature-ai-advisor-wiring`，PR [#7](https://github.com/YuMo-233/worldbox/pull/7)。
+> 分支 `YuMo-233/feature-ai-advisor-wiring`。PR [#7](https://github.com/YuMo-233/worldbox/pull/7)（接线主体，已合入），
+> 计划确认修法与六张真机图收在 PR [#23](https://github.com/YuMo-233/worldbox/pull/23)。
 
 ## 1. 玩家能看到什么
 
@@ -53,24 +54,57 @@
 
 ## 6. 计划确认（选了哪种）
 
-工单给了两条路（解析 steps 里的机器关键字 / 确认后再让模型发一次）。实现选了**第二条的确定性变体**：
+工单给了两条路（解析 steps 里的机器关键字 / 确认后再让模型发一次）。都做了，但**主次颠倒**：
+主力是「暂存参数 → 确认后原样执行」，第二条只当兜底。理由是 `AiPlan` 只有 `summary/steps/risk`
+三段自由文本（没有机器可读的 action 字段），把执行权交给模型复述等于让玩家点一次按钮却全看模型心情；
+反过来，工具调用那一刻的参数是确定的，存下来就是确定的。
 
-1. `send_mail` 遇到宣战/背叛时不发，只把请求存进客户端的 pending 槽（`{to, kind, text}`），回模型「这是要玩家点头的大动作，现在用 submit_plan 交一份计划」；
-2. 模型调 `submit_plan` → yumoai 的计划卡片（`#ya-plan`，按钮「就这么干」）自动弹出；
-3. `YumoAi.setPlanConfirmHandler` 拿到确认后，把 pending 原样补上 `confirmed` 标记发给服务端执行。
+三条路（`advisor/PlanConfirm.decide`，纯 Java，单测直接调）：
 
-这样不依赖 `AiPlan.steps` 的文本格式（它只有 `title/detail`，没有机器可读的 action 字段），也不要求模型在确认后再走一轮。代价：**同一时间只挂一个待确认动作**（后一个覆盖前一个），且计划文本与真正执行的动作可能不完全一致（执行的是工具调用时记下的参数，不是卡片文案）。
+1. **有暂存 → 原样执行**（`Step.EXECUTE`）：`send_mail` 说宣战/背叛时不发，只把 `{to, kind, text}`
+   存进 `PENDING_PLAN` 并回模型「这是要玩家点头的大动作，现在用 submit_plan 交一份计划」；玩家点
+   「就这么干」后按存下的参数补 `confirmed` 标记发给服务端，不看模型在这一轮里说了什么。
+2. **暂存空 → 兜底一轮**（`Step.ASK_MODEL`）：模型直接交了计划、没先调工具时，客户端开一个 8 分钟的
+   「已确认额度」（`grantCredit`，CAS 只能用一次）并向模型再发一句「这是玩家已经点头的动作，直接执行，
+   带上 confirmed=true」，让它重走一遍 `send_mail`。没有额度时 `confirmed=true` 一律打回、重新暂存。
+3. **参谋还在上一轮里 → 明说没执行**（`Step.NOTHING`）：`YumoAi.isBusy()` 为真时不发兜底（会被挡），
+   聊天里明说「计划已确认，但参谋还在上一轮里，这次什么都没执行；等它说完再问一次」。
+
+**不许骗人**：确认回调里没有任何可执行的东西时，界面与日志都只说「计划已确认，但没有可执行的动作」，
+绝不显示「已宣战」。这条有单测钉着（`PlanConfirmTest.busyAdvisorSaysNothingWasExecuted`）。
+
+代价：**同一时间只挂一个待确认动作**（后一个覆盖前一个），且计划卡文案与真正执行的动作可能不完全一致
+（执行的是工具调用时记下的参数）。
 
 ## 7. 测试与门禁
 
-- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条，全量 `./gradlew test` 336 条 0 失败。
-- GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）。
-- CI：run [47683119586](https://github.com/YuMo-233/worldbox/actions/runs/47683119586) `success`，512/1024 两个尺寸都 `All 85 required tests passed`。
-- 门禁逐条读数见 `GATES.md` G250–G256。
+- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条、`PlanConfirmTest` 3 条，
+  全量 `./gradlew test` **398 条**（54 个 XML 汇总 `tests` 相加）0 失败 0 错误。
+- GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）；`GameFramework2GameTest.game_start_then_place_enters_running`（G257）。
+- CI：run [47810828959](https://github.com/YuMo-233/worldbox/actions/runs/47810828959) `success`（head `0eddd17`，计划确认修法那版）；
+  收尾版 run [47825904784](https://github.com/YuMo-233/worldbox/actions/runs/47825904784) `success`（head `e1d3280`，`build` 47s / `game-test` 4m54s），512/1024 两个尺寸都 `All 86 required tests passed`。
+- 门禁逐条读数见 `GATES.md`「AI 参谋接线」段（G250–G258）。
+
+### 7.1 顺手修掉的真 bug：开局后阶段永远进不了 RUNNING
+
+接线时发现的阻塞：`/worldbox game start` 会把人切成旁观者看棋盘（`GameService.enterOverview` 里
+`setGameMode(GameType.SPECTATOR)`），而 `participants()` 当时是**每 tick 按当前 gamemode 现算**、
+把旁观者过滤掉 —— 开局那一瞬间名单就空了，`allPlaced()` 恒 `false`，玩家落完子也进不了 `RUNNING`，
+参谋工具因此一直不注册。回执里的 `已选 0/0，还剩 0 人` 就是它。
+
+改法（按只读快照，不按 gamemode）：开局（`game start` / `game next`）时把在线玩家 UUID 拍成本局
+名单存进 `GameState` 并随存档持久化，`participants()` 读名单（名单里的人掉线就跳过，不挡开跑），
+`game end` 清名单。另外 `enterOverview` 连创造模式也记进 `PREVIOUS_MODES`，开跑时能把模式还回去
+（原来只记非创造非旁观，创造局进来的人会一直挂在旁观里）。
+
+为什么不按「开局前的模式反推」：gamemode 是玩家自己能随手改的东西，拿它当身份迟早早会再炸一次。
+GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍有人 → 中途 `setGameMode(CREATIVE)`
+也不掉人 → `place` → 阶段自己进 `RUNNING`、模式被还原，全程不调 `/gamemode`。
 
 ## 8. 截图
 
-四张图各证一件事，**每张单独能看懂**：图里同时出现 ①玩家的问句 ②参谋的答复 ③能对账的读数。
+五张主图各证一件事，**每张单独能看懂**：图里同时出现 ①玩家的问句 ②参谋的答复 ③能对账的读数。
+第 3b 张是 3 号的独立佐证（不提问），第 5 张是点「就这么干」之后的全服公告。
 
 ### 8.1 怎么拍（可复现）
 
@@ -87,16 +121,22 @@
 铺设剧本（每条命令都是真实执行的）：
 
 ```
-# 0. aiscaffold 的 client.createWorld 用 LevelSettings(..., allowCommands=false, ...) 建存档，
-#    本地玩家因此不是 op，/worldbox game rule 这类房主指令会被统一拒绝文案挡掉。
-#    解法：建完先 leave，把 run/saves/<存档>/level.dat 里 allowCommands 那个字节改成 1，再 enter。
+# 0. 建世界走 aiscaffold 的 client.createWorld：LevelSettings 的 allowCommands 参数是
+#    gameType == CREATIVE，所以创造局建的存档本来就允许指令、本地玩家就是 op（脚本里的
+#    allowCommands 补丁只当保险，实测打印 already 1）。非创造局建的存档得补这一字节。
 /worldbox game rule wildAiPolities 2      # 拉两个野生国，给宣战找对象（要 op；这一步同时是权限探针）
-/worldbox game start                       # → PLACING，传送到俯瞰
+/worldbox game start                       # → PLACING，传送到俯瞰（人被切成旁观者）
 /worldbox game place 512 512                # 沙盘本地坐标（1024 盘的中心；Grid.indexOf 直接吃世界坐标，负数必越界）
+/worldbox game status                      # 必须显示「阶段：RUNNING（进行中）」——落完子自己开跑，这一步同时验 7.1 的修复
 /worldbox sim speed 0                      # 暂停：模型思考那几分钟里沙盘不许自己走天
+/worldbox city policy 1 defend             # 守城档不自动扩张也不自动出兵，免得这 50 天把旁边两个野生 AI 城吞了
 /worldbox sim tick 50                      # 声望 +50（宣战门槛 WAR_RENOWN_MIN = 50，每天 +1）
 /worldbox sim attack 1 3                   # 1 号军队先开去 3 号城，留给 order_army 改目标
+/worldbox log on                           # 开事件日志面板，拍第 4、5 张时用得上
 ```
+
+整条流程是**干净开局**：`game start` → 落子 → 阶段自己变 `RUNNING` → 参谋工具才开始注册，
+全程不调 `/gamemode`（用 `/gamemode creative` 把旁观者身份绕开，等于没验 7.1 那条修复）。
 
 `speed 0` 是必须的：`speed` 默认 1 时沙盘按真实时间走天，参谋想一轮要一到三分钟，
 这段时间军队会自己行军到位、城市会自己长人口，截图里的数字就对不上账了。
@@ -111,11 +151,20 @@
 | 3 | `03-order-army.png` | 派 1 号军队去打 2 号城 | 工具 `order_army` 真跑通，军队目标变了 |
 | 3b | `03b-army-panel.png` | （不提问，`/worldbox ui select army:1` 后拍） | 目标城那一行 = 城 2：数据来自服务端快照，与工具日志不是同一个来源 |
 | 4 | `04-plan-card.png` | 对 2 号国宣战 | 大动作走计划确认：卡片弹出、外交状态还没变 |
+| 5 | `05-war-declared.png` | （不提问，点 `#ya-plan-confirm`「就这么干」后拍） | 确认之后才真发：界面上是参谋回的宣战回执，服务端回执见 §8.3 |
 
 3b 是 3 的独立佐证。`/worldbox` 没有 `sim army` 这种列军队的命令，`sim info` 只给「军 N 支」，
 所以军队的目标城只能从选中信息面板（`worldbox/pages/hud/panel.html` 里 `#sel-row-home` /
 `#sel-row-target` / `#sel-row-march` 三行）读，那几行是客户端拿服务端快照画的。
 拍完记得 `/worldbox ui select none`。
+
+**输入得排队走**：参谋面板开着的时候，aiscaffold 的合成输入会被 AUI 抢走
+（`InjectionHooks.handleText` → `YumoAiInjection.injectText`，字直接进 `#ya-input`），
+所以 `/worldbox ...` 这种指令**只能在面板关着的时候发**，否则会被当成玩家说的话送给模型。
+面板的开关是 <kbd>V</kbd> 开、<kbd>ESC</kbd> 关（`YumoAiUi.ChatScreen.keyPressed`：256 → `closeChat()`），
+脚本里每次提问前 `V`、问完或要发指令前 `ESC`，别用「点关闭按钮」赌坐标。
+选中信息面板在 GUI 坐标 x 778..954（`hud.css` 的 `.wb-sel{right:6px;width:176px}`），
+面板开着会压住它左边一截，所以 3b 必须先关面板。
 
 ### 8.2 判据
 
@@ -130,13 +179,39 @@
    而 3 号城是出兵前的旧目标 —— 换目标这件事在服务端快照上也是真的。
 5. 图 4：金色边框的计划卡片出现，摘要 + 3~6 条步骤 + 风险行 + 「就这么干 / 算了」两个按钮齐全；
    同时 `diplo` 里与 2 号国仍是和平（TENSION/WAR 都算失败，那说明确认被绕过了）。
+6. 图 5：点「就这么干」之后全服公告出现宣战那一行（同时 `log latest` 面板里能看到），
+   `diplo` 里与 2 号国的关系变成备战（`declareWar` 先进 `Stance.TENSION`，再过 `warPrepDays` 天转 WAR）。
 
 失败判据（出现即重拍）：面板空白或只剩「AI 正在想…」、答复里没有数字、答复与读数对不上、
 计划卡片未出现而宣战已生效（绕过确认，属真 bug，要记进报告第 9 节）。
 
 ### 8.3 落盘与读数
 
-<!--SHOTS-->
+全在 `docs/debug_shots/advisor/`（该目录 `.gitignore`，只在盘上），六张全 `1920x1080`，都拍在第二轮（含 G258 修法）的代码上：
+
+| 文件 | 证什么 | 判据读数（`.tmp-shots/verify.py`，2026-12-07 第二轮实测） |
+|---|---|---|
+| `01-situation.png` | 问「我现在什么情况」，答复里的城数/兵力与 `sim city list` 对得上 | `nonblack=0.9746`；`green=5744 dark=322844 (0.4%/20.6%)`。判据算式是 `green/area>0.005 && dark/area>0.06`，这里 0.4% 压在阈值下面 → 打印 `panel=NO`，但深灰底占 20.6%、提问气泡在画内，**不是空帧**，是阈值对一行短问句偏严 |
+| `02-city-policy.png` | 「把我所有城改成征兵」→ 答复说改完了；服务端回执 `工具 set_city_policy 结束：成功（已把 3 座城改成征兵：#1 #4 #7）` | `nonblack=0.9999`；`green=100 dark=184824 (0.0%/11.8%) panel=NO`；与空面板基准图逐像素差 **2.95%**（答复正文在画内，**提问气泡已滚出可视区**，所以绿像素为 0） |
+| `03-order-army.png` | 调兵后答复说改了目标；回执 `工具 order_army 结束：成功（军队 #1 改去城 #2）` | `nonblack=0.9999`；`green=100 dark=184828 (0.0%/11.8%) panel=NO`；与空面板差 **3.57%**（同上，答复在、气泡滚出） |
+| `03b-army-panel.png` | 关掉聊天面板后选中信息面板读出「目标城 城 2」 | `nonblack=0.9999`（聊天面板关着，`panel=NO` 属预期） |
+| `04-plan-card.png` | 「宣战 2 号」→ 计划卡片出现（金框 + 步骤 + 风险 + 两个按钮） | `nonblack=0.9254`；`gold_lower=3936 base=0 delta=+3936 plan=YES`；绿像素 13484（提问气泡 + 卡片上的绿按钮） |
+| `05-war-declared.png` | 点「就这么干」→ 真发出宣战 | `nonblack=0.9745`；`green=43884 dark=268344 (2.8%/17.1%) panel=YES`；服务端回执 `工具 send_mail 结束：成功（Dev 向 赤岩王国 宣战，第 61 天开战（信 #1））` |
+
+判空帧口径：这批图带半透明黑底面板 + 深色棋盘，`nonblack` 落在 0.93~1.00 之间都正常，
+探针（纯棋盘、无 UI）是 0.9347 —— 所以**空帧不靠 0.99 硬线判**，看 `panel`（绿气泡 ≥1500 px 且深灰底 ≥15000 px）
+与 `plan`（下半区金相对基准图有 2500 px 以上增量）这两个语义判据。
+
+第二轮的两点实话（不影响结论，但别当成完美）：
+
+- **05 走的是兜底那条路**：模型这次又是直接 `submit_plan`、没先调 `send_mail`，暂存为空 →
+  `PlanConfirm` 判 `ASK_MODEL` → 自动再发一条「已确认，直接执行」→ 模型带 `confirmed=true` 重调 `send_mail` → 2.4 秒后服务端回执成功。
+  也就是说**真机上验到的是兜底分支**；「按暂存参数原样执行」那条主路只有单测（`PlanConfirmTest#stashedActionIsReplayedWithTheSameArguments`）和数据源（`AdvisorClient.onPlanConfirmed` → `PENDING_PLAN.getAndSet(null)`）覆盖。
+- **05 的画面是参谋面板里的宣战回执，不是原版聊天栏的全服公告**：确认后脚本那几条 `worldbox sim speed` / `diplo` 指令因为面板没真正关掉、被 AUI 当成玩家发言送进模型（所以 05 里能看到好几组问答气泡），指令一条都没到服务端；
+  宣战是否真发生，靠的是服务端回执那一行（`第 61 天开战（信 #1）`，消息由服务端拼），不是靠画面。
+- 02 / 03 的提问气泡滚出了可视区（见上表 `green=0.0%`），要靠日志回执 + 答复正文一起看；这是同一张 720×520 面板装不下两轮完整对话导致，不是面板没开。
+
+05 第一轮废片的根因与修法见 §6 / `GATES.md` G258。
 
 ## 9. 已知限制 / 下一步
 

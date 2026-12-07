@@ -48,9 +48,9 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *       不在局里的时候模型手里不该有能改世界的按钮；</li>
  *   <li><b>动作</b>：工具在 yumoai 的工作线程上跑，这里把请求排进队列，客户端 tick 再发包
  *       （别在网络线程之外直接碰连接），然后等工作线程等回执；</li>
- *   <li><b>计划确认</b>：宣战 / 背叛不直接发，先记成 pending，让模型走 {@code submit_plan} 弹卡片；
- *       玩家点「就这么干」后 {@link #onPlanConfirmed} 才把 pending 动作补上
- *       {@value AiActionService#CONFIRMED} 标记发出去。</li>
+ *   <li><b>计划确认</b>：宣战 / 背叛不直接发，先记成待确认动作，让模型走 {@code submit_plan} 弹卡片；
+ *       玩家点「就这么干」后按记下的参数原样发出（见 {@link PlanConfirm}）。没记下动作时让参谋
+ *       带着确认额度重走一遍工具；参谋正忙就明说「这次什么都没执行」，不许假装已经生效。</li>
  * </ol>
  *
  * <p>为什么不在确认回调里解析计划文本：{@code AiPlan} 只有 summary / steps / risk 三个自由文本字段，
@@ -79,13 +79,10 @@ public final class AdvisorClient {
     /** 待发包，客户端 tick 统一发。 */
     private static final Queue<AiActionPayload> OUTBOUND = new ConcurrentLinkedQueue<>();
     /** 等玩家确认的大动作（同一时间只有一个）。 */
-    private static final AtomicReference<PendingPlan> PENDING_PLAN = new AtomicReference<>();
+    private static final AtomicReference<PlanConfirm.Stashed> PENDING_PLAN = new AtomicReference<>();
 
     private static volatile int selfPolityId;
     private static boolean toolsOn;
-
-    /** 一条等确认的大动作。 */
-    private record PendingPlan(int toPolityId, AdvisorMailKind kind, String text) {}
 
     private AdvisorClient() {}
 
@@ -148,6 +145,7 @@ public final class AdvisorClient {
         }
         toolsOn = false;
         PENDING_PLAN.set(null);
+        PlanConfirm.clearCredit();
         LOGGER.info("[worldbox] 参谋工具已注销");
     }
 
@@ -215,21 +213,36 @@ public final class AdvisorClient {
     // ---------------------------------------------------------------- 计划确认
 
     /**
-     * 玩家在计划卡片上点了「就这么干」：把刚才记住的那条宣战 / 背叛原样发出去（带 confirmed）。
-     * 没有待确认动作就什么也不做 —— 比如模型自己交了一份纯建议的计划。
+     * 玩家在计划卡片上点了「就这么干」（yumoai 在客户端线程回调）。三条路见 {@link PlanConfirm}：
+     * 有暂存的动作 → 原样发出去（带 confirmed）；没有 → 让参谋带着确认额度重走一遍工具；
+     * 参谋正忙 → 什么都不做，并且明说这次没执行。
      */
     static void onPlanConfirmed(com.yumo233.yumoai.plan.AiPlan plan) {
-        PendingPlan pending = PENDING_PLAN.getAndSet(null);
-        if (pending == null) {
-            LOGGER.info("[worldbox] 计划已确认，但没有待执行的动作：{}", plan == null ? "" : plan.summary);
-            return;
+        PlanConfirm.Stashed stashed = PENDING_PLAN.getAndSet(null);
+        PlanConfirm.Outcome outcome = PlanConfirm.decide(stashed, plan, YumoAi.isBusy());
+        switch (outcome.step()) {
+            case EXECUTE -> {
+                PlanConfirm.Stashed action = outcome.action();
+                List<String> args = List.of(
+                        Integer.toString(action.toPolityId()),
+                        action.kind().kind(),
+                        action.text(),
+                        AiActionService.CONFIRMED);
+                submit(AiActionService.KIND_SEND_MAIL, args, outcome.label());
+                LOGGER.info("[worldbox] 计划已确认，按暂存的参数发出：{}", outcome.label());
+            }
+            case ASK_MODEL -> {
+                PlanConfirm.grantCredit(System.currentTimeMillis());
+                showMessage(outcome.label());
+                LOGGER.info("[worldbox] 计划已确认，但没有暂存的动作，让参谋带 confirmed 重走一遍：{}",
+                        plan == null ? "" : plan.summary);
+                YumoAi.chat(outcome.prompt(), null);
+            }
+            case NOTHING -> {
+                showMessage(outcome.label());
+                LOGGER.info("[worldbox] 计划已确认，但没有可执行的动作：{}", outcome.label());
+            }
         }
-        List<String> args = List.of(
-                Integer.toString(pending.toPolityId()),
-                pending.kind().kind(),
-                pending.text(),
-                AiActionService.CONFIRMED);
-        submit(AiActionService.KIND_SEND_MAIL, args, "对 #" + pending.toPolityId() + " " + pending.kind().displayName());
     }
 
     // ---------------------------------------------------------------- 工具后端
@@ -272,15 +285,26 @@ public final class AdvisorClient {
         }
 
         @Override
-        public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text) {
-            if (kind.needsPlan()) {
-                PENDING_PLAN.set(new PendingPlan(toPolityId, kind, text));
-                return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住「对 #" + toPolityId
-                        + " " + kind.displayName() + "」。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，"
-                        + "steps 写 3 到 6 条），玩家点确认后才会真的发出；在确认之前别说已经宣战。");
+        public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) {
+            if (!kind.needsPlan()) {
+                return send(AiActionService.KIND_SEND_MAIL,
+                        List.of(Integer.toString(toPolityId), kind.kind(), text));
             }
-            return send(AiActionService.KIND_SEND_MAIL,
-                    List.of(Integer.toString(toPolityId), kind.kind(), text));
+            // 玩家刚确认过、这一轮就是照计划执行：额度一次性，用完就没了
+            if (confirmed && PlanConfirm.consumeCredit(System.currentTimeMillis())) {
+                PENDING_PLAN.set(null);
+                return send(AiActionService.KIND_SEND_MAIL,
+                        List.of(Integer.toString(toPolityId), kind.kind(), text, AiActionService.CONFIRMED));
+            }
+            PENDING_PLAN.set(new PlanConfirm.Stashed(toPolityId, kind, text));
+            String recorded = "「对 #" + toPolityId + " " + kind.displayName() + "」";
+            if (confirmed) {
+                return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没发。"
+                        + "已经重新记下 " + recorded + "，等玩家在计划卡上再点一次「就这么干」。");
+            }
+            return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住 " + recorded
+                    + "。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，steps 写 3 到 6 条），"
+                    + "玩家点确认后才会真的发出；在确认之前别说已经宣战。");
         }
     }
 

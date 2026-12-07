@@ -45,8 +45,11 @@ public final class AdvisorTools {
         /** 给一支在外军队下令：{@code targetCityId == 0} 表示原地驻守。 */
         Result orderArmy(int armyId, int targetCityId);
 
-        /** 发信。宣战 / 背叛在这里只会变成「等玩家确认」，不会直接生效。 */
-        Result sendMail(int toPolityId, AdvisorMailKind kind, String text);
+        /**
+         * 发信。宣战 / 背叛在这里只会变成「暂存、等玩家确认」，不会直接生效；
+         * 只有玩家刚在计划卡上确认过（客户端开了确认额度）且 {@code confirmed=true} 才直接发。
+         */
+        Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed);
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -103,20 +106,26 @@ public final class AdvisorTools {
                                 AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id")))),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
-                                + "declare_war=宣战、betray=背叛。宣战和背叛会交给玩家确认，确认后才生效；"
-                                + "其余三种直接发信。text 写一句人话，最多 200 字。",
+                                + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"
+                                + "宣战和背叛会改两国关系，必须先用本工具把这条动作记下来（这时不会执行），"
+                                + "再用 submit_plan 交一份计划，玩家点「就这么干」后系统按记下来的参数直接发出 —— "
+                                + "玩家确认前别说已经宣战。confirmed=true 只在玩家刚确认过、让你照计划执行时用。"
+                                + "text 写一句人话，最多 200 字。",
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"toPolityId\":{\"type\":\"integer\",\"description\":\"收信国家 id\"},"
                                 + "\"kind\":{\"type\":\"string\","
                                 + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
                                 + "\"description\":\"信的类型\"},"
                                 + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
-                                + "\"description\":\"信件正文，一句人话\"}},"
+                                + "\"description\":\"信件正文，一句人话\"},"
+                                + "\"confirmed\":{\"type\":\"boolean\","
+                                + "\"description\":\"玩家刚确认过这份计划时才填 true；平时省略\"}},"
                                 + "\"required\":[\"toPolityId\",\"kind\",\"text\"]}",
                         (args, reply) -> relay(reply, backend.sendMail(
                                 AdvisorToolArgs.requireId(args, "toPolityId", "收信国家 id"),
                                 AdvisorToolArgs.mailKind(args),
-                                AdvisorToolArgs.mailText(args)))));
+                                AdvisorToolArgs.mailText(args),
+                                AdvisorToolArgs.mailConfirmed(args)))));
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */

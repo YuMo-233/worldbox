@@ -27,6 +27,8 @@ public final class SetupClientState {
             revision++;
             if (grid == null) {
                 clearHover();
+                // 选点结束（已落定 / 阶段切走）：二次确认的预览也一起撤，不留 stale 落点
+                PlacementConfirm.reset();
             }
         }
     }
@@ -90,5 +92,6 @@ public final class SetupClientState {
         grid = null;
         revision++;
         clearHover();
+        PlacementConfirm.reset();
     }
 }
