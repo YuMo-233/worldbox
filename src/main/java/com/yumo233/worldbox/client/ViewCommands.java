@@ -34,12 +34,27 @@ public final class ViewCommands {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> view = Commands.literal("view")
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                .then(Commands.literal("residents")
+                        .executes(context -> residents(context.getSource()))
+                        .then(Commands.literal("on").executes(context -> residentsToggle(context.getSource(), true)))
+                        .then(Commands.literal("off").executes(context -> residentsToggle(context.getSource(), false))))
                 .then(Commands.literal("picktest")
                         .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
                                 .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
                                         .executes(context -> pickTest(context.getSource(),
                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"))))))
+                .then(Commands.literal("drag")
+                        .then(Commands.literal("gesture")
+                                .then(Commands.argument("side", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .suggests((context, builder) -> builder
+                                                .suggest("left").suggest("right").buildFuture())
+                                        .then(Commands.argument("dx", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("dy", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                        .executes(context -> dragGesture(context.getSource(),
+                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(context, "side"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dx"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy"))))))))
                 .then(Commands.literal("force")
                         .then(Commands.literal("overview").executes(context -> force(context.getSource(), ViewState.Phase.OVERVIEW)))
                         .then(Commands.literal("near").executes(context -> force(context.getSource(), ViewState.Phase.NEAR)))
@@ -50,7 +65,9 @@ public final class ViewCommands {
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
-                .then(Commands.literal("fade").executes(context -> fade(context.getSource())));
+                .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
+                // Item 104 战争可视化只读诊断（G168–G172 取证用）
+                .then(Commands.literal("war").executes(context -> war(context.getSource())));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -105,6 +122,37 @@ public final class ViewCommands {
         return 1;
     }
 
+    /**
+     * G114-6/-7 取证口：模拟一次「按下 → 拖动 → 松开」，走的是左键手势同一条路径。
+     *
+     * <p>为什么要这个口子：环境里的合成鼠标按键进不了 GLFW（G65 的结论），侧键更进不来，
+     * 只能在这里复现同一套状态机。左键该平移 200 像素；右键在俯瞰段不该被接管。</p>
+     *
+     * @param side {@code left} 或 {@code right}
+     * @param dx   窗口像素位移（右为正）
+     * @param dy   窗口像素位移（下为正）
+     */
+    private static int dragGesture(CommandSourceStack source, String side, double dx, double dy) {
+        int button = "right".equalsIgnoreCase(side) ? org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_RIGHT
+                : org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        Minecraft minecraft = Minecraft.getInstance();
+        double beforeX = minecraft.player == null ? Double.NaN : minecraft.player.getX();
+        double beforeZ = minecraft.player == null ? Double.NaN : minecraft.player.getZ();
+        boolean taken = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugGesture(button, dx, dy);
+        double afterX = minecraft.player == null ? Double.NaN : minecraft.player.getX();
+        double afterZ = minecraft.player == null ? Double.NaN : minecraft.player.getZ();
+        String line = String.format(java.util.Locale.ROOT,
+                "拖拽手势 side=%s 位移=(%.1f,%.1f) 被接管=%s 相机XZ %s→%s 位移=(%.3f,%.3f) 视角段=%s",
+                side, dx, dy, taken,
+                String.format(java.util.Locale.ROOT, "(%.3f,%.3f)", beforeX, beforeZ),
+                String.format(java.util.Locale.ROOT, "(%.3f,%.3f)", afterX, afterZ),
+                afterX - beforeX, afterZ - beforeZ,
+                ViewPhase.describe(minecraft));
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
     private static int info(CommandSourceStack source) {
         Minecraft minecraft = Minecraft.getInstance();
         float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
@@ -135,13 +183,27 @@ public final class ViewCommands {
         double pitch = Math.toDegrees(Math.asin(
                 Math.max(-1.0D, Math.min(1.0D, -mainCamera.getLookVector().y()))));
         float halfHeight = ProjectionMorph.viewHalfHeight(
-                mainCamera.getPosition().y, SandboxParams.get().seaLevel(), minecraft.options.fov().get());
+                mainCamera.getPosition().y, SandboxParams.get().seaLevel(), LiveFov.fovY(minecraft));
         double yaw = minecraft.player == null ? 0.0D : minecraft.player.getYRot();
         String projectionLine = String.format(java.util.Locale.ROOT,
-                "投影 %s weight=%.2f halfHeight=%.2f pitch=%.1f yaw=%.1f active=%s",
-                projectionMode, weight, halfHeight, pitch, yaw, minecraft.isWindowActive());
+                "投影 %s weight=%.2f halfHeight=%.2f pitch=%.1f yaw=%.1f active=%s fov=%.2f（活）",
+                projectionMode, weight, halfHeight, pitch, yaw, minecraft.isWindowActive(),
+                LiveFov.fovY(minecraft));
         source.sendSuccess(() -> Component.literal(projectionLine), false);
         LOGGER.info("[worldbox] {}", projectionLine);
+        // G114-5/-8/-9 操控读数：滚轮升降相机看的「相机高度 / 离海平面」，回原版看的 grab / 锁朝向
+        int seaLevel = SandboxParams.get().seaLevel();
+        double cameraY = mainCamera.getPosition().y;
+        String controlLine = String.format(java.util.Locale.ROOT,
+                "操控 视角段=%s 相机高度=%.2f 离海平面=%.2f 鼠标grab=%s 锁yaw=%s 手势=%s",
+                ViewPhase.describe(minecraft), cameraY, cameraY - seaLevel,
+                minecraft.mouseHandler.isMouseGrabbed(),
+                com.yumo233.worldbox.client.ui.SandboxCameraController.lockedYaw() == null ? "null"
+                        : String.format(java.util.Locale.ROOT, "%.1f",
+                                com.yumo233.worldbox.client.ui.SandboxCameraController.lockedYaw()),
+                com.yumo233.worldbox.client.ui.SandboxInputHandler.gestureActive() ? "按住" : "空闲");
+        source.sendSuccess(() -> Component.literal(controlLine), false);
+        LOGGER.info("[worldbox] {}", controlLine);
         // G65 点选取证：把当前本地选中项打进日志（正交下左键连点后应跟着变）
         int selectedKind = com.yumo233.worldbox.client.ui.SimClientState.selectedKind();
         int selectedId = com.yumo233.worldbox.client.ui.SimClientState.selectedId();
@@ -156,6 +218,33 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(perfLine), false);
         LOGGER.info("[worldbox] {}", perfLine);
         LOGGER.info("[worldbox] {}", FarDebugStats.lodReport());
+        return 1;
+    }
+
+    /** Item 104 战争可视化只读诊断：交战对 / 存活痕迹 / 血点数 / 行军虚线数 / 当前阶段。 */
+    private static int war(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.pixel.WarArtLayer.diagnosticsLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] war {}", line);
+        return 1;
+    }
+
+    /**
+     * 居民三档对账：活跃（快照里下发的活跃集）/ 近景模型 / 中档纸片 / 跳过 / 皮肤来源。
+     * 数字来自上一帧 {@code ResidentRenderer.frame}，所以要在沙盘里、看过一帧再敲。
+     */
+    private static int residentsToggle(CommandSourceStack source, boolean on) {
+        com.yumo233.worldbox.client.render.ResidentRenderer.setEnabled(on);
+        String line = "居民渲染：" + (on ? "开" : "关（统计照算，一个像素都不画）");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    private static int residents(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.render.ResidentRenderer.statsLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
         return 1;
     }
 

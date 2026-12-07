@@ -163,9 +163,42 @@ public final class SimSyncService {
         }
         Settings st = settings(server);
         normalizeSelection(view, st);
+        SandboxSim live = SimHost.get(server);
+        List<SimSnapshot.ResidentInfo> residents = live == null
+                ? List.of()
+                : activeResidentInfos(live, sandboxPlayers(server));
         return SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase());
+                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(), residents);
+    }
+
+    /**
+     * 活跃居民 = 沙盘里每个玩家周围 {@link SandboxSim#ACTIVE_RADIUS} 格的<b>并集</b>，
+     * 最多 {@link SimSnapshot#MAX_RESIDENTS_IN_SNAPSHOT} 个；没有玩家就是空表（不退化成全图全量）。
+     *
+     * <p>坐标用 {@link ResidentPlacement} 从城中心撒出来的固定点，同一天读几次都一样，
+     * 快照因此不会每帧抖动。</p>
+     */
+    private static List<SimSnapshot.ResidentInfo> activeResidentInfos(SandboxSim sim, List<ServerPlayer> players) {
+        if (players.isEmpty()) {
+            return List.of();
+        }
+        List<SandboxSim.Spot> centers = new ArrayList<>(players.size());
+        for (ServerPlayer player : players) {
+            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+        }
+        List<SandboxSim.ResidentSpot> spots = sim.activeResidentSpots(centers,
+                SandboxSim.ACTIVE_RADIUS, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT);
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<SimSnapshot.ResidentInfo> out = new ArrayList<>(spots.size());
+        for (SandboxSim.ResidentSpot spot : spots) {
+            Resident resident = spot.resident();
+            out.add(new SimSnapshot.ResidentInfo(resident.id, resident.cityId,
+                    (byte) resident.duty.ordinal(), (float) spot.x(), (float) spot.z()));
+        }
+        return List.copyOf(out);
     }
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人发一份（改开关 / 改选中后用）。 */
@@ -248,7 +281,8 @@ public final class SimSyncService {
         normalizeSelection(view, st);
         SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase());
+                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(),
+                activeResidentInfos(sim, players));
         st.lastBuildMillis = now;
         if (players.isEmpty()) {
             return;

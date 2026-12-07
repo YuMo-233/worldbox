@@ -8,7 +8,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.logging.Logger;
 
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.Army;
@@ -36,6 +38,12 @@ import com.yumo233.worldbox.sim.Stance;
  */
 public final class SimSnapshot {
 
+    private static final Logger LOGGER = Logger.getLogger("worldbox");
+
+    /** 交战对排序：先 a 后 b，确定序。 */
+    private static final Comparator<WarInfo> WAR_ORDER =
+            Comparator.comparingInt(WarInfo::polityA).thenComparingInt(WarInfo::polityB);
+
     /** 包内魔数 "WBS1"（WorldBox Sim snapshot v1）。 */
     public static final int MAGIC = 0x57425331;
     /**
@@ -43,13 +51,20 @@ public final class SimSnapshot {
      * v2：加了疆域画法；v3：王国加了种族 / 玩家 UUID / 盟友列表；
      * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
      * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）；
-     * v6：flags 里塞对局阶段、末尾带非和平的两国关系（AI 参谋读局势用）。
+     * v6：flags 里塞对局阶段、末尾带非和平的两国关系（AI 参谋读局势用）；
+     * v7：末尾再追加交战对表（item 104，战线描红用）与居民活跃集（{@link ResidentInfo}，
+     * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）。
      */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
+
+    /** 有对局阶段和关系表、还没有交战对表与居民的那版（AI 参谋那次的 v6）；decode 时按空表补。 */
+    private static final int VERSION_WITHOUT_WARS = 6;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
+    /** 一份快照最多带多少对交战王国（1024 个王国理论上有 52 万对，256 对够用且包体可控）。 */
+    public static final int MAX_WARS = 256;
     /** 单个字符串（城名 / 王国名 / 事件文案 key）最多多少字节 UTF-8。 */
     public static final int MAX_NAME_BYTES = 128;
     /** 整包最大字节数，解包时用来挡炸弹。 */
@@ -59,6 +74,12 @@ public final class SimSnapshot {
     public static final int MAX_EVENTS_IN_SNAPSHOT = 60;
     /** 单条事件最多带几个文案参数。 */
     public static final int MAX_PARAMS_PER_EVENT = 8;
+
+    /**
+     * 一份快照里最多带多少个居民（v6）。只放<b>活跃集</b>（沙盘里玩家周围
+     * {@code ACTIVE_RADIUS} 格的并集），再多客户端也没必要画：三档渲染的判定距离摆在那。
+     */
+    public static final int MAX_RESIDENTS_IN_SNAPSHOT = 256;
 
     /** 选中的是什么：没有 / 城 / 军队。 */
     public static final int SELECT_NONE = 0;
@@ -148,6 +169,35 @@ public final class SimSnapshot {
                            int strength, int targetCityId, boolean marching) {}
 
     /**
+     * 一对正在交战的王国（item 104）。约定 {@code polityA < polityB}，列表内去重、按 (a,b) 升序，
+     * 这样 {@link #signature()} 才稳定。构造时自动换位兜底。
+     */
+    public record WarInfo(int polityA, int polityB) {
+        public WarInfo {
+            if (polityA > polityB) {
+                int swap = polityA;
+                polityA = polityB;
+                polityB = swap;
+            }
+        }
+    }
+
+    /**
+     * 一个居民在界面上的样子（v7）。
+     *
+     * <p>{@link #duty()} 是 {@code ResidentDuty} 的序号（A2 只会有 CITIZEN / SOLDIER），
+     * {@link #x()} / {@link #z()} 是人在世界里的位置（格，浮点）。A2 不传名字：名牌是下一步的事，
+     * 256 个人名每条都要占字节，包里不划算。</p>
+     */
+    public record ResidentInfo(int id, int cityId, byte duty, float x, float z) {
+
+        /** 是不是兵（{@code ResidentDuty.SOLDIER.ordinal() == 1}）。 */
+        public boolean soldier() {
+            return duty == 1;
+        }
+    }
+
+    /**
      * 一条事件在界面上的样子（item 97）。
      *
      * <p>{@link #seq()} 是从开局数下来的绝对序号（1 起）：客户端拿它判断「哪几条是新来的」
@@ -209,6 +259,10 @@ public final class SimSnapshot {
     private final List<ArmyInfo> armies;
     private final List<EventInfo> events;
     private final List<StanceInfo> stances;
+    private final List<ResidentInfo> residents;
+
+    /** 交战对（v7，item 104）：polityA < polityB，升序、去重，最多 {@link #MAX_WARS} 对。 */
+    private final List<WarInfo> wars;
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -231,7 +285,7 @@ public final class SimSnapshot {
                 SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
-    /** v4 完整构造。 */
+    /** v4 完整构造（没有交战对表、没有居民，等价于不打架、没人走动的世界）。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
@@ -240,16 +294,17 @@ public final class SimSnapshot {
                        List<EventInfo> events) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log,
-                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of());
+                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of(), List.of(), List.of());
     }
 
-    /** v6 完整构造：多一个对局阶段和非和平关系。 */
+    /** v7 完整构造：多一个对局阶段、非和平关系、交战对表和居民活跃集。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
-                       List<EventInfo> events, int phase, List<StanceInfo> stances) {
+                       List<EventInfo> events, int phase, List<StanceInfo> stances,
+                       List<WarInfo> wars, List<ResidentInfo> residents) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -271,6 +326,49 @@ public final class SimSnapshot {
         this.events = List.copyOf(events);
         this.phase = Math.max(0, Math.min(3, phase));
         this.stances = List.copyOf(stances);
+        this.wars = normalizeWars(wars);
+        this.residents = clipResidents(residents);
+    }
+
+    /** 交战对排序 + 去重 + 截断（超过 {@link #MAX_WARS} 时丢尾部并打一次日志）。 */
+    private static List<WarInfo> normalizeWars(List<WarInfo> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<WarInfo> sorted = new ArrayList<>(raw);
+        sorted.sort(WAR_ORDER);
+        List<WarInfo> unique = new ArrayList<>(Math.min(sorted.size(), MAX_WARS));
+        WarInfo previous = null;
+        for (WarInfo war : sorted) {
+            if (previous != null && previous.equals(war)) {
+                continue;
+            }
+            unique.add(war);
+            previous = war;
+        }
+        if (unique.size() > MAX_WARS) {
+            LOGGER.warning("[worldbox] 快照交战对 " + unique.size() + " 对，超过上限 " + MAX_WARS + "，已截断");
+            return List.copyOf(unique.subList(0, MAX_WARS));
+        }
+        return List.copyOf(unique);
+    }
+
+    /**
+     * 只留 id 升序的前 {@link #MAX_RESIDENTS_IN_SNAPSHOT} 个。
+     *
+     * <p>上限在<b>构造</b>这里做，编码 / 测试 / 手搓快照都走同一道闸，不会出现「encode 前没截、
+     * decode 时再截」两套口径。</p>
+     */
+    private static List<ResidentInfo> clipResidents(List<ResidentInfo> residents) {
+        if (residents == null || residents.isEmpty()) {
+            return List.of();
+        }
+        if (residents.size() <= MAX_RESIDENTS_IN_SNAPSHOT) {
+            return List.copyOf(residents);
+        }
+        List<ResidentInfo> sorted = new ArrayList<>(residents);
+        sorted.sort(java.util.Comparator.comparingInt(ResidentInfo::id));
+        return List.copyOf(sorted.subList(0, MAX_RESIDENTS_IN_SNAPSHOT));
     }
 
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
@@ -288,10 +386,26 @@ public final class SimSnapshot {
                 armiesOn, true, true, true);
     }
 
-    /** v5：带上城市光束、信息面板 / 日志开关与最近事件。 */
+    /** v5：带上城市光束、信息面板 / 日志开关与最近事件（阶段与关系取默认）。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn, boolean territoryBeam, boolean panel, boolean log) {
+        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
+                armiesOn, territoryBeam, panel, log, PHASE_IDLE, List.of());
+    }
+
+    /**
+     * v7：再带上对局阶段与非和平关系（AI 参谋读局势用）、交战对表（item 104）和居民活跃集
+     * （A2「把人画出来」）。
+     *
+     * <p>{@code residents} 由服务端按玩家位置筛好再传进来（{@code SimSyncService#activeResidentInfos}）；
+     * 这里只负责按 id 升序截到 {@link #MAX_RESIDENTS_IN_SNAPSHOT}。交战对反过来是从
+     * {@link SimView#wars()} 直接导出的，调用方不用自己拼。</p>
+     */
+    public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
+                                   boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                                   boolean armiesOn, boolean territoryBeam, boolean panel, boolean log,
+                                   int phase, List<ResidentInfo> residents) {
         List<PolityInfo> pol = new ArrayList<>();
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
@@ -309,24 +423,26 @@ public final class SimSnapshot {
             arms.add(new ArmyInfo(a.id, a.polityId, a.homeCityId, a.x, a.z,
                     a.strength, a.targetCityId, a.marching));
         }
+        // v7：交战对由服务端导出（客户端不自己推），排序/去重/截断在构造里做
+        List<WarInfo> wars = new ArrayList<>();
+        for (SimView.War war : view.wars()) {
+            wars.add(new WarInfo(war.polityA(), war.polityB()));
+        }
+        int ordinal = Math.max(PHASE_IDLE, Math.min(PHASE_ENDED, phase));
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
+                ordinal, stancesOf(view), wars, residents);
     }
 
-    /** v6：再带对局阶段和非和平关系（AI 参谋上下文用）。 */
+    /** v6：再带对局阶段和非和平关系（AI 参谋上下文用；居民活跃集给空表，服务端要居民走上面那个重载）。 */
     public static SimSnapshot from(SimView view, int selectedKind, int selectedId,
                                    boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                                    boolean armiesOn, boolean territoryBeam, boolean panel, boolean log,
                                    GamePhase phase) {
-        SimSnapshot base = from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
-                armiesOn, territoryBeam, panel, log);
         int ordinal = phase == null ? PHASE_IDLE : Math.max(PHASE_IDLE, Math.min(PHASE_ENDED, phase.ordinal()));
-        return new SimSnapshot(base.day(), base.speed(), base.size(), base.nextTickInMillis(),
-                base.selectedKind(), base.selectedId(), base.hud(), base.labels(), base.territory(),
-                base.territoryOutline(), base.armiesOn(), base.territoryBeam(), base.panel(), base.log(),
-                base.marchSpeed(), base.polities(), base.cities(), base.armies(), base.events(),
-                ordinal, stancesOf(view));
+        return from(view, selectedKind, selectedId, hud, labels, territory, territoryOutline,
+                armiesOn, territoryBeam, panel, log, ordinal, List.of());
     }
 
     /** 所有 {@code a < b} 且不是和平的对子。 */
@@ -429,6 +545,27 @@ public final class SimSnapshot {
     /** 最近事件，按时间正序（最早的在前）。 */
     public List<EventInfo> events() { return events; }
 
+    /** 交战对（v7）：polityA &lt; polityB，按 (a,b) 升序、去重。 */
+    public List<WarInfo> wars() { return wars; }
+
+    /** 这两国现在是不是交战状态（战场描红与战斗痕迹筛选用）。 */
+    public boolean atWar(int polityA, int polityB) {
+        if (polityA == polityB) {
+            return false;
+        }
+        int low = Math.min(polityA, polityB);
+        int high = Math.max(polityA, polityB);
+        for (WarInfo war : wars) {
+            if (war.polityA() == low && war.polityB() == high) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 活跃居民（v7），id 升序、最多 {@link #MAX_RESIDENTS_IN_SNAPSHOT} 个。 */
+    public List<ResidentInfo> residents() { return residents; }
+
     /** 按 id 找城，没有返回 null。 */
     public CityInfo city(int id) {
         for (CityInfo c : cities) {
@@ -492,6 +629,12 @@ public final class SimSnapshot {
             h = mix(h, p.race().hashCode());
             h = mix(h, p.allianceLevel());
         }
+        // v6：交战对也进指纹（战线描红变了要立刻重发）
+        h = mix(h, wars.size());
+        for (WarInfo war : wars) {
+            h = mix(h, war.polityA());
+            h = mix(h, war.polityB());
+        }
         h = mix(h, cities.size());
         for (CityInfo c : cities) {
             h = mix(h, c.id());
@@ -526,6 +669,13 @@ public final class SimSnapshot {
             h = mix(h, last.seq());
             h = mix(h, last.kind());
             h = mix(h, last.messageKey().hashCode());
+        }
+        // v6：居民挪了 / 兵民换岗 / 有人出生死亡都要重发（位置只跟 id 有关，比 id+duty 就够）
+        h = mix(h, residents.size());
+        for (ResidentInfo r : residents) {
+            h = mix(h, r.id());
+            h = mix(h, r.cityId());
+            h = mix(h, r.duty());
         }
         return h;
     }
@@ -648,6 +798,23 @@ public final class SimSnapshot {
                 writeVarInt(out, s.stance());
                 writeVarInt(out, s.daysLeft());
             }
+
+            // v7：交战对（polityA < polityB，升序去重）
+            writeVarInt(out, wars.size());
+            for (WarInfo war : wars) {
+                writeVarInt(out, war.polityA());
+                writeVarInt(out, war.polityB());
+            }
+
+            // v7：居民活跃集（放最后，老客户端/老服务端交界时也不影响前面的块）
+            writeVarInt(out, residents.size());
+            for (ResidentInfo r : residents) {
+                writeVarInt(out, r.id());
+                writeVarInt(out, r.cityId());
+                out.writeByte(r.duty());
+                out.writeFloat(r.x());
+                out.writeFloat(r.z());
+            }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
         }
@@ -672,7 +839,7 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION) {
+            if (version != VERSION && version != VERSION_WITHOUT_WARS) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -789,10 +956,41 @@ public final class SimSnapshot {
                 stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
             }
 
+            // v7 起才有交战对表；v6 老数据补空表
+            List<WarInfo> wars = new ArrayList<>();
+            // v7 起才有居民活跃集；v6 老数据补空表
+            List<ResidentInfo> residents = new ArrayList<>();
+            if (version >= VERSION) {
+                int warCount = readVarInt(in);
+                if (warCount < 0 || warCount > MAX_WARS) {
+                    throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
+                }
+                for (int i = 0; i < warCount; i++) {
+                    wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
+                }
+
+                // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
+                // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
+                int residentCount = readVarInt(in);
+                if (residentCount < 0) {
+                    throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
+                }
+                int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
+                residents = new ArrayList<>(residentKeep);
+                for (int i = 0; i < residentKeep; i++) {
+                    int id = readVarInt(in);
+                    int cityId = readVarInt(in);
+                    byte duty = in.readByte();
+                    float rx = in.readFloat();
+                    float rz = in.readFloat();
+                    residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
+                }
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events, phase, stances);
+                    marchSpeed, polities, cities, armies, events, phase, stances, wars, residents);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

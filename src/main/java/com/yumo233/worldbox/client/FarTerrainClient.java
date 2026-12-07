@@ -312,8 +312,9 @@ public final class FarTerrainClient {
     /** 取当前投影的 fovY（弧度）：{@code GameRenderer.getFov} 是私有的，只能从投影矩阵反解。 */
     public static float fovY(Minecraft minecraft) {
         if (currentProjectionMode() != ProjectionMode.PERSPECTIVE) {
-            // 正交矩阵的 m11 是 1/halfHeight，反解会得到垃圾值；正交下没有视场角，回用户设置
-            return (float) Math.toRadians(minecraft.options.fov().get());
+            // 正交矩阵的 m11 是 1/halfHeight，反解会得到垃圾值；正交下没有视场角，用活 fov
+            // （旁观者飞行 77°，不是配置里的 70°）——必须和 GameRendererMixin 同一份，接缝才对得上
+            return (float) Math.toRadians(LiveFov.fovY(minecraft));
         }
         return VoxelFarPlane.fovYFromM11(currentProjection(minecraft).m11());
     }
@@ -340,12 +341,12 @@ public final class FarTerrainClient {
         return RenderSystem.getProjectionMatrix();
     }
 
-    /** 当前相机的正交视野半高（和主投影同一公式：离海平面高度 × tan(fov/2)）。 */
+    /** 当前相机的正交视野半高（和主投影同一公式：离海平面高度 × tan(fov/2)，fov 取活的）。 */
     private static float orthoHalfHeight(Minecraft minecraft) {
         return ProjectionMorph.viewHalfHeight(
                 minecraft.gameRenderer.getMainCamera().getPosition().y,
                 SandboxParams.get().seaLevel(),
-                minecraft.options.fov().get());
+                LiveFov.fovY(minecraft));
     }
 
     /**
@@ -367,7 +368,7 @@ public final class FarTerrainClient {
             if (mode == ProjectionMode.ORTHO) {
                 return ProjectionMorph.ortho(halfHeight, aspect, VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
             }
-            float fovY = (float) Math.toRadians(minecraft.options.fov().get());
+            float fovY = (float) Math.toRadians(LiveFov.fovY(minecraft));
             Matrix4f perspective = new Matrix4f().perspective(fovY, aspect,
                     VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
             return ProjectionMorph.blend(perspective, ViewState.get().orthoWeight(), halfHeight, aspect,

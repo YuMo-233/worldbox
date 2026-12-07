@@ -24,5 +24,7 @@ public enum SimEventKind {
     /** 灭国：最后一个城被打下，王国整体消失。 */
     POLITY_DESTROYED,
     /** 城市人口跨过 100 / 500 / 1000 这类里程碑。 */
-    POPULATION_MILESTONE
+    POPULATION_MILESTONE,
+    /** 一场战斗结算完毕（item 104：客户端拿它在战场上撒血迹）。 */
+    BATTLE
 }

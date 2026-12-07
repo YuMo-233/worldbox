@@ -3,8 +3,10 @@ package com.yumo233.worldbox.client.ui;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
@@ -15,12 +17,16 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.InputEvent;
+import net.neoforged.neoforge.client.event.RenderFrameEvent;
 
 import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -29,11 +35,15 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * 鼠标点选 + Tab 循环切换（M4 的交互）。
+ * 沙盘鼠标手势 + Tab 循环切城。
  *
- * <p>左键：只在「没有打开任何界面 + 沙盘维度」时生效，把每座城（名牌位置）和每支军队
- * （旗帜位置）投到屏幕上，40 像素内最近的那个胜出；没命中就取消选中。左键不拦截，
- * 游戏本身该收到还收到（沙盘里玩家是旁观模式，本来也没有左键交互）。</p>
+ * <p><b>俯瞰段</b>（{@link ViewPhase#overview}）：左键按下-拖动-松开。没越过
+ * {@link CameraDragMath#CLICK_PIXEL_THRESHOLD} 的短按 = 点选（城 / 军队，40 像素内最近者胜，
+ * 没命中就取消选中）；越过阈值 = 平移相机。右键<b>完全不参与</b>，直接放给原版
+ * （ADR 0016 §2：天上也没有能点的东西）。</p>
+ *
+ * <p><b>近景段</b>（{@link ViewPhase#near}）：整段不接管左右键，原版挖/用/选照旧。从俯瞰降到
+ * 近景的那一刻手势状态立刻作废，免得按着的手拖到地面后补一段位移。</p>
  *
  * <p>Tab：按 id 顺序循环切换城市。选中先本地生效（面板立刻变），同时发
  * {@link SimSelectPayload} 给服务端，让 HUD 状态跟着走。</p>
@@ -45,44 +55,70 @@ public final class SandboxInputHandler {
     /** 点选判定半径（屏幕像素）。 */
     public static final double PICK_RADIUS_PIXELS = 40.0;
 
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** 正在按的键（{@code null} = 没按）；只可能是左键。 */
+    private static Integer pressedButton;
+    private static double pressX;
+    private static double pressY;
+    private static double lastX;
+    private static double lastY;
+    /** 已经越过短按阈值，转成平移了。 */
+    private static boolean dragging;
+    /** 这一轮手势是调试命令打进来的，别让帧轮询拿真鼠标位置去掺和。 */
+    private static boolean simulated;
+
     private SandboxInputHandler() {}
+
+    // ------------------------------------------------------------------ 事件
 
     @SubscribeEvent
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
-        if (event.getAction() != InputConstants.PRESS) {
-            return;
-        }
-        if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            return;
-        }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+        if (event.getAction() == InputConstants.PRESS) {
+            if (!gestureAllowed(minecraft)) {
+                // 近景段 / 离开沙盘：整段交还原版，手上的手势就地作废
+                reset();
+                return;
+            }
+            // 只有左键能进手势；右键不拦，交还原版（ADR 0016 §2）
+            if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                return;
+            }
+            if (pressedButton != null) {
+                return;
+            }
+            beginGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
             return;
         }
-        // 选点模式（M6）下左键归 PlacementInput 放部落，不在这里点城
-        if (com.yumo233.worldbox.client.setup.SetupClientState.selecting()) {
+        if (event.getAction() == InputConstants.RELEASE) {
+            if (pressedButton == null || pressedButton != event.getButton()) {
+                return;
+            }
+            finishGesture(event.getButton(), minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
             return;
         }
-        // 中心渐变过渡期间输入全部吃掉（ADR 0017）：这里不查 isCanceled，得自己让路
-        if (com.yumo233.worldbox.client.render.ViewTransition.active()) {
+        reset();
+    }
+
+    /**
+     * 拖动靠每帧比鼠标位置（原版没有「鼠标移动」可订阅的客户端事件）。
+     * 一帧补一段位移，所以拖多快都不会丢。
+     */
+    @SubscribeEvent
+    public static void onRenderFramePre(RenderFrameEvent.Pre event) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (pressedButton == null) {
             return;
         }
-        SimSnapshot snapshot = SimClientState.snapshot();
-        if (snapshot == null) {
+        if (simulated) {
             return;
         }
-        double mouseX = minecraft.mouseHandler.xpos() * minecraft.getWindow().getGuiScaledWidth()
-                / (double) minecraft.getWindow().getScreenWidth();
-        double mouseY = minecraft.mouseHandler.ypos() * minecraft.getWindow().getGuiScaledHeight()
-                / (double) minecraft.getWindow().getScreenHeight();
-        ScreenProjector.Camera camera = camera(minecraft);
-        List<ScreenProjector.Candidate> candidates = pickCandidates(snapshot, camera);
-        ScreenProjector.Candidate hit = ScreenProjector.pick(candidates, mouseX, mouseY, PICK_RADIUS_PIXELS);
-        if (hit == null) {
-            select(SimSnapshot.SELECT_NONE, 0);
-        } else {
-            select(hit.kind(), hit.id());
+        if (!gestureAllowed(minecraft)) {
+            reset();
+            return;
         }
+        dragTo(minecraft.mouseHandler.xpos(), minecraft.mouseHandler.ypos());
     }
 
     @SubscribeEvent
@@ -113,6 +149,121 @@ public final class SandboxInputHandler {
             }
         }
         select(SimSnapshot.SELECT_CITY, cities.get(nextIndex).id());
+    }
+
+    // ------------------------------------------------------------------ 手势状态机
+
+    /** 手势只在「没开界面 + 沙盘 + 俯瞰段 + 不在过渡」里成立。 */
+    private static boolean gestureAllowed(Minecraft minecraft) {
+        return minecraft.screen == null && minecraft.level != null && ViewPhase.overview(minecraft)
+                && !com.yumo233.worldbox.client.render.ViewTransition.active();
+    }
+
+    private static void beginGesture(int button, double windowX, double windowY) {
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            return;
+        }
+        pressedButton = button;
+        pressX = windowX;
+        pressY = windowY;
+        lastX = windowX;
+        lastY = windowY;
+        dragging = false;
+    }
+
+    /** 鼠标挪到窗口像素 ({@code windowX}, {@code windowY})：先判阈值，越过就按帧补位移。 */
+    private static void dragTo(double windowX, double windowY) {
+        if (pressedButton == null) {
+            return;
+        }
+        if (!dragging) {
+            if (!CameraDragMath.isDrag(windowX - pressX, windowY - pressY)) {
+                return;
+            }
+            dragging = true;
+            // 越过阈值这一下把「按下点到当前点」的整段位移补上，拖拽起点才对得上手指
+            double dx = windowX - pressX;
+            double dy = windowY - pressY;
+            lastX = windowX;
+            lastY = windowY;
+            SandboxCameraController.panPixels(dx, dy);
+            return;
+        }
+        double dx = windowX - lastX;
+        double dy = windowY - lastY;
+        lastX = windowX;
+        lastY = windowY;
+        if (dx == 0.0D && dy == 0.0D) {
+            return;
+        }
+        SandboxCameraController.panPixels(dx, dy);
+    }
+
+    /** 松手：拖过就是平移（位移已经按帧补完），没拖过就是点选（按松开落点算，ADR 0016 §4）。 */
+    private static void finishGesture(int button, double releaseX, double releaseY) {
+        int pressed = pressedButton;
+        boolean wasDragging = dragging;
+        boolean wasSimulated = simulated;
+        double x = releaseX;
+        double y = releaseY;
+        reset();
+        if (pressed != button || wasSimulated) {
+            return;
+        }
+        if (wasDragging) {
+            return;
+        }
+        pickAt(Minecraft.getInstance(), x, y);
+    }
+
+    /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
+    public static void reset() {
+        pressedButton = null;
+        dragging = false;
+        simulated = false;
+    }
+
+    /** 现在有没有按着手势（调试打印用）。 */
+    public static boolean gestureActive() {
+        return pressedButton != null;
+    }
+
+    // ------------------------------------------------------------------ 点选
+
+    /**
+     * 在窗口像素 ({@code windowX}, {@code windowY}) 点一下。
+     *
+     * @return 是否点中了城或军队
+     */
+    public static boolean pickAt(Minecraft minecraft, double windowX, double windowY) {
+        if (minecraft.screen != null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            return false;
+        }
+        // 选点模式（M6）下左键归 PlacementInput 放部落，不在这里点城
+        if (com.yumo233.worldbox.client.setup.SetupClientState.selecting()) {
+            return false;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            return false;
+        }
+        double guiX = CameraDragMath.windowToGui(windowX,
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        double guiY = CameraDragMath.windowToGui(windowY,
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+        ScreenProjector.Camera camera = camera(minecraft);
+        List<ScreenProjector.Candidate> candidates = pickCandidates(snapshot, camera);
+        ScreenProjector.Candidate hit = ScreenProjector.pick(candidates, guiX, guiY, PICK_RADIUS_PIXELS);
+        if (hit == null) {
+            select(SimSnapshot.SELECT_NONE, 0);
+        } else {
+            select(hit.kind(), hit.id());
+        }
+        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+                "点选 screen=(%.1f,%.1f) hit=%s 视角段=%s",
+                windowX, windowY, hit == null ? "none" : (hit.kind() + "#" + hit.id()),
+                ViewPhase.describe(minecraft)));
+        return hit != null;
     }
 
     private static void select(int kind, int id) {
@@ -149,11 +300,16 @@ public final class SandboxInputHandler {
         return candidates;
     }
 
-    /** 当前相机 → 纯数学相机。 */
+    /**
+     * 当前相机 → 纯数学相机。
+     *
+     * <p>fov 用 {@link LiveFov}（世界投影真正在用的那个，旁观者飞行是 77° 不是配置的 70°），
+     * 否则屏幕点选会和实际画面差 1.14 倍。</p>
+     */
     public static ScreenProjector.Camera camera(Minecraft minecraft) {
         Camera camera = minecraft.gameRenderer.getMainCamera();
         Vec3 position = camera.getPosition();
-        double fovYDegrees = minecraft.options.fov().get();
+        double fovYDegrees = LiveFov.fovY(minecraft);
         // 正交段（且没被排障开关关掉）才填半高；渐变中用透视近似，300ms 内点选误差可接受
         double orthoHalfHeight = -1.0;
         if (!ProjectionMorph.isOrthoDisabled()
@@ -169,5 +325,46 @@ public final class SandboxInputHandler {
                 minecraft.getWindow().getGuiScaledWidth(),
                 minecraft.getWindow().getGuiScaledHeight(),
                 orthoHalfHeight);
+    }
+
+    // ------------------------------------------------------------------ 调试入口
+
+    /**
+     * 模拟一次「按下 → 拖动 → 松开」（给 {@code /worldbox view drag gesture} 用）。
+     *
+     * @param button    GLFW 鼠标键
+     * @param dxPixels  窗口像素位移（右为正）
+     * @param dyPixels  窗口像素位移（下为正）
+     * @return 这次手势有没有被沙盒接管（右键 / 近景段都是 {@code false}）
+     */
+    public static boolean debugGesture(int button, double dxPixels, double dyPixels) {
+        Minecraft minecraft = Minecraft.getInstance();
+        reset();
+        if (!gestureAllowed(minecraft)) {
+            LOGGER.info("[worldbox] 拖拽手势 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));
+            return false;
+        }
+        double cx = minecraft.getWindow().getScreenWidth() * 0.5D;
+        double cy = minecraft.getWindow().getScreenHeight() * 0.5D;
+        simulated = true;
+        beginGesture(button, cx, cy);
+        if (pressedButton == null) {
+            reset();
+            LOGGER.info("[worldbox] 拖拽手势 button={} 未接管（不是左键，交还原版）", button);
+            return false;
+        }
+        dragTo(cx + dxPixels, cy + dyPixels);
+        int pressed = pressedButton;
+        reset();
+        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+                "拖拽手势 button=%d 位移=(%.1f,%.1f) 已接管（松手不点选）",
+                pressed, dxPixels, dyPixels));
+        return true;
+    }
+
+    /** 模拟一次短按点选（窗口像素）。 */
+    public static boolean debugClickAt(double windowX, double windowY) {
+        reset();
+        return pickAt(Minecraft.getInstance(), windowX, windowY);
     }
 }

@@ -148,6 +148,11 @@ public class PlayabilityBatch1GameTest {
         check(sim.diplomacy().allianceOf(victim) != null, "前置条件不成立：亡国没进联盟");
 
         sim.setStance(attacker, victim, Stance.WAR);
+        // item 104：宣战后快照必须导出一对交战王国（polityA < polityB）
+        check(sim.wars().size() == 1, "wars() 应有一对交战王国，实际 " + sim.wars());
+        check(sim.wars().get(0).polityA() == Math.min(attacker, victim)
+                        && sim.wars().get(0).polityB() == Math.max(attacker, victim),
+                "wars() 排序不对：" + sim.wars());
         int armyId = sim.spawnArmy(attackerCity, ATTACKER_STRENGTH);
         var army = sim.army(armyId);
         army.x = DEFENDER_X;
@@ -158,6 +163,16 @@ public class PlayabilityBatch1GameTest {
         List<Battle> battles = sim.drainBattles();
         check(battles.size() == 1, "这一 tick 只该发生一场战斗，实际 " + battles.size());
         check(battles.get(0).cityCaptured(), "攻方没打下来");
+        // item 104：战斗结算必须发一条 BATTLE（坐标 = 战场格，双方 = 攻守，第三参 = 破城标记）
+        SimEvent battleEvent = sim.recentEvents(200).stream()
+                .filter(e -> e.kind() == SimEventKind.BATTLE).findFirst().orElse(null);
+        check(battleEvent != null, "日志里没有 BATTLE：" + sim.recentEvents(200));
+        check(battleEvent.polityId() == attacker && battleEvent.otherPolityId() == victim,
+                "BATTLE 攻守双方不对：" + battleEvent);
+        check(battleEvent.x() == DEFENDER_X && battleEvent.z() == DEFENDER_Z,
+                "BATTLE 战场坐标不对：" + battleEvent);
+        check(battleEvent.params().length == 3, "BATTLE 应有 3 个参数：" + battleEvent);
+        check("1".equals(battleEvent.params()[2]), "破城的 BATTLE 第三参应为 \"1\"：" + battleEvent);
 
         check(sim.polity(victim) == null, "亡国还在 polities 里");
         check(sim.polities().stream().noneMatch(p -> p.id == victim), "polities() 里还看得到亡国");
