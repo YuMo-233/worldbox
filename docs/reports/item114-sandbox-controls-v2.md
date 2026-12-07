@@ -56,7 +56,7 @@
 |---|---|---|
 | G114-1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 16s`，`7 actionable tasks: 4 executed, 3 up-to-date`（日志 `.tmp-sandboxv2/build2.log`） |
 | G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 15s`；`build/test-results/test/*.xml` 汇总 50 个套件 `tests=370 failures=0 errors=0 skipped=0`（比首次 rebase 后多 2 个套件 11 例，来自 master 侧 advisor 接线；`CameraDragMathTest` 16、`OverviewOrientationTest` 6 仍全过；日志 `.tmp-sandboxv2/test2.log`） |
-| G114-3 | 1024 档 GameTest | **未复跑**：rebase 后 visual 槽被扩容任务独占、空余内存一度只有 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，本轮只跑了 512 档；1024 档沿用 rebase 前 81 条用例的读数（见 §3.1），master 侧 advisor 合并后 86 条用例由 PR 的 CI `game-test` job（512+1024 双尺寸）覆盖 |
+| G114-3 | 1024 档 GameTest | **本机未复跑**（visual 槽被扩容任务独占、空余内存一度只有 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」），改由 PR 的 CI `game-test` job 覆盖：run 47738139173（HEAD 9b5b845）`game-test` 3m7s `pass`，日志 `[02:53:08] ========= 86 GAME TESTS COMPLETE IN 1.238 min`、`All 86 required tests passed :)` |
 | G114-4 | 512 档 GameTest | `sed -n '19p'` 改前 `	size = 1024` → `	size = 512`；日志 `.tmp-sandboxv2/gametest-512-r2.log` 含 `========= 86 GAME TESTS COMPLETE IN 29.23 s`、`All 86 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完还原 `	sed -n '19p'` = `	size = 1024` |
 
 环境：headless 槽 `mcgate.cmd acquire --holder sandbox-v2-headless --kind headless` →

@@ -353,10 +353,13 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: .
   实测（2026-12-07 00:19）：日志 `.tmp-g114/gametest-1024.log` 末行
   `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s`。
-  复跑未做（2026-12-07 10:46，rebase 到 5c688da 后）：本机 visual 槽被扩容任务独占
+  本机未复跑（2026-12-07 10:46，rebase 到 5c688da 后）：本机 visual 槽被扩容任务独占
   （`holder=visual-spike-nodp`）、空余内存一度只有 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，
-  这轮只跑了 512 档（G114-4 已换到 86 条用例）；1024 档沿用 rebase 前 81 条用例的读数，
-  master 侧 advisor 合并后的 86 条用例由 PR 的 CI `game-test` job（512+1024 双尺寸）覆盖。
+  这轮本机只跑 512 档（G114-4 已换到 86 条用例）。1024 档改由本分支 PR 的 CI `game-test` job 覆盖：
+  run 47738139173（PR #13，HEAD 9b5b845）`game-test` 3m7s `pass`，日志两行
+  `[02:53:08] ... ========= 86 GAME TESTS COMPLETE IN 1.238 min` 与
+  `[02:53:08] ... All 86 required tests passed :)`（同 job 的 512 档
+  `[02:51:35] ... 86 GAME TESTS COMPLETE IN 38.64 s` 也对上本机读数）。
 
 - [x] G114-4: GameTest 512
   CHECK: `run/config/worldbox-common.toml` 的 `size` 改 512 再跑 `./gradlew runGameTestServer --console=plain`，跑完还原 1024
