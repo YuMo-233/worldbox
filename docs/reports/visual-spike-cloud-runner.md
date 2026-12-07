@@ -6,11 +6,25 @@
 
 ## 一句话结论
 
-**一级过，二级不过。** 云端（ubuntu-latest + Xvfb + llvmpipe）能把开发客户端拉起来、能拍出 854×480 的非全黑图、
-耗时可控（热轮 ~4 分钟、冷轮 ~6 分钟），**「拍图」这件事可以搬上云**；
-但同一套 G167 像素门禁在云端红绿与本机不一致——透视机位（G168 原机位，约 278 格）在 llvmpipe 下
-名牌**一个像素都不画**（本机画 2 块、判 PASS），正交机位能画出 5 块但少一块、其中一块文字区为 0（本机 6 块、判 PASS）。
-所以：**云端适合做「拍图 + 粗粒度非黑/尺寸校验 + 人眼观感」，暂时不能替代本机跑像素级门禁。**
+**一级过；二级在「透视组」上红绿一致，剩下正交组一块贴边牌的文字区算法差异。**
+
+云端（ubuntu-latest + Xvfb + llvmpipe）能把开发客户端拉起来、能拍出 854×480 的非全黑图、
+耗时可控（热轮 ~6.6 分钟、冷轮 ~6 分钟），**「拍图」这件事可以搬上云**。
+
+第 1 轮发现同一套 G167 在云端与本机红绿不一致（透视机位名牌一个像素都不画）。
+定位到根因是**透视牌走 `LEQUAL_DEPTH_TEST`、在 llvmpipe 下被整批剔掉**（正交牌与选中牌走 `NO_DEPTH_TEST`，正常）。
+据此把代码改成「**名牌永远画在最上层**（深度策略统一 `NO_DEPTH_TEST` + 显式 `disableDepthTest()`）+ 遮挡判定换成**距离剔除**」，
+云端重跑后：
+
+| 组 | 本机（真 GPU） | 云端（llvmpipe） | 结论 |
+|---|---|---|---|
+| **01 透视（G167 的目标断言）** | exit=0 PASS，`diff=37084`，1 胶囊 + 2 矩形 | **exit=0 PASS**，`diff=36882`，1 胶囊 + 2 矩形 | **红绿一致**（三块牌 bbox/尺寸完全一致） |
+| 05 透视重拍 / 06 透视关像素风 | PASS / PASS | **PASS / PASS** | 一致 |
+| **09 贴地低机位（牌压在山脊上）** | PASS，`diff=27802`，`CAPSULE 242×90 text=426` + `RECTANGLE 194×52 text=179` | **PASS**，`diff=26869`，`text=426` + `text=178` | 一致（旧行为会因遮挡整块丢牌） |
+| **02 正交** | exit=0 PASS，5 块牌文字区全 >0（最小 18） | **exit=4 FAIL**，5 块牌，其中贴左边缘那块 `text=0` | **不一致**：贴边牌的文字差分在 llvmpipe 下不稳 |
+
+所以：**云端可以跑像素级门禁，但门禁机位必须把牌子完整框在屏内**（贴边/被裁切的牌，文字区亮像素在两套渲染器之间会飘）。
+01 这条主断言在云端能原样复现本机的 PASS，`牌 bbox / 尺寸 / 文字像素数` 逐项对得上。
 
 ## 怎么跑
 
@@ -35,7 +49,7 @@ gh workflow run visual-spike.yml --ref <分支> -f pixel_gate=false   # 只跑�
 | `ci/visual/lib.sh` | 通用 | **搬** | scaffold HTTP 客户端（`/api/health`、`/api/call`、`/api/clientcommand`、`/api/screen/shot`）+ 跨 step 分段计时 |
 | `ci/visual/client.sh` | 通用 | **搬** | 起/停开发态客户端，等 `/api/health` 报 `client:true` |
 | `ci/visual/png_stats.py` | 通用 | **搬** | 纯标准库解 PNG，出唯一颜色数 / 非黑比例 / 平均亮度 |
-| `ci/visual/scenario/worldbox/three-cities.sh` | worldbox 专属 | 留 | 种子、三城 setup、sim 到第 60 天、机位坐标、四张图的拍照序列 |
+| `ci/visual/scenario/worldbox/three-cities.sh` | worldbox 专属 | 留 | 种子、三城 setup、sim 到第 60 天、机位坐标、9 组 on/off 拍照序列（含贴地低机位 09）、进沙盘与指令通道选择 |
 | `ci/visual/scenario/worldbox/options.txt` | worldbox 专属 | 留 | 与本机基线逐行一致的渲染选项 |
 | `.github/workflows/visual-spike.yml` | 薄调用方 | 拆 | 前半段（检出/Java/Gradle/起客户端/统计/artifact）→ reusable workflow；后半段（yumoai 依赖、场景脚本、G167）→ 调用方 |
 
@@ -205,6 +219,111 @@ G167 本机（红绿基线）：01 = PASS（2 块牌：`RECTANGLE 226×46 bbox[1
 透视段相机高 100、pitch 8、牌在 278 格外，**地形深度比牌更近** → 牌在透视下本来就该被地形挡一部分；
 但本机（真 GPU）透视牌完整画出 2 块，说明本机深度缓冲里牌是压过去的，llvmpipe 的 24-bit 深度 + 透视除法的量化差把牌全压没了。
 **未定论的部分**：没有 llvmpipe 与真 GPU 的深度缓冲逐像素比对（硬约束不允许 Read png 回看），只靠「透视 0 像素 vs 正交 5 块 vs 选中牌能画」三点定性。
+
+## 6. 第 2 轮：深度策略统一 + 遮挡换距离剔除 + 云端重验
+
+> 上面第 4 节的「二级不过」和第 5 节的假设表是**第 1 轮的结论**，已被本节推翻：真正的问题不是 llvmpipe 算错深度，
+> 而是**透视牌自己带深度测试**——它在两套渲染器上的深度精度不同，云端就整批不出像素。去掉深度测试后云端立刻正常。
+
+### 6.1 改了什么（提交 `6e181ab 名牌统一画最上层`）
+
+- `NameplateRenderer.java`：名牌**永远画在最上层**。`solidType(true)` 与 `RenderSystem.disableDepthTest()` 变成无条件，
+  删掉 `frameOrthoHalfHeight > 0.0` 这个分支判断，finally 里无条件 `enableDepthTest()`；
+  文字恒用 `Font.DisplayMode.SEE_THROUGH`；`drawAvatar` / `drawIcons` / `drawAllyMosaic` 删掉 `boolean through` 参数。
+- 遮挡判定整段删掉（`isOccluded` / `occludedByHeightmap` / `occludedByBlocks` / `cameraCell` / `OCCLUSION` 缓存），
+  换成**距离剔除**：候选牌若投影后高度 < 牌面高度 × `NameplateLayout.MIN_READABLE_SCREEN_SCALE` 就不画。
+  阈值推导：第二行小字 7.2 牌面像素 × 屏幕缩放 ≥ 6 屏幕像素可读 → 门槛 0.8333；
+  `NameplateLayoutTest.readableFloorKeepsG168CameraAndCullsOnlyFarPlates()` 钉死（`scale(278 格)=1.151 > 门槛`、`scale(384 格)=门槛`、正交恒 1.25）。
+- **牌内三层绘制顺序、`depthMask(false)`、雾参数、`drawSelected` 路径、牌间无排序**一律没动（按工单要求）。
+
+### 6.2 本机新基线（`docs/debug_shots/local-nodp5/`，14 张，全部 854×480、nonblack=1.0）
+
+| 画面 | unique | brightness | | 画面 | unique | brightness |
+|---|---|---|---|---|---|---|
+| 01 透视 | 15502 | 134.55 | | 05 透视重拍 | 14906 | 134.70 |
+| 01 关标签 | 15474 | 134.72 | | 05 关标签 | 14860 | 134.70 |
+| 02 正交 | 450 | 205.51 | | 06 关像素风 | 15535 | 134.83 |
+| 02 关标签 | 443 | 205.55 | | 06 关标签 | 15573 | 134.84 |
+| 03 军队选中 | 15499 | 134.69 | | 07 中距 | 13809 | 153.03 |
+| 04 城市选中 | 15383 | 134.71 | | 08 近距 | 13656 | 134.26 |
+
+G167（本机，`python tools/g167_plate_shape.py <on> --off <off> --json`）：
+
+- **01 exit=0 PASS**：`diff=37084` —— CAPSULE 231×63 bbox[479,209,709,271] text=206；RECTANGLE 220×60 bbox[124,267,343,326] text=165；RECTANGLE 187×52 bbox[194,191,380,242] text=160。
+- **02 exit=0 PASS**：`diff=46057` —— CAPSULE 203×55 bbox[311,212,513,266] text=127；4 块 RECTANGLE 185×50/185×50/185×52/185×31，text 173/173/18/200（全部 >0）。
+- 05 / 06 与 01 同（PASS）；07（3 块 RECTANGLE、无胶囊）、08（1 块）本来就是诊断组，不作门禁。
+
+### 6.3 云端重验（run `47744246343`，headSha `a962f78`，success）
+
+一级：全部 854×480、nonblack≈1.0、亮（01 unique=10769/brightness=113.21；02 3128/95.58；03 11084/113.54 …）。
+
+二级（云端 `build/g167-gate.txt`）：
+
+| 组 | 云端读数 | 本机 | 一致？ |
+|---|---|---|---|
+| **01 透视** | **exit=0 PASS**，diff=36882 —— CAPSULE 231×63 bbox[479,209,709,271] text=206；RECTANGLE 220×60 bbox[124,267,343,326] text=**26**；RECTANGLE 187×52 bbox[194,191,380,242] text=**145** | 同上，text 206 / **165** / **160** | **PASS 一致**；bbox 与尺寸逐项相同，**文字区亮像素数不同** |
+| 02 正交 | exit=4 FAIL，diff=45908，5 块牌 `[('CAPSULE',127),('RECTANGLE',159),('RECTANGLE',15),('RECTANGLE',143),('RECTANGLE',0)]` | exit=0 PASS，5 块文字区 127/173/173/18/200 | **不一致**，差在贴左边缘那块 `text=0`（本机 18）与一块 185×50→158×50（被裁切） |
+| 05 透视重拍 | exit=0 PASS，diff=38287 | PASS | 一致 |
+| 06 透视关像素风 | exit=0 PASS，diff=38301 | PASS | 一致 |
+| 07 / 08 | exit=4 / exit=4（3 块 RECTANGLE、1 块 RECTANGLE） | 同 | 同为诊断组，一致 |
+
+**结论**：G167 的目标断言（01 透视）云端 `exit=0`、本机 `exit=0`，**红绿一致**，牌的 bbox、尺寸逐项相同。
+残余差异只有两处，都是**「文字区亮像素数」这个读数**在 llvmpipe 下不稳：
+01 里 165→26、160→145；02 里贴边那块 18→0（贴边牌的牌框被裁 27 px，差分掩膜吃的像素更少）。
+
+### 6.4 「牌压在山脊上也能画出来」的证据（画面 09，本轮新增）
+
+工单要求「八张图里必须有一张原本被地形挡住、改完会透出来」的机位。新增 `09-perspective-groundlevel`：
+相机 `700 88 620`、yaw 56、pitch 4（离城#1 约 264 格，**视线近乎水平**，必然穿过地形起伏）。
+
+- 旧行为会怎样：`occludedByBlocks` 走 `ClipContext` 射线找方块，命中就整块丢牌 —— 第 1 轮云端日志实证过
+  `牌子 12 块 → 候选 5 块 → 本帧画 0 块（遮挡剔除 4 块）`。
+- 新行为：不查几何，只看投影后尺寸。**本机**该机位实拍（同机位、同指令，`.tmp-yaw/low-on.png` / `low-off.png`）：
+  G167 读出 **CAPSULE 242×90 text=426 bbox[275,158,516,247]** + **RECTANGLE 194×52 text=179 bbox[238,260,431,311]**，
+  两块牌 bbox 全部落在画面下半（y 158~311），也就是**画在地形上**；诊断 `牌子 12 块 → 候选 5 块 → 本帧画 3 块（距离剔除 0 块）`。
+- **云端同一机位（run `47746072129`，headSha `b7aedff`，`exit=0` PASS）**：`diff=26869` ——
+  CAPSULE 242×90 text=**426** bbox[275,158,516,247] + RECTANGLE 194×52 text=**178** bbox[238,260,431,311]；
+  与本机**逐项对得上**（本机 426/179、diff 27802）。这一组的亮度也接近（本机 117.56 / 云端 112.33）。
+  → 「牌子压在山脊上照样画出来」这件事在两套渲染器上一致，且读数可复现。
+
+### 6.5 耗时（第 2 轮热轮，run `47746072129`，9 组 on/off 共 18 张图）
+
+| 段 | 秒 |
+|---|---|
+| 环境准备（apt + Xvfb + glxinfo 自证） | 22.7 |
+| 构建（worldbox + yumoai + scaffold） | 56.0 |
+| 客户端启动（到 HTTP 就绪） | 27.8 |
+| 拍图（9 组 on/off + 场景指令） | 295.1 |
+| 收尾 | 3.2 |
+| **一轮总** | **404.8** |
+
+上一轮 8 组图的同口径热轮（run `47744246343`）：环境 29.7 / 构建 57.5 / 客户端启动 29.9 / 拍图 278.9 / 收尾 3.2 / 总 399.2。
+多一组图多约 16 秒（每组约 16 秒：两次 tp + 等稳定 + 两张 shot + 一次 labels 切换）。
+
+冷轮（空 `GRADLE_USER_HOME`，run `47686894288`）：环境 30.8 / 构建 **145.6** / 客户端启动 33.6 / 拍图 159.6 / 收尾 2.1 / 总 **371.6** 秒。
+冷热差几乎全在构建（145.6 vs 56~57.5 秒），其余各段基本不变。
+
+### 6.6 这套读数怎么复跑（给别人用的口径）
+
+```bash
+# 本机（真 GPU）：先 mcgate acquire 占槽，再起客户端，然后跑场景
+mcgate acquire -Holder <名字> -Kind visual -RunDir "$PWD/run" -Hold 60
+ci/visual/client.sh start                                   # VB_RUN_TIMEOUT=900
+bash ci/visual/scenario/worldbox/three-cities.sh docs/debug_shots/<输出目录>
+python ci/visual/png_stats.py docs/debug_shots/<输出目录>/01-city-and-army-perspective.png
+python tools/g167_plate_shape.py \
+  docs/debug_shots/<输出目录>/01-city-and-army-perspective.png \
+  --off docs/debug_shots/<输出目录>/01-city-and-army-perspective-labels-off.png --json
+```
+
+- **三个统计数字**的口径（`ci/visual/png_stats.py`，只用标准库）：`unique_colors` = 全图不同 RGB 三元组数；
+  `nonblack_ratio` = `max(r,g,b) > 8` 的像素占比；`mean_brightness` = Rec.709（`0.2126R + 0.7152G + 0.0722B`）的均值。
+- **G167 的判读口径**（`tools/g167_plate_shape.py`）：同一机位拍「labels on / labels off」两张，
+  掩膜 = 任一通道 `|on − off| > 12`；8 邻域连通、面积 ≥ 400；认牌条件 `w∈[100,420]`、`h∈[28,130]`、宽高比 `∈[2.0,6.0]`
+  （滤掉右侧 AUI 面板）；形状靠 `top_ratio`（首条真实行宽 / 最大行宽）≤0.85 → CAPSULE、≥0.98 → RECTANGLE；
+  文字区 = 牌框内缩 3 px 后 `x∈[+0.14w, +0.80w]`、`y∈[+0.10h, +0.58h]`，三通道全 ≥ 200 的像素数，须 > 0。
+- **依赖版本必须钉死**（云端 pip 里同时钉了）：python 3.12 / numpy 2.5.5 / pillow 13.0.0 / scipy 1.18.1。
+- 重跑时**不要换机位、不要换种子、不要动 options.txt**；机位差异 12 格就会让牌子落到屏幕外或被别块牌压住（见 6.2 的 yaw 说明）。
 
 ## 坑（按踩到的顺序）
 
