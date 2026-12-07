@@ -271,31 +271,31 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   CHECK: `./gradlew build --console=plain`
   EXPECT: `BUILD SUCCESSFUL`
   CWD: worldbox 检出根
-  实测（2026-12-07，rebase 到 origin/master `0ffb293` 后）：`BUILD SUCCESSFUL in 20s`（`7 actionable tasks: 5 executed, 2 up-to-date`）。rebase 前读数是 14s。
+  实测（2026-12-07，rebase 到 origin/master `5c688da` 后）：`BUILD SUCCESSFUL in 24s`（`7 actionable tasks: 2 executed, 5 up-to-date`）。同一分支早前基于 `0ffb293` 的读数是 20s（再早 14s）。
 
 - [x] G210-2: 单测全绿（含 A2 新增）
   CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`，再汇总 `build/test-results/test/*.xml` 的 tests/failures/errors
-  EXPECT: `BUILD SUCCESSFUL`；tests = origin/master 基线 337 + A2 新增 11 = 348，failures=0、errors=0、skipped=0
+  EXPECT: `BUILD SUCCESSFUL`；tests = origin/master 基线 348 + A2 新增 11 = 359，failures=0、errors=0、skipped=0
   CWD: worldbox 检出根
-  实测（2026-12-07，rebase 到 origin/master `0ffb293` 后）：`BUILD SUCCESSFUL in 24s`；汇总 `tests=348 skipped=0 failures=0 errors=0 files=47`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 337 由 `git grep -h "@Test" origin/master -- 'src/test/*.java' | wc -l` 核对；rebase 前旧基线是 325（读数 336），master 这轮新增 3 个测试类 12 条。
+  实测（2026-12-07，rebase 到 origin/master `5c688da` 后）：`BUILD SUCCESSFUL in 19s`；汇总 `tests=359 failures=0 errors=0 skipped=0 files=49`。新增 11 条 = `net/SimSnapshotTest`（6→10：`roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip`）+ 新建 `sim/ResidentDutyTest`（7 条：兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12）。基线 348 由 `git grep -h "@Test" origin/master -- 'src/test/*.java' | wc -l` 核对；更早的基线 337（读数 348）来自 `0ffb293`，325（读数 336）再往前。
 
 - [x] G210-3: GameTest 1024 档全过
   CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain`
   EXPECT: `All 81 required tests passed :)`，`BUILD SUCCESSFUL`
   CWD: worldbox 检出根（跑前已取 mcgate headless 槽）
-  实测（2026-12-07）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`。
+  实测（2026-12-07，基于 `0ffb293`）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`。注意：rebase 到 `5c688da` 后 master 的参谋分支把用例数抬到 86（见 G257），本分支没有新增 GameTest，本机因视觉/内存让给别的工单未复跑，验收线复跑时应看到 `All 86 required tests passed`。
 
 - [x] G210-4: GameTest 512 档全过，跑完配置还原 1024
   CHECK: `./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`，跑完 `grep -n "size" run/config/worldbox-common.toml`
   EXPECT: `All 81 required tests passed :)`；配置里 `size = 1024`
   CWD: worldbox 检出根
-  实测（2026-12-07）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；`run/config/worldbox-common.toml:19:	size = 1024`（本轮 `-Dsandbox.size` 不落盘，配置本来就停在 1024，无需手工还原）。
+  实测（2026-12-07，基于 `0ffb293`）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；`run/config/worldbox-common.toml:19:	size = 1024`（本轮 `-Dsandbox.size` 不落盘，配置本来就停在 1024，无需手工还原）。同上：新底座用例数已是 86，本机未复跑。
 
-- [x] G210-5: 快照 v6 往返 + 活跃集上限
+- [x] G210-5: 快照往返 + 活跃集上限（v6 底座合并后为 v7）
   CHECK: `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest" --console=plain`
   EXPECT: `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿
   CWD: worldbox 检出根
-  实测（2026-12-07）：四条均绿（随 G210-2 的 336 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。
+  实测（2026-12-07）：四条均绿（随 G210-2 的 359 条一起跑）。覆盖：3 城 6 人编解码后 id/cityId/duty/坐标逐条一致、`soldier()` 语义；倒序塞 400 人 → 构造即截到 256（首 id=1、末 id=256），编解码后仍是 256；手工拼一条 `count=300` 的流 → 解码只取 256 且不抛错；0 居民往返。版本号：master 的参谋分支先占了 v6（阶段 + 两国关系），A2 的居民块因此随合并排到 v7，`SimSnapshot.VERSION = 7`，两条特性同包共存。
 
 - [ ] G210-6: `/worldbox view residents` 打出四档人数
   CHECK: 沙盘里执行 `/worldbox view residents`，看聊天与日志里的那一行

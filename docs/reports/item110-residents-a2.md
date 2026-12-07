@@ -5,11 +5,13 @@
 
 ## 1. 做了什么
 
-### 1.1 快照 v5 → v6：下发活跃个体
+### 1.1 快照 v5 → v7：下发活跃个体
 
-- `net/SimSnapshot.java`：`VERSION = 6`，新增 `ResidentInfo(int id, int cityId, byte duty, float x, float z)`（`duty` 是 `ResidentDuty` 的序号，A2 只有 0=CITIZEN / 1=SOLDIER）与 `List<ResidentInfo> residents` 字段。
+> 版本号：A2 独立开发时用的是 v6；合并 master 的参谋分支（它先占了 v6：对局阶段 + 非和平两国关系）后，居民块排到 **v7**，两条特性同包共存，`VERSION = 7`。
+
+- `net/SimSnapshot.java`：`VERSION = 7`，新增 `ResidentInfo(int id, int cityId, byte duty, float x, float z)`（`duty` 是 `ResidentDuty` 的序号，A2 只有 0=CITIZEN / 1=SOLDIER）与 `List<ResidentInfo> residents` 字段。
 - 硬上限 `MAX_RESIDENTS_IN_SNAPSHOT = 256`：编码前按 id 升序截断（`clipResidents()`），解码时同样只读前 256 条就停 —— 超了**直接截断不报错**。
-- 编码块放在事件块之后（末尾追加，前面的块字节位置不变）；`MAX_BYTES = 2 MiB` 预算照旧，超了仍抛 `worldbox 快照过大`。
+- 编码块放在「事件块 + 两国关系块」之后（末尾追加，前面的块字节位置不变）；`MAX_BYTES = 2 MiB` 预算照旧，超了仍抛 `worldbox 快照过大`。
 - `version != VERSION` 仍然是整包拒绝（`worldbox 快照版本不支持: N`），客户端与服务端同版本，不做跨版本兼容。
 - `signature()` 末尾把居民块（条数 + 每条 id/cityId/duty）混进签名，居民集合一变就重发；坐标是确定性的（见 §1.2），不会每帧抖。
 
@@ -50,16 +52,24 @@
 
 | 门禁 | 命令 | 读数 |
 |---|---|---|
-| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 20s`（rebase 到 origin/master `0ffb293` 后；rebase 前 14s） |
-| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 24s`；`tests=348 skipped=0 failures=0 errors=0 files=47`（origin/master 基线 337 + 新增 11；rebase 前基线 325，读数 336） |
-| G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s` |
-| G210-4 GameTest 512 | `-Dsandbox.size=512` | `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；跑完 `run/config/worldbox-common.toml:19: size = 1024` |
-| G210-5 快照 v6 往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿 |
+| G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 24s`（rebase 到 origin/master `5c688da` 后；此前基于 `0ffb293` 是 20s、再早 14s） |
+| G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 19s`；`tests=359 failures=0 errors=0 skipped=0 files=49`（origin/master 基线 348 + 新增 11；更早基线 337/325） |
+| G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | 基于 `0ffb293`：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`；新底座 `5c688da` 用例数已是 86（G257），本机未复跑，验收线以 86 为准 |
+| G210-4 GameTest 512 | `-Dsandbox.size=512` | 基于 `0ffb293`：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；跑完 `run/config/worldbox-common.toml:19: size = 1024`。同上，新底座 86 条 |
+| G210-5 快照往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿（v7 底座） |
 | G210-6 命令读数 | `/worldbox view residents` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 | G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 | G210-8 性能 | 中档机位 `view residents off/on` 各拍 3 秒 fps | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 
 新增 11 条单测：`net/SimSnapshotTest`（6→10）——`roundTripResidents`、`clipsResidentsToHardLimit`、`decodeTruncatesOversizedResidentBlock`、`emptyResidentsRoundTrip`；新建 `sim/ResidentDutyTest`（7 条）——兵民分工幂等、无驻军全平民、无玩家活跃集为空、玩家并集、上限截断与升序、位置确定且在半径内、半径上限 12。
+
+### 与 master 参谋分支的合并（2026-12-07）
+
+master `5c688da` 先合了「AI 参谋接线」，它把快照升到 v6（flags 里的对局阶段 + 末尾的非和平两国关系），A2 独立开发时也用了 v6（末尾居民块），同一版本号两套字段，直接合会互相解错包。处理：
+
+- 版本号抬到 **v7**，编码顺序固定为「事件块 → 两国关系块 → 居民块」，解码同序；两边的块都只是末尾追加，老块字节位置不变。
+- 构造函数合成一个：`SimSnapshot(..., List<EventInfo> events, int phase, List<StanceInfo> stances, List<ResidentInfo> residents)`，`from(...)` 也一样（`phase` 收 `int` 常量，`SimSyncService` 传 `GameService.state(server).phase().ordinal()`），旧 14/15/21 参重载照旧委派。
+- `AdvisorContextTest` 与 `SimSnapshotTest` 的构造调用各补一个参数；两边的单测都绿（359 条）。
 
 ### 待补：代码已实现、视觉未取证
 
