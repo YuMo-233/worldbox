@@ -239,6 +239,25 @@ shot 01-city-and-army-perspective-labels-off.png   # G167 差分的对照底图
 srv '/worldbox ui labels on'
 sleep 2
 
+echo "== 画面 01b：透视 + hud/panel 都关（A/B 诊断，不作交付） =="
+# 云端 01 里 [124,268,343,326] 那块牌「开牌/关牌」两张图都黑（牌体亮度 25，本机 67，
+# 本机文字区 165 个亮像素），关 hud 也不恢复；这一组再关掉 panel（选中/状态面板），
+# 看压在上面的是不是它。跟 01 只差这两个开关，其余机位、光照、时间完全一样。
+srv '/worldbox ui hud off'
+srv '/worldbox ui panel off'
+sleep 5
+wait_plates_stable 120
+shot 01b-city-and-army-perspective-hudpaneloff.png
+sleep 1
+srv '/worldbox ui labels off'
+sleep 2
+shot 01b-city-and-army-perspective-hudpaneloff-labels-off.png
+srv '/worldbox ui labels on'
+sleep 1
+srv '/worldbox ui hud on'
+srv '/worldbox ui panel on'
+sleep 3
+
 echo "== 画面 02：正交俯瞰 =="
 tp "${ORTHO[@]}"
 sleep 10
@@ -269,6 +288,25 @@ shot 02-city-and-army-ortho-hudoff-labels-off.png
 srv '/worldbox ui labels on'
 sleep 1
 srv '/worldbox ui hud on'
+sleep 3
+
+echo "== 画面 02c：正交 + hud/panel 都关（A/B 诊断，不作交付） =="
+# 02b 关了 hud 之后，正交里那块 185x31 的牌还是黑的（牌体 28.2，本机同牌 77.8），
+# 说明还有另一层界面压在上面。这一组只多加一个 panel 开关，用来把「hud」和
+# 「panel」分开。跟 02 只差开关，机位与光照完全一样。
+srv '/worldbox ui hud off'
+srv '/worldbox ui panel off'
+sleep 5
+wait_plates_stable 120
+shot 02c-city-and-army-ortho-hudpaneloff.png
+sleep 1
+srv '/worldbox ui labels off'
+sleep 2
+shot 02c-city-and-army-ortho-hudpaneloff-labels-off.png
+srv '/worldbox ui labels on'
+sleep 1
+srv '/worldbox ui hud on'
+srv '/worldbox ui panel on'
 sleep 3
 
 echo "== 画面 03 / 04：选中态 =="

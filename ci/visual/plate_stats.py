@@ -119,10 +119,19 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        with open(args.g167, "r", encoding="utf-8") as handle:
-            report = json.load(handle)
+        with open(args.g167, "r", encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
     except OSError as error:
         print(f"读不到 G167 报告：{error}", file=sys.stderr)
+        return 1
+
+    # g167_plate_shape.py 的 stdout 是「JSON + 紧跟一行结论」，所以不能整文件 json.load，
+    # 只解第一个 JSON 对象，后面那行人读的结论丢掉。
+    start = text.find("{")
+    try:
+        report, _ = json.JSONDecoder().raw_decode(text, start) if start >= 0 else ({}, 0)
+    except ValueError as error:
+        print(f"G167 报告不是合法 JSON：{error}", file=sys.stderr)
         return 1
 
     plates = report.get("plates") or []
