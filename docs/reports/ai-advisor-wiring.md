@@ -70,6 +70,72 @@
 
 ## 8. 截图
 
+四张图各证一件事，**每张单独能看懂**：图里同时出现 ①玩家的问句 ②参谋的答复 ③能对账的读数。
+
+### 8.1 怎么拍（可复现）
+
+机位与画面：单机创造局，沙盘 1024，`wildAiPolities=2`（默认 0，不开就没有可宣战的对象）。
+**必须全屏**：`run/options.txt` 设 `fullscreen:true` + `overrideWidth=1920 / overrideHeight=1080` +
+`guiScale=2` → GUI 空间 960×540，聊天面板 720×492（`max-height: calc(100vh - 48px)` 把面板高度
+收到 492，内部 `#ya-log` 靠 flex 让出高度，不裁内容）。窗口模式下 MC 1.21.1 **完全无视**
+`overrideWidth/overrideHeight`，实测窗口固定 854×480（GUI 427×240），面板被压成 379×192，字挤成一团。
+世界里按 <kbd>V</kbd>
+开面板，输入与点击走 aiscaffold 的合成输入（`POST /api/input/text`、`/api/input/key`、
+`/api/input/tap`，返回 `mode:"hook"` 才算 AUI 直通），截图 `GET /api/screen/shot` 读主渲染
+目标，与窗口在屏上是否被裁无关。
+
+铺设剧本（每条命令都是真实执行的）：
+
+```
+# 0. aiscaffold 的 client.createWorld 用 LevelSettings(..., allowCommands=false, ...) 建存档，
+#    本地玩家因此不是 op，/worldbox game rule 这类房主指令会被统一拒绝文案挡掉。
+#    解法：建完先 leave，把 run/saves/<存档>/level.dat 里 allowCommands 那个字节改成 1，再 enter。
+/worldbox game rule wildAiPolities 2      # 拉两个野生国，给宣战找对象（要 op；这一步同时是权限探针）
+/worldbox game start                       # → PLACING，传送到俯瞰
+/worldbox game place 512 512                # 沙盘本地坐标（1024 盘的中心；Grid.indexOf 直接吃世界坐标，负数必越界）
+/worldbox sim speed 0                      # 暂停：模型思考那几分钟里沙盘不许自己走天
+/worldbox sim tick 50                      # 声望 +50（宣战门槛 WAR_RENOWN_MIN = 50，每天 +1）
+/worldbox sim attack 1 3                   # 1 号军队先开去 3 号城，留给 order_army 改目标
+```
+
+`speed 0` 是必须的：`speed` 默认 1 时沙盘按真实时间走天，参谋想一轮要一到三分钟，
+这段时间军队会自己行军到位、城市会自己长人口，截图里的数字就对不上账了。
+`sim tick` 在暂停状态下照样能推进天数（走 `SimHost.advance`），所以攒声望不受影响。
+
+四个提问与对应的落盘文件：
+
+| # | 文件 | 玩家问什么 | 这张图证什么 |
+|---|---|---|---|
+| 1 | `01-situation.png` | 我现在什么情况 | 上下文注入接通了：回复里的城数/兵数是真数，不是编的 |
+| 2 | `02-city-policy.png` | 把我所有城改成征兵 | 工具 `set_city_policy` 真跑通、真改到服务端 |
+| 3 | `03-order-army.png` | 派 1 号军队去打 2 号城 | 工具 `order_army` 真跑通，军队目标变了 |
+| 3b | `03b-army-panel.png` | （不提问，`/worldbox ui select army:1` 后拍） | 目标城那一行 = 城 2：数据来自服务端快照，与工具日志不是同一个来源 |
+| 4 | `04-plan-card.png` | 对 2 号国宣战 | 大动作走计划确认：卡片弹出、外交状态还没变 |
+
+3b 是 3 的独立佐证。`/worldbox` 没有 `sim army` 这种列军队的命令，`sim info` 只给「军 N 支」，
+所以军队的目标城只能从选中信息面板（`worldbox/pages/hud/panel.html` 里 `#sel-row-home` /
+`#sel-row-target` / `#sel-row-march` 三行）读，那几行是客户端拿服务端快照画的。
+拍完记得 `/worldbox ui select none`。
+
+### 8.2 判据
+
+通过的判据（缺一条算没拍成）：
+
+1. 面板完整：标题「Yumo AI」、消息气泡、输入行都在画内，中文不折行溢出灰底。
+2. 图 1：答复里出现「城」「兵」「粮」这类数字；与我方城的 `sim city list` 逐城相加一致。
+3. 图 2：答复明确说改完了；同时 `sim city list` 里目标城的「策」从 `扩张` 变 `征兵`。
+4. 图 3：答复明确说派了/改了目标；同时客户端日志出现
+   `[worldbox] 工具 order_army 结束：成功（军队 #N 改去城 #M）`（这句是服务端回执原文，
+   说明动作真落在模拟核心上，不是模型自说自话）；图 3b 里「目标城」一行读出来是 `城 2`，
+   而 3 号城是出兵前的旧目标 —— 换目标这件事在服务端快照上也是真的。
+5. 图 4：金色边框的计划卡片出现，摘要 + 3~6 条步骤 + 风险行 + 「就这么干 / 算了」两个按钮齐全；
+   同时 `diplo` 里与 2 号国仍是和平（TENSION/WAR 都算失败，那说明确认被绕过了）。
+
+失败判据（出现即重拍）：面板空白或只剩「AI 正在想…」、答复里没有数字、答复与读数对不上、
+计划卡片未出现而宣战已生效（绕过确认，属真 bug，要记进报告第 9 节）。
+
+### 8.3 落盘与读数
+
 <!--SHOTS-->
 
 ## 9. 已知限制 / 下一步

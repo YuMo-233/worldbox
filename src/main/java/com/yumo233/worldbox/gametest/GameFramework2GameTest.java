@@ -338,6 +338,53 @@ public class GameFramework2GameTest {
         helper.succeed();
     }
 
+    // ------------------------------------------------------------ G257
+
+    /**
+     * G257：干净流程开局 —— {@code game start} 把玩家切成旁观者看棋盘，玩家自己落子后
+     * 阶段得自己进 RUNNING（不许靠 {@code /gamemode} 绕）。
+     *
+     * <p>回归的是「按当前 gamemode 现算参与者」那个坑：开局时所有人都被切成旁观者，现算就一个
+     * 参与者都不剩，{@code allPlaced} 恒为 false，落完子永远停在选点阶段。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "g257")
+    public static void game_start_then_place_enters_running(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxSim sim = freshGame(server);
+        ServerPlayer player = detachedPlayer(server, sandbox, "g257-player");
+        GameService.setParticipantsForTesting(server, List.of(player));
+        GameService.setRule(server, "settleMinDistance", "16");
+
+        GameService.Outcome started = GameService.start(server);
+        check(started.ok(), "game start 应成功，实际：" + started.message());
+        check(GameService.state(server).phase() == GamePhase.PLACING,
+                "开局后应进 PLACING，实际：" + GameService.state(server).phase());
+        check(GameService.state(server).participants().contains(player.getUUID().toString()),
+                "开局时应把参与者 UUID 拍进快照，实际：" + GameService.state(server).participants());
+        check(GameService.participants(server).contains(player),
+                "旁观化之后快照名单里仍应有这位玩家，实际：" + GameService.participants(server).size() + " 人");
+        check(player.gameMode.getGameModeForPlayer() == GameType.SPECTATOR,
+                "开局应把玩家切成旁观者看棋盘，实际：" + player.gameMode.getGameModeForPlayer());
+
+        // 玩家自己再改一次模式：名单不能跟着变（gamemode 是玩家能随手改的东西，不能当身份用）。
+        player.setGameMode(GameType.CREATIVE);
+        check(GameService.participants(server).contains(player),
+                "改 gamemode 不该把人从本局名单里踢掉");
+
+        int[] spot = settleableSpot(server, sim, sim.size() / 2, sim.size() / 2, null);
+        GameService.Outcome placed = GameService.placePlayer(player, spot[0], spot[1]);
+        check(placed.ok(), "落子应成功，实际：" + placed.message());
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "全员落子后应自动进 RUNNING，实际：" + GameService.state(server).phase());
+        check(player.gameMode.getGameModeForPlayer() != GameType.SPECTATOR,
+                "开跑后应把游戏模式还回来，实际：" + player.gameMode.getGameModeForPlayer());
+
+        cleanup(server, false);
+        pass("game_start_then_place_enters_running");
+        helper.succeed();
+    }
+
     // ------------------------------------------------------------ 工具
 
     private static SandboxSim freshGame(MinecraftServer server) {
