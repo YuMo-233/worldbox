@@ -458,3 +458,14 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   EXPECT: 两行 `selected` 完全一致（滚轮只动相机，没动快捷栏）
   代码证据（已有）：`onMouseScrolling` 在 `scrollStep` 之前无条件 `event.setCanceled(true)`，
   原版 `MouseHandler.onScroll` 见 canceled 即返回，不走到物品栏切换。
+
+- [ ] G258: 云端后端（Xvfb + Mesa llvmpipe）像素门禁口径
+  CHECK: `gh run view <visual-spike run id> --log` 看 `build/g167-summary.md` 的「归类」列与逐条 exit；本机跑 `python tools/g167_plate_shape.py <on> --off <off>.png --json`
+  EXPECT:
+    - 本机（真 GPU）后端：G167 全部场景照原判据原样跑，**一个条件都不放宽**
+    - 云端后端（ubuntu-latest + Xvfb + Mesa llvmpipe）：只有 01/05/06 三组透视干净帧走**像素级**（原 G167 整套判据，判据常量一个字节不改）
+    - 云端后端里 02 / 02b 正交与 09 贴地退化为**结构判据**：≥2 块牌、至少含一块 RECTANGLE、每块文字区非空、非黑帧（`nonblack_ratio > 0`）
+    - 07 / 08 不作门禁，只作距离诊断，读数进报告
+  WHY: 正交帧在 llvmpipe 下会整块没画完——同状态连拍噪声底 mean_abs_diff=11.26 / frac_gt_12=13.9%，其中 13.2% 像素纯黑且集中在左侧（右侧 134 列全黑）；09 的判型分裂（本机 1 胶囊 / 云端 2 矩形）已确认为软件渲染差异，抬机位到俯仰 8° 未消除。**这不是「G167 放宽了」，是「G167 在云端跑时，正交/贴地这两类场景退化为结构判据」**；云端只是另一套执行环境，判据降级只发生在云端后端，像素级绝对值留本机真 GPU 终验。
+  CWD: worldbox 检出根
+  实测（2026-12-07）：run 47766004888（head 3693ca4）逐条 exit = 01 透视 0 / 02 正交 4 / 02b 正交只关 hud 4 / 05 透视重拍 0 / 06 透视关像素风 0 / 07 中距 4 / 08 近距 4 / 09 贴地 4。09 抬到俯仰 8° 后仍是 3 块 RECTANGLE（195×53 文字 187、180×49 文字 156、149×40 文字 91，diff=28019），结构判据通过。详见报告 `docs/reports/visual-spike-cloud-runner.md` §6.7 与 §6.8。

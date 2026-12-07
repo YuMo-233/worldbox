@@ -387,6 +387,28 @@ panel 在正交这个机位对像素零影响，所以「关 panel」不是门�
 拍图变长是因为每个断言场景从 2 张变 4 张（clean / clean-dup / clean-labels-off / full），
 其中多出来的是连拍噪声底那两张。
 
+### 6.8 云端后端最终口径（run `47766004888` 收尾，已写进 `GATES.md` G258）
+
+| 场景 | 云端后端判据 | 说明 |
+|---|---|---|
+| 01 / 05 / 06 透视干净帧 | **像素级**（原 G167 判据全套，一个字节不改） | 全绿，这是云端像素门禁的**全部范围** |
+| 02 / 02b 正交 | **结构判据**：≥2 块牌、至少含矩形、每块文字区非空、非黑帧 | 像素级不可用：正交帧会整块没画完（13.2% 纯黑、右侧 134 列全黑） |
+| 09 贴地 | **结构判据**：≥2 块牌、含矩形、文字区非空、非黑帧 | 判型分裂（本机 1 胶囊 / 云端 2 矩形）已确认为软件渲染差异，抬机位到俯仰 8° 未能消除 |
+| 07 / 08 | 不作门禁，只作距离诊断，读数进报告 | 两边同为「只有矩形无胶囊」，红绿一致 |
+
+**关键一句**：本机（真 GPU）后端上 G167 全部场景仍按原判据原样跑，一个条件都不放宽；
+云端后端只是另一套执行环境，**判据降级只发生在云端后端，且理由跟门禁写在一起**（`GATES.md` G258）。
+不是「G167 放宽了」，是「G167 在云端跑时，正交/贴地这两类场景退化为结构判据」。
+
+run22（head `3693ca4`，09 俯仰 4°→8°）逐条 exit：
+01 透视 **0** / 02 正交 4 / 02b 正交只关 hud 4 / 05 透视重拍 **0** / 06 透视关像素风 **0** /
+07 中距 4 / 08 近距 4 / 09 贴地 4。耗时：环境 30.9 / 构建 52.7 / 客户端启动 26.3 / 拍图 331.7 / 收尾 4.2 / **总 445.8 秒**。
+
+09 抬升后的读数（结构判据通过）：3 块 RECTANGLE，195×53 bbox[237,239,431,291] 文字 187；
+180×49 [337,178,516,226] 文字 156；149×40 [274,136,422,175] 文字 91；diff=28019；
+854×480、nonblack=1.0000、brightness=119.04；同状态连拍噪声底 mean_abs_diff=0.116 / frac_gt_12=0.41%。
+**用户最终口径：09 不再调机位**——8° 这版牌省了互叠、画面更干净，本机按 8° 拍新基线。
+
 ## 坑（按踩到的顺序）
 
 1. **`upload-pack: not our ref <sha>`**：钉 mc-ai-scaffold 的 ref 时用了本机 HEAD，
@@ -457,3 +479,84 @@ panel 在正交这个机位对像素零影响，所以「关 panel」不是门�
   要坐实是深度精度问题，下一步可以（本机做、不占云槽位）把 `NameplateRenderer` 的透视路径临时改成 `NO_DEPTH_TEST`
   再拍一次对照——但那要改产品代码，超出 spike 范围，没做。
 - 没做导航/输入类验证（点击、拖拽、UI 交互），只验证了「命令下发 + 拍图」这条最短链路。
+## 7. 搬到 mc-ai-scaffold 的方案（只出方案，未动 mc-ai-scaffold 仓库）
+
+### 7.1 通用 vs 专属的边界
+
+**通用（与 worldbox 无关，靠变量/参数驱动，整块搬）**
+
+- `ci/visual/lib.sh` —— HTTP 封装（`vb_curl/vb_get/vb_post/vb_call/vb_cmd/vb_server_cmd/vb_shot/vb_wait_client`）
+  与分段计时（`vb_mark/vb_timing_summary`），输入全是环境变量（`VB_PORT`、`VB_SHOT_DIR`、`VB_TIMING_FILE`）。
+- `ci/visual/headless.sh` —— Xvfb + Mesa llvmpipe + OpenAL 假声卡 + `glxinfo` 自证，写 `$GITHUB_ENV`。
+- `ci/visual/client.sh` —— `start/stop` 起停 gradle 客户端（`VB_GRADLE_TASK`、`VB_CLIENT_ARGS` 变量化）。
+- `ci/visual/png_stats.py` / `plate_stats.py` / `frame_diff.py` —— 只看 PNG 的判据工具，不含任何 worldbox 语义。
+- workflow 里这些 step：环境自证、分段计时汇总、job summary 组装、artifact 命名与上传。
+
+**专属（worldbox 语义，搬的时候一点都不动）**
+
+- `ci/visual/scenario/worldbox/three-cities.sh`（种子、指令序列、机位、画面清单）。
+- `ci/visual/scenario/worldbox/options.txt`（本机 `run/options.txt` 原样）。
+- yumoai `publishToMavenLocal` 那一步（worldbox 的本地 Maven 依赖）。
+- 「哪个场景算门禁、哪个只是诊断」的组合表（G167 的归类列，见 G258）。
+
+### 7.2 落地形态
+
+`mc-ai-scaffold` 侧新增：
+
+```
+.github/workflows/visual-shot.yml      # reusable workflow: on.workflow_call
+.github/visual/lib.sh
+.github/visual/headless.sh
+.github/visual/client.sh
+.github/visual/png_stats.py
+.github/visual/plate_stats.py
+.github/visual/frame_diff.py
+```
+
+`visual-shot.yml` 的输入（全部可选、给默认值）：
+
+| 输入 | 用途 |
+|---|---|
+| `scenario` | 场景脚本相对路径（调用方仓库里），如 `ci/visual/scenario/worldbox/three-cities.sh` |
+| `scenario_args` | 传给场景脚本的参数（通常是输出目录） |
+| `prep_script` | 调用方仓库里的准备脚本，如 `ci/visual/prep-yumoai.sh`（发布本地 Maven、装插件、抄 options.txt） |
+| `shot_dir` | 产物目录，默认 `docs/debug_shots/cloud` |
+| `seed` / `cold` / `timeout_minutes` / `run_client_task` / `client_args` | 原样透传 |
+
+内部步骤：setup java 21 → setup gradle → setup python → 取通用脚本（`actions/checkout` 把 `mc-ai-scaffold` 拉到 `.visual-ci`，**ref 与 workflow 自身的 tag 对齐**）→ `headless.sh` → `prep_script`（有就调）→ `client.sh start` → `scenario` → 统计 + 计时 → `client.sh stop` → upload artifact。
+
+worldbox 侧变成薄壳（约 15 行）：
+
+```yaml
+name: visual
+on: workflow_dispatch
+jobs:
+  shot:
+    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1
+    with:
+      scenario: ci/visual/scenario/worldbox/three-cities.sh
+      prep_script: ci/visual/prep-yumoai.sh
+      seed: 20261206
+```
+
+### 7.3 版本钉法
+
+调用方一律写 `@<tag>`（如 `visual-v1`），不写 `@main`；tag 打在 `mc-ai-scaffold` 里，
+内部 checkout 脚本时用同一个 tag，保证「workflow 逻辑」与「脚本实现」同版本。
+要追新就改 tag 再跑一轮基线，不允许一处 tag 一处 main 的混搭。
+
+### 7.4 新项目接入三步
+
+1. 复制薄壳 workflow 到 `.github/workflows/visual.yml`，改 `uses` 的版本号、`scenario` 路径、`seed`。
+2. 写自己的场景脚本（一条命令一行，`srv`/`cli`/`shot`/`wait_plates_stable` 由通用层提供），
+   把本机 `run/options.txt` 抄一份到 `ci/visual/scenario/<项目>/options.txt`。
+3. 手动跑一次，artifact 里应有 PNG + `png-stats.txt` + `visual-timing.txt`；
+   把第一轮的 `unique / nonblack / brightness` 记成该项目的基线。
+
+### 7.5 搬之前要先修的风险
+
+- `client.sh` 默认 `VB_GRADLE_TASK=runClient` 是 MDG 项目约定（不是 worldbox 专属），保留但要在说明里写清。
+- `headless.sh` 的 apt 包列表是按 MC 客户端写死的，别当通用 Linux 环境脚本用。
+- 通用层不能假设工作区有 `run/`：现在多处硬编码 `run/`，搬之前要参数化成 `VB_RUN_DIR`。
+- artifact 名里的 `github.run_number` 是调用方 job 的属性，reusable 里要允许覆盖。
+- 判据工具的组合（谁算门禁）留在调用方：reusable 只吃「场景脚本 + 判据脚本清单」两个参数，不内置 G167。
