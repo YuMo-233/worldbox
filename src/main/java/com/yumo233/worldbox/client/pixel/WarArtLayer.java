@@ -8,14 +8,18 @@ import com.mojang.blaze3d.platform.GlStateManager.DestFactor;
 import com.mojang.blaze3d.platform.GlStateManager.SourceFactor;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
@@ -29,23 +33,25 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.SimEventKind;
 
 /**
- * 战争层在<b>艺术像素缓冲</b>里的一步（ADR 0015 / 工单 Item 104）。
+ * 战争层（ADR 0015 / 工单 Item 104）。
  *
  * <p>三样东西，全部由 {@link WarArtGeometry} 算几何、这里只管状态与上传：</p>
  *
  * <ul>
  *   <li><b>战线</b>：交战两国互相接壤的那段国界描红（俯瞰段）。</li>
  *   <li><b>血迹 / 破城火焰</b>：按快照里的 {@link SimEventKind#BATTLE} 事件在本地养一份战场痕迹
- *       （状态机在 {@link WarTraceBook}，这里只负责画），墙钟 10 秒后自行消失（两段都画，近景段只留这个）。</li>
+ *       （状态机在 {@link WarTraceBook}，这里只负责画），墙钟 10 秒后自行消失。俯瞰段画进艺术像素缓冲，
+ *       近景段画在主帧缓冲的覆盖层（见 {@link #onRenderLevelStage}），两条路径互斥。</li>
  *   <li><b>行军虚线</b>：从军队当前位置到目标城，颜色取该军王国色（俯瞰段）。</li>
  * </ul>
  *
- * <p>画在 {@link SandboxPixelRenderer#drawTerritory} 的领土缓冲里、领土层之后：深度已经从 art RT
- * 拷来，合成时又在量化之后叠上去，所以半透明红/橙不会被调色板压成色块。量化系数恒为 0，
- * 一个 uniform 都不碰（{@link #QUANTIZE}）。</p>
+ * <p>俯瞰段的战线 / 血迹 / 虚线画在 {@link SandboxPixelRenderer#drawTerritory} 的领土缓冲里、
+ * 领土层之后：深度已经从 art RT 拷来，合成时又在量化之后叠上去，所以半透明红/橙不会被调色板压成色块。
+ * 量化系数恒为 0，一个 uniform 都不碰（{@link #QUANTIZE}）。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -65,9 +71,18 @@ public final class WarArtLayer {
 
     private static MeshUploader.MeshHandle frontlineHandle;
     private static long frontlineSignature = Long.MIN_VALUE;
+    /** 俯瞰段的血迹句柄（画进艺术像素缓冲）。 */
     private static MeshUploader.MeshHandle bloodHandle;
+    /** 近景段的血迹句柄（画在主帧缓冲的覆盖层，见 onRenderLevelStage）。 */
+    private static MeshUploader.MeshHandle nearBloodHandle;
     private static MeshUploader.MeshHandle marchHandle;
     private static int lastBloodQuads;
+    private static int lastNearBloodQuads;
+    /**
+     * 本帧血迹已经画进 art RT（俯瞰段）。覆盖层据此让路：同一帧血迹只许有一个来源，
+     * 哪怕 {@code ViewState} 的 progress 在同一帧里跨过 0.5 也不会叠两遍。
+     */
+    private static boolean artBloodThisFrame;
     private static int lastMarchQuads;
     private static int lastLineCount;
     /** 首条虚线的两端（世界格，起点是军队插值位置）。门禁取证用，没有虚线时留 null。 */
@@ -97,16 +112,22 @@ public final class WarArtLayer {
         Matrix4f projection = FarTerrainClient.wideProjection(baseProjection);
         TerritoryClaim.Height height = (x, z) -> FarTerrainClient.surfaceYAt(x, z);
 
-        // 1) 血迹与火焰：两段都画
-        FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
-                WarTraceBook.TRACE_LIFETIME_NANOS, height);
-        bloodHandle = reupload(bloodHandle, blood, false);
-        lastBloodQuads = blood.quadCount();
-        if (bloodHandle != null) {
-            // 近景段 art RT 的深度来自远景网格那层壳，和真实地面差得远，开着深度测试会被整片挡掉
-            // （领土填充就是因为这个改回主帧缓冲的）。血迹只在战场附近出现，近景段直接免深度画，
-            // 保证「走过战场还看得见」；俯瞰段有正确壳面可依，照常测深度。
-            drawGeometry(bloodHandle, modelView, projection, overview);
+        // 1) 血迹与火焰：两条路径严格按阶段二选一，不共用开关，任何一帧只有一个来源。
+        //    · 俯瞰段：照旧画进艺术像素缓冲（ADR 0015 §4），成品由 sandbox_post 合成。
+        //    · 近景段：art RT 在相机附近 seamStart=0.6×视距（默认 115 格）内被 far_voxel.vsh 整格剔除，
+        //      art.a 恒 0，sandbox_post.fsh 的 art.a<0.5 discard 会连画在 TerritoryColor 里的血迹一起丢掉
+        //      （Item 104 / G169 / G172）。所以近景不往 art RT 画，改由 onRenderLevelStage 盖在主帧缓冲上。
+        if (overview) {
+            FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
+                    WarTraceBook.TRACE_LIFETIME_NANOS, height);
+            bloodHandle = reupload(bloodHandle, blood, false);
+            lastBloodQuads = blood.quadCount();
+            if (bloodHandle != null) {
+                drawGeometry(bloodHandle, modelView, projection, true);
+            }
+            artBloodThisFrame = bloodHandle != null;
+        } else {
+            releaseBlood();
         }
 
         if (!overview) {
@@ -212,6 +233,25 @@ public final class WarArtLayer {
         lastMarch = null;
     }
 
+    /** art RT 那条血迹路径（俯瞰段）的缓冲。 */
+    private static void releaseBlood() {
+        if (bloodHandle != null) {
+            UPLOADER.close(bloodHandle);
+            bloodHandle = null;
+        }
+        lastBloodQuads = 0;
+        artBloodThisFrame = false;
+    }
+
+    /** 主帧缓冲那条血迹路径（近景段）的缓冲。 */
+    private static void releaseNear() {
+        if (nearBloodHandle != null) {
+            UPLOADER.close(nearBloodHandle);
+            nearBloodHandle = null;
+        }
+        lastNearBloodQuads = 0;
+    }
+
     /** 和 {@link TerritoryArtLayer} 同款渲染状态：透明缓冲必须用分离 alpha 混合。 */
     private static void drawGeometry(MeshUploader.MeshHandle mesh, Matrix4f modelView,
                                      Matrix4f projection, boolean depthTest) {
@@ -225,7 +265,11 @@ public final class WarArtLayer {
             RenderSystem.blendFuncSeparate(SourceFactor.SRC_ALPHA, DestFactor.ONE_MINUS_SRC_ALPHA,
                     SourceFactor.ONE, DestFactor.ONE_MINUS_SRC_ALPHA);
             RenderSystem.depthMask(false);
-            if (!depthTest) {
+            // 两条路径都要显式定深度测试：art RT 里近景不测、全景测；主帧缓冲覆盖层一律测，
+            // 让城墙/房子能挡住后面的血（上一个渲染阶段可能把 GL_DEPTH_TEST 关了）
+            if (depthTest) {
+                RenderSystem.enableDepthTest();
+            } else {
                 RenderSystem.disableDepthTest();
             }
             RenderSystem.disableCull();
@@ -246,8 +290,9 @@ public final class WarArtLayer {
     /**
      * {@code /worldbox view war} 的一行读数：
      * {@code wars=交战对数 battles_live=存活痕迹数 stains=当前血点四边形数 line=行军虚线数 phase=...}，
-     * 后面跟取证用的明细：{@code bloodq=上一帧血点四边形数 marchq=上一帧虚线四边形数 captured=破城痕迹数
-     * march0=首条虚线 起点x,起点z->终点x,终点z}（没有虚线时 {@code march0=none}）。
+     * 后面跟取证用的明细：{@code bloodq=上一帧画进 art RT 的血点四边形数 nearq=上一帧画进主帧缓冲的血点
+     * 四边形数 marchq=上一帧虚线四边形数 captured=破城痕迹数 march0=首条虚线 起点x,起点z->终点x,终点z}
+     * （没有虚线时 {@code march0=none}）。bloodq 与 nearq 互斥：近景 bloodq=0、俯瞰 nearq=0。
      */
     public static String diagnosticsLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -273,9 +318,9 @@ public final class WarArtLayer {
                 first.fromX(), first.fromZ(), first.toX(), first.toZ());
         return String.format(Locale.ROOT,
                 "wars=%d battles_live=%d stains=%d line=%d phase=%s"
-                        + " bloodq=%d marchq=%d captured=%d march0=%s",
+                        + " bloodq=%d nearq=%d marchq=%d captured=%d march0=%s",
                 wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR",
-                lastBloodQuads, lastMarchQuads, captured, march0);
+                lastBloodQuads, lastNearBloodQuads, lastMarchQuads, captured, march0);
     }
 
     /** 存活痕迹数（门禁 / 测试用）。 */
@@ -283,7 +328,7 @@ public final class WarArtLayer {
         return traceBook.size();
     }
 
-    /** 最近一帧画出来的血点四边形数（门禁取证用）。 */
+    /** 最近一帧画进 art RT 的血点四边形数（俯瞰段；近景恒 0，见 {@link #lastNearBloodQuads()}）。 */
     public static int lastBloodQuads() {
         return lastBloodQuads;
     }
@@ -291,6 +336,64 @@ public final class WarArtLayer {
     /** 当前行军虚线数。 */
     public static int lastLineCount() {
         return lastLineCount;
+    }
+
+    /** 近景段主帧缓冲里的血点四边形数（门禁取证用；与 {@link #lastBloodQuads()} 互斥）。 */
+    public static int lastNearBloodQuads() {
+        return lastNearBloodQuads;
+    }
+
+    /**
+     * 近景段的血迹覆盖层（Item 104 / G169 / G172）。
+     *
+     * <p><b>为什么不在 art RT 里画：</b>近景相机周围 {@code seamStart}（0.6×视距，默认约 115 格）
+     * 内的远景格被 {@code far_voxel.vsh} 整格剔除，art RT 的 alpha 恒 0；
+     * {@code sandbox_post.fsh} 里 {@code if (art.a < 0.5) discard;} 会把整块像素丢掉 ——
+     * 画在同一张 RT 的 TerritoryColor 里的血迹会跟着一起没。所以近景改在这里，用主帧缓冲的
+     * 真实深度画同一份 {@link WarArtGeometry#blood}。</p>
+     *
+     * <p><b>两条路径互斥：</b>本方法只在 {@code !overviewPhase()} 时画，art RT 只在
+     * {@code overviewPhase()} 时画，任何一帧的血迹只有一个来源（{@code /worldbox view war} 的
+     * {@code bloodq}/{@code nearq} 可验证：近景 bloodq=0、nearq>0；俯瞰反过来）。</p>
+     *
+     * <p>挂在 {@code AFTER_LEVEL} 且 {@code EventPriority.LOWEST}：要压在远景合成和领土填充之后。
+     * 血点几何本身已经抬到「地面 + BLOOD_LIFT」，这里照常测深度，城墙/房子能挡住后面的血。</p>
+     */
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onRenderLevelStage(RenderLevelStageEvent event) {
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            releaseNear();
+            return;
+        }
+        if (overviewPhase() || artBloodThisFrame || !FarTerrainClient.hasMesh()) {
+            releaseNear();
+            return;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            releaseNear();
+            return;
+        }
+        // 像素风关掉时 render() 不跑，这里自己收事件，近景血迹照样出得来（覆盖层不依赖 art RT）
+        long now = System.nanoTime();
+        traceBook.harvest(snapshot.events(), now);
+        traceBook.prune(now);
+        FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
+                WarTraceBook.TRACE_LIFETIME_NANOS, (x, z) -> FarTerrainClient.surfaceYAt(x, z));
+        lastNearBloodQuads = blood.quadCount();
+        nearBloodHandle = reupload(nearBloodHandle, blood, false);
+        if (nearBloodHandle == null) {
+            return;
+        }
+        Camera camera = event.getCamera();
+        Vec3 cameraPos = camera.getPosition();
+        Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
+                .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+        drawGeometry(nearBloodHandle, modelView, event.getProjectionMatrix(), true);
     }
 
     @SubscribeEvent
@@ -304,11 +407,8 @@ public final class WarArtLayer {
     public static void release() {
         releaseFrontline();
         releaseMarch();
-        if (bloodHandle != null) {
-            UPLOADER.close(bloodHandle);
-            bloodHandle = null;
-        }
-        lastBloodQuads = 0;
+        releaseBlood();
+        releaseNear();
         traceBook.clear();
         claim = null;
         claimSignature = Long.MIN_VALUE;

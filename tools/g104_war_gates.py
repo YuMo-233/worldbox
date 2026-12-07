@@ -249,12 +249,14 @@ def parse_war_line(line: str | None) -> dict:
         return {"raw": line}
     rec = {"wars": int(m.group(1)), "battles_live": int(m.group(2)),
            "stains": int(m.group(3)), "line": int(m.group(4)), "phase": m.group(5), "raw": line}
-    # 取证明细（WarArtLayer 追加的字段）：上一帧血点/虚线四边形数、破城痕迹数、首条虚线两端
-    d = re.search(r"bloodq=(\d+)\s+marchq=(\d+)\s+captured=(\d+)\s+march0=(\S+)", line)
+    # 取证明细（WarArtLayer 追加的字段）：art RT / 主帧缓冲两条血迹路径的四边形数、虚线四边形数、
+    # 破城痕迹数、首条虚线两端。nearq 是 Item 104 加的，旧日志没有，所以做成可选组。
+    d = re.search(r"bloodq=(\d+)\s+(?:nearq=(\d+)\s+)?marchq=(\d+)\s+captured=(\d+)\s+march0=(\S+)", line)
     if d:
-        rec.update({"bloodq": int(d.group(1)), "marchq": int(d.group(2)),
-                    "captured": int(d.group(3))})
-        tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(4))
+        rec.update({"bloodq": int(d.group(1)),
+                    "nearq": int(d.group(2)) if d.group(2) is not None else None,
+                    "marchq": int(d.group(3)), "captured": int(d.group(4))})
+        tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(5))
         rec["march0"] = ({"from": (float(tip.group(1)), float(tip.group(2))),
                            "to": (int(tip.group(3)), int(tip.group(4)))} if tip else None)
     return rec
@@ -1022,7 +1024,12 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     war_2s, rec_2s = br.view_war()
     br.shot("g169-2s.png")
     t_2s = time.time() - t0
-    log("t=%.2fs 血迹帧（近景）：%s", t_2s, war_2s)
+    # 防 z-fight 对照帧：机位/世界都不动，紧接着再拍一张。血迹几何是静态的，
+    # 两帧在血迹色带里的像素差应该只剩渲染噪声；有差异说明覆盖层在跟地面打架。
+    war_2s_b, rec_2s_b = br.view_war()
+    br.shot("g169-2s-b.png")
+    log("t=%.2fs 血迹帧（近景）：%s；对照帧 bloodq=%s nearq=%s", t_2s, war_2s,
+        rec_2s_b.get("bloodq"), rec_2s_b.get("nearq"))
 
     wait_until(t0, 5.5)
     war_near, rec_near = br.view_war()
@@ -1047,12 +1054,14 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
         "first_battle_view": first_battle.get("raw"),
         "fire": {"war": war_fire, "t": round(t_fire, 2), "rec": rec_fire},
         "s2": {"war": war_2s, "t": round(t_2s, 2), "rec": rec_2s},
+        "s2b": {"war": war_2s_b, "rec": rec_2s_b},
         "s13": {"war": war_13s, "t": round(t_13s, 2), "rec": rec_13s},
         "near_clean": {"war": war_clean, "rec": rec_clean},
         "near": {"war": war_near, "rec": rec_near},
         "shots": {k: shot_path(v) for k, v in {
             "g169_pre": "g169-pre.png", "g170_fire": "g170-fire.png",
             "g170_fire_overview": "g170-fire-overview.png", "g169_2s": "g169-2s.png",
+            "g169_2s_b": "g169-2s-b.png",
             "g169_13s": "g169-13s.png", "g172_clean": "g172-clean.png",
             "g172_near": "g172-near.png"}.items()},
     }
@@ -1409,6 +1418,7 @@ def measure_battle(res: dict, state: dict) -> dict:
     out = {
         "fire_bands": band_full(clean, shots["g170_fire"]),
         "s2_bands": band_full(clean, shots["g169_2s"]),
+        "s2b_bands": band_full(clean, shots["g169_2s_b"]),
         "s13_bands": band_full(clean, shots["g169_13s"]),
         "near_bands": band_full(clean, shots["g172_near"]),
         "fire_vs_pre_overview": diff_report(shots["g169_pre"], shots["g170_fire_overview"]),
@@ -1429,6 +1439,13 @@ def measure_battle(res: dict, state: dict) -> dict:
     out["flame_px"] = out["fire_bands"]["flame"]["count"]
     out["flame_hot_px"] = out["fire_bands"]["flame_hot"]["count"]
     out["blood_2s_px"] = out["s2_bands"]["blood"]["count"]
+    out["blood_2s_b_px"] = out["s2b_bands"]["blood"]["count"]
+    # 防 z-fight：同机位连拍两张（g169-2s 与 g169-2s-b），世界不推进。
+    # diff_px 是全画面噪声基线，blood_diff_px 是血迹色带里两帧不一致的像素数。
+    zf = diff_report(shots["g169_2s"], shots["g169_2s_b"])
+    out["zfight"] = {"diff_px": zf["diff_px"], "blood_diff_px": zf["blood"]["count"],
+                     "blood_px_a": out["blood_2s_px"], "blood_px_b": out["blood_2s_b_px"],
+                     "flame_diff_px": zf["flame"]["count"], "thr": 12}
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
     out["near_blood_px"] = out["near_bands"]["blood"]["count"]
     out["near_frontline_diff_px"] = out["near_bands"]["frontline"]["count"]
@@ -1436,6 +1453,7 @@ def measure_battle(res: dict, state: dict) -> dict:
     vw = out["view_war"]
     out["stains"] = {k: vw[k].get("stains") for k in vw}
     out["bloodq"] = {k: vw[k].get("bloodq") for k in vw}
+    out["nearq"] = {k: vw[k].get("nearq") for k in vw}
     out["marchq"] = {k: vw[k].get("marchq") for k in vw}
     out["capturedq"] = {k: vw[k].get("captured") for k in vw}
     # G169：2s 有血、13s 消失（stains 读数与像素两头都要对得上）
@@ -1495,6 +1513,8 @@ def run_summary(readings: dict, source: str = "") -> dict:
         if geo.get("base_length_blocks") is not None:
             keep.setdefault("g171", {})["base_length_blocks"] = geo["base_length_blocks"]
             keep["g171"]["pre_march_blocks"] = geo.get("pre_march_blocks")
+        if src.get("zfight"):
+            keep.setdefault("battle", {})["zfight"] = src["zfight"]
     meta = dict(readings.get("meta") or {})
     if source:
         meta["source"] = source

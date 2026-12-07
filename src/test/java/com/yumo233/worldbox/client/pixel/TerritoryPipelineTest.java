@@ -56,6 +56,23 @@ class TerritoryPipelineTest {
         assertTrue(json.contains("\"TerritoryColor\""), "sandbox_post.json 缺 TerritoryColor 采样器");
     }
 
+    /**
+     * Item 104 / G169 / G172 的着色器前提：{@code art.a < 0.5} 的 discard 发生在叠领土之前。
+     * 近景相机周围 115 格内的远景格被接缝掩码整格剔除，art RT 的 alpha 恒 0，这一句会把画在同一张
+     * RT 的 TerritoryColor 里的血迹一起丢掉 —— 所以近景血迹必须走主帧缓冲覆盖层
+     * （{@code WarArtLayer#onRenderLevelStage}），不能再依赖这条路径。
+     */
+    @Test
+    void postShaderDiscardsEmptyArtBeforeTerritory() throws IOException {
+        String fsh = resource("assets/worldbox/shaders/core/sandbox_post.fsh");
+        int discard = fsh.indexOf("if (art.a < 0.5)");
+        int territory = fsh.indexOf("texture(TerritoryColor, vUv)");
+        assertTrue(discard > 0, "后处理里找不到 art.a<0.5 的剔除");
+        assertTrue(territory > discard,
+                "art.a<0.5 的 discard 必须早于领土层：近景 art RT 在相机周围恒空，"
+                        + "晚了就会把血迹连同领土一起丢掉");
+    }
+
     private static String resource(String path) throws IOException {
         try (InputStream in = TerritoryPipelineTest.class.getClassLoader().getResourceAsStream(path)) {
             if (in == null) {
