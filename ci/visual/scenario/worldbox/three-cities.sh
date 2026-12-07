@@ -252,6 +252,25 @@ shot 02-city-and-army-ortho-labels-off.png
 srv '/worldbox ui labels on'
 sleep 2
 
+echo "== 画面 02b：同机位关 HUD 面板再拍一组（A/B 诊断，不作交付） =="
+# 云端 02 里左下那块牌的下半截被一条半透明暗带压住：同一区域「开牌图」相对
+# 「关牌底图」被乘上稳定的 0.42~0.60 系数（两次 run 逐像素一致），文字区亮像素
+# 因此判 0 → G167 exit=4；本机同一帧没有这条暗带。
+# 怀疑是 HUD 面板（右上是 AUI 面板、左下是事件日志）在不同渲染器下画法不同。
+# 这组图**只做诊断、不作交付**：门禁不能靠「拍之前先关 HUD」过关。
+srv '/worldbox ui hud off'
+sleep 5
+wait_plates_stable 120
+shot 02-city-and-army-ortho-hudoff.png
+sleep 1
+srv '/worldbox ui labels off'
+sleep 2
+shot 02-city-and-army-ortho-hudoff-labels-off.png
+srv '/worldbox ui labels on'
+sleep 1
+srv '/worldbox ui hud on'
+sleep 3
+
 echo "== 画面 03 / 04：选中态 =="
 tp "${PERSP[@]}"
 sleep 10

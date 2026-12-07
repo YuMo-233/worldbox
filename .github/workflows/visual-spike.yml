@@ -251,17 +251,20 @@ jobs:
           #                          CAPSULE   247x43 bbox[514,206,760,248] text=287  diff=26544
           #   02 正交：exit=0，6 块牌 CAPSULE 202x55 + 5×RECTANGLE 185x50            diff=56492
           run_gate() {
-            local name="$1" on="$2" off="$3" code
+            local name="$1" on="$2" off="$3" code out
             if [ ! -f "$on" ] || [ ! -f "$off" ]; then
               echo "== $name 缺对照组：$on / $off ==" >>build/g167-gate.txt
               echo "| $name | — | 缺图 | 跳过 |" >>build/g167-summary.md
               return
             fi
+            # 只跑一次：输出同时进汇总文本和逐图的 JSON（plate_stats.py 拿 JSON 里的 bbox 用）。
+            out=$(python3 tools/g167_plate_shape.py "$on" --off "$off" --json 2>&1)
+            code=$?
+            printf '%s\n' "$out" >"build/g167-$(basename "$on" .png).json"
             {
               echo "== $name =="
-              python3 tools/g167_plate_shape.py "$on" --off "$off" --json 2>&1
+              printf '%s\n' "$out"
             } >>build/g167-gate.txt
-            code=$?
             echo "-> $name exit=$code" >>build/g167-gate.txt
             local plates
             case "$code" in
@@ -276,6 +279,10 @@ jobs:
                             "$VB_SHOT_DIR/01-city-and-army-perspective-labels-off.png"
           run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho.png" \
                             "$VB_SHOT_DIR/02-city-and-army-ortho-labels-off.png"
+          # 02b 是 A/B 诊断：同一机位关掉 HUD 面板再拍一组。它只用来判断「02 的 exit=4
+          # 是不是 HUD 面板把牌压暗造成的」，**不作交付**——门禁不能靠拍之前关 HUD 过关。
+          run_gate 02b-正交关HUD "$VB_SHOT_DIR/02-city-and-army-ortho-hudoff.png" \
+                            "$VB_SHOT_DIR/02-city-and-army-ortho-hudoff-labels-off.png"
           run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm.png" \
                             "$VB_SHOT_DIR/05-perspective-rewarm-labels-off.png"
           # 06 是 A/B 诊断（关掉像素风合成），不是交付画面：它 PASS 说明「牌本来画得出来，
@@ -293,6 +300,30 @@ jobs:
           run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel.png" \
                             "$VB_SHOT_DIR/09-perspective-groundlevel-labels-off.png"
           cat build/g167-gate.txt
+          # 牌面像素统计（只出数字）：同一块牌在 HUD 开 / 关两组里的亮度、RGB、亮像素数。
+          # 用来区分「整块被上层半透明的东西压暗」（比值处处一致）和「牌本身画成半透明」
+          # （牌体比值低、背景比值高）。不改 png_stats.py 的输出格式，本步独立写文件。
+          : >build/plate-stats.txt
+          for suffix in '' '-hudoff'; do
+            on="$VB_SHOT_DIR/02-city-and-army-ortho${suffix}.png"
+            off="$VB_SHOT_DIR/02-city-and-army-ortho${suffix}-labels-off.png"
+            json="build/g167-02-city-and-army-ortho${suffix}.json"
+            if [ -f "$on" ] && [ -f "$off" ] && [ -f "$json" ]; then
+              {
+                echo "== 牌面像素 02${suffix:-（HUD 开）} =="
+                python3 ci/visual/plate_stats.py --on "$on" --off "$off" --g167 "$json"
+              } >>build/plate-stats.txt 2>&1
+            else
+              echo "== 牌面像素 02${suffix:-（HUD 开）}：缺图或缺 G167 报告，跳过 ==" >>build/plate-stats.txt
+            fi
+          done
+          cat build/plate-stats.txt
+          {
+            echo '### 牌面像素统计（诊断，只出数字）'
+            echo '```'
+            cat build/plate-stats.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
           {
             echo '### 二级判据 G167（本机基线：两组都 exit=0）'
             echo '| 图 | 云端退出码 | 结论 |'
@@ -325,6 +356,9 @@ jobs:
             build/png-stats.txt
             build/png-stats.json
             build/g167-gate.txt
+            build/g167-summary.md
+            build/g167-*.json
+            build/plate-stats.txt
             run/logs/
           if-no-files-found: warn
           retention-days: 14
