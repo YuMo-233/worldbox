@@ -612,3 +612,33 @@ mc-ai-scaffold PR：<https://github.com/YuMo-233/mc-ai-scaffold/pull/10>（分�
 - 后续可选（本轮不做，归 mcadb 线）：脚手架 GateGuard 在「检测不到槽目录」时直接放行并打警告，
   云端就不必再设 `JAVA_TOOL_OPTIONS`。在那之前，**任何升级脚手架版本的动作都要同步检查
   gateGuard 在云端的处置**——spike 一直用的 `3f0784a` 早于 GateGuard，所以从没踩过。
+
+### 6.10 端到端薄壳验证与本机 01/06 补拍（2026-12-07 16:39–16:58）
+
+薄壳（临时分支 `temp/visual-thin-shell` → reusable `mc-ai-scaffold@visual-shot-v1`）：
+- run 47775507444 = success：客户端 42.1s 起来，28 张图全 854×480 非黑，01/05/06 全 PASS；
+  分段 15.6 / 153.1 / 42.1 / 360.0 / 3.2 / 总 574.2 秒（新缓存 key 第一轮，构建慢）。
+- run 47778777565：场景脚本被旧版覆盖回「不吃 VB_SHOT_DIR」，图落到默认目录，九组门禁全报缺图——
+  已修（`OUT="${1:-${VB_SHOT_DIR:-...}}"`），教训：薄壳分支同步场景脚本时别把路径适配覆盖掉。
+- run 47782289870 = success：01/05/06 全 PASS，02/02b/09 已知差异、07/08 诊断，与 G258 一致；
+  `resample.tsv` 里 02 正交 `attempt=2`（第一帧黑带被重拍救回），机制在云端真实生效。
+  分段 51.3 / 27.3 / 18.4 / 341.3 / 2.1 / 总 440.3 秒。
+
+本机补拍（`local-nodp8`，只跑 `VB_SCENES="01 06"`）：
+- 06 关像素风：clean unique=6589 亮度 113.65 非黑 1.0000，G167 **exit=0**，四块牌
+  CAPSULE 230×62 [479,209,709,271] t=206、RECT 219×55 [124,268,343,323] t=228、
+  RECT 201×53 [50,131,251,184] t=190、RECT 186×51 [194,191,380,242] t=160，diff=58127；
+  labels-off 同样是干净帧（6234 / 119.30）。
+- 01：clean 是好帧（6919 / 114.06 / 非黑 1.0000），但 labels-off 对照帧黑带 13.21%、
+  bbox [0,0,685,450] → G167 exit=4（两块 AMBIGUOUS + 黑带造成的假 CAPSULE text=0），这一对作废待补。
+  06 的 dup 帧也是 13.21% 黑带。
+- **本机重拍机制失效的根因**：Git Bash 下 `HERE` 是 `/c/...` 形式，Windows python 打不开
+  `png_stats.py`，`frame_nonblack` 恒返回 0 → 每张都「重拍 3 次仍失败」。修法：有 `cygpath`
+  就把脚本与图片路径转 Windows 路径（提交 786a770）。另：本机跑场景要 `VB_RUN_LOG` 指到
+  `build/visual-client-local.log`，否则名牌稳定等待空等 180 秒。
+
+### 6.11 分支形态
+
+PR #9 在 master `c34e3b6`（GATES.md 移出 git 的 PR #17）之上 squash 成一笔 + 两笔后续修复，
+`git diff origin/master` 不含 GATES.md；`.gitignore` 两边条目都保留。原始 33 笔开发历史在本地
+`bak-visual-spike-pre-rebase`。`visual-spike.yml` 只留 `workflow_dispatch`。
