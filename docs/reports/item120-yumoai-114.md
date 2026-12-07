@@ -68,4 +68,5 @@ $ ./gradlew build → build/libs/worldbox-1.0.0.jar（1088398 字节）
 - 按任务要求没起客户端，1.1.4 的观感与点击链路没验。
 - 本机第一次连跑 `build test` 时 `SandboxSimTest > perf()` 红了一次（`平均 tick() 3.79 ms… < 2ms`），单跑该用例与再跑全量都绿，是计时抖动不是回归，G278 里写了怎么复现。
 - `PlanText` 仍会留下逗号、`(` `)` 这类残余（`set_city_policy cityIds=[1,4,7] policy=muster` 洗完剩 `4,7`），不在本次断言的禁用字符集里；要连这个一起治只能改 yumoai。
-- CI：PR #29，run 47877912895（head 15f50dc）`success`，`build` 57s / `game-test` 3m25s。
+- CI：PR #29，run 47877912895（head 15f50dc）`success`，`build` 57s / `game-test` 3m25s；
+  文档提交（head 818cad3）后的 run 47879525795 也 `success`（`build` 56s / `game-test` 4m9s）。
