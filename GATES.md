@@ -458,3 +458,46 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   EXPECT: 两行 `selected` 完全一致（滚轮只动相机，没动快捷栏）
   代码证据（已有）：`onMouseScrolling` 在 `scrollStep` 之前无条件 `event.setCanceled(true)`，
   原版 `MouseHandler.onScroll` 见 canceled 即返回，不走到物品栏切换。
+
+## 依赖 yumoai 1.1.2（G182 ~ G187，2026-12-07，分支 YuMo-233/bump-yumoai-1.1.2）
+
+只升级依赖坐标与 CI 检出 ref：`.github/workflows/build.yml` 的 `YUMOAI_REF` 从 `f997189c…`
+（AI 参谋底层三件套，PR #9）换成 `36bc176…`（AUI 跟随界面缩放，PR #8 合入后的 merge commit），
+两者的 `gradle.properties` 都是 `mod_version=1.1.2`，所以 `build.gradle:198` 的坐标不用动。
+本次不升版本号、不改 worldbox 代码，视觉验收留给后续任务。
+
+- [x] G182: 依赖坐标是 1.1.2，源码里没有旧坐标
+  CHECK: `grep -n "yumoai:1" build.gradle`；`grep -rn "yumoai:1.0.2" build.gradle src .github`（README.md、GATES.md 里 G5 的历史 EXPECT 文本是历史记载，允许留着）
+  EXPECT: `build.gradle` 依赖行是 `com.yumo233:yumoai:1.1.2`；上面那条 grep 命中 0
+  CWD: worldbox 检出根
+  实测（2026-12-07）：`198:    implementation "com.yumo233:yumoai:1.1.2"`；`grep -rn "yumoai:1.0.2" build.gradle src .github` 命中 0（rc=1）。
+
+- [x] G183: CI 的 yumoai 检出 ref 与制品路径对得上 1.1.2
+  CHECK: `grep -n "YUMOAI_REF\|yumoai/1.1.2" .github/workflows/build.yml`；`git diff origin/master -- .github/workflows/build.yml`
+  EXPECT: `YUMOAI_REF` 是 `36bc176ba10e2b912be2cd84acdc5150015dadf3`；两个 job 的制品检查路径都是 `~/.m2/repository/com/yumo233/yumoai/1.1.2/`；env 块上方的注释说明了这个 ref 是「AUI 跟随界面缩放合入后的 merge commit」且和坐标 1.1.2 对齐
+  CWD: worldbox 检出根
+  实测（2026-12-07）：`34:  YUMOAI_REF: 36bc176ba10e2b912be2cd84acdc5150015dadf3`；`88:` 与 `135:` 两行都是 `run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.2/`；env 块注释改成「当前钉的是 yumoai main 上『AUI 跟随界面缩放』合入后的 merge commit / 36bc176…（yumoai PR #8，gradle.properties mod_version=1.1.2），和上面坐标 1.1.2 对齐」。`git diff origin/master -- .github/workflows/build.yml` 只有这三处 hunk（`YUMOAI_REF` + 注释两行）。
+
+- [x] G184: PR 上 CI 绿
+  CHECK: `gh pr checks <PR 号> --repo YuMo-233/worldbox`；`gh run view <run 号> --json conclusion,jobs -q '.conclusion, (.jobs[]|.name+" "+.conclusion)'`
+  EXPECT: `build` 与 `game-test` 两个 job 都 `success`，总结论 `success`
+  CWD: worldbox 检出根
+  实测（2026-12-07）：PR #14，run 47751232930（head 222c305）`conclusion=success`，`build success` + `game-test success`。日志里两个 job 都执行了 `ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.2/` 且失败即红；yumoai 源码检出后 `BUILD SUCCESSFUL`（build 22s / game-test 20s）；512 与 1024 两个尺寸都 `All 86 required tests passed :)`（04:46:36 / 04:49:00）。
+
+- [x] G185: 本地编译（尽力而为，本机内存不够就靠 CI）
+  CHECK: `D:\app\mc-ai-scaffold\bin\mcgate.cmd status`；`./gradlew compileJava --console=plain`
+  EXPECT: mcgate 报 free ≥ 3GB 时跑 `compileJava`，含 `BUILD SUCCESSFUL`；不足 3GB 时**不要跑**，在报告里如实写内存读数并注明靠 CI 覆盖
+  CWD: worldbox 检出根
+  实测（2026-12-07）：mcgate `ram total=15.7GB free=4.2GB`（≥3GB，允许跑）；`./gradlew compileJava --console=plain --no-build-cache --rerun-tasks` → `BUILD SUCCESSFUL in 9s`，`2 actionable tasks: 2 executed`（`:compileJava` 真跑，不是缓存命中），只有一条 deprecation 提示。另跑 `./gradlew cleanTest test --no-build-cache` → `BUILD SUCCESSFUL in 21s`，53 个 XML 合计 `tests=394 skipped=0 failures=0 errors=0`。本地 mavenLocal 工件时间戳 2026-12-07 01:08（= f997189 时代的 1.1.2），PR #8 未动编译类路径，等价性说明见报告。
+
+- [x] G186: 差异报告在
+  CHECK: `ls -l docs/reports/item117-yumoai-bump.md`
+  EXPECT: 报告在 `docs/reports/`，标题/工单号/分支 PR 链接齐，且写清 yumoai 1.0.2..1.1.2 里哪些 API/资源改动影响了 worldbox（按 git log 筛，不抄全部），是否动过 worldbox 代码及原因
+  CWD: worldbox 检出根
+  实测（2026-12-07）：报告在 `docs/reports/item117-yumoai-bump.md`（6.7KB）。含「yumoai 1.0.2..1.1.2 影响 worldbox 的改动清单」（工具三件套 API、`YumoAi` 门面新增接口、`ChatCallbacks` default 方法、引擎路径/节点切换/配置键、资源改动）与「本次 36bc176 相对 f997189 的 17 个 commit 差异」，明确写「worldbox 一行代码没改」及原因（PR #8 未动编译类路径）。
+
+- [x] G187: 改动范围干净
+  CHECK: `git diff --stat origin/master...HEAD`；`git diff origin/master...HEAD --name-only -- src/main/resources/worldbox/pages/hud src/main/java/com/yumo233/worldbox/sim src/main/java/com/yumo233/worldbox/game src/main/java/com/yumo233/worldbox/client`
+  EXPECT: diff 只含 `build.gradle`（若本次没动就是没有）、`.github/workflows/build.yml`、`GATES.md`、`docs/reports/`；若编译不过逼出了最小代码改动，每处单独列明并写原因；上面第二条命令输出为空（HUD 页面与 sim/game/client 一行没动）
+  CWD: worldbox 检出根
+  实测（2026-12-07，HEAD=c6faa15）：`3 files changed, 159 insertions(+), 2 deletions(-)`，文件是 `.github/workflows/build.yml`、`GATES.md`、`docs/reports/item117-yumoai-bump.md`；第二条命令输出为空。`build.gradle` 没在 diff 里（master 上坐标已是 1.1.2，本次没动）。本行补写会让 GATES.md 再多 1 行，文件清单不变。
