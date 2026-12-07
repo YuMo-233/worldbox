@@ -2,6 +2,8 @@
 
 > 工单：Item 114（`specs/worldbox-sandbox-controls-v2.md`）。ADR 0016 修订 0013 §1/§5。
 > 分支 `YuMo/sandbox-controls-v2`，起点 `45e51ef`（origin/master，含 `bd104fa`）。
+> 2026-12-07 10:05 rebase 到 `origin/master` `0ffb293`：GATES.md 冲突取 master 版（136 行），
+> 只在末尾追加本单门禁段（旧 G165–G178 历史段不带回）；rebase 后 HEAD `0e2a4a9`。
 > 本文每条门禁都附原始日志行或截图文件名；截图在 `docs/debug_shots/controls2/`。
 
 ## 0. 一句话结论
@@ -46,6 +48,20 @@
 | G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件 `tests=341 failures=0 errors=0 skipped=0`（含 `CameraDragMathTest` 16 例）。修完 §5 第 3 条后重跑：`BUILD SUCCESSFUL in 14s`，45 个套件 `tests=347 failures=0 errors=0 skipped=0`（多了 `OverviewOrientationTest` 6 例） |
 | G114-3 | `./gradlew runGameTestServer --console=plain`（1024） | `.tmp-g114/gametest-1024.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s` |
 | G114-4 | `size` 改 512 后同上 | 改前 `sed -n '19p'` → `	size = 512`；`.tmp-g114/gametest-512.log` 末行 `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完还原 `	size = 1024` |
+
+### 3.1.1 rebase 后复跑（2026-12-07 10:05 ~ 10:07，HEAD `0e2a4a9`）
+
+| 门禁 | 命令 | 读数 |
+|---|---|---|
+| G114-1 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 17s`，`7 actionable tasks: 5 executed, 2 up-to-date`（日志 `.tmp-sandboxv2/build.log`） |
+| G114-2 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 18s`；`build/test-results/test/*.xml` 汇总 48 个套件 `tests=359 failures=0 errors=0 skipped=0`（比 rebase 前多 12 例，来自 master 侧新套件；`CameraDragMathTest` 16、`OverviewOrientationTest` 6 仍全过） |
+| G114-3 | 1024 档 GameTest | **未复跑**：rebase 后 visual 槽被扩容任务独占、可用内存 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」；沿用 rebase 前读数 `All 81 required tests passed :)`（见 §3.1） |
+| G114-4 | 512 档 GameTest | `sed -n '19p'` 改前 `	size = 1024` → `	size = 512`；日志 `.tmp-sandboxv2/gametest-512.log` 含 `========= 81 GAME TESTS COMPLETE IN 55.47 s`、`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 23s`；跑完还原 `	sed -n '19p'` = `	size = 1024` |
+
+环境：headless 槽 `mcgate.cmd acquire --holder sandbox-v2-headless --kind headless` → `ACQUIRED slot=headless-1`，512 档跑完
+`mcgate.cmd release --holder sandbox-v2-headless --kind headless` → `RELEASED slot=headless-1`。
+近景段两条真窗口门禁（§5 第 1 条与新增的「滚轮不切物品栏」）本轮没拍：协调方 2026-12-07 10:27 指示本机
+visual 槽归视觉槽扩容任务独占（`holder=visual-spike-nodp`），本线停止抢槽、不做假读数，等对方喊槽空了再补。
 
 ### 3.2 滚轮方向（G114-5）
 
@@ -161,14 +177,17 @@ command="gamemode creative Dev"` 再降近景段，否则会把「旁观者不�
 
 ## 5. 未覆盖 / 存疑（如实记）
 
-1. **「近景段左键整段不接管」没有客户端实证（待补：需窗口）。** 客户端在 05:40:45 的最后一条滚轮日志后
-   消失（`run/logs/latest.log` 停在 `[worldbox] 滚轮 dir=-1 相机高度=126.16 离海平面=60.16`，
-   无 `crash-report`，进程不在表里；当时全机可用内存掉到 0.8 GB、`visual` 槽被 `aui-scale-ya`
-   pid 22548 占着 —— 判为别人抢槽 / 内存压力杀掉）。这条目前只有代码证据：
-   `SandboxInputHandler.gestureAllowed = screen==null && level!=null && ViewPhase.overview`，
+1. **「近景段左键整段不接管」没有客户端实证（待补：本机视觉槽被扩容任务独占）。** 05:40 那次客户端在
+   最后一条滚轮日志后消失（`run/logs/latest.log` 停在 `[worldbox] 滚轮 dir=-1 相机高度=126.16
+   离海平面=60.16`，无 `crash-report`，进程不在表里；当时全机可用内存掉到 0.8 GB、`visual` 槽被别人
+   占着 —— 判为抢槽 / 内存压力杀掉）。rebase 后仍拍不了：协调方 2026-12-07 10:27 下令本机 visual 槽
+   归视觉槽扩容任务独占（`holder=visual-spike-nodp`，pid 25476），本线不许起客户端、不许排队。这条目前
+   只有代码证据：`SandboxInputHandler.gestureAllowed = screen==null && level!=null
+   && ViewPhase.overview(minecraft) && !ViewTransition.active()`（过渡拦截是 rebase 时并进来的），
    近景段 PRESS/RELEASE/帧轮询三处都从这里放行，且 `onRenderFramePre` 里 `!gestureAllowed`
-   直接 `reset()`。要补实测就等 `visual` 槽空出来（判据：`view drag gesture left 200 0`
-    → `被接管=false 视角段=NEAR`）。
+   直接 `reset()`；`debugGesture` 撞上它时打 `拖拽手势 button=0 未接管（NEAR）` 并返回 `false`。
+   要补实测就等对方喊槽空（判据：`view drag gesture left 200 0` → `被接管=false 视角段=NEAR`）。
+   「近景段滚轮不切物品栏」同批待补（判据：近景滚 12 格前后 `view info` 的 `点选 selected=` 相等）。
 2. **`m11反解` 那格日志的读数不可当世界比例用**（见 §3.4）。`worldPerPixelFromM11` 本身没
    错（离线探针：纯正交时与 `worldPerPixel` 逐位相等 1.5931250），错在取值时机 ——
    `RenderSystem.getProjectionMatrix()` 在客户端指令执行时返回的是后一趟 GUI 绘制的矩阵。
@@ -205,3 +224,8 @@ D:/app/mc-ai-scaffold/bin/mcadb.cmd stop  --project <工区> --port 25599
 `mcadb.cmd stop`；之后 `mcadb devices` 里同一 serial `Dev` / 端口 25599 已被别的工区
 （world `uiscale`）复用，**别照抄 `stop --port 25599` 去收工**，先 `mcadb devices` 看
 `WORLD` 这一列是不是自己的再停。
+
+补拍两条近景段门禁时注意：视觉槽是全机唯一，先 `mcgate.cmd acquire --holder <名字> --kind visual
+--hold 30 --run-dir <工区>\run` 拿槽（visual 槽**必须**给 `--run-dir`，否则 mcgate 拒绝），拿到后
+`mcadb.cmd launch --project <工区> --port 25640 --hold 30 --timeout 900 --no-gate --gate-holder <名字>`
+（已经自己持槽时加 `--no-gate --gate-holder`，别让它再抢一次）。

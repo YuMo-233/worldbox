@@ -331,6 +331,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   EXPECT: `BUILD SUCCESSFUL`
   CWD: .
   实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 11s`，`7 actionable tasks: 3 executed, 4 up-to-date`。
+  复跑（2026-12-07 10:05，rebase 到 `origin/master` 0ffb293 后）：`BUILD SUCCESSFUL in 17s`，
+  `7 actionable tasks: 5 executed, 2 up-to-date`。
 
 - [x] G114-2: 单测全量重跑
   CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`（不用 `cleanTest test`）
@@ -340,6 +342,9 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   `tests=341 failures=0 errors=0 skipped=0`（含新增 `CameraDragMathTest` 16 例，日志逐条 `PASSED`）。
   复跑（2026-12-07 06:13，修完 §5 第 3 条朝向存档后）：`BUILD SUCCESSFUL in 14s`；45 个套件
   `tests=347 failures=0 errors=0 skipped=0`（新增 `OverviewOrientationTest` 6 例全 `PASSED`）。
+  复跑（2026-12-07 10:06，rebase 后）：`BUILD SUCCESSFUL in 18s`，`6 actionable tasks: 6 executed`；
+  48 个套件 `tests=359 failures=0 errors=0 skipped=0`（比 rebase 前多 12 例，来自 master 侧新套件；
+  `CameraDragMathTest` 16 例、`OverviewOrientationTest` 6 例仍在）。
 
 - [x] G114-3: GameTest 1024
   CHECK: `./gradlew runGameTestServer --console=plain`
@@ -347,6 +352,9 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: .
   实测（2026-12-07 00:19）：日志 `.tmp-g114/gametest-1024.log` 末行
   `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s`。
+  复跑未做（2026-12-07 10:29，rebase 后）：协调方叫停 —— 本机 visual 槽被扩容任务独占
+  （`holder=visual-spike-nodp`），可用内存 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线；
+  1024 档沿用 rebase 前读数，rebase 后已跑的是 512 档（G114-4）。
 
 - [x] G114-4: GameTest 512
   CHECK: `run/config/worldbox-common.toml` 的 `size` 改 512 再跑 `./gradlew runGameTestServer --console=plain`，跑完还原 1024
@@ -354,6 +362,10 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: .
   实测（2026-12-07 00:21）：改前 `sed -n '19p'` 为 `	size = 512`；日志 `.tmp-g114/gametest-512.log` 末行
   `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完改回，`sed -n '19p'` 为 `	size = 1024`。
+  复跑（2026-12-07 10:07，rebase 后）：`sed -n '19p'` 改前 `	size = 1024` → 改 `	size = 512`；
+  日志 `.tmp-sandboxv2/gametest-512.log` 有 `========= 81 GAME TESTS COMPLETE IN 55.47 s` 与
+  `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 23s`；跑完还原，`sed -n '19p'` 为
+  `	size = 1024`。
 
 - [x] G114-5: 滚轮方向（上滚 = 降低、下滚 = 抬高）
   CHECK: 近景段 `mcadb call mc.runCommand command="execute as Dev run worldbox view info"` 取基线，用
@@ -411,18 +423,22 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   →219.46→231.74→245.00→259.32`（严格单调），`视角段` 从 `NEAR` → `NEAR(渐变中)` → `OVERVIEW`，
   每行 `fov=77.00` 不变。
 
-### 待补：需窗口（只差真窗口，本轮不自己想办法绕）
+### 待补：需窗口（本机视觉槽被扩容任务独占，未拍实测）
 
-协调方 2026-12-07 06:00 明确：这两条目前只有代码级证据，等 visual 槽空出来（战争截图后台队列拍完）再叫
-起客户端，本轮不再起。判据照抄，别改口径。
+协调方 2026-12-07 10:27 下令：本机 visual 槽这段时间归视觉槽扩容的工人独占（`holder=visual-spike-nodp`），
+本线停止抢槽、停止排队，两条真窗口门禁**不做假读数**，等对方喊槽空了再补拍。判据照抄，别改口径。
+下面两条只有代码级证据，全部在 rebase 到 `origin/master` 后的代码上核过。
 
 - [ ] 近景段左键不接管（原工单 §3：回到地面变成 3D 后由 mc 原版逻辑接管左右键）
   CHECK: 相机先在近景段（`view info` 显示 `视角段=NEAR`），再
   `mcadb call mc.runCommand command="execute as Dev run worldbox view drag gesture left 200 0"`
   EXPECT: 日志 `被接管=false 视角段=NEAR`；前后截图画面一致（没有平移）
   代码证据（已有）：`SandboxInputHandler.gestureAllowed = screen==null && level!=null
-  && ViewPhase.overview(minecraft)`，PRESS / RELEASE / 帧轮询三处都从这里放行；`onRenderFramePre` 里
+  && ViewPhase.overview(minecraft) && !ViewTransition.active()`（rebase 时把 master 的过渡拦截并进来），
+  PRESS / RELEASE / 帧轮询三处都从这里放行；`onRenderFramePre` 里
   `!gestureAllowed` 直接 `reset()`，所以近景段按着的手也不会在落地瞬间补一段位移。
+  冷启动自检：`debugGesture` 在 `gestureAllowed` 为假时打 `拖拽手势 button=0 未接管（NEAR）` 并返回
+  `false`，命令行那行就是 `被接管=false 视角段=NEAR`。
 
 - [ ] 近景段滚轮不切物品栏（原工单 §4：近景段里滚轮不切物品栏，但仍升降相机）
   CHECK: 近景段滚 12 格前后各取一次 `view info`，读 `点选 selected=%s:%d`
