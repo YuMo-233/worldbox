@@ -142,6 +142,13 @@ public final class NameplateRenderer {
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
+    /** 诊断用：本帧相机的俯仰角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
+    private static double lastPitchDegrees;
+    private static double lastCameraX;
+    private static double lastCameraY;
+    private static double lastCameraZ;
+    private static double lastGuiScale = 1.0;
+    private static float lastOrthoWeight;
     private static long lastFailureNanos;
     private static long lastAnnounceNanos;
 
@@ -198,8 +205,13 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
-                mode, lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
+                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}px，"
+                        + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
+                mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
+                Math.round(lastPitchDegrees), String.format("%.2f", lastOrthoWeight),
+                Math.round(lastGuiScale),
+                Math.round(Math.min(PLATE_H, ARMY_PLATE_H) * NameplateLayout.MIN_READABLE_SCREEN_SCALE),
+                lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
                 lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
     }
 
@@ -237,6 +249,12 @@ public final class NameplateRenderer {
         Vector3f look = camera.getLookVector();
         double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
         mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        lastPitchDegrees = pitchDegrees;
+        lastCameraX = cameraPos.x;
+        lastCameraY = cameraPos.y;
+        lastCameraZ = cameraPos.z;
+        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
+        lastOrthoWeight = ViewState.get().orthoWeight();
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
@@ -290,22 +308,25 @@ public final class NameplateRenderer {
             // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投影到屏幕上还读不读得清」，
             // 不再拿地形遮挡当依据——牌本来就画在最上层（见下方深度策略）。
             // 判据是牌面高度（牌面像素）投到屏幕后还剩多少：小于可读下限就不画。
+            // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
+            // 门槛是物理屏幕像素（牌面像素 × 缩放比），所以换算时乘 GUI 缩放（run12 就是漏了这个，整屏的牌全被剔）。
             // 选中的那块不剔：它是玩家点出来的，再远也得看得见自己在选谁。
             boolean unreadable = box != null && !plate.selected()
-                    && box.height() < plateHeight(plate) * NameplateLayout.MIN_READABLE_SCREEN_SCALE;
+                    && box.height() * lastGuiScale < plateHeight(plate) * NameplateLayout.MIN_READABLE_SCREEN_SCALE;
             if (unreadable) {
                 tooSmall++;
             }
             boolean onScreen = !unreadable && (box != null
                     ? NameplateLayout.boxTouchesScreen(box, screenWidth, screenHeight)
                     : onScreen(projectionCamera, plate));
-            if (detail.length() < 240) {
+            if (detail.length() < 420) {
                 detail.append(' ').append(plate.kind() == KIND_CITY ? "城" : "军").append(plate.id())
                         .append(",世界 ").append(Math.round(plate.x())).append('/')
                         .append(Math.round(plate.y())).append('/').append(Math.round(plate.z()))
                         .append(",距 ").append(Math.round(distance))
                         .append(",屏幕 ").append(box == null ? "背后"
-                                : Math.round(box.centerX()) + "/" + Math.round(box.centerY()));
+                                : Math.round(box.centerX()) + "/" + Math.round(box.centerY())
+                                        + ",高" + Math.round(box.height() * lastGuiScale));
             }
             candidates.add(new NameplateLayout.Candidate(plate.kind(), plate.id(), distance, rank,
                     plate.selected(), onScreen));

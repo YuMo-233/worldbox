@@ -236,7 +236,7 @@ jobs:
         # 只有 workflow_dispatch 一种触发，inputs 一定存在。注意别写 `!= false` 之外的变体：
         # 一旦将来挂了 push 触发，push 事件没有 inputs 上下文，`null != false` 会被 GitHub
         # 当成 false 而静默跳过整步（spike 期踩过）。
-        if: always() && inputs.pixel_gate != false
+        if: always() && (github.event_name == 'push' || inputs.pixel_gate != false)
         run: |
           # 这一步只出数字、不判红绿：Actions 默认带 -e + pipefail，门禁退出码非 0 会把整步
           # 打断（上一轮就是这样红的），所以显式 set +e 把码抓下来再说。
