@@ -183,7 +183,7 @@ G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志
 
 盘上现在只有这 6 张（2026-12-07 07:37 那轮）；`_s-army/_s-city/_s-none.png`（G243 金圈证据）、
 `05-far-sprites.png`（G244 远景证据）、`_p1*`（机位标定过程图）在本轮清理时被一并删掉了，
-**要复现 G243/G244 的逐张对比必须重跑 `bash tools/g240_shots.sh`**（脚本第 166–180 行会重新出这几张）。
+**要复现 G243/G244 的逐张对比必须重跑 `bash tools/g240_shots.sh`**（脚本的 `_s` 段与 `05` 段会重新出这几张）。
 
 `02-ortho.png` 与 `_o-*` / `_q-*` / `01-perspective.png` 来自 2026-12-07 07:37 那一轮：客户端由
 `mcadb launch` 起在 worktree 的 `run/` 下，进存档后 `/execute as @a run worldbox enter` 进沙盘维度
@@ -210,6 +210,12 @@ G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志
   **（待新基线：2026-12-07 起名牌要改成不吃深度、遮挡改距离剔除，本条随时可能变，别引用成结论）**
 - 贴脸（牌面缩到 24×10 设备像素以下）时 `NameplateTextLayout.layout` 返回 null，不画字，
   避免字比牌还大糊成一团。
+- **已知边界：牌宽 ≥160 设备像素才保证 2 设备像素/字体像素。** `NameplateTextLayout.java:170-171`
+  的两行 `Math.min` 按 `row2YSnap - nameYSnap` 与 `bottom - row2YSnap` 卡竖向密度，
+  牌一矮（透视远处）第二行就被压到 1 设备像素/字体像素，ASCII 墨迹只剩 7~11 设备像素。
+  这是版面数学的边界，不是为过门禁设的门槛；`tools/g240_shots.sh` 的拍前断言要求每块牌
+  ≥160 设备像素，只是为了让 G241 的 12..24 字高判据在这批证据图上成立 ——
+  牌更小的机位得另立判据（按牌宽推出期望字高），不能拿 12..24 硬套。
 - CI 的 GameTest 里 `cityPlateRefreshStepStaysWithinBudget`（`CityPlateGameTest.java:312`，G46-4 服务端
   地坪增量刷新的性能预算）偶发红：冷 JVM 第一次处理读到 26 ms，超过 10 ms 预算，rerun 即绿。
   该用例走服务端 `CityPlateRefresher`，与本单的客户端渲染改动无关，属既有 flaky。
