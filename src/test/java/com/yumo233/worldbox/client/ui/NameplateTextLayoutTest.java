@@ -177,7 +177,8 @@ class NameplateTextLayoutTest {
 
     @Test
     void readableLineMatchesLayoutNullExactly() {
-        double[][] sizes = {{11.6, 5.0}, {12.0, 5.0}, {12.0, 4.6}, {16.0, 6.0}, {30.0, 20.0}};
+        double[][] sizes = {{11.6, 5.0}, {12.0, 5.0}, {12.0, 4.6}, {30.0, 20.0},
+                {79.0, 43.0}, {80.0, 43.0}, {160.0, 43.0}};
         for (int guiScale = 1; guiScale <= 4; guiScale++) {
             for (double[] size : sizes) {
                 Entry entry = city(0.0, 0.0, size[0], size[1], 0);

@@ -51,9 +51,15 @@ public final class NameplateTextLayout {
     public static final int MAX_TEXT_SCALE = 8;
     /** 原版点阵字一行占 9 个字体像素（8 像素字 + 1 像素基线间）。 */
     public static final int GLYPH_LINE_PX = 9;
-    /** 版面还摆得下的最小牌面宽（设备像素）。 */
-    public static final int MIN_PLATE_W_DEVICE_PIXELS = 24;
-    /** 版面还摆得下的最小牌面高（设备像素）。 */
+    /**
+     * 还能读出字的最小牌面宽（设备像素）。
+     *
+     * <p>160 = 城牌 148 牌面像素 × 1.081：少于 160 时 1 个字体像素摊不到 2 个设备像素，
+     * 字就糊了（2026-12-08 监工按实拍定：600 格起肉眼已不可读）。按 u=320/d 折算，
+     * 城牌 ≈296 格、军牌 ≈324 格；这是版面边界，不是为过验收设的门槛。</p>
+     */
+    public static final int MIN_PLATE_W_DEVICE_PIXELS = 160;
+    /** 版面还摆得下的最小牌面高（设备像素）；牌宽达标时恒不生效，留作防御。 */
     public static final int MIN_PLATE_H_DEVICE_PIXELS = 10;
 
     private NameplateTextLayout() {
@@ -141,7 +147,8 @@ public final class NameplateTextLayout {
      *
      * <p>输入是 GUI 像素（屏幕框），内部先乘 GUI 缩放换成设备像素再比 {@link #MIN_PLATE_W_DEVICE_PIXELS}×
      * {@link #MIN_PLATE_H_DEVICE_PIXELS}。渲染器的距离剔除与 {@link #layout} 都走这一个判据——
-     * 不许在别处再写屏幕缩放常量（2026-12-07 主人拍板，替掉 #9 的 {@code MIN_READABLE_SCREEN_SCALE}）。</p>
+     * 不许在别处再写屏幕缩放常量（2026-12-07 主人拍板，替掉 #9 的 {@code MIN_READABLE_SCREEN_SCALE}；
+     * 2026-12-08 把宽度线由 24 提到 160，见常量注释）。</p>
      */
     public static boolean isReadable(double widthGui, double heightGui, int guiScale) {
         int scale = Math.max(1, guiScale);

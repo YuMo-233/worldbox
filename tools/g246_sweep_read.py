@@ -7,13 +7,14 @@
 
     同一瞄准点，把相机往后拉到 50/120/300/600/900/1280 格，每档拍名牌开/关两张
     （tools/g246_sweep_shots.sh），差集出牌矩形（tools/g240_plate_boxes.py），
-    再在牌面上的「城名带」里量墨迹 —— 字高 < 8 设备像素或墨迹少到数不出笔画，
+    再在牌面上的「城名带」里量墨迹 —— 牌宽 < 160、字高 < 16 或笔画众数 > 2，
     这一档就是「读不出内容」，剔除线不得比它更远。
 
 判据（与 G240 同一套量法，参数见文件底部）：
   * 字高 = 城名带内墨迹的竖向跨度（`analyse()['ink_height']`），单位设备像素；
   * 笔画众数 = 横向/纵向墨水游程的众数（`stroke_mode`），能数出 >=1 说明笔画还在；
-  * 可读 = 墨迹 >= MIN_INK 且 字高 >= MIN_GLYPH。
+  * 可读 = 墨迹 >= MIN_INK 且 字高 >= MIN_GLYPH 且 牌宽 >= MIN_PLATE_WIDTH 且 笔画众数 <= MAX_STROKE_MODE
+    （2026-12-08 监工拍板：牌宽 < 160 设备像素时 1 个字体像素摊不到 2 个设备像素，字必糊）。
 
 用法：
     python tools/g246_sweep_read.py --dir docs/debug_shots/nameplate-hd/sweep
@@ -38,7 +39,9 @@ except Exception:
 HERE = Path(__file__).resolve().parent
 
 MIN_INK = 20          # 城名带里至少这么多亮像素，否则等于没字
-MIN_GLYPH = 8         # 字高下限（监工给的门槛，设备像素）
+MIN_GLYPH = 16        # 字高下限（监工 2026-12-08 拍板，设备像素；提示行基准也是 16）
+MIN_PLATE_WIDTH = 160  # 牌宽下限（设备像素）：少于它 1 个字体像素摊不到 2 个设备像素
+MAX_STROKE_MODE = 2   # 笔画众数上限：>2 说明笔画已经糊成一片
 DEFAULT_THR = 200     # 纯白字在深色牌底上；取 200 兼顾小尺寸抗锯齿后的边缘
 # 牌面常数（NameplateTextLayout）：城牌 148x40、军牌 162x44；城名带 = x 26.., y 3, 行盒 9
 PLATE_W = {"city": 148.0, "army": 162.0}
@@ -65,14 +68,23 @@ def plate_kind(w, h):
     return min(PLATE_W, key=lambda k: abs(h / PLATE_H[k] - w / PLATE_W[k]))
 
 
-def name_band(box, kind):
-    """城名带：牌面像素 (20..w-4, 2..13) 换算成设备像素。带内只有城名（图标在更右/更下）。"""
+def name_band(box, kind, gui_scale=2):
+    """城名带：按版面真实字号算行高，别让取样窗把字裁短。
+
+    城名起点是牌面像素 (26, 3)，字号 = textDevicePixels(u, guiScale, 1.5)
+    （NameplateTextLayout 同一套算法：max(guiScale, round(1.5*u))，封顶 16），
+    一行占 9 个字体像素。早先写死 11 牌面像素高，u 稍大时窗比字还矮，
+    量出来的「字高」其实是窗高（2026-12-08 50/120 格两档就这样假红）。
+    """
     x, y, w, h = box
     u = w / PLATE_W[kind]
+    font = min(16, max(max(1, gui_scale), int(round(1.5 * u))))
     x0 = x + 20.0 * u
     y0 = y + 2.0 * u
     bw = max(1, int(round(w - 24.0 * u)))
-    bh = max(1, int(round(11.0 * u)))
+    bh = max(1, int(round(9.0 * font)))
+    # 别越过牌底（小牌时行高会顶出去）
+    bh = min(bh, max(1, int(round(y + h - y0))))
     return (int(round(x0)), int(round(y0)), bw, bh), u
 
 
@@ -88,7 +100,8 @@ def measure(shot, box, kind, thr):
     r = density.analyse(mask)
     r["band"] = [x0, y0, x1 - x0, y1 - y0]
     r["u"] = u
-    r["readable"] = bool(r["ink"] >= MIN_INK and r["ink_height"] >= MIN_GLYPH)
+    r["readable"] = bool(r["ink"] >= MIN_INK and r["ink_height"] >= MIN_GLYPH
+                         and box[2] >= MIN_PLATE_WIDTH and r["stroke_mode"] <= MAX_STROKE_MODE)
     return r
 
 
@@ -191,7 +204,16 @@ def main(argv):
             continue
         last_drawn = row["dist"]
         p = max(row["plates"], key=lambda q: q["width_px"])  # 同档可能两块，取大的那块当主读数
-        verdict = "可读" if p["readable"] else "读不出"
+        why = []
+        if p["width_px"] < MIN_PLATE_WIDTH:
+            why.append("牌宽%d<160" % p["width_px"])
+        if p["glyph_h"] < MIN_GLYPH:
+            why.append("字高%d<16" % p["glyph_h"])
+        if p["stroke_mode"] > MAX_STROKE_MODE:
+            why.append("笔画%d>2" % p["stroke_mode"])
+        if p["ink"] < MIN_INK:
+            why.append("墨迹%d<20" % p["ink"])
+        verdict = "可读" if p["readable"] else "读不出（" + "，".join(why) + "）"
         print("| %d | %s | %d×%d | %.3f | %d | %d | %d | %s |"
               % (row["dist"], mode, p["width_px"], p["height_px"], 320.0 / row["dist"],
                  p["glyph_h"], p["stroke_mode"], p["ink"], verdict))
@@ -218,6 +240,7 @@ def main(argv):
 
     if args.json:
         payload = {"thr": args.thr, "min_glyph": MIN_GLYPH, "min_ink": MIN_INK,
+                   "min_plate_width": MIN_PLATE_WIDTH, "max_stroke_mode": MAX_STROKE_MODE,
                    "modes_file": modes_path, "rows": rows,
                    "last_readable": last_readable, "last_drawn": last_drawn,
                    "invalid_modes": invalid}

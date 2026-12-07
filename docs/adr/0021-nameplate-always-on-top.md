@@ -23,21 +23,39 @@
 
 > **2026-12-07 口径合并**：`MIN_READABLE_SCREEN_SCALE` 已删除。名牌文字改到 GUI 层画之后
 > （`docs/adr/` 名牌高清线），字号层自己就有一条「牌面太小不排版」的判据，
-> 距离剔除直接复用 `NameplateTextLayout.isReadable(w, h, guiScale)`（低于 24×10 设备像素不画），
-> 两处不会再走偏。等价门槛从 384 格放宽到 1280 格（牌面高 40 牌面像素 → 10 设备像素即 scale 0.25）；
+> 距离剔除直接复用 `NameplateTextLayout.isReadable(w, h, guiScale)`，两处不会再走偏。
+> 当时把门槛写成「低于 24×10 设备像素不画」，等价门槛从 384 格放宽到 1280 格；
+> 24×10 只是「字比牌还糊」的下限，没有正面回答「1 个字体像素摊几个设备像素」。
 > 上文第 2 条的推导只描述当时的实现，别再引为现行门槛。
+
+> **2026-12-08 门槛从「字比牌大」改成「1 个字体像素至少 2 个设备像素」**（主人拍板）：
+> 判据只剩一条宽度线 `NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS = 160`
+> （`MIN_PLATE_H_DEVICE_PIXELS = 10` 保留为防御性下限，牌宽达标时永不触发）。
+> 160 = 城牌 148 牌面像素 × 1.081，即牌面在屏幕上再窄一点，
+> 1 个字体像素就摊不到 2 个设备像素（汉字笔画塌成 1 设备像素、ASCII 笔画出现半像素，
+> 正是主人说的「糊成一坨」）。这是**版面边界，不是为过验收设的门槛**。
+> 折算到距离（透视段 `u = 320/d`，正交段恒 1.25×148 = 185）：
+> **城牌 ≈296 格、军牌 ≈324 格**之外不画牌；实测 600 格起牌宽 139、笔画已经不可辨
+> （`docs/reports/nameplate-hd.md` 的 G246 距离扫描表：50/120/300 可读、600/900/1280 读不出）。
+> 等价断言在 `NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()`
+> （278 格 > 门槛，那 2 块牌必须还在；正交段恒不触发）与
+> `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
+> 比 2026-12-07 的 24×10 更宽松（1280 格时宽度线先触底），但方向是同一个：宁可早剔一块看不清的牌。
 
 ## 取舍与理由
 
 - 不再为「被山挡住」这种物理正确性付渲染后端的税：云端与本机行为一致，判据可复现。
-- 阈值不是拍的，是从可读性推的：G168 的 278 格透视机位 scale = 320/278 = 1.151，高于门槛，
-  **那 2 块牌必须还在**；384 格正好落在门槛上，400 格才剔。
+- 阈值不是拍的，是从可读性推的：G168 的 278 格透视机位 scale = 320/278 = 1.151，牌宽 ≈170 设备像素，
+  高于 160 的宽度线，**那 2 块牌必须还在**；296 格正好落在门槛上，再远才剔（2026-12-08 现行口径，
+  旧的 384/400 格推导随 24×10 一起作废）。
 - 旧基线全部作废，本机与云端按新行为重拍；只改 G167 一条门禁，其余门禁语义不动。
 
 ## 验证
 
-- 单测 `NameplateLayoutTest.readableFloorKeepsG168CameraAndCullsOnlyFarPlates()`：
-  278 格保留、384 格等于门槛、400 格剔除、正交 500 格不剔。
+- 单测 `NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()`：
+  278 格保留（牌宽 ≈170 > 160）、296 格正好落在门槛上、320 格剔除、正交 500 格不剔；
+  `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()` 逐尺寸逐缩放对齐
+  `isReadable` 与 `layout() == null`（旧的 384/400 格断言随 `MIN_READABLE_SCREEN_SCALE` 一起删除）。
 - 云端 run 47782289870：01 / 05 / 06 透视组 G167 全 PASS。
 - 本机新基线：`docs/debug_shots/local-nodp9/`（01）、`docs/debug_shots/local-nodp8/`（06）、
   `docs/debug_shots/local-nodp7/`（02 / 05 / 09），四块牌 bbox 与云端一致。

@@ -155,27 +155,27 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 
 ## 门禁读数
 
-完整命令与读数在 `GATES.md` 的 G240–G245（2026-12-07 起 `GATES.md` 已移出 git、只在本机维护，
+完整命令与读数在 `GATES.md` 的 G240–G246（2026-12-07 起 `GATES.md` 已移出 git、只在本机维护，
 见 `79a2301 GATES.md 移出 git`；本工作区的 `GATES.md` 是被忽略的本地文件）。截图在
 `docs/debug_shots/nameplate-hd/`（该目录不入库）。摘要：
 
 | 门禁 | 结论 | 关键读数 |
 |---|---|---|
-| G240 文字像素密度 | 通过 | 基准 = 同一张 `02-ortho.png` 里「视角被强制」横幅的汉字，由 `tools/g240_banner.py` 自动切出 `151,68,88,24`（字高 16 / 众数 1，与牌矩形零相交），再由 `--json` 的 `cjk_region` 喂给 `tools/g240_text_density.py --ref-region`，坐标无一处手填；军牌城名 高17/众数1、城牌城名A 高16/众数1、城牌城名B 高16/众数1、军牌目标 高16/众数1 全与基准同签名；军牌人口 even=1.00（1 字体像素 = 2 设备像素）；判据自检 2.000×/3.000× PASS、1.875×/1.500× FAIL |
-| G241 四段不截断 | 通过 | 四块牌 14 段全 PASS，字高 14~20，全在牌内、两两不相交 |
+| G240 文字像素密度 | 通过 | 基准 = 同一张 `02-ortho.png` 里「视角被强制」横幅的汉字，由 `tools/g240_banner.py` 自动切出 `151,68,88,24`（字高 16 / 众数 1，与牌矩形零相交），再由 `--json` 的 `cjk_region` 喂给 `tools/g240_text_density.py --ref-region`，坐标无一处手填；五段全 PASS：军牌城名 高17/众数1、城牌城名A 高16/众数1、城牌城名B 高14/众数2、军牌目标 高16/众数1 全与基准同签名；军牌人口 even=0.97、城牌城名B even=1.00（1 字体像素 = 2 设备像素的直接证据）；判据自检 2.000×/3.000× PASS、1.875×/1.500× FAIL |
+| G241 四段不截断 | 通过 | 军牌四段全 PASS（牌 `200,273,203,51`）：城名 墨迹179/框 `231,278..288,295`/字高17、人口 49/`201,304..219,322`/18、兵力 108/`222,306..244,320`/14、目标 268/`278,306..340,322`/16；总判定通过（完整、不越界、两两不相交） |
 | G242 图标高清 | 通过 | 新 16 张 72×72、颜色 14~62、alpha 档 7~20、半透明 0.0062~0.0573；旧 16 张（`--from-git 4fc3c4f^`）颜色 2~4、alpha 档恒 2、半透明恒 0，`--expect-fail` 16/16 不达标 |
-| G243 行为回归 | 通过 | 正交军牌判 CAPSULE（`top_ratio=0.733`）、城牌判 RECTANGLE；金圈牌2 79 金 vs 无选中 12 金；日志 269 帧、避让移动 227 块 |
-| G244 精灵层没动 | 通过 | 远景截图同色横向游程众数 4（占 0.723，4 的整数倍占 0.936）；`textures/sprites` 相对 master 零改动 |
-| G245 牌没被悄悄干掉 | 工具自检通过，真机读数待重拍 | `tools/g245_plate_survival.py` 在合成日志上六种情形全判对（近处剔除 0 + 照画 / 近处被剔 → FAIL / 远处剔 3 画 2 → PASS / 远处不剔 → FAIL / 同机位 3→2 → FAIL / 无诊断行 → exit 2）；真机三档（近处 / 远处 / 同机位对拍）要等拿到槽位随 G240–G244 一起跑 |
-| G246 剔除线与可读性对齐 | 工具与表格式就绪，真机读数待重拍 | `tools/g246_sweep_shots.sh` 一次拍 50/120/300/600/900/1280 六档、每档名牌开/关两张（同机位同朝向，`TARGET=(540,86,730)`、`UDIR=(0.114604,0.194836,-0.974183)`），`tools/g246_sweep_read.py` 出「距离 / 牌宽×高 / u=320/d / 字高 / 笔画众数 / 墨迹 / 判定」表；判定线 = 字高 ≥8 设备像素且墨迹 ≥20 才算读得出；合成图自检：400×108 假牌 → 字高 12「可读」、40×11 假牌 → 字高 2「读不出」、缺图行写「缺图」 |
+| G243 行为回归 | 通过 | `_o`/`_s` 同轮：军牌 (200,273) 203×51 判 CAPSULE、城牌A (456,160) 185×52 与城牌B (231,77) 185×50 判 RECTANGLE；`_s-army` 对 `_s-none` 牌1 金像素 799 vs 4（增量 795）、`_s-city` 牌2 1227 vs 72（增量 1155），三张 md5 互不相同；62 帧避让移动 97 块、丢弃 0 块；投影分布 PERSPECTIVE 49 / ORTHO 13 |
+| G244 精灵层没动 | 通过 | `05-far-sprites.png` 同色横向游程 64253 条，众数 4（占 0.725，4 的整数倍占 0.931）；`textures/sprites` 相对 master 零改动 |
+| G245 牌没被悄悄干掉 | 近处两档真机通过；远处一档待新门槛重拍 | 透视 `560/122/560` 10 帧最大距离剔除 0、本帧画最少 3 块 → PASS exit 0；正交 `520/192/730` 10 帧同样 PASS。`--far` 需 160 门槛代码真机跑一轮（现有日志都是改造前 24×10 那版，剔除恒 0）；工具新增 `--camera` 筛选，同一份日志混机位时不过滤会把「远档牌出画」误判成近处误伤 |
+| G246 剔除线与可读性对齐 | 通过（判据已按三条收紧） | 六档 12 张、投影全 PERSPECTIVE：50 217×63 字高18 众数2 墨迹774 可读；120 195×54 18/2/717 可读；300 232×88 18/1/928 可读；600 139×48 18/1/210 读不出（牌宽139<160）；900 112×47 18/18/1710 读不出（牌宽112<160，笔画18>2）；1280 112×46 18/1/214 读不出（牌宽112<160）。最后还能读出字的距离 = 300 格；按 160 宽度线城牌≈296/军牌≈324 格，实测 600 格起肉眼已不可辨 |
 
-G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不到像素证据：所有日志里遮挡剔除恒 0，镜头里没有遮挡物，
-当时只留了代码路径证据 —— `NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
+G243 的「被挡不画」已经随 #9 删除（`isOccluded` 删除、遮挡 `continue` 不再存在），
+本批机位距离剔除也恒 0（近处没有该剔的牌），这一条没有像素证据 —— 现在只剩
+「距离剔除不误伤近处牌」由 G245 管。文字层不受影响：`NameplateOverlay` 只消费 `draw()` 里 `chosen` 的结果。
 
 > **2026-12-07 rebase 后已落地**：`PR #9`（`2feb5a0`）把名牌改成「一律画最上层、不吃深度，遮挡判定换成距离剔除」，
 > 本分支已 rebase 到该 master 并删掉世界层文字/图标的重复实现。上面那段「遮挡 `continue`」的代码路径
-> **已不存在**（`isOccluded` 随 #9 删除、不恢复），G243 的遮挡读数随之作废，其余判据（胶囊形状 / 矩形形状 /
-> 金圈随选中走 / 避让移动）重新拍图后照跑。文字层不受影响：`NameplateOverlay` 只消费 `draw()` 里 `chosen` 的结果。
+> **已不存在**（`isOccluded` 随 #9 删除、不恢复）。
 
 ## #9 原常量与合并后口径（2026-12-07）
 
@@ -187,21 +187,30 @@ G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不�
 合并口径（主人拍板）：
 
 - 距离剔除的**行为**保留：牌仍按距离剔，选中的那块永远不剔，永远画最上层；
-- 门槛**只认一条线**：`NameplateTextLayout.isReadable(widthGui, heightGui, guiScale)`——
-  牌面投到屏幕上小于 24×10 设备像素（`MIN_PLATE_W_DEVICE_PIXELS` / `MIN_PLATE_H_DEVICE_PIXELS`）才不画，
+- 门槛**只认一条线**：`NameplateTextLayout.isReadable(widthGui, heightGui, guiScale)`，
   与文字层 `layout()` 返回 null 是同一根线，不会有「牌不画了字还画」；
 - `MIN_READABLE_SCREEN_SCALE`、`MIN_LEGIBLE_TEXT_HEIGHT_PIXELS`、`FONT_HEIGHT_PIXELS`、`ROW2_TEXT_SCALE`
   四个常量从 `NameplateLayout` 删除，别处不再写屏幕缩放常量；
-- 门槛随之变宽：牌面高 40 牌面像素 → 10 设备像素对应 `scale = 0.25`，透视段（`scale = 320/d`）到 **1280 格**才剔，
-  比原来的 384 格宽松，牌更不会被提前抹掉。等价断言在
-  `NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()` 与
-  `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
 - G245 专门证明「牌没被悄悄干掉」：近处 `距离剔除 = 0`、远处 `距离剔除 ≥ 1` 且 `本帧画 ≥ 1`、同机位牌数不比基线少。
 
-并入边界：本分支随后又并入 master `7aff40c`（PR #20 + 视觉流水线 `ci/visual/` + `docs/adr/0021`）。
-`CONTEXT.md` 的「名牌」词条取 master 的距离剔除表述，把「字号按整数个设备像素取」并进同屏那行、
-阈值改写成本口径的 24×10；`docs/adr/0021-nameplate-always-on-top.md` 补一段「2026-12-07 口径合并」，
-说明 `MIN_READABLE_SCREEN_SCALE` 已删、别再把原文那段 384 格推导当现行门槛。
+并入边界：本分支随后又并入 master `7aff40c`（PR #20 + 视觉流水线 `ci/visual/` + `docs/adr/0021`），
+当时把门槛按「24×10 设备像素」折算成 1280 格（牌面高 40 → 10 设备像素即 `scale = 0.25`）。
+
+### 2026-12-08 门槛：1 个字体像素至少 2 个设备像素（监工拍板）
+
+- `NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS` 由 24 改成 **160**（148×1.081）；
+  `MIN_PLATE_H_DEVICE_PIXELS = 10` 保留为防御性下限（牌宽达标时永不触发）。`isReadable()` 本体没动。
+- 理由：牌面在屏幕上再窄一点，1 个字体像素就摊不到 2 个设备像素 —— 汉字笔画塌成 1 设备像素、
+  ASCII 笔画出现半像素，正是「糊成一坨」的那条线。160 是**版面边界，不是为过验收设的门槛**。
+- 折算到距离（透视 `scale = 320/d`、正交恒 185 设备像素）：**城牌 ≈296 格、军牌 ≈324 格**之外不画牌。
+- 实测（`docs/debug_shots/nameplate-hd/sweep/` 六档，投影全 PERSPECTIVE）：50/120/300 可读，
+  600 起牌宽 139 / 112、笔画不可辨。**图上标「实测 600 格起肉眼已不可读」**。
+  注意那批 sweep 图是改造前 24×10 那版拍的（600+ 仍照画），读数用来定门槛；
+  重拍后 600+ 应整块不画，由 G245 的 `--far` 复核。
+- 等价断言：`NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()`
+  （278 格牌宽 ≈170 > 160，那 2 块牌必须还在；正交段恒不触发）、
+  `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
+- `docs/adr/0021-nameplate-always-on-top.md` 补「2026-12-08 门槛…」引用块，`CONTEXT.md`「名牌」词条同步。
 
 ### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
 
@@ -210,22 +219,23 @@ G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不�
 | `01-perspective.png` | 透视机位正式图（名牌全开） |
 | `02-ortho.png` | 正交投影 + 「视角被强制：OVERVIEW」横幅，G240 的整数像素基准来源 |
 | `_o-on.png` / `_o-off.png` | 正交俯视，名牌开 / 关（差集 = 牌矩形，G240、G241、G243 的输入） |
-| `_q-on.png` / `_q-off.png` | 透视机位，名牌开 / 关（含一块选中牌的金圈） |
+| `_q-on.png` / `_q-off.png` | 透视机位，名牌开 / 关（G243 胶囊形状证据） |
+| `_s-none.png` / `_s-army.png` / `_s-city.png` | 同正交机位的选中态三连（无选中 / 军牌1 / 城牌1），G243 金圈增量判据的输入 |
+| `03-select-army.png` / `04-select-city.png` | 选中态正式图 |
+| `05-far-sprites.png` | 远景像素精灵证据（G244） |
+| `06-hud.png` | AUI HUD 打开时的图标证据（G242） |
+| `sweep/50|120|300|600|900|1280-{on,off}.png` | 距离扫描六档，每档名牌开/关两张（G246） |
 
-盘上现在只有这 6 张（2026-12-07 07:37 那轮）；`_s-army/_s-city/_s-none.png`（G243 金圈证据）、
-`05-far-sprites.png`（G244 远景证据）、`_p1*`（机位标定过程图）在本轮清理时被一并删掉了，
-**要复现 G243/G244 的逐张对比必须重跑 `bash tools/g240_shots.sh`**（脚本的 `_s` 段与 `05` 段会重新出这几张）。
+盘上这批是 2026-12-08 00:07–00:11 那一轮拍的（`bash tools/g240_shots.sh` 十张 + `tools/g246_sweep_shots.sh` 六档），
+854×480、GUI 缩放 2；`_q` 段机位 `(480,120,600)→(540,86,760)` 判 `{'CAPSULE':1,'RECTANGLE':2}`、牌宽 219/197/187，
+`_o` 段 `force=overview` + `ORTHO weight=1.00` 双断言通过、牌宽 203/185/185（均 ≥160）、横幅汉字 `151,68,80,24`
+（字高 16、众数 1）。牌矩形在 `.tmp-hd/o_boxes.txt`：
+`x=200 y=273 w=203 h=51`（军牌胶囊）/ `x=456 y=160 w=185 h=52` / `x=231 y=77 w=185 h=50`。
 
-`02-ortho.png` 与 `_o-*` / `_q-*` / `01-perspective.png` 来自 2026-12-07 07:37 那一轮：客户端由
-`mcadb launch` 起在 worktree 的 `run/` 下，进存档后 `/execute as @a run worldbox enter` 进沙盘维度
-（不是所有世界都在沙盘维度里；`ViewStateClient` 在非沙盘维度每帧 `forget()`，会把 `forced` 一起清掉），
-再用客户端命令树 `/worldbox view force overview` 强制正交。这批图是**在加 `ui hud off` 之前**拍的，
-所以画面左上角有 AUI HUD 面板；横幅定位器现在先按列间隙把带内白字切成「几块 UI 文字」
-（`UI_GAP=24`：横幅内词间隙实测 ≤11、面板离横幅 130），只认含屏幕中心的那块，
-因此 HUD 开或关都能切准横幅，G240 在这张图上照样复现（`tools/g240_shots.sh` 里的 `ui hud off`
-留着是为了减少无关白字，不是判据的前提）。
-`tools/g240_shots.sh` 已把这一整套（进世界探测、force 生效断言、冻结时间天气、机位、出图序列）固化，
-拿到槽位 `bash tools/g240_shots.sh` 一条命令复现。
+`02-ortho.png` 与 `_o-*` 来自 2026-12-08 00:08 那轮（同一版文字层）：客户端由 `mcadb launch` 起在 worktree 的 `run/` 下，
+进存档后 `/execute as @a run worldbox enter` 进沙盘维度（不是所有世界都在沙盘维度里；`ViewStateClient` 在非沙盘维度
+每帧 `forget()`，会把 `forced` 一起清掉），再用客户端命令树 `/worldbox view force overview` 强制正交。
+`tools/g240_shots.sh` 已把这一整套（进世界探测、force 生效断言、冻结时间天气、机位、出图序列）固化，拿到槽位一条命令复现。
 
 ## 已知限制
 
@@ -236,17 +246,17 @@ G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不�
   脚本现在只认 `mcadb call client.command` 返回的 `executed:"client"`，并从 `run/logs/latest.log`
   断言 `force=overview` 与 `投影 ORTHO weight=1.00` 两行（`ViewCommands.info()` 打的），缺一条就停拍。
   `ViewCommands.force()` 本身只发聊天栏成功提示、不写 LOGGER，所以日志证据要靠 `view info`。
-- 文字在 GUI 层画，天然压在世界画面之上；牌底被地形挡住一角时，字仍可能完整可见——
-  整块牌被挡（`isOccluded`）时字一起不画，这是工单允许的路线 A 行为。
-  **（待新基线：2026-12-07 起名牌要改成不吃深度、遮挡改距离剔除，本条随时可能变，别引用成结论）**
-- 贴脸（牌面缩到 24×10 设备像素以下）时 `NameplateTextLayout.layout` 返回 null，不画字，
-  避免字比牌还大糊成一团。
-- **已知边界：牌宽 ≥160 设备像素才保证 2 设备像素/字体像素。** `NameplateTextLayout.java:170-171`
-  的两行 `Math.min` 按 `row2YSnap - nameYSnap` 与 `bottom - row2YSnap` 卡竖向密度，
-  牌一矮（透视远处）第二行就被压到 1 设备像素/字体像素，ASCII 墨迹只剩 7~11 设备像素。
-  这是版面数学的边界，不是为过门禁设的门槛；`tools/g240_shots.sh` 的拍前断言要求每块牌
-  ≥160 设备像素，只是为了让 G241 的 12..24 字高判据在这批证据图上成立 ——
-  牌更小的机位得另立判据（按牌宽推出期望字高），不能拿 12..24 硬套。
+- 文字在 GUI 层画，天然压在世界画面之上；牌底被地形挡住一角时字仍可能完整可见 ——
+  这是工单允许的路线 A 行为。#9 之后「被挡不画」已删除（`isOccluded` 没了，改成距离剔除），
+  牌一律画最上层。
+- **已知边界：牌宽 160 设备像素是「1 个字体像素 = 2 个设备像素」的下限，也就是现在的剔除线。**
+  `NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS = 160`（148×1.081），投影后牌宽不到 160 就整块不画
+  （`isReadable` 与文字层 `layout()` 返回 null 同一条线）；折算透视段城牌 ≈296 格、军牌 ≈324 格，
+  实测 600 格起肉眼已不可辨（G246 表）。同一门槛下 `NameplateTextLayout.java:170-171` 的
+  两行 `Math.min` 还会按 `row2YSnap - nameYSnap` 与 `bottom - row2YSnap` 卡竖向密度，
+  牌一矮第二行会被压到 1 设备像素/字体像素 —— 所以牌宽 ≥160 既是剔除线也是「两行都是 2 设备像素/字体像素」的边界，
+  不是为过门禁设的门槛（`tools/g240_shots.sh` 的拍前断言要求每块牌 ≥160，只是为了让 G241 的 12..24 字高判据
+  在这批证据图上成立；牌更小的机位得按牌宽推期望字高，不能拿 12..24 硬套）。
 - **拍图前必须关事件日志与选中面板**：`SandboxHud.onClientTick` 无条件每 tick 调 `EventLogPanel.tick()`，
   `EventLogPanel.ensureDocument()`（`EventLogPanel.java:126`）在 `doc == null || !doc.isActive()` 时每 tick
   `Document.create(PATH)`，堆会一路涨到 `OutOfMemoryError: Java heap space` 把客户端踢出世界

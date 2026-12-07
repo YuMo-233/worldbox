@@ -42,13 +42,15 @@ def read_text(path: str) -> str:
     return raw.decode("utf-8", "replace")
 
 
-def parse(path: str, mode_filter: str | None) -> list[dict]:
+def parse(path: str, mode_filter: str | None, camera_filter: str | None = None) -> list[dict]:
     frames = []
     for line in read_text(path).splitlines():
         match = DIAG_RE.search(line)
         if not match:
             continue
         if mode_filter and match.group("mode") != mode_filter:
+            continue
+        if camera_filter and camera_filter not in match.group("cam"):
             continue
         frames.append({
             "mode": match.group("mode"),
@@ -65,6 +67,8 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description="G245 距离剔除没有把牌悄悄干掉")
     ap.add_argument("--log", required=True, help="latest.log 或 grep 出来的诊断行文本")
     ap.add_argument("--mode", choices=["PERSPECTIVE", "ORTHO"], help="只看某种投影的帧")
+    ap.add_argument("--camera", metavar="X/Y/Z", help="只看某台相机的帧（子串匹配，如 560/122/560）；"
+                                                   "同一份日志里既有近机位又有远机位时必须给")
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--near", action="store_true", help="近处机位：剔除必须为 0")
     mode.add_argument("--far", action="store_true", help="远处机位：必须剔了远处的、近处还画")
@@ -76,9 +80,10 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--json", metavar="FILE", help="把结论写成 JSON")
     args = ap.parse_args(argv)
 
-    frames = parse(args.log, args.mode)
+    frames = parse(args.log, args.mode, args.camera)
     if not frames:
-        print(f"[FAIL] 日志里没有名牌诊断行：{args.log}")
+        print(f"[FAIL] 日志里没有名牌诊断行：{args.log}"
+              + (f"（相机筛选 {args.camera}）" if args.camera else ""))
         return 2
 
     ok = True
@@ -110,7 +115,7 @@ def main(argv: list[str]) -> int:
         if not args.baseline:
             print("[FATAL] --parity 需要 --baseline")
             return 3
-        base_frames = parse(args.baseline, args.baseline_mode)
+        base_frames = parse(args.baseline, args.baseline_mode, args.camera)
         if not base_frames:
             print(f"[FAIL] 基线日志里没有诊断行：{args.baseline}")
             return 2

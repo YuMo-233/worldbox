@@ -61,9 +61,9 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  * 世界层每帧只把这一帧的牌面屏幕矩形交给它（{@link NameplateOverlay#publish}）。</p>
  *
  * <p>深度策略：透视和正交一样，全部关深度测试、永远画在方块上面（2026-12-07 主人拍板）；
- * 「该不该画」只看距离——牌面投到屏幕后摆不下版面（小于
- * {@link NameplateTextLayout#MIN_PLATE_W_DEVICE_PIXELS}×{@link NameplateTextLayout#MIN_PLATE_H_DEVICE_PIXELS}
- * 设备像素）就剔除，判据与 {@link NameplateTextLayout#isReadable} 同一条线，
+ * 「该不该画」只看距离——牌面投到屏幕后宽不到
+ * {@link NameplateTextLayout#MIN_PLATE_W_DEVICE_PIXELS} 设备像素（1 个字体像素摊不到 2 个设备像素，
+ * 600 格起肉眼已不可读）就剔除，判据与 {@link NameplateTextLayout#isReadable} 同一条线，
  * 不再跟地形比深度、也不做遮挡判定。选中的那块永远不剔，最后一趟单独画。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -294,7 +294,7 @@ public final class NameplateRenderer {
             }
             // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投到屏幕上还摆不摆得下版面」，
             // 不再拿地形遮挡当依据——牌本来就画在最上层（见下方深度策略）。
-            // 判据只有一条：NameplateTextLayout.isReadable（牌面 <24×10 设备像素就停画），
+            // 判据只有一条：NameplateTextLayout.isReadable（牌宽 <160 设备像素就停画），
             // 和文字层 layout() 返回 null 是同一根线，不存在「牌不画了字还画」的可能。
             // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
             // isReadable 内部乘 GUI 缩放，别在外面自己乘。
