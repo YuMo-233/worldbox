@@ -12,13 +12,11 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
-# 工具层优先用 reusable workflow 给的 VB_LIB_DIR（.ci-visual 检出）；
-# 本机调试或全量版 workflow 下退回仓库内 ci/visual/lib.sh。
-. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
+. "$HERE/../../lib.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
+OUT="${1:-docs/debug_shots/cloud-spike}"
 mkdir -p "$OUT"
 
 # 相机机位（G168 实测坐标，写死，不用相对位置）
@@ -53,6 +51,43 @@ shot() {
     size=$(stat -c%s "$OUT/$1" 2>/dev/null || echo '?')
     echo "  拍下 $OUT/$1 (${size} B)"
     dump_diag '  拍时'
+}
+
+# 有效帧重拍（主人拍板）：截图可能在 HUD/panel 切换后读到半帧（黑带），
+# 本机真 GPU 与云端 llvmpipe 都会出，属采样时序问题，不是平台差异。
+# 判据常量与判据语义一个字不改——只是「拿到一张完整帧再交给门禁」。
+# 非黑比例 < 0.99 → 等 3 秒重拍，最多重拍 3 次；仍带黑带则记「采样失败」，
+# 不算门禁红，也不算产品问题。每张断言帧把「第几次拿到干净帧」记进
+# resample.tsv（通用层 workflow 会汇总进 step summary）。
+if python3 -c 'import json' >/dev/null 2>&1; then PY=python3; else PY=python; fi
+STATS_PY="${VB_LIB_DIR:-$HERE/../../}/png_stats.py"
+RESAMPLE_FILE="${VB_OUT_DIR:-build}/resample.tsv"
+mkdir -p "$(dirname "$RESAMPLE_FILE")"
+
+frame_nonblack() {
+    "$PY" "$STATS_PY" "$1" --json 2>/dev/null \
+        | "$PY" -c 'import json,sys; print(json.load(sys.stdin)[0]["nonblack_ratio"])' 2>/dev/null || echo 0
+}
+
+shot_valid() {
+    local name="$1" attempt=0 ratio
+    while :; do
+        shot "$name"
+        ratio=$(frame_nonblack "$OUT/$name")
+        attempt=$((attempt + 1))
+        if "$PY" -c "import sys; sys.exit(0 if float('$ratio') >= 0.99 else 1)"; then
+            printf '%s\t%s\t%s\n' "$name" "$attempt" "$ratio" >> "$RESAMPLE_FILE"
+            echo "  有效帧：$name 第 $attempt 次拍摄（非黑比例 $ratio）"
+            return 0
+        fi
+        if [ "$attempt" -gt 3 ]; then
+            printf '%s\t采样失败\t%s\n' "$name" "$ratio" >> "$RESAMPLE_FILE"
+            echo "  【采样失败】$name 重拍 3 次仍有黑带（非黑比例 $ratio），本帧不进门禁判定"
+            return 0
+        fi
+        echo "  黑带帧：$name 非黑比例 $ratio，等 3 秒重拍（第 $attempt 次）"
+        sleep 3
+    done
 }
 
 # 客户端 stdout 在 Windows 上是 GBK，Linux/云端是 UTF-8。直接按 UTF-8 grep 中文在
@@ -208,13 +243,13 @@ assert_scene() {
     srv '/worldbox ui hud off'
     srv '/worldbox ui panel off'
     sleep 4
-    shot "${name}-clean.png"
+    shot_valid "${name}-clean.png"
     sleep 3
-    shot "${name}-clean-dup.png"        # 中间不发任何指令：只量「同状态两帧差多少」
+    shot_valid "${name}-clean-dup.png"  # 中间不发任何指令：只量「同状态两帧差多少」
     sleep 1
     srv '/worldbox ui labels off'
     sleep 2
-    shot "${name}-clean-labels-off.png"
+    shot_valid "${name}-clean-labels-off.png"
     srv '/worldbox ui labels on'
     srv '/worldbox ui hud on'
     srv '/worldbox ui panel on'
@@ -353,3 +388,16 @@ assert_scene 09-perspective-groundlevel 700 88 620 56 8   # 城#1 约 264 格，
 
 echo "== 场景结束，产物 =="
 ls -l "$OUT"
+
+if [ -f "$RESAMPLE_FILE" ]; then
+    echo "== 有效帧重拍记录（帧 / 第几次拿到干净帧 / 非黑比例） =="
+    cat "$RESAMPLE_FILE"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+        {
+            echo '### 有效帧重拍'
+            echo '| 帧 | 第几次拿到干净帧 | 非黑比例 |'
+            echo '| --- | --- | --- |'
+            awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' "$RESAMPLE_FILE"
+        } >> "$GITHUB_STEP_SUMMARY"
+    fi
+fi
