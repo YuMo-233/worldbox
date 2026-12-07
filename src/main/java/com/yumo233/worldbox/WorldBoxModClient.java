@@ -1,7 +1,6 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
-import com.yumo233.worldbox.client.OverviewCameraLock;
 import com.yumo233.worldbox.client.ViewCommands;
 import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.SandboxHud;
@@ -33,8 +32,9 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(SandboxHud.class);
         // 交付 B：视角状态机每帧在画地形之前推进（AFTER_SKY），mixin 与远景读同一份 progress
         NeoForge.EVENT_BUS.register(ViewStateClient.class);
-        // Item 64：纯俯瞰段锁 90° 正俯（RenderFrameEvent.Pre，早于 GameRenderer.render）
-        NeoForge.EVENT_BUS.register(OverviewCameraLock.class);
+        // Item 114：俯瞰段锁 90° 正俯统一由 SandboxCameraController.lockPlayerRotation 做
+        //（@EventBusSubscriber 自动注册）。旧的 OverviewCameraLock 是第二个写 xRot=90° 的地方，
+        // 它先跑会把「进俯瞰前的 pitch」污染成 90，回近景段就低头看脚，已删。
         NeoForge.EVENT_BUS.register(ViewCommands.class);
         // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);

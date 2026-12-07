@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.mixin;
 
+import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -58,7 +59,8 @@ public abstract class GameRendererMixin {
         }
         float aspect = (float) minecraft.getWindow().getWidth()
                 / Math.max(1.0f, (float) minecraft.getWindow().getHeight());
-        double fovYDegrees = minecraft.options.fov().get();
+        // 用活 fov（旁观者飞行是 77°，不是配置里的 70°）：渐变起点要和透视投影接得上
+        double fovYDegrees = LiveFov.fovY(minecraft);
         double cameraY = minecraft.gameRenderer.getMainCamera().getPosition().y;
         float halfHeight = ProjectionMorph.viewHalfHeight(cameraY,
                 SandboxParams.get().seaLevel(), fovYDegrees);

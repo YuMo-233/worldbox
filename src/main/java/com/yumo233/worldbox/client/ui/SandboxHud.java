@@ -29,9 +29,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 这个类只干三件事：</p>
  * <ol>
  *   <li>每 tick 把网络线程收到的快照搬进 {@link SimClientState}，再驱动 {@link AuiHud}；</li>
- *   <li>沙盘维度里把原版 HUD 各层包一层「什么都不画」，物品栏 / 血条 / 护甲 / 经验 / 准星 /
- *       聊天全隐（用 {@link RegisterGuiLayersEvent#wrapLayer}，不用取消 {@code RenderGuiEvent.Pre}
- *       ——那样会连带把 AUI 画 HUD 用的 Post 钩子一起杀掉）；</li>
+ *   <li>沙盘维度里把原版 HUD 各层包一层「什么都不画」，物品栏 / 血条 / 护甲 / 经验 / 聊天
+ *       全隐（用 {@link RegisterGuiLayersEvent#wrapLayer}，不用取消 {@code RenderGuiEvent.Pre}
+ *       ——那样会连带把 AUI 画 HUD 用的 Post 钩子一起杀掉）。<b>准星不在这个名单里</b>：
+ *       它按视角段开关（俯瞰段藏、近景段画），归 {@code GuiMixin} 管（ADR 0016 §3）；</li>
  *   <li>AUI 页面万一没建出来时，兜底画一行纯文字，至少不至于什么都看不见。</li>
  * </ol>
  */
@@ -41,10 +42,14 @@ public final class SandboxHud implements LayeredDraw.Layer {
     public static final ResourceLocation LAYER_ID =
             ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "sandbox_hud");
 
-    /** 沙盘里要藏掉的原版 HUD 层（1.21.1 的全部 25 层，工单 §2「一律不显示」）。 */
+    /**
+     * 沙盘里要藏掉的原版 HUD 层（1.21.1 里除了准星以外的 24 层，工单 §2「一律不显示」）。
+     *
+     * <p>准星刻意不在里面：近景段要看得见准星（像原版一样），俯瞰段才藏——那由
+     * {@code GuiMixin} 按视角段决定（ADR 0016 §3）。</p>
+     */
     private static final List<ResourceLocation> VANILLA_LAYERS = List.of(
             VanillaGuiLayers.CAMERA_OVERLAYS,
-            VanillaGuiLayers.CROSSHAIR,
             VanillaGuiLayers.HOTBAR,
             VanillaGuiLayers.JUMP_METER,
             VanillaGuiLayers.EXPERIENCE_BAR,

@@ -314,3 +314,147 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 两轮 fps 中位数相差 ≤ 10%
   CWD: worldbox 检出根
   实测：待补 —— 本机 visual 槽被扩容任务独占，等槽释放后补拍（同 G210-6）。取证脚本里的 fps 采样段已写好，`view residents off` 那一轮即合并前基线（统计循环照跑，只不落笔）。
+
+---
+
+## 沙盒操控第二轮门禁（Item 114，G114-1 ~ G114-9，2026-12-07）
+
+ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 降低靠近、下滚 = 抬高拉远）、
+俯瞰段右键不参与、近景段整体交还原版（抓鼠标 + 准星 + 左右键 + 抬头低头）、滚轮两段都生效。
+分支 `YuMo/sandbox-controls-v2`，起点 `45e51ef`（origin/master）。GameTest 前用
+`mcgate.cmd acquire --holder sandbox114 --kind headless --hold 30` 拿槽（`ACQUIRED slot=headless-1`），
+两轮跑完 `RELEASED slot=headless-1 holder=sandbox114`。客户端门禁（G114-5 ~ 9）用
+`mcadb.cmd launch --project <工区> --port 25599 --hold 45` 起，`mcadb.cmd stop` 收。
+
+- [x] G114-1: 构建
+  CHECK: `./gradlew build --console=plain`
+  EXPECT: `BUILD SUCCESSFUL`
+  CWD: .
+  实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 11s`，`7 actionable tasks: 3 executed, 4 up-to-date`。
+  复跑（2026-12-07 11:33，rebase 到 `origin/master` 3144141 后）：`BUILD SUCCESSFUL in 16s`，
+  `7 actionable tasks: 5 executed, 2 up-to-date`（日志 `.tmp-sandboxv2/build3.log`）。
+
+- [x] G114-2: 单测全量重跑
+  CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`（不用 `cleanTest test`）
+  EXPECT: 0 failures 0 errors
+  CWD: .
+  实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 13s`；`build/test-results/test/*.xml` 汇总 44 个套件
+  `tests=341 failures=0 errors=0 skipped=0`（含新增 `CameraDragMathTest` 16 例，日志逐条 `PASSED`）。
+  复跑（2026-12-07 06:13，修完 §5 第 3 条朝向存档后）：`BUILD SUCCESSFUL in 14s`；45 个套件
+  `tests=347 failures=0 errors=0 skipped=0`（新增 `OverviewOrientationTest` 6 例全 `PASSED`）。
+  复跑（2026-12-07 11:34，rebase 到 `origin/master` 3144141 后）：`BUILD SUCCESSFUL in 17s`，
+  `6 actionable tasks: 6 executed`；53 个套件
+  `tests=394 failures=0 errors=0 skipped=0`（比上一基多 3 个套件 24 例，来自 master 侧战争可视化与
+  居民实体化；`CameraDragMathTest` 16 例、`OverviewOrientationTest` 6 例仍在；日志 `.tmp-sandboxv2/test3.log`）。
+
+- [x] G114-3: GameTest 1024
+  CHECK: `./gradlew runGameTestServer --console=plain`
+  EXPECT: 全过
+  CWD: .
+  实测（2026-12-07 00:19）：日志 `.tmp-g114/gametest-1024.log` 末行
+  `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 34s`。
+  本机未复跑（2026-12-07 10:46，rebase 到 5c688da 后）：本机 visual 槽被扩容任务独占
+  （`holder=visual-spike-nodp`）、空余内存一度只有 0.8 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，
+  这轮本机只跑 512 档（G114-4 已换到 86 条用例）。1024 档改由本分支 PR 的 CI `game-test` job 覆盖：
+  run 47738139173（PR #13，HEAD 9b5b845）`game-test` 3m7s `pass`，日志两行
+  `[02:53:08] ... ========= 86 GAME TESTS COMPLETE IN 1.238 min` 与
+  `[02:53:08] ... All 86 required tests passed :)`（同 job 的 512 档
+  `[02:51:35] ... 86 GAME TESTS COMPLETE IN 38.64 s` 也对上本机读数）。
+  本机未复跑（2026-12-07 11:35，rebase 到 `origin/master` 3144141 后）：visual 槽仍被
+  `visual-spike-nodp` 占着、空余内存只有 1.1 ~ 1.7 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，
+  本轮本机两档 GameTest 都没跑；512 与 1024 双尺寸由本次推送的 PR CI `game-test` job 覆盖，
+  实测读数（`All 86 required tests passed` 两行）记在 PR #13 正文里。
+
+- [x] G114-4: GameTest 512
+  CHECK: `run/config/worldbox-common.toml` 的 `size` 改 512 再跑 `./gradlew runGameTestServer --console=plain`，跑完还原 1024
+  EXPECT: 全过，跑完配置回到 1024
+  CWD: .
+  实测（2026-12-07 00:21）：改前 `sed -n '19p'` 为 `	size = 512`；日志 `.tmp-g114/gametest-512.log` 末行
+  `All 81 required tests passed :)`，`BUILD SUCCESSFUL in 49s`；跑完改回，`sed -n '19p'` 为 `	size = 1024`。
+  复跑（2026-12-07 10:45，rebase 到 `origin/master` 5c688da 后）：`sed -n '19p'` 改前 `	size = 1024`
+  → 改 `	size = 512`；日志 `.tmp-sandboxv2/gametest-512-r2.log` 有
+  `========= 86 GAME TESTS COMPLETE IN 29.23 s` 与 `All 86 required tests passed :)`，
+  `BUILD SUCCESSFUL in 49s`；跑完还原，`sed -n '19p'` 为 `	size = 1024`。
+  headless 槽：`ACQUIRED slot=headless-1 holder=sandbox-v2-headless hold=40min` →
+  `RELEASED slot=headless-1 holder=sandbox-v2-headless`。
+  本机未复跑（2026-12-07 11:35，rebase 到 3144141 后）：内存只有 1.1 ~ 1.7 GB，不够起 headless JVM，
+  没有硬上；512 档由本次推送的 PR CI `game-test` job 覆盖（读数见 PR #13 正文，见 G114-3 同段说明）。
+
+- [x] G114-5: 滚轮方向（上滚 = 降低、下滚 = 抬高）
+  CHECK: 近景段 `mcadb call mc.runCommand command="execute as Dev run worldbox view info"` 取基线，用
+  `PostMessage(WM_MOUSEWHEEL)` 发一格上滚（delta=+120）再取，一格下滚（delta=-120）再取
+  EXPECT: 上滚后 `相机高度`/`离海平面` 变小，下滚后变大
+  CWD: .
+  实测（2026-12-07 05:32）：基线 `操控 视角段=NEAR 相机高度=81.16 离海平面=15.16 鼠标grab=true 锁yaw=null
+  手势=空闲`；上滚 1 格（delta=+120）→ `滚轮 dir=-1 相机高度=79.94 离海平面=13.94 步长=1.21 fov=77.00
+  视角段=NEAR`：**变小**；再下滚 1 格（delta=-120）→ `滚轮 dir=1 相机高度=81.06 离海平面=15.06
+  步长=1.12`：**变大**。另实测贴地下界：`滚轮 dir=-1 相机高度=68.00 离海平面=2.00 步长=1.95`（clamp 住）。
+
+- [x] G114-6: 天上右键不拖
+  CHECK: 俯瞰段 `/worldbox view drag gesture right 200 0`，前后各拍一张截图
+  EXPECT: 相位相关位移 ≈ 0 px，相机位置一致
+  CWD: .
+  实测（2026-12-07 05:33）：`拖拽手势 button=1 未接管（不是左键，交还原版）`、
+  `拖拽手势 side=right 位移=(200.0,0.0) 被接管=false 相机XZ (512.500,512.500)→(512.500,512.500)
+  位移=(0.000,0.000)`；截图 `docs/debug_shots/controls2/g114-6-right-before.png` /
+  `g114-6-right-after.png`，`shift.py` 相位相关 `dx=0.000 dy=0.000 response=1.0000`、
+  `PIXEL_DIFF mean=0.000 max=0 changed_gt2=0.00%`（逐像素全等）。
+
+- [x] G114-7: 天上左键照旧拖
+  CHECK: 俯瞰段 `/worldbox view drag gesture left 200 0`，拖前拖后各 `/worldbox view picktest 113 120`
+  EXPECT: 屏幕位移 ≈ 200 px（1:1），同一点世界坐标一致
+  CWD: .
+  实测（2026-12-07 05:34）：`拖拽手势 side=left 位移=(200.0,0.0) 被接管=true 相机XZ (512.500,512.500)→
+  (831.124,512.500) 位移=(318.624,0.000)`；`拖拽平移 dx=200.0 dy=0.0 worldPerPixel=1.5931 半高=382.35
+  fov=77.00 世界位移=(318.62,0.00)`；`picktest 313 120` 得 `ground=(514,512)` = 拖前 `picktest 213 120` 的
+  世界点（200 窗口像素 = 100 GUI 像素，`halfHeight=382.35` 对 240 GUI 高 = 3.19 世界/px，100 px = 318.6）。
+  截图 `g114-7-left-before.png` / `g114-7-left-after.png`，相位相关 `dx=199.576`（≈200）。
+  同一行日志里的 `m11反解=0.5000` 与 `worldPerPixel=1.5931` 不等**不是缺陷**：纯正交时两者
+  离线逐位相等（探针 `1.5931250` vs `1.5931250`），客户端指令跑到时 `RenderSystem.getProjectionMatrix()`
+  已被 GUI 那趟矩阵覆盖，这一格只当反向自查（详见 `docs/reports/item114-sandbox-controls-v2.md` §3.4）。
+  注意：这一格**已按协调方拍板改名**为 `m11反解(非世界投影,仅参考)=`（2026-12-07 06:03），
+  上面抄的是改名前的原始日志行；重新跑同一条手势时，同名数值会以新标签出现，位置不变。
+
+- [x] G114-8: 近景段回原版
+  CHECK: 相机降到近景段后截图 + `/worldbox view info`
+  EXPECT: 截图里有准星；info 显示 PERSPECTIVE/NEAR；鼠标 grab=true
+  CWD: .
+  实测（2026-12-07 05:36）：`投影 PERSPECTIVE weight=0.00 halfHeight=61.07 pitch=90.0 yaw=0.0 active=true
+  fov=77.00（活）`、`操控 视角段=NEAR 相机高度=142.77 离海平面=76.77 鼠标grab=true 锁yaw=null 手势=空闲`；
+  截图 `docs/debug_shots/controls2/g114-8-near.png`，`.tmp-g114/cross.py` 读数
+  `size=854x480 bg=(79,124,34) cross_px=22 bbox=(426, 230, 441, 247)`
+  （原版准星是反色混合不是纯白，中心像素约 `(171,115,222)`，纵向 18 px、横向 20 px 十字）；
+  俯瞰段同位置 `g114-6-right-before.png: bg=(31,59,68) cross_px=0 bbox=None` 作对照。注意：沙盘入口是 `/worldbox enter` = SPECTATOR，原版在旁观者下
+  `canHurtPlayer()==false`、HUD 不画准星；本条在 05:36:05 先 `/gamemode creative Dev` 再降近景段拍，
+  所以准星是原版在 creative 下画的（`mouseHandler.grabbed=true` 全程为真，两段都成立）。
+
+- [x] G114-9: 近景段滚轮仍升降
+  CHECK: 近景段朝抬高方向（下滚）滚 12 格
+  EXPECT: `相机高度` 单调变大、最终进 OVERVIEW；fov 不变
+  CWD: .
+  实测（2026-12-07 05:40）：12 条 `滚轮` 日志高度 `148.91→155.54→162.71→170.44→178.80→187.82→197.57→208.09
+  →219.46→231.74→245.00→259.32`（严格单调），`视角段` 从 `NEAR` → `NEAR(渐变中)` → `OVERVIEW`，
+  每行 `fov=77.00` 不变。
+
+### 待补：需窗口（本机视觉槽被扩容任务独占，未拍实测）
+
+协调方 2026-12-07 10:27 下令：本机 visual 槽这段时间归视觉槽扩容的工人独占（`holder=visual-spike-nodp`），
+本线停止抢槽、停止排队，两条真窗口门禁**不做假读数**，等对方喊槽空了再补拍。判据照抄，别改口径。
+下面两条只有代码级证据，全部在 rebase 到 `origin/master` 后的代码上核过。
+
+- [ ] 近景段左键不接管（原工单 §3：回到地面变成 3D 后由 mc 原版逻辑接管左右键）
+  CHECK: 相机先在近景段（`view info` 显示 `视角段=NEAR`），再
+  `mcadb call mc.runCommand command="execute as Dev run worldbox view drag gesture left 200 0"`
+  EXPECT: 日志 `被接管=false 视角段=NEAR`；前后截图画面一致（没有平移）
+  代码证据（已有）：`SandboxInputHandler.gestureAllowed = screen==null && level!=null
+  && ViewPhase.overview(minecraft) && !ViewTransition.active()`（rebase 时把 master 的过渡拦截并进来），
+  PRESS / RELEASE / 帧轮询三处都从这里放行；`onRenderFramePre` 里
+  `!gestureAllowed` 直接 `reset()`，所以近景段按着的手也不会在落地瞬间补一段位移。
+  冷启动自检：`debugGesture` 在 `gestureAllowed` 为假时打 `拖拽手势 button=0 未接管（NEAR）` 并返回
+  `false`，命令行那行就是 `被接管=false 视角段=NEAR`。
+
+- [ ] 近景段滚轮不切物品栏（原工单 §4：近景段里滚轮不切物品栏，但仍升降相机）
+  CHECK: 近景段滚 12 格前后各取一次 `view info`，读 `点选 selected=%s:%d`
+  EXPECT: 两行 `selected` 完全一致（滚轮只动相机，没动快捷栏）
+  代码证据（已有）：`onMouseScrolling` 在 `scrollStep` 之前无条件 `event.setCanceled(true)`，
+  原版 `MouseHandler.onScroll` 见 canceled 即返回，不走到物品栏切换。
