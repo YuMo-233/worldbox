@@ -25,10 +25,12 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -1463,6 +1465,7 @@ def save_state(state: dict) -> None:
 
 
 def load_readings() -> dict:
+    """读上一轮的 readings.json（begin_run 里已经处理归档，平时不用直接调）。"""
     if os.path.exists(READINGS_PATH):
         with open(READINGS_PATH, encoding="utf-8") as fh:
             return json.load(fh)
@@ -1473,6 +1476,135 @@ def save_readings(data: dict) -> None:
     os.makedirs(SHOT_DIR, exist_ok=True)
     with open(READINGS_PATH, "w", encoding="utf-8") as fh:
         json.dump(data, fh, ensure_ascii=False, indent=2)
+
+
+def run_summary(readings: dict, source: str = "") -> dict:
+    """压成一条「一批读数」的记录：只留 meta / 判定 / 关键读数，别把几十个像素桶全带上。"""
+    measured = readings.get("measured") or {}
+    verdicts = {k: v.get("verdict") for k, v in measured.items() if isinstance(v, dict)}
+    keys = ("blood_2s_px", "blood_13s_px", "near_blood_px", "near_frontline_diff_px",
+            "flame_px", "flame_hot_px", "length_error_blocks", "tip_delta_blocks",
+            "army_move_blocks", "before_window_frontline_px", "after_window_frontline_px")
+    keep = {}
+    for gate in ("g168", "g171", "battle"):
+        src = measured.get(gate) or {}
+        picked = {k: src[k] for k in keys if k in src}
+        if picked:
+            keep[gate] = picked
+        geo = src.get("geometry") or {}
+        if geo.get("base_length_blocks") is not None:
+            keep.setdefault("g171", {})["base_length_blocks"] = geo["base_length_blocks"]
+            keep["g171"]["pre_march_blocks"] = geo.get("pre_march_blocks")
+    meta = dict(readings.get("meta") or {})
+    if source:
+        meta["source"] = source
+    return {"meta": meta, "verdicts": verdicts, "readings": keep}
+
+
+def archived_runs() -> list[dict]:
+    """同目录的 `readings-<时间戳>.json` 是历史批次（可以从别的工区拷来），按开始时间排好。
+
+    readings.json 每次跑都会被整份重写，之前的「判定 + 时间戳」只能靠这种独立批次文件留档，
+    否则新一轮会把上一轮覆盖成「记通过」，新旧没法比。
+    """
+    out = []
+    for path in sorted(glob.glob(os.path.join(SHOT_DIR, "readings-*.json"))):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                old = json.load(fh)
+        except (OSError, ValueError) as exc:
+            log("警告：历史批次 %s 读不了（%s），跳过", path, exc)
+            continue
+        out.append(run_summary(old, source=os.path.basename(path)))
+    return out
+
+
+def begin_run(meta: dict) -> dict:
+    """以本轮为空壳开跑，把之前几批（历史批次文件 + 上一轮 readings.json）挂到 runs[] 里。"""
+    runs = archived_runs()
+    if os.path.exists(READINGS_PATH):
+        try:
+            with open(READINGS_PATH, encoding="utf-8") as fh:
+                prev = json.load(fh)
+        except (OSError, ValueError):
+            prev = {}
+        if prev.get("meta", {}).get("startedAt"):
+            stamp = "unknown"
+            try:
+                stamp = time.strftime("%Y%m%d-%H%M",
+                                      time.strptime(prev["meta"]["startedAt"], "%Y-%m-%d %H:%M:%S"))
+            except ValueError:
+                pass
+            copy_to = os.path.join(SHOT_DIR, "readings-%s.json" % stamp)
+            if not os.path.exists(copy_to):
+                shutil.copyfile(READINGS_PATH, copy_to)
+                log("上一轮读数已归档：%s", os.path.basename(copy_to))
+            runs.append(run_summary(prev, source=os.path.basename(copy_to)))
+    else:
+        prev = {}
+    log("本轮新开一批读数（%s）；历史批次 %d 份留在 runs[]", meta["startedAt"], len(runs))
+    fresh = {"meta": meta, "runs": runs}
+    # 只跑 measure（或只补某一组）时，需要上一轮落盘的阶段数据；带上但标明出处，
+    # 免得让人以为这几组是这一轮新拍出来的。
+    carried = [k for k in ("g168", "g171", "battle", "state")
+               if k in prev and k not in fresh]
+    if carried:
+        for k in carried:
+            fresh[k] = prev[k]
+        fresh["meta"]["carriedStages"] = carried
+        fresh["meta"]["carriedFrom"] = prev["meta"]["startedAt"]
+        log("本轮沿用上一轮的阶段数据：%s（%s）", "、".join(carried), prev["meta"]["startedAt"])
+    return fresh
+
+
+def java_diff_stat() -> str:
+    """本分支相对 origin/master 的 Java 改动统计。
+
+    取证要能自证：这批图的客户端代码就是 master 那份，改的只有取证脚本。
+    空输出也照实写「无差异」，别让人以为没跑。
+    """
+    try:
+        out = subprocess.run(["git", "diff", "origin/master", "--stat", "--", "*.java"],
+                             cwd=ROOT, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "读不到 git 差异：%s" % exc
+    txt = (out.stdout or "").strip()
+    if txt:
+        return txt
+    return "（空：本分支与 origin/master 的 *.java 无差异）"
+
+
+def client_pid() -> int | None:
+    """mcadb 起客户端时写的进程号（run/.mcadb-launch.json），meta 里留档好对日志。"""
+    path = os.path.join(ROOT, "run", ".mcadb-launch.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            info = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    for key in ("pid", "clientPid", "processId", "javaPid"):
+        if isinstance(info.get(key), int):
+            return info[key]
+    for key, val in info.items():
+        if "pid" in str(key).lower() and isinstance(val, int):
+            return val
+    return None
+
+
+def collect_meta(br: Bridge | None, readings: dict) -> None:
+    """把「这批读数出自哪个工区/哪个进程/什么视角」写进 meta，跑完自己会说话。"""
+    meta = readings.setdefault("meta", {})
+    meta["worktree"] = ROOT
+    meta["clientPid"] = client_pid()
+    meta["javaDiffStat"] = java_diff_stat()
+    if br is None:
+        return
+    try:
+        line, proj = br.view_info()
+        meta["viewInfo"] = {"line": line, "parsed": proj,
+                            "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    except (OSError, ValueError, KeyError) as exc:
+        meta["viewInfo"] = {"error": str(exc)}
 
 
 def main(argv: list[str]) -> int:
@@ -1498,16 +1630,17 @@ def main(argv: list[str]) -> int:
     state = load_state()
     if args.reuse and state.get("world"):
         args.world = state["world"]      # 续跑时以存档里的世界名为准，别被时间戳盖掉
-    readings = load_readings()
-    readings.setdefault("meta", {"world": args.world, "seed": args.seed, "port": args.port,
-                                 "startedAt": time.strftime("%Y-%m-%d %H:%M:%S")})
     os.makedirs(SHOT_DIR, exist_ok=True)
+    readings = begin_run({"world": args.world, "seed": args.seed, "port": args.port,
+                          "startedAt": time.strftime("%Y-%m-%d %H:%M:%S")})
 
     if "setup" in stages:
         state = stage_setup(br, args, state)
         save_state(state)
         readings["state"] = {k: state[k] for k in
                              ("anchor", "front", "camera", "front_ground_top", "cities") if k in state}
+        collect_meta(br, readings)
+        save_readings(readings)
 
     if "g168" in stages:
         g168 = stage_g168(br, args, state)
@@ -1537,6 +1670,7 @@ def main(argv: list[str]) -> int:
         save_readings(readings)
         log("读数：\n%s", json.dumps(measured, ensure_ascii=False, indent=2)[:6000])
 
+    collect_meta(br, readings)
     save_readings(readings)
     log("完事，读数在 %s", READINGS_PATH)
     return 0
