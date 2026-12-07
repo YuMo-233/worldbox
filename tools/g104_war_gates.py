@@ -55,11 +55,17 @@ STATS_TOOL = os.path.join(ROOT, "tools", "war_shot_stats.py")
 # ---- 世界与机位常量（改任何一个，读数都要重标定） -------------------------
 SEA_LEVEL = 66            # SandboxParams.SEA_LEVEL；相对高度都在它上面算
 OVERVIEW_Y = 200          # 比海平面高 134 > ViewState.overviewAbove(120) ⇒ OVERVIEW
-NEAR_UP = 30              # 近景：离地 30 格（门禁要求 25~35）
+NEAR_UP = 30              # 近景：机位离**远景地形** 30 格。门禁只要求「近景同机位、透视」，
+                          # 25~35 是取景经验值（再低城会顶出画面、再高血迹只占几个像素），不是 GATES.md 的硬阈值
 NEAR_BACK = 55            # 近景：退 55 格。离地 30 格时城在视线下方 atan(30/55)=28.6°，落在画面下三分之一
                           #（退 40 格就是 atan(30/40)=36.9° > 半视角 35°，城会被切出画面）
-NEAR_PITCH = -20
-PITCH_DOWN = -90          # 俯瞰：垂直向下
+# MC 的朝向约定：pitch 正=低头、负=抬头（主相机看矢量反算 pitch = asin(-look.y)，
+# 垂直向下 = +90；SandboxCameraController.LOCKED_PITCH 也写的是 +90）。
+# 这两个常量早先都写反了号：NEAR_PITCH=-20 是抬头 20°，PITCH_DOWN=-90 是垂直朝上。
+# 后者还会被 SandboxCameraController.releaseRotation() 在回近景那一帧原样写回玩家朝向，
+# 于是近景四帧全变成天空+云，G169/G172 的血迹像素恒为 0（Item 104 的真凶）。
+NEAR_PITCH = 20           # 近景：低头 20°
+PITCH_DOWN = 90           # 俯瞰：垂直向下
 MARCH_SPEED = 12          # 每天走几格（默认 4 太慢，9 天路要拖 26 天）
 WARMUP_DAYS = 60          # renown 每天 +1，宣战要 >= 50；顺便让城长到 tier2/3
 RING_R_MIN, RING_R_MAX, RING_R_STEP = 100, 118, 3   # 前线城落点半径（>= settle 最小间距 100）
@@ -68,7 +74,7 @@ FRONT_NAME = "前线城"
 MAX_SETTLE_TRIES = 240
 # 近景相位要求 cameraY - 海平面 < ViewState.nearBelow(80)，所以近景机位上限是 SEA_LEVEL+80
 NEAR_PROBE_YS = (145, 135, 125, 115, 105, 95, 85)   # 从高往低探，取「刚好看得见地形」的最低一档 + NEAR_UP
-PROBE_DIR = os.path.join(ROOT, ".tmp-g104-probe")
+NEAR_PROBE_NDC_Y = (0.5, 0.0, -0.4, -0.7, -0.95)    # 探位时竖中线打的五档视线（ndc_y 正=上，0=正中）
 
 # ---- 像素判据常量 ---------------------------------------------------------
 FRONTLINE_RGB = (0xD3, 0x2F, 0x2F)   # WarArtGeometry.FRONTLINE_COLOR_ARGB，alpha 255
@@ -255,7 +261,7 @@ def parse_war_line(line: str | None) -> dict:
 def parse_proj_line(line: str | None) -> dict:
     if not line:
         return {}
-    m = re.search(r"投影\s+(\w+)\s+weight=([\d.]+)\s+halfHeight=([\d.]+)\s+pitch=(-?[\d.]+)\s+yaw=(-?[\d.]+)", line)
+    m = re.search(r"投影\s+(\w+)\s+weight=([\d.]+)\s+halfHeight=(-?[\d.]+)\s+pitch=(-?[\d.]+)\s+yaw=(-?[\d.]+)", line)
     if not m:
         return {"raw": line}
     return {"kind": m.group(1), "weight": float(m.group(2)), "halfHeight": float(m.group(3)),
@@ -351,6 +357,10 @@ THREE_LINE = re.compile(r"setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+
 SETTLE_OK = re.compile(r"settle 成功：城 #(\d+)「(.+?)」建好了 @(-?\d+),(-?\d+) 人口(\d+)")
 # 实测：`[worldbox] travel city 4 → #4 前线城 (124.5, 110.0, 24.5)`——带查询参数、坐标是小数
 TRAVEL_LINE = re.compile(r"travel city .*?→ #(\d+) .*?\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)")
+# `/worldbox view picktest`：ground 是该像素视线打到远景地形的格，null = 打到天上
+PICK_GROUND = re.compile(r"点选测试 screen=\((-?\d+),(-?\d+)\) hit=(\S+) ground=\((-?\d+),(-?\d+)\)")
+# `/worldbox ui rects` 的首行：gui= 是 GUI 缩放后的尺寸（picktest 用的就是这套坐标）
+RECT_GUI = re.compile(r"RECT-BEGIN guiScale=(\d+) window=(\d+)x(\d+) gui=(\d+)x(\d+)")
 
 
 def parse_cities(lines: list[str]) -> list[dict]:
@@ -521,44 +531,225 @@ def ground_top_of(br: Bridge, cid: int) -> int:
     return int(round(y - 30))
 
 
-def frame_stats(path: str) -> dict:
-    img = load_rgb(path)
-    lum = img.mean(axis=2)
-    return {"mean": round(float(lum.mean()), 1),
-            "bottom_mean": round(float(lum[lum.shape[0] // 2:].mean()), 1),
-            "std": round(float(lum.std()), 1),
-            "colors": int(len(np.unique(img.reshape(-1, 3), axis=0)))}
+def gui_size(br: Bridge) -> tuple[int, int]:
+    """当前 GUI 缩放后的屏幕尺寸 —— picktest 的像素用的就是这套坐标。
+
+    `/worldbox view picktest <x> <y>` 走 `SandboxInputHandler.camera()` →
+    `Window.getGuiScaledWidth/Height` 归一化，和截图那 854x480 的帧缓冲不是一回事
+    （GUI 缩放 2 档时只有 427x240，直接拿帧缓冲坐标去点会把射线甩到画面外）。
+    档位别自己猜，问客户端要 `RECT-BEGIN` 那行。
+    """
+    mark = br.log.mark()
+    br.cmd("/worldbox ui rects")
+    hits = br.log.wait("RECT-BEGIN", mark, timeout=20)
+    m = RECT_GUI.search(hits[-1]) if hits else None
+    if not m:
+        raise SystemExit("拿不到 GUI 缩放尺寸（/worldbox ui rects 没回 RECT-BEGIN）：%s"
+                         % (hits[-1] if hits else "无日志"))
+    log("GUI 尺寸 %sx%s（窗口 %sx%s，缩放 %s 档）", m.group(4), m.group(5), m.group(2), m.group(3), m.group(1))
+    return int(m.group(4)), int(m.group(5))
+
+
+def pick_ground(br: Bridge, gw: int, gh: int, ndc_x: float, ndc_y: float) -> dict:
+    """问客户端：屏幕 (ndc_x,ndc_y) 这条视线打到远景地形的哪一格；null = 打到天上。
+
+    ndc 取 [-1,1]，(-1,-1) 是左下角、(0,0) 是正中。走的是和左键点选、和渲染同一条射线
+    （`ViewCommands.pickTest` → `ScreenRay.pick` + `FarTerrainClient.surfaceYAt`），
+    所以这是**几何判据**：天上再像地形、地形再像天，都骗不过它（像素判据做不到）。
+    """
+    sx = int(round((ndc_x + 1.0) * 0.5 * (gw - 1)))
+    sy = int(round((1.0 - (ndc_y + 1.0) * 0.5) * (gh - 1)))
+    mark = br.log.mark()
+    br.cmd("/worldbox view picktest %d %d" % (sx, sy))
+    hits = br.log.wait("点选测试", mark, timeout=20)
+    line = hits[-1] if hits else ""
+    m = PICK_GROUND.search(line)
+    ground = None
+    if m and m.group(4) != "null":
+        ground = (int(m.group(4)), int(m.group(5)))
+    return {"ndc": [round(ndc_x, 2), round(ndc_y, 2)], "screen": [sx, sy], "ground": ground, "raw": line}
+
+
+def probe_ground_y(br: Bridge, x: float, z: float, yaw: float, gw: int, gh: int,
+                   probe_y: int = SEA_LEVEL + 79, pitch: float = 70.0) -> dict:
+    """站高低头打一枪，反解**远景地形**的高度（`FarTerrainClient.surfaceYAt` 的 y）。
+
+    相机在 (x, probe_y, z)、pitch=70° 时中线射线水平前进 h 格落地，落差 = h·tan(70°)
+    ⇒ 地表 y = probe_y - h·tan(70°)。h 用落点格中心算（格宽 1 → 高度误差 ±2 格，够摆机位）。
+    `travel city` 报的是 MC 方块地面（这世界只有 y≈-6），和远景网格不是一套，别混。
+    """
+    cam = {"x": x, "y": float(probe_y), "z": z, "yaw": yaw, "pitch": float(pitch)}
+    place_camera(br, cam, "NEAR")
+    p = pick_ground(br, gw, gh, 0.0, 0.0)
+    g = p["ground"]
+    if g is None:
+        return {"ok": False, "probe_y": probe_y, "pitch": pitch, "pick": p}
+    h = math.hypot(g[0] + 0.5 - x, g[1] + 0.5 - z)
+    return {"ok": True, "probe_y": probe_y, "pitch": pitch, "ground": list(g),
+            "h": round(h, 2), "ground_y": round(probe_y - h * math.tan(math.radians(pitch)), 1),
+            "pick": p}
+
+
+def place_camera(br: Bridge, cam: dict, want: str) -> dict:
+    """摆机位并**复核真实朝向**，对上了才返回。
+
+    坑 1：`SandboxCameraController.enterOverview()` 进俯瞰段时把玩家朝向存档，
+    回近景那一帧 `releaseRotation()` 再原样写回（`OverviewOrientation.exit()` 之后清空）。
+    所以「先 tp 俯瞰、再 tp 近景」这种写法里，近景那次 tp 设的角度会在相位翻转的瞬间被存档
+    盖掉——存档若是抬头就是整幅天空（Item 104 的 G169/G172 就是这么废的）。
+    存档 exit 后清空，等相位真的翻过去再补一次 tp 就能钉住；这里再用 `view info` 的相机
+    pitch/yaw 验一遍（这一行是主相机看矢量反算的，不是抄玩家字段）。
+
+    坑 2：`ViewState.phase` 只看相机高度（相对海平面 > overviewAbove=120 → OVERVIEW，
+    < nearBelow=80 → NEAR，中间带保持原相位），且要 400ms 停留 + 渐变才翻。
+    **必须先 tp 到目标高度再等相位**，顺序反了永远等不到（相机不动相位不会自己变）。
+    """
+    expect_pitch = 90.0 if want == "OVERVIEW" else float(cam["pitch"])
+    for attempt in range(1, 5):
+        br.tp(cam["x"], cam["y"], cam["z"], cam["yaw"], cam["pitch"])   # 先挪高度，相位才会翻
+        wait_phase(br, want, timeout=20.0)
+        time.sleep(0.4)          # 渐变收尾那一帧才会 releaseRotation，等它写完
+        br.tp(cam["x"], cam["y"], cam["z"], cam["yaw"], cam["pitch"])   # 补盖存档朝向
+        time.sleep(0.35)
+        _, proj = br.view_info()
+        pitch, yaw = proj.get("pitch"), proj.get("yaw")
+        # 读不到朝向 ≠ 朝向对了：解析失败必须当失败再试（否则「核对」形同虚设，
+        # 而近景拍的就是抬头/低头反了的方向，判据照样过、画面照样没有血迹）。
+        if pitch is None or yaw is None:
+            log("机位复核（%s 第%d次）读不到朝向（%s）→ 当失败重试", want, attempt,
+                (proj.get("raw") or "").strip())
+            continue
+        dpitch = abs(pitch - expect_pitch)
+        dyaw = abs(yaw - cam["yaw"]) % 360.0
+        dyaw = min(dyaw, 360.0 - dyaw)
+        log("机位复核（%s 第%d次）pitch=%.1f/要%.1f yaw=%.1f/要%.1f", want, attempt, pitch,
+            expect_pitch, yaw, cam["yaw"])
+        if dpitch <= 3.0 and dyaw <= 3.0:
+            return proj
+    raise SystemExit("机位朝向复核 4 次都没对上（读不到或角度差太多），不拍了：%s"
+                     % json.dumps(cam, ensure_ascii=False))
+
+
+def terrain_seen(br: Bridge, cam: dict, gw: int, gh: int) -> list[dict]:
+    """竖中线打五档视线，看落到远景地形的哪几格（顺带量落点离相机多远）。
+
+    离相机 < 8 格的落点一律作废：相机埋在地里时射线第一步就撞到自己那格，
+    那也是「非 null」，不算「看得见地形」。
+    """
+    out = []
+    for ndc_y in NEAR_PROBE_NDC_Y:
+        p = pick_ground(br, gw, gh, 0.0, ndc_y)
+        g = p["ground"]
+        if g is not None:
+            p["dist"] = round(math.hypot(g[0] - cam["x"], g[1] - cam["z"]), 1)
+            if p["dist"] < 8.0:
+                p["ground"] = None      # 相机自己那格：埋在地下也会「命中」，不算看见地形
+                p["buried"] = True
+        out.append(p)
+    return out
+
+
+def aim_at_target(br: Bridge, cam: dict, target: dict, gw: int, gh: int,
+                  lo: float = 1.0, hi: float = 70.0, tol: float = 10.0, tries: int = 9) -> dict:
+    """二分 pitch，把目标城那格摆到画面正中。
+
+    「离地 30、退 55 ⇒ 城在视线下方 28.6°」只在相机脚下和目标地表等高时成立；远景地形
+    五六十格内差十几格就能把城顶出画面。这里直接问客户端中心射线落在哪一格，
+    按落点 z 和目标 z 的差二分 —— 和渲染共用同一条射线，地形再野也不会算偏。
+    """
+    toward = -1.0 if (cam["yaw"] % 360.0) > 90.0 else 1.0   # 视线前进方向在 z 上的符号（yaw=180 朝 -z）
+    best = {"center_ground": None, "dz": None, "pitch": cam["pitch"], "ok": False}
+    lo_p, hi_p = lo, hi
+    for i in range(tries):
+        p = (lo_p + hi_p) / 2.0
+        cam["pitch"] = round(p, 2)
+        place_camera(br, cam, "NEAR")
+        g = pick_ground(br, gw, gh, 0.0, 0.0)["ground"]
+        if g is None:
+            log("瞄准 pitch=%.1f 中线打到天上 → 需要更低头的角度", p)
+            lo_p = p
+            continue
+        past = (g[1] - target["z"]) * toward        # >0 = 落点已越过目标城（视线太平）
+        dz = g[1] - target["z"]
+        log("瞄准 pitch=%.1f 中线落点 (%d,%d) 目标 (%d,%d) dz=%+d", p, g[0], g[1], target["x"], target["z"], dz)
+        if best["center_ground"] is None or abs(dz) < abs(best["dz"]):
+            best = {"center_ground": list(g), "dz": dz, "pitch": cam["pitch"], "ok": abs(dz) <= tol}
+        if abs(dz) <= tol and abs(g[0] - target["x"]) <= tol:
+            break
+        if past > 0:
+            lo_p = p                # 越过目标 = 角度太小，往陡里走
+        else:
+            hi_p = p
+    cam["pitch"] = best["pitch"]
+    place_camera(br, cam, "NEAR")
+    if abs(best["dz"] or 0) > 25:
+        raise SystemExit("近景瞄准失败：中线落点离前线城 %+d 格，城多半不在画面里（%s）"
+                         % (best["dz"] or 0, json.dumps(best, ensure_ascii=False)))
+    if not best["ok"]:
+        log("警告：近景瞄准只收敛到 dz=%+d 格（容差 %.0f），城可能偏出画面中线", best["dz"] or 0, tol)
+    return best
 
 
 def probe_near_camera(br: Bridge, front: dict) -> dict:
-    """近景机位高度靠试拍定，不能信 travel city 给的 y。
+    """近景机位：高度按远景地形量出来、朝向必须复核、俯仰按目标城二分。
 
-    travel city 报的是沙盘里 **MC 方块** 的地面（这世界只有 y≈-6），而近景画的是远景网格那层
-    地形（海平面 66、地表 66~100）——按 -6+30 摆相机会埋进地里，拍出来整幅近黑（上一轮
-    g172-clean / g172-near 就是这么报废的）。这里从高往低逐档试拍，取「刚好看得见地形」
-    的那一档再抬 NEAR_UP，等于离地 NEAR_UP 格。
+    高度不能信 travel city 给的 y：那报的是沙盘里 **MC 方块** 的地面（这世界只有 y≈-6），
+    而近景画的是远景网格那层地形（海平面 66、地表 66~100）——按 -6+30 摆相机会埋进地里。
+    先站在 y=145（海平面 +79，仍在 NEAR 段）低头 70° 打一枪，用落点反解地表高度，
+    再按「地表 + NEAR_UP」摆机位；量不出来才退回从高往低逐档试拍（取最低可见档 + NEAR_UP）。
+
+    「看得见地形」的判据以前是像素（下半屏亮度>30、色数>500），天空+云也能过，七档全过、
+    lowest 恒等于最后一档，等于没判据。现在改成 picktest 的几何读数（同渲染同一条射线）。
     """
     z_sign = -1.0 if front["z"] - NEAR_BACK >= 8 else 1.0
     z = front["z"] + z_sign * NEAR_BACK
     yaw = 0.0 if z_sign < 0 else 180.0
-    samples = []
+    gw, gh = gui_size(br)
+    samples: list[dict] = []
+
+    def sample(y: int) -> bool:
+        cam = {"x": front["x"], "y": float(y), "z": z, "yaw": yaw, "pitch": float(NEAR_PITCH)}
+        place_camera(br, cam, "NEAR")
+        seen = terrain_seen(br, cam, gw, gh)
+        ok = any(s["ground"] is not None for s in seen)
+        samples.append({"y": y, "terrain_seen": ok, "picks": seen})
+        log("近景探位 y=%d 地形可见=%s 落点=%s", y, ok,
+            [(s["ndc"][1], s["ground"], s.get("dist")) for s in seen])
+        return ok
+
+    meas = probe_ground_y(br, front["x"], z, yaw, gw, gh)
+    y = None
     lowest = None
-    for y in NEAR_PROBE_YS:
-        br.tp(front["x"], y, z, yaw, NEAR_PITCH)
-        time.sleep(0.8)
-        path = br.shot_to(os.path.join(PROBE_DIR, "near-y%03d.png" % y))
-        st = frame_stats(path)
-        st["y"] = y
-        samples.append(st)
-        log("近景探位 y=%d 亮度均值%.1f 下半%.1f 色数%d", y, st["mean"], st["bottom_mean"], st["colors"])
-        if st["bottom_mean"] > 30.0 and st["colors"] > 500:
-            lowest = y
-    if lowest is None:
-        raise SystemExit("近景探位全黑，近景相位下没画出地形：%s" % json.dumps(samples, ensure_ascii=False))
-    y = min(lowest + NEAR_UP, SEA_LEVEL + 75)
-    log("近景机位 y=%d（最低可见档 %d + %d，z 侧 %+.0f）", y, lowest, NEAR_UP, z_sign)
-    return {"x": front["x"], "y": y, "z": z, "yaw": yaw, "pitch": NEAR_PITCH,
-            "probe_lowest_visible": lowest, "probe": samples}
+    if meas.get("ok"):
+        cand = int(round(meas["ground_y"] + NEAR_UP))
+        cand = max(SEA_LEVEL + 20, min(cand, SEA_LEVEL + 78))
+        log("近景地表量测：y=%d 低头 %.0f° 落点 %s 水平 %.1f 格 → 地表 y≈%.1f，机位 y=%d（离地 %d 格）",
+            meas["probe_y"], meas["pitch"], meas["ground"], meas["h"], meas["ground_y"],
+            cand, cand - int(round(meas["ground_y"])))
+        if sample(cand):
+            y = cand
+        else:
+            log("警告：量测高度 y=%d 看不到地形（地表 y≈%.1f），退回逐档试拍", cand, meas["ground_y"])
+    else:
+        log("近景地表量测打空（y=%d 低头 %.0f° 落点 null），退回逐档试拍",
+            meas["probe_y"], meas["pitch"])
+    if y is None:
+        for yy in NEAR_PROBE_YS:
+            if sample(yy):
+                lowest = yy
+        if lowest is None:
+            raise SystemExit("近景探位 %s 全打不到地形（picktest ground 全 null），机位朝向/高度不对：%s"
+                             % (list(NEAR_PROBE_YS), json.dumps(samples, ensure_ascii=False)))
+        y = min(lowest + NEAR_UP, SEA_LEVEL + 75)
+    cam = {"x": front["x"], "y": float(y), "z": z, "yaw": yaw, "pitch": float(NEAR_PITCH)}
+    aim = aim_at_target(br, cam, front, gw, gh)
+    log("近景机位 (%s,%s,%s) yaw=%.0f pitch=%.1f（%s；中线落点 %s）",
+        front["x"], y, z, yaw, cam["pitch"],
+        "地表量测 + %d" % NEAR_UP if lowest is None else "逐档最低可见 %d + %d" % (lowest, NEAR_UP),
+        aim.get("center_ground"))
+    return {"x": front["x"], "y": y, "z": z, "yaw": yaw, "pitch": cam["pitch"],
+            "gui_size": [gw, gh], "ground_probe": meas, "probe_lowest_visible": lowest,
+            "probe": samples, "aim": aim}
 
 
 def place_front_city(br: Bridge, anchor: dict) -> dict:
@@ -609,10 +800,8 @@ def place_front_city(br: Bridge, anchor: dict) -> dict:
 def stage_g168(br: Bridge, args, state: dict) -> dict:
     log("== G168：宣战前后同机位，数纯 #D32F2F 战线红")
     ov = state["camera"]["overview"]
-    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
-    wait_phase(br, "OVERVIEW", timeout=25)
+    proj = place_camera(br, ov, "OVERVIEW")
     time.sleep(1.5)
-    _, proj = br.view_info()
     log("投影：%s", proj.get("raw", proj))
     war_before, rec_before = br.view_war()
     log("宣战前 view war：%s", war_before)
@@ -648,8 +837,7 @@ def stage_g168(br: Bridge, args, state: dict) -> dict:
 def stage_g171(br: Bridge, args, state: dict) -> dict:
     log("== G171：同一支行军军队隔一天两帧，量虚线端点位移与线长")
     ov = state["camera"]["overview"]
-    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
-    wait_phase(br, "OVERVIEW", timeout=25)
+    place_camera(br, ov, "OVERVIEW")
     time.sleep(1.0)
     br.pcmd("worldbox sim march %d" % MARCH_SPEED)
     br.speed0()
@@ -671,6 +859,16 @@ def stage_g171(br: Bridge, args, state: dict) -> dict:
             break
     if not started:
         raise SystemExit("sim attack 起不来军队（所有候选城都没成），最后回执：%s" % res)
+
+    # 开拍前的军队起点：量线长要用它当基准。G168 宣战后战备期军队已经在走（默认速度 4 格/天），
+    # 这时它离锚城中心已经不是 0 格了——按「城中心→前线城 = 100 格」算期望会把这段算丢。
+    time.sleep(0.8)
+    _, rec_pre = br.view_war()
+    state["g171_pre"] = rec_pre
+    log("开拍前军队起点：line=%s marchq=%s march0=%s", rec_pre.get("line"), rec_pre.get("marchq"),
+        rec_pre.get("march0"))
+    if rec_pre.get("line") != 1:
+        log("警告：开拍前 line=%s（不是 1），后面 march0 可能串到别的军队", rec_pre.get("line"))
 
     # 先让军队走 3 天，离开锚城的名牌/横幅区：虚线靠外那一端要落在走廊中段，
     # 否则它和城的界面像素在差分里糊成一团，量出来的「端点」其实是横幅。
@@ -737,18 +935,16 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     ai_pids = {c["pid"] for c in state["cities"]}
 
     # 0) 近景战前干净帧：三组图共用的差分基准
-    br.tp(near["x"], near["y"], near["z"], near["yaw"], near["pitch"])
-    wait_phase(br, "NEAR", timeout=25)
-    time.sleep(1.0)
+    place_camera(br, near, "NEAR")
+    time.sleep(1.0)      # 相位翻转在 progress>=0.5，投影还在 blend（dwell 400ms + fade 300ms）
     war_clean, rec_clean = br.view_war()
     br.shot("g172-clean.png")
     log("近景战前干净帧：%s", war_clean)
     if rec_clean.get("stains", 0):
         log("警告：进 battle 时近景就有血迹（%s），差分基准不干净", rec_clean.get("raw"))
 
-    # 1) 回俯瞰，把上一场留下的血迹等干净
-    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
-    wait_phase(br, "OVERVIEW", timeout=25)
+        # 1) 回俯瞰，把上一场留下的血迹等干净
+    place_camera(br, ov, "OVERVIEW")
     rec_gone = wait_stains_gone(br, 20.0)
     if rec_gone.get("stains", 0):
         log("警告：等 20s 血迹还没散（%s），照常往下走", rec_gone.get("raw"))
@@ -812,10 +1008,9 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
 
     # 4) 近景连拍：破城/战斗帧 → 2s → 13s（同一机位，差别只有血迹寿命）
     t0 = time.time()
-    br.tp(near["x"], near["y"], near["z"], near["yaw"], near["pitch"])
-    wait_phase(br, "NEAR", timeout=25)
-    time.sleep(1.0)      # 相位翻转在 progress>=0.5，投影还在 blend（dwell 400ms + fade 300ms）；
-                        # 不等就拍，g169-2s 与干净帧的差分里会全是投影渐变
+    place_camera(br, near, "NEAR")
+    time.sleep(1.2)      # 相位翻转在 progress>=0.5，投影还在 blend（dwell 400ms + fade 300ms）；
+                         # 不等就拍，g169-2s 与干净帧的差分里会全是投影渐变
     war_fire, rec_fire = br.view_war()
     br.shot("g170-fire.png")
     t_fire = time.time() - t0
@@ -838,8 +1033,7 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     log("t=%.2fs 消失帧（近景）：%s", t_13s, war_13s)
 
     # 5) 回俯瞰补一张破城帧（俯瞰里火焰大概率被房子挡住，只作旁证）
-    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
-    wait_phase(br, "OVERVIEW", timeout=25)
+    place_camera(br, ov, "OVERVIEW")
     br.shot("g170-fire-overview.png")
 
     return {
@@ -992,6 +1186,21 @@ def measure_g171(res: dict, state: dict) -> dict:
     days = state.get("g171_days") or {"t0": 3, "t1": 4}
     d = math.hypot(front["x"] - anchor["x"], front["z"] - anchor["z"])
     geo: dict = {"anchor_to_front_blocks": round(d, 2), "march_speed": speed, "days": days}
+    # 期望线长的基准是**军队开拍时的真实起点**，不是城中心：G168 宣战后战备期军队已经在走
+    # （默认 marchSpeed=4），到 G171 开拍时离城中心已经 pre_march_blocks 格。早先按
+    # `d - speed*days` 算，等于把这段已经走过的路又算进「还没走」里，每条都差 -16
+    # （实测 16 = 4 天 × 4 格/天，正是 G168 战备期走的那段）。
+    pre = (state.get("g171_pre") or {}).get("march0")
+    if pre:
+        base_len = math.hypot(pre["to"][0] - pre["from"][0], pre["to"][1] - pre["from"][1])
+        geo["base_from_blocks"] = [round(v, 2) for v in pre["from"]]
+    else:
+        base_len = d
+        geo["warning"] = "没读到开拍前的军队起点（g171_pre），退化成按城中心起算"
+    geo["base_length_blocks"] = round(base_len, 2)
+    geo["pre_march_blocks"] = round(d - base_len, 2)
+    geo["anchor_expected_length_blocks"] = {name: round(d - speed * days.get(name, 0), 2)
+                                            for name in ("t0", "t1")}
     for name in ("t0", "t1"):
         rec = (res.get("war") or {}).get(name) or {}
         entry = {"line": rec.get("line"), "marchq": rec.get("marchq"), "phase": rec.get("phase")}
@@ -1002,7 +1211,7 @@ def measure_g171(res: dict, state: dict) -> dict:
             entry.update({
                 "from": [fx, fz], "to": [tx, tz],
                 "length_blocks": round(math.hypot(tx - fx, tz - fz), 2),
-                "expected_length_blocks": round(d - speed * days.get(name, 0), 2),
+                "expected_length_blocks": round(base_len - speed * days.get(name, 0), 2),
                 "from_to_front_blocks": round(math.hypot(front["x"] - fx, front["z"] - fz), 2),
             })
         else:
@@ -1031,7 +1240,8 @@ def measure_g171(res: dict, state: dict) -> dict:
             out["why"] = ("端点没向目标城缩" if len_delta <= 0.5 else
                           "终点在两帧里不一致（不是钉在目标城）" if not out["endpoint_fixed"] else
                           "端点位移太小" if move <= 0.5 else
-                          "线长与几何预期差 > 3 格")
+                          "线长与几何预期差 > 3 格（t0 %+.2f / t1 %+.2f，起点基准 %.2f 格）"
+                          % (err["t0"], err["t1"], base_len))
     out["verdict"] = "通过" if ok else "未通过"
     return out
 
@@ -1167,11 +1377,14 @@ def band_near_city(pre_path: str, after_path: str, state: dict, radius_blocks: f
 
 
 def band_full(pre_path: str, after_path: str, thr: int = 12) -> dict:
-    """同机位两帧差分 + 全帧血迹/火焰色带（近景用）。
+    """同机位两帧差分 + 全帧血迹/火焰/战线纯红色带（近景用）。
 
     近景不开「离前线城多少格」那个窗口：透视投影下城的屏幕位置不是 frontier_frame 那套正交公式，
     而近景镜头本来就只对着战场，全帧就是战场。判据只用**差分后**的色带 —— 绝对计数没用，
     干净帧自己就带 996 个「血迹色」像素（屋顶 + 红土地形）。
+
+    `frontline` 是 #D32F2F 精确色（±12）：血迹是 #8E1414，两者在 blood 宽色带里分不开，
+    G172 的「差异里非血迹的纯红 ≈ 0」只能靠精确色 + 差分来判；绝对计数会把静态红屋顶也算进去。
     """
     a = load_rgb(pre_path)
     b = load_rgb(after_path)
@@ -1181,6 +1394,10 @@ def band_full(pre_path: str, after_path: str, thr: int = 12) -> dict:
     out = {"diff_px": int(diff.sum()), "diff_bbox": bbox_of(diff)}
     for name, mask in band_masks(b).items():
         out[name] = {"count": int((mask & diff).sum()), "abs_after": int(mask.sum())}
+    front_mask = ((np.abs(b[:, :, 0] - FRONTLINE_RGB[0]) <= FRONTLINE_TOL)
+                  & (np.abs(b[:, :, 1] - FRONTLINE_RGB[1]) <= FRONTLINE_TOL)
+                  & (np.abs(b[:, :, 2] - FRONTLINE_RGB[2]) <= FRONTLINE_TOL))
+    out["frontline"] = {"count": int((front_mask & diff).sum()), "abs_after": int(front_mask.sum())}
     return out
 
 
@@ -1212,6 +1429,8 @@ def measure_battle(res: dict, state: dict) -> dict:
     out["blood_2s_px"] = out["s2_bands"]["blood"]["count"]
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
     out["near_blood_px"] = out["near_bands"]["blood"]["count"]
+    out["near_frontline_diff_px"] = out["near_bands"]["frontline"]["count"]
+    out["near_frontline_abs_px"] = out["near_bands"]["frontline"]["abs_after"]
     vw = out["view_war"]
     out["stains"] = {k: vw[k].get("stains") for k in vw}
     out["bloodq"] = {k: vw[k].get("bloodq") for k in vw}
@@ -1221,8 +1440,8 @@ def measure_battle(res: dict, state: dict) -> dict:
     g169_ok = out["blood_2s_px"] > 0 and out["blood_13s_px"] == 0 and out["stains"]["s13"] == 0
     # G170：破城帧真的 captured，且差分里数得到火焰色带
     g170_ok = out["captured"] is True and out["flame_px"] > 0
-    # G172：近景不画战线（非血迹纯红 = 0），但地上的血迹看得见
-    g172_ok = out["near_abs_frontline_px"] == 0 and out["near_blood_px"] > 0
+    # G172：近景不画战线（差异里非血迹纯红 = 0），但地上的血迹看得见
+    g172_ok = out["near_frontline_diff_px"] == 0 and out["near_blood_px"] > 0
     out["verdicts"] = {"g169": "通过" if g169_ok else "未通过",
                        "g170": "通过" if g170_ok else "未通过",
                        "g172": "通过" if g172_ok else "未通过"}
