@@ -159,6 +159,7 @@ verify_banner "$OUT/02-ortho.png" "$TMP/o_boxes.txt"
 MARK2=$(log_mark)
 ccmd_checked "/worldbox view info"
 log_assert "ORTHO weight=1.00" "拍 02-ortho 时确实是正交段" "$MARK2"
+scmd "/worldbox ui hud on"; sleep 1   # 后面的图恢复 AUI HUD（HUD 图标本身按源资产验，见 G242）
 
 echo "== _s 选中态（金圈随选中走） =="
 aim 560 120 560 540 86 730
