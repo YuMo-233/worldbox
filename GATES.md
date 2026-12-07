@@ -478,10 +478,11 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: worldbox 检出根
   实测（2026-12-07）：`34:  YUMOAI_REF: 36bc176ba10e2b912be2cd84acdc5150015dadf3`；`88:` 与 `135:` 两行都是 `run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.2/`；env 块注释改成「当前钉的是 yumoai main 上『AUI 跟随界面缩放』合入后的 merge commit / 36bc176…（yumoai PR #8，gradle.properties mod_version=1.1.2），和上面坐标 1.1.2 对齐」。`git diff origin/master -- .github/workflows/build.yml` 只有这三处 hunk（`YUMOAI_REF` + 注释两行）。
 
-- [ ] G184: PR 上 CI 绿
+- [x] G184: PR 上 CI 绿
   CHECK: `gh pr checks <PR 号> --repo YuMo-233/worldbox`；`gh run view <run 号> --json conclusion,jobs -q '.conclusion, (.jobs[]|.name+" "+.conclusion)'`
   EXPECT: `build` 与 `game-test` 两个 job 都 `success`，总结论 `success`
   CWD: worldbox 检出根
+  实测（2026-12-07）：PR #14，run 47751232930（head 222c305）`conclusion=success`，`build success` + `game-test success`。日志里两个 job 都执行了 `ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.2/` 且失败即红；yumoai 源码检出后 `BUILD SUCCESSFUL`（build 22s / game-test 20s）；512 与 1024 两个尺寸都 `All 86 required tests passed :)`（04:46:36 / 04:49:00）。
 
 - [x] G185: 本地编译（尽力而为，本机内存不够就靠 CI）
   CHECK: `D:\app\mc-ai-scaffold\bin\mcgate.cmd status`；`./gradlew compileJava --console=plain`
