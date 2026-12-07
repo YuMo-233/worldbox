@@ -60,17 +60,50 @@ public final class EventLogPanel {
     /** 每行现在是不是挂着高亮类，只在真正变化时才 setText / 改类。 */
     private static final boolean[] rowLit = new boolean[ROWS];
 
+    /**
+     * HUD 文档树挂上了没（item 144）：{@link AuiHud#tick()} 每 tick 建好两份主页面后置 true，
+     * {@link AuiHud#remove(String)} 拆 HUD 时经 {@link #detach()} 清掉。
+     *
+     * <p>只认这个标记，不认「文档此刻活没活」—— 文档被清掉之后本类绝不自己
+     * {@code Document.create}，否则每 tick 造一份新文档、CSS 还没套上就被画出来，
+     * 就是「整屏黑字裸 Event Log」那一帧。</p>
+     */
+    private static boolean mounted;
+
     private EventLogPanel() {}
+
+    /** HUD 视图挂载完成（{@link AuiHud} 建好主文档后调用）。 */
+    static void attach() {
+        mounted = true;
+    }
+
+    /**
+     * 这一 tick 该不该画（item 144）：判定逻辑放在不依赖 Minecraft 的 {@link HudOverlayGate}，
+     * 这里只是给调用方留一个语义直白的入口。
+     *
+     * @param hudOn   HUD 总开关（沙盘维度 + 快照已到 + {@code snapshot.hud()}）
+     * @param mounted HUD 视图是否还挂着（{@link #attach()} 过且之后没被拆）
+     * @return 两个条件同时成立才画；HUD 关掉后一律不画，也不重建文档
+     */
+    public static boolean shouldTick(boolean hudOn, boolean mounted) {
+        return HudOverlayGate.shouldTick(hudOn, mounted);
+    }
 
     /** 每客户端 tick 调一次（由 {@link SandboxHud#onClientTick} 驱动）。 */
     public static void tick() {
         AuiHud.bootstrap();
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
-            detach();
+        SimSnapshot snapshot = SimClientState.snapshot();
+        boolean hudOn = minecraft.level != null && SandboxDimension.isSandbox(minecraft.level)
+                && snapshot != null && snapshot.hud();
+        if (!shouldTick(hudOn, mounted)) {
+            // 未挂载（HUD 关 / 已拆）：什么都不做。文档已由 AuiHud 拆掉，这里再 detach()
+            // 只会被下一 tick 重建，正是 item 144 的病根。
+            if (!hudOn) {
+                detach();
+            }
             return;
         }
-        SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.log()) {
             detach();
             return;
@@ -100,8 +133,9 @@ public final class EventLogPanel {
         }
     }
 
-    /** 拆掉文档（离开沙盘 / 日志被关掉）。{@link AuiHud#remove(String)} 也会调它。 */
+    /** 拆掉文档（离开沙盘 / 日志被关掉 / HUD 整个关掉）。{@link AuiHud#remove(String)} 也会调它。 */
     public static void detach() {
+        mounted = false;
         if (doc != null) {
             ApricityUI.removeDocument(PATH);
         }

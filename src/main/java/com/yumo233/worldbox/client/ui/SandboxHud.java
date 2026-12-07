@@ -124,9 +124,19 @@ public final class SandboxHud implements LayeredDraw.Layer {
         }
         wasSandbox = sandbox;
         AuiHud.tick();
-        // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位
-        EventLogPanel.tick();
-        SelectionPanel.tick();
+        // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位。
+        // item 144：hud 是总闸 —— hud off 之后连 tick 都不给，否则 EventLogPanel 每 tick
+        // 重建一份裸文档（CSS 没套上就被画），整屏黑字盖住画面；这里同时补一次 detach，
+        // 保证 hud off 时一块浮层都不剩。
+        SimSnapshot snapshot = SimClientState.snapshot();
+        boolean overlaysOn = sandbox && snapshot != null && snapshot.hud();
+        if (overlaysOn) {
+            EventLogPanel.tick();
+            SelectionPanel.tick();
+        } else {
+            EventLogPanel.detach();
+            SelectionPanel.detach();
+        }
     }
 
     /**

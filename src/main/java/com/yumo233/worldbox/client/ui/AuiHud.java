@@ -91,6 +91,9 @@ public final class AuiHud {
         if (!ensureDocuments()) {
             return;
         }
+        // item 144：主文档还活着，事件日志才允许自己建文档。HUD 关掉走上面的 remove()，
+        // 日志层拿不到这个信号就每 tick 重建一份没套 CSS 的裸文档，整屏黑字盖住画面。
+        EventLogPanel.attach();
         updateStatus(snapshot);
         updateSelection(minecraft, snapshot);
     }
