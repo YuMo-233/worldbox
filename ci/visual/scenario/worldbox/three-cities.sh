@@ -188,6 +188,40 @@ wait_plates_stable() {
     return 1
 }
 
+# 断言场景（D 方案：干净帧）。
+# 主控拍板的落地：像素断言帧一律在「AUI 浮层全关」的状态下拍（hud off + panel off，
+# 事件日志跟 hud 一起隐、选中面板跟 panel 一起隐），同机位再补一张全量帧（浮层全开）
+# 只进 artifact 给人眼观感。**门禁判据本身一字未改**——关浮层只影响拍图时机，
+# 不改 G167 的阈值、不改它比的是不是「牌开/牌关」。
+# 每个场景出三张：
+#   <name>-clean.png              浮层全关、名牌开   —— G167 的 A 图
+#   <name>-clean-dup.png          隔 3 s 连拍一张     —— 量同状态噪声（frame_diff 的 A 图）
+#   <name>-clean-labels-off.png   名牌关             —— G167 的 B 图（差分底图）
+#   <name>-full.png               浮层全开            —— 只进 artifact，不进门禁
+assert_scene() {
+    local name="$1"; shift
+    tp "$@"
+    sleep 12
+    wait_plates_stable 180
+    srv '/worldbox ui hud off'
+    srv '/worldbox ui panel off'
+    sleep 4
+    shot "${name}-clean.png"
+    sleep 3
+    shot "${name}-clean-dup.png"        # 中间不发任何指令：只量「同状态两帧差多少」
+    sleep 1
+    srv '/worldbox ui labels off'
+    sleep 2
+    shot "${name}-clean-labels-off.png"
+    srv '/worldbox ui labels on'
+    srv '/worldbox ui hud on'
+    srv '/worldbox ui panel on'
+    sleep 3
+    shot "${name}-full.png"
+    dump_diag "  ${name} 全量帧"
+    echo
+}
+
 echo "== 建世界（种子 $SEED，创造） =="
 # 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
@@ -227,86 +261,26 @@ sleep 3
 wait_in_sandbox || true
 check_in_sandbox
 
-echo "== 画面 01：透视（城牌 + 军牌同屏） =="
-tp "${PERSP[@]}"
-sleep 20          # llvmpipe 下区块生成 + 首帧都很慢，等足
-wait_plates_stable 180
-shot 01-city-and-army-perspective.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 01-city-and-army-perspective-labels-off.png   # G167 差分的对照底图
-srv '/worldbox ui labels on'
-sleep 2
+echo "== 画面 01：透视（G168 机位，干净帧） =="
+assert_scene 01-city-and-army-perspective "${PERSP[@]}"
 
-echo "== 画面 01b：透视 + hud/panel 都关（A/B 诊断，不作交付） =="
-# 云端 01 里 [124,268,343,326] 那块牌「开牌/关牌」两张图都黑（牌体亮度 25，本机 67，
-# 本机文字区 165 个亮像素），关 hud 也不恢复；这一组再关掉 panel（选中/状态面板），
-# 看压在上面的是不是它。跟 01 只差这两个开关，其余机位、光照、时间完全一样。
+echo "== 画面 02：正交俯瞰（G168 机位，干净帧） =="
+assert_scene 02-city-and-army-ortho "${ORTHO[@]}"
+
+echo "== 画面 02b：正交同机位只关 hud（A/B 诊断，隔离事件日志层） =="
+# 定位结论（run 19/20）：02 里两块牌 text=0 是 AUI 浮层在 llvmpipe 下糊在牌上，
+# 关 hud + panel 之后牌体亮度回到本机量级。这一组只关 hud，用来把「事件日志」
+# 和「选中面板」两层分开——关 hud 之后如果某块牌还是黑的，压它的就是 panel。
 srv '/worldbox ui hud off'
-srv '/worldbox ui panel off'
-sleep 5
+sleep 4
 wait_plates_stable 120
-shot 01b-city-and-army-perspective-hudpaneloff.png
+shot 02b-city-and-army-ortho-hudoff.png
 sleep 1
 srv '/worldbox ui labels off'
 sleep 2
-shot 01b-city-and-army-perspective-hudpaneloff-labels-off.png
+shot 02b-city-and-army-ortho-hudoff-labels-off.png
 srv '/worldbox ui labels on'
-sleep 1
 srv '/worldbox ui hud on'
-srv '/worldbox ui panel on'
-sleep 3
-
-echo "== 画面 02：正交俯瞰 =="
-tp "${ORTHO[@]}"
-sleep 10
-check_mode ORTHO
-wait_plates_stable 180
-shot 02-city-and-army-ortho.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 02-city-and-army-ortho-labels-off.png
-srv '/worldbox ui labels on'
-sleep 2
-
-echo "== 画面 02b：同机位关 HUD 面板再拍一组（A/B 诊断，不作交付） =="
-# 云端 02 里左下那块牌的下半截被一条半透明暗带压住：同一区域「开牌图」相对
-# 「关牌底图」被乘上稳定的 0.42~0.60 系数（两次 run 逐像素一致），文字区亮像素
-# 因此判 0 → G167 exit=4；本机同一帧没有这条暗带。
-# 怀疑是 HUD 面板（右上是 AUI 面板、左下是事件日志）在不同渲染器下画法不同。
-# 这组图**只做诊断、不作交付**：门禁不能靠「拍之前先关 HUD」过关。
-srv '/worldbox ui hud off'
-sleep 5
-wait_plates_stable 120
-shot 02-city-and-army-ortho-hudoff.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 02-city-and-army-ortho-hudoff-labels-off.png
-srv '/worldbox ui labels on'
-sleep 1
-srv '/worldbox ui hud on'
-sleep 3
-
-echo "== 画面 02c：正交 + hud/panel 都关（A/B 诊断，不作交付） =="
-# 02b 关了 hud 之后，正交里那块 185x31 的牌还是黑的（牌体 28.2，本机同牌 77.8），
-# 说明还有另一层界面压在上面。这一组只多加一个 panel 开关，用来把「hud」和
-# 「panel」分开。跟 02 只差开关，机位与光照完全一样。
-srv '/worldbox ui hud off'
-srv '/worldbox ui panel off'
-sleep 5
-wait_plates_stable 120
-shot 02c-city-and-army-ortho-hudpaneloff.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 02c-city-and-army-ortho-hudpaneloff-labels-off.png
-srv '/worldbox ui labels on'
-sleep 1
-srv '/worldbox ui hud on'
-srv '/worldbox ui panel on'
 sleep 3
 
 echo "== 画面 03 / 04：选中态 =="
@@ -325,15 +299,7 @@ echo "== 画面 05：回透视机位再拍一次（对照 01，看「首拍 vs �
 # 01 这一张是在刚进沙盘、区块还没流式加载完时拍的，云端的牌是一堆几像素的碎片
 # （G167 因此找不到牌）。隔两分钟、整场都热了再拍同一机位，用来判断这是预热问题
 # 还是渲染差异。
-tp "${PERSP[@]}"
-sleep 15
-wait_plates_stable 180
-shot 05-perspective-rewarm.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 05-perspective-rewarm-labels-off.png
-srv '/worldbox ui labels on'
+assert_scene 05-perspective-rewarm "${PERSP[@]}"
 
 echo "== 画面 06：透视 + 关掉像素风合成（A/B 诊断） =="
 # 【诊断用，不是交付画面】
@@ -345,15 +311,7 @@ echo "== 画面 06：透视 + 关掉像素风合成（A/B 诊断） =="
 # 牌重新出现 → 根因确认在合成 pass 的深度写入；牌仍然没有 → 怀疑点排除。
 srv '/worldbox pixel off'
 sleep 5
-tp "${PERSP[@]}"
-sleep 15
-wait_plates_stable 180
-shot 06-perspective-pixeloff.png
-sleep 1
-srv '/worldbox ui labels off'
-sleep 2
-shot 06-perspective-pixeloff-labels-off.png
-srv '/worldbox ui labels on'
+assert_scene 06-perspective-pixeloff "${PERSP[@]}"
 srv '/worldbox pixel on'
 sleep 2
 
@@ -385,7 +343,7 @@ echo "== 画面 09：贴地低机位（牌压在山脊/地面上） =="
 # 射线找方块）命中就整块丢掉——第 1 轮云端日志实证过「本帧画 0 块（遮挡剔除 4 块）」；
 # 新行为只按「投影后牌面尺寸小于可读下限」剔，不看几何，所以牌照样画在山脊上。
 # 判读：G167 在 09 上能认出「1 胶囊 + 1 矩形」，且两块牌的 bbox 落在画面下半（地形区）。
-pair 09-perspective-groundlevel 700 88 620 56 4   # 城#1 约 264 格，俯仰 4°
+assert_scene 09-perspective-groundlevel 700 88 620 56 4   # 城#1 约 264 格，俯仰 4°
 
 echo "== 场景结束，产物 =="
 ls -l "$OUT"

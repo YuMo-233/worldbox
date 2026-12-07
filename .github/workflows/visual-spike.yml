@@ -276,26 +276,22 @@ jobs:
             esac
             echo "| $name | $code | $plates |" >>build/g167-summary.md
           }
-          run_gate 01-透视 "$VB_SHOT_DIR/01-city-and-army-perspective.png" \
-                            "$VB_SHOT_DIR/01-city-and-army-perspective-labels-off.png"
-          # 01b 是 A/B 诊断：同机位把 hud 与 panel 都关掉。用来判断透视里那块「开关牌都黑」
-          # 的牌子是被哪一层界面压住的。**不作交付**。
-          run_gate 01b-透视关HUD和面板 "$VB_SHOT_DIR/01b-city-and-army-perspective-hudpaneloff.png" \
-                            "$VB_SHOT_DIR/01b-city-and-army-perspective-hudpaneloff-labels-off.png"
-          run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho.png" \
-                            "$VB_SHOT_DIR/02-city-and-army-ortho-labels-off.png"
-          # 02b 是 A/B 诊断：同一机位关掉 HUD 面板再拍一组。它只用来判断「02 的 exit=4
-          # 是不是 HUD 面板把牌压暗造成的」，**不作交付**——门禁不能靠拍之前关 HUD 过关。
-          run_gate 02b-正交关HUD "$VB_SHOT_DIR/02-city-and-army-ortho-hudoff.png" \
-                            "$VB_SHOT_DIR/02-city-and-army-ortho-hudoff-labels-off.png"
-          run_gate 02c-正交关HUD和面板 "$VB_SHOT_DIR/02c-city-and-army-ortho-hudpaneloff.png" \
-                            "$VB_SHOT_DIR/02c-city-and-army-ortho-hudpaneloff-labels-off.png"
-          run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm.png" \
-                            "$VB_SHOT_DIR/05-perspective-rewarm-labels-off.png"
+          # 断言画面一律用「干净帧」（AUI 浮层全关）那一对：-clean 与 -clean-labels-off。
+          # 全量帧（-full）浮层全开，只进 artifact 给人眼观感，不进食门禁。
+          run_gate 01-透视 "$VB_SHOT_DIR/01-city-and-army-perspective-clean.png" \
+                            "$VB_SHOT_DIR/01-city-and-army-perspective-clean-labels-off.png"
+          run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho-clean.png" \
+                            "$VB_SHOT_DIR/02-city-and-army-ortho-clean-labels-off.png"
+          # 02b 是 A/B 诊断：同一机位只关 hud（panel 留着）。它只用来把「事件日志」和
+          # 「选中面板」两层分开，**不作交付**——门禁不能靠拍之前关 HUD 过关。
+          run_gate 02b-正交只关hud "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff.png" \
+                            "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff-labels-off.png"
+          run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm-clean.png" \
+                            "$VB_SHOT_DIR/05-perspective-rewarm-clean-labels-off.png"
           # 06 是 A/B 诊断（关掉像素风合成），不是交付画面：它 PASS 说明「牌本来画得出来，
           # 是合成 pass 写坏深度才整块消失」，用来区分「云端渲染能力不足」和「我们自己的深度写入」。
-          run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff.png" \
-                            "$VB_SHOT_DIR/06-perspective-pixeloff-labels-off.png"
+          run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff-clean.png" \
+                            "$VB_SHOT_DIR/06-perspective-pixeloff-clean-labels-off.png"
           # 07 / 08 是距离判别诊断：同一条视线拉近到约 139 格、约 41 格。
           # 出现牌 = 远距离深度精度问题；仍为空 = 透视路径本身在 llvmpipe 下不出像素。
           run_gate 07-透视中距 "$VB_SHOT_DIR/07-perspective-mid.png" \
@@ -304,16 +300,48 @@ jobs:
                             "$VB_SHOT_DIR/08-perspective-near-labels-off.png"
           # 09 是「贴地低机位」：相机 y≈90、俯仰 4°，牌压在山脊/地面上。
           # 旧行为的遮挡剔除会把这些牌整块丢掉，新行为只按可读尺寸剔 → 牌照样画出来。
-          run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel.png" \
-                            "$VB_SHOT_DIR/09-perspective-groundlevel-labels-off.png"
+          run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel-clean.png" \
+                            "$VB_SHOT_DIR/09-perspective-groundlevel-clean-labels-off.png"
           cat build/g167-gate.txt
+          # 画面稳定性：每个干净帧都有一段 3 s 连拍（-clean vs -clean-dup，中间不发任何指令）。
+          # 这两个数字是 G167 能不能用的**前提**：连拍两帧自己就差很多的话，牌开/牌关的差分
+          # 掩膜会被背景噪声撑满，门禁读数（牌数、blob 大小、文字区亮像素）全是噪声的函数，
+          # 不能当渲染差异的证据。--expect 只作参考不判红。
+          : >build/frame-stability.txt
+          for base in 01-city-and-army-perspective 02-city-and-army-ortho \
+                      05-perspective-rewarm 06-perspective-pixeloff 09-perspective-groundlevel; do
+            a="$VB_SHOT_DIR/${base}-clean.png"
+            d="$VB_SHOT_DIR/${base}-clean-dup.png"
+            b="$VB_SHOT_DIR/${base}-clean-labels-off.png"
+            [ -f "$a" ] || continue
+            {
+              echo "== ${base} =="
+              if [ -f "$d" ]; then
+                echo "-- 同状态连拍（3 s 间隔，噪声底）"
+                python3 ci/visual/frame_diff.py "$a" "$d"
+              else
+                echo "-- 同状态连拍：缺 -clean-dup.png"
+              fi
+              if [ -f "$b" ]; then
+                echo "-- 牌开 vs 牌关（门禁真正吃的差分）"
+                python3 ci/visual/frame_diff.py "$a" "$b"
+              fi
+            } >>build/frame-stability.txt 2>&1
+          done
+          cat build/frame-stability.txt
+          {
+            echo '### 画面稳定性（同状态连拍是噪声底，门禁差分应明显大于它）'
+            echo '```'
+            cat build/frame-stability.txt
+            echo '```'
+          } >>"$GITHUB_STEP_SUMMARY"
           # 牌面像素统计（只出数字）：同一块牌在 HUD 开 / 关两组里的亮度、RGB、亮像素数。
           # 用来区分「整块被上层半透明的东西压暗」（比值处处一致）和「牌本身画成半透明」
           # （牌体比值低、背景比值高）。不改 png_stats.py 的输出格式，本步独立写文件。
           : >build/plate-stats.txt
-          for base in 01-city-and-army-perspective 01b-city-and-army-perspective-hudpaneloff \
-                      02-city-and-army-ortho 02-city-and-army-ortho-hudoff \
-                      02c-city-and-army-ortho-hudpaneloff; do
+          for base in 01-city-and-army-perspective-clean 02-city-and-army-ortho-clean \
+                      02b-city-and-army-ortho-hudoff 05-perspective-rewarm-clean \
+                      06-perspective-pixeloff-clean 09-perspective-groundlevel-clean; do
             on="$VB_SHOT_DIR/${base}.png"
             off="$VB_SHOT_DIR/${base}-labels-off.png"
             json="build/g167-${base}.json"
@@ -368,6 +396,7 @@ jobs:
             build/g167-summary.md
             build/g167-*.json
             build/plate-stats.txt
+            build/frame-stability.txt
             run/logs/
           if-no-files-found: warn
           retention-days: 14
