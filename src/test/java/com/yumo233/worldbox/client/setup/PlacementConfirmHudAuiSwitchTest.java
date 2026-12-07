@@ -43,7 +43,7 @@ class PlacementConfirmHudAuiSwitchTest {
         AuiSwitch.setRects(AUI_CONFIRM, AUI_CANCEL);
 
         assertTrue(AuiSwitch.available(true));
-        assertTrue(AuiSwitch.rectDebug(427, 240, true).contains("来源=AUI"));
+        assertTrue(AuiSwitch.rectDebug(427, 240, true, true).contains("来源=AUI"));
         assertTrue(AuiSwitch.hitConfirm(20, 20, 427, 240, true));    // AUI rect 内
         assertTrue(AuiSwitch.hitCancel(80, 20, 427, 240, true));     // AUI 取消 rect 内
         // 兜底矩形的位置（427x240 视口）不算数
@@ -60,7 +60,7 @@ class PlacementConfirmHudAuiSwitchTest {
         assertFalse(AuiSwitch.enabled());
         assertFalse(AuiSwitch.available(true));
         assertFalse(AuiSwitch.available(false));
-        String line = AuiSwitch.rectDebug(427, 240, true);
+        String line = AuiSwitch.rectDebug(427, 240, true, true);
         assertTrue(line.contains("来源=兜底"), line);
         assertTrue(line.contains("确定rect=" + new ButtonRect(163.5, 182.0, 44.0, 14.0)), line);
         assertTrue(line.contains("取消rect=" + new ButtonRect(219.5, 182.0, 44.0, 14.0)), line);
@@ -99,7 +99,7 @@ class PlacementConfirmHudAuiSwitchTest {
         assertTrue(AuiSwitch.available(true));
         // 切换已清缓存：tick 重填之前不命中（不会拿旧 rect 命中）
         assertFalse(AuiSwitch.hitConfirm(20, 20, 427, 240, true));
-        assertTrue(AuiSwitch.rectDebug(427, 240, true).contains("来源=AUI"));
+        assertTrue(AuiSwitch.rectDebug(427, 240, true, true).contains("来源=AUI"));
 
         // 模拟下一 tick 重填包围盒：命中恢复
         AuiSwitch.setRects(AUI_CONFIRM, AUI_CANCEL);
@@ -110,11 +110,48 @@ class PlacementConfirmHudAuiSwitchTest {
     @Test
     @DisplayName("文档没活（docActive=false）时 on/off 都是兜底，开关不改变这个现实")
     void noDocAlwaysFallback() {
-        assertTrue(AuiSwitch.rectDebug(427, 240, false).contains("来源=兜底"));
+        assertTrue(AuiSwitch.rectDebug(427, 240, false, true).contains("来源=兜底"));
         assertFalse(AuiSwitch.hitConfirm(20, 20, 427, 240, false));
         assertTrue(AuiSwitch.hitConfirm(185.5, 189, 427, 240, false));
         AuiSwitch.setEnabled(false);
-        assertTrue(AuiSwitch.rectDebug(427, 240, false).contains("来源=兜底"));
+        assertTrue(AuiSwitch.rectDebug(427, 240, false, true).contains("来源=兜底"));
         assertTrue(AuiSwitch.hitConfirm(185.5, 189, 427, 240, false));
+    }
+
+    @Test
+    @DisplayName("非选点状态：两种来源的 rect 都打 (无)，但命中判定不受读数影响")
+    void notSelectingPrintsNoRect() {
+        AuiSwitch.setRects(AUI_CONFIRM, AUI_CANCEL);
+
+        // AUI 来源：非选点 → (无)，不得把缓存的包围盒打出来
+        String aui = AuiSwitch.rectDebug(427, 240, true, false);
+        assertTrue(aui.contains("来源=AUI"), aui);
+        assertTrue(aui.contains("确定rect=(无)"), aui);
+        assertTrue(aui.contains("取消rect=(无)"), aui);
+        assertFalse(aui.contains("(10.0,10.0"), aui);
+
+        // 兜底来源：非选点也打 (无)，不再打纯几何算出来的矩形
+        String fallback = AuiSwitch.rectDebug(427, 240, false, false);
+        assertTrue(fallback.contains("来源=兜底"), fallback);
+        assertTrue(fallback.contains("确定rect=(无)"), fallback);
+        assertTrue(fallback.contains("取消rect=(无)"), fallback);
+        assertFalse(fallback.contains("163.5"), fallback);
+
+        // 强制兜底 off + 非选点：同样 (无)
+        AuiSwitch.setEnabled(false);
+        String off = AuiSwitch.rectDebug(427, 240, true, false);
+        assertTrue(off.contains("来源=兜底") && off.contains("确定rect=(无)"), off);
+
+        // 读数打 (无) 不等于命中被改：命中走存下来的包围盒 / 兜底矩形，不看 selecting
+        assertFalse(AuiSwitch.hitConfirm(20, 20, 427, 240, true));   // off 时 AUI 坐标不算
+        assertTrue(AuiSwitch.hitConfirm(185.5, 189, 427, 240, true)); // off 时兜底矩形照中
+        AuiSwitch.setEnabled(true);
+        AuiSwitch.setRects(AUI_CONFIRM, AUI_CANCEL);
+        assertTrue(AuiSwitch.hitConfirm(20, 20, 427, 240, true));
+        assertTrue(AuiSwitch.hitConfirm(185.5, 189, 427, 240, false));
+
+        // 选点中：读数恢复真实 rect（AUI 缓存 / 兜底几何）
+        assertTrue(AuiSwitch.rectDebug(427, 240, true, true).contains("(10.0,10.0,50.0,20.0)"));
+        assertTrue(AuiSwitch.rectDebug(427, 240, false, true).contains("163.5"));
     }
 }
