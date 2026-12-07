@@ -124,8 +124,14 @@ public final class SandboxHud implements LayeredDraw.Layer {
         }
         wasSandbox = sandbox;
         AuiHud.tick();
-        // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位
-        EventLogPanel.tick();
+        // 事件日志（item 97）与选中信息面板（item 98）：各管各的文档，各看各的开关位。
+        // item 144：事件日志还要服从 hud 总开关——hud 关着时 AuiHud.tick() 刚把它的文档拆掉，
+        // 再调它的 tick() 就会每 tick 重建一份裸文档盖屏。这里跟 AuiHud 同一条件先挡一道，
+        // 面板自己那层闸门见 EventLogTickGate。
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot != null && snapshot.hud()) {
+            EventLogPanel.tick();
+        }
         SelectionPanel.tick();
     }
 
