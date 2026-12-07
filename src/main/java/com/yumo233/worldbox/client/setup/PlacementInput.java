@@ -181,17 +181,63 @@ public final class PlacementInput {
         return true;
     }
 
-    /** 放置读数：{@code 放置 预览=是 落点=(64,72) 合法=是 城数=0 部落数=0}。 */
+    /**
+     * 放置读数：{@code 放置 选点=是 预览=是 落点=(64,72) 合法=是 城数=0 部落数=0 建议落点=(512,512)}。
+     * {@code 建议落点} 给场景脚本用：从当前栅格中心往外扫第一个 {@code reasonAt == OK} 的格，
+     * 直接喂给 {@code /worldbox view place click x z} + {@code confirm} 就能落城；挑不到打 {@code (无)}。
+     */
     public static String debugLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
         int cities = snapshot == null ? -1 : snapshot.cities().size();
         int polities = snapshot == null ? -1 : snapshot.polities().size();
         return String.format(java.util.Locale.ROOT,
-                "放置 选点=%s 预览=%s 落点=(%d,%d) 合法=%s 城数=%d 部落数=%d",
+                "放置 选点=%s 预览=%s 落点=(%d,%d) 合法=%s 城数=%d 部落数=%d 建议落点=%s",
                 SetupClientState.selecting() ? "是" : "否",
                 PlacementConfirm.previewing() ? "是" : "否",
                 PlacementConfirm.x(), PlacementConfirm.z(),
                 PlacementConfirm.previewing() && PlacementConfirm.legal() ? "是" : "否",
-                cities, polities);
+                cities, polities, suggestText());
+    }
+
+    private static String suggestText() {
+        int[] spot = suggestSpot();
+        return spot == null ? "(无)" : "(" + spot[0] + "," + spot[1] + ")";
+    }
+
+    /**
+     * 就近取一个确定合法的落点：从栅格中心格开始按切比雪夫圈一层层往外扫，
+     * 第一格 {@code reasonAt == OK} 的采样格中心就是答案。没有栅格 / 全盘不合法返回 {@code null}。
+     * 纯只读，不进任何状态（{@link PlacementConfirm} 一概不碰）。
+     */
+    public static int[] suggestSpot() {
+        SetupGridPayload grid = SetupClientState.grid();
+        if (grid == null || grid.step() <= 0) {
+            return null;
+        }
+        int width = grid.width();
+        if (width <= 0) {
+            return null;
+        }
+        int center = width / 2;
+        for (int radius = 0; radius < width; radius++) {
+            for (int dz = -radius; dz <= radius; dz++) {
+                for (int dx = -radius; dx <= radius; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+                        continue; // 只扫这一圈的外圈，里圈上一轮已经看过
+                    }
+                    int gx = center + dx;
+                    int gz = center + dz;
+                    if (gx < 0 || gz < 0 || gx >= width || gz >= width) {
+                        continue;
+                    }
+                    int x = gx * grid.step() + grid.step() / 2;
+                    int z = gz * grid.step() + grid.step() / 2;
+                    if (grid.reasonAt(x, z) == SetupSites.Reason.OK) {
+                        return new int[] { x, z };
+                    }
+                }
+            }
+        }
+        return null;
     }
 }
