@@ -331,8 +331,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   EXPECT: `BUILD SUCCESSFUL`
   CWD: .
   实测（2026-12-07 00:15）：`BUILD SUCCESSFUL in 11s`，`7 actionable tasks: 3 executed, 4 up-to-date`。
-  复跑（2026-12-07 10:42，rebase 到 `origin/master` 5c688da 后）：`BUILD SUCCESSFUL in 16s`，
-  `7 actionable tasks: 4 executed, 3 up-to-date`。
+  复跑（2026-12-07 11:33，rebase 到 `origin/master` 3144141 后）：`BUILD SUCCESSFUL in 16s`，
+  `7 actionable tasks: 5 executed, 2 up-to-date`（日志 `.tmp-sandboxv2/build3.log`）。
 
 - [x] G114-2: 单测全量重跑
   CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`（不用 `cleanTest test`）
@@ -342,10 +342,10 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   `tests=341 failures=0 errors=0 skipped=0`（含新增 `CameraDragMathTest` 16 例，日志逐条 `PASSED`）。
   复跑（2026-12-07 06:13，修完 §5 第 3 条朝向存档后）：`BUILD SUCCESSFUL in 14s`；45 个套件
   `tests=347 failures=0 errors=0 skipped=0`（新增 `OverviewOrientationTest` 6 例全 `PASSED`）。
-  复跑（2026-12-07 10:42，rebase 到 `origin/master` 5c688da 后）：`BUILD SUCCESSFUL in 15s`，
-  `6 actionable tasks: 6 executed`；50 个套件
-  `tests=370 failures=0 errors=0 skipped=0`（比 rebase 前多 2 个套件 11 例，来自 master 侧 advisor 接线；
-  `CameraDragMathTest` 16 例、`OverviewOrientationTest` 6 例仍在）。
+  复跑（2026-12-07 11:34，rebase 到 `origin/master` 3144141 后）：`BUILD SUCCESSFUL in 17s`，
+  `6 actionable tasks: 6 executed`；53 个套件
+  `tests=394 failures=0 errors=0 skipped=0`（比上一基多 3 个套件 24 例，来自 master 侧战争可视化与
+  居民实体化；`CameraDragMathTest` 16 例、`OverviewOrientationTest` 6 例仍在；日志 `.tmp-sandboxv2/test3.log`）。
 
 - [x] G114-3: GameTest 1024
   CHECK: `./gradlew runGameTestServer --console=plain`
@@ -360,6 +360,10 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   `[02:53:08] ... ========= 86 GAME TESTS COMPLETE IN 1.238 min` 与
   `[02:53:08] ... All 86 required tests passed :)`（同 job 的 512 档
   `[02:51:35] ... 86 GAME TESTS COMPLETE IN 38.64 s` 也对上本机读数）。
+  本机未复跑（2026-12-07 11:35，rebase 到 `origin/master` 3144141 后）：visual 槽仍被
+  `visual-spike-nodp` 占着、空余内存只有 1.1 ~ 1.7 GB，低于「headless 起 JVM 前 ≥ 2 GB」的线，
+  本轮本机两档 GameTest 都没跑；512 与 1024 双尺寸由本次推送的 PR CI `game-test` job 覆盖，
+  实测读数（`All 86 required tests passed` 两行）记在 PR #13 正文里。
 
 - [x] G114-4: GameTest 512
   CHECK: `run/config/worldbox-common.toml` 的 `size` 改 512 再跑 `./gradlew runGameTestServer --console=plain`，跑完还原 1024
@@ -373,6 +377,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   `BUILD SUCCESSFUL in 49s`；跑完还原，`sed -n '19p'` 为 `	size = 1024`。
   headless 槽：`ACQUIRED slot=headless-1 holder=sandbox-v2-headless hold=40min` →
   `RELEASED slot=headless-1 holder=sandbox-v2-headless`。
+  本机未复跑（2026-12-07 11:35，rebase 到 3144141 后）：内存只有 1.1 ~ 1.7 GB，不够起 headless JVM，
+  没有硬上；512 档由本次推送的 PR CI `game-test` job 覆盖（读数见 PR #13 正文，见 G114-3 同段说明）。
 
 - [x] G114-5: 滚轮方向（上滚 = 降低、下滚 = 抬高）
   CHECK: 近景段 `mcadb call mc.runCommand command="execute as Dev run worldbox view info"` 取基线，用
