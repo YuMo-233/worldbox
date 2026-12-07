@@ -71,8 +71,9 @@ public final class EventLogPanel {
      * 每客户端 tick 调一次（由 {@link SandboxHud#onClientTick} 驱动）。
      *
      * <p><b>item 144</b>：hud 总开关关掉时，{@link AuiHud#tick()} 会先把本面板的文档拆掉；
-     * 这里如果照旧 {@code ensureDocument()}，就等于每 tick 把裸文档重建一次盖在画面上。
-     * 所以先过 {@link EventLogTickGate#shouldTick(boolean, boolean)}：hud 关 → 只拆不建；
+     * 这里如果照旧 {@code ensureDocument()}，就等于每 tick 把裸文档重建一遍
+     * （实测 ≈17 次/秒，见 {@link EventLogTickGate}）。所以先过
+     * {@link EventLogTickGate#shouldTick(boolean, boolean)}：hud 关 → 只拆不建；
      * 还没挂载 → 这一 tick 只做挂载，内容等挂好之后再写。</p>
      */
     public static void tick() {
