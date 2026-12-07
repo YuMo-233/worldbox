@@ -90,6 +90,10 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 | `tools/g242_icon_detail.py` | 早期截图内图标量测，牌底半透明串色导致无区分力，**不再作 G242 主判据**，仅留作目视参考 |
 | `tools/g243_behavior.py` | G243：金圈随选中走（选中图 ≥30 金且 ≥3× 无选中图）+ 解析日志里的避让/遮挡帧数 |
 | `tools/g244_sprite_run.py` | G244：远景截图同色横向游程众数必须是 4（精灵 1 像素放大成 4 设备像素） |
+| `tools/g240_banner.py` | 从截图里自动切出「视角被强制」横幅的汉字基准框（按 GUI 像素找 20 px 高的文字带、再按空列切 UI 块取中间那块），`--banner-only` 供拍前断言用：横幅不在场就 exit 1，`tools/g240_shots.sh` 据此 exit 4、一张正式图都不发 |
+| `tools/g245_plate_survival.py` | G245：只吃渲染器自己的「名牌诊断」行，`--near` / `--far` / `--parity` 三档判距离剔除有没有误伤近处牌 |
+| `tools/g246_sweep_shots.sh` | G246：距离扫描驱动，50/120/300/600/900/1280 六档各拍名牌开/关两张，相机沿固定视线方向（`UDIR`）后退 |
+| `tools/g246_sweep_read.py` | G246 读数表：每档牌宽×高、`u = 320/d`、字高、笔画众数、墨迹，按「字高 ≥8 设备像素且墨迹 ≥20」判读得出 |
 | `tools/g167_plate_shape.py` | 复用旧工具判胶囊 / 矩形（正交军牌 `top_ratio=0.733` 判 CAPSULE）；新增 `--expect "CAPSULE:1,RECTANGLE:2"` 显式声明形状计数，透视段两块军牌用 `--expect "CAPSULE:2"` |
 
 ## 图标：高清 Twemoji
@@ -163,6 +167,7 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 | G243 行为回归 | 通过 | 正交军牌判 CAPSULE（`top_ratio=0.733`）、城牌判 RECTANGLE；金圈牌2 79 金 vs 无选中 12 金；日志 269 帧、避让移动 227 块 |
 | G244 精灵层没动 | 通过 | 远景截图同色横向游程众数 4（占 0.723，4 的整数倍占 0.936）；`textures/sprites` 相对 master 零改动 |
 | G245 牌没被悄悄干掉 | 工具自检通过，真机读数待重拍 | `tools/g245_plate_survival.py` 在合成日志上六种情形全判对（近处剔除 0 + 照画 / 近处被剔 → FAIL / 远处剔 3 画 2 → PASS / 远处不剔 → FAIL / 同机位 3→2 → FAIL / 无诊断行 → exit 2）；真机三档（近处 / 远处 / 同机位对拍）要等拿到槽位随 G240–G244 一起跑 |
+| G246 剔除线与可读性对齐 | 工具与表格式就绪，真机读数待重拍 | `tools/g246_sweep_shots.sh` 一次拍 50/120/300/600/900/1280 六档、每档名牌开/关两张（同机位同朝向，`TARGET=(540,86,730)`、`UDIR=(0.114604,0.194836,-0.974183)`），`tools/g246_sweep_read.py` 出「距离 / 牌宽×高 / u=320/d / 字高 / 笔画众数 / 墨迹 / 判定」表；判定线 = 字高 ≥8 设备像素且墨迹 ≥20 才算读得出；合成图自检：400×108 假牌 → 字高 12「可读」、40×11 假牌 → 字高 2「读不出」、缺图行写「缺图」 |
 
 G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不到像素证据：所有日志里遮挡剔除恒 0，镜头里没有遮挡物，
 当时只留了代码路径证据 —— `NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
@@ -242,6 +247,15 @@ G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不�
   这是版面数学的边界，不是为过门禁设的门槛；`tools/g240_shots.sh` 的拍前断言要求每块牌
   ≥160 设备像素，只是为了让 G241 的 12..24 字高判据在这批证据图上成立 ——
   牌更小的机位得另立判据（按牌宽推出期望字高），不能拿 12..24 硬套。
+- **拍图前必须关事件日志与选中面板**：`SandboxHud.onClientTick` 无条件每 tick 调 `EventLogPanel.tick()`，
+  `EventLogPanel.ensureDocument()`（`EventLogPanel.java:126`）在 `doc == null || !doc.isActive()` 时每 tick
+  `Document.create(PATH)`，堆会一路涨到 `OutOfMemoryError: Java heap space` 把客户端踢出世界
+  （2026-12-07 18:54 实测，任何视觉线约 8 分钟必掉）。这是 master 既有缺陷，与本单无关；
+  `tools/g240_shots.sh` / `tools/g246_sweep_shots.sh` 进沙盘后都先发 `/worldbox log off` 与
+  `/worldbox ui panel off`，收尾再打开。
+- **mcgate 空闲回收会连客户端一起停**：visual 槽按 `idle-min=3` 判（180 秒没有 API 请求即回收），
+  `--idle-min` 参数压不住。所以拍照必须一条会话连着跑完（命令与截图本身就是保活），
+  中途停手超过三分钟会看到「客户端自己消失」。槽释放要带 `--kind visual`。
 - CI 的 GameTest 里 `cityPlateRefreshStepStaysWithinBudget`（`CityPlateGameTest.java:312`，G46-4 服务端
   地坪增量刷新的性能预算）偶发红：冷 JVM 第一次处理读到 26 ms，超过 10 ms 预算，rerun 即绿。
   该用例走服务端 `CityPlateRefresher`，与本单的客户端渲染改动无关，属既有 flaky。

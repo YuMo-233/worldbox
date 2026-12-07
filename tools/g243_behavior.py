@@ -2,15 +2,17 @@
 """G243：选中金圈 / 避让 / 被挡不画 —— 行为回归的三条像素与日志证据。
 
 一、选中金圈（像素）
-  同机位「有选中」与「无选中」两张截图，在**同一批牌矩形**里数金色环像素
-  （判据 r>200 且 130<g<200 且 b<90，暖金；牌底半透明黑、白描边、地形都不撞这个区间）。
-  期望：有选中的图里至少一块牌的金额 >= GOLD_FLOOR，且同一块牌在无选中图里
-        金额 <= GOLD_FLOOR / GOLD_RATIO —— 金圈确实是「选中才画」。
+  同机位「有选中」与「无选中」两张截图，在**同一批牌矩形**里数金圈像素
+  （判据 r>=245 且 200<=g<=220 且 60<=b<=90 —— 实机金圈颜色实测 (255,210,74)；
+  早前写的 r>200/130<g<200 抓不到它，2026-12-07 23:11 改）。
+  期望：至少一块牌「选中图金额 - 无选中图金额」>= GOLD_FLOOR —— 金圈确实是「选中才画」。
+  用增量而不是绝对值，是因为皇冠图标等暖色本来就会落进金色区间。
 
 二、避让（日志）
   `run/logs/latest.log`（GBK）里的名牌诊断行：
   `worldbox 名牌诊断: 模式 X，牌子 N 块 → 候选 N 块 → 本帧画 N 块（遮挡剔除 N 块）重叠避让：移动 N 块，丢弃 N 块`
-  期望：整场「移动」合计 > 0（有牌被挪开过），说明避让在跑。
+  期望：整场「移动」合计 > 0（有牌被挪开过），说明避让在跑。剔除字段两种写法都认
+  （老行「遮挡剔除」/ #9 之后的「距离剔除」）。
 
 三、被挡不画（代码路径）
   该机位整场「遮挡剔除」合计 = 0（镜头里没有能挡住牌的地形），所以截图上拿不到
@@ -41,8 +43,9 @@ except Exception:
 
 GOLD_FLOOR = 30
 GOLD_RATIO = 3.0
+# 剔除口径改过一次：老诊断行写「遮挡剔除」，#9 之后写「距离剔除」，两种都认
 DIAG = re.compile(r"牌子 (\d+) 块 .{0,4} 候选 (\d+) 块 .{0,4} 本帧画 (\d+) 块.{0,4}"
-                  r"遮挡剔除 (\d+) 块.{0,8}移动 (\d+) 块.{0,4}丢弃 (\d+) 块")
+                  r"(?:距离剔除|遮挡剔除) (\d+) 块.{0,8}移动 (\d+) 块.{0,4}丢弃 (\d+) 块")
 OCCLUSION_PATH = "src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java"
 
 
@@ -62,7 +65,7 @@ def gold_count(path, box):
     for j in range(y, y + h):
         for i in range(x, x + w):
             r, g, b = pixels[i, j]
-            if r > 200 and 130 < g < 200 and b < 90:
+            if r >= 245 and 200 <= g <= 220 and 60 <= b <= 90:
                 total += 1
     return total
 
@@ -104,15 +107,16 @@ def main(argv):
     for name, box in boxes:
         selected = gold_count(args.sel, box)
         plain = gold_count(args.none, box)
-        readings[name] = {"sel": selected, "none": plain}
-        print("%-8s 选中图金=%-4d 无选中图金=%-4d" % (name, selected, plain))
+        readings[name] = {"sel": selected, "none": plain, "delta": selected - plain}
+        print("%-8s 选中图金=%-4d 无选中图金=%-4d 增量=%d" % (name, selected, plain, selected - plain))
 
-    best = max(readings.items(), key=lambda kv: kv[1]["sel"])
-    gold_ok = (best[1]["sel"] >= GOLD_FLOOR
-               and best[1]["sel"] >= best[1]["none"] * GOLD_RATIO)
-    print("[%s] 选中金圈：%s 在选中图 %d 金、无选中图 %d 金（阈值 >=%d 且 >=%g×）"
+    # 判据看**增量**：牌上本来就有暖色（皇冠图标、牌底杂色）也会落进金色区间，
+    # 无选中图里的底噪得先减掉，增量才是金圈本身。
+    best = max(readings.items(), key=lambda kv: kv[1]["delta"])
+    gold_ok = best[1]["delta"] >= GOLD_FLOOR
+    print("[%s] 选中金圈：%s 选中图 %d 金、无选中图 %d 金，增量 %d（阈值增量 >=%d）"
           % ("PASS" if gold_ok else "FAIL", best[0], best[1]["sel"], best[1]["none"],
-             GOLD_FLOOR, GOLD_RATIO))
+             best[1]["delta"], GOLD_FLOOR))
 
     log_ok = None
     log_stats = {}

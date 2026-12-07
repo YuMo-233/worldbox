@@ -182,6 +182,8 @@ def main() -> int:
         "沙盘世界会自己演进，可见牌数会变，拍前断言的脚本用这个而不是 --expect",
     )
     args = parser.parse_args()
+    # --json 时给人看的结论一律走 stderr，stdout 只留纯 JSON（取证脚本要 json.loads 它）
+    emit = (lambda *a, **k: print(*a, file=sys.stderr, **k)) if args.json else print
 
     report = describe(args.on, args.off)
     plates = report["plates"]
@@ -213,9 +215,9 @@ def main() -> int:
         for plate in plates:
             got[plate["shape"]] = got.get(plate["shape"], 0) + 1
         if ok and got == want:
-            print(f"结论：PASS，形状计数 {got} 与期望一致")
+            emit(f"结论：PASS，形状计数 {got} 与期望一致")
             return 0
-        print(f"结论：FAIL，形状计数 {got}，期望 {want}")
+        emit(f"结论：FAIL，形状计数 {got}，期望 {want}")
         return 4
     if args.min:
         want_min = {}
@@ -227,16 +229,16 @@ def main() -> int:
             got[plate["shape"]] = got.get(plate["shape"], 0) + 1
         short = {k: v for k, v in want_min.items() if got.get(k, 0) < v}
         if ok and not short:
-            print(f"结论：PASS，形状计数 {got} 不少于 {want_min}")
+            emit(f"结论：PASS，形状计数 {got} 不少于 {want_min}")
             return 0
-        print(f"结论：FAIL，形状计数 {got}，至少要 {want_min}")
+        emit(f"结论：FAIL，形状计数 {got}，至少要 {want_min}")
         return 4
     shapes = sorted(p["shape"] for p in plates)
     capsules = shapes.count("CAPSULE")
     if ok and capsules == 1 and "RECTANGLE" in shapes:
-        print(f"结论：PASS，胶囊 {capsules} 块 + 矩形 {shapes.count('RECTANGLE')} 块")
+        emit(f"结论：PASS，胶囊 {capsules} 块 + 矩形 {shapes.count('RECTANGLE')} 块")
         return 0
-    print(f"结论：FAIL，读数 = {[ (p['shape'], p['text_pixels']) for p in plates ]}")
+    emit(f"结论：FAIL，读数 = {[ (p['shape'], p['text_pixels']) for p in plates ]}")
     return 4
 
 

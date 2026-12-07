@@ -12,7 +12,7 @@
 #
 # 拍前断言（2026-12-07 监工要求：上一轮透视段的两张图牌子根本没变，差集只有 9k 像素的动画噪声，
 # 结果 G241/G243 的透视数字复现不出来）：
-#   * 已进沙盘（view info 报 active=true）、force 生效（日志 force=… / ORTHO weight=1.00）；
+#   * 已进沙盘（服务端日志出现 /worldbox leave 提示）、force 生效（日志 force=… / ORTHO weight=1.00）；
 #   * 每对 labels on/off 图过 tools/g167_plate_shape.py --min：透视段与正交段都要
 #     至少 1 块胶囊（军牌）+ 2 块矩形（城牌），且每块牌屏幕宽 >= MIN_PLATE_W 设备像素 ——
 #     牌窄了 NameplateTextLayout 的竖向兜底会把第二行降到 1 设备像素/字体像素，
@@ -41,9 +41,12 @@ TMP="$ROOT/.tmp-hd"
 LOG="$ROOT/run/logs/latest.log"
 mkdir -p "$OUT" "$TMP"
 
-scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1; }
+# JSON 里塞命令：参数本身可能带双引号（`ui select "army:1"` 的目标是 StringArgumentType.string()，
+# 必须带引号），所以先把反斜杠和双引号转义，否则 JSON 会被拼坏、服务端收到怪 target。
+json_esc() { local s="$1"; s=${s//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
+scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$(json_esc "$1")\"}" >/dev/null 2>&1; }
 # 可能会失败但失败也不算错的（沙盘里 gamemode 被锁，count=0）
-scmd_soft() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$1\"}" >/dev/null 2>&1 || true; }
+scmd_soft() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$(json_esc "$1")\"}" >/dev/null 2>&1 || true; }
 
 # 截图：先删再拍（不删的话客户端死了会留下上一轮的旧图当证据），拍不出来直接停
 shot() {
@@ -74,14 +77,18 @@ except Exception:
 # latest.log 里 ViewCommands.info() 打的两行：force=… 与「投影 … weight=1.00」
 log_mark() { wc -l < "$LOG" | tr -d ' '; }
 log_assert() { # 参数：ASCII 子串  说明  mark
-  local pat="$1" desc="$2" mark="$3"
-  sleep 1
-  if tail -n +"$(($mark + 1))" "$LOG" | grep -a -q "$pat"; then
-    echo "  [ok] 日志里出现 $pat（$desc）"
-  else
-    echo "  [FATAL] 日志里没出现 $pat（$desc）" >&2
-    exit 3
-  fi
+  # 重试 10 秒：客户端的 logback 写盘不一定在命令返回那一刻就落好，
+  # 2026-12-07 23:06 就出现过命令成功、日志行晚 5 秒才出现，sleep 1 一次判死（假红）。
+  local pat="$1" desc="$2" mark="$3" i
+  for i in $(seq 1 10); do
+    if tail -n +"$(($mark + 1))" "$LOG" | grep -a -q "$pat"; then
+      echo "  [ok] 日志里出现 $pat（$desc）"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "  [FATAL] 日志里没出现 $pat（$desc）" >&2
+  exit 3
 }
 
 # 横幅是 G240 的整数倍基准：拍完必须能定位出来，定位不出就说明 force 没生效，硬退出
@@ -113,12 +120,17 @@ PY
 plate_check() { # 参数：on off 期望min 段名
   local on="$1" off="$2" want="$3" seg="$4"
   local json="$TMP/shape-$seg.json"
-  python "$ROOT/tools/g167_plate_shape.py" "$on" --off "$off" --min "$want" --json >"$json" 2>/dev/null || true
+  # PYTHONIOENCODING：控制台是 cp936，--json 里带中文路径，不钉 utf-8 的话下面 load 会炸
+  PYTHONIOENCODING=utf-8 python "$ROOT/tools/g167_plate_shape.py" "$on" --off "$off" --min "$want" --json >"$json" 2>/dev/null || true
   python "$ROOT/tools/g167_plate_shape.py" "$on" --off "$off" --min "$want" 2>&1 | tail -n 1
   python - "$json" "$MIN_PLATE_W" <<'PY'
 import json
 import sys
-report = json.load(open(sys.argv[1], encoding="utf-8"))
+raw = open(sys.argv[1], "rb").read()
+try:
+    report = json.loads(raw.decode("utf-8"))
+except UnicodeDecodeError:
+    report = json.loads(raw.decode("gb18030"))
 low = int(sys.argv[2])
 plates = report.get("plates") or []
 if not plates:
@@ -186,8 +198,23 @@ echo "  GUI 缩放 $GSCALE（G240 的字号 = 该值的整数倍，写在 GATES.
 # 存档刚打开时玩家在**主世界**，不是沙盘维度：SandboxHud 与 view 状态机都只在沙盘里工作
 # （ViewStateClient 每帧对着非沙盘维度调 forget()，会把 forced 一起清掉），必须先真的进沙盘。
 # 服务端控制台执行 /worldbox enter 时 source 不是玩家（count=0 不生效），要 execute as @a 借玩家当 source。
-scmd "/execute as @a run worldbox enter"
-sleep 2
+# 沙盘维度加载要几秒，一次不一定成，所以带重试；每次用自己的日志 mark 判「进沙盘」。
+# 判据必须用服务端那句提示（结尾是 ASCII 的 "/worldbox leave"），**不能用 view info 的 active**：
+# 那里的 active 是 minecraft.isWindowActive()（窗口有没有焦点），自动化跑起来窗口无焦点恒为 false，
+# 拿它当「在不在沙盘」会把已经进沙盘的正常状态判成失败（2026-12-07 21:38 实测）。
+SBOK=0
+for i in $(seq 1 10); do
+  MARK0=$(log_mark)
+  scmd "/execute as @a run worldbox enter"
+  sleep 2
+  ccmd_checked "/worldbox view info"
+  sleep 1.5
+  if tail -n +"$MARK0" "$LOG" 2>/dev/null | grep -a "/worldbox leave" >/dev/null 2>&1; then
+    echo "  [ok] 第 $i 次进沙盘成功（服务端已回 /worldbox leave 提示）"; SBOK=1; break
+  fi
+  echo "  [warn] 第 $i 次还没进沙盘（没等到 /worldbox leave 提示）"
+done
+[ "$SBOK" = "1" ] || { echo "  [FATAL] 十次都没进沙盘（view info 始终 active=false）" >&2; exit 3; }
 # 沙盘里 gamemode 被锁（/execute as @a run gamemode spectator 也是 count=0），所以只尽力而为
 scmd_soft "/execute as @a run gamemode spectator"
 scmd "/gamerule doDaylightCycle false"
@@ -197,25 +224,30 @@ scmd "/weather clear"
 # 玩家不许下落：透视段相机在 y=120 空中，两张图之间掉几个格差集就废了（NoGravity 收尾恢复）
 scmd_soft "/execute as @a run data merge entity @s {NoGravity:1b}"
 scmd "/worldbox ui labels on"
-# 进沙盘的确证：view info 必须报 active=true（不在沙盘时 ViewState 每帧被 forget，投影不激活）
+# 事件日志 / 选中信息面板一律关：EventLogPanel.tick 每 tick 在 AUI 里 Document.create 一份
+# （SandboxHud.onClientTick 无条件调它，与 hud 开关无关），客户端堆 8 分钟就 OutOfMemoryError
+# 掉出世界（2026-12-07 18:54 实测，栈顶 EventLogPanel.ensureDocument:126）。拍照不需要它们。
+scmd "/worldbox log off"
+scmd "/worldbox ui panel off"
+# 投影状态读数留档（active 字段是窗口焦点，别拿来判断在不在沙盘）
 MARK0=$(log_mark)
 ccmd_checked "/worldbox view info"
-log_assert "active=true" "已在沙盘维度、投影激活" "$MARK0"
 
 # 对准函数：给相机与目标格，算 yaw/pitch 再 /tp（MC 的 yaw/pitch 与 atan2 的符号见 tools/g240_aim.py）
 # hold：把相机钉回上一个机位，/tp 会把速度清零（详见文件头「拍前断言」）
 CAM=()
-aim() { CAM=("$1" "$2" "$3" "$4" "$5" "$6"); python "$ROOT/tools/g240_aim.py" "${CAM[@]}" --serial "$S" >/dev/null; }
-hold() { if [ ${#CAM[@]} -eq 6 ]; then python "$ROOT/tools/g240_aim.py" "${CAM[@]}" --serial "$S" >/dev/null || true; fi; }
+# 坐标可能是负数（扫描段 z 会跑到 -146），`--` 之后才不会被 argparse 当成选项
+aim() { CAM=("$1" "$2" "$3" "$4" "$5" "$6"); python "$ROOT/tools/g240_aim.py" --serial "$S" -- "${CAM[@]}" >/dev/null; }
+hold() { if [ ${#CAM[@]} -eq 6 ]; then python "$ROOT/tools/g240_aim.py" --serial "$S" -- "${CAM[@]}" >/dev/null || true; fi; }
 
 echo "== _q 透视名牌（军牌胶囊 + 两块城牌） =="
 # 透视段关 AUI HUD：HUD 自带动画，差集里会混进几百个碎块（正交段关着 HUD 时差集是干净的三块）
 scmd "/worldbox ui hud off"; sleep 1
 scmd "/worldbox ui select none"; sleep 1
 try_aims q "CAPSULE:1,RECTANGLE:2" "$OUT/_q-on.png" "$OUT/_q-off.png" \
-  560 120 560 540 86 730 \
-  560 150 560 540 86 730 \
-  540 130 520 540 86 730
+  480 120 600 540 86 760 \
+  620 120 640 560 86 800 \
+  560 120 560 540 86 730
 cp "$OUT/_q-on.png" "$OUT/01-perspective.png"
 echo "-- _q 差集（牌子矩形） --"
 python "$ROOT/tools/g240_plate_boxes.py" "$OUT/_q-off.png" "$OUT/_q-on.png" | tee "$TMP/q_boxes.txt"
@@ -231,6 +263,16 @@ aim 520 190 730 520 86 730
 sleep 2
 # HUD 与 labels 是两个开关；两组差集图都关 HUD 拍（见文件头）
 scmd "/worldbox ui hud off"; sleep 1
+# 拍前断言：G240 的整数基准就是横幅那行「视角被强制：OVERVIEW」。横幅不在场时整条 G240
+# 没有读数依据——这时一张正式图都不发，直接停（宁可空手回，也不拿别的文字冒充基准）。
+echo "-- 拍前断言：横幅在场 --"
+shot "$TMP/_pre-banner.png"
+if ! python "$ROOT/tools/g240_banner.py" --shot "$TMP/_pre-banner.png" --gui-scale "$GSCALE" \
+     --banner-only --json "$TMP/pre-banner.json" >/dev/null 2>"$TMP/pre-banner.err"; then
+  echo "  [FATAL] 横幅不在这场上（$(tail -n 1 "$TMP/pre-banner.err" 2>/dev/null)）：正交正式图一张都不发" >&2
+  exit 4
+fi
+echo "  [ok] 横幅在场（基准可取自这帧）"
 capture_pair o "CAPSULE:1,RECTANGLE:2" "$OUT/_o-on.png" "$OUT/_o-off.png"
 cp "$OUT/_o-on.png" "$OUT/02-ortho.png"
 echo "-- _o 差集（牌子矩形） --"
@@ -245,18 +287,27 @@ ccmd_checked "/worldbox view info"
 log_assert "ORTHO weight=1.00" "拍 02-ortho 时确实是正交段" "$MARK2"
 
 echo "== _s 选中态（金圈随选中走；与 _o 同机位、同正交投影，判据用 _o 的牌矩形） =="
-# 三张都在 _o 的相机与投影下拍：金圈判据要跟同一个框比，换机位就没法比了。
-# 顺序必须是「先无选中 → 再逐个选中」，无选中那张当基准图。
 box_args() { awk -F'[ =]' '/^ *x=/{printf "--box 牌%d=%s,%s,%s,%s ", ++n, $2, $4, $6, $8}' "$1"; }
-scmd "/worldbox ui select none"; sleep 1
+# 选中目标是 StringArgumentType.string()，必须带双引号（裸 army:1 会被当成命令语法错，
+# 日志里是 `...elect army:1<--[HERE]`，服务端根本没执行）。
+# 引号由 scmd 的 json_esc 转义，别自己再拼 JSON。
+md5of() { md5sum "$1" | awk '{print $1}'; }
+scmd_soft "/worldbox ui select none"; sleep 1
 hold; sleep 0.3; shot "$OUT/_s-none.png"
+NONE_SUM=$(md5of "$OUT/_s-none.png")
 for SPEC in "army:1 _s-army" "city:1 _s-city"; do
   ENTITY=${SPEC% *}
   FILE=${SPEC#* }
-  scmd "/worldbox ui select \"$ENTITY\""; sleep 1
-  hold; sleep 0.3; shot "$OUT/$FILE.png"
-  python "$ROOT/tools/g243_behavior.py" --sel "$OUT/$FILE.png" --none "$OUT/_s-none.png" \
-    $(box_args "$TMP/o_boxes.txt") --log "$LOG" >"$TMP/g243-$FILE.txt" 2>&1 || true
+  SELOK=0
+  for ATTEMPT in 1 2; do
+    scmd_soft "/worldbox ui select \"$ENTITY\""
+    sleep 1.2; hold; sleep 0.3
+    shot "$OUT/$FILE.png"
+    if [ "$(md5of "$OUT/$FILE.png")" != "$NONE_SUM" ]; then SELOK=1; break; fi
+    echo "  [warn] $FILE 第 $ATTEMPT 次选 $ENTITY 后画面没变，重试"
+  done
+  [ "$SELOK" = "1" ] || { echo "  [FATAL] $FILE：选 $ENTITY 两次画面都没变（select 没生效）" >&2; exit 8; }
+  python "$ROOT/tools/g243_behavior.py" --sel "$OUT/$FILE.png" --none "$OUT/_s-none.png"     $(box_args "$TMP/o_boxes.txt") --log "$LOG" >"$TMP/g243-$FILE.txt" 2>&1 || true
   grep -a "选中金圈" "$TMP/g243-$FILE.txt" || { echo "  [FATAL] $FILE 金圈判据没跑出结果" >&2; exit 9; }
 done
 scmd "/worldbox ui select none"; sleep 1
@@ -268,6 +319,10 @@ MD5S=$(md5sum "$OUT/_s-army.png" "$OUT/_s-city.png" "$OUT/_s-none.png" | awk '{p
 echo "  [ok] 选中态三张互不相同"
 
 echo "== 05 远景精灵（G244：像素层不被牵连） =="
+# 远景精灵照自然透视拍（正交段把投影钉在 overview，要先放回 auto，否则拍出来和线上观感不一样）
+MARK3=$(log_mark)
+ccmd_checked "/worldbox view force auto"
+log_assert "force=auto" "05 远景精灵按自动投影拍" "$MARK3"
 aim 520 400 730 520 60 730
 sleep 2
 shot "$OUT/05-far-sprites.png"
@@ -288,5 +343,7 @@ ccmd_checked "/worldbox view force auto"
 log_assert "force=auto" "恢复自动投影" "$MARK"
 scmd_soft "/execute as @a run data merge entity @s {NoGravity:0b}"
 scmd "/worldbox ui labels on"
+scmd "/worldbox ui panel on"
+scmd "/worldbox log on"
 echo "== 文件 =="
 ls -la "$OUT" | grep -a png

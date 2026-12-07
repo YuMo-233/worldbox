@@ -263,6 +263,8 @@ def main():
     ap.add_argument("--plates", help="牌矩形文件（每行 x,y,w,h 或 名字=x,y,w,h）")
     ap.add_argument("--json")
     ap.add_argument("--crop-out", help="把汉字基准框裁出来另存一张 PNG（只存盘，不用回看）")
+    ap.add_argument("--banner-only", action="store_true",
+                    help="只证明横幅在场（拍前断言用）：不要求 --plates；退出的判定仍要求汉字段切得出来")
     args = ap.parse_args()
 
     lum = load_lum(args.shot)
@@ -375,7 +377,40 @@ def main():
     cx0 = max(0, clusters[0][0] - 1)
     cx1 = min(W, clusters[cjk_end - 1][1] + 1)
     cjk_box = [cx0, y0, cx1 - cx0, y1 - y0]
-    crop_mask = band_mask[:, cx0:cx1]
+    # 名牌可能正好压在横幅带下沿（世界状态随手一变就会出现）：先把基准框按牌矩形横向裁一刀，
+    # 宁可少几个汉字，也不能让基准里混进名牌像素——G240 量的就是这段的笔画签名。
+    plates_now = parse_plates(args.plates) if args.plates else []
+    clipped_by = []
+    if plates_now:
+        bx0, bx1 = cjk_box[0], cjk_box[0] + cjk_box[2]
+        by0, by1 = y0, y1
+        for _ in range(16):
+            hit = None
+            for p in plates_now:
+                px0, py0, pw, ph = p
+                if intersects([bx0, by0, bx1 - bx0, by1 - by0], p):
+                    hit = p
+                    break
+            if hit is None:
+                break
+            px0, py0, pw, ph = hit
+            mid = (bx0 + bx1) / 2.0
+            if (px0 + px0 + pw) / 2.0 >= mid:   # 牌在基准右半边 → 右边界退到牌左边
+                new_bx1 = px0
+                if new_bx1 <= bx0 or new_bx1 >= bx1:
+                    break
+                clipped_by.append(hit)
+                bx1 = new_bx1
+            else:                                # 牌在左半边 → 左边界进到牌右边
+                new_bx0 = px0 + pw
+                if new_bx0 >= bx1 or new_bx0 <= bx0:
+                    break
+                clipped_by.append(hit)
+                bx0 = new_bx0
+        if [bx0, by0, bx1 - bx0, by1 - by0] != cjk_box:
+            cjk_box = [bx0, by0, bx1 - bx0, by1 - by0]
+    out["cjk_clipped_by_plates"] = clipped_by
+    crop_mask = band_mask[:, cjk_box[0]:cjk_box[0] + cjk_box[2]]
     crop_mode = stroke_mode_of(crop_mask)
     crop_bb = ink_bbox(crop_mask)
     out.update({
@@ -413,7 +448,10 @@ def main():
         problems.append("汉字段后面只有 %d 个字簇（< %d，期望 OVERVIEW 8 个字母）→ 切段失败" %
                         (len(ascii_clusters), MIN_ASCII_CLUSTERS))
 
-    if args.plates:
+    if args.banner_only:
+        # 拍前断言用：只要证明「横幅这一帧就在场」，牌矩形由 labels off 的试片保证没有。
+        out["plates"] = None
+    elif args.plates:
         plates = parse_plates(args.plates)
         out["plates"] = plates
         hits = [p for p in plates if intersects(cjk_box, p)]

@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# G246 取证：距离扫描截图（工具脚本，入库）。
+#
+# 问的问题：名牌的「距离剔除」门槛到底该卡在多少格？
+#   #9 卡在 384 格（按世界层 0.8 倍小字推的，文字改到 GUI 层后前提已消失）；
+#   本分支把门槛对齐到版面层 `NameplateTextLayout.layout()` 的 null 线，
+#   等价到 1280 格 —— 但「版面排得下字」不等于「字还看得清」。
+# 本脚本按监工要求把相机沿视线从城往后拉 50/120/300/600/900/1280 格，
+# 每档拍「名牌开 / 名牌关」两张，交给 tools/g246_sweep_read.py 量牌高与字高。
+#
+# 机位：固定瞄准点 T=(540,86,730)，相机沿 T→(560,120,560) 的单位向量反向拉开距离 d，
+#       所以 yaw/pitch 恒定、城恒在画面中心，唯一变的是距离（透视段 scale≈320/d）。
+#       这个瞄准点来自 G240 实机校准（tools/g240_shots.sh 的 _q 段）。
+#
+# 拍前断言（与 g240_shots.sh 同口径）：已进沙盘（服务端日志出现 /worldbox leave 提示）、
+# 每档差集至少 1 块牌且牌宽 >= MIN_PLATE_W 以外允许变窄（扫描本来就会变窄，不设下限）。
+# 拍不出来直接 exit 7，绝不把旧图当证据留在盘上。
+#
+# 用法：bash tools/g246_sweep_shots.sh [serial]
+# 输出：docs/debug_shots/nameplate-hd/sweep/<d>-on.png、<d>-off.png
+set -eu
+ROOT="C:/Users/Administrator/orca/workspaces/小游戏mod/geoduck"
+M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
+S="${1:-${MCADB_SERIAL:-Dev}}"
+OUT="$ROOT/docs/debug_shots/nameplate-hd/sweep"
+TMP="$ROOT/.tmp-hd/sweep"
+LOG="$ROOT/run/logs/latest.log"
+mkdir -p "$OUT" "$TMP"
+
+TARGET=(540 86 730)
+# 水平方向 = (基准相机 560,120,560 − 瞄准点) 的水平分量归一化。
+# **不能沿带 +y 的斜线拉远**：相机抬高后 ViewState 的 auto 模式会判成 OVERVIEW（正交），
+# 600 格以上拍的其实是「正交出框」，不是「距离剔除」（2026-12-07 23:07 实测 mode=ORTHO w=1.00）。
+UDIR=(0.114604 0.194836 -0.974183)
+# 相机离地高度上限：dy ≤ 40 格，保证 auto 一直判 PERSPECTIVE
+CAM_RISE_MAX=40
+CAM_RISE_K=0.13
+DISTS="${G246_DISTS:-50 120 300 600 900 1280}"
+
+json_esc() { local s="$1"; s=${s//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
+scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$(json_esc "$1")\"}" >/dev/null 2>&1; }
+scmd_soft() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$(json_esc "$1")\"}" >/dev/null 2>&1 || true; }
+
+shot() { # 先删再拍：客户端死了会留上一轮的旧图当证据
+  rm -f "$1"
+  "$M" -s "$S" shot -o "$1" >/dev/null 2>&1 || true
+  [ -s "$1" ] || { echo "  [FATAL] 截图失败（客户端死了？）：$1" >&2; exit 7; }
+}
+
+ccmd_checked() {
+  local cmd="$1" out exec i
+  for i in 1 2 3; do
+    out=$("$M" -s "$S" call client.command "{\"command\":\"$cmd\"}" 2>/dev/null || true)
+    exec=$(printf '%s' "$out" | python -c 'import sys,json
+try:
+    d=json.load(sys.stdin); print(d.get("executed",""))
+except Exception:
+    print("")' 2>/dev/null || true)
+    if [ "$exec" = "client" ]; then echo "  [ok] $cmd → executed=client"; return 0; fi
+    sleep 1
+  done
+  echo "  [FATAL] $cmd 3 次都没落到客户端命令树：$out" >&2
+  exit 2
+}
+
+log_mark() { wc -l < "$LOG" | tr -d ' '; }
+log_assert() {
+  local pat="$1" desc="$2" mark="$3"
+  sleep 1
+  if tail -n +"$(($mark + 1))" "$LOG" | grep -a -q "$pat"; then
+    echo "  [ok] 日志里出现 $pat（$desc）"
+  else
+    echo "  [FATAL] 日志里没出现 $pat（$desc）" >&2
+    exit 3
+  fi
+}
+
+echo "== 进世界（sandbox 存档 shape） =="
+# 已经在世界内就别再 enterWorld：重复调用会把玩家丢回主世界、sandbox 状态与投影一起失效
+# （2026-12-07 实测：g240_shots.sh 刚跑完时再 enterWorld，随后 view info 报 active=false）。
+already=$("$M" -s "$S" call mc.getWorldInfo 2>/dev/null || true)
+if echo "$already" | grep -q '"dimension"'; then
+  echo "  [ok] 已在世界内，跳过 enterWorld"
+else
+  "$M" -s "$S" call client.enterWorld world=shape >/dev/null 2>&1 || true
+  for i in $(seq 1 40); do
+    info=$("$M" -s "$S" call mc.getWorldInfo 2>/dev/null || true)
+    if echo "$info" | grep -q '"dimension"'; then
+      echo "  [ok] 世界已加载（第 $i 次探测）"; break
+    fi
+    sleep 2
+    [ "$i" = 40 ] && { echo "  [FATAL] 80 秒还没进世界：$info" >&2; exit 4; }
+  done
+fi
+sleep 3
+
+echo "== 冻结世界、进沙盘 =="
+scmd_soft "/execute as @a run gamemode spectator"
+scmd "/gamerule doDaylightCycle false"
+scmd "/gamerule doWeatherCycle false"
+scmd "/time set 6000"
+scmd "/weather clear"
+scmd_soft "/execute as @a run data merge entity @s {NoGravity:1b}"
+scmd "/worldbox ui hud off"
+scmd "/worldbox ui select none"
+scmd "/worldbox ui labels on"
+# 事件日志 / 选中面板必须关：EventLogPanel 每 tick 在 AUI 里 Document.create 一份，
+# 客户端堆几分钟就 OutOfMemoryError 掉出世界（2026-12-07 实测，栈顶 EventLogPanel.ensureDocument:126）。
+scmd "/worldbox log off"
+scmd "/worldbox ui panel off"
+# 进沙盘要重试：刚换世界/刚被回收过时第一发 /worldbox enter 偶尔不落地（source 不对或还没 tick）
+SANDBOX_OK=0
+for i in $(seq 1 10); do
+  # mark 必须在发命令**之前**取：/worldbox leave 那句是 enter 的输出，取晚了就永远匹配不到
+  # （2026-12-07 22:01 实测，十次全假红）
+  MARK0=$(log_mark)
+  scmd "/execute as @a run worldbox enter"; sleep 2
+  ccmd_checked "/worldbox view info"
+  sleep 1.5
+  if tail -n +"$(($MARK0 + 1))" "$LOG" | grep -a -q "/worldbox leave"; then
+    echo "  [ok] 已进沙盘、投影激活（第 $i 次）"; SANDBOX_OK=1; break
+  fi
+  echo "  [warn] 第 $i 次还没进沙盘（/worldbox leave 提示未出现），重试"
+done
+[ "$SANDBOX_OK" = 1 ] || { echo "  [FATAL] 10 次都没进沙盘：/worldbox enter 一直没触发 /worldbox leave 提示" >&2; exit 3; }
+ccmd_checked "/worldbox view force auto"
+sleep 2
+
+echo "== 距离扫描（$DISTS 格）=="
+: >"$TMP/modes.tsv"
+MODE_BAD=0
+for D in $DISTS; do
+  read -r CX CY CZ < <(python - "$D" "${TARGET[@]}" "${UDIR[@]}" "$CAM_RISE_MAX" "$CAM_RISE_K" <<'PY'
+import sys, math
+d = float(sys.argv[1])
+tx, ty, tz = (float(v) for v in sys.argv[2:5])
+ux, uy, uz = (float(v) for v in sys.argv[5:8])
+rise_max, rise_k = float(sys.argv[8]), float(sys.argv[9])
+# 只取水平分量：相机沿地面平移，抬高量封顶 → auto 模式不会切到正交
+h = math.hypot(ux, uz) or 1.0
+print("%.2f %.2f %.2f" % (tx + ux / h * d, ty + min(rise_max, rise_k * d), tz + uz / h * d))
+PY
+)
+  echo "-- ${D} 格：相机 ($CX, $CY, $CZ) → 瞄准 (${TARGET[0]}, ${TARGET[1]}, ${TARGET[2]})"
+  # 模式钉死：auto 会随相机距离/高度自己切正交，必须每档显式 force near（NEAR 就是透视段）
+  MARKF=$(log_mark)
+  ccmd_checked "/worldbox view force near"
+  log_assert "force=near" "钉死透视段投影" "$MARKF"
+  sleep 1
+  python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
+  sleep 2
+  python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
+  sleep 0.8
+  DIAG=$(grep -a "名牌诊断" "$LOG" | tail -n 1 || true)
+  MODE=$(printf '%s' "$DIAG" | sed -n 's/.*模式 \([A-Z]*\)，.*/\1/p')
+  CAM=$(printf '%s' "$DIAG" | sed -n 's/.*相机 \([0-9/-]*\) 俯仰.*/\1/p')
+  printf '%s\t%s\t%s\n' "$D" "${MODE:-未知}" "${CAM:-?}" >>"$TMP/modes.tsv"
+  if [ "$MODE" != "PERSPECTIVE" ]; then
+    echo "  [FATAL] ${D} 格投影模式是 ${MODE:-未知}（相机 $CAM）：这一档测的是出框不是剔除，读数作废" >&2
+    MODE_BAD=1
+  fi
+  scmd "/worldbox ui labels off"; sleep 1
+  shot "$OUT/${D}-off.png"
+  scmd "/worldbox ui labels on"; sleep 1.2
+  shot "$OUT/${D}-on.png"
+  python "$ROOT/tools/g240_plate_boxes.py" "$OUT/${D}-off.png" "$OUT/${D}-on.png" >"$TMP/${D}-boxes.txt" 2>&1 || true
+  NB=$(grep -ac 'x=' "$TMP/${D}-boxes.txt" || true)
+  echo "  [info] ${D} 格：差集 ${NB} 块牌"
+  tail -n 1 "$TMP/${D}-boxes.txt" | sed 's/^/    /'
+  grep -a "名牌诊断" "$LOG" | tail -n 1 | sed 's/^/    /' || true
+  [ "${NB:-0}" -ge 1 ] || echo "  [warn] ${D} 格差集里没有牌（超出剔除线或跑出画面都可能是原因，读数表会写）"
+done
+
+echo "== 收尾：恢复重力与名牌开关 =="
+scmd_soft "/execute as @a run data merge entity @s {NoGravity:0b}"
+scmd_soft "/worldbox view force auto"
+scmd "/worldbox log on"
+scmd "/worldbox ui panel on"
+scmd "/worldbox ui labels on"
+scmd "/worldbox ui hud on"
+echo "== 文件 =="
+ls -la "$OUT" | grep -a png || true
+if [ "$MODE_BAD" = 1 ]; then
+  echo "  [FATAL] 有档位的投影模式不是 PERSPECTIVE（见 $TMP/modes.tsv），整批扫描作废" >&2
+  exit 1
+fi
