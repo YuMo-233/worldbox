@@ -149,7 +149,7 @@ GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍�
 | 3 | `03-order-army.png` | 派 1 号军队去打 2 号城 | 工具 `order_army` 真跑通，军队目标变了 |
 | 3b | `03b-army-panel.png` | （不提问，`/worldbox ui select army:1` 后拍） | 目标城那一行 = 城 2：数据来自服务端快照，与工具日志不是同一个来源 |
 | 4 | `04-plan-card.png` | 对 2 号国宣战 | 大动作走计划确认：卡片弹出、外交状态还没变 |
-| 5 | `05-war-declared.png` | （不提问，点 `#ya-plan-confirm`「就这么干」后拍） | 确认之后才真发：全服公告 + 外交状态变 TENSION（备战 5 天后转 WAR） |
+| 5 | `05-war-declared.png` | （不提问，点 `#ya-plan-confirm`「就这么干」后拍） | 确认之后才真发：界面上是参谋回的宣战回执，服务端回执见 §8.3 |
 
 3b 是 3 的独立佐证。`/worldbox` 没有 `sim army` 这种列军队的命令，`sim info` 只给「军 N 支」，
 所以军队的目标城只能从选中信息面板（`worldbox/pages/hud/panel.html` 里 `#sel-row-home` /
@@ -185,22 +185,31 @@ GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍�
 
 ### 8.3 落盘与读数
 
-全在 `docs/debug_shots/advisor/`（该目录 `.gitignore`，只在盘上）：
+全在 `docs/debug_shots/advisor/`（该目录 `.gitignore`，只在盘上），六张全 `1920x1080`，都拍在第二轮（含 G258 修法）的代码上：
 
-| 文件 | 证什么 | 判据读数（`.tmp-shots/verify.py`） |
+| 文件 | 证什么 | 判据读数（`.tmp-shots/verify.py`，2026-12-07 第二轮实测） |
 |---|---|---|
-| `01-situation.png` | 问「我现在什么情况」，答复里的城数/兵力与 `sim city list` 对得上 | `size=1920x1080 green=20552 dark=225860 (1.3%/14.4%) panel=YES`；`nonblack=0.9746` |
-| `02-city-policy.png` | 「把我所有城改成征兵」→ 答复说改完了 | `green=35024 dark=245556 (2.2%/15.7%) panel=YES` |
-| `03-order-army.png` | 调兵后答复说改了目标 | `green=49576 dark=264232 (3.2%/16.9%) panel=YES` |
-| `03b-army-panel.png` | 关掉聊天面板后选中信息面板读出「目标城 城 2」 | `green=100 dark=186680 (0.0%/11.9%) panel=NO`（这里**就该是 NO**：为看清右侧信息面板故意关了聊天面板）；`nonblack=0.9998` |
-| `04-plan-card.png` | 「宣战 2 号」→ 计划卡片出现（金框 + 步骤 + 风险 + 两个按钮） | `green=35456 dark=210644 (2.3%/13.4%) panel=YES`；`gold_lower=3936 base=0 delta=+3936 card=YES` |
-| `05-war-declared.png` | 点「就这么干」→ 全服公告出现宣战 | **废片，待重拍**：面板在（`panel=YES`、非黑 0.9745），但确认回调空转，`diplo` 前后都是和平 |
+| `01-situation.png` | 问「我现在什么情况」，答复里的城数/兵力与 `sim city list` 对得上 | `nonblack=0.9746`；`green=5744 dark=322844 (0.4%/20.6%)`。判据算式是 `green/area>0.005 && dark/area>0.06`，这里 0.4% 压在阈值下面 → 打印 `panel=NO`，但深灰底占 20.6%、提问气泡在画内，**不是空帧**，是阈值对一行短问句偏严 |
+| `02-city-policy.png` | 「把我所有城改成征兵」→ 答复说改完了；服务端回执 `工具 set_city_policy 结束：成功（已把 3 座城改成征兵：#1 #4 #7）` | `nonblack=0.9999`；`green=100 dark=184824 (0.0%/11.8%) panel=NO`；与空面板基准图逐像素差 **2.95%**（答复正文在画内，**提问气泡已滚出可视区**，所以绿像素为 0） |
+| `03-order-army.png` | 调兵后答复说改了目标；回执 `工具 order_army 结束：成功（军队 #1 改去城 #2）` | `nonblack=0.9999`；`green=100 dark=184828 (0.0%/11.8%) panel=NO`；与空面板差 **3.57%**（同上，答复在、气泡滚出） |
+| `03b-army-panel.png` | 关掉聊天面板后选中信息面板读出「目标城 城 2」 | `nonblack=0.9999`（聊天面板关着，`panel=NO` 属预期） |
+| `04-plan-card.png` | 「宣战 2 号」→ 计划卡片出现（金框 + 步骤 + 风险 + 两个按钮） | `nonblack=0.9254`；`gold_lower=3936 base=0 delta=+3936 plan=YES`；绿像素 13484（提问气泡 + 卡片上的绿按钮） |
+| `05-war-declared.png` | 点「就这么干」→ 真发出宣战 | `nonblack=0.9745`；`green=43884 dark=268344 (2.8%/17.1%) panel=YES`；服务端回执 `工具 send_mail 结束：成功（Dev 向 赤岩王国 宣战，第 61 天开战（信 #1））` |
 
 判空帧口径：这批图带半透明黑底面板 + 深色棋盘，`nonblack` 落在 0.93~1.00 之间都正常，
 探针（纯棋盘、无 UI）是 0.9347 —— 所以**空帧不靠 0.99 硬线判**，看 `panel`（绿气泡 ≥1500 px 且深灰底 ≥15000 px）
 与 `plan`（下半区金相对基准图有 2500 px 以上增量）这两个语义判据。
 
-05 废片的根因与修法见 §6 / `GATES.md` G258。
+第二轮的两点实话（不影响结论，但别当成完美）：
+
+- **05 走的是兜底那条路**：模型这次又是直接 `submit_plan`、没先调 `send_mail`，暂存为空 →
+  `PlanConfirm` 判 `ASK_MODEL` → 自动再发一条「已确认，直接执行」→ 模型带 `confirmed=true` 重调 `send_mail` → 2.4 秒后服务端回执成功。
+  也就是说**真机上验到的是兜底分支**；「按暂存参数原样执行」那条主路只有单测（`PlanConfirmTest#stashedActionIsReplayedWithTheSameArguments`）和数据源（`AdvisorClient.onPlanConfirmed` → `PENDING_PLAN.getAndSet(null)`）覆盖。
+- **05 的画面是参谋面板里的宣战回执，不是原版聊天栏的全服公告**：确认后脚本那几条 `worldbox sim speed` / `diplo` 指令因为面板没真正关掉、被 AUI 当成玩家发言送进模型（所以 05 里能看到好几组问答气泡），指令一条都没到服务端；
+  宣战是否真发生，靠的是服务端回执那一行（`第 61 天开战（信 #1）`，消息由服务端拼），不是靠画面。
+- 02 / 03 的提问气泡滚出了可视区（见上表 `green=0.0%`），要靠日志回执 + 答复正文一起看；这是同一张 720×520 面板装不下两轮完整对话导致，不是面板没开。
+
+05 第一轮废片的根因与修法见 §6 / `GATES.md` G258。
 
 ## 9. 已知限制 / 下一步
 
