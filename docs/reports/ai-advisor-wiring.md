@@ -63,14 +63,32 @@
 
 ## 7. 测试与门禁
 
-- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条，全量 `./gradlew test` 336 条 0 失败。
-- GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）。
-- CI：run [47683119586](https://github.com/YuMo-233/worldbox/actions/runs/47683119586) `success`，512/1024 两个尺寸都 `All 85 required tests passed`。
-- 门禁逐条读数见 `GATES.md` G250–G256。
+- 单测（本机）：`AdvisorContextTest` 5 条、`AdvisorToolsTest` 6 条，全量 `./gradlew test` 348 条
+  （48 个 XML 汇总 `tests` 相加）0 失败 0 错误。
+- GameTest（CI）：`AdvisorActionGameTest` 4 条——越权拒绝、非 RUNNING 拒绝、改策/调兵生效、宣战确认前后（确认前仍和平；确认后先备战 `TENSION`，备战时满转 `WAR`）；`GameFramework2GameTest.game_start_then_place_enters_running`（G257）。
+- CI：run [47731733720](https://github.com/YuMo-233/worldbox/actions/runs/47731733720) `success`，512/1024 两个尺寸都 `All 86 required tests passed`。
+- 门禁逐条读数见 `GATES.md`「AI 参谋接线」段（G250–G257）。
+
+### 7.1 顺手修掉的真 bug：开局后阶段永远进不了 RUNNING
+
+接线时发现的阻塞：`/worldbox game start` 会把人切成旁观者看棋盘（`GameService.enterOverview` 里
+`setGameMode(GameType.SPECTATOR)`），而 `participants()` 当时是**每 tick 按当前 gamemode 现算**、
+把旁观者过滤掉 —— 开局那一瞬间名单就空了，`allPlaced()` 恒 `false`，玩家落完子也进不了 `RUNNING`，
+参谋工具因此一直不注册。回执里的 `已选 0/0，还剩 0 人` 就是它。
+
+改法（按只读快照，不按 gamemode）：开局（`game start` / `game next`）时把在线玩家 UUID 拍成本局
+名单存进 `GameState` 并随存档持久化，`participants()` 读名单（名单里的人掉线就跳过，不挡开跑），
+`game end` 清名单。另外 `enterOverview` 连创造模式也记进 `PREVIOUS_MODES`，开跑时能把模式还回去
+（原来只记非创造非旁观，创造局进来的人会一直挂在旁观里）。
+
+为什么不按「开局前的模式反推」：gamemode 是玩家自己能随手改的东西，拿它当身份迟早早会再炸一次。
+GameTest `G257` 把这条钉住：`start` → 断言旁观化之后名单里仍有人 → 中途 `setGameMode(CREATIVE)`
+也不掉人 → `place` → 阶段自己进 `RUNNING`、模式被还原，全程不调 `/gamemode`。
 
 ## 8. 截图
 
-四张图各证一件事，**每张单独能看懂**：图里同时出现 ①玩家的问句 ②参谋的答复 ③能对账的读数。
+五张主图各证一件事，**每张单独能看懂**：图里同时出现 ①玩家的问句 ②参谋的答复 ③能对账的读数。
+第 3b 张是 3 号的独立佐证（不提问），第 5 张是点「就这么干」之后的全服公告。
 
 ### 8.1 怎么拍（可复现）
 
@@ -91,12 +109,18 @@
 #    本地玩家因此不是 op，/worldbox game rule 这类房主指令会被统一拒绝文案挡掉。
 #    解法：建完先 leave，把 run/saves/<存档>/level.dat 里 allowCommands 那个字节改成 1，再 enter。
 /worldbox game rule wildAiPolities 2      # 拉两个野生国，给宣战找对象（要 op；这一步同时是权限探针）
-/worldbox game start                       # → PLACING，传送到俯瞰
+/worldbox game start                       # → PLACING，传送到俯瞰（人被切成旁观者）
 /worldbox game place 512 512                # 沙盘本地坐标（1024 盘的中心；Grid.indexOf 直接吃世界坐标，负数必越界）
+/worldbox game status                      # 必须显示「阶段：RUNNING（进行中）」——落完子自己开跑，这一步同时验 7.1 的修复
 /worldbox sim speed 0                      # 暂停：模型思考那几分钟里沙盘不许自己走天
+/worldbox city policy 1 defend             # 守城档不自动扩张也不自动出兵，免得这 50 天把旁边两个野生 AI 城吞了
 /worldbox sim tick 50                      # 声望 +50（宣战门槛 WAR_RENOWN_MIN = 50，每天 +1）
 /worldbox sim attack 1 3                   # 1 号军队先开去 3 号城，留给 order_army 改目标
+/worldbox log on                           # 开事件日志面板，拍第 4、5 张时用得上
 ```
+
+整条流程是**干净开局**：`game start` → 落子 → 阶段自己变 `RUNNING` → 参谋工具才开始注册，
+全程不调 `/gamemode`（用 `/gamemode creative` 把旁观者身份绕开，等于没验 7.1 那条修复）。
 
 `speed 0` 是必须的：`speed` 默认 1 时沙盘按真实时间走天，参谋想一轮要一到三分钟，
 这段时间军队会自己行军到位、城市会自己长人口，截图里的数字就对不上账了。
@@ -111,11 +135,20 @@
 | 3 | `03-order-army.png` | 派 1 号军队去打 2 号城 | 工具 `order_army` 真跑通，军队目标变了 |
 | 3b | `03b-army-panel.png` | （不提问，`/worldbox ui select army:1` 后拍） | 目标城那一行 = 城 2：数据来自服务端快照，与工具日志不是同一个来源 |
 | 4 | `04-plan-card.png` | 对 2 号国宣战 | 大动作走计划确认：卡片弹出、外交状态还没变 |
+| 5 | `05-war-declared.png` | （不提问，点 `#ya-plan-confirm`「就这么干」后拍） | 确认之后才真发：全服公告 + 外交状态变 TENSION（备战 5 天后转 WAR） |
 
 3b 是 3 的独立佐证。`/worldbox` 没有 `sim army` 这种列军队的命令，`sim info` 只给「军 N 支」，
 所以军队的目标城只能从选中信息面板（`worldbox/pages/hud/panel.html` 里 `#sel-row-home` /
 `#sel-row-target` / `#sel-row-march` 三行）读，那几行是客户端拿服务端快照画的。
 拍完记得 `/worldbox ui select none`。
+
+**输入得排队走**：参谋面板开着的时候，aiscaffold 的合成输入会被 AUI 抢走
+（`InjectionHooks.handleText` → `YumoAiInjection.injectText`，字直接进 `#ya-input`），
+所以 `/worldbox ...` 这种指令**只能在面板关着的时候发**，否则会被当成玩家说的话送给模型。
+面板的开关是 <kbd>V</kbd> 开、<kbd>ESC</kbd> 关（`YumoAiUi.ChatScreen.keyPressed`：256 → `closeChat()`），
+脚本里每次提问前 `V`、问完或要发指令前 `ESC`，别用「点关闭按钮」赌坐标。
+选中信息面板在 GUI 坐标 x 778..954（`hud.css` 的 `.wb-sel{right:6px;width:176px}`），
+面板开着会压住它左边一截，所以 3b 必须先关面板。
 
 ### 8.2 判据
 
@@ -130,6 +163,8 @@
    而 3 号城是出兵前的旧目标 —— 换目标这件事在服务端快照上也是真的。
 5. 图 4：金色边框的计划卡片出现，摘要 + 3~6 条步骤 + 风险行 + 「就这么干 / 算了」两个按钮齐全；
    同时 `diplo` 里与 2 号国仍是和平（TENSION/WAR 都算失败，那说明确认被绕过了）。
+6. 图 5：点「就这么干」之后全服公告出现宣战那一行（同时 `log latest` 面板里能看到），
+   `diplo` 里与 2 号国的关系变成备战（`declareWar` 先进 `Stance.TENSION`，再过 `warPrepDays` 天转 WAR）。
 
 失败判据（出现即重拍）：面板空白或只剩「AI 正在想…」、答复里没有数字、答复与读数对不上、
 计划卡片未出现而宣战已生效（绕过确认，属真 bug，要记进报告第 9 节）。
