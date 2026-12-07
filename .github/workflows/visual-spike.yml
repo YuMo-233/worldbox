@@ -252,10 +252,10 @@ jobs:
           #                          CAPSULE   247x43 bbox[514,206,760,248] text=287  diff=26544
           #   02 正交：exit=0，6 块牌 CAPSULE 202x55 + 5×RECTANGLE 185x50            diff=56492
           run_gate() {
-            local name="$1" on="$2" off="$3" code out
+            local name="$1" on="$2" off="$3" role="$4" code out
             if [ ! -f "$on" ] || [ ! -f "$off" ]; then
               echo "== $name 缺对照组：$on / $off ==" >>build/g167-gate.txt
-              echo "| $name | — | 缺图 | 跳过 |" >>build/g167-summary.md
+              echo "| $name | $role | — | 缺图 | 跳过 |" >>build/g167-summary.md
               return
             fi
             # 只跑一次：输出同时进汇总文本和逐图的 JSON（plate_stats.py 拿 JSON 里的 bbox 用）。
@@ -270,38 +270,41 @@ jobs:
             local plates
             case "$code" in
               0) plates='PASS（与本机同为 GREEN）' ;;
-              3) plates='RED：没找到名牌（本机 GREEN → 不一致）' ;;
-              4) plates='RED：判不出形状 / 文字区为空（本机 GREEN → 不一致）' ;;
-              *) plates="RED：退出码 $code（本机 GREEN → 不一致）" ;;
+              3) plates='RED：没找到名牌' ;;
+              4) plates='RED：判不出形状 / 文字区为空' ;;
+              *) plates="RED：退出码 $code" ;;
             esac
-            echo "| $name | $code | $plates |" >>build/g167-summary.md
+            echo "| $name | $role | $code | $plates |" >>build/g167-summary.md
           }
           # 断言画面一律用「干净帧」（AUI 浮层全关）那一对：-clean 与 -clean-labels-off。
           # 全量帧（-full）浮层全开，只进 artifact 给人眼观感，不进食门禁。
+          # 第 4 个参数是归类：01/05/06 是**云端像素门禁**（本机同为 GREEN）；02 记已知差异
+          # （正交帧在 llvmpipe 下会整块没画完，13% 纯黑，像素门禁不可靠）；09 记已知差异
+          # （判型对像素差异敏感）；02b/07/08 只是诊断，不作交付。
           run_gate 01-透视 "$VB_SHOT_DIR/01-city-and-army-perspective-clean.png" \
-                            "$VB_SHOT_DIR/01-city-and-army-perspective-clean-labels-off.png"
+                            "$VB_SHOT_DIR/01-city-and-army-perspective-clean-labels-off.png" 云端门禁
           run_gate 02-正交 "$VB_SHOT_DIR/02-city-and-army-ortho-clean.png" \
-                            "$VB_SHOT_DIR/02-city-and-army-ortho-clean-labels-off.png"
+                            "$VB_SHOT_DIR/02-city-and-army-ortho-clean-labels-off.png" 已知差异
           # 02b 是 A/B 诊断：同一机位只关 hud（panel 留着）。它只用来把「事件日志」和
           # 「选中面板」两层分开，**不作交付**——门禁不能靠拍之前关 HUD 过关。
           run_gate 02b-正交只关hud "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff.png" \
-                            "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff-labels-off.png"
+                            "$VB_SHOT_DIR/02b-city-and-army-ortho-hudoff-labels-off.png" 诊断
           run_gate 05-透视重拍 "$VB_SHOT_DIR/05-perspective-rewarm-clean.png" \
-                            "$VB_SHOT_DIR/05-perspective-rewarm-clean-labels-off.png"
+                            "$VB_SHOT_DIR/05-perspective-rewarm-clean-labels-off.png" 云端门禁
           # 06 是 A/B 诊断（关掉像素风合成），不是交付画面：它 PASS 说明「牌本来画得出来，
           # 是合成 pass 写坏深度才整块消失」，用来区分「云端渲染能力不足」和「我们自己的深度写入」。
           run_gate 06-透视关像素风 "$VB_SHOT_DIR/06-perspective-pixeloff-clean.png" \
-                            "$VB_SHOT_DIR/06-perspective-pixeloff-clean-labels-off.png"
+                            "$VB_SHOT_DIR/06-perspective-pixeloff-clean-labels-off.png" 云端门禁
           # 07 / 08 是距离判别诊断：同一条视线拉近到约 139 格、约 41 格。
           # 出现牌 = 远距离深度精度问题；仍为空 = 透视路径本身在 llvmpipe 下不出像素。
           run_gate 07-透视中距 "$VB_SHOT_DIR/07-perspective-mid.png" \
-                            "$VB_SHOT_DIR/07-perspective-mid-labels-off.png"
+                            "$VB_SHOT_DIR/07-perspective-mid-labels-off.png" 诊断
           run_gate 08-透视近距 "$VB_SHOT_DIR/08-perspective-near.png" \
-                            "$VB_SHOT_DIR/08-perspective-near-labels-off.png"
-          # 09 是「贴地低机位」：相机 y≈90、俯仰 4°，牌压在山脊/地面上。
+                            "$VB_SHOT_DIR/08-perspective-near-labels-off.png" 诊断
+          # 09 是「贴地低机位」：相机 y≈90、俯仰 8°，牌压在山脊/地面上。
           # 旧行为的遮挡剔除会把这些牌整块丢掉，新行为只按可读尺寸剔 → 牌照样画出来。
           run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel-clean.png" \
-                            "$VB_SHOT_DIR/09-perspective-groundlevel-clean-labels-off.png"
+                            "$VB_SHOT_DIR/09-perspective-groundlevel-clean-labels-off.png" 已知差异
           cat build/g167-gate.txt
           # 画面稳定性：每个干净帧都有一段 3 s 连拍（-clean vs -clean-dup，中间不发任何指令）。
           # 这两个数字是 G167 能不能用的**前提**：连拍两帧自己就差很多的话，牌开/牌关的差分
@@ -362,9 +365,9 @@ jobs:
             echo '```'
           } >>"$GITHUB_STEP_SUMMARY"
           {
-            echo '### 二级判据 G167（本机基线：两组都 exit=0）'
-            echo '| 图 | 云端退出码 | 结论 |'
-            echo '|---|---|---|'
+            echo '### 二级判据 G167（云端像素门禁 = 01/05/06 三组透视；02/09 记已知差异）'
+            echo '| 图 | 归类 | 云端退出码 | 结论 |'
+            echo '|---|---|---|---|'
             cat build/g167-summary.md
             echo
             echo '```'
