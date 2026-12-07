@@ -20,7 +20,11 @@ OUT="${1:-docs/debug_shots/cloud-spike}"
 mkdir -p "$OUT"
 
 # 相机机位（G168 实测坐标，写死，不用相对位置）
-PERSP=("749" "100" "697" "135" "8")     # x y z yaw pitch —— 透视，同屏城牌 + 军牌
+# yaw 100 而不是 G168 记录的 135：模拟到第 60 天后军#1 的位置并不可逐轮复现
+# （G168 记录 720,82,528；2026-12-07 实测 640,84,608），yaw135 时军牌正好压在
+# 距 279 格的城#1 牌上，牌间避让把城牌丢掉只剩 1 块。yaw100 下两块不重叠，
+# 仍同屏看见「1 块军牌 + 2 块城牌」，且 279 格那块城牌在画面里（没被距离剔除）。
+PERSP=("749" "100" "697" "100" "8")     # x y z yaw pitch —— 透视，同屏城牌 + 军牌
 ORTHO=("650" "400" "598" "135" "89")    # x y z yaw pitch —— 正交俯瞰
 
 log_reply() {
@@ -96,15 +100,18 @@ expect_camera() {
 }
 
 tp() {
-    # 走控制台 + execute as @a：/tp 需要玩家执行源，而 player 源只能这么拿。
+    # 同维度 tp 必须带 at @s：execute as @a 只换执行者，执行源所在维度仍是控制台的主世界，
+# 于是 /tp @s 749 100 697 把玩家扔到主世界同一坐标——服务端照样回 count=1，客户端跟着
+# 离开沙盘，诊断只剩「不在沙盘维度」，拍出来全是天空（本机实测：相机退回 513/42/513）。
+# at @s 把位置和维度一起换成玩家自己。
     # 发两次：OVERVIEW 阶段的相机锁会把 pitch 钉回 90，第一次会被吃掉（G168 实测）。
-    srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
+    srv "/execute as @a at @s run tp @s $1 $2 $3 $4 $5"
     sleep 1
-    srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
+    srv "/execute as @a at @s run tp @s $1 $2 $3 $4 $5"
     sleep 2
     if ! expect_camera "$1" "$2" "$3" 6; then
         echo "  相机没跟过去，再补发一次 tp" >&2
-        srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
+        srv "/execute as @a at @s run tp @s $1 $2 $3 $4 $5"
         sleep 3
         expect_camera "$1" "$2" "$3" 6 || true
     fi
