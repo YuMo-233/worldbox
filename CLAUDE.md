@@ -33,6 +33,7 @@
 ### 云端拍图（视觉槽扩容）
 
 - **画面/截图验收一律先走云端**：`gh workflow run visual.yml -f scene=worldbox/three-cities -f seed=20261206`，别为拍图抢本机 visual 槽。
+  要验某条脚手架分支就加 `-f scaffold_ref=<分支名>`（默认 `visual-v1`），不用改文件。
   `visual-spike.yml` 是 **spike 存档**（同一场景的早期全量版），正式跑一律走 `visual.yml`。
   通用层落在 mc-ai-scaffold 的 reusable workflow `visual-shot.yml`，本仓库只放薄壳调用方、场景脚本与判据常量；
   版本写 `@visual-v1`（tag），不写 `@main`。
