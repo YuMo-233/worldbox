@@ -37,8 +37,9 @@ public final class SetupSyncService {
             return;
         }
         SetupGridPayload payload = buildPayload(server);
+        SetupSession session = SetupSession.get(server);
         for (ServerPlayer player : sandbox.players()) {
-            PacketDistributor.sendToPlayer(player, payload);
+            PacketDistributor.sendToPlayer(player, payloadFor(session, player, payload));
         }
     }
 
@@ -54,7 +55,18 @@ public final class SetupSyncService {
         if (server == null) {
             return;
         }
-        PacketDistributor.sendToPlayer(player, buildPayload(server));
+        PacketDistributor.sendToPlayer(player,
+                payloadFor(SetupSession.get(server), player, buildPayload(server)));
+    }
+
+    /**
+     * 按玩家收口：投过部落的人收 {@code off()}，不再进/维持选点预览；没投过的收正常栅格。
+     * 广播时栅格只算一次，这里只换包，不重算。
+     */
+    private static SetupGridPayload payloadFor(SetupSession session, ServerPlayer player, SetupGridPayload grid) {
+        return SetupGridGate.shouldSelect(grid.selecting(), session.hasPlaced(player.getUUID()))
+                ? grid
+                : SetupGridPayload.off();
     }
 
     private static SetupGridPayload buildPayload(MinecraftServer server) {
