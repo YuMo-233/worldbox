@@ -39,7 +39,7 @@ public final class SetupSyncService {
         SetupGridPayload payload = buildPayload(server);
         SetupSession session = SetupSession.get(server);
         for (ServerPlayer player : sandbox.players()) {
-            PacketDistributor.sendToPlayer(player, payloadFor(session, player, payload));
+            send(player, payloadFor(session, player, payload));
         }
     }
 
@@ -55,8 +55,18 @@ public final class SetupSyncService {
         if (server == null) {
             return;
         }
-        PacketDistributor.sendToPlayer(player,
-                payloadFor(SetupSession.get(server), player, buildPayload(server)));
+        send(player, payloadFor(SetupSession.get(server), player, buildPayload(server)));
+    }
+
+    /**
+     * 通道没协商过就别发：GameTest 的假连接、原版客户端都没有 {@code worldbox:setup_grid} 通道，
+     * NeoForge 的 {@code checkPacket} 会直接抛 {@code UnsupportedOperationException}，把指令链打断。
+     */
+    private static void send(ServerPlayer player, SetupGridPayload payload) {
+        if (player.connection == null || !player.connection.hasChannel(SetupGridPayload.TYPE)) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, payload);
     }
 
     /**
