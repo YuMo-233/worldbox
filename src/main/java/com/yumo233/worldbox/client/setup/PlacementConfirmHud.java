@@ -32,6 +32,14 @@ import com.yumo233.worldbox.sandbox.SetupSites;
  * <p>页面没建出来（AUI 缺失 / 资源没释放）时 {@link #auiAvailable()} 为 false，
  * {@link PlacementOverlay} 改画纯文字 + 原版风格按钮兜底，命中走 {@link #fallbackConfirmRect}
  * 那套同一坐标的矩形，两种形态点的是同一个地方。</p>
+ *
+ * <p><b>强制兜底开关</b>（{@code /worldbox view place aui on|off}，默认 on）：off 时
+ * {@link #auiAvailable()} 直接 false，<b>不卸载 AUI 文档</b>，只把面板根元素藏起、
+ * 清掉缓存的包围盒，判定 / 命中 / 绘制全走纯文字兜底 —— 云端场景脚本靠它在 AUI
+ * 活着的环境里也能验兜底路径。不打这条命令时行为与之前完全一致。</p>
+ *
+ * <p>开关 + 命中 + 读数的全部判定都收在纯静态嵌套类 {@link AuiSwitch}（不引用
+ * Minecraft / AUI 类型，可独立单测）；外壳只负责 AUI 文档生命周期与窗口读数。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -45,11 +53,19 @@ public final class PlacementConfirmHud {
     private static int retryCooldown;
     private static boolean warned;
 
-    /** 按钮包围盒缓存（GUI 坐标）；不在预览态 / 文档没建出来时为 null。 */
-    private static Element.DOMRect confirmRect;
-    private static Element.DOMRect cancelRect;
-
     private PlacementConfirmHud() {}
+
+    /** {@code /worldbox view place aui on|off}。切换即清包围盒，绝不拿旧 rect 命中。 */
+    public static void setAuiEnabled(boolean enabled) {
+        AuiSwitch.setEnabled(enabled);
+        lastKey = "";
+        // off 只藏面板（不是卸载文档）；on 时下一 tick 的 ensureDocument 会把面板恢复
+        setRootHidden(!enabled);
+    }
+
+    public static boolean auiEnabled() {
+        return AuiSwitch.enabled();
+    }
 
     @SubscribeEvent
     public static void onClientTick(ClientTickEvent.Post event) {
@@ -68,31 +84,32 @@ public final class PlacementConfirmHud {
             return;
         }
         AuiHud.bootstrap();
+        if (!AuiSwitch.enabled()) {
+            // 强制兜底：文档不卸载，只藏面板 + 清包围盒，本 tick 不再碰 AUI 排版
+            setRootHidden(true);
+            AuiSwitch.clearRects();
+            return;
+        }
         if (!ensureDocument()) {
             return;
         }
+        setRootHidden(false);
         update();
     }
 
-    /** AUI 面板活着没；false 时 {@link PlacementOverlay} 画纯文字兜底。 */
+    /** AUI 面板活着没（强制兜底 off 时恒 false）；false 时 {@link PlacementOverlay} 画纯文字兜底。 */
     public static boolean auiAvailable() {
-        return doc != null && doc.isActive();
+        return AuiSwitch.available(doc != null && doc.isActive());
     }
 
     /** 鼠标（GUI 坐标）这一击是不是落在「确定」按钮上。 */
     public static boolean hitConfirm(double guiX, double guiY) {
-        if (auiAvailable()) {
-            return contains(confirmRect, guiX, guiY);
-        }
-        return fallbackConfirmRect(guiWidth(), guiHeight()).contains(guiX, guiY);
+        return AuiSwitch.hitConfirm(guiX, guiY, guiWidth(), guiHeight(), doc != null && doc.isActive());
     }
 
     /** 鼠标（GUI 坐标）这一击是不是落在「取消」按钮上。 */
     public static boolean hitCancel(double guiX, double guiY) {
-        if (auiAvailable()) {
-            return contains(cancelRect, guiX, guiY);
-        }
-        return fallbackCancelRect(guiWidth(), guiHeight()).contains(guiX, guiY);
+        return AuiSwitch.hitCancel(guiX, guiY, guiWidth(), guiHeight(), doc != null && doc.isActive());
     }
 
     /**
@@ -104,14 +121,7 @@ public final class PlacementConfirmHud {
      * （{@code 物理 / gui = guiScale}，取整有 ±1 舍入差），不用猜。</p>
      */
     public static String rectDebug() {
-        String windowSuffix = windowSuffix();
-        if (auiAvailable()) {
-            return String.format(java.util.Locale.ROOT, "放置按钮 来源=AUI 确定rect=%s 取消rect=%s%s",
-                    rectText(confirmRect), rectText(cancelRect), windowSuffix);
-        }
-        return String.format(java.util.Locale.ROOT, "放置按钮 来源=兜底 确定rect=%s 取消rect=%s%s",
-                fallbackConfirmRect(guiWidth(), guiHeight()), fallbackCancelRect(guiWidth(), guiHeight()),
-                windowSuffix);
+        return AuiSwitch.rectDebug(guiWidth(), guiHeight(), doc != null && doc.isActive()) + windowSuffix();
     }
 
     /** {@code  gui=427x240 物理=854x480 guiScale=2.00}（没有窗口时给 unknown，别让读数把命令炸掉）。 */
@@ -133,20 +143,19 @@ public final class PlacementConfirmHud {
         doc = null;
         generation = -1L;
         lastKey = "";
-        confirmRect = null;
-        cancelRect = null;
+        AuiSwitch.clearRects();
     }
 
     // ------------------------------------------------------------------ 纯文字兜底的按钮矩形（与 overlay 共用）
 
     /** 兜底「确定」按钮：底部提示文字上方，水平居中偏左。 */
     public static ButtonRect fallbackConfirmRect(int guiWidth, int guiHeight) {
-        return new ButtonRect(guiWidth / 2.0 - 50.0, guiHeight - 58.0, 44.0, 14.0);
+        return AuiSwitch.fallbackConfirmRect(guiWidth, guiHeight);
     }
 
     /** 兜底「取消」按钮：与「确定」同一行，右侧隔 12px。 */
     public static ButtonRect fallbackCancelRect(int guiWidth, int guiHeight) {
-        return new ButtonRect(guiWidth / 2.0 + 6.0, guiHeight - 58.0, 44.0, 14.0);
+        return AuiSwitch.fallbackCancelRect(guiWidth, guiHeight);
     }
 
     /** 简单的 GUI 坐标矩形（AUI 的 DOMRect 之外，兜底绘制与命中共用）。 */
@@ -183,8 +192,7 @@ public final class PlacementConfirmHud {
         }
         generation = -1L;
         lastKey = "";
-        confirmRect = null;
-        cancelRect = null;
+        AuiSwitch.clearRects();
         return true;
     }
 
@@ -249,12 +257,18 @@ public final class PlacementConfirmHud {
         if (preview) {
             Element confirm = doc.getElementById("place-confirm");
             Element cancel = doc.getElementById("place-cancel");
-            confirmRect = confirm == null ? null : confirm.getBoundingClientRect();
-            cancelRect = cancel == null ? null : cancel.getBoundingClientRect();
+            AuiSwitch.setRects(rectOf(confirm), rectOf(cancel));
         } else {
-            confirmRect = null;
-            cancelRect = null;
+            AuiSwitch.clearRects();
         }
+    }
+
+    private static double[] rectOf(Element element) {
+        if (element == null) {
+            return null;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        return rect == null ? null : new double[] {rect.x, rect.y, rect.width, rect.height};
     }
 
     private static void setText(String id, String value) {
@@ -267,23 +281,115 @@ public final class PlacementConfirmHud {
         }
     }
 
-    private static boolean contains(Element.DOMRect rect, double x, double y) {
-        return rect != null && x >= rect.x && x < rect.x + rect.width
-                && y >= rect.y && y < rect.y + rect.height;
-    }
-
-    private static String rectText(Element.DOMRect rect) {
-        if (rect == null) {
-            return "(无)";
-        }
-        return String.format(java.util.Locale.ROOT, "(%.1f,%.1f,%.1f,%.1f)", rect.x, rect.y, rect.width, rect.height);
-    }
-
     private static int guiWidth() {
         return Minecraft.getInstance().getWindow().getGuiScaledWidth();
     }
 
     private static int guiHeight() {
         return Minecraft.getInstance().getWindow().getGuiScaledHeight();
+    }
+
+    /** 强制兜底时把面板根元素藏起（{@code wb-hidden}），不是卸载文档；没有文档就什么都不做。 */
+    private static void setRootHidden(boolean hidden) {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        Element root = doc.getElementById("place");
+        if (root == null) {
+            return;
+        }
+        if (hidden) {
+            root.getClassList().add("wb-hidden");
+        } else {
+            root.getClassList().remove("wb-hidden");
+        }
+    }
+
+    // ------------------------------------------------------------------ 开关与命中的纯判定（无 Minecraft / AUI 引用，独立单测）
+
+    /**
+     * 强制兜底开关 + 按钮命中 + 门禁读数的全部判定。只碰基本类型与 {@link ButtonRect}，
+     * 不起客户端、不加载 AUI 运行时也能测；「文档活着」由外壳以 {@code docActive} 参数传入。
+     */
+    static final class AuiSwitch {
+
+        /** 默认 on：不打命令时行为与原来完全一致。 */
+        private static boolean enabled = true;
+
+        /** AUI 按钮包围盒缓存 {x,y,w,h}（GUI 坐标）；非预览 / 文档没建出来 / 切换开关后为 null。 */
+        private static double[] confirmRect;
+        private static double[] cancelRect;
+
+        private AuiSwitch() {}
+
+        static boolean enabled() {
+            return enabled;
+        }
+
+        /** 切换开关：立刻清包围盒，绝不拿旧 rect 命中。 */
+        static void setEnabled(boolean on) {
+            enabled = on;
+            clearRects();
+        }
+
+        static void clearRects() {
+            confirmRect = null;
+            cancelRect = null;
+        }
+
+        /** 模拟一次 tick 填进来的按钮包围盒（{x,y,w,h}，null = 这个按钮当前不存在）。 */
+        static void setRects(double[] confirm, double[] cancel) {
+            confirmRect = confirm;
+            cancelRect = cancel;
+        }
+
+        /** off 时不管文档活没活都 false。 */
+        static boolean available(boolean docActive) {
+            return enabled && docActive;
+        }
+
+        static boolean hitConfirm(double guiX, double guiY, int guiWidth, int guiHeight, boolean docActive) {
+            if (available(docActive)) {
+                return contains(confirmRect, guiX, guiY);
+            }
+            return fallbackConfirmRect(guiWidth, guiHeight).contains(guiX, guiY);
+        }
+
+        static boolean hitCancel(double guiX, double guiY, int guiWidth, int guiHeight, boolean docActive) {
+            if (available(docActive)) {
+                return contains(cancelRect, guiX, guiY);
+            }
+            return fallbackCancelRect(guiWidth, guiHeight).contains(guiX, guiY);
+        }
+
+        static String rectDebug(int guiWidth, int guiHeight, boolean docActive) {
+            if (available(docActive)) {
+                return String.format(java.util.Locale.ROOT, "放置按钮 来源=AUI 确定rect=%s 取消rect=%s",
+                        rectText(confirmRect), rectText(cancelRect));
+            }
+            return String.format(java.util.Locale.ROOT, "放置按钮 来源=兜底 确定rect=%s 取消rect=%s",
+                    fallbackConfirmRect(guiWidth, guiHeight), fallbackCancelRect(guiWidth, guiHeight));
+        }
+
+        static ButtonRect fallbackConfirmRect(int guiWidth, int guiHeight) {
+            return new ButtonRect(guiWidth / 2.0 - 50.0, guiHeight - 58.0, 44.0, 14.0);
+        }
+
+        static ButtonRect fallbackCancelRect(int guiWidth, int guiHeight) {
+            return new ButtonRect(guiWidth / 2.0 + 6.0, guiHeight - 58.0, 44.0, 14.0);
+        }
+
+        private static boolean contains(double[] rect, double x, double y) {
+            return rect != null && x >= rect[0] && x < rect[0] + rect[2]
+                    && y >= rect[1] && y < rect[1] + rect[3];
+        }
+
+        private static String rectText(double[] rect) {
+            if (rect == null) {
+                return "(无)";
+            }
+            return String.format(java.util.Locale.ROOT, "(%.1f,%.1f,%.1f,%.1f)",
+                    rect[0], rect[1], rect[2], rect[3]);
+        }
     }
 }

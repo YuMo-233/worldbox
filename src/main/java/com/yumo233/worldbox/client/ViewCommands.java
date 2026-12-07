@@ -70,7 +70,12 @@ public final class ViewCommands {
                                                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
                                                         com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "z"))))))
                         .then(Commands.literal("confirm").executes(context -> placeConfirm(context.getSource())))
-                        .then(Commands.literal("cancel").executes(context -> placeCancel(context.getSource()))))
+                        .then(Commands.literal("cancel").executes(context -> placeCancel(context.getSource())))
+                        // 强制兜底开关（默认 on）：off = AUI 活着也走纯文字兜底，云端场景脚本验兜底路径用
+                        .then(Commands.literal("aui")
+                                .executes(context -> placeAui(context.getSource(), null))
+                                .then(Commands.literal("on").executes(context -> placeAui(context.getSource(), true)))
+                                .then(Commands.literal("off").executes(context -> placeAui(context.getSource(), false)))))
                 .then(Commands.literal("mixin")
                         .then(Commands.literal("on").executes(context -> mixin(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))))
@@ -275,6 +280,18 @@ public final class ViewCommands {
     private static int placeCancel(CommandSourceStack source) {
         boolean cancelled = com.yumo233.worldbox.client.setup.PlacementInput.cancelPreview();
         String line = "放置取消 撤了预览=" + cancelled + " " + com.yumo233.worldbox.client.setup.PlacementInput.debugLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view place aui [on|off]}：不带参数打当前状态；off = 强制走纯文字兜底。 */
+    private static int placeAui(CommandSourceStack source, Boolean on) {
+        if (on != null) {
+            com.yumo233.worldbox.client.setup.PlacementConfirmHud.setAuiEnabled(on);
+        }
+        String line = "放置AUI 开关=" + (com.yumo233.worldbox.client.setup.PlacementConfirmHud.auiEnabled() ? "on" : "off")
+                + " " + com.yumo233.worldbox.client.setup.PlacementConfirmHud.rectDebug();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;
