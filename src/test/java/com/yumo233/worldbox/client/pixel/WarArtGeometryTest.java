@@ -109,4 +109,20 @@ class WarArtGeometryTest {
         }
         assertFalse(vertexInGap, "8..14 格之间必须空着，不然就是实线不是虚线");
     }
+
+    @Test
+    void nearHeightUsesRealBlocksOnlyWhenTheyLineUpWithFarMesh() {
+        // 真方块顶面和远景网格对得上（差 ≤4）→ 用真方块，血点才能吃上主帧缓冲那套深度
+        assertEquals(70, WarArtGeometry.nearSurfaceY(70, -64, 69.4F),
+                "差 0.6 格，该用真方块顶面 70");
+        assertEquals(72, WarArtGeometry.nearSurfaceY(72, -64, 69.4F),
+                "差 2.6 格仍在容差内，用真方块顶面 72");
+        // 对不上（沙盘只有 y≈-6 的平台，地形是远景网格铺的）→ 必须退回远景高度，不能把血点埋进地下
+        assertEquals(69, WarArtGeometry.nearSurfaceY(-5, -64, 69.4F),
+                "真方块在 -5、远景在 69.4，差 74 格 → 退回 69（四舍五入）");
+        assertEquals(69, WarArtGeometry.nearSurfaceY(80, -64, 69.4F),
+                "差 10 格超容差，也退回远景高度");
+        // 空列（heightmap 就是 minBuildHeight）同样退回远景高度
+        assertEquals(69, WarArtGeometry.nearSurfaceY(-64, -64, 69.4F));
+    }
 }

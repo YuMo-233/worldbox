@@ -10,9 +10,11 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -357,7 +359,10 @@ public final class WarArtLayer {
      * {@code bloodq}/{@code nearq} 可验证：近景 bloodq=0、nearq>0；俯瞰反过来）。</p>
      *
      * <p>挂在 {@code AFTER_LEVEL} 且 {@code EventPriority.LOWEST}：要压在远景合成和领土填充之后。
-     * 血点几何本身已经抬到「地面 + BLOOD_LIFT」，这里照常测深度，城墙/房子能挡住后面的血。</p>
+     * <b>深度照测</b>（城墙/房子挡住后面的血才对），所以高度要跟主帧缓冲里那套深度对齐：
+     * 优先取真方块顶面（heightmap），但它跟远景网格高度差超过
+     * {@link WarArtGeometry#NEAR_BLOCK_TOLERANCE} 就说明这列方块不是地形本体（沙盘不少地方只有 y≈-6 的
+     * 平台），退回 {@code surfaceYAt}（取舍与判据见 {@link WarArtGeometry#nearSurfaceY}）。</p>
      */
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -382,8 +387,14 @@ public final class WarArtLayer {
         long now = System.nanoTime();
         traceBook.harvest(snapshot.events(), now);
         traceBook.prune(now);
+        ClientLevel world = minecraft.level;
+        int minBuildHeight = world.getMinBuildHeight();
+        // 近景高度取真方块顶面（heightmap 给的是「最高方块 + 1」= 顶面上方那一格的 y）
+        TerritoryClaim.Height height = (x, z) -> WarArtGeometry.nearSurfaceY(
+                world.getHeight(Heightmap.Types.WORLD_SURFACE, x, z),
+                minBuildHeight, FarTerrainClient.surfaceYAt(x, z));
         FarGeometry blood = WarArtGeometry.blood(traceBook.traces(), now,
-                WarTraceBook.TRACE_LIFETIME_NANOS, (x, z) -> FarTerrainClient.surfaceYAt(x, z));
+                WarTraceBook.TRACE_LIFETIME_NANOS, height);
         lastNearBloodQuads = blood.quadCount();
         nearBloodHandle = reupload(nearBloodHandle, blood, false);
         if (nearBloodHandle == null) {

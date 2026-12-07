@@ -226,6 +226,10 @@ class Bridge:
     def tp(self, x: float, y: float, z: float, yaw: float, pitch: float) -> dict:
         return self.pcmd("tp @s %.2f %.2f %.2f %.1f %.1f" % (x, y, z, yaw, pitch))
 
+    def key(self, name: str) -> dict:
+        """注入一次按键（client.key）。拍图前按 F1 关 HUD：HUD 红字会落进血迹/战线色带里当噪声。"""
+        return self._req("/api/call", {"name": "client.key", "args": {"key": name}}, timeout=60)
+
     def view_war(self) -> tuple[str | None, dict]:
         mark = self.log.mark()
         self.cmd("/worldbox view war")
@@ -296,6 +300,12 @@ def wait_phase(br: Bridge, want: str, timeout: float = 20.0) -> dict:
 
 
 # ---------------------------------------------------------------- 读图
+def img_size_of(path: str) -> tuple[int, int]:
+    """图片的（宽, 高）设备像素。"""
+    with Image.open(path) as im:
+        return im.size
+
+
 def load_rgb(path: str) -> np.ndarray:
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.int16)
 
@@ -347,6 +357,108 @@ def pair_band_diff(before_path: str, after_path: str, thr: int = 8, band: str = 
     diff = np.abs(b - a).max(axis=2) > thr
     mask = band_masks(a)[band] | band_masks(b)[band]
     return int((mask & diff).sum()), int(mask.sum())
+
+
+# ---------------------------------------------------------------- 世界点 → 屏幕
+# view info 里实测 fov=77.00（竖直角，窗口 854x480）
+NEAR_FOV_Y = 77.0
+# 血迹该出现的水平半径（格）：WarArtGeometry.splatter 中央 3 块 + 外围 32 块最远 11 格
+BLOOD_FOOTPRINT_BLOCKS = 14.0
+
+
+def project_point(cam: dict, px: float, py: float, pz: float, width: int, height: int,
+                  fov_y_deg: float = NEAR_FOV_Y) -> tuple[float, float] | None:
+    """世界点 → 设备像素坐标（MC 约定：yaw 0 朝 +Z、90 朝 -X；pitch 正=低头）。点在相机背后返回 None。"""
+    yaw = math.radians(cam["yaw"])
+    pitch = math.radians(cam["pitch"])
+    fx, fy, fz = -math.sin(yaw) * math.cos(pitch), -math.sin(pitch), math.cos(yaw) * math.cos(pitch)
+    # right=(rx,0,rz)：yaw=0 朝 +Z(south) 时右手是 -X(west)，yaw=180 朝北时右手是 +X(east)
+    rx, rz = -math.cos(yaw), math.sin(yaw)
+    # up = right × forward（right.y=0，展开就是这三行）
+    ux = 0.0 * fz - rz * fy
+    uy = rz * fx - rx * fz
+    uz = rx * fy - 0.0 * fx
+    vx, vy, vz = px - cam["x"], py - cam["y"], pz - cam["z"]
+    zv = vx * fx + vy * fy + vz * fz
+    if zv <= 0.05:
+        return None
+    xv = vx * rx + vz * rz
+    yv = vx * ux + vy * uy + vz * uz
+    tan_y = math.tan(math.radians(fov_y_deg) * 0.5)
+    tan_x = tan_y * (width / float(height))
+    sx = (xv / (tan_x * zv) + 1.0) * 0.5 * width
+    sy = (1.0 - yv / (tan_y * zv)) * 0.5 * height
+    return sx, sy
+
+
+def footprint_bbox(cam: dict, width: int, height: int, cx: float, cz: float, gy: float,
+                   half: float = BLOOD_FOOTPRINT_BLOCKS) -> dict | None:
+    """战场方框（城中心 ±half 格，地面高度 gy）投影到屏幕上的包围盒；整个跑到相机背后就返回 None。"""
+    pts = []
+    for dx in (-half, half):
+        for dz in (-half, half):
+            p = project_point(cam, cx + dx, gy, cz + dz, width, height)
+            if p is not None:
+                pts.append(p)
+    if len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    x0, x1 = max(0, int(min(xs))), min(width - 1, int(max(xs)))
+    y0, y1 = max(0, int(min(ys))), min(height - 1, int(max(ys)))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "w": x1 - x0 + 1, "h": y1 - y0 + 1}
+
+
+def band_in_bbox(before_path: str, after_path: str, bbox: dict, band: str = "blood",
+                 thr: int = 12) -> int:
+    """差分里落进战场方框的血迹色带像素数（「看起来有血」的量化口径）。"""
+    a = load_rgb(before_path)
+    b = load_rgb(after_path)
+    diff = np.abs(b - a).max(axis=2) > thr
+    mask = band_masks(b)[band] | band_masks(a)[band]
+    region = np.zeros(diff.shape, dtype=bool)
+    region[bbox["y0"]:bbox["y1"] + 1, bbox["x0"]:bbox["x1"] + 1] = True
+    return int((mask & diff & region).sum())
+
+
+def changed_in_bbox(before_path: str, after_path: str, bbox: dict, thr: int = 12) -> float:
+    """战场方框内发生变化的像素占比（遮挡组用：墙必须真把这块挡住）。"""
+    a = load_rgb(before_path)
+    b = load_rgb(after_path)
+    diff = np.abs(b - a).max(axis=2) > thr
+    region = diff[bbox["y0"]:bbox["y1"] + 1, bbox["x0"]:bbox["x1"] + 1]
+    return float(region.mean()) if region.size else 0.0
+
+
+# HUD 指纹：面板/热键栏/物品名一开就是十万量级近黑像素，关掉只剩地形阴影的千把个
+# （实测 HUD 开 107039，HUD 关 0~2399）
+HUD_DARK_RGB = 45
+HUD_DARK_LIMIT = 20000
+
+
+def hud_fingerprint(path: str) -> int:
+    """整幅近黑像素数（r,g,b 全 < 45）。"""
+    arr = np.asarray(Image.open(path).convert("RGB"), dtype=np.uint8)
+    dark = (arr[:, :, 0] < HUD_DARK_RGB) & (arr[:, :, 1] < HUD_DARK_RGB) & (arr[:, :, 2] < HUD_DARK_RGB)
+    return int(dark.sum())
+
+
+def ensure_hud_off(br: "Bridge") -> dict:
+    """把 HUD 关掉并**验证**（F1 是翻转键，实测同样的按法一会儿开一会儿关，盲按不算数）。"""
+    path = os.path.join(SHOT_DIR, "probe", "hud-check.png")
+    reads: list[int] = []
+    for _ in range(4):
+        br.shot_to(path)
+        reads.append(hud_fingerprint(path))
+        if reads[-1] <= HUD_DARK_LIMIT:
+            break
+        br.key("F1")
+        time.sleep(0.6)
+    ok = bool(reads) and reads[-1] <= HUD_DARK_LIMIT
+    log("HUD 校验 near-black=%s → %s", reads, "已关" if ok else "按了 F1 仍开着（拍图会带 HUD 噪声）")
+    return {"dark_px": reads, "ok": ok}
 
 
 def run_shot_stats(before: str, after: str, colors: list[str] | None = None) -> dict:
@@ -423,6 +535,7 @@ def stage_setup(br: Bridge, args, state: dict) -> dict:
         br.pcmd("worldbox enter")
         time.sleep(3.0)
         br.speed0()
+        state["hud"] = ensure_hud_off(br)   # 关 HUD 并验证：HUD 红字会污染血迹/战线色带
         return state
     if st.get("world"):
         # 客户端还赖在上一个世界里时 /api/game/create 会回 already_in_world，先退出去
@@ -441,6 +554,7 @@ def stage_setup(br: Bridge, args, state: dict) -> dict:
     br.pcmd("worldbox enter")
     time.sleep(4.0)
     br.speed0()
+    state["hud"] = ensure_hud_off(br)   # 关 HUD 并验证：HUD 红字会污染血迹/战线色带
 
     # 三国开局
     mark = br.log.mark()
@@ -935,6 +1049,43 @@ def wait_until(t0: float, seconds: float) -> None:
         time.sleep(0.05)
 
 
+def build_wall(br: Bridge, cam: dict, target: dict, ground_y: float) -> dict:
+    """相机与战场之间立一堵石墙（遮挡组取证用），返回 fill 的返回串；清墙也在这里做。
+
+    墙是竖直面：法线在水平面上，位于相机到城中心连线的 35% 处，宽 13 格、高 16 格，
+    挡住相机到战场方块的整条视线。之后必须 `fill ... air` 清掉，别把墙留给后面的帧。
+    """
+    dx, dz = target["x"] - cam["x"], target["z"] - cam["z"]
+    length = math.hypot(dx, dz) or 1.0
+    ux, uz = dx / length, dz / length
+    px, pz = -uz, ux                     # 水平视线方向转 90°
+    dist = min(18.0, length * 0.35)
+    cx, cz = cam["x"] + ux * dist, cam["z"] + uz * dist
+    base = int(round(ground_y)) - 2
+    top = base + 16
+    width = 6
+    corners = [(cx + px * s, cz + pz * s) for s in (-width, width)]
+    xs = [int(round(c[0])) for c in corners] + [int(round(cx))]
+    zs = [int(round(c[1])) for c in corners] + [int(round(cz))]
+    box = [min(xs), base, min(zs), max(xs), top, max(zs)]
+    stone = "fill %d %d %d %d %d %d minecraft:stone" % tuple(box)
+    air = "fill %d %d %d %d %d %d minecraft:air" % tuple(box)
+    res_stone = br.pcmd(stone)
+    built = "error" not in res_stone
+    time.sleep(0.6)
+    return {"built": built, "box": box, "wall_command": stone, "clear_command": air,
+            "wall_result": str(res_stone)[:200], "cam_to_target_blocks": round(length, 1)}
+
+
+def clear_wall(br: Bridge, wall: dict) -> dict:
+    """把 build_wall 立的墙填回空气（失败只记日志，不阻断读数）。"""
+    if not wall.get("built"):
+        return {"ok": False, "note": "墙没建成，无需清"}
+    res = br.pcmd(wall["clear_command"])
+    time.sleep(0.5)
+    return {"ok": "error" not in res, "result": str(res)[:200]}
+
+
 def stage_battle(br: Bridge, args, state: dict) -> dict:
     """G169 / G170 / G172：一场战斗，全部在**近景同一机位**连拍。
 
@@ -1040,6 +1191,16 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     log("t=%.2fs 血迹帧（近景）：%s；对照帧 bloodq=%s nearq=%s", t_2s, war_2s,
         rec_2s_b.get("bloodq"), rec_2s_b.get("nearq"))
 
+    # 2.5) 遮挡组：在相机与战场之间立一堵墙，血迹必须被墙挡住（深度测试有效的证明）；
+    #     立墙前后机位世界都不动，所以这张图必须跟干净帧比。墙拍完立刻清掉。
+    ground_y = float((near.get("ground_probe") or {}).get("ground_y") or SEA_LEVEL + 3)
+    wall = build_wall(br, near, front, ground_y)
+    war_occl, rec_occl = br.view_war()
+    br.shot("g-occl.png")
+    wall_clear = clear_wall(br, wall)
+    log("遮挡组：墙=%s（箱 %s）血迹帧 war=%s；清墙 %s", wall["built"], wall["box"], war_occl,
+        wall_clear["ok"])
+
     wait_until(t0, 5.5)
     war_near, rec_near = br.view_war()
     br.shot("g172-near.png")
@@ -1049,6 +1210,13 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     br.shot("g169-13s.png")
     t_13s = time.time() - t0
     log("t=%.2fs 消失帧（近景）：%s", t_13s, war_13s)
+
+    # 战场方框：把城中心 ±14 格（血迹覆盖半径）投到近景屏幕上，血迹读数就只在这个框里算，
+    # 免得 HUD 名牌/卡片里的红色文字混进来
+    width, height = img_size_of(shot_path("g169-2s.png"))
+    gy = float((near.get("ground_probe") or {}).get("ground_y") or ground_y)
+    footprint = footprint_bbox(near, width, height, front["x"], front["z"], gy)
+    log("战场方框：地面 y=%.1f 城 (%.1f,%.1f) → %s", gy, front["x"], front["z"], footprint)
 
     # 5) 回俯瞰补一张破城帧（俯瞰里火焰大概率被房子挡住，只作旁证）
     place_camera(br, ov, "OVERVIEW")
@@ -1067,12 +1235,18 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
         "s13": {"war": war_13s, "t": round(t_13s, 2), "rec": rec_13s},
         "near_clean": {"war": war_clean, "rec": rec_clean},
         "near": {"war": war_near, "rec": rec_near},
+        "occl": {"war": war_occl, "rec": rec_occl},
+        "wall": {"built": wall["built"], "box": wall["box"],
+                 "cam_to_target_blocks": wall["cam_to_target_blocks"],
+                 "cleared": wall_clear.get("ok"),
+                 "clear_note": "" if wall_clear.get("ok") else wall_clear.get("result")},
+        "footprint": footprint,
         "shots": {k: shot_path(v) for k, v in {
             "g169_pre": "g169-pre.png", "g170_fire": "g170-fire.png",
             "g170_fire_overview": "g170-fire-overview.png", "g169_2s": "g169-2s.png",
             "g169_2s_b": "g169-2s-b.png",
             "g169_13s": "g169-13s.png", "g172_clean": "g172-clean.png",
-            "g172_near": "g172-near.png"}.items()},
+            "g172_near": "g172-near.png", "g_occl": "g-occl.png"}.items()},
     }
 
 
@@ -1472,6 +1646,33 @@ def measure_battle(res: dict, state: dict) -> dict:
                       "ok": z_ok}
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
     out["near_blood_px"] = out["near_bands"]["blood"]["count"]
+    # 血迹「看得见」的量化口径：城中心 ±14 格（血迹覆盖半径）投到屏幕上的方框里，
+    # 差分 ∩ 血迹色带 的像素数。全帧口径会把 HUD 名牌/卡片里的红字算进去（历史读数里就有这种）。
+    fp = res.get("footprint")
+    out["footprint"] = fp
+    if fp:
+        out["blood_2s_in_footprint_px"] = band_in_bbox(clean, shots["g169_2s"], fp)
+        out["blood_13s_in_footprint_px"] = band_in_bbox(clean, shots["g169_13s"], fp)
+        out["blood_near_in_footprint_px"] = band_in_bbox(clean, shots["g172_near"], fp)
+    else:
+        out["blood_2s_in_footprint_px"] = None
+        out["blood_13s_in_footprint_px"] = None
+        out["blood_near_in_footprint_px"] = None
+    # 遮挡组：相机与战场之间立了石墙。墙立着的那一帧，方框里血迹必须为 0（挡不住就是透出来了），
+    # 同时方框里必须有足够多的像素变化（证明墙真的挡到了这块画面，不是墙没盖住）。
+    wall = res.get("wall") or {}
+    occl_path = shots.get("g_occl")
+    if occl_path and os.path.exists(occl_path) and wall.get("built") and fp:
+        occl_blood = band_in_bbox(clean, occl_path, fp)
+        occl_frac = changed_in_bbox(clean, occl_path, fp)
+        out["occl"] = {"blood_in_footprint_px": occl_blood,
+                       "footprint_changed_frac": round(occl_frac, 3),
+                       "wall_box": wall.get("box"),
+                       "cam_to_target_blocks": wall.get("cam_to_target_blocks"),
+                       "wall_cleared": wall.get("cleared"),
+                       "ok": occl_blood == 0 and occl_frac >= 0.3}
+    else:
+        out["occl"] = {"ok": None, "note": "墙没立成或没有方框，遮挡组未判定", "wall": wall}
     out["near_frontline_diff_px"] = out["near_bands"]["frontline"]["count"]
     out["near_frontline_abs_px"] = out["near_bands"]["frontline"]["abs_after"]
     vw = out["view_war"]
@@ -1499,7 +1700,8 @@ def measure_battle(res: dict, state: dict) -> dict:
                        "g172": "通过" if g172_ok else "未通过",
                        # 附加断言（不进 GATES.md 判据）：叠加会红，缺读数记「未判定」
                        "overlay": "通过" if out["overlay"]["ok"] else ("未通过" if out["overlay"]["ok"] is False else "未判定"),
-                       "zfight": "通过" if out["zfight8"]["ok"] else ("未通过" if out["zfight8"]["ok"] is False else "未判定")}
+                       "zfight": "通过" if out["zfight8"]["ok"] else ("未通过" if out["zfight8"]["ok"] is False else "未判定"),
+                       "occl": "通过" if out["occl"]["ok"] else ("未通过" if out["occl"]["ok"] is False else "未判定")}
     return out
 
 
@@ -1559,6 +1761,9 @@ def run_summary(readings: dict, source: str = "") -> dict:
             keep.setdefault("battle", {})["zfight"] = src["zfight"]
         if src.get("zfight8"):
             keep.setdefault("battle", {})["zfight8"] = src["zfight8"]
+        for extra in ("zfight", "overlay", "occl", "footprint"):
+            if src.get(extra):
+                keep.setdefault("battle", {})[extra] = src[extra]
         if src.get("overlay"):
             keep.setdefault("battle", {})["overlay"] = src["overlay"]
     meta = dict(readings.get("meta") or {})

@@ -141,6 +141,27 @@ public final class WarArtGeometry {
                 out.vertex(x0, y0, z + half, color));
     }
 
+    /** 近景高度容差：真方块顶面和远景网格高度差超过这个数，就认为这列没有跟地形对上的方块。 */
+    public static final int NEAR_BLOCK_TOLERANCE = 4;
+
+    /**
+     * 近景覆盖层用的高度：优先用**真方块顶面**（{@code topAirY}，heightmap 给的「最高方块 + 1」），
+     * 但只在它跟远景网格高度 {@code farY} 对得上（差 ≤ {@link #NEAR_BLOCK_TOLERANCE} 格）时才用。
+     *
+     * <p>为什么要这道闸：沙盘世界的真方块不一定是地形本体（实测不少地方只有 y≈-6 的平台，
+     * 地形是远景网格铺的），无脑信 heightmap 会把血点摆到地形下面 70 多格去。空列或对不上的列一律退回
+     * {@code farY}。</p>
+     *
+     * <p>放这里而不是 {@code WarArtLayer}：本类不碰 Minecraft 类型，能被纯 Java 单测直接跑。</p>
+     */
+    public static int nearSurfaceY(int topAirY, int minBuildHeight, float farY) {
+        int far = Math.round(farY);
+        if (topAirY > minBuildHeight && Math.abs(topAirY - far) <= NEAR_BLOCK_TOLERANCE) {
+            return topAirY;
+        }
+        return far;
+    }
+
     // ------------------------------------------------------------------ 血迹与火焰
 
     /**
