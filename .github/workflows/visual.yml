@@ -7,8 +7,6 @@ name: Visual (云端拍图)
 on:
   # 临时：只在这条分支上靠 push 触发做「钉 tag 能否跑通」的验证
   # （workflow_dispatch 要求工作流文件已在默认分支）。进 PR 前删掉这段。
-  push:
-    branches: ['YuMo-233/visual-thin-shell']
   workflow_dispatch:
     inputs:
       scene:
