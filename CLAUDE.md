@@ -32,9 +32,14 @@
 
 ### 云端拍图（视觉槽扩容）
 
-- **画面/截图验收一律先走云端**：`gh workflow run visual-spike.yml -f seed=20261206`，别为拍图抢本机 visual 槽。
-  通用层落在 mc-ai-scaffold 的 reusable workflow `visual-shot.yml`，本仓库只放薄壳调用方与场景脚本；
-  版本写 `@<tag>`，不写 `@main`。
+- **画面/截图验收一律先走云端**：`gh workflow run visual.yml -f scene=worldbox/three-cities -f seed=20261206`，别为拍图抢本机 visual 槽。
+  要验某条脚手架分支就加 `-f scaffold_ref=<分支名>`（默认 `visual-v1`），不用改文件。
+  `visual-spike.yml` 是 **spike 存档**（同一场景的早期全量版），正式跑一律走 `visual.yml`。
+  通用层落在 mc-ai-scaffold 的 reusable workflow `visual-shot.yml`，本仓库只放薄壳调用方、场景脚本与判据常量；
+  版本写 `@visual-v1`（tag），不写 `@main`。
+- **验收分三档**：UI 观感（居中/配色/字体）只能本机人眼；UI 交互逻辑（点不点得中、状态变没变）**可以上云**——
+  `/api/input/tap` 发输入、`/api/screen/ui` 取按钮包围盒、断言读游戏状态不读像素；世界内画面（名牌/地形/精灵）云端主力。
+  开/关对照图必须**同机位、同一世界时间**（时间在走时两两差分 9~18%，比信号大 5 倍）。
 - **云端只跑软件渲染**（Xvfb + Mesa llvmpipe），不代表最终画面；本机槽只留人眼观感、手感调参、合并前真机终验。
 - **像素级门禁只认透视干净帧**（01 / 05 / 06）；正交（02 / 02b）与贴地（09）退**结构判据**
   （≥2 块牌、含 RECTANGLE、文字区非空、非黑帧），07 / 08 只诊断。理由见 `GATES.md` G258 与

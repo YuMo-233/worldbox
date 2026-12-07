@@ -270,6 +270,10 @@ assert_scene() {
     echo
 }
 
+# 只当库用（别的场景脚本 source 本文件复用 helper，见 terrain-occlusion.sh）：
+# 到这里就返回，不跑主流程。VB_SCENE_LIB_ONLY=1 时本文件只提供函数与机位常量。
+if [ "${VB_SCENE_LIB_ONLY:-0}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
+
 echo "== 建世界（种子 $SEED，创造） =="
 # 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
