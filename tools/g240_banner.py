@@ -55,6 +55,10 @@ CENTER_TOL = 20          # 文字外框水平居中的容差（设备像素）
 MIN_CJK_DEV = 40         # 汉字段最少宽度（设备像素）：4 个汉字 ≈ 60+，单个字 ≈ 16
 MIN_ASCII_CLUSTERS = 8   # 汉字段后面期望有「OVERVIEW」8 个字簇（不够只作软告警）
 CJK_GAP_MAX = 4          # 汉字之间的列间隙上限（设备像素）；再大就算换段
+# 同一「块 UI 文字」内部列间隙上限。实测 02-ortho.png：横幅内部词间隙最大 11
+# （"OVERVIEW (/worldbox view force auto)" 的空格），AUI HUD 面板的白字离横幅 130。
+# 取 24 落在两者中间：既能把横幅当成一整块，又能把面板切出去。
+UI_GAP = 24
 
 
 def load_lum(path):
@@ -103,6 +107,34 @@ def column_clusters(mask, gap_max):
         else:
             merged.append(c)
     return [tuple(c) for c in merged]
+
+
+def text_groups(mask, gap=UI_GAP):
+    """把带内纯白墨迹按列切成「几块 UI 文字」，块之间空列 > gap 就算断开。
+
+    为什么需要：AUI HUD 的面板白色文字和「视角被强制」横幅常落在同一带高度上，
+    直接对整带取 ink_bbox 会把面板算进来 —— 宽度虚高、中心偏移，居中判据必红。
+    返回 [(x0, x1_exclusive), ...]（全图列坐标）。
+    """
+    cols = mask.any(axis=0)
+    groups = []
+    x = 0
+    n = len(cols)
+    while x < n:
+        if cols[x]:
+            x0 = x
+            while x < n and cols[x]:
+                x += 1
+            groups.append([x0, x])
+        else:
+            x += 1
+    merged = []
+    for g in groups:
+        if merged and g[0] - merged[-1][1] <= gap:
+            merged[-1][1] = g[1]
+        else:
+            merged.append(g)
+    return [tuple(g) for g in merged]
 
 
 def ink_bbox(mask):
@@ -193,7 +225,13 @@ def parse_plates(path):
     牌矩形是「labels on/off 差集」连通块，抓到什么就都当候选 —— 只要基准框不跟任何候选
     相交就够严了。
     """
-    import re
+    import re, os
+    if not os.path.exists(path):
+        raise SystemExit(
+            "牌矩形文件不存在：%s\n"
+            "先用 labels on/off 差集生成它：\n"
+            "  python tools/g240_plate_boxes.py docs/debug_shots/nameplate-hd/_o-off.png "
+            "docs/debug_shots/nameplate-hd/_o-on.png > .tmp-hd/o_boxes.txt" % path)
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
     boxes = []
@@ -260,10 +298,22 @@ def main():
     scored = []
     for (c0, c1) in [bh[0] for bh in candidates]:
         bm = lum[c0:c1, :] >= TEXT_THR
-        cbb = ink_bbox(bm)
-        if cbb is None:
-            scored.append({"y0": c0, "y1": c1, "score": 0, "why": "带内没有纯白文字"})
+        groups = text_groups(bm)
+        if not groups:
+            scored.append({"y0": c0, "y1": c1, "score": 0, "why": "带内没有纯白文字",
+                           "text_groups": []})
             continue
+        # 只认「含屏幕中心」的那块文字：横幅是居中画的，AUI HUD 面板在左边
+        # （实测面板字 x14..22、横幅字 x152..690，中间空 130 列）。找不到就退到最宽那块。
+        cx = W // 2
+        pick = next((g for g in groups if g[0] <= cx < g[1]), None)
+        why_pick = "含屏中心"
+        if pick is None:
+            pick = max(groups, key=lambda g: g[1] - g[0])
+            why_pick = "最宽块"
+        gmask = np.zeros_like(bm)
+        gmask[:, pick[0]:pick[1]] = bm[:, pick[0]:pick[1]]
+        cbb = ink_bbox(gmask)
         s_tx, s_ty, s_tw, s_th = cbb
         offset = abs(round(s_tx + s_tw / 2.0 - W / 2.0, 1))
         ok_center = offset <= CENTER_TOL
@@ -273,10 +323,14 @@ def main():
         scored.append({
             "y0": c0, "y1": c1, "score": score,
             "text_box": [s_tx, c0 + s_ty, s_tw, s_th],
+            "group": [pick[0], pick[1]],
+            "group_pick": why_pick,
+            "group_count": len(groups),
             "center_offset": round(s_tx + s_tw / 2.0 - W / 2.0, 1),
-            "why": "居中%s 字高%d%s 宽%d%s" % (
+            "why": "居中%s 字高%d%s 宽%d%s（带内 %d 块文字，取%s）" % (
                 "✓" if ok_center else "✗", s_th,
-                "✓" if ok_height else "✗", s_tw, "✓" if ok_width else "✗"),
+                "✓" if ok_height else "✗", s_tw, "✓" if ok_width else "✗",
+                len(groups), why_pick),
         })
     scored.sort(key=lambda s: (-s["score"], s["y0"]))
     out["candidates"] = scored
@@ -294,6 +348,13 @@ def main():
 
     y0, y1 = best["y0"], best["y1"]
     band_mask = lum[y0:y1, :] >= TEXT_THR
+    # 把带内墨迹裁到「横幅那一块文字」的列范围：AUI HUD 面板的字跟横幅同处一带，
+    # 不裁掉的话后面的 ink_bbox / 字簇切分 / 汉字段判定全会把面板算进去。
+    gx0, gx1 = best["group"]
+    if gx1 - gx0 < W:
+        keep = np.zeros_like(band_mask)
+        keep[:, gx0:gx1] = band_mask[:, gx0:gx1]
+        band_mask = keep
     bb = ink_bbox(band_mask)
     tx, ty, tw, th = bb
     text_box = [tx, y0 + ty, tw, th]
