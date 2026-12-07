@@ -39,8 +39,8 @@ public abstract class MouseHandlerMixin {
      * 要的是「鼠标能动、能拖能点」，所以这里拦掉。判定只问 {@link ViewPhase#overview}（状态机的
      * phase），不在这里另写高度阈值。</p>
      *
-     * <p>近景段放行：鼠标被抓回去，原版视角操作照旧。沙盘相机自己也调了
-     * {@code releaseMouse()}，两条路是同一个结果，不冲突。</p>
+     * <p>近景段放行：鼠标被抓回去，原版视角操作照旧。沙盘相机在 NEAR→OVERVIEW 那一帧
+     * 自己放一次 {@code releaseMouse()}（{@code MouseHandoff}），两条路是同一个结果，不冲突。</p>
      */
     @Inject(method = "grabMouse", at = @At("HEAD"), cancellable = true)
     private void worldbox$skipGrabInOverview(CallbackInfo ci) {

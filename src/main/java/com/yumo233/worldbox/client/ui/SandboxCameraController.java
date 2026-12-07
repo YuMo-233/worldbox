@@ -29,8 +29,10 @@ import org.slf4j.Logger;
  * <ul>
  *   <li><b>滚轮</b>：两段都生效，只改相机高度、不动 fov。往上滚 = 降低（靠近放大），
  *       往下滚 = 抬高（拉远）。从近景升回俯瞰也只有这条路。</li>
- *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），放开鼠标（不画准星、不抓鼠标）。</li>
- *   <li><b>近景段</b>：朝向、抓鼠标、左右键全部交还原版；这里只负责「放锁」和「抓回鼠标」。</li>
+ *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），脱离鼠标（不画准星、不抓鼠标）。</li>
+ *   <li><b>近景段</b>：朝向、抓鼠标、左右键<em>完全交还原版</em>；这里只「放锁」，一个 grabMouse 都不发。</li>
+ *   <li><b>光标交接</b>：只在段变 OVERVIEW 那一帧放一次光标（{@link MouseHandoff}），
+ *       切换帧之外一帧一个光标操作都不做（Item 146：禁止每帧轮询抓放）。</li>
  *   <li><b>平移</b>：{@link #panPixels} 用活半高 {@link ProjectionMorph#viewHalfHeight} 配活 fov
  *       （{@link LiveFov}）算一格像素多少世界单位，不读配置 fov（旁观者飞行实际 77°，
  *       配置写 70°，用配置值差 1.14 倍）；活投影矩阵 {@code m11} 的反解不是世界投影比例
@@ -58,8 +60,8 @@ public final class SandboxCameraController {
 
     private static final Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
 
-    /** 鼠标是我们放开的（不是玩家自己按 Esc 放的）：近景段要替原版抓回来。 */
-    private static boolean releasedBySandbox;
+    /** 上一帧的视角段（{@code null} = 还没记过）；段切换只在它变化那一帧发生。 */
+    private static ViewState.Phase lastPhase;
     /** 滚轮跨阈值时立刻强制过去的那一段；渐变走完再清掉。 */
     private static ViewState.Phase wheelForced;
     /** 俯瞰段锁住的 yaw；{@code null} = 现在没锁。 */
@@ -79,16 +81,12 @@ public final class SandboxCameraController {
             leaveSandbox(minecraft);
             return;
         }
-        if (!minecraft.mouseHandler.isMouseGrabbed()) {
-            releasedBySandbox = true;
-        }
+        handoffMouse(minecraft);
         if (ViewPhase.overview(minecraft)) {
             enterOverview(player);
-            releaseMouseForOverview(minecraft);
             clampOverviewHeight(player);
         } else {
             releaseRotation(player);
-            grabMouseForNear(minecraft);
         }
         settleWheelForce();
     }
@@ -314,30 +312,32 @@ public final class SandboxCameraController {
                 yaw, pitch));
     }
 
-    /** 俯瞰段放开鼠标（{@code MouseHandlerMixin} 同时拦住原版自己抓回去）。 */
-    private static void releaseMouseForOverview(Minecraft minecraft) {
-        if (minecraft.screen == null && minecraft.mouseHandler.isMouseGrabbed()) {
+    /**
+     * 光标交接：只在段切换那一帧动作（{@link MouseHandoff}）。
+     *
+     * <p>NEAR→OVERVIEW 放一次光标（脱离鼠标）；OVERVIEW→NEAR 补一次 grab 交还原版
+     * （原版只在 {@code setScreen(null)} / 点一下时才抓，切段不经过 setScreen，见
+     * {@link MouseHandoff}）。之后近景段一个都不发。同段帧 {@link MouseHandoff.Action#NONE}。</p>
+     */
+    private static void handoffMouse(Minecraft minecraft) {
+        ViewState.Phase now = ViewState.get().phase();
+        ViewState.Phase prev = lastPhase;
+        lastPhase = now;
+        MouseHandoff.Action action = MouseHandoff.onPhaseChange(prev, now, true, minecraft.screen != null,
+                minecraft.mouseHandler.isMouseGrabbed());
+        if (action == MouseHandoff.Action.NONE) {
+            return;
+        }
+        if (action == MouseHandoff.Action.RELEASE_ONCE) {
             minecraft.mouseHandler.releaseMouse();
-            releasedBySandbox = true;
-            LOGGER.info("[worldbox] 俯瞰段放开鼠标 grabbed={}", minecraft.mouseHandler.isMouseGrabbed());
+        } else {
+            minecraft.mouseHandler.grabMouse();
         }
+        LOGGER.info("[worldbox] 鼠标交接 段={}→{} 动作={} grabbed={}", prev, now, action,
+                minecraft.mouseHandler.isMouseGrabbed());
     }
 
-    /** 近景段：鼠标是我们放开的话，替原版抓回来（原版不会每帧自己抓）。 */
-    private static void grabMouseForNear(Minecraft minecraft) {
-        if (!releasedBySandbox || minecraft.screen != null || !minecraft.isWindowActive()) {
-            return;
-        }
-        if (minecraft.mouseHandler.isMouseGrabbed()) {
-            releasedBySandbox = false;
-            return;
-        }
-        minecraft.mouseHandler.grabMouse();
-        releasedBySandbox = !minecraft.mouseHandler.isMouseGrabbed();
-        LOGGER.info("[worldbox] 近景段抓回鼠标 grabbed={}", minecraft.mouseHandler.isMouseGrabbed());
-    }
-
-    /** 离开沙盘：鼠标抓回去、朝向还回去、滚轮的强制撤掉。 */
+    /** 离开沙盘：朝向还回去、滚轮的强制撤掉（鼠标交还原版）。 */
     private static void leaveSandbox(Minecraft minecraft) {
         if (ORIENTATION.isLocked()) {
             OverviewOrientation.Saved saved = ORIENTATION.saved();
@@ -358,12 +358,8 @@ public final class SandboxCameraController {
             wheelForced = null;
             ViewState.get().clearForce();
         }
-        if (releasedBySandbox && minecraft.level != null && minecraft.screen == null
-                && minecraft.isWindowActive() && !minecraft.mouseHandler.isMouseGrabbed()) {
-            minecraft.mouseHandler.grabMouse();
-            LOGGER.info("[worldbox] 离开沙盘 抓回鼠标 grabbed={}", minecraft.mouseHandler.isMouseGrabbed());
-        }
-        releasedBySandbox = false;
+        lastPhase = null;
+        // 鼠标不在这里抓：离开沙盘一律交还原版（Item 146 §28）。
     }
 
     // ------------------------------------------------------------------ 只读口子
@@ -379,8 +375,4 @@ public final class SandboxCameraController {
         return player == null ? Double.NaN : player.getEyeY();
     }
 
-    /** 鼠标是我们放开的吗（调试打印用）。 */
-    public static boolean releasedMouse() {
-        return releasedBySandbox;
-    }
 }
