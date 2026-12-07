@@ -150,6 +150,18 @@ ccmd "/worldbox view force auto"
 sleep 1.0
 pair mid
 
+echo "== 2b. 冻时间（防昼夜漂移污染 far 噪声基线）=="
+scmd "/gamerule doDaylightCycle false"
+sleep 0.4
+scmd "/time set 6000"
+sleep 0.4
+scmd "/weather clear"
+sleep 0.4
+scmd "/gamerule doWeatherCycle false"
+sleep 0.4
+scmd "/gamerule randomTickSpeed 0"
+sleep 0.4
+
 echo "== 3. 俯瞰（正交，pitch 90）=="
 ccmd "/worldbox view force overview"
 tp "$CX" "$((GROUND_Y + 220))" "$CZ" 0 90
