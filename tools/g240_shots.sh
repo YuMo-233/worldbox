@@ -244,17 +244,24 @@ MARK2=$(log_mark)
 ccmd_checked "/worldbox view info"
 log_assert "ORTHO weight=1.00" "拍 02-ortho 时确实是正交段" "$MARK2"
 
-echo "== _s 选中态（金圈随选中走） =="
-aim 560 120 560 540 86 730
-sleep 2
-scmd '/worldbox ui select "army:1"'; sleep 1
-hold; sleep 0.3; shot "$OUT/_s-army.png"
-cp "$OUT/_s-army.png" "$OUT/03-select-army.png"
-scmd '/worldbox ui select "city:1"'; sleep 1
-hold; sleep 0.3; shot "$OUT/_s-city.png"
-cp "$OUT/_s-city.png" "$OUT/04-select-city.png"
+echo "== _s 选中态（金圈随选中走；与 _o 同机位、同正交投影，判据用 _o 的牌矩形） =="
+# 三张都在 _o 的相机与投影下拍：金圈判据要跟同一个框比，换机位就没法比了。
+# 顺序必须是「先无选中 → 再逐个选中」，无选中那张当基准图。
+box_args() { awk -F'[ =]' '/^ *x=/{printf "--box 牌%d=%s,%s,%s,%s ", ++n, $2, $4, $6, $8}' "$1"; }
 scmd "/worldbox ui select none"; sleep 1
 hold; sleep 0.3; shot "$OUT/_s-none.png"
+for SPEC in "army:1 _s-army" "city:1 _s-city"; do
+  ENTITY=${SPEC% *}
+  FILE=${SPEC#* }
+  scmd "/worldbox ui select \"$ENTITY\""; sleep 1
+  hold; sleep 0.3; shot "$OUT/$FILE.png"
+  python "$ROOT/tools/g243_behavior.py" --sel "$OUT/$FILE.png" --none "$OUT/_s-none.png" \
+    $(box_args "$TMP/o_boxes.txt") --log "$LOG" >"$TMP/g243-$FILE.txt" 2>&1 || true
+  grep -a "选中金圈" "$TMP/g243-$FILE.txt" || { echo "  [FATAL] $FILE 金圈判据没跑出结果" >&2; exit 9; }
+done
+scmd "/worldbox ui select none"; sleep 1
+cp "$OUT/_s-army.png" "$OUT/03-select-army.png"
+cp "$OUT/_s-city.png" "$OUT/04-select-city.png"
 # 三张必须互不相同：同图说明 select 命令没生效，G243 的金圈证据就是假的
 MD5S=$(md5sum "$OUT/_s-army.png" "$OUT/_s-city.png" "$OUT/_s-none.png" | awk '{print $1}' | sort -u | wc -l)
 [ "$MD5S" -eq 3 ] || { echo "  [FATAL] 三张选中态图只有 $MD5S 种（select 没生效）" >&2; exit 8; }
