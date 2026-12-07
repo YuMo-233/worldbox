@@ -193,6 +193,11 @@ G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不�
   `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
 - G245 专门证明「牌没被悄悄干掉」：近处 `距离剔除 = 0`、远处 `距离剔除 ≥ 1` 且 `本帧画 ≥ 1`、同机位牌数不比基线少。
 
+并入边界：本分支随后又并入 master `7aff40c`（PR #20 + 视觉流水线 `ci/visual/` + `docs/adr/0021`）。
+`CONTEXT.md` 的「名牌」词条取 master 的距离剔除表述，把「字号按整数个设备像素取」并进同屏那行、
+阈值改写成本口径的 24×10；`docs/adr/0021-nameplate-always-on-top.md` 补一段「2026-12-07 口径合并」，
+说明 `MIN_READABLE_SCREEN_SCALE` 已删、别再把原文那段 384 格推导当现行门槛。
+
 ### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
 
 | 文件 | 内容 |
