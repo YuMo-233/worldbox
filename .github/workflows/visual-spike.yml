@@ -288,6 +288,10 @@ jobs:
                             "$VB_SHOT_DIR/07-perspective-mid-labels-off.png"
           run_gate 08-透视近距 "$VB_SHOT_DIR/08-perspective-near.png" \
                             "$VB_SHOT_DIR/08-perspective-near-labels-off.png"
+          # 09 是「贴地低机位」：相机 y≈90、俯仰 4°，牌压在山脊/地面上。
+          # 旧行为的遮挡剔除会把这些牌整块丢掉，新行为只按可读尺寸剔 → 牌照样画出来。
+          run_gate 09-贴地低机位 "$VB_SHOT_DIR/09-perspective-groundlevel.png" \
+                            "$VB_SHOT_DIR/09-perspective-groundlevel-labels-off.png"
           cat build/g167-gate.txt
           {
             echo '### 二级判据 G167（本机基线：两组都 exit=0）'
