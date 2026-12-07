@@ -117,10 +117,10 @@ dump_rects() {
     local log="${VB_RUN_LOG:-build/visual-client.log}"
     [ -f "$log" ] || { echo "  （没有客户端日志：$log）"; return 0; }
     if grep -aq 'RECT-BEGIN' "$log"; then
-        grep -a 'RECT-' "$log" | tail -80
+        grep -a 'RECT' "$log" | tail -120
     else
         # 本机 stdout 是 GBK，按 UTF-8 找不到就整行转码再找（同 diag_lines）
-        grep -a 'WorldBoxMod' "$log" | iconv -f GBK -t UTF-8 -c | grep -a 'RECT-' | tail -80
+        grep -a 'WorldBoxMod' "$log" | iconv -f GBK -t UTF-8 -c | grep -a 'RECT' | tail -120
     fi
 }
 
