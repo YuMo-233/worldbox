@@ -45,6 +45,25 @@ shot() { # 先删再拍：客户端死了会留上一轮的旧图当证据
   rm -f "$1"
   "$M" -s "$S" shot -o "$1" >/dev/null 2>&1 || true
   [ -s "$1" ] || { echo "  [FATAL] 截图失败（客户端死了？）：$1" >&2; exit 7; }
+  # 每张图都留一枚诊断指纹：只有「这张图拍完那一秒」的诊断行才算这档的读数。
+  # 原先拿日志最后一行诊断当整档读数，会把 5 秒节拍错开后的 0 牌脏行读进来。
+  # 记日志字节偏移：日志是 GB18030，中文模式 grep 永远 0 行，不能靠行号数
+  local off; off=$(stat -c%s "$LOG" 2>/dev/null || echo 0)
+  printf '%s	%s
+' "$1" "${off:-0}" >>"$TMP/diaglines.tsv"
+}
+
+# 取某张图拍完那一刻之前的最后一条诊断行（按字节偏移截断再解码，不靠中文 grep）
+diag_at() { # 参数：截图文件
+  local off; off=$(awk -F'	' -v f="$1" '$1==f{print $2}' "$TMP/diaglines.tsv" | tail -1)
+  [ -n "${off:-}" ] || return 0
+  python - "$LOG" "$off" <<'PYD'
+import sys
+p, n = sys.argv[1], int(sys.argv[2])
+raw = open(p, 'rb').read()[:n]
+lines = [l for l in raw.decode('gb18030', 'replace').splitlines() if '名牌诊断' in l]
+print(lines[-1] if lines else '')
+PYD
 }
 
 ccmd_checked() {
@@ -128,6 +147,7 @@ sleep 2
 
 echo "== 距离扫描（$DISTS 格）=="
 : >"$TMP/modes.tsv"
+: >"$TMP/diaglines.tsv"
 MODE_BAD=0
 for D in $DISTS; do
   read -r CX CY CZ < <(python - "$D" "${TARGET[@]}" "${UDIR[@]}" "$CAM_RISE_MAX" "$CAM_RISE_K" <<'PY'
@@ -145,15 +165,19 @@ PY
   # 模式钉死：auto 会随相机距离/高度自己切正交，必须每档显式 force near（NEAR 就是透视段）
   MARKF=$(log_mark)
   ccmd_checked "/worldbox view force near"
+  sleep 2   # force 的渐变 300 ms；force= 只在 info 行里，必须再发一次 info 才能断言
+  ccmd_checked "/worldbox view info"
   log_assert "force=near" "钉死透视段投影" "$MARKF"
   sleep 1
   python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
   sleep 2
   python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
   sleep 0.8
-  DIAG=$(grep -a "名牌诊断" "$LOG" | tail -n 1 || true)
-  MODE=$(printf '%s' "$DIAG" | sed -n 's/.*模式 \([A-Z]*\)，.*/\1/p')
-  CAM=$(printf '%s' "$DIAG" | sed -n 's/.*相机 \([0-9/-]*\) 俯仰.*/\1/p')
+  DIAG=$(diag_at "$OUT/${D}-on.png")
+  # 日志是 GB18030，经套接字回显时中文会碎成替换符：不靠中文标签定位，
+  # 直接吃模式字面（PERSPECTIVE/ORTHO/BLEND）与第一处相机三元组
+  MODE=$(printf '%s' "$DIAG" | grep -aoE 'PERSPECTIVE|ORTHO|BLEND' | head -1)
+  CAM=$(printf '%s' "$DIAG" | grep -aoE '[-0-9]+/[-0-9]+/[-0-9]+' | head -1)
   printf '%s\t%s\t%s\n' "$D" "${MODE:-未知}" "${CAM:-?}" >>"$TMP/modes.tsv"
   if [ "$MODE" != "PERSPECTIVE" ]; then
     echo "  [FATAL] ${D} 格投影模式是 ${MODE:-未知}（相机 $CAM）：这一档测的是出框不是剔除，读数作废" >&2
@@ -167,7 +191,7 @@ PY
   NB=$(grep -ac 'x=' "$TMP/${D}-boxes.txt" || true)
   echo "  [info] ${D} 格：差集 ${NB} 块牌"
   tail -n 1 "$TMP/${D}-boxes.txt" | sed 's/^/    /'
-  grep -a "名牌诊断" "$LOG" | tail -n 1 | sed 's/^/    /' || true
+  diag_at "$OUT/${D}-on.png" | sed 's/^/    /' || true
   [ "${NB:-0}" -ge 1 ] || echo "  [warn] ${D} 格差集里没有牌（超出剔除线或跑出画面都可能是原因，读数表会写）"
 done
 

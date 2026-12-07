@@ -322,6 +322,8 @@ echo "== 05 远景精灵（G244：像素层不被牵连） =="
 # 远景精灵照自然透视拍（正交段把投影钉在 overview，要先放回 auto，否则拍出来和线上观感不一样）
 MARK3=$(log_mark)
 ccmd_checked "/worldbox view force auto"
+sleep 2   # force 里写的是「下一次渲染帧开始 300 ms 渐变」；force= 只出现在 info 行，必须再发一次 info
+ccmd_checked "/worldbox view info"
 log_assert "force=auto" "05 远景精灵按自动投影拍" "$MARK3"
 aim 520 400 730 520 60 730
 sleep 2
@@ -340,6 +342,8 @@ hold; sleep 0.3; shot "$OUT/06-hud.png"
 echo "== 收尾：恢复 auto 与重力，回安全机位 =="
 MARK=$(log_mark)
 ccmd_checked "/worldbox view force auto"
+sleep 2
+ccmd_checked "/worldbox view info"
 log_assert "force=auto" "恢复自动投影" "$MARK"
 scmd_soft "/execute as @a run data merge entity @s {NoGravity:0b}"
 scmd "/worldbox ui labels on"
