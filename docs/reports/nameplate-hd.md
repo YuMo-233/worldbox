@@ -21,7 +21,8 @@
 
 选 A 的理由：GUI 层的 `drawString` 单位就是 GUI 像素，**1 个字体像素 = 整数个 GUI 像素 = 整数个设备像素**，
 和「视角被强制…」提示行（`SandboxHud#renderForcedBanner`）是同一套画法同一个量纲，天然满足 G240；
-既有的遮挡（`isOccluded`）、避让（`NameplateLayout.avoidOverlaps`）、选中优先级（`NameplateLayout.choose`）、
+既有的遮挡（`isOccluded`；**2026-12-07 起要改成距离剔除，见 G243 下的「待新基线」**）、
+避让（`NameplateLayout.avoidOverlaps`）、选中优先级（`NameplateLayout.choose`）、
 透视 billboard / 正交屏幕对齐两种投影全都不用动，世界层照旧算出屏幕矩形交给上层。
 
 代码分工：
@@ -164,6 +165,13 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志里遮挡剔除恒 0，镜头里没有遮挡物），
 以代码路径为准：`NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
 
+> **待新基线（2026-12-07 监工通知，不要当硬结论）**：另一条线正在把名牌改成「一律画在最上层、
+> 不吃深度，遮挡改成距离剔除」。这条一落地，上面的遮挡结论就作废。
+> G243 里**没有**任何一条判据在验遮挡剔除（EXPECT 只含胶囊形状 / 矩形形状 / 金圈随选中走 / 避让移动，
+> 「遮挡剔除」只在诊断日志里当读数打印）；新规矩落地后要重判的就是那一段代码路径证据，
+> 其余判据照跑。文字层自动继承：`NameplateOverlay` 只消费 `NameplateRenderer.draw()` 里 `chosen` 的结果，
+> 遮挡规则换了它不用改。
+
 ### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
 
 | 文件 | 内容 |
@@ -199,6 +207,7 @@ G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志
   `ViewCommands.force()` 本身只发聊天栏成功提示、不写 LOGGER，所以日志证据要靠 `view info`。
 - 文字在 GUI 层画，天然压在世界画面之上；牌底被地形挡住一角时，字仍可能完整可见——
   整块牌被挡（`isOccluded`）时字一起不画，这是工单允许的路线 A 行为。
+  **（待新基线：2026-12-07 起名牌要改成不吃深度、遮挡改距离剔除，本条随时可能变，别引用成结论）**
 - 贴脸（牌面缩到 24×10 设备像素以下）时 `NameplateTextLayout.layout` 返回 null，不画字，
   避免字比牌还大糊成一团。
 - CI 的 GameTest 里 `cityPlateRefreshStepStaysWithinBudget`（`CityPlateGameTest.java:312`，G46-4 服务端

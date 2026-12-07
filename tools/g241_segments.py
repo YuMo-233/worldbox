@@ -91,12 +91,20 @@ def main(argv):
     parser.add_argument("--plate", required=True, type=lambda t: parse_box(t, False))
     parser.add_argument("--seg", action="append", required=True, type=lambda t: parse_box(t, True))
     parser.add_argument("--json")
+    parser.add_argument("--min-glyph-h", type=int, default=MIN_GLYPH_H,
+                        help="墨迹高下限（默认 %d）；牌窄于约 160 设备像素时最下面一行字会按"
+                             "NameplateTextLayout 的竖向兜底降到 1 设备像素/字体像素，"
+                             "此时用 --min-glyph-h 显式给出按牌宽算出的下限" % MIN_GLYPH_H)
+    parser.add_argument("--max-glyph-h", type=int, default=MAX_GLYPH_H,
+                        help="墨迹高上限（默认 %d）" % MAX_GLYPH_H)
     args = parser.parse_args(argv)
 
+    lo, hi = args.min_glyph_h, args.max_glyph_h
     plate_name, (px, py, pw, ph) = args.plate
     plate = (px, py, px + pw, py + ph)
     lum, W, H = load_lum(args.shot)
-    print("截图 %s 尺寸=%dx%d  牌 %s=(%d,%d,%d,%d)" % (args.shot, W, H, plate_name, px, py, pw, ph))
+    print("截图 %s 尺寸=%dx%d  牌 %s=(%d,%d,%d,%d)  字高判据 %d..%d"
+          % (args.shot, W, H, plate_name, px, py, pw, ph, lo, hi))
 
     readings = []
     failures = []
@@ -109,9 +117,9 @@ def main(argv):
         else:
             x0, y0, x1, y1 = reading["bbox"]
             reading["abs_bbox"] = [x0, y0, x1, y1]
-            if not (MIN_GLYPH_H <= reading["height"] <= MAX_GLYPH_H):
+            if not (lo <= reading["height"] <= hi):
                 problems.append("墨迹高 %d 不在 %d..%d（字形可能被切掉）"
-                                % (reading["height"], MIN_GLYPH_H, MAX_GLYPH_H))
+                                % (reading["height"], lo, hi))
             if x0 < plate[0] + MARGIN or x1 > plate[2] - MARGIN:
                 problems.append("横向越界：墨迹 x=%d..%d，牌内允许 %d..%d"
                                 % (x0, x1, plate[0] + MARGIN, plate[2] - MARGIN))
