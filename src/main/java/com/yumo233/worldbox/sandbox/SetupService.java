@@ -225,6 +225,9 @@ public final class SetupService {
         SandboxHygiene.clearOutsideBand(server);
         int blocks = CityBuilder.placedOf(server, cityId);
         session.markPlaced(player.getUUID());
+        // 投成功后立刻把这位玩家的栅格换成 off：否则他的客户端还留着旧 grid，
+        // 会继续预览/点确定，再点就被 hasPlaced 静默拒掉（看起来像「点了没反应」）。
+        SetupSyncService.pushGridTo(player);
 
         City city = sim.city(cityId);
         String text = String.format(Locale.ROOT, "城 #%d「%s」立起来了 @%d,%d 人口 %d；铺了 %d 格",

@@ -119,9 +119,14 @@ public final class PlacementConfirmHud {
      * <p>rect 一律是 <b>GUI 缩放后坐标</b>（{@code mode=gui} 下 1 CSS px = 1 GUI px），
      * 末尾三个读数让脚本一眼判断坐标系：要换成物理像素就乘 guiScale
      * （{@code 物理 / gui = guiScale}，取整有 ±1 舍入差），不用猜。</p>
+     *
+     * <p>非选点状态（{@code SetupClientState.selecting() == false}）两种来源都打
+     * {@code 确定rect=(无) 取消rect=(无)} —— 兜底矩形是纯几何算的、不看选点状态，
+     * 不拦这一下会误导成「按钮还在」。只影响这条读数，命中判定不走这里。</p>
      */
     public static String rectDebug() {
-        return AuiSwitch.rectDebug(guiWidth(), guiHeight(), doc != null && doc.isActive()) + windowSuffix();
+        return AuiSwitch.rectDebug(guiWidth(), guiHeight(), doc != null && doc.isActive(),
+                SetupClientState.selecting()) + windowSuffix();
     }
 
     /** {@code  gui=427x240 物理=854x480 guiScale=2.00}（没有窗口时给 unknown，别让读数把命令炸掉）。 */
@@ -362,7 +367,13 @@ public final class PlacementConfirmHud {
             return fallbackCancelRect(guiWidth, guiHeight).contains(guiX, guiY);
         }
 
-        static String rectDebug(int guiWidth, int guiHeight, boolean docActive) {
+        static String rectDebug(int guiWidth, int guiHeight, boolean docActive, boolean selecting) {
+            // 非选点状态按钮根本不存在：两种来源都打 (无)，别把兜底的几何矩形当成「按钮还在」。
+            // 这只是读数口径；命中走 hitConfirm/hitCancel，不看 selecting，不受这里影响。
+            if (!selecting) {
+                return String.format(java.util.Locale.ROOT, "放置按钮 来源=%s 确定rect=(无) 取消rect=(无)",
+                        available(docActive) ? "AUI" : "兜底");
+            }
             if (available(docActive)) {
                 return String.format(java.util.Locale.ROOT, "放置按钮 来源=AUI 确定rect=%s 取消rect=%s",
                         rectText(confirmRect), rectText(cancelRect));

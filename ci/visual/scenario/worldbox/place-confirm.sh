@@ -3,7 +3,9 @@
 #
 # 序列（spec: cloud-scene-place-confirm.md）：
 #   进世界 → 进沙盘（等相机过渡，2 秒不能省）→ /worldbox setup start 推进选点
-#   → 单击地面出预览（城数不变）→ tap 确定（城数 +1、预览消失）→ 再单击 → tap 取消（城数不变、预览消失）。
+#   → 单击地面出预览（城数不变）→ tap 取消（城数不变、预览消失）→ 再单击仍出预览
+#   → tap 确定（城数 +1、预览消失）→ 重复确认（投过部落后应进不了选点）。
+#   取消轮必须在城数=0 时做：补丁生效后城数=1 再点地面不会出预览（「扫完候选格仍没有合法预览」）。
 #
 # 坐标系：
 #   - /worldbox view place info 的「放置按钮 来源=… 确定rect=(x,y,w,h)」是 GUI 逻辑坐标（DOM 包围盒）。
@@ -145,6 +147,17 @@ assert_eq "单击后预览=是" "$(preview)" "是"
 assert_eq "单击后城数不变" "$(cities)" "$BASE"
 shot "$OUT/place-preview.png"
 
+echo "== 断言 3：tap 取消 → 城数不变、预览消失（必须在城数=0 时做） =="
+# 断言 1 已单击出预览，这里直接取消；取消后再单击一次，确认还能出预览
+MID=$(cities)
+tap_button cancel || VERDICT=1
+place_info
+assert_eq "取消后城数不变" "$(cities)" "$MID"
+assert_eq "取消后预览=否" "$(preview)" "否"
+click_to_preview || VERDICT=1
+assert_eq "再次单击后预览=是" "$(preview)" "是"
+shot "$OUT/place-cancelled.png"
+
 echo "== 断言 2：tap 确定 → 城数 +1、预览消失 =="
 tap_button confirm || VERDICT=1
 place_info
@@ -159,15 +172,34 @@ assert_eq "确定后预览=否" "$(preview)" "否"
 echo "  诊断 /api/screen/state：$(vb_get /api/screen/state 2>/dev/null)"
 shot "$OUT/place-confirmed.png"
 
-echo "== 断言 3：tap 取消 → 城数不变、预览消失 =="
-click_to_preview || VERDICT=1
-assert_eq "再次单击后预览=是" "$(preview)" "是"
+echo "== 断言 4：重复确认（玩家已投过部落，补丁后应进不了选点） =="
+# 背景：画面图标那条线要在 138 下轮修「玩家投过部落后客户端还让人预览/点确定」，
+# 修法是服务端按玩家推 SetupGridPayload.off()。补丁生效后客户端连预览都进不去，
+# place info 第二行的 确定rect/取消rect 应该不存在（而不只是点了没效果）。
+# 本分支没有 hasPlaced 补丁，旧行为下这里会读到 预览=是 + rect 还在，照实记录，不改已有十一条。
 MID=$(cities)
-tap_button cancel || VERDICT=1
+PLACE_BEFORE=$(log_text | grep -ac "放置确认 已发包")
+click_to_preview || true
 place_info
-assert_eq "取消后城数不变" "$(cities)" "$MID"
-assert_eq "取消后预览=否" "$(preview)" "否"
-shot "$OUT/place-cancelled.png"
+echo "  原文 line1：$PLACE_LINE"
+echo "  原文 line2：$RECT_LINE"
+assert_eq "重复确认-点击后预览=否" "$(preview)" "否"
+assert_eq "重复确认-点击后城数不变" "$(cities)" "$MID"
+assert_eq "重复确认-点击后无确定rect" "$(field "$RECT_LINE" 确定rect)" "(无)"
+assert_eq "重复确认-点击后无取消rect" "$(field "$RECT_LINE" 取消rect)" "(无)"
+# 旧行为 rect 还在时，按指令再 tap 一次同一来源的确定按钮；新行为没有 rect，跳过 tap
+if [ "$(field "$RECT_LINE" 确定rect)" != "(无)" ]; then
+  echo "  rect 仍在（旧行为），再 tap 一次确定（预期服务端拒，只看城数/预览与是否发包）"
+  tap_button confirm || true
+  place_info
+  echo "  原文 line1：$PLACE_LINE"
+  echo "  原文 line2：$RECT_LINE"
+fi
+PLACE_AFTER=$(log_text | grep -ac "放置确认 已发包")
+echo "  客户端「放置确认 已发包」行数：点击前=$PLACE_BEFORE 之后=$PLACE_AFTER"
+assert_eq "重复确认后预览=否" "$(preview)" "否"
+assert_eq "重复确认后城数不变" "$(cities)" "$MID"
+shot "$OUT/place-repeat-confirm.png"
 
 echo "== 兜底来源：先 setup reset 再走一遍确定 =="
 # 规则（服务端原文）：「你已经投过部落了，想重来请房主 /worldbox setup reset」——

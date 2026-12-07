@@ -37,8 +37,9 @@ public final class SetupSyncService {
             return;
         }
         SetupGridPayload payload = buildPayload(server);
+        SetupSession session = SetupSession.get(server);
         for (ServerPlayer player : sandbox.players()) {
-            PacketDistributor.sendToPlayer(player, payload);
+            send(player, payloadFor(session, player, payload));
         }
     }
 
@@ -54,7 +55,28 @@ public final class SetupSyncService {
         if (server == null) {
             return;
         }
-        PacketDistributor.sendToPlayer(player, buildPayload(server));
+        send(player, payloadFor(SetupSession.get(server), player, buildPayload(server)));
+    }
+
+    /**
+     * 通道没协商过就别发：GameTest 的假连接、原版客户端都没有 {@code worldbox:setup_grid} 通道，
+     * NeoForge 的 {@code checkPacket} 会直接抛 {@code UnsupportedOperationException}，把指令链打断。
+     */
+    private static void send(ServerPlayer player, SetupGridPayload payload) {
+        if (player.connection == null || !player.connection.hasChannel(SetupGridPayload.TYPE)) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    /**
+     * 按玩家收口：投过部落的人收 {@code off()}，不再进/维持选点预览；没投过的收正常栅格。
+     * 广播时栅格只算一次，这里只换包，不重算。
+     */
+    private static SetupGridPayload payloadFor(SetupSession session, ServerPlayer player, SetupGridPayload grid) {
+        return SetupGridGate.shouldSelect(grid.selecting(), session.hasPlaced(player.getUUID()))
+                ? grid
+                : SetupGridPayload.off();
     }
 
     private static SetupGridPayload buildPayload(MinecraftServer server) {
