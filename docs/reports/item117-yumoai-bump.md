@@ -4,7 +4,7 @@
 
 > 范围：worldbox 的依赖坐标与 CI 检出 ref 对齐到 yumoai 1.1.2，其中「AUI 跟随 MC 界面缩放」那一份。
 > 验收：G182 ~ G187（见 `GATES.md` 末尾段）。
-> 分支 PR：https://github.com/YuMo-233/worldbox/pull（提交时补号）
+> 分支 PR：https://github.com/YuMo-233/worldbox/pull/14
 
 ## 一句话
 
