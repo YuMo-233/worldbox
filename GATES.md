@@ -495,7 +495,8 @@ ADR 0016（修订 0013 的 §1 与 §5）落地：滚轮方向对调（上滚 = 
   CWD: worldbox 检出根
   实测（2026-12-07）：报告在 `docs/reports/item117-yumoai-bump.md`（6.7KB）。含「yumoai 1.0.2..1.1.2 影响 worldbox 的改动清单」（工具三件套 API、`YumoAi` 门面新增接口、`ChatCallbacks` default 方法、引擎路径/节点切换/配置键、资源改动）与「本次 36bc176 相对 f997189 的 17 个 commit 差异」，明确写「worldbox 一行代码没改」及原因（PR #8 未动编译类路径）。
 
-- [ ] G187: 改动范围干净
+- [x] G187: 改动范围干净
   CHECK: `git diff --stat origin/master...HEAD`；`git diff origin/master...HEAD --name-only -- src/main/resources/worldbox/pages/hud src/main/java/com/yumo233/worldbox/sim src/main/java/com/yumo233/worldbox/game src/main/java/com/yumo233/worldbox/client`
   EXPECT: diff 只含 `build.gradle`（若本次没动就是没有）、`.github/workflows/build.yml`、`GATES.md`、`docs/reports/`；若编译不过逼出了最小代码改动，每处单独列明并写原因；上面第二条命令输出为空（HUD 页面与 sim/game/client 一行没动）
   CWD: worldbox 检出根
+  实测（2026-12-07，HEAD=5131c5e）：`3 files changed, 157 insertions(+), 2 deletions(-)`，文件是 `.github/workflows/build.yml`、`GATES.md`、`docs/reports/item117-yumoai-bump.md`；第二条命令输出为空。`build.gradle` 没在 diff 里（master 上坐标已是 1.1.2，本次没动）。补写本行实测后 GATES.md 再多 1 行，其余不变。
