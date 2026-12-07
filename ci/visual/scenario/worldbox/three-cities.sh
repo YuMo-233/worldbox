@@ -12,11 +12,13 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
-. "$HERE/../../lib.sh"
+# 工具层优先用 reusable workflow 给的 VB_LIB_DIR（.ci-visual 检出）；
+# 本机调试或全量版 workflow 下退回仓库内 ci/visual/lib.sh。
+. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-OUT="${1:-docs/debug_shots/cloud-spike}"
+OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
 mkdir -p "$OUT"
 
 # 相机机位（G168 实测坐标，写死，不用相对位置）

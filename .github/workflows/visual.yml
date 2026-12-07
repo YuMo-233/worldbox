@@ -1,0 +1,35 @@
+name: Visual (云端拍图)
+
+# 薄壳：通用能力在 mc-ai-scaffold 的 reusable workflow，这里只给场景与判据。
+# 场景与判据是 worldbox 专属（种子、指令序列、G167 断言），迁移到通用层时不动。
+#
+# 版本钉法：tag 打出来后改成 @visual-v1（不写 @main）。开发期先用分支名。
+on:
+  # 临时：只在这条临时分支上靠 push 触发（workflow_dispatch 要求文件在默认分支）。
+  # 这条分支验完即删，薄壳不进 PR #9。
+  push:
+    branches: ['temp/visual-thin-shell']
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: '世界种子'
+        type: string
+        default: '20261206'
+      cold:
+        description: '冷启动：跳过 Gradle 缓存'
+        type: boolean
+        default: false
+
+jobs:
+  shot:
+    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-shot-v1
+    with:
+      scene: worldbox/g168
+      scenario: ci/visual/scenario/worldbox/three-cities.sh
+      prep_script: ci/visual/scenario/worldbox/prep-yumoai.sh
+      gate_script: ci/visual/scenario/worldbox/g167-gate.sh
+      seed: ${{ inputs.seed || '20261206' }}
+      cold: ${{ inputs.cold || false }}
+      java_version: '21'
+      mc_major: '1.21'
+      scaffold_ref: visual-shot-v1
