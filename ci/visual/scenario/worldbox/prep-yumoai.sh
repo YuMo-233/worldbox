@@ -5,8 +5,10 @@
 set -euo pipefail
 
 # yumoai 的 ref 由调用方钉死：worldbox 的 build.gradle 用的是哪个版本，这里就发布哪个。
-YUMOAI_REF="${YUMOAI_REF:-f997189c0b1d0bfcb74482577019808003628c6d}"
-YUMOAI_VERSION="${YUMOAI_VERSION:-1.1.2}"
+# item 120 把依赖升到 1.1.3（build.gradle:198 + .github/workflows/build.yml 的 YUMOAI_REF），
+# 但漏了本条视觉链路的钉子——不跟上就会在云端报「Could not find com.yumo233:yumoai:1.1.3」。
+YUMOAI_REF="${YUMOAI_REF:-309026ef929cb8f9d0ef481811c2a340796cfdc8}"
+YUMOAI_VERSION="${YUMOAI_VERSION:-1.1.3}"
 
 echo "== 取 yumoai 源码 =="
 git clone --quiet https://github.com/YuMo-233/yumoai.git yumoai-src
