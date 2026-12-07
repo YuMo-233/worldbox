@@ -44,6 +44,17 @@ shot() {
     local size
     size=$(stat -c%s "$OUT/$1" 2>/dev/null || echo '?')
     echo "  拍下 $OUT/$1 (${size} B)"
+    dump_diag '  拍时'
+}
+
+# 把客户端最后一条「名牌诊断」搬进 job 日志：模式（透视/正交）、相机坐标、俯仰、
+# 正交权重、GUI 缩放、每块牌的屏幕位置和物理像素高。
+# 云端只 dump 日志尾部（tail -200），不主动搬就会漏掉中途那几百行。
+dump_diag() {
+    local log="${VB_RUN_LOG:-build/visual-client.log}" last
+    [ -f "$log" ] || return 0
+    last=$(grep -a '名牌诊断' "$log" | tail -1 | sed -E 's/^.*worldbox 名牌诊断: //')
+    echo "${1:-  诊断}: ${last:-（日志里还没有名牌诊断）}"
 }
 
 tp() {
@@ -51,6 +62,20 @@ tp() {
     cli "/tp @s $1 $2 $3 $4 $5"
     sleep 1
     cli "/tp @s $1 $2 $3 $4 $5"
+    sleep 2
+    dump_diag '  机位'
+}
+
+# 相机模式是不是到位了：俯仰 ≥78° 才该进 ORTHO / 投影权重才该到 1。
+# 没到位就明说——不然两张「正交」图其实是透视态拍的，G167 差分 = 0，看着像门禁坏了。
+check_mode() {
+    local want="$1" log="${VB_RUN_LOG:-build/visual-client.log}" last
+    [ -f "$log" ] || return 0
+    last=$(grep -a '名牌诊断' "$log" | tail -1)
+    case "$last" in
+        *"模式 $want"*) echo "  模式核对：$want ✓" ;;
+        *) echo "  【警告】期望模式 $want，实际：$(printf '%s' "$last" | sed -E 's/^.*名牌诊断: //' | cut -c1-70)" >&2 ;;
+    esac
 }
 
 # 客户端每 5 秒打一条「名牌诊断」，末尾会写明在不在沙盘维度。
@@ -140,6 +165,7 @@ sleep 2
 echo "== 画面 02：正交俯瞰 =="
 tp "${ORTHO[@]}"
 sleep 10
+check_mode ORTHO
 wait_plates_stable 180
 shot 02-city-and-army-ortho.png
 sleep 1
