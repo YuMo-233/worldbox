@@ -95,14 +95,35 @@ public final class PlacementConfirmHud {
         return fallbackCancelRect(guiWidth(), guiHeight()).contains(guiX, guiY);
     }
 
-    /** 门禁读数：{@code 放置按钮 来源=AUI 确定rect=(x,y,w,h) 取消rect=(x,y,w,h)}。 */
+    /**
+     * 门禁读数：{@code 放置按钮 来源=AUI 确定rect=(x,y,w,h) 取消rect=(x,y,w,h)
+     * gui=W x H 物理=W x H guiScale=K}。
+     *
+     * <p>rect 一律是 <b>GUI 缩放后坐标</b>（{@code mode=gui} 下 1 CSS px = 1 GUI px），
+     * 末尾三个读数让脚本一眼判断坐标系：要换成物理像素就乘 guiScale
+     * （{@code 物理 / gui = guiScale}，取整有 ±1 舍入差），不用猜。</p>
+     */
     public static String rectDebug() {
+        String windowSuffix = windowSuffix();
         if (auiAvailable()) {
-            return String.format(java.util.Locale.ROOT, "放置按钮 来源=AUI 确定rect=%s 取消rect=%s",
-                    rectText(confirmRect), rectText(cancelRect));
+            return String.format(java.util.Locale.ROOT, "放置按钮 来源=AUI 确定rect=%s 取消rect=%s%s",
+                    rectText(confirmRect), rectText(cancelRect), windowSuffix);
         }
-        return String.format(java.util.Locale.ROOT, "放置按钮 来源=兜底 确定rect=%s 取消rect=%s",
-                fallbackConfirmRect(guiWidth(), guiHeight()), fallbackCancelRect(guiWidth(), guiHeight()));
+        return String.format(java.util.Locale.ROOT, "放置按钮 来源=兜底 确定rect=%s 取消rect=%s%s",
+                fallbackConfirmRect(guiWidth(), guiHeight()), fallbackCancelRect(guiWidth(), guiHeight()),
+                windowSuffix);
+    }
+
+    /** {@code  gui=427x240 物理=854x480 guiScale=2.00}（没有窗口时给 unknown，别让读数把命令炸掉）。 */
+    private static String windowSuffix() {
+        Minecraft minecraft = Minecraft.getInstance();
+        com.mojang.blaze3d.platform.Window window = minecraft == null ? null : minecraft.getWindow();
+        if (window == null) {
+            return " gui=未知 物理=未知 guiScale=未知";
+        }
+        return String.format(java.util.Locale.ROOT, " gui=%dx%d 物理=%dx%d guiScale=%.2f",
+                window.getGuiScaledWidth(), window.getGuiScaledHeight(),
+                window.getWidth(), window.getHeight(), window.getGuiScale());
     }
 
     public static void detach() {
