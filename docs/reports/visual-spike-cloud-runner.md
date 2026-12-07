@@ -559,4 +559,22 @@ jobs:
 - `headless.sh` 的 apt 包列表是按 MC 客户端写死的，别当通用 Linux 环境脚本用。
 - 通用层不能假设工作区有 `run/`：现在多处硬编码 `run/`，搬之前要参数化成 `VB_RUN_DIR`。
 - artifact 名里的 `github.run_number` 是调用方 job 的属性，reusable 里要允许覆盖。
-- 判据工具的组合（谁算门禁）留在调用方：reusable 只吃「场景脚本 + 判据脚本清单」两个参数，不内置 G167。
+### 7.6 落地进度（2026-12-07 下午）
+
+mc-ai-scaffold PR：<https://github.com/YuMo-233/mc-ai-scaffold/pull/10>（分支 `visual-shot-v1`），
+按主控补的四条落地：
+
+| 主控补的约束 | 在 PR #10 里怎么落的 |
+|---|---|
+| 两次 checkout 分开、脚本只从 `.ci-visual` 引用 | `Checkout 调用方`（`$GITHUB_WORKSPACE`）+ `Checkout 工具层`（`path: .ci-visual`）；场景脚本从 `.ci-visual/.github/visual/lib.sh` source，不拷进调用方 |
+| JDK 走输入、缓存 key 含仓库名 + 场景 | `java_version` 默认 21；Gradle 缓存改 `actions/cache`，key = `gradle-<os>-<github.repository>-<scene>-<gradle 哈希>` |
+| `shot_dir` 不许调用方指 | 输入改为 `scene`；`VB_OUT_DIR = $GITHUB_WORKSPACE/ci-visual-out/<scene>/`，`VB_SHOT_DIR` / `VB_TIMING_FILE` / `VB_RUN_LOG` 全部派生 |
+| 三仓 CLAUDE.md 随 PR 一起写 | mc-ai-scaffold 随 PR #10；yumoai 见 <https://github.com/YuMo-233/yumoai/pull/10>；worldbox 见本 PR |
+
+7.5 节列的三个通用化已做进 PR #10 分支：`VB_RUN_DIR` 参数化（默认 `<workspace>/run`）、
+`headless.sh` 的系统包列表按 `VB_MC_MAJOR` 分支（1.21/1.22 一套，其它版本告警）、artifact 名可覆盖。
+
+**尚未做**：tag `visual-v1` 由主控在合并后打；本仓库的薄壳 workflow 切换（现在跑的仍是本仓库
+`.github/workflows/visual-spike.yml` 的全量版）。切换后要用 `scaffold_ref` 先指 PR 分支跑一轮对照，
+确认产物目录 `ci-visual-out/<scene>/` 下的 `shots/`、`timing.txt`、`png-stats.txt` 与现在逐一对得上。
+
