@@ -184,3 +184,84 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
   EXPECT: 512 与 1024 两个尺寸都打印 `[worldbox-gametest] PASS game_start_then_place_enters_running`，总结行 `All 86 required tests passed`；用例断言 `game start` 把人切成旁观者之后本局名单里仍有人、中途改 gamemode 也不掉人、落子后阶段是 RUNNING 且模式被还原
   CWD: worldbox 检出根（用例在 CI 上跑，不在本机跑全量）
   实测（2026-12-07）：run 47731733720（`build` / `game-test` 都 `success`）。512 档 `[01:53:37] ... [worldbox-gametest] PASS game_start_then_place_enters_running` + `All 86 required tests passed :)`；1024 档 `[01:54:39] ... PASS game_start_then_place_enters_running` + `All 86 required tests passed :)`。修复前是 85 条用例，这条是第 86 条。日志里 `给 g257-player 推远景高度图失败（不影响选点）` 是 detached 测试玩家没连接、推 payload 失败，用例照样过。
+
+## 战争可视化门禁（G163 ~ G172，2026-12-06，Item 104）
+
+三样战争信号：战线描红、血迹与破城火焰、行军虚线。全部画进艺术像素缓冲（art RT，量化系数 0）；
+服务端只多导出「交战对 + BATTLE 事件」，战斗 / 外交 / 行军规则与数值一行没改。
+
+- [x] G163: 全量构建
+  CHECK: ./gradlew build --console=plain > build/build-g163.log 2>&1
+  EXPECT: BUILD SUCCESSFUL
+  CWD: .
+  实测（2026-12-07，合 master 后重跑）：`BUILD SUCCESSFUL in 13s`，退出码 0，产物 `build/libs/worldbox-1.0.0.jar` 1.0 MB。
+
+- [x] G164: 全量单测
+  CHECK: ./gradlew test --no-build-cache --rerun-tasks --console=plain；再聚合 build/test-results/test/*.xml
+  EXPECT: failures=0 / errors=0，条数 ≥ 现有基线
+  CWD: .
+  实测（2026-12-07，合 master 后重跑）：`BUILD SUCCESSFUL in 19s`；聚合 **tests=361 failures=0 errors=0 skipped=0**
+  （合 master 前 318 条，master 侧新增用例并进来）。
+
+- [x] G165: 全量 GameTest 1024
+  CHECK: run/config/worldbox-common.toml 的 `size = 1024`，`./gradlew runGameTestServer --console=plain > build/gametest-1024.log 2>&1`
+  EXPECT: 含 `All N required tests passed` 且 N ≥ 基线，`failed at` 0
+  CWD: .
+  实测（2026-12-06 20:25，含本批在 `polity_destroyed_removes_entity_and_alliance` 里新加的 BATTLE / wars() 断言）：
+  `All 80 required tests passed :)`（基线 75），`80 GAME TESTS COMPLETE IN 1.320 min`，`failed at` 计数 0，
+  `BUILD SUCCESSFUL in 1m 47s`，退出码 0。
+
+- [x] G166: 全量 GameTest 512
+  CHECK: 同上把 `size` 临时改 512 再跑，跑完必须还原 1024
+  EXPECT: `All N required tests passed` 且 `failed at` 0，收工后 `size = 1024`
+  CWD: .
+  实测（2026-12-06 20:26）：`All 80 required tests passed :)`（47.54 s），`failed at` 0，`BUILD SUCCESSFUL in 1m 11s`；
+  跑完已还原 `run/config/worldbox-common.toml` 的 `size = 1024`（grep 第 19 行复核）。
+
+- [x] G167: 快照 v7 往返 + v6 老数据
+  CHECK: ./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"
+  EXPECT: `warsAreSortedDedupedAndRoundTrip` / `signatureChangesWithWars` / `versionSixDataStillDecodesWithEmptyWars` 全 PASS
+  CWD: .
+  实测（2026-12-07，合 master 后重测）：3 条全 PASS；排序断言 `(9,4)/(2,7)/(7,2)` → `[(2,7),(4,9)]`（换位 + 去重 + 升序），
+  `atWar` 两个方向都成立；v7 `encode`→`decode` 交战对原样回来；把末尾空 wars 表剪掉、版本号改 6 的 v6 字节
+  decode 成功且 `wars()` 为空表。（合 master 时版本号重排：master 的 v6 = 阶段 + 关系表，本分支的交战对表顺延进 v7，
+  表位置也挪到关系表之后；decode 同时接受 6 / 7。）
+
+- [ ] G168: 战线像素
+  CHECK: 真客户端截图 `docs/debug_shots/war/gates/g168-after.png`（两个交战国 + 至少一处接壤），
+         用差分量法跟同机位「开战前」帧比：`python tools/war_shot_stats.py --before <开战前>.png --after docs/debug_shots/war/gates/g168-after.png`
+  EXPECT: 差异里战线红像素 > 0；非接壤边界抽样仍是王国色
+  CWD: .
+  待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。可复跑取证脚本 `tools/g104_war_gates.py`
+  已就位（宣战前后同机位落图 + 打 `view war` 读数），重跑后补 `docs/debug_shots/war/gates/g168-before.png`
+  与 `g168-after.png`。
+
+- [ ] G169: 血迹生存期
+  CHECK: `/worldbox sim attack …` 触发一场战斗后连拍 `docs/debug_shots/war/gates/g169-2s.png` / `g169-13s.png`，
+         `python tools/war_shot_stats.py --before <开战前>.png --after <战斗后>.png` 量血迹像素数
+  EXPECT: 2 秒那张差异里血迹像素 > 0；13 秒那张 ≈ 0（痕迹按 10 秒生存期自然消失）
+  CWD: .
+  待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。`tools/g104_war_gates.py` 已就位
+  （战斗后近景同机位连拍 3s / 13s），重跑后补 `docs/debug_shots/war/gates/g169-2s.png` 与 `g169-13s.png`。
+
+- [ ] G170: 破城火焰
+  CHECK: 攻城得手时截图 `docs/debug_shots/war/gates/g170-fire.png`，`python tools/war_shot_stats.py --before <开战前>.png --after docs/debug_shots/war/gates/g170-fire.png`
+  EXPECT: 差异里 flame / flame_hot 像素 > 0
+  CWD: .
+  待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。`tools/g104_war_gates.py` 已就位
+  （破城帧近景落图，火焰只能靠差分色带统计），重跑后补 `docs/debug_shots/war/gates/g170-fire.png`。
+
+- [ ] G171: 行军虚线
+  CHECK: 出军后隔一天截 `docs/debug_shots/war/gates/g171-t0.png` / `g171-t1.png`，两帧分别与同机位基准帧做差
+  EXPECT: 线段端点位移 > 0、线长变短（读数写进交付报告）
+  CWD: .
+  待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。`tools/g104_war_gates.py` 已就位
+  （隔一天两帧 + 读 `view war` 的 `march0=起点→终点` 几何端点），重跑后补
+  `docs/debug_shots/war/gates/g171-t0.png` 与 `g171-t1.png`。
+
+- [ ] G172: 近景不画线
+  CHECK: 近景机位（透视）截图 `docs/debug_shots/war/gates/g172-near.png`，与同机位基准帧做差
+  EXPECT: 差异里非血迹的纯红像素 ≈ 0、王国色虚线像素 ≈ 0，且血迹仍在
+  CWD: .
+  待补（2026-12-07）：本机视觉槽被扩容任务独占，实机组图未拍。`tools/g104_war_gates.py` 已就位
+  （近景同机位帧量纯红与血迹两带），重跑后补 `docs/debug_shots/war/gates/g172-near.png`。
