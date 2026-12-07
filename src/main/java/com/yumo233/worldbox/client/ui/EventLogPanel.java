@@ -44,6 +44,11 @@ public final class EventLogPanel {
     public static final long HIGHLIGHT_MILLIS = 1500L;
 
     private static Document doc;
+    /**
+     * 面板文档是不是已经挂进 AUI 文档树（item 144）。拆掉之后必须是 {@code false}，
+     * 这样 {@link #tick()} 就不会在没挂载的裸文档上重建 body / CSS。
+     */
+    private static boolean attached;
     private static String lastKey = "";
     private static long generation = -1L;
     private static int retryCooldown;
@@ -62,7 +67,14 @@ public final class EventLogPanel {
 
     private EventLogPanel() {}
 
-    /** 每客户端 tick 调一次（由 {@link SandboxHud#onClientTick} 驱动）。 */
+    /**
+     * 每客户端 tick 调一次（由 {@link SandboxHud#onClientTick} 驱动）。
+     *
+     * <p><b>item 144</b>：hud 总开关关掉时，{@link AuiHud#tick()} 会先把本面板的文档拆掉；
+     * 这里如果照旧 {@code ensureDocument()}，就等于每 tick 把裸文档重建一次盖在画面上。
+     * 所以先过 {@link EventLogTickGate#shouldTick(boolean, boolean)}：hud 关 → 只拆不建；
+     * 还没挂载 → 这一 tick 只做挂载，内容等挂好之后再写。</p>
+     */
     public static void tick() {
         AuiHud.bootstrap();
         Minecraft minecraft = Minecraft.getInstance();
@@ -75,11 +87,21 @@ public final class EventLogPanel {
             detach();
             return;
         }
+        boolean hudOn = snapshot.hud();
+        // 标记按 AUI 的真实状态现算：资源重载把文档踢掉时光看 doc 非 null 会漏判。
+        attached = doc != null && doc.isActive();
+        if (!EventLogTickGate.shouldTick(hudOn, attached)) {
+            if (hudOn) {
+                // hud 开着、文档还没挂上：只挂载，一个 body / CSS 都不写。
+                ensureDocument();
+            } else {
+                // hud 关着：一个 DOM 操作都不做，绝不让裸文档再回到屏幕上。
+                detach();
+            }
+            return;
+        }
         if (LogClearPayload.consume()) {
             clearLocal();
-        }
-        if (!ensureDocument()) {
-            return;
         }
         update(snapshot);
     }
@@ -102,10 +124,15 @@ public final class EventLogPanel {
 
     /** 拆掉文档（离开沙盘 / 日志被关掉）。{@link AuiHud#remove(String)} 也会调它。 */
     public static void detach() {
+        if (attached) {
+            // 只在「真的挂过」时记一行：hud 关着时本方法每 tick 都会被调到，别刷屏。
+            WorldBoxMod.LOGGER.info("worldbox 事件日志面板已拆下（item144：hud 关着，本 tick 不重建）");
+        }
         if (doc != null) {
             ApricityUI.removeDocument(PATH);
         }
         doc = null;
+        attached = false;
         lastKey = "";
         generation = -1L;
         for (int i = 0; i < ROWS; i++) {
@@ -117,15 +144,18 @@ public final class EventLogPanel {
 
     private static boolean ensureDocument() {
         if (doc != null && doc.isActive()) {
+            attached = true;
             return true;
         }
         if (retryCooldown > 0) {
             retryCooldown--;
+            attached = false;
             return false;
         }
         doc = Document.create(PATH);
         if (doc == null) {
             doc = null;
+            attached = false;
             retryCooldown = 100;
             if (!warned) {
                 warned = true;
@@ -135,6 +165,8 @@ public final class EventLogPanel {
         }
         lastKey = "";
         generation = -1L;
+        attached = true;
+        WorldBoxMod.LOGGER.info("worldbox 事件日志面板已挂载（{}），本 tick 不再写 body/CSS（item144）", PATH);
         // 页面刚建出来：把已有的旧事件当「见过」，免得一进来 12 行全在闪
         highestSeenSeq = Math.max(highestSeenSeq, newestSeq(SimClientState.snapshot()));
         return true;
