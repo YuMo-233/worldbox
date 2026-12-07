@@ -111,6 +111,19 @@ diag_lines() {
 
 diag_tail() { diag_lines | tail -1; }
 
+# HUD 元素包围盒探针（item 144 取证用，只读）：把客户端日志里最近一次
+# /worldbox ui rects 的 RECT- 行搬进 job 日志，供报告与 tools/uiscale_check.py 取数。
+dump_rects() {
+    local log="${VB_RUN_LOG:-build/visual-client.log}"
+    [ -f "$log" ] || { echo "  （没有客户端日志：$log）"; return 0; }
+    if grep -aq 'RECT-BEGIN' "$log"; then
+        grep -a 'RECT-' "$log" | tail -80
+    else
+        # 本机 stdout 是 GBK，按 UTF-8 找不到就整行转码再找（同 diag_lines）
+        grep -a 'WorldBoxMod' "$log" | iconv -f GBK -t UTF-8 -c | grep -a 'RECT-' | tail -80
+    fi
+}
+
 # 把客户端最后一条「名牌诊断」搬进 job 日志：模式（透视/正交）、相机坐标、俯仰、
 # 正交权重、GUI 缩放、每块牌的屏幕位置和物理像素高。
 # 云端只 dump 日志尾部（tail -200），不主动搬就会漏掉中途那几百行。
@@ -315,6 +328,13 @@ check_in_sandbox
 
 echo "== 画面 01：透视（G168 机位，干净帧） =="
 assert_scene 01-city-and-army-perspective "${PERSP[@]}"
+
+echo "== 探针：HUD 元素包围盒（/worldbox ui rects，只读；item 144 取证） =="
+# 01 全量帧拍完时浮层全开（hud + panel + labels），正是要量「HUD 会不会把屏幕盖满」的状态。
+cli '/worldbox ui rects'
+sleep 3
+dump_rects
+echo
 
 echo "== 画面 02：正交俯瞰（G168 机位，干净帧） =="
 assert_scene 02-city-and-army-ortho "${ORTHO[@]}"
