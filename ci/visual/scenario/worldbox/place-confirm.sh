@@ -87,8 +87,10 @@ tap_button() { # confirm|cancel
   local rect
   rect=$(echo "$RECT_LINE" | grep -oE "${label}rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)" | head -1)
   if [ -z "$rect" ]; then echo "【失败】读不到 ${label}rect：$RECT_LINE" | tee -a "$RESULT"; VERDICT=1; return 1; fi
-  cx=$(echo "$rect" | awk -F'[(,)]' '{printf "%.2f", $2+$4/2}')
-  cy=$(echo "$rect" | awk -F'[(,)]' '{printf "%.2f", $3+$5/2}')
+  # 坑：脚手架 intOf 只收整数（{"x":185.5} 会被拒 "param x must be int, got number"），
+  # 中心四舍五入成整像素再发；小数只留在日志里。
+  cx=$(echo "$rect" | awk -F'[(,)]' '{printf "%d", ($2+$4/2)+0.5}')
+  cy=$(echo "$rect" | awk -F'[(,)]' '{printf "%d", ($3+$5/2)+0.5}')
   read -r x y w h <<<"$(echo "$rect" | tr -d '()' | tr ',' ' ')"
   # gui=/物理=/guiScale= 三项只当日志留痕：tap 吃 GUI 缩放坐标，rect 中心直接用，不做任何换算
   scale=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
