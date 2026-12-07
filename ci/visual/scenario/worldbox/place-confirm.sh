@@ -169,12 +169,21 @@ assert_eq "取消后城数不变" "$(cities)" "$MID"
 assert_eq "取消后预览=否" "$(preview)" "否"
 shot "$OUT/place-cancelled.png"
 
-echo "== 兜底来源：/worldbox view place aui off 后再走一遍确定 =="
+echo "== 兜底来源：先 setup reset 再走一遍确定 =="
+# 规则（服务端原文）：「你已经投过部落了，想重来请房主 /worldbox setup reset」——
+# 一人只能投一次部落，所以兜底这一轮必须先 reset，否则「城数+1」永远不可能成立（场景设计坑，不是产品 bug）。
+srv '/worldbox setup reset'
+sleep 4
+cli '/worldbox view place on'
+sleep 2
+place_info
+echo "  reset 后城数=$(cities)（应 0，只打读数不判）"
 cli '/worldbox view place aui off'
 sleep 1
 click_to_preview || VERDICT=1
 place_info
 assert_eq "强制后来源=兜底" "$(field "$RECT_LINE" 来源)" "兜底"
+MID=$(cities)
 tap_button confirm || VERDICT=1
 place_info
 if [ "$(cities)" = "$MID" ]; then
