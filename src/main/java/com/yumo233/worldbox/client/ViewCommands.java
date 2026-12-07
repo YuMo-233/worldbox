@@ -50,7 +50,9 @@ public final class ViewCommands {
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
-                .then(Commands.literal("fade").executes(context -> fade(context.getSource())));
+                .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
+                // Item 104 战争可视化只读诊断（G168–G172 取证用）
+                .then(Commands.literal("war").executes(context -> war(context.getSource())));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -156,6 +158,14 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(perfLine), false);
         LOGGER.info("[worldbox] {}", perfLine);
         LOGGER.info("[worldbox] {}", FarDebugStats.lodReport());
+        return 1;
+    }
+
+    /** Item 104 战争可视化只读诊断：交战对 / 存活痕迹 / 血点数 / 行军虚线数 / 当前阶段。 */
+    private static int war(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.pixel.WarArtLayer.diagnosticsLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] war {}", line);
         return 1;
     }
 

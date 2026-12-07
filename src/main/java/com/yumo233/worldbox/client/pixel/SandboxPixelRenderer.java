@@ -245,6 +245,8 @@ public final class SandboxPixelRenderer {
         layer.bindWrite(true);
         try {
             TerritoryArtLayer.render(modelView, baseProjection);
+            // 战争层（ADR 0015）：战线 / 血迹 / 行军虚线，同一张领土缓冲、量化之后叠加
+            WarArtLayer.render(modelView, baseProjection);
         } finally {
             artTarget.bindWrite(true);
         }

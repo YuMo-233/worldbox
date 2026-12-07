@@ -112,4 +112,23 @@ public interface SimView {
     default int marchSpeed() {
         return SimRules.MARCH_SPEED_DEFAULT;
     }
+
+    /**
+     * 一对交战王国（item 104）。{@code polityA < polityB}，列表按 (a,b) 升序、无重复。
+     * 默认空表：快照对象不背外交表时，别处实现 SimView 不用跟着改。
+     */
+    record War(int polityA, int polityB) {
+        public War {
+            if (polityA > polityB) {
+                int swap = polityA;
+                polityA = polityB;
+                polityB = swap;
+            }
+        }
+    }
+
+    /** 当前所有处于 {@link Stance#WAR} 的王国对（item 104 战线用）。 */
+    default List<War> wars() {
+        return List.of();
+    }
 }

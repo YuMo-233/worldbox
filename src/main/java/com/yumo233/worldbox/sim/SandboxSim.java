@@ -262,6 +262,34 @@ public final class SandboxSim implements SimView, SimControl {
         return s == null ? Stance.PEACE : s;
     }
 
+    /**
+     * item 104：当前处于 {@link Stance#WAR} 的王国对，按 (a,b) 升序。
+     *
+     * <p>直接遍历外交表，不搞 {@code polities × polities} 的两两查询 —— 1024 个王国时那是百万次。</p>
+     */
+    @Override
+    public List<War> wars() {
+        return warsOf(stances);
+    }
+
+    /** 从一个「关系键 → 关系」的表里挑出所有 WAR 对（快照对象与本体共用）。 */
+    static List<War> warsOf(Map<Long, Stance> table) {
+        List<War> wars = new ArrayList<>();
+        for (Map.Entry<Long, Stance> entry : table.entrySet()) {
+            if (entry.getValue() != Stance.WAR) {
+                continue;
+            }
+            long key = entry.getKey();
+            int low = (int) (key >>> 32);
+            int high = (int) (key & 0xFFFFFFFFL);
+            wars.add(new War(low, high));
+        }
+        wars.sort((left, right) -> left.polityA() != right.polityA()
+                ? Integer.compare(left.polityA(), right.polityA())
+                : Integer.compare(left.polityB(), right.polityB()));
+        return List.copyOf(wars);
+    }
+
     @Override
     public int territoryRadius(int cityId) {
         City city = cities.get(cityId);
@@ -1441,6 +1469,9 @@ public final class SandboxSim implements SimView, SimControl {
         Battle battle = new Battle(attackerPolity, defenderPolity, target.x, target.z,
                 attackerLosses, defenderLosses, captured);
         battleQueue.add(battle);
+        // item 104：发一条战斗事件，客户端拿它在战场上撒 10 秒血迹（破城再补一簇火）
+        emit(SimEventKind.BATTLE, attackerPolity, defenderPolity, target.x, target.z,
+                SimEvent.KEY_BATTLE, attackerLosses, defenderLosses, captured ? "1" : "0");
         // 历史只留最近若干场，调试指令抄日志用；不影响队列语义
         battleTotal++;
         if (battleHistory.size() >= BATTLE_HISTORY_LIMIT) {
@@ -2203,6 +2234,11 @@ public final class SandboxSim implements SimView, SimControl {
             }
             Stance s = stances.get(SimRules.stanceKey(polityA, polityB));
             return s == null ? Stance.PEACE : s;
+        }
+
+        @Override
+        public List<War> wars() {
+            return warsOf(stances);
         }
 
         @Override

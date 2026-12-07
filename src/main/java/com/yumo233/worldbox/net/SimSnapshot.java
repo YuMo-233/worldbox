@@ -8,7 +8,9 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.logging.Logger;
 
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.sim.Army;
@@ -36,6 +38,12 @@ import com.yumo233.worldbox.sim.Stance;
  */
 public final class SimSnapshot {
 
+    private static final Logger LOGGER = Logger.getLogger("worldbox");
+
+    /** 交战对排序：先 a 后 b，确定序。 */
+    private static final Comparator<WarInfo> WAR_ORDER =
+            Comparator.comparingInt(WarInfo::polityA).thenComparingInt(WarInfo::polityB);
+
     /** 包内魔数 "WBS1"（WorldBox Sim snapshot v1）。 */
     public static final int MAGIC = 0x57425331;
     /**
@@ -44,12 +52,18 @@ public final class SimSnapshot {
      * v4：王国加同盟等级、顶层加行军速度 / 日志与信息面板开关、末尾带最近事件（item 97/98）；
      * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）；
      * v6：flags 里塞对局阶段、末尾带非和平的两国关系（AI 参谋读局势用）。
+     * v7：末尾再追加交战对表（item 104，战线描红用）。v6 数据仍可解（交战对补空表）。
      */
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
+
+    /** 有对局阶段和关系表、还没有交战对表的那版（AI 参谋那次的 v6）；decode 时按空表补。 */
+    private static final int VERSION_WITHOUT_WARS = 6;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
+    /** 一份快照最多带多少对交战王国（1024 个王国理论上有 52 万对，256 对够用且包体可控）。 */
+    public static final int MAX_WARS = 256;
     /** 单个字符串（城名 / 王国名 / 事件文案 key）最多多少字节 UTF-8。 */
     public static final int MAX_NAME_BYTES = 128;
     /** 整包最大字节数，解包时用来挡炸弹。 */
@@ -148,6 +162,20 @@ public final class SimSnapshot {
                            int strength, int targetCityId, boolean marching) {}
 
     /**
+     * 一对正在交战的王国（item 104）。约定 {@code polityA < polityB}，列表内去重、按 (a,b) 升序，
+     * 这样 {@link #signature()} 才稳定。构造时自动换位兜底。
+     */
+    public record WarInfo(int polityA, int polityB) {
+        public WarInfo {
+            if (polityA > polityB) {
+                int swap = polityA;
+                polityA = polityB;
+                polityB = swap;
+            }
+        }
+    }
+
+    /**
      * 一条事件在界面上的样子（item 97）。
      *
      * <p>{@link #seq()} 是从开局数下来的绝对序号（1 起）：客户端拿它判断「哪几条是新来的」
@@ -210,6 +238,9 @@ public final class SimSnapshot {
     private final List<EventInfo> events;
     private final List<StanceInfo> stances;
 
+    /** 交战对（v7，item 104）：polityA < polityB，升序、去重，最多 {@link #MAX_WARS} 对。 */
+    private final List<WarInfo> wars;
+
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
@@ -231,7 +262,7 @@ public final class SimSnapshot {
                 SimRules.MARCH_SPEED_DEFAULT, polities, cities, armies, List.of());
     }
 
-    /** v4 完整构造。 */
+    /** v4 完整构造（20 个参数）：没有交战对表，等价于不打架的世界。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
@@ -240,16 +271,17 @@ public final class SimSnapshot {
                        List<EventInfo> events) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log,
-                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of());
+                marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of(), List.of());
     }
 
-    /** v6 完整构造：多一个对局阶段和非和平关系。 */
+    /** v7 完整构造：多一个对局阶段、非和平关系和交战对表。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
-                       List<EventInfo> events, int phase, List<StanceInfo> stances) {
+                       List<EventInfo> events, int phase, List<StanceInfo> stances,
+                       List<WarInfo> wars) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -271,6 +303,30 @@ public final class SimSnapshot {
         this.events = List.copyOf(events);
         this.phase = Math.max(0, Math.min(3, phase));
         this.stances = List.copyOf(stances);
+        this.wars = normalizeWars(wars);
+    }
+
+    /** 交战对排序 + 去重 + 截断（超过 {@link #MAX_WARS} 时丢尾部并打一次日志）。 */
+    private static List<WarInfo> normalizeWars(List<WarInfo> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<WarInfo> sorted = new ArrayList<>(raw);
+        sorted.sort(WAR_ORDER);
+        List<WarInfo> unique = new ArrayList<>(Math.min(sorted.size(), MAX_WARS));
+        WarInfo previous = null;
+        for (WarInfo war : sorted) {
+            if (previous != null && previous.equals(war)) {
+                continue;
+            }
+            unique.add(war);
+            previous = war;
+        }
+        if (unique.size() > MAX_WARS) {
+            LOGGER.warning("[worldbox] 快照交战对 " + unique.size() + " 对，超过上限 " + MAX_WARS + "，已截断");
+            return List.copyOf(unique.subList(0, MAX_WARS));
+        }
+        return List.copyOf(unique);
     }
 
     /** 从模拟视图（建议先 {@link SimView#snapshot()}）拼一份快照。 */
@@ -309,9 +365,15 @@ public final class SimSnapshot {
             arms.add(new ArmyInfo(a.id, a.polityId, a.homeCityId, a.x, a.z,
                     a.strength, a.targetCityId, a.marching));
         }
+        // v6：交战对由服务端导出（客户端不自己推），排序/去重/截断在构造里做
+        List<WarInfo> wars = new ArrayList<>();
+        for (SimView.War war : view.wars()) {
+            wars.add(new WarInfo(war.polityA(), war.polityB()));
+        }
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
-                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view));
+                territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
+                PHASE_RUNNING, List.of(), wars);
     }
 
     /** v6：再带对局阶段和非和平关系（AI 参谋上下文用）。 */
@@ -326,7 +388,7 @@ public final class SimSnapshot {
                 base.selectedKind(), base.selectedId(), base.hud(), base.labels(), base.territory(),
                 base.territoryOutline(), base.armiesOn(), base.territoryBeam(), base.panel(), base.log(),
                 base.marchSpeed(), base.polities(), base.cities(), base.armies(), base.events(),
-                ordinal, stancesOf(view));
+                ordinal, stancesOf(view), base.wars());
     }
 
     /** 所有 {@code a < b} 且不是和平的对子。 */
@@ -429,6 +491,24 @@ public final class SimSnapshot {
     /** 最近事件，按时间正序（最早的在前）。 */
     public List<EventInfo> events() { return events; }
 
+    /** 交战对（v6）：polityA &lt; polityB，按 (a,b) 升序、去重。 */
+    public List<WarInfo> wars() { return wars; }
+
+    /** 这两国现在是不是交战状态（战场描红与战斗痕迹筛选用）。 */
+    public boolean atWar(int polityA, int polityB) {
+        if (polityA == polityB) {
+            return false;
+        }
+        int low = Math.min(polityA, polityB);
+        int high = Math.max(polityA, polityB);
+        for (WarInfo war : wars) {
+            if (war.polityA() == low && war.polityB() == high) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 按 id 找城，没有返回 null。 */
     public CityInfo city(int id) {
         for (CityInfo c : cities) {
@@ -491,6 +571,12 @@ public final class SimSnapshot {
             h = mix(h, p.allyPolityIds().size());
             h = mix(h, p.race().hashCode());
             h = mix(h, p.allianceLevel());
+        }
+        // v6：交战对也进指纹（战线描红变了要立刻重发）
+        h = mix(h, wars.size());
+        for (WarInfo war : wars) {
+            h = mix(h, war.polityA());
+            h = mix(h, war.polityB());
         }
         h = mix(h, cities.size());
         for (CityInfo c : cities) {
@@ -648,6 +734,13 @@ public final class SimSnapshot {
                 writeVarInt(out, s.stance());
                 writeVarInt(out, s.daysLeft());
             }
+
+            // v7：交战对（polityA < polityB，升序去重）
+            writeVarInt(out, wars.size());
+            for (WarInfo war : wars) {
+                writeVarInt(out, war.polityA());
+                writeVarInt(out, war.polityB());
+            }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
         }
@@ -672,7 +765,7 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION) {
+            if (version != VERSION && version != VERSION_WITHOUT_WARS) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -789,10 +882,22 @@ public final class SimSnapshot {
                 stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
             }
 
+            // v7 起才有交战对表；v6 老数据补空表
+            List<WarInfo> wars = new ArrayList<>();
+            if (version >= VERSION) {
+                int warCount = readVarInt(in);
+                if (warCount < 0 || warCount > MAX_WARS) {
+                    throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
+                }
+                for (int i = 0; i < warCount; i++) {
+                    wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
+                }
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events, phase, stances);
+                    marchSpeed, polities, cities, armies, events, phase, stances, wars);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

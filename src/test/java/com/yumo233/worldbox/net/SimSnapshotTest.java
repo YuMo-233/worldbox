@@ -135,4 +135,76 @@ class SimSnapshotTest {
                 List.of(), List.of(), List.of());
         assertTrue(a.signature() != b.signature(), "天数变了签名必须变");
     }
+
+    // ------------------------------------------------------------------ item 104：快照 v6 交战对
+
+    @Test
+    void warsAreSortedDedupedAndRoundTrip() {
+        List<SimSnapshot.WarInfo> raw = List.of(
+                new SimSnapshot.WarInfo(9, 4),
+                new SimSnapshot.WarInfo(2, 7),
+                new SimSnapshot.WarInfo(7, 2));
+        SimSnapshot snapshot = new SimSnapshot(5L, 1, 512, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true, true, true, true, true, 1,
+                List.of(), List.of(), List.of(), List.of(), 0, List.of(), raw);
+        assertEquals(List.of(new SimSnapshot.WarInfo(2, 7), new SimSnapshot.WarInfo(4, 9)),
+                snapshot.wars(), "交战对必须保证 polityA<polityB、去重、按 (a,b) 升序");
+        assertTrue(snapshot.atWar(2, 7));
+        assertTrue(snapshot.atWar(7, 2), "atWar 两个方向都要成立");
+        assertFalse(snapshot.atWar(2, 4));
+
+        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
+        assertEquals(snapshot.wars(), decoded.wars(), "交战对必须原样往返");
+        assertTrue(decoded.atWar(4, 9));
+    }
+
+    @Test
+    void signatureChangesWithWars() {
+        SimSnapshot peace = new SimSnapshot(5L, 1, 512, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true,
+                List.of(), List.of(), List.of());
+        SimSnapshot war = new SimSnapshot(5L, 1, 512, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true, true, true, true, true, 1,
+                List.of(), List.of(), List.of(), List.of(), 0, List.of(),
+                List.of(new SimSnapshot.WarInfo(2, 7)));
+        assertTrue(peace.signature() != war.signature(), "开战必须改变快照签名，客户端才会重建战线");
+    }
+
+    @Test
+    void versionSixDataStillDecodesWithEmptyWars() {
+        List<SimSnapshot.CityInfo> cities = List.of(
+                new SimSnapshot.CityInfo(3, 7, "首府", 500, 510, 1234, 567, 89, 72, 4, 2, 1, 60));
+        SimSnapshot snapshot = new SimSnapshot(7L, 1, 512, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true,
+                List.of(), cities, List.of());
+        byte[] v7 = snapshot.encode();
+
+        int[] cursor = {4}; // 跳过 MAGIC
+        assertEquals(SimSnapshot.VERSION, readVarInt(v7, cursor), "版本号应为 v7");
+        assertEquals(0, v7[v7.length - 1], "空快照末尾的交战对表长度应为 0");
+
+        // v7 把交战对表放在最末尾、空表只占 1 字节：剪掉这一字节再把版本号改回 6，即真正的 v6 字节
+        byte[] v6 = new byte[v7.length - 1];
+        System.arraycopy(v7, 0, v6, 0, v6.length);
+        v6[4] = 6;
+
+        SimSnapshot decoded = SimSnapshot.decode(v6);
+        assertTrue(decoded.wars().isEmpty(), "v6 老数据解出来必须补一张空交战表");
+        assertEquals(cities, decoded.cities(), "v6 老数据的城表不能受影响");
+        assertEquals(7L, decoded.day());
+    }
+
+    /** 测试用 varint 读取（和小工具一样：低 7 位 + 续位）。 */
+    private static int readVarInt(byte[] data, int[] cursor) {
+        int value = 0;
+        int position = 0;
+        while (true) {
+            int b = data[cursor[0]++] & 0xFF;
+            value |= (b & 0x7F) << position;
+            if ((b & 0x80) == 0) {
+                return value;
+            }
+            position += 7;
+        }
+    }
 }

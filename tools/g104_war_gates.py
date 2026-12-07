@@ -1,0 +1,1327 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Item 104 G168–G172 五组真机截图取证：一个世界跑完五组，落图 + 读数。
+
+为什么写成一个脚本：五组门禁共用同一场战争（同一支 AI 军先行军、后破城），
+分开拍要么得多打几场战争、要么得手工对齐机位，读数就没法复现。这里是
+「造一个确定世界 → 同机位拍 → 差分/几何读数」的全流程，坐标、机位、读数
+全写进 docs/debug_shots/war/gates/readings.json，重跑一遍能得到同样的数。
+
+前提：客户端已由 mcadb launch --project <本工区> --port 25622 起好（护栏要求）。
+用法：
+    python tools/g104_war_gates.py all        # 造世界 + 拍五组 + 读数
+    python tools/g104_war_gates.py setup      # 只造世界（写 gates/_state.json）
+    python tools/g104_war_gates.py g168       # 单跑某一组（要用 setup 留下的状态）
+    python tools/g104_war_gates.py battle     # G169 + G170 + G172 一次拍完（同一场战斗）
+    python tools/g104_war_gates.py measure    # 只对已落盘的图做读数
+
+纪律（都是踩过的坑，别改）：
+  * 进世界第一步 sim speed 0；每发一次 sim tick / setup * 都补一次 sim speed 0
+    （setup go 会把速度改回 1，跑飞就是 27 座城、全盘没地可建）。
+  * setup three 之后必须 setup go，否则屏幕上有绿色选框 + 红字，毁掉像素统计。
+  * 不用 /worldbox view force（会压横幅）；靠相机高度自然进 OVERVIEW / NEAR。
+  * 截图只存盘，脚本自己用 numpy 读，不打印图像。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import numpy as np
+from PIL import Image
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001 - 老控制台不支持就算了
+        pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SHOT_DIR = os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
+LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
+STATE_PATH = os.path.join(SHOT_DIR, "_state.json")
+READINGS_PATH = os.path.join(SHOT_DIR, "readings.json")
+STATS_TOOL = os.path.join(ROOT, "tools", "war_shot_stats.py")
+
+# ---- 世界与机位常量（改任何一个，读数都要重标定） -------------------------
+SEA_LEVEL = 66            # SandboxParams.SEA_LEVEL；相对高度都在它上面算
+OVERVIEW_Y = 200          # 比海平面高 134 > ViewState.overviewAbove(120) ⇒ OVERVIEW
+NEAR_UP = 30              # 近景：离地 30 格（门禁要求 25~35）
+NEAR_BACK = 55            # 近景：退 55 格。离地 30 格时城在视线下方 atan(30/55)=28.6°，落在画面下三分之一
+                          #（退 40 格就是 atan(30/40)=36.9° > 半视角 35°，城会被切出画面）
+NEAR_PITCH = -20
+PITCH_DOWN = -90          # 俯瞰：垂直向下
+MARCH_SPEED = 12          # 每天走几格（默认 4 太慢，9 天路要拖 26 天）
+WARMUP_DAYS = 60          # renown 每天 +1，宣战要 >= 50；顺便让城长到 tier2/3
+RING_R_MIN, RING_R_MAX, RING_R_STEP = 100, 118, 3   # 前线城落点半径（>= settle 最小间距 100）
+RING_DEG_STEP = 5
+FRONT_NAME = "前线城"
+MAX_SETTLE_TRIES = 240
+# 近景相位要求 cameraY - 海平面 < ViewState.nearBelow(80)，所以近景机位上限是 SEA_LEVEL+80
+NEAR_PROBE_YS = (145, 135, 125, 115, 105, 95, 85)   # 从高往低探，取「刚好看得见地形」的最低一档 + NEAR_UP
+PROBE_DIR = os.path.join(ROOT, ".tmp-g104-probe")
+
+# ---- 像素判据常量 ---------------------------------------------------------
+FRONTLINE_RGB = (0xD3, 0x2F, 0x2F)   # WarArtGeometry.FRONTLINE_COLOR_ARGB，alpha 255
+FRONTLINE_TOL = 12
+BLOOD_MAX_AGE_S = 10.0               # WarTraceBook 的血迹寿命（System.nanoTime 计，不受 sim speed 影响）
+
+
+def log(msg: str, *args) -> None:
+    text = msg % args if args else msg
+    print("[%s] %s" % (time.strftime("%H:%M:%S"), text), flush=True)
+
+
+def shot_path(name: str) -> str:
+    return os.path.join(SHOT_DIR, name)
+
+
+# ---------------------------------------------------------------- 日志尾巴
+def _decode_line(raw: bytes) -> str:
+    """日志里的中文按 GBK 写，偶有 UTF-8 片段；两种都试一遍。"""
+    for enc in ("utf-8", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+class LogTail:
+    """按字节偏移只读增量行——60 天快进会刷出几十万行，全量扫太慢。"""
+
+    def __init__(self, path: str):
+        self.path = path
+
+    def mark(self) -> int:
+        return os.path.getsize(self.path) if os.path.exists(self.path) else 0
+
+    def since(self, mark: int) -> tuple[list[str], int]:
+        if not os.path.exists(self.path):
+            return [], mark
+        with open(self.path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            if size < mark:  # 日志被截断/轮转
+                mark = 0
+            fh.seek(mark)
+            data = fh.read()
+            end = fh.tell()
+        lines = [_decode_line(raw).rstrip("\r\n") for raw in data.split(b"\n")]
+        return [ln for ln in lines if ln.strip()], end
+
+    def wait(self, needle: str, mark: int, timeout: float = 30.0) -> list[str]:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            lines, _ = self.since(mark)
+            hits = [ln for ln in lines if needle in ln]
+            if hits:
+                return hits
+            time.sleep(0.15)
+        return []
+
+    def last(self, needle: str, limit_bytes: int = 8_000_000) -> str | None:
+        if not os.path.exists(self.path):
+            return None
+        with open(self.path, "rb") as fh:
+            size = os.fstat(fh.fileno()).st_size
+            chunk = min(size, limit_bytes)
+            fh.seek(size - chunk)
+            data = fh.read()
+        hits = [ln.rstrip("\r\n") for ln in (_decode_line(raw) for raw in data.split(b"\n")) if needle in ln]
+        return hits[-1] if hits else None
+
+
+# ---------------------------------------------------------------- HTTP 桥
+class Bridge:
+    """直连 aiscaffold 的调试 HTTP（与 docs/debug_shots/war/capture.py 同一套接口）。"""
+
+    #: mcgate 会把「连续 240 秒没有 HTTP 活动」的槽位连客户端一起强杀（Clear-Expired），
+    #: 而脚本跑长阶段（快进 60 天、等血迹 13 秒淡出）时自己是不发请求的 —— 所以自带心跳。
+    HEARTBEAT_SEC = 20.0
+
+    def __init__(self, port: int, heartbeat: bool = True):
+        self.base = "http://127.0.0.1:%d" % port
+        self.log = LogTail(LOG_PATH)
+        self._hb_stop = threading.Event()
+        if heartbeat:
+            self._hb = threading.Thread(target=self._heartbeat, name="hb", daemon=True)
+            self._hb.start()
+
+    def _heartbeat(self) -> None:
+        while not self._hb_stop.wait(self.HEARTBEAT_SEC):
+            try:
+                self._req("/api/state", timeout=15)
+            except Exception:
+                pass  # 客户端还没起来/正在退，别把心跳线程搞崩
+
+    def close(self) -> None:
+        self._hb_stop.set()
+
+    def _req(self, path: str, body: dict | None = None, raw: bool = False, timeout: float = 180.0):
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(self.base + path, data=data,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = resp.read()
+        return payload if raw else json.loads(payload.decode("utf-8", "replace"))
+
+    # -- 基础
+    def state(self) -> dict:
+        return self._req("/api/state", timeout=30)
+
+    def create_world(self, name: str, seed: int) -> dict:
+        return self._req("/api/game/create", {"name": name, "seed": str(seed),
+                                              "gamemode": "creative", "worldType": "normal"})
+
+    def shot_to(self, path: str) -> str:
+        """截一张存到指定路径（探针用的临时帧走这里，正式图走 shot）。"""
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        payload = self._req("/api/screen/shot", raw=True, timeout=60)
+        with open(path, "wb") as fh:
+            fh.write(payload)
+        return path
+
+    def shot(self, name: str) -> str:
+        path = self.shot_to(shot_path(name))
+        log("图 %s (%d 字节)", os.path.basename(path), os.path.getsize(path))
+        return path
+
+    # -- 指令：view/camera 类在客户端树，sim/settle/diplo/tp 走服务端控制台身份
+    def cmd(self, text: str) -> dict:
+        return self._req("/api/clientcommand", {"command": text}, timeout=60)
+
+    def pcmd(self, text: str) -> dict:
+        return self._req("/api/call", {"name": "mc.runCommand",
+                                       "args": {"command": "execute as Dev at Dev run " + text.strip()}},
+                         timeout=600)
+
+    # -- 语义指令
+    def speed0(self) -> None:
+        self.pcmd("worldbox sim speed 0")
+
+    def tick(self, days: int) -> dict:
+        res = self.pcmd("worldbox sim tick %d" % days)
+        self.speed0()
+        return res
+
+    def tp(self, x: float, y: float, z: float, yaw: float, pitch: float) -> dict:
+        return self.pcmd("tp @s %.2f %.2f %.2f %.1f %.1f" % (x, y, z, yaw, pitch))
+
+    def view_war(self) -> tuple[str | None, dict]:
+        mark = self.log.mark()
+        self.cmd("/worldbox view war")
+        hits = self.log.wait("[worldbox] war ", mark, timeout=15)
+        line = hits[-1] if hits else None
+        return line, parse_war_line(line)
+
+    def view_info(self) -> tuple[str | None, dict]:
+        mark = self.log.mark()
+        self.cmd("/worldbox view info")
+        hits = self.log.wait("[worldbox] 投影 ", mark, timeout=15)
+        line = hits[-1] if hits else None
+        return line, parse_proj_line(line)
+
+
+def parse_war_line(line: str | None) -> dict:
+    if not line:
+        return {}
+    m = re.search(r"wars=(\d+)\s+battles_live=(\d+)\s+stains=(\d+)\s+line=(\d+)\s+phase=(\w+)", line)
+    if not m:
+        return {"raw": line}
+    rec = {"wars": int(m.group(1)), "battles_live": int(m.group(2)),
+           "stains": int(m.group(3)), "line": int(m.group(4)), "phase": m.group(5), "raw": line}
+    # 取证明细（WarArtLayer 追加的字段）：上一帧血点/虚线四边形数、破城痕迹数、首条虚线两端
+    d = re.search(r"bloodq=(\d+)\s+marchq=(\d+)\s+captured=(\d+)\s+march0=(\S+)", line)
+    if d:
+        rec.update({"bloodq": int(d.group(1)), "marchq": int(d.group(2)),
+                    "captured": int(d.group(3))})
+        tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(4))
+        rec["march0"] = ({"from": (float(tip.group(1)), float(tip.group(2))),
+                           "to": (int(tip.group(3)), int(tip.group(4)))} if tip else None)
+    return rec
+
+
+def parse_proj_line(line: str | None) -> dict:
+    if not line:
+        return {}
+    m = re.search(r"投影\s+(\w+)\s+weight=([\d.]+)\s+halfHeight=([\d.]+)\s+pitch=(-?[\d.]+)\s+yaw=(-?[\d.]+)", line)
+    if not m:
+        return {"raw": line}
+    return {"kind": m.group(1), "weight": float(m.group(2)), "halfHeight": float(m.group(3)),
+            "pitch": float(m.group(4)), "yaw": float(m.group(5)), "raw": line}
+
+
+# ---------------------------------------------------------------- 通用等待
+def wait_for(fn, timeout: float, desc: str, interval: float = 0.5):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        try:
+            last = fn()
+            if last:
+                return last
+        except Exception as exc:  # noqa: BLE001 - 轮询期间容忍临时错误
+            last = "error: %s" % exc
+        time.sleep(interval)
+    raise SystemExit("等待超时（%s），最后状态：%s" % (desc, last))
+
+
+def wait_phase(br: Bridge, want: str, timeout: float = 20.0) -> dict:
+    def check():
+        _, rec = br.view_war()
+        return rec if rec.get("phase") == want else None
+    rec = wait_for(check, timeout, "视角相位变 %s" % want, interval=0.2)
+    return rec
+
+
+# ---------------------------------------------------------------- 读图
+def load_rgb(path: str) -> np.ndarray:
+    return np.asarray(Image.open(path).convert("RGB"), dtype=np.int16)
+
+
+def near_count(img: np.ndarray, target: tuple[int, int, int], tol: int) -> int:
+    return int(((np.abs(img[:, :, 0] - target[0]) <= tol)
+                & (np.abs(img[:, :, 1] - target[1]) <= tol)
+                & (np.abs(img[:, :, 2] - target[2]) <= tol)).sum())
+
+
+def band_masks(img: np.ndarray) -> dict[str, np.ndarray]:
+    r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
+    return {
+        "blood": (r - g > 55) & (r > 90) & (b < 75) & (g < 85),
+        "flame": (r > 185) & (g > 115) & (g < 205) & (b < 80),
+        "flame_hot": (r > 195) & (g > 185) & (b > 90) & (b < 160),
+    }
+
+
+def bbox_of(mask: np.ndarray) -> list[int] | None:
+    rows = np.flatnonzero(mask.any(axis=1))
+    cols = np.flatnonzero(mask.any(axis=0))
+    if rows.size == 0 or cols.size == 0:
+        return None
+    return [int(cols[0]), int(rows[0]), int(cols[-1]), int(rows[-1])]
+
+
+def diff_report(before_path: str, after_path: str, thr: int = 12) -> dict:
+    """同机位两帧差分：差异像素数 + 差异里的血迹/火焰色带（与 war_shot_stats 同口径）。"""
+    a = load_rgb(before_path)
+    b = load_rgb(after_path)
+    if a.shape != b.shape:
+        raise SystemExit("两帧尺寸不一致：%s vs %s" % (before_path, after_path))
+    delta = np.abs(b - a).max(axis=2)
+    diff = delta > thr
+    bands = band_masks(b)
+    out = {"size": [int(b.shape[1]), int(b.shape[0])], "diff": int(diff.sum()),
+           "diff_bbox": bbox_of(diff)}
+    for name, mask in bands.items():
+        hit = mask & diff
+        out[name] = {"count": int(hit.sum()), "bbox": bbox_of(hit)}
+    return out
+
+
+def run_shot_stats(before: str, after: str, colors: list[str] | None = None) -> dict:
+    """调 tools/war_shot_stats.py 拿一份「门禁口径」读数（--json）。"""
+    cmd = [sys.executable, STATS_TOOL, "--before", before, "--after", after, "--json"]
+    if colors:
+        cmd += ["--color"] + colors
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if proc.returncode != 0:
+        return {"error": (proc.stderr or proc.stdout or "").strip()[-400:]}
+    try:
+        return json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return {"error": proc.stdout[:400]}
+
+
+# ---------------------------------------------------------------- 城/相机 解析
+CITY_LINE = re.compile(r"\[worldbox\] sim city: #(\d+) (.+?) 国(\d+) @(-?\d+),(-?\d+) 人口(\d+) 等级(\d+).*兵(\d+) 墙(\d+)")
+THREE_LINE = re.compile(r"setup three：王国 #(\d+)「(.+?)」城 #(\d+)「(.+?)」@(-?\d+),(-?\d+) 人口 (\d+) tier (\d+)")
+# 实测日志是「人口20」（口和数字之间没空格），别按 setup three 的「人口 192」写
+SETTLE_OK = re.compile(r"settle 成功：城 #(\d+)「(.+?)」建好了 @(-?\d+),(-?\d+) 人口(\d+)")
+# 实测：`[worldbox] travel city 4 → #4 前线城 (124.5, 110.0, 24.5)`——带查询参数、坐标是小数
+TRAVEL_LINE = re.compile(r"travel city .*?→ #(\d+) .*?\((-?[\d.]+), (-?[\d.]+), (-?[\d.]+)\)")
+
+
+def parse_cities(lines: list[str]) -> list[dict]:
+    out = []
+    for line in lines:
+        m = CITY_LINE.search(line)
+        if m:
+            out.append({"cid": int(m.group(1)), "name": m.group(2), "pid": int(m.group(3)),
+                        "x": int(m.group(4)), "z": int(m.group(5)), "pop": int(m.group(6)),
+                        "tier": int(m.group(7)), "troops": int(m.group(8)), "walls": int(m.group(9))})
+    return out
+
+
+def city_by_id(cities: list[dict], cid: int) -> dict | None:
+    for c in cities:
+        if c["cid"] == cid:
+            return c
+    return None
+
+
+def read_city_list(br: Bridge) -> tuple[list[dict], str]:
+    mark = br.log.mark()
+    br.pcmd("worldbox sim city list")
+    lines, _ = br.log.since(mark)
+    # 日志是异步写的，等一下增量
+    for _ in range(20):
+        lines, _ = br.log.since(mark)
+        if any("[worldbox] sim city: " in ln for ln in lines):
+            break
+        time.sleep(0.2)
+    return parse_cities(lines), "\n".join(ln for ln in lines if "[worldbox] sim city" in ln)
+
+
+# ---------------------------------------------------------------- 阶段：造世界
+def stage_setup(br: Bridge, args, state: dict) -> dict:
+    log("== setup：建世界 + 三国开局 + 落前线城 + 快进 %d 天", WARMUP_DAYS)
+    st = br.state()
+    log("客户端状态键：%s", ", ".join(sorted(st.keys())))
+    if args.reuse and state.get("world"):
+        # 断点续跑：世界早就备好了（state 里有锚城/前线城/机位），只把客户端重新塞回去
+        log("--reuse：回到存档 %s，跳过开局与快进", state["world"])
+        if not st.get("world"):
+            log("enter → %s", json.dumps(br._req("/api/game/enter", {"world": state["world"]}),
+                                         ensure_ascii=False)[:200])
+        wait_for(lambda: br.state().get("player"), 300, "世界载入（player 非空）")
+        time.sleep(3.0)
+        br.pcmd("worldbox enter")
+        time.sleep(3.0)
+        br.speed0()
+        return state
+    if st.get("world"):
+        # 客户端还赖在上一个世界里时 /api/game/create 会回 already_in_world，先退出去
+        log("客户端还在世界 %s 里，先退出", st.get("world"))
+        log("leave → %s", json.dumps(br._req("/api/game/leave", {}), ensure_ascii=False)[:200])
+        wait_for(lambda: not br.state().get("world"), 180, "退回标题界面")
+        time.sleep(2.0)
+    log("建世界 %s seed=%s", args.world, args.seed)
+    res = br.create_world(args.world, args.seed)
+    log("create → %s", json.dumps(res, ensure_ascii=False)[:300])
+    if not res.get("ok"):
+        raise SystemExit("建世界失败：%s" % json.dumps(res, ensure_ascii=False)[:300])
+    wait_for(lambda: br.state().get("player"), 300, "世界载入（player 非空）")
+    time.sleep(3.0)
+
+    br.pcmd("worldbox enter")
+    time.sleep(4.0)
+    br.speed0()
+
+    # 三国开局
+    mark = br.log.mark()
+    br.pcmd("worldbox setup three %d" % args.seed)
+    if not br.log.wait("setup three 完成", mark, timeout=600):
+        lines, _ = br.log.since(mark)
+        raise SystemExit("setup three 没完成，日志尾部：\n%s" % "\n".join(lines[-25:]))
+    lines, _ = br.log.since(mark)
+    ai_cities = []
+    for line in lines:
+        m = THREE_LINE.search(line)
+        if m:
+            ai_cities.append({"pid": int(m.group(1)), "pname": m.group(2), "cid": int(m.group(3)),
+                              "name": m.group(4), "x": int(m.group(5)), "z": int(m.group(6)),
+                              "pop": int(m.group(7)), "tier": int(m.group(8))})
+    if len(ai_cities) != 3:
+        raise SystemExit("没解析到 3 座开局城，只有 %d 座" % len(ai_cities))
+    for c in ai_cities:
+        log("开局城 #%d「%s」国%d @%d,%d 人口%d tier%d", c["cid"], c["name"], c["pid"], c["x"], c["z"],
+            c["pop"], c["tier"])
+
+    br.pcmd("worldbox setup go")
+    time.sleep(1.0)
+    br.speed0()
+
+    # 进攻方：绿国（pid 2，THREE_COLORS[1]=0xFF59C36A）。绿填充混草色 ≈ (94,170,94)，
+    # 落在血迹/火焰两个色带之外；破城后整块领土换主也不会污染色带。
+    anchor = next((c for c in ai_cities if c["pid"] == 2), None)
+    if anchor is None:
+        anchor = max(ai_cities, key=lambda c: c["pop"])
+        log("警告：没有 pid=2 的城，改用人口最多的 #%d", anchor["cid"])
+    log("进攻方锚城 #%d「%s」@%d,%d 人口%d", anchor["cid"], anchor["name"], anchor["x"], anchor["z"],
+        anchor["pop"])
+
+    front = place_front_city(br, anchor)
+    log("前线城 #%d @%d,%d（离锚城 %.1f 格）", front["cid"], front["x"], front["z"], front["dist"])
+
+    # 玩家国 renown 要 >= 50 才能宣战；顺手让两座城长到 tier2/3 才够领土重叠
+    log("快进 %d 天…", WARMUP_DAYS)
+    t0 = time.time()
+    br.tick(WARMUP_DAYS)
+    log("快进完，用时 %.1fs", time.time() - t0)
+    time.sleep(1.5)
+
+    cities, raw = read_city_list(br)
+    log("城列表：\n%s", raw or "(空)")
+    front_now = city_by_id(cities, front["cid"])
+    anchor_now = city_by_id(cities, anchor["cid"])
+    if front_now is None:
+        raise SystemExit("前线城在快进后不见了（被谁破了？）")
+    if front_now["pid"] in {c["pid"] for c in ai_cities}:
+        raise SystemExit("前线城被 AI 夺走了（现在国%d），换个种子重来" % front_now["pid"])
+    if anchor_now is None:
+        raise SystemExit("锚城不见了")
+    if anchor_now["troops"] < 5:
+        raise SystemExit("锚城兵只有 %d < 5，出不了兵（换种子重来）" % anchor_now["troops"])
+    log("快进后：前线城 人口%d tier%d 兵%d 国%d ／ 锚城 人口%d tier%d 兵%d",
+        front_now["pop"], front_now["tier"], front_now["troops"], front_now["pid"],
+        anchor_now["pop"], anchor_now["tier"], anchor_now["troops"])
+
+    # 机位
+    mid_x = (anchor["x"] + front["x"]) / 2.0
+    mid_z = (anchor["z"] + front["z"]) / 2.0
+    ground = ground_top_of(br, front["cid"])
+    near_cam = probe_near_camera(br, front)
+    state.update({
+        "world": args.world, "seed": args.seed,
+        "cities": ai_cities, "anchor": anchor, "front": front,
+        "front_after_warmup": front_now, "anchor_after_warmup": anchor_now,
+        "player_pid": front_now["pid"],
+        "camera": {
+            "overview": {"x": round(mid_x), "y": OVERVIEW_Y, "z": round(mid_z),
+                         "yaw": 0, "pitch": PITCH_DOWN},
+            # 近景高度由 probe_near_camera 试拍定（travel city 报的 y 是方块世界地面，不是艺术地形）
+            "near": near_cam,
+        },
+        "block_ground_top": ground,
+        "warmup_day": WARMUP_DAYS,
+    })
+    log("俯瞰机位 (%s,%s,%s) 近景机位 (%s,%s,%s)（地面顶 y=%s）",
+        state["camera"]["overview"]["x"], state["camera"]["overview"]["y"], state["camera"]["overview"]["z"],
+        state["camera"]["near"]["x"], state["camera"]["near"]["y"], state["camera"]["near"]["z"], ground)
+    return state
+
+
+def ground_top_of(br: Bridge, cid: int) -> int:
+    """借用 /worldbox travel city 的日志（旁观者落到 topY+30）反推 MC 方块地面顶。
+
+    注意：这只是**方块世界**的地面，不是近景画的远景网格地形（海平面 66）。近景机位别用它。
+    """
+    mark = br.log.mark()
+    br.pcmd("worldbox travel city %d" % cid)
+    hits = br.log.wait("travel city", mark, timeout=20)
+    if not hits:
+        raise SystemExit("travel city 没回日志，拿不到地面高度")
+    m = TRAVEL_LINE.search(hits[-1])
+    if not m:
+        raise SystemExit("travel city 日志解析不了：%s" % hits[-1])
+    y = float(m.group(4))
+    log("travel city → 落点 y=%.1f（旁观者 topY+30）", y)
+    return int(round(y - 30))
+
+
+def frame_stats(path: str) -> dict:
+    img = load_rgb(path)
+    lum = img.mean(axis=2)
+    return {"mean": round(float(lum.mean()), 1),
+            "bottom_mean": round(float(lum[lum.shape[0] // 2:].mean()), 1),
+            "std": round(float(lum.std()), 1),
+            "colors": int(len(np.unique(img.reshape(-1, 3), axis=0)))}
+
+
+def probe_near_camera(br: Bridge, front: dict) -> dict:
+    """近景机位高度靠试拍定，不能信 travel city 给的 y。
+
+    travel city 报的是沙盘里 **MC 方块** 的地面（这世界只有 y≈-6），而近景画的是远景网格那层
+    地形（海平面 66、地表 66~100）——按 -6+30 摆相机会埋进地里，拍出来整幅近黑（上一轮
+    g172-clean / g172-near 就是这么报废的）。这里从高往低逐档试拍，取「刚好看得见地形」
+    的那一档再抬 NEAR_UP，等于离地 NEAR_UP 格。
+    """
+    z_sign = -1.0 if front["z"] - NEAR_BACK >= 8 else 1.0
+    z = front["z"] + z_sign * NEAR_BACK
+    yaw = 0.0 if z_sign < 0 else 180.0
+    samples = []
+    lowest = None
+    for y in NEAR_PROBE_YS:
+        br.tp(front["x"], y, z, yaw, NEAR_PITCH)
+        time.sleep(0.8)
+        path = br.shot_to(os.path.join(PROBE_DIR, "near-y%03d.png" % y))
+        st = frame_stats(path)
+        st["y"] = y
+        samples.append(st)
+        log("近景探位 y=%d 亮度均值%.1f 下半%.1f 色数%d", y, st["mean"], st["bottom_mean"], st["colors"])
+        if st["bottom_mean"] > 30.0 and st["colors"] > 500:
+            lowest = y
+    if lowest is None:
+        raise SystemExit("近景探位全黑，近景相位下没画出地形：%s" % json.dumps(samples, ensure_ascii=False))
+    y = min(lowest + NEAR_UP, SEA_LEVEL + 75)
+    log("近景机位 y=%d（最低可见档 %d + %d，z 侧 %+.0f）", y, lowest, NEAR_UP, z_sign)
+    return {"x": front["x"], "y": y, "z": z, "yaw": yaw, "pitch": NEAR_PITCH,
+            "probe_lowest_visible": lowest, "probe": samples}
+
+
+def place_front_city(br: Bridge, anchor: dict) -> dict:
+    """在锚城周围 100~118 格的一圈候选点上试建城，第一个成功的留下。"""
+    tried = 0
+    fails: dict[str, int] = {}
+    last_reason = ""
+    for radius in range(RING_R_MIN, RING_R_MAX + 1, RING_R_STEP):
+        for deg in range(0, 360, RING_DEG_STEP):
+            if tried >= MAX_SETTLE_TRIES:
+                raise SystemExit("试了 %d 个落点都建不了城，最后原因：%s" % (tried, last_reason))
+            rad = math.radians(deg)
+            x = int(round(anchor["x"] + radius * math.cos(rad)))
+            z = int(round(anchor["z"] + radius * math.sin(rad)))
+            if x < 8 or z < 8:          # 锚城贴着地图角时，一半的环会伸到界外
+                continue
+            tried += 1
+            # 站高一点：settle 用的是 player.pick(REACH=256) 的射线落点，
+            # 从 y=150 垂直往下一定够得着地面（地形 60~100），y=100 会打空在山坡上。
+            br.tp(x, 150, z, 0, PITCH_DOWN)
+            mark = br.log.mark()
+            br.pcmd("worldbox settle " + FRONT_NAME)
+            hits = br.log.wait("settle ", mark, timeout=15)
+            joined = "\n".join(hits)
+            m = SETTLE_OK.search(joined)
+            if m:
+                cid = int(m.group(1))
+                fx, fz = int(m.group(3)), int(m.group(4))
+                dist = math.hypot(fx - anchor["x"], fz - anchor["z"])
+                br.speed0()
+                if dist >= 120.0:
+                    raise SystemExit("前线城 #%d 离锚城 %.1f 格 ≥ 120，两城领土不重叠 → 画不出战线" % (cid, dist))
+                return {"cid": cid, "name": m.group(2), "x": fx, "z": fz, "dist": dist,
+                        "pid": 0, "tries": tried}
+            reason = ""
+            for line in hits:
+                if "settle 失败" in line:
+                    reason = line.split("——")[-1].strip()
+            key = reason[:40] or "(没日志)"
+            fails[key] = fails.get(key, 0) + 1
+            last_reason = key
+            if tried % 20 == 0:
+                log("落点试了 %d 个，失败原因分布：%s", tried, fails)
+    raise SystemExit("试了 %d 个落点都建不了城，最后原因：%s" % (tried, last_reason))
+
+
+# ---------------------------------------------------------------- 阶段：G168
+def stage_g168(br: Bridge, args, state: dict) -> dict:
+    log("== G168：宣战前后同机位，数纯 #D32F2F 战线红")
+    ov = state["camera"]["overview"]
+    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
+    wait_phase(br, "OVERVIEW", timeout=25)
+    time.sleep(1.5)
+    _, proj = br.view_info()
+    log("投影：%s", proj.get("raw", proj))
+    war_before, rec_before = br.view_war()
+    log("宣战前 view war：%s", war_before)
+    br.shot("g168-before.png")
+    if rec_before.get("wars", 0) != 0:
+        log("警告：宣战前 wars=%s（本来应该是 0，AI 可能自己先打起来了）", rec_before.get("wars"))
+
+    anchor = state["anchor"]
+    res = br.pcmd("worldbox diplo send DECLARE_WAR %d" % anchor["pid"])
+    log("宣战回执：%s", json.dumps(res, ensure_ascii=False)[:300])
+    br.speed0()
+    # 战备期 5 天，进 WAR 才算；必要时多补两天
+    killed = 0
+    for extra in (6, 1, 1, 1):
+        br.tick(extra)
+        _, rec = br.view_war()
+        log("宣战 +%d 天后 wars=%s phase=%s", extra, rec.get("wars"), rec.get("phase"))
+        if rec.get("wars", 0) >= 1:
+            break
+    else:
+        raise SystemExit("宣战后补了好几天 wars 还是 0，宣战没成")
+    time.sleep(11.0)          # 让聊天栏的宣战回执淡出，别糊在截图上
+    wait_phase(br, "OVERVIEW", timeout=20)
+    war_after, rec_after = br.view_war()
+    log("宣战后 view war：%s", war_after)
+    br.shot("g168-after.png")
+    return {"overview": proj, "war_before_line": war_before, "war_before": rec_before,
+            "war_after_line": war_after, "war_after": rec_after,
+            "shots": {"before": shot_path("g168-before.png"), "after": shot_path("g168-after.png")}}
+
+
+# ---------------------------------------------------------------- 阶段：G171
+def stage_g171(br: Bridge, args, state: dict) -> dict:
+    log("== G171：同一支行军军队隔一天两帧，量虚线端点位移与线长")
+    ov = state["camera"]["overview"]
+    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
+    wait_phase(br, "OVERVIEW", timeout=25)
+    time.sleep(1.0)
+    br.pcmd("worldbox sim march %d" % MARCH_SPEED)
+    br.speed0()
+
+    front = state["front"]
+    anchor = state["anchor"]
+    order = [anchor["cid"]] + [c["cid"] for c in state["cities"] if c["cid"] != anchor["cid"]]
+    started = False
+    for cid in order:
+        mark = br.log.mark()
+        res = br.pcmd("worldbox sim attack %d %d" % (cid, front["cid"]))
+        log("sim attack %d → %d：%s", cid, front["cid"], json.dumps(res, ensure_ascii=False)[:200])
+        time.sleep(0.6)
+        war_line, rec = br.view_war()
+        if rec.get("line", 0) >= 1:
+            started = True
+            state["attacker_cid"] = cid
+            log("军队出发（进攻城 #%d）：%s", cid, war_line)
+            break
+    if not started:
+        raise SystemExit("sim attack 起不来军队（所有候选城都没成），最后回执：%s" % res)
+
+    # 先让军队走 3 天，离开锚城的名牌/横幅区：虚线靠外那一端要落在走廊中段，
+    # 否则它和城的界面像素在差分里糊成一团，量出来的「端点」其实是横幅。
+    br.tick(3)
+    time.sleep(1.0)
+    wait_phase(br, "OVERVIEW", timeout=20)
+    _, rec_t0 = br.view_war()
+    br.shot("g171-t0.png")
+    br.shot("g171-t0-check.png")   # 同状态再拍一帧：验证机位稳、差分噪声底
+    br.tick(1)
+    time.sleep(1.0)
+    wait_phase(br, "OVERVIEW", timeout=20)
+    _, rec_t1 = br.view_war()
+    br.shot("g171-t1.png")
+    log("t0 %s ／ t1 %s", rec_t0.get("raw"), rec_t1.get("raw"))
+    state["g171_days"] = {"t0": 3, "t1": 4}
+    state["march_speed"] = MARCH_SPEED
+    return {"march_speed": MARCH_SPEED, "attacker_cid": state.get("attacker_cid"),
+            "days_marched": {"t0": 3, "t1": 4},
+            "t0": rec_t0.get("raw"), "t1": rec_t1.get("raw"),
+            "war": {"t0": rec_t0, "t1": rec_t1},
+            "shots": {k: shot_path("g171-%s.png" % k) for k in ("t0", "t1")}
+            | {"t0_check": shot_path("g171-t0-check.png")}}
+
+
+def wait_stains_gone(br: Bridge, timeout: float = 20.0) -> dict:
+    """等血迹过期（寿命 10s，墙钟计时，不受 sim speed 影响）——拍差分基准帧之前必须干净。"""
+    rec: dict = {}
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        _, rec = br.view_war()
+        if rec.get("stains", 0) == 0:
+            return rec
+        time.sleep(0.4)
+    return rec
+
+
+def poll_battle(br: Bridge, seconds: float) -> dict | None:
+    """轮询到 stains>0：返回那一刻的 view war 读数（含 captured / bloodq / marchq）。"""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        _, rec = br.view_war()
+        if rec.get("stains", 0) > 0:
+            return rec
+        time.sleep(0.05)
+    return None
+
+
+def wait_until(t0: float, seconds: float) -> None:
+    while time.time() - t0 < seconds:
+        time.sleep(0.05)
+
+
+def stage_battle(br: Bridge, args, state: dict) -> dict:
+    """G169 / G170 / G172：一场战斗，全部在**近景同一机位**连拍。
+
+    为什么改到近景（上一轮三条全挂的原因）：俯瞰分支里血迹/火焰带深度测试画（WarArtLayer.render
+    传 overview=true），而它们画在城中心、正是房子最密的地方 ⇒ 实测 stains=35 而屏幕上一个血点
+    都没有。近景分支是 depthTest=false（画在最上层），只要相机在就看得见。
+    """
+    log("== G169/G170/G172：一场战斗，近景同机位连拍")
+    ov, near = state["camera"]["overview"], state["camera"]["near"]
+    front = state["front"]
+    ai_pids = {c["pid"] for c in state["cities"]}
+
+    # 0) 近景战前干净帧：三组图共用的差分基准
+    br.tp(near["x"], near["y"], near["z"], near["yaw"], near["pitch"])
+    wait_phase(br, "NEAR", timeout=25)
+    time.sleep(1.0)
+    war_clean, rec_clean = br.view_war()
+    br.shot("g172-clean.png")
+    log("近景战前干净帧：%s", war_clean)
+    if rec_clean.get("stains", 0):
+        log("警告：进 battle 时近景就有血迹（%s），差分基准不干净", rec_clean.get("raw"))
+
+    # 1) 回俯瞰，把上一场留下的血迹等干净
+    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
+    wait_phase(br, "OVERVIEW", timeout=25)
+    rec_gone = wait_stains_gone(br, 20.0)
+    if rec_gone.get("stains", 0):
+        log("警告：等 20s 血迹还没散（%s），照常往下走", rec_gone.get("raw"))
+
+    # 2) 点一支攻城的军队：守军弱，攻方兵力越大越可能破城（captured>0 才是 G170 要的那一帧）
+    br.pcmd("worldbox sim march 32")          # 攻方要远，行军速度拉满
+    br.speed0()
+    cities_now, _ = read_city_list(br)
+    pool = [c for c in cities_now if c["pid"] in ai_pids] or cities_now
+    attacker = None
+    for c in sorted(pool, key=lambda c: -c.get("troops", 0)):
+        if c["cid"] == front["cid"] or c.get("troops", 0) < 5:
+            continue
+        br.pcmd("worldbox sim attack %d %d" % (c["cid"], front["cid"]))
+        br.speed0()
+        time.sleep(0.6)
+        _, rec = br.view_war()
+        if rec.get("line", 0) >= 1:
+            attacker = c
+            break
+        log("城 #%d（人口%d 兵%d）出不了兵：%s", c["cid"], c["pop"], c.get("troops", 0),
+            rec.get("raw"))
+    if attacker is None:
+        raise SystemExit("所有 AI 城都出不了兵（前线城守军太弱），拍不了战斗")
+    log("攻方：城 #%d「%s」人口%d 兵%d → 前线城 #%d", attacker["cid"], attacker["name"],
+        attacker["pop"], attacker.get("troops", 0), front["cid"])
+
+    # 3) 一天一天推进，抓到破城那一场（captured>0 才画火焰）
+    first_battle = None
+    captured = None
+    days = 0
+    for step in range(80):
+        rec_gone = wait_stains_gone(br, 20.0)
+        if rec_gone.get("stains", 0):
+            log("第 %d 步：上一场血迹还没散，跳过", step)
+            continue
+        br.shot("g169-pre.png")
+        br.tick(1)
+        days += 1
+        hit = poll_battle(br, 4.0)
+        if hit is None:
+            if (rec_gone.get("line") or 0) == 0:
+                log("第 %d 步：line=0（军队没了）且没留血迹", step)
+                break
+            log("第 %d 步推进完，没打仗（%s）", step, rec_gone.get("raw"))
+            continue
+        log("第 %d 步开打：%s", step, hit.get("raw"))
+        if first_battle is None:
+            first_battle = hit
+        if hit.get("captured", 0) > 0:
+            captured = hit
+            break
+        log("……这场没破城（captured=0，stains=%s），继续推进", hit.get("stains"))
+    if captured is None:
+        log("警告：推进 %d 天没等到破城（captured>0）⇒ G170 记未通过；G169/G172 用第一场战斗的帧",
+            days)
+    battle = captured or first_battle
+    if battle is None:
+        raise SystemExit("推进 %d 天一场仗都没打起来" % days)
+    log("破城：%s（第 %d 天）", "是" if captured else "否", days)
+
+    # 4) 近景连拍：破城/战斗帧 → 2s → 13s（同一机位，差别只有血迹寿命）
+    t0 = time.time()
+    br.tp(near["x"], near["y"], near["z"], near["yaw"], near["pitch"])
+    wait_phase(br, "NEAR", timeout=25)
+    time.sleep(1.0)      # 相位翻转在 progress>=0.5，投影还在 blend（dwell 400ms + fade 300ms）；
+                        # 不等就拍，g169-2s 与干净帧的差分里会全是投影渐变
+    war_fire, rec_fire = br.view_war()
+    br.shot("g170-fire.png")
+    t_fire = time.time() - t0
+    log("t=%.2fs 战斗帧（近景）：%s", t_fire, war_fire)
+
+    wait_until(t0, 3.0)
+    war_2s, rec_2s = br.view_war()
+    br.shot("g169-2s.png")
+    t_2s = time.time() - t0
+    log("t=%.2fs 血迹帧（近景）：%s", t_2s, war_2s)
+
+    wait_until(t0, 5.5)
+    war_near, rec_near = br.view_war()
+    br.shot("g172-near.png")
+
+    wait_until(t0, 13.0)
+    war_13s, rec_13s = br.view_war()
+    br.shot("g169-13s.png")
+    t_13s = time.time() - t0
+    log("t=%.2fs 消失帧（近景）：%s", t_13s, war_13s)
+
+    # 5) 回俯瞰补一张破城帧（俯瞰里火焰大概率被房子挡住，只作旁证）
+    br.tp(ov["x"], ov["y"], ov["z"], ov["yaw"], ov["pitch"])
+    wait_phase(br, "OVERVIEW", timeout=25)
+    br.shot("g170-fire-overview.png")
+
+    return {
+        "attacker": {"cid": attacker["cid"], "name": attacker["name"], "pop": attacker["pop"],
+                     "troops": attacker.get("troops", 0)},
+        "front": front,
+        "days_to_battle": days,
+        "captured": bool(captured),
+        "first_battle_view": first_battle.get("raw"),
+        "fire": {"war": war_fire, "t": round(t_fire, 2), "rec": rec_fire},
+        "s2": {"war": war_2s, "t": round(t_2s, 2), "rec": rec_2s},
+        "s13": {"war": war_13s, "t": round(t_13s, 2), "rec": rec_13s},
+        "near_clean": {"war": war_clean, "rec": rec_clean},
+        "near": {"war": war_near, "rec": rec_near},
+        "shots": {k: shot_path(v) for k, v in {
+            "g169_pre": "g169-pre.png", "g170_fire": "g170-fire.png",
+            "g170_fire_overview": "g170-fire-overview.png", "g169_2s": "g169-2s.png",
+            "g169_13s": "g169-13s.png", "g172_clean": "g172-clean.png",
+            "g172_near": "g172-near.png"}.items()},
+    }
+
+
+# ---------------------------------------------------------------- 阶段：读数
+def screen_scale(state: dict, size: tuple[int, int]) -> float:
+    """俯瞰正交的 px/格 = H/(2*halfHeight)；halfHeight 由 `view info` 打出来。
+
+    世界 z 映到屏幕 y 的正负号没定，但下面所有窗口都做成「关于两城中点对称的框」，
+    符号搞反了框还是同一个框；端点、线长这类距离量在反射下也不变 ⇒ 测量不受影响。
+    """
+    w, h = size
+    half = (state.get("g168_overview_info") or {}).get("halfHeight")
+    if not half:
+        raise SystemExit("缺 halfHeight，算不出 px/格（先跑 view info）")
+    return h / (2.0 * half)
+
+
+def frontier_frame(state: dict, scale: float, size: tuple[int, int]) -> dict:
+    """战线所在那条「垂直平分线」的屏幕坐标：中点、轴方向、垂直方向（都是单位向量）。"""
+    w, h = size
+    ov = state["camera"]["overview"]
+    front, anchor = state["front"], state["anchor"]
+    dx, dz = front["x"] - anchor["x"], front["z"] - anchor["z"]
+    n = math.hypot(dx, dz) or 1.0
+    mid = ((front["x"] + anchor["x"]) / 2.0, (front["z"] + anchor["z"]) / 2.0)
+
+    def px(x: float, z: float) -> np.ndarray:
+        return np.array([w / 2.0 + (x - ov["x"]) * scale, h / 2.0 + (z - ov["z"]) * scale])
+
+    return {"mid_px": px(*mid), "axis": np.array([dx / n, dz / n]),
+            "perp": np.array([-dz / n, dx / n]), "dist_blocks": n,
+            "front_px": px(front["x"], front["z"]), "anchor_px": px(anchor["x"], anchor["z"])}
+
+
+def frontier_pixels(img: np.ndarray, frame: dict, scale: float,
+                    half_axis: float = 30.0, half_perp: float = 45.0) -> tuple[int, np.ndarray, np.ndarray]:
+    """窗口内的纯 #D32F2F 战线像素：窗口 = 以两城中点为原点、沿轴 ±half_axis 格、
+    沿垂直方向 ±half_perp 格的框（按格算，跟尺度无关）。
+
+    为什么要开窗：别的城之间也可能有战线，同样是纯 #D32F2F；不开窗的话
+    「before=0 / after>0」和质心标定都会被它们污染。我们这条战线是两城的垂直平分线，
+    整段落在这个框里，别的城离得远进不来。
+    """
+    r = img[:, :, 0].astype(int)
+    g = img[:, :, 1].astype(int)
+    b = img[:, :, 2].astype(int)
+    mask = ((np.abs(r - FRONTLINE_RGB[0]) <= FRONTLINE_TOL)
+            & (np.abs(g - FRONTLINE_RGB[1]) <= FRONTLINE_TOL)
+            & (np.abs(b - FRONTLINE_RGB[2]) <= FRONTLINE_TOL))
+    ys, xs = np.nonzero(mask)
+    if xs.size == 0:
+        return 0, xs, ys
+    rel = np.vstack([xs.astype(float) - frame["mid_px"][0],
+                     ys.astype(float) - frame["mid_px"][1]]) / scale
+    along = rel[0] * frame["axis"][0] + rel[1] * frame["axis"][1]
+    across = rel[0] * frame["perp"][0] + rel[1] * frame["perp"][1]
+    keep = (np.abs(along) < half_axis) & (np.abs(across) < half_perp)
+    return int(keep.sum()), xs[keep], ys[keep]
+
+
+def frontier_fit(img: np.ndarray, frame: dict, scale: float) -> dict | None:
+    """窗口内战线像素的质心 / 主轴 / 弦长。
+
+    拿它验整条标定链：相机就架在两城中点上方 ⇒ 战线质心应在画面正中；
+    战线是两城连线的垂直平分线 ⇒ 主轴应垂直轴方向。纯色像素比半透明填充干净得多，
+    比用领土填充质心稳。
+    """
+    count, xs, ys = frontier_pixels(img, frame, scale)
+    if xs.size < 20:
+        return None
+    pts = np.vstack([xs.astype(float), ys.astype(float)])
+    centroid = pts.mean(axis=1)
+    cov = np.cov(pts)
+    evals, evecs = np.linalg.eigh(cov)
+    major = evecs[:, int(np.argmax(evals))]
+    major = major / float(np.linalg.norm(major))
+    proj = (pts - centroid.reshape(2, 1)).T @ major
+    perp_err = math.degrees(math.asin(min(abs(float(np.dot(major, frame["axis"]))), 1.0)))
+    return {"count": count, "centroid_px": centroid, "dir": major,
+            "length_px": float(proj.max() - proj.min()),
+            "perp_err_deg": perp_err}
+
+
+def measure_g168(res: dict, state: dict) -> dict:
+    before = res["shots"]["before"]
+    after = res["shots"]["after"]
+    a = load_rgb(before)
+    b = load_rgb(after)
+    size = (int(a.shape[1]), int(a.shape[0]))
+    scale = screen_scale(state, size)
+    frame = frontier_frame(state, scale, size)
+    win_before, _, _ = frontier_pixels(a, frame, scale)
+    win_after, _, _ = frontier_pixels(b, frame, scale)
+    out = {
+        "before_window_frontline_px": win_before,
+        "after_window_frontline_px": win_after,
+        "before_abs_frontline_px": near_count(a, FRONTLINE_RGB, FRONTLINE_TOL),
+        "after_abs_frontline_px": near_count(b, FRONTLINE_RGB, FRONTLINE_TOL),
+        "diff": diff_report(before, after),
+        "stats": run_shot_stats(before, after, ["frontline=D32F2F"]),
+        "scale_px_per_block": round(scale, 3),
+        "halfHeight": (state.get("g168_overview_info") or {}).get("halfHeight"),
+    }
+    # 判据：宣战前窗口内一颗纯红都没有；宣战后 > 0。全帧计数一并报出来做旁证
+    # （全帧里若混进别的城的战线，窗口计数才是对的判据）。
+    ok = win_before == 0 and win_after > 0
+    out["verdict"] = "通过" if ok else "未通过"
+    return out
+
+
+def measure_g171(res: dict, state: dict) -> dict:
+    t0 = res["shots"]["t0"]
+    t1 = res["shots"]["t1"]
+    chk = res["shots"]["t0_check"]
+    clean = shot_path("g168-after.png")
+    out = {"noise_floor_diff": diff_report(t0, chk)["diff"],
+           "t0_vs_clean": diff_report(clean, t0),
+           "t1_vs_clean": diff_report(clean, t1)}
+    out["stats"] = run_shot_stats(t0, t1)
+    # 像素旁证留着（走廊差分 / 色带），但不做判据 —— 理由见下面主判据的注释
+    out["pixel_evidence"] = march_geometry(state, clean, [t0, t1])
+
+    # ---- 主判据：渲染层几何端点（view war 的 march0 字段）------------------
+    # 为什么不信像素：这版窗口只有 854×480、俯瞰 2.5 px/格，虚线本体 1 格宽、alpha 140，
+    # 而领土填充也是 alpha 140（TerritoryClaim.ART_ALPHA）⇒ 走廊差分被静态的领土/边界像素
+    # 占满（上一轮 tip 两帧都顶在 r<d-18=82 的天花板，tip_delta=0）。几何端点由同一份
+    # snapshot 算出（WarArtLayer 每帧重建虚线时记的首条两端），误差 < 0.1 格，判据以它为准。
+    front = state["front"]
+    anchor = state["anchor"]
+    speed = int(state.get("march_speed") or MARCH_SPEED)
+    days = state.get("g171_days") or {"t0": 3, "t1": 4}
+    d = math.hypot(front["x"] - anchor["x"], front["z"] - anchor["z"])
+    geo: dict = {"anchor_to_front_blocks": round(d, 2), "march_speed": speed, "days": days}
+    for name in ("t0", "t1"):
+        rec = (res.get("war") or {}).get(name) or {}
+        entry = {"line": rec.get("line"), "marchq": rec.get("marchq"), "phase": rec.get("phase")}
+        m = rec.get("march0")
+        if m:
+            fx, fz = m["from"]
+            tx, tz = m["to"]
+            entry.update({
+                "from": [fx, fz], "to": [tx, tz],
+                "length_blocks": round(math.hypot(tx - fx, tz - fz), 2),
+                "expected_length_blocks": round(d - speed * days.get(name, 0), 2),
+                "from_to_front_blocks": round(math.hypot(front["x"] - fx, front["z"] - fz), 2),
+            })
+        else:
+            entry["error"] = "该帧没读到 march0（没有行军虚线）"
+        geo[name] = entry
+    out["geometry"] = geo
+
+    a, b = geo.get("t0", {}), geo.get("t1", {})
+    ok = True
+    if "length_blocks" not in a or "length_blocks" not in b:
+        ok = False
+        out["why"] = "两帧里至少一帧没有行军虚线（march0 缺失）"
+    else:
+        len_delta = round(a["length_blocks"] - b["length_blocks"], 2)
+        move = round(math.hypot(b["from"][0] - a["from"][0], b["from"][1] - a["from"][1]), 2)
+        err = {k: round(geo[k]["length_blocks"] - geo[k]["expected_length_blocks"], 2)
+               for k in ("t0", "t1")}
+        out["tip_delta_blocks"] = len_delta          # 线缩短量 = 端点向目标城走的距离
+        out["army_move_blocks"] = move               # 军队端位移
+        out["length_error_blocks"] = err
+        out["endpoint_fixed"] = list(a["to"]) == list(b["to"])
+        out["marchq"] = {"t0": a.get("marchq"), "t1": b.get("marchq")}
+        ok = (len_delta > 0.5 and move > 0.5 and out["endpoint_fixed"]
+              and abs(err["t0"]) < 3.0 and abs(err["t1"]) < 3.0)
+        if not ok:
+            out["why"] = ("端点没向目标城缩" if len_delta <= 0.5 else
+                          "终点在两帧里不一致（不是钉在目标城）" if not out["endpoint_fixed"] else
+                          "端点位移太小" if move <= 0.5 else
+                          "线长与几何预期差 > 3 格")
+    out["verdict"] = "通过" if ok else "未通过"
+    return out
+
+
+def march_geometry(state: dict, clean_path: str, frame_paths: list[str]) -> dict:
+    """量「军队端 → 目标城」这条行军虚线：端点位移与线长。
+
+    虚线是军队所属国的 polityColor、alpha 140；领土填充也是 alpha 140（TerritoryClaim.ART_ALPHA）
+    ⇒ 纯色掩膜分不开，只能走差分：基准帧 g168-after 里战线在、军队不在。
+    战线在两帧里是同一批像素，差分自动约掉；再用「贴着两城连线的走廊」+「排除两城中心
+    18 格」把城的名牌/横幅像素掐掉。
+
+    端点 = 走廊内离目标城最远的那个像素。虚线一端钉在目标城、另一端是军队，
+    所以 tip_blocks 本身就是线长；它每天往城缩 MARCH_SPEED 格 ⇒ 位移 > 0、线变短。
+    """
+    clean = load_rgb(clean_path)
+    h, w = int(clean.shape[0]), int(clean.shape[1])
+    size = (w, h)
+    half = (state.get("g168_overview_info") or {}).get("halfHeight")
+    out: dict = {"frame": [w, h], "halfHeight": half}
+    if not half:
+        return {"error": "缺 halfHeight，量不了几何"}
+    scale = screen_scale(state, size)
+    frame = frontier_frame(state, scale, size)
+    d = frame["dist_blocks"]
+    out["scale_px_per_block"] = round(scale, 3)
+    out["anchor_city_block_dist"] = round(d, 1)
+
+    # 标定自检：战线质心应落在两城中点（相机就架在那儿），主轴应垂直两城连线。
+    # 这两条不是拿来定坐标的（距离量对反射不变），是拿来验「halfHeight + 相机位」这条链的。
+    fit = frontier_fit(clean, frame, scale)
+    if fit is None:
+        return {"error": "基准帧窗口里量不到战线（纯 #D32F2F < 20 px），标定不了投影"}
+    off = math.hypot(float(fit["centroid_px"][0]) - frame["mid_px"][0],
+                     float(fit["centroid_px"][1]) - frame["mid_px"][1]) / scale
+    chord_blocks = float(fit["length_px"]) / scale
+    out["calibration"] = {
+        "frontier_px": int(fit["count"]),
+        "centroid_offset_blocks": round(off, 2),
+        "perp_err_deg": round(float(fit["perp_err_deg"]), 2),
+        "frontier_chord_px": round(float(fit["length_px"]), 1),
+        "frontier_chord_blocks": round(chord_blocks, 1),
+        # 弦长反解领土半径：R = sqrt((d/2)^2 + (chord/2)^2)，可与 SimRules.TERRITORY_RADIUS 对照
+        "territory_radius_implied_blocks": round(math.sqrt((d / 2.0) ** 2 + (chord_blocks / 2.0) ** 2), 1),
+        "residual_blocks": round(off, 2),
+    }
+
+    fx, fy = float(frame["front_px"][0]), float(frame["front_px"][1])
+    ax, ay = float(frame["anchor_px"][0]), float(frame["anchor_px"][1])
+    speed = state.get("march_speed") or MARCH_SPEED
+    days = state.get("g171_days") or {}
+    clean_arr = clean.astype(np.int32)
+    for name, path in zip(("t0", "t1"), frame_paths):
+        cur = load_rgb(path)
+        if cur.shape != clean.shape:
+            out[name] = {"error": "尺寸不一致"}
+            continue
+        diff = np.abs(cur.astype(np.int32) - clean_arr).max(axis=2) > 12
+        ys, xs = np.nonzero(diff)
+        entry = {"diff_px": int(xs.size), "shot": str(path)}
+        if xs.size == 0:
+            entry["error"] = "差分全 0"
+            out[name] = entry
+            continue
+        r = np.hypot((xs - fx) / scale, (ys - fy) / scale)      # 每像素到目标城的格距
+        d_line = point_seg_dist(xs, ys, ax, ay, fx, fy) / scale
+        # 走廊收 4 格（虚线本身 1 格宽，抗锯齿撑到 2~3 格）；18 格排除圈掐掉两座城的
+        # 名牌/新建房子。走廊外的差分（别处新铺的房子）一律不算证据。
+        inside = (d_line < 4.0) & (r > 18.0) & (r < d - 18.0)
+        entry["corridor_px"] = int(inside.sum())
+        if not inside.any():
+            entry["error"] = "差分像素全在走廊外（军队没走 or 机位漂了）"
+            out[name] = entry
+            continue
+        rr = r[inside]
+        entry.update({
+            "tip_blocks": round(float(rr.max()), 2),
+            "tip_p95_blocks": round(float(np.percentile(rr, 95)), 2),
+            "near_blocks": round(float(rr.min()), 2),
+            "median_blocks": round(float(np.median(rr)), 2),
+            "length_blocks": round(float(rr.max() - rr.min()), 2),
+            "expected_tip_blocks": round(d - speed * days.get(name, 0), 1),
+            "bbox_px": bbox_of(diff),
+            "median_rgb": [int(v) for v in np.median(cur[ys[inside], xs[inside]], axis=0).tolist()],
+        })
+        out[name] = entry
+    return out
+
+
+def point_seg_dist(xs: np.ndarray, ys: np.ndarray, x1, y1, x2, y2) -> np.ndarray:
+    px = xs.astype(float) - x1
+    py = ys.astype(float) - y1
+    dx, dy = x2 - x1, y2 - y1
+    norm = dx * dx + dy * dy
+    if norm == 0:
+        return np.hypot(px, py)
+    t = np.clip((px * dx + py * dy) / norm, 0.0, 1.0)
+    return np.hypot(px - t * dx, py - t * dy)
+
+
+def band_near_city(pre_path: str, after_path: str, state: dict, radius_blocks: float = 16.0) -> dict:
+    """同机位两帧差分 + 血迹/火焰色带，再按「离目标城（前线城）多远」切一刀。
+
+    为什么要这一刀：一天里建造器会铺房子、城名牌会变，画面别处也在动；
+    而血迹与火焰只画在战场（目标城）周围 11 格内 ⇒ 只有落在城边这一圈的色带像素算证据，
+    别处的同色像素（橙色屋顶、日落色 terrain）不能算。
+    """
+    a = load_rgb(pre_path)
+    b = load_rgb(after_path)
+    size = (int(b.shape[1]), int(b.shape[0]))
+    scale = screen_scale(state, size)
+    frame = frontier_frame(state, scale, size)
+    fx, fy = float(frame["front_px"][0]), float(frame["front_px"][1])
+    delta = np.abs(b.astype(np.int32) - a.astype(np.int32)).max(axis=2)
+    diff = delta > 12
+    ys, xs = np.nonzero(diff)
+    nearmask = np.zeros_like(diff)
+    rmax = 0.0
+    if xs.size:
+        r = np.hypot((xs - fx) / scale, (ys - fy) / scale)
+        rmax = float(r.max())
+        keep = r < radius_blocks
+        nearmask[ys[keep], xs[keep]] = True
+    out = {"diff_px": int(xs.size), "diff_near_city_px": int(nearmask.sum()),
+           "scale_px_per_block": round(scale, 3), "city_px": [round(fx, 1), round(fy, 1)],
+           "radius_blocks": radius_blocks, "diff_farpest_blocks": round(rmax, 1)}
+    for name, mask in band_masks(b).items():
+        hit = mask & diff
+        hitn = hit & nearmask
+        out[name] = {"count": int(hit.sum()), "near_city_count": int(hitn.sum()),
+                     "near_city_bbox": bbox_of(hitn)}
+    return out
+
+
+def band_full(pre_path: str, after_path: str, thr: int = 12) -> dict:
+    """同机位两帧差分 + 全帧血迹/火焰色带（近景用）。
+
+    近景不开「离前线城多少格」那个窗口：透视投影下城的屏幕位置不是 frontier_frame 那套正交公式，
+    而近景镜头本来就只对着战场，全帧就是战场。判据只用**差分后**的色带 —— 绝对计数没用，
+    干净帧自己就带 996 个「血迹色」像素（屋顶 + 红土地形）。
+    """
+    a = load_rgb(pre_path)
+    b = load_rgb(after_path)
+    if a.shape != b.shape:
+        raise SystemExit("两帧尺寸不一致：%s vs %s" % (pre_path, after_path))
+    diff = np.abs(b - a).max(axis=2) > thr
+    out = {"diff_px": int(diff.sum()), "diff_bbox": bbox_of(diff)}
+    for name, mask in band_masks(b).items():
+        out[name] = {"count": int((mask & diff).sum()), "abs_after": int(mask.sum())}
+    return out
+
+
+def measure_battle(res: dict, state: dict) -> dict:
+    shots = res["shots"]
+    clean = shots["g172_clean"]
+    out = {
+        "fire_bands": band_full(clean, shots["g170_fire"]),
+        "s2_bands": band_full(clean, shots["g169_2s"]),
+        "s13_bands": band_full(clean, shots["g169_13s"]),
+        "near_bands": band_full(clean, shots["g172_near"]),
+        "fire_vs_pre_overview": diff_report(shots["g169_pre"], shots["g170_fire_overview"]),
+        "overview_fire_bands": band_full(shots["g169_pre"], shots["g170_fire_overview"]),
+        "stats_fire": run_shot_stats(clean, shots["g170_fire"]),
+        "stats_2s": run_shot_stats(clean, shots["g169_2s"]),
+        "stats_13s": run_shot_stats(clean, shots["g169_13s"]),
+        "stats_near": run_shot_stats(clean, shots["g172_near"]),
+        "near_abs_frontline_px": near_count(load_rgb(shots["g172_near"]),
+                                            FRONTLINE_RGB, FRONTLINE_TOL),
+        "near_abs_frontline_px_clean": near_count(load_rgb(clean), FRONTLINE_RGB, FRONTLINE_TOL),
+        "timing_s": {"fire": res["fire"]["t"], "s2": res["s2"]["t"], "s13": res["s13"]["t"]},
+        "captured": res.get("captured"),
+        "days_to_battle": res.get("days_to_battle"),
+        "attacker": res.get("attacker"),
+        "view_war": {k: res[k]["rec"] for k in ("near_clean", "fire", "s2", "s13", "near")},
+    }
+    out["flame_px"] = out["fire_bands"]["flame"]["count"]
+    out["flame_hot_px"] = out["fire_bands"]["flame_hot"]["count"]
+    out["blood_2s_px"] = out["s2_bands"]["blood"]["count"]
+    out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
+    out["near_blood_px"] = out["near_bands"]["blood"]["count"]
+    vw = out["view_war"]
+    out["stains"] = {k: vw[k].get("stains") for k in vw}
+    out["bloodq"] = {k: vw[k].get("bloodq") for k in vw}
+    out["marchq"] = {k: vw[k].get("marchq") for k in vw}
+    out["capturedq"] = {k: vw[k].get("captured") for k in vw}
+    # G169：2s 有血、13s 消失（stains 读数与像素两头都要对得上）
+    g169_ok = out["blood_2s_px"] > 0 and out["blood_13s_px"] == 0 and out["stains"]["s13"] == 0
+    # G170：破城帧真的 captured，且差分里数得到火焰色带
+    g170_ok = out["captured"] is True and out["flame_px"] > 0
+    # G172：近景不画战线（非血迹纯红 = 0），但地上的血迹看得见
+    g172_ok = out["near_abs_frontline_px"] == 0 and out["near_blood_px"] > 0
+    out["verdicts"] = {"g169": "通过" if g169_ok else "未通过",
+                       "g170": "通过" if g170_ok else "未通过",
+                       "g172": "通过" if g172_ok else "未通过"}
+    return out
+
+
+# ---------------------------------------------------------------- 主流程
+def load_state() -> dict:
+    if os.path.exists(STATE_PATH):
+        with open(STATE_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    return {}
+
+
+def save_state(state: dict) -> None:
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    with open(STATE_PATH, "w", encoding="utf-8") as fh:
+        json.dump(state, fh, ensure_ascii=False, indent=2)
+
+
+def load_readings() -> dict:
+    if os.path.exists(READINGS_PATH):
+        with open(READINGS_PATH, encoding="utf-8") as fh:
+            return json.load(fh)
+    return {}
+
+
+def save_readings(data: dict) -> None:
+    os.makedirs(SHOT_DIR, exist_ok=True)
+    with open(READINGS_PATH, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, ensure_ascii=False, indent=2)
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser(description="G168–G172 五组真机取证")
+    ap.add_argument("stages", nargs="*", default=["all"],
+                    help="setup / g168 / g171 / battle / measure / all（可多选）")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("MC_PORT", "25622")))
+    ap.add_argument("--world", default=None,
+                    help="世界名；不给就按时间戳新建一个（保证每次从干净世界开跑）")
+    ap.add_argument("--reuse", action="store_true",
+                    help="世界里已经有一份干净开局时跳过建世界（默认每次都新建）")
+    ap.add_argument("--seed", type=int, default=12345)
+    args = ap.parse_args(argv)
+    if not args.world:
+        args.world = "_g104_war_" + time.strftime("%m%d_%H%M")
+
+    stages = args.stages or ["all"]
+    if "all" in stages:
+        stages = ["setup", "g168", "g171", "battle", "measure"]
+    stages = ["battle" if s in ("g169", "g170", "g172") else s for s in stages]
+
+    br = Bridge(args.port)
+    state = load_state()
+    if args.reuse and state.get("world"):
+        args.world = state["world"]      # 续跑时以存档里的世界名为准，别被时间戳盖掉
+    readings = load_readings()
+    readings.setdefault("meta", {"world": args.world, "seed": args.seed, "port": args.port,
+                                 "startedAt": time.strftime("%Y-%m-%d %H:%M:%S")})
+    os.makedirs(SHOT_DIR, exist_ok=True)
+
+    if "setup" in stages:
+        state = stage_setup(br, args, state)
+        save_state(state)
+        readings["state"] = {k: state[k] for k in
+                             ("anchor", "front", "camera", "front_ground_top", "cities") if k in state}
+
+    if "g168" in stages:
+        g168 = stage_g168(br, args, state)
+        readings["g168"] = g168
+        state["g168_overview_info"] = g168.get("overview", {})
+        save_state(state)
+        save_readings(readings)
+
+    if "g171" in stages:
+        readings["g171"] = stage_g171(br, args, state)
+        save_state(state)
+        save_readings(readings)
+
+    if "battle" in stages:
+        readings["battle"] = stage_battle(br, args, state)
+        save_readings(readings)
+
+    if "measure" in stages:
+        measured = {}
+        if "g168" in readings:
+            measured["g168"] = measure_g168(readings["g168"], state)
+        if "g171" in readings:
+            measured["g171"] = measure_g171(readings["g171"], state)
+        if "battle" in readings:
+            measured["battle"] = measure_battle(readings["battle"], state)
+        readings["measured"] = measured
+        save_readings(readings)
+        log("读数：\n%s", json.dumps(measured, ensure_ascii=False, indent=2)[:6000])
+
+    save_readings(readings)
+    log("完事，读数在 %s", READINGS_PATH)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
