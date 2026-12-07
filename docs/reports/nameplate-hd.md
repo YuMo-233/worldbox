@@ -21,7 +21,7 @@
 
 选 A 的理由：GUI 层的 `drawString` 单位就是 GUI 像素，**1 个字体像素 = 整数个 GUI 像素 = 整数个设备像素**，
 和「视角被强制…」提示行（`SandboxHud#renderForcedBanner`）是同一套画法同一个量纲，天然满足 G240；
-既有的遮挡（`isOccluded`；**2026-12-07 起要改成距离剔除，见 G243 下的「待新基线」**）、
+既有的遮挡（`isOccluded`；**2026-12-07 并入 #9 后已换成距离剔除**）、
 避让（`NameplateLayout.avoidOverlaps`）、选中优先级（`NameplateLayout.choose`）、
 透视 billboard / 正交屏幕对齐两种投影全都不用动，世界层照旧算出屏幕矩形交给上层。
 
@@ -151,8 +151,9 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 
 ## 门禁读数
 
-完整命令与读数在 `GATES.md` 的 G240–G244；截图在 `docs/debug_shots/nameplate-hd/`（该目录不入库）。
-摘要：
+完整命令与读数在 `GATES.md` 的 G240–G245（2026-12-07 起 `GATES.md` 已移出 git、只在本机维护，
+见 `79a2301 GATES.md 移出 git`；本工作区的 `GATES.md` 是被忽略的本地文件）。截图在
+`docs/debug_shots/nameplate-hd/`（该目录不入库）。摘要：
 
 | 门禁 | 结论 | 关键读数 |
 |---|---|---|
@@ -161,16 +162,36 @@ u 放大 2/4/8/16/32/64 倍时 `name/row = 2/2、4/3、8/5、15/10、16/16、16/
 | G242 图标高清 | 通过 | 新 16 张 72×72、颜色 14~62、alpha 档 7~20、半透明 0.0062~0.0573；旧 16 张（`--from-git 4fc3c4f^`）颜色 2~4、alpha 档恒 2、半透明恒 0，`--expect-fail` 16/16 不达标 |
 | G243 行为回归 | 通过 | 正交军牌判 CAPSULE（`top_ratio=0.733`）、城牌判 RECTANGLE；金圈牌2 79 金 vs 无选中 12 金；日志 269 帧、避让移动 227 块 |
 | G244 精灵层没动 | 通过 | 远景截图同色横向游程众数 4（占 0.723，4 的整数倍占 0.936）；`textures/sprites` 相对 master 零改动 |
+| G245 牌没被悄悄干掉 | 工具自检通过，真机读数待重拍 | `tools/g245_plate_survival.py` 在合成日志上六种情形全判对（近处剔除 0 + 照画 / 近处被剔 → FAIL / 远处剔 3 画 2 → PASS / 远处不剔 → FAIL / 同机位 3→2 → FAIL / 无诊断行 → exit 2）；真机三档（近处 / 远处 / 同机位对拍）要等拿到槽位随 G240–G244 一起跑 |
 
-G243 的「被挡不画」在本批机位上拿不到像素证据（所有日志里遮挡剔除恒 0，镜头里没有遮挡物），
-以代码路径为准：`NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
+G243 的「被挡不画」在本批机位（合并 #9 **之前**拍的）拿不到像素证据：所有日志里遮挡剔除恒 0，镜头里没有遮挡物，
+当时只留了代码路径证据 —— `NameplateRenderer.java:339-342` 的遮挡 `continue` 在 `NameplateOverlay.publish`（`:365`）之前。
 
-> **待新基线（2026-12-07 监工通知，不要当硬结论）**：另一条线正在把名牌改成「一律画在最上层、
-> 不吃深度，遮挡改成距离剔除」。这条一落地，上面的遮挡结论就作废。
-> G243 里**没有**任何一条判据在验遮挡剔除（EXPECT 只含胶囊形状 / 矩形形状 / 金圈随选中走 / 避让移动，
-> 「遮挡剔除」只在诊断日志里当读数打印）；新规矩落地后要重判的就是那一段代码路径证据，
-> 其余判据照跑。文字层自动继承：`NameplateOverlay` 只消费 `NameplateRenderer.draw()` 里 `chosen` 的结果，
-> 遮挡规则换了它不用改。
+> **2026-12-07 rebase 后已落地**：`PR #9`（`2feb5a0`）把名牌改成「一律画最上层、不吃深度，遮挡判定换成距离剔除」，
+> 本分支已 rebase 到该 master 并删掉世界层文字/图标的重复实现。上面那段「遮挡 `continue`」的代码路径
+> **已不存在**（`isOccluded` 随 #9 删除、不恢复），G243 的遮挡读数随之作废，其余判据（胶囊形状 / 矩形形状 /
+> 金圈随选中走 / 避让移动）重新拍图后照跑。文字层不受影响：`NameplateOverlay` 只消费 `draw()` 里 `chosen` 的结果。
+
+## #9 原常量与合并后口径（2026-12-07）
+
+`PR #9` 引入的距离剔除门槛是 `NameplateLayout.MIN_READABLE_SCREEN_SCALE = 6 / (9 × 0.8) ≈ 0.833`，
+由 `FONT_HEIGHT_PIXELS`、`ROW2_TEXT_SCALE`（世界层 0.8 倍小字）、`MIN_LEGIBLE_TEXT_HEIGHT_PIXELS` 三个常量推出。
+这套推导**只对世界层文字成立**：本工单把文字搬到 GUI 层并用整数设备像素排版后，第二行不再是 0.8 倍（`BODY_FONT_PX = 1.0`），
+「小字缩到 6 屏幕像素就糊」这个前提消失了，门槛也就失去了算法依据。
+
+合并口径（主人拍板）：
+
+- 距离剔除的**行为**保留：牌仍按距离剔，选中的那块永远不剔，永远画最上层；
+- 门槛**只认一条线**：`NameplateTextLayout.isReadable(widthGui, heightGui, guiScale)`——
+  牌面投到屏幕上小于 24×10 设备像素（`MIN_PLATE_W_DEVICE_PIXELS` / `MIN_PLATE_H_DEVICE_PIXELS`）才不画，
+  与文字层 `layout()` 返回 null 是同一根线，不会有「牌不画了字还画」；
+- `MIN_READABLE_SCREEN_SCALE`、`MIN_LEGIBLE_TEXT_HEIGHT_PIXELS`、`FONT_HEIGHT_PIXELS`、`ROW2_TEXT_SCALE`
+  四个常量从 `NameplateLayout` 删除，别处不再写屏幕缩放常量；
+- 门槛随之变宽：牌面高 40 牌面像素 → 10 设备像素对应 `scale = 0.25`，透视段（`scale = 320/d`）到 **1280 格**才剔，
+  比原来的 384 格宽松，牌更不会被提前抹掉。等价断言在
+  `NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()` 与
+  `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
+- G245 专门证明「牌没被悄悄干掉」：近处 `距离剔除 = 0`、远处 `距离剔除 ≥ 1` 且 `本帧画 ≥ 1`、同机位牌数不比基线少。
 
 ### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
 

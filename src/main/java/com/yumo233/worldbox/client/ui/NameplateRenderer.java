@@ -61,7 +61,9 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  * 世界层每帧只把这一帧的牌面屏幕矩形交给它（{@link NameplateOverlay#publish}）。</p>
  *
  * <p>深度策略：透视和正交一样，全部关深度测试、永远画在方块上面（2026-12-07 主人拍板）；
- * 「该不该画」只看距离——牌面投到屏幕后小于可读下限就剔除（{@link NameplateLayout#MIN_READABLE_SCREEN_SCALE}），
+ * 「该不该画」只看距离——牌面投到屏幕后摆不下版面（小于
+ * {@link NameplateTextLayout#MIN_PLATE_W_DEVICE_PIXELS}×{@link NameplateTextLayout#MIN_PLATE_H_DEVICE_PIXELS}
+ * 设备像素）就剔除，判据与 {@link NameplateTextLayout#isReadable} 同一条线，
  * 不再跟地形比深度、也不做遮挡判定。选中的那块永远不剔，最后一趟单独画。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -183,18 +185,23 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}px，"
+                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
-                Math.round(Math.min(PLATE_H, ARMY_PLATE_H) * NameplateLayout.MIN_READABLE_SCREEN_SCALE),
+                NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS, NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS,
                 lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
                 lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
     }
 
     private static void reason(String text) {
         lastReason = text;
+    }
+
+    /** 本帧的 GUI 缩放（整数、≥1），取整口径与 {@link NameplateOverlay} 相同。 */
+    private static int guiScale() {
+        return Math.max(1, (int) Math.round(lastGuiScale));
     }
 
     private static void draw(RenderLevelStageEvent event) {
@@ -285,14 +292,15 @@ public final class NameplateRenderer {
             if (box != null) {
                 boxByKey.put(key(plate), box);
             }
-            // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投影到屏幕上还读不读得清」，
+            // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投到屏幕上还摆不摆得下版面」，
             // 不再拿地形遮挡当依据——牌本来就画在最上层（见下方深度策略）。
-            // 判据是牌面高度（牌面像素）投到屏幕后还剩多少：小于可读下限就不画。
+            // 判据只有一条：NameplateTextLayout.isReadable（牌面 <24×10 设备像素就停画），
+            // 和文字层 layout() 返回 null 是同一根线，不存在「牌不画了字还画」的可能。
             // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
-            // 门槛是物理屏幕像素（牌面像素 × 缩放比），所以换算时乘 GUI 缩放（run12 就是漏了这个，整屏的牌全被剔）。
+            // isReadable 内部乘 GUI 缩放，别在外面自己乘。
             // 选中的那块不剔：它是玩家点出来的，再远也得看得见自己在选谁。
             boolean unreadable = box != null && !plate.selected()
-                    && box.height() * lastGuiScale < plateHeight(plate) * NameplateLayout.MIN_READABLE_SCREEN_SCALE;
+                    && !NameplateTextLayout.isReadable(box.width(), box.height(), guiScale());
             if (unreadable) {
                 tooSmall++;
             }

@@ -366,20 +366,28 @@ class NameplateLayoutTest {
         assertEquals((double) expected.z, (double) actual.z, 1.0E-5, "z");
     }
 
-    /** 距离剔除的可读下限（2026-12-07 起遮挡剔除改距离剔除）。 */
+    /** 距离剔除的可读门槛（2026-12-07 起只认版面线，不再有屏幕缩放常量）。 */
     @Test
-    void readableFloorKeepsG168CameraAndCullsOnlyFarPlates() {
-        // 门槛 = 6 / (9 × 0.8) ≈ 0.833：第二行小字 7.2 牌面像素缩到 6 屏幕像素就糊了
-        assertEquals(6.0 / (9.0 * 0.8), NameplateLayout.MIN_READABLE_SCREEN_SCALE, 1.0E-9);
+    void readableFloorIsLayoutLineAndKeepsG168Camera() {
+        // 门槛 = 牌面 24×10 设备像素，与 layout() 返回 null 是同一根线
+        assertTrue(NameplateTextLayout.isReadable(12.0, 5.0, 2), "24×10 设备像素正好可读");
+        assertFalse(NameplateTextLayout.isReadable(11.6, 5.0, 2), "23 设备像素宽就摆不下");
+        assertFalse(NameplateTextLayout.isReadable(12.0, 4.6, 2), "9 设备像素高就摆不下");
+        assertTrue(NameplateTextLayout.isReadable(24.0, 10.0, 1), "GUI 缩放 1 时按 GUI 像素算");
+        assertFalse(NameplateTextLayout.isReadable(23.0, 10.0, 1));
+        assertFalse(NameplateTextLayout.isReadable(23.0, 10.0, 0), "GUI 缩放取整口径与渲染器一致，至少 1");
+
+        // 牌面高 40 牌面像素，缩到 10 设备像素对应 scale=0.25
+        double floorScale = NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS
+                / (double) NameplateLayout.PLATE_HEIGHT_PIXELS;
+        assertEquals(0.25, floorScale, 1.0E-9);
 
         // G168 的 278 格透视机位：牌面高 46 屏幕像素，必须还画得出来（现有门禁的命脉）
-        assertTrue(screenScale(278.0, NameplateLayout.Mode.PERSPECTIVE) > NameplateLayout.MIN_READABLE_SCREEN_SCALE,
-                "G168 机位不能剔掉");
-        // 透视段 256 格以外 scale = 8 × 1.25 × 32 / d = 320 / d，正好 384 格触底
-        assertEquals(NameplateLayout.MIN_READABLE_SCREEN_SCALE, screenScale(384.0, NameplateLayout.Mode.PERSPECTIVE),
-                1.0E-9, "384 格是透视段的剔除距离");
-        assertTrue(screenScale(400.0, NameplateLayout.Mode.PERSPECTIVE) < NameplateLayout.MIN_READABLE_SCREEN_SCALE,
-                "再远就该剔了");
+        assertTrue(screenScale(278.0, NameplateLayout.Mode.PERSPECTIVE) > floorScale, "G168 机位不能剔掉");
+        // 透视段 256 格以外 scale = 320/d，故 1280 格才触底（比 #9 的 384 格宽松，牌不会提前消失）
+        assertEquals(floorScale, screenScale(1280.0, NameplateLayout.Mode.PERSPECTIVE), 1.0E-9,
+                "1280 格是透视段的剔除距离");
+        assertTrue(screenScale(1400.0, NameplateLayout.Mode.PERSPECTIVE) < floorScale, "再远就该剔了");
         // 正交段牌面占比恒定 1.25，够读，永远不会触发剔除
         assertEquals(NameplateLayout.SCREEN_SCALE, screenScale(500.0, NameplateLayout.Mode.ORTHO), 1.0E-9);
     }

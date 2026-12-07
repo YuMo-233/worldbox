@@ -171,6 +171,23 @@ class NameplateTextLayoutTest {
         Entry tiny = city(0.0, 0.0, 5.0, 3.0, 0);
         assertEquals(null, NameplateTextLayout.layout(tiny, NameplateTextLayout.CITY_PLATE_W,
                 NameplateTextLayout.CITY_PLATE_H, 2, WIDE));
+        // 渲染器剔除与版面 null 必须是同一根线：isReadable 说不行，layout 就必须返回 null
+        assertFalse(NameplateTextLayout.isReadable(5.0, 3.0, 2));
+    }
+
+    @Test
+    void readableLineMatchesLayoutNullExactly() {
+        double[][] sizes = {{11.6, 5.0}, {12.0, 5.0}, {12.0, 4.6}, {16.0, 6.0}, {30.0, 20.0}};
+        for (int guiScale = 1; guiScale <= 4; guiScale++) {
+            for (double[] size : sizes) {
+                Entry entry = city(0.0, 0.0, size[0], size[1], 0);
+                boolean readable = NameplateTextLayout.isReadable(size[0], size[1], guiScale);
+                Layout layout = NameplateTextLayout.layout(entry, NameplateTextLayout.CITY_PLATE_W,
+                        NameplateTextLayout.CITY_PLATE_H, guiScale, WIDE);
+                assertEquals(readable, layout != null,
+                        "GUI缩放 " + guiScale + " 尺寸 " + size[0] + "×" + size[1]);
+            }
+        }
     }
 
     @Test

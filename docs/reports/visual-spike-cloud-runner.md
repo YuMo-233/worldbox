@@ -234,6 +234,10 @@ G167 本机（红绿基线）：01 = PASS（2 块牌：`RECTANGLE 226×46 bbox[1
   换成**距离剔除**：候选牌若投影后高度 < 牌面高度 × `NameplateLayout.MIN_READABLE_SCREEN_SCALE` 就不画。
   阈值推导：第二行小字 7.2 牌面像素 × 屏幕缩放 ≥ 6 屏幕像素可读 → 门槛 0.8333；
   `NameplateLayoutTest.readableFloorKeepsG168CameraAndCullsOnlyFarPlates()` 钉死（`scale(278 格)=1.151 > 门槛`、`scale(384 格)=门槛`、正交恒 1.25）。
+  **2026-12-07 口径合并（名牌高清线）**：`MIN_READABLE_SCREEN_SCALE` 与它依赖的三个常量已从代码删除，
+  距离剔除与文字层共用 `NameplateTextLayout.isReadable(wGui, hGui, guiScale)`（牌面 <24×10 设备像素才不画，
+  透视段 1280 格触底），等价断言改成 `NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()`；
+  牌仍永远画最上层 —— 这段历史推导留作存档，现行判据见 `docs/reports/nameplate-hd.md` 的「#9 原常量与合并后口径」。
 - **牌内三层绘制顺序、`depthMask(false)`、雾参数、`drawSelected` 路径、牌间无排序**一律没动（按工单要求）。
 
 ### 6.2 本机新基线（`docs/debug_shots/local-nodp5/`，14 张，全部 854×480、nonblack=1.0）

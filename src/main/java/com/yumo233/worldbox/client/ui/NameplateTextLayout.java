@@ -51,6 +51,10 @@ public final class NameplateTextLayout {
     public static final int MAX_TEXT_SCALE = 8;
     /** 原版点阵字一行占 9 个字体像素（8 像素字 + 1 像素基线间）。 */
     public static final int GLYPH_LINE_PX = 9;
+    /** 版面还摆得下的最小牌面宽（设备像素）。 */
+    public static final int MIN_PLATE_W_DEVICE_PIXELS = 24;
+    /** 版面还摆得下的最小牌面高（设备像素）。 */
+    public static final int MIN_PLATE_H_DEVICE_PIXELS = 10;
 
     private NameplateTextLayout() {
     }
@@ -133,6 +137,19 @@ public final class NameplateTextLayout {
     }
 
     /**
+     * 所有可读判据的唯一一条线：牌面投到屏幕上以后，还摆得下这套版面吗。
+     *
+     * <p>输入是 GUI 像素（屏幕框），内部先乘 GUI 缩放换成设备像素再比 {@link #MIN_PLATE_W_DEVICE_PIXELS}×
+     * {@link #MIN_PLATE_H_DEVICE_PIXELS}。渲染器的距离剔除与 {@link #layout} 都走这一个判据——
+     * 不许在别处再写屏幕缩放常量（2026-12-07 主人拍板，替掉 #9 的 {@code MIN_READABLE_SCREEN_SCALE}）。</p>
+     */
+    public static boolean isReadable(double widthGui, double heightGui, int guiScale) {
+        int scale = Math.max(1, guiScale);
+        return Math.round(widthGui * scale) >= MIN_PLATE_W_DEVICE_PIXELS
+                && Math.round(heightGui * scale) >= MIN_PLATE_H_DEVICE_PIXELS;
+    }
+
+    /**
      * 版面计算：输入世界层给的 GUI 像素矩形，输出设备像素；返回 null 表示这块牌照现在的位置
      * 画字只会出格，不如不画。
      */
@@ -142,7 +159,7 @@ public final class NameplateTextLayout {
         int top = (int) Math.round(entry.top() * scale);
         int width = (int) Math.round(entry.width() * scale);
         int height = (int) Math.round(entry.height() * scale);
-        if (width < 24 || height < 10) {
+        if (!isReadable(entry.width(), entry.height(), guiScale)) {
             return null;
         }
         // 设备像素 / 牌面像素：常规机位 = 1.25（牌面恒按物理像素打底，与 GUI 缩放无关），

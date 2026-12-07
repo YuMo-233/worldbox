@@ -54,29 +54,6 @@ public final class NameplateLayout {
     public static final int ARMY_PLATE_WIDTH_PIXELS = 162;
     public static final int ARMY_PLATE_HEIGHT_PIXELS = 44;
 
-    /** 原版点阵字体的原始字高（牌面像素）。 */
-    public static final double FONT_HEIGHT_PIXELS = 9.0;
-
-    /** 牌面第二行小字相对字号，与 {@code NameplateRenderer.ROW2_SCALE} 同源。 */
-    public static final double ROW2_TEXT_SCALE = 0.8;
-
-    /** 点阵字再矮就笔画粘连、读不出来（屏幕像素）。 */
-    public static final double MIN_LEGIBLE_TEXT_HEIGHT_PIXELS = 6.0;
-
-    /**
-     * 距离剔除的可读下限：牌面投影到屏幕后小于这个缩放倍数，就不画了。
-     *
-     * <p>推导：牌面第二行是最小的字——原版点阵字体 9 牌面像素高，乘 0.8 的行内字号（
-     * {@code NameplateRenderer.ROW2_SCALE}）= 7.2 牌面像素；点阵字缩到 6 屏幕像素以下笔画就开始粘，
-     * 所以要求 {@code 7.2 × scale ≥ 6}，即 {@code scale ≥ 0.833}。</p>
-     *
-     * <p>换算到透视段：牌面高度 = {@code PLATE_HEIGHT_PIXELS × scale}，
-     * 距离 256 格以外屏幕高度按 {@code 12800/d} 走，故 {@code scale=0.833} 对应
-     * {@code d ≈ 384} 格——G168 的 278 格机位屏幕高 46 像素（scale 1.15），仍在门槛之上。</p>
-     */
-    public static final double MIN_READABLE_SCREEN_SCALE =
-            MIN_LEGIBLE_TEXT_HEIGHT_PIXELS / (FONT_HEIGHT_PIXELS * ROW2_TEXT_SCALE);
-
     /** 牌面形状：城市牌矩形、军队牌胶囊（左右两端半圆，不是小圆角矩形）。 */
     public enum PlateShape {
 
