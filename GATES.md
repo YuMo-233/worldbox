@@ -281,15 +281,15 @@ Item 110（分期 A1）：模拟里真的有了一群人——每座城一份名
 
 - [x] G210-3: GameTest 1024 档全过
   CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain`
-  EXPECT: `All 81 required tests passed :)`，`BUILD SUCCESSFUL`
-  CWD: worldbox 检出根（跑前已取 mcgate headless 槽）
-  实测（2026-12-07，基于 `0ffb293`）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`。注意：rebase 到 `5c688da` 后 master 的参谋分支把用例数抬到 86（见 G257），本分支没有新增 GameTest，本机因视觉/内存让给别的工单未复跑，验收线复跑时应看到 `All 86 required tests passed`。
+  EXPECT: `All 86 required tests passed :)`（合并 master 参谋分支后用例数 81→86），`BUILD SUCCESSFUL`
+  CWD: worldbox 检出根（本机跑要先取 mcgate headless 槽；本轮走 CI）
+  实测（2026-12-07）：CI run [47738005765](https://github.com/YuMo-233/worldbox/actions/runs/47738005765)（PR #12 头 `5c5509f`，`game-test` job `success`，4m44s）——512 与 1024 两档都打印 `All 86 required tests passed :)`。更早基于 `0ffb293` 的本机读数是 `All 81 required tests passed :)` / `1m 27s`。
 
 - [x] G210-4: GameTest 512 档全过，跑完配置还原 1024
   CHECK: `./gradlew runGameTestServer -Dsandbox.size=512 --console=plain`，跑完 `grep -n "size" run/config/worldbox-common.toml`
-  EXPECT: `All 81 required tests passed :)`；配置里 `size = 1024`
+  EXPECT: `All 86 required tests passed :)`；配置里 `size = 1024`
   CWD: worldbox 检出根
-  实测（2026-12-07，基于 `0ffb293`）：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；`run/config/worldbox-common.toml:19:	size = 1024`（本轮 `-Dsandbox.size` 不落盘，配置本来就停在 1024，无需手工还原）。同上：新底座用例数已是 86，本机未复跑。
+  实测（2026-12-07）：CI run 47738005765 的 512 档同样 `All 86 required tests passed :)`（job `success`）。更早基于 `0ffb293` 的本机读数是 `All 81 required tests passed :)` / `1m 24s`，跑完 `run/config/worldbox-common.toml:19:	size = 1024`（`-Dsandbox.size` 不落盘，配置本来就停在 1024）。
 
 - [x] G210-5: 快照往返 + 活跃集上限（v6 底座合并后为 v7）
   CHECK: `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest" --console=plain`

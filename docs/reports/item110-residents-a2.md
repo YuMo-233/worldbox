@@ -54,8 +54,8 @@
 |---|---|---|
 | G210-1 构建 | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 24s`（rebase 到 origin/master `5c688da` 后；此前基于 `0ffb293` 是 20s、再早 14s） |
 | G210-2 单测 | `./gradlew test --no-build-cache --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 19s`；`tests=359 failures=0 errors=0 skipped=0 files=49`（origin/master 基线 348 + 新增 11；更早基线 337/325） |
-| G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | 基于 `0ffb293`：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 27s`；新底座 `5c688da` 用例数已是 86（G257），本机未复跑，验收线以 86 为准 |
-| G210-4 GameTest 512 | `-Dsandbox.size=512` | 基于 `0ffb293`：`All 81 required tests passed :)`，`BUILD SUCCESSFUL in 1m 24s`；跑完 `run/config/worldbox-common.toml:19: size = 1024`。同上，新底座 86 条 |
+| G210-3 GameTest 1024 | `./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain` | CI run 47738005765（PR #12）：512 与 1024 两档都 `All 86 required tests passed :)`，`game-test` job `success`（4m44s）；更早基于 `0ffb293` 的本机读数是 81 条 / `1m 27s` |
+| G210-4 GameTest 512 | `-Dsandbox.size=512` | 同上 CI：`All 86 required tests passed :)`；更早本机读数 81 条 / `1m 24s`，跑完 `run/config/worldbox-common.toml:19: size = 1024` |
 | G210-5 快照往返 | `./gradlew test --tests "com.yumo233.worldbox.net.SimSnapshotTest"` | `roundTripResidents` / `clipsResidentsToHardLimit` / `decodeTruncatesOversizedResidentBlock` / `emptyResidentsRoundTrip` 四条全绿（v7 底座） |
 | G210-6 命令读数 | `/worldbox view residents` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
 | G210-7 三档截图 | `tools/g210_residents_shots.sh` + `tools/g210_residents_measure.py` | **待补：本机 visual 槽被扩容任务独占，等槽释放后补拍** |
