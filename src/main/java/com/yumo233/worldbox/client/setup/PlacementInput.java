@@ -58,25 +58,38 @@ public final class PlacementInput {
         if (!placementActive(minecraft)) {
             return;
         }
-        double guiX = mouseGuiX(minecraft);
-        double guiY = mouseGuiY(minecraft);
+        if (handleClick(mouseGuiX(minecraft), mouseGuiY(minecraft), event.getButton())) {
+            event.setCanceled(true);
+        }
+    }
+
+    /**
+     * 一次左键单击（GUI 坐标）的共用判定口：先按钮（确定 / 取消吃掉这一击，不再挪预览）、
+     * 再判世界悬停格挪预览。真人点击（{@code InputEvent.MouseButton.Pre}）与脚手架
+     * {@code /api/input/tap} 的注入回调（{@link PlacementInjectHook}）都走这一口，
+     * 保证两种来源同一份判定、同一个出口。
+     *
+     * <p>前置条件（调用方保证，这里不再判）：动作是按下、按钮是左键、
+     * {@link #placementActive} 为 true（没开界面、在沙盘、不在视角过渡、选点模式中）。</p>
+     *
+     * @return 这一击是否被吃掉（true = 调用方取消下游：原版不再攻击/破坏，脚手架不再走默认点击）
+     */
+    public static boolean handleClick(double guiX, double guiY, int button) {
         // 先按钮：确定 / 取消吃掉这一击，不再挪预览
         if (PlacementConfirm.previewing() && PlacementConfirmHud.hitConfirm(guiX, guiY)) {
-            event.setCanceled(true);
             confirmPending();
-            return;
+            return true;
         }
         if (PlacementConfirm.previewing() && PlacementConfirmHud.hitCancel(guiX, guiY)) {
-            event.setCanceled(true);
             cancelPreview();
-            return;
+            return true;
         }
         if (!SetupClientState.hasHover()) {
-            return;
+            return false;
         }
         movePreview(SetupClientState.hoverX(), SetupClientState.hoverZ());
         // 这一击已经变成「挪预览」，别让原版再拿它去攻击 / 破坏
-        event.setCanceled(true);
+        return true;
     }
 
     /**
@@ -147,7 +160,8 @@ public final class PlacementInput {
         return true;
     }
 
-    private static boolean placementActive(Minecraft minecraft) {
+    /** 选点模式是否在接输入（包内可见：{@link PlacementInjectHook} 的注入回调要先过这道闸）。 */
+    static boolean placementActive(Minecraft minecraft) {
         return minecraft.screen == null && minecraft.level != null
                 && SandboxDimension.isSandbox(minecraft.level)
                 && !ViewTransition.active()
