@@ -49,14 +49,50 @@ shot() {
     dump_diag '  拍时'
 }
 
+# 客户端 stdout 在 Windows 上是 GBK，Linux/云端是 UTF-8。直接按 UTF-8 grep 中文在
+# 本机一条都命中不了——于是「没进沙盘」「牌子 0 块」全是假读数（本机实测踩过）。
+# 先按 UTF-8 找，找不到再把 WorldBoxMod 那几行 iconv 成 UTF-8 重找。
+diag_lines() {
+    local log="${VB_RUN_LOG:-build/visual-client.log}"
+    [ -f "$log" ] || return 0
+    if grep -aq '名牌诊断' "$log"; then
+        grep -a '名牌诊断' "$log"
+    else
+        grep -a 'WorldBoxMod' "$log" | iconv -f GBK -t UTF-8 -c | grep -a '名牌诊断'
+    fi
+}
+
+diag_tail() { diag_lines | tail -1; }
+
 # 把客户端最后一条「名牌诊断」搬进 job 日志：模式（透视/正交）、相机坐标、俯仰、
 # 正交权重、GUI 缩放、每块牌的屏幕位置和物理像素高。
 # 云端只 dump 日志尾部（tail -200），不主动搬就会漏掉中途那几百行。
 dump_diag() {
-    local log="${VB_RUN_LOG:-build/visual-client.log}" last
-    [ -f "$log" ] || return 0
-    last=$(grep -a '名牌诊断' "$log" | tail -1 | sed -E 's/^.*worldbox 名牌诊断: //')
+    local last
+    last=$(diag_tail | sed -E 's/^.*worldbox 名牌诊断: //')
     echo "${1:-  诊断}: ${last:-（日志里还没有名牌诊断）}"
+}
+
+# 相机到位核对：诊断里的「相机 X/Y/Z」是渲染相机位置。和 tp 目标差得多，说明玩家
+# 没跟过去（本机实测：服务端回 count=1，相机还钉在出生点），后面的图全是错的。
+expect_camera() {
+    local want_x="$1" want_y="$2" want_z="$3" tol="${4:-6}" cam cx cy cz dx dy dz
+    cam=$(diag_tail | sed -nE 's/.*相机 (-?[0-9]+)\/(-?[0-9]+)\/(-?[0-9]+).*/\1 \2 \3/p')
+    if [ -z "$cam" ]; then
+        echo "  【警告】诊断里没有相机坐标（老日志格式？）" >&2
+        return 0
+    fi
+    set -- $cam
+    cx=$1; cy=$2; cz=$3
+    dx=$(awk -v a="$cx" -v b="$want_x" 'BEGIN{d=a-b; if(d<0)d=-d; print d}')
+    dy=$(awk -v a="$cy" -v b="$want_y" 'BEGIN{d=a-b; if(d<0)d=-d; print d}')
+    dz=$(awk -v a="$cz" -v b="$want_z" 'BEGIN{d=a-b; if(d<0)d=-d; print d}')
+    echo "  相机核对：实际 $cx/$cy/$cz，期望 $want_x/$want_y/$want_z（差 $dx/$dy/$dz，容差 $tol）"
+    if [ "${dx%.*}" -le "$tol" ] && [ "${dy%.*}" -le "$tol" ] && [ "${dz%.*}" -le "$tol" ]; then
+        return 0
+    fi
+    echo "  【警告】相机没到位" >&2
+    return 1
 }
 
 tp() {
@@ -66,15 +102,21 @@ tp() {
     sleep 1
     srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
     sleep 2
+    if ! expect_camera "$1" "$2" "$3" 6; then
+        echo "  相机没跟过去，再补发一次 tp" >&2
+        srv "/execute as @a run tp @s $1 $2 $3 $4 $5"
+        sleep 3
+        expect_camera "$1" "$2" "$3" 6 || true
+    fi
     dump_diag '  机位'
 }
 
 # 相机模式是不是到位了：俯仰 ≥78° 才该进 ORTHO / 投影权重才该到 1。
 # 没到位就明说——不然两张「正交」图其实是透视态拍的，G167 差分 = 0，看着像门禁坏了。
 check_mode() {
-    local want="$1" log="${VB_RUN_LOG:-build/visual-client.log}" last
-    [ -f "$log" ] || return 0
-    last=$(grep -a '名牌诊断' "$log" | tail -1)
+    local want="$1" last
+    last=$(diag_tail)
+    [ -n "$last" ] || return 0
     case "$last" in
         *"模式 $want"*) echo "  模式核对：$want ✓" ;;
         *) echo "  【警告】期望模式 $want，实际：$(printf '%s' "$last" | sed -E 's/^.*名牌诊断: //' | cut -c1-70)" >&2 ;;
@@ -84,9 +126,8 @@ check_mode() {
 # 客户端每 5 秒打一条「名牌诊断」，末尾会写明在不在沙盘维度。
 # 不在沙盘维度 → 棋盘和名牌一个都不渲染，拍出来是纯天空（第三轮踩过）。
 check_in_sandbox() {
-    local log="${VB_RUN_LOG:-build/visual-client.log}" last
-    [ -f "$log" ] || return 0
-    last=$(grep -a '名牌诊断' "$log" | tail -1)
+    local last
+    last=$(diag_tail)
     echo "  沙盘核对: ${last:-（日志里还没有名牌诊断）}"
     case "$last" in
         *不在沙盘维度*)
@@ -94,15 +135,39 @@ check_in_sandbox() {
     esac
 }
 
+# 进沙盘这一步是本机最容易漏的：服务端回 ok，客户端却可能还留在主世界。
+# 这里盯客户端自己的诊断，没进去就补发 enter，最多三轮（每轮等 30 秒）。
+wait_in_sandbox() {
+    local tries=0 last i
+    while [ "$tries" -lt 3 ]; do
+        for i in 1 2 3 4 5 6; do
+            last=$(diag_tail)
+            if [ -n "$last" ]; then
+                case "$last" in
+                    *不在沙盘维度*) ;;
+                    *) echo "  已进沙盘：$(printf '%s' "$last" | sed -E 's/^.*名牌诊断: //' | cut -c1-90)"
+                       return 0 ;;
+                esac
+            fi
+            sleep 5
+        done
+        tries=$((tries + 1))
+        echo "  【重试 $tries】客户端仍不在沙盘维度，补发 worldbox enter" >&2
+        srv '/execute as @a run worldbox enter'
+        sleep 3
+    done
+    echo "  【警告】三次补发后客户端仍不在沙盘维度" >&2
+    return 1
+}
+
 # 等名牌渲染稳定：客户端每 5 秒报一条「本帧画 N 块」，连续两次同一个 N>0 才算稳定。
 # llvmpipe 下区块/实体流式加载很慢，机位一挪就要几十秒才把牌子都画出来；
 # 不等就拍，会拍到「牌子只画了一半」的中间态（第五轮实测：差分量只有本机的 1/6，
 # 像素门禁因此判不出牌）。
 wait_plates_stable() {
-    local limit="${1:-180}" waited=0 log="${VB_RUN_LOG:-build/visual-client.log}" prev='' cur=''
-    [ -f "$log" ] || return 0
+    local limit="${1:-180}" waited=0 prev='' cur=''
     while [ "$waited" -lt "$limit" ]; do
-        cur=$(grep -a '名牌诊断' "$log" | tail -1 | sed -E 's/.*本帧画 ([0-9]+) 块.*/\1/')
+        cur=$(diag_tail | sed -E 's/.*本帧画 ([0-9]+) 块.*/\1/')
         case "$cur" in ''|*[!0-9]*) cur=0 ;; esac
         if [ "$cur" -gt 0 ] && [ "$cur" = "$prev" ]; then
             echo "  名牌稳定：本帧画 $cur 块（等了 ${waited}s）"
@@ -129,6 +194,7 @@ echo "== 进沙盘维度 =="
 # 所以用 execute as @a 把控制台的执行源换成本地玩家。
 srv '/execute as @a run worldbox enter'
 sleep 5
+wait_in_sandbox || true
 check_in_sandbox
 
 echo "== 冻结世界（时间 / 天气 / 旁观） =="
@@ -151,6 +217,7 @@ srv '/execute in worldbox:sandbox run time set 6000'
 srv '/execute in worldbox:sandbox run weather clear'
 srv '/worldbox ui labels on'
 sleep 3
+wait_in_sandbox || true
 check_in_sandbox
 
 echo "== 画面 01：透视（城牌 + 军牌同屏） =="
