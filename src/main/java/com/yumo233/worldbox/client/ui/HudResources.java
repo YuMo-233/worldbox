@@ -26,10 +26,11 @@ import com.yumo233.worldbox.WorldBoxMod;
 public final class HudResources {
 
     /**
-     * 改了页面/图标就要 +1，客户端下次启动会重拷。v2：+ 事件日志页 / 选中信息面板页（item 97/98）。
-     * v5：图标换 72×72 高清 Twemoji，hud.css 去掉 image-rendering: pixelated（G242）。
+     * 改了页面/图标就要 +1，客户端下次启动会重拷。
+     * v5 两条线各改了一次（放置确认面板页 item 138 / 图标换 72×72 高清 Twemoji + hud.css 去 pixelated），
+     * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍。
      */
-    public static final String UI_VERSION = "5";
+    public static final String UI_VERSION = "6";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -41,6 +42,7 @@ public final class HudResources {
             "selection.html",
             "eventlog.html",
             "panel.html",
+            "place.html",
             "hud.css",
             VERSION_FILE);
 

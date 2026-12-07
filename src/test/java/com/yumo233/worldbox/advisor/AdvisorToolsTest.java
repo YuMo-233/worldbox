@@ -112,6 +112,12 @@ class AdvisorToolsTest {
         assertEquals(2, backend.lastToPolityId);
         assertEquals(AdvisorMailKind.DECLARE_WAR, backend.lastKind, "宣战要按 needsPlan 走确认，不能悄悄降级");
         assertEquals(AdvisorToolArgs.MAX_MAIL_CHARS, backend.lastText.length(), "正文应截到 200 字");
+        assertFalse(backend.lastConfirmed, "没写 confirmed 就是 false（先暂存、等玩家点头）");
+
+        Recorder confirmed = new Recorder();
+        tool.execute("{\"toPolityId\":2,\"kind\":\"declare_war\",\"text\":\"打\",\"confirmed\":\"true\"}", confirmed);
+        assertFalse(confirmed.failed, "确认标记写字符串也要认，实际：" + confirmed.message);
+        assertTrue(backend.lastConfirmed, "confirmed 应传到后端（玩家刚点过确认）");
     }
 
     @Test
@@ -150,6 +156,7 @@ class AdvisorToolsTest {
         int lastToPolityId;
         AdvisorMailKind lastKind;
         String lastText = "";
+        boolean lastConfirmed;
 
         @Override
         public String worldSummary() {
@@ -175,10 +182,11 @@ class AdvisorToolsTest {
         }
 
         @Override
-        public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text) {
+        public AdvisorTools.Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) {
             lastToPolityId = toPolityId;
             lastKind = kind;
             lastText = text;
+            lastConfirmed = confirmed;
             return AdvisorTools.Result.ok("收到");
         }
     }

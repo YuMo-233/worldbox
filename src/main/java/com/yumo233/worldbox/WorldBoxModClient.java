@@ -59,5 +59,7 @@ public class WorldBoxModClient {
         // 顾问：上下文提供者 + 计划回调 + 工具观察者（工具本身进对局才注册）
         com.yumo233.worldbox.advisor.AdvisorClient.install();
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.advisor.AdvisorClient.class);
+        // 脚手架 /api/input/tap 的注入回调接到放置确认判定口（反射接 aiscaffold，没装就静默跳过）
+        com.yumo233.worldbox.client.setup.PlacementInjectHook.install();
     }
 }

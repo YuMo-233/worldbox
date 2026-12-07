@@ -59,6 +59,23 @@ public final class ViewCommands {
                         .then(Commands.literal("overview").executes(context -> force(context.getSource(), ViewState.Phase.OVERVIEW)))
                         .then(Commands.literal("near").executes(context -> force(context.getSource(), ViewState.Phase.NEAR)))
                         .then(Commands.literal("auto").executes(context -> force(context.getSource(), null))))
+                // ADR 0021 放置二次确认取证口：单击只挪预览、确定才建城，读数 = 预览态 + 城数/部落数
+                .then(Commands.literal("place")
+                        .executes(context -> placeInfo(context.getSource()))
+                        .then(Commands.literal("info").executes(context -> placeInfo(context.getSource())))
+                        .then(Commands.literal("click")
+                                .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .then(Commands.argument("z", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                .executes(context -> placeClick(context.getSource(),
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "z"))))))
+                        .then(Commands.literal("confirm").executes(context -> placeConfirm(context.getSource())))
+                        .then(Commands.literal("cancel").executes(context -> placeCancel(context.getSource())))
+                        // 强制兜底开关（默认 on）：off = AUI 活着也走纯文字兜底，云端场景脚本验兜底路径用
+                        .then(Commands.literal("aui")
+                                .executes(context -> placeAui(context.getSource(), null))
+                                .then(Commands.literal("on").executes(context -> placeAui(context.getSource(), true)))
+                                .then(Commands.literal("off").executes(context -> placeAui(context.getSource(), false)))))
                 .then(Commands.literal("mixin")
                         .then(Commands.literal("on").executes(context -> mixin(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> mixin(context.getSource(), false))))
@@ -123,10 +140,12 @@ public final class ViewCommands {
     }
 
     /**
-     * G114-6/-7 取证口：模拟一次「按下 → 拖动 → 松开」，走的是左键手势同一条路径。
+     * 右键/左键拖拽取证口（ADR 0021 之前是 G114-6/-7，语义已反过来）：模拟一次
+     * 「按下 → 拖动 → 松开」，走的是真实手势同一条路径。
      *
      * <p>为什么要这个口子：环境里的合成鼠标按键进不了 GLFW（G65 的结论），侧键更进不来，
-     * 只能在这里复现同一套状态机。左键该平移 200 像素；右键在俯瞰段不该被接管。</p>
+     * 只能在这里复现同一套状态机。俯瞰段：右键该平移（200px ≈ 318.6 格，
+     * {@code worldPerPixel=1.5931}）；左键不该被接管（{@code 被接管=false}，相机 XZ 不动）。</p>
      *
      * @param side {@code left} 或 {@code right}
      * @param dx   窗口像素位移（右为正）
@@ -212,12 +231,69 @@ public final class ViewCommands {
                         : (selectedKind == com.yumo233.worldbox.net.SimSnapshot.SELECT_ARMY ? "army" : "none"),
                 selectedId);
         LOGGER.info("[worldbox] {}", selectionLine);
+        // ADR 0021 放置取证：预览态 + 城数/部落数（单击后不变、点确定后 +1）+ 按钮包围盒
+        String placeLine = com.yumo233.worldbox.client.setup.PlacementInput.debugLine();
+        source.sendSuccess(() -> Component.literal(placeLine), false);
+        LOGGER.info("[worldbox] {}", placeLine);
+        LOGGER.info("[worldbox] {}", com.yumo233.worldbox.client.setup.PlacementConfirmHud.rectDebug());
         // G68 性能读数：同一机位对比正交开/关的帧时间和 FPS
         String perfLine = String.format(java.util.Locale.ROOT,
                 "性能 fps=%d frameMs=%.2f", minecraft.getFps(), minecraft.getFrameTimeNs() / 1.0e6);
         source.sendSuccess(() -> Component.literal(perfLine), false);
         LOGGER.info("[worldbox] {}", perfLine);
         LOGGER.info("[worldbox] {}", FarDebugStats.lodReport());
+        return 1;
+    }
+
+    // ------------------------------------------------------------------ ADR 0021 放置二次确认
+
+    /** {@code /worldbox view place info}：预览态 + 城数/部落数 + 按钮包围盒（门禁靠这行读数）。 */
+    private static int placeInfo(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.setup.PlacementInput.debugLine();
+        String rects = com.yumo233.worldbox.client.setup.PlacementConfirmHud.rectDebug();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        LOGGER.info("[worldbox] {}", rects);
+        return 1;
+    }
+
+    /** {@code /worldbox view place click x z}：与真实左键单击同一条路径，只挪预览不建城。 */
+    private static int placeClick(CommandSourceStack source, int x, int z) {
+        boolean taken = com.yumo233.worldbox.client.setup.PlacementInput.debugClick(x, z);
+        String line = String.format(java.util.Locale.ROOT, "放置单击 x=%d z=%d 被接管=%s %s",
+                x, z, taken, com.yumo233.worldbox.client.setup.PlacementInput.debugLine());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view place confirm}：与点「确定」按钮同一个出口，只有这一步才建城。 */
+    private static int placeConfirm(CommandSourceStack source) {
+        boolean sent = com.yumo233.worldbox.client.setup.PlacementInput.confirmPending();
+        String line = "放置确定 已发包=" + sent + " " + com.yumo233.worldbox.client.setup.PlacementInput.debugLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view place cancel}：与取消按钮 / ESC / 右键短按同一个出口。 */
+    private static int placeCancel(CommandSourceStack source) {
+        boolean cancelled = com.yumo233.worldbox.client.setup.PlacementInput.cancelPreview();
+        String line = "放置取消 撤了预览=" + cancelled + " " + com.yumo233.worldbox.client.setup.PlacementInput.debugLine();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view place aui [on|off]}：不带参数打当前状态；off = 强制走纯文字兜底。 */
+    private static int placeAui(CommandSourceStack source, Boolean on) {
+        if (on != null) {
+            com.yumo233.worldbox.client.setup.PlacementConfirmHud.setAuiEnabled(on);
+        }
+        String line = "放置AUI 开关=" + (com.yumo233.worldbox.client.setup.PlacementConfirmHud.auiEnabled() ? "on" : "off")
+                + " " + com.yumo233.worldbox.client.setup.PlacementConfirmHud.rectDebug();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
         return 1;
     }
 
