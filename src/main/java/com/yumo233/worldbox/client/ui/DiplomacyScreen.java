@@ -1,0 +1,497 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.Arrays;
+import java.util.List;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.event.Event;
+import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.worldbox.advisor.MailDigest;
+import com.yumo233.worldbox.advisor.MailLabeler;
+import com.yumo233.worldbox.client.DiplomacyKeys;
+import com.yumo233.worldbox.net.DiplomacyActionPayload;
+import com.yumo233.worldbox.net.DiplomacyViewPayload;
+import com.yumo233.worldbox.sim.MailStatus;
+import com.yumo233.worldbox.sim.MailType;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.network.chat.Component;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * 外交面板：左栏「别人对我做的事」，右栏「我对别人做的事」+ 联盟 / 停战 + 写信区。
+ *
+ * <p>和 {@link GameSetupScreen} 同一套写法：真 {@link ApricityScreen}（打开时鼠标不被 grab，
+ * AUI 的 click 分发能命中元素），页面 {@code worldbox/pages/hud/diplomacy.html}。
+ * 界面只干两件事：把 {@link DiplomacyClientState} 的最新一份视图画到 DOM；把点击翻译成
+ * {@link DiplomacyActionPayload} 发出去。</p>
+ *
+ * <p><b>所有校验都在服务端</b>（阶段、身份、是不是寄给你的信、规则区间），界面上的置灰只是提前告诉人
+ * 「这封已经结案了」「对方编号还没填」。所以这里传什么都不算数。</p>
+ *
+ * <p><b>宣战与背叛必须二次确认</b>：点第一次只是把按钮变红并提示再点一次（5 秒内），
+ * 第二下才真发出去。写死在界面这一层，服务端没有这一层。</p>
+ */
+public class DiplomacyScreen extends ApricityScreen {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /** 模板路径（和 {@link HudResources} 的解压目录对齐）。 */
+    public static final String PATH = "worldbox/hud/diplomacy.html";
+
+    /** 每边固定几行：沿用本仓的行池做法，不动态建 DOM。 */
+    private static final int ROWS = 8;
+    private static final int ALLIANCE_ROWS = 3;
+    private static final int TRUCE_ROWS = 3;
+
+    /** 二次确认的窗口：5 秒（20 tick/秒）。 */
+    private static final long CONFIRM_WINDOW_TICKS = 100L;
+
+    private Document document;
+
+    /** 上一次画到 DOM 上的状态指纹，避免每 tick 白写一遍 DOM。 */
+    private String painted = "";
+
+    /** 写信区当前选的事项（在 {@link MailType} 里循环）。 */
+    private int typeIndex = 0;
+
+    /** 宣战 / 背叛第一次点下时的时间戳；没在等确认是 {@code Long.MIN_VALUE}。 */
+    private long confirmSince = Long.MIN_VALUE;
+
+    /** 每一行当前对应的信 id（0 = 这一行是空的，按钮全置灰）。 */
+    private final long[] inboxIds = new long[ROWS];
+    private final long[] outboxIds = new long[ROWS];
+    /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
+    private final int[] targetIds = new int[ROWS];
+
+    public DiplomacyScreen() {
+        super(PATH);
+        setPauseGame(false);
+        setShowDefaultBackground(false);
+    }
+
+    @Override
+    public void init() {
+        // 同 GameSetupScreen：玩家在外面按键时页面可能还没解压，这里补一次。
+        HudResources.ensureExtracted();
+        super.init();
+        Document linked = getLinkedDocument();
+        if (linked != null && linked != document) {
+            document = linked;
+            bind(linked);
+        }
+        painted = "";
+        confirmSince = Long.MIN_VALUE;
+        // 打开就要一份最新数据，别等下一次服务端的 20 tick 推送。
+        send(DiplomacyActionPayload.ofList());
+        paint();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        // 网络线程只往 inbox 塞，这里每 tick 捞一次（AdvisorClient 也捞，谁先拿到是谁的，
+        // 双方读同一份 snapshot，不会各存各的）。
+        DiplomacyClientState.frame();
+        if (document == null) {
+            Document linked = getLinkedDocument();
+            if (linked != null) {
+                document = linked;
+                bind(linked);
+            }
+        }
+        paint();
+    }
+
+    private void bind(Document doc) {
+        if (doc.body == null) {
+            LOGGER.warn("[worldbox] 外交面板没有 body，模板有问题：{}", PATH);
+            return;
+        }
+        doc.body.addEventListener("click", this::onClick);
+    }
+
+    // ------------------------------------------------------------------ 点击 → 动作包
+
+    private void onClick(Event event) {
+        if (document == null || event == null || !"click".equals(event.type)) {
+            return;
+        }
+        if (!(event.target instanceof Element target)) {
+            return;
+        }
+        for (int i = 0; i < ROWS; i++) {
+            if (inboxIds[i] <= 0) {
+                continue;
+            }
+            if (target.closest("#inbox-accept-" + i) != null) {
+                respond(inboxIds[i], DiplomacyActionPayload.OPTION_ACCEPT, null);
+                return;
+            }
+            if (target.closest("#inbox-reject-" + i) != null) {
+                respond(inboxIds[i], DiplomacyActionPayload.OPTION_REJECT, null);
+                return;
+            }
+            if (target.closest("#inbox-counter-" + i) != null) {
+                // 反提 = 回一封同类型的信给对方（事项沿用收到的那封）。
+                respond(inboxIds[i], DiplomacyActionPayload.OPTION_COUNTER,
+                        DiplomacyActionPayload.typeAt(typeIndexOfRow(i)));
+                return;
+            }
+        }
+        for (int i = 0; i < ROWS; i++) {
+            if (targetIds[i] > 0 && target.closest("#target-line-" + i) != null) {
+                fillTarget(targetIds[i]);
+                return;
+            }
+        }
+        if (target.closest("#type-prev") != null) {
+            typeIndex = (typeIndex + 1) % MailType.values().length;
+            confirmSince = Long.MIN_VALUE;
+            painted = "";
+            return;
+        }
+        if (target.closest("#ui-send") != null) {
+            onSendClicked();
+        }
+    }
+
+    /** 点一下对象行就把编号填进输入框：玩家不用背数字。 */
+    private void fillTarget(int polityId) {
+        Element input = document == null ? null : document.getElementById("input-target");
+        if (input == null) {
+            return;
+        }
+        input.setValue(String.valueOf(polityId));
+        flash(text("worldbox.diplomacy.target_picked", polityId));
+    }
+
+    private int typeIndexOfRow(int row) {
+        DiplomacyViewPayload view = DiplomacyClientState.snapshot();
+        if (view == null) {
+            return -1;
+        }
+        List<DiplomacyViewPayload.MailView> inbox = view.inbox();
+        if (row < 0 || row >= inbox.size()) {
+            return -1;
+        }
+        return inbox.get(row).typeOrdinal();
+    }
+
+    private void respond(long mailId, String option, MailType counterType) {
+        send(DiplomacyActionPayload.ofRespond(mailId, option, counterType));
+    }
+
+    /**
+     * 寄信。宣战 / 背叛先过二次确认：第一下只是把按钮变红并提示，5 秒内再点才算。
+     */
+    private void onSendClicked() {
+        int targetId = targetPolity();
+        if (targetId <= 0) {
+            flash(text("worldbox.diplomacy.need_target"));
+            return;
+        }
+        MailType type = selectedType();
+        if (type == null) {
+            flash(text("worldbox.diplomacy.need_kind"));
+            return;
+        }
+        if (isDangerous(type)) {
+            long now = gameTime();
+            if (confirmSince == Long.MIN_VALUE || now - confirmSince > CONFIRM_WINDOW_TICKS) {
+                confirmSince = now;
+                painted = "";
+                return;
+            }
+            confirmSince = Long.MIN_VALUE;
+        }
+        send(DiplomacyActionPayload.ofSend(targetId, type, noteText()));
+        painted = "";
+    }
+
+    private boolean isDangerous(MailType type) {
+        return type == MailType.DECLARE_WAR || type == MailType.BETRAY;
+    }
+
+    private static void send(DiplomacyActionPayload payload) {
+        PacketDistributor.sendToServer(payload);
+    }
+
+    // ------------------------------------------------------------------ 状态 → DOM
+
+    private void paint() {
+        if (document == null) {
+            return;
+        }
+        DiplomacyViewPayload view = DiplomacyClientState.snapshot();
+        MailLabeler labels = DiplomacyText.labeler();
+
+        String[] inboxLines = new String[ROWS];
+        String[] outboxLines = new String[ROWS];
+        String[] targetLines = new String[ROWS];
+        String[] allianceLines = new String[ALLIANCE_ROWS];
+        String[] truceLines = new String[TRUCE_ROWS];
+        Arrays.fill(inboxLines, "");
+        Arrays.fill(outboxLines, "");
+        Arrays.fill(targetLines, "");
+        Arrays.fill(allianceLines, "");
+        Arrays.fill(truceLines, "");
+        Arrays.fill(inboxIds, 0L);
+        Arrays.fill(outboxIds, 0L);
+        Arrays.fill(targetIds, 0);
+        boolean[] inboxButtons = new boolean[ROWS];
+
+        String dayText;
+        String pendingText;
+        String roleText;
+        String messageText;
+        boolean confirming = false;
+        String confirmText = "";
+
+        if (view == null || view.polityId() <= 0) {
+            dayText = text("worldbox.diplomacy.no_game");
+            pendingText = "-";
+            roleText = "-";
+            messageText = view == null ? text("worldbox.diplomacy.no_view") : view.message();
+        } else {
+            dayText = text("worldbox.diplomacy.day", view.day());
+            pendingText = view.pendingInbox() == 0 ? text("worldbox.diplomacy.pending_none")
+                    : text("worldbox.diplomacy.pending_some", view.pendingInbox());
+            roleText = view.canControl()
+                    ? text("worldbox.diplomacy.role_host")
+                    : text("worldbox.diplomacy.role_player");
+            messageText = view.message() == null || view.message().isBlank() ? "-" : view.message();
+
+            List<DiplomacyViewPayload.MailView> inbox = view.inbox();
+            for (int i = 0; i < Math.min(inbox.size(), ROWS); i++) {
+                DiplomacyViewPayload.MailView mail = inbox.get(i);
+                inboxIds[i] = mail.id();
+                inboxLines[i] = MailDigest.line(mail, labels);
+                inboxButtons[i] = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
+            }
+            List<DiplomacyViewPayload.MailView> outbox = view.outbox();
+            for (int i = 0; i < Math.min(outbox.size(), ROWS); i++) {
+                DiplomacyViewPayload.MailView mail = outbox.get(i);
+                outboxIds[i] = mail.id();
+                outboxLines[i] = MailDigest.outline(mail, labels);
+            }
+            List<DiplomacyViewPayload.AllianceView> alliances = view.alliances();
+            for (int i = 0; i < Math.min(alliances.size(), ALLIANCE_ROWS); i++) {
+                DiplomacyViewPayload.AllianceView alliance = alliances.get(i);
+                allianceLines[i] = text("worldbox.diplomacy.alliance.row", alliance.name(),
+                        alliance.level(), String.join("、", alliance.members()));
+            }
+            List<String> truces = view.truces();
+            for (int i = 0; i < Math.min(truces.size(), TRUCE_ROWS); i++) {
+                truceLines[i] = truces.get(i);
+            }
+            List<DiplomacyViewPayload.TargetView> targets = view.targets();
+            for (int i = 0; i < Math.min(targets.size(), ROWS); i++) {
+                targetIds[i] = targets.get(i).polityId();
+                targetLines[i] = targets.get(i).name();
+            }
+
+            MailType type = selectedType();
+            if (isDangerous(type) && isConfirming()) {
+                confirming = true;
+                confirmText = text("worldbox.diplomacy.confirm_again", DiplomacyText.kind(type));
+            }
+        }
+
+        String signature = signature(dayText, pendingText, roleText, messageText, inboxLines,
+                outboxLines, targetLines, allianceLines, truceLines, confirming, confirmText, view);
+        if (signature.equals(painted)) {
+            return;
+        }
+        painted = signature;
+
+        setText("ui-day", dayText);
+        setText("ui-pending", pendingText);
+        setText("ui-role", roleText);
+        setText("ui-msg", messageText);
+        setText("ui-keyhint", keyHint());
+        setText("ui-type", selectedType() == null ? "-" : DiplomacyText.kind(selectedType()));
+
+        for (int i = 0; i < ROWS; i++) {
+            boolean inboxRow = inboxLines[i] != null && !inboxLines[i].isEmpty();
+            setRow("inbox-row-" + i, inboxRow);
+            setText("inbox-line-" + i, inboxLines[i]);
+            setButton("inbox-accept-" + i, inboxButtons[i]);
+            setButton("inbox-reject-" + i, inboxButtons[i]);
+            setButton("inbox-counter-" + i, inboxButtons[i]);
+
+            boolean outboxRow = !outboxLines[i].isEmpty();
+            setRow("outbox-row-" + i, outboxRow);
+            setText("outbox-line-" + i, outboxLines[i]);
+        }
+        for (int i = 0; i < ALLIANCE_ROWS; i++) {
+            setText("alliance-line-" + i, allianceLines[i]);
+            setRow("alliance-line-" + i, !allianceLines[i].isEmpty(), "block");
+        }
+        for (int i = 0; i < TRUCE_ROWS; i++) {
+            setText("truce-line-" + i, truceLines[i]);
+            setRow("truce-line-" + i, !truceLines[i].isEmpty(), "block");
+        }
+        for (int i = 0; i < ROWS; i++) {
+            setText("target-line-" + i, targetLines[i]);
+            setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
+        }
+
+        // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
+        if (confirming) {
+            setButtonClass("ui-send", confirmText, "wb-btn wb-btn-bad", true);
+        } else {
+            setButtonClass("ui-send", text("worldbox.diplomacy.send"), "wb-btn wb-btn-ok", true);
+        }
+    }
+
+    private boolean isConfirming() {
+        return confirmSince != Long.MIN_VALUE
+                && gameTime() - confirmSince <= CONFIRM_WINDOW_TICKS;
+    }
+
+    private String signature(String dayText, String pendingText, String roleText, String messageText,
+                             String[] inboxLines, String[] outboxLines, String[] targetLines,
+                             String[] allianceLines, String[] truceLines, boolean confirming,
+                             String confirmText, DiplomacyViewPayload view) {
+        StringBuilder out = new StringBuilder();
+        out.append(dayText).append('|').append(pendingText).append('|').append(roleText)
+                .append('|').append(messageText).append('|').append(typeIndex).append('|')
+                .append(confirming).append('|').append(confirmText).append('|');
+        if (view == null) {
+            out.append("no-view");
+            return out.toString();
+        }
+        out.append(view.polityId()).append('|').append(view.day()).append('|').append(view.pendingInbox())
+                .append('|').append(view.canControl()).append('|');
+        for (String line : inboxLines) {
+            out.append(line).append(';');
+        }
+        for (String line : outboxLines) {
+            out.append(line).append(';');
+        }
+        for (String line : targetLines) {
+            out.append(line).append(';');
+        }
+        for (String line : allianceLines) {
+            out.append(line).append(';');
+        }
+        for (String line : truceLines) {
+            out.append(line).append(';');
+        }
+        return out.toString();
+    }
+
+    // ------------------------------------------------------------------ DOM 小工具
+
+    /** 界面文案一律走语言键（{@code assets/worldbox/lang/*.json}），页面里不写死中文。 */
+    private static String text(String key, Object... args) {
+        return Component.translatable(key, args).getString();
+    }
+
+    private void setText(String id, String text) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        String next = text == null ? "" : text;
+        if (!next.equals(element.getTextContent())) {
+            element.setTextContent(next);
+        }
+    }
+
+    /** 固定行池显隐：沿用 hud.css 的 .wb-diplo-row 布局，不用动态建 DOM。 */
+    private void setRow(String id, boolean visible) {
+        setRow(id, visible, "flex");
+    }
+
+    private void setRow(String id, boolean visible, String display) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        element.setInlineStyleProperty("display", visible ? display : "none");
+    }
+
+    /** 行内小按钮：置灰就加 wb-btn-off。按钮上的字是页面里的语言键，这里不动。 */
+    private void setButton(String id, boolean enabled) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        element.setDisabled(!enabled);
+        String className = enabled ? "wb-btn wb-btn-mini" : "wb-btn wb-btn-mini wb-btn-off";
+        if (!className.equals(element.getClassName())) {
+            element.setClassName(className);
+        }
+    }
+
+    private void setButtonClass(String id, String text, String baseClass, boolean enabled) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        setText(id, text);
+        element.setDisabled(!enabled);
+        String className = enabled ? baseClass : baseClass + " wb-btn-off";
+        if (!className.equals(element.getClassName())) {
+            element.setClassName(className);
+        }
+    }
+
+    private int targetPolity() {
+        Element input = document == null ? null : document.getElementById("input-target");
+        if (input == null) {
+            return 0;
+        }
+        String value = input.getValue();
+        if (value == null || value.isBlank()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException exception) {
+            return 0;
+        }
+    }
+
+    private String noteText() {
+        Element input = document == null ? null : document.getElementById("input-note");
+        if (input == null) {
+            return "";
+        }
+        String value = input.getValue();
+        return value == null ? "" : value.trim();
+    }
+
+    private MailType selectedType() {
+        MailType[] all = MailType.values();
+        return typeIndex >= 0 && typeIndex < all.length ? all[typeIndex] : null;
+    }
+
+    private void flash(String message) {
+        if (document != null) {
+            setText("ui-msg", message);
+        }
+    }
+
+    private static long gameTime() {
+        Minecraft minecraft = Minecraft.getInstance();
+        return minecraft.level == null ? 0L : minecraft.level.getGameTime();
+    }
+
+    /**
+     * 键位提示：整条文案在语言文件（{@code worldbox.key.diplomacy.hint}），键名问
+     * {@link DiplomacyKeys} 要（玩家改过键位就跟着变），这里不写死 L。
+     */
+    private static String keyHint() {
+        String key = DiplomacyKeys.openDiplomacy == null
+                ? "?"
+                : DiplomacyKeys.openDiplomacy.getTranslatedKeyMessage().getString();
+        return Component.translatable("worldbox.key.diplomacy.hint", key).getString();
+    }
+}
