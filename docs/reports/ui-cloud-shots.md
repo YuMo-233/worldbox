@@ -2,7 +2,7 @@
 
 ## 一句话
 
-界面截图不进本机：九张图（设置页两档缩放、开局按钮、聊天面板按钮、取景框、
+界面截图不进本机：十一张图（设置页两档缩放、开局按钮、聊天面板按钮、取景框、
 参谋工具记录、计划卡、外交面板、外交二次确认）全部由 GitHub Actions 云端拍，
 门禁只读游戏状态与请求日志，不读像素；像素观感归人眼。
 
@@ -73,7 +73,50 @@
 
 ## 跑通记录
 
-<!-- 待补：run 链接、每图断言结果、耗时 -->
+**run 48190390646（head `57200cd`）全绿，门禁 41 条 PASS、0 FAIL，一轮约 6 分 55 秒**
+（`gh run view 48190390646 -R YuMo-233/worldbox`）。
+构建 61s、起客户端 25s、第一段 05 到 09 约 96s、10/11 外交段约 15s、第二段（改 guiScale=1 重启）到 05 约 130s。
+
+| 图 | 判据（门禁号） | 实际读数 | 观感提示 |
+|---|---|---|---|
+| 01 设置页自动档 | G347/G348/G356 | `GameSetupScreen` scale=2.0、GUI 视口 427×240、`setup-hitbox ui-start` 打过；unique=1174 nonblack=1.0000 brightness=34.38 | 界面元素偏小是 427×240 档的预期，02 才是 1 档 |
+| 02 设置页 1 档 | G347/G348/G356 | `GameSetupScreen` scale=1.0、GUI 视口 854×480；unique=1040 nonblack=1.0000 | 同机位两档对比用 |
+| 03 点「开始对局」 | G349/G356 | tap 坐标取自 `setup-hitbox ui-start` 的 cx/cy，返回 `mode=hook`；阶段变 `PLACING`；unique=2353 | 选点面板已铺开 |
+| 04 聊天按钮 | G350/G356 | 注入日志「标点」「拍照」两按钮都有，`chat-button wb-pin-button` / `chat-button wb-photo-button` 都打出矩形；unique=1102 | 观感归人眼：两按钮是否并排 |
+| 05 取景框 | G351/G356 | 点拍照后 `screen=null` 且日志「进拍照模式」；unique=1393 brightness=104.67 | 取景框 + 提示文字 |
+| 08 工具记录 | G352/G356 | 世界日志「参谋调用工具 query_world」，桩回放 `reply=query_world`；unique=1288 | 工具记录行要看得见 |
+| 09 计划卡 | G353/G356 | 世界日志「参谋交了一份计划」，桩回放 `reply=submit_plan`；unique=2222 | 三个按钮是否齐 |
+| 10 外交面板 | G354/G356 | `DiplomacyScreen` scale=2.0；`diplo-hitbox target-line-0..2` 三行都打过；unique=1098 | 收件箱是否有行 |
+| 11 外交确认 | G355/G356 | 仍是 `DiplomacyScreen`；点第一下日志「外交「declaration of war」第一下只进入确认，5 秒内再点一次才真发出」；unique=1185 | 确认态高亮 |
+
+**桩回放（门禁 G352/G353 的输入统计，逐条请求）**——每次请求的 image 块数、字节数也在这里：
+
+```
+2026-12-08 23:53:17 messages stream=False tools=- images=0 bytes=- blocks=text reply=text
+2026-12-08 23:53:24 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=query_world
+2026-12-08 23:53:25 messages stream=True tools=submit_plan images=0 bytes=- blocks=text reply=text
+2026-12-08 23:55:00 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=submit_plan
+```
+
+四行分别是：yumoai 引擎自检、参谋工具轮（query_world → 客户端回 tool_result → 最终文字）、
+计划轮（submit_plan）。**本轮没有图片块**（拍照流程不发给模型，取的是取景框），
+所以 `images=0 bytes=-`；真发图时这两列就是块数与字节数（G268 的统计口径）。
+
+### 这一轮踩过的坑（都写进产品问题段了）
+
+1. 云端 `key_key.key.advancements:key.keyboard.unknown` **静默不生效**——键位行格式是「`key_` + 注册名」，
+   原版成就键的正确行是 `key_key.advancements`；多写一层 `key.` 会被读进去但不改任何 mapping。
+2. 写 mod 自己的键位行（`key_worldbox.key.diplomacy:key.keyboard.k`）**无效**：mod 的 `KeyMapping`
+   在 `options.txt` 读完之后才注册，那行会被原样回写、从不生效（实测按 K 毫无反应）。
+3. `/api/input/text` 的参数名是 **`text`** 不是 `value`（`Param.java:133` 的 `missing required param`）。
+4. `png-stats.txt` 的文件名前面是斜杠不是空格，`grep -a " $name "` 永远匹配不到（第一版九张全被误判黑帧）。
+5. 视图行有两个前导空格，`^NN 视图 ` 匹配不到，要 `^[[:space:]]*NN 视图 `。
+6. `key L` 在 `screen != null` 时返回 `mode=screen`（被聊天框吃掉），所以 11 之后要先清屏再开设置页。
+7. `08` 发下一句前必须等桩把上一句答完（数桩日志里 `reply=text` 的行数），否则 yumoai 走 busy 分支。
+
+## 门禁条目
+
+GATES.md 里新增 G347–G356（云端跑，命令与实测输出见仓库主分支 GATES.md 尾部）。
 
 ## 产品问题（要主人拍板）
 
