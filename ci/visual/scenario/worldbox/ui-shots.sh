@@ -287,12 +287,14 @@ sleep 2
 
 # 10 外交面板：K 开面板（产品默认是 L，但 L 在原版是「成就」，原版先吃掉，按 L 出来的是成就界面；
 # options.txt 里把外交键挪到 K、原版成就键置空，产品默认键不动——见报告里的产品问题）。
-key K
-# 兜底：万一 options.txt 的重映射没生效（键位行格式或加载顺序不对），原版成就键已经被
-# 置空，这时按产品的默认键 L 也能开面板；两条路都试完再算失败。
+# 按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，所以云端 options.txt 里
+# 把原版成就键置空（key_key.key.advancements:key.keyboard.unknown），L 才只会落在外交面板上。
+# 注意：写 mod 自己的键位行（key_key.worldbox.key.diplomacy:...）是无效的——mod 的键位在
+# options.txt 读完以后才注册，改不动，实测按 K 毫无反应。
+key L
 if ! wait_log 'diplo-hitbox' 20; then
-  note "  【提示】按 K 没开面板，改试产品默认键 L"
-  key L
+  note "  【提示】按 L 没开面板，再试 K 一次"
+  key K
   wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
 fi
 sleep 3
