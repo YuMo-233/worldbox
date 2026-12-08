@@ -72,6 +72,8 @@ def main(argv: list[str]) -> int:
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--near", action="store_true", help="近处机位：剔除必须为 0")
     mode.add_argument("--far", action="store_true", help="远处机位：必须剔了远处的、近处还画")
+    mode.add_argument("--culled-out", action="store_true",
+                      help="远处机位：整块不画（每帧本帧画必须 0，且距离剔除 ≥ --min-culled）")
     mode.add_argument("--parity", action="store_true", help="同机位牌数不许比基线少")
     ap.add_argument("--baseline", help="--parity 的基线日志（改前那份）")
     ap.add_argument("--baseline-mode", choices=["PERSPECTIVE", "ORTHO"], help="基线只看某种投影")
@@ -96,11 +98,13 @@ def main(argv: list[str]) -> int:
         print(f"[{'PASS' if passed else 'FAIL'}] {name}：{detail}")
 
     if args.near:
-        worst = min(f["drawn"] for f in frames)
+        active = [f for f in frames if f["plates"] > 0]
+        worst = min((f["drawn"] for f in active), default=0)
         culls = max(f["culled"] for f in frames)
         add("近处不剔牌", culls == 0, f"{len(frames)} 帧里最大距离剔除 {culls} 块（要求 0）")
         add("近处照画", worst >= args.min_drawn,
-            f"本帧画最少 {worst} 块（要求 ≥{args.min_drawn}），相机 {frames[-1]['camera']}")
+            f"{len(active)} 个带牌帧里本帧画最少 {worst} 块（要求 ≥{args.min_drawn}），"
+            f"相机 {frames[-1]['camera']}")
     elif args.far:
         candidates = [f for f in frames if f["culled"] >= args.min_culled]
         add("远处该剔", bool(candidates),
@@ -111,6 +115,23 @@ def main(argv: list[str]) -> int:
             add("近的仍画", still >= args.min_drawn,
                 f"被剔的那些帧里本帧画最多 {still} 块（要求 ≥{args.min_drawn}），"
                 f"牌子总数 {candidates[-1]['plates']} 块")
+    elif args.culled_out:
+        # 监工 2026-12-08 口径：600 格以上必须「整块不画」——不是「画了但小」。
+        # 判据同时看两头：本帧画必须恒 0，距离剔除必须 ≥ --min-culled。
+        # 只数「有牌快照」的帧：teleport 途中快照还是空的（牌子 0 块、剔除 0 块），
+        # 拿它算最少剔除会把 7 块全剔的帧冲成 0。
+        active = [f for f in frames if f["plates"] > 0]
+        worst_drawn = max(f["drawn"] for f in frames)
+        add("整块不画", worst_drawn == 0,
+            f"{len(frames)} 帧里本帧画最多 {worst_drawn} 块（要求 0 块），相机 {frames[-1]['camera']}")
+        if not active:
+            add("确实按距离剔掉", False,
+                f"{len(frames)} 帧里没有带牌的快照（牌子 0 块），没法证明剔除发生过")
+        else:
+            worst_cull = min(f["culled"] for f in active)
+            add("确实按距离剔掉", worst_cull >= args.min_culled,
+                f"{len(active)} 个带牌帧里距离剔除最少 {worst_cull} 块（要求 ≥{args.min_culled}），"
+                f"牌子总数 {active[-1]['plates']} 块")
     else:
         if not args.baseline:
             print("[FATAL] --parity 需要 --baseline")

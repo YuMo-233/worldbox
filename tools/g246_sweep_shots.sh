@@ -53,28 +53,27 @@ shot() { # 先删再拍：客户端死了会留上一轮的旧图当证据
 ' "$1" "${off:-0}" >>"$TMP/diaglines.tsv"
 }
 
-# 取某张图拍完那一刻之前的最后一条诊断行（按字节偏移截断再解码，不靠中文 grep）
+# 取某张图拍完那一刻之前的最后一条诊断行（按字节偏移截断再解码，不靠中文 grep）。
+# 解析全在 tools/g246_diag.py 里（日志 GB18030，中文字面经 shell 变量必成乱码），
+# 这里只回 ASCII 六字段：<模式> <相机> <牌子> <候选> <画> <剔除>。
 diag_at() { # 参数：截图文件
   local off; off=$(awk -F'	' -v f="$1" '$1==f{print $2}' "$TMP/diaglines.tsv" | tail -1)
   [ -n "${off:-}" ] || return 0
-  python - "$LOG" "$off" <<'PYD'
-import sys
-p, n = sys.argv[1], int(sys.argv[2])
-raw = open(p, 'rb').read()[:n]
-lines = [l for l in raw.decode('gb18030', 'replace').splitlines() if '名牌诊断' in l]
-print(lines[-1] if lines else '')
-PYD
+  python "$ROOT/tools/g246_diag.py" --log "$LOG" --offset "$off" --shell 2>/dev/null || true
+}
+
+# 诊断行 5 秒一条：落位后等满一个节拍再读，读到的才是「这个机位」那一帧
+diag_fresh() {
+  local off; off=$(stat -c%s "$LOG" 2>/dev/null || echo 0)
+  python "$ROOT/tools/g246_diag.py" --log "$LOG" --offset "${off:-0}" --shell 2>/dev/null || true
 }
 
 ccmd_checked() {
   local cmd="$1" out exec i
   for i in 1 2 3; do
     out=$("$M" -s "$S" call client.command "{\"command\":\"$cmd\"}" 2>/dev/null || true)
-    exec=$(printf '%s' "$out" | python -c 'import sys,json
-try:
-    d=json.load(sys.stdin); print(d.get("executed",""))
-except Exception:
-    print("")' 2>/dev/null || true)
+    # 内联多行 python 在 bash 单引号里会断成语法错（2026-12-08 实测），改用独立脚本
+    exec=$(printf '%s' "$out" | python "$ROOT/tools/g246_json.py" --field executed 2>/dev/null || true)
     if [ "$exec" = "client" ]; then echo "  [ok] $cmd → executed=client"; return 0; fi
     sleep 1
   done
@@ -148,7 +147,10 @@ sleep 2
 echo "== 距离扫描（$DISTS 格）=="
 : >"$TMP/modes.tsv"
 : >"$TMP/diaglines.tsv"
+# 每档一行（TAB，全 ASCII）：距离 模式 相机 牌子 候选 画 剔除 差集块数 → g246_sweep_read.py 出表
+: >"$TMP/diag.tsv"
 MODE_BAD=0
+CULL_BAD=0
 for D in $DISTS; do
   read -r CX CY CZ < <(python - "$D" "${TARGET[@]}" "${UDIR[@]}" "$CAM_RISE_MAX" "$CAM_RISE_K" <<'PY'
 import sys, math
@@ -172,16 +174,24 @@ PY
   python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
   sleep 2
   python "$ROOT/tools/g240_aim.py" --serial "$S" -- "$CX" "$CY" "$CZ" "${TARGET[0]}" "${TARGET[1]}" "${TARGET[2]}" >/dev/null
-  sleep 0.8
-  DIAG=$(diag_at "$OUT/${D}-on.png")
-  # 日志是 GB18030，经套接字回显时中文会碎成替换符：不靠中文标签定位，
-  # 直接吃模式字面（PERSPECTIVE/ORTHO/BLEND）与第一处相机三元组
-  MODE=$(printf '%s' "$DIAG" | grep -aoE 'PERSPECTIVE|ORTHO|BLEND' | head -1)
-  CAM=$(printf '%s' "$DIAG" | grep -aoE '[-0-9]+/[-0-9]+/[-0-9]+' | head -1)
-  printf '%s\t%s\t%s\n' "$D" "${MODE:-未知}" "${CAM:-?}" >>"$TMP/modes.tsv"
+  # 诊断行 5 秒一条：落位后等满一个节拍，读到的才是「这个机位」那一帧
+  sleep 5.5
+  read -r MODE CAM PLATES CANDS DRAWN CULLED <<<"$(diag_fresh)"
+  MODE=${MODE:-}; CAM=${CAM:-?}
+  PLATES=${PLATES:-0}; CANDS=${CANDS:-0}; DRAWN=${DRAWN:-0}; CULLED=${CULLED:-0}
   if [ "$MODE" != "PERSPECTIVE" ]; then
     echo "  [FATAL] ${D} 格投影模式是 ${MODE:-未知}（相机 $CAM）：这一档测的是出框不是剔除，读数作废" >&2
     MODE_BAD=1
+  fi
+  # 600/900/1280 必须「整块不画」：本帧画 0 且距离剔除 >=1，不接受「画了但小」
+  if [ "$D" -ge 600 ] && ! { [ "$DRAWN" -eq 0 ] && [ "$CULLED" -ge 1 ]; }; then
+    echo "  [FATAL] ${D} 格该整块不画（画 0 / 剔 >=1），实测 画 $DRAWN / 剔 $CULLED —— 门槛没生效" >&2
+    CULL_BAD=1
+  fi
+  # 50/120/300 近档必须有牌在画（牌宽/字高由 g246_sweep_read.py 量图断言）
+  if [ "$D" -le 300 ] && [ "$DRAWN" -lt 1 ]; then
+    echo "  [FATAL] ${D} 格本帧画 0 块：近处不该被剔除" >&2
+    CULL_BAD=1
   fi
   scmd "/worldbox ui labels off"; sleep 1
   shot "$OUT/${D}-off.png"
@@ -193,6 +203,10 @@ PY
   tail -n 1 "$TMP/${D}-boxes.txt" | sed 's/^/    /'
   diag_at "$OUT/${D}-on.png" | sed 's/^/    /' || true
   [ "${NB:-0}" -ge 1 ] || echo "  [warn] ${D} 格差集里没有牌（超出剔除线或跑出画面都可能是原因，读数表会写）"
+  # 第 8 列 = 差集块数（0 表示这一档画面上根本没有牌）
+  printf '%s	%s	%s	%s	%s	%s	%s	%s
+' "$D" "$MODE" "$CAM" \
+    "$PLATES" "$CANDS" "$DRAWN" "$CULLED" "${NB:-0}" >>"$TMP/diag.tsv"
 done
 
 echo "== 收尾：恢复重力与名牌开关 =="
@@ -208,3 +222,10 @@ if [ "$MODE_BAD" = 1 ]; then
   echo "  [FATAL] 有档位的投影模式不是 PERSPECTIVE（见 $TMP/modes.tsv），整批扫描作废" >&2
   exit 1
 fi
+
+if [ "${CULL_BAD:-0}" = 1 ]; then
+  echo "  [FATAL] 有档位的画牌数/剔除数不符合新门槛（见上），整批扫描作废" >&2
+  exit 8
+fi
+echo "== 每档诊断读数（$TMP/diag.tsv）=="
+cat "$TMP/diag.tsv"
