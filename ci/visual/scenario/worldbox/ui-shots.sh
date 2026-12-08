@@ -85,6 +85,21 @@ tap_at() { # x y label
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
 key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 返回=$r"; }
+# 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
+# 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
+# 的最终文字），所以「文本回复数到 2」= 自检 1 + 这句的最终回复 1 = 这句轮完了，才敢发下一句，
+# 否则 sendFromInput 会回「上一句还没答完」直接把第二句吞掉。
+wait_stub_text() { # 期望次数 超时秒
+  local want=${1:-1} limit=$(( ${2:-30} * 2 )) n
+  local log="${VB_OUT_DIR:-build}/stub-requests.log"
+  while [ "$limit" -gt 0 ]; do
+    [ -f "$log" ] && n=$(grep -ac 'reply=text' "$log") || n=0
+    [ "$n" -ge "$want" ] && return 0
+    sleep 0.5; limit=$((limit - 1))
+  done
+  note "  【警告】桩模型文本回复只等到 $(grep -ac 'reply=text' "${VB_OUT_DIR:-build}/stub-requests.log" 2>/dev/null || echo 0) 条，想要 $want"
+  return 1
+}
 
 # 元素中心点（GUI 坐标，整数）。优先读产品日志里的 cx/cy：
 #   [worldbox] setup-hitbox / diplo-hitbox / chat-button 都带 cx= cy=
@@ -239,6 +254,9 @@ focus_chat
 type_chat '现在世界什么情况'
 send_chat
 wait_log '参谋调用工具' 90 || note "  【警告】没等到「参谋调用工具」"
+# 工具记录行出现 ≠ 这一轮答完：还要等桩模型把带 tool_result 的最终文字回完，
+# 否则下一句会被「上一句还没答完」吞掉（09 就拍成空聊天面板）。
+wait_stub_text 2 40 || true
 sleep 3
 note "  08 视图 $(state_json)"
 shot "$OUT/08-tool-record.png"
@@ -257,7 +275,13 @@ sleep 2
 # 10 外交面板：K 开面板（产品默认是 L，但 L 在原版是「成就」，原版先吃掉，按 L 出来的是成就界面；
 # options.txt 里把外交键挪到 K、原版成就键置空，产品默认键不动——见报告里的产品问题）。
 key K
-wait_log 'diplo-hitbox' 60 || note "  【警告】没等到 diplo-hitbox 日志"
+# 兜底：万一 options.txt 的重映射没生效（键位行格式或加载顺序不对），原版成就键已经被
+# 置空，这时按产品的默认键 L 也能开面板；两条路都试完再算失败。
+if ! wait_log 'diplo-hitbox' 20; then
+  note "  【提示】按 K 没开面板，改试产品默认键 L"
+  key L
+  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+fi
 sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
