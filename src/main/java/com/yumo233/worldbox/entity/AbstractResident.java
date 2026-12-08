@@ -1,0 +1,178 @@
+package com.yumo233.worldbox.entity;
+
+import org.jetbrains.annotations.Nullable;
+
+import com.yumo233.worldbox.sim.ResidentDuty;
+
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.level.Level;
+
+/**
+ * 居民实体的公共父类（Item 110 B1）。
+ *
+ * <p>为什么是 {@code PathfinderMob} 而不是继承原版 {@code Zombie}：Java 单继承，僵尸 / 骷髅 / 人类
+ * 要共用一个抽象父类，只能从 {@code PathfinderMob} 这一层起。原版僵尸的 AI（{@code ZombieAttackGoal}、
+ * 晒太阳着火、村民转化）本来也不是居民要的——居民的 AI 由模拟层下指令、我们自己写（B2 起），
+ * 所以这里<b>一个原版 goal 都不注册</b>，见 {@link #registerGoals()}。</p>
+ *
+ * <p>四个字段是「模拟名册 ↔ 实体」的对账键：{@code residentId} 是模拟层
+ * {@code Resident.id}，{@code cityId} 是 {@code Resident.cityId}，{@code duty} 是
+ * {@code ResidentDuty}，{@code raceKey} 是种族表 {@link RaceProfile} 的键。四个都走
+ * {@code SynchedEntityData} 同步、都落 NBT，所以 {@code /data get entity} 能直接读出来，
+ * 重启存档也不会丢。</p>
+ *
+ * <p>B1 不挂任何 goal，实体召唤后只会原地站着（重力 / 碰撞还是原版的）；移动、寻路、战斗是 B2。</p>
+ */
+public abstract class AbstractResident extends PathfinderMob {
+
+    public static final String TAG_RESIDENT_ID = "residentId";
+    public static final String TAG_CITY_ID = "cityId";
+    public static final String TAG_DUTY = "duty";
+    public static final String TAG_RACE_KEY = "raceKey";
+
+    private static final EntityDataAccessor<Integer> DATA_RESIDENT_ID =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Integer> DATA_CITY_ID =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<String> DATA_DUTY =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_RACE_KEY =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+
+    protected AbstractResident(EntityType<? extends AbstractResident> type, Level level) {
+        super(type, level);
+        // 居民是模拟名册的一等公民，不能因为离玩家远就被原版 despawn 掉；
+        // 回收只归模拟层（B4 的活跃集），不归原版的 removeWhenFarAway。
+        this.setPersistenceRequired();
+        this.materializeBaseAttributes();
+    }
+
+    /**
+     * 把基础属性实例化出来，让 {@code /data get entity} 的 {@code attributes} 列表非空。
+     *
+     * <p>{@code AttributeMap} 的属性实例是<b>懒建</b>的：{@code getValue(...)} 在实例不存在时
+     * 直接查 {@code AttributeSupplier}，不会在 map 里留实例；而 {@code AttributeMap#save()}
+     * 只写已经建出来的实例。所以不显式建一次的话，{@code data get} 会看到
+     * {@code attributes: []}（2026-12-08 实测），玩家和门禁都读不到 {@code max_health} 的基准值。</p>
+     *
+     * <p>数值仍然全部来自 {@link ResidentAttributes} 注册的 supplier，这里只是「读一次」，
+     * 不写任何数字。</p>
+     */
+    private void materializeBaseAttributes() {
+        this.getAttributes().getInstance(Attributes.MAX_HEALTH);
+        this.getAttributes().getInstance(Attributes.MOVEMENT_SPEED);
+        this.getAttributes().getInstance(Attributes.ATTACK_DAMAGE);
+    }
+
+    /**
+     * B1：不注册任何原版 goal。
+     *
+     * <p>{@code Mob} 的构造器会在字段初始化之前调到这里，所以这里只能为空——要加行为也得等
+     * B2 用自定义 {@code Goal}，并且不能碰原版 {@code Zombie} 那套。</p>
+     */
+    @Override
+    protected void registerGoals() {
+        // 故意留空：B1 只验证「实体存在 + 字段同步 + 原版外观」，行为由 B2 的自定义 AI 接管。
+    }
+
+    @Override
+    protected void defineSynchedData(SynchedEntityData.Builder builder) {
+        super.defineSynchedData(builder);
+        builder.define(DATA_RESIDENT_ID, 0);
+        builder.define(DATA_CITY_ID, 0);
+        builder.define(DATA_DUTY, ResidentDuty.CITIZEN.name());
+        builder.define(DATA_RACE_KEY, "");
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        // 原版 Mob.readAdditionalSaveData 会按 "PersistenceRequired" 覆盖构造函数里设的 true，
+        // 而 /summon 的 NBT 通常不带这个键 → 默认 false。居民的死活归模拟层管（B4 活跃集），
+        // 不能被原版距离 despawn 悄悄回收，所以读档后无条件重新钉住。
+        this.setPersistenceRequired();
+        this.setResidentId(tag.getInt(TAG_RESIDENT_ID));
+        this.setCityId(tag.getInt(TAG_CITY_ID));
+        this.setDuty(parseDuty(tag.getString(TAG_DUTY)));
+        // 老档没有 raceKey 时保留子类构造器写进去的默认值，别写成空串。
+        if (tag.contains(TAG_RACE_KEY)) {
+            this.setRaceKey(tag.getString(TAG_RACE_KEY));
+        }
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.putInt(TAG_RESIDENT_ID, this.getResidentId());
+        tag.putInt(TAG_CITY_ID, this.getCityId());
+        tag.putString(TAG_DUTY, this.getDuty().name());
+        tag.putString(TAG_RACE_KEY, this.getRaceKey());
+    }
+
+    // ---------------------------------------------------------------- 字段
+
+    public int getResidentId() {
+        return this.entityData.get(DATA_RESIDENT_ID);
+    }
+
+    public void setResidentId(int residentId) {
+        this.entityData.set(DATA_RESIDENT_ID, residentId);
+    }
+
+    public int getCityId() {
+        return this.entityData.get(DATA_CITY_ID);
+    }
+
+    public void setCityId(int cityId) {
+        this.entityData.set(DATA_CITY_ID, cityId);
+    }
+
+    public ResidentDuty getDuty() {
+        return parseDuty(this.entityData.get(DATA_DUTY));
+    }
+
+    public void setDuty(ResidentDuty duty) {
+        this.entityData.set(DATA_DUTY, (duty == null ? ResidentDuty.CITIZEN : duty).name());
+    }
+
+    public String getRaceKey() {
+        return this.entityData.get(DATA_RACE_KEY);
+    }
+
+    public void setRaceKey(String raceKey) {
+        this.entityData.set(DATA_RACE_KEY, raceKey == null ? "" : raceKey);
+    }
+
+    /** 这个居民的外形 / 属性表项；未知键落回人类（{@link RaceProfile#byKey(String)}）。 */
+    public RaceProfile getRaceProfile() {
+        return RaceProfile.byKey(this.getRaceKey());
+    }
+
+    /** 一行诊断文本，给 {@code /worldbox residents list} 和日志用。 */
+    public String describe() {
+        return "#" + this.getResidentId()
+                + " " + (this.getRaceKey().isEmpty() ? "?" : this.getRaceKey())
+                + " 城" + this.getCityId()
+                + " " + this.getDuty().name()
+                + " @" + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f",
+                        this.getX(), this.getY(), this.getZ());
+    }
+
+    /** 手改档里写了未知职业名时落回 {@link ResidentDuty#CITIZEN}，不让整个存档读崩。 */
+    private static ResidentDuty parseDuty(@Nullable String name) {
+        if (name == null || name.isEmpty()) {
+            return ResidentDuty.CITIZEN;
+        }
+        try {
+            return ResidentDuty.valueOf(name);
+        } catch (IllegalArgumentException ignored) {
+            return ResidentDuty.CITIZEN;
+        }
+    }
+}

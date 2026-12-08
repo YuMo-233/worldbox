@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.command;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -22,6 +24,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -33,6 +36,7 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.GodPermissions;
@@ -121,6 +125,10 @@ public final class WorldBoxCommands {
                                 .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
                                 .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
                                 .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8)))))
+                // ---- 实体居民（Item 110 B1）：真实体名单。跟 sim residents（模拟名册）分开，
+                // B1 阶段两边还没绑定，这里只报世界里真存在、带 residentId 的实体。 ----
+                .then(gated("residents")
+                        .then(Commands.literal("list").executes(context -> residentsList(context.getSource()))))
                 // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
                 .then(gated("pixel")
                         .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
@@ -612,6 +620,33 @@ public final class WorldBoxCommands {
         for (int i = 0; i < shown; i++) {
             String line = roster.get(i).describe();
             WorldBoxMod.LOGGER.info("[worldbox] sim resident: {}", line);
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox residents list}：世界里真实存在的居民实体名单（Item 110 B1）。
+     *
+     * <p>和 {@code /worldbox sim residents}（模拟名册）刻意分开：B1 还没把名册和实体绑起来，
+     * 这里只报「有实体、带 residentId」的那些，用于召唤后对账（G211-2）。按 residentId 升序，
+     * 每行一个 {@link AbstractResident#describe()}。</p>
+     */
+    private static int residentsList(CommandSourceStack source) {
+        ServerLevel level = source.getLevel();
+        List<AbstractResident> residents = new ArrayList<>();
+        for (Entity entity : level.getAllEntities()) {
+            if (entity instanceof AbstractResident resident) {
+                residents.add(resident);
+            }
+        }
+        residents.sort(Comparator.comparingInt(AbstractResident::getResidentId));
+        String head = "实体居民 " + residents.size() + " 人 · " + level.dimension().location();
+        WorldBoxMod.LOGGER.info("[worldbox] residents list: {}", head);
+        source.sendSuccess(() -> Component.literal(head), false);
+        for (AbstractResident resident : residents) {
+            String line = resident.describe();
+            WorldBoxMod.LOGGER.info("[worldbox] resident entity: {}", line);
             source.sendSuccess(() -> Component.literal(line), false);
         }
         return 1;
