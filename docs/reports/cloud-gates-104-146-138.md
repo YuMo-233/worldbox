@@ -4,9 +4,11 @@
 所以整体搬到 GitHub Actions 的 `visual.yml` 上跑。**本轮全程没有起本机客户端**，没用 mcgate 槽位，
 没跑本机 gradle，图只留在 artifact 里没回看。
 
-- 分支：`YuMo-233/cloud-gates-3`（**base = `YuMo-233/yumo-item104-blood-marchline`**：Item 104 的资产
-  `WarArtLayer` / `WarArtGeometry` / `tools/g104_war_gates.py` 在 PR #25 那条分支上，master 还没有；
-  开向 master 会把 104 的九个文件全算成本 PR 的改动，开向 104 分支评审只剩新增的十个文件）
+- 分支：`YuMo-233/cloud-gates-3`，PR **#36 → master**。这个 PR 的 19 个改动文件里 9 个是 **PR #25（Item 104）**
+  的资产 —— 云端跑 104 必须有它们（`WarArtLayer` / `WarArtGeometry` / `tools/g104_war_gates.py` /
+  `tools/war_shot_stats.py` 等），而 master 还没有，所以分支从 `YuMo-233/yumo-item104-blood-marchline`
+  拉出、再合并了当前 master。开向 104 分支反而更脏（master 那 37 个提交全算进 diff，91 个文件），
+  故取 base = master，评审只看新增的 10 个文件。
 - 工具层：mc-ai-scaffold `@visual-v3`（任务书写 v2，实际 master 的 `visual.yml` 已钉 v3；v2 的
   `fonts-noto-cjk` 在 v3 里继承着，涉及 AUI 文字的判据本报告里只判结构不判字形）
 - 新增文件 10 个（见 PR），**判据常量一个没动**，`prep-yumoai.sh` 与 master 一字不差
