@@ -1,0 +1,109 @@
+package com.yumo233.worldbox.client.ui;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * 外交面板的「页面 ↔ 代码 ↔ 语言文件」契约（工单 Item 123 §2，G321）。
+ *
+ * <p>{@link DiplomacyScreen} 靠 {@code getElementById} 找元素、靠 {@code <translation>} 出中文：
+ * id 拼错、页面没进 {@link HudResources#UI_FILES}、语言键只加了一边，界面在真机上就是一片空白或一串
+ * {@code worldbox.diplomacy.*}。这里用纯文本把三件事钉死，不起客户端。</p>
+ */
+class DiplomacyPageTest {
+
+    private static final Pattern TRANSLATION = Pattern.compile("<translation>([^<]+)</translation>");
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = DiplomacyPageTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertNotNull(in, "classpath 里没有 " + path + "（没打进 jar 或者路径写错）");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void pageHasEveryIdTheScreenWrites() throws IOException {
+        String html = resource("worldbox/pages/hud/diplomacy.html");
+        String[] ids = {
+                // 壳与状态
+                "diplomacy", "ui-day", "ui-pending", "ui-role", "ui-msg", "ui-keyhint",
+                // 写信 / 答复
+                "ui-type", "type-prev", "ui-send", "input-target", "input-note",
+        };
+        for (String id : ids) {
+            assertTrue(html.contains("id=\"" + id + "\""), "diplomacy.html 缺元素 id=" + id);
+        }
+        // 固定行池：每边 8 行、联盟/停战各 3 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
+        for (int i = 0; i < 8; i++) {
+            for (String prefix : new String[] {"inbox-row-", "inbox-line-", "inbox-accept-",
+                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-"}) {
+                assertTrue(html.contains("id=\"" + prefix + i + "\""), "缺行池元素 id=" + prefix + i);
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            assertTrue(html.contains("id=\"alliance-line-" + i + "\""), "缺联盟行 alliance-line-" + i);
+            assertTrue(html.contains("id=\"truce-line-" + i + "\""), "缺停战行 truce-line-" + i);
+        }
+        assertTrue(!html.contains("id=\"inbox-row-8\""), "行池多出来的行没有代码去填，别扩到 8 行以上");
+    }
+
+    @Test
+    void everyPageTranslationKeyExistsInBothLanguages() throws IOException {
+        String html = resource("worldbox/pages/hud/diplomacy.html");
+        String zh = resource("assets/worldbox/lang/zh_cn.json");
+        String en = resource("assets/worldbox/lang/en_us.json");
+
+        Matcher matcher = TRANSLATION.matcher(html);
+        List<String> keys = new ArrayList<>();
+        while (matcher.find()) {
+            if (!keys.contains(matcher.group(1))) {
+                keys.add(matcher.group(1));
+            }
+        }
+        assertTrue(keys.size() >= 8, "页面里的语言键太少，八成忘了用 <translation>：" + keys);
+        for (String key : keys) {
+            assertTrue(key.startsWith("worldbox.diplomacy."), "外交面板的键必须挂在 worldbox.diplomacy.* 下：" + key);
+            assertTrue(zh.contains("\"" + key + "\""), "zh_cn.json 缺键 " + key);
+            assertTrue(en.contains("\"" + key + "\""), "en_us.json 缺键 " + key);
+        }
+    }
+
+    @Test
+    void pageLeaksNoEnglishFieldNames() throws IOException {
+        String html = resource("worldbox/pages/hud/diplomacy.html");
+        // 红线（工单）：玩家看到的是中文句子，页面里不许出现存档字段名，也不许 key = value 那种写法
+        for (String forbidden : new String[] {"polityId", "mailType", "warPrepDays", "typeOrdinal",
+                "fromPolityId", "toPolityId", "mailId"}) {
+            assertTrue(!html.contains(forbidden), "页面里漏出了英文字段名 " + forbidden);
+        }
+        assertTrue(!html.contains(" = "), "页面里不许出现 key = value 这种写法");
+    }
+
+    @Test
+    void pageShipsWithTheHudBundle() {
+        assertTrue(HudResources.UI_FILES.contains("diplomacy.html"),
+                "新页面必须加进 UI_FILES，否则客户端启动时不会解压，ApricityScreen 会拿到空文档");
+        assertTrue(HudResources.UI_FILES.contains("hud.css"), "样式表要一起解压");
+        assertTrue(Integer.parseInt(HudResources.UI_VERSION) >= 7,
+                "加了 diplomacy.html 与配套 css 之后 UI_VERSION 要 >= 7（当前 " + HudResources.UI_VERSION + "）");
+    }
+
+    @Test
+    void diplomacyStylesExist() throws IOException {
+        String css = resource("worldbox/pages/hud/hud.css");
+        for (String selector : new String[] {".wb-diplo {", ".wb-diplo-cols", ".wb-diplo-col",
+                ".wb-diplo-row", ".wb-diplo-text", ".wb-btn-bad"}) {
+            assertTrue(css.contains(selector), "hud.css 缺样式：" + selector);
+        }
+    }
+}

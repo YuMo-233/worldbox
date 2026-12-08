@@ -105,6 +105,8 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
         // 对局设置界面：按钮动作（C→S）+ 对局界面状态（S→C），同样单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GameSetupNetwork::onRegisterPayloads);
+        // 外交面板（Item 123）：面板动作（C→S）+ 信箱 / 联盟 / 回执（S→C），单开一个 registrar
+        modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
@@ -126,6 +128,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SetupSyncService.class);
         // 对局界面状态同步：ServerTickEvent.Pre 里查「状态指纹」，变了就给所有人推一份
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
+        // 外交面板数据（Item 123）：倒计时 / 过期公告 / 定时推面板，以及「玩家自己王国」的解析
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

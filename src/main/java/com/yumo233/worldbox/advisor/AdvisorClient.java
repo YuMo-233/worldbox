@@ -16,16 +16,20 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.client.ui.DiplomacyClientState;
+import com.yumo233.worldbox.client.ui.DiplomacyText;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultInbox;
 import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.net.DiplomacyViewPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.yumoai.ContextProvider;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.tool.AiTool;
@@ -81,6 +85,12 @@ public final class AdvisorClient {
     /** 等玩家确认的大动作（同一时间只有一个）。 */
     private static final AtomicReference<PlanConfirm.Stashed> PENDING_PLAN = new AtomicReference<>();
 
+    /** 新信主动汇报：只在信箱待答复数变多时报一句，还有冷却。 */
+    private static final MailWatch MAIL_WATCH = new MailWatch();
+
+    /** 主动汇报那句话的外壳语言键（参数是 {@link MailDigest#headline} 给的一句）。 */
+    private static final String KEY_REPORT = "worldbox.diplomacy.report";
+
     private static volatile int selfPolityId;
     private static boolean toolsOn;
 
@@ -121,8 +131,22 @@ public final class AdvisorClient {
                 unregisterTools();
             }
         }
+        // 信箱是另一条下行通道：这里也收一份，面板没开时参谋照样读得到、也照样能主动汇报。
+        DiplomacyClientState.frame();
         flushOutbound();
         drainResults();
+        reportNewMail();
+    }
+
+    /** 有新信就主动说一句（每封只报一次 + 冷却，见 {@link MailWatch}）。 */
+    private static void reportNewMail() {
+        Minecraft minecraft = Minecraft.getInstance();
+        long tick = minecraft.level == null ? 0L : minecraft.level.getGameTime();
+        String headline = MAIL_WATCH.onView(DiplomacyClientState.snapshot(), tick, DiplomacyText.labeler());
+        if (headline != null) {
+            showMessage(Component.translatable(KEY_REPORT, headline).getString());
+            LOGGER.info("[worldbox] 参谋主动汇报新信：{}", headline);
+        }
     }
 
     private static void registerTools() {
@@ -133,7 +157,7 @@ public final class AdvisorClient {
             YumoAi.registerTool(tool);
         }
         toolsOn = true;
-        LOGGER.info("[worldbox] 参谋工具已注册（5 个）");
+        LOGGER.info("[worldbox] 参谋工具已注册（8 个）");
     }
 
     private static void unregisterTools() {
@@ -146,6 +170,7 @@ public final class AdvisorClient {
         toolsOn = false;
         PENDING_PLAN.set(null);
         PlanConfirm.clearCredit();
+        MAIL_WATCH.reset();
         LOGGER.info("[worldbox] 参谋工具已注销");
     }
 
@@ -184,7 +209,10 @@ public final class AdvisorClient {
      */
     public static String contextText() {
         SimSnapshot snapshot = SimClientState.snapshot();
-        return AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+        String world = AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+        // 信箱只放「没答复的 + 近 3 天新到的」简报（见 MailDigest），全文留给 read_mail 工具
+        String mail = MailDigest.digest(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
+        return mail.isEmpty() ? world : world + "\n" + mail;
     }
 
     /** 当前玩家自己的政体 id；不在对局 / 还没定政体时是 0。 */
@@ -232,12 +260,13 @@ public final class AdvisorClient {
         switch (outcome.step()) {
             case EXECUTE -> {
                 PlanConfirm.Stashed action = outcome.action();
-                List<String> args = List.of(
-                        Integer.toString(action.toPolityId()),
-                        action.kind().kind(),
-                        action.text(),
-                        AiActionService.CONFIRMED);
-                submit(AiActionService.KIND_SEND_MAIL, args, outcome.label());
+                switch (action) {
+                    case PlanConfirm.SendMail send -> submit(AiActionService.KIND_SEND_MAIL,
+                            List.of(Integer.toString(send.toPolityId()), send.kind().kind(), send.text(),
+                                    AiActionService.CONFIRMED), outcome.label());
+                    case PlanConfirm.ReplyMail reply -> submit(AiActionService.KIND_RESPOND_MAIL,
+                            replyArgs(reply), outcome.label());
+                }
                 LOGGER.info("[worldbox] 计划已确认，按暂存的参数发出：{}", outcome.label());
             }
             case ASK_MODEL -> {
@@ -252,6 +281,14 @@ public final class AdvisorClient {
                 LOGGER.info("[worldbox] 计划已确认，但没有可执行的动作：{}", outcome.label());
             }
         }
+    }
+
+    /** 确认后的答复动作参数：{@code [信件编号, accept|reject|counter, 反提要回哪种信]}。 */
+    private static List<String> replyArgs(PlanConfirm.ReplyMail reply) {
+        return List.of(
+                Long.toString(reply.mailId()),
+                reply.option(),
+                reply.counterKind() == null ? "" : reply.counterKind().kind());
     }
 
     // ---------------------------------------------------------------- 工具后端
@@ -305,7 +342,7 @@ public final class AdvisorClient {
                 return send(AiActionService.KIND_SEND_MAIL,
                         List.of(Integer.toString(toPolityId), kind.kind(), text, AiActionService.CONFIRMED));
             }
-            PENDING_PLAN.set(new PlanConfirm.Stashed(toPolityId, kind, text));
+            PENDING_PLAN.set(new PlanConfirm.SendMail(toPolityId, kind, text));
             String recorded = "「对 #" + toPolityId + " " + kind.displayName() + "」";
             if (confirmed) {
                 return AdvisorTools.Result.ok("没核对到玩家刚才的确认记录（可能已经过期，或者已经用掉一次），这条没发。"
@@ -314,6 +351,51 @@ public final class AdvisorClient {
             return AdvisorTools.Result.ok("这是要玩家点头的大动作：已经记住 " + recorded
                     + "。现在用 submit_plan 交一份计划（summary 一句话说清要干什么，steps 写 3 到 6 条），"
                     + "玩家点确认后才会真的发出；在确认之前别说已经宣战。");
+        }
+
+        @Override
+        public String mailboxText() {
+            return MailDigest.full(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
+        }
+
+        @Override
+        public String allianceText() {
+            return MailDigest.alliances(DiplomacyClientState.snapshot(), DiplomacyText.labeler());
+        }
+
+        @Override
+        public AdvisorTools.Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text) {
+            AdvisorMailKind kind = counterKind;
+            if ("counter".equals(option) && kind == null) {
+                // 反提默认回同一类信：从信箱里找出那封，沿用它的类型
+                kind = AdvisorMailKind.fromMailType(incomingType(mailId));
+                if (kind == null) {
+                    return AdvisorTools.Result.fail("第 " + mailId + " 号信反提时得说明回哪种信："
+                            + "threat（威胁）/ negotiate（谈判结盟）/ peace（求和）");
+                }
+            }
+            PlanConfirm.ReplyMail stashed = new PlanConfirm.ReplyMail(mailId, option, kind, text == null ? "" : text);
+            PENDING_PLAN.set(stashed);
+            String body = stashed.text().isEmpty() ? "" : "，正文是「" + stashed.text() + "」";
+            return AdvisorTools.Result.ok("回信已经拟好（" + stashed.label() + "）" + body
+                    + "。现在用 submit_plan 交一份计划（summary 一句话，steps 写 2 到 4 条），"
+                    + "玩家在计划卡上点「就这么干」之后才真的答复；在那之前别说已经答复了。");
+        }
+
+        /** 收到的某封信是哪一类（反提时沿用）；找不到返回 {@code null}。 */
+        private MailType incomingType(long mailId) {
+            DiplomacyViewPayload view = DiplomacyClientState.snapshot();
+            if (view == null) {
+                return null;
+            }
+            for (DiplomacyViewPayload.MailView mail : view.inbox()) {
+                if (mail.id() == mailId) {
+                    MailType[] all = MailType.values();
+                    int ordinal = mail.typeOrdinal();
+                    return ordinal >= 0 && ordinal < all.length ? all[ordinal] : null;
+                }
+            }
+            return null;
         }
     }
 
