@@ -70,6 +70,9 @@ aiscaffold 带一个「AI 接管」机制，调试时会遇到：
    - `run/saves/` 单人存档
    - `run/crash-reports/` 崩溃报告
 4. 语言：默认跟随客户端设置；中文界面在 `run/options.txt` 的 `lang:zh_cn`。**中文文本用于锚点匹配，英文界面下同位置文本不同，先读 `/api/state` 或 dump 再动手。**
+5. `run/logs/latest.log` 是 **GBK**：`ci/visual/scenario/**` 等脚本按 UTF-8 中文 pattern grep 会全空，表现为假红（如 `00-view-info 读不到`）。
+   跑这类脚本前先 `tail -n 0 -f run/logs/latest.log | iconv -f GBK -t UTF-8 -c >> build/latest-utf8.log`，并把 `VB_RUN_LOG` 指到该镜像（脚本不改）。
+   Windows 商店版 `python3` 是占位 stub（`python3 -c` 返回码 49、无输出），脚本调 python3 时要在 PATH 前面放一个真 python 的包装。
 
 ### 2.2 测试存档约定（调试数据）
 - 调试用世界一律以 `_debug_` 开头命名，如 `_debug_sandbox`、`_debug_city`；方便识别，清理时不会误删真人存档。
