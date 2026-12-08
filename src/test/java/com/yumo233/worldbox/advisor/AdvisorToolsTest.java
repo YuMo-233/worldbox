@@ -15,7 +15,7 @@ import com.yumo233.yumoai.tool.AiTool;
 import com.yumo233.yumoai.tool.ToolReply;
 
 /**
- * 八个工具的注册面与参数校验（工单 §3、§5，G312）。
+ * 八个工具的注册面与参数校验（工单 §3、§5，G322）。
  *
  * <p>全部走假 {@link AdvisorTools.Backend}：工具层不碰 Minecraft，直接喂 JSON 字符串，
  * 断言「谁被拒、拒的理由里有没有能给模型看的数字」。</p>

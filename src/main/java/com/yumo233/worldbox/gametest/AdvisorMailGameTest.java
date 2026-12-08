@@ -25,7 +25,7 @@ import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SandboxSim;
 
 /**
- * 外交信箱与参谋汇报在真服务端进程里的行为（工单 §1 / §3，G313 ~ G315）。
+ * 外交信箱与参谋汇报在真服务端进程里的行为（工单 §1 / §3，G318 ~ G320）。
  *
  * <p>跟 {@link AdvisorActionGameTest} 一样不碰 {@code SimHost}：直接 new 一台定死 seed 的
  * {@link SandboxSim}，测的是「网络包进来之后那一半」。信箱视图走
@@ -40,10 +40,10 @@ public class AdvisorMailGameTest {
     private static final long SEED = 20261206L;
     private static final int SIZE = 256;
 
-    // ------------------------------------------------------------ G313
+    // ------------------------------------------------------------ G318
 
-    /** G313：只有收信人自己能答复；第三方（哪怕客户端说自己就是收信人也不行）被拒且信还是待答复。 */
-    @GameTest(template = "empty", timeoutTicks = 400, batch = "g313")
+    /** G318：只有收信人自己能答复；第三方（哪怕客户端说自己就是收信人也不行）被拒且信还是待答复。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "g318")
     public static void only_receiver_can_answer_mail(GameTestHelper helper) {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
@@ -68,10 +68,10 @@ public class AdvisorMailGameTest {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------ G314
+    // ------------------------------------------------------------ G319
 
-    /** G314：参谋只在「待答复封数变多」时说一句；同一份视图不重复说，冷却期内压住。 */
-    @GameTest(template = "empty", timeoutTicks = 400, batch = "g314")
+    /** G319：参谋只在「待答复封数变多」时说一句；同一份视图不重复说，冷却期内压住。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "g319")
     public static void advisor_reports_new_mail_once(GameTestHelper helper) {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
         int me = sim.foundPolity("我国", 0xFFFF0000);
@@ -106,10 +106,10 @@ public class AdvisorMailGameTest {
         helper.succeed();
     }
 
-    // ------------------------------------------------------------ G315
+    // ------------------------------------------------------------ G320
 
-    /** G315：参谋改完城策，导出的 SimStateRecord（存档 / 客户端读的那份）里真变了。 */
-    @GameTest(template = "empty", timeoutTicks = 400, batch = "g315")
+    /** G320：参谋改完城策，导出的 SimStateRecord（存档 / 客户端读的那份）里真变了。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "g320")
     public static void sim_state_sees_ai_city_policy(GameTestHelper helper) {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
         int me = sim.foundPolity("我国", 0xFFFF0000);

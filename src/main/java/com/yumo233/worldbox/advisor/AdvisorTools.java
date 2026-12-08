@@ -15,8 +15,9 @@ import com.yumo233.yumoai.tool.ToolReply;
  * （{@link AdvisorToolArgs}）、<b>转发</b>（{@link Backend}）。真正读快照的是客户端、
  * 真正改世界的是服务端 —— 工具本身不认识 Minecraft，单测可以拿假 Backend 直接跑。</p>
  *
- * <p>所有回执都截到 {@value #MAX_REPLY_CHARS} 字：模型吃的是「改了几座、成没成」，
- * 不是整张城表。</p>
+ * <p>回执都截断：一般的截到 {@value #MAX_REPLY_CHARS} 字 —— 模型吃的是「改了几座、成没成」，
+ * 不是整张城表；{@code read_mail} / {@code list_alliances} 这种翻清单的截到
+ * {@value #MAX_BULK_REPLY_CHARS}，200 字装不下两边各 12 封信。</p>
  */
 public final class AdvisorTools {
 

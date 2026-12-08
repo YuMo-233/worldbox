@@ -14,7 +14,7 @@ import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
- * 外交面板的「页面 ↔ 代码 ↔ 语言文件」契约（工单 Item 123 §2，G311）。
+ * 外交面板的「页面 ↔ 代码 ↔ 语言文件」契约（工单 Item 123 §2，G321）。
  *
  * <p>{@link DiplomacyScreen} 靠 {@code getElementById} 找元素、靠 {@code <translation>} 出中文：
  * id 拼错、页面没进 {@link HudResources#UI_FILES}、语言键只加了一边，界面在真机上就是一片空白或一串

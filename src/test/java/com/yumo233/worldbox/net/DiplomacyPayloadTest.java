@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.sim.MailType;
 
 /**
- * 信件类型的 ordinal 顺序（G302 的一部分）。
+ * 信件类型的 ordinal 顺序（G317 的一部分）。
  *
  * <p>存档按 ordinal 写一个字节，所以顺序只能往后加：不能插队、不能改名、不能删。这条测试刻意
  * <b>不碰</b> {@code DiplomacyActionPayload} / {@code DiplomacyViewPayload} —— 那两个 record 实现

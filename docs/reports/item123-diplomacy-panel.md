@@ -22,7 +22,7 @@
 
 ## 二、外交面板（真 Screen）
 
-- 页面 `worldbox/pages/hud/diplomacy.html`（`HudResources.UI_VERSION` 升到 `7`，`UI_FILES` 同步加页）；
+- 页面 `worldbox/pages/hud/diplomacy.html`（`HudResources.UI_VERSION` 升到 `10`，`UI_FILES` 同步加页）；
   `client/ui/DiplomacyScreen` 与 `client/DiplomacyKeys`（默认 **L**，键名走 `worldbox.key.diplomacy`）。
 - 左栏「别人对我做的事」、右栏「我对别人做的事」，每条是「第 N 天 · 谁对谁 · 事项 · 状态」，
   待答复的带「接受 / 拒绝 / 反提」三个小按钮；反提 = 回一封同类型的信给对方。
@@ -40,7 +40,7 @@
 - 主动汇报：`MailWatch` 按 `pendingInbox` 增量说一句，冷却 `COOLDOWN_TICKS = 1200`（60 秒）。
   比较基准是「上次真说出口时的封数」，冷却期里涨上去的信到期后补说，不会永久漏报。
 - 工具（`AdvisorTools`，共 8 个）新增：
-  - `read_mail`：信箱全文（`MailDigest.full`，700 字封顶）；
+  - `read_mail`：信箱全文（`MailDigest.full`，900 字封顶）；
   - `list_alliances`：联盟与停战清单；
   - `draft_mail`：按 `mailId + option + kind? + text` 起草回信，**只暂存、不执行**，
     必须再交一份 `submit_plan`，玩家在计划卡上点「就这么干」才真答复。
@@ -58,9 +58,18 @@
 
 ## 五、验证入口
 
-- 单测：`DiplomacyPayloadTest`（编解码往返 / 超限 / ordinal 冻结）、`MailDigestTest`、
-  `MailWatchTest`、`AdvisorToolsTest`（8 工具 + 回信入参校验）、`AiActionRespondMailTest`（越权与反提）、
-  `DiplomacyPageTest`（页面 id / 语言键 / 无英文键名 / 页面入包）。
-- GameTest：`AdvisorMailGameTest`（非收信人不能答复、新信汇报节流、AI 改城策后 `SimStateRecord` 真变）；
+- 单测：`MailDigestTest`、`MailWatchTest`、`AdvisorToolsTest`（8 工具 + 回信入参校验）、
+  `ToolRegistryTest`（没工具时 `YumoAiTools.snapshot()` 是空表 → 请求不带 `tools` 字段；八个工具注册后能按名字找回、注销后不留残渣）、
+  `DiplomacyPageTest`（页面 id / 语言键 / 无英文键名 / 页面入包）、
+  `DiplomacyPayloadTest`（只钉 `MailType` ordinal 冻结）。
+- GameTest：`DiplomacyPayloadGameTest`（视图与动作包编解码往返、超限列表截断、恶意长度拒收）；
+  `AdvisorMailGameTest`（非收信人不能答复、新信汇报节流、AI 改城策后 `SimStateRecord` 真变）。
   宣战后 `warPrepDays` 倒计时进战争态仍由 `AdvisorActionGameTest`（G255）覆盖。
-- 门禁：`GATES.md` 自 G315 起追加；CI 实测读数写在那里。
+- **单测源集看不到 `net.minecraft` / `io.netty`**（`build.gradle` 只给 test 加了 junit/joml/gson），
+  所以凡是引用实现 `CustomPacketPayload` 的 record 的测试都会在运行期 `NoClassDefFoundError`。
+  解法是 `MailboxView` 这层纯 Java 接口 + `FakeMailbox` 夹具：纯逻辑测试只认接口，
+  编解码这类真需要 `FriendlyByteBuf` 的用例一律下放到 GameTest。别再试 `unitTest { enable() }`，
+  那条路会让两个模组导出同一个包而 `ResolutionException`。
+  越权答复的单测因此删掉（`AiActionRespondMailTest`），覆盖由 `AdvisorMailGameTest` 的
+  `only_receiver_can_answer_mail` 顶替。
+- 门禁：`GATES.md` 自 G317 起追加（G316 已被 yumoai 1.1.6 那条占用）；CI 实测读数写在那里。

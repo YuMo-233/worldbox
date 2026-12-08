@@ -17,7 +17,7 @@ import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SimRules;
 
 /**
- * 外交两条包的编解码往返（G316）。
+ * 外交两条包的编解码往返（G317）。
  *
  * <p>为什么放在 GameTest 而不是单测：{@code STREAM_CODEC} 是
  * {@code StreamCodec<FriendlyByteBuf, ...>}，跑它得看见 {@code net.minecraft} 与 {@code io.netty}，
@@ -31,8 +31,8 @@ import com.yumo233.worldbox.sim.SimRules;
 @PrefixGameTestTemplate(false)
 public class DiplomacyPayloadGameTest {
 
-    /** G316：编解码往返与畸形包拒绝。 */
-    @GameTest(template = "empty", timeoutTicks = 200, batch = "g316")
+    /** G317：编解码往返与畸形包拒绝。 */
+    @GameTest(template = "empty", timeoutTicks = 200, batch = "g317")
     public static void diplomacy_payloads_round_trip(GameTestHelper helper) {
         DiplomacyViewPayload original = new DiplomacyViewPayload(
                 7, 23L, true, "寄出去了",
