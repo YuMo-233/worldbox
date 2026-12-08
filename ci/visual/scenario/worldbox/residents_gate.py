@@ -9,16 +9,25 @@
   S2 `[worldbox] residents list:` 头行的「实体居民 N 人」= 3；
   S3 /data get entity 的 NBT 原文（日志抓不到时看 mc.runCommand 的 JSON 回执里有没有数字，
      两条都没有就按「云端通道不可达」如实记，不当证据用）；
-  S4 相机行 = 场景写死的机位。
+  S4 相机：/data get entity @a Pos 读到的玩家坐标（旁观者相机挂在玩家身上）应当就是场景
+     写死的机位 —— 名牌诊断行在近景段不刷新（实测停在 tp 前的坐标），不能拿它当证据；
+  S0 场景搭建完整：client.log 里不许出现 "That position is not loaded"（/fill 只认已加载
+     区块，先 fill 再 tp 会一条都不放，run 48091632789 就是这么翻的车）。
 
 【外观断言】（像素级，同机位「有实体帧 vs 无实体参照帧」做差分）
   P1 单人特写里恰有一个成规模的像素团（面积区间 + bbox 高度区间），位置对得上该种族的 x；
   P2 三人同框里至少三个团（= 三个种族都画出来了）；
-  P3 僵尸与玩家的剪影有差异：等世界尺度重采样后 XOR/并集 ≥ XOR_MIN，且玩家/僵尸的
-     bbox 宽比 ≥ WIDTH_RATIO_MIN（僵尸手臂前伸 → 侧面不再外扩，剪影变窄）；
+  P3 僵尸与玩家的剪影有差异，两条都成立才算：
+      · P3a 等世界尺度重采样后 XOR/并集 ≥ XOR_MIN；
+      · P3b 脚底往上 0.60~0.80 格那一段的**平均剪影宽**比 ≥ HIP_RATIO_MIN（玩家模型手臂
+        贴体下垂，这一段含手臂 ≈1.0 格；僵尸模型手臂被 animateZombieArms 抬到前伸，
+        这一段只剩躯干+腿 ≈0.5 格。注意**不要**用整段 bbox 宽度：脚底投影的影子
+        两种体型一样宽，会把这条判据抹平）；
   P4 骷髅躯干带平均亮度 / 僵尸躯干带平均亮度 ≥ TORSO_LUM_MIN（骷髅贴图偏白）。
   另外把「同一个人跨像素风两组」的 XOR 当阴性对照一起打出来：种族差必须明显大于
   渲染模式差，否则说明 XOR 只是噪声。
+  像素尺度（ppb，px/格）必须落在 PPB_RANGE 里：7 格特写、854×480 云端帧的合理量级，
+  不在量级里说明机位不对，整套像素读数都作废。
 
 阈值一律取「物理上应该差多少」定，不按实测往回放宽；判不过来就写「不成立」。
 只输出数字与结论，不打印图片本体。
@@ -53,14 +62,18 @@ MAX_BLOB_FRACTION = 0.25  # 单个团不超过整帧 1/4（人是近景特写，
 MIN_BLOB_HEIGHT = 50     # 1.8 格人形在 7 格外 ppb≈60 → 约 110 px；50 px 是「至少看得出是人」
 MAX_BLOB_HEIGHT = 460    # 超过 460 px（≈ 5.4 格）不可能是 1.8 格的人
 FOOT_TRIM = 0.06         # bbox 底部 6% 是脚底投影带（正午影子），剪影量测前去
-WIDTH_RATIO_MIN = 1.15   # 玩家模型宽 1.125 格 vs 僵尸手臂前伸后 0.875 格 → 期望 1.29
-XOR_MIN = 0.10           # 等尺度剪影 XOR/并集；仅宽度差一项就贡献 ~0.08
-TORSO_LUM_MIN = 1.15     # 骷髅贴图 RGB≈0.93 vs 僵尸≈0.25，亮度比期望 ~1.8
+BODY_HEIGHT = 1.87       # 1.8 格人形 + 模型头部余量；脚底 = 剪影顶边 + BODY_HEIGHT*ppb
+HIP_BAND = (0.60, 0.80)  # 髋带：脚底往上多少格 —— 玩家含垂臂（≈1.0 格）、僵尸只剩躯干（≈0.5 格）
+HIP_RATIO_MIN = 1.50     # 实测 1.97（像素风开）/2.04（关），物理期望 ≈2.0，给 30% 余量
+PPB_RANGE = (30.0, 60.0)  # px/格 量级：7 格特写、854×480 云端帧实测 42.4，不在量级则整套读数作废
+XOR_MIN = 0.10           # 等尺度剪影 XOR/并集；实测跨种族 0.277、同人跨渲染模式 0.070
+TORSO_LUM_MIN = 1.15     # 骷髅贴图 RGB≈0.93 vs 僵尸≈0.25，亮度比期望 ~1.8，实测 2.24
 BAND_Y = (0.25, 0.55)    # 躯干带：trim 后 bbox 高度 25%~55%
 BAND_X = (0.25, 0.75)    # 躯干带：trim 后 bbox 宽度 25%~75%
 XOR_WINDOW = (1.5, 2.2)  # 等尺度窗口：宽 1.5 格 × 高 2.2 格（1.8 格人形+余量）
 XOR_GRID = (48, 96)
 POS_TOL_BLOCKS = 0.8     # 单人特写里团心允许离该种族 x 多少格
+CAMERA_TOL_BLOCKS = 1.0  # /data get entity @a Pos 读到的相机坐标与场景写死的机位差
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +185,30 @@ def mask_stats(mask, w, bbox):
             "filled": sum(mask[y * w + x] for y in range(y0, y1 + 1) for x in range(x0, x1 + 1))}
 
 
+def hip_band_width(w, mask, bbox, ppb):
+    """脚底往上 HIP_BAND 那一段的平均行宽（px）。
+
+    脚底不取 bbox 底边（那里是脚底投影带，影子把宽度抹平到两种体型一样宽），
+    而是取「剪影顶边 + BODY_HEIGHT 格」——人形模型顶边是头，头到脚是固定的 1.87 格。
+    这一段正是上臂所在的高度：玩家模型手臂贴体下垂（肩宽 ≈1.0 格），僵尸模型
+    animateZombieArms 把两只手臂都抬到正前方（这一高度只剩躯干 ≈0.5 格）。
+    返回 (平均行宽 px, 取样行区间, 有效行数)。
+    """
+    x0, y0, x1, y1 = bbox
+    feet = y0 + BODY_HEIGHT * ppb
+    ry0 = int(round(feet - HIP_BAND[1] * ppb))
+    ry1 = int(round(feet - HIP_BAND[0] * ppb))
+    widths = []
+    for y in range(ry0, ry1 + 1):
+        if y < y0 or y > y1:
+            continue
+        cols = [x for x in range(x0, x1 + 1) if mask[y * w + x]]
+        if len(cols) >= 3:
+            widths.append(max(cols) - min(cols) + 1)
+    avg = sum(widths) / len(widths) if widths else 0.0
+    return avg, (ry0, ry1), len(widths)
+
+
 def band_luminance(w, img, mask, bbox):
     """躯干带里**被掩膜覆盖的像素**的平均亮度（Y=0.299R+0.587G+0.114B）。"""
     x0, y0, x1, y1 = bbox
@@ -237,6 +274,9 @@ def xor_ratio(a: bytearray, b: bytearray) -> float:
 ENTITY_RE = re.compile(
     r"\[worldbox\] resident entity: #(\d+) (\w+) 城(\d+) (\w+) @(-?[\d.]+),(-?[\d.]+),(-?[\d.]+)")
 HEAD_RE = re.compile(r"\[worldbox\] residents list: 实体居民 (\d+) 人")
+# /data get entity @a Pos 的日志原文形如 `Dev has the following entity data: [799.0d, 121.0d, 807.0d]`
+CAM_RE = re.compile(
+    r"has the following entity data: \[(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]")
 
 
 def parse_struct(path: Path) -> dict:
@@ -252,7 +292,7 @@ def parse_struct(path: Path) -> dict:
     return rows
 
 
-def check_structure(rows: dict, log: list[str]) -> bool:
+def check_structure(rows: dict, log: list[str], client_log: list[str]) -> bool:
     ok = True
 
     def fail(msg):
@@ -263,12 +303,41 @@ def check_structure(rows: dict, log: list[str]) -> bool:
     def good(msg):
         log.append(f"【成立】{msg}")
 
-    # S4 相机
-    cam = (rows.get("CAMERA") or ["<MISSING>"])[-1]
-    if cam == " ".join(str(v) for v in CAMERA):
-        good(f"S4 相机固定在 {cam}（yaw/pitch 与场景一致）")
+    # S0 搭台完整性：/fill 只认已加载区块，先 fill 再 tp 会回 "That position is not loaded"
+    # 且一块都不放（run 48091632789 就是这么翻的：没墙 → 天空差分团把人形淹了）。
+    fill_bad = []
+    for key in ("FILL-FLOOR", "FILL-WALL", "FILL-CLEAR"):
+        val = " ".join(rows.get(key, []))
+        if not val:
+            fill_bad.append(f"{key} 缺回执")
+        elif '"ok":true' not in val.replace(" ", ""):
+            fill_bad.append(f"{key} 回执不是 ok：{val[:160]}")
+    not_loaded = [ln for ln in client_log if "That position is not loaded" in ln]
+    if not_loaded:
+        fail(f"S0 /fill 有 {len(not_loaded)} 条「That position is not loaded」——区块没加载就填，"
+             f"台子没搭出来，整组像素读数作废")
+    elif fill_bad:
+        fail("S0 搭台回执异常：" + "；".join(fill_bad))
+    elif not client_log:
+        good("S0 三条 /fill 都回 ok（没有 client.log 可复核，按回执算）")
     else:
-        fail(f"S4 相机行不对：读到 {cam!r}，期望 {' '.join(str(v) for v in CAMERA)!r}")
+        good("S0 三条 /fill 都回 ok，client.log 里没有「That position is not loaded」")
+
+    # S4 相机：读 /data get entity @a Pos（旁观者相机挂在玩家身上）——
+    # 「名牌诊断」行在近景段不刷新（run1 停在 tp 前的 513/42/513），不能当证据。
+    cam = " ".join(rows.get("CAMERA-POS", []))
+    m = CAM_RE.search(cam)
+    if not m:
+        fail(f"S4 读不到相机实测坐标（CAMERA-POS={cam[:200]!r}）")
+    else:
+        got = (float(m.group(1)), float(m.group(2)), float(m.group(3)))
+        diff = max(abs(got[i] - CAMERA[i]) for i in range(3))
+        log.append(f"  S4 相机实测 {got[0]:.1f}/{got[1]:.1f}/{got[2]:.1f}，"
+                   f"场景要求 {CAMERA[0]}/{CAMERA[1]}/{CAMERA[2]}，最大差 {diff:.2f} 格")
+        if diff > CAMERA_TOL_BLOCKS:
+            fail(f"S4 相机不在机位：实测 {got} 与要求 {CAMERA[:3]} 差 {diff:.2f} 格 > {CAMERA_TOL_BLOCKS}")
+        else:
+            good(f"S4 相机实测坐标 {got[0]:.1f}/{got[1]:.1f}/{got[2]:.1f} 与场景机位一致（±{CAMERA_TOL_BLOCKS} 格）")
 
     # S1 + S2 真实体三条日志行
     raw = (rows.get("RESIDENTS") or ["<MISSING>"])[-1]
@@ -428,6 +497,9 @@ def analyze_group(load, directory: Path, suffix: str, log: list[str]) -> dict:
     if ppb <= 0:
         fail("算不出像素尺度，位置/剪影判据都没法做")
         return facts
+    if not (PPB_RANGE[0] <= ppb <= PPB_RANGE[1]):
+        fail(f"像素尺度 {ppb:.2f} px/格 不在量级 {PPB_RANGE[0]}~{PPB_RANGE[1]}："
+             f"机位不对，整套像素读数作废")
 
     # P1 位置：单人特写里团心应当落在该种族的 x 上
     for race, m in masks.items():
@@ -438,19 +510,34 @@ def analyze_group(load, directory: Path, suffix: str, log: list[str]) -> dict:
         if abs(delta_blocks) > POS_TOL_BLOCKS:
             fail(f"{race} 团心离自己的召唤位 {delta_blocks:+.2f} 格，超过 {POS_TOL_BLOCKS} 格")
 
-    # P3 剪影宽比 + 等尺度 XOR
+    # P3 剪影差异：P3b 髋带宽比 + P3a 等尺度 XOR
     if "human" in masks and "zombie" in masks:
-        ratio = masks["human"]["w"] / masks["zombie"]["w"]
-        facts["width_ratio"] = ratio
-        log.append(f"  [{tag}] P3 玩家/僵尸剪影宽比 = {masks['human']['w']}/{masks['zombie']['w']} "
-                   f"= {ratio:.3f}（门限 {WIDTH_RATIO_MIN}，物理期望 1.29）")
-        if ratio < WIDTH_RATIO_MIN:
-            fail(f"玩家/僵尸剪影宽比 {ratio:.3f} < {WIDTH_RATIO_MIN}：僵尸手臂没前伸（或玩家不是玩家模型）")
+        # P3b 髋带宽度 —— 脚底影子两种体型一样宽，整段 bbox 宽会被影子抹平（run1 实测 0.96~1.00），
+        # 所以只把整段宽当读数打印，断言用「脚底往上 0.60~0.80 格」的平均行宽。
+        hw, hband, hn = hip_band_width(bw, masks["human"]["mask"], masks["human"]["bbox"], ppb)
+        zw, zband, zn = hip_band_width(bw, masks["zombie"]["mask"], masks["zombie"]["bbox"], ppb)
+        facts["hip_widths"] = (hw, zw)
+        facts["width_ratio"] = masks["human"]["w"] / masks["zombie"]["w"]  # 只作读数，不作断言
+        log.append(f"  [{tag}] 整段剪影宽（含影子，只作读数）= {masks['human']['w']}/{masks['zombie']['w']}"
+                   f" = {facts['width_ratio']:.3f}")
+        if hw > 0 and zw > 0:
+            hip_ratio = hw / zw
+            facts["hip_ratio"] = hip_ratio
+            log.append(f"  [{tag}] P3b 髋带平均行宽（脚底上 {HIP_BAND[0]}~{HIP_BAND[1]} 格，"
+                       f"取样 y {hband[0]}~{hband[1]} / {zband[0]}~{zband[1]}）= "
+                       f"{hw:.1f}/{zw:.1f} px = {hw / ppb:.2f}/{zw / ppb:.2f} 格，"
+                       f"比值 {hip_ratio:.3f}（门限 {HIP_RATIO_MIN}，物理期望 2.0）")
+            if hip_ratio < HIP_RATIO_MIN:
+                fail(f"玩家/僵尸髋带宽比 {hip_ratio:.3f} < {HIP_RATIO_MIN}："
+                     f"僵尸手臂没前伸（或玩家不是玩家模型）")
+        else:
+            fail(f"髋带取不到有效行（玩家 {hn} 行 / 僵尸 {zn} 行）")
+        # P3a 等尺度 XOR（同一世界尺度重采样，不按各自 bbox 归一化）
         ch = resample(bw, masks["human"]["mask"], masks["human"]["bbox"], ppb, XOR_GRID)
         cz = resample(bw, masks["zombie"]["mask"], masks["zombie"]["bbox"], ppb, XOR_GRID)
         xor = xor_ratio(ch, cz)
         facts["xor"] = xor
-        log.append(f"  [{tag}] P3 等尺度剪影 XOR/并集 = {xor:.4f}（门限 {XOR_MIN}）")
+        log.append(f"  [{tag}] P3a 等尺度剪影 XOR/并集 = {xor:.4f}（门限 {XOR_MIN}）")
         if xor < XOR_MIN:
             fail(f"玩家/僵尸剪影 XOR {xor:.4f} < {XOR_MIN}：两张图分不出是两种模型")
         facts["_grid_h"] = ch
@@ -487,8 +574,18 @@ def main() -> int:
 
     load = make_loader(repo_root)
 
+    client_log: list[str] = []
+    log_cands = []
+    if os.environ.get("VB_RUN_LOG"):
+        log_cands.append(Path(os.environ["VB_RUN_LOG"]))
+    log_cands += [directory.parent / "client.log", directory / "client.log"]
+    for cand in log_cands:
+        if cand.is_file():
+            client_log = cand.read_text(encoding="utf-8", errors="replace").splitlines()
+            break
+
     log: list[str] = []
-    struct_ok = check_structure(parse_struct(struct_path), log)
+    struct_ok = check_structure(parse_struct(struct_path), log, client_log)
     log.append("")
 
     groups = []
@@ -530,10 +627,12 @@ def main() -> int:
                f"总结论：**{verdict}**", "",
                "| 读数 | 像素风开（主判据） | 像素风关（诊断） |", "| --- | --- | --- |",
                f"| 同框成规模像素团 | {primary.get('wide_count', 0)} | {diag.get('wide_count', 0)} |",
-               f"| 剪影宽 玩家/僵尸 | {cell(primary, 'width_ratio')} | {cell(diag, 'width_ratio')} |",
+               f"| 像素尺度 px/格 | {cell(primary, 'ppb', '{:.1f}')} | {cell(diag, 'ppb', '{:.1f}')} |",
+               f"| 髋带宽比 玩家/僵尸 | {cell(primary, 'hip_ratio')} | {cell(diag, 'hip_ratio')} |",
+               f"| 整段剪影宽比（读数） | {cell(primary, 'width_ratio')} | {cell(diag, 'width_ratio')} |",
                f"| 剪影 XOR/并集 | {cell(primary, 'xor', '{:.4f}')} | {cell(diag, 'xor', '{:.4f}')} |",
                f"| 躯干亮度 骷髅/僵尸 | {cell(primary, 'lum_ratio')} | {cell(diag, 'lum_ratio')} |",
-               f"| 结构断言 S1~S4 | {'成立' if struct_ok else '不成立'} | — |"]
+               f"| 结构断言 S0~S4 | {'成立' if struct_ok else '不成立'} | — |"]
     for g in groups:
         if g["problems"]:
             summary += ["", f"**{g['tag']} 不成立项**："] + [f"- {p}" for p in g["problems"]]

@@ -78,12 +78,15 @@ srv_json() { # <标签> <指令>
 # ---------------------------------------------------------------------------
 build_stage() {
     echo "== 搭台：台面 + 背墙 + 清场 =="
-    srv "/execute in worldbox:sandbox run fill 780 119 $WALL_Z 820 119 815 stone"
-    srv "/execute in worldbox:sandbox run fill 780 $STAGE_Y $WALL_Z 820 132 794 gray_concrete"
+    # /fill 只认「已加载的区块」：玩家还在沙盘出生点时这里会回 "That position is not loaded"
+    # 而一块都不放（run 48091632789 就是这么翻的车）。所以本函数必须在相机 tp 之后调，
+    # 三条回执都原样记进读数（FILL-*），判据 S0 用 client.log 里有没有 "not loaded" 复核。
+    srv_json 'FILL-FLOOR' "/execute in worldbox:sandbox run fill 780 119 $WALL_Z 820 119 815 stone"
+    srv_json 'FILL-WALL' "/execute in worldbox:sandbox run fill 780 $STAGE_Y $WALL_Z 820 132 794 gray_concrete"
     # 相机与背墙之间整片清成空气：沙盘这一带本来就有地形（海平面 66 上下起伏），
     # 万一某处土坎比台面高，会挡在墙前面把实体糊住。清到 150 顶
     # （41×31×14 = 17794 块，仍在上限 32768 内），清完画面里没有会动的元素。
-    srv "/execute in worldbox:sandbox run fill 780 $STAGE_Y 795 820 150 808 air"
+    srv_json 'FILL-CLEAR' "/execute in worldbox:sandbox run fill 780 $STAGE_Y 795 820 150 808 air"
     sleep 2
 }
 
@@ -141,14 +144,18 @@ srv '/worldbox ui panel off'
 # 免得把「快照里的人」算进像素团。真实体走原版实体渲染，不受这条影响。
 cli '/worldbox view residents off'
 
-echo "== 搭台 + 定机位 =="
-build_stage
-# 相机高度 121（< 海平面 66 + 80 → 近景段），离人 7 格、俯 12°，全程只 tp 这一次
+echo "== 定机位 → 等区块加载 → 搭台（顺序不能反：/fill 只认已加载区块） =="
+# 相机高度 121（< 海平面 66 + 80 → 近景段），离人 7 格、俯 10°，全程只 tp 这一次
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH"
-echo "  相机坐标：$CAM_X $CAM_Y $CAM_Z yaw$CAM_YAW pitch$CAM_PITCH（写进读数文件）"
-printf 'CAMERA\t%s %s %s %s %s\n' "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH" >>"$STRUCT"
+printf 'CAMERA-WANT\t%s %s %s %s %s\n' "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH" >>"$STRUCT"
+echo "  期望机位（场景写死的参考值，不是测量值）：$CAM_X $CAM_Y $CAM_Z yaw$CAM_YAW pitch$CAM_PITCH"
 echo "  等区块流式加载（20 s）"
 sleep 20
+# 真·相机读数：玩家自己被 tp 后的实体坐标（旁观者相机就挂在玩家身上），
+# 走 /data get 而不是「名牌诊断」——诊断行在近景段不刷新（run1 就停在 tp 前的 513/42/513）。
+srv_read 'CAMERA-POS' 'has the following entity data' '/data get entity @a Pos'
+build_stage
+sleep 5
 dump_diag '  机位'
 
 echo "== 参照帧：台上什么都没有（背景/光照/阴影都在） =="
