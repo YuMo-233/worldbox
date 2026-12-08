@@ -104,5 +104,4 @@ modelPart_right_sleeve:true
 modelPart_left_pants_leg:true
 modelPart_right_pants_leg:true
 modelPart_hat:true
-key_key.worldbox.diplomacy:key.keyboard.k
-key_key.advancements:key.keyboard.unknown
+key_key.worldbox.key.diplomacy:key.keyboard.k

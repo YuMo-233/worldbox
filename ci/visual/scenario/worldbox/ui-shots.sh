@@ -85,6 +85,19 @@ tap_at() { # x y label
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
 key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 返回=$r"; }
+# 把界面关干净，停在世界画面（屏幕类读到 null）。对局进行中按 ESC，关闭一个面板后会停在
+# 暂停界面（PauseScreen），再按一次才回到世界画面——多按几次把两种都收掉。
+close_screens() {
+  local i name
+  for i in 1 2 3; do
+    name=$(jget "$(state_json)" screen.name)
+    [ -z "$name" ] && return 0
+    note "  关界面：现在=$name，按 ESC"
+    key ESC
+    sleep 2
+  done
+  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" screen.name)"
+}
 # 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
 # 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
 # 的最终文字），所以「文本回复数到 2」= 自检 1 + 这句的最终回复 1 = 这句轮完了，才敢发下一句，
@@ -294,7 +307,7 @@ sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
 key ESC
-sleep 2
+close_screens
 
 # 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
 key J
