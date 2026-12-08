@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
+import com.yumo233.worldbox.client.setup.PlacementHudLayout;
+
 /**
  * yumoai 引擎提示行的版面常数与宽度口径（工单 {@code worldbox-place-confirm-fix} C 条）。
  *
@@ -19,7 +21,23 @@ public final class EngineHintLayout {
     public static final int HINT_LEFT = 4;
     public static final int HINT_BOTTOM = 4;
 
+    /** 提示行高度上限：9px 字号 × 1.22 行高 × 两行正文 + 上下各 1px padding，取整 24。 */
+    public static final int HINT_MAX_HEIGHT = 24;
+
     private EngineHintLayout() {
+    }
+
+    /**
+     * 提示行的屏幕矩形（GUI 像素）：左缘贴 {@link #HINT_LEFT}，底边离视口底 {@link #HINT_BOTTOM}。
+     *
+     * <p>G-PCF-05 的「与 {@code #selpanel} / {@code #panel} 无交叠」就靠这个矩形判定：
+     * 两块常驻面板都在视口上半段（top 26 / 矮视口 103），提示钉在底部空带，纵向天然分开。</p>
+     */
+    public static PlacementHudLayout.Box hintBox(int guiWidth, int guiHeight) {
+        int width = hintWidth(guiWidth);
+        int height = Math.min(HINT_MAX_HEIGHT, Math.max(1, guiHeight - 2 * HINT_BOTTOM));
+        double y = Math.max(0, guiHeight - HINT_BOTTOM - height);
+        return new PlacementHudLayout.Box(HINT_LEFT, y, width, height);
     }
 
     /**

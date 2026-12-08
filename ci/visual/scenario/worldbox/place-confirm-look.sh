@@ -151,7 +151,7 @@ rect_field() { # 精确子串 字段
 # 等名牌真的上屏（G-PCF-04 需要「名牌与确认框同屏」的构造）
 wait_plates() {
   local i n
-  for i in $(seq 1 30); do
+  for i in $(seq 1 8); do
     log_rects
     n=$(grep -ac "RECT-PLATE " "$RECT_FILE")
     [ "$n" -gt 0 ] && return 0
@@ -189,18 +189,21 @@ SUG_X=${SUG_X:-512}; SUG_Z=${SUG_Z:-512}
 note "  起始建议落点=($SUG_X,$SUG_Z)"
 
 echo "== 造一座城（settle）：确认框与城名牌同屏的构造前提 =="
-# settle 走控制台 + positioned：控制台有裁判权限（玩家未必是 op），坐标取「pos 指令源的位置」
-tp_at "$SUG_X" 140 "$SUG_Z" 0 90
-srv "/execute positioned $SUG_X 90 $SUG_Z run worldbox settle 云起城"
+# settle 走控制台 + positioned：控制台有裁判权限（玩家未必是 op），坐标取「pos 指令源的位置」。
+# 城放在机位正北 20 格：正交俯瞰下屏幕「上方」是 +z，北边的城投到确认框那条带里（B 条原始构造）。
+CITY_X=$SUG_X
+CITY_Z=$((SUG_Z - 20))
+tp_at "$CITY_X" 140 "$CITY_Z" 0 90
+srv "/execute positioned $CITY_X 90 $CITY_Z run worldbox settle 云起城"
 sleep 3
 place_info
 BASE=$(cities)
-note "  settle 后城数=$BASE"
+note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
 
-echo "== 俯视机位：城市牌落在确认框正上方（B 条原始构造）=="
-tp_at "$SUG_X" 140 "$((SUG_Z - 40))" 0 90
+echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
+tp_at "$SUG_X" 142 "$SUG_Z" 0 90
 
-echo "== 点合法落点出确认框 =="
+echo "== 点合法落点出确认框（落点由「建议落点」给，离城 ≥100 格才合法）=="
 click_to_preview || true
 if [ -z "${PICK_X:-}" ]; then note "【失败】没出预览，后续断言按缺读数记"; VERDICT=1; fi
 
@@ -286,7 +289,8 @@ echo "== tap 确定：城数 $BASE→$((BASE + 1)) =="
 tap_button confirm || true
 place_info
 if [ "$(cities)" = "$BASE" ]; then
-  note "  第一次 tap 没生效，按风险条再点一次（仍失败即产品 bug，不改断言）"
+  note "  第一次 tap 没生效：重新点出预览再点一次（仍失败即产品 bug，不改断言）"
+  click_to_preview || true
   tap_button confirm || true
   place_info
 fi
@@ -297,10 +301,10 @@ sleep 1
 shot "$OUT/place-look-confirmed.png"
 
 echo "== tp 到新城近景，拍图 3/3（房子 + 名牌）=="
-NEARX="${PICK_X:-$((SUG_X + 20))}"; NEARX="${NEARX:-532}"
-NEARY=105
-NEARZ="${PICK_Z:-$((SUG_Z + 38))}"; NEARZ="${NEARZ:-550}"
-tp_at "$NEARX" "$NEARY" "$NEARZ" 0 45
+# 机位在新城正南 25 格、俯角 45°：房子进画、城的牌落在中段（俯视段会吃一次 pitch，故 tp_at 发两次）
+NEARX="${PICK_X:-$((SUG_X + 100))}"; NEARX="${NEARX:-612}"
+NEARZ="${PICK_Z:-$SUG_Z}"; NEARZ="${NEARZ:-516}"
+tp_at "$NEARX" 105 "$((NEARZ - 25))" 0 45
 sleep 3
 log_rects
 echo "  近景名牌块数=$(grep -ac "RECT-PLATE " "$RECT_FILE")"
