@@ -318,11 +318,16 @@ def near_count(img: np.ndarray, target: tuple[int, int, int], tol: int) -> int:
 
 
 def band_masks(img: np.ndarray) -> dict[str, np.ndarray]:
+    """色带。火焰两档按「220×life 的 alpha 混合地形之后」的真实渲染色标定（2026-12-08 实测），
+    不是按 FLAME_COLOR_ARGB 纯色值写 —— 纯色值在屏幕上混完 b 通道会被抬到 ~90，旧阈值 b<80 全漏，
+    导致 flame_px=0 但 flameq=10（画了却数不到）。火焰还须落在 flame_bbox() 里，见下。"""
     r, g, b = img[:, :, 0], img[:, :, 1], img[:, :, 2]
     return {
         "blood": (r - g > 55) & (r > 90) & (b < 75) & (g < 85),
-        "flame": (r > 185) & (g > 115) & (g < 205) & (b < 80),
-        "flame_hot": (r > 195) & (g > 185) & (b > 90) & (b < 160),
+        # 实测火焰竖条 [196,151,90]、横条 [176,134,19]：r 高、r-b 大、b 不过 120、g 不低。
+        "flame": (r >= 150) & ((r - b) >= 95) & (b < 120) & (g >= 95),
+        # 热心档更亮更黄；13 秒帧上它会留 3px 静止杂色，所以只作参考读数，不进 G170 判据。
+        "flame_hot": (r >= 185) & (g >= 130) & ((r - b) >= 80) & (b < 130),
     }
 
 
@@ -365,6 +370,9 @@ def pair_band_diff(before_path: str, after_path: str, thr: int = 8, band: str = 
 NEAR_FOV_Y = 77.0
 # 血迹该出现的水平半径（格）：WarArtGeometry.splatter 中央 3 块 + 外围 32 块最远 11 格
 BLOOD_FOOTPRINT_BLOCKS = 14.0
+# 火焰屏幕包围盒（格）：城中心 ±6 格、地面到 +20 格（火焰本身 2 格高，盒子留足余量抗机位微动）
+FLAME_BLOCKS = 6.0
+FLAME_TOP_BLOCKS = 20.0
 
 
 def project_point(cam: dict, px: float, py: float, pz: float, width: int, height: int,
@@ -412,6 +420,32 @@ def footprint_bbox(cam: dict, width: int, height: int, cx: float, cz: float, gy:
     return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "w": x1 - x0 + 1, "h": y1 - y0 + 1}
 
 
+def flame_bbox(cam: dict, width: int, height: int, cx: float, cz: float, gy: float,
+               half: float = FLAME_BLOCKS, top_blocks: float = FLAME_TOP_BLOCKS) -> dict | None:
+    """火焰屏幕包围盒：城中心 ±half 格、地面 gy 到 gy+top_blocks 格的立方体投影。
+
+    为什么要这个盒子：放宽后的火焰色带在全帧会把地形/建筑上的暖色（x341-363 y178-191 等 5 个
+    稳定杂色簇）一起算进来，13 秒帧立刻从 0 变成 23px，G169「13s≈0」就废了。
+    盒子尺寸不敏感（half=3..12、顶=16..32 各档下 fire/2s 恒 28px、13s 恒 0px），取 6 格 / 20 格。
+    """
+    pts = []
+    for dx in (-half, half):
+        for dz in (-half, half):
+            for dy in (0.0, top_blocks):
+                p = project_point(cam, cx + dx, gy + dy, cz + dz, width, height)
+                if p is not None:
+                    pts.append(p)
+    if len(pts) < 2:
+        return None
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    x0, x1 = max(0, int(min(xs))), min(width - 1, int(max(xs)))
+    y0, y1 = max(0, int(min(ys))), min(height - 1, int(max(ys)))
+    if x1 - x0 < 4 or y1 - y0 < 4:
+        return None
+    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1, "w": x1 - x0 + 1, "h": y1 - y0 + 1}
+
+
 def band_in_bbox(before_path: str, after_path: str, bbox: dict, band: str = "blood",
                  thr: int = 12) -> int:
     """差分里落进战场方框的血迹色带像素数（「看起来有血」的量化口径）。"""
@@ -419,6 +453,20 @@ def band_in_bbox(before_path: str, after_path: str, bbox: dict, band: str = "blo
     b = load_rgb(after_path)
     diff = np.abs(b - a).max(axis=2) > thr
     mask = band_masks(b)[band] | band_masks(a)[band]
+    region = np.zeros(diff.shape, dtype=bool)
+    region[bbox["y0"]:bbox["y1"] + 1, bbox["x0"]:bbox["x1"] + 1] = True
+    return int((mask & diff & region).sum())
+
+
+def band_in_bbox_after(before_path: str, after_path: str, bbox: dict, band: str = "flame",
+                       thr: int = 12) -> int:
+    """差分 ∩ 盒内 ∩ **后帧**色带。火焰是后加上去的东西，不能像血迹那样取两帧并集 ——
+    盒子里本来就有暖色地形/建筑，并集会把它算成「火焰」，13 秒帧就压不下去了。
+    实测（854×480，盒 [389,142,464,262]）：clean 0 / fire 28 / 2s 28 / 13s 0 / near 5。"""
+    a = load_rgb(before_path)
+    b = load_rgb(after_path)
+    diff = np.abs(b - a).max(axis=2) > thr
+    mask = band_masks(b)[band]
     region = np.zeros(diff.shape, dtype=bool)
     region[bbox["y0"]:bbox["y1"] + 1, bbox["x0"]:bbox["x1"] + 1] = True
     return int((mask & diff & region).sum())
@@ -1050,11 +1098,15 @@ def wait_until(t0: float, seconds: float) -> None:
         time.sleep(0.05)
 
 
-def build_wall(br: Bridge, cam: dict, target: dict, ground_y: float) -> dict:
+def build_wall(br: Bridge, cam: dict, target: dict, ground_y: float,
+               watch: list | None = None) -> dict:
     """相机与战场之间立一堵石墙（遮挡组取证用），返回 fill 的返回串；清墙也在这里做。
 
-    墙是竖直面：法线在水平面上，位于相机到城中心连线的 35% 处，宽 13 格、高 16 格，
-    挡住相机到战场方块的整条视线。之后必须 `fill ... air` 清掉，别把墙留给后面的帧。
+    墙是竖直面：法线在水平面上，位于相机到城中心连线的 35% 处，厚 1 格、宽 17 格。
+    墙顶**不能再按固定 16 格高**：近景相机在 y=99 俯视，视线越过 z=61 那个平面时仍有 ~91 格高，
+    固定 83 格顶的墙只盖住方框下缘（历史读数 footprint_changed_frac=0.1、残留 9 个血点）。
+    现在按「相机到观察点（战场方框四角 + 火焰窗口上沿）的视线在墙平面上的最高交点 + 3 格」算顶。
+    之后必须 `fill ... air` 清掉，别把墙留给后面的帧。
     """
     dx, dz = target["x"] - cam["x"], target["z"] - cam["z"]
     length = math.hypot(dx, dz) or 1.0
@@ -1063,8 +1115,21 @@ def build_wall(br: Bridge, cam: dict, target: dict, ground_y: float) -> dict:
     dist = min(18.0, length * 0.35)
     cx, cz = cam["x"] + ux * dist, cam["z"] + uz * dist
     base = int(round(ground_y)) - 2
-    top = base + 16
-    width = 6
+    width = 8
+    # 墙平面近似取 z=cz（墙厚 1 格），逐条视线求交点高度，取最高再抬 3 格
+    pts = watch or [(target["x"] + ox, ground_y, target["z"] + oz)
+                    for ox in (-BLOOD_FOOTPRINT_BLOCKS, BLOOD_FOOTPRINT_BLOCKS)
+                    for oz in (-BLOOD_FOOTPRINT_BLOCKS, BLOOD_FOOTPRINT_BLOCKS)]
+    hits = []
+    for (wx, wy, wz) in pts:
+        denom = cam["z"] - wz
+        if abs(denom) < 1e-6:
+            continue
+        t = (cam["z"] - cz) / denom
+        if not (0.0 < t < 1.0):
+            continue
+        hits.append(cam["y"] + t * (wy - cam["y"]))
+    top = int(math.ceil(max(hits) + 3.0)) if hits else int(round(cam["y"])) + 6
     corners = [(cx + px * s, cz + pz * s) for s in (-width, width)]
     xs = [int(round(c[0])) for c in corners] + [int(round(cx))]
     zs = [int(round(c[1])) for c in corners] + [int(round(cz))]
@@ -1075,7 +1140,8 @@ def build_wall(br: Bridge, cam: dict, target: dict, ground_y: float) -> dict:
     built = "error" not in res_stone
     time.sleep(0.6)
     return {"built": built, "box": box, "wall_command": stone, "clear_command": air,
-            "wall_result": str(res_stone)[:200], "cam_to_target_blocks": round(length, 1)}
+            "wall_result": str(res_stone)[:200], "cam_to_target_blocks": round(length, 1),
+            "ray_max_y": round(max(hits), 2) if hits else None, "wall_plane_z": round(cz, 2)}
 
 
 def clear_wall(br: Bridge, wall: dict) -> dict:
@@ -1197,7 +1263,15 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     # 2.5) 遮挡组：在相机与战场之间立一堵墙，血迹必须被墙挡住（深度测试有效的证明）；
     #     立墙前后机位世界都不动，所以这张图必须跟干净帧比。墙拍完立刻清掉。
     ground_y = float((near.get("ground_probe") or {}).get("ground_y") or SEA_LEVEL + 3)
-    wall = build_wall(br, near, front, ground_y)
+    # 墙顶按「视线最高交点」算：取战场方框四角（地面）与火焰窗口四角（含 +20 格高）两组观察点，
+    # 墙必须同时挡住血点和火焰，否则只是把方框下缘盖住（历史读数 frac=0.1）。
+    wall_watch = [(front["x"] + ox, ground_y, front["z"] + oz)
+                  for ox in (-BLOOD_FOOTPRINT_BLOCKS, BLOOD_FOOTPRINT_BLOCKS)
+                  for oz in (-BLOOD_FOOTPRINT_BLOCKS, BLOOD_FOOTPRINT_BLOCKS)]
+    wall_watch += [(front["x"] + ox, ground_y + FLAME_TOP_BLOCKS, front["z"] + oz)
+                   for ox in (-FLAME_BLOCKS, FLAME_BLOCKS)
+                   for oz in (-FLAME_BLOCKS, FLAME_BLOCKS)]
+    wall = build_wall(br, near, front, ground_y, watch=wall_watch)
     war_occl, rec_occl = br.view_war()
     br.shot("g-occl.png")
     wall_clear = clear_wall(br, wall)
@@ -1224,6 +1298,9 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     gy = float((near.get("ground_probe") or {}).get("ground_y") or ground_y)
     footprint = footprint_bbox(near, width, height, front["x"], front["z"], gy)
     log("战场方框：地面 y=%.1f 城 (%.1f,%.1f) → %s", gy, front["x"], front["z"], footprint)
+    # 火焰窗口：火焰画在城建顶上（surface+BLOOD_LIFT），比地面方框高得多，单独算一个盒子
+    flame_box = flame_bbox(near, width, height, front["x"], front["z"], gy)
+    log("火焰窗口：地面 y=%.1f → %s", gy, flame_box)
 
     # 5) 回俯瞰补一张破城帧（俯瞰里火焰大概率被房子挡住，只作旁证）
     place_camera(br, ov, "OVERVIEW")
@@ -1250,6 +1327,7 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
                  "cleared": wall_clear.get("ok"),
                  "clear_note": "" if wall_clear.get("ok") else wall_clear.get("result")},
         "footprint": footprint,
+        "flame_box": flame_box,
         "shots": {k: shot_path(v) for k, v in {
             "g169_pre": "g169-pre.png", "g170_fire": "g170-fire.png",
             "g170_fire_overview": "g170-fire-overview.png", "g169_2s": "g169-2s.png",
@@ -1631,8 +1709,30 @@ def measure_battle(res: dict, state: dict) -> dict:
         "attacker": res.get("attacker"),
         "view_war": {k: res[k]["rec"] for k in ("near_clean", "fire", "s2", "s13", "near")},
     }
-    out["flame_px"] = out["fire_bands"]["flame"]["count"]
-    out["flame_hot_px"] = out["fire_bands"]["flame_hot"]["count"]
+    # 火焰口径（2026-12-08 定）：色带 + 火焰屏幕包围盒 + 与干净帧的差分，三条件同时满足才算。
+    # 只看色带会把建筑暖色和 HUD 算进来；只看盒子会把没画火焰的帧算成有（盒子里的地形本身）。
+    fbox = res.get("flame_box")
+    if not fbox:
+        # 老读数没有 flame_box：按 state 里的近景相机与前线城现算一个（同一套口径）
+        nc = ((state.get("camera") or {}).get("near") or {})
+        fc = state.get("front") or {}
+        if nc and fc and (nc.get("ground_probe") or {}).get("ground_y") is not None:
+            size = img_size_of(clean)
+            fbox = flame_bbox(nc, size[0], size[1], float(fc["x"]), float(fc["z"]),
+                              float(nc["ground_probe"]["ground_y"]))
+    out["flame_box"] = fbox
+    if fbox:
+        out["flame_px"] = band_in_bbox_after(clean, shots["g170_fire"], fbox, "flame")
+        out["flame_hot_px"] = band_in_bbox_after(clean, shots["g170_fire"], fbox, "flame_hot")
+        out["flame_2s_px"] = band_in_bbox_after(clean, shots["g169_2s"], fbox, "flame")
+        out["flame_13s_px"] = band_in_bbox_after(clean, shots["g169_13s"], fbox, "flame")
+        out["flame_13s_b_px"] = band_in_bbox_after(clean, shots["g169_13s_b"], fbox, "flame")
+        out["flame_near_px"] = band_in_bbox_after(clean, shots["g172_near"], fbox, "flame")
+        out["flame_occl_px"] = (band_in_bbox_after(clean, shots["g_occl"], fbox, "flame")
+                                if shots.get("g_occl") and os.path.exists(shots["g_occl"]) else None)
+    else:
+        out["flame_px"] = out["fire_bands"]["flame"]["count"]
+        out["flame_hot_px"] = out["fire_bands"]["flame_hot"]["count"]
     out["blood_2s_px"] = out["s2_bands"]["blood"]["count"]
     out["blood_2s_b_px"] = out["s2b_bands"]["blood"]["count"]
     # 防 z-fight：同机位连拍两张（g169-2s 与 g169-2s-b），世界不推进。
@@ -1741,6 +1841,13 @@ def measure_battle(res: dict, state: dict) -> dict:
     g170_ok = out["captured"] is True and out["flame_px"] > 0
     fq_fire = out["flameq"].get("fire")
     out["g170_diag"] = {"flameq_fire": fq_fire, "flame_px": out["flame_px"],
+                        "flame_hot_px": out["flame_hot_px"],
+                        "flame_2s_px": out.get("flame_2s_px"),
+                        "flame_13s_px": out.get("flame_13s_px"),
+                        "flame_near_px": out.get("flame_near_px"),
+                        "flame_occl_px": out.get("flame_occl_px"),
+                        "flame_box": out.get("flame_box"),
+                        "flame_full_px": out["fire_bands"]["flame"]["count"],
                         "captured_age_s": out["captured_age_s"],
                         "state": ("可见" if out["flame_px"] > 0 else
                                   ("遮挡：画了但看不见" if (fq_fire or 0) > 0 else
@@ -1807,7 +1914,8 @@ def run_summary(readings: dict, source: str = "") -> dict:
         if isinstance(val.get("verdicts"), dict):   # battle 的判定是 g169/g170/g172/overlay/zfight
             verdicts.update(val["verdicts"])
     keys = ("blood_2s_px", "blood_13s_px", "blood_13s_b_px", "near_blood_px", "near_frontline_diff_px",
-            "flame_px", "flame_hot_px", "length_error_blocks", "tip_delta_blocks",
+            "flame_px", "flame_hot_px", "flame_2s_px", "flame_13s_px", "flame_near_px", "flame_occl_px",
+            "length_error_blocks", "tip_delta_blocks",
             "army_move_blocks", "before_window_frontline_px", "after_window_frontline_px")
     keep = {}
     for gate in ("g168", "g171", "battle"):
@@ -1823,7 +1931,8 @@ def run_summary(readings: dict, source: str = "") -> dict:
             keep.setdefault("battle", {})["zfight"] = src["zfight"]
         if src.get("zfight8"):
             keep.setdefault("battle", {})["zfight8"] = src["zfight8"]
-        for extra in ("zfight", "zfight8", "overlay", "occl", "footprint", "g169_noise", "g170_diag", "flameq"):
+        for extra in ("zfight", "zfight8", "overlay", "occl", "footprint", "g169_noise", "g170_diag",
+                      "flameq", "flame_box"):
             if src.get(extra):
                 keep.setdefault("battle", {})[extra] = src[extra]
         if src.get("overlay"):
