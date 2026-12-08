@@ -2,20 +2,18 @@
 # 工单 worldbox-place-confirm-fix 云端场景：放置确认框观感修复（A/B/C）+ 三连取图（D）。
 #
 # 序列：
-#   进沙盘 → setup start（手动开局、暂停、进选点）→ 点合法落点（中心偏 20~60 格）
-#   → tap 确定（城数 0→1）→ 拍「确认后 N+1」
-#   → 再点一次地面（旧行为下客户端仍出预览+确认框，服务端拒）→ 此时第一座城的名牌已在屏上
-#     → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05 → 拍「确认框」
-#   → cancel 收掉预览 → travel 到这座城 → 拍「近景房子与名牌」。
-#
-# 为什么确认框那张要在「投过部落之后」拍：确认框只在选点阶段出现，而城的名牌要有城才出现；
-# 一人一局只准投一次部落（SetupService.placeTribe 的 hasPlaced），所以「有城 + 确认框同屏」
-# 只能落在这个「客户端还让点、服务端已经拒」的窗口里 —— 上一轮 look-04 那张也是这么来的。
+#   进沙盘 → setup start（手动开局、暂停、进选点）→ 用 /worldbox settle 造一座「云起城」
+#   （settle 不置 hasPlaced，选点态仍保留 → 城与确认框能同屏，这是 G-PCF-04 的构造前提）
+#   → tp 到俯视机位（城市牌落在确认框正上方，制造 B 条「盖名牌」的原始构造）
+#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05 → 拍「确认框」
+#   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
+#   → tp 到新城近景 → 拍「房子与名牌」。
 #
 # 坐标口径：
 #   - 「确定rect=(x,y,w,h)」与 RECT- 行的 x/y/w/h 都是 GUI 逻辑坐标；tap 直接喂 rect 中心。
+#   - tp 一律走 /execute as @a at @s run tp @s …，发两次（俯视段把 pitch 钉回 90，第一次会被吃掉）。
 #
-# 断言全部读日志（RECT- 探针），不读像素；图只落盘不回看。脚本不判红：结论交主控，只记实得值。
+# 断言全部读日志（RECT- 探针 + 放置读数），不读像素；图只落盘不回看。脚本不判红：结论交主控，只记实得值。
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
@@ -89,8 +87,17 @@ place_info() {
 }
 field() { echo "$1" | grep -oE "$2=[^ ]+" | head -1 | cut -d= -f2-; }
 cities() { field "$PLACE_LINE" 城数; }
+polities() { field "$PLACE_LINE" 部落数; }
 preview() { field "$PLACE_LINE" 预览; }
 legal() { field "$PLACE_LINE" 合法; }
+
+# 把玩家实体摆到指定机位（发两次，俯视段的锁会把 pitch 吃回去）；只用于取图，不改变游戏状态
+tp_at() { # x y z yaw pitch
+  srv "/execute as @a at @s run tp @s $1 $2 $3 $4 $5" >/dev/null
+  sleep 1
+  srv "/execute as @a at @s run tp @s $1 $2 $3 $4 $5" >/dev/null
+  sleep 2
+}
 
 # tap「确定」或「取消」：rect 中心直接喂（GUI 坐标；脚手架 intOf 只收整数，四舍五入成整像素）
 tap_button() {
@@ -109,7 +116,7 @@ tap_button() {
   sleep 1
 }
 
-# 单击地面出预览：先吃探针给的「建议落点」，再吃候选格（都在中心 512,512 偏 20~60 格的合法带）
+# 单击地面出预览：先吃探针给的「建议落点」，再吃候选格（中心 512,512 偏 20~60 格的合法带）
 click_to_preview() {
   local pairs x z
   pairs=$(log_text | grep -a "建议落点=" | tail -1 | grep -oE '建议落点=\([0-9-]+,[0-9-]+\)' | tr -dc '0-9,-' | tr ',' ' ')
@@ -122,6 +129,7 @@ click_to_preview() {
     place_info
     if [ "$(preview)" = 是 ] && [ "$(legal)" = 是 ]; then
       note "  预览就绪 落点=($x,$z)（离中心 $(awk -v x="$x" -v z="$z" 'BEGIN{printf "%.0f", sqrt((x-512)^2+(z-512)^2)}') 格）"
+      PICK_X=$x; PICK_Z=$z
       return 0
     fi
   done
@@ -130,16 +138,17 @@ click_to_preview() {
   return 1
 }
 
-# /worldbox ui rects：把 RECT- 行落到文件，门禁全在这份读数上取数
+# /worldbox ui rects：探针是客户端指令，必须显式发一次，RECT- 行才会进日志
 log_rects() {
+  cli '/worldbox ui rects' >/dev/null
+  sleep 1
   log_text | grep -aE 'RECT-BEGIN|RECT-VIEW|RECT doc=|RECT-PLATE' >"$RECT_FILE"
-  sleep 0.3
 }
 rect_field() { # 精确子串 字段
   grep -a -F -- "$1" "$RECT_FILE" | tail -1 | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2
 }
 
-# 等第一座城的名牌真的上屏（G-PCF-04 需要「名牌与确认框同屏」的构造）
+# 等名牌真的上屏（G-PCF-04 需要「名牌与确认框同屏」的构造）
 wait_plates() {
   local i n
   for i in $(seq 1 30); do
@@ -172,26 +181,30 @@ srv '/execute in worldbox:sandbox run weather clear'
 
 for i in 1 2 3 4 5; do place_info; [ "$(field "$PLACE_LINE" 选点)" = 是 ] && break; sleep 1; done
 assert_eq "选点模式开启" "$(field "$PLACE_LINE" 选点)" "是"
-BASE=$(cities)
-note "  起始城数=$BASE"
 
-echo "== 投第一座城：tap 确定 → 城数 N+1 =="
-click_to_preview || true
-tap_button confirm || true
+# 「建议落点」是「从中心往外扫第一个合法格」，先读出来当落点基准
+SUGG=$(log_text | grep -a "建议落点=" | tail -1 | grep -oE '建议落点=\([0-9]+,[0-9]+\)' | tr -dc '0-9,' | tr ',' ' ')
+SUG_X=${SUGG% *}; SUG_Z=${SUGG#* }
+SUG_X=${SUG_X:-512}; SUG_Z=${SUG_Z:-512}
+note "  起始建议落点=($SUG_X,$SUG_Z)"
+
+echo "== 造一座城（settle）：确认框与城名牌同屏的构造前提 =="
+# settle 走控制台 + positioned：控制台有裁判权限（玩家未必是 op），坐标取「pos 指令源的位置」
+tp_at "$SUG_X" 140 "$SUG_Z" 0 90
+srv "/execute positioned $SUG_X 90 $SUG_Z run worldbox settle 云起城"
+sleep 3
 place_info
-if [ "$(cities)" = "$BASE" ]; then
-  note "  第一次 tap 没生效，按风险条再点一次（仍失败即产品 bug，不改断言）"
-  tap_button confirm || true
-  place_info
-fi
-assert_eq "确定后城数+1" "$(cities)" "$((BASE + 1))"
-assert_eq "确定后预览=否" "$(preview)" "否"
-echo "== 拍图 1/3：确认后的整幅（部落数 $BASE→$((BASE + 1))）=="
-sleep 1
-shot "$OUT/place-look-confirmed.png"
+BASE=$(cities)
+note "  settle 后城数=$BASE"
 
-echo "== 再点一次地面：确认框与第一座城的名牌同屏（取数 + 拍确认框）=="
+echo "== 俯视机位：城市牌落在确认框正上方（B 条原始构造）=="
+tp_at "$SUG_X" 140 "$((SUG_Z - 40))" 0 90
+
+echo "== 点合法落点出确认框 =="
 click_to_preview || true
+if [ -z "${PICK_X:-}" ]; then note "【失败】没出预览，后续断言按缺读数记"; VERDICT=1; fi
+
+echo "== 取数（G-PCF-03/04/05）+ 等名牌上屏 =="
 wait_plates && note "  名牌已上屏" || note "  【注意】30 轮没等到名牌，G-PCF-04 只能拿空表"
 log_rects
 
@@ -265,21 +278,33 @@ else
   done
 fi
 
-echo "== 拍图 2/3：确认框（落点坐标 / 两个按钮 / 部数）=="
+echo "== 拍图 1/3：确认框（落点坐标 / 两个按钮 / 部落数）=="
+place_info
 shot "$OUT/place-look-confirm.png"
 
-echo "== travel 到这座城，拍近景（房子 + 名牌）=="
-cli '/worldbox view place cancel' >/dev/null
+echo "== tap 确定：城数 $BASE→$((BASE + 1)) =="
+tap_button confirm || true
+place_info
+if [ "$(cities)" = "$BASE" ]; then
+  note "  第一次 tap 没生效，按风险条再点一次（仍失败即产品 bug，不改断言）"
+  tap_button confirm || true
+  place_info
+fi
+assert_eq "确定后城数+1" "$(cities)" "$((BASE + 1))"
+assert_eq "确定后预览=否" "$(preview)" "否"
+echo "== 拍图 2/3：确定后的整幅（城数 $BASE→$((BASE + 1))）=="
 sleep 1
-srv '/worldbox travel' >/dev/null
-sleep 1
-# nearest = 离玩家最近且不在脚下的城；一局只有刚投的那座，直接过去，不用解析 id
-srv '/worldbox travel nearest'
-sleep 8
+shot "$OUT/place-look-confirmed.png"
+
+echo "== tp 到新城近景，拍图 3/3（房子 + 名牌）=="
+NEARX="${PICK_X:-$((SUG_X + 20))}"; NEARX="${NEARX:-532}"
+NEARY=105
+NEARZ="${PICK_Z:-$((SUG_Z + 38))}"; NEARZ="${NEARZ:-550}"
+tp_at "$NEARX" "$NEARY" "$NEARZ" 0 45
+sleep 3
 log_rects
 echo "  近景名牌块数=$(grep -ac "RECT-PLATE " "$RECT_FILE")"
 shot "$OUT/place-look-house.png"
 
 echo "== 断言汇总（ verdict=$VERDICT ）=="
 cat "$RESULT"
-exit 0
