@@ -22,7 +22,16 @@
 
    AUI 1.3.2 的坑（本仓库实测）：max-height / max-width 只有写「裸长度」才会被夹住，
    calc() / min() / clamp() 的 numberValue() 是 null，夹紧被静默跳过，高度上限直接失效、
-   面板会长到压住下面的日志。所以这里 max-* 一律写单个 vh，只有位置（top/left）用 calc。 */
+   面板会长到压住下面的日志。所以这里 max-* 一律写单个 vh，只有位置（top/left）用 calc。
+   （Size.java:472 的 width/height 本体走 widthLength().resolveOr()，min()/calc() 都能算；
+   只有 Size.java:578 clampContentExtent 的 max/min 走 numberValue()，所以坑只在 max-* 上。）
+
+   item 160（覆盖层预算）：三块浮层的宽高不再写死，由 AuiHud.applyOverlayBudget 每 tick 按
+   OverlayBudget 算出的形态（rail-full / rail-compact / rail-narrow / hidden）把裸 px 写进
+   文档根元素的 --wb-ov-w / --wb-ov-h / --wb-ov-ml，并给 <body> 挂 form-<形态> 类。
+   文件末尾「预算下发」那段用 **id 选择器**（特指度 1,0,0）吃这些变量：既盖过上面同特指度的
+   固定值，也盖过后面 @media 里的保底值（预算优先，保底只兜「变量还没下发」的第一帧）。
+   每个 var() 都带 fallback = 本文件原本的固定值，所以首帧不会因为预算没到而塌成 0 宽。 */
 
 html,
 body {
@@ -485,6 +494,44 @@ body.wb-body {
     .wb-setup-divider {
         margin: 4px 0;
     }
+}
+
+/* ==================== 预算下发（item 160：OverlayBudget 接线） ==================== */
+/* AuiHud.applyOverlayBudget 每 tick 把三块浮层的裸 px 写进文档根元素的自定义属性
+   --wb-ov-w / --wb-ov-h / --wb-ov-ml（= -半宽，居中日志用），并给 <body> 挂
+   form-<形态> 类（rail-full / rail-compact / rail-narrow / hidden）。
+   这里用 **id 选择器**（特指度 1,0,0）：预算要压过上面同特指度的固定值，也要压过下面
+   @media 里的保底值（预算优先、保底只兜「变量还没下发」的第一帧）。width 走
+   widthLength().resolveOr()，min()/calc() 都能算；max-* 走 numberValue()，所以只吃
+   var()（展开成裸 px），不能写 min()/calc()。
+   calc(100vw - Npx) 是第三层保护：预算异常（例如变量被写成巨大值）也不会撑出屏幕。 */
+
+#panel,
+#selpanel {
+    width: min(var(--wb-ov-w, 176px), calc(100vw - 12px));
+    max-height: var(--wb-ov-h, 40vh);
+}
+
+#eventlog {
+    width: min(var(--wb-ov-w, 176px), calc(100vw - 16px));
+    max-height: var(--wb-ov-h, 106px);
+}
+
+/* 主档（vh >= 401）日志水平居中用 left:50% + 负半宽 margin-left，半宽随预算变，所以
+   margin-left 也吃变量。矮档（vh <= 400）走 left:8 + margin-left:0（见文件尾 @media），
+   那里不能减半宽，否则 x 会跑到负数出屏。 */
+@media (min-height: 401px) {
+    #eventlog {
+        margin-left: var(--wb-ov-ml, -88px);
+    }
+}
+
+/* 未选中：宽高已下发 0，再兜一层 display 语义，保证「不占透明位」。form-hidden 只挂在
+   那一份文档的 <body> 上，不影响别的页面。 */
+body.form-hidden #panel,
+body.form-hidden #selpanel,
+body.form-hidden #eventlog {
+    display: none;
 }
 
 /* ==================== 视口自适应（@media 按文档视口求值，mode=gui 下就是 GUI 视口） ==================== */
