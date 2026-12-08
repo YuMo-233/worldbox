@@ -190,10 +190,10 @@ def find(ws, selector):
 
 
 def main(argv):
-    if len(argv) < 3:
+    command = argv[1] if len(argv) > 1 else ""
+    if command not in ("ready", "targets") and len(argv) < 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 1
-    command = argv[1]
     selector = argv[2] if len(argv) > 2 else ""
     try:
         ws = WS.connect()
@@ -205,9 +205,15 @@ def main(argv):
                 return 2
             print("ready")
             return 0
+        if command == "targets":
+            # 给 G269 用：每行「active path」，active=1 表示这份文档还挂着。
+            for target in ws.call("Target.list").get("targets") or []:
+                print("%s %s" % ("1" if target.get("active") else "0", target.get("path")))
+            return 0
         if command == "boxes":
-            selectors = ["#" + PIN_BUTTON_ID, "#" + PHOTO_BUTTON_ID, "#" + CHAT_SEND_ID, "#" + CHAT_INPUT_ID]
-            for item in selectors:
+            # 缺哪个打「找不到」但继续量下一个：判据要一次拿全（缺一个就少一条读数）
+            missing = 0
+            for item in ["#" + PIN_BUTTON_ID, "#" + PHOTO_BUTTON_ID, "#" + CHAT_SEND_ID, "#" + CHAT_INPUT_ID]:
                 try:
                     _, session, node = find(ws, item)
                     content = ws.call("DOM.getBoxModel", {"sessionId": session, "nodeId": node})["content"]
@@ -215,8 +221,8 @@ def main(argv):
                         item, content["x"], content["y"], content["width"], content["height"]))
                 except NoElement:
                     print("%s 找不到" % item)
-                    return 2
-            return 0
+                    missing = 1
+            return 2 if missing else 0
         _, session, node = find(ws, selector)
         if command == "query":
             print(node)

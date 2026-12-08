@@ -10,11 +10,20 @@
 #      dev runClient 默认开，但这里显式写死，免得以后默认值改动把场景弄哑。
 #
 # 本脚本不碰 prep-yumoai.sh 的版本/ref 口径（仍归它），只管运行时文件。
+# 调用关系：visual.yml 的 prep_script 指向本脚本时必须自己把 prep-yumoai 跑掉
+# （yumoai 要 publishToMavenLocal，后面 ./gradlew runClient 才解析得到依赖）；
+# 已经被 workflow 先跑过一轮时（yumoai-src 在）就跳过，免得 git clone 撞目录。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VB_RUN_DIR="$(cd "${VB_RUN_DIR:-run}" 2>/dev/null && pwd || echo "${VB_RUN_DIR:-run}")"
 export VB_RUN_DIR
+
+if [ -d yumoai-src ]; then
+    echo "[prep-photo] yumoai-src 已在，跳过 prep-yumoai.sh"
+else
+    bash "$HERE/prep-yumoai.sh"
+fi
 
 bash "$HERE/prep-stub.sh"
 

@@ -299,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
         text = user_text(body.get("messages") or [])
         blocks = pick_blocks(body)
         request_bytes = getattr(self, "last_request_bytes", 0)
-        log_line("messages stream={} tools={} images={} bytes={} body_bytes={} blocks={}".format(
+        log_line("messages stream={} status=200 tools={} images={} bytes={} body_bytes={} blocks={}".format(
             bool(body.get("stream")), ",".join(tools) or "-", len(images),
             ",".join(str(size) for size in images) or "-", request_bytes,
             ",".join(kind for kind, _ in blocks)))
