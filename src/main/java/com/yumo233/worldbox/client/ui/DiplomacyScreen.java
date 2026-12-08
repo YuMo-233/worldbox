@@ -270,7 +270,7 @@ public class DiplomacyScreen extends ApricityScreen {
      * {@code /api/input/tap}，坐标照这行读，别靠看图猜。空行 / 置灰的没有宽高，会被跳过。
      */
     private void dumpHitBoxes() {
-        String dump = SetupHitTest.describe(hitBoxes());
+        String dump = SetupHitTest.describe("diplo-hitbox", hitBoxes());
         if (dump.equals(hitDump)) {
             return;
         }
@@ -353,6 +353,8 @@ public class DiplomacyScreen extends ApricityScreen {
             if (confirmSince == Long.MIN_VALUE || now - confirmSince > CONFIRM_WINDOW_TICKS) {
                 confirmSince = now;
                 painted = "";
+                LOGGER.info("[worldbox] 外交「{}」第一下只进入确认，{} 秒内再点一次才真发出",
+                        DiplomacyText.kind(type), CONFIRM_WINDOW_TICKS / 20);
                 return;
             }
             confirmSince = Long.MIN_VALUE;
