@@ -159,6 +159,73 @@ public final class AdvisorToolArgs {
         return false;
     }
 
+    /** 必填的信件编号（信箱行里 #号后面的数字，正整数）。 */
+    public static long requireMailId(JsonObject args) {
+        JsonElement element = args.get("mailId");
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 mailId（信件编号）");
+        }
+        String raw = element.getAsString() == null ? "" : element.getAsString().trim();
+        long value;
+        try {
+            value = Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("mailId 得是整数，收到「" + raw + "」");
+        }
+        if (value <= 0) {
+            throw new IllegalArgumentException("mailId 得是正整数（信件编号），收到 " + value);
+        }
+        return value;
+    }
+
+    /** {@code option}：只认 accept / reject / counter（大小写不敏感，也认中文）。 */
+    public static String mailOption(JsonObject args) {
+        JsonElement element = args.get("option");
+        if (element == null || element.isJsonNull()) {
+            throw new IllegalArgumentException("缺少参数 option（accept / reject / counter）");
+        }
+        String raw = element.getAsString() == null ? "" : element.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (raw) {
+            case "accept", "接受" -> "accept";
+            case "reject", "拒绝" -> "reject";
+            case "counter", "反提" -> "counter";
+            default -> throw new IllegalArgumentException(
+                    "option 只能是 accept / reject / counter，收到「" + element.getAsString() + "」");
+        };
+    }
+
+    /** 可选的 {@code kind}：缺省 / null 返回 null（调用方给默认值）。 */
+    public static AdvisorMailKind optionalMailKind(JsonObject args, String field) {
+        JsonElement element = args.get(field);
+        if (element == null || element.isJsonNull()) {
+            return null;
+        }
+        String raw = element.getAsString() == null ? "" : element.getAsString().trim();
+        if (raw.isEmpty()) {
+            return null;
+        }
+        AdvisorMailKind kind = AdvisorMailKind.parse(raw);
+        if (kind == null) {
+            throw new IllegalArgumentException(field + " 只能是 threat / negotiate / peace / declare_war / betray，收到「"
+                    + raw + "」");
+        }
+        return kind;
+    }
+
+    /** 可选的正文：缺省 / null 返回空串，超出长度截断。 */
+    public static String optionalText(JsonObject args, String field) {
+        JsonElement element = args.get(field);
+        if (element == null || element.isJsonNull()) {
+            return "";
+        }
+        String text = element.getAsString();
+        if (text == null) {
+            return "";
+        }
+        text = text.trim();
+        return text.length() <= MAX_MAIL_CHARS ? text : text.substring(0, MAX_MAIL_CHARS);
+    }
+
     /** 截到 {@code max} 字（换行变「；」，省得回执里堆成一大段）。 */
     public static String shorten(String text, int max) {
         if (text == null) {

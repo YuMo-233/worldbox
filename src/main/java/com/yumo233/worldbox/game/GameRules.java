@@ -286,24 +286,29 @@ public final class GameRules {
                 globalSpeed, godToolsEnabled, warPrepDays);
     }
 
-    /** 给 {@code game rules} 逐行打印。 */
+    /**
+     * 给 {@code game rules} 与界面「当前规则」逐行打印。
+     *
+     * <p>面向玩家的文案：一律中文标签，不出现驼峰字段名、不出现 {@code =}（2026-12-08 主人拍板）。
+     * 字段名只留在 {@link Field#key()} 里给命令与存档用。</p>
+     */
     public String describeLines() {
         StringBuilder builder = new StringBuilder();
-        appendLine(builder, "worldSize", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX + "，开局后锁死");
-        appendLine(builder, "worldSeed", worldSeed, "任意整数，0=随机，开局后锁死");
-        appendLine(builder, "startPopulation", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
-        appendLine(builder, "settleMinDistance", settleMinDistance,
+        appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX + "，开局后锁死");
+        appendLine(builder, "种子", worldSeed, "0 为随机，开局后锁死");
+        appendLine(builder, "开局人口", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
+        appendLine(builder, "边境距离", settleMinDistance,
                 SETTLE_MIN_DISTANCE_MIN + "~" + SETTLE_MIN_DISTANCE_MAX);
-        appendLine(builder, "marchSpeedBlocksPerDay", marchSpeedBlocksPerDay,
-                MARCH_SPEED_MIN + "~" + MARCH_SPEED_MAX);
-        appendLine(builder, "wildAiPolities", wildAiPolities,
-                WILD_AI_POLITIES_MIN + "~" + WILD_AI_POLITIES_MAX);
-        appendLine(builder, "maxGameMinutes", maxGameMinutes,
-                MAX_GAME_MINUTES_MIN + "~" + MAX_GAME_MINUTES_MAX + "，0=不限");
-        appendLine(builder, "globalSpeed", globalSpeed, "1 / 2 / 4 / 8");
-        appendLine(builder, "godToolsEnabled", godToolsEnabled, "true / false");
-        appendLine(builder, "warPrepDays", warPrepDays,
-                WAR_PREP_DAYS_MIN + "~" + WAR_PREP_DAYS_MAX + "，热项：改了对下一次宣战生效");
+        appendLine(builder, "行军速度", marchSpeedBlocksPerDay,
+                MARCH_SPEED_MIN + "~" + MARCH_SPEED_MAX + " 格/天");
+        appendLine(builder, "野外部落", wildAiPolities,
+                WILD_AI_POLITIES_MIN + "~" + WILD_AI_POLITIES_MAX + " 个");
+        appendLine(builder, "单局时长", maxGameMinutes,
+                MAX_GAME_MINUTES_MIN + "~" + MAX_GAME_MINUTES_MAX + " 分钟，0 为不限");
+        appendLine(builder, "全局速度", globalSpeed, "可 1 / 2 / 4 / 8 倍");
+        appendLine(builder, "上帝工具", godToolsEnabled ? "开" : "关", "房主可随时切");
+        appendLine(builder, "备战天数", warPrepDays,
+                WAR_PREP_DAYS_MIN + "~" + WAR_PREP_DAYS_MAX + "，改了对下次宣战生效");
         return builder.toString();
     }
 
@@ -358,10 +363,10 @@ public final class GameRules {
         return null;
     }
 
-    private static void appendLine(StringBuilder builder, String key, Object value, String note) {
+    private static void appendLine(StringBuilder builder, String label, Object value, String note) {
         if (builder.length() > 0) {
             builder.append('\n');
         }
-        builder.append(key).append(" = ").append(value).append("（").append(note).append("）");
+        builder.append(label).append('：').append(value).append("（").append(note).append("）");
     }
 }

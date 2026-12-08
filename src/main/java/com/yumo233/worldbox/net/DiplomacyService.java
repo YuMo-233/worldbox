@@ -1,0 +1,270 @@
+package com.yumo233.worldbox.net;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.yumo233.worldbox.command.HostCheck;
+import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.sim.Alliance;
+import com.yumo233.worldbox.sim.DiplomacyMail;
+import com.yumo233.worldbox.sim.DiplomacyOffice;
+import com.yumo233.worldbox.sim.MailStatus;
+import com.yumo233.worldbox.sim.MailType;
+import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+/**
+ * 外交面板的服务端一半：动作分派 + 状态推送。
+ *
+ * <p><b>权限口径（工单 §1）</b>：发信人 / 答复人永远是 {@code ServerPlayer} 自己绑定的王国
+ * （{@code SandboxSim.playerPolityId}）。客户端包里的 {@code toPolityId} 只是「寄给谁」，
+ * {@code mailId} 指向的信也必须寄给自己 —— {@code DiplomacyOffice.respond} 会拦「这封信不是寄给你的」。
+ * 所以上帝也没法替别人回信；{@code HostCheck.isHostOrGod} 只用来决定界面上那句提示怎么显示。</p>
+ */
+public final class DiplomacyService {
+
+    /** 20 tick = 1 秒推一次。信箱变化没人抢秒表，一秒足够跟手。 */
+    public static final int PUSH_INTERVAL_TICKS = 20;
+
+    private static final Map<MinecraftServer, Integer> COUNTDOWN = new IdentityHashMap<>();
+
+    private DiplomacyService() {}
+
+    /** 测试用：清掉推送倒计时。 */
+    public static void resetForTesting() {
+        COUNTDOWN.clear();
+    }
+
+    // ------------------------------------------------------------------ 动作
+
+    /** 客户端包的正式入口：从服务端当前沙盘里找自己的王国。 */
+    public static GameService.Outcome handle(ServerPlayer player, DiplomacyActionPayload payload) {
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return GameService.Outcome.fail("服务端还没准备好");
+        }
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            return GameService.Outcome.fail("还没开局：沙盘还没建起来");
+        }
+        if (GameService.state(server).phase() != GamePhase.RUNNING) {
+            return GameService.Outcome.fail("对局不在进行中，先开局再发外交信");
+        }
+        int self = sim.playerPolityId(player.getUUID().toString());
+        if (self == 0) {
+            return GameService.Outcome.fail("你还没有王国：先在对局里选块地建城");
+        }
+        return apply(sim, self, payload);
+    }
+
+    /**
+     * 纯逻辑那一半：不碰 {@code ServerPlayer} / 维度，只在一台 {@link SandboxSim} 上执行。
+     *
+     * <p>GameTest 直接走这里（跟 {@code AiActionService.apply} 一个套路），
+     * 网络入口 {@link #handle} 校验完阶段和身份后也落到这里。</p>
+     */
+    public static GameService.Outcome apply(SandboxSim sim, int selfPolityId, DiplomacyActionPayload payload) {
+        if (sim == null || selfPolityId <= 0) {
+            return GameService.Outcome.fail("你还没有王国");
+        }
+        return switch (payload.action()) {
+            case DiplomacyActionPayload.ACTION_LIST, DiplomacyActionPayload.ACTION_ALLIANCES ->
+                    // 列表就是重推一份最新视图，动作本身没有副作用。
+                    GameService.Outcome.ok("");
+            case DiplomacyActionPayload.ACTION_SEND -> {
+                MailType type = payload.mailType();
+                if (type == null) {
+                    yield GameService.Outcome.fail("不认识的信件类型");
+                }
+                yield translate(sim.diplomacy().send(sim, selfPolityId, payload.toPolityId(), type, payload.note()));
+            }
+            case DiplomacyActionPayload.ACTION_RESPOND -> {
+                MailStatus decision = switch (payload.option()) {
+                    case DiplomacyActionPayload.OPTION_ACCEPT -> MailStatus.ACCEPTED;
+                    case DiplomacyActionPayload.OPTION_REJECT -> MailStatus.REJECTED;
+                    case DiplomacyActionPayload.OPTION_COUNTER -> MailStatus.COUNTERED;
+                    default -> null;
+                };
+                if (decision == null) {
+                    yield GameService.Outcome.fail("不认识的答复方式：" + payload.option());
+                }
+                if (decision == MailStatus.COUNTERED && payload.counterType() == null) {
+                    yield GameService.Outcome.fail("反提要说明用什么类型的信");
+                }
+                yield translate(sim.diplomacy().respond(sim, payload.mailId(), selfPolityId, decision,
+                        payload.counterType()));
+            }
+            default -> GameService.Outcome.fail("不认识的外交动作：" + payload.action());
+        };
+    }
+
+    private static GameService.Outcome translate(DiplomacyOffice.Result result) {
+        return result.ok() ? GameService.Outcome.ok(result.message())
+                : GameService.Outcome.fail(result.message());
+    }
+
+    // ------------------------------------------------------------------ 视图
+
+    /** 按收包人身份拼一份视图（服务端现算天数与剩余时限）。 */
+    public static DiplomacyViewPayload payloadFor(MinecraftServer server, ServerPlayer player, String message) {
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            return DiplomacyViewPayload.empty(message);
+        }
+        int self = sim.playerPolityId(player.getUUID().toString());
+        return view(sim, self, HostCheck.isHostOrGod(player), message);
+    }
+
+    /** 视图唯一的产地：面板和 AI 参谋读的都是它。 */
+    public static DiplomacyViewPayload view(SandboxSim sim, int polityId, boolean canControl, String message) {
+        if (sim == null || polityId <= 0) {
+            return new DiplomacyViewPayload(Math.max(0, polityId), sim == null ? 0L : sim.day(),
+                    canControl, message, List.of(), List.of(), List.of(), List.of(), List.of(), 0);
+        }
+        long day = sim.day();
+        DiplomacyOffice office = sim.diplomacy();
+        List<DiplomacyViewPayload.MailView> inbox = mails(sim, office.inbox(polityId), day);
+        List<DiplomacyViewPayload.MailView> outbox = mails(sim, office.outbox(polityId), day);
+        int pending = 0;
+        for (DiplomacyViewPayload.MailView mail : inbox) {
+            if (mail.statusOrdinal() == MailStatus.PENDING.ordinal()) {
+                pending++;
+            }
+        }
+        return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
+                alliances(sim, office, polityId), targets(sim, polityId), truces(sim, office, polityId, day),
+                pending);
+    }
+
+    /** 写信区那几行：所有别的王国（不超过 {@link DiplomacyViewPayload#TARGET_LIMIT}）。 */
+    private static List<DiplomacyViewPayload.TargetView> targets(SandboxSim sim, int polityId) {
+        List<DiplomacyViewPayload.TargetView> out = new ArrayList<>();
+        for (Polity polity : sim.polities()) {
+            if (polity.id == polityId || out.size() >= DiplomacyViewPayload.TARGET_LIMIT) {
+                continue;
+            }
+            out.add(new DiplomacyViewPayload.TargetView(polity.id, shortName(sim, polity.id) + "（"
+                    + polity.id + " 号）"));
+        }
+        return out;
+    }
+
+    private static List<DiplomacyViewPayload.MailView> mails(SandboxSim sim, List<DiplomacyMail> source,
+                                                             long day) {
+        List<DiplomacyViewPayload.MailView> out = new ArrayList<>();
+        for (DiplomacyMail mail : source) {
+            if (out.size() >= DiplomacyViewPayload.MAIL_LIMIT) {
+                break;
+            }
+            int daysLeft = mail.pending()
+                    ? (int) Math.max(0L, SimRules.MAIL_EXPIRE_DAYS - (day - mail.createdDay))
+                    : 0;
+            out.add(new DiplomacyViewPayload.MailView(mail.id, mail.fromPolityId, polityName(sim, mail.fromPolityId),
+                    mail.toPolityId, polityName(sim, mail.toPolityId), mail.createdDay, mail.type.ordinal(),
+                    mail.status.ordinal(), daysLeft, mail.note));
+        }
+        return out;
+    }
+
+    private static List<DiplomacyViewPayload.AllianceView> alliances(SandboxSim sim, DiplomacyOffice office,
+                                                                     int polityId) {
+        List<DiplomacyViewPayload.AllianceView> out = new ArrayList<>();
+        for (Alliance alliance : office.alliances()) {
+            if (!alliance.has(polityId) || out.size() >= DiplomacyViewPayload.ALLIANCE_LIMIT) {
+                continue;
+            }
+            List<String> members = new ArrayList<>();
+            for (int memberId : alliance.memberPolityIds) {
+                if (members.size() >= DiplomacyViewPayload.MEMBER_LIMIT) {
+                    break;
+                }
+                members.add(shortName(sim, memberId));
+            }
+            out.add(new DiplomacyViewPayload.AllianceView(alliance.id, alliance.name, alliance.level,
+                    alliance.foundedDay, members));
+        }
+        return out;
+    }
+
+    private static List<String> truces(SandboxSim sim, DiplomacyOffice office, int polityId, long day) {
+        List<String> out = new ArrayList<>();
+        for (Polity other : sim.polities()) {
+            if (other.id == polityId || out.size() >= DiplomacyViewPayload.TRUCE_LIMIT) {
+                continue;
+            }
+            long until = office.truceUntilDay(polityId, other.id);
+            if (until > day) {
+                out.add("与「" + shortName(sim, other.id) + "」停战到第 " + until + " 天");
+            }
+        }
+        return out;
+    }
+
+    private static String polityName(SandboxSim sim, int polityId) {
+        return shortName(sim, polityId) + "（" + polityId + " 号）";
+    }
+
+    private static String shortName(SandboxSim sim, int polityId) {
+        Polity polity = sim.polity(polityId);
+        String name = polity == null ? "" : polity.name;
+        return name == null || name.isBlank() ? polityId + " 号国" : name;
+    }
+
+    // ------------------------------------------------------------------ 推送
+
+    /** 立刻给全服每个玩家推一份（没有沙盘就什么都不做）。 */
+    public static void pushNow(MinecraftServer server) {
+        if (SimHost.peek(server) == null) {
+            return;
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            send(player, payloadFor(server, player, ""));
+        }
+    }
+
+    /** 动作回执：给发起人单发一份带 {@code message} 的视图。 */
+    public static void pushTo(ServerPlayer player, String message) {
+        if (player == null || player.getServer() == null) {
+            return;
+        }
+        send(player, payloadFor(player.getServer(), player, message));
+    }
+
+    private static void send(ServerPlayer player, DiplomacyViewPayload payload) {
+        // GameTest 的假连接没有通道，直接发会抛「unregistered payload」。
+        if (player == null || player.connection == null
+                || !player.connection.hasChannel(DiplomacyViewPayload.TYPE)) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, payload);
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        MinecraftServer server = event.getServer();
+        int left = COUNTDOWN.getOrDefault(server, 0);
+        if (left > 0) {
+            COUNTDOWN.put(server, left - 1);
+            return;
+        }
+        COUNTDOWN.put(server, PUSH_INTERVAL_TICKS);
+        pushNow(server);
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        COUNTDOWN.remove(event.getServer());
+    }
+}

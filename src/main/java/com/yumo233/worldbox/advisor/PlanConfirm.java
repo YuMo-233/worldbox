@@ -31,7 +31,28 @@ public final class PlanConfirm {
     private PlanConfirm() {}
 
     /** 暂存下来的一条大动作：确认后原样执行的参数。 */
-    public record Stashed(int toPolityId, AdvisorMailKind kind, String text) {}
+    public sealed interface Stashed permits SendMail, ReplyMail {
+        /** 计划卡上给玩家看的一句话。 */
+        String label();
+    }
+
+    /** 发一封新信（只有宣战 / 背叛需要玩家点头）。 */
+    public record SendMail(int toPolityId, AdvisorMailKind kind, String text) implements Stashed {
+        @Override
+        public String label() {
+            return "对 " + toPolityId + " 号国" + kind.displayName();
+        }
+    }
+
+    /** 对收到的某封信做出答复（接受 / 拒绝 / 反提）。 */
+    public record ReplyMail(long mailId, String option, AdvisorMailKind counterKind, String text)
+            implements Stashed {
+        @Override
+        public String label() {
+            String what = "accept".equals(option) ? "接受" : "reject".equals(option) ? "拒绝" : "反提";
+            return what + "第 " + mailId + " 号信";
+        }
+    }
 
     /** 确认之后要干的事。 */
     public enum Step {
@@ -55,8 +76,7 @@ public final class PlanConfirm {
      */
     public static Outcome decide(Stashed pending, AiPlan plan, boolean busy) {
         if (pending != null) {
-            return new Outcome(Step.EXECUTE, pending,
-                    "对 #" + pending.toPolityId() + " " + pending.kind().displayName(), "");
+            return new Outcome(Step.EXECUTE, pending, pending.label(), "");
         }
         String summary = plan == null || plan.summary == null ? "" : plan.summary.trim();
         if (busy) {

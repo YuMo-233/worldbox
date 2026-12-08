@@ -137,7 +137,7 @@ GET /api/screen/ui   → 断言：预期文本出现 / 旧屏唯一锚点消失
 |---|---|
 | 开发客户端 | `./gradlew runClient --console=plain`（JDK 21） |
 | 游戏目录 | `run/`（config / logs / saves / crash-reports） |
-| 模组版本 | worldbox 1.0.0（modId `worldbox`），依赖 yumoai 1.1.4（`build.gradle` 的 `implementation "com.yumo233:yumoai:1.1.4"`） |
+| 模组版本 | worldbox 1.0.0（modId `worldbox`），依赖 yumoai 1.1.6（`build.gradle:198` 的 `implementation "com.yumo233:yumoai:1.1.6"`；CI ref 见 `build.yml` 的 `YUMOAI_REF`） |
 | 采样日期 | 2026-12-04（M1 施工中；aiscaffold 未合入，§1.1 表未实测） |
 
 > ⚠️ 版本漂移：本文件里凡是「工单/规格」来的事实（aiscaffold 端点、`/worldbox` 子命令）在对应功能合入后必须实测复核；锚点文本以实际 dump 为准。

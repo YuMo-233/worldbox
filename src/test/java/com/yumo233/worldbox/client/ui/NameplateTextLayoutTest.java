@@ -213,4 +213,17 @@ class NameplateTextLayoutTest {
         assertEquals(0, layout.rowDevicePerFontPixel() % 2);
         assertTrue(layout.rowBottom() <= layout.bottom());
     }
+
+    @Test
+    void tiny_font_on_low_gui_scale_is_rejected_before_drawing() {
+        // 低 GUI 缩放 + 牌面在屏幕上只摆得下一两个牌面像素：字会画成 1 个设备像素的糊点。
+        // 判据与 layout() 同一套算法，渲染器用它在画空板子之前就把整块牌剔掉（2026-12-08）。
+        int tiny = NameplateTextLayout.nameFontDevicePixels(40.0, NameplateTextLayout.CITY_PLATE_W, 1);
+        assertTrue(tiny < NameplateTextLayout.MIN_TEXT_DEVICE_PIXELS,
+                "GUI 缩放 1、牌面只剩 40 像素宽时字号应低于可读阈值，实际 " + tiny);
+        int big = NameplateTextLayout.nameFontDevicePixels(320.0, NameplateTextLayout.CITY_PLATE_W, 2);
+        assertTrue(big >= NameplateTextLayout.MIN_TEXT_DEVICE_PIXELS,
+                "GUI 缩放 2、牌面 320 像素宽时字号应达阈值，实际 " + big);
+        assertEquals(NameplateTextLayout.MIN_TEXT_DEVICE_PIXELS, 2, "可读阈值就是 2 个设备像素");
+    }
 }

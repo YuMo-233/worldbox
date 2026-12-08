@@ -213,6 +213,14 @@ public final class NameplateRenderer {
             reset();
             return;
         }
+        // 文字层（NameplateOverlay）在任何界面打开时整层跳过，世界层要是照画底板，
+        // 屏幕上就只剩「只有棕底没有字」的空牌（2026-12-08 主人看图拍的板）。
+        // 一条判据收口：文字不画 → 牌面整块也不画，绝不留空板子。
+        if (minecraft.screen != null) {
+            reason("界面打开着，文字层不画，牌面整块也不画");
+            reset();
+            return;
+        }
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             reason("还没收到模拟快照");
@@ -299,8 +307,12 @@ public final class NameplateRenderer {
             // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
             // isReadable 内部乘 GUI 缩放，别在外面自己乘。
             // 选中的那块不剔：它是玩家点出来的，再远也得看得见自己在选谁。
+            // 两条剔除线：牌面摆不下（isReadable），或者城名的字会画成 1 个设备像素的糊点
+            // （MIN_TEXT_DEVICE_PIXELS，低 GUI 缩放下的空板子就是这条线没兜住，2026-12-08 主人拍板）。
             boolean unreadable = box != null && !plate.selected()
-                    && !NameplateTextLayout.isReadable(box.width(), box.height(), guiScale());
+                    && (!NameplateTextLayout.isReadable(box.width(), box.height(), guiScale())
+                        || NameplateTextLayout.nameFontDevicePixels(box.width(), plateWidth(plate), guiScale())
+                                < NameplateTextLayout.MIN_TEXT_DEVICE_PIXELS);
             if (unreadable) {
                 tooSmall++;
             }

@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
@@ -10,6 +11,7 @@ import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.DiplomacyOffice;
+import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SandboxSim;
@@ -38,6 +40,8 @@ public final class AiActionService {
     public static final String KIND_SET_CITY_POLICY = "set_city_policy";
     public static final String KIND_ORDER_ARMY = "order_army";
     public static final String KIND_SEND_MAIL = "send_mail";
+    /** 回一封信（接受 / 拒绝 / 反提）—— 只能回自己信箱里的。 */
+    public static final String KIND_RESPOND_MAIL = "respond_mail";
 
     /** 计划已确认的标记（只有宣战 / 背叛需要）。 */
     public static final String CONFIRMED = "confirmed";
@@ -108,6 +112,7 @@ public final class AiActionService {
             case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, payload.args());
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, payload.args());
             case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, payload.args());
+            case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, payload.args());
             default -> fail(actionId, "不认识的动作：" + payload.kind());
         };
     }
@@ -224,6 +229,45 @@ public final class AiActionService {
         return kind.mailType();
     }
 
+    /**
+     * 回信：参数是 {@code [mailId, accept|reject|counter, counterKind?]}。
+     *
+     * <p>「这封信是不是寄给我的」由 {@link DiplomacyOffice#respond} 判 —— 那里已经有
+     * 「这封信不是寄给你的」的分支，服务端不信客户端说的任何身份。</p>
+     */
+    private static AiActionResultPayload respondMail(SandboxSim sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args.size() < 2) {
+            return fail(actionId, "respond_mail 缺信件编号或答复方式");
+        }
+        Long rawId = parseLong(args.get(0));
+        if (rawId == null || rawId <= 0L) {
+            return fail(actionId, "信件编号不合法：" + args.get(0));
+        }
+        String option = args.get(1) == null ? "" : args.get(1).trim().toLowerCase(Locale.ROOT);
+        MailStatus decision = switch (option) {
+            case "accept", "接受" -> MailStatus.ACCEPTED;
+            case "reject", "拒绝" -> MailStatus.REJECTED;
+            case "counter", "反提" -> MailStatus.COUNTERED;
+            default -> null;
+        };
+        if (decision == null) {
+            return fail(actionId, "答复只能是 accept / reject / counter，收到「" + args.get(1) + "」");
+        }
+        MailType counterType = null;
+        if (decision == MailStatus.COUNTERED) {
+            String raw = args.size() > 2 && args.get(2) != null ? args.get(2).trim() : "";
+            AdvisorMailKind kind = AdvisorMailKind.parse(raw);
+            if (kind == null) {
+                return fail(actionId, "反提要说明回哪种信：threat / negotiate / peace，收到「" + raw + "」");
+            }
+            counterType = mailType(kind);
+        }
+        DiplomacyOffice.Result result = sim.diplomacy().respond(sim, rawId, selfPolityId, decision, counterType);
+        return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
+                AiActionResultPayload.MAX_MESSAGE_CHARS));
+    }
+
     // ---------------------------------------------------------------- 小工具
 
     private static boolean withinRateLimit(MinecraftServer server) {
@@ -237,6 +281,17 @@ public final class AiActionService {
         }
         countThisTick++;
         return true;
+    }
+
+    private static Long parseLong(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private static Integer parseInt(String raw) {

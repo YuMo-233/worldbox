@@ -195,7 +195,7 @@ def perfModsEnabled = !project.hasProperty('noPerfMods')
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
-    implementation "com.yumo233:yumoai:1.1.5"
+    implementation "com.yumo233:yumoai:1.1.6"
 
     // ApricityUI：HUD 用的 HTML/CSS 渲染引擎（Item 65）。
     // 以前是从 yumoai 传递过来的，现在 worldbox 自己声明——HUD 直接依赖它，不该靠别人的传递依赖。
@@ -240,6 +240,9 @@ dependencies {
     // 顾问工具的参数解析用 Gson（主代码里它是 Minecraft 自带的库，开发运行时不见于单测 classpath）。
     // 只给测试加一份，不进产物 jar。
     testImplementation 'com.google.code.gson:gson:2.11.0'
+    // yumoai 的 YumoAiTools 静态块里有 LoggerFactory（主代码运行时由 Minecraft 提供 slf4j），
+    // 单测想直接调它的注册表就得自己带一份。只给测试加。
+    testImplementation 'org.slf4j:slf4j-api:2.0.16'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime

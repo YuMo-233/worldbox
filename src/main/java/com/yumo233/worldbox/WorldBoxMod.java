@@ -17,6 +17,7 @@ import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
@@ -54,6 +55,8 @@ public class WorldBoxMod {
     public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(MODID);
     // Create a Deferred Register to hold CreativeModeTabs which will all be registered under the "worldbox" namespace
     public static final DeferredRegister<CreativeModeTab> CREATIVE_MODE_TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, MODID);
+    // 居民实体类型（Item 110 B1）：三个种族各一条，具体建法在 entity/ResidentEntityTypes
+    public static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(Registries.ENTITY_TYPE, MODID);
 
     // Creates a new Block with the id "worldbox:example_block", combining the namespace and path
     public static final DeferredBlock<Block> EXAMPLE_BLOCK = BLOCKS.registerSimpleBlock("example_block", BlockBehaviour.Properties.of().mapColor(MapColor.STONE));
@@ -85,6 +88,13 @@ public class WorldBoxMod {
         ITEMS.register(modEventBus);
         // Register the Deferred Register to the mod event bus so tabs get registered
         CREATIVE_MODE_TABS.register(modEventBus);
+        // 居民实体类型（Item 110 B1）与它们的属性：属性必须在 EntityAttributeCreationEvent 里补齐，
+        // 否则 LivingEntity 构造器拿不到 AttributeSupplier，召唤瞬间就 NPE。
+        ENTITY_TYPES.register(modEventBus);
+        // 实体类型必须在这里就把类初始化烧掉：类初始化是懒的，拖到 EntityAttributeCreationEvent
+        // 才触发的话，那时 RegisterEvent 已经结束，DeferredRegister 会拒绝新登记（模组加载直接失败）。
+        com.yumo233.worldbox.entity.ResidentEntityTypes.bootstrap();
+        modEventBus.addListener(com.yumo233.worldbox.entity.ResidentAttributes::onEntityAttributeCreation);
 
         // 沙盘的区块生成器（worldbox:sandbox，继承原版噪声生成器，只把棋盘外改成虚空）
         WorldBoxWorldgen.CHUNK_GENERATORS.register(modEventBus);
@@ -95,6 +105,8 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
         // 对局设置界面：按钮动作（C→S）+ 对局界面状态（S→C），同样单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GameSetupNetwork::onRegisterPayloads);
+        // 外交面板（Item 123）：面板动作（C→S）+ 信箱 / 联盟 / 回执（S→C），单开一个 registrar
+        modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
@@ -116,6 +128,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SetupSyncService.class);
         // 对局界面状态同步：ServerTickEvent.Pre 里查「状态指纹」，变了就给所有人推一份
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
+        // 外交面板数据（Item 123）：倒计时 / 过期公告 / 定时推面板，以及「玩家自己王国」的解析
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);
