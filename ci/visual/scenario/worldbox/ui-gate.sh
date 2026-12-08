@@ -11,7 +11,7 @@
 #   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」
 #
 # 图片本身只判「有效帧」（png_stats 的唯一色 / 非黑比例），**观感不判**。
-# 门禁号从 G324 起（G317–G323 被外交面板那组占了）。
+# 门禁号从 G347 起（G346 是写这条时的最大号）。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 VB_SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/ui-cloud}"
