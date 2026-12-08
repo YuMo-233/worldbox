@@ -109,6 +109,39 @@ public final class PhotoPinClient {
         return pin;
     }
 
+    // ------------------------------------------------------------------ 命令取证口
+
+    /**
+     * 命令口进模式：和点「拍照」/「标点」按钮同一条路（置 pendingMode，下一 tick 生效）。
+     *
+     * <p>存在的理由：AUI 的鼠标分发读的是 GLFW 真光标（{@code glfwGetCursorPos}），合成事件
+     * 到不了按钮上；无人值守的脚本只能走命令。</p>
+     */
+    public static void commandEnter(PhotoModeMachine.Mode target) {
+        pendingMode = target;
+    }
+
+    /** 命令口拍照：GUI 坐标由命令给，后面与真实左键共用同一条采样/截图/发送路径。 */
+    public static void commandShoot(double guiX, double guiY) {
+        beginShotAt(Minecraft.getInstance(), new double[]{guiX, guiY});
+    }
+
+    /** 命令口标点：GUI 坐标由命令给。返回落点（没打中地面为 {@code null}）。 */
+    public static PinTarget commandPin(double guiX, double guiY) {
+        return placePinAt(Minecraft.getInstance(), new double[]{guiX, guiY});
+    }
+
+    /** 命令口退出：右键的同一条路（回聊天框，标点带点就预填坐标句）。 */
+    public static void commandExit() {
+        exitToChat();
+    }
+
+    /** 命令口清标点：验证「标记不会越积越多」用。 */
+    public static void commandClearPin() {
+        pin = null;
+        pinPrefill = null;
+    }
+
     /**
      * 下一轮参谋请求的上下文前缀：有标点就带上并清掉，没有就空串。
      *
@@ -183,12 +216,21 @@ public final class PhotoPinClient {
 
     /** 左键：把光标所指世界点、选中、天数、速度、视角攒成一张待拍的照片。 */
     private static void beginShot(Minecraft minecraft) {
+        beginShotAt(minecraft, guiMouse(minecraft));
+    }
+
+    /**
+     * 同一个采样 + 待拍流程，但光标位置由调用方给（GUI 坐标）。
+     *
+     * <p>命令取证口用：合成鼠标事件进不了 GLFW，AUI 又只认真光标，脚本没法可靠点中；
+     * 命令直接把「光标在哪」告诉这里，走的是和真实左键完全相同的后面那段路。</p>
+     */
+    private static void beginShotAt(Minecraft minecraft, double[] mouse) {
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return;
         }
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
-        double[] mouse = guiMouse(minecraft);
         List<ScreenProjector.Candidate> candidates = SandboxInputHandler.pickCandidates(snapshot, camera);
         ScreenProjector.Candidate candidate = ScreenProjector.pick(candidates, mouse[0], mouse[1],
                 SandboxInputHandler.PICK_RADIUS_PIXELS);
@@ -202,21 +244,26 @@ public final class PhotoPinClient {
 
     /** 左键：在世界里落一个临时标点（客户端状态 + 客户端渲染）。 */
     private static void placePin(Minecraft minecraft) {
+        placePinAt(minecraft, guiMouse(minecraft));
+    }
+
+    /** 与 {@link #placePin} 同一条路，光标位置由调用方给（命令取证口用）。 */
+    private static PinTarget placePinAt(Minecraft minecraft, double[] mouse) {
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
-            return;
+            return null;
         }
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
-        double[] mouse = guiMouse(minecraft);
         int[] point = ScreenRay.pick(camera, mouse[0], mouse[1], FarTerrainClient::surfaceYAt);
         if (point == null) {
             LOGGER.info("[worldbox] 标点没落到地面上（mouse={},{}）", mouse[0], mouse[1]);
-            return;
+            return null;
         }
         TerritoryClaim claim = TerritoryArtLayerAccess.claim(snapshot);
         pin = PinLocator.resolve(snapshot, claim, FarTerrainClient.seaLevel(),
                 FarTerrainClient::surfaceYAt, point[0], point[1]);
         LOGGER.info("[worldbox] 标点 {}（owner={}, city={}）", pin.sentence(), pin.polityId(), pin.cityId());
+        return pin;
     }
 
     /** 右键：退出模式并回聊天框；标点模式带点时把坐标句填进输入框。 */
@@ -405,8 +452,9 @@ public final class PhotoPinClient {
         button.setAttribute("id", id);
         button.setAttribute("class", "button");
         button.setAttribute("type", "button");
-        // 输入行是 flex：按钮不许被压扁，输入框自己让位
-        button.setAttribute("style", "flex:0 0 auto;min-width:0;");
+        // 输入行是 flex：按钮不许被压扁，输入框自己让位。
+        // width:auto 必须写：AUI 里不写宽度的 button 会被撑成整行宽，一个按钮就吃掉整条输入行。
+        button.setAttribute("style", "width:auto;flex:0 0 auto;min-width:0;");
         button.setTextContent(label);
         Element inserted = row.appendChild(button);
         if (inserted != null) {
