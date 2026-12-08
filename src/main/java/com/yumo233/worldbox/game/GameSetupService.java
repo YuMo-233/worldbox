@@ -1,0 +1,92 @@
+package com.yumo233.worldbox.game;
+
+import com.yumo233.worldbox.command.HostCheck;
+import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.game.GameRules.Field;
+
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+
+/**
+ * 对局设置界面的<b>服务端唯一入口</b>。
+ *
+ * <p>AUI 上的按钮（改规则 / 开始 / 下一局 / 结束 / 暂停 / 恢复）不直接调 {@link GameService}，
+ * 一律走这里：这里先做权限判定（{@link HostCheck#isHostOrGod(ServerPlayer)}，和
+ * {@code /worldbox game} 完全同一套语义），再把 {@link GameService} 的 {@link GameService.Outcome}
+ * 原样回给点按钮的人。</p>
+ *
+ * <p>规则改动是<b>热生效</b>的：{@code GameService.setRule} 自己会调 {@code applyHotRule}，
+ * 改完下一 tick 服务端就变了，不用等到下一局。</p>
+ */
+public final class GameSetupService {
+
+    /** 界面能发起的动作。 */
+    public static final String ACTION_RULE = "rule";
+    public static final String ACTION_START = "start";
+    public static final String ACTION_NEXT = "next";
+    public static final String ACTION_END = "end";
+    public static final String ACTION_PAUSE = "pause";
+    public static final String ACTION_RESUME = "resume";
+
+    private GameSetupService() {}
+
+    /**
+     * 改一条规则。
+     *
+     * @param fieldKey 规则字段键（见 {@link Field#keys()}）
+     * @param value    原始值（不预解析，交给 {@link GameRules#set(Field, String)} 校验并给文案）
+     */
+    public static GameService.Outcome rule(ServerPlayer player, String fieldKey, String value) {
+        MinecraftServer server = player.getServer();
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        if (fieldKey == null || fieldKey.isBlank()) {
+            return GameService.Outcome.fail("要改哪条规则？传一个字段名（可用字段：" + Field.keys() + "）");
+        }
+        if (value == null || value.isBlank()) {
+            return GameService.Outcome.fail("规则值不能是空的");
+        }
+        return GameService.setRule(server, fieldKey.trim(), value.trim());
+    }
+
+    /** 点「开始对局」：进入选点阶段，全体在线玩家进沙盘。 */
+    public static GameService.Outcome start(ServerPlayer player) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        return GameService.start(player.getServer());
+    }
+
+    /** 点「下一局」：按规则种子重建沙盘，回到选点。 */
+    public static GameService.Outcome next(ServerPlayer player) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        return GameService.next(player.getServer());
+    }
+
+    /** 点「结束」：当前局结束（时间暂停，人留在沙盘看结果）。 */
+    public static GameService.Outcome end(ServerPlayer player) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        return GameService.end(player.getServer());
+    }
+
+    /** 点「暂停」：手动把时间按停。 */
+    public static GameService.Outcome pause(ServerPlayer player) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        return GameService.pause(player.getServer());
+    }
+
+    /** 点「恢复」：手动把时间重新走起来。 */
+    public static GameService.Outcome resume(ServerPlayer player) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        return GameService.resume(player.getServer());
+    }
+}

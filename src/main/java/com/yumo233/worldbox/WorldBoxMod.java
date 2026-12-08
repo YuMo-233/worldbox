@@ -93,6 +93,8 @@ public class WorldBoxMod {
         modEventBus.addListener(WorldBoxNetwork::onRegisterPayloads);
         // item 97：事件日志面板的清空包（单独一个 registrar，因为 far/** 这一轮不许碰）
         modEventBus.addListener(com.yumo233.worldbox.net.EventLogNetwork::onRegisterPayloads);
+        // 对局设置界面：按钮动作（C→S）+ 对局界面状态（S→C），同样单开一个 registrar
+        modEventBus.addListener(com.yumo233.worldbox.net.GameSetupNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
@@ -112,6 +114,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(SimSyncService.class);
         // 选点栅格同步（M6）：进沙盘 / 进选点模式时给客户端发合法性栅格（一次性，不常推）
         NeoForge.EVENT_BUS.register(SetupSyncService.class);
+        // 对局界面状态同步：ServerTickEvent.Pre 里查「状态指纹」，变了就给所有人推一份
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

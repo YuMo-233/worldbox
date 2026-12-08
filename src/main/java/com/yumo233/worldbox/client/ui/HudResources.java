@@ -25,10 +25,11 @@ import com.yumo233.worldbox.WorldBoxMod;
  */
 public final class HudResources {
 
-    /**
+/**
      * 改了页面/图标就要 +1，客户端下次启动会重拷。
      * v5 两条线各改了一次（放置确认面板页 item 138 / 图标换 72×72 高清 Twemoji + hud.css 去 pixelated），
-     * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍。
+     * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍；
+     * v6 同时加了「对局设置界面」页 {@code setup.html}。
      */
     public static final String UI_VERSION = "6";
 
@@ -37,12 +38,13 @@ public final class HudResources {
     private static final String APRICITY_ROOT = "apricity/worldbox/";
 
     /** 页面（相对 {@code apricity/worldbox/hud/}）。 */
-    private static final List<String> UI_FILES = List.of(
+    static final List<String> UI_FILES = List.of(
             "status.html",
             "selection.html",
             "eventlog.html",
             "panel.html",
             "place.html",
+            "setup.html",
             "hud.css",
             VERSION_FILE);
 

@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.game;
 
+import java.util.List;
 import java.util.Locale;
 
 import net.minecraft.nbt.CompoundTag;
@@ -52,6 +53,20 @@ public final class GameRules {
     public static final int WAR_PREP_DAYS_DEFAULT = 5;
     public static final int WAR_PREP_DAYS_MIN = 3;
     public static final int WAR_PREP_DAYS_MAX = 7;
+
+    /**
+     * 「对局设置」界面上让人改的六条规则，按界面行顺序。
+     *
+     * <p>这是 UI 与规则层共用的唯一口径：界面按它排输入框、状态包按它填当前值。
+     * 想加一条能改的规则，先加 {@link Field}，再加到这里，界面和状态包就自动跟上。</p>
+     */
+    public static final List<Field> UI_FIELDS = List.of(
+            Field.WORLD_SIZE,
+            Field.WORLD_SEED,
+            Field.START_POPULATION,
+            Field.WAR_PREP_DAYS,
+            Field.GLOBAL_SPEED,
+            Field.GOD_TOOLS_ENABLED);
 
     /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
     public enum Field {

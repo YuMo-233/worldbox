@@ -1,0 +1,82 @@
+# 对局设置界面（game setup UI）
+
+目标：两个人不背命令也能开一局 —— 按键打开对局设置页，改规则、点「开始对局」，全体进选点；
+顶部状态条常驻显示阶段 / 第 N 天 / 剩余人数；一局结束后点「下一局」。
+
+服务端状态机本来就能跑（`GameService.start` / `placePlayer` / `beginRunning` / `next`、
+`/worldbox game …` 指令、选点栅格与落点包都在）。这次只补入口：**第一个 KeyMapping + 一页 AUI + 两对网络包 + 状态条一个 chip**。
+
+## 1. 入口与链路
+
+| 层 | 类 / 资源 | 说明 |
+|---|---|---|
+| 键位 | `client/GameSetupKeys.java` | 默认 `J`，分类 `worldbox.key.category`、名字 `worldbox.key.game_setup`；`ClientTickEvent.Post` 里 `consumeClick()` → `setScreen(new GameSetupScreen())` |
+| 界面 | `client/ui/GameSetupScreen.java` + `resources/worldbox/pages/hud/setup.html` | 真 `ApricityScreen`（不是平面 HUD 文档） |
+| 上行包 | `net/GameSetupActionPayload.java` + `net/GameSetupNetwork.java` | `worldbox:game_setup_action`，动作 `rule|start|next|end|pause|resume` |
+| 下行包 | `net/GameUiStatePayload.java` + `net/GameUiStateInbox.java` | `worldbox:game_ui_state`，阶段 / 天数 / 人数 / 六条可改规则 / 十条规则文案 / 回执 |
+| 服务端唯一入口 | `game/GameSetupService.java` | 先 `HostCheck.isHostOrGod(ServerPlayer)`，再调 `GameService`；失败文案原样回给点的人 |
+| 推送 | `game/GameUiSyncService.java` | 每 5 tick 比指纹变化才推；阶段流转 / 规则变更时 `pushNow`；点按钮后 `pushTo` 补一份带回执的 |
+| 状态条 | `client/ui/AuiHud.java` + `status.html` 的 `#chip-phase` | `等待` / `选点 1/2` / `进行·剩 2 国` / `暂停·剩 2 国` / `结束·剩 1 国` |
+
+页面发布：`HudResources.UI_FILES` 加了 `setup.html`，`UI_VERSION` 5 → 6（不涨版本老客户端不会重拷，按键下去是空白页）。
+
+## 2. 定下来的事（为什么这么做）
+
+- **用真 Screen，不用平面 HUD 文档。** 平面文档在鼠标被 grab 时收不到鼠标事件，只能自己算包围盒
+  （`PlacementConfirmHud` 那套）；真 Screen 打开时 AUI 自带的 click 分发能命中元素，按钮就是 `div` + `target.closest("#id")`。
+- **界面不自作主张。** 房主判定、阶段判定、规则区间全在服务端 `GameSetupService` / `GameRules`；
+  界面上的置灰只是提示（`canControl`、`mapLocked` 由服务端算好随包下发），非房主就算硬点也只会收到拒绝文案。
+- **`pushTo` 先推全量再补回执。** 客户端 inbox 只留最新一份，顺序反了会把人自己看到的成败覆盖成空回执。
+- **规则热生效**靠现有的 `GameService.setRule` → `applyHotRule`（`SETTLE_MIN_DISTANCE` / `MARCH_SPEED_BLOCKS_PER_DAY` / `GLOBAL_SPEED`）；
+  `worldSize` / `worldSeed` 是地图项，开局后服务端回「地图已锁定，要改就重建世界」，界面同步置灰。
+- **暂停 / 恢复按钮只放在设置页。** 顶部状态条只显示「进行 / 暂停」，不做点击 —— 平面 HUD 文档在 grab 时收不到鼠标，
+  要做就得再写一套包围盒命中，收益不抵成本。状态条上能一眼看到「暂停·剩 N 国」。
+- **界面状态与规则文案同一口径。** 可改六项由 `GameRules.UI_FIELDS` 定义，包里的 `fields()` 和页面的输入框都按它生成，
+  加字段只改一处。
+- **开页面先补解压。** 玩家在沙盘外（主世界等开局）按键时 `AuiHud.bootstrap` 还没跑过，`GameSetupScreen.init()`
+  里先调 `HudResources.ensureExtracted()`，否则模板文件缺失会开出一个空白页。
+
+## 3. 边界行为（都有门禁用例兜）
+
+| 场景 | 行为 |
+|---|---|
+| 非房主点任何按钮 | 全拒，文案「只有房主或上帝能用这个」；阶段与规则一字不动 |
+| 连点两次「开始」 | 第二次回「已经在局中（选点中）」，状态不变、不抛异常 |
+| 两个人只落了一个点 | 阶段停在 PLACING、时间仍是 0 速；第二个点落下才自动 `beginRunning` |
+| 开局后改世界大小 / 种子 | 拒，文案「地图已锁定，要改就重建世界」 |
+| 对局没结束点「下一局」 | 拒，文案「只有已结束的对局才能开下一局」 |
+| 开局前改速度等六项 | 立刻生效（服务端当场变，不是下一局） |
+| 会话断线 / 假连接（GameTest） | `GameUiSyncService.send` 判 `connection` 与 `hasChannel`，没通道直接跳过 |
+
+## 4. 门禁
+
+`GATES.md` 追加 G290 – G297（在共享的 `D:/app/小游戏mod/GATES.md`，本仓 `.gitignore` 不含它）。
+六条 GameTest 在 `gametest/GameSetupUiGameTest.java`（batch `g290`…`g295`），九条纯单测在
+`game/GameRulesUiFieldsTest.java`（5 条）与 `client/ui/GameSetupPageTest.java`（4 条）。
+
+本轮读数（2026-12-08，本机 headless 槽）：
+
+- `./gradlew compileJava` → `BUILD SUCCESSFUL`
+- `./gradlew clean test build` → `BUILD SUCCESSFUL in 31s`；`GameRulesUiFieldsTest` 5 条、`GameSetupPageTest` 4 条，0 失败
+- `JAVA_TOOL_OPTIONS="-Xmx1500m" ./gradlew runGameTestServer` → `BUILD SUCCESSFUL in 4m 6s`，日志末行
+  `All 93 required tests passed :)`；`Running test batch 'g290:0'` … `'g295:0'` 各出现一次，93 = 当前 `@GameTest` 注解总数
+
+机器坑：本机空闲内存只有几百 MB 时第一次跑挂在 `Native memory allocation (mmap) failed to map 467664896 bytes for G1 virtual space`
+（`error='页文件太小'`），是环境不是代码；`./gradlew --stop` + `JAVA_TOOL_OPTIONS="-Xmx1500m -XX:MaxMetaspaceSize=512m"` 之后一次过。
+
+## 5. 没做完 / 没验的
+
+- **真机截图四张还没拍**（设置页含改过的规则 / 选点中两人落点 / 开局后状态条第 N 天与剩余数 / 结束后「下一局」按钮）——
+  按本轮约定不占客户端槽，等叫号再起客户端，图落 `docs/debug_shots/game-setup/`。
+- **界面本身没在真机点过**：编译、页面元素、状态包、服务端动作都有门禁；但 AUI 页面的排版观感（按钮大小、面板位置）
+  只能人眼看，属于「开机后第一件要调」的事。
+- **选点阶段别人落点的可见性**沿用现有 `SetupSyncService.pushGrid` 的行为，本轮没动。
+
+## 6. 真机上怎么验（等叫号后照这个走）
+
+1. 起服务端 + 客户端，两个玩家进服（一个 op 当房主）。
+2. 任意玩家按 `J`：应弹出「对局设置」页；普通玩家看到按钮全灰、`ui-role` 写「你只能看」。
+3. 房主把「开局人口」改成 40 → 点「改」→ `ui-msg` 出现「已改 startPopulation = 40」，上面「当前规则」那一行同步变。
+4. 点「开始对局」→ 两人被推进沙盘、时间暂停、点地图落点；顶部状态条 chip 依次是 `选点 0/2` → `选点 1/2`。
+5. 两人都落点 → 自动开局，chip 变 `进行·剩 2 国`，`#day` 随天数走；设置页里点「暂停」→ chip 变 `暂停·剩 2 国`。
+6. 设置页点「结束」→ chip `结束·剩 N 国`，回主世界；再按 `J`、「下一局」→ 重建沙盘回选点，`ui-round` 变第 2 局。

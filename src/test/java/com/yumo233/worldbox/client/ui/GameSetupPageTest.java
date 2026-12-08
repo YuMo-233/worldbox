@@ -1,0 +1,76 @@
+package com.yumo233.worldbox.client.ui;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * 对局设置界面的「页面 ↔ 代码」契约。
+ *
+ * <p>{@link GameSetupScreen} 是靠 {@code getElementById} 找元素再写字的：id 拼错、页面没打进 jar、
+ * 或者新页面忘了加进 {@link HudResources#UI_FILES}（客户端启动时就不会解压它），界面都会变成一片空白，
+ * 而且只在真机上才看得出来。这里用纯文本把三件事钉死，不用起客户端。</p>
+ */
+class GameSetupPageTest {
+
+    private static String resource(String path) throws IOException {
+        try (InputStream in = GameSetupPageTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertNotNull(in, "classpath 里没有 " + path + "（没打进 jar 或者路径写错）");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test
+    void setup_page_has_every_id_the_screen_writes() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        String[] ids = {
+                // 状态行
+                "ui-phase", "ui-round", "ui-day", "ui-survivors", "ui-speed", "ui-role", "ui-msg", "ui-keyhint",
+                // 操作按钮
+                "ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume",
+                // 六条可改规则：输入框 + 应用按钮
+                "apply-worldSize", "apply-worldSeed", "apply-startPopulation",
+                "apply-warPrepDays", "apply-globalSpeed", "apply-godToolsEnabled",
+                "input-worldSize", "input-worldSeed", "input-startPopulation",
+                "input-warPrepDays", "input-globalSpeed", "input-godToolsEnabled",
+        };
+        for (String id : ids) {
+            assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
+        }
+        for (int i = 0; i < 10; i++) {
+            assertTrue(html.contains("id=\"rule-line-" + i + "\""), "「当前规则」第 " + i + " 行没有容器");
+        }
+        // 键位提示不许写死在页面里（要按玩家改过的键位显示，文案在语言文件）
+        assertTrue(!html.contains("按 J"), "键位提示不能硬编码在这个页面里");
+    }
+
+    @Test
+    void status_bar_grows_a_phase_chip() throws IOException {
+        String html = resource("worldbox/pages/hud/status.html");
+        assertTrue(html.contains("id=\"phase\""), "状态条缺阶段 chip：任务要求显示等待/选点/进行/结束");
+        assertTrue(html.contains("id=\"day\""), "状态条原有天数 chip 不能被弄丢");
+    }
+
+    @Test
+    void new_page_ships_with_the_hud_bundle() {
+        assertTrue(HudResources.UI_FILES.contains("setup.html"),
+                "新页面必须加进 UI_FILES，否则客户端启动时不会解压，ApricityScreen 会拿到空文档");
+        assertTrue(HudResources.UI_FILES.contains("hud.css"), "样式表要一起解压");
+        // 页面内容变了就得升版本，不然老客户端目录里留着旧 page + 新 css，样式对不上
+        assertTrue(Integer.parseInt(HudResources.UI_VERSION) >= 6,
+                "加了 setup.html 之后 UI_VERSION 要 >= 6（当前 " + HudResources.UI_VERSION + "）");
+    }
+
+    @Test
+    void setup_styles_exist() throws IOException {
+        String css = resource("worldbox/pages/hud/hud.css");
+        for (String selector : new String[] { ".wb-setup {", ".wb-setup-stats", ".wb-input", ".wb-btn-mini" }) {
+            assertTrue(css.contains(selector), "hud.css 缺样式：" + selector);
+        }
+    }
+}

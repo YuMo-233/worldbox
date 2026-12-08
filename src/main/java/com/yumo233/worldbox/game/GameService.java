@@ -213,6 +213,11 @@ public final class GameService {
         LOGGER.info("[worldbox] 本局参与者 {} 人：{}", ids.size(), ids);
     }
 
+    /** 本局要落子的参与者数量（给状态条「剩余人数」用）。 */
+    public static int participantCount(MinecraftServer server) {
+        return participants(server).size();
+    }
+
     /** 已经落子的参与者数量。 */
     public static int placedCount(MinecraftServer server) {
         SetupSession session = SetupSession.get(server);
@@ -281,6 +286,7 @@ public final class GameService {
         broadcast(server, "第 " + state.round() + " 局开始：世界暂停，进选点阶段。"
                 + (total == 0 ? "还没有玩家在线，等人进来再选。" : "每人点一格地图立国，投完自动开跑。"));
         SetupSyncService.pushGrid(server);
+        GameUiSyncService.pushNow(server);
 
         LOGGER.info("[worldbox] 对局阶段 -> PLACING（第 {} 局，种子 {}，传送 {} 人）",
                 state.round(), seed, teleported);
@@ -305,6 +311,7 @@ public final class GameService {
         // ENDED 不把玩家传送走：留在沙盘里看结果（工单 §2.4）。
         broadcast(server, "第 " + state.round() + " 局结束（时间已暂停）。回主世界用 /worldbox leave，"
                 + "开下一局用 /worldbox game next。");
+        GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> ENDED（时间已暂停）");
         return Outcome.ok("对局结束（时间已暂停）");
     }
@@ -348,6 +355,7 @@ public final class GameService {
         broadcast(server, "第 " + state.round() + " 局开始（种子 " + seed + "）：沙盘已重建，"
                 + "每人点一格地图立国，投完自动开跑。");
         SetupSyncService.pushGrid(server);
+        GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> PLACING（第 {} 局，重建沙盘种子 {}，请出 {} 人，传送 {} 人）",
                 state.round(), seed, recalled, teleported);
         return Outcome.ok("已重置天数和王国，按种子 " + seed + " 重建沙盘，进入选点阶段（时间已暂停）。");
@@ -386,6 +394,7 @@ public final class GameService {
         persist(server, state);
         broadcast(server, "所有人都已落子，第 " + state.round() + " 局开始（" + state.rules().globalSpeed()
                 + "× 速度）" + (wild > 0 ? "；野生 AI 王国 " + wild + " 个" : ""));
+        GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> RUNNING（速度 {}×，野生 AI {} 个）",
                 state.rules().globalSpeed(), wild);
         return Outcome.ok("对局开始（" + state.rules().globalSpeed() + "× 速度）");
@@ -626,6 +635,8 @@ public final class GameService {
         }
         applyHotRule(server, state, field);
         persist(server, state);
+        // 界面上「当前规则」那一段要立刻变，不用等下一次轮询。
+        GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 规则变更：{}", result.message());
         return Outcome.ok(result.message());
     }
@@ -817,6 +828,90 @@ public final class GameService {
     /** {@code /worldbox game rules}。 */
     public static String rulesText(MinecraftServer server) {
         return state(server).rules().describeLines();
+    }
+
+    // ---------------------------------------------------------------- 暂停 / 恢复 / 存活计数
+
+    /**
+     * 手动暂停：只对 RUNNING 有意义。PLACING / ENDED 本来就被 {@link #tick} 强制 0 速。
+     */
+    public static Outcome pause(MinecraftServer server) {
+        GameState state = state(server);
+        if (state.phase() != GamePhase.RUNNING) {
+            return Outcome.fail("只有进行中的对局才能暂停（当前 " + state.phase().describe() + "）");
+        }
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            return Outcome.fail("模拟核心还没起来，稍等一下再试");
+        }
+        if (sim.speed() == 0) {
+            return Outcome.ok("时间本来就是暂停的");
+        }
+        sim.setSpeed(0);
+        persist(server, state);
+        broadcast(server, "房主暂停了时间。");
+        LOGGER.info("[worldbox] 手动暂停（第 {} 局 · 第 {} 天）", state.round(), sim.day());
+        return Outcome.ok("时间已暂停");
+    }
+
+    /**
+     * 手动恢复：把模拟速度调回规则里的全局速度。
+     */
+    public static Outcome resume(MinecraftServer server) {
+        GameState state = state(server);
+        if (state.phase() != GamePhase.RUNNING) {
+            return Outcome.fail("只有进行中的对局才能恢复（当前 " + state.phase().describe() + "）");
+        }
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            return Outcome.fail("模拟核心还没起来，稍等一下再试");
+        }
+        int speed = state.rules().globalSpeed();
+        if (sim.speed() == speed) {
+            return Outcome.ok("时间本来就在走（" + speed + "×）");
+        }
+        sim.setSpeed(speed);
+        persist(server, state);
+        broadcast(server, "房主恢复了时间（" + speed + "×）。");
+        LOGGER.info("[worldbox] 手动恢复（第 {} 局 · 第 {} 天 · {}×）", state.round(), sim.day(), speed);
+        return Outcome.ok("时间已恢复（" + speed + "×）");
+    }
+
+    /**
+     * 还剩几个王国（还有城的才算活着）。没起模拟核心时按 0 算。
+     */
+    public static int survivors(MinecraftServer server) {
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            return 0;
+        }
+        int alive = 0;
+        for (Polity polity : sim.polities()) {
+            if (!polity.cityIds.isEmpty()) {
+                alive++;
+            }
+        }
+        return alive;
+    }
+
+    /** 当前阶段（给 UI 发包用）。 */
+    public static GamePhase phase(MinecraftServer server) {
+        return state(server).phase();
+    }
+
+    /** 当前天数（给 UI 发包用）。 */
+    public static long day(MinecraftServer server) {
+        return dayOf(server);
+    }
+
+    /** 当前模拟速度（给 UI 发包用）。 */
+    public static int speed(MinecraftServer server) {
+        return speedOf(server);
+    }
+
+    /** 当前局号。 */
+    public static int round(MinecraftServer server) {
+        return state(server).round();
     }
 
     private static long dayOf(MinecraftServer server) {
