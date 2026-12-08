@@ -70,10 +70,12 @@
 
 ## 5. 没做完 / 没验的
 
-- **真机截图四张还没拍**（设置页含改过的规则 / 选点中两人落点 / 开局后状态条第 N 天与剩余数 / 结束后「下一局」按钮）——
-  按本轮约定不占客户端槽，等叫号再起客户端，图落 `docs/debug_shots/game-setup/`。
-- **界面本身没在真机点过**：编译、页面元素、状态包、服务端动作都有门禁；但 AUI 页面的排版观感（按钮大小、面板位置）
-  只能人眼看，属于「开机后第一件要调」的事。
+- **截图进度**：`docs/debug_shots/game-setup/` 已有 `00-setup-scale1.png`（GUI 缩放 1）、`02-placing.png`（选点中）、
+  `03-running.png`（进行·剩 1 国）、`04-next.png`（已结束 + 顶部「下一局」）；`01-setup.png` 是七改之前的旧版面，
+  待按缩放 2 与缩放 1 各重拍一张覆盖。
+- **界面本身没在真机点过（点击路径）**：真机上点 AUI 按钮没触发（`InputInjector.tap` 走 screen-event 层，
+  AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|end` 命令走的；按钮 → 网络包 → `GameSetupService`
+  这条链路由 GameTest g290–g295 覆盖。AUI 的真实点击仍待修（见 §7）。
 - **选点阶段别人落点的可见性**沿用现有 `SetupSyncService.pushGrid` 的行为，本轮没动。
 
 ## 6. 真机上怎么验（等叫号后照这个走）
@@ -84,3 +86,34 @@
 4. 点「开始对局」→ 两人被推进沙盘、时间暂停、点地图落点；顶部状态条 chip 依次是 `选点 0/2` → `选点 1/2`。
 5. 两人都落点 → 自动开局，chip 变 `进行·剩 2 国`，`#day` 随天数走；设置页里点「暂停」→ chip 变 `暂停·剩 2 国`。
 6. 设置页点「结束」→ chip `结束·剩 N 国`，回主世界；再按 `J`、「下一局」→ 重建沙盘回选点，`ui-round` 变第 2 局。
+
+## 7. 真机观感七改（分支 `YuMo-233/setup-ui-polish`，PR #39）
+
+第一次真机拍图后主人按图点了七条，逐条落点与读数：
+
+| 问题 | 改法 | 位置 |
+| --- | --- | --- |
+| 规则区是驼峰 + 等号，看不懂 | `describeLines()` 改中文标签，输出 `标签：值（备注）`，十行 | `game/GameRules.java` |
+| 长条被省略号截断 | `.wb-rule` 改 `white-space: normal` + `text-overflow: clip`，规则两列 | `hud.css` |
+| 提示行是英文 | 界面提示改「种子填 0 就是随机。」；键位提示仍走语言文件（页面里不许硬编码「按 J」） | `setup.html` |
+| Event Log 与「未选中」面板重叠 | 没选中就整块隐藏左上角面板 | `AuiHud.java` |
+| 速度芯片看不懂 | `x1` → `1 倍`，暂停 →「已暂停」，倒计时加单位 `%.1f 秒换天` | `AuiHud.java` / `GameSetupScreen.java` |
+| 缩放 1 下字只有 9 像素、右列「改」贴边 | 新增 `@media (min-height: 300px)` 一档：720 宽、13/16px、输入 104×20、按钮 96×24、小按钮 44×20 | `hud.css` |
+| 低缩放有棕底没字的空城名牌 | 界面打开时世界层不画牌面（文字层本来就整层跳过）；另加 `MIN_TEXT_DEVICE_PIXELS=2`，字会画成 1 设备像素的牌整块剔除 | `NameplateRenderer.java` / `NameplateTextLayout.java` |
+
+另外面板改「宽而扁」（400 宽 / 230 高 / top 4），`#ui-start` 等五个操作按钮提到规则区上面，
+一开页就在视野里；`UI_VERSION` 8 → 9（`setup.html` 与 `hud.css` 变了，客户端必须重拷）。
+
+本轮读数（2026-12-08，本机）：
+
+- `./gradlew test --rerun-tasks --console=plain` → `BUILD SUCCESSFUL in 32s`；
+  `build/test-results/test/TEST-*.xml` 汇总 `files=72 tests=497 failures=0 errors=0`
+- `GameRulesUiFieldsTest` 6 条（含新 `rules_text_is_chinese_and_has_no_camel_case_or_equals`）、
+  `NameplateTextLayoutTest` 10 条（含新 `tiny_font_on_low_gui_scale_is_rejected_before_drawing`）、
+  `GameSetupPageTest` 4 条，三份 XML 全 `failures="0" errors="0"`
+- 云端 CI（PR #39，run 48081361004）：`build` success；`game-test` 的 `sandbox.size=512` 用 `58.44 s`、
+  `1024` 用 `1.837 min`，两档都 `94 GAME TESTS COMPLETE` + `All 94 required tests passed :)`
+
+已知没修的：真机上点 AUI 按钮不触发（screen-event 层返回 false），所以「点按钮开局」这条路只在 GameTest 里验过；
+要在真机点，得先给 AUI 的按钮加 `pointer-events` 之外的输入桥，或在 `GameSetupScreen` 里自算包围盒命中（同
+`PlacementConfirmHud` 的路子）。
