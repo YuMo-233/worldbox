@@ -43,6 +43,8 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
+        // Item 110 B1：居民真实体渲染器（EntityRenderersEvent.RegisterRenderers，走 mod 总线）
+        com.yumo233.worldbox.client.render.ResidentEntityRenderers.register(container.getEventBus());
     }
 
     @SubscribeEvent
