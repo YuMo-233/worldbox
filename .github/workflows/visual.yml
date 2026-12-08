@@ -20,9 +20,13 @@ on:
         type: boolean
         default: false
       gate_script:
-        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh）'
+        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh，界面截图组用 ui-gate.sh）'
         type: string
         default: 'ci/visual/scenario/worldbox/g167-gate.sh'
+      timeout_minutes:
+        description: '任务超时（分钟）；界面组要重启一次客户端，跑它时给 60'
+        type: number
+        default: 45
       scaffold_ref:
         description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
@@ -40,6 +44,7 @@ jobs:
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
       seed: ${{ inputs.seed || '20261206' }}
       cold: ${{ inputs.cold || false }}
+      timeout_minutes: ${{ inputs.timeout_minutes || 45 }}
       java_version: '21'
       mc_major: '1.21'
       scaffold_ref: ${{ inputs.scaffold_ref || 'visual-v4' }}

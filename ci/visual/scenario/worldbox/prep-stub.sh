@@ -9,7 +9,7 @@
 # 不改 prep-yumoai.sh 的 ref/版本口径：那件事仍归它。本脚本只装桩。
 set -euo pipefail
 
-VB_RUN_DIR="${VB_RUN_DIR:-run}"
+VB_RUN_DIR="$(cd "${VB_RUN_DIR:-run}" 2>/dev/null && pwd || echo "${VB_RUN_DIR:-run}")"
 VB_OUT_DIR="${VB_OUT_DIR:-$PWD/build/visual-out}"
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../stub-model.py"
