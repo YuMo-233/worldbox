@@ -13,7 +13,9 @@ SP_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
 . "$SP_HERE/../../lib.sh"
 
-SP_LOG="${VB_RUN_DIR:-run}/logs/latest.log"
+# 日志：云端以控制台重定向（VB_RUN_LOG）为准，本机直跑退回 run/logs/latest.log。
+# 两条都收 log4j 的 INFO（[worldbox] 行两处都在），谁在就用谁。
+SP_LOG="${SP_LOG:-${VB_RUN_LOG:-${VB_RUN_DIR:-run}/logs/latest.log}}"
 SP_OUT="${VB_OUT_DIR:-build/cloud-sandbox}"
 mkdir -p "$SP_OUT" 2>/dev/null || true
 # 断言原文落这里：判据脚本读同一份，artifact 里也留档
