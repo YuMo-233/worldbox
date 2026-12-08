@@ -19,8 +19,8 @@
 分类口径（只看差异像素）：
   diff        任一通道差 > --diff（默认 12）的像素总数；这是分母。
   blood       血迹：R-G>55 & R>90 & B<75 & G<85。
-  flame       破城火焰：R>185 & 115<G<205 & B<80。
-  flame_hot   火焰黄心：R>195 & G>185 & 90<B<160。
+  flame       破城火焰：R>=150 & R-B>=95 & B<120 & G>=95。
+  flame_hot   火焰黄心：R>=185 & G>=130 & R-B>=80 & B<130。
   --color     额外色带 NAME=RRGGBB：在差异像素里按 RGB 容差数（战线红这类
               alpha=1 的实色用它；不传就不算）。
 
@@ -36,10 +36,13 @@ import numpy as np
 from PIL import Image
 
 # 三个混合色带（都在 uint8 转出来的 int 数组上判，避免无符号减法下溢）
+# 火焰两档按实测混色定：FLAME_COLOR_ARGB=0xFFFFA000 经 alpha=220×life 与地形混合后，
+# 屏幕上的火焰竖条实测 [196,151,90]、横条 [176,134,19] —— b 通道被地形抬到 90 上下，
+# 旧口径 b<80 一片都数不到（G170 曾因此假绿为 0）。hot 档同理会掉到 g≈130~151。
 BANDS = {
     "blood": lambda r, g, b: (r - g > 55) & (r > 90) & (b < 75) & (g < 85),
-    "flame": lambda r, g, b: (r > 185) & (g > 115) & (g < 205) & (b < 80),
-    "flame_hot": lambda r, g, b: (r > 195) & (g > 185) & (b > 90) & (b < 160),
+    "flame": lambda r, g, b: (r >= 150) & ((r - b) >= 95) & (b < 120) & (g >= 95),
+    "flame_hot": lambda r, g, b: (r >= 185) & (g >= 130) & ((r - b) >= 80) & (b < 130),
 }
 
 
