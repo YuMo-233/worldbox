@@ -31,7 +31,7 @@ public final class HudResources {
      * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍；
      * v6 同时加了「对局设置界面」页 {@code setup.html}。
      */
-    public static final String UI_VERSION = "6";
+    public static final String UI_VERSION = "9";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

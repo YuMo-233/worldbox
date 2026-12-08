@@ -319,11 +319,15 @@ body.wb-body {
 .wb-setup {
     position: fixed;
     left: 50%;
-    margin-left: -120px;
-    top: 24px;
+    margin-left: -200px;
+    /* 面板必须装进 427×240 的逻辑屏幕（854×480 窗口 + GUI 缩放 2）：
+       top 4 + 高 230 = 234，留 6px 底边。曾经写 240 宽 / 250 高 / top 24，
+       真机拍图发现「对局操作」整块被切到屏幕外——所以改成宽而扁。
+       坑：max-height 只认裸长度，calc()/100vh 一律静默忽略。 */
+    top: 4px;
     box-sizing: border-box;
-    width: 240px;
-    max-height: 250px;
+    width: 400px;
+    max-height: 230px;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -333,6 +337,41 @@ body.wb-body {
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55);
     overflow-x: hidden;
     overflow-y: auto;
+}
+
+/* 规则两列：10 行压成 5 行，单行超宽自己换行也不挤 */
+.wb-rules {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+}
+
+/* 规则条目：长条目必须整段看得见——不许省略号截断（2026-12-08 主人看图拍板）。
+   .wb-hint 本身是 nowrap + ellipsis，这里就地覆盖成可换行、不裁切。 */
+.wb-rule {
+    width: 50%;
+    box-sizing: border-box;
+    padding-right: 6px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 13px;
+    flex: 0 0 auto;
+}
+
+/* 改规则两列：6 组输入压成 3 行 */
+.wb-inputs {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex: 0 0 auto;
+}
+
+.wb-inputs .wb-row {
+    width: 50%;
+    box-sizing: border-box;
+    padding-right: 4px;
 }
 
 .wb-setup-stats {
@@ -379,6 +418,73 @@ body.wb-body {
 .wb-btn-mini {
     width: 22px;
     flex: 0 0 auto;
+}
+
+/* ---------- GUI 缩放 1（逻辑屏 854×480）：整页跟着放大，别「缩没了就当没有」 ----------
+   9px 字号在 GUI 缩放 2 下是 18 设备像素，读得清；缩放 1 下只剩 9 像素，真机拍图糊成一片。
+   这里按文档视口高度分出两档：视口高 ≥ 300 就是缩放 1 那一档（缩放 2 是 427×240），
+   面板加宽到 720、字号抬到 13/16px、行高 20，输入框与按钮一起放大，右列「改」不再贴边。
+   坑：max-height/max-width 只认裸长度，别写 calc()/min()。 */
+@media (min-height: 300px) {
+    .wb-setup {
+        width: 720px;
+        margin-left: -360px;
+        max-height: 440px;
+        gap: 2px;
+        padding: 8px 12px;
+    }
+
+    .wb-setup .wb-title {
+        font-size: 16px;
+    }
+
+    .wb-setup-stat,
+    .wb-setup .wb-hint,
+    .wb-setup .wb-key,
+    .wb-setup .wb-val {
+        font-size: 13px;
+    }
+
+    .wb-setup .wb-key {
+        width: 76px;
+    }
+
+    .wb-setup .wb-row {
+        height: 20px;
+        gap: 6px;
+    }
+
+    .wb-setup .wb-input {
+        width: 104px;
+        height: 20px;
+        font-size: 13px;
+        padding: 0 5px;
+    }
+
+    .wb-setup .wb-btn {
+        width: 96px;
+        height: 24px;
+        font-size: 14px;
+    }
+
+    .wb-setup .wb-btn-mini {
+        width: 44px;
+        height: 20px;
+        font-size: 12px;
+    }
+
+    .wb-setup-actions {
+        gap: 8px;
+    }
+
+    .wb-setup .wb-rule {
+        line-height: 18px;
+        padding-right: 10px;
+    }
+
+    .wb-setup-divider {
+        margin: 4px 0;
+    }
 }
 
 /* ==================== 视口自适应（@media 按文档视口求值，mode=gui 下就是 GUI 视口） ==================== */

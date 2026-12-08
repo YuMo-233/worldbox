@@ -1,0 +1,79 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * 对局设置界面按钮的命中判定：纯几何，不碰 AUI / Minecraft 类型，纯单测就能钉死。
+ *
+ * <p>为什么要自己算：AUI 的 click 事件在真机上点按钮不触发（{@code mcadb tap} 走 screen-event 层返回
+ * false，玩家真手点也一样），所以 {@link GameSetupScreen} 拿 DOM 包围盒自己判命中，脚本与真人鼠标
+ * 走同一份判定（2026-12-08 主人拍板）。</p>
+ */
+public final class SetupHitTest {
+
+    /** 一个可点区域的屏幕矩形（GUI 像素，左上角原点）。 */
+    public record Box(String id, double x, double y, double width, double height) {
+
+        public boolean contains(double px, double py) {
+            return px >= x && px < x + width && py >= y && py < y + height;
+        }
+    }
+
+    private SetupHitTest() {
+    }
+
+    /**
+     * 把一份命中区列表摊成日志行：`[worldbox] setup-hitbox ui-start x=.. y=.. w=.. h=..`。
+     *
+     * <p>云端拍图要喂 {@code /api/input/tap} 坐标，靠这行从 {@code latest.log} 里读真实矩形，
+     * 不用靠肉眼看图猜；ASCII 前缀是为了 GBK 日志也好 grep。</p>
+     */
+    public static String describe(List<Box> boxes) {
+        StringBuilder text = new StringBuilder();
+        if (boxes == null) {
+            return "";
+        }
+        for (Box box : boxes) {
+            if (box == null || box.width() <= 0 || box.height() <= 0) {
+                continue;
+            }
+            if (!text.isEmpty()) {
+                text.append('\n');
+            }
+            text.append("[worldbox] setup-hitbox ").append(box.id())
+                    .append(" x=").append(format(box.x()))
+                    .append(" y=").append(format(box.y()))
+                    .append(" w=").append(format(box.width()))
+                    .append(" h=").append(format(box.height()))
+                    .append(" cx=").append(format(box.x() + box.width() / 2.0d))
+                    .append(" cy=").append(format(box.y() + box.height() / 2.0d));
+        }
+        return text.toString();
+    }
+
+    private static String format(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    /**
+     * 返回 (x, y) 命中的 id；一个都没命中返回 {@code null}（调用方要把这次点击交回 AUI / 原版处理）。
+     *
+     * <p>倒序遍历：DOM 里靠后的元素盖在上面，命中判定也就该先问它。宽高非正的区域不可点。</p>
+     */
+    public static String hit(List<Box> boxes, double x, double y) {
+        if (boxes == null) {
+            return null;
+        }
+        for (int i = boxes.size() - 1; i >= 0; i--) {
+            Box box = boxes.get(i);
+            if (box == null || box.width() <= 0 || box.height() <= 0) {
+                continue;
+            }
+            if (box.contains(x, y)) {
+                return box.id();
+            }
+        }
+        return null;
+    }
+}

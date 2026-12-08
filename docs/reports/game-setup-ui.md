@@ -70,10 +70,12 @@
 
 ## 5. 没做完 / 没验的
 
-- **真机截图四张还没拍**（设置页含改过的规则 / 选点中两人落点 / 开局后状态条第 N 天与剩余数 / 结束后「下一局」按钮）——
-  按本轮约定不占客户端槽，等叫号再起客户端，图落 `docs/debug_shots/game-setup/`。
-- **界面本身没在真机点过**：编译、页面元素、状态包、服务端动作都有门禁；但 AUI 页面的排版观感（按钮大小、面板位置）
-  只能人眼看，属于「开机后第一件要调」的事。
+- **截图进度**：`docs/debug_shots/game-setup/` 已有 `00-setup-scale1.png`（GUI 缩放 1）、`02-placing.png`（选点中）、
+  `03-running.png`（进行·剩 1 国）、`04-next.png`（已结束 + 顶部「下一局」）；`01-setup.png` 是七改之前的旧版面，
+  待按缩放 2 与缩放 1 各重拍一张覆盖。
+- **界面点击已补输入桥，但还没在真机复拍验证**：真机上点 AUI 按钮不触发（`InputInjector.tap` 走 screen-event 层，
+AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|end` 命令走的。现在界面自己算包围盒命中
+（见 §7 末段），离屏单测覆盖判定逻辑，真机那一下等叫号后随截图一起验。
 - **选点阶段别人落点的可见性**沿用现有 `SetupSyncService.pushGrid` 的行为，本轮没动。
 
 ## 6. 真机上怎么验（等叫号后照这个走）
@@ -84,3 +86,72 @@
 4. 点「开始对局」→ 两人被推进沙盘、时间暂停、点地图落点；顶部状态条 chip 依次是 `选点 0/2` → `选点 1/2`。
 5. 两人都落点 → 自动开局，chip 变 `进行·剩 2 国`，`#day` 随天数走；设置页里点「暂停」→ chip 变 `暂停·剩 2 国`。
 6. 设置页点「结束」→ chip `结束·剩 N 国`，回主世界；再按 `J`、「下一局」→ 重建沙盘回选点，`ui-round` 变第 2 局。
+
+## 7. 真机观感七改（分支 `YuMo-233/setup-ui-polish`，PR #39）
+
+第一次真机拍图后主人按图点了七条，逐条落点与读数：
+
+| 问题 | 改法 | 位置 |
+| --- | --- | --- |
+| 规则区是驼峰 + 等号，看不懂 | `describeLines()` 改中文标签，输出 `标签：值（备注）`，十行 | `game/GameRules.java` |
+| 长条被省略号截断 | `.wb-rule` 改 `white-space: normal` + `text-overflow: clip`，规则两列 | `hud.css` |
+| 提示行是英文 | 界面提示改「种子填 0 就是随机。」；键位提示仍走语言文件（页面里不许硬编码「按 J」） | `setup.html` |
+| Event Log 与「未选中」面板重叠 | 没选中就整块隐藏左上角面板 | `AuiHud.java` |
+| 速度芯片看不懂 | `x1` → `1 倍`，暂停 →「已暂停」，倒计时加单位 `%.1f 秒换天` | `AuiHud.java` / `GameSetupScreen.java` |
+| 缩放 1 下字只有 9 像素、右列「改」贴边 | 新增 `@media (min-height: 300px)` 一档：720 宽、13/16px、输入 104×20、按钮 96×24、小按钮 44×20 | `hud.css` |
+| 低缩放有棕底没字的空城名牌 | 界面打开时世界层不画牌面（文字层本来就整层跳过）；另加 `MIN_TEXT_DEVICE_PIXELS=2`，字会画成 1 设备像素的牌整块剔除 | `NameplateRenderer.java` / `NameplateTextLayout.java` |
+
+另外面板改「宽而扁」（400 宽 / 230 高 / top 4），`#ui-start` 等五个操作按钮提到规则区上面，
+一开页就在视野里；`UI_VERSION` 8 → 9（`setup.html` 与 `hud.css` 变了，客户端必须重拷）。
+
+本轮读数（2026-12-08，本机）：
+
+- `./gradlew test --rerun-tasks --console=plain` → `BUILD SUCCESSFUL in 32s`；
+  `build/test-results/test/TEST-*.xml` 汇总 `files=72 tests=497 failures=0 errors=0`
+- `GameRulesUiFieldsTest` 6 条（含新 `rules_text_is_chinese_and_has_no_camel_case_or_equals`）、
+  `NameplateTextLayoutTest` 10 条（含新 `tiny_font_on_low_gui_scale_is_rejected_before_drawing`）、
+  `GameSetupPageTest` 4 条，三份 XML 全 `failures="0" errors="0"`
+- 云端 CI（PR #39，run 48081361004）：`build` success；`game-test` 的 `sandbox.size=512` 用 `58.44 s`、
+  `1024` 用 `1.837 min`，两档都 `94 GAME TESTS COMPLETE` + `All 94 required tests passed :)`
+
+### 真机点击输入桥（`SetupHitTest` + `GameSetupScreen`）
+
+真机上 AUI 自己的 click 分发点不中按钮，根因是 AUI 只在 `activeElement != null` 时才补发 click
+（`dispatchMouseUpFollowupEvents`），而点按钮不聚焦任何输入框；`mcadb tap` 走的 screen-event 层也因此返回 false。
+做法照 `PlacementConfirmHud`：界面拿每个按钮的 `getBoundingClientRect()` 自己判命中。
+
+- `client/ui/SetupHitTest.java`：纯几何（`record Box(id,x,y,width,height)` + `hit(List<Box>,x,y)`，倒序遍历 =
+  后画的盖在上面，宽高非正跳过，半开区间），不碰 AUI/MC 类型，纯单测能钉死。
+- `GameSetupScreen`：覆写 `mouseClicked` → `handleClick(guiX,guiY,button)` → `SetupHitTest.hit(hitBoxes(),…)` →
+  命中 `activate(id)` 发同一种动作包、没命中返回 `false` 交回 AUI/原版（输入框还要吃事件）。`hitBoxes()` 覆盖
+  `ACTION_BUTTONS` 与 `RULE_BUTTONS` 两类，置灰（`isDisabled()`）的按钮不进列表。
+- 脚本点击桥：装有 aiscaffold（只是 `run/mods` 里的调试 mod）时，`ModList.get().isLoaded("aiscaffold")` →
+  `Class.forName` + `Proxy` 反挂 `InjectionHooks.register`，`click(guiX,guiY,button)` 直接进同一个 `handleClick`；
+  `removed()` 里卸载。整段 `try/catch`，挂不上只打一条日志 ⇒ **不对 aiscaffold 加编译期依赖**，正式包不受影响。
+
+读数（2026-12-08，本机）：`./gradlew test --rerun-tasks --console=plain` → `files=73 tests=503 failures=0 errors=0`；
+`SetupHitTestTest` 6 条 `failures="0" errors="0"`；`./gradlew build` → `build/libs/worldbox-1.0.0.jar` 重新产出。
+`SandboxSimTest.perf`（阈值 2 ms/tick）在本机被并行线的 MC 客户端抢 CPU 时会读到 3.5–4.1 ms 假红，
+空载 `--rerun-tasks` 连跑 4 次全过。
+
+#### 云端喂坐标（`/api/input/tap` 用哪组数）
+
+界面每次布局变化会把可点区打进日志（`setup-hitbox` 前缀纯 ASCII，GBK 日志也 grep 得到），一个按钮一行：
+
+```
+[worldbox] setup-hitbox ui-start x=.. y=.. w=.. h=.. cx=.. cy=..
+[worldbox] setup-hitbox ui-next …
+[worldbox] setup-hitbox apply-startPopulation …
+```
+
+- **取中心点**：`cx` / `cy` 就是可以直接喂 `/api/input/tap` 的 `x` / `y`（GUI 像素，与 AUI
+  `getBoundingClientRect()` 同一坐标系；本机 2026-12-08 那轮 tap 用的也是这套，只是那时没有命中桥所以点不动）。
+- **哪些 id 会被列**：`ui-start`/`ui-next`/`ui-end`/`ui-pause`/`ui-resume` 五个动作按钮，加六个
+  `apply-worldSize`/`apply-worldSeed`/`apply-startPopulation`/`apply-warPrepDays`/`apply-globalSpeed`/
+  `apply-godToolsEnabled`。置灰（服务端不给这个玩家控制权、或阶段不允许）的按钮**不进列表** ⇒ 日志里没有它
+  就说明当前点不动，别硬点。
+- **读法**：`grep setup-hitbox run/logs/latest.log | tail -11`（一次完整布局最多 11 行；某条规则按钮置灰就少一行）。
+  云端场景起客户端 → 按 `J` 开页 → 等一帧 → grep → tap `cx/cy`。
+- 布局随 GUI 缩放变化（缩放 1 走 `@media (min-height: 300px)` 的 720 宽档，缩放 2 走 400 宽档），
+  **不同缩放别复用坐标**，每档各自 grep 一份。
+- 布局没变时不重复打日志；换分辨率/改规则导致重排才会再打一遍。

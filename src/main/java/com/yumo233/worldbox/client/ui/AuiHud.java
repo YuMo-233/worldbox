@@ -49,7 +49,7 @@ public final class AuiHud {
     private static String statusKey = "";
     private static String selectionKey = "";
     private static int lastKind = Integer.MIN_VALUE;
-    private static boolean oldPanelYielded;
+    private static boolean selectionPanelHidden;
     private static long statusGeneration = -1L;
     private static long selectionGeneration = -1L;
     private static int retryCooldown;
@@ -168,8 +168,12 @@ public final class AuiHud {
         int cities = snapshot.cities().size();
         int armies = snapshot.armies().size();
         boolean paused = snapshot.speed() == 0;
-        String speed = paused ? "已暂停" : "x" + snapshot.speed();
-        String countdown = paused ? "--" : String.format("%.1fs", SimClientState.countdownMillis() / 1000.0);
+        // 「1 倍」——芯片原来只写一个「x1」，没人看得懂是倍速还是秒数（2026-12-08 主人看图拍的板）。
+        // 暂停时直接写「已暂停」，跟倒计时芯片的「--」一起看就明白时间停了。
+        String speed = paused ? "已暂停" : snapshot.speed() + " 倍";
+        // 倒计时芯片加单位，说明白是「还有多久换天」，不是速度。
+        String countdown = paused ? "--" : String.format(java.util.Locale.ROOT, "%.1f 秒换天",
+                SimClientState.countdownMillis() / 1000.0);
         long generation = statusDoc.getRefreshGeneration();
         if (generation != statusGeneration) {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
@@ -240,12 +244,13 @@ public final class AuiHud {
             selectionGeneration = generation;
             selectionKey = "";
             lastKind = Integer.MIN_VALUE;
-            oldPanelYielded = false;
+            selectionPanelHidden = false;
         }
-        // item 98 收口：右上角新面板在场时，左上角这套旧面板让位，同一时刻只留一套。
-        // 新面板被 /worldbox ui panel off 关掉、或者没选中，旧面板恢复原样（工单 G163）。
-        setOldPanelYielded(snapshot.panel()
-                && (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY));
+        // 两条隐藏规则合成一个出口：
+        // 1) item 98 收口：右上角新面板在场时，左上角这套旧面板让位，同一时刻只留一套（工单 G163）；
+        // 2) 没选中就整块不画——空面板只是噪音，还会跟 Event Log 上下叠在一起（2026-12-08 主人看图拍的板）。
+        boolean hasSelection = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
+        setSelectionPanelHidden(!hasSelection || snapshot.panel());
         boolean geometryChanged = kind != lastKind;
         if (!geometryChanged && key.toString().equals(selectionKey)) {
             return;
@@ -318,14 +323,17 @@ public final class AuiHud {
     }
 
     /**
-     * 旧左上角面板整体让位 / 恢复：只改 {@code #panel} 根元素的 {@code wb-hidden}，
-     * 不动里面任何数值，所以新面板一关、选中一撤，旧面板立刻原样回来。
+     * 左上角选中面板整块隐藏 / 恢复：只改 {@code #panel} 根元素的 {@code wb-hidden}，
+     * 不动里面任何数值，所以重新选中时数值原样回来。
+     *
+     * <p>隐藏的两条理由（见 {@link #updateSelection} 调用点）：右上角新面板在场时让位；
+     * 什么都没选中时不再画一块「未选中」的空板子。</p>
      */
-    private static void setOldPanelYielded(boolean yielded) {
-        if (yielded == oldPanelYielded) {
+    private static void setSelectionPanelHidden(boolean hidden) {
+        if (hidden == selectionPanelHidden) {
             return;
         }
-        oldPanelYielded = yielded;
+        selectionPanelHidden = hidden;
         if (selectionDoc == null) {
             return;
         }
@@ -333,7 +341,7 @@ public final class AuiHud {
         if (panel == null) {
             return;
         }
-        if (yielded) {
+        if (hidden) {
             panel.getClassList().add("wb-hidden");
         } else {
             panel.getClassList().remove("wb-hidden");

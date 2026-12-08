@@ -77,4 +77,22 @@ class GameRulesUiFieldsTest {
                     "字段键只能由字母数字组成，别带分隔符：" + field.key);
         }
     }
+
+    @Test
+    void rules_text_is_chinese_and_has_no_camel_case_or_equals() {
+        GameRules rules = new GameRules();
+        String text = rules.describeLines();
+        assertFalse(text.contains(" = "), "面向玩家的规则文本不许出现等号：" + text);
+        for (String camel : List.of("worldSize", "worldSeed", "startPopulation", "settleMinDistance",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "godToolsEnabled", "warPrepDays")) {
+            assertFalse(text.contains(camel), "规则文本不许出现驼峰字段名 " + camel + "：" + text);
+        }
+        for (String label : List.of("世界大小", "种子", "开局人口", "边境距离", "行军速度",
+                "野外部落", "单局时长", "全局速度", "上帝工具", "备战天数")) {
+            assertTrue(text.contains(label), "规则文本要带中文标签「" + label + "」：" + text);
+        }
+        // 十行一条不少：界面「当前规则」区正好摆十行
+        assertEquals(10, text.split("\n").length, "规则文本要一行一条：" + text);
+    }
 }
