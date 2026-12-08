@@ -51,7 +51,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # G104_SHOT_DIR 只改「图/读数落在哪」：云端跑时指向 CI 输出目录好进 artifact，
 # 判据常量（SEA_LEVEL / OVERVIEW_Y / 机位 / 阈值）一个都不动。
 SHOT_DIR = os.environ.get("G104_SHOT_DIR") or os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
-LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
+# G104_LOG 同理只改「日志读哪」：云端 runClient 把 stdout 重定向进 client.log，
+# run/logs/latest.log 不一定在；本机不设就走老路径。
+LOG_PATH = os.environ.get("G104_LOG") or os.path.join(ROOT, "run", "logs", "latest.log")
 STATE_PATH = os.path.join(SHOT_DIR, "_state.json")
 READINGS_PATH = os.path.join(SHOT_DIR, "readings.json")
 STATS_TOOL = os.path.join(ROOT, "tools", "war_shot_stats.py")

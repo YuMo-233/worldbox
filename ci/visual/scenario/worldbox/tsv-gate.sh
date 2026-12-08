@@ -46,10 +46,12 @@ echo "== $NAME：$((P)) PASS / $F FAIL / $I INFO（表 $RESULT） =="
 if [ -n "$MISSING" ]; then
     echo "【缺失（场景没跑到/崩了）：$MISSING" >&2
 fi
-for r in $REQ; do
+IFS=':'
+for r in ${REQUIRED:-}; do
     v=${SEEN["$r"]:-缺失}
     printf '  %-28s %s\n' "$r" "$v"
 done
+IFS=$OLD_IFS
 cat "$OUT"
 
 if [ "$F" -gt 0 ] || [ -n "$MISSING" ]; then
