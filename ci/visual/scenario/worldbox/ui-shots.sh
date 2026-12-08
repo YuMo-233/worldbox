@@ -27,6 +27,10 @@ SESSION1_LOG="${VB_OUT_DIR:-build}/ui-shots-session1.log"
 mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
 : >"$RESULT"
 
+# 开 yumoai 的 uirects 探针：聊天输入框 / 发送按钮的坐标只能从探针日志拿（产品没打固定日志）。
+# 探针按游戏工作目录读 run/yumoai-debug-uirects.on，每 40 tick 打一份，两个客户端进程都能读到。
+touch "$RUN_DIR/yumoai-debug-uirects.on"
+
 note() { echo "$*" | tee -a "$RESULT"; }
 cli() { local r; r=$(vb_cmd "$1"); note "> $1 => $r"; }
 srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
@@ -81,6 +85,46 @@ tap_at() { # x y label
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
 key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 返回=$r"; }
+
+# 元素中心点（GUI 坐标，整数）。优先读产品日志里的 cx/cy：
+#   [worldbox] setup-hitbox / diplo-hitbox / chat-button 都带 cx= cy=
+# 读不到再从 [yumoai-ai] uirects rect 行的 x/y/w/h 自己算中心（探针只给边界）。
+element_center() { # 日志行过滤模式
+  local line cx cy x y w h
+  line=$(log_text | grep -a "$1" | tail -1)
+  [ -z "$line" ] && return 1
+  cx=$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2)
+  cy=$(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)
+  if [ -n "$cx" ] && [ -n "$cy" ]; then
+    awk -v x="$cx" -v y="$cy" 'BEGIN { printf "%d %d\n", int(x + 0.5), int(y + 0.5) }'
+    return 0
+  fi
+  x=$(echo "$line" | grep -oE ' x=[0-9.-]+' | head -1 | cut -d= -f2)
+  y=$(echo "$line" | grep -oE ' y=[0-9.-]+' | head -1 | cut -d= -f2)
+  w=$(echo "$line" | grep -oE ' w=[0-9.-]+' | head -1 | cut -d= -f2)
+  h=$(echo "$line" | grep -oE ' h=[0-9.-]+' | head -1 | cut -d= -f2)
+  if [ -n "$x" ] && [ -n "$y" ] && [ -n "$w" ] && [ -n "$h" ]; then
+    awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" \
+      'BEGIN { printf "%d %d\n", int(x + w / 2 + 0.5), int(y + h / 2 + 0.5) }'
+    return 0
+  fi
+  return 1
+}
+tap_elem() { # 日志行过滤模式 说明
+  local cx cy
+  if ! read -r cx cy <<<"$(element_center "$1")"; then
+    note "  【失败】日志里读不到 $1 的中心点（$2）"; return 1
+  fi
+  tap_at "$cx" "$cy" "$2"
+}
+# 聊天面板：先点输入框拿焦点，再写文字、点发送；坐标全从 uirects 探针日志拿，不写死
+focus_chat() { tap_elem 'sel=#ya-input' '输入框'; }
+send_chat() { tap_elem 'sel=#ya-send' '发送'; }
+type_chat() { # 文字
+  note "  输入「$1」返回=$(vb_post /api/input/text "$(printf '{"value":"%s"}' "$1")")"
+}
+# 外交面板的行是按 id 前缀找的：diplo-hitbox target-line-0 / ui-send
+diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
 
 # 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
 # 这一行是门禁读「阶段 chip 到底变没变」的唯一证据，必须原样落进读数文件。
@@ -149,26 +193,79 @@ reenter_sandbox() {
 }
 
 # ------------------------------------------------------------------ 第一段
-note "== 第一段：聊天面板 + 设置页（guiScale 自动） =="
+note "== 第一段：聊天 / 参谋 / 外交 / 设置页（guiScale 自动） =="
 bash "$HERE/prep-stub.sh" | tee -a "$RESULT"
 enter_sandbox
 note "  当前世界=${CREATED_WORLD:-未知}"
+
+# 三国开局并跑起来：参谋的五个工具只在「对局在跑」时注册，外交面板也要有王国和信件才有内容
+srv "/worldbox setup three $SEED"
+sleep 3
+srv '/worldbox setup go'
+sleep 8
+srv '/worldbox game status'
+phase_note
+
+# 外交面板按「玩家 UUID → 王国」查数据（DiplomacyService.payloadFor → sim.playerPolityId(uuid)），
+# 而 setup three 只造三个 AI 王国、不绑玩家，面板会显示「没有对局」且目标行为空。
+# 用上帝工具 settle 让玩家挂上一个王国：ensurePlayerPolity 在建城之前就跑完，就算城没落成，
+# 玩家也已经绑上了（后面 10/11 要的只有这个绑定）。先让玩家低头看脚下，pick 才落得到地面。
+srv '/execute as @a at @s run tp @s ~ ~ ~2 0 90'
+sleep 1
+srv '/execute as @a at @s run worldbox settle 我的第一座城'
+wait_log '玩家还没有王国' 30 || note "  【警告】没等到「玩家还没有王国」——外交面板可能还是没有归属"
+sleep 2
 
 # 桩模型：/yumoai on 拉起 <run>/yumoai-ai/bin/llama-server.exe（prep-stub.sh 放的同名 shell 脚本）
 cli '/yumoai on'
 if wait_log '引擎就绪' 120; then note "  引擎就绪"; else note "  【警告】120 秒内没等到「引擎就绪」"; fi
 cli '/yumoai status'
 
-# 04 聊天面板：V 开聊天，等两个按钮注入完
+# 04 聊天面板：V 开聊天，等「标点」「拍照」两个按钮注入完
 key V
 wait_log '聊天面板已注入' 60 || note "  【警告】没等到「聊天面板已注入」"
-sleep 2
-note "  screen=$(state_json)"
+sleep 3   # 留够 20 tick，让 yumoai 的自愈把注入桥抢回来
+note "  04 视图 $(state_json)"
 shot "$OUT/04-chat-buttons.png"
+
+# 08 工具记录：发一句 → 桩模型回一次 query_world → 客户端回 tool_result → 桩模型回最终文字
+focus_chat
+type_chat '现在世界什么情况'
+send_chat
+wait_log '参谋调用工具' 90 || note "  【警告】没等到「参谋调用工具」"
+sleep 3
+note "  08 视图 $(state_json)"
+shot "$OUT/08-tool-record.png"
+
+# 09 计划卡：再发一句带「计划」的，桩模型回 submit_plan（三段中文，不出现工具名）
+focus_chat
+type_chat '帮我计划一下接下来怎么打'
+send_chat
+wait_log '参谋交了一份计划' 90 || note "  【警告】没等到「参谋交了一份计划」"
+sleep 3
+note "  09 视图 $(state_json)"
+shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 01 设置页（当前缩放档）
+# 10 外交面板：L 开面板，左收件右寄出
+key L
+wait_log 'diplo-hitbox' 60 || note "  【警告】没等到 diplo-hitbox 日志"
+sleep 3
+note "  10 视图 $(state_json)"
+shot "$OUT/10-diplomacy-panel.png"
+
+# 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
+diplo_center 'target-line-' '对象行'
+sleep 1
+diplo_center 'ui-send' '发信（第一次）'
+sleep 2
+note "  11 视图 $(state_json)"
+shot "$OUT/11-diplomacy-confirm.png"
+key ESC
+sleep 2
+
+# 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
 key J
 wait_log 'setup-hitbox ui-start' 60 || note "  【警告】没等到 setup-hitbox 日志"
 sleep 2
@@ -188,7 +285,7 @@ if [ -f "$OPTS" ]; then
 else
   note "  【警告】找不到 $OPTS，缩放档可能不变"
 fi
-# client.sh start 会把 VB_RUN_LOG 截断重写；第一段（04/01 两张图）的证据先留底
+# client.sh start 会把 VB_RUN_LOG 截断重写；第一段的证据先留底
 if [ -f "$VB_RUN_LOG" ]; then cp "$VB_RUN_LOG" "$SESSION1_LOG"; note "  第一段日志留底 $SESSION1_LOG"; fi
 bash "${VB_LIB_DIR:-$HERE/../../}/client.sh" start | tee -a "$RESULT" || note "  【失败】客户端没起来"
 sleep 5
@@ -213,6 +310,19 @@ else
   note "  03 视图 $(state_json)"
   shot "$OUT/03-clicked-start.png"
 fi
+key ESC
+sleep 2
+
+# 05 取景框：V 开聊天 → 点「拍照」进拍照模式，界面变成取景框 + 「左键拍照 · 右键退出」。
+# 放最后一张：拍照模式进来之后没有干净的退出路径，拍完就让它停在那儿。
+key V
+wait_log '聊天面板已注入' 60 || note "  【警告】第二段没等到「聊天面板已注入」"
+sleep 3
+tap_elem 'chat-button wb-photo-button' '拍照'
+wait_log '进拍照模式' 30 || note "  【警告】没等到「进拍照模式」"
+sleep 2
+note "  05 视图 $(state_json)"
+shot "$OUT/05-viewfinder.png"
 
 note "== 读数汇总 =="
 cat "$RESULT"

@@ -80,12 +80,12 @@ def user_text(messages):
 
 
 def has_tool_result(messages):
-    for message in messages or []:
-        if not isinstance(message, dict):
-            continue
-        for block in blocks_of(message.get("content")):
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                return True
+    """只看最后一条：第二轮请求的最后一条才是 tool_result；更早轮次的旧结果不能再触发。"""
+    if not messages or not isinstance(messages[-1], dict):
+        return False
+    for block in blocks_of(messages[-1].get("content")):
+        if isinstance(block, dict) and block.get("type") == "tool_result":
+            return True
     return False
 
 
@@ -228,9 +228,11 @@ class Handler(BaseHTTPRequestHandler):
         images = image_blocks(body.get("messages") or [])
         tools = tool_names(body.get("tools"))
         blocks = pick_blocks(body)
-        log_line("messages stream={} tools={} images={} bytes={} blocks={}".format(
+        log_line("messages stream={} tools={} images={} bytes={} blocks={} reply={}".format(
             bool(body.get("stream")), ",".join(tools) or "-", len(images),
-            ",".join(str(size) for size in images) or "-", ",".join(kind for kind, _ in blocks)))
+            ",".join(str(size) for size in images) or "-",
+            ",".join(kind for kind, _ in blocks),
+            ",".join(payload[0] if kind == "tool_use" else "text" for kind, payload in blocks)))
 
         if body.get("stream"):
             payload = sse_stream(body, blocks)
