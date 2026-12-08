@@ -19,14 +19,24 @@
 用法：wbov_overlay_gate.py [产物目录]      （默认 $VB_OUT_DIR/wbov，否则 build/wbov）
 """
 
+import importlib.util
 import os
 import re
+import struct
 import sys
 
 # 单块占宽上限：规格 L80 的「合计占宽 ≤ 视口 50%」，按审计口径落成单块占宽（见报告）。
 BLOCK_SHARE_LIMIT = 0.50
 # 取整余量：AUI 的 getBoundingClientRect 给一位小数，视口/窗口尺寸是整数。
 EPS = 1.5
+# 像素读数：通道差超过这个才算「不一样」（渲染噪声容差）。
+PIXEL_DELTA = 24
+# 像素读数：框下方带与对照带（同画面、HUD 全关）的差异比例超过这个，判定为「有东西画到框外」。
+# 2% 是拿假图校准出来的下限：只溢出「一行字」的 5.8% 必须判红，纯裁剪时是 0.00%；真实日志字是
+# 亮色（232,238,247）压在深色世界画面上，溢出一个字块就远超 2%，而静态世界的同带差异恒为 0。
+PIXEL_SPILL_RATIO = 0.02
+# 对照带自身差异超过这个，说明世界画面本身在动，框下带的读数就不可用（不算红，只记）。
+PIXEL_ANIM_RATIO = 0.005
 
 BEGIN_RE = re.compile(r"RECT-BEGIN guiScale=(\d+) window=(\d+)x(\d+) gui=(\d+)x(\d+)")
 RECT_RE = re.compile(r"RECT doc=(\S+) el=(\S+) x=(-?[\d.]+) y=(-?[\d.]+) w=(-?[\d.]+) h=(-?[\d.]+)")
@@ -257,7 +267,196 @@ def check_state(group, state, sample):
     return failures, notes
 
 
+def log_rows(sample):
+    """事件日志里真正布局出来的行（0×0 的是 display:none，跳过），按 y 从大到小排。"""
+    rows = []
+    for (_document, name), rect in sample.rects.items():
+        if name.startswith("wb-log-row:") and rect["h"] > 0.5 and rect["w"] > 0.5:
+            rows.append((name, rect))
+    rows.sort(key=lambda item: item[1]["y"])
+    return rows
+
+
+def _load_png_stats():
+    """复用 ci/visual/png_stats.py 的纯标准库 PNG 解码器（云端不装 PIL/numpy）。"""
+    path = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                         "..", "..", "ci", "visual", "png_stats.py"))
+    spec = importlib.util.spec_from_file_location("wbov_png_stats", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def png_size(path):
+    """读 PNG 头拿宽高（顺便验魔数）。"""
+    with open(path, "rb") as handle:
+        head = handle.read(24)
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("不是 PNG")
+    width, height = struct.unpack(">II", head[16:24])
+    return width, height
+
+
+def band_diff(pixels_a, pixels_b, width_a, width_b, box):
+    """两块图同一矩形（物理像素 x0,y0,x1,y1）里「不一样」的像素数 / 总数。"""
+    x0, y0, x1, y1 = box
+    differ = 0
+    total = 0
+    for y in range(y0, y1):
+        row_a = y * width_a
+        row_b = y * width_b
+        for x in range(x0, x1):
+            a = pixels_a[row_a + x]
+            b = pixels_b[row_b + x]
+            total += 1
+            if max(abs(a[0] - b[0]), abs(a[1] - b[1]), abs(a[2] - b[2])) > PIXEL_DELTA:
+                differ += 1
+    return differ, total
+
+
+def to_physical(rect, sx, sy, width, height):
+    """逻辑（GUI）坐标 → 物理像素，裁到图像范围内。"""
+    x0 = max(0, int(round(rect[0] * sx)))
+    y0 = max(0, int(round(rect[1] * sy)))
+    x1 = min(width, int(round(rect[2] * sx)))
+    y1 = min(height, int(round(rect[3] * sy)))
+    return x0, y0, x1, y1
+
+
+def pick_noise_band(sample, gui):
+    """挑一块不挨着任何浮层、也不挨着事件日志框的「世界画面」对照带。"""
+    blocks = [rect for _n, rect in sample.visible_blocks()]
+    vw, vh = gui
+    for fx, fy in ((0.45, 0.45), (0.55, 0.55), (0.25, 0.62), (0.50, 0.72)):
+        x0 = vw * fx
+        y0 = vh * fy
+        rect = {"x": x0, "y": y0, "w": 60.0, "h": 24.0}
+        if x0 + 60.0 > vw - 2 or y0 + 24.0 > vh - 2:
+            continue
+        if any(overlaps(rect, block) for block in blocks):
+            continue
+        return rect
+    return None
+
+
+def check_row_clipping(group, sample_b, sample_c, shots_dir):
+    """#eventlog 的日志行是否画到框外：先读行矩形，再用实拍图做像素对照。
+
+    行矩形来自 getBoundingClientRect（布局盒，**不受 overflow 裁剪影响**），所以「行超出框底」
+    只能说明布局上超了；到底画没画出去，要拿 b 态（HUD 开）和 c 态（HUD 全关、同机位同世界）
+    在框下方那一带逐像素比 —— 一样就说明被 overflow 裁掉了，不一样就是真溢出。
+    """
+    failures = []
+    notes = []
+    tag = group["key"]
+    box = sample_b.block("#eventlog")
+    if not box:
+        return failures, notes
+    gui = sample_b.gui
+
+    rows = log_rows(sample_b)
+    if not rows:
+        notes.append("%s：日志行矩形一条都没有（#eventlog 是空的？）" % tag)
+    else:
+        bottom = box["y"] + box["h"]
+        inside = [n for n, r in rows if r["y"] + r["h"] <= bottom + EPS]
+        crossing = [n for n, r in rows if r["y"] < bottom - EPS < r["y"] + r["h"]]
+        outside = [n for n, r in rows if r["y"] >= bottom - EPS]
+        last = rows[-1][1]
+        notes.append("%s：日志行布局 %d 行（y=%.1f..%.1f），#eventlog 框 y=%.1f..%.1f："
+                     "整行在框内 %d、跨底边 %d、整行在框外 %d；最大超出框底 %.1f px"
+                     % (tag, len(rows), rows[0][1]["y"], last["y"] + last["h"],
+                        box["y"], bottom, len(inside), len(crossing), len(outside),
+                        max(0.0, last["y"] + last["h"] - bottom)))
+
+    png_b = os.path.join(shots_dir, "wbov-%s-b.png" % tag)
+    png_c = os.path.join(shots_dir, "wbov-%s-c.png" % tag)
+    if not (os.path.isfile(png_b) and os.path.isfile(png_c)):
+        notes.append("%s：缺 b/c 实拍图，像素读数跳过（%s / %s）" % (tag, png_b, png_c))
+        return failures, notes
+
+    try:
+        stats = _load_png_stats()
+        width_b, height_b, pixels_b = stats._decode_png(png_b)  # noqa: SLF001 - 复用通用层解码器
+        width_c, height_c, pixels_c = stats._decode_png(png_c)  # noqa: SLF001
+    except Exception as error:  # noqa: BLE001 - 读图失败按「没读数」记，不判红
+        notes.append("%s：实拍图读不出来（%s），像素读数跳过" % (tag, error))
+        return failures, notes
+    del height_c
+
+    sx = width_b / float(gui[0])
+    sy = height_b / float(gui[1])
+    bottom = box["y"] + box["h"]
+
+    # 阳性对照：框内那一带 b 有日志、c 没有 → 必须有差异，否则这套读法本身是坏的
+    inside_band = to_physical((box["x"] + 2, box["y"] + 2, box["x"] + box["w"] - 2, bottom - 2),
+                              sx, sy, width_b, height_b)
+    # 框下方那一带（不碰 #panel：#panel 在 103px 才开始，这里只到框底 +40 且留 2px）
+    below_band = to_physical((box["x"] + 2, bottom + 2, box["x"] + box["w"] - 2,
+                              min(bottom + 40, gui[1] - 2)), sx, sy, width_b, height_b)
+    noise_rect = pick_noise_band(sample_b, gui)
+    noise_band = None
+    if noise_rect:
+        noise_band = to_physical((noise_rect["x"], noise_rect["y"],
+                                  noise_rect["x"] + noise_rect["w"],
+                                  noise_rect["y"] + noise_rect["h"]), sx, sy, width_b, height_b)
+
+    inside_hit, inside_total = band_diff(pixels_b, pixels_c, width_b, width_c, inside_band)
+    inside_ratio = inside_hit / float(inside_total) if inside_total else 0.0
+    below_hit, below_total = band_diff(pixels_b, pixels_c, width_b, width_c, below_band)
+    below_ratio = below_hit / float(below_total) if below_total else 0.0
+    noise_ratio = None
+    if noise_band:
+        noise_hit, noise_total = band_diff(pixels_b, pixels_c, width_b, width_c, noise_band)
+        noise_ratio = noise_hit / float(noise_total) if noise_total else 0.0
+
+    notes.append("%s：像素读数（%.0f×%.0f 实拍，逻辑→物理 ×%.1f）：框内带 y=%.0f..%.0f 差异 %.2f%%"
+                 "（阳性对照，应有差异）；框下带 y=%.0f..%.0f 差异 %.2f%%；噪声带差异 %s"
+                 % (tag, width_b, height_b, sx,
+                    box["y"] + 2, bottom - 2, 100.0 * inside_ratio,
+                    bottom + 2, min(bottom + 40, gui[1] - 2), 100.0 * below_ratio,
+                    ("%.2f%%" % (100.0 * noise_ratio)) if noise_ratio is not None else "无（找不到干净对照带）"))
+
+    if inside_total and inside_ratio < 0.01:
+        failures.append("%s：框内带 b/c 差异 %.2f%% —— 阳性对照失效（该有日志文字却没差异），像素读数不可信"
+                        % (tag, 100.0 * inside_ratio))
+    if below_total:
+        if noise_ratio is not None and noise_ratio > PIXEL_ANIM_RATIO:
+            notes.append("%s：框下带读数不可用 —— 同机位世界画面自身差异 %.2f%%（> %.1f%%），画面在动"
+                         % (tag, 100.0 * noise_ratio, 100.0 * PIXEL_ANIM_RATIO))
+        elif below_ratio > PIXEL_SPILL_RATIO:
+            failures.append("%s：日志行画到框外了 —— 框下带与 HUD 全关帧差异 %.2f%%（> %.1f%%）"
+                            % (tag, 100.0 * below_ratio, 100.0 * PIXEL_SPILL_RATIO))
+        else:
+            notes.append("%s：框下带 %.2f%% ≈ 噪声水平 → 日志行被 overflow 裁在框内，没画到框外"
+                         % (tag, 100.0 * below_ratio))
+    return failures, notes
+
+
+def check_shots(groups, shots_dir):
+    """四态实拍是否真的落盘（G-WBOV-07 的验收口径是「两组实拍」）。"""
+    failures = []
+    notes = []
+    for group in groups:
+        for state, _label in STATES:
+            path = os.path.join(shots_dir, "wbov-%s-%s.png" % (group["key"], state))
+            if not os.path.isfile(path):
+                failures.append("%s-%s：没有实拍图（%s）" % (group["key"], state, path))
+                continue
+            try:
+                width, height = png_size(path)
+            except (OSError, ValueError) as error:
+                failures.append("%s-%s：实拍图读不出来（%s：%s）" % (group["key"], state, path, error))
+                continue
+            notes.append("%s-%s：wbov-%s-%s.png %d×%d（%d B）"
+                         % (group["key"], state, group["key"], state, width, height,
+                            os.path.getsize(path)))
+    return failures, notes
+
+
 def main(argv):
+    """入口：读每态切片 + 六张实拍，末尾打 verdict=，FAIL 时 exit 1。"""
+
     # 本机 Git Bash 的控制台是 GBK，直接打中文/勾号会 UnicodeEncodeError；云端是 UTF-8。
     # 统一按 UTF-8 输出、编不出来的字符替换掉（判据结论只认 ASCII 的 verdict= 行）。
     try:
@@ -269,21 +468,34 @@ def main(argv):
     else:
         base = os.environ.get("VB_OUT_DIR") or "build"
         directory = os.path.join(base, "wbov")
+    # 截图目录：云端 = 通用层上传 artifact 的 shots 目录；本机 = 场景脚本的默认落点
+    shots_dir = os.environ.get("VB_SHOT_DIR") or os.path.join(directory, "shots")
     print("== G-WBOV-07 预算几何判据 ==")
     print("   产物目录：%s" % directory)
+    print("   截图目录：%s" % shots_dir)
     print("   判据：每块 ≤ %.0f%% 视口宽 / 左半屏并集 ≤ %.0f%% / 两两不相交 / 不出屏 /"
-          " 无选中 #selpanel 宽 0 / 有选中宽度 = 预算形态宽"
+          " 无选中 #selpanel 宽 0 / 有选中宽度 = 预算形态宽 / 六张实拍齐 / 日志行不出框"
           % (100 * BLOCK_SHARE_LIMIT, 100 * BLOCK_SHARE_LIMIT))
     print()
 
     failures = []
+    shot_failures, shot_notes = check_shots(GROUPS, shots_dir)
+    for note in shot_notes:
+        print("   %s" % note)
+    for failure in shot_failures:
+        print("   [FAIL] %s" % failure)
+    failures.extend(shot_failures)
+    print()
+
     for group in GROUPS:
         print("-- 组 %s（%s → GUI 视口 %dx%d，预算 %s %dx%d）"
               % (group["label"], " ".join(str(v) for v in group["window"]),
                  group["gui"][0], group["gui"][1], group["form"], group["w"], group["h"]))
+        samples = {}
         for state, label in STATES:
             path = os.path.join(directory, "%s-%s.txt" % (group["key"], state))
             sample = Sample(path)
+            samples[state] = sample
             state_failures, notes = check_state(group, state, sample)
             for note in notes:
                 print("   %s" % note)
@@ -294,6 +506,13 @@ def main(argv):
             else:
                 print("   [ OK ] %s-%s %s" % (group["key"], state, label))
             print()
+        if "b" in samples and "c" in samples:
+            clip_failures, clip_notes = check_row_clipping(group, samples["b"], samples["c"], shots_dir)
+            for note in clip_notes:
+                print("   %s" % note)
+            for failure in clip_failures:
+                print("   [FAIL] %s" % failure)
+            failures.extend(clip_failures)
         print()
 
     print("verdict=%s (failures=%d)" % ("PASS" if not failures else "FAIL", len(failures)))

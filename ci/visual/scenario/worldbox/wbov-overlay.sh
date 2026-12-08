@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
-# G-WBOV-07 取证场景：两组窗口、每组三态，只取几何（RECT 块 + 预算接线行），不拍照。
+# G-WBOV-07 取证场景：两组窗口、每组三态，取几何（RECT 块 + 预算接线行）并给每组拍三张。
 #
 #   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
 #   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
+#
+# 每组三态各拍一张 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png，共六张），文件名与判据态一一对应：
+#   wbov-g1-a.png / wbov-g1-b.png / wbov-g2-a.png / wbov-g2-b.png  ← G-WBOV-07 要的两组实拍
+#   wbov-g1-c.png / wbov-g2-c.png  ← HUD 全关的对照帧：判据拿它跟 b 比「框下方那一带」是否逐像素
+#     一致，用来回答「日志行有没有画到框外」（布局上行矩形会超出框底，是否被裁剪得看像素）。
+# 拍照走 three-cities.sh 的 shot_valid（非黑比例 < 0.99 重拍），所以 OUT 让给截图目录，
+# RECT 切片另用 RECT_DIR（见下）。
 #
 # 云端换窗口尺寸要动两个口子，缺一个都可能不生效（run 48167928907 实测：只写 options 没换成功）
 #   1) run/options.txt 的 guiScale + overrideWidth/overrideHeight（MC 侧读；MDG 的 runClient
@@ -29,14 +36,22 @@ VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 LOG="${VB_RUN_LOG:-build/visual-client.log}"
-OUT="${VB_OUT_DIR:-build}/wbov"
+RECT_DIR="${VB_OUT_DIR:-build}/wbov"
+# 截图落在通用层上传的 shots 目录（visual-shot.yml 的 VB_SHOT_DIR，工作流末尾会跑
+# png_stats.py 并随 artifact 上传）；本机没设 VB_SHOT_DIR 时落到 $RECT_DIR/shots。
+SHOT_DIR="${VB_SHOT_DIR:-$RECT_DIR/shots}"
+# 关键：three-cities.sh 的 shot()/shot_valid()/frame_nonblack() 全按 $OUT 定位图片，
+# 所以这里把 OUT 指向截图目录（不是切片目录），别自己另写一套 shot()，否则 shot_valid
+# 会去 $OUT 找图、找不到 → 非黑比例恒 0 → 每张都判「采样失败」。
+OUT="$SHOT_DIR"
 RUN_DIR="${VB_RUN_DIR:-run}"
 LIB="${VB_LIB_DIR:-}"
-mkdir -p "$OUT"
+mkdir -p "$RECT_DIR" "$SHOT_DIR"
 
-echo "== G-WBOV-07：两组窗口 × 三态（只取几何，不拍照） =="
+echo "== G-WBOV-07：两组窗口 × 三态（几何 + 六张实拍） =="
 echo "  客户端日志：$LOG"
-echo "  产物目录：$OUT"
+echo "  产物目录：$RECT_DIR"
+echo "  截图目录：$SHOT_DIR"
 
 log_size() { stat -c%s "$LOG" 2>/dev/null || echo 0; }
 slice() { tail -c +"$((OFF + 1))" "$LOG" 2>/dev/null; }
@@ -55,7 +70,7 @@ force_rebuild() {
 # 探针：/worldbox ui rects 只在客户端指令表里注册 → 先走 cli（/api/clientcommand）；
 # 万一客户端 dispatcher 没吃到，再走服务端通道兜底（以日志里有没有 RECT-END 为准，不看回包）。
 probe_rects() {
-    local key="$1" state="$2" out="$OUT/$1-$2.txt" i found=0
+    local key="$1" state="$2" out="$RECT_DIR/$1-$2.txt" i found=0
     # 注意：不要写 `slice | grep -q` —— grep -q 提前退出会把 tail 弄成 SIGPIPE，
     # pipefail 下整条管道非 0，看起来像「没找到」。先落盘再查文件。
     cli '/worldbox ui rects'
@@ -85,6 +100,11 @@ state_probe() {
     sleep 4   # 给客户端 tick 时间把新形态写进文档
     probe_rects "$key" "$state"
 }
+
+# 拍照直接用库里的 shot_valid（写 $OUT = $SHOT_DIR，非黑比例 < 0.99 会重拍）。
+# 六张 PNG 是 G-WBOV-07 的实拍证据；c 态（HUD 全关）同时是判据里的对照帧：
+# 框下方那一带在 b 与 c 之间应当逐像素一致 —— 一致就说明日志行被裁在框内、没画到框外。
+shot_state() { shot_valid "wbov-$1-$2.png"; }
 
 # 改 NeoForge 早期显示窗的尺寸（fml.toml 顶层键，night-config 的 `key = value` 写法）。
 # 文件由 FML 首次启动时生成；已存在就就地改两行，键缺了就补。
@@ -188,14 +208,17 @@ run_group() {
     state_begin
     force_rebuild
     state_probe "$key" a
+    shot_state "$key" a
     srv '/worldbox ui select none'
     sleep 3
     state_begin
     force_rebuild
     state_probe "$key" b
+    shot_state "$key" b
     state_begin
     srv '/worldbox ui hud off'
     state_probe "$key" c
+    shot_state "$key" c
     # 收尾：把开关恢复成默认，别把状态漏给下一组
     srv '/worldbox ui hud on'
     srv '/worldbox ui select none'
@@ -205,8 +228,8 @@ echo
 echo "########## 组 g1：854×480 + guiScale 自动 ##########"
 bootstrap_world wbov-g1
 run_group g1
-cp "$LOG" "$OUT/g1-client.log" 2>/dev/null || true
-echo "  组 1 客户端日志另存 $OUT/g1-client.log"
+cp "$LOG" "$RECT_DIR/g1-client.log" 2>/dev/null || true
+echo "  组 1 客户端日志另存 $RECT_DIR/g1-client.log"
 
 echo
 echo "########## 组 g2：1536×864 + guiScale 3（重启客户端） ##########"
@@ -224,18 +247,20 @@ sleep 3
 wait_client_window 1536x864 || true
 bootstrap_world wbov-g2
 run_group g2
-cp "$LOG" "$OUT/g2-client.log" 2>/dev/null || true
-echo "  组 2 客户端日志另存 $OUT/g2-client.log"
+cp "$LOG" "$RECT_DIR/g2-client.log" 2>/dev/null || true
+echo "  组 2 客户端日志另存 $RECT_DIR/g2-client.log"
 
 echo
 echo "== 产物 =="
-ls -l "$OUT" | sed 's/^/  /'
+ls -l "$RECT_DIR" | sed 's/^/  /'
+echo "== 截图（$SHOT_DIR） =="
+ls -l "$SHOT_DIR"/wbov-*.png 2>/dev/null | sed 's/^/  /' || echo "  （没有 PNG，判据会红）"
 echo "== 接线行（每组最后 3 条） =="
 for key in g1 g2; do
     echo "  [$key]"
-    grep -ah 'form=form-' "$OUT/$key-client.log" 2>/dev/null | tail -n 3 | sed 's/^/    /'
+    grep -ah 'form=form-' "$RECT_DIR/$key-client.log" 2>/dev/null | tail -n 3 | sed 's/^/    /'
 done
 echo "== 窗口行 =="
-grep -ah 'RECT-BEGIN' "$OUT"/g1-*.txt "$OUT"/g2-*.txt 2>/dev/null | sed 's/^/  /'
+grep -ah 'RECT-BEGIN' "$RECT_DIR"/g1-*.txt "$RECT_DIR"/g2-*.txt 2>/dev/null | sed 's/^/  /'
 echo "场景完成（判据在 gate_script 里，两个入口的结论以 verdict= 为准）"
 exit 0
