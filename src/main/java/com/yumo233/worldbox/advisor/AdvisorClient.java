@@ -177,10 +177,19 @@ public final class AdvisorClient {
 
     // ---------------------------------------------------------------- 上下文
 
-    /** 每轮对话的世界上下文（yumoai 在模型请求前调）。 */
+    /**
+     * 每轮对话的世界上下文（yumoai 在模型请求前调）。
+     *
+     * <p>标点不进这里：它走可见预填（坐标句进了聊天输入框），请求体里不塞隐藏坐标。</p>
+     */
     public static String contextText() {
         SimSnapshot snapshot = SimClientState.snapshot();
         return AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+    }
+
+    /** 当前玩家自己的政体 id；不在对局 / 还没定政体时是 0。 */
+    public static int selfPolityId() {
+        return selfPolityId;
     }
 
     /** 事件文案：走语言文件，跟左侧日志面板同一套模板。 */
