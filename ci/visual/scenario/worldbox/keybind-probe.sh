@@ -33,6 +33,11 @@ sleep 3
 note "K 之后 state=$(vb_get /api/screen/state | head -c 220)"
 
 note "== 按 L（产品默认键），对照 =="
+r=$(vb_post /api/input/key '{"key":"J"}'); note "key J 返回=$r"
+sleep 3
+note "J 之后 state=$(vb_get /api/screen/state | head -c 220)"
+
+note "== 按 L（原版成就键，也是产品默认键） ==="
 r=$(vb_post /api/input/key '{"key":"L"}'); note "key L 返回=$r"
 sleep 3
 note "L 之后 state=$(vb_get /api/screen/state | head -c 220)"
