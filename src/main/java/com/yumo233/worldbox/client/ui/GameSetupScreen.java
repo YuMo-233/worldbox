@@ -15,7 +15,6 @@ import com.yumo233.worldbox.client.GameSetupKeys;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -65,10 +64,6 @@ public class GameSetupScreen extends ApricityScreen {
     /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     @Nullable
     private Object bridge;
-
-    /** 输入桥挂到的类名（aiscaffold 只是 run/mods 里的调试 mod，不能进正式依赖）。 */
-    private static final String BRIDGE_HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
-    private static final String BRIDGE_HANDLER = "com.yumo233.aiscaffold.client.InjectionHooks$Handler";
 
     public GameSetupScreen() {
         super(PATH);
@@ -251,39 +246,11 @@ public class GameSetupScreen extends ApricityScreen {
         if (bridge != null) {
             return;
         }
-        if (!ModList.get().isLoaded("aiscaffold")) {
-            return;
-        }
-        try {
-            Class<?> hooks = Class.forName(BRIDGE_HOOKS);
-            Class<?> handlerType = Class.forName(BRIDGE_HANDLER);
-            Object proxy = java.lang.reflect.Proxy.newProxyInstance(handlerType.getClassLoader(),
-                    new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
-                        if ("click".equals(method.getName()) && args != null && args.length == 3) {
-                            return handleClick(((Number) args[0]).doubleValue(),
-                                    ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue());
-                        }
-                        // text() 之类不接：交回 AUI 让输入框自己吃。
-                        return method.getDefaultValue();
-                    });
-            hooks.getMethod("register", handlerType).invoke(null, proxy);
-            bridge = proxy;
-        } catch (Throwable throwable) {
-            LOGGER.warn("[worldbox] aiscaffold 输入桥没挂上（点击仍走界面自己算的命中判定）", throwable);
-        }
+        bridge = AiscaffoldBridge.install("设置页", this::handleClick);
     }
 
     private void unregisterBridge() {
-        if (bridge == null) {
-            return;
-        }
-        try {
-            Class<?> hooks = Class.forName(BRIDGE_HOOKS);
-            Class<?> handlerType = Class.forName(BRIDGE_HANDLER);
-            hooks.getMethod("unregister", handlerType).invoke(null, bridge);
-        } catch (Throwable throwable) {
-            LOGGER.debug("[worldbox] aiscaffold 输入桥卸载失败", throwable);
-        }
+        AiscaffoldBridge.uninstall(bridge);
         bridge = null;
     }
 

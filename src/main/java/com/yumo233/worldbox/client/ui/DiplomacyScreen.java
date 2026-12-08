@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -68,6 +69,12 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
     private final int[] targetIds = new int[ROWS];
 
+    /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
+    private Object bridge;
+
+    /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
+    private String hitDump = "";
+
     public DiplomacyScreen() {
         super(PATH);
         setPauseGame(false);
@@ -86,6 +93,7 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         painted = "";
         confirmSince = Long.MIN_VALUE;
+        registerBridge();
         // 打开就要一份最新数据，别等下一次服务端的 20 tick 推送。
         send(DiplomacyActionPayload.ofList());
         paint();
@@ -105,6 +113,13 @@ public class DiplomacyScreen extends ApricityScreen {
             }
         }
         paint();
+        dumpHitBoxes();
+    }
+
+    @Override
+    public void removed() {
+        unregisterBridge();
+        super.removed();
     }
 
     private void bind(Document doc) {
@@ -124,40 +139,173 @@ public class DiplomacyScreen extends ApricityScreen {
         if (!(event.target instanceof Element target)) {
             return;
         }
+        String id = clickId(target);
+        if (id != null) {
+            activate(id);
+        }
+    }
+
+    /**
+     * 从被点的元素往上认出是哪一块：先认收件箱三动作，再认对象行，最后认写信区。
+     * 返回的元素 id 交给 {@link #activate}；不是我们管的元素返回 {@code null}。
+     */
+    private String clickId(Element target) {
         for (int i = 0; i < ROWS; i++) {
             if (inboxIds[i] <= 0) {
                 continue;
             }
             if (target.closest("#inbox-accept-" + i) != null) {
-                respond(inboxIds[i], DiplomacyActionPayload.OPTION_ACCEPT, null);
-                return;
+                return "inbox-accept-" + i;
             }
             if (target.closest("#inbox-reject-" + i) != null) {
-                respond(inboxIds[i], DiplomacyActionPayload.OPTION_REJECT, null);
-                return;
+                return "inbox-reject-" + i;
             }
             if (target.closest("#inbox-counter-" + i) != null) {
-                // 反提 = 回一封同类型的信给对方（事项沿用收到的那封）。
-                respond(inboxIds[i], DiplomacyActionPayload.OPTION_COUNTER,
-                        DiplomacyActionPayload.typeAt(typeIndexOfRow(i)));
-                return;
+                return "inbox-counter-" + i;
             }
         }
         for (int i = 0; i < ROWS; i++) {
             if (targetIds[i] > 0 && target.closest("#target-line-" + i) != null) {
-                fillTarget(targetIds[i]);
-                return;
+                return "target-line-" + i;
             }
         }
         if (target.closest("#type-prev") != null) {
-            typeIndex = (typeIndex + 1) % MailType.values().length;
-            confirmSince = Long.MIN_VALUE;
-            painted = "";
-            return;
+            return "type-prev";
         }
         if (target.closest("#ui-send") != null) {
-            onSendClicked();
+            return "ui-send";
         }
+        return null;
+    }
+
+    /**
+     * id → 动作。人和脚本走同一条路：真鼠标经 {@link #onClick}，注入的 tap 经
+     * {@link #handleClick}，不会出现「脚本点得动、手点不动」。
+     *
+     * @return 命中并处理了返回 {@code true}，交回 AUI 走正常点击逻辑返回 {@code false}
+     */
+    private boolean activate(String id) {
+        if (id == null) {
+            return false;
+        }
+        int row = rowOf(id);
+        if (id.startsWith("inbox-accept-")) {
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_ACCEPT, null);
+            return true;
+        }
+        if (id.startsWith("inbox-reject-")) {
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_REJECT, null);
+            return true;
+        }
+        if (id.startsWith("inbox-counter-")) {
+            // 反提 = 回一封同类型的信给对方（事项沿用收到的那封）。
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_COUNTER,
+                    DiplomacyActionPayload.typeAt(typeIndexOfRow(row)));
+            return true;
+        }
+        if (id.startsWith("target-line-")) {
+            fillTarget(targetIds[row]);
+            return true;
+        }
+        switch (id) {
+            case "type-prev":
+                typeIndex = (typeIndex + 1) % MailType.values().length;
+                confirmSince = Long.MIN_VALUE;
+                painted = "";
+                return true;
+            case "ui-send":
+                onSendClicked();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** 从 `inbox-accept-3` 这类 id 里抠出行号；抠不出来返回 {@code -1}。 */
+    private static int rowOf(String id) {
+        int dash = id.lastIndexOf('-');
+        if (dash < 0 || dash + 1 >= id.length()) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(id.substring(dash + 1));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    // ------------------------------------------------------------------ 云端 tap 用命中日志与点击桥
+
+    /** 可点区域的屏幕矩形：只算收件箱里真有信的行、对象行、写信区。 */
+    private List<SetupHitTest.Box> hitBoxes() {
+        List<SetupHitTest.Box> boxes = new ArrayList<>();
+        if (document == null) {
+            return boxes;
+        }
+        addBox(boxes, "ui-send");
+        addBox(boxes, "type-prev");
+        for (int i = 0; i < ROWS; i++) {
+            addBox(boxes, "target-line-" + i);
+            addBox(boxes, "inbox-accept-" + i);
+            addBox(boxes, "inbox-reject-" + i);
+            addBox(boxes, "inbox-counter-" + i);
+        }
+        return boxes;
+    }
+
+    private void addBox(List<SetupHitTest.Box> boxes, String id) {
+        Element element = document.getElementById(id);
+        if (element == null || element.isDisabled()) {
+            return;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null) {
+            return;
+        }
+        boxes.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+    }
+
+    /**
+     * 命中区一变就打一遍日志（每行一个按钮，带中心点）——云端拍图要喂
+     * {@code /api/input/tap}，坐标照这行读，别靠看图猜。空行 / 置灰的没有宽高，会被跳过。
+     */
+    private void dumpHitBoxes() {
+        String dump = SetupHitTest.describe(hitBoxes());
+        if (dump.equals(hitDump)) {
+            return;
+        }
+        hitDump = dump;
+        if (dump.isEmpty()) {
+            return;
+        }
+        for (String line : dump.split("\n")) {
+            LOGGER.info(line);
+        }
+    }
+
+    /** 命中就处理并吃掉这次点击；没命中返回 {@code false}，交回 AUI（输入框等还要用）。 */
+    private boolean handleClick(double guiX, double guiY, int button) {
+        if (button != 0) {
+            return false;
+        }
+        String id = SetupHitTest.hit(hitBoxes(), guiX, guiY);
+        return id != null && activate(id);
+    }
+
+    /**
+     * 装有 aiscaffold（只是 run/mods 里的调试 mod）时挂一条点击桥，脚本的 tap 直接进
+     * {@link #handleClick}；没装、或者版本对不上，就只打一条日志——界面照常能用。
+     */
+    private void registerBridge() {
+        if (bridge != null) {
+            return;
+        }
+        bridge = AiscaffoldBridge.install("外交面板", this::handleClick);
+    }
+
+    private void unregisterBridge() {
+        AiscaffoldBridge.uninstall(bridge);
+        bridge = null;
     }
 
     /** 点一下对象行就把编号填进输入框：玩家不用背数字。 */
