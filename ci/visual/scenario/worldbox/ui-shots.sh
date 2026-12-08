@@ -84,26 +84,32 @@ phase_note() {
   note "  服务端阶段：${line:-（日志里没找到 game status）}"
 }
 
-# 只杀游戏进程与 gradle 包装进程，**不碰 Xvfb**（client.sh stop 会连 Xvfb 一起杀，第二段还要用）
-stop_game() {
+# 只杀游戏进程，**不碰 Xvfb**（client.sh stop 会连 Xvfb 一起杀，第二段还要用），
+# 也不碰 gradle daemon（杀掉第二段就得重新起守护进程，白等一分钟）。
+is_daemon() { case "$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null)" in *GradleDaemon*) return 0;; *) return 1;; esac; }
+kill_outside_baseline() { # TERM|KILL
   local pid
-  if [ -f build/visual-client.pid ]; then kill -TERM "$(cat build/visual-client.pid)" 2>/dev/null || true; fi
   for pid in $(pgrep -x java || true); do
-    grep -qx "$pid" build/java-before.txt 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    grep -qx "$pid" build/java-before.txt 2>/dev/null && continue
+    is_daemon "$pid" && continue
+    [ "$1" = KILL ] && kill -KILL "$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
   done
-  for _ in $(seq 1 30); do
-    pgrep -x java >/dev/null || break
-    local alive=0
+}
+stop_game() {
+  if [ -f build/visual-client.pid ]; then kill -TERM "$(cat build/visual-client.pid)" 2>/dev/null || true; fi
+  kill_outside_baseline TERM
+  for _ in $(seq 1 40); do
+    local alive=0 pid
     for pid in $(pgrep -x java || true); do
-      grep -qx "$pid" build/java-before.txt 2>/dev/null || alive=$((alive + 1))
+      grep -qx "$pid" build/java-before.txt 2>/dev/null && continue
+      is_daemon "$pid" && continue
+      alive=$((alive + 1))
     done
     [ "$alive" -eq 0 ] && break
     sleep 1
   done
-  for pid in $(pgrep -x java || true); do
-    grep -qx "$pid" build/java-before.txt 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
-  done
-  sleep 2
+  kill_outside_baseline KILL
+  sleep 3
 }
 
 enter_sandbox() {
