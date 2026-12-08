@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 对局设置界面按钮的命中判定：纯几何，不碰 AUI / Minecraft 类型，纯单测就能钉死。
@@ -20,6 +21,39 @@ public final class SetupHitTest {
     }
 
     private SetupHitTest() {
+    }
+
+    /**
+     * 把一份命中区列表摊成日志行：`[worldbox] setup-hitbox ui-start x=.. y=.. w=.. h=..`。
+     *
+     * <p>云端拍图要喂 {@code /api/input/tap} 坐标，靠这行从 {@code latest.log} 里读真实矩形，
+     * 不用靠肉眼看图猜；ASCII 前缀是为了 GBK 日志也好 grep。</p>
+     */
+    public static String describe(List<Box> boxes) {
+        StringBuilder text = new StringBuilder();
+        if (boxes == null) {
+            return "";
+        }
+        for (Box box : boxes) {
+            if (box == null || box.width() <= 0 || box.height() <= 0) {
+                continue;
+            }
+            if (!text.isEmpty()) {
+                text.append('\n');
+            }
+            text.append("[worldbox] setup-hitbox ").append(box.id())
+                    .append(" x=").append(format(box.x()))
+                    .append(" y=").append(format(box.y()))
+                    .append(" w=").append(format(box.width()))
+                    .append(" h=").append(format(box.height()))
+                    .append(" cx=").append(format(box.x() + box.width() / 2.0d))
+                    .append(" cy=").append(format(box.y() + box.height() / 2.0d));
+        }
+        return text.toString();
+    }
+
+    private static String format(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /**

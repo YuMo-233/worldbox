@@ -59,6 +59,9 @@ public class GameSetupScreen extends ApricityScreen {
     /** 上一次画到 DOM 上的状态指纹，避免每 tick 白写一遍 DOM。 */
     private String painted = "";
 
+    /** 上一次记到日志里的命中区指纹，布局没变就不重复刷屏。 */
+    private String hitDump = "";
+
     /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     @Nullable
     private Object bridge;
@@ -94,6 +97,7 @@ public class GameSetupScreen extends ApricityScreen {
         super.tick();
         // 网络线程只往 inbox 塞，这里每 tick 捞一次（AuiHud 也捞，谁先拿到是谁的）。
         GameUiClientState.frame();
+        dumpHitBoxes();
         if (document == null) {
             Document linked = getLinkedDocument();
             if (linked != null) {
@@ -219,6 +223,24 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         boxes.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+    }
+
+    /**
+     * 命中区一变就打一遍日志（每行一个按钮，带中心点）——云端拍图要喂
+     * {@code /api/input/tap}，坐标就照这行读，别靠看图猜。
+     */
+    private void dumpHitBoxes() {
+        String dump = SetupHitTest.describe(hitBoxes());
+        if (dump.equals(hitDump)) {
+            return;
+        }
+        hitDump = dump;
+        if (dump.isEmpty()) {
+            return;
+        }
+        for (String line : dump.split("\n")) {
+            LOGGER.info(line);
+        }
     }
 
     /**

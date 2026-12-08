@@ -133,3 +133,25 @@ AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|en
 `SetupHitTestTest` 6 条 `failures="0" errors="0"`；`./gradlew build` → `build/libs/worldbox-1.0.0.jar` 重新产出。
 `SandboxSimTest.perf`（阈值 2 ms/tick）在本机被并行线的 MC 客户端抢 CPU 时会读到 3.5–4.1 ms 假红，
 空载 `--rerun-tasks` 连跑 4 次全过。
+
+#### 云端喂坐标（`/api/input/tap` 用哪组数）
+
+界面每次布局变化会把可点区打进日志（`setup-hitbox` 前缀纯 ASCII，GBK 日志也 grep 得到），一个按钮一行：
+
+```
+[worldbox] setup-hitbox ui-start x=.. y=.. w=.. h=.. cx=.. cy=..
+[worldbox] setup-hitbox ui-next …
+[worldbox] setup-hitbox apply-startPopulation …
+```
+
+- **取中心点**：`cx` / `cy` 就是可以直接喂 `/api/input/tap` 的 `x` / `y`（GUI 像素，与 AUI
+  `getBoundingClientRect()` 同一坐标系；本机 2026-12-08 那轮 tap 用的也是这套，只是那时没有命中桥所以点不动）。
+- **哪些 id 会被列**：`ui-start`/`ui-next`/`ui-end`/`ui-pause`/`ui-resume` 五个动作按钮，加六个
+  `apply-worldSize`/`apply-worldSeed`/`apply-startPopulation`/`apply-warPrepDays`/`apply-globalSpeed`/
+  `apply-godToolsEnabled`。置灰（服务端不给这个玩家控制权、或阶段不允许）的按钮**不进列表** ⇒ 日志里没有它
+  就说明当前点不动，别硬点。
+- **读法**：`grep setup-hitbox run/logs/latest.log | tail -11`（一次完整布局最多 11 行；某条规则按钮置灰就少一行）。
+  云端场景起客户端 → 按 `J` 开页 → 等一帧 → grep → tap `cx/cy`。
+- 布局随 GUI 缩放变化（缩放 1 走 `@media (min-height: 300px)` 的 720 宽档，缩放 2 走 400 宽档），
+  **不同缩放别复用坐标**，每档各自 grep 一份。
+- 布局没变时不重复打日志；换分辨率/改规则导致重排才会再打一遍。

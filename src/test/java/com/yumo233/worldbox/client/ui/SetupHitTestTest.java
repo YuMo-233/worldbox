@@ -75,4 +75,22 @@ class SetupHitTestTest {
         assertFalse(box.contains(99.9, 20));
         assertFalse(box.contains(100, 44));
     }
+
+    @Test
+    void describe_lists_every_clickable_box_with_center() {
+        String dump = SetupHitTest.describe(List.of(
+                box("ui-start", 100, 20, 96, 24),
+                box("apply-worldSize", 60, 150, 44, 20)));
+        String[] lines = dump.split("\n");
+        assertEquals(2, lines.length);
+        assertEquals("[worldbox] setup-hitbox ui-start x=100.0 y=20.0 w=96.0 h=24.0 cx=148.0 cy=32.0", lines[0]);
+        assertEquals("[worldbox] setup-hitbox apply-worldSize x=60.0 y=150.0 w=44.0 h=20.0 cx=82.0 cy=160.0", lines[1]);
+    }
+
+    @Test
+    void describe_skips_unclickable_boxes_and_handles_empty() {
+        assertEquals("", SetupHitTest.describe(List.of()));
+        assertEquals("", SetupHitTest.describe(null));
+        assertEquals("", SetupHitTest.describe(List.of(box("ui-start", 100, 20, 0, 24))));
+    }
 }
