@@ -4,6 +4,7 @@ import java.util.List;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.yumo233.worldbox.god.GodPermissions;
+import com.yumo233.worldbox.god.GodTools;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
@@ -65,7 +66,36 @@ public final class HostCheck {
         } catch (CommandSyntaxException e) {
             return true;
         }
-        MinecraftServer server = source.getServer();
+        return isFirstOp(self);
+    }
+
+    /**
+     * 玩家对象版本：网络包（UI 按钮）没有 {@link CommandSourceStack}，只能拿 {@link ServerPlayer} 判。
+     *
+     * <p>语义和 {@link #isHostOrGod(CommandSourceStack)} 完全一致：第一个 op（房主）或带 god 标签的人。</p>
+     */
+    public static boolean isHostOrGod(ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        int level = player.hasPermissions(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
+        return HostGate.isHost(level, isFirstOp(player), hasGodTag(player));
+    }
+
+    /** 玩家对象版本：只算房主（第一个 op），不含 god 标签。 */
+    public static boolean isHost(ServerPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        int level = player.hasPermissions(HostGate.OP_LEVEL) ? HostGate.OP_LEVEL : 0;
+        return HostGate.isHost(level, isFirstOp(player));
+    }
+
+    private static boolean isFirstOp(ServerPlayer self) {
+        MinecraftServer server = self.getServer();
+        if (server == null) {
+            return false;
+        }
         List<ServerPlayer> players = server.getPlayerList().getPlayers();
         for (ServerPlayer player : players) {
             if (player.hasPermissions(HostGate.OP_LEVEL)) {
@@ -73,5 +103,9 @@ public final class HostCheck {
             }
         }
         return false;
+    }
+
+    private static boolean hasGodTag(ServerPlayer player) {
+        return GodTools.hasGodTag(player.getTags());
     }
 }

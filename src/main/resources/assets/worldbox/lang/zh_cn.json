@@ -43,5 +43,8 @@
   "worldbox.view.fade.line": "过渡状态=%s progress=%s 时长=%sms 原因=%s 贴图=%s ｜ 贴图 建/废=%s/%s",
   "worldbox.view.fade.reason.dimension": "维度",
   "worldbox.view.fade.reason.view": "视角",
+  "worldbox.key.category": "世界盒子",
+  "worldbox.key.game_setup": "对局设置（开始/选点/规则）",
+  "worldbox.key.game_setup.hint": "按 %s 打开对局设置 · Esc 关闭",
   "worldbox.view.fade.reason.none": "无"
 }

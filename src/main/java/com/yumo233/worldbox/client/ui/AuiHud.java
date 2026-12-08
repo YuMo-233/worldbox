@@ -26,6 +26,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.net.GameUiStatePayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
@@ -83,6 +84,8 @@ public final class AuiHud {
             remove("不在沙盘维度");
             return;
         }
+        // 对局界面状态（阶段 / 剩余国家 / 规则）跟快照各来一份，状态条要读它
+        GameUiClientState.frame();
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud()) {
             remove(snapshot == null ? "还没收到快照" : "HUD 被关掉了");
@@ -173,16 +176,35 @@ public final class AuiHud {
             statusGeneration = generation;
             statusKey = "";
         }
-        String key = snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|" + countdown;
+        String phase = phaseChip(GameUiClientState.snapshot(), paused);
+        String key = snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|" + countdown + "|" + phase;
         if (key.equals(statusKey)) {
             return;
         }
         statusKey = key;
+        setText(statusDoc, "phase", phase);
         setText(statusDoc, "day", Long.toString(snapshot.day()));
         setText(statusDoc, "speed", speed);
         setText(statusDoc, "cities", cities + " 座");
         setText(statusDoc, "armies", armies + " 支");
         setText(statusDoc, "countdown", countdown);
+    }
+
+    /**
+     * 状态条第一个 chip 的文案：阶段 + 剩余人数（选点阶段是「已选/总数」，之后是「还剩几国」）。
+     *
+     * <p>挤在一个 chip 里是为了不把状态条撑宽（5 个 chip 已经占满快捷栏那条高度）。</p>
+     */
+    private static String phaseChip(GameUiStatePayload state, boolean paused) {
+        if (state == null) {
+            return "等待";
+        }
+        return switch (state.phase()) {
+            case GameUiStatePayload.PHASE_PLACING -> "选点 " + state.placed() + "/" + state.participants();
+            case GameUiStatePayload.PHASE_RUNNING -> (paused ? "暂停·剩 " : "进行·剩 ") + state.survivors() + " 国";
+            case GameUiStatePayload.PHASE_ENDED -> "结束·剩 " + state.survivors() + " 国";
+            default -> "等待";
+        };
     }
 
     private static void updateSelection(Minecraft minecraft, SimSnapshot snapshot) {

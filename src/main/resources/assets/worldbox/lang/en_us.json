@@ -43,5 +43,8 @@
   "worldbox.view.fade.line": "Fade state=%s progress=%s duration=%sms reason=%s texture=%s | textures created/released=%s/%s",
   "worldbox.view.fade.reason.dimension": "dimension",
   "worldbox.view.fade.reason.view": "view",
+  "worldbox.key.category": "WorldBox",
+  "worldbox.key.game_setup": "Game setup (start / place / rules)",
+  "worldbox.key.game_setup.hint": "Press %s to open game setup · Esc to close",
   "worldbox.view.fade.reason.none": "none"
 }

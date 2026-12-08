@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <link rel="stylesheet" href="hud.css">
+    <title>WorldBox 对局设置</title>
+</head>
+<body class="wb-body">
+<div id="setup" class="wb-setup">
+    <div class="wb-title" id="ui-title">对局设置</div>
+    <div class="wb-setup-stats">
+        <span id="ui-phase" class="wb-setup-stat">等待</span>
+        <span id="ui-round" class="wb-setup-stat">第 0 局</span>
+        <span id="ui-day" class="wb-setup-stat">第 0 天</span>
+        <span id="ui-survivors" class="wb-setup-stat">剩 0 人</span>
+        <span id="ui-speed" class="wb-setup-stat">x0</span>
+    </div>
+    <div class="wb-setup-divider"></div>
+
+    <div class="wb-title">当前规则</div>
+    <div id="ui-rules">
+        <div class="wb-hint" id="rule-line-0">-</div>
+        <div class="wb-hint" id="rule-line-1">-</div>
+        <div class="wb-hint" id="rule-line-2">-</div>
+        <div class="wb-hint" id="rule-line-3">-</div>
+        <div class="wb-hint" id="rule-line-4">-</div>
+        <div class="wb-hint" id="rule-line-5">-</div>
+        <div class="wb-hint" id="rule-line-6">-</div>
+        <div class="wb-hint" id="rule-line-7">-</div>
+        <div class="wb-hint" id="rule-line-8">-</div>
+        <div class="wb-hint" id="rule-line-9">-</div>
+    </div>
+    <div class="wb-setup-divider"></div>
+
+    <div class="wb-title">改规则（点「改」立刻生效）</div>
+    <div class="wb-row">
+        <span class="wb-key">世界大小</span>
+        <input class="wb-input" id="input-worldSize" type="text" value="1024">
+        <div class="wb-btn wb-btn-mini" id="apply-worldSize">改</div>
+    </div>
+    <div class="wb-row">
+        <span class="wb-key">种子</span>
+        <input class="wb-input" id="input-worldSeed" type="text" value="0">
+        <div class="wb-btn wb-btn-mini" id="apply-worldSeed">改</div>
+    </div>
+    <div class="wb-row">
+        <span class="wb-key">开局人口</span>
+        <input class="wb-input" id="input-startPopulation" type="text" value="20">
+        <div class="wb-btn wb-btn-mini" id="apply-startPopulation">改</div>
+    </div>
+    <div class="wb-row">
+        <span class="wb-key">备战天数</span>
+        <input class="wb-input" id="input-warPrepDays" type="text" value="5">
+        <div class="wb-btn wb-btn-mini" id="apply-warPrepDays">改</div>
+    </div>
+    <div class="wb-row">
+        <span class="wb-key">全局速度</span>
+        <input class="wb-input" id="input-globalSpeed" type="text" value="1">
+        <div class="wb-btn wb-btn-mini" id="apply-globalSpeed">改</div>
+    </div>
+    <div class="wb-row">
+        <span class="wb-key">上帝工具</span>
+        <span class="wb-val" id="input-godToolsEnabled">关</span>
+        <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled">切</div>
+    </div>
+    <div class="wb-hint" id="ui-rule-hint">世界大小 / 种子开局后锁死；开下一局会按种子重建整张沙盘（上一局的布局不留）；种子填 0 = 随机。</div>
+    <div class="wb-setup-divider"></div>
+
+    <div class="wb-title">对局操作</div>
+    <div class="wb-setup-actions">
+        <div class="wb-btn wb-btn-ok" id="ui-start">开始对局</div>
+        <div class="wb-btn" id="ui-next">下一局</div>
+        <div class="wb-btn" id="ui-end">结束</div>
+        <div class="wb-btn" id="ui-pause">暂停</div>
+        <div class="wb-btn" id="ui-resume">恢复</div>
+    </div>
+    <div class="wb-hint" id="ui-role">-</div>
+    <div class="wb-hint" id="ui-msg">-</div>
+    <div class="wb-hint" id="ui-keyhint"></div>
+</div>
+</body>
+</html>
