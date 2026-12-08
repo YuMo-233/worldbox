@@ -225,7 +225,7 @@ spec 建议 `#eventlog`/`#selpanel` 按 RAIL、`#panel` 按 PERSISTENT，并写�
 | G-WBOV-05 | 同上 | `overlaySlot(PANEL,427,241,false)` → `hidden` 0×0；`(…,true)` → `rail-narrow` 140×44；选择态不影响 SELECTION/EVENTLOG 两页 |
 | G-WBOV-06 | 同上 + `diff` 与 yumoai main | 断言源码字面量 512/300/0.42/0.50/0.38/0.10/0.55/0.30/`modal-tiny` 200×128 等 14 条；形态表必须 private；与 `yumoai` `origin/main` 同名文件除 package 行外逐字节一致 |
 | G-WBOV-07 | `gh workflow run visual.yml -f scene=worldbox/wbov-overlay -f gate_script=tools/overlay_audit/wbov_overlay_gate.sh` | run 48177454625 `verdict=PASS (failures=0)`，六态全 `[ OK ]`（g1 `rail-narrow` 140×44 / g2 `rail-compact` 176×73）；加实拍与行溢出判据后 run 48189938202 仍 `verdict=PASS (failures=0)`，六张 PNG 进 artifact、框下带 0.00%（门禁日志全文见 `GATES.md` G325–G332 段的 G-WBOV-07 条目） |
-| G-WBOV-08 | `git diff --stat origin/master...HEAD` | 10 文件全在白名单内（产品 5 + 测试 1 + `tools/overlay_audit/` 2 + 选项 A 放开的 `ci/visual/scenario/worldbox/` 2）；`hud.css` 现有 id 选择器一个不少（`#c9d6e6 #d7e2f0 #e8eef7 #e8f1ff #eef3fa #ff7777 #ffd24a #log-title #panel #selpanel`），新增只有 `#eventlog` |
+| G-WBOV-08 | `git diff --stat origin/master...HEAD` | 11 文件全在白名单内（产品 5 + 测试 1 + `tools/overlay_audit/` 2 + 选项 A 放开的 `ci/visual/scenario/worldbox/` 2 + 本报告 1）；1911+/10-；`hud.css` 现有 id 选择器一个不少（`#c9d6e6 #d7e2f0 #e8eef7 #e8f1ff #eef3fa #ff7777 #ffd24a #log-title #panel #selpanel`），新增只有 `#eventlog` |
 
 PR #46 的 CI 全绿：`build pass 54s`、`game-test pass 5m20s`（2026-12-09，run 48182657926）。
 
