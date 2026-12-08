@@ -36,6 +36,8 @@ jobs:
     with:
       scene: ${{ inputs.scene || 'worldbox/three-cities' }}
       scenario: ci/visual/scenario/${{ inputs.scene || 'worldbox/three-cities' }}.sh
+      # yumoai 版本不在这里写：prep-yumoai.sh 从 build.gradle 抠版本号，
+      # ref 从 build.yml 的 YUMOAI_REF 取；两边对不上脚本会直接失败。别在 workflow 里再钉一份。
       prep_script: ci/visual/scenario/worldbox/prep-yumoai.sh
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
       seed: ${{ inputs.seed || '20261206' }}
