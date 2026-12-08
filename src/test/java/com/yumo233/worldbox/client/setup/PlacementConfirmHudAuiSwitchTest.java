@@ -28,12 +28,14 @@ class PlacementConfirmHudAuiSwitchTest {
     void setUp() {
         AuiSwitch.setEnabled(true);
         AuiSwitch.clearRects();
+        AuiSwitch.setFallbackShift(0.0); // 兜底整块的让位量是静态状态，别串到下一条用例
     }
 
     @AfterEach
     void tearDown() {
         AuiSwitch.setEnabled(true);
         AuiSwitch.clearRects();
+        AuiSwitch.setFallbackShift(0.0);
     }
 
     @Test

@@ -25,6 +25,7 @@ import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.ui.HudText;
+import com.yumo233.worldbox.client.ui.NameplateOverlay;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.far.FarGeometry;
@@ -322,15 +323,40 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         if (!preview && !SetupClientState.hasHover()) {
             color = 0xFFFFFFFF;
         }
-        int width = minecraft.font.width(hint);
-        int x = (guiWidth - width) / 2;
-        int y = guiHeight - 32;
-        graphics.fill(x - 5, y - 3, x + width + 5, y + 9, 0x90000000);
-        graphics.drawString(minecraft.font, hint, x, y, color, true);
+        // 工单 place-confirm-fix A：底框宽 ≤ 视口宽 − 16，文字在框内折行（与 AUI 路径同一套尺寸）；
+        // B：整块与名牌矩形相交时一起上下让位，让位量交给 PlacementConfirmHud，按钮命中读的是同一套坐标。
+        int panelWidth = PlacementHudLayout.panelWidth(guiWidth);
+        int textWidth = PlacementHudLayout.textWidth(guiWidth);
+        java.util.List<String> hintLines = PlacementHudLayout.wrap(hint, textWidth, minecraft.font::width);
         String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
                 : "worldbox.hud.place.tip_idle_fallback");
-        int tipWidth = minecraft.font.width(tip);
-        graphics.drawString(minecraft.font, tip, (guiWidth - tipWidth) / 2, y + 12, 0xFFCCCCCC, true);
+        java.util.List<String> tipLines = PlacementHudLayout.wrap(tip, textWidth, minecraft.font::width);
+        int lineHeight = PlacementHudLayout.FALLBACK_LINE_HEIGHT;
+        // 折行多出来的行让整块往上长（最下一行贴底不动）
+        int extraUp = (hintLines.size() - 1 + tipLines.size() - 1) * lineHeight;
+        int hintTop = guiHeight - 32 - extraUp;
+        int tipTop = hintTop + hintLines.size() * lineHeight + 1;
+        int blockTop = (preview ? guiHeight - 58 - extraUp - 2 : hintTop - 3);
+        int blockBottom = tipTop + tipLines.size() * lineHeight + 1;
+        int blockHeight = blockBottom - blockTop;
+        double resolved = PlacementHudLayout.resolveBottom(guiWidth, guiHeight, panelWidth, blockHeight,
+                PlacementHudLayout.plateBoxes(NameplateOverlay.published()), PlacementHudLayout.FALLBACK_BLOCK_BOTTOM);
+        int shift = (int) Math.round(PlacementHudLayout.FALLBACK_BLOCK_BOTTOM - resolved); // 正 = 整块往上挪
+        // 按钮命中读 fallback*Rect，它只认一个位移量：折行长高与名牌让位一起加进去
+        PlacementConfirmHud.setFallbackShift(shift - extraUp);
+
+        int boxLeft = (guiWidth - panelWidth) / 2;
+        graphics.fill(boxLeft, blockTop + shift, boxLeft + panelWidth, blockBottom + shift, 0x90000000);
+        for (int i = 0; i < hintLines.size(); i++) {
+            String line = hintLines.get(i);
+            graphics.drawString(minecraft.font, line, (guiWidth - minecraft.font.width(line)) / 2,
+                    hintTop + i * lineHeight + shift, color, true);
+        }
+        for (int i = 0; i < tipLines.size(); i++) {
+            String line = tipLines.get(i);
+            graphics.drawString(minecraft.font, line, (guiWidth - minecraft.font.width(line)) / 2,
+                    tipTop + i * lineHeight + shift, 0xFFCCCCCC, true);
+        }
         if (preview) {
             // AUI 缺席时的原版风格按钮：命中走 PlacementConfirmHud.fallback*Rect 同一套矩形
             drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackConfirmRect(guiWidth, guiHeight),
