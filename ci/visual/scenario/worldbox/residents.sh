@@ -153,7 +153,8 @@ echo "  等区块流式加载（20 s）"
 sleep 20
 # 真·相机读数：玩家自己被 tp 后的实体坐标（旁观者相机就挂在玩家身上），
 # 走 /data get 而不是「名牌诊断」——诊断行在近景段不刷新（run1 就停在 tp 前的 513/42/513）。
-srv_read 'CAMERA-POS' 'has the following entity data' '/data get entity @a Pos'
+# 选择器必须带 limit=1：裸 @a 在多玩家时回 "Only one entity is allowed"，run2 就是这么失败的。
+srv_read 'CAMERA-POS' 'has the following entity data' '/data get entity @a[limit=1] Pos'
 build_stage
 sleep 5
 dump_diag '  机位'

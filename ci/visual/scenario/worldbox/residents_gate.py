@@ -9,14 +9,20 @@
   S2 `[worldbox] residents list:` 头行的「实体居民 N 人」= 3；
   S3 /data get entity 的 NBT 原文（日志抓不到时看 mc.runCommand 的 JSON 回执里有没有数字，
      两条都没有就按「云端通道不可达」如实记，不当证据用）；
-  S4 相机：/data get entity @a Pos 读到的玩家坐标（旁观者相机挂在玩家身上）应当就是场景
-     写死的机位 —— 名牌诊断行在近景段不刷新（实测停在 tp 前的坐标），不能拿它当证据；
-  S0 场景搭建完整：client.log 里不许出现 "That position is not loaded"（/fill 只认已加载
-     区块，先 fill 再 tp 会一条都不放，run 48091632789 就是这么翻的车）。
+  S4 相机：/data get entity @a[limit=1] Pos 读到的玩家坐标（旁观者相机挂在玩家身上）
+     应当就是场景写死的机位 —— 名牌诊断行在近景段不刷新（实测停在 tp 前的坐标），
+     不能拿它当证据；选择器必须带 limit=1（裸 @a 在多玩家实体时回
+     "Only one entity is allowed"，run 48104984657 实测过）。
+  S0 场景搭建完整：台面/背墙的 /fill 必须回 ok，清场允许 0 块（air→air 正常），
+     client.log 里不许出现 "That position is not loaded"（/fill 只认已加载区块，
+     先 fill 再 tp 会一条都不放，run 48091632789 就是这么翻的车）。
 
 【外观断言】（像素级，同机位「有实体帧 vs 无实体参照帧」做差分）
-  P1 单人特写里恰有一个成规模的像素团（面积区间 + bbox 高度区间），位置对得上该种族的 x；
-  P2 三人同框里至少三个团（= 三个种族都画出来了）；
+  P1 单人特写里归成的实体组恰 1 个，剪影 bbox 高度落在区间、水平位置对得上该种族的 x；
+     同一实体的连通域会被贴图透明缝隙切成几块（骷髅的躯干/腿之间就是透明的，
+     run 48104984657 实测断成 1142 px + 501 px），所以先按几何（1.2 格横向 / 0.6 格竖向
+     间隙）并组再数「几个实体」，不是数连通域数；
+  P2 三人同框里至少 3 个实体组（= 三个种族都画出来了）；
   P3 僵尸与玩家的剪影有差异，两条都成立才算：
       · P3a 等世界尺度重采样后 XOR/并集 ≥ XOR_MIN；
       · P3b 脚底往上 0.60~0.80 格那一段的**平均剪影宽**比 ≥ HIP_RATIO_MIN（玩家模型手臂
@@ -58,6 +64,10 @@ DUTY = "CITIZEN"
 # ---- 阈值（定阈值的理由见报告 docs/reports/item110-g211-3-cloud.md）------------
 DIFF_CHANNEL = 24        # 背景是纯灰混凝土，三种贴图任一通道与之差都 ≥54，取一半做门限
 MIN_BLOB_AREA = 600      # 600 px ≈ 一个人形剪影的 1/6（按 ppb≈20 的最保守情形）
+# 同一个实体的碎片下限：原版骷髅贴图躯干与腿之间透明，差分掩膜会断成两块
+# （run 48104984657 实测 1142 px 躯干 + 501 px 腿）。碎片不单独认实体，只并入附近的核心块；
+# 60 px 是「比躯干小两个数量级、又明显大于单像素噪点」的位置。
+MIN_PART_AREA = 60
 MAX_BLOB_FRACTION = 0.25  # 单个团不超过整帧 1/4（人是近景特写，不该占满）
 MIN_BLOB_HEIGHT = 50     # 1.8 格人形在 7 格外 ppb≈60 → 约 110 px；50 px 是「至少看得出是人」
 MAX_BLOB_HEIGHT = 460    # 超过 460 px（≈ 5.4 格）不可能是 1.8 格的人
@@ -74,6 +84,10 @@ XOR_WINDOW = (1.5, 2.2)  # 等尺度窗口：宽 1.5 格 × 高 2.2 格（1.8 �
 XOR_GRID = (48, 96)
 POS_TOL_BLOCKS = 0.8     # 单人特写里团心允许离该种族 x 多少格
 CAMERA_TOL_BLOCKS = 1.0  # /data get entity @a Pos 读到的相机坐标与场景写死的机位差
+# 单人特写「归组」用的像素尺度预估：合并同属一个实体的连通域，必须在算出自标定 ppb
+# 之前就要一个量级。7 格机位 + 854×480 云端帧实测 42.4~42.7，取 42 即可——
+# 归组半径是「1.2 格 × 这个值 ≈ 50 px」，远小于三人相邻间隔 2 格（≈85 px），不会串人。
+SINGLE_PPB_HINT = 42.0
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +190,56 @@ def trim_bottom(bbox, w, h):
     x0, y0, x1, y1 = bbox
     cut = int(round((y1 - y0 + 1) * FOOT_TRIM))
     return (x0, y0, x1, max(y0, y1 - cut))
+
+
+def union_bbox(boxes):
+    xs0, ys0, xs1, ys1 = zip(*boxes)
+    return (min(xs0), min(ys0), max(xs1), max(ys1))
+
+
+def cluster_parts(comps: list[dict], ppb: float) -> list[list[dict]]:
+    """把同属一个实体的连通域并成一组，只返回「含核心块」的组。
+
+    原版骷髅贴图躯干与四肢之间是透明的，差分掩膜会在身体中间断开（run 48104984657
+    实测断成 1142 px 的躯干 + 501 px 的腿），单看一个连通域拿不到完整剪影，而腿那半
+    还低于 MIN_BLOB_AREA 会被当噪声滤掉。所以分两层：面积够 MIN_BLOB_AREA 的算「核心块」
+    用来认实体，面积 ≥MIN_PART_AREA 的小块只要落在这个实体的几何范围内就并入它。
+    并组条件是几何定死的（横向 1.2 格、竖向间隙 0.6 格），不改面积/高度门限；
+    三种族在世界 x 上间隔 2 格，1.2 格不会把两个人串成一个。
+    """
+    pool = [c for c in comps if c["area"] >= MIN_PART_AREA]
+    used = [False] * len(pool)
+    groups: list[list[dict]] = []
+    for i in sorted(range(len(pool)), key=lambda i: -pool[i]["area"]):
+        if used[i] or pool[i]["area"] < MIN_BLOB_AREA:
+            continue                     # 小块的组没有核心块，不认作实体
+        used[i] = True
+        members = [pool[i]]
+        head = pool[i]
+        changed = True
+        while changed:
+            changed = False
+            box = union_bbox([m["bbox"] for m in members])
+            for j in range(len(pool)):
+                if used[j]:
+                    continue
+                c = pool[j]
+                near_x = abs(c["cx"] - head["cx"]) <= 1.2 * ppb
+                gap_y = max(0, max(box[1] - c["bbox"][3], c["bbox"][1] - box[3]))
+                if near_x and gap_y <= 0.6 * ppb:
+                    used[j] = True
+                    members.append(c)
+                    changed = True
+        groups.append(members)
+    return groups
+
+
+def group_center(members: list[dict]) -> tuple[float, float]:
+    """一组连通域的面积加权质心。"""
+    a = sum(m["area"] for m in members)
+    return (sum(m["cx"] * m["area"] for m in members) / a,
+            sum(m["cy"] * m["area"] for m in members) / a)
+
 
 
 def mask_stats(mask, w, bbox):
@@ -305,13 +369,23 @@ def check_structure(rows: dict, log: list[str], client_log: list[str]) -> bool:
 
     # S0 搭台完整性：/fill 只认已加载区块，先 fill 再 tp 会回 "That position is not loaded"
     # 且一块都不放（run 48091632789 就是这么翻的：没墙 → 天空差分团把人形淹了）。
+    # FILL-CLEAR 是 air→air 清场：目标区本来就是空气时 count=0，指令照样「成功」但
+    # 回执是 result=0 / ok=false（run 48104984657 实测）。0 块空气是正常结果、不是失败，
+    # 所以它只要求「回执里是 count=0 或 ok:true」，其余两条必须是真 ok。
     fill_bad = []
-    for key in ("FILL-FLOOR", "FILL-WALL", "FILL-CLEAR"):
+    for key in ("FILL-FLOOR", "FILL-WALL"):
         val = " ".join(rows.get(key, []))
         if not val:
             fill_bad.append(f"{key} 缺回执")
         elif '"ok":true' not in val.replace(" ", ""):
             fill_bad.append(f"{key} 回执不是 ok：{val[:160]}")
+    clear = " ".join(rows.get("FILL-CLEAR", []))
+    clear_flat = clear.replace(" ", "")
+    if not clear:
+        fill_bad.append("FILL-CLEAR 缺回执")
+    elif '"ok":true' not in clear_flat and "count=0" not in clear_flat \
+            and "result=0)" not in clear_flat:
+        fill_bad.append(f"FILL-CLEAR 既不是 ok 也不是 0 块：{clear[:160]}")
     not_loaded = [ln for ln in client_log if "That position is not loaded" in ln]
     if not_loaded:
         fail(f"S0 /fill 有 {len(not_loaded)} 条「That position is not loaded」——区块没加载就填，"
@@ -319,12 +393,13 @@ def check_structure(rows: dict, log: list[str], client_log: list[str]) -> bool:
     elif fill_bad:
         fail("S0 搭台回执异常：" + "；".join(fill_bad))
     elif not client_log:
-        good("S0 三条 /fill 都回 ok（没有 client.log 可复核，按回执算）")
+        good("S0 台面/背墙 /fill 都回 ok，清场回执不是失败（没有 client.log 可复核，按回执算）")
     else:
-        good("S0 三条 /fill 都回 ok，client.log 里没有「That position is not loaded」")
+        good("S0 台面/背墙 /fill 都回 ok，清场回执不是失败，client.log 里没有「That position is not loaded」")
 
-    # S4 相机：读 /data get entity @a Pos（旁观者相机挂在玩家身上）——
-    # 「名牌诊断」行在近景段不刷新（run1 停在 tp 前的 513/42/513），不能当证据。
+    # S4 相机：读 /data get entity @a[limit=1] Pos（旁观者相机挂在玩家身上）——
+    # 「名牌诊断」行在近景段不刷新（run1 停在 tp 前的 513/42/513），不能当证据；
+    # 选择器必须带 limit（裸 @a 回 "Only one entity is allowed"，run 48104984657 实测）。
     cam = " ".join(rows.get("CAMERA-POS", []))
     m = CAM_RE.search(cam)
     if not m:
@@ -440,25 +515,39 @@ def analyze_group(load, directory: Path, suffix: str, log: list[str]) -> dict:
         big = [c for c in comps if c["area"] >= MIN_BLOB_AREA
                and c["area"] <= MAX_BLOB_FRACTION * w * h]
         log.append(f"  [{tag}] {race}: 连通域 {len(comps)} 个，成规模 {len(big)} 个 "
-                   f"(面积门限 {MIN_BLOB_AREA}~{int(MAX_BLOB_FRACTION * w * h)})")
+                   f"(面积门限 {MIN_BLOB_AREA}~{int(MAX_BLOB_FRACTION * w * h)}，"
+                   f"碎片下限 {MIN_PART_AREA})")
         for c in comps[:4]:
             log.append(f"    · 面积 {c['area']} px bbox={c['bbox']} 质心=({c['cx']:.1f},{c['cy']:.1f})")
-        if len(big) != 1:
-            fail(f"{race} 特写里成规模的像素团 {len(big)} 个，要求恰 1 个")
-            if not big:
+        # 同一个实体的连通域可能被贴图透明处切成几块（骷髅就是这样），先归组再判「几个实体」。
+        # 归组半径按几何定死（1.2 格横向 / 0.6 格竖向间隙），不吃实测值。
+        ppb_hint = SINGLE_PPB_HINT
+        clusters = cluster_parts(comps, ppb_hint) if comps else []
+        if len(clusters) > 1:
+            log.append(f"    · 成规模团归成 {len(clusters)} 组：" +
+                       "；".join(f"{len(g)} 块 / 面积 {sum(m['area'] for m in g)} px / "
+                                f"并集 bbox {union_bbox([m['bbox'] for m in g])}"
+                                for g in clusters))
+        if len(clusters) != 1:
+            fail(f"{race} 特写里成规模像素团归成 {len(clusters)} 组，要求恰 1 组（一个实体）")
+            if not clusters:
                 continue
-        blob = big[0]
-        tbox = trim_bottom(blob["bbox"], w, h)
+        members = clusters[0]
+        ubox = union_bbox([m["bbox"] for m in members])
+        cx, _ = group_center(members)
+        if len(members) > 1:
+            log.append(f"    · {race} 按 {len(members)} 块并成一体，并集 bbox {ubox}（贴图透明缝隙导致）")
+        tbox = trim_bottom(ubox, w, h)
         st = mask_stats(mask, w, tbox)
         lum, lcount = band_luminance(w, img, mask, tbox)
         masks[race] = {"mask": mask, "bbox": tbox, "w": st["w"], "h": st["h"],
-                       "lum": lum, "lum_n": lcount, "cx": blob["cx"]}
-        facts[race] = {k: masks[race][k] for k in ("w", "h", "lum", "lum_n", "cx")}
+                       "lum": lum, "lum_n": lcount, "cx": cx, "parts": len(members)}
+        facts[race] = {k: masks[race][k] for k in ("w", "h", "lum", "lum_n", "cx", "parts")}
         log.append(f"    {race}: 剪影 宽 {st['w']} px 高 {st['h']} px 实心 {st['filled']} px，"
                    f"躯干带平均亮度 {lum:.1f}（{lcount} px）")
         if st["h"] < MIN_BLOB_HEIGHT or st["h"] > MAX_BLOB_HEIGHT:
             fail(f"{race} 剪影高 {st['h']} px 不在 {MIN_BLOB_HEIGHT}~{MAX_BLOB_HEIGHT}")
-        x0, _, x1, _ = blob["bbox"]
+        x0, _, x1, _ = ubox
         if x0 <= 1 or x1 >= w - 2:
             fail(f"{race} 剪影贴到画面左右边缘 ({x0},{x1})，可能被截断")
 
@@ -472,14 +561,18 @@ def analyze_group(load, directory: Path, suffix: str, log: list[str]) -> dict:
         if mask is None:
             fail("g211-three 与参照帧尺寸不同")
         else:
-            comps = [c for c in components(mask, w, h) if c["area"] >= MIN_BLOB_AREA]
-            facts["wide_count"] = len(comps)
-            log.append(f"  [{tag}] 同框图: 成规模像素团 {len(comps)} 个（要求 ≥3）")
+            comps = components(mask, w, h)
+            groups = cluster_parts(comps, SINGLE_PPB_HINT) if comps else []
+            facts["wide_count"] = len(groups)
+            log.append(f"  [{tag}] 同框图: 成规模像素团 {len(comps)} 个 → 归成 {len(groups)} 个实体"
+                       f"（要求 ≥3）")
             for c in comps[:6]:
                 log.append(f"    · 面积 {c['area']} px bbox={c['bbox']} 质心 x={c['cx']:.1f}")
-            if len(comps) < 3:
-                fail(f"同框图只有 {len(comps)} 个像素团，三个种族没有全画出来")
-            wide_cx = sorted(c["cx"] for c in comps)
+            if len(groups) < 3:
+                fail(f"同框图只有 {len(groups)} 个实体（{len(comps)} 个团），三个种族没有全画出来")
+            # 每个实体的面积加权中心 x：ppb 自标定与同框位置都用它，避免某个种族被贴图
+            # 透明缝隙切成两块时「最左/最右团心」落到同一具实体的两半上。
+            wide_cx = sorted(group_center(g)[0] for g in groups)
     else:
         fail("缺同框图 g211-three")
 
