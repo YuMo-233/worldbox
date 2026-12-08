@@ -112,8 +112,8 @@ footprint 里 75% 的像素变了 —— 遮挡物理上是有效的，`3` 来�
 **本轮按后帧口径重拍（run 48062548058 / `visual-worldbox-40`）：`blood_in_footprint_px` 从 3 变 0，
 `footprint_changed_frac` 仍是 0.754，`ok=true`** —— 与逐像素复算的预测一致。
 
-**云端 vs 真机：遮挡组差异的可能来源**（真机那组 9px / `changed_frac=0.1` 目前仍未算解决，
-旧证据是 `top=83` 的旧墙拍的，见 `docs/reports/item104-war-visual-gates.md`）：
+**云端 vs 真机：遮挡组差异的可能来源**（真机那组 9px / `changed_frac=0.1` 是 `top=83` 的旧墙拍的，
+见 `docs/reports/item104-war-visual-gates.md`；**已于 2026-12-08 用现脚本真机复拍闭环，读数见本节末**）：
 
 | 变量 | 真机旧证据（红） | 本轮云端（绿） | 说明 |
 |---|---|---|---|
@@ -125,6 +125,14 @@ footprint 里 75% 的像素变了 —— 遮挡物理上是有效的，`3` 来�
 结论：真机要闭环不是重算旧图，而是用现在的脚本**重跑一次遮挡组**（墙顶会自动按当次机位算出来）。
 云端这轮 `wall_box` 顶刚好 100、`changed_frac=0.754`、后帧血 0，说明「按视线算顶」这条公式在这套机位上是对的；
 真机那 9px / 0.1 是 83 矮墙的产物，不是渲染差异。
+
+**真机复拍闭环（2026-12-08，worktree `melusine` @ `c51ec27`，客户端 port 25622，世界 `_g104_war_1208_2245`，seed 12345）**：
+`python tools/g104_war_gates.py all --port 25622` EXIT=0，`wall_box=[116,67,61,132,100,61]`（顶 **100**，按当次机位自动算出）——
+`blood_in_footprint_px=0`、`footprint_changed_frac=0.746`、`flame_occl_px=0`、`wall_cleared=true`，**绿**；
+zfight 开冻结衰减 `blood_px_a=60` / `blood_px_b=60`、`blood_diff_px=0`、`blood_rel_delta=0.0`、`diff_px=2`（thr=12），**绿**；
+G169 仍「存疑」（2s 60 px → 13s 1 px、噪声基线 2 px、`within_baseline=true`，未动阈值）。
+即「9px / 0.1 是 83 矮墙的产物」在真机得到了直接验证：同一机位下墙顶抬到 100 后两条读数归零。
+逐项读数（含机位、footprint、flame_box、world stamps）见 `docs/reports/item104-local-occl-zfight.md`。
 血点四边形是按**真实时间**衰减的（`WarArtGeometry.java:189-190`：`age = nowNanos - trace.bornNanos()`、
 `life = 1 - age/lifetime`），而云端两张连拍各走一次 HTTP 截图，间隔约 1–1.5 s，这 12 px 就是这段间隔里的
 真实衰减，不是 z-fight。首个 war run（48024101614）同一对帧是 58 / 58、`ok=true` —— 这条在云端是**会飘的**。
@@ -212,6 +220,12 @@ G169 沿用既有「存疑」口径（13s 1px 在噪声基线 0px 内，判据�
 （`投影 ORTHO weight=1.00 halfHeight=382.35 pitch=90.0 yaw=0.0 active=true fov=77.00（活）`）。
 即 200 物理像素 × 1.5931 格/像素 = 318.6 格这条换算，在云端一字不差地复现了真机读数。
 
+**本机复拍（2026-12-08，worktree `melusine`，客户端 port 25622，世界 `cloud-drag138`，seed 20261206）**：
+同一脚本 `ci/visual/scenario/worldbox/sandbox-drag.sh` **11/11 PASS** —— 半高 `382.35`（差 0.006）、
+`worldPerPixel=1.5931`（差 0.000000）、右键拖 200 px 位移 `318.626`、左键 `被接管=false` 且位移 `0.000`。
+读数原文见 `docs/debug_shots/item138/drag-assertions.tsv` 与 `readings-local.txt`；
+即云端复现的真机读数，反过来在本机也同样成立，两端在 fov（77.00）与像素↔格换算上一致。
+
 ---
 
 ## 失败项与环境差异（如实记）
@@ -221,7 +235,9 @@ G169 沿用既有「存疑」口径（13s 1px 在噪声基线 0px 内，判据�
    （后帧口径 0）；zfight 的 34 vs 22 是两次截图间隔里血点按真实时间衰减。处置见 A 段开头：occl 改后帧口径
    （期望仍是 0）、zfight 加衰减冻结开关（5% 阈值与 `WarArtGeometry` 衰减公式都没动）。
    **本轮 run 48062548058 / `visual-worldbox-40`：occl 0 px、zfight 58/58（`blood_rel_delta=0.0`），全绿。**
-   真机旧证据（`top=83` 矮墙的 9px / `changed_frac=0.1`）仍未重拍，差异来源见 A 段「云端 vs 真机」小表。
+   真机旧证据（`top=83` 矮墙的 9px / `changed_frac=0.1`）**已按现脚本真机复拍**：墙顶 100、
+   `blood_in_footprint_px=0`、`footprint_changed_frac=0.746`，绿；差异来源与读数见 A 段「云端 vs 真机」小表与本节末，
+   逐项见 `docs/reports/item104-local-occl-zfight.md`。
 2. **G169 记「存疑」**：13s 帧 1 px、噪声基线 0 px、`stains=0`、`within_baseline=True` —— 既有口径就规定这种
    情况记存疑，不判红也不判绿。
 3. **`view info` 的「鼠标grab」可能早一帧**（B 段）：判据以 `/api/state` 的 `screen.mouseGrabbed` 为准。
