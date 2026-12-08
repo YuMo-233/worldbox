@@ -62,8 +62,10 @@ assert_valid_frame() { # 图名
     echo "FAIL 图文件缺（$name）" | tee -a "$GATE_RESULT"
     return
   fi
-  unique=$(grep -a " $name " "$OUT/png-stats.txt" 2>/dev/null | grep -oE 'unique=[0-9]+' | head -1 | cut -d= -f2)
-  nonblack=$(grep -a " $name " "$OUT/png-stats.txt" 2>/dev/null | grep -oE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  # png-stats.txt 的行是「<完整路径>  <文件名>  854x480  unique=…」：文件名前面是斜杠不是空格，
+  # 用 " $name " 永远匹配不到（第一次跑九张全被误判黑帧）。
+  unique=$(grep -a "$name" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(grep -a "$name" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
   if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
     PASS=$((PASS + 1))
     echo "PASS 不是黑帧（unique=$unique nonblack=$nonblack）" | tee -a "$GATE_RESULT"
@@ -72,7 +74,8 @@ assert_valid_frame() { # 图名
     echo "FAIL 像黑帧（unique=$unique nonblack=$nonblack）" | tee -a "$GATE_RESULT"
   fi
 }
-view_line() { grep -a "^$1 视图 " "$RESULT" 2>/dev/null | tail -1; }
+# 读数行前面有两个空格（note 打的是「  01 视图 …」），^01 匹配不到
+view_line() { grep -aE "^[[:space:]]*$1 视图 " "$RESULT" 2>/dev/null | tail -1; }
 view_scale() { view_line "$1" | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2; }
 
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"

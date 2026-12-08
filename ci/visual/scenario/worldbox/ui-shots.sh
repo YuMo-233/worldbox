@@ -121,7 +121,9 @@ tap_elem() { # 日志行过滤模式 说明
 focus_chat() { tap_elem 'sel=#ya-input' '输入框'; }
 send_chat() { tap_elem 'sel=#ya-send' '发送'; }
 type_chat() { # 文字
-  note "  输入「$1」返回=$(vb_post /api/input/text "$(printf '{"value":"%s"}' "$1")")"
+  # 参数名是 text 不是 value：InputInjector.textInternal 的 Param 名字就叫 text，
+  # 传 value 会被 HTTP 层直接打回 missing required param: text（第一次跑就是这么空发的）。
+  note "  输入「$1」返回=$(vb_post /api/input/text "$(printf '{"text":"%s"}' "$1")")"
 }
 # 外交面板的行是按 id 前缀找的：diplo-hitbox target-line-0 / ui-send
 diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
@@ -252,8 +254,9 @@ shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 10 外交面板：L 开面板，左收件右寄出
-key L
+# 10 外交面板：K 开面板（产品默认是 L，但 L 在原版是「成就」，原版先吃掉，按 L 出来的是成就界面；
+# options.txt 里把外交键挪到 K、原版成就键置空，产品默认键不动——见报告里的产品问题）。
+key K
 wait_log 'diplo-hitbox' 60 || note "  【警告】没等到 diplo-hitbox 日志"
 sleep 3
 note "  10 视图 $(state_json)"
