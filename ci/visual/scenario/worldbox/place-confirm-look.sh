@@ -4,7 +4,8 @@
 # 序列：
 #   进沙盘 → setup start（手动开局、暂停、进选点）→ 用 /worldbox settle 造一座「云起城」
 #   （settle 不置 hasPlaced，选点态仍保留 → 城与确认框能同屏，这是 G-PCF-04 的构造前提）
-#   → tp 到俯视机位（城市牌落在确认框正上方，制造 B 条「盖名牌」的原始构造）
+#   → 落点自己钉（中心偏 50 格、离城 130 格：客户端的建议落点在 settle 后不刷新，靠不住）
+#   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
 #   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
 #   → tp 到新城近景 → 拍「房子与名牌」。
@@ -188,27 +189,54 @@ SUG_X=${SUGG% *}; SUG_Z=${SUGG#* }
 SUG_X=${SUG_X:-512}; SUG_Z=${SUG_Z:-512}
 note "  起始建议落点=($SUG_X,$SUG_Z)"
 
+echo "== 钉预览落点：中心偏 20~60 格（「建议落点」在 settle 后是旧栅格，不可信）=="
+# 客户端栅格不会在 settle 后自动重推 → 建议落点一直指着城跟前的格子，点「确定」必被服务端
+# 以「不可建立：离城 100 格太近」拒（实测 run 48183191976：客户端 合法=是，服务端日志 TOO_NEAR）。
+# 所以落点自己钉：离世界中心 20~60 格，并且离城 ≥130 格。
+PRE_X=556; PRE_Z=536
+
 echo "== 造一座城（settle）：确认框与城名牌同屏的构造前提 =="
 # settle 走控制台 + positioned：控制台有裁判权限（玩家未必是 op），坐标取「pos 指令源的位置」。
 # 城放在机位正北 20 格：正交俯瞰下屏幕「上方」是 +z，北边的城投到确认框那条带里（B 条原始构造）。
-CITY_X=$SUG_X
-CITY_Z=$((SUG_Z - 20))
-tp_at "$CITY_X" 140 "$CITY_Z" 0 90
-srv "/execute positioned $CITY_X 90 $CITY_Z run worldbox settle 云起城"
-sleep 3
-place_info
-BASE=$(cities)
+# 城离预览落点固定 130 格（> settleMinDistance=100），地形不吃就顺次换西/东/南三个候选。
+BASE=0
+for off in "0 -130" "130 0" "-130 0" "0 130"; do
+  set -- $off
+  CITY_X=$((PRE_X + $1)); CITY_Z=$((PRE_Z + $2))
+  # 先点一次读客户端栅格：合法=否 说明是水/陡坡（与服务端同一套 classify），别浪费一次 settle
+  cli "/worldbox view place click $CITY_X $CITY_Z" >/dev/null
+  sleep 0.5
+  place_info
+  if [ "$(legal)" != 是 ]; then note "  城位 ($CITY_X,$CITY_Z) 地形不吃（合法=$(legal)），换下一个"; continue; fi
+  tp_at "$CITY_X" 140 "$CITY_Z" 0 90
+  srv "/execute positioned $CITY_X 90 $CITY_Z run worldbox settle 云起城"
+  sleep 3
+  place_info
+  BASE=$(cities); BASE=${BASE:-0}
+  [ "$BASE" -ge 1 ] && break
+  note "  城位 ($CITY_X,$CITY_Z) settle 没成，换下一个"
+done
 note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
+if [ "$BASE" -lt 1 ]; then note "【失败】四个候选格都没settle 成城，G-PCF-04 的构造前提不成立"; VERDICT=1; fi
 
 echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
-tp_at "$SUG_X" 142 "$SUG_Z" 0 90
+tp_at "$CITY_X" 142 "$((CITY_Z + 20))" 0 90
 
-echo "== 点合法落点出确认框（落点由「建议落点」给，离城 ≥100 格才合法）=="
-click_to_preview || true
+echo "== 点钉好的合法落点出确认框 =="
+cli "/worldbox view place click $PRE_X $PRE_Z" >/dev/null
+sleep 0.8
+place_info
+if [ "$(preview)" = 是 ] && [ "$(legal)" = 是 ]; then
+  PICK_X=$PRE_X; PICK_Z=$PRE_Z
+  note "  预览就绪 落点=($PRE_X,$PRE_Z)（离中心 $(awk -v x="$PRE_X" -v z="$PRE_Z" 'BEGIN{printf "%.0f", sqrt((x-512)^2+(z-512)^2)}') 格、离城 $(awk -v x="$PRE_X" -v z="$PRE_Z" -v cx="$CITY_X" -v cz="$CITY_Z" 'BEGIN{printf "%.0f", sqrt((x-cx)^2+(z-cz)^2)}') 格）"
+else
+  note "【失败】钉的落点没出预览（预览=$(preview) 合法=$(legal)），改用建议落点扫"
+  click_to_preview || true
+fi
 if [ -z "${PICK_X:-}" ]; then note "【失败】没出预览，后续断言按缺读数记"; VERDICT=1; fi
 
 echo "== 取数（G-PCF-03/04/05）+ 等名牌上屏 =="
-wait_plates && note "  名牌已上屏" || note "  【注意】30 轮没等到名牌，G-PCF-04 只能拿空表"
+wait_plates && note "  名牌已上屏" || note "  【注意】8 轮没等到名牌，G-PCF-04 只能拿空表"
 log_rects
 
 # --- 门禁取数 ---
@@ -289,8 +317,10 @@ echo "== tap 确定：城数 $BASE→$((BASE + 1)) =="
 tap_button confirm || true
 place_info
 if [ "$(cities)" = "$BASE" ]; then
-  note "  第一次 tap 没生效：重新点出预览再点一次（仍失败即产品 bug，不改断言）"
-  click_to_preview || true
+  note "  第一次 tap 没生效：重新点出同一个预览再点一次（仍失败即产品 bug，不改断言）"
+  cli "/worldbox view place click ${PICK_X:-$PRE_X} ${PICK_Z:-$PRE_Z}" >/dev/null
+  sleep 0.8
+  place_info
   tap_button confirm || true
   place_info
 fi
