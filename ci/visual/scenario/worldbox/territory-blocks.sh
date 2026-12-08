@@ -16,9 +16,10 @@
 #   09-near3d-zoomout.png    近景 3D 拉远
 #   10-march-white.png       行军虚线（纯白）
 #
-# 用法：ci/visual/scenario/worldbox/territory-blocks.sh [输出目录]
-#   VB_SCENES 按组选：wide teal border height near3d march（默认 all）。
-#   改造前基线跑时用 VB_SCENES="wide teal border"（高度开关在旧版不存在，其余组留着只会报错）。
+# 用法：ci/visual/scenario/worldbox/territory-blocks.sh [--scenes=a,b] [--points=沙X,沙Z,雪X,雪Z] [输出目录]
+#   分组：wide teal border height near3d march（默认 all）；也可用环境变量 VB_SCENES。
+#   改造前基线跑时只拍 "wide,teal,march"（高度口径开关在旧版不存在）。
+#   --points 用首跑门禁打印的 SAND_CENTER/SNOW_CENTER 传给第二跑，沙/雪机位才准。
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
@@ -27,7 +28,21 @@ VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/cloud-item166}}"
+SCENES_ARG=""
+POINTS_ARG=""
+POSITIONAL=""
+for arg in "$@"; do
+    case "$arg" in
+        --scenes=*) SCENES_ARG="${arg#*=}" ;;
+        --points=*) POINTS_ARG="${arg#*=}" ;;
+        *) POSITIONAL="$arg" ;;
+    esac
+done
+[ -n "$SCENES_ARG" ] && VB_SCENES="$SCENES_ARG"
+if [ -n "$POINTS_ARG" ]; then
+    IFS=',' read -r SAND_X SAND_Z SNOW_X SNOW_Z <<<"$POINTS_ARG"
+fi
+OUT="${POSITIONAL:-${VB_SHOT_DIR:-docs/debug_shots/cloud-item166}}"
 mkdir -p "$OUT"
 # 沙/雪两底色的机位常量：首跑后由门禁脚本从 01 图里量出（见 tools/territory_blocks_gate.py
 # 打印的 SAND_CENTER/SNOW_CENTER），跑第二遍时用 SAND_X/SAND_Z、SNOW_X/SNOW_Z 传进去。
@@ -35,6 +50,9 @@ SAND_X="${SAND_X:-0}"; SAND_Z="${SAND_Z:-0}"
 SNOW_X="${SNOW_X:-0}"; SNOW_Z="${SNOW_Z:-0}"
 
 want() { [[ "${VB_SCENES:-all}" == "all" || " ${VB_SCENES} " == *" $1 "* ]]; }
+# 机位常量落盘给门禁脚本用（门禁按它把 01 图的像素反算成沙盘世界坐标）。
+consts() { printf '%s=%s\n' "$1" "$2" >> "$OUT/scene-consts.txt"; }
+: > "$OUT/scene-consts.txt"
 # 像素层先切好再等一帧，否则拍到的是切换瞬间的残帧。
 pixel_on() { srv '/worldbox pixel on'; sleep 4; }
 pixel_off() { srv '/worldbox pixel off'; sleep 4; }
@@ -135,6 +153,7 @@ fi
 echo "== 画面 01：俯瞰 25 城整块（艺术填充，正交） =="
 if want wide; then
     W_X=$((C1_X + 200)); W_Z=$((C1_Z + 200))
+    consts CAM_X "$W_X"; consts CAM_Z "$W_Z"; consts CAM_Y 340
     pixel_on
     clean_shot 01-wide-ortho.png wide "$W_X" 340 "$W_Z" 135 89
 fi

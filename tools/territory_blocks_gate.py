@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import os
 import sys
 
@@ -22,6 +23,10 @@ CAM_Y = 340.0
 YAW = 135.0
 FOV_Y = 70.0
 WORLD_SIZE = 512
+# 俯瞰机位的沙盘世界坐标（第一张图的相机）。场景脚本把实际值写进
+# $VB_OUT_DIR/scene-consts.txt，这里优先读它，读不到才用棋盘中央 + 200 的兜底值。
+CAM_X = WORLD_SIZE / 2.0 + 200.0
+CAM_Z = WORLD_SIZE / 2.0 + 200.0
 
 # 改造后的王国基色（ArtLayer 以 alpha 140 叠在地形上，这里只看色相/饱和度，不看明度）。
 KINGDOM_HUES = {"orange": 8.0, "teal": 172.0, "purple": 276.0}
@@ -105,7 +110,7 @@ def pixel_to_world(px: int, py: int, w: int, h: int) -> tuple[int, int]:
     up = np.array([-np.sin(yaw), -np.cos(yaw)])        # 屏幕上 = (-sin, -cos)
     u = (px - w / 2.0) / w * span_x
     v = (h / 2.0 - py) / h * span_z
-    cam = np.array([WORLD_SIZE / 2.0 + 200.0, WORLD_SIZE / 2.0 + 200.0])  # 与场景脚本一致
+    cam = np.array([CAM_X, CAM_Z])  # 与场景脚本一致（见 scene-consts.txt）
     world = cam + u * right + v * up
     return int(round(world[0])), int(round(world[1]))
 
@@ -127,17 +132,37 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="截图目录")
     ap.add_argument("--out", default="", help="读数输出目录（写 tsv 文本）")
-    ap.add_argument("--run", default="after", choices=("after", "before"))
+    ap.add_argument("--run", default="after", choices=("after", "before"),
+                    help="before=改造前那支代码，只出读数不硬判（虚线不是纯白、高度 A/B 无差异都正常）")
     args = ap.parse_args()
 
+    before = args.run == "before"
     results: list[str] = []
     hard_fail = False
 
-    def record(ok: bool, text: str) -> None:
-        nonlocal hard_fail
-        if not ok:
-            hard_fail = True
+    def record(ok: bool, text: str, hard: bool | None = None) -> None:
+        """hard=None 表示「这条对 before 也该过」；before 上放宽的判据显式传 False。"""
+        enforce = (not before) if hard is None else (hard and not before)
+        if enforce and not ok:
+            nonlocal_hard_fail()
         results.append(("PASS " if ok else "FAIL ") + text)
+
+    def nonlocal_hard_fail() -> None:
+        nonlocal hard_fail
+        hard_fail = True
+
+    # 场景脚本写下来的机位常量（截图目录里；也兼容写进 --out 目录的旧法）
+    for consts_path in (os.path.join(args.dir, "scene-consts.txt"),
+                        os.path.join(args.out, "scene-consts.txt") if args.out else ""):
+        if not consts_path or not os.path.exists(consts_path):
+            continue
+        for line in io.open(consts_path, encoding="utf-8"):
+            for key in ("CAM_X", "CAM_Z", "CAM_Y"):
+                if line.startswith(key + "="):
+                    try:
+                        globals()[key] = float(line.split("=", 1)[1].strip())
+                    except ValueError:
+                        pass
 
     def img(name: str) -> np.ndarray | None:
         path = os.path.join(args.dir, name)
@@ -172,15 +197,18 @@ def main() -> int:
         lum = shot @ np.array([0.299, 0.587, 0.114])
         dark = int(((lum < 95) & ~terrain_mask(shot)).sum())
         bright = int(((lum > 205) & ~terrain_mask(shot)).sum())
-        record(dark > 30, f"{label}底色双层边界·暗外沿像素 {dark} > 30")
-        record(bright > 30, f"{label}底色双层边界·亮内沿像素 {bright} > 30")
+        record(dark > 30, f"{label}底色双层边界·暗外沿像素 {dark} > 30", hard=False if before else None)
+        record(bright > 30, f"{label}底色双层边界·亮内沿像素 {bright} > 30", hard=False if before else None)
 
     # 高度 A/B：两张同机位图必须有差异（证明切了口径），并给出「被地形挡掉的填充格」读数。
     raw = img("05-height-raw.png")
     rendered = img("06-height-rendered.png")
     if raw is not None and rendered is not None:
         diff = (np.abs(raw - rendered).mean(axis=-1) > 8.0)
-        record(int(diff.sum()) > 200, f"高度 A/B 差异像素 {int(diff.sum())} > 200（切换高度口径确实重建了疆域）")
+        # before 那支代码没有高度口径开关，两张必然一模一样：只出读数。
+        record(int(diff.sum()) > 200,
+               f"高度 A/B 差异像素 {int(diff.sum())} > 200（切换高度口径确实重建了疆域）",
+               hard=False if before else None)
         km_raw = int(kingdom_mask(raw).sum())
         km_rendered = int(kingdom_mask(rendered).sum())
         results.append(
@@ -193,7 +221,9 @@ def main() -> int:
     near_off = img("08-near3d-off.png")
     if near_on is not None and near_off is not None:
         diff = (np.abs(near_on - near_off).mean(axis=-1) > 8.0)
-        record(int(diff.sum()) > 500, f"近景 3D 开关差异像素 {int(diff.sum())} > 500（关了就不画疆域）")
+        record(int(diff.sum()) > 500,
+               f"近景 3D 开关差异像素 {int(diff.sum())} > 500（关了就不画疆域）",
+               hard=False if before else None)
         # 开着的那张必须是「只有边界、没有大面积填充」：填充色像素远小于边界色像素。
         km = kingdom_mask(near_on)
         results.append(f"READ 近景开时王国色像素 {int(km.sum())}")
@@ -208,7 +238,8 @@ def main() -> int:
         record(nonblack_ratio(march) >= 0.99, f"10 行军非黑比例 {nonblack_ratio(march):.4f} >= 0.99")
         lum = march @ np.array([0.299, 0.587, 0.114])
         white = int(((lum > 225)).sum())
-        record(white > 40, f"10 纯白行军虚线像素 {white} > 40")
+        # before 的虚线是王国色 alpha 140，本来就凑不出纯白：只出读数。
+        record(white > 40, f"10 纯白行军虚线像素 {white} > 40", hard=False if before else None)
 
     # 反算沙/雪机位：从 01 图里找最大沙/雪连通块，转成沙盘世界坐标。
     if wide is not None:
@@ -235,6 +266,7 @@ def main() -> int:
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
             fh.write("### Item 166 疆域改造画面判据\n```\n" + summary + "\n```\n")
+    results.append(f"READ 机位常量 CAM_X={CAM_X} CAM_Z={CAM_Z}（反算沙/雪坐标用）")
     return 1 if hard_fail else 0
 
 

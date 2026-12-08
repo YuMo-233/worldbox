@@ -41,6 +41,10 @@ on:
         # 传数字会在 dispatch 时判「workflow file issue」、不建任何 job。用字符串接、fromJSON 转。
         type: string
         default: '45'
+      scenario_args:
+        description: '追加给场景脚本的参数（例：worldbox 疆域组 --scenes=wide,teal --points=x,z,x,z）'
+        type: string
+        default: ''
 
 jobs:
   shot:
@@ -54,7 +58,7 @@ jobs:
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
       # 语言当场景参数传（$1），场景自己在组间重启客户端改写 run/options.txt。
       # 不能走调用方 env：reusable workflow 的 job env 是它自己写死的，调用方设的传不进去。
-      scenario_args: ${{ inputs.lang || 'en_us' }}
+      scenario_args: ${{ inputs.scenario_args || inputs.lang || 'en_us' }}
       seed: ${{ inputs.seed || '20261206' }}
       cold: ${{ inputs.cold || false }}
       java_version: '21'
