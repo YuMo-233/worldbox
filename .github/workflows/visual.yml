@@ -2,7 +2,7 @@ name: Visual (云端拍图)
 
 # 正式薄壳：通用能力（Xvfb/llvmpipe、起客户端、HTTP 拍图、有效帧重拍、统计与耗时）
 # 全部在 mc-ai-scaffold 的 reusable workflow；本仓库只给场景脚本与判据常量。
-# 版本钉 tag @visual-v3，不写 @main，也不写开发分支名。
+# 版本钉 tag @visual-v4，不写 @main，也不写开发分支名。
 # visual-spike.yml 是 spike 存档（同一场景的早期全量版），正式跑请用本文件。
 on:
   # 临时：只在这条分支上靠 push 触发做「钉 tag 能否跑通」的验证
@@ -26,13 +26,13 @@ on:
         type: string
         default: 'ci/visual/scenario/worldbox/g167-gate.sh'
       scaffold_ref:
-        description: '工具层版本（默认 visual-v3；调试某条脚手架分支时指分支名）'
+        description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
-        default: 'visual-v3'
+        default: 'visual-v4'
 
 jobs:
   shot:
-    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v3
+    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v4
     with:
       scene: ${{ inputs.scene || 'worldbox/three-cities' }}
       scenario: ci/visual/scenario/${{ inputs.scene || 'worldbox/three-cities' }}.sh
@@ -44,4 +44,4 @@ jobs:
       cold: ${{ inputs.cold || false }}
       java_version: '21'
       mc_major: '1.21'
-      scaffold_ref: ${{ inputs.scaffold_ref || 'visual-v3' }}
+      scaffold_ref: ${{ inputs.scaffold_ref || 'visual-v4' }}
