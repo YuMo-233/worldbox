@@ -315,6 +315,15 @@ def real_click(gui_x, gui_y, right=False):
              [cur.get("x"), cur.get("y")], cur.get("grabbed")))
 
 
+def hover_center():
+    """把系统鼠标挪到窗口正中（只移动、不按键），让取景框截图里有指针。"""
+    if not focus_mc():
+        print("warn: MC 没拿到前台，指针可能不在窗口里")
+    geo = window_geometry()
+    user32.SetCursorPos(geo["x"] + geo["w"] // 2, geo["y"] + geo["h"] // 2)
+    time.sleep(0.4)
+
+
 def center_gui():
     state = screen_state()
     return (state.get("width", 427) / 2.0, state.get("height", 240) / 2.0)
@@ -388,10 +397,14 @@ def step_shot01(args):
 def step_photo_mode(args):
     step_open_chat(args)
     check_buttons()
+    if args.caption:
+        aui_fill("#" + CHAT_INPUT_ID, args.caption)
+        print("图注已填：%s" % args.caption)
     aui_click("#" + PHOTO_BUTTON_ID)
     time.sleep(1.0)
     state = screen_state()
     print("当前界面：%s（应为 null，取景框在世界里）" % state.get("name"))
+    hover_center()
     shot(args.out, "02-viewfinder%s.png" % args.tag)
 
 
@@ -410,6 +423,13 @@ def step_shoot(args):
 
 
 def step_shot03(args):
+    """等 AI 回复落地再截：状态行不再是「AI 正在想…」或空。"""
+    for _ in range(240):
+        status = aui_text("#ya-status") or ""
+        if status and "想" not in status and "生成" not in status:
+            break
+        time.sleep(0.5)
+    print("状态行：%s" % (aui_text("#ya-status") or "")[:80])
     shot(args.out, "03-photo-reply%s.png" % args.tag)
 
 
@@ -427,7 +447,18 @@ def step_pin_mode(args):
         if chat_ready():
             break
         time.sleep(0.5)
-    print("输入框里的预填：%s" % aui_text("#" + CHAT_INPUT_ID))
+    before = aui_text("#ya-log") or ""
+    aui_click("#" + CHAT_SEND_ID)
+    for _ in range(40):
+        log = aui_text("#ya-log") or ""
+        if log != before:
+            break
+        time.sleep(0.5)
+    log = aui_text("#ya-log") or ""
+    tail = log[-200:].replace(chr(10), " / ")
+    print("发言后 #ya-log 尾巴：%s" % tail)
+    if "坐标" not in log:
+        print("warn: 聊天记录里没看到「坐标」")
 
 
 def step_shot04(args):
@@ -480,6 +511,7 @@ def main():
     parser.add_argument("--world", default="scaffold")
     parser.add_argument("--chat-key", default="V")
     parser.add_argument("--tag", default="")
+    parser.add_argument("--caption", default="这张照片里有什么？说说坐标和天数。")
     args = parser.parse_args()
     PORT = args.port
 

@@ -22,7 +22,7 @@
 | `src/main/java/com/yumo233/worldbox/client/photo/PhotoPinClient.java` | 按钮注入、两个模式的事件循环、截图与 `YumoAi.sendPhoto` 接线 |
 | `build.gradle:198` | `com.yumo233:yumoai:1.1.4` → `1.1.5` |
 | `.github/workflows/build.yml` | `YUMOAI_REF` → `d84bf9dee058cd644c6a2f586f17ea840cf1a887`（yumoai PR #21 合并提交）；两个 job 的制品检查路径 → 1.1.5 |
-| `tools/g264_photo_shots.py` / `tools/g268_engine_tap.py` | 真机取证脚本（四图、连发读数），标准库，不进产品代码 |
+| `tools/g264_photo_shots.py` / `tools/g268_engine_tap.py` / `tools/g269_regression.py` | 真机取证脚本（四图、连发读数、五页面回归），标准库，不进产品代码 |
 | `CONTEXT.md` | 「拍照模式」「标点」两条词条按最终口径更新 |
 
 ## 怎么用
@@ -51,7 +51,13 @@
 
 - 单张照片：`captureScreenshotPng` 长边最多 1024，PNG 原始字节按图像内容变化；模型侧按视觉 token 计费，一张 1024 边图片约为数百到一千余视觉 token（取决于宽高比与量化）。
 - 连发三张（G268 口径 A）：**三次 `sendPhoto`、每次 1 张**，不是一次请求塞 3 张图。用 `tools/g268_engine_tap.py` 在本机回环做透明中转（11500 → 11446），逐请求记录 `path`、`Content-Length`（请求体字节）、image 块个数、HTTP 状态与 `input_tokens` / `output_tokens`，三次都必须 200、每次 image 块数 = 1。
-- 读数见门禁 G268（真机槽位就绪后回填）。
+- 读数见门禁 G268（本机真引擎待验）。
+
+## 截图与门禁状态（2026-12-08 改口径）
+
+- **界面截图走云端槽位**：`gh workflow run visual.yml -f scene=worldbox/photo-pin`，桩模型替真引擎。云端只证明「照片气泡的渲染与发图路径」，不证明模型智能。`06-photo-bubble.png` 判缩略图，`photo/01-chat-buttons.png` 判三按钮同排。
+- **本机不再起客户端**：G265 取景框与系统指针、G267 标点发言、G268 三连发的 token 读数、G269 的「发送」真实回包，都需要本机真引擎，门禁里标「本机真引擎待验」。取证脚本已就绪：`tools/g264_photo_shots.py`（ensure-world / shot01 / photo-mode / shoot / shot03 / pin-mode / shot04 / burst）、`tools/g269_regression.py`、`tools/g268_engine_tap.py`。
+- **AUI 点击走调试服**：`run/apricity/debug.json` 里的 token，单连接 `Target.attach` 拿 `sessionId` 后 `DOM.click`；sessionId 按连接存，不能每次新开连接。
 
 ## 已知限制
 
@@ -68,9 +74,10 @@
 | G261 消息拼装 + 无 mmproj guard | `PhotoShotTest` 9/9、`PhotoCaptureTest` 5/5 全过（failures=0 errors=0） |
 | G262 标点 → 城归属 | `PinLocatorTest` 6/6 全过（边界 / 海面 / 无主地 / 地图外 / 无 claim / 预填可见） |
 | G263 拍照状态机 | `PhotoModeMachineTest` 10/10 全过（进入 / 左键拍 / 右键退 / 模式互切） |
-| G264–G267 四张真机截图 | 待视觉槽与 llama-server 就绪后补拍，存 `docs/debug_shots/photo/` |
-| G268 连发三张 | 待真机槽位，口径 A（三次各 1 张） |
-| G269 既有页面与聊天行为回归 | 待真机槽位 |
+| G264 聊天框两按钮 | 云端 `worldbox/photo-pin` 场景出图（`06-photo-bubble.png`）；`DOM.getBoxModel` 读数本机真引擎待验 |
+| G265–G267 取景框 / 照片气泡 / 标点发言 | 缩略图云端可判；取景框指针与 AI 引用坐标本机真引擎待验 |
+| G268 连发三张 | 本机真引擎待验，口径 A（三次各 1 张） |
+| G269 既有页面与聊天行为回归 | DOM 部分云端可判；「发送」真实回包本机真引擎待验 |
 
 ## CI
 
