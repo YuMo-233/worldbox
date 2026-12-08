@@ -180,14 +180,18 @@ enter_sandbox() {
   srv '/execute in worldbox:sandbox run weather clear'
 }
 
-reenter_sandbox() {
+reenter_sandbox() { # 世界名 [nostart]
   local world_name="$1"
   VB_HTTP_TIMEOUT=300 vb_post /api/game/enter "{\"world\":\"$world_name\"}" >/dev/null
   sleep 15
   srv '/execute as @a at @s run worldbox enter'
   sleep 10
-  srv '/worldbox setup start'
-  sleep 2
+  # nostart：留给 02/03 那一段——要拍到「等待开局 → 选点中」的真跳变，
+  # 先在 IDLE 停住，等 tap「开始对局」由产品自己发 setup start。
+  if [ "${2:-}" != "nostart" ]; then
+    srv '/worldbox setup start'
+    sleep 2
+  fi
   srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
   srv '/execute in worldbox:sandbox run time set 6000'
 }
@@ -290,7 +294,7 @@ if [ -f "$VB_RUN_LOG" ]; then cp "$VB_RUN_LOG" "$SESSION1_LOG"; note "  第一�
 bash "${VB_LIB_DIR:-$HERE/../../}/client.sh" start | tee -a "$RESULT" || note "  【失败】客户端没起来"
 sleep 5
 note "  重启后 $(state_json)"
-reenter_sandbox "${CREATED_WORLD:-$WORLD}"
+reenter_sandbox "${CREATED_WORLD:-$WORLD}" nostart
 key J
 wait_log 'setup-hitbox ui-start' 60 || note "  【警告】第二段没等到 setup-hitbox"
 sleep 2
