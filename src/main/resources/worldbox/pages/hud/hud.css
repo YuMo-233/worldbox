@@ -539,3 +539,89 @@ body.wb-body {
     }
 }
 
+
+/* ==================== 外交面板（diplomacy.html，真 Screen 里的一大块面板） ==================== */
+/* 两栏各 8 行 + 右侧联盟/停战 + 能写信的国家 + 写信区。宽 460 是两栏 220 + 间距在两栏 9px
+   字号下够用的宽度；整块居中、max-height 兜住矮视口，超出部分纵向滚动（内容多时只有面板滚，
+   不影响世界画面）。行池是固定 8 行，空行由 Java 侧 display:none 收起，这里不用管空行。 */
+
+.wb-diplo {
+    position: fixed;
+    left: 50%;
+    margin-left: -230px;
+    top: 20px;
+    box-sizing: border-box;
+    width: 460px;
+    max-height: 320px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px 6px;
+    background: rgba(9, 12, 20, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.55);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.wb-subtitle {
+    font-size: 9px;
+    color: #d7e2f0;
+    margin-top: 2px;
+    white-space: nowrap;
+}
+
+.wb-diplo-cols {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.wb-diplo-col {
+    box-sizing: border-box;
+    width: 220px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 0 0 auto;
+}
+
+/* 一行 = 一句人话 + 三个小按钮；文字过长就省略，不撑破栏宽 */
+.wb-diplo-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    flex: 0 0 auto;
+}
+
+.wb-diplo-text {
+    box-sizing: border-box;
+    width: 118px;
+    font-size: 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #c9d6e6;
+}
+
+.wb-diplo-targets {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    flex: 0 0 auto;
+}
+
+/* 宣战 / 背叛这类二次确认的按钮：第一次点下变红，5 秒内再点才真发 */
+.wb-btn-bad {
+    background: rgba(150, 30, 30, 0.92);
+    border-color: rgba(255, 120, 120, 0.55);
+}
+
+@media (max-height: 400px) {
+    .wb-diplo {
+        top: 8px;
+        max-height: 260px;
+    }
+}

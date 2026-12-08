@@ -49,6 +49,19 @@ public enum AdvisorMailKind {
         return type;
     }
 
+    /** 反提时默认沿用收到的那种信；这种信没有对应的可起草类别时返回 {@code null}。 */
+    public static AdvisorMailKind fromMailType(MailType mail) {
+        if (mail == null) {
+            return null;
+        }
+        for (AdvisorMailKind kind : values()) {
+            if (kind.type == mail) {
+                return kind;
+            }
+        }
+        return null;
+    }
+
     /** 这种信要不要先弹计划卡片给玩家点头。 */
     public boolean needsPlan() {
         return this == DECLARE_WAR || this == BETRAY;

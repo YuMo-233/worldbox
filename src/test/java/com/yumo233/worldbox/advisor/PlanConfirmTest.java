@@ -25,7 +25,7 @@ class PlanConfirmTest {
 
     @Test
     void stashedActionIsReplayedWithTheSameArguments() {
-        PlanConfirm.Stashed stashed = new PlanConfirm.Stashed(2, AdvisorMailKind.DECLARE_WAR, "别逼我动手");
+        PlanConfirm.SendMail stashed = new PlanConfirm.SendMail(2, AdvisorMailKind.DECLARE_WAR, "别逼我动手");
         AiPlan plan = plan("向赤岩王国（#2）宣战");
 
         // 参谋忙不忙都不影响：有暂存就照暂存执行，不看模型复述了什么
@@ -35,12 +35,25 @@ class PlanConfirmTest {
         for (PlanConfirm.Outcome outcome : new PlanConfirm.Outcome[] {busy, idle}) {
             assertEquals(PlanConfirm.Step.EXECUTE, outcome.step(), "有暂存就该执行，不是重问模型");
             assertSame(stashed, outcome.action(), "执行的必须是最初调工具时记下的那份参数");
-            assertEquals(2, outcome.action().toPolityId());
-            assertEquals(AdvisorMailKind.DECLARE_WAR, outcome.action().kind());
-            assertEquals("别逼我动手", outcome.action().text());
-            assertEquals("对 #2 宣战", outcome.label(), "给玩家看的汇报要写清对谁干什么");
+            assertEquals(2, stashed.toPolityId());
+            assertEquals(AdvisorMailKind.DECLARE_WAR, stashed.kind());
+            assertEquals("别逼我动手", stashed.text());
+            assertEquals("对 2 号国宣战", outcome.label(), "给玩家看的汇报要写清对谁干什么");
             assertEquals("", outcome.prompt(), "执行暂存时不该再给模型发话");
         }
+    }
+
+    @Test
+    void stashedReplyIsLabelledWithWhatItDoes() {
+        PlanConfirm.ReplyMail accept = new PlanConfirm.ReplyMail(7L, "accept", null, "行，就这么办");
+        PlanConfirm.ReplyMail reject = new PlanConfirm.ReplyMail(7L, "reject", null, "免谈");
+        PlanConfirm.ReplyMail counter = new PlanConfirm.ReplyMail(7L, "counter", AdvisorMailKind.THREAT, "再逼我就打");
+
+        assertEquals("接受第 7 号信", accept.label());
+        assertEquals("拒绝第 7 号信", reject.label());
+        assertEquals("反提第 7 号信", counter.label());
+        assertEquals(PlanConfirm.Step.EXECUTE, PlanConfirm.decide(accept, plan("答复"), false).step(),
+                "回信的暂存也要按原参数执行");
     }
 
     @Test

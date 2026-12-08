@@ -15,7 +15,7 @@ import com.yumo233.yumoai.tool.AiTool;
 import com.yumo233.yumoai.tool.ToolReply;
 
 /**
- * 五个工具的注册面与参数校验（工单 §3，G252）。
+ * 八个工具的注册面与参数校验（工单 §3、§5，G312）。
  *
  * <p>全部走假 {@link AdvisorTools.Backend}：工具层不碰 Minecraft，直接喂 JSON 字符串，
  * 断言「谁被拒、拒的理由里有没有能给模型看的数字」。</p>
@@ -23,11 +23,12 @@ import com.yumo233.yumoai.tool.ToolReply;
 class AdvisorToolsTest {
 
     @Test
-    void fiveToolsWithChineseDescriptionsAndValidSchema() {
+    void eightToolsWithChineseDescriptionsAndValidSchema() {
         List<AiTool> tools = AdvisorTools.all(new FakeBackend());
         List<String> names = new ArrayList<>();
         for (AiTool tool : tools) {
             names.add(tool.name());
+            assertTrue(tool.name().matches("[a-z][a-z_]*"), "工具名必须全小写英文：" + tool.name());
             assertFalse(tool.description().isBlank(), tool.name() + " 缺描述");
             assertTrue(tool.description().length() > 10, tool.name() + " 描述太短，模型看不懂参数怎么填");
             assertFalse(tool.humanLabel().isBlank(), tool.name() + " 缺中文短名（工具观察者会显示它）");
@@ -39,11 +40,76 @@ class AdvisorToolsTest {
             assertTrue(schema.contains("\"required\""), tool.name() + " 的 schema 缺 required：" + schema);
         }
         assertEquals(List.of(AdvisorTools.QUERY_WORLD, AdvisorTools.QUERY_POLITY,
-                AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL), names);
+                AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL,
+                AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES), names);
 
         // 宣战的「要玩家确认」必须写在描述里，否则模型会当成已经打完了
-        AiTool mail = tools.get(4);
+        AiTool mail = tool(new FakeBackend(), AdvisorTools.SEND_MAIL);
         assertTrue(mail.description().contains("玩家确认"), "send_mail 描述要写明宣战/背叛要玩家确认：" + mail.description());
+
+        // 回信只起草、不发送：这句必须写在 draft_mail 描述里
+        AiTool draft = tool(new FakeBackend(), AdvisorTools.DRAFT_MAIL);
+        assertTrue(draft.description().contains("只起草") && draft.description().contains("submit_plan"),
+                "draft_mail 描述要写明只起草、要交计划：" + draft.description());
+    }
+
+    @Test
+    void readMailAndAllianceListGoToBackendAndAreShortened() {
+        FakeBackend backend = new FakeBackend();
+        backend.mailbox = "信".repeat(500);
+        backend.alliances = "联盟与停战：既没联盟也没停战";
+
+        Recorder mail = new Recorder();
+        tool(backend, AdvisorTools.READ_MAIL).execute("", mail);
+        assertFalse(mail.failed, mail.message);
+        assertTrue(mail.message.length() <= AdvisorTools.MAX_BULK_REPLY_CHARS, "读信回执也有限度");
+
+        Recorder alliances = new Recorder();
+        tool(backend, AdvisorTools.LIST_ALLIANCES).execute("{}", alliances);
+        assertFalse(alliances.failed, alliances.message);
+        assertEquals("联盟与停战：既没联盟也没停战", alliances.message);
+    }
+
+    @Test
+    void draftMailValidatesMailIdOptionAndText() {
+        FakeBackend backend = new FakeBackend();
+        AiTool tool = tool(backend, AdvisorTools.DRAFT_MAIL);
+
+        Recorder noId = new Recorder();
+        tool.execute("{\"option\":\"accept\",\"text\":\"行\"}", noId);
+        assertTrue(noId.failed, "缺 mailId 应失败，实际：" + noId.message);
+        assertTrue(noId.message.contains("mailId"), noId.message);
+
+        Recorder noOption = new Recorder();
+        tool.execute("{\"mailId\":3,\"text\":\"行\"}", noOption);
+        assertTrue(noOption.failed, "缺 option 应失败，实际：" + noOption.message);
+        assertTrue(noOption.message.contains("accept") && noOption.message.contains("counter"),
+                "失败文案要把合法值列给模型：" + noOption.message);
+
+        Recorder badOption = new Recorder();
+        tool.execute("{\"mailId\":3,\"option\":\"maybe\",\"text\":\"行\"}", badOption);
+        assertTrue(badOption.failed, "乱填 option 应失败，实际：" + badOption.message);
+
+        Recorder noText = new Recorder();
+        tool.execute("{\"mailId\":3,\"option\":\"accept\"}", noText);
+        assertTrue(noText.failed, "缺正文应失败（回信不能空着），实际：" + noText.message);
+        assertTrue(noText.message.contains("text"), noText.message);
+        assertEquals(0, backend.draftCalls, "校验没过就不该打到后端");
+    }
+
+    @Test
+    void draftMailPassesParsedChineseOptionAndCounterKind() {
+        FakeBackend backend = new FakeBackend();
+        Recorder reply = new Recorder();
+
+        tool(backend, AdvisorTools.DRAFT_MAIL).execute(
+                "{\"mailId\":5,\"option\":\"反提\",\"kind\":\"求和\",\"text\":\"  再逼我就打回去  \"}", reply);
+
+        assertFalse(reply.failed, "参数合法应走到后端，实际：" + reply.message);
+        assertEquals(5L, backend.lastMailId);
+        assertEquals("counter", backend.lastOption, "中文「反提」要归一成 counter");
+        assertEquals(AdvisorMailKind.PEACE, backend.lastCounterKind);
+        assertEquals("再逼我就打回去", backend.lastText, "正文两头的空白要去掉");
     }
 
     @Test
@@ -157,6 +223,12 @@ class AdvisorToolsTest {
         AdvisorMailKind lastKind;
         String lastText = "";
         boolean lastConfirmed;
+        String mailbox = "你的信箱（0 封等你答复）\n收到：（空）\n寄出：（空）";
+        String alliances = "联盟与停战：既没联盟也没停战";
+        int draftCalls;
+        long lastMailId;
+        String lastOption = "";
+        AdvisorMailKind lastCounterKind;
 
         @Override
         public String worldSummary() {
@@ -188,6 +260,26 @@ class AdvisorToolsTest {
             lastText = text;
             lastConfirmed = confirmed;
             return AdvisorTools.Result.ok("收到");
+        }
+
+        @Override
+        public String mailboxText() {
+            return mailbox;
+        }
+
+        @Override
+        public String allianceText() {
+            return alliances;
+        }
+
+        @Override
+        public AdvisorTools.Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text) {
+            draftCalls++;
+            lastMailId = mailId;
+            lastOption = option;
+            lastCounterKind = counterKind;
+            lastText = text;
+            return AdvisorTools.Result.ok("回信已经拟好（" + mailId + "）");
         }
     }
 
