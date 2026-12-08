@@ -45,7 +45,7 @@ class PinLocatorTest {
         assertEquals("城2", right.cityName());
         assertEquals(claim.ownerAt(495 / TerritoryClaim.CELL, 512 / TerritoryClaim.CELL), left.polityId(),
                 "归属必须和疆域图逐格判定一致");
-        assertTrue(left.sentence().startsWith("我说的是 (495, 101, 512) 这里，属于「城1」（赤）"), left.sentence());
+        assertEquals("（坐标 495, 512，在「城1」附近）我想说的是这里：", left.prefill());
     }
 
     @Test
@@ -61,7 +61,7 @@ class PinLocatorTest {
         assertEquals(0, target.polityId(), "海面不认任何国");
         assertEquals(0, target.cityId());
         assertEquals(SEA + PinLocator.MARK_HEIGHT, target.y(), "标点浮在海平面上方一格");
-        assertTrue(target.sentence().endsWith("这里是海面"), target.sentence());
+        assertEquals("（坐标 400, 512，海面）我想说的是这里：", target.prefill());
     }
 
     @Test
@@ -75,7 +75,7 @@ class PinLocatorTest {
         assertFalse(target.outside());
         assertEquals(0, target.polityId());
         assertEquals(0, target.cityId());
-        assertTrue(target.sentence().endsWith("这里是无主之地"), target.sentence());
+        assertEquals("（坐标 50, 50，无主地）我想说的是这里：", target.prefill());
     }
 
     @Test
@@ -89,7 +89,7 @@ class PinLocatorTest {
         assertFalse(target.sea());
         assertEquals(0, target.polityId());
         assertEquals(0, target.y());
-        assertTrue(target.sentence().endsWith("这里在地图外"), target.sentence());
+        assertEquals("（坐标 2000, 2000，地图外）我想说的是这里：", target.prefill());
     }
 
     @Test
@@ -97,18 +97,19 @@ class PinLocatorTest {
         PinTarget target = PinLocator.resolve(twoCities(), null, SEA, FLAT, 400, 512);
 
         assertEquals(0, target.polityId());
-        assertTrue(target.sentence().endsWith("这里是无主之地"), target.sentence());
+        assertEquals("（坐标 400, 512，无主地）我想说的是这里：", target.prefill());
     }
 
     @Test
-    void contextLineIsTheOneSentenceTheAdvisorGets() {
+    void prefillIsVisibleInTheChatBox() {
         SimSnapshot snapshot = twoCities();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
 
         PinTarget target = PinLocator.resolve(snapshot, claim, SEA, FLAT, 400, 512);
 
-        assertEquals("玩家刚才在世界里标了个点：" + target.sentence() + "。", target.contextLine());
-        assertTrue(target.contextLine().startsWith("玩家刚才在世界里标了个点：我说的是 (400, 101, 512) 这里"));
+        // 标点不进请求体：只把这句可见、可编辑的人话预填进输入框。
+        assertEquals("（坐标 400, 512，在「城1」附近）", target.label());
+        assertEquals(target.label() + "我想说的是这里：", target.prefill());
     }
 
     // ------------------------------------------------------------------ 工具

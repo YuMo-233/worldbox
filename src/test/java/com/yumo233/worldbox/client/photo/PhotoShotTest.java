@@ -96,4 +96,15 @@ class PhotoShotTest {
         PhotoShot shot = new PhotoShot(1L, 1, null, 0, 0, 0, false, false, "无", "无", "无");
         assertEquals(PhotoView.SANDBOX, shot.view());
     }
+
+    @Test
+    void modelContextIsReceiptPlusDetails() {
+        PhotoShot shot = new PhotoShot(138L, 3, PhotoView.SANDBOX,
+                12, 100, 34, true, false, "城「长安」（赤）", "#1「赤」", "无");
+
+        // 回执（天数/速度/视角/坐标）只走后台上下文，聊天栏里看不到它。
+        assertEquals(shot.receipt() + "\n" + shot.extraContext(), shot.modelContext());
+        assertTrue(shot.modelContext().startsWith("[照片] 已发送（第 138 天"));
+        assertTrue(shot.modelContext().contains("照片附带的世界信息："));
+    }
 }

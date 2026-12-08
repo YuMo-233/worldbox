@@ -57,7 +57,8 @@ import org.slf4j.Logger;
  *       右键退出并回聊天框；</li>
  *   <li>{@link RenderFrameEvent.Post}：真正截图（此时这一帧已经画完，且取景框被
  *       {@link #hidingOverlay()} 藏掉），再 {@code YumoAi.sendPhoto}；</li>
- *   <li>{@link #consumeContext()}：把上一个标点塞进下一轮参谋上下文，然后清掉。</li>
+ *   <li>标点只做可见预填（{@link PinTarget#prefill()} 塞进聊天输入框），不发图、不调模型、
+ *       不往请求体里塞隐藏上下文。</li>
  * </ul>
  */
 @OnlyIn(Dist.CLIENT)
@@ -69,6 +70,10 @@ public final class PhotoPinClient {
     /** 注入到聊天输入行的按钮 id（页面重建后靠这个判重）。 */
     public static final String PIN_BUTTON_ID = "wb-pin-button";
     public static final String PHOTO_BUTTON_ID = "wb-photo-button";
+
+    /** yumoai 聊天页的输入框 / 发送按钮 id（判断「这是不是聊天屏」的锚点）。 */
+    private static final String INPUT_ID = "ya-input";
+    private static final String SEND_ID = "ya-send";
 
     private static final PhotoModeMachine MODES = new PhotoModeMachine();
 
@@ -90,7 +95,10 @@ public final class PhotoPinClient {
     /** 标点落好、退出标点模式后，把这句话填进聊天输入框。 */
     private static volatile String pinPrefill;
 
-    /** 当前标点；下一轮发言消费后清掉。 */
+    /** 点「拍照」那一刻聊天输入框里玩家自己写的话；当作这张照片的说明。 */
+    private static volatile String pendingCaption = "";
+
+    /** 当前标点；右键退出时预填进输入框并清掉。 */
     private static volatile PinTarget pin;
 
     private PhotoPinClient() {}
@@ -107,20 +115,6 @@ public final class PhotoPinClient {
 
     public static PinTarget pin() {
         return pin;
-    }
-
-    /**
-     * 下一轮参谋请求的上下文前缀：有标点就带上并清掉，没有就空串。
-     *
-     * <p>在 yumoai 的工作线程上调用，只读 volatile 字段，不碰渲染。</p>
-     */
-    public static String consumeContext() {
-        PinTarget target = pin;
-        if (target == null) {
-            return "";
-        }
-        pin = null;
-        return target.contextLine() + "\n";
     }
 
     // ------------------------------------------------------------------ tick
@@ -215,13 +209,15 @@ public final class PhotoPinClient {
         }
         pin = PinLocator.resolve(snapshot, TerritoryArtLayerAccess.claim(snapshot),
                 FarTerrainClient.seaLevel(), FarTerrainClient::surfaceYAt, point[0], point[1]);
-        LOGGER.info("[worldbox] 标点 {}（owner={}, city={}）", pin.sentence(), pin.polityId(), pin.cityId());
+        LOGGER.info("[worldbox] 标点 {}（owner={}, city={}）", pin.label(), pin.polityId(), pin.cityId());
     }
 
-    /** 右键：退出模式并回聊天框；标点模式带点时把坐标句填进输入框。 */
+    /** 右键：退出模式并回聊天框；标点模式带点时把坐标句填进输入框，标记同时清掉。 */
     private static void exitToChat() {
-        if (pin != null) {
-            pinPrefill = pin.sentence();
+        PinTarget target = pin;
+        if (target != null) {
+            pinPrefill = target.prefill();
+            pin = null;
         }
         reopenChat = true;
     }
@@ -250,7 +246,11 @@ public final class PhotoPinClient {
             return;
         }
         LOGGER.info("[worldbox] 拍照 {}，PNG {} 字节", shot.receipt(), result.png().length);
-        YumoAi.sendPhoto(shot.receipt(), result.png(), shot.extraContext(), new ChatCallbacks() {});
+        // 聊天栏只放玩家自己写的话；天数/速度/视角/坐标这些是后台注入信息，走 extraContext，
+        // 不进气泡（照片本身由 yumoai 落盘并在气泡里渲染成图）。
+        String caption = pendingCaption == null ? "" : pendingCaption;
+        pendingCaption = "";
+        YumoAi.sendPhoto(caption, result.png(), shot.modelContext(), new ChatCallbacks() {});
     }
 
     private static PhotoShot buildShot(Minecraft minecraft, SimSnapshot snapshot,
@@ -368,7 +368,7 @@ public final class PhotoPinClient {
         if (document == null) {
             return;
         }
-        Element send = document.getElementById("ya-send");
+        Element send = document.getElementById(SEND_ID);
         if (send == null) {
             // 不是 yumoai 的聊天屏（其它 AUI 界面），不碰
             return;
@@ -386,6 +386,10 @@ public final class PhotoPinClient {
         });
         addButton(document, row, PHOTO_BUTTON_ID, "拍照", event -> {
             event.preventDefault();
+            // 玩家在输入框里写的话就是这张照片的说明；后台拼的世界信息另走 extraContext。
+            Element input = document.getElementById(INPUT_ID);
+            String typed = input == null ? null : input.getValue();
+            pendingCaption = typed == null ? "" : typed;
             pendingMode = PhotoModeMachine.Mode.PHOTO;
         });
         prefillPin(document);
@@ -420,7 +424,7 @@ public final class PhotoPinClient {
         if (text == null) {
             return;
         }
-        Element input = document.getElementById("ya-input");
+        Element input = document.getElementById(INPUT_ID);
         if (input == null) {
             return;
         }
@@ -451,6 +455,7 @@ public final class PhotoPinClient {
         pendingShot = null;
         reopenChat = false;
         pinPrefill = null;
+        pendingCaption = "";
         pin = null;
         if (hidingOverlay || hudWasVisible) {
             hidingOverlay = false;

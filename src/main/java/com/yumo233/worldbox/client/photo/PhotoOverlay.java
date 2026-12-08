@@ -59,7 +59,7 @@ public final class PhotoOverlay {
                 width / 2, height - MARGIN - 22, false, photo ? WHITE : AMBER);
         PinTarget pin = PhotoPinClient.pin();
         if (!photo && pin != null) {
-            drawLabel(graphics, minecraft, "已标点 · " + pin.sentence(), width / 2, height - MARGIN - 36,
+            drawLabel(graphics, minecraft, "已标点 · " + pin.label(), width / 2, height - MARGIN - 36,
                     false, AMBER);
         }
     }

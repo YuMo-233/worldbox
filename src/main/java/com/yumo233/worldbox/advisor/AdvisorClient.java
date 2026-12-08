@@ -16,7 +16,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.client.photo.PhotoPinClient;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultInbox;
@@ -181,13 +180,11 @@ public final class AdvisorClient {
     /**
      * 每轮对话的世界上下文（yumoai 在模型请求前调）。
      *
-     * <p>玩家刚标过点的话，坐标句排在最前面——只带这一轮，取走即清（见
-     * {@code PhotoPinClient#consumeContext}）。</p>
+     * <p>标点不进这里：它走可见预填（坐标句进了聊天输入框），请求体里不塞隐藏坐标。</p>
      */
     public static String contextText() {
         SimSnapshot snapshot = SimClientState.snapshot();
-        return PhotoPinClient.consumeContext()
-                + AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
+        return AdvisorContext.build(snapshot, selfPolityId, AdvisorClient::eventText);
     }
 
     /** 当前玩家自己的政体 id；不在对局 / 还没定政体时是 0。 */

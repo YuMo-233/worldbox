@@ -3,9 +3,9 @@ package com.yumo233.worldbox.client.photo;
 /**
  * 一个标点的落点与归属（工单 item 121 §1.3）。
  *
- * <p>{@link #sentence()} 就是下一轮发言自动带上的那句人话：
- * 「我说的是 (12, 64, 34) 这里，属于「长安」（赤）」。海面、地图外、无主之地各有各的说法，
- * 不硬编一座城。</p>
+ * <p>标点是「我说的就是这儿」：<b>不发图、不调模型、不往请求体里塞隐藏上下文</b>。
+ * 落点后只把一句人话 {@link #prefill()} 预填进聊天输入框，玩家看得见、能改、自己按发送。
+ * 海面、地图外、无主之地各有各的说法，不硬编一座城。</p>
  */
 public record PinTarget(int x, int y, int z, int surfaceY,
                         boolean outside, boolean sea,
@@ -17,30 +17,30 @@ public record PinTarget(int x, int y, int z, int surfaceY,
         cityName = cityName == null ? "" : cityName;
     }
 
-    /** 这句话会进聊天输入框 / 模型上下文。 */
-    public String sentence() {
-        return "我说的是 (" + x + ", " + y + ", " + z + ") 这里，" + clause();
+    /** 预填进聊天输入框的那句话：「（坐标 12, 34，在「长安」附近）我想说的是这里：」。 */
+    public String prefill() {
+        return label() + "我想说的是这里：";
     }
 
-    /** 归属那一小句（不含坐标）。 */
-    public String clause() {
+    /** 坐标 + 归属那一小段，给预填和屏幕提示共用。 */
+    public String label() {
+        return "（坐标 " + x + ", " + z + "，" + where() + "）";
+    }
+
+    /** 归属那半句。 */
+    public String where() {
         if (outside) {
-            return "这里在地图外";
+            return "地图外";
         }
         if (sea) {
-            return "这里是海面";
+            return "海面";
         }
         if (polityId == 0) {
-            return "这里是无主之地";
+            return "无主地";
         }
         if (!cityName.isBlank()) {
-            return "属于「" + cityName + "」（" + polityName + "）";
+            return "在「" + cityName + "」附近";
         }
-        return "属于「" + polityName + "」的领地";
-    }
-
-    /** 给参谋上下文用的一行（消费后即清掉）。 */
-    public String contextLine() {
-        return "玩家刚才在世界里标了个点：" + sentence() + "。";
+        return "在「" + polityName + "」的领地";
     }
 }

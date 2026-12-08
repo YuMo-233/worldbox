@@ -54,10 +54,23 @@ public record PhotoShot(long day, int speed, PhotoView view,
         return blockCoordinates ? "坐标 " + x + ", " + y + ", " + z : "坐标 " + x + ", " + z;
     }
 
-    /** 聊天里显示的人话回执：「[照片] 已发送（第 138 天 · 3 倍速 · 沙盘视角 · 坐标 12, 34）」。 */
+    /**
+     * 一行回执：「[照片] 已发送（第 138 天 · 3 倍速 · 沙盘视角 · 坐标 12, 34）」。
+     *
+     * <p>这是<b>后台注入信息</b>，只进 {@code extraContext}，不进聊天气泡（气泡里放玩家自己写的话
+     * 和照片本身）。</p>
+     */
     public String receipt() {
         return "[照片] 已发送（" + dayText() + " · " + speedText() + " · " + view.label()
                 + " · " + coordinateText() + "）";
+    }
+
+    /**
+     * 实际塞给 {@code YumoAi.sendPhoto(..., extraContext, ...)} 的第三个参数：
+     * 回执在最前（一句话摘要），后面跟结构化明细。
+     */
+    public String modelContext() {
+        return receipt() + "\n" + extraContext();
     }
 
     /**
