@@ -64,6 +64,10 @@
 机器坑：本机空闲内存只有几百 MB 时第一次跑挂在 `Native memory allocation (mmap) failed to map 467664896 bytes for G1 virtual space`
 （`error='页文件太小'`），是环境不是代码；`./gradlew --stop` + `JAVA_TOOL_OPTIONS="-Xmx1500m -XX:MaxMetaspaceSize=512m"` 之后一次过。
 
+云端 CI（PR #34，run 48021350259）：`build` success；`game-test` 的 `sandbox.size=512` 与 `1024` 两档各
+`93 GAME TESTS COMPLETE` + `All 93 required tests passed :)`（512 用 1.113 min，1024 用 1.890 min）。
+⇒ 六条新用例在两种沙盘尺寸下都过，落点搜索不依赖世界大小。
+
 ## 5. 没做完 / 没验的
 
 - **真机截图四张还没拍**（设置页含改过的规则 / 选点中两人落点 / 开局后状态条第 N 天与剩余数 / 结束后「下一局」按钮）——
