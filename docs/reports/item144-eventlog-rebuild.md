@@ -54,30 +54,42 @@
 
 ## 验证
 
-### 本地
+### 本地（rebase 到 `8f267c7` 之后复跑）
 
-- `./gradlew build`：**BUILD SUCCESSFUL**，全量 **431** 条 JUnit（含新增 `EventLogTickGateTest` 5 条）。
-- `./gradlew test --no-build-cache --rerun-tasks`：**BUILD SUCCESSFUL**；最终 `./gradlew build` 亦 **BUILD SUCCESSFUL**。
-  `SandboxSimTest.perf()`（断言 64 城 8 军队 1000 tick 平均 < 2ms）在别的 worker 的构建同时占满 CPU 时会飘红（本轮见过 2.752 / 2.974 / 2.540 / **2.106 ms**，
-  阈值卡 2ms 太紧），单独跑该类必过；干净 worktree（origin/master `9df338d`）全量跑读数 1.842 ms 绿。
+- `./gradlew build test --no-build-cache --rerun-tasks`：**BUILD SUCCESSFUL**，
+  `files=66 tests=456 failures=0 errors=0 skipped=0`（含新增 `EventLogTickGateTest` 5 条）。
+- `SandboxSimTest.perf()`（断言 64 城 8 军队 1000 tick 平均 < 2ms）在别的 worker 的构建同时占满 CPU 时会飘红
+  （见过 2.752 / 2.974 / 2.540 / **2.106 ms**，阈值卡 2ms 太紧），单独跑该类必过；干净 worktree（origin/master `9df338d`）全量跑读数 1.842 ms 绿。
   → 既有**环境敏感**性能用例，与本改动无关（改的是客户端 UI 类，该测试不加载）。
 
-### 云端（`gh workflow run visual.yml -R YuMo-233/worldbox --ref <分支> -f scene=worldbox/three-cities -f seed=20261206`）
+### 云端
 
-| 组 | run | artifact | 01-clean nonblack |
-|---|---|---|---|
-| 修复后（本分支） | `47875984459` success | `visual-worldbox-25` | **1.0000**（brightness 111.99） |
-| 对照组（回退本改动） | `47877205922` success | `visual-worldbox-26` | **1.0000**（brightness 112.00） |
+命令：`gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/fix-eventlog-rebuild-hud -f scene=worldbox/three-cities -f gate_script=ci/visual/scenario/worldbox/g167-gate.sh -f seed=20261206`
 
-对照组分支 `YuMo-233/item144-control-prefix` = 本分支 HEAD 后**只**把 `EventLogPanel.java` / `SandboxHud.java`
-回退到 origin/master、删掉 `EventLogTickGate(.Test).java`，保留 `prep-yumoai.sh` 的 1.1.3（否则云端装不上依赖，跑不起来）。
+| 组 | run | artifact | 01-clean nonblack | 判据脚本 exit |
+|---|---|---|---|---|
+| 修复后（rebase 后，**权威**） | `48023469274` success | `visual-worldbox-32` | **1.0000**（brightness 111.99） | **0** |
+| 修复后（rebase 前，历史） | `47875984459` success | `visual-worldbox-25` | 1.0000（brightness 111.99） | 0 |
+| 对照组（回退本改动，历史） | `47877205922` success | `visual-worldbox-26` | 1.0000（brightness 112.00） | 0 |
+
+rebase 后的权威轮读数：01-clean **1.0000** / 111.99，01-full 1.0000 / 94.44；`eventlog.html` 整轮创建 **7** 次（每次 `ui hud on` 一次）、六个 hud-off 窗口全 **0** 次，
+7/7 次加载 `paints≥1`；挂载日志 7 条、拆下日志 6 条。`g167-summary.md`：01-透视 / 02-正交 / 02b-正交只关hud / 05-透视重拍 / 06-透视关像素风 **PASS（exit=0）**，
+07 / 08（诊断）与 09（已知差异）`exit=4`（G258 既有口径，非回归）；判据脚本本身 `exit 0`。
+
+**rebase 说明**：PR #30 原本在 `ci/visual/scenario/worldbox/prep-yumoai.sh` 上与 master **冲突**（本分支硬写 `YUMOAI_REF=309026ef…` / `YUMOAI_VERSION=1.1.3`）。
+master 的 #33「云端视觉修通」已把该脚本改成**从 `build.gradle` 抠版本号、从 `.github/workflows/build.yml` 取 ref、发布后校验 m2** —— 再钉死一份版本，
+等于把刚修好的断链退回去。故 rebase 到 `8f267c7` 时该文件**整段取 master 版**、承载那处改动的提交直接丢弃。
+最终 diff 只剩五个文件：`EventLogPanel.java`、`EventLogTickGate.java`、`SandboxHud.java`、`EventLogTickGateTest.java`、本报告。
+
+对照组分支 `YuMo-233/item144-control-prefix` = rebase 前的 HEAD 后**只**把 `EventLogPanel.java` / `SandboxHud.java`
+回退到当时的 origin/master、删掉 `EventLogTickGate(.Test).java`，保留 `prep-yumoai.sh` 的 1.1.3（否则那一轮云端装不上依赖，跑不起来）。
 
 **工单要求核的三件事**
 
 | 判定 | 读数 | 结论 |
 |---|---|---|
-| ① hud off 帧 nonblack ≥ 0.99 | 修复后 01-clean **1.0000**；02 / 02b / 05 / 06 全 1.0000 | 达标（旧记的 0.8679 是重拍黑带帧，见「结论」第三点） |
-| ② 该帧不再有裸 Event Log 文档 | **结构**：`eventlog.html` 文档创建次数，对照组整轮 **1557**（每个 hud-off 窗口 12~15s 内 **219 / 220 / 240 / 240 / 260 / 262**，≈17 次/秒），修复后整轮 **7**（每次 `ui hud on` 恰好 1 次），hud-off 窗口 **0**。paints 分布：对照组 1550/1557 次 `paints=0`；修复后 7/7 次 `paints≥1` | 成立：修复后 hud 关期间一次都不建 |
+| ① hud off 帧 nonblack ≥ 0.99 | 修复后 01-clean **1.0000**（`48023469274` 与 `47875984459` 两轮同值）；02 / 02b / 05 / 06 全 1.0000 | 达标（旧记的 0.8679 是重拍黑带帧，见「结论」第三点） |
+| ② 该帧不再有裸 Event Log 文档 | **结构**：`eventlog.html` 文档创建次数，对照组整轮 **1557**（每个 hud-off 窗口 12~15s 内 **219 / 220 / 240 / 240 / 260 / 262**，≈17 次/秒），修复后 `47875984459` 整轮 **7**、`48023469274` 整轮 **7**（每次 `ui hud on` 恰好 1 次），hud-off 窗口 **0**。paints 分布：对照组 1550/1557 次 `paints=0`；修复后 7/7 次 `paints≥1` | 成立：修复后 hud 关期间一次都不建 |
 | ③ hud on 帧里日志照常显示 | 每次 `ui hud on` 恰好 1 次创建且 `paints≥1`；面板区像素（见下）hud 关 brightness 101.6 → hud 开 51.1，近黑像素 30939 → 58979 | 成立：暗底 + 高对比文字正常画出来 |
 
 **面板区像素探针**（自写脚本，未入库）：云端 `guiScale:0`（auto）在 854×480 窗口下是 427×240 GUI 档，
