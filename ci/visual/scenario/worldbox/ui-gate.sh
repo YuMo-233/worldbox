@@ -84,7 +84,8 @@ assert_true "tap 返回 ok（没被脚手架拒收）" "$(echo "$tapline" | grep
 
 statusline=$(grep -a '服务端阶段' "$READINGS" | tail -1)
 info "服务端阶段：$statusline"
-assert_true "点「开始对局」后进入选点（PLACING）" "$(echo "$statusline" | grep -qE 'PLACING|选点' && echo 1 || echo 0)" "$statusline"
+# 只认阶段字段本身：以前写成 'PLACING|选点'，结果被「选点进度：已选 0/0」蒙混过关
+assert_true "点「开始对局」后进入选点（阶段=PLACING）" "$(echo "$statusline" | grep -q '阶段：PLACING' && echo 1 || echo 0)" "$statusline"
 
 # ---------------------------------------------------------------- 5. 聊天面板按钮注入
 inj=$(count_in '聊天面板已注入' "$READINGS" "$SESSION1" "$VB_RUN_LOG")
@@ -95,9 +96,10 @@ info "04 打开时界面：$(grep -a '04 视图' "$READINGS" | tail -1 | head -c
 # 注意：本门禁在 client.sh stop 之后跑（reusable workflow 的固定次序），此时 HTTP 接口已关，
 # 所以只读落盘证据，不再探活。
 if [ -f "$STUB_LOG" ]; then
-  n=$(grep -ac '^messages ' "$STUB_LOG" || true)
+  # 桩的日志行带时间戳前缀（2026-12-08 19:49:44 messages stream=…），不能锚 ^messages
+  n=$(grep -ac 'messages stream=' "$STUB_LOG" || true)
   info "桩模型收到请求 $n 条："
-  grep -a '^messages ' "$STUB_LOG" | tail -5 | sed 's/^/       /' | tee -a "$RESULT"
+  grep -a 'messages stream=' "$STUB_LOG" | tail -5 | sed 's/^/       /' | tee -a "$RESULT"
   assert_true "桩模型启动并记录过请求" "$([ "${n:-0}" -ge 1 ] && echo 1 || echo 0)" "请求数=$n"
 else
   info "桩请求日志 $STUB_LOG 不存在（本轮没发过对话请求）"

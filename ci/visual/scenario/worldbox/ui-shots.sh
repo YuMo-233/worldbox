@@ -63,11 +63,17 @@ PY
 }
 
 # 设置页按钮中心点：只认产品自己打的 hitbox 日志（GUI 坐标，可直接喂 tap）
-hitbox() { # id -> "cx cy"
-  local line
+# 脚手架 /api/input/tap 的 x/y 只收整数（小数会被拒：param y must be int, got number），
+# 而命中框日志是一位小数（cx=128.0 / cy=46.5），这里四舍五入成整数再交出去。
+hitbox() { # id -> "cx cy"（整数）
+  local line cx cy
   line=$(log_text | grep -a "setup-hitbox $1 " | tail -1)
   [ -z "$line" ] && return 1
-  echo "$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2) $(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)"
+  cx=$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2)
+  cy=$(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)
+  [ -z "$cx" ] && return 1
+  [ -z "$cy" ] && return 1
+  awk -v x="$cx" -v y="$cy" 'BEGIN { printf "%d %d\n", int(x + 0.5), int(y + 0.5) }'
 }
 tap_at() { # x y label
   local resp
