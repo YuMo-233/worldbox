@@ -80,5 +80,13 @@
 **外交键默认 L 与原生成就键冲突。** `DiplomacyKeys` 默认键 `L`，但原版本 `L` 就是「成就」，
 原版在 `Minecraft.handleKeybinds` 里先把 L 消费掉，`DiplomacyKeys.onClientTick` 的
 `consumeClick()` 分支被 `screen != null` 挡掉——按 L 出来的是 `AdvancementsScreen`，面板永远开不了。
-云端截图的绕法是在 `ci/visual/scenario/worldbox/options.txt` 里把外交键挪到 K、把原版成就键置空，
-**产品代码里的默认键一个字没改**。要不要把默认键换掉（换 K 或换别的空闲键），等主人定。
+云端截图的绕法只有一条配置：`ci/visual/scenario/worldbox/options.txt` 里写
+
+```
+key_key.worldbox.key.diplomacy:key.keyboard.k
+```
+
+键位行的格式是 `key_key.<注册名>`，注册名就是 `DiplomacyKeys.NAME = "worldbox.key.diplomacy"`——
+少写一层 `key.` 那行会静默不生效（第一版就栽在这里，按 K 毫无反应）。原版成就键不动，
+场景里也只按 K，**产品代码里的默认键一个字没改**。要不要把默认键换掉（换 K 或换别的空闲键），
+等主人定。
