@@ -34,6 +34,8 @@ public final class ViewCommands {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> view = Commands.literal("view")
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
+                // item167：像素档位只读读数（档位名 / vhh / 画布宽高 / 一格投影像素数），G-D 直接 grep 这一行
+                .then(Commands.literal("pixel").executes(context -> pixel(context.getSource())))
                 .then(Commands.literal("residents")
                         .executes(context -> residents(context.getSource()))
                         .then(Commands.literal("on").executes(context -> residentsToggle(context.getSource(), true)))
@@ -170,6 +172,27 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;
+    }
+
+    /**
+     * 像素档位只读读数（item167 门禁 D）：档位名 / vhh / 画布宽高 / 一格投影像素数 / 平滑采样与精灵开关。
+     *
+     * <p>渲染线程每帧把读数塞进 {@link SandboxPixelRenderer#readout()}，这里只负责打出来。
+     * 客户端命令在渲染线程（GLFW 主循环）上收到，所以云端场景脚本也能用
+     * {@code /worldbox view pixel} 读档位，不用看图。</p>
+     */
+    private static int pixel(CommandSourceStack source) {
+        SandboxPixelRenderer.Readout readout = SandboxPixelRenderer.readout();
+        if (readout == null) {
+            String line = "像素档位 未渲染（像素管线还没跑过，或已用 -Dworldbox.sandboxPixelLook.off 关掉）";
+            source.sendSuccess(() -> Component.literal(line), false);
+            LOGGER.info("[worldbox] {}", line);
+            return 0;
+        }
+        String line = readout.describe();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 0;
     }
 
     private static int info(CommandSourceStack source) {

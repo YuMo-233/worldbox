@@ -100,6 +100,30 @@ public class Config {
                     "A single setBlock cannot be interrupted, so frames that hit a chunk border can run some tens of ms over.")
             .defineInRange("build.tickBudgetMillis", 8, 1, 50);
 
+    // ---- 沙盘俯瞰段的像素档位（WorldBox item167）----
+    // 俯瞰（正交）段按「正交视野半高 viewHalfHeight」分近 / 中远 / 最远三档，切点照原版 WorldBox 的
+    // 240 / 400 格。三档各自怎么画见 client.pixel.PixelBand 与 SandboxPixelRenderer 的类注释。
+    public static final ModConfigSpec.DoubleValue PIXEL_BAND_NEAR_MAX = BUILDER
+            .comment("沙盘俯瞰段像素档位的「近段」上限：正交视野半高 vhh（世界格）不超过它就是近段，默认 240。范围 8 ~ 2048。",
+                    "近段：画布 = 屏幕分辨率 / 4（一格 4 物理像素），和改动前一致。",
+                    "Near band upper bound of the ortho pixel bands: vhh in world blocks (default 240, range 8-2048).",
+                    "Near: canvas = screen resolution / 4, i.e. four device pixels per art pixel (unchanged).")
+            .defineInRange("sandbox.pixelBandNearMax", 240.0, 8.0, 2048.0);
+
+    public static final ModConfigSpec.DoubleValue PIXEL_BAND_MID_MAX = BUILDER
+            .comment("沙盘俯瞰段像素档位的「中远段」上限：vhh 超过近段上限但不大于它就是中远段，默认 400。范围 8 ~ 2048。",
+                    "中远段：画布跟世界锁死 —— 宽高 = 地图格数（1024 棋盘就是 1024×1024），一格一像素，精灵照画。",
+                    "最远段：vhh 再往上，同一张世界锁死画布，但精灵不画；一格投影不足 1 屏幕像素时改平滑采样。",
+                    "Mid band upper bound (default 400): canvas is world-locked to the map (one pixel per cell), sprites still drawn.",
+                    "Far band above it: same world-locked canvas, sprites off, smoothed when one cell projects to less than one screen pixel.")
+            .defineInRange("sandbox.pixelBandMidMax", 400.0, 8.0, 2048.0);
+
+    public static final ModConfigSpec.DoubleValue PIXEL_BAND_HYSTERESIS = BUILDER
+            .comment("像素档位的相对迟滞带，默认 0.08（8%）。范围 0 ~ 0.5；0 = 不带迟滞，按切点硬切。",
+                    "往外走要越过「切点 × (1 + 这个值)」，往回走要低于「切点 × (1 - 这个值)」，相机在切点附近小抖就不会翻档。",
+                    "Relative hysteresis band for the pixel bands (default 0.08, range 0-0.5; 0 = hard thresholds).")
+            .defineInRange("sandbox.pixelBandHysteresis", 0.08, 0.0, 0.5);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     // ---- 客户端（只管画面，服务端不读）----
