@@ -66,7 +66,7 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/cloud-gates-3 \
 | G172 近景不画战线、地上有血 | 近景纯红差分 0 px；footprint 内血迹 16 px | **通过** |
 | occl 遮挡组 | `blood_in_footprint_px=3`、`footprint_changed_frac=0.754`、`wall_box=[116,67,61,132,100,61]`、`cam_to_target_blocks=55.0`、`wall_cleared=true`、`flame_occl_px=0` | **未通过**（0 才算绿） |
 | overlay | `{"overlap":{},"nearq_seen":true,"ok":true}` | 通过 |
-| zfight（两次同机位连拍） | `diff_px=1`、`blood_diff_px=0`、`blood_px_a=34`、`blood_px_b=22`、阈值 12 | **未通过**（`blood_rel_delta=0.35`） |
+| zfight（两次同机位连拍） | `diff_px=1`、`blood_diff_px=0`、`blood_px_a=34`、`blood_px_b=22`、阈值 12 | **未通过**（`blood_rel_delta=0.35`）→ **需本机复核一次** |
 
 **遮挡组那 3px 是什么（逐像素复算，用的是 artifact 里的两张原图）**：
 `band_in_bbox()` 取的是 `band(后帧) | band(前帧)` 的**并集**再与差分相交。把三个像素拆开看：
@@ -93,7 +93,8 @@ footprint 里 75% 的像素变了 —— 遮挡物理上是有效的，`3` 来�
 真机两帧间隔只有一两帧的时间才测得出「同帧抖动」。同样没改判据。
 
 **A 段结论**：G168 / G170 / G171 / G172 云端可复现且全绿；G169 落在既有「存疑」口径里；
-occl 与 zfight 的红都是「云端取样方式与判据假设不符」，不是代码回归。
+occl 与 zfight 的红都是「云端取样方式与判据假设不符」，不是代码回归。三条里**只有 zfight 这一条建议
+本机复核一次**（真机连拍同一对帧，看两帧间隔能否压到一两帧的时间）—— 其余全部云端结论即最终结论。
 
 ---
 
