@@ -191,7 +191,7 @@ def find(ws, selector):
 
 def main(argv):
     command = argv[1] if len(argv) > 1 else ""
-    if command not in ("ready", "targets") and len(argv) < 3:
+    if command not in ("ready", "targets", "boxes") and len(argv) < 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 1
     selector = argv[2] if len(argv) > 2 else ""

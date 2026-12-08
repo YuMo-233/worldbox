@@ -18,13 +18,15 @@ OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/photo}}"
 RESULT="${VB_OUT_DIR:-build}/photo-readings.txt"
 AUI_PY="$HERE/../../aui_dom.py"
 SEED="${VB_WORLD_SEED:-20261206}"
-WORLD="${VB_WORLD_NAME:-photo-pin}"
 mkdir -p "$OUT"
 mkdir -p "$(dirname "$RESULT")"
 : > "$RESULT"
 
 # three-cities.sh 只当库用（VB_SCENE_LIB_ONLY=1 在 :275 提前 return）：拿 srv/cli/shot/diag 与机位常量
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "$OUT"
+
+# 被当库用也照样会改这几个全局（three-cities.sh:19-20），故 WORLD 在 source 之后再定
+WORLD="${VB_WORLD_NAME:-photo-pin}"
 
 CITY_ID=""; CITY_NAME=""; CITY_X=""; CITY_Z=""
 PIN_LINE=""; PIN_PREFILL=""
@@ -63,12 +65,13 @@ try:
     d=json.load(sys.stdin)
 except Exception:
     print("?"); raise SystemExit
-s=d.get("screen") or {}
+# client.screenState 直接回 screen 映射（不是 {"screen":{...}} 外壳）；两种形状都兼容。
+s=d.get("screen") if isinstance(d.get("screen"),dict) else d
 print(s.get("name") or "")' 2>/dev/null
 }
 screen_brief() {
     state_json | python3 -c 'import json,sys
-d=json.load(sys.stdin); s=d.get("screen") or {}
+d=json.load(sys.stdin); s=d.get("screen") if isinstance(d.get("screen"),dict) else d
 print("screen=%s %sx%s scale=%s mouse=%s,%s grabbed=%s" % (
     s.get("name"), s.get("width"), s.get("height"), s.get("scale"),
     s.get("mouseX"), s.get("mouseY"), s.get("mouseGrabbed")))' 2>/dev/null
@@ -77,7 +80,8 @@ wait_screen_null() {
     local timeout="${1:-30}" i name
     for ((i = 0; i < timeout; i++)); do
         name=$(screen_name)
-        [ -z "$name" ] && return 0
+        # 聊天屏是 AUI 自绘屏：#ya-send 只存在于 chat-screen.html，DOM 探测比 /api/screen/state 更可信
+        if [ -z "$name" ] && ! aui_ready; then return 0; fi
         sleep 1
     done
     echo "  [wait_screen_null] ${timeout}s 界面还没关（现在是 $name）" >&2
@@ -87,7 +91,8 @@ wait_screen_named() {
     local timeout="${1:-30}" i name
     for ((i = 0; i < timeout; i++)); do
         name=$(screen_name)
-        [ -n "$name" ] && [ "$name" != "?" ] && return 0
+        if [ -n "$name" ] && [ "$name" != "?" ]; then return 0; fi
+        aui_ready && return 0
         sleep 1
     done
     return 1
@@ -133,7 +138,7 @@ win_center() {
     c=$(state_json 2>/dev/null | python3 -c 'import json,sys
 try:
     d=json.load(sys.stdin)
-    s=d.get("screen") or {}
+    s=d.get("screen") if isinstance(d.get("screen"),dict) else d
     w=s.get("width") or 0
     h=s.get("height") or 0
     sc=s.get("scale") or 1
@@ -155,6 +160,17 @@ center_cursor() {
 }
 xclick() { xdotool click "$1"; sleep 0.4; }
 xkey()   { xdotool key --clearmodifiers "$1"; sleep 0.6; }
+
+# 发得出去才算数：模型正在答时 yumoai 会拦住（status 显示「没答完」）。
+wait_sendable() {
+    local timeout="${1:-60}" i status
+    for ((i = 0; i < timeout; i++)); do
+        status=$(aui text '#ya-status' 2>/dev/null || true)
+        if ! printf '%s' "$status" | grep -q '没答完'; then return 0; fi
+        sleep 1
+    done
+    return 0
+}
 
 # ---------- 场景 ----------
 enter_world() {
@@ -295,14 +311,15 @@ shoot_left_click() {
 }
 
 wait_reply() {
-    # 桩模型的照片回复会带「坐标 x, z」（从 extraContext 抠出来的），等到它就算回复落地
+    # 桩模型的照片回复会带「你给的是坐标 x,y,z」（从 extraContext 抠出来的）；
+    # 不能只等「坐标」两字——玩家自己的图注里就有「坐标和天数」。
     local timeout="${1:-90}" i text
     for ((i = 0; i < timeout; i++)); do
         text=$(aui text "#ya-log" 2>/dev/null || true)
-        if printf '%s' "$text" | grep -q '坐标'; then return 0; fi
+        if printf '%s' "$text" | grep -q '你给的是坐标'; then return 0; fi
         sleep 1
     done
-    echo "  [wait_reply] ${timeout}s 没等到带坐标的回复" >&2
+    echo "  [wait_reply] ${timeout}s 没等到带坐标的 AI 回复" >&2
     return 1
 }
 
@@ -341,22 +358,23 @@ shot04_pin() {
     wait_chat 45 || return 1
     ctl_ai
     sleep 1
+    # AUI 调试服的 DOM.getText 拿的是 textContent，input 的 value 读不到（DebugDom.text()），
+    # 所以预填只记一条参考读数；硬判据放在「真发出去的那句」上：
+    # 预填文案一定带「我想说的是这里」，它只可能来自 PhotoPinClient.prefillPin()。
     PIN_PREFILL=$(aui text '#ya-input' 2>&1 || true)
-    note "04 输入框预填：$PIN_PREFILL"
-    if printf '%s' "$PIN_PREFILL" | grep -q '附近'; then
-        note "04 预填带城名 ✓"
-    else
-        fail "预填里没有「在「城名」附近」（落点可能是无主地/海面），按日志判断归属"
-    fi
+    note "04 输入框 textContent（value 读不到时为空）：$PIN_PREFILL"
+    wait_sendable 60
     aui click "#ya-send" >/dev/null || { fail "点不到「发送」"; return 1; }
-    # 等这条发言进聊天记录（气泡里的文字带坐标）
-    local timeout=45 i ok=0
+    local timeout=45 i ok=0 text
     for ((i = 0; i < timeout; i++)); do
-        if aui text '#ya-log' 2>/dev/null | grep -q '（坐标 [0-9-]'; then ok=1; break; fi
+        text=$(aui text '#ya-log' 2>/dev/null || true)
+        if printf '%s' "$text" | grep -q '我想说的是这里' && printf '%s' "$text" | grep -q '（坐标 [0-9-]'; then ok=1; break; fi
         sleep 1
     done
-    [ "$ok" = "1" ] || fail "聊天记录里没出现带坐标的发言"
-    note "04 ya-log 文本：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-400)"
+    [ "$ok" = "1" ] || fail "聊天记录里没出现带坐标的标点发言（预填没生效或没发出去）"
+    note "04 发言后 ya-log：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-500)"
+    # 引擎侧读数：桩模型收到带「我想说的是这里」的请求时会把抠出来的坐标/城名打进日志
+    note "04 引擎侧读数：$(grep -a 'pin coord=' "${VB_OUT_DIR:-build}/stub-requests.log" 2>/dev/null | tail -1)"
     shot 04-pin.png
     note "04 图：$OUT/04-pin.png（$(wc -c < "$OUT/04-pin.png") 字节）"
 }
@@ -364,7 +382,13 @@ shot04_pin() {
 # G268：连发三张（口径 A：三次 sendPhoto 各 1 张）
 burst() {
     echo "== G268 连发三张 =="
-    local i
+    local i j n base log="${VB_OUT_DIR:-build}/stub-requests.log"
+    local burst_log="${VB_OUT_DIR:-build}/burst-requests.log"
+    [ -f "$burst_log" ] || : > "$burst_log"
+    # 基准：03 那张也会产生一次带图请求，连拍前先数清楚已有几条 images=1，
+    # 这样每张打完只认「新增的那一条」，不受后面 G269 请求干扰。
+    base=$(grep -a 'messages ' "$log" 2>/dev/null | grep -ac 'images=1' || true)
+    base=${base:-0}; base=${base//[!0-9]/}; base=${base:-0}
     for i in 1 2 3; do
         ensure_chat 45 || { fail "第 $i 张前聊天面板打不开"; return 1; }
         aui_fill_caption "连拍第 $i 张"
@@ -372,18 +396,21 @@ burst() {
         shoot_left_click || return 1
         wait_log '拍照 .*PNG' 60 || true
         note "G268 第 $i 张：$(last_log '拍照 .*PNG')"
+        for ((j = 0; j < 60; j++)); do
+            n=$(grep -a 'messages ' "$log" 2>/dev/null | grep -ac 'images=1' || true)
+            n=${n:-0}; n=${n//[!0-9]/}; n=${n:-0}
+            [ "$n" -ge "$((base + i))" ] && break
+            sleep 1
+        done
+        grep -a 'messages ' "$log" 2>/dev/null | grep -a 'images=1' | tail -1 >> "$burst_log"
+        [ "$n" -ge "$((base + i))" ] || fail "第 $i 张的请求没进桩模型日志"
         sleep 1
     done
     shot 05-burst.png
     note "G268 图：$OUT/05-burst.png（$(wc -c < "$OUT/05-burst.png") 字节）"
-     # 逐请求读数：桩模型每次 /v1/messages 记一行
-    local log="${VB_OUT_DIR:-build}/stub-requests.log"
-    if [ -f "$log" ]; then
-        note "G268 桩模型请求日志（$log）："
-        grep -a 'messages ' "$log" | tail -6 | while IFS= read -r line; do note "  $line"; done
-    else
-        fail "没有桩模型请求日志 $log"
-    fi
+    note "G268 桩模型逐请求日志（$burst_log）："
+    cat "$burst_log" 2>/dev/null | while IFS= read -r line; do note "  $line"; done
+    if [ ! -f "$log" ]; then fail "没有桩模型请求日志 $log"; fi
 }
 
 # G269（云端可判部分）：AUI 文档增删 + 聊天关闭
@@ -421,6 +448,7 @@ g269_regression() {
     note "G269 点「关闭」后 screen=$(screen_name)"
     # 发送路径：填一句 + 点发送，聊天记录里要出现这句话
     ensure_chat 30 || true
+    wait_sendable 60
     if aui fill '#ya-input' '回归测试一句话' >/dev/null 2>&1 && aui click '#ya-send' >/dev/null 2>&1; then
         sleep 3
         note "G269 发送后 ya-log：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-200)"

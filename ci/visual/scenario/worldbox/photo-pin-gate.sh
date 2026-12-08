@@ -64,11 +64,7 @@ read_line() { [ -f "$READING" ] && grep -a -- "$1" "$READING" | tail -1; }
 note ""
 note "== G264 聊天框两按钮 =="
 shot_ok 01-chat-buttons.png
-boxes=$(read_line '01 DOM.getBoxModel')
-if [ -z "$boxes" ]; then
-    # 读数可能占了多行，用全部 01 DOM 那段
-    boxes=$(grep -a 'wb-pin-button\|wb-photo-button\|ya-input' "$READING" 2>/dev/null || true)
-fi
+boxes=$(grep -a '#wb-pin-button\|#wb-photo-button\|#ya-input' "$READING" 2>/dev/null | head -20 || true)
 note "  DOM 读数："
 [ -n "$boxes" ] && printf '%s\n' "$boxes" | sed 's/^/    /' | tee -a "$RESULT"
 pin_w=$(printf '%s\n' "$boxes" | sed -nE 's/.*#wb-pin-button.* w=([0-9]+).*/\1/p' | head -1)
@@ -145,7 +141,7 @@ else
     bad "照片缩略图 ${px_w:-?}x${px_h:-?} GUI px，像停在 CSS 占位（48x36），图没加载"
 fi
 log_line=$(read_line '03 ya-log')
-if printf '%s' "$log_line" | grep -q '坐标'; then
+if printf '%s' "$log_line" | grep -q '你给的是坐标'; then
     ok "AI 回复里引用了坐标：$(printf '%s' "$log_line" | grep -o '你给的是[^。]*' | head -1)"
 else
     bad "AI 回复里没有坐标：$(printf '%s' "$log_line" | cut -c1-120)"
@@ -158,28 +154,35 @@ shot_ok 04-pin.png
 pin_line=$(grep -a 'worldbox\] 标点 ' "$CLIENT_LOG" 2>/dev/null | tail -1)
 note "  落点日志：${pin_line:-（无）}"
 pin_owner=$(printf '%s' "$pin_line" | sed -nE 's/.*owner=([0-9-]+).*/\1/p')
-if printf '%s' "$pin_line" | grep -qE '标点 \([0-9-]+, [0-9-]+, [0-9-]+\)'; then
-    ok "标点落到了世界坐标：$(printf '%s' "$pin_line" | sed -nE 's/.*(标点 \([^)]*\)).*/\1/p')"
+if printf '%s' "$pin_line" | grep -qE '标点 （坐标 [0-9-]+, [0-9-]+'; then
+    ok "标点落到了世界坐标：$(printf '%s' "$pin_line" | sed -nE 's/.*(（坐标 [^）]*）).*/\1/p')"
 else
-    bad "日志里没有「标点 (x, y, z)」"
+    bad "日志里没有「标点 （坐标 x, z，…）」：$(printf '%s' "$pin_line" | cut -c1-120)"
 fi
 if [ -n "$pin_owner" ] && [ "$pin_owner" != "0" ]; then
     ok "落点归属 owner=$pin_owner $(printf '%s' "$pin_line" | sed -nE 's/.*(（owner=.*）).*/\1/p')"
 else
     bad "落点没归属（owner=${pin_owner:-未读到}，城名判不出来）"
 fi
-prefill_line=$(read_line '04 输入框预填')
+prefill_line=$(read_line '04 输入框 textContent')
 note "  $prefill_line"
-if printf '%s' "$prefill_line" | grep -q '（坐标 [0-9-]*, [0-9-]*，在「.*」附近）'; then
-    ok "预填带坐标与城名：$(printf '%s' "$prefill_line" | sed -nE 's/.*（坐标[^）]*）.*/&/p' | cut -c1-60)"
+note "  （AUI 调试服 DOM.getText 只回 textContent，input 的 value 读不到 → 预填按下面「发出去的那句」判）"
+sent_line=$(read_line '04 发言后 ya-log')
+if printf '%s' "$sent_line" | grep -q '（坐标 [0-9-]*, [0-9-]*，在「.*」附近）'; then
+    ok "预填生效：发言气泡里是「（坐标 x, z，在「城名」附近）…」"
 else
-    bad "预填不是「（坐标 x, z，在「城名」附近）」：$(printf '%s' "$prefill_line" | cut -c1-120)"
+    bad "发言气泡里没有预填的坐标+城名：$(printf '%s' "$sent_line" | cut -c1-160)"
 fi
-sent_line=$(read_line '04 ya-log')
-if printf '%s' "$sent_line" | grep -q '（坐标 [0-9-]'; then
-    ok "发言气泡里带坐标（聊天记录能读到）"
+if printf '%s' "$sent_line" | grep -q '我想说的是这里'; then
+    ok "发言带上了标点预填的「我想说的是这里」"
 else
-    bad "聊天记录里没有带坐标的发言：$(printf '%s' "$sent_line" | cut -c1-120)"
+    bad "聊天记录里没有「我想说的是这里」（预填没生效或没发出去）"
+fi
+engine_line=$(read_line '04 引擎侧读数')
+if printf '%s' "$engine_line" | grep -qE 'pin coord=[0-9]+,[0-9]+.*city=[^ -]'; then
+    ok "引擎侧收到带坐标与城名的发言：$(printf '%s' "$engine_line" | sed 's/^04 引擎侧读数：//' | cut -c1-110)"
+else
+    bad "引擎侧没有带坐标+城名的 pin 请求：$(printf '%s' "$engine_line" | cut -c1-140)"
 fi
 
 # ---------------------------------------------------------------- G268 连发三张
@@ -189,10 +192,16 @@ if [ ! -f "$STUB_LOG" ]; then
     bad "没有桩模型请求日志 $STUB_LOG"
 else
     shot_ok 05-burst.png || true
-    note "  桩模型逐请求日志（末 6 行）："
-    grep -a 'messages ' "$STUB_LOG" | tail -6 | sed 's/^/    /' | tee -a "$RESULT"
-    # 连拍那三张：桩模型每收到一次 /v1/messages 记一行，取最后三行
-    last3=$(grep -a 'messages ' "$STUB_LOG" | tail -3)
+    BURST_LOG="$OUT/burst-requests.log"
+    if [ -f "$BURST_LOG" ]; then
+        note "  连拍逐请求（$BURST_LOG）："
+        cat "$BURST_LOG" | sed 's/^/    /' | tee -a "$RESULT"
+    else
+        note "  （没有 $BURST_LOG，退回看末 6 行原始日志）"
+        grep -a 'messages ' "$STUB_LOG" | tail -6 | sed 's/^/    /' | tee -a "$RESULT"
+    fi
+    # 连拍那三张：场景脚本已经把三张对应的请求单独抄进 burst-requests.log
+    last3=$(cat "$BURST_LOG" 2>/dev/null)
     images_col=$(printf '%s\n' "$last3" | sed -nE 's/.*images=([0-9]+).*/\1/p')
     bytes_col=$(printf '%s\n' "$last3" | sed -nE 's/.*body_bytes=([0-9]+).*/\1/p')
     status_col=$(printf '%s\n' "$last3" | sed -nE 's/.*status=([0-9]+).*/\1/p')
