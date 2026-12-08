@@ -7,7 +7,7 @@
 三块浮层（`#eventlog` 事件日志、`#panel` 左侧信息面板、`#selpanel` 右侧选中面板）的宽高改成由
 `OverlayBudget.budget(Kind.RAIL, GUI 视口)` 下发，三块**都按 RAIL**（不是 spec 初拟的 `#panel`=PERSISTENT，
 理由见下）；大屏维持 176×106 不变，小视口自动降到 176×73 / 140×44；无选中时 `#selpanel` 整份文档拆除、
-宽 0；云端两组窗口×三态几何判据 `verdict=PASS`。
+宽 0；云端两组窗口×三态几何判据 `verdict=PASS`，两组实拍六张 PNG 同跑落盘，日志行被裁在框内、没画到框外。
 
 ## 分类依据：为什么三块都是 RAIL
 
@@ -151,6 +151,56 @@ spec 建议 `#eventlog`/`#selpanel` 按 RAIL、`#panel` 按 PERSISTENT，并写�
 `#selpanel` 是 **140**，旧 CSS 在任何情况下都给 176，这条只有预算下发才能出来）；g2 的 `#eventlog` 高是 **73**
 （等于 `rail-compact`，也等于旧的 `@media (max-height:400px)` 保底值，属于两者恰好同值，不作为独立证据）。
 
+### 实拍（run 48189938202）
+
+几何判据只能证明「框在哪、多大」，证明不了「框里的字有没有跑出去」，所以每组三态各存一张 PNG
+（`$VB_SHOT_DIR`，随 artifact 上传）。拍摄走 `three-cities.sh` 的 `shot_valid`：非黑像素比例 < 0.99
+判为半帧黑带并重拍，最多 3 次。本跑六张全是**第一次**就拿到的完整帧（`resample.tsv` 里 attempt 全为 1）。
+
+| 文件 | 组 / 窗口 | 态 | 尺寸 | 字节 | 非黑比例 |
+|---|---|---|---|---|---|
+| `wbov-g1-a.png` | g1 / 854×480 @ gui 2 | 事件日志开 + 有选中 | 854×480 | 291368 | 0.9989 |
+| `wbov-g1-b.png` | g1 / 854×480 @ gui 2 | 事件日志开 + 无选中 | 854×480 | 287150 | 0.9989 |
+| `wbov-g1-c.png` | g1 / 854×480 @ gui 2 | HUD 全关（判据对照帧） | 854×480 | 268165 | 0.9988 |
+| `wbov-g2-a.png` | g2 / 1536×864 @ gui 3 | 事件日志开 + 有选中 | 1536×864 | 754142 | 0.9988 |
+| `wbov-g2-b.png` | g2 / 1536×864 @ gui 3 | 事件日志开 + 无选中 | 1536×864 | 753864 | 0.9988 |
+| `wbov-g2-c.png` | g2 / 1536×864 @ gui 3 | HUD 全关（判据对照帧） | 1536×864 | 706858 | 0.9988 |
+
+`g1-a` / `g1-b` / `g2-a` / `g2-b` 就是验收口径要的两组实拍；`*-c` 是同一机位、同一世界时间、
+只关掉 HUD 的对照帧，判据拿它跟同组 b 态做逐像素比较（见下）。
+
+### 854×480@2 下日志行全在框内吗
+
+问题起于 RECT 读数看着像溢出：g1 的 `#eventlog` 框是 `y=26..70`，而 6 条日志行的布局盒一直排到
+`y=108`。**但 `RECT` 打的是 `getBoundingClientRect()`（布局盒），不受 overflow 裁剪影响**——布局超出
+不等于画出去。三条独立证据都说「被裁住了」：
+
+1. **行矩形自己**（run 48189938202，`wbov/g1-b.txt`）：6 行 `x=14.0 w=124.0 y=42/53/64/75/86/97 h=11`。
+   框宽 140 − 边框 2 − 左右 padding 10 = 128，行只有 **124** —— 少掉的 4px 是**竖向滚动条占的槽**
+   （AUI 的 `ScrollLayout.measure` 只在 `content.height() > port.height() + 0.5` 时才出条，出了条
+   正文宽度就被 `ScrollbarStyle.gutter` 挤窄）。也就是说引擎自己认定「内容比框高、这是滚动容器」。
+2. **引擎裁剪**：`.wb-log` 是 `overflow-x:hidden; overflow-y:auto`（`hud.css`），AUI 1.3.2 对
+   `overflow != visible` 的元素走 `Style.clipsOverflow()` → `RenderNode.overflowClipBox()` 拿 padding box
+   压 `MaskPushNode/popMask`，子节点的绘制被硬裁在框内（`:115-133` 注释原文 "Painting and hit testing
+   both read this box"）。
+3. **像素对照**（判据 `check_row_clipping`）：b 态（HUD 开）与 c 态（HUD 全关）在「框下方那一带」
+   逐像素比，阈值 2%：
+
+| 组 | 行布局 vs 框 | 框内带（阳性对照） | 框下带 | 噪声带 | 结论 |
+|---|---|---|---|---|---|
+| g1 854×480@2 | 6 行到 y=108，框 y=26..70：整行在框内 2、跨底边 1、整行在框外 3，最大超出 38.0 px | 97.67%（框内有日志、对照帧没有 → 读法有效） | **0.00%** | 0.00% | 被裁在框内，没画到框外 |
+| g2 1536×864@3 | 6 行到 y=108，框 y=26..99：整行在框内 5、跨底边 1、整行在框外 0，最大超出 9.0 px | 98.83% | **0.00%** | 0.00% | 同上 |
+
+结论：**是「滚动/裁剪」，不是「真溢出」**。框外那一带和 HUD 全关的对照帧完全一致（0.00%，且两组的
+噪声带也是 0.00%，说明这两帧之间世界画面本身没动），说明超出的日志行一个像素都没画到框外；
+`overflow-y:auto` 让它们留在滚动容器里。
+
+**代价要说清楚**：预算把 g1 的框从旧 CSS 的 176×73 收到 **140×44**，框内高 36px，标题占 12px，
+所以 854×480@2 下**只有约 2 行日志完整可见**（第 3 行跨底边），而旧 CSS 在同一个视口能露约 5 行。
+行没画错、也没溢出，但「事件日志在小窗口只能看两行」是这次收缩带来的行为变化。要改应该按形态调
+**显示行数**（`nth-child` 那条规则）而不是把高度预算改大——改高度就回到了「糊左半屏」的老问题。
+本轮不改，留待验收时定。
+
 **首跑（run 48167928907）是红的**：`verdict=FAIL (failures=11)`，全是探针取数问题而非接线问题——选中目标写成
 `city:16`（见下）导致 a 态无 `#selpanel`，组 2 窗口没换成功（只有 `window=854x480`）导致整组视口、形态全错。
 修脚本后重跑即上表结果。
@@ -174,7 +224,7 @@ spec 建议 `#eventlog`/`#selpanel` 按 RAIL、`#panel` 按 PERSISTENT，并写�
 | G-WBOV-04 | `./gradlew test --tests '*OverlayBudgetMappingTest*'` | 11 个用例：1537×864 → `rail-full` 176×106 / 对照 `persistent-full` 320×104；513×288 → `rail-compact` 176×73（cap .38/.30）；427×241 → `rail-narrow` 140×44 fits=true；320×240 → `rail-narrow` fits=false |
 | G-WBOV-05 | 同上 | `overlaySlot(PANEL,427,241,false)` → `hidden` 0×0；`(…,true)` → `rail-narrow` 140×44；选择态不影响 SELECTION/EVENTLOG 两页 |
 | G-WBOV-06 | 同上 + `diff` 与 yumoai main | 断言源码字面量 512/300/0.42/0.50/0.38/0.10/0.55/0.30/`modal-tiny` 200×128 等 14 条；形态表必须 private；与 `yumoai` `origin/main` 同名文件除 package 行外逐字节一致 |
-| G-WBOV-07 | `gh workflow run visual.yml -f scene=worldbox/wbov-overlay -f gate_script=tools/overlay_audit/wbov_overlay_gate.sh` | run 48177454625 `verdict=PASS (failures=0)`，六态全 `[ OK ]`（g1 `rail-narrow` 140×44 / g2 `rail-compact` 176×73，几何见上表；门禁日志全文见 `GATES.md` G325–G332 段的 G-WBOV-07 条目） |
+| G-WBOV-07 | `gh workflow run visual.yml -f scene=worldbox/wbov-overlay -f gate_script=tools/overlay_audit/wbov_overlay_gate.sh` | run 48177454625 `verdict=PASS (failures=0)`，六态全 `[ OK ]`（g1 `rail-narrow` 140×44 / g2 `rail-compact` 176×73）；加实拍与行溢出判据后 run 48189938202 仍 `verdict=PASS (failures=0)`，六张 PNG 进 artifact、框下带 0.00%（门禁日志全文见 `GATES.md` G325–G332 段的 G-WBOV-07 条目） |
 | G-WBOV-08 | `git diff --stat origin/master...HEAD` | 10 文件全在白名单内（产品 5 + 测试 1 + `tools/overlay_audit/` 2 + 选项 A 放开的 `ci/visual/scenario/worldbox/` 2）；`hud.css` 现有 id 选择器一个不少（`#c9d6e6 #d7e2f0 #e8eef7 #e8f1ff #eef3fa #ff7777 #ffd24a #log-title #panel #selpanel`），新增只有 `#eventlog` |
 
 PR #46 的 CI 全绿：`build pass 54s`、`game-test pass 5m20s`（2026-12-09，run 48182657926）。
@@ -206,6 +256,7 @@ java -cp build/classes/java/main com.yumo233.worldbox.client.ui.OverlayBudgetMat
 # 云端两组窗口 × 三态（约 10 分钟；结果以 gate 的 verdict= 行为准）
 gh workflow run visual.yml --ref YuMo-233/overlay-budget-wire \
   -f scene=worldbox/wbov-overlay -f gate_script=tools/overlay_audit/wbov_overlay_gate.sh
-# 下载产物后本地重跑判据（不入库的临时目录）
-python tools/overlay_audit/wbov_overlay_gate.py /path/to/wbov
+# 产物：wbov/*.txt 是 RECT 切片，shots/*.png 是六张实拍（g1/g2 × a/b/c）
+# 下载产物后本地重跑判据（不入库的临时目录）；有 shots 时会连像素读数一起出
+VB_SHOT_DIR=/path/to/shots python tools/overlay_audit/wbov_overlay_gate.py /path/to/wbov
 ```
