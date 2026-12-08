@@ -20,12 +20,17 @@ import com.yumo233.worldbox.WorldBoxMod;
  * 版本变了或缺文件才重拷；每个文件先写 {@code .tmp} 再原子替换，不会留下半个文件。</p>
  *
  * <p>图标只存一份：{@code assets/worldbox/textures/gui/icons/*.png} 既是 MC 纹理管理器给
- * 世界名牌加载的图，也在这里复制成 AUI 页面能 {@code <img src>} 的文件。</p>
+ * 世界名牌加载的图，也在这里复制成 AUI 页面能 {@code <img src>} 的文件。图都是 72×72 的
+ * 高清 Twemoji（CC-BY 4.0，见 {@code docs/reports/nameplate-hd.md}），按目标尺寸缩着画。</p>
  */
 public final class HudResources {
 
-    /** 改了页面/图标就要 +1，客户端下次启动会重拷。v5：+ 放置确认面板页（item 138）。 */
-    public static final String UI_VERSION = "5";
+    /**
+     * 改了页面/图标就要 +1，客户端下次启动会重拷。
+     * v5 两条线各改了一次（放置确认面板页 item 138 / 图标换 72×72 高清 Twemoji + hud.css 去 pixelated），
+     * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍。
+     */
+    public static final String UI_VERSION = "6";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

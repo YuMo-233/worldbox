@@ -171,7 +171,19 @@ def main() -> int:
     parser.add_argument("on")
     parser.add_argument("--off", required=True)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--expect",
+        help="期望的形状数量，如 CAPSULE:1,RECTANGLE:2；给了就按它判，"
+        "否则默认要求恰好 1 块胶囊 + 至少 1 块矩形（旧机位的老规矩）",
+    )
+    parser.add_argument(
+        "--min",
+        help="最少形状数量，如 CAPSULE:1,RECTANGLE:2（只要求不少于，多出来的牌不算错）；"
+        "沙盘世界会自己演进，可见牌数会变，拍前断言的脚本用这个而不是 --expect",
+    )
     args = parser.parse_args()
+    # --json 时给人看的结论一律走 stderr，stdout 只留纯 JSON（取证脚本要 json.loads 它）
+    emit = (lambda *a, **k: print(*a, file=sys.stderr, **k)) if args.json else print
 
     report = describe(args.on, args.off)
     plates = report["plates"]
@@ -194,12 +206,39 @@ def main() -> int:
     if not plates:
         return 3
     ok = all(p["shape"] != "AMBIGUOUS" and p["text_pixels"] > 0 for p in plates)
+    if args.expect:
+        want = {}
+        for item in args.expect.split(","):
+            name, _, count = item.partition(":")
+            want[name.strip()] = int(count)
+        got = {}
+        for plate in plates:
+            got[plate["shape"]] = got.get(plate["shape"], 0) + 1
+        if ok and got == want:
+            emit(f"结论：PASS，形状计数 {got} 与期望一致")
+            return 0
+        emit(f"结论：FAIL，形状计数 {got}，期望 {want}")
+        return 4
+    if args.min:
+        want_min = {}
+        for item in args.min.split(","):
+            name, _, count = item.partition(":")
+            want_min[name.strip()] = int(count)
+        got = {}
+        for plate in plates:
+            got[plate["shape"]] = got.get(plate["shape"], 0) + 1
+        short = {k: v for k, v in want_min.items() if got.get(k, 0) < v}
+        if ok and not short:
+            emit(f"结论：PASS，形状计数 {got} 不少于 {want_min}")
+            return 0
+        emit(f"结论：FAIL，形状计数 {got}，至少要 {want_min}")
+        return 4
     shapes = sorted(p["shape"] for p in plates)
     capsules = shapes.count("CAPSULE")
     if ok and capsules == 1 and "RECTANGLE" in shapes:
-        print(f"结论：PASS，胶囊 {capsules} 块 + 矩形 {shapes.count('RECTANGLE')} 块")
+        emit(f"结论：PASS，胶囊 {capsules} 块 + 矩形 {shapes.count('RECTANGLE')} 块")
         return 0
-    print(f"结论：FAIL，读数 = {[ (p['shape'], p['text_pixels']) for p in plates ]}")
+    emit(f"结论：FAIL，读数 = {[ (p['shape'], p['text_pixels']) for p in plates ]}")
     return 4
 
 

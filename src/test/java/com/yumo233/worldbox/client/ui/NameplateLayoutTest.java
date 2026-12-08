@@ -366,21 +366,31 @@ class NameplateLayoutTest {
         assertEquals((double) expected.z, (double) actual.z, 1.0E-5, "z");
     }
 
-    /** 距离剔除的可读下限（2026-12-07 起遮挡剔除改距离剔除）。 */
+    /** 距离剔除的可读门槛（2026-12-08 起按牌宽 160 设备像素；牌宽不足 = 1 字体像素 < 2 设备像素）。 */
     @Test
-    void readableFloorKeepsG168CameraAndCullsOnlyFarPlates() {
-        // 门槛 = 6 / (9 × 0.8) ≈ 0.833：第二行小字 7.2 牌面像素缩到 6 屏幕像素就糊了
-        assertEquals(6.0 / (9.0 * 0.8), NameplateLayout.MIN_READABLE_SCREEN_SCALE, 1.0E-9);
+    void readableFloorIsLayoutLineAndKeepsG168Camera() {
+        // 门槛 = 牌面宽 160 设备像素（高 10 只是防御），与 layout() 返回 null 是同一根线
+        assertTrue(NameplateTextLayout.isReadable(80.0, 21.6, 2), "160×43 设备像素可读");
+        assertFalse(NameplateTextLayout.isReadable(79.0, 21.6, 2), "158 设备像素宽就糊了");
+        assertFalse(NameplateTextLayout.isReadable(80.0, 4.6, 2), "9 设备像素高摆不下");
+        assertTrue(NameplateTextLayout.isReadable(160.0, 43.0, 1), "GUI 缩放 1 时按 GUI 像素算");
+        assertFalse(NameplateTextLayout.isReadable(159.0, 43.0, 1));
+        assertFalse(NameplateTextLayout.isReadable(159.0, 43.0, 0), "GUI 缩放取整口径与渲染器一致，至少 1");
 
-        // G168 的 278 格透视机位：牌面高 46 屏幕像素，必须还画得出来（现有门禁的命脉）
-        assertTrue(screenScale(278.0, NameplateLayout.Mode.PERSPECTIVE) > NameplateLayout.MIN_READABLE_SCREEN_SCALE,
-                "G168 机位不能剔掉");
-        // 透视段 256 格以外 scale = 8 × 1.25 × 32 / d = 320 / d，正好 384 格触底
-        assertEquals(NameplateLayout.MIN_READABLE_SCREEN_SCALE, screenScale(384.0, NameplateLayout.Mode.PERSPECTIVE),
-                1.0E-9, "384 格是透视段的剔除距离");
-        assertTrue(screenScale(400.0, NameplateLayout.Mode.PERSPECTIVE) < NameplateLayout.MIN_READABLE_SCREEN_SCALE,
-                "再远就该剔了");
-        // 正交段牌面占比恒定 1.25，够读，永远不会触发剔除
+        // 城牌牌面宽 148 牌面像素，缩到 160 设备像素对应 scale = 160/148 ≈ 1.081
+        double floorScale = NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS
+                / (double) NameplateLayout.PLATE_WIDTH_PIXELS;
+        assertEquals(160.0 / 148.0, floorScale, 1.0E-9);
+
+        // G168 的 278 格透视机位：城牌宽 148×320/278≈170 设备像素，必须还画得出来（现有门禁的命脉）
+        assertTrue(screenScale(278.0, NameplateLayout.Mode.PERSPECTIVE) > floorScale, "G168 机位不能剔掉");
+        // 透视段 296 格正好是 160 设备像素宽，再远就剔（不写死距离，按版面判据折算）
+        assertEquals(floorScale, screenScale(296.0, NameplateLayout.Mode.PERSPECTIVE), 1.0E-9,
+                "296 格是城牌的剔除距离");
+        assertTrue(screenScale(320.0, NameplateLayout.Mode.PERSPECTIVE) < floorScale, "再远就该剔了");
+        // 正交段牌面占比恒定 1.25 → 城牌 185 设备像素宽，够读，永远不会触发剔除
+        assertTrue(NameplateLayout.SCREEN_SCALE * NameplateLayout.PLATE_WIDTH_PIXELS
+                >= NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS);
         assertEquals(NameplateLayout.SCREEN_SCALE, screenScale(500.0, NameplateLayout.Mode.ORTHO), 1.0E-9);
     }
 
