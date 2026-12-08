@@ -48,7 +48,9 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHOT_DIR = os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
+# G104_SHOT_DIR 只改「图/读数落在哪」：云端跑时指向 CI 输出目录好进 artifact，
+# 判据常量（SEA_LEVEL / OVERVIEW_Y / 机位 / 阈值）一个都不动。
+SHOT_DIR = os.environ.get("G104_SHOT_DIR") or os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
 LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
 STATE_PATH = os.path.join(SHOT_DIR, "_state.json")
 READINGS_PATH = os.path.join(SHOT_DIR, "readings.json")
