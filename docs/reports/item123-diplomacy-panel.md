@@ -75,4 +75,5 @@
 - 门禁：`GATES.md` G317~G323 已写（G316 被 yumoai 1.1.6 那条占用），每条都带真实命令与实测读数。
   整条线的云端读数（PR #42，CI run 48134343873）：`build pass 1m9s`、单测 531 例全过、
   `game-test pass 5m33s`、512 与 1024 两档各 `All 98 required tests passed :)`，
-  新四条 GameTest 在两档都 ok。本轮不拍真机截图（视觉槽被 item 122 占用）。
+  新四条 GameTest 在两档都 ok；rebase 到 master `9bfd91e` 后终态 run 48137894944 同样双绿
+  （`build pass 1m20s`、`game-test pass 5m47s`）。本轮不拍真机截图（视觉槽被 item 122 占用）。
