@@ -22,16 +22,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 env:
-  # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.1.4"，靠 mavenLocal() 解析，
+  # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.1.5"，靠 mavenLocal() 解析，
   # 仓库里没有这个制品、也没有公开 Maven 源，所以 CI 上必须先检出 yumoai 源码 publishToMavenLocal。
-  # ref 钉死 commit：当前钉的是 yumoai main 上「计划正文再清洗」合入后的 merge commit
-  #   f6ae195b08e170f0be8edf3f63e335a16477e633（yumoai PR #13，gradle.properties mod_version=1.1.4），
-  #   和上面坐标 1.1.4 对齐。
+  # ref 钉死 commit：当前钉的是 yumoai main 上照片气泡合入后的 merge commit
+  #   d84bf9dee058cd644c6a2f586f17ea840cf1a887（yumoai PR #21，gradle.properties mod_version=1.1.5），
+  #   和上面坐标 1.1.5 对齐。
   # （yumoai 再升版时，build.gradle 的依赖坐标和这里的 ref 要一起改。）
   # 检出的目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒
   # （"The project name '.yumoai' must not start or end with a '.'"），所以叫 yumoai-src。
   YUMOAI_REPO: YuMo-233/yumoai
-  YUMOAI_REF: f6ae195b08e170f0be8edf3f63e335a16477e633
+  YUMOAI_REF: d84bf9dee058cd644c6a2f586f17ea840cf1a887
   # GameTest 进程的堆。Gradle 的 JavaExec 会 fork 一个新 JVM 跑游戏，build.gradle 的 runs 块
   # 只把 sandbox.size 这一条系统属性传进去（没有留给堆的参数口子，且不允许改 build.gradle），
   # 所以用 _JAVA_OPTIONS 注入 —— JVM 自己认这个环境变量，和 Gradle 的命令行拼装无关。
@@ -85,7 +85,7 @@ jobs:
           ./gradlew publishToMavenLocal --console=plain
 
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.4/
+        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.5/
 
       - name: Build with Gradle
         run: ./gradlew build --console=plain
@@ -132,7 +132,7 @@ jobs:
           ./gradlew publishToMavenLocal --console=plain
 
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.4/
+        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.5/
 
       # 沙盘尺寸不用改 run/config/worldbox-common.toml（那个目录整个在 .gitignore 里，
       # runner 上本来就不存在）：build.gradle 的 runs.configureEach 通过

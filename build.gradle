@@ -195,7 +195,7 @@ def perfModsEnabled = !project.hasProperty('noPerfMods')
 dependencies {
     // yumoai：AI 对话核心模组（本地 Maven 坐标）。
     // 聊天面板 / HUD / llama-server 引擎管理 / 流式对话全部由它提供，worldbox 这边只做接入。
-    implementation "com.yumo233:yumoai:1.1.4"
+    implementation "com.yumo233:yumoai:1.1.5"
 
     // ApricityUI：HUD 用的 HTML/CSS 渲染引擎（Item 65）。
     // 以前是从 yumoai 传递过来的，现在 worldbox 自己声明——HUD 直接依赖它，不该靠别人的传递依赖。
