@@ -183,7 +183,11 @@ occl 与 zfight 的红都是「云端取样方式与判据假设不符」，不�
    与真机一致，所以 C 段不用为 fov 补偿。
 5. **一条 workflow 坑（已修）**：`workflow_dispatch` 的 input 写 `type: number` 会让整条 run 起不来
    （`jobs total_count=0`）。已改成 `type: string` + `fromJSON()` 透传。
-6. **本机工具坑（与结论无关，记一笔）**：`gh run view --log` 本机 TLS 超时，改用 `gh api .../artifacts`
+6. **本轮新判据的退出码口径**（不沿用既有 `exit=4` 的「只诊断不判红」档）：`tsv-gate.sh` 用
+   `0` = 全绿、`1` = 有 FAIL 或必需条目缺失、`2` = 断言表根本没产出；`war-gate.sh` 用 `0` = 全绿、
+   `1` = 有未通过（读数仍然全部打印到 `war-gate.txt`）。`exit=4` 那套是既有 G258 系列的诊断口径，
+   这三条都要真判红绿，所以新写 0/1/2。
+7. **本机工具坑（与结论无关，记一笔）**：`gh run view --log` 本机 TLS 超时，改用 `gh api .../artifacts`
    + `gh run download`；下载偶发 `net/http: TLS handshake timeout`，重试即可。
 
 ## GATES.md（本机，不入 git）
