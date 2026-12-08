@@ -9,14 +9,15 @@ import com.yumo233.yumoai.tool.AiTool;
 import com.yumo233.yumoai.tool.ToolReply;
 
 /**
- * 参谋的五个工具（工单 §3）。
+ * 参谋的工具（工单 §3、§5）。
  *
  * <p>这里只做三件事：<b>声明</b>（名字 / 中文描述 / JSON schema）、<b>解析</b>
  * （{@link AdvisorToolArgs}）、<b>转发</b>（{@link Backend}）。真正读快照的是客户端、
  * 真正改世界的是服务端 —— 工具本身不认识 Minecraft，单测可以拿假 Backend 直接跑。</p>
  *
- * <p>所有回执都截到 {@value #MAX_REPLY_CHARS} 字：模型吃的是「改了几座、成没成」，
- * 不是整张城表。</p>
+ * <p>回执都截断：一般的截到 {@value #MAX_REPLY_CHARS} 字 —— 模型吃的是「改了几座、成没成」，
+ * 不是整张城表；{@code read_mail} / {@code list_alliances} 这种翻清单的截到
+ * {@value #MAX_BULK_REPLY_CHARS}，200 字装不下两边各 12 封信。</p>
  */
 public final class AdvisorTools {
 
@@ -25,9 +26,20 @@ public final class AdvisorTools {
     public static final String SET_CITY_POLICY = "set_city_policy";
     public static final String ORDER_ARMY = "order_army";
     public static final String SEND_MAIL = "send_mail";
+    public static final String READ_MAIL = "read_mail";
+    public static final String DRAFT_MAIL = "draft_mail";
+    public static final String LIST_ALLIANCES = "list_alliances";
 
     /** 每个工具回执最多多少字符。 */
     public static final int MAX_REPLY_CHARS = 200;
+
+    /**
+     * 读信、查联盟这类「翻清单」工具的回执上限。
+     *
+     * <p>不能用 {@value #MAX_REPLY_CHARS}：200 字装不下两边各 12 封信，会被拦腰砍，
+     * 模型看到的就是半句话。这两样只在模型主动要看时才调，宽一点不占每轮上下文。</p>
+     */
+    public static final int MAX_BULK_REPLY_CHARS = 900;
 
     /**
      * 工具要世界做什么。客户端实现：读本地快照 / 发包到服务端；单测实现：记下参数。
@@ -50,6 +62,20 @@ public final class AdvisorTools {
          * 只有玩家刚在计划卡上确认过（客户端开了确认额度）且 {@code confirmed=true} 才直接发。
          */
         Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed);
+
+        /** 自己的信箱全文（收件、寄出、联盟），多行文本。 */
+        String mailboxText();
+
+        /** 联盟与停战清单，多行文本。 */
+        String allianceText();
+
+        /**
+         * 起草一封回信。{@code option} = {@code accept} / {@code reject} / {@code counter}；
+         * 反提时 {@code counterKind} 是要回哪种信（null = 沿用收到的那种）。
+         *
+         * <p>只起草、不发送：正文给玩家看，玩家在计划卡上点头之后才真答复。</p>
+         */
+        Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -65,7 +91,7 @@ public final class AdvisorTools {
 
     private AdvisorTools() {}
 
-    /** 五个工具，注册顺序就是模型看到的顺序。 */
+    /** 八个工具，注册顺序就是模型看到的顺序。 */
     public static List<AiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查自己的家底",
@@ -125,7 +151,39 @@ public final class AdvisorTools {
                                 AdvisorToolArgs.requireId(args, "toPolityId", "收信国家 id"),
                                 AdvisorToolArgs.mailKind(args),
                                 AdvisorToolArgs.mailText(args),
-                                AdvisorToolArgs.mailConfirmed(args)))));
+                                AdvisorToolArgs.mailConfirmed(args)))),
+                new SimpleTool(READ_MAIL, "读信箱",
+                        "读自己王国的信箱全文：收到哪些信（谁、第几天、什么事、还剩几天、答复了没有）、"
+                                + "自己寄出过什么、加入了什么联盟。不需要参数。"
+                                + "只知道摘要、要看正文或要答复时用这个。",
+                        "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
+                        (args, reply) -> reply.ok(shorten(backend.mailboxText(), MAX_BULK_REPLY_CHARS))),
+                new SimpleTool(DRAFT_MAIL, "起草回信",
+                        "对收到的某一封信起草答复。option：accept=接受、reject=拒绝、counter=反提（回一封同类型的信）。"
+                                + "反提时 kind 说明回哪种信：threat=威胁、negotiate=谈判（结盟）、peace=求和；省略就沿用收到的那种。"
+                                + "text 是你替玩家拟的正文，一句人话、最多 200 字。"
+                                + "本工具只起草，不发送：起草完必须再用 submit_plan 交一份计划，"
+                                + "玩家在计划卡上点「就这么干」之后才真的答复。玩家确认前别说已经答复。",
+                        "{\"type\":\"object\",\"properties\":{"
+                                + "\"mailId\":{\"type\":\"integer\",\"description\":\"信件编号，收件行里 #号后面的数字\"},"
+                                + "\"option\":{\"type\":\"string\",\"enum\":[\"accept\",\"reject\",\"counter\"],"
+                                + "\"description\":\"接受 / 拒绝 / 反提\"},"
+                                + "\"kind\":{\"type\":\"string\","
+                                + "\"enum\":[\"threat\",\"negotiate\",\"peace\",\"declare_war\",\"betray\"],"
+                                + "\"description\":\"反提时回哪种信；其它情况省略\"},"
+                                + "\"text\":{\"type\":\"string\",\"maxLength\":200,"
+                                + "\"description\":\"回复正文，一句人话\"}},"
+                                + "\"required\":[\"mailId\",\"option\",\"text\"]}",
+                        (args, reply) -> relay(reply, backend.draftMail(
+                                AdvisorToolArgs.requireMailId(args),
+                                AdvisorToolArgs.mailOption(args),
+                                AdvisorToolArgs.optionalMailKind(args, "kind"),
+                                AdvisorToolArgs.mailText(args)))),
+                new SimpleTool(LIST_ALLIANCES, "查联盟与停战",
+                        "列出自己参与的联盟（名字、等级、成员）和所有还在生效的停战协议（跟谁、停到第几天）。"
+                                + "不需要参数。",
+                        "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
+                        (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))));
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */
@@ -203,5 +261,10 @@ public final class AdvisorTools {
     /** 截到 {@value #MAX_REPLY_CHARS} 字。 */
     public static String shorten(String text) {
         return AdvisorToolArgs.shorten(text, MAX_REPLY_CHARS);
+    }
+
+    /** 截到 {@code max} 字（翻清单类工具用 {@link #MAX_BULK_REPLY_CHARS}）。 */
+    public static String shorten(String text, int max) {
+        return AdvisorToolArgs.shorten(text, max);
     }
 }
