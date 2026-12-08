@@ -5,8 +5,6 @@ name: Visual (云端拍图)
 # 版本钉 tag @visual-v4，不写 @main，也不写开发分支名。
 # visual-spike.yml 是 spike 存档（同一场景的早期全量版），正式跑请用本文件。
 on:
-  # 临时：只在这条分支上靠 push 触发做「钉 tag 能否跑通」的验证
-  # （workflow_dispatch 要求工作流文件已在默认分支）。进 PR 前删掉这段。
   workflow_dispatch:
     inputs:
       scene:
