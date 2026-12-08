@@ -159,17 +159,17 @@ mcadb stop
 ```
 
 其中 `MouseHandoff` / `MouseHandoffTest` / `SandboxCameraController` / `MouseHandlerMixin` /
-`PlanCardBodyTest` 那几行是**本分支落后 master 的反向差异**（本分支 HEAD 是 3c924fa 之后的 df80d93，
-merge-base 是 9df338d，master 已经往前走了），不是本任务的改动。
+`PlanCardBodyTest` 那几行是**本分支落后 master 的反向差异**（merge-base = 9df338d，
+master 已经往前走了 25 个 commit），不是本任务的改动。
 按 merge-base 算才是本分支真正动的 Java 文件：
 
 ```
 git diff 9df338d --stat -- "*.java"
- .../worldbox/client/pixel/WarArtGeometry.java        |  77 +++++++-
- .../worldbox/client/pixel/WarArtLayer.java          | 197 ++++++++++++++++++---
- .../client/pixel/TerritoryPipelineTest.java          |  17 ++
- .../worldbox/client/pixel/WarArtGeometryTest.java    |  58 +++++-
- .../com/yumo233/worldbox/far/VoxelFarTest.java       |  20 ++
+ .../worldbox/client/pixel/WarArtGeometry.java      |  77 +++++++-
+ .../yumo233/worldbox/client/pixel/WarArtLayer.java | 197 ++++++++++++++++++---
+ .../client/pixel/TerritoryPipelineTest.java        |  17 ++
+ .../worldbox/client/pixel/WarArtGeometryTest.java  |  58 +++++-
+ .../com/yumo233/worldbox/far/VoxelFarTest.java     |  20 +++
  5 files changed, 333 insertions(+), 36 deletions(-)
 ```
 
