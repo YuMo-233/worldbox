@@ -58,7 +58,10 @@ for f in 01-setup-scale2 02-setup-scale1 03-clicked-start 04-chat-buttons; do
 done
 
 # ---------------------------------------------------------------- 2. 设置页真的开着
-hit=$(grep -ac 'setup-hitbox ui-start ' "$READINGS" "$SESSION1" "$VB_RUN_LOG" 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
+count_in() { # pattern files... -> 命中行数（不用 grep -c，免得文件名里的冒号搅乱解析）
+  grep -ah "$1" "${@:2}" 2>/dev/null | wc -l | tr -d ' '
+}
+hit=$(count_in 'setup-hitbox ui-start ' "$READINGS" "$SESSION1" "$VB_RUN_LOG")
 assert_true "设置页打出 ui-start 命中框（产品自算）" "$([ "${hit:-0}" -ge 1 ] && echo 1 || echo 0)" "命中行数=$hit"
 
 # 命中框必须是四个数都齐、中心点可解析（喂 tap 的前提）
@@ -84,10 +87,9 @@ info "服务端阶段：$statusline"
 assert_true "点「开始对局」后进入选点（PLACING）" "$(echo "$statusline" | grep -qE 'PLACING|选点' && echo 1 || echo 0)" "$statusline"
 
 # ---------------------------------------------------------------- 5. 聊天面板按钮注入
-inj=$(grep -ac '聊天面板已注入' "$READINGS" "$SESSION1" "$VB_RUN_LOG" 2>/dev/null | awk -F: '{s+=$2} END{print s+0}')
+inj=$(count_in '聊天面板已注入' "$READINGS" "$SESSION1" "$VB_RUN_LOG")
 assert_true "04 的「标点」「拍照」按钮注入过（产品日志）" "$([ "${inj:-0}" -ge 1 ] && echo 1 || echo 0)" "注入日志行数=$inj"
-chat=$(grep -a '04' "$READINGS" | grep -c 'ApricityScreen\|yumoai')
-info "04 打开时界面：$(grep -a '04' "$READINGS" | tail -1)"
+info "04 打开时界面：$(grep -a '04 视图' "$READINGS" | tail -1 | head -c 300)"
 
 # ---------------------------------------------------------------- 6. 桩模型请求日志（G268 的读数来源）
 # 注意：本门禁在 client.sh stop 之后跑（reusable workflow 的固定次序），此时 HTTP 接口已关，
