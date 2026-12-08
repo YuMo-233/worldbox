@@ -168,8 +168,8 @@ spec 建议 `#eventlog`/`#selpanel` 按 RAIL、`#panel` 按 PERSISTENT，并写�
 
 | 门禁 | 命令 | 实测（2026-12-09） |
 |---|---|---|
-| G-WBOV-01 | `./gradlew build --console=plain` | `./gradlew clean build --console=plain` → `BUILD SUCCESSFUL in 21s`（8 tasks: 5 executed, 3 from cache），`build/libs/worldbox-1.0.0.jar` 1293452 B；再跑一次 `./gradlew build --console=plain` → `BUILD SUCCESSFUL in 2s`（UP-TO-DATE） |
-| G-WBOV-02 | `./gradlew test --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 39s`；数 `build/test-results/test/*.xml` → `files=79 tests=542 skipped=0 failures=0 errors=0`（基线 451） |
+| G-WBOV-01 | `./gradlew build --console=plain` | 合 master 后 `./gradlew clean build --console=plain` → `BUILD SUCCESSFUL in 5s`（8 tasks: 5 executed, 3 from cache），`build/libs/worldbox-1.0.0.jar` 1293559 B；再跑 `./gradlew build --console=plain` → `BUILD SUCCESSFUL in 2s`（UP-TO-DATE） |
+| G-WBOV-02 | `./gradlew test --rerun-tasks --console=plain` | 合 master 后 `BUILD SUCCESSFUL in 38s`；数 `build/test-results/test/*.xml` → `files=79 tests=542 skipped=0 failures=0 errors=0`（基线 451） |
 | G-WBOV-03 | `java -cp build/classes/java/main com.yumo233.worldbox.client.ui.OverlayBudgetMatrix` | `verdict=PASS (failures=0, cap-scale=1.0)` exit 0；`--cap-scale=0.5` → `verdict=FAIL (failures=31, cap-scale=0.5)` exit 1；裸 `--cap-scale` → `unknown arg: --cap-scale` exit 2 |
 | G-WBOV-04 | `./gradlew test --tests '*OverlayBudgetMappingTest*'` | 11 个用例：1537×864 → `rail-full` 176×106 / 对照 `persistent-full` 320×104；513×288 → `rail-compact` 176×73（cap .38/.30）；427×241 → `rail-narrow` 140×44 fits=true；320×240 → `rail-narrow` fits=false |
 | G-WBOV-05 | 同上 | `overlaySlot(PANEL,427,241,false)` → `hidden` 0×0；`(…,true)` → `rail-narrow` 140×44；选择态不影响 SELECTION/EVENTLOG 两页 |
