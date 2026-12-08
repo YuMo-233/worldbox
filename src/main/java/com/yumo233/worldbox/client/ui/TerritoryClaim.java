@@ -6,35 +6,45 @@ import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
 
 /**
- * 疆域的「按格宣称」图（纯 Java，几何在 CPU 上算好再交给显卡）。
+ * 疆域的「按块宣称」图（纯 Java，几何在 CPU 上算好再交给显卡）。
  *
- * <p>原版观感的核心是疆域一格一格宣称出来、边界沿海岸线和山脊走、同色区能看出一块一块的方格质感。
- * 这里就是那个算法，逐条对应工单：</p>
+ * <p>原版观感的核心是疆域一大块一大块宣称出来、边界沿海岸线和山脊走、同色区是一整块纯色方块。
+ * 这里就是那个算法，逐条对应工单 Item 166：</p>
  *
  * <ul>
- *   <li>采样格 {@link #CELL} = 2 格；1024 棋盘即 512×512 个采样格（一格一格的小方块像素云）。</li>
+ *   <li>量化块 {@link #TERRITORY_QUANTUM} = 4 格；1024 棋盘即 256×256 个块，每块一个纯色四边形。
+ *       块内先用 {@link #SAMPLE} = 2 格的细分格判归属（最近城 + 半径噪声 + 海平面 + 山脊），再对
+ *       2×2 个细分格取<b>众数</b>——不用平均值，避免两种颜色混成一个中间色；平局按块中心那格算。</li>
+ *   <li>再过一遍 3×3 众数滤波，压掉孤立跳变的单块。</li>
+ *   <li>从棋盘边缘泛洪：填不到的封闭未宣称区（山脊圈出来的孤洞）并入周围王国。</li>
  *   <li>每个采样格在所有城里找平面最近的一座；距离 ≤ 那座的疆域半径（再乘一层外缘噪声）才归它所属王国，
  *       否则是无主荒野、不染色。⇒ 两城之间沿垂直平分线分割，三城交界自然成三角。</li>
  *   <li>地表高度 ≤ 海平面 → 不宣称（海岸线成为天然边界）。</li>
  *   <li>陡坡阻断：从该格走向最近城，按 4 格步长采样，任一步高差 &gt; {@link #STEEP_STEP} → 不宣称（山脊当边界）。</li>
  *   <li>外缘噪声：半径阈值 × (1 + value-noise)，种子 = polityId，约每 8 格一个起伏，幅度 ±{@link #NOISE_AMPLITUDE}。</li>
- *   <li>每格一个贴地四边形，四角高度取高度图、整体抬 {@link #LIFT} 格；填充色 = 王国色、alpha 0.30，
- *       再叠 ±4% 亮度微扰（{@link #fillColor}）。原版看到的深浅不一其实是透明覆盖层跟底下地形混色，
- *       不是状态区分，所以这里只有一档颜色。</li>
- *   <li>相邻格归属不同（含「归属 A vs 无主」）时，在各自一侧画一条 {@link #BORDER_WIDTH} 格宽的提亮窄条。</li>
- *   <li>{@link Mode#OUTLINE} 只产边界窄条、不填内部格 —— 相机拉到最远视图时用它，省顶点也少闪烁。</li>
+ *   <li>填充色 = 王国色单色（不再逐格抖动），alpha 近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}。</li>
+ *   <li>边界完整闭合、内外两层：贴边一层压暗（{@link #borderColorOuter}），靠内一层提亮
+ *       （{@link #borderColorInner}）——单方向在浅色/深色地形上总有一头看不见，必须两层互补。</li>
+ *   <li>同色行的相邻块高度一致时合并成一个四边形（{@link #buildGeometry}），像素外观不变、顶点少一个量级。</li>
+ *   <li>{@link Mode#OUTLINE} 只产边界、不填内部块 —— 最远视图与近景 3D 世界都用它。</li>
  * </ul>
  *
  * <p>顶点格式跟 {@link FarGeometry} 一致：颜色 {@code 0xAABBGGRR}，每四边形 4 个顶点下标。</p>
  */
 public final class TerritoryClaim {
 
-    /** 采样格边长（方块）。1024 棋盘 → 512×512 采样格。 */
-    public static final int CELL = 2;
-    /** 填充四边形整体离地多少格（防 z-fighting）。 */
-    public static final float LIFT = 0.08F;
+    /** 疆域量化粒度（方块）：一块 4×4 方块整块纯色（工单 Item 166 已定案）。 */
+    public static final int TERRITORY_QUANTUM = 4;
+    /** 采样格边长（方块）= 量化粒度。外部一律用这个常数换算「格 ↔ 世界坐标」。 */
+    public static final int CELL = TERRITORY_QUANTUM;
+    /** 量化前的细分采样格边长（方块）：海平面 / 山脊 / 最近城都按它判，再按块取众数。 */
+    public static final int SAMPLE = 2;
+    /** 一个量化块含几个细分格（每边）：{@link #CELL} / {@link #SAMPLE}。 */
+    public static final int SAMPLES_PER_CELL = CELL / SAMPLE;
+    /** 填充四边形整体离地多少格（防 z-fighting）。工单 Item 166 改法 4：0.08 → 0.25。 */
+    public static final float LIFT = 0.25F;
     /** 边界窄条再高一点，免得和填充面 z-fighting。 */
-    public static final float BORDER_LIFT = 0.10F;
+    public static final float BORDER_LIFT = 0.30F;
     /**
      * 填充 alpha：0.30 → 77。
      *
@@ -52,12 +62,18 @@ public final class TerritoryClaim {
     public static final int ART_ALPHA = 140;
     /** 边界 alpha：0.75 → 190（原版边界是浅色窄带，不能像 0.55 那样糊在填充里）。 */
     public static final int BORDER_ALPHA = 190;
-    /** 边界窄条宽度（格）：0.6 太细，原版是浅色窄带，1.4 格在 art RT 里刚好可读。 */
+    /** 边界窄条<b>每一层</b>的宽度（格）：两层合计 2.8 格，在 4 格宽的量化块上刚好可读。 */
     public static final float BORDER_WIDTH = 1.4F;
-    /** 边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
+    /** 边界默认画几层：2 = 内外双层（沙盘 / 俯瞰）；近景 3D 世界按原版只画 1 层。 */
+    public static final int BORDER_LAYERS = 2;
+    /** 内层（提亮）边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
     public static final float BORDER_WHITE_MIX = 0.55F;
-    /** 混白之后再乘的提亮系数。 */
+    /** 内层混白之后再乘的提亮系数。 */
     public static final float BORDER_BRIGHTEN = 1.35F;
+    /** 外层（压暗）边界色与 {@link #BORDER_DARK_RGB} 混合的比例。 */
+    public static final float BORDER_DARK_MIX = 0.5F;
+    /** 外层压暗用的深灰（{@code 0x1E1E1E}）：接近黑但保留一点灰，压暗后仍看得出是王国色。 */
+    public static final int BORDER_DARK_RGB = 0x1E1E1E;
     /**
      * 边界单通道上限。
      *
@@ -72,18 +88,16 @@ public final class TerritoryClaim {
     public static final int STEEP_STEP = 3;
     /** 高度未知时的兜底高度（M3 城市建造器把平地钉在 100）。 */
     public static final int FALLBACK_Y = 100;
-    /** 外缘噪声的晶格间距（采样格数）：4 × 2 格 = 8 方块一个起伏。 */
+    /** 外缘噪声的晶格间距（细分格数）：4 × 2 格 = 8 方块一个起伏。 */
     public static final int NOISE_LATTICE = 4;
     /** 外缘噪声幅度（±18%）。 */
     public static final float NOISE_AMPLITUDE = 0.18F;
-    /** 每格亮度微扰幅度（±4%）。 */
-    public static final float JITTER_AMPLITUDE = 0.04F;
 
     /** 出几何的两种画法。 */
     public enum Mode {
-        /** 一格一个填充四边形 + 边界窄条（默认，近景）。 */
+        /** 一块一个填充四边形 + 边界窄条（默认，沙盘 / 俯瞰）。 */
         FILL,
-        /** 只画外轮廓与王国边界，不填内部格（最远视图，省顶点、抗闪烁）。 */
+        /** 只画外轮廓与王国边界，不填内部块（最远视图、近景 3D 世界，省顶点、抗闪烁）。 */
         OUTLINE
     }
 
@@ -143,12 +157,42 @@ public final class TerritoryClaim {
             polity[i] = city.polityId();
         }
 
+        // 1) 细分层：还是老口径（2 格一格、最近城 + 噪声半径 + 海平面 + 山脊），只是不再直接出几何。
+        int[] fine = sampleFine(cityX, cityZ, radius, polity, height, size, seaLevel);
+        // 2) 量化：4 格一块，2×2 个细分格取众数（平局用块中心那格）。
+        int[] tiles = quantize(fine, size, grid);
+        // 3) 3×3 众数滤波：压掉孤立跳变。
+        int[] smoothed = smooth3x3(tiles, grid);
+        // 4) 泛洪填内部孤洞：棋盘边缘到不了的封闭未宣称区并入周围王国。
+        int[] filled = fillInteriorHoles(smoothed, grid);
+
         int claimed = 0;
-        for (int gz = 0; gz < grid; gz++) {
-            for (int gx = 0; gx < grid; gx++) {
-                int idx = gz * grid + gx;
-                int blockX = gx * CELL + CELL / 2;
-                int blockZ = gz * CELL + CELL / 2;
+        for (int idx = 0; idx < filled.length; idx++) {
+            int polityId = filled[idx];
+            if (polityId == UNCLAIMED) {
+                continue;
+            }
+            int argb = snapshot.polityColor(polityId);
+            owners[idx] = polityId;
+            baseColors[idx] = argb;
+            fills[idx] = fillColor(argb, ALPHA);
+            claimed++;
+        }
+        return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, claimed, height);
+    }
+
+    /**
+     * 细分采样：每 {@link #SAMPLE} 格判一次归属，返回细分层归属（{@code grid×grid}，无主 = 0）。
+     */
+    private static int[] sampleFine(int[] cityX, int[] cityZ, int[] radius, int[] polity,
+                                    Height height, int size, int seaLevel) {
+        int fineGrid = (size + SAMPLE - 1) / SAMPLE;
+        int[] fine = new int[fineGrid * fineGrid];
+        int count = cityX.length;
+        for (int fz = 0; fz < fineGrid; fz++) {
+            for (int fx = 0; fx < fineGrid; fx++) {
+                int blockX = fx * SAMPLE + SAMPLE / 2;
+                int blockZ = fz * SAMPLE + SAMPLE / 2;
 
                 int best = -1;
                 double bestDistance2 = Double.MAX_VALUE;
@@ -171,24 +215,216 @@ public final class TerritoryClaim {
                 }
 
                 double limit = radius[best] * (1.0
-                        + NOISE_AMPLITUDE * valueNoise(gx, gz, polity[best]));
+                        + NOISE_AMPLITUDE * valueNoise(fx, fz, polity[best]));
                 if (bestDistance2 > limit * limit) {
                     continue;
                 }
                 if (blockedByRidge(cityX[best], cityZ[best], blockX, blockZ, surface, height)) {
                     continue;
                 }
+                fine[fz * fineGrid + fx] = polity[best];
+            }
+        }
+        return fine;
+    }
 
-                int polityId = polity[best];
-                int argb = snapshot.polityColor(polityId);
-                owners[idx] = polityId;
-                baseColors[idx] = argb;
-                fills[idx] = fillColor(argb, gx, gz, polityId);
-                claimed++;
+    /** 量化：每个 4 格块对 {@link #SAMPLES_PER_CELL}² 个细分格取众数（平局按块中心那格，再按编号小）。 */
+    static int[] quantize(int[] fine, int size, int grid) {
+        int fineGrid = (size + SAMPLE - 1) / SAMPLE;
+        int[] tiles = new int[grid * grid];
+        int[] candidates = new int[4];
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                int n = 0;
+                for (int sz = 0; sz < SAMPLES_PER_CELL; sz++) {
+                    int fz = gz * SAMPLES_PER_CELL + sz;
+                    if (fz >= fineGrid) {
+                        continue;
+                    }
+                    for (int sx = 0; sx < SAMPLES_PER_CELL; sx++) {
+                        int fx = gx * SAMPLES_PER_CELL + sx;
+                        if (fx >= fineGrid) {
+                            continue;
+                        }
+                        candidates[n++] = fine[fz * fineGrid + fx];
+                    }
+                }
+                // 块中心那格（4g+2 → 细分格 2g+1）作平局裁决，等价于老版「中心格判据」。
+                int centerFx = Math.min(fineGrid - 1, gx * SAMPLES_PER_CELL + SAMPLES_PER_CELL / 2);
+                int centerFz = Math.min(fineGrid - 1, gz * SAMPLES_PER_CELL + SAMPLES_PER_CELL / 2);
+                int center = centerFx >= 0 && centerFz >= 0 ? fine[centerFz * fineGrid + centerFx] : UNCLAIMED;
+                tiles[gz * grid + gx] = modeOf(candidates, n, center);
+            }
+        }
+        return tiles;
+    }
+
+    /** 3×3 众数滤波（只压孤立跳变；平局取编号小的，保证确定性）。 */
+    static int[] smooth3x3(int[] tiles, int grid) {
+        int[] out = new int[tiles.length];
+        int[] candidates = new int[9];
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                int n = 0;
+                for (int dz = -1; dz <= 1; dz++) {
+                    int z = gz + dz;
+                    if (z < 0 || z >= grid) {
+                        continue;
+                    }
+                    for (int dx = -1; dx <= 1; dx++) {
+                        int x = gx + dx;
+                        if (x < 0 || x >= grid) {
+                            continue;
+                        }
+                        candidates[n++] = tiles[z * grid + x];
+                    }
+                }
+                out[gz * grid + gx] = modeOf(candidates, n, tiles[gz * grid + gx]);
+            }
+        }
+        return out;
+    }
+
+    /** 取众数；出现次数相同时优先 {@code tieBreak}，再优先编号小的。 */
+    private static int modeOf(int[] values, int count, int tieBreak) {
+        int best = UNCLAIMED;
+        int bestCount = -1;
+        boolean bestIsTieBreak = false;
+        for (int i = 0; i < count; i++) {
+            int value = values[i];
+            int occurrences = 0;
+            for (int j = 0; j < count; j++) {
+                if (values[j] == value) {
+                    occurrences++;
+                }
+            }
+            boolean isTieBreak = value == tieBreak;
+            if (occurrences > bestCount
+                    || (occurrences == bestCount && isTieBreak && !bestIsTieBreak)
+                    || (occurrences == bestCount && isTieBreak == bestIsTieBreak && value < best)) {
+                best = value;
+                bestCount = occurrences;
+                bestIsTieBreak = isTieBreak;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 从棋盘四边泛洪标出「外部未宣称区」，剩下的封闭未宣称块（山脊圈出的孤洞）并入周围王国：
+     * 取与该洞相邻边数最多的王国，平局取编号小的。
+     */
+    static int[] fillInteriorHoles(int[] tiles, int grid) {
+        int total = grid * grid;
+        int[] result = tiles.clone();
+        boolean[] outside = new boolean[total];
+        int[] queue = new int[total];
+
+        int head = 0;
+        int tail = 0;
+        for (int g = 0; g < grid; g++) {
+            tail = enqueue(result, outside, queue, tail, g);                       // 上边
+            tail = enqueue(result, outside, queue, tail, (grid - 1) * grid + g);   // 下边
+            tail = enqueue(result, outside, queue, tail, g * grid);                // 左边
+            tail = enqueue(result, outside, queue, tail, g * grid + grid - 1);     // 右边
+        }
+        while (head < tail) {
+            int idx = queue[head++];
+            int gx = idx % grid;
+            int gz = idx / grid;
+            if (gx > 0) {
+                tail = enqueue(result, outside, queue, tail, idx - 1);
+            }
+            if (gx + 1 < grid) {
+                tail = enqueue(result, outside, queue, tail, idx + 1);
+            }
+            if (gz > 0) {
+                tail = enqueue(result, outside, queue, tail, idx - grid);
+            }
+            if (gz + 1 < grid) {
+                tail = enqueue(result, outside, queue, tail, idx + grid);
             }
         }
 
-        return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, claimed, height);
+        int[] holeQueue = new int[total];
+        for (int start = 0; start < total; start++) {
+            if (result[start] != UNCLAIMED || outside[start]) {
+                continue;
+            }
+            // 收集这个洞的连通块，并统计四周各王国的相邻边数。
+            int hHead = 0;
+            int hTail = 0;
+            holeQueue[hTail++] = start;
+            outside[start] = true; // 洞内标记复用 outside，防止重复入队
+            int[] borderOwners = new int[16];
+            int[] borderCounts = new int[16];
+            int borderSize = 0;
+            while (hHead < hTail) {
+                int idx = holeQueue[hHead++];
+                int gx = idx % grid;
+                int gz = idx / grid;
+                int[] neighbours = {
+                        gx > 0 ? idx - 1 : -1,
+                        gx + 1 < grid ? idx + 1 : -1,
+                        gz > 0 ? idx - grid : -1,
+                        gz + 1 < grid ? idx + grid : -1,
+                };
+                for (int next : neighbours) {
+                    if (next < 0) {
+                        continue;
+                    }
+                    int owner = result[next];
+                    if (owner == UNCLAIMED) {
+                        if (!outside[next]) {
+                            outside[next] = true;
+                            holeQueue[hTail++] = next;
+                        }
+                    } else {
+                        int slot = -1;
+                        for (int i = 0; i < borderSize; i++) {
+                            if (borderOwners[i] == owner) {
+                                slot = i;
+                                break;
+                            }
+                        }
+                        if (slot < 0) {
+                            if (borderSize == borderOwners.length) {
+                                borderOwners = java.util.Arrays.copyOf(borderOwners, borderSize * 2);
+                                borderCounts = java.util.Arrays.copyOf(borderCounts, borderSize * 2);
+                            }
+                            slot = borderSize++;
+                            borderOwners[slot] = owner;
+                        }
+                        borderCounts[slot]++;
+                    }
+                }
+            }
+            int winner = UNCLAIMED;
+            int bestCount = -1;
+            for (int i = 0; i < borderSize; i++) {
+                if (borderCounts[i] > bestCount
+                        || (borderCounts[i] == bestCount && borderOwners[i] < winner)) {
+                    bestCount = borderCounts[i];
+                    winner = borderOwners[i];
+                }
+            }
+            if (winner == UNCLAIMED) {
+                continue; // 整张图都空：没有周围王国可并
+            }
+            for (int i = 0; i < hTail; i++) {
+                result[holeQueue[i]] = winner;
+            }
+        }
+        return result;
+    }
+
+    private static int enqueue(int[] tiles, boolean[] marked, int[] queue, int tail, int idx) {
+        if (tiles[idx] != UNCLAIMED || marked[idx]) {
+            return tail;
+        }
+        marked[idx] = true;
+        queue[tail] = idx;
+        return tail + 1;
     }
 
     /** 该格到最近城之间有没有一道翻不过去的山脊（按 4 格步长走一遍）。 */
@@ -227,38 +463,57 @@ public final class TerritoryClaim {
         return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
     }
 
-    /** 填充色：王国色 × ±4% 抖动，alpha {@link #ALPHA}（近景），返回 {@code 0xAABBGGRR}。 */
+    /** 填充色：王国色纯色（没有逐格抖动），alpha {@link #ALPHA}（近景），返回 {@code 0xAABBGGRR}。 */
     static int fillColor(int argb, int cellX, int cellZ, int polityId) {
         return fillColor(argb, cellX, cellZ, polityId, ALPHA);
     }
 
-    /** 填充色，alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}），抖动源不变。 */
+    /** 填充色，alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}）；格坐标只为接口兼容。 */
     static int fillColor(int argb, int cellX, int cellZ, int polityId, int alpha) {
-        float jitter = 1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F;
-        int red = clampChannel(((argb >> 16) & 0xFF) * jitter);
-        int green = clampChannel(((argb >> 8) & 0xFF) * jitter);
-        int blue = clampChannel((argb & 0xFF) * jitter);
-        return (alpha << 24) | (blue << 16) | (green << 8) | red;
+        int red = clampChannel((argb >> 16) & 0xFF);
+        int green = clampChannel((argb >> 8) & 0xFF);
+        int blue = clampChannel(argb & 0xFF);
+        return ((alpha & 0xFF) << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /** 按给定 alpha 打包王国色纯色（近景 3D 边界线用，alpha 随视野缩放）。 */
+    public static int fillColor(int argb, int alpha) {
+        return ((alpha & 0xFF) << 24) | ((argb & 0xFF) << 16) | (((argb >> 8) & 0xFF) << 8)
+                | ((argb >> 16) & 0xFF);
     }
 
     /**
-     * 边界条颜色：王国色与白按 {@link #BORDER_WHITE_MIX} 混、再乘 {@link #BORDER_BRIGHTEN}，
-     * 每通道夹到 {@link #BORDER_CHANNEL_CEIL}（不是 255，见该常量注释），alpha 0.75。
-     *
-     * <p>每格 ±4% 亮度抖动沿用 {@link #jitterStep}，不另写一份 —— 抖动源和填充完全一致，
-     * 同一个格子的填充与边界永远一起亮一起暗。</p>
+     * 内层（提亮）边界色：王国色与白按 {@link #BORDER_WHITE_MIX} 混、再乘 {@link #BORDER_BRIGHTEN}，
+     * 每通道夹到 {@link #BORDER_CHANNEL_CEIL}（不是 255，见该常量注释），alpha {@link #BORDER_ALPHA}。
      */
-    static int borderColor(int argb, int cellX, int cellZ, int polityId) {
-        float factor = BORDER_BRIGHTEN * (1.0F + jitterStep(cellX, cellZ, polityId) * JITTER_AMPLITUDE / 4.0F);
+    static int borderColorInner(int argb) {
+        float factor = BORDER_BRIGHTEN;
         int red = clampBorderChannel(whiteMix((argb >> 16) & 0xFF) * factor);
         int green = clampBorderChannel(whiteMix((argb >> 8) & 0xFF) * factor);
         int blue = clampBorderChannel(whiteMix(argb & 0xFF) * factor);
         return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
     }
 
+    /**
+     * 外层（压暗）边界色：王国色向 {@link #BORDER_DARK_RGB} 混 {@link #BORDER_DARK_MIX}，
+     * 每通道仍夹在 1..{@link #BORDER_CHANNEL_CEIL}，alpha {@link #BORDER_ALPHA}。
+     */
+    static int borderColorOuter(int argb) {
+        int red = clampBorderChannel(darkMix((argb >> 16) & 0xFF));
+        int green = clampBorderChannel(darkMix((argb >> 8) & 0xFF));
+        int blue = clampBorderChannel(darkMix(argb & 0xFF));
+        return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
+    }
+
     /** 单通道与白按 {@link #BORDER_WHITE_MIX} 混。 */
     private static float whiteMix(int channel) {
         return channel * (1.0F - BORDER_WHITE_MIX) + 255.0F * BORDER_WHITE_MIX;
+    }
+
+    /** 单通道向 {@link #BORDER_DARK_RGB} 混 {@link #BORDER_DARK_MIX}。 */
+    private static float darkMix(int channel) {
+        int dark = (BORDER_DARK_RGB >> 16) & 0xFF;
+        return channel * (1.0F - BORDER_DARK_MIX) + dark * BORDER_DARK_MIX;
     }
 
     /** 边界通道夹取：下限 1（永不为黑）、上限 {@link #BORDER_CHANNEL_CEIL}（永不纯白）。 */
@@ -272,24 +527,10 @@ public final class TerritoryClaim {
         return Math.max(0, Math.min(255, rounded));
     }
 
-    /**
-     * 确定性亮度台阶 {@code -4..4}（对应 ±4%）。
-     *
-     * <p>抖动源就是工单写的 {@code (cellX * 31 + cellZ * 17 + polityId)}，不用随机数 ——
-     * 同一份快照重算出来的颜色必须一模一样，否则每次重建都闪一下。</p>
-     */
-    public static int jitterStep(int cellX, int cellZ, int polityId) {
-        int h = cellX * 31 + cellZ * 17 + polityId;
-        h ^= h >>> 15;
-        h *= 0x2545F491;
-        h ^= h >>> 13;
-        return Math.floorMod(h, 9) - 4;
-    }
-
     // ------------------------------------------------------------------ 外缘噪声
 
     /**
-     * 值噪声，返回 {@code [-1, 1]}。晶格间距 {@link #NOISE_LATTICE} 个采样格，
+     * 值噪声，返回 {@code [-1, 1]}。晶格间距 {@link #NOISE_LATTICE} 个细分格，
      * 种子 = 王国 id —— 同一王国的外缘起伏形状固定，重算不会跳。
      */
     public static float valueNoise(int cellX, int cellZ, int seed) {
@@ -327,7 +568,7 @@ public final class TerritoryClaim {
     /** 填充版几何（首次调用时算，之后复用）：近景老路径用它，alpha {@link #ALPHA}。 */
     public FarGeometry geometry() {
         if (this.fillGeometry == null) {
-            this.fillGeometry = buildGeometry(Mode.FILL, ALPHA);
+            this.fillGeometry = buildGeometry(Mode.FILL, ALPHA, BORDER_LAYERS, BORDER_ALPHA);
         }
         return this.fillGeometry;
     }
@@ -339,26 +580,49 @@ public final class TerritoryClaim {
      */
     public FarGeometry artGeometry() {
         if (this.artFillGeometry == null) {
-            this.artFillGeometry = buildGeometry(Mode.FILL, ART_ALPHA);
+            this.artFillGeometry = buildGeometry(Mode.FILL, ART_ALPHA, BORDER_LAYERS, BORDER_ALPHA);
         }
         return this.artFillGeometry;
     }
 
-    /** 只画边界版几何（首次调用时算，之后复用）。 */
+    /** 只画边界版几何（首次调用时算，之后复用），双层边界。 */
     public FarGeometry outlineGeometry() {
         if (this.outlineGeometry == null) {
-            this.outlineGeometry = buildGeometry(Mode.OUTLINE, ALPHA);
+            this.outlineGeometry = buildGeometry(Mode.OUTLINE, ALPHA, BORDER_LAYERS, BORDER_ALPHA);
         }
         return this.outlineGeometry;
     }
 
     /** 按指定画法生成几何（填充一律用近景的 {@link #ALPHA}）。 */
     public FarGeometry buildGeometry(Mode mode) {
-        return buildGeometry(mode, ALPHA);
+        return buildGeometry(mode, ALPHA, BORDER_LAYERS, BORDER_ALPHA);
     }
 
     /** 按指定画法生成几何，填充 alpha 由调用方给（近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}）。 */
     public FarGeometry buildGeometry(Mode mode, int fillAlpha) {
+        return buildGeometry(mode, fillAlpha, BORDER_LAYERS, BORDER_ALPHA);
+    }
+
+    /**
+     * 按指定画法生成几何。
+     *
+     * @param mode        {@link Mode#FILL} 产填充块 + 边界；{@link Mode#OUTLINE} 只产边界
+     * @param fillAlpha   填充 alpha（{@link Mode#OUTLINE} 时忽略）
+     * @param borderLayers 边界层数：2 = 内外双层（沙盘 / 俯瞰），1 = 单层提亮（近景 3D 世界）
+     * @param borderAlpha 边界 alpha（近景 3D 世界传 255，实际浓度交给绘制时的 shader 色）
+     */
+    public FarGeometry buildGeometry(Mode mode, int fillAlpha, int borderLayers, int borderAlpha) {
+        return buildGeometry(mode, fillAlpha, borderLayers, borderAlpha, BORDER_WIDTH);
+    }
+
+    /**
+     * 按指定画法生成几何，每层边界的宽度也由调用方给。
+     *
+     * @param borderWidth 每层边界宽度（格）：沙盘 / 俯瞰用 {@link #BORDER_WIDTH}，
+     *                    近景 3D 世界照原版用 1 格
+     */
+    public FarGeometry buildGeometry(Mode mode, int fillAlpha, int borderLayers, int borderAlpha,
+                                     float borderWidth) {
         int grid = this.gridWidth;
         if (grid <= 0) {
             return empty();
@@ -375,55 +639,180 @@ public final class TerritoryClaim {
             }
         }
 
-        boolean fill = mode == Mode.FILL;
-        Builder out = new Builder(fill ? Math.max(1024, this.claimedCells) : Math.max(1024, this.claimedCells / 6));
-        for (int gz = 0; gz < grid; gz++) {
+        Builder out = new Builder(Math.max(1024, this.claimedCells));
+        if (mode == Mode.FILL) {
+            emitFill(out, corners, cornerSide, fillAlpha);
+        }
+        if (borderLayers > 0) {
+            for (int gz = 0; gz < grid; gz++) {
+                emitHorizontalBorders(out, corners, cornerSide, gz, true, borderLayers, borderAlpha, borderWidth);
+                emitHorizontalBorders(out, corners, cornerSide, gz, false, borderLayers, borderAlpha, borderWidth);
+            }
             for (int gx = 0; gx < grid; gx++) {
-                int idx = gz * grid + gx;
-                int polityId = this.owners[idx];
-                if (polityId == UNCLAIMED) {
-                    continue;
-                }
-                float x0 = gx * CELL;
-                float z0 = gz * CELL;
-                float x1 = Math.min(this.size, x0 + CELL);
-                float z1 = Math.min(this.size, z0 + CELL);
-                int y00 = corners[gz * cornerSide + gx];
-                int y10 = corners[gz * cornerSide + gx + 1];
-                int y11 = corners[(gz + 1) * cornerSide + gx + 1];
-                int y01 = corners[(gz + 1) * cornerSide + gx];
-
-                if (fill) {
-                    int color = fillAlpha == ALPHA ? this.fills[idx]
-                            : fillColor(this.baseColors[idx], gx, gz, polityId, fillAlpha);
-                    int a = out.vertex(x0, y00 + LIFT, z0, color);
-                    int b = out.vertex(x1, y10 + LIFT, z0, color);
-                    int c = out.vertex(x1, y11 + LIFT, z1, color);
-                    int d = out.vertex(x0, y01 + LIFT, z1, color);
-                    out.quad(a, b, c, d);
-                }
-
-                // 边界描边：右边、下边各看一次邻居，归属不同就在自己这一侧画窄条
-                int argb = this.baseColors[idx];
-                if (gx + 1 < grid && neighborOwner(gx + 1, gz) != polityId) {
-                    int border = borderColor(argb, gx, gz, polityId);
-                    out.quad(
-                            out.vertex(x1 - BORDER_WIDTH, y10 + BORDER_LIFT, z0, border),
-                            out.vertex(x1, y10 + BORDER_LIFT, z0, border),
-                            out.vertex(x1, y11 + BORDER_LIFT, z1, border),
-                            out.vertex(x1 - BORDER_WIDTH, y11 + BORDER_LIFT, z1, border));
-                }
-                if (gz + 1 < grid && neighborOwner(gx, gz + 1) != polityId) {
-                    int border = borderColor(argb, gx, gz, polityId);
-                    out.quad(
-                            out.vertex(x0, y01 + BORDER_LIFT, z1 - BORDER_WIDTH, border),
-                            out.vertex(x1, y11 + BORDER_LIFT, z1 - BORDER_WIDTH, border),
-                            out.vertex(x1, y11 + BORDER_LIFT, z1, border),
-                            out.vertex(x0, y01 + BORDER_LIFT, z1, border));
-                }
+                emitVerticalBorders(out, corners, cornerSide, gx, true, borderLayers, borderAlpha, borderWidth);
+                emitVerticalBorders(out, corners, cornerSide, gx, false, borderLayers, borderAlpha, borderWidth);
             }
         }
         return out.toGeometry();
+    }
+
+    /**
+     * 同色行合并：同一行里连续的、同归属、四个角高度都相同的块合成一个四边形。
+     *
+     * <p>高度必须完全一致才合并 —— 这样合并出来的四边形和逐格版本覆盖的平面一模一样，
+     * 像素外观不变，只是顶点数少一个量级（平原 / 城市台地整行一整段）。</p>
+     */
+    private void emitFill(Builder out, int[] corners, int cornerSide, int fillAlpha) {
+        int grid = this.gridWidth;
+        for (int gz = 0; gz < grid; gz++) {
+            int gx = 0;
+            while (gx < grid) {
+                int owner = this.owners[gz * grid + gx];
+                if (owner == UNCLAIMED) {
+                    gx++;
+                    continue;
+                }
+                int yTop0 = corners[gz * cornerSide + gx];
+                int yTop1 = corners[gz * cornerSide + gx + 1];
+                int yBot0 = corners[(gz + 1) * cornerSide + gx];
+                int yBot1 = corners[(gz + 1) * cornerSide + gx + 1];
+                int end = gx;
+                while (end + 1 < grid) {
+                    int next = end + 1;
+                    if (this.owners[gz * grid + next] != owner) {
+                        break;
+                    }
+                    // 四个角高必须逐一相同：这样合并后的长条和逐格四边形覆盖的平面完全一致。
+                    if (corners[gz * cornerSide + next] != yTop0
+                            || corners[gz * cornerSide + next + 1] != yTop1
+                            || corners[(gz + 1) * cornerSide + next] != yBot0
+                            || corners[(gz + 1) * cornerSide + next + 1] != yBot1) {
+                        break;
+                    }
+                    end = next;
+                }
+                int color = fillColor(this.baseColors[gz * grid + gx], fillAlpha);
+                float x0 = gx * (float) CELL;
+                float x1 = Math.min(this.size, (end + 1) * (float) CELL);
+                float z0 = gz * (float) CELL;
+                float z1 = Math.min(this.size, (gz + 1) * (float) CELL);
+                int a = out.vertex(x0, yTop0 + LIFT, z0, color);
+                int b = out.vertex(x1, yTop1 + LIFT, z0, color);
+                int c = out.vertex(x1, yBot1 + LIFT, z1, color);
+                int d = out.vertex(x0, yBot0 + LIFT, z1, color);
+                out.quad(a, b, c, d);
+                gx = end + 1;
+            }
+        }
+    }
+
+    /**
+     * 水平边界（上边 / 下边）：逐行找「本块归属 = owner 且边界外邻居 = edgeOwner」的连续段，段内角高一致就合并。
+     */
+    private void emitHorizontalBorders(Builder out, int[] corners, int cornerSide, int gz,
+                                       boolean top, int layers, int borderAlpha, float borderWidth) {
+        int grid = this.gridWidth;
+        int row = gz * grid;
+        float zEdge = top ? gz * (float) CELL : Math.min(this.size, (gz + 1) * (float) CELL);
+        int gx = 0;
+        while (gx < grid) {
+            int owner = this.owners[row + gx];
+            int edgeOwner = top ? neighborOwner(gx, gz - 1) : neighborOwner(gx, gz + 1);
+            if (owner == UNCLAIMED || owner == edgeOwner) {
+                gx++;
+                continue;
+            }
+            int y0 = corners[gz * cornerSide + gx];
+            int y1 = corners[(gz + 1) * cornerSide + gx];
+            int end = gx;
+            while (end + 1 < grid) {
+                int next = end + 1;
+                if (this.owners[row + next] != owner) {
+                    break;
+                }
+                int nextEdge = top ? neighborOwner(next, gz - 1) : neighborOwner(next, gz + 1);
+                if (nextEdge != edgeOwner) {
+                    break;
+                }
+                if (corners[gz * cornerSide + next] != y0
+                        || corners[(gz + 1) * cornerSide + next] != y1) {
+                    break;
+                }
+                end = next;
+            }
+            int argb = this.baseColors[row + gx];
+            float x0 = gx * (float) CELL;
+            float x1 = Math.min(this.size, (end + 1) * (float) CELL);
+            for (int layer = 0; layer < layers; layer++) {
+                float za = top ? zEdge + layer * borderWidth : zEdge - layer * borderWidth;
+                float zb = top ? za + borderWidth : za - borderWidth;
+                int color = layer == 0 ? withAlpha(borderColorOuter(argb), borderAlpha)
+                        : withAlpha(borderColorInner(argb), borderAlpha);
+                out.quad(
+                        out.vertex(x0, y0 + BORDER_LIFT, za, color),
+                        out.vertex(x1, y0 + BORDER_LIFT, za, color),
+                        out.vertex(x1, y1 + BORDER_LIFT, zb, color),
+                        out.vertex(x0, y1 + BORDER_LIFT, zb, color));
+            }
+            gx = end + 1;
+        }
+    }
+
+    /**
+     * 垂直边界（左边 / 右边）：逐列找连续段，段内角高一致就合并。
+     */
+    private void emitVerticalBorders(Builder out, int[] corners, int cornerSide, int gx,
+                                     boolean leftSide, int layers, int borderAlpha, float borderWidth) {
+        int grid = this.gridWidth;
+        float xEdge = leftSide ? gx * (float) CELL : Math.min(this.size, (gx + 1) * (float) CELL);
+        int gz = 0;
+        while (gz < grid) {
+            int owner = this.owners[gz * grid + gx];
+            int edgeOwner = leftSide ? neighborOwner(gx - 1, gz) : neighborOwner(gx + 1, gz);
+            if (owner == UNCLAIMED || owner == edgeOwner) {
+                gz++;
+                continue;
+            }
+            int y0 = corners[gz * cornerSide + gx];
+            int y1 = corners[(gz + 1) * cornerSide + gx];
+            int end = gz;
+            while (end + 1 < grid) {
+                int next = end + 1;
+                if (this.owners[next * grid + gx] != owner) {
+                    break;
+                }
+                int nextEdge = leftSide ? neighborOwner(gx - 1, next) : neighborOwner(gx + 1, next);
+                if (nextEdge != edgeOwner) {
+                    break;
+                }
+                if (corners[next * cornerSide + gx] != y0
+                        || corners[(next + 1) * cornerSide + gx] != y1) {
+                    break;
+                }
+                end = next;
+            }
+            int argb = this.baseColors[gz * grid + gx];
+            float z0 = gz * (float) CELL;
+            float z1 = Math.min(this.size, (end + 1) * (float) CELL);
+            for (int layer = 0; layer < layers; layer++) {
+                // 条子必须画在「自己这一块」的内侧：左边界向右伸、右边界向左伸。
+                float xa = leftSide ? xEdge + layer * borderWidth : xEdge - layer * borderWidth;
+                float xb = leftSide ? xa + borderWidth : xa - borderWidth;
+                int color = layer == 0 ? withAlpha(borderColorOuter(argb), borderAlpha)
+                        : withAlpha(borderColorInner(argb), borderAlpha);
+                out.quad(
+                        out.vertex(xa, y0 + BORDER_LIFT, z0, color),
+                        out.vertex(xa, y1 + BORDER_LIFT, z1, color),
+                        out.vertex(xb, y1 + BORDER_LIFT, z1, color),
+                        out.vertex(xb, y0 + BORDER_LIFT, z0, color));
+            }
+            gz = end + 1;
+        }
+    }
+
+    /** 替换顶点色的 alpha（几何里边界色默认用 {@link #BORDER_ALPHA}）。 */
+    private static int withAlpha(int argbPacked, int alpha) {
+        return (argbPacked & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
 
     /** 采角高用。 */

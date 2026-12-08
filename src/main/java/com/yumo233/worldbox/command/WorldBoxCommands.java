@@ -160,6 +160,16 @@ public final class WorldBoxCommands {
                 .then(gated("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
                         .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
+                // ---- 疆域高度口径（Item 166 第 7 条）：A/B 用，只改渲染读取的高度源 ----
+                .then(gated("territory")
+                        .then(Commands.literal("height")
+                                .then(Commands.literal("info")
+                                        .executes(context -> territoryHeight(context.getSource(), null)))
+                                .then(Commands.argument("mode", StringArgumentType.word())
+                                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("raw", "rendered"), builder))
+                                        .executes(context -> territoryHeight(context.getSource(),
+                                                StringArgumentType.getString(context, "mode"))))))
                 // ---- 像素精灵层（Item 69）：运行期开关与逐帧耗时 ----
                 .then(Commands.literal("sprite")
                         .then(Commands.literal("on").executes(context -> sprite(context.getSource(), false)))
@@ -273,6 +283,40 @@ public final class WorldBoxCommands {
                 Float.parseFloat(System.getProperty(PROP_SHADE_MIN, "0.62")),
                 Float.parseFloat(System.getProperty(PROP_SHADE_MAX, "1.61")));
         source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- territory
+
+    /**
+     * 疆域高度口径（Item 166 第 7 条的 A/B 开关）。
+     *
+     * <p>同上：客户端读高度源的是 {@code TerritoryGround}（{@code @OnlyIn(CLIENT)}），
+     * 这里只改系统属性，公共代码不引用客户端类。属性名与 {@code TerritoryGround.PROPERTY} 必须一致。</p>
+     */
+    private static final String PROP_TERRITORY_HEIGHT = "worldbox.territory.height";
+
+    private static int territoryHeight(CommandSourceStack source, String mode) {
+        if (mode == null) {
+            String current = System.getProperty(PROP_TERRITORY_HEIGHT);
+            String text = "疆域高度口径：" + (current == null ? "renderedTopYAt（默认）" : current)
+                    + "（可取 raw / rendered，属性 " + PROP_TERRITORY_HEIGHT + "）";
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        }
+        String normalized = mode.trim().toLowerCase(Locale.ROOT);
+        String value;
+        if (normalized.equals("raw") || normalized.equals("surface")) {
+            value = "raw";
+        } else if (normalized.equals("rendered") || normalized.equals("top")) {
+            value = "rendered";
+        } else {
+            source.sendFailure(Component.literal("不认识的取值：" + mode + "（可用 raw / rendered）"));
+            return 0;
+        }
+        System.setProperty(PROP_TERRITORY_HEIGHT, value);
+        String shown = value.equals("raw") ? "surfaceYAt（原始高度图，旧口径）" : "renderedTopYAt（渲染顶面，默认）";
+        source.sendSuccess(() -> Component.literal("疆域高度口径已切到：" + shown), false);
         return 1;
     }
 

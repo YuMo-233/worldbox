@@ -205,7 +205,7 @@ public final class WarArtLayer {
             }
             lines.add(new WarArtGeometry.March(
                     SimClientState.armyX(army.id()), SimClientState.armyZ(army.id()),
-                    target.x(), target.z(), snapshot.polityColor(army.polityId())));
+                    target.x(), target.z(), WarArtGeometry.MARCH_COLOR_ARGB));
         }
         return lines;
     }
