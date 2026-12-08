@@ -174,7 +174,7 @@ public class GameSetupScreen extends ApricityScreen {
         setText("ui-round", "第 " + state.round() + " 局");
         setText("ui-day", "第 " + state.day() + " 天");
         setText("ui-survivors", survivorsText(state));
-        setText("ui-speed", state.speed() == 0 ? "时间暂停" : state.speed() + "×");
+        setText("ui-speed", state.speed() == 0 ? "已暂停" : state.speed() + " 倍");
         setText("ui-role", state.canControl() ? "你是房主/上帝：能改规则、能开局" : "只有房主或上帝能改，你只能看");
         setText("ui-msg", state.message().isBlank() ? "-" : state.message());
         setText("ui-keyhint", keyHint());

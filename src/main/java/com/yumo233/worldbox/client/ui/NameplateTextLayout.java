@@ -150,6 +150,19 @@ public final class NameplateTextLayout {
      * 不许在别处再写屏幕缩放常量（2026-12-07 主人拍板，替掉 #9 的 {@code MIN_READABLE_SCREEN_SCALE}；
      * 2026-12-08 把宽度线由 24 提到 160，见常量注释）。</p>
      */
+    /** 牌面文字至少要有这么多设备像素高：只有 1 个设备像素的笔画糊成一团，等于没字。 */
+    public static final int MIN_TEXT_DEVICE_PIXELS = 2;
+
+    /**
+     * 城名那一行在给定屏幕宽度下会画成几个设备像素——与 {@link #layout} 同一套算法，
+     * 给渲染器提前剔除用（低 GUI 缩放下牌面还在、字已经糊成 1 像素，就别画空板子）。
+     */
+    public static int nameFontDevicePixels(double widthGui, double plateWidth, int guiScale) {
+        int scale = Math.max(1, guiScale);
+        double devicePerPlatePixel = Math.round(widthGui * scale) / Math.max(1.0, plateWidth);
+        return textDevicePixels(devicePerPlatePixel, scale, NAME_FONT_PX);
+    }
+
     public static boolean isReadable(double widthGui, double heightGui, int guiScale) {
         int scale = Math.max(1, guiScale);
         return Math.round(widthGui * scale) >= MIN_PLATE_W_DEVICE_PIXELS
