@@ -83,32 +83,6 @@ public final class ViewCommands {
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
-                // Item 121 拍照/标点取证口：AUI 鼠标读 GLFW 真光标，脚本点不中按钮，只能走命令。
-                // 路径与真实左键完全一致（同一套采样/截图/发送/落点），只是光标位置由命令给。
-                .then(Commands.literal("photo")
-                        .executes(context -> photoInfo(context.getSource()))
-                        .then(Commands.literal("info").executes(context -> photoInfo(context.getSource())))
-                        .then(Commands.literal("enter").executes(context -> photoEnter(context.getSource())))
-                        .then(Commands.literal("exit").executes(context -> photoExit(context.getSource())))
-                        .then(Commands.literal("shoot")
-                                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
-                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
-                                                .executes(context -> photoShoot(context.getSource(),
-                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
-                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
-                        .then(Commands.literal("pin")
-                                .then(Commands.literal("clear").executes(context -> photoPinClear(context.getSource())))
-                                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
-                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
-                                                .executes(context -> photoPin(context.getSource(),
-                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
-                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
-                        // 把 yumoai 记下的助手原文打到日志：聊天框是 AUI 重画的，截图之外的机器读数只能这么取。
-                        .then(Commands.literal("last").executes(context -> photoLast(context.getSource())))
-                        .then(Commands.literal("say")
-                                .then(Commands.argument("text", com.mojang.brigadier.arguments.StringArgumentType.greedyString())
-                                        .executes(context -> photoSay(context.getSource(),
-                                                com.mojang.brigadier.arguments.StringArgumentType.getString(context, "text"))))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war").executes(context -> war(context.getSource())));
         var root = event.getDispatcher().getRoot();
@@ -362,92 +336,6 @@ public final class ViewCommands {
     private static int ortho(CommandSourceStack source, boolean on) {
         ProjectionMorph.setOrthoDisabled(on ? Boolean.FALSE : Boolean.TRUE);
         source.sendSuccess(() -> Component.literal("正交投影：" + (on ? "开" : "关（回到纯透视）")), false);
-        return 1;
-    }
-
-    // ------------------------------------------------------------------ item 121 拍照 / 标点
-
-    /** 模式 / 标点 / 截图档口的当前状态（G264–G267 跑之前先敲一下确认在场）。 */
-    private static int photoInfo(CommandSourceStack source) {
-        com.yumo233.worldbox.client.photo.PinTarget pin = com.yumo233.worldbox.client.photo.PhotoPinClient.pin();
-        String guard = com.yumo233.yumoai.core.YumoAiClient.photoGuardMessage();
-        String line = String.format(java.util.Locale.ROOT,
-                "拍照/标点：模式=%s 标点=%s 视觉模型=%s",
-                com.yumo233.worldbox.client.photo.PhotoPinClient.mode(),
-                pin == null ? "无" : pin.sentence(),
-                guard == null ? "有" : "缺（" + guard + "）");
-        source.sendSuccess(() -> Component.literal(line), false);
-        LOGGER.info("[worldbox] {}", line);
-        return 1;
-    }
-
-    private static int photoEnter(CommandSourceStack source) {
-        com.yumo233.worldbox.client.photo.PhotoPinClient.commandEnter(
-                com.yumo233.worldbox.client.photo.PhotoModeMachine.Mode.PHOTO);
-        source.sendSuccess(() -> Component.literal("拍照模式：取景框已开，左键拍照 / 右键退出（命令口）"), false);
-        return 1;
-    }
-
-    private static int photoExit(CommandSourceStack source) {
-        com.yumo233.worldbox.client.photo.PhotoPinClient.commandExit();
-        source.sendSuccess(() -> Component.literal("已退出模式并回聊天框（命令口）"), false);
-        return 1;
-    }
-
-    /**
-     * 左键的同一条路：GUI 坐标由命令给（沙盘 427x240 → 中心 213,120），采样 + 截图 + 发送。
-     *
-     * <p>{@code /api/call mc.runCommand} 打不进 AUI 按钮（AUI 鼠标读 GLFW 真光标，
-     * 合成事件到不了），但左键本身只是「定一个光标位置 + 拍」——把位置从命令里给，
-     * 后面走的还是 {@code beginShotAt} → {@code PhotoCapture} → {@code YumoAi.sendPhoto}。</p>
-     */
-    private static int photoShoot(CommandSourceStack source, double guiX, double guiY) {
-        com.yumo233.worldbox.client.photo.PhotoPinClient.commandShoot(guiX, guiY);
-        source.sendSuccess(() -> Component.literal(String.format(java.util.Locale.ROOT,
-                "拍照已排队：gui=(%.0f,%.0f)，等这一帧渲染完截图并发送", guiX, guiY)), false);
-        return 1;
-    }
-
-    /** 左键的同一条路：在 (guiX, guiY) 所指地面落一个标点。 */
-    private static int photoPin(CommandSourceStack source, double guiX, double guiY) {
-        com.yumo233.worldbox.client.photo.PinTarget pin =
-                com.yumo233.worldbox.client.photo.PhotoPinClient.commandPin(guiX, guiY);
-        String line = pin == null
-                ? String.format(java.util.Locale.ROOT, "标点没落到地面（gui=%.0f,%.0f）", guiX, guiY)
-                : "标点已落：" + pin.sentence() + "（city=" + pin.cityId() + " owner=" + pin.polityId() + "）";
-        source.sendSuccess(() -> Component.literal(line), false);
-        LOGGER.info("[worldbox] {}", line);
-        return 1;
-    }
-
-    private static int photoPinClear(CommandSourceStack source) {
-        com.yumo233.worldbox.client.photo.PhotoPinClient.commandClearPin();
-        source.sendSuccess(() -> Component.literal("标点已清"), false);
-        return 1;
-    }
-
-    /**
-     * 标点的「下一轮发言自动带上」验证口：直接把这句话发给 AI（走 yumoai 的上下文提供者，
-     * 坐标句是 {@code AdvisorClient.contextText()} 拼进去的），不等输入框点发送。
-     *
-     * <p>脚本点不了 AUI 的发送按钮（同上，读 GLFW 真光标），所以用这个口把「标点 + 一句话」
-     * 这条链路跑通；聊天框里的回执照样是 yumoai 自己渲染的。</p>
-     */
-    private static int photoSay(CommandSourceStack source, String text) {
-        com.yumo233.yumoai.YumoAi.chat(text, null);
-        source.sendSuccess(() -> Component.literal("已发送：" + text), false);
-        return 1;
-    }
-
-    /**
-     * 把 yumoai 记下的最近一轮助手原文打到日志（OBSERVE 口：AUI 聊天框是重画的，
-     * 不回读截图就拿不到「回答里有没有引用坐标/天数」的机器读数）。
-     */
-    private static int photoLast(CommandSourceStack source) {
-        String answer = com.yumo233.yumoai.core.YumoAiSession.history().lastAssistant();
-        String line = answer == null || answer.isEmpty() ? "（本轮还没有助手回复）" : answer;
-        source.sendSuccess(() -> Component.literal(line), false);
-        LOGGER.info("[worldbox] 助手原文：{}", line);
         return 1;
     }
 
