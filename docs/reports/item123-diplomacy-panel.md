@@ -72,4 +72,7 @@
   那条路会让两个模组导出同一个包而 `ResolutionException`。
   越权答复的单测因此删掉（`AiActionRespondMailTest`），覆盖由 `AdvisorMailGameTest` 的
   `only_receiver_can_answer_mail` 顶替。
-- 门禁：`GATES.md` 自 G317 起追加（G316 已被 yumoai 1.1.6 那条占用）；CI 实测读数写在那里。
+- 门禁：`GATES.md` G317~G323 已写（G316 被 yumoai 1.1.6 那条占用），每条都带真实命令与实测读数。
+  整条线的云端读数（PR #42，CI run 48134343873）：`build pass 1m9s`、单测 531 例全过、
+  `game-test pass 5m33s`、512 与 1024 两档各 `All 98 required tests passed :)`，
+  新四条 GameTest 在两档都 ok。本轮不拍真机截图（视觉槽被 item 122 占用）。
