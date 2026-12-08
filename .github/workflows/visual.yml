@@ -27,6 +27,10 @@ on:
         description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
         default: 'visual-v4'
+      scenario_args:
+        description: '追加给场景脚本的参数（例：worldbox 疆域组 --scenes=wide,teal --points=x,z,x,z）'
+        type: string
+        default: ''
 
 jobs:
   shot:
@@ -43,3 +47,4 @@ jobs:
       java_version: '21'
       mc_major: '1.21'
       scaffold_ref: ${{ inputs.scaffold_ref || 'visual-v4' }}
+      scenario_args: ${{ inputs.scenario_args || '' }}
