@@ -26,6 +26,9 @@ OUT="$ROOT/docs/debug_shots/nameplate-hd/sweep"
 TMP="$ROOT/.tmp-hd/sweep"
 LOG="$ROOT/run/logs/latest.log"
 mkdir -p "$OUT" "$TMP"
+# 横幅判据要按 GUI 像素量（G240 的整数倍基准就是 GUI 缩放），从 options.txt 取
+GSCALE=$(grep -a "^guiScale:" "$ROOT/run/options.txt" 2>/dev/null | cut -d: -f2 | tr -d ' ')
+GSCALE="${GSCALE:-2}"
 
 TARGET=(540 86 730)
 # 水平方向 = (基准相机 560,120,560 − 瞄准点) 的水平分量归一化。
@@ -36,6 +39,9 @@ UDIR=(0.114604 0.194836 -0.974183)
 CAM_RISE_MAX=40
 CAM_RISE_K=0.13
 DISTS="${G246_DISTS:-50 120 300 600 900 1280}"
+# 冻结噪声底上限（%）：同状态连拍两张的变化像素占比。参考值 0.5%~2%
+# （云/水/生物走动 + 天数文字），超过 4% 说明时间/天气/云真的在动，差集不可信。
+NOISE_MAX_PCT="${NOISE_MAX_PCT:-4.0}"
 
 json_esc() { local s="$1"; s=${s//\\/\\\\}; s=${s//\"/\\\"}; printf '%s' "$s"; }
 scmd() { "$M" -s "$S" call mc.runCommand "{\"command\":\"$(json_esc "$1")\"}" >/dev/null 2>&1; }
@@ -90,6 +96,36 @@ log_assert() {
   else
     echo "  [FATAL] 日志里没出现 $pat（$desc）" >&2
     exit 3
+  fi
+}
+
+# 横幅在场断言（监工 2026-12-08 要求）：on 图里必须能定位出「视角被强制」横幅，
+# 定位不到就说明这一档 force=near 没生效、拍的可能不是透视段 → 整档废图。
+# 横幅由 SandboxHud.renderForcedBanner 无条件画（/worldbox ui hud off 关不掉它），
+# 所以关 HUD 的扫描图里照样有，判据与 g240_shots.sh 的正交段同一套。
+banner_assert() { # 参数：on 图  距离
+  local shot_file="$1" d="$2"
+  if ! python "$ROOT/tools/g240_banner.py" --shot "$shot_file" --gui-scale "$GSCALE" \
+       --banner-only --json "$TMP/banner-${d}.json" >"$TMP/banner-${d}.txt" 2>&1; then
+    echo "  [FATAL] ${d} 格 on 图里定位不到「视角被强制」横幅，这一档废图（详见 $TMP/banner-${d}.txt）" >&2
+    BANNER_BAD=1
+  else
+    echo "  [ok] ${d} 格 on 图横幅在场：$(grep -a '横幅带' "$TMP/banner-${d}.txt" | head -1)"
+  fi
+}
+
+# 冻结复核（监工 2026-12-08 要求）：远档同状态再拍一张 off2，量「动画噪声底」。
+# 时间/天气/云/天数在两张之间动没动，就是这个数；噪声底超标说明差集不可信。
+noise_floor() { # 参数：距离  off 图  off2 图
+  local d="$1" a="$2" b="$3" out frac
+  out=$(python "$ROOT/tools/g246_noise.py" --a "$a" --b "$b" 2>/dev/null || true)
+  [ -n "$out" ] || { echo "  [warn] ${d} 格噪声底量不出来（off2 缺失？）" >&2; return 0; }
+  frac=$(printf '%s' "$out" | sed -n 's/.*frac=\([0-9.]*\)%.*/\1/p')
+  echo "  [info] ${d} 格冻结噪声底（off vs off2，同状态同间隔）：$out"
+  printf '%s\t%s\n' "$d" "$out" >>"$TMP/noise.tsv"
+  if [ -n "$frac" ] && awk -v f="$frac" -v m="$NOISE_MAX_PCT" 'BEGIN{exit !(f>=m)}'; then
+    echo "  [FATAL] ${d} 格噪声底 ${frac}% ≥ ${NOISE_MAX_PCT}%：时间/天气/云在两张之间动了，差集不可信" >&2
+    NOISE_BAD=1
   fi
 }
 
@@ -151,6 +187,10 @@ echo "== 距离扫描（$DISTS 格）=="
 : >"$TMP/diag.tsv"
 MODE_BAD=0
 CULL_BAD=0
+BANNER_BAD=0
+NOISE_BAD=0
+# 每档一行（TAB）：距离  <g246_noise.py 的整行读数> → 报告里当冻结证据
+: >"$TMP/noise.tsv"
 for D in $DISTS; do
   read -r CX CY CZ < <(python - "$D" "${TARGET[@]}" "${UDIR[@]}" "$CAM_RISE_MAX" "$CAM_RISE_K" <<'PY'
 import sys, math
@@ -193,10 +233,23 @@ PY
     echo "  [FATAL] ${D} 格本帧画 0 块：近处不该被剔除" >&2
     CULL_BAD=1
   fi
+  # 远档两张差集要干净：拍前再钉一次时间与天气（天锁了也不改画质，但天数/云动了会污染差集）
+  if [ "$D" -ge 600 ]; then
+    scmd "/time set 6000"; scmd "/weather clear"; sleep 1
+  fi
   scmd "/worldbox ui labels off"; sleep 1
   shot "$OUT/${D}-off.png"
+  if [ "$D" -ge 600 ]; then
+    # 同状态再拍一张（间隔与 off→on 同量级）：量出来的就是动画噪声底（云/水/生物/天数），
+    # 没有这张，差集里剩下几块碎块就分不清是「还在画的小牌」还是「世界在动」。
+    sleep 1.2
+    shot "$OUT/${D}-off2.png"
+    noise_floor "$D" "$OUT/${D}-off.png" "$OUT/${D}-off2.png"
+  fi
   scmd "/worldbox ui labels on"; sleep 1.2
   shot "$OUT/${D}-on.png"
+  # 横幅不在 = 这一档根本不是透视段（可能是 auto 切到了正交），整档废图
+  banner_assert "$OUT/${D}-on.png" "$D"
   python "$ROOT/tools/g240_plate_boxes.py" "$OUT/${D}-off.png" "$OUT/${D}-on.png" >"$TMP/${D}-boxes.txt" 2>&1 || true
   NB=$(grep -ac 'x=' "$TMP/${D}-boxes.txt" || true)
   echo "  [info] ${D} 格：差集 ${NB} 块牌"
@@ -227,5 +280,15 @@ if [ "${CULL_BAD:-0}" = 1 ]; then
   echo "  [FATAL] 有档位的画牌数/剔除数不符合新门槛（见上），整批扫描作废" >&2
   exit 8
 fi
+if [ "${BANNER_BAD:-0}" = 1 ]; then
+  echo "  [FATAL] 有档位的 on 图里定位不到「视角被强制」横幅，透视段没钉住，整批扫描作废" >&2
+  exit 9
+fi
+if [ "${NOISE_BAD:-0}" = 1 ]; then
+  echo "  [FATAL] 有档位的冻结噪声底超标（见下），差集被时间/天气/云污染，整批扫描作废" >&2
+  exit 10
+fi
+echo "== 每档冻结噪声底（$TMP/noise.tsv，远档才有）=="
+cat "$TMP/noise.tsv"
 echo "== 每档诊断读数（$TMP/diag.tsv）=="
 cat "$TMP/diag.tsv"

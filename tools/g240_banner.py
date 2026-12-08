@@ -66,6 +66,38 @@ def load_lum(path):
     return a.max(axis=2)
 
 
+def fill_columns(lum, y0, y1, dark_frac_min=0.5, gap_max=6):
+    """横幅底色的横向范围 (x0, x1)（带内暗像素占比 ≥ dark_frac_min 的最外两列之间）。
+
+    为什么要先切这一刀：底色是 0xC0000000，带外的场景保持原亮度。
+    远机位（600/900/1280 格）天空本来就亮，带外亮像素与带内白字被 `text_groups`
+    的 UI_GAP 合并成一整块（实测 x0..854 全算成文字），切出来的「汉字段」变成
+    166 像素的宽亮块、笔画众数 24 → 判「横幅在场」必假红。
+    底色范围就是横幅的水平外延（fill 从 x-4 到 x+width+4），先把带内白字裁到里面。
+    底色被白字打断时会裂成小段，用 gap_max 把小缝并回去（实测缝 ≤2 列）。
+    """
+    band = lum[y0:y1, :] <= FILL_ALPHA_DARK
+    frac = band.mean(axis=0)
+    hot = frac >= dark_frac_min
+    runs = []
+    x = 0
+    n = len(hot)
+    while x < n:
+        if hot[x]:
+            x0 = x
+            while x < n and hot[x]:
+                x += 1
+            if runs and x0 - runs[-1][1] <= gap_max:
+                runs[-1] = (runs[-1][0], x)
+            else:
+                runs.append((x0, x))
+        else:
+            x += 1
+    if not runs:
+        return None
+    return max(runs, key=lambda r: r[1] - r[0])
+
+
 def find_bands(lum, gui_scale):
     """返回所有「一整行里暗像素够多」的连续行段 [(y0,y1), ...]。"""
     H, W = lum.shape
@@ -300,6 +332,13 @@ def main():
     scored = []
     for (c0, c1) in [bh[0] for bh in candidates]:
         bm = lum[c0:c1, :] >= TEXT_THR
+        # 先按底色范围把白字裁进横幅里：远机位带外天空是亮的，不裁会把带外亮像素
+        # 当文字切进来（见 fill_columns 的注释）。
+        fill = fill_columns(lum, c0, c1)
+        if fill and (fill[1] - fill[0]) >= int(0.2 * W):
+            keep = np.zeros_like(bm)
+            keep[:, fill[0]:fill[1]] = bm[:, fill[0]:fill[1]]
+            bm = keep
         groups = text_groups(bm)
         if not groups:
             scored.append({"y0": c0, "y1": c1, "score": 0, "why": "带内没有纯白文字",
@@ -350,6 +389,12 @@ def main():
 
     y0, y1 = best["y0"], best["y1"]
     band_mask = lum[y0:y1, :] >= TEXT_THR
+    fill = fill_columns(lum, y0, y1)
+    if fill and (fill[1] - fill[0]) >= int(0.2 * W):
+        keep = np.zeros_like(band_mask)
+        keep[:, fill[0]:fill[1]] = band_mask[:, fill[0]:fill[1]]
+        band_mask = keep
+        out["fill_columns"] = [fill[0], fill[1]]
     # 把带内墨迹裁到「横幅那一块文字」的列范围：AUI HUD 面板的字跟横幅同处一带，
     # 不裁掉的话后面的 ink_bbox / 字簇切分 / 汉字段判定全会把面板算进去。
     gx0, gx1 = best["group"]
