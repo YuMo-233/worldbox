@@ -106,65 +106,131 @@ def ui_tree():
 
 
 # --------------------------------------------------------------------------- AUI 调试服务器
-_ATTACHED = None
+# 调试服的 sessionId 是按**连接**存的（DebugWebSocketConnection 每条连接一个
+# DebugProtocolSession），所以整个脚本只开一条 WebSocket，先在连接里
+# Target.attach 拿 sessionId，后续 DOM.* 都带它。旧版每次调用新开连接，
+# sessionId 存不住，DOM 命令一律报 Session is detached。
+_AUI = {"conn": None, "seq": 0, "sessions": {}, "token": None}
 
 
-def _attach_once():
-    """AUI 调试服务器的 DOM 命令要先挂一个 target；没挂就先挂上。"""
-    global _ATTACHED
-    if _ATTACHED is not None:
-        return
-    targets = aui_safe("Target.list")
-    if not targets:
-        raise SystemExit("AUI Target.list 没给任何目标")
-    target = targets[0] if isinstance(targets, list) else targets
-    _ATTACHED = target
-    print("aui attach %s" % json.dumps(target, ensure_ascii=False)[:160])
-
-
-def aui_safe(method, params=None, timeout=20):
-    try:
-        return aui(method, params, timeout)
-    except SystemExit:
-        return None
-
-
-def aui(method, params=None, timeout=20):
-    if method.startswith("DOM."):
-        _attach_once()
-    import websocket
+def _aui_token():
+    if _AUI["token"] is not None:
+        return _AUI["token"]
     token = ""
-    for candidate in (os.path.join(HERE, "..", "run", "apricity", "debug.json"),):
-        if os.path.exists(candidate):
-            with open(candidate, encoding="utf-8") as f:
-                token = json.load(f).get("token", "")
-    conn = websocket.create_connection(WS_URL + "?token=" + urllib.parse.quote(token), timeout=timeout)
-    conn.send(json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}))
-    reply = json.loads(conn.recv())
-    conn.close()
-    if "error" in reply:
-        raise SystemExit("AUI %s 失败：%s" % (method, json.dumps(reply["error"], ensure_ascii=False)))
-    return reply.get("result")
+    candidate = os.path.join(HERE, "..", "run", "apricity", "debug.json")
+    if os.path.exists(candidate):
+        with open(candidate, encoding="utf-8") as f:
+            token = json.load(f).get("token", "")
+    if not token:
+        raise SystemExit("找不到 AUI 调试服 token（%s）" % candidate)
+    _AUI["token"] = token
+    return token
+
+
+def _aui_conn():
+    if _AUI["conn"] is not None:
+        return _AUI["conn"]
+    import websocket
+    _AUI["conn"] = websocket.create_connection(
+        WS_URL + "?token=" + urllib.parse.quote(_aui_token()), timeout=20)
+    return _AUI["conn"]
+
+
+def aui(method, params=None):
+    """一条 JSON-RPC 2.0 调用；失败抛 SystemExit（脚本口径，非库）。"""
+    conn = _aui_conn()
+    _AUI["seq"] += 1
+    rid = _AUI["seq"]
+    conn.send(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}))
+    while True:
+        reply = json.loads(conn.recv())
+        if reply.get("id") != rid:
+            continue
+        if "error" in reply:
+            raise SystemExit("AUI %s 失败：%s" % (method, json.dumps(reply["error"], ensure_ascii=False)))
+        return reply.get("result")
+
+
+def _targets():
+    return (aui("Target.list") or {}).get("targets") or []
+
+
+def _session_for(target_id):
+    sid = _AUI["sessions"].get(target_id)
+    if sid:
+        return sid
+    res = aui("Target.attach", {"targetId": target_id}) or {}
+    sid = res.get("sessionId")
+    if not sid:
+        raise SystemExit("AUI Target.attach 没给 sessionId：%s" % json.dumps(res, ensure_ascii=False)[:200])
+    _AUI["sessions"][target_id] = sid
+    print("aui attach %s (%s)" % (res.get("path"), target_id))
+    return sid
+
+
+def _aui_find(selector):
+    """在所有活着的 Document 里找元素，返回 (targetId, sessionId, nodeId)。"""
+    last = None
+    for attempt in range(2):
+        for target in _targets():
+            if not target.get("active"):
+                continue
+            tid = target.get("targetId")
+            try:
+                sid = _session_for(tid)
+                node = (aui("DOM.query", {"sessionId": sid, "selector": selector}) or {}).get("nodeId")
+            except SystemExit as exc:
+                last = exc
+                _AUI["sessions"].pop(tid, None)
+                continue
+            if node:
+                return tid, sid, node
+        if attempt == 0:
+            _AUI["sessions"].clear()
+    if last is not None:
+        raise last
+    return None, None, None
 
 
 def aui_query(selector):
-    """按 id 找元素（AUI 的 DOM.query 用 CSS 选择器）。"""
-    return aui("DOM.query", {"selector": selector})
+    """按 CSS 选择器找元素，返回 nodeId；找不到返回 None。"""
+    return _aui_find(selector)[2]
 
 
 def aui_click(selector):
-    aui("DOM.click", {"selector": selector})
-    print("aui click %s" % selector)
+    tid, sid, node = _aui_find(selector)
+    if not node:
+        raise SystemExit("AUI 里找不到元素 %s（当前 target：%s）" % (
+            selector, [t.get("path") for t in _targets()]))
+    res = aui("DOM.click", {"sessionId": sid, "nodeId": node})
+    print("aui click %s -> %s" % (selector, json.dumps(res, ensure_ascii=False)))
 
 
 def aui_text(selector):
-    return (aui("DOM.getText", {"selector": selector}) or {}).get("text")
+    tid, sid, node = _aui_find(selector)
+    if not node:
+        return None
+    return (aui("DOM.getText", {"sessionId": sid, "nodeId": node}) or {}).get("text")
+
+
+def aui_box(selector):
+    tid, sid, node = _aui_find(selector)
+    if not node:
+        return None
+    return aui("DOM.getBoxModel", {"sessionId": sid, "nodeId": node})
+
+
+def aui_fill(selector, value):
+    tid, sid, node = _aui_find(selector)
+    if not node:
+        raise SystemExit("AUI 里找不到输入框 %s" % selector)
+    res = aui("DOM.fill", {"sessionId": sid, "nodeId": node, "value": value})
+    print("aui fill %s -> %s" % (selector, json.dumps(res, ensure_ascii=False)))
 
 
 def chat_ready():
     """当前界面是不是 yumoai 聊天屏：有 ya-input / ya-send 就算。"""
-    doc = aui("DOM.query", {"selector": "#" + CHAT_SEND_ID})
-    return bool(doc)
+    return bool(aui_query("#" + CHAT_SEND_ID))
 
 
 # --------------------------------------------------------------------------- 真机输入
@@ -304,17 +370,19 @@ def step_open_chat(args):
 
 
 def check_buttons():
-    for bid in (PIN_BUTTON_ID, PHOTO_BUTTON_ID):
-        el = aui("DOM.query", {"selector": "#" + bid})
-        if not el:
+    boxes = {}
+    for bid in (PIN_BUTTON_ID, PHOTO_BUTTON_ID, CHAT_SEND_ID, CHAT_INPUT_ID):
+        node = aui_query("#" + bid)
+        if not node:
             raise SystemExit("聊天屏里没有 #%s（worldbox 注入失败？看游戏日志）" % bid)
-    print("两个按钮都在：%s / %s" % (PIN_BUTTON_ID, PHOTO_BUTTON_ID))
+        boxes[bid] = aui_box("#" + bid)
+    print("按钮盒：%s" % json.dumps(boxes, ensure_ascii=False))
 
 
 def step_shot01(args):
     step_open_chat(args)
     check_buttons()
-    shot(args.out, "01-chat-buttons%s.png" % args.tag)
+    shot(args.out, "01-chat%s.png" % args.tag)
 
 
 def step_photo_mode(args):
@@ -324,7 +392,7 @@ def step_photo_mode(args):
     time.sleep(1.0)
     state = screen_state()
     print("当前界面：%s（应为 null，取景框在世界里）" % state.get("name"))
-    shot(args.out, "02-photo-mode%s.png" % args.tag)
+    shot(args.out, "02-viewfinder%s.png" % args.tag)
 
 
 def step_shoot(args):
@@ -366,6 +434,29 @@ def step_shot04(args):
     shot(args.out, "04-pin%s.png" % args.tag)
 
 
+def step_burst(args):
+    """G268：连拍三张（每张一次 sendPhoto，各自带 1 张图）。"""
+    for i in range(3):
+        step_open_chat(args)
+        check_buttons()
+        aui_click("#" + PHOTO_BUTTON_ID)
+        for _ in range(40):
+            if not screen_state().get("name"):
+                break
+            time.sleep(0.25)
+        http("/api/control", {"state": "human"})
+        real_click(*center_gui())
+        for _ in range(60):
+            if chat_ready():
+                break
+            time.sleep(0.5)
+        print("burst %d/3 已发" % (i + 1))
+        time.sleep(2.0)
+    # 等最后一轮回复写完再截图（等不到也照拍）
+    time.sleep(8.0)
+    shot(args.out, "05-burst%s.png" % args.tag)
+
+
 STEPS = {
     "ensure-world": ensure_world,
     "open-chat": step_open_chat,
@@ -376,6 +467,7 @@ STEPS = {
     "shot03": step_shot03,
     "pin-mode": step_pin_mode,
     "shot04": step_shot04,
+    "burst": step_burst,
 }
 
 
