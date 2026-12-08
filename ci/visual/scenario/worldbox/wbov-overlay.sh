@@ -4,10 +4,15 @@
 #   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
 #   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
 #
-# 云端换窗口尺寸只有一个口子：启动时读 run/options.txt 的 overrideWidth/overrideHeight
-# （MDG 的 runClient 吃不起 --width/--height，见 ci/visual/client.sh 注释）。所以第二个窗口组
-# 必须换 options 再重启客户端——这就是本文件和 options-1536x864.txt 存在的理由，
-# G-WBOV-08 的白名单已把这两个文件写进去并注明缘由。
+# 云端换窗口尺寸要动两个口子，缺一个都可能不生效（run 48167928907 实测：只写 options 没换成功）
+#   1) run/options.txt 的 guiScale + overrideWidth/overrideHeight（MC 侧读；MDG 的 runClient
+#      吃不起 --width/--height，见 ci/visual/client.sh 注释）
+#   2) run/config/fml.toml 的 earlyWindowWidth/earlyWindowHeight（NeoForge 侧读）
+# 实测证据：NeoForge 的早期显示窗（fml_earlydisplay DisplayWindow）在 MC 主类之前就按
+# FMLConfig 的 earlyWindowWidth/Height（默认 854×480）建了 GLFW 窗，MC 的 Window 接管这个窗，
+# options 里的 overrideWidth/Height 实测没改到它（run 48167928907 组 2 仍是 854×480、guiScale 2）。
+# 所以第二个窗口组必须换 options **和** fml.toml 再重启客户端——这就是本文件、
+# options-1536x864.txt 存在的理由，G-WBOV-08 白名单已把这两个文件写进去并注明缘由。
 #
 # 每组三态（态的语义与 tools/overlay_audit/wbov_overlay_gate.py 的判据一一对应）：
 #   a 事件日志开 + 有选中   → #eventlog 与 #selpanel 都可见，宽度 = 预算形态宽
@@ -81,6 +86,46 @@ state_probe() {
     probe_rects "$key" "$state"
 }
 
+# 改 NeoForge 早期显示窗的尺寸（fml.toml 顶层键，night-config 的 `key = value` 写法）。
+# 文件由 FML 首次启动时生成；已存在就就地改两行，键缺了就补。
+set_fml_window() {
+    local w="$1" h="$2" cfg="$RUN_DIR/config/fml.toml"
+    mkdir -p "$RUN_DIR/config"
+    if [ -f "$cfg" ]; then
+        sed -i -E "s/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = $w/" "$cfg"
+        sed -i -E "s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = $h/" "$cfg"
+        grep -q '^earlyWindowWidth' "$cfg" || printf 'earlyWindowWidth = %s\n' "$w" >>"$cfg"
+        grep -q '^earlyWindowHeight' "$cfg" || printf 'earlyWindowHeight = %s\n' "$h" >>"$cfg"
+    else
+        printf 'earlyWindowWidth = %s\nearlyWindowHeight = %s\n' "$w" "$h" >"$cfg"
+    fi
+    echo "  $cfg："
+    grep -E '^earlyWindow(Width|Height)' "$cfg" | sed 's/^/    /'
+}
+
+# 等客户端真的换了窗口：读日志里最后一条 RECT-BEGIN 的 window=。
+# 组 2 换 options 重启后窗口若没换成功（Xvfb 屏只有 1280×800，GLFW 未必肯开更大的窗），
+# 三态会全白跑 → 先在门口挡住并把最后一条窗口行打清楚，别浪费后面的时间。
+wait_client_window() {
+    local want="$1" i line
+    for i in $(seq 1 15); do
+        vb_cmd '/worldbox ui rects' >/dev/null 2>&1 || true
+        sleep 2
+        line=$(tail -c 400000 "$LOG" 2>/dev/null | grep -a 'RECT-BEGIN' | tail -n 1)
+        case "$line" in
+            *"window=$want"*)
+                echo "  客户端窗口已是 $want（第 $i 次确认）"
+                echo "  生效配置：$(grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" 2>/dev/null | tr '\n' ' ')"
+                echo "  fml.toml：$(grep -E '^earlyWindow(Width|Height)' "$RUN_DIR/config/fml.toml" 2>/dev/null | tr '\n' ' ')"
+                return 0 ;;
+        esac
+    done
+    echo "  【警告】客户端窗口不是 $want，最后一条窗口行：$line" >&2
+    echo "  【警告】options：$(grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" 2>/dev/null | tr '\n' ' ')" >&2
+    echo "  【警告】fml.toml：$(grep -E '^earlyWindow(Width|Height)' "$RUN_DIR/config/fml.toml" 2>/dev/null | tr '\n' ' ')" >&2
+    return 1
+}
+
 # 建局：新世界 → 进沙盘 → 冻结时间天气 → 三城推进到第 60 天。
 # 只做 HUD 需要的世界状态，不动相机、不拍图。
 bootstrap_world() {
@@ -100,7 +145,23 @@ bootstrap_world() {
     srv '/execute in worldbox:sandbox run time set 6000'
     srv '/execute in worldbox:sandbox run weather clear'
     srv "/worldbox setup three $SEED"
-    sleep 3
+    # setup 铺三城要 30~40 秒，而 scaffold 的服务端调用有上限（ScaffoldServer 的服务端线程调用
+    # 超时 30 s → 回 {"ok":false,"error":"timeout"}），但服务端线程会把铺城跑完（回执后面才打进
+    # 服务端日志）。所以**不认回包**，改轮询「能不能选中城 #1」来判三城是否真的到位。
+    echo "  等三城铺完（setup 回包可能是 timeout，改轮询 city:1）"
+    local i reply ready=0
+    for i in $(seq 1 25); do
+        reply=$(VB_HTTP_TIMEOUT=90 vb_server_cmd '/worldbox ui select "city:1"')
+        case "$reply" in
+            *'"ok":true'*'count=1'*) ready=1; break ;;
+        esac
+        sleep 3
+    done
+    if [ "$ready" = "1" ]; then
+        echo "  三城就绪（第 $i 次轮询选中 city:1）"
+    else
+        echo "  【警告】等不到 city:1，最后回包：$reply" >&2
+    fi
     srv '/worldbox sim attack 1 2'
     srv '/worldbox sim tick 40'
     sleep 3
@@ -110,14 +171,19 @@ bootstrap_world() {
 
 # 一组三态。hud/panel 开关全开（默认就是开，这里显式钉一遍），labels 关掉省 llvmpipe 的活。
 run_group() {
-    local key="$1"
+    local key="$1" reply
     echo
     echo "== 组 $key：三态取证 =="
     srv '/worldbox ui hud on'
     srv '/worldbox ui panel on'
     srv '/worldbox ui labels off'
     sleep 2
-    srv '/worldbox ui select "city:16"'
+    reply=$(VB_HTTP_TIMEOUT=90 vb_server_cmd '/worldbox ui select "city:1"')
+    log_reply "$reply" '/worldbox ui select "city:1"'
+    case "$reply" in
+        *'count=1'*) ;;
+        *) echo "  【警告】没选中 city:1（count≠1）→ #selpanel 不会出现，a 态必红" >&2 ;;
+    esac
     sleep 3
     state_begin
     force_rebuild
@@ -152,8 +218,10 @@ sleep 2
 cp "$HERE/options-1536x864.txt" "$RUN_DIR/options.txt"
 echo "  已写入 $RUN_DIR/options.txt："
 grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" | sed 's/^/    /'
+set_fml_window 1536 864
 bash "$LIB/client.sh" start || echo "  【警告】第二组客户端启动失败" >&2
 sleep 3
+wait_client_window 1536x864 || true
 bootstrap_world wbov-g2
 run_group g2
 cp "$LOG" "$OUT/g2-client.log" 2>/dev/null || true
