@@ -84,12 +84,12 @@
 **产品代码一个键位没改**，云端用配置绕：`ci/visual/scenario/worldbox/options.txt` 里只写
 
 ```
-key_key.key.advancements:key.keyboard.unknown
+key_key.advancements:key.keyboard.unknown
 ```
 
-把原版成就键置空（原版 KeyMapping 名是 `key.advancements`，options 行前缀 `key_key.`），
+把原版成就键置空（原版 KeyMapping 名是 `key.advancements`，options 行是 `key_` + 注册名，即 `key_key.advancements`），
 L 就只落到外交面板上。
 
-**踩过的坑（别再试）：** 写 mod 自己的键位行（`key_key.worldbox.key.diplomacy:key.keyboard.k`）**无效**——
+**踩过的坑（别再试）：** ①多写一层 `key.`（`key_key.key.advancements`）会静默不生效，正确写法是 `key_` + 注册名；②写 mod 自己的键位行（`key_worldbox.key.diplomacy:key.keyboard.k`）**无效**——
 mod 的 `KeyMapping` 在 options.txt 读完以后才注册，那一行会被原样回写、但从不作用到 mapping 上，
 实测按 K 毫无反应、按 L 仍开成就界面（探针 run 48185861626：同世界按 J 能开设置页，证明不是世界/玩家问题）。
