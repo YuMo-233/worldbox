@@ -1,0 +1,78 @@
+package com.yumo233.worldbox.client.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * 设置界面按钮命中判定。包一层纯几何，才能在没起客户端的情况下钉死「哪个坐标点中哪个按钮」
+ * （真机点 AUI 按钮曾经不触发，桥就是靠这份判定补上的，见 {@code GameSetupScreen#handleClick}）。
+ */
+class SetupHitTestTest {
+
+    private static SetupHitTest.Box box(String id, double x, double y, double w, double h) {
+        return new SetupHitTest.Box(id, x, y, w, h);
+    }
+
+    @Test
+    void click_inside_start_button_hits_ui_start() {
+        List<SetupHitTest.Box> boxes = List.of(
+                box("ui-start", 100, 20, 96, 24),
+                box("ui-next", 200, 20, 96, 24));
+        assertEquals("ui-start", SetupHitTest.hit(boxes, 148, 32));
+        assertEquals("ui-next", SetupHitTest.hit(boxes, 240, 40));
+    }
+
+    @Test
+    void click_on_rule_apply_button_returns_its_rule_id() {
+        List<SetupHitTest.Box> boxes = List.of(
+                box("ui-start", 100, 20, 96, 24),
+                box("apply-startPopulation", 60, 150, 44, 20));
+        assertEquals("apply-startPopulation", SetupHitTest.hit(boxes, 70, 160));
+    }
+
+    @Test
+    void click_outside_every_box_hits_nothing() {
+        List<SetupHitTest.Box> boxes = List.of(
+                box("ui-start", 100, 20, 96, 24),
+                box("apply-worldSize", 60, 150, 44, 20));
+        assertNull(SetupHitTest.hit(boxes, 10, 10));
+        assertNull(SetupHitTest.hit(boxes, 500, 400));
+        // 右／下边界是开区间，贴着右／下沿的那一像素不算命中。
+        assertNull(SetupHitTest.hit(boxes, 196, 32));
+        assertNull(SetupHitTest.hit(boxes, 148, 44));
+    }
+
+    @Test
+    void overlapping_boxes_resolve_to_the_later_one() {
+        List<SetupHitTest.Box> boxes = List.of(
+                box("ui-start", 100, 20, 96, 24),
+                box("apply-startPopulation", 120, 30, 44, 20));
+        assertEquals("apply-startPopulation", SetupHitTest.hit(boxes, 130, 40));
+    }
+
+    @Test
+    void zero_sized_and_null_boxes_are_not_clickable() {
+        List<SetupHitTest.Box> boxes = java.util.Arrays.asList(
+                box("ui-start", 100, 20, 0, 24),
+                box("ui-next", 200, 20, 96, 0),
+                null,
+                box("apply-worldSize", 60, 150, 44, 20));
+        assertEquals("apply-worldSize", SetupHitTest.hit(boxes, 70, 160));
+        assertNull(SetupHitTest.hit(List.of(), 70, 160));
+        assertNull(SetupHitTest.hit(null, 70, 160));
+    }
+
+    @Test
+    void box_contains_uses_half_open_interval() {
+        SetupHitTest.Box box = box("ui-start", 100, 20, 96, 24);
+        assertTrue(box.contains(100, 20));
+        assertTrue(box.contains(195.9, 43.9));
+        assertFalse(box.contains(99.9, 20));
+        assertFalse(box.contains(100, 44));
+    }
+}

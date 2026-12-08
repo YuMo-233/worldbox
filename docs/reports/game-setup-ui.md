@@ -73,9 +73,9 @@
 - **截图进度**：`docs/debug_shots/game-setup/` 已有 `00-setup-scale1.png`（GUI 缩放 1）、`02-placing.png`（选点中）、
   `03-running.png`（进行·剩 1 国）、`04-next.png`（已结束 + 顶部「下一局」）；`01-setup.png` 是七改之前的旧版面，
   待按缩放 2 与缩放 1 各重拍一张覆盖。
-- **界面本身没在真机点过（点击路径）**：真机上点 AUI 按钮没触发（`InputInjector.tap` 走 screen-event 层，
-  AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|end` 命令走的；按钮 → 网络包 → `GameSetupService`
-  这条链路由 GameTest g290–g295 覆盖。AUI 的真实点击仍待修（见 §7）。
+- **界面点击已补输入桥，但还没在真机复拍验证**：真机上点 AUI 按钮不触发（`InputInjector.tap` 走 screen-event 层，
+AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|end` 命令走的。现在界面自己算包围盒命中
+（见 §7 末段），离屏单测覆盖判定逻辑，真机那一下等叫号后随截图一起验。
 - **选点阶段别人落点的可见性**沿用现有 `SetupSyncService.pushGrid` 的行为，本轮没动。
 
 ## 6. 真机上怎么验（等叫号后照这个走）
@@ -114,6 +114,22 @@
 - 云端 CI（PR #39，run 48081361004）：`build` success；`game-test` 的 `sandbox.size=512` 用 `58.44 s`、
   `1024` 用 `1.837 min`，两档都 `94 GAME TESTS COMPLETE` + `All 94 required tests passed :)`
 
-已知没修的：真机上点 AUI 按钮不触发（screen-event 层返回 false），所以「点按钮开局」这条路只在 GameTest 里验过；
-要在真机点，得先给 AUI 的按钮加 `pointer-events` 之外的输入桥，或在 `GameSetupScreen` 里自算包围盒命中（同
-`PlacementConfirmHud` 的路子）。
+### 真机点击输入桥（`SetupHitTest` + `GameSetupScreen`）
+
+真机上 AUI 自己的 click 分发点不中按钮，根因是 AUI 只在 `activeElement != null` 时才补发 click
+（`dispatchMouseUpFollowupEvents`），而点按钮不聚焦任何输入框；`mcadb tap` 走的 screen-event 层也因此返回 false。
+做法照 `PlacementConfirmHud`：界面拿每个按钮的 `getBoundingClientRect()` 自己判命中。
+
+- `client/ui/SetupHitTest.java`：纯几何（`record Box(id,x,y,width,height)` + `hit(List<Box>,x,y)`，倒序遍历 =
+  后画的盖在上面，宽高非正跳过，半开区间），不碰 AUI/MC 类型，纯单测能钉死。
+- `GameSetupScreen`：覆写 `mouseClicked` → `handleClick(guiX,guiY,button)` → `SetupHitTest.hit(hitBoxes(),…)` →
+  命中 `activate(id)` 发同一种动作包、没命中返回 `false` 交回 AUI/原版（输入框还要吃事件）。`hitBoxes()` 覆盖
+  `ACTION_BUTTONS` 与 `RULE_BUTTONS` 两类，置灰（`isDisabled()`）的按钮不进列表。
+- 脚本点击桥：装有 aiscaffold（只是 `run/mods` 里的调试 mod）时，`ModList.get().isLoaded("aiscaffold")` →
+  `Class.forName` + `Proxy` 反挂 `InjectionHooks.register`，`click(guiX,guiY,button)` 直接进同一个 `handleClick`；
+  `removed()` 里卸载。整段 `try/catch`，挂不上只打一条日志 ⇒ **不对 aiscaffold 加编译期依赖**，正式包不受影响。
+
+读数（2026-12-08，本机）：`./gradlew test --rerun-tasks --console=plain` → `files=73 tests=503 failures=0 errors=0`；
+`SetupHitTestTest` 6 条 `failures="0" errors="0"`；`./gradlew build` → `build/libs/worldbox-1.0.0.jar` 重新产出。
+`SandboxSimTest.perf`（阈值 2 ms/tick）在本机被并行线的 MC 客户端抢 CPU 时会读到 3.5–4.1 ms 假红，
+空载 `--rerun-tasks` 连跑 4 次全过。
