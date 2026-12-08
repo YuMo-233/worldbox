@@ -144,8 +144,10 @@ def main(argv: list[str]) -> int:
             % json.dumps(battle.get("overlay") or {}, ensure_ascii=False)[:300])
         for key in ("zfight", "zfight8"):
             if battle.get(key):
-                say("%s（烧痕与地面贴合的抖动基线）：%s"
+                say("%s（烧痕与地面贴合的抖动基线；frozen=true 才有效——两帧 alpha 一致才测得到抖动）：%s"
                     % (key, json.dumps(battle.get(key), ensure_ascii=False)[:300]))
+        say("zfight 衰减时钟开关（两帧都必须 on，拍完关回 off）：%s"
+            % json.dumps(battle.get("zfight_freeze") or {}, ensure_ascii=False)[:300])
         say("footprint：%s" % json.dumps(battle.get("footprint") or {}, ensure_ascii=False)[:300])
 
         for gate in ("g169", "g170", "g172"):

@@ -82,6 +82,31 @@ class WarArtGeometryTest {
         assertEquals(0, expired.quadCount(), "满 10 秒血迹必须归零");
     }
 
+    /** 取证开关（Item 104 z-fight）：钉住衰减时钟后，同一个痕迹在不同 nowNanos 下 alpha 必须一致；
+     *  解冻后必须重新随真实时刻变淡 —— 否则「两帧对比」测的是时间差而不是空间抖动。 */
+    @Test
+    void frozenClockKeepsAlphaStable() {
+        long born = 1_000_000_000L;
+        WarArtGeometry.Trace trace = new WarArtGeometry.Trace(4L, 60, 60, born, false);
+        try {
+            WarArtGeometry.setFrozenClock(born + LIFETIME / 4);
+            FarGeometry a = WarArtGeometry.blood(List.of(trace), born + LIFETIME / 4, LIFETIME, FLAT);
+            FarGeometry b = WarArtGeometry.blood(List.of(trace), born + LIFETIME / 2, LIFETIME, FLAT);
+            assertEquals(a.quadCount(), b.quadCount(), "冻结后四边形数不该变");
+            assertTrue(a.quadCount() > 0, "冻结时刻的血迹还看得见，才谈得上测抖动");
+            for (int i = 0; i < a.colors.length; i++) {
+                assertEquals(a.colors[i], b.colors[i],
+                        "冻结后不同 nowNanos 的顶点色必须完全一致（第 " + i + " 个顶点）");
+            }
+        } finally {
+            WarArtGeometry.clearFrozenClock();
+        }
+        assertFalse(WarArtGeometry.clockFrozen(), "解冻后开关必须归位");
+        int a1 = WarArtGeometry.blood(List.of(trace), born + LIFETIME / 4, LIFETIME, FLAT).colors[0];
+        int a2 = WarArtGeometry.blood(List.of(trace), born + LIFETIME / 2, LIFETIME, FLAT).colors[0];
+        assertTrue((a1 >>> 24) > (a2 >>> 24), "解冻后越往后越淡：" + (a1 >>> 24) + " vs " + (a2 >>> 24));
+    }
+
     @Test
     void capturedBattleAddsFlames() {
         long born = 1_000_000_000L;

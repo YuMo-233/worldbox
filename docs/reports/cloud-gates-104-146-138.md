@@ -52,6 +52,21 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/cloud-gates-3 \
 
 **期望**：五组 + 遮挡组全绿，每组读数逐条打出来。
 
+**本轮对上一轮两条红的处置（协调者 2026-12-08 定夺；判据阈值与几何公式一个字节都没动）**：
+
+- **occl 从并集口径改成后帧口径**（`band_in_bbox_after(clean, g_occl, fp, "blood")`，色带只取墙帧）。
+  遮挡组问的是「墙立起来之后画面里还有没有血」。原来的 `band(后帧) | band(前帧)` 并集，会在墙已经把血
+  盖成灰之后仍从**干净帧**那一侧命中血像素 —— 等于把「这一帧之前地上有血」当成「这一帧墙里透出血」。
+  同一套逻辑在火焰上早就是这么做的（`band_in_bbox_after` 的存在理由就是「盒子里本来就有暖色地形，
+  并集会算成火焰」）。**期望仍是 0，没有放宽任何阈值**：只是让判据去测它真正要测的那件事。
+- **zfight 加「衰减冻结」取证开关**：血点 alpha 按真实时间衰减是产品行为，两次 HTTP 连拍之间真实有
+  1–1.5 s 间隔，这段间隔里的衰减被算进了「两帧血迹像素差 ≤ 5%」。新增 `/worldbox view war freeze on|off`
+  （`WarArtGeometry.setFrozenClock`）：连拍前把算 alpha 用的时钟钉住，两帧 alpha 完全一致，测到的才是
+  同机位的空间抖动。**`WarArtGeometry` 的衰减公式一字未改**（`age = clockNanos - bornNanos()` 里的
+  `clockNanos` 只在冻结时等于钉住值），痕迹的生灭仍走真实时间（`WarTraceBook.prune` 用真实 `nanoTime`），
+  5% 阈值不动。冻结状态打进读数（`battle.zfight_freeze`），两帧不冻结就判「未判定」而不是硬算成红。
+  另加一条纯 Java 单测 `WarArtGeometryTest.frozenClockKeepsAlphaStable` 钉住这个语义（云端 `./gradlew build` 会跑）。
+
 **实测（run [48030589414](https://github.com/YuMo-233/worldbox/actions/runs/48030589414)，artifact `visual-worldbox-38`）**：
 **4 绿 / 1 存疑 / 2 红**。红的两条都不是产品回归，是云端环境下的判据口径问题，逐条证据见下（判据没改，一个字节都没放宽）。
 
@@ -84,13 +99,15 @@ changed_in_bbox = 0.7539
 即：这 3px 是**干净帧的血、被墙盖成灰**，遮挡帧里一个血像素都没有（墙帧口径 0），
 footprint 里 75% 的像素变了 —— 遮挡物理上是有效的，`3` 来自「并集」口径。
 按火焰那条 `band_in_bbox_after()`（只用后帧色带）同口径算就是 0。
-**没有改**，留给 Item 104 负责人决定是否把这一行从并集改成后帧（改了才叫放宽，得有人签字）。
+这就是上面「occl 改成后帧口径」的逐像素依据：`band_in_bbox_after()` 的期望值仍然是 **0**，
+改的是判据测的对象（「墙后这一帧还有没有血」），不是阈值。
 
 **zfight 那条为什么红**：血带里两帧差异 0 px（≤ 基线 2），真正超的是「两帧血迹像素数 34 vs 22 差 35% > 5%」。
 血点四边形是按**真实时间**衰减的（`WarArtGeometry.java:189-190`：`age = nowNanos - trace.bornNanos()`、
 `life = 1 - age/lifetime`），而云端两张连拍各走一次 HTTP 截图，间隔约 1–1.5 s，这 12 px 就是这段间隔里的
-真实衰减，不是 z-fight。首个 war run（48024101614）同一对帧是 58 / 58、`ok=true` —— 这条在云端是**会飘的**，
-真机两帧间隔只有一两帧的时间才测得出「同帧抖动」。同样没改判据。
+真实衰减，不是 z-fight。首个 war run（48024101614）同一对帧是 58 / 58、`ok=true` —— 这条在云端是**会飘的**。
+处置：连拍前开 `/worldbox view war freeze on`（钉住 alpha 时钟）、拍完立刻 `off`，5% 阈值与衰减公式都不动，
+见上方「本轮对上一轮两条红的处置」。
 
 **A 段结论**：G168 / G170 / G171 / G172 云端可复现且全绿；G169 落在既有「存疑」口径里；
 occl 与 zfight 的红都是「云端取样方式与判据假设不符」，不是代码回归。三条里**只有 zfight 这一条建议
@@ -174,9 +191,11 @@ occl 与 zfight 的红都是「云端取样方式与判据假设不符」，不�
 
 ## 失败项与环境差异（如实记）
 
-1. **Item 104 的 occl / zfight 两条红**：不是产品回归，证据在 A 段（occl 的 3px 逐像素定位 = 干净帧的血被墙
-   盖成灰、遮挡帧 0；zfight 的 34 vs 22 = 云端两次截图间隔里血点按真实时间衰减）。两条都属于**判据口径**
-   与云端取样方式不符，需要 Item 104 负责人决定是否改口径；本 PR 没动。
+1. **Item 104 的 occl / zfight 两条红（上一轮 run 48030589414）**：已由协调者 2026-12-08 定夺为
+   「云端取样口径」问题，不是产品回归 —— occl 的 3px 是干净帧的血被墙盖成灰（后帧口径 0）；
+   zfight 的 34 vs 22 是两次截图间隔里血点按真实时间衰减。处置见 A 段开头：occl 改后帧口径
+   （期望仍是 0）、zfight 加衰减冻结开关（5% 阈值与 `WarArtGeometry` 衰减公式都不动）。
+   重跑读数见表。
 2. **G169 记「存疑」**：13s 帧 1 px、噪声基线 0 px、`stains=0`、`within_baseline=True` —— 既有口径就规定这种
    情况记存疑，不判红也不判绿。
 3. **`view info` 的「鼠标grab」可能早一帧**（B 段）：判据以 `/api/state` 的 `screen.mouseGrabbed` 为准。
