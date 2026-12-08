@@ -75,8 +75,9 @@
 ## CI
 
 - PR #35：https://github.com/YuMo-233/worldbox/pull/35
-- 分支 head：`5f006b4b7d7eb3c90ef3f27ad9ee79b6f427581a`
-- run 48035697831（https://github.com/YuMo-233/worldbox/actions/runs/48035697831）：`build` conclusion=success、`game-test` conclusion=success。
+- 分支 head：`4ec5894d6377a599ac460a8e46da02ccbaee37ea`（本报告提交）
+- run 48040405089（https://github.com/YuMo-233/worldbox/actions/runs/48040405089，head `4ec5894`，10:35:15Z 完成）：`build` conclusion=success、`game-test` conclusion=success。
+- 早前 run 48035697831（head `5f006b4`，仅 1.1.5 依赖升级）同样两绿。
 
 ## 提交链
 
