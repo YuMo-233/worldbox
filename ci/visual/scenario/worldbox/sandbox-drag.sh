@@ -114,8 +114,8 @@ def g(pat, s, d="?"):
 
 rows = {
     "G_TAKEN": g(r"被接管=(\w+)", t),
-    "G_BX": g(r"相机XZ \((-?[\d.]+),", tail),
-    "G_BZ": g(r"相机XZ \(-?[\d.]+,(-?[\d.]+)\)", tail),
+    "G_BX": g(r"^\((-?[\d.]+),", tail),
+    "G_BZ": g(r"^\(-?[\d.]+,(-?[\d.]+)\)", tail),
     "G_AX": g(r"→\((-?[\d.]+),", tail),
     "G_AZ": g(r"→\(-?[\d.]+,(-?[\d.]+)\)", tail),
     "G_DX": g(r"位移=\((-?[\d.]+),", tail),
@@ -197,14 +197,13 @@ t = os.environ.get("DG", "")
 tail = t.split("相机XZ ", 1)[1] if "相机XZ " in t else ""
 
 
-def g(pat, d="?"):
-    m = re.search(pat, s2)
+def g(pat, s, d="?"):
+    m = re.search(pat, s)
     return m.group(1) if m else d
 
 
-s2 = t
 rows = {
-    "L_TAKEN": g(r"被接管=(\w+)"),
+    "L_TAKEN": g(r"被接管=(\w+)", t),
     "L_DX": g(r"位移=\((-?[\d.]+),", tail),
     "L_DZ": g(r"位移=\(-?[\d.]+,(-?[\d.]+)\)", tail),
 }
