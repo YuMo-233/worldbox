@@ -118,11 +118,16 @@
 |---|---|---|
 | `look-01-sandbox-near-baseline.png` 653175B | tp(513.000,118.000,566.000) yaw180 pitch38 | 相机高度=119.62 离海平面=53.62，PERSPECTIVE halfHeight=42.65，NEAR；名牌诊断 牌子3→候选2→本帧画1 |
 | `look-02-placement-confirm.png` 132326B | 半高机位（相机 546.68）；`view place click 444 444` 后 | 预览=是 合法=是；确定rect=(163.5,170.0,44.0,14.0) 取消rect=(219.5,170.0,44.0,14.0) gui=427x240 物理=854x480 |
-| `look-03-placement-done.png` 126687B | 同上；`view place confirm` 后 | 回执「放置确认 落点=(444,444) 已发包」，部落数 3→4 |
+| ~~`look-03-placement-done.png`~~ **废图，作废** | 同上；`view place confirm` 后 | 日志回执「放置确认 落点=(444,444) 已发包」，但**图上是「不可建立：超出沙盘」、顶栏仍 3 城**，与回执矛盾 ⇒ 该帧不能当"落地成功"证据。重拍改云端，本机按新硬规矩不再拍 |
 | `look-04-city-nameplate.png` 481254B | tp(513.000,96.000,533.000) yaw180 pitch14 | 相机高度=97.62 离海平面=31.62，PERSPECTIVE halfHeight=25.15；名牌诊断 牌子3→候选1→本帧画1 |
 
 备注：`look-01` 里选点网格高亮仍在（`放置 选点=是`）——客户端执行 server 命令 `/worldbox setup go` 回 `Incorrect argument for command`（无权限），关不掉网格；但该帧没有开放置预览（确定/取消 rect=(无)），名牌与 HUD 正常。
 
+`look-03` 作废原因与已查到的根因线索：那一局先跑过 `/worldbox setup start`（清空世界），随后又混用 `setup three`；`SetupService.start()` 换了 `SandboxSim`，而客户端手里的 `SetupGridPayload` 还是上一局的（`SetupClientState.grid` 只在收到新 payload 时替换），栅格 `size` 与实际棋盘不一致 ⇒ 服务端 `SetupSites.classify` 判 OUT_OF_BOUNDS 打出「不可建立：超出沙盘」。同批次对照：不复用旧世界、直接 `create` + `worldbox enter` 得到 `cities=3` 的那一局，`suggestSpot()` 给 `(444,444)` 且 `view place click 444 444` 回 `合法=是`，说明落点本身没出界。重拍须用**新建世界后不做 setup start**的干净局，并核对确认后顶栏部落数真 +1。
+
 ### 5.3 过程坑（流程级，供下次）
 
 `sandbox-drag.sh` 首次跑挂在 `00-view-info`：`run/logs/latest.log` 是 GBK，脚本用 UTF-8 中文 pattern grep 必空。修法（不改共享脚本）：`tail -n 0 -f run/logs/latest.log | iconv -f GBK -t UTF-8 -c >> build/latest-utf8.log`，再 `VB_RUN_LOG=$PWD/build/latest-utf8.log`。另 Windows 商店版 `python3` 是 stub（返回码 49），需 `PATH="$PWD/build/shims:$PATH"`。
+
+**未采集项（本机已按硬规矩停拍，随重拍一起改云端）**：`#eventlog` / `#selpanel` / 确认框的 `rectDebug`（x/y/w/h）。正规入口是客户端命令 `/worldbox ui rects`（`AuiHud.printRects`，`RECT-BEGIN` + `RECT doc=... el=... x=... y=... w=... h=...`，坐标一位小数、gui 系），`rootIds` 里 `worldbox/hud/eventlog.html→eventlog`、`worldbox/hud/panel.html→selpanel`；放置确认框读数用 `view place info` 的「放置按钮 来源=... 确定rect=... 取消rect=...」一行。云上脚本照这两个入口取即可，本机不再起客户端。
+
