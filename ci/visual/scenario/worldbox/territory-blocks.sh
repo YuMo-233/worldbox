@@ -57,10 +57,17 @@ BOARD="${VB_BOARD_SIZE:-1024}"
 # 半径 30 的圆 2827 列，远低于 SculptService 单次 20000 列上限，一条指令一次做完。
 make_patch() {
     local x="$1" z="$2" kind="$3"
+    # raise 一次就能到顶（配置上限 95）；lower 走 3 段，单段 update 量小，避免服务端
+    # mc.runCommand 的 10 秒超时（实测一次性 `lower 30 29` 在云端超时，沙台面就停在雪的
+    # 高度上——像素调色板里沙/雪同槽，图上分不出，但读数会写成「沙」而实际是雪）。
     srv "/worldbox sculpt at $x $z raise 30 32"
     sleep 2
     if [ "$kind" = sand ]; then
-        srv "/worldbox sculpt at $x $z lower 30 29"
+        srv "/worldbox sculpt at $x $z lower 30 10"
+        sleep 2
+        srv "/worldbox sculpt at $x $z lower 30 10"
+        sleep 2
+        srv "/worldbox sculpt at $x $z lower 30 9"
         sleep 2
     fi
 }
@@ -170,6 +177,10 @@ if want wide; then
     W_X=$C1_X; W_Z=$C1_Z
     consts CAM_X "$W_X"; consts CAM_Z "$W_Z"; consts CAM_Y 420
     pixel_on
+    # 差分对照帧要求两帧之间**只有**疆域在变：把模拟速度压到 0（行军单位、小人都不动），
+    # 世界时间在场景里也已冻结。拍完 01b 再恢复 1 倍速。
+    srv '/worldbox sim speed 0'
+    sleep 2
     clean_shot 01-wide-ortho.png wide "$W_X" 420 "$W_Z" 135 89
     # 对照帧（同一机位）：把疆域画法关掉再拍一张，门禁用两张图的像素差分取
     # 「疆域掩膜」，比按色相猜颜色稳——像素视图把颜色吸附到调色板上，
@@ -177,11 +188,14 @@ if want wide; then
     srv '/worldbox ui hud off'
     srv '/worldbox ui panel off'
     srv '/worldbox ui territory mode off'
-    sleep 6
+    # 艺术层的重建节流最长 5 秒（TerritoryArtLayer.rebuildIntervalMillis），关掉后等 12 秒
+    # 再拍，否则拍到的还是带疆域的旧画布，差分直接作废。
+    sleep 12
     shot_valid 01b-wide-off.png
     srv '/worldbox ui territory mode fill'
     srv '/worldbox ui panel on'
     srv '/worldbox ui hud on'
+    srv '/worldbox sim speed 1'
     sleep 3
 fi
 
