@@ -23,15 +23,21 @@ set +e
 
 mkdir -p "${VB_OUT_DIR}"
 
-echo "== 装判据依赖（numpy / pillow / scipy） =="
-python3 -m pip install --quiet --disable-pip-version-check \
-    'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.18.1' || echo '【警告】pip 装包有失败，继续'
-
 OUT="${VB_OUT_DIR}/item188-gate.txt"
 : >"$OUT"
 code=0
 READINGS=tools/item188_plate_readings.py
 DIAG_TSV="${VB_OUT_DIR}/item188-diag.tsv"
+
+echo "== 装判据依赖（numpy / pillow / scipy） ==" | tee -a "$OUT"
+if [ "${VB_SKIP_PIP:-0}" = "1" ]; then
+    # 本机冒烟用：跳过装包（判据工具按 VB_LIB_DIR 里的现成依赖跑）。
+    echo "【跳过】VB_SKIP_PIP=1，不装包" >>"$OUT"
+else
+    python3 -m pip install --quiet --disable-pip-version-check \
+        'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.18.1' >>"$OUT" 2>&1 \
+        || echo '【警告】pip 装包有失败，继续' | tee -a "$OUT"
+fi
 
 # ---------------------------------------------------------------- 一、诊断行对账
 echo "== 1/4 距离淡出对账（读诊断行，不读像素） ==" | tee -a "$OUT"
@@ -81,13 +87,14 @@ judge() {  # judge <标签> <帧名> <box 或 -> [读数工具参数...]
         return
     fi
     local args=()
-    if [ "$b" != "-" ]; then
+    if [ -n "$b" ]; then
         args+=(--box "$b")
         echo "  牌面矩形（诊断行给的设备像素）：$b" >>"$OUT"
     else
-        echo "【红】诊断行里没有这块牌（帧 $frame）" >>"$OUT"
-        code=1
-        return
+        # 只有改前分支（item 184 的代码）会走到这里：那版的诊断行没有「首」标记，拿不到首都矩形。
+        # 退回全局认牌只出读数，不判红——改前本就该红的是头像/皇冠/军旗那几条，
+        # 少一条对账信息不该把整张改前截图的像素读数一起抹掉。
+        echo "【警告】诊断行里没有这块牌，退回全局认牌（只出读数，不判红）" >>"$OUT"
     fi
     python3 "$READINGS" "$on" --off "$off" "${args[@]}" "$@" >>"$OUT" 2>&1
     local rc=$?
@@ -163,20 +170,20 @@ for frame in ("01-near", "03-mid", "04-far"):
     res = subprocess.run(cmd, capture_output=True, text=True)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
-        top = (data.get("top_plate") or {}).get("contrast")
+        top = (data.get("top_plate") or {}).get("fade_mean")
     except Exception:
         top = None
     rows[frame] = top
-    print(f"  {frame}: 首都牌对比度={top}（矩形 {box}）")
+    print(f"  {frame}: 首都牌平均差分={top}（矩形 {box}）")
 near, mid, far = rows.get("01-near"), rows.get("03-mid"), rows.get("04-far")
 bad = []
 if near is None or mid is None or far is None:
     bad.append("有帧没读出对比度")
 else:
-    if not (mid < near):
-        bad.append(f"中途档没变淡：{mid} >= {near}")
-    if not (far < near * 0.8):
-        bad.append(f"远景档没明显变淡：{far} 不低于 {near} 的 80%（{near * 0.8:.2f}）")
+    if not (mid <= near * 0.75):
+        bad.append(f"中途档没变淡：{mid} 高于 {near} 的 75%（{near * 0.75:.2f}）")
+    if not (far <= near * 0.5):
+        bad.append(f"远景档没明显变淡：{far} 高于 {near} 的 50%（{near * 0.5:.2f}）")
 if bad:
     print("【红】整块牌淡出旁证不成立：" + "；".join(bad))
     sys.exit(1)

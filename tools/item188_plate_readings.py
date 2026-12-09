@@ -161,34 +161,35 @@ def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
 
     为什么不靠全局连通块挑：沙盘俯瞰帧里十几块牌横向排开，8 邻域连通块会**粘成一片**，
     谁是谁分不出来（item184 的正交帧也只出读数不下判据）。而诊断行已经把每块牌自己的
-    设备像素矩形打出来了，所以给了 `--box` 就以这个矩形为准：只取框内（上下左右各放 2 px）
-    的差分像素，重新定边界再量。这样远处/密集帧里也能精确量到首都牌与军牌。
+    设备像素矩形打出来了（`NameplateTextLayout.Entry` 的 left/top/width/height，就是
+    overlay 实际画的位置），所以给了 `--box` 就以这个矩形**原样**当牌面：
+
+    * 不用差分掩膜重新定边界 —— 远处牌子 alpha 只剩 0.25，边缘与牌身淡到与地形接近，
+      按掩膜收缩会把矩形越收越小，头像/皇冠/军旗的牌面坐标跟着整体偏移；
+    * 差分掩膜只用来确认「这块牌这帧真画了」（面积够不够）与算整牌对比度。
     """
     try:
         bx, by, bw, bh = (float(part) for part in box_text.replace(" ", "").split(","))
     except ValueError:
         print(f"【警告】--box 解析失败：{box_text}", file=sys.stderr)
         return None
-    pad = 2
     height, width = mask.shape
-    x_lo = max(0, int(round(bx)) - pad)
-    y_lo = max(0, int(round(by)) - pad)
-    x_hi = min(width, int(round(bx + bw)) + pad)
-    y_hi = min(height, int(round(by + bh)) + pad)
-    if x_hi <= x_lo or y_hi <= y_lo:
+    x0 = max(0, min(width - 1, int(round(bx))))
+    y0 = max(0, min(height - 1, int(round(by))))
+    x1 = max(x0 + 1, min(width, int(round(bx + bw))))
+    y1 = max(y0 + 1, min(height, int(round(by + bh))))
+    if x1 <= x0 or y1 <= y0:
         return None
-    sub = mask[y_lo:y_hi, x_lo:x_hi]
-    ys, xs = np.nonzero(sub)
-    if xs.size == 0:
-        print(f"【警告】--box {box_text} 框里没有差分像素（那块牌这帧没画？）", file=sys.stderr)
-        return None
-    x0, x1 = x_lo + int(xs.min()), x_lo + int(xs.max()) + 1
-    y0, y1 = y_lo + int(ys.min()), y_lo + int(ys.max()) + 1
     blob = np.zeros_like(mask)
-    blob[y_lo:y_hi, x_lo:x_hi] = sub
+    blob[y0:y1, x0:x1] = mask[y0:y1, x0:x1]
     area = int(blob.sum())
+    if area < base.MIN_AREA // 4:
+        print(f"【警告】--box {box_text} 框里差分像素只有 {area}（< {base.MIN_AREA // 4}）："
+              f"那块牌这帧可能没画，或机位没对上诊断行", file=sys.stderr)
+        return None
     plate = base.measure_plate(blob, x0, y0, x1, y1, area, saturation, on)
     plate["contrast"] = round(float(diff[blob].mean()), 2)
+    plate["fade_mean"] = round(float(diff[y0:y1, x0:x1].mean()), 2)
     plate["picked_by"] = "box"
     plate.update(decor_readings(on, blob, (x0, (y0 + y1) / 2.0, x1 - x0, y1 - y0)))
     return plate
@@ -272,6 +273,7 @@ def main() -> int:
             continue
         plate = base.measure_plate(blob, x0, y0, x1, y1, area, saturation, on)
         plate["contrast"] = round(float(diff[blob].mean()), 2)
+        plate["fade_mean"] = round(float(diff[y0:y1, x0:x1].mean()), 2)
         plate.update(decor_readings(on, blob, (x0, (y0 + y1) / 2.0, w, h)))
         plates.append(plate)
     plates.sort(key=lambda plate: (-plate["area"], plate["y"], plate["x"]))
@@ -295,11 +297,13 @@ def main() -> int:
         "one_line": one_line,
         "kingdom_colored_text": kingdom,
         "top_plate": None if top is None else {
+            "x": top["x"], "y": top["y"], "w": top["w"], "h": top["h"],
+            "picked_by": top.get("picked_by"), "one_line": bool(top["one_line"]),
             "avatar_px": top["avatar_px"], "left_colors": top["left_colors"],
             "white_px": top["white_px"], "skin_px": top["skin_px"],
             "gold_corner_px": top["gold_corner_px"],
             "flag_red_px": top["flag_red_px"], "flag_pole_px": top["flag_pole_px"],
-            "contrast": top["contrast"],
+            "contrast": top["contrast"], "fade_mean": top.get("fade_mean"),
         },
     }
 
@@ -314,7 +318,10 @@ def main() -> int:
             big = crop.resize((crop.width * args.zoom, crop.height * args.zoom),
                               Image.NEAREST)
             big.save(args.zoom_out)
-        print(f"放大特写：{args.zoom_out}（裁 x{x0} y{y0} {x1 - x0}x{y1 - y0}，放大 {args.zoom} 倍）")
+        report["zoom_out"] = {"path": args.zoom_out, "x": x0, "y": y0,
+                              "w": x1 - x0, "h": y1 - y0, "zoom": args.zoom}
+        if not args.json:
+            print(f"放大特写：{args.zoom_out}（裁 x{x0} y{y0} {x1 - x0}x{y1 - y0}，放大 {args.zoom} 倍）")
 
     if args.json:
         print(json.dumps(report, ensure_ascii=False))
@@ -329,7 +336,7 @@ def main() -> int:
                   f"近白={plate['white_px']} 皮肤色={plate['skin_px']} u={plate['u']}")
             print(f"    皇冠角：金色={plate['gold_corner_px']}　军旗带：红={plate['flag_red_px']} "
                   f"旗杆={plate['flag_pole_px']}　对比度={plate['contrast']}")
-    if top is not None and top.get("picked_by") == "box":
+    if top is not None and top.get("picked_by") == "box" and not args.json:
         print(f"  目标牌（--box 框内就地量）：x={top['x']} y={top['y']} "
               f"w={top['w']} h={top['h']} 面积={top['area']} 行段={top['line_bands']} "
               f"文字色RGB={top['dominant_rgb']} 字高={top['ink_span_px']}")
