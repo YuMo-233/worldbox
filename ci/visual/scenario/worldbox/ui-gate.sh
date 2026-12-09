@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 界面截图（11 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
+# 界面截图（13 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
 #
 #   01/02 设置页两档缩放：屏幕类名 + state 接口的 scale 字段 + 打出过 ui-start 命中框
 #   01b 窄档展开高级设置：面板框在视口内 + 「世界大小」规则行框高没涨（没折行出孤括号）
@@ -13,6 +13,10 @@
 #       + 写信区「换事项」按钮按内容撑开且没被挤出面板
 #   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」+ 面板边框框仍在视口内
 #       + 确认态发送按钮按内容撑开且没被挤出面板
+#   12  开局后的状态条：服务端阶段 RUNNING + 拍图时没有界面挡着 + 状态条框在视口内且非空
+#       + 天数是数字、阶段报「进行·剩 N 国」、速度报「N 倍」（都是 DOM 文本，不读像素）
+#   13  结束后的下一局入口：服务端阶段 ENDED + 屏幕类 GameSetupScreen + 状态行报「对局结束」
+#       +「下一局」（#ui-next，在高级折叠区里）边框框在视口内且按内容撑开
 #
 # 框读数（`NN 面板框 x y w h` / `<tag> 框 <选择器> x y w h`，GUI 坐标）由场景脚本用
 # ci/visual/aui_dom.py borderbox 当场抓（DOM.getBoxModel 的 border 框），判据只解析文本：
@@ -58,6 +62,20 @@ assert_has() { # 名 文件 模式
     FAIL=$((FAIL + 1))
     echo "FAIL $1（$2 里没有 [$3]）" | tee -a "$GATE_RESULT"
   fi
+}
+# 断言：名 实得 / 正则（DOM 文本类判据用，中文 chip 文案整句比对）
+assert_re() {
+  if printf '%s' "$2" | grep -qE "$3"; then
+    PASS=$((PASS + 1))
+    echo "PASS $1（$2）" | tee -a "$GATE_RESULT"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL $1 实得=[$2] 期望匹配 [$3]" | tee -a "$GATE_RESULT"
+  fi
+}
+# 取 DOM 文本读数：`  12 文本 #day 3` → `3`（读不到就是空串，判据照实 FAIL）
+dom_text_line() { # <视图号> <选择器>
+  grep -aE "^[[:space:]]*$1 文本 $2 " "$RESULT" 2>/dev/null | tail -1 | sed -E "s/^[[:space:]]*$1 文本 $2 //" | tr -d '\r'
 }
 assert_valid_frame() { # 图名
   local f name unique nonblack
@@ -226,7 +244,8 @@ assert_box() { # <名称> <mode> <a> <b>
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
 for shot in 01-setup-scale2.png 01b-setup-advanced-scale2.png 02-setup-scale1.png 02b-setup-advanced.png \
             03-clicked-start.png 04-chat-buttons.png 05-viewfinder.png 08-tool-record.png \
-            09-plan-card.png 10-diplomacy-panel.png 11-diplomacy-confirm.png; do
+            09-plan-card.png 10-diplomacy-panel.png 11-diplomacy-confirm.png \
+            12-game-running.png 13-game-ended.png; do
   assert_valid_frame "$shot"
 done
 
@@ -259,7 +278,7 @@ assert_box "01b 世界大小那行没折行（框高 ≤ 20px）" maxh 01r 20
 
 echo "== 03 点「开始对局」==" | tee -a "$GATE_RESULT"
 assert_eq "03 的 tap 走了注入桥（mode=hook）" "$(grep -a '开始对局' "$RESULT" | tail -1 | grep -oE '"mode":"[a-z-]+"' | cut -d: -f2 | tr -d '"')" hook
-assert_eq "03 点完进入选点" "$(grep -a '服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：PLACING')" 阶段：PLACING
+assert_eq "03 点完进入选点" "$(grep -aE '^[[:space:]]*03 服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：PLACING')" 阶段：PLACING
 
 echo "== 04 聊天面板 ==" | tee -a "$GATE_RESULT"
 assert_has "04 两个按钮注入过" "$SESSION1" '聊天面板已注入「标点」「拍照」按钮'
@@ -292,6 +311,32 @@ assert_box "11 面板完整在视口内（DOM.getBoxModel）" viewport 11 11
 # 判据要它真的撑到装得下整句（≥ 60 说明不再走固定宽），且没被挤出面板。
 assert_box "11 确认按钮按内容撑开（宽 ≥ 60px）" minw 11s 60
 assert_box "11 确认按钮没被挤出面板" within 11s 11
+
+echo "== 12 开局后的状态条 ==" | tee -a "$GATE_RESULT"
+if [ "$(grep -a '12 第 [0-9]* 次落子后开跑' "$RESULT" | wc -l | tr -d ' ')" = "1" ]; then
+  PASS=$((PASS + 1))
+  echo "PASS 12 命令口落子一次就开跑（$(grep -a '12 第 [0-9]* 次落子后开跑' "$RESULT" | tail -1 | sed 's/^ *//')）" | tee -a "$GATE_RESULT"
+else
+  FAIL=$((FAIL + 1))
+  echo "FAIL 12 命令口没把对局开起来（读数里没有「12 第 N 次落子后开跑」）" | tee -a "$GATE_RESULT"
+fi
+assert_has "12 服务端阶段到了 RUNNING" "$VB_RUN_LOG" '对局阶段 -> RUNNING'
+assert_eq "12 服务端阶段读的是 RUNNING" "$(grep -aE '^[[:space:]]*12 服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：RUNNING')" 阶段：RUNNING
+# 状态条是 AUI 浮层，只在世界画面（没有界面挡着）才画：03 的设置页没关掉时拍到的是设置页，不是状态条
+assert_eq "12 拍图时没有界面挡着（状态条才画得出来）" "$(view_line 12 | grep -cE 'GameSetupScreen|DiplomacyScreen|PauseScreen|ChatScreen')" 0
+assert_box "12 顶部状态条在视口内（DOM.getBoxModel）" viewport 12 12
+assert_box "12 状态条不是空条（宽 ≥ 200px）" minw 12 200
+assert_re "12 状态条有天数文字（#day 是数字）" "$(dom_text_line 12 '#day')" '^[0-9]+$'
+assert_re "12 状态条阶段报进行中（#phase = 进行·剩 N 国）" "$(dom_text_line 12p '#phase')" '^进行·剩 [0-9]+ 国$'
+assert_re "12 状态条报倍速（#speed = N 倍）" "$(dom_text_line 12s '#speed')" '^[0-9]+ 倍$'
+
+echo "== 13 结束后的下一局入口 ==" | tee -a "$GATE_RESULT"
+assert_has "13 服务端阶段到了 ENDED" "$VB_RUN_LOG" '对局阶段 -> ENDED'
+assert_eq "13 服务端阶段读的是 ENDED" "$(grep -aE '^[[:space:]]*13 服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：ENDED')" 阶段：ENDED
+assert_eq "13 屏幕类" "$(view_line 13 | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
+assert_re "13 设置页状态行报对局结束（#ui-status）" "$(dom_text_line 13u '#ui-status')" '对局结束'
+assert_box "13「下一局」按钮框在视口内（DOM.getBoxModel）" viewport 13 13
+assert_box "13「下一局」按钮按内容撑开（宽 ≥ 40px）" minw 13 40
 
 echo "== 桩模型回放（G268 的输入统计） ==" | tee -a "$GATE_RESULT"
 if [ -f "$OUT/stub-requests.log" ]; then

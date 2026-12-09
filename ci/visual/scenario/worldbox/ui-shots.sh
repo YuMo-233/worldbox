@@ -7,6 +7,8 @@
 #                                              → Esc → J 开设置页 → 01
 #   重启游戏进程（保留 Xvfb），run/options.txt 改 guiScale:1：
 #        重进世界 → J 开设置页 → 02 → tap「开始对局」→ 03
+#        → 命令口落子开局 → 12（状态条）→ 命令口结束 → J 展开高级 → 13（下一局入口）
+#        → V 开聊天 → 05 取景框（最后一张：拍照模式没有干净退出路径）
 #
 # 每张图的判据都在 ui-gate.sh 里读游戏状态与请求日志，本脚本只负责拍与留读数。
 #
@@ -200,12 +202,25 @@ dom_click() { # <说明> <选择器>
   return "$rc"
 }
 
+# 元素文字（DOM.getText）。状态条上的天数 / 阶段 / 速度都是纯文本，判据解析这一行，
+# 不去像素里认字。行格式 `<tag> 文本 <选择器> <text>`，读不到也写一行，门禁那边算 FAIL。
+dom_text() { # <tag> <选择器>
+  local tag="$1" selector="$2" out rc
+  out=$(python3 "$AUI_PY" text "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $tag 文本 $selector $out" ;;
+    *) note "  $tag 文本 $selector 没读到（退出码 $rc）：$out" ;;
+  esac
+}
+
 # 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
 # 这一行是门禁读「阶段 chip 到底变没变」的唯一证据，必须原样落进读数文件。
-phase_note() {
-  local line
+# 带上视图号（03 / 12 / 13）：一篇读数里好几处都读阶段，门禁只认自己那一行，不许取 tail。
+phase_note() { # [视图号]
+  local tag="${1:-}" line
   line=$(log_text | grep -a '\[worldbox\] game status：' | tail -1 | sed 's/.*game status：//')
-  note "  服务端阶段：${line:-（日志里没找到 game status）}"
+  note "  ${tag:+$tag }服务端阶段：${line:-（日志里没找到 game status）}"
 }
 
 # 只杀游戏进程，**不碰 Xvfb**（client.sh stop 会连 Xvfb 一起杀，第二段还要用），
@@ -300,6 +315,12 @@ if wait_log '引擎就绪' 120; then note "  引擎就绪"; else note "  【警�
 cli '/yumoai status'
 
 # 04 聊天面板：V 开聊天，等「标点」「拍照」两个按钮注入完
+# 拍图前先把镜头抬平：上面 settle 让玩家低头 90° 看脚下，画面里只剩一两块地面材质，
+# 「有效帧」判据（unique ≥ 800）就挂在这一点背景细节上——2026-12-09 白天那次掉到 661 假红
+# （夜里那次 1102 侥幸过线）。站高 10 格、低头 30°，天空 + 地平线 + 地形都在画面里。
+# 只动场景镜头，不碰产品；世界已关掉摔落伤害，凭空站立不会死。
+srv '/execute as @a at @s run tp @s ~ ~10 ~ 0 30'
+sleep 2
 key V
 wait_log '聊天面板已注入' 60 || note "  【警告】没等到「聊天面板已注入」"
 sleep 3   # 留够 20 tick，让 yumoai 的自愈把注入桥抢回来
@@ -438,12 +459,83 @@ else
   sleep 3
   srv '/worldbox game status'
   sleep 1
-  phase_note
+  phase_note 03
   note "  03 视图 $(state_json)"
   shot "$OUT/03-clicked-start.png"
 fi
-key ESC
+
+# ------------------------------------------------------------------ 12 开局后的状态条
+# 用服务端命令口替玩家落子：单人局只有一个人，落完一个点 GameService 自己 beginRunning。
+# 不走鼠标——选点确认是 AUI 叠层，tap 落到哪一格由相机决定，取证要的是「开局后这屏」。
+# placeHere 读「玩家脚下这一格」，而概览传送把玩家放在棋盘中心（世界大小会变，中心跟着变，
+# 所以不写死坐标），先按脚下落；中心是水/陡坡会被拒，就相对挪 32 格再落（原版 tp 认相对坐标）。
+# 成功与否只认日志 `[worldbox] 对局阶段 -> RUNNING`（指令回包只有 ok + count，不带文案）。
+running() { log_text | grep -aq '\[worldbox\] 对局阶段 -> RUNNING'; }
+CX=0
+CZ=0
+PLACE_TRY=0
+for OFF in "0 0" "32 0" "0 32" "-32 0" "0 -32" "32 32" "-32 32" "-32 -32" "32 -32"; do
+  read -r TX TZ <<<"$OFF"
+  DX=$((TX - CX))
+  DZ=$((TZ - CZ))
+  if [ "$DX" -ne 0 ] || [ "$DZ" -ne 0 ]; then
+    srv "/execute as @a at @s run tp @s ~$DX ~ ~$DZ"
+    sleep 1
+  fi
+  CX=$TX
+  CZ=$TZ
+  PLACE_TRY=$((PLACE_TRY + 1))
+  srv '/execute as @a at @s run worldbox game place'
+  sleep 1
+  if running; then break; fi
+done
+if running; then
+  note "  12 第 $PLACE_TRY 次落子后开跑"
+else
+  note "  【失败】九次落子都没开跑（日志里找「投部落被拒」看是水还是陡坡）"
+fi
+wait_log '对局阶段 -> RUNNING' 10 || true
+# 状态条只在没有界面挡着时才画：03 点完开始，设置页可能还挂着，先关干净再拍。
+close_screens
+# 再等状态条真的刷出文字（快照 + 一天一跳），读得到 #day 才算画出来
+DAY=""
+for _ in 1 2 3 4 5 6 7 8; do
+  DAY=$(python3 "$AUI_PY" text '#day' 2>/dev/null | tr -d '[:space:]')
+  [ -n "$DAY" ] && break
+  sleep 2
+done
+note "  12 状态条天数=${DAY:-（没读到）}"
+srv '/worldbox game status'
+sleep 1
+phase_note 12
+note "  12 视图 $(state_json)"
+dom_box 12 '#status'
+dom_text 12 '#day'
+dom_text 12p '#phase'
+dom_text 12s '#speed'
+shot "$OUT/12-game-running.png"
+
+# ------------------------------------------------------------------ 13 结束后的下一局入口
+# `/worldbox game end` 只把阶段推到 ENDED，不动玩家；「下一局」按钮在设置页的高级折叠区里
+# （#ui-next 在 #ui-advanced 内），要先展开才看得见——判据看它的 DOM 框在不在视口内。
+srv '/worldbox game end'
 sleep 2
+srv '/worldbox game status'
+sleep 1
+phase_note 13
+key J
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(jget "$(state_json)" result.name)" = "GameSetupScreen" ] && break
+  sleep 1
+done
+sleep 2
+dom_click '13 展开高级' '#ui-advanced-toggle' || note "  【警告】13 点不开高级设置"
+sleep 2
+note "  13 视图 $(state_json)"
+dom_box 13 '#ui-next'
+dom_text 13u '#ui-status'
+shot "$OUT/13-game-ended.png"
+close_screens
 
 # 05 取景框：V 开聊天 → 点「拍照」进拍照模式，界面变成取景框 + 「左键拍照 · 右键退出」。
 # 放最后一张：拍照模式进来之后没有干净的退出路径，拍完就让它停在那儿。
