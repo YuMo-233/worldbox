@@ -249,9 +249,11 @@ else
         note "  诊断指标：绿调占比 ${bubble_greenish:-?}，四边环绿调占比 ${bubble_ring:-?}（旧布局 0.91 / 1.00）"
         # 只记不断言：1.1.7 的 .ya-photo 是 max-width:100% + height:auto，但 AUI 1.3.2 不按固有比例
         # 解 height:auto（盒高恒等于 CSS min-height 36 GUI），于是照片被压成宽扁条 —— 横向填满、纵向压扁。
-        band_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_band": *\{([^}]*)\}.*/\1/p' | sed -nE 's/.*"h": *([0-9]+).*/\1/p')
-        cap_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"caption_h": *([0-9]+).*/\1/p' | head -1)
-        note "  几何：照片带高 ${band_h:-?} px、说明条高 ${cap_h:-?} px（照片 1280x800=1.6:1，压成宽扁条属 yumoai/AUI 侧，见报告）"
+
+
+        region=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_region": *(\{[^}]*\}).*/\1/p' | head -1)
+        region_wh=$(printf '%s' "$region" | sed -nE 's/.*"w": *([0-9]+).*"h": *([0-9]+).*/\1x\2/p')
+        note "  几何：照片本体 ${region_wh:-量不到} px、气泡框 ${bubble_box}（1.1.7 旧版是照片带高 67px 的宽扁条；1.1.8 绿圈围照片时 photo_band=0 属正常）"
         # 上限：气泡宽 ≤ 0.75 × 消息区宽。新 CSS 是 max-width:68%，0.75 留一点余量。
         bw=$(printf '%s' "$bubble_box" | sed -nE 's/.*"w": *([0-9]+).*/\1/p')
         cap_px=$(awk -v gw="$gui_w" -v s="$gui_scale" 'BEGIN{p=360; if (gw-16 < p) p=gw-16; if (p<1) p=360; printf "%d", (p-24)*s*0.75+0.5}')

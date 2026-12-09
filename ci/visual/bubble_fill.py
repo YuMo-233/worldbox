@@ -206,16 +206,24 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
     row_w = box[2] - box[0] + 1
     for y in range(box[1], box[3] + 1):
         base = y * w
-        lo = hi = None
-        n = 0
+        # 逐行找最长的「非气泡底色」连续段：照片本身就是一整段连续的非绿，而气泡圆角/
+        # 边框在左右边缘只有 1~2 px 的零星非绿——用最长段而不是 min/max，才不会被边框撑宽。
+        run_lo = run_hi = None
+        best_lo = best_hi = None
+        best_len = 0
+        cur_lo = None
         for x in range(box[0], box[2] + 1):
             if not mask[base + x]:
-                n += 1
-                if lo is None:
-                    lo = x
-                hi = x
-        if row_w and n / row_w >= 0.5:
-            photo_rows.append((y, lo, hi))
+                if cur_lo is None:
+                    cur_lo = x
+                run_hi = x
+                if run_hi - cur_lo + 1 > best_len:
+                    best_len = run_hi - cur_lo + 1
+                    best_lo, best_hi = cur_lo, run_hi
+            else:
+                cur_lo = None
+        if row_w and best_len / row_w >= 0.5:
+            photo_rows.append((y, best_lo, best_hi, best_len))
     photo_region = None
     best = []
     cur = []
@@ -230,9 +238,9 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
     if len(cur) > len(best):
         best = cur
     if best:
-        rx0 = min(r[1] for r in best)
-        rx1 = max(r[2] for r in best)
-        photo_region = {"x": rx0, "y": best[0][0], "w": rx1 - rx0 + 1, "h": best[-1][0] - best[0][0] + 1}
+        pick = max(best, key=lambda r: r[3])
+        photo_region = {"x": pick[1], "y": best[0][0], "w": pick[3],
+                        "h": best[-1][0] - best[0][0] + 1}
     green = 0
     for y in range(box[1], box[3] + 1):
         base = y * w
