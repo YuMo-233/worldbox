@@ -21,19 +21,20 @@ import com.yumo233.worldbox.client.ui.NameplateTextLayout.Layout;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 名牌的文字与图标层（工单门禁 G240–G244，路线 A）。
+ * 名牌的文字与纹章层（item 184 照《世界盒子》原作重做）。
  *
- * <p>文字和图标不再画在世界空间的牌面矩阵里，而是等世界画完之后，按 <b>GUI 像素坐标</b>
- * 重画在牌子屏幕矩形的同一位置。原因只有一个：世界层里「1 个字体像素 = 牌面像素 × 距离系数」
- * 算出来是 1.875 这种非整数倍，汉字笔画一会儿 1 像素一会儿 2 像素，糊成一坨；
- * GUI 层里 pose 的缩放是「整数个设备像素 / GUI 缩放」（{@link NameplateTextLayout.Layout#nameScaleFactor()}），
- * 乘上整数 GUI 缩放就是 <b>整数个设备像素</b>，和「视角被强制…」提示行同款清晰。
- * 版面数学全在
- * {@link NameplateTextLayout}（纯函数，单测覆盖），这里只负责画。</p>
+ * <p>一块牌上只有<b>一行</b>：城牌是 {@code <城名> <人口>}，军牌是 {@code 军队 <编号> → <目的地>}，
+ * 文字取该王国的颜色，飘带与纹章圆盘由 {@link NameplateRenderer} 在世界层画，这里只画飘带上
+ * 的字和纹章里的小图案。</p>
+ *
+ * <p>为什么字要挪到 GUI 层：世界空间里「1 个字体像素 = 牌面像素 × 距离系数」算出来是 1.875 这种
+ * 非整数倍，汉字笔画一会儿 1 像素一会儿 2 像素，糊成一坨；GUI 层里 pose 的缩放是「整数个设备像素 /
+ * GUI 缩放」（{@link Layout#nameScaleFactor()}），乘上整数 GUI 缩放就是 <b>整数个设备像素</b>，
+ * 和「视角被强制…」提示行同款清晰。版面数学全在 {@link NameplateTextLayout}（纯函数，单测覆盖），
+ * 这里只负责画。</p>
  *
  * <p>图标走 {@link GuiGraphics#blit} 直接画 72×72 的高清 Twemoji（贴图 {@code .png.mcmeta} 里
- * {@code blur=true}，线性过滤缩小，不再是 16×16 块状放大）。地图像素精灵层
- * （{@code textures/sprites}）不经过这里，仍是像素风（G244）。</p>
+ * {@code blur=true}，线性过滤缩小）。</p>
  *
  * <p>层级：本层注册在 {@code SandboxHud} 之前 → AUI HUD 永远盖在名牌上面。</p>
  */
@@ -46,13 +47,10 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     /** Twemoji 官方 PNG 的边长（72×72）。 */
     public static final int ICON_TEXTURE_SIZE = 72;
 
-    static final int COLOR_TEXT = 0xFFFFFFFF;
-    static final int COLOR_TEXT_DIM = 0xFFD8DEE9;
-
-    private static final ResourceLocation ICON_POPULATION = icon("population");
-    private static final ResourceLocation ICON_TROOPS = icon("troops");
-    private static final ResourceLocation ICON_TARGET = icon("target");
+    /** 纹章里的小图案：普通城是城徽，首都戴冠，军队用军徽。 */
+    private static final ResourceLocation ICON_CITY = icon("city");
     private static final ResourceLocation ICON_CROWN = icon("crown");
+    private static final ResourceLocation ICON_ARMY = icon("army");
 
     /** 本帧要画的牌（世界层每帧在 AFTER_LEVEL 阶段发过来，GUI 层随后照着画）。 */
     private static List<Entry> entries = List.of();
@@ -98,37 +96,40 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     }
 
     private static void draw(GuiGraphics graphics, Font font, Entry entry, int guiScale) {
-        boolean city = entry.kind() == NameplateRenderer.KIND_CITY;
-        int plateW = city ? NameplateTextLayout.CITY_PLATE_W : NameplateTextLayout.ARMY_PLATE_W;
-        int plateH = city ? NameplateTextLayout.CITY_PLATE_H : NameplateTextLayout.ARMY_PLATE_H;
+        // 四个字段量的都是「几个字体像素宽」，与渲染器算飘带宽度时喂的同一套数字
         FontMetrics metrics = new FontMetrics(
                 font.width(entry.name()),
                 font.width(Integer.toString(entry.population())),
                 font.width(Integer.toString(entry.troops())),
                 entry.target().isEmpty() ? 0 : font.width(entry.target()));
-        Layout layout = NameplateTextLayout.layout(entry, plateW, plateH, guiScale, metrics);
+        Layout layout = NameplateTextLayout.layout(entry, guiScale, metrics);
         if (layout == null) {
             // 牌太小（贴脸）或贴图还没就绪：不画字，别糊成一团
             return;
         }
-        String name = font.plainSubstrByWidth(entry.name(), layout.nameMaxFontPx());
-        drawText(graphics, font, name, layout.nameX(), layout.nameY(), COLOR_TEXT,
-                layout.nameDevicePerFontPixel(), guiScale);
-        drawText(graphics, font, Integer.toString(entry.population()), layout.popX(), layout.popY(),
-                COLOR_TEXT, layout.rowDevicePerFontPixel(), guiScale);
-        blitIcon(graphics, ICON_POPULATION, layout.popIconX(), layout.popIconY(), layout.popIconSize(), guiScale);
 
-        blitIcon(graphics, ICON_TROOPS, layout.row2IconX(), layout.row2IconY(), layout.row2IconSize(), guiScale);
-        drawText(graphics, font, Integer.toString(entry.troops()), layout.troopsX(), layout.row2Y(),
-                COLOR_TEXT_DIM, layout.rowDevicePerFontPixel(), guiScale);
-        if (layout.drawTarget()) {
-            blitIcon(graphics, ICON_TARGET, layout.targetIconX(), layout.row2IconY(), layout.row2IconSize(), guiScale);
-            String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
-            drawText(graphics, font, target, layout.targetX(), layout.row2Y(), COLOR_TEXT_DIM,
+        // 纹章里的小图案：首都戴冠，普通城用城徽，军队用军徽
+        ResourceLocation crestIcon = entry.kind() == NameplateRenderer.KIND_CITY
+                ? (entry.capital() ? ICON_CROWN : ICON_CITY)
+                : ICON_ARMY;
+        blitIcon(graphics, crestIcon, layout.crestX(), layout.crestY(), layout.crestSize(), guiScale);
+
+        // 城名（王国色 + 深色投影，原版点阵字）
+        String name = font.plainSubstrByWidth(entry.name(), layout.nameMaxFontPx());
+        drawText(graphics, font, name, layout.nameX(), layout.nameY(), layout.textColor(),
+                layout.nameDevicePerFontPixel(), guiScale);
+
+        if (entry.kind() == NameplateRenderer.KIND_CITY) {
+            // 人口：与城名同一行、同一王国色，中间空一格
+            drawText(graphics, font, Integer.toString(entry.population()), layout.popX(), layout.popY(),
+                    layout.textColor(), layout.rowDevicePerFontPixel(), guiScale);
+        } else if (layout.drawTarget()) {
+            // 「→ 目的地」：原作军牌没有这一段，是 WorldBox 的既有表达，照旧保留
+            drawText(graphics, font, "→", layout.arrowX(), layout.targetY(), layout.textColor(),
                     layout.rowDevicePerFontPixel(), guiScale);
-        }
-        if (entry.capital()) {
-            blitIcon(graphics, ICON_CROWN, layout.crownX(), layout.crownY(), layout.crownSize(), guiScale);
+            String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
+            drawText(graphics, font, target, layout.targetX(), layout.targetY(), layout.textColor(),
+                    layout.rowDevicePerFontPixel(), guiScale);
         }
     }
 

@@ -1,15 +1,11 @@
 package com.yumo233.worldbox.client.ui;
 
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -17,14 +13,10 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.client.resources.PlayerSkin;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -34,7 +26,6 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
@@ -46,25 +37,27 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
 /**
- * 城市 / 军队的世界空间立体名牌（工单 §3）。
+ * 城市 / 军队的世界空间名牌底版（item 184 照《世界盒子》原作重做）。
  *
- * <p>牌子是挂在相机 right/up 基向量上的四边形：不管相机怎么转，牌面永远平行屏幕，
+ * <p>牌子是挂在相机 right/down 基向量上的<b>一条深色细飘带</b>：不管相机怎么转，牌面永远平行屏幕，
  * 所以「透视段真 billboard」和「正交段屏幕对齐」在几何上是同一件事，区别只在
  * {@link NameplateLayout#worldPerPixel} 封不封顶（工单 §3.3 / §3.2）。</p>
  *
- * <p>一次绘制分两层：① 底色与描边走纯色四边形（自建 {@code POSITION_COLOR} 渲染类型，只写颜色
- * 不写深度）；② 头像与同盟拼图走贴图四边形（自建 {@code POSITION_COLOR_TEX_LIGHTMAP} 渲染类型，
- * 纹理状态 blur=false、mipmap=false，即最近邻——头像本来就是像素贴图）。</p>
+ * <p>形状（{@link NameplateLayout#bannerLeftEdge} / {@link NameplateLayout#bannerRightEdge}）：
+ * 左端是半径 = 半高的圆（圆形纹章就扣在这个圆上，王国色圆盘 + 深色环），右端收成一个尖角；
+ * <b>宽度随文字长度自适应</b>（{@link NameplateTextLayout#bannerWidth}），高度固定
+ * {@link NameplateLayout#PLATE_HEIGHT_PIXELS} 牌面像素。牌上只有一行字，不再有头像、同盟拼图、
+ * 人口图标和兵力行——原作就是「城名 + 人口」一行。</p>
  *
- * <p><b>文字与图标不在这里画</b>：世界空间里 1 个字体像素会落成 1.5×1.25 这种非整数屏幕像素，
+ * <p><b>文字与纹章里的图案不在这里画</b>：世界空间里 1 个字体像素会落成 1.6×1.25 这种非整数屏幕像素，
  * 汉字笔画必然糊（G240）。它们由 {@link NameplateOverlay} 在 GUI 层按整数设备像素重新排版，
  * 世界层每帧只把这一帧的牌面屏幕矩形交给它（{@link NameplateOverlay#publish}）。</p>
  *
  * <p>深度策略：透视和正交一样，全部关深度测试、永远画在方块上面（2026-12-07 主人拍板）；
- * 「该不该画」只看距离——牌面投到屏幕后宽不到
- * {@link NameplateTextLayout#MIN_PLATE_W_DEVICE_PIXELS} 设备像素（1 个字体像素摊不到 2 个设备像素，
- * 600 格起肉眼已不可读）就剔除，判据与 {@link NameplateTextLayout#isReadable} 同一条线，
- * 不再跟地形比深度、也不做遮挡判定。选中的那块永远不剔，最后一趟单独画。</p>
+ * 「该不该画」只看到底读不读得清——牌面投到屏幕后太窄、或者城名会摊成不到
+ * {@link NameplateTextLayout#MIN_TEXT_DEVICE_PIXELS} 个设备像素，就剔除，判据与
+ * {@link NameplateTextLayout#isReadable} 同一条线，不再跟地形比深度、也不做遮挡判定。
+ * 选中的那块永远不剔，最后一趟单独画。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class NameplateRenderer {
@@ -72,40 +65,30 @@ public final class NameplateRenderer {
     static final int KIND_CITY = 1;
     static final int KIND_ARMY = 2;
 
-    /** 牌面尺寸（像素）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
-    private static final float PLATE_W = NameplateLayout.PLATE_WIDTH_PIXELS;
+    /** 牌面高度（牌面像素）：单行飘带，所有牌一样高。 */
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
 
-    /**
-     * 军队牌的胶囊外轮廓（像素，item 113）。<b>只影响底色那一层的轮廓</b>：
-     * 版面坐标（头像 / 图标 / 文字 / 选中框的内缩量）还是按 {@link #PLATE_W}×{@link #PLATE_H} 摆，
-     * 所以字号、图标位置、重叠避让的判据全都不动，胶囊只是把牌的底色换成两端半圆。
-     */
-    private static final float ARMY_PLATE_W = NameplateLayout.ARMY_PLATE_WIDTH_PIXELS;
-    private static final float ARMY_PLATE_H = NameplateLayout.ARMY_PLATE_HEIGHT_PIXELS;
-    /** 胶囊沿 y 切成多薄的横条：0.5 牌面像素一条，弧边最多差 0.13 像素，放大也不出棱。 */
-    private static final float CAPSULE_SLICE = 0.5F;
-    /** 两端半圆各切几段。 */
-    private static final int CAPSULE_ARC_STEPS = 16;
+    /** 左端圆形纹章半径（牌面像素）：圆心在左边缘往里这么远，直径比牌高多 2 像素。 */
+    private static final float CREST_RADIUS = NameplateLayout.CREST_RADIUS_PIXELS;
+
+    /** 右端尖角长度（牌面像素）。 */
+    private static final float TIP = NameplateTextLayout.TIP;
+
+    /** 飘带沿 y 切多少条：16 条时左端半圆的台阶 ≤ 0.1 像素，放大也看不出棱。 */
+    private static final int BANNER_SLICES = 16;
+
+    /** 圆形纹章切多少条（横条填充一个圆）。 */
+    private static final int CREST_SLICES = 10;
 
     /** 牌子离地表多高（格）。 */
     private static final double LIFT = 7.0;
     private static final int BG_ALPHA = 191;
 
-    /** 版面（单位：牌面像素，原点在牌面中心，y 轴朝下）。文字与图标的版面在 {@link NameplateOverlay}。 */
-    private static final float AVATAR_SIZE = 18F;
-    private static final float AVATAR_X = 4F;
-    private static final float AVATAR_Y = 4F;
-    /** 同盟拼图：第二行右端往左排，一格 11 牌面像素（拼图本身仍画在世界层，头像本来就是像素贴图）。 */
-    private static final float ALLY_CELL = 11F;
-    private static final float ALLY_Y = 25F;
-    private static final int MAX_ALLY_CELLS = 5;
+    /** 牌底近黑（描边、纹章环）；选中时换成金色。 */
+    private static final int RIM_DARK = 0xFF11151C;
+    private static final int RIM_SELECTED = 0xFFFFD24A;
 
-    /** 满亮度：牌面不吃世界光照。 */
-    private static final int FULL_BRIGHT = 0x00F000F0;
-
-    private static final Map<TypeKey, RenderType> TYPE_CACHE = new HashMap<>();
-    private static final Map<ResourceLocation, int[]> TEXTURE_SIZE = new HashMap<>();
+    private static final Map<Boolean, RenderType> SOLID_TYPES = new HashMap<>();
 
     private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
     private static double frameWorldPerPixel = 1.0;
@@ -134,16 +117,14 @@ public final class NameplateRenderer {
 
     private NameplateRenderer() {}
 
-    private record TypeKey(ResourceLocation texture, boolean seeThrough) {}
-
-    /** 一块要画的牌子：世界位置 + 牌面内容。 */
-    private record Plate(int kind, int id, int polityId, String name, String race, String playerUuid,
-            List<String> allyUuids, int population, int troops, String targetName,
-            boolean capital, boolean selected, double x, double y, double z) {}
-
-    /** 头像贴图及其 UV 窗口（原版皮肤/实体贴图的脸都在 (8,8)-(16,16)）。 */
-    private record Avatar(ResourceLocation texture, float u0, float v0, float u1, float v1,
-            ResourceLocation overlay, float ou0, float ov0, float ou1, float ov1) {}
+    /**
+     * 一块要画的牌子：世界位置 + 牌面内容。
+     *
+     * @param plateWidth 飘带宽度（牌面像素），按本块牌的文字长度算出来（{@link #plateWidthFor}）
+     */
+    private record Plate(int kind, int id, int polityId, String name, int plateWidth,
+            int population, int troops, String targetName, boolean capital, boolean selected,
+            double x, double y, double z) {}
 
     private record Job(Plate plate, double distance, Matrix4f origin, double offsetY) {}
 
@@ -214,7 +195,7 @@ public final class NameplateRenderer {
             return;
         }
         // 文字层（NameplateOverlay）在任何界面打开时整层跳过，世界层要是照画底板，
-        // 屏幕上就只剩「只有棕底没有字」的空牌（2026-12-08 主人看图拍的板）。
+        // 屏幕上就只剩「只有深色飘带没有字」的空牌（2026-12-08 主人看图拍的板）。
         // 一条判据收口：文字不画 → 牌面整块也不画，绝不留空板子。
         if (minecraft.screen != null) {
             reason("界面打开着，文字层不画，牌面整块也不画");
@@ -302,7 +283,7 @@ public final class NameplateRenderer {
             }
             // 距离剔除（2026-12-07 主人拍板）：牌画不画只看「投到屏幕上还摆不摆得下版面」，
             // 不再拿地形遮挡当依据——牌本来就画在最上层（见下方深度策略）。
-            // 判据只有一条：NameplateTextLayout.isReadable（牌宽 <160 设备像素就停画），
+            // 判据只有一条：NameplateTextLayout.isReadable（牌太窄就停画），
             // 和文字层 layout() 返回 null 是同一根线，不存在「牌不画了字还画」的可能。
             // 单位要当心：box 是 GUI 像素（ScreenProjector 的相机拿的是 getGuiScaledWidth/Height），
             // isReadable 内部乘 GUI 缩放，别在外面自己乘。
@@ -311,7 +292,7 @@ public final class NameplateRenderer {
             // （MIN_TEXT_DEVICE_PIXELS，低 GUI 缩放下的空板子就是这条线没兜住，2026-12-08 主人拍板）。
             boolean unreadable = box != null && !plate.selected()
                     && (!NameplateTextLayout.isReadable(box.width(), box.height(), guiScale())
-                        || NameplateTextLayout.nameFontDevicePixels(box.width(), plateWidth(plate), guiScale())
+                        || NameplateTextLayout.nameFontDevicePixels(box.width(), plate.plateWidth(), guiScale())
                                 < NameplateTextLayout.MIN_TEXT_DEVICE_PIXELS);
             if (unreadable) {
                 tooSmall++;
@@ -388,17 +369,18 @@ public final class NameplateRenderer {
             double localOffsetY = 0.0;
             if (box != null && box.height() > 1.0E-6) {
                 // 屏幕像素 → 牌面局部像素：这块牌在屏幕上高 = 牌高 个牌面像素
-                localOffsetY = offsetByKey.getOrDefault(plateKey, 0.0) * plateHeight(plate) / box.height();
+                localOffsetY = offsetByKey.getOrDefault(plateKey, 0.0) * PLATE_H / box.height();
             }
             jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
                     .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
                             (float) (plate.z() - cameraPos.z)), localOffsetY));
             if (box != null) {
-                // 文字与图标交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去
+                // 文字与纹章图案交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去。
+                // 文字颜色取王国色，同一个 wolfram 值也只有这一处来源（快照 → 牌版 → 文字）。
                 double screenOffsetY = offsetByKey.getOrDefault(plateKey, 0.0);
                 overlay.add(new NameplateTextLayout.Entry(plate.kind(), plate.name(), plate.population(),
                         plate.troops(), hasTarget(plate) ? plate.targetName() : "", plate.capital(),
-                        Math.min(plate.allyUuids().size(), MAX_ALLY_CELLS),
+                        snapshot.polityColor(plate.polityId()), plate.plateWidth(),
                         box.centerX() - box.width() / 2.0,
                         box.centerY() + screenOffsetY - box.height() / 2.0,
                         box.width(), box.height()));
@@ -418,7 +400,7 @@ public final class NameplateRenderer {
         RenderSystem.enableBlend();
         RenderSystem.defaultBlendFunc();
         RenderSystem.disableCull();
-        // 牌面内部不写深度：底色 / 头像 / 文字三层靠绘制顺序叠，写深度会自己咬自己
+        // 牌面内部不写深度：底色 / 描边 / 纹章靠绘制顺序叠，写深度会自己咬自己
         RenderSystem.depthMask(false);
         // 雾：position_color 会把顶点色往雾色上混，俯瞰时牌子离相机好几百格，
         // 不关雾整块牌会被雾吃掉（远景网格那边同样处理）。画完恢复。
@@ -440,15 +422,7 @@ public final class NameplateRenderer {
             }
             buffer.endBatch(solid);
 
-            for (Job job : jobs) {
-                if (!job.plate().selected()) {
-                    drawAvatar(buffer, job, minecraft, right, down);
-                    drawAllyMosaic(buffer, job, minecraft, right, down);
-                }
-            }
-            buffer.endBatch();
-
-            drawSelected(minecraft, buffer, jobs, right, down, snapshot);
+            drawSelected(buffer, jobs, right, down, snapshot);
         } finally {
             buffer.endBatch();
             RenderSystem.setShaderFogStart(fogStartBefore);
@@ -460,8 +434,8 @@ public final class NameplateRenderer {
         }
     }
 
-    /** 选中的那块：关深度测试，穿透地形画在最上层（工单 §3.6）。文字/图标由 {@link NameplateOverlay} 叠在上面。 */
-    private static void drawSelected(Minecraft minecraft, MultiBufferSource.BufferSource buffer, List<Job> jobs,
+    /** 选中的那块：关深度测试，穿透地形画在最上层（工单 §3.6）。文字/纹章图案由 {@link NameplateOverlay} 叠在上面。 */
+    private static void drawSelected(MultiBufferSource.BufferSource buffer, List<Job> jobs,
             Vector3f right, Vector3f down, SimSnapshot snapshot) {
         Job selected = null;
         for (Job job : jobs) {
@@ -478,206 +452,82 @@ public final class NameplateRenderer {
         try {
             drawBackdrop(buffer, selected, right, down, snapshot, solid);
             buffer.endBatch(solid);
-            drawAvatar(buffer, selected, minecraft, right, down);
-            drawAllyMosaic(buffer, selected, minecraft, right, down);
-            buffer.endBatch();
         } finally {
             RenderSystem.depthMask(true);
             RenderSystem.enableDepthTest();
         }
     }
 
-    // ---------------------------------------------------------------- 三层绘制
+    // ---------------------------------------------------------------- 牌面
 
+    /**
+     * 一条飘带底版：外扩一圈深色描边（选中时金色）→ 王国色压暗的牌身 → 下沿递进压暗 →
+     * 顶边王国色细条 → 左端纹章圆盘（深色环 + 王国色盘）。
+     *
+     * <p>所有横条都按 {@link NameplateLayout#bannerLeftEdge} / {@link NameplateLayout#bannerRightEdge}
+     * 收口，所以描边等宽地贴着轮廓走，不会像矩形边框那样在圆角和尖角上戳出去（G167 的像素判据）。</p>
+     */
     private static void drawBackdrop(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
             Vector3f down, SimSnapshot snapshot, RenderType type) {
+        Plate plate = job.plate();
         Matrix4f matrix = transform(job, right, down, 0F);
-        int argb = snapshot.polityColor(job.plate().polityId());
+        int argb = snapshot.polityColor(plate.polityId());
         int body = darken(argb, BG_ALPHA);
         int accent = 0xFF000000 | (argb & 0x00FFFFFF);
+        int rim = plate.selected() ? RIM_SELECTED : RIM_DARK;
+        float rimWidth = plate.selected() ? 2.2F : 1.2F;
         VertexConsumer quads = buffer.getBuffer(type);
-        // 牌身：城牌是矩形，军队牌是胶囊（左右两端半圆，item 113）。两套都从同一个中心、同一套颜色
-        // 叠出来，只是轮廓不同，所以切换只发生在这一行。
-        if (shape(job.plate()) == NameplateLayout.PlateShape.CAPSULE) {
-            capsuleBackdrop(quads, matrix, job.plate().selected(), body, accent);
-        } else {
-            rectangleBackdrop(quads, matrix, job.plate().selected(), body, accent);
-        }
-        // 头像框：两套形状共用，位置照旧按版面坐标
-        float hw = PLATE_W / 2F;
+        float hw = plate.plateWidth() / 2F;
         float hh = PLATE_H / 2F;
-        quad(quads, matrix, -hw + AVATAR_X - 1F, -hh + AVATAR_Y - 1F,
-                -hw + AVATAR_X + AVATAR_SIZE + 1F, -hh + AVATAR_Y + AVATAR_SIZE + 1F, 0xCC000000);
+
+        // 描边：同一形状按边缘外扩一圈先画，牌身随后盖上去，露出来的就是一圈等宽轮廓
+        bannerBand(quads, matrix, hw + rimWidth, hh + rimWidth, TIP + rimWidth,
+                -(hh + rimWidth), hh + rimWidth, rim, BANNER_SLICES);
+        bannerBand(quads, matrix, hw, hh, TIP, -hh, hh, body, BANNER_SLICES);
+        // 下沿递进压暗：两档黑叠出来，飘带才不像一块平贴的纸（工单 §3.5 的原观感）
+        bannerBand(quads, matrix, hw, hh, TIP, hh / 3F, hh * 2F / 3F, 0x3A000000, BANNER_SLICES / 2);
+        bannerBand(quads, matrix, hw, hh, TIP, hh * 2F / 3F, hh, 0x66000000, BANNER_SLICES / 2);
+        // 顶边王国色细条：牌上除了字还有一处王国色，三块牌一眼分得清是谁的
+        bannerBand(quads, matrix, hw, hh, TIP, -hh, -hh + 2F, accent, 1);
+        // 左端圆形纹章：深色环 + 王国色圆盘，图案由文字层叠上去（高清图标，G242）
+        float crestX = -hw + CREST_RADIUS;
+        discFill(quads, matrix, crestX, 0F, CREST_RADIUS + 1.2F, rim, CREST_SLICES);
+        discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
     }
 
-    /** 牌面形状：城市牌一直是矩形，只有军队牌换胶囊（工单要求城市牌保持矩形）。 */
-    private static NameplateLayout.PlateShape shape(Plate plate) {
-        return plate.kind() == KIND_ARMY
-                ? NameplateLayout.PlateShape.CAPSULE
-                : NameplateLayout.PlateShape.RECTANGLE;
-    }
-
-    private static float plateWidth(Plate plate) {
-        return plate.kind() == KIND_ARMY ? ARMY_PLATE_W : PLATE_W;
-    }
-
-    private static float plateHeight(Plate plate) {
-        return plate.kind() == KIND_ARMY ? ARMY_PLATE_H : PLATE_H;
-    }
-
-    /** 矩形牌身（城牌，工单 §3.5）。 */
-    private static void rectangleBackdrop(VertexConsumer quads, Matrix4f matrix, boolean selected,
-            int body, int accent) {
-        float hw = PLATE_W / 2F;
-        float hh = PLATE_H / 2F;
-        quad(quads, matrix, -hw, -hh, hw, hh, body);
-        // 黑色渐变：越往下越暗，两档叠出来（工单 §3.5）
-        quad(quads, matrix, -hw, hh / 3F, hw, hh * 2F / 3F, 0x3A000000);
-        quad(quads, matrix, -hw, hh * 2F / 3F, hw, hh, 0x66000000);
-        // 顶边王国色亮条
-        quad(quads, matrix, -hw, -hh, hw, -hh + 2F, accent);
-        if (selected) {
-            border(quads, matrix, -hw, -hh, hw, hh, 2.2F, 0xFFFFD24A);
-            border(quads, matrix, -hw + 2.8F, -hh + 2.8F, hw - 2.8F, hh - 2.8F, 0.8F, 0xCCFFFFFF);
-        } else {
-            border(quads, matrix, -hw, -hh, hw, hh, 1.0F, 0xE6FFFFFF);
-        }
-    }
-
-    /**
-     * 胶囊牌身（军队牌，item 113）：上下两条直边、左右两个半圆。
-     *
-     * <p>画的顺序和矩形那套一模一样——底色 → 两档黑色渐变 → 顶边亮条 → 描边，所以颜色、
-     * 渐变位置、选中高亮都和原来一个观感，变的只有轮廓：所有横条都按
-     * {@link NameplateLayout.PlateShape#halfWidthAt(double)} 收口，四角自然空出来（像素判据 G167）。
-     * 描边用「两条同心的胶囊之间一圈」，等宽且贴着弧边走，不会像矩形四条边那样在角上戳出去。</p>
-     */
-    private static void capsuleBackdrop(VertexConsumer quads, Matrix4f matrix, boolean selected,
-            int body, int accent) {
-        float hw = ARMY_PLATE_W / 2F;
-        float radius = ARMY_PLATE_H / 2F;
-        capsuleFill(quads, matrix, hw, radius, body);
-        // 黑色渐变：按胶囊自己的高度三等分，最下面那档一直压到下弧线
-        capsuleBand(quads, matrix, hw, radius, radius / 3F, radius * 2F / 3F, 0x3A000000);
-        capsuleBand(quads, matrix, hw, radius, radius * 2F / 3F, radius, 0x66000000);
-        // 顶边王国色亮条：贴着上弧线走，宽度仍是 2 像素
-        capsuleBand(quads, matrix, hw, radius, -radius, -radius + 2F, accent);
-        if (selected) {
-            capsuleRing(quads, matrix, hw, radius, 0F, 2.2F, 0xFFFFD24A);
-            capsuleRing(quads, matrix, hw, radius, 2.8F, 0.8F, 0xCCFFFFFF);
-        } else {
-            capsuleRing(quads, matrix, hw, radius, 0F, 1.0F, 0xE6FFFFFF);
-        }
-    }
-
-    /** 胶囊实心填充：沿 y 切薄条，每条的左右边界取该行的半宽（矩形就是一次 quad）。 */
-    private static void capsuleFill(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
-            int argb) {
-        capsuleBand(consumer, matrix, halfWidth, radius, -radius, radius, argb);
-    }
-
-    /**
-     * 胶囊的横条填充：把 {@code [y0, y1]} 夹到牌高以内，按 {@link #CAPSULE_SLICE} 一条条梯形的横条画，
-     * 左右边界 = 该行半宽。弧线上相邻两条之间存在微小台阶（≤0.13 像素），肉眼看不出来。
-     */
-    private static void capsuleBand(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
-            float y0, float y1, int argb) {
-        float top = Math.max(y0, -radius);
-        float bottom = Math.min(y1, radius);
+    /** 飘带在某一段 y 区间内的填充：逐条横切，每条的左右边界取该行的轮廓。 */
+    private static void bannerBand(VertexConsumer quads, Matrix4f matrix, float halfWidth, float halfHeight,
+            float tip, float y0, float y1, int argb, int slices) {
+        float top = Math.max(y0, -halfHeight);
+        float bottom = Math.min(y1, halfHeight);
         if (bottom - top <= 0F) {
             return;
         }
-        int slices = Math.max(1, (int) Math.ceil((bottom - top) / CAPSULE_SLICE));
-        float step = (bottom - top) / slices;
-        for (int i = 0; i < slices; i++) {
+        int steps = Math.max(1, slices);
+        float step = (bottom - top) / steps;
+        for (int i = 0; i < steps; i++) {
             float ya = top + i * step;
-            float yb = i == slices - 1 ? bottom : ya + step;
-            float wa = capsuleHalfWidth(halfWidth, radius, ya);
-            float wb = capsuleHalfWidth(halfWidth, radius, yb);
-            trapezoid(consumer, matrix, -wa, ya, wa, -wb, yb, wb, argb);
+            float yb = i == steps - 1 ? bottom : ya + step;
+            float xl0 = (float) NameplateLayout.bannerLeftEdge(halfWidth, halfHeight, ya);
+            float xl1 = (float) NameplateLayout.bannerLeftEdge(halfWidth, halfHeight, yb);
+            float xr0 = (float) NameplateLayout.bannerRightEdge(halfWidth, halfHeight, tip, ya);
+            float xr1 = (float) NameplateLayout.bannerRightEdge(halfWidth, halfHeight, tip, yb);
+            trapezoid(quads, matrix, xl0, ya, xr0, xl1, yb, xr1, argb);
         }
     }
 
-    /**
-     * 胶囊的描边：外轮廓 {@code halfWidth/radius} 与内轮廓（各缩 {@code inset + width}）之间那一圈。
-     * 直边部分是矩形，弧边部分按 {@link #CAPSULE_ARC_STEPS} 段多边形铺，宽度沿法线方向等于 {@code width}。
-     */
-    private static void capsuleRing(VertexConsumer consumer, Matrix4f matrix, float halfWidth, float radius,
-            float inset, float width, int argb) {
-        float outerHalf = halfWidth - inset;
-        float outerRadius = radius - inset;
-        float innerHalf = outerHalf - width;
-        float innerRadius = outerRadius - width;
-        if (innerRadius <= 0F || innerHalf <= 0F) {
-            return;
-        }
-        // 直边：两端的圆心一直待在 ±(halfWidth - radius)，所以直边长度不随内缩变化，
-        // 收缩只发生在半径上——这一圈才等宽。
-        float straight = halfWidth - radius;
-        quad(consumer, matrix, -straight, -outerRadius, straight, -innerRadius, argb);
-        quad(consumer, matrix, -straight, innerRadius, straight, outerRadius, argb);
-        for (int i = 0; i < CAPSULE_ARC_STEPS; i++) {
-            double a0 = -Math.PI / 2.0 + Math.PI * i / CAPSULE_ARC_STEPS;
-            double a1 = -Math.PI / 2.0 + Math.PI * (i + 1) / CAPSULE_ARC_STEPS;
-            arcRingQuad(consumer, matrix, straight, outerRadius, innerRadius, a0, a1, 1F, argb);
-            arcRingQuad(consumer, matrix, straight, outerRadius, innerRadius, a0, a1, -1F, argb);
-        }
-    }
-
-    private static void arcRingQuad(VertexConsumer consumer, Matrix4f matrix, float straight, float outerRadius,
-            float innerRadius, double a0, double a1, float side, int argb) {
-        float ox0 = straight * side + (float) (outerRadius * Math.cos(a0)) * side;
-        float oy0 = (float) (outerRadius * Math.sin(a0));
-        float ox1 = straight * side + (float) (outerRadius * Math.cos(a1)) * side;
-        float oy1 = (float) (outerRadius * Math.sin(a1));
-        float ix0 = straight * side + (float) (innerRadius * Math.cos(a0)) * side;
-        float iy0 = (float) (innerRadius * Math.sin(a0));
-        float ix1 = straight * side + (float) (innerRadius * Math.cos(a1)) * side;
-        float iy1 = (float) (innerRadius * Math.sin(a1));
-        quad4(consumer, matrix, ox0, oy0, ox1, oy1, ix1, iy1, ix0, iy0, argb);
-    }
-
-    private static void drawAvatar(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
-            Vector3f right, Vector3f down) {
-        Avatar avatar = avatar(minecraft, job.plate());
-        if (avatar == null) {
-            return;
-        }
-        Matrix4f matrix = transform(job, right, down, 0.06F);
-        float hw = PLATE_W / 2F;
-        float hh = PLATE_H / 2F;
-        float x0 = -hw + AVATAR_X;
-        float y0 = -hh + AVATAR_Y;
-        float x1 = x0 + AVATAR_SIZE;
-        float y1 = y0 + AVATAR_SIZE;
-        textured(buffer, avatar.texture(), true, matrix, x0, y0, x1, y1,
-                avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
-        if (avatar.overlay() != null) {
-            textured(buffer, avatar.overlay(), true, matrix, x0, y0, x1, y1,
-                    avatar.ou0(), avatar.ov0(), avatar.ou1(), avatar.ov1(), 0xFFFFFFFF);
-        }
-        // 首都皇冠是图标，跟其他图标一起交给 GUI 层画高清版（G242）
-    }
-
-    /** 同盟成员头像拼图：平分牌面第二行右侧（工单 §3.5）。拼图用玩家皮肤的像素脸，仍走世界层最近邻。 */
-    private static void drawAllyMosaic(MultiBufferSource.BufferSource buffer, Job job, Minecraft minecraft,
-            Vector3f right, Vector3f down) {
-        List<String> uuids = job.plate().allyUuids();
-        if (uuids.isEmpty()) {
-            return;
-        }
-        Matrix4f matrix = transform(job, right, down, 0.06F);
-        int count = Math.min(uuids.size(), MAX_ALLY_CELLS);
-        float hw = PLATE_W / 2F;
-        float hh = PLATE_H / 2F;
-        float startX = hw - 4F - count * ALLY_CELL;
-        for (int i = 0; i < count; i++) {
-            Avatar avatar = playerAvatar(minecraft, uuids.get(i));
-            float x0 = startX + i * ALLY_CELL;
-            float y0 = -hh + ALLY_Y;
-            textured(buffer, avatar.texture(), true, matrix, x0, y0,
-                    x0 + ALLY_CELL - 1F, y0 + ALLY_CELL - 1F,
-                    avatar.u0(), avatar.v0(), avatar.u1(), avatar.v1(), 0xFFFFFFFF);
+    /** 实心圆（纹章盘）：横条填充，每条的半宽取该行的弦长。 */
+    private static void discFill(VertexConsumer quads, Matrix4f matrix, float centerX, float centerY,
+            float radius, int argb, int slices) {
+        int steps = Math.max(1, slices);
+        float step = 2F * radius / steps;
+        for (int i = 0; i < steps; i++) {
+            float ya = -radius + i * step;
+            float yb = i == steps - 1 ? radius : ya + step;
+            float wa = (float) Math.sqrt(Math.max(0F, radius * radius - ya * ya));
+            float wb = (float) Math.sqrt(Math.max(0F, radius * radius - yb * yb));
+            trapezoid(quads, matrix, centerX - wa, centerY + ya, centerX + wa,
+                    centerX - wb, centerY + yb, centerX + wb, argb);
         }
     }
 
@@ -694,6 +544,7 @@ public final class NameplateRenderer {
         }
         int selectedKind = SimClientState.selectedKind();
         int selectedId = SimClientState.selectedId();
+        Font font = minecraft().font;
 
         List<Plate> plates = new ArrayList<>(snapshot.cities().size() + snapshot.armies().size());
         for (SimSnapshot.CityInfo city : snapshot.cities()) {
@@ -701,51 +552,30 @@ public final class NameplateRenderer {
             double y = surfaceY(city.x(), city.z()) + LIFT;
             boolean selected = selectedKind == SimSnapshot.SELECT_CITY && selectedId == city.id();
             boolean capital = polity != null && polity.capitalCityId() == city.id();
-            plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(), race(polity),
-                    ownerUuid(polity), allyUuids(polities, polity), city.population(), city.troops(), null,
+            NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
+                    font.width(city.name()), font.width(Integer.toString(city.population())), 0, 0);
+            plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(),
+                    NameplateTextLayout.bannerWidth(metrics, KIND_CITY),
+                    city.population(), city.troops(), null,
                     capital, selected, city.x() + 0.5, y, city.z() + 0.5));
         }
         if (snapshot.armiesOn()) {
             for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
-                SimSnapshot.PolityInfo polity = polities.get(army.polityId());
                 double x = SimClientState.armyX(army.id());
                 double z = SimClientState.armyZ(army.id());
                 double y = surfaceY((int) Math.floor(x), (int) Math.floor(z)) + LIFT;
                 boolean selected = selectedKind == SimSnapshot.SELECT_ARMY && selectedId == army.id();
                 String target = army.targetCityId() == 0 ? null : cityNames.get(army.targetCityId());
-                plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), "军队 " + army.id(), race(polity),
-                        ownerUuid(polity), allyUuids(polities, polity), army.strength(), army.strength(),
-                        target, false, selected, x, y, z));
+                String name = "军队 " + army.id();
+                NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
+                        font.width(name), 0, 0,
+                        target == null || target.isBlank() ? 0 : font.width(target));
+                plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), name,
+                        NameplateTextLayout.bannerWidth(metrics, KIND_ARMY),
+                        army.strength(), army.strength(), target, false, selected, x, y, z));
             }
         }
         return plates;
-    }
-
-    private static String race(SimSnapshot.PolityInfo polity) {
-        return polity == null ? SimSnapshot.PolityInfo.DEFAULT_RACE : polity.race();
-    }
-
-    private static String ownerUuid(SimSnapshot.PolityInfo polity) {
-        return polity == null ? "" : polity.playerUuid();
-    }
-
-    private static List<String> allyUuids(Map<Integer, SimSnapshot.PolityInfo> polities,
-            SimSnapshot.PolityInfo self) {
-        if (self == null) {
-            return List.of();
-        }
-        List<String> uuids = new ArrayList<>();
-        if (!self.playerUuid().isBlank()) {
-            uuids.add(self.playerUuid());
-        }
-        for (int allyId : self.allyPolityIds()) {
-            SimSnapshot.PolityInfo ally = polities.get(allyId);
-            if (ally != null && !ally.playerUuid().isBlank() && !uuids.contains(ally.playerUuid())) {
-                uuids.add(ally.playerUuid());
-            }
-        }
-        // 只有自己（= 没盟）就不占牌面位置
-        return uuids.size() > 1 ? uuids : List.of();
     }
 
     private static boolean hasTarget(Plate plate) {
@@ -777,8 +607,8 @@ public final class NameplateRenderer {
     private static NameplateLayout.ScreenBox screenBox(ScreenProjector.Camera camera, Vector3f right,
             Vector3f down, Plate plate, double distance) {
         double wpp = plateWorldPerPixel(distance);
-        double halfWidth = plateWidth(plate) / 2.0 * wpp;
-        double halfHeight = plateHeight(plate) / 2.0 * wpp;
+        double halfWidth = plate.plateWidth() / 2.0 * wpp;
+        double halfHeight = PLATE_H / 2.0 * wpp;
         boolean ortho = frameOrthoHalfHeight > 0.0;
         double aspect = frameOrthoAspect > 0.0 ? frameOrthoAspect : camera.aspect();
         double minX = Double.MAX_VALUE;
@@ -847,7 +677,7 @@ public final class NameplateRenderer {
         consumer.addVertex(matrix, x1, y0, 0F).setColor(argb);
     }
 
-    /** 上下边各一个 x 区间的梯形（胶囊切片）：上边 {@code [-x0, x0]}、下边 {@code [-x1, x1]}。 */
+    /** 上下边各一个 x 区间的梯形（飘带的横切条）：上边 {@code [xl0, xr0]}、下边 {@code [xl1, xr1]}。 */
     private static void trapezoid(VertexConsumer consumer, Matrix4f matrix, float xl0, float y0, float xr0,
             float xl1, float y1, float xr1, int argb) {
         consumer.addVertex(matrix, xl0, y0, 0F).setColor(argb);
@@ -856,67 +686,12 @@ public final class NameplateRenderer {
         consumer.addVertex(matrix, xr0, y0, 0F).setColor(argb);
     }
 
-    /** 任意四点组成的四边形（胶囊弧边的描边用）。 */
-    private static void quad4(VertexConsumer consumer, Matrix4f matrix, float ax, float ay, float bx, float by,
-            float cx, float cy, float dx, float dy, int argb) {
-        consumer.addVertex(matrix, ax, ay, 0F).setColor(argb);
-        consumer.addVertex(matrix, bx, by, 0F).setColor(argb);
-        consumer.addVertex(matrix, cx, cy, 0F).setColor(argb);
-        consumer.addVertex(matrix, dx, dy, 0F).setColor(argb);
-    }
-
-    private static float capsuleHalfWidth(float halfWidth, float radius, float y) {
-        return (float) NameplateLayout.capsuleHalfWidth(halfWidth, radius, y);
-    }
-
-    private static void border(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
-            float width, int argb) {
-        quad(consumer, matrix, x0, y0, x1, y0 + width, argb);
-        quad(consumer, matrix, x0, y1 - width, x1, y1, argb);
-        quad(consumer, matrix, x0, y0, x0 + width, y1, argb);
-        quad(consumer, matrix, x1 - width, y0, x1, y1, argb);
-    }
-
-    private static void textured(MultiBufferSource.BufferSource buffer, ResourceLocation texture,
-            boolean seeThrough, Matrix4f matrix, float x0, float y0, float x1, float y1,
-            float u0, float v0, float u1, float v1, int tint) {
-        VertexConsumer consumer = buffer.getBuffer(texturedType(texture, seeThrough));
-        consumer.addVertex(matrix, x0, y0, 0F).setColor(tint).setUv(u0, v0).setLight(FULL_BRIGHT);
-        consumer.addVertex(matrix, x0, y1, 0F).setColor(tint).setUv(u0, v1).setLight(FULL_BRIGHT);
-        consumer.addVertex(matrix, x1, y1, 0F).setColor(tint).setUv(u1, v1).setLight(FULL_BRIGHT);
-        consumer.addVertex(matrix, x1, y0, 0F).setColor(tint).setUv(u1, v0).setLight(FULL_BRIGHT);
-    }
-
-    /**
-     * 贴图四边形用的渲染类型：原版 {@code RenderType.text} 那套贴图状态（blur=false、mipmap=false，
-     * 即最近邻采样）+ 不剔除背面 + 不写深度（牌面内部靠 z 顺序叠，写深度会互相打架）。
-     */
-    private static RenderType texturedType(ResourceLocation texture, boolean seeThrough) {
-        return TYPE_CACHE.computeIfAbsent(new TypeKey(texture, seeThrough), key -> RenderType.create(
-                "worldbox_plate",
-                DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
-                VertexFormat.Mode.QUADS,
-                8192,
-                false,
-                false,
-                RenderType.CompositeState.builder()
-                        .setShaderState(RenderStateShard.RENDERTYPE_TEXT_SHADER)
-                        .setTextureState(new RenderStateShard.TextureStateShard(key.texture(), false, false))
-                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
-                        .setCullState(RenderStateShard.NO_CULL)
-                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
-                        .setDepthTestState(key.seeThrough() ? RenderStateShard.NO_DEPTH_TEST
-                                : RenderStateShard.LEQUAL_DEPTH_TEST)
-                        .setLightmapState(RenderStateShard.LIGHTMAP)
-                        .createCompositeState(false)));
-    }
-
     /**
      * 纯色四边形用的渲染类型：顶点格式同 {@link RenderType#debugQuads()}，但
-     * <b>只写颜色不写深度</b>——牌面里的三层靠绘制顺序叠，写深度会把后面的层挡住。
+     * <b>只写颜色不写深度</b>——牌面内部靠绘制顺序叠，写深度会把后面的层挡住。
      */
     private static RenderType solidType(boolean seeThrough) {
-        return TYPE_CACHE.computeIfAbsent(new TypeKey(null, seeThrough), key -> RenderType.create(
+        return SOLID_TYPES.computeIfAbsent(seeThrough, key -> RenderType.create(
                 "worldbox_plate_solid",
                 DefaultVertexFormat.POSITION_COLOR,
                 VertexFormat.Mode.QUADS,
@@ -928,79 +703,9 @@ public final class NameplateRenderer {
                         .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
                         .setCullState(RenderStateShard.NO_CULL)
                         .setWriteMaskState(RenderStateShard.COLOR_WRITE)
-                        .setDepthTestState(key.seeThrough() ? RenderStateShard.NO_DEPTH_TEST
+                        .setDepthTestState(key ? RenderStateShard.NO_DEPTH_TEST
                                 : RenderStateShard.LEQUAL_DEPTH_TEST)
                         .createCompositeState(false)));
-    }
-
-    // ---------------------------------------------------------------- 头像
-
-    private static Avatar avatar(Minecraft minecraft, Plate plate) {
-        String race = plate.race() == null ? SimSnapshot.PolityInfo.DEFAULT_RACE : plate.race();
-        if (!SimSnapshot.PolityInfo.DEFAULT_RACE.equals(race)) {
-            ResourceLocation texture = RaceProfiles.entityTexture(race);
-            if (texture != null) {
-                int[] size = textureSize(minecraft, texture);
-                int[] face = RaceProfiles.faceWindow(race);
-                return new Avatar(texture,
-                        face[0] / (float) size[0], face[1] / (float) size[1],
-                        (face[0] + face[2]) / (float) size[0], (face[1] + face[3]) / (float) size[1],
-                        null, 0F, 0F, 0F, 0F);
-            }
-        }
-        return playerAvatar(minecraft, plate.playerUuid());
-    }
-
-    private static Avatar playerAvatar(Minecraft minecraft, String uuid) {
-        ResourceLocation texture = null;
-        if (uuid != null && !uuid.isBlank()) {
-            try {
-                UUID id = UUID.fromString(uuid);
-                if (minecraft.getConnection() != null) {
-                    PlayerInfo info = minecraft.getConnection().getPlayerInfo(id);
-                    if (info != null) {
-                        PlayerSkin skin = info.getSkin();
-                        if (skin != null) {
-                            texture = skin.texture();
-                        }
-                    }
-                }
-                if (texture == null) {
-                    texture = DefaultPlayerSkin.get(id).texture();
-                }
-            } catch (IllegalArgumentException ignored) {
-                texture = null;
-            }
-        }
-        if (texture == null) {
-            texture = DefaultPlayerSkin.getDefaultTexture();
-        }
-        int[] size = textureSize(minecraft, texture);
-        // 64 高的皮肤才有第二层（帽子/头发，贴图 40,8 起 8×8）
-        boolean overlay = size[1] >= 64;
-        return new Avatar(texture, 8F / size[0], 8F / size[1], 16F / size[0], 16F / size[1],
-                overlay ? texture : null,
-                overlay ? 40F / size[0] : 0F, overlay ? 8F / size[1] : 0F,
-                overlay ? 48F / size[0] : 0F, overlay ? 16F / size[1] : 0F);
-    }
-
-    private static int[] textureSize(Minecraft minecraft, ResourceLocation texture) {
-        int[] cached = TEXTURE_SIZE.get(texture);
-        if (cached != null) {
-            return cached;
-        }
-        int[] size = {64, 64};
-        Optional<Resource> optional = minecraft.getResourceManager().getResource(texture);
-        if (optional.isPresent()) {
-            try (InputStream stream = optional.get().open();
-                    NativeImage image = NativeImage.read(stream)) {
-                size = new int[] {image.getWidth(), image.getHeight()};
-            } catch (Exception ignored) {
-                // 读不到就当 64×64
-            }
-        }
-        TEXTURE_SIZE.put(texture, size);
-        return size;
     }
 
     // ---------------------------------------------------------------- 杂项
@@ -1018,8 +723,8 @@ public final class NameplateRenderer {
         if (projected == null) {
             return false;
         }
-        double marginX = plateWidth(plate) * 0.5;
-        double marginY = plateHeight(plate) * 0.5;
+        double marginX = plate.plateWidth() * 0.5;
+        double marginY = PLATE_H * 0.5;
         return projected.screenX() >= -marginX && projected.screenX() <= camera.screenWidth() + marginX
                 && projected.screenY() >= -marginY && projected.screenY() <= camera.screenHeight() + marginY;
     }
