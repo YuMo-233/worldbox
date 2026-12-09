@@ -53,7 +53,10 @@ gh workflow run visual.yml --ref YuMo-233/eventlog-anchor \
 （左边 296 不在 [0,16]、顶边 76 不在 [24,40]、`#panel` 顶边 136 < 186）；喂「新锚点合成切片」→
 `verdict=PASS (failures=0)`。生产判据本体在同一份合成产物上也是 `verdict=PASS (failures=0)`。
 
-### 实拍读数（run 48201926230，`verdict=PASS (failures=0)`）
+### 实拍读数（PR head run 48204598512，`verdict=PASS (failures=0)`）
+
+> 前一次 run 48201926230（判据脚本补「本地重跑兜底路径」之前）读数与下表逐字相同、同为 `verdict=PASS (failures=0)`；
+> 下表以 PR head `4059262` 上的 run 48204598512 为准。
 
 窗口与预算：g1 854×480@gui2 → 427×240 `rail-narrow 140×44`；g2 1536×864@gui3 → 512×288
 `rail-compact 176×73`；g3 1536×864@gui2 → 768×432 `rail-full 176×106`。
@@ -95,12 +98,12 @@ g2 `176.0x73.0 @(8.0,26.0)`、`form-rail-compact size=176x73`、左半屏 34.4%�
 截图（只存盘，`docs/debug_shots/` 已 gitignore，不入库）：
 
 ```
-docs/debug_shots/eventlog-anchor-48201926230/wbov-g1-a.png  …-g1-b.png  …-g1-c.png  …-g1-d.png
-docs/debug_shots/eventlog-anchor-48201926230/wbov-g2-a.png  …-g2-b.png  …-g2-c.png  …-g2-d.png
-docs/debug_shots/eventlog-anchor-48201926230/wbov-g3-a.png  …-g3-b.png  …-g3-c.png  …-g3-d.png
+docs/debug_shots/eventlog-anchor-4059262/wbov-g1-a.png  …-g1-b.png  …-g1-c.png  …-g1-d.png
+docs/debug_shots/eventlog-anchor-4059262/wbov-g2-a.png  …-g2-b.png  …-g2-c.png  …-g2-d.png
+docs/debug_shots/eventlog-anchor-4059262/wbov-g3-a.png  …-g3-b.png  …-g3-c.png  …-g3-d.png
 ```
 
-判据脚本另在本地用下载回来的产物重跑过一次（`.tmp-ea/run/visual-worldbox-89/.../wbov`）：
+判据脚本另在本地用下载回来的产物重跑过一次（`.tmp-ea/run2/visual-worldbox-*/worldbox/wbov-overlay/wbov`）：
 `verdict=PASS (failures=0)`，说明结论可离线复现，不依赖云端环境。
 
 ## 门禁
@@ -115,7 +118,7 @@ docs/debug_shots/eventlog-anchor-48201926230/wbov-g3-a.png  …-g3-b.png  …-g3
 | G-EA-02（面板顺延） | `awk '/^\.wb-panel \{/,/^\}/' …` | `top: 136px; left: 6px; width: 176px; max-height: 40vh`；`.wb-sel` 仍 `top: 26px; right: 6px` |
 | G-EA-02（矮档不变） | `awk '/^@media \(max-height: 400px\) \{/,/^\}/' …` | `.wb-log{left: 8px; margin-left: 0; top: 26px; max-height: 73px}`、`.wb-log-row:nth-child(n+8){display:none}`、`#panel{top: 103px}` |
 | G-EA-02（旧覆盖已删） | `grep -n 'min-height: 401'` | 无输出，`grep_exit=1` |
-| G-EA-03 | 见上节跑法 | run 48201926230 `completed success`，日志原文 `verdict=PASS (failures=0)`；g3 `#eventlog 176×106 @(8.0,26.0)`（底边 132 / vh 432）、`#panel` 顶边 136.0 ≥ 132+4 |
+| G-EA-03 | 见上节跑法 | PR head run 48204598512 `completed success`，日志原文 `verdict=PASS (failures=0)`（前一次 run 48201926230 同一结论）；g3 `#eventlog 176×106 @(8.0,26.0)`（底边 132 / vh 432）、`#panel` 顶边 136.0 ≥ 132+4 |
 | G-EA-04 | 同 G-EA-03 | 同一份产物：g1 `140×44 @(8.0,26.0)` + `form-rail-narrow`、g2 `176×73 @(8.0,26.0)` + `form-rail-compact`，两组框下带差异 0.00%、与 `#selpanel` 不相交，全部 `[ OK ]`，`verdict=PASS (failures=0)` |
 | G-EA-05 | `git diff --stat origin/master...HEAD` | 6 文件全在白名单：`hud.css` + `ci/visual/scenario/worldbox/` 5 个（场景、判据 py/sh、选项）+ `docs/reports/eventlog-anchor.md` |
 
