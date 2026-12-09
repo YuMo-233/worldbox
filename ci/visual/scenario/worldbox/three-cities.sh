@@ -8,7 +8,12 @@
 # 场景来源：GATES.md G168（透视 / 正交各一张，只存盘不 Read 回看）。
 # 重放要求：同种子 + 同机位 + 冻结时间天气 + 854×480，两次跑出来的图应当逐像素接近。
 #
-# 用法：ci/visual/scenario/worldbox/three-cities.sh [输出目录]
+# 用法：ci/visual/scenario/worldbox/three-cities.sh [语言标记 en_us|zh_cn | 输出目录]
+#
+# visual.yml 把 `lang` 输入当场景参数传进来（和 eventlog-i18n.sh 同一套约定），
+# 所以 **$1 不能直接当输出目录**：那样图会落到 <仓库>/en_us/ 下，
+# 判据脚本按 $VB_SHOT_DIR 找图会「缺对照组」，产物上传也拿不到 PNG（2026-12-09 实踩）。
+# 本场景的文字全是世界内容（城名 / 人口数字），名牌文本不随语言变，故只记语言、不重启客户端。
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
@@ -16,8 +21,16 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
+LANG_CODE=""
+OUT_ARG=""
+case "${1:-}" in
+    "") ;;
+    en_us|zh_cn) LANG_CODE="$1" ;;
+    *) OUT_ARG="$1" ;;
+esac
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
 mkdir -p "$OUT"
+echo "== 三个城市场景：语言 ${LANG_CODE:-未指定}，输出 $OUT =="
 
 # 相机机位（G168 实测坐标，写死，不用相对位置）
 # yaw 100 而不是 G168 记录的 135：模拟到第 60 天后军#1 的位置并不可逐轮复现
@@ -345,7 +358,12 @@ wait_plates_stable 120
 srv '/worldbox ui select "army:1"'
 sleep 2
 shot 03-army-selected.png
-srv '/worldbox ui select "city:16"'
+# 三国开局固定出城 #1~#3（SetupService.three 顺序 foundCityForce），旧的 city:16 是
+# 早期手摆世界的残留 id —— 选中会失败、04 实际拍的还是军牌面板。改选真实存在的 #1。
+srv '/worldbox ui select "city:1"'
+sleep 2
+# 面板行包围盒探针（Item 184 B 项：驻军行 sel-row-troops 要在选中城市面板里可见）。
+cli '/worldbox ui rects'
 sleep 2
 shot 04-city-selected.png
 srv '/worldbox ui select none'

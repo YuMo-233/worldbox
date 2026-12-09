@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Item 175 阶段二取证场景：事件日志换行的云端证据。
+# Item 175 取证场景：事件日志换行的云端证据（**2026-12-09 起锚点换到城市信息下面**）。
 #
-#   g1：854×480 + guiScale 自动(=2) → GUI 视口 427×240 → .wb-log 固定 176×106 左锚点
-#   g2：1536×864 + guiScale 3        → GUI 视口 512×288 → 尺寸不变、位置不变
+#   g1：854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44，顶边 74
+#   g2：1536×864 + guiScale 3        → GUI 视口 512×288 → 预算 rail-compact 176×73，顶边 103
+# （顶边 = 面板顶 26 + 本档位高 + 4；日志宽高重新走 OverlayBudget 的 RAIL 形态，
+#   所以两组尺寸**不再相同** —— 旧的「固定 176×106、两组一致」口径已被主人拍板覆盖。）
 # 两组各拍一张事件日志 PNG（$VB_SHOT_DIR/eventlog-g<组>.png），判据在
 # tools/overlay_audit/eventlog_gate.py：
-#   ① 任意窗口下 #eventlog 都在 left:6 / top:50%（两组 x 相等、宽 176 高 106）；
+#   ① #eventlog 贴左 left:6，宽高 = 本档位，顶边 = 26 + 档位高 + 4（两组各按自己的档位查）；
 #   ② 有行的包围盒高 > 12（长句换行，没被裁掉）；
-#   ③ 日志框里没有金色像素（§6/§r 段渲染成金色，和正文区分开）。
+#   ③ 日志框里出现金色像素（§6/§r 段渲染成金色，和正文区分开）。
 # g1 组额外做 item175 的**层级取证**（layer_shots）：原机位拍一对「面板外的牌仍可见」，
 # 再把一块牌整块挪进日志面板矩形拍「面板开/关 × 名牌开/关」五张，
 # 判据在 tools/overlay_audit/item175_gate.py。
@@ -82,7 +84,8 @@ probe_rects() {
 
 # 每组一组 RECT：hud 全开、无选中（面板不占位，日志左锚点干净）。
 # 注意**不要**在这里 hud off/on 重建文档：EventLogPanel.detach() 会 clearLocal() 清空日志，
-# 重建后要等下一批事件才有内容（wbov-overlay.sh 的 force_rebuild 只为预算接线，本场景不吃预算）。
+# 重建后要等下一批事件才有内容（重建那条口径由 wbov-overlay.sh 的 force_rebuild 验，本场景
+# 只需要「文档已经按预算落好位」，所以不重建、也不查预算接线行）。
 # 换成再推一小步模拟，保证取证时日志里有几行刚发生的事件。
 state_probe() {
     local key="$1"

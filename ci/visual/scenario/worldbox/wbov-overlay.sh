@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# G-WBOV-07 取证场景：两组窗口、每组三态，取几何（RECT 块 + 预算接线行）并给每组拍三张。
+# G-WBOV-07 取证场景：三组窗口、每组三+一态，取几何（RECT 块 + 预算接线行）并给每态拍一张。
 #
-#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 选中面板预算 rail-narrow 140×44
-#   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 选中面板预算 rail-compact 176×73
-#   （item 175 阶段二起事件日志不再吃覆盖层预算：固定 176×106、钉在左侧正中 left:6/top:50%。）
+#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
+#   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
+#   组 g3：options 改成 1536×864 + guiScale 2      → GUI 视口 768×432 → 预算 rail-full 176×106
+#          （g3 是「事件日志锚点」那条工单加的主档实测：主档宽高走 rail-full 176×106，
+#            日志顶边 136 = 26 + 106 + 4；矮档靠同一算法换成 103 / 74，三档都要实测）
 #
-# 每组三态各拍一张 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png，共六张），文件名与判据态一一对应：
+# 每组拍 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png），文件名与判据态一一对应：
 #   wbov-g1-a.png / wbov-g1-b.png / wbov-g2-a.png / wbov-g2-b.png  ← G-WBOV-07 要的两组实拍
 #   wbov-g1-c.png / wbov-g2-c.png  ← HUD 全关的对照帧：判据拿它跟 b 比「框下方那一带」是否逐像素
 #     一致，用来回答「日志行有没有画到框外」（布局上行矩形会超出框底，是否被裁剪得看像素）。
+#   wbov-g3-{a,b,c}.png  ← 主档（GUI 768×432）三态，G-EA-03 的 vh>=400 实拍
+#   wbov-g{1,2,3}-d.png  ← 旧左信息面板在场（读 #panel 顶边用），只给锚点判据
 # 拍照走 three-cities.sh 的 shot_valid（非黑比例 < 0.99 重拍），所以 OUT 让给截图目录，
 # RECT 切片另用 RECT_DIR（见下）。
 #
@@ -22,10 +26,16 @@
 # 所以第二个窗口组必须换 options **和** fml.toml 再重启客户端——这就是本文件、
 # options-1536x864.txt 存在的理由，G-WBOV-08 白名单已把这两个文件写进去并注明缘由。
 #
-# 每组三态（态的语义与 tools/overlay_audit/wbov_overlay_gate.py 的判据一一对应）：
-#   a 事件日志开 + 有选中   → #eventlog 固定 176×106 左锚点可见，#selpanel 宽度 = 预算形态宽
+# 每组四态（a/b/c 的语义与 tools/overlay_audit/wbov_overlay_gate.py 的判据一一对应；
+# d 是「事件日志锚点」工单额外要的读数，只进 eventlog_anchor_gate.py，wbov 判据不认它）：
+#   a 事件日志开 + 有选中   → #eventlog 与 #selpanel 都可见，宽度 = 预算形态宽
 #   b 事件日志开 + 无选中   → #eventlog 可见、#selpanel 不占位
 #   c 事件日志关 + 无选中   → 三块浮层全不占位，且客户端不再写预算
+#   d 事件日志开 + 有选中 + 旧左信息面板在场（关掉右面板开关）
+#                            → #panel 可见、#selpanel 让位：这是全流程里唯一能读到 #panel
+#                              的态（a/b 态下 AuiHud.setSelectionPanelHidden 把 #panel 整块
+#                              display:none 了，RECT 拿回来是 0×0，验不了「#panel 顶边 26、
+#                              日志顺延到它下面 +4」——2026-12-09 主人拍板的上下对换口径）
 #
 # 每态取证前先 `hud off`→`hud on` 强制重建文档：预算去抖键是「文档实例」不是路径
 # （AuiHud.overlayAppliedKey 的注释），重建后必然重新下发一次，切片里才有 form/size 接线行；
@@ -49,7 +59,7 @@ RUN_DIR="${VB_RUN_DIR:-run}"
 LIB="${VB_LIB_DIR:-}"
 mkdir -p "$RECT_DIR" "$SHOT_DIR"
 
-echo "== G-WBOV-07：两组窗口 × 三态（几何 + 六张实拍） =="
+echo "== G-WBOV-07：三组窗口 × 四态（几何 + 每组四张实拍） =="
 echo "  客户端日志：$LOG"
 echo "  产物目录：$RECT_DIR"
 echo "  截图目录：$SHOT_DIR"
@@ -103,8 +113,9 @@ state_probe() {
 }
 
 # 拍照直接用库里的 shot_valid（写 $OUT = $SHOT_DIR，非黑比例 < 0.99 会重拍）。
-# 六张 PNG 是 G-WBOV-07 的实拍证据；c 态（HUD 全关）同时是判据里的对照帧：
+# 每组四张 PNG：a/b/c 是 G-WBOV-07 的实拍证据，c 态（HUD 全关）同时是判据里的对照帧：
 # 框下方那一带在 b 与 c 之间应当逐像素一致 —— 一致就说明日志行被裁在框内、没画到框外。
+# d 态是旧左信息面板在场面（读 #panel 顶边），只给 eventlog_anchor_gate.py 用。
 shot_state() { shot_valid "wbov-$1-$2.png"; }
 
 # 改 NeoForge 早期显示窗的尺寸（fml.toml 顶层键，night-config 的 `key = value` 写法）。
@@ -223,6 +234,24 @@ run_group() {
     # 收尾：把开关恢复成默认，别把状态漏给下一组
     srv '/worldbox ui hud on'
     srv '/worldbox ui select none'
+    # d 态：旧左信息面板在场。关掉右面板开关 → AuiHud 把 #selpanel 让位、#panel 显示，
+    # 这样 RECT 才能读到 #panel 顶边（a/b 态下它是 display:none，读回来 0×0）。
+    srv '/worldbox ui panel off'
+    sleep 1
+    reply=$(VB_HTTP_TIMEOUT=90 vb_server_cmd '/worldbox ui select "city:1"')
+    log_reply "$reply" '/worldbox ui select "city:1"'
+    case "$reply" in
+        *'count=1'*) ;;
+        *) echo "  【警告】d 态没选中 city:1 → #panel 不会出现，锚点判据会红" >&2 ;;
+    esac
+    sleep 3
+    state_begin
+    force_rebuild
+    state_probe "$key" d
+    shot_state "$key" d
+    # 恢复默认（右面板开、无选中）
+    srv '/worldbox ui panel on'
+    srv '/worldbox ui select none'
 }
 
 echo
@@ -252,16 +281,34 @@ cp "$LOG" "$RECT_DIR/g2-client.log" 2>/dev/null || true
 echo "  组 2 客户端日志另存 $RECT_DIR/g2-client.log"
 
 echo
+echo "########## 组 g3：1536×864 + guiScale 2（主档 vh=432，重启客户端） ##########"
+# 只换 guiScale、窗口像素不变：fml.toml 的 earlyWindow 已经是 1536×864，照样钉一遍防万一。
+unset VB_XVFB_PID
+bash "$LIB/client.sh" stop || true
+sleep 2
+cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
+echo "  已写入 $RUN_DIR/options.txt："
+grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" | sed 's/^/    /'
+set_fml_window 1536 864
+bash "$LIB/client.sh" start || echo "  【警告】第三组客户端启动失败" >&2
+sleep 3
+wait_client_window 1536x864 || true
+bootstrap_world wbov-g3
+run_group g3
+cp "$LOG" "$RECT_DIR/g3-client.log" 2>/dev/null || true
+echo "  组 3 客户端日志另存 $RECT_DIR/g3-client.log"
+
+echo
 echo "== 产物 =="
 ls -l "$RECT_DIR" | sed 's/^/  /'
 echo "== 截图（$SHOT_DIR） =="
 ls -l "$SHOT_DIR"/wbov-*.png 2>/dev/null | sed 's/^/  /' || echo "  （没有 PNG，判据会红）"
 echo "== 接线行（每组最后 3 条） =="
-for key in g1 g2; do
+for key in g1 g2 g3; do
     echo "  [$key]"
     grep -ah 'form=form-' "$RECT_DIR/$key-client.log" 2>/dev/null | tail -n 3 | sed 's/^/    /'
 done
 echo "== 窗口行 =="
-grep -ah 'RECT-BEGIN' "$RECT_DIR"/g1-*.txt "$RECT_DIR"/g2-*.txt 2>/dev/null | sed 's/^/  /'
+grep -ah 'RECT-BEGIN' "$RECT_DIR"/g1-*.txt "$RECT_DIR"/g2-*.txt "$RECT_DIR"/g3-*.txt 2>/dev/null | sed 's/^/  /'
 echo "场景完成（判据在 gate_script 里，两个入口的结论以 verdict= 为准）"
 exit 0

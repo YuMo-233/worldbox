@@ -12,6 +12,9 @@ import org.joml.Vector3f;
  *
  * <p>这个类<b>不 import 任何 net.minecraft</b>，JUnit 直接 new 出来测。真正画几何的是
  * {@link NameplateRenderer}。工单 §3.2 / §3.3 / §3.4 的规矩都落在这里，改数值只改这一个文件。</p>
+ *
+ * <p>牌面形状（item 184 照原作重做）：一条单行文字的深色细飘带。左端是半径 = 半高的圆
+ * （纹章盘扣在上面），右端是一个尖角。飘带宽度随文字长度自适应，高度固定。</p>
  */
 public final class NameplateLayout {
 
@@ -38,88 +41,19 @@ public final class NameplateLayout {
     /** 透视段的距离上限（格）。超出不画；正交段没有这道限制。 */
     public static final double MAX_PERSPECTIVE_DISTANCE = 1600.0;
 
-    /** 牌面尺寸（CSS 像素，两张行）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
-    public static final int PLATE_WIDTH_PIXELS = 148;
-    public static final int PLATE_HEIGHT_PIXELS = 40;
-
     /**
-     * 军队牌的胶囊外轮廓尺寸（牌面像素）。城牌还是 {@link #PLATE_WIDTH_PIXELS}×{@link #PLATE_HEIGHT_PIXELS}
-     * 的矩形，军队牌换成左右两端半圆的胶囊（item 113）。
+     * 牌面高度（牌面像素）：单行飘带，高度固定。
      *
-     * <p>比版面本身大一圈，是因为版面坐标还按 148×40 摆（字号、图标、选中态一个像素都不动），
-     * 而胶囊两端的半圆往里收：半径 22、直边半长 {@code (162-44)/2 = 59}，
-     * 在 y=±17（头像框上沿 / 兵力图标下沿）处半宽 {@code 59+sqrt(22²-17²) = 72.96}，
-     * 刚好把 x=-71 的头像框和 x=±70 的图标 / 同盟头像拼图包进去。宽 +9.5%、高 +10%，都在工单的 ±10% 里。</p>
+     * <p>20 牌面像素在参考距离处 = 25 个设备像素，刚好装下 9 字体像素 × 2 设备像素的字，
+     * 上下各留 3～4 个设备像素，和原作「飘带只比字略高」一致。</p>
      */
-    public static final int ARMY_PLATE_WIDTH_PIXELS = 162;
-    public static final int ARMY_PLATE_HEIGHT_PIXELS = 44;
+    public static final int PLATE_HEIGHT_PIXELS = 20;
 
-    /** 牌面形状：城市牌矩形、军队牌胶囊（左右两端半圆，不是小圆角矩形）。 */
-    public enum PlateShape {
+    /** 飘带宽度下限（牌面像素）：再短的城名也要能容下纹章、字号和右端尖角。 */
+    public static final int BANNER_MIN_WIDTH_PIXELS = 64;
 
-        /** 矩形：四角是直角，四角的牌底色顶到外接框边上。 */
-        RECTANGLE(PLATE_WIDTH_PIXELS, PLATE_HEIGHT_PIXELS),
-
-        /** 胶囊：上下两条直边 + 左右两个半圆，半圆半径 = 半高。 */
-        CAPSULE(ARMY_PLATE_WIDTH_PIXELS, ARMY_PLATE_HEIGHT_PIXELS);
-
-        private final double width;
-        private final double height;
-
-        PlateShape(int width, int height) {
-            this.width = width;
-            this.height = height;
-        }
-
-        public double width() {
-            return width;
-        }
-
-        public double height() {
-            return height;
-        }
-
-        public double halfWidth() {
-            return width / 2.0;
-        }
-
-        public double halfHeight() {
-            return height / 2.0;
-        }
-
-        /** 两端半圆的半径（矩形没有圆角，返回 0）。 */
-        public double cornerRadius() {
-            return this == CAPSULE ? height / 2.0 : 0.0;
-        }
-
-        /**
-         * 局部坐标 y（原点牌面中心、y 朝下）处的半宽，也就是这一行形状真正铺到哪儿。
-         *
-         * <p>矩形整列都是半宽；胶囊按两端半圆的方程收口：
-         * {@code (width-height)/2 + sqrt(r² - y²)}，到 {@code |y| = r}（上下边）只剩直边半长。</p>
-         *
-         * @param y 局部 y（牌面像素）
-         * @return 该行的半宽；{@code |y|} 超出牌高时返回 0（形状外面）
-         */
-        public double halfWidthAt(double y) {
-            double half = halfHeight();
-            if (Math.abs(y) > half) {
-                return 0.0;
-            }
-            if (this == RECTANGLE) {
-                return halfWidth();
-            }
-            return capsuleHalfWidth(halfWidth(), cornerRadius(), y);
-        }
-
-        /** 局部坐标点是否落在形状里（给单测和像素判据用）。 */
-        public boolean contains(double x, double y) {
-            return Math.abs(x) <= halfWidthAt(y);
-        }
-    }
-
-    /** 城名按 1.5 倍绘制（默认点阵字只有 9 个牌面像素高，放大后才看得清汉字笔画）。 */
-    public static final float NAME_TEXT_SCALE = 1.5F;
+    /** 左侧纹章圆盘的半径（牌面像素）：比半高 10 大 1，圆盘上下各探出 1 像素。 */
+    public static final int CREST_RADIUS_PIXELS = 11;
 
     /** 同屏最多几块牌（工单 §3.2：超出按人口取前 120）。 */
     public static final int MAX_PLATES = 120;
@@ -127,22 +61,31 @@ public final class NameplateLayout {
     private NameplateLayout() {}
 
     /**
-     * 胶囊（上下两条直边 + 左右两个半圆）在局部 y 处的半宽：
-     * {@code (halfWidth - radius) + sqrt(radius² - y²)}，直边半长 + 圆弧在这一行的弦长。
+     * 飘带左边缘：左端是一个半径 = 半高的圆，圆心在 {@code -halfWidth + halfHeight}。
      *
-     * <p>形状常量走 {@link PlateShape#halfWidthAt(double)}，这里这份是给渲染器按像素切片时用的
-     * 参数化版本，两边共用同一个公式，单测直接测这个。</p>
-     *
-     * @param halfWidth 胶囊外接框的半宽（含两端半圆）
-     * @param radius 两端半圆的半径（= 外接框半高）
-     * @param y 局部 y（牌面像素，原点在中心）
-     * @return 该行的半宽；{@code |y| > radius} 返回 0
+     * @param halfWidth  飘带总半宽（含左端圆和右端尖角）
+     * @param halfHeight 飘带半高
+     * @param y          局部 y（牌面像素，原点在飘带中心，y 朝下）
+     * @return 该行的左边缘 x；{@code |y|} 超出半高时按半高算（圆顶）
      */
-    public static double capsuleHalfWidth(double halfWidth, double radius, double y) {
-        if (radius <= 0.0 || Math.abs(y) > radius) {
-            return 0.0;
-        }
-        return (halfWidth - radius) + Math.sqrt(Math.max(0.0, radius * radius - y * y));
+    public static double bannerLeftEdge(double halfWidth, double halfHeight, double y) {
+        double dy = Math.min(Math.abs(y), halfHeight);
+        return -halfWidth + halfHeight - Math.sqrt(Math.max(0.0, halfHeight * halfHeight - dy * dy));
+    }
+
+    /**
+     * 飘带右边缘：右端是一个尖角，从 {@code ±halfHeight} 处的 {@code halfWidth - tip}
+     * 直线收到 {@code y = 0} 处的 {@code halfWidth}。
+     *
+     * @param halfWidth  飘带总半宽
+     * @param halfHeight 飘带半高
+     * @param tip        尖角长度（从尖角根部到顶点）
+     * @param y          局部 y（牌面像素，原点在飘带中心，y 朝下）
+     * @return 该行的右边缘 x
+     */
+    public static double bannerRightEdge(double halfWidth, double halfHeight, double tip, double y) {
+        double dy = Math.min(Math.abs(y), halfHeight);
+        return halfWidth - tip * dy / halfHeight;
     }
 
     /**
@@ -192,9 +135,6 @@ public final class NameplateLayout {
     /**
      * 把「右 / 下 / 法线 + 每像素世界尺寸」拼成 4×4 矩阵：列 0 = right、列 1 = down、列 2 = normal，
      * 三个基向量都乘上 {@code scale}（每牌面像素多少格）。
-     *
-     * <p>于是 local(1,0,0) 落在 right 方向、local(0,1,0) 落在 down 方向、local(0,0,1) 落在 normal 方向，
-     * 牌面就是 132×34 个像素的横牌，跟着相机转。</p>
      *
      * <p><b>坑：</b>{@code Matrix4f(m00, m01, m02, m03, m10, ...)} 的参数是<b>按列</b>给的
      * （m01 是「第 0 列第 1 行」，不是第一行第二列）。所以前三组参数写列 0 的 x/y/z，

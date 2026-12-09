@@ -493,8 +493,10 @@ public final class AuiHud {
      * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h}），
      * 并给 {@code <body>} 挂 {@code form-<形态>} 类。
      *
-     * <p>item 175 阶段二起事件日志不接预算：它固定 176×106 钉在左侧正中，任何窗口尺寸下
-     * 锚点都不动（工单定案），所以这里只处理两块选中/信息面板。</p>
+     * <p>三块浮层都接预算（2026-12-09 主人拍板：城市信息贴左上、事件日志顺延到它下面，
+     * 日志顶边 = 26 + 同一档位高 + 4）：左 {@code #panel}、左 {@code #eventlog}、
+     * 右 {@code #selpanel} 都吃 {@code --wb-ov-w} / {@code --wb-ov-h}，日志的 {@code top}
+     * 也按这份高度算（见 hud.css 的 {@code .wb-log}）。</p>
      *
      * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
      * 每 tick 都写就等于每 tick 重排。去抖键 = 形态 + 宽高。</p>
@@ -507,7 +509,7 @@ public final class AuiHud {
                                            boolean hasSelection) {
         AuiHudScale.OverlayPage page = switch (path) {
             case SELECTION_PATH -> AuiHudScale.OverlayPage.SELECTION;
-            // EVENTLOG_PATH 故意不映射：事件日志 item 175 阶段二起固定 176×106 左锚点，不接预算。
+            case EVENTLOG_PATH -> AuiHudScale.OverlayPage.EVENTLOG;
             case PANEL_PATH -> AuiHudScale.OverlayPage.PANEL;
             default -> null;
         };
