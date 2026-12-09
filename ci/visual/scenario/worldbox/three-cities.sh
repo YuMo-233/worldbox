@@ -358,7 +358,12 @@ wait_plates_stable 120
 srv '/worldbox ui select "army:1"'
 sleep 2
 shot 03-army-selected.png
-srv '/worldbox ui select "city:16"'
+# 三国开局固定出城 #1~#3（SetupService.three 顺序 foundCityForce），旧的 city:16 是
+# 早期手摆世界的残留 id —— 选中会失败、04 实际拍的还是军牌面板。改选真实存在的 #1。
+srv '/worldbox ui select "city:1"'
+sleep 2
+# 面板行包围盒探针（Item 184 B 项：驻军行 sel-row-troops 要在选中城市面板里可见）。
+cli '/worldbox ui rects'
 sleep 2
 shot 04-city-selected.png
 srv '/worldbox ui select none'

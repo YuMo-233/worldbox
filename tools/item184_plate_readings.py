@@ -31,11 +31,12 @@ import numpy as np
 from PIL import Image
 
 DIFF_THRESHOLD = 12
-MIN_AREA = 120
+MIN_AREA = 1200
 W_RANGE = (40, 400)
 H_RANGE = (14, 80)
 ASPECT_MIN = 1.5
 SAT = 40                      # 饱和下限：王国色文字 / 纹章盘 vs 近黑的牌身
+INK_MIN = 100                 # 文字笔画亮度下限：牌身是王国色 ×0.25（各通道 <= 63），100 以上只可能是文字/图标
 ROW_GAP = 1                   # 行段之间允许的空行数
 QUANT = 32                    # 颜色量化格子
 KINGDOM_MIN_SPREAD = 50       # 王国色判据：max(RGB) - min(RGB)
@@ -100,13 +101,10 @@ def row_bands(row_counts: np.ndarray, gap: int = ROW_GAP) -> int:
 
 
 def measure_plate(mask: np.ndarray, x0: int, y0: int, x1: int, y1: int, area: int,
-                  colored: np.ndarray):
-    sub = colored[y0:y1, x0:x1]
-    rows = sub.sum(axis=1)
-    occupied = np.nonzero(rows > 0)[0]
-    line_bands = row_bands(rows)
+                  colored: np.ndarray, rgb: np.ndarray):
     h = y1 - y0
     w = x1 - x0
+    # 飘带轮廓的行宽（差分掩膜，含深色牌身与描边）：量左端半圆 / 右端尖角 / 首行宽比。
     widths = []
     lefts = []
     rights = []
@@ -123,39 +121,50 @@ def measure_plate(mask: np.ndarray, x0: int, y0: int, x1: int, y1: int, area: in
     nz = [i for i, value in enumerate(widths) if value > 0]
     max_row_w = max(widths) if widths else 0
     middle = nz[len(nz) // 2] if nz else 0
-    # 左端是半圆 → 首/末行都往里收，最左列出现在中段；右端是尖角 → 中间最外、上下收进来
+    # 左端是半圆 → 首/末行往里收、最左列出现在中段；右端是尖角 → 中间最外、上下收进来
     left_inset = int(lefts[0] - lefts[middle]) if nz else 0
     right_inset = int(rights[middle] - rights[0]) if nz else 0
-    ys, xs = np.nonzero(sub)
-    colors = sub[ys, xs]
+
+    # 文字区：横向 30%～97%（避开左侧纹章盘）、纵向 18%～85%（避开顶边 2px 王国色亮条）。
+    # 只统计落在差分掩膜里的亮像素 —— 不然牌外的天空/草地也会被当成文字。
+    # 牌身是王国色 ×0.25（各通道 <= 63），亮像素即文字笔画（含旧版白字）。
+    tx0 = x0 + int(round(w * 0.30))
+    tx1 = x0 + max(tx0 - x0 + 1, int(round(w * 0.97)))
+    ty0 = y0 + int(round(h * 0.18))
+    ty1 = y0 + max(ty0 - y0 + 1, int(round(h * 0.85)))
+    text_region = rgb[ty0:ty1, tx0:tx1]
+    ink_mask = (text_region.max(axis=2) >= INK_MIN) & mask[ty0:ty1, tx0:tx1]
+    ink_rows = ink_mask.sum(axis=1)
+    line_bands = row_bands(ink_rows)
+    ink_rows_nz = np.nonzero(ink_rows > 0)[0]
+    ink_span = int(ink_rows_nz[-1] - ink_rows_nz[0] + 1) if ink_rows_nz.size else 0
+    colors = text_region[ink_mask]
     if colors.shape[0]:
-        quantized = (colors // QUANT) * QUANT
+        bucket = colors // QUANT                       # 0..(steps-1)
         steps = 256 // QUANT
-        flat = quantized[:, 0] * steps * steps + quantized[:, 1] * steps + quantized[:, 2]
+        flat = bucket[:, 0] * steps * steps + bucket[:, 1] * steps + bucket[:, 2]
         counts = np.bincount(flat.astype(np.int64), minlength=steps ** 3)
         top_colors = []
         for index in np.argsort(counts)[::-1][:3]:
             if counts[index] == 0:
                 continue
-            b = int(index) // (steps * steps)
+            # flat 的编码顺序是 r*steps² + g*steps + b，解码必须同序
+            r = int(index) // (steps * steps)
             rem = int(index) % (steps * steps)
             g = rem // steps
-            r = rem % steps
-            top_colors.append([int(r + QUANT // 2), int(g + QUANT // 2), int(b + QUANT // 2),
-                               int(counts[index])])
+            b = rem % steps
+            top_colors.append([int(r * QUANT + QUANT // 2), int(g * QUANT + QUANT // 2),
+                               int(b * QUANT + QUANT // 2), int(counts[index])])
         dominant = top_colors[0][:3] if top_colors else None
         kingdom = (dominant is not None
                    and max(dominant) - min(dominant) >= KINGDOM_MIN_SPREAD)
         ink = int(colors.shape[0])
-        ink_rows = np.nonzero(rows > 0)[0]
-        ink_span = int(ink_rows[-1] - ink_rows[0] + 1) if ink_rows.size else 0
     else:
         top_colors = []
         dominant = None
         kingdom = False
         ink = 0
-        ink_span = 0
-    crest_ink = int(sub[:, : max(1, int(w * 0.3))].sum())
+    crest_ink = int(colored[y0:y1, x0:x0 + max(1, int(w * 0.3))].sum())
     return {
         "x": int(x0), "y": int(y0), "w": int(w), "h": int(h), "area": int(area),
         "top_ratio": round(widths[0] / max_row_w, 3) if max_row_w else None,
@@ -170,7 +179,7 @@ def measure_plate(mask: np.ndarray, x0: int, y0: int, x1: int, y1: int, area: in
         "text_is_kingdom_color": bool(kingdom),
         "crest_ink_px": crest_ink,
         "top_colors": top_colors,
-        "rows_with_ink": int(occupied.size),
+        "rows_with_ink": int(ink_rows_nz.size),
     }
 
 
@@ -215,7 +224,7 @@ def main() -> int:
             continue
         if w / max(1, h) < ASPECT_MIN:
             continue
-        plates.append(measure_plate(blob, x0, y0, x1, y1, area, saturation))
+        plates.append(measure_plate(blob, x0, y0, x1, y1, area, saturation, on))
     plates.sort(key=lambda plate: (-plate["area"], plate["y"], plate["x"]))
     one_line = all(plate["one_line"] for plate in plates) if plates else False
     kingdom = all(plate["text_is_kingdom_color"] for plate in plates) if plates else False
