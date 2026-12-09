@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# photo-pin-gate.sh —— worldbox「拍照与标点」云端判据（G264~G269 云端可判部分）
+# photo-pin-gate.sh —— worldbox「拍照与标点」云端判据（G264~G270 云端可判部分）
 #
 # 跑在 visual-shot.yml 的最后一步：客户端已经停了，只能读文件，不许再发指令。
 # 输入：
@@ -76,7 +76,7 @@ input_missing=$(printf '%s\n' "$boxes" | grep -c '#ya-input 找不到' || true)
 gui_w=$(read_line '01 screen=' | sed -nE 's/.* ([0-9]+)x([0-9]+) scale=.*/\1/p' | head -1)
 case "${gui_w:-}" in ''|*[!0-9]*) gui_w=427 ;; esac
 half=$((gui_w / 2))
-note "  GUI 宽 $gui_w → 按钮宽阈值 0 < w ≤ $half，输入框阈值 w > $((gui_w / 4))"
+note "  GUI 宽 $gui_w → 按钮宽阈值 0 < w ≤ $half，输入框阈值 w ≥ 24"
 if [ -n "$pin_w" ] && [ "$pin_w" -gt 0 ] && [ "$pin_w" -le "$half" ]; then
     ok "「标点」按钮宽 $pin_w GUI px（0 < w ≤ $half，没被撑成整行）"
 else
@@ -87,12 +87,16 @@ if [ -n "$photo_w" ] && [ "$photo_w" -gt 0 ] && [ "$photo_w" -le "$half" ]; then
 else
     bad "「拍照」按钮宽 '${photo_w:-未读到}' GUI px（期望 0 < w ≤ $half）"
 fi
+# 输入框判据：1.1.7 起 #ya-input 改 flex:1 自适应，它的宽 = 面板内宽减去三个按钮和间隙的余量，
+# 所以跟着面板走：640x400 视口（面板 356 GUI）195 GUI，小视口压到 200 GUI 面板时只剩 35 GUI；
+# 1.1.6 同视口 223。旧判据「> gui_w/4」按窗口 GUI 宽算，量的是面板大小、不是 worldbox 注入的
+# 两个按钮有没有把输入框挤掉 —— 换窗口尺寸就误红 —— 改成「还在、没被挤成 0（≥24）」。
 if [ "$input_missing" != "0" ]; then
     bad "输入框 #ya-input 被挤没了"
-elif [ -n "$input_w" ] && [ "$input_w" -gt $((gui_w / 4)) ]; then
-    ok "输入框宽 $input_w GUI px（> $((gui_w / 4))，没被按钮挤掉）"
+elif [ -n "$input_w" ] && [ "$input_w" -ge 24 ]; then
+    ok "输入框宽 $input_w GUI px（≥24，没被按钮挤掉；1.1.6 同视口 223）"
 else
-    bad "输入框宽 '${input_w:-未读到}' GUI px（期望 > $((gui_w / 4))）"
+    bad "输入框宽 '${input_w:-未读到}' GUI px（期望 ≥24）"
 fi
 
 # ---------------------------------------------------------------- G265 拍照模式取景框
@@ -203,6 +207,100 @@ else
     bad "AI 回复里没有坐标：$(printf '%s' "$log_line" | cut -c1-120)"
 fi
 
+# ---------------------------------------------------------------- G270 照片气泡被照片填满
+# 1.1.7 起聊天栏改成对话式布局：玩家气泡 max-width:68% 自适应、图片铺满气泡宽；
+# 旧布局（1.1.6）是气泡固定 78% 宽 + object-fit:contain，照片缩成中间一条，
+# 四周大片绿底 —— 就是主人抱怨的那个「照片缩在宽气泡中间大片空白」。
+# 云端不让人眼看图，所以用像素量（量法在 ci/visual/bubble_fill.py，纯标准库）：
+#   先把气泡底色（#95EC69，旧布局是 #3c8527）的最大连通域当「种子」——它的左右边界就是
+#   气泡左右边界（说明条是整宽块）；再从它往上逐行扩，把被照片盖住的 img 区补进气泡框。
+#   然后在气泡框里数「平涂」（同色连通域 ≥300px）像素占比：
+#     旧布局 = 0.82（两侧大片绿底 + img 的 rgba(0,0,0,0.35) 底），
+#     新布局 = 0.36（只剩气泡底下那条 346x57 px 的说明条，占气泡框面积 36%；照片区没有平涂）。
+#   另量「气泡框里绿调像素占比」和「气泡四边 2px 环绿调占比」作诊断：旧 0.91 / 1.00。
+#   断言只用 flat_ratio（新布局受照片内容里天空等平涂区影响最小）；阈值 FLAT_MAX 取两版实测中点：
+#   1.1.6 = 0.8191（旧图，--target 60,133,39）、1.1.7 = 0.3615（新图），中点是 0.59，
+#   往新布局一侧收一点写成 0.55 —— 老图照样判红，新图留 0.19 余量（说明条换行数变多也不误伤）。
+FLAT_MAX=0.55
+note ""
+note "== G270 照片气泡被照片填满（1.1.7 对话式布局） =="
+BUBBLE_PY=""
+for cand in "$HERE/../../bubble_fill.py" "ci/visual/bubble_fill.py" "ci-visual/.github/visual/bubble_fill.py"; do
+    [ -f "$cand" ] && { BUBBLE_PY="$cand"; break; }
+done
+bubble_png="$SHOTS/03-photo-reply.png"
+if [ ! -f "$bubble_png" ]; then
+    bad "03-photo-reply.png 没生成（照片气泡量不了）"
+elif [ -z "$BUBBLE_PY" ]; then
+    bad "没找到 bubble_fill.py（照片气泡像素判据的量法脚本）"
+else
+    bubble_json=$(python3 "$BUBBLE_PY" "$bubble_png" 2>/dev/null | sed -nE 's/^RESULT //p' | tail -1)
+    while IFS= read -r line; do
+        [ -n "$line" ] && note "  $line"
+    done <<< "$bubble_json"
+    bubble_box=$(printf '%s' "$bubble_json" | sed -nE 's/.*"bubble": *\{([^}]*)\}.*/\1/p')
+    bubble_flat=$(printf '%s' "$bubble_json" | sed -nE 's/.*"flat_ratio": *([0-9.]+).*/\1/p' | head -1)
+    bubble_greenish=$(printf '%s' "$bubble_json" | sed -nE 's/.*"greenish_ratio": *([0-9.]+).*/\1/p' | head -1)
+    bubble_ring=$(printf '%s' "$bubble_json" | sed -nE 's/.*"ring_green_ratio": *([0-9.]+).*/\1/p' | head -1)
+    if [ -z "$bubble_box" ]; then
+        bad "截图里找不到玩家气泡（底色 #95EC69 ±14）：对话式布局没生效，或气泡底色换了色"
+    else
+        ok "找到玩家气泡框（$bubble_box px，种子=#95EC69 ±14 的说明条，往上扩照片区）"
+        note "  诊断指标：绿调占比 ${bubble_greenish:-?}，四边环绿调占比 ${bubble_ring:-?}（旧布局 0.91 / 1.00）"
+        # 只记不断言：1.1.7 的 .ya-photo 是 max-width:100% + height:auto，但 AUI 1.3.2 不按固有比例
+        # 解 height:auto（盒高恒等于 CSS min-height 36 GUI），于是照片被压成宽扁条 —— 横向填满、纵向压扁。
+        band_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_band": *\{([^}]*)\}.*/\1/p' | sed -nE 's/.*"h": *([0-9]+).*/\1/p')
+        cap_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"caption_h": *([0-9]+).*/\1/p' | head -1)
+        note "  几何：照片带高 ${band_h:-?} px、说明条高 ${cap_h:-?} px（照片 1280x800=1.6:1，压成宽扁条属 yumoai/AUI 侧，见报告）"
+        # 上限：气泡宽 ≤ 0.75 × 消息区宽。新 CSS 是 max-width:68%，0.75 留一点余量。
+        bw=$(printf '%s' "$bubble_box" | sed -nE 's/.*"w": *([0-9]+).*/\1/p')
+        cap_px=$(awk -v gw="$gui_w" -v s="$gui_scale" 'BEGIN{p=360; if (gw-16 < p) p=gw-16; if (p<1) p=360; printf "%d", (p-24)*s*0.75+0.5}')
+        if [ -n "$bw" ] && [ "$bw" -le "$cap_px" ]; then
+            ok "气泡宽 ${bw}px ≤ ${cap_px}px（上限 0.75 × 消息区宽；68% 自适应气泡，旧布局 78% 会超）"
+        else
+            bad "气泡宽 ${bw:-?}px > ${cap_px}px：气泡被撑成整宽，不像 68% 的自适应气泡"
+        fi
+        if [ -n "$bubble_flat" ]; then
+            if awk -v r="$bubble_flat" -v m="$FLAT_MAX" 'BEGIN{exit !(r+0 <= m+0)}'; then
+                ok "气泡被照片填满：平涂像素占比 $bubble_flat ≤ $FLAT_MAX（旧布局 1.1.6 实测 0.82；那片绿就是主人抱怨的空白）"
+            else
+                bad "气泡里平涂像素占比 $bubble_flat > $FLAT_MAX（照片缩在气泡中间、两侧大片留白）"
+            fi
+        else
+            bad "量不出气泡里的平涂像素占比（bubble_fill.py 没返回 flat_ratio）"
+        fi
+        # DOM 交叉验证：img 盒宽 ≈ 气泡框宽（照片顶到气泡两边，不留左右绿边）。
+        img_dom=$(read_line '03 气泡 DOM')
+        bubble_dom=$(read_line '03 照片气泡框 DOM')
+        panel_dom=$(read_line '03 面板 DOM')
+        iw=$(printf '%s' "$img_dom" | sed -nE 's/.*：(-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+).*/\3/p')
+        bw_dom=$(printf '%s' "$bubble_dom" | sed -nE 's/.*：(-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+).*/\3/p')
+        pw_dom=$(printf '%s' "$panel_dom" | sed -nE 's/.*：(-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+).*/\3/p')
+        note "  DOM：img 宽 ${iw:-?} / 气泡框宽 ${bw_dom:-?} / 面板宽 ${pw_dom:-?}（GUI px）"
+        if [ -n "$iw" ] && [ -n "$bw_dom" ] && [ "$bw_dom" -gt 0 ]; then
+            fill_pct=$(awk -v a="$iw" -v b="$bw_dom" 'BEGIN{printf "%.2f", a/b}')
+            if awk -v r="$fill_pct" 'BEGIN{exit !(r+0 >= 0.95)}'; then
+                ok "照片盒宽 ${iw} / 气泡框宽 ${bw_dom} = ${fill_pct} ≥ 0.95（照片横向填满气泡）"
+            else
+                bad "照片盒宽 ${iw} / 气泡框宽 ${bw_dom} = ${fill_pct} < 0.95（照片没填满气泡宽）"
+            fi
+            if [ -n "$pw_dom" ] && [ "$pw_dom" -gt 0 ]; then
+                share=$(awk -v b="$bw_dom" -v p="$pw_dom" 'BEGIN{printf "%.2f", b/p}')
+                if awk -v r="$share" 'BEGIN{exit !(r+0 <= 0.75)}'; then
+                    ok "气泡框宽 / 面板宽 = ${share} ≤ 0.75（68% 自适应 + 余量）"
+                else
+                    bad "气泡框宽 / 面板宽 = ${share} > 0.75（气泡被撑成整宽）"
+                fi
+            fi
+        else
+            note "  【注意】DOM 读数不全，横向填满只靠像素指标兜底"
+        fi
+        # 04 里同一个气泡应该还在：只记数不断言（04 多一块标点面板，怕误伤）。
+        bubble_04=$(python3 "$BUBBLE_PY" "$SHOTS/04-pin.png" 2>/dev/null \
+            | sed -nE 's/.*"flat_ratio": *([0-9.]+).*/\1/p' | tail -1)
+        note "  04-pin.png 里同一个气泡的平涂像素占比：${bubble_04:-（量不到）}"
+    fi
+fi
 # ---------------------------------------------------------------- G267 标点后发言带坐标与城名
 note ""
 note "== G267 标点 → 发言带坐标与城名 =="

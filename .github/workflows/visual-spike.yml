@@ -41,10 +41,10 @@ concurrency:
 
 env:
   # ↓ 照抄 build.yml：yumoai 只发布到 mavenLocal，没有公开 Maven 源，CI 上必须先 publishToMavenLocal。
-  #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.6，和 build.gradle 的依赖坐标对齐）。
+  #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.7，和 build.gradle 的依赖坐标对齐）。
   #   worldbox 升版本时要跟着改这里：master 的 build.yml 用同一个 ref，照它抄。
   YUMOAI_REPO: YuMo-233/yumoai
-  YUMOAI_REF: 6667f0930e44e4783c51746a340a6cc9405d0e87
+  YUMOAI_REF: 08e13c5621fc1a5022ec9148daecca1f19b9af3f
   # ↓ 拍照/取景/指令全靠 mc-ai-scaffold 的 HTTP 接口。它不发布 Maven 制品，
   #   本机是「把 jar 丢进 run/mods」，云端照样：这里只负责把它构建出来。
   #   ref 必须指**已经推到 GitHub 上**的 commit：本地 HEAD 比 origin/main 多 5 个未推提交，
@@ -133,7 +133,7 @@ jobs:
           chmod +x gradlew
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
           ./gradlew publishToMavenLocal --console=plain
-          ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.6/
+          ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.7/
 
       - name: Checkout mc-ai-scaffold
         uses: actions/checkout@v4
