@@ -2,6 +2,8 @@ package com.yumo233.worldbox.client.ui;
 
 import java.util.List;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -209,15 +211,31 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         graphics.pose().popPose();
     }
 
-    /** 高清图标：72×72 的 Twemoji 缩到目标尺寸画（贴图 .mcmeta 里 blur=true，线性过滤）。 */
+    /**
+     * 高清图标：72×72 的 Twemoji 缩到目标尺寸画（贴图 .mcmeta 里 blur=true，线性过滤）。
+     *
+     * <p><b>必须自己开混合</b>：{@code GuiGraphics#blit} 落到 {@code innerBlit(ResourceLocation…)}，
+     * 它只 {@code setShaderTexture + begin(QUADS, POSITION_TEX) + drawWithShader}，<b>不碰混合状态</b>
+     * （原版 {@code Screen#renderMenuBackgroundTexture}、{@code Gui#renderExperienceBar} 这些调用点
+     * 都是自己 {@code enableBlend()} 再 {@code blit} 的）。不开混合时 {@code fragColor = color *
+     * ColorModulator} 里的 alpha 只写进帧缓冲 alpha 通道、<b>RGB 原样盖上去</b>，于是
+     * {@code setColor(1,1,1,alpha)} 对图标完全无效 —— 远景帧里牌身文字都淡了、皇冠还是纯金
+     * (255,204,77)，就是这个原因（item 188 用户报「王冠咋没透明呢」）。</p>
+     */
     private static void blitIcon(GuiGraphics graphics, ResourceLocation texture, int xDev, int yDev, int sizeDev,
             int guiScale) {
         int size = Math.max(1, Math.round(sizeDev / (float) guiScale));
-        graphics.pose().pushPose();
-        graphics.pose().translate(xDev / (float) guiScale, yDev / (float) guiScale, 0F);
-        graphics.blit(texture, 0, 0, size, size, 0F, 0F,
-                ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE);
-        graphics.pose().popPose();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        try {
+            graphics.pose().pushPose();
+            graphics.pose().translate(xDev / (float) guiScale, yDev / (float) guiScale, 0F);
+            graphics.blit(texture, 0, 0, size, size, 0F, 0F,
+                    ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE, ICON_TEXTURE_SIZE);
+            graphics.pose().popPose();
+        } finally {
+            RenderSystem.disableBlend();
+        }
     }
 
     private static ResourceLocation icon(String name) {
