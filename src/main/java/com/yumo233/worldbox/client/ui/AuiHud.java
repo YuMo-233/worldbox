@@ -397,6 +397,12 @@ public final class AuiHud {
     private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH,
             com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH);
 
+    /**
+     * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
+     * 提示行矩形）。缩放补偿是我们自己的页面口径，别人的文档不能拿去改。
+     */
+    private static final List<String> PROBE_ONLY_PATHS = List.of(com.yumo233.yumoai.ui.YumoAiUi.HUD_PATH);
+
     /** 每个页面上次打日志时的「档位 + 视口尺寸」，用来避免每 tick 刷屏。 */
     private static final Map<String, String> zoomLoggedKey = new HashMap<>();
 
@@ -586,7 +592,7 @@ public final class AuiHud {
                 continue;
             }
             String path = document.getPath();
-            if (path == null || !HUD_PATHS.contains(path)) {
+            if (path == null || !(HUD_PATHS.contains(path) || PROBE_ONLY_PATHS.contains(path))) {
                 continue;
             }
             Size size = document.getViewportSize();
@@ -601,6 +607,17 @@ public final class AuiHud {
                     logRect(path, className + ':' + (element.id == null ? "-" : element.id), element);
                 }
             }
+        }
+        // 工单 place-confirm-fix 门禁 G-PCF-04：确认框不许压住城市名牌。名牌矩形不在 AUI 文档里
+        // （世界层每帧 publish 过来），单独一节打印，只打前 8 块省日志。
+        List<NameplateTextLayout.Entry> plates = NameplateOverlay.published();
+        WorldBoxMod.LOGGER.info("[worldbox] RECT-PLATES n={}", plates.size());
+        for (int i = 0; i < plates.size() && i < 8; i++) {
+            NameplateTextLayout.Entry plate = plates.get(i);
+            WorldBoxMod.LOGGER.info("[worldbox] RECT-PLATE i={} kind={} name={} x={} y={} w={} h={}", i, plate.kind(),
+                    plate.name() == null ? "-" : plate.name().trim().replace(' ', '_'),
+                    oneDecimal(plate.left()), oneDecimal(plate.top()), oneDecimal(plate.width()),
+                    oneDecimal(plate.height()));
         }
         WorldBoxMod.LOGGER.info("[worldbox] RECT-END");
     }
@@ -630,6 +647,12 @@ public final class AuiHud {
             case SELECTION_PATH -> List.of("panel");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
+            // 工单 place-confirm-fix：门禁要断「底框宽 ≤ 视口宽 − 16」「文字宽 ≤ 底框宽 − 4」，
+            // 得能在 RECT- 日志里读到 #place / #place-hint / #place-tip 的包围盒。
+            case com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH ->
+                    List.of("place", "place-hint", "place-tip");
+            // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel / #panel 交叠。
+            case com.yumo233.yumoai.ui.YumoAiUi.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
             default -> List.of();
         };
     }
