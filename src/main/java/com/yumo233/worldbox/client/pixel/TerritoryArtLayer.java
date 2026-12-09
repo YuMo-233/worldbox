@@ -29,6 +29,7 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.client.ui.TerritoryBeam;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
+import com.yumo233.worldbox.client.ui.TerritoryGround;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.TerritoryOverlayRenderer;
 import com.yumo233.worldbox.far.FarGeometry;
@@ -244,8 +245,8 @@ public final class TerritoryArtLayer {
         release();
         lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
-        TerritoryClaim claim = TerritoryClaim.build(snapshot,
-                (x, z) -> FarTerrainClient.surfaceYAt(x, z), snapshot.size(), FarTerrainClient.seaLevel());
+        TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
+                snapshot.size(), FarTerrainClient.seaLevel());
         // 城数之外的兜底：真正吃内存的是采样格数（每格 4 顶点 × 28 字节）。格数超预算就降轮廓，
         // 这样把城数上限从 32 提到 64 也不会在超大棋盘上 OOM。
         boolean mode = outline || TerritoryClaim.fillBudgetExceeded(claim.claimedCells());
@@ -272,6 +273,8 @@ public final class TerritoryArtLayer {
         h = mix(h, FarTerrainClient.heightmapStamp());
         h = mix(h, snapshot.size());
         h = mix(h, outline ? 1 : 0);
+        // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
+        h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
         h = mix(h, snapshot.cities().size());
         for (SimSnapshot.CityInfo city : snapshot.cities()) {

@@ -533,11 +533,17 @@ public final class SimHost {
         return placed;
     }
 
-    /** AI 王国旗色，按顺序取。 */
-    static final int[] AI_COLORS = {
-            0xFFFF6B4A, 0xFF59C36A, 0xFFB06BFF, 0xFFFFC94A,
-            0xFF4AD9E0, 0xFFE04A8F, 0xFF8FD34A, 0xFFB0B0B0
-    };
+    /**
+     * AI 王国旗色，按顺序取。正本在 {@link PolityPalette#COLORS}——玩家新建王国读的是同一份，
+     * 不再各抄一份（抄本会漂，Item 166 之前两边都留着看不清的绿）。
+     *
+     * <p>工单 Item 166 P3/P4：原第 2 槽的 {@code #59C36A} 换成青绿 {@code #00A693}，
+     * 原第 7 槽的 {@code #8FD34A} 删掉 —— 这两个绿和草地底色的 dE76 分别只有 10.9 / 11.0，
+     * 同局撞在一起分不出谁是谁；青绿在草地/沙滩/雪地/森林四种底色上的最小 dE76 是 20.3。
+     * 保留第 2 槽（不是第 7 槽）的理由：它同时被 {@code SetupService.THREE_COLORS} 引用，
+     * 换值不换位置，既有的三国场景与存档槽位不变。</p>
+     */
+    static final int[] AI_COLORS = PolityPalette.COLORS;
 
     private static final int AI_RING_DIRECTIONS = 12;
 

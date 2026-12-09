@@ -19,7 +19,9 @@ import org.joml.Matrix4f;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.MeshUploader;
+import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.pixel.TerritoryArtLayer;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -28,16 +30,21 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 /**
  * 疆域染色（M4 的第一样画面）：世界盒子那种「按格宣称」的方块拼图。
  *
- * <p>算法在 {@link TerritoryClaim} 里（最近城分割 + 海面/山脊阻断 + 外缘噪声 + 每格亮度抖动 +
- * 同王国深浅两档 + 王国边界描边），这里只管四件事：签名变了就重建、按画法选几何、上传、画。
- * 高度取客户端已有的高度图（{@link FarTerrainClient#surfaceYAt(int, int)}）；只在沙盘维度里画。</p>
+ * <p>算法在 {@link TerritoryClaim} 里（最近城分割 + 海面/山脊阻断 + 外缘噪声 + 4 方块量化的同色块 +
+ * 内外双层边界），这里只管四件事：签名变了就重建、按画法选几何、上传、画。
+ * 高度取 {@link TerritoryGround}（默认渲染顶面，{@code -Dworldbox.territory.height=raw} 切回原始高度图）；
+ * 只在沙盘维度里画。</p>
  *
- * <p>三态画法（{@code /worldbox ui territory mode fill|outline|off}）：{@code fill} 一格一块、
- * {@code outline} 只画王国界线不填内部格。相机离地超过 {@value #OUTLINE_DISTANCE} 格时，
- * 即便开关是 fill 也自动降成 outline —— 最远视图下逐格四边形会在屏幕上挤成一团闪烁，
- * 只留边界线反而更清楚，也省顶点。</p>
+ * <p>画法与 {@code /worldbox ui territory mode fill|outline|off} 无关地<b>只画边界线</b>：
+ * 工单 Item 166 第 8 条照原版取证 —— 高分辨率 3D 世界视图内部色是 {@code _color_clear}（不填色），
+ * 只有低分辨率像素地图才填内部色；所以这条近景 3D 路径只出一条 1 格宽、闭合的王国界线。
+ * 线宽 1 格（{@code sandbox} 那条路径是双层各 {@link TerritoryClaim#BORDER_WIDTH} 格），
+ * 颜色取提亮档（这条路径只画一层，{@code buildGeometry(…, 1, 255, 1.0F)} 的单层用的就是内层提亮色），
+ * alpha 由 {@link #lineOpacity} 按视野缩放插值：贴地 {@value #MIN_LINE_OPACITY}、拉远升到 0.78，
+ * 对应原版 {@code getMapOpacity() = clamp(getCameraScaleZoom()*0.3, 0, 0.78)}，只是下限抬高了
+ * （原版口径的 0.3 在草地上看不见，Item 166 实测）。</p>
  *
- * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图 / 画法」变了才重建，而且两次重建至少隔
+ * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图」变了才重建，而且两次重建至少隔
  * {@value #MIN_REBUILD_INTERVAL_MS} 毫秒；平时每帧就是一次 {@code drawWithShader}，没有 CPU 几何开销。
  * 画在 {@code AFTER_LEVEL}：要压在像素风远景合成之后，不然会被那张全屏四边形盖掉。</p>
  *
@@ -46,10 +53,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 兜底（像素风关了 {@code -Dworldbox.sandboxPixelLook.off=true} / 着色器没编译过 / 远景网格还没到），
  * 见 {@code TerritoryArtLayer#artPathActive()}；两条路径绝不会同时画。</p>
  *
- * <p>城多到 {@value #FILL_MAX_CITIES} 座以上、或采样格超过 {@value #FILL_MAX_CELLS} 格就自动降成
- * outline：逐格填充的顶点数是按采样格算的，早期 speed 4 跑十几分钟到 60+ 座城、五十多万顶点，每次重建
- * 要几十 MB 临时数组，客户端 2G 堆被打爆过（`java.lang.OutOfMemoryError: Java heap space` @
- * TerritoryClaim$Builder.vertex）。现在城数粗筛 64 座 + 采样格硬预算 6.4 万格两道闸。</p>
+ * <p>城多到 {@value #FILL_MAX_CITIES} 座以上、或采样格超过 {@value #FILL_MAX_CELLS} 格时，
+ * 艺术路径自动降成 outline：逐格填充的顶点数是按采样格算的，早期 speed 4 跑十几分钟到 60+ 座城、
+ * 五十多万顶点，每次重建要几十 MB 临时数组，客户端 2G 堆被打爆过（`java.lang.OutOfMemoryError:
+ * Java heap space` @ TerritoryClaim$Builder.vertex）。现在城数粗筛 64 座 + 采样格硬预算 6.4 万格两道闸。</p>
  */
 @OnlyIn(Dist.CLIENT)
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
@@ -75,6 +82,13 @@ public final class TerritoryOverlayRenderer {
 
     /** 重建间隔的上限：一次重建太贵（城多）时按上次耗时自适应放宽，最多这么久重建一次。 */
     public static final long MAX_REBUILD_INTERVAL_MS = 5000L;
+
+    /**
+     * 边界线浓度的下限（Item 166）：贴地 zoom=1 时原版口径只给 0.3，近景那根 1 格宽的线
+     * 在草地上等于没画（云端开/关差分读数「开 3035 / 关 4270 像素」）。抬到 0.62 后同一个
+     * 场景开 &gt; 关；拉远仍按 {@code zoom*0.3} 升到 0.78 上限。
+     */
+    public static final float MIN_LINE_OPACITY = 0.62F;
 
     private static MeshUploader.MeshHandle handle;
     private static long builtSignature = Long.MIN_VALUE;
@@ -111,17 +125,15 @@ public final class TerritoryOverlayRenderer {
 
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        // 最远视图：相机离地 > 600 格就只画轮廓，逐格填充在这个距离上会闪成一片
-        boolean outline = snapshot.territoryOutline()
-                || cameraPos.y - FarTerrainClient.seaLevel() > OUTLINE_DISTANCE
-                || snapshot.cities().size() > FILL_MAX_CITIES;
+        // 只画边界线（工单 Item 166 第 8 条）：近景 3D 世界不填色，几何与相机距离无关，签名里不再有画法位。
+        float opacity = lineOpacity(minecraft, cameraPos.y);
 
-        long signature = signature(snapshot, outline);
+        long signature = signature(snapshot);
         if (handle == null || signature != builtSignature) {
             long now = System.currentTimeMillis();
             // handle 为空（第一次 / 刚切出过沙盘）必须立刻重建，不等节流窗口
             if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                rebuild(snapshot, signature, outline);
+                rebuild(snapshot, signature);
             }
         }
         if (handle == null) {
@@ -138,7 +150,7 @@ public final class TerritoryOverlayRenderer {
             // 的是地形着色器，领土几何只有 Position + Color，会被它采样成一片平色（看起来像没画）。
             ShaderInstance shader = GameRenderer.getPositionColorShader();
             RenderSystem.setShader(GameRenderer::getPositionColorShader);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, opacity);
             // debugQuads 自带的透明状态是 NO_TRANSPARENCY，这里补上混合，alpha 0.30 才看得见地面
             RenderSystem.enableBlend();
             RenderSystem.defaultBlendFunc();
@@ -153,12 +165,32 @@ public final class TerritoryOverlayRenderer {
         }
     }
 
-    /** 城的坐标 / 半径 / 归属 / 王国色 + 棋盘尺寸 + 高度图版本 + 画法，任一变化都要重建。 */
-    private static long signature(SimSnapshot snapshot, boolean outline) {
+    /**
+     * 边界线不透明度：照原版 {@code getMapOpacity() = clamp(zoom*0.3, 0, 0.78)}，
+     * {@code zoom = clamp(视野半高 / 20, 1, 30)}（原版是 {@code clamp(orthographicSize/20, 1, 30)}）。
+     *
+     * <p>视野半高取 {@link ProjectionMorph#viewHalfHeight}：贴地时被夹到最小值 8 格 ⇒ zoom = 1，
+     * 相机爬高后半高变大 ⇒ 一路升到 0.78 上限。线色顶点自带的 alpha 是 255（见 {@link #rebuild}），
+     * 所以这里乘出来的就是最终 alpha，拉满正好是 0.78。</p>
+     *
+     * <p>下限 0.3 → {@value #MIN_LINE_OPACITY}（Item 166）：近景贴地整条线只有 0.3 浓度，
+     * 王国色再怎么提亮也被草地吃掉（云端差分读数「开 3035 / 关 4270 像素」，开了反而更少）。
+     * 0.62 是修后实测能稳压关掉那一帧的下限，拉远仍按 zoom*0.3 升到 0.78。</p>
+     */
+    static float lineOpacity(Minecraft minecraft, double cameraY) {
+        double halfHeight = ProjectionMorph.viewHalfHeight(cameraY, FarTerrainClient.seaLevel(),
+                LiveFov.fovY(minecraft));
+        float zoom = (float) Math.max(1.0, Math.min(30.0, halfHeight / 20.0));
+        return Math.max(MIN_LINE_OPACITY, Math.min(0.78F, zoom * 0.3F));
+    }
+
+    /** 城的坐标 / 半径 / 归属 / 王国色 + 棋盘尺寸 + 高度图版本，任一变化都要重建。 */
+    private static long signature(SimSnapshot snapshot) {
         long h = 1469598103934665603L;
         h = mix(h, FarTerrainClient.heightmapStamp());
         h = mix(h, snapshot.size());
-        h = mix(h, outline ? 1L : 0L);
+        // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
+        h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
         h = mix(h, snapshot.cities().size());
         for (SimSnapshot.CityInfo city : snapshot.cities()) {
@@ -195,14 +227,15 @@ public final class TerritoryOverlayRenderer {
         return Math.max(MIN_REBUILD_INTERVAL_MS, Math.min(MAX_REBUILD_INTERVAL_MS, wanted));
     }
 
-    private static void rebuild(SimSnapshot snapshot, long signature, boolean outline) {
+    private static void rebuild(SimSnapshot snapshot, long signature) {
         release();
         lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
-        TerritoryClaim claim = TerritoryClaim.build(snapshot,
-                (x, z) -> FarTerrainClient.surfaceYAt(x, z),
+        TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel());
-        var geometry = outline ? claim.outlineGeometry() : claim.geometry();
+        // 近景 3D：只画一层、1 格宽、闭合的王国界线，顶点 alpha 拉满 255，
+        // 实际浓度交给每帧的 setShaderColor(…, opacity)（见 lineOpacity）。
+        var geometry = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA, 1, 255, 1.0F);
         if (geometry.quadCount() > 0 && !geometry.hasCells()) {
             geometry = geometry.asAnnotation();
         }
@@ -210,15 +243,15 @@ public final class TerritoryOverlayRenderer {
         lastClaim = claim;
         lastClaimedCells = claim.claimedCells();
         lastQuads = geometry.quadCount();
-        lastOutline = outline;
+        lastOutline = true;
         if (geometry.quadCount() == 0) {
             return;
         }
         handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-        WorldBoxMod.LOGGER.info("[worldbox] 疆域宣称重建（{}）：{} 城 / {} 采样格有主 / {} 四边形 / {} 顶点，{} ms",
-                outline ? "只画轮廓" : "逐格填充", snapshot.cities().size(), claim.claimedCells(),
-                geometry.quadCount(), geometry.vertexCount(), lastBuildMillis);
+        WorldBoxMod.LOGGER.info("[worldbox] 疆域宣称重建（{}）：{} 城 / {} 采样格有主 / {} 四边形 / {} 顶点，{} ms，高度={}",
+                "只画边界线", snapshot.cities().size(), claim.claimedCells(),
+                geometry.quadCount(), geometry.vertexCount(), lastBuildMillis, TerritoryGround.name());
     }
 
     private static void release() {

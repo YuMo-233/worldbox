@@ -157,7 +157,7 @@ class WarArtGeometryTest {
     void marchLineIsDashed() {
         // 70 格长：段长 8、间隔 6 → 5 个实段，每段 2 格一采样 → 约 20 个四边形
         FarGeometry line = WarArtGeometry.marchLines(
-                List.of(new WarArtGeometry.March(0, 0, 70, 0, 0xFF3366CC)), FLAT);
+                List.of(new WarArtGeometry.March(0, 0, 70, 0, WarArtGeometry.MARCH_COLOR_ARGB)), FLAT);
         int quads = line.quadCount();
         assertTrue(quads >= 15 && quads <= 25,
                 "70 格虚线应在 15..25 个四边形（实段 8 + 空段 6），实测 " + quads);
@@ -171,6 +171,11 @@ class WarArtGeometryTest {
             }
         }
         assertFalse(vertexInGap, "8..14 格之间必须空着，不然就是实线不是虚线");
+
+        // Item 166 第 9 条：行军虚线改纯白（原先跟自家领土同色，叠在上面等于零对比度）。
+        assertEquals(TerritoryClaim.packColor(0xFFFFFFFF, WarArtGeometry.MARCH_ALPHA), line.colors[0],
+                "行军虚线必须是纯白（alpha=MARCH_ALPHA）");
+        assertEquals(WarArtGeometry.MARCH_COLOR_ARGB, 0xFFFFFFFF, "颜色源固定纯白");
     }
 
     @Test

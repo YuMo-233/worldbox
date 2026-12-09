@@ -5,6 +5,7 @@ import java.util.Locale;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.PolityPalette;
 import com.yumo233.worldbox.sim.SimView;
 
 /**
@@ -28,14 +29,10 @@ public final class GodTools {
     public static final int FALLBACK_MIN_SURFACE_Y = 40;
     public static final int FALLBACK_MAX_SURFACE_Y = 95;
 
-    /**
-     * 王国旗色调色板，和 {@code SimHost.AI_COLORS} 同一套（那边是 private，这里抄一份给
-     * 「玩家新开王国」挑颜色用）。
+    /*
+     * 王国旗色调色板的正本在 {@link com.yumo233.worldbox.sim.PolityPalette#COLORS}：
+     * AI 王国与玩家新建王国读同一份，不再各抄一份（抄本漂过一次，两边都留着看不清的绿）。
      */
-    private static final int[] POLITY_COLORS = {
-            0xFFFF6B4A, 0xFF59C36A, 0xFFB06BFF, 0xFFFFC94A,
-            0xFF4AD9E0, 0xFFE04A8F, 0xFF8FD34A, 0xFFB0B0B0
-    };
 
     private GodTools() {}
 
@@ -79,7 +76,7 @@ public final class GodTools {
 
     /** 给新王国挑一个还没被占用的旗色（全占了就按王国数量循环）。 */
     public static int nextPolityColor(SimView sim) {
-        for (int color : POLITY_COLORS) {
+        for (int color : PolityPalette.COLORS) {
             boolean used = false;
             for (Polity polity : sim.polities()) {
                 if (polity.colorArgb == color) {
@@ -91,8 +88,8 @@ public final class GodTools {
                 return color;
             }
         }
-        int index = sim.polities().size() % POLITY_COLORS.length;
-        return POLITY_COLORS[index];
+        int index = sim.polities().size() % PolityPalette.COLORS.length;
+        return PolityPalette.COLORS[index];
     }
 
     /** {@code /worldbox god status} 的一行文本。 */

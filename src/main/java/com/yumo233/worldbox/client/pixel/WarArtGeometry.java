@@ -42,14 +42,33 @@ public final class WarArtGeometry {
     public static final int FLAME_HOT_COLOR_ARGB = 0xFFFFE082;
     /** 行军虚线抬地高度（格）。 */
     public static final float MARCH_LIFT = 0.14F;
-    /** 行军虚线 alpha：0.55 → 140。 */
-    public static final int MARCH_ALPHA = 140;
-    /** 虚线实段长度（格，1 格 = {@link TerritoryClaim#CELL} 方块）。 */
-    public static final int MARCH_DASH = 4;
-    /** 虚线空段长度（格）。 */
-    public static final int MARCH_GAP = 3;
-    /** 虚线线宽（格）。 */
-    public static final float MARCH_WIDTH = 1.0F;
+    /**
+     * 行军虚线颜色：纯白（ARGB）。
+     *
+     * <p>工单 Item 166 第 9 条：原先用 {@code snapshot.polityColor(...)}，和自家领土同色同 alpha，
+     * 压在自家领土上等于零对比度、根本看不见。原版世界内那条行军箭头就是白的
+     * （{@code arrows_unit_cursor_destination}，白 {@code (1,1,1,0.95)}）。</p>
+     */
+    public static final int MARCH_COLOR_ARGB = 0xFFFFFFFF;
+    /**
+     * 行军虚线 alpha：140 → 200。
+     *
+     * <p>白线压草地/沙地对比度天然够，但 art RT 是 1/4 分辨率，虚线只有 1 格宽（0.5 艺术像素），
+     * 140 经过 4× 降采样后边缘会碎成断续的灰点；200 在降采样后仍是一条清楚的亮线。</p>
+     */
+    public static final int MARCH_ALPHA = 200;
+    /**
+     * 虚线实段长度（方块）。
+     *
+     * <p>用方块作单位（不是格）—— 量化粒度 {@link TerritoryClaim#CELL} 从 2 改到 4 后，
+     * 「格」的含义变了；行军虚线是战争可视化几何，工单 Item 166 只让改颜色与 alpha，
+     * 所以长度/宽度全部钉在方块上，几何不跟着 CELL 变。</p>
+     */
+    public static final int MARCH_DASH = 8;
+    /** 虚线空段长度（方块）。 */
+    public static final int MARCH_GAP = 6;
+    /** 虚线线宽（方块）。 */
+    public static final float MARCH_WIDTH = 2.0F;
     /** 虚线沿地表采样的步长（方块）：越小越贴地形。 */
     public static final float MARCH_STEP = 2.0F;
 
@@ -343,11 +362,12 @@ public final class WarArtGeometry {
         }
         double ux = dx / length;
         double uz = dz / length;
-        double dash = MARCH_DASH * TerritoryClaim.CELL;
-        double gap = MARCH_GAP * TerritoryClaim.CELL;
+        // 全部以方块为单位（见 MARCH_DASH 注释），不随 TerritoryClaim.CELL 变。
+        double dash = MARCH_DASH;
+        double gap = MARCH_GAP;
         double step = dash + gap;
         int color = TerritoryClaim.packColor(line.colorArgb(), MARCH_ALPHA);
-        float half = MARCH_WIDTH * TerritoryClaim.CELL * 0.5F;
+        float half = MARCH_WIDTH * 0.5F;
         // 法线（垂直于行军方向），用来给线加宽度
         double nx = -uz;
         double nz = ux;

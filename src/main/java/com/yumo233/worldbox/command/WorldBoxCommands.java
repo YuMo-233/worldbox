@@ -98,12 +98,7 @@ public final class WorldBoxCommands {
                                                 IntegerArgumentType.getInteger(context, "days")))))
                         .then(Commands.literal("city")
                                 .then(Commands.literal("list").executes(context -> simCityList(context.getSource())))
-                                .then(Commands.literal("found")
-                                        .then(Commands.argument("x", IntegerArgumentType.integer())
-                                                .then(Commands.argument("z", IntegerArgumentType.integer())
-                                                        .executes(context -> simCityFound(context.getSource(),
-                                                                IntegerArgumentType.getInteger(context, "x"),
-                                                                IntegerArgumentType.getInteger(context, "z")))))))
+                                .then(cityFoundNode()))
                         .then(Commands.literal("residents")
                                 .executes(context -> simResidents(context.getSource(), -1))
                                 .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
@@ -160,6 +155,16 @@ public final class WorldBoxCommands {
                 .then(gated("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
                         .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
+                // ---- 疆域高度口径（Item 166 第 7 条）：A/B 用，只改渲染读取的高度源 ----
+                .then(gated("territory")
+                        .then(Commands.literal("height")
+                                .then(Commands.literal("info")
+                                        .executes(context -> territoryHeight(context.getSource(), null)))
+                                .then(Commands.argument("mode", StringArgumentType.word())
+                                        .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                List.of("raw", "rendered"), builder))
+                                        .executes(context -> territoryHeight(context.getSource(),
+                                                StringArgumentType.getString(context, "mode"))))))
                 // ---- 像素精灵层（Item 69）：运行期开关与逐帧耗时 ----
                 .then(Commands.literal("sprite")
                         .then(Commands.literal("on").executes(context -> sprite(context.getSource(), false)))
@@ -273,6 +278,40 @@ public final class WorldBoxCommands {
                 Float.parseFloat(System.getProperty(PROP_SHADE_MIN, "0.62")),
                 Float.parseFloat(System.getProperty(PROP_SHADE_MAX, "1.61")));
         source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- territory
+
+    /**
+     * 疆域高度口径（Item 166 第 7 条的 A/B 开关）。
+     *
+     * <p>同上：客户端读高度源的是 {@code TerritoryGround}（{@code @OnlyIn(CLIENT)}），
+     * 这里只改系统属性，公共代码不引用客户端类。属性名与 {@code TerritoryGround.PROPERTY} 必须一致。</p>
+     */
+    private static final String PROP_TERRITORY_HEIGHT = "worldbox.territory.height";
+
+    private static int territoryHeight(CommandSourceStack source, String mode) {
+        if (mode == null) {
+            String current = System.getProperty(PROP_TERRITORY_HEIGHT);
+            String text = "疆域高度口径：" + (current == null ? "renderedTopYAt（默认）" : current)
+                    + "（可取 raw / rendered，属性 " + PROP_TERRITORY_HEIGHT + "）";
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        }
+        String normalized = mode.trim().toLowerCase(Locale.ROOT);
+        String value;
+        if (normalized.equals("raw") || normalized.equals("surface")) {
+            value = "raw";
+        } else if (normalized.equals("rendered") || normalized.equals("top")) {
+            value = "rendered";
+        } else {
+            source.sendFailure(Component.literal("不认识的取值：" + mode + "（可用 raw / rendered）"));
+            return 0;
+        }
+        System.setProperty(PROP_TERRITORY_HEIGHT, value);
+        String shown = value.equals("raw") ? "surfaceYAt（原始高度图，旧口径）" : "renderedTopYAt（渲染顶面，默认）";
+        source.sendSuccess(() -> Component.literal("疆域高度口径已切到：" + shown), false);
         return 1;
     }
 
@@ -788,22 +827,73 @@ public final class WorldBoxCommands {
         return best;
     }
 
-    /** {@code /worldbox sim city found <x> <z>}：在指定位置建一座新城（走 foundCity，间距不合会拒）。 */
+    /** {@code sim city found} 的参数树：{@code <x> <z> [polity] [population]}。 */
+    private static LiteralArgumentBuilder<CommandSourceStack> cityFoundNode() {
+        return Commands.literal("found")
+                .then(Commands.argument("x", IntegerArgumentType.integer())
+                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                .executes(context -> simCityFound(context.getSource(),
+                                        IntegerArgumentType.getInteger(context, "x"),
+                                        IntegerArgumentType.getInteger(context, "z"),
+                                        -1))
+                                .then(Commands.argument("polity", IntegerArgumentType.integer(1))
+                                        .executes(context -> simCityFound(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "z"),
+                                                IntegerArgumentType.getInteger(context, "polity")))
+                                        .then(Commands.argument("population",
+                                                        IntegerArgumentType.integer(1, 1000))
+                                                .executes(context -> simCityFound(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                        IntegerArgumentType.getInteger(context, "polity"),
+                                                        IntegerArgumentType.getInteger(context,
+                                                                "population")))))));
+    }
+
+    /** {@code /worldbox sim city found <x> <z>}：建城到玩家/第一个王国（两参兼容旧调用）。 */
     private static int simCityFound(CommandSourceStack source, int x, int z) {
+        return simCityFound(source, x, z, -1);
+    }
+
+    /**
+     * {@code /worldbox sim city found <x> <z> [polity]}：在指定位置建一座新城（走 foundCity，间距不合会拒）。
+     *
+     * <p>第三个参数是<b>可选</b>的王国号，场景脚本靠它把新城建到指定国家（默认仍走玩家/第一个王国，
+     * 行为不变）。</p>
+     */
+    private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity) {
+        return simCityFound(source, x, z, requestedPolity, 20);
+    }
+
+    /**
+     * 同上，另带<b>建城人口</b>：人口决定初始等级（{@code SimRules.tierForPopulation}，≥50 为 2 级城、
+     * 疆域半径 60），场景脚本靠它把双色近邻城造成 2 级，两个疆域圆才够挨上。
+     * {@code requestedPopulation <= 0} 退回 20（1 级城），旧行为不变。
+     */
+    private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity,
+                                    int requestedPopulation) {
         SandboxSim sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int polityId = sim.playerPolityId();
-        if (polityId == 0 && !sim.polities().isEmpty()) {
-            polityId = sim.polities().iterator().next().id;
+        int polityId = requestedPolity;
+        if (polityId <= 0) {
+            polityId = sim.playerPolityId();
+            if (polityId == 0 && !sim.polities().isEmpty()) {
+                polityId = sim.polities().iterator().next().id;
+            }
+        } else if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
+            return 0;
         }
         if (polityId == 0) {
             source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
             return 0;
         }
         try {
-            int cityId = sim.foundCity(polityId, x, z, 20, null);
+            int population = requestedPopulation > 0 ? requestedPopulation : 20;
+            int cityId = sim.foundCity(polityId, x, z, population, null);
             City city = sim.city(cityId);
             String text = "建城成功：" + city.describe();
             WorldBoxMod.LOGGER.info("[worldbox] sim city found: {}", text);

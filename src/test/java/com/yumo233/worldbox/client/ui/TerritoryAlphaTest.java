@@ -48,10 +48,13 @@ class TerritoryAlphaTest {
         FarGeometry near = claim.geometry();
 
         assertEquals(near.quadCount(), art.quadCount(), "加浓只改颜色，四边形数必须一样");
-        assertEquals(claim.claimedCells(), countFillQuads(art, TerritoryClaim.ART_ALPHA),
-                "艺术几何的填充面 alpha 必须正好是 ART_ALPHA");
-        assertEquals(claim.claimedCells(), countFillQuads(near, TerritoryClaim.ALPHA),
-                "近景几何的填充面 alpha 必须还是 ALPHA");
+        // 同色行合并后填充四边形不再等于采样格数（Item 166 第 6 条），只要求两种 alpha 各自对得上、
+        // 且填充面数远少于采样格数。
+        int artFill = countFillQuads(art, TerritoryClaim.ART_ALPHA);
+        assertEquals(artFill, countFillQuads(near, TerritoryClaim.ALPHA),
+                "两份几何的填充面数量必须一致（只有颜色不同）");
+        assertTrue(artFill > 0, "要有填充面");
+        assertTrue(artFill <= claim.claimedCells(), "填充面不许超过采样格数（合批只会更少）");
         assertEquals(0, countFillQuads(art, 0) + countFillQuads(art, 255),
                 "不许出现 alpha 0 或 255 的填充面（那样要被 shader 的 art.a<0.5 丢掉或者糊成实心）");
         assertEquals(TerritoryClaim.BORDER_ALPHA, countBorderAlpha(art), "边界条 alpha 仍是 190");

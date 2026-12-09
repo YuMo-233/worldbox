@@ -16,10 +16,12 @@ import com.yumo233.worldbox.net.SimSnapshot;
 
 /**
  * {@link TerritoryClaim} 的纯 Java 测试：按格宣称、边界落在垂直平分线上、海面与山脊阻断、
- * 每格亮度抖动、贴地高度、颜色 alpha。
+ * 4 方块量化后的整块纯色、贴地高度、颜色 alpha。
  *
- * <p>顺带把工单门禁 M4-5b 的两条机器判据跑成真数字（Gradle 的 test 任务开了
- * {@code showStandardStreams}，输出会直接落到控制台 / {@code build/test-results}）。</p>
+ * <p>顺带把工单门禁 M4-5b 的机器判据跑成真数字（Gradle 的 test 任务开了
+ * {@code showStandardStreams}，输出会直接落到控制台 / {@code build/test-results}）。
+ * M4-5b(a) 原判据是「每格亮度至少 3 级」—— Item 166 第 2 条要求删掉逐格抖动后，
+ * 该判据反转为「同一王国内填充色只有 1 级」，见 {@link #gateM45bSingleColorAndVoronoi()}。</p>
  */
 class TerritoryClaimTest {
 
@@ -37,17 +39,28 @@ class TerritoryClaimTest {
         assertTrue(claim.claimedCells() > 0, "城里得有疆域");
         assertEquals(1, claim.ownerAt(cell(512), cell(512)), "城中心那格必须归国 1");
         assertEquals(TerritoryClaim.UNCLAIMED, claim.ownerAt(0, 0), "远处荒野不许染色");
-        assertTrue(claim.geometry().quadCount() >= claim.claimedCells(),
-                "每格至少一个四边形（边界条只会更多）");
+        assertTrue(claim.geometry().quadCount() > 0, "要有填充几何");
     }
 
     @Test
-    void territoryIsPerCellQuadsNotOneBigPolygon() {
+    void everyClaimedTileIsOneFlatKingdomColor() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
         TerritoryClaim claim = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
 
-        assertEquals(claim.claimedCells(), countFillQuads(claim),
-                "填充四边形必须是一格一个，不许合并成大片");
+        int expected = TerritoryClaim.fillColor(0xFF3366CC, TerritoryClaim.ALPHA);
+        int cells = 0;
+        for (int gz = 0; gz < claim.gridHeight(); gz++) {
+            for (int gx = 0; gx < claim.gridWidth(); gx++) {
+                int color = claim.fillColorAt(gx, gz);
+                if (color == 0) {
+                    continue;
+                }
+                cells++;
+                assertEquals(expected, color, "逐格亮度抖动已删：同一王国每块必须是同一个纯色 @"
+                        + gx + "," + gz);
+            }
+        }
+        assertEquals(claim.claimedCells(), cells);
     }
 
     @Test
@@ -126,7 +139,9 @@ class TerritoryClaimTest {
 
         for (int i = 0; i < geometry.vertexCount(); i++) {
             float y = geometry.positions[i * 3 + 1];
-            assertEquals(80.0F + TerritoryClaim.LIFT, y, 0.02F, "顶点必须贴地再抬 0.08");
+            boolean fill = Math.abs(y - (80.0F + TerritoryClaim.LIFT)) < 0.02F;
+            boolean border = Math.abs(y - (80.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F;
+            assertTrue(fill || border, "顶点必须贴地再抬 LIFT / BORDER_LIFT，实测 y=" + y);
         }
     }
 
@@ -134,22 +149,58 @@ class TerritoryClaimTest {
     void unknownHeightFallsBack() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
         // 采样格中心有高度（90），格子四角没图 → 顶点用兜底 100
-        TerritoryClaim.Height partial = (x, z) -> (x % TerritoryClaim.CELL == 0 || z % TerritoryClaim.CELL == 0)
-                ? -1 : 90;
+        TerritoryClaim.Height partial = (x, z) -> (x % 8 == 0) ? -1 : 90;
         TerritoryClaim claim = TerritoryClaim.build(snapshot, partial, SIZE, SEA);
         FarGeometry geometry = claim.geometry();
 
         assertTrue(claim.claimedCells() > 0, "格中心有高度就能宣称");
+        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：它的顶点在格内任意位置，
+        // 高度按该格四角双线性内插再抬 BORDER_LIFT，必然夹在两端角高度 + BORDER_LIFT 之间。
+        boolean[] patchVertex = cornerPatchVertices(geometry);
         boolean sawFallback = false;
         for (int i = 0; i < geometry.vertexCount(); i++) {
+            if (patchVertex[i]) {
+                float y = geometry.positions[i * 3 + 1];
+                assertTrue(y >= 90.0F + TerritoryClaim.BORDER_LIFT - 0.02F
+                                && y <= TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT + 0.02F,
+                        "角片内插高度必须夹在两端角之间，实测 y=" + y);
+                continue;
+            }
             float y = geometry.positions[i * 3 + 1];
-            if (Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.LIFT)) < 0.02F) {
+            if (Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.LIFT)) < 0.02F
+                    || Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT)) < 0.02F) {
                 sawFallback = true;
             } else {
-                assertEquals(90.0F + TerritoryClaim.LIFT, y, 0.02F, "有高度的角必须用真值");
+                boolean fill = Math.abs(y - (90.0F + TerritoryClaim.LIFT)) < 0.02F;
+                boolean border = Math.abs(y - (90.0F + TerritoryClaim.BORDER_LIFT)) < 0.02F;
+                assertTrue(fill || border, "有高度的角必须用真值，实测 y=" + y);
             }
         }
         assertTrue(sawFallback, "没图的角必须落到兜底高度");
+    }
+
+    /** 标出转角角片的顶点：所在四边形 x/z 跨度都小于一格（窄条与填充面都正好跨一格或更长）。 */
+    private static boolean[] cornerPatchVertices(FarGeometry geometry) {
+        boolean[] patch = new boolean[geometry.vertexCount()];
+        for (int q = 0; q < geometry.quadCount(); q++) {
+            float minX = Float.MAX_VALUE;
+            float maxX = -Float.MAX_VALUE;
+            float minZ = Float.MAX_VALUE;
+            float maxZ = -Float.MAX_VALUE;
+            for (int k = 0; k < 4; k++) {
+                int vertex = geometry.quadVerts[q * 4 + k];
+                minX = Math.min(minX, geometry.positions[vertex * 3]);
+                maxX = Math.max(maxX, geometry.positions[vertex * 3]);
+                minZ = Math.min(minZ, geometry.positions[vertex * 3 + 2]);
+                maxZ = Math.max(maxZ, geometry.positions[vertex * 3 + 2]);
+            }
+            if (maxX - minX < TerritoryClaim.CELL - 1e-3F && maxZ - minZ < TerritoryClaim.CELL - 1e-3F) {
+                for (int k = 0; k < 4; k++) {
+                    patch[geometry.quadVerts[q * 4 + k]] = true;
+                }
+            }
+        }
+        return patch;
     }
 
     @Test
@@ -165,7 +216,7 @@ class TerritoryClaimTest {
     }
 
     @Test
-    void jitterIsDeterministic() {
+    void rebuildIsDeterministic() {
         SimSnapshot snapshot = snapshot(city(1, 1, 512, 512, SimRulesRadius.TIER2));
         TerritoryClaim first = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
         TerritoryClaim second = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
@@ -193,13 +244,14 @@ class TerritoryClaimTest {
     // ------------------------------------------------------------------ M4-5b 门禁
 
     @Test
-    void gateM45bJitterAndVoronoi() {
+    void gateM45bSingleColorAndVoronoi() {
         SimSnapshot snapshot = snapshot(
                 city(1, 1, 400, 512, SimRulesRadius.TIER4),
                 city(2, 2, 600, 512, SimRulesRadius.TIER4));
         TerritoryClaim claim = TerritoryClaim.build(snapshot, FLAT, SIZE, SEA);
 
-        // (a) 一片陆地的亮度级数（取交界附近 20×20 采样格）
+        // (a) 一片陆地的颜色级数（取交界附近 20×20 采样格，全在王国 1 内部）
+        //     Item 166 第 2 条删掉逐格抖动后，判据反转：同一王国必须只剩 1 级颜色。
         Set<Integer> levels = new HashSet<>();
         int samples = 0;
         for (int gz = cell(492); gz < cell(532); gz++) {
@@ -209,15 +261,12 @@ class TerritoryClaimTest {
                     continue;
                 }
                 samples++;
-                int red = color & 0xFF;
-                int green = (color >>> 8) & 0xFF;
-                int blue = (color >>> 16) & 0xFF;
-                levels.add(red + green + blue);
+                levels.add(color);
             }
         }
         assertTrue(samples > 0, "取样片里得有陆地");
-        assertTrue(levels.size() >= 3, "每格亮度微扰必须造出至少 3 级亮度，实测 " + levels.size() + " 级");
-        System.out.println("M4-5b(a) 陆地取样 " + samples + " 格，亮度级数 = " + levels.size() + " 种");
+        assertEquals(1, levels.size(), "同一王国只许 1 种填充色，实测 " + levels.size() + " 种");
+        System.out.println("M4-5b(a) 陆地取样 " + samples + " 格，颜色级数 = " + levels.size() + " 种");
 
         // (b) 20 个相邻格对，交界位置与「两城垂直平分线 x=500」的偏差
         List<Integer> deviations = new ArrayList<>();
@@ -254,8 +303,10 @@ class TerritoryClaimTest {
         FarGeometry fill = claim.geometry();
         FarGeometry outline = claim.outlineGeometry();
         assertTrue(outline.quadCount() > 0, "最远视图也得画出王国界线");
-        assertTrue(outline.quadCount() * 4 < fill.quadCount(),
-                "只画边界必须明显省顶点（fill " + fill.quadCount() + " / outline " + outline.quadCount() + "）");
+        // 同色行合并后填充面已经很便宜，outline 省的是「所有填充面」；
+        // 这里只判 outline 严格少于 fill（fill = 填充面 + 自己的双层边界），且填充面为 0。
+        assertTrue(outline.quadCount() < fill.quadCount(),
+                "只画边界必须比填充几何便宜（fill " + fill.quadCount() + " / outline " + outline.quadCount() + "）");
 
         int fillQuads = countFillQuads(claim);
         assertEquals(0, countFillQuads(outline), "outline 里不许出现填充面");
