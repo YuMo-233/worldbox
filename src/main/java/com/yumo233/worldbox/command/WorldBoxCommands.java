@@ -98,21 +98,7 @@ public final class WorldBoxCommands {
                                                 IntegerArgumentType.getInteger(context, "days")))))
                         .then(Commands.literal("city")
                                 .then(Commands.literal("list").executes(context -> simCityList(context.getSource())))
-                                .then(Commands.literal("found")
-                                        .then(Commands.argument("x", IntegerArgumentType.integer())
-                                                .then(Commands.argument("z", IntegerArgumentType.integer())
-                                                        .executes(context -> simCityFound(context.getSource(),
-                                                                IntegerArgumentType.getInteger(context, "x"),
-                                                                IntegerArgumentType.getInteger(context, "z"),
-                                                                -1))
-                                                        .then(Commands.argument("polity",
-                                                                        IntegerArgumentType.integer(1))
-                                                                .executes(context -> simCityFound(
-                                                                        context.getSource(),
-                                                                        IntegerArgumentType.getInteger(context, "x"),
-                                                                        IntegerArgumentType.getInteger(context, "z"),
-                                                                        IntegerArgumentType.getInteger(context,
-                                                                                "polity"))))))))
+                                .then(cityFoundNode()))
                         .then(Commands.literal("residents")
                                 .executes(context -> simResidents(context.getSource(), -1))
                                 .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
@@ -841,6 +827,30 @@ public final class WorldBoxCommands {
         return best;
     }
 
+    /** {@code sim city found} 的参数树：{@code <x> <z> [polity] [population]}。 */
+    private static LiteralArgumentBuilder<CommandSourceStack> cityFoundNode() {
+        return Commands.literal("found")
+                .then(Commands.argument("x", IntegerArgumentType.integer())
+                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                .executes(context -> simCityFound(context.getSource(),
+                                        IntegerArgumentType.getInteger(context, "x"),
+                                        IntegerArgumentType.getInteger(context, "z"),
+                                        -1))
+                                .then(Commands.argument("polity", IntegerArgumentType.integer(1))
+                                        .executes(context -> simCityFound(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "z"),
+                                                IntegerArgumentType.getInteger(context, "polity")))
+                                        .then(Commands.argument("population",
+                                                        IntegerArgumentType.integer(1, 1000))
+                                                .executes(context -> simCityFound(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                        IntegerArgumentType.getInteger(context, "polity"),
+                                                        IntegerArgumentType.getInteger(context,
+                                                                "population")))))));
+    }
+
     /** {@code /worldbox sim city found <x> <z>}：建城到玩家/第一个王国（两参兼容旧调用）。 */
     private static int simCityFound(CommandSourceStack source, int x, int z) {
         return simCityFound(source, x, z, -1);
@@ -853,6 +863,16 @@ public final class WorldBoxCommands {
      * 行为不变）。</p>
      */
     private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity) {
+        return simCityFound(source, x, z, requestedPolity, 20);
+    }
+
+    /**
+     * 同上，另带<b>建城人口</b>：人口决定初始等级（{@code SimRules.tierForPopulation}，≥50 为 2 级城、
+     * 疆域半径 60），场景脚本靠它把双色近邻城造成 2 级，两个疆域圆才够挨上。
+     * {@code requestedPopulation <= 0} 退回 20（1 级城），旧行为不变。
+     */
+    private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity,
+                                    int requestedPopulation) {
         SandboxSim sim = sim(source);
         if (sim == null) {
             return 0;
@@ -872,7 +892,8 @@ public final class WorldBoxCommands {
             return 0;
         }
         try {
-            int cityId = sim.foundCity(polityId, x, z, 20, null);
+            int population = requestedPopulation > 0 ? requestedPopulation : 20;
+            int cityId = sim.foundCity(polityId, x, z, population, null);
             City city = sim.city(cityId);
             String text = "建城成功：" + city.describe();
             WorldBoxMod.LOGGER.info("[worldbox] sim city found: {}", text);

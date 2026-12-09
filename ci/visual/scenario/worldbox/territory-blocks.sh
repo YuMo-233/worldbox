@@ -207,34 +207,34 @@ fi
 # 只建一座（候选点彼此都小于 settleMinDistance=100，其余会自然被拒），
 # 放在 wide 补城之后，避免占掉 5×5 网格的点位。
 if want near3d || want diag; then
-    echo "== 补青绿近邻城（国2，贴城#1，供双色边界判据） =="
-    T_OFFS='80,80 -80,80 80,-80 -80,-80 110,50 -110,50 50,110 50,-110 110,-50 -110,-50'
-    for off in $T_OFFS; do
-        ox="${off%%,*}"; oz="${off#*,}"
-        fx=$((C1_X + ox)); fz=$((C1_Z + oz))
-        [ "$fx" -ge 0 ] && [ "$fz" -ge 0 ] && [ "$fx" -lt "$BOARD" ] && [ "$fz" -lt "$BOARD" ] || continue
-        srv "/worldbox sim city found $fx $fz 2"
+    echo "== 补青绿近邻城（国2，2 级城贴国1 城，供双色边界判据） =="
+    # 边界要两种颜色同时出现：新城建成 3 级（人口 200 → 疆域半径 90），
+    # 与最近的国1 城（1 级，半径 40）相距 ≤130 才交叠——但 wide 的 5×5 网格间距 90，
+    # 城#1 周围 104~135 的环全被网格城占住（settleMinDistance=100 会拒）。
+    # 于是改到网格角点外侧：网格角 (C1±180,C1±180)，新城放在角外 85,85（=角点 120 格、
+    # 斜向对得上），同时离其余网格城 >100；只建一座，候选点逐座试（水/坡会拒）。
+    TEAL_OK=0
+    for cand in "$((C1_X - 265)) $((C1_Z - 265))"                 "$((C1_X + 265)) $((C1_Z - 265))"                 "$((C1_X + 265)) $((C1_Z + 265))"                 "$((C1_X - 265)) $((C1_Z + 265))"; do
+        set -- $cand; fx=$1; fz=$2
+        [ "$fx" -ge 40 ] && [ "$fz" -ge 40 ] && [ "$fx" -lt "$((BOARD - 40))" ]             && [ "$fz" -lt "$((BOARD - 40))" ] || continue
+        RESP=$(vb_server_cmd "/worldbox sim city found $fx $fz 2 200")
+        log_reply "$RESP" "/worldbox sim city found $fx $fz 2 200"
+        case "$RESP" in *'count=1'*) TEAL_OK=1; break ;; esac
         sleep 1
     done
-    touch "$OUT/city-pos-25.txt"
+    if [ "$TEAL_OK" -eq 0 ]; then
+        echo "  【警告】国2 2 级近邻城没建成，12/13 会退化到单色边界" >&2
+    fi
     LOG_BEFORE=$(wc -l < "$CITY_LOG" 2>/dev/null || echo 0)
     srv '/worldbox sim city list'
     sleep 3
     city_rows "$CITY_LOG" "$LOG_BEFORE" | awk '$3 == 2' >> "$OUT/city-pos-25.txt"
-    TEAL_NEAR=$(awk -v cx="$C1_X" -v cz="$C1_Z" '
-        {
-            dx = $1 - cx; dz = $2 - cz;
-            adx = dx < 0 ? -dx : dx; adz = dz < 0 ? -dz : dz;
-            if (adx < 60 || adz < 60) next;
-            d = dx * dx + dz * dz;
-            if (best == "" || d < best) { best = d; bx = $1; bz = $2 }
-        }
-        END { if (bx != "") print bx, bz }' "$OUT/city-pos-25.txt")
+    TEAL_NEAR=$(awk '$3 == 2 { print $1, $2; exit }' "$OUT/city-pos-25.txt")
     if [ -n "$TEAL_NEAR" ]; then
         set -- $TEAL_NEAR; echo "  国2 近邻城 ($1,$2)"
         consts TEAL_NEAR_X "$1"; consts TEAL_NEAR_Z "$2"
     else
-        echo "  【警告】国2 近邻城没建成，12/13 会退化到单色边界" >&2
+        echo "  【警告】国2 近邻城没找到，12/13 会退化到单色边界" >&2
     fi
 fi
 

@@ -327,7 +327,7 @@ def _de_pixels(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 def near_line_gate(on: np.ndarray, off: np.ndarray, polity_ids, tag: str,
-                   before: bool):
+                   before: bool, record):
     """近景单层边界线的门禁：看得见、是该王国色、不同王国分得开、不许回到全白。"""
     polity_ids = list(dict.fromkeys(pid for pid in polity_ids if pid in KINGDOM_ARGB))
     diff = np.abs(on - off).mean(axis=-1) > 8.0
@@ -605,7 +605,7 @@ def main() -> int:
         on, off = load(paths[0]), load(paths[1])
         results.append(f"READ {tag} 开/关王国色像素 {int(kingdom_mask(on).sum())}"
                        f" / {int(kingdom_mask(off).sum())}")
-        near_line_gate(on, off, near_polity_ids[tag], tag, bool(before))
+        near_line_gate(on, off, near_polity_ids[tag], tag, bool(before), record)
 
     # 11：斜线边界局部放大（像素俯视，艺术层双层边界）。只验干净帧 + 出读数；
     # 断口是否消失由几何单测（TerritoryDiagonalBorderTest 的 4 连通分量）负责，像素层不猜色相。
