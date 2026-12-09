@@ -124,6 +124,17 @@ def bbox_of(mask: bytearray, w: int, h: int):
     return _RG.union_bbox(boxes), area
 
 
+def largest_box(mask, w, h):
+    """最大连通块的 bbox（盔甲帧的参照差分里云会飘进来，取最大块 = 人，别把云算进头带）。"""
+    comps = _RG.components(mask, w, h)
+    if not comps:
+        return None, 0
+    best = max(comps, key=lambda c: c["area"])
+    if best["area"] < 30:
+        return None, 0
+    return best["bbox"], best["area"]
+
+
 def head_band_bright(w, img, mask, bbox) -> int:
     """剪影上段（头 + 肩）里「灰亮低饱和」的像素数。"""
     x0, y0, x1, y1 = bbox
@@ -263,6 +274,15 @@ def main() -> int:
     dk = find(r"居民死亡 residentId=(\d+) cause=(\S+)", death_kill)
     note("S4b 死亡日志", f"{death_kill[:140] or '<MISSING>'}（要带 residentId 与 cause）", bool(dk))
 
+    # ---- S6 G211-10 tick 预算 ----
+    tps = last(rows, "TPS-SANDBOX")
+    tps_ms = find(r"Mean tick time:\s*([\d.]+)\s*ms", tps)
+    keepup = last(rows, "KEEPUP")
+    keepup_n = (keepup or "").strip()
+    note("S6 tick 预算", f"沙盘维度 {tps[:130] or '<MISSING>'}（上限 30 ms/帧）",
+         bool(tps_ms) and float(tps_ms) <= 30.0)
+    note("S6 Can't keep up", f"日志命中 {keepup_n or '<MISSING>'} 次（要 0）", keepup_n == "0")
+
     # ---- S5 G211-9 回收 ----
     count_b = last(rows, "RESIDENTS-COUNT-B")
     ent_b = find(r"实体\s*(\d+)", count_b)
@@ -320,24 +340,31 @@ def main() -> int:
         _, _, bimg = load(directory / "g211e-armor-bare.png")
         dmask = _RG.diff_mask(hw, hh, bimg, hw, hh, himg)
         if dmask is not None:
-            dbox, helm_diff_area = bbox_of(dmask, hw, hh)
-            if dbox and bare[2]:
-                by0, by1 = bare[2][1], bare[2][3]
+            dbox, helm_diff_area = largest_box(dmask, hw, hh)
+            bare_pbox, _ = largest_box(bare[0][2], bare[0][0], bare[0][1])
+            if dbox and bare_pbox:
+                by0, by1 = bare_pbox[1], bare_pbox[3]
                 band_cut = by0 + (by1 - by0 + 1) * HELMET_BAND
                 helm_in_band = dbox[1] >= by0 - 4 and dbox[3] <= band_cut + 10
                 note("P2 头盔差分",
-                     f"差分面积 {helm_diff_area} px，bbox {dbox}，剪影 bbox {bare[2]}",
+                     f"差分面积 {helm_diff_area} px，bbox {dbox}，剪影 bbox {bare_pbox}",
                      helm_diff_area >= HELMET_DIFF_MIN and helm_in_band)
     bare_bright = helm_bright = walk_bright = -1
     if bare[0] and bare[2]:
         _, _, bimg = load(directory / "g211e-armor-bare.png")
-        bare_bright = head_band_bright(bare[0][0], bimg, bare[0][2], bare[2])
+        pbox, _ = largest_box(bare[0][2], bare[0][0], bare[0][1])
+        if pbox:
+            bare_bright = head_band_bright(bare[0][0], bimg, bare[0][2], pbox)
     if helm[0] and helm[2]:
         _, _, himg = load(directory / "g211e-armor-helmet.png")
-        helm_bright = head_band_bright(helm[0][0], himg, helm[0][2], helm[2])
+        pbox, _ = largest_box(helm[0][2], helm[0][0], helm[0][1])
+        if pbox:
+            helm_bright = head_band_bright(helm[0][0], himg, helm[0][2], pbox)
     if walk[0] and walk[2]:
         _, _, wimg = load(directory / "g211e-armor-walk.png")
-        walk_bright = head_band_bright(walk[0][0], wimg, walk[0][2], walk[2])
+        pbox, _ = largest_box(walk[0][2], walk[0][0], walk[0][1])
+        if pbox:
+            walk_bright = head_band_bright(walk[0][0], wimg, walk[0][2], pbox)
     note("P3 头带灰亮像素", f"裸头 {bare_bright} / 戴盔 {helm_bright} / 走路 {walk_bright}",
          helm_bright >= HELMET_BRIGHT_MIN and walk_bright >= HELMET_BRIGHT_MIN
          and 0 <= bare_bright <= BARE_BRIGHT_MAX)
