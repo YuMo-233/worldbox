@@ -65,6 +65,26 @@ public final class EventLogPanel {
     /** 每行现在是不是挂着高亮类，只在真正变化时才 setText / 改类。 */
     private static final boolean[] rowLit = new boolean[ROWS];
 
+    /** 日志内容与左上信息面板之间至少留的空隙（px，item 175 阶段二）。 */
+    private static final double PANEL_GAP = 4.0;
+    /** 空间再挤也至少画这么多行。 */
+    private static final int MIN_ROWS = 3;
+    /** {@code .wb-log} 的上内边距默认值，和 hud.css 保持一致。 */
+    private static final double DEFAULT_PADDING_TOP = 3.0;
+    /** 9px 字号、1.22 行高时一行文字的大致高度，只用来给上内边距封顶。 */
+    private static final double MIN_ROW_HEIGHT = 11.0;
+    /** 左上信息面板的页面路径（selection.html 的根 {@code #panel}）。 */
+    private static final String SELECTION_PATH = "worldbox/hud/selection.html";
+    /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
+    private static double appliedPaddingTop = Double.NaN;
+    private static int appliedRowCount = -1;
+    /**
+     * 每行的实测高度（px）。正文会换行，行高不一样，不能按固定 11px 算。
+     * 内容重画时标 {@link #rowHeightsDirty}，下一 tick 量一遍再收行。
+     */
+    private static final double[] rowHeights = new double[ROWS];
+    private static boolean rowHeightsDirty = true;
+
     private EventLogPanel() {}
 
     /**
@@ -121,6 +141,7 @@ public final class EventLogPanel {
             shownRows[i] = null;
             rowLit[i] = false;
         }
+        resetRowFit();
     }
 
     /** 拆掉文档（离开沙盘 / 日志被关掉）。{@link AuiHud#remove(String)} 也会调它。 */
@@ -141,6 +162,15 @@ public final class EventLogPanel {
             rowLit[i] = false;
         }
         highlightUntil.clear();
+        resetRowFit();
+    }
+
+    /** 日志重建 / 清空后重新量行高、重新收行（padding 与行数都回到默认）。 */
+    private static void resetRowFit() {
+        appliedPaddingTop = Double.NaN;
+        appliedRowCount = -1;
+        rowHeightsDirty = true;
+        java.util.Arrays.fill(rowHeights, 0.0);
     }
 
     private static boolean ensureDocument() {
@@ -166,6 +196,7 @@ public final class EventLogPanel {
         }
         lastKey = "";
         generation = -1L;
+        resetRowFit();
         attached = true;
         WorldBoxMod.LOGGER.info("worldbox 事件日志面板已挂载（{}），本 tick 不再写 body/CSS（item144）", PATH);
         // 页面刚建出来：把已有的旧事件当「见过」，免得一进来 12 行全在闪
@@ -229,15 +260,20 @@ public final class EventLogPanel {
                 shownRows[i] = event;
                 if (event == null) {
                     setTextRaw(doc, "day-" + i, "");
-                    setTextRaw(doc, "text-" + i, "");
+                    setRichText(doc, "text-" + i, "");
                     toggleRow(doc, "row-" + i, false);
                 } else {
                     setTextRaw(doc, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
-                    setTextRaw(doc, "text-" + i, line(event));
+                    setRichText(doc, "text-" + i, line(event));
                     toggleRow(doc, "row-" + i, true);
                 }
             }
+            rowHeightsDirty = true;
         }
+
+        // 左上信息面板是内容驱动的（选中城/军队/未选中差很多），每帧按它的包围盒收行数；
+        // 锚点不动，内容被 padding-top 顶到面板下方（item 175 阶段二）。
+        fitToPanel(doc);
 
         if (!highlightUntil.isEmpty()) {
             applyHighlight(now);
@@ -247,6 +283,148 @@ public final class EventLogPanel {
     /** 一条事件的正文：语言文件里的模板 + 参数。 */
     private static String line(SimSnapshot.EventInfo event) {
         return Component.translatable(event.messageKey(), event.params().toArray()).getString();
+    }
+
+    /**
+     * 把一条正文写进 {@code #text-i}：语言模板里的 {@code §6…§r} 颜色码在
+     * {@link LogText#parse(String)} 里切段，每段落成一个 {@code <span>}（金色 / 加粗），
+     * 不把 {@code §} 原样漏到画面上（AUI 不认颜色码，item 175 阶段二）。
+     */
+    private static void setRichText(Document document, String id, String raw) {
+        Element element = document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        if (raw == null || raw.isEmpty()) {
+            // 不带相等判断：旧内容可能是多个 span，getTextContent() 拼起来可能仍是空串。
+            element.setTextContent("");
+            return;
+        }
+        if (!LogText.isStyled(raw)) {
+            String text = LogText.plain(raw);
+            if (!text.equals(element.getTextContent())) {
+                element.setTextContent(text);
+            }
+            return;
+        }
+        // 有颜色码才拆段；一条日志最多几段，重建比逐段比对便宜。
+        element.setTextContent("");
+        for (LogText.Segment segment : LogText.parse(raw)) {
+            Element span = document.createElement("span");
+            Element appended = element.appendChild(span);
+            if (appended != null) {
+                span = appended;
+            }
+            StringBuilder style = new StringBuilder();
+            String color = LogText.cssColor(segment.colorName());
+            if (!color.isEmpty()) {
+                style.append("color:").append(color).append(';');
+            }
+            if (segment.bold()) {
+                style.append("font-weight:bold;");
+            }
+            if (style.length() > 0) {
+                span.setAttribute("style", style.toString());
+            }
+            span.setTextContent(segment.text());
+        }
+    }
+
+    /**
+     * 按左上信息面板的包围盒收日志行数（item 175 阶段二）。
+     *
+     * <p>锚点固定 {@code left:6px; top:50%; margin-top:-53px; height:106px}，一行都不动；
+     * 面板压过来时把内容用 {@code padding-top} 顶到「面板底 + 4px」以下，再按剩余高度
+     * 从上往下放行。放不下的旧事件直接 {@code display:none}（不是省略号），最少留 3 行。</p>
+     */
+    private static void fitToPanel(Document document) {
+        Element log = document.getElementById("eventlog");
+        Element title = document.getElementById("log-title");
+        if (log == null || title == null) {
+            return;
+        }
+        Element.DOMRect logRect = log.getBoundingClientRect();
+        if (logRect.width <= 0.5 || logRect.height <= 0.5) {
+            return;
+        }
+        Element.DOMRect titleRect = title.getBoundingClientRect();
+        double logTop = logRect.y;
+        double logHeight = logRect.height;
+        double panelBottom = selectionPanelBottom();
+        double padding = DEFAULT_PADDING_TOP;
+        if (panelBottom > logTop) {
+            // 面板底 + 4px 与日志顶之间的距离就是要空出来的高度。
+            double maxPadding = Math.max(DEFAULT_PADDING_TOP,
+                    logHeight - Math.max(titleRect.height, MIN_ROW_HEIGHT) - MIN_ROWS * MIN_ROW_HEIGHT - 6.0);
+            padding = Math.min(maxPadding, Math.max(DEFAULT_PADDING_TOP, panelBottom + PANEL_GAP - logTop));
+        }
+        if (Math.abs(padding - appliedPaddingTop) > 0.5) {
+            appliedPaddingTop = padding;
+            log.getStyle().setProperty("padding-top", Math.round(padding) + "px");
+        }
+
+        if (rowHeightsDirty) {
+            rowHeightsDirty = false;
+            for (int i = 0; i < ROWS; i++) {
+                if (shownRows[i] == null) {
+                    rowHeights[i] = 0;
+                    continue;
+                }
+                // 之前被收掉的行是 display:none，量不到高度，先放出来量。
+                toggleRow(document, "row-" + i, true);
+                Element row = document.getElementById("row-" + i);
+                double height = row == null ? 0 : row.getBoundingClientRect().height;
+                rowHeights[i] = height > 0.5 ? height : MIN_ROW_HEIGHT;
+            }
+        }
+
+        double available = logHeight - padding - DEFAULT_PADDING_TOP - Math.max(titleRect.height, 0);
+        if (available < 0) {
+            available = 0;
+        }
+        int visible = 0;
+        double used = 0;
+        for (int i = 0; i < ROWS; i++) {
+            if (shownRows[i] == null) {
+                continue;
+            }
+            double height = rowHeights[i] > 0.5 ? rowHeights[i] : MIN_ROW_HEIGHT;
+            if (visible < MIN_ROWS || used + height <= available + 0.5) {
+                used += height;
+                visible++;
+            }
+        }
+        if (visible != appliedRowCount) {
+            appliedRowCount = visible;
+            int seen = 0;
+            for (int i = 0; i < ROWS; i++) {
+                if (shownRows[i] == null) {
+                    toggleRow(document, "row-" + i, false);
+                    continue;
+                }
+                seen++;
+                toggleRow(document, "row-" + i, seen <= visible);
+            }
+        }
+    }
+
+    /** 左上信息面板（selection.html 的 {@code #panel}）的底边；没这块面板就返回 0。 */
+    private static double selectionPanelBottom() {
+        for (Document document : Document.getAll()) {
+            if (document == null || document.isDisposed() || !SELECTION_PATH.equals(document.getPath())) {
+                continue;
+            }
+            Element panel = document.getElementById("panel");
+            if (panel == null) {
+                continue;
+            }
+            Element.DOMRect rect = panel.getBoundingClientRect();
+            if (rect.height <= 0.5) {
+                return 0;
+            }
+            return rect.y + rect.height;
+        }
+        return 0;
     }
 
     private static void applyHighlight(long now) {
@@ -278,9 +456,10 @@ public final class EventLogPanel {
         if (row == null) {
             return;
         }
-        if (visible) {
+        boolean hidden = row.getClassList().contains("wb-hidden");
+        if (visible && hidden) {
             row.getClassList().remove("wb-hidden");
-        } else {
+        } else if (!visible && !hidden) {
             row.getClassList().add("wb-hidden");
         }
     }

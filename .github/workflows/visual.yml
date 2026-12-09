@@ -27,6 +27,10 @@ on:
         description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
         default: 'visual-v4'
+      lang:
+        description: '客户端语言（en_us / zh_cn）；当场景参数传给场景脚本，场景自己重启客户端切语言'
+        type: string
+        default: 'en_us'
 
 jobs:
   shot:
@@ -38,6 +42,9 @@ jobs:
       # ref 从 build.yml 的 YUMOAI_REF 取；两边对不上脚本会直接失败。别在 workflow 里再钉一份。
       prep_script: ci/visual/scenario/worldbox/prep-yumoai.sh
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
+      # 语言当场景参数传（$1），场景自己在组间重启客户端改写 run/options.txt。
+      # 不能走调用方 env：reusable workflow 的 job env 是它自己写死的，调用方设的传不进去。
+      scenario_args: ${{ inputs.lang || 'en_us' }}
       seed: ${{ inputs.seed || '20261206' }}
       cold: ${{ inputs.cold || false }}
       java_version: '21'

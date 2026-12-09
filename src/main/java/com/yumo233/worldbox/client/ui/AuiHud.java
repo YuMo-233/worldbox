@@ -484,8 +484,11 @@ public final class AuiHud {
     }
 
     /**
-     * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h} /
-     * {@code --wb-ov-ml}），并给 {@code <body>} 挂 {@code form-<形态>} 类。
+     * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h}），
+     * 并给 {@code <body>} 挂 {@code form-<形态>} 类。
+     *
+     * <p>item 175 阶段二起事件日志不接预算：它固定 176×106 钉在左侧正中，任何窗口尺寸下
+     * 锚点都不动（工单定案），所以这里只处理两块选中/信息面板。</p>
      *
      * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
      * 每 tick 都写就等于每 tick 重排。去抖键 = 形态 + 宽高。</p>
@@ -498,7 +501,7 @@ public final class AuiHud {
                                            boolean hasSelection) {
         AuiHudScale.OverlayPage page = switch (path) {
             case SELECTION_PATH -> AuiHudScale.OverlayPage.SELECTION;
-            case EVENTLOG_PATH -> AuiHudScale.OverlayPage.EVENTLOG;
+            // EVENTLOG_PATH 故意不映射：事件日志 item 175 阶段二起固定 176×106 左锚点，不接预算。
             case PANEL_PATH -> AuiHudScale.OverlayPage.PANEL;
             default -> null;
         };
@@ -517,7 +520,6 @@ public final class AuiHud {
         if (root != null) {
             root.getStyle().setProperty("--wb-ov-w", slot.width() + "px");
             root.getStyle().setProperty("--wb-ov-h", slot.height() + "px");
-            root.getStyle().setProperty("--wb-ov-ml", slot.centerOffset() + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -575,9 +577,10 @@ public final class AuiHud {
     private static void dumpRects() {
         Minecraft minecraft = Minecraft.getInstance();
         Window window = minecraft.getWindow();
-        WorldBoxMod.LOGGER.info("[worldbox] RECT-BEGIN guiScale={} window={}x{} gui={}x{}",
+        WorldBoxMod.LOGGER.info("[worldbox] RECT-BEGIN guiScale={} window={}x{} gui={}x{} lang={}",
                 (int) Math.round(window.getGuiScale()),
-                window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight());
+                window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight(),
+                minecraft.getLanguageManager().getSelected());
         for (Document document : Document.getAll()) {
             if (document == null || document.isDisposed()) {
                 continue;

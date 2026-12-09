@@ -4,21 +4,13 @@
    （= 快捷栏），选中面板宽 176px（= 背包），行高 11px，内边距 2~4px。
    档位由 MC 自己放大物理像素，本表不写死任何分辨率/档位。
 
-   纵向按 GUI 视口高度切**两套确定布局**，任何视口下浮层都不互相压：
-       vh >= 400： 状态条 [0,22) → 左右面板 [26, 26+40vh) → 事件日志**水平居中、垂直偏上**
-                   （item 137 主人要求：left 50% + 负半宽 margin；top: calc(50% - 140px)，
-                   高 106 = 标题 + 8 行。顶部让开「视角被强制」横幅带 [34,46]（SandboxHud
-                   MARGIN=6 + LINE_HEIGHT*3 - 2 到 + LINE_HEIGHT），底部离准星区
-                   （屏幕中心 ±24px）上缘恒 10px，底边 ≤ vh-110 留 LLM 聊天面板）
-       vh <  400： 状态条 0..22 → 日志 26..99（5 行、高 73）→ 信息面板 103..（右侧面板不动）
-                   日志保持 left:8 **不居中**：矮档竖带（22 到 LLM 顶 vh-100，240 档共 118px）
-                   堆不下 日志 73 + 信息面板 63 + 选中面板 96 = 232px，只有左右分列排得开；
-                   居中会撞右侧 #selpanel（vw<540 时 x 必重叠，G177 ROOTS 判据不许放宽）。
-                   横幅带 [34,46] 在矮档与日志重叠，无解（12+48+100+22 = 182 > 240-73 = 167），
-                   横幅是 forced 调试态提示、AUI 层级在其上，实机表现是那 12px 文案被遮，
-                   探针判据对 vh<400 豁免。
-   事件日志主档居中后绝不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它
-   （item 117 主人反馈）。
+   纵向**只有一套锚点**（item 175 阶段二定案）：状态条 [0,22) → 左右面板从 26 起 →
+   事件日志**左侧正中**（left:6 + top:50% + margin-top:-53px，高 106 写死），任何窗口
+   尺寸下位置都不动。左上信息面板高度是内容驱动的，会从上往下压到日志区域：日志原地
+   不动，由 Java 每帧读面板包围盒，把「面板底 + 4px」以下的剩余高度换算成行数，装不下
+   的旧事件直接隐藏（不是省略号），最少保留 3 行。矮屏靠行数收缩解决，不换锚点、不动
+   信息面板的 top —— 两套锚点正是「某些尺寸日志跑到画面中间」的来源（item 137 遗留）。
+   日志底边 = 0.5vh + 53，仍然不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它。
 
    AUI 1.3.2 的坑（本仓库实测）：max-height / max-width 只有写「裸长度」才会被夹住，
    calc() / min() / clamp() 的 numberValue() 是 null，夹紧被静默跳过，高度上限直接失效、
@@ -26,9 +18,10 @@
    （Size.java:472 的 width/height 本体走 widthLength().resolveOr()，min()/calc() 都能算；
    只有 Size.java:578 clampContentExtent 的 max/min 走 numberValue()，所以坑只在 max-* 上。）
 
-   item 160（覆盖层预算）：三块浮层的宽高不再写死，由 AuiHud.applyOverlayBudget 每 tick 按
-   OverlayBudget 算出的形态（rail-full / rail-compact / rail-narrow / hidden）把裸 px 写进
-   文档根元素的 --wb-ov-w / --wb-ov-h / --wb-ov-ml，并给 <body> 挂 form-<形态> 类。
+   item 160（覆盖层预算）：两块选中/信息面板的宽高不再写死，由 AuiHud.applyOverlayBudget
+   每 tick 按 OverlayBudget 算出的形态（rail-full / rail-compact / rail-narrow / hidden）
+   把裸 px 写进文档根元素的 --wb-ov-w / --wb-ov-h，并给 <body> 挂 form-<形态> 类。
+   item 175 阶段二起事件日志不接预算（固定 176×106 左锚点，见上）。
    文件末尾「预算下发」那段用 **id 选择器**（特指度 1,0,0）吃这些变量：既盖过上面同特指度的
    固定值，也盖过后面 @media 里的保底值（预算优先，保底只兜「变量还没下发」的第一帧）。
    每个 var() 都带 fallback = 本文件原本的固定值，所以首帧不会因为预算没到而塌成 0 宽。 */
@@ -185,21 +178,20 @@ body.wb-body {
     display: none;
 }
 
-/* ==================== 事件日志（eventlog.html，item 97；item 137 改主档水平居中） ==================== */
-/* 位置：主档（vh >= 400）**水平居中 + 垂直偏上**。水平居中用 left:50% + margin-left:-88px
-   （面板宽 176 的一半），不赌 transform（AUI 1.3.2 未见支持）；top: calc(50% - 140px)
-   让面板底（0.5vh - 34）离准星区上缘（0.5vh - 24）恒 10px，顶（0.5vh - 140 ≥ 60）恒在
-   「视角被强制」横幅带 [34,46] 之下。矮档（vh < 400）保持 left:8 左右分列，见文件头。
-   尺寸按原版锚点（不动）：宽 176（= 背包宽）、行高 11、字 9。 */
+/* ==================== 事件日志（eventlog.html，item 97；item 175 阶段二改左侧单锚点） ==================== */
+/* 位置：左侧正中，只有这一套锚点 —— left:6 + top:50% + margin-top:-53（高 106 的一半）。
+   锚点在任何窗口尺寸下都不动（AUI 1.3.2 不认 transform，居中只能 top + 负 margin-top）。
+   宽 176 = 背包宽、高 106 写死：高度不随内容变，底部才不会飘。行高不写死，长句整条换行；
+   装不下的旧事件由 Java 按剩余空间隐藏，不加省略号。 */
 
 .wb-log {
     position: fixed;
-    left: 50%;
-    margin-left: -88px;
-    top: calc(50% - 140px);
+    left: 6px;
+    top: 50%;
+    margin-top: -53px;
     box-sizing: border-box;
     width: 176px;
-    max-height: 106px;
+    height: 106px;
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -208,7 +200,7 @@ body.wb-body {
     border: 1px solid rgba(255, 255, 255, 0.14);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.40);
     overflow-x: hidden;
-    overflow-y: auto;
+    overflow-y: hidden;
 }
 
 .wb-log-title {
@@ -226,9 +218,8 @@ body.wb-body {
 .wb-log-row {
     display: flex;
     flex-direction: row;
-    align-items: center;
+    align-items: flex-start;
     gap: 4px;
-    height: 11px;
     padding: 0 2px;
     flex: 0 0 auto;
 }
@@ -250,10 +241,9 @@ body.wb-body {
     min-width: 0;
     flex: 1 1 auto;
     font-size: 9px;
+    line-height: 1.22;
     color: #eef3fa;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
 }
 
 /* ==================== 底部放置确认面板（place.html，item 138） ====================
@@ -496,10 +486,11 @@ body.wb-body {
     }
 }
 
-/* ==================== 预算下发（item 160：OverlayBudget 接线） ==================== */
-/* AuiHud.applyOverlayBudget 每 tick 把三块浮层的裸 px 写进文档根元素的自定义属性
-   --wb-ov-w / --wb-ov-h / --wb-ov-ml（= -半宽，居中日志用），并给 <body> 挂
-   form-<形态> 类（rail-full / rail-compact / rail-narrow / hidden）。
+/* ==================== 预算下发（item 160：OverlayBudget 接线；item 175 阶段二起只盖两块面板） ==================== */
+/* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进文档根元素的自定义属性
+   --wb-ov-w / --wb-ov-h（事件日志不再接预算：item 175 阶段二定案，日志固定 176×106
+   钉左侧正中，任何窗口都不动），并给 <body> 挂 form-<形态> 类（rail-full / rail-compact /
+   rail-narrow / hidden）。
    这里用 **id 选择器**（特指度 1,0,0）：预算要压过上面同特指度的固定值，也要压过下面
    @media 里的保底值（预算优先、保底只兜「变量还没下发」的第一帧）。width 走
    widthLength().resolveOr()，min()/calc() 都能算；max-* 走 numberValue()，所以只吃
@@ -512,25 +503,10 @@ body.wb-body {
     max-height: var(--wb-ov-h, 40vh);
 }
 
-#eventlog {
-    width: min(var(--wb-ov-w, 176px), calc(100vw - 16px));
-    max-height: var(--wb-ov-h, 106px);
-}
-
-/* 主档（vh >= 401）日志水平居中用 left:50% + 负半宽 margin-left，半宽随预算变，所以
-   margin-left 也吃变量。矮档（vh <= 400）走 left:8 + margin-left:0（见文件尾 @media），
-   那里不能减半宽，否则 x 会跑到负数出屏。 */
-@media (min-height: 401px) {
-    #eventlog {
-        margin-left: var(--wb-ov-ml, -88px);
-    }
-}
-
 /* 未选中：宽高已下发 0，再兜一层 display 语义，保证「不占透明位」。form-hidden 只挂在
    那一份文档的 <body> 上，不影响别的页面。 */
 body.form-hidden #panel,
-body.form-hidden #selpanel,
-body.form-hidden #eventlog {
+body.form-hidden #selpanel {
     display: none;
 }
 
@@ -555,36 +531,9 @@ body.form-hidden #eventlog {
     }
 }
 
-/* 露 8 行：`.wb-log-row` 里 #log-title 算第 1 个孩子，所以第 9 行是第 10 个孩子；
-   多出来的旧行直接不显示（不滚动）。 */
-.wb-log-row:nth-child(n+10) {
-    display: none;
-}
-
-/* ==================== 矮视口（vh < 400）的第二套确定布局 ==================== */
-/* 矮档整列自上而下重排（垂直布局与 item 117 一致，不动）：状态条 0..22 → 日志 26..99（5 行）→
-   信息面板 103..，右侧面板 [26,...] 不动。日志底边恒 99，满足「底边 <= vh - 100」给底部
-   LLM 面板留预算。探针准星判据（全档硬，矩形相交判）在实测矮档自动过：left:8 时日志右缘
-   184 < 准星方块左缘（vw/2-24，vw>=416 才满足；vw=320 地板档会相交，属 item 117 既有边界）。
-   水平位置必须从基类还原成 left:8（居中在 vw<540 矮档会撞右侧 #selpanel，见文件头）。 */
-@media (max-height: 400px) {
-    .wb-log {
-        left: 8px;
-        margin-left: 0;
-        top: 26px;
-        max-height: 73px;
-    }
-
-    /* 特指度高于上面的 (0,2,0)，所以不依赖书写顺序也能覆盖成 5 行 */
-    .wb-log .wb-log-row:nth-child(n+8) {
-        display: none;
-    }
-
-    /* 左上信息面板顺延到日志下方（26 + 73 + 4 = 103），右侧选中面板不动 */
-    #panel {
-        top: 103px;
-    }
-}
+/* 日志行数不在这里用 nth-child 卡死：行高随换行变化，能装几行要按实际高度算，
+   由 EventLogPanel 每帧按信息面板下方剩余空间隐藏旧行（最少 3 行，见 hud.css 文件头）。
+   矮屏也只有这一套锚点，不再切第二套布局。 */
 
 
 /* ==================== 外交面板（diplomacy.html，真 Screen 里的一大块面板） ==================== */

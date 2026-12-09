@@ -1,6 +1,7 @@
 package com.yumo233.worldbox;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -12,8 +13,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -21,6 +24,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
+
+import com.yumo233.worldbox.client.ui.LogText;
 
 /**
  * 语言键防漂移（Item 175）：{@code zh_cn.json} 与 {@code en_us.json} 的键集合必须一模一样，
@@ -91,8 +96,7 @@ class LangKeysTest {
     }
 
     @Test
-    void unusedKeysAreOnlyWarned() throws IOException {
-        Set<String> used = new TreeSet<>();
+    void unusedKeysAreOnlyWarned() throws IOException {        Set<String> used = new TreeSet<>();
         used.addAll(javaKeyReferences());
         used.addAll(pageKeyReferences());
         Set<String> unused = new TreeSet<>(langKeys("zh_cn"));
@@ -100,6 +104,48 @@ class LangKeysTest {
         unused.removeIf(key -> !key.startsWith("worldbox."));
         // 只警告：预留键、NeoForge 按惯例取的键（配置项 / 键位分类）都在这里
         System.out.println("[LangKeys] 语言文件里没人引用的键（可能是预留，不影响门禁）：" + unused);
+    }
+
+    /**
+     * 带 {@code §} 颜色码的日志模板必须能解析成非空段落（Item 175 阶段二）。
+     *
+     * <p>语言文件里写的是 {@code §} 转义，游戏里原样印出来就是「§6宣战」，所以模板本身
+     * 能不能被 {@link LogText#parse(String)} 切成「有文字的段 + 金色段」得钉死。这里只验模板，
+     * 不验参数替换（参数是运行时拼的），要求：至少 10 条带码模板、解析后拼起来非空、不留 §、
+     * 至少有一段挂颜色或加粗。</p>
+     */
+    @Test
+    void styledLogTemplatesParseToNonEmptySegments() throws IOException {
+        for (String language : LANGUAGES) {
+            Map<String, String> values = langValues(language);
+            List<String> styled = new ArrayList<>();
+            for (Map.Entry<String, String> entry : values.entrySet()) {
+                if (entry.getKey().startsWith("worldbox.log.") && entry.getValue().contains("§")) {
+                    styled.add(entry.getKey());
+                }
+            }
+            assertTrue(styled.size() >= 10,
+                    language + " 带 § 的日志模板只有 " + styled.size() + " 条，模板丢了颜色码？" + styled);
+
+            for (String key : styled) {
+                String raw = values.get(key);
+                List<LogText.Segment> segments = LogText.parse(raw);
+                assertFalse(segments.isEmpty(), language + " 的 " + key + " 解析后没有任何段落：" + raw);
+                StringBuilder joined = new StringBuilder();
+                boolean hasStyle = false;
+                for (LogText.Segment segment : segments) {
+                    joined.append(segment.text());
+                    String color = segment.colorName();
+                    if ((color != null && !color.isEmpty()) || segment.bold()) {
+                        hasStyle = true;
+                    }
+                    assertFalse(segment.text().contains("§"),
+                            language + " 的 " + key + " 解析后段落里还留着 §：" + segment.text());
+                }
+                assertFalse(joined.toString().isEmpty(), language + " 的 " + key + " 解析后没有文字：" + raw);
+                assertTrue(hasStyle, language + " 的 " + key + " 解析后没有任何带色/加粗的段：" + raw);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 扫描
@@ -172,6 +218,60 @@ class LangKeysTest {
             assertNotNull(in, "classpath 里没有 " + resource);
             return parseFlatKeys(new String(in.readAllBytes(), StandardCharsets.UTF_8), resource);
         }
+    }
+
+    /**
+     * 读 {@code assets/worldbox/lang/<language>.json} 的键值表（只给带 § 的模板用）。
+     *
+     * <p>值里的 {@code §}（JSON 转义）在这里还原成 {@code §}，不然测出来的模板和
+     * 游戏里实际拿到的不一样。</p>
+     */
+    private static Map<String, String> langValues(String language) throws IOException {
+        String resource = "assets/worldbox/lang/" + language + ".json";
+        try (InputStream in = LangKeysTest.class.getClassLoader().getResourceAsStream(resource)) {
+            assertNotNull(in, "classpath 里没有 " + resource);
+            Map<String, String> values = new LinkedHashMap<>();
+            for (String rawLine : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n")) {
+                String line = rawLine.strip();
+                Matcher matcher = FLAT_LINE.matcher(line);
+                if (!matcher.matches()) {
+                    continue;
+                }
+                values.put(matcher.group(1), unescapeJson(matcher.group(2)));
+            }
+            assertTrue(values.size() > 100, resource + " 只读到 " + values.size() + " 条键值，读取方式坏了");
+            return values;
+        }
+    }
+
+    /** 平表一行的形状：{@code "键": "值"}，行尾可有逗号。 */
+    private static final Pattern FLAT_LINE = Pattern.compile("\"([^\"]+)\"\\s*:\\s*\"(.*)\"\\s*,?");
+
+    private static String unescapeJson(String value) {
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c != '\\' || i + 1 >= value.length()) {
+                out.append(c);
+                continue;
+            }
+            char next = value.charAt(++i);
+            switch (next) {
+                case 'u' -> {
+                    if (i + 4 < value.length()) {
+                        out.append((char) Integer.parseInt(value.substring(i + 1, i + 5), 16));
+                        i += 4;
+                    } else {
+                        out.append("\\u");
+                    }
+                }
+                case 'n' -> out.append('\n');
+                case 't' -> out.append('\t');
+                case 'r' -> out.append('\r');
+                default -> out.append(next);
+            }
+        }
+        return out.toString();
     }
 
     /**
