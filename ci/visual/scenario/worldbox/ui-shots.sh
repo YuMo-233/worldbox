@@ -94,13 +94,15 @@ key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 
 close_screens() {
   local i name
   for i in 1 2 3; do
-    name=$(jget "$(state_json)" screen.name)
+    # /api/screen/state 的外层是 {"ok":true,"result":{...}}，名字在 result.name。
+    # 原来写 screen.name 永远取到空串，close_screens 会直接 return，一个 ESC 都不按。
+    name=$(jget "$(state_json)" result.name)
     [ -z "$name" ] && return 0
     note "  关界面：现在=$name，按 ESC"
     key ESC
     sleep 2
   done
-  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" screen.name)"
+  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" result.name)"
 }
 # 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
 # 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
