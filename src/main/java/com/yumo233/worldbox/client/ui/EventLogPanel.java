@@ -451,9 +451,6 @@ public final class EventLogPanel {
             }
         }
         if (visible != appliedRowCount) {
-            WorldBoxMod.LOGGER.info("[worldbox] FIT pad={} header={} avail={} heights={} visible={} prev={}",
-                    Math.round(padding), Math.round(header), Math.round(available),
-                    java.util.Arrays.toString(rowHeights), visible, appliedRowCount);
             appliedRowCount = visible;
             int seen = 0;
             for (int i = 0; i < ROWS; i++) {
