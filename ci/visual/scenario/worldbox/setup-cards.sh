@@ -264,6 +264,9 @@ if open_setup 01; then
   dom_box 02 '#setup'
   dom_box 02c '#ui-cards'
   dump_cards 02
+  # 状态行：最后一次点的是「上帝工具=开」，消息要写成人话（`已改：上帝工具 = 开`），
+  # 不许把 godToolsEnabled / true 这种机器写法糊给玩家看。
+  dom_text 02m '#ui-msg'
   shot "$OUT/02-setup-cards-427x240-changed.png"
   key ESC
   sleep 2
@@ -304,6 +307,7 @@ if open_setup 03; then
   dom_box 04 '#setup'
   dom_box 04c '#ui-cards'
   dump_cards 04
+  dom_text 04m '#ui-msg'
   shot "$OUT/04-setup-cards-1536x864-changed.png"
 else
   note "  【失败】第二段设置页没打开，03/04 没拍"

@@ -66,11 +66,38 @@ class SetupCardDetailTest {
 
     // ------------------------------------------------------------------ G455 文案
 
+    /** 游戏速度卡不挂明细（按钮本身已经写着 1x/2x/4x/8x），其余五张照贴。 */
+    @Test
+    void global_speed_shows_no_detail_but_the_other_cards_do() throws IOException {
+        for (String language : LANGUAGES) {
+            SetupPresets.Phrase tr = phrase(language);
+            assertFalse(SetupPresets.showsDetail("globalSpeed"), "游戏速度卡不挂明细");
+            assertTrue(SetupPresets.showsDetail("worldSize"), "世界大小卡要挂明细");
+            assertTrue(SetupPresets.showsDetail("godToolsEnabled"), "上帝工具卡要挂明细");
+            assertEquals("", SetupPresets.cardDetail("globalSpeed", "2", tr),
+                    "游戏速度的卡头明细必须是空的");
+            // 不挂明细就只剩标题：卡头宽必须正好是「标题 + 4px 间隔」，不能被空明细撑宽
+            assertEquals(SetupPresets.textWidth(SetupPresets.cardTitle("globalSpeed", tr), 9) + 4,
+                    SetupPresets.cardHeadWidth("globalSpeed", "2", 9, tr),
+                    "游戏速度的卡头宽只算标题那一项");
+        }
+        for (SetupPresets.Preset preset : SetupPresets.PRESETS) {
+            if ("globalSpeed".equals(preset.fieldKey())) {
+                continue;
+            }
+            assertFalse(SetupPresets.cardDetail(preset.fieldKey(), preset.value(), phrase("zh_cn")).isBlank(),
+                    preset.id() + " 其余五张卡都要挂明细");
+        }
+    }
+
     @Test
     void every_preset_value_gets_a_bracketed_detail_in_both_languages() throws IOException {
         for (String language : LANGUAGES) {
             SetupPresets.Phrase tr = phrase(language);
             for (SetupPresets.Preset preset : SetupPresets.PRESETS) {
+                if (!SetupPresets.showsDetail(preset.fieldKey())) {
+                    continue;
+                }
                 String detail = SetupPresets.cardDetail(preset.fieldKey(), preset.value(), tr);
                 String where = language + " " + preset.id();
                 assertFalse(detail.isBlank(), where + " 的卡头明细是空的");
@@ -91,7 +118,6 @@ class SetupCardDetailTest {
                     {"worldSize", "512"},
                     {"startPopulation", "20"},
                     {"maxGameMinutes", "60"},
-                    {"globalSpeed", "2"},
                     {"wildAiPolities", "3"},
             };
             for (String[] item : cases) {
@@ -141,6 +167,9 @@ class SetupCardDetailTest {
         // 明细只许来自语言文件；英文那一份里出现汉字就说明 Java 里硬编码了中文
         SetupPresets.Phrase en = phrase("en_us");
         for (SetupPresets.Preset preset : SetupPresets.PRESETS) {
+            if (!SetupPresets.showsDetail(preset.fieldKey())) {
+                continue;
+            }
             String detail = SetupPresets.cardDetail(preset.fieldKey(), preset.value(), en);
             assertFalse(detail.codePoints().anyMatch(SetupCardDetailTest::isCjk),
                     "英文明细里混进了汉字：" + preset.id() + " → " + detail);

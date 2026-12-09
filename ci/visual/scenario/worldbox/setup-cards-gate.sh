@@ -10,13 +10,17 @@
 # 判什么：
 #   ⓪ 四张图是中文客户端（明细文案是中文、中文最宽，英文图证明不了「不溢出」）
 #   ① 四张图都在、都是有效帧（png_stats 的唯一色 ≥ 800）、尺寸分别是 854×480 / 1536×864
-#   ② 每张图六张卡的标题与明细都有 DOM 文本（六个卡头都在）
+#   ② 每张图六张卡的标题都有 DOM 文本；除游戏速度外五张卡还要有括号明细，
+#      游戏速度卡**不许**有明细（按钮本身就是 1x/2x/4x/8x，标题后面再贴一遍是重复）
 #   ③ 四条点过的明细正好是语言文件里那条键的译文（中英任一语言），默认档四条与之不同
 #      ⇒ 明细真的跟着值实时变，而且文案来自语言文件、不是 Java 里写死的
-#   ④ 没点的卡（世界大小 / 游戏速度）两档明细一致
+#   ④ 没点的卡（世界大小）两档明细一致
 #   ⑤ 改动前后两张图逐像素有差异（diff_ratio > 0）
 #   ⑥ 卡头不溢出：标题宽 + 4px gap + 明细宽 ≤ 一张卡的可用宽、标题在明细左边、明细没被
 #      省略号截断、明细单行；两档的视口口径分别是 427×240 / 768×432
+#   ⑦ 卡头排版：明细**底边**与标题底边对齐（差 ≤ 1 逻辑 px）、明细字高不超过标题、
+#      明细是灰色注解（文字像素饱和度低、不是黄色）——取图上的像素判，不认 CSS 声明
+#   ⑧ 状态行写人话：`已改：上帝工具 = 开`，不许出现驼峰字段名（正则 [a-z][A-Z] 命中即红）
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${VB_OUT_DIR:-build}"
@@ -50,12 +54,22 @@ assert_oneof() { # 名 实得 候选（多行）
 assert_ne() { if [ "$2" != "$3" ]; then ok "$1" "$2 ≠ $3"; else bad "$1" "两档都是 [$2]，明细没跟着值变"; fi; }
 
 # 取读数行：`  01 文本 #detail-worldSize （1024 × 1024）` → 后半段（只去行尾空白，中间空格要留）
+# 场景抓不到元素时写的是 `NNd 文本 #sel 没读到（退出码 1）：…`，那不是文本，这里滤掉当空串。
 text_line() { # <tag> <selector>：tag 已含「文本」前面那一段（01t / 02d …）
-  grep -aE "^[[:space:]]*$1 文本 $2 " "$RESULT" 2>/dev/null | tail -1 \
+  grep -aE "^[[:space:]]*$1 文本 $2 " "$RESULT" 2>/dev/null | grep -av ' 没读到（' | tail -1 \
     | sed -E "s/^[[:space:]]*$1 文本 $2 //" | sed -E 's/[[:space:]]+$//' | tr -d '\r'
 }
-box_line() { # <tag> <selector> -> "x y w h"
-  grep -aE "^[[:space:]]*$1 框 $2 " "$RESULT" 2>/dev/null | tail -1 \
+# 元素根本没挂在页面上时，场景写的是 `NNd 文本 #sel 没读到（退出码 1）：…`
+# （text_line 会把这段也当成文本取回来，所以「不存在」要单独判）
+text_missing() { # <tag> <selector>
+  if grep -aqE "^[[:space:]]*$1 文本 $2 没读到" "$RESULT" 2>/dev/null; then
+    ok "$1 文本 $2 读不到（本来就不该挂这个元素）"
+  else
+    bad "$1 文本 $2 应当读不到" "实得=[$(grep -aE "^[[:space:]]*$1 文本 $2 " "$RESULT" 2>/dev/null | tail -1)]"
+  fi
+}
+box_line() { # <tag> <selector> -> "x y w h"（没抓到同样是空串）
+  grep -aE "^[[:space:]]*$1 框 $2 " "$RESULT" 2>/dev/null | grep -av ' 没抓到（' | tail -1 \
     | sed -E "s/^[[:space:]]*$1 框 $2 //" | sed -E 's/[[:space:]]+/ /g' | sed -E 's/^ | $//g' | tr -d '\r'
 }
 # 视口口径：`  01 设置页视口 vw=427 vh=240`
@@ -149,14 +163,23 @@ assert_image 03-setup-cards-1536x864-default.png 1536x864
 assert_image 04-setup-cards-1536x864-changed.png 1536x864
 
 # ---------------------------------------------------------------- ②③④ 六卡卡头文案
+# 游戏速度卡不挂明细：它的按钮就是 1x/2x/4x/8x，标题后面再贴一遍数值是重复（主人 2026-12-10 定）。
+NO_DETAIL="globalSpeed"
 for VIEW in 01 02 03 04; do
   echo "== ② 视图 $VIEW 六个卡头 ==" | tee -a "$GATE_RESULT"
   case "$VIEW" in 01|02) SUFFIX="427x240" ;; *) SUFFIX="1536x864" ;; esac
   case "$VIEW" in 01|03) KIND=default ;; *) KIND=changed ;; esac
   for f in $FIELDS; do
     t=$(text_line "${VIEW}t" "#title-$f")
-    d=$(text_line "${VIEW}d" "#detail-$f")
     assert_nonempty "$VIEW $SUFFIX $KIND $f 标题文本" "$t"
+    if [ "$f" = "$NO_DETAIL" ]; then
+      # 明细节点整个不该在页面上：文本读不到 + 框也拿不到，两样都要对
+      text_missing "${VIEW}d" "#detail-$f"
+      d=$(box_line "${VIEW}b-$f" "#detail-$f")
+      assert_eq "$VIEW $SUFFIX $KIND $f 不挂明细（没有框）" "$d" ""
+      continue
+    fi
+    d=$(text_line "${VIEW}d" "#detail-$f")
     assert_nonempty "$VIEW $SUFFIX $KIND $f 明细文本" "$d"
     assert_re "$VIEW $SUFFIX $KIND $f 明细带括号" "$d" '^[（(].*[）)]$'
   done
@@ -209,6 +232,7 @@ assert_detail_from_lang() { # <视图> <fieldKey>
 }
 for VIEW in 01 02 03 04; do
   for f in $FIELDS; do
+    [ "$f" = "$NO_DETAIL" ] && continue   # 游戏速度卡没有明细，②已经断言过它不挂
     assert_detail_from_lang "$VIEW" "$f"
   done
 done
@@ -234,9 +258,11 @@ echo "== ④ 没点的卡两档一致 ==" | tee -a "$GATE_RESULT"
 for PAIR in "01 02 427x240" "03 04 1536x864"; do
   set -- $PAIR
   A=$1; B=$2; S=$3
-  for f in worldSize globalSpeed; do
+  for f in worldSize; do
     assert_eq "$S $f 明细两档一致" "$(text_line "${A}d" "#detail-$f")" "$(text_line "${B}d" "#detail-$f")"
   done
+  # 游戏速度两档都没有明细，再对一次（读数是空串，两边都得空）
+  assert_eq "$S $NO_DETAIL 两档都不挂明细" "$(text_line "${A}d" "#detail-$NO_DETAIL")" "$(text_line "${B}d" "#detail-$NO_DETAIL")"
 done
 
 # ---------------------------------------------------------------- ⑤ 差分
@@ -275,10 +301,24 @@ for VIEW in 01 02 03 04; do
   worstbox=""
   for f in $FIELDS; do
     b=$(box_line "${VIEW}h-$f" "#title-$f")
+    if [ -z "$b" ]; then bad "$VIEW $f 标题框" "读数里没有 #title-$f"; continue; fi
+    bx=$(echo "$b" | cut -d' ' -f1); by=$(echo "$b" | cut -d' ' -f2)
+    bw=$(echo "$b" | cut -d' ' -f3); bh=$(echo "$b" | cut -d' ' -f4)
+    if [ "$f" = "$NO_DETAIL" ]; then
+      # 只有标题：卡头宽就是标题宽
+      if awk -v s="$bw" -v c="$cardw" 'BEGIN { exit !(s <= c + 0.5) }'; then
+        ok "$VIEW $f 卡头塞得下（只有标题）" "标题 $bw ≤ $cardw"
+      else
+        bad "$VIEW $f 标题超宽" "标题 $bw > $cardw"
+      fi
+      bigger=$(awk -v a="$bw" -v b="$worst" 'BEGIN { print (a > b) ? 1 : 0 }')
+      if [ "$bigger" = "1" ]; then worst=$bw; worstbox="$f"; fi
+      continue
+    fi
     d=$(box_line "${VIEW}b-$f" "#detail-$f")
-    if [ -z "$b" ] || [ -z "$d" ]; then bad "$VIEW $f 卡头框" "读数里缺（b=[$b] d=[$d]）"; continue; fi
-    bx=$(echo "$b" | cut -d' ' -f1); bw=$(echo "$b" | cut -d' ' -f3)
-    dx=$(echo "$d" | cut -d' ' -f1); dw=$(echo "$d" | cut -d' ' -f3)
+    if [ -z "$d" ]; then bad "$VIEW $f 卡头框" "读数里缺（b=[$b] d=[$d]）"; continue; fi
+    dx=$(echo "$d" | cut -d' ' -f1); dy=$(echo "$d" | cut -d' ' -f2)
+    dw=$(echo "$d" | cut -d' ' -f3); dh=$(echo "$d" | cut -d' ' -f4)
     dend=$(awk -v x="$dx" -v w="$dw" 'BEGIN { printf "%.1f", x + w }')
     if awk -v a="$dend" -v r="$right" 'BEGIN { exit !(a <= r + 0.5) }'; then
       ok "$VIEW $f 明细在面板内" "明细右缘 $dend ≤ 面板右缘 $right"
@@ -299,6 +339,21 @@ for VIEW in 01 02 03 04; do
       ok "$VIEW $f 标题在明细左侧" "标题右缘 $(awk -v x="$bx" -v w="$bw" 'BEGIN{printf "%.1f", x+w}') ≤ 明细左缘 $dx"
     else
       bad "$VIEW $f 标题与明细位置异常" "标题 x=$bx w=$bw，明细 x=$dx"
+    fi
+    # 底边对齐：主人要的是明细**底边**贴住标题底边（不是基线、不是居中）。
+    # 顶边也可以歪——AUI 对「文字住在 <translation> 子元素里」的标题算不出真基线，
+    # 靠 baseline 对齐会差 2px，所以卡头钉的是 flex-end。
+    bottom_gap=$(awk -v a="$by" -v ah="$bh" -v b="$dy" -v bh="$dh" 'BEGIN { d = (a + ah) - (b + bh); if (d < 0) d = -d; printf "%.1f", d }')
+    if awk -v g="$bottom_gap" 'BEGIN { exit !(g + 0 <= 1) }'; then
+      ok "$VIEW $f 明细与标题底边对齐" "标题底 $(awk -v y="$by" -v h="$bh" 'BEGIN{printf "%.1f", y+h}') / 明细底 $(awk -v y="$dy" -v h="$dh" 'BEGIN{printf "%.1f", y+h}') 差 $bottom_gap ≤ 1"
+    else
+      bad "$VIEW $f 明细没和标题底边对齐" "底边差 $bottom_gap > 1（标题 y=$by h=$bh，明细 y=$dy h=$dh）"
+    fi
+    # 明细字高不许超过标题，否则底边一对齐就把卡头行高撑起来
+    if awk -v a="$dh" -v b="$bh" 'BEGIN { exit !(a + 0 <= b + 0.5) }'; then
+      ok "$VIEW $f 明细字高不超过标题" "明细 $dh ≤ 标题 $bh"
+    else
+      bad "$VIEW $f 明细字高超过标题" "明细 $dh > 标题 $bh"
     fi
   done
   echo "  $VIEW 最宽的卡头：$worstbox 宽 $worst（可用 $cardw）" | tee -a "$GATE_RESULT"
@@ -327,6 +382,103 @@ for VIEW in 01 02 03 04; do
       bad "$VIEW $f 明细折行了" "高 $dh > $MAXH"
     fi
   done
+done
+
+# ---------------------------------------------------------------- ⑦ 明细是灰的注解
+# 颜色用**图上的像素**判，不认 CSS 声明：裁明细框那块，取亮于面板底的字形像素，
+# 看饱和度（max(R,G,B) − min(R,G,B)）。灰注解 ≤ 24；黄色强调色约 180，一下就红。
+# 每张图只解一次 PNG，五个字段一起过（纯 python 解码一张 1536×864 要几秒，别解二十次）。
+VIEW_PNG() { case "$1" in
+  01) echo 01-setup-cards-427x240-default.png ;;
+  02) echo 02-setup-cards-427x240-changed.png ;;
+  03) echo 03-setup-cards-1536x864-default.png ;;
+  *)  echo 04-setup-cards-1536x864-changed.png ;;
+esac; }
+assert_details_grey() { # <view> <suffix>
+  local v="$1" s="$2" f boxes png vw out line
+  boxes=""
+  for f in $FIELDS; do
+    [ "$f" = "$NO_DETAIL" ] && continue
+    boxes="$boxes|$f $(box_line "${v}b-$f" "#detail-$f")"
+  done
+  png="$SHOTS/$(VIEW_PNG "$v")"
+  vw=$(viewport_line "$v" | grep -oE 'vw=[0-9]+' | cut -d= -f2)
+  if [ ! -f "$png" ]; then bad "$v 明细灰度" "缺图 $png"; return; fi
+  out=$(python3 - "$PNG_STATS" "$png" "$vw" "$boxes" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("png_stats", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+w, h, pixels = mod._decode_png(sys.argv[2])
+vw = float(sys.argv[3])
+scale = w / vw
+# Windows 的 python 会把 \n 翻成 \r\n，行尾的 \r 会进到字段名里
+for item in sys.argv[4].split("|"):
+    item = item.strip()
+    if not item:
+        continue
+    field, rest = item.split(" ", 1)
+    field = field.rstrip("\r")
+    if not rest.strip():
+        print("%s 0 999 999 0" % field)   # 读数里没有这块的框：交给 bash 那边按 n=0 报红
+        continue
+    x, y, bw, bh = (float(v) for v in rest.split())
+    x0 = max(0, int(round(x * scale))); y0 = max(0, int(round(y * scale)))
+    x1 = min(w, int(round((x + bw) * scale))); y1 = min(h, int(round((y + bh) * scale)))
+    sats = []
+    yellow = 0
+    for py in range(y0, y1):
+        row = py * w
+        for px in range(x0, x1):
+            r, g, b = pixels[row + px][:3]
+            if max(r, g, b) < 110:
+                continue                      # 面板底色是暗的，只要字形像素
+            sats.append(max(r, g, b) - min(r, g, b))
+            if r > 200 and g > 170 and b < 120:
+                yellow += 1
+    if not sats:
+        print("%s 0 999 999 0" % field)
+        continue
+    sats.sort()
+    p90 = sats[int(len(sats) * 0.9) - 1] if len(sats) > 10 else sats[-1]
+    print("%s %d %d %d %d" % (field, len(sats), p90, sats[-1], yellow))
+PY
+)
+  while IFS=' ' read -r f n p90 mx yellow; do
+    [ -z "$f" ] && continue
+    if [ "${n:-0}" -lt 50 ]; then
+      bad "$v $s $f 明细是灰的" "明细框里没采到字形像素（n=$n），判据没意义"
+    elif awk -v a="$p90" 'BEGIN { exit !(a + 0 <= 24) }'; then
+      ok "$v $s $f 明细是灰的" "字形像素 $n 个，饱和度 p90=$p90 max=$mx 黄像素=$yellow"
+    else
+      bad "$v $s $f 明细太艳" "饱和度 p90=$p90（上限 24）、max=$mx、黄像素=$yellow —— 黄字又回来了？"
+    fi
+    if [ "${yellow:-0}" -gt 0 ]; then bad "$v $s $f 明细含黄色像素" "$yellow 个像素是黄/橙色的"; fi
+  done <<<"$(printf '%s' "$out" | tr -d '\r')"
+}
+for VIEW in 01 02 03 04; do
+  echo "== ⑦ 视图 $VIEW 明细是灰色注解（取图上的像素判） ==" | tee -a "$GATE_RESULT"
+  case "$VIEW" in 01|02) S=427x240 ;; *) S=1536x864 ;; esac
+  assert_details_grey "$VIEW" "$S"
+done
+
+# ---------------------------------------------------------------- ⑧ 状态行
+echo "== ⑧ 状态行写人话，不许漏机器写法 ==" | tee -a "$GATE_RESULT"
+# 场景每次改动最后点的是「上帝工具=开」，所以这条消息应当正好是这个样子。
+for VIEW in 02 04; do
+  msg=$(text_line "${VIEW}m" '#ui-msg')
+  assert_nonempty "$VIEW 状态行文本" "$msg"
+  assert_re "$VIEW 状态行写的是上帝工具" "$msg" '已改：上帝工具 = 开'
+  if printf '%s' "$msg" | grep -qE '[a-z][A-Z]'; then
+    bad "$VIEW 状态行漏了驼峰字段名" "$msg（匹配 [a-z][A-Z]）"
+  else
+    ok "$VIEW 状态行没有驼峰字段名" "$msg"
+  fi
+  if printf '%s' "$msg" | grep -qE '\b(true|false)\b'; then
+    bad "$VIEW 状态行漏了布尔字面量" "$msg"
+  else
+    ok "$VIEW 状态行没有 true/false" "$msg"
+  fi
 done
 
 {

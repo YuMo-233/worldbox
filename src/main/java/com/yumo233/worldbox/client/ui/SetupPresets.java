@@ -133,17 +133,28 @@ public final class SetupPresets {
     }
 
     /**
+     * 卡头要不要挂括号明细。游戏速度的按钮本身就是 1x / 2x / 4x / 8x，标题后面再贴一遍纯属重复，
+     * 这张卡只留标题（主人 2026-12-10 定）；其余五张照旧贴。
+     */
+    public static boolean showsDetail(String fieldKey) {
+        return !"globalSpeed".equals(fieldKey);
+    }
+
+    /**
      * 卡标题后面那段括号明细，跟着当前值实时算：{@code （512 × 512）}、{@code （20 人）}。
      *
      * <p>取 {@code detail.<fieldKey>.<value>} 这条键，所以中英双语与「不限时」这类说法都落在语言文件里，
      * Java 里一个中文字都不写。值不在预设里（高级档手填）时用 {@code detail.fallback} 把
-     * {@link #valueText} 的原值包起来。</p>
+     * {@link #valueText} 的原值包起来。不挂明细的卡（{@link #showsDetail}）一律返回空串。</p>
      */
     public static String cardDetail(String fieldKey, String raw) {
         return cardDetail(fieldKey, raw, HudText::tr);
     }
 
     public static String cardDetail(String fieldKey, String raw, Phrase phrase) {
+        if (!showsDetail(fieldKey)) {
+            return "";
+        }
         String value = raw == null ? "" : raw.trim();
         if (value.isEmpty()) {
             return "";

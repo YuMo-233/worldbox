@@ -68,4 +68,30 @@ class GameRulesTest {
         assertFalse(speed.ok());
         assertEquals(1, rules.globalSpeed());
     }
+
+    /**
+     * 状态行是玩家读的：要写「已改：上帝工具 = 开」，不许把 {@code godToolsEnabled = true}
+     * 这种机器写法糊上去（截图里那行漏键名就是这么来的）。
+     */
+    @Test
+    void status_message_reads_by_label_not_by_camel_case_key() {
+        GameRules on = new GameRules();
+        GameRules.Result enabled = on.set(GameRules.Field.GOD_TOOLS_ENABLED, "true");
+        assertTrue(enabled.ok(), "上帝工具打开必须成功：" + enabled.message());
+        assertEquals("已改：上帝工具 = 开", enabled.message());
+
+        GameRules off = new GameRules();
+        assertEquals("已改：上帝工具 = 关", off.set(GameRules.Field.GOD_TOOLS_ENABLED, "false").message());
+
+        GameRules minutes = new GameRules();
+        String message = minutes.set(GameRules.Field.MAX_GAME_MINUTES, "0").message();
+        assertTrue(message.startsWith("已改：这局打多久 = "), "状态行要用卡名，实际：" + message);
+        assertFalse(message.matches(".*[a-z][A-Z].*"), "状态行不许出现驼峰字段名：" + message);
+
+        // 每个字段都得有给人看的中文短名，别让哪个新字段又漏出去
+        for (GameRules.Field field : GameRules.Field.values()) {
+            assertFalse(field.label.isBlank(), field.key + " 没有中文短名");
+            assertFalse(field.label.equals(field.key), field.key + " 的短名还是键名本身");
+        }
+    }
 }

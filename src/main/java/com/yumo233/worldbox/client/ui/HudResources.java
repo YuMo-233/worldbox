@@ -33,8 +33,9 @@ public final class HudResources {
      * v7 加了「外交面板」页 {@code diplomacy.html} 与配套 css。
      * v12 = 对局设置卡的卡头换成「标题 + 括号明细」（setup.html 的 {@code val-*} 换成
      * {@code title-*}/{@code detail-*}，hud.css 的 {@code .wb-card-val} 换成 {@code .wb-card-detail}）。
+     * v13 = 明细对齐改钉底边（去掉 globalSpeed 卡的明细节点、颜色换成灰色注解系）。
      */
-    public static final String UI_VERSION = "12";
+    public static final String UI_VERSION = "13";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
