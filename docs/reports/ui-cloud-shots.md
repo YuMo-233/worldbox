@@ -39,8 +39,10 @@
   - 都没有 → 普通中文文字。
 - **世界数据类回答是固定数字**：桩拿不到世界状态，所以「几城几粮」写死为 3 座城、
   粮食够吃 2 天。要真数据得接 yumoai 自己的模型引擎。
-- 每次请求写一行日志：`时间戳 messages stream=<> tools=<> images=<> bytes=<> blocks=<> reply=<>`，
+- 每次请求写一行日志：`时间戳 messages stream=<> status=<> tools=<> images=<> bytes=<> body_bytes=<> blocks=<> reply=<>`，
   路径由 `STUB_MODEL_LOG` 环境变量给（云端指向 `ci-visual-out/worldbox/ui-shots/stub-requests.log`）。
+  `reply=` 是本轮剧本（文字回 `text`，工具回工具名），`body_bytes=` 是请求体字节，两者都给门禁当读数；
+  照片 / 标点请求另起一行 `photo|pin coord= day= speed= city=`（回显玩家消息里的坐标与城名）。
 
 ## 场景顺序（不能换）
 
