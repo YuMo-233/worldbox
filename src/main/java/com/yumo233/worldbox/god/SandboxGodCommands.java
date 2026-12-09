@@ -1,9 +1,11 @@
 package com.yumo233.worldbox.god;
 
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -13,6 +15,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.HitResult;
+
+import java.util.function.Function;
 
 /**
  * 上帝工具（M5）的指令树：
@@ -48,13 +52,10 @@ public final class SandboxGodCommands {
 
     /** 捏地形那一支（{@code /worldbox sculpt ...}）。 */
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
-        return Commands.literal("sculpt")
-                .then(Commands.literal("undo").executes(SandboxGodCommands::undo))
-                .then(Commands.literal("at")
-                        .then(Commands.argument("x", IntegerArgumentType.integer())
-                                .then(Commands.argument("z", IntegerArgumentType.integer())
-                                        .then(modeBranches(true)))))
-                .then(modeBranches(false));
+        return Tree.build(
+                SandboxGodCommands::undo,
+                mode -> context -> sculpt(context, false, mode),
+                mode -> context -> sculpt(context, true, mode));
     }
 
     /** 放移民建城（{@code /worldbox settle ...}）。 */
@@ -92,18 +93,57 @@ public final class SandboxGodCommands {
 
     // ---------------------------------------------------------------- 实现
 
-    private static ArgumentBuilder<CommandSourceStack, ?> modeBranches(boolean at) {
-        LiteralArgumentBuilder<CommandSourceStack> root = modeBranch(at, SculptPlan.Mode.RAISE);
-        root.then(modeBranch(at, SculptPlan.Mode.LOWER));
-        root.then(modeBranch(at, SculptPlan.Mode.FLATTEN));
-        return root;
-    }
+    /**
+     * 纯 Brigadier 的捏地形命令树：整段不引用任何 {@code net.minecraft} 类型，单测可以直接构建并解析。
+     *
+     * <p>{@link #node()} 只负责把三个真正的执行器传进来；单测用假执行器就能验证
+     * 「raise / lower / flatten 在 {@code sculpt} 与 {@code sculpt at <x> <z>} 两级都并列」这一结构。</p>
+     */
+    static final class Tree {
 
-    private static LiteralArgumentBuilder<CommandSourceStack> modeBranch(boolean at, SculptPlan.Mode mode) {
-        return Commands.literal(mode.id())
-                .then(Commands.argument("radius", IntegerArgumentType.integer(1, RADIUS_MAX))
-                        .then(Commands.argument("amount", IntegerArgumentType.integer(1, AMOUNT_MAX))
-                                .executes(context -> sculpt(context, at, mode))));
+        private Tree() {}
+
+        /**
+         * @param undo  {@code sculpt undo} 的执行器
+         * @param plain {@code sculpt <mode> <radius> <amount>} 的执行器
+         * @param at    {@code sculpt at <x> <z> <mode> <radius> <amount>} 的执行器
+         */
+        static <S> LiteralArgumentBuilder<S> build(Command<S> undo,
+                                                   Function<SculptPlan.Mode, Command<S>> plain,
+                                                   Function<SculptPlan.Mode, Command<S>> at) {
+            // 「at <x> <z>」下的三个模式挂在 z 参数节点上，与根下的三个模式是并列关系。
+            ArgumentBuilder<S, ?> zNode =
+                    RequiredArgumentBuilder.<S, Integer>argument("z", IntegerArgumentType.integer());
+            modeBranches(zNode, at);
+
+            LiteralArgumentBuilder<S> sculpt = LiteralArgumentBuilder.<S>literal("sculpt")
+                    .then(LiteralArgumentBuilder.<S>literal("undo").executes(undo))
+                    .then(LiteralArgumentBuilder.<S>literal("at")
+                            .then(RequiredArgumentBuilder.<S, Integer>argument("x", IntegerArgumentType.integer())
+                                    .then(zNode)));
+            modeBranches(sculpt, plain);
+            return sculpt;
+        }
+
+        /**
+         * 把三个模式作为<b>并列兄弟</b>挂到 {@code parent} 下。
+         *
+         * <p>别再把返回值当 root 往上挂：Brigadier 的 {@code then} 是加到 receiver 的子节点，
+         * 旧写法会把 lower / flatten 挂成 raise 的子命令，导致 {@code sculpt lower ...} 解析不到。</p>
+         */
+        private static <S> void modeBranches(ArgumentBuilder<S, ?> parent,
+                                             Function<SculptPlan.Mode, Command<S>> exec) {
+            for (SculptPlan.Mode mode : SculptPlan.Mode.values()) {
+                parent.then(modeBranch(mode, exec.apply(mode)));
+            }
+        }
+
+        private static <S> LiteralArgumentBuilder<S> modeBranch(SculptPlan.Mode mode, Command<S> exec) {
+            return LiteralArgumentBuilder.<S>literal(mode.id())
+                    .then(RequiredArgumentBuilder.<S, Integer>argument("radius", IntegerArgumentType.integer(1, RADIUS_MAX))
+                            .then(RequiredArgumentBuilder.<S, Integer>argument("amount", IntegerArgumentType.integer(1, AMOUNT_MAX))
+                                    .executes(exec)));
+        }
     }
 
     private static int sculpt(CommandContext<CommandSourceStack> context, boolean at, SculptPlan.Mode mode) {
