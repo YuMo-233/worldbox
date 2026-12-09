@@ -127,7 +127,7 @@ public final class FarTerrainClient {
                 heightmap = map;
                 heightmapStamp++;
                 // 初始网格按当前视角状态给的格宽建（以前固定 MAX_LOD=8，现在只有 V=1 / V=4 两档）
-                int lod = ViewState.get().gridWidth();
+                int lod = ViewState.get().terrainGridWidth();
                 LOD.reset(lod);
                 double cx = Double.isNaN(lastCameraX) ? map.size() * 0.5 : lastCameraX;
                 double cz = Double.isNaN(lastCameraZ) ? map.size() * 0.5 : lastCameraZ;
@@ -264,7 +264,7 @@ public final class FarTerrainClient {
         lastCameraZ = pos.z;
         // 格宽不再自己算：近景 V=1 / 俯瞰 V=4，由视角状态机的同一个 progress 给
         ViewState view = ViewState.get();
-        int target = view.gridWidth();
+        int target = view.terrainGridWidth();
         FarDebugStats.cameraY = (float) pos.y;
         FarDebugStats.targetLod = target;
 
@@ -342,11 +342,46 @@ public final class FarTerrainClient {
     }
 
     /** 当前相机的正交视野半高（和主投影同一公式：离海平面高度 × tan(fov/2)，fov 取活的）。 */
-    private static float orthoHalfHeight(Minecraft minecraft) {
+    public static float viewHalfHeight(Minecraft minecraft) {
         return ProjectionMorph.viewHalfHeight(
                 minecraft.gameRenderer.getMainCamera().getPosition().y,
                 SandboxParams.get().seaLevel(),
                 LiveFov.fovY(minecraft));
+    }
+
+    /** 棋盘边长（格）；高度图还没到时返回 0。世界锁死画布的宽高就取这个数。 */
+    public static int boardSize() {
+        FarTerrainMap map = ready;
+        return map == null ? 0 : map.size();
+    }
+
+    /**
+     * 世界锁死画布用的<b>正北朝上</b>俯视视图矩阵：把棋盘 [0,size)² 摆进观察空间，
+     * 棋盘中心在 {@code (0,0)}，{@code +X 朝右、-Z 朝上}（屏幕上方是北）。
+     *
+     * <p>和相机 yaw 无关 —— 画出来的画布是固定的世界地图，合成时再按相机 yaw 旋转采样
+     * （见 {@code sandbox_post.fsh} 的 {@code WorldLocked} 分支）。俯视时 {@code forward = (0,-1,0)}，
+     * 所以行主序是 {@code [1 0 0 -half; 0 0 -1 +half; 0 1 0 -eyeY]}。</p>
+     */
+    public static Matrix4f boardView(float eyeY, int boardSize) {
+        float half = boardSize * 0.5f;
+        Matrix4f view = new Matrix4f();
+        // JOML 字段名是 m<列><行>：这里按行写，写完 16 个分量就是整张矩阵。
+        view.m00(1.0f).m10(0.0f).m20(0.0f).m30(-half);
+        view.m01(0.0f).m11(0.0f).m21(-1.0f).m31(half);
+        view.m02(0.0f).m12(1.0f).m22(0.0f).m32(-eyeY);
+        view.m03(0.0f).m13(0.0f).m23(0.0f).m33(1.0f);
+        return view;
+    }
+
+    /**
+     * 世界锁死画布的正交投影：纵向正好覆盖整张棋盘（半高 = 边长 / 2），宽高比 1（画布是正方形）。
+     *
+     * <p>近 / 远裁剪面和远景投影保持一致，深度口径才和主画面可比。</p>
+     */
+    public static Matrix4f boardProjection(int boardSize) {
+        return ProjectionMorph.ortho(boardSize * 0.5f, 1.0f,
+                VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
     }
 
     /**
@@ -364,7 +399,7 @@ public final class FarTerrainClient {
         ProjectionMode mode = currentProjectionMode();
         if (mode != ProjectionMode.PERSPECTIVE) {
             Minecraft minecraft = Minecraft.getInstance();
-            float halfHeight = orthoHalfHeight(minecraft);
+            float halfHeight = viewHalfHeight(minecraft);
             if (mode == ProjectionMode.ORTHO) {
                 return ProjectionMorph.ortho(halfHeight, aspect, VoxelFarPlane.NEAR_PLANE, ORTHO_FAR_PLANE);
             }
@@ -426,12 +461,33 @@ public final class FarTerrainClient {
      * 退回原版 {@code position_color}（多出来的两个属性没人读，不碍事），只是没有毛边。</p>
      */
     public static void drawMeshes(Matrix4f modelView, Matrix4f projection) {
+        drawMeshesWith(modelView, wideProjection(projection), true, true);
+    }
+
+    /**
+     * 只画<b>棋盘内</b>的地形网格（区域 + 固体块），不画海面「回」字环 —— 世界锁死画布那一遍用。
+     *
+     * <p>画布只有棋盘那么大，海面环整块在棋盘外，画进去纯属浪费；让海面留在主画面里直接画，
+     * 反而保住了它原本的平滑观感（世界锁死画布的一格可能还不到一个屏幕像素）。</p>
+     *
+     * @param modelView  {@link #boardView} 那个正北朝上视图
+     * @param projection {@link #boardProjection} 那个棋盘正交投影（已是「远景投影」，不再套 wideProjection）
+     */
+    public static void drawBoardTerrain(Matrix4f modelView, Matrix4f projection) {
+        drawMeshesWith(modelView, projection, false, true);
+    }
+
+    /** 只画海面「回」字环（世界锁死画布时它留在主画面里）。 */
+    public static void drawOceanOnly(Matrix4f modelView, Matrix4f projection) {
+        drawMeshesWith(modelView, wideProjection(projection), true, false);
+    }
+
+    private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
         MeshUploader.MeshHandle[] handles = regionHandles;
         FarTerrainMap map = ready;
         if (handles == null || map == null) {
             return;
         }
-        Matrix4f wide = wideProjection(projection);
         FarDebugStats.farPlane = farPlane(map.size());
 
         float oldFogStart = RenderSystem.getShaderFogStart();
@@ -457,16 +513,18 @@ public final class FarTerrainClient {
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
-            if (oceanHandle != null) {
+            if (withOcean && oceanHandle != null) {
                 UPLOADER.draw(oceanHandle, modelView, wide, shader);
             }
-            for (MeshUploader.MeshHandle handle : handles) {
-                if (handle != null) {
-                    UPLOADER.draw(handle, modelView, wide, shader);
+            if (withTerrain) {
+                for (MeshUploader.MeshHandle handle : handles) {
+                    if (handle != null) {
+                        UPLOADER.draw(handle, modelView, wide, shader);
+                    }
                 }
-            }
-            if (solidHandle != null) {
-                UPLOADER.draw(solidHandle, modelView, wide, shader);
+                if (solidHandle != null) {
+                    UPLOADER.draw(solidHandle, modelView, wide, shader);
+                }
             }
         } finally {
             renderType.clearRenderState();
