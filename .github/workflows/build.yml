@@ -85,7 +85,7 @@ jobs:
           ./gradlew publishToMavenLocal --console=plain
 
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.6/
+        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.7/
 
       - name: Build with Gradle
         run: ./gradlew build --console=plain
@@ -132,7 +132,7 @@ jobs:
           ./gradlew publishToMavenLocal --console=plain
 
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.6/
+        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.7/
 
       # 沙盘尺寸不用改 run/config/worldbox-common.toml（那个目录整个在 .gitignore 里，
       # runner 上本来就不存在）：build.gradle 的 runs.configureEach 通过
