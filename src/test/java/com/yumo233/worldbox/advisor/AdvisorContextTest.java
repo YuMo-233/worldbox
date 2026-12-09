@@ -18,10 +18,10 @@ import com.yumo233.worldbox.net.SimSnapshot.StanceInfo;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
- * {@link AdvisorContext} 的组装测试（工单 §2，G251）。
+ * {@link AdvisorContext} 的组装测试（工单 §2，G251 / G435~G437）。
  *
- * <p>四条主线：空快照、城多到要折行、没有军队、没有事件。另外顺手把「总量 ≤ 1200 字」
- * 和关系文案钉住 —— 这两条一破，模型每轮就开始吃垃圾。</p>
+ * <p>四条主线：空快照、城多到要折行、没有军队、没有事件。另外把「世界合计与各国人口」、
+ * 「总量 ≤ 1400 字」和关系文案钉住 —— 这几条一破，模型每轮就开始吃垃圾。</p>
  */
 class AdvisorContextTest {
 
@@ -60,6 +60,106 @@ class AdvisorContextTest {
                 "折行应报剩下几座的总人口 / 总兵，实际：" + text);
         assertTrue(text.contains("城策 征兵"), "城策要翻成中文，实际：" + text);
         assertTrue(text.length() <= AdvisorContext.MAX_CHARS + 1, "总量不该超上限，实际 " + text.length());
+    }
+
+    @Test
+    void worldTotalsComeFromCities() {
+        List<CityInfo> cities = List.of(
+                city(1, SELF, "甲城", 120),
+                city(2, SELF, "乙城", 80),
+                city(3, 2, "丙城", 200),
+                city(4, 3, "丁城", 300));
+
+        String text = AdvisorContext.build(snapshot(
+                List.of(new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 2, 20),
+                        new PolityInfo(2, "黄沙联盟", 0xFF00FF00, 3, 1, 5),
+                        new PolityInfo(3, "北国", 0xFF0000FF, 4, 1, 6)),
+                cities, List.of(), List.of(), List.of()), SELF);
+
+        int worldCityCount = cities.size();
+        int worldPopulation = 0;
+        int selfPopulation = 0;
+        for (CityInfo c : cities) {
+            worldPopulation += c.population();
+            if (c.polityId() == SELF) {
+                selfPopulation += c.population();
+            }
+        }
+
+        assertTrue(text.contains("世界：共 " + worldCityCount + " 座城、" + worldPopulation
+                        + " 人、3 个国；我占 2 座、" + selfPopulation + " 人"),
+                "世界合计应等于各城之和对，实际：" + text);
+    }
+
+    @Test
+    void polityPopulationSumsThatPolitysCities() {
+        List<CityInfo> cities = List.of(
+                city(1, SELF, "甲城", 120),
+                city(2, 2, "乙城", 200),
+                city(3, 2, "丙城", 300),
+                city(4, 3, "丁城", 400));
+
+        String text = AdvisorContext.build(snapshot(
+                List.of(new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 1, 10),
+                        new PolityInfo(2, "黄沙联盟", 0xFF00FF00, 3, 2, 55),
+                        new PolityInfo(3, "北国", 0xFF0000FF, 4, 1, 6)),
+                cities, List.of(), List.of(), List.of()), SELF);
+
+        int enemyPopulation = 0;
+        for (CityInfo c : cities) {
+            if (c.polityId() == 2) {
+                enemyPopulation += c.population();
+            }
+        }
+
+        assertTrue(text.contains("各国：#2 黄沙联盟，城 2，人 " + enemyPopulation + "，兵 55"),
+                "某国人口应等于该国各城之和对，实际：" + text);
+    }
+
+    @Test
+    void tenPolitiesFortyCitiesStayUnderLimit() {
+        List<PolityInfo> polities = new ArrayList<>();
+        List<CityInfo> cities = new ArrayList<>();
+        int cityId = 1;
+        for (int polityId = 1; polityId <= 10; polityId++) {
+            polities.add(new PolityInfo(polityId, polityId == SELF ? "我方" : "国" + polityId,
+                    0xFF000000 + polityId, cityId, 4, 40));
+            for (int i = 0; i < 4; i++) {
+                int id = cityId++;
+                cities.add(city(id, polityId, "城市" + id, 100 + id));
+            }
+        }
+        List<EventInfo> events = new ArrayList<>();
+        String longText = "风调雨顺".repeat(60);
+        for (int i = 0; i < 10; i++) {
+            events.add(new EventInfo(i + 1, 20 + i, 0, SELF, 2, 0, 0, "worldbox.event.test",
+                    List.of(longText)));
+        }
+
+        String text = AdvisorContext.build(snapshot(polities, cities, List.of(), events, List.of()), SELF);
+
+        assertEquals(40, cities.size());
+        assertTrue(text.length() <= 1400, "10 国 40 城上下文应 ≤ 1400 字，实际 " + text.length());
+        // 超长先砍最旧的事件：最新一条在，最老一条被砍
+        assertTrue(text.contains("[第29天]"), "最新事件应保留，实际：" + text);
+        assertFalse(text.contains("[第20天]"), "最旧事件应先被砍，实际：" + text);
+    }
+
+    @Test
+    void overlongCityDetailsFoldToFit() {
+        List<CityInfo> cities = new ArrayList<>();
+        String longName = "长".repeat(200);
+        for (int i = 1; i <= 20; i++) {
+            cities.add(city(i, SELF, longName + i, 100 + i));
+        }
+
+        String text = AdvisorContext.build(snapshot(
+                List.of(new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 20, 200)),
+                cities, List.of(), List.of(), List.of()), SELF);
+
+        assertTrue(text.length() <= 1400, "城明细过长时也应收进 1400 字，实际 " + text.length());
+        assertTrue(text.contains(" 座：总人口 ") && text.contains(" 总兵 "),
+                "砍掉的城明细应并进「另 N 座」折叠行，实际：" + text);
     }
 
     @Test
@@ -112,6 +212,10 @@ class AdvisorContextTest {
     }
 
     // ---------------------------------------------------------------- 工具
+
+    private static CityInfo city(int id, int polityId, String name, int population) {
+        return new CityInfo(id, polityId, name, id * 4, id * 3, population, 50, 10, 60, 1, 0, 30, 4, "defend");
+    }
 
     private static SimSnapshot snapshot(List<PolityInfo> polities, List<CityInfo> cities,
             List<ArmyInfo> armies, List<EventInfo> events, List<StanceInfo> stances) {
