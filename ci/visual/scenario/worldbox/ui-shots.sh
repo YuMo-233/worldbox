@@ -166,7 +166,7 @@ diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
 
 # 面板布局框：连 ApricityUI 的外部调试协议读 DOM.getBoxModel（item 177：判「面板有没有被
 # 视口切掉」只能看 DOM 框，不能靠像素猜）。读数单位 = GUI 逻辑 px，和「NN 视图」那行的
-# width/height 同一坐标系（mode=gui 的文档 viewportScale 恒为 1，见 aui_box.py 头注释）。
+# width/height 同一坐标系（mode=gui 的文档 viewportScale 恒为 1，见 ci/visual/aui_dom.py 头注释）。
 # 抓不到就写一行「没抓到」——门禁那边算 FAIL，不许静默跳过。
 panel_box() { # <视图号> <选择器>  面板边框框（GUI 坐标），判据拿它判有没有出视口
   local view="$1" selector="$2" out rc
@@ -177,6 +177,27 @@ panel_box() { # <视图号> <选择器>  面板边框框（GUI 坐标），判�
     0:*) note "  $view 面板框 $out" ;;
     *) note "  $view 面板框 没抓到（$selector，退出码 $rc）：$out" ;;
   esac
+}
+
+# 任意元素的框（同一套 DOM.getBoxModel 协议）。标签带选择器，因为一个视图会抓好几个元素，
+# 共用「面板框」那一行会被后写的覆盖掉。tag = 视图号 + 后缀（10 / 10t / 01b / 01r …）。
+dom_box() { # <tag> <选择器>
+  local tag="$1" selector="$2" out rc
+  out=$(python3 "$AUI_PY" borderbox "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $tag 框 $selector $out" ;;
+    *) note "  $tag 框 $selector 没抓到（退出码 $rc）：$out" ;;
+  esac
+}
+
+# 点 DOM 元素（进程内造 MouseEvent，不用坐标）。设置页一挂就接管 yumoai 的点击桥，
+# 按坐标 tap 在这儿不保险；DOM.click 只要元素可见且中心没被盖住就点得动。
+dom_click() { # <说明> <选择器>
+  local out rc
+  out=$(python3 "$AUI_PY" click "$2" 2>&1); rc=$?
+  note "  $1（退出码 $rc）：$(printf '%s' "$out" | tr '\n' ' ')"
+  return "$rc"
 }
 
 # 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
@@ -324,6 +345,9 @@ sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
 panel_box 10 '#diplomacy'
+# 写信区「换事项」按钮：item 177 里 22px 的小框装不下 en「Next subject」，标签折成四行
+# 画到框外面去了（Nex / t / subj / ect）。判据要它的宽度 = 按内容撑开，且不撑出面板。
+dom_box 10t '#type-prev'
 
 # 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
 diplo_center 'target-line-' '对象行'
@@ -344,6 +368,22 @@ wait_log 'setup-hitbox ui-start' 60 || note "  【警告】没等到 setup-hitbo
 sleep 2
 note "  01 视图 $(state_json)"
 shot "$OUT/01-setup-scale2.png"
+
+# 01b 窄视口（427 逻辑 px）下展开高级设置：item 177 的「孤括号」就出在这里——规则行只占
+# 面板一半宽（≈188px），「世界大小：1024（128~2048，开局后锁死）」差一个全角「）」放不下，
+# 括号被挤到第二行。01 现在默认只有六张预设卡（规则行在折叠区里），所以证据要单拍一张。
+# 判据读 #rule-line-0 的框高：一行 13px、折行就是 26px，不用看像素。
+if dom_click '01b 展开高级' '#ui-advanced-toggle'; then
+  sleep 2
+  note "  01b 视图 $(state_json)"
+  shot "$OUT/01b-setup-advanced-scale2.png"
+  dom_box 01bp '#setup'
+  dom_box 01r '#rule-line-0'
+  dom_click '01b 收起高级' '#ui-advanced-toggle' || note "  【警告】收不回去也没关系，下面 ESC 会关屏"
+  sleep 2
+else
+  note "  【失败】点不开「高级设置」（01b 没拍）"
+fi
 key ESC
 sleep 2
 

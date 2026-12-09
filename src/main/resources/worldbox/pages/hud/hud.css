@@ -308,6 +308,12 @@ body.wb-body {
     background: rgba(46, 54, 70, 0.90);
     border: 1px solid rgba(255, 255, 255, 0.30);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    /* item 177：按钮里的标签一律不折行、也不许溢出按钮框。AUI 的按钮文字正常换行，
+       窄按钮（.wb-btn-mini 22px）遇到多词标签会一行只有三四个字符，多出来的行落到
+       14px 框外面（外交面板的「换事项」= en「Next subject」就画成了 Nex / t / subj / ect
+       四行）。字数放不下时宁可截断，也不要把字画到框外去。 */
+    white-space: nowrap;
+    overflow: hidden;
 }
 
 .wb-btn-ok {
@@ -424,8 +430,14 @@ body.wb-body {
     border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
+/* item 177：小按钮按内容撑开（最少 22px）。以前写死 22px，en 标签装不下：
+   「Accept」「Reject」「Counter」「Next subject」都超过 22px，AUI 会把标签折成多行画到
+   14px 的框外面（外交面板写信区右下角那团 Nex / t / subj / ect）。同 .wb-setup .wb-preset
+   的做法：width:auto + 左右 padding，短标签仍按 min-width 保持原样。 */
 .wb-btn-mini {
-    width: 22px;
+    width: auto;
+    min-width: 22px;
+    padding: 0 4px;
     flex: 0 0 auto;
 }
 
@@ -837,6 +849,9 @@ body.form-hidden #eventlog {
     color: #c9d6e6;
 }
 
+/* 写信区「换事项」按钮：标签是多词（en「Next subject」），靠 .wb-btn-mini 的 width:auto
+   自己撑开；它是 .wb-row 里最后一个，前面的 #ui-type（.wb-val，flex:1 1 auto）会先让出
+   宽度，所以撑开不会把行挤出面板。 */
 .wb-diplo-targets {
     display: flex;
     flex-direction: column;
