@@ -1,6 +1,6 @@
 # 放置确认框观感修复 + 云端重拍三连（工单 worldbox-place-confirm-fix）
 
-交付日期：2026-12-09。分支 `YuMo-233/place-confirm-fix`（基于 `origin/master` 0568d0d，**未合并**）。
+交付日期：2026-12-09。分支 `YuMo-233/place-confirm-fix`（基于 `origin/master` cecaa2b，**未合并**）。
 三处缺陷各修一处、重拍三连一张不缺，门禁 G-PCF-01..06（含 05b 像素证明）全绿，云端 run 48202216649 全 PASS。
 
 ## 一句话
@@ -87,8 +87,8 @@
 
 | 门禁 | 命令 | 结果 |
 |---|---|---|
-| G-PCF-01 | `./gradlew build --rerun-tasks` | `BUILD SUCCESSFUL in 43s`，EXIT=0 |
-| G-PCF-02 | `./gradlew test --rerun-tasks` | 83 个 XML、tests=566 failures=0 errors=0 skipped=0；改动前基线（origin/master 0568d0d 实测）= 550，净增 16 |
+| G-PCF-01 | `./gradlew build --rerun-tasks` | `BUILD SUCCESSFUL in 40s`，EXIT=0 |
+| G-PCF-02 | `./gradlew test --rerun-tasks` | 83 个 XML、tests=566 failures=0 errors=0 skipped=0；改动前基线（origin/master cecaa2b 实测）= 550，净增 16 |
 | G-PCF-03 | 云端 `#place`/`#place-hint` 矩形 + `PlacementHudLayoutTest`（9 条） | 底框 220.0 ≤ 411.0；提示 208.0 ≤ 216.0；左右下缘均在框内 |
 | G-PCF-04 | 云端名牌矩形 + `PlacementHudLayoutTest` 让位 4 条 | 2 块名牌与确认框相交=0；确认框因让位 top=139→101 |
 | G-PCF-05 | 云端 `#ya-hud-hint`/`#ya-hud-panel` 矩形 + `EngineHintLayoutTest`（7 条） | 宽 306.0 ≤ 411.0；右缘 323 ≤ 427；hint 四缘在面板内=1；与 `#panel` 相交=0 |
