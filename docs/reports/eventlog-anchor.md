@@ -168,7 +168,7 @@ gh workflow run visual.yml --ref YuMo-233/eventlog-anchor \
 | **G-EA-04** | 见第四节跑法 | run [48262918860](https://github.com/YuMo-233/worldbox/actions/runs/48262918860) `completed success`，12 态全 `[ OK ]`，末行 `verdict=PASS (failures=0)`；三档顶边 74 / 103 / 136 与公式逐字一致 |
 | **G-EA-05** | 同 G-EA-04 + `eventlog-i18n` 组 | run [48265962402](https://github.com/YuMo-233/worldbox/actions/runs/48265962402) `verdict=True`；g1 `140×44 @(6,74)`、g2 `176×73 @(6,103)`，行数 3/3、金色像素 769/3637 |
 | **G-EA-06** | `git diff --stat origin/master...HEAD` | 11 文件 829+/98−，全在白名单：`hud.css` + `client/ui/{AuiHud,EventLogPanel}.java` + `tools/overlay_audit/{wbov_overlay_gate,eventlog_gate}.py` + `ci/visual/scenario/worldbox/` 5 个（含 master 带来的 `eventlog-i18n.sh` 只改注释）+ 本报告 |
-| 附：PR 检查 | `gh pr view 54 --json statusCheckRollup` | PR #54 head `84f0738`，`MERGEABLE / CLEAN`；run [48268479934](https://github.com/YuMo-233/worldbox/actions/runs/48268479934) `build` **success 1m12s** + `game-test` **success 4m07s**；**未合并**，按主人要求等复跑后再说 |
+| 附：PR 检查 | `gh pr view 54 --json statusCheckRollup` | PR #54 head `6a24e00`，`MERGEABLE / CLEAN`；run [48270092055](https://github.com/YuMo-233/worldbox/actions/runs/48270092055) `build` **success 42s** + `game-test` **success 4m28s**（前一个 head `84f0738` 的 run 48268479934 同样双绿：1m12s / 4m07s）；**未合并**，按主人要求等复跑后再说 |
 
 `git diff --name-only origin/master...HEAD` 原文：
 
