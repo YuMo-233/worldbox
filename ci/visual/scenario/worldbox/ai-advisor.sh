@@ -439,12 +439,15 @@ CITY_COUNT=$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | tr
 [ -n "$CITY_COUNT" ] || CITY_COUNT=18
 note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 # 提示词为什么这么写（坑都在这，改之前先看）：
-#   ① 不点名 query_world：点名 = 多一轮工具往返，3B 在 4 vCPU 上一轮预填 30~40 秒，正好撞
-#      yumoai 对本机节点的 30 秒读超时（YumoAiClient.timeoutSeconds LOCAL=30）——run5 点名后
-#      三次全撞超时，正文一个字没拿到。局势本来就在上下文里（AdvisorContext 注入了城数/人口）。
-#   ② 显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，一交本轮就结束（客户端打「本轮回复 0 字」）。
-#   ③ 给个格式样例（「18座 1027人」）：3B 照着样例吐数字，比干说"只回数字"稳。
-STEP1_ASKED='现在世界上一共有几座城、多少人口？只回数字，像「18座 1027人」这样，别提交计划。'
+#   ① **不许在提示词里写样例数字**：run6「答对 18座 1027人」其实是把样例原样抄了一遍，
+#      run7/run8 抄一半就成了「3座 45人」「6座 345人」——样例比问题本身更影响 3B。
+#   ② 问「世界」必须说清**不是自己王国**：AdvisorContext 注入的第一行就是「我是「X」(#1)：6 城」，
+#      3B 默认把那行当答案；世界总数只能自己把「各国：…城 N」几行加起来（18 = 6+6+6），
+#      人口则**根本不在上下文里**（其它国只给城数与兵力），所以只问城数。
+#   ③ 不点名 query_world：它查的是「自己的家底」（AdvisorTools 里的工具描述就是「查自己的家底」），
+#      答案还是自己那 6 座城，多一轮往返纯亏。
+STEP1_ASKED='不是问我的王国，是问整个世界：把各国（含我的国）的城数加起来，世界上一共几座城？只回「N座」，别提交计划。'
+STEP1_FOLLOWUP='把所有国家的城数加起来，世界上一共几座城？只回「N座」。'
 # 「答对了」的口径：回复里得出现 sim info 的**城数**或 sim residents 的**人口**。
 # 只认这两个数（工单 A2 原文）——军/国数字太小（1、3），run7 就是靠「3」假 PASS 的。
 OK_NUMS=""
@@ -497,7 +500,7 @@ if step1_best_ok; then
     note '  第 1 步已答到世界读数上'
 elif [ "$(elapsed_left)" -gt 300 ]; then
     note '  [RETRY] 三次都答不到读数上，换最短的追问再试一次（读数行记作 1b 追问）'
-    step1_ask '1b 追问' '只回两个数字：城数、人口。别的话都不要。' || true
+    step1_ask '1b 追问' "$STEP1_FOLLOWUP" || true
 fi
 note "  第 1 步共发了 ${STEP1_TRIES} 次（外加追问的话读数行另有 1b 追问）"
 if [ -n "$STEP1_BEST" ]; then CHAT_REPLY="$STEP1_BEST"; CHAT_SECONDS="$STEP1_BEST_SEC"; fi
@@ -517,7 +520,8 @@ if [ "$(elapsed_left)" -le 180 ]; then
 else
     # 点名工具的写法有代价（每多一轮工具往返就多一次 30s 读超时的机会），但 run7 证明
     # 不点名时 3B 会"嘴上说改了"一次工具都不调（A3 直接红），两害相权取点名。
-    CHAT_SENT="把编号 1 到 ${CITY_COUNT} 这 ${CITY_COUNT} 座城的策略改成征兵。必须调用 set_city_policy 工具（cityIds 填 1 到 ${CITY_COUNT}，policy 填 \"muster\"），别只说改好了。"
+    # 「别交计划」得写上：run8 这句没写，模型改城策时自作主张交了一份计划卡，把第 3 步的卡片弄脏。
+    CHAT_SENT="把编号 1 到 ${CITY_COUNT} 这 ${CITY_COUNT} 座城的策略改成征兵。必须调用 set_city_policy 工具（cityIds 填 1 到 ${CITY_COUNT}，policy 填 \"muster\"），别只说改好了，也别交计划。"
     ask_step '2 改城策' "$CHAT_SENT" || true
     log_reading '2 改城策' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     srv '/worldbox sim city list' >/dev/null
@@ -552,6 +556,9 @@ else
     CHAT_SENT="向${ENEMY}宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。"
     # 3B 有时只用文字"汇报"而不真调工具（run5、run7 都是）：重试时把工具名和参数形状直接写进提示词。
     CHAT_SENT_HARD="现在调用 submit_plan 工具：summary 填「向${ENEMY}宣战」，steps 填三条。必须真的调用工具，别只用文字回答。"
+    # 光有卡片不算数：run8 第 2 步模型就自作主张交了一份"改城策"的计划卡，第 3 步只回了一句话，
+    # 卡片是上一步的残影 —— 判据记账，这里也必须等**新增**的 submit_plan 才算本步成功。
+    submit_now() { log_text 2>/dev/null | grep -ac '参谋调用工具 submit_plan' || true; }
     attempt=0
     t=0
     while [ "$attempt" -lt 3 ]; do
@@ -566,11 +573,12 @@ else
         fi
         t=0
         while [ "$t" -le 40 ]; do
-            plan_present && break
+            [ "$(submit_now)" -gt "${SUBMIT_BEFORE:-0}" ] && plan_present && break
             sleep 2
             t=$((t + 2))
         done
-        plan_present && break
+        [ "$(submit_now)" -gt "${SUBMIT_BEFORE:-0}" ] && plan_present && break
+        note "  [NOTE] 第 ${attempt} 次没交新计划（submit_plan ${SUBMIT_BEFORE:-0} → $(submit_now)）"
         [ "$(elapsed_left)" -le 180 ] && break
     done
     if plan_present; then
