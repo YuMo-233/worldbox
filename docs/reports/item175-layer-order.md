@@ -4,7 +4,7 @@
 
 名牌层从「GUI 层最上层」挪到「GUI 层最底（index 0，z = 0）」，所有 AUI 面板（事件日志、选择面板、王国信息、确认框、提示条）一次全部压在名牌之上，不再逐个面板打补丁。世界层的牌底色四边形（`NameplateRenderer` 挂在 `RenderLevelStageEvent`）未动，本来就画在 GUI 层之前。
 
-云端实跑结论：`verdict=True`（层级判据 + 原有事件日志判据双绿），2026-12-09 run [48330030816](https://github.com/YuMo-233/worldbox/actions/runs/48330030816)，head `04574c351cb282988fd03e6a950f612700684c24`。
+云端实跑结论：`verdict=True`（层级判据 + 原有事件日志判据双绿），2026-12-09 run [48333679575](https://github.com/YuMo-233/worldbox/actions/runs/48333679575)，head `bd648cf4d261e9fcc865af81024b9dd936324f20`。
 
 ## 根因
 
@@ -36,6 +36,7 @@
 - **保留 master 的 Item 184 全套新绘制**（单行「城名 + 人口」、王国色点阵字、飘带、纹章、`NameplateTextLayout.Entry` 12 参构造、`plateWidthPixels`），本分支只在其上补诊断与层级；`NameplateOverlay` 自动合并成功，只有 `registerBelowAll` 这一处与本分支目标一致。
 - `eventlog-i18n.sh` 以 master 为准（Item 160 换位后的锚点/尺寸断言），只叠加本分支的七张图取证段（`layer_shots g1`），`g1 rail-narrow 140×44 / 顶边 74`、`g2 rail-compact 176×73 / 顶边 103` 未回退。
 - `tools/overlay_audit/item175_gate.py` 的面板宽高改为按当轮窗口尺寸反查 `eventlog_gate.TIERS`（master 的 `eventlog_gate` 已删掉固定的 `LOG_WIDTH/LOG_HEIGHT`），不再写死 176×106。
+- 取证通过后 master 又落了 PR #65（参谋上下文补世界合计）与 Item 104（G168–G172 火焰判据），与名牌层文件无重叠；再并一次（head `bd648cf`）后本机重跑 621 用例、云端重跑 run 48333679575，读数与上一轮一致。
 
 ## 副作用（可接受）
 
@@ -56,9 +57,9 @@
 七张图（同机位、冻结时间天气、只切 `/worldbox ui labels|hud`）：
 A `item175-on.png` 牌压面板 + 名牌开、A2 `item175-on-dup.png` 同状态连拍（量噪声）、B `item175-on-off.png` 牌压面板 + 名牌关、C `item175-nopanel.png` 面板关 + 名牌关、D `item175-nopanel-off.png` 面板关 + 名牌开；另一对原机位全景 E `item175-wide.png` / F `item175-wide-off.png`，只用于「面板外的牌仍可见」。
 
-## 云端实跑（head 04574c3）
+## 云端实跑（head bd648cf）
 
-- run [48330030816](https://github.com/YuMo-233/worldbox/actions/runs/48330030816)，`completed success`，artifact `visual-worldbox-176`（只剩 `client.log` / `png-stats.txt` / `timing.*`，截图留在 runner 的 `ci-visual-out/`，判据读数在 job 日志里）。
+- run [48333679575](https://github.com/YuMo-233/worldbox/actions/runs/48333679575)，`completed success`，artifact `visual-worldbox-179`（含 7 张 PNG + `client.log` + `png-stats.txt` + `timing.*`，已解到 `docs/debug_shots/item175-48333679575/`，gitignored）。
 - 命令：`gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/nameplate-layer -f scene=worldbox/eventlog-i18n -f gate_script=ci/visual/scenario/worldbox/item175-gate.sh`
   （**必须带 `-f gate_script=...item175-gate.sh`**，否则跑的是场景默认的 `g167-gate.sh`，本单判据根本不会执行。）
 - 调机位：原机位 yaw=100 / pitch=8 上 `#23城 33/86 83x14` 已整块落在面板内（最近边距 12 GUI 像素）→ **不动相机**（`动相机=False`，机位 749/100/697，面板开/关同机位核对通过）。
@@ -69,14 +70,14 @@ A `item175-on.png` 牌压面板 + 名牌开、A2 `item175-on-dup.png` 同状态�
   - C/D（面板关·名牌开 vs 名牌关）牌面矩形内：最大通道差 **243**、强差 **4535/4648 = 98%**。
   - C/D 面板矩形内·所有牌面之外：最大通道差 255、强差 **1133 px**（上限 max(800, 10%×16620) = 1662）—— 差分确实落在牌上。
   - A/B（牌压面板·开 vs 关）牌面矩形内：最大通道差 **63**（≤110，bug 态 237）。
-  - E/F 全景：面板外最大差 **255**、强差 **49899**；整块在面板外的连通块 11 个，最大 (292,179,300,90,12218)。
+  - E/F 全景：面板外最大差 **255**、强差 **51036**；整块在面板外的连通块 11 个，最大 (292,179,300,90,12236)。
   - `verdict=True`。
 - 原有事件日志判据同轮 `verdict=True`：g1 `x=6.0 y=74.0 w=140.0 h=44.0`（rail-narrow 140×44、顶边 74）、行数 3 最高行 23.4、金色 931；g2 `x=6.0 y=103.0 w=176.0 h=73.0`（rail-compact 176×73、顶边 103）、行数 3、金色 3381。
-- 作废轮次（判据自身毛病，不是层级回退）：run 48319261900 红在 `AttributeError: module 'eventlog_gate' has no attribute 'LOG_WIDTH'`；run 48325001637 红在面板内 10309 强差（诊断只列前 16 块牌）与亮像素 3.8% < 8%（Item 184 深色飘带）。两条都已在 head 04574c3 修掉。
+- 作废轮次（判据自身毛病，不是层级回退）：run 48319261900 红在 `AttributeError: module 'eventlog_gate' has no attribute 'LOG_WIDTH'`；run 48325001637 红在面板内 10309 强差（诊断只列前 16 块牌）与亮像素 3.8% < 8%（Item 184 深色飘带）——两条都已在 head 04574c3 修掉；head 04574c3 的 run 48330030816 本身全绿，随后 master 又落了 PR #65 / Item 104，再并一次后以 run 48333679575 为准。
 
 ## 本机实跑
 
-- `./gradlew build test --no-build-cache --rerun-tasks`：`BUILD SUCCESSFUL in 31s`；解析 `build/test-results/test/*.xml` → 90 份、tests=613、failures=0、errors=0、skipped=0。
+- `./gradlew build test --no-build-cache --rerun-tasks`：`BUILD SUCCESSFUL in 34s`；解析 `build/test-results/test/*.xml` → 90 份、tests=621、failures=0、errors=0、skipped=0（master 再并入 #65 / Item 104 后从 613 涨到 621）。
 - 判据合成自测（`.tmp-item175/selftest.py`，临时脚本不入库）：854×480 合成图造三种形态 —— fixed 绿（C/D 牌面内 224 / 99%、牌面外 0、A/B 59）、bug 红在「透光上限」（A/B 237 > 110）、sky 红在「没有一块牌整块落在面板矩形内」。面板矩形里固定放**两块牌**，专门盯「只挖一块 → 另一块被当噪声」这条回归。
 - 调机位自测（`.tmp-item175/aim_test.py`）：14 条全过 —— 偏航解析、老格式（无偏航）明确报错、−83° 朝天被拒、命令 yaw 差 20° 被拒、yaw 跨 ±180 归一、位置差 20 格被拒、`fits/inset/best_inside/nearest` 几何。
 
