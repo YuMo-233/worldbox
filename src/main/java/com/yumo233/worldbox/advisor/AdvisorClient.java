@@ -315,19 +315,30 @@ public final class AdvisorClient {
         }
 
         @Override
-        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy) {
-            List<String> args = new ArrayList<>(cityIds.size() + 1);
+        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay,
+                int whenTroops) {
+            List<String> args = new ArrayList<>(cityIds.size() + 2);
             args.add(policy.id());
             for (Integer id : cityIds) {
                 args.add(Integer.toString(id));
+            }
+            String condition = PendingOrders.encodeCondition(whenDay, whenTroops);
+            if (!condition.isEmpty()) {
+                args.add(condition);
             }
             return send(AiActionService.KIND_SET_CITY_POLICY, args);
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId) {
-            return send(AiActionService.KIND_ORDER_ARMY,
-                    List.of(Integer.toString(armyId), Integer.toString(Math.max(0, targetCityId))));
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+            List<String> args = new ArrayList<>(3);
+            args.add(Integer.toString(armyId));
+            args.add(Integer.toString(Math.max(0, targetCityId)));
+            String condition = PendingOrders.encodeCondition(whenDay, whenTroops);
+            if (!condition.isEmpty()) {
+                args.add(condition);
+            }
+            return send(AiActionService.KIND_ORDER_ARMY, args);
         }
 
         @Override

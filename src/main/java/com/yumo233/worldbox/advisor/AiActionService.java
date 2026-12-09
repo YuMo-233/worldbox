@@ -3,6 +3,7 @@ package com.yumo233.worldbox.advisor;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
@@ -92,7 +93,7 @@ public final class AiActionService {
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
             }
-            return apply(sim, polityId, payload);
+            return apply(sim, polityId, player.getUUID(), payload);
         } catch (IllegalArgumentException e) {
             return fail(actionId, e.getMessage());
         } catch (RuntimeException e) {
@@ -107,91 +108,201 @@ public final class AiActionService {
      * 不用为了测三行校验去起一台完整服务器。</p>
      */
     public static AiActionResultPayload apply(SandboxSim sim, int selfPolityId, AiActionPayload payload) {
+        return apply(sim, selfPolityId, null, payload);
+    }
+
+    /**
+     * 同上，带玩家身份：带条件的命令要记在玩家名下，日结时才知道该通知谁、该查谁的城。
+     *
+     * <p>条件走参数尾巴（{@link PendingOrders#CONDITION_PREFIX}），不改 {@code AiPlan} 也不加动作种类。</p>
+     */
+    public static AiActionResultPayload apply(SandboxSim sim, int selfPolityId, UUID playerId,
+            AiActionPayload payload) {
         int actionId = payload.actionId();
-        return switch (payload.kind() == null ? "" : payload.kind()) {
-            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, payload.args());
-            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, payload.args());
-            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, payload.args());
-            case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, payload.args());
+        String kind = payload.kind() == null ? "" : payload.kind();
+        List<String> args = payload.args();
+        PendingOrders.Condition condition;
+        try {
+            condition = PendingOrders.peekCondition(args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        if (condition != null) {
+            List<String> plain = PendingOrders.argsWithoutCondition(args);
+            if (condition.none()) {
+                // when:0:0 等于没条件，照普通动作立刻办
+                return apply(sim, selfPolityId, playerId, new AiActionPayload(actionId, kind, plain));
+            }
+            if (playerId == null) {
+                return fail(actionId, "带条件的命令要绑定玩家，这里没有玩家身份");
+            }
+            return switch (kind) {
+                case KIND_SET_CITY_POLICY -> scheduleCityPolicy(sim, selfPolityId, playerId, actionId, plain,
+                        condition);
+                case KIND_ORDER_ARMY -> scheduleOrderArmy(sim, selfPolityId, playerId, actionId, plain, condition);
+                default -> fail(actionId, kind + " 不支持带条件，只能立刻执行");
+            };
+        }
+        return switch (kind) {
+            case KIND_SET_CITY_POLICY -> setCityPolicy(sim, selfPolityId, actionId, args);
+            case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, args);
+            case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, args);
+            case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
             default -> fail(actionId, "不认识的动作：" + payload.kind());
         };
     }
 
+    /**
+     * 条件到了以后由 {@link PendingOrders#tickDay} 回调：身份和条件它已经核过，这里照普通动作再执行一遍
+     * （参数还会再校验一次，多一道保险）。
+     */
+    public static PendingOrders.Outcome executePending(SandboxSim sim, PendingOrders.Order order) {
+        AiActionResultPayload result = apply(sim, order.polityId(),
+                new AiActionPayload(0, order.kind(), order.args()));
+        return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
+    }
+
+    // ---------------------------------------------------------------- 条件命令
+
+    private static AiActionResultPayload scheduleCityPolicy(SandboxSim sim, int selfPolityId, UUID playerId,
+            int actionId, List<String> args, PendingOrders.Condition condition) {
+        PolicyCommand command;
+        try {
+            command = parsePolicyCommand(sim, selfPolityId, args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        String label = "把 " + idList(command.cityIds())
+                + (command.cityIds().size() > 1 ? " 这些城" : "") + " 改成" + command.policy().displayName();
+        try {
+            return ok(actionId, PendingOrders.schedule(sim, playerId, selfPolityId, KIND_SET_CITY_POLICY, args,
+                    condition, label, true));
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+    }
+
+    private static AiActionResultPayload scheduleOrderArmy(SandboxSim sim, int selfPolityId, UUID playerId,
+            int actionId, List<String> args, PendingOrders.Condition condition) {
+        ArmyCommand command;
+        try {
+            command = parseArmyCommand(sim, selfPolityId, args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        String label = command.targetCityId() == 0
+                ? "让军队 #" + command.armyId() + " 原地驻守"
+                : "出兵打「" + sim.city(command.targetCityId()).name + "」";
+        try {
+            return ok(actionId, PendingOrders.schedule(sim, playerId, selfPolityId, KIND_ORDER_ARMY, args,
+                    condition, label, false));
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+    }
+
     // ---------------------------------------------------------------- 三种动作
 
-    private static AiActionResultPayload setCityPolicy(SandboxSim sim, int selfPolityId, int actionId,
-            List<String> args) {
+    private record PolicyCommand(CityPolicy policy, List<Integer> cityIds) {}
+
+    private record ArmyCommand(int armyId, int targetCityId) {}
+
+    /** 校验城策参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
+    private static PolicyCommand parsePolicyCommand(SandboxSim sim, int selfPolityId, List<String> args) {
         if (args.isEmpty()) {
-            return fail(actionId, "set_city_policy 至少要有 policy 和一座城");
+            throw new IllegalArgumentException("set_city_policy 至少要有 policy 和一座城");
         }
         CityPolicy policy = CityPolicy.fromId(args.get(0));
         if (policy == null) {
-            return fail(actionId, "policy 只能是 muster / expand / defend，收到「" + args.get(0) + "」");
+            throw new IllegalArgumentException("policy 只能是 muster / expand / defend，收到「" + args.get(0) + "」");
         }
         List<Integer> cityIds = new ArrayList<>();
         for (int i = 1; i < args.size(); i++) {
             Integer id = parseInt(args.get(i));
             if (id == null || id <= 0) {
-                return fail(actionId, "城 id 不合法：" + args.get(i));
+                throw new IllegalArgumentException("城 id 不合法：" + args.get(i));
             }
             if (!cityIds.contains(id)) {
                 cityIds.add(id);
             }
         }
         if (cityIds.isEmpty()) {
-            return fail(actionId, "set_city_policy 没给城 id");
+            throw new IllegalArgumentException("set_city_policy 没给城 id");
         }
         if (cityIds.size() > AdvisorToolArgs.MAX_CITY_IDS) {
-            return fail(actionId, "一次最多改 " + AdvisorToolArgs.MAX_CITY_IDS + " 座城，收到 " + cityIds.size());
+            throw new IllegalArgumentException("一次最多改 " + AdvisorToolArgs.MAX_CITY_IDS
+                    + " 座城，收到 " + cityIds.size());
         }
         // 先整批校验再动手：越权一座就整批拒，别出现「改了一半」
         for (int cityId : cityIds) {
             City city = sim.city(cityId);
             if (city == null) {
-                return fail(actionId, "城 #" + cityId + " 不存在");
+                throw new IllegalArgumentException("城 #" + cityId + " 不存在");
             }
             if (city.polityId != selfPolityId) {
-                return fail(actionId, "#" + cityId + " 不是你的城");
+                throw new IllegalArgumentException("#" + cityId + " 不是你的城");
             }
         }
-        for (int cityId : cityIds) {
-            sim.setCityPolicy(cityId, policy);
-        }
-        return ok(actionId, "已把 " + cityIds.size() + " 座城改成" + policy.displayName()
-                + "：" + idList(cityIds));
+        return new PolicyCommand(policy, List.copyOf(cityIds));
     }
 
-    private static AiActionResultPayload orderArmy(SandboxSim sim, int selfPolityId, int actionId,
-            List<String> args) {
+    /** 校验调兵参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
+    private static ArmyCommand parseArmyCommand(SandboxSim sim, int selfPolityId, List<String> args) {
         if (args.isEmpty()) {
-            return fail(actionId, "order_army 缺少 armyId");
+            throw new IllegalArgumentException("order_army 缺少 armyId");
         }
         Integer armyId = parseInt(args.get(0));
         if (armyId == null || armyId <= 0) {
-            return fail(actionId, "armyId 不合法：" + args.get(0));
+            throw new IllegalArgumentException("armyId 不合法：" + args.get(0));
         }
         int targetCityId = 0;
         if (args.size() > 1 && args.get(1) != null && !args.get(1).isBlank()) {
             Integer target = parseInt(args.get(1));
             if (target == null || target < 0) {
-                return fail(actionId, "targetCityId 不合法：" + args.get(1));
+                throw new IllegalArgumentException("targetCityId 不合法：" + args.get(1));
             }
             targetCityId = target;
         }
         var army = sim.army(armyId);
         if (army == null) {
-            return fail(actionId, "军队 #" + armyId + " 不存在");
+            throw new IllegalArgumentException("军队 #" + armyId + " 不存在");
         }
         if (army.polityId != selfPolityId) {
-            return fail(actionId, "军队 #" + armyId + " 不是你的");
+            throw new IllegalArgumentException("军队 #" + armyId + " 不是你的");
         }
         if (targetCityId != 0 && sim.city(targetCityId) == null) {
-            return fail(actionId, "目标城 #" + targetCityId + " 不存在");
+            throw new IllegalArgumentException("目标城 #" + targetCityId + " 不存在");
         }
-        sim.orderArmy(armyId, targetCityId);
-        return ok(actionId, targetCityId == 0
-                ? "军队 #" + armyId + " 原地驻守"
-                : "军队 #" + armyId + " 改去城 #" + targetCityId);
+        return new ArmyCommand(armyId, targetCityId);
+    }
+
+    private static AiActionResultPayload setCityPolicy(SandboxSim sim, int selfPolityId, int actionId,
+            List<String> args) {
+        PolicyCommand command;
+        try {
+            command = parsePolicyCommand(sim, selfPolityId, args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        for (int cityId : command.cityIds()) {
+            sim.setCityPolicy(cityId, command.policy());
+        }
+        return ok(actionId, "已把 " + command.cityIds().size() + " 座城改成" + command.policy().displayName()
+                + "：" + idList(command.cityIds()));
+    }
+
+    private static AiActionResultPayload orderArmy(SandboxSim sim, int selfPolityId, int actionId,
+            List<String> args) {
+        ArmyCommand command;
+        try {
+            command = parseArmyCommand(sim, selfPolityId, args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        sim.orderArmy(command.armyId(), command.targetCityId());
+        return ok(actionId, command.targetCityId() == 0
+                ? "军队 #" + command.armyId() + " 原地驻守"
+                : "军队 #" + command.armyId() + " 改去城 #" + command.targetCityId());
     }
 
     private static AiActionResultPayload sendMail(SandboxSim sim, int selfPolityId, int actionId,

@@ -163,6 +163,55 @@ class AdvisorToolsTest {
         assertFalse(hold.failed, "只给 armyId 应成功（= 原地驻守），实际：" + hold.message);
         assertEquals(7, backend.lastArmyId);
         assertEquals(0, backend.lastTargetCityId, "没给 targetCityId 就是 0（驻守）");
+        assertEquals(0, backend.lastWhenDay, "不写条件就是不限日期");
+        assertEquals(0, backend.lastWhenTroops, "不写条件就是不限兵力");
+    }
+
+    @Test
+    void conditionParamsReachBackend() {
+        FakeBackend backend = new FakeBackend();
+        Recorder reply = new Recorder();
+
+        tool(backend, AdvisorTools.ORDER_ARMY).execute(
+                "{\"armyId\":7,\"targetCityId\":3,\"when_day\":30,\"when_troops\":60}", reply);
+
+        assertFalse(reply.failed, "带条件是合法的，实际：" + reply.message);
+        assertEquals(7, backend.lastArmyId);
+        assertEquals(3, backend.lastTargetCityId);
+        assertEquals(30, backend.lastWhenDay, "when_day 要原样传给后端");
+        assertEquals(60, backend.lastWhenTroops, "when_troops 要原样传给后端");
+
+        Recorder onlyDay = new Recorder();
+        tool(backend, AdvisorTools.SET_CITY_POLICY).execute(
+                "{\"cityIds\":[1,2],\"policy\":\"muster\",\"when_day\":30}", onlyDay);
+        assertFalse(onlyDay.failed, "只给日期也合法，实际：" + onlyDay.message);
+        assertEquals(30, backend.lastWhenDay);
+        assertEquals(0, backend.lastWhenTroops);
+    }
+
+    @Test
+    void negativeConditionIsRejected() {
+        FakeBackend backend = new FakeBackend();
+        Recorder reply = new Recorder();
+
+        tool(backend, AdvisorTools.ORDER_ARMY).execute("{\"armyId\":7,\"when_day\":-1}", reply);
+
+        assertTrue(reply.failed, "负天数要拒，实际：" + reply.message);
+        assertTrue(reply.message.contains("when_day"), "失败文案要点名字段：" + reply.message);
+        assertEquals(0, backend.lastWhenDay, "校验没过就不该打到后端");
+    }
+
+    @Test
+    void conditionIsDeclaredInBothToolSchemas() {
+        for (String name : List.of(AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY)) {
+            AiTool tool = tool(new FakeBackend(), name);
+            String schema = tool.inputSchemaJson();
+            assertTrue(schema.contains("when_day"), name + " 的 schema 要声明 when_day：" + schema);
+            assertTrue(schema.contains("when_troops"), name + " 的 schema 要声明 when_troops：" + schema);
+            assertTrue(tool.description().contains("条件"), name + " 的描述要讲清可以带条件：" + tool.description());
+            assertFalse(schema.matches("(?s).*\"required\":\\[[^]]*\"when_day\"[^]]*].*"),
+                    name + " 的条件参数不该进 required（0 / 省略都合法）：" + schema);
+        }
     }
 
     @Test
@@ -219,6 +268,8 @@ class AdvisorToolsTest {
         int cityPolicyCalls;
         int lastArmyId;
         int lastTargetCityId;
+        int lastWhenDay;
+        int lastWhenTroops;
         int lastToPolityId;
         AdvisorMailKind lastKind;
         String lastText = "";
@@ -241,15 +292,19 @@ class AdvisorToolsTest {
         }
 
         @Override
-        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy) {
+        public AdvisorTools.Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) {
             cityPolicyCalls++;
+            lastWhenDay = whenDay;
+            lastWhenTroops = whenTroops;
             return AdvisorTools.Result.ok("改好了 " + cityIds.size() + " 座");
         }
 
         @Override
-        public AdvisorTools.Result orderArmy(int armyId, int targetCityId) {
+        public AdvisorTools.Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
             lastArmyId = armyId;
             lastTargetCityId = targetCityId;
+            lastWhenDay = whenDay;
+            lastWhenTroops = whenTroops;
             return AdvisorTools.Result.ok("下好令了");
         }
 

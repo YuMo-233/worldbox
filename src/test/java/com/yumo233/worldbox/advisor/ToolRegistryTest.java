@@ -68,8 +68,8 @@ class ToolRegistryTest {
     private static final class QuietBackend implements AdvisorTools.Backend {
         @Override public String worldSummary() { return ""; }
         @Override public String politySummary(int polityId) { return ""; }
-        @Override public Result setCityPolicy(List<Integer> cityIds, CityPolicy policy) { return Result.ok(""); }
-        @Override public Result orderArmy(int armyId, int targetCityId) { return Result.ok(""); }
+        @Override public Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) { return Result.ok(""); }
+        @Override public Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) { return Result.ok(""); }
         @Override public Result sendMail(int toPolityId, AdvisorMailKind kind, String text, boolean confirmed) { return Result.ok(""); }
         @Override public String mailboxText() { return ""; }
         @Override public String allianceText() { return ""; }
