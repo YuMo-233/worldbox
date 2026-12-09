@@ -118,6 +118,12 @@ G394 的读数不是一次性快照，本地能重放。两个前提：① 本�
 G392 构建与 API 兼容、G393 云端四图无回归（含 G264 口径变更说明）、G394 G270 像素判据、G395 版本钉全链一致。
 原排 G386 ~ G389 —— 落笔时 item177（外交面板自适应）先占了 G386 ~ G391，按「编号取现有最大 +1」顺延，条目内容与读数不变。
 
+## 交付
+
+- PR：<https://github.com/YuMo-233/worldbox/pull/59>（base `master`，head `YuMo-233/yumoai-1`），变更面 8 个文件 `564+/16-`（`git diff --stat origin/master...HEAD`）。
+- 云端验证 run：[48222461795](https://github.com/YuMo-233/worldbox/actions/runs/48222461795)（`scene=worldbox/photo-pin`，head `3d8c548`，判据 `PASS 37 / FAIL 0`），artifact `visual-worldbox-124`，四张图在 `worldbox/photo-pin/shots/`。
+- PR CI：[48224141825](https://github.com/YuMo-233/worldbox/actions/runs/48224141825)（head `9e8e5c7`）：`build` job `pass 1m15s`、`game-test` job `success`（sandbox 512 / 1024 都过）。
+
 ## 没做 / 注意事项
 
 - 图只存盘未回看（按纪律）；照片比例、气泡观感这些只能人眼判的部分没有结论，真机终验仍要做。
