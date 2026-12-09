@@ -332,13 +332,17 @@ echo "== 断言 G-PCF-05b：提示带的像素级证明（面板底与文字都�
 # 以及与底色差 > 40 的像素数（小=底上没字）。两个一起才说明「提示真的可见」。
 band_line() { # png gx gy gw gh → png_stats.py --band 的整行输出
   local img="$1" gx="$2" gy="$3" gw="$4" gh="$5"
+  # 必须显式用**本仓库**的 png_stats.py：云端 VB_LIB_DIR 指脚手架副本
+  # （$GITHUB_WORKSPACE/ci-visual/.github/visual/），那份没有 --band，传进去会
+  # 把 "--band" 当文件路径报 FileNotFoundError（第一跑就是这么红的）。
   local py=python3
   command -v "$py" >/dev/null 2>&1 || py=python
-  if command -v cygpath >/dev/null 2>&1; then VB_STATS_PY=$(cygpath -w "$VB_STATS_PY"); fi
-  "$py" "$VB_STATS_PY" "$img" --band "$gx,$gy,$gw,$gh" --bg 14,16,19 --delta 40
+  local stats="$HERE/../../png_stats.py"
+  if command -v cygpath >/dev/null 2>&1; then stats=$(cygpath -w "$stats"); img=$(cygpath -w "$img"); fi
+  "$py" "$stats" "$img" --band "$gx,$gy,$gw,$gh" --bg 14,16,19 --delta 40
 }
 band_field() { echo "$1" | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2; }
-if [ -n "$YHW" ] && [ -n "${VB_STATS_PY:-}" ]; then
+if [ -n "$YHW" ] && [ -f "$HERE/../../png_stats.py" ]; then
   BSCALE=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
   BSCALE=${BSCALE:-1}
   BX=$(awk -v a="$YHX" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
