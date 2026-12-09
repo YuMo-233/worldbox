@@ -92,7 +92,9 @@ public final class EngineHintGuard {
             setStyle(hint, "word-break", "break-all");
             setStyle(hint, "overflow", "visible");
             setStyle(hint, "text-overflow", "clip");
-            // 兜底：即便 flex 的 stretch 没把 hint 撑满面板内容宽，也不许超出面板。
+            // 给别的引擎（和以后修好百分比 max-width 的 AUI）留的保险。AUI 1.3.2 里
+            // clampScaleWidth 只吃裸长度、百分比会被静默跳过（见 hud.css 文件头注释），
+            // 所以真正保证「不超面板」的是列向 flex 的 stretch + 文本按自身宽折行。
             setStyle(hint, "max-width", "100%");
         }
     }
