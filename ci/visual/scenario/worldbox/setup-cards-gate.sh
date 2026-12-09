@@ -255,7 +255,9 @@ assert_eq "04 视口（13px 大档）" "$(viewport_line 04)" "vw=768 vh=432"
 # 卡的可用宽按实测面板宽反算，不写死：面板内容宽 = 面板宽 - 2×padding - 2×border；
 # 卡内容宽 = 面板内容宽 × 49%（.wb-card width:49%）- 卡左右 padding - 卡 border。
 for VIEW in 01 02 03 04; do
-  case "$VIEW" in 01|02) VW=427; VH=240; PAD=6 ;; *) VW=768; VH=432; PAD=12 ;; esac
+  # CARD_PAD = .wb-card 的左右 padding 和（小档 padding:3px 4px ⇒ 8，大档 padding:6px 8px ⇒ 16）；
+  # 再减 2 是卡的 border。小档与大档各按自己的 padding 扣，别共用一个 -8-2（那是小档的数，大档会算宽 8px）。
+  case "$VIEW" in 01|02) VW=427; VH=240; PAD=6; CARD_PAD=8 ;; *) VW=768; VH=432; PAD=12; CARD_PAD=16 ;; esac
   panel=$(box_line "$VIEW" '#setup')
   if [ -z "$panel" ]; then bad "$VIEW 面板框" "读数里没有 #setup 的框"; continue; fi
   px=$(echo "$panel" | cut -d' ' -f1); py=$(echo "$panel" | cut -d' ' -f2)
@@ -267,7 +269,7 @@ for VIEW in 01 02 03 04; do
     bad "$VIEW 面板出视口" "$panel viewport=${VW}x${VH}"
   fi
   right=$(awk -v x="$px" -v w="$pw" 'BEGIN { printf "%.1f", x + w }')
-  cardw=$(awk -v w="$pw" -v pad="$PAD" 'BEGIN { printf "%.2f", 0.49 * (w - 2 * pad - 2) - 8 - 2 }')
+  cardw=$(awk -v w="$pw" -v pad="$PAD" -v cpad="$CARD_PAD" 'BEGIN { printf "%.2f", 0.49 * (w - 2 * pad - 2) - cpad - 2 }')
   echo "  $VIEW 面板宽 $pw → 一张卡的可用宽 $cardw（$([ "$PAD" = 6 ] && echo 9px档 || echo 13px档)）" | tee -a "$GATE_RESULT"
   worst=0
   worstbox=""
