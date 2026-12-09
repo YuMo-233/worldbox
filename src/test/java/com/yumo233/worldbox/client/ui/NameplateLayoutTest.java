@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,7 +15,8 @@ import org.joml.Vector3f;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.FontMetrics;
 
 /**
- * {@link NameplateLayout} 的纯数学部分：模式滞回、飘带形状、牌面尺寸、120 块取舍、重叠避让。
+ * {@link NameplateLayout} 的纯数学部分：模式滞回、飘带形状、牌面尺寸、候选取舍（不再限量）、
+ * 重叠避让、距离淡出（近/中/远三档 + 沙盘不衰减）、同盟拼图格数。
  */
 class NameplateLayoutTest {
 
@@ -119,8 +121,12 @@ class NameplateLayoutTest {
                 "正交段不设距离上限");
     }
 
+    /**
+     * 屏幕外的剔掉、选中的留到最后画，其余 <b>全留</b>：item 188 起取消「最近 5 个 / 最多 120 块」
+     * 这类数量上限，远近改由透明度表达（{@link NameplateLayout#fadeAlpha}），所以 300 块一个不少。
+     */
     @Test
-    void offScreenAndSelectionAndCap() {
+    void offScreenAndSelectionAndNoCap() {
         List<NameplateLayout.Candidate> candidates = new ArrayList<>();
         candidates.add(new NameplateLayout.Candidate(1, 1, 10.0, 5000, false, false));
         candidates.add(new NameplateLayout.Candidate(1, 2, 900.0, 1, true, true));
@@ -130,10 +136,12 @@ class NameplateLayoutTest {
         List<NameplateLayout.Candidate> chosen =
                 NameplateLayout.choose(candidates, NameplateLayout.Mode.ORTHO);
 
-        assertEquals(NameplateLayout.MAX_PLATES, chosen.size(), "每帧最多 120 块");
+        assertEquals(301, chosen.size(), "取消数量上限：屏内候选一块不少（选中 1 块 + 300 块）");
         assertFalse(chosen.stream().anyMatch(candidate -> candidate.id() == 1), "屏幕外的要剔除");
-        assertTrue(chosen.stream().anyMatch(NameplateLayout.Candidate::selected), "选中的先占名额");
+        assertTrue(chosen.stream().anyMatch(NameplateLayout.Candidate::selected), "选中的一定在");
         assertEquals(chosen.get(chosen.size() - 1).id(), 2, "选中的画在最上层（最后画）");
+        // 人口多的排前面（RANK 只决定顺序，不再决定名额）
+        assertEquals(399, chosen.get(0).id(), "人口最多的（300）排第一");
     }
 
     @Test
@@ -262,11 +270,118 @@ class NameplateLayoutTest {
         assertEquals(64, NameplateLayout.BANNER_MIN_WIDTH_PIXELS);
         assertEquals(11, NameplateLayout.CREST_RADIUS_PIXELS);
         assertEquals(1.25, NameplateLayout.SCREEN_SCALE, 1.0E-9);
-        assertEquals(120, NameplateLayout.MAX_PLATES);
+        // item 188 的装饰尺寸沿用旧实现（commit cc22310^）的口径，改动会挪动所有牌的版面
+        assertEquals(18, NameplateLayout.AVATAR_SIZE_PIXELS, "头像 18 牌面像素（旧 AVATAR_SIZE=18F）");
+        assertEquals(4, NameplateLayout.AVATAR_X_PIXELS);
+        assertEquals(6.0F, NameplateLayout.CROWN_BADGE_PIXELS, 1.0E-6, "皇冠角标 = 头像的 1/3");
+        assertEquals(12, NameplateLayout.ARMY_FLAG_PIXELS);
+        assertEquals(24, NameplateLayout.ARMY_FLAG_X_PIXELS, "军旗紧贴头像右侧");
+        assertEquals(38, NameplateLayout.ARMY_TEXT_START_PIXELS, "军旗右边才起文字");
+        assertEquals(11, NameplateLayout.ALLY_CELL_PIXELS, "同盟一格 11 牌面像素（旧口径）");
+        assertEquals(5, NameplateLayout.MAX_ALLY_CELLS);
     }
 
-    private static void assertVectorEquals(Vector3f expected, Vector3f actual) {
-        assertEquals((double) expected.x, (double) actual.x, 1.0E-5, "x");
+    // ------------------------------------------------------------ 距离淡出（item 188 §二）
+
+    /** 近档：{@code d <= near} 全实。 */
+    @Test
+    void fadeAlphaIsOpaqueInsideNear() {
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(0.0, 60.0, 160.0, 0.25), 1.0E-6);
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(59.9, 60.0, 160.0, 0.25), 1.0E-6);
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(60.0, 60.0, 160.0, 0.25), 1.0E-6,
+                "刚好 near 仍算全实（工单：d <= near → 1.0）");
+    }
+
+    /** 远档：{@code d >= far} 停在最低不透明度，<b>不消失</b>（0.25，不是 0）。 */
+    @Test
+    void fadeAlphaStopsAtFloorBeyondFar() {
+        assertEquals(0.25F, NameplateLayout.fadeAlpha(160.0, 60.0, 160.0, 0.25), 1.0E-6,
+                "刚好 far 就压到最低");
+        assertEquals(0.25F, NameplateLayout.fadeAlpha(900.0, 60.0, 160.0, 0.25), 1.0E-6,
+                "再远也不消失，保留 25%");
+    }
+
+    /** 中间档：线性插值，中点正好是 (1 + floor) / 2。 */
+    @Test
+    void fadeAlphaInterpolatesLinearlyBetweenNearAndFar() {
+        assertEquals(0.625F, NameplateLayout.fadeAlpha(110.0, 60.0, 160.0, 0.25), 1.0E-6,
+                "中间点 = (1.0 + 0.25) / 2");
+        assertEquals(0.85F, NameplateLayout.fadeAlpha(80.0, 60.0, 160.0, 0.25), 1.0E-5);
+        // 单调递减：远的一定不比近的实
+        float previous = NameplateLayout.fadeAlpha(60.0, 60.0, 160.0, 0.25);
+        for (double d = 61.0; d <= 160.0; d += 1.0) {
+            float current = NameplateLayout.fadeAlpha(d, 60.0, 160.0, 0.25);
+            assertTrue(current <= previous + 1.0E-6F, "距离变远不能反而更实（d=" + d + "）");
+            assertTrue(current >= 0.25F - 1.0E-6F, "不得低于最低不透明度");
+            previous = current;
+        }
+    }
+
+    /** 配置写坏（far <= near）时退化成阶跃，不产生 NaN / 反向插值。 */
+    @Test
+    void fadeAlphaDegradesToStepWhenFarNotGreaterThanNear() {
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(50.0, 60.0, 60.0, 0.25), 1.0E-6);
+        assertEquals(0.25F, NameplateLayout.fadeAlpha(70.0, 60.0, 60.0, 0.25), 1.0E-6);
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(10.0, 160.0, 60.0, 0.25), 1.0E-6,
+                "near/far 写反时按 near 那档当界");
+    }
+
+    /** 最低不透明度越界也夹回 [0,1]。 */
+    @Test
+    void fadeAlphaClampsFloor() {
+        assertEquals(0.0F, NameplateLayout.fadeAlpha(999.0, 60.0, 160.0, -3.0), 1.0E-6);
+        assertEquals(1.0F, NameplateLayout.fadeAlpha(999.0, 60.0, 160.0, 7.0), 1.0E-6);
+        assertEquals(0.0F, NameplateLayout.fadeAlpha(999.0, 60.0, 160.0, Double.NaN), 1.0E-6,
+                "NaN 当 0 处理，别让整块牌变成 NaN 色");
+    }
+
+    /** 沙盘（正交）段恒 1.0：主人 2026-12-10 定「沙盘模式不做透明度衰减」。 */
+    @Test
+    void viewAlphaIsFullyOpaqueInOrtho() {
+        assertEquals(1.0F, NameplateLayout.viewAlpha(0.25F, 1.0F), 1.0E-6,
+                "正交权重 1 时必须完全不透明，哪怕透视档算出来是 0.25");
+        assertEquals(1.0F, NameplateLayout.viewAlpha(0.0F, 1.0F), 1.0E-6);
+        assertEquals(0.25F, NameplateLayout.viewAlpha(0.25F, 0.0F), 1.0E-6,
+                "纯透视段照用透视档");
+    }
+
+    /** 过渡期按正交权重线性混合，不能硬跳。 */
+    @Test
+    void viewAlphaBlendsLinearlyDuringTransition() {
+        assertEquals(0.625F, NameplateLayout.viewAlpha(0.25F, 0.5F), 1.0E-6,
+                "半过渡 = (0.25 + 1.0) / 2");
+        float previous = NameplateLayout.viewAlpha(0.25F, 0.0F);
+        for (float w = 0.0F; w <= 1.0F; w += 0.05F) {
+            float current = NameplateLayout.viewAlpha(0.25F, w);
+            assertTrue(current >= previous - 1.0E-6F, "朝着沙盘走只能更实，不能更虚（w=" + w + "）");
+            previous = current;
+        }
+    }
+
+    /** 整牌淡出靠顶点色的 alpha 位，缩放不能碰 RGB。 */
+    @Test
+    void scaleAlphaOnlyTouchesAlphaChannel() {
+        int argb = 0xFF12AB34;
+        assertEquals(argb, NameplateLayout.scaleAlpha(argb, 1.0F), "alpha=1 原样返回（避免 0xFF 反复乘出 0xFE）");
+        assertEquals(0x4012AB34, NameplateLayout.scaleAlpha(argb, 0.25F), "0xFF × 0.25 ≈ 0x40，RGB 不动");
+        assertEquals(0x0012AB34, NameplateLayout.scaleAlpha(argb, 0.0F));
+        assertEquals(0xFF12AB34, NameplateLayout.scaleAlpha(argb, 2.0F), "超过 1 按 1");
+        assertEquals(0x0012AB34, NameplateLayout.scaleAlpha(argb, -1.0F), "负数按 0");
+        // 半透明底色的牌再乘一次淡出：alpha 相乘，不是覆盖
+        assertEquals(0x20FFFFFF, NameplateLayout.scaleAlpha(0x80FFFFFF, 0.25F));
+    }
+
+    /** 同盟拼图格数：最多 5 格，超出时最后一格留给「+N」。 */
+    @Test
+    void allyCellsCapsAtFiveWithOverflow() {
+        assertArrayEquals(new int[] {0, 0}, NameplateLayout.allyCells(0), "没有玩家成员就不画");
+        assertArrayEquals(new int[] {1, 0}, NameplateLayout.allyCells(1));
+        assertArrayEquals(new int[] {5, 0}, NameplateLayout.allyCells(5), "恰好 5 个全画，不提示");
+        assertArrayEquals(new int[] {4, 2}, NameplateLayout.allyCells(6), "6 个 → 4 个头 + 「+2」");
+        assertArrayEquals(new int[] {4, 12}, NameplateLayout.allyCells(16), "16 个 → 4 个 + 「+12」");
+    }
+
+    private static void assertVectorEquals(Vector3f expected, Vector3f actual) {        assertEquals((double) expected.x, (double) actual.x, 1.0E-5, "x");
         assertEquals((double) expected.y, (double) actual.y, 1.0E-5, "y");
         assertEquals((double) expected.z, (double) actual.z, 1.0E-5, "z");
     }

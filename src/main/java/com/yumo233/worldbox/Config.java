@@ -142,6 +142,29 @@ public class Config {
                     "Recycling uses radius + 4 blocks so mobs do not flicker in and out at the edge.")
             .defineInRange("residentEntityRadius", 64, 8, 256);
 
+    // ---- 名牌距离淡出（Item 188）----
+    // 近景（透视）段按相机到城中心的欧氏距离给整块牌配透明度：near 内全实、far 外最虚。
+    // 沙盘俯瞰（正交）段不做衰减，恒 1.0（主人 2026-12-10 定），过渡期按相位线性混合。
+    public static final ModConfigSpec.DoubleValue NAMEPLATE_FADE_NEAR_BLOCKS = BUILDER
+            .comment("名牌距离淡出的起始距离（格），默认 60。范围 8 ~ 512。",
+                    "相机到城/军队中心的距离不超过它就是全实（alpha 1.0）。",
+                    "只在近景（透视）段生效；沙盘俯瞰段不衰减。",
+                    "Distance where nameplates start fading out, in blocks (default 60, range 8-512).",
+                    "Plates closer than this are fully opaque; only applies to the near (perspective) view.")
+            .defineInRange("nameplateFadeNearBlocks", 60.0, 8.0, 512.0);
+
+    public static final ModConfigSpec.DoubleValue NAMEPLATE_FADE_FAR_BLOCKS = BUILDER
+            .comment("名牌距离淡出的终止距离（格），默认 160。范围 8 ~ 1600。",
+                    "从 nameplateFadeNearBlocks 到这里线性变虚，到这里之后恒为 nameplateFadeMinAlpha。",
+                    "Distance where nameplates reach their minimum opacity, in blocks (default 160, range 8-1600).",
+                    "Opacity decreases linearly from nameplateFadeNearBlocks to here, then stays at the minimum.")
+            .defineInRange("nameplateFadeFarBlocks", 160.0, 8.0, 1600.0);
+
+    public static final ModConfigSpec.DoubleValue NAMEPLATE_FADE_MIN_ALPHA = BUILDER
+            .comment("名牌最虚时的透明度，默认 0.25（保留四分之一，不完全消失）。范围 0.05 ~ 1.0；1.0 = 关掉淡出。",
+                    "Minimum nameplate opacity (default 0.25, range 0.05-1.0; 1.0 disables fading).")
+            .defineInRange("nameplateFadeMinAlpha", 0.25, 0.05, 1.0);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     // ---- 客户端（只管画面，服务端不读）----

@@ -86,14 +86,54 @@ public final class NameplateTextLayout {
      * @param width             牌面宽（GUI 像素）——飘带宽度自适应后的结果
      * @param height            牌面高（GUI 像素）
      * @param plateWidthPixels  飘带宽度（牌面像素），{@link #layout} 拿它算 u
+     * @param playerUuid        该城/该军队所属玩家的 UUID（空串 = 没有玩家，玩家头走默认皮肤）
+     * @param allyUuids         同盟成员的玩家 UUID（已去重、已剔空），画拼图用；非同盟 / 无成员时为空
+     * @param alpha             本帧整块牌的透明度（{@link NameplateLayout#viewAlpha} 的结果）
      */
     public record Entry(int kind, String name, int population, int troops, String target,
             boolean capital, int color, int plateWidthPixels,
-            double left, double top, double width, double height) {
+            double left, double top, double width, double height,
+            String playerUuid, java.util.List<String> allyUuids, float alpha) {
+
+        /** 老口径（无头像 / 无同盟 / 全实）的兼容构造：单测与几何用例还在用它。 */
+        public Entry(int kind, String name, int population, int troops, String target,
+                boolean capital, int color, int plateWidthPixels,
+                double left, double top, double width, double height) {
+            this(kind, name, population, troops, target, capital, color, plateWidthPixels,
+                    left, top, width, height, "", java.util.List.of(), 1.0F);
+        }
+
+        public Entry {
+            playerUuid = playerUuid == null ? "" : playerUuid;
+            allyUuids = allyUuids == null ? java.util.List.of() : java.util.List.copyOf(allyUuids);
+            alpha = Math.max(0.0F, Math.min(1.0F, alpha));
+        }
     }
 
     /** 文字宽度，量纲 = 字体像素（原版 {@code Font#width} 的返回值）。 */
     public record FontMetrics(int name, int population, int troops, int target) {
+    }
+
+    /** 设备像素方块（屏幕左上角原点，y 向下）。{@code size = 0} 表示没有这个装饰。 */
+    public record Rect(int x, int y, int size) {
+        public boolean present() {
+            return size > 0;
+        }
+    }
+
+    /**
+     * 同盟拼图条带（设备像素）。挂在飘带下沿之外，右对齐。
+     *
+     * @param cellSize 格的边长（设备像素；格间距由调用方按牌面像素口径算）
+     * @param cells    要画几格成员头像
+     * @param overflow 没画出来的成员数（>0 时最后一格画「+N」角标）
+     * @param badgeX  「+N」角标的左上角；{@code overflow = 0} 时无意义
+     * @param badgeY  「+N」角标的左上角
+     */
+    public record AllyStrip(int x, int y, int cellSize, int cells, int overflow, int badgeX, int badgeY) {
+        public boolean present() {
+            return cells > 0 || overflow > 0;
+        }
     }
 
     /**
@@ -101,14 +141,21 @@ public final class NameplateTextLayout {
      *
      * @param guiScale   本帧的 GUI 缩放（≥1）
      * @param fontDev    1 个字体像素 = {@code fontDev} 个<b>设备</b>像素（整数，G240 判据）
-     * @param textColor  本牌文字用的 ARGB（王国色）
+     * @param textColor  本牌文字用的 ARGB（王国色，alpha 已乘进淡出）
+     * @param alpha      整块牌的透明度（淡出用它套住装饰与文字）
+     * @param avatar     玩家皮肤头（设备像素方块，{@code size = 0} 表示这块牌不戴头）
+     * @param crown      首都的皇冠角标（设备像素方块，{@code size = 0} 表示不是首都）
+     * @param flag       军牌的军旗图标（设备像素方块，{@code size = 0} 表示不是军牌）
+     * @param allies     同盟拼图条带（{@code cells = 0} 且 {@code overflow = 0} 表示不画）
      */
     public record Layout(int left, int top, int width, int height, int guiScale,
             int fontDev, int textColor,
             int nameX, int nameY, int nameMaxFontPx,
             int popX, int popY,
             int arrowX, int targetX, int targetY, boolean drawTarget, int targetMaxFontPx,
-            int crestX, int crestY, int crestSize) {
+            int crestX, int crestY, int crestSize,
+            float alpha,
+            Rect avatar, Rect crown, Rect flag, AllyStrip allies) {
 
         /** 1 个字体像素 = 几个设备像素（G240 判据：整数）。 */
         public int nameDevicePerFontPixel() {
@@ -150,14 +197,16 @@ public final class NameplateTextLayout {
     }
 
     /**
-     * 飘带宽度：纹章 + 文字 + 空档 + 右端尖角，按文字长度自适应，牌面像素。
+     * 飘带宽度：左边的小装饰 + 文字 + 空档 + 右端尖角，按文字长度自适应，牌面像素。
      *
-     * <p>城牌 = {@code 名字 + 人口}，军牌 = {@code 名字 + (箭头 + 目的地)}。宽度下限
+     * <p>城牌 = {@code 头像/纹章 + 城名 + 人口}，军牌 = {@code 头像 + 军旗 + 军名 + (箭头 + 目的地)}。
+     * 军牌因为左边多一个军旗，文字左边沿比城牌靠右
+     * （{@link NameplateLayout#ARMY_TEXT_START_PIXELS}）。宽度下限
      * {@link NameplateLayout#BANNER_MIN_WIDTH_PIXELS}。渲染器拿它定世界层四边形的大小，
      * 同一套数字也喂给 {@link #layout}，所以字和飘带不会各说各话。</p>
      */
     public static int bannerWidth(FontMetrics metrics, int kind) {
-        int width = (int) Math.ceil(TEXT_START) + textPlatePixels(metrics.name());
+        int width = (int) Math.ceil(textStart(kind)) + textPlatePixels(metrics.name());
         if (kind == NameplateRenderer.KIND_CITY) {
             // 城牌：城名 + 一格空档 + 人口
             width += (int) Math.ceil(GAP) + textPlatePixels(metrics.population());
@@ -168,6 +217,19 @@ public final class NameplateTextLayout {
         }
         width += (int) Math.ceil(TIP) + (int) Math.ceil(RIGHT_PAD);
         return Math.max(NameplateLayout.BANNER_MIN_WIDTH_PIXELS, width);
+    }
+
+    /**
+     * 文字左边沿（牌面像素）：左边的装饰之后留 2 像素。
+     *
+     * <p>城牌 / 首都牌左边是纹章圆盘或头像（宽度同为 22），军牌左边多一个军旗图标，
+     * 所以军牌用 {@link NameplateLayout#ARMY_TEXT_START_PIXELS}，城牌用
+     * {@link #TEXT_START}。两个常数都由装饰本身的位置推出来，加装饰时只改这一处。</p>
+     */
+    public static float textStart(int kind) {
+        return kind == NameplateRenderer.KIND_ARMY
+                ? NameplateLayout.ARMY_TEXT_START_PIXELS
+                : TEXT_START;
     }
 
     /** 字体像素 → 牌面像素，向上取整（宁可宽一点，也别把字压到尖角上）。 */
@@ -185,7 +247,21 @@ public final class NameplateTextLayout {
      * 免得快照里的半透明色把字洗淡。</p>
      */
     public static int textColor(int polityArgb) {
-        return 0xFF000000 | (polityArgb & 0x00FFFFFF);
+        return textColor(polityArgb, 1.0F);
+    }
+
+    /**
+     * 文字颜色，按本帧透明度缩过 alpha。
+     *
+     * <p>字在 GUI 层用顶点 ARGB 画（{@code Font#adjustColor} 会保留 alpha），所以整块牌的
+     * 淡出能跟着字一起走，不需要别的叠加手段。{@code alpha = 1} 时与
+     * {@link #textColor(int)} 同值。</p>
+     *
+     * @param polityArgb 王国色
+     * @param alpha      本帧整块牌的透明度，0..1
+     */
+    public static int textColor(int polityArgb, float alpha) {
+        return NameplateLayout.scaleAlpha(0xFF000000 | (polityArgb & 0x00FFFFFF), alpha);
     }
 
     /**
@@ -234,7 +310,7 @@ public final class NameplateTextLayout {
         // GUI 缩放 1/2（主人常用）时 18 ≤ 25，这条不生效；缩放 ≥3 时按剩下的高度收。
         fontDev = Math.min(fontDev, Math.max(1, (height - 2) / GLYPH_LINE_PX));
 
-        int nameX = left + px(TEXT_START, u);
+        int nameX = left + px(textStart(entry.kind()), u);
         // 这一行在牌面里垂直居中
         int nameY = top + (height - GLYPH_LINE_PX * fontDev) / 2;
 
@@ -265,17 +341,62 @@ public final class NameplateTextLayout {
             nameMaxFontPx = Math.max(1, (Math.min(targetX, textLimit) - gap - nameX) / fontDev);
         }
 
-        // 纹章圆盘扣在飘带左端：圆心在左边缘往里 CREST_RADIUS 处，图标居中
-        int crestSize = iconPx(CREST_ICON, u);
-        int crestRadius = px(NameplateLayout.CREST_RADIUS_PIXELS, u);
-        int crestX = left + crestRadius - crestSize / 2;
-        int crestY = top + height / 2 - crestSize / 2;
+        // 左端的装饰：首都与军牌戴玩家皮肤头，普通城仍用纹章圆盘。
+        // 头像（18×18，垂直居中，左沿离飘带左边缘 4 牌面像素）——位置照
+        // NameplateLayout.AVATAR_X_PIXELS / AVATAR_SIZE_PIXELS 算，渲染器世界层用同一套常数。
+        boolean avatarOn = entry.capital() || entry.kind() == NameplateRenderer.KIND_ARMY;
+        int avatarSize = avatarOn ? iconPx(NameplateLayout.AVATAR_SIZE_PIXELS, u) : 0;
+        int avatarX = avatarSize > 0 ? left + px(NameplateLayout.AVATAR_X_PIXELS, u) : 0;
+        int avatarY = avatarSize > 0 ? top + height / 2 - avatarSize / 2 : 0;
 
-        return new Layout(left, top, width, height, scale, fontDev, textColor(entry.color()),
+        // 普通城的纹章圆盘里的图标（首都的圆盘换成了头像，军牌左边挂的是军旗，都没有这个）
+        int crestSize = 0;
+        int crestX = 0;
+        int crestY = 0;
+        if (!avatarOn) {
+            crestSize = iconPx(CREST_ICON, u);
+            int crestRadius = px(NameplateLayout.CREST_RADIUS_PIXELS, u);
+            crestX = left + crestRadius - crestSize / 2;
+            crestY = top + height / 2 - crestSize / 2;
+        }
+
+        // 首都的皇冠角标：贴在头像右上角内侧，约为头像直径的 1/3
+        int crownSize = avatarOn && entry.capital() ? iconPx(NameplateLayout.CROWN_BADGE_PIXELS, u) : 0;
+        int crownX = crownSize > 0 ? avatarX + avatarSize - crownSize : 0;
+        int crownY = crownSize > 0 ? avatarY : 0;
+
+        // 军牌的军旗：在头像右边，同一行高度
+        int flagSize = entry.kind() == NameplateRenderer.KIND_ARMY ? iconPx(NameplateLayout.ARMY_FLAG_PIXELS, u) : 0;
+        int flagX = flagSize > 0 ? left + px(NameplateLayout.ARMY_FLAG_X_PIXELS, u) : 0;
+        int flagY = flagSize > 0 ? top + height / 2 - flagSize / 2 : 0;
+
+        // 同盟拼图条带：挂在飘带下沿之外，右对齐；最多 MAX_ALLY_CELLS 格，多出来的一格画「+N」
+        int[] ally = NameplateLayout.allyCells(entry.allyUuids().size());
+        int allyCells = ally[0];
+        int allyOverflow = ally[1];
+        int allyCellSize = iconPx(NameplateLayout.ALLY_CELL_SIZE_PIXELS, u);
+        int allyX = 0;
+        int allyY = 0;
+        int allyBadgeX = 0;
+        int allyBadgeY = 0;
+        if (allyCells > 0 || allyOverflow > 0) {
+            allyX = left + width - px(RIGHT_PAD, u) - (allyCells + (allyOverflow > 0 ? 1 : 0))
+                    * allyCellSize;
+            allyY = top + height + px(NameplateLayout.ALLY_STRIP_TOP_PIXELS - NameplateLayout.PLATE_HEIGHT_PIXELS / 2F, u);
+            allyBadgeX = allyX + allyCells * allyCellSize;
+            allyBadgeY = allyY;
+        }
+
+        return new Layout(left, top, width, height, scale, fontDev, textColor(entry.color(), entry.alpha()),
                 snap(nameX, scale), snap(nameY, scale), nameMaxFontPx,
                 snap(popX, scale), snap(nameY, scale),
                 snap(arrowX, scale), snap(targetX, scale), snap(nameY, scale), drawTarget, targetMaxFontPx,
-                snap(crestX, scale), snap(crestY, scale), crestSize);
+                snap(crestX, scale), snap(crestY, scale), crestSize,
+                entry.alpha(),
+                new Rect(avatarX, avatarY, avatarSize),
+                new Rect(crownX, crownY, crownSize),
+                new Rect(flagX, flagY, flagSize),
+                new AllyStrip(allyX, allyY, allyCellSize, allyCells, allyOverflow, allyBadgeX, allyBadgeY));
     }
 
     /**

@@ -15,9 +15,11 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ui.NameplateTextLayout.AllyStrip;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Entry;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.FontMetrics;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Layout;
+import com.yumo233.worldbox.client.ui.NameplateTextLayout.Rect;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -103,6 +105,22 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         }
     }
 
+    /**
+     * 一块牌的字与图标。分工是定死的：
+     *
+     * <ul>
+     *   <li><b>普通城</b>：圆形纹章里叠高清城图标（{@code city.png}）。</li>
+     *   <li><b>首都</b>：左端是玩家皮肤头（世界层 {@code NameplateRenderer#drawAvatars} 贴的），
+     *       这一层只补一个<b>皇冠角标</b>压在头像右上角内侧（item 188 §一.2）。</li>
+     *   <li><b>军牌</b>：同样戴玩家皮肤头，右边加一个军旗图标 {@code army.png}（§一.4）。</li>
+     *   <li><b>同盟拼图</b>：成员头像在世界层贴（最近邻放大），这一层只管画不下的「+N」角标（§一.5）。</li>
+     * </ul>
+     *
+     * <p>淡出分两条路：图标是 {@code blit}（原版没有顶点色，叠不了 alpha），只能靠
+     * {@code graphics.setColor(1,1,1,alpha)} 套住；文字走 ARGB 顶点色（{@code Font#adjustColor}
+     * 保留 alpha），不受 shader 色影响。所以顺序必须是「先 setColor 画图标 → flush → 复位成白 →
+     * 再画文字」，否则文字会被再乘一次 alpha（0.25² = 0.06，等于看不见）。</p>
+     */
     private static void draw(GuiGraphics graphics, Font font, Entry entry, int guiScale) {
         // 四个字段量的都是「几个字体像素宽」，与渲染器算飘带宽度时喂的同一套数字
         FontMetrics metrics = new FontMetrics(
@@ -116,11 +134,34 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
             return;
         }
 
-        // 纹章里的小图案：首都戴冠，普通城用城徽，军队用军徽
-        ResourceLocation crestIcon = entry.kind() == NameplateRenderer.KIND_CITY
-                ? (entry.capital() ? ICON_CROWN : ICON_CITY)
-                : ICON_ARMY;
-        blitIcon(graphics, crestIcon, layout.crestX(), layout.crestY(), layout.crestSize(), guiScale);
+        float alpha = layout.alpha();
+        // 淡出：setColor 改的是全局 shader 色，画完必须复位，否则后面所有 GUI 绘制跟着变透明
+        boolean faded = alpha < 1.0F;
+        if (faded) {
+            graphics.setColor(1.0F, 1.0F, 1.0F, alpha);
+        }
+        try {
+            // 纹章小图案：只有「不戴头」的普通城画城徽。首都 / 军牌的左端已被世界层的
+            // 皮肤头占掉，再叠图标会糊在脸上。
+            if (layout.crestSize() > 0) {
+                blitIcon(graphics, ICON_CITY, layout.crestX(), layout.crestY(), layout.crestSize(), guiScale);
+            }
+            if (layout.crown().present()) {
+                // 皇冠角标：贴头像右上角内侧，约 1/3 头像直径（§一.2）
+                Rect crown = layout.crown();
+                blitIcon(graphics, ICON_CROWN, crown.x(), crown.y(), crown.size(), guiScale);
+            }
+            if (layout.flag().present()) {
+                // 军旗：头在左、旗在头右侧，同一块牌面内（§一.4）
+                Rect flag = layout.flag();
+                blitIcon(graphics, ICON_ARMY, flag.x(), flag.y(), flag.size(), guiScale);
+            }
+        } finally {
+            if (faded) {
+                graphics.flush();
+                graphics.setColor(1.0F, 1.0F, 1.0F, 1.0F);
+            }
+        }
 
         // 城名（王国色 + 深色投影，原版点阵字）
         String name = font.plainSubstrByWidth(entry.name(), layout.nameMaxFontPx());
@@ -137,6 +178,15 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
                     layout.rowDevicePerFontPixel(), guiScale);
             String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
             drawText(graphics, font, target, layout.targetX(), layout.targetY(), layout.textColor(),
+                    layout.rowDevicePerFontPixel(), guiScale);
+        }
+
+        AllyStrip allies = layout.allies();
+        if (allies.present() && allies.overflow() > 0) {
+            // 同盟拼图放不下的成员：最后一格写「+N」。底色是飘带外的地形，
+            // 用白色 + 原版投影，深色浅色地形上都读得出来（王国色在草地上会糊）。
+            drawText(graphics, font, "+" + allies.overflow(), allies.badgeX(), allies.badgeY(),
+                    NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha),
                     layout.rowDevicePerFontPixel(), guiScale);
         }
     }
