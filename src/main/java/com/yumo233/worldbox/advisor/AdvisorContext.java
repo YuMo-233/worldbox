@@ -35,7 +35,7 @@ public final class AdvisorContext {
     /** 最近事件最多几条。 */
     public static final int MAX_EVENT_LINES = 10;
     /** 整段上下文最多多少字符。 */
-    public static final int MAX_CHARS = 1200;
+    public static final int MAX_CHARS = 1400;
     /** 没进对局 / 找不到自己的王国时的回话。 */
     public static final String NOT_IN_GAME = "玩家不在对局中";
 
@@ -66,16 +66,48 @@ public final class AdvisorContext {
             return NOT_IN_GAME;
         }
         EventText resolver = text == null ? RAW : text;
+
+        String rendered = render(snapshot, self, resolver, MAX_CITY_LINES, MAX_EVENT_LINES);
+        if (rendered.length() <= MAX_CHARS) {
+            return rendered;
+        }
+        // 先砍最旧的事件：从少留一条开始试，直到事件全砍。
+        int keptEvents = Math.min(MAX_EVENT_LINES, snapshot.events().size());
+        while (keptEvents > 0) {
+            keptEvents--;
+            rendered = render(snapshot, self, resolver, MAX_CITY_LINES, keptEvents);
+            if (rendered.length() <= MAX_CHARS) {
+                return rendered;
+            }
+        }
+        // 还不够就砍城明细，多出来的并进「另 N 座」折叠行。
+        for (int cityLines = MAX_CITY_LINES - 1; cityLines >= 0; cityLines--) {
+            rendered = render(snapshot, self, resolver, cityLines, 0);
+            if (rendered.length() <= MAX_CHARS) {
+                return rendered;
+            }
+        }
+        return clamp(rendered);
+    }
+
+    /** 按给定的城明细行数与事件条数拼一次完整上下文。 */
+    private static String render(SimSnapshot snapshot, PolityInfo self, EventText resolver,
+            int maxCityLines, int maxEventLines) {
         List<String> lines = new ArrayList<>();
 
         lines.add("第 " + snapshot.day() + " 天，速度 x" + snapshot.speed()
                 + "，阶段 " + SimSnapshot.phaseName(snapshot.phase()));
 
-        List<CityInfo> cities = citiesOf(snapshot, selfPolityId);
-        lines.add("我是「" + self.name() + "」(#" + self.id() + ")：" + self.cityCount() + " 城，总兵 "
-                + self.totalTroops() + "，粮 " + sumFood(cities));
+        List<CityInfo> allCities = snapshot.cities();
+        List<CityInfo> cities = citiesOf(snapshot, self.id());
+        lines.add("世界：共 " + allCities.size() + " 座城、" + sumPopulation(allCities) + " 人、"
+                + snapshot.polities().size() + " 个国；我占 " + cities.size() + " 座、"
+                + sumPopulation(cities) + " 人");
 
-        int shown = Math.min(cities.size(), MAX_CITY_LINES);
+        lines.add("我是「" + self.name() + "」(#" + self.id() + ")：" + self.cityCount() + " 城，人口 "
+                + sumPopulation(cities) + "，总兵 " + self.totalTroops() + "，粮 " + sumFood(cities));
+
+        int shown = Math.min(cities.size(), maxCityLines);
         for (int i = 0; i < shown; i++) {
             CityInfo c = cities.get(i);
             lines.add("我的城：#" + c.id() + " " + c.name() + " 人口 " + c.population()
@@ -94,7 +126,7 @@ public final class AdvisorContext {
             lines.add("另 " + rest.size() + " 座：总人口 " + pop + " 总兵 " + troops);
         }
 
-        for (ArmyInfo army : armiesOf(snapshot, selfPolityId)) {
+        for (ArmyInfo army : armiesOf(snapshot, self.id())) {
             String where = army.targetCityId() > 0
                     ? "正前往 #" + army.targetCityId() + (army.marching() ? "" : "（已停下）")
                     : "驻守";
@@ -102,23 +134,24 @@ public final class AdvisorContext {
         }
 
         for (PolityInfo other : snapshot.polities()) {
-            if (other.id() == selfPolityId) {
+            if (other.id() == self.id()) {
                 continue;
             }
             lines.add("各国：#" + other.id() + " " + other.name() + "，城 " + other.cityCount()
-                    + " 兵 " + other.totalTroops() + " " + stanceText(snapshot, selfPolityId, other));
+                    + "，人 " + populationOf(snapshot, other.id())
+                    + "，兵 " + other.totalTroops() + " " + stanceText(snapshot, self.id(), other));
         }
 
         List<EventInfo> events = snapshot.events();
-        if (!events.isEmpty()) {
-            int from = Math.max(0, events.size() - MAX_EVENT_LINES);
+        if (!events.isEmpty() && maxEventLines > 0) {
+            int from = Math.max(0, events.size() - maxEventLines);
             for (int i = from; i < events.size(); i++) {
                 EventInfo event = events.get(i);
                 lines.add("最近事件：[第" + event.day() + "天] " + resolver.of(event));
             }
         }
 
-        return clamp(String.join("\n", lines));
+        return String.join("\n", lines);
     }
 
     /** 某座城的城策（给 {@code query_world} 用）。 */
@@ -157,6 +190,24 @@ public final class AdvisorContext {
         }
         out.sort(Comparator.comparingInt(ArmyInfo::id));
         return out;
+    }
+
+    private static int sumPopulation(List<CityInfo> cities) {
+        int total = 0;
+        for (CityInfo c : cities) {
+            total += c.population();
+        }
+        return total;
+    }
+
+    private static int populationOf(SimSnapshot snapshot, int polityId) {
+        int total = 0;
+        for (CityInfo c : snapshot.cities()) {
+            if (c.polityId() == polityId) {
+                total += c.population();
+            }
+        }
+        return total;
     }
 
     private static int sumFood(List<CityInfo> cities) {
