@@ -340,6 +340,8 @@ shot03_photo_reply() {
     note "03 拍照日志：$shoot_line"
     wait_reply 90 || true
     note "03 气泡 DOM：$(aui box '.ya-photo' 2>&1 || true)"
+    note "03 照片气泡框 DOM：$(aui box '.ya-photo-bubble' 2>&1 || true)"
+    note "03 面板 DOM：$(aui box '.ya-panel' 2>&1 || true)"
     # 缩略图是否真加载：src 指向的 PNG 在磁盘上有没有字节（AUI 的 img 盒尺寸受 CSS min-height 影响，
     # 单看盒高会误判成「没加载」，所以以 src → 文件字节为准）
     local tsrc tbase tfile tbytes

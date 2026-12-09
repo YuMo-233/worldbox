@@ -27,6 +27,30 @@ fi
 
 bash "$HERE/prep-stub.sh"
 
+# 窗口与 GUI 档位：yumoai 1.1.7 的聊天面板走覆盖层预算，小视口（GUI < 512×300）会把面板压成
+# modal-tiny 200×128。云端默认 854×480 + guiScale 2 正好是 427×240 → 日志区只剩 ~32 GUI 高，
+# 照片行整行被裁出可视区，03 拍不到照片。这里换成 1280×800 + guiScale 2（GUI 640×400，非小视口），
+# 面板回到 modal-full 360×250，照片与说明条都能完整露出来。
+# 换窗口要同时动两个口子：options.txt 管 MC 自己，fml.toml 的 earlyWindow* 管 NeoForge 早期显示窗，
+# 只写 options 会被早期窗尺寸盖掉（实测见 wbov-overlay.sh 的 set_fml_window）。
+OPTS="$VB_RUN_DIR/options.txt"
+[ -f "$OPTS" ] || cp ci/visual/scenario/worldbox/options.txt "$OPTS"
+sed -i -E 's/^guiScale:.*/guiScale:2/; s/^overrideWidth:.*/overrideWidth:1280/; s/^overrideHeight:.*/overrideHeight:800/' "$OPTS"
+grep -q '^overrideWidth:' "$OPTS" || printf 'overrideWidth:1280\n' >>"$OPTS"
+grep -q '^overrideHeight:' "$OPTS" || printf 'overrideHeight:800\n' >>"$OPTS"
+FML_CFG="$VB_RUN_DIR/config/fml.toml"
+if [ -f "$FML_CFG" ]; then
+    sed -i -E 's/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = 1280/; s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = 800/' "$FML_CFG"
+    grep -q '^earlyWindowWidth' "$FML_CFG" || printf 'earlyWindowWidth = 1280\n' >>"$FML_CFG"
+    grep -q '^earlyWindowHeight' "$FML_CFG" || printf 'earlyWindowHeight = 800\n' >>"$FML_CFG"
+else
+    mkdir -p "$(dirname "$FML_CFG")"
+    printf 'earlyWindowWidth = 1280\nearlyWindowHeight = 800\n' >"$FML_CFG"
+fi
+echo "[prep-photo] 窗口 1280×800 / guiScale 2（GUI 640×400，非小视口）："
+grep -E '^(guiScale|overrideWidth|overrideHeight):' "$OPTS" | sed 's/^/    /'
+grep -E '^earlyWindow(Width|Height)' "$FML_CFG" | sed 's/^/    /'
+
 mkdir -p "$VB_RUN_DIR/config"
 
 # yumoai 客户端配置：桩模型 + 空 mmproj 占位 + 自动起引擎（YumoAiRuntime 只判 isRegularFile）。
