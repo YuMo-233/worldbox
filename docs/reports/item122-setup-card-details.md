@@ -11,23 +11,28 @@
 | 世界大小 | （1024 × 1024） |
 | 开局人口 | （20 人） |
 | 这局打多久 | （60 分钟）/ （不限时） |
-| 游戏速度 | （2x） |
+| 游戏速度 | **不挂明细**（按钮本身就是 1x / 2x / 4x / 8x，标题后再贴一遍是重复） |
 | 野外部落 | （3 个）/ （无） |
 | 上帝工具 | （开）/ （关） |
 
 **「0 分钟」不出现**：`maxGameMinutes` 的 0 档明细是「（不限时）/ (no limit)」，不是「0 分钟」。
 
-明细文案一个中文字都没写在 Java 里——全部来自语言文件的新键 `worldbox.hud.setup.detail.<fieldKey>.<value>`（19 档）加一个格式串 `detail.fallback`。
+明细是**注解**不是数值重点：颜色 `#a3adb8`（饱和度 21，与卡里说明文字同一灰系），字号与标题同级（9px / 大档 13px）—— 不撑卡头行高。排版钉的是**底边**（`.wb-card-head { align-items: flex-end }`）：明细底边与标题底边差 ≤ 1 逻辑 px。为什么要钉底边而不是基线：标题的文字住在自己的 `<translation>` 子元素里，ApricityUI 的 `Flex.baselineFromCrossStart` 对这类元素取不到 TextNode（`Text.resolveElementTextContent` 的 builder 是空的），基线退化成整个盒子高，跟自身带文字的明细正好错 2px —— 改用 `flex-end` 绕开这条，两项同字号同行高时底边就是文字底边。
+
+状态行也改了：原来把 `已改 ` + `field.key` + ` = ` 直接糊给玩家（截图里是「已改 godToolsEnabled = true」），现在用字段的中文短名与开/关：「已改：上帝工具 = 开」。`GameRules.Field` 加第三参 `label`（世界大小 / 世界种子 / 开局人口 / 最短建城距离 / 行军速度 / 野外部落 / 这局打多久 / 游戏速度 / 上帝工具 / 备战天数），**不是协议字段**：协议与 `summary()` 仍走 `key` + `display`，新加的 `displayLabel` 只给状态行用。
+
+明细文案一个中文字都没写在 Java 里——全部来自语言文件的新键 `worldbox.hud.setup.detail.<fieldKey>.<value>`（15 档，游戏速度那 4 条已删）+ 一个格式串 `detail.fallback`。
 
 | 文件 | 改动 |
 |---|---|
-| `SetupPresets.java` | 新增 `Phrase` 函数式接口、`cardTitle`、`cardDetail`、`cardDetailFitted`、`cardHeadWidth`、`cardHeadWidthLimit`、`textWidth`；`valueText` 拆出可注入 `Phrase` 的重载 |
+| `SetupPresets.java` | 新增 `Phrase` 函数式接口、`showsDetail`、`cardTitle`、`cardDetail`、`cardDetailFitted`、`cardHeadWidth`、`cardHeadWidthLimit`、`textWidth`；`cardDetail` 对不挂明细的卡返回空串；`valueText` 拆出可注入 `Phrase` 的重载 |
 | `GameSetupScreen.java` | `paintCards` 按视口高选字号档（`<300` 用 9px，否则 13px，与 `hud.css` 的 `@media(min-height:300px)` 同一口径），写入 `detail-<fieldKey>`；删掉右侧黄色标签的写入 |
-| `setup.html` | 每卡由「标题 + `.wb-card-val`」改成「标题（`title-<fieldKey>`）+ 明细（`detail-<fieldKey>`）」 |
-| `hud.css` | `.wb-card-val` 整块换成 `.wb-card-detail`（沿用强调色 `#ffd24a`，`nowrap` + 省略号兜底）；`.wb-card-name` 加 `flex:0 0 auto` |
-| `zh_cn.json` / `en_us.json` | 各加 20 个键（19 档明细 + `detail.fallback`），括号直接写进译文（中文全角、英文半角） |
-| `HudResources.java` | `UI_VERSION` **11 → 12**（改了 `setup.html` + `hud.css`） |
-| 单测 | 新增 `SetupCardDetailTest`；`GameSetupPageTest` 的 id 清单改成 `title-*` / `detail-*` 并加「不许有 `val-*`」的断言 |
+| `game/GameRules.java` | `Field` 加中文短名 `label`；`set()` 的状态行改成「已改：<短名> = <值>」，开关类写开/关（`displayLabel`）；`display()` 与协议不动 |
+| `setup.html` | 每卡由「标题 + `.wb-card-val`」改成「标题（`title-<fieldKey>`）+ 明细（`detail-<fieldKey>`）」；游戏速度卡只有标题 |
+| `hud.css` | `.wb-card-val` 整块换成 `.wb-card-detail`（灰色注解 `#a3adb8`、`nowrap` + 省略号兜底）；`.wb-card-head` 由 `align-items: baseline` 改成 `flex-end`；`.wb-card-name` 加 `flex:0 0 auto` |
+| `zh_cn.json` / `en_us.json` | 各加 20 个键（19 档明细 + `detail.fallback`），括号直接写进译文（中文全角、英文半角）；随后删掉 `detail.globalSpeed.1/2/4/8` 四条 |
+| `HudResources.java` | `UI_VERSION` **11 → 12 → 13**（v12 换卡头结构，v13 改底边对齐、去掉游戏速度的明细节点、颜色换灰） |
+| 单测 | 新增 `SetupCardDetailTest`；`GameSetupPageTest` 的 id 清单改成 `title-*` / `detail-*`、断 `val-*` 与 `detail-globalSpeed` 都不存在、断兜底与灰字；`GameRulesTest` 断状态行写人话 |
 | 云端工装 | 新增 `ci/visual/scenario/worldbox/setup-cards.sh`（场景）与 `setup-cards-gate.sh`（判据） |
 
 明细是**纯函数算出来的**：`cardDetail(fieldKey, raw, phrase)` 先查 `detail.<fieldKey>.<value>`，值不在预设里（高级档手填）就取 `detail.fallback` 把 `valueText` 的原值包起来。查不到键时 `phrase.tr` 会把键名还回来，这条降级路径上再堵一道：单位句与格式串只要结果是空或含 `worldbox.`，一律换成原始值自己补半角括号——**卡头只许出现值，不许出现键名**（这条是云端 PR CI 首轮单测红掉之后补的，见第四节）。
