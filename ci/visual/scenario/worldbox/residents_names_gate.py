@@ -7,9 +7,9 @@
 口径：
   1. 用无实体参照帧 names-bg.png 与实体帧差分，8 连通域里挑「人形剪影」（面积/高度过门限），
      按 x 从小到大排 = human(798) / zombie(800) / skeleton(802)。剪影 bbox 顶边就是头顶；
-  2. 头顶条带 = 头顶向上 14~30 px、左右各 40 px（场景常量，与工单 G330/G331 一致）。
-     名字牌画在 bbHeight + 0.5 格处（`EntityRenderer.renderNameTag` + `EntityAttachment.NAME_TAG`），
-     在 42 px/格 的云端读数里正好落在头顶上方 21~30 px，条带能吃满字形；
+  2. 头顶条带 = 头顶向上 3~30 px、左右各 40 px。工单先写的是 14~30 px，按云端实测改成 3~30：
+     人形 90 px 高（约 50 px/格），名牌字形实测落在头顶上方 4~20 px（human 12~4 px、
+     zombie 19~12 px、skeleton 20~13 px），14 px 下限会把 human 的字切掉一半；
   3. **近白像素** = R,G,B 三通道都 ≥ 200。背景是灰混凝土（≈128 三通道）与天空，
      名牌字是纯白（`font.drawInBatch(..., -1, ...)`）；所以「条带有近白像素」= 画了白字；
   4. G330：CITIZEN 三条带近白像素必须**都为 0**；
@@ -39,9 +39,10 @@ EXPECTED_NAME = {"human": "粟桂玲", "zombie": "秦杰", "skeleton": "华梦�
 # ---- 像素阈值 ---------------------------------------------------------------
 DIFF_CHANNEL = 24        # 与 residents_gate.py 同一门限：任一通道差 > 24 记为实体像素
 MIN_BODY_AREA = 400      # 人形剪影至少 400 px（云端单人特写实测 1000+）
-MIN_BODY_HEIGHT = 40     # 1.8 格人形在 42 px/格下约 76 px，40 px 是底线
-BAND_UP_FROM = 14        # 条带：头顶向上 14 px
-BAND_UP_TO = 30          # 条带：头顶向上 30 px
+MIN_BODY_HEIGHT = 40     # 1.8 格人形在云端实测 90 px，40 px 是底线
+BODY_CLUSTER_DX = 30     # 同一实体被拆成几块时（骨架骨头之间有缝），按 cx 距离并回去；相邻实体 cx 差 ~85 px
+BAND_UP_FROM = 3         # 条带：头顶向上 3 px（避开头顶抗锯齿）
+BAND_UP_TO = 30          # 条带：头顶向上 30 px（云端实测名牌字形落在头顶上方 4~20 px）
 BAND_HALF_WIDTH = 40     # 条带：左右各 40 px
 WHITE_LEVEL = 200        # 近白：三通道都 ≥ 200
 MAX_TEXT_SPAN_PX = 60    # 2~3 个汉字 ≈ 20~30 px；裸键 30 字符 ≈ 190 px
@@ -141,10 +142,30 @@ def components(mask, w, h):
 
 
 def bodies(comps):
+    """挑出人形剪影，并把同一实体被拆开的几块按 cx 距离并回去（骨架骨头之间有缝）。
+
+    云端实测：人形长 90 px、宽 ~45 px，相邻实体 cx 相差 ~85 px；骨架会裂成上下两块，
+    cx 只差 5 px。所以「cx 距离 ≤ 30 px 视为同一实体」不会把邻居并错。
+    """
     picked = [c for c in comps
               if c["area"] >= MIN_BODY_AREA and (c["y1"] - c["y0"] + 1) >= MIN_BODY_HEIGHT]
     picked.sort(key=lambda c: c["cx"])
-    return picked
+    clusters: list[dict] = []
+    for comp in picked:
+        if clusters and abs(comp["cx"] - clusters[-1]["cx"]) <= BODY_CLUSTER_DX:
+            cluster = clusters[-1]
+            total = cluster["area"] + comp["area"]
+            cluster["cx"] = (cluster["cx"] * cluster["area"] + comp["cx"] * comp["area"]) / total
+            cluster["area"] = total
+            cluster["y0"] = min(cluster["y0"], comp["y0"])
+            cluster["y1"] = max(cluster["y1"], comp["y1"])
+            cluster["x0"] = min(cluster["x0"], comp["x0"])
+            cluster["x1"] = max(cluster["x1"], comp["x1"])
+            cluster["parts"] += 1
+        else:
+            clusters.append(dict(comp, parts=1))
+    clusters.sort(key=lambda c: c["cx"])
+    return clusters
 
 
 def band_stats(pixels, w, h, cx, head_top):
@@ -238,7 +259,7 @@ def main() -> int:
     cit = shots["citizen"]
     for race, body in zip(RACES, cit["bodies"]):
         st = band_stats(cit["pixels"], cit["w"], cit["h"], body["cx"], body["y0"])
-        say(f"  {race:8s} cx={body['cx']:.1f} 头顶 y={body['y0']} "
+        say(f"  {race:8s} cx={body['cx']:.1f} 块={body['parts']} 头顶 y={body['y0']} "
             f"条带 y={st['rows'][0]}..{st['rows'][1]} x={st['dx'][0]}..{st['dx'][1]} "
             f"近白={st['count']} 跨度={st['span']}px")
         if st["count"] != 0:
@@ -251,7 +272,7 @@ def main() -> int:
     king = shots["king"]
     for race, body in zip(RACES, king["bodies"]):
         st = band_stats(king["pixels"], king["w"], king["h"], body["cx"], body["y0"])
-        say(f"  {race:8s} cx={body['cx']:.1f} 头顶 y={body['y0']} "
+        say(f"  {race:8s} cx={body['cx']:.1f} 块={body['parts']} 头顶 y={body['y0']} "
             f"条带 y={st['rows'][0]}..{st['rows'][1]} x={st['dx'][0]}..{st['dx'][1]} "
             f"近白={st['count']} 跨度={st['span']}px 名字={EXPECTED_NAME[race]}")
         if st["count"] < MIN_WHITE_PIXELS:

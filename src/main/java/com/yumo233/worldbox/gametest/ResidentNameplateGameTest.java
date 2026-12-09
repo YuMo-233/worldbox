@@ -82,13 +82,16 @@ public class ResidentNameplateGameTest {
                     "CITIZEN 带名时 getName() 应是该名字：" + resident.describe()
                             + " 实际 " + resident.getName().getString());
 
-            String data = run(server, source, "data get entity " + uuid + " duty residentName");
-            logLines("data get duty residentName", data);
+            check(resident.getCustomName() == null,
+                    "不许走 setCustomName（显示名会被玩家改、污染存档）：" + resident.describe());
+            String dutyData = dataGet(server, source, uuid, "duty", "data get duty");
             logLine("citizen display name", resident.getName().getString()
                     + " (shouldShowName=false)");
-            check(data.contains("duty: \"CITIZEN\""), "duty 应为 CITIZEN：" + data);
-            check(data.contains("residentName: \""), "residentName 字段该有值：" + data);
-            check(!data.contains("entity.worldbox."), "NBT 里不该出现裸翻译键：" + data);
+            check(dutyData.contains("CITIZEN"), "duty 应为 CITIZEN：" + dutyData);
+            String nameData = dataGet(server, source, uuid, "residentName", "data get residentName");
+            check(nameData.contains("\"" + resident.getName().getString() + "\""),
+                    "residentName 该是 " + resident.getName().getString() + "：" + nameData);
+            check(!nameData.contains("entity.worldbox."), "NBT 里不该出现裸翻译键：" + nameData);
         }
 
         for (AbstractResident resident : residents) {
@@ -130,20 +133,20 @@ public class ResidentNameplateGameTest {
 
         // /data get entity：居民名是同步字段，能直接读出来
         UUID kingUuid = king.getUUID();
-        String data = run(server, source, "data get entity " + kingUuid + " duty residentName");
-        logLines("data get duty residentName", data);
-        check(data.contains("duty: \"KING\""), "duty 应为 KING：" + data);
-        check(data.contains("residentName: \"" + NAME_HUMAN + "\""),
-                "residentName 该是 " + NAME_HUMAN + "：" + data);
+        check(king.getCustomName() == null, "KING 也不许走 setCustomName：" + king.describe());
+        String dutyData = dataGet(server, source, kingUuid, "duty", "data get duty");
+        check(dutyData.contains("KING"), "duty 应为 KING：" + dutyData);
+        String nameData = dataGet(server, source, kingUuid, "residentName", "data get residentName");
+        check(nameData.contains("\"" + NAME_HUMAN + "\""),
+                "residentName 该是 " + NAME_HUMAN + "：" + nameData);
 
         // 改名：同步字段与 getName() 必须同时跟新
         king.setResidentName(NAME_ZOMBIE);
         check(NAME_ZOMBIE.equals(king.getResidentName()), "setResidentName 后字段要跟上");
         check(NAME_ZOMBIE.equals(king.getName().getString()),
                 "改名后 getName() 必须用新名字，实际 " + king.getName().getString());
-        String afterChange = run(server, source, "data get entity " + kingUuid + " residentName");
-        logLines("data get residentName (after change)", afterChange);
-        check(afterChange.contains("residentName: \"" + NAME_ZOMBIE + "\""),
+        String afterChange = dataGet(server, source, kingUuid, "residentName", "data get residentName (after change)");
+        check(afterChange.contains("\"" + NAME_ZOMBIE + "\""),
                 "改名后 NBT 读数要同步：" + afterChange);
 
         king.discard();
@@ -194,6 +197,13 @@ public class ResidentNameplateGameTest {
         source.recorder.messages.clear();
         server.getCommands().performPrefixedCommand(source.stack, command);
         return String.join("\n", source.recorder.messages);
+    }
+
+    /** {@code /data get entity <uuid> <path>} 的单值读数（一次只给一个路径，多路径会被当成 scale）。 */
+    private static String dataGet(MinecraftServer server, FakeSource source, UUID uuid, String path, String what) {
+        String out = run(server, source, "data get entity " + uuid + " " + path);
+        logLines(what, out);
+        return out;
     }
 
     private static List<String> split(String text) {

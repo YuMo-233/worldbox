@@ -58,6 +58,15 @@ srv_read() { # <标签> <grep 模式> <指令>
     echo "  读数 ${label}: ${hits:-<MISSING>}"
 }
 
+# 实体 NBT 全量回执：/data get entity 不给路径就是整串 NBT，能同时看到
+# residentName（该有中文名）、duty、以及**没有 CustomName**（证明我们没走 setCustomName）。
+srv_nbt() { # <标签> <实体选择器>
+    local label="$1" sel="$2" reply
+    reply=$(vb_server_cmd "/execute in worldbox:sandbox run data get entity $sel")
+    printf '%s\t%s\n' "$label" "$reply" >>"$STRUCT"
+    echo "  回执 ${label}: $reply"
+}
+
 srv_json() { # <标签> <指令>
     local label="$1" cmd="$2" reply
     reply=$(vb_server_cmd "$cmd")
@@ -151,8 +160,7 @@ done
 sleep 6
 shot_valid 'names-citizen.png'
 for race in human zombie skeleton; do
-    srv_read "CITIZEN-$race" 'has the following entity data' \
-        "/execute in worldbox:sandbox run data get entity @e[type=worldbox:${race}_resident,tag=g333c,limit=1] duty residentName"
+    srv_nbt "CITIZEN-$race" "@e[type=worldbox:${race}_resident,tag=g333c,limit=1]"
 done
 kill_all g333c
 sleep 2
@@ -171,8 +179,7 @@ done
 sleep 6
 shot_valid 'names-king.png'
 for race in human zombie skeleton; do
-    srv_read "KING-$race" 'has the following entity data' \
-        "/execute in worldbox:sandbox run data get entity @e[type=worldbox:${race}_resident,tag=g333k,limit=1] duty residentName"
+    srv_nbt "KING-$race" "@e[type=worldbox:${race}_resident,tag=g333k,limit=1]"
 done
 srv_read 'KING-LIST' '\[worldbox\] resident entity:' '/execute in worldbox:sandbox run worldbox residents list'
 park_all g333k
