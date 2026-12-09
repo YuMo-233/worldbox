@@ -4,7 +4,7 @@
 
 > 范围：聊天面板新增「标点」「拍照」两个按钮（世界盒子没有自己的聊天页，按钮注入 yumoai 的 AUI 聊天屏）；拍照把画面 + 世界信息发给参谋，标点只预填一句人话。
 > 验收：G260 ~ G269（见 `GATES.md` 末尾）。
-> 分支：`YuMo-233/photo-pin-final`（产品代码，PR #35 已合入 master `4aab7e0`）；`YuMo-233/photo-shots`（云端取证场景与判据，未合，等主人定）。
+> 分支：`YuMo-233/photo-pin-final`（产品代码，PR #35 已合入 master `4aab7e0`）；`YuMo-233/photo-shots`（云端取证场景与判据，PR https://github.com/YuMo-233/worldbox/pull/52）。
 
 ## 一句话
 
@@ -118,6 +118,7 @@ gh workflow run visual.yml --ref YuMo-233/photo-shots \
 
 - PR #35（已合入 master `4aab7e0`）：https://github.com/YuMo-233/worldbox/pull/35
 - 云端取证 run：https://github.com/YuMo-233/worldbox/actions/runs/48195967163（head `e42b6b0`，scene `worldbox/photo-pin`，32 PASS / 0 FAIL，artifact `visual-worldbox-80`）；同参数的早一轮 run 48193331418（head `9432ab6`）29 PASS / 0 FAIL，差的是 G265 那三条像素判据当时还没加。
+- PR #52（build `pass`；game-test 结果见 PR 页）：https://github.com/YuMo-233/worldbox/pull/52
 - 早前 run 48040405089（head `4ec5894`，`build` + `game-test` 双绿）、run 48035697831（head `5f006b4`，仅 1.1.5 依赖升级）同样两绿。
 
 ## 提交链
