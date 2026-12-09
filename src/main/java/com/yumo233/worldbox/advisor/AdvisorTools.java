@@ -41,6 +41,20 @@ public final class AdvisorTools {
      */
     public static final int MAX_BULK_REPLY_CHARS = 900;
 
+    /** 两个可选条件参数的 schema（不含外面 properties 的收尾大括号），两个动作工具共用。 */
+    private static final String CONDITION_SCHEMA =
+            "\"when_day\":{\"type\":\"integer\",\"minimum\":0,"
+                    + "\"description\":\"不早于这一天再执行，绝对天数，当前天数见查家底；0 或省略 = 不限日期\"},"
+                    + "\"when_troops\":{\"type\":\"integer\",\"minimum\":0,"
+                    + "\"description\":\"城里的兵至少到这个数再执行；0 或省略 = 不限兵力\"}";
+
+    /** 条件待办的说明，接在工具描述后面。 */
+    private static final String CONDITION_DESC =
+            " 也可以带上条件：when_day=不早于第几天（绝对天数），when_troops=城里兵至少多少。"
+                    + "带了条件就先记下来、当天不动，每天日结算一次，两个条件都满足才执行；"
+                    + "兵数条件从 when_day 当天（没给就按下单当天）起 60 天没满足就作废；"
+                    + "城没了或易主也作废。返回的话会说明记下了什么，照原话转告玩家。";
+
     /**
      * 工具要世界做什么。客户端实现：读本地快照 / 发包到服务端；单测实现：记下参数。
      */
@@ -51,11 +65,20 @@ public final class AdvisorTools {
         /** 某个国家的摘要；不存在时返回失败说明。 */
         String politySummary(int polityId);
 
-        /** 批量改城策。 */
-        Result setCityPolicy(List<Integer> cityIds, CityPolicy policy);
+        /**
+         * 批量改城策。
+         *
+         * @param whenDay 不早于第几天（绝对天数，0 = 不限）；{@code whenTroops} 城里兵至少多少（0 = 不限）。
+         *                两个都 0 立刻执行，否则由服务端排队等条件。
+         */
+        Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops);
 
-        /** 给一支在外军队下令：{@code targetCityId == 0} 表示原地驻守。 */
-        Result orderArmy(int armyId, int targetCityId);
+        /**
+         * 给一支在外军队下令：{@code targetCityId == 0} 表示原地驻守。
+         *
+         * <p>{@code whenDay} / {@code whenTroops} 同 {@link #setCityPolicy}，兵数看的是这支军队老家的城。</p>
+         */
+        Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops);
 
         /**
          * 发信。宣战 / 背叛在这里只会变成「暂存、等玩家确认」，不会直接生效；
@@ -110,26 +133,34 @@ public final class AdvisorTools {
                         }),
                 new SimpleTool(SET_CITY_POLICY, "批量改城策",
                         "给自己的一座或多座城改城策。policy：muster=征兵、expand=扩张、defend=守城。"
-                                + "一次最多 64 座，只能改自己的城。",
+                                + "一次最多 64 座，只能改自己的城。"
+                                + CONDITION_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"cityIds\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},"
                                 + "\"maxItems\":64,\"description\":\"要改的城 id，最多 64 座\"},"
                                 + "\"policy\":{\"type\":\"string\",\"enum\":[\"muster\",\"expand\",\"defend\"],"
-                                + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"}},"
+                                + "\"description\":\"muster 征兵 / expand 扩张 / defend 守城\"},"
+                                + CONDITION_SCHEMA + "},"
                                 + "\"required\":[\"cityIds\",\"policy\"]}",
                         (args, reply) -> relay(reply,
-                                backend.setCityPolicy(AdvisorToolArgs.cityIds(args), AdvisorToolArgs.policy(args)))),
+                                backend.setCityPolicy(AdvisorToolArgs.cityIds(args), AdvisorToolArgs.policy(args),
+                                        AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
+                                        AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数")))),
                 new SimpleTool(ORDER_ARMY, "调兵",
                         "给一支在外军队下令：去某座城开打，或者原地驻守。"
-                                + "armyId 是「在外军队」里的 #号数字；targetCityId 省略或填 0 表示原地驻守。",
+                                + "armyId 是「在外军队」里的 #号数字；targetCityId 省略或填 0 表示原地驻守。"
+                                + CONDITION_DESC,
                         "{\"type\":\"object\",\"properties\":{"
                                 + "\"armyId\":{\"type\":\"integer\",\"description\":\"军队 id\"},"
                                 + "\"targetCityId\":{\"type\":\"integer\","
-                                + "\"description\":\"目标城 id；省略或 0 = 原地驻守\"}},"
+                                + "\"description\":\"目标城 id；省略或 0 = 原地驻守\"},"
+                                + CONDITION_SCHEMA + "},"
                                 + "\"required\":[\"armyId\"]}",
                         (args, reply) -> relay(reply, backend.orderArmy(
                                 AdvisorToolArgs.requireId(args, "armyId", "军队 id"),
-                                AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id")))),
+                                AdvisorToolArgs.optionalId(args, "targetCityId", "目标城 id"),
+                                AdvisorToolArgs.optionalId(args, "when_day", "不早于第几天"),
+                                AdvisorToolArgs.optionalId(args, "when_troops", "城里最少兵数")))),
                 new SimpleTool(SEND_MAIL, "发外交信",
                         "给别的国家发一封信。kind：threat=威胁、negotiate=谈判（结盟请求）、peace=求和、"
                                 + "declare_war=宣战、betray=背叛。threat/negotiate/peace 直接发；"

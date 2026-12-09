@@ -9,6 +9,8 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.advisor.AiActionService;
+import com.yumo233.worldbox.advisor.PendingOrders;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameRules;
@@ -20,6 +22,7 @@ import com.yumo233.worldbox.sandbox.SimSavedData;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -149,6 +152,8 @@ public final class SimHost {
         if (level == null) {
             return null;
         }
+        // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
+        PendingOrders.clear();
         SandboxSim existing = SIMS.get(server);
         int size = SandboxParams.get().size();
         // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
@@ -319,9 +324,27 @@ public final class SimHost {
         int battlesBefore = sim.battleTotal();
         for (int i = 0; i < days; i++) {
             sim.tick();
+            tickConditions(server, sim);
         }
         logNewBattles(sim, battlesBefore);
         flushAnnouncements(server, sim);
+    }
+
+    /**
+     * 每个模拟日结算之后检查带条件的待办：到点的执行，城没了 / 易主 / 过期的说明一句。
+     *
+     * <p>只通知下单的那个玩家；人不在线就只写服务端日志，命令本身也已经出队。</p>
+     */
+    private static void tickConditions(MinecraftServer server, SandboxSim sim) {
+        for (PendingOrders.Notice notice : PendingOrders.tickDay(sim, AiActionService::executePending)) {
+            LOGGER.info("[worldbox] pending order: {}", notice.message());
+            ServerPlayer player = server == null || server.getPlayerList() == null
+                    ? null
+                    : server.getPlayerList().getPlayer(notice.playerId());
+            if (player != null) {
+                player.sendSystemMessage(net.minecraft.network.chat.Component.literal(notice.message()));
+            }
+        }
     }
 
     /**
@@ -366,6 +389,7 @@ public final class SimHost {
             syncDiplomacyRules(event.getServer(), sim);
             int battlesBefore = sim.battleTotal();
             sim.tick();
+            tickConditions(event.getServer(), sim);
             logNewBattles(sim, battlesBefore);
             flushAnnouncements(event.getServer(), sim);
             autosave(event.getServer(), sim);
@@ -418,6 +442,7 @@ public final class SimHost {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         SandboxSim removed = SIMS.remove(event.getServer());
+        PendingOrders.clear();
         lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
@@ -428,6 +453,7 @@ public final class SimHost {
     /** 测试 / 调试用：忘掉这台服务器的模拟（下一次 {@link #get} 会重新生成开局）。 */
     public static void reset(MinecraftServer server) {
         SIMS.remove(server);
+        PendingOrders.clear();
     }
 
     // ---------------------------------------------------------------- 初始化
