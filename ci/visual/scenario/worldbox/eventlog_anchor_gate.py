@@ -147,6 +147,12 @@ def main(argv):
         base = os.environ.get("VB_OUT_DIR") or "build"
         directory = os.path.join(base, "wbov")
     shots_dir = os.environ.get("VB_SHOT_DIR") or os.path.join(directory, "shots")
+    # 云端把产物放在 <场景>/wbov、截图放在 <场景>/shots（VB_SHOT_DIR 会指对）；
+    # 本地拿下载回来的目录重跑时没有 VB_SHOT_DIR，按 `<产物>/../shots` 兜一次。
+    if not os.environ.get("VB_SHOT_DIR") and not os.path.isdir(shots_dir):
+        sibling = os.path.join(os.path.dirname(os.path.abspath(directory)), "shots")
+        if os.path.isdir(sibling):
+            shots_dir = sibling
 
     wbov = _load_wbov()
     print("== G-EA 事件日志锚点判据 ==")
