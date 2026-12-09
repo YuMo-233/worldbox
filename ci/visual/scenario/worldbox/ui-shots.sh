@@ -343,9 +343,25 @@ sleep 2
 note "  02 视图 $(state_json)"
 shot "$OUT/02-setup-scale1.png"
 
+# 02b 高级设置折叠展开：点「高级设置 ▾」→ 十项输入出现，拍一张判「不出屏」；
+# 拍完再点一次收起，接着点「开始对局」，保证 03 看到的还是简单档。
+read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+if [ -z "${AX:-}" ]; then
+  note "  【失败】读不到 ui-advanced-toggle 的中心点"
+else
+  tap_at "$AX" "$AY" '高级设置'
+  sleep 2
+  note "  02b 视图 $(state_json)"
+  shot "$OUT/02b-setup-advanced.png"
+  read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+  if [ -n "${AX:-}" ]; then
+    tap_at "$AX" "$AY" '收起高级'
+    sleep 2
+  fi
+fi
+
 # 03 点「开始对局」：坐标从 hitbox 日志的 cx/cy 取，不写死
-read -r SX SY <<<"$(hitbox ui-start || echo "")"
-if [ -z "${SX:-}" ]; then
+read -r SX SY <<<"$(hitbox ui-start || echo "")"if [ -z "${SX:-}" ]; then
   note "  【失败】读不到 ui-start 的中心点"
 else
   tap_at "$SX" "$SY" '开始对局'
