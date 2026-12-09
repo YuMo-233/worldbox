@@ -149,3 +149,26 @@
   本工作区路径带中文（`…\workspaces\小游戏mod\kelpfish`），Gradle 用 `@argfile` 传测试类路径、按 JVM 默认字符集解码，
   改成 UTF-8 就读成乱码 → `ClassNotFoundException: com.yumo233.worldbox.build.CityPlotsTest`。
   单测直接 `./gradlew cleanTest test`；只有 `runGameTestServer` 可以带 `-Dfile.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8`。
+
+## 8. 对局（第 N 局）推进与云端取证
+
+> 「开局 / 选点 / 结束 / 下一局」由局次机制管，走 `game` 这一路指令；§7 的 `setup …` 是旧流程，
+> 两者共用同一套模拟，但**只有 `game` 那一路会改阶段与回合数**（`setup go` 之后阶段仍是等待）。
+
+**最短路径（单人把一局推到进行中）**
+
+1. 设置页点「开始对局」，或控制台直接开——房主 / op 才允许，控制台权限够。此时阶段变「选点」、时间暂停、玩家被传送到棋盘中心。
+2. 落子**必须借玩家执行**（`execute as @a at @s run` + 落子子指令）：落子指令的坐标参数不认相对坐标，要换地方得另起一条原版 `tp`。
+3. 人全部落完自动开跑，阶段变「进行中」，时间恢复走。
+4. 结束指令一发 → 阶段「已结束」、模拟速度归 0（时间暂停），玩家原地不动；之后才允许开下一局。
+
+**坑**
+
+- 指令回包只有 ok + 数量、不带文案：成败一律看日志 `[worldbox] 对局阶段 -> …`；落点被拒另有 `[worldbox] 投部落被拒：… —— <原因>`（水 / 陡坡 / 太近 / 出界）。
+- 棋盘中心那一格能不能落不确定（随世界大小与地形），被拒就相对挪几十格再试。
+- 顶部状态条是 AUI 浮层，**只在没有界面挡着时才画**；屏幕还开着截图，拍到的是界面而不是状态条。
+- 「下一局」按钮在设置页的高级折叠区里，默认收着，要先展开。
+- 阶段读数以 `/worldbox game status` 那一行为准（同一行也会写进日志）。
+
+云端取证：场景与判据在 `ci/visual/scenario/worldbox/ui-shots.sh` / `ui-gate.sh`（设置页 → 结束态共 13 张）；
+为什么这么拍、实测读数见 `docs/reports/game-setup-ui.md` §8。
