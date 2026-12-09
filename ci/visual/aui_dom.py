@@ -21,7 +21,8 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py click <selector>
   aui_dom.py fill <selector> <value>
   aui_dom.py text <selector>
-  aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标）
+  aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标，content 框）
+  aui_dom.py borderbox <selector> # 一行 "x y w h"（GUI 坐标，border 框；溢出判据用它）
   aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
   aui_dom.py css <selector>       # 计算样式（cssText）
   aui_dom.py boxes                # 聊天面板四个关键控件 + 打印门禁读数
@@ -242,6 +243,10 @@ def main(argv):
         elif command == "box":
             content = ws.call("DOM.getBoxModel", {"sessionId": session, "nodeId": node})["content"]
             print("%d %d %d %d" % (content["x"], content["y"], content["width"], content["height"]))
+        elif command == "borderbox":
+            # 溢出判据（G371）用边框框：padding 里的东西再往里，收边要看真正画出来的边。
+            border = ws.call("DOM.getBoxModel", {"sessionId": session, "nodeId": node})["border"]
+            print("%d %d %d %d" % (border["x"], border["y"], border["width"], border["height"]))
         elif command == "attrs":
             attrs = ws.call("DOM.getAttributes", {"sessionId": session, "nodeId": node}).get("attributes") or {}
             for key in sorted(attrs):

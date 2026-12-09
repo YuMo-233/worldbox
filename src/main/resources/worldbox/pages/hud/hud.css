@@ -308,6 +308,12 @@ body.wb-body {
     background: rgba(46, 54, 70, 0.90);
     border: 1px solid rgba(255, 255, 255, 0.30);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    /* item 177：按钮里的标签一律不折行、也不许溢出按钮框。AUI 的按钮文字正常换行，
+       窄按钮（.wb-btn-mini 22px）遇到多词标签会一行只有三四个字符，多出来的行落到
+       14px 框外面（外交面板的「换事项」= en「Next subject」就画成了 Nex / t / subj / ect
+       四行）。字数放不下时宁可截断，也不要把字画到框外去。 */
+    white-space: nowrap;
+    overflow: hidden;
 }
 
 .wb-btn-ok {
@@ -424,8 +430,14 @@ body.wb-body {
     border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
+/* item 177：小按钮按内容撑开（最少 22px）。以前写死 22px，en 标签装不下：
+   「Accept」「Reject」「Counter」「Next subject」都超过 22px，AUI 会把标签折成多行画到
+   14px 的框外面（外交面板写信区右下角那团 Nex / t / subj / ect）。同 .wb-setup .wb-preset
+   的做法：width:auto + 左右 padding，短标签仍按 min-width 保持原样。 */
 .wb-btn-mini {
-    width: 22px;
+    width: auto;
+    min-width: 22px;
+    padding: 0 4px;
     flex: 0 0 auto;
 }
 
@@ -760,18 +772,26 @@ body.form-hidden #eventlog {
 
 
 /* ==================== 外交面板（diplomacy.html，真 Screen 里的一大块面板） ==================== */
-/* 两栏各 8 行 + 右侧联盟/停战 + 能写信的国家 + 写信区。宽 460 是两栏 220 + 间距在两栏 9px
-   字号下够用的宽度；整块居中、max-height 兜住矮视口，超出部分纵向滚动（内容多时只有面板滚，
-   不影响世界画面）。行池是固定 8 行，空行由 Java 侧 display:none 收起，这里不用管空行。 */
+/* 两栏各 8 行 + 右侧联盟/停战 + 能写信的国家 + 写信区。设计宽 460 = 两栏 220 + 间距 8 +
+   内边距 12，是两栏 9px 字号下够用的宽度；窄视口下**不许**再按 460 写死（item 177：云端
+   854×480 + GUI 缩放 2 只有 427 逻辑 px，460 居中后左右各出界 16px，标题被切成 `plomacy`）。
+
+   所以宽度 = min(设计宽, 可用宽 - 边距*2)，锚点用 left:50% + 负半宽 margin（本仓 hud 的老
+   写法，AUI 的 margin-left 走 resolveLength，calc/min/max/vw 都能算）：
+   - 视口 ≥ 476：8 - 50vw ≤ -230，max() 取 -230，还是居中；
+   - 视口 <  476：取 8 - 50vw，面板左缘恒贴 8px，右缘 = 8 + (vw - 16) 也在界内。
+   列宽不再写死 220，两栏 flex:1 1 0 均分内容宽；高度上限只认裸长度（见本文件头部注释），
+   由 DiplomacyScreen.applyViewportBudget() 每 tick 把 --wb-diplo-top / --wb-diplo-h 写进
+   文档根元素，这里用 var() 吃，fallback = 原固定值（首帧不塌）。 */
 
 .wb-diplo {
     position: fixed;
     left: 50%;
-    margin-left: -230px;
-    top: 20px;
+    margin-left: max(-230px, calc(8px - 50vw));
+    top: var(--wb-diplo-top, 20px);
     box-sizing: border-box;
-    width: 460px;
-    max-height: 320px;
+    width: min(460px, calc(100vw - 16px));
+    max-height: var(--wb-diplo-h, 320px);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -797,13 +817,15 @@ body.form-hidden #eventlog {
     flex: 0 0 auto;
 }
 
+/* 两栏均分容器内容宽（460 设计宽下正好回到 220 一栏）；min-width:0 是 flex 项的收缩前提，
+   不写的话窄视口下内容的最小宽会顶住、反而撑出面板 */
 .wb-diplo-col {
     box-sizing: border-box;
-    width: 220px;
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    flex: 0 0 auto;
 }
 
 /* 一行 = 一句人话 + 三个小按钮；文字过长就省略，不撑破栏宽 */
@@ -815,9 +837,11 @@ body.form-hidden #eventlog {
     flex: 0 0 auto;
 }
 
+/* 行文字跟着栏宽走（同 .wb-val 的成熟写法）；窄栏时先省略，不撑破面板 */
 .wb-diplo-text {
     box-sizing: border-box;
-    width: 118px;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 9px;
     white-space: nowrap;
     overflow: hidden;
@@ -825,6 +849,9 @@ body.form-hidden #eventlog {
     color: #c9d6e6;
 }
 
+/* 写信区「换事项」按钮：标签是多词（en「Next subject」），靠 .wb-btn-mini 的 width:auto
+   自己撑开；它是 .wb-row 里最后一个，前面的 #ui-type（.wb-val，flex:1 1 auto）会先让出
+   宽度，所以撑开不会把行挤出面板。 */
 .wb-diplo-targets {
     display: flex;
     flex-direction: column;
@@ -838,9 +865,23 @@ body.form-hidden #eventlog {
     border-color: rgba(255, 120, 120, 0.55);
 }
 
-@media (max-height: 400px) {
-    .wb-diplo {
-        top: 8px;
-        max-height: 260px;
+/* 写信区的发送按钮按内容撑开（同 .wb-setup .wb-btn-ok）：确认态的文字是
+   「Click again to confirm …」这样的整句，写死 44px 会被截成「onfirm de」。
+   id 选择器同时盖住常态（wb-btn-ok）与确认态（wb-btn-bad）。 */
+.wb-diplo #ui-send {
+    width: auto;
+    min-width: 44px;
+    padding: 0 8px;
+}
+
+/* 超窄视口（< 360 逻辑 px）两栏并排后每栏只剩一百来个 px，文字会被省略号吃掉，
+   改成上下两栏：栏宽吃满，行文字拿回全部宽度。427（云端 854×480@2）不落进来，还是两栏。 */
+@media (max-width: 360px) {
+    .wb-diplo-cols {
+        flex-direction: column;
+    }
+
+    .wb-diplo-col {
+        flex: 0 0 auto;
     }
 }

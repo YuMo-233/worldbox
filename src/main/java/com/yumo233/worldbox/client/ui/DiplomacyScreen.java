@@ -9,6 +9,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.worldbox.advisor.MailDigest;
@@ -75,6 +76,9 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
     private String hitDump = "";
 
+    /** 上一次下发给 DOM 的视口预算（去抖键 = 视口宽x高），没变就不重写内联样式。 */
+    private String budgetApplied = "";
+
     public DiplomacyScreen() {
         super(PATH);
         setPauseGame(false);
@@ -96,6 +100,7 @@ public class DiplomacyScreen extends ApricityScreen {
         registerBridge();
         // 打开就要一份最新数据，别等下一次服务端的 20 tick 推送。
         send(DiplomacyActionPayload.ofList());
+        applyViewportBudget();
         paint();
     }
 
@@ -112,6 +117,7 @@ public class DiplomacyScreen extends ApricityScreen {
                 bind(linked);
             }
         }
+        applyViewportBudget();
         paint();
         dumpHitBoxes();
     }
@@ -120,6 +126,45 @@ public class DiplomacyScreen extends ApricityScreen {
     public void removed() {
         unregisterBridge();
         super.removed();
+    }
+
+    /**
+     * 按文档视口把「顶部间距 + 最大高度」算成裸 px 写进文档根元素
+     * （{@code --wb-diplo-top} / {@code --wb-diplo-h}），由 hud.css 的 var() 吃。
+     *
+     * <p>为什么高度必须 Java 下发、不能写在 CSS 里：AUI 1.3.2 的 {@code max-height} 只认裸长度，
+     * {@code calc()} / {@code min()} 的 {@code numberValue()} 是 null，夹紧会被静默跳过
+     * （{@code Size.java:578 clampContentExtent}），矮视口下面板就长到屏幕外面去
+     * （item 177：云端 240 高的视口里 top 8 + 320 = 328，底部键位提示被切）。
+     * 宽度不用下发：{@code width} 走 {@code widthLength().resolveOr()}，CSS 里的
+     * {@code min(460px, calc(100vw - 16px))} 能算出来。</p>
+     *
+     * <p>只在视口尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排。</p>
+     */
+    private void applyViewportBudget() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        Size size = document.getViewportSize();
+        int vw = (int) Math.round(size.width());
+        int vh = (int) Math.round(size.height());
+        if (vw <= 0 || vh <= 0) {
+            return;
+        }
+        String key = vw + "x" + vh;
+        if (key.equals(budgetApplied)) {
+            return;
+        }
+        budgetApplied = key;
+        DiplomacyPanelBudget.Budget budget = DiplomacyPanelBudget.vertical(vh);
+        int top = budget.top();
+        int maxHeight = budget.maxHeight();
+        Element root = document.documentElement;
+        if (root != null) {
+            root.getStyle().setProperty("--wb-diplo-top", top + "px");
+            root.getStyle().setProperty("--wb-diplo-h", maxHeight + "px");
+        }
+        LOGGER.info("[worldbox] 外交面板预算 vw={} vh={} top={} max-h={}", vw, vh, top, maxHeight);
     }
 
     private void bind(Document doc) {

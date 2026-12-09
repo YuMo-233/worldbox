@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
-# 界面截图（10 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
+# 界面截图（11 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
 #
 #   01/02 设置页两档缩放：屏幕类名 + state 接口的 scale 字段 + 打出过 ui-start 命中框
+#   01b 窄档展开高级设置：面板框在视口内 + 「世界大小」规则行框高没涨（没折行出孤括号）
 #   02b 高级设置折叠展开：同一屏点开折叠区，十项输入的应用按钮都有命中框，面板仍在视口内
 #   03  点「开始对局」：tap 走了注入桥（mode=hook）+ 阶段从「等待开局」变「选点中」
 #   04  聊天面板：产品日志里「标点」「拍照」两个按钮都注入过
 #   05  取景框：产品日志里「进拍照模式」
 #   08  参谋工具记录：世界日志里有「参谋调用工具」，桩日志里这一轮回的是 query_world
 #   09  计划卡：世界日志里有「参谋交了一份计划」，桩日志里这一轮回的是 submit_plan
-#   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框
-#   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」
+#   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框 + 面板边框框整个在视口内
+#       + 写信区「换事项」按钮按内容撑开且没被挤出面板
+#   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」+ 面板边框框仍在视口内
+#       + 确认态发送按钮按内容撑开且没被挤出面板
+#
+# 框读数（`NN 面板框 x y w h` / `<tag> 框 <选择器> x y w h`，GUI 坐标）由场景脚本用
+# ci/visual/aui_dom.py borderbox 当场抓（DOM.getBoxModel 的 border 框），判据只解析文本：
+# 判据脚本跑在客户端被杀之后，DOM 已经没了。border 框单位是 GUI 逻辑 px（diplomacy.html /
+# setup.html 都是 mode=gui 文档，renderScale 恒 1），和「NN 视图」里的 width/height 同口径。
 #
 # 图片本身只判「有效帧」（png_stats 的唯一色 / 非黑比例），**观感不判**。
 # 门禁号从 G347 起（G346 是写这条时的最大号）。
@@ -79,10 +87,146 @@ assert_valid_frame() { # 图名
 view_line() { grep -aE "^[[:space:]]*$1 视图 " "$RESULT" 2>/dev/null | tail -1; }
 view_scale() { view_line "$1" | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2; }
 
+# 面板框是否完整落在视口里（item 177）。读数不是像素猜出来的，是场景脚本在客户端还活着时
+# 走 ApricityUI 外部调试协议读的 DOM.getBoxModel（border 框）；单位是 GUI 逻辑 px，视口宽高
+# 取同一次「NN 视图」里的 width/height。判定照工单：left≥0、right≤宽、top≥0、bottom≤高。
+#
+# 场景写三类读数行（都由 aui_dom.py borderbox 当场抓）：
+#   `NN 面板框 x y w h`        面板（判出不出视口、也算「子框在不在面板里」的父框）
+#   `<tag> 框 <选择器> x y w h` 任意元素（tag = 视图号 + 后缀，一个视图抓好几个元素）
+#   `<tag> 视图 {json}`         状态（width/height 就是视口宽高）
+#
+# 四种判法（mode）：
+#   viewport <框tag> <视图tag>  框整个在视口内
+#   within   <子tag>  <父tag>   子框整个落在父框里（父框读 `<父tag> 面板框`）
+#   minw     <框tag>  <宽>      框宽 ≥ 门限（按钮按内容撑开，没退回固定小宽）
+#   maxh     <框tag>  <高>      框高 ≤ 门限（一行字没折成两行）
+box_verdict() { # <mode> <a> <b> -> 一行「OK …」或「FAIL …」
+  python3 - "$RESULT" "$1" "$2" "${3:-}" <<'PY'
+import json
+import sys
+
+path, mode, a, b = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError as error:
+    print("FAIL 没有读数文件：%s" % error)
+    raise SystemExit
+
+
+def last_line(marker):
+    hit = ""
+    for line in lines:
+        if marker in line:
+            hit = line
+    return hit
+
+
+def box_of(tag, word=None):
+    """读 `<tag> 框 <选择器> x y w h` 或 `<tag> 面板框 x y w h`，返回四个数。
+
+    不传 word 时先找面板行再找普通元素行（同一个 tag 只会是其中一种）；
+    普通元素行的坐标前还有一截选择器，要跳过。
+    """
+    candidates = [word] if word else ["面板框", "框"]
+    for candidate in candidates:
+        line = last_line("%s %s " % (tag, candidate))
+        if not line:
+            continue
+        if "没抓到" in line:
+            print("FAIL %s" % line.strip())
+            raise SystemExit
+        rest = line.split("%s %s " % (tag, candidate), 1)[1].split()
+        if candidate == "框":
+            rest = rest[1:]      # 第一截是选择器（#diplomacy / #type-prev …）
+        try:
+            x, y, w, h = (float(part) for part in rest[:4])
+        except ValueError as error:
+            print("FAIL 读数解析不了：%s（行：%s）" % (error, line.strip()))
+            raise SystemExit
+        return x, y, w, h
+    print("FAIL %s 没有框读数（场景里 aui_dom.py borderbox 没跑成？）" % tag)
+    raise SystemExit
+
+
+if mode == "viewport":
+    state_line = last_line("%s 视图 " % b)
+    if not state_line:
+        print("FAIL 没有 %s 的视图读数" % b)
+        raise SystemExit
+    try:
+        state = json.loads(state_line.split("%s 视图 " % b, 1)[1])["result"]
+    except (ValueError, KeyError) as error:
+        print("FAIL %s 视图读数解析不了：%s" % (b, error))
+        raise SystemExit
+    vw, vh = float(state["width"]), float(state["height"])
+    x, y, w, h = box_of(a)
+    bad = []
+    if x < -0.5:
+        bad.append("left=%.1f < 0" % x)
+    if y < -0.5:
+        bad.append("top=%.1f < 0" % y)
+    if x + w > vw + 0.5:
+        bad.append("right=%.1f > 视口宽 %.0f" % (x + w, vw))
+    if y + h > vh + 0.5:
+        bad.append("bottom=%.1f > 视口高 %.0f" % (y + h, vh))
+    if bad:
+        print("FAIL 出视口：" + "、".join(bad))
+    else:
+        print("OK 框 %.0f,%.0f 宽高 %.0f×%.0f 在视口 %.0f×%.0f 内（%s 面板）"
+              % (x, y, w, h, vw, vh, a))
+elif mode == "within":
+    x, y, w, h = box_of(a)
+    px, py, pw, ph = box_of(b, "面板框")
+    bad = []
+    if x < px - 0.5:
+        bad.append("left=%.1f < 面板左缘 %.1f" % (x, px))
+    if y < py - 0.5:
+        bad.append("top=%.1f < 面板顶边 %.1f" % (y, py))
+    if x + w > px + pw + 0.5:
+        bad.append("right=%.1f > 面板右缘 %.1f" % (x + w, px + pw))
+    if y + h > py + ph + 0.5:
+        bad.append("bottom=%.1f > 面板底边 %.1f" % (y + h, py + ph))
+    if bad:
+        print("FAIL 被挤出面板：" + "、".join(bad))
+    else:
+        print("OK 框 %.0f,%.0f 宽高 %.0f×%.0f 落在面板 %.0f,%.0f × %.0f×%.0f 里（%s）"
+              % (x, y, w, h, px, py, pw, ph, a))
+elif mode == "minw":
+    x, y, w, h = box_of(a)
+    limit = float(b)
+    if w + 0.5 < limit:
+        print("FAIL 宽 %.1f < 门限 %.0f（是不是又写死窄了？）" % (w, limit))
+    else:
+        print("OK 宽 %.1f ≥ 门限 %.0f（%s 按内容撑开）" % (w, limit, a))
+elif mode == "maxh":
+    x, y, w, h = box_of(a)
+    limit = float(b)
+    if h > limit + 0.5:
+        print("FAIL 高 %.1f > 门限 %.0f（文字折成了多行，框被撑高）" % (h, limit))
+    else:
+        print("OK 高 %.1f ≤ 门限 %.0f（%s 只有一行）" % (h, limit, a))
+else:
+    print("FAIL 未知判法 %s" % mode)
+PY
+}
+
+assert_box() { # <名称> <mode> <a> <b>
+  local name="$1" verdict
+  verdict=$(box_verdict "$2" "$3" "${4:-}")
+  case "$verdict" in
+    OK*) PASS=$((PASS + 1))
+         echo "PASS $name（${verdict#OK }）" | tee -a "$GATE_RESULT" ;;
+    *)   FAIL=$((FAIL + 1))
+         echo "FAIL $name（$verdict）" | tee -a "$GATE_RESULT" ;;
+  esac
+}
+
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
-for shot in 01-setup-scale2.png 02-setup-scale1.png 02b-setup-advanced.png 03-clicked-start.png \
-            04-chat-buttons.png 05-viewfinder.png 08-tool-record.png 09-plan-card.png \
-            10-diplomacy-panel.png 11-diplomacy-confirm.png; do
+for shot in 01-setup-scale2.png 01b-setup-advanced-scale2.png 02-setup-scale1.png 02b-setup-advanced.png \
+            03-clicked-start.png 04-chat-buttons.png 05-viewfinder.png 08-tool-record.png \
+            09-plan-card.png 10-diplomacy-panel.png 11-diplomacy-confirm.png; do
   assert_valid_frame "$shot"
 done
 
@@ -104,6 +248,14 @@ assert_eq "02b 也是缩放 1 档" "$(view_scale 02b)" 1.0
 assert_has "02b 打出过折叠按钮命中框" "$VB_RUN_LOG" 'setup-hitbox ui-advanced-toggle'
 assert_has "02b 展开后十个「改」按钮仍在命中框里（抽查世界大小）" "$VB_RUN_LOG" 'setup-hitbox apply-worldSize'
 assert_has "02b 展开后整个面板仍在视口内（不出屏）" "$VB_RUN_LOG" 'setup-layout panel .*inside=true'
+
+echo "== 01b 窄视口下展开高级设置（item 177 的孤括号） ==" | tee -a "$GATE_RESULT"
+assert_eq "01b 屏幕类" "$(view_line 01b | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
+assert_eq "01b 是自动档（云端 854×480 下为 2）" "$(view_scale 01b)" 2.0
+assert_box "01b 整个设置面板在视口内（DOM.getBoxModel）" viewport 01bp 01b
+# 「世界大小」那行在 50% 半宽列里以前差一个全角「）」放不下，括号被挤到第二行。
+# 一行 13px、折行 26px，所以用框高判定，绕开「读像素看字形」那种脆判据。
+assert_box "01b 世界大小那行没折行（框高 ≤ 20px）" maxh 01r 20
 
 echo "== 03 点「开始对局」==" | tee -a "$GATE_RESULT"
 assert_eq "03 的 tap 走了注入桥（mode=hook）" "$(grep -a '开始对局' "$RESULT" | tail -1 | grep -oE '"mode":"[a-z-]+"' | cut -d: -f2 | tr -d '"')" hook
@@ -128,8 +280,18 @@ assert_eq "09 桩这一轮回的是 submit_plan" "$(grep -a 'reply=submit_plan' 
 echo "== 10 / 11 外交面板 ==" | tee -a "$GATE_RESULT"
 assert_eq "10 屏幕类" "$(view_line 10 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
 assert_has "10 打出了目标行命中框" "$SESSION1" 'diplo-hitbox target-line-'
+assert_box "10 面板完整在视口内（DOM.getBoxModel）" viewport 10 10
+# 写信区最后那个「换事项」按钮以前写死 22px 宽，en 标签 "Next subject" 折成四行画到框外
+# （Nex / t / subj / ect）。改成按内容撑开，并且不许把整行挤出面板右缘。
+assert_box "10 换事项按钮按内容撑开（宽 ≥ 30px）" minw 10t 30
+assert_box "10 换事项按钮没被挤出面板" within 10t 10
 assert_eq "11 屏幕类（没被换掉）" "$(view_line 11 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
 assert_has "11 点第一下进入了确认态" "$SESSION1" '第一下只进入确认'
+assert_box "11 面板完整在视口内（DOM.getBoxModel）" viewport 11 11
+# 确认态的发送按钮标签是整句「Click again to confirm …」：写死 44px 会截成「onfirm de」，
+# 判据要它真的撑到装得下整句（≥ 60 说明不再走固定宽），且没被挤出面板。
+assert_box "11 确认按钮按内容撑开（宽 ≥ 60px）" minw 11s 60
+assert_box "11 确认按钮没被挤出面板" within 11s 11
 
 echo "== 桩模型回放（G268 的输入统计） ==" | tee -a "$GATE_RESULT"
 if [ -f "$OUT/stub-requests.log" ]; then
