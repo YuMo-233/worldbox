@@ -97,10 +97,13 @@ sim_cities_text() { # 最新一次 sim city list 的各城一行
     log_text 2>/dev/null | grep -a '\[worldbox\] sim city:' | tail -8 | sed 's/^.*sim city: //'
 }
 
-# 宣战目标：日志里 setup three 派生出的第一个王国名（seed 20261206 → 白鹭王国）
+# 宣战目标：挑一个“不是自己的”王国。
+# 「自己」= AdvisorClient.resolveSelfPolity（玩家 UUID 对得上的那个）；这里退一步：
+# setup three 日志里有 3 条 `王国 #N「名」`，取最后一条（#3）。
 enemy_polity() {
-    log_text 2>/dev/null | grep -a 'setup three' | tail -1 \
-        | grep -oE '王国 #[0-9]+「[^」]*」' | head -1 | sed 's/王国 #[0-9]*「\(.*\)」/\1/'
+    log_text 2>/dev/null | grep -aE 'setup three.*王国 #[0-9]+「' \
+        | grep -oE '王国 #[0-9]+「[^」]*」' | tail -1 \
+        | sed 's/王国 #[0-9]*「\(.*\)」/\1/'
 }
 
 # ------------------------------------------------------------ 进世界
@@ -150,6 +153,33 @@ start_engine() {
 }
 
 # ------------------------------------------------------------ 对话
+# 真引擎的第一个请求要现编计算图 + 预填一大段局势上下文，常常超过 yumoai 给本机节点的
+# 30 秒读超时（YumoAiClient.timeoutSeconds：LOCAL=30），于是第 1 步会先撞「节点排队超时」。
+# 这里先发一句热身把冷启动吃掉：成功会算一轮无害对话，超时也不会进历史（只有成功才写历史），
+# 两种情况都把引擎捂热，后面正式三步就能在 30 秒内出首字。
+warm_engine() {
+    note '--- 热身：吃掉冷启动（首请求可能撞 30s 本地读超时） ---'
+    CHAT_SENT='热身，一句话就行：你是谁？'
+    chat_send "$CHAT_SENT" || return 0
+    local t0 t=1 status
+    t0=$(date +%s)
+    while [ "$t" -le 70 ]; do
+        status=$(aui text '#ya-status' 2>/dev/null || true)
+        case "$status" in
+            *说完了*|*出错了*)
+                note "  热身结束（用时 $(( $(date +%s) - t0 ))s，状态：$status）"
+                sleep 2
+                return 0
+                ;;
+        esac
+        sleep 2
+        t=$((t + 2))
+    done
+    note "  热身 70s 未收尾（状态：$status），照样往下走"
+    sleep 3
+    return 0
+}
+
 chat_send() {
     ctl_ai
     ensure_chat || return 1
@@ -235,6 +265,8 @@ note '--- 开真引擎（llama-server + GGUF） ---'
 start_engine || true
 note ''
 
+warm_engine
+
 # 步骤 1：了解局
 note '--- 步骤 1：了解局 ---'
 INFO_BEFORE="$(sim_info_text)"
@@ -244,6 +276,15 @@ note "  读数前 sim residents：$RESIDENTS_BEFORE"
 CHAT_SENT='先用 query_world 查一下：现在世界上一共有几座城、多少人口？'
 chat_send "$CHAT_SENT"
 wait_reply '1 了解局' || true
+# 撞上本地 30s 读超时（热身没捂够）：再补一次，读超时只出现一次，第二次基本都是热的。
+case "$CHAT_REPLY" in
+    *节点排队超时*|*暂无可用算力*|'')
+        note "  [RETRY] 第 1 步回复是超时/空（$CHAT_REPLY），隔 3s 再发一次"
+        sleep 3
+        chat_send "$CHAT_SENT"
+        wait_reply '1 了解局(重)' || true
+        ;;
+esac
 log_reading '1 了解局' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
 note '  本轮工具调用记录（客户端日志）：'
 log_text 2>/dev/null | grep -a '参谋调用工具\|工具 .* 结束' | tail -6 | sed 's/^/    /' | tee -a "$READINGS"
@@ -332,4 +373,9 @@ else
     note "  [FAIL] 引擎日志不存在：$ENGINE_LOG"
 fi
 note ''
+# 引擎日志整份拷进产物目录（它在 $VB_RUN_DIR 下，工具层不会上传），排查工具调用/模板问题要看它。
+if [ -f "$ENGINE_LOG" ]; then
+    cp "$ENGINE_LOG" "$OUT/llama-server.log" 2>/dev/null \
+        && note "  引擎日志已拷进产物：$OUT/llama-server.log"
+fi
 note "=== 场景结束，总用时 $(( $(date +%s) - START_TS ))s ==="
