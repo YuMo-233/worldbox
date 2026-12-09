@@ -155,7 +155,9 @@ fi
 printf 'PLAYER-UUID\t%s\n' "${SKIN_OWNER_UUID:-<MISSING>}" >>"$STRUCT"
 echo "  玩家 UUID: ${SKIN_OWNER_UUID:-<MISSING>}"
 
-srv "/execute in worldbox:sandbox run summon worldbox:human_resident $SKIN_X $STAGE_Y 800 {Tags:[\"g211e\",\"g211skin\"],residentId:$SKIN_ID,cityId:7,duty:\"KING\",raceKey:\"human\",ownerUuid:\"$SKIN_OWNER_UUID\",NoGravity:1b}"
+# duty 用 CITIZEN：Item 173 的名牌只给 KING/LEADER 挂，用 KING 会在头顶多一行名字牌，
+# 这张帧要的是「干净剪影」用来量像素，名牌由 173 自己的 residents-names 场景取证。
+srv "/execute in worldbox:sandbox run summon worldbox:human_resident $SKIN_X $STAGE_Y 800 {Tags:[\"g211e\",\"g211skin\"],residentId:$SKIN_ID,cityId:7,duty:\"CITIZEN\",raceKey:\"human\",ownerUuid:\"$SKIN_OWNER_UUID\",NoGravity:1b}"
 # yaw180 = 面朝 -z，也就是**背对**相机（相机在 z=807 的正 +z 侧）——门禁要求「站背后拍」
 srv "/execute in worldbox:sandbox run tp @e[tag=g211skin] $SKIN_X $STAGE_Y 800 180 0"
 sleep 4
