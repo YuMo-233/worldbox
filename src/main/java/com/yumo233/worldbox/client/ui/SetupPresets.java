@@ -162,13 +162,17 @@ public final class SetupPresets {
             }
         }
         String unitText = valueText(fieldKey, value, phrase);
-        String bracketed = phrase.tr("worldbox.hud.setup.detail.fallback",
-                unitText == null || unitText.isBlank() ? value : unitText);
+        // valueText 自己也是查键来的（单位那句「%s 人」），缺键时照样会把键名还回来——
+        // 一样按「卡头只许出现值」处理，退回原始值。
+        if (unitText == null || unitText.isBlank() || unitText.contains("worldbox.")) {
+            unitText = value;
+        }
+        String bracketed = phrase.tr("worldbox.hud.setup.detail.fallback", unitText);
         // 缺键时 phrase.tr 会把键原样还回来（Minecraft 就是这么降级的）。画面上的卡头只许出现值，
         // 不许把一条 worldbox.… 键名糊上去，所以查不到格式串就自己补一对半角括号——括号不是中文，
         // 不违反「Java 里不许写中文字面量」。
         if (bracketed == null || bracketed.isBlank() || bracketed.contains("worldbox.")) {
-            return "(" + (unitText == null || unitText.isBlank() ? value : unitText) + ")";
+            return "(" + unitText + ")";
         }
         return bracketed;
     }

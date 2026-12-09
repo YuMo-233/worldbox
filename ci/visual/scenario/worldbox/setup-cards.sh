@@ -13,7 +13,8 @@
 # 1536×864 + guiScale 3 是 512×288，仍是 9px 档，只是物理分辨率更高，不额外占一个重启周期。
 #
 # 读数（判据只认这些行，不读像素）：
-#   `NN 视图 {json}`                      屏幕类 + 逻辑视口 width/height
+#   `NN 语言 lang:zh_cn`                   run/options.txt 的语言行（判据要对上，四图都必须是中文）
+#   `NN 视图 {json}`                       DOM 观感的旁证（明细文案本身走下面那几行）
 #   `NN 面板框 / NN 卡头 框 <选择器> x y w h`  DOM.getBoxModel（GUI 逻辑 px）
 #   `NN 文本 <选择器> <text>`              卡头 / 明细的 DOM 文本（判定细到底带没带值）
 #   `setup-viewport vw= vh=`               产品日志里设置页自己的视口口径（与媒体查询同一个数）
@@ -27,10 +28,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-setup-cards}"
-# 薄壳把 lang 当第一个场景参数传过来（en_us / zh_cn）。第一段沿用客户端当前语言；
-# 第二段要换 options.txt，得把语言键一起写回去，否则中文跑第二段会悄悄变成英文。
+# 薄壳把 lang 当第一个场景参数传过来（en_us / zh_cn）。四张图以**中文**为准：
+# 明细文案是中文，中文比英文宽，溢出风险全在中文这一侧，英文图证明不了要交的东西。
+# 不传就默认 zh_cn。
 LANG_ARG="${1:-}"
 case "$LANG_ARG" in en_us|zh_cn) ;; *) LANG_ARG="" ;; esac
+LANG_CODE="${LANG_ARG:-zh_cn}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/game-setup-cards}"
 RUN_DIR="${VB_RUN_DIR:-run}"
 RESULT="${VB_OUT_DIR:-build}/setup-cards-readings.txt"
@@ -212,8 +215,36 @@ wait_client_window() { # <WxH> <逻辑宽> <逻辑高>
   return 1
 }
 
+# 改 run/options.txt 的 lang 行（MC 只在启动时读一次，改完必须重启客户端）
+set_options_lang() { # <lang>
+  local opt="$RUN_DIR/options.txt"
+  mkdir -p "$RUN_DIR"
+  [ -f "$opt" ] || cp "$HERE/options.txt" "$opt"
+  if grep -q '^lang:' "$opt"; then
+    sed -i -E "s/^lang:.*/lang:$1/" "$opt"
+  else
+    printf 'lang:%s\n' "$1" >>"$opt"
+  fi
+}
+# 重启客户端。client.sh stop 在 VB_XVFB_PID 非空时会把 Xvfb 一起杀掉，重启前必须先 unset。
+restart_client() {
+  unset VB_XVFB_PID
+  bash "$LIB/client.sh" stop || true
+  sleep 2
+  bash "$LIB/client.sh" start | tee -a "$RESULT" || note "  【失败】客户端重启失败"
+  sleep 3
+  vb_wait_client 600 "${VB_RUN_LOG}" || note "  【警告】重启后客户端没等到就绪"
+}
+lang_line() { note "  $1 语言 $(grep -m1 '^lang:' "$RUN_DIR/options.txt" 2>/dev/null || echo '（options.txt 里没有 lang 行）')"; }
+
 # ------------------------------------------------------------------ 第一段：427×240（9px 小档）
-note "== 第一段：854×480（guiScale 自动） =="
+note "== 第一段：854×480（guiScale 自动，逻辑 427×240，9px 小档；语言 $LANG_CODE） =="
+# 语言要重启才生效：先落 options.txt 再重启，第一段就是中文。
+cp "$HERE/options.txt" "$RUN_DIR/options.txt"
+set_options_lang "$LANG_CODE"
+restart_client
+lang_line 01
+wait_client_window 854x480 427 240 || true
 enter_sandbox "$WORLD"
 if open_setup 01; then
   setup_viewport 01
@@ -238,15 +269,13 @@ else
 fi
 
 # ------------------------------------------------------------------ 第二段：768×432（13px 大档）
-note "== 第二段：1536×864 + guiScale 2（逻辑 768×432，13px 大档） =="
+note "== 第二段：1536×864 + guiScale 2（逻辑 768×432，13px 大档；语言 $LANG_CODE） =="
 # client.sh stop 会在 VB_XVFB_PID 非空时把 Xvfb 一起杀掉，那样第二段就没显示器了
 unset VB_XVFB_PID
 bash "$LIB/client.sh" stop || true
 sleep 2
 cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
-if [ -n "$LANG_ARG" ]; then
-  sed -i "s/^lang:.*/lang:$LANG_ARG/" "$RUN_DIR/options.txt"
-fi
+set_options_lang "$LANG_CODE"
 note "  options.txt：$(grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" | tr '\n' ' ')"
 set_fml_window 1536 864
 note "  fml.toml：$(grep -E '^earlyWindow(Width|Height)' "$RUN_DIR/config/fml.toml" | tr '\n' ' ')"
@@ -254,6 +283,7 @@ bash "$LIB/client.sh" start | tee -a "$RESULT" || note "  【失败】第二段�
 sleep 3
 vb_wait_client 600 "${VB_RUN_LOG}" || note "  【警告】第二段客户端没等到就绪"
 wait_client_window 1536x864 768 432 || true
+lang_line 03
 # 重启是全新客户端进程，直接重进老世界有翻车面（多世界切换的回包不一定稳）；
 # 另建一个同名后缀的世界，只多 30 秒，把失败面砍掉。
 enter_sandbox "$WORLD-g2"

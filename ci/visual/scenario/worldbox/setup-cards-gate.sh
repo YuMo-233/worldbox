@@ -8,6 +8,7 @@
 #   04 setup-cards-1536x864-changed.png       改动档
 #
 # 判什么：
+#   ⓪ 四张图是中文客户端（明细文案是中文、中文最宽，英文图证明不了「不溢出」）
 #   ① 四张图都在、都是有效帧（png_stats 的唯一色 ≥ 800）、尺寸分别是 854×480 / 1536×864
 #   ② 每张图六张卡的标题与明细都有 DOM 文本（六个卡头都在）
 #   ③ 四条点过的明细正好是语言文件里那条键的译文（中英任一语言），默认档四条与之不同
@@ -57,6 +58,10 @@ box_line() { # <tag> <selector> -> "x y w h"
 # 视口口径：`  01 设置页视口 vw=427 vh=240`
 viewport_line() { # <view>
   grep -aE "^[[:space:]]*$1 设置页视口 " "$RESULT" 2>/dev/null | tail -1 | sed -E 's/.*设置页视口 //' | tr -d '\r'
+}
+# 客户端语言：`  01 语言 lang:zh_cn`（取自 run/options.txt，MC 只在启动时读一次）
+lang_of() { # <view>
+  grep -aE "^[[:space:]]*$1 语言 " "$RESULT" 2>/dev/null | tail -1 | sed -E 's/.*语言 //' | tr -d '\r'
 }
 # 语言文件里 detail.<field>.<value> 这条键的全部译文（中英，一行一个）
 expect_detail() { # <fieldKey> <value>
@@ -121,6 +126,14 @@ FIELDS="worldSize startPopulation maxGameMinutes globalSpeed wildAiPolities godT
 
 echo "== 读数文件 ==" | tee -a "$GATE_RESULT"
 if [ -s "$RESULT" ]; then ok "读数文件在（$(grep -c . "$RESULT") 行）"; else bad "读数文件" "缺或空：$RESULT"; fi
+
+# ---------------------------------------------------------------- ⓪ 语言
+echo "== ⓪ 四张图是中文客户端 ==" | tee -a "$GATE_RESULT"
+# 明细文案本身是中文，中文比英文宽 ⇒ 溢出风险全在中文这一侧，所以验收图必须是中文。
+# 语言取自 run/options.txt 的 lang 行（场景重启客户端前写进去的），不靠像素猜。
+for VIEW in 01 03; do
+  assert_eq "$VIEW 客户端语言" "$(lang_of "$VIEW")" "lang:zh_cn"
+done
 
 # ---------------------------------------------------------------- ① 四张图
 echo "== ① 四张图 ==" | tee -a "$GATE_RESULT"
