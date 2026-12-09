@@ -9,6 +9,10 @@
 把纸片按 `MinSpritePixels` 放大到看得见；同时新增云端门禁 `worldbox/residents-paper`
 （三族实体 + off/on 差分 + 高度/颜色/阴性对照），把这条路径钉死。
 
+**云端已跑绿**：run [48229068309](https://github.com/YuMo-233/worldbox/actions/runs/48229068309)（head `2e1b2c6`），
+判据 9 条全成立，off→on 差分恰好 3 块连通域（112 / 96 / 80 px）落在三族居民的预测位置上，
+高度 16 px = 预测值，头带色分别是 Steve 肤色 / 僵尸绿 / 骷髅灰，阴性对照 0 px 差异。
+
 ## 1. 现状：纸片层从哪拿数据（改动前，commit 813f319）
 
 | 事实 | 代码位置 |
@@ -63,6 +67,13 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/Residents-G211 \
   -f gate_script=ci/visual/scenario/worldbox/residents-paper-gate.sh
 ```
 
+### 4.0 两次云端跑
+
+| run | 结果 | 说明 |
+|---|---|---|
+| 48227604304 | 场景 / 拍图 success，判据步**红** | 判据脚本的 pip 依赖冲突，不是画面问题（见 §4.4） |
+| 48229068309 | **success（绿）** | head `2e1b2c6`；判据 S0/S1/S2/S3 + P1–P5 全成立，读数见 §4.2 |
+
 ### 4.1 机位与几何（为什么人悬在 y=130）
 
 | 约束 | 取值 | 为什么 |
@@ -72,9 +83,40 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/Residents-G211 \
 | 只留纸片 | `Invisible:1b` + `NoGravity:1b` | 关帧里连真身都没有，off/on 差分只剩纸片 |
 | 正交俯视 | `pitch=90 yaw=0` | 屏幕位置只由 XZ 决定，悬空不影响投影 |
 
-### 4.2 实测读数
+### 4.2 实测读数（run 48229068309，Xvfb + llvmpipe 软件渲染，854×480）
 
-（见下节，跑完填）
+结构（`g211-struct.txt`，全部是命令回显，不是估算）：
+
+| 读数 | 值 |
+|---|---|
+| `CAMERA-POS` | `799.5 / 190.0 / 807.5`（`/data get entity @a[limit=1] Pos`） |
+| `VIEW-STATE` | `OVERVIEW（progress=1.000，静止）… 像素 scale=4 量化=1.000 … 真方块层隐藏（cancel 5425）｜force=overview` |
+| `VIEW-PROJ` | `ORTHO weight=1.00 halfHeight=99.92 pitch=90.0 yaw=0.0 fov=77.00` |
+| `VIEW-CTRL` | `视角段=OVERVIEW 相机高度=191.62 离海平面=125.62` |
+| `POS-human/zombie/skeleton` | `787.5 / 799.5 / 811.5`，y 全是 `130.0` |
+| `RESSTAT` | `居民 活跃=3 近景=0 纸片=3 跳过=0 皮肤=玩家x1/默认x2` |
+
+`RESIDENTS` 这一行是 `<MISSING>` 且**判据不断言它**：`/worldbox residents list` 的输出写在**服务端**日志
+（`WorldBoxCommands` 的 `LOGGER.info("[worldbox] resident entity: …")`），这份 struct 是抓客户端日志，
+天生抓不到；实体确实在的证据是上面三条 `POS-*`。
+
+像素（`g211-paper-report.txt`，单位都是 PNG 像素）：
+
+| 判据 | 实测 |
+|---|---|
+| P1 连通域 | **3 块**，面积 `112 / 96 / 80`（x 由大到小 = human / zombie / skeleton），bbox `(451,224,458,239)` / `(423,224,430,239)` / `(395,224,402,239)` |
+| P1 位置 | 质心 x `455.2 / 426.2 / 397.3` vs 预测 `457.0 / 428.2 / 399.4`（差 1.8 / 2.0 / 2.1 px）；bbox 底 y `239` vs 锚点 `241` |
+| P2 高度 | 三块全是 **16 px**，预测 `16.0 / 15.7 / 16.0`（±45% 内） |
+| P3 头带色 | human `(170,114,89)`（R−G=56）、zombie `(105,135,86)`（G−R=30）、skeleton `(211,211,211)` |
+| P4 与关帧同位置色差 | 最大通道差 `81 / 76 / 94`（如 skeleton 开 `(176,175,176)` vs 关 `(130,181,82)`） |
+| P5 阴性对照（on vs on2） | **0 px**（0.0000%），无 ≥40 px 连通域 |
+| 结论 | **PASS**，退出码 0 |
+
+两点读法：
+
+- 面积 112/96/80 都小于 bbox 的 8×16=128，是因为**贴图本身有透明区**（骷髅骨头之间是空的、
+  僵尸贴图有破洞），不是漏画；bbox 高 16 px 才是「画出来多大」的口径。
+- 三块横向间距 28.0 / 28.9 px ↔ 居民间距 12 格 × `ppb=2.4019` = 28.8 px，与几何自洽。
 
 ### 4.3 图
 
@@ -83,6 +125,32 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/Residents-G211 \
 - `docs/debug_shots/residents-paper/paper-on2.png`（阴性对照）
 
 （`docs/debug_shots/` 已 gitignore，不入库；报告只写路径不贴图。）
+
+### 4.4 云端首跑为什么红：装包环境，不是画面
+
+run 48227604304 的「跑场景」「画面统计」两步都是 success（三张图都出了，`nonblack=1.0000`），
+红的是「判据脚本（调用方）」，报错链完整可查：
+
+```
+ERROR: Cannot install numpy==2.5.5 and scipy==1.13.1 because these package versions have conflicting dependencies.
+ERROR: ResolutionImpossible: for help visit https://pip.pypa.io/en/latest/topics/dependency-resolution/
+【警告】pip 装包有失败，继续
+  File "residents_paper_gate.py", line 74, in load_img
+    from PIL import Image
+ModuleNotFoundError: No module named 'PIL'
+residents_paper_gate 退出码=1
+```
+
+根因：`residents-paper-gate.sh` 照隔壁 `residents-gate.sh` / `g167-gate.sh` 抄了
+`'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.13.1'`，而 scipy 1.13.1 要求 `numpy<2.3` ——
+pip 解冲突失败后**整行一个都不装**，pillow 也跟着没了。本判据的连通域是纯 python 写的，
+只用 Pillow，根本不需要 numpy/scipy。
+
+修法（commit `2e1b2c6`）：只钉 `'pillow==13.0.0'`；并在装不上时 `exit 3` 并打印
+「这是环境问题，不是画面不达标」，把「环境坏」和「判据不成立」用退出码分开，
+免得以后有人把装包故障当成画面回退去调阈值。
+
+**教训**：抄隔壁门禁的 pip 钉子之前，先 grep 自己脚本真正 import 了什么库。
 
 ## 5. 判据设计（防止以后改实体层时静默回退）
 
@@ -142,3 +210,5 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/Residents-G211 \
 - 实体回收余量只有 6 格（62 vs 68）：如果以后把 `RECYCLE_MARGIN` 或 `RESIDENT_ENTITY_RADIUS` 改小，
   三只悬空实体会被回收，S1/S2 先红；那是实体回收策略变了，不是纸片坏了，看日志里的
   `实体回收 residentId=… reason=despawn` 即可区分。
+- 判据只依赖 Pillow（`from PIL import Image`），不要再照抄隔壁门禁的 numpy/scipy 钉子：
+  版本抄错会让 pip 整行解冲突失败、连 Pillow 都不装（run 48227604304 的实际死法，见 §4.4）。
