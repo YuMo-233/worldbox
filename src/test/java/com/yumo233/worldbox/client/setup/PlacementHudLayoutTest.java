@@ -138,9 +138,9 @@ class PlacementHudLayoutTest {
     @Test
     @DisplayName("名牌条目 → 屏幕矩形：宽高非正的条目丢掉，坐标原样搬")
     void plateBoxesMapsEntries() {
-        NameplateTextLayout.Entry city = new NameplateTextLayout.Entry(0, "云起城", 12, 0, "", true, 0,
+        NameplateTextLayout.Entry city = new NameplateTextLayout.Entry(0, "云起城", 12, 0, "", true, 0, 148,
                 100.0, 120.0, 148.0, 40.0);
-        NameplateTextLayout.Entry broken = new NameplateTextLayout.Entry(0, "坏牌", 0, 0, "", false, 0,
+        NameplateTextLayout.Entry broken = new NameplateTextLayout.Entry(0, "坏牌", 0, 0, "", false, 0, 148,
                 0.0, 0.0, 0.0, 0.0);
         List<Box> boxes = PlacementHudLayout.plateBoxes(List.of(city, broken));
         assertEquals(1, boxes.size());
