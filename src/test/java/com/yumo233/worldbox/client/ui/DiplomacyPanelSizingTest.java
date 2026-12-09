@@ -9,13 +9,13 @@ import com.sighs.apricityui.layout.CssLength;
 import org.junit.jupiter.api.Test;
 
 /**
- * 外交面板的宽度/高度自适应算式（item 177，G372）。
+ * 外交面板的宽度/高度自适应算式（item 177，G386）。
  *
  * <p>面板以前写死 460×320：云端 854×480 截图在 GUI 缩放 2 下只有 427×240 逻辑像素，
  * 居中后左右各出 16.5px、上下各出 88px（{@code 10-diplomacy-panel.png} 实测，
  * 左边只剩 {@code plomacy}、右边只剩 {@code Ne/t/su/ec}）。这两条测试把「CSS 表达式
  * 解析出来的数」和「Java 下发的竖直预算」钉死，<b>不起客户端</b>；真正的「面板在视口内」
- * 判据在 {@code ci/visual/scenario/worldbox/ui-gate.sh}（G371），它读 DOM.getBoxModel。</p>
+ * 判据在 {@code ci/visual/scenario/worldbox/ui-gate.sh}（G387），它读 DOM.getBoxModel。</p>
  */
 class DiplomacyPanelSizingTest {
 

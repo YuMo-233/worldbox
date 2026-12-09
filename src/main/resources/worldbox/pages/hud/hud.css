@@ -865,6 +865,15 @@ body.form-hidden #eventlog {
     border-color: rgba(255, 120, 120, 0.55);
 }
 
+/* 写信区的发送按钮按内容撑开（同 .wb-setup .wb-btn-ok）：确认态的文字是
+   「Click again to confirm …」这样的整句，写死 44px 会被截成「onfirm de」。
+   id 选择器同时盖住常态（wb-btn-ok）与确认态（wb-btn-bad）。 */
+.wb-diplo #ui-send {
+    width: auto;
+    min-width: 44px;
+    padding: 0 8px;
+}
+
 /* 超窄视口（< 360 逻辑 px）两栏并排后每栏只剩一百来个 px，文字会被省略号吃掉，
    改成上下两栏：栏宽吃满，行文字拿回全部宽度。427（云端 854×480@2）不落进来，还是两栏。 */
 @media (max-width: 360px) {

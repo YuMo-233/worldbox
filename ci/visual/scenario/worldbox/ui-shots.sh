@@ -357,6 +357,8 @@ sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
 panel_box 11 '#diplomacy'
+# 确认态的发送按钮：标签是整句「Click again to confirm …」，写死 44px 会被截成「onfirm de」
+dom_box 11s '#ui-send'
 # 只让 close_screens 按 ESC：它先读 screen 再决定按不按。
 # 之前这里先无条件按一次 ESC，屏已经关着时会新开 PauseScreen，紧跟着的 close_screens
 # 又在同一帧读到 null、没把它关掉，最后 J 落到暂停菜单上，01 拍成 PauseScreen。

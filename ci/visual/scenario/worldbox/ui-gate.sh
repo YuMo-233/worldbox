@@ -12,6 +12,7 @@
 #   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框 + 面板边框框整个在视口内
 #       + 写信区「换事项」按钮按内容撑开且没被挤出面板
 #   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」+ 面板边框框仍在视口内
+#       + 确认态发送按钮按内容撑开且没被挤出面板
 #
 # 框读数（`NN 面板框 x y w h` / `<tag> 框 <选择器> x y w h`，GUI 坐标）由场景脚本用
 # ci/visual/aui_dom.py borderbox 当场抓（DOM.getBoxModel 的 border 框），判据只解析文本：
@@ -287,6 +288,10 @@ assert_box "10 换事项按钮没被挤出面板" within 10t 10
 assert_eq "11 屏幕类（没被换掉）" "$(view_line 11 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
 assert_has "11 点第一下进入了确认态" "$SESSION1" '第一下只进入确认'
 assert_box "11 面板完整在视口内（DOM.getBoxModel）" viewport 11 11
+# 确认态的发送按钮标签是整句「Click again to confirm …」：写死 44px 会截成「onfirm de」，
+# 判据要它真的撑到装得下整句（≥ 60 说明不再走固定宽），且没被挤出面板。
+assert_box "11 确认按钮按内容撑开（宽 ≥ 60px）" minw 11s 60
+assert_box "11 确认按钮没被挤出面板" within 11s 11
 
 echo "== 桩模型回放（G268 的输入统计） ==" | tee -a "$GATE_RESULT"
 if [ -f "$OUT/stub-requests.log" ]; then
