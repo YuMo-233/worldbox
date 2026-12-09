@@ -10,16 +10,19 @@ import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.event.Event;
+import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.screen.ApricityScreen;
-import com.yumo233.worldbox.client.GameSetupKeys;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 
-import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
  * 对局设置界面：一个真 {@link ApricityScreen}，页面是 {@code worldbox/pages/hud/setup.html}。
+ *
+ * <p>默认是「简单档」：六张预设卡（世界大小 / 开局人口 / 这局打多久 / 游戏速度 / 野外部落 /
+ * 上帝工具），点一下直接发规则包，不让人填数字。原来的十项规则收在「高级设置」折叠区，
+ * 点开才显示输入框；折叠状态不跨界面保存，每次打开都是简单档。</p>
  *
  * <p>为什么用真 Screen 而不是平面 HUD 文档：真 Screen 打开时鼠标没被 grab，AUI 自带的
  * click 分发能命中页面里的元素（平面文档在 grab 时收不到鼠标，只能自己算包围盒）。
@@ -37,21 +40,11 @@ public class GameSetupScreen extends ApricityScreen {
     /** 模板路径（相对 {@code apricity/}，和 {@code HudResources} 的解压目录对齐）。 */
     public static final String PATH = "worldbox/hud/setup.html";
 
-    /** 直接开局的按钮 id。 */
-    private static final String[] ACTION_BUTTONS = {"ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume"};
-
-    /** 改规则的按钮 id → 规则字段键。 */
-    private static final String[][] RULE_BUTTONS = {
-            {"apply-worldSize", "worldSize"},
-            {"apply-worldSeed", "worldSeed"},
-            {"apply-startPopulation", "startPopulation"},
-            {"apply-warPrepDays", "warPrepDays"},
-            {"apply-globalSpeed", "globalSpeed"},
-            {"apply-godToolsEnabled", "godToolsEnabled"},
-    };
-
     /** 地图项：开局后服务端拒收，界面同步置灰。 */
     private static final List<String> MAP_LOCKED_FIELDS = List.of("worldSize", "worldSeed");
+
+    /** 全部可点 id：页面里每个带 id 的按钮都在这，命中框与点击分发共用同一份。 */
+    private static final List<String> CLICKABLE_IDS = SetupButtons.clickableIds();
 
     @Nullable
     private Document document;
@@ -62,18 +55,22 @@ public class GameSetupScreen extends ApricityScreen {
     /** 上一次记到日志里的命中区指纹，布局没变就不重复刷屏。 */
     private String hitDump = "";
 
+    /** 「高级设置」是否展开。默认折叠；不跨界面保存。 */
+    private boolean advancedOpen;
+
     /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     @Nullable
     private Object bridge;
-
-    /** 输入桥挂到的类名（aiscaffold 只是 run/mods 里的调试 mod，不能进正式依赖）。 */
-    private static final String BRIDGE_HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
-    private static final String BRIDGE_HANDLER = "com.yumo233.aiscaffold.client.InjectionHooks$Handler";
 
     public GameSetupScreen() {
         super(PATH);
         setPauseGame(false);
         setShowDefaultBackground(false);
+    }
+
+    /** 点击分发与命中框共用的可点 id 清单；单测拿它核对页面与 {@link SetupHitTest}。 */
+    public static List<String> clickableIds() {
+        return CLICKABLE_IDS;
     }
 
     @Override
@@ -126,18 +123,11 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         // 点到按钮里的文字节点也算（按钮里没有子元素，但 input 之类会有），统一往上找到带 id 的那层。
-        for (String action : ACTION_BUTTONS) {
-            if (target.closest("#" + action) != null) {
-                activate(action);
+        for (String id : CLICKABLE_IDS) {
+            if (target.closest("#" + id) != null) {
+                activate(id);
                 return;
             }
-        }
-        for (String[] rule : RULE_BUTTONS) {
-            if (target.closest("#" + rule[0]) == null) {
-                continue;
-            }
-            activate(rule[0]);
-            return;
         }
     }
 
@@ -149,7 +139,18 @@ public class GameSetupScreen extends ApricityScreen {
         if (document == null || id == null) {
             return false;
         }
-        for (String action : ACTION_BUTTONS) {
+        if (SetupButtons.ADVANCED_TOGGLE.equals(id)) {
+            advancedOpen = !advancedOpen;
+            painted = "";
+            paint();
+            return true;
+        }
+        SetupPresets.Preset preset = SetupPresets.byId(id);
+        if (preset != null) {
+            send(GameSetupActionPayload.ofRule(preset.fieldKey(), preset.value()));
+            return true;
+        }
+        for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
                 send(new GameSetupActionPayload(switch (action) {
                     case "ui-start" -> GameSetupActionPayload.ACTION_START;
@@ -161,9 +162,9 @@ public class GameSetupScreen extends ApricityScreen {
                 return true;
             }
         }
-        for (String[] rule : RULE_BUTTONS) {
-            if (rule[0].equals(id)) {
-                send(GameSetupActionPayload.ofRule(rule[1], ruleValue(rule[1])));
+        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
+            if (rule.id().equals(id)) {
+                send(GameSetupActionPayload.ofRule(rule.fieldKey(), ruleValue(rule.fieldKey())));
                 return true;
             }
         }
@@ -198,17 +199,14 @@ public class GameSetupScreen extends ApricityScreen {
         return activate(id);
     }
 
-    /** 本帧可点区域的屏幕矩形：按钮与「改」都用 {@code getBoundingClientRect()}，置灰的不算可点。 */
+    /** 本帧可点区域的屏幕矩形：全部可点按钮都用 {@code getBoundingClientRect()}，置灰/隐藏的不算。 */
     private List<SetupHitTest.Box> hitBoxes() {
         List<SetupHitTest.Box> boxes = new ArrayList<>();
         if (document == null) {
             return boxes;
         }
-        for (String id : ACTION_BUTTONS) {
+        for (String id : CLICKABLE_IDS) {
             addBox(boxes, id);
-        }
-        for (String[] rule : RULE_BUTTONS) {
-            addBox(boxes, rule[0]);
         }
         return boxes;
     }
@@ -227,20 +225,58 @@ public class GameSetupScreen extends ApricityScreen {
 
     /**
      * 命中区一变就打一遍日志（每行一个按钮，带中心点）——云端拍图要喂
-     * {@code /api/input/tap}，坐标就照这行读，别靠看图猜。
+     * {@code /api/input/tap}，坐标就照这行读，别靠看图猜。顺带打面板与卡片区的包围盒，
+     * 门禁用它判「所有卡牌在视口内、没有出屏」。
      */
     private void dumpHitBoxes() {
-        String dump = SetupHitTest.describe(hitBoxes());
+        String dump = SetupHitTest.describe(hitBoxes()) + "\n" + layoutDump();
         if (dump.equals(hitDump)) {
             return;
         }
         hitDump = dump;
-        if (dump.isEmpty()) {
+        for (String line : dump.split("\n")) {
+            if (!line.isBlank()) {
+                LOGGER.info("[worldbox] {}", line);
+            }
+        }
+    }
+
+    /** 面板/卡片区与视口的读数，一行一个元素；隐藏的元素（宽高为 0）跳过。 */
+    private String layoutDump() {
+        StringBuilder builder = new StringBuilder();
+        if (document == null) {
+            return "";
+        }
+        Size viewport = document.getViewportSize();
+        builder.append("setup-viewport vw=").append(Math.round(viewport.width()))
+                .append(" vh=").append(Math.round(viewport.height()));
+        appendLayoutLine(builder, "panel", "setup", viewport);
+        appendLayoutLine(builder, "cards", "ui-cards", viewport);
+        return builder.toString();
+    }
+
+    private void appendLayoutLine(StringBuilder builder, String name, String id, Size viewport) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
             return;
         }
-        for (String line : dump.split("\n")) {
-            LOGGER.info(line);
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || rect.height <= 0) {
+            return;
         }
+        boolean inside = rect.x >= 0 && rect.y >= 0
+                && rect.x + rect.width <= viewport.width() + 0.5
+                && rect.y + rect.height <= viewport.height() + 0.5;
+        builder.append('\n').append("setup-layout ").append(name)
+                .append(" x=").append(fmt(rect.x))
+                .append(" y=").append(fmt(rect.y))
+                .append(" w=").append(fmt(rect.width))
+                .append(" h=").append(fmt(rect.height))
+                .append(" inside=").append(inside);
+    }
+
+    private static String fmt(double value) {
+        return String.format(java.util.Locale.ROOT, "%.1f", value);
     }
 
     /**
@@ -251,39 +287,11 @@ public class GameSetupScreen extends ApricityScreen {
         if (bridge != null) {
             return;
         }
-        if (!ModList.get().isLoaded("aiscaffold")) {
-            return;
-        }
-        try {
-            Class<?> hooks = Class.forName(BRIDGE_HOOKS);
-            Class<?> handlerType = Class.forName(BRIDGE_HANDLER);
-            Object proxy = java.lang.reflect.Proxy.newProxyInstance(handlerType.getClassLoader(),
-                    new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
-                        if ("click".equals(method.getName()) && args != null && args.length == 3) {
-                            return handleClick(((Number) args[0]).doubleValue(),
-                                    ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue());
-                        }
-                        // text() 之类不接：交回 AUI 让输入框自己吃。
-                        return method.getDefaultValue();
-                    });
-            hooks.getMethod("register", handlerType).invoke(null, proxy);
-            bridge = proxy;
-        } catch (Throwable throwable) {
-            LOGGER.warn("[worldbox] aiscaffold 输入桥没挂上（点击仍走界面自己算的命中判定）", throwable);
-        }
+        bridge = AiscaffoldBridge.install("设置页", this::handleClick);
     }
 
     private void unregisterBridge() {
-        if (bridge == null) {
-            return;
-        }
-        try {
-            Class<?> hooks = Class.forName(BRIDGE_HOOKS);
-            Class<?> handlerType = Class.forName(BRIDGE_HANDLER);
-            hooks.getMethod("unregister", handlerType).invoke(null, bridge);
-        } catch (Throwable throwable) {
-            LOGGER.debug("[worldbox] aiscaffold 输入桥卸载失败", throwable);
-        }
+        AiscaffoldBridge.uninstall(bridge);
         bridge = null;
     }
 
@@ -327,59 +335,58 @@ public class GameSetupScreen extends ApricityScreen {
                 + "|" + state.speed()
                 + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
-                + "|" + String.join(",", state.fields());
+                + "|" + String.join(",", state.fields()) + "|" + advancedOpen;
         if (signature.equals(painted)) {
             return;
         }
         painted = signature;
-        setText("ui-phase", phaseText(state));
-        setText("ui-round", HudText.tr("worldbox.hud.setup.round", state.round()));
-        setText("ui-day", HudText.tr("worldbox.hud.setup.day", state.day()));
-        setText("ui-survivors", survivorsText(state));
-        setText("ui-speed", state.speed() == 0
-                ? HudText.tr("worldbox.hud.setup.speed_paused")
-                : HudText.tr("worldbox.hud.setup.speed", state.speed()));
-        setText("ui-role", HudText.tr(state.canControl() ? "worldbox.hud.setup.role_host" : "worldbox.hud.setup.role_player"));
-        setText("ui-msg", state.message().isBlank() ? HudText.dash() : state.message());
-        setText("ui-keyhint", keyHint());
+        setText("ui-status", statusText(state));
+        setHintText("ui-msg", messageText(state));
 
+        paintCards(state);
         paintRuleLines(state.ruleLines());
         paintInputs(state, state.canControl(), mapLocked(state));
         paintButtons(state);
+        paintAdvanced();
     }
 
-    /**
-     * 键位提示：整条文案在语言文件（{@code worldbox.key.game_setup.hint}），
-     * 键名问 {@link GameSetupKeys} 要（玩家改过键位就跟着变），这里不写死 J。
-     */
-    private static String keyHint() {
-        String key = GameSetupKeys.openSetup == null
-                ? "?"
-                : GameSetupKeys.openSetup.getTranslatedKeyMessage().getString();
-        return net.minecraft.network.chat.Component
-                .translatable("worldbox.key.game_setup.hint", key).getString();
-    }
-
-    private static String phaseText(GameUiStatePayload state) {
-        return switch (state.phase()) {
-            case GameUiStatePayload.PHASE_PLACING ->
-                    HudText.tr("worldbox.hud.setup.phase.placing", state.placed(), state.participants());
-            case GameUiStatePayload.PHASE_RUNNING -> HudText.tr(state.paused()
-                    ? "worldbox.hud.setup.phase.paused" : "worldbox.hud.setup.phase.running");
-            case GameUiStatePayload.PHASE_ENDED -> HudText.tr("worldbox.hud.setup.phase.ended");
-            default -> HudText.tr("worldbox.hud.setup.phase.waiting");
-        };
-    }
-
-    private static String survivorsText(GameUiStatePayload state) {
-        if (state.phase() == GameUiStatePayload.PHASE_PLACING || state.phase() == GameUiStatePayload.PHASE_IDLE) {
-            return HudText.tr("worldbox.hud.setup.unplaced", Math.max(0, state.participants() - state.placed()));
+    /** 顶部唯一一句状态；走翻译键，句子在语言文件里。 */
+    private static String statusText(GameUiStatePayload state) {
+        if (state.phase() == GameUiStatePayload.PHASE_RUNNING) {
+            return HudText.tr(state.paused()
+                    ? "worldbox.hud.setup.status.running_paused"
+                    : "worldbox.hud.setup.status.running",
+                    state.day(), state.survivors());
         }
-        return HudText.tr("worldbox.hud.setup.survivors", state.survivors());
+        if (state.phase() == GameUiStatePayload.PHASE_ENDED) {
+            return HudText.tr("worldbox.hud.setup.status.ended", state.day(), state.survivors());
+        }
+        return HudText.tr("worldbox.hud.setup.status.idle", state.day(), state.placed());
+    }
+
+    /** 服务端回执与「你不是房主」提示共用一行；没话可说就整行藏掉。 */
+    private static String messageText(GameUiStatePayload state) {
+        if (!state.message().isBlank()) {
+            return state.message();
+        }
+        return state.canControl() ? "" : HudText.tr("worldbox.hud.setup.role_player_notice");
     }
 
     private static boolean mapLocked(GameUiStatePayload state) {
         return state.phase() != GameUiStatePayload.PHASE_IDLE;
+    }
+
+    private void paintCards(GameUiStatePayload state) {
+        boolean can = state.canControl();
+        boolean lockMap = mapLocked(state);
+        for (SetupPresets.Card card : SetupPresets.CARDS) {
+            String raw = fieldValue(state.fields(), card.fieldKey());
+            setText("val-" + card.fieldKey(), SetupPresets.valueText(card.fieldKey(), raw));
+            boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(card.fieldKey()));
+            for (SetupPresets.Preset preset : card.presets()) {
+                setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
+            }
+        }
     }
 
     private void paintRuleLines(List<String> lines) {
@@ -389,8 +396,8 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     private void paintInputs(GameUiStatePayload state, boolean canControl, boolean mapLocked) {
-        for (String[] rule : RULE_BUTTONS) {
-            String fieldKey = rule[1];
+        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
+            String fieldKey = rule.fieldKey();
             String value = fieldValue(state.fields(), fieldKey);
             if ("godToolsEnabled".equals(fieldKey)) {
                 setText("input-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
@@ -424,7 +431,7 @@ public class GameSetupScreen extends ApricityScreen {
         boolean placing = state.phase() == GameUiStatePayload.PHASE_PLACING;
         boolean running = state.phase() == GameUiStatePayload.PHASE_RUNNING;
 
-        for (String id : ACTION_BUTTONS) {
+        for (String id : SetupButtons.ACTION_IDS) {
             boolean enabled = switch (id) {
                 // 服务端 start/next 都允许从 IDLE 或 ENDED 进；重复 start 由服务端兜（会回「已经在局中」）。
                 case "ui-start", "ui-next" -> can && (idle || ended);
@@ -435,10 +442,31 @@ public class GameSetupScreen extends ApricityScreen {
             setEnabled(id, enabled, id.equals("ui-start") ? "wb-btn wb-btn-ok" : "wb-btn");
         }
         boolean lockMap = mapLocked(state);
-        for (String[] rule : RULE_BUTTONS) {
-            boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(rule[1]));
-            setEnabled(rule[0], enabled, "wb-btn wb-btn-mini");
+        for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
+            boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(rule.fieldKey()));
+            setEnabled(rule.id(), enabled, "wb-btn wb-btn-mini");
         }
+    }
+
+    /** 高级区展开/收起：展开时把简单卡藏起来，让十项输入一屏放得下。 */
+    private void paintAdvanced() {
+        Element advanced = document == null ? null : document.getElementById("ui-advanced");
+        Element cards = document == null ? null : document.getElementById("ui-cards");
+        if (advanced != null) {
+            if (advancedOpen) {
+                advanced.getClassList().remove("wb-hidden");
+            } else {
+                advanced.getClassList().add("wb-hidden");
+            }
+        }
+        if (cards != null) {
+            if (advancedOpen) {
+                cards.getClassList().add("wb-hidden");
+            } else {
+                cards.getClassList().remove("wb-hidden");
+            }
+        }
+        setText(SetupButtons.ADVANCED_TOGGLE, advancedOpen ? "收起高级 ▴" : "高级设置 ▾");
     }
 
     // ------------------------------------------------------------------ DOM 小工具
@@ -454,6 +482,20 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
+    /** 空文本就挂 {@code wb-hidden}，不让空行占位置。 */
+    private void setHintText(String id, String text) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        setText(id, text);
+        if (text == null || text.isBlank()) {
+            element.getClassList().add("wb-hidden");
+        } else {
+            element.getClassList().remove("wb-hidden");
+        }
+    }
+
     private void setEnabled(String id, boolean enabled, String baseClass) {
         Element element = document == null ? null : document.getElementById(id);
         if (element == null) {
@@ -461,6 +503,20 @@ public class GameSetupScreen extends ApricityScreen {
         }
         element.setDisabled(!enabled);
         String className = enabled ? baseClass : baseClass + " wb-btn-off";
+        if (!className.equals(element.getClassName())) {
+            element.setClassName(className);
+        }
+    }
+
+    private void setPresetStyle(String id, boolean enabled, boolean selected) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        element.setDisabled(!enabled);
+        String className = "wb-btn wb-preset"
+                + (selected ? " wb-preset-on" : "")
+                + (enabled ? "" : " wb-btn-off");
         if (!className.equals(element.getClassName())) {
             element.setClassName(className);
         }

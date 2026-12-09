@@ -486,6 +486,178 @@ body.wb-body {
     }
 }
 
+/* ---------- 简单档：六张预设卡 + 高级设置折叠 ---------- */
+.wb-setup-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+.wb-setup-status {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 9px;
+    color: #9fb0c4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wb-setup .wb-btn-ok {
+    width: auto;
+    padding: 0 8px;
+}
+
+.wb-cards {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 3px;
+    flex: 0 0 auto;
+}
+
+/* .wb-cards 的 display:flex 在文件里比 .wb-hidden 晚，必须补一条同特指度的隐藏规则 */
+.wb-cards.wb-hidden {
+    display: none;
+}
+
+.wb-card {
+    box-sizing: border-box;
+    width: 49%;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 3px 4px;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    flex: 0 0 auto;
+}
+
+.wb-card-head {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 4px;
+}
+
+.wb-card-name {
+    font-size: 9px;
+    color: #9fb0c4;
+    white-space: nowrap;
+}
+
+.wb-card-val {
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffd24a;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wb-card-opts {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+.wb-setup .wb-preset {
+    width: auto;
+    min-width: 22px;
+    height: 14px;
+    padding: 0 4px;
+    font-size: 9px;
+}
+
+.wb-preset-on {
+    background: rgba(0, 140, 60, 0.95);
+    border-color: rgba(150, 255, 190, 0.85);
+    color: #ffffff;
+}
+
+.wb-setup .wb-preset.wb-btn-off {
+    background: rgba(70, 70, 70, 0.90);
+    border-color: rgba(255, 255, 255, 0.30);
+    color: #9fb0c4;
+}
+
+.wb-card-note {
+    font-size: 9px;
+    line-height: 11px;
+    color: #8b9bb0;
+    white-space: normal;
+}
+
+.wb-setup .wb-adv-toggle {
+    width: auto;
+    align-self: flex-start;
+    height: 14px;
+    padding: 0 6px;
+    font-size: 9px;
+}
+
+.wb-advanced {
+    flex: 0 0 auto;
+}
+
+@media (min-height: 300px) {
+    .wb-setup-head {
+        gap: 10px;
+    }
+
+    .wb-setup-status {
+        font-size: 14px;
+    }
+
+    .wb-setup .wb-btn-ok {
+        height: 28px;
+        padding: 0 16px;
+        font-size: 15px;
+    }
+
+    .wb-cards {
+        gap: 6px;
+    }
+
+    .wb-card {
+        padding: 6px 8px;
+        gap: 4px;
+    }
+
+    .wb-card-name {
+        font-size: 13px;
+    }
+
+    .wb-card-val {
+        font-size: 17px;
+    }
+
+    .wb-card-opts {
+        gap: 4px;
+    }
+
+    .wb-setup .wb-preset {
+        min-width: 44px;
+        height: 24px;
+        padding: 0 8px;
+        font-size: 13px;
+    }
+
+    .wb-card-note {
+        font-size: 12px;
+        line-height: 16px;
+    }
+
+    .wb-setup .wb-adv-toggle {
+        height: 24px;
+        padding: 0 10px;
+        font-size: 13px;
+    }
+}
+
 /* ==================== 预算下发（item 160：OverlayBudget 接线；item 175 阶段二起只盖两块面板） ==================== */
 /* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进文档根元素的自定义属性
    --wb-ov-w / --wb-ov-h（事件日志不再接预算：item 175 阶段二定案，日志固定 176×106

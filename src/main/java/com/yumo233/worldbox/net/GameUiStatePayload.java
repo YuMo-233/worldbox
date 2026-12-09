@@ -85,7 +85,7 @@ public record GameUiStatePayload(
         this.message = message == null ? "" : message;
     }
 
-    /** 界面里可编辑的六个字段，按界面行顺序（口径来自 {@link GameRules#UI_FIELDS}）。 */
+    /** 界面里可编辑的十个字段，按界面行顺序（口径来自 {@link GameRules#UI_FIELDS}）。 */
     public static List<String> uiFields(GameRules rules) {
         return GameRules.UI_FIELDS.stream()
                 .map(field -> field.key + "|" + rules.display(field))
