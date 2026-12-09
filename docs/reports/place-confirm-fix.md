@@ -12,7 +12,7 @@
 | 文件 | 改动 | 对应缺陷 |
 |---|---|---|
 | `src/main/resources/worldbox/pages/hud/place.html` | 提示行拆成 `#place-hint`（落点一行）与 `#place-tip`（操作说明一行） | A |
-| `src/main/resources/worldbox/pages/hud/hud.css` | 两行提示 `white-space:normal; word-break:break-all; overflow-wrap:break-word`（换行）；底框宽度由 CSS 定死 | A |
+| `src/main/resources/worldbox/pages/hud/hud.css` | 两行提示 `white-space:normal; word-break:break-all`（AUI 1.3.2 不认 break-word/overflow-wrap，见 A 节偏离）；底框宽度由 CSS 定死 | A |
 | `client/setup/PlacementConfirmHud.java` | 每 tick 用 `PlacementHudLayout` 重算底框宽与让位量，写进 inline 样式（AUI 会静默跳过 calc/min/max 的 max-width，所以一律写裸长度 px）；按钮命中矩形随让位量平移 | A/B |
 | `client/setup/PlacementHudLayout.java`（新） | 纯算术：宽度上限、文字折行、名牌让位（收敛限防震荡）、矩形相交 | A/B |
 | `client/setup/PlacementOverlay.java`（AUI 缺席兜底） | 同口径：整块宽度、文字折行、与名牌相交时一起让位，兜底按钮命中读同一套位移 | A/B |
@@ -28,7 +28,7 @@
 ## A. 确认框文字不溢出（首选：拆行 + 换行）
 
 - 页面：`#place-hint` = 「落点 (x, z)：点「确定」在这里建部落」，`#place-tip` = 「左键别处 = 挪预览 · 右键 / ESC = 取消」，两元素同属 `.wb-place` 列向 flex。
-- CSS：两行提示 `white-space:normal; word-break:break-all; overflow-wrap:break-word`。**偏离一处**：AUI 1.3.2 的 `CssString.normalizeWordBreak` 只认 `normal/break-all/keep-all`，`break-word` 会被规范成 `normal`、`overflow-wrap` 不在属性表，所以按 `break-all` 落（CJK/数字/拉丁都能断），同时写 `overflow-wrap` 兼容其它引擎；报告里记这处偏离。
+- CSS：两行提示 `white-space:normal; word-break:break-all`。**偏离一处**：工单首选写法含 `word-break:break-word` / `overflow-wrap`，但 AUI 1.3.2 的 `CssString.normalizeWordBreak` 只认 `normal/break-all/keep-all`（`break-word` 会被规范成 `normal`），`overflow-wrap` 不在属性表，所以按 `break-all` 落（CJK 本来就断，数字/括号/拉丁也能断）。
 - 底框宽度由 CSS 定死：`hud.css` 里 `.wb-place` 的 `width` 写死 220px、`.wb-place .wb-hint` 的 `max-width` 写死 208px（裸长度）；窄视口下 `PlacementHudLayout.panelWidth(guiWidth) = min(220, 视口宽−16)` 由 `PlacementConfirmHud` 每 tick 覆写进 inline 的裸长度 px（AUI 对 `calc()/min()/clamp()` 的 max-width 静默跳过夹紧，实测坑见 `hud.css` 文件头注释）。
 - 兜底（无 AUI）`PlacementOverlay` 同口径：整块宽度同上限、提示文字折行（空格另算，长中文与长数字都能断），行高 11px、上限 9 行防溢出。
 
