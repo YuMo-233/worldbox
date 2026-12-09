@@ -176,10 +176,27 @@ warm_engine() {
     return 0
 }
 
-# #ya-log 的 textContent 是各气泡拼起来的；取最后一次出现「我方原话」之后的部分当回复。
-# （AUI 没有 queryAll，拿不到「最后一条 ya-other」，所以按原话切。）
+# 本轮回复正文的两种取法：
+#   ① 气泡：`#ya-log .ya-msg.ya-ai` 的全部命中里，发送前数过有几条，只认后面新冒出来的那几条
+#      （AUI 的 getText 只能按 nodeId 取一条，所以要用 aui_dom.py textall 的 DOM.queryAll）。
+#   ② 整块文本切尾：拿 `#ya-log` 的 textContent，取最后出现「我方原话」之后的部分。
+# ②失败过一整轮（run4 三步全切空，回落到状态栏文案）：fill 走的是 AUI 的 replaceSelection，
+# 落进输入框/气泡的字符串未必和脚本传的完全一致（会做长度截断与换行规范化），所以先试 ①。
+ai_bubble_count() { aui textall '#ya-log .ya-msg.ya-ai' 2>/dev/null | grep -cv '^[[:space:]]*$' || true; }
+ai_bubble_after() { # 从第 N 条起
+    aui textall '#ya-log .ya-msg.ya-ai' 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n +"$1" | tail -1
+}
 reply_after() { # sent
-    local sent="$1" full
+    local sent="$1" full last=""
+    if [ "${AI_BEFORE:-0}" -gt 0 ]; then
+        last=$(ai_bubble_after "$((AI_BEFORE + 1))")
+    else
+        last=$(ai_bubble_after 1)
+    fi
+    if [ -n "${last// /}" ]; then
+        printf '%s' "$last"
+        return 0
+    fi
     full=$(aui text '#ya-log' 2>/dev/null || true)
     printf '%s' "$full" | SENT="$sent" python3 -c '
 import os, sys
@@ -251,13 +268,23 @@ chat_send() {
     ctl_ai
     ensure_chat || return 1
     wait_idle 60
-    CHAT_SENT="$1"
-    aui fill '#ya-input' "$1"
+    AI_BEFORE=$(ai_bubble_count)
+    AI_BEFORE=$(( ${AI_BEFORE:-0} + 0 ))
+    local out val
+    CHAT_TYPED="$1"
+    out=$(aui fill '#ya-input' "$1" 2>/dev/null || true)
+    # 以输入框回读的值为准：真被改写了，切尾也要按改写后的串切。
+    val=$(printf '%s' "$out" | sed -n 's/^filled .* -> //p')
+    if [ -n "$val" ]; then CHAT_SENT="$val"; else CHAT_SENT="$1"; fi
     aui click '#ya-send'
     return 0
 }
 
 CHAT_REPLY=""
+CHAT_SENT=""
+CHAT_TYPED=""
+AI_BEFORE=0
+YA_LOG_SEQ=0
 CHAT_SECONDS=0
 CHAT_ERR=0
 
@@ -295,6 +322,11 @@ wait_turn() { # 步骤名 发送前 marker [soft]
                 st=$(aui text '#ya-status' 2>/dev/null || true)
                 CHAT_REPLY="$st"
             fi
+            # 取证：把这一刻的 #ya-log 原文整块存盘（气泡 / 工具行 / 状态栏都在里面），
+            # 回复取不到时不用再猜 DOM 长什么样。
+            YA_LOG_SEQ=$((YA_LOG_SEQ + 1))
+            aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
+            note "    诊断：fill 回读 ${#CHAT_SENT} 字（原话 ${#CHAT_TYPED} 字）；AI 气泡 ${AI_BEFORE}→$(ai_bubble_count) 条；回复 ${#CHAT_REPLY} 字；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
             return 0
         fi
         sleep 2
@@ -304,6 +336,9 @@ wait_turn() { # 步骤名 发送前 marker [soft]
     st=$(aui text '#ya-status' 2>/dev/null || true)
     CHAT_REPLY=$(reply_after "$CHAT_SENT")
     [ -z "${CHAT_REPLY// /}" ] && CHAT_REPLY="$st"
+    YA_LOG_SEQ=$((YA_LOG_SEQ + 1))
+    aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
+    note "    诊断（超时）：AI 气泡 ${AI_BEFORE}→$(ai_bubble_count) 条；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
     [ -z "$soft" ] && fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到本轮收尾（状态现为：${st:-空}）"
     return 1
 }
@@ -375,7 +410,7 @@ CITY_COUNT=$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | tr
 note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 # 提示词必须显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，而 submit_plan 一交本轮就结束
 # （客户端打「本轮回复 0 字」），于是这一问一个字的正文都拿不到。
-CHAT_SENT='用 query_world 工具查一下世界，然后只用一句话回答：现在世界上一共有几座城、多少人口？不要提交计划，不要超过 30 字。'
+CHAT_SENT='先用 query_world 工具查世界，然后回答：一共有几座城？多少人口？只回这两组数字，别提交计划。'
 STEP1_TRIES=0
 for attempt in 1 2 3; do
     STEP1_TRIES=$attempt

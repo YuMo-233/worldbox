@@ -21,6 +21,7 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py click <selector>
   aui_dom.py fill <selector> <value>
   aui_dom.py text <selector>
+  aui_dom.py textall <selector>   # 每命中一个元素打一行文本（DOM.queryAll；取「最后一条气泡」用它）
   aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标，content 框）
   aui_dom.py borderbox <selector> # 一行 "x y w h"（GUI 坐标，border 框；溢出判据用它）
   aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
@@ -226,6 +227,23 @@ def main(argv):
                     print("%s 找不到" % item)
                     missing = 1
             return 2 if missing else 0
+        if command == "textall":
+            # 一条命中一行。聊天记录要的是「最后一条 AI 气泡」，而 find() 只给第一个命中；
+            # AUI 协议本身有 DOM.queryAll（DebugDom.querySelectorAll），这里直接用它。
+            printed = 0
+            for target in ws.call("Target.list").get("targets") or []:
+                if not target.get("active"):
+                    continue
+                try:
+                    session = ws.call("Target.attach", {"targetId": target["targetId"]})["sessionId"]
+                    ids = ws.call("DOM.queryAll", {"sessionId": session, "selector": selector}).get("nodeIds") or []
+                    for node_id in ids:
+                        text = ws.call("DOM.getText", {"sessionId": session, "nodeId": node_id}).get("text", "")
+                        print(text)
+                        printed += 1
+                except RuntimeError:
+                    continue
+            return 0 if printed else 2
         _, session, node = find(ws, selector)
         if command == "query":
             print(node)
