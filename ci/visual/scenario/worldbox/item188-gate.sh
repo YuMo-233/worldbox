@@ -171,63 +171,9 @@ judge "普通城牌：只出读数（city.png 自身多色，眼白判据不作�
 
 # ---------------------------------------------------------------- 三、像素旁证：整块牌一起淡
 echo >>"$OUT"
-echo "== 4/4 整块牌一起淡：同机位对比度（01 → 03 → 04 应单调下降） ==" | tee -a "$OUT"
+echo "== 4/4 整块牌一起淡：同机位开/关混合比例（01 → 03 → 04 应单调下降） ==" | tee -a "$OUT"
 FADE_TXT="${VB_OUT_DIR}/item188-fade.txt"
-python3 - "$SHOTS" >"$FADE_TXT" 2>&1 <<'PY'
-import json, os, re, subprocess, sys
-out = sys.argv[1]
-pat = re.compile(r"#(\d+) (城|军) (-?\d+)/(-?\d+) (\d+)x(\d+)( 首)?")
-box_file = os.path.join(out, "item188-diag.tsv")
-rows = {}
-for frame in ("01-near", "03-mid", "04-far"):
-    on = os.path.join(out, f"{frame}-on.png")
-    off = os.path.join(out, f"{frame}-off.png")
-    if not (os.path.exists(on) and os.path.exists(off)):
-        print(f"【红】{frame}：缺对照组")
-        rows[frame] = None
-        continue
-    box = None
-    gs = 1
-    try:
-        for line in open(box_file, encoding="utf-8", errors="replace"):
-            name, _, diag = line.rstrip("\n").partition("\t")
-            if name != frame:
-                continue
-            cand = [m for m in pat.finditer(diag) if m.group(2) == "城" and m.group(7)]
-            if cand:
-                m = max(cand, key=lambda x: int(x.group(5)) * int(x.group(6)))
-                box = "%s,%s,%s,%s" % (m.group(3), m.group(4), m.group(5), m.group(6))
-            gm = re.search(r"GUI×(\d+)", diag)
-            if gm:
-                gs = int(gm.group(1))
-            break
-    except OSError:
-        pass
-    cmd = [sys.executable, "tools/item188_plate_readings.py", on, "--off", off, "--json"]
-    if box:
-        cmd += ["--box", box, "--gui-scale", str(gs)]
-    res = subprocess.run(cmd, capture_output=True, text=True)
-    try:
-        data = json.loads(res.stdout.strip().splitlines()[-1])
-        top = (data.get("top_plate") or {}).get("fade_mean")
-    except Exception:
-        top = None
-    rows[frame] = top
-    print(f"  {frame}: 首都牌平均差分={top}（矩形 {box}）")
-near, mid, far = rows.get("01-near"), rows.get("03-mid"), rows.get("04-far")
-bad = []
-if near is None or mid is None or far is None:
-    bad.append("有帧没读出对比度")
-else:
-    if not (mid <= near * 0.75):
-        bad.append(f"中途档没变淡：{mid} 高于 {near} 的 75%（{near * 0.75:.2f}）")
-    if not (far <= near * 0.5):
-        bad.append(f"远景档没明显变淡：{far} 高于 {near} 的 50%（{near * 0.5:.2f}）")
-if bad:
-    print("【红】整块牌淡出旁证不成立：" + "；".join(bad))
-    sys.exit(1)
-print(f"【绿】整块牌一起淡：对比度 {near} → {mid} → {far}")
-PY
+python3 tools/item188_fade_ratio.py --shots "$SHOTS" >"$FADE_TXT" 2>&1
 fade_rc=$?
 tee -a "$OUT" <"$FADE_TXT"
 echo "  旁证退出码 $fade_rc" >>"$OUT"

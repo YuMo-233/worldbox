@@ -49,10 +49,10 @@ RULES = {
     "03-mid": {"mode": "PERSPECTIVE", "nearest_max": None, "why": "139 格，中途"},
     "04-far": {"mode": "PERSPECTIVE", "nearest_max": None, "have_far_floor": True,
                "why": "265 格，压到最低 alpha"},
-    "05-ortho": {"mode": "OVERVIEW", "alpha_one": True, "why": "沙盘俯瞰，不衰减"},
+    "05-ortho": {"mode": "ORTHO", "alpha_one": True, "why": "沙盘俯瞰，不衰减"},
     "06-army": {"mode": "PERSPECTIVE", "nearest_max": 60, "why": "军牌怼近拍"},
     "07-normal": {"mode": "PERSPECTIVE", "nearest_max": 60, "why": "普通城，只留纹章"},
-    "08-ortho-near": {"mode": "OVERVIEW", "alpha_one": True, "why": "沙盘俯瞰拉近，仍不衰减"},
+    "08-ortho-near": {"mode": "ORTHO", "alpha_one": True, "why": "沙盘俯瞰拉近，仍不衰减"},
 }
 
 
@@ -91,7 +91,9 @@ def main() -> int:
     except OSError as error:
         print(f"读不到 {args.tsv}：{error}", file=sys.stderr)
         return 2
-    rows = [(name, line) for name, line in rows if DIAG_MARK in line]
+    # 场景脚本落盘时剥掉了日志前缀，第二列直接从「模式 PERSPECTIVE…」开头，
+    # 所以不能只认 DIAG_MARK：认标记 **或** 认「模式 X」这个诊断行必有的开头。
+    rows = [(name, line) for name, line in rows if DIAG_MARK in line or MODE_RE.search(line)]
     if not rows:
         print(f"{args.tsv} 里没有名牌诊断行", file=sys.stderr)
         return 2

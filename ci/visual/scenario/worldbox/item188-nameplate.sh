@@ -129,7 +129,7 @@ WANT_MODE=PERSPECTIVE frame 01-near     520 100 758  76 14
 WANT_MODE=PERSPECTIVE frame 02-closeup  505 100 775 106 20
 WANT_MODE=PERSPECTIVE frame 03-mid      615 100 733  75  5
 WANT_MODE=PERSPECTIVE frame 04-far      700  88 620  56  8
-WANT_MODE=OVERVIEW    frame 05-ortho    650 400 598 135 89
+WANT_MODE=ORTHO       frame 05-ortho    650 400 598 135 89
 
 echo "== 各帧诊断（帧名 / 诊断行） =="
 if [ -f "$DIAG_TSV" ]; then
