@@ -288,30 +288,72 @@ else
   done
 fi
 
-echo "== 断言 G-PCF-05：yumoai 引擎提示宽 ≤ 视口宽−16、与面板不重叠 =="
+echo "== 断言 G-PCF-05：yumoai 引擎提示宽 ≤ 视口宽−16、在面板内、与面板不重叠 =="
 YHX=$(rect_field "el=#ya-hud-hint " x); YHY=$(rect_field "el=#ya-hud-hint " y)
 YHW=$(rect_field "el=#ya-hud-hint " w); YHH=$(rect_field "el=#ya-hud-hint " h)
+YPX=$(rect_field "el=#ya-hud-panel " x); YPY=$(rect_field "el=#ya-hud-panel " y)
+YPW=$(rect_field "el=#ya-hud-panel " w); YPH=$(rect_field "el=#ya-hud-panel " h)
 note "  引擎提示 #ya-hud-hint=($YHX,$YHY,$YHW,$YHH)"
-note "  引擎提示底框 #ya-hud-panel=($(rect_field "el=#ya-hud-panel " x),$(rect_field "el=#ya-hud-panel " y),$(rect_field "el=#ya-hud-panel " w),$(rect_field "el=#ya-hud-panel " h))"
+note "  引擎提示底框 #ya-hud-panel=($YPX,$YPY,$YPW,$YPH)"
 if [ -z "$YHW" ]; then
   note "FAIL G-PCF-05 读不到 #ya-hud-hint 矩形（云端应有引擎提示横幅，见工单 C 条）"
   VERDICT=1
 else
   assert_num "引擎提示宽 ≤ 视口宽−16" "$YHW" "$(awk -v v="$VW" 'BEGIN{printf "%.1f", v-16}')" "<="
   assert_num "引擎提示右缘不超视口" "$(awk -v a="$YHX" -v b="$YHW" 'BEGIN{printf "%.1f", a+b}')" "$VW" "<="
+  # 提示必须留在 yumoai 面板的正常流里（AUI 1.3.2 会把 overflow:hidden 祖先的所有后代压 mask，
+  # 一旦 position:fixed 拆出去，paint 就被裁掉 → 截图里看不见；「在面板内」是那条规则的直接判据）
+  if [ -n "$YPW" ]; then
+    in_panel=$(awk -v hx="$YHX" -v hy="$YHY" -v hw="$YHW" -v hh="$YHH" \
+                   -v px="$YPX" -v py="$YPY" -v pw="$YPW" -v ph="$YPH" \
+      'BEGIN{ ok=(hx>=px-0.5 && hx+hw<=px+pw+0.5 && hy>=py-0.5 && hy+hh<=py+ph+0.5); print ok?1:0 }')
+    assert_num "引擎提示整套在 yumoai 面板内（没脱离文档流）" "$in_panel" 1 "="
+  else
+    note "  【注意】读不到 #ya-hud-panel 矩形，跳过「提示在面板内」判定"
+  fi
   for sel in "#selpanel" "#panel"; do
     sx=$(rect_field "el=$sel " x); sy=$(rect_field "el=$sel " y)
     sw=$(rect_field "el=$sel " w); sh=$(rect_field "el=$sel " h)
-    if [ -z "$sw" ]; then note "  $sel 本帧没有矩形（面板未显示，只记读数）"; continue; fi
+    if [ -z "$sw" ] || [ "$sw" = 0 ]; then note "  $sel 本帧没有矩形（面板未显示，只记读数）"; continue; fi
     hit=$(overlap "$YHX" "$YHY" "$YHW" "$YHH" "$sx" "$sy" "$sw" "$sh")
     note "  $sel=($sx,$sy,$sw,$sh) 与引擎提示相交=$hit"
     assert_num "引擎提示与 $sel 无交叠" "$hit" 0 "="
   done
 fi
 
+
 echo "== 拍图 1/3：确认框（落点坐标 / 两个按钮 / 部落数）=="
 place_info
 shot "$OUT/place-look-confirm.png"
+
+echo "== 断言 G-PCF-05b：提示带的像素级证明（面板底与文字都真的画出来了）=="
+# 上一轮只读 RECT、不读像素，漏掉了「矩形算得对但 paint 被父 mask 裁掉」这种情形；
+# 这里在 hint 的矩形带里数两件事：底色 #0e1013 的占比（低=这条带里根本不是面板）、
+# 以及与底色差 > 40 的像素数（小=底上没字）。两个一起才说明「提示真的可见」。
+band_line() { # png gx gy gw gh → png_stats.py --band 的整行输出
+  local img="$1" gx="$2" gy="$3" gw="$4" gh="$5"
+  local py=python3
+  command -v "$py" >/dev/null 2>&1 || py=python
+  if command -v cygpath >/dev/null 2>&1; then VB_STATS_PY=$(cygpath -w "$VB_STATS_PY"); fi
+  "$py" "$VB_STATS_PY" "$img" --band "$gx,$gy,$gw,$gh" --bg 14,16,19 --delta 40
+}
+band_field() { echo "$1" | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2; }
+if [ -n "$YHW" ] && [ -n "${VB_STATS_PY:-}" ]; then
+  BSCALE=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
+  BSCALE=${BSCALE:-1}
+  BX=$(awk -v a="$YHX" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BY=$(awk -v a="$YHY" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BW=$(awk -v a="$YHW" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BH=$(awk -v a="$YHH" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BLINE=$(band_line "$OUT/place-look-confirm.png" "$BX" "$BY" "$BW" "$BH")
+  note "  提示带（物理像素）=($BX,$BY,$BW,$BH) guiScale=$BSCALE"
+  note "  提示带读数：$BLINE"
+  assert_num "提示带内底色 #0e1013 占比 ≥ 0.60（面板真画在这儿）" "$(band_field "$BLINE" bg_ratio)" 0.60 ">="
+  assert_num "提示带内与底色差>40 的像素数 ≥ 30（文字真画出来了）" "$(band_field "$BLINE" diff_gt)" 30 ">="
+else
+  note "FAIL G-PCF-05b 缺 hint 矩形或 png_stats.py，没法做像素级证明"
+  VERDICT=1
+fi
 
 echo "== tap 确定：城数 $BASE→$((BASE + 1)) =="
 tap_button confirm || true

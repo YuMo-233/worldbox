@@ -10,82 +10,99 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * yumoai 引擎提示行的宽度口径（工单 {@code worldbox-place-confirm-fix} C 条）：
- * 宽 = {@code min(320, 视口宽 − 16)}，任何视口下都不许超「视口宽 − 16」，也不许超过 yumoai 面板的 320。
+ * yumoai 引擎提示的宽度口径（工单 {@code worldbox-place-confirm-fix} C 条）：
+ * 提示留在 yumoai 面板正常流里换行，宽度上限 = 面板内容宽 = {@code min(320, 视口宽 − 8) − 14}，
+ * 任何视口下都满足「≤ 视口宽 − 16」，且整套落在面板矩形内（不脱离文档流、不被父 mask 裁掉）。
  */
-@DisplayName("yumoai 引擎提示行：宽度上限")
+@DisplayName("yumoai 引擎提示：面板内容宽与正常流")
 class EngineHintLayoutTest {
 
     @Test
-    @DisplayName("宽视口封顶 320（跟 yumoai 的 --ya-hud-w 对齐）")
-    void capsAtYumoaiPanelWidth() {
-        assertEquals(320, EngineHintLayout.hintWidth(960));
-        assertEquals(320, EngineHintLayout.hintWidth(427));
-        assertEquals(320, EngineHintLayout.hintWidth(336)); // 336 − 16 = 320，正好贴上限
+    @DisplayName("宽视口封顶：面板 320 减左右 14px 装饰 = 306")
+    void capsAtYumoaiPanelContentWidth() {
+        assertEquals(306, EngineHintLayout.hintWidth(960));
+        assertEquals(306, EngineHintLayout.hintWidth(427));
+        assertEquals(306, EngineHintLayout.hintWidth(336));
+        assertEquals(306, EngineHintLayout.hintWidth(328)); // 328 − 8 = 320，正好贴面板上限
     }
 
     @Test
-    @DisplayName("窄视口跟着视口收：宽 = 视口宽 − 16")
+    @DisplayName("窄视口跟着视口收：宽 = 视口宽 − 8 − 14")
     void shrinksWithViewport() {
-        assertEquals(304, EngineHintLayout.hintWidth(320));
-        assertEquals(284, EngineHintLayout.hintWidth(300));
-        assertEquals(184, EngineHintLayout.hintWidth(200));
-        assertEquals(84, EngineHintLayout.hintWidth(100));
-        assertEquals(1, EngineHintLayout.hintWidth(10)); // 极窄视口别算出负数 / 零
+        assertEquals(305, EngineHintLayout.hintWidth(327));
+        assertEquals(298, EngineHintLayout.hintWidth(320));
+        assertEquals(278, EngineHintLayout.hintWidth(300));
+        assertEquals(178, EngineHintLayout.hintWidth(200));
+        assertEquals(78, EngineHintLayout.hintWidth(100));
+        assertEquals(1, EngineHintLayout.hintWidth(20)); // 极窄视口别算出负数 / 零
+        assertEquals(1, EngineHintLayout.hintWidth(10));
     }
 
     @Test
-    @DisplayName("任何视口宽下都满足「≤ 视口宽 − 16」且 ≥ 1")
+    @DisplayName("任何视口宽下都满足「≤ 视口宽 − 16」，且不超过 306")
     void neverExceedsViewportMinus16() {
         for (int guiWidth = 17; guiWidth <= 2000; guiWidth++) {
             int width = EngineHintLayout.hintWidth(guiWidth);
             assertTrue(width <= guiWidth - EngineHintLayout.VIEWPORT_INSET,
                     "视口 " + guiWidth + " 下提示宽 " + width + " 超过 视口宽 − 16");
-            assertTrue(width <= EngineHintLayout.HINT_WIDTH_CAP);
-            assertTrue(width >= 1);
+            assertTrue(width <= 306, "提示宽 " + width + " 超过面板内容宽 306");
+            assertTrue(width >= 1, "提示宽 " + width + " 小于 1");
         }
     }
 
-    /** hud.css 的两块常驻面板：左上 `#panel`、右上 `#selpanel`（各 176 宽、离边 6；矮视口左上改到 top 103）。 */
-    private static Box leftPanel(int guiWidth, int guiHeight) {
-        int top = guiHeight <= 400 ? 103 : 26;
-        int height = (int) Math.min(Math.round(guiHeight * 0.4), Math.max(1, guiHeight - top - 4));
-        return new Box(6, top, 176, height);
-    }
-
-    private static Box rightPanel(int guiWidth, int guiHeight) {
-        int top = 26;
-        int height = (int) Math.min(Math.round(guiHeight * 0.4), Math.max(1, guiHeight - top - 4));
-        return new Box(guiWidth - 6 - 176, top, 176, height);
-    }
-
     @Test
-    @DisplayName("云端机位 427×240：提示框既不碰 #panel/#selpanel，也不越出视口")
-    void keepsClearOfSidePanelsOnCloudViewport() {
+    @DisplayName("云端机位 427×240：提示矩形整套落在 yumoai 面板内，不越视口")
+    void hintStaysInsidePanelOnCloudViewport() {
         int guiWidth = 427;
         int guiHeight = 240;
-        Box hint = EngineHintLayout.hintBox(guiWidth, guiHeight);
-        Box left = leftPanel(guiWidth, guiHeight);
-        Box right = rightPanel(guiWidth, guiHeight);
-        assertFalse(hint.overlaps(left), "提示框 " + hint + " 压住了 #panel " + left);
-        assertFalse(hint.overlaps(right), "提示框 " + hint + " 压住了 #selpanel " + right);
+        // 面板高度按「日志 24 + 提示 3 行 + 上下 padding/border」估：24 + 40 + 10 ≈ 74
+        Box panel = EngineHintLayout.panelBox(guiWidth, guiHeight, 74);
+        // 提示在面板内容区底部：左 = 面板左 6 + 边框 2 + padding 5 = 13
+        Box hint = new Box(13, panel.y() + 2 + 3 + 24, EngineHintLayout.hintWidth(guiWidth), 40);
+        assertTrue(EngineHintLayout.staysInsidePanel(hint, panel), "提示 " + hint + " 跑出了面板 " + panel);
         assertTrue(hint.right() <= guiWidth, "提示框右缘 " + hint.right() + " 越过视口 " + guiWidth);
         assertTrue(hint.y() >= 0 && hint.bottom() <= guiHeight, "提示框超出视口高度");
         assertTrue(hint.width() <= guiWidth - EngineHintLayout.VIEWPORT_INSET);
     }
 
     @Test
-    @DisplayName("常见视口尺寸扫一遍：提示框恒在视口内、恒不碰两块侧板")
-    void staysClearAcrossTypicalViewports() {
+    @DisplayName("脱离正常流的老做法会被判出去：钉到视口底部 bottom:4 的矩形不算在面板内")
+    void fixedPositionHintIsOutsidePanel() {
+        int guiWidth = 427;
+        int guiHeight = 240;
+        Box panel = EngineHintLayout.panelBox(guiWidth, guiHeight, 74);
+        // 老方案：position:fixed; left:4; bottom:4; height 24 → y = 212
+        Box oldHint = new Box(4, guiHeight - 4 - 24, EngineHintLayout.hintWidth(guiWidth), 24);
+        assertFalse(EngineHintLayout.staysInsidePanel(oldHint, panel),
+                "钉在视口底部的提示 " + oldHint + " 不该被当成面板内");
+    }
+
+    @Test
+    @DisplayName("面板高度夹在 max-height 100 与视口内，换算出的矩形不越界")
+    void panelBoxClampsToYumoaiMaxHeight() {
+        Box tall = EngineHintLayout.panelBox(427, 240, 500);
+        assertEquals(100, (int) tall.height(), "矮视口下面板 max-height 是 100");
+        assertEquals(214, (int) tall.bottom(), "面板底边 = 视口高 − 26");
+        assertEquals(114, (int) tall.y());
+        Box normal = EngineHintLayout.panelBox(960, 540, 74);
+        assertEquals(74, (int) normal.height());
+        assertEquals(514, (int) normal.bottom());
+        assertEquals(6, (int) normal.x());
+        assertEquals(320, (int) normal.width());
+    }
+
+    @Test
+    @DisplayName("常见视口尺寸扫一遍：提示矩形恒在面板内、恒不越视口")
+    void staysInFlowAcrossTypicalViewports() {
         int[][] sizes = {{427, 240}, {480, 270}, {640, 360}, {854, 480}, {960, 540}, {1280, 720}, {1920, 1080}};
         for (int[] size : sizes) {
             int guiWidth = size[0];
             int guiHeight = size[1];
-            Box hint = EngineHintLayout.hintBox(guiWidth, guiHeight);
+            Box panel = EngineHintLayout.panelBox(guiWidth, guiHeight, 74);
+            Box hint = new Box(13, panel.y() + 29, EngineHintLayout.hintWidth(guiWidth), 40);
             String where = guiWidth + "×" + guiHeight;
-            assertFalse(hint.overlaps(leftPanel(guiWidth, guiHeight)), where + "：提示框压住 #panel");
-            assertFalse(hint.overlaps(rightPanel(guiWidth, guiHeight)), where + "：提示框压住 #selpanel");
-            assertTrue(hint.x() >= 0 && hint.right() <= guiWidth, where + "：提示框横向越界 " + hint);
+            assertTrue(EngineHintLayout.staysInsidePanel(hint, panel), where + "：提示跑出面板 " + hint + " / " + panel);
+            assertTrue(hint.right() <= guiWidth, where + "：提示框横向越界 " + hint);
             assertTrue(hint.y() >= 0 && hint.bottom() <= guiHeight, where + "：提示框纵向越界 " + hint);
         }
     }
