@@ -84,6 +84,14 @@ public final class EventLogPanel {
      */
     private static final double[] rowHeights = new double[ROWS];
     private static boolean rowHeightsDirty = true;
+    /**
+     * 内容刚换过、布局还没跟上：这一 tick 只把行放出来，下一 tick 再量高度。
+     *
+     * <p>同一 tick 里 setText 之后 {@code getBoundingClientRect()} 拿到的是上一帧布局
+     * （实测永远 11px 单行），照它收行就会把多行行高算小、行数算多，画出来溢出日志框
+     * （item 175 阶段二云端 run 48223901936）。</p>
+     */
+    private static boolean rowFitPending;
 
     private EventLogPanel() {}
 
@@ -170,6 +178,7 @@ public final class EventLogPanel {
         appliedPaddingTop = Double.NaN;
         appliedRowCount = -1;
         rowHeightsDirty = true;
+        rowFitPending = true;
         java.util.Arrays.fill(rowHeights, 0.0);
     }
 
@@ -269,6 +278,7 @@ public final class EventLogPanel {
                 }
             }
             rowHeightsDirty = true;
+            rowFitPending = true;
         }
 
         // 左上信息面板是内容驱动的（选中城/军队/未选中差很多），每帧按它的包围盒收行数；
@@ -363,6 +373,18 @@ public final class EventLogPanel {
             log.getStyle().setProperty("padding-top", Math.round(padding) + "px");
         }
 
+        if (rowFitPending) {
+            // 内容刚换过、布局还没排：这一 tick 只把所有行放出来（隐藏行不参与布局，量不到真高度），
+            // 下一帧排完版再量。这里不写 padding、不量高度、不收行。
+            rowFitPending = false;
+            for (int i = 0; i < ROWS; i++) {
+                if (shownRows[i] != null) {
+                    toggleRow(document, "row-" + i, true);
+                }
+            }
+            appliedRowCount = -1;
+            return;
+        }
         if (rowHeightsDirty) {
             rowHeightsDirty = false;
             for (int i = 0; i < ROWS; i++) {
@@ -370,8 +392,6 @@ public final class EventLogPanel {
                     rowHeights[i] = 0;
                     continue;
                 }
-                // 之前被收掉的行是 display:none，量不到高度，先放出来量。
-                toggleRow(document, "row-" + i, true);
                 Element row = document.getElementById("row-" + i);
                 double height = row == null ? 0 : row.getBoundingClientRect().height;
                 rowHeights[i] = height > 0.5 ? height : MIN_ROW_HEIGHT;
