@@ -31,8 +31,10 @@ public final class HudResources {
      * 合并后统一提到 v6，保证手上已经是 v5 的客户端会把图标与 css 重拷一遍；
      * v6 同时加了「对局设置界面」页 {@code setup.html}；
      * v7 加了「外交面板」页 {@code diplomacy.html} 与配套 css。
+     * v12 = 对局设置卡的卡头换成「标题 + 括号明细」（setup.html 的 {@code val-*} 换成
+     * {@code title-*}/{@code detail-*}，hud.css 的 {@code .wb-card-val} 换成 {@code .wb-card-detail}）。
      */
-    public static final String UI_VERSION = "11";
+    public static final String UI_VERSION = "12";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

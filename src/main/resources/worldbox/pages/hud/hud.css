@@ -582,15 +582,17 @@ body.wb-body {
     font-size: 9px;
     color: #9fb0c4;
     white-space: nowrap;
+    flex: 0 0 auto;
 }
 
-.wb-card-val {
-    font-size: 12px;
-    font-weight: bold;
+/* 标题后面紧跟的括号明细：字号跟标题一致，只用黄色拉开层次 */
+.wb-card-detail {
+    font-size: 9px;
     color: #ffd24a;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
 }
 
 .wb-card-opts {
@@ -667,8 +669,8 @@ body.wb-body {
         font-size: 13px;
     }
 
-    .wb-card-val {
-        font-size: 17px;
+    .wb-card-detail {
+        font-size: 13px;
     }
 
     .wb-card-opts {

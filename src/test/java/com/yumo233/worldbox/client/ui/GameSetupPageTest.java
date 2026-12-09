@@ -31,9 +31,11 @@ class GameSetupPageTest {
         String[] ids = {
                 // 顶部状态与唯一主按钮
                 "ui-title", "ui-status", "ui-start", "ui-msg",
-                // 简单档卡片区与每张卡的当前值
-                "ui-cards", "val-worldSize", "val-startPopulation", "val-maxGameMinutes",
-                "val-globalSpeed", "val-wildAiPolities", "val-godToolsEnabled",
+                // 简单档卡片区 + 每张卡的标题与括号明细（明细由 Java 按当前值写）
+                "ui-cards", "title-worldSize", "detail-worldSize", "title-startPopulation",
+                "detail-startPopulation", "title-maxGameMinutes", "detail-maxGameMinutes",
+                "title-globalSpeed", "detail-globalSpeed", "title-wildAiPolities",
+                "detail-wildAiPolities", "title-godToolsEnabled", "detail-godToolsEnabled",
                 // 高级设置折叠
                 "ui-advanced-toggle", "ui-advanced", "ui-rule-hint",
                 // 操作按钮（下一局/结束/暂停/恢复收在高级区）
@@ -77,8 +79,19 @@ class GameSetupPageTest {
     void setup_styles_exist() throws IOException {
         String css = resource("worldbox/pages/hud/hud.css");
         for (String selector : new String[] {
-                ".wb-setup {", ".wb-cards", ".wb-card", ".wb-preset", ".wb-adv-toggle", ".wb-input", ".wb-btn-mini"}) {
+                ".wb-setup {", ".wb-cards", ".wb-card", ".wb-preset", ".wb-adv-toggle", ".wb-input",
+                ".wb-btn-mini", ".wb-card-detail"}) {
             assertTrue(css.contains(selector), "hud.css 缺样式：" + selector);
         }
+    }
+
+    @Test
+    void card_head_drops_the_right_side_value_tag() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        String css = resource("worldbox/pages/hud/hud.css");
+        // 明细已经写在标题后面了，右边那个黄标签不能再回来（同一件事写两遍）
+        assertTrue(!html.contains("wb-card-val"), "setup.html 还留着旧的右侧数值标签 wb-card-val");
+        assertTrue(!html.contains("id=\"val-"), "setup.html 还留着旧的 val-* 元素");
+        assertTrue(!css.contains(".wb-card-val"), "hud.css 还留着 .wb-card-val 的死样式");
     }
 }
