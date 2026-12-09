@@ -42,6 +42,32 @@ else
     bad "G465 场景没跑完（probe=$(reading probe)）"
 fi
 
+if [ "$(reading probe)" = "1" ]; then
+    # 探针跑：只验「三个 gradle 调用能不能并发、两端能不能各自进服、用户名与端口是否分开」，
+    # 界面开局与选点不属探针范围（那些在正式跑里判）。探针通过了照样算 G465 通过、job 绿。
+    say
+    say "-- 探针模式（只验并发与进服，不跑界面开局判据）--"
+    A_USER="$(reading a.setting_user.raw)"
+    B_USER="$(reading b.setting_user.raw)"
+    say "A 端 $A_USER"
+    say "B 端 $B_USER"
+    case "$A_USER" in *"Setting user: Dev"*) ok "探针 A 端用户名 Dev";; *) bad "探针 A 端用户名不是 Dev（$A_USER）";; esac
+    case "$B_USER" in *"Setting user: Alex"*) ok "探针 B 端用户名 Alex";; *) bad "探针 B 端用户名不是 Alex（$B_USER）";; esac
+    if [ -n "$A_USER" ] && [ -n "$B_USER" ] && [ "${A_USER##*: }" != "${B_USER##*: }" ]; then
+        ok "探针 两台用户名不同（${A_USER##*: } vs ${B_USER##*: }）"
+    else
+        bad "探针 两台用户名没区分开"
+    fi
+    assert_has "探针 服务端日志有 Dev 加入" "$SRV_LOG" "Dev joined the game"
+    assert_has "探针 服务端日志有 Alex 加入" "$SRV_LOG" "Alex joined the game"
+    case "$(reading a.health.raw)" in *'"port":25599'*) ok "探针 A 端端口 25599";; *) bad "探针 A 端端口不是 25599";; esac
+    case "$(reading b.health.raw)" in *'"port":25600'*) ok "探针 B 端端口 25600";; *) bad "探针 B 端端口不是 25600";; esac
+    case "$(reading server.health.raw)" in *'"port":25601'*) ok "探针 服务端端口 25601";; *) bad "探针 服务端端口不是 25601";; esac
+    say
+    if [ "$VERDICT" = "0" ]; then say "结论：探针全过（正式判据留待正式跑）"; else say "结论：探针有 FAIL，见上"; fi
+    exit "$VERDICT"
+fi
+
 # ── G466 两客户端同局在线、用户名不同 ───────────────────────────────────────
 say
 say "-- G466 两个真客户端同局在线（用户名不同 / 端口不同 / 目录不同） --"
