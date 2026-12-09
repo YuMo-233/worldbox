@@ -274,7 +274,7 @@ def main() -> int:
         st = band_stats(king["pixels"], king["w"], king["h"], body["cx"], body["y0"])
         say(f"  {race:8s} cx={body['cx']:.1f} 块={body['parts']} 头顶 y={body['y0']} "
             f"条带 y={st['rows'][0]}..{st['rows'][1]} x={st['dx'][0]}..{st['dx'][1]} "
-            f"近白={st['count']} 跨度={st['span']}px 名字={EXPECTED_NAME[race]}")
+            f"近白={st['count']} 跨度={st['span']}px 期望名={EXPECTED_NAME[race]}")
         if st["count"] < MIN_WHITE_PIXELS:
             fail(f"G331 {race} KING 头顶条带近白像素只有 {st['count']}（应 ≥ {MIN_WHITE_PIXELS}）")
         elif st["span"] > MAX_TEXT_SPAN_PX:

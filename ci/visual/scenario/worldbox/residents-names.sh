@@ -58,15 +58,6 @@ srv_read() { # <标签> <grep 模式> <指令>
     echo "  读数 ${label}: ${hits:-<MISSING>}"
 }
 
-# 实体 NBT 全量回执：/data get entity 不给路径就是整串 NBT，能同时看到
-# residentName（该有中文名）、duty、以及**没有 CustomName**（证明我们没走 setCustomName）。
-srv_nbt() { # <标签> <实体选择器>
-    local label="$1" sel="$2" reply
-    reply=$(vb_server_cmd "/execute in worldbox:sandbox run data get entity $sel")
-    printf '%s\t%s\n' "$label" "$reply" >>"$STRUCT"
-    echo "  回执 ${label}: $reply"
-}
-
 srv_json() { # <标签> <指令>
     local label="$1" cmd="$2" reply
     reply=$(vb_server_cmd "$cmd")
@@ -78,7 +69,7 @@ build_stage() {
     echo "== 搭台：台面 + 背墙 + 清场 =="
     srv_json 'FILL-FLOOR' "/execute in worldbox:sandbox run fill 780 119 $WALL_Z 820 119 815 stone"
     srv_json 'FILL-WALL' "/execute in worldbox:sandbox run fill 780 $STAGE_Y $WALL_Z 820 132 794 gray_concrete"
-    srv_json 'FILL-CLEAR' "/execute in worldbox:sandbox run fill 780 $STAGE_Y 795 820 150 808 air"
+    # 不补一刀 air：fill 命中 0 个方块时服务端 result=0 会报错刷在日志里。
     sleep 2
 }
 
@@ -159,9 +150,7 @@ for race in human zombie skeleton; do
 done
 sleep 6
 shot_valid 'names-citizen.png'
-for race in human zombie skeleton; do
-    srv_nbt "CITIZEN-$race" "@e[type=worldbox:${race}_resident,tag=g333c,limit=1]"
-done
+srv_read 'CITIZEN-LIST' '\[worldbox\] resident entity:' '/execute in worldbox:sandbox run worldbox residents list'
 kill_all g333c
 sleep 2
 
@@ -178,9 +167,6 @@ for race in human zombie skeleton; do
 done
 sleep 6
 shot_valid 'names-king.png'
-for race in human zombie skeleton; do
-    srv_nbt "KING-$race" "@e[type=worldbox:${race}_resident,tag=g333k,limit=1]"
-done
 srv_read 'KING-LIST' '\[worldbox\] resident entity:' '/execute in worldbox:sandbox run worldbox residents list'
 park_all g333k
 
