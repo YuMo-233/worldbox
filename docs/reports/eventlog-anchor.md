@@ -26,7 +26,7 @@ GUI 视口高 ≥ 401 的档位生效（矮档 `@media` 里另写死 `left: 8px 
 - **预算接线不动**：`OverlayBudget.java` / `AuiHudScale.java` / `AuiHud.applyOverlayBudget` 一个没改，
   `--wb-ov-ml` 仍照常下发（Java 侧不动），只是 CSS 不再消费它。三块浮层的宽高来源没变，本轮只改落位。
 
-## 云端取证（G-EA-03）
+## 云端取证（G-EA-04 / G-EA-05）
 
 新增第三组 **g3 = 1536×864 窗口 + `guiScale:2` → GUI 视口 768×432 → 预算 `rail-full` 176×106**，
 这是唯一走 `vh >= 400` 主档的档位：g1（854×480@2 → 427×240）、g2（1536×864@3 → 512×288）都落在矮档，
@@ -89,7 +89,7 @@ RECT doc=worldbox/hud/selection.html  el=#panel    x=6.0  y=136.0 w=176.0 h=106.
 像素 `框内带 y=28..130 差异 98.78%（阳性对照）`、`框下带 y=134..172 差异 0.00%`、`噪声带 0.00%`
 ⇒ 日志行被 `overflow-y:auto` 裁在框内，没画出框外。
 
-g1/g2 复拍（G-EA-04 不回退）：g1 `140.0x44.0 @(8.0,26.0)`、`form-rail-narrow size=140x44`、左半屏 32.8%；
+g1/g2 复拍（G-EA-05 不回退）：g1 `140.0x44.0 @(8.0,26.0)`、`form-rail-narrow size=140x44`、左半屏 32.8%；
 g2 `176.0x73.0 @(8.0,26.0)`、`form-rail-compact size=176x73`、左半屏 34.4%；两组 `#eventlog` 与
 `#selpanel` 均不相交，框下带差异 0.00%（g1 框 y=26..70 / g2 框 y=26..99）。**注意**：g1/g2 视口高
 240/288 走的是矮档 `@media (max-height:400px)`，它们本来就贴左边，所以只能证明没回退，
@@ -106,26 +106,39 @@ docs/debug_shots/eventlog-anchor-4059262/wbov-g3-a.png  …-g3-b.png  …-g3-c.p
 判据脚本另在本地用下载回来的产物重跑过一次（`.tmp-ea/run2/visual-worldbox-*/worldbox/wbov-overlay/wbov`）：
 `verdict=PASS (failures=0)`，说明结论可离线复现，不依赖云端环境。
 
-## 门禁
+## 门禁（编号按工单 G-EA-01..06）
 
-| 门禁 | 命令 | 实测（2026-12-09） |
+| 门禁 | 命令 | 实测（2026-12-09，PR head `2723f31`） |
 |---|---|---|
-| G-EA-01 | `./gradlew build test --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 50s`，退出码 0 |
-| G-EA-01（用例数） | 数 `build/test-results/test/*.xml` | `files=81 tests=550 failures=0 errors=0 skipped=0`（工单基线 79/542，见下注） |
-| G-EA-02 | `awk '/^\.wb-log \{/,/^\}/' src/main/resources/worldbox/pages/hud/hud.css \| grep -E 'left:\|top:\|width:\|max-height:\|margin'` | `left: 8px; margin-left: 0; top: 26px; width: 176px; max-height: 106px`（基类块内行 3/4/5/7/8） |
-| G-EA-02（禁止项） | 同一块 `\| grep -nE 'left: 50%\|margin-left: -88px\|calc\(50%'` | 无输出，`grep_exit=1` |
-| G-EA-02（残留归属） | `grep -n 'left: 50%'` | 全文只剩 3 处，均非日志：`hud.css:268` `.wb-place`、`:330` `.wb-setup`、`:590` `.wb-diplo`（都配 `margin-left` 负半宽居中，按工单不动） |
-| G-EA-02（面板顺延） | `awk '/^\.wb-panel \{/,/^\}/' …` | `top: 136px; left: 6px; width: 176px; max-height: 40vh`；`.wb-sel` 仍 `top: 26px; right: 6px` |
-| G-EA-02（矮档不变） | `awk '/^@media \(max-height: 400px\) \{/,/^\}/' …` | `.wb-log{left: 8px; margin-left: 0; top: 26px; max-height: 73px}`、`.wb-log-row:nth-child(n+8){display:none}`、`#panel{top: 103px}` |
-| G-EA-02（旧覆盖已删） | `grep -n 'min-height: 401'` | 无输出，`grep_exit=1` |
-| G-EA-03 | 见上节跑法 | PR head run 48204598512 `completed success`，日志原文 `verdict=PASS (failures=0)`（前一次 run 48201926230 同一结论）；g3 `#eventlog 176×106 @(8.0,26.0)`（底边 132 / vh 432）、`#panel` 顶边 136.0 ≥ 132+4 |
-| G-EA-04 | 同 G-EA-03 | 同一份产物：g1 `140×44 @(8.0,26.0)` + `form-rail-narrow`、g2 `176×73 @(8.0,26.0)` + `form-rail-compact`，两组框下带差异 0.00%、与 `#selpanel` 不相交，全部 `[ OK ]`，`verdict=PASS (failures=0)` |
-| G-EA-05 | `git diff --stat origin/master...HEAD` | 6 文件全在白名单：`hud.css` + `ci/visual/scenario/worldbox/` 5 个（场景、判据 py/sh、选项）+ `docs/reports/eventlog-anchor.md` |
+| **G-EA-01** | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 1s`（7 tasks up-to-date，之前已完整构建过），`BUILD_EXIT=0` |
+| **G-EA-02** | `./gradlew test --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 34s`，`TEST_EXIT=0`；`build/test-results/test/*.xml` 汇总 `files=81 tests=550 failures=0 errors=0 skipped=0`（工单基线 79/542，差异见下注） |
+| **G-EA-03**（禁止项） | `awk '/^\.wb-log \{/,/^\}/' src/main/resources/worldbox/pages/hud/hud.css \| grep -nE 'left: 50%\|margin-left: -88px\|calc\(50%'` | 无输出，`grep_exit=1` |
+| G-EA-03（基类实际内容） | `awk '/^\.wb-log \{/,/^\}/' … \| grep -nE 'left:\|top:\|width:\|max-height:\|margin'` | `left: 8px` / `margin-left: 0` / `top: 26px` / `width: 176px` / `max-height: 106px`（块内第 3/4/5/7/8 行） |
+| G-EA-03（矮档仍在） | `awk '/^@media \(max-height: 400px\) \{/,/^\}/' …` | `.wb-log{left: 8px; margin-left: 0; top: 26px; max-height: 73px}`、`.wb-log-row:nth-child(n+8){display:none}`、`#panel{top: 103px}` |
+| G-EA-03（面板顶边） | `awk '/^\.wb-panel \{/,/^\}/' …` | `top: 136px; left: 6px; width: 176px; max-height: 40vh`；`.wb-sel` 仍 `top: 26px; right: 6px` |
+| G-EA-03（旧覆盖已删） | `grep -n 'min-height: 401' src/main/resources/worldbox/pages/hud/hud.css` | 无输出，`grep_exit=1` |
+| G-EA-03（残留归属） | `grep -n 'left: 50%' …` | 全文只剩 3 处，均非日志：`hud.css:268` `.wb-place`、`:330` `.wb-setup`、`:590` `.wb-diplo`（各配负半宽 `margin-left` 居中，按工单不动） |
+| **G-EA-04** | 见上节跑法 | run [48204598512](https://github.com/YuMo-233/worldbox/actions/runs/48204598512) `completed success`，日志末行 `verdict=PASS (failures=0)`；g3 `#eventlog 176×106 @(8.0,26.0)`（底边 132 / vh 432、宽 176）、`#panel` 顶边 136.0 ≥ 132+4、与 `#selpanel` 不相交 |
+| **G-EA-05** | 同 G-EA-04 | g1 `140×44 @(8.0,26.0)`（`form-rail-narrow size=140x44`）、g2 `176×73 @(8.0,26.0)`（`form-rail-compact size=176x73`），与工单给的已合版本读数逐字一致；两组框下带差异 0.00%、与 `#selpanel` 不相交，全部 `[ OK ]`，`verdict=PASS (failures=0)` |
+| **G-EA-06** | `git diff --stat origin/master...HEAD` | 6 文件全在白名单：`hud.css` + `ci/visual/scenario/worldbox/` 4 个（场景 sh、判据 py、判据 sh、选项 txt）+ `docs/reports/eventlog-anchor.md`；产品代码只动了 `hud.css` |
+| 附：PR 检查 | `gh pr view 54 --json statusCheckRollup` | PR [#54](https://github.com/YuMo-233/worldbox/pull/54)：`build=SUCCESS`、`game-test=SUCCESS`（未合并） |
 
-**关于用例数**：工单基线是 `files=79 tests=542`。开工时基线分支是 PR #46 的 `b8a6e78`；分支按
-`origin/master` 重放时 master 已前进到 PR #48/#49/#53（36 个提交），其中带了 2 个测试文件 / 8 个用例，
+`git diff --stat origin/master...HEAD` 原文：
+
+```
+ .../scenario/worldbox/eventlog-anchor-gate.sh      |  28 +++
+ .../scenario/worldbox/eventlog_anchor_gate.py      | 246 +++++++++++++++++++++
+ .../scenario/worldbox/options-1536x864-scale2.txt  | 106 +++++++++
+ ci/visual/scenario/worldbox/wbov-overlay.sh        |  61 ++++-
+ docs/reports/eventlog-anchor.md                    | 151 +++++++++++++
+ src/main/resources/worldbox/pages/hud/hud.css      |  49 ++--
+ 6 files changed, 606 insertions(+), 35 deletions(-)
+```
+
+**关于用例数**：工单基线是 `files=79 tests=542`。开工时基线是 PR #46 的 `b8a6e78`；按 `origin/master`
+重放时 master 已前进（PR #48/#49/#53，36 个提交），其中带了 2 个测试文件 / 8 个用例，
 所以当前基线上 `build/test-results` 是 81 文件 / 550 用例。**本次提交不含任何 Java/测试改动**
-（`git show --stat HEAD` 只有 `hud.css` 与 `ci/visual/scenario/worldbox/*`），全绿可直接作为等价基线。
+（`git show --stat` 只有 `hud.css` 与 `ci/visual/scenario/worldbox/*`），81 文件 / 550 用例全绿可直接当等价基线。
 
 ## 边界与未做
 
@@ -137,7 +150,8 @@ docs/debug_shots/eventlog-anchor-4059262/wbov-g3-a.png  …-g3-b.png  …-g3-c.p
 
 ```bash
 # 本地：构建 + 用例
-./gradlew build test --rerun-tasks --console=plain
+./gradlew build --console=plain
+./gradlew test --rerun-tasks --console=plain
 # 本地：静态断言（hud.css 锚点）
 awk '/^\.wb-log \{/,/^\}/' src/main/resources/worldbox/pages/hud/hud.css | grep -nE 'left:|top:|width:|max-height:|margin'
 awk '/^\.wb-log \{/,/^\}/' src/main/resources/worldbox/pages/hud/hud.css | grep -nE 'left: 50%|margin-left: -88px|calc\(50%'   # 应无输出
