@@ -244,6 +244,20 @@ err_marker() {
     n=$(grep -ac '网络错误' "$f" 2>/dev/null || true)
     echo "${n:-0}"
 }
+# 客户端每轮收尾打 `本轮回复 N 字`，N 是模型正文的准确字数；#ya-log 的回复永远排在最后，
+# 于是「取尾部 N 个字符」= 与分隔符、半截渲染、多文档漂移全都无关的取法。
+# 最新一条是「网络错误」或「本轮回复 0 字」（只交工具没正文）时返回 0，退回切尾法。
+reply_len_expected() {
+    local f ln n
+    f=$(client_log_path)
+    [ -f "$f" ] || { echo 0; return 0; }
+    ln=$(grep -a '本轮回复\|网络错误' "$f" 2>/dev/null | tail -1)
+    case "$ln" in
+        *本轮回复*) n=$(printf '%s' "$ln" | sed -nE 's/.*本轮回复[[:space:]]*([0-9]+)[[:space:]]*字.*/\1/p');;
+        *) n=0;;
+    esac
+    echo "${n:-0}"
+}
 
 chat_send() {
     ctl_ai
@@ -305,8 +319,23 @@ wait_turn() { # 步骤名 发送前 marker [soft]
             aui docdump '#ya-log' >>"$trace" 2>&1 || true
             # 取到非空之后还要「连续两次一样」才认：渲染晚一拍时第一次可能只切到半截
             # （run6 第 1 步第一次只切出「27人」，两秒后才是完整的「18座 1027人」）。
+            # 有准确字数（want）时走尾部 N 字：字数对上就认，不管切尾法切出什么。
+            local want
+            want=$(reply_len_expected)
+            echo "want=$want" >>"$trace"
             prev_reply=""
             for k in $(seq 1 20); do
+                if [ "${want:-0}" -gt 0 ]; then
+                    CHAT_REPLY=$(aui ailast "$want" 2>"$OUT/.aui-err" || true)
+                    printf 'k=%s 尾部N法 回复=%s 字 want=%s err=%s\n' "$k" "${#CHAT_REPLY}" "$want" \
+                        "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
+                    if [ "${#CHAT_REPLY}" -ge $((want - 1)) ]; then
+                        aui docdump '#ya-log' >>"$trace" 2>&1 || true
+                        break
+                    fi
+                    sleep 2
+                    continue
+                fi
                 CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>"$OUT/.aui-err")
                 printf 'k=%s 回复=%s 字 稳定前=%s err=%s\n' "$k" "${#CHAT_REPLY}" \
                     "${#prev_reply}" "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
@@ -327,7 +356,7 @@ wait_turn() { # 步骤名 发送前 marker [soft]
             # 回复取不到时不用再猜 DOM 长什么样。
             YA_LOG_SEQ=$seq
             aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
-            note "    诊断：fill 回读 ${#CHAT_SENT} 字（原话 ${#CHAT_TYPED} 字）；AI 气泡 ${AI_BEFORE}→$(aui aicount 2>/dev/null || echo '?') 条；回复 ${#CHAT_REPLY} 字；DOM 取证 ya-log-${YA_LOG_SEQ}.txt / reply-trace-${YA_LOG_SEQ}.txt"
+            note "    诊断：fill 回读 ${#CHAT_SENT} 字（原话 ${#CHAT_TYPED} 字）；客户端报的本轮字数 ${want:-0}；AI 气泡 ${AI_BEFORE}→$(aui aicount 2>/dev/null || echo '?') 条；回复 ${#CHAT_REPLY} 字；DOM 取证 ya-log-${YA_LOG_SEQ}.txt / reply-trace-${YA_LOG_SEQ}.txt"
             return 0
         fi
         sleep 2
@@ -416,25 +445,25 @@ note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 #   ② 显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，一交本轮就结束（客户端打「本轮回复 0 字」）。
 #   ③ 给个格式样例（「18座 1027人」）：3B 照着样例吐数字，比干说"只回数字"稳。
 STEP1_ASKED='现在世界上一共有几座城、多少人口？只回数字，像「18座 1027人」这样，别提交计划。'
-# 「答对了」的口径：回复里得出现 sim info / sim residents 里的城数或人口数字。
-# 只看"有没有数字"不够 —— run6 头一口模型答了「27人」，凭空数字，宽松口径照样判红。
+# 「答对了」的口径：回复里得出现 sim info 的**城数**或 sim residents 的**人口**。
+# 只认这两个数（工单 A2 原文）——军/国数字太小（1、3），run7 就是靠「3」假 PASS 的。
 OK_NUMS=""
 for v in \
     "$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | grep -oE '[0-9]+')" \
-    "$(printf '%s' "$RESIDENTS_BEFORE" | grep -oE '居民[0-9]+人' | head -1 | grep -oE '[0-9]+')" \
-    "$(printf '%s' "$INFO_BEFORE" | grep -oE '国[0-9]+个' | head -1 | grep -oE '[0-9]+')" \
-    "$(printf '%s' "$INFO_BEFORE" | grep -oE '军[0-9]+支' | head -1 | grep -oE '[0-9]+')"; do
+    "$(printf '%s' "$RESIDENTS_BEFORE" | grep -oE '居民[0-9]+人' | head -1 | grep -oE '[0-9]+')"; do
     [ -n "$v" ] && OK_NUMS="$OK_NUMS $v"
 done
-note "  第 1 步的合格数字（城/居民/国/军）：${OK_NUMS:-（空）}"
-step1_ok() { # 当前 CHAT_REPLY 里有没有和世界读数一致的数字
-    local v
+note "  第 1 步的合格数字（城数/人口）：${OK_NUMS:-（空）}"
+step1_ok() { # 当前 CHAT_REPLY 里有没有和世界读数一致的城数 / 人口（整段数字相等才算，防 180 命中 18）
+    local v tok
     if [ -z "${OK_NUMS// /}" ]; then
         case "$CHAT_REPLY" in *[0-9]*) return 0;; esac
         return 1
     fi
-    for v in $OK_NUMS; do
-        case "$CHAT_REPLY" in *"$v"*) return 0;; esac
+    for tok in $(printf '%s' "$CHAT_REPLY" | grep -oE '[0-9]+' 2>/dev/null); do
+        for v in $OK_NUMS; do
+            [ "$tok" = "$v" ] && return 0
+        done
     done
     return 1
 }
@@ -486,7 +515,9 @@ printf '%s\n' "$POLICY_BEFORE" | sed 's/^/    /' | tee -a "$READINGS"
 if [ "$(elapsed_left)" -le 180 ]; then
     note '  [NOTE] 预算不足，跳过改城策'
 else
-    CHAT_SENT="把编号 1 到 ${CITY_COUNT} 的 ${CITY_COUNT} 座城的策略都用 set_city_policy 改成 muster（征兵）。不要提交计划，改完一句话汇报。"
+    # 点名工具的写法有代价（每多一轮工具往返就多一次 30s 读超时的机会），但 run7 证明
+    # 不点名时 3B 会"嘴上说改了"一次工具都不调（A3 直接红），两害相权取点名。
+    CHAT_SENT="把编号 1 到 ${CITY_COUNT} 这 ${CITY_COUNT} 座城的策略改成征兵。必须调用 set_city_policy 工具（cityIds 填 1 到 ${CITY_COUNT}，policy 填 \"muster\"），别只说改好了。"
     ask_step '2 改城策' "$CHAT_SENT" || true
     log_reading '2 改城策' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     srv '/worldbox sim city list' >/dev/null
@@ -519,8 +550,8 @@ else
     SUBMIT_BEFORE=$(log_text 2>/dev/null | grep -ac '参谋调用工具 submit_plan' || true)
     note "  步骤 3 之前 submit_plan 调用次数：${SUBMIT_BEFORE:-0}"
     CHAT_SENT="向${ENEMY}宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。"
-    # 3B 有时只用文字"汇报"而不真调工具（run5 两次都没交）：重试时点名必须调工具。
-    CHAT_SENT_HARD="必须调用 submit_plan 工具把计划交上来，不要只用文字回答：向${ENEMY}宣战。"
+    # 3B 有时只用文字"汇报"而不真调工具（run5、run7 都是）：重试时把工具名和参数形状直接写进提示词。
+    CHAT_SENT_HARD="现在调用 submit_plan 工具：summary 填「向${ENEMY}宣战」，steps 填三条。必须真的调用工具，别只用文字回答。"
     attempt=0
     t=0
     while [ "$attempt" -lt 3 ]; do

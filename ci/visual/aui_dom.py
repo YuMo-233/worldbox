@@ -27,6 +27,8 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py ai_reply <sent> <before>
                                   # 取本轮回复：先看发送后新冒出来的 AI 气泡，取不到就在
                                   # #ya-log 整块文本里按「我方原话」切尾；跨全部 active 文档取最全的一份
+  aui_dom.py ailast <n>           # #ya-log 尾部最后 n 个字符（n 取客户端日志「本轮回复 N 字」；
+                                  # 回复永远是整块文本的尾巴，按字数取就不怕 textContent 不带分隔符）
   aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标，content 框）
   aui_dom.py borderbox <selector> # 一行 "x y w h"（GUI 坐标，border 框；溢出判据用它）
   aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
@@ -283,6 +285,37 @@ def main(argv):
                 except RuntimeError:
                     continue
             print(top)
+            return 0
+
+        if command == "ailast":
+            # 客户端每轮收尾都打 `本轮回复 N 字`，N 就是模型这一轮正文的**准确字数**；
+            # #ya-log 的回复永远排在整块文本的**最后**（下一轮原话还没发），所以取最后 N 个字符
+            # 就够，完全绕开「textContent 不带分隔符」「渲染晚一拍切到半截」这些坑。
+            # 多份文档取最长的那个（本轮画出来的那一份），长度对不上就返回空，交给调用方重试。
+            want = int(selector) if selector.isdigit() else 0
+            if want <= 0:
+                return 2
+            best = ""
+            for target in ws.call("Target.list").get("targets") or []:
+                if not target.get("active"):
+                    continue
+                try:
+                    session = ws.call("Target.attach", {"targetId": target["targetId"]})["sessionId"]
+                    node = ws.call("DOM.query", {"sessionId": session, "selector": "#ya-log"}).get("nodeId")
+                    if not node:
+                        continue
+                    text = ws.call("DOM.getText", {"sessionId": session, "nodeId": node}).get("text", "")
+                    text = text.rstrip()
+                    if len(text) < want:
+                        continue
+                    cand = text[-want:]
+                    if len(cand) > len(best):
+                        best = cand
+                except RuntimeError:
+                    continue
+            if not best:
+                return 2
+            print(best)
             return 0
 
         if command == "ai_reply":

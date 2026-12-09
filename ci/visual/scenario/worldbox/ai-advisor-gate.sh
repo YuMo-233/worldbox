@@ -136,17 +136,18 @@ info "sim residents 读数：${res_line:-（无）}"
 nums=""
 for v in \
     "$(printf '%s' "$sim_line" | grep -oE '城[0-9]+座' | grep -oE '[0-9]+')" \
-    "$(printf '%s' "$sim_line" | grep -oE '国[0-9]+个' | grep -oE '[0-9]+')" \
-    "$(printf '%s' "$sim_line" | grep -oE '军[0-9]+支' | grep -oE '[0-9]+')" \
     "$(printf '%s' "$res_line" | grep -oE '居民[0-9]+人' | grep -oE '[0-9]+')"; do
     [ -n "$v" ] && nums="$nums $v"
 done
 nums=$(printf '%s\n' $nums | sort -u | tr '\n' ' ')
-info "可接受的数字串（城/国/军/居民）：$nums"
+# 只认城数与人口（工单 A2 原文）。国 3 个 / 军 1 支这种小数字一律不算——run7 回复里的
+# 「3座 45人」就是靠国数 3 蒙过第一版口径的假 PASS。
+info "可接受的数字串（城数/人口）：$nums"
 hit=""
 for v in $nums; do
-    case "$reply" in
-        *"$v"*) hit="$v"; break ;;
+    # 整段数字相等才算命中：`180` 里虽然有 `18`，但那不是城数。
+    case " $(printf '%s' "$reply" | grep -oE '[0-9]+' | tr '\n' ' ') " in
+        *" $v "*) hit="$v"; break ;;
     esac
 done
 if [ -n "$hit" ]; then
