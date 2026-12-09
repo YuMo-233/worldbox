@@ -28,7 +28,7 @@ READINGS="${VB_OUT_DIR:-build}/ai-advisor-readings.txt"
 AUI_PY="$HERE/../../aui_dom.py"
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-ai-advisor}"
-CHAT_TIMEOUT=300          # 单步等回复上限（秒）
+CHAT_TIMEOUT=75           # 单步等客户端收尾上限（秒）；一单 30s 读超时 + 一次工具轮够用
 SCENE_BUDGET_SECONDS=1500 # 整场 25 分钟（含建世界、开引擎）
 START_TS=$(date +%s)
 
@@ -167,10 +167,10 @@ warm_engine() {
     note '--- 热身：吃掉冷启动（首请求几乎必撞 30s 本地读超时） ---'
     local t0
     t0=$(date +%s)
-    if ask_step '热身' '热身，一句话就行：你是谁？' soft; then
+    if ask_step '热身' '热身，一句话就行：你是谁？' soft && ! turn_bad; then
         note "  热身成功（$(( $(date +%s) - t0 ))s，回复：${CHAT_REPLY:0:60}）"
     else
-        note "  热身撞超时（$(( $(date +%s) - t0 ))s）—— 预期内；服务端已把首单算完，缓存热了"
+        note "  热身没拿到像样的回复（$(( $(date +%s) - t0 ))s，现为：${CHAT_REPLY:0:40}）—— 预期内；服务端已把首单算完，缓存热了"
     fi
     note "  剩余预算 $(elapsed_left)s"
     return 0
@@ -186,15 +186,13 @@ import os, sys
 full = sys.stdin.read()
 sent = os.environ.get("SENT", "")
 i = full.rfind(sent)
-print(full[i + len(sent):].strip() if i >= 0 else full.strip())
+print(full[i + len(sent):].strip() if i >= 0 else '')
 ' 2>/dev/null
 }
 
-log_len() { aui text '#ya-log' 2>/dev/null | wc -c | tr -d ' '; }
-
 # 等上一轮彻底收尾（状态不是思考/生成/排队），最多 180s；避免发送时撞上忙态把消息吞了。
 wait_idle() { # 秒
-    local to="${1:-180}" t=0 st
+    local to="${1:-60}" t=0 st
     while [ "$t" -lt "$to" ]; do
         st=$(aui text '#ya-status' 2>/dev/null || true)
         case "$st" in
@@ -230,83 +228,109 @@ wait_engine_free() { # 发这一单之前的 release 计数  timeout(秒)
     return 1
 }
 
+# 一轮对话"收尾了没有"：客户端每轮结束必打一行「本轮回复 N 字」，失败则打「网络错误」。
+# 这是客户端自己给的权威信号 —— 比 DOM 文本长度靠谱（AUI 的文本长度会饱和，
+# 实测第一发就没变长，白等满 300 秒）。
+client_log_path() { echo "${VB_RUN_LOG:-$OUT/client.log}"; }
+turn_marker() {
+    local f n
+    f=$(client_log_path)
+    [ -f "$f" ] || { echo 0; return 0; }
+    n=$(grep -ac '本轮回复\|网络错误' "$f" 2>/dev/null || true)
+    echo "${n:-0}"
+}
+err_marker() {
+    local f n
+    f=$(client_log_path)
+    [ -f "$f" ] || { echo 0; return 0; }
+    n=$(grep -ac '网络错误' "$f" 2>/dev/null || true)
+    echo "${n:-0}"
+}
+
 chat_send() {
     ctl_ai
     ensure_chat || return 1
-    wait_idle 180
+    wait_idle 60
     CHAT_SENT="$1"
-    local before t=0
-    before=$(log_len)
     aui fill '#ya-input' "$1"
     aui click '#ya-send'
-    # 等「我方原话」真的进了聊天记录（日志变长），确认这一轮发出去了；
-    # 基准 CHAT_BASE_LEN 必须取在"我方气泡已进日志"之后 —— 之后 #ya-log 再变长才是参谋说的话。
-    while [ "$t" -lt 20 ]; do
-        if [ "$(log_len)" -gt "${before:-0}" ]; then
-            CHAT_BASE_LEN=$(log_len)
-            return 0
-        fi
-        sleep 1
-        t=$((t + 1))
-    done
-    CHAT_BASE_LEN=${before:-0}
-    return 1
+    return 0
 }
 
 CHAT_REPLY=""
 CHAT_SECONDS=0
-wait_reply() { # 步骤名 [soft]
-    local name="$1" soft="${2:-}" t0 t=1 st seen=0
+CHAT_ERR=0
+
+# 这一轮没拿到有用的回复（超时 / 空 / 客户端报错）
+turn_bad() {
+    [ "${CHAT_ERR:-0}" = 1 ] && return 0
+    [ -z "${CHAT_REPLY// /}" ] && return 0
+    case "$CHAT_REPLY" in
+        *排队超时*|*暂无可用算力*|*网络错误*) return 0;;
+        # 只回了「⚙提交计划 · 成功」这种工具行 —— 等于没回答
+        *提交计划*) return 0;;
+    esac
+    return 1
+}
+
+wait_turn() { # 步骤名 发送前 marker [soft]
+    local name="$1" prev="$2" soft="${3:-}" t0 t=0 cur st k
     t0=$(date +%s)
-    while [ "$t" -le "$CHAT_TIMEOUT" ]; do
+    while [ "$t" -lt "$CHAT_TIMEOUT" ]; do
         if [ "$(elapsed_left)" -le 0 ]; then
             CHAT_SECONDS=$(( $(date +%s) - t0 ))
-            CHAT_REPLY=$(reply_after "$CHAT_SENT")
             fail "整场预算 ${SCENE_BUDGET_SECONDS}s 用尽，第 ${name} 步不等了"
             return 1
         fi
-        st=$(aui text '#ya-status' 2>/dev/null || true)
-        case "$st" in
-            *思考*|*生成*|*排队*|*工具*|*正在*) seen=1;;
-        esac
-        # 收尾三条件同时满足才算"这一轮的回复"：
-        #   ①#ya-log 在我方气泡之后又长长了（不是上一轮的残影）
-        #   ②状态已收尾（说完了 / 出错了）
-        #   ③这一轮确实"忙过"，或者切出来的回复非空
-        if [ "$(log_len)" -gt "${CHAT_BASE_LEN:-0}" ]; then
-            case "$st" in
-                *说完了*|*出错了*)
-                    CHAT_SECONDS=$(( $(date +%s) - t0 ))
-                    CHAT_REPLY=$(reply_after "$CHAT_SENT")
-                    if [ "$seen" = 1 ] || [ -n "${CHAT_REPLY// /}" ]; then
-                        return 0
-                    fi
-                    ;;
-            esac
+        cur=$(turn_marker)
+        if [ "${cur:-0}" -gt "${prev:-0}" ]; then
+            # 客户端已经收尾；再给 DOM 最多 10 秒把这一轮画出来（工具行 / 红框）
+            for k in 1 2 3 4 5; do
+                sleep 2
+                CHAT_REPLY=$(reply_after "$CHAT_SENT")
+                [ -n "${CHAT_REPLY// /}" ] && break
+            done
+            CHAT_SECONDS=$(( $(date +%s) - t0 ))
+            if [ -z "${CHAT_REPLY// /}" ]; then
+                st=$(aui text '#ya-status' 2>/dev/null || true)
+                CHAT_REPLY="$st"
+            fi
+            return 0
         fi
         sleep 2
         t=$((t + 2))
     done
     CHAT_SECONDS=$(( $(date +%s) - t0 ))
+    st=$(aui text '#ya-status' 2>/dev/null || true)
     CHAT_REPLY=$(reply_after "$CHAT_SENT")
-    [ -z "$soft" ] && fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到「说完了」（状态现为：${st:-空}）"
+    [ -z "${CHAT_REPLY// /}" ] && CHAT_REPLY="$st"
+    [ -z "$soft" ] && fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到本轮收尾（状态现为：${st:-空}）"
     return 1
 }
 
-# 一步 = 发 + 等；超时就把引擎等空（顺便把缓存捂热），重不重发交给上层决定。
+# 一步 = 发 + 等客户端收尾；客户端报错就把引擎等空（顺便把缓存捂热），重不重发交给上层。
 ask_step() { # 步骤名 文本 [soft]
-    local name="$1" text="$2" soft="${3:-}" prev
-    prev=$(eng_releases)
+    local name="$1" text="$2" soft="${3:-}" prev_eng prev_turn prev_err
+    prev_eng=$(eng_releases)
+    prev_turn=$(turn_marker)
+    prev_err=$(err_marker)
     if ! chat_send "$text"; then
-        fail "第 ${name} 步：消息 20s 内没进聊天记录（#ya-log 没变长），这一发丢了"
+        fail "第 ${name} 步：聊天面板没就绪，这一发丢了"
         return 2
     fi
-    wait_reply "$name" "$soft" && return 0
-    wait_engine_free "$prev" 150 || true
+    if wait_turn "$name" "$prev_turn" "$soft"; then
+        if [ "$(err_marker)" -gt "${prev_err:-0}" ]; then
+            CHAT_ERR=1
+            wait_engine_free "$prev_eng" 150 || true
+        else
+            CHAT_ERR=0
+        fi
+        return 0
+    fi
+    wait_engine_free "$prev_eng" 150 || true
     return 1
 }
 
-# 读数行格式：「步骤名 | 发送的话 | 回复首 80 字 | 用时秒」
 log_reading() { # 步骤名 发送 回复 用时
     local reply="${3//$'\n'/ }"
     printf '%s | %s | %s | %s\n' "$1" "$2" "${reply:0:80}" "$4" | tee -a "$READINGS"
@@ -346,11 +370,18 @@ INFO_BEFORE="$(sim_info_text)"
 RESIDENTS_BEFORE="$(sim_residents_text)"
 note "  读数前 sim info：$INFO_BEFORE"
 note "  读数前 sim residents：$RESIDENTS_BEFORE"
-CHAT_SENT='先用 query_world 工具查一遍世界，再用一句话回答：现在世界上一共有几座城、多少人口？不要超过 30 字。'
+CITY_COUNT=$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | tr -dc '0-9')
+[ -n "$CITY_COUNT" ] || CITY_COUNT=18
+note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
+# 提示词必须显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，而 submit_plan 一交本轮就结束
+# （客户端打「本轮回复 0 字」），于是这一问一个字的正文都拿不到。
+CHAT_SENT='用 query_world 工具查一下世界，然后只用一句话回答：现在世界上一共有几座城、多少人口？不要提交计划，不要超过 30 字。'
 STEP1_TRIES=0
 for attempt in 1 2 3; do
     STEP1_TRIES=$attempt
-    ask_step '1 了解局' "$CHAT_SENT" && break
+    if ask_step '1 了解局' "$CHAT_SENT"; then
+        turn_bad || break
+    fi
     if [ "$attempt" -lt 3 ]; then
         note "  [RETRY] 第 1 步第 ${attempt} 次没拿到回复（现为：${CHAT_REPLY:0:40}），重发"
         sleep 3
@@ -371,7 +402,7 @@ printf '%s\n' "$POLICY_BEFORE" | sed 's/^/    /' | tee -a "$READINGS"
 if [ "$(elapsed_left)" -le 180 ]; then
     note '  [NOTE] 预算不足，跳过改城策'
 else
-    CHAT_SENT='把所有城市的策略都改成征兵，改完用一句话汇报。'
+    CHAT_SENT="把编号 1 到 ${CITY_COUNT} 的 ${CITY_COUNT} 座城的策略都用 set_city_policy 改成 muster（征兵）。不要提交计划，改完一句话汇报。"
     ask_step '2 改城策' "$CHAT_SENT" || true
     log_reading '2 改城策' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     srv '/worldbox sim city list' >/dev/null
@@ -400,7 +431,10 @@ WAR_STAGED=0
 if [ "$(elapsed_left)" -le 240 ]; then
     note '  [NOTE] 预算不足，跳过宣战'
 else
-    CHAT_SENT="向${ENEMY}宣战，请提交一份计划让我确认；提交完一句话说完就行。"
+    # 万一前面几步模型也交过计划，卡片会留在界面上；记个基准，判据只认这一步新增的提交。
+    SUBMIT_BEFORE=$(log_text 2>/dev/null | grep -ac '参谋调用工具 submit_plan' || true)
+    note "  步骤 3 之前 submit_plan 调用次数：${SUBMIT_BEFORE:-0}"
+    CHAT_SENT="向${ENEMY}宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。"
     ask_step '3 宣战' "$CHAT_SENT" || true
     log_reading '3 宣战' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     t=1
@@ -410,19 +444,17 @@ else
         t=$((t + 2))
     done
     if ! plan_present; then
-        case "$CHAT_REPLY" in
-            *节点排队超时*|*暂无可用算力*|'')
-                note '  [RETRY] 第 3 步撞超时、又没弹出计划卡，重发一次'
-                ask_step '3 宣战(重)' "$CHAT_SENT" || true
-                log_reading '3 宣战(重)' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
-                t=1
-                while [ "$t" -le 60 ]; do
-                    plan_present && break
-                    sleep 2
-                    t=$((t + 2))
-                done
-                ;;
-        esac
+        if [ "$(elapsed_left)" -gt 180 ]; then
+            note '  [RETRY] 第 3 步没弹出计划卡，重发一次'
+            ask_step '3 宣战(重)' "$CHAT_SENT" || true
+            log_reading '3 宣战(重)' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+            t=1
+            while [ "$t" -le 60 ]; do
+                plan_present && break
+                sleep 2
+                t=$((t + 2))
+            done
+        fi
     fi
     if plan_present; then
         WAR_STAGED=1
@@ -449,6 +481,8 @@ note "  客户端日志「启动引擎」行：$(log_text 2>/dev/null | grep -a 
 note "  客户端日志「计划已确认」命中：$(log_text 2>/dev/null | grep -ac '计划已确认' || true)"
 note "  客户端日志「diplo 回执」命中：$(log_text 2>/dev/null | grep -ac 'diplo 回执' || true)"
 note "  stub-model 命中：$(log_text 2>/dev/null | grep -ac 'stub-model' || true)"
+SUBMIT_AFTER=$(log_text 2>/dev/null | grep -ac '参谋调用工具 submit_plan' || true)
+note "  第 3 步时 submit_plan 调用次数：${SUBMIT_BEFORE:-0} → ${SUBMIT_AFTER:-0}（要新增才说明这一步真交了计划）"
 note "  成功的工具调用（工具名 × 次数）：$(log_text 2>/dev/null | grep -a '工具 .* 结束：成功' | sed 's/^.*\] 工具 //; s/ 结束：成功.*//' | sort | uniq -c | tr '\n' ' ')"
 ENGINE_LOG="$VB_RUN_DIR/yumoai-ai/logs/llama-server.log"
 if [ -f "$ENGINE_LOG" ]; then

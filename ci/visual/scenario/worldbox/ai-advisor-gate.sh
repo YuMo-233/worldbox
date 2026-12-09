@@ -184,6 +184,16 @@ if printf '%s' "$plan_line" | grep -q 'yes'; then
 else
     bad "第 3 步后没有计划节点（读数：${plan_line:-无}）"
 fi
+# 卡片必须是第 3 步「新交」出来的：前面几步模型也可能手滑交计划，卡片会留界面上当残影
+submit_line=$(read_line '第 3 步时 submit_plan 调用次数')
+info "读数：${submit_line:-（无）}"
+sub_before=$(printf '%s' "$submit_line" | sed -n 's/.*次数：\([0-9]*\).*/\1/p')
+sub_after=$(printf '%s' "$submit_line" | sed -n 's/.*→ \([0-9]*\).*/\1/p')
+if [ -n "${sub_before:-}" ] && [ -n "${sub_after:-}" ] && [ "${sub_after:-0}" -gt "${sub_before:-0}" ]; then
+    ok "第 3 步新增了 submit_plan 调用（$sub_before → $sub_after，卡片是这一步真交的）"
+else
+    bad "第 3 步没有新增 submit_plan 调用（$sub_before → $sub_after，卡片可能是前几轮留下的残影）"
+fi
 box_line=$(read_line 'box(x y w h)')
 info "计划卡包围盒：${box_line:-（无）}"
 shot_ok 02-plan-card.png || true
