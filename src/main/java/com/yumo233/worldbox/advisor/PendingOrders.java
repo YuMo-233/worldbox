@@ -197,7 +197,8 @@ public final class PendingOrders {
         Order order = new Order(playerId, polityId, kind, args, condition.whenDay(), condition.whenTroops(),
                 orderDay, anchor + EXPIRE_DAYS, label == null || label.isBlank() ? kind : label, everyCity);
         ORDERS.computeIfAbsent(playerId, id -> new ArrayList<>()).add(order);
-        return "已记下：" + conditionText(order) + " 时" + order.label() + "。早于条件不会动。";
+        return "已记下：" + conditionText(order) + (order.whenTroops() > 0 ? " " : "") + "时"
+                + order.label() + "。早于条件不会动。";
     }
 
     // ---------------------------------------------------------------- 日结求值
@@ -359,14 +360,15 @@ public final class PendingOrders {
     }
 
     private static String expireText(Order order, int current) {
-        if (order.everyCity()) {
+        if ("每座城".equals(troopWord(order))) {
             return "每座城的兵还不到 " + order.whenTroops() + "（现在最少 " + current + "）";
         }
         return "城里的兵还不到 " + order.whenTroops() + "（现在 " + current + "）";
     }
 
+    /** 只有真批量（两座城以上）才说「每座城」，单城说「城里」更像人话。 */
     private static String troopWord(Order order) {
-        return order.everyCity() ? "每座城" : "城里";
+        return order.everyCity() && order.args().size() > 2 ? "每座城" : "城里";
     }
 
     // ---------------------------------------------------------------- 生命周期
