@@ -73,6 +73,10 @@ public final class EventLogPanel {
     private static final double DEFAULT_PADDING_TOP = 3.0;
     /** 9px 字号、1.22 行高时一行文字的大致高度，只用来给上内边距封顶。 */
     private static final double MIN_ROW_HEIGHT = 11.0;
+    /** 日志框底到内容底的内缩：border 1px + padding-bottom 3px（hud.css）。 */
+    private static final double BOTTOM_INSET = 4.0;
+    /** 标题和第一行之间那一行间距（{@code .wb-log-title} 的 margin-bottom）。 */
+    private static final double TITLE_GAP = 1.0;
     /** 左上信息面板的页面路径（selection.html 的根 {@code #panel}）。 */
     private static final String SELECTION_PATH = "worldbox/hud/selection.html";
     /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
@@ -92,6 +96,10 @@ public final class EventLogPanel {
      * （item 175 阶段二云端 run 48223901936）。</p>
      */
     private static boolean rowFitPending;
+    /** 每行上次真正写进 DOM 的正文；正文没变，量到的高度才可信。 */
+    private static final String[] rowTexts = new String[ROWS];
+    /** 上次量过高度的正文版本，和 {@link #rowTexts} 对齐。 */
+    private static final String[] measuredTexts = new String[ROWS];
 
     private EventLogPanel() {}
 
@@ -180,6 +188,7 @@ public final class EventLogPanel {
         rowHeightsDirty = true;
         rowFitPending = true;
         java.util.Arrays.fill(rowHeights, 0.0);
+        java.util.Arrays.fill(measuredTexts, (String) null);
     }
 
     private static boolean ensureDocument() {
@@ -270,10 +279,13 @@ public final class EventLogPanel {
                 if (event == null) {
                     setTextRaw(doc, "day-" + i, "");
                     setRichText(doc, "text-" + i, "");
+                    rowTexts[i] = "";
                     toggleRow(doc, "row-" + i, false);
                 } else {
+                    String body = line(event);
                     setTextRaw(doc, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
-                    setRichText(doc, "text-" + i, line(event));
+                    setRichText(doc, "text-" + i, body);
+                    rowTexts[i] = body;
                     toggleRow(doc, "row-" + i, true);
                 }
             }
@@ -387,18 +399,31 @@ public final class EventLogPanel {
         }
         if (rowHeightsDirty) {
             rowHeightsDirty = false;
+            boolean waiting = false;
             for (int i = 0; i < ROWS; i++) {
                 if (shownRows[i] == null) {
                     rowHeights[i] = 0;
+                    measuredTexts[i] = "";
+                    continue;
+                }
+                String text = rowTexts[i] == null ? "" : rowTexts[i];
+                if (!text.equals(measuredTexts[i])) {
+                    // 正文刚换、这一帧的量到的还是旧版：先按最小行高保守算，下一 tick 再量。
+                    waiting = true;
+                    rowHeights[i] = MIN_ROW_HEIGHT;
+                    measuredTexts[i] = text;
                     continue;
                 }
                 Element row = document.getElementById("row-" + i);
                 double height = row == null ? 0 : row.getBoundingClientRect().height;
                 rowHeights[i] = height > 0.5 ? height : MIN_ROW_HEIGHT;
+                measuredTexts[i] = text;
             }
+            rowHeightsDirty = waiting;
         }
 
-        double available = logHeight - padding - DEFAULT_PADDING_TOP - Math.max(titleRect.height, 0);
+        double available = logHeight - padding - DEFAULT_PADDING_TOP - Math.max(titleRect.height, 0)
+                - TITLE_GAP - BOTTOM_INSET;
         if (available < 0) {
             available = 0;
         }
