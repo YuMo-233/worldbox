@@ -7,19 +7,23 @@
 #
 # 回字：远景地形来自生成器的密度函数（SandboxHeightmapFactory），/fill 动的是真方块、不进
 # 高度图，能写高度图的**只有** `/worldbox sculpt`（SculptService 是唯一注册的 ColumnOverride）。
-# 而 sculpt 的笔刷只有圆形（SculptPlan 的作用域就是 dx²+dz² ≤ r²），没有矩形/单格刷子，
-# 所以方框回字只能用「半径 4 的圆片沿环心线密排」拼出来：
-#   - 抬一块圆盘当底板（半径 48，盖住 64×64 方框的角 45.25），抬到 95 格 = TerrainPalette 的 SNOW；
-#   - 沿两条方环的环心线每 4 格落一枚 r=4 的圆片下挖 32 格（到 63 格 < 海平面 66 = 水面色）。
-# 圆心全部取 ≡2 (mod 4)：r=4 的圆片恰好覆盖 2×2 个 LOD4 采样原点（距离 2.83），而远景俯瞰
-# 的细层格宽就是 4（ViewState.gridWidth()=4 → VoxelSurface.fineHeight 取格原点），所以铺出来
-# 的环在渲染上正好是「2 格厚」的直边，不碰中缝/盘外（最近的采样原点距离 6）。
-# 圆片串直线的边缘波纹 = 4−√15 ≈ 0.06 格，四角仍是半径 4 的圆角——这是圆形笔刷的硬限制，
-# 报告里写明；判据按「方框」量（角点暗 / 中缝亮 / 四边贯通），圆弧环必然过不了。
+# 而 sculpt 的笔刷只有圆形（SculptPlan 的作用域就是 dx²+dz² ≤ r²），没有矩形刷，所以只能拼：
+#   1. 底板：中心先抬到 95（单个 r=1 圆片，命令同步落完），再 `flatten` 半径 48 的圆盘——
+#      flatten 把盘内每一列都设成圆心高度（SculptPlan FLATTEN -> centerTop），一次规划、
+#      不依赖盘内旧高度，所以不会像「连抬三次」那样被分帧队列的旧高程带偏；
+#   2. 环：在每个要挖的 LOD4 格原点上落一枚 **r=1** 的圆片下挖 32 格（95 -> 63 < 海平面 66）。
+#      相邻格原点相距 4 > 2r+1 = 3，圆片足迹（±1）互不重叠 → 每列只挖一次。
+#      上一轮用 r=4 圆片沿边密排，相邻圆片重叠，同一列被挖两次（95-32-32 = 31 被夹到 40），
+#      这就是「环上最低 40」的来源；远端又因队列积压还没轮到，残留 95。
+# 远景俯瞰的细层格宽是 4（ViewState.gridWidth()=4 → VoxelSurface.fineHeight 取格原点），
+# 格原点都落在 4 的倍数上（fineX0 对齐 128），所以 HUI 取 4 的倍数、圆心逐个落在格原点上，
+# 铺出来的环在渲染上正好是「2 格厚 = 8 块」的直边方框，四角也是方的（不再是圆角）。
 #
 # 回字几何（世界格，以 (HUI_X,HUI_Z) 为中心）：
 #   外框 64×64 粗 8（环带 max(|dx|,|dz|) ∈ [24,32]）
 #   中缝 8（[16,24]）、内框 32×32 粗 8（[8,16]）、中心 16×16 空（<8）。
+# 换成 LOD4 格坐标（原点 = HUI + 4·i）：外环 max(|i|,|j|) ∈ {6,7}、中缝 {4,5}、
+# 内环 {2,3}、中心 ≤1；要挖的格原点共 112 + 48 = 160 个。
 #
 # 机位：目标放画面中部偏上（相机 z = 目标 z + 0.2·vhh，yaw180 时屏幕上边 = −Z），
 # 避开左下角 yumoai 的「引擎：未启动」HUD（用 `/yumoai hud off` 关掉，不改 yumoai 代码）。
@@ -51,18 +55,20 @@ TAN_HALF=0.7954
 BOARD=1024 # 沙盘棋盘格数（高度图边长），回字选址与机位夹取都用它
 
 # ---- 回字几何（世界格，以 (HUI_X,HUI_Z) 为中心）----
-# 圆心全部 ≡2 (mod 4)，见文件头；半径 4 = 环厚 8 的一半。
-STAMP_R=4
-# 外环：环心 |c|=26 / −30（覆盖 LOD4 原点 24,28 / −32,−28），沿边每 4 格一枚
-OUTER_CENTERS="-30 -26 -22 -18 -14 -10 -6 -2 2 6 10 14 18 22 26"
-# 内环：环心 |c|=10 / −14（覆盖原点 8,12 / −16,−12）
-INNER_CENTERS="-14 -10 -6 -2 2 6 10"
-# 抬盘半径：盖住 64×64 方框的角（√(32²+32²)=45.25）
+# 远景俯瞰细层每 4 格取一次格原点（VoxelSurface.fineHeight → map.surfaceY(格原点)），
+# 格原点都在 4 的倍数上。所以下挖用 r=1 的单格圆片，圆心逐个落在要挖的 LOD4 格原点上：
+# 相邻原点相距 4 > 2r+1 = 3，圆片足迹（±1）互不重叠 → 每列只挖一次。
+# 上一轮用 r=4 圆片沿边密排，相邻圆片重叠 → 同列被挖两次（95-32-32=31，夹到下限 40），
+# 这就是「环上最低 40」的来源；远端点又因队列积压没轮到，残留 95。
+STAMP_R=1
+DIG_AMOUNT=32
 DISC_R=48
 RAISE_AMOUNT=32
-DIG_AMOUNT=32
-# 探针高度：抬完顶面 95、挖完 ≤63，y=70 正好分得开
 PROBE_Y=70
+# LOD4 格下标范围与环带（见文件头）：外环 max(|i|,|j|)∈{6,7}、内环 {2,3}，
+# 中缝 {4,5}、中心 ≤1。环带格原点共 112 + 48 = 160 个。
+CELL_LO=-8
+CELL_HI=7
 
 HUI_X=512
 HUI_Z=512
@@ -104,6 +110,48 @@ sculpt_lower() { # x z radius amount
     return 1
 }
 
+# flatten：把盘内每一列都设成圆心当前高度（SculptPlan FLATTEN -> centerTop），一次规划、
+# 不看盘内旧高度，所以不会被分帧队列的旧高程带偏；半径 48 盖住 64×64 方框的角（45.25）。
+FLATTEN_SYNTAX=""
+sculpt_flatten() { # x z radius amount
+    local reply=""
+    if [ "$FLATTEN_SYNTAX" = plain ] || [ -z "$FLATTEN_SYNTAX" ]; then
+        reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
+        case "$reply" in
+            *'"ok":true'*) FLATTEN_SYNTAX=plain; return 0 ;;
+        esac
+        [ "$FLATTEN_SYNTAX" = plain ] && { echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2; return 1; }
+    fi
+    # 子命令挂在 raise 底下的老树：`sculpt at x z raise flatten <r> <a>`
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise flatten $3 $4")
+    case "$reply" in
+        *'"ok":true'*) FLATTEN_SYNTAX=nested; return 0 ;;
+    esac
+    echo "  【捏地形失败】flatten(嵌套) at $1 $2 r=$3 a=$4 => $reply" >&2
+    return 1
+}
+
+# 服务端「重发高度图 seq=N」日志里的最大序号：finishForward 只在整个队列排空时触发，
+# 所以 seq 前进 = 这一批捏地形真的铺完了、且新高度图已经广播给客户端。
+sculpt_seq() {
+    grep -a '重发高度图 seq=' "$LOG" 2>/dev/null |
+        grep -ao 'seq=[0-9]*' | tail -1 | cut -d= -f2
+}
+
+wait_sculpt_seq() { # 起始序号 超时秒
+    local base="${1:-0}" limit="${2:-240}" i now
+    for ((i = 0; i < limit; i += 5)); do
+        now=$(sculpt_seq)
+        if [ -n "$now" ] && [ "$now" -gt "$base" ]; then
+            echo "  heightmapSeq ${base} -> ${now}"
+            return 0
+        fi
+        sleep 5
+    done
+    echo "  【警告】等 heightmapSeq 超过 $base 超时（${limit}s）" >&2
+    return 1
+}
+
 block_is_air() { # x y z：该坐标命中 minecraft:air 即 true
     local reply
     reply=$(vb_server_cmd "/execute in worldbox:sandbox if block $1 $2 $3 minecraft:air")
@@ -137,14 +185,6 @@ probe_top() { # x z -> 顶高（找不到打 0）
     echo 0
 }
 
-probe_is_snow() { # x z：y=90 命中雪块 = 顶面已经抬到 90 格以上
-    local reply
-    reply=$(vb_server_cmd "/execute in worldbox:sandbox if block $1 90 $2 minecraft:snow_block")
-    case "$reply" in
-        *'"ok":true'*) return 0 ;;
-    esac
-    return 1
-}
 
 PROBE_BAD=0
 probe_report() { # 期望(air|solid) dx dz
@@ -282,6 +322,10 @@ read -r HUI_X HUI_Z HUI_DIST < <(printf '%s\n' "$CITY_COORDS" | awk -v board="$B
         printf "%d %d %d\n", bx, bz, best
     }')
 echo "== 回字中心 ($HUI_X,$HUI_Z)，离最近城市 $HUI_DIST 格；城市机位 ($CITY_X,$CITY_Z) =="
+# 远景细层格原点都在 4 的倍数上（fineX0 对齐 128、格距 4），把中心对齐到 4 的倍数，
+# 下挖笔刷圆心才能逐个落在格原点上（差 2 块就整列错过采样列）。
+HUI_X=$(( HUI_X / 4 * 4 ))
+HUI_Z=$(( HUI_Z / 4 * 4 ))
 
 : >"$OUT/pixel-readings.txt"
 : >"$OUT/pixel-probes.txt"
@@ -294,39 +338,58 @@ echo "== 相机先挪到回字中心（让区块加载，捏方块才落得下�
 tp "$HUI_X" "$(vhh_to_y 320)" "$HUI_Z" 180 90
 sleep 10
 
-echo "== 抬底板：半径 $DISC_R 的圆盘，最多抬 3 次到雪线（95 格） =="
-for i in 1 2 3; do
-    echo "  第 $i 次 raise $DISC_R $RAISE_AMOUNT @ ($HUI_X,$HUI_Z)"
-    sculpt_raise "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT"
-    # 队列按 tick 分帧铺，等它铺完再发下一条，否则下一条会按旧高度算、叠不上去
-    sleep 6
-    if probe_is_snow "$HUI_X" "$HUI_Z" && probe_is_snow "$((HUI_X + 40))" "$HUI_Z"; then
-        echo "  底板已到雪线（中心与 (+40,0) 都是 y=90 雪块）"
-        break
-    fi
+# 底板分两步：
+#   1) 中心单格 raise 抬到 95（5 列、同步铺完、命令返回即落定）；
+#      中心天然高度若更低就多抬几次，直到探针读到 95。
+#   2) flatten 半径 48 的圆盘：plan 里 FLATTEN -> centerTop（= 圆心当前高度 95），
+#      盘内每一列的目标都是 95，一次规划不看盘内旧高度 ⇒ 不会像「连抬三次」那样被
+#      分帧队列的旧高程带偏，也不会留下 63/95 的补丁。
+echo "== 抬底板：中心抬到 95，再 flatten 半径 $DISC_R 压平到 95 =="
+for i in 1 2 3 4; do
+    top=$(probe_top "$HUI_X" "$HUI_Z")
+    echo "  中心顶高 = $top"
+    [ "$top" = 95 ] && break
+    echo "  raise $HUI_X $HUI_Z r=$STAMP_R a=$RAISE_AMOUNT"
+    sculpt_raise "$HUI_X" "$HUI_Z" "$STAMP_R" "$RAISE_AMOUNT"
+    sleep 3
 done
+seq_base=$(sculpt_seq)
+echo "  flatten 半径 $DISC_R（中心顶高 $(probe_top "$HUI_X" "$HUI_Z")）→ 全图 95"
+sculpt_flatten "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT"
+# 等 flatten 铺完并重发高度图（半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧）
+wait_sculpt_seq "${seq_base:-0}" 300
 
-echo "== 挖方框回字：外环 4 条边 × 15 枚 + 内环 4 条边 × 7 枚，半径 $STAMP_R 下挖 $DIG_AMOUNT =="
+echo "== 挖方框回字：逐 LOD4 格原点下挖（r=$STAMP_R，足迹互不重叠） =="
 stamps=0
-for c in $OUTER_CENTERS; do
-    sculpt_lower "$((HUI_X + c))" "$((HUI_Z + 26))" "$STAMP_R" "$DIG_AMOUNT" # 上边（z 原点 24,28）
-    sculpt_lower "$((HUI_X + c))" "$((HUI_Z - 30))" "$STAMP_R" "$DIG_AMOUNT" # 下边（z 原点 −32,−28）
-    sculpt_lower "$((HUI_X + 26))" "$((HUI_Z + c))" "$STAMP_R" "$DIG_AMOUNT" # 右边（x 原点 24,28）
-    sculpt_lower "$((HUI_X - 30))" "$((HUI_Z + c))" "$STAMP_R" "$DIG_AMOUNT" # 左边（x 原点 −32,−28）
-    stamps=$((stamps + 4))
-    sleep 0.15
+for ix in $(seq "$CELL_LO" "$CELL_HI"); do
+    for iz in $(seq "$CELL_LO" "$CELL_HI"); do
+        ax=$(( ix < 0 ? -ix : ix ))
+        az=$(( iz < 0 ? -iz : iz ))
+        [ "$ax" -gt "$az" ] && m=$ax || m=$az
+        case "$m" in
+            6 | 7 | 2 | 3) ;; # 外环 / 内环
+            *) continue ;;      # 中缝与中心保持 95
+        esac
+        sculpt_lower "$((HUI_X + 4 * ix))" "$((HUI_Z + 4 * iz))" "$STAMP_R" "$DIG_AMOUNT"
+        stamps=$((stamps + 1))
+        sleep 0.05
+    done
 done
-for c in $INNER_CENTERS; do
-    sculpt_lower "$((HUI_X + c))" "$((HUI_Z + 10))" "$STAMP_R" "$DIG_AMOUNT"  # 上内边（z 原点 8,12）
-    sculpt_lower "$((HUI_X + c))" "$((HUI_Z - 14))" "$STAMP_R" "$DIG_AMOUNT"  # 下内边（z 原点 −16,−12）
-    sculpt_lower "$((HUI_X + 10))" "$((HUI_Z + c))" "$STAMP_R" "$DIG_AMOUNT"  # 右内边（x 原点 8,12）
-    sculpt_lower "$((HUI_X - 14))" "$((HUI_Z + c))" "$STAMP_R" "$DIG_AMOUNT"  # 左内边（x 原点 −16,−12）
-    stamps=$((stamps + 4))
-    sleep 0.15
+if [ "$stamps" -ne 160 ]; then
+    echo "  【警告】环带格原点 $stamps 个（应为 112 + 48 = 160）" >&2
+else
+    echo "  共发 $stamps 枚单格圆片（外环 112 + 内环 48，每列恰好挖一次）"
+fi
+# 等下挖全部铺完并重发高度图（FIFO 队列，最后一枚 (28,28) 落定 = 前面全部落定）
+seq_base=$(sculpt_seq)
+wait_sculpt_seq "${seq_base:-0}" 300 || true
+# 直接量最后落定的一列顶高，兜底确认（FIFO 下它 = 全部）
+for i in 1 2 3 4 5 6; do
+    top=$(probe_top "$((HUI_X + 28))" "$((HUI_Z + 28))")
+    [ "$top" = 63 ] && break
+    echo "  等回字落定：环角顶高 $top（期望 63），等 6 秒"
+    sleep 6
 done
-echo "  共发 $stamps 枚圆片"
-# 等最后一批铺完 + 高度图重发到客户端（每 tick 20000 块上限，88 枚 ×49 列 ×32 格很快）
-sleep 10
 dump_diag '  捏完'
 
 echo "== 方块探针（环带该是空气，中缝/中心/盘内环外该是实心） =="
