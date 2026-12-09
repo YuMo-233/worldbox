@@ -22,6 +22,8 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py fill <selector> <value>
   aui_dom.py text <selector>
   aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标）
+  aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
+  aui_dom.py css <selector>       # 计算样式（cssText）
   aui_dom.py boxes                # 聊天面板四个关键控件 + 打印门禁读数
 
 退出码：0 成功；2 界面没开 / 元素找不到；3 调试服没起来；1 协议错误。
@@ -240,6 +242,12 @@ def main(argv):
         elif command == "box":
             content = ws.call("DOM.getBoxModel", {"sessionId": session, "nodeId": node})["content"]
             print("%d %d %d %d" % (content["x"], content["y"], content["width"], content["height"]))
+        elif command == "attrs":
+            attrs = ws.call("DOM.getAttributes", {"sessionId": session, "nodeId": node}).get("attributes") or {}
+            for key in sorted(attrs):
+                print("%s=%s" % (key, attrs[key]))
+        elif command == "css":
+            print(ws.call("DOM.getComputedStyle", {"sessionId": session, "nodeId": node}).get("cssText", ""))
         else:
             print("未知命令 " + command, file=sys.stderr)
             return 1

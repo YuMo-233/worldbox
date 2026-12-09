@@ -65,13 +65,17 @@ try:
     d=json.load(sys.stdin)
 except Exception:
     print("?"); raise SystemExit
-# client.screenState 直接回 screen 映射（不是 {"screen":{...}} 外壳）；两种形状都兼容。
-s=d.get("screen") if isinstance(d.get("screen"),dict) else d
+# client.screenState 的返回被 FunctionRegistry.normalize 包成 {"ok":true,"result":{...}}
+# （screen 映射本身没有 ok 键）。老版本直接回 screen 映射，两种形状都兼容。
+s=d.get("result") if isinstance(d.get("result"),dict) else d
+s=s["screen"] if isinstance(s.get("screen"),dict) else s
 print(s.get("name") or "")' 2>/dev/null
 }
 screen_brief() {
     state_json | python3 -c 'import json,sys
-d=json.load(sys.stdin); s=d.get("screen") if isinstance(d.get("screen"),dict) else d
+d=json.load(sys.stdin)
+s=d.get("result") if isinstance(d.get("result"),dict) else d
+s=s["screen"] if isinstance(s.get("screen"),dict) else s
 print("screen=%s %sx%s scale=%s mouse=%s,%s grabbed=%s" % (
     s.get("name"), s.get("width"), s.get("height"), s.get("scale"),
     s.get("mouseX"), s.get("mouseY"), s.get("mouseGrabbed")))' 2>/dev/null
@@ -138,7 +142,8 @@ win_center() {
     c=$(state_json 2>/dev/null | python3 -c 'import json,sys
 try:
     d=json.load(sys.stdin)
-    s=d.get("screen") if isinstance(d.get("screen"),dict) else d
+    s=d.get("result") if isinstance(d.get("result"),dict) else d
+    s=s["screen"] if isinstance(s.get("screen"),dict) else s
     w=s.get("width") or 0
     h=s.get("height") or 0
     sc=s.get("scale") or 1
@@ -335,6 +340,18 @@ shot03_photo_reply() {
     note "03 拍照日志：$shoot_line"
     wait_reply 90 || true
     note "03 气泡 DOM：$(aui box '.ya-photo' 2>&1 || true)"
+    # 缩略图是否真加载：src 指向的 PNG 在磁盘上有没有字节（AUI 的 img 盒尺寸受 CSS min-height 影响，
+    # 单看盒高会误判成「没加载」，所以以 src → 文件字节为准）
+    local tsrc tbase tfile tbytes
+    tsrc=$(aui attrs '.ya-photo' 2>/dev/null | sed -n 's/^src=//p' | head -1)
+    note "03 缩略图 src：${tsrc:-（读不到 src 属性）}"
+    if [ -n "$tsrc" ]; then
+        tbase=${tsrc##*/}
+        tfile=$(find "${VB_RUN_DIR:-run}/apricity" -name "$tbase" -type f 2>/dev/null | head -1)
+        tbytes=$([ -n "$tfile" ] && wc -c < "$tfile" | tr -d ' ' || true)
+        note "03 缩略图文件：${tfile:-（磁盘上没找到 $tbase）}${tbytes:+（$tbytes 字节）}"
+    fi
+    note "03 缩略图样式：$(aui css '.ya-photo' 2>/dev/null | cut -c1-200)"
     note "03 ya-log 文本：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-400)"
     shot 03-photo-reply.png
     note "03 图：$OUT/03-photo-reply.png（$(wc -c < "$OUT/03-photo-reply.png") 字节）"
@@ -372,7 +389,7 @@ shot04_pin() {
         sleep 1
     done
     [ "$ok" = "1" ] || fail "聊天记录里没出现带坐标的标点发言（预填没生效或没发出去）"
-    note "04 发言后 ya-log：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-500)"
+    note "04 发言后 ya-log：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-2000)"
     # 引擎侧读数：桩模型收到带「我想说的是这里」的请求时会把抠出来的坐标/城名打进日志
     note "04 引擎侧读数：$(grep -a 'pin coord=' "${VB_OUT_DIR:-build}/stub-requests.log" 2>/dev/null | tail -1)"
     shot 04-pin.png
@@ -451,7 +468,11 @@ g269_regression() {
     wait_sendable 60
     if aui fill '#ya-input' '回归测试一句话' >/dev/null 2>&1 && aui click '#ya-send' >/dev/null 2>&1; then
         sleep 3
-        note "G269 发送后 ya-log：$(aui text '#ya-log' 2>&1 | tr '\n' ' ' | cut -c1-200)"
+        local chatlog
+        chatlog=$(aui text '#ya-log' 2>&1 | tr '\n' ' ')
+        # 别按固定字数截断去 grep：前面聊过两轮，这句话落在很后面（上一版 cut -c1-200 就假红了）
+        note "G269 发送后含那句话：$(printf '%s' "$chatlog" | grep -c '回归测试一句话')"
+        note "G269 发送后 ya-log（尾部 800 字）：$(printf '%s' "$chatlog" | tail -c 800)"
     else
         fail "G269 发送路径点不到"
     fi

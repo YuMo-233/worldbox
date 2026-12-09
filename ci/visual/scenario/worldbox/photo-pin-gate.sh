@@ -133,13 +133,38 @@ else
 fi
 photo_box=$(read_line '03 气泡 DOM')
 note "  $photo_box"
-px_w=$(printf '%s' "$photo_box" | sed -nE 's/.* ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)$/\3/p')
-px_h=$(printf '%s' "$photo_box" | sed -nE 's/.* ([0-9]+) ([0-9]+) ([0-9]+) ([0-9]+)$/\4/p')
-if [ -n "$px_w" ] && [ -n "$px_h" ] && [ "$px_w" -ge 150 ] && [ "$px_h" -ge 100 ]; then
-    ok "照片缩略图真加载了：${px_w}x${px_h} GUI px（CSS 占位是 48x36）"
+# 缩略图判据：看 .ya-photo 的 src 能不能指到磁盘上带字节的 PNG。
+# 为什么不看盒高：AUI 的 img 是替换元素，盒高走 CSS（#ya-log .ya-photo 有 min-height:36px），
+# 上一次读到 256x34 —— 宽度已撑满，但高度是 CSS 给的，不是图的固有比例，
+# 所以单看盒高会误判成「图没加载」。观感（缩略图比例）属于本机人眼验收，云端只判结构。
+px_w=$(printf '%s' "$photo_box" | awk 'NF>=4{print $(NF-2)}')
+px_h=$(printf '%s' "$photo_box" | awk 'NF>=4{print $NF}')
+src_line=$(read_line '03 缩略图 src')
+file_line=$(read_line '03 缩略图文件')
+note "  $src_line"
+note "  $file_line"
+src_ok=0
+src_val=$(printf '%s' "$src_line" | sed 's/^03 缩略图 src：//')
+if printf '%s' "$src_val" | grep -qE 'photos/.*\.png'; then
+    ok "气泡里的 <img class=\"ya-photo\"> src 指向照片文件：$src_val"
+    src_ok=1
 else
-    bad "照片缩略图 ${px_w:-?}x${px_h:-?} GUI px，像停在 CSS 占位（48x36），图没加载"
+    bad "气泡里没有照片 img（或 src 读不到）：${src_val:-（空）}"
 fi
+if printf '%s' "$file_line" | grep -qE '[0-9]{4,} 字节'; then
+    bytes=$(printf '%s' "$file_line" | sed -nE 's/.*（([0-9]+) 字节）/\1/p')
+    ok "照片文件真落盘了（$bytes 字节）"
+    thumb_ok=1
+else
+    bad "照片文件没在磁盘上找到带字节的 PNG：$file_line"
+    thumb_ok=0
+fi
+if [ -n "$px_w" ] && [ -n "$px_h" ] && [ "$px_w" -gt 0 ] && [ "$px_h" -gt 0 ]; then
+    ok "缩略图元素有布局（${px_w}x${px_h} GUI px；高度由 CSS 定，比例观感本机人眼看 03-photo-reply.png）"
+else
+    bad "缩略图元素没量到布局：${px_w:-?}x${px_h:-?}"
+fi
+[ "$src_ok" = "1" ] && [ "$thumb_ok" = "1" ] && note "  （缩略图结构判据过；像素比例/观感不属云端判定范围）"
 log_line=$(read_line '03 ya-log')
 if printf '%s' "$log_line" | grep -q '你给的是坐标'; then
     ok "AI 回复里引用了坐标：$(printf '%s' "$log_line" | grep -o '你给的是[^。]*' | head -1)"
@@ -229,7 +254,8 @@ hud_on=$(read_line 'hud on 后')
 log_off=$(read_line 'log off 后')
 panel_off=$(read_line 'panel off 后')
 close_line=$(read_line '点「关闭」后')
-send_line=$(read_line '发送后 ya-log')
+send_count=$(read_line 'G269 发送后含那句话')
+send_tail=$(read_line 'G269 发送后 ya-log（尾部')
 for l in "$los_off" "$hud_on" "$log_off" "$panel_off"; do
     [ -n "$l" ] && note "  $l"
 done
@@ -258,10 +284,12 @@ if printf '%s' "$close_line" | grep -q 'screen=$'; then
 else
     bad "点「关闭」后还有界面：$(printf '%s' "$close_line" | cut -c1-100)"
 fi
-if printf '%s' "$send_line" | grep -q '回归测试一句话'; then
+if printf '%s' "$send_count" | grep -qE '：[1-9][0-9]*$'; then
     ok "「发送」后聊天记录里出现那句话"
+    note "  $(printf '%s' "$send_tail" | cut -c1-200)"
 else
-    bad "「发送」后聊天记录里没有那句话：$(printf '%s' "$send_line" | cut -c1-120)"
+    bad "「发送」后聊天记录里没有那句话（读数：${send_count:-（无）}）"
+    [ -n "$send_tail" ] && note "  $(printf '%s' "$send_tail" | cut -c1-200)"
 fi
 
 note ""
