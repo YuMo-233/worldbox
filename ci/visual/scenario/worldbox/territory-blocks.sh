@@ -15,9 +15,12 @@
 #   08-near3d-off.png        近景 3D 疆域关（同机位对照）
 #   09-near3d-zoomout.png    近景 3D 拉远
 #   10-march-white.png       行军虚线（纯白）
+#   11-diagonal-closeup.png  斜线边界局部放大（像素俯视，双层边界；Item 166 转角断口的证据帧）
+#   12-near3d-diagonal-on.png  近景 3D 平视斜线边界（疆域开，单层提亮线）
+#   13-near3d-diagonal-off.png 同上，疆域关（同机位对照）
 #
 # 用法：ci/visual/scenario/worldbox/territory-blocks.sh [--scenes=a,b] [输出目录]
-#   分组：wide teal border height near3d march（默认 all），也可用环境变量 VB_SCENES。
+#   分组：wide teal border height near3d diag march（默认 all），也可用环境变量 VB_SCENES。
 #   改造前基线跑时只拍 "wide,teal,border,march"（高度口径开关与近景只画线在旧版不存在）。
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -292,6 +295,61 @@ if want near3d; then
     Z_X=$((C1_X - 130)); Z_Z=$((C1_Z - 130))
     clean_shot 09-near3d-zoomout.png near3d "$Z_X" 170 "$Z_Z" "$N_YAW" 25
     srv '/worldbox sim speed 1'
+fi
+
+echo "== 画面 11 / 12 / 13：斜线边界局部（像素俯视 + 近景 3D 平视） =="
+if want diag; then
+    # 挑一对「斜向相邻」的城（两城连线与坐标轴都有足够分量 → 它们的垂直平分线边界
+    # 是斜的），取中点当机位；没有这种对就退到锚城。
+    LIST="$OUT/city-pos-25.txt"
+    [ -s "$LIST" ] || LIST="$OUT/city-pos.txt"
+    PAIR=$(awk '
+        { n++; x[n] = $1; z[n] = $2 }
+        END {
+            for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
+                dx = x[i] - x[j]; dz = z[i] - z[j];
+                adx = dx < 0 ? -dx : dx; adz = dz < 0 ? -dz : dz;
+                if (adx < 60 || adz < 60) continue;   # 只留斜向
+                d = sqrt(dx * dx + dz * dz);
+                if (best == "" || d < best) {
+                    best = d; mx = (x[i] + x[j]) / 2; mz = (z[i] + z[j]) / 2;
+                    ax = x[i]; az = z[i]; bx = x[j]; bz = z[j];
+                }
+            }
+            if (best != "") {
+                dx = bx - ax; dz = bz - az; l = sqrt(dx * dx + dz * dz);
+                printf "%d %d %.4f %.4f\n", mx, mz, dx / l, dz / l;
+            }
+        }' "$LIST")
+    if [ -z "$PAIR" ]; then
+        echo "  【警告】没找到斜向相邻的两座城，11~13 退到初始城机位" >&2
+        PAIR="$C1_X $C1_Z 0 1"
+    fi
+    set -- $PAIR; D_X=$1; D_Z=$2; D_UX=$3; D_UZ=$4
+    echo "  斜线边界中点 ($D_X,$D_Z) 两城连线方向 ($D_UX,$D_UZ)"
+    consts DIAG_M_X "$D_X"; consts DIAG_M_Z "$D_Z"
+    # 11：像素俯视（艺术层双层边界）。高度 120 比 03/04 的 170 更近，格子更大，
+    # 1.4 格宽的边界在画面里约 5 像素，台阶的每一级断口肉眼可查。
+    pixel_on
+    clean_shot 11-diagonal-closeup.png diag "$D_X" 120 "$D_Z" 135 89
+    # 12 / 13：近景 3D 平视。相机站在边界一侧、沿两城连线望过去，斜线边界横贯画面，
+    # 正是旧版「每级台阶点接触」最显眼的地方。
+    pixel_off
+    D_CX=$(awk -v mx="$D_X" -v ux="$D_UX" 'BEGIN{printf "%.0f", mx - ux * 45}')
+    D_CZ=$(awk -v mz="$D_Z" -v uz="$D_UZ" 'BEGIN{printf "%.0f", mz - uz * 45}')
+    D_YAW=$(awk -v dx=$((D_X - D_CX)) -v dz=$((D_Z - D_CZ)) 'BEGIN{print atan2(-dx, dz) * 57.29578}')
+    consts DIAG_CAM_X "$D_CX"; consts DIAG_CAM_Z "$D_CZ"
+    srv '/worldbox sim speed 0'
+    sleep 2
+    srv '/worldbox ui territory mode fill'
+    sleep 5
+    clean_shot 12-near3d-diagonal-on.png diag "$D_CX" 110 "$D_CZ" "$D_YAW" 30
+    srv '/worldbox ui territory mode off'
+    sleep 5
+    clean_shot 13-near3d-diagonal-off.png diag "$D_CX" 110 "$D_CZ" "$D_YAW" 30
+    srv '/worldbox ui territory mode fill'
+    srv '/worldbox sim speed 1'
+    sleep 2
 fi
 
 echo "== 画面 10：行军虚线（纯白） =="

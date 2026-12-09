@@ -252,6 +252,38 @@ def contrast_ratio(c1: np.ndarray, c2: np.ndarray) -> float:
     return (hi + 0.05) / (lo + 0.05)
 
 
+def _line_pixels(on: np.ndarray, off: np.ndarray, threshold: float = 12.0):
+    """开/关两帧的亮度差分：开帧更亮的像素 = 画上去的提亮边界线，关帧更亮的 = 旧压暗线。
+
+    Item 166 近景 3D 的线色换成了提亮档（白混 55% ×1.35），饱和度只有 ~0.12，
+    hue/sat 窗口（sat ≥ 0.30）抓不到它；用同机位两帧的亮度差最干净。
+    """
+    delta = (on @ LUM) - (off @ LUM)
+    return delta > threshold, delta < -threshold
+
+
+def _line_width(mask: np.ndarray) -> tuple[float, float]:
+    """线宽估计：2*面积/周长（细长条 ≈ 宽度）+ 逐行连续 run 的中位数。"""
+    area = float(mask.sum())
+    if area == 0:
+        return 0.0, 0.0
+    pad = np.pad(mask, 1, constant_values=False)
+    inner = pad[1:-1, 1:-1]
+    edge = inner & (~pad[:-2, 1:-1] | ~pad[2:, 1:-1] | ~pad[1:-1, :-2] | ~pad[1:-1, 2:])
+    by_area = 2.0 * area / max(float(edge.sum()), 1.0)
+    widths: list[int] = []
+    for row in range(mask.shape[0]):
+        xs = np.flatnonzero(mask[row])
+        if xs.size == 0:
+            continue
+        for run in np.split(xs, np.where(np.diff(xs) > 1)[0] + 1):
+            if 2 <= len(run) <= 40:
+                widths.append(len(run))
+    widths.sort()
+    median = float(widths[len(widths) // 2]) if widths else 0.0
+    return by_area, median
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="截图目录")
@@ -439,21 +471,47 @@ def main() -> int:
         results.append(f"READ 高度口径 A(surfaceYAt) 可见疆域像素 {km_raw} / B(renderedTopYAt) "
                        f"{km_rendered} / 差 {km_raw - km_rendered}（相对变化 {rel:.1%}）")
 
-    # 近景 3D：开/关两张同机位图必须有差异（关了就不画疆域）。
-    # 门槛按机制定：拍摄期间 `sim speed 0`，唯一的变量就是「疆域开关」；改造前近景是整片填色
-    # （开关差 80885 px），改造后近景只画 1 格宽边界线（开关差 141616 px，边界沿整圈疆域覆盖）。
-    # 2 万这条线用来排除小人位移/光照这类共模噪声（实测过一次约 1 万像素的纯噪声）。
-    near_on = img("07-near3d-on.png")
-    near_off = img("08-near3d-off.png")
-    if near_on is not None and near_off is not None:
-        diff = (np.abs(near_on - near_off).mean(axis=-1) > 8.0)
+    # 近景 3D：开/关两张同机位图。Item 166 追加门禁（近景线太淡）：
+    # 线必须让画面变亮、界线像素数 ≥ 下限且「开 > 关」，并给出线宽像素。
+    # 拍摄期间 `sim speed 0`，唯一的变量就是疆域开关；旧的压暗线色会让开帧比关帧更暗，
+    # 读数表现为「开 3035 / 关 4270」，正好是这条门禁要反转的。
+    for on_name, off_name, tag in (
+        ("07-near3d-on.png", "08-near3d-off.png", "近景 3D"),
+        ("12-near3d-diagonal-on.png", "13-near3d-diagonal-off.png", "近景 3D 斜线"),
+    ):
+        paths = [os.path.join(args.dir, n) for n in (on_name, off_name)]
+        if not all(os.path.exists(p) for p in paths):
+            if tag == "近景 3D":
+                record(False, f"缺少截图 {on_name} / {off_name}")
+            continue
+        on, off = load(paths[0]), load(paths[1])
+        diff = np.abs(on - off).mean(axis=-1) > 8.0
+        bright, dark = _line_pixels(on, off)
+        bpx, dpx = int(bright.sum()), int(dark.sum())
+        w_area, w_med = _line_width(bright)
         record(int(diff.sum()) > 20000,
-               f"近景 3D 开关差异像素 {int(diff.sum())} > 20000（关了就不画疆域）",
+               f"{tag}开关差异像素 {int(diff.sum())} > 20000（关了就不画疆域）",
                hard=False if before else None)
-        # 「只画边界、不填色」由代码与单测保证；像素侧只给读数（3D 视图里地形块本身
-        # 就有橙色/褐色，色相阈值会误计，所以不当硬判据）。
-        results.append(f"READ 近景开时王国色像素 {int(kingdom_mask(near_on).sum())}"
-                       f" / 关 {int(kingdom_mask(near_off).sum())}")
+        record(bpx >= 3000 and bpx > dpx * 2,
+               f"{tag}边界线像素 亮{bpx} / 压暗{dpx}（亮 ≥ 3000 且亮 > 压暗×2）",
+               hard=False if before else None)
+        record(w_area >= 1.5,
+               f"{tag}线宽 2A/P {w_area:.1f} px / 逐行中位 {w_med:.1f} px ≥ 1.5",
+               hard=False if before else None)
+        results.append(f"READ {tag} 开/关王国色像素 {int(kingdom_mask(on).sum())}"
+                       f" / {int(kingdom_mask(off).sum())}")
+        results.append(f"READ {tag} 线像素 亮{bpx} 暗{dpx} / 线宽 2A/P {w_area:.2f}px"
+                       f" 逐行中位 {w_med:.1f}px")
+
+    # 11：斜线边界局部放大（像素俯视，艺术层双层边界）。只验干净帧 + 出读数；
+    # 断口是否消失由几何单测（TerritoryDiagonalBorderTest 的 4 连通分量）负责，像素层不猜色相。
+    diag_path = os.path.join(args.dir, "11-diagonal-closeup.png")
+    if os.path.exists(diag_path):
+        diag = load(diag_path)
+        record(nonblack_ratio(diag) >= 0.99,
+               f"11 斜线局部非黑比例 {nonblack_ratio(diag):.4f} >= 0.99")
+        results.append(f"READ 11 斜线局部王国色像素 {int(kingdom_mask(diag).sum())}"
+                       f" / 机位=({consts.get('DIAG_M_X')},{consts.get('DIAG_M_Z')})")
 
     zoom = img("09-near3d-zoomout.png")
     if zoom is not None:
