@@ -35,7 +35,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * {@code blur=true}，线性过滤缩小，不再是 16×16 块状放大）。地图像素精灵层
  * （{@code textures/sprites}）不经过这里，仍是像素风（G244）。</p>
  *
- * <p>层级：本层注册在 {@code SandboxHud} 之前 → AUI HUD 永远盖在名牌上面。</p>
+ * <p>层级：注册在 <b>GUI 层列表的最底（index 0，z = 0）</b>。ApricityUI 的 HUD 面板
+ * 不在 {@code RegisterGuiLayersEvent} 里，而是在 {@code RenderGuiEvent.Post} 用自家 pass
+ * 画（z 从 1.0 起），比 {@code SandboxHud}、{@code PlacementOverlay} 都晚，
+ * 所以所有 AUI 面板天然盖在名牌上面（item 175）。</p>
  */
 @OnlyIn(Dist.CLIENT)
 public final class NameplateOverlay implements LayeredDraw.Layer {
@@ -65,7 +68,12 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     }
 
     public static void onRegisterGuiLayers(RegisterGuiLayersEvent event) {
-        event.registerAboveAll(LAYER_ID, new NameplateOverlay());
+        // 必须是最底一层（index 0）：AUI 面板不在 RegisterGuiLayersEvent 里，而是在
+        // RenderGuiEvent.Post 用自家 pass 画，z 从 GLOBAL_DOCUMENT_Z_OFFSET=1.0 起。
+        // 名牌原来 registerAboveAll（z ≈ 200×(层数-1)），比面板近得多，于是盖在事件日志、
+        // 选择面板、确认框上（item 175）。registerBelowAll → z = 0 < 1.0，所有 AUI 文档
+        // 一口气全压在名牌上面，不用逐个面板打补丁。
+        event.registerBelowAll(LAYER_ID, new NameplateOverlay());
     }
 
     /** 世界层每帧调用一次：把这一帧真正画出来的牌交过来（空表 = 这帧没有牌）。 */

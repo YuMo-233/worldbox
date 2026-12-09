@@ -122,6 +122,12 @@ public final class NameplateRenderer {
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
+    /**
+     * 诊断用：本帧真正画出来的前几块牌的 GUI 矩形（{@code 城/军#序号 左/上 宽×高}，GUI 像素）。
+     * 门禁要「让一块牌恰好落在某个 AUI 面板矩形里」（item 175 层级顺序），机位得照着这个数调，
+     * 所以画出来的时候也要报一份（不画的时候 {@link #lastDetail} 里已经有每块的屏幕中心）。
+     */
+    private static String lastRects = "";
     /** 诊断用：本帧相机的俯仰角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     private static double lastCameraX;
@@ -192,11 +198,23 @@ public final class NameplateRenderer {
                 Math.round(lastGuiScale),
                 NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS, NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS,
                 lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
-                lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
+                lastDrawn > 0 ? "；牌面" + lastRects : "（" + lastReason + "）" + lastDetail);
     }
 
     private static void reason(String text) {
         lastReason = text;
+    }
+
+    /** 诊断用：前 5 块牌的 GUI 矩形，一行写完（{@code #序号 城|军 左/上 宽x高}，GUI 像素）。 */
+    private static String rectSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(5, overlay.size()); i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            sb.append(" #").append(i).append(entry.kind() == KIND_CITY ? " 城" : " 军").append(' ')
+                    .append(Math.round(entry.left())).append('/').append(Math.round(entry.top())).append(' ')
+                    .append(Math.round(entry.width())).append('x').append(Math.round(entry.height()));
+        }
+        return sb.toString();
     }
 
     /** 本帧的 GUI 缩放（整数、≥1），取整口径与 {@link NameplateOverlay} 相同。 */
@@ -405,6 +423,7 @@ public final class NameplateRenderer {
             }
         }
         lastDrawn = jobs.size();
+        lastRects = rectSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -1051,6 +1070,7 @@ public final class NameplateRenderer {
         lastAvoidDropped = 0;
         lastPlates = 0;
         lastCandidates = 0;
+        lastRects = "";
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }
