@@ -118,7 +118,38 @@ if printf '%s' "$cursor_line" | grep -q '"ok":true\|"ok": true'; then
 else
     bad "光标没钉上：$(printf '%s' "$cursor_line" | cut -c1-90)"
 fi
-note "  （取景框边框/角标/提示行的像素级外观只能人眼看 02-photo-mode.png）"
+note "  （取景框是客户端自己画的，非黑比例说明不了它有没有画 → 下面直接量像素）"
+gui_h=$(read_line '01 screen=' | sed -nE 's/.* ([0-9]+)x([0-9]+) scale=.*/\2/p' | head -1)
+gui_scale=$(read_line '01 screen=' | sed -nE 's/.* scale=([0-9.]+).*/\1/p' | head -1)
+case "${gui_h:-}" in ''|*[!0-9]*) gui_h=240 ;; esac
+case "${gui_scale:-}" in ''|*[!0-9.]*) gui_scale=2 ;; esac
+probe_out=$(python3 "$HERE/../../frame_probe.py" "$SHOTS/02-photo-mode.png" \
+    --gui-w "$gui_w" --gui-h "$gui_h" --scale "$gui_scale" 2>/dev/null)
+while IFS= read -r line; do [ -n "$line" ] && note "  $line"; done <<< "$probe_out"
+tl=$(printf '%s\n' "$probe_out" | sed -nE 's/.*TL=([0-9.]+).*/\1/p')
+tr=$(printf '%s\n' "$probe_out" | sed -nE 's/.*TR=([0-9.]+).*/\1/p')
+bl=$(printf '%s\n' "$probe_out" | sed -nE 's/.*BL=([0-9.]+).*/\1/p')
+br=$(printf '%s\n' "$probe_out" | sed -nE 's/.*BR=([0-9.]+).*/\1/p')
+h_run=$(printf '%s\n' "$probe_out" | sed -nE 's/.*h_run=([0-9]+).*/\1/p')
+v_run=$(printf '%s\n' "$probe_out" | sed -nE 's/.*v_run=([0-9]+).*/\1/p')
+top_px=$(printf '%s\n' "$probe_out" | sed -nE 's/.*topline_white_px=([0-9]+).*/\1/p')
+# 判据来源：PhotoOverlay 的四角折线 MARGIN=16 / CORNER=30 / THICK=3、光标十字 CROSS_RADIUS=10、
+# 顶部两行提示字。对照组是 01-chat-buttons.png（没有覆盖层）：四角 0.00~0.09、十字 0、文字带 767。
+if [ -n "$tl" ] && awk -v a="$tl" -v b="$tr" -v c="$bl" -v d="$br" 'BEGIN{exit !(a>=0.9 && b>=0.9 && c>=0.9 && d>=0.9)}'; then
+    ok "取景框四角折线画出来了（白像素占比 TL=$tl TR=$tr BL=$bl BR=$br，阈值 ≥0.90）"
+else
+    bad "取景框四角没量到：TL=${tl:-?} TR=${tr:-?} BL=${bl:-?} BR=${br:-?}（阈值 ≥0.90）"
+fi
+if [ -n "$h_run" ] && [ -n "$v_run" ] && [ "$h_run" -ge 20 ] && [ "$v_run" -ge 10 ]; then
+    ok "光标十字画出来了（窗口正中横杠 $h_run px / 竖杠 $v_run px）"
+else
+    bad "光标十字没量到：h_run=${h_run:-?} v_run=${v_run:-?}"
+fi
+if [ -n "$top_px" ] && [ "$top_px" -ge 1500 ]; then
+    ok "顶部提示行有字（近白像素 $top_px，对照无覆盖层 767）"
+else
+    bad "顶部提示行没量到字：近白像素 ${top_px:-?}（阈值 ≥1500）"
+fi
 
 # ---------------------------------------------------------------- G266 照片回执 + AI 引用坐标
 note ""
@@ -137,7 +168,7 @@ note "  $photo_box"
 # 为什么不看盒高：AUI 的 img 是替换元素，盒高走 CSS（#ya-log .ya-photo 有 min-height:36px），
 # 上一次读到 256x34 —— 宽度已撑满，但高度是 CSS 给的，不是图的固有比例，
 # 所以单看盒高会误判成「图没加载」。观感（缩略图比例）属于本机人眼验收，云端只判结构。
-px_w=$(printf '%s' "$photo_box" | awk 'NF>=4{print $(NF-2)}')
+px_w=$(printf '%s' "$photo_box" | awk 'NF>=4{print $(NF-1)}')
 px_h=$(printf '%s' "$photo_box" | awk 'NF>=4{print $NF}')
 src_line=$(read_line '03 缩略图 src')
 file_line=$(read_line '03 缩略图文件')
