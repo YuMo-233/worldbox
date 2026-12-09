@@ -72,6 +72,9 @@ public final class NameplateRenderer {
     static final int KIND_CITY = 1;
     static final int KIND_ARMY = 2;
 
+    /** 诊断行里最多列几块牌面矩形（门禁靠它们给差分开洞，列少了会把没列出的牌当噪声）。 */
+    private static final int MAX_RECT_SUMMARY = 16;
+
     /** 牌面尺寸（像素）。所有城一个尺寸，不分大小城（工单 §3.4）。 */
     private static final float PLATE_W = NameplateLayout.PLATE_WIDTH_PIXELS;
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
@@ -207,14 +210,24 @@ public final class NameplateRenderer {
         lastReason = text;
     }
 
-    /** 诊断用：前 5 块牌的 GUI 矩形，一行写完（{@code #序号 城|军 左/上 宽x高}，GUI 像素）。 */
+    /**
+     * 诊断用：牌的 GUI 矩形，一行写完（{@code #序号 城|军 左/上 宽x高}，GUI 像素）。
+     *
+     * <p>门禁靠这些矩形给差分「开洞」：面板矩形里常常不止一块牌，只列前几块会让没列出的牌
+     * 在「面板内差分必须落在牌上」那条判据里被当成噪声（item 175 二次取证踩过）。上限
+     * {@link #MAX_RECT_SUMMARY} 块，超出部分用结尾的 {@code …+} 标出来，别让读的人以为列全了。
+     */
     private static String rectSummary(List<NameplateTextLayout.Entry> overlay) {
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < Math.min(5, overlay.size()); i++) {
+        for (int i = 0; i < shown; i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
             sb.append(" #").append(i).append(entry.kind() == KIND_CITY ? " 城" : " 军").append(' ')
                     .append(Math.round(entry.left())).append('/').append(Math.round(entry.top())).append(' ')
                     .append(Math.round(entry.width())).append('x').append(Math.round(entry.height()));
+        }
+        if (overlay.size() > shown) {
+            sb.append(" …+").append(overlay.size() - shown);
         }
         return sb.toString();
     }
