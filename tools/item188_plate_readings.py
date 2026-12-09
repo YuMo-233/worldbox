@@ -30,7 +30,10 @@
     python tools/item188_plate_readings.py <名牌开.png> --off <名牌关.png>
         [--json] [--require] [--require-line] [--require-kingdom]
         [--require-avatar | --require-no-avatar] [--require-crown] [--require-flag]
-        [--box x,y,w,h] [--zoom-out <输出.png>] [--zoom 4]
+        [--box x,y,w,h] [--gui-scale N] [--zoom-out <输出.png>] [--zoom 4]
+
+`--box` 里的矩形是**诊断行打出来的 GUI 像素**，截图是设备像素：诊断行同时给了
+`GUI×N`，用 `--gui-scale N` 让它乘 N 换算（不传就当 N=1）。
 退出码：0 = 通过；1 = 缺图 / 尺寸不一致；3 = 没认到牌；4 = 不是单行；5 = 文字非王国色；
         6 = 头像区不是皮肤头；7 = 皇冠角标不在头像右上角；8 = 军旗区没有军旗；
         9 = 普通城却戴了皮肤头。
@@ -156,7 +159,7 @@ def decor_readings(on: np.ndarray, mask: np.ndarray, box_plate):
 
 
 def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
-                   saturation: np.ndarray, box_text: str):
+                   saturation: np.ndarray, box_text: str, gui_scale: float = 1.0):
     """在诊断行给的牌面矩形里就地量那块牌。
 
     为什么不靠全局连通块挑：沙盘俯瞰帧里十几块牌横向排开，8 邻域连通块会**粘成一片**，
@@ -167,12 +170,18 @@ def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
     * 不用差分掩膜重新定边界 —— 远处牌子 alpha 只剩 0.25，边缘与牌身淡到与地形接近，
       按掩膜收缩会把矩形越收越小，头像/皇冠/军旗的牌面坐标跟着整体偏移；
     * 差分掩膜只用来确认「这块牌这帧真画了」（面积够不够）与算整牌对比度。
+
+    **坐标系**：诊断行的 left/top/width/height 是 **GUI 像素**（overlay 按 GUI 比例画），
+    截图是设备像素（GUI × guiScale）。给了 `--gui-scale` 就先乘它再当设备像素用，否则框
+    整体缩了一个 guiScale 倍，装饰区一个像素都量不到（真机上踩过：GUI×2 时框偏移一倍）。
     """
     try:
         bx, by, bw, bh = (float(part) for part in box_text.replace(" ", "").split(","))
     except ValueError:
         print(f"【警告】--box 解析失败：{box_text}", file=sys.stderr)
         return None
+    bx, by = bx * gui_scale, by * gui_scale
+    bw, bh = bw * gui_scale, bh * gui_scale
     height, width = mask.shape
     x0 = max(0, min(width - 1, int(round(bx))))
     y0 = max(0, min(height - 1, int(round(by))))
@@ -195,9 +204,10 @@ def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
     return plate
 
 
-def pick_target(plates, box_text):
+def pick_target(plates, box_text, gui_scale: float = 1.0):
     """挑「目标牌」：给了 `--box x,y,w,h` 就取中心离它最近的那块（顺序与诊断行的
-    `牌面 #i` 对齐时最稳），没给就取面积最大的那块。"""
+    `牌面 #i` 对齐时最稳），没给就取面积最大的那块。坐标与 `measure_in_box` 同系
+    （诊断行是 GUI 像素，`gui_scale` 统一乘完再比）。"""
     if not plates:
         return None
     if not box_text:
@@ -207,8 +217,8 @@ def pick_target(plates, box_text):
     except ValueError:
         print(f"【警告】--box 解析失败：{box_text}，退回取面积最大的牌", file=sys.stderr)
         return plates[0]
-    cx = bx + bw / 2.0
-    cy = by + bh / 2.0
+    cx = (bx + bw / 2.0) * gui_scale
+    cy = (by + bh / 2.0) * gui_scale
 
     def distance(plate):
         return ((plate["x"] + plate["w"] / 2.0 - cx) ** 2
@@ -233,8 +243,10 @@ def main() -> int:
     parser.add_argument("--require-crown", action="store_true", help="目标那块牌要戴皇冠角标")
     parser.add_argument("--require-flag", action="store_true", help="目标那块牌头右侧要有军旗")
     parser.add_argument("--box",
-                        help="按诊断行给的牌面矩形（x,y,w,h，设备像素）挑目标牌：取中心最近的一块。"
+                        help="按诊断行给的牌面矩形（x,y,w,h，**GUI 像素**）挑目标牌：取中心最近的一块。"
                              "不给就取面积最大的那块")
+    parser.add_argument("--gui-scale", type=float, default=1.0,
+                        help="诊断行里 `GUI×N` 的 N：--box 是 GUI 像素，乘它换算成设备像素（默认 1）")
     parser.add_argument("--zoom-out", help="把目标牌裁出来放大另存（放大特写）")
     parser.add_argument("--zoom", type=int, default=4, help="放大倍数（最近邻，默认 4）")
     args = parser.parse_args()
@@ -282,9 +294,9 @@ def main() -> int:
     kingdom = all(plate["text_is_kingdom_color"] for plate in plates) if plates else False
     target = None
     if args.box:
-        target = measure_in_box(on, diff, mask, saturation, args.box)
+        target = measure_in_box(on, diff, mask, saturation, args.box, args.gui_scale)
     if target is None:
-        target = pick_target(plates, args.box)
+        target = pick_target(plates, args.box, args.gui_scale)
         if args.box and target is not None:
             target["picked_by"] = "nearest"
     top = target

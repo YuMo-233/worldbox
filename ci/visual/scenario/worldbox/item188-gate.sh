@@ -18,7 +18,10 @@
 #   05-ortho    沙盘俯瞰：alpha 恒 1.00（诊断对账）+ 首都头/皇冠、军牌军旗（硬）
 #   普通城牌只出读数：`icons/city.png` 自己是多色图标，眼白判据对它不稳，不当判据。
 #
-# 环境：VB_OUT_DIR（截图目录，scaffold 传入）、GITHUB_STEP_SUMMARY（可选）。
+# 环境：VB_OUT_DIR（本次运行的输出根）、VB_SHOT_DIR（截图落地目录，场景脚本的 $OUT）、
+#       GITHUB_STEP_SUMMARY（可选）。
+# 注意：截图的基准目录是 **VB_SHOT_DIR**（云端 = `${VB_OUT_DIR}/shots`），
+# 不是 VB_OUT_DIR —— 场景脚本按 `OUT="${VB_SHOT_DIR:-…}"` 落图，判据找错一层就全红（已踩过）。
 set +e
 
 mkdir -p "${VB_OUT_DIR}"
@@ -27,7 +30,8 @@ OUT="${VB_OUT_DIR}/item188-gate.txt"
 : >"$OUT"
 code=0
 READINGS=tools/item188_plate_readings.py
-DIAG_TSV="${VB_OUT_DIR}/item188-diag.tsv"
+SHOTS="${VB_SHOT_DIR:-${VB_OUT_DIR}/shots}"
+DIAG_TSV="${SHOTS}/item188-diag.tsv"
 
 echo "== 装判据依赖（numpy / pillow / scipy） ==" | tee -a "$OUT"
 if [ "${VB_SKIP_PIP:-0}" = "1" ]; then
@@ -62,6 +66,7 @@ try:
     lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
 except OSError:
     sys.exit(1)
+best = None
 for line in lines:
     name, _, diag = line.partition("\t")
     if name != frame:
@@ -71,15 +76,41 @@ for line in lines:
             continue
         if (cap == "首") != bool(m.group(7)):
             continue
-        print("%s,%s,%s,%s" % (m.group(3), m.group(4), m.group(5), m.group(6)))
-        sys.exit(0)
+        # 同帧同类型可能出多块（如 02-closeup 里远/近两块首都牌）：取**面积最大**那块，
+        # 近的那块才是带可见头像的牌，小块是远景缩放后的同名牌。
+        w, h = int(m.group(5)), int(m.group(6))
+        if best is None or w * h > best[0]:
+            best = (w * h, "%s,%s,%s,%s" % (m.group(3), m.group(4), w, h))
+if best is None:
+    sys.exit(1)
+print(best[1])
+PY
+}
+
+gui_scale() {  # gui_scale <帧名> → 打印诊断行里的 `GUI×N`；读不到回 1（按 1 倍算）
+    python3 - "$DIAG_TSV" "$1" <<'PY'
+import re, sys
+path, frame = sys.argv[1], sys.argv[2]
+pat = re.compile(r"GUI×(\d+)")
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError:
+    sys.exit(1)
+for line in lines:
+    name, _, diag = line.partition("\t")
+    if name != frame:
+        continue
+    m = pat.search(diag)
+    if m:
+        print(m.group(1))
+    sys.exit(1)
 sys.exit(1)
 PY
 }
 
 judge() {  # judge <标签> <帧名> <box 或 -> [读数工具参数...]
     local label="$1" frame="$2" b="$3"; shift 3
-    local on="${VB_OUT_DIR}/${frame}-on.png" off="${VB_OUT_DIR}/${frame}-off.png"
+    local on="${SHOTS}/${frame}-on.png" off="${SHOTS}/${frame}-off.png"
     echo "--- $label（$frame）---" >>"$OUT"
     if [ ! -f "$on" ] || [ ! -f "$off" ]; then
         echo "【红】缺对照组 ${frame}-on.png / -off.png" >>"$OUT"
@@ -87,9 +118,12 @@ judge() {  # judge <标签> <帧名> <box 或 -> [读数工具参数...]
         return
     fi
     local args=()
+    local gs
+    gs=$(gui_scale "$frame")
     if [ -n "$b" ]; then
         args+=(--box "$b")
-        echo "  牌面矩形（诊断行给的设备像素）：$b" >>"$OUT"
+        args+=(--gui-scale "$gs")
+        echo "  牌面矩形（诊断行的 GUI 像素）：$b　GUI×$gs" >>"$OUT"
     else
         # 只有改前分支（item 184 的代码）会走到这里：那版的诊断行没有「首」标记，拿不到首都矩形。
         # 退回全局认牌只出读数，不判红——改前本就该红的是头像/皇冠/军旗那几条，
@@ -138,7 +172,7 @@ judge "普通城牌：只出读数（city.png 自身多色，眼白判据不作�
 echo >>"$OUT"
 echo "== 4/4 整块牌一起淡：同机位对比度（01 → 03 → 04 应单调下降） ==" | tee -a "$OUT"
 FADE_TXT="${VB_OUT_DIR}/item188-fade.txt"
-python3 - "$VB_OUT_DIR" >"$FADE_TXT" 2>&1 <<'PY'
+python3 - "$SHOTS" >"$FADE_TXT" 2>&1 <<'PY'
 import json, os, re, subprocess, sys
 out = sys.argv[1]
 pat = re.compile(r"#(\d+) (城|军) (-?\d+)/(-?\d+) (\d+)x(\d+)( 首)?")
@@ -152,21 +186,25 @@ for frame in ("01-near", "03-mid", "04-far"):
         rows[frame] = None
         continue
     box = None
+    gs = 1
     try:
         for line in open(box_file, encoding="utf-8", errors="replace"):
             name, _, diag = line.rstrip("\n").partition("\t")
             if name != frame:
                 continue
-            for m in pat.finditer(diag):
-                if m.group(2) == "城" and m.group(7):
-                    box = "%s,%s,%s,%s" % (m.group(3), m.group(4), m.group(5), m.group(6))
-                    break
+            cand = [m for m in pat.finditer(diag) if m.group(2) == "城" and m.group(7)]
+            if cand:
+                m = max(cand, key=lambda x: int(x.group(5)) * int(x.group(6)))
+                box = "%s,%s,%s,%s" % (m.group(3), m.group(4), m.group(5), m.group(6))
+            gm = re.search(r"GUI×(\d+)", diag)
+            if gm:
+                gs = int(gm.group(1))
             break
     except OSError:
         pass
     cmd = [sys.executable, "tools/item188_plate_readings.py", on, "--off", off, "--json"]
     if box:
-        cmd += ["--box", box]
+        cmd += ["--box", box, "--gui-scale", str(gs)]
     res = subprocess.run(cmd, capture_output=True, text=True)
     try:
         data = json.loads(res.stdout.strip().splitlines()[-1])
