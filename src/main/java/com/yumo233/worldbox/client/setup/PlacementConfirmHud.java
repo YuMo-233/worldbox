@@ -14,6 +14,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ui.AuiHud;
 import com.yumo233.worldbox.client.ui.HudText;
+import com.yumo233.worldbox.client.ui.NameplateOverlay;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SetupGridPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -164,6 +165,15 @@ public final class PlacementConfirmHud {
         return AuiSwitch.fallbackCancelRect(guiWidth, guiHeight);
     }
 
+    /**
+     * 兜底整块的纵向让位量（工单 B）：{@link PlacementOverlay} 每帧按名牌摆位算好写进来，
+     * 绘制与命中都读 {@link #fallbackConfirmRect} / {@link #fallbackCancelRect}，
+     * 所以两边永远同一套坐标。AUI 在场时用不上（面板自己会挪），这个值留着也无害。
+     */
+    public static void setFallbackShift(double shiftY) {
+        AuiSwitch.setFallbackShift(shiftY);
+    }
+
     /** 简单的 GUI 坐标矩形（AUI 的 DOMRect 之外，兜底绘制与命中共用）。 */
     public record ButtonRect(double x, double y, double width, double height) {
         public boolean contains(double px, double py) {
@@ -258,6 +268,9 @@ public final class PlacementConfirmHud {
                 }
             }
         }
+        // 工单 place-confirm-fix A/B：先按视口收宽度、再按名牌让位，最后才读按钮包围盒
+        // （读到的永远是上一次布局的坐标，挪完晚一 tick 生效，肉眼看不出来）
+        applyLayout();
         // 按钮命中不靠 AUI 事件分发，每 tick 把包围盒（GUI 坐标）存下来给 PlacementInput 用
         if (preview) {
             Element confirm = doc.getElementById("place-confirm");
@@ -274,6 +287,54 @@ public final class PlacementConfirmHud {
         }
         Element.DOMRect rect = element.getBoundingClientRect();
         return rect == null ? null : new double[] {rect.x, rect.y, rect.width, rect.height};
+    }
+
+    /**
+     * 工单 A + B：每 tick 把底框的宽度与纵向位置写成 inline 样式。
+     *
+     * <p><b>为什么宽度必须写 inline</b>：AUI 1.3.2 的 {@code max-width} 只认「裸长度」，
+     * {@code min()} / {@code calc()} 会被 {@code numberValue() == null} 静默跳过
+     * （hud.css 文件头记着这条实测坑），所以「底框宽 ≤ 视口宽 − 16」只能由 Java 算好写死。</p>
+     *
+     * <p>纵向位置同理：让位量取决于这一帧名牌摆在哪，CSS 写不了，只能每 tick 写 {@code bottom}。
+     * 两个值都只在变了的时候写一次（{@link #setInline} 比一下旧值），
+     * 免得每 tick 都把样式表标脏、触发一次无谓的重排。</p>
+     */
+    private static void applyLayout() {
+        int width = guiWidth();
+        int height = guiHeight();
+        int panelWidth = PlacementHudLayout.panelWidth(width);
+        int textWidth = PlacementHudLayout.textWidth(width);
+        Element root = doc.getElementById("place");
+        setInline("place", "width", panelWidth + "px");
+        setInline("place", "margin-left", (-panelWidth / 2) + "px");
+        setInline("place-hint", "width", textWidth + "px");
+        setInline("place-tip", "width", textWidth + "px");
+        // 高用上一帧实测值：折行后的高度只有布局过一遍才知道，晚一 tick 收敛
+        double panelHeight = measuredHeight(root, PlacementConfirm.previewing() ? 34.0 : 22.0);
+        double bottom = PlacementHudLayout.resolveBottom(width, height, panelWidth, panelHeight,
+                PlacementHudLayout.plateBoxes(NameplateOverlay.published()));
+        setInline("place", "bottom", Math.round(bottom) + "px");
+    }
+
+    /** 上一帧实测的元素高；没量到（首帧 / 元素还没布局）就用 {@code fallback}。 */
+    private static double measuredHeight(Element element, double fallback) {
+        if (element == null) {
+            return fallback;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        return rect == null || rect.height <= 0.0 ? fallback : rect.height;
+    }
+
+    /** 写一条 inline 样式，值没变就不写（每 tick 调，省掉无谓重排）。 */
+    private static void setInline(String id, String property, String value) {
+        Element element = doc == null || !doc.isActive() ? null : doc.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        if (!value.equals(element.getInlineStylePropertyValue(property))) {
+            element.setInlineStyleProperty(property, value);
+        }
     }
 
     private static void setText(String id, String value) {
@@ -383,11 +444,24 @@ public final class PlacementConfirmHud {
         }
 
         static ButtonRect fallbackConfirmRect(int guiWidth, int guiHeight) {
-            return new ButtonRect(guiWidth / 2.0 - 50.0, guiHeight - 58.0, 44.0, 14.0);
+            return new ButtonRect(guiWidth / 2.0 - 50.0, guiHeight - 58.0 + fallbackShiftY, 44.0, 14.0);
         }
 
         static ButtonRect fallbackCancelRect(int guiWidth, int guiHeight) {
-            return new ButtonRect(guiWidth / 2.0 + 6.0, guiHeight - 58.0, 44.0, 14.0);
+            return new ButtonRect(guiWidth / 2.0 + 6.0, guiHeight - 58.0 + fallbackShiftY, 44.0, 14.0);
+        }
+
+        /** 兜底整块的纵向让位量（工单 B：名牌挡住确认框时，文字与按钮一起挪）；0 = 不挪。 */
+        private static double fallbackShiftY;
+
+        static void setFallbackShift(double shiftY) {
+            if (Double.isFinite(shiftY) && Math.abs(shiftY - fallbackShiftY) >= 0.5) {
+                fallbackShiftY = shiftY;
+            }
+        }
+
+        static double fallbackShiftY() {
+            return fallbackShiftY;
         }
 
         private static boolean contains(double[] rect, double x, double y) {
