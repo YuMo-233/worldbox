@@ -5,26 +5,32 @@
 `RenderGuiEvent.Post` 的自家 pass 里画，两者在同一个 GUI 坐标系里按 z 排。
 名牌原来注册在最上层（z ≈ 200×(层数-1)），压在半透明的事件日志面板上，第 0/1 行正文被搅乱。
 
-五张图（同一机位、冻结时间天气、只切 `/worldbox ui labels|hud`）：
+七张图（同一机位、冻结时间天气、只切 `/worldbox ui labels|hud`）：
   A  item175-on.png            牌压面板 + 名牌开
   A2 item175-on-dup.png        同 A，隔几秒连拍 → 量同状态噪声
   B  item175-on-off.png        牌压面板 + 名牌关
-  C  item175-nopanel.png       同机位面板关 + 名牌开
-  D  item175-nopanel-off.png   同机位面板关 + 名牌关
+  C  item175-nopanel.png       面板关 + 名牌关
+  D  item175-nopanel-off.png   面板关 + 名牌开
 另外一对（原机位、面板开）：
   E  item175-wide.png          名牌开
   F  item175-wide-off.png      名牌关
 
+**2026-12-09 改口径**：上一版把「面板矩形内」当成一个整体量差分，而调机位失败时那个矩形里
+根本没有牌（相机被转到 −82° 朝天），于是量到的 63/74 是地形噪声，「面板开 200」的说法也就
+站不住。现在牌面矩形来自**面板关、名牌开那一帧的当场诊断**（场景落盘的 item175-<tag>-nopanel-diag.txt），
+所有差分断言都只在这个矩形里量，并且要求强差像素**集中**在牌面矩形内。
+
 判据：
-  1. `#eventlog` 矩形仍是 x≈6 / 176×106，且调机位结论里的面板矩形与当轮 RECT 一致；
-  2. 调机位结论：有一块牌**整块**落在面板矩形内（否则下面的差分断言是空转）；
-  3. A vs B 在**面板矩形内**的最大通道差 ≤ 面板自身透光上限 —— 面板背景是
-     rgba(9,12,20,0.74)（hud.css），名牌压在下面时白字只剩 26% 会透出来（≈64 灰阶），
-     而名牌画在面板**上面**时差 ≈200。所以断言「≤ 上限」，不断言「恰为 0」；
-  4. C vs D 在面板矩形内要有足够强差像素 —— 证明那块牌确实在那儿（不是牌根本没画）；
+  1. `#eventlog` 矩形仍是 x≈6 / 176×106；调机位结论里的面板矩形与当轮 RECT 一致；
+  2. 面板关那一帧的诊断里，有一块牌**整块**落在面板矩形内（否则下面的差分是空转）；
+     五张图是同一机位（面板开/关两条诊断的位置与 yaw/pitch 必须一致）；
+  3. **牌真的在**：C vs D（只差 labels）在牌面矩形内最大通道差 ≥ 200、强差覆盖 ≥50% 面积，
+     而同一帧面板矩形内、牌面矩形外几乎没有强差 —— 差分确实落在牌上，不是地形噪声；
+  4. **牌被压住**：A vs B 在牌面矩形内最大通道差 ≤ 面板自身透光上限（74% 不透明面板压住的白字
+     只剩 ≈26% → ≈64 灰阶，名牌画在面板上面时 ≈200）；且面板开时牌面区域的平均亮度比面板关时
+     低 ≥15 —— 直接把「被面板压暗」量成读数，不再靠「面板内整体差分」间接推断；
   5. E vs F 在面板矩形**外**仍有足够强差像素，且至少一个连通块整块落在面板矩形之外
-     —— 证明没有一刀切把名牌全藏了。原机位全景拍这一对：调机位可能把别的牌转出屏幕，
-     拿它量「面板外的牌」不牢。
+     —— 证明没有一刀切把名牌全藏了。
 只读 PNG 与文本，不打印图片内容；退出码非 0 = 判据红。
 """
 
@@ -42,6 +48,7 @@ sys.path.insert(0, str(REPO / "tools" / "overlay_audit"))
 
 import png_stats  # noqa: E402
 import eventlog_gate  # noqa: E402  （复用 RECT 解析与面板常量）
+import item175_aim  # noqa: E402  （诊断行解析：和调机位脚本共用同一份，口径不会分叉）
 
 # 名牌压在 74% 不透明的面板下面时，白字 255 的残留 ≈ 246×0.26 ≈ 64 灰阶；
 # 名牌画在面板上面时差 ≈200（bug 态）。110 卡在两者中间，给反锯齿和半透明白边留余量。
@@ -50,7 +57,20 @@ GHOST_NOISE_MULT = 1.5
 GHOST_CEIL = 150
 NOISE_QUIET = 40
 STRONG = 40
-MIN_INSIDE = 200
+# 面板关时牌面矩形内的差：白字/深色牌底 对 身后的地形，实测最大通道差 200+（上一轮 E/F 全景对
+# 里面板外的牌就是 219），带字的像素几乎全变。所以要求「最大 ≥200 且强差覆盖半个矩形」。
+MIN_PLATE_MAX = 200
+MIN_PLATE_STRONG = 0.5
+# 面板矩形里牌面之外的强差像素不得超过牌面面积的 10%：差分必须落在那块牌上。
+MAX_RING_RATIO = 0.10
+# 面板开 vs 面板关，牌面区域的平均亮度（0.299R+0.587G+0.114B）必须掉这么多。
+MIN_DIM = 15.0
+# 「文字像素」判定：亮度 ≥ 170 的算亮。名牌是白字 + 金色描边（0xFFFFD24A，亮度 ≈ 208），
+# 压在地形（草地/土路，亮度 60~150）上。面板关+名牌开那一帧的牌面矩形里必须有足够的亮像素，
+# 名牌关那一帧同一块矩形里几乎不能有 —— 这正是「那块区域有/没有名牌文字」的直接读数。
+BRIGHT = 170
+MIN_BRIGHT_PLATE = 0.08
+MAX_BRIGHT_BARE = 0.03
 MIN_OUTSIDE = 400
 MIN_COMPONENT = 200
 SHOTS = {
@@ -70,6 +90,59 @@ def dev_box(rect: tuple[float, float, float, float], scale: float, width: int, h
     x1 = max(0, min(width, int(round((rect[0] + rect[2]) * scale))))
     y1 = max(0, min(height, int(round((rect[1] + rect[3]) * scale))))
     return x0, y0, x1, y1
+
+
+def box_area(box) -> int:
+    x0, y0, x1, y1 = box
+    return max(0, x1 - x0) * max(0, y1 - y0)
+
+
+def diff_stats(a, b, width: int, box, skip=None):
+    """在 box 内（可挖掉 skip 子矩形）统计最大通道差与强差像素数 → (worst, strong, area)。"""
+    x0, y0, x1, y1 = box
+    sx0, sy0, sx1, sy1 = skip if skip else (0, 0, 0, 0)
+    worst = strong = area = 0
+    for y in range(y0, y1):
+        row = y * width
+        for x in range(x0, x1):
+            if skip and sy0 <= y < sy1 and sx0 <= x < sx1:
+                continue
+            area += 1
+            pa = a[row + x]
+            pb = b[row + x]
+            d = max(abs(pa[0] - pb[0]), abs(pa[1] - pb[1]), abs(pa[2] - pb[2]))
+            if d > worst:
+                worst = d
+            if d >= STRONG:
+                strong += 1
+    return worst, strong, area
+
+
+def mean_luma(pixels, width: int, box) -> float:
+    x0, y0, x1, y1 = box
+    total = count = 0
+    for y in range(y0, y1):
+        row = y * width
+        for x in range(x0, x1):
+            r, g, b = pixels[row + x]
+            total += (r * 299 + g * 587 + b * 114) // 1000
+            count += 1
+    return total / count if count else 0.0
+
+
+def bright_fraction(pixels, width: int, box, threshold: int = BRIGHT) -> float:
+    """box 里够亮的像素占比。名牌=白字 + 金边（0xFFFFD24A），比草地/土路亮得多；
+    名牌关掉后同一块区域只剩地形，占比会掉到接近 0。这是「那块区域有文字像素」的直接读数。"""
+    x0, y0, x1, y1 = box
+    bright = count = 0
+    for y in range(y0, y1):
+        row = y * width
+        for x in range(x0, x1):
+            r, g, b = pixels[row + x]
+            count += 1
+            if (r * 299 + g * 587 + b * 114) // 1000 >= threshold:
+                bright += 1
+    return bright / count if count else 0.0
 
 
 def diff_frame(a, b, width: int, box, keep_mask: bool):
@@ -138,10 +211,32 @@ def components(mask: set[int], width: int, box, min_pixels: int):
     return found
 
 
+def diag_state(path: Path):
+    """场景落盘的那一条名牌诊断 → 相机姿态 + 牌面矩形（必须带偏航，2026-12-09 起才有）。"""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    line = next((ln for ln in reversed(text.splitlines()) if "名牌诊断" in ln), None)
+    state = item175_aim.parse(line)
+    if state is None:
+        raise SystemExit(f"{path} 里没有可解析的名牌诊断行：{(line or '空文件')[:200]}")
+    if state["yaw"] is None:
+        raise SystemExit(f"{path} 的诊断行没有「偏航」字段 —— 客户端 jar 是旧的，层位取证口径不成立")
+    return state
+
+
+def pose_close(a: dict, b: dict, pos_tol: float = 1.5, angle_tol: float = 1.0) -> bool:
+    if max(abs(x - y) for x, y in zip(a["cam"], b["cam"])) > pos_tol:
+        return False
+    if abs(item175_aim.normalize(a["yaw"] - b["yaw"])) > angle_tol:
+        return False
+    return abs(a["pitch"] - b["pitch"]) <= angle_tol
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--rects", required=True, type=Path, help="当轮 #eventlog RECT 文本（g1.txt）")
     parser.add_argument("--aim", required=True, type=Path, help="调机位结论 JSON")
+    parser.add_argument("--diag", required=True, type=Path, help="面板关、名牌开那一帧落盘的名牌诊断")
+    parser.add_argument("--diag-on", required=True, type=Path, help="面板开、名牌开那一帧落盘的名牌诊断")
     parser.add_argument("--shots", required=True, type=Path)
     args = parser.parse_args()
 
@@ -170,19 +265,57 @@ def main() -> int:
     if abs(panel[3] - eventlog_gate.LOG_HEIGHT) > eventlog_gate.SIZE_DELTA:
         problems.append(f"#eventlog 高 {panel[3]}，应 {eventlog_gate.LOG_HEIGHT}")
 
+    # —— 牌面矩形：只认「面板关、名牌开」那一帧的当场诊断 ——
+    if not args.diag.is_file():
+        problems.append(f"缺少面板关状态的诊断 {args.diag} —— 场景没落盘，层位取证不成立")
+        return report()
+    state = diag_state(args.diag)
+    print(f"面板关·牌开诊断：画 {state['drawn']} 块，机位 {state['cam']} "
+          f"yaw={state['yaw']:.1f} pitch={state['pitch']:.1f}")
+    inside = [p for p in state["plates"] if item175_aim.fits(p, {"x": panel[0], "y": panel[1],
+                                                                "w": panel[2], "h": panel[3]})]
+    if not inside:
+        problems.append(
+            "面板关那一帧里没有一块牌整块落在面板矩形内（牌面 "
+            + item175_aim.rects_text(state["plates"]) + "）—— 下面的差分是空转"
+        )
+        return report()
+    plate = max(inside, key=lambda p: item175_aim.inset(
+        p, {"x": panel[0], "y": panel[1], "w": panel[2], "h": panel[3]}))
+    print(f"牌面 #{plate['index']}{plate['kind']} GUI {plate['left']:.0f}/{plate['top']:.0f} "
+          f"{plate['w']:.0f}x{plate['h']:.0f}，最近边距 "
+          f"{item175_aim.inset(plate, {'x': panel[0], 'y': panel[1], 'w': panel[2], 'h': panel[3]}):.0f} GUI 像素")
+
     if not args.aim.is_file():
         problems.append(f"缺少调机位结论 {args.aim} —— 场景的层级取证没跑")
         return report()
     aim = json.loads(args.aim.read_text(encoding="utf-8"))
-    plate = aim["plate"]
-    print(f"调机位：牌 #{plate['index']}{plate['kind']} {plate['left']}/{plate['top']} "
-          f"{plate['w']}x{plate['h']} 整块在面板内={aim['plate_inside_panel']} "
-          f"机位 {aim['cam']} yaw={aim['yaw']:.2f} pitch={aim['pitch']:.2f}")
+    aim_plate = aim["plate"]
+    print(f"调机位：牌 #{aim_plate['index']}{aim_plate['kind']} {aim_plate['left']}/{aim_plate['top']} "
+          f"{aim_plate['w']}x{aim_plate['h']} 整块在面板内={aim['plate_inside_panel']} "
+          f"机位 {aim['cam']} yaw={aim['yaw']:.2f} pitch={aim['pitch']:.2f} 动相机={aim['moved']}")
     if not aim.get("plate_inside_panel"):
         problems.append("调机位没把整块牌挪进面板矩形 —— 差分取证无效")
     aim_panel = tuple(float(aim["panel"][k]) for k in ("x", "y", "w", "h"))
     if max(abs(aim_panel[i] - panel[i]) for i in range(4)) > 1.0:
         problems.append(f"调机位时的面板矩形 {aim_panel} 与当轮 RECT {panel} 不一致（取证状态漂了）")
+    drift = max(abs(aim_plate[k] - plate[k]) for k in ("left", "top", "w", "h"))
+    if drift > 6:
+        print(f"注意：调机位那一刻的牌面与拍图时差了 {drift:.0f} GUI 像素（以拍图时诊断为准）")
+
+    if not args.diag_on.is_file():
+        problems.append(f"缺少面板开状态的诊断 {args.diag_on}")
+        return report()
+    state_on = diag_state(args.diag_on)
+    if not pose_close(state_on, state):
+        problems.append(
+            "面板开/关两张不是同一机位：{},{} → {},{}".format(
+                state_on["cam"], (state_on["yaw"], state_on["pitch"]),
+                state["cam"], (state["yaw"], state["pitch"]))
+        )
+    else:
+        print(f"同一机位核对：面板开 {state_on['cam']} yaw={state_on['yaw']:.1f} pitch={state_on['pitch']:.1f} "
+              f"= 面板关")
 
     images = {}
     for tag, name in SHOTS.items():
@@ -195,36 +328,77 @@ def main() -> int:
     if len(images) != len(SHOTS):
         return report()
     if len({(w, h) for w, h, _ in images.values()}) != 1:
-        problems.append("五张图尺寸不一致：" + str({tag: (w, h) for tag, (w, h, _) in images.items()}))
+        problems.append("七张图尺寸不一致：" + str({tag: (w, h) for tag, (w, h, _) in images.items()}))
         return report()
 
     width, height, a = images["A"]
     box = dev_box(panel, block.pixel_scale, width, height)
-    print(f"面板设备矩形 {box}（图 {width}x{height}，缩放 {block.pixel_scale}）")
+    plate_box = dev_box((plate["left"], plate["top"], plate["w"], plate["h"]),
+                        block.pixel_scale, width, height)
+    print(f"面板设备矩形 {box}；牌面设备矩形 {plate_box}（图 {width}x{height}，缩放 {block.pixel_scale}，"
+          f"牌面面积 {box_area(plate_box)} px）")
+    if not box_area(plate_box):
+        problems.append("牌面设备矩形是空的 —— guiScale 或牌面单位对不上")
+        return report()
+    if not (box[0] <= plate_box[0] and box[1] <= plate_box[1]
+            and plate_box[2] <= box[2] and plate_box[3] <= box[3]):
+        problems.append(f"牌面设备矩形 {plate_box} 没落在面板矩形 {box} 里")
 
     noise_in, noise_strong, _, _, _ = diff_frame(a, images["A2"][2], width, box, keep_mask=False)
-    inside_worst, inside_strong, _, _, _ = diff_frame(a, images["B"][2], width, box, keep_mask=False)
-    paneloff_worst, paneloff_strong, _, _, _ = diff_frame(
-        images["C"][2], images["D"][2], width, box, keep_mask=False
+    on_worst, on_strong, _ = diff_stats(a, images["B"][2], width, plate_box)
+    off_worst, off_strong, off_area = diff_stats(
+        images["C"][2], images["D"][2], width, plate_box
     )
-    outside_worst, outside_strong, _, _, outside_mask = diff_frame(
+    ring_worst, ring_strong, _ = diff_stats(
+        images["C"][2], images["D"][2], width, box, skip=plate_box
+    )
+    _, _, outside_worst, outside_strong, outside_mask = diff_frame(
         images["E"][2], images["F"][2], width, box, keep_mask=True
     )
+    luma_on = mean_luma(images["A"][2], width, plate_box)
+    luma_off = mean_luma(images["D"][2], width, plate_box)
+    bright_plate = bright_fraction(images["D"][2], width, plate_box)
+    bright_bare = bright_fraction(images["C"][2], width, plate_box)
 
     limit = GHOST_MAX if noise_in <= NOISE_QUIET else min(GHOST_CEIL, int(noise_in * GHOST_NOISE_MULT))
+    ratio_off = off_strong / off_area if off_area else 0.0
     print(f"同状态噪声：面板内最大差 {noise_in}（强差 {noise_strong} 像素）→ 透光上限取 {limit}")
-    print(f"压面板 A/B：面板内最大差 {inside_worst}、强差 {inside_strong}")
-    print(f"面板关 C/D：面板内最大差 {paneloff_worst}、强差 {paneloff_strong}")
+    print(f"面板关 C/D 牌面矩形内：最大通道差 {off_worst}、强差 {off_strong}/{off_area} 像素"
+          f"（{ratio_off * 100:.0f}%）")
+    print(f"面板关 C/D 面板矩形内·牌面外：最大通道差 {ring_worst}、强差 {ring_strong} 像素"
+          f"（上限 {MAX_RING_RATIO * 100:.0f}% × 牌面面积 = {off_area * MAX_RING_RATIO:.0f}）")
+    print(f"压面板 A/B 牌面矩形内：最大通道差 {on_worst}、强差 {on_strong} 像素（透光上限 {limit}）")
+    print(f"文字像素：牌面矩形里 名牌开 {bright_plate * 100:.1f}% vs 名牌关 {bright_bare * 100:.1f}%"
+          f"（亮度≥{BRIGHT}；要求 开≥{MIN_BRIGHT_PLATE * 100:.0f}%、关≤{MAX_BRIGHT_BARE * 100:.0f}%）")
+    print(f"面板压暗：牌面平均亮度 面板关 {luma_off:.1f} → 面板开 {luma_on:.1f}"
+          f"（掉了 {luma_off - luma_on:.1f}，要求 ≥{MIN_DIM:.1f}）")
     print(f"全景 E/F：面板外最大差 {outside_worst}、强差 {outside_strong}")
 
-    if inside_worst > limit:
+    if off_worst < MIN_PLATE_MAX:
         problems.append(
-            f"面板矩形内还有没被面板衰减的名牌像素：最大通道差 {inside_worst} > 透光上限 {limit}"
-            f"（名牌画在面板上面了；74% 不透明面板压住的白字残留应 ≤64 灰阶）"
+            f"面板关时牌面矩形内最大通道差只有 {off_worst}（< {MIN_PLATE_MAX}）"
+            f"—— 那块牌没画在判定位置，C/D 差分量到的不是牌"
         )
-    if paneloff_strong < MIN_INSIDE:
-        problems.append(f"面板关掉时面板矩形内强差像素只有 {paneloff_strong}（< {MIN_INSIDE}）"
-                        f"—— 那块牌根本没画，A/B 差分说明不了层级")
+    if ratio_off < MIN_PLATE_STRONG:
+        problems.append(f"牌面矩形里强差像素只占 {ratio_off * 100:.0f}%（< {MIN_PLATE_STRONG * 100:.0f}%）"
+                        f"—— 只有零星像素在变，不像整块牌")
+    if ring_strong > off_area * MAX_RING_RATIO:
+        problems.append(f"面板矩形内、牌面之外还有 {ring_strong} 个强差像素"
+                        f"（> 牌面面积的 {MAX_RING_RATIO * 100:.0f}%）—— 差分没落在牌上")
+    if bright_plate < MIN_BRIGHT_PLATE:
+        problems.append(f"面板关+名牌开那一帧，牌面矩形里只有 {bright_plate * 100:.1f}% 的亮像素"
+                        f"（< {MIN_BRIGHT_PLATE * 100:.0f}%）—— 那块区域没有名牌文字")
+    if bright_bare > MAX_BRIGHT_BARE:
+        problems.append(f"名牌关那一帧，同一个牌面矩形里还有 {bright_bare * 100:.1f}% 的亮像素"
+                        f"（> {MAX_BRIGHT_BARE * 100:.0f}%）—— 对照底图不干净")
+    if on_worst > limit:
+        problems.append(
+            f"面板压着牌的那一帧里，牌面矩形内还有没被衰减的名牌像素：最大通道差 {on_worst} > "
+            f"透光上限 {limit}（名牌画在面板上面了；74% 不透明面板压住的白字残留应 ≤64 灰阶）"
+        )
+    if luma_off - luma_on < MIN_DIM:
+        problems.append(f"面板开/关时牌面区域平均亮度只差 {luma_off - luma_on:.1f}"
+                        f"（< {MIN_DIM:.1f}）—— 面板没把名牌压暗，层级顺序没改过来")
     if outside_strong < MIN_OUTSIDE:
         problems.append(f"面板外（名牌开/关）强差像素只有 {outside_strong}（< {MIN_OUTSIDE}）"
                         f"—— 名牌被一刀切藏掉了")

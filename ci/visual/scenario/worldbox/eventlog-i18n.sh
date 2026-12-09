@@ -110,15 +110,31 @@ wpath() {
 # 让面板正好压着它，再拍：
 #   item175-wide.png     原机位 + 面板开 + 名牌开  ┐ 面板矩形**外**照样有牌 → 没一刀切藏掉
 #   item175-wide-off.png 原机位 + 面板开 + 名牌关  ┘
-#   item175-on.png          牌压面板 + 名牌开  ┐ 面板矩形内两图的差 = 没被面板衰减的名牌像素
+#   item175-on.png          牌压面板 + 名牌开  ┐ 面板压在牌上：牌面区域应被压暗、差 ≤ 透光上限
 #   item175-on-dup.png      同状态连拍           ┘ 只用来量同状态噪声上限
 #   item175-on-off.png      牌压面板 + 名牌关
-#   item175-nopanel.png     面板关 + 名牌开    ┐ 面板矩形内的差 = 那块牌确实在那儿
-#   item175-nopanel-off.png 面板关 + 名牌关    ┘
-# 机位：相机 XYZ 钉在 PERSP（three-cities 的实测机位），只转 yaw/pitch 把牌挪到面板中心；
+#   item175-nopanel-off.png 面板关 + 名牌开    ┐ 面板关上：牌面矩形内出现整块牌（强差 ≥200）
+#   item175-nopanel.png     名牌关             ┘ 同一个矩形里没有牌 → 上面那条差的对照底图
+# 机位：相机 XYZ 钉在 PERSP（three-cities 的实测机位），只在必要时转 yaw/pitch 把牌挪进面板；
 # 相机不动 → 后五张同机位；世界时间天气在 bootstrap 里已冻结。
+# **面板关那两张必须挨着拍**（只差 labels 开关）：两帧之间隔得越久，身后的 villagers 走动越
+# 容易在牌面矩形里冒出假差，判据就把噪声当成牌了（item 175 第一轮就是这么假绿的）。
 # 注意 hud off 会 detach 事件日志文档并清空内容，所以本函数放在 g1 主截图之后，
 # 收尾恢复 hud on（g2 会自己重建世界，不受影响）。
+
+# 把当前状态的名牌诊断原文落盘（判据拿它取牌面矩形）。
+# **必须在 labels on 时调**：名牌关着时 draw() 提前返回，日志只有「名牌开关关着」，没有牌面矩形。
+diag_dump() {
+    local out="$1" last
+    last=$(diag_tail)
+    if [ -z "$last" ]; then
+        echo "  【警告】日志里没有名牌诊断，落不了 $out" >&2
+        return 1
+    fi
+    printf '%s\n' "$last" >"$out"
+    echo "  诊断落盘 $out：$(printf '%s' "$last" | sed -E 's/^.*名牌诊断: //' | cut -c1-160)"
+}
+
 layer_shots() {
     local tag="$1" aim="$RECT_DIR/item175-$1.json" aim_py i
     aim_py="$ROOT/tools/overlay_audit/item175_aim.py"
@@ -154,6 +170,7 @@ layer_shots() {
     sleep 5
     wait_plates_stable 120 || true
     dump_diag '  取证机位'
+    diag_dump "$RECT_DIR/item175-$tag-on-diag.txt"
     shot_valid item175-on.png
     sleep 3
     shot_valid item175-on-dup.png
@@ -161,16 +178,21 @@ layer_shots() {
     sleep 3
     shot_valid item175-on-off.png
     srv '/worldbox ui labels on'
-    srv '/worldbox ui hud off'
     sleep 4
-    shot_valid item175-nopanel.png
+    srv '/worldbox ui hud off'
+    sleep 6
+    wait_plates_stable 60 || true
+    dump_diag '  面板关·牌开（C/D 的牌面矩形取这条）'
+    diag_dump "$RECT_DIR/item175-$tag-nopanel-diag.txt"
+    shot_valid item175-nopanel-off.png # 面板关 + 名牌开 → 牌面矩形里必须看见整块牌
     srv '/worldbox ui labels off'
-    sleep 3
-    shot_valid item175-nopanel-off.png
+    sleep 2
+    shot_valid item175-nopanel.png # 名牌关 → 同一个矩形里没有牌
     srv '/worldbox ui labels on'
     srv '/worldbox ui hud on'
     sleep 3
     echo "  调机位结论：$aim"
+    echo "  面板关状态诊断：$RECT_DIR/item175-$tag-nopanel-diag.txt"
 }
 
 # 改 NeoForge 早期显示窗尺寸（fml.toml 顶层键）。options 改了不重启也可能不生效，

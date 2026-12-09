@@ -24,6 +24,8 @@ echo "== Item 175 层级判据：lang=${LANG_CODE:-空} rect=$RECT_DIR shots=$SH
 python3 "$(wpath "$ROOT/tools/overlay_audit/item175_gate.py")" \
     --rects "$(wpath "$RECT_DIR/g1.txt")" \
     --aim "$(wpath "$RECT_DIR/item175-g1.json")" \
+    --diag "$(wpath "$RECT_DIR/item175-g1-nopanel-diag.txt")" \
+    --diag-on "$(wpath "$RECT_DIR/item175-g1-on-diag.txt")" \
     --shots "$(wpath "$SHOT_DIR")"
 LAYER_RC=$?
 

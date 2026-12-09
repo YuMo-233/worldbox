@@ -128,8 +128,10 @@ public final class NameplateRenderer {
      * 所以画出来的时候也要报一份（不画的时候 {@link #lastDetail} 里已经有每块的屏幕中心）。
      */
     private static String lastRects = "";
-    /** 诊断用：本帧相机的俯仰角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
+    /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
+    /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
+    private static double lastYawDegrees;
     private static double lastCameraX;
     private static double lastCameraY;
     private static double lastCameraZ;
@@ -191,10 +193,10 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
+                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
-                Math.round(lastPitchDegrees), String.format("%.2f", lastOrthoWeight),
+                Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
                 NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS, NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS,
                 lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
@@ -222,10 +224,36 @@ public final class NameplateRenderer {
         return Math.max(1, (int) Math.round(lastGuiScale));
     }
 
+    /**
+     * 每帧一进来先抓相机姿态，早于任何提前返回。
+     *
+     * <p>诊断行（{@link #announce}）里的相机坐标/俯仰/偏航必须是**当前帧**的：名牌开关关着、
+     * 界面打开、还没收到快照时 {@link #draw} 会直接 return，姿态若只在能画的帧里更新，
+     * 就会冻结在最后一次真正绘制的那帧上。调机位脚本靠「命令的 yaw/pitch 与诊断对得上」
+     * 判断相机真的转过去了；冻结过一次，它就会把几分钟前的旧牌面矩形当本帧结果，
+     * 调机位越调越偏、最后拍出一堆没有名牌的天空图（item 175 近景取证踩过这个坑）。
+     */
+    private static void capturePose(RenderLevelStageEvent event, Minecraft minecraft) {
+        Camera camera = event.getCamera();
+        Vec3 cameraPos = camera.getPosition();
+        Vector3f look = camera.getLookVector();
+        // 俯仰：正 = 低头（与原版 xRot 同号）。偏航：0 = 正南(+Z)，90 = 正西(-X)，与 /tp 的 yaw 同一套口径。
+        double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
+        lastYawDegrees = Math.toDegrees(Math.atan2(-look.x(), look.z()));
+        mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        lastPitchDegrees = pitchDegrees;
+        lastCameraX = cameraPos.x;
+        lastCameraY = cameraPos.y;
+        lastCameraZ = cameraPos.z;
+        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
+        lastOrthoWeight = ViewState.get().orthoWeight();
+    }
+
     private static void draw(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         // 先清空上一帧的屏幕层排版：任何一条提前返回都不会留下过期的文字
         NameplateOverlay.clear();
+        capturePose(event, minecraft);
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             reason("不在沙盘维度");
             reset();
@@ -259,15 +287,6 @@ public final class NameplateRenderer {
 
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        Vector3f look = camera.getLookVector();
-        double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
-        mode = NameplateLayout.nextMode(mode, pitchDegrees);
-        lastPitchDegrees = pitchDegrees;
-        lastCameraX = cameraPos.x;
-        lastCameraY = cameraPos.y;
-        lastCameraZ = cameraPos.z;
-        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
-        lastOrthoWeight = ViewState.get().orthoWeight();
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
