@@ -21,6 +21,7 @@ uniform vec2 YawCS;   // (cos(yaw), sin(yaw))，yaw 是相机水平朝向（度�
 uniform float PixelsPerBlock;  // 屏幕高度 / (2 tan(fovY/2))
 uniform float MinPixels;       // 屏幕投影小于这么多像素就不画
 uniform float NearCullRadius;  // >0：水平距离在这个圈内的精灵让给真方块 / 真建筑；<0 表示不剔
+uniform float MinSpritePixels; // >0：投影比这还小的精灵按锚点等比放大到这么大（俯瞰档居民纸片用）；0=不放大
 uniform float DebugMode;       // 0=正常走路；>0 是渲染探针，只在排查时由 /worldbox sprite debug 打开
 
 out vec2 vUv;
@@ -42,9 +43,6 @@ void main() {
     vec2 local = vec2(Position.x, Position.y);
     vec2 right = vec2(-YawCS.x, -YawCS.y);
     vec2 up = vec2(-YawCS.y, YawCS.x);
-    vec3 world = vec3(Anchor.x + local.x * right.x + local.y * up.x,
-                      Anchor.y,
-                      Anchor.z + local.x * right.y + local.y * up.y);
 
     // 整张精灵一个结论（4 个顶点共用同一个 Anchor）；探针 1/2 关掉剔除，看几何到底在不在屏幕上
     float dist = max(length(Anchor.xyz - CameraPos), 1.0);
@@ -54,5 +52,13 @@ void main() {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
+    // 俯瞰档一个人只有一两个艺术像素（画出来是脏点）。这里按锚点等比放大到 MinSpritePixels：
+    // 锚点（脚底）不动，只把贴图铺得更大 —— 画面读作「一张皮肤纸片」，不是一坨噪点。
+    if (MinSpritePixels > 0.0 && px < MinSpritePixels) {
+        local *= MinSpritePixels / max(px, 1.0e-4);
+    }
+    vec3 world = vec3(Anchor.x + local.x * right.x + local.y * up.x,
+                      Anchor.y,
+                      Anchor.z + local.x * right.y + local.y * up.y);
     gl_Position = ProjMat * ModelViewMat * vec4(world, 1.0);
 }

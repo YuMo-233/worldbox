@@ -20,7 +20,7 @@
 
 | 模块 | 文档 | 状态 |
 |---|---|---|
-| 世界盒子 · 沙盘（M1 上帝相机 + 沙盘世界）/ 城市建造（M3） | `sandbox_debug.md` | M1 已合入并实测（§1–§5）；§6 是 M3 造城/长大/升级的操作，已实测 |
+| 世界盒子 · 沙盘（M1 上帝相机 + 沙盘世界）/ 城市建造（M3） | `sandbox_debug.md` | §1–§5 沙盘与上帝交互（已实测）；§6 M3 造城/长大/升级；§7 三国开局/选点/存档；§8 对局（第 N 局）推进与云端取证 |
 | 世界盒子 · 模拟核心 v0（M2） | 未建 | 纯数据层，验收靠 JUnit 与 `runGameTestServer`，无界面可调试；等有了 headless 快进脚本再建 |
 | AI 对话小窗 / yumoai 核心模组（独立项目 `D:\app\yumoai`） | `D:\app\yumoai\docs\debug_md\yumoai_debug.md` | 已建（2026-12-04 实测采样）：面板 / 设置页 / 指令 / 引擎判定已写；整轮对话链路未验 |
 | AI 脚手架模组（mc-ai-scaffold，独立项目 `D:\app\mc-ai-scaffold`） | `D:\app\mc-ai-scaffold\docs\debug_md\aiscaffold_debug.md` | 已建（2026-12-04 实测采样）：讲「怎么测它自己」；通道用法看本文档 `common_debug.md` §1.1 |

@@ -177,11 +177,14 @@ class SetupSitesTest {
 
     @Test
     void hints_cover_all_reasons() {
-        assertEquals("可建立部落", SetupSites.hint(SetupSites.Reason.OK, -1, SPACING));
-        assertEquals("不可建立：超出沙盘", SetupSites.hint(SetupSites.Reason.OUT_OF_BOUNDS, -1, SPACING));
-        assertEquals("不可建立：水里", SetupSites.hint(SetupSites.Reason.WATER, -1, SPACING));
-        assertEquals("不可建立：坡太陡", SetupSites.hint(SetupSites.Reason.TOO_STEEP, -1, SPACING));
-        assertEquals("不可建立：离城 37 格太近", SetupSites.hint(SetupSites.Reason.TOO_NEAR, 37, SPACING));
+        // item 175：这里只认键（译文在语言文件里，客户端才解析），五种原因一个不少
+        assertEquals("worldbox.setup.hint.ok", SetupSites.hintKey(SetupSites.Reason.OK));
+        assertEquals("worldbox.setup.hint.out_of_bounds", SetupSites.hintKey(SetupSites.Reason.OUT_OF_BOUNDS));
+        assertEquals("worldbox.setup.hint.water", SetupSites.hintKey(SetupSites.Reason.WATER));
+        assertEquals("worldbox.setup.hint.too_steep", SetupSites.hintKey(SetupSites.Reason.TOO_STEEP));
+        assertEquals("worldbox.setup.hint.too_near", SetupSites.hintKey(SetupSites.Reason.TOO_NEAR));
+        assertEquals(37, SetupSites.hintDistance(37, SPACING));
+        assertEquals(SPACING, SetupSites.hintDistance(-1, SPACING));
     }
 
     // ---------------------------------------------------------------- 工具

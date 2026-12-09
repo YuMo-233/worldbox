@@ -84,7 +84,7 @@ public final class SetupClientState {
             return "";
         }
         SetupSites.Reason reason = grid.reasonAt(hoverX, hoverZ);
-        return SetupSites.hint(reason, grid.settleMinDistance(), grid.settleMinDistance());
+        return SetupHint.of(reason, grid.settleMinDistance(), grid.settleMinDistance());
     }
 
     /** 退出世界时清干净。 */

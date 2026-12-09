@@ -87,6 +87,14 @@ public final class ViewCommands {
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war").executes(context -> war(context.getSource())));
+        // G211-7：居民实体皮肤来源（只有在渲染线程那侧才拿得到 SkinManager，所以是客户端命令）
+        LiteralArgumentBuilder<CommandSourceStack> debug = Commands.literal("debug")
+                .then(Commands.literal("skin")
+                        .then(Commands.argument("residentId",
+                                        com.mojang.brigadier.arguments.IntegerArgumentType.integer(0))
+                                .executes(context -> skin(context.getSource(),
+                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(
+                                                context, "residentId")))));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
@@ -95,9 +103,45 @@ public final class ViewCommands {
             if (server.getChild("view") == null) {
                 server.addChild(view.build());
             }
+            if (server.getChild("debug") == null) {
+                server.addChild(debug.build());
+            }
             return;
         }
-        event.getDispatcher().register(Commands.literal("worldbox").then(view));
+        event.getDispatcher().register(Commands.literal("worldbox").then(view).then(debug));
+    }
+
+    /**
+     * {@code /worldbox debug skin <residentId>}：这个居民现在穿谁的皮肤（G211-7 门禁读数）。
+     *
+     * <p>打印 {@code skin=<贴图路径> real=<有没有拿到正版皮肤> slim=<手臂模型> 属主=<uuid>}。
+     * {@code real=false} 不一定是错的：皮肤缓存是异步加载的，进世界第一秒查不到属正常；
+     * 离线 UUID 会一直是 false（查不到正版皮，落原版默认皮）。</p>
+     *
+     * <p>只认客户端视野里已经在的实体——没在视野里时没有任何皮肤可查，报一行提示而不是编一个读数。</p>
+     */
+    private static int skin(CommandSourceStack source, int residentId) {
+        Minecraft minecraft = Minecraft.getInstance();
+        String ownerUuid = null;
+        if (minecraft.level != null) {
+            for (net.minecraft.world.entity.Entity entity : minecraft.level.entitiesForRendering()) {
+                if (entity instanceof com.yumo233.worldbox.entity.AbstractResident resident
+                        && resident.getResidentId() == residentId) {
+                    ownerUuid = resident.getOwnerUuid();
+                    break;
+                }
+            }
+        }
+        String line;
+        if (ownerUuid == null) {
+            line = "居民 #" + residentId + " 不在客户端视野里（走到看得见他的地方再敲一次）";
+        } else {
+            line = com.yumo233.worldbox.client.render.ResidentSkin.describeLine(
+                    "#" + residentId, com.yumo233.worldbox.client.render.ResidentSkin.skin(ownerUuid));
+        }
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] skin {}", line);
+        return ownerUuid == null ? 0 : 1;
     }
 
     /**

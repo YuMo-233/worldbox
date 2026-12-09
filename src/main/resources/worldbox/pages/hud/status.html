@@ -4,17 +4,17 @@
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
     <link rel="stylesheet" href="hud.css">
-    <title>WorldBox 顶部状态条</title>
+    <title>worldbox.hud.status.title</title>
 </head>
 <body class="wb-body">
     <div id="status" class="wb-status">
         <div class="wb-chip" id="chip-phase">
             <img class="wb-ico" src="/worldbox/icons/crown.png" alt="">
-            <span class="wb-txt" id="phase">等待</span>
+            <span class="wb-txt" id="phase"><translation>worldbox.hud.phase.waiting</translation></span>
         </div>
         <div class="wb-chip">
             <img class="wb-ico" src="/worldbox/icons/day.png" alt="">
-            <span class="wb-txt">第 <span id="day" class="wb-num">0</span> 天</span>
+            <span class="wb-txt"><translation>worldbox.hud.day.prefix</translation> <span id="day" class="wb-num">0</span> <translation>worldbox.hud.day.suffix</translation></span>
         </div>
         <div class="wb-chip" id="chip-speed">
             <img class="wb-ico" src="/worldbox/icons/speed.png" alt="">
@@ -22,11 +22,11 @@
         </div>
         <div class="wb-chip">
             <img class="wb-ico" src="/worldbox/icons/city.png" alt="">
-            <span class="wb-txt" id="cities">0 座</span>
+            <span class="wb-txt" id="cities">0</span>
         </div>
         <div class="wb-chip">
             <img class="wb-ico" src="/worldbox/icons/army.png" alt="">
-            <span class="wb-txt" id="armies">0 支</span>
+            <span class="wb-txt" id="armies">0</span>
         </div>
         <div class="wb-chip" id="chip-countdown">
             <img class="wb-ico" src="/worldbox/icons/clock.png" alt="">

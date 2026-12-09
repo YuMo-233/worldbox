@@ -263,8 +263,8 @@ public class GameSetupUiGameTest {
         GameUiStatePayload idle = GameUiSyncService.payloadFor(server, host, "");
         check(idle.phase() == GameUiStatePayload.PHASE_IDLE,
                 "没开局时阶段应是 idle，实际：" + idle.phase());
-        check(idle.fields().size() == 6,
-                "界面上要能改六条规则，状态包应带六行，实际：" + idle.fields().size() + " 行：" + idle.fields());
+        check(idle.fields().size() == 10,
+                "高级设置要能改全部十条规则，状态包应带十行，实际：" + idle.fields().size() + " 行：" + idle.fields());
         check(idle.ruleLines().size() == 10,
                 "「当前规则」区要显示全部十条规则，实际：" + idle.ruleLines().size() + " 行");
         check(idle.canControl(), "op 玩家应拿到 canControl=true");

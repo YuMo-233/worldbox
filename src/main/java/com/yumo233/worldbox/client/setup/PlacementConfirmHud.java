@@ -13,6 +13,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ui.AuiHud;
+import com.yumo233.worldbox.client.ui.HudText;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SetupGridPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -216,19 +217,18 @@ public final class PlacementConfirmHud {
             int z = PlacementConfirm.z();
             SetupSites.Reason reason = grid == null ? SetupSites.Reason.OUT_OF_BOUNDS : grid.reasonAt(x, z);
             legal = reason == SetupSites.Reason.OK;
-            hint = "落点 (" + x + ", " + z + ")：" + (legal ? "点「确定」在这里建部落"
-                    : SetupSites.hint(reason, grid == null ? 0 : grid.settleMinDistance(),
-                            grid == null ? 0 : grid.settleMinDistance()));
+            hint = SetupHint.drop(x, z, reason, grid == null ? 0 : grid.settleMinDistance(),
+                    grid == null ? 0 : grid.settleMinDistance());
         } else if (SetupClientState.hasHover()) {
             legal = SetupClientState.hoverReason() == SetupSites.Reason.OK;
             hint = SetupClientState.hoverHint();
         } else {
             legal = true;
-            hint = "移动鼠标选个地方";
+            hint = HudText.tr("worldbox.hud.place.hint_free");
         }
-        String tip = preview ? "左键别处 = 挪预览 · 右键 / ESC = 取消" : "左键单击 = 只挪预览，不建城";
+        String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview" : "worldbox.hud.place.tip_idle");
 
-        String key = preview + "|" + legal + "|" + hint + "|" + tip;
+        String key = HudText.language() + "|" + preview + "|" + legal + "|" + hint + "|" + tip;
         if (!key.equals(lastKey)) {
             lastKey = key;
             setText("place-hint", hint);

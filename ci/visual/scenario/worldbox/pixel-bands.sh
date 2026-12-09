@@ -73,13 +73,9 @@ HUI_Z=512
 CITY_X=650
 CITY_Z=598
 
-# ---- 捏地形（绕开 sculpt 子命令挂载 bug）----
-# SandboxGodCommands.modeBranches() 把 lower/flatten 挂成了 raise 的子节点：
-#   root = modeBranch(at, RAISE); root.then(modeBranch(at, LOWER)); root.then(modeBranch(at, FLATTEN))
-# 所以能解析的只有 `/worldbox sculpt at x z raise <r> <a>`、`... raise lower <r> <a>`、
-# `... raise flatten <r> <a>`。这里先按正常语法发 `lower`，解析失败再落到 `raise lower`，
-# 产品代码修好/没修都能跑；探针会验挖方到底有没有生效。
-LOWER_SYNTAX=""
+# ---- 捏地形 ----
+# PR #57 起 raise / lower / flatten 在 `sculpt` 与 `sculpt at <x> <z>` 两级都是并列子命令，
+# 正常语法 `sculpt at <x> <z> lower|flatten <r> <a>` 直接可用（旧链式 `raise lower` 已失效）。
 sculpt_raise() { # x z radius amount
     local reply
     reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise $3 $4")
@@ -91,41 +87,24 @@ sculpt_raise() { # x z radius amount
 }
 
 sculpt_lower() { # x z radius amount
-    local reply=""
-    if [ "$LOWER_SYNTAX" = plain ] || [ -z "$LOWER_SYNTAX" ]; then
-        reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
-        case "$reply" in
-            *'"ok":true'*) LOWER_SYNTAX=plain; return 0 ;;
-        esac
-        [ "$LOWER_SYNTAX" = plain ] && { echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2; return 1; }
-    fi
-    # 子命令挂在 raise 底下的老树：`sculpt at x z raise lower <r> <a>`
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise lower $3 $4")
+    local reply
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
     case "$reply" in
-        *'"ok":true'*) LOWER_SYNTAX=nested; return 0 ;;
+        *'"ok":true'*) return 0 ;;
     esac
-    echo "  【捏地形失败】lower(嵌套) at $1 $2 r=$3 a=$4 => $reply" >&2
+    echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2
     return 1
 }
 
 # flatten：把盘内每一列都设成圆心当前高度（SculptPlan FLATTEN -> centerTop），一次规划、
 # 不看盘内旧高度，所以不会被分帧队列的旧高程带偏；半径 48 盖住 64×64 方框的角（45.25）。
-FLATTEN_SYNTAX=""
 sculpt_flatten() { # x z radius amount
-    local reply=""
-    if [ "$FLATTEN_SYNTAX" = plain ] || [ -z "$FLATTEN_SYNTAX" ]; then
-        reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
-        case "$reply" in
-            *'"ok":true'*) FLATTEN_SYNTAX=plain; return 0 ;;
-        esac
-        [ "$FLATTEN_SYNTAX" = plain ] && { echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2; return 1; }
-    fi
-    # 子命令挂在 raise 底下的老树：`sculpt at x z raise flatten <r> <a>`
-    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise flatten $3 $4")
+    local reply
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
     case "$reply" in
-        *'"ok":true'*) FLATTEN_SYNTAX=nested; return 0 ;;
+        *'"ok":true'*) return 0 ;;
     esac
-    echo "  【捏地形失败】flatten(嵌套) at $1 $2 r=$3 a=$4 => $reply" >&2
+    echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2
     return 1
 }
 

@@ -155,3 +155,42 @@ AUI 返回 false），本轮的阶段流转是用 `/worldbox game start|place|en
 - 布局随 GUI 缩放变化（缩放 1 走 `@media (min-height: 300px)` 的 720 宽档，缩放 2 走 400 宽档），
   **不同缩放别复用坐标**，每档各自 grep 一份。
 - 布局没变时不重复打日志；换分辨率/改规则导致重排才会再打一遍。
+
+## 8. 云端取证：开局后 / 结束两屏（分支 `YuMo-233/match-settings`）
+
+验收要四张图：设置页 ✔、选点中 ✔、**开局后状态条**、**结束后下一局**。后两张补在
+`ci/visual/scenario/worldbox/ui-shots.sh` 的 03 之后，判据是 `ui-gate.sh` 的 12 / 13 两节（门禁 G397 ~ G399）。
+
+**开局不靠鼠标点。** 选点确认是 AUI 叠层，tap 落到哪一格由相机决定；取证要的是「开局后这一屏」，
+所以用服务端命令口替玩家落子 `/execute as @a at @s run worldbox game place`——单人局只有一个人，
+落完一个点 `GameService` 自己 `beginRunning`。
+
+- `placeHere` 读「玩家脚下这一格」，而 `GameService.start` 的概览传送把玩家放在棋盘中心
+  （y = `min(maxBuildHeight-4, 200)`，x/z 随世界大小变，**不写死坐标**）；中心是水/陡坡会被拒，
+  就按九宫格相对 `tp` 32 格再落。位移与落子必须是**两条指令**：原版 `tp` 认 `~`，`worldbox game place`
+  的坐标参数是 `IntegerArgumentType`，不认相对坐标。
+- 成没成只认日志 `[worldbox] 对局阶段 -> RUNNING`（指令回包只有 ok + count，不带文案）；
+  落点被拒看 `[worldbox] 投部落被拒：<玩家> @x,z —— <hint>`。
+
+**状态条是 AUI 浮层，只在没有界面挡着时才画。** 03 点完「开始对局」后设置页可能还挂着，
+拍 12 之前必须 `close_screens` 关干净，否则拍到的是设置页而不是状态条——判据里
+「12 拍图时没有界面挡着」就是在守这一条。
+
+**「下一局」在设置页的高级折叠区里**（`#ui-next` 在 `#ui-advanced` 内，默认 `wb-hidden`），
+13 要先 `dom_click '#ui-advanced-toggle'` 展开再抓 `#ui-next` 的框。
+
+云端读数（run [48230370229](https://github.com/YuMo-233/worldbox/actions/runs/48230370229) / artifact `visual-worldbox-140` / head `1efe409` / 判据 **80 PASS、0 FAIL**）：
+
+| 项 | 实测 |
+|---|---|
+| 12 落子 | `12 第 1 次落子后开跑`（棋盘中心那一格直接落成） |
+| 12 阶段 | `阶段：RUNNING（进行中） 第 1 局 · 第 1 天 · 模拟速度 1×` |
+| 12 视图 | `name=null`、`854×480 scale=1.0`（没有界面挡着） |
+| 12 状态条 | `#status 0 0 854 22`；`#day 2`；`#phase 进行·剩 1 国`；`#speed 1 倍` |
+| 13 阶段 | `阶段：ENDED（已结束） 第 1 局 · 第 3 天 · 模拟速度 0×` |
+| 13 界面 | `GameSetupScreen`；`#ui-status 第 3 天 · 对局结束 · 1 国存活`；`#ui-next 80 322 96 24` |
+
+场景坑（不是产品问题）：`04-chat-buttons.png` 的「有效帧」判据（unique ≥ 800）挂背景细节——
+settle 之后玩家一直低头 90° 看脚下，聊天屏又只占屏幕一角，白天那次 unique 掉到 661 假红
+（夜里那次 1102 是侥幸过线）。修法是把镜头抬平（站高 10 格、低头 30°，世界已关摔落伤害），
+让画面里有天空 + 地平线 + 地形，而不是调门限；改完 04 的 unique 是 3253。

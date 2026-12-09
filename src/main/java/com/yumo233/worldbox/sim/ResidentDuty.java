@@ -17,6 +17,11 @@ public enum ResidentDuty {
     /** 首领 / 军官。A3 才会出现，A1 不产生。 */
     LEADER;
 
+    /** 这个职业挂不挂头顶名牌：只有国王 / 首领挂，普通居民和士兵一个字都不挂。 */
+    public boolean isNameplateWorthy() {
+        return this == KING || this == LEADER;
+    }
+
     /** 按 ordinal 取，越界（手改档）落回 {@link #CITIZEN}，别让整份存档炸掉。 */
     public static ResidentDuty fromOrdinal(int ordinal) {
         ResidentDuty[] values = values();

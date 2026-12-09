@@ -3,8 +3,10 @@ package com.yumo233.worldbox.entity;
 import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
+import com.yumo233.worldbox.sim.ResidentNameplate;
 
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -35,6 +37,9 @@ public abstract class AbstractResident extends PathfinderMob {
     public static final String TAG_CITY_ID = "cityId";
     public static final String TAG_DUTY = "duty";
     public static final String TAG_RACE_KEY = "raceKey";
+    public static final String TAG_OWNER_UUID = "ownerUuid";
+    /** 居民名（{@code ResidentNames.name(...)} 生成的确定性中文名）；空串表示没起名，回退原版名字。 */
+    public static final String TAG_RESIDENT_NAME = "residentName";
 
     private static final EntityDataAccessor<Integer> DATA_RESIDENT_ID =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.INT);
@@ -43,6 +48,10 @@ public abstract class AbstractResident extends PathfinderMob {
     private static final EntityDataAccessor<String> DATA_DUTY =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<String> DATA_RACE_KEY =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_OWNER_UUID =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_RESIDENT_NAME =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
 
     protected AbstractResident(EntityType<? extends AbstractResident> type, Level level) {
@@ -88,6 +97,8 @@ public abstract class AbstractResident extends PathfinderMob {
         builder.define(DATA_CITY_ID, 0);
         builder.define(DATA_DUTY, ResidentDuty.CITIZEN.name());
         builder.define(DATA_RACE_KEY, "");
+        builder.define(DATA_OWNER_UUID, "");
+        builder.define(DATA_RESIDENT_NAME, "");
     }
 
     @Override
@@ -104,6 +115,10 @@ public abstract class AbstractResident extends PathfinderMob {
         if (tag.contains(TAG_RACE_KEY)) {
             this.setRaceKey(tag.getString(TAG_RACE_KEY));
         }
+        if (tag.contains(TAG_OWNER_UUID)) {
+            this.setOwnerUuid(tag.getString(TAG_OWNER_UUID));
+        }
+        this.setResidentName(tag.getString(TAG_RESIDENT_NAME));
     }
 
     @Override
@@ -113,6 +128,8 @@ public abstract class AbstractResident extends PathfinderMob {
         tag.putInt(TAG_CITY_ID, this.getCityId());
         tag.putString(TAG_DUTY, this.getDuty().name());
         tag.putString(TAG_RACE_KEY, this.getRaceKey());
+        tag.putString(TAG_OWNER_UUID, this.getOwnerUuid());
+        tag.putString(TAG_RESIDENT_NAME, this.getResidentName());
     }
 
     // ---------------------------------------------------------------- 字段
@@ -149,9 +166,59 @@ public abstract class AbstractResident extends PathfinderMob {
         this.entityData.set(DATA_RACE_KEY, raceKey == null ? "" : raceKey);
     }
 
+    /** 居民名；空串表示没起名（老档 / 未走命名路径的召唤），显示时回退到原版名字。 */
+    public String getResidentName() {
+        return this.entityData.get(DATA_RESIDENT_NAME);
+    }
+
+    public void setResidentName(String residentName) {
+        this.entityData.set(DATA_RESIDENT_NAME, residentName == null ? "" : residentName);
+    }
+
+    /**
+     * 显示名：居民名非空就用它，否则回退到 {@code super.getName()}。
+     *
+     * <p>只覆写 {@code getName()}、不碰 {@code setCustomName}：自定义名是玩家可改的显示名，会污染存档
+     * （见 {@code docs/reports/item110-real-entities-plan.md}）；居民名是模拟层生成、跟着实体同步的字段。</p>
+     */
+    @Override
+    public Component getName() {
+        return ResidentNameplate.hasName(this.getResidentName())
+                ? Component.literal(this.getResidentName())
+                : super.getName();
+    }
+
+    /**
+     * 实体层名牌开关：只有国王 / 首领该挂。
+     *
+     * <p>注意真正决定 {@code LivingEntityRenderer} 画不画的是渲染器自己的 {@code shouldShowName(T)}
+     * （{@code LivingEntityRenderer.java} 覆写了它且完全不看本方法），所以
+     * {@code ResidentMobRenderer} 也要覆写同名方法；这里保留一份是为了语义完整、防别的渲染路径回归。</p>
+     */
+    @Override
+    public boolean shouldShowName() {
+        return ResidentNameplate.shouldShowName(this.getDuty());
+    }
+
     /** 这个居民的外形 / 属性表项；未知键落回人类（{@link RaceProfile#byKey(String)}）。 */
     public RaceProfile getRaceProfile() {
         return RaceProfile.byKey(this.getRaceKey());
+    }
+
+    /**
+     * 所属人类王国的主人 UUID（36 位字符串，空串 = 没有）。<b>只给客户端查皮肤用</b>，
+     * 服务端逻辑一律不看它。
+     *
+     * <p>{@code PlayerSkin} 是 {@code @OnlyIn(Dist.CLIENT)}，服务端拿不到皮肤；服务端只把这个 UUID
+     * 同步下去，由渲染层拿它去 {@code SkinManager} 换贴图（G211-7）。离线 UUID 查不到正版皮肤时
+     * 渲染层落原版默认皮，这是预期行为，不是失败。</p>
+     */
+    public String getOwnerUuid() {
+        return this.entityData.get(DATA_OWNER_UUID);
+    }
+
+    public void setOwnerUuid(String ownerUuid) {
+        this.entityData.set(DATA_OWNER_UUID, ownerUuid == null ? "" : ownerUuid);
     }
 
     /** 一行诊断文本，给 {@code /worldbox residents list} 和日志用。 */
