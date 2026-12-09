@@ -21,7 +21,8 @@
 所有差分断言都只在这个矩形里量，并且要求强差像素**集中**在牌面矩形内。
 
 判据：
-  1. `#eventlog` 矩形仍是 x≈6 / 176×106；调机位结论里的面板矩形与当轮 RECT 一致；
+  1. `#eventlog` 矩形仍是 x≈6、宽高取本档位（item 160 后 g1 rail-narrow 140×44 /
+     g2 rail-compact 176×73）；调机位结论里的面板矩形与当轮 RECT 一致；
   2. 面板关那一帧的诊断里，有一块牌**整块**落在面板矩形内（否则下面的差分是空转）；
      五张图是同一机位（面板开/关两条诊断的位置与 yaw/pitch 必须一致）；
   3. **牌真的在**：C vs D（只差 labels）在牌面矩形内最大通道差 ≥ 200、强差覆盖 ≥50% 面积，
@@ -249,10 +250,19 @@ def main() -> int:
           f"guiScale={block.gui_scale}  #eventlog x={panel[0]} y={panel[1]} w={panel[2]} h={panel[3]}")
     if abs(panel[0] - eventlog_gate.LOG_LEFT) > eventlog_gate.LOG_LEFT_DELTA:
         problems.append(f"#eventlog x={panel[0]}，应贴左 {eventlog_gate.LOG_LEFT}")
-    if abs(panel[2] - eventlog_gate.LOG_WIDTH) > eventlog_gate.SIZE_DELTA:
-        problems.append(f"#eventlog 宽 {panel[2]}，应 {eventlog_gate.LOG_WIDTH}")
-    if abs(panel[3] - eventlog_gate.LOG_HEIGHT) > eventlog_gate.SIZE_DELTA:
-        problems.append(f"#eventlog 高 {panel[3]}，应 {eventlog_gate.LOG_HEIGHT}")
+    # 日志宽高自 item 160 起按档位走 OverlayBudget（g1 rail-narrow 140×44 / g2 rail-compact
+    # 176×73），老的固定 LOG_WIDTH/LOG_HEIGHT 已不存在；这里按当轮 RECT 的窗口尺寸反查档位。
+    tier = next((t for t in eventlog_gate.TIERS.values()
+                 if (t["window"][0], t["window"][1]) == (block.window_w, block.window_h)), None)
+    if tier is None:
+        problems.append(
+            f"窗口 {block.window_w}x{block.window_h} 在 eventlog_gate.TIERS 里没有对应档位，"
+            "量不了日志框宽高")
+    else:
+        if abs(panel[2] - tier["w"]) > eventlog_gate.SIZE_DELTA:
+            problems.append(f"#eventlog 宽 {panel[2]}，{tier['form']} 档应 {tier['w']:.0f}±{eventlog_gate.SIZE_DELTA}")
+        if abs(panel[3] - tier["h"]) > eventlog_gate.SIZE_DELTA:
+            problems.append(f"#eventlog 高 {panel[3]}，{tier['form']} 档应 {tier['h']:.0f}±{eventlog_gate.SIZE_DELTA}")
 
     # —— 牌面矩形：只认「面板关、名牌开」那一帧的当场诊断 ——
     if not args.diag.is_file():
