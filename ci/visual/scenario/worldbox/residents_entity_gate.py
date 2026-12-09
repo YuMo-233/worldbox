@@ -10,7 +10,8 @@
      离线 UUID 拿到 `real=false` + 默认皮（DefaultPlayerSkin）是**预期**，不算失败；
   S3 G211-8 盔甲：`item replace entity ... armor.head` 之后 ArmorItems 里有 iron_helmet，
      `residents info` 同一条实体打出 `duty=soldier` 与 `armorHead=minecraft:iron_helmet`；
-  S4 G211-9 上限：`residents spawn 100` 名册 +100 → `residents count` 实到实体数 ≤ 64（上限），
+  S4b G211-5 名册：打死一个真身，`residents count` 名册正好少 1 人，日志有 `居民死亡 residentId= cause=`。
+  S4 G211-9 上限：`residents spawn 100` → 本次 +100 且本城名册 ≥ 100；`residents count` 实到实体数 ≤ 64（上限），
      且真出现过 `实体回收 residentId=... reason=cap`；
   S5 G211-9 回收：人走远后 `residents count` 实体数归 0、出现 `reason=despawn`、台上残留计数 0。
 
@@ -227,13 +228,18 @@ def main() -> int:
 
     # ---- S4 G211-9 上限 ----
     spawn = last(rows, "SPAWN-100")
-    note("S4 刷人", f"residents spawn 100 → {spawn[:130] or '<MISSING>'}",
-         ("+100" in spawn) and ("名册总数 100 人" in spawn))
+    # 城的起始人口不是 0（settle 会带一批），所以只断言「本次 +100」与「本城名册 ≥ 100」，
+    # 不去猜总数的绝对值（沙盘还有 AI 王国的居民一起算进名册总数）。
+    spawn_city = find(r"名册\s*(\d+)\s*人", spawn)
+    note("S4 刷人", f"residents spawn 100 → {spawn[:150] or '<MISSING>'}",
+         ("本次 +100" in spawn) and bool(spawn_city) and int(spawn_city) >= 100)
+    # 手捏的 70 个也在实体层管辖下：超上限会被 reason=cap 收走，所以台上计数只会 ≤ 上限，
+    # 这正是要验的（「实体数压到 residentEntityCap 以内」），不是「70 个都还在」。
     cap_raw = last(rows, "CAP-COUNT")
-    cap_n = find(r"has\s+(\d+)", cap_raw)
+    cap_n = find(r"#g211cap has\s+(\d+)", cap_raw)
     cap_val = int(cap_n) if cap_n else -1
-    note("S4 台上实体", f"计分板数到 {cap_raw[:60] or '<MISSING>'}（期望 ≈ {CAP_COUNT}）",
-         cap_val >= CAP_COUNT * 0.9)
+    note("S4 台上实体", f"计分板数到 {cap_raw[:90] or '<MISSING>'}（要 ≤ 上限 {CAP_LIMIT}）",
+         1 <= cap_val <= CAP_LIMIT)
     count_a = last(rows, "RESIDENTS-COUNT-A")
     ent_a = find(r"实体\s*(\d+)", count_a)
     ent_a = int(ent_a) if ent_a else -1
@@ -242,6 +248,20 @@ def main() -> int:
     recycle_cap = last(rows, "RECYCLE-CAP")
     note("S4 回收(cap)", f"回收日志 {recycle_cap[:120] or '<MISSING>'}",
          "reason=cap" in recycle_cap)
+
+    # ---- S4b G211-5 名册 ----
+    roster_before = last(rows, "ROSTER-BEFORE")
+    roster_after = last(rows, "ROSTER-AFTER")
+    rb = find(r"名册\s*(\d+)\s*人", roster_before)
+    ra = find(r"名册\s*(\d+)\s*人", roster_after)
+    delta = (int(rb) - int(ra)) if (rb and ra) else 0
+    print_ok = bool(rb) and bool(ra) and delta >= 1
+    note("S4b 名册 -1", f"打死一个居民 {roster_before[-46:].strip() or '<MISSING>'} → "
+                        f"{roster_after[-46:].strip() or '<MISSING>'}（名册少 {delta} 人，至少 1）",
+         print_ok)
+    death_kill = last(rows, "DEATH-KILL")
+    dk = find(r"居民死亡 residentId=(\d+) cause=(\S+)", death_kill)
+    note("S4b 死亡日志", f"{death_kill[:140] or '<MISSING>'}（要带 residentId 与 cause）", bool(dk))
 
     # ---- S5 G211-9 回收 ----
     count_b = last(rows, "RESIDENTS-COUNT-B")

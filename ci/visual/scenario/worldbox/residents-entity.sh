@@ -134,7 +134,8 @@ shot_valid 'g211e-bg.png'
 
 echo "== ① G211-7：玩家 UUID 塞进人形居民的 ownerUuid，站背后拍 =="
 # 玩家 UUID：/data get entity 回的是 [I;a, b, c, d]，四段十进制 int，要拼成 8-4-4-4-12。
-# 负数段按 32 位补码打（bash 的 printf %08x 天然这么处理）。
+# 负数段必须先 & 0xFFFFFFFF 转无符号再打：bash 的 printf %08x 遇到负数会按 64 位补码
+# 打出 16 位十六进制（实测 -167562164 → fffffffff603ff6c），拼出来的 UUID 是错的。
 UUID_LOG="${VB_RUN_LOG:-build/visual-client.log}"
 srv '/data get entity @a[limit=1] UUID'
 sleep 2
@@ -147,7 +148,7 @@ if [ -n "$UUID_PARTS" ]; then
     if [ "$#" -eq 4 ]; then
         # 4 个 int = 32 位十六进制，先打成长串再按 8-4-4-4-12 插横杠（printf 的占位符没法
         # 复用同一个数，%08x-%04x-%04x-%04x-%012x 少给一个参数会把第 5 段打成 000000000000）。
-        UUID_HEX=$(printf '%08x%08x%08x%08x' "$1" "$2" "$3" "$4")
+        UUID_HEX=$(printf '%08x%08x%08x%08x'             "$(( $1 & 0xFFFFFFFF ))" "$(( $2 & 0xFFFFFFFF ))"             "$(( $3 & 0xFFFFFFFF ))" "$(( $4 & 0xFFFFFFFF ))")
         SKIN_OWNER_UUID="${UUID_HEX:0:8}-${UUID_HEX:8:4}-${UUID_HEX:12:4}-${UUID_HEX:16:4}-${UUID_HEX:20:12}"
     fi
 fi
@@ -164,7 +165,9 @@ srv "/execute in worldbox:sandbox run tp @e[tag=g211skin] $SKIN_X $STAGE_Y 800 0
 sleep 3
 shot_valid 'g211e-skin-front.png'
 cli_read 'SKIN' '\[worldbox\] skin' "/worldbox debug skin $SKIN_ID"
-srv_json 'SKIN-DATA' "/execute in worldbox:sandbox run data get entity @e[tag=g211skin,limit=1] ownerUuid"
+# ownerUuid 走日志读：`data get <路径>` 的控制台回话是「… has the following entity data: "值"」，
+# 不带键名；/api/servercommand 的回执只给 success 与命令回显，读不到值。
+srv_read 'SKIN-DATA' 'has the following entity data: "' '/execute in worldbox:sandbox run data get entity @e[tag=g211skin,limit=1] ownerUuid'
 srv '/execute in worldbox:sandbox run kill @e[tag=g211skin]'
 
 # ---------------------------------------------------------------------------
@@ -198,6 +201,14 @@ srv_json 'SETTLE' "/execute in worldbox:sandbox as @a positioned $SETTLE_X $SETT
 sleep 2
 srv_read 'SPAWN-100' '\[worldbox\] residents spawn:' '/execute in worldbox:sandbox as @a at @s run worldbox residents spawn 100'
 sleep 3
+
+# G211-5 的名册侧读数：打死一个真身，名册必须少一人（名册是权威，实体只是投影）。
+# 这一步放在手捏 70 个 g211cap 之前，台上的居民全是刚刷的名册成员，选谁都是真身。
+srv_read 'ROSTER-BEFORE' '\[worldbox\] residents count:' '/execute in worldbox:sandbox run worldbox residents count'
+srv '/execute in worldbox:sandbox run execute as @e[type=#worldbox:residents,limit=1] run damage @s 40 minecraft:fall'
+sleep 2
+srv_read 'ROSTER-AFTER' '\[worldbox\] residents count:' '/execute in worldbox:sandbox run worldbox residents count'
+srv_read 'DEATH-KILL' '居民死亡 residentId=' '/execute in worldbox:sandbox run worldbox residents count'
 
 # 70 个实体，围着台面撒开（间距 3 格，横向 ±12 格），tag=g211cap 便于计数
 i=0
