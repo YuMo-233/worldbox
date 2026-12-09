@@ -171,6 +171,66 @@ def enclosed_hole_share(mask: np.ndarray) -> float:
         return hole / total
 
 
+def perimeter_ratio(mask: np.ndarray) -> float:
+    """边界粗糙度：周长 / (2·√(π·面积))。圆盘≈1.0，方盘≈1.13，锯齿碎边显著更大。"""
+    area = int(mask.sum())
+    if area <= 0:
+        return 0.0
+    try:
+        from scipy import ndimage
+
+        inner = ndimage.binary_erosion(mask, structure=np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]]))
+        perim = int((mask & ~inner).sum())
+    except ImportError:
+        perim = int((mask[:, 1:] != mask[:, :-1]).sum() + (mask[1:, :] != mask[:-1, :]).sum())
+    return perim / (2.0 * float(np.sqrt(np.pi * area)))
+
+
+def grass_mask(rgb: np.ndarray) -> np.ndarray:
+    """草地亮槽那一族（像素调色板 GRASS 高槽 #82b552 附近），用来当对比度的底色基准。"""
+    h = hue_deg(rgb)
+    sat = sat_of(rgb)
+    lum = rgb @ LUM
+    return (h >= 80.0) & (h <= 130.0) & (sat >= 0.35) & (sat <= 0.70) & (lum >= 120.0) & (lum <= 200.0)
+
+
+def _srgb_to_linear(c: np.ndarray) -> np.ndarray:
+    c = c / 255.0
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def _rgb_to_lab(rgb: np.ndarray) -> np.ndarray:
+    """sRGB(D65) → CIE L*a*b*，D65 白点。"""
+    lin = _srgb_to_linear(np.asarray(rgb, dtype=np.float64))
+    m = np.array([[0.4124564, 0.3575761, 0.1804375],
+                  [0.2126729, 0.7151522, 0.0721750],
+                  [0.0193339, 0.1191920, 0.9503041]])
+    xyz = m @ lin
+    white = np.array([0.95047, 1.00000, 1.08883])
+    t = xyz / white
+
+    def f(v: np.ndarray) -> np.ndarray:
+        return np.where(v > 0.008856, np.cbrt(v), 7.787 * v + 16.0 / 116.0)
+
+    fx, fy, fz = f(t[0]), f(t[1]), f(t[2])
+    return np.array([116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)])
+
+
+def delta_e76(c1: np.ndarray, c2: np.ndarray) -> float:
+    return float(np.linalg.norm(_rgb_to_lab(c1) - _rgb_to_lab(c2)))
+
+
+def contrast_ratio(c1: np.ndarray, c2: np.ndarray) -> float:
+    """WCAG 相对亮度对比度（1.0 = 完全一样）。"""
+    def rel(c: np.ndarray) -> float:
+        lin = _srgb_to_linear(np.asarray(c, dtype=np.float64))
+        return float(0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2])
+
+    a, b = rel(c1), rel(c2)
+    hi, lo = max(a, b), min(a, b)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="截图目录")
@@ -214,28 +274,56 @@ def main() -> int:
                     pass
 
     wide = img("01-wide-ortho.png")
+    wide_off = img("01b-wide-off.png")
     if wide is not None:
         record(nonblack_ratio(wide) >= 0.99, f"01 俯瞰非黑比例 {nonblack_ratio(wide):.4f} >= 0.99")
-        bands = {name: int(band_mask(wide, band, TEAL_EXTRA if name == "teal" else None).sum())
-                 for name, band in KINGDOM_BANDS.items()}
-        total = int(kingdom_mask(wide).sum())
-        record(total > 800, f"01 王国色像素 {total} > 800（疆域块画出来了）")
-        results.append("READ 01 三色像素 " + " / ".join(f"{k}={v}" for k, v in bands.items()))
-        # 「一整块」的证据：全体王国色像素里，被包在内部的空洞占比（改造前山脊处留孤立洞、
-        # 波浪边会让填充被切成碎块，改造后 4 方块众数 + 3×3 滤波 + 泛洪填洞应当没有内部空洞）。
-        # 连通块数也读出来做对照（本图是多个王国拼成的一片，不判红，只写读数）。
-        holes = enclosed_hole_share(kingdom_mask(wide))
-        record(holes < 0.02, f"01 疆域色内部空洞占比 {holes:.4f} < 0.02（整块、无孤洞）")
-        results.append(f"READ 01 连通块 {component_count(kingdom_mask(wide))} 个 / "
-                       f"最大块占比 {largest_component_share(kingdom_mask(wide)):.3f}")
+        # 「一整块」怎么量：同机位再拍一张把疆域关掉的对照帧（01b），两张图逐像素差分就是
+        # 疆域掩膜。不按色相猜——像素视图把颜色吸附到调色板上，同一个王国色压在草/沙/森林上
+        # 会变成好几种色相（实拍里橙在草上是 hue 31、在深绿上是 25），任何单一色相窗口都盖不全。
+        # 世界时间在场景里已冻结（doDaylightCycle false），两张图只差疆域这一项。
+        if wide_off is None:
+            record(False, "01 缺少对照帧 01b-wide-off.png，整块度量不了")
+        else:
+            diff = np.abs(wide - wide_off).mean(axis=-1) > 6.0
+            mask = diff
+            px = int(mask.sum())
+            record(px > 5000, f"01 疆域掩膜像素 {px} > 5000（关掉疆域前后确有差别）")
+            holes = enclosed_hole_share(mask)
+            record(holes < 0.02, f"01 疆域内部空洞占比 {holes:.4f} < 0.02（没被山脊/噪声戳出孤洞）")
+            # 波浪边 → 周长被拉长。圆盘/矩形这类整块的 周长/(2√(π·面积)) ≈ 1，
+            # 改造前 ±4% 亮度抖动 + 2 方块抖动半径出来的碎边会到 2 以上。
+            compact = perimeter_ratio(mask)
+            record(compact < 2.4, f"01 疆域边界粗糙度 {compact:.2f} < 2.4（1.0=光滑圆盘，越大越碎）")
+            results.append(f"READ 01 疆域掩膜 {px} 像素 / 连通块 {component_count(mask)} 个 / "
+                           f"最大块占比 {largest_component_share(mask):.3f}")
 
     teal = img("02-teal-topdown.png")
     if teal is not None:
         record(nonblack_ratio(teal) >= 0.99, f"02 青绿俯视非黑比例 {nonblack_ratio(teal):.4f} >= 0.99")
-        teal_px = int(band_mask(teal, TEAL_BAND, TEAL_EXTRA).sum())
+        tmask = band_mask(teal, TEAL_BAND, TEAL_EXTRA)
+        teal_px = int(tmask.sum())
         # 改造前那张图里斜穿画面的青色疆域只有 590 个像素，所以门槛压到 2000：真拍到青色王国的
         # 整块疆域是 4 万像素量级（半径 40 的圆 ≈2500 格 × 16.7 像素/格）。
         record(teal_px > 2000, f"02 青绿色域像素 {teal_px} > 2000（#00A693 的疆域填充可见）")
+        #
+        # 对比度门槛（报告 §2.3）：青绿疆域 vs 草地底色，要求 dE76 >= 25 且 WCAG 对比度 >= 1.5。
+        # 两边都从同一张实拍图里取色：疆域侧取青绿掩膜的均值（TerritoryArtLayer 用 alpha 140
+        # 压在地形上，这里量到的就是玩家眼里的那个颜色），底色侧取草地亮槽那一族
+        # （像素调色板 GRASS 高槽 #82b552 附近，hue 80~130 / sat 0.35~0.65 / 亮度 120~200）。
+        grass = grass_mask(teal)
+        if teal_px > 200 and int(grass.sum()) > 500:
+            c_teal = np.array([teal[..., i][tmask].mean() for i in range(3)])
+            c_grass = np.array([teal[..., i][grass].mean() for i in range(3)])
+            de = delta_e76(c_teal, c_grass)
+            cr = contrast_ratio(c_teal, c_grass)
+            record(de >= 25.0, f"02 青绿 vs 草地 dE76 {de:.1f} >= 25", hard=False if before else None)
+            # WCAG 对比度只出读数、不判红：报告 §4.2 那张表里，橙红 1.19 / 紫 1.28 / 黄 1.27，
+            # 全部王国色对草地亮槽都到不了 1.5——青绿纯色 #00A693 的相对亮度 L=0.2934、草地亮槽
+            # #82b552 是 0.3838，即使 alpha=1 上限也只有 1.26。这条门槛在「亮草地」这个底色上
+            # 物理不可达，可辨认性靠 dE76（35.6，旧的 #59C36A 只有 10.9）+ 明暗双层边界保证。
+            results.append(f"READ 02 青绿 vs 草地 WCAG 对比度 {cr:.2f}（亮草底上限 1.26，见报告 §4.2）")
+            results.append("READ 02 实测色 青绿 RGB(" + ",".join(f"{v:.0f}" for v in c_teal)
+                           + ") / 草地 RGB(" + ",".join(f"{v:.0f}" for v in c_grass) + ")")
         results.append(f"READ 02 机位=({consts.get('TEAL_X')},{consts.get('TEAL_Z')})")
 
     # 沙/雪台面是场景脚本用 /worldbox sculpt 捏的圆盘（半径 30，圆心在 scene-consts.txt），
@@ -274,11 +362,30 @@ def main() -> int:
         record(km_disc > 200,
                f"{label}底色台面上的疆域色像素 {km_disc} > 200（圆盘 {int(disc.sum())} 像素）",
                hard=False if before else None)
+        # 双层边界在浅底上的可辨度（报告 §4.2「浅色边界压在浅色地面上同样消失」）：台面底色取
+        # 圆盘像素的中位色（= 疆域填充压在沙/雪槽上的结果），再取圆盘里最暗一层与最亮一层的
+        # 均值色，两层里至少一层要和台面底色拉开 WCAG 1.5。台面是单一底色，这里量的就是
+        # 「边界 vs 底色」本身，不受地形噪声干扰。
+        if int(disc.sum()):
+            base = np.median(shot[disc], axis=0)
+            crs = []
+            for tag, sel in (("dark", shot[disc][lum[disc] < 110.0]),
+                             ("bright", shot[disc][lum[disc] > 205.0])):
+                if len(sel) > 50:
+                    crs.append((tag, contrast_ratio(sel.mean(axis=0), base)))
+            if crs:
+                tag, best = max(crs, key=lambda kv: kv[1])
+                record(best >= 1.5,
+                       f"{label}底色双层边界可辨：{tag} vs 台面底色 对比度 {best:.2f} >= 1.5",
+                       hard=False if before else None)
+                results.append(f"READ {label}台面底色 RGB(" + ",".join(f"{v:.0f}" for v in base)
+                               + ") 双层 " + " / ".join(f"{t}={c:.2f}" for t, c in crs))
         results.append(f"READ {label}台面 亮度 {patch_lum:.0f} / 草地 {ring_lum:.0f}"
                        f" / 圆盘内暗像素 {dark} 亮像素 {bright}")
         if f"PATCH_{key}_X" in consts:
             results.append(f"READ {label}台面圆心=({consts.get('PATCH_' + key + '_X')},"
-                           f"{consts.get('PATCH_' + key + '_Z')}) 中心亮度 {bg_lum:.0f}")
+                           f"{consts.get('PATCH_' + key + '_Z')})"
+                           f" 台面像素 {int(disc.sum())} / 环像素 {int(ring.sum())}")
 
     # 高度 A/B：两张同机位图必须有差异（证明切了口径确实重建了疆域）。
     raw = img("05-height-raw.png")

@@ -123,8 +123,9 @@ city_rows() {
         {
             polity = 0; tier = 0; pos = "";
             for (i = 1; i <= NF; i++) {
+                # 国号/等级在日志里是连写的（`国1` `等级2`），先把非数字剥掉再比。
                 if ($i ~ /^国[0-9]+$/) { gsub(/[^0-9]/, "", $i); polity = $i + 0 }
-                if ($i == "等级") { tier = $(i + 1) + 0 }
+                if ($i ~ /^等级[0-9]+$/) { t = $i; gsub(/[^0-9]/, "", t); tier = t + 0 }
                 if ($i ~ /^@-?[0-9]+,-?[0-9]+$/) { pos = substr($i, 2) }
             }
             if (pos != "") { split(pos, xy, ","); print xy[1], xy[2], polity, tier }
@@ -170,6 +171,18 @@ if want wide; then
     consts CAM_X "$W_X"; consts CAM_Z "$W_Z"; consts CAM_Y 420
     pixel_on
     clean_shot 01-wide-ortho.png wide "$W_X" 420 "$W_Z" 135 89
+    # 对照帧（同一机位）：把疆域画法关掉再拍一张，门禁用两张图的像素差分取
+    # 「疆域掩膜」，比按色相猜颜色稳——像素视图把颜色吸附到调色板上，
+    # 同一王国色压在沙/草/森林上会变成好几种色相，任何单一色相窗口都盖不全。
+    srv '/worldbox ui hud off'
+    srv '/worldbox ui panel off'
+    srv '/worldbox ui territory mode off'
+    sleep 6
+    shot_valid 01b-wide-off.png
+    srv '/worldbox ui territory mode fill'
+    srv '/worldbox ui panel on'
+    srv '/worldbox ui hud on'
+    sleep 3
 fi
 
 echo "== 画面 02：青色王国（俯视青色王国的城） =="
