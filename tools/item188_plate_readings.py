@@ -19,8 +19,15 @@
   `flag_pole_px`（灰蓝旗杆：|r-g|<=45、b>=g、80<=r<=175）。牌身是王国色 ×0.25
   （每通道 <= 63），亮度门槛把牌身本身排除在外；军牌的文字从 38 牌面像素才起，
   所以这条竖带里除了军旗不会有字。
-* `contrast`：差分掩膜内的平均逐像素最大通道差 —— 距离淡出把整块牌往地形里溶，
-  这个值随之下降（改前 near/far 之比 ≈ 1，改后 ≈ 0.3~0.5），是「整块牌一起淡」的像素证据。
+* **`fade_cover`**：整块牌的有效不透明度（0~1），用**回归斜率**估，不被背景亮度污染。
+  合成公式 `on = a·C + (1−a)·off`（C = 牌面自身颜色，a = 整牌 alpha）对 `off` 求斜率
+  就是 `1−a`，所以 `cover = clamp(1 − slope, 0, 1)`。牌身是同一个王国色压暗后的常数，
+  C 不随像素变，斜率估得住；`off`（地形/天空亮度）逐帧不同也照样成立 —— 这是必须的，
+  因为 `contrast` / `fade_mean` 那类绝对差量会被背景亮度带偏（真机上 01-near 89 → 03-mid 52
+  → 04-far 75 反弹：远景天光比近景地面亮得多）。
+  只取牌面矩形**内部**（上下各切 15%、右端切掉 15% 尖端外接边形的空白）避开边角。读数口径：
+  `fade_cover` 改前恒 ≈ 1.0（不做淡化），改后应随距离单调下降（near ≈ 1.0、far ≈ 0.3~0.5）。
+* `contrast` / `fade_mean`：绝对差量，只作辅助读数（见上，会被背景亮度带偏，别当判据）。
 
 牌面像素 → 设备像素只用「牌高 = 20 个牌面像素（`NameplateLayout.PLATE_HEIGHT_PIXELS`）」
 一条换算：`u = h / 20`。透视段牌子是等角尺寸（1 < 距离 < 256 格时牌高恒 ≈25 设备像素，
@@ -106,6 +113,33 @@ def region(rgb: np.ndarray, mask: np.ndarray, box, clip: np.ndarray):
     return sub_rgb[keep]
 
 
+def fade_cover(on: np.ndarray, off: np.ndarray, x0: int, y0: int, x1: int, y1: int):
+    """整块牌的有效不透明度：对 `off` 回归 `on`，斜率就是 `1−a`。
+
+    合成公式 `on = a·C + (1−a)·off` 里 `C`（牌面颜色）在同一块牌上是常数，所以把
+    `on` 对 `off` 拟合直线，斜率天然等于 `1−a`，跟背景本身多亮完全无关 —— 这是
+    `contrast` / `fade_mean` 做不到的（它们是绝对差量，远景天光亮就把读数顶回去）。
+
+    只取矩形**内部**：上下各切 15%、右端切 15%（尖端外接多边形那块空白，不吃差分，
+    混进来会把斜率往 0 拽）。返回 `(cover, slope, n)`，`cover` 夹在 [0,1]。
+    """
+    height, width = on.shape[:2]
+    ix0 = max(0, min(width, x0 + int(round((x1 - x0) * 0.02))))
+    ix1 = max(0, min(width, x0 + int(round((x1 - x0) * 0.85))))
+    iy0 = max(0, min(height, y0 + int(round((y1 - y0) * 0.15))))
+    iy1 = max(0, min(height, y0 + int(round((y1 - y0) * 0.85))))
+    if ix1 <= ix0 or iy1 <= iy0:
+        return None, None, 0
+    a = on[iy0:iy1, ix0:ix1].reshape(-1, 3).mean(axis=1)
+    b = off[iy0:iy1, ix0:ix1].reshape(-1, 3).mean(axis=1)
+    n = int(a.size)
+    denom = float(((b - b.mean()) ** 2).sum())
+    if n < 64 or denom <= 1e-6:
+        return None, None, n
+    slope = float(((b - b.mean()) * (a - a.mean())).sum() / denom)
+    return max(0.0, min(1.0, 1.0 - slope)), slope, n
+
+
 def decor_readings(on: np.ndarray, mask: np.ndarray, box_plate):
     """按牌面像素框量一个牌的面子图元读数。box_plate = (plate 左上 x, plate 中心 y, 宽, 高)。"""
     px, py, w, h = box_plate
@@ -158,7 +192,7 @@ def decor_readings(on: np.ndarray, mask: np.ndarray, box_plate):
     }
 
 
-def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
+def measure_in_box(on: np.ndarray, off: np.ndarray, diff: np.ndarray, mask: np.ndarray,
                    saturation: np.ndarray, box_text: str, gui_scale: float = 1.0):
     """在诊断行给的牌面矩形里就地量那块牌。
 
@@ -199,6 +233,9 @@ def measure_in_box(on: np.ndarray, diff: np.ndarray, mask: np.ndarray,
     plate = base.measure_plate(blob, x0, y0, x1, y1, area, saturation, on)
     plate["contrast"] = round(float(diff[blob].mean()), 2)
     plate["fade_mean"] = round(float(diff[y0:y1, x0:x1].mean()), 2)
+    cover, slope, _ = fade_cover(on, off, x0, y0, x1, y1)
+    plate["fade_cover"] = None if cover is None else round(cover, 3)
+    plate["fade_slope"] = None if slope is None else round(slope, 3)
     plate["picked_by"] = "box"
     plate.update(decor_readings(on, blob, (x0, (y0 + y1) / 2.0, x1 - x0, y1 - y0)))
     return plate
@@ -294,7 +331,7 @@ def main() -> int:
     kingdom = all(plate["text_is_kingdom_color"] for plate in plates) if plates else False
     target = None
     if args.box:
-        target = measure_in_box(on, diff, mask, saturation, args.box, args.gui_scale)
+        target = measure_in_box(on, off, diff, mask, saturation, args.box, args.gui_scale)
     if target is None:
         target = pick_target(plates, args.box, args.gui_scale)
         if args.box and target is not None:
@@ -316,6 +353,7 @@ def main() -> int:
             "gold_corner_px": top["gold_corner_px"],
             "flag_red_px": top["flag_red_px"], "flag_pole_px": top["flag_pole_px"],
             "contrast": top["contrast"], "fade_mean": top.get("fade_mean"),
+            "fade_cover": top.get("fade_cover"), "fade_slope": top.get("fade_slope"),
         },
     }
 
