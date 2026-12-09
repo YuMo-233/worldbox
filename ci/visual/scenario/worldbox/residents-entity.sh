@@ -227,13 +227,15 @@ srv_read 'CAP-COUNT' '#g211cap has' '/scoreboard players get #g211cap g211cap'
 srv_read 'RESIDENTS-COUNT-A' '\[worldbox\] residents count:' '/execute in worldbox:sandbox run worldbox residents count'
 srv_read 'RECYCLE-CAP' '实体回收 residentId=.* reason=cap' '/execute in worldbox:sandbox run worldbox residents count'
 
-# G211-10 的 tick 预算读数：64 个实体都在场时读 NeoForge 的 /forge tps（每维一行 Mean tick time）。
-srv_read 'TPS-SANDBOX' 'worldbox:sandbox.*Mean tick time' '/forge tps'
-# 有没有 Can't keep up!（0 = 没有）
+# G211-10 的 tick 读数：64 个实体都在场时读 NeoForge 的 /neoforge tps
+# （每维一行「<维>: <tps> TPS (<ms> ms/tick)」）。云端跑软件渲染，拍照本身会拖住服务端，
+# 所以这里的读数只当参考；G211-10 的硬断言在 GameTest（g211_tick_budget_with_64_entities）里量。
+srv_read 'TPS-SANDBOX' 'worldbox:sandbox:' '/neoforge tps'
+# Can't keep up! 命中次数（云端渲染/截图会造成停顿，只作诊断）
 KEEPUP=$( { grep -ac "Can't keep up" "$UUID_LOG" 2>/dev/null || true; } )
 printf 'KEEPUP	%s
 ' "${KEEPUP:-0}" >>"$STRUCT"
-srv_read 'KEEPUP-READ' 'Can.t keep up' '/forge tps'
+srv_read 'KEEPUP-READ' 'Can.t keep up' '/neoforge tps'
 # 台面还在、人还有（图只做存档，判据不拿它算数）
 shot_valid 'g211e-cap.png'
 
