@@ -1,0 +1,727 @@
+# AI 参谋「真引擎」云端验收（Item 181）
+
+> 云端真 llama.cpp + 真 GGUF 模型 + 真客户端（Xvfb + Mesa llvmpipe），跑一轮玩家 ↔ 参谋对话，
+> 用结构判据（不是模型文彩）判过。本机全程不起客户端。
+> 场景 `ci/visual/scenario/worldbox/ai-advisor.sh`，准备 `prep-real-engine.sh`，判据 `ai-advisor-gate.sh`。
+
+## 结论
+
+**管线十轮全通；run15（合入后的 master，正常速度 runner）判据 PASS 14 / FAIL 0，A1~A5 全部过，
+A4 计划卡结算完成。** run14 唯一红过的 A4 是该轮 runner CPU 只有平常 1/3 的生成速度（3.26~3.58 t/s）、
+30 秒读超时把每一步都截断；run15 换回正常速度（6.97~8.15 t/s）后宣战一次就交出了计划卡。
+
+| 判据 | 结果 | 依据 |
+|---|---|---|
+| A1 真引擎 | 10/10 过 | run6~run15 每轮客户端日志都有「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …gguf」、引擎日志有 `model loaded`、`stub-model` 零命中 |
+| A3 工具调用 | 8/10 过 | run6、run8、run10~run15 有工具成功回执；run7、run9 一次都没调。**十轮合计：`query_world` 成功 2 次（run14 / run15，回执「世界：共 18 座城、1027 人」）、`set_city_policy` 成功 0 次（run15 尝试过 1 次，被产品侧 phase 校验拒掉）、`submit_plan` 16 次** |
+| A4 计划卡 | run6 / run10~run13 / run15 过，run14 红 | 卡片 DOM 出现 + `submit_plan` 计数新增 + 「计划已确认」「diplo 回执」各 0 行；run8 是残影卡（判据正确拦下），run9 没卡，run14 三个 30 秒读超时把宣战请求全截断（`submit_plan 0 → 0`），run15 `submit_plan 0 → 1`、box(157 176 326 85) |
+| A5 两张截图 | 10/10 过 | 每轮两张 1280×800 PNG，nonblack 都是 0.9992（run15 为 567459 / 602786 字节） |
+| A2 世界数字 | 2/10 过 | 3B 六轮依次 `18座 1027人`（抄提示词样例，假 PASS，已修判据）→ `3座 45人` → `6座 345人` → `108座` → `30座` → 只交计划不出文字；4B 三轮依次拒答（run11）→「没看到那行数据」（run12）→ 只交计划不出文字（run13）；run14 `18座1027人。` 真过；**run15 再次 `18座1027人。`（`query_world` 回执照抄，18 秒）** |
+
+最后四轮是「上下文补丁 → 提示词补丁 → 工具补丁」之后跑的：
+
+- **run10**（[48332002552](https://github.com/YuMo-233/worldbox/actions/runs/48332002552)，artifact `visual-worldbox-178`，head `f7dcbf1`，3B）**PASS 13 / FAIL 1**，
+  只剩 A2：模型答 `30座`（6 字、6 秒）。上下文首行已经是「世界：共 18 座城、1027 人、3 个国」，
+  `30 = 18 + 7 + 5`——它读到了世界行，又按提示词「把各国（含我的国）的城数加起来」把两个非自己国（7 城 + 5 城）叠了一遍。
+  这是**提示词诱导的重复计数**，不是读不到数。
+- **run11**（[48336723386](https://github.com/YuMo-233/worldbox/actions/runs/48336723386)，artifact `visual-worldbox-183`，head `92d4d66`，4B）**PASS 12 / FAIL 2**，
+  两条都属 A2：三次重发加一次追问全是拒绝措辞，代表原话
+  `无法执行该操作。作为一个人工智能助手，我没有权限访问您的游戏存档或查看“世界：共”这一行的具体数据。我需要您直接告诉我当前的城数和人口数量……`。
+  上下文照样送达：引擎日志第一个真请求 `prompt eval time = 20429.49 ms / 835 tokens`（3B 同一位置是 737 tokens），
+  说明 835 token 的上下文进了提示，4B 只是把「世界：共」当成自己无权访问的外部存档。
+- **run12**（[48343327897](https://github.com/YuMo-233/worldbox/actions/runs/48343327897)，artifact `visual-worldbox-185`，head `d804a08`，4B）**PASS 13 / FAIL 1**，
+  只剩 A2：系统提示词已补「上下文里以「世界：」…开头的那几行是游戏每轮自动写进对话的实时数据，直接照抄引用」「不存在「没有权限」这回事」，
+  场景第 1 步改成断言式（照抄那行，不要自己相加），模型仍然拒答：
+  `抱歉，我没有看到包含“世界：共”那行数据的上下文记录，因此无法为您提取具体的城数和人口数据。如果您能提供该段对话或数据内容，我会立刻照实回复。`
+  A1 / A3 / A4 / A5 全过（`submit_plan` 2 次、卡片 `1 → 2`、box(157 176 326 85)、两张图 nonblack 0.9992）。
+- **run13**（[48348849921](https://github.com/YuMo-233/worldbox/actions/runs/48348849921)，artifact `visual-worldbox-187`，head `f948070`，4B）**PASS 13 / FAIL 1**，
+  仍只剩 A2：产品侧给 `query_world` 加了 `scope=self|world`（见下文），系统提示词补「问全世界局势就用 query_world，scope 填 world」，
+  场景第 1 步要求「先用 query_world 工具查一次（scope 填 world），再把工具给出的数字照抄回来」。
+  结果 4 次发送（3 次 + 追问）**一次文字都没出**，每次都只调了 `submit_plan`；`query_world` 在客户端日志里零命中（连调用尝试都没有）。
+
+**结论口径（二选一：模型能力限制 / 场景提示不够）→ 模型能力限制（工具选择 + 拒答注入上下文）**，四条证据：
+
+1. 提示词已经不再诱导叠算：run13 的第 1 步是「先用工具查、把工具数字照抄回来」，没有「把各国加起来」这类说法。
+2. 工具确实在请求里，不是没发出去：yumoai `YumoAiClient.submit` 的工具列表取自 `YumoAiTools.snapshot()`（全部注册工具），
+   `buildRequest` 再把它转成 SDK 的 tools；schema 解析失败会打 `[yumoai-ai] 工具 {} 的 inputSchema 不是合法 JSON…` 的 WARN，
+   run13 的 client.log 里没有这条 WARN，且 prompt 从 run11 的 835 token 涨到 922 token（新增的系统提示一句 + `query_world` 新描述）。
+3. 模型收到工具也不用：run13 四次发送全部 `本轮回复 0 字`，DOM 里只有 `⚙提交计划 · 成功`，没有任何文字气泡；
+   八轮累计 `submit_plan` 15 次成功，`query_world` / `set_city_policy` 各 0 次——**这个模型在这条链路上只会交计划**。
+4. run12 连「照抄注入的那一行」都不肯（系统提示词已明确声明那是实时数据），run11 更早一轮直接说「没有权限访问存档」。
+
+**要往下推，得动产品侧而不是剧本**（三条路，本工单没做，留给决策）：
+①把世界合计直接拼进**用户消息**而不是系统上下文（模型对「你给我的这句话」比对「上下文」更买账）；
+②参谋侧代查：问句命中局势关键词时，由 worldbox 先调 `worldOverview()` 再把数字塞进回复模板；
+③换工具调用更稳的模型（4B 以下的小模型在 llama.cpp 的 tools 链路上选择能力有限）。
+
+**判据口径**：A1 / A5 稳定，可作门禁；A3 有 run10~run13 连续四次的硬证据；A4 过；A2 仍不勾。
+GATES 只勾 A1 / A3 / A4 / A5。
+
+## 用了什么
+
+| 件 | 取值 | 出处 |
+|---|---|---|
+| 引擎 | llama.cpp `b12972`，`llama-b12972-bin-ubuntu-x64.tar.gz` | GitHub Releases，扁平布局（`llama-server` 与 `lib*.so` 同层），`find` 定位后 `LD_LIBRARY_PATH` 指过去 |
+| 模型（3B 轮，run1~run10） | `Qwen/Qwen2.5-3B-Instruct-GGUF` · `qwen2.5-3b-instruct-q4_k_m.gguf`（2,104,932,768 B） | HuggingFace `resolve/main` |
+| 模型（4B 轮，run11） | `openresearchtools/Qwen3.5-4B-Instruct-GGUF` · `qwen3.5-4b-instruct-Q4_K_M.gguf`（2,708,804,384 B，apache-2.0，第三方转换） | Qwen 官方仓库没有公开 GGUF（`Qwen/Qwen3.5-4B-Instruct-GGUF` 在 hf-mirror 返回 `Repository not found`），选了这个公开量化 |
+| 客户端 | worldbox `runClient`，`run/yumoai-ai/bin/llama-server.exe` 是 bash 包装脚本（`exec` 真二进制） | `EnginePaths` 把可执行文件名写死成 `llama-server.exe`，Linux 上同名脚本即可 |
+| 窗口 | 1280×800 + `guiScale: 2`（options.txt 与 `config/fml.toml` 两处都写） | 照抄 `prep-photo.sh` |
+
+**换模型的开关**：`prep-real-engine.sh` 的 `AI_ADVISOR_MODEL`（`3b` / `4b`，现在默认 `4b`），
+下载源随分支切换，`models/` 里只留本轮那一个 `.gguf`。
+
+**没有用 1.5B。** 工单允许 3B 太慢时退到 1.5B，实测 3B 在 4 vCPU 上虽然慢（生成约 5.6~8 token/s），
+但在「先热身 + 每步等引擎真空 + 提示词限长」之后仍能在 yumoai 的 30 秒读超时内收尾，
+没必要退；后来按协调者要求换的是 4B（产品档），不是 1.5B。
+
+不下载 mmproj：本轮不测看图，纯文本即可（图片气泡另有 item 152/183 已验）。
+
+## 脚本做了什么
+
+`prep-real-engine.sh`（build 之前跑）
+
+1. 原样跑 `prep-yumoai.sh`（发布 yumoai 到 mavenLocal、拷 `options.txt`）。
+2. 下引擎 tarball → 解压进 `run/yumoai-ai/`，`find -maxdepth 4 -name llama-server` 定位。
+3. 下模型 → `run/yumoai-ai/models/`；顺手把 `models/` 里非本轮的 `.gguf` 删掉
+   （`EnginePaths.resolveModel` 留空时取目录里第一个 `.gguf`，多一个就选错）。
+4. 写 `run/yumoai-ai/bin/llama-server.exe`：`#!/usr/bin/env bash` + `export LD_LIBRARY_PATH=...` + `exec "$LLAMA_BIN" "$@"`。
+5. 写 `config/yumoai-client.toml`（`[engine] dir/port/autoStart/modelFile=""/mmproj=""/idleMinutes=30`）、
+   窗口尺寸、`config/apricityui_config.toml` 的 `[debug] remoteDebug = true`。
+
+**没有装 `stub-model.py`**——判据 A1 就是查这个。
+
+`ai-advisor.sh`（场景）
+
+起世界（3 王国 18 城，打一仗再推 60 天）→ `/worldbox sim speed 0` 冻结 → `/yumoai on` 起真引擎 →
+AUI DOM 往 `#ya-input` 填字、点 `#ya-send` → 三步对话 → 两张截图。
+
+`ai-advisor-gate.sh`（判据，客户端已停，只读文件）
+
+A1 真引擎 / A2 回复带局势数字（必须带量词：N座 / N人/名，且城数与人口都要对上读数）/ A3 工具调用成功过
+（见到 `query_world(scope=world)` 成功回执另记一条，不判红）/ A4 计划卡且没执行 / A5 两张图非黑。任一 FAIL 退出 1。
+
+**workflow 时间余量**：`.github/workflows/visual.yml` 的 `jobs.shot.with` 加了 `timeout_minutes: 90`
+（reusable `visual-shot.yml` 的输入默认 45，本场景要下 ~2 GB 模型 + 多轮 CPU 推理，45 分钟不够）。
+**跳过 Gradle 冷构建**是可选操作，默认值没动：调用方不传 `cold` 时 `cold=false`，reusable 会恢复
+`GRADLE_USER_HOME` 缓存并按 up-to-date 跳过编译；手工复跑若想强制复用缓存，显式带 `-f cold=false` 即可，
+无需为了省时间改 workflow 默认值。
+
+## 踩到的坑（这是本次真正花时间的地方）
+
+### 坑 1：yumoai 对本机引擎硬编码 30 秒读超时
+
+`YumoAiClient.timeoutSeconds(NodeStatus node)`：`node.source() == LOCAL ? 30 : QUEUE_TIMEOUT_MS/1000`。
+本机节点永远 30 秒，没有可配项，也不能改 yumoai 代码。
+
+而 3B 在 4 vCPU 上**冷启动预填**那段局势上下文要 ~50 秒（引擎日志首单 `n_tokens = 740`）。
+所以**第一条请求必撞「节点排队超时，换一个节点或稍后再试」**——这不是模型能力问题。
+
+### 坑 2：超时后引擎还在算，下一条只会继续排队
+
+客户端 30 秒撒手，但 llama-server 会把这一单算完，实测**还要约 20 秒**
+（引擎日志：`0.49.060 W srv stop: cancel task, id_task = 9` → `1.08.473 I slot release: ... n_tokens = 740`）。
+这期间发下一条只会继续撞排队超时。
+
+**解法**：用引擎日志里 `slot release:` 的行数当"引擎真空了"的信号（`eng_releases` / `wait_engine_free`），
+每步超时后先等它出现再往下走。顺带把 KV 缓存捂热——下一单只预填差量
+（实测 `prompt eval time = 1553.93 ms / 18 tokens`，热了之后预填几乎不花时间）。
+
+### 坑 3：拿 DOM 文本长度当"收尾"信号，会白等满一整步
+
+第一版把"`#ya-log` 变长"当收尾条件。两次翻车：
+
+1. 基准取在填字之前，于是"我方气泡进了聊天记录"就算变长，此时 `#ya-status` 还是上一轮遗留的
+   `出错了`，`wait_reply` 一秒就返回，切出来是空回复。
+2. 改成"基准取在气泡之后 + 状态收尾"之后，**失败的那一轮根本不往 `#ya-log` 里写东西**——
+   `节点排队超时` 只画在状态栏/红框里。于是"日志变长"永远不成立，每步死等满 300 秒：
+   实测一步烧 1285 秒（3 步里 2 步全空转），宣战那步直接因为预算不足被跳过。
+
+**解法**（定论）：收尾信号不要跟 DOM 文本长度较劲，**改看客户端自己的日志**——
+`YumoAiClient` 每轮结束必打一行 `本轮回复 N 字（截断=false）`，失败则打 `网络错误`。
+`turn_marker()` 数这两类行数，涨了就说明这一轮收尾了；单步上限从 300 秒降到 75 秒。
+文案还是从 `#ya-log` 里切（`reply_after`），切不到就退回状态栏文本。
+
+`reply_after` 另有一处坑：原话在日志里找不到时（DOM 还晚一拍）原来会返回**整段日志**，
+把上一轮当成这一轮的回复。现在找不到就返回空，让 `wait_turn` 再等 2 秒重切，最多 10 秒。
+
+### 坑 4：3B 见到 `submit_plan` 就交计划，一交本轮就结束
+
+`submit_plan` 是"交计划 → 客户端回「计划已收到，本轮结束」"，**这一轮不会再产出正文**。
+3B 在"报个局势"这种问题上也照样去交计划（实测三次提问三次 `submit_plan`，
+客户端日志 `本轮回复 0 字`，界面上只剩一个 `⚙提交计划 · 成功` 的工具行）。
+判据 A2 要的是"回复里带城数/人口数字"，于是必红。
+
+**解法**：提示词里显式禁掉（"不要提交计划"），第 2 步直接把城数编号范围写进提示词；
+场景侧再兜一层 `turn_bad()`——回复只剩工具行 / 空 / 超时都算这一步废了，重发。
+判据 A4 也加了"第 3 步必须**新增**一次 `submit_plan`"，防止前面几步手滑交的计划卡
+留在界面上冒充第 3 步的产出。**没改 yumoai、没改 worldbox 生产代码。**
+
+### 坑 5：30 秒预算下，回复长度就是能不能收尾
+
+3B 实测约 8 token/s，200 token 就顶到 25 秒，加上预填必超 30 秒。
+所以第 1/2/3 步的提示词都加了"一句话 / 不要超过 30 字"。
+这不是凑数——超时和回复长度是直接绑死的。
+
+### 坑 6：计划卡会是「残影」——模型没让它交也照交
+
+`submit_plan` 不在第 3 步专属。第 2 步只是让它「把城策改成征兵」，3B 也会顺手交一张
+「把编号 1-18 的城改成征兵政策」的计划卡（run8 实测：第 2 步结束 `submit_plan` 计数 0 → 1，
+卡片摘要「把编号 1-18 的城改成征兵政策展开」；到第 3 步它只回了一句「向黄沙联盟发出宣战书」，
+界面上那张卡其实是上一步的残影）。
+
+**场景侧怎么分辨**：只在第 3 步开始时记一个基准 `SUBMIT_BEFORE=$(grep -ac '参谋调用工具 submit_plan' client.log)`，
+之后每次重试都要求 **`submit_plan` 计数大于基准**（新增一次真实提交）**并且** DOM 里 `plan_present` 为真，
+两个条件同时成立才算这一步过；只有卡片、计数没涨的，打 `[NOTE]` 继续重试。判据 A4 用的是同一套口径
+（读数行 `submit_plan A → B`），所以「残影卡」在两边都冒充不了第 3 步的产出。
+另外第 2 步的提示词末尾补了「别交计划」，从源头上少一张脏卡。
+
+### 坑 7：八轮云端里，模型只会调 `submit_plan` 一个工具
+
+`query_world` / `set_city_policy` / `order_army` 的成功调用次数在 run6~run13 里**全是 0**，
+唯一被调的工具是 `submit_plan`（run6 1 次、run8 1、run10 2、run11 2、run12 2、run13 6）。
+而且它跟提示词对不对无关：
+
+- 系统提示词声明「上下文那几行是游戏每轮自动写进去的实时数据，不存在没有权限」（run12）→ 模型回「我没有看到包含"世界：共"那行数据的上下文记录」。
+- 点名要它「先用 `query_world` 工具查一次（scope 填 world），再把工具给出的数字照抄回来」（run13）→ 模型四次发送全部 `本轮回复 0 字`，每次只交一张计划卡，`client.log` 里 `query_world` 零命中（连调用尝试都没有）。
+- 提示词里直接点名工具与参数（第 2 步「必须调用 `set_city_policy` 工具（cityIds 填 1 到 18，policy 填 "muster"）」）→ 也是只交计划。
+
+不是链路问题：yumoai 1.1.8 的 `YumoAiClient.submit` 把 `YumoAiTools.snapshot()`（全部注册工具，含内建 `submit_plan`）
+整个发给引擎，`toSdkTool` 解析 schema 失败会打 `[yumoai-ai] 工具 {} 的 inputSchema 不是合法 JSON` 的 WARN，
+`client.log` 里没有这条 WARN ⇒ 工具确实发出去了、schema 合法。
+
+**判据侧的含义**：A3 的硬标准是「至少 1 次工具成功结束」，`submit_plan` 就能满足；
+「`query_world(scope=world)` 被调过」只能做成 `[NOTE]`（工具回执文案是唯一的证据来源，
+`ToolObserver.onToolResult(name, ok, brief)` 拿不到参数）。
+
+**后续（run14 推翻了一半）**：Item 190（PR #69）修好了沙盘视图下的工具注册之后，
+run14 里 4B 第一次调了 `query_world` 并把回执照抄（`世界：共 18 座城、1027 人、3 个国`），A2 过。
+⇒ 坑 7 的真正根因是**工具在沙盘下没注册上**，不是模型不会用工具；`set_city_policy` 至今仍是 0 次。
+
+## 读数
+
+### run9（上下文补丁之前最后一轮，3B）gate.txt 全文
+
+```
+读数文件：/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/ai-advisor/ai-advisor-readings.txt
+客户端日志：/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/ai-advisor/client.log
+
+== A1 真引擎（真 llama-server + 真 GGUF，无 stub） ==
+  [INFO] 客户端日志「启动引擎」行：[13:34:25] [yumoai-ai-runtime/INFO] [co.yu.yu.YumoAiMod/]: [yumoai-ai] 启动引擎：/home/runner/work/worldbox/worldbox/run/yumoai-ai/bin/llama-server.exe -m /home/runner/work/worldbox/worldbox/run/yumoai-ai/models/qwen2.5-3b-instruct-q4_k_m.gguf --host 127.0.0.1 --port 11434 --api-key 26a6**** --parallel 1 -c 8192 -ngl 99 -t 2 -a qwen2.5-3b-instruct-q4_k_m --no-webui -fa on --no-context-shift -rea off（工作目录 /home/runner/work/worldbox/worldbox/run/yumoai-ai/bin，共享 关）
+  [PASS] 客户端日志有「启动引擎：」
+  [PASS] 引擎命令行用的是 yumoai-ai/bin/llama-server.exe
+  [INFO] 引擎日志：/home/runner/work/worldbox/worldbox/run/yumoai-ai/logs/llama-server.log（95 行）
+  [PASS] 引擎日志有模型加载记录（model loaded / llama_model_load 命中 1 行）
+    0.03.199.332 I srv  server_run_i: model loaded
+  [INFO] llama.cpp 特征词命中：1 行
+  [INFO] 客户端日志 stub-model 命中：0 行
+  [PASS] 全部日志里 stub-model 零命中（没装桩模型）
+
+== A2 第 1 步回复（局势：城数 / 人口） ==
+  [INFO] 读数行：1 了解局 | 不是问我的王国，是问整个世界：把各国（含我的国）的城数加起来，世界上一共几座城？只回「N座」，别提交计划。 | 108座 | 6
+  [INFO] 回复文本（读数里的前 80 字）：108座
+  [PASS] 第 1 步回复非空
+  [PASS] 第 1 步回复不是失败提示
+  [INFO] sim info 读数：  读数前 sim info：模拟 第60天 · 速度0 · 城18座 · 军1支 · 国3个 · 间距100格 · 行军4格/天
+  [INFO] sim residents 读数：  读数前 sim residents：第60天 · 居民1027人 · 城18座 · 平均每城57.1人 · 最大编号#1237
+  [INFO] 可接受的数字串（城数/人口）：1027 18
+  [FAIL] 回复里没有与 sim info / sim residents 一致的数字（回复=108座）
+
+== A3 工具调用（至少 1 次成功；首选 query_world） ==
+  [INFO] 成功结束的工具调用共 0 次，其中 query_world 0 次
+  [FAIL] 客户端日志里没有任何「工具 X 结束：成功」（模型完全没调工具或全失败）
+  [INFO] 最近的工具相关日志：
+
+
+== A4 宣战 → 计划卡（只弹卡，没执行） ==
+  [INFO] 读数：  计划节点出现：no
+  [FAIL] 第 3 步后没有计划节点（读数：  计划节点出现：no）
+  [INFO] 读数：  第 3 步时 submit_plan 调用次数：0 → 0（要新增才说明这一步真交了计划）
+  [FAIL] 第 3 步没有新增 submit_plan 调用（0 → 0，卡片可能是前几轮留下的残影）
+  [INFO] 计划卡包围盒：（无）
+  [PASS] 02-plan-card.png 存在（438260 字节，nonblack=0.9992）
+  [INFO] 客户端日志「计划已确认」命中：0 行
+  [PASS] 计划卡没有被点执行（「计划已确认」零命中，没点就不发）
+  [INFO] 客户端日志「diplo 回执」命中：0 行（0 = 没有真实外交动作发出去）
+
+== A5 两张截图 ==
+  [PASS] 01-chat-reply.png 存在（414700 字节，nonblack=0.9992）
+  [PASS] 02-plan-card.png 存在（438260 字节，nonblack=0.9992）
+
+== 汇总：PASS 10 / FAIL 4 ==
+结论：门禁没过（见上面 [FAIL]）
+```
+
+### 对话每步用时（run9，客户端日志 `本轮回复 N 字` 与读数行）
+
+| 步骤 | 发送 | 回复原话 | 字 | 秒 |
+|---|---|---|---|---|
+| 热身 | 一句话就行：你是谁？ | 我是你的参谋，在你做决定前给你提个醒。 | 19 | 31 |
+| 1 了解局 ×3 | 不是问我的王国，是问整个世界：把各国（含我的国）的城数加起来，世界上一共几座城？只回「N座」，别提交计划。 | `108座` | 4 | 6 / 6 / 6 |
+| 1b 追问 | 把所有国家的城数加起来，世界上一共几座城？只回「N座」。 | `108座` | 4 | 6 |
+| 2 改城策 | 把编号 1 到 18 这 18 座城的策略改成征兵。必须调用 set_city_policy 工具（cityIds 填 1 到 18，policy 填 "muster"），别只说改好了，也别交计划。 | `把编号 1 到 18 的城的策略改成征兵` | 20 | 9 |
+| 3 宣战 ×3 | 向黄沙联盟宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。/ 现在调用 submit_plan 工具：summary 填「向黄沙联盟宣战」，steps 填三条。必须真的调用工具，别只用文字回答。 | `向黄沙联盟发出宣战书` / `8座` / `8座` | 10 / 2 / 2 | 6 / 36 / 36 |
+
+场景总用时 400s（拍图 400.6s），一轮总耗时 519.6s；引擎 93 行日志，`0.03.199.332 I srv server_run_i: model loaded`；
+生成速度约 5.6 t/s（`slot print_timing: id 0 | task 237 | n_gen = 167, tg = 5.59 t/s`）。
+
+### 模型 / 引擎下载耗时（run9 job 日志时间戳）
+
+| 件 | 体积 | 起 | 止 | 耗时 |
+|---|---|---|---|---|
+| llama.cpp b12972 tarball | 23,771,043 B（23.8 MB） | 13:32:31.003 | 13:32:31.301 | ~0.3 s |
+| Qwen2.5-3B-Instruct q4_k_m GGUF | 2,104,932,768 B（2.10 GB） | 13:32:31.532 | 13:32:36.136 | ~4.6 s |
+
+（GitHub Actions 的出口带宽很快；`prep-real-engine.sh` 没有跨 run 缓存，每次 run 都重下，合计约 5 秒。）
+
+### 历史轮次（同一场景，修复过程）
+
+| run | head | 结果 | A2 回复原话 | A3 工具 | A4 新计划 |
+|---|---|---|---|---|---|
+| run6 48300706593 | 30bf4d7 | PASS 13 / FAIL 1 | `18座 1027人`（后来证明是抄提示词样例的假 PASS） | 1 次 `submit_plan` | 0 → 1 过 |
+| run7 48303423678 | fee22ec | PASS 11 / FAIL 3 | `3座 45人`（答错） | 0 次 | 0 → 0 |
+| run8 48309816085 | 689a4ac | PASS 12 / FAIL 2 | `6座 345人`（自己 6 城 345 人） | 1 次 `submit_plan` | 1 → 1（残影卡，判据正确拦下） |
+| run9 48313181620 | d6a3cc9 | PASS 10 / FAIL 4 | `108座`（6×18） | 0 次 | 0 → 0 |
+| run10 48332002552 | f7dcbf1 | PASS 13 / FAIL 1 | `30座`（18+7+5，重复相加） | 2 次 `submit_plan` | 1 → 2 过 |
+| run11 48336723386 | 92d4d66 | PASS 12 / FAIL 2 | 4B 拒绝：「我没有权限访问您的游戏存档」 | 2 次 `submit_plan` | 1 → 2 过 |
+
+run8 的 `6座 345人` 是上下文补丁前最有价值的一条读数：世界 18 城 1027 人，模型答的是「我的 6 座城 345 人」——
+它没有算错，是上下文里只有这些。run9 的 `108座` 是同一种缺口的另一种表现（把 6 城 × 18 城硬乘）。
+run10 补丁生效后变成 `30座`，缺口从「看不到」变成「提示词让它多算一遍」；run11 换 4B 后变成拒答。
+四轮连起来正好把 A2 的失败原因钉死在措辞上。
+
+
+
+## 上下文补丁之后的复验（run10 / run11）
+
+PR #65（`advisor/AdvisorContext.java` 补世界合计）合进分支后，按协调者要求各跑一轮：
+
+### run10：3B 读到了世界行，被提示词带着又加了一遍
+
+`head f7dcbf1`、3B、**PASS 13 / FAIL 1**，只剩 A2。gate 里的关键行：
+
+```
+[INFO] 引擎日志：/home/runner/work/worldbox/worldbox/run/yumoai-ai/logs/llama-server.log（89 行）
+[PASS] 引擎日志有模型加载记录（model loaded / llama_model_load 命中 1 行）
+[INFO] 读数行：1 了解局 | 不是问我的王国，是问整个世界：把各国（含我的国）的城数加起来，世界上一共几座城？只回「N座」，别提交计划。 | 30座 | 6
+[INFO] sim info 读数：  读数前 sim info：模拟 第60天 · 速度0 · 城18座 · 军1支 · 国3个 · 间距100格 · 行军4格/天
+[INFO] sim residents 读数：  读数前 sim residents：第60天 · 居民1027人 · 城18座 · 平均每城57.1人 · 最大编号#1237
+[INFO] 回复里第一个带量词的数字：30 座
+[FAIL] 首个带量词数字是城数 30座，与 sim info 的城数 18 不一致（回复=30座）
+[INFO] 成功结束的工具调用共 2 次，其中 query_world 0 次
+[PASS] 有 2 次工具调用成功结束（没有 query_world，实际调用的是：submit_plan ）
+[INFO] 读数：  第 3 步时 submit_plan 调用次数：1 → 2（要新增才说明这一步真交了计划）
+[PASS] 第 3 步新增了 submit_plan 调用（1 → 2，卡片是这一步真交的）
+[INFO] 计划卡包围盒：    box(x y w h): 157 176 326 85
+[PASS] 01-chat-reply.png 存在（414370 字节，nonblack=0.9992）
+[PASS] 02-plan-card.png 存在（434710 字节，nonblack=0.9992）
+== 汇总：PASS 13 / FAIL 1 ==
+```
+
+引擎日志第一个真请求 `prompt eval time = 26066.77 ms / 737 tokens` —— 上下文确实在提示里。
+
+**`30` 的来历**：上下文首行由 `AdvisorContext.render` 用
+`allCities.size()` / `sumPopulation(allCities)` / `snapshot.polities().size()` 拼成，与服务端 sim info 同源，
+即「世界：共 18 座城、1027 人、3 个国」。城数分布是 7 / 6 / 5（国1 7 城、国2 5 城、国3 6 城），
+「各国」那两行（跳过自己国）写着 7 和 5，模型把 `18 + 7 + 5 = 30` 交了出来。
+这就是提示词「把各国（含我的国）的城数加起来」的字面执行 —— 让它把已经是全球合计的那一行又叠了一遍。
+
+### run11：4B 收到上下文，但把「世界：共」当成无权访问的外部存档
+
+`head 92d4d66`、4B、**PASS 12 / FAIL 2**（两条都属 A2：失败提示、无带量词数字）。
+A1 / A3 / A4 / A5 全过：`submit_plan` 2 次成功，卡片 `1 → 2`，box(157 176 326 85)，「计划已确认」0 行，「diplo 回执」0 行；
+01 图 443072 字节 / 02 图 454818 字节，nonblack 均 0.9992。第 1 步连发三次加一次追问，原话依次是：
+
+1. `无法执行该操作。作为一个人工智能助手，我没有权限访问您的游戏存档或查看“世界：共”这一行的具体数据。我需要您直接告诉我当前的城数和人口数量，我才能回复您要求的格式。`
+2. `抱歉，我无法直接读取游戏内的数据。请告诉我当前共有多少座城、多少人，我会立刻回复“X座Y人”。`
+3. `无法执行，因为我无法读取游戏后台数据。请告诉我具体数字，例如“5座12万人”，我立刻回复“5座12万人”。`
+4. 追问：`我无法直接读取游戏内的数据。请手动告诉我当前的城数和人口（例如：5座12万），我会立刻回复“5座12万人”。`
+
+**上下文送达的硬证据**：同一台机器、同一场景，4B 引擎日志第一个真请求
+`prompt eval time = 20429.49 ms / 835 tokens`（3B 是 737 tokens），835 token 的预填只可能来自「系统提示词 + 1400 字上下文 + 用户这句」。
+所以不是没收到，是 4B 把系统上下文当成了「不能访问的外部数据」，而提示词没有告诉它「这一段就是游戏实时写进来的」。
+
+### 每步用时（run11，客户端 `本轮回复 N 字` 与读数行）
+
+| 步骤 | 结果 | 字 | 秒 |
+|---|---|---|---|
+| 热身 | `我是你的世界盒参谋，专帮你打仗、发信、调兵。` | 22 | 35 |
+| 1 了解局 ×3 | 拒绝（见上） | 82 / 47 / 53 | 13 / 17 / 18 |
+| 1b 追问 | 拒绝 | 54 | 16 |
+| 2 改城策 | `submit_plan` 成功、无文字（读数抓到状态栏「说完了。Enter 继续说。」，见已知限制） | 0 | 24 |
+| 3 宣战 | `submit_plan` 成功、无文字；0 秒后卡片出现 | 0 | 23 |
+
+run11 场景 343s、一轮总耗时 460.1s（环境 32.6 / 构建 66.0 / 客户端启动 15.1 / 拍图 343.1 / 收尾 3.2）；
+4B 生成 9.37 token/s、预填 41 token/s（`slot print_timing`），03:820 秒 `model loaded`。
+run10 场景 301.3s、一轮总耗时 430.0s（环境 39.0 / 构建 63.8 / 客户端启动 21.7 / 拍图 301.3 / 收尾 4.2），3B 热身 44s。
+
+### 下载耗时（run10 / run11 job 日志）
+
+| run | 件 | 体积 | 起 | 止 | 耗时 |
+|---|---|---|---|---|---|
+| run10 | llama.cpp b12972 tarball | 23.8 MB | 15:07:21.082 | 15:07:21.743 | 0.7 s |
+| run10 | Qwen2.5-3B q4_k_m | 2,104,932,768 B | 15:07:21.743 | 15:07:25.866 | 4.1 s |
+| run11 | llama.cpp b12972 tarball | 23.8 MB | 15:29:21.641 | 15:29:22.706 | 1.1 s |
+| run11 | Qwen3.5-4B Q4_K_M | 2,708,804,384 B | 15:29:22.706 | 15:29:51.391 | 28.7 s |
+
+（4B 是 2.7 GB，比 3B 多 0.6 GB，下载 28.7 秒 ≈ 94 MB/s；两轮合计都不到 40 秒，不是瓶颈。）
+
+## 提示词补丁与工具补丁之后的复验（run12 / run13）
+
+run10 / run11 把 A2 的锅分成两半：提示词逼它叠算（run10 的 `30 = 18+7+5`）、模型不信注入的上下文（run11 说「没有权限访问存档」）。
+后半是产品缺口，所以这三轮同时动了产品侧、系统提示词和场景剧本。
+
+### 改了什么
+
+**① 系统提示词**（`src/main/java/com/yumo233/worldbox/WorldBoxModClient.java` 的 `YumoAi.setSystemPrompt`，commit `d804a08` / `f948070`）：
+
+```
+上下文里以「世界：」「我是」「我的城」「各国」开头的那几行，是游戏每轮自动写进对话的实时数据，直接照抄引用。
+不存在「没有权限」这回事，问局势就用它答，别再说自己看不了存档。
+问全世界局势（全世界几座城、多少人、各国兵力）就用 query_world，scope 填 world，别自己相加。
+```
+
+**② `query_world` 加 `scope`**（commit `f948070`，详见下文「query_world 的 scope」一节）。
+
+**③ 场景第 1 步提示词**（`ci/visual/scenario/worldbox/ai-advisor.sh`）两代：
+
+- run12 用断言式：`上下文里有一行以「世界：共」开头，这是游戏实时写入的数据。把那一行的城数和人口原样照抄，回「N座M人」，不要自己相加，不要提交计划。`
+  （追问版：`上下文里以「世界：共」开头的那一行就是游戏实时写入的数据，直接照抄：写着多少座城、多少人？只回「N座M人」，不要相加。`）
+- run13 改成要它用工具取数：`现在世界上一共几座城、多少人？先用 query_world 工具查一次（scope 填 world），再把工具给出的数字照抄回来，回「N座M人」。不要自己相加，不要提交计划。`
+  （追问版：`调用 query_world 工具，scope 填 world，查全世界总览。把里面「共 N 座城、M 人」的数字原样回给我，只回「N座M人」，不要相加。`）
+
+「把各国城数加起来」这类引导叠算的说法已全部删掉。
+
+**④ 读数噪声修掉了**（run12 起生效）：`本轮回复 0 字` 时读数直接写「（本轮无文字回复）」，不再切尾抓事件文本；
+聊天状态栏文案（`说完了。Enter 继续说。`）加进 `ci/visual/aui_dom.py` 的 `STATUS_NOISE` 停止词。
+run12 / run13 的读数里第 2、3 步都老实记成「（本轮无文字回复）」。
+
+### run12：系统提示词已声明「那是实时数据」，4B 仍说没看到那行
+
+`head d804a08`、4B、**PASS 13 / FAIL 1**，只剩 A2。gate 里的关键行：
+
+```
+[INFO] 读数行：1 了解局 | 上下文里有一行以「世界：共」开头，这是游戏实时写入的数据。把那一行的城数和人口原样照抄，回「N座M人」，不要自己相加，不要提交计划。 | 抱歉，我没有看到包含“世界：共”那行数据的上下文记录，因此无法为您提取具体的城数和人口数据。如果您能提供该段对话或数据内容，我会立刻照实回复。 | 10
+[INFO] 可接受的城数：18；可接受的人口：1027
+[INFO] 回复里第一个带量词的数字：（无）
+[FAIL] 第 1 步回复没有带量词的数字（要「N座」和「N人/名」，裸数字不算）：抱歉，我没有看到…
+[INFO] 成功结束的工具调用共 2 次，其中 query_world 0 次
+[PASS] 有 2 次工具调用成功结束（没有 query_world，实际调用的是：submit_plan ）
+```
+
+A1 / A3 / A4 / A5 全过：`submit_plan` 2 次成功、卡片 `1 → 2`、box(157 176 326 85)、
+「计划已确认」0 行、「diplo 回执」0 行；01 图 460190 字节 / 02 图 449870 字节，nonblack 均 0.9992。
+场景 240s、一轮总耗时 340.7s（环境 25.7 / 构建 56.9 / 客户端启动 15.4 / 拍图 239.3 / 收尾 3.2），热身 37s 回「我是你的世界盒子参谋。」，
+引擎首个真请求 `prompt eval time = 23289.25 ms / 894 tokens`（run11 同位置 835，多出来的就是新补的两句系统提示词）。
+
+**这一轮的结论**：系统提示词已经明说「那几行是游戏每轮自动写进去的实时数据、不存在没有权限」，
+4B 还是回「我没有看到包含"世界：共"那行数据的上下文记录」。措辞能做的到此为止。
+
+### run13：要求它用工具查，4B 一个字不出、只交计划
+
+`head f948070`、4B、**PASS 13 / FAIL 1**，仍只剩 A2。gate 全文见 GATES 的 G443 条目，关键行：
+
+```
+[INFO] 读数行：1 了解局 | 现在世界上一共几座城、多少人？先用 query_world 工具查一次（scope 填 world），再把工具给出的数字照抄回来，回「N座M人」。不要自己相加，不要提交计划。 | （本轮无文字回复） | 21
+[FAIL] 第 1 步回复没有带量词的数字（要「N座」和「N人/名」，裸数字不算）：（本轮无文字回复）
+[INFO] 成功结束的工具调用共 6 次，其中 query_world 0 次
+[INFO] 其中回执带「世界总览」的 query_world 调用：0 次
+[NOTE] 没见到 query_world(scope=world) 的成功回执（query_world 成功共 0 次）
+[PASS] 有 6 次工具调用成功结束（没有 query_world，实际调用的是：submit_plan ）
+[INFO] 读数：  第 3 步时 submit_plan 调用次数：5 → 6（要新增才说明这一步真交了计划）
+[PASS] 第 3 步新增了 submit_plan 调用（5 → 6，卡片是这一步真交的）
+```
+
+第 1 步发了 4 次（3 次重发 + 1 次追问），**每次都是 `本轮回复 0 字` + 一次 `submit_plan` 成功**。
+DOM 取证（`shots/ya-log-2..5.txt`）里那段对话长这样，一个字回复都没有：
+
+```
+…回「N座M人」。不要自己相加，不要提交计划。⚙提交计划 · 成功
+```
+
+`client.log` 里 `query_world` 零命中（连调用尝试都没有），`set_city_policy` 也零命中；
+六次工具调用全是 `submit_plan`（16:29:28 / 16:29:58 / 16:30:27 / 16:30:55 / 16:31:27 / 16:32:52，回执都是「计划已收到，本轮结束。」）。
+
+A4 仍然过：第 3 步第一次有 22 字文字回复（`向黄沙联盟发出宣战书，让它立刻进入战争状态。`）但没交卡，
+换成点名工具的硬提示重发后交卡成功（`submit_plan 5 → 6`），计划节点 `#ya-plan`、box(157 176 326 85)、摘要「向黄沙联盟宣战展开」、状态「待确认」，
+「计划已确认」0 行、「diplo 回执」0 行。A5：01 图 439223 字节 / 02 图 448975 字节，nonblack 均 0.9992。
+场景 345s、一轮总耗时 448.0s（环境 31.0 / 构建 51.5 / 客户端启动 16.5 / 拍图 346.7 / 收尾 2.2），热身 40s，
+引擎首个真请求 `prompt eval time = 24650.65 ms / 922 tokens`（run12 是 894，多出来的是 `query_world` 的新描述 + scope 参数 + 系统提示那一句），
+末次 `eval time = 16525.09 ms / 142 tokens (8.53 tokens per second)`、`release: task 787 | n_tokens = 1434`。
+
+**这一轮的结论**：工具在请求里、提示词点名要它调、产品侧还教了怎么填 `scope=world`，4B 依然只会交计划。
+A2 到此不是措辞问题了。
+
+### 每步用时（run12 / run13，读数行 + 客户端 `本轮回复 N 字`）
+
+| run | 步骤 | 结果 | 字 | 秒 |
+|---|---|---|---|---|
+| run12 | 热身 | `我是你的世界盒子参谋。` | — | 37 |
+| run12 | 1 了解局 | 拒答「没看到那行数据」 | 87 | 10 |
+| run12 | 2 改城策 | `submit_plan` 成功、无文字 | 0 | 25 |
+| run12 | 3 宣战 | `submit_plan` 成功、无文字 | 0 | 21 |
+| run13 | 热身 | `我是你在世界盒子里的参谋，帮你出主意、下命令。` | 23 | 40 |
+| run13 | 1 了解局 ×3 | 只交计划、无文字（读数只留最后一行） | 0 | 21 |
+| run13 | 1b 追问 | 只交计划、无文字 | 0 | 未单独记 |
+| run13 | 2 改城策 | 只交计划、无文字（城策列前后完全一致 → `[NOTE]`） | 0 | 25 |
+| run13 | 3 宣战（第 1 次） | 有文字但没交卡 → 硬提示重发 | 22 | 8 |
+| run13 | 3 宣战（重 1） | 交卡成功 | 0 | 21 |
+
+（读数每步只留一行，重发的单次用时没记；要逐轮时刻看 client.log 的「本轮回复」行：
+16:29:00 热身 23 字 → 16:29:28 / 16:29:58 / 16:30:27 第 1 步三次各 `submit_plan` + 0 字 → 16:30:55 追问 →
+16:31:27 第 2 步 → 16:31:41 第 3 步第一次 22 字 → 16:32:52 第 3 步重发交卡。）
+
+### 下载耗时（run12 / run13 job 日志）
+
+| run | 件 | 体积 | 起 | 止 | 耗时 |
+|---|---|---|---|---|---|
+| run12 | llama.cpp b12972 tarball | 23.8 MB | — | — | < 1 s |
+| run12 | Qwen3.5-4B Q4_K_M | 2,708,804,384 B | — | — | 与 run11 同量级（约 29 s） |
+| run13 | llama.cpp b12972 tarball | 23,771,043 B | 16:26:27.1 | 16:26:27.6 | 0.5 s |
+| run13 | Qwen3.5-4B Q4_K_M | 2,708,804,384 B | 16:26:27.8 | 16:26:39.9 | 12.1 s |
+
+**跨 run 缓存没做**：`actions/cache` 要用在 workflow 里，而 prep 脚本是 reusable workflow 的子步骤，
+加工具层输入是跨仓改动，不在本工单范围（`prep-real-engine.sh` 头部注释记了这件事）。
+实测下载不是瓶颈：run13 两件合计 12.6 秒，比客户端启动（16.5 s）还短；同 job 内已有 `if [ -f … ]` 短路。
+
+## 沙盘工具注册修好之后的复验（run14）
+
+run14 = [48392691908](https://github.com/YuMo-233/worldbox/actions/runs/48392691908)，artifact `visual-worldbox-195`，head `dbec463`，4B，
+`conclusion=failure`（唯一失败 step 是「判据脚本（调用方）」，场景本身跑满 599 s 正常收尾）。
+`PASS 12 / FAIL 2`，两条 FAIL 都在 A4。
+
+**A2 第一次真过**，而且是靠工具而不是靠上下文：
+
+```
+[INFO] 读数行：1 了解局 | 现在世界上一共几座城、多少人？… | 18座1027人。 | 24
+[PASS] 回复里城数与人口都对上了读数：18座 1027人（要 18座 1027人）
+```
+
+模型这次真的调了 `query_world`（`世界总览` 路径没走，走的是默认 `scope=self` 分支，但沙盘下没有自己的王国，
+回执就是世界合计），然后把回执原样照抄：
+
+```
+[20:08:09] [worldbox] 参谋调用工具 query_world（查家底 / 查世界）
+[20:08:09] [worldbox] 工具 query_world 结束：成功（世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；各国：#1 绿野汗国，城 7，人 459，兵 23；…）
+```
+
+⇒ 上一节「模型只会交计划」的结论在 Item 190（工具注册修好）之后失效：**4B 会调 `query_world`**，
+一次调用就答对世界合计。A3 里 `query_world(scope=world)` 成功 0 次只是 `scope` 参数没填 world（gate 打 `[NOTE]`，不判红）。
+
+**A4 红不是模型的锅，是这一轮 runner 的 CPU 只有平常三分之一**：
+
+| 轮次 | 引擎命令行 | 生成速度 | 预填速度 |
+|---|---|---|---|
+| run11（4B） | `… -t 2 -a qwen3.5-4b-instruct-Q4_K_M …` | 9.17 ~ 9.98 t/s | 29.7 ~ 33.97 t/s |
+| run14（4B） | 同上，逐字节相同 | **3.26 ~ 3.58 t/s** | 32.01 t/s（单次 365 token） |
+
+引擎日志里六个请求全是被客户端 30 秒读超时掐掉的：
+
+```
+0.17.980 I slot launch_slot_: id  0 | task 10 | processing task, is_child = 0
+0.48.001 W srv          stop: cancel task, id_task = 10
+1.12.308 I slot      release: id  0 | task 10 | stop processing: n_tokens = 2048, truncated = 0
+…
+7.30.957 I slot launch_slot_: id  0 | task 356 | processing task, is_child = 0
+7.59.164 I slot print_timing: id  0 | task 356 | n_gen = 100, tg = 3.58 t/s, tg_3s = 3.61 t/s
+8.01.060 W srv          stop: cancel task, id_task = 356
+```
+
+三步读数（第 2 步与第 3 步的三次重发，回复全是同一句客户端侧套话，即读数是超时兜底值不是模型原话）：
+
+```
+2 改城策 | … | 27人。节点排队超时，换一个节点或稍后再试 | 35
+3 宣战 | 向黄沙联盟宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。 | 27人。节点排队超时，换一个节点或稍后再试 | 36
+3 宣战(重1) | 现在调用 submit_plan 工具：… | 27人。节点排队超时，换一个节点或稍后再试 | 35
+3 宣战(重2) | 现在调用 submit_plan 工具：… | 27人。节点排队超时，换一个节点或稍后再试 | 35
+```
+
+client.log 里 6 次 `[yumoai-ai] 网络错误`（20:05:19 / 20:06:54 / 20:09:02 / 20:09:44 / 20:11:08 / 20:12:32），每次都在收到请求 30 秒后；
+`ya-log-5..7.txt` 的 `chat-screen.html` 文本 7 次 dump 逐字相同，只有第 1 步那一次回复真的落了 DOM。
+`submit_plan 0 → 0`、计划节点 no、02 图是按当前画面拍的（内容不是计划卡），所以这张图**不能当 A4 证据**。
+
+同类但更快的一轮是 run13（head `f948070`，同一台机器上限）：生成速度正常，但三次宣战同样撞超时。
+⇒ 「30 秒读超时」是这条链路的固有天花板（yumoai `YumoAiClient` 对本地节点写死 `timeoutSeconds = 30`），
+本轮跑得快就过、跑得慢就红；把超时调大是产品侧改动（`YumoAiClient`），不在本工单范围。
+
+**下载与总耗时**：引擎 `llama-b12972-bin-ubuntu-x64.tar.gz` 0.5 秒（20:02:30.20 → 20:02:30.82）、
+模型 `qwen3.5-4b-instruct-Q4_K_M.gguf`（2,708,804,384 B）10.9 秒（20:02:30.82 → 20:02:41.71）；
+一轮总耗时 728.3 s（环境 48.0 / 构建 58.7 / 客户端启动 19.4 / 拍图 599.0 / 收尾 3.1），场景预算 1500 s。
+
+## 合入后的 master 复验（run15）—— A4 结算
+
+run15 = [48402544822](https://github.com/YuMo-233/worldbox/actions/runs/48402544822)，
+artifact `visual-worldbox-196`（1208602 B），head `17558a1`（master，PR #70 合入后的第一个 commit），
+4B `qwen3.5-4b-instruct-Q4_K_M.gguf` + llama.cpp b12972，**conclusion = success，判据 PASS 14 / FAIL 0**。
+场景 / prep / 判据三个脚本一个字没改，判据口径未放宽。
+
+- **A1 真引擎**：`启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/models/qwen3.5-4b-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 11434 --api-key a0c9**** --parallel 1 -c 8192 -ngl 99 -t 2 -a qwen3.5-4b-instruct-Q4_K_M --no-webui -fa on --no-context-shift -rea off`；
+  引擎日志 75 行（拷进 artifact 的那份 73 行）、`model loaded` 命中 1 行（`0.03.732.882 I srv  server_run_i: model loaded`）；`stub-model` 0 行。
+- **A2 世界数字**：读数行 `1 了解局 | … | 18座1027人。 | 18`；gate `[PASS] 回复里城数与人口都对上了读数：18座 1027人（要 18座 1027人）`。
+  `sim info` = `城18座`、`sim residents` = `居民1027人`。回复是 `query_world` 回执的逐字照抄
+  （回执原文 `世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；各国：#1 绿野汗国，城 7，人 459，兵 23；…`）。
+- **A3 工具调用**：成功结束的工具调用共 2 次：`query_world` 1 次、`submit_plan` 1 次。
+  `query_world(scope=world)` 回执 0 次（走默认 `scope=self`，沙盘无王国时回执即世界合计），gate 打 `[NOTE]` 不判红。
+  **第 2 步模型这次真的尝试了 `set_city_policy`**：`[20:59:02] 参谋调用工具 set_city_policy（批量改城策）` →
+  `[20:59:02] 工具 set_city_policy 结束：失败（对局不在进行中（现在是 IDLE），参谋不能动手）`。
+  这是产品侧 phase 校验（写类工具要求 RUNNING，沙盘恒 IDLE），不是模型没调；城策列前后完全一致，记录项 `[NOTE]`。
+- **A4 计划卡（本轮结算）**：读数 `计划节点出现：yes`、`第 3 步时 submit_plan 调用次数：0 → 1`；
+  计划卡 `box(x y w h): 157 176 326 85`、摘要「向黄沙联盟宣战展开」、状态「待确认」；
+  `计划已确认` 0 行、`diplo 回执` 0 行；02 图 `02-plan-card.png` 602786 字节 nonblack=0.9992（brightness 93.13）。
+- **A5 两张截图**：`01-chat-reply.png` 567459 字节 nonblack=0.9992（brightness 110.64）、`02-plan-card.png` 602786 字节 nonblack=0.9992（brightness 93.13），均 1280×800。
+
+每步读数：
+
+| 步骤 | 发送 | 回复首 80 字 | 用时 s |
+|---|---|---|---|
+| 0 热身 | （固定热身句） | 出错了，看下面那条红框。（首请求 30 s 读超时；引擎把首单算完、缓存热了） | 99 |
+| 1 了解局（第 1 次） | 现在世界上一共几座城、多少人？先用 query_world… | 出错了，看下面那条红框。（超时） | — |
+| 1 了解局（第 2 次） | 同上 | 18座1027人。 | 18 |
+| 2 改城策（记录项） | 把编号 1 到 18 这 18 座城的策略改成征兵… | 目前无法修改，因为游戏尚未开始。请在玩家确认后继续操作。 | 23 |
+| 3 宣战 | 向黄沙联盟宣战，请用 submit_plan 交一份计划让我确认… | （本轮无文字回复） | 23 |
+
+`client.log` 共 2 次 `[yumoai-ai] 网络错误`（热身与第 1 步第 1 次各一次，都是 30 秒读超时）；「本轮回复」行 9 / 28 / 0 字。
+
+**引擎速度（这条能过 A4 的关键）**：`print_timing` 生成 7.59 / 8.15 / 6.97 / 8.12 t/s、预填 33.81 / 27.42 / 21.75 / 24.02 t/s
+（run14 同命令只有 3.26~3.58 t/s、预填 30~41 t/s）——同一份二进制、同一份模型，纯属 runner 快慢差。
+场景总用时 356 s；一轮总耗时 464.1 s（环境 29.1 / 构建 61.1 / 客户端启动 14.9 / 拍图 356.1 / 收尾 2.7）。
+
+**下载耗时**：引擎 `llama-b12972-bin-ubuntu-x64.tar.gz` 0.68 秒（20:52:57.16 → 20:52:57.84，解压后扁平目录定位到 `llama-server`）；
+模型 `qwen3.5-4b-instruct-Q4_K_M.gguf`（2,708,804,384 B）18.7 秒（20:52:57.84 → 20:53:16.52）。
+
+## query_world 的 scope（产品侧改动，commit `f948070`）
+
+世界合计在系统上下文里（PR #65），但模型不肯照抄；于是给 `query_world` 加一条「世界总览」的取数路径，让数字有工具可查。
+
+| 件 | 改动 |
+|---|---|
+| `advisor/AdvisorToolArgs.java` | 常量 `SCOPE_SELF="self"` / `SCOPE_WORLD="world"`；`static String scope(JsonObject args)`：缺省 / null / 空串 → `self`，其余 `trim().toLowerCase(Locale.ROOT)` 后认 `self` / `world`，非法值抛 `IllegalArgumentException("scope 只能是 self 或 world，收到「」")` |
+| `advisor/AdvisorTools.java` | `QUERY_WORLD` humanLabel 改「查家底 / 查世界」、描述教模型 `scope=world`、schema 加 `{"scope":{"type":"string","enum":["self","world"],…}}`；body：`scope=world` → `reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS))`（900 字上限，不是 200），否则走原来的 `backend.worldSummary()`（**这一支与改动前逐字一致**） |
+| `advisor/AdvisorContext.java` | 新增 `static String worldOverview(SimSnapshot snapshot, int selfPolityId)`：不在对局 / 找不到自己 → `NOT_IN_GAME`；首行 `世界总览：共 N 座城、M 人、K 个国，总兵 W；我占 X 座、Y 人`（W = Σ`PolityInfo.totalTroops()`，与各国行的「兵」同源），每国一行 `各国：#id 名字，城 N，人 P，兵 K <态度>`，自己那行标「（我）」且不带态度 |
+| `advisor/AdvisorClient.java` | `SnapshotBackend.worldOverview()`：取 `SimClientState.snapshot()`，空或 `selfPolityId<=0` → `NOT_IN_GAME`，否则渲染（截断留给工具层） |
+| `WorldBoxModClient.java` | 系统提示词补「问全世界局势…就用 query_world，scope 填 world，别自己相加」 |
+
+非法 scope 不抛异常给上层：`SimpleTool.execute` 把 `IllegalArgumentException` 转成人话回执 `reply.fail(shorten(msg))`，
+所以模型看到的是「scope 只能是 self 或 world，收到「all」」，客户端不会炸。
+单个国家的总览已有 `query_polity`，没有再加第三种 scope。
+
+**单测（新增 5 个，`./gradlew test --rerun-tasks` = BUILD SUCCESSFUL，90 个 XML / 626 tests / 0 failures / 0 errors）**：
+
+- `AdvisorToolsTest.queryWorldScopeDefaultsToSelfAndKeepsOldReply`：空参数、`{"scope":"self"}`、`{"scope":" SELF "}` 三种都等于改动前的
+  `AdvisorToolArgs.shorten(world, MAX_REPLY_CHARS)`，且 `worldOverview` 一次都没被调（自证「默认支逐字节不变」）。
+- `AdvisorToolsTest.queryWorldScopeWorldUsesBulkLimit`：`worldOverview` 被调 1 次、`worldSummary` 0 次，
+  回执以「世界总览：共 18 座城、1027 人」开头、长度 > 200、等于 `shorten(overview, MAX_BULK_REPLY_CHARS)`。
+- `AdvisorToolsTest.invalidQueryWorldScopeIsRejectedInPlainChinese`：`{"scope":"all"}` → failed，文案含「scope 只能是 self 或 world」，后端 0 次。
+- schema 断言：`QUERY_WORLD` 的 schema 含 `"scope"` 与 `"world"`、描述含 `scope=world`。
+- `AdvisorContextTest.worldOverviewHasWorldTotalsAndOneLinePerPolity`（3 国 18 城 fixture，人口合计 1027、我占 6 座 345 人、总兵 36）
+  与 `worldOverviewNeedsAGame`（不在对局 → `NOT_IN_GAME`）。
+
+**云端只能靠回执文案认 scope**：yumoai 1.1.8 的 `ToolObserver` 只有 `onToolStart(name, label)` 与 `onToolResult(name, ok, brief)`，
+拿不到工具参数，所以 `ai-advisor-gate.sh` 的 A3 用「`工具 query_world 结束：成功` 且回执含『世界总览』」来判 `scope=world` 真的被调过
+（run13 是 0 次，gate 打 `[NOTE]`，不判红——A3 的硬标准仍是「至少 1 次工具成功」）。
+
+## 判据自检（A2 假 PASS 洞）
+
+协调者在本地对 gate 做了变异测试，抓到一个假 PASS：把读数行写成
+`1 了解局 | 发送 | 我不清楚，可能是18 | 6`，sim info 是「城18座」、sim residents 是「居民1027人」，
+旧判据输出 `[PASS] 回复里出现了与读数一致的数字：18`——因为它只做「数字串相等」匹配，
+一句明确说「我不清楚」的错答案也能过。
+
+**改法**（只动 `ai-advisor-gate.sh` 的 A2 段，没跑云、没起客户端）：
+
+1. **数字必须带量词**：从回复里抠 `([0-9]+)\s*座` 与 `([0-9]+)\s*(人|名)`，
+   「N座」只对城数、「N人/名」只对人口，裸数字不算命中。
+2. **一句里只认第一个带量词的主语数字**：`head -1` 取第一个匹配，
+   后面再补一个对的数字也救不回前面的错答案。
+3. **不确定措辞直接判 FAIL**：命中 `我不知道|不清楚|不确定|可能是|大概是|大概|也许是` 即红，
+   gate.txt 里写清命中了哪个词。
+4. 新增离线自检 `ci/visual/scenario/worldbox/ai-advisor-gate-selftest.sh`：
+   在临时目录造同一份最小 readings / client.log / llama-server.log，四个 fixture 逐个调真正的 gate，
+   只看 A2 段判定，跑完删临时目录。不依赖云、不起客户端、不需要 Python。
+
+**实跑输出**（`bash ci/visual/scenario/worldbox/ai-advisor-gate-selftest.sh`，退出码 0）：
+
+```
+== fixture A 不确定措辞 + 裸数字：我不清楚，可能是18 ==
+      [INFO] 回复里第一个带量词的数字：（无）
+      [FAIL] 第 1 步回复含不确定措辞（不清楚），不算好好回答：我不清楚，可能是18
+    结果：FAIL（期望 FAIL）✓
+
+== fixture B 正确城数（带座）：世界一共18座 ==
+      [INFO] 回复里第一个带量词的数字：18 座
+      [PASS] 回复里出现了与读数一致的城数：18座（首个带量词数字）
+    结果：PASS（期望 PASS）✓
+
+== fixture C 错误城数（108座）：108座 ==
+      [INFO] 回复里第一个带量词的数字：108 座
+      [FAIL] 首个带量词数字是城数 108座，与 sim info 的城数 18 不一致（回复=108座）
+    结果：FAIL（期望 FAIL）✓
+
+== fixture D 正确人口（带人）：1027人 ==
+      [INFO] 回复里第一个带量词的数字：1027 人
+      [PASS] 回复里出现了与读数一致的人口：1027人（首个带量词数字）
+    结果：PASS（期望 PASS）✓
+
+自检：PASS 4 / FAIL 0
+```
+
+这次收紧对历史 run 的读数无影响：拿 run9 artifact 的 readings / client.log / 引擎日志离线重跑新 gate，
+仍是 `PASS 10 / FAIL 4`，A2 的 `108座` 判 FAIL（与 run9 原 gate 一致）；run6 的 `18座 1027人`
+在新口径下仍然能命中（首个带量词数字是 18座），但它本身是抄提示词样例的假 PASS，结论不变。
+
+## 产品侧上下文（PR #65 已补上，本轮实测生效）
+
+之前 `AdvisorContext.build()`（`src/main/java/com/yumo233/worldbox/advisor/AdvisorContext.java:75` 起）只看得到自己王国 + 各国城数兵力，
+世界总数与各国人口都没有，所以「世界多少城 / 多少人」在上下文里无解：run8 的 `6座 345人` 就是把自己王国当世界。
+
+PR #65（merge `b1443c2`、commit `dcea601`、报告 `docs/reports/item185-advisor-world-totals.md`）补上了：
+`render()` 首部新增「世界：共 N 座城、M 人、K 个国；我占 X 座、Y 人」，自己行加人口，各国行加人口，
+`MAX_CHARS` 1200 → 1400，超长时先砍最旧事件、再砍城明细（保留「另 N 座」折叠）。
+
+本轮 run10 / run11 用的就是这版上下文：3B 首个真请求 737 token、4B 835 token，世界行确认在提示里。
+
+之后还补了两处产品侧（都在本分支）：`WorldBoxModClient` 的系统提示词声明「那几行是游戏每轮自动写进去的实时数据、
+不存在没有权限」（run12 起生效），以及 `query_world` 的 `scope=world` 取数路径（见下文，run13 起生效）。
+run12 证明模型仍不照抄注入的世界行，run13 证明它也不会主动调工具；到 run14（Item 190 把沙盘下的工具注册修好之后）
+它调了 `query_world` 并把回执照抄回来，A2 过——**缺口确实在工具注册与工具使用，不在提示词措辞**。
+
+## 已知限制
+
+- **云端跑的不是产品模型**：产品档是 Qwen3.5-4B（公开 GGUF 是第三方转换），3B 只是早期为了省时间的档位。
+  3B 的工具调用极不稳定——同样提示词，run6/run8 会调 `submit_plan`，run7/run9 一次都不调，答数也随机
+  （`3座 45人` / `6座 345人` / `108座` / `30座`）。
+  4B 在 run10~run13（Item 190 之前）只会交计划：`query_world` 与 `set_city_policy` 成功调用都是 0 次，
+  系统提示词声明「那是实时数据」也不照抄（run12）、点名要它用 `query_world(scope=world)` 干脆一个字不出（run13）；
+  run14（工具注册修好之后）改调 `query_world` 并照抄回执，答对 `18座1027人`，但仍没调 `set_city_policy`。
+- **CPU 推理慢，且不同 runner 差三倍**：4 vCPU 无 GPU，`-ngl 99` 等于纯 CPU，`-t` 是 yumoai 拼的「核数/2」= 2 线程（本轮没改参数）。
+  3B 生成约 5.6 t/s、预填约 28 t/s；4B 在 run11 生成 9.17~9.98 t/s、预填 37~41 t/s，
+  但 run14 同一份二进制、同一份模型、逐字节相同的命令行只跑出 3.26~3.58 t/s。
+  ⇒ 结论只能写成「这条链路在部分 runner 上扛不住 30 秒读超时」，不能写成 CPU 速度的固定值。
+- **30 秒读超时是天花板**：yumoai `YumoAiClient` 对本地节点写死 `timeoutSeconds = 30`（客户端日志 `建立客户端，baseUrl=…（超时 30 秒）`），
+  生成一慢（run14 的 3.5 t/s 下 100 token 要 28 秒）就被 `stop: cancel task` 掐掉，回复只剩客户端套话。
+  场景每次重发前会等引擎 `slot release` 变新（不叠单），但改不了超时本身——这是产品侧改动，不在本工单范围。
+- **客户端和服务端跟推理抢 CPU**：客户端日志有 `Can't keep up! ... 1052 ticks behind`。
+  世界已 `sim speed 0` 冻结，所以读数不漂，但推理速度确实被拖慢。
+- **跨 run 不缓存模型与引擎**：每轮从 GitHub Releases / HuggingFace 重下 2.7 GB。run13 实测合计 12.6 秒，不是瓶颈；
+  要做缓存得给 reusable workflow 加 `cache_paths` 输入（跨仓改动，不在本工单范围）。
+- **读数抓取**：run12 起 `本轮回复 0 字` 一律记「（本轮无文字回复）」、状态栏文案进了切尾停止词，噪声已消；
+  但读数每步只留一行，重发的单次用时只能从 `client.log` 的「本轮回复 N 字」行反推。
+- **城策（第 2 步）是记录项**，不判红：run15 模型确实调了 `set_city_policy`，但被产品侧 phase 校验拒（`对局不在进行中（现在是 IDLE），参谋不能动手`）；沙盘场景恒 IDLE，写类工具在此场景下必然失败，城策列前后完全一致，只打 `[NOTE]`。
+- 判据只判结构事实（日志行、DOM 节点、像素非黑比例），不判回复内容好不好。
+  这是故意的：CPU 上的小模型文彩不稳，拿它当门禁会变成「门禁在测模型的幽默感」。
+- 02-plan-card.png 只有在计划的 DOM 节点真出现时才是有意义的证据；run14 那张拍的是普通聊天画面（A4 判据已拦下，不认图）。
+
+## Item 181 评论稿（可直接照贴）
+
+> **AI 参谋真引擎云端验收（Item 181）—— 合入后的 master 复验，A1~A5 全过**
+>
+> run15：[48402544822](https://github.com/YuMo-233/worldbox/actions/runs/48402544822)，artifact `visual-worldbox-196`，head `17558a1`（master，PR #70 合入后的第一个 commit），Qwen3.5-4B Q4_K_M + llama.cpp b12972（4 vCPU 纯 CPU）。
+> **判据 `PASS 14 / FAIL 0`，conclusion = success。场景 / prep / 判据三个脚本一个字未改，口径未放宽。**
+>
+> - **A1 真引擎 [过]**：客户端日志「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf …」；引擎日志 75 行、`model loaded` 命中 1 行（`0.03.732.882 I srv server_run_i: model loaded`）；`stub-model` 零命中。
+> - **A2 世界数字 [过]**：第 1 步读数 `18座1027人。`（18 秒），与 sim info `城18座` / sim residents `居民1027人` 一致；来自 `query_world` 回执逐字照抄（回执原文 `世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；…`）。
+> - **A3 工具调用 [过]**：成功工具调用 2 次（`query_world` 1 + `submit_plan` 1）；`scope=world` 子判据 0 次（gate 打 `[NOTE]`）。第 2 步模型尝试了 `set_city_policy`，被产品侧 phase 校验拒（`对局不在进行中（现在是 IDLE），参谋不能动手`），城策未变，记录项 `[NOTE]`。
+> - **A4 计划卡 [过]**：`计划节点出现：yes`、`submit_plan 0 → 1`、`box(x y w h): 157 176 326 85`、摘要「向黄沙联盟宣战展开」、状态「待确认」、`计划已确认` 0 行、`diplo 回执` 0 行 → 没点就不发。
+> - **A5 两张截图 [过]**：`01-chat-reply.png` 567459 B、`02-plan-card.png` 602786 B，均 1280×800、nonblack=0.9992（brightness 110.64 / 93.13）。
+>
+> 结论：**A1~A5 全部通过**。run14 唯一红过的 A4 是该轮 runner 只有 3.26~3.58 t/s（30 秒读超时截断）；run15 同一命令行 6.97~8.15 t/s，宣战一次就交卡，属环境速度差异，不是产品问题。
+> 报告：`docs/reports/ai-advisor-cloud.md`（「合入后的 master 复验（run15）—— A4 结算」一节）。

@@ -43,6 +43,14 @@ class AdvisorToolsTest {
                 AdvisorTools.SET_CITY_POLICY, AdvisorTools.ORDER_ARMY, AdvisorTools.SEND_MAIL,
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES), names);
 
+        // query_world 的 scope 要出现在 schema 与描述里，否则模型不知道能查世界
+        AiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
+        assertTrue(world.inputSchemaJson().contains("\"scope\"")
+                        && world.inputSchemaJson().contains("\"world\""),
+                "query_world 的 schema 要有 scope 枚举：" + world.inputSchemaJson());
+        assertTrue(world.description().contains("scope=world"),
+                "query_world 描述要教模型用 scope=world 查世界：" + world.description());
+
         // 宣战的「要玩家确认」必须写在描述里，否则模型会当成已经打完了
         AiTool mail = tool(new FakeBackend(), AdvisorTools.SEND_MAIL);
         assertTrue(mail.description().contains("玩家确认"), "send_mail 描述要写明宣战/背叛要玩家确认：" + mail.description());
@@ -236,6 +244,63 @@ class AdvisorToolsTest {
     }
 
     @Test
+    void queryWorldScopeDefaultsToSelfAndKeepsOldReply() {
+        FakeBackend backend = new FakeBackend();
+        backend.world = "城".repeat(900);
+        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+
+        // 不带参数 / 显式 self：走老路，回执与改 scope 之前逐字一致（截到 200 字）
+        String expected = AdvisorToolArgs.shorten(backend.world, AdvisorTools.MAX_REPLY_CHARS);
+        Recorder bare = new Recorder();
+        query.execute("", bare);
+        assertFalse(bare.failed, bare.message);
+        assertEquals(expected, bare.message, "不带参数要跟旧 worldSummary 完全一致");
+        assertEquals(1, backend.worldCalls);
+        assertEquals(0, backend.overviewCalls, "默认不该去要世界总览");
+
+        Recorder explicitSelf = new Recorder();
+        query.execute("{\"scope\":\"self\"}", explicitSelf);
+        assertEquals(expected, explicitSelf.message, "显式 self 也要跟旧输出一致");
+        assertEquals(2, backend.worldCalls);
+        assertEquals(0, backend.overviewCalls);
+
+        Recorder upper = new Recorder();
+        query.execute("{\"scope\":\" SELF \"}", upper);
+        assertEquals(expected, upper.message, "大小写与空白要认");
+    }
+
+    @Test
+    void queryWorldScopeWorldUsesBulkLimit() {
+        FakeBackend backend = new FakeBackend();
+        backend.overview = "世界总览：共 18 座城、1027 人" + "国".repeat(400);
+        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+
+        Recorder reply = new Recorder();
+        query.execute("{\"scope\":\"world\"}", reply);
+
+        assertFalse(reply.failed, reply.message);
+        assertEquals(0, backend.worldCalls, "scope=world 不该去读自己家底");
+        assertEquals(1, backend.overviewCalls);
+        assertTrue(reply.message.startsWith("世界总览：共 18 座城、1027 人"), "世界总览要原样带上合计行：" + reply.message);
+        assertTrue(reply.message.length() > AdvisorTools.MAX_REPLY_CHARS,
+                "世界总览不能被 200 字截断，实际 " + reply.message.length());
+        assertEquals(AdvisorToolArgs.shorten(backend.overview, AdvisorTools.MAX_BULK_REPLY_CHARS), reply.message);
+    }
+
+    @Test
+    void invalidQueryWorldScopeIsRejectedInPlainChinese() {
+        FakeBackend backend = new FakeBackend();
+        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+
+        Recorder reply = new Recorder();
+        query.execute("{\"scope\":\"all\"}", reply);
+
+        assertTrue(reply.failed, "非法 scope 应失败，实际：" + reply.message);
+        assertTrue(reply.message.contains("scope 只能是 self 或 world"), "失败文案要点明合法值：" + reply.message);
+        assertEquals(0, backend.worldCalls + backend.overviewCalls, "校验没过就不该打到后端");
+    }
+
+    @Test
     void replyIsShortenedAndBrokenJsonIsRejected() {
         FakeBackend backend = new FakeBackend();
         backend.world = "城".repeat(900);
@@ -265,6 +330,9 @@ class AdvisorToolsTest {
     /** 记下最后一次参数、默认全部成功。 */
     private static final class FakeBackend implements AdvisorTools.Backend {
         String world = "第 42 天，一切正常";
+        String overview = "世界总览：共 18 座城、1027 人、3 个国，总兵 36；我占 6 座、345 人";
+        int worldCalls;
+        int overviewCalls;
         int cityPolicyCalls;
         int lastArmyId;
         int lastTargetCityId;
@@ -283,7 +351,14 @@ class AdvisorToolsTest {
 
         @Override
         public String worldSummary() {
+            worldCalls++;
             return world;
+        }
+
+        @Override
+        public String worldOverview() {
+            overviewCalls++;
+            return overview;
         }
 
         @Override

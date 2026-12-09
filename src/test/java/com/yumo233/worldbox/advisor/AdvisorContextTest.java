@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -30,11 +31,40 @@ class AdvisorContextTest {
     @Test
     void emptySnapshotSaysNotInGame() {
         assertEquals(AdvisorContext.NOT_IN_GAME, AdvisorContext.build(null, SELF));
-        // 快照在、但没有自己的王国（还没落座 / UUID 对不上）也是同一句
-        assertEquals(AdvisorContext.NOT_IN_GAME, AdvisorContext.build(
+    }
+
+    /**
+     * 有世界、但自己还没有王国（沙盘旁观 / 还没落座 / UUID 对不上）：不再回「玩家不在对局中」，
+     * 而是照实描述世界（工单 Item 190 改动 2，G448）。
+     */
+    @Test
+    void noPolityStillDescribesTheWorld() {
+        String text = AdvisorContext.build(
                 snapshot(List.of(new PolityInfo(9, "别人", 0xFF00FF00, 1, 1, 10)),
                         List.of(), List.of(), List.of(), List.of()),
-                SELF));
+                SELF);
+        assertNotEquals(AdvisorContext.NOT_IN_GAME, text);
+        String[] lines = text.split("\n");
+        assertEquals("世界：共 0 座城、0 人、1 个国", lines[0]);
+        assertEquals(AdvisorContext.NO_POLITY, lines[1]);
+        assertEquals("各国：#9 别人，城 1，人 0，兵 10", lines[2]);
+    }
+
+    /** 没有王国时也要有事件行，且照样只留最后 10 条。 */
+    @Test
+    void noPolityKeepsRecentEventsButDropsMyCityLines() {
+        List<EventInfo> events = new ArrayList<>();
+        for (int d = 30; d <= 45; d++) {
+            events.add(new EventInfo(d, d, 1, 9, 0, 0, 0, "worldbox.event.battle", List.of("城" + d)));
+        }
+        String text = AdvisorContext.build(snapshot(
+                List.of(new PolityInfo(9, "别人", 0xFF00FF00, 1, 1, 10)),
+                List.of(city(1, 9, "别城", 100)), List.of(), events, List.of()), SELF);
+        assertTrue(text.contains(AdvisorContext.NO_POLITY), text);
+        assertTrue(text.contains("最近事件：[第45天] worldbox.event.battle 城45"), text);
+        assertFalse(text.contains("[第35天]"), text);
+        assertFalse(text.contains("我的城："), text);
+        assertTrue(text.length() <= AdvisorContext.MAX_CHARS, "字数 " + text.length());
     }
 
     @Test
@@ -211,7 +241,72 @@ class AdvisorContextTest {
         assertFalse(text.contains("[第30天]"), "最老的 4 条应被截掉，实际：" + text);
     }
 
+
+    @Test
+    void worldOverviewHasWorldTotalsAndOneLinePerPolity() {
+        // 与云端 seed 20261206 的世界同形：3 国、18 城、共 1027 人，我占 6 座 345 人
+        List<PolityInfo> polities = List.of(
+                new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 6, 12),
+                new PolityInfo(2, "黄沙联盟", 0xFF00FF00, 7, 6, 12),
+                new PolityInfo(3, "北国", 0xFF0000FF, 13, 6, 12));
+        List<CityInfo> cities = new ArrayList<>();
+        int[] populations = {57, 57, 57, 58, 58, 58, 57, 57, 58, 58, 58, 57, 56, 56, 56, 56, 57, 56};
+        for (int i = 0; i < 18; i++) {
+            cities.add(city(i + 1, polities.get(i / 6).id(), "城" + (i + 1), populations[i]));
+        }
+        // #1 与 #2 已在打：态度那列要认出来
+        List<StanceInfo> stances = List.of(new StanceInfo(SELF, 2, Stance.WAR.ordinal(), 0));
+        SimSnapshot snap = snapshot(polities, cities, List.of(), List.of(), stances);
+
+        String text = AdvisorContext.worldOverview(snap, SELF);
+
+        assertTrue(text.startsWith("世界总览：共 18 座城、1027 人、3 个国，总兵 36；我占 6 座、345 人"),
+                "合计行要跟上下文「世界」行同口径，实际：" + text);
+        assertTrue(text.contains("各国：#1 我方（我），城 6，人 345，兵 12"), "自己那一行要标（我）：" + text);
+        assertTrue(text.contains("各国：#2 黄沙联盟，城 6，人 345，兵 12 战争中"), "别国行要带态度：" + text);
+        assertTrue(text.contains("各国：#3 北国，城 6，人 337，兵 12 和平"), "没开打的国写和平：" + text);
+        // 各国那行的兵加起来要正好等于合计的总兵（模型会自己加，两套数就穿帮）
+        int rowTroops = 0;
+        for (PolityInfo p : polities) {
+            rowTroops += p.totalTroops();
+        }
+        assertTrue(text.contains("总兵 " + rowTroops), "总兵应等于各国兵之和：" + text);
+        assertTrue(text.length() <= AdvisorTools.MAX_BULK_REPLY_CHARS,
+                "三国总览不该超工具回执上限，实际 " + text.length());
+    }
+
+    @Test
+    void worldOverviewNeedsAGame() {
+        assertEquals(AdvisorContext.NOT_IN_GAME, AdvisorContext.worldOverview(null, SELF));
+    }
+
+    /** 没有自己的王国时世界总览照样给（工单 Item 190 改动 2，G448）。 */
+    @Test
+    void worldOverviewWithoutPolityStillListsEveryCountry() {
+        String text = AdvisorContext.worldOverview(snapshot(
+                List.of(new PolityInfo(9, "别人", 0xFF00FF00, 1, 1, 10)),
+                List.of(city(1, 9, "别城", 100)), List.of(), List.of(), List.of()), SELF);
+        assertNotEquals(AdvisorContext.NOT_IN_GAME, text);
+        assertTrue(text.contains("世界：共 1 座城、100 人、1 个国"), text);
+        assertTrue(text.contains(AdvisorContext.NO_POLITY), text);
+        assertTrue(text.contains("各国：#9 别人，城 1，人 100，兵 10"), text);
+    }
+
     // ---------------------------------------------------------------- 工具
+
+    /**
+     * 没有王国时 {@code query_world(scope=self)} 该回的那句人话（工单 Item 190 改动 3，G449）。
+     * 数字必须和世界合计同源（城里的人口加起来），不能另编一套。
+     */
+    @Test
+    void noPolitySummaryNamesWorldSizeAndPointsAtScopeWorld() {
+        SimSnapshot snap = snapshot(
+                List.of(new PolityInfo(9, "别人", 0xFF00FF00, 1, 2, 10)),
+                List.of(city(1, 9, "甲", 120), city(2, 9, "乙", 80)),
+                List.of(), List.of(), List.of());
+        assertEquals("你还没有自己的王国，目前世界有 2 座城、200 人 —— 看全局用 scope=world",
+                AdvisorContext.noPolitySummary(snap));
+    }
 
     private static CityInfo city(int id, int polityId, String name, int population) {
         return new CityInfo(id, polityId, name, id * 4, id * 3, population, 50, 10, 60, 1, 0, 30, 4, "defend");
