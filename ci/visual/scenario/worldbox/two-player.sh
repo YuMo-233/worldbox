@@ -396,6 +396,11 @@ if [ "$PROBE" = "1" ]; then
     note "B 日志：$(wc -c <"$B_LOG" 2>/dev/null) 字节 / $(wc -l <"$B_LOG" 2>/dev/null) 行"
     note "服务端日志：$(wc -c <"$SRV_LOG" 2>/dev/null) 字节 / $(wc -l <"$SRV_LOG" 2>/dev/null) 行"
     note "java 进程数=$(pgrep -x java | wc -l)"
+    # 活动文件：客户端自己的操作流水，卡住时看它最后一次干了什么
+    for p in "$A_PORT" "$B_PORT"; do
+        af=$(health "$p" | grep -o '"activityFile":"[^"]*"' | sed 's/.*:"//;s/"$//')
+        [ -n "$af" ] && [ -f "$af" ] && { note "活动文件（$p）$af 尾 10 行："; log_of "$af" | tail -10 >>"$RESULT"; }
+    done
     ps -o pid=,rss=,args= --sort=-rss 2>/dev/null | head -6 | while read -r line; do note "  ps: $(printf '%s' "$line" | head -c 150)"; done
     # 两张探针图：图里是什么比任何 JSON 都直接（标题界面 / 加载遮罩 / 黑屏）
     shot probe-a "$A_PORT"
