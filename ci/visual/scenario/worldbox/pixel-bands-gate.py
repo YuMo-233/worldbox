@@ -23,6 +23,13 @@ import re
 import sys
 from pathlib import Path
 
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as exc:  # 云端 gate 外壳会先 pip 装 numpy/pillow；装不上要明说
+    print(f"【判据缺依赖】{exc}")
+    raise
+
 SEA_LEVEL = 66.0
 TAN_HALF = 0.7954  # spectator 实 fov 77° 的一半角正切（LiveFov 抓的活值）
 
@@ -39,27 +46,35 @@ CONTRAST_MIN = 25.0  # 环区与留空区平均 RGB 距离下限
 
 
 def nonblack(path: Path) -> float:
-    from PIL import Image
-    import numpy as np
     img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
     luma = 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
     return float((luma > 6.0).mean())
 
 
 def parse_readings(path: Path) -> dict[str, str]:
+    """读数文件一行一条：`标签<TAB>…日志原文…`；日志原文里可能夹换行，接到同一条上。"""
     rows: dict[str, str] = {}
     if not path.is_file():
         return rows
+    current: str | None = None
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if "\t" in line:
-            k, v = line.split("\t", 1)
-            rows[k.strip()] = v.strip()
+            label, _, rest = line.partition("\t")
+            current = label.strip()
+            rows.setdefault(current, "")
+            rows[current] += rest + "\n"
+        elif current is not None:
+            rows[current] += line + "\n"
     return rows
 
 
 def parse_readout(text: str) -> dict:
     """从 `像素档位 中远段(MID) vhh=320.0 画布=1024x1024 一格投影=1.333px ...` 抠字段。"""
     out: dict = {}
+    # 一条记录里可能夹着命令回显与多行日志：以最后一条「像素档位」为准
+    hits = [m for m in re.finditer(r"像素档位[^\n]*", text)]
+    if hits:
+        text = hits[-1].group(0)
     m = re.search(r"(近段|中远段|最远段)\((NEAR|MID|FAR)\)", text)
     if m:
         out["band_cn"], out["band_id"] = m.group(1), m.group(2)
@@ -75,21 +90,25 @@ def parse_readout(text: str) -> dict:
     return out
 
 
-def sample_region(path: Path, cam_x: float, cam_z: float, vhh: float, w: int, h: int,
-                  mask_fn) -> list[list[float]]:
-    """把世界格按相机 yaw180 / 正交映射到屏幕，返回 mask 内像素的平均 RGB。"""
-    from PIL import Image
-    import numpy as np
-    img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
+def world_grids(vhh: float, w: int, h: int):
+    """屏幕像素 → 世界偏移（相对相机中心，单位：格）。相机 yaw 180 / 正交俯视。"""
     aspect = w / float(h)
-    # 屏幕像素 → 世界偏移
     xs = np.arange(w, dtype=np.float64)
     ys = np.arange(h, dtype=np.float64)
-    dx = ((xs + 0.5) / w * 2 - 1) * vhh * aspect
-    # ndc y = (camZ - z)/vhh → 屏幕 y = (1 - ndc)/2*h → dz = camZ - z 在屏幕上方为正
-    dz = vhh * (1.0 - (ys + 0.5) / h * 2)
-    # 组合成 (h, w) 的世界偏移网格（numpy 广播：dz 是行、dx 是列）
-    dx_grid, dz_grid = np.meshgrid(dx, dz)
+    dx = ((xs + 0.5) / w * 2 - 1) * vhh * aspect  # 屏幕右 = +X
+    dz = vhh * ((ys + 0.5) / h * 2 - 1)           # 屏幕上边 = -Z（ndc.y = 1 - 2*(py+0.5)/h，dz = -ndc.y*vhh）
+    return np.meshgrid(dx, dz)
+
+
+def region_counts(vhh: float, w: int, h: int) -> tuple[int, int]:
+    dx_grid, dz_grid = world_grids(vhh, w, h)
+    return int(ring_mask(dx_grid, dz_grid).sum()), int(gap_mask(dx_grid, dz_grid).sum())
+
+
+def sample_region(path: Path, vhh: float, w: int, h: int, mask_fn) -> list[float]:
+    """把世界格按相机 yaw180 / 正交映射到屏幕，返回 mask 内像素的平均 RGB。"""
+    img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
+    dx_grid, dz_grid = world_grids(vhh, w, h)
     mask = mask_fn(dx_grid, dz_grid)
     if not mask.any():
         return []
@@ -100,15 +119,17 @@ def sample_region(path: Path, cam_x: float, cam_z: float, vhh: float, w: int, h:
 def ring_mask(dx_grid, dz_grid):
     ax = np.abs(dx_grid)
     az = np.abs(dz_grid)
-    outer = ((ax >= OUTER_RING[0] & ax <= OUTER_RING[1]) | (az >= OUTER_RING[0] & az <= OUTER_RING[1]))
-    inner = ((ax >= INNER_RING[0] & ax <= INNER_RING[1]) | (az >= INNER_RING[0] & az <= INNER_RING[1]))
+    outer = (((ax >= OUTER_RING[0]) & (ax <= OUTER_RING[1]))
+             | ((az >= OUTER_RING[0]) & (az <= OUTER_RING[1])))
+    inner = (((ax >= INNER_RING[0]) & (ax <= INNER_RING[1]))
+             | ((az >= INNER_RING[0]) & (az <= INNER_RING[1])))
     return outer | inner
 
 
 def gap_mask(dx_grid, dz_grid):
     ax = np.abs(dx_grid)
     az = np.abs(dz_grid)
-    return (ax > GAP[0] & ax < GAP[1]) & (az > GAP[0] & az < GAP[1])
+    return ((ax > GAP[0]) & (ax < GAP[1])) & ((az > GAP[0]) & (az < GAP[1]))
 
 
 def color_distance(a: list[float], b: list[float]) -> float:
@@ -207,26 +228,29 @@ def main() -> int:
                 fails.append(f"{key}: 读数里没有一格投影")
 
     say("== 2. 回字三档留存（环区与留空区平均色必须拉开） ==")
-    if sizes.get("near") and sizes.get("mid") and sizes.get("far"):
+    if all(sizes.get(k) for k in ("near", "mid", "far")):
         vhhs = {"near": 150.0, "mid": 320.0, "far": 600.0}
-        for key, name in shots.items():
-            if not key.endswith("huizi"):
-                continue
+        for key in ("near", "mid", "far"):
+            name = shots[key]
             path = shot_dir / name
             w, h = sizes[key]
-            vhh = vhhs[key.split("-")[0]]
+            vhh = vhhs[key]
             # 用实际读数里的 vhh 更准（tp 后 fov 换算可能有偏差）
             actual = parse_readout(readings.get(key, "")).get("vhh")
             if actual:
                 vhh = actual
-            ring = sample_region(path, HUI_X, HUI_Z, vhh, w, h, ring_mask)
-            gap = sample_region(path, HUI_X, HUI_Z, vhh, w, h, gap_mask)
+            ring = sample_region(path, vhh, w, h, ring_mask)
+            gap = sample_region(path, vhh, w, h, gap_mask)
+            covered = sample_region(path, vhh, w, h,
+                                    lambda dx, dz: (dx ** 2 + dz ** 2) <= OUTER_RING[1] ** 2)
+            counts = region_counts(vhh, w, h)
+            say(f"  {key} vhh={vhh:.1f} 覆盖格数 环区={counts[0]} 留空区={counts[1]}")
             if not ring or not gap:
                 fails.append(f"{key}: 屏幕投影范围内没有可采样的环区/留空区（图太小或机位不对）")
                 say(f"  [FAIL] {key} 采样不到环区/留空区")
                 continue
             dist = color_distance(ring, gap)
-            say(f"  {key} vhh={vhh:.1f} 环区 RGB={['%.1f' % v for v in ring]} 留空 RGB={['%.1f' % v for v in gap]} 距离={dist:.1f}")
+            say(f"  {key} 环区 RGB={['%.1f' % v for v in ring]} 留空 RGB={['%.1f' % v for v in gap]} 整盘 RGB={['%.1f' % v for v in covered]} 距离={dist:.1f}")
             if dist < CONTRAST_MIN:
                 fails.append(f"{key}: 环区与留空区颜色距离 {dist:.1f} < {CONTRAST_MIN}，看不出回字")
             else:
