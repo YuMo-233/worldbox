@@ -66,7 +66,7 @@ public final class NameplateRenderer {
     static final int KIND_ARMY = 2;
 
     /** 诊断行里最多列几块牌面矩形（门禁靠它们给差分开洞，列少了会把没列出的牌当噪声）。 */
-    private static final int MAX_RECT_SUMMARY = 16;
+    private static final int MAX_RECT_SUMMARY = NameplateLayout.MAX_PLATES;
 
     /** 牌面高度（牌面像素）：单行飘带，所有牌一样高。 */
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;

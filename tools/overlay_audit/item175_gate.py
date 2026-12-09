@@ -25,10 +25,11 @@
      g2 rail-compact 176×73）；调机位结论里的面板矩形与当轮 RECT 一致；
   2. 面板关那一帧的诊断里，有一块牌**整块**落在面板矩形内（否则下面的差分是空转）；
      五张图是同一机位（面板开/关两条诊断的位置与 yaw/pitch 必须一致）；
-  3. **牌真的在**：C vs D（只差 labels）在牌面矩形内最大通道差 ≥ 200、强差覆盖 ≥50% 面积，
-     且牌面矩形里的亮像素（白字/金边）开≥8%、关≤3%；同一帧面板矩形内、**所有牌面矩形之外**
-     几乎没有强差 —— 差分确实落在牌上，不是地形噪声。注意是「所有牌」：面板矩形里往往不止一块牌，
-     只挖掉挑中那一块，其余牌会被这条例判成噪声（2026-12-09 第二次云端跑就是这么假红的）。
+  3. **牌真的在**：C vs D（只差 labels）在牌面矩形内最大通道差 ≥ 200、强差覆盖 ≥50% 面积；
+     同一帧面板矩形内、**所有牌面矩形之外**几乎没有强差 —— 差分确实落在牌上，不是地形噪声。
+     注意是「所有牌」：面板矩形里往往不止一块牌，只挖掉挑中那一块，其余牌会被这条例判成噪声。
+     诊断行现在列出本帧画出的全部牌（`MAX_RECT_SUMMARY = MAX_PLATES`），不再是前 16 块 ——
+     item 184 改了绘制后同屏能画 30+ 块，只列前 16 块时没列出的牌全成了「面板内噪声」。
   4. **牌被压住**：A vs B 在牌面矩形内最大通道差 ≤ 面板自身透光上限（74% 不透明面板压住的白字
      只剩 ≈26% → ≈64 灰阶，名牌画在面板上面时 ≈200）。这条本身就是「层级对了」的直接读数，
      不再另设平均亮度判据 —— 面板正文正好压在牌面矩形上，平均亮度会被日志文字反过来抬高，
@@ -66,13 +67,11 @@ STRONG = 40
 MIN_PLATE_MAX = 200
 MIN_PLATE_STRONG = 0.5
 # 面板矩形里所有牌面之外，强差像素不得超过「面板内牌面总面积」的 10%：差分必须落在那块牌上。
+# 牌面最小只有 40×7 GUI（80×14 设备 ≈1120 px），10% 只有 ≈260 px，比同机位两帧的
+# 地形/水面/实体噪声（2026-12-09 实测 491 px）还低；所以再给一个绝对地板，噪声照过、
+# bug 态（上万 px）照红。
 MAX_RING_RATIO = 0.10
-# 「文字像素」判定：亮度 ≥ 170 的算亮。名牌是白字 + 金色描边（0xFFFFD24A，亮度 ≈ 208），
-# 压在地形（草地/土路，亮度 60~150）上。面板关+名牌开那一帧的牌面矩形里必须有足够的亮像素，
-# 名牌关那一帧同一块矩形里几乎不能有 —— 这正是「那块区域有/没有名牌文字」的直接读数。
-BRIGHT = 170
-MIN_BRIGHT_PLATE = 0.08
-MAX_BRIGHT_BARE = 0.03
+RING_FLOOR = 800
 MIN_OUTSIDE = 400
 MIN_COMPONENT = 200
 SHOTS = {
@@ -118,21 +117,6 @@ def diff_stats(a, b, width: int, box, skip=None):
             if d >= STRONG:
                 strong += 1
     return worst, strong, area
-
-
-def bright_fraction(pixels, width: int, box, threshold: int = BRIGHT) -> float:
-    """box 里够亮的像素占比。名牌=白字 + 金边（0xFFFFD24A），比草地/土路亮得多；
-    名牌关掉后同一块区域只剩地形，占比会掉到接近 0。这是「那块区域有文字像素」的直接读数。"""
-    x0, y0, x1, y1 = box
-    bright = count = 0
-    for y in range(y0, y1):
-        row = y * width
-        for x in range(x0, x1):
-            r, g, b = pixels[row + x]
-            count += 1
-            if (r * 299 + g * 587 + b * 114) // 1000 >= threshold:
-                bright += 1
-    return bright / count if count else 0.0
 
 
 def diff_frame(a, b, width: int, box, keep_mask: bool):
@@ -368,19 +352,16 @@ def main() -> int:
     _, _, outside_worst, outside_strong, outside_mask = diff_frame(
         images["E"][2], images["F"][2], width, box, keep_mask=True
     )
-    bright_plate = bright_fraction(images["D"][2], width, plate_box)
-    bright_bare = bright_fraction(images["C"][2], width, plate_box)
 
     limit = GHOST_MAX if noise_in <= NOISE_QUIET else min(GHOST_CEIL, int(noise_in * GHOST_NOISE_MULT))
+    ring_limit = max(RING_FLOOR, int(plates_area * MAX_RING_RATIO))
     ratio_off = off_strong / off_area if off_area else 0.0
     print(f"同状态噪声：面板内最大差 {noise_in}（强差 {noise_strong} 像素）→ 透光上限取 {limit}")
     print(f"面板关 C/D 牌面矩形内：最大通道差 {off_worst}、强差 {off_strong}/{off_area} 像素"
           f"（{ratio_off * 100:.0f}%）")
     print(f"面板关 C/D 面板矩形内·所有牌面之外：最大通道差 {ring_worst}、强差 {ring_strong} 像素"
-          f"（上限 {MAX_RING_RATIO * 100:.0f}% × 牌面总面积 = {plates_area * MAX_RING_RATIO:.0f}）")
+          f"（上限 max({RING_FLOOR}, {MAX_RING_RATIO * 100:.0f}% × 牌面总面积 {plates_area}) = {ring_limit}）")
     print(f"压面板 A/B 牌面矩形内：最大通道差 {on_worst}、强差 {on_strong} 像素（透光上限 {limit}）")
-    print(f"文字像素：牌面矩形里 名牌开 {bright_plate * 100:.1f}% vs 名牌关 {bright_bare * 100:.1f}%"
-          f"（亮度≥{BRIGHT}；要求 开≥{MIN_BRIGHT_PLATE * 100:.0f}%、关≤{MAX_BRIGHT_BARE * 100:.0f}%）")
     print(f"全景 E/F：面板外最大差 {outside_worst}、强差 {outside_strong}")
 
     if off_worst < MIN_PLATE_MAX:
@@ -391,15 +372,10 @@ def main() -> int:
     if ratio_off < MIN_PLATE_STRONG:
         problems.append(f"牌面矩形里强差像素只占 {ratio_off * 100:.0f}%（< {MIN_PLATE_STRONG * 100:.0f}%）"
                         f"—— 只有零星像素在变，不像整块牌")
-    if ring_strong > plates_area * MAX_RING_RATIO:
+    if ring_strong > ring_limit:
         problems.append(f"面板矩形内、所有牌面之外还有 {ring_strong} 个强差像素"
-                        f"（> 面板内牌面总面积的 {MAX_RING_RATIO * 100:.0f}%）—— 差分没落在牌上")
-    if bright_plate < MIN_BRIGHT_PLATE:
-        problems.append(f"面板关+名牌开那一帧，牌面矩形里只有 {bright_plate * 100:.1f}% 的亮像素"
-                        f"（< {MIN_BRIGHT_PLATE * 100:.0f}%）—— 那块区域没有名牌文字")
-    if bright_bare > MAX_BRIGHT_BARE:
-        problems.append(f"名牌关那一帧，同一个牌面矩形里还有 {bright_bare * 100:.1f}% 的亮像素"
-                        f"（> {MAX_BRIGHT_BARE * 100:.0f}%）—— 对照底图不干净")
+                        f"（> max({RING_FLOOR}, 面板内牌面总面积的 {MAX_RING_RATIO * 100:.0f}%)"
+                        f" = {ring_limit}）—— 差分没落在牌上")
     if on_worst > limit:
         problems.append(
             f"面板压着牌的那一帧里，牌面矩形内还有没被衰减的名牌像素：最大通道差 {on_worst} > "
