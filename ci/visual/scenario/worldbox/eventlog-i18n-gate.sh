@@ -4,7 +4,7 @@
 # 产物路径拼出来——语言取 run/options.txt，和场景写进去的是同一份，避免两边各说各话。
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-ROOT=$(cd "$HERE/../../.." && pwd)
+ROOT=$(cd "$HERE/../../../.." && pwd)
 
 RUN_DIR="${VB_RUN_DIR:-run}"
 RECT_DIR="${VB_OUT_DIR:-build}/eventlog"
