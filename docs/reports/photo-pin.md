@@ -107,7 +107,7 @@ gh workflow run visual.yml --ref YuMo-233/photo-shots \
 
 ## 已知限制
 
-- **桩模型与云端拍图线重复**：`ci/visual/stub-model.py` 与 pompano 工区那条线的同路径文件是两份，主干没有该文件；按协调者口径先用自己这份出数，后续要合并。
+- **桩模型只有一份**：`ci/visual/stub-model.py` 是 photo-pin 与 ui-shots 两个场景共用的唯一那份（`prep-stub.sh` 拷它、`prep-photo.sh` 调 `prep-stub.sh`），日志同时带 `status=` / `body_bytes=`（G268 用）与 `reply=`（界面场景用），剧本里 `tool_result` 只认最后一条（历史里的旧结果不会抢走后续计划），带图请求一律回照片回复。
 - **G268 的 token 是真引擎独有读数**：桩模型 usage 是假的，`input_tokens` / `output_tokens` 与真实视觉 token 计费要本机跑 `tools/g268_engine_tap.py`（11500 → 11446 透明中转），本机禁起客户端期间留空。
 - **多图连发**：按口径 A 走三次各 1 张；同一条消息塞多图不在本工单范围。历史只留文字，照片由 yumoai 落盘（`apricity/yumoai/ai/photos/`，唯一文件名，最多留 20 张且不删历史仍引用的）。
 - **正交视角取点精度**：沙盘 / 正交视角给平面格坐标（x, z），y 只是地表高度参考；近景 3D 才给方块三件套。

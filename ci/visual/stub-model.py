@@ -12,16 +12,20 @@
   - POST /v1/messages/count_tokens → 估算 token 数
 
 剧本（按请求内容挑，不看调用次数，回放稳定）：
-  1. 最后一条 user 消息里已有 tool_result → 收尾文字
-  2. 请求里带 image 块 → 照片回复，并把照片附带的坐标/天数/城名回显出来
+  1. 请求里带 image 块 → 照片回复，并把照片附带的坐标/天数/速度/城名回显出来
+  2. 最后一条 user 消息里已有 tool_result → 收尾文字（只看最后一条：更早轮次的旧结果
+     不能再触发，否则「先问世界再出计划」的第二轮会被收尾文字抢走）
   3. 最后一条 user 文字里有「计划/规划/安排/plan」且 tools 里有 submit_plan → submit_plan
   4. tools 非空且还没有 tool_result → 一次 query_world 工具调用
-  5. 其余 → 普通中文文字；若文字里有标点的「我想说的是这里」，回显标点坐标
+  5. 其余 → 普通中文文字；文字里有标点的「我想说的是这里」，回标点应答
 
-每次请求都把 image 块个数、各自字节数、请求体字节数追加进 STUB_MODEL_LOG（默认脚本同目录
-stub-model.log），给「图上去了没有」「历史里还留着图没有」这类门禁当读数。
-照片回复里回显的坐标/天数/城名也进同一份日志（`photo coord= day= speed= city=`），
-门禁不用看像素就能断言「照片信息真的到了模型」。
+每次请求都把 image 块个数、各自字节数、请求体字节数、这一轮回的剧本追加进 STUB_MODEL_LOG
+（默认脚本同目录 stub-model.log），给两类门禁当读数：
+  - `body_bytes` / `status`：连发照片的「图上去了没有、请求体多大」
+  - `reply=`：界面截图场景等「这一轮回的是文字还是哪个工具调用」
+照片回复里回显的坐标/天数/速度/城名也进同一份日志（`photo coord= day= speed= city=`），
+带标点预填的发言进 `pin coord= day= speed= city=`，门禁不用看像素就能断言
+「照片信息真的到了模型」「坐标和城名真的发出去了」。
 """
 
 import base64
@@ -98,12 +102,12 @@ def user_text(messages):
 
 
 def has_tool_result(messages):
-    for message in messages or []:
-        if not isinstance(message, dict):
-            continue
-        for block in blocks_of(message.get("content")):
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                return True
+    """只看最后一条：第二轮请求的最后一条才是 tool_result；更早轮次的旧结果不能再触发。"""
+    if not messages or not isinstance(messages[-1], dict):
+        return False
+    for block in blocks_of(messages[-1].get("content")):
+        if isinstance(block, dict) and block.get("type") == "tool_result":
+            return True
     return False
 
 
@@ -179,12 +183,12 @@ def pick_blocks(body):
     messages = body.get("messages") or []
     tools = tool_names(body.get("tools"))
     text = user_text(messages)
-    if has_tool_result(messages):
-        if image_blocks(messages):
-            return [("text", photo_reply(text))]
-        return [("text", TEXT_REPLY)]
     if image_blocks(messages):
+        # 带图就回照片回复（回显坐标/天数/速度/城名）；这一轮有没有 tool_result 都不影响，
+        # 免得照片过了一次工具调用之后再被收尾文字顶掉。
         return [("text", photo_reply(text))]
+    if has_tool_result(messages):
+        return [("text", TEXT_REPLY)]
     if "submit_plan" in tools and any(word in text.lower() for word in PLAN_WORDS):
         return [("tool_use", ("submit_plan", PLAN))]
     if tools:
@@ -299,10 +303,11 @@ class Handler(BaseHTTPRequestHandler):
         text = user_text(body.get("messages") or [])
         blocks = pick_blocks(body)
         request_bytes = getattr(self, "last_request_bytes", 0)
-        log_line("messages stream={} status=200 tools={} images={} bytes={} body_bytes={} blocks={}".format(
+        log_line("messages stream={} status=200 tools={} images={} bytes={} body_bytes={} blocks={} reply={}".format(
             bool(body.get("stream")), ",".join(tools) or "-", len(images),
             ",".join(str(size) for size in images) or "-", request_bytes,
-            ",".join(kind for kind, _ in blocks)))
+            ",".join(kind for kind, _ in blocks),
+            ",".join(payload[0] if kind == "tool_use" else "text" for kind, payload in blocks)))
         if images:
             log_line(readout_line("photo", readout(text)))
         elif PIN_MARK in text:

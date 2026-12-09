@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# 界面截图（09 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
+#
+#   01/02 设置页两档缩放：屏幕类名 + state 接口的 scale 字段 + 打出过 ui-start 命中框
+#   03  点「开始对局」：tap 走了注入桥（mode=hook）+ 阶段从「等待开局」变「选点中」
+#   04  聊天面板：产品日志里「标点」「拍照」两个按钮都注入过
+#   05  取景框：产品日志里「进拍照模式」
+#   08  参谋工具记录：世界日志里有「参谋调用工具」，桩日志里这一轮回的是 query_world
+#   09  计划卡：世界日志里有「参谋交了一份计划」，桩日志里这一轮回的是 submit_plan
+#   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框
+#   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」
+#
+# 图片本身只判「有效帧」（png_stats 的唯一色 / 非黑比例），**观感不判**。
+# 门禁号从 G347 起（G346 是写这条时的最大号）。
+set -uo pipefail
+OUT="${VB_OUT_DIR:-build}"
+VB_SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/ui-cloud}"
+RESULT="$OUT/ui-shots-readings.txt"
+SESSION1="$OUT/ui-shots-session1.log"
+GATE_RESULT="$OUT/ui-gate-assertions.txt"
+PASS=0
+FAIL=0
+SKIP=0
+: >"$GATE_RESULT"
+
+log_text() {
+  if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then cat "$VB_RUN_LOG"
+  else iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"; fi
+}
+log_text1() {
+  if iconv -f UTF-8 -t UTF-8 "$SESSION1" >/dev/null 2>&1; then cat "$SESSION1"
+  else iconv -f GBK -t UTF-8 "$SESSION1" 2>/dev/null || cat "$SESSION1"; fi
+}
+# 断言：名 / 实得 / 期望
+assert_eq() {
+  if [ "$2" = "$3" ]; then
+    PASS=$((PASS + 1))
+    echo "PASS $1（$2）" | tee -a "$GATE_RESULT"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL $1 实得=[$2] 期望=[$3]" | tee -a "$GATE_RESULT"
+  fi
+}
+assert_has() { # 名 文件 模式
+  if [ -f "$2" ] && grep -aq "$3" "$2"; then
+    PASS=$((PASS + 1))
+    echo "PASS $1" | tee -a "$GATE_RESULT"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL $1（$2 里没有 [$3]）" | tee -a "$GATE_RESULT"
+  fi
+}
+assert_valid_frame() { # 图名
+  local f name unique nonblack
+  f="$VB_SHOT_DIR/$1"
+  name=$(basename "$1")
+  if [ -f "$f" ]; then
+    PASS=$((PASS + 1))
+    echo "PASS 图文件在（$name，$(wc -c <"$f") 字节）" | tee -a "$GATE_RESULT"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL 图文件缺（$name）" | tee -a "$GATE_RESULT"
+    return
+  fi
+  # png-stats.txt 的行是「<完整路径>  <文件名>  854x480  unique=…」：文件名前面是斜杠不是空格，
+  # 用 " $name " 永远匹配不到（第一次跑九张全被误判黑帧）。
+  unique=$(grep -a "$name" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(grep -a "$name" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
+    PASS=$((PASS + 1))
+    echo "PASS 不是黑帧（unique=$unique nonblack=$nonblack）" | tee -a "$GATE_RESULT"
+  else
+    FAIL=$((FAIL + 1))
+    echo "FAIL 像黑帧（unique=$unique nonblack=$nonblack）" | tee -a "$GATE_RESULT"
+  fi
+}
+# 读数行前面有两个空格（note 打的是「  01 视图 …」），^01 匹配不到
+view_line() { grep -aE "^[[:space:]]*$1 视图 " "$RESULT" 2>/dev/null | tail -1; }
+view_scale() { view_line "$1" | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2; }
+
+echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
+for shot in 01-setup-scale2.png 02-setup-scale1.png 03-clicked-start.png 04-chat-buttons.png \
+            05-viewfinder.png 08-tool-record.png 09-plan-card.png 10-diplomacy-panel.png \
+            11-diplomacy-confirm.png; do
+  assert_valid_frame "$shot"
+done
+
+echo "== 01 / 02 设置页两个缩放档 ==" | tee -a "$GATE_RESULT"
+assert_eq "01 屏幕类" "$(view_line 01 | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
+assert_eq "01 是自动档（云端 854×480 下为 2）" "$(view_scale 01)" 2.0
+assert_has "01 打出过 ui-start 命中框（tap 坐标从这行取）" "$SESSION1" 'setup-hitbox ui-start'
+assert_eq "02 屏幕类" "$(view_line 02 | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
+assert_eq "02 是缩放 1 档" "$(view_scale 02)" 1.0
+assert_has "02 也打出过 ui-start 命中框" "$VB_RUN_LOG" 'setup-hitbox ui-start'
+
+echo "== 03 点「开始对局」==" | tee -a "$GATE_RESULT"
+assert_eq "03 的 tap 走了注入桥（mode=hook）" "$(grep -a '开始对局' "$RESULT" | tail -1 | grep -oE '"mode":"[a-z-]+"' | cut -d: -f2 | tr -d '"')" hook
+assert_eq "03 点完进入选点" "$(grep -a '服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：PLACING')" 阶段：PLACING
+
+echo "== 04 聊天面板 ==" | tee -a "$GATE_RESULT"
+assert_has "04 两个按钮注入过" "$SESSION1" '聊天面板已注入「标点」「拍照」按钮'
+assert_has "04 标点按钮有矩形" "$SESSION1" 'chat-button wb-pin-button'
+assert_has "04 拍照按钮有矩形" "$SESSION1" 'chat-button wb-photo-button'
+
+echo "== 05 取景框 ==" | tee -a "$GATE_RESULT"
+assert_has "05 进了拍照模式" "$VB_RUN_LOG" '进拍照模式'
+
+echo "== 08 参谋工具记录 ==" | tee -a "$GATE_RESULT"
+assert_has "08 世界里有工具调用记录" "$SESSION1" '参谋调用工具'
+assert_eq "08 桩这一轮回的是 query_world" "$(grep -a 'reply=query_world' "$OUT/stub-requests.log" 2>/dev/null | wc -l | tr -d ' ')" 1
+
+echo "== 09 计划卡 ==" | tee -a "$GATE_RESULT"
+assert_has "09 世界里有计划卡" "$SESSION1" '参谋交了一份计划'
+assert_eq "09 桩这一轮回的是 submit_plan" "$(grep -a 'reply=submit_plan' "$OUT/stub-requests.log" 2>/dev/null | wc -l | tr -d ' ')" 1
+
+echo "== 10 / 11 外交面板 ==" | tee -a "$GATE_RESULT"
+assert_eq "10 屏幕类" "$(view_line 10 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
+assert_has "10 打出了目标行命中框" "$SESSION1" 'diplo-hitbox target-line-'
+assert_eq "11 屏幕类（没被换掉）" "$(view_line 11 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
+assert_has "11 点第一下进入了确认态" "$SESSION1" '第一下只进入确认'
+
+echo "== 桩模型回放（G268 的输入统计） ==" | tee -a "$GATE_RESULT"
+if [ -f "$OUT/stub-requests.log" ]; then
+  grep -a '^.*messages stream=' "$OUT/stub-requests.log" | sed 's/^/  /' | tee -a "$GATE_RESULT"
+else
+  SKIP=$((SKIP + 1))
+  echo "SKIP 桩请求日志（没跑起来时留这一行）" | tee -a "$GATE_RESULT"
+fi
+
+{
+  echo '```'
+  cat "$GATE_RESULT"
+  echo '```'
+} | tee "$OUT/ui-gate-summary.md"
+[ -f "$OUT/ui-gate-summary.md" ] && cat "$OUT/ui-gate-summary.md" >>"$GITHUB_STEP_SUMMARY"
+echo "结论：PASS $PASS 条、FAIL $FAIL 条、SKIP $SKIP 条（实得/期望都在断言行里）"
+if [ "$FAIL" -gt 0 ]; then exit 1; fi
+exit 0

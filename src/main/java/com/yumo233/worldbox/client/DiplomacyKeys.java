@@ -15,10 +15,13 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 
 /**
- * 外交面板的键位：默认 <b>L</b>。
+ * 外交面板的键位：默认 <b>B</b>。
  *
  * <p>跟 {@link GameSetupKeys} 同一套写法：键位名走语言键（{@code worldbox.key.diplomacy}），
  * 默认键写在这里但玩家可以在键位设置里改；界面关走 Esc。</p>
+ *
+ * <p>默认键不能取 L：L 那一格被原版进度界面（{@code key.key.advancements}）占着，撞上了开出来的
+ * 会是成就界面，外交面板根本不会开。</p>
  */
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class DiplomacyKeys {
@@ -28,6 +31,13 @@ public final class DiplomacyKeys {
     /** 语言文件里的键位名。 */
     public static final String NAME = "worldbox.key.diplomacy";
 
+    /**
+     * 默认键码：B（{@code GLFW.GLFW_KEY_B} = 66）。
+     *
+     * <p>独立成常量，单测源集看不见 lwjgl，就用数值在这里钉住默认键，防改回 L。</p>
+     */
+    public static final int DEFAULT_KEY = GLFW.GLFW_KEY_B;
+
     /** 开外交面板的 KeyMapping。 */
     public static KeyMapping openDiplomacy;
 
@@ -35,7 +45,7 @@ public final class DiplomacyKeys {
 
     @SubscribeEvent
     public static void onRegisterKeyMappings(RegisterKeyMappingsEvent event) {
-        openDiplomacy = new KeyMapping(NAME, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_L, CATEGORY);
+        openDiplomacy = new KeyMapping(NAME, InputConstants.Type.KEYSYM, DEFAULT_KEY, CATEGORY);
         event.register(openDiplomacy);
     }
 
