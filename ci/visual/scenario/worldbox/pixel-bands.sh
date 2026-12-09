@@ -104,13 +104,37 @@ sculpt_lower() { # x z radius amount
     return 1
 }
 
-probe_is_air() { # x z（y 固定 PROBE_Y）：命中 minecraft:air 即 true
+block_is_air() { # x y z：该坐标命中 minecraft:air 即 true
     local reply
-    reply=$(vb_server_cmd "/execute in worldbox:sandbox if block $1 $PROBE_Y $2 minecraft:air")
+    reply=$(vb_server_cmd "/execute in worldbox:sandbox if block $1 $2 $3 minecraft:air")
     case "$reply" in
         *'"ok":true'*) return 0 ;;
     esac
     return 1
+}
+
+probe_is_air() { # x z（y 固定 PROBE_Y）
+    block_is_air "$1" "$PROBE_Y" "$2"
+}
+
+# 读一个列的真实顶高（真方块，逐格往下找第一个非空气）。
+# 抬过的列（顶 95）两次探针就够；挖过的列从 63 往下扫，最多 32 次。
+probe_top() { # x z -> 顶高（找不到打 0）
+    local x="$1" z="$2" y
+    if block_is_air "$x" 80 "$z"; then
+        y=63
+        while [ "$y" -ge 30 ]; do
+            if ! block_is_air "$x" "$y" "$z"; then echo "$y"; return 0; fi
+            y=$((y - 1))
+        done
+    else
+        y=96
+        while [ "$y" -ge 66 ]; do
+            if ! block_is_air "$x" "$y" "$z"; then echo "$y"; return 0; fi
+            y=$((y - 1))
+        done
+    fi
+    echo 0
 }
 
 probe_is_snow() { # x z：y=90 命中雪块 = 顶面已经抬到 90 格以上
@@ -262,6 +286,14 @@ echo "== 回字中心 ($HUI_X,$HUI_Z)，离最近城市 $HUI_DIST 格；城市�
 : >"$OUT/pixel-readings.txt"
 : >"$OUT/pixel-probes.txt"
 
+# 先把相机挪到回字中心再捏：捏地形是 level.setBlock，方块只写进**已加载**的区块。
+# 站在棋盘中心（沙盘出生点，离回字 500+ 格）捏的话方块写了 but 无人加载 → setBlock 返回 false
+# （日志只打 debug），只有 heightmap 的 overrides 生效 ⇒ 远景画得出环，真方块却还没挖。
+# 上一轮就是这么被探针抓到的（16 个 air 探针全判 solid）。
+echo "== 相机先挪到回字中心（让区块加载，捏方块才落得下去） =="
+tp "$HUI_X" "$(vhh_to_y 320)" "$HUI_Z" 180 90
+sleep 10
+
 echo "== 抬底板：半径 $DISC_R 的圆盘，最多抬 3 次到雪线（95 格） =="
 for i in 1 2 3; do
     echo "  第 $i 次 raise $DISC_R $RAISE_AMOUNT @ ($HUI_X,$HUI_Z)"
@@ -313,6 +345,28 @@ if [ "$PROBE_BAD" -ne 0 ]; then
 else
     echo "  探针全对"
 fi
+
+# 探针全对之后，用方块真实顶高再探一轮：读每一列的最高固体方块。
+# 不在“环/缺口”期望表里猜，直接量：ring 期望 63（挖 32），gap/center 期望 95（抬到雪线）。
+echo "== 方块顶高（真方块，逐列读） =="
+: >"$OUT/pixel-heights.txt"
+for p in "28 0" "-28 0" "0 28" "0 -28" "28 28" "28 -28" "-28 28" "-28 -28"; do
+    set -- $p
+    top=$(probe_top "$((HUI_X + $1))" "$((HUI_Z + $2))")
+    printf 'ring\t%d\t%d\t%s\n' "$1" "$2" "$top" >>"$OUT/pixel-heights.txt"
+done
+for p in "20 0" "-20 0" "0 20" "0 -20" "0 0" "4 0" "-4 0" "0 4" "0 -4" "40 0" "-40 0" "0 40" "0 -40"; do
+    set -- $p
+    top=$(probe_top "$((HUI_X + $1))" "$((HUI_Z + $2))")
+    printf 'gap\t%d\t%d\t%s\n' "$1" "$2" "$top" >>"$OUT/pixel-heights.txt"
+done
+# 外沿自然地形（不参与环/缺口判定，只记录对照）。
+top=$(probe_top "$((HUI_X + 60))" "$HUI_Z")
+printf 'outside\t60\t0\t%s\n' "$top" >>"$OUT/pixel-heights.txt"
+cat "$OUT/pixel-heights.txt"
+# 高度图重发回执：证明 sculpt 的 overrides 真的重新广播给了客户端（远景与方块同源）
+grep -a '重发高度图' "$LOG" 2>/dev/null | tail -5 >"$OUT/pixel-heightmap-resend.txt" || true
+[ -s "$OUT/pixel-heightmap-resend.txt" ] && cat "$OUT/pixel-heightmap-resend.txt"
 
 echo "== 档位三连（回字区） =="
 # 回字图关名牌：最远段整盘都在画面里，别的城的名牌会飘到方框上把采样点糊掉

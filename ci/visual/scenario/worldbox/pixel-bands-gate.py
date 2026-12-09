@@ -151,6 +151,13 @@ SQUARE_CONTRAST_MIN = 20.0  # 环带亮度 - 中缝亮度（水面 vs 雪面，�
 SQUARE_MID_COVER = 0.85     # 直边 |x|≤20 段里暗像素占比下限
 SQUARE_SPAN = 22.0          # 直边暗带须跨到 |x| ≥ 22（圆环只到 15.5）
 
+# 第 4 节：直接量真方块顶高（heightmap 与方块同源，见 SculptService.drain）。
+# 抬底板抬到雪线 95；挖环下挖 32 → 63，都在海平面 66 以下 -> 水面色。
+RING_TOP_MIN = 60           # 环上顶高的下沿（挖穿一次 32 格，不能再低到把底板挖漏）
+RING_TOP_MAX = 65           # 环上顶高上限：必须压到海平面 66 以下
+GAP_TOP_MIN = 90            # 环内留空/中心的顶高下限（雪线 95，留一点余量）
+HEIGHT_SPAN_MIN = 20       # 环内最低 - 环上最高
+
 
 def luma_of(path: Path):
     img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
@@ -408,6 +415,61 @@ def main() -> int:
             else:
                 passes.append(f"{key} 方框回字（环带暗/中缝亮差 {gap - band:.1f}，四角暗，四边贯通）")
                 say(f"  [ OK ] {key} 方框回字成立（环带暗、中缝亮、四角暗、四边贯通）")
+
+    say("== 4. 回字在高度里成立（真方块顶高，不是截图色差） ==")
+    heights_path = shot_dir / "pixel-heights.txt"
+    if not heights_path.is_file():
+        fails.append("pixel-heights.txt 缺失（场景脚本没量方块顶高）")
+        say("  [FAIL] 没有 pixel-heights.txt")
+    else:
+        ring_tops: list[int] = []
+        gap_tops: list[int] = []
+        outside_tops: list[int] = []
+        for row in heights_path.read_text(encoding="utf-8").splitlines():
+            parts = row.split("\t")
+            if len(parts) != 4:
+                continue
+            kind, dx, dz, top_raw = parts
+            try:
+                top = int(top_raw)
+            except ValueError:
+                fails.append(f"pixel-heights.txt 有坏行：{row}")
+                continue
+            if kind == "ring":
+                ring_tops.append(top)
+            elif kind == "gap":
+                gap_tops.append(top)
+            elif kind == "outside":
+                outside_tops.append(top)
+        say(f"  环上顶高 {ring_tops}")
+        say(f"  环内留空顶高 {gap_tops}")
+        say(f"  盘外自然顶高 {outside_tops}（只记录，不判）")
+        if len(ring_tops) < 8:
+            fails.append(f"环上顶高只量到 {len(ring_tops)} 列，至少要 8")
+        if len(gap_tops) < 13:
+            fails.append(f"环内顶高只量到 {len(gap_tops)} 列，至少要 13")
+        if ring_tops and min(ring_tops) < RING_TOP_MIN:
+            fails.append(f"环上最低 {min(ring_tops)} < {RING_TOP_MIN}（挖过头，底板被挖漏了）")
+        else:
+            if ring_tops:
+                passes.append(f"环上 8 点都在 [{RING_TOP_MIN},{RING_TOP_MAX}]")
+        if ring_tops and max(ring_tops) > RING_TOP_MAX:
+            fails.append(f"环上最高 {max(ring_tops)} > {RING_TOP_MAX}（该挖穿到海面下，没挖穿）")
+            say(f"  [FAIL] 环上最高 {max(ring_tops)} > {RING_TOP_MAX}")
+        else:
+            passes.append(f"环上 8 点全部 ≤{RING_TOP_MAX}")
+        if gap_tops and min(gap_tops) < GAP_TOP_MIN:
+            fails.append(f"环内留空最低 {min(gap_tops)} < {GAP_TOP_MIN}（该留白，被挖到了）")
+            say(f"  [FAIL] 环内最低 {min(gap_tops)} < {GAP_TOP_MIN}")
+        else:
+            passes.append(f"环内留空 {len(gap_tops)} 点全部 ≥{GAP_TOP_MIN}")
+        if ring_tops and gap_tops:
+            span = min(gap_tops) - max(ring_tops)
+            say(f"  高度落差 = {span}（环内最低 - 环上最高）")
+            if span < HEIGHT_SPAN_MIN:
+                fails.append(f"环/留空高度落差 {span} < {HEIGHT_SPAN_MIN}（高度图里没真环）")
+            else:
+                passes.append(f"环与留空高度落差 {span} ≥{HEIGHT_SPAN_MIN}")
 
     say("")
     say(f"== 判据汇总：通过 {len(passes)} 项，未过 {len(fails)} 项 ==")
