@@ -260,6 +260,9 @@ if open_setup 01; then
   sleep 3
   note "  02 视图 $(state_json)"
   setup_viewport 02
+  # 面板框两档都要读：判据按实测面板宽反算一张卡的可用宽，改档没有面板读数就没法判溢出
+  dom_box 02 '#setup'
+  dom_box 02c '#ui-cards'
   dump_cards 02
   shot "$OUT/02-setup-cards-427x240-changed.png"
   key ESC
@@ -296,8 +299,10 @@ if open_setup 03; then
   shot "$OUT/03-setup-cards-1536x864-default.png"
   change_cards 03
   sleep 3
-  note "  04 视图 $(state_json)"
+    note "  04 视图 $(state_json)"
   setup_viewport 04
+  dom_box 04 '#setup'
+  dom_box 04c '#ui-cards'
   dump_cards 04
   shot "$OUT/04-setup-cards-1536x864-changed.png"
 else

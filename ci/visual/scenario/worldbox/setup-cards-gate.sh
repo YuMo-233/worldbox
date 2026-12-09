@@ -25,6 +25,9 @@ RESULT="$OUT/setup-cards-readings.txt"
 GATE_RESULT="$OUT/setup-cards-gate-assertions.txt"
 LANGS="$(cd "$HERE/../../../.." && pwd)/src/main/resources/assets/worldbox/lang"
 PNG_STATS="$HERE/../../png_stats.py"
+# 判据里几处 python 会把语言文件的译文打到 stdout 再和读数比。云端是 UTF-8 环境，
+# 而 Windows 的 python 会按控制台代码页（GBK）重新编码，本地复跑这里不钉死就会假红。
+export PYTHONIOENCODING=utf-8
 PASS=0
 FAIL=0
 SKIP=0
@@ -67,6 +70,9 @@ lang_of() { # <view>
 expect_detail() { # <fieldKey> <value>
   python3 - "$LANGS" "$1" "$2" <<'PY'
 import json, os, sys
+# Windows 的 python 会把 stdout 的 \n 翻成 \r\n，译文行尾带的 \r 会和读数对不上；
+# 云端 linux 上是空操作，这里统一成 \n 让两边都能跑。
+sys.stdout.reconfigure(newline="\n")
 langs, field, value = sys.argv[1], sys.argv[2], sys.argv[3]
 for name in sorted(os.listdir(langs)):
     if not name.endswith(".json"):
@@ -162,14 +168,19 @@ echo "== ③ 四张视图的明细都来自语言文件（文案不是 Java 写�
 # 是某个档位的、来自语言文件的文案（中英任一语言）。默认档实际显示了哪个档位由读数的
 # 「档位值」字段记下来，写报告时引用。
 VALUES="worldSize:256:512:1024 startPopulation:10:20:40 maxGameMinutes:15:30:60:0 globalSpeed:1:2:4:8 wildAiPolities:0:3:6 godToolsEnabled:false:true"
-field_values() { # <fieldKey> → 一档一行
-  printf '%s\n' "$VALUES" | awk -F: -v f="$1" '$1==f { sub(/^[^:]*:/, ""); print }' | tr ':' ' '
+field_values() { # <fieldKey> → 该字段各档（空格分隔）
+  # VALUES 是「空格分隔的字段组、组内用冒号连档位」，所以先按空格拆成行再按字段取：
+  # 直接在整行上用 awk -F: 的话，$1 只是整行第一个冒号前那一段，只有第一个字段能命中，
+  # 而且 sub 只削掉第一个组，剩下的五个组全被当成档位带出来（本轮实测就是这么红的）。
+  printf '%s\n' "$VALUES" | tr ' ' '\n' \
+    | awk -F: -v f="$1" '$1==f { sub(/^[^:]*:/, ""); print }' | tr ':' ' '
 }
 detail_map() { # <fieldKey>：逐行 "value<TAB>语言文件译文"（两个语言都算）
   local vals
   vals=$(field_values "$1")
   python3 - "$LANGS" "$1" "$vals" <<'PY'
 import json, os, sys
+sys.stdout.reconfigure(newline="\n")  # 同 expect_detail：行尾统一 \n，别让 Windows 的 \r\n 干扰比对
 langs, field, vals = sys.argv[1], sys.argv[2], sys.argv[3].split()
 for value in vals:
     texts = set()
