@@ -73,9 +73,10 @@
 
 ## 跑通记录
 
-**run 48192922294（PR 头 `a5d5773`）全绿，门禁 38 条 PASS、0 FAIL，一轮 5 分 51 秒**
-（`gh run view 48192922294 -R YuMo-233/worldbox`）。上一轮 48190390646（head `57200cd`）同样 38 PASS / 0 FAIL、6 分 55 秒。
-按 `timing.tsv` 拆：环境准备 28.8s、构建 24.1s、起客户端到就绪 15.4s、两段拍图 259.9s、收尾 3.1s。
+**run 48194226461（head `6f76149`）全绿，门禁 38 条 PASS、0 FAIL，一轮 5 分 59 秒**
+（`gh run view 48194226461 -R YuMo-233/worldbox`）。同样全绿的三轮：48190390646（`57200cd`）、
+48192922294（`a5d5773`）——差异只在纯文档，被测脚本与产品代码一个字没动。
+按 `timing.tsv` 拆：环境准备 30.6s、构建 29.0s、起客户端到就绪 18.6s、两段拍图 278.2s、收尾 3.2s。
 拍图里大头是 01/02 那两档（每档要重进沙盘 + 建世界，且 02 段要停客户端改 `guiScale:1` 再重启）。
 
 | 图 | 判据（门禁号） | 实际读数 | 观感提示 |
@@ -93,10 +94,10 @@
 **桩回放（门禁 G352/G353 的输入统计，逐条请求）**——每次请求的 image 块数、字节数也在这里：
 
 ```
-2026-12-09 00:08:39 messages stream=False tools=- images=0 bytes=- blocks=text reply=text
-2026-12-09 00:08:44 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=query_world
-2026-12-09 00:08:44 messages stream=True tools=submit_plan images=0 bytes=- blocks=text reply=text
-2026-12-09 00:10:19 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=submit_plan
+2026-12-09 00:17:21 messages stream=False tools=- images=0 bytes=- blocks=text reply=text
+2026-12-09 00:17:27 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=query_world
+2026-12-09 00:17:27 messages stream=True tools=submit_plan images=0 bytes=- blocks=text reply=text
+2026-12-09 00:19:02 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=submit_plan
 ```
 
 四行分别是：yumoai 引擎自检、参谋工具轮（query_world → 客户端回 tool_result → 最终文字）、
@@ -117,7 +118,7 @@
 
 ## 门禁条目
 
-GATES.md 里新增 G347–G356（云端跑，命令与实测输出见仓库主分支 GATES.md 尾部）。
+GATES.md 里新增 **G347–G356**（云端跑，命令与实测输出见 GATES.md 尾部，每条都带真实命令、真实读数与 run 号）。
 
 ## 产品问题（要主人拍板）
 
