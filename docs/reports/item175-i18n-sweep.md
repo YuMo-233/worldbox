@@ -221,9 +221,9 @@ LangKeysTest: tests 3, failures 0, errors 0
 
 ```
 $ ./gradlew build test --no-build-cache --rerun-tasks
-BUILD SUCCESSFUL in 29s
+BUILD SUCCESSFUL in 30s
 7 actionable tasks: 7 executed
-（build/test-results/test/*.xml：81 个 xml，tests 559，failures 0，errors 0，skipped 0）
+（build/test-results/test/*.xml：84 个 xml，tests 570，failures 0，errors 0，skipped 0）
 
 $ ./gradlew test --tests '*LangKeys*' --no-build-cache --rerun-tasks
 BUILD SUCCESSFUL
@@ -233,9 +233,28 @@ LangKeysTest: tests 4, failures 0, errors 0
   styledLogTemplatesParseToNonEmptySegments() PASSED
   unusedKeysAreOnlyWarned() PASSED
 
-$ ./gradlew test --tests '*LogText*' --no-build-cache --rerun-tasks
+$ ./gradlew test --tests '*LangKeys*' --tests '*LogText*' --no-build-cache --rerun-tasks
 BUILD SUCCESSFUL
-LogTextTest: tests 13, failures 0, errors 0
+LangKeysTest: tests 4, skipped 0, failures 0, errors 0
+LogTextTest: tests 13, skipped 0, failures 0, errors 0
 ```
 
 未加任何墙钟硬断言。云端中英两组实拍与 `eventlog_gate.py` 读数见下节。
+
+## 十、云端实测读数（阶段二定稿）
+
+两语言各跑一轮 `scene=worldbox/eventlog-i18n`（同 seed 20261206、同世界脚本：建世界 → 沙盘冻结 → 布三城 → 开战若干回合），判据脚本 `eventlog-i18n-gate.sh` 两语言均 `verdict=True`。
+
+| 轮次 | 语言 | 窗口/guiScale | #eventlog | 可见行数 | 最高行 | 金色像素 |
+|---|---|---|---|---|---|---|
+| run 48230858475 | en_us | 854×480 / 427×240 / 2 | x=6.0 y=67.0 w=176.0 h=106.0 | 3 | 23.4 | 1821 |
+| run 48230858475 | en_us | 1536×864 / 512×288 / 3 | x=6.0 y=91.0 w=176.0 h=106.0 | 3 | 23.4 | 4543 |
+| run 48230873558 | zh_cn | 854×480 / 427×240 / 2 | x=6.0 y=67.0 w=176.0 h=106.0 | 4 | 23.4 | 1656 |
+| run 48230873558 | zh_cn | 1536×864 / 512×288 / 3 | x=6.0 y=91.0 w=176.0 h=106.0 | 4 | 23.4 | 4431 |
+
+- 两组窗口下 `#eventlog` 的 x/宽/高完全相同（6.0 / 176.0 / 106.0）→ 单锚点成立；窗口变高只是整块下移（y 67→91），没有改 x。
+- 最高行 23.4px（9px 字号单行 11.0px）→ 长句确实折成两行，不再裁单行。
+- 中英文可见行数不同（3 vs 4）：同一可用高度里英文长句占两行、中文一行排得下更多条，属正常。
+- 金色像素两语言、两窗口都远超阈值 8 → §6/§r 渲染成金色动词成立。
+- 实拍截图（gitignore，仅留路径）：`docs/debug_shots/item175/eventlog-en-854x480.png`、`eventlog-en-1536x864.png`、`eventlog-zh-854x480.png`、`eventlog-zh-1536x864.png`。
+- 定稿前踩过的坑（都已修）：隐藏行 probe 仍打出旧坐标（`AuiHud` 对 `display:none` 先跳过）；`getBoundingClientRect` 同 tick 只能拿到上一帧几何（收行分两阶段：先放行、下一 tick 再量）；AUI 对 flex 子项的自然测量在 `.wb-log-text` 是 span 时拿不到折行宽（改成行内流 + `white-space:normal`）；收行计数遇放不下就 `break`，不能跳过去数后面的短行（否则显示序号断开的行）。
