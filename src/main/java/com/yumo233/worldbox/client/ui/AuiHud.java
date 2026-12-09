@@ -399,6 +399,15 @@ public final class AuiHud {
     private static final Map<String, String> zoomLoggedKey = new HashMap<>();
 
     /**
+     * 每个文档上次写进内联样式的「形态 + 宽高」，用来去抖（没变就不写，省一次重排）。
+     *
+     * <p>键是 <b>文档实例</b> 而不是路径：{@link SelectionPanel} 在「无选中」时会整份
+     * detach 文档、下次又新建一份，新建的那份内联样式是空的。若按路径去抖，键相同就会跳过，
+     * 于是面板会一直缺尺寸（宽 0、看不见）。按实例键后，新文档自然拿到第一次写入。</p>
+     */
+    private static final Map<Document, String> overlayAppliedKey = new java.util.IdentityHashMap<>();
+
+    /**
      * 每 tick 收尾（{@link EventPriority#LOWEST}）：把 4 个 HUD 文档的 zoom 对齐到当前 GUI 档位。
      *
      * <p>放在最后是因为事件日志 / 选中信息两块浮层是在 {@code SandboxHud} 的 tick 里才建文档的，
@@ -439,6 +448,26 @@ public final class AuiHud {
 
     /** 扫一遍已打开的 HUD 文档，逐个对齐 zoom（按 {@link #HUD_PATHS} 白名单，别的文档不碰）。 */
     private static void compensateHudDocuments() {
+        Minecraft minecraft = Minecraft.getInstance();
+        Window window = minecraft == null ? null : minecraft.getWindow();
+        if (window == null) {
+            return;
+        }
+        int guiScale = (int) Math.round(window.getGuiScale());
+        // 工单 §2：宽度按 GUI 视口算（窗口像素 ÷ GUI 档位），不是窗口像素本身。
+        int viewportWidth = OverlayBudget.guiViewportWidth(window.getScreenWidth(), guiScale);
+        int viewportHeight = OverlayBudget.guiViewportHeight(window.getScreenHeight(), guiScale);
+        int selectedKind = SimClientState.selectedKind();
+        boolean hasSelection = selectedKind == SimSnapshot.SELECT_CITY
+                || selectedKind == SimSnapshot.SELECT_ARMY;
+        // 去抖表按文档实例键，拆掉的文档不会自己消失；顺手清掉已 dispose 的条目，别让表长。
+        var appliedIterator = overlayAppliedKey.keySet().iterator();
+        while (appliedIterator.hasNext()) {
+            Document stale = appliedIterator.next();
+            if (stale == null || stale.isDisposed()) {
+                appliedIterator.remove();
+            }
+        }
         for (Document document : Document.getAll()) {
             if (document == null || document.isDisposed()) {
                 continue;
@@ -448,7 +477,61 @@ public final class AuiHud {
                 continue;
             }
             applyGuiScaleCompensation(document, path);
+            applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
         }
+    }
+
+    /**
+     * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h} /
+     * {@code --wb-ov-ml}），并给 {@code <body>} 挂 {@code form-<形态>} 类。
+     *
+     * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
+     * 每 tick 都写就等于每 tick 重排。去抖键 = 形态 + 宽高。</p>
+     *
+     * <p>AUI 1.3.2 的 {@code max-height} / {@code max-width} 只认裸长度（{@code calc()} /
+     * {@code min()} 的 {@code numberValue()} 是 null，会被静默跳过），所以下发的是
+     * {@code 176px} 这种裸 px，由 CSS 用 {@code var()} 吃。</p>
+     */
+    private static void applyOverlayBudget(Document document, String path, int viewportWidth, int viewportHeight,
+                                           boolean hasSelection) {
+        AuiHudScale.OverlayPage page = switch (path) {
+            case SELECTION_PATH -> AuiHudScale.OverlayPage.SELECTION;
+            case EVENTLOG_PATH -> AuiHudScale.OverlayPage.EVENTLOG;
+            case PANEL_PATH -> AuiHudScale.OverlayPage.PANEL;
+            default -> null;
+        };
+        if (page == null || document.isDisposed()) {
+            return;
+        }
+        AuiHudScale.OverlaySlot slot = AuiHudScale.overlaySlot(page, viewportWidth, viewportHeight, hasSelection);
+        String form = "form-" + slot.form();
+        String key = form + "|" + slot.width() + "x" + slot.height();
+        String applied = overlayAppliedKey.get(document);
+        if (key.equals(applied)) {
+            return;
+        }
+        overlayAppliedKey.put(document, key);
+        Element root = document.documentElement;
+        if (root != null) {
+            root.getStyle().setProperty("--wb-ov-w", slot.width() + "px");
+            root.getStyle().setProperty("--wb-ov-h", slot.height() + "px");
+            root.getStyle().setProperty("--wb-ov-ml", slot.centerOffset() + "px");
+        }
+        Element body = document.body;
+        if (body != null) {
+            // 换形态时把上一个 form 类摘掉。DOMTokenList 没有遍历接口（只有
+            // getLength/contains/add/remove/toggle），所以从上一轮的键里取旧类名，
+            // 不在 DOM 上另存属性（setAttribute 会多一条 mutation 记录）。
+            if (applied != null && applied.indexOf('|') > 0) {
+                String previousForm = applied.substring(0, applied.indexOf('|'));
+                if (!previousForm.equals(form)) {
+                    body.getClassList().remove(previousForm);
+                }
+            }
+            body.getClassList().add(form);
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] 覆盖层预算 doc={} page={} vw={} vh={} form={} size={}x{}",
+                path, page, viewportWidth, viewportHeight, form, slot.width(), slot.height());
     }
 
     /**

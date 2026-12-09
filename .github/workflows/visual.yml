@@ -20,13 +20,17 @@ on:
         type: boolean
         default: false
       gate_script:
-        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh）'
+        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh，界面截图组用 ui-gate.sh）'
         type: string
         default: 'ci/visual/scenario/worldbox/g167-gate.sh'
       scaffold_ref:
         description: '工具层版本（默认 visual-v4；调试某条脚手架分支时指分支名）'
         type: string
         default: 'visual-v4'
+      prep_script:
+        description: '运行时准备脚本（默认 prep-yumoai.sh；需要额外配置的场景可换成自己的，脚本要自己先跑 prep-yumoai）'
+        type: string
+        default: 'ci/visual/scenario/worldbox/prep-yumoai.sh'
 
 jobs:
   shot:
@@ -36,7 +40,7 @@ jobs:
       scenario: ci/visual/scenario/${{ inputs.scene || 'worldbox/three-cities' }}.sh
       # yumoai 版本不在这里写：prep-yumoai.sh 从 build.gradle 抠版本号，
       # ref 从 build.yml 的 YUMOAI_REF 取；两边对不上脚本会直接失败。别在 workflow 里再钉一份。
-      prep_script: ci/visual/scenario/worldbox/prep-yumoai.sh
+      prep_script: ${{ inputs.prep_script || 'ci/visual/scenario/worldbox/prep-yumoai.sh' }}
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
       seed: ${{ inputs.seed || '20261206' }}
       cold: ${{ inputs.cold || false }}

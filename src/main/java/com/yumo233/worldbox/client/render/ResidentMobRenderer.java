@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.render;
 
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.RaceProfile;
+import com.yumo233.worldbox.sim.ResidentNameplate;
 
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.geom.ModelLayerLocation;
@@ -72,5 +73,20 @@ public class ResidentMobRenderer extends LivingEntityRenderer<AbstractResident, 
             return ResidentSkin.texture(entity.getOwnerUuid());
         }
         return this.profile.texture();
+    }
+
+    /**
+     * 头顶名牌只有国王 / 首领才挂，内容是 {@link AbstractResident#getName()} 的确定性中文名。
+     *
+     * <p>为什么必须在这里覆写：{@code LivingEntityRenderer} 覆写了它自己的 {@code shouldShowName(T)}，
+     * 判定只看「距相机 64 格内 + 玩家渲染名牌开 + 没隐身」，<b>完全不看 {@code entity.hasCustomName()}</b>，
+     * 所以原版机制会让 64 格内每个居民都挂上 {@code getDisplayName()} —— 无居民名时那就是裸翻译键
+     * {@code entity.worldbox.human_resident}。{@code AbstractResident#shouldShowName()}（实体层）对这条路径无效，
+     * 只有渲染器层的判定才拦得住（2026-12-09 云端 run 48115999260 实测露键，见
+     * {@code docs/reports/resident-nameplate.md}）。</p>
+     */
+    @Override
+    protected boolean shouldShowName(AbstractResident entity) {
+        return ResidentNameplate.shouldShowName(entity.getDuty()) && super.shouldShowName(entity);
     }
 }
