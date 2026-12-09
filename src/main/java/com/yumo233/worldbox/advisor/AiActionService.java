@@ -121,11 +121,15 @@ public final class AiActionService {
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args();
-        PendingOrders.Condition condition;
-        try {
-            condition = PendingOrders.peekCondition(args);
-        } catch (IllegalArgumentException e) {
-            return fail(actionId, e.getMessage());
+        // 只有这两个动作认条件尾巴；别拿邮件正文的最后一个参数去猜，它可能正好以 when: 开头。
+        boolean conditionCapable = KIND_SET_CITY_POLICY.equals(kind) || KIND_ORDER_ARMY.equals(kind);
+        PendingOrders.Condition condition = null;
+        if (conditionCapable) {
+            try {
+                condition = PendingOrders.peekCondition(args);
+            } catch (IllegalArgumentException e) {
+                return fail(actionId, e.getMessage());
+            }
         }
         if (condition != null) {
             List<String> plain = PendingOrders.argsWithoutCondition(args);
