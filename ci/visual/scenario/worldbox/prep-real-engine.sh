@@ -2,7 +2,8 @@
 # worldbox × AI 参谋「真引擎」云端准备：真 llama-server + 真 GGUF 模型 + 真客户端。
 #
 # 与 prep-photo.sh 的差别：这里的 llama-server 不是 stub-model.py 冒充的，是
-# llama.cpp b12972 的 ubuntu-x64 二进制；模型是 Qwen2.5-3B-Instruct GGUF（真的会推理）。
+# llama.cpp b12972 的 ubuntu-x64 二进制；模型是 Qwen GGUF（真的会推理）——
+# 本分支默认 Qwen3.5-4B-Instruct Q4_K_M（产品同尺寸），AI_ADVISOR_MODEL=3b/1.5b 可换。
 #
 # 调用关系：visual.yml 的 prep_script 指向本脚本时必须自己把 prep-yumoai.sh 跑掉
 # （yumoai 要 publishToMavenLocal，后面 ./gradlew runClient 才解析得到）；已经被
@@ -46,26 +47,38 @@ ENGINE_DIR="$(cd "$(dirname "$LLAMA_BIN")" && pwd)"
 echo "[prep-real-engine] llama-server: $LLAMA_BIN"
 
 # ---------------------------------------------------------------- 3) 模型
-# 3B 是主选；4 vCPU 单轮太慢时用 AI_ADVISOR_MODEL=1.5b 退回 1.5B。
-MODEL_SIZE="${AI_ADVISOR_MODEL:-3b}"
+# 4B 是主选（产品同尺寸，第三方 apache-2.0 转换）；3B / 1.5B 留作慢机退路。
+MODEL_SIZE="${AI_ADVISOR_MODEL:-4b}"
 case "$MODEL_SIZE" in
     3b)
         MODEL_FILE="qwen2.5-3b-instruct-q4_k_m.gguf"
         MODEL_URL="https://huggingface.co/Qwen/Qwen2.5-3B-Instruct-GGUF/resolve/main/qwen2.5-3b-instruct-q4_k_m.gguf"
+        ;;
+    4b)
+        # 产品模型同尺寸（Qwen3.5-4B）的公开 Q4_K_M 转换；Qwen 官方没发 GGUF，
+        # 这份是 openresearchtools 的 apache-2.0 转换（2 708 804 384 字节）。
+        MODEL_FILE="qwen3.5-4b-instruct-Q4_K_M.gguf"
+        MODEL_URL="https://huggingface.co/openresearchtools/Qwen3.5-4B-Instruct-GGUF/resolve/main/qwen3.5-4b-instruct-Q4_K_M.gguf"
+        MODEL_MIRROR="https://hf-mirror.com/openresearchtools/Qwen3.5-4B-Instruct-GGUF/resolve/main/qwen3.5-4b-instruct-Q4_K_M.gguf"
         ;;
     1.5b)
         MODEL_FILE="qwen2.5-1.5b-instruct-q4_k_m.gguf"
         MODEL_URL="https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
         ;;
     *)
-        echo "[prep-real-engine] AI_ADVISOR_MODEL 只认 3b / 1.5b，收到 $MODEL_SIZE" >&2
+        echo "[prep-real-engine] AI_ADVISOR_MODEL 只认 3b / 4b / 1.5b，收到 $MODEL_SIZE" >&2
         exit 1
         ;;
 esac
 MODEL_PATH="$HOME_DIR/models/$MODEL_FILE"
 if [ ! -f "$MODEL_PATH" ]; then
     echo "[prep-real-engine] 下载模型 $MODEL_URL"
-    curl -fsSL --retry 5 --retry-delay 2 -C - -o "$MODEL_PATH" "$MODEL_URL"
+    if ! curl -fsSL --retry 5 --retry-delay 2 -C - -o "$MODEL_PATH" "$MODEL_URL"; then
+        # 线上 HF 偶发被挡；镜像同文件（非官方转换才有镜像地址）。
+        echo "[prep-real-engine] 线上 HF 下载失败，改用镜像 $MODEL_MIRROR"
+        rm -f "$MODEL_PATH"
+        curl -fsSL --retry 5 --retry-delay 2 -C - -o "$MODEL_PATH" "${MODEL_MIRROR:-$MODEL_URL}"
+    fi
 fi
 ls -l "$MODEL_PATH"
 
@@ -103,7 +116,7 @@ grep -E '^(guiScale|overrideWidth|overrideHeight):' "$OPTS" | sed 's/^/    /'
 
 mkdir -p "$VB_RUN_DIR/config"
 cat > "$VB_RUN_DIR/config/yumoai-client.toml" <<'EOF'
-# 云端 AI 参谋专用：引擎是 llama.cpp b12972 的真 llama-server，模型是 Qwen2.5 GGUF。
+# 云端 AI 参谋专用：引擎是 llama.cpp b12972 的真 llama-server，模型是 Qwen GGUF。
 [hud]
 	enabled = true
 	anchor = "BOTTOM_LEFT"
