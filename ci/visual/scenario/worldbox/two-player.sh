@@ -91,6 +91,13 @@ try:
     d = json.loads(raw)
 except Exception:
     print("ERR: 不是 JSON: " + raw[:200], file=sys.stderr); sys.exit(3)
+# 出错时函数注册表回的是 {"ok":false,"error":"..."}，没有 screen 键 —— 必须显式喊出来，
+# 否则「界面一直读不到」会被误当成「还在加载」。
+if "screen" not in d:
+    msg = "ERR: " + str(d.get("error") or d.get("message") or d)[:200]
+    if mode == "screen":
+        print(msg); sys.exit(0)
+    print(msg, file=sys.stderr); sys.exit(3)
 w = d.get("widgets") or []
 def text(it): return (it.get("text") or "")
 def typ(it): return (it.get("type") or "")
@@ -117,6 +124,18 @@ for it in w:
 PY
 }
 screen_of() { h_get "$1" /api/screen/ui | ui_py screen; }
+# 诊断用：原始应答 + HTTP 码 + 耗时 + curl 退出码（区分「加载中」「接口不通」「超时」）
+raw_at() { # port path [截断长度]
+    local out rc
+    out=$(curl -sS --max-time "$HTTP_TIMEOUT" -w '\n<HTTP=%{http_code} t=%{time_total}>' "http://127.0.0.1:$1$2" 2>&1); rc=$?
+    printf '%s rc=%d' "$(printf '%s' "$out" | tr -d '\r\n' | head -c "${3:-260}")" "$rc"
+}
+diag_screen() { # port
+    local port=$1
+    note "  [$port] health=$(raw_at "$port" /api/health 200)"
+    note "  [$port] state =$(raw_at "$port" /api/screen/state 300)"
+    note "  [$port] ui    =$(raw_at "$port" /api/screen/ui 300)"
+}
 tap_at() { h_post "$1" /api/input/tap "{\"x\":$2,\"y\":$3}"; }
 key_on() { h_post "$1" /api/input/key "{\"key\":\"$2\"}"; }
 # 点一个文案命中 button 的控件
@@ -134,6 +153,7 @@ close_screens() { # port label
     local port=$1 label=$2 i s
     for i in 1 2 3 4; do
         s=$(screen_of "$port")
+        case "$s" in *ERR:*) note "  [$label] 界面接口报错了（$s），盲按两下 ESC"; key_on "$port" ESC >/dev/null; sleep 1; key_on "$port" ESC >/dev/null; sleep 1; return 0 ;; esac
         [ -z "$s" ] && { note "  [$label] 界面已关"; return 0; }
         note "  [$label] 还有界面 $s，按 ESC"
         key_on "$port" ESC >/dev/null
@@ -180,9 +200,9 @@ trap cleanup EXIT
 GRADLE_EXTRA=(--console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx1024m)
 
 start_server() {
-    step "起专用服务端（serverMp，独立 project-cache-dir，与 A/B 并发跑 gradle）"
+    step "起专用服务端（runServerMp，独立 project-cache-dir，与 A/B 并发跑 gradle）"
     : >"$SRV_LOG"
-    nohup ./gradlew serverMp "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-server >>"$SRV_LOG" 2>&1 &
+    nohup ./gradlew runServerMp "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-server >>"$SRV_LOG" 2>&1 &
     SRV_GRADLE_PID=$!
     note "服务端 gradle 包装 pid=$SRV_GRADLE_PID，日志 $SRV_LOG"
 }
@@ -190,7 +210,7 @@ start_server() {
 start_b() {
     step "起 B 端（runClient2，独立运行目录与端口）"
     : >"$B_LOG"
-    nohup ./gradlew client2 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client2 >>"$B_LOG" 2>&1 &
+    nohup ./gradlew runClient2 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client2 >>"$B_LOG" 2>&1 &
     B_GRADLE_PID=$!
     note "B 端 gradle 包装 pid=$B_GRADLE_PID，日志 $B_LOG"
 }
@@ -200,14 +220,15 @@ start_b() {
 # （workflow 起 A 用的是 runClient，没法追加启动参数；界面对玩家来说就是「自己点进去」。）
 join_by_ui() { # port label addr
     local port=$1 label=$2 addr=$3 i s box cx cy foc val
-    for i in $(seq 1 60); do
+    # 主菜单预算 900s：云端 llvmpipe 下客户端从「Setting user」到标题界面实测可到 5~10 分钟。
+    for i in $(seq 1 300); do
         s=$(screen_of "$port")
         case "$s" in
-            *TitleScreen*) note "  [$label] 在主菜单"; break ;;
-            "") note "  [$label] 还没有界面（加载中）" ;;
+            *TitleScreen*) note "  [$label] 在主菜单（第 $i 轮）"; break ;;
+            "") [ $((i % 20)) -eq 1 ] && diag_screen "$port"; note "  [$label] 还没有界面（加载中，第 $i 轮）" ;;
             *) note "  [$label] 当前界面 $s，先 ESC 退回去"; key_on "$port" ESC >/dev/null ;;
         esac
-        sleep 2
+        sleep 3
     done
     click_text "$port" "multiplayer" || { note "  [$label] 主菜单没有 Multiplayer 按钮"; return 1; }
     sleep 2
@@ -368,8 +389,17 @@ if [ "$PROBE" = "1" ]; then
     step "PROBE：只验最小闭环"
     for p in "$A_PORT" "$B_PORT"; do
         note "界面($p)=$(screen_of "$p")"
-        h_get "$p" /api/screen/ui | ui_py dump | head -20 >>"$RESULT"
+        diag_screen "$p"
+        h_get "$p" /api/screen/ui | ui_py dump 2>&1 | head -20 >>"$RESULT"
     done
+    note "A 日志：$(wc -c <"$A_LOG" 2>/dev/null) 字节 / $(wc -l <"$A_LOG" 2>/dev/null) 行"
+    note "B 日志：$(wc -c <"$B_LOG" 2>/dev/null) 字节 / $(wc -l <"$B_LOG" 2>/dev/null) 行"
+    note "服务端日志：$(wc -c <"$SRV_LOG" 2>/dev/null) 字节 / $(wc -l <"$SRV_LOG" 2>/dev/null) 行"
+    note "java 进程数=$(pgrep -x java | wc -l)"
+    ps -o pid=,rss=,args= --sort=-rss 2>/dev/null | head -6 | while read -r line; do note "  ps: $(printf '%s' "$line" | head -c 150)"; done
+    # 两张探针图：图里是什么比任何 JSON 都直接（标题界面 / 加载遮罩 / 黑屏）
+    shot probe-a "$A_PORT"
+    health_has "$B_PORT" client true && shot probe-b "$B_PORT"
     note "A 日志尾："; log_of "$A_LOG" | tail -15 >>"$RESULT"
     note "B 日志尾："; log_of "$B_LOG" | tail -15 >>"$RESULT"
     note "服务端日志尾："; log_of "$SRV_LOG" | tail -15 >>"$RESULT"
