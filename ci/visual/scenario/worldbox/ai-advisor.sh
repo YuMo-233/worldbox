@@ -176,35 +176,14 @@ warm_engine() {
     return 0
 }
 
-# 本轮回复正文的两种取法：
-#   ① 气泡：`#ya-log .ya-msg.ya-ai` 的全部命中里，发送前数过有几条，只认后面新冒出来的那几条
-#      （AUI 的 getText 只能按 nodeId 取一条，所以要用 aui_dom.py textall 的 DOM.queryAll）。
-#   ② 整块文本切尾：拿 `#ya-log` 的 textContent，取最后出现「我方原话」之后的部分。
-# ②失败过一整轮（run4 三步全切空，回落到状态栏文案）：fill 走的是 AUI 的 replaceSelection，
-# 落进输入框/气泡的字符串未必和脚本传的完全一致（会做长度截断与换行规范化），所以先试 ①。
-ai_bubble_count() { aui textall '#ya-log .ya-msg.ya-ai' 2>/dev/null | grep -cv '^[[:space:]]*$' || true; }
-ai_bubble_after() { # 从第 N 条起
-    aui textall '#ya-log .ya-msg.ya-ai' 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n +"$1" | tail -1
-}
-reply_after() { # sent
-    local sent="$1" full last=""
-    if [ "${AI_BEFORE:-0}" -gt 0 ]; then
-        last=$(ai_bubble_after "$((AI_BEFORE + 1))")
-    else
-        last=$(ai_bubble_after 1)
-    fi
-    if [ -n "${last// /}" ]; then
-        printf '%s' "$last"
-        return 0
-    fi
-    full=$(aui text '#ya-log' 2>/dev/null || true)
-    printf '%s' "$full" | SENT="$sent" python3 -c '
-import os, sys
-full = sys.stdin.read()
-sent = os.environ.get("SENT", "")
-i = full.rfind(sent)
-print(full[i + len(sent):].strip() if i >= 0 else '')
-' 2>/dev/null
+# 本轮回复正文：一次 aui_dom.py ai_reply 调用里同时试两种取法，并跨全部 active 文档取最全的一份
+#   ① 气泡：`#ya-log .ya-msg.ya-ai` 里发送后新冒出来的最后一条（发送前用 aicount 数过）；
+#   ② 整块文本切尾：`#ya-log` 的 textContent 里最后出现「我方原话」之后的部分。
+# 为什么要跨文档：同一个 chat-screen.html 会开成 viewport 与 overlay 两份文档，
+# 旧的 find() 只取 Target.list 里第一个命中的，读到哪份随文档顺序漂——run4/run5 就是
+# 轮询时读到没画出来的那份（空）导致回复全空，隔十秒 dump 又读到另一份（有内容）。
+reply_after() { # sent（stderr 交给调用方：轮询时要把 aui 的报错记进 trace）
+    aui ai_reply "$1" "${AI_BEFORE:-0}" || true
 }
 
 # 等上一轮彻底收尾（状态不是思考/生成/排队），最多 180s；避免发送时撞上忙态把消息吞了。
@@ -268,7 +247,11 @@ chat_send() {
     ctl_ai
     ensure_chat || return 1
     wait_idle 60
-    AI_BEFORE=$(ai_bubble_count)
+    # 发送前数一遍已有 AI 气泡：发送后新冒出来的才算本轮。
+    # 数不出来（DOM 没开 / 读失败）就记成 999999 —— 让 ai_reply 只用「按我方原话切尾」，
+    # 免得把上一轮的旧气泡当成本轮回复。
+    AI_BEFORE=$(aui aicount 2>/dev/null || true)
+    case "${AI_BEFORE:-}" in ''|*[!0-9]*) AI_BEFORE=999999;; esac
     AI_BEFORE=$(( ${AI_BEFORE:-0} + 0 ))
     local out val
     CHAT_TYPED="$1"
@@ -295,7 +278,8 @@ turn_bad() {
     case "$CHAT_REPLY" in
         *排队超时*|*暂无可用算力*|*网络错误*) return 0;;
         # 只回了「⚙提交计划 · 成功」这种工具行 —— 等于没回答
-        *提交计划*) return 0;;
+        "⚙"*) return 0;;
+        *"提交计划 · 成功"*) return 0;;
     esac
     return 1
 }
@@ -311,22 +295,31 @@ wait_turn() { # 步骤名 发送前 marker [soft]
         fi
         cur=$(turn_marker)
         if [ "${cur:-0}" -gt "${prev:-0}" ]; then
-            # 客户端已经收尾；再给 DOM 最多 10 秒把这一轮画出来（工具行 / 红框）
-            for k in 1 2 3 4 5; do
+            # 客户端已经收尾；DOM 可能还没重画完，边轮询边取证（哪一次才读到内容、报的什么错）。
+            local seq=$((YA_LOG_SEQ + 1)) trace="$OUT/reply-trace-$((YA_LOG_SEQ + 1)).txt"
+            : >"$trace"
+            aui docdump '#ya-log' >>"$trace" 2>&1 || true
+            for k in $(seq 1 20); do
+                CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>"$OUT/.aui-err")
+                printf 'k=%s 回复=%s 字 err=%s\n' "$k" "${#CHAT_REPLY}" \
+                    "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
+                if [ -n "${CHAT_REPLY// /}" ]; then
+                    aui docdump '#ya-log' >>"$trace" 2>&1 || true
+                    break
+                fi
                 sleep 2
-                CHAT_REPLY=$(reply_after "$CHAT_SENT")
-                [ -n "${CHAT_REPLY// /}" ] && break
             done
             CHAT_SECONDS=$(( $(date +%s) - t0 ))
             if [ -z "${CHAT_REPLY// /}" ]; then
                 st=$(aui text '#ya-status' 2>/dev/null || true)
                 CHAT_REPLY="$st"
+                aui docdump '#ya-log' >>"$trace" 2>&1 || true
             fi
             # 取证：把这一刻的 #ya-log 原文整块存盘（气泡 / 工具行 / 状态栏都在里面），
             # 回复取不到时不用再猜 DOM 长什么样。
-            YA_LOG_SEQ=$((YA_LOG_SEQ + 1))
+            YA_LOG_SEQ=$seq
             aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
-            note "    诊断：fill 回读 ${#CHAT_SENT} 字（原话 ${#CHAT_TYPED} 字）；AI 气泡 ${AI_BEFORE}→$(ai_bubble_count) 条；回复 ${#CHAT_REPLY} 字；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
+            note "    诊断：fill 回读 ${#CHAT_SENT} 字（原话 ${#CHAT_TYPED} 字）；AI 气泡 ${AI_BEFORE}→$(aui aicount 2>/dev/null || echo '?') 条；回复 ${#CHAT_REPLY} 字；DOM 取证 ya-log-${YA_LOG_SEQ}.txt / reply-trace-${YA_LOG_SEQ}.txt"
             return 0
         fi
         sleep 2
@@ -334,11 +327,11 @@ wait_turn() { # 步骤名 发送前 marker [soft]
     done
     CHAT_SECONDS=$(( $(date +%s) - t0 ))
     st=$(aui text '#ya-status' 2>/dev/null || true)
-    CHAT_REPLY=$(reply_after "$CHAT_SENT")
+    CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>/dev/null)
     [ -z "${CHAT_REPLY// /}" ] && CHAT_REPLY="$st"
     YA_LOG_SEQ=$((YA_LOG_SEQ + 1))
     aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
-    note "    诊断（超时）：AI 气泡 ${AI_BEFORE}→$(ai_bubble_count) 条；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
+    note "    诊断（超时）：AI 气泡 ${AI_BEFORE}→$(aui aicount 2>/dev/null || echo '?') 条；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
     [ -z "$soft" ] && fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到本轮收尾（状态现为：${st:-空}）"
     return 1
 }
@@ -408,22 +401,45 @@ note "  读数前 sim residents：$RESIDENTS_BEFORE"
 CITY_COUNT=$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | tr -dc '0-9')
 [ -n "$CITY_COUNT" ] || CITY_COUNT=18
 note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
-# 提示词必须显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，而 submit_plan 一交本轮就结束
-# （客户端打「本轮回复 0 字」），于是这一问一个字的正文都拿不到。
-CHAT_SENT='先用 query_world 工具查世界，然后回答：一共有几座城？多少人口？只回这两组数字，别提交计划。'
+# 提示词为什么这么写（坑都在这，改之前先看）：
+#   ① 不点名 query_world：点名 = 多一轮工具往返，3B 在 4 vCPU 上一轮预填 30~40 秒，正好撞
+#      yumoai 对本机节点的 30 秒读超时（YumoAiClient.timeoutSeconds LOCAL=30）——run5 点名后
+#      三次全撞超时，正文一个字没拿到。局势本来就在上下文里（AdvisorContext 注入了城数/人口）。
+#   ② 显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，一交本轮就结束（客户端打「本轮回复 0 字」）。
+#   ③ 给个格式样例（「18座 1027人」）：3B 照着样例吐数字，比干说"只回数字"稳。
+STEP1_ASKED='现在世界上一共有几座城、多少人口？只回数字，像「18座 1027人」这样，别提交计划。'
+STEP1_BEST=""
+STEP1_BEST_SEC=0
 STEP1_TRIES=0
+step1_ask() { # 步骤名 文本（带数字的回复优先留作最好的一次）
+    CHAT_SENT="$2"
+    ask_step "$1" "$2" || return 1
+    turn_bad && return 1
+    case "$CHAT_REPLY" in
+        *[0-9]*) STEP1_BEST="$CHAT_REPLY"; STEP1_BEST_SEC=$CHAT_SECONDS; return 0;;
+    esac
+    [ -z "$STEP1_BEST" ] && { STEP1_BEST="$CHAT_REPLY"; STEP1_BEST_SEC=$CHAT_SECONDS; }
+    return 1
+}
 for attempt in 1 2 3; do
     STEP1_TRIES=$attempt
-    if ask_step '1 了解局' "$CHAT_SENT"; then
-        turn_bad || break
-    fi
+    step1_ask '1 了解局' "$STEP1_ASKED" && break
     if [ "$attempt" -lt 3 ]; then
-        note "  [RETRY] 第 1 步第 ${attempt} 次没拿到回复（现为：${CHAT_REPLY:0:40}），重发"
+        note "  [RETRY] 第 1 步第 ${attempt} 次没拿到带数字的回复（现为：${CHAT_REPLY:0:40}），重发"
         sleep 3
     fi
 done
-note "  第 1 步共发了 ${STEP1_TRIES} 次"
-log_reading '1 了解局' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+case "$STEP1_BEST" in
+    *[0-9]*) note '  第 1 步已拿到带数字的回复';;
+    *)
+        if [ "$(elapsed_left)" -gt 300 ]; then
+            note '  [RETRY] 三次都没吐数字，换最短的追问再试一次（读数行记作 1b 追问）'
+            step1_ask '1b 追问' '只回一个数字：世界上一共几座城？' || true
+        fi;;
+esac
+note "  第 1 步共发了 ${STEP1_TRIES} 次（外加追问的话读数行另有 1b 追问）"
+if [ -n "$STEP1_BEST" ]; then CHAT_REPLY="$STEP1_BEST"; CHAT_SECONDS="$STEP1_BEST_SEC"; fi
+log_reading '1 了解局' "$STEP1_ASKED" "$CHAT_REPLY" "$CHAT_SECONDS"
 note '  本轮工具调用记录（客户端日志）：'
 log_text 2>/dev/null | grep -a '参谋调用工具\|工具 .* 结束' | tail -6 | sed 's/^/    /' | tee -a "$READINGS"
 vb_shot "$OUT/01-chat-reply.png" >/dev/null && note '  已拍 01-chat-reply.png' || fail '01 截图失败'
@@ -470,27 +486,29 @@ else
     SUBMIT_BEFORE=$(log_text 2>/dev/null | grep -ac '参谋调用工具 submit_plan' || true)
     note "  步骤 3 之前 submit_plan 调用次数：${SUBMIT_BEFORE:-0}"
     CHAT_SENT="向${ENEMY}宣战，请用 submit_plan 交一份计划让我确认；一句话说完就行。"
-    ask_step '3 宣战' "$CHAT_SENT" || true
-    log_reading '3 宣战' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
-    t=1
-    while [ "$t" -le 60 ]; do
-        plan_present && break
-        sleep 2
-        t=$((t + 2))
-    done
-    if ! plan_present; then
-        if [ "$(elapsed_left)" -gt 180 ]; then
-            note '  [RETRY] 第 3 步没弹出计划卡，重发一次'
-            ask_step '3 宣战(重)' "$CHAT_SENT" || true
-            log_reading '3 宣战(重)' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
-            t=1
-            while [ "$t" -le 60 ]; do
-                plan_present && break
-                sleep 2
-                t=$((t + 2))
-            done
+    # 3B 有时只用文字"汇报"而不真调工具（run5 两次都没交）：重试时点名必须调工具。
+    CHAT_SENT_HARD="必须调用 submit_plan 工具把计划交上来，不要只用文字回答：向${ENEMY}宣战。"
+    attempt=0
+    t=0
+    while [ "$attempt" -lt 3 ]; do
+        attempt=$((attempt + 1))
+        if [ "$attempt" -eq 1 ]; then
+            ask_step '3 宣战' "$CHAT_SENT" || true
+            log_reading '3 宣战' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+        else
+            note "  [RETRY] 第 3 步第 ${attempt} 次：换成点名工具的硬提示"
+            ask_step '3 宣战(重)' "$CHAT_SENT_HARD" || true
+            log_reading "3 宣战(重$((attempt - 1)))" "$CHAT_SENT_HARD" "$CHAT_REPLY" "$CHAT_SECONDS"
         fi
-    fi
+        t=0
+        while [ "$t" -le 40 ]; do
+            plan_present && break
+            sleep 2
+            t=$((t + 2))
+        done
+        plan_present && break
+        [ "$(elapsed_left)" -le 180 ] && break
+    done
     if plan_present; then
         WAR_STAGED=1
         note "  计划节点 #ya-plan 已出现（等了 ${t}s）"

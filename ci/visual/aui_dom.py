@@ -22,6 +22,11 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py fill <selector> <value>
   aui_dom.py text <selector>
   aui_dom.py textall <selector>   # 每命中一个元素打一行文本（DOM.queryAll；取「最后一条气泡」用它）
+  aui_dom.py docdump <selector>   # 每个 active 文档一行：targetId  path  文本字数  前 200 字（诊断多文档用）
+  aui_dom.py aicount              # 所有文档里 #ya-log .ya-msg.ya-ai 的最大条数（发送前数一遍）
+  aui_dom.py ai_reply <sent> <before>
+                                  # 取本轮回复：先看发送后新冒出来的 AI 气泡，取不到就在
+                                  # #ya-log 整块文本里按「我方原话」切尾；跨全部 active 文档取最全的一份
   aui_dom.py box <selector>       # 一行 "x y w h"（GUI 坐标，content 框）
   aui_dom.py borderbox <selector> # 一行 "x y w h"（GUI 坐标，border 框；溢出判据用它）
   aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
@@ -195,7 +200,7 @@ def find(ws, selector):
 
 def main(argv):
     command = argv[1] if len(argv) > 1 else ""
-    if command not in ("ready", "targets", "boxes") and len(argv) < 3:
+    if command not in ("ready", "targets", "boxes", "aicount") and len(argv) < 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 1
     selector = argv[2] if len(argv) > 2 else ""
@@ -244,6 +249,85 @@ def main(argv):
                 except RuntimeError:
                     continue
             return 0 if printed else 2
+
+        if command == "docdump":
+            # 同一个路径可能有多份文档（viewport 与 overlay 各一份 chat-screen.html），
+            # find() 只取第一个命中，读的是哪一份会随文档顺序变化。逐份打出来才知道。
+            for target in ws.call("Target.list").get("targets") or []:
+                if not target.get("active"):
+                    continue
+                try:
+                    session = ws.call("Target.attach", {"targetId": target["targetId"]})["sessionId"]
+                    node = ws.call("DOM.query", {"sessionId": session, "selector": selector}).get("nodeId")
+                    if not node:
+                        print("%s\t%s\t-\t无命中" % (target.get("targetId"), target.get("path", "")))
+                        continue
+                    text = ws.call("DOM.getText", {"sessionId": session, "nodeId": node}).get("text", "")
+                    print("%s\t%s\t%d\t%s" % (target.get("targetId"), target.get("path", ""),
+                                              len(text), text[:200]))
+                except RuntimeError as exc:
+                    print("%s\t%s\t!\t%s" % (target.get("targetId"), target.get("path", ""), exc))
+            return 0
+
+        if command == "aicount":
+            top = 0
+            for target in ws.call("Target.list").get("targets") or []:
+                if not target.get("active"):
+                    continue
+                try:
+                    session = ws.call("Target.attach", {"targetId": target["targetId"]})["sessionId"]
+                    ids = ws.call("DOM.queryAll",
+                                  {"sessionId": session, "selector": "#ya-log .ya-msg.ya-ai"}
+                                  ).get("nodeIds") or []
+                    top = max(top, len(ids))
+                except RuntimeError:
+                    continue
+            print(top)
+            return 0
+
+        if command == "ai_reply":
+            # 跨全部 active 文档取最全的一份：先在气泡里找「发送后新冒出来的最后一条 AI」，
+            # 找不到就在 #ya-log 整块文本里按「我方原话」切尾。
+            # 一份文档里本轮没画出来时（面板开了两份、渲染晚一点），另一份往往已经画好。
+            sent = argv[3] if len(argv) > 3 else ""
+            before = int(argv[4]) if len(argv) > 4 and argv[4].isdigit() else 0
+            best = ""
+            for target in ws.call("Target.list").get("targets") or []:
+                if not target.get("active"):
+                    continue
+                try:
+                    session = ws.call("Target.attach", {"targetId": target["targetId"]})["sessionId"]
+                    log = ws.call("DOM.query", {"sessionId": session, "selector": "#ya-log"}).get("nodeId")
+                    if not log:
+                        continue
+                    text = ws.call("DOM.getText", {"sessionId": session, "nodeId": log}).get("text", "")
+                    tail = ""
+                    if sent:
+                        i = text.rfind(sent)
+                        if i >= 0:
+                            tail = text[i + len(sent):].strip()
+                    ids = ws.call("DOM.queryAll",
+                                  {"sessionId": session, "selector": "#ya-log .ya-msg.ya-ai"}
+                                  ).get("nodeIds") or []
+                    bubbles = []
+                    for node_id in ids[before:]:
+                        one = ws.call("DOM.getText", {"sessionId": session, "nodeId": node_id}
+                                      ).get("text", "").strip()
+                        if one:
+                            bubbles.append(one)
+                    if bubbles:
+                        candidate = bubbles[-1]
+                    elif tail:
+                        candidate = tail
+                    else:
+                        continue
+                    if len(candidate) > len(best):
+                        best = candidate
+                except RuntimeError:
+                    continue
+            print(best)
+            return 0 if best else 2
+
         _, session, node = find(ws, selector)
         if command == "query":
             print(node)
