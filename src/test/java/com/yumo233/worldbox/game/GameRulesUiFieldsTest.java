@@ -11,30 +11,32 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * 「对局设置」界面能改的六条规则：口径、默认值、热改行为。
+ * 「对局设置」界面能改的规则：口径、默认值、热改行为。
  *
  * <p>{@link GameRules#UI_FIELDS} 是界面与状态包共用的唯一清单——少一条玩家就得回去背指令，
- * 多一条界面会显示一个没有输入框的规则。这里把它钉死，并把「六条都能改、改完立刻是新的」
- * 一起测掉（{@code GameService.setRule} 的热生效最终也是落到这个 set）。</p>
+ * 多一条界面会显示一个没有输入框的规则。简单档的六张卡是它的子集，高级档十项必须全在，
+ * 这里把清单钉死，并把「十条都能改、改完立刻是新的」一起测掉
+ * （{@code GameService.setRule} 的热生效最终也是落到这个 set）。</p>
  */
 class GameRulesUiFieldsTest {
 
     @Test
-    void ui_fields_are_exactly_the_six_the_task_needs() {
+    void ui_fields_are_exactly_the_ten_the_advanced_section_needs() {
         List<String> keys = new ArrayList<>();
         for (GameRules.Field field : GameRules.UI_FIELDS) {
             keys.add(field.key);
         }
-        assertEquals(List.of("worldSize", "worldSeed", "startPopulation", "warPrepDays",
-                "globalSpeed", "godToolsEnabled"), keys,
-                "界面要能改：世界大小/种子/开局人口/备战天数/全局速度/上帝工具，顺序也要和页面一致");
+        assertEquals(List.of("worldSize", "worldSeed", "startPopulation", "settleMinDistance",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "godToolsEnabled", "warPrepDays"), keys,
+                "高级设置要能改全部十条规则，顺序也要和页面一致");
     }
 
     @Test
     void every_ui_field_is_editable_and_reports_the_new_value() {
         GameRules rules = new GameRules();
         // 每条规则给一个合法的新值，改完 display 立刻反映新值（热生效的前提）
-        List<String> wanted = List.of("512", "20261206", "30", "7", "4", "true");
+        List<String> wanted = List.of("512", "20261206", "30", "200", "8", "4", "120", "4", "true", "6");
         for (int i = 0; i < GameRules.UI_FIELDS.size(); i++) {
             GameRules.Field field = GameRules.UI_FIELDS.get(i);
             GameRules.Result result = rules.set(field, wanted.get(i));

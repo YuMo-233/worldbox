@@ -24,6 +24,7 @@ import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
+import com.yumo233.worldbox.client.ui.HudText;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.far.FarGeometry;
@@ -309,14 +310,13 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
             SetupGridPayload grid = SetupClientState.grid();
             SetupSites.Reason reason = grid == null ? SetupSites.Reason.OUT_OF_BOUNDS : grid.reasonAt(px, pz);
             legal = reason == SetupSites.Reason.OK;
-            hint = "落点 (" + px + ", " + pz + ")：" + (legal ? "点「确定」在这里建部落"
-                    : SetupSites.hint(reason, grid == null ? 0 : grid.settleMinDistance(),
-                            grid == null ? 0 : grid.settleMinDistance()));
+            hint = SetupHint.drop(px, pz, reason, grid == null ? 0 : grid.settleMinDistance(),
+                    grid == null ? 0 : grid.settleMinDistance());
         } else if (SetupClientState.hasHover()) {
             hint = SetupClientState.hoverHint();
             legal = SetupClientState.hoverReason() == SetupSites.Reason.OK;
         } else {
-            hint = "移动鼠标选个地方";
+            hint = HudText.tr("worldbox.hud.place.hint_free");
         }
         int color = legal ? 0xFF55FF88 : 0xFFFF7777;
         if (!preview && !SetupClientState.hasHover()) {
@@ -327,15 +327,16 @@ public final class PlacementOverlay implements LayeredDraw.Layer {
         int y = guiHeight - 32;
         graphics.fill(x - 5, y - 3, x + width + 5, y + 9, 0x90000000);
         graphics.drawString(minecraft.font, hint, x, y, color, true);
-        String tip = preview ? "右键 / ESC 取消 · 左键点别处挪预览" : "左键单击只挪预览（不建城），点「确定」才建部落";
+        String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
+                : "worldbox.hud.place.tip_idle_fallback");
         int tipWidth = minecraft.font.width(tip);
         graphics.drawString(minecraft.font, tip, (guiWidth - tipWidth) / 2, y + 12, 0xFFCCCCCC, true);
         if (preview) {
             // AUI 缺席时的原版风格按钮：命中走 PlacementConfirmHud.fallback*Rect 同一套矩形
             drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackConfirmRect(guiWidth, guiHeight),
-                    "确定", legal, true);
+                    HudText.tr("worldbox.hud.place.confirm"), legal, true);
             drawFallbackButton(graphics, minecraft, PlacementConfirmHud.fallbackCancelRect(guiWidth, guiHeight),
-                    "取消", true, false);
+                    HudText.tr("worldbox.hud.place.cancel"), true, false);
         }
     }
 

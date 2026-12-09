@@ -130,6 +130,10 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.game.GameUiSyncService.class);
         // 外交面板数据（Item 123）：倒计时 / 过期公告 / 定时推面板，以及「玩家自己王国」的解析
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.net.DiplomacyService.class);
+        // 居民实体层（Item 110 B4）：每秒扫一次活跃集，生成 / 回收真身，压 residentEntityCap 上限
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentEntityService.class);
+        // 居民死亡记账（Item 110 B3）：LivingDeathEvent → 死因 / 凶手进账本、名册摘人、人口 -1
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentDeathHandler.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

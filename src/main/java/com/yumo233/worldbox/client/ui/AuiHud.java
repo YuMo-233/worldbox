@@ -169,11 +169,14 @@ public final class AuiHud {
         int armies = snapshot.armies().size();
         boolean paused = snapshot.speed() == 0;
         // 「1 倍」——芯片原来只写一个「x1」，没人看得懂是倍速还是秒数（2026-12-08 主人看图拍的板）。
-        // 暂停时直接写「已暂停」，跟倒计时芯片的「--」一起看就明白时间停了。
-        String speed = paused ? "已暂停" : snapshot.speed() + " 倍";
-        // 倒计时芯片加单位，说明白是「还有多久换天」，不是速度。
-        String countdown = paused ? "--" : String.format(java.util.Locale.ROOT, "%.1f 秒换天",
-                SimClientState.countdownMillis() / 1000.0);
+        // 暂停时直接写「已暂停」，跟倒计时芯片的「--」一起看就明白时间停了。文案全在语言文件（item 175）。
+        String speed = paused
+                ? HudText.tr("worldbox.hud.status.paused")
+                : HudText.tr("worldbox.hud.status.speed", snapshot.speed());
+        // 倒计时芯片加单位，说明白是「还有多久换天」，不是速度。小数位由代码定（{@code %.1f}），模板只放 %s。
+        String countdown = paused ? "--"
+                : HudText.tr("worldbox.hud.status.countdown",
+                        oneDecimal(SimClientState.countdownMillis() / 1000.0));
         long generation = statusDoc.getRefreshGeneration();
         if (generation != statusGeneration) {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
@@ -181,7 +184,9 @@ public final class AuiHud {
             statusKey = "";
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
-        String key = snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|" + countdown + "|" + phase;
+        // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
+        String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
+                + countdown + "|" + phase;
         if (key.equals(statusKey)) {
             return;
         }
@@ -189,8 +194,8 @@ public final class AuiHud {
         setText(statusDoc, "phase", phase);
         setText(statusDoc, "day", Long.toString(snapshot.day()));
         setText(statusDoc, "speed", speed);
-        setText(statusDoc, "cities", cities + " 座");
-        setText(statusDoc, "armies", armies + " 支");
+        setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
+        setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
         setText(statusDoc, "countdown", countdown);
     }
 
@@ -201,33 +206,36 @@ public final class AuiHud {
      */
     private static String phaseChip(GameUiStatePayload state, boolean paused) {
         if (state == null) {
-            return "等待";
+            return HudText.tr("worldbox.hud.phase.waiting");
         }
         return switch (state.phase()) {
-            case GameUiStatePayload.PHASE_PLACING -> "选点 " + state.placed() + "/" + state.participants();
-            case GameUiStatePayload.PHASE_RUNNING -> (paused ? "暂停·剩 " : "进行·剩 ") + state.survivors() + " 国";
-            case GameUiStatePayload.PHASE_ENDED -> "结束·剩 " + state.survivors() + " 国";
-            default -> "等待";
+            case GameUiStatePayload.PHASE_PLACING ->
+                    HudText.tr("worldbox.hud.phase.placing", state.placed(), state.participants());
+            case GameUiStatePayload.PHASE_RUNNING -> HudText.tr(
+                    paused ? "worldbox.hud.phase.paused" : "worldbox.hud.phase.running", state.survivors());
+            case GameUiStatePayload.PHASE_ENDED ->
+                    HudText.tr("worldbox.hud.phase.ended", state.survivors());
+            default -> HudText.tr("worldbox.hud.phase.waiting");
         };
     }
 
     private static void updateSelection(Minecraft minecraft, SimSnapshot snapshot) {
         int kind = SimClientState.selectedKind();
         int id = SimClientState.selectedId();
-        StringBuilder key = new StringBuilder().append(kind).append('|').append(id);
+        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(kind).append('|').append(id);
 
         String title;
         if (kind == SimSnapshot.SELECT_CITY) {
             SimSnapshot.CityInfo city = snapshot.city(id);
             if (city == null) {
-                title = "城市 #" + id + "（已不存在）";
+                title = HudText.tr("worldbox.hud.selection.city_gone", id);
             } else {
-                title = "城市 #" + city.id() + " " + city.name();
+                title = HudText.tr("worldbox.hud.selection.city_named", city.id(), city.name());
             }
         } else if (kind == SimSnapshot.SELECT_ARMY) {
-            title = "军队 #" + id;
+            title = HudText.tr("worldbox.hud.selection.army", id);
         } else {
-            title = "未选中";
+            title = HudText.tr("worldbox.hud.selection.none");
         }
 
         if (kind == SimSnapshot.SELECT_CITY) {
@@ -269,16 +277,8 @@ public final class AuiHud {
         if (kind == SimSnapshot.SELECT_CITY) {
             SimSnapshot.CityInfo city = snapshot.city(id);
             if (city == null) {
-                setText(selectionDoc, "polity", "-");
-                setText(selectionDoc, "population", "-");
-                setText(selectionDoc, "food", "-");
-                setText(selectionDoc, "troops", "-");
-                setText(selectionDoc, "happiness", "-");
-                setText(selectionDoc, "tech", "-");
-                setText(selectionDoc, "tier", "-");
-                setText(selectionDoc, "walls", "-");
-                setText(selectionDoc, "territory", "-");
-                setText(selectionDoc, "position", "-");
+                clearRows(selectionDoc, "polity", "population", "food", "troops", "happiness", "tech", "tier",
+                        "walls", "territory", "position");
                 return;
             }
             setText(selectionDoc, "polity", polityName(snapshot, city.polityId()));
@@ -294,25 +294,27 @@ public final class AuiHud {
         } else if (kind == SimSnapshot.SELECT_ARMY) {
             SimSnapshot.ArmyInfo army = snapshot.army(id);
             if (army == null) {
-                setText(selectionDoc, "polity", "-");
-                setText(selectionDoc, "troops", "-");
-                setText(selectionDoc, "home", "-");
-                setText(selectionDoc, "target", "-");
-                setText(selectionDoc, "marching", "-");
-                setText(selectionDoc, "position", "-");
+                clearRows(selectionDoc, "polity", "troops", "home", "target", "marching", "position");
                 return;
             }
             setText(selectionDoc, "polity", polityName(snapshot, army.polityId()));
             setText(selectionDoc, "troops", Integer.toString(army.strength()));
             setText(selectionDoc, "home", cityName(snapshot, army.homeCityId()));
-            setText(selectionDoc, "target",
-                    army.marching() && army.targetCityId() != 0 ? cityName(snapshot, army.targetCityId()) : "无");
-            setText(selectionDoc, "marching", army.marching() ? "是" : "否");
+            setText(selectionDoc, "target", army.marching() && army.targetCityId() != 0
+                    ? cityName(snapshot, army.targetCityId())
+                    : HudText.none());
+            setText(selectionDoc, "marching",
+                    HudText.tr(army.marching() ? "worldbox.hud.yes" : "worldbox.hud.no"));
             setText(selectionDoc, "position", army.x() + ", " + army.z());
         } else {
-            setText(selectionDoc, "polity", "-");
-            setText(selectionDoc, "troops", "-");
-            setText(selectionDoc, "position", "-");
+            clearRows(selectionDoc, "polity", "troops", "position");
+        }
+    }
+
+    /** 一串行一起清成占位短横（{@code worldbox.hud.dash}）。 */
+    private static void clearRows(Document document, String... ids) {
+        for (String id : ids) {
+            setText(document, id, HudText.dash());
         }
     }
 
@@ -366,7 +368,7 @@ public final class AuiHud {
         if (element == null) {
             return;
         }
-        String text = value == null || value.isEmpty() ? "-" : value;
+        String text = value == null || value.isEmpty() ? HudText.dash() : value;
         if (!text.equals(element.getTextContent())) {
             element.setTextContent(text);
         }
@@ -374,12 +376,12 @@ public final class AuiHud {
 
     private static String polityName(SimSnapshot snapshot, int polityId) {
         SimSnapshot.PolityInfo polity = snapshot.polity(polityId);
-        return polity == null ? "无" : polity.name();
+        return polity == null ? HudText.none() : polity.name();
     }
 
     private static String cityName(SimSnapshot snapshot, int cityId) {
         if (cityId == 0) {
-            return "无";
+            return HudText.none();
         }
         SimSnapshot.CityInfo city = snapshot.city(cityId);
         return city == null ? "#" + cityId : city.name();
@@ -482,8 +484,11 @@ public final class AuiHud {
     }
 
     /**
-     * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h} /
-     * {@code --wb-ov-ml}），并给 {@code <body>} 挂 {@code form-<形态>} 类。
+     * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h}），
+     * 并给 {@code <body>} 挂 {@code form-<形态>} 类。
+     *
+     * <p>item 175 阶段二起事件日志不接预算：它固定 176×106 钉在左侧正中，任何窗口尺寸下
+     * 锚点都不动（工单定案），所以这里只处理两块选中/信息面板。</p>
      *
      * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
      * 每 tick 都写就等于每 tick 重排。去抖键 = 形态 + 宽高。</p>
@@ -496,7 +501,7 @@ public final class AuiHud {
                                            boolean hasSelection) {
         AuiHudScale.OverlayPage page = switch (path) {
             case SELECTION_PATH -> AuiHudScale.OverlayPage.SELECTION;
-            case EVENTLOG_PATH -> AuiHudScale.OverlayPage.EVENTLOG;
+            // EVENTLOG_PATH 故意不映射：事件日志 item 175 阶段二起固定 176×106 左锚点，不接预算。
             case PANEL_PATH -> AuiHudScale.OverlayPage.PANEL;
             default -> null;
         };
@@ -515,7 +520,6 @@ public final class AuiHud {
         if (root != null) {
             root.getStyle().setProperty("--wb-ov-w", slot.width() + "px");
             root.getStyle().setProperty("--wb-ov-h", slot.height() + "px");
-            root.getStyle().setProperty("--wb-ov-ml", slot.centerOffset() + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -573,9 +577,10 @@ public final class AuiHud {
     private static void dumpRects() {
         Minecraft minecraft = Minecraft.getInstance();
         Window window = minecraft.getWindow();
-        WorldBoxMod.LOGGER.info("[worldbox] RECT-BEGIN guiScale={} window={}x{} gui={}x{}",
+        WorldBoxMod.LOGGER.info("[worldbox] RECT-BEGIN guiScale={} window={}x{} gui={}x{} lang={}",
                 (int) Math.round(window.getGuiScale()),
-                window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight());
+                window.getWidth(), window.getHeight(), window.getGuiScaledWidth(), window.getGuiScaledHeight(),
+                minecraft.getLanguageManager().getSelected());
         for (Document document : Document.getAll()) {
             if (document == null || document.isDisposed()) {
                 continue;
@@ -602,6 +607,11 @@ public final class AuiHud {
 
     private static void logRect(String path, String label, Element element) {
         if (element == null) {
+            return;
+        }
+        // display:none 的元素（事件日志被收掉的行）不打印：包围盒查询可能拿到上一帧的
+        // committed 几何，判据脚本会把它们当可见行算错行数/越界（item 175 阶段二）。
+        if ("none".equals(element.getComputedStyle().display)) {
             return;
         }
         Element.DOMRect rect = element.getBoundingClientRect();

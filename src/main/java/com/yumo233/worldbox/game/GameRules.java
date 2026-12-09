@@ -55,18 +55,23 @@ public final class GameRules {
     public static final int WAR_PREP_DAYS_MAX = 7;
 
     /**
-     * 「对局设置」界面上让人改的六条规则，按界面行顺序。
+     * 「对局设置」界面上让人改的规则字段，按界面行顺序（= 高级档十行的顺序）。
      *
      * <p>这是 UI 与规则层共用的唯一口径：界面按它排输入框、状态包按它填当前值。
-     * 想加一条能改的规则，先加 {@link Field}，再加到这里，界面和状态包就自动跟上。</p>
+     * 简单档只把其中六条做成预设卡（见 {@code SetupPresets}），但当前值一律来自这里，
+     * 所以这里必须带全十条，高级区另外四项的当前值才有来源。</p>
      */
     public static final List<Field> UI_FIELDS = List.of(
             Field.WORLD_SIZE,
             Field.WORLD_SEED,
             Field.START_POPULATION,
-            Field.WAR_PREP_DAYS,
+            Field.SETTLE_MIN_DISTANCE,
+            Field.MARCH_SPEED_BLOCKS_PER_DAY,
+            Field.WILD_AI_POLITIES,
+            Field.MAX_GAME_MINUTES,
             Field.GLOBAL_SPEED,
-            Field.GOD_TOOLS_ENABLED);
+            Field.GOD_TOOLS_ENABLED,
+            Field.WAR_PREP_DAYS);
 
     /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
     public enum Field {
@@ -294,7 +299,11 @@ public final class GameRules {
      */
     public String describeLines() {
         StringBuilder builder = new StringBuilder();
-        appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX + "，开局后锁死");
+        // item 177：「，开局后锁死」这半句在这里去掉。设置页 50% 宽的一列放不下整行时，
+        // AUI 只按「CJK 字符之后」给断点（style/Text.java 的 wrapHardLine，没有句末标点禁则），
+        // 最后一个字符是「）」就必然被挤成孤零零的第二行（01-setup-scale2.png 里就是这样）。
+        // 信息不丢：页面底部 ui-rule-hint 已经写了「世界大小 / 种子开局后锁死」。
+        appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX);
         appendLine(builder, "种子", worldSeed, "0 为随机，开局后锁死");
         appendLine(builder, "开局人口", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
         appendLine(builder, "边境距离", settleMinDistance,

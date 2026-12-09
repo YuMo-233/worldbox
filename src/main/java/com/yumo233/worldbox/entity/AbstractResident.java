@@ -37,6 +37,7 @@ public abstract class AbstractResident extends PathfinderMob {
     public static final String TAG_CITY_ID = "cityId";
     public static final String TAG_DUTY = "duty";
     public static final String TAG_RACE_KEY = "raceKey";
+    public static final String TAG_OWNER_UUID = "ownerUuid";
     /** 居民名（{@code ResidentNames.name(...)} 生成的确定性中文名）；空串表示没起名，回退原版名字。 */
     public static final String TAG_RESIDENT_NAME = "residentName";
 
@@ -47,6 +48,8 @@ public abstract class AbstractResident extends PathfinderMob {
     private static final EntityDataAccessor<String> DATA_DUTY =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<String> DATA_RACE_KEY =
+            SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_OWNER_UUID =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
     private static final EntityDataAccessor<String> DATA_RESIDENT_NAME =
             SynchedEntityData.defineId(AbstractResident.class, EntityDataSerializers.STRING);
@@ -94,6 +97,7 @@ public abstract class AbstractResident extends PathfinderMob {
         builder.define(DATA_CITY_ID, 0);
         builder.define(DATA_DUTY, ResidentDuty.CITIZEN.name());
         builder.define(DATA_RACE_KEY, "");
+        builder.define(DATA_OWNER_UUID, "");
         builder.define(DATA_RESIDENT_NAME, "");
     }
 
@@ -111,6 +115,9 @@ public abstract class AbstractResident extends PathfinderMob {
         if (tag.contains(TAG_RACE_KEY)) {
             this.setRaceKey(tag.getString(TAG_RACE_KEY));
         }
+        if (tag.contains(TAG_OWNER_UUID)) {
+            this.setOwnerUuid(tag.getString(TAG_OWNER_UUID));
+        }
         this.setResidentName(tag.getString(TAG_RESIDENT_NAME));
     }
 
@@ -121,6 +128,7 @@ public abstract class AbstractResident extends PathfinderMob {
         tag.putInt(TAG_CITY_ID, this.getCityId());
         tag.putString(TAG_DUTY, this.getDuty().name());
         tag.putString(TAG_RACE_KEY, this.getRaceKey());
+        tag.putString(TAG_OWNER_UUID, this.getOwnerUuid());
         tag.putString(TAG_RESIDENT_NAME, this.getResidentName());
     }
 
@@ -195,6 +203,22 @@ public abstract class AbstractResident extends PathfinderMob {
     /** 这个居民的外形 / 属性表项；未知键落回人类（{@link RaceProfile#byKey(String)}）。 */
     public RaceProfile getRaceProfile() {
         return RaceProfile.byKey(this.getRaceKey());
+    }
+
+    /**
+     * 所属人类王国的主人 UUID（36 位字符串，空串 = 没有）。<b>只给客户端查皮肤用</b>，
+     * 服务端逻辑一律不看它。
+     *
+     * <p>{@code PlayerSkin} 是 {@code @OnlyIn(Dist.CLIENT)}，服务端拿不到皮肤；服务端只把这个 UUID
+     * 同步下去，由渲染层拿它去 {@code SkinManager} 换贴图（G211-7）。离线 UUID 查不到正版皮肤时
+     * 渲染层落原版默认皮，这是预期行为，不是失败。</p>
+     */
+    public String getOwnerUuid() {
+        return this.entityData.get(DATA_OWNER_UUID);
+    }
+
+    public void setOwnerUuid(String ownerUuid) {
+        this.entityData.set(DATA_OWNER_UUID, ownerUuid == null ? "" : ownerUuid);
     }
 
     /** 一行诊断文本，给 {@code /worldbox residents list} 和日志用。 */

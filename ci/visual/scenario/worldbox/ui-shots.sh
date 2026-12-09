@@ -7,6 +7,8 @@
 #                                              → Esc → J 开设置页 → 01
 #   重启游戏进程（保留 Xvfb），run/options.txt 改 guiScale:1：
 #        重进世界 → J 开设置页 → 02 → tap「开始对局」→ 03
+#        → 命令口落子开局 → 12（状态条）→ 命令口结束 → J 展开高级 → 13（下一局入口）
+#        → V 开聊天 → 05 取景框（最后一张：拍照模式没有干净退出路径）
 #
 # 每张图的判据都在 ui-gate.sh 里读游戏状态与请求日志，本脚本只负责拍与留读数。
 #
@@ -22,6 +24,8 @@ WORLD="${VB_WORLD_NAME:-ui-cloud}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/ui-cloud}"
 RUN_DIR="${VB_RUN_DIR:-run}"
 RESULT="${VB_OUT_DIR:-build}/ui-shots-readings.txt"
+# AUI 调试客户端：面板框读数走它（DOM.getBoxModel，不靠像素猜）
+AUI_PY="$HERE/../../aui_dom.py"
 # 第一段与第二段是两个客户端进程、日志各写一份：重启前把第一段日志留个底，门禁两段都读
 SESSION1_LOG="${VB_OUT_DIR:-build}/ui-shots-session1.log"
 mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
@@ -81,6 +85,10 @@ hitbox() { # id -> "cx cy"（整数）
 }
 tap_at() { # x y label
   local resp
+  if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+    echo "  【失败】tap $3 没有坐标（命中框日志里找不到）" | tee -a "$RESULT"
+    return 1
+  fi
   resp=$(vb_post /api/input/tap "{\"x\":$1,\"y\":$2}")
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
@@ -90,13 +98,15 @@ key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 
 close_screens() {
   local i name
   for i in 1 2 3; do
-    name=$(jget "$(state_json)" screen.name)
+    # /api/screen/state 的外层是 {"ok":true,"result":{...}}，名字在 result.name。
+    # 原来写 screen.name 永远取到空串，close_screens 会直接 return，一个 ESC 都不按。
+    name=$(jget "$(state_json)" result.name)
     [ -z "$name" ] && return 0
     note "  关界面：现在=$name，按 ESC"
     key ESC
     sleep 2
   done
-  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" screen.name)"
+  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" result.name)"
 }
 # 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
 # 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
@@ -156,12 +166,61 @@ type_chat() { # 文字
 # 外交面板的行是按 id 前缀找的：diplo-hitbox target-line-0 / ui-send
 diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
 
+# 面板布局框：连 ApricityUI 的外部调试协议读 DOM.getBoxModel（item 177：判「面板有没有被
+# 视口切掉」只能看 DOM 框，不能靠像素猜）。读数单位 = GUI 逻辑 px，和「NN 视图」那行的
+# width/height 同一坐标系（mode=gui 的文档 viewportScale 恒为 1，见 ci/visual/aui_dom.py 头注释）。
+# 抓不到就写一行「没抓到」——门禁那边算 FAIL，不许静默跳过。
+panel_box() { # <视图号> <选择器>  面板边框框（GUI 坐标），判据拿它判有没有出视口
+  local view="$1" selector="$2" out rc
+  # 云端判据脚本跑在客户端被杀之后，DOM 已经读不到了 —— 所以读数必须在场景里当场抓。
+  out=$(python3 "$AUI_PY" borderbox "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $view 面板框 $out" ;;
+    *) note "  $view 面板框 没抓到（$selector，退出码 $rc）：$out" ;;
+  esac
+}
+
+# 任意元素的框（同一套 DOM.getBoxModel 协议）。标签带选择器，因为一个视图会抓好几个元素，
+# 共用「面板框」那一行会被后写的覆盖掉。tag = 视图号 + 后缀（10 / 10t / 01b / 01r …）。
+dom_box() { # <tag> <选择器>
+  local tag="$1" selector="$2" out rc
+  out=$(python3 "$AUI_PY" borderbox "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $tag 框 $selector $out" ;;
+    *) note "  $tag 框 $selector 没抓到（退出码 $rc）：$out" ;;
+  esac
+}
+
+# 点 DOM 元素（进程内造 MouseEvent，不用坐标）。设置页一挂就接管 yumoai 的点击桥，
+# 按坐标 tap 在这儿不保险；DOM.click 只要元素可见且中心没被盖住就点得动。
+dom_click() { # <说明> <选择器>
+  local out rc
+  out=$(python3 "$AUI_PY" click "$2" 2>&1); rc=$?
+  note "  $1（退出码 $rc）：$(printf '%s' "$out" | tr '\n' ' ')"
+  return "$rc"
+}
+
+# 元素文字（DOM.getText）。状态条上的天数 / 阶段 / 速度都是纯文本，判据解析这一行，
+# 不去像素里认字。行格式 `<tag> 文本 <选择器> <text>`，读不到也写一行，门禁那边算 FAIL。
+dom_text() { # <tag> <选择器>
+  local tag="$1" selector="$2" out rc
+  out=$(python3 "$AUI_PY" text "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $tag 文本 $selector $out" ;;
+    *) note "  $tag 文本 $selector 没读到（退出码 $rc）：$out" ;;
+  esac
+}
+
 # 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
 # 这一行是门禁读「阶段 chip 到底变没变」的唯一证据，必须原样落进读数文件。
-phase_note() {
-  local line
+# 带上视图号（03 / 12 / 13）：一篇读数里好几处都读阶段，门禁只认自己那一行，不许取 tail。
+phase_note() { # [视图号]
+  local tag="${1:-}" line
   line=$(log_text | grep -a '\[worldbox\] game status：' | tail -1 | sed 's/.*game status：//')
-  note "  服务端阶段：${line:-（日志里没找到 game status）}"
+  note "  ${tag:+$tag }服务端阶段：${line:-（日志里没找到 game status）}"
 }
 
 # 只杀游戏进程，**不碰 Xvfb**（client.sh stop 会连 Xvfb 一起杀，第二段还要用），
@@ -256,6 +315,12 @@ if wait_log '引擎就绪' 120; then note "  引擎就绪"; else note "  【警�
 cli '/yumoai status'
 
 # 04 聊天面板：V 开聊天，等「标点」「拍照」两个按钮注入完
+# 拍图前先把镜头抬平：上面 settle 让玩家低头 90° 看脚下，画面里只剩一两块地面材质，
+# 「有效帧」判据（unique ≥ 800）就挂在这一点背景细节上——2026-12-09 白天那次掉到 661 假红
+# （夜里那次 1102 侥幸过线）。站高 10 格、低头 30°，天空 + 地平线 + 地形都在画面里。
+# 只动场景镜头，不碰产品；世界已关掉摔落伤害，凭空站立不会死。
+srv '/execute as @a at @s run tp @s ~ ~10 ~ 0 30'
+sleep 2
 key V
 wait_log '聊天面板已注入' 60 || note "  【警告】没等到「聊天面板已注入」"
 sleep 3   # 留够 20 tick，让 yumoai 的自愈把注入桥抢回来
@@ -285,21 +350,25 @@ shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 10 外交面板：按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，
-# 所以云端 options.txt 里把原版成就键置空（key_key.advancements:key.keyboard.unknown），
-# L 才只会落在外交面板上。产品默认键一个字没改。
-# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:key.keyboard.k）也没用——mod 的键位
-# 在 options.txt 读完以后才注册，改不动，实测按 K 毫无反应。键位行格式是「key_ + 注册名」，
-# 多写一层 key.（key_key.key.advancements）会静默不生效。
-key L
+# 10 外交面板：按产品的默认键 B（item174 起默认键从 L 改成 B）。旧版客户端按 B 没反应时
+# 再试 L / K 兜底，别写死单键。
+key B
 if ! wait_log 'diplo-hitbox' 20; then
-  note "  【提示】按 L 没开面板，再试 K 一次"
-  key K
-  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  note "  【提示】按 B 没开面板，再试 L 一次"
+  key L
+  if ! wait_log 'diplo-hitbox' 20; then
+    note "  【提示】按 L 也没开，再试 K 一次"
+    key K
+    wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  fi
 fi
 sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
+panel_box 10 '#diplomacy'
+# 写信区「换事项」按钮：item 177 里 22px 的小框装不下 en「Next subject」，标签折成四行
+# 画到框外面去了（Nex / t / subj / ect）。判据要它的宽度 = 按内容撑开，且不撑出面板。
+dom_box 10t '#type-prev'
 
 # 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
 diplo_center 'target-line-' '对象行'
@@ -308,7 +377,12 @@ diplo_center 'ui-send' '发信（第一次）'
 sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
-key ESC
+panel_box 11 '#diplomacy'
+# 确认态的发送按钮：标签是整句「Click again to confirm …」，写死 44px 会被截成「onfirm de」
+dom_box 11s '#ui-send'
+# 只让 close_screens 按 ESC：它先读 screen 再决定按不按。
+# 之前这里先无条件按一次 ESC，屏已经关着时会新开 PauseScreen，紧跟着的 close_screens
+# 又在同一帧读到 null、没把它关掉，最后 J 落到暂停菜单上，01 拍成 PauseScreen。
 close_screens
 
 # 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
@@ -317,6 +391,22 @@ wait_log 'setup-hitbox ui-start' 60 || note "  【警告】没等到 setup-hitbo
 sleep 2
 note "  01 视图 $(state_json)"
 shot "$OUT/01-setup-scale2.png"
+
+# 01b 窄视口（427 逻辑 px）下展开高级设置：item 177 的「孤括号」就出在这里——规则行只占
+# 面板一半宽（≈188px），「世界大小：1024（128~2048，开局后锁死）」差一个全角「）」放不下，
+# 括号被挤到第二行。01 现在默认只有六张预设卡（规则行在折叠区里），所以证据要单拍一张。
+# 判据读 #rule-line-0 的框高：一行 13px、折行就是 26px，不用看像素。
+if dom_click '01b 展开高级' '#ui-advanced-toggle'; then
+  sleep 2
+  note "  01b 视图 $(state_json)"
+  shot "$OUT/01b-setup-advanced-scale2.png"
+  dom_box 01bp '#setup'
+  dom_box 01r '#rule-line-0'
+  dom_click '01b 收起高级' '#ui-advanced-toggle' || note "  【警告】收不回去也没关系，下面 ESC 会关屏"
+  sleep 2
+else
+  note "  【失败】点不开「高级设置」（01b 没拍）"
+fi
 key ESC
 sleep 2
 
@@ -343,6 +433,23 @@ sleep 2
 note "  02 视图 $(state_json)"
 shot "$OUT/02-setup-scale1.png"
 
+# 02b 高级设置折叠展开：点「高级设置 ▾」→ 十项输入出现，拍一张判「不出屏」；
+# 拍完再点一次收起，接着点「开始对局」，保证 03 看到的还是简单档。
+read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+if [ -z "${AX:-}" ]; then
+  note "  【失败】读不到 ui-advanced-toggle 的中心点"
+else
+  tap_at "$AX" "$AY" '高级设置'
+  sleep 2
+  note "  02b 视图 $(state_json)"
+  shot "$OUT/02b-setup-advanced.png"
+  read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+  if [ -n "${AX:-}" ]; then
+    tap_at "$AX" "$AY" '收起高级'
+    sleep 2
+  fi
+fi
+
 # 03 点「开始对局」：坐标从 hitbox 日志的 cx/cy 取，不写死
 read -r SX SY <<<"$(hitbox ui-start || echo "")"
 if [ -z "${SX:-}" ]; then
@@ -352,12 +459,83 @@ else
   sleep 3
   srv '/worldbox game status'
   sleep 1
-  phase_note
+  phase_note 03
   note "  03 视图 $(state_json)"
   shot "$OUT/03-clicked-start.png"
 fi
-key ESC
+
+# ------------------------------------------------------------------ 12 开局后的状态条
+# 用服务端命令口替玩家落子：单人局只有一个人，落完一个点 GameService 自己 beginRunning。
+# 不走鼠标——选点确认是 AUI 叠层，tap 落到哪一格由相机决定，取证要的是「开局后这屏」。
+# placeHere 读「玩家脚下这一格」，而概览传送把玩家放在棋盘中心（世界大小会变，中心跟着变，
+# 所以不写死坐标），先按脚下落；中心是水/陡坡会被拒，就相对挪 32 格再落（原版 tp 认相对坐标）。
+# 成功与否只认日志 `[worldbox] 对局阶段 -> RUNNING`（指令回包只有 ok + count，不带文案）。
+running() { log_text | grep -aq '\[worldbox\] 对局阶段 -> RUNNING'; }
+CX=0
+CZ=0
+PLACE_TRY=0
+for OFF in "0 0" "32 0" "0 32" "-32 0" "0 -32" "32 32" "-32 32" "-32 -32" "32 -32"; do
+  read -r TX TZ <<<"$OFF"
+  DX=$((TX - CX))
+  DZ=$((TZ - CZ))
+  if [ "$DX" -ne 0 ] || [ "$DZ" -ne 0 ]; then
+    srv "/execute as @a at @s run tp @s ~$DX ~ ~$DZ"
+    sleep 1
+  fi
+  CX=$TX
+  CZ=$TZ
+  PLACE_TRY=$((PLACE_TRY + 1))
+  srv '/execute as @a at @s run worldbox game place'
+  sleep 1
+  if running; then break; fi
+done
+if running; then
+  note "  12 第 $PLACE_TRY 次落子后开跑"
+else
+  note "  【失败】九次落子都没开跑（日志里找「投部落被拒」看是水还是陡坡）"
+fi
+wait_log '对局阶段 -> RUNNING' 10 || true
+# 状态条只在没有界面挡着时才画：03 点完开始，设置页可能还挂着，先关干净再拍。
+close_screens
+# 再等状态条真的刷出文字（快照 + 一天一跳），读得到 #day 才算画出来
+DAY=""
+for _ in 1 2 3 4 5 6 7 8; do
+  DAY=$(python3 "$AUI_PY" text '#day' 2>/dev/null | tr -d '[:space:]')
+  [ -n "$DAY" ] && break
+  sleep 2
+done
+note "  12 状态条天数=${DAY:-（没读到）}"
+srv '/worldbox game status'
+sleep 1
+phase_note 12
+note "  12 视图 $(state_json)"
+dom_box 12 '#status'
+dom_text 12 '#day'
+dom_text 12p '#phase'
+dom_text 12s '#speed'
+shot "$OUT/12-game-running.png"
+
+# ------------------------------------------------------------------ 13 结束后的下一局入口
+# `/worldbox game end` 只把阶段推到 ENDED，不动玩家；「下一局」按钮在设置页的高级折叠区里
+# （#ui-next 在 #ui-advanced 内），要先展开才看得见——判据看它的 DOM 框在不在视口内。
+srv '/worldbox game end'
 sleep 2
+srv '/worldbox game status'
+sleep 1
+phase_note 13
+key J
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(jget "$(state_json)" result.name)" = "GameSetupScreen" ] && break
+  sleep 1
+done
+sleep 2
+dom_click '13 展开高级' '#ui-advanced-toggle' || note "  【警告】13 点不开高级设置"
+sleep 2
+note "  13 视图 $(state_json)"
+dom_box 13 '#ui-next'
+dom_text 13u '#ui-status'
+shot "$OUT/13-game-ended.png"
+close_screens
 
 # 05 取景框：V 开聊天 → 点「拍照」进拍照模式，界面变成取景框 + 「左键拍照 · 右键退出」。
 # 放最后一张：拍照模式进来之后没有干净的退出路径，拍完就让它停在那儿。

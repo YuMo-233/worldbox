@@ -4,8 +4,8 @@
 #   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
 #   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
 #   组 g3：options 改成 1536×864 + guiScale 2      → GUI 视口 768×432 → 预算 rail-full 176×106
-#          （g3 是 2026-12-09「事件日志锚点」那条工单加的主档实测：vh>=400 才走基类锚点，
-#            g1/g2 都是矮档，日志锚点本来就在 @media 里写死 left:8/top:26，验不出居中回归）
+#          （g3 是「事件日志锚点」那条工单加的主档实测：主档宽高走 rail-full 176×106，
+#            日志顶边 136 = 26 + 106 + 4；矮档靠同一算法换成 103 / 74，三档都要实测）
 #
 # 每组拍 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png），文件名与判据态一一对应：
 #   wbov-g1-a.png / wbov-g1-b.png / wbov-g2-a.png / wbov-g2-b.png  ← G-WBOV-07 要的两组实拍
@@ -33,8 +33,9 @@
 #   c 事件日志关 + 无选中   → 三块浮层全不占位，且客户端不再写预算
 #   d 事件日志开 + 有选中 + 旧左信息面板在场（关掉右面板开关）
 #                            → #panel 可见、#selpanel 让位：这是全流程里唯一能读到 #panel
-#                              顶边的态（a/b 态下 AuiHud.setSelectionPanelHidden 把 #panel 整块
-#                              display:none 了，RECT 拿回来是 0×0，验不了「136 = 106+26+4」）
+#                              的态（a/b 态下 AuiHud.setSelectionPanelHidden 把 #panel 整块
+#                              display:none 了，RECT 拿回来是 0×0，验不了「#panel 顶边 26、
+#                              日志顺延到它下面 +4」——2026-12-09 主人拍板的上下对换口径）
 #
 # 每态取证前先 `hud off`→`hud on` 强制重建文档：预算去抖键是「文档实例」不是路径
 # （AuiHud.overlayAppliedKey 的注释），重建后必然重新下发一次，切片里才有 form/size 接线行；
