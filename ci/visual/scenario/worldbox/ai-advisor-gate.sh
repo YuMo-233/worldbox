@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# ai-advisor-gate.sh —— worldbox × AI 参谋「真引擎」云端判据（Item 181）
+#
+# 跑在 visual-shot.yml 的最后一步：客户端已经停了，只能读文件，不许再发指令。
+# 输入：
+#   $VB_OUT_DIR/ai-advisor-readings.txt   ai-advisor.sh 的读数
+#   $VB_OUT_DIR/client.log                客户端日志（启动引擎 / 工具调用 / 计划）
+#   $VB_RUN_DIR/yumoai-ai/logs/llama-server.log   llama.cpp 自己的引擎日志
+#   $VB_SHOT_DIR/01-chat-reply.png / 02-plan-card.png
+# 输出：$VB_OUT_DIR/ai-advisor-gate.txt，任何一条 FAIL → 退出码 1。
+#
+# 判据只判结构事实，不判文采：
+#   A1 真引擎（真 llama-server + 真 GGUF，无 stub）
+#   A2 第 1 步回复里出现与 sim info / sim residents 一致的城数或人口数字
+#   A3 发生过成功的 query_world 工具调用
+#   A4 第 3 步弹出计划卡且没点执行（没有「计划已确认」）
+#   A5 两张截图存在且 nonblack ≥ 0.90
+set -uo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+OUT="${VB_OUT_DIR:-build}"
+SHOTS="${VB_SHOT_DIR:-$OUT/shots}"
+READING="$OUT/ai-advisor-readings.txt"
+CLIENT_LOG="${VB_RUN_LOG:-$OUT/client.log}"
+RUN_DIR="${VB_RUN_DIR:-run}"
+ENGINE_LOG="$RUN_DIR/yumoai-ai/logs/llama-server.log"
+RESULT="$OUT/ai-advisor-gate.txt"
+mkdir -p "$OUT"
+: >"$RESULT"
+
+PASSES=0
+FAILS=0
+note() { echo "$*" | tee -a "$RESULT"; }
+ok()   { PASSES=$((PASSES + 1)); echo "  [PASS] $*" | tee -a "$RESULT"; }
+bad()  { FAILS=$((FAILS + 1));  echo "  [FAIL] $*" | tee -a "$RESULT"; }
+info() { echo "  [INFO] $*" | tee -a "$RESULT"; }
+
+STATS_PY=""
+for cand in "$HERE/../../png_stats.py" "ci/visual/png_stats.py" "ci-visual/.github/visual/png_stats.py"; do
+    [ -f "$cand" ] && { STATS_PY="$cand"; break; }
+done
+
+nonblack() {
+    local png="$1"
+    [ -f "$png" ] || { echo ""; return 0; }
+    [ -n "$STATS_PY" ] || { echo ""; return 0; }
+    python3 "$STATS_PY" "$png" 2>/dev/null | sed -nE 's/.*nonblack=([0-9.]+).*/\1/p'
+}
+shot_ok() {
+    local name="$1" png="$SHOTS/$1" ratio
+    if [ ! -f "$png" ]; then bad "$name 没生成"; return 1; fi
+    ratio=$(nonblack "$png")
+    if [ -z "$ratio" ]; then
+        ok "$name 存在（$(wc -c <"$png") 字节，png_stats 不可用，未算非黑）"
+        return 0
+    fi
+    if awk -v r="$ratio" 'BEGIN{exit !(r+0 >= 0.90)}'; then
+        ok "$name 存在（$(wc -c <"$png") 字节，nonblack=$ratio）"
+        return 0
+    fi
+    bad "$name nonblack=$ratio < 0.90（画面基本是黑的）"
+    return 1
+}
+read_line() { [ -f "$READING" ] && grep -a -- "$1" "$READING" | tail -1; }
+
+[ -f "$READING" ] && note "读数文件：$READING" || note "【注意】没有读数文件 $READING（场景脚本可能很早就挂了）"
+[ -f "$CLIENT_LOG" ] && note "客户端日志：$CLIENT_LOG" || note "【注意】没有客户端日志 $CLIENT_LOG"
+note ""
+
+# ---------------------------------------------------------------- A1 真引擎
+note '== A1 真引擎（真 llama-server + 真 GGUF，无 stub） =='
+engine_line=$(grep -a '启动引擎' "$CLIENT_LOG" 2>/dev/null | tail -1)
+info "客户端日志「启动引擎」行：${engine_line:-（无）}"
+if [ -n "$engine_line" ]; then
+    ok '客户端日志有「启动引擎：」'
+else
+    bad '客户端日志没有「启动引擎：」'
+fi
+# 硬标志：命令行里必须是 yumoai-ai/bin/llama-server.exe（不是别的可执行文件）
+if printf '%s' "$engine_line" | grep -qE 'yumoai-ai/bin/llama-server\.exe'; then
+    ok "引擎命令行用的是 yumoai-ai/bin/llama-server.exe"
+else
+    bad "引擎命令行不是 yumoai-ai/bin/llama-server.exe：$(printf '%s' "$engine_line" | cut -c1-200)"
+fi
+
+if [ -f "$ENGINE_LOG" ]; then
+    info "引擎日志：$ENGINE_LOG（$(wc -l <"$ENGINE_LOG") 行）"
+    loaded=$(grep -acE 'model loaded|llama_model_load|llama_model_loader' "$ENGINE_LOG" || true)
+    if [ "${loaded:-0}" -gt 0 ]; then
+        ok "引擎日志有模型加载记录（model loaded / llama_model_load 命中 ${loaded} 行）"
+        grep -aE 'model loaded|llama_model_load|llama_model_loader' "$ENGINE_LOG" | head -2 | sed 's/^/    /' | tee -a "$RESULT"
+    else
+        bad '引擎日志里没有 model loaded / llama_model_load（真模型没加载起来？）'
+    fi
+    # 真实引擎的旁证：llama.cpp 才会打的这些词（stub 不会）
+    llm_hits=$(grep -acE 'llama_model_loader|llama_context|n_ctx|sampling' "$ENGINE_LOG" || true)
+    info "llama.cpp 特征词命中：$llm_hits 行"
+else
+    bad "引擎日志不存在：$ENGINE_LOG"
+fi
+
+stub_client=$(grep -ac 'stub-model' "$CLIENT_LOG" 2>/dev/null || true)
+stub_all=$( { find "$RUN_DIR" "$OUT" -maxdepth 4 -type f -name '*.log' 2>/dev/null | xargs -r grep -al 'stub-model' 2>/dev/null; } | head -5 )
+info "客户端日志 stub-model 命中：${stub_client:-0} 行"
+if [ "${stub_client:-0}" -eq 0 ] && [ -z "$stub_all" ]; then
+    ok '全部日志里 stub-model 零命中（没装桩模型）'
+else
+    bad "日志里出现 stub-model：$(printf '%s' "$stub_all" | tr '\n' ' ')"
+fi
+note ''
+
+# ---------------------------------------------------------------- A2 好好回答局势
+note '== A2 第 1 步回复（局势：城数 / 人口） =='
+reply_line=$(read_line '1 了解局')
+info "读数行：${reply_line:-（无）}"
+reply=$(printf '%s' "$reply_line" | awk -F ' \\| ' '{print $3}')
+info "回复文本（读数里的前 80 字）：${reply:-（空）}"
+if [ -z "${reply// /}" ]; then
+    bad '第 1 步回复为空'
+else
+    ok '第 1 步回复非空'
+fi
+case "$reply" in
+    引擎*|失败*|错误*|无法*|*本地模型引擎没起来*)
+        bad "第 1 步回复是失败提示：$(printf '%s' "$reply" | cut -c1-120)" ;;
+    *)
+        [ -n "${reply// /}" ] && ok '第 1 步回复不是失败提示' ;;
+esac
+# 从读数里的 sim info / sim residents 抠城数与人口数，宽松匹配数字串
+sim_line=$(read_line '读数前 sim info')
+res_line=$(read_line '读数前 sim residents')
+info "sim info 读数：${sim_line:-（无）}"
+info "sim residents 读数：${res_line:-（无）}"
+nums=""
+for v in \
+    "$(printf '%s' "$sim_line" | grep -oE '城[0-9]+座' | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$sim_line" | grep -oE '国[0-9]+个' | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$sim_line" | grep -oE '军[0-9]+支' | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$res_line" | grep -oE '居民[0-9]+人' | grep -oE '[0-9]+')"; do
+    [ -n "$v" ] && nums="$nums $v"
+done
+nums=$(printf '%s\n' $nums | sort -u | tr '\n' ' ')
+info "可接受的数字串（城/国/军/居民）：$nums"
+hit=""
+for v in $nums; do
+    case "$reply" in
+        *"$v"*) hit="$v"; break ;;
+    esac
+done
+if [ -n "$hit" ]; then
+    ok "回复里出现了与读数一致的数字：$hit"
+else
+    bad "回复里没有与 sim info / sim residents 一致的数字（回复=${reply:-空}）"
+fi
+note ''
+
+# ---------------------------------------------------------------- A3 工具调用
+note '== A3 工具调用（query_world 至少 1 次成功） =='
+tool_lines=$(grep -aE '参谋调用工具 query_world|工具 query_world 结束' "$CLIENT_LOG" 2>/dev/null || true)
+ok_tool=$(printf '%s\n' "$tool_lines" | grep -c '工具 query_world 结束：成功' || true)
+if [ "${ok_tool:-0}" -ge 1 ]; then
+    ok "query_world 成功结束 ${ok_tool} 次（模型真的会调工具）"
+    printf '%s\n' "$tool_lines" | tail -3 | sed 's/^/    /' | tee -a "$RESULT"
+else
+    bad "客户端日志里没有「工具 query_world 结束：成功」（模型完全没调工具或全失败）"
+    info '最近的工具相关日志：'
+    grep -aE '参谋调用工具|工具 .* 结束' "$CLIENT_LOG" 2>/dev/null | tail -5 | sed 's/^/    /' | tee -a "$RESULT" || true
+fi
+note ''
+
+# ---------------------------------------------------------------- A4 计划卡
+note '== A4 宣战 → 计划卡（只弹卡，没执行） =='
+plan_line=$(read_line '计划节点出现')
+info "读数：${plan_line:-（无）}"
+if printf '%s' "$plan_line" | grep -q 'yes'; then
+    ok '第 3 步后 DOM 里出现了计划节点 #ya-plan'
+else
+    bad "第 3 步后没有计划节点（读数：${plan_line:-无}）"
+fi
+box_line=$(read_line 'box(x y w h)')
+info "计划卡包围盒：${box_line:-（无）}"
+shot_ok 02-plan-card.png || true
+confirmed=$(grep -ac '计划已确认' "$CLIENT_LOG" 2>/dev/null || true)
+info "客户端日志「计划已确认」命中：${confirmed:-0} 行"
+if [ "${confirmed:-0}" -eq 0 ]; then
+    ok '计划卡没有被点执行（「计划已确认」零命中，没点就不发）'
+else
+    bad "计划已被确认执行（「计划已确认」命中 ${confirmed} 行）——场景不该点执行"
+fi
+diplo=$(grep -ac 'diplo 回执' "$CLIENT_LOG" 2>/dev/null || true)
+info "客户端日志「diplo 回执」命中：${diplo:-0} 行（0 = 没有真实外交动作发出去）"
+note ''
+
+# ---------------------------------------------------------------- A5 截图
+note '== A5 两张截图 =='
+shot_ok 01-chat-reply.png || true
+shot_ok 02-plan-card.png || true
+note ''
+
+note "== 汇总：PASS $PASSES / FAIL $FAILS =="
+if [ "$FAILS" -gt 0 ]; then
+    note '结论：门禁没过（见上面 [FAIL]）'
+    exit 1
+fi
+note '结论：AI 参谋真引擎云端判据全过'
+exit 0

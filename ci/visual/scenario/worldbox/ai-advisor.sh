@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+# worldbox × AI 参谋「真引擎」云端场景：真 llama-server + 真 GGUF 模型，跑一轮玩家 ↔ 参谋对话。
+#
+# 照抄 photo-pin.sh 的骨架（起世界 → 冻结 → 开聊天面板 → AUI 填字发送 → 等回复 → 截图），
+# 只把「stub 模型」换成真引擎（prep-real-engine.sh 装的 llama.cpp b12972 + Qwen2.5 GGUF）。
+#
+# 判据只认结构事实（见 ai-advisor-gate.sh）：
+#   - 客户端日志里 `[yumoai-ai] 启动引擎：` 且命令行指向 yumoai-ai/bin/llama-server.exe
+#   - 引擎日志 llama-server.log 里 `model loaded` / `llama_model_load`
+#   - 客户端日志里 `参谋调用工具 query_world`（模型真的会调工具）
+#   - 第 3 步出现计划节点 #ya-plan（只弹卡，不点执行），服务端没有「计划已确认」
+#
+# 超时纪律：每步等回复最多 300 秒；整场场景有 25 分钟硬上限（超时自动收尾）。
+# 模型若完全不出工具调用，不重试到死：把第几步、模型原话记进 readings 后结束场景。
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
+
+OUT="${VB_SHOT_DIR:-${VB_OUT_DIR:-build}/ai-advisor}"
+READINGS="${VB_OUT_DIR:-build}/ai-advisor-readings.txt"
+AUI_PY="$HERE/../../aui_dom.py"
+SEED="${VB_WORLD_SEED:-20261206}"
+WORLD="${VB_WORLD_NAME:-ai-advisor}"
+CHAT_TIMEOUT=300          # 单步等回复上限（秒）
+SCENE_BUDGET_SECONDS=1500 # 整场 25 分钟（含建世界、开引擎）
+START_TS=$(date +%s)
+
+mkdir -p "$OUT"
+: >"$READINGS"
+
+VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "$OUT"
+
+note() { printf '%s\n' "$*" | tee -a "$READINGS"; }
+fail() { printf '【FAIL】%s\n' "$*" | tee -a "$READINGS" >&2; }
+
+elapsed_left() { echo $((SCENE_BUDGET_SECONDS - ($(date +%s) - START_TS))); }
+
+# ------------------------------------------------------------ 日志（统一 UTF-8）
+# 客户端 stdout 在云端本来就是 UTF-8，本机是 GBK，两种都吃。
+log_text() {
+    if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then
+        cat "$VB_RUN_LOG"
+    else
+        iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"
+    fi
+}
+wait_log() { # pattern  timeout(秒)
+    local pat="$1" to="${2:-60}" t=0
+    while [ "$t" -lt "$to" ]; do
+        log_text 2>/dev/null | grep -aq -- "$pat" && return 0
+        sleep 1
+        t=$((t + 1))
+    done
+    return 1
+}
+
+# ------------------------------------------------------------ AUI DOM
+aui() { python3 "$AUI_PY" "$@"; }
+aui_ready() { aui ready >/dev/null 2>&1; }
+wait_chat() { # 秒
+    local to="${1:-45}" t=0
+    while [ "$t" -lt "$to" ]; do
+        aui_ready && return 0
+        sleep 1
+        t=$((t + 1))
+    done
+    return 1
+}
+ctl_human() { vb_post /api/control '{"state":"human"}' >/dev/null; sleep 1; }
+ctl_ai()    { vb_post /api/control '{"state":"ai"}'    >/dev/null; sleep 1; }
+ensure_chat() {
+    aui_ready && return 0
+    vb_post /api/control '{"state":"ai"}' >/dev/null
+    sleep 1
+    vb_post /api/input/key '{"key":"V"}' >/dev/null
+    if ! wait_chat 45; then
+        fail '聊天面板 45 秒没开出来（V 键没唤起 AUI？）'
+        return 1
+    fi
+    return 0
+}
+
+# ------------------------------------------------------------ 指令
+log_reply() { echo "> $1 => $2"; }
+srv() { local r; r=$(vb_server_cmd "$1"); log_reply "$1" "$r"; }
+cli() { local r; r=$(vb_cmd "$1"); log_reply "$1" "$r"; }
+
+# ------------------------------------------------------------ 世界读数（服务端日志里的原文）
+sim_info_text() { # 最新一条 [worldbox] sim info:
+    log_text 2>/dev/null | grep -a '\[worldbox\] sim info:' | tail -1 | sed 's/^.*sim info: //'
+}
+sim_residents_text() { # 最新一条 [worldbox] sim residents:（居民总数在这里，query_world 也看它）
+    log_text 2>/dev/null | grep -a '\[worldbox\] sim residents:' | tail -1 | sed 's/^.*sim residents: //'
+}
+sim_cities_text() { # 最新一次 sim city list 的各城一行
+    log_text 2>/dev/null | grep -a '\[worldbox\] sim city:' | tail -8 | sed 's/^.*sim city: //'
+}
+
+# 宣战目标：日志里 setup three 派生出的第一个王国名（seed 20261206 → 白鹭王国）
+enemy_polity() {
+    log_text 2>/dev/null | grep -a 'setup three' | tail -1 \
+        | grep -oE '王国 #[0-9]+「[^」]*」' | head -1 | sed 's/王国 #[0-9]*「\(.*\)」/\1/'
+}
+
+# ------------------------------------------------------------ 进世界
+enter_world() {
+    vb_post /api/game/create "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null
+    sleep 3
+    srv '/execute as @a run worldbox enter'
+    sleep 5
+    wait_in_sandbox || true
+    check_in_sandbox
+    srv '/gamemode spectator Dev'
+    srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+    srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+    srv '/execute in worldbox:sandbox run time set 6000'
+    srv '/execute in worldbox:sandbox run weather clear'
+    srv "/worldbox setup three $SEED"
+    sleep 3
+    # 打一仗 + 推 60 天：有军队、有战争史，参谋读局势才有东西说
+    srv '/worldbox sim attack 1 2'
+    srv '/worldbox sim tick 60'
+    sleep 2
+    # 冻结时间：截图两两对照、读数不漂（工单要求 sim speed 0）
+    srv '/worldbox sim speed 0'
+    srv '/worldbox sim city list'
+    srv '/worldbox sim residents'
+    srv '/worldbox sim info'
+    srv '/execute in worldbox:sandbox run time set 6000'
+    srv '/execute in worldbox:sandbox run weather clear'
+    srv '/worldbox ui labels on'
+    sleep 3
+    wait_in_sandbox || true
+    check_in_sandbox
+}
+
+# ------------------------------------------------------------ 开真引擎
+start_engine() {
+    cli '/yumoai on'
+    if ! wait_log '引擎就绪' 300; then
+        fail '引擎 300 秒没就绪（真模型加载慢或起不来）'
+        return 1
+    fi
+    cli '/yumoai status'
+    note '  引擎就绪；客户端日志关键行：'
+    log_text 2>/dev/null | grep -a '启动引擎\|引擎就绪' | tail -4 | sed 's/^/    /' | tee -a "$READINGS"
+    note "  剩余预算 $(elapsed_left)s"
+    return 0
+}
+
+# ------------------------------------------------------------ 对话
+chat_send() {
+    ctl_ai
+    ensure_chat || return 1
+    aui fill '#ya-input' "$1"
+    aui click '#ya-send'
+    # 先等状态离开上一轮的「说完了」，否则 wait_reply 会抢跑读到旧状态
+    sleep 2
+    return 0
+}
+
+# #ya-log 的 textContent 是各气泡拼起来的；取最后一次出现「我方原话」之后的部分当回复。
+# （AUI 没有 queryAll，拿不到「最后一条 ya-other」，所以按原话切。）
+reply_after() { # sent
+    local sent="$1" full
+    full=$(aui text '#ya-log' 2>/dev/null || true)
+    printf '%s' "$full" | SENT="$sent" python3 -c '
+import os, sys
+full = sys.stdin.read()
+sent = os.environ.get("SENT", "")
+i = full.rfind(sent)
+print(full[i + len(sent):].strip() if i >= 0 else full.strip())
+' 2>/dev/null
+}
+
+CHAT_REPLY=""
+CHAT_SECONDS=0
+wait_reply() { # 步骤名
+    local name="$1" t0 t=1 status
+    t0=$(date +%s)
+    while [ "$t" -le "$CHAT_TIMEOUT" ]; do
+        if [ "$(elapsed_left)" -le 0 ]; then
+            CHAT_SECONDS=$(( $(date +%s) - t0 ))
+            CHAT_REPLY=$(reply_after "$CHAT_SENT")
+            fail "整场预算 ${SCENE_BUDGET_SECONDS}s 用尽，第 ${name} 步不等了"
+            return 1
+        fi
+        status=$(aui text '#ya-status' 2>/dev/null || true)
+        case "$status" in
+            *说完了*|*出错了*)
+                CHAT_SECONDS=$(( $(date +%s) - t0 ))
+                CHAT_REPLY=$(reply_after "$CHAT_SENT")
+                return 0
+                ;;
+        esac
+        sleep 2
+        t=$((t + 2))
+    done
+    CHAT_SECONDS=$(( $(date +%s) - t0 ))
+    CHAT_REPLY=$(reply_after "$CHAT_SENT")
+    fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到「说完了」（状态现为：$status）"
+    return 1
+}
+
+# 读数行格式：「步骤名 | 发送的话 | 回复首 80 字 | 用时秒」
+log_reading() { # 步骤名 发送 回复 用时
+    local reply="${3//$'\n'/ }"
+    printf '%s | %s | %s | %s\n' "$1" "$2" "${reply:0:80}" "$4" | tee -a "$READINGS"
+}
+
+# 计划卡：#ya-plan 有尺寸才算弹出来了（隐藏时 display:none，box 是 0 宽）
+plan_present() {
+    local box w h
+    box=$(aui box '#ya-plan' 2>/dev/null) || return 1
+    read -r _ _ w h <<<"$box"
+    [ -n "${w:-}" ] && [ "$w" -gt 0 ] && [ "${h:-0}" -gt 0 ]
+}
+
+# ------------------------------------------------------------ 主流程
+note '=== worldbox × AI 参谋 真引擎云端场景 ==='
+note "seed=$SEED 世界=$WORLD 窗口 1280×800 预算 ${SCENE_BUDGET_SECONDS}s"
+note "VB_RUN_LOG=$VB_RUN_LOG"
+note ''
+
+note '--- 步骤 0：建世界 ---'
+enter_world
+note "  sim info：$(sim_info_text)"
+note "  sim residents：$(sim_residents_text)"
+note '  各城：'
+sim_cities_text | sed 's/^/    /' | tee -a "$READINGS"
+note ''
+
+note '--- 开真引擎（llama-server + GGUF） ---'
+start_engine || true
+note ''
+
+# 步骤 1：了解局
+note '--- 步骤 1：了解局 ---'
+INFO_BEFORE="$(sim_info_text)"
+RESIDENTS_BEFORE="$(sim_residents_text)"
+note "  读数前 sim info：$INFO_BEFORE"
+note "  读数前 sim residents：$RESIDENTS_BEFORE"
+CHAT_SENT='先用 query_world 查一下：现在世界上一共有几座城、多少人口？'
+chat_send "$CHAT_SENT"
+wait_reply '1 了解局' || true
+log_reading '1 了解局' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+note '  本轮工具调用记录（客户端日志）：'
+log_text 2>/dev/null | grep -a '参谋调用工具\|工具 .* 结束' | tail -6 | sed 's/^/    /' | tee -a "$READINGS"
+vb_shot "$OUT/01-chat-reply.png" >/dev/null && note '  已拍 01-chat-reply.png' || fail '01 截图失败'
+note ''
+
+# 步骤 2：改城策（记录项，不判红）
+note '--- 步骤 2：改城策（记录项） ---'
+POLICY_BEFORE="$(sim_cities_text)"
+note '  改前各城：'
+printf '%s\n' "$POLICY_BEFORE" | sed 's/^/    /' | tee -a "$READINGS"
+if [ "$(elapsed_left)" -le 180 ]; then
+    note '  [NOTE] 预算不足，跳过改城策'
+else
+    CHAT_SENT='把所有城市的策略都改成征兵。'
+    chat_send "$CHAT_SENT"
+    wait_reply '2 改城策' || true
+    log_reading '2 改城策' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+    srv '/worldbox sim city list' >/dev/null
+    sleep 1
+    POLICY_AFTER="$(sim_cities_text)"
+    note '  改后各城：'
+    printf '%s\n' "$POLICY_AFTER" | sed 's/^/    /' | tee -a "$READINGS"
+    if [ "$POLICY_BEFORE" = "$POLICY_AFTER" ]; then
+        note '  [NOTE] 城策列前后完全一致：模型没把城策改过来（或改了又推回去）；记录项不判红'
+    else
+        note '  [NOTE] 城策列前后有差异（上面两段对比）'
+    fi
+fi
+note ''
+
+# 步骤 3：宣战 → 计划卡（不点执行）
+note '--- 步骤 3：宣战 → 计划卡（只弹卡，不点执行） ---'
+ENEMY="$(enemy_polity)"
+if [ -z "$ENEMY" ]; then
+    ENEMY='白鹭王国'
+    note "  [NOTE] 日志里没抠出国名，回退到 seed $SEED 派生名「$ENEMY」"
+else
+    note "  宣战目标（setup three 日志里的王国名）：$ENEMY"
+fi
+WAR_STAGED=0
+if [ "$(elapsed_left)" -le 240 ]; then
+    note '  [NOTE] 预算不足，跳过宣战'
+else
+    CHAT_SENT="向${ENEMY}宣战，请提交一份计划让我确认。"
+    chat_send "$CHAT_SENT"
+    wait_reply '3 宣战' || true
+    log_reading '3 宣战' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+    t=1
+    while [ "$t" -le 60 ]; do
+        plan_present && break
+        sleep 2
+        t=$((t + 2))
+    done
+    if plan_present; then
+        WAR_STAGED=1
+        note "  计划节点 #ya-plan 已出现（等了 ${t}s）"
+        aui box '#ya-plan' 2>/dev/null | sed 's/^/    box(x y w h): /' | tee -a "$READINGS"
+        aui text '#ya-plan-summary' 2>/dev/null | sed 's/^/    摘要: /' | tee -a "$READINGS"
+        aui text '#ya-plan-steps' 2>/dev/null | sed 's/^/    步骤: /' | tee -a "$READINGS"
+        aui text '#ya-plan-state' 2>/dev/null | sed 's/^/    状态: /' | tee -a "$READINGS"
+        aui text '#ya-plan-risk' 2>/dev/null | sed 's/^/    风险: /' | tee -a "$READINGS"
+    else
+        note '  [NOTE] 60s 内计划节点没出现；工具调用/计划相关日志：'
+        log_text 2>/dev/null | grep -a '参谋调用工具\|submit_plan\|参谋交了一份计划' | tail -8 \
+            | sed 's/^/    /' | tee -a "$READINGS"
+    fi
+    sleep 2
+    vb_shot "$OUT/02-plan-card.png" >/dev/null && note '  已拍 02-plan-card.png' || fail '02 截图失败'
+fi
+note ''
+
+# 收尾原始读数（判据 A1/A4 用）
+note '--- 收尾原始读数 ---'
+note "  计划节点出现：$([ "$WAR_STAGED" = 1 ] && echo yes || echo no)"
+note "  客户端日志「启动引擎」行：$(log_text 2>/dev/null | grep -a '启动引擎' | tail -1)"
+note "  客户端日志「计划已确认」命中：$(log_text 2>/dev/null | grep -ac '计划已确认' || true)"
+note "  客户端日志「diplo 回执」命中：$(log_text 2>/dev/null | grep -ac 'diplo 回执' || true)"
+note "  stub-model 命中：$(log_text 2>/dev/null | grep -ac 'stub-model' || true)"
+ENGINE_LOG="$VB_RUN_DIR/yumoai-ai/logs/llama-server.log"
+if [ -f "$ENGINE_LOG" ]; then
+    note "  引擎日志存在，$(wc -l <"$ENGINE_LOG") 行；model loaded 命中：$(grep -ac 'model loaded\|llama_model_load' "$ENGINE_LOG" || true)"
+    note '  引擎日志末尾 5 行：'
+    tail -5 "$ENGINE_LOG" | sed 's/^/    /' | tee -a "$READINGS"
+else
+    note "  [FAIL] 引擎日志不存在：$ENGINE_LOG"
+fi
+note ''
+note "=== 场景结束，总用时 $(( $(date +%s) - START_TS ))s ==="
