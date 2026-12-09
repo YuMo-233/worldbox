@@ -327,9 +327,28 @@ public final class ViewState {
         return progress;
     }
 
-    /** 远景格宽：近景 V=1，中途过半切 V=4。 */
+    /**
+     * 远景<b>地形网格</b>格宽：近景 V=1，中途过半切 V=4。
+     *
+     * <p>这个名字是历史包袱：它曾经同时被当成「像素画布的缩放倍率」用，item167 之后两者已解耦 ——
+     * 像素画布档位走 {@code client.pixel.PixelBand}（按正交视野半高分三档），地形 LOD 只认这个函数，
+     * 见 {@link #terrainGridWidth()}。</p>
+     *
+     * <p><b>保留原义</b>：{@code ViewStateGameTest} 拿它断言近景 1 / 俯瞰 4，别改语义。</p>
+     */
     public int gridWidth() {
         return progress >= 0.5f ? OVERVIEW_GRID : NEAR_GRID;
+    }
+
+    /**
+     * 远景地形网格的格宽（近景 1 / 俯瞰 4）—— 地形 LOD 的唯一来源，和像素档位无关。
+     *
+     * <p>{@code FarTerrainClient} 只许问这个函数；像素画布问 {@code SandboxPixelRenderer}。
+     * 现在数值和 {@link #gridWidth()} 一样，但语义分开之后，以后调像素档位不会再连带重建地形网格
+     * （1024 盘近景 V=1 整盘 117 万四边形、建一次 157~214 ms，见 {@code docs/reports/far-mesh-v1.md}）。</p>
+     */
+    public int terrainGridWidth() {
+        return gridWidth();
     }
 
     /** 接缝起点：近景 {@code 0.6R} → 俯瞰 {@link #SEAM_OFF}，按进度平顺插值。 */

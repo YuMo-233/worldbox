@@ -317,6 +317,27 @@ public final class FarSpriteRenderer {
      */
     public static boolean frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                                 int viewWidth, int viewHeight, float pixelScale) {
+        return frame(camera, modelView, projection, viewWidth, viewHeight, pixelScale,
+                camera.getYRot(), Float.NaN);
+    }
+
+    /**
+     * 同上，但钉死精灵朝向与「每格多少艺术像素」。
+     *
+     * <p><b>世界锁死画布</b>（item167 中远 / 最远段）用这个重载：画布是一张正北朝上的固定地图，
+     * 一格一个画布像素，所以</p>
+     * <ul>
+     *   <li>{@code yawDegrees} 必须传 <b>180</b>：精灵按世界轴摆（右 = +X、上 = -Z），画布内容才和地形
+     *       对得上；相机 yaw 由合成着色器整体旋转采样，不再让精灵自己转（否则会转两次）；</li>
+     *   <li>{@code pixelsPerBlockOverride} 传正交口径的「相机离地高度」（世界格）。默认那个
+     *       {@link SpriteMath#pixelsPerBlock} 是<b>透视</b>公式，正交画布上算出来的数差一个量级；
+     *       世界锁死画布一格一像素，填相机高度后 px 公式在棋盘中心正好还原成「一格一个画布像素」。</li>
+     * </ul>
+     * {@code pixelsPerBlockOverride} 传 {@link Float#NaN} 表示「按老公式自己算」。
+     */
+    public static boolean frame(Camera camera, Matrix4f modelView, Matrix4f projection,
+                                int viewWidth, int viewHeight, float pixelScale,
+                                float yawDegrees, float pixelsPerBlockOverride) {
         long startNanos = System.nanoTime();
         // 抬升一变（/worldbox sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
@@ -352,11 +373,13 @@ public final class FarSpriteRenderer {
         // 精灵的图内「上」永远对屏幕上方（ADR 0014 修订）：屏幕 up/right 只由相机 yaw 决定。
         // 不在着色器里做三角函数，也不从矩阵反解——正交相机那次反解事件矩阵就出过坑。
         float[] yawBasis = new float[4];
-        SpriteMath.uprightBasis(camera.getYRot(), yawBasis);
+        SpriteMath.uprightBasis(yawDegrees, yawBasis);
         float yawCos = yawBasis[3];    // up.z  = cos(yaw)
         float yawSin = -yawBasis[2];   // -up.x = sin(yaw)
         // 每格在艺术缓冲上多少像素：三档阈值（12 / 48 艺术像素）与房子最小屏幕像素都换算到这个口径
-        float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
+        float pixelsPerBlock = Float.isNaN(pixelsPerBlockOverride)
+                ? SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft))
+                : pixelsPerBlockOverride;
         float minHouseArtPx = Math.max(1.0f, minHouseScreenPx() / Math.max(1.0f, pixelScale));
 
         // 俯瞰 / 近景不自己判，全听视角状态机（交付 B：一个 progress 派生所有档位）。

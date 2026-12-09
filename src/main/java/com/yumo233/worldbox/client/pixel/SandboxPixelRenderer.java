@@ -140,6 +140,42 @@ public final class SandboxPixelRenderer {
     private static int loggedScreenWidth = -1;
     private static int loggedScreenHeight = -1;
     private static int loggedScale = -1;
+    private static int loggedBoardSize = -1;
+
+    /** 像素档位状态机（只在客户端渲染线程上用，单线程，不加锁）。 */
+    private static final PixelBand.Tracker BAND = new PixelBand.Tracker();
+
+    /** 最近一帧的像素档位读数；{@code /worldbox view pixel} 和门禁 D 读它。还没渲染过是 null。 */
+    private static Readout lastReadout;
+
+    /**
+     * 一帧的像素档位读数（{@code /worldbox view pixel}）。
+     *
+     * @param band          当前档位（NEAR / MID / FAR）
+     * @param viewHalfHeight 正交视野半高 vhh（世界格）
+     * @param worldLocked   这一帧画布是不是「跟世界锁死」（宽高 = 地图格数）
+     * @param canvasWidth   画布宽（像素）
+     * @param canvasHeight  画布高（像素）
+     * @param pixelsPerCell 一格在屏幕上投影像素数（&lt; 1 说明一格还不到一个屏幕像素）
+     * @param smooth        是否改成了平滑采样（最远段 + 一格不足 1 像素）
+     * @param sprites       精灵层这一帧画不画（最远段不画）
+     */
+    public record Readout(PixelBand.Band band, double viewHalfHeight, boolean worldLocked,
+                          int canvasWidth, int canvasHeight, double pixelsPerCell,
+                          boolean smooth, boolean sprites) {
+        /** 一行中文读数（门禁 D 直接 grep 这一行）。 */
+        public String describe() {
+            return String.format(java.util.Locale.ROOT,
+                    "像素档位 %s(%s) vhh=%.1f 画布=%dx%d 一格投影=%.3fpx 平滑采样=%s 精灵=%s 世界锁死=%s",
+                    band.cn(), band.id(), viewHalfHeight, canvasWidth, canvasHeight, pixelsPerCell,
+                    smooth ? "开" : "关", sprites ? "画" : "不画", worldLocked ? "是" : "否");
+        }
+    }
+
+    /** 最近一帧的像素档位读数（还没渲染过返回 {@code null}）。 */
+    public static Readout readout() {
+        return lastReadout;
+    }
 
     private SandboxPixelRenderer() {
     }
@@ -155,6 +191,8 @@ public final class SandboxPixelRenderer {
             // 老路径：远景网格直接画进主画面（改动前的行为，一格不差）。
             // 精灵层也跟着直画：pixelScale = 1，尺寸口径退化成「1 设备像素 = 1 艺术像素」，
             // 所以像素风关掉时三档精灵照样对（只是没有像素格）。
+            BAND.reset();
+            lastReadout = null;
             FarTerrainClient.draw(event);
             Vec3 cameraPos = event.getCamera().getPosition();
             Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
@@ -170,18 +208,58 @@ public final class SandboxPixelRenderer {
             return;
         }
 
-        int scale = scale();
-        int artWidth = Math.max(1, Math.round(screenWidth / (float) scale));
-        int artHeight = Math.max(1, Math.round(screenHeight / (float) scale));
+        // ---- 像素档位（纯函数 + 迟滞，见 PixelBand）：按正交视野半高切近 / 中远 / 最远 ----
+        double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
+        PixelBand.Band band = BAND.update(viewHalfHeight,
+                Config.PIXEL_BAND_NEAR_MAX.get(),
+                Config.PIXEL_BAND_MID_MAX.get(),
+                Config.PIXEL_BAND_HYSTERESIS.get());
+        int boardSize = FarTerrainClient.boardSize();
+        // 高度图还没到时（boardSize = 0）先按屏幕画布凑一帧，别拿 0×0 去建缓冲
+        boolean worldLocked = PixelBand.worldLocked(band) && boardSize > 0;
+        double pixelsPerCell = PixelBand.pixelsPerCell(screenHeight, viewHalfHeight);
+        boolean smooth = PixelBand.smooth(band, pixelsPerCell);
+        boolean sprites = PixelBand.spritesVisible(band);
+        int artScale = scale();
+        int artWidth;
+        int artHeight;
+        if (worldLocked) {
+            // 中远 / 最远段：画布跟世界锁死 —— 宽高 = 地图格数，一格一个画布像素
+            artWidth = PixelBand.worldLockedCanvas(boardSize);
+            artHeight = artWidth;
+        } else {
+            // 近段（以及高度图没就绪的帧）：画布 = 屏幕分辨率 / 缩放，和改动前一致
+            artWidth = PixelBand.screenCanvas(screenWidth, artScale);
+            artHeight = PixelBand.screenCanvas(screenHeight, artScale);
+        }
+        lastReadout = new Readout(band, viewHalfHeight, worldLocked, artWidth, artHeight,
+                pixelsPerCell, smooth, sprites);
 
         RenderTarget target = ensureTarget(artWidth, artHeight);
+        // 一格投影不足 1 个屏幕像素时改平滑采样（最远段）：再按最近邻画只会抖成噪点
+        applySmooth(target, smooth);
         RenderTarget main = minecraft.getMainRenderTarget();
-        logResolution(artWidth, artHeight, screenWidth, screenHeight, scale);
+        logResolution(artWidth, artHeight, screenWidth, screenHeight, artScale, band, worldLocked);
 
         Vec3 cameraPos = event.getCamera().getPosition();
         // 和 FarTerrainClient 里一模一样的视图矩阵：事件给的是「只有旋转」的矩阵，这里补 -相机位置
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
+        // 世界锁死时换成「正北朝上、纵向正好覆盖整张棋盘」的视图 / 投影：画布内容和相机 yaw 解耦，
+        // 相机平移 / 旋转 / 缩放只影响合成时的采样（见 sandbox_post.fsh 的 WorldLocked 分支）。
+        Matrix4f canvasView = modelView;
+        Matrix4f canvasProjection = event.getProjectionMatrix();
+        LockedUv locked = null;
+        if (worldLocked) {
+            canvasView = FarTerrainClient.boardView((float) cameraPos.y, boardSize);
+            canvasProjection = FarTerrainClient.boardProjection(boardSize);
+            float yaw = (float) Math.toRadians(event.getCamera().getYRot());
+            locked = new LockedUv((float) cameraPos.x, (float) cameraPos.z,
+                    Mth.cos(yaw), Mth.sin(yaw),
+                    FarTerrainClient.viewHalfHeight(minecraft),
+                    screenWidth / (float) screenHeight,
+                    0.0F, 0.0F, (float) boardSize, (float) boardSize);
+        }
 
         // ---- 第 1 步：远景层画进低分辨率缓冲 ----
         target.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
@@ -197,42 +275,93 @@ public final class SandboxPixelRenderer {
         try {
             // 远景网格的颜色是「基色 × 明暗」，不能被残留的 shader color 再乘一遍，否则量化会认错基色
             RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            FarTerrainClient.drawMeshes(modelView, event.getProjectionMatrix());
+            if (worldLocked) {
+                // 画布只有棋盘那么大：只画棋盘内的地形，海面「回」字环整块在棋盘外，留给主画面
+                FarTerrainClient.drawBoardTerrain(canvasView, canvasProjection);
+            } else {
+                FarTerrainClient.drawMeshes(canvasView, canvasProjection);
+            }
             // 领土步骤：填充 / 边界 / 城市光束画进同尺寸的领土缓冲（ADR 0012：远景一切同一套像素网格）
-            drawTerritory(modelView, event.getProjectionMatrix(), target);
+            drawTerritory(canvasView, canvasProjection, target);
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
             main.bindWrite(true);
         }
 
+        // 居民层跟着精灵层用同一套投影（世界锁死时是棋盘投影，否则是远景宽的投影）
+        Matrix4f residentProjection = worldLocked
+                ? canvasProjection
+                : FarTerrainClient.wideProjection(event.getProjectionMatrix());
+
         // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
-        RenderTarget spriteTarget = ensureSpriteTarget(artWidth, artHeight);
-        try {
-            spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
-            spriteTarget.clear(Minecraft.ON_OSX);
-            // 地形的深度搬过来：精灵被山挡住、精灵之间也按深度互相挡（搬运会解绑帧缓冲，所以随后重新 bindWrite）
-            spriteTarget.copyDepthFrom(target);
-            spriteTarget.bindWrite(true);
-            RenderSystem.setShaderFogStart(1.0E7F);
-            RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
-            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-            FarSpriteRenderer.frame(event.getCamera(), modelView,
-                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
-                    artWidth, artHeight, scale);
-            // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
-            ResidentRenderer.frame(event.getCamera(), modelView,
-                    FarTerrainClient.wideProjection(event.getProjectionMatrix()),
-                    artWidth, artHeight, scale);
-        } finally {
-            RenderSystem.setShaderFogStart(fogStart);
-            RenderSystem.setShaderFogEnd(fogEnd);
-            main.bindWrite(true);
+        // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
+        RenderTarget spriteTarget = null;
+        if (sprites) {
+            spriteTarget = ensureSpriteTarget(artWidth, artHeight);
+            try {
+                spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+                spriteTarget.clear(Minecraft.ON_OSX);
+                // 地形的深度搬过来：精灵被山挡住、精灵之间也按深度互相挡（搬运会解绑帧缓冲，所以随后重新 bindWrite）
+                spriteTarget.copyDepthFrom(target);
+                spriteTarget.bindWrite(true);
+                RenderSystem.setShaderFogStart(1.0E7F);
+                RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                if (worldLocked) {
+                    // 世界锁死画布：精灵按 yaw=180 的世界轴摆（画布是正北朝上的地图），几何尺寸天生
+                    // 1 格 = 1 画布像素。但精灵着色器的 px 公式是透视形（Anchor.w × PixelsPerBlock ÷ 距离），
+                    // 正交画布要让它算出「画布像素」就得把 PixelsPerBlock 填成相机离地高度 ——
+                    // 棋盘中心处 dist ≈ 相机高度，px 正好等于世界格数（画布像素）。
+                    float cameraHeight = (float) (viewHalfHeight
+                            / Math.tan(Math.toRadians(FarTerrainClient.fovY(minecraft)) * 0.5));
+                    FarSpriteRenderer.frame(event.getCamera(), canvasView, canvasProjection,
+                            artWidth, artHeight, (float) pixelsPerCell, 180.0F, cameraHeight);
+                } else {
+                    FarSpriteRenderer.frame(event.getCamera(), modelView,
+                            FarTerrainClient.wideProjection(event.getProjectionMatrix()),
+                            artWidth, artHeight, artScale);
+                }
+                // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
+                ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
+                        artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale);
+            } finally {
+                RenderSystem.setShaderFogStart(fogStart);
+                RenderSystem.setShaderFogEnd(fogEnd);
+                main.bindWrite(true);
+            }
+        } else {
+            // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
+            ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
+                    artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale);
+        }
+
+        // ---- 海面：世界锁死画布装不下棋盘外的「回」字海环，直接画进主画面 ----
+        if (worldLocked) {
+            FarTerrainClient.drawOceanOnly(modelView, event.getProjectionMatrix());
         }
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
-        composite(shader, target, artWidth, artHeight, quantize());
-        composite(shader, spriteTarget, artWidth, artHeight, 0.0F);
+        composite(shader, target, artWidth, artHeight, quantize(), true, locked);
+        if (spriteTarget != null) {
+            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked);
+        }
+    }
+
+    /**
+     * 世界锁死画布的合成参数：把屏幕像素按相机 yaw / 位置换算回画布 uv（对应
+     * {@code sandbox_post.fsh} 的 {@code WorldLocked} 分支）。
+     *
+     * @param cameraX / {@code cameraZ} 相机世界坐标（画布 uv 的原点参考）
+     * @param yawCos  / {@code yawSin} 相机水平朝向的 (cos, sin)
+     * @param halfHeight 正交视野半高（世界格）
+     * @param aspect     屏幕宽 / 高
+     * @param originX / {@code originZ} 画布 uv(0,0) 对应的世界 (x, z)
+     * @param spanX   / {@code spanZ}   画布覆盖的世界宽高（格）
+     */
+    private record LockedUv(float cameraX, float cameraZ, float yawCos, float yawSin,
+                            float halfHeight, float aspect,
+                            float originX, float originZ, float spanX, float spanZ) {
     }
 
     /**
@@ -287,21 +416,15 @@ public final class SandboxPixelRenderer {
     }
 
     /**
-     * 合成一遍，默认叠领土层（地形那一遍走这个）。
-     */
-    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
-                                  float quantizeAmount) {
-        composite(shader, target, artWidth, artHeight, quantizeAmount, true);
-    }
-
-    /**
      * 合成一遍。{@code withTerritory = false} 是精灵层那一遍：精灵本来就是原色直出（量化只作用于
      * 地形），领土再叠一次会把房子/树也染上王国色，破坏贴图原色 —— G65 就是按贴图原色（红烟囱
      * (160,4,30)、树干棕 (102,33,19)）量的，染过就量不出来。所以那一遍绑一张全透明的 1×1 缓冲，
      * shader 里 {@code territory.rgb + base * (1 - territory.a)} 退化成恒等。
+     *
+     * @param locked 世界锁死画布的采样参数；{@code null} 表示画布铺满屏幕（近段 / 旧路径）
      */
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
-                                  float quantizeAmount, boolean withTerritory) {
+                                  float quantizeAmount, boolean withTerritory, LockedUv locked) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
@@ -314,6 +437,16 @@ public final class SandboxPixelRenderer {
         shader.safeGetUniform("Quantize").set(quantizeAmount);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
+        // 画布跟世界锁死时，屏幕像素要按相机 yaw / 位置换算回地图 uv（近段 WorldLocked = 0，退化成 vUv）
+        shader.safeGetUniform("WorldLocked").set(locked != null ? 1.0F : 0.0F);
+        if (locked != null) {
+            shader.safeGetUniform("CanvasOrigin").set(locked.originX(), locked.originZ());
+            shader.safeGetUniform("CanvasSpan").set(locked.spanX(), locked.spanZ());
+            shader.safeGetUniform("CameraXZ").set(locked.cameraX(), locked.cameraZ());
+            shader.safeGetUniform("YawCS").set(locked.yawCos(), locked.yawSin());
+            shader.safeGetUniform("HalfHeight").set(locked.halfHeight());
+            shader.safeGetUniform("Aspect").set(locked.aspect());
+        }
 
         RenderSystem.disableScissor();
         RenderSystem.disableBlend();
@@ -367,14 +500,45 @@ public final class SandboxPixelRenderer {
     }
 
     /** G19：窗口或缩放一变就打一行，形如 {@code sandbox art 341x192 from 1024x576 scale 3}。 */
-    private static void logResolution(int artWidth, int artHeight, int screenWidth, int screenHeight, int scale) {
-        if (screenWidth == loggedScreenWidth && screenHeight == loggedScreenHeight && scale == loggedScale) {
+    private static void logResolution(int artWidth, int artHeight, int screenWidth, int screenHeight, int scale,
+                                      PixelBand.Band band, boolean worldLocked) {
+        int boardSize = worldLocked ? artWidth : 0;
+        if (screenWidth == loggedScreenWidth && screenHeight == loggedScreenHeight && scale == loggedScale
+                && boardSize == loggedBoardSize) {
             return;
         }
         loggedScreenWidth = screenWidth;
         loggedScreenHeight = screenHeight;
         loggedScale = scale;
-        LOGGER.info("[worldbox] sandbox art {}x{} from {}x{} scale {}", artWidth, artHeight, screenWidth, screenHeight, scale);
+        loggedBoardSize = boardSize;
+        LOGGER.info("[worldbox] sandbox art {}x{} from {}x{} scale {} band {} worldLocked {}",
+                artWidth, artHeight, screenWidth, screenHeight, scale, band.id(), worldLocked);
+    }
+
+    /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */
+    private static boolean smoothApplied;
+    private static int smoothAppliedTexture = -1;
+
+    /**
+     * 画布纹理的过滤模式：最远段一格不足 1 个屏幕像素时改 LINEAR（平滑采样），否则 NEAREST（像素格）。
+     *
+     * <p>过滤是纹理对象上的状态，改一次一直有效；连纹理 id 一起缓存，避免每帧两次 {@code glTexParameter}
+     * 又在缓冲 resize（换了纹理）之后忘记重设。</p>
+     */
+    private static void applySmooth(RenderTarget target, boolean smooth) {
+        int texture = target.getColorTextureId();
+        if (texture == smoothAppliedTexture && smooth == smoothApplied) {
+            return;
+        }
+        smoothApplied = smooth;
+        smoothAppliedTexture = texture;
+        int filter = smooth ? GL11.GL_LINEAR : GL11.GL_NEAREST;
+        com.mojang.blaze3d.platform.GlStateManager._bindTexture(texture);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MIN_FILTER, filter);
+        com.mojang.blaze3d.platform.GlStateManager._texParameter(
+                GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, filter);
+        com.mojang.blaze3d.platform.GlStateManager._bindTexture(0);
     }
 
     /** 世界卸载时释放离屏缓冲（约 0.5 MB，不释放也不会出事，但没必要留着）。 */
@@ -406,6 +570,11 @@ public final class SandboxPixelRenderer {
         loggedScreenWidth = -1;
         loggedScreenHeight = -1;
         loggedScale = -1;
+        loggedBoardSize = -1;
+        smoothAppliedTexture = -1;
+        // 档位状态机清空：下次重新按裸切点定档（否则换个存档会带着上一个世界的滞回带）
+        BAND.reset();
+        lastReadout = null;
         // 居民层的纸片显卡缓冲和外观缓存也跟着扔（下一次 frame 重建）
         ResidentRenderer.reset();
     }

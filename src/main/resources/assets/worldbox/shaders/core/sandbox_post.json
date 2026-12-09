@@ -8,6 +8,13 @@
   ],
   "uniforms": [
     { "name": "ArtSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+    { "name": "WorldLocked", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "CanvasOrigin", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "CanvasSpan", "type": "float", "count": 2, "values": [1024.0, 1024.0] },
+    { "name": "CameraXZ", "type": "float", "count": 2, "values": [0.0, 0.0] },
+    { "name": "YawCS", "type": "float", "count": 2, "values": [-1.0, 0.0] },
+    { "name": "HalfHeight", "type": "float", "count": 1, "values": [1.0] },
+    { "name": "Aspect", "type": "float", "count": 1, "values": [1.0] },
     { "name": "TerrainCount", "type": "int", "count": 1, "values": [7] },
     { "name": "TerrainColors", "type": "float", "count": 21, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
     { "name": "TerrainSlots", "type": "float", "count": 7, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
