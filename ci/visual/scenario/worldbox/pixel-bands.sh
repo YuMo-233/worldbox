@@ -56,8 +56,15 @@ BOARD=1024 # 沙盘棋盘格数（高度图边长），回字选址与机位夹�
 
 # ---- 回字几何（世界格，以 (HUI_X,HUI_Z) 为中心）----
 # 远景俯瞰细层每 4 格取一次格原点（VoxelSurface.fineHeight → map.surfaceY(格原点)），
-# 格原点都在 4 的倍数上。所以下挖用 r=1 的单格圆片，圆心逐个落在要挖的 LOD4 格原点上：
-# 相邻原点相距 4 > 2r+1 = 3，圆片足迹（±1）互不重叠 → 每列只挖一次。
+# 格原点都在 4 的倍数上。下挖用 r=1 的单格圆片（足迹 ±1）。
+# 外环：NEAR 档建的是 LOD1 细网格（逐列读高度图），只挖格原点会留下 1/4 亮格，
+#   方框判据的直边暗段覆盖率会掉到 0.75（<0.85）。所以外环用十字铺砌：
+#   r=1 的十字（5 格）在 x+2z≡0 (mod 5) 的格点上恰好不重不漏铺满平面，
+#   只保留十字与外环带相交的格点 → 外环每列恰好挖一次，三档都是实心 8 格宽环。
+#   中缝格原点离外环带 ≥4 格，不会被十字足迹踩到。
+# 内环：只挖 48 个格原点本身（相邻原点相距 4 > 2r+1=3，互不重叠）。
+#   内环不做十字铺砌：内环外沿紧贴中缝格原点（相距仅 1 格），铺砌必然把中缝格原点挖掉，
+#   中缝 8 格会缩成 4 格。内环在 NEAR 档因此是「3 暗 1 亮」的虚线环，MID/FAR 档仍是实心。
 # 上一轮用 r=4 圆片沿边密排，相邻圆片重叠 → 同列被挖两次（95-32-32=31，夹到下限 40），
 # 这就是「环上最低 40」的来源；远端点又因队列积压没轮到，残留 95。
 STAMP_R=1
@@ -65,10 +72,6 @@ DIG_AMOUNT=32
 DISC_R=48
 RAISE_AMOUNT=32
 PROBE_Y=70
-# LOD4 格下标范围与环带（见文件头）：外环 max(|i|,|j|)∈{6,7}、内环 {2,3}，
-# 中缝 {4,5}、中心 ≤1。环带格原点共 112 + 48 = 160 个。
-CELL_LO=-8
-CELL_HI=7
 
 HUI_X=512
 HUI_Z=512
@@ -359,26 +362,51 @@ sculpt_flatten "$HUI_X" "$HUI_Z" "$DISC_R" "$RAISE_AMOUNT"
 # 等 flatten 铺完并重发高度图（半径 48 ≈ 7238 列 × 55 格 = 40 万块，按 tick 分帧）
 wait_sculpt_seq "${seq_base:-0}" 300
 
-echo "== 挖方框回字：逐 LOD4 格原点下挖（r=$STAMP_R，足迹互不重叠） =="
-stamps=0
-for ix in $(seq "$CELL_LO" "$CELL_HI"); do
-    for iz in $(seq "$CELL_LO" "$CELL_HI"); do
-        ax=$(( ix < 0 ? -ix : ix ))
-        az=$(( iz < 0 ? -iz : iz ))
-        [ "$ax" -gt "$az" ] && m=$ax || m=$az
-        case "$m" in
-            6 | 7 | 2 | 3) ;; # 外环 / 内环
-            *) continue ;;      # 中缝与中心保持 95
-        esac
-        sculpt_lower "$((HUI_X + 4 * ix))" "$((HUI_Z + 4 * iz))" "$STAMP_R" "$DIG_AMOUNT"
-        stamps=$((stamps + 1))
+echo "== 挖方框回字：外环十字铺砌 + 内环逐格原点（r=$STAMP_R） =="
+# 外环十字铺砌：中心格点满足 x+2z ≡ 0 (mod 5)，十字（中心±上下左右）不重不漏。
+# 只收十字与外环带（block 坐标 -32..-25 / 24..31 的方环）相交的格点。
+outer=0
+for dx in $(seq -34 34); do
+    for dz in $(seq -34 34); do
+        rem=$(( (dx + 2 * dz) % 5 ))
+        [ "$rem" -lt 0 ] && rem=$(( rem + 5 ))
+        [ "$rem" -ne 0 ] && continue
+        hit=0
+        for off in "0 0" "1 0" "-1 0" "0 1" "0 -1"; do
+            ox=$(( dx + ${off% *} ))
+            oz=$(( dz + ${off#* } ))
+            [ "$ox" -lt -32 ] || [ "$ox" -gt 31 ] && continue
+            [ "$oz" -lt -32 ] || [ "$oz" -gt 31 ] && continue
+            if { [ "$ox" -ge -32 ] && [ "$ox" -le -25 ]; } || { [ "$ox" -ge 24 ] && [ "$ox" -le 31 ]; } || \
+               { [ "$oz" -ge -32 ] && [ "$oz" -le -25 ]; } || { [ "$oz" -ge 24 ] && [ "$oz" -le 31 ]; }; then
+                hit=1
+                break
+            fi
+        done
+        [ "$hit" -ne 1 ] && continue
+        sculpt_lower "$((HUI_X + dx))" "$((HUI_Z + dz))" "$STAMP_R" "$DIG_AMOUNT" || true
+        outer=$((outer + 1))
         sleep 0.05
     done
 done
-if [ "$stamps" -ne 160 ]; then
-    echo "  【警告】环带格原点 $stamps 个（应为 112 + 48 = 160）" >&2
+# 内环：48 个格原点（cell 下标 i,j 任一 ∈ {-4,-3,2,3} 且都在 [-4,3] 内），只挖原点本身。
+inner=0
+for i in $(seq -4 3); do
+    for j in $(seq -4 3); do
+        ii=0
+        jj=0
+        case "$i" in -4 | -3 | 2 | 3) ii=1 ;; esac
+        case "$j" in -4 | -3 | 2 | 3) jj=1 ;; esac
+        [ "$ii" -eq 0 ] && [ "$jj" -eq 0 ] && continue
+        sculpt_lower "$((HUI_X + 4 * i))" "$((HUI_Z + 4 * j))" "$STAMP_R" "$DIG_AMOUNT" || true
+        inner=$((inner + 1))
+        sleep 0.05
+    done
+done
+if [ "$outer" -ne 448 ] || [ "$inner" -ne 48 ]; then
+    echo "  【警告】笔刷数 外环=$outer（应 448） 内环=$inner（应 48）" >&2
 else
-    echo "  共发 $stamps 枚单格圆片（外环 112 + 内环 48，每列恰好挖一次）"
+    echo "  共发 $((outer + inner)) 枚单格圆片（外环十字 448 + 内环原点 48，每列恰好挖一次）"
 fi
 # 等下挖全部铺完并重发高度图（FIFO 队列，最后一枚 (28,28) 落定 = 前面全部落定）
 seq_base=$(sculpt_seq)
