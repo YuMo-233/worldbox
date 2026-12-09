@@ -62,6 +62,15 @@ public final class AdvisorTools {
         /** 自己这边的全量摘要（多行文本）。 */
         String worldSummary();
 
+        /**
+         * 全世界总览（{@code scope=world}）：全世界几座城、多少人、总兵力，加各国一行。
+         *
+         * <p>与 {@link #worldSummary()} 分开，是因为两者的截断上限不同：家底截到
+         * {@value #MAX_REPLY_CHARS} 就够，世界总览要装下各国，用
+         * {@value #MAX_BULK_REPLY_CHARS}。没进对局时返回失败说明。</p>
+         */
+        String worldOverview();
+
         /** 某个国家的摘要；不存在时返回失败说明。 */
         String politySummary(int polityId);
 
@@ -117,11 +126,24 @@ public final class AdvisorTools {
     /** 八个工具，注册顺序就是模型看到的顺序。 */
     public static List<AiTool> all(Backend backend) {
         return List.of(
-                new SimpleTool(QUERY_WORLD, "查自己的家底",
-                        "查自己王国的完整情况：天数、城数、每座城的人口/粮/兵/城策/墙，"
-                                + "在外军队在哪、各国跟我的关系、最近事件。不需要参数。",
-                        "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
-                        (args, reply) -> reply.ok(shorten(backend.worldSummary()))),
+                new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
+                        "查数字。scope=self（缺省）：自己王国的完整情况——天数、城数、每座城的人口/粮/兵/城策/墙，"
+                                + "在外军队在哪、各国跟我的关系、最近事件。"
+                                + "scope=world：全世界总览——全世界共几座城、多少人、总兵力，"
+                                + "以及各国一行（#id 名字、城数、人口、兵力、态度）。"
+                                + "问「世界上一共几座城、多少人」这种全局问题就用 scope=world，别自己相加。",
+                        "{\"type\":\"object\",\"properties\":{\"scope\":{\"type\":\"string\","
+                                + "\"enum\":[\"self\",\"world\"],"
+                                + "\"description\":\"self=自己的家底（缺省）；world=全世界总览\"}},"
+                                + "\"required\":[]}",
+                        (args, reply) -> {
+                            if (AdvisorToolArgs.SCOPE_WORLD.equals(AdvisorToolArgs.scope(args))) {
+                                // 世界总览要装下各国，用宽上限（不是 200 字）
+                                reply.ok(shorten(backend.worldOverview(), MAX_BULK_REPLY_CHARS));
+                            } else {
+                                reply.ok(shorten(backend.worldSummary()));
+                            }
+                        }),
                 new SimpleTool(QUERY_POLITY, "查某个国家",
                         "查某个王国的详情：每座城的兵力和城策、总兵力、跟我是什么关系。"
                                 + "polityId 用上下文「各国」那一行里的 #号后面的数字。",

@@ -67,6 +67,7 @@ class ToolRegistryTest {
     /** 这个用例不关心工具调没调世界，只要一个能编译通过的假后端。 */
     private static final class QuietBackend implements AdvisorTools.Backend {
         @Override public String worldSummary() { return ""; }
+        @Override public String worldOverview() { return ""; }
         @Override public String politySummary(int polityId) { return ""; }
         @Override public Result setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) { return Result.ok(""); }
         @Override public Result orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) { return Result.ok(""); }

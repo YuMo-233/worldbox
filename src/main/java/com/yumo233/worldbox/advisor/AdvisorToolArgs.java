@@ -26,6 +26,11 @@ public final class AdvisorToolArgs {
     /** 信件正文最多多少字。 */
     public static final int MAX_MAIL_CHARS = 200;
 
+    /** {@code query_world} 的范围：自己的家底（缺省值）。 */
+    public static final String SCOPE_SELF = "self";
+    /** {@code query_world} 的范围：全世界总览（城数 / 人口 / 兵力 + 各国一行）。 */
+    public static final String SCOPE_WORLD = "world";
+
     private AdvisorToolArgs() {}
 
     /** 工具名 → 参数对象；空串 / 空对象都当「没有参数」。 */
@@ -112,6 +117,27 @@ public final class AdvisorToolArgs {
                     + (raw == null ? "" : raw.trim()) + "」");
         }
         return policy;
+    }
+
+    /**
+     * {@code scope}：只认 {@value #SCOPE_SELF} / {@value #SCOPE_WORLD}（大小写不敏感），缺省是 self。
+     *
+     * <p>模型可能填 all / global 之类的词：回一句人话点明合法值，别抛栈。</p>
+     */
+    public static String scope(JsonObject args) {
+        JsonElement element = args == null ? null : args.get("scope");
+        if (element == null || element.isJsonNull()) {
+            return SCOPE_SELF;
+        }
+        String raw = element.getAsString() == null ? ""
+                : element.getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+        if (raw.isEmpty() || SCOPE_SELF.equals(raw)) {
+            return SCOPE_SELF;
+        }
+        if (SCOPE_WORLD.equals(raw)) {
+            return SCOPE_WORLD;
+        }
+        throw new IllegalArgumentException("scope 只能是 self 或 world，收到「" + raw + "」");
     }
 
     /** {@code kind}：五种信之一。 */

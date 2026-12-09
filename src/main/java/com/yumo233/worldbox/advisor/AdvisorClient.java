@@ -306,6 +306,16 @@ public final class AdvisorClient {
         }
 
         @Override
+        public String worldOverview() {
+            SimSnapshot snapshot = SimClientState.snapshot();
+            if (snapshot == null || selfPolityId <= 0) {
+                return AdvisorContext.NOT_IN_GAME;
+            }
+            // 截断在工具层做（世界总览用宽上限），这里给全文
+            return AdvisorContext.worldOverview(snapshot, selfPolityId);
+        }
+
+        @Override
         public String politySummary(int polityId) {
             SimSnapshot snapshot = SimClientState.snapshot();
             if (snapshot == null) {

@@ -16,7 +16,7 @@ on:
         type: string
         default: '20261206'
       cold:
-        description: '冷启动：用空 GRADLE_USER_HOME 重新下依赖'
+        description: '冷启动：用空 GRADLE_USER_HOME 重新下依赖（默认 false = 复用 gradle 缓存，跳过冷构建；AI 参谋真引擎场景保持默认）'
         type: boolean
         default: false
       gate_script:
@@ -64,5 +64,7 @@ jobs:
       cold: ${{ inputs.cold || false }}
       java_version: '21'
       mc_major: '1.21'
+      # AI 参谋真引擎场景要下 ~2 GB 模型 + 跑多轮 CPU 推理，45 分钟不够；统一放宽到 90。
+      timeout_minutes: 90
       scaffold_ref: ${{ inputs.scaffold_ref || 'visual-v4' }}
       timeout_minutes: ${{ fromJSON(inputs.timeout_minutes || '45') }}
