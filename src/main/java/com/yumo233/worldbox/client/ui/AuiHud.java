@@ -609,6 +609,11 @@ public final class AuiHud {
         if (element == null) {
             return;
         }
+        // display:none 的元素（事件日志被收掉的行）不打印：包围盒查询可能拿到上一帧的
+        // committed 几何，判据脚本会把它们当可见行算错行数/越界（item 175 阶段二）。
+        if ("none".equals(element.getComputedStyle().display)) {
+            return;
+        }
         Element.DOMRect rect = element.getBoundingClientRect();
         WorldBoxMod.LOGGER.info("[worldbox] RECT doc={} el={} x={} y={} w={} h={}", path, label, oneDecimal(rect.x),
                 oneDecimal(rect.y), oneDecimal(rect.width), oneDecimal(rect.height));
