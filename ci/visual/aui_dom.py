@@ -289,8 +289,13 @@ def main(argv):
             # 跨全部 active 文档取最全的一份：先在气泡里找「发送后新冒出来的最后一条 AI」，
             # 找不到就在 #ya-log 整块文本里按「我方原话」切尾。
             # 一份文档里本轮没画出来时（面板开了两份、渲染晚一点），另一份往往已经画好。
+            #
+            # #ya-log 的 textContent 是**不带分隔符的纯拼接**（我方原话与 AI 正文直接贴在一起，
+            # 实测：「…别提交计划。18座 1027人」），所以切尾必须再按「后面的提示词」截断，
+            # 否则这一步的回复会连下一轮的原话一起吞掉。stops 就是按时间顺序发过的全部提示词。
             sent = argv[3] if len(argv) > 3 else ""
             before = int(argv[4]) if len(argv) > 4 and argv[4].isdigit() else 0
+            stops = [s for s in argv[5:] if s]
             best = ""
             for target in ws.call("Target.list").get("targets") or []:
                 if not target.get("active"):
@@ -305,7 +310,15 @@ def main(argv):
                     if sent:
                         i = text.rfind(sent)
                         if i >= 0:
-                            tail = text[i + len(sent):].strip()
+                            tail = text[i + len(sent):]
+                            cut = len(tail)
+                            for stop in stops:
+                                if stop == sent:
+                                    continue
+                                j = tail.find(stop)
+                                if j >= 0:
+                                    cut = min(cut, j)
+                            tail = tail[:cut].strip()
                     ids = ws.call("DOM.queryAll",
                                   {"sessionId": session, "selector": "#ya-log .ya-msg.ya-ai"}
                                   ).get("nodeIds") or []

@@ -28,7 +28,7 @@ READINGS="${VB_OUT_DIR:-build}/ai-advisor-readings.txt"
 AUI_PY="$HERE/../../aui_dom.py"
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-ai-advisor}"
-CHAT_TIMEOUT=75           # 单步等客户端收尾上限（秒）；一单 30s 读超时 + 一次工具轮够用
+CHAT_TIMEOUT=110          # 单步等客户端收尾上限（秒）；一次读超时 30s + 工具一轮 + 冷启动热身 85s 都得容得下
 SCENE_BUDGET_SECONDS=1500 # 整场 25 分钟（含建世界、开引擎）
 START_TS=$(date +%s)
 
@@ -183,7 +183,9 @@ warm_engine() {
 # 旧的 find() 只取 Target.list 里第一个命中的，读到哪份随文档顺序漂——run4/run5 就是
 # 轮询时读到没画出来的那份（空）导致回复全空，隔十秒 dump 又读到另一份（有内容）。
 reply_after() { # sent（stderr 交给调用方：轮询时要把 aui 的报错记进 trace）
-    aui ai_reply "$1" "${AI_BEFORE:-0}" || true
+    # 第三个参数起 = 按顺序发过的全部提示词：#ya-log 的 textContent 是纯拼接（不带分隔符），
+    # 切完尾还得按「后面的提示词」截断，不然这一轮的回复会把下一轮的原话一起吞进来。
+    aui ai_reply "$1" "${AI_BEFORE:-0}" ${ALL_PROMPTS[@]+"${ALL_PROMPTS[@]}"} || true
 }
 
 # 等上一轮彻底收尾（状态不是思考/生成/排队），最多 180s；避免发送时撞上忙态把消息吞了。
@@ -259,6 +261,7 @@ chat_send() {
     # 以输入框回读的值为准：真被改写了，切尾也要按改写后的串切。
     val=$(printf '%s' "$out" | sed -n 's/^filled .* -> //p')
     if [ -n "$val" ]; then CHAT_SENT="$val"; else CHAT_SENT="$1"; fi
+    ALL_PROMPTS+=("$CHAT_SENT")
     aui click '#ya-send'
     return 0
 }
@@ -266,6 +269,7 @@ chat_send() {
 CHAT_REPLY=""
 CHAT_SENT=""
 CHAT_TYPED=""
+ALL_PROMPTS=()   # 按顺序发过的全部提示词（切回复时当截止符用）
 AI_BEFORE=0
 YA_LOG_SEQ=0
 CHAT_SECONDS=0
@@ -299,14 +303,18 @@ wait_turn() { # 步骤名 发送前 marker [soft]
             local seq=$((YA_LOG_SEQ + 1)) trace="$OUT/reply-trace-$((YA_LOG_SEQ + 1)).txt"
             : >"$trace"
             aui docdump '#ya-log' >>"$trace" 2>&1 || true
+            # 取到非空之后还要「连续两次一样」才认：渲染晚一拍时第一次可能只切到半截
+            # （run6 第 1 步第一次只切出「27人」，两秒后才是完整的「18座 1027人」）。
+            prev_reply=""
             for k in $(seq 1 20); do
                 CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>"$OUT/.aui-err")
-                printf 'k=%s 回复=%s 字 err=%s\n' "$k" "${#CHAT_REPLY}" \
-                    "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
-                if [ -n "${CHAT_REPLY// /}" ]; then
+                printf 'k=%s 回复=%s 字 稳定前=%s err=%s\n' "$k" "${#CHAT_REPLY}" \
+                    "${#prev_reply}" "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
+                if [ -n "${CHAT_REPLY// /}" ] && [ "$CHAT_REPLY" = "$prev_reply" ]; then
                     aui docdump '#ya-log' >>"$trace" 2>&1 || true
                     break
                 fi
+                prev_reply="$CHAT_REPLY"
                 sleep 2
             done
             CHAT_SECONDS=$(( $(date +%s) - t0 ))
@@ -408,35 +416,60 @@ note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 #   ② 显式禁掉 submit_plan：3B 见到"计划工具"就爱交计划，一交本轮就结束（客户端打「本轮回复 0 字」）。
 #   ③ 给个格式样例（「18座 1027人」）：3B 照着样例吐数字，比干说"只回数字"稳。
 STEP1_ASKED='现在世界上一共有几座城、多少人口？只回数字，像「18座 1027人」这样，别提交计划。'
+# 「答对了」的口径：回复里得出现 sim info / sim residents 里的城数或人口数字。
+# 只看"有没有数字"不够 —— run6 头一口模型答了「27人」，凭空数字，宽松口径照样判红。
+OK_NUMS=""
+for v in \
+    "$(printf '%s' "$INFO_BEFORE" | grep -oE '城[0-9]+座' | head -1 | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$RESIDENTS_BEFORE" | grep -oE '居民[0-9]+人' | head -1 | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$INFO_BEFORE" | grep -oE '国[0-9]+个' | head -1 | grep -oE '[0-9]+')" \
+    "$(printf '%s' "$INFO_BEFORE" | grep -oE '军[0-9]+支' | head -1 | grep -oE '[0-9]+')"; do
+    [ -n "$v" ] && OK_NUMS="$OK_NUMS $v"
+done
+note "  第 1 步的合格数字（城/居民/国/军）：${OK_NUMS:-（空）}"
+step1_ok() { # 当前 CHAT_REPLY 里有没有和世界读数一致的数字
+    local v
+    if [ -z "${OK_NUMS// /}" ]; then
+        case "$CHAT_REPLY" in *[0-9]*) return 0;; esac
+        return 1
+    fi
+    for v in $OK_NUMS; do
+        case "$CHAT_REPLY" in *"$v"*) return 0;; esac
+    done
+    return 1
+}
 STEP1_BEST=""
 STEP1_BEST_SEC=0
 STEP1_TRIES=0
-step1_ask() { # 步骤名 文本（带数字的回复优先留作最好的一次）
+step1_ask() { # 步骤名 文本（答到读数上的回复优先留作最好的一次）
     CHAT_SENT="$2"
     ask_step "$1" "$2" || return 1
     turn_bad && return 1
-    case "$CHAT_REPLY" in
-        *[0-9]*) STEP1_BEST="$CHAT_REPLY"; STEP1_BEST_SEC=$CHAT_SECONDS; return 0;;
-    esac
+    if step1_ok; then STEP1_BEST="$CHAT_REPLY"; STEP1_BEST_SEC=$CHAT_SECONDS; return 0; fi
     [ -z "$STEP1_BEST" ] && { STEP1_BEST="$CHAT_REPLY"; STEP1_BEST_SEC=$CHAT_SECONDS; }
+    return 1
+}
+step1_best_ok() { # 拿最好的一次再去判：答到了就认
+    local keep="$CHAT_REPLY"
+    CHAT_REPLY="$STEP1_BEST"
+    if step1_ok; then CHAT_REPLY="$keep"; return 0; fi
+    CHAT_REPLY="$keep"
     return 1
 }
 for attempt in 1 2 3; do
     STEP1_TRIES=$attempt
     step1_ask '1 了解局' "$STEP1_ASKED" && break
     if [ "$attempt" -lt 3 ]; then
-        note "  [RETRY] 第 1 步第 ${attempt} 次没拿到带数字的回复（现为：${CHAT_REPLY:0:40}），重发"
+        note "  [RETRY] 第 1 步第 ${attempt} 次没答到世界读数上（现为：${CHAT_REPLY:0:40}），重发"
         sleep 3
     fi
 done
-case "$STEP1_BEST" in
-    *[0-9]*) note '  第 1 步已拿到带数字的回复';;
-    *)
-        if [ "$(elapsed_left)" -gt 300 ]; then
-            note '  [RETRY] 三次都没吐数字，换最短的追问再试一次（读数行记作 1b 追问）'
-            step1_ask '1b 追问' '只回一个数字：世界上一共几座城？' || true
-        fi;;
-esac
+if step1_best_ok; then
+    note '  第 1 步已答到世界读数上'
+elif [ "$(elapsed_left)" -gt 300 ]; then
+    note '  [RETRY] 三次都答不到读数上，换最短的追问再试一次（读数行记作 1b 追问）'
+    step1_ask '1b 追问' '只回两个数字：城数、人口。别的话都不要。' || true
+fi
 note "  第 1 步共发了 ${STEP1_TRIES} 次（外加追问的话读数行另有 1b 追问）"
 if [ -n "$STEP1_BEST" ]; then CHAT_REPLY="$STEP1_BEST"; CHAT_SECONDS="$STEP1_BEST_SEC"; fi
 log_reading '1 了解局' "$STEP1_ASKED" "$CHAT_REPLY" "$CHAT_SECONDS"
