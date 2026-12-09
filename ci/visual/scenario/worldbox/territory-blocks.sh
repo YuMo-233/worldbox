@@ -238,10 +238,14 @@ fi
 echo "== 画面 07 / 08 / 09：近景 3D 疆域（只画边界线） =="
 if want near3d; then
     pixel_off
-    M_X=$(((C1_X + C2_X) / 2)); M_Z=$(((C1_Z + C2_Z) / 2))
+    # 近景 3D 机位放在锚城旁边、沿「锚城→城#2」连线的法线偏移 40 格：
+    # 旧写法直接把偏移向量乘 0.5 没做归一化，偏移长度会跟两城距离成比例（907 格时偏出棋盘外）。
     DX=$((C2_X - C1_X)); DZ=$((C2_Z - C1_Z))
-    NA_X=$((M_X - DZ * 32 / 64)); NA_Z=$((M_Z + DX * 32 / 64))
-    N_YAW=$(awk -v dx=$((M_X - NA_X)) -v dz=$((M_Z - NA_Z)) 'BEGIN{print atan2(-dx, dz) * 57.29578}')
+    DLEN=$(awk -v dx=$DX -v dz=$DZ 'BEGIN{d=sqrt(dx*dx+dz*dz); if(d<1) d=1; printf "%.4f", d}')
+    NA_X=$(awk -v cx=$C1_X -v cz=$C1_Z -v dx=$DX -v dz=$DZ -v l=$DLEN 'BEGIN{printf "%d", cx - dz * 40 / l}')
+    NA_Z=$(awk -v cx=$C1_X -v cz=$C1_Z -v dx=$DX -v dz=$DZ -v l=$DLEN 'BEGIN{printf "%d", cz + dx * 40 / l}')
+    N_YAW=$(awk -v dx=$((C1_X - NA_X)) -v dz=$((C1_Z - NA_Z)) 'BEGIN{print atan2(-dx, dz) * 57.29578}')
+    echo "  近景机位 ($NA_X,$NA_Z) 朝锚城 ($C1_X,$C1_Z)"
     consts NEAR_X "$NA_X"; consts NEAR_Z "$NA_Z"
     srv '/worldbox ui territory mode fill'
     sleep 5
@@ -251,7 +255,7 @@ if want near3d; then
     clean_shot 08-near3d-off.png near3d "$NA_X" 110 "$NA_Z" "$N_YAW" 30
     srv '/worldbox ui territory mode fill'
     sleep 5
-    Z_X=$((NA_X + 130)); Z_Z=$((NA_Z + 130))
+    Z_X=$((C1_X - 130)); Z_Z=$((C1_Z - 130))
     clean_shot 09-near3d-zoomout.png near3d "$Z_X" 170 "$Z_Z" "$N_YAW" 25
 fi
 
