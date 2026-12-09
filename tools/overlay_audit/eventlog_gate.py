@@ -131,7 +131,8 @@ def check_group(tag: str, block: Block | None, shot: Path, expected_lang: str) -
     if abs(h - LOG_HEIGHT) > SIZE_DELTA:
         problems.append(f"{tag}: #eventlog 高 {h}，应 {LOG_HEIGHT}±{SIZE_DELTA}")
 
-    rows = [(label, rect) for label, rect in block.rects.items() if label.startswith("wb-log-row")]
+    rows = [(label, rect) for label, rect in block.rects.items()
+            if label.startswith("wb-log-row") and rect[3] > 0.5]
     rows.sort(key=lambda item: item[1][1])
     if len(rows) < MIN_ROWS:
         problems.append(f"{tag}: 只探到 {len(rows)} 行日志（至少 {MIN_ROWS} 行）")

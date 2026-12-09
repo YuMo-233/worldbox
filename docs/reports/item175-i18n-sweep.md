@@ -151,3 +151,91 @@ LangKeysTest: tests 3, failures 0, errors 0
 ```
 
 控制台是 GBK，中文读数统一从 `build/test-results/test/*.xml`（UTF-8）取。未加任何墙钟硬断言。
+
+---
+
+# 阶段二：事件日志换行、金色动作、左锚点
+
+阶段一只做「文案走键」，日志行还是单行、超长被省略号截断。阶段二把事件日志本身做成可读的成品：长句整条换行、关键动作金色、任何窗口尺寸下位置不动。
+
+## 六、颜色码解析（`client/ui/LogText.java`）
+
+`§` 颜色码解析成「文字 + 颜色名 + 是否加粗」的段落，纯函数、不碰 MC/AUI，桌面单测直接跑：
+
+| 输入 | 输出 |
+|---|---|
+| `%s \u00a76宣战\u00a7r %s`（替换后 `A 宣战 B`） | `[("A ",null,false), ("宣战","gold",false), (" B",null,false)]` |
+| `\u00a7l\u00a76粗金\u00a7r` | `[("粗金","gold",true)]` |
+| 未知颜色码（如 `§z`） | 丢弃码本身，文字保留 |
+| 结尾孤 `§` | 丢弃，不产生空段 |
+| 无码文本 | 单段 `(text,null,false)` |
+
+`cssColor(null)` 返回空串（不是 `"null"`），`#ffd24a` 是金色，与 `.wb-num` 同色。13 条单测在 `src/test/java/com/yumo233/worldbox/client/ui/LogTextTest.java`。
+
+语言文件的 10 条 `worldbox.log.*` 模板把动词包成 `\u00a76…\u00a7r`，例如：
+
+```json
+"worldbox.log.war_declared": "%s 向 %s \u00a76宣战\u00a7r",
+"worldbox.log.city_founded": "%s \u00a76建起了城\u00a7r，归 %s 所有",
+"worldbox.log.battle": "一场战斗：\u00a76攻方损失 %s，守方损失 %s\u00a7r"
+```
+
+英文同理（`%s \u00a76declared war on\u00a7r %s`）。**键集合没变**，只是值里多了码；`LangKeysTest` 新增 `styledLogTemplatesParseToNonEmptySegments()`：至少 10 条带码模板、解析后拼起来非空、段落里不留 `§`、至少一段有颜色或加粗。
+
+`EventLogPanel` 的行文本从 `setTextContent` 改成 `setRichText`：按段建 `<span>`，颜色走 `color:`、加粗走 `font-weight:bold`。`Segment.colorName()` 对无码段是 `null`，`cssColor` 已负责兜底。
+
+## 七、换行与左锚点
+
+`.wb-log` 从「主档居中 + 矮档媒体查询」两套锚点改成**一套**：
+
+```css
+.wb-log {
+    position: fixed;
+    left: 6px;
+    top: 50%;
+    margin-top: -53px;   /* 高 106 的一半 */
+    width: 176px;
+    height: 106px;
+    overflow-y: hidden;
+}
+```
+
+- 删掉 `@media (max-height:400px)` 整套变体与 `#eventlog` 的预算接线：日志不再吃 `OverlayBudget`，`AuiHud.applyOverlayBudget` 只映射选中/信息两块面板。
+- `.wb-log-text` 用 `white-space: normal`（AUI 1.3.2 只对 `normal|pre-wrap|pre-line|break-spaces` 走软换行，**不能用 `word-break: break-word`**），行高不写死；`.wb-log-row` 的 `align-items: flex-start` 让多行文字从行首排。
+- 装不下怎么办：`EventLogPanel.fitToPanel(doc)` 每 tick 读 `#eventlog` 与 `#log-title` 的包围盒、以及选中面板文档里 `#panel` 的底边，把 `padding-top` 顶到「面板底 + 4px」，再按剩余高度自上而下放行，放不下的旧事件 `display:none`（不是省略号），最少保留 3 行（`MIN_ROWS`）。内容重画时 `rowHeightsDirty` 触发下一 tick 重新量高度，避免拿到旧行高。`clearLocal()` / `detach()` / `ensureDocument()` 都会 `resetRowFit()`。
+- 为什么不用「整句 `%s` 由 Java 拼好再 set」做静态 HTML：阶段一已经选了 AUI 原生 `<translation>`（AUI 在布局/测量时解析翻译），日志行是 Java 每帧写 `text-i` 的富文本，本来就不走静态 HTML 的扫描路径；两套机制并存只会多一份要维护的扫描器。这里保持单一机制。
+
+## 八、云端取证场景与判据
+
+- `ci/visual/scenario/worldbox/eventlog-i18n.sh`：两组窗口（854×480@gui2、1536×864@gui3），每组重建世界、铺三城、连续 `sim attack` + `sim tick` 把日志喂满，再取 `/worldbox ui rects` 切片并拍 `eventlog-g1.png` / `eventlog-g2.png`。语言由场景参数 `$1` 决定：改 `run/options.txt` 的 `lang:` 后重启客户端（MC 只在启动时读一次）。**不在 `state_probe` 里 `hud off/on` 重建文档**——`EventLogPanel.detach()` 会清空日志，重建后就没有内容可拍。
+- `tools/overlay_audit/eventlog_gate.py` + 薄壳 `eventlog-i18n-gate.sh`：读 RECT 切片与 PNG，断言
+  1. `#eventlog` x=6±2、176±2 × 106±2，且两组窗口下 x/宽/高一致（任意尺寸同一位置）；
+  2. `RECT-BEGIN` 的 `lang=` 与本轮 `options.txt` 一致（证明真跑在目标语言）；
+  3. 至少一行 `wb-log-row` 高 ≥ 13（两行文字 = 换行生效，不是裁成单行）；
+  4. 所有可见行落在日志框内（没有画到框外）；
+  5. 日志框裁片里出现 ≥8 个金色像素（≈#ffd24a）——§6/§r 真渲染成金色。
+- `.github/workflows/visual.yml` 增加 `lang` 输入，当 `scenario_args` 传给场景脚本；`RECT-BEGIN` 行末尾加 `lang=`（前缀正则兼容既有 `uiscale_check.py` / `wbov_overlay_gate.py` / `OverlayAuditProbe.java`）。
+- `tools/uiscale_check.py` 改为主张「事件日志左锚点 x≈6、两组窗口 x 相同」，并豁免 `#eventlog` 与 `#panel` 的矩形重叠（日志固定在左中，面板从左上下压是设计内）；`wbov_overlay_gate.py` 只对 `#selpanel` 做预算判据。
+
+## 九、门禁读数
+
+```
+$ ./gradlew build test --no-build-cache --rerun-tasks
+BUILD SUCCESSFUL in 29s
+7 actionable tasks: 7 executed
+（build/test-results/test/*.xml：81 个 xml，tests 559，failures 0，errors 0，skipped 0）
+
+$ ./gradlew test --tests '*LangKeys*' --no-build-cache --rerun-tasks
+BUILD SUCCESSFUL
+LangKeysTest: tests 4, failures 0, errors 0
+  everyKeyUsedInCodeOrPagesExistsInBothLanguages() PASSED
+  languageFilesShareTheSameKeySet() PASSED
+  styledLogTemplatesParseToNonEmptySegments() PASSED
+  unusedKeysAreOnlyWarned() PASSED
+
+$ ./gradlew test --tests '*LogText*' --no-build-cache --rerun-tasks
+BUILD SUCCESSFUL
+LogTextTest: tests 13, failures 0, errors 0
+```
+
+未加任何墙钟硬断言。云端中英两组实拍与 `eventlog_gate.py` 读数见下节。

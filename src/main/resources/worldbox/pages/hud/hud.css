@@ -215,13 +215,18 @@ body.wb-body {
     text-overflow: ellipsis;
 }
 
+/* 一行 = 一段普通块级流：[第 N 天] 与正文都是行内元素，整行按 160px 宽自然折行。
+   不用 flex：AUI 1.3.2 里行内元素按父块的行宽折行（NormalFlow.layoutTextRun），
+   而 flex 子项量自然尺寸时走 Text.resolveWrapWidth，span 的原始 display 仍是 inline，
+   拿到 0 折行宽度 → 行高永远按单行算，正文画出去、行盒还是 11px 高（云端实测）。 */
 .wb-log-row {
-    display: flex;
-    flex-direction: row;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 0 2px;
     flex: 0 0 auto;
+    padding: 0 2px;
+}
+
+/* .wb-hidden 在文件里比 .wb-log-row 早、特指度相同，必须补一条更高的隐藏规则 */
+.wb-log-row.wb-hidden {
+    display: none;
 }
 
 /* 新事件进来时高亮这 1.5 秒（Java 每个客户端 tick 摘/挂这个类，不靠 CSS 动画） */
@@ -231,15 +236,13 @@ body.wb-body {
 }
 
 .wb-log-day {
-    flex: 0 0 auto;
     font-size: 9px;
     color: #9fb0c4;
     white-space: nowrap;
+    margin-right: 4px;
 }
 
 .wb-log-text {
-    min-width: 0;
-    flex: 1 1 auto;
     font-size: 9px;
     line-height: 1.22;
     color: #eef3fa;
