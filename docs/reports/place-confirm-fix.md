@@ -85,18 +85,32 @@ String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
 - `EngineHintLayout`：`hintWidth(int guiWidth) = max(1, min(320, guiWidth−8) − 14)`（427→306、336→306、100→78、20→1），`panelBox(...)`、`staysInsidePanel(...)` 做纯算术校验；旧的 `hintBox/HINT_LEFT/HINT_BOTTOM/HINT_MAX_HEIGHT` 已删。
 - 红线照旧：只碰 hint 自己，不动 `#ya-hud-panel`/`#ya-hud-log`，不动 `hud.css` 的 `#eventlog`/`#selpanel`/`#panel` 宽度规则，不碰 `OverlayBudget.java`（item 160 的）。yumoai 每 tick 只对 hint 做 `setTextContent`、不写它的样式，所以这里的 inline 不会被冲掉。
 
-### 实测（run 48205815295）
+### 实测（run 48205815295，rebase 前 / yumoai 1.1.6）
 
 - `#ya-hud-hint=(17.0, 194.0, 306.0, 15.0)`、`#ya-hud-panel=(10.0, 162.0, 320.0, 52.0)`（面板为 hint 向上长高了 18px）。
 - 宽 306.0 ≤ 411.0；右缘 323.0 ≤ 427；**四缘都在面板内**（`staysInsidePanel` 断言 = 1）；与 `#panel` 相交 = 0（本帧 `#panel=(0,0,0,0)`，未显示，只记读数）、`#selpanel` 本帧无矩形。
 - **像素级证明（G-PCF-05b）**：hint 的 RECT 按 `guiScale=2.00` 换算成物理带 `(34, 388, 612, 30)`，在拍图 1 上统计 —— `bg_ratio=0.8916 ≥ 0.60`（那 89% 真是面板底色 `#0e1013`，不是草地）、`diff_gt=1991 ≥ 30`（1920+ 个像素与底色差 > 40，即文字真画出来了）。
 - 对照组（同一套统计工具跑第一版的老图）：老 fixed 位置那条带 `(8, 444, 640, 28)` → `bg_ratio=0.0000`、`diff_gt=17915` —— 底色占比 0 说明那一带压根是草地，提示没画在那儿；而老 `#ya-hud-panel` 那条带 `(20, 360, 640, 68)` → `bg_ratio=0.8396`、`diff_gt=6980`（底画了、字没画）。这一对读数就是「布局算对 ≠ 画出来」的量化证据。
 
+### rebase 后（yumoai 1.1.8）：提示行在 427×240 按上游设计不画（run 48263048385）
+
+master `5d121f7 升 yumoai 1.1.8` 给 HUD 加了「覆盖层形态」：`OverlayBudget.budget(PERSISTENT, vw, vh)` 算出的形态写进 `--ya-ov-w/h`，`chat.css:789` 里 `body.form-persistent-micro #ya-hud-hint { display:none }`。**提示行只在 compact / full 形态存在，micro 形态按设计不画**。实测（jdk-21 直接跑 1.1.8 的 `OverlayBudget`）：
+
+```
+427x240 -> form=persistent-micro, width=176, height=22
+427x288 -> persistent-micro;  512x288 -> persistent-micro
+854x480 -> persistent-full,   width=320, height=104   （窗口物理 854×480、guiScale=1 时才到 full）
+```
+
+本轮 guiScale=2（视口 427×240）落在 micro：`#ya-hud-panel=(10.0,192.0,176.0,22.0)`、`#ya-hud-hint` 无矩形。这不影响本工单的修复（`EngineHintGuard` 只在提示行存在时给它开换行；micro 下提示行不存在，也就没有「被裁」可谈），但 **G-PCF-05 不能再把「读不到 hint 矩形」当 FAIL** —— 那是上游设计，不是本分支缺陷。场景脚本据此改为：先按 `#ya-hud-panel` 高（22/52/104）判形态，micro 时断言面板本体在视口内、不压 `#selpanel`/`#panel`，并显式记 SKIP 说明提示行为什么不可见；`G-PCF-05b` 在 micro 下改验面板本体底色像素（`bg_ratio=0.7508 ≥ 0.60`，`diff_gt=3860`），文字像素判据记 SKIP（micro 只有图标/计数）。**未改窗口尺寸、未新增取证命令口**。
+
+代价（如实记）：`#ya-hud-hint` 在 full/compact 形态下的「长文案折成多行」这次没在云端取到像素证据；`EngineHintLayoutTest` 的 7 条纯算术用例（宽度上限、包含性、不越界）照旧覆盖。要补像素证据得在 guiScale=1（视口 854×480）再跑一组，属于加验，未做。
+
 ### 已知（如实记，不 overclaim）
 
 本轮云端跑的是 yumoai runtime 的 `STARTING` 分支（反编译 `YumoAiUi.hudHint()`：`state==STARTING` 直接返回短句），截图里那条 hint 的文字 bbox 只有 106×18 物理像素（53×9 GUI 像素，约 5~6 个字），**不是**「没找到本地模型引擎…」那段上百字的长文案；也就是说**「长文案折成多行」这条路径在本次截图里没被复现**，被证明的是「hint 真的被画出来了、且留在面板流里、不越界」。长文案的换行由布局口径保障（hint 宽度 = 面板内容宽、`white-space:normal` + `break-all`、列向 flex 高度 auto 向上长），单测覆盖了宽度与包含性，但没有像素级的「三行文字」图。要拍到长文案得让 runtime 走到 `state != READY && source == NONE` 的分支，本次场景没触发，也没为它加任何取证命令口（工单禁止）。
 
-## D. 重拍放置三连（云端，run 48205815295）
+## D. 重拍放置三连（云端，run 48263048385，rebase 后）
 
 场景 `ci/visual/scenario/worldbox/place-confirm-look.sh`：进沙盘 → 手动开局暂停 → 点候选格挑地形后 `settle` 造「云起城」→ 落点钉死（离中心 50 格、离城 130 格）→ 俯视机位（城的牌投到确认框那条横带）→ 出确认框取数拍图 → tap 确定 → 拍确认后 → 新城近景拍图。
 
@@ -104,22 +118,37 @@ String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
   1. 确认框：`shots/place-look-confirm.png`（unique=10344, brightness=78.82）
   2. 点确定后：`shots/place-look-confirmed.png`（unique=7794, brightness=73.99，城数 1→2、部落数 1→2）
   3. 近景新部落：`shots/place-look-house.png`（unique=19444, brightness=76.61）
-- 本机回看拷贝（gitignore、不入仓）：`docs/debug_shots/place-confirm-fix-20261209/{place-look-confirm.png, place-look-confirmed.png, place-look-house.png}`。
-- 一轮总耗时 178.4s（环境 42.0 / 构建 43.4 / 客户端启动 18.4 / 拍图 71.4 / 收尾 3.1）。
+- 本轮（48263048385）artifact 落在 `.tmp-run6/visual-worldbox-153/worldbox/place-confirm-look/`（含三张 PNG、assertions、rects、summary、timing）；三张重拍 1 次即过，nonblack=1.0000。
+- 一轮总耗时 160.7s（环境 40.1 / 构建 27.5 / 客户端启动 18.5 / 拍图 71.5 / 收尾 3.1）。
 
 ## 门禁复跑
 
 | 门禁 | 命令 | 结果 |
 |---|---|---|
 | G-PCF-01 | `./gradlew build --rerun-tasks` | `BUILD SUCCESSFUL in 40s`，EXIT=0 |
-| G-PCF-02 | `./gradlew test --rerun-tasks` | 83 个 XML、tests=566 failures=0 errors=0 skipped=0；改动前基线（origin/master cecaa2b 实测）= 550，净增 16 |
-| G-PCF-03 | 云端 `#place`/`#place-hint` 矩形 + `PlacementHudLayoutTest`（9 条） | 底框 220.0 ≤ 411.0；提示 208.0 ≤ 216.0；左右下缘均在框内 |
-| G-PCF-04 | 云端名牌矩形 + `PlacementHudLayoutTest` 让位 4 条 | 2 块名牌与确认框相交=0；确认框因让位 top=139→101 |
-| G-PCF-05 | 云端 `#ya-hud-hint`/`#ya-hud-panel` 矩形 + `EngineHintLayoutTest`（7 条） | 宽 306.0 ≤ 411.0；右缘 323 ≤ 427；hint 四缘在面板内=1；与 `#panel` 相交=0 |
-| G-PCF-05b | 云端 `png_stats.py --band`（hint 带内像素统计） | `bg_ratio=0.8916 ≥ 0.60`、`diff_gt=1991 ≥ 30`（文字真画出来了） |
-| G-PCF-06 | 云端 run 48205815295 | 三张图 artifact + run id + 路径（见上） |
+| G-PCF-02 | `./gradlew test --rerun-tasks` | 88 个 XML、tests=597 failures=0 errors=0 skipped=0；基线（origin/master 15bb5f4，另一 worktree 实测）= 581，净增 16 |
+| G-PCF-03 | 云端 `#place`/`#place-hint` 矩形 + `PlacementHudLayoutTest`（9 条） | 底框 220.0 ≤ 411.0；提示 208.0 ≤ 216.0；左右下缘均在框内（run 48263048385） |
+| G-PCF-04 | 云端名牌矩形 + `PlacementHudLayoutTest` 让位 4 条 | 名牌 云起城=(165.0,154.3,97.0,26.2) 与确认框相交=0；确认框因让位 `#place=(103.5,79.1,220.0,70.9)`（顶上移，见上「长文案折行」副作用） |
+| G-PCF-05 | 云端 `#ya-hud-*` 矩形 + `EngineHintLayoutTest`（7 条） | **SKIP 提示行**：427×240 落 yumoai 1.1.8 `persistent-micro`，`chat.css:789` 按设计不画 `#ya-hud-hint`；改验面板本体（左 10 ≥ 0、右 186 ≤ 427、下 214 ≤ 240、宽 176 ≤ 411） |
+| G-PCF-05b | 云端 `png_stats.py --band`（面板带内像素统计） | `bg_ratio=0.7508 ≥ 0.60`（面板真画在这儿）；提示行文字像素判据 SKIP（micro 只有图标/计数） |
+| G-PCF-06 | 云端 run 48263048385 | 三张图 artifact + run id + 路径（见上） |
 
-云端断言原文（run 48205815295）关键读数：
+云端断言原文（run 48263048385）关键读数：
+
+```
+视口：vw=427 vh=240  guiScale=2.00
+确认框 #place=(103.5,79.1,220.0,70.9)    提示 #place-hint=(109.5,83.1,208.0,22.0)
+说明 #place-tip=(109.5,107.0,208.0,22.0)
+名牌块数=2  云起城 矩形=(165.0,154.3,97.0,26.2) 与确认框相交=0   #selpanel/#panel 本帧无矩形
+引擎提示 #ya-hud-hint=(,,,)  引擎提示底框 #ya-hud-panel=(10.0,192.0,176.0,22.0)  形态=micro
+SKIP 引擎提示行：yumoai 1.1.8 在 persistent-micro 形态按设计不画（chat.css:789），本帧只验面板本体
+PASS 引擎面板左缘不越视口 / 右缘不超视口 186.0 / 下缘不超视口 214.0 / 宽 176.0 ≤ 411.0
+micro面板带（物理像素）=(20,384,352,44)  band=20,384,352,44  diff_gt=3860  pixels=15488  bg_ratio=0.7508
+tap 确定 rect=(163.5,132.0,44.0,14.0) 中心GUI=(186,139) 返回 {"ok":true,...,"mode":"hook"}
+确定后 城数=2 部落数=2 选点=否 预览=否
+```
+
+rebase 前（run 48205815295，yumoai 1.1.6）的原文见本节末尾存档，两轮读数并列不删：
 
 ```
 视口：vw=427 vh=240
