@@ -172,10 +172,39 @@ public final class WarArtGeometry {
     }
 
     /**
+     * 取证开关：把衰减时钟钉在某个时刻（{@code -1} = 跟随传入的 {@code nowNanos}，默认）。
+     *
+     * <p><b>为什么门禁需要它：</b>alpha 按 {@code nowNanos - bornNanos} 做墙钟衰减，是产品行为。
+     * 但「同机位连拍两帧看空间抖动（z-fighting）」的取证里，两次 HTTP 截图之间真实会隔 1~1.5 秒，
+     * 期间 alpha 还在走 —— 两帧比的就成了这段时间的衰减，不是抖动，判据会假红。钉住时钟后两帧
+     * alpha 完全一致，测到的才是空间分量。</p>
+     *
+     * <p><b>只影响测量窗口：</b>只替换算 alpha 用的时刻；痕迹的生灭仍由调用方按真实时间
+     * （{@code WarTraceBook} 的收割与过期）决定，产品渲染路径不受影响。
+     * 由 {@code /worldbox view war freeze on|off} 开关。</p>
+     */
+    private static volatile long frozenNowNanos = -1L;
+
+    /** 把衰减时钟钉在这个时刻（取证用；{@code nowNanos} 必须与痕迹的 {@code bornNanos} 同一时基）。 */
+    public static void setFrozenClock(long nowNanos) {
+        frozenNowNanos = nowNanos;
+    }
+
+    /** 解除冻结，恢复跟随调用方传入的 {@code nowNanos}。 */
+    public static void clearFrozenClock() {
+        frozenNowNanos = -1L;
+    }
+
+    /** 衰减时钟当前是否被钉住（{@code /worldbox view war} 的 {@code freeze} 读数）。 */
+    public static boolean clockFrozen() {
+        return frozenNowNanos >= 0L;
+    }
+
+    /**
      * 血迹 + 破城火焰几何。
      *
      * @param traces      仍存活的战斗痕迹（调用方已按生存期过滤）
-     * @param nowNanos    {@link System#nanoTime()} 的当前值
+     * @param nowNanos    {@link System#nanoTime()} 的当前值（衰减时钟被钉住时忽略它，见 {@link #setFrozenClock}）
      * @param lifetimeNanos 痕迹总生存期
      */
     public static BattleArt bloodArt(List<Trace> traces, long nowNanos, long lifetimeNanos,
@@ -183,10 +212,11 @@ public final class WarArtGeometry {
         if (traces == null || traces.isEmpty() || height == null || lifetimeNanos <= 0L) {
             return new BattleArt(empty(), empty());
         }
+        long clockNanos = frozenNowNanos >= 0L ? frozenNowNanos : nowNanos;
         Builder bloodOut = new Builder(traces.size() * 40);
         Builder flameOut = new Builder(traces.size() * 12);
         for (Trace trace : traces) {
-            long age = nowNanos - trace.bornNanos();
+            long age = clockNanos - trace.bornNanos();
             float life = 1.0F - (float) Math.max(0L, Math.min(lifetimeNanos, age)) / (float) lifetimeNanos;
             if (life <= 0.0F) {
                 continue;

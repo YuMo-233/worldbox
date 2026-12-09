@@ -319,6 +319,8 @@ public final class WarArtLayer {
      * march0=首条虚线 起点x,起点z->终点x,终点z}（没有虚线时 {@code march0=none}）。
      * bloodq 与 nearq 互斥：近景 bloodq=0、俯瞰 nearq=0；flameq 跟着当前阶段的血迹路径走。
      * flameq&gt;0 而图上没有橙黄像素 = 被城墙挡住；flameq=0 = 这一帧根本没画火焰（痕迹过世或没破城）。
+     * {@code freeze=on|off} 是衰减时钟是否被钉住（{@code /worldbox view war freeze} 的取证开关，
+     * 同机位连拍两帧时用，见 {@link WarArtGeometry#setFrozenClock(long)}）。
      */
     public static String diagnosticsLine() {
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -344,9 +346,10 @@ public final class WarArtLayer {
                 first.fromX(), first.fromZ(), first.toX(), first.toZ());
         return String.format(Locale.ROOT,
                 "wars=%d battles_live=%d stains=%d line=%d phase=%s"
-                        + " bloodq=%d nearq=%d flameq=%d marchq=%d captured=%d march0=%s",
+                        + " bloodq=%d nearq=%d flameq=%d marchq=%d captured=%d march0=%s freeze=%s",
                 wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR",
-                lastBloodQuads, lastNearBloodQuads, flameQuadCount(), lastMarchQuads, captured, march0);
+                lastBloodQuads, lastNearBloodQuads, flameQuadCount(), lastMarchQuads, captured, march0,
+                WarArtGeometry.clockFrozen() ? "on" : "off");
     }
 
     /** 存活痕迹数（门禁 / 测试用）。 */

@@ -48,8 +48,12 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHOT_DIR = os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
-LOG_PATH = os.path.join(ROOT, "run", "logs", "latest.log")
+# G104_SHOT_DIR 只改「图/读数落在哪」：云端跑时指向 CI 输出目录好进 artifact，
+# 判据常量（SEA_LEVEL / OVERVIEW_Y / 机位 / 阈值）一个都不动。
+SHOT_DIR = os.environ.get("G104_SHOT_DIR") or os.path.join(ROOT, "docs", "debug_shots", "war", "gates")
+# G104_LOG 同理只改「日志读哪」：云端 runClient 把 stdout 重定向进 client.log，
+# run/logs/latest.log 不一定在；本机不设就走老路径。
+LOG_PATH = os.environ.get("G104_LOG") or os.path.join(ROOT, "run", "logs", "latest.log")
 STATE_PATH = os.path.join(SHOT_DIR, "_state.json")
 READINGS_PATH = os.path.join(SHOT_DIR, "readings.json")
 STATS_TOOL = os.path.join(ROOT, "tools", "war_shot_stats.py")
@@ -264,6 +268,10 @@ def parse_war_line(line: str | None) -> dict:
         tip = re.fullmatch(r"(-?[\d.]+),(-?[\d.]+)->(-?\d+),(-?\d+)", d.group(6))
         rec["march0"] = ({"from": (float(tip.group(1)), float(tip.group(2))),
                            "to": (int(tip.group(3)), int(tip.group(4)))} if tip else None)
+    # 衰减时钟取证开关（Item 104 z-fight 用；旧日志没有这一项）
+    fz = re.search(r"\bfreeze=(on|off)\b", line)
+    if fz:
+        rec["freeze"] = fz.group(1) == "on"
     return rec
 
 
@@ -460,9 +468,15 @@ def band_in_bbox(before_path: str, after_path: str, bbox: dict, band: str = "blo
 
 def band_in_bbox_after(before_path: str, after_path: str, bbox: dict, band: str = "flame",
                        thr: int = 12) -> int:
-    """差分 ∩ 盒内 ∩ **后帧**色带。火焰是后加上去的东西，不能像血迹那样取两帧并集 ——
-    盒子里本来就有暖色地形/建筑，并集会把它算成「火焰」，13 秒帧就压不下去了。
-    实测（854×480，盒 [389,142,464,262]）：clean 0 / fire 28 / 2s 28 / 13s 0 / near 5。"""
+    """差分 ∩ 盒内 ∩ **后帧**色带。测的是「后加/该消失的东西在这一帧里还在不在」。
+
+    火焰是后加上去的东西，不能像血迹那样取两帧并集 —— 盒子里本来就有暖色地形/建筑，并集会把它
+    算成「火焰」，13 秒帧就压不下去了。
+    实测（854×480，盒 [389,142,464,262]）：clean 0 / fire 28 / 2s 28 / 13s 0 / near 5。
+
+    遮挡组的血迹同理（2026-12-08 协调者定）：问的是「墙立起来之后画面里还有没有血」，
+    并集会把干净帧本来就有的血算进来（墙把血盖成灰，色带还从 clean 命中，历史读数 3px）。
+    期望仍是 0，不放宽。"""
     a = load_rgb(before_path)
     b = load_rgb(after_path)
     diff = np.abs(b - a).max(axis=2) > thr
@@ -1250,6 +1264,11 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     log("t=%.2fs 战斗帧（近景）：%s", t_fire, war_fire)
 
     wait_until(t0, 3.0)
+    # z-fight 取证开关（协调者 2026-12-08 定）：血迹 alpha 按墙钟衰减（WarArtGeometry.bloodArt 的
+    # age = nowNanos - bornNanos），是产品行为；而两次 HTTP 截图之间真实会隔 1~1.5 秒，期间 alpha
+    # 还在走 —— 不钉住时钟，两帧比的就是这段时间的衰减，不是空间抖动。只在这一对帧上开，
+    # 拍完立刻关：后面的 5.5s / 13s 读数必须照真实时间衰减。
+    freeze_on = br.cmd("/worldbox view war freeze on")
     war_2s, rec_2s = br.view_war()
     br.shot("g169-2s.png")
     t_2s = time.time() - t0
@@ -1257,8 +1276,11 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
     # 两帧在血迹色带里的像素差应该只剩渲染噪声；有差异说明覆盖层在跟地面打架。
     war_2s_b, rec_2s_b = br.view_war()
     br.shot("g169-2s-b.png")
-    log("t=%.2fs 血迹帧（近景）：%s；对照帧 bloodq=%s nearq=%s", t_2s, war_2s,
-        rec_2s_b.get("bloodq"), rec_2s_b.get("nearq"))
+    freeze_off = br.cmd("/worldbox view war freeze off")
+    war_unfrozen, rec_unfrozen = br.view_war()
+    log("t=%.2fs 血迹帧（近景）：%s；对照帧 bloodq=%s nearq=%s；衰减时钟 %s→%s→关后 %s",
+        t_2s, war_2s, rec_2s_b.get("bloodq"), rec_2s_b.get("nearq"),
+        rec_2s.get("freeze"), rec_2s_b.get("freeze"), rec_unfrozen.get("freeze"))
 
     # 2.5) 遮挡组：在相机与战场之间立一堵墙，血迹必须被墙挡住（深度测试有效的证明）；
     #     立墙前后机位世界都不动，所以这张图必须跟干净帧比。墙拍完立刻清掉。
@@ -1317,6 +1339,12 @@ def stage_battle(br: Bridge, args, state: dict) -> dict:
                  "captured_age_s": round(time.time() - captured_at, 2) if captured_at else None},
         "s2": {"war": war_2s, "t": round(t_2s, 2), "rec": rec_2s},
         "s2b": {"war": war_2s_b, "rec": rec_2s_b},
+        # z-fight 取证开关的状态（两帧都必须是 on，否则这对帧的 alpha 还在衰减、判据不成立）
+        "zfight_freeze": {"frozen_at_s2": rec_2s.get("freeze"),
+                          "frozen_at_s2b": rec_2s_b.get("freeze"),
+                          "after_off": rec_unfrozen.get("freeze"),
+                          "cmd_on_ok": (freeze_on or {}).get("ok"),
+                          "cmd_off_ok": (freeze_off or {}).get("ok")},
         "s13": {"war": war_13s, "t": round(t_13s, 2), "rec": rec_13s},
         "s13b": {"war": war_13s_b, "rec": rec_13s_b},
         "near_clean": {"war": war_clean, "rec": rec_clean},
@@ -1740,7 +1768,9 @@ def measure_battle(res: dict, state: dict) -> dict:
     zf = diff_report(shots["g169_2s"], shots["g169_2s_b"])
     out["zfight"] = {"diff_px": zf["diff"], "blood_diff_px": zf["blood"]["count"],
                      "blood_px_a": out["blood_2s_px"], "blood_px_b": out["blood_2s_b_px"],
-                     "flame_diff_px": zf["flame"]["count"], "thr": 12}
+                     "flame_diff_px": zf["flame"]["count"], "thr": 12,
+                     "frozen": (res.get("zfight_freeze") or {}).get("frozen_at_s2") is True
+                               and (res.get("zfight_freeze") or {}).get("frozen_at_s2b") is True}
     # 判据口径（协调者 2026-12-07 定）：噪声基线取同一对同机位帧在 thr=8 下的全画面差异，
     # 血迹色带里的差异不得超过它；两帧各自的血迹像素数差不超过 5%。噪声基线本身很大时
     # 这组读数会留档，口径按读数再定 —— 工具先给判定，不只打读数。
@@ -1748,14 +1778,20 @@ def measure_battle(res: dict, state: dict) -> dict:
     z_base = zf8["diff"]
     z_bdiff, z_area = pair_band_diff(shots["g169_2s"], shots["g169_2s_b"], 8, "blood")
     a_px, b_px = out["blood_2s_px"], out["blood_2s_b_px"]
+    # 两帧都必须在「衰减时钟已冻结」状态下拍：否则 5% 里混的是两次截图间隔里的真实衰减，
+    # 这条判据测的就不是 z-fighting 了。冻结开关本身写进读数，判据表里看得见。
+    zfr = res.get("zfight_freeze") or {}
+    frozen = zfr.get("frozen_at_s2") is True and zfr.get("frozen_at_s2b") is True
     z_ok = None
-    if a_px > 0 and b_px > 0:
+    if a_px > 0 and b_px > 0 and frozen:
         z_ok = z_bdiff <= max(z_base, 0) and abs(a_px - b_px) <= 0.05 * max(a_px, b_px)
     out["zfight8"] = {"thr": 8, "noise_baseline_px": z_base, "blood_diff_px": z_bdiff,
                       "blood_band_px": z_area,
                       "blood_px_a": a_px, "blood_px_b": b_px,
                       "blood_rel_delta": (abs(a_px - b_px) / float(max(a_px, b_px))) if a_px and b_px else None,
+                      "frozen": frozen,
                       "ok": z_ok}
+    out["zfight_freeze"] = zfr
     out["blood_13s_px"] = out["s13_bands"]["blood"]["count"]
     out["blood_13s_b_px"] = out["s13b_bands"]["blood"]["count"]
     # G169 的「13 秒 ≈ 0」口径（协调者 2026-12-08 定）：同机位同状态连拍两张算噪声基线，
@@ -1805,7 +1841,11 @@ def measure_battle(res: dict, state: dict) -> dict:
     wall = res.get("wall") or {}
     occl_path = shots.get("g_occl")
     if occl_path and os.path.exists(occl_path) and wall.get("built") and fp:
-        occl_blood = band_in_bbox(clean, occl_path, fp)
+        # 遮挡组问的是「墙立起来之后画面里还有没有血」⇒ 色带取**后帧**（墙帧），不取两帧并集。
+        # 并集会把干净帧本来就有的血算进来：墙把血盖成灰，色带却还从 clean 那边命中
+        # （历史读数 3px 全是 [106,18,19]→[106,106,106] 的同几个像素）。这不是放宽 ——
+        # 期望仍然是 0，只是「血从墙里透出来」这件事只有后帧色带能测。同一套逻辑见火焰（band_in_bbox_after）。
+        occl_blood = band_in_bbox_after(clean, occl_path, fp, "blood")
         occl_frac = changed_in_bbox(clean, occl_path, fp)
         out["occl"] = {"blood_in_footprint_px": occl_blood,
                        "footprint_changed_frac": round(occl_frac, 3),
@@ -1869,7 +1909,10 @@ def measure_battle(res: dict, state: dict) -> dict:
                        "g172": "通过" if g172_ok else "未通过",
                        # 附加断言（不进 GATES.md 判据）：叠加会红，缺读数记「未判定」
                        "overlay": "通过" if out["overlay"]["ok"] else ("未通过" if out["overlay"]["ok"] is False else "未判定"),
-                       "zfight": "通过" if out["zfight8"]["ok"] else ("未通过" if out["zfight8"]["ok"] is False else "未判定"),
+                       "zfight": ("通过" if out["zfight8"]["ok"] else
+                                  ("未通过" if out["zfight8"]["ok"] is False else
+                                   ("未判定（衰减时钟没冻结：两帧的差是墙钟衰减，不是抖动）"
+                                    if not out["zfight8"].get("frozen") else "未判定"))),
                        "occl": "通过" if out["occl"]["ok"] else ("未通过" if out["occl"]["ok"] is False else "未判定")}
     return out
 
@@ -1931,8 +1974,8 @@ def run_summary(readings: dict, source: str = "") -> dict:
             keep.setdefault("battle", {})["zfight"] = src["zfight"]
         if src.get("zfight8"):
             keep.setdefault("battle", {})["zfight8"] = src["zfight8"]
-        for extra in ("zfight", "zfight8", "overlay", "occl", "footprint", "g169_noise", "g170_diag",
-                      "flameq", "flame_box"):
+        for extra in ("zfight", "zfight8", "zfight_freeze", "overlay", "occl", "footprint",
+                      "g169_noise", "g170_diag", "flameq", "flame_box"):
             if src.get(extra):
                 keep.setdefault("battle", {})[extra] = src[extra]
         if src.get("overlay"):

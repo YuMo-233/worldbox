@@ -86,7 +86,13 @@ public final class ViewCommands {
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
-                .then(Commands.literal("war").executes(context -> war(context.getSource())));
+                .then(Commands.literal("war")
+                        .executes(context -> war(context.getSource()))
+                        // 取证开关：钉住血迹/火焰的衰减时钟，同机位连拍两帧 alpha 才一致（z-fight 判据用）
+                        .then(Commands.literal("freeze")
+                                .executes(context -> warFreeze(context.getSource(), null))
+                                .then(Commands.literal("on").executes(context -> warFreeze(context.getSource(), true)))
+                                .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))));
         // G211-7：居民实体皮肤来源（只有在渲染线程那侧才拿得到 SkinManager，所以是客户端命令）
         LiteralArgumentBuilder<CommandSourceStack> debug = Commands.literal("debug")
                 .then(Commands.literal("skin")
@@ -369,6 +375,29 @@ public final class ViewCommands {
         String line = com.yumo233.worldbox.client.pixel.WarArtLayer.diagnosticsLine();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] war {}", line);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox view war freeze [on|off]}：血迹衰减时钟的取证开关（不带参数只报当前状态）。
+     *
+     * <p>开 = 把 {@link com.yumo233.worldbox.client.pixel.WarArtGeometry#bloodArt} 的 alpha 时钟
+     * 钉在开的那一刻，同机位连拍两帧 alpha 一致，测的是空间抖动而不是两次截图之间的墙钟衰减；
+     * 关 = 立刻恢复跟随真实时间。痕迹生灭不受影响（仍按真实时钟走）。</p>
+     */
+    private static int warFreeze(CommandSourceStack source, Boolean on) {
+        if (on != null) {
+            if (on) {
+                com.yumo233.worldbox.client.pixel.WarArtGeometry.setFrozenClock(System.nanoTime());
+            } else {
+                com.yumo233.worldbox.client.pixel.WarArtGeometry.clearFrozenClock();
+            }
+        }
+        boolean frozen = com.yumo233.worldbox.client.pixel.WarArtGeometry.clockFrozen();
+        String line = "血迹衰减时钟 冻结=" + (frozen ? "on" : "off")
+                + " 存活痕迹=" + com.yumo233.worldbox.client.pixel.WarArtLayer.liveTraces();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] war-freeze {}", line);
         return 1;
     }
 
