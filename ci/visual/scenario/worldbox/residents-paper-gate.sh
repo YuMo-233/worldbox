@@ -4,8 +4,14 @@
 # 与 residents-gate.sh 不同：本门禁**要判红绿**——结构断言或像素断言任一不成立就 exit 1。
 set +e
 mkdir -p "${VB_OUT_DIR}"
-python3 -m pip install --quiet --disable-pip-version-check \
-  'numpy==2.5.5' 'pillow==13.0.0' 'scipy==1.13.1' || echo '【警告】pip 装包有失败，继续'
+# 本判据只用 Pillow（连通域是纯 python 写的），别再钉 numpy/scipy：
+# 曾经照隔壁门禁抄了 'numpy==2.5.5' + 'scipy==1.13.1'，pip 解冲突失败 → 整行不装 → 缺 PIL 崩在 import。
+python3 -m pip install --quiet --disable-pip-version-check 'pillow==13.0.0' \
+  || echo '【警告】pip 装包有失败，继续'
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+  echo '【失败】判据依赖 Pillow 装不上（先看上面 pip 的报错）——这是环境问题，不是画面不达标'
+  exit 3
+fi
 
 python3 ci/visual/scenario/worldbox/residents_paper_gate.py \
   --dir "${VB_SHOT_DIR}" --out "${VB_OUT_DIR}" \

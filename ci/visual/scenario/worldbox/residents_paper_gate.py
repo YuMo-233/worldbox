@@ -410,7 +410,12 @@ def finish(ok: bool, log: list[str], out_dir: Path, meta: dict) -> int:
                f"结论：**{verdict}**", ""]
     summary += [f"- {ln}" for ln in log if ln.startswith("【")]
     (out_dir / "g211-paper-summary.md").write_text("\n".join(summary), encoding="utf-8")
-    print("\n".join(lines))
+    try:
+        print("\n".join(lines))
+    except UnicodeEncodeError:
+        # Windows 控制台是 GBK，打不出 U+2212 之类；报告文件已按 UTF-8 落盘，控制台降级即可
+        sys.stdout.reconfigure(errors="replace")
+        print("\n".join(lines))
     return 0 if ok else 1
 
 
