@@ -147,7 +147,12 @@ SQUARE_BAND_PTS = [(28, 0), (-28, 0), (0, 28), (0, -28),
                    (28, 28), (28, -28), (-28, 28), (-28, -28)]
 SQUARE_GAP_PTS = [(20, 0), (-20, 0), (0, 20), (0, -20),
                   (20, 20), (20, -20), (-20, 20), (-20, -20)]
-SQUARE_CONTRAST_MIN = 20.0  # 环带亮度 - 中缝亮度（水面 vs 雪面，实测上百）
+# 水色判据用固定阈值 25（B−G），不取环带/中缝的中点：近段的浅蓝水 B−G 只有 +44，
+# 中点分界（实测 45.1）会把它误判成陆地。固定 25 落在「水 ≥ +44 / 陆 ≤ +3」的空档中间。
+# 参考值：水 (55,55,220) +165、暗档 (34,34,136) +102、近段掺过雪的浅蓝 (197,204,248) +44、
+# 雪 (223,240,196) −44、亮白 (231,241,243) +2、海床 (46,69,92) +23、草 −84、沙 −59。
+WATER_LEVEL = 25.0
+SQUARE_CONTRAST_MIN = 20.0  # 环带水色 - 中缝水色（水面 vs 雪面，实测上百）
 SQUARE_MID_COVER = 0.85     # 直边 |x|≤20 段里暗像素占比下限
 SQUARE_SPAN = 22.0          # 直边暗带须跨到 |x| ≥ 22（圆环只到 15.5）
 
@@ -161,9 +166,18 @@ GAP_TOP_MIN = 90            # 环内留空/中心的顶高下限（雪线 95，�
 HEIGHT_SPAN_MIN = 20       # 环内最低 - 环上最高
 
 
-def luma_of(path: Path):
+def water_of(path: Path):
+    """判据用的标量场：蓝比绿高多少（水面 → 正，雪面 → 负）。
+
+    第 2 节要的是「环带和留空区颜色拉开」，用颜色距离；第 3 节要的是「环带是水、中缝
+    是雪」，用**水色**比用亮度稳：
+      - 近段画布 = 屏幕÷4，一格艺术像素 ≈ 2.5 世界格，8 格宽的环只有 3 格艺术像素，
+        放大后环带会被雪面掺成浅蓝（实测 (197,204,248)），按亮度就时暗时亮；
+      - 掺过的浅蓝 B−G 仍有 +44，雪面是 −44，白色雪 (231,241,243) 是 +2 —— 水/陆分得开。
+    雪块 (223,240,196) → -44；水 (55,55,220) → +165；海面暗档 (34,34,136) → +102。
+    """
     img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
-    return 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+    return img[..., 2] - img[..., 1]
 
 
 def world_px(dx, dz, vhh: float, w: int, h: int):
@@ -174,7 +188,7 @@ def world_px(dx, dz, vhh: float, w: int, h: int):
     return px, py
 
 
-def bilinear(luma, dx, dz, vhh: float, w: int, h: int):
+def bilinear(field, dx, dz, vhh: float, w: int, h: int):
     px, py = world_px(dx, dz, vhh, w, h)
     x0 = np.floor(px).astype(np.int64)
     y0 = np.floor(py).astype(np.int64)
@@ -183,36 +197,36 @@ def bilinear(luma, dx, dz, vhh: float, w: int, h: int):
     ok = (x0 >= 0) & (x0 < w - 1) & (y0 >= 0) & (y0 < h - 1)
     xc = np.clip(x0, 0, w - 2)
     yc = np.clip(y0, 0, h - 2)
-    v = (luma[yc, xc] * (1 - fx) * (1 - fy)
-         + luma[yc, xc + 1] * fx * (1 - fy)
-         + luma[yc + 1, xc] * (1 - fx) * fy
-         + luma[yc + 1, xc + 1] * fx * fy)
+    v = (field[yc, xc] * (1 - fx) * (1 - fy)
+         + field[yc, xc + 1] * fx * (1 - fy)
+         + field[yc + 1, xc] * (1 - fx) * fy
+         + field[yc + 1, xc + 1] * fx * fy)
     return v, ok
 
 
-def patch_luma(luma, vhh: float, w: int, h: int, cx: float, cz: float,
-               half: float = 3.0, step: float = 0.5):
-    """以 (cx,cz) 为中心一块 2·half 见方的平均亮度（世界格采样，逐点双线性）。"""
+def patch_water(field, vhh: float, w: int, h: int, cx: float, cz: float,
+                half: float = 3.0, step: float = 0.5):
+    """以 (cx,cz) 为中心一块 2·half 见方的平均水色（世界格采样，逐点双线性）。"""
     s = np.arange(-half, half + 1e-9, step)
     dx, dz = np.meshgrid(s + cx, s + cz)
-    v, ok = bilinear(luma, dx, dz, vhh, w, h)
+    v, ok = bilinear(field, dx, dz, vhh, w, h)
     if not ok.any():
         return None
     return float(v[ok].mean())
 
 
-def line_profile(luma, vhh: float, w: int, h: int, fixed: float, horizontal: bool):
-    """沿世界直线取亮度剖面：horizontal=True 是固定 z、扫 x；否则固定 x、扫 z。"""
+def line_profile(field, vhh: float, w: int, h: int, fixed: float, horizontal: bool):
+    """沿世界直线取水色剖面：horizontal=True 是固定 z、扫 x；否则固定 x、扫 z。"""
     s = np.arange(-36.0, 36.0 + 1e-9, 0.5)
     if horizontal:
         dx, dz = s, np.full(s.shape, float(fixed))
     else:
         dx, dz = np.full(s.shape, float(fixed)), s
-    v, ok = bilinear(luma, dx, dz, vhh, w, h)
+    v, ok = bilinear(field, dx, dz, vhh, w, h)
     return s, v, ok
 
 
-def dark_runs(dark) -> int:
+def wet_runs(dark) -> int:
     runs = 0
     streak = 0
     for d in dark:
@@ -227,16 +241,16 @@ def dark_runs(dark) -> int:
     return runs
 
 
-def line_dark_stats(v, ok, s, thr: float) -> dict:
+def line_water_stats(v, ok, s, thr: float) -> dict:
     good = ok & np.isfinite(v)
-    dark = good & (v < thr)
+    dark = good & (v > thr)
     idx = np.where(dark)[0]
     if idx.size == 0:
         return {"left": None, "right": None, "midcov": 0.0, "runs": 0}
     mid = np.abs(s) <= 20.0
     mid_cov = float(dark[mid].mean()) if mid.any() else 0.0
     return {"left": float(s[idx.min()]), "right": float(s[idx.max()]),
-            "midcov": mid_cov, "runs": dark_runs(dark)}
+            "midcov": mid_cov, "runs": wet_runs(dark)}
 
 
 def main() -> int:
@@ -369,54 +383,54 @@ def main() -> int:
             actual = parse_readout(readings.get(key, "")).get("vhh")
             if actual:
                 vhh = actual
-            luma = luma_of(path)
-            band_vals = [patch_luma(luma, vhh, w, h, dx, dz) for dx, dz in SQUARE_BAND_PTS]
-            gap_vals = [patch_luma(luma, vhh, w, h, dx, dz) for dx, dz in SQUARE_GAP_PTS]
+            water = water_of(path)
+            band_vals = [patch_water(water, vhh, w, h, dx, dz) for dx, dz in SQUARE_BAND_PTS]
+            gap_vals = [patch_water(water, vhh, w, h, dx, dz) for dx, dz in SQUARE_GAP_PTS]
             if any(v is None for v in band_vals + gap_vals):
                 fails.append(f"{key}: 方框回字采样不到（图太小或机位不对）")
                 say(f"  [FAIL] {key} 方框回字采样为空")
                 continue
             band = float(np.mean(band_vals))
             gap = float(np.mean(gap_vals))
-            thr = (band + gap) / 2.0
-            say(f"  {key} vhh={vhh:.1f} 环带亮度={band:.1f} 中缝亮度={gap:.1f} "
-                f"差={gap - band:.1f} 分界={thr:.1f}")
+            thr = WATER_LEVEL
+            say(f"  {key} vhh={vhh:.1f} 环带水色={band:.1f} 中缝水色={gap:.1f} "
+                f"差={band - gap:.1f} 水色线={thr:.1f}")
             problems: list[str] = []
-            if gap - band < SQUARE_CONTRAST_MIN:
-                problems.append(f"环带/中缝亮度差 {gap - band:.1f} < {SQUARE_CONTRAST_MIN}")
+            if band - gap < SQUARE_CONTRAST_MIN:
+                problems.append(f"环带/中缝水色差 {band - gap:.1f} < {SQUARE_CONTRAST_MIN}")
             corner_vals = band_vals[4:]
-            if not all(v > thr for v in gap_vals):
-                problems.append("中缝有点不亮（%d/%d 个点在分界以下）"
-                                % (sum(1 for v in gap_vals if v <= thr), len(gap_vals)))
-            if not all(v < thr for v in corner_vals):
-                problems.append("四角不够暗（角上没挖穿，直角不成立）")
+            if not all(v < thr for v in gap_vals):
+                problems.append("中缝有点是水（%d/%d 个点在水色线以上）"
+                                % (sum(1 for v in gap_vals if v >= thr), len(gap_vals)))
+            if not all(v > thr for v in corner_vals):
+                problems.append("四角不够水（角上没挖穿，直角不成立）")
             span_ok = True
             reports: list[str] = []
             for fixed, horizontal, label in ((28.0, True, "z=+28"), (-28.0, True, "z=-28"),
                                              (28.0, False, "x=+28"), (-28.0, False, "x=-28")):
-                s, v, ok = line_profile(luma, vhh, w, h, fixed, horizontal)
-                st = line_dark_stats(v, ok, s, thr)
+                s, v, ok = line_profile(water, vhh, w, h, fixed, horizontal)
+                st = line_water_stats(v, ok, s, thr)
                 one_ok = (st["left"] is not None and st["left"] <= -SQUARE_SPAN
                           and st["right"] >= SQUARE_SPAN and st["midcov"] >= SQUARE_MID_COVER)
                 span_ok = span_ok and one_ok
                 if st["left"] is None:
-                    reports.append(f"{label} 没有暗带 X")
+                    reports.append(f"{label} 没有水带 X")
                 else:
-                    reports.append(f"{label} 暗带 {st['left']:.1f}..{st['right']:.1f} "
-                                   f"暗段数={st['runs']} 中段覆盖={st['midcov']:.2f}"
+                    reports.append(f"{label} 水带 {st['left']:.1f}..{st['right']:.1f} "
+                                   f"段数={st['runs']} 中段覆盖={st['midcov']:.2f}"
                                    f"{'' if one_ok else ' X'}")
             say(f"  {key} 直边剖面：" + "；".join(reports))
             if not span_ok:
-                problems.append("直边暗带没贯通到 |x|≥22（圆弧环只跨 ±15.5，这是圆环的典型特征）")
-            s0, v0, ok0 = line_profile(luma, vhh, w, h, 0.0, True)
-            st0 = line_dark_stats(v0, ok0, s0, thr)
-            say(f"  {key} 中心行（附加证据，不判）：暗段数={st0['runs']}（方框应 4 段：外·内·内·外）")
+                problems.append("直边水带没贯通到 |x|≥22（圆弧环只跨 ±15.5，这是圆环的典型特征）")
+            s0, v0, ok0 = line_profile(water, vhh, w, h, 0.0, True)
+            st0 = line_water_stats(v0, ok0, s0, thr)
+            say(f"  {key} 中心行（附加证据，不判）：水段数={st0['runs']}（方框应 4 段：外·内·内·外）")
             if problems:
                 fails.append(f"{key}: 回字不是方框 —— " + "；".join(problems))
                 say(f"  [FAIL] {key} 回字不是方框：" + "；".join(problems))
             else:
-                passes.append(f"{key} 方框回字（环带暗/中缝亮差 {gap - band:.1f}，四角暗，四边贯通）")
-                say(f"  [ OK ] {key} 方框回字成立（环带暗、中缝亮、四角暗、四边贯通）")
+                passes.append(f"{key} 方框回字（环带水/中缝雪差 {band - gap:.1f}，四角水，四边贯通）")
+                say(f"  [ OK ] {key} 方框回字成立（环带是水、中缝是雪、四角是水、四边贯通）")
 
     say("== 4. 回字在高度里成立（真方块顶高，不是截图色差） ==")
     heights_path = shot_dir / "pixel-heights.txt"
