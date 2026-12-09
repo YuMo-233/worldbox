@@ -4,6 +4,10 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameSetupService;
 import com.yumo233.worldbox.game.GameUiSyncService;
 
+import com.mojang.logging.LogUtils;
+
+import org.slf4j.Logger;
+
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -20,6 +24,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public final class GameSetupNetwork {
 
     private static final String VERSION = "1";
+
+    private static final Logger LOGGER = LogUtils.getLogger();
 
     private GameSetupNetwork() {}
 
@@ -45,6 +51,10 @@ public final class GameSetupNetwork {
                 return;
             }
             GameService.Outcome outcome = dispatch(player, payload);
+            // 回执只走聊天框（displayClientMessage），服务端日志里本来一条证据都没有：
+            // 「非房主点开始被拒」在日志里查不到，门禁只能靠猜。这里补一条，一行一事。
+            LOGGER.info("[worldbox] 界面动作 player={} action={} ok={} msg={}",
+                    player.getGameProfile().getName(), payload.action(), outcome.ok(), outcome.message());
             player.displayClientMessage(Component.literal(outcome.message()), false);
             // 不管成没成都推一份：失败要让人看到原因，成功要让所有人看到新状态。
             GameUiSyncService.pushTo(player, outcome.message());

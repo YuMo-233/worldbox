@@ -12,6 +12,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 
@@ -298,6 +299,10 @@ public class GameSetupScreen extends ApricityScreen {
     @Override
     public void removed() {
         unregisterBridge();
+        // 脚手架输入槽是单例（见 AiscaffoldBridge 类注释）：本页关掉只撤了自己那份，
+        // 槽空着就没人接了。放置确认那条钩子（客户端初始化时装过一次）在这里交还回去，
+        // 否则「设置页 → 开始 → 关页 → 点地面选点」的自动流程点地面完全无效。
+        PlacementInjectHook.install();
         super.removed();
     }
 

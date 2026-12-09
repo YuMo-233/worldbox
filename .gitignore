@@ -34,6 +34,10 @@ bin/
 
 ### Minecraft Modding ###
 run/
+# 联机跑法的两个额外运行目录（Item 122）：全是生成物，配置模板在
+# ci/visual/scenario/worldbox/two-player/ 下，由 prep-two-player.sh 拷进来
+run-server/
+run-client2/
 !**/src/**/run/
 **/src/generated/**/.cache/
 repo/

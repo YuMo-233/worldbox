@@ -114,6 +114,37 @@ neoForge {
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
         }
 
+        // ---------------------------------------------------------------
+        // 两台客户端的联机跑法（Item 122）。本机永远只跑上面那个 client；
+        // 下面这些只有云端 CI 用，别在本机起（本机同时只允许一个 MC 实例）。
+        //
+        // 用户名：MDG 2.0.149 的 RunModel 没有 username 属性（反编译确认），
+        // 只能当程序参数传给 FML —— fml 的 CommonDevLaunchHandler.preLaunch()
+        // 读 args.get("username")，没有就兜底 "Dev"。所以 client2 传 --username 换人。
+        // 端口：aiscaffold 的 HTTP 端口优先级是 -Daiscaffold.port > 配置 http.port(25599)，
+        // 所以每个进程给一个独立端口；ApricityUI 的调试端口 25321 是写死的（上游常量），
+        // 第二台会绑不上、只打一行日志，不影响游戏本身（第二台没有 AUI 的 DOM 通道）。
+        // 运行目录：各用各的 gameDirectory，日志与存档不打架。
+        // ---------------------------------------------------------------
+        client2 {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            gameDirectory = project.file('run-client2')
+            programArguments.addAll '--username', 'Alex'
+            // 进服走原版 quickPlay（1.21.1 的 Main 认这个参数，直接
+            // ServerAddress.parseString 连上去），不靠手点多人游戏界面。
+            programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25600']
+        }
+
+        serverMp {
+            server()
+            programArgument '--nogui'
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            gameDirectory = project.file('run-server')
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25601']
+        }
+
         // This run config launches GameTestServer and runs all registered gametests, then exits.
         // By default, the server will crash when no gametests are provided.
         // The gametest system is also enabled by default for other run configs under the /test command.
