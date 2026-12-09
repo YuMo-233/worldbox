@@ -75,8 +75,6 @@ public final class EventLogPanel {
     private static final double MIN_ROW_HEIGHT = 11.0;
     /** 日志框底到内容底的内缩：border 1px + padding-bottom 3px（hud.css）。 */
     private static final double BOTTOM_INSET = 4.0;
-    /** 标题和第一行之间那一行间距（{@code .wb-log-title} 的 margin-bottom）。 */
-    private static final double TITLE_GAP = 1.0;
     /** 左上信息面板的页面路径（selection.html 的根 {@code #panel}）。 */
     private static final String SELECTION_PATH = "worldbox/hud/selection.html";
     /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
@@ -422,8 +420,17 @@ public final class EventLogPanel {
             rowHeightsDirty = waiting;
         }
 
-        double available = logHeight - padding - DEFAULT_PADDING_TOP - Math.max(titleRect.height, 0)
-                - TITLE_GAP - BOTTOM_INSET;
+        // 标题那一块占多高不靠 #log-title 的包围盒猜（AUI 里它的量出来是 0，真排版却占 11px），
+        // 直接拿第一行离框顶的距离反推：header = row0Top - logTop - padding。
+        double header = Math.max(titleRect.height, 0);
+        Element firstRow = document.getElementById("row-0");
+        if (firstRow != null) {
+            Element.DOMRect firstRect = firstRow.getBoundingClientRect();
+            if (firstRect.height > 0.5 && firstRect.y > 0) {
+                header = Math.max(header, firstRect.y - logTop - padding);
+            }
+        }
+        double available = logHeight - padding - BOTTOM_INSET - header;
         if (available < 0) {
             available = 0;
         }
