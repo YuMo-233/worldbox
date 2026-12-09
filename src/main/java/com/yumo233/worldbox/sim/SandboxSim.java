@@ -820,6 +820,57 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /**
+     * 按编号查一个还活着的居民；查不到返回 null（已经死了、或者 {@code /summon} 出来的散兵不在名册里）。
+     * 死亡记账（{@code LivingDeathEvent}）和 {@code /worldbox residents info} 都从这里查。
+     */
+    public Resident resident(int residentId) {
+        for (List<Resident> roster : residentsByCity.values()) {
+            for (Resident resident : roster) {
+                if (resident.id == residentId) {
+                    return resident;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 名册入口 ② 的按编号版本：某个居民死了，从名册里把他一个人摘掉，人口同步减 1。
+     * 返回摘掉的那条；本来就不在名册里（例如 {@code /summon} 出来的散兵）返回 null。
+     *
+     * <p>和 {@link #removeResidents} 的区别：死亡是「特定一个人」没了，不是从尾部批量减；
+     * 名册的 id 顺序保持原样，不会把后面的居民顶上来。</p>
+     */
+    public Resident removeResident(int residentId) {
+        for (Map.Entry<Integer, List<Resident>> entry : residentsByCity.entrySet()) {
+            List<Resident> roster = entry.getValue();
+            for (int i = 0; i < roster.size(); i++) {
+                if (roster.get(i).id == residentId) {
+                    Resident removed = roster.remove(i);
+                    syncPopulation(entry.getKey());
+                    return removed;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 名册入口 ① 的公开版本：给某城刷 {@code count} 个新居民，返回实际加了几个人。
+     *
+     * <p>{@code /worldbox residents spawn <n>} 走这里：新居民一律 {@link ResidentDuty#CITIZEN}，
+     * 编号从 {@link #nextResidentId} 发；实体层的真实体要等下一轮活跃集扫描才生成（1 秒内）。</p>
+     */
+    public int spawnResidents(int cityId, int count) {
+        if (count <= 0) {
+            return 0;
+        }
+        int before = rosterSize(cityId);
+        addResidents(cityId, count);
+        return Math.max(0, rosterSize(cityId) - before);
+    }
+
+    /**
      * 按驻军数把每城名册<b>前 N 个（id 升序）</b>标成 {@link ResidentDuty#SOLDIER}，其余 {@link ResidentDuty#CITIZEN}。
      *
      * <p>判据是 {@link City#troops}（tick ② 重算过的驻军数，已经扣掉在外行军的兵）。<b>幂等</b>：
