@@ -154,6 +154,48 @@ public final class AdvisorContext {
         return String.join("\n", lines);
     }
 
+    /**
+     * {@code query_world} 的 scope=world 总览（工单：AI 参谋真引擎验收）。
+     *
+     * <p>口径与上下文里那行「世界：共 N 座城、M 人、K 个国」一致，外加总兵力与各国一行
+     * （#id 名字、城数、人口、兵力、跟我什么关系）。不折行、不砍事件：模型主动要世界总览
+     * 时才调，{@link AdvisorTools#MAX_BULK_REPLY_CHARS} 字装得下十国四十城。</p>
+     *
+     * <p>兵力取各国 {@code totalTroops()} 之和 —— 与各国那行的「兵」同源，模型把行加起来
+     * 就等于合计，不会看出两套数。自己的国家也列一行，标「（我）」。</p>
+     */
+    public static String worldOverview(SimSnapshot snapshot, int selfPolityId) {
+        if (snapshot == null) {
+            return NOT_IN_GAME;
+        }
+        PolityInfo self = polity(snapshot, selfPolityId);
+        if (self == null) {
+            return NOT_IN_GAME;
+        }
+        List<CityInfo> allCities = snapshot.cities();
+        List<CityInfo> myCities = citiesOf(snapshot, selfPolityId);
+        int worldTroops = 0;
+        for (PolityInfo p : snapshot.polities()) {
+            worldTroops += p.totalTroops();
+        }
+
+        List<String> lines = new ArrayList<>();
+        lines.add("世界总览：共 " + allCities.size() + " 座城、" + sumPopulation(allCities) + " 人、"
+                + snapshot.polities().size() + " 个国，总兵 " + worldTroops
+                + "；我占 " + myCities.size() + " 座、" + sumPopulation(myCities) + " 人");
+        for (PolityInfo p : snapshot.polities()) {
+            if (p.id() == selfPolityId) {
+                lines.add("各国：#" + p.id() + " " + p.name() + "（我），城 " + p.cityCount()
+                        + "，人 " + populationOf(snapshot, p.id()) + "，兵 " + p.totalTroops());
+            } else {
+                lines.add("各国：#" + p.id() + " " + p.name() + "，城 " + p.cityCount()
+                        + "，人 " + populationOf(snapshot, p.id()) + "，兵 " + p.totalTroops()
+                        + " " + stanceText(snapshot, selfPolityId, p));
+            }
+        }
+        return String.join("\n", lines);
+    }
+
     /** 某座城的城策（给 {@code query_world} 用）。 */
     public static CityPolicy policyOf(CityInfo city) {
         return CityPolicy.orDefault(CityPolicy.fromId(city == null ? null : city.policy()));

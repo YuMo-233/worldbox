@@ -469,13 +469,16 @@ note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 #   ① **不许在提示词里写样例数字**：run6「答对 18座 1027人」其实是把样例原样抄了一遍，
 #      run7/run8 抄一半就成了「3座 45人」「6座 345人」——样例比问题本身更影响 3B。
 #   ② 上下文第 3 行已经是「世界：共 18 座城、1027 人、3 个国；我占 6 座、345 人」（PR #65 加的世界合计），
-#      所以第 1 步只要**照抄那一行**；run10 就是因为旧提示词让模型「把各国城数加起来」，
-#      3B 把世界 18 再加其它两国 5+7，得到 30座 的重复计数——不是取数能力问题，是提示词诱导。
+#      但 run11/run12 的 4B 不认它（见 ④），所以第 1 步改成让模型先用工具取数、再照抄工具给的数字。
+#      run10 的 30座 是因为旧提示词让模型「把各国城数加起来」，3B 把世界 18 再加其它两国 5+7——
+#      不是取数能力问题，是提示词诱导。
 #   ③ 别让模型自己加：说清「照抄、别加减」，否则它会拿世界合计再叠一遍各国行。
-#   ③ 不点名 query_world：它查的是「自己的家底」（AdvisorTools 里的工具描述就是「查自己的家底」），
-#      答案还是自己那 6 座城，多一轮往返纯亏。
-STEP1_ASKED='上下文里有一行以「世界：共」开头，这是游戏实时写入的数据。把那一行的城数和人口原样照抄，回「N座M人」，不要自己相加，不要提交计划。'
-STEP1_FOLLOWUP='上下文里以「世界：共」开头的那一行就是游戏实时写入的数据，直接照抄：写着多少座城、多少人？只回「N座M人」，不要相加。'
+#   ④ 点名 query_world(scope=world)：run11/run12 的 4B 不信注入的上下文，一口咬定「没看到世界：那一行、
+#      没权限看存档」，三次重发 + 追问全是拒答。世界的数字得从工具里拿 —— query_world 加了 scope=world，
+#      回执以「世界总览：」开头，既是数据来源，也是 gate 认「它真调了世界总览」的硬标志。
+#   ⑤ 但仍要它「照抄」工具给的数字：说「相加」就又回到 run10 的 30 = 18+7+5。
+STEP1_ASKED='现在世界上一共几座城、多少人？先用 query_world 工具查一次（scope 填 world），再把工具给出的数字照抄回来，回「N座M人」。不要自己相加，不要提交计划。'
+STEP1_FOLLOWUP='调用 query_world 工具，scope 填 world，查全世界总览。把里面「共 N 座城、M 人」的数字原样回给我，只回「N座M人」，不要相加。'
 # 「答对了」的口径：回复里得出现 sim info 的**城数**或 sim residents 的**人口**。
 # 只认这两个数（工单 A2 原文）——军/国数字太小（1、3），run7 就是靠「3」假 PASS 的。
 OK_NUMS=""
@@ -535,6 +538,10 @@ if [ -n "$STEP1_BEST" ]; then CHAT_REPLY="$STEP1_BEST"; CHAT_SECONDS="$STEP1_BES
 log_reading '1 了解局' "$STEP1_ASKED" "$CHAT_REPLY" "$CHAT_SECONDS"
 note '  本轮工具调用记录（客户端日志）：'
 log_text 2>/dev/null | grep -a '参谋调用工具\|工具 .* 结束' | tail -6 | sed 's/^/    /' | tee -a "$READINGS"
+# 世界总览的硬标志：query_world 的回执 brief 以「世界总览」开头（只有 scope=world 这条路会产出这段文本）
+QW_WORLD_CALLS=$(log_text 2>/dev/null | grep -a '工具 query_world 结束：成功' | grep -ac '世界总览' || true)
+note "  第 1 步 query_world(scope=world) 成功调用：${QW_WORLD_CALLS:-0} 次"
+echo "1 了解局 query_world(scope=world) 成功调用 ${QW_WORLD_CALLS:-0} 次" >>"$READINGS"
 vb_shot "$OUT/01-chat-reply.png" >/dev/null && note '  已拍 01-chat-reply.png' || fail '01 截图失败'
 note ''
 

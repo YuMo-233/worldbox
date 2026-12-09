@@ -13,7 +13,7 @@
 # 判据只判结构事实，不判文采：
 #   A1 真引擎（真 llama-server + 真 GGUF，无 stub）
 #   A2 第 1 步回复里同时出现与 sim info / sim residents 一致的城数与人口（必须带量词：N座 / N人/名）
-#   A3 发生过成功的 query_world 工具调用
+#   A3 发生过成功的 query_world 工具调用；其中 scope=world（回执以「世界总览：」开头）记一条 PASS/NOTE
 #   A4 第 3 步弹出计划卡且没点执行（没有「计划已确认」）
 #   A5 两张截图存在且 nonblack ≥ 0.90
 set -uo pipefail
@@ -166,6 +166,17 @@ tool_lines=$(grep -aE '参谋调用工具|工具 .* 结束' "$CLIENT_LOG" 2>/dev
 ok_all=$(printf '%s\n' "$tool_lines" | grep -c '工具 .* 结束：成功' || true)
 ok_qw=$(printf '%s\n' "$tool_lines" | grep -c '工具 query_world 结束：成功' || true)
 info "成功结束的工具调用共 ${ok_all:-0} 次，其中 query_world ${ok_qw:-0} 次"
+# 真调世界总览的硬证据：scope=world 的回执以「世界总览：」开头，别的路径不会产出这段文本。
+qw_world_ok=$(printf '%s\n' "$tool_lines" | grep '工具 query_world 结束：成功' | grep -c '世界总览' || true)
+info "其中回执带「世界总览」的 query_world 调用：${qw_world_ok:-0} 次"
+if [ "${qw_world_ok:-0}" -ge 1 ]; then
+    ok "模型真调了 query_world(scope=world)：${qw_world_ok} 次（回执以「世界总览：」开头）"
+    printf '%s\n' "$tool_lines" | grep 'query_world' | grep '世界总览' | tail -3 | sed 's/^/    /' | tee -a "$RESULT"
+else
+    note "  [NOTE] 没见到 query_world(scope=world) 的成功回执（query_world 成功共 ${ok_qw:-0} 次）"
+    info 'query_world 的成功回执原文（供复核是 scope=self 还是 world）：'
+    printf '%s\n' "$tool_lines" | grep 'query_world' | tail -3 | sed 's/^/    /' | tee -a "$RESULT" || true
+fi
 if [ "${ok_qw:-0}" -ge 1 ]; then
     ok "query_world 成功结束 ${ok_qw} 次（模型真的会调工具）"
     printf '%s\n' "$tool_lines" | grep 'query_world' | tail -3 | sed 's/^/    /' | tee -a "$RESULT"

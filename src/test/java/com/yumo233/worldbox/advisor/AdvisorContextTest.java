@@ -211,6 +211,48 @@ class AdvisorContextTest {
         assertFalse(text.contains("[第30天]"), "最老的 4 条应被截掉，实际：" + text);
     }
 
+
+    @Test
+    void worldOverviewHasWorldTotalsAndOneLinePerPolity() {
+        // 与云端 seed 20261206 的世界同形：3 国、18 城、共 1027 人，我占 6 座 345 人
+        List<PolityInfo> polities = List.of(
+                new PolityInfo(SELF, "我方", 0xFFFF0000, 1, 6, 12),
+                new PolityInfo(2, "黄沙联盟", 0xFF00FF00, 7, 6, 12),
+                new PolityInfo(3, "北国", 0xFF0000FF, 13, 6, 12));
+        List<CityInfo> cities = new ArrayList<>();
+        int[] populations = {57, 57, 57, 58, 58, 58, 57, 57, 58, 58, 58, 57, 56, 56, 56, 56, 57, 56};
+        for (int i = 0; i < 18; i++) {
+            cities.add(city(i + 1, polities.get(i / 6).id(), "城" + (i + 1), populations[i]));
+        }
+        // #1 与 #2 已在打：态度那列要认出来
+        List<StanceInfo> stances = List.of(new StanceInfo(SELF, 2, Stance.WAR.ordinal(), 0));
+        SimSnapshot snap = snapshot(polities, cities, List.of(), List.of(), stances);
+
+        String text = AdvisorContext.worldOverview(snap, SELF);
+
+        assertTrue(text.startsWith("世界总览：共 18 座城、1027 人、3 个国，总兵 36；我占 6 座、345 人"),
+                "合计行要跟上下文「世界」行同口径，实际：" + text);
+        assertTrue(text.contains("各国：#1 我方（我），城 6，人 345，兵 12"), "自己那一行要标（我）：" + text);
+        assertTrue(text.contains("各国：#2 黄沙联盟，城 6，人 345，兵 12 战争中"), "别国行要带态度：" + text);
+        assertTrue(text.contains("各国：#3 北国，城 6，人 337，兵 12 和平"), "没开打的国写和平：" + text);
+        // 各国那行的兵加起来要正好等于合计的总兵（模型会自己加，两套数就穿帮）
+        int rowTroops = 0;
+        for (PolityInfo p : polities) {
+            rowTroops += p.totalTroops();
+        }
+        assertTrue(text.contains("总兵 " + rowTroops), "总兵应等于各国兵之和：" + text);
+        assertTrue(text.length() <= AdvisorTools.MAX_BULK_REPLY_CHARS,
+                "三国总览不该超工具回执上限，实际 " + text.length());
+    }
+
+    @Test
+    void worldOverviewNeedsAGame() {
+        assertEquals(AdvisorContext.NOT_IN_GAME, AdvisorContext.worldOverview(null, SELF));
+        assertEquals(AdvisorContext.NOT_IN_GAME, AdvisorContext.worldOverview(snapshot(
+                List.of(new PolityInfo(9, "别人", 0xFF00FF00, 1, 1, 10)),
+                List.of(), List.of(), List.of(), List.of()), SELF));
+    }
+
     // ---------------------------------------------------------------- 工具
 
     private static CityInfo city(int id, int polityId, String name, int population) {
