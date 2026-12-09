@@ -108,7 +108,7 @@ docs/debug_shots/eventlog-anchor-4059262/wbov-g3-a.png  …-g3-b.png  …-g3-c.p
 
 ## 门禁（编号按工单 G-EA-01..06）
 
-| 门禁 | 命令 | 实测（2026-12-09，PR head `2723f31`） |
+| 门禁 | 命令 | 实测（2026-12-09；本地读数在 `2723f31` 工作树上实跑，云端读数在 `4059262` 上的 run 里） |
 |---|---|---|
 | **G-EA-01** | `./gradlew build --console=plain` | `BUILD SUCCESSFUL in 1s`（7 tasks up-to-date，之前已完整构建过），`BUILD_EXIT=0` |
 | **G-EA-02** | `./gradlew test --rerun-tasks --console=plain` | `BUILD SUCCESSFUL in 34s`，`TEST_EXIT=0`；`build/test-results/test/*.xml` 汇总 `files=81 tests=550 failures=0 errors=0 skipped=0`（工单基线 79/542，差异见下注） |
@@ -130,9 +130,9 @@ docs/debug_shots/eventlog-anchor-4059262/wbov-g3-a.png  …-g3-b.png  …-g3-c.p
  .../scenario/worldbox/eventlog_anchor_gate.py      | 246 +++++++++++++++++++++
  .../scenario/worldbox/options-1536x864-scale2.txt  | 106 +++++++++
  ci/visual/scenario/worldbox/wbov-overlay.sh        |  61 ++++-
- docs/reports/eventlog-anchor.md                    | 151 +++++++++++++
+ docs/reports/eventlog-anchor.md                    | 165 +++++++++++++
  src/main/resources/worldbox/pages/hud/hud.css      |  49 ++--
- 6 files changed, 606 insertions(+), 35 deletions(-)
+ 6 files changed, 620 insertions(+), 35 deletions(-)
 ```
 
 **关于用例数**：工单基线是 `files=79 tests=542`。开工时基线是 PR #46 的 `b8a6e78`；按 `origin/master`
