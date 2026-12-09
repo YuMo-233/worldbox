@@ -588,18 +588,26 @@ body.form-hidden #eventlog {
 
 
 /* ==================== 外交面板（diplomacy.html，真 Screen 里的一大块面板） ==================== */
-/* 两栏各 8 行 + 右侧联盟/停战 + 能写信的国家 + 写信区。宽 460 是两栏 220 + 间距在两栏 9px
-   字号下够用的宽度；整块居中、max-height 兜住矮视口，超出部分纵向滚动（内容多时只有面板滚，
-   不影响世界画面）。行池是固定 8 行，空行由 Java 侧 display:none 收起，这里不用管空行。 */
+/* 两栏各 8 行 + 右侧联盟/停战 + 能写信的国家 + 写信区。设计宽 460 = 两栏 220 + 间距 8 +
+   内边距 12，是两栏 9px 字号下够用的宽度；窄视口下**不许**再按 460 写死（item 177：云端
+   854×480 + GUI 缩放 2 只有 427 逻辑 px，460 居中后左右各出界 16px，标题被切成 `plomacy`）。
+
+   所以宽度 = min(设计宽, 可用宽 - 边距*2)，锚点用 left:50% + 负半宽 margin（本仓 hud 的老
+   写法，AUI 的 margin-left 走 resolveLength，calc/min/max/vw 都能算）：
+   - 视口 ≥ 476：8 - 50vw ≤ -230，max() 取 -230，还是居中；
+   - 视口 <  476：取 8 - 50vw，面板左缘恒贴 8px，右缘 = 8 + (vw - 16) 也在界内。
+   列宽不再写死 220，两栏 flex:1 1 0 均分内容宽；高度上限只认裸长度（见本文件头部注释），
+   由 DiplomacyScreen.applyViewportBudget() 每 tick 把 --wb-diplo-top / --wb-diplo-h 写进
+   文档根元素，这里用 var() 吃，fallback = 原固定值（首帧不塌）。 */
 
 .wb-diplo {
     position: fixed;
     left: 50%;
-    margin-left: -230px;
-    top: 20px;
+    margin-left: max(-230px, calc(8px - 50vw));
+    top: var(--wb-diplo-top, 20px);
     box-sizing: border-box;
-    width: 460px;
-    max-height: 320px;
+    width: min(460px, calc(100vw - 16px));
+    max-height: var(--wb-diplo-h, 320px);
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -625,13 +633,15 @@ body.form-hidden #eventlog {
     flex: 0 0 auto;
 }
 
+/* 两栏均分容器内容宽（460 设计宽下正好回到 220 一栏）；min-width:0 是 flex 项的收缩前提，
+   不写的话窄视口下内容的最小宽会顶住、反而撑出面板 */
 .wb-diplo-col {
     box-sizing: border-box;
-    width: 220px;
+    flex: 1 1 0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    flex: 0 0 auto;
 }
 
 /* 一行 = 一句人话 + 三个小按钮；文字过长就省略，不撑破栏宽 */
@@ -643,9 +653,11 @@ body.form-hidden #eventlog {
     flex: 0 0 auto;
 }
 
+/* 行文字跟着栏宽走（同 .wb-val 的成熟写法）；窄栏时先省略，不撑破面板 */
 .wb-diplo-text {
     box-sizing: border-box;
-    width: 118px;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: 9px;
     white-space: nowrap;
     overflow: hidden;
@@ -666,9 +678,14 @@ body.form-hidden #eventlog {
     border-color: rgba(255, 120, 120, 0.55);
 }
 
-@media (max-height: 400px) {
-    .wb-diplo {
-        top: 8px;
-        max-height: 260px;
+/* 超窄视口（< 360 逻辑 px）两栏并排后每栏只剩一百来个 px，文字会被省略号吃掉，
+   改成上下两栏：栏宽吃满，行文字拿回全部宽度。427（云端 854×480@2）不落进来，还是两栏。 */
+@media (max-width: 360px) {
+    .wb-diplo-cols {
+        flex-direction: column;
+    }
+
+    .wb-diplo-col {
+        flex: 0 0 auto;
     }
 }

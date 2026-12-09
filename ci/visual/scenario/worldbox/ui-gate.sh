@@ -7,8 +7,11 @@
 #   05  取景框：产品日志里「进拍照模式」
 #   08  参谋工具记录：世界日志里有「参谋调用工具」，桩日志里这一轮回的是 query_world
 #   09  计划卡：世界日志里有「参谋交了一份计划」，桩日志里这一轮回的是 submit_plan
-#   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框
-#   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」
+#   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框 + 面板边框框整个在视口内
+#   11  二次确认：屏幕类名没变 + 产品日志里「第一下只进入确认」+ 面板边框框仍在视口内
+#
+# 面板框读数（`NN 面板框 x y w h`，GUI 坐标）由场景脚本用 ci/visual/aui_dom.py borderbox
+# 当场抓（DOM.getBoxModel），判据只解析文本：判据脚本跑在客户端被杀之后，DOM 已经没了。
 #
 # 图片本身只判「有效帧」（png_stats 的唯一色 / 非黑比例），**观感不判**。
 # 门禁号从 G347 起（G346 是写这条时的最大号）。
@@ -78,6 +81,73 @@ assert_valid_frame() { # 图名
 view_line() { grep -aE "^[[:space:]]*$1 视图 " "$RESULT" 2>/dev/null | tail -1; }
 view_scale() { view_line "$1" | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2; }
 
+# 面板框是否完整落在视口里（item 177）。读数不是像素猜出来的，是场景脚本在客户端还活着时
+# 走 ApricityUI 外部调试协议读的 DOM.getBoxModel（border 框）；单位是 GUI 逻辑 px，视口宽高
+# 取同一次「NN 视图」里的 width/height。判定照工单：left≥0、right≤宽、top≥0、bottom≤高。
+assert_box_inside() { # <名称> <视图号> <选择器>
+  local name="$1" view="$2" selector="$3" verdict
+  verdict=$(python3 - "$RESULT" "$view" "$selector" <<'PY'
+import json
+import sys
+
+path, view, selector = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+except OSError as error:
+    print("FAIL 没有读数文件：%s" % error)
+    raise SystemExit
+
+def last_line(marker):
+    hit = ""
+    for line in lines:
+        if marker in line:
+            hit = line
+    return hit
+
+state_line = last_line("%s 视图 " % view)
+box_line = last_line("%s 面板框 " % view)
+if not state_line:
+    print("FAIL 没有 %s 的视图读数" % view)
+    raise SystemExit
+if not box_line:
+    print("FAIL %s 没有面板框读数（场景里 aui_dom.py borderbox 没跑成？）" % view)
+    raise SystemExit
+if "没抓到" in box_line:
+    print("FAIL %s" % box_line.strip())
+    raise SystemExit
+try:
+    state = json.loads(state_line.split("%s 视图 " % view, 1)[1])["result"]
+    x, y, w, h = (float(part) for part in box_line.split("面板框 ", 1)[1].split()[:4])
+except (ValueError, KeyError) as error:
+    print("FAIL 读数解析不了：%s" % error)
+    raise SystemExit
+
+vw, vh = float(state["width"]), float(state["height"])
+right, bottom = x + w, y + h
+bad = []
+if x < -0.5:
+    bad.append("left=%.1f < 0" % x)
+if y < -0.5:
+    bad.append("top=%.1f < 0" % y)
+if right > vw + 0.5:
+    bad.append("right=%.1f > 视口宽 %.0f" % (right, vw))
+if bottom > vh + 0.5:
+    bad.append("bottom=%.1f > 视口高 %.0f" % (bottom, vh))
+if bad:
+    print("FAIL 出视口：" + "、".join(bad))
+else:
+    print("OK 框 %.0f,%.0f 宽高 %.0f×%.0f 在视口 %.0f×%.0f 内（%s）"
+          % (x, y, w, h, vw, vh, selector))
+PY
+)
+  case "$verdict" in
+    OK*) PASS=$((PASS + 1))
+         echo "PASS $name（${verdict#OK }）" | tee -a "$GATE_RESULT" ;;
+    *)   FAIL=$((FAIL + 1))
+         echo "FAIL $name（$verdict）" | tee -a "$GATE_RESULT" ;;
+  esac
+}
+
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
 for shot in 01-setup-scale2.png 02-setup-scale1.png 03-clicked-start.png 04-chat-buttons.png \
             05-viewfinder.png 08-tool-record.png 09-plan-card.png 10-diplomacy-panel.png \
@@ -116,8 +186,10 @@ assert_eq "09 桩这一轮回的是 submit_plan" "$(grep -a 'reply=submit_plan' 
 echo "== 10 / 11 外交面板 ==" | tee -a "$GATE_RESULT"
 assert_eq "10 屏幕类" "$(view_line 10 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
 assert_has "10 打出了目标行命中框" "$SESSION1" 'diplo-hitbox target-line-'
+assert_box_inside "10 面板完整在视口内（DOM.getBoxModel）" 10 '#diplomacy'
 assert_eq "11 屏幕类（没被换掉）" "$(view_line 11 | grep -oE 'DiplomacyScreen' | head -1)" DiplomacyScreen
 assert_has "11 点第一下进入了确认态" "$SESSION1" '第一下只进入确认'
+assert_box_inside "11 面板完整在视口内（DOM.getBoxModel）" 11 '#diplomacy'
 
 echo "== 桩模型回放（G268 的输入统计） ==" | tee -a "$GATE_RESULT"
 if [ -f "$OUT/stub-requests.log" ]; then

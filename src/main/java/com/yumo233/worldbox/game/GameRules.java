@@ -294,7 +294,11 @@ public final class GameRules {
      */
     public String describeLines() {
         StringBuilder builder = new StringBuilder();
-        appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX + "，开局后锁死");
+        // item 177：「，开局后锁死」这半句在这里去掉。设置页 50% 宽的一列放不下整行时，
+        // AUI 只按「CJK 字符之后」给断点（style/Text.java 的 wrapHardLine，没有句末标点禁则），
+        // 最后一个字符是「）」就必然被挤成孤零零的第二行（01-setup-scale2.png 里就是这样）。
+        // 信息不丢：页面底部 ui-rule-hint 已经写了「世界大小 / 种子开局后锁死」。
+        appendLine(builder, "世界大小", worldSize, WORLD_SIZE_MIN + "~" + WORLD_SIZE_MAX);
         appendLine(builder, "种子", worldSeed, "0 为随机，开局后锁死");
         appendLine(builder, "开局人口", startPopulation, START_POPULATION_MIN + "~" + START_POPULATION_MAX);
         appendLine(builder, "边境距离", settleMinDistance,

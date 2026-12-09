@@ -22,6 +22,8 @@ WORLD="${VB_WORLD_NAME:-ui-cloud}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/ui-cloud}"
 RUN_DIR="${VB_RUN_DIR:-run}"
 RESULT="${VB_OUT_DIR:-build}/ui-shots-readings.txt"
+# AUI 调试客户端：面板框读数走它（DOM.getBoxModel，不靠像素猜）
+AUI_PY="$HERE/../../aui_dom.py"
 # 第一段与第二段是两个客户端进程、日志各写一份：重启前把第一段日志留个底，门禁两段都读
 SESSION1_LOG="${VB_OUT_DIR:-build}/ui-shots-session1.log"
 mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
@@ -155,6 +157,21 @@ type_chat() { # 文字
 }
 # 外交面板的行是按 id 前缀找的：diplo-hitbox target-line-0 / ui-send
 diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
+
+# 面板布局框：连 ApricityUI 的外部调试协议读 DOM.getBoxModel（item 177：判「面板有没有被
+# 视口切掉」只能看 DOM 框，不能靠像素猜）。读数单位 = GUI 逻辑 px，和「NN 视图」那行的
+# width/height 同一坐标系（mode=gui 的文档 viewportScale 恒为 1，见 aui_box.py 头注释）。
+# 抓不到就写一行「没抓到」——门禁那边算 FAIL，不许静默跳过。
+panel_box() { # <视图号> <选择器>  面板边框框（GUI 坐标），判据拿它判有没有出视口
+  local view="$1" selector="$2" out rc
+  # 云端判据脚本跑在客户端被杀之后，DOM 已经读不到了 —— 所以读数必须在场景里当场抓。
+  out=$(python3 "$AUI_PY" borderbox "$selector" 2>&1); rc=$?
+  out=$(printf '%s' "$out" | tr '\n' ' ')
+  case "$rc:$out" in
+    0:*) note "  $view 面板框 $out" ;;
+    *) note "  $view 面板框 没抓到（$selector，退出码 $rc）：$out" ;;
+  esac
+}
 
 # 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
 # 这一行是门禁读「阶段 chip 到底变没变」的唯一证据，必须原样落进读数文件。
@@ -300,6 +317,7 @@ fi
 sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
+panel_box 10 '#diplomacy'
 
 # 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
 diplo_center 'target-line-' '对象行'
@@ -308,6 +326,7 @@ diplo_center 'ui-send' '发信（第一次）'
 sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
+panel_box 11 '#diplomacy'
 key ESC
 close_screens
 
