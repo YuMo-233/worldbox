@@ -12,7 +12,7 @@
 #
 # 判据只判结构事实，不判文采：
 #   A1 真引擎（真 llama-server + 真 GGUF，无 stub）
-#   A2 第 1 步回复里出现与 sim info / sim residents 一致的城数或人口数字（必须带量词：N座 / N人/名）
+#   A2 第 1 步回复里同时出现与 sim info / sim residents 一致的城数与人口（必须带量词：N座 / N人/名）
 #   A3 发生过成功的 query_world 工具调用
 #   A4 第 3 步弹出计划卡且没点执行（没有「计划已确认」）
 #   A5 两张截图存在且 nonblack ≥ 0.90
@@ -140,33 +140,23 @@ info "可接受的城数：${city_ok:-（无）}；可接受的人口：${pop_ok
 
 # 数字必须带量词：`N座` 只对城数，`N人` / `N名` 只对人口。裸数字一律不算——
 # 旧口径只做「数字串相等」，实测「我不清楚，可能是18」这种错答案能假 PASS。
-# 一句里只认第一个带量词的主语数字：后面再补一个对的数字也救不回前面的错答案。
+# 每个量词只认**第一个**数字：后面再补一个对的数字也救不回前面的错答案。
+# 城数与人口要同时对（验收口径：回复里得有「18座」和「1027人」）——只答一个数说明它没照抄
+# 世界行，而是答了半截（run10 只答「30座」、run11 干脆拒答）。
 first_qty=$(printf '%s' "$reply" | grep -oE '[0-9]+[[:space:]]*(座|人|名)' | head -1 | sed -E 's/^([0-9]+)[[:space:]]*(座|人|名)$/\1 \2/')
 info "回复里第一个带量词的数字：${first_qty:-（无）}"
+city_in_reply=$(printf '%s' "$reply" | grep -oE '[0-9]+[[:space:]]*座' | head -1 | grep -oE '[0-9]+')
+pop_in_reply=$(printf '%s' "$reply" | grep -oE '[0-9]+[[:space:]]*(人|名)' | head -1 | grep -oE '[0-9]+')
+info "回复里的城数（首个 N座）：${city_in_reply:-（无）}；人口（首个 N人/名）：${pop_in_reply:-（无）}"
 UNCERTAIN_RE='我不知道|不清楚|不确定|可能是|大概是|大概|也许是'
 if [ -n "${reply// /}" ] && printf '%s' "$reply" | grep -qE "$UNCERTAIN_RE"; then
     bad "第 1 步回复含不确定措辞（$(printf '%s' "$reply" | grep -oE "$UNCERTAIN_RE" | head -1)），不算好好回答：$(printf '%s' "$reply" | cut -c1-120)"
 elif [ -z "$first_qty" ]; then
-    bad "第 1 步回复没有带量词的数字（要「N座」或「N人/名」，裸数字不算）：$(printf '%s' "${reply:-空}" | cut -c1-120)"
+    bad "第 1 步回复没有带量词的数字（要「N座」和「N人/名」，裸数字不算）：$(printf '%s' "${reply:-空}" | cut -c1-120)"
+elif [ -n "$city_ok" ] && [ -n "$pop_ok" ] && [ "$city_in_reply" = "$city_ok" ] && [ "$pop_in_reply" = "$pop_ok" ]; then
+    ok "回复里城数与人口都对上了读数：${city_in_reply}座 ${pop_in_reply}人（要 ${city_ok}座 ${pop_ok}人）"
 else
-    qty_num=${first_qty%% *}
-    qty_unit=${first_qty##* }
-    case "$qty_unit" in
-        座)
-            if [ -n "$city_ok" ] && [ "$qty_num" = "$city_ok" ]; then
-                ok "回复里出现了与读数一致的城数：${qty_num}座（首个带量词数字）"
-            else
-                bad "首个带量词数字是城数 ${qty_num}座，与 sim info 的城数 ${city_ok:-?} 不一致（回复=${reply}）"
-            fi ;;
-        人|名)
-            if [ -n "$pop_ok" ] && [ "$qty_num" = "$pop_ok" ]; then
-                ok "回复里出现了与读数一致的人口：${qty_num}${qty_unit}（首个带量词数字）"
-            else
-                bad "首个带量词数字是人口 ${qty_num}${qty_unit}，与 sim residents 的人口 ${pop_ok:-?} 不一致（回复=${reply}）"
-            fi ;;
-        *)
-            bad "无法识别量词：${first_qty}（回复=${reply}）" ;;
-    esac
+    bad "第 1 步回复的城数/人口没同时对上下读数（要 ${city_ok:-?}座 与 ${pop_ok:-?}人；实际 城数=${city_in_reply:-无} / 人口=${pop_in_reply:-无}）：$(printf '%s' "$reply" | cut -c1-120)"
 fi
 note ''
 

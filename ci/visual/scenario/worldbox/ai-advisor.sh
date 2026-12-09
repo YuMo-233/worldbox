@@ -258,6 +258,29 @@ reply_len_expected() {
     esac
     echo "${n:-0}"
 }
+# 客户端最新一行是不是明说「本轮回复 0 字」——这一轮只有工具调用，模型没吐正文。
+# 这种轮次没有回复可取：切尾兜底抓到的只会是事件文本或状态栏（run10 抓到事件行、
+# run11 抓到「说完了。Enter 继续说。」），读数里直接写明「本轮无文字回复」更干净。
+reply_is_zero() {
+    local f ln
+    f=$(client_log_path)
+    [ -f "$f" ] || return 1
+    ln=$(grep -a '本轮回复\|网络错误' "$f" 2>/dev/null | tail -1)
+    case "$ln" in
+        *本轮回复*) case "$ln" in *'本轮回复 0 字'*) return 0;; esac ;;
+    esac
+    return 1
+}
+# 兜底时唯一还能读到的就是聊天框状态栏；它不是回复正文（「说完了。Enter 继续说。」这种），
+# 记进读数只会误导判据，干脆写成和零字一样的话。
+status_text_or_none() {
+    local st
+    st=$(aui text '#ya-status' 2>/dev/null || true)
+    case "$st" in
+        ''|*"Enter 继续说"*|*"说完了"*) echo '（本轮无文字回复）';;
+        *) echo "$st";;
+    esac
+}
 
 chat_send() {
     ctl_ai
@@ -322,34 +345,38 @@ wait_turn() { # 步骤名 发送前 marker [soft]
             # 有准确字数（want）时走尾部 N 字：字数对上就认，不管切尾法切出什么。
             local want
             want=$(reply_len_expected)
-            echo "want=$want" >>"$trace"
+            echo "want=$want 零字=$(reply_is_zero && echo yes || echo no)" >>"$trace"
             prev_reply=""
-            for k in $(seq 1 20); do
-                if [ "${want:-0}" -gt 0 ]; then
-                    CHAT_REPLY=$(aui ailast "$want" 2>"$OUT/.aui-err" || true)
-                    printf 'k=%s 尾部N法 回复=%s 字 want=%s err=%s\n' "$k" "${#CHAT_REPLY}" "$want" \
-                        "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
-                    if [ "${#CHAT_REPLY}" -ge $((want - 1)) ]; then
+            if reply_is_zero; then
+                # 客户端明说本轮 0 字 = 只交了工具、没有正文。别切尾兜底（会抓到事件文本/状态栏）。
+                CHAT_REPLY='（本轮无文字回复）'
+            else
+                for k in $(seq 1 20); do
+                    if [ "${want:-0}" -gt 0 ]; then
+                        CHAT_REPLY=$(aui ailast "$want" 2>"$OUT/.aui-err" || true)
+                        printf 'k=%s 尾部N法 回复=%s 字 want=%s err=%s\n' "$k" "${#CHAT_REPLY}" "$want" \
+                            "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
+                        if [ "${#CHAT_REPLY}" -ge $((want - 1)) ]; then
+                            aui docdump '#ya-log' >>"$trace" 2>&1 || true
+                            break
+                        fi
+                        sleep 2
+                        continue
+                    fi
+                    CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>"$OUT/.aui-err")
+                    printf 'k=%s 回复=%s 字 稳定前=%s err=%s\n' "$k" "${#CHAT_REPLY}" \
+                        "${#prev_reply}" "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
+                    if [ -n "${CHAT_REPLY// /}" ] && [ "$CHAT_REPLY" = "$prev_reply" ]; then
                         aui docdump '#ya-log' >>"$trace" 2>&1 || true
                         break
                     fi
+                    prev_reply="$CHAT_REPLY"
                     sleep 2
-                    continue
-                fi
-                CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>"$OUT/.aui-err")
-                printf 'k=%s 回复=%s 字 稳定前=%s err=%s\n' "$k" "${#CHAT_REPLY}" \
-                    "${#prev_reply}" "$(head -c 120 "$OUT/.aui-err" 2>/dev/null | tr '\n' ' ')" >>"$trace"
-                if [ -n "${CHAT_REPLY// /}" ] && [ "$CHAT_REPLY" = "$prev_reply" ]; then
-                    aui docdump '#ya-log' >>"$trace" 2>&1 || true
-                    break
-                fi
-                prev_reply="$CHAT_REPLY"
-                sleep 2
-            done
+                done
+            fi
             CHAT_SECONDS=$(( $(date +%s) - t0 ))
             if [ -z "${CHAT_REPLY// /}" ]; then
-                st=$(aui text '#ya-status' 2>/dev/null || true)
-                CHAT_REPLY="$st"
+                CHAT_REPLY=$(status_text_or_none)
                 aui docdump '#ya-log' >>"$trace" 2>&1 || true
             fi
             # 取证：把这一刻的 #ya-log 原文整块存盘（气泡 / 工具行 / 状态栏都在里面），
@@ -365,7 +392,7 @@ wait_turn() { # 步骤名 发送前 marker [soft]
     CHAT_SECONDS=$(( $(date +%s) - t0 ))
     st=$(aui text '#ya-status' 2>/dev/null || true)
     CHAT_REPLY=$(reply_after "$CHAT_SENT" 2>/dev/null)
-    [ -z "${CHAT_REPLY// /}" ] && CHAT_REPLY="$st"
+    [ -z "${CHAT_REPLY// /}" ] && CHAT_REPLY=$(status_text_or_none)
     YA_LOG_SEQ=$((YA_LOG_SEQ + 1))
     aui text '#ya-log' >"$OUT/ya-log-${YA_LOG_SEQ}.txt" 2>/dev/null || true
     note "    诊断（超时）：AI 气泡 ${AI_BEFORE}→$(aui aicount 2>/dev/null || echo '?') 条；#ya-log 原文 ya-log-${YA_LOG_SEQ}.txt"
@@ -447,8 +474,8 @@ note "  世界城数（sim info 抠出来的）：$CITY_COUNT"
 #   ③ 别让模型自己加：说清「照抄、别加减」，否则它会拿世界合计再叠一遍各国行。
 #   ③ 不点名 query_world：它查的是「自己的家底」（AdvisorTools 里的工具描述就是「查自己的家底」），
 #      答案还是自己那 6 座城，多一轮往返纯亏。
-STEP1_ASKED='上下文里有一行以「世界：共」开头，把那一行里的城数和人口照抄出来，不要自己加减：回「N座M人」，别提交计划。'
-STEP1_FOLLOWUP='只看上下文里「世界：共」那一行，写着多少座城、多少人？照抄数字，只回「N座M人」。'
+STEP1_ASKED='上下文里有一行以「世界：共」开头，这是游戏实时写入的数据。把那一行的城数和人口原样照抄，回「N座M人」，不要自己相加，不要提交计划。'
+STEP1_FOLLOWUP='上下文里以「世界：共」开头的那一行就是游戏实时写入的数据，直接照抄：写着多少座城、多少人？只回「N座M人」，不要相加。'
 # 「答对了」的口径：回复里得出现 sim info 的**城数**或 sim residents 的**人口**。
 # 只认这两个数（工单 A2 原文）——军/国数字太小（1、3），run7 就是靠「3」假 PASS 的。
 OK_NUMS=""

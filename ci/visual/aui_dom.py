@@ -55,6 +55,10 @@ PHOTO_BUTTON_ID = "wb-photo-button"
 CHAT_SEND_ID = "ya-send"
 CHAT_INPUT_ID = "ya-input"
 
+# 聊天框底部状态栏（YumoAiUi 的 #ya-status）的文案会被 #ya-log 的 textContent 一起读进来，
+# 切回复时要当截止符，否则「说完了。Enter 继续说。」会被当成模型正文记进读数（run11 第 2/3 步）。
+STATUS_NOISE = ("说完了。Enter 继续说。", "Enter 继续说")
+
 
 class NoServer(Exception):
     pass
@@ -345,7 +349,7 @@ def main(argv):
                         if i >= 0:
                             tail = text[i + len(sent):]
                             cut = len(tail)
-                            for stop in stops:
+                            for stop in list(stops) + list(STATUS_NOISE):
                                 if stop == sent:
                                     continue
                                 j = tail.find(stop)
@@ -367,6 +371,8 @@ def main(argv):
                         candidate = tail
                     else:
                         continue
+                    if candidate in STATUS_NOISE:
+                        candidate = ""
                     if len(candidate) > len(best):
                         best = candidate
                 except RuntimeError:
