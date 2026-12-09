@@ -32,7 +32,6 @@ import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.yumoai.ContextProvider;
 import com.yumo233.yumoai.YumoAi;
-import com.yumo233.yumoai.tool.AiTool;
 import com.yumo233.yumoai.tool.ToolObserver;
 
 import net.minecraft.client.Minecraft;
@@ -48,8 +47,9 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * <p>四件事，全在这一个类里：</p>
  * <ol>
  *   <li><b>上下文</b>：给 yumoai 注册 {@link ContextProvider}，每轮说话前现拼一份自己的局势；</li>
- *   <li><b>工具</b>：进对局（{@code phase == RUNNING}）注册五个工具，离开或对局结束立刻注销 ——
- *       不在局里的时候模型手里不该有能改世界的按钮；</li>
+ *   <li><b>工具</b>：手上有世界快照就注册八个工具，快照没了立刻注销（判据与注册循环见
+ *       {@link AdvisorToolSync}）—— 沙盘也算有快照，所以沙盘里也能查、也能出计划卡；
+ *       真落动作的三个写类工具由服务端 {@code AiActionService} 的 phase 校验挡（沙盘不是对局）；</li>
  *   <li><b>动作</b>：工具在 yumoai 的工作线程上跑，这里把请求排进队列，客户端 tick 再发包
  *       （别在网络线程之外直接碰连接），然后等工作线程等回执；</li>
  *   <li><b>计划确认</b>：宣战 / 背叛不直接发，先记成待确认动作，让模型走 {@code submit_plan} 弹卡片；
@@ -92,7 +92,9 @@ public final class AdvisorClient {
     private static final String KEY_REPORT = "worldbox.diplomacy.report";
 
     private static volatile int selfPolityId;
-    private static boolean toolsOn;
+
+    /** 工具挂没挂、什么时候挂：判据和注册循环都在这个纯类里（单测能直接驱动）。 */
+    private static final AdvisorToolSync TOOLS = new AdvisorToolSync();
 
     private AdvisorClient() {}
 
@@ -123,13 +125,18 @@ public final class AdvisorClient {
     public static void onClientTick(ClientTickEvent.Post event) {
         SimSnapshot snapshot = SimClientState.snapshot();
         selfPolityId = resolveSelfPolity(snapshot);
-        boolean inGame = snapshot != null && snapshot.phase() == SimSnapshot.PHASE_RUNNING;
-        if (inGame != toolsOn) {
-            if (inGame) {
-                registerTools();
-            } else {
-                unregisterTools();
+        // 判据只有「手上有没有快照」：沙盘（phase=IDLE）也有快照，所以沙盘里照样能查、能出计划卡。
+        // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
+        switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot),
+                () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
+            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（8 个）");
+            case UNMOUNTED -> {
+                PENDING_PLAN.set(null);
+                PlanConfirm.clearCredit();
+                MAIL_WATCH.reset();
+                LOGGER.info("[worldbox] 参谋工具已注销");
             }
+            case NONE -> { }
         }
         // 信箱是另一条下行通道：这里也收一份，面板没开时参谋照样读得到、也照样能主动汇报。
         DiplomacyClientState.frame();
@@ -147,31 +154,6 @@ public final class AdvisorClient {
             showMessage(Component.translatable(KEY_REPORT, headline).getString());
             LOGGER.info("[worldbox] 参谋主动汇报新信：{}", headline);
         }
-    }
-
-    private static void registerTools() {
-        if (toolsOn) {
-            return;
-        }
-        for (AiTool tool : AdvisorTools.all(new SnapshotBackend())) {
-            YumoAi.registerTool(tool);
-        }
-        toolsOn = true;
-        LOGGER.info("[worldbox] 参谋工具已注册（8 个）");
-    }
-
-    private static void unregisterTools() {
-        if (!toolsOn) {
-            return;
-        }
-        for (AiTool tool : AdvisorTools.all(new SnapshotBackend())) {
-            YumoAi.unregisterTool(tool.name());
-        }
-        toolsOn = false;
-        PENDING_PLAN.set(null);
-        PlanConfirm.clearCredit();
-        MAIL_WATCH.reset();
-        LOGGER.info("[worldbox] 参谋工具已注销");
     }
 
     private static void flushOutbound() {
@@ -299,8 +281,13 @@ public final class AdvisorClient {
         @Override
         public String worldSummary() {
             SimSnapshot snapshot = SimClientState.snapshot();
-            if (snapshot == null || selfPolityId <= 0) {
+            if (snapshot == null) {
                 return AdvisorContext.NOT_IN_GAME;
+            }
+            if (selfPolityId <= 0) {
+                // 还没建国：不能回「不在对局中」（人明明在世界里），也不该编家底。
+                // 给一句人话顺带指个路，看全局用 query_world(scope=world)。
+                return AdvisorContext.noPolitySummary(snapshot);
             }
             return AdvisorToolArgs.shorten(detailText(snapshot, selfPolityId), MAX_DETAIL_CHARS);
         }
@@ -308,10 +295,11 @@ public final class AdvisorClient {
         @Override
         public String worldOverview() {
             SimSnapshot snapshot = SimClientState.snapshot();
-            if (snapshot == null || selfPolityId <= 0) {
+            if (snapshot == null) {
                 return AdvisorContext.NOT_IN_GAME;
             }
-            // 截断在工具层做（世界总览用宽上限），这里给全文
+            // 截断在工具层做（世界总览用宽上限），这里给全文；
+            // 没有自己的王国时 AdvisorContext 会出「世界共 N 座城」那一版（Item 190）。
             return AdvisorContext.worldOverview(snapshot, selfPolityId);
         }
 

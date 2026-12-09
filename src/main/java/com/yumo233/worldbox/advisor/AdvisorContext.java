@@ -36,8 +36,11 @@ public final class AdvisorContext {
     public static final int MAX_EVENT_LINES = 10;
     /** 整段上下文最多多少字符。 */
     public static final int MAX_CHARS = 1400;
-    /** 没进对局 / 找不到自己的王国时的回话。 */
+    /** 连快照都没有（没进世界 / 掉线）时的回话。 */
     public static final String NOT_IN_GAME = "玩家不在对局中";
+
+    /** 有世界、但自己还没落座（沙盘旁观 / 还没建国）时那一句。 */
+    public static final String NO_POLITY = "你还没有自己的王国";
 
     /** 事件文案怎么变人话：客户端用语言文件，单测给个假的。 */
     public interface EventText {
@@ -61,11 +64,12 @@ public final class AdvisorContext {
         if (snapshot == null) {
             return NOT_IN_GAME;
         }
+        EventText resolver = text == null ? RAW : text;
         PolityInfo self = polity(snapshot, selfPolityId);
         if (self == null) {
-            return NOT_IN_GAME;
+            // 沙盘 / 还没建国：没有「我的城」，但世界本身是看得见的，整段抹掉等于骗模型
+            return renderNoPolity(snapshot, resolver);
         }
-        EventText resolver = text == null ? RAW : text;
 
         String rendered = render(snapshot, self, resolver, MAX_CITY_LINES, MAX_EVENT_LINES);
         if (rendered.length() <= MAX_CHARS) {
@@ -155,7 +159,42 @@ public final class AdvisorContext {
     }
 
     /**
-     * {@code query_world} 的 scope=world 总览（工单：AI 参谋真引擎验收）。
+     * 有世界、但自己还没有王国时的上下文（沙盘旁观 / 还没落座 —— 工单 Item 190）。
+     *
+     * <p>以前这里整段回 {@link #NOT_IN_GAME}，沙盘里参谋就彻底瞎了：明明看得见几十座城、
+     * 几个国家在打，模型手里却只有一句「玩家不在对局中」。现在改成照实说：世界合计一行、
+     * 一句「你还没有自己的王国」、各国一行、最近事件 —— 查询够了，写操作仍由服务端
+     * {@code AiActionService} 的 phase 校验挡住（沙盘不是对局）。</p>
+     *
+     * <p>没有「我的城 / 在外军队 / 各国态度」三块：这些都要先有自己才能算，编不出来也不编。</p>
+     */
+    private static String renderNoPolity(SimSnapshot snapshot, EventText resolver) {
+        List<String> lines = new ArrayList<>();
+
+        List<CityInfo> allCities = snapshot.cities();
+        lines.add("世界：共 " + allCities.size() + " 座城、" + sumPopulation(allCities) + " 人、"
+                + snapshot.polities().size() + " 个国");
+        lines.add(NO_POLITY);
+
+        for (PolityInfo p : snapshot.polities()) {
+            lines.add("各国：#" + p.id() + " " + p.name() + "，城 " + p.cityCount()
+                    + "，人 " + populationOf(snapshot, p.id()) + "，兵 " + p.totalTroops());
+        }
+
+        List<EventInfo> events = snapshot.events();
+        if (!events.isEmpty()) {
+            int from = Math.max(0, events.size() - MAX_EVENT_LINES);
+            for (int i = from; i < events.size(); i++) {
+                EventInfo event = events.get(i);
+                lines.add("最近事件：[第" + event.day() + "天] " + resolver.of(event));
+            }
+        }
+
+        return clamp(String.join("\n", lines));
+    }
+
+    /**
+     * 世界总览（{@code query_world(scope=world)} 的内容，工单 Item 181）。
      *
      * <p>口径与上下文里那行「世界：共 N 座城、M 人、K 个国」一致，外加总兵力与各国一行
      * （#id 名字、城数、人口、兵力、跟我什么关系）。不折行、不砍事件：模型主动要世界总览
@@ -163,6 +202,9 @@ public final class AdvisorContext {
      *
      * <p>兵力取各国 {@code totalTroops()} 之和 —— 与各国那行的「兵」同源，模型把行加起来
      * 就等于合计，不会看出两套数。自己的国家也列一行，标「（我）」。</p>
+     *
+     * <p>没有自己的王国时（沙盘 / 还没落座）不再回 {@link #NOT_IN_GAME}，直接复用
+     * {@link #renderNoPolity} 那一段：世界合计、一句没王国、各国一行、最近事件。</p>
      */
     public static String worldOverview(SimSnapshot snapshot, int selfPolityId) {
         if (snapshot == null) {
@@ -170,7 +212,7 @@ public final class AdvisorContext {
         }
         PolityInfo self = polity(snapshot, selfPolityId);
         if (self == null) {
-            return NOT_IN_GAME;
+            return renderNoPolity(snapshot, RAW);
         }
         List<CityInfo> allCities = snapshot.cities();
         List<CityInfo> myCities = citiesOf(snapshot, selfPolityId);
@@ -199,6 +241,19 @@ public final class AdvisorContext {
     /** 某座城的城策（给 {@code query_world} 用）。 */
     public static CityPolicy policyOf(CityInfo city) {
         return CityPolicy.orDefault(CityPolicy.fromId(city == null ? null : city.policy()));
+    }
+
+    /**
+     * 没有自己的王国时 {@code query_world}（scope=self）该回的那一句人话（工单 Item 190）。
+     *
+     * <p>scope=self 问的是「我的家底」，而玩家还没建国 —— 这时不能只甩一句
+     * {@link #NOT_IN_GAME}（他明明在世界里，看得见城），也不能假装有家底。
+     * 所以说清两件事：你现在没王国、世界有多大，再指一下看全局该用哪个参数。</p>
+     */
+    public static String noPolitySummary(SimSnapshot snapshot) {
+        List<CityInfo> allCities = snapshot.cities();
+        return NO_POLITY + "，目前世界有 " + allCities.size() + " 座城、"
+                + sumPopulation(allCities) + " 人 —— 看全局用 scope=world";
     }
 
     // ---------------------------------------------------------------- 内部
