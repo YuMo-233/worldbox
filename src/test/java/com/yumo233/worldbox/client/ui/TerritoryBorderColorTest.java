@@ -102,17 +102,34 @@ class TerritoryBorderColorTest {
 
     @Test
     void geometryCarriesExactlyTheRequestedNumberOfLayers() {
+        // 直线分割（两城半径 800，宣称区铺满全图、分界是 x≈500 的竖线）：没有台阶拐点，
+        // 两层就是同一批窄条叠两层，四边形数正好两倍（Item 166 的转角角片会多出四边形，
+        // 见本方法后半段的圆盘世界）。
+        TerritoryClaim straight = TerritoryClaim.build(
+                snapshot(city(1, 1, 200, 512, 800), city(2, 2, 800, 512, 800)),
+                (x, z) -> 100, 1024, 66);
+        assertEquals(0, cornerTurns(straight), "直线分割不该有台阶拐点");
+        FarGeometry straightTwo = straight.buildGeometry(TerritoryClaim.Mode.OUTLINE,
+                TerritoryClaim.ALPHA, 2, TerritoryClaim.BORDER_ALPHA);
+        FarGeometry straightOne = straight.buildGeometry(TerritoryClaim.Mode.OUTLINE,
+                TerritoryClaim.ALPHA, 1, TerritoryClaim.BORDER_ALPHA);
+        assertTrue(straightOne.quadCount() > 0, "边界几何不能是空的");
+        assertEquals(straightOne.quadCount() * 2, straightTwo.quadCount(),
+                "直线边界：两层边界的四边形数必须正好是一层的两倍");
+
+        // 圆盘边界（有台阶拐点）：窄条数 S 不变，角片是第 0 层 1 片 + 第 1 层 2 片 = 每拐点 3 片。
+        // 一层 = S + 拐点数，两层 = 2S + 3*拐点数 = 2*一层 + 拐点数。
         TerritoryClaim claim = TerritoryClaim.build(
                 snapshot(city(1, 1, 400, 512, 90), city(2, 2, 600, 512, 90)),
                 (x, z) -> 100, 1024, 66);
-        assertTrue(claim.claimedCells() > 0);
-
+        int turns = cornerTurns(claim);
+        assertTrue(turns > 0, "圆盘边界必须有台阶拐点，不然这条判据测不到角片");
         FarGeometry two = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA,
                 2, TerritoryClaim.BORDER_ALPHA);
         FarGeometry one = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA,
                 1, TerritoryClaim.BORDER_ALPHA);
-        assertTrue(one.quadCount() > 0, "边界几何不能是空的");
-        assertEquals(one.quadCount() * 2, two.quadCount(), "两层边界的四边形数必须正好是一层的两倍");
+        assertEquals(2 * one.quadCount() + turns, two.quadCount(),
+                "两层 = 2 * 一层 + 每个台阶拐点 1 片（第 1 层比第 0 层多一片）");
         assertTrue(borderColors(two).size() >= 2, "双层几何里必须同时出现内层与外层两种颜色");
 
         // 近景 3D 那条路径：只一层、1 格宽、顶点 alpha 拉满（浓度交给 shader 色）
@@ -121,6 +138,57 @@ class TerritoryBorderColorTest {
         assertEquals(one.quadCount(), nearView.quadCount(), "近景只画一层");
         assertEquals(255, (nearView.colors[nearView.quadVerts[0]] >>> 24) & 0xFF,
                 "近景边界顶点 alpha 必须拉满 255（实际浓度由 setShaderColor 给）");
+    }
+
+    @Test
+    void singleLayerBorderTakesTheBrightColorSoTheNearViewSeesIt() {
+        // Item 166：近景 3D 只画一层，没有「内层」可选。取压暗档再乘 0.3 浓度，草地上一根深色
+        // 细线等于看不见（修前云端差分读数：开 3035 / 关 4270 像素，开反而更少）。单层必须取提亮档。
+        TerritoryClaim claim = TerritoryClaim.build(
+                snapshot(city(1, 1, 400, 512, 90), city(2, 2, 600, 512, 90)),
+                (x, z) -> 100, 1024, 66);
+        Set<Integer> bright = new HashSet<>();
+        for (int kingdom : new int[] {0xFF3366CC, 0xFFCC6633}) {
+            bright.add((TerritoryClaim.borderColorInner(kingdom) & 0x00FFFFFF) | (255 << 24));
+        }
+        FarGeometry nearView = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA,
+                1, 255, 1.0F);
+        Set<Integer> used = new HashSet<>();
+        for (int i = 0; i < nearView.colors.length; i++) {
+            int color = nearView.colors[i];
+            assertTrue(bright.contains(color),
+                    "近景单层边界必须是提亮档（顶点 " + i + " = " + Integer.toHexString(color) + "）");
+            used.add(color);
+        }
+        assertEquals(2, used.size(), "两国各自的提亮档都要出现：" + used);
+
+        // 双层不受影响：外层压暗 + 内层提亮。
+        Set<Integer> layers = borderColors(claim.buildGeometry(TerritoryClaim.Mode.OUTLINE,
+                TerritoryClaim.ALPHA, 2, TerritoryClaim.BORDER_ALPHA));
+        for (int kingdom : new int[] {0xFF3366CC, 0xFFCC6633}) {
+            assertTrue(layers.contains(TerritoryClaim.borderColorInner(kingdom)), "双层必须有提亮档：" + layers);
+            assertTrue(layers.contains(TerritoryClaim.borderColorOuter(kingdom)), "双层必须有压暗档：" + layers);
+        }
+    }
+
+    /** {@code 三格同主、一格异己} 的台阶拐点数（和 TerritoryClaim#emitCornerPatches 同一口径）。 */
+    private static int cornerTurns(TerritoryClaim claim) {
+        int turns = 0;
+        for (int vz = 0; vz <= claim.gridHeight(); vz++) {
+            for (int vx = 0; vx <= claim.gridWidth(); vx++) {
+                int nw = claim.ownerAt(vx - 1, vz - 1);
+                int ne = claim.ownerAt(vx, vz - 1);
+                int sw = claim.ownerAt(vx - 1, vz);
+                int se = claim.ownerAt(vx, vz);
+                if ((ne == nw && se == nw && sw != nw && nw != TerritoryClaim.UNCLAIMED)
+                        || (nw == ne && nw == sw && se != nw && nw != TerritoryClaim.UNCLAIMED)
+                        || (nw == sw && nw == se && ne != nw && nw != TerritoryClaim.UNCLAIMED)
+                        || (ne == sw && ne == se && nw != ne && ne != TerritoryClaim.UNCLAIMED)) {
+                    turns++;
+                }
+            }
+        }
+        return turns;
     }
 
     // ------------------------------------------------------------------ 颜色工具

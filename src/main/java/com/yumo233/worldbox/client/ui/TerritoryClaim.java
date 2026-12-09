@@ -608,7 +608,8 @@ public final class TerritoryClaim {
      *
      * @param mode        {@link Mode#FILL} 产填充块 + 边界；{@link Mode#OUTLINE} 只产边界
      * @param fillAlpha   填充 alpha（{@link Mode#OUTLINE} 时忽略）
-     * @param borderLayers 边界层数：2 = 内外双层（沙盘 / 俯瞰），1 = 单层提亮（近景 3D 世界）
+     * @param borderLayers 边界层数：2 = 内外双层（沙盘 / 俯瞰），1 = 单层提亮（近景 3D 世界）；
+     *                     单层没有「内层」可选，取提亮档，否则压暗档在草地上跟地形一个亮度
      * @param borderAlpha 边界 alpha（近景 3D 世界传 255，实际浓度交给绘制时的 shader 色）
      */
     public FarGeometry buildGeometry(Mode mode, int fillAlpha, int borderLayers, int borderAlpha) {
@@ -652,6 +653,9 @@ public final class TerritoryClaim {
                 emitVerticalBorders(out, corners, cornerSide, gx, true, borderLayers, borderAlpha, borderWidth);
                 emitVerticalBorders(out, corners, cornerSide, gx, false, borderLayers, borderAlpha, borderWidth);
             }
+            // 水平段和竖直段只铺自己那一行 / 一列，斜线在转角处两段只差一个点接触，
+            // 拐角那一格见方是空的（斜线看着断断续续，Item 166）。每个拐点补一片角片。
+            emitCornerPatches(out, corners, cornerSide, borderLayers, borderAlpha, borderWidth);
         }
         return out.toGeometry();
     }
@@ -746,7 +750,7 @@ public final class TerritoryClaim {
             for (int layer = 0; layer < layers; layer++) {
                 float za = top ? zEdge + layer * borderWidth : zEdge - layer * borderWidth;
                 float zb = top ? za + borderWidth : za - borderWidth;
-                int color = layer == 0 ? withAlpha(borderColorOuter(argb), borderAlpha)
+                int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
                         : withAlpha(borderColorInner(argb), borderAlpha);
                 out.quad(
                         out.vertex(x0, y0 + BORDER_LIFT, za, color),
@@ -798,7 +802,7 @@ public final class TerritoryClaim {
                 // 条子必须画在「自己这一块」的内侧：左边界向右伸、右边界向左伸。
                 float xa = leftSide ? xEdge + layer * borderWidth : xEdge - layer * borderWidth;
                 float xb = leftSide ? xa + borderWidth : xa - borderWidth;
-                int color = layer == 0 ? withAlpha(borderColorOuter(argb), borderAlpha)
+                int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
                         : withAlpha(borderColorInner(argb), borderAlpha);
                 out.quad(
                         out.vertex(xa, y0 + BORDER_LIFT, z0, color),
@@ -808,6 +812,113 @@ public final class TerritoryClaim {
             }
             gz = end + 1;
         }
+    }
+
+    /**
+     * 转角角片：把「水平段 + 竖直段」在格子拐点处缺的那一块补上。
+     *
+     * <p>斜线量化后是每格错一级的阶梯。拐点 V 四周是三格同主、一格异己（另一个王国或无主）：
+     * 两段边界窄条分别长在异己格的两个直邻格里，各止于 V，于是 V 的对角象限空出
+     * {@code borderWidth²} 见方 —— 窄条之间只剩一个点接触（4 连通断开、斜线发虚）。
+     * 这里给每个这样的拐点在对角格里补一片方角片，两层照窄条的内外错层方向铺。</p>
+     *
+     * <p>高度取对角格四角高在角片实际位置的双线性插值（与填充面的分片平面同源），
+     * 再抬 {@link #BORDER_LIFT}：和两段窄条在 V 处同高，不会悬空、也不会拱进地形。</p>
+     */
+    private void emitCornerPatches(Builder out, int[] corners, int cornerSide, int layers,
+                                   int borderAlpha, float borderWidth) {
+        int grid = this.gridWidth;
+        for (int vz = 0; vz <= grid; vz++) {
+            for (int vx = 0; vx <= grid; vx++) {
+                int nw = neighborOwner(vx - 1, vz - 1);
+                int ne = neighborOwner(vx, vz - 1);
+                int sw = neighborOwner(vx - 1, vz);
+                int se = neighborOwner(vx, vz);
+                // ux / uz：异己格相对拐点的方位（-1 = 西 / 北半边）。
+                int ux;
+                int uz;
+                if (ne == nw && ne == se && sw != nw) {
+                    ux = -1;
+                    uz = 1;
+                } else if (nw == ne && nw == sw && se != nw) {
+                    ux = 1;
+                    uz = 1;
+                } else if (nw == sw && nw == se && ne != nw) {
+                    ux = 1;
+                    uz = -1;
+                } else if (ne == sw && ne == se && nw != ne) {
+                    ux = -1;
+                    uz = -1;
+                } else {
+                    continue;
+                }
+                // 主格（对角格）坐标与底色。
+                int dx = vx - (ux > 0 ? 1 : 0);
+                int dz = vz - (uz > 0 ? 1 : 0);
+                int owner = neighborOwner(dx, dz);
+                if (owner == UNCLAIMED) {
+                    // 凸角：三格无主、一格有主，异己格自己的两条窄条在 V 处本来就接上了。
+                    continue;
+                }
+                int argb = this.baseColors[dz * grid + dx];
+                float vxw = vx * (float) CELL;
+                float vzw = vz * (float) CELL;
+                // 角片铺在异己格的对角象限：沿 -ux / -uz 方向张开。
+                float sx = -ux;
+                float sz = -uz;
+                float cu = dx * (float) CELL;
+                float cv = dz * (float) CELL;
+                int c00 = corners[dz * cornerSide + dx];
+                int c10 = corners[dz * cornerSide + dx + 1];
+                int c01 = corners[(dz + 1) * cornerSide + dx];
+                int c11 = corners[(dz + 1) * cornerSide + dx + 1];
+                for (int layer = 0; layer < layers; layer++) {
+                    int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
+                            : withAlpha(borderColorInner(argb), borderAlpha);
+                    if (layer == 0) {
+                        // 贴着拐点那一格见方：正好补上两段窄条之间那个点接触的缺口。
+                        emitPatchQuad(out, vxw, vxw + sx * borderWidth,
+                                vzw, vzw + sz * borderWidth,
+                                color, cu, cv, c00, c10, c01, c11);
+                        continue;
+                    }
+                    // 第 l 层：把「距边界 bw..(l+1)bw」的一圈补齐，拆成不重叠的两片 ——
+                    // 一片顺着横条的内错方向（跨 x 拉满到 (l+1)bw），一片顺着竖条的内错方向。
+                    float far = (layer + 1) * borderWidth;
+                    float near = layer * borderWidth;
+                    emitPatchQuad(out, vxw, vxw + sx * far,
+                            vzw + sz * far, vzw + sz * near,
+                            color, cu, cv, c00, c10, c01, c11);
+                    emitPatchQuad(out, vxw + sx * near, vxw + sx * far,
+                            vzw, vzw + sz * near,
+                            color, cu, cv, c00, c10, c01, c11);
+                }
+            }
+        }
+    }
+
+    /** 角片四边形：四顶点高度按对角格四角高双线性插值（与填充面同源）。 */
+    private static void emitPatchQuad(Builder out, float x0, float x1, float z0, float z1, int color,
+                                      float cellX, float cellZ, int c00, int c10, int c01, int c11) {
+        int y00 = cornerHeight(x0, z0, cellX, cellZ, c00, c10, c01, c11);
+        int y10 = cornerHeight(x1, z0, cellX, cellZ, c00, c10, c01, c11);
+        int y11 = cornerHeight(x1, z1, cellX, cellZ, c00, c10, c01, c11);
+        int y01 = cornerHeight(x0, z1, cellX, cellZ, c00, c10, c01, c11);
+        out.quad(
+                out.vertex(x0, y00 + BORDER_LIFT, z0, color),
+                out.vertex(x1, y10 + BORDER_LIFT, z0, color),
+                out.vertex(x1, y11 + BORDER_LIFT, z1, color),
+                out.vertex(x0, y01 + BORDER_LIFT, z1, color));
+    }
+
+    /** 单格内双线性取高（越界按 0 / 1 夹住，角片宽度不会超出本格）。 */
+    private static int cornerHeight(float x, float z, float cellX, float cellZ,
+                                    int c00, int c10, int c01, int c11) {
+        float u = Math.max(0F, Math.min(1F, (x - cellX) / CELL));
+        float v = Math.max(0F, Math.min(1F, (z - cellZ) / CELL));
+        float top = c00 + (c10 - c00) * u;
+        float bottom = c01 + (c11 - c01) * u;
+        return Math.round(top + (bottom - top) * v);
     }
 
     /** 替换顶点色的 alpha（几何里边界色默认用 {@link #BORDER_ALPHA}）。 */

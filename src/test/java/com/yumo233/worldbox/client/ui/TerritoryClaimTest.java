@@ -154,8 +154,18 @@ class TerritoryClaimTest {
         FarGeometry geometry = claim.geometry();
 
         assertTrue(claim.claimedCells() > 0, "格中心有高度就能宣称");
+        // Item 166 转角角片是唯一「四边形 x/z 跨度都小于一格」的几何：它的顶点在格内任意位置，
+        // 高度按该格四角双线性内插再抬 BORDER_LIFT，必然夹在两端角高度 + BORDER_LIFT 之间。
+        boolean[] patchVertex = cornerPatchVertices(geometry);
         boolean sawFallback = false;
         for (int i = 0; i < geometry.vertexCount(); i++) {
+            if (patchVertex[i]) {
+                float y = geometry.positions[i * 3 + 1];
+                assertTrue(y >= 90.0F + TerritoryClaim.BORDER_LIFT - 0.02F
+                                && y <= TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT + 0.02F,
+                        "角片内插高度必须夹在两端角之间，实测 y=" + y);
+                continue;
+            }
             float y = geometry.positions[i * 3 + 1];
             if (Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.LIFT)) < 0.02F
                     || Math.abs(y - (TerritoryClaim.FALLBACK_Y + TerritoryClaim.BORDER_LIFT)) < 0.02F) {
@@ -167,6 +177,30 @@ class TerritoryClaimTest {
             }
         }
         assertTrue(sawFallback, "没图的角必须落到兜底高度");
+    }
+
+    /** 标出转角角片的顶点：所在四边形 x/z 跨度都小于一格（窄条与填充面都正好跨一格或更长）。 */
+    private static boolean[] cornerPatchVertices(FarGeometry geometry) {
+        boolean[] patch = new boolean[geometry.vertexCount()];
+        for (int q = 0; q < geometry.quadCount(); q++) {
+            float minX = Float.MAX_VALUE;
+            float maxX = -Float.MAX_VALUE;
+            float minZ = Float.MAX_VALUE;
+            float maxZ = -Float.MAX_VALUE;
+            for (int k = 0; k < 4; k++) {
+                int vertex = geometry.quadVerts[q * 4 + k];
+                minX = Math.min(minX, geometry.positions[vertex * 3]);
+                maxX = Math.max(maxX, geometry.positions[vertex * 3]);
+                minZ = Math.min(minZ, geometry.positions[vertex * 3 + 2]);
+                maxZ = Math.max(maxZ, geometry.positions[vertex * 3 + 2]);
+            }
+            if (maxX - minX < TerritoryClaim.CELL - 1e-3F && maxZ - minZ < TerritoryClaim.CELL - 1e-3F) {
+                for (int k = 0; k < 4; k++) {
+                    patch[geometry.quadVerts[q * 4 + k]] = true;
+                }
+            }
+        }
+        return patch;
     }
 
     @Test

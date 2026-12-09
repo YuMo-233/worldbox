@@ -39,8 +39,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 工单 Item 166 第 8 条照原版取证 —— 高分辨率 3D 世界视图内部色是 {@code _color_clear}（不填色），
  * 只有低分辨率像素地图才填内部色；所以这条近景 3D 路径只出一条 1 格宽、闭合的王国界线。
  * 线宽 1 格（{@code sandbox} 那条路径是双层各 {@link TerritoryClaim#BORDER_WIDTH} 格），
- * alpha 由 {@link #lineOpacity} 按视野缩放插值：贴地 0.3、拉远升到 0.78，近淡远浓，
- * 对应原版 {@code getMapOpacity() = clamp(getCameraScaleZoom()*0.3, 0, 0.78)}。</p>
+ * 颜色取提亮档（这条路径只画一层，{@code buildGeometry(…, 1, 255, 1.0F)} 的单层用的就是内层提亮色），
+ * alpha 由 {@link #lineOpacity} 按视野缩放插值：贴地 {@value #MIN_LINE_OPACITY}、拉远升到 0.78，
+ * 对应原版 {@code getMapOpacity() = clamp(getCameraScaleZoom()*0.3, 0, 0.78)}，只是下限抬高了
+ * （原版口径的 0.3 在草地上看不见，Item 166 实测）。</p>
  *
  * <p>顶点缓冲只在「城的位置 / 半径 / 归属 / 王国色 / 高度图」变了才重建，而且两次重建至少隔
  * {@value #MIN_REBUILD_INTERVAL_MS} 毫秒；平时每帧就是一次 {@code drawWithShader}，没有 CPU 几何开销。
@@ -80,6 +82,13 @@ public final class TerritoryOverlayRenderer {
 
     /** 重建间隔的上限：一次重建太贵（城多）时按上次耗时自适应放宽，最多这么久重建一次。 */
     public static final long MAX_REBUILD_INTERVAL_MS = 5000L;
+
+    /**
+     * 边界线浓度的下限（Item 166）：贴地 zoom=1 时原版口径只给 0.3，近景那根 1 格宽的线
+     * 在草地上等于没画（云端开/关差分读数「开 3035 / 关 4270 像素」）。抬到 0.62 后同一个
+     * 场景开 &gt; 关；拉远仍按 {@code zoom*0.3} 升到 0.78 上限。
+     */
+    public static final float MIN_LINE_OPACITY = 0.62F;
 
     private static MeshUploader.MeshHandle handle;
     private static long builtSignature = Long.MIN_VALUE;
@@ -160,15 +169,19 @@ public final class TerritoryOverlayRenderer {
      * 边界线不透明度：照原版 {@code getMapOpacity() = clamp(zoom*0.3, 0, 0.78)}，
      * {@code zoom = clamp(视野半高 / 20, 1, 30)}（原版是 {@code clamp(orthographicSize/20, 1, 30)}）。
      *
-     * <p>视野半高取 {@link ProjectionMorph#viewHalfHeight}：贴地时被夹到最小值 8 格 ⇒ zoom = 1 ⇒ 0.3，
+     * <p>视野半高取 {@link ProjectionMorph#viewHalfHeight}：贴地时被夹到最小值 8 格 ⇒ zoom = 1，
      * 相机爬高后半高变大 ⇒ 一路升到 0.78 上限。线色顶点自带的 alpha 是 255（见 {@link #rebuild}），
      * 所以这里乘出来的就是最终 alpha，拉满正好是 0.78。</p>
+     *
+     * <p>下限 0.3 → {@value #MIN_LINE_OPACITY}（Item 166）：近景贴地整条线只有 0.3 浓度，
+     * 王国色再怎么提亮也被草地吃掉（云端差分读数「开 3035 / 关 4270 像素」，开了反而更少）。
+     * 0.62 是修后实测能稳压关掉那一帧的下限，拉远仍按 zoom*0.3 升到 0.78。</p>
      */
     static float lineOpacity(Minecraft minecraft, double cameraY) {
         double halfHeight = ProjectionMorph.viewHalfHeight(cameraY, FarTerrainClient.seaLevel(),
                 LiveFov.fovY(minecraft));
         float zoom = (float) Math.max(1.0, Math.min(30.0, halfHeight / 20.0));
-        return Math.max(0.0F, Math.min(0.78F, zoom * 0.3F));
+        return Math.max(MIN_LINE_OPACITY, Math.min(0.78F, zoom * 0.3F));
     }
 
     /** 城的坐标 / 半径 / 归属 / 王国色 + 棋盘尺寸 + 高度图版本，任一变化都要重建。 */
