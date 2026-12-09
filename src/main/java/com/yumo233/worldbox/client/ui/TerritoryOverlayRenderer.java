@@ -158,6 +158,11 @@ public final class TerritoryOverlayRenderer {
             RenderSystem.disableCull();
             UPLOADER.draw(handle, modelView, event.getProjectionMatrix(), shader);
         } finally {
+            // Item 193：shaderColor 是全局状态（RenderSystem.shaderColor，默认 {1,1,1,1}），之后画的所有东西
+            // 都还会再乘它一遍 —— GUI 的文字、面板、按钮全在 AFTER_LEVEL 之后画，还回去之前整层 GUI
+            // 就被乘上这里的 opacity（拉满 0.78），玩家看到的是「面板和字全变淡」。放 finally：几何上传
+            // 抛异常也要还。兄弟类 TerritoryArtLayer / WarArtLayer 写的是 (1,1,1,1)，所以它们不用还。
+            RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);
             RenderSystem.disableBlend();
