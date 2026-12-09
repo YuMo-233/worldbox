@@ -120,7 +120,8 @@ public final class NameplateRenderer {
     /**
      * 一块要画的牌子：世界位置 + 牌面内容。
      *
-     * @param plateWidth 飘带宽度（牌面像素），按本块牌的文字长度算出来（{@link #plateWidthFor}）
+     * @param plateWidth 飘带宽度（牌面像素），按本块牌的文字长度算出来
+     *                  （{@link NameplateTextLayout#bannerWidth}，{@code collect} 里算）
      */
     private record Plate(int kind, int id, int polityId, String name, int plateWidth,
             int population, int troops, String targetName, boolean capital, boolean selected,
