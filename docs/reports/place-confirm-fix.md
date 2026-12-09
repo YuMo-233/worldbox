@@ -47,7 +47,8 @@ String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
 **没冲突但一并核过兼容性的两处**：
 
 - `client/ui/AuiHud.java`、`worldbox/pages/hud/hud.css` 与 master 无冲突、纯增量：前者只加 `PROBE_ONLY_PATHS = List.of(YumoAiUi.HUD_PATH)`（**只进 `RECT-` dump、不进缩放补偿**，不去动别人的文档）、`rootIds()` 的 place 与 yumoai HUD 分支、`RECT-PLATES`/`RECT-PLATE` 名牌矩形；后者只加 `.wb-place .wb-hint` 的换行块。
-- **yumoai 升版兼容**：master `5d121f7 升 yumoai 1.1.8`（`build.gradle:198`、`build.yml:34 YUMOAI_REF=6f656e3`）。把 1.1.8 的 jar 解出来核过：`yumoai-ai/pages/chat-hud.html` 结构不变（`#ya-hud-panel > #ya-hud-log + #ya-hud-hint`）、`chat.css:740-750` 的 `#ya-hud-hint` 仍是 `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`、`--ya-hud-w:320px` / `--ya-hud-bottom:26px` / `--ya-surface:#0e1013` 全部不变 → `EngineHintGuard` 的换行兜底仍然必要且仍然适配（yumoai 只对 hint 做 `setTextContent`、不写它的 inline 样式，所以那 5 条样式不会被冲掉），`EngineHintLayout.hintWidth(guiWidth) = max(1, min(320, guiWidth−8) − 14)` 的口径也不变（427→306）。`YumoAiUi.HUD_PATH` 常量仍在，`PROBE_ONLY_PATHS` 编译与探针都通。
+- **yumoai 升版兼容**：master `5d121f7 升 yumoai 1.1.8`（`build.gradle:198`、`build.yml:34 YUMOAI_REF=6f656e3`）。`git diff origin/master...HEAD -- build.gradle .github/workflows/build.yml .github/workflows/visual-spike.yml` 输出为空，**没有回退任何 1.1.8 的东西**。把 1.1.8 的 jar 解出来核过：`yumoai-ai/pages/chat-hud.html` 结构不变（`#ya-hud-panel > #ya-hud-log + #ya-hud-hint`）、`chat.css:740-750` 的 `#ya-hud-hint` 仍是 `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`、`--ya-hud-w:320px` / `--ya-hud-bottom:26px` / `--ya-surface:#0e1013` 全部不变 → `EngineHintGuard` 的换行兜底仍然必要且仍然适配（yumoai 只对 hint 做 `setTextContent`、不写它的 inline 样式，所以那 5 条样式不会被冲掉），`EngineHintLayout.hintWidth(guiWidth) = max(1, min(320, guiWidth−8) − 14)` 的口径也不变（427→306）。`YumoAiUi.HUD_PATH` 常量仍在，`PROBE_ONLY_PATHS` 编译与探针都通。
+- **hint 形态按上游 chat.css 调整**（`bcfaae9`）：1.1.8 引入 `body.form-persistent-*` 形态类，`persistent-micro` 时 `#ya-hud-hint{display:none}`（`chat.css:789`），427×240 即落此形态。场景脚本 `ci/visual/scenario/worldbox/place-confirm-look.sh` 改为按 `#ya-hud-panel` 高判形态（22/52/104），micro 时断言面板本体并显式 SKIP，不再把「读不到矩形」判红。
 
 改后的分支历史：`503fc09`（冲突解决后重写）→ 11 个取图/报告提交 → `15bb5f4`。
 
@@ -104,7 +105,13 @@ master `5d121f7 升 yumoai 1.1.8` 给 HUD 加了「覆盖层形态」：`Overlay
 
 本轮 guiScale=2（视口 427×240）落在 micro：`#ya-hud-panel=(10.0,192.0,176.0,22.0)`、`#ya-hud-hint` 无矩形。这不影响本工单的修复（`EngineHintGuard` 只在提示行存在时给它开换行；micro 下提示行不存在，也就没有「被裁」可谈），但 **G-PCF-05 不能再把「读不到 hint 矩形」当 FAIL** —— 那是上游设计，不是本分支缺陷。场景脚本据此改为：先按 `#ya-hud-panel` 高（22/52/104）判形态，micro 时断言面板本体在视口内、不压 `#selpanel`/`#panel`，并显式记 SKIP 说明提示行为什么不可见；`G-PCF-05b` 在 micro 下改验面板本体底色像素（`bg_ratio=0.7508 ≥ 0.60`，`diff_gt=3860`），文字像素判据记 SKIP（micro 只有图标/计数）。**未改窗口尺寸、未新增取证命令口**。
 
-代价（如实记）：`#ya-hud-hint` 在 full/compact 形态下的「长文案折成多行」这次没在云端取到像素证据；`EngineHintLayoutTest` 的 7 条纯算术用例（宽度上限、包含性、不越界）照旧覆盖。要补像素证据得在 guiScale=1（视口 854×480）再跑一组，属于加验，未做。
+代价与兜底（协调者 2026-12-09 拍板：接受这处 SKIP，不改窗口尺寸补拍）：`#ya-hud-hint` 在 micro 形态下按上游设计不画，没有可触发的长文案运行态可拍，所以 427×240 这一档拿不到「长文案折成多行」的像素证据。但 C 条「引擎提示不被切边、不压面板」的核心证据不在云端像素，而在 `EngineHintLayoutTest` 的 7 条纯算术用例：
+
+- `hintWidth` 扫 `17..2000` 每一个视口宽，逐条断言 `width <= vw − 22`（VIEWPORT_INSET）、`width <= 306`（面板内容宽）、`width >= 1`；
+- 7 组典型视口 `{427×240, 480×270, 640×360, 854×480, 960×540, 1280×720, 1920×1080}` 逐条断言提示矩形 `staysInsidePanel`、右缘不越视口、上下不越视口；
+- 反例 `fixedPositionHintIsOutsidePanel` 钉住「钉在视口底部的老提示」`staysInsidePanel == false`，防止把「提示在面板外」误判成通过。
+
+云端 15 条断言也覆盖了面板本体在视口内、不压 `#selpanel`/`#panel`、`bg_ratio=0.7508`。所以这处 SKIP 是「上游形态不画」，不是本分支缺陷，也不放宽任何判定。
 
 ### 已知（如实记，不 overclaim）
 
