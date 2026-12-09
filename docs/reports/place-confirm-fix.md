@@ -1,7 +1,7 @@
 # 放置确认框观感修复 + 云端重拍三连（工单 worldbox-place-confirm-fix）
 
 交付日期：2026-12-09。分支 `YuMo-233/place-confirm-fix`（基于 `origin/master` cecaa2b，**未合并**）。
-三处缺陷各修一处、重拍三连一张不缺，门禁 G-PCF-01..06（含 05b 像素证明）全绿，云端 run 48202216649 全 PASS。
+三处缺陷各修一处、重拍三连一张不缺，门禁 G-PCF-01..06（含 05b 像素证明）全绿，云端 run 48205815295 全 PASS。
 
 ## 一句话
 
@@ -38,7 +38,7 @@
 - `PlacementConfirmHud` 每 tick 调用，位移量写进 inline `bottom`、按钮命中矩形用 `AuiSwitch.setFallbackShift` 随动（命中点与画面一致）。
 - 兜底路径同步让位，兜底按钮命中矩形用同一位移。
 - 次选（名牌不画/降透明）没采用：名牌要让玩家认出自己在哪座城旁边，隐藏它等于把确认框的可读性也丢了。
-- 实测（run 48202216649）：确认框默认 top=139、名牌云起城 rect=(165.0, 154.3, 97.0, 26.2)，确认框让位后 top=101（上移 38px），与名牌相交=0，横向不动。
+- 实测（run 48205815295）：确认框默认 top=139、名牌云起城 rect=(165.0, 154.3, 97.0, 26.2)，确认框让位后 top=101（上移 38px），与名牌相交=0，横向不动。
 
 ## C. 引擎提示不压面板、不被切
 
@@ -61,7 +61,7 @@
 - `EngineHintLayout`：`hintWidth(int guiWidth) = max(1, min(320, guiWidth−8) − 14)`（427→306、336→306、100→78、20→1），`panelBox(...)`、`staysInsidePanel(...)` 做纯算术校验；旧的 `hintBox/HINT_LEFT/HINT_BOTTOM/HINT_MAX_HEIGHT` 已删。
 - 红线照旧：只碰 hint 自己，不动 `#ya-hud-panel`/`#ya-hud-log`，不动 `hud.css` 的 `#eventlog`/`#selpanel`/`#panel` 宽度规则，不碰 `OverlayBudget.java`（item 160 的）。yumoai 每 tick 只对 hint 做 `setTextContent`、不写它的样式，所以这里的 inline 不会被冲掉。
 
-### 实测（run 48202216649）
+### 实测（run 48205815295）
 
 - `#ya-hud-hint=(17.0, 194.0, 306.0, 15.0)`、`#ya-hud-panel=(10.0, 162.0, 320.0, 52.0)`（面板为 hint 向上长高了 18px）。
 - 宽 306.0 ≤ 411.0；右缘 323.0 ≤ 427；**四缘都在面板内**（`staysInsidePanel` 断言 = 1）；与 `#panel` 相交 = 0（本帧 `#panel=(0,0,0,0)`，未显示，只记读数）、`#selpanel` 本帧无矩形。
@@ -72,16 +72,16 @@
 
 本轮云端跑的是 yumoai runtime 的 `STARTING` 分支（反编译 `YumoAiUi.hudHint()`：`state==STARTING` 直接返回短句），截图里那条 hint 的文字 bbox 只有 106×18 物理像素（53×9 GUI 像素，约 5~6 个字），**不是**「没找到本地模型引擎…」那段上百字的长文案；也就是说**「长文案折成多行」这条路径在本次截图里没被复现**，被证明的是「hint 真的被画出来了、且留在面板流里、不越界」。长文案的换行由布局口径保障（hint 宽度 = 面板内容宽、`white-space:normal` + `break-all`、列向 flex 高度 auto 向上长），单测覆盖了宽度与包含性，但没有像素级的「三行文字」图。要拍到长文案得让 runtime 走到 `state != READY && source == NONE` 的分支，本次场景没触发，也没为它加任何取证命令口（工单禁止）。
 
-## D. 重拍放置三连（云端，run 48202216649）
+## D. 重拍放置三连（云端，run 48205815295）
 
 场景 `ci/visual/scenario/worldbox/place-confirm-look.sh`：进沙盘 → 手动开局暂停 → 点候选格挑地形后 `settle` 造「云起城」→ 落点钉死（离中心 50 格、离城 130 格）→ 俯视机位（城的牌投到确认框那条横带）→ 出确认框取数拍图 → tap 确定 → 拍确认后 → 新城近景拍图。
 
 - 云端 artifact 三张（854×480，nonblack=1.0000）：
-  1. 确认框：`shots/place-look-confirm.png`（unique=10343, brightness=78.82）
+  1. 确认框：`shots/place-look-confirm.png`（unique=10344, brightness=78.82）
   2. 点确定后：`shots/place-look-confirmed.png`（unique=7794, brightness=73.99，城数 1→2、部落数 1→2）
-  3. 近景新部落：`shots/place-look-house.png`（unique=19592, brightness=76.66）
+  3. 近景新部落：`shots/place-look-house.png`（unique=19444, brightness=76.61）
 - 本机回看拷贝（gitignore、不入仓）：`docs/debug_shots/place-confirm-fix-20261209/{place-look-confirm.png, place-look-confirmed.png, place-look-house.png}`。
-- 一轮总耗时 143.3s（环境 26.5 / 构建 31.9 / 客户端启动 14.4 / 拍图 67.2 / 收尾 3.1）。
+- 一轮总耗时 178.4s（环境 42.0 / 构建 43.4 / 客户端启动 18.4 / 拍图 71.4 / 收尾 3.1）。
 
 ## 门禁复跑
 
@@ -93,9 +93,9 @@
 | G-PCF-04 | 云端名牌矩形 + `PlacementHudLayoutTest` 让位 4 条 | 2 块名牌与确认框相交=0；确认框因让位 top=139→101 |
 | G-PCF-05 | 云端 `#ya-hud-hint`/`#ya-hud-panel` 矩形 + `EngineHintLayoutTest`（7 条） | 宽 306.0 ≤ 411.0；右缘 323 ≤ 427；hint 四缘在面板内=1；与 `#panel` 相交=0 |
 | G-PCF-05b | 云端 `png_stats.py --band`（hint 带内像素统计） | `bg_ratio=0.8916 ≥ 0.60`、`diff_gt=1991 ≥ 30`（文字真画出来了） |
-| G-PCF-06 | 云端 run 48202216649 | 三张图 artifact + run id + 路径（见上） |
+| G-PCF-06 | 云端 run 48205815295 | 三张图 artifact + run id + 路径（见上） |
 
-云端断言原文（run 48202216649）关键读数：
+云端断言原文（run 48205815295）关键读数：
 
 ```
 视口：vw=427 vh=240
