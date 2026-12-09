@@ -118,7 +118,7 @@ gh workflow run visual.yml --ref YuMo-233/photo-shots \
 
 - PR #35（已合入 master `4aab7e0`）：https://github.com/YuMo-233/worldbox/pull/35
 - 云端取证 run：https://github.com/YuMo-233/worldbox/actions/runs/48195967163（head `e42b6b0`，scene `worldbox/photo-pin`，32 PASS / 0 FAIL，artifact `visual-worldbox-80`）；同参数的早一轮 run 48193331418（head `9432ab6`）29 PASS / 0 FAIL，差的是 G265 那三条像素判据当时还没加。
-- PR #52（build `pass`；game-test 结果见 PR 页）：https://github.com/YuMo-233/worldbox/pull/52
+- PR #52：https://github.com/YuMo-233/worldbox/pull/52 —— run 48197791311 `build` pass（49s）+ `game-test` pass（3m44s）
 - 早前 run 48040405089（head `4ec5894`，`build` + `game-test` 双绿）、run 48035697831（head `5f006b4`，仅 1.1.5 依赖升级）同样两绿。
 
 ## 提交链
