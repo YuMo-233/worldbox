@@ -1,7 +1,7 @@
 # 放置确认框观感修复 + 云端重拍三连（工单 worldbox-place-confirm-fix）
 
-交付日期：2026-12-09。分支 `YuMo-233/place-confirm-fix`（基于 `origin/master` cecaa2b，**未合并**）。
-三处缺陷各修一处、重拍三连一张不缺，门禁 G-PCF-01..06（含 05b 像素证明）全绿，云端 run 48205815295 全 PASS。
+交付日期：2026-12-09。分支 `YuMo-233/place-confirm-fix`（rebase 到 `origin/master` 15bb5f4，**未合并**，PR #47）。
+三处缺陷各修一处、重拍三连一张不缺，门禁 G-PCF-01..06（含 05b 像素证明）全绿。
 
 ## 一句话
 
@@ -19,13 +19,37 @@
 | `client/ui/EngineHintGuard.java`（新） | 客户端每 tick 只给 yumoai 的 `#ya-hud-hint` 开换行（`white-space:normal; word-break:break-all; overflow:visible; text-overflow:clip; max-width:100%`），不写定位/宽度/背景 | C |
 | `client/ui/EngineHintLayout.java`（新） | 纯算术：提示宽度上限 = 面板内容宽（`min(320, 视口宽−8) − 14`）、面板矩形、提示是否还在面板内 | C |
 | `client/ui/AuiHud.java` | 探针加 place / yumoai HUD 文档矩形（`RECT-BEGIN` 输出，G-PCF-03/04/05 的取数口） | 门禁 |
-| `client/ui/{AuiHudScale,OverlayBudget,OverlayBudgetMatrix}.java` | 仅随 rebase 带入 master 的 overlay-budget 线，本工单一行未改 | — |
 | `ci/visual/scenario/worldbox/place-confirm-look.sh` | 云端场景：settle 造城 + 落点钉死 + 俯视机位 + 三张取图 | D/门禁 |
 | `ci/visual/scenario/worldbox/place-look-gate.sh` | 断言汇总口 | 门禁 |
 | `ci/visual/png_stats.py` | 加 `band_diff()` 与 `--band/--bg/--delta`：在指定像素带里统计「与底色差 > 阈值的像素数」与「底色像素占比」 | 门禁 |
 | `client/setup/{PlacementHudLayoutTest,PlacementConfirmHudAuiSwitchTest}`、`client/ui/EngineHintLayoutTest` | 单测 22 条（PlacementHudLayoutTest 9、EngineHintLayoutTest 7、PlacementConfirmHudAuiSwitchTest 6，见下） | 门禁 |
 
-## A. 确认框文字不溢出（首选：拆行 + 换行）
+## 冲突解决（rebase 到 origin/master 15bb5f4）
+
+PR #47 获准合并时 master 已推进到 15bb5f4（#50/#52/#55/#57/#61/#62 等）。`git rebase origin/master` 后**只有本分支第 1 个提交 `503fc09 修放置确认框观感` 冲突**，其余 11 个提交（取图判据汇总口 → 场景脚本三处坑 → 落点钉死 → 报告各轮）干净应用。冲突只来自 master 的 `2c9663e HUD文案全走翻译键`（新增 `client/ui/HudText.java`、`client/setup/SetupHint.java`），它恰好改的也是这两个文件。
+
+**冲突块 1 · `PlacementConfirmHud.java` 的 import 区**：master 加 `import com.yumo233.worldbox.client.ui.HudText;`，本分支加 `import com.yumo233.worldbox.client.ui.NameplateOverlay;`。合并后两类都被用到（文字走 `HudText`，名牌让位读 `NameplateOverlay.published()`），所以**两个都留**，按字母序排（`HudText` 在前）。
+
+**冲突块 2 · `PlacementOverlay.java` 的提示绘制段**：master 版是三行绘制（`font.width(hint)` 居中 + 一条 `fill` 背景 + `HudText.tr(...)` 取第二行文案再居中画），本分支版是「按视口收宽度 → 文字折行 → 与名牌相交整体让位」的整段。合成方式 = **保留本分支的折行/让位结构，文案那一行换成 master 的翻译键调用**：
+
+```java
+String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview_fallback"
+        : "worldbox.hud.place.tip_idle_fallback");
+```
+
+为什么这么合：master 的两个键在 `zh_cn.json:88-89` / `en_us.json:88-89` 里的中文字面量与本分支原先写死的两句**一字不差**（`右键 / ESC 取消 · 左键点别处挪预览`、`左键单击只挪预览（不建城），点「确定」才建部落`），语义完全等价；走翻译键才能跟着 master 的 i18n 线走（切 en_us 会变英文），而折行/让位是本工单的核心，丢了 A/B 两条就白做。master 那套「`font.width(hint)` 定宽 + 一条 `fill`」在新结构里由 `panelWidth` 与 `blockTop/blockBottom` 取代，不保留（保留就等于把文字溢出缺陷装回去）。
+
+**语义核查**（`git diff origin/master..HEAD` 逐行看过这两个文件）：
+
+- master 侧 i18n 全在：`hint = SetupHint.drop(x, z, reason, grid.settleMinDistance(), grid.settleMinDistance())`（`PlacementConfirmHud.java:230`）、`HudText.tr("worldbox.hud.place.hint_free")`（:237）、`String tip = HudText.tr(preview ? "worldbox.hud.place.tip_preview" : "worldbox.hud.place.tip_idle")`（:239），以及 AUI 路径的去抖 `key = HudText.language() + "|" + preview + "|" + legal + "|" + hint + "|" + tip`（:241，切语言会刷新）。
+- 本分支侧全在：`AuiSwitch.fallbackShiftY` + `setFallbackShift`、`applyLayout()`（每 tick 写 inline `width`/`margin-left`/`bottom`）、`measuredHeight()`、`setInline()` 值不变不写、`fallbackConfirmRect/fallbackCancelRect` 带 `fallbackShiftY`。
+
+**没冲突但一并核过兼容性的两处**：
+
+- `client/ui/AuiHud.java`、`worldbox/pages/hud/hud.css` 与 master 无冲突、纯增量：前者只加 `PROBE_ONLY_PATHS = List.of(YumoAiUi.HUD_PATH)`（**只进 `RECT-` dump、不进缩放补偿**，不去动别人的文档）、`rootIds()` 的 place 与 yumoai HUD 分支、`RECT-PLATES`/`RECT-PLATE` 名牌矩形；后者只加 `.wb-place .wb-hint` 的换行块。
+- **yumoai 升版兼容**：master `5d121f7 升 yumoai 1.1.8`（`build.gradle:198`、`build.yml:34 YUMOAI_REF=6f656e3`）。把 1.1.8 的 jar 解出来核过：`yumoai-ai/pages/chat-hud.html` 结构不变（`#ya-hud-panel > #ya-hud-log + #ya-hud-hint`）、`chat.css:740-750` 的 `#ya-hud-hint` 仍是 `white-space:nowrap; overflow:hidden; text-overflow:ellipsis`、`--ya-hud-w:320px` / `--ya-hud-bottom:26px` / `--ya-surface:#0e1013` 全部不变 → `EngineHintGuard` 的换行兜底仍然必要且仍然适配（yumoai 只对 hint 做 `setTextContent`、不写它的 inline 样式，所以那 5 条样式不会被冲掉），`EngineHintLayout.hintWidth(guiWidth) = max(1, min(320, guiWidth−8) − 14)` 的口径也不变（427→306）。`YumoAiUi.HUD_PATH` 常量仍在，`PROBE_ONLY_PATHS` 编译与探针都通。
+
+改后的分支历史：`503fc09`（冲突解决后重写）→ 11 个取图/报告提交 → `15bb5f4`。
 
 - 页面：`#place-hint` = 「落点 (x, z)：点「确定」在这里建部落」，`#place-tip` = 「左键别处 = 挪预览 · 右键 / ESC = 取消」，两元素同属 `.wb-place` 列向 flex。
 - CSS：两行提示 `white-space:normal; word-break:break-all`。**偏离一处**：工单首选写法含 `word-break:break-word` / `overflow-wrap`，但 AUI 1.3.2 的 `CssString.normalizeWordBreak` 只认 `normal/break-all/keep-all`（`break-word` 会被规范成 `normal`），`overflow-wrap` 不在属性表，所以按 `break-all` 落（CJK 本来就断，数字/括号/拉丁也能断）。

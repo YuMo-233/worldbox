@@ -288,15 +288,42 @@ else
   done
 fi
 
-echo "== 断言 G-PCF-05：yumoai 引擎提示宽 ≤ 视口宽−16、在面板内、与面板不重叠 =="
+echo "== 断言 G-PCF-05：yumoai 引擎提示不越出视口、不压世界面板 =="
 YHX=$(rect_field "el=#ya-hud-hint " x); YHY=$(rect_field "el=#ya-hud-hint " y)
 YHW=$(rect_field "el=#ya-hud-hint " w); YHH=$(rect_field "el=#ya-hud-hint " h)
 YPX=$(rect_field "el=#ya-hud-panel " x); YPY=$(rect_field "el=#ya-hud-panel " y)
 YPW=$(rect_field "el=#ya-hud-panel " w); YPH=$(rect_field "el=#ya-hud-panel " h)
 note "  引擎提示 #ya-hud-hint=($YHX,$YHY,$YHW,$YHH)"
 note "  引擎提示底框 #ya-hud-panel=($YPX,$YPY,$YPW,$YPH)"
-if [ -z "$YHW" ]; then
-  note "FAIL G-PCF-05 读不到 #ya-hud-hint 矩形（云端应有引擎提示横幅，见工单 C 条）"
+# yumoai 1.1.8（master 5d121f7 升版）起 HUD 有「覆盖层形态」，提示行只在 compact / full 里存在：
+#   chat.css:789  body.form-persistent-micro #ya-hud-hint { display: none }
+# 形态由 OverlayBudget.budget(PERSISTENT, guiVw, guiVh) 定，固定高：22=micro / 52=compact / 104=full。
+# 427×240（854×480 窗口 guiScale=2）落在 persistent-micro，提示行**按上游设计不画** ——
+# 这不是本工单的缺陷，也不能拿「读不到矩形」直接判红；改成：先判形态，micro 时断言面板本体
+# （在视口内、不压 #selpanel/#panel），并显式记 SKIP 说明提示行为什么不在。
+YFORM=unknown
+case "$YPH" in
+  22.0|22) YFORM=micro ;;
+  52.0|52) YFORM=compact ;;
+  104.0|104) YFORM=full ;;
+esac
+note "  引擎提示形态=$YFORM（按 #ya-hud-panel 高判：22/52/104）"
+if [ -z "$YHW" ] && [ "$YFORM" = micro ]; then
+  note "SKIP 引擎提示行：yumoai 1.1.8 在 persistent-micro 形态按设计不画（chat.css:789），本帧只验面板本体"
+  assert_num "引擎面板左缘不越视口" "$YPX" 0 ">="
+  assert_num "引擎面板右缘不超视口" "$(awk -v a="$YPX" -v b="$YPW" 'BEGIN{printf "%.1f", a+b}')" "$VW" "<="
+  assert_num "引擎面板下缘不超视口" "$(awk -v a="$YPY" -v b="$YPH" 'BEGIN{printf "%.1f", a+b}')" "$VH" "<="
+  assert_num "引擎面板宽 ≤ 视口宽−16" "$YPW" "$(awk -v v="$VW" 'BEGIN{printf "%.1f", v-16}')" "<="
+  for sel in "#selpanel" "#panel"; do
+    sx=$(rect_field "el=$sel " x); sy=$(rect_field "el=$sel " y)
+    sw=$(rect_field "el=$sel " w); sh=$(rect_field "el=$sel " h)
+    if [ -z "$sw" ] || [ "$sw" = 0 ]; then note "  $sel 本帧没有矩形（面板未显示，只记读数）"; continue; fi
+    hit=$(overlap "$YPX" "$YPY" "$YPW" "$YPH" "$sx" "$sy" "$sw" "$sh")
+    note "  $sel=($sx,$sy,$sw,$sh) 与引擎面板相交=$hit"
+    assert_num "引擎面板与 $sel 无交叠" "$hit" 0 "="
+  done
+elif [ -z "$YHW" ]; then
+  note "FAIL G-PCF-05 读不到 #ya-hud-hint 矩形（形态=$YFORM，此形态下提示行应当存在，见工单 C 条）"
   VERDICT=1
 else
   assert_num "引擎提示宽 ≤ 视口宽−16" "$YHW" "$(awk -v v="$VW" 'BEGIN{printf "%.1f", v-16}')" "<="
@@ -343,19 +370,32 @@ band_line() { # png gx gy gw gh → png_stats.py --band 的整行输出
 }
 band_field() { echo "$1" | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2; }
 if [ -n "$YHW" ] && [ -f "$HERE/../../png_stats.py" ]; then
+  BRECT="$YHX $YHY $YHW $YHH"; BWHAT=提示带
+elif [ "$YFORM" = micro ] && [ -n "$YPW" ] && [ -f "$HERE/../../png_stats.py" ]; then
+  # micro 形态没提示行：退一步验面板本体——带里必须是 #0e1013 实底（面板真画出来了），
+  # 不验文字像素（micro 只留图标/计数，字少，判文字像素会和字体渲染耦合）。
+  BRECT="$YPX $YPY $YPW $YPH"; BWHAT=micro面板带
+  note "  micro 形态：跳过提示行像素证明，改验面板本体底色"
+fi
+if [ -n "${BRECT:-}" ]; then
   BSCALE=$(echo "$RECT_LINE" | grep -oE 'guiScale=[0-9.]+' | cut -d= -f2)
   BSCALE=${BSCALE:-1}
-  BX=$(awk -v a="$YHX" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
-  BY=$(awk -v a="$YHY" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
-  BW=$(awk -v a="$YHW" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
-  BH=$(awk -v a="$YHH" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  read -r RX RY RW RH <<<"$BRECT"
+  BX=$(awk -v a="$RX" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BY=$(awk -v a="$RY" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BW=$(awk -v a="$RW" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
+  BH=$(awk -v a="$RH" -v s="$BSCALE" 'BEGIN{printf "%.0f", a*s}')
   BLINE=$(band_line "$OUT/place-look-confirm.png" "$BX" "$BY" "$BW" "$BH")
-  note "  提示带（物理像素）=($BX,$BY,$BW,$BH) guiScale=$BSCALE"
-  note "  提示带读数：$BLINE"
-  assert_num "提示带内底色 #0e1013 占比 ≥ 0.60（面板真画在这儿）" "$(band_field "$BLINE" bg_ratio)" 0.60 ">="
-  assert_num "提示带内与底色差>40 的像素数 ≥ 30（文字真画出来了）" "$(band_field "$BLINE" diff_gt)" 30 ">="
+  note "  $BWHAT（物理像素）=($BX,$BY,$BW,$BH) guiScale=$BSCALE"
+  note "  $BWHAT 读数：$BLINE"
+  assert_num "$BWHAT 内底色 #0e1013 占比 ≥ 0.60（面板真画在这儿）" "$(band_field "$BLINE" bg_ratio)" 0.60 ">="
+  if [ "$BWHAT" = 提示带 ]; then
+    assert_num "提示带内与底色差>40 的像素数 ≥ 30（文字真画出来了）" "$(band_field "$BLINE" diff_gt)" 30 ">="
+  else
+    note "  SKIP micro 面板带的文字像素判据（micro 只有图标/计数，与字体渲染耦合）"
+  fi
 else
-  note "FAIL G-PCF-05b 缺 hint 矩形或 png_stats.py，没法做像素级证明"
+  note "FAIL G-PCF-05b 缺 rect 或 png_stats.py，没法做像素级证明"
   VERDICT=1
 fi
 
