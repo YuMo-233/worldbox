@@ -33,15 +33,17 @@ except ImportError as exc:  # 云端 gate 外壳会先 pip 装 numpy/pillow；�
 SEA_LEVEL = 66.0
 TAN_HALF = 0.7954  # spectator 实 fov 77° 的一半角正切（LiveFov 抓的活值）
 
-HUI_X = HUI_Z = 150
-OUTER_HALF = 28
-INNER_HALF = 12
-# 屏幕映射按世界格定义环区：外框环 |dx| 或 |dz| 在 [20,32]；内框环在 [4,12]；
-# 中段留空是两条环之间 [12,20]；环心是 |dx|,|dz| < 4。
-OUTER_RING = (20.0, 32.0)
-INNER_RING = (4.0, 12.0)
-GAP = (12.0, 20.0)
-CENTER = 4.0
+HUI_X = HUI_Z = 512
+OUTER_HALF = 32
+INNER_HALF = 16
+# 屏幕映射按世界格定义环区，几何跟着场景脚本的方框回字走：
+#   外框 64×64 粗 8 → 环带 max(|dx|,|dz|) ∈ [24,32]；中缝 [16,24]；
+#   内框 32×32 粗 8 → [8,16]；中心 16×16 留空（<8）。
+# 第 1、2 节那 11 条判据的量法与阈值（CONTRAST_MIN 等）一字未动，只是几何常量对齐新回字。
+OUTER_RING = (24.0, 32.0)
+INNER_RING = (8.0, 16.0)
+GAP = (16.0, 24.0)
+CENTER = 8.0
 CONTRAST_MIN = 25.0  # 环区与留空区平均 RGB 距离下限
 
 
@@ -134,6 +136,98 @@ def gap_mask(dx_grid, dz_grid):
 
 def color_distance(a: list[float], b: list[float]) -> float:
     return float(sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5)
+
+
+# ---- 第 3 节用：点采样 / 双线性 / 直线剖面 ----
+# 回字几何（世界格，相机中心 = 回字中心）：
+#   外框 64×64 粗 8 → 环带 max(|dx|,|dz|) ∈ [24,32]；中缝 [16,24]；
+#   内框 32×32 粗 8 → [8,16]；中心 16×16 留空（<8）。
+# 圆形笔刷沿环心线串出来的圆弧环，直边只跨 ±15.5 格（r=4 的包络），过不了「四边贯通到 |x|≥22」。
+SQUARE_BAND_PTS = [(28, 0), (-28, 0), (0, 28), (0, -28),
+                   (28, 28), (28, -28), (-28, 28), (-28, -28)]
+SQUARE_GAP_PTS = [(20, 0), (-20, 0), (0, 20), (0, -20),
+                  (20, 20), (20, -20), (-20, 20), (-20, -20)]
+SQUARE_CONTRAST_MIN = 20.0  # 环带亮度 - 中缝亮度（水面 vs 雪面，实测上百）
+SQUARE_MID_COVER = 0.85     # 直边 |x|≤20 段里暗像素占比下限
+SQUARE_SPAN = 22.0          # 直边暗带须跨到 |x| ≥ 22（圆环只到 15.5）
+
+
+def luma_of(path: Path):
+    img = np.asarray(Image.open(path).convert("RGB"), dtype=np.float64)
+    return 0.2126 * img[..., 0] + 0.7152 * img[..., 1] + 0.0722 * img[..., 2]
+
+
+def world_px(dx, dz, vhh: float, w: int, h: int):
+    """世界格偏移 → 屏幕像素坐标（与 world_grids 同一个 yaw180 / 正交映射，连续值）。"""
+    aspect = w / float(h)
+    px = (np.asarray(dx, dtype=np.float64) / (vhh * aspect) + 1.0) * 0.5 * w - 0.5
+    py = (np.asarray(dz, dtype=np.float64) / vhh + 1.0) * 0.5 * h - 0.5
+    return px, py
+
+
+def bilinear(luma, dx, dz, vhh: float, w: int, h: int):
+    px, py = world_px(dx, dz, vhh, w, h)
+    x0 = np.floor(px).astype(np.int64)
+    y0 = np.floor(py).astype(np.int64)
+    fx = px - x0
+    fy = py - y0
+    ok = (x0 >= 0) & (x0 < w - 1) & (y0 >= 0) & (y0 < h - 1)
+    xc = np.clip(x0, 0, w - 2)
+    yc = np.clip(y0, 0, h - 2)
+    v = (luma[yc, xc] * (1 - fx) * (1 - fy)
+         + luma[yc, xc + 1] * fx * (1 - fy)
+         + luma[yc + 1, xc] * (1 - fx) * fy
+         + luma[yc + 1, xc + 1] * fx * fy)
+    return v, ok
+
+
+def patch_luma(luma, vhh: float, w: int, h: int, cx: float, cz: float,
+               half: float = 3.0, step: float = 0.5):
+    """以 (cx,cz) 为中心一块 2·half 见方的平均亮度（世界格采样，逐点双线性）。"""
+    s = np.arange(-half, half + 1e-9, step)
+    dx, dz = np.meshgrid(s + cx, s + cz)
+    v, ok = bilinear(luma, dx, dz, vhh, w, h)
+    if not ok.any():
+        return None
+    return float(v[ok].mean())
+
+
+def line_profile(luma, vhh: float, w: int, h: int, fixed: float, horizontal: bool):
+    """沿世界直线取亮度剖面：horizontal=True 是固定 z、扫 x；否则固定 x、扫 z。"""
+    s = np.arange(-36.0, 36.0 + 1e-9, 0.5)
+    if horizontal:
+        dx, dz = s, np.full(s.shape, float(fixed))
+    else:
+        dx, dz = np.full(s.shape, float(fixed)), s
+    v, ok = bilinear(luma, dx, dz, vhh, w, h)
+    return s, v, ok
+
+
+def dark_runs(dark) -> int:
+    runs = 0
+    streak = 0
+    for d in dark:
+        if d:
+            streak += 1
+        else:
+            if streak >= 3:
+                runs += 1
+            streak = 0
+    if streak >= 3:
+        runs += 1
+    return runs
+
+
+def line_dark_stats(v, ok, s, thr: float) -> dict:
+    good = ok & np.isfinite(v)
+    dark = good & (v < thr)
+    idx = np.where(dark)[0]
+    if idx.size == 0:
+        return {"left": None, "right": None, "midcov": 0.0, "runs": 0}
+    mid = np.abs(s) <= 20.0
+    mid_cov = float(dark[mid].mean()) if mid.any() else 0.0
+    return {"left": float(s[idx.min()]), "right": float(s[idx.max()]),
+            "midcov": mid_cov, "runs": dark_runs(dark)}
 
 
 def main() -> int:
@@ -255,6 +349,65 @@ def main() -> int:
                 fails.append(f"{key}: 环区与留空区颜色距离 {dist:.1f} < {CONTRAST_MIN}，看不出回字")
             else:
                 passes.append(f"{key} 回字环/留空色差 {dist:.1f}")
+
+    say("== 3. 回字是方框（直边直角，不是圆环） ==")
+    if all(sizes.get(k) for k in ("near", "mid", "far")):
+        vhhs = {"near": 150.0, "mid": 320.0, "far": 600.0}
+        for key in ("near", "mid", "far"):
+            path = shot_dir / shots[key]
+            w, h = sizes[key]
+            vhh = vhhs[key]
+            actual = parse_readout(readings.get(key, "")).get("vhh")
+            if actual:
+                vhh = actual
+            luma = luma_of(path)
+            band_vals = [patch_luma(luma, vhh, w, h, dx, dz) for dx, dz in SQUARE_BAND_PTS]
+            gap_vals = [patch_luma(luma, vhh, w, h, dx, dz) for dx, dz in SQUARE_GAP_PTS]
+            if any(v is None for v in band_vals + gap_vals):
+                fails.append(f"{key}: 方框回字采样不到（图太小或机位不对）")
+                say(f"  [FAIL] {key} 方框回字采样为空")
+                continue
+            band = float(np.mean(band_vals))
+            gap = float(np.mean(gap_vals))
+            thr = (band + gap) / 2.0
+            say(f"  {key} vhh={vhh:.1f} 环带亮度={band:.1f} 中缝亮度={gap:.1f} "
+                f"差={gap - band:.1f} 分界={thr:.1f}")
+            problems: list[str] = []
+            if gap - band < SQUARE_CONTRAST_MIN:
+                problems.append(f"环带/中缝亮度差 {gap - band:.1f} < {SQUARE_CONTRAST_MIN}")
+            corner_vals = band_vals[4:]
+            if not all(v > thr for v in gap_vals):
+                problems.append("中缝有点不亮（%d/%d 个点在分界以下）"
+                                % (sum(1 for v in gap_vals if v <= thr), len(gap_vals)))
+            if not all(v < thr for v in corner_vals):
+                problems.append("四角不够暗（角上没挖穿，直角不成立）")
+            span_ok = True
+            reports: list[str] = []
+            for fixed, horizontal, label in ((28.0, True, "z=+28"), (-28.0, True, "z=-28"),
+                                             (28.0, False, "x=+28"), (-28.0, False, "x=-28")):
+                s, v, ok = line_profile(luma, vhh, w, h, fixed, horizontal)
+                st = line_dark_stats(v, ok, s, thr)
+                one_ok = (st["left"] is not None and st["left"] <= -SQUARE_SPAN
+                          and st["right"] >= SQUARE_SPAN and st["midcov"] >= SQUARE_MID_COVER)
+                span_ok = span_ok and one_ok
+                if st["left"] is None:
+                    reports.append(f"{label} 没有暗带 X")
+                else:
+                    reports.append(f"{label} 暗带 {st['left']:.1f}..{st['right']:.1f} "
+                                   f"暗段数={st['runs']} 中段覆盖={st['midcov']:.2f}"
+                                   f"{'' if one_ok else ' X'}")
+            say(f"  {key} 直边剖面：" + "；".join(reports))
+            if not span_ok:
+                problems.append("直边暗带没贯通到 |x|≥22（圆弧环只跨 ±15.5，这是圆环的典型特征）")
+            s0, v0, ok0 = line_profile(luma, vhh, w, h, 0.0, True)
+            st0 = line_dark_stats(v0, ok0, s0, thr)
+            say(f"  {key} 中心行（附加证据，不判）：暗段数={st0['runs']}（方框应 4 段：外·内·内·外）")
+            if problems:
+                fails.append(f"{key}: 回字不是方框 —— " + "；".join(problems))
+                say(f"  [FAIL] {key} 回字不是方框：" + "；".join(problems))
+            else:
+                passes.append(f"{key} 方框回字（环带暗/中缝亮差 {gap - band:.1f}，四角暗，四边贯通）")
+                say(f"  [ OK ] {key} 方框回字成立（环带暗、中缝亮、四角暗、四边贯通）")
 
     say("")
     say(f"== 判据汇总：通过 {len(passes)} 项，未过 {len(fails)} 项 ==")
