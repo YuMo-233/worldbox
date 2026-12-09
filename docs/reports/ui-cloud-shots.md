@@ -73,9 +73,10 @@
 
 ## 跑通记录
 
-**run 48190390646（head `57200cd`）全绿，门禁 41 条 PASS、0 FAIL，一轮约 6 分 55 秒**
-（`gh run view 48190390646 -R YuMo-233/worldbox`）。
-构建 61s、起客户端 25s、第一段 05 到 09 约 96s、10/11 外交段约 15s、第二段（改 guiScale=1 重启）到 05 约 130s。
+**run 48192922294（PR 头 `a5d5773`）全绿，门禁 38 条 PASS、0 FAIL，一轮 5 分 51 秒**
+（`gh run view 48192922294 -R YuMo-233/worldbox`）。上一轮 48190390646（head `57200cd`）同样 38 PASS / 0 FAIL、6 分 55 秒。
+按 `timing.tsv` 拆：环境准备 28.8s、构建 24.1s、起客户端到就绪 15.4s、两段拍图 259.9s、收尾 3.1s。
+拍图里大头是 01/02 那两档（每档要重进沙盘 + 建世界，且 02 段要停客户端改 `guiScale:1` 再重启）。
 
 | 图 | 判据（门禁号） | 实际读数 | 观感提示 |
 |---|---|---|---|
@@ -92,10 +93,10 @@
 **桩回放（门禁 G352/G353 的输入统计，逐条请求）**——每次请求的 image 块数、字节数也在这里：
 
 ```
-2026-12-08 23:53:17 messages stream=False tools=- images=0 bytes=- blocks=text reply=text
-2026-12-08 23:53:24 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=query_world
-2026-12-08 23:53:25 messages stream=True tools=submit_plan images=0 bytes=- blocks=text reply=text
-2026-12-08 23:55:00 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=submit_plan
+2026-12-09 00:08:39 messages stream=False tools=- images=0 bytes=- blocks=text reply=text
+2026-12-09 00:08:44 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=query_world
+2026-12-09 00:08:44 messages stream=True tools=submit_plan images=0 bytes=- blocks=text reply=text
+2026-12-09 00:10:19 messages stream=True tools=submit_plan images=0 bytes=- blocks=tool_use reply=submit_plan
 ```
 
 四行分别是：yumoai 引擎自检、参谋工具轮（query_world → 客户端回 tool_result → 最终文字）、
