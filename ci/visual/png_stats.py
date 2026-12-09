@@ -9,10 +9,17 @@ NativeImage 写出来的就是这种（RGB 或 RGBA），够用且行为确定�
 
 用法：
     python3 png_stats.py <a.png> [b.png ...] [--json]
+    python3 png_stats.py <a.png> --band x,y,w,h --bg r,g,b --delta 40
+        # 矩形带内「与底色差 > delta 的像素数 / 带内像素总数」，GUI 坐标按缩放后换算
 
 输出（每个文件一行）：
     <file>  <w>x<h>  unique=<n>  nonblack=<ratio>  brightness=<0-255>  meanRGB=(r,g,b)
 `--json` 时输出 JSON 数组，字段同名。
+
+`--band` 时输出：
+    <file>  band=x,y,w,h  bg=(r,g,b)  diff_gt=<n>  pixels=<n>  bg_ratio=<r>  diff_ratio=<r>
+    底色占比看「矩形带里画的到底是不是这块底」（面板没画出来时带里是游戏画面，占比会掉到极低），
+    差异占比看「上面到底有没有文字」。只输出数字，不打印图片内容。
 """
 
 from __future__ import annotations
@@ -24,6 +31,9 @@ import zlib
 
 # 非黑判据：三通道最大值 > 8。留一个小的噪声容差，纯黑/近黑的压暗区域不算「画面」。
 NONBLACK_THRESHOLD = 8
+
+# 底色贴近判据：三通道 |差| 之和 ≤ 24 算「这块底画出来了」（9px 字的抗锯齿边缘不算）。
+BG_TOLERANCE = 24
 
 
 def _decode_png(path: str) -> tuple[int, int, list[tuple[int, int, int]]]:
@@ -102,6 +112,44 @@ def _decode_png(path: str) -> tuple[int, int, list[tuple[int, int, int]]]:
     return width, height, out
 
 
+def band_diff(path: str, x: float, y: float, w: float, h: float,
+              bg: tuple[int, int, int] = (14, 16, 19), delta: int = 40) -> dict:
+    """矩形带内「与底色差 > delta 的像素数」——证明「底色画出来了、上面还有东西」。
+
+    两个读数缺一不可：`bg_ratio` 低说明这条带里根本不是那块底（面板没画，露出的是游戏画面），
+    `diff_gt` 小说明底上没画字。只看后者会被「整条带都是草地」骗过去。
+    """
+    width, height, pixels = _decode_png(path)
+    x0 = max(0, int(round(x)))
+    y0 = max(0, int(round(y)))
+    x1 = min(width, int(round(x + w)))
+    y1 = min(height, int(round(y + h)))
+    if x1 <= x0 or y1 <= y0:
+        raise ValueError(f"{path}: 矩形带为空 ({x},{y},{w},{h}) @ {width}x{height}")
+    br, bgc, bb = bg
+    total = diff = close = 0
+    for row in range(y0, y1):
+        base = row * width
+        for col in range(x0, x1):
+            r, g, b = pixels[base + col]
+            total += 1
+            d = abs(r - br) + abs(g - bgc) + abs(b - bb)
+            if d > delta:
+                diff += 1
+            if d <= BG_TOLERANCE:
+                close += 1
+    return {
+        "file": path,
+        "band": [x0, y0, x1 - x0, y1 - y0],
+        "bg": list(bg),
+        "delta": delta,
+        "pixels": total,
+        "diff_gt": diff,
+        "diff_ratio": round(diff / total, 4),
+        "bg_ratio": round(close / total, 4),
+    }
+
+
 def stats(path: str) -> dict:
     width, height, pixels = _decode_png(path)
     total = width * height
@@ -132,12 +180,66 @@ def stats(path: str) -> dict:
     }
 
 
+def _quad(value: str) -> list[float]:
+    parts = [p for p in value.split(",") if p != ""]
+    if len(parts) != 4:
+        raise ValueError(f"--band 要 x,y,w,h 四个数：{value}")
+    return [float(p) for p in parts]
+
+
+def _triple(value: str) -> tuple[int, int, int]:
+    parts = [p for p in value.split(",") if p != ""]
+    if len(parts) != 3:
+        raise ValueError(f"--bg 要 r,g,b 三个数：{value}")
+    return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+
 def main(argv: list[str]) -> int:
-    as_json = "--json" in argv
-    files = [a for a in argv[1:] if a != "--json"]
+    as_json = False
+    band = None
+    bg = (14, 16, 19)
+    delta = 40
+    files: list[str] = []
+    args = argv[1:]
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--json":
+            as_json = True
+        elif a == "--band":
+            i += 1
+            band = _quad(args[i])
+        elif a.startswith("--band="):
+            band = _quad(a.split("=", 1)[1])
+        elif a == "--bg":
+            i += 1
+            bg = _triple(args[i])
+        elif a.startswith("--bg="):
+            bg = _triple(a.split("=", 1)[1])
+        elif a == "--delta":
+            i += 1
+            delta = int(args[i])
+        elif a.startswith("--delta="):
+            delta = int(a.split("=", 1)[1])
+        else:
+            files.append(a)
+        i += 1
     if not files:
         print(__doc__.strip())
         return 2
+    if band is not None:
+        results = [band_diff(f, band[0], band[1], band[2], band[3], bg=bg, delta=delta) for f in files]
+        if as_json:
+            print(json.dumps(results, ensure_ascii=False, indent=2))
+            return 0
+        for s in results:
+            print(
+                f"{s['file']}  band={','.join(str(v) for v in s['band'])}  "
+                f"bg=({s['bg'][0]},{s['bg'][1]},{s['bg'][2]})  "
+                f"diff_gt={s['diff_gt']}  pixels={s['pixels']}  "
+                f"bg_ratio={s['bg_ratio']:.4f}  diff_ratio={s['diff_ratio']:.4f}"
+            )
+        return 0
     results = [stats(f) for f in files]
     if as_json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
