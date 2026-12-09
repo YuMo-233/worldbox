@@ -325,6 +325,26 @@ class VoxelFarTest {
         assertTrue(SeamMask.fadeEnd(32.0f) > SeamMask.fadeStart(32.0f));
     }
 
+    /**
+     * Item 104 / G169 / G172 的地形前提：近景机位到前线城只有 55 格，视距 12 区块（192 格）时
+     * 过渡带起点 115.2 格，这一整片远景格都被接缝掩码啃掉 ⇒ art RT 在相机周围 alpha 恒 0。
+     * 近景血迹因此不能画在 art RT 里（会被 sandbox_post 的 art.a&lt;0.5 discard 连同领土一起丢掉）。
+     */
+    @Test
+    void nearCameraRegionIsCulledAtGateRenderDistance() {
+        float radius = SeamMask.radiusInBlocks(12);
+        assertEquals(192.0f, radius, 1.0e-6f, "视距 12 区块 = 192 格（门禁客户端 options.txt 的 renderDistance）");
+        assertEquals(115.2f, SeamMask.fadeStart(radius), 1.0e-4f);
+        assertEquals(0.0f, SeamMask.progress(55.0, radius), 1.0e-6f, "55 格在过渡带起点以内");
+        assertEquals(1.0f, SeamMask.eaten(55.0, radius), 1.0e-6f, "带内 eaten=1 ⇒ 整格让给真方块");
+        for (int x = 120; x <= 128; x++) {
+            for (int z = 20; z <= 28; z++) {
+                assertTrue(SeamMask.culled(x, z, 55.0, radius),
+                        "相机附近 115 格内的远景格必须全被啃掉，否则 art RT 不是空的");
+            }
+        }
+    }
+
     /** 每格伪随机值是固定的（同格永远同值），且分布铺得开；带外一格都不啃，带内是麻点。 */
     @Test
     void seamMaskIsStableAndPatchy() {

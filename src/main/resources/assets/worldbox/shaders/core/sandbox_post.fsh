@@ -17,6 +17,17 @@ uniform sampler2D ArtDepth;   // 艺术分辨率的深度（GL_DEPTH_COMPONENT32
 uniform sampler2D TerritoryColor;
 
 uniform vec2 ArtSize;         // 艺术分辨率（像素）
+// ---- 世界锁死画布（item167）----
+// 中远 / 最远段的画布宽高 = 地图格数（一格一像素），内容是一张正北朝上的世界地图；
+// 合成时按相机 yaw / 位置把屏幕像素映射回地图 uv，所以相机平移缩放时像素格粘在世界上、不抖。
+// WorldLocked = 0 时退化成旧路径：画布铺满屏幕，uv 就是 vUv。
+uniform float WorldLocked;    // 0 = 画布铺满屏幕（近段 / 旧路径），1 = 世界锁死
+uniform vec2 CanvasOrigin;    // 画布 uv(0,0) 对应的世界 (x, z)
+uniform vec2 CanvasSpan;      // 画布覆盖的世界宽高（格）
+uniform vec2 CameraXZ;        // 相机世界 (x, z)
+uniform vec2 YawCS;           // (cos yaw, sin yaw)，yaw 是相机水平朝向（度）
+uniform float HalfHeight;     // 正交视野半高（世界格）
+uniform float Aspect;         // 屏幕宽 / 高
 uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 = 7）
 uniform float TerrainColors[21];  // 7 个基色，RGB 归一化：地形 6 + 海面
 uniform float TerrainSlots[7];    // 每个基色对应的调色板槽位
@@ -59,20 +70,41 @@ float stopAt(int i) {
 }
 
 void main() {
-    vec4 art = texture(ArtColor, vUv);
+    // 采样坐标：近段画布铺满屏幕，uv 就是 vUv；中远 / 最远段画布跟世界锁死（一格一像素、
+    // 正北朝上），要把屏幕像素按相机 yaw / 位置换算回地图 uv —— 这样格子粘在世界上，
+    // 相机平移或缩放时不会像贴屏幕的像素格那样整体滑移。
+    vec2 uv = vUv;
+    if (WorldLocked > 0.5) {
+        vec2 ndc = vUv * 2.0 - 1.0;
+        // 正交俯视时屏幕「右」「上」对应的世界方向（和 SpriteMath.uprightBasis 同一套）
+        vec2 dirRight = vec2(-YawCS.x, -YawCS.y);
+        vec2 dirUp = vec2(-YawCS.y, YawCS.x);
+        vec2 world = CameraXZ
+                + dirRight * (ndc.x * HalfHeight * Aspect)
+                + dirUp * (ndc.y * HalfHeight);
+        // 画布是正北朝上的地图：u 沿世界 +X，v 沿世界 -Z（北在上）
+        uv = vec2((world.x - CanvasOrigin.x) / CanvasSpan.x,
+                  (CanvasOrigin.y + CanvasSpan.y - world.y) / CanvasSpan.y);
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
+            // 屏幕这块落在棋盘外：画布没有内容，让主画面（海面）露出来
+            discard;
+        }
+    }
+
+    vec4 art = texture(ArtColor, uv);
     if (art.a < 0.5) {
         // 这一格远景层没画东西（天空、或者被别的东西挡住的空白）：整块丢掉，保留主画面
         discard;
     }
 
     // 远景层自己的深度：写进主深度缓冲，交给主画面里已经画好的真方块做遮挡
-    gl_FragDepth = texture(ArtDepth, vUv).r;
+    gl_FragDepth = texture(ArtDepth, uv).r;
 
     // PixelLook 的 4x4 bayer 矩阵（行优先，[y * 4 + x]）。放在函数里初始化，兼容性最好。
     const int BAYER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 
     // 抖动的采样点必须是「艺术分辨率」的像素坐标，左上原点
-    ivec2 pix = ivec2(floor(vUv * ArtSize));
+    ivec2 pix = ivec2(floor(uv * ArtSize));
     pix = clamp(pix, ivec2(0), ivec2(ArtSize) - 1);
     int flipY = int(ArtSize.y) - 1 - pix.y;
     int bayerIndex = (pix.x & 3) + ((flipY & 3) << 2);
@@ -169,6 +201,9 @@ void main() {
     vec3 base = mix(color, tone, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
     // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
-    vec4 territory = texture(TerritoryColor, vUv);
+    // 领土层和地形共用同一套采样坐标：近段画布铺满屏幕，直接采 vUv；世界锁死时采世界映射后的 uv
+    vec4 territory = WorldLocked > 0.5
+            ? texture(TerritoryColor, uv)
+            : texture(TerritoryColor, vUv);
     fragColor = vec4(territory.rgb + base * (1.0 - territory.a), 1.0);
 }

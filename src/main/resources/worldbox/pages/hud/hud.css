@@ -4,13 +4,19 @@
    （= 快捷栏），选中面板宽 176px（= 背包），行高 11px，内边距 2~4px。
    档位由 MC 自己放大物理像素，本表不写死任何分辨率/档位。
 
-   纵向**只有一套锚点**（item 175 阶段二定案）：状态条 [0,22) → 左右面板从 26 起 →
-   事件日志**左侧正中**（left:6 + top:50% + margin-top:-53px，高 106 写死），任何窗口
-   尺寸下位置都不动。左上信息面板高度是内容驱动的，会从上往下压到日志区域：日志原地
-   不动，由 Java 每帧读面板包围盒，把「面板底 + 4px」以下的剩余高度换算成行数，装不下
-   的旧事件直接隐藏（不是省略号），最少保留 3 行。矮屏靠行数收缩解决，不换锚点、不动
-   信息面板的 top —— 两套锚点正是「某些尺寸日志跑到画面中间」的来源（item 137 遗留）。
-   日志底边 = 0.5vh + 53，仍然不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它。
+   纵向锚点（2026-12-09 主人看图拍板，**覆盖** item 175 阶段二的左中锚点）：
+       状态条 [0,22) → 左上城市信息 #panel 从 26 起（left:6 / top:26，**所有档位统一**）
+       → 事件日志顺延到它下面：顶边 = 面板底 + 4 = 26 + 档位高 + 4
+       主档 136（= 26+106+4）/ 紧凑 103（= 26+73+4）/ 窄档 74（= 26+44+4），同一算法。
+       右侧 #selpanel 不动，仍在 [26, ...)。横幅带 [34,46] 在矮档与日志重叠，无解
+       （forced 调试态提示、AUI 层级在上），探针判据对 vh<400 豁免。
+   日志与 #panel 都吃覆盖层预算，日志顶边直接按同一份 --wb-ov-h 算：所以 #panel 不在场
+   （没选中 / 右面板在场）时日志也停在档位锚点上，**不随选中态上下跳**。
+   事件日志绝不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它（item 117）；
+   窄档底边 118 也在 vh-100=140 以内。
+   装不下的旧事件由 Java 按剩余高度隐藏（不是省略号），最少保留 3 行；窄档 44px 装不满
+   标题+3 行，第 3 行由 overflow-y:hidden 裁在框内（不画到框外）。
+   别再引入第二套锚点：item 137 的两套锚点正是「某些尺寸日志跑到画面中间」的来源。
 
    AUI 1.3.2 的坑（本仓库实测）：max-height / max-width 只有写「裸长度」才会被夹住，
    calc() / min() / clamp() 的 numberValue() 是 null，夹紧被静默跳过，高度上限直接失效、
@@ -18,10 +24,12 @@
    （Size.java:472 的 width/height 本体走 widthLength().resolveOr()，min()/calc() 都能算；
    只有 Size.java:578 clampContentExtent 的 max/min 走 numberValue()，所以坑只在 max-* 上。）
 
-   item 160（覆盖层预算）：两块选中/信息面板的宽高不再写死，由 AuiHud.applyOverlayBudget
-   每 tick 按 OverlayBudget 算出的形态（rail-full / rail-compact / rail-narrow / hidden）
-   把裸 px 写进文档根元素的 --wb-ov-w / --wb-ov-h，并给 <body> 挂 form-<形态> 类。
-   item 175 阶段二起事件日志不接预算（固定 176×106 左锚点，见上）。
+   item 160（覆盖层预算）：两块选中/信息面板 + 事件日志的宽高都不再写死，由
+   AuiHud.applyOverlayBudget 每 tick 按 OverlayBudget 算出的形态（rail-full / rail-compact /
+   rail-narrow / hidden）把裸 px 写进**每份文档自己的**根元素 --wb-ov-w / --wb-ov-h，
+   并给 <body> 挂 form-<形态> 类。
+   事件日志的顶边 = 界面上方 #panel 的位置（26）+ 同一档位高 + 4，所以它也用这份变量
+   （面板与日志的档位高一定相同：都走 RAIL），不需要第二处下发。
    文件末尾「预算下发」那段用 **id 选择器**（特指度 1,0,0）吃这些变量：既盖过上面同特指度的
    固定值，也盖过后面 @media 里的保底值（预算优先，保底只兜「变量还没下发」的第一帧）。
    每个 var() 都带 fallback = 本文件原本的固定值，所以首帧不会因为预算没到而塌成 0 宽。 */
@@ -90,8 +98,9 @@ body.wb-body {
 }
 
 /* ==================== 左 #panel（selection.html）/ 右 #selpanel（panel.html） ==================== */
-/* 左右两块各 176px（= 背包宽），贴边 6px；高度上限 40vh，底边 = 26px + 40vh，永远停在
-   事件日志顶（100vh - 4px - 46vh）之上，两带之间至少隔 4px。 */
+/* 左右两块各 176px（= 背包宽），贴边 6px，顶边统一 26px。高度上限在文件末尾「预算下发」
+   段里被换成 --wb-ov-h（= 本档位高），所以 #panel 的底边恒为 26 + 档位高，正好让事件日志
+   从「26 + 档位高 + 4」开始；两块上下永不重叠（文件头「纵向锚点」段）。 */
 
 .wb-panel,
 .wb-sel {
@@ -178,17 +187,18 @@ body.wb-body {
     display: none;
 }
 
-/* ==================== 事件日志（eventlog.html，item 97；item 175 阶段二改左侧单锚点） ==================== */
-/* 位置：左侧正中，只有这一套锚点 —— left:6 + top:50% + margin-top:-53（高 106 的一半）。
-   锚点在任何窗口尺寸下都不动（AUI 1.3.2 不认 transform，居中只能 top + 负 margin-top）。
-   宽 176 = 背包宽、高 106 写死：高度不随内容变，底部才不会飘。行高不写死，长句整条换行；
-   装不下的旧事件由 Java 按剩余空间隐藏，不加省略号。 */
+/* ==================== 事件日志（eventlog.html，item 97；item 175 文案/换行；2026-12-09 换到城市信息下面） ==================== */
+/* 位置：左上城市信息 #panel 的**下面** —— left:6 / top:calc(30px + --wb-ov-h)，
+   即「面板顶 26 + 档位高 + 4」：主档 136 / 紧凑 103 / 窄档 74（三档同一算法）。
+   宽高吃覆盖层预算（--wb-ov-w / --wb-ov-h，由 AuiHud.applyOverlayBudget 每 tick 按
+   RAIL 形态写进本文档根元素：176×106 / 176×73 / 140×44），高度不随内容变，底部才不会飘。
+   行高不写死，长句整条换行；装不下的旧事件由 Java 按剩余空间隐藏，不加省略号。 */
 
 .wb-log {
     position: fixed;
     left: 6px;
-    top: 50%;
-    margin-top: -53px;
+    top: calc(30px + var(--wb-ov-h, 106px));
+    margin-top: 0;
     box-sizing: border-box;
     width: 176px;
     height: 106px;
@@ -274,7 +284,18 @@ body.wb-body {
     pointer-events: none;
 }
 
+/* 工单 place-confirm-fix A：文字必须在框内换行。基类 .wb-hint 是 nowrap + 省略号，
+   一行装不下就会溢出底框（实拍 look-02 / look-04 就是这个）。
+   AUI 1.3.2 实测：word-break 只认 normal / break-all / keep-all，break-word 会被规范化成 normal，
+   overflow-wrap 压根不在属性表里 —— 所以这里用 break-all：CJK 本来就断，数字与括号也能断。
+   max-width 只认裸长度（calc/min 会被静默跳过），所以这里写死 208 = 220 − 12（padding 5×2 + border 1×2）；
+   真正生效的上限由 PlacementConfirmHud 每 tick 写的 inline width 决定（视口窄时 = 视口宽 − 16 − 12）。 */
 .wb-place .wb-hint {
+    white-space: normal;
+    word-break: break-all;
+    overflow: hidden;
+    text-overflow: clip;
+    text-align: center;
     max-width: 208px; /* 裸长度，别写 calc（AUI 1.3.2 会静默跳过） */
 }
 
@@ -673,13 +694,13 @@ body.wb-body {
     }
 }
 
-/* ==================== 预算下发（item 160：OverlayBudget 接线；item 175 阶段二起只盖两块面板） ==================== */
-/* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进文档根元素的自定义属性
-   --wb-ov-w / --wb-ov-h（事件日志不再接预算：item 175 阶段二定案，日志固定 176×106
-   钉左侧正中，任何窗口都不动），并给 <body> 挂 form-<形态> 类（rail-full / rail-compact /
-   rail-narrow / hidden）。
+/* ==================== 预算下发（item 160：OverlayBudget 接线；三块浮层都吃预算） ==================== */
+/* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进**各份文档自己的**根元素的自定义属性
+   --wb-ov-w / --wb-ov-h（左 #panel、左 #eventlog、右 #selpanel 三块都接预算，2026-12-09 主人拍板：
+   城市信息贴左上、日志顺延到它下面，日志顶边 = 26 + 同一档位高 + 4），并给 <body> 挂
+   form-<形态> 类（rail-full / rail-compact / rail-narrow / hidden）。
    这里用 **id 选择器**（特指度 1,0,0）：预算要压过上面同特指度的固定值，也要压过下面
-   @media 里的保底值（预算优先、保底只兜「变量还没下发」的第一帧）。width 走
+   @media 里的保底值（预算优先、保底只兜「变量还没下发」的第一帧）。width/height 本体走
    widthLength().resolveOr()，min()/calc() 都能算；max-* 走 numberValue()，所以只吃
    var()（展开成裸 px），不能写 min()/calc()。
    calc(100vw - Npx) 是第三层保护：预算异常（例如变量被写成巨大值）也不会撑出屏幕。 */
@@ -688,6 +709,11 @@ body.wb-body {
 #selpanel {
     width: min(var(--wb-ov-w, 176px), calc(100vw - 12px));
     max-height: var(--wb-ov-h, 40vh);
+}
+
+#eventlog {
+    width: min(var(--wb-ov-w, 176px), calc(100vw - 16px));
+    height: var(--wb-ov-h, 106px);
 }
 
 /* 未选中：宽高已下发 0，再兜一层 display 语义，保证「不占透明位」。form-hidden 只挂在
@@ -720,7 +746,15 @@ body.form-hidden #selpanel {
 
 /* 日志行数不在这里用 nth-child 卡死：行高随换行变化，能装几行要按实际高度算，
    由 EventLogPanel 每帧按信息面板下方剩余空间隐藏旧行（最少 3 行，见 hud.css 文件头）。
-   矮屏也只有这一套锚点，不再切第二套布局。 */
+   矮屏也只有这一套锚点（top 仍 = 26 + 档位高 + 4，只是 fallback 换成紧凑档的 73），
+   不再切第二套布局。 */
+/* 矮档（视口高 ≤ 400）的日志首帧兜底：面板不在场时顶边按紧凑档 73 算 → 103。
+   只兜第一帧：预算 tick 一到，top 就改吃同一份 --wb-ov-h（紧凑 73 / 窄档 44 → 103 / 74）。 */
+@media (max-height: 400px) {
+    .wb-log {
+        top: calc(30px + var(--wb-ov-h, 73px));
+    }
+}
 
 
 /* ==================== 外交面板（diplomacy.html，真 Screen 里的一大块面板） ==================== */
