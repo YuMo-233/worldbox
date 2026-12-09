@@ -229,7 +229,14 @@ if want near3d || want diag; then
     srv '/worldbox sim city list'
     sleep 3
     city_rows "$CITY_LOG" "$LOG_BEFORE" | awk '$3 == 2' >> "$OUT/city-pos-25.txt"
-    TEAL_NEAR=$(awk '$3 == 2 { print $1, $2; exit }' "$OUT/city-pos-25.txt")
+    # city-pos-25.txt 是全量城列表（sim city list 每轮打印所有城），里面有初始的远国2 城；
+    # 「近邻」要按离城#1 最近挑，不能拿第一行。
+    TEAL_NEAR=$(awk -v cx="$C1_X" -v cz="$C1_Z" '
+        $3 == 2 {
+            d = ($1 - cx) * ($1 - cx) + ($2 - cz) * ($2 - cz)
+            if (best == "" || d < best) { best = d; bx = $1; bz = $2 }
+        }
+        END { if (bx != "") print bx, bz }' "$OUT/city-pos-25.txt")
     if [ -n "$TEAL_NEAR" ]; then
         set -- $TEAL_NEAR; echo "  国2 近邻城 ($1,$2)"
         consts TEAL_NEAR_X "$1"; consts TEAL_NEAR_Z "$2"
