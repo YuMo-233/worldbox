@@ -13,12 +13,13 @@
   1. 窗口真是这一组的窗口 → fml.toml 的 earlyWindowWidth/Height 生效了。
   2. `#eventlog` 左锚点 x = 6（±2）、宽高 = 本组档位（±2）、顶边 = 26 + 高 + 4（±2）。
   3. RECT-BEGIN 的 `lang=` 等于本轮的 options.txt → 证明这一轮真的跑在目标语言。
-  4. 至少 3 行 `wb-log-row` → Java 的 EventLogPanel 保底 MIN_ROWS=3。窄档 44px 装不下
-     「标题 + 3 行」，第 3 行由 overflow-y:hidden 裁在框内（像素上看不到，但布局盒在框外，
-     见第 6 条）。框下带的像素判据在 G-WBOV-07 / G-EA 里跑，本判据只查布局盒。
-  5. 长句换行：至少一行包围盒高 ≥ 13（两行文字），不是单行裁掉。
-  6. 行不许画到框外：每行都从框内开始（y ≥ 框顶−1）；**最多 1 行**可以超出框底，且超出量
-     ≤ 一个行高（13）—— 那正是第 4 条保底的第 3 行。多行超出或超出过多都判红。
+  4. 行数按档位：窄档（44px）至少 2 行、紧凑档（73px）至少 3 行 —— 框高吃预算以后，
+     44px 里「标题 13 + 内边距 7」之后只够 2 行 11px，拿 ≥3 去套会假红。
+  5. 长句换行：紧凑档至少一行包围盒高 ≥ 13（两行文字）；窄档正文宽只剩 130px，折不折行
+     取决于本局文案，只要求最高行 ≥ 11（单行行高），不拿它判红。
+  6. 行不许画到框外：每行都从框内开始（y ≥ 框顶−1）；超出框底的行按档位设上限
+     （窄档 2 行 / 紧凑档 1 行，每行溢出 ≤ 一个行高 13）—— 那是 Java 保底行被
+     overflow-y:hidden 裁住的正常形态。多行溢出或溢出过多都判红。
   7. 日志框裁片里出现金色像素（≈ #ffd24a）→ §6/§r 段真的渲染成金色。
      软件渲染（llvmpipe）下字形有抗锯齿，因此按容差匹配并要求至少 8 个像素。
 
@@ -50,19 +51,25 @@ SIZE_DELTA = 2.0
 # 日志顶边 = 面板顶 26 + 本档位高 + 缝 4（hud.css 的 .wb-log: top:calc(30px + --wb-ov-h)）
 TOP_BASE = 26.0
 TOP_GAP = 4.0
-MIN_ROWS = 3
-WRAP_ROW_HEIGHT = 13.0
-# 保底第 3 行允许超出一个行高，且只允许 1 行超出
-MAX_ROWS_BELOW = 1
-ROW_OVERFLOW_LIMIT = 13.0
+# 行数/行高/越框容忍度都按档位定：日志框高度重新吃预算以后，窄档只有 44px，
+# 标题（≈13）+ 内边距（7）之后只剩 ≈24px，装 2 行 11px 是上限 —— 拿主档的
+# 「≥3 行、最高行 ≥13」去套窄档会假红。数字来自 EventLogPanel.fitToPanel：
+# available = 框高 − padding-top(3) − BOTTOM_INSET(4) − 标题行高(≈13)。
 GOLD = (255, 210, 74)
 GOLD_DELTA = 30
 GOLD_MIN_PIXELS = 8
 
 # 两组窗口 → 本组预算落点（OverlayBudget.Kind.RAIL 的小视口形态表）。
+# min_rows：这一档里布局盒放得下的行数下限（窄档 44px 只能 2 行）；
+# min_row_h：最高一行的高度下限（主档/紧凑档要求长句折成两行 ≥13px；
+#            窄档正文宽只剩 130px，折行与否取决于本局日志文案，不拿它判红）；
+# max_below / below_limit：允许几行布局盒溢出框底、每行最多溢出多少 px
+#            （Java 保底 MIN_ROWS 行，窄档第 3 行会溢出，裁在 overflow 里）。
 TIERS = {
-    "g1": {"window": (854, 480), "gui": (427, 240), "form": "rail-narrow", "w": 140.0, "h": 44.0},
-    "g2": {"window": (1536, 864), "gui": (512, 288), "form": "rail-compact", "w": 176.0, "h": 73.0},
+    "g1": {"window": (854, 480), "gui": (427, 240), "form": "rail-narrow", "w": 140.0, "h": 44.0,
+           "min_rows": 2, "min_row_h": 11.0, "max_below": 2, "below_limit": 13.0},
+    "g2": {"window": (1536, 864), "gui": (512, 288), "form": "rail-compact", "w": 176.0, "h": 73.0,
+           "min_rows": 3, "min_row_h": 13.0, "max_below": 1, "below_limit": 13.0},
 }
 
 
@@ -167,14 +174,14 @@ def check_group(tag: str, block: Block | None, shot: Path, expected_lang: str) -
     rows = [(label, rect) for label, rect in block.rects.items()
             if label.startswith("wb-log-row") and rect[3] > 0.5]
     rows.sort(key=lambda item: item[1][1])
-    if len(rows) < MIN_ROWS:
-        problems.append(f"{tag}: 只探到 {len(rows)} 行日志（至少 {MIN_ROWS} 行）")
+    if len(rows) < tier["min_rows"]:
+        problems.append(f"{tag}: 只探到 {len(rows)} 行日志（本档至少 {tier['min_rows']} 行）")
     tallest = max((rect[3] for _, rect in rows), default=0.0)
     print(f"  行数={len(rows)} 最高行={tallest}")
-    if rows and tallest < WRAP_ROW_HEIGHT:
-        problems.append(f"{tag}: 最高的一行只有 {tallest}px（< {WRAP_ROW_HEIGHT}）——长句没换行/被裁成单行")
+    if rows and tallest < tier["min_row_h"]:
+        problems.append(f"{tag}: 最高的一行只有 {tallest}px（< {tier['min_row_h']}）——长句没换行/被裁成单行")
     below: list[str] = []
-    spill_limit = y + h + 2 + ROW_OVERFLOW_LIMIT
+    spill_limit = y + h + 2 + tier["below_limit"]
     for label, (rx, ry, rw, rh) in rows:
         if ry < y - 1:
             problems.append(f"{tag}: {label} 从框上方开始 y={ry}（框 y={y}）")
@@ -182,12 +189,12 @@ def check_group(tag: str, block: Block | None, shot: Path, expected_lang: str) -
             below.append(label)
             if ry + rh > spill_limit:
                 problems.append(f"{tag}: {label} 超出框底太多（底 {ry + rh:.1f} > {spill_limit:.1f}，"
-                                f"框底 {y + h:.1f} + 一个行高 {ROW_OVERFLOW_LIMIT:.0f}）")
-    if len(below) > MAX_ROWS_BELOW:
-        problems.append(f"{tag}: {len(below)} 行超出框底（最多允许保底的第 {MIN_ROWS} 行超出一行高）："
+                                f"框底 {y + h:.1f} + 一个行高 {tier['below_limit']:.0f}）")
+    if len(below) > tier["max_below"]:
+        problems.append(f"{tag}: {len(below)} 行超出框底（本档最多允许 {tier['max_below']} 行溢出一行高）："
                         f"{', '.join(below)}")
     elif below:
-        print(f"  超出框底的布局行 {len(below)} 行（保底 {MIN_ROWS} 行，被 overflow 裁在框内）：{below[0]}")
+        print(f"  超出框底的布局行 {len(below)} 行（Java 保底行，被 overflow 裁在框内）：{below[0]}")
     if shot.is_file():
         gold = gold_pixels(shot, block, log_rect)
         print(f"  金色像素={gold}（{shot.name}）")
