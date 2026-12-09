@@ -17,9 +17,10 @@
      44px 里「标题 13 + 内边距 7」之后只够 2 行 11px，拿 ≥3 去套会假红。
   5. 长句换行：紧凑档至少一行包围盒高 ≥ 13（两行文字）；窄档正文宽只剩 130px，折不折行
      取决于本局文案，只要求最高行 ≥ 11（单行行高），不拿它判红。
-  6. 行不许画到框外：每行都从框内开始（y ≥ 框顶−1）；超出框底的行按档位设上限
-     （窄档 2 行 / 紧凑档 1 行，每行溢出 ≤ 一个行高 13）—— 那是 Java 保底行被
-     overflow-y:hidden 裁住的正常形态。多行溢出或溢出过多都判红。
+  6. 行不许画到框外：每行都从框内开始（y ≥ 框顶−1）；超出框底的行按档位设上限（2 行）——
+     那是 Java 保底 3 行被 overflow-y:hidden 裁住的正常形态（窄档 44px 里每行 23.4px，
+     保底 3 行必然有 2 行溢出布局盒，但一个像素都没画到框外，见 G-WBOV-07 的框下带）。
+     行数超过上限说明保底逻辑坏了。
   7. 日志框裁片里出现金色像素（≈ #ffd24a）→ §6/§r 段真的渲染成金色。
      软件渲染（llvmpipe）下字形有抗锯齿，因此按容差匹配并要求至少 8 个像素。
 
@@ -60,16 +61,17 @@ GOLD_DELTA = 30
 GOLD_MIN_PIXELS = 8
 
 # 两组窗口 → 本组预算落点（OverlayBudget.Kind.RAIL 的小视口形态表）。
-# min_rows：这一档里布局盒放得下的行数下限（窄档 44px 只能 2 行）；
+# min_rows：布局盒里应出现的行数下限（Java 的 EventLogPanel 有 MIN_ROWS=3 保底，
+#           所以窄档 44px 里也是 3 个布局盒 —— 但每个盒 23.4px，只有第 1 个整行可见）；
 # min_row_h：最高一行的高度下限（主档/紧凑档要求长句折成两行 ≥13px；
-#            窄档正文宽只剩 130px，折行与否取决于本局日志文案，不拿它判红）；
-# max_below / below_limit：允许几行布局盒溢出框底、每行最多溢出多少 px
-#            （Java 保底 MIN_ROWS 行，窄档第 3 行会溢出，裁在 overflow 里）。
+#            窄档正文宽只剩 130px，折不折行取决于本局日志文案，只要求单行高度）；
+# max_below：允许几行的布局盒超出框底（保底行由 overflow-y:hidden 裁在框内，
+#            像素判据在 G-WBOV-07 / G-EA 的「框下带」里，));
 TIERS = {
     "g1": {"window": (854, 480), "gui": (427, 240), "form": "rail-narrow", "w": 140.0, "h": 44.0,
-           "min_rows": 2, "min_row_h": 11.0, "max_below": 2, "below_limit": 13.0},
+           "min_rows": 3, "min_row_h": 11.0, "max_below": 2},
     "g2": {"window": (1536, 864), "gui": (512, 288), "form": "rail-compact", "w": 176.0, "h": 73.0,
-           "min_rows": 3, "min_row_h": 13.0, "max_below": 1, "below_limit": 13.0},
+           "min_rows": 3, "min_row_h": 13.0, "max_below": 2},
 }
 
 
@@ -181,17 +183,14 @@ def check_group(tag: str, block: Block | None, shot: Path, expected_lang: str) -
     if rows and tallest < tier["min_row_h"]:
         problems.append(f"{tag}: 最高的一行只有 {tallest}px（< {tier['min_row_h']}）——长句没换行/被裁成单行")
     below: list[str] = []
-    spill_limit = y + h + 2 + tier["below_limit"]
     for label, (rx, ry, rw, rh) in rows:
         if ry < y - 1:
             problems.append(f"{tag}: {label} 从框上方开始 y={ry}（框 y={y}）")
         if ry + rh > y + h + 2:
             below.append(label)
-            if ry + rh > spill_limit:
-                problems.append(f"{tag}: {label} 超出框底太多（底 {ry + rh:.1f} > {spill_limit:.1f}，"
-                                f"框底 {y + h:.1f} + 一个行高 {tier['below_limit']:.0f}）")
     if len(below) > tier["max_below"]:
-        problems.append(f"{tag}: {len(below)} 行超出框底（本档最多允许 {tier['max_below']} 行溢出一行高）："
+        problems.append(f"{tag}: {len(below)} 行布局盒超出框底（本档最多允许 {tier['max_below']} 行，"
+                        f"Java 保底 3 行的那几行由 overflow-y:hidden 裁在框内，像素判据在 G-WBOV-07）："
                         f"{', '.join(below)}")
     elif below:
         print(f"  超出框底的布局行 {len(below)} 行（Java 保底行，被 overflow 裁在框内）：{below[0]}")
