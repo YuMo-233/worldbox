@@ -243,6 +243,7 @@ dependencies {
     // yumoai 的 YumoAiTools 静态块里有 LoggerFactory（主代码运行时由 Minecraft 提供 slf4j），
     // 单测想直接调它的注册表就得自己带一份。只给测试加。
     testImplementation 'org.slf4j:slf4j-api:2.0.16'
+    testImplementation 'com.mojang:brigadier:1.3.10'
 
     // Example optional mod dependency with JEI
     // The JEI API is declared for compile time use, while the full JEI artifact is used at runtime
