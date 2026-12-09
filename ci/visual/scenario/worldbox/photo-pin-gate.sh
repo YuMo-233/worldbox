@@ -301,6 +301,55 @@ else
         note "  04-pin.png 里同一个气泡的平涂像素占比：${bubble_04:-（量不到）}"
     fi
 fi
+# ---------------------------------------------------------------- G271 照片按原图比例（1.1.8）
+# 1.1.7 及以前：AUI 不解 height:auto，img 盒高恒为 CSS min-height 36 GUI px，1280x800 的
+# 照片被压成约 4.8:1 的宽扁条。1.1.8 起 yumoai 读 PNG 头按固有宽高写死 width/height。
+# 判据两件：
+#   1) img 盒高 ≥ 60 GUI px（DOM 读数；旧值 36 会红，新值按 68% 宽上限约 130~150 会绿）；
+#   2) 照片带像素宽高比 ≈ 源 PNG 固有比例，容差 ±0.15。比例从「03 缩略图文件」指向的真
+#      PNG 头读，不写死 1.78：prep-photo 钉的窗口是 1280x800，截图长边再缩到 1024 → 1024x640，
+#      比例是 1.6。写死 854x480/1.78 会因窗口不同误红。
+note ""
+note "== G271 照片按原图比例（1.1.8 按 PNG 固有宽高写盒尺寸） =="
+src_file=$(printf '%s' "$file_line" | sed -nE 's/^03 缩略图文件：(.*)（[0-9]+ 字节）$/\1/p')
+src_dims=""
+if [ -n "$src_file" ] && [ -f "$src_file" ]; then
+    src_dims=$(python3 - "$src_file" <<'PY' 2>/dev/null
+import struct, sys
+with open(sys.argv[1], 'rb') as f:
+    head = f.read(24)
+if len(head) == 24 and head[:8] == b'\x89PNG\r\n\x1a\n' and head[12:16] == b'IHDR':
+    w, h = struct.unpack('>II', head[16:24])
+    print("%d %d" % (w, h))
+PY
+)
+fi
+if [ -n "$src_dims" ]; then
+    src_w=${src_dims%% *}; src_h=${src_dims##* }
+    src_aspect=$(awk -v w="$src_w" -v h="$src_h" 'BEGIN{printf "%.3f", w/h}')
+    note "  源照片 PNG：${src_w}x${src_h}（固有比例 $src_aspect）"
+else
+    src_aspect=""
+    note "  源照片 PNG 尺寸读不到：${file_line:-（无读数）}"
+fi
+img_aspect=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_aspect": *([0-9.]+).*/\1/p' | head -1)
+if [ -n "$img_aspect" ] && [ -n "$src_aspect" ]; then
+    diff_aspect=$(awk -v a="$img_aspect" -v b="$src_aspect" 'BEGIN{d=a-b; if(d<0)d=-d; printf "%.3f", d}')
+    if awk -v d="$diff_aspect" 'BEGIN{exit !(d+0 <= 0.15)}'; then
+        ok "照片带宽高比 $img_aspect ≈ 源图 $src_aspect（差 $diff_aspect ≤ 0.15，照片不再被压扁）"
+    else
+        bad "照片带宽高比 $img_aspect 与源图 $src_aspect 差 $diff_aspect > 0.15（照片被压扁/拉伸）"
+    fi
+elif [ -z "$img_aspect" ]; then
+    bad "量不出照片带宽高比（bubble_fill.py 没返回 photo_aspect；照片带高可能为 0）"
+else
+    bad "没有源 PNG 尺寸，比例判不了：${file_line:-（无读数）}"
+fi
+if [ -n "$px_h" ] && [ "$px_h" -ge 60 ]; then
+    ok "img 盒高 ${px_h} GUI px ≥ 60（1.1.7 旧盒高 36，扁条已修）"
+else
+    bad "img 盒高 ${px_h:-?} GUI px < 60（还是 36 扁条那一版的行为）"
+fi
 # ---------------------------------------------------------------- G267 标点后发言带坐标与城名
 note ""
 note "== G267 标点 → 发言带坐标与城名 =="

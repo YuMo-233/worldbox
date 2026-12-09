@@ -234,6 +234,7 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
             c = px[base + x]
             if c[1] - c[0] >= 25 and c[1] - c[2] >= 25:
                 greenish += 1
+    band_h = seed["y"] - top
     res.update({
         "greenish_ratio": round(greenish / area, 4) if area else None,
         "flat_pixels": flat,
@@ -248,7 +249,10 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
         "bubble_area": area,
         "green_in_bubble": green,
         "caption_h": seed["h"],
-        "photo_band": {"y": top, "h": seed["y"] - top, "grew_rows": grew},
+        "photo_band": {"y": top, "h": band_h, "grew_rows": grew},
+        # 照片带（=被照片盖住的 img 区）的宽高比：气泡左右边界 / 照片带高。1.1.7 被压成
+        # 宽扁条时是 5 以上；1.1.8 按 PNG 固有比例画，应约等于源图比例（1280x800 窗口 → 1.6）。
+        "photo_aspect": round((box[2] - box[0] + 1) / band_h, 3) if band_h else None,
         "bg": list(bg),
         "non_photo_ratio": round(green / area, 4) if area else None,
     })
@@ -295,7 +299,7 @@ def main():
         r.get("flat_pixels", 0), r.get("flat_ratio")))
     print("greenish_ratio=%s ring_green_ratio=%s col_flat_ratio=%s" % (
         r.get("greenish_ratio"), r.get("ring_green_ratio"), r.get("col_flat_ratio")))
-    print("non_photo_ratio=%s" % r["non_photo_ratio"])
+    print("non_photo_ratio=%s photo_aspect=%s" % (r["non_photo_ratio"], r.get("photo_aspect")))
     print("RESULT " + json.dumps(r, ensure_ascii=False))
     return 0
 
