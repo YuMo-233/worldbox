@@ -5,6 +5,10 @@
     python3 territory_blocks_gate.py --dir VB_SHOT_DIR --out VB_OUT_DIR [--run after|before]
 
 退出码 0 = 全部硬判据通过；非 0 = 有硬判据不过。所有数字同时写进 step summary。
+
+色相阈值是拿改造前实拍图标定的（`docs/reports/item166-territory-blocks.md` 有读数）：
+旧图里 (28,54,38) 这类深森林绿也落在青绿色相窗口里，所以青绿判据额外要求
+「蓝 > 红 + 6」且亮度 ≥ 85，把地形绿全部剔掉。
 """
 
 from __future__ import annotations
@@ -17,31 +21,22 @@ import sys
 import numpy as np
 from PIL import Image
 
-# 与 ci/visual/scenario/worldbox/territory-blocks.sh 的机位常量对齐（第一遍）。
 SEA_LEVEL = 66
-CAM_Y = 340.0
-YAW = 135.0
 FOV_Y = 70.0
-WORLD_SIZE = 512
-# 俯瞰机位的沙盘世界坐标（第一张图的相机）。场景脚本把实际值写进
-# $VB_OUT_DIR/scene-consts.txt，这里优先读它，读不到才用棋盘中央 + 200 的兜底值。
-CAM_X = WORLD_SIZE / 2.0 + 200.0
-CAM_Z = WORLD_SIZE / 2.0 + 200.0
+YAW = 135.0
 
-# 改造后的王国基色（ArtLayer 以 alpha 140 叠在地形上，这里只看色相/饱和度，不看明度）。
-KINGDOM_HUES = {"orange": 8.0, "teal": 172.0, "purple": 276.0}
-KINGDOM_TOL = 14.0
-KINGDOM_SAT_MIN = 0.38
+LUM = np.array([0.299, 0.587, 0.114])
 
-# 地形基色（TerrainPalette），用于把「不是王国色、不是天空、不是地形」的杂色剔掉。
-TERRAIN_RGB = {
-    "seabed": (46, 69, 92),
-    "sand": (216, 199, 140),
-    "grass": (110, 166, 82),
-    "forest": (52, 92, 46),
-    "rock": (138, 138, 132),
-    "snow": (240, 242, 244),
+# 王国基色（TerritoryArtLayer 以 alpha 140 叠在地形上，这里只看色相/饱和度/亮度下限）。
+KINGDOM_BANDS = {
+    # name: (hue_lo, hue_hi, sat_min, lum_min)
+    "orange": (-14.0, 26.0, 0.30, 90.0),
+    "teal": (110.0, 205.0, 0.22, 85.0),
+    "purple": (258.0, 300.0, 0.22, 60.0),
 }
+# 青色是这一轮换上的王国基色（#00A693），02 专门验它。
+TEAL_BAND = KINGDOM_BANDS["teal"]
+TEAL_EXTRA = ("blue_over_red", 6.0)
 
 
 def load(path: str) -> np.ndarray:
@@ -49,16 +44,8 @@ def load(path: str) -> np.ndarray:
         return np.asarray(im.convert("RGB"), dtype=np.float64)
 
 
-def hsl(rgb: np.ndarray):
-    r, g, b = rgb[..., 0] / 255.0, rgb[..., 1] / 255.0, rgb[..., 2] / 255.0
-    mx = rgb.max(axis=-1)
-    mn = rgb.min(axis=-1)
-    sat = np.where(mx > 0, (mx - mn) / np.maximum(mx, 1e-6), 0.0)
-    return mx, mn, sat
-
-
 def hue_deg(rgb: np.ndarray) -> np.ndarray:
-    r, g, b = rgb[..., 0] / 255.0, rgb[..., 1] / 255.0, rgb[..., 2] / 255.0
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
     mx = rgb.max(axis=-1)
     mn = rgb.min(axis=-1)
     d = np.maximum(mx - mn, 1e-9)
@@ -69,63 +56,40 @@ def hue_deg(rgb: np.ndarray) -> np.ndarray:
     h[idx] = ((b - r) / d)[idx] + 2
     idx = mx == b
     h[idx] = ((r - g) / d)[idx] + 4
-    h = h * 60.0
-    return h
+    return h * 60.0
 
 
-def hue_close(h: np.ndarray, target: float, tol: float) -> np.ndarray:
-    diff = np.abs((h - target + 180.0) % 360.0 - 180.0)
-    return diff <= tol
+def sat_of(rgb: np.ndarray) -> np.ndarray:
+    mx = rgb.max(axis=-1)
+    mn = rgb.min(axis=-1)
+    return np.where(mx > 0, (mx - mn) / np.maximum(mx, 1e-6), 0.0)
 
 
-def kingdom_mask(rgb: np.ndarray) -> np.ndarray:
+def band_mask(rgb: np.ndarray, band, extra=None) -> np.ndarray:
+    lo, hi, sat_min, lum_min = band
     h = hue_deg(rgb)
-    _, _, sat = hsl(rgb)
-    m = np.zeros(rgb.shape[:2], dtype=bool)
-    for _, target in KINGDOM_HUES.items():
-        m |= hue_close(h, target, KINGDOM_TOL) & (sat >= KINGDOM_SAT_MIN)
+    sat = sat_of(rgb)
+    lum = rgb @ LUM
+    if lo < 0:
+        m = ((h >= lo + 360.0) | (h <= hi))
+    else:
+        m = (h >= lo) & (h <= hi)
+    m &= sat >= sat_min
+    m &= lum >= lum_min
+    if extra and extra[0] == "blue_over_red":
+        m &= (rgb[..., 2] - rgb[..., 0]) >= extra[1]
     return m
 
 
-def terrain_mask(rgb: np.ndarray) -> np.ndarray:
+def kingdom_mask(rgb: np.ndarray) -> np.ndarray:
     m = np.zeros(rgb.shape[:2], dtype=bool)
-    for _, c in TERRAIN_RGB.items():
-        d = np.sqrt(((rgb - np.array(c, dtype=np.float64)) ** 2).sum(axis=-1))
-        m |= d < 34.0
+    for name, band in KINGDOM_BANDS.items():
+        m |= band_mask(rgb, band, TEAL_EXTRA if name == "teal" else None)
     return m
 
 
 def nonblack_ratio(rgb: np.ndarray) -> float:
-    lum = rgb @ np.array([0.299, 0.587, 0.114])
-    return float((lum > 8.0).mean())
-
-
-def pixel_to_world(px: int, py: int, w: int, h: int) -> tuple[int, int]:
-    """正交俯瞰机位（yaw 135，pitch 89）的像素 → 沙盘世界坐标。"""
-    half_height = (CAM_Y - SEA_LEVEL) * np.tan(np.radians(FOV_Y) / 2.0)
-    span_x = 2.0 * half_height * (w / h)
-    span_z = 2.0 * half_height
-    yaw = np.radians(YAW)
-    right = np.array([np.cos(yaw), np.sin(yaw)])       # 屏幕右 = (cos, sin)
-    up = np.array([-np.sin(yaw), -np.cos(yaw)])        # 屏幕上 = (-sin, -cos)
-    u = (px - w / 2.0) / w * span_x
-    v = (h / 2.0 - py) / h * span_z
-    cam = np.array([CAM_X, CAM_Z])  # 与场景脚本一致（见 scene-consts.txt）
-    world = cam + u * right + v * up
-    return int(round(world[0])), int(round(world[1]))
-
-
-def largest_cluster_center(mask: np.ndarray) -> tuple[int, int] | None:
-    """最大连通块的质心（像素坐标），没有则返回 None。"""
-    from scipy import ndimage
-
-    labels, count = ndimage.label(mask)
-    if count == 0:
-        return None
-    sizes = ndimage.sum(mask, labels, range(1, count + 1))
-    biggest = int(np.argmax(sizes)) + 1
-    ys, xs = np.where(labels == biggest)
-    return int(xs.mean()), int(ys.mean())
+    return float(((rgb @ LUM) > 8.0).mean())
 
 
 def main() -> int:
@@ -151,19 +115,6 @@ def main() -> int:
         nonlocal hard_fail
         hard_fail = True
 
-    # 场景脚本写下来的机位常量（截图目录里；也兼容写进 --out 目录的旧法）
-    for consts_path in (os.path.join(args.dir, "scene-consts.txt"),
-                        os.path.join(args.out, "scene-consts.txt") if args.out else ""):
-        if not consts_path or not os.path.exists(consts_path):
-            continue
-        for line in io.open(consts_path, encoding="utf-8"):
-            for key in ("CAM_X", "CAM_Z", "CAM_Y"):
-                if line.startswith(key + "="):
-                    try:
-                        globals()[key] = float(line.split("=", 1)[1].strip())
-                    except ValueError:
-                        pass
-
     def img(name: str) -> np.ndarray | None:
         path = os.path.join(args.dir, name)
         if not os.path.exists(path):
@@ -171,52 +122,92 @@ def main() -> int:
             return None
         return load(path)
 
+    # 场景脚本写下来的机位/台面常量
+    consts = {}
+    consts_path = os.path.join(args.dir, "scene-consts.txt")
+    if os.path.exists(consts_path):
+        for row in io.open(consts_path, encoding="utf-8"):
+            if "=" in row:
+                k, v = row.strip().split("=", 1)
+                try:
+                    consts[k] = float(v)
+                except ValueError:
+                    pass
+
     wide = img("01-wide-ortho.png")
     if wide is not None:
         record(nonblack_ratio(wide) >= 0.99, f"01 俯瞰非黑比例 {nonblack_ratio(wide):.4f} >= 0.99")
-        km = kingdom_mask(wide)
-        record(int(km.sum()) > 800, f"01 王国色像素 {int(km.sum())} > 800（25 城疆域块画出来了）")
+        bands = {name: int(band_mask(wide, band, TEAL_EXTRA if name == "teal" else None).sum())
+                 for name, band in KINGDOM_BANDS.items()}
+        total = int(kingdom_mask(wide).sum())
+        record(total > 800, f"01 王国色像素 {total} > 800（疆域块画出来了）")
+        results.append("READ 01 三色像素 " + " / ".join(f"{k}={v}" for k, v in bands.items()))
 
-    teal = img("02-teal-perspective.png")
+    teal = img("02-teal-topdown.png")
     if teal is not None:
-        record(nonblack_ratio(teal) >= 0.99, f"02 青色透视非黑比例 {nonblack_ratio(teal):.4f} >= 0.99")
-        h = hue_deg(teal)
-        _, _, sat = hsl(teal)
-        teal_px = int((hue_close(h, KINGDOM_HUES["teal"], 10.0) & (sat >= 0.35)).sum())
-        record(teal_px > 300, f"02 青绿色域像素 {teal_px} > 300")
+        record(nonblack_ratio(teal) >= 0.99, f"02 青绿俯视非黑比例 {nonblack_ratio(teal):.4f} >= 0.99")
+        teal_px = int(band_mask(teal, TEAL_BAND, TEAL_EXTRA).sum())
+        # 改造前那张图里斜穿画面的青色疆域只有 590 个像素，所以门槛压到 2000：真拍到青色王国的
+        # 整块疆域是 4 万像素量级（半径 40 的圆 ≈2500 格 × 16.7 像素/格）。
+        record(teal_px > 2000, f"02 青绿色域像素 {teal_px} > 2000（#00A693 的疆域填充可见）")
+        results.append(f"READ 02 机位=({consts.get('TEAL_X')},{consts.get('TEAL_Z')})")
 
-    # 沙/雪双层边界：两层都画（暗外亮内），各至少要有一批边界像素。
-    for name, terrain, label in (
-        ("03-sand-border.png", "sand", "沙"),
-        ("04-snow-border.png", "snow", "雪"),
+    # 沙/雪台面是场景脚本用 /worldbox sculpt 捏的圆盘（半径 30，圆心在 scene-consts.txt），
+    # 相机正压在台面上方，所以画面正中就是台面底色。
+    # 像素调色板里 SAND 与 SNOW 都落最亮那档（Moss #dff0c4，亮度 ≈228），草地只有 #82b552（≈152）。
+    for name, label, key in (
+        ("03-sand-border.png", "沙", "SAND"),
+        ("04-snow-border.png", "雪", "SNOW"),
     ):
         shot = img(name)
         if shot is None:
             continue
         record(nonblack_ratio(shot) >= 0.99, f"{name} 非黑比例 {nonblack_ratio(shot):.4f} >= 0.99")
-        lum = shot @ np.array([0.299, 0.587, 0.114])
-        dark = int(((lum < 95) & ~terrain_mask(shot)).sum())
-        bright = int(((lum > 205) & ~terrain_mask(shot)).sum())
-        record(dark > 30, f"{label}底色双层边界·暗外沿像素 {dark} > 30", hard=False if before else None)
-        record(bright > 30, f"{label}底色双层边界·亮内沿像素 {bright} > 30", hard=False if before else None)
+        h, w = shot.shape[:2]
+        # 像素视图里 1 格 ≈ 2×(camY-海平面)×tan35×宽高比/画宽：本机位 y=170 → 3.3 像素/格，
+        # 半径 30 格的台面圆盘在画面里 ≈99 像素；取 95 像素的圆当台面，110~170 像素的环当「周围草地」。
+        yy, xx = np.mgrid[0:h, 0:w]
+        r2 = (yy - h / 2.0) ** 2 + (xx - w / 2.0) ** 2
+        disc = r2 <= 95.0 ** 2
+        ring = (r2 > 110.0 ** 2) & (r2 <= 170.0 ** 2)
+        lum = shot @ LUM
+        patch_lum = float(lum[disc].mean())
+        ring_lum = float(lum[ring].mean())
+        # 沙/雪在像素调色板里都锁死最亮档（Moss #dff0c4），草地只有 #82b552。疆域填充会把
+        # 底色按 alpha 140 混一次，绝对亮度随王国色变，所以拿「台面 vs 周围草地」的差值判，
+        # 自带归一化：同一个王国色压两种底色，亮的那块就是沙/雪台面。
+        record(patch_lum > ring_lum + 20.0,
+               f"{label}台面亮度 {patch_lum:.0f} 比周围草地 {ring_lum:.0f} 亮 20+（沙/雪是最亮档）",
+               hard=False if before else None)
+        dark = int(((lum < 110) & disc).sum())
+        bright = int(((lum > 205) & disc).sum())
+        km_disc = int((kingdom_mask(shot) & disc).sum())
+        # 硬判据：台面圆盘里真的画上了疆域色（沙/雪底色上看得见疆域与边界）。
+        # 「双层」由 TerritoryBorderColorTest（双层 quad 数 = 一层×2、边界色对比）与代码常量保证，
+        # 像素侧只验「在沙/雪底色上确实画出来了」，两层各自的读数放在 READ 行。
+        record(km_disc > 200,
+               f"{label}底色台面上的疆域色像素 {km_disc} > 200（圆盘 {int(disc.sum())} 像素）",
+               hard=False if before else None)
+        results.append(f"READ {label}台面 亮度 {patch_lum:.0f} / 草地 {ring_lum:.0f}"
+                       f" / 圆盘内暗像素 {dark} 亮像素 {bright}")
+        if f"PATCH_{key}_X" in consts:
+            results.append(f"READ {label}台面圆心=({consts.get('PATCH_' + key + '_X')},"
+                           f"{consts.get('PATCH_' + key + '_Z')}) 中心亮度 {bg_lum:.0f}")
 
-    # 高度 A/B：两张同机位图必须有差异（证明切了口径），并给出「被地形挡掉的填充格」读数。
+    # 高度 A/B：两张同机位图必须有差异（证明切了口径确实重建了疆域）。
     raw = img("05-height-raw.png")
     rendered = img("06-height-rendered.png")
     if raw is not None and rendered is not None:
         diff = (np.abs(raw - rendered).mean(axis=-1) > 8.0)
-        # before 那支代码没有高度口径开关，两张必然一模一样：只出读数。
         record(int(diff.sum()) > 200,
                f"高度 A/B 差异像素 {int(diff.sum())} > 200（切换高度口径确实重建了疆域）",
                hard=False if before else None)
         km_raw = int(kingdom_mask(raw).sum())
         km_rendered = int(kingdom_mask(rendered).sum())
-        results.append(
-            f"READ 高度口径 A(surfaceYAt) 可见疆域像素 {km_raw} / B(renderedTopYAt) {km_rendered}"
-            f" / 差 {km_raw - km_rendered}"
-        )
+        results.append(f"READ 高度口径 A(surfaceYAt) 可见疆域像素 {km_raw} / B(renderedTopYAt) "
+                       f"{km_rendered} / 差 {km_raw - km_rendered}")
 
-    # 近景 3D：开/关两张同机位图必须有差异（关了就没有填充与边界）。
+    # 近景 3D：开/关两张同机位图必须有差异（关了就不画疆域）。
     near_on = img("07-near3d-on.png")
     near_off = img("08-near3d-off.png")
     if near_on is not None and near_off is not None:
@@ -224,37 +215,22 @@ def main() -> int:
         record(int(diff.sum()) > 500,
                f"近景 3D 开关差异像素 {int(diff.sum())} > 500（关了就不画疆域）",
                hard=False if before else None)
-        # 开着的那张必须是「只有边界、没有大面积填充」：填充色像素远小于边界色像素。
-        km = kingdom_mask(near_on)
-        results.append(f"READ 近景开时王国色像素 {int(km.sum())}")
+        # 「只画边界、不填色」由代码与单测保证；像素侧只给读数（3D 视图里地形块本身
+        # 就有橙色/褐色，色相阈值会误计，所以不当硬判据）。
+        results.append(f"READ 近景开时王国色像素 {int(kingdom_mask(near_on).sum())}"
+                       f" / 关 {int(kingdom_mask(near_off).sum())}")
 
     zoom = img("09-near3d-zoomout.png")
     if zoom is not None:
         record(nonblack_ratio(zoom) >= 0.99, f"09 拉远非黑比例 {nonblack_ratio(zoom):.4f} >= 0.99")
+        results.append(f"READ 09 拉远王国色像素 {int(kingdom_mask(zoom).sum())}")
 
     # 行军虚线：纯白像素要有一批。
     march = img("10-march-white.png")
     if march is not None:
         record(nonblack_ratio(march) >= 0.99, f"10 行军非黑比例 {nonblack_ratio(march):.4f} >= 0.99")
-        lum = march @ np.array([0.299, 0.587, 0.114])
-        white = int(((lum > 225)).sum())
-        # before 的虚线是王国色 alpha 140，本来就凑不出纯白：只出读数。
+        white = int(((march @ LUM) > 225).sum())
         record(white > 40, f"10 纯白行军虚线像素 {white} > 40", hard=False if before else None)
-
-    # 反算沙/雪机位：从 01 图里找最大沙/雪连通块，转成沙盘世界坐标。
-    if wide is not None:
-        for name, target, label in (
-            ("sand", TERRAIN_RGB["sand"], "SAND"),
-            ("snow", TERRAIN_RGB["snow"], "SNOW"),
-        ):
-            diff = np.sqrt(((wide - np.array(target, dtype=np.float64)) ** 2).sum(axis=-1))
-            mask = diff < 30.0
-            center = largest_cluster_center(mask)
-            if center is None:
-                results.append(f"READ {label}_CENTER=（在 01 图里没找到该底色，沿用退化机位）")
-                continue
-            wx, wz = pixel_to_world(center[0], center[1], wide.shape[1], wide.shape[0])
-            results.append(f"READ {label}_CENTER=({wx},{wz})")
 
     summary = "\n".join(results)
     print(summary)
@@ -266,7 +242,6 @@ def main() -> int:
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
             fh.write("### Item 166 疆域改造画面判据\n```\n" + summary + "\n```\n")
-    results.append(f"READ 机位常量 CAM_X={CAM_X} CAM_Z={CAM_Z}（反算沙/雪坐标用）")
     return 1 if hard_fail else 0
 
 
