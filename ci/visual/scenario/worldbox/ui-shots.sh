@@ -81,6 +81,10 @@ hitbox() { # id -> "cx cy"（整数）
 }
 tap_at() { # x y label
   local resp
+  if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+    echo "  【失败】tap $3 没有坐标（命中框日志里找不到）" | tee -a "$RESULT"
+    return 1
+  fi
   resp=$(vb_post /api/input/tap "{\"x\":$1,\"y\":$2}")
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
@@ -285,17 +289,17 @@ shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 10 外交面板：按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，
-# 所以云端 options.txt 里把原版成就键置空（key_key.advancements:key.keyboard.unknown），
-# L 才只会落在外交面板上。产品默认键一个字没改。
-# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:key.keyboard.k）也没用——mod 的键位
-# 在 options.txt 读完以后才注册，改不动，实测按 K 毫无反应。键位行格式是「key_ + 注册名」，
-# 多写一层 key.（key_key.key.advancements）会静默不生效。
-key L
+# 10 外交面板：按产品的默认键 B（item174 起默认键从 L 改成 B）。旧版客户端按 B 没反应时
+# 再试 L / K 兜底，别写死单键。
+key B
 if ! wait_log 'diplo-hitbox' 20; then
-  note "  【提示】按 L 没开面板，再试 K 一次"
-  key K
-  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  note "  【提示】按 B 没开面板，再试 L 一次"
+  key L
+  if ! wait_log 'diplo-hitbox' 20; then
+    note "  【提示】按 L 也没开，再试 K 一次"
+    key K
+    wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  fi
 fi
 sleep 3
 note "  10 视图 $(state_json)"
@@ -308,7 +312,9 @@ diplo_center 'ui-send' '发信（第一次）'
 sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
-key ESC
+# 只让 close_screens 按 ESC：它先读 screen 再决定按不按。
+# 之前这里先无条件按一次 ESC，屏已经关着时会新开 PauseScreen，紧跟着的 close_screens
+# 又在同一帧读到 null、没把它关掉，最后 J 落到暂停菜单上，01 拍成 PauseScreen。
 close_screens
 
 # 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
@@ -361,7 +367,8 @@ else
 fi
 
 # 03 点「开始对局」：坐标从 hitbox 日志的 cx/cy 取，不写死
-read -r SX SY <<<"$(hitbox ui-start || echo "")"if [ -z "${SX:-}" ]; then
+read -r SX SY <<<"$(hitbox ui-start || echo "")"
+if [ -z "${SX:-}" ]; then
   note "  【失败】读不到 ui-start 的中心点"
 else
   tap_at "$SX" "$SY" '开始对局'
