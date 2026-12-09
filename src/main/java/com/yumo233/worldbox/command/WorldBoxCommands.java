@@ -103,7 +103,16 @@ public final class WorldBoxCommands {
                                                 .then(Commands.argument("z", IntegerArgumentType.integer())
                                                         .executes(context -> simCityFound(context.getSource(),
                                                                 IntegerArgumentType.getInteger(context, "x"),
-                                                                IntegerArgumentType.getInteger(context, "z")))))))
+                                                                IntegerArgumentType.getInteger(context, "z"),
+                                                                -1))
+                                                        .then(Commands.argument("polity",
+                                                                        IntegerArgumentType.integer(1))
+                                                                .executes(context -> simCityFound(
+                                                                        context.getSource(),
+                                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                                        IntegerArgumentType.getInteger(context,
+                                                                                "polity"))))))))
                         .then(Commands.literal("residents")
                                 .executes(context -> simResidents(context.getSource(), -1))
                                 .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
@@ -832,15 +841,31 @@ public final class WorldBoxCommands {
         return best;
     }
 
-    /** {@code /worldbox sim city found <x> <z>}：在指定位置建一座新城（走 foundCity，间距不合会拒）。 */
+    /** {@code /worldbox sim city found <x> <z>}：建城到玩家/第一个王国（两参兼容旧调用）。 */
     private static int simCityFound(CommandSourceStack source, int x, int z) {
+        return simCityFound(source, x, z, -1);
+    }
+
+    /**
+     * {@code /worldbox sim city found <x> <z> [polity]}：在指定位置建一座新城（走 foundCity，间距不合会拒）。
+     *
+     * <p>第三个参数是<b>可选</b>的王国号，场景脚本靠它把新城建到指定国家（默认仍走玩家/第一个王国，
+     * 行为不变）。</p>
+     */
+    private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity) {
         SandboxSim sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int polityId = sim.playerPolityId();
-        if (polityId == 0 && !sim.polities().isEmpty()) {
-            polityId = sim.polities().iterator().next().id;
+        int polityId = requestedPolity;
+        if (polityId <= 0) {
+            polityId = sim.playerPolityId();
+            if (polityId == 0 && !sim.polities().isEmpty()) {
+                polityId = sim.polities().iterator().next().id;
+            }
+        } else if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
+            return 0;
         }
         if (polityId == 0) {
             source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));

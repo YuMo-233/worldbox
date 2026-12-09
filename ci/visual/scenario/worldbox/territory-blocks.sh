@@ -16,7 +16,7 @@
 #   09-near3d-zoomout.png    近景 3D 拉远
 #   10-march-white.png       行军虚线（纯白）
 #   11-diagonal-closeup.png  斜线边界局部放大（像素俯视，双层边界；Item 166 转角断口的证据帧）
-#   12-near3d-diagonal-on.png  近景 3D 平视斜线边界（疆域开，单层提亮线）
+#   12-near3d-diagonal-on.png  近景 3D 平视斜线边界（疆域开，单层王国色线）
 #   13-near3d-diagonal-off.png 同上，疆域关（同机位对照）
 #
 # 用法：ci/visual/scenario/worldbox/territory-blocks.sh [--scenes=a,b] [输出目录]
@@ -203,6 +203,41 @@ if want wide; then
     sleep 3
 fi
 
+# 双色边界专项：给国2 在城#1 斜向 100~130 格内补一座城，让近景斜线两侧分别是橙/青。
+# 只建一座（候选点彼此都小于 settleMinDistance=100，其余会自然被拒），
+# 放在 wide 补城之后，避免占掉 5×5 网格的点位。
+if want near3d || want diag; then
+    echo "== 补青绿近邻城（国2，贴城#1，供双色边界判据） =="
+    T_OFFS='80,80 -80,80 80,-80 -80,-80 110,50 -110,50 50,110 50,-110 110,-50 -110,-50'
+    for off in $T_OFFS; do
+        ox="${off%%,*}"; oz="${off#*,}"
+        fx=$((C1_X + ox)); fz=$((C1_Z + oz))
+        [ "$fx" -ge 0 ] && [ "$fz" -ge 0 ] && [ "$fx" -lt "$BOARD" ] && [ "$fz" -lt "$BOARD" ] || continue
+        srv "/worldbox sim city found $fx $fz 2"
+        sleep 1
+    done
+    touch "$OUT/city-pos-25.txt"
+    LOG_BEFORE=$(wc -l < "$CITY_LOG" 2>/dev/null || echo 0)
+    srv '/worldbox sim city list'
+    sleep 3
+    city_rows "$CITY_LOG" "$LOG_BEFORE" | awk '$3 == 2' >> "$OUT/city-pos-25.txt"
+    TEAL_NEAR=$(awk -v cx="$C1_X" -v cz="$C1_Z" '
+        {
+            dx = $1 - cx; dz = $2 - cz;
+            adx = dx < 0 ? -dx : dx; adz = dz < 0 ? -dz : dz;
+            if (adx < 60 || adz < 60) next;
+            d = dx * dx + dz * dz;
+            if (best == "" || d < best) { best = d; bx = $1; bz = $2 }
+        }
+        END { if (bx != "") print bx, bz }' "$OUT/city-pos-25.txt")
+    if [ -n "$TEAL_NEAR" ]; then
+        set -- $TEAL_NEAR; echo "  国2 近邻城 ($1,$2)"
+        consts TEAL_NEAR_X "$1"; consts TEAL_NEAR_Z "$2"
+    else
+        echo "  【警告】国2 近邻城没建成，12/13 会退化到单色边界" >&2
+    fi
+fi
+
 echo "== 画面 02：青色王国（俯视青色王国的城） =="
 if want teal; then
     pixel_on
@@ -282,7 +317,7 @@ if want near3d; then
     NA_Z=$(awk -v cx=$C1_X -v cz=$C1_Z -v dx=$DX -v dz=$DZ -v l=$DLEN 'BEGIN{printf "%d", cz + dx * 40 / l}')
     N_YAW=$(awk -v dx=$((C1_X - NA_X)) -v dz=$((C1_Z - NA_Z)) 'BEGIN{print atan2(-dx, dz) * 57.29578}')
     echo "  近景机位 ($NA_X,$NA_Z) 朝锚城 ($C1_X,$C1_Z)"
-    consts NEAR_X "$NA_X"; consts NEAR_Z "$NA_Z"
+    consts NEAR_X "$NA_X"; consts NEAR_Z "$NA_Z"; consts NEAR_POLITY 1
     srv '/worldbox sim speed 0'
     sleep 2
     srv '/worldbox ui territory mode fill'
@@ -302,33 +337,45 @@ echo "== 画面 11 / 12 / 13：斜线边界局部（像素俯视 + 近景 3D 平
 if want diag; then
     # 挑一对「斜向相邻」的城（两城连线与坐标轴都有足够分量 → 它们的垂直平分线边界
     # 是斜的），取中点当机位；没有这种对就退到锚城。
-    LIST="$OUT/city-pos-25.txt"
+    # 斜线对要从全量城列表里挑（初始三城 + wide 补城 + 双色近邻城）；同一座城可能
+    # 同时出现在两份文件里，先按「x z 国号 等级」去重。
+    LIST="$OUT/city-pos-all.txt"
+    cat "$OUT/city-pos.txt" "$OUT/city-pos-25.txt" 2>/dev/null | sort -u > "$LIST"
     [ -s "$LIST" ] || LIST="$OUT/city-pos.txt"
     PAIR=$(awk '
-        { n++; x[n] = $1; z[n] = $2 }
+        { n++; x[n] = $1; z[n] = $2; p[n] = $3 }
         END {
             for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) {
                 dx = x[i] - x[j]; dz = z[i] - z[j];
                 adx = dx < 0 ? -dx : dx; adz = dz < 0 ? -dz : dz;
                 if (adx < 60 || adz < 60) continue;   # 只留斜向
                 d = sqrt(dx * dx + dz * dz);
+                # 优先挑「不同王国」的城对：12/13 要同时验两种颜色的线。
+                if (p[i] != p[j] && (bestDiff == "" || d < bestDiff)) {
+                    bestDiff = d; mxd = (x[i] + x[j]) / 2; mzd = (z[i] + z[j]) / 2;
+                    axd = x[i]; azd = z[i]; bxd = x[j]; bzd = z[j]; apd = p[i]; bpd = p[j];
+                }
                 if (best == "" || d < best) {
                     best = d; mx = (x[i] + x[j]) / 2; mz = (z[i] + z[j]) / 2;
-                    ax = x[i]; az = z[i]; bx = x[j]; bz = z[j];
+                    ax = x[i]; az = z[i]; bx = x[j]; bz = z[j]; ap = p[i]; bp = p[j];
                 }
+            }
+            if (bestDiff != "") {
+                ax = axd; az = azd; bx = bxd; bz = bzd; ap = apd; bp = bpd; mx = mxd; mz = mzd;
             }
             if (best != "") {
                 dx = bx - ax; dz = bz - az; l = sqrt(dx * dx + dz * dz);
-                printf "%d %d %.4f %.4f\n", mx, mz, dx / l, dz / l;
+                printf "%d %d %.4f %.4f %d %d\n", mx, mz, dx / l, dz / l, ap, bp;
             }
         }' "$LIST")
     if [ -z "$PAIR" ]; then
         echo "  【警告】没找到斜向相邻的两座城，11~13 退到初始城机位" >&2
-        PAIR="$C1_X $C1_Z 0 1"
+        PAIR="$C1_X $C1_Z 0 1 1 1"
     fi
-    set -- $PAIR; D_X=$1; D_Z=$2; D_UX=$3; D_UZ=$4
+    set -- $PAIR; D_X=$1; D_Z=$2; D_UX=$3; D_UZ=$4; D_POLA=$5; D_POLB=$6
     echo "  斜线边界中点 ($D_X,$D_Z) 两城连线方向 ($D_UX,$D_UZ)"
     consts DIAG_M_X "$D_X"; consts DIAG_M_Z "$D_Z"
+    consts DIAG_POLITY_A "$D_POLA"; consts DIAG_POLITY_B "$D_POLB"
     # 11：像素俯视（艺术层双层边界）。高度 120 比 03/04 的 170 更近，格子更大，
     # 1.4 格宽的边界在画面里约 5 像素，台阶的每一级断口肉眼可查。
     pixel_on

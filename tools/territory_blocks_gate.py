@@ -284,6 +284,117 @@ def _line_width(mask: np.ndarray) -> tuple[float, float]:
     return by_area, median
 
 
+# 近景 3D 线色判据（Item 166 回修：单层线改回各自王国色，不再统一提亮白）。
+# 实机合成：屏幕像素 = lineOpacity × 线色 + (1 - lineOpacity) × 地形（y=110 时 lineOpacity=0.62）。
+NEAR_ALPHA = 0.62
+NEAR_DARKEN = 0.90
+NEAR_DE76_MATCH = 18.0      # 像素与「按王国色算出来的期望合成色」的差上限
+NEAR_MIN_KINGDOM_PIXELS = 600
+NEAR_PAIR_DE76 = 25.0       # 两个王国线色两两至少要分得开
+NEAR_WHITE_MAX = 0.10
+
+KINGDOM_ARGB = {
+    1: (255, 107, 74),   # AI_COLORS[0] 橙红
+    2: (0, 166, 147),    # AI_COLORS[1] 青绿
+    3: (176, 107, 255),  # AI_COLORS[2] 紫
+}
+
+
+def _near_line_color(polity_id: int) -> np.ndarray:
+    """TerritoryClaim.borderColorNear 的口径：王国色整体 ×0.90。"""
+    return np.array(KINGDOM_ARGB[polity_id], dtype=np.float64) * NEAR_DARKEN
+
+
+def _lab_pixels(rgb: np.ndarray) -> np.ndarray:
+    """一批 sRGB 像素 (N,3) → Lab (N,3)；{@link _rgb_to_lab} 只吃单像素。"""
+    lin = _srgb_to_linear(np.asarray(rgb, dtype=np.float64))
+    m = np.array([[0.4124564, 0.3575761, 0.1804375],
+                  [0.2126729, 0.7151522, 0.0721750],
+                  [0.0193339, 0.1191920, 0.9503041]])
+    xyz = lin @ m.T
+    t = xyz / np.array([0.95047, 1.00000, 1.08883])
+    f = np.where(t > 0.008856, np.cbrt(t), 7.787 * t + 16.0 / 116.0)
+    return np.stack([116.0 * f[:, 1] - 16.0,
+                     500.0 * (f[:, 0] - f[:, 1]),
+                     200.0 * (f[:, 1] - f[:, 2])], axis=1)
+
+
+def _de_pixels(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """逐像素 CIE76 色差（两路都支持单像素与一批像素）。"""
+    a = np.atleast_2d(np.asarray(a, dtype=np.float64))
+    b = np.atleast_2d(np.asarray(b, dtype=np.float64))
+    return np.linalg.norm(_lab_pixels(a) - _lab_pixels(b), axis=1)
+
+
+def near_line_gate(on: np.ndarray, off: np.ndarray, polity_ids, tag: str,
+                   before: bool):
+    """近景单层边界线的门禁：看得见、是该王国色、不同王国分得开、不许回到全白。"""
+    polity_ids = list(dict.fromkeys(pid for pid in polity_ids if pid in KINGDOM_ARGB))
+    diff = np.abs(on - off).mean(axis=-1) > 8.0
+    pixels = int(diff.sum())
+    w_area, w_med = _line_width(diff)
+    actual = on[diff]
+    terrain = off[diff]
+
+    # 每个候选王国的期望合成色（用同像素的关帧当地形底），取最接近的王国做归属。
+    deltas = np.stack([_de_pixels(actual, NEAR_ALPHA * _near_line_color(pid) + (1.0 - NEAR_ALPHA) * terrain)
+                       for pid in polity_ids], axis=0)
+    best_index = deltas.argmin(axis=0)
+    best_delta = deltas.min(axis=0)
+    # 「近白」= 低饱和 + 够亮：旧的统一提亮线（白混 55% ×1.35）在雪/森林上量出来 sat≈0.07~0.12、
+    # 亮度 165~171；王国色线即使压在雪上 sat 也 ≥0.25，不会被误伤。
+    near_white = (sat_of(actual) <= 0.22) & ((actual @ LUM) >= 140.0)
+    white_share = float(near_white.mean())
+
+    record(pixels > 20000,
+           f"{tag}开关差异像素 {pixels} > 20000（关了就不画疆域）",
+           hard=False if before else None)
+    record(w_area >= 1.5,
+           f"{tag}线宽 2A/P {w_area:.1f} px / 逐行中位 {w_med:.1f} px ≥ 1.5",
+           hard=False if before else None)
+    record(white_share <= NEAR_WHITE_MAX,
+           f"{tag}线像素近白占比 {white_share:.1%} ≤ {NEAR_WHITE_MAX:.0%}（不许回到统一白线）",
+           hard=False if before else None)
+
+    medians = {}
+    for i, pid in enumerate(polity_ids):
+        sel = (best_index == i) & (best_delta <= NEAR_DE76_MATCH)
+        n = int(sel.sum())
+        if n == 0:
+            medians[pid] = None
+            results.append(f"READ {tag} 王国#{pid} 线像素 0（期望 {NEAR_MIN_KINGDOM_PIXELS}）")
+            record(False, f"{tag}王国#{pid} 的线没在画面里出现", hard=False if before else None)
+            continue
+        medians[pid] = float(np.median(actual[sel]))
+        results.append(f"READ {tag} 王国#{pid} 线像素 {n} / 期望色ΔE 中位 {float(np.median(best_delta[sel])):.1f}"
+                       f" / 线色 RGB(" + ",".join(f"{v:.0f}" for v in np.median(actual[sel], axis=0)) + ")")
+        record(n >= NEAR_MIN_KINGDOM_PIXELS and float(np.median(best_delta[sel])) <= NEAR_DE76_MATCH,
+               f"{tag}王国#{pid} 线像素 {n} ≥ {NEAR_MIN_KINGDOM_PIXELS} 且贴合王国色（ΔE 中位 "
+               f"{float(np.median(best_delta[sel])):.1f} ≤ {NEAR_DE76_MATCH}）",
+               hard=False if before else None)
+
+    if len(polity_ids) >= 2:
+        pairs = []
+        for a in range(len(polity_ids)):
+            for b in range(a + 1, len(polity_ids)):
+                ma = medians.get(polity_ids[a])
+                mb = medians.get(polity_ids[b])
+                if ma is None or mb is None:
+                    continue
+                d = delta_e76(ma, mb)
+                pairs.append((polity_ids[a], polity_ids[b], d))
+                results.append(f"READ {tag} 王国#{polity_ids[a]}vs#{polity_ids[b]} 线色 ΔE76 {d:.1f}")
+        if pairs:
+            worst = min(pairs, key=lambda t: t[2])
+            record(worst[2] >= NEAR_PAIR_DE76,
+                   f"{tag}不同王国线色两两 ΔE76 最小 {worst[2]:.1f} ≥ {NEAR_PAIR_DE76}",
+                   hard=False if before else None)
+        else:
+            results.append(f"READ {tag} 只识别出一种王国，跳过两两ΔE判据")
+    results.append(f"READ {tag} 线像素 {pixels} / 近白占比 {white_share:.1%}"
+                   f" / 线宽 2A/P {w_area:.2f}px 逐行中位 {w_med:.1f}px")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="截图目录")
@@ -325,6 +436,10 @@ def main() -> int:
                     consts[k] = float(v)
                 except ValueError:
                     pass
+
+    def const_int(name: str, default: int = 1) -> int:
+        value = consts.get(name)
+        return int(round(value)) if value is not None else default
 
     wide = img("01-wide-ortho.png")
     wide_off = img("01b-wide-off.png")
@@ -471,10 +586,13 @@ def main() -> int:
         results.append(f"READ 高度口径 A(surfaceYAt) 可见疆域像素 {km_raw} / B(renderedTopYAt) "
                        f"{km_rendered} / 差 {km_raw - km_rendered}（相对变化 {rel:.1%}）")
 
-    # 近景 3D：开/关两张同机位图。Item 166 追加门禁（近景线太淡）：
-    # 线必须让画面变亮、界线像素数 ≥ 下限且「开 > 关」，并给出线宽像素。
-    # 拍摄期间 `sim speed 0`，唯一的变量就是疆域开关；旧的压暗线色会让开帧比关帧更暗，
-    # 读数表现为「开 3035 / 关 4270」，正好是这条门禁要反转的。
+    # 近景 3D：开/关两张同机位图。Item 166 回修门禁（Item 166 第 5 条）：
+    # 线必须还是看得见（差异像素 / 线宽），但不再要求「开帧比关帧亮」——线色已从统一提亮白
+    # 换回各自王国色，改判「线色贴合所属王国色、不同王国两两分得开、近白占比不回到白线」。
+    near_polity_ids = {
+        "近景 3D": [const_int("NEAR_POLITY")],
+        "近景 3D 斜线": [const_int("DIAG_POLITY_A"), const_int("DIAG_POLITY_B")],
+    }
     for on_name, off_name, tag in (
         ("07-near3d-on.png", "08-near3d-off.png", "近景 3D"),
         ("12-near3d-diagonal-on.png", "13-near3d-diagonal-off.png", "近景 3D 斜线"),
@@ -485,23 +603,9 @@ def main() -> int:
                 record(False, f"缺少截图 {on_name} / {off_name}")
             continue
         on, off = load(paths[0]), load(paths[1])
-        diff = np.abs(on - off).mean(axis=-1) > 8.0
-        bright, dark = _line_pixels(on, off)
-        bpx, dpx = int(bright.sum()), int(dark.sum())
-        w_area, w_med = _line_width(bright)
-        record(int(diff.sum()) > 20000,
-               f"{tag}开关差异像素 {int(diff.sum())} > 20000（关了就不画疆域）",
-               hard=False if before else None)
-        record(bpx >= 3000 and bpx > dpx * 2,
-               f"{tag}边界线像素 亮{bpx} / 压暗{dpx}（亮 ≥ 3000 且亮 > 压暗×2）",
-               hard=False if before else None)
-        record(w_area >= 1.5,
-               f"{tag}线宽 2A/P {w_area:.1f} px / 逐行中位 {w_med:.1f} px ≥ 1.5",
-               hard=False if before else None)
         results.append(f"READ {tag} 开/关王国色像素 {int(kingdom_mask(on).sum())}"
                        f" / {int(kingdom_mask(off).sum())}")
-        results.append(f"READ {tag} 线像素 亮{bpx} 暗{dpx} / 线宽 2A/P {w_area:.2f}px"
-                       f" 逐行中位 {w_med:.1f}px")
+        near_line_gate(on, off, near_polity_ids[tag], tag, bool(before))
 
     # 11：斜线边界局部放大（像素俯视，艺术层双层边界）。只验干净帧 + 出读数；
     # 断口是否消失由几何单测（TerritoryDiagonalBorderTest 的 4 连通分量）负责，像素层不猜色相。

@@ -25,7 +25,9 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
  *   <li>每层颜色都夹在 1..{@value TerritoryClaim#BORDER_CHANNEL_CEIL}，永不为纯黑 / 纯白；</li>
  *   <li>对四种地形底色，两层里至少有一层与底色的 dE76 ≥ 25、WCAG 对比度 ≥ 1.5
  *       （两层是并排画的两条带，只要有一条带在某种底色上看得见，边界就可见）；</li>
- *   <li>合成口径照实机：地形底 → 王国色 {@link TerritoryClaim#ART_ALPHA} 填充 → 边界 190 盖上去。</li>
+ *   <li>合成口径照实机：地形底 → 王国色 {@link TerritoryClaim#ART_ALPHA} 填充 → 边界 190 盖上去；</li>
+ *   <li>近景单层用王国色压暗档（{@link TerritoryClaim#borderColorNear}），另判「压在四种地形上都看得见」
+ *       且不同王国的线色两两分得开（dE76 ≥ 40）。</li>
  * </ul>
  */
 class TerritoryBorderColorTest {
@@ -141,33 +143,72 @@ class TerritoryBorderColorTest {
     }
 
     @Test
-    void singleLayerBorderTakesTheBrightColorSoTheNearViewSeesIt() {
-        // Item 166：近景 3D 只画一层，没有「内层」可选。取压暗档再乘 0.3 浓度，草地上一根深色
-        // 细线等于看不见（修前云端差分读数：开 3035 / 关 4270 像素，开反而更少）。单层必须取提亮档。
+    void singleLayerBorderKeepsTheKingdomColorForTheNearView() {
+        // Item 166 回修：近景 3D 只画一层，原来取提亮档 → 所有国家的线都是浅白，分不出归属。
+        // 现在单层必须用「王国色压暗」档；双层仍保持「外层压暗 + 内层提亮」不变。
         TerritoryClaim claim = TerritoryClaim.build(
                 snapshot(city(1, 1, 400, 512, 90), city(2, 2, 600, 512, 90)),
                 (x, z) -> 100, 1024, 66);
-        Set<Integer> bright = new HashSet<>();
-        for (int kingdom : new int[] {0xFF3366CC, 0xFFCC6633}) {
-            bright.add((TerritoryClaim.borderColorInner(kingdom) & 0x00FFFFFF) | (255 << 24));
+        int[] kingdoms = {0xFF3366CC, 0xFFCC6633};
+        Set<Integer> nearExpected = new HashSet<>();
+        for (int kingdom : kingdoms) {
+            int near = TerritoryClaim.borderColorNear(kingdom);
+            assertEquals(255, (near >>> 24) & 0xFF, "近景色自身 alpha 固定 255");
+            assertTrue((near & 0x00FFFFFF) != (TerritoryClaim.borderColorInner(kingdom) & 0x00FFFFFF),
+                    "近景色不许再是提亮档：" + Integer.toHexString(near));
+            nearExpected.add((near & 0x00FFFFFF) | (255 << 24));
         }
         FarGeometry nearView = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA,
                 1, 255, 1.0F);
         Set<Integer> used = new HashSet<>();
         for (int i = 0; i < nearView.colors.length; i++) {
             int color = nearView.colors[i];
-            assertTrue(bright.contains(color),
-                    "近景单层边界必须是提亮档（顶点 " + i + " = " + Integer.toHexString(color) + "）");
+            assertTrue(nearExpected.contains(color),
+                    "近景单层边界必须取王国色压暗档（顶点 " + i + " = " + Integer.toHexString(color) + "）");
             used.add(color);
         }
-        assertEquals(2, used.size(), "两国各自的提亮档都要出现：" + used);
+        assertEquals(2, used.size(), "两国各自压暗后的线色都要出现：" + used);
 
         // 双层不受影响：外层压暗 + 内层提亮。
         Set<Integer> layers = borderColors(claim.buildGeometry(TerritoryClaim.Mode.OUTLINE,
                 TerritoryClaim.ALPHA, 2, TerritoryClaim.BORDER_ALPHA));
-        for (int kingdom : new int[] {0xFF3366CC, 0xFFCC6633}) {
+        for (int kingdom : kingdoms) {
             assertTrue(layers.contains(TerritoryClaim.borderColorInner(kingdom)), "双层必须有提亮档：" + layers);
             assertTrue(layers.contains(TerritoryClaim.borderColorOuter(kingdom)), "双层必须有压暗档：" + layers);
+        }
+    }
+
+    @Test
+    void nearViewLineIsVisibleAndStillTellsKingdomsApart() {
+        // 实机近景没有填充，屏幕像素 = shader alpha 0.62 × 线色 + 0.38 × 地形。
+        // 判据：每种王国色在四种地形上都要跟底色拉开（dE76≥20、对比度≥1.15），
+        // 且任意两个王国的线色两两 dE76≥40——这就是「分得清是谁的」。
+        int[] kingdoms = {0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF};
+        double[][] composite = new double[kingdoms.length * BASE_INDEX.length][];
+        for (int k = 0; k < kingdoms.length; k++) {
+            double[] line = rgbOfPacked(TerritoryClaim.borderColorNear(kingdoms[k]));
+            for (int i = 0; i < BASE_INDEX.length; i++) {
+                double[] terrain = rgbOfPacked(TerrainPalette.color(BASE_INDEX[i]));
+                double[] pixel = blend(line, 0.62, terrain);
+                composite[k * BASE_INDEX.length + i] = pixel;
+                double d = deltaE76(pixel, terrain);
+                double c = contrast(pixel, terrain);
+                String message = String.format("王国色 %s 在%s上：线色 dE76 %.1f / 对比度 %.2f",
+                        Integer.toHexString(kingdoms[k]), BASE_NAMES[i], d, c);
+                assertTrue(d >= 20.0, "近景线在" + BASE_NAMES[i] + "上跟底色差不够（≥20）：" + message);
+                assertTrue(c >= 1.15, "近景线在" + BASE_NAMES[i] + "上对比度不够（≥1.15）：" + message);
+            }
+        }
+        for (int a = 0; a < kingdoms.length; a++) {
+            for (int b = a + 1; b < kingdoms.length; b++) {
+                for (int i = 0; i < BASE_INDEX.length; i++) {
+                    double d = deltaE76(composite[a * BASE_INDEX.length + i],
+                            composite[b * BASE_INDEX.length + i]);
+                    assertTrue(d >= 40.0, String.format("两国线色在%s上分不开：%s vs %s dE76 %.1f",
+                            BASE_NAMES[i], Integer.toHexString(kingdoms[a]),
+                            Integer.toHexString(kingdoms[b]), d));
+                }
+            }
         }
     }
 

@@ -24,7 +24,9 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *   <li>外缘噪声：半径阈值 × (1 + value-noise)，种子 = polityId，约每 8 格一个起伏，幅度 ±{@link #NOISE_AMPLITUDE}。</li>
  *   <li>填充色 = 王国色单色（不再逐格抖动），alpha 近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}。</li>
  *   <li>边界完整闭合、内外两层：贴边一层压暗（{@link #borderColorOuter}），靠内一层提亮
- *       （{@link #borderColorInner}）——单方向在浅色/深色地形上总有一头看不见，必须两层互补。</li>
+ *       （{@link #borderColorInner}）——单方向在浅色/深色地形上总有一头看不见，必须两层互补。
+ *       近景 3D 只画一层，改用「王国色压暗」({@link #borderColorNear})：既分得清国界归属，
+ *       又不至于在草地上糊掉。</li>
  *   <li>同色行的相邻块高度一致时合并成一个四边形（{@link #buildGeometry}），像素外观不变、顶点少一个量级。</li>
  *   <li>{@link Mode#OUTLINE} 只产边界、不填内部块 —— 最远视图与近景 3D 世界都用它。</li>
  * </ul>
@@ -74,6 +76,16 @@ public final class TerritoryClaim {
     public static final float BORDER_DARK_MIX = 0.5F;
     /** 外层压暗用的深灰（{@code 0x1E1E1E}）：接近黑但保留一点灰，压暗后仍看得出是王国色。 */
     public static final int BORDER_DARK_RGB = 0x1E1E1E;
+    /**
+     * 近景 3D 单层边界：王国色整体乘这个系数（压暗一档，仍保留原色相）。
+     *
+     * <p>近景只有一层，不能再靠「提亮层 + 压暗层」互补；也不能用提亮色——那样所有国家的线
+     * 都是浅白，分不出国界归属（Item 166 回修）。压到 0.90 后压草地/沙/雪都还看得见，
+     * 且与俯瞰填充色仍属同一色系（ΔE76 上限见 GATES.md G422）。</p>
+     */
+    public static final float BORDER_NEAR_DARKEN = 0.90F;
+    /** 近景边界单通道下限：留 2 而不是 1，纯黑王国色压暗后仍能看出一点色。 */
+    public static final int BORDER_NEAR_MIN_CHANNEL = 2;
     /**
      * 边界单通道上限。
      *
@@ -505,6 +517,25 @@ public final class TerritoryClaim {
         return (BORDER_ALPHA << 24) | (blue << 16) | (green << 8) | red;
     }
 
+    /**
+     * 近景 3D 单层边界色：就是王国色本身压暗 {@link #BORDER_NEAR_DARKEN}，色相不变。
+     *
+     * <p>压暗是为了压在浅色沙/雪上不糊，但不同王国之间必须仍能一眼分开；因此不再混白、
+     * 不再提亮。alpha 在这里固定 255，调用方仍会用 {@code withAlpha} 按视野覆盖。</p>
+     */
+    static int borderColorNear(int argb) {
+        int red = clampNearChannel(((argb >> 16) & 0xFF) * BORDER_NEAR_DARKEN);
+        int green = clampNearChannel(((argb >> 8) & 0xFF) * BORDER_NEAR_DARKEN);
+        int blue = clampNearChannel((argb & 0xFF) * BORDER_NEAR_DARKEN);
+        return (255 << 24) | (blue << 16) | (green << 8) | red;
+    }
+
+    /** 近景边界单通道夹取：下限 {@link #BORDER_NEAR_MIN_CHANNEL}，上限 255。 */
+    private static int clampNearChannel(float value) {
+        int rounded = Math.round(value);
+        return Math.max(BORDER_NEAR_MIN_CHANNEL, Math.min(255, rounded));
+    }
+
     /** 单通道与白按 {@link #BORDER_WHITE_MIX} 混。 */
     private static float whiteMix(int channel) {
         return channel * (1.0F - BORDER_WHITE_MIX) + 255.0F * BORDER_WHITE_MIX;
@@ -750,8 +781,7 @@ public final class TerritoryClaim {
             for (int layer = 0; layer < layers; layer++) {
                 float za = top ? zEdge + layer * borderWidth : zEdge - layer * borderWidth;
                 float zb = top ? za + borderWidth : za - borderWidth;
-                int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
-                        : withAlpha(borderColorInner(argb), borderAlpha);
+                int color = borderLineColor(argb, layers, layer, borderAlpha);
                 out.quad(
                         out.vertex(x0, y0 + BORDER_LIFT, za, color),
                         out.vertex(x1, y0 + BORDER_LIFT, za, color),
@@ -802,8 +832,7 @@ public final class TerritoryClaim {
                 // 条子必须画在「自己这一块」的内侧：左边界向右伸、右边界向左伸。
                 float xa = leftSide ? xEdge + layer * borderWidth : xEdge - layer * borderWidth;
                 float xb = leftSide ? xa + borderWidth : xa - borderWidth;
-                int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
-                        : withAlpha(borderColorInner(argb), borderAlpha);
+                int color = borderLineColor(argb, layers, layer, borderAlpha);
                 out.quad(
                         out.vertex(xa, y0 + BORDER_LIFT, z0, color),
                         out.vertex(xa, y1 + BORDER_LIFT, z1, color),
@@ -873,8 +902,7 @@ public final class TerritoryClaim {
                 int c01 = corners[(dz + 1) * cornerSide + dx];
                 int c11 = corners[(dz + 1) * cornerSide + dx + 1];
                 for (int layer = 0; layer < layers; layer++) {
-                    int color = (layers > 1 && layer == 0) ? withAlpha(borderColorOuter(argb), borderAlpha)
-                            : withAlpha(borderColorInner(argb), borderAlpha);
+                    int color = borderLineColor(argb, layers, layer, borderAlpha);
                     if (layer == 0) {
                         // 贴着拐点那一格见方：正好补上两段窄条之间那个点接触的缺口。
                         emitPatchQuad(out, vxw, vxw + sx * borderWidth,
@@ -922,6 +950,17 @@ public final class TerritoryClaim {
     }
 
     /** 替换顶点色的 alpha（几何里边界色默认用 {@link #BORDER_ALPHA}）。 */
+    /** 边界线取色：单层近景用王国色压暗，多层沿用「外层压暗 + 内层提亮」。 */
+    private static int borderLineColor(int argb, int layers, int layer, int borderAlpha) {
+        int base;
+        if (layers <= 1) {
+            base = borderColorNear(argb);
+        } else {
+            base = layer == 0 ? borderColorOuter(argb) : borderColorInner(argb);
+        }
+        return withAlpha(base, borderAlpha);
+    }
+
     private static int withAlpha(int argbPacked, int alpha) {
         return (argbPacked & 0x00FFFFFF) | ((alpha & 0xFF) << 24);
     }
