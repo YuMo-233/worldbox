@@ -71,7 +71,7 @@ h_get() { curl -sS --max-time "$HTTP_TIMEOUT" "http://127.0.0.1:$1$2"; }
 h_post() { curl -sS --max-time "$HTTP_TIMEOUT" -H 'Content-Type: application/json' -X POST --data "$3" "http://127.0.0.1:$1$2"; }
 call_on() { h_post "$1" /api/call "{\"name\":\"$2\",\"args\":$3}"; }
 # 唯一允许的指令通道：专用服务端控制台
-srv() { h_post "$SRV_PORT" /api/call "{\"name\":\"mc.runCommand\",\"args\":{\"command\":$(vb_json_str "$1")}}"; }
+srv() { h_post "$SRV_PORT" /api/call "{\"name\":\"mc.runCommand\",\"args\":{\"command\":\"$(vb_json_str "$1")\"}}"; }
 health() { h_get "$1" /api/health; }
 health_has() { health "$1" | grep -qF -- "\"$2\":$3"; }
 
@@ -91,6 +91,10 @@ try:
     d = json.loads(raw)
 except Exception:
     print("ERR: 不是 JSON: " + raw[:200], file=sys.stderr); sys.exit(3)
+# 客户端路由把结果包在 {"ok":true,"result":{...}} 里 —— 实测不钻进去就永远读到空壳，
+# 表现为「一直显示加载中」，白等 15 分钟（run 48425098312 就是这么废掉的）。
+if isinstance(d.get("result"), dict):
+    d = d["result"]
 # 出错时函数注册表回的是 {"ok":false,"error":"..."}，没有 screen 键 —— 必须显式喊出来，
 # 否则「界面一直读不到」会被误当成「还在加载」。
 if "screen" not in d:
@@ -254,7 +258,7 @@ join_by_ui() { # port label addr
         tap_at "$port" "$cx" "$cy" >/dev/null
         sleep 1
     done
-    call_on "$port" client.text "{\"text\":$(vb_json_str "$addr")}" >/dev/null
+    call_on "$port" client.text "{\"text\":\"$(vb_json_str "$addr")\"}" >/dev/null
     sleep 1
     val=$(h_get "$port" /api/screen/ui | ui_py edittext)
     note "  [$label] 地址框内容 =「$val」（要「$addr」）"
@@ -399,7 +403,7 @@ if [ "$PROBE" = "1" ]; then
     # 活动文件：客户端自己的操作流水，卡住时看它最后一次干了什么
     for p in "$A_PORT" "$B_PORT"; do
         af=$(health "$p" | grep -o '"activityFile":"[^"]*"' | sed 's/.*:"//;s/"$//')
-        [ -n "$af" ] && [ -f "$af" ] && { note "活动文件（$p）$af 尾 10 行："; log_of "$af" | tail -10 >>"$RESULT"; }
+        [ -n "$af" ] && [ -f "$af" ] && { note "活动文件（$p）$af 尾 600 字节："; log_of "$af" | tail -c 600 >>"$RESULT"; echo >>"$RESULT"; }
     done
     ps -o pid=,rss=,args= --sort=-rss 2>/dev/null | head -6 | while read -r line; do note "  ps: $(printf '%s' "$line" | head -c 150)"; done
     # 两张探针图：图里是什么比任何 JSON 都直接（标题界面 / 加载遮罩 / 黑屏）
@@ -450,8 +454,11 @@ sleep 1
 shot a-select "$A_PORT"
 
 step "A 端点确定"
-gw=$(h_get "$A_PORT" /api/screen/state | python3 -c 'import json,sys;d=json.load(sys.stdin);s=d.get("screen") or {};print(s.get("width") or 427)' 2>/dev/null)
-gh=$(h_get "$A_PORT" /api/screen/state | python3 -c 'import json,sys;d=json.load(sys.stdin);s=d.get("screen") or {};print(s.get("height") or 240)' 2>/dev/null)
+gs=$(h_get "$A_PORT" /api/screen/state | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+d=d.get("result") or d
+print("%d %d" % (d.get("width") or 427, d.get("height") or 240))' 2>/dev/null)
+gw=${gs% *}; gh=${gs#* }
 note "  A 端 GUI=${gw}x${gh}"
 confirm_place "$A_PORT" A "${gw:-427}" "${gh:-240}" "$(placed_now)" "$A_LOG" && note "A 端落子成功" || note "A 端落子失败"
 reading "placed.after_a=$(placed_now)"
