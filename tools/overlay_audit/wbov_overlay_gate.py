@@ -249,12 +249,19 @@ def check_state(group, state, sample):
     for i in range(len(visible)):
         for j in range(i + 1, len(visible)):
             (name_a, rect_a), (name_b, rect_b) = visible[i], visible[j]
+            # item 175 阶段二：事件日志钉在左侧正中，左上信息面板高度由内容驱动，
+            # 两者包围盒允许相交 —— 日志原地不动，EventLogPanel 每帧按剩余高度收缩行数。
+            if {name_a, name_b} == {"#eventlog", "#panel"}:
+                notes.append("%s：%s 与 %s 相交（item 175 允许，日志行数收缩）"
+                             % (tag, name_a, name_b))
+                continue
             if overlaps(rect_a, rect_b):
                 failures.append("%s：%s 与 %s 相交" % (tag, name_a, name_b))
 
-    # 有选中态：宽度必须正好是预算宽度（旧 CSS 写死 176，这一条能把它判出来）
+    # 有选中态：选中面板宽度必须正好是预算宽度（旧 CSS 写死 176，这一条能把它判出来）。
+    # 事件日志 item 175 阶段二起不再吃覆盖层预算（固定 176×106 左锚点），不查预算宽度。
     if state == "a":
-        for name in ("#eventlog", "#selpanel"):
+        for name in ("#selpanel",):
             rect = sample.block(name)
             if not rect:
                 continue

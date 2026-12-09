@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # G-WBOV-07 取证场景：两组窗口、每组三态，取几何（RECT 块 + 预算接线行）并给每组拍三张。
 #
-#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
-#   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
+#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 选中面板预算 rail-narrow 140×44
+#   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 选中面板预算 rail-compact 176×73
+#   （item 175 阶段二起事件日志不再吃覆盖层预算：固定 176×106、钉在左侧正中 left:6/top:50%。）
 #
 # 每组三态各拍一张 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png，共六张），文件名与判据态一一对应：
 #   wbov-g1-a.png / wbov-g1-b.png / wbov-g2-a.png / wbov-g2-b.png  ← G-WBOV-07 要的两组实拍
@@ -22,7 +23,7 @@
 # options-1536x864.txt 存在的理由，G-WBOV-08 白名单已把这两个文件写进去并注明缘由。
 #
 # 每组三态（态的语义与 tools/overlay_audit/wbov_overlay_gate.py 的判据一一对应）：
-#   a 事件日志开 + 有选中   → #eventlog 与 #selpanel 都可见，宽度 = 预算形态宽
+#   a 事件日志开 + 有选中   → #eventlog 固定 176×106 左锚点可见，#selpanel 宽度 = 预算形态宽
 #   b 事件日志开 + 无选中   → #eventlog 可见、#selpanel 不占位
 #   c 事件日志关 + 无选中   → 三块浮层全不占位，且客户端不再写预算
 #

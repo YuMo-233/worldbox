@@ -11,11 +11,16 @@
   2. 可见元素不许越界：x ≥ -0.5、y ≥ -0.5、x+w ≤ vw+0.5、y+h ≤ vh+0.5。
   3. 四个浮层根（#status/#panel/#eventlog/#selpanel，跨文档一起算）两两不相交（重叠 ≤ 0.5px）。
      宽或高为 0 的元素是 wb-hidden，直接跳过。
+     **例外（item 175 阶段二）**：#eventlog 钉在左侧正中（left:6、top:50%、高 106），
+     左上 #panel 的高度由内容驱动，两者包围盒允许相交 —— 日志原地不动，靠 EventLogPanel
+     每帧按面板下方的剩余高度收缩行数（最少 3 行）。其余组合仍判不相交。
   4. 事件日志给底部留给 yumoai 的 LLM 聊天面板（贴 left:10/bottom:10、宽 380、小视口高 ≤ 100）：
      - vh >= 400：日志整块必须在面板上方，即 y+h <= vh - 110（10px 边距 + 100 面板高）；
-     - vh <  400：判据放宽成 y+h <= vh - 100（矮视口另有一套 5 行布局贴状态条，见 hud.css）。
-  5. 水平居中（item 137，vh >= 400 主档硬判）：#eventlog 左右边距差 <= 2px。
-     vh < 400 矮档豁免：矮档左右分列布局，居中会撞右侧 #selpanel（见 hud.css 文件头）。
+     - vh <  400：豁免。日志底边 = vh/2 + 53（单锚点、高 106 写死），240/288 档会压到
+       LLM 面板保留区；item 175 阶段二主人拍板「锚点一行都不许动、矮屏靠行数收缩」，
+       故只记录读数不判红（见 docs/reports/item175-i18n-sweep.md 阶段二一节）。
+  5. 左锚点（item 175 阶段二，全档硬判）：#eventlog 的 x 必须 ≈ 6px（±2px）。
+     旧的 item 137「水平居中」判据作废：居中锚点在不同窗口下会跑位，主人要求钉死在左侧正中。
   6. 准星区（屏幕中心 ±24px 方块，矩形相交判）内不得有日志面板，全档硬判。
      矮档 left:8 时日志右缘 184 < 准星方块左缘 vw/2-24（vw>=416），自动过；
      vw=320 地板档会相交，属 item 117 既有边界（无实测档）。
@@ -38,8 +43,9 @@ LOG_ROOT = "#eventlog"
 LLM_PANEL_BOTTOM_MARGIN = 10
 LLM_PANEL_HEIGHT = 100
 EPS = 0.5
-# item 137：主档水平居中 + 不压准星 + 不压顶部「视角被强制」横幅。
-LOG_CENTER_MAX_DELTA = 2      # 左右边距差 <= 2px
+# item 175 阶段二：事件日志钉在左侧正中（hud.css .wb-log left:6 top:50% margin-top:-53）。
+LOG_LEFT = 6                  # 左锚点 x
+LOG_LEFT_MAX_DELTA = 2        # 允许 2px 取整差
 CROSSHAIR_HALF = 24           # 准星区 = 屏幕中心 ±24px 方块
 FORCED_BANNER_TOP = 34        # SandboxHud: y = MARGIN(6) + LINE_HEIGHT(10)*3，底色块 y-2 起
 FORCED_BANNER_BOTTOM = 46     # …到 y + LINE_HEIGHT(10)
@@ -66,12 +72,11 @@ def parse(path):
     return begin, views, rects
 
 
-def check_center(x, w, vw):
-    """item 137 判据 5：左右边距差 <= 2px。返回 (ok, msg)。"""
-    left_margin, right_margin = x, vw - (x + w)
-    delta = abs(left_margin - right_margin)
-    return (delta <= LOG_CENTER_MAX_DELTA + EPS,
-            f"左边距={left_margin:.1f} 右边距={right_margin:.1f} 差={delta:.1f}")
+def check_anchor(x):
+    """item 175 阶段二判据 5：左锚点 x ≈ 6px。返回 (ok, msg)。"""
+    delta = abs(x - LOG_LEFT)
+    return (delta <= LOG_LEFT_MAX_DELTA + EPS,
+            f"左锚点 x={x:.1f} 期望 {LOG_LEFT} 差={delta:.1f}")
 
 
 def check_crosshair(x, y, w, h, vw, vh):
@@ -93,20 +98,17 @@ def check_banner(y, h):
 
 
 def run_selftest():
-    """item 137：合成矩形自测三条新判据，每条都要能分别判 PASS 和 FAIL。"""
+    """合成矩形自测锚点/准星/横幅三条判据，每条都要能分别判 PASS 和 FAIL。"""
     cases = [
-        ("居中 PASS（主档 769 档 left:50%+margin-left:-88）",
-         check_center(296.5, 176, 769), True),
-        ("居中 FAIL（旧左列 left:8）", check_center(8, 176, 769), False),
-        ("准星 PASS（主档 432 档 top:calc(50%-140) 底 182 < 准星上缘 192）",
-         check_crosshair(296.5, 76, 176, 106, 769, 432), True),
-        ("准星 FAIL（主档顶降到 100，底 206 压准星带）",
+        ("左锚点 PASS（item 175 阶段二 left:6）", check_anchor(6), True),
+        ("左锚点 FAIL（item 137 旧居中锚点 x=125.5@427）", check_anchor(125.5), False),
+        ("准星 PASS（769 档左锚点，水平不与准星方块重叠）",
+         check_crosshair(6, 163, 176, 106, 769, 432), True),
+        ("准星 FAIL（主档若居中：x 重叠且顶 100 底 206 压准星带）",
          check_crosshair(296.5, 100, 176, 106, 769, 432), False),
-        ("准星 PASS（矮档 left:8 与准星方块水平不重叠）",
-         check_crosshair(8, 26, 176, 73, 427, 240), True),
-        ("准星 FAIL（矮档若居中：x 重叠且底 99 压准星带 3px）",
-         check_crosshair(125.5, 26, 176, 73, 427, 240), False),
-        ("横幅 PASS（主档顶 76 > 横幅带底 46）", check_banner(76, 106), True),
+        ("准星 PASS（矮档 left:6 与准星方块水平不重叠）",
+         check_crosshair(6, 67, 176, 106, 427, 240), True),
+        ("横幅 PASS（主档 y=163 > 横幅带底 46）", check_banner(163, 106), True),
         ("横幅 FAIL（面板顶 40 压横幅带）", check_banner(40, 106), False),
     ]
     bad = 0
@@ -192,6 +194,10 @@ def main():
         for j in range(i + 1, len(roots)):
             d1, l1, x1, y1, w1, h1 = roots[i]
             d2, l2, x2, y2, w2, h2 = roots[j]
+            # item 175 阶段二：日志与左上信息面板允许相交（日志不动，行数收缩）
+            if {l1, l2} == {"#eventlog", "#panel"}:
+                print(f"OVERLAP {l1}({d1}) 与 {l2}({d2}) 豁免：日志原地、行数收缩")
+                continue
             ox = min(x1 + w1, x2 + w2) - max(x1, x2)
             oy = min(y1 + h1, y2 + h2) - max(y1, y2)
             if ox > EPS and oy > EPS:
@@ -208,7 +214,10 @@ def main():
         fails.append("找不到可见的 #eventlog：事件日志没开？")
     for doc, x, y, w, h in logs:
         vw, vh = viewport.get(doc, (gui_w, gui_h))
-        budget = LLM_PANEL_BOTTOM_MARGIN + LLM_PANEL_HEIGHT if vh >= 400 else LLM_PANEL_HEIGHT
+        if vh < CENTER_BANNER_MIN_VH:
+            print(f"LLM-ROOM {doc} 豁免：vh={vh}<400，单锚点日志底边固定 vh/2+53，只记录不判红")
+            continue
+        budget = LLM_PANEL_BOTTOM_MARGIN + LLM_PANEL_HEIGHT
         limit = vh - budget
         ok = y + h <= limit + EPS
         print(f"LLM-ROOM {doc} 日志底边={y + h:.1f} 允许<={limit} (vh={vh}, 预留 {budget}) "
@@ -216,16 +225,12 @@ def main():
         if not ok:
             fails.append(f"{doc} 事件日志底边 {y + h:.1f} 压进 LLM 面板保留区（上限 {limit}，vh={vh}）")
 
-    # 5. 水平居中（item 137，vh >= 400 主档硬判，矮档左右分列豁免）
+    # 5. 左锚点（item 175 阶段二，全档硬判）
     for doc, x, y, w, h in logs:
-        vw, vh = viewport.get(doc, (gui_w, gui_h))
-        if vh < CENTER_BANNER_MIN_VH:
-            print(f"CENTER {doc} 豁免：vh={vh}<400 矮档左右分列，不判居中")
-            continue
-        ok, msg = check_center(x, w, vw)
-        print(f"CENTER {doc} {msg} {'OK' if ok else 'OFF-CENTER'}")
+        ok, msg = check_anchor(x)
+        print(f"ANCHOR {doc} {msg} {'OK' if ok else 'MOVED'}")
         if not ok:
-            fails.append(f"{doc} 事件日志不居中（{msg}）")
+            fails.append(f"{doc} 事件日志左锚点漂了（{msg}）")
 
     # 6. 准星区（屏幕中心 ±24px 方块）无日志面板（全档硬判）
     for doc, x, y, w, h in logs:
@@ -238,9 +243,6 @@ def main():
     # 7. 与「视角被强制」横幅不相交（主档硬判，矮档豁免见 docstring）
     for doc, x, y, w, h in logs:
         vw, vh = viewport.get(doc, (gui_w, gui_h))
-        if vh < CENTER_BANNER_MIN_VH:
-            print(f"BANNER {doc} 豁免：vh={vh}<400 矮档横幅带与准星带之间放不下 73px 面板")
-            continue
         ok, msg = check_banner(y, h)
         print(f"BANNER {doc} {msg} {'OK' if ok else 'INTRUDE'}")
         if not ok:

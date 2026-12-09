@@ -85,7 +85,7 @@ public final class SetupPresets {
         return null;
     }
 
-    /** 卡面「当前选中值」：命中预设时用它的标签，否则回退成带单位的原值。 */
+    /** 卡面「当前选中值」：命中预设时用它的语言键，否则回退成带单位的原值。 */
     public static String valueText(String fieldKey, String raw) {
         String value = raw == null ? "" : raw.trim();
         for (Card card : CARDS) {
@@ -94,15 +94,15 @@ public final class SetupPresets {
             }
             for (Preset preset : card.presets()) {
                 if (preset.value().equalsIgnoreCase(value)) {
-                    return preset.label();
+                    return HudText.tr("worldbox.hud.setup.opt." + fieldKey + "." + preset.value());
                 }
             }
         }
         return switch (fieldKey) {
-            case "startPopulation" -> value + " 人";
-            case "maxGameMinutes" -> value + " 分钟";
-            case "globalSpeed" -> value + "x";
-            case "wildAiPolities" -> value + " 个";
+            case "startPopulation" -> HudText.tr("worldbox.hud.setup.value.people", value);
+            case "maxGameMinutes" -> HudText.tr("worldbox.hud.setup.value.minutes", value);
+            case "globalSpeed" -> HudText.tr("worldbox.hud.setup.value.speed", value);
+            case "wildAiPolities" -> HudText.tr("worldbox.hud.setup.value.polities", value);
             default -> value;
         };
     }

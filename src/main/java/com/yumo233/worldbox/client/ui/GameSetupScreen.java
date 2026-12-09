@@ -331,7 +331,8 @@ public class GameSetupScreen extends ApricityScreen {
         if (state == null) {
             return;
         }
-        String signature = state.phase() + "|" + state.round() + "|" + state.day() + "|" + state.speed()
+        String signature = HudText.language() + "|" + state.phase() + "|" + state.round() + "|" + state.day()
+                + "|" + state.speed()
                 + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
                 + "|" + String.join(",", state.fields()) + "|" + advancedOpen;
@@ -349,16 +350,18 @@ public class GameSetupScreen extends ApricityScreen {
         paintAdvanced();
     }
 
-    /** 顶部唯一一句状态：「第 N 天 · X 人已就位」；进行中改报存活国数。 */
+    /** 顶部唯一一句状态；走翻译键，句子在语言文件里。 */
     private static String statusText(GameUiStatePayload state) {
-        String day = "第 " + state.day() + " 天";
         if (state.phase() == GameUiStatePayload.PHASE_RUNNING) {
-            return day + " · " + state.survivors() + " 国存活" + (state.paused() ? " · 已暂停" : "");
+            return HudText.tr(state.paused()
+                    ? "worldbox.hud.setup.status.running_paused"
+                    : "worldbox.hud.setup.status.running",
+                    state.day(), state.survivors());
         }
         if (state.phase() == GameUiStatePayload.PHASE_ENDED) {
-            return day + " · 对局结束 · " + state.survivors() + " 国存活";
+            return HudText.tr("worldbox.hud.setup.status.ended", state.day(), state.survivors());
         }
-        return day + " · " + state.placed() + " 人已就位";
+        return HudText.tr("worldbox.hud.setup.status.idle", state.day(), state.placed());
     }
 
     /** 服务端回执与「你不是房主」提示共用一行；没话可说就整行藏掉。 */
@@ -366,7 +369,7 @@ public class GameSetupScreen extends ApricityScreen {
         if (!state.message().isBlank()) {
             return state.message();
         }
-        return state.canControl() ? "" : "只有房主或上帝能改规则、能开局";
+        return state.canControl() ? "" : HudText.tr("worldbox.hud.setup.role_player_notice");
     }
 
     private static boolean mapLocked(GameUiStatePayload state) {
@@ -397,7 +400,8 @@ public class GameSetupScreen extends ApricityScreen {
             String fieldKey = rule.fieldKey();
             String value = fieldValue(state.fields(), fieldKey);
             if ("godToolsEnabled".equals(fieldKey)) {
-                setText("input-" + fieldKey, "true".equalsIgnoreCase(value) ? "开" : "关");
+                setText("input-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
+                        ? "worldbox.hud.on" : "worldbox.hud.off"));
                 continue;
             }
             writeInput("input-" + fieldKey, value,

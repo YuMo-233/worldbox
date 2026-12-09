@@ -14,6 +14,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -200,8 +201,15 @@ public final class SetupService {
                 ? SetupSites.Reason.OK
                 : grid.reasonAt(x, z);
         if (reason != SetupSites.Reason.OK) {
-            String hint = SetupSites.hint(reason, -1, sim.settleMinDistance());
-            LOGGER.info("[worldbox] 投部落被拒：{} @{},{} —— {}", player.getGameProfile().getName(), x, z, hint);
+            // 回执只解析一次，解析器是服务端语言（单机=本机语言；专用服=服务端语言）。
+            // 想完全跟玩家客户端语言走要把 Outcome 换成 Component 让客户端解析，留给第二阶段。
+            int distance = SetupSites.hintDistance(-1, sim.settleMinDistance());
+            String hintKey = SetupSites.hintKey(reason);
+            LOGGER.info("[worldbox] 投部落被拒：{} @{},{} —— {}（{}）",
+                    player.getGameProfile().getName(), x, z, hintKey, distance);
+            String hint = reason == SetupSites.Reason.TOO_NEAR
+                    ? Component.translatable(hintKey, distance).getString()
+                    : Component.translatable(hintKey).getString();
             return fail(hint);
         }
 
