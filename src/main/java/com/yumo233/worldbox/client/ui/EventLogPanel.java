@@ -444,9 +444,16 @@ public final class EventLogPanel {
             if (visible < MIN_ROWS || used + height <= available + 0.5) {
                 used += height;
                 visible++;
+            } else {
+                // 行是从新到旧排的，放不下就停：不能跳过这一行去数后面更短的行，
+                // 那样显示出来的会是断开的（toggleRow 按序号收尾）。
+                break;
             }
         }
         if (visible != appliedRowCount) {
+            WorldBoxMod.LOGGER.info("[worldbox] FIT pad={} header={} avail={} heights={} visible={} prev={}",
+                    Math.round(padding), Math.round(header), Math.round(available),
+                    java.util.Arrays.toString(rowHeights), visible, appliedRowCount);
             appliedRowCount = visible;
             int seen = 0;
             for (int i = 0; i < ROWS; i++) {
