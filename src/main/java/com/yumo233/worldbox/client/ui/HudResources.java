@@ -32,7 +32,7 @@ public final class HudResources {
      * v6 同时加了「对局设置界面」页 {@code setup.html}；
      * v7 加了「外交面板」页 {@code diplomacy.html} 与配套 css。
      */
-    public static final String UI_VERSION = "10";
+    public static final String UI_VERSION = "11";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

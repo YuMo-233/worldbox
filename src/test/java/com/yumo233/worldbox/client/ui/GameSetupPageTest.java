@@ -29,18 +29,25 @@ class GameSetupPageTest {
     void setup_page_has_every_id_the_screen_writes() throws IOException {
         String html = resource("worldbox/pages/hud/setup.html");
         String[] ids = {
-                // 状态行
-                "ui-phase", "ui-round", "ui-day", "ui-survivors", "ui-speed", "ui-role", "ui-msg", "ui-keyhint",
-                // 操作按钮
-                "ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume",
-                // 六条可改规则：输入框 + 应用按钮
-                "apply-worldSize", "apply-worldSeed", "apply-startPopulation",
-                "apply-warPrepDays", "apply-globalSpeed", "apply-godToolsEnabled",
-                "input-worldSize", "input-worldSeed", "input-startPopulation",
-                "input-warPrepDays", "input-globalSpeed", "input-godToolsEnabled",
+                // 顶部状态与唯一主按钮
+                "ui-title", "ui-status", "ui-start", "ui-msg",
+                // 简单档卡片区与每张卡的当前值
+                "ui-cards", "val-worldSize", "val-startPopulation", "val-maxGameMinutes",
+                "val-globalSpeed", "val-wildAiPolities", "val-godToolsEnabled",
+                // 高级设置折叠
+                "ui-advanced-toggle", "ui-advanced", "ui-rule-hint",
+                // 操作按钮（下一局/结束/暂停/恢复收在高级区）
+                "ui-next", "ui-end", "ui-pause", "ui-resume",
         };
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
+        }
+        String[] fields = {"worldSize", "worldSeed", "startPopulation", "settleMinDistance",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "godToolsEnabled", "warPrepDays"};
+        for (String field : fields) {
+            assertTrue(html.contains("id=\"apply-" + field + "\""), "高级区缺 apply-" + field);
+            assertTrue(html.contains("id=\"input-" + field + "\""), "高级区缺 input-" + field);
         }
         for (int i = 0; i < 10; i++) {
             assertTrue(html.contains("id=\"rule-line-" + i + "\""), "「当前规则」第 " + i + " 行没有容器");
@@ -69,7 +76,8 @@ class GameSetupPageTest {
     @Test
     void setup_styles_exist() throws IOException {
         String css = resource("worldbox/pages/hud/hud.css");
-        for (String selector : new String[] { ".wb-setup {", ".wb-setup-stats", ".wb-input", ".wb-btn-mini" }) {
+        for (String selector : new String[] {
+                ".wb-setup {", ".wb-cards", ".wb-card", ".wb-preset", ".wb-adv-toggle", ".wb-input", ".wb-btn-mini"}) {
             assertTrue(css.contains(selector), "hud.css 缺样式：" + selector);
         }
     }

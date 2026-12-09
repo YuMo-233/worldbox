@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# 界面截图（09 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
+# 界面截图（10 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
 #
 #   01/02 设置页两档缩放：屏幕类名 + state 接口的 scale 字段 + 打出过 ui-start 命中框
+#   02b 高级设置折叠展开：同一屏点开折叠区，十项输入的应用按钮都有命中框，面板仍在视口内
 #   03  点「开始对局」：tap 走了注入桥（mode=hook）+ 阶段从「等待开局」变「选点中」
 #   04  聊天面板：产品日志里「标点」「拍照」两个按钮都注入过
 #   05  取景框：产品日志里「进拍照模式」
@@ -79,9 +80,9 @@ view_line() { grep -aE "^[[:space:]]*$1 视图 " "$RESULT" 2>/dev/null | tail -1
 view_scale() { view_line "$1" | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2; }
 
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
-for shot in 01-setup-scale2.png 02-setup-scale1.png 03-clicked-start.png 04-chat-buttons.png \
-            05-viewfinder.png 08-tool-record.png 09-plan-card.png 10-diplomacy-panel.png \
-            11-diplomacy-confirm.png; do
+for shot in 01-setup-scale2.png 02-setup-scale1.png 02b-setup-advanced.png 03-clicked-start.png \
+            04-chat-buttons.png 05-viewfinder.png 08-tool-record.png 09-plan-card.png \
+            10-diplomacy-panel.png 11-diplomacy-confirm.png; do
   assert_valid_frame "$shot"
 done
 
@@ -92,6 +93,17 @@ assert_has "01 打出过 ui-start 命中框（tap 坐标从这行取）" "$SESSI
 assert_eq "02 屏幕类" "$(view_line 02 | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
 assert_eq "02 是缩放 1 档" "$(view_scale 02)" 1.0
 assert_has "02 也打出过 ui-start 命中框" "$VB_RUN_LOG" 'setup-hitbox ui-start'
+assert_has "01 整个设置面板在视口内（不出屏）" "$SESSION1" 'setup-layout panel .*inside=true'
+assert_has "01 六张预设卡在视口内（不出屏）" "$SESSION1" 'setup-layout cards .*inside=true'
+assert_has "02 整个设置面板在视口内（不出屏）" "$VB_RUN_LOG" 'setup-layout panel .*inside=true'
+assert_has "02 六张预设卡在视口内（不出屏）" "$VB_RUN_LOG" 'setup-layout cards .*inside=true'
+
+echo "== 02b 高级设置展开 ==" | tee -a "$GATE_RESULT"
+assert_eq "02b 屏幕类" "$(view_line 02b | grep -oE 'GameSetupScreen' | head -1)" GameSetupScreen
+assert_eq "02b 也是缩放 1 档" "$(view_scale 02b)" 1.0
+assert_has "02b 打出过折叠按钮命中框" "$VB_RUN_LOG" 'setup-hitbox ui-advanced-toggle'
+assert_has "02b 展开后十个「改」按钮仍在命中框里（抽查世界大小）" "$VB_RUN_LOG" 'setup-hitbox apply-worldSize'
+assert_has "02b 展开后整个面板仍在视口内（不出屏）" "$VB_RUN_LOG" 'setup-layout panel .*inside=true'
 
 echo "== 03 点「开始对局」==" | tee -a "$GATE_RESULT"
 assert_eq "03 的 tap 走了注入桥（mode=hook）" "$(grep -a '开始对局' "$RESULT" | tail -1 | grep -oE '"mode":"[a-z-]+"' | cut -d: -f2 | tr -d '"')" hook

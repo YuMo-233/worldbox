@@ -81,6 +81,10 @@ hitbox() { # id -> "cx cy"（整数）
 }
 tap_at() { # x y label
   local resp
+  if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
+    echo "  【失败】tap $3 没有坐标（命中框日志里找不到）" | tee -a "$RESULT"
+    return 1
+  fi
   resp=$(vb_post /api/input/tap "{\"x\":$1,\"y\":$2}")
   echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
 }
@@ -90,13 +94,15 @@ key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 
 close_screens() {
   local i name
   for i in 1 2 3; do
-    name=$(jget "$(state_json)" screen.name)
+    # /api/screen/state 的外层是 {"ok":true,"result":{...}}，名字在 result.name。
+    # 原来写 screen.name 永远取到空串，close_screens 会直接 return，一个 ESC 都不按。
+    name=$(jget "$(state_json)" result.name)
     [ -z "$name" ] && return 0
     note "  关界面：现在=$name，按 ESC"
     key ESC
     sleep 2
   done
-  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" screen.name)"
+  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" result.name)"
 }
 # 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
 # 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
@@ -285,17 +291,17 @@ shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 10 外交面板：按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，
-# 所以云端 options.txt 里把原版成就键置空（key_key.advancements:key.keyboard.unknown），
-# L 才只会落在外交面板上。产品默认键一个字没改。
-# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:key.keyboard.k）也没用——mod 的键位
-# 在 options.txt 读完以后才注册，改不动，实测按 K 毫无反应。键位行格式是「key_ + 注册名」，
-# 多写一层 key.（key_key.key.advancements）会静默不生效。
-key L
+# 10 外交面板：按产品的默认键 B（item174 起默认键从 L 改成 B）。旧版客户端按 B 没反应时
+# 再试 L / K 兜底，别写死单键。
+key B
 if ! wait_log 'diplo-hitbox' 20; then
-  note "  【提示】按 L 没开面板，再试 K 一次"
-  key K
-  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  note "  【提示】按 B 没开面板，再试 L 一次"
+  key L
+  if ! wait_log 'diplo-hitbox' 20; then
+    note "  【提示】按 L 也没开，再试 K 一次"
+    key K
+    wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  fi
 fi
 sleep 3
 note "  10 视图 $(state_json)"
@@ -308,7 +314,9 @@ diplo_center 'ui-send' '发信（第一次）'
 sleep 2
 note "  11 视图 $(state_json)"
 shot "$OUT/11-diplomacy-confirm.png"
-key ESC
+# 只让 close_screens 按 ESC：它先读 screen 再决定按不按。
+# 之前这里先无条件按一次 ESC，屏已经关着时会新开 PauseScreen，紧跟着的 close_screens
+# 又在同一帧读到 null、没把它关掉，最后 J 落到暂停菜单上，01 拍成 PauseScreen。
 close_screens
 
 # 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
@@ -342,6 +350,23 @@ wait_log 'setup-hitbox ui-start' 60 || note "  【警告】第二段没等到 se
 sleep 2
 note "  02 视图 $(state_json)"
 shot "$OUT/02-setup-scale1.png"
+
+# 02b 高级设置折叠展开：点「高级设置 ▾」→ 十项输入出现，拍一张判「不出屏」；
+# 拍完再点一次收起，接着点「开始对局」，保证 03 看到的还是简单档。
+read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+if [ -z "${AX:-}" ]; then
+  note "  【失败】读不到 ui-advanced-toggle 的中心点"
+else
+  tap_at "$AX" "$AY" '高级设置'
+  sleep 2
+  note "  02b 视图 $(state_json)"
+  shot "$OUT/02b-setup-advanced.png"
+  read -r AX AY <<<"$(hitbox ui-advanced-toggle || echo "")"
+  if [ -n "${AX:-}" ]; then
+    tap_at "$AX" "$AY" '收起高级'
+    sleep 2
+  fi
+fi
 
 # 03 点「开始对局」：坐标从 hitbox 日志的 cx/cy 取，不写死
 read -r SX SY <<<"$(hitbox ui-start || echo "")"

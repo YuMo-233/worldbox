@@ -55,18 +55,23 @@ public final class GameRules {
     public static final int WAR_PREP_DAYS_MAX = 7;
 
     /**
-     * 「对局设置」界面上让人改的六条规则，按界面行顺序。
+     * 「对局设置」界面上让人改的规则字段，按界面行顺序（= 高级档十行的顺序）。
      *
      * <p>这是 UI 与规则层共用的唯一口径：界面按它排输入框、状态包按它填当前值。
-     * 想加一条能改的规则，先加 {@link Field}，再加到这里，界面和状态包就自动跟上。</p>
+     * 简单档只把其中六条做成预设卡（见 {@code SetupPresets}），但当前值一律来自这里，
+     * 所以这里必须带全十条，高级区另外四项的当前值才有来源。</p>
      */
     public static final List<Field> UI_FIELDS = List.of(
             Field.WORLD_SIZE,
             Field.WORLD_SEED,
             Field.START_POPULATION,
-            Field.WAR_PREP_DAYS,
+            Field.SETTLE_MIN_DISTANCE,
+            Field.MARCH_SPEED_BLOCKS_PER_DAY,
+            Field.WILD_AI_POLITIES,
+            Field.MAX_GAME_MINUTES,
             Field.GLOBAL_SPEED,
-            Field.GOD_TOOLS_ENABLED);
+            Field.GOD_TOOLS_ENABLED,
+            Field.WAR_PREP_DAYS);
 
     /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
     public enum Field {

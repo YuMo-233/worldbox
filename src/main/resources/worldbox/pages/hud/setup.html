@@ -8,78 +8,170 @@
 </head>
 <body class="wb-body">
 <!-- 版面约束：逻辑屏幕只有 427×240（854×480 窗口 + GUI 缩放 2）。
-     所以面板做成「宽而扁」：宽 400、高 ≤ 230，规则两列、输入两列，
-     操作按钮和状态行放最上面——「开始对局」必须一开页就在视野里，不用滚。 -->
+     默认只摆六张预设卡，三行两列；「开始对局」永远在第一行。
+     高级设置默认折叠，点开才显示原来的十项数字输入。 -->
 <div id="setup" class="wb-setup">
-    <div class="wb-setup-stats">
+    <div class="wb-setup-head">
         <span class="wb-title" id="ui-title">对局设置</span>
-        <span id="ui-phase" class="wb-setup-stat">等待</span>
-        <span id="ui-round" class="wb-setup-stat">第 0 局</span>
-        <span id="ui-day" class="wb-setup-stat">第 0 天</span>
-        <span id="ui-survivors" class="wb-setup-stat">剩 0 人</span>
-        <span id="ui-speed" class="wb-setup-stat">待开局</span>
-    </div>
-    <div class="wb-setup-actions">
+        <span class="wb-setup-status" id="ui-status">第 0 天 · 0 人已就位</span>
         <div class="wb-btn wb-btn-ok" id="ui-start">开始对局</div>
-        <div class="wb-btn" id="ui-next">下一局</div>
-        <div class="wb-btn" id="ui-end">结束</div>
-        <div class="wb-btn" id="ui-pause">暂停</div>
-        <div class="wb-btn" id="ui-resume">恢复</div>
     </div>
-    <div class="wb-hint" id="ui-role">-</div>
-    <div class="wb-hint" id="ui-msg">-</div>
-    <div class="wb-hint" id="ui-keyhint"></div>
-    <div class="wb-setup-divider"></div>
+    <div class="wb-hint wb-hidden" id="ui-msg"></div>
 
-    <div class="wb-title">当前规则</div>
-    <div id="ui-rules" class="wb-rules">
-        <div class="wb-hint wb-rule" id="rule-line-0">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-1">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-2">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-3">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-4">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-5">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-6">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-7">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-8">-</div>
-        <div class="wb-hint wb-rule" id="rule-line-9">-</div>
+    <div id="ui-cards" class="wb-cards">
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">世界大小</span>
+                <span class="wb-card-val" id="val-worldSize">大</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-worldSize-256">小</div>
+                <div class="wb-btn wb-preset" id="preset-worldSize-512">中</div>
+                <div class="wb-btn wb-preset" id="preset-worldSize-1024">大</div>
+            </div>
+            <div class="wb-card-note">小世界跑得快，适合两个人玩</div>
+        </div>
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">开局人口</span>
+                <span class="wb-card-val" id="val-startPopulation">标准</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-startPopulation-10">少</div>
+                <div class="wb-btn wb-preset" id="preset-startPopulation-20">标准</div>
+                <div class="wb-btn wb-preset" id="preset-startPopulation-40">多</div>
+            </div>
+            <div class="wb-card-note">每座城开局住多少人</div>
+        </div>
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">这局打多久</span>
+                <span class="wb-card-val" id="val-maxGameMinutes">标准</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-maxGameMinutes-15">短局</div>
+                <div class="wb-btn wb-preset" id="preset-maxGameMinutes-30">标准</div>
+                <div class="wb-btn wb-preset" id="preset-maxGameMinutes-60">长局</div>
+                <div class="wb-btn wb-preset" id="preset-maxGameMinutes-0">不限</div>
+            </div>
+            <div class="wb-card-note">到点自动结算，不限可以慢慢打</div>
+        </div>
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">游戏速度</span>
+                <span class="wb-card-val" id="val-globalSpeed">1x</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-globalSpeed-1">1x</div>
+                <div class="wb-btn wb-preset" id="preset-globalSpeed-2">2x</div>
+                <div class="wb-btn wb-preset" id="preset-globalSpeed-4">4x</div>
+                <div class="wb-btn wb-preset" id="preset-globalSpeed-8">8x</div>
+            </div>
+            <div class="wb-card-note">时间走多快，开局后也能改</div>
+        </div>
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">野外部落</span>
+                <span class="wb-card-val" id="val-wildAiPolities">无</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-wildAiPolities-0">无</div>
+                <div class="wb-btn wb-preset" id="preset-wildAiPolities-3">少量</div>
+                <div class="wb-btn wb-preset" id="preset-wildAiPolities-6">一些</div>
+            </div>
+            <div class="wb-card-note">沙盘里随机游荡的野生部落</div>
+        </div>
+        <div class="wb-card">
+            <div class="wb-card-head">
+                <span class="wb-card-name">上帝工具</span>
+                <span class="wb-card-val" id="val-godToolsEnabled">关</span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset" id="preset-godToolsEnabled-false">关</div>
+                <div class="wb-btn wb-preset" id="preset-godToolsEnabled-true">开</div>
+            </div>
+            <div class="wb-card-note">给自己开上帝按钮，房主专属</div>
+        </div>
     </div>
-    <div class="wb-setup-divider"></div>
 
-    <div class="wb-title">改规则（点「改」立刻生效）</div>
-    <div class="wb-inputs">
-        <div class="wb-row">
-            <span class="wb-key">世界大小</span>
-            <input class="wb-input" id="input-worldSize" type="text" value="1024">
-            <div class="wb-btn wb-btn-mini" id="apply-worldSize">改</div>
+    <div class="wb-btn wb-adv-toggle" id="ui-advanced-toggle">高级设置 ▾</div>
+
+    <div id="ui-advanced" class="wb-advanced wb-hidden">
+        <div class="wb-title">当前规则</div>
+        <div id="ui-rules" class="wb-rules">
+            <div class="wb-hint wb-rule" id="rule-line-0">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-1">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-2">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-3">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-4">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-5">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-6">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-7">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-8">-</div>
+            <div class="wb-hint wb-rule" id="rule-line-9">-</div>
         </div>
-        <div class="wb-row">
-            <span class="wb-key">种子</span>
-            <input class="wb-input" id="input-worldSeed" type="text" value="0">
-            <div class="wb-btn wb-btn-mini" id="apply-worldSeed">改</div>
+        <div class="wb-setup-divider"></div>
+        <div class="wb-title">改规则（点「改」立刻生效）</div>
+        <div class="wb-inputs">
+            <div class="wb-row">
+                <span class="wb-key">世界大小</span>
+                <input class="wb-input" id="input-worldSize" type="text" value="1024">
+                <div class="wb-btn wb-btn-mini" id="apply-worldSize">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">种子</span>
+                <input class="wb-input" id="input-worldSeed" type="text" value="0">
+                <div class="wb-btn wb-btn-mini" id="apply-worldSeed">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">开局人口</span>
+                <input class="wb-input" id="input-startPopulation" type="text" value="20">
+                <div class="wb-btn wb-btn-mini" id="apply-startPopulation">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">边境距离</span>
+                <input class="wb-input" id="input-settleMinDistance" type="text" value="100">
+                <div class="wb-btn wb-btn-mini" id="apply-settleMinDistance">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">行军速度</span>
+                <input class="wb-input" id="input-marchSpeedBlocksPerDay" type="text" value="4">
+                <div class="wb-btn wb-btn-mini" id="apply-marchSpeedBlocksPerDay">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">野外部落</span>
+                <input class="wb-input" id="input-wildAiPolities" type="text" value="0">
+                <div class="wb-btn wb-btn-mini" id="apply-wildAiPolities">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">单局时长</span>
+                <input class="wb-input" id="input-maxGameMinutes" type="text" value="60">
+                <div class="wb-btn wb-btn-mini" id="apply-maxGameMinutes">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">全局速度</span>
+                <input class="wb-input" id="input-globalSpeed" type="text" value="1">
+                <div class="wb-btn wb-btn-mini" id="apply-globalSpeed">改</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">上帝工具</span>
+                <span class="wb-val" id="input-godToolsEnabled">关</span>
+                <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled">切</div>
+            </div>
+            <div class="wb-row">
+                <span class="wb-key">备战天数</span>
+                <input class="wb-input" id="input-warPrepDays" type="text" value="5">
+                <div class="wb-btn wb-btn-mini" id="apply-warPrepDays">改</div>
+            </div>
         </div>
-        <div class="wb-row">
-            <span class="wb-key">开局人口</span>
-            <input class="wb-input" id="input-startPopulation" type="text" value="20">
-            <div class="wb-btn wb-btn-mini" id="apply-startPopulation">改</div>
-        </div>
-        <div class="wb-row">
-            <span class="wb-key">备战天数</span>
-            <input class="wb-input" id="input-warPrepDays" type="text" value="5">
-            <div class="wb-btn wb-btn-mini" id="apply-warPrepDays">改</div>
-        </div>
-        <div class="wb-row">
-            <span class="wb-key">全局速度</span>
-            <input class="wb-input" id="input-globalSpeed" type="text" value="1">
-            <div class="wb-btn wb-btn-mini" id="apply-globalSpeed">改</div>
-        </div>
-        <div class="wb-row">
-            <span class="wb-key">上帝工具</span>
-            <span class="wb-val" id="input-godToolsEnabled">关</span>
-            <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled">切</div>
+        <div class="wb-hint" id="ui-rule-hint">世界大小 / 种子开局后锁死；开下一局会按种子重建整张沙盘（上一局的布局不留）；种子填 0 就是随机。</div>
+        <div class="wb-setup-actions">
+            <div class="wb-btn" id="ui-next">下一局</div>
+            <div class="wb-btn" id="ui-end">结束</div>
+            <div class="wb-btn" id="ui-pause">暂停</div>
+            <div class="wb-btn" id="ui-resume">恢复</div>
         </div>
     </div>
-    <div class="wb-hint" id="ui-rule-hint">世界大小 / 种子开局后锁死；开下一局会按种子重建整张沙盘（上一局的布局不留）；种子填 0 就是随机。</div>
 </div>
 </body>
 </html>
