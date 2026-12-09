@@ -56,9 +56,10 @@ jobs:
       # ref 从 build.yml 的 YUMOAI_REF 取；两边对不上脚本会直接失败。别在 workflow 里再钉一份。
       prep_script: ${{ inputs.prep_script || 'ci/visual/scenario/worldbox/prep-yumoai.sh' }}
       gate_script: ${{ inputs.gate_script || 'ci/visual/scenario/worldbox/g167-gate.sh' }}
-      # 语言当场景参数传（$1），场景自己在组间重启客户端改写 run/options.txt。
+      # 语言当第一个场景参数传（$1，eventlog-i18n 这类场景自己重启客户端切语言）；
+      # 追加参数接在后面（territory-blocks 用 --scenes=...）。不认语言的场景看到裸 en_us 要忽略。
       # 不能走调用方 env：reusable workflow 的 job env 是它自己写死的，调用方设的传不进去。
-      scenario_args: ${{ inputs.scenario_args || inputs.lang || 'en_us' }}
+      scenario_args: ${{ format('{0} {1}', inputs.lang || 'en_us', inputs.scenario_args) }}
       seed: ${{ inputs.seed || '20261206' }}
       cold: ${{ inputs.cold || false }}
       java_version: '21'

@@ -36,6 +36,7 @@ for arg in "$@"; do
     case "$arg" in
         --scenes=*) SCENES_ARG="${arg#*=}" ;;
         --points=*) : ;;   # 兼容旧调用：台面改成按锚城算，不再需要外部传机位
+        en_us|zh_cn) : ;;  # workflow 把 lang 当第一个场景参数传进来，本场景不切语言
         *) POSITIONAL="$arg" ;;
     esac
 done
