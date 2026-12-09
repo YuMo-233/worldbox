@@ -216,7 +216,8 @@ public final class EventLogPanel {
             generation = refresh; // 资源重载后 DOM 是新的一张白纸
             lastKey = "";
         }
-        StringBuilder key = new StringBuilder().append(clearedSeq).append('|');
+        // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
+        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq).append('|');
         for (SimSnapshot.EventInfo event : shown) {
             key.append(event.seq()).append(':').append(event.kind()).append('|');
         }

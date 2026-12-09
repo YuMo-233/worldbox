@@ -323,7 +323,8 @@ public class GameSetupScreen extends ApricityScreen {
         if (state == null) {
             return;
         }
-        String signature = state.phase() + "|" + state.round() + "|" + state.day() + "|" + state.speed()
+        String signature = HudText.language() + "|" + state.phase() + "|" + state.round() + "|" + state.day()
+                + "|" + state.speed()
                 + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
                 + "|" + String.join(",", state.fields());
@@ -332,12 +333,14 @@ public class GameSetupScreen extends ApricityScreen {
         }
         painted = signature;
         setText("ui-phase", phaseText(state));
-        setText("ui-round", "第 " + state.round() + " 局");
-        setText("ui-day", "第 " + state.day() + " 天");
+        setText("ui-round", HudText.tr("worldbox.hud.setup.round", state.round()));
+        setText("ui-day", HudText.tr("worldbox.hud.setup.day", state.day()));
         setText("ui-survivors", survivorsText(state));
-        setText("ui-speed", state.speed() == 0 ? "已暂停" : state.speed() + " 倍");
-        setText("ui-role", state.canControl() ? "你是房主/上帝：能改规则、能开局" : "只有房主或上帝能改，你只能看");
-        setText("ui-msg", state.message().isBlank() ? "-" : state.message());
+        setText("ui-speed", state.speed() == 0
+                ? HudText.tr("worldbox.hud.setup.speed_paused")
+                : HudText.tr("worldbox.hud.setup.speed", state.speed()));
+        setText("ui-role", HudText.tr(state.canControl() ? "worldbox.hud.setup.role_host" : "worldbox.hud.setup.role_player"));
+        setText("ui-msg", state.message().isBlank() ? HudText.dash() : state.message());
         setText("ui-keyhint", keyHint());
 
         paintRuleLines(state.ruleLines());
@@ -359,18 +362,20 @@ public class GameSetupScreen extends ApricityScreen {
 
     private static String phaseText(GameUiStatePayload state) {
         return switch (state.phase()) {
-            case GameUiStatePayload.PHASE_PLACING -> "选点中 " + state.placed() + "/" + state.participants();
-            case GameUiStatePayload.PHASE_RUNNING -> state.paused() ? "进行中（暂停）" : "进行中";
-            case GameUiStatePayload.PHASE_ENDED -> "已结束";
-            default -> "等待开局";
+            case GameUiStatePayload.PHASE_PLACING ->
+                    HudText.tr("worldbox.hud.setup.phase.placing", state.placed(), state.participants());
+            case GameUiStatePayload.PHASE_RUNNING -> HudText.tr(state.paused()
+                    ? "worldbox.hud.setup.phase.paused" : "worldbox.hud.setup.phase.running");
+            case GameUiStatePayload.PHASE_ENDED -> HudText.tr("worldbox.hud.setup.phase.ended");
+            default -> HudText.tr("worldbox.hud.setup.phase.waiting");
         };
     }
 
     private static String survivorsText(GameUiStatePayload state) {
         if (state.phase() == GameUiStatePayload.PHASE_PLACING || state.phase() == GameUiStatePayload.PHASE_IDLE) {
-            return "还剩 " + Math.max(0, state.participants() - state.placed()) + " 人没选";
+            return HudText.tr("worldbox.hud.setup.unplaced", Math.max(0, state.participants() - state.placed()));
         }
-        return "剩 " + state.survivors() + " 国";
+        return HudText.tr("worldbox.hud.setup.survivors", state.survivors());
     }
 
     private static boolean mapLocked(GameUiStatePayload state) {
@@ -388,7 +393,8 @@ public class GameSetupScreen extends ApricityScreen {
             String fieldKey = rule[1];
             String value = fieldValue(state.fields(), fieldKey);
             if ("godToolsEnabled".equals(fieldKey)) {
-                setText("input-" + fieldKey, "true".equalsIgnoreCase(value) ? "开" : "关");
+                setText("input-" + fieldKey, HudText.tr("true".equalsIgnoreCase(value)
+                        ? "worldbox.hud.on" : "worldbox.hud.off"));
                 continue;
             }
             writeInput("input-" + fieldKey, value,

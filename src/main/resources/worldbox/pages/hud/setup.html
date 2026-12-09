@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
     <link rel="stylesheet" href="hud.css">
-    <title>WorldBox 对局设置</title>
+    <title>worldbox.hud.setup.title</title>
 </head>
 <body class="wb-body">
 <!-- 版面约束：逻辑屏幕只有 427×240（854×480 窗口 + GUI 缩放 2）。
@@ -12,26 +12,26 @@
      操作按钮和状态行放最上面——「开始对局」必须一开页就在视野里，不用滚。 -->
 <div id="setup" class="wb-setup">
     <div class="wb-setup-stats">
-        <span class="wb-title" id="ui-title">对局设置</span>
-        <span id="ui-phase" class="wb-setup-stat">等待</span>
-        <span id="ui-round" class="wb-setup-stat">第 0 局</span>
-        <span id="ui-day" class="wb-setup-stat">第 0 天</span>
-        <span id="ui-survivors" class="wb-setup-stat">剩 0 人</span>
-        <span id="ui-speed" class="wb-setup-stat">待开局</span>
+        <span class="wb-title" id="ui-title"><translation>worldbox.hud.setup.title</translation></span>
+        <span id="ui-phase" class="wb-setup-stat"><translation>worldbox.hud.setup.phase.waiting</translation></span>
+        <span id="ui-round" class="wb-setup-stat"><translation>worldbox.hud.dash</translation></span>
+        <span id="ui-day" class="wb-setup-stat"><translation>worldbox.hud.dash</translation></span>
+        <span id="ui-survivors" class="wb-setup-stat"><translation>worldbox.hud.dash</translation></span>
+        <span id="ui-speed" class="wb-setup-stat"><translation>worldbox.hud.dash</translation></span>
     </div>
     <div class="wb-setup-actions">
-        <div class="wb-btn wb-btn-ok" id="ui-start">开始对局</div>
-        <div class="wb-btn" id="ui-next">下一局</div>
-        <div class="wb-btn" id="ui-end">结束</div>
-        <div class="wb-btn" id="ui-pause">暂停</div>
-        <div class="wb-btn" id="ui-resume">恢复</div>
+        <div class="wb-btn wb-btn-ok" id="ui-start"><translation>worldbox.hud.setup.start</translation></div>
+        <div class="wb-btn" id="ui-next"><translation>worldbox.hud.setup.next</translation></div>
+        <div class="wb-btn" id="ui-end"><translation>worldbox.hud.setup.end</translation></div>
+        <div class="wb-btn" id="ui-pause"><translation>worldbox.hud.setup.pause</translation></div>
+        <div class="wb-btn" id="ui-resume"><translation>worldbox.hud.setup.resume</translation></div>
     </div>
     <div class="wb-hint" id="ui-role">-</div>
     <div class="wb-hint" id="ui-msg">-</div>
     <div class="wb-hint" id="ui-keyhint"></div>
     <div class="wb-setup-divider"></div>
 
-    <div class="wb-title">当前规则</div>
+    <div class="wb-title"><translation>worldbox.hud.setup.rules</translation></div>
     <div id="ui-rules" class="wb-rules">
         <div class="wb-hint wb-rule" id="rule-line-0">-</div>
         <div class="wb-hint wb-rule" id="rule-line-1">-</div>
@@ -46,40 +46,40 @@
     </div>
     <div class="wb-setup-divider"></div>
 
-    <div class="wb-title">改规则（点「改」立刻生效）</div>
+    <div class="wb-title"><translation>worldbox.hud.setup.rules_edit</translation></div>
     <div class="wb-inputs">
         <div class="wb-row">
-            <span class="wb-key">世界大小</span>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.world_size</translation></span>
             <input class="wb-input" id="input-worldSize" type="text" value="1024">
-            <div class="wb-btn wb-btn-mini" id="apply-worldSize">改</div>
+            <div class="wb-btn wb-btn-mini" id="apply-worldSize"><translation>worldbox.hud.setup.change</translation></div>
         </div>
         <div class="wb-row">
-            <span class="wb-key">种子</span>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.world_seed</translation></span>
             <input class="wb-input" id="input-worldSeed" type="text" value="0">
-            <div class="wb-btn wb-btn-mini" id="apply-worldSeed">改</div>
+            <div class="wb-btn wb-btn-mini" id="apply-worldSeed"><translation>worldbox.hud.setup.change</translation></div>
         </div>
         <div class="wb-row">
-            <span class="wb-key">开局人口</span>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.start_population</translation></span>
             <input class="wb-input" id="input-startPopulation" type="text" value="20">
-            <div class="wb-btn wb-btn-mini" id="apply-startPopulation">改</div>
+            <div class="wb-btn wb-btn-mini" id="apply-startPopulation"><translation>worldbox.hud.setup.change</translation></div>
         </div>
         <div class="wb-row">
-            <span class="wb-key">备战天数</span>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.war_prep_days</translation></span>
             <input class="wb-input" id="input-warPrepDays" type="text" value="5">
-            <div class="wb-btn wb-btn-mini" id="apply-warPrepDays">改</div>
+            <div class="wb-btn wb-btn-mini" id="apply-warPrepDays"><translation>worldbox.hud.setup.change</translation></div>
         </div>
         <div class="wb-row">
-            <span class="wb-key">全局速度</span>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.global_speed</translation></span>
             <input class="wb-input" id="input-globalSpeed" type="text" value="1">
-            <div class="wb-btn wb-btn-mini" id="apply-globalSpeed">改</div>
+            <div class="wb-btn wb-btn-mini" id="apply-globalSpeed"><translation>worldbox.hud.setup.change</translation></div>
         </div>
         <div class="wb-row">
-            <span class="wb-key">上帝工具</span>
-            <span class="wb-val" id="input-godToolsEnabled">关</span>
-            <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled">切</div>
+            <span class="wb-key"><translation>worldbox.hud.setup.rule.god_tools</translation></span>
+            <span class="wb-val" id="input-godToolsEnabled"><translation>worldbox.hud.off</translation></span>
+            <div class="wb-btn wb-btn-mini" id="apply-godToolsEnabled"><translation>worldbox.hud.setup.toggle</translation></div>
         </div>
     </div>
-    <div class="wb-hint" id="ui-rule-hint">世界大小 / 种子开局后锁死；开下一局会按种子重建整张沙盘（上一局的布局不留）；种子填 0 就是随机。</div>
+    <div class="wb-hint" id="ui-rule-hint"><translation>worldbox.hud.setup.rule_hint</translation></div>
 </div>
 </body>
 </html>

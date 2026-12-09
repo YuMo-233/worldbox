@@ -275,16 +275,26 @@ public final class SetupSites {
     }
 
     /**
-     * 悬停格的人话提示。{@code distance} 是离最近城的距离（格），不需要精确值就传 -1。
+     * 悬停格「能不能建」那句话的<b>语言键</b>（item 175）。{@code distance} 是离最近城的距离（格），
+     * 不需要精确值就传 -1。
+     *
+     * <p>为什么这里只给键、不直接给译文：本类在 {@code sandbox} 包里客户端服务端共用，
+     * 服务端 resolve 出来的是<b>服务端语言</b>，玩家看到的就是错的那一份。译文交给客户端侧
+     * （{@code client/setup/SetupHint}），服务端只拿键写日志。</p>
      */
-    public static String hint(Reason reason, int distance, int settleMinDistance) {
+    public static String hintKey(Reason reason) {
         return switch (reason) {
-            case OK -> "可建立部落";
-            case OUT_OF_BOUNDS -> "不可建立：超出沙盘";
-            case WATER -> "不可建立：水里";
-            case TOO_STEEP -> "不可建立：坡太陡";
-            case TOO_NEAR -> "不可建立：离城 " + (distance < 0 ? settleMinDistance : distance) + " 格太近";
+            case OK -> "worldbox.setup.hint.ok";
+            case OUT_OF_BOUNDS -> "worldbox.setup.hint.out_of_bounds";
+            case WATER -> "worldbox.setup.hint.water";
+            case TOO_STEEP -> "worldbox.setup.hint.too_steep";
+            case TOO_NEAR -> "worldbox.setup.hint.too_near";
         };
+    }
+
+    /** {@code TOO_NEAR} 那句要填的距离：调用方没量就传 -1，换成规则里的最小间距。 */
+    public static int hintDistance(int distance, int settleMinDistance) {
+        return distance < 0 ? settleMinDistance : distance;
     }
 
     // ---------------------------------------------------------------- 内部
