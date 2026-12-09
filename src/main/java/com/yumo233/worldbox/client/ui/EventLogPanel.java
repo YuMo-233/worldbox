@@ -19,7 +19,8 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
- * 左侧中部的事件日志面板（item 97；按主人要求从左下角上移，避开聊天面板）。
+ * 左侧上部的事件日志面板（item 97；按主人要求从左下角上移，避开聊天面板；
+ * 2026-12-09 起排在左上城市信息 `#panel` 的**下面**）。
  *
  * <p>纯展示的 AUI 平面文档：不写 {@code aui-mouse-events} meta，所以不拦鼠标、不抢焦点；
  * 数值全部来自服务端快照（{@link SimSnapshot#events()}），本地不复制模拟状态。
@@ -65,7 +66,7 @@ public final class EventLogPanel {
     /** 每行现在是不是挂着高亮类，只在真正变化时才 setText / 改类。 */
     private static final boolean[] rowLit = new boolean[ROWS];
 
-    /** 日志内容与左上信息面板之间至少留的空隙（px，item 175 阶段二）。 */
+    /** 日志顶边与左上信息面板之间的空隙（px）：日志顶边 = 面板底 + 4（hud.css 的档位锚点）。 */
     private static final double PANEL_GAP = 4.0;
     /** 空间再挤也至少画这么多行。 */
     private static final int MIN_ROWS = 3;
@@ -291,8 +292,9 @@ public final class EventLogPanel {
             rowFitPending = true;
         }
 
-        // 左上信息面板是内容驱动的（选中城/军队/未选中差很多），每帧按它的包围盒收行数；
-        // 锚点不动，内容被 padding-top 顶到面板下方（item 175 阶段二）。
+        // 日志挂在左上信息面板下面（顶边 = 26 + 档位高 + 4，hud.css 按预算档位定），
+        // 面板高度是内容驱动的，这里每帧按它的包围盒兜一层：万一面板比档位高还高（超长内容），
+        // 就用 padding-top 把日志内容顶到面板下方，再按剩余高度收行。
         fitToPanel(doc);
 
         if (!highlightUntil.isEmpty()) {
@@ -351,11 +353,16 @@ public final class EventLogPanel {
     }
 
     /**
-     * 按左上信息面板的包围盒收日志行数（item 175 阶段二）。
+     * 按日志框的实际高度收日志行数（2026-12-09：日志换到左上信息面板下面）。
      *
-     * <p>锚点固定 {@code left:6px; top:50%; margin-top:-53px; height:106px}，一行都不动；
-     * 面板压过来时把内容用 {@code padding-top} 顶到「面板底 + 4px」以下，再按剩余高度
-     * 从上往下放行。放不下的旧事件直接 {@code display:none}（不是省略号），最少留 3 行。</p>
+     * <p>锚点在 hud.css 里按预算档位定死（{@code left:6px; top:calc(30px + --wb-ov-h)}，
+     * 主档 176×106 / 紧凑 176×73 / 窄档 140×44），这里一行都不动位置，只按
+     * {@code logRect.height} 从上往下放行；装不下的旧事件直接 {@code display:none}
+     * （不是省略号），最少留 3 行（窄档 44px 装不下标题 + 3 行，最后一行由
+     * {@code overflow-y:hidden} 裁在框内）。</p>
+     *
+     * <p>{@code padding-top} 那段是**兜底**：面板内容撑得比档位高还高时才把日志内容下推到
+     * 「面板底 + 4px」；正常情况下 {@code panelBottom < logTop}，padding 保持默认值。</p>
      */
     private static void fitToPanel(Document document) {
         Element log = document.getElementById("eventlog");
