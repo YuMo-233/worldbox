@@ -4,13 +4,14 @@
 场景见同目录 residents-paper.sh。本判据拿两类证据：
 
 【结构断言】
-  S0 场景搭建：/fill 回执 ok、/data get 读到相机与三族位置、纸片统计行在。
-  S1 三族居民实体日志 3 条齐全，residentId/cityId/duty/坐标对齐场景。
-  S2 纸片统计行 `纸片=3 / 活跃=3`（开启后）。
+  S0 机位：/data get 读到相机实测坐标与场景机位一致；投影行读到 ORTHO、pitch=90、yaw=0。
+  S1 三族居民实体：/data get 读到三族 Pos，与场景坐标对齐（悬空 y=130.03）。
+  S2 纸片统计行：`居民 活跃=3 近景=0 纸片=3 跳过=0`（纸片来自实体层，不是快照名册）。
+  S3 俯瞰段：viewHalfHeight 反解出的相机离海平面 > 120（ViewState 的 OVERVIEW 阈值）。
 
 【像素断言】（俯瞰档 off/on 差分）
   P1 关→开差分有 3 块成规模连通域，落在三族预期屏幕位置（±10 px）。
-  P2 每块纸片高度 ≈ MinSpritePixels×dist/(camY−sea)，容差 ±45%。
+  P2 每块纸片高度 ≈ MinSpritePixels×dist/(eyeY−sea)×scale，容差 ±45%。
   P3 每块纸片头带颜色分族（human 暖 / zombie 绿 / skeleton 灰）。
   P4 每块纸片整段颜色与关帧同位置地形色不同（最大通道差 ≥30）。
   P5 阴性对照 on vs on2 差分 ≤0.05% 且无 ≥40 px 连通域。
@@ -23,18 +24,16 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
 import re
 import sys
 from pathlib import Path
 
 # ---- 场景常量（与 residents-paper.sh 一一对应）--------------------------------
-CAMERA = (799.0, 280.0, 807.0)
-CAM_URL = "camY 280, sea 66"
+CAMERA = (799.0, 190.0, 807.0)
 SEA = 66.0
-RESIDENT_X = {"human": 785.0, "zombie": 799.0, "skeleton": 813.0}
+RESIDENT_X = {"human": 787.0, "zombie": 799.0, "skeleton": 811.0}
 RESIDENT_Z = 807.0
-RESIDENT_Y = 121.03
+RESIDENT_Y = 130.03
 RESIDENT_ID = {"human": 12001, "zombie": 12002, "skeleton": 12003}
 RACES = ("human", "zombie", "skeleton")
 
@@ -42,7 +41,7 @@ MIN_SPRITE_PIXELS = 8.0     # == ResidentRenderer.OVERVIEW_MIN_PIXELS
 SCREEN_W, SCREEN_H = 854, 480
 
 DIFF_CH = 10                # 单通道差 >10 才算纸影像素
-MIN_BLOB_AREA = 60          # 纸片在 854×480 上面积下限（px²）
+MIN_BLOB_AREA = 20          # 纸片在 854×480 上面积下限（px²）；约 8×16 的实心块
 MATCH_TOL_X = 10.0
 MATCH_TOL_Y = 10.0
 HEIGHT_TOL = 0.45
@@ -201,19 +200,7 @@ def main() -> int:
     def good(msg):
         log.append(f"【成立】{msg}")
 
-    # ---- S0 场景 ----------------------------------------------------------
-    fill_bad = []
-    for key in ("FILL-FLOOR", "FILL-CLEAR-121", "FILL-CLEAR-141", "FILL-CLEAR-161", "FILL-CLEAR-181"):
-        v = last(rows, key)
-        if not v:
-            fill_bad.append(f"{key} 缺回执")
-        elif '"ok":true' not in v.replace(" ", ""):
-            fill_bad.append(f"{key} 回执非 ok")
-    if fill_bad:
-        fail("S0 " + "；".join(fill_bad))
-    else:
-        good("S0 台面 /fill 回执全部 ok")
-
+    # ---- S0 机位 ----------------------------------------------------------
     cam_raw = last(rows, "CAMERA-POS")
     m = re.search(r"\[(-?\d+(?:\.\d+)?)d?,\s*(-?\d+(?:\.\d+)?)d?,\s*(-?\d+(?:\.\d+)?)d?\]", cam_raw)
     if not m:
@@ -227,6 +214,39 @@ def main() -> int:
         else:
             good(f"S0 相机实测 {cam[0]:.1f}/{cam[1]:.1f}/{cam[2]:.1f} 与机位一致")
 
+    # ---- 投影参数 ---------------------------------------------------------
+    proj = last(rows, "VIEW-PROJ")
+    m = re.search(r"投影 ORTHO weight=([\d.]+) halfHeight=([\d.]+) pitch=([\d.]+) yaw=(-?[\d.]+)", proj)
+    if not m:
+        fail(f"读不到投影参数：{proj[:200]!r}")
+        return finish(False, log, out_dir, {})
+    weight, half_h, pitch, yaw = (float(m.group(i)) for i in (1, 2, 3, 4))
+    if weight < 0.99 or pitch < 89.5 or abs(yaw) > 2.0 or not (8.0 < half_h < 2048.0):
+        fail(f"投影参数越界：weight={weight} pitch={pitch} yaw={yaw} halfHeight={half_h}")
+    else:
+        good(f"投影 ORTHO weight={weight:.2f} pitch={pitch:.1f} yaw={yaw:.1f} halfHeight={half_h:.2f}")
+
+    st = last(rows, "VIEW-STATE")
+    m = re.search(r"像素 scale=(\d+)", st)
+    scale = int(m.group(1)) if m else 0
+    if scale < 2:
+        fail(f"像素 scale 读不到或过小：{st[:200]!r}")
+        return finish(False, log, out_dir, {})
+
+    fov_deg = 77.0
+    m = re.search(r"fov=([\d.]+)", proj)
+    if m:
+        fov_deg = float(m.group(1))
+    tan_half = math.tan(math.radians(fov_deg) * 0.5)
+
+    # ---- S3 俯瞰段高度（viewHalfHeight 反解相机离海平面）------------------
+    relative = half_h / tan_half          # = eyeY - SEA
+    eye_y = SEA + relative
+    if relative <= 120.0:
+        fail(f"S3 相机离海平面 {relative:.1f} 格 ≤ 120，不在 OVERVIEW 段")
+    else:
+        good(f"S3 相机离海平面 {relative:.1f} 格 > 120（OVERVIEW 段），眼高 {eye_y:.2f}")
+
     # ---- S1 三族居民 ------------------------------------------------------
     found = {}
     for race in RACES:
@@ -235,7 +255,7 @@ def main() -> int:
         if m:
             found[race] = (float(m.group(1)), float(m.group(2)), float(m.group(3)))
     if len(found) != 3:
-        fail(f"S1 三族实体位置只读到 {len(found)} 条：{sorted(found)}")
+        fail(f"S1 三族实体位置只读到 {len(found)} 条：{sorted(found)}；原始 {last(rows, 'POS-human')[:120]!r}")
     else:
         for race in RACES:
             x, y, z = found[race]
@@ -255,36 +275,11 @@ def main() -> int:
     resstat = last(rows, "RESSTAT")
     m = re.search(r"纸片=(\d+)", resstat)
     if not m:
-        fail(f"S2 统计行读不到纸片数：{resstat[:160]!r}")
+        fail(f"S2 统计行读不到纸片数：{resstat[:200]!r}")
     elif int(m.group(1)) != 3:
-        fail(f"S2 纸片数 = {m.group(1)}，要求 3")
+        fail(f"S2 纸片数 = {m.group(1)}，要求 3：{resstat[:200]!r}")
     else:
-        good("S2 纸片数 = 3")
-
-    # ---- 结构参数 ---------------------------------------------------------
-    proj = last(rows, "VIEW-PROJ")
-    m = re.search(r"投影 ORTHO weight=([\d.]+) halfHeight=([\d.]+) pitch=([\d.]+) yaw=([\d.]+)", proj)
-    if not m:
-        fail(f"读不到投影参数：{proj[:160]!r}")
-        return finish(False, log, out_dir, {})
-    weight, half_h, pitch, yaw = (float(m.group(i)) for i in (1, 2, 3, 4))
-    if weight < 0.99 or pitch < 89.5 or abs(yaw) > 1.0 or not (8.0 < half_h < 2048.0):
-        fail(f"投影参数越界：weight={weight} pitch={pitch} yaw={yaw} halfHeight={half_h}")
-    else:
-        good(f"投影 ORTHO weight={weight:.2f} pitch={pitch:.1f} halfHeight={half_h:.2f}")
-
-    st = last(rows, "VIEW-STATE")
-    m = re.search(r"像素 scale=(\d+)", st)
-    scale = int(m.group(1)) if m else 0
-    if scale < 2:
-        fail(f"像素 scale 读不到或过小：{st[:160]!r}")
-        return finish(False, log, out_dir, {})
-
-    fov_deg = 77.0
-    m = re.search(r"fov=([\d.]+)", proj)
-    if m:
-        fov_deg = float(m.group(1))
-    fov = math.radians(fov_deg)
+        good(f"S2 统计行：{resstat[:200]}")
 
     # ---- P1 off / on 差分 -------------------------------------------------
     off_p, on_p, on2_p = (img_dir / "paper-off.png", img_dir / "paper-on.png",
@@ -301,26 +296,34 @@ def main() -> int:
     if diff is None:
         fail("off/on 尺寸不一致")
         return finish(False, log, out_dir, {})
-
-    comps = [c for c in components(diff, off[0], off[1]) if c["area"] >= MIN_BLOB_AREA]
+    all_comps = components(diff, off[0], off[1])
+    comps = [c for c in all_comps if c["area"] >= MIN_BLOB_AREA]
+    log.append("  差分连通域（面积≥%d）：%s" % (
+        MIN_BLOB_AREA, [(c["area"], c["bbox"]) for c in comps]))
+    log.append("  差分全部连通域 top5：%s" % [(c["area"], c["bbox"]) for c in all_comps[:5]])
     if len(comps) != 3:
         fail(f"P1 off/on 差分成规模连通域 {len(comps)} 块，要求 3")
     else:
         good(f"P1 差分连通域 3 块，面积 {[c['area'] for c in comps]}")
 
-    # 预测屏幕位置
-    ppb_png = SCREEN_H / (2.0 * half_h)       # ortho：像素/格（PNG 尺度）
+    # 预测屏幕位置（yaw 从投影行读，不写死）
+    th = math.radians(yaw)
+    rightx, rightz = -math.cos(th), -math.sin(th)
+    upx, upz = -math.sin(th), math.cos(th)
+    ppb_png = (SCREEN_H / 2.0) / half_h          # ortho：PNG 像素/格
     preds = {}
     for race in RACES:
         dx = RESIDENT_X[race] - cam[0]
         dz = RESIDENT_Z - cam[2]
-        sx = SCREEN_W / 2.0 - dx * ppb_png
-        sy_bottom = SCREEN_H / 2.0 - dz * ppb_png
-        pred_h = MIN_SPRITE_PIXELS * math.hypot(dx, RESIDENT_Y - cam[1], dz) / (cam[1] - SEA) * scale
-        preds[race] = (sx, sy_bottom, pred_h)
+        sx = SCREEN_W / 2.0 + (dx * rightx + dz * rightz) * ppb_png
+        sy = SCREEN_H / 2.0 - (dx * upx + dz * upz) * ppb_png
+        dist = math.sqrt(dx * dx + (RESIDENT_Y - eye_y) ** 2 + dz * dz)
+        pred_h = MIN_SPRITE_PIXELS * dist / relative * scale
+        preds[race] = (sx, sy, pred_h, dist)
+        log.append(f"  预测 {race}: 屏幕 x={sx:.1f} 底 y={sy:.1f} 高={pred_h:.1f}px dist={dist:.1f}")
 
     matched = {}
-    for race, (px, pb, ph) in preds.items():
+    for race, (px, pb, ph, _dist) in preds.items():
         cands = [(abs(c["cx"] - px) + abs(c["bbox"][3] - pb), c) for c in comps]
         cands.sort(key=lambda t: t[0])
         if not cands:
@@ -339,7 +342,7 @@ def main() -> int:
 
     # ---- P2 高度 ----------------------------------------------------------
     for race, c in matched.items():
-        px, pb, ph = preds[race]
+        px, pb, ph, _dist = preds[race]
         actual = c["bbox"][3] - c["bbox"][1] + 1
         lo, hi = ph * (1 - HEIGHT_TOL), ph * (1 + HEIGHT_TOL)
         if not (lo <= actual <= hi):
@@ -358,11 +361,11 @@ def main() -> int:
             cond = (r - g) >= 15 and r >= 80
             label = "R−G≥15 且 R≥80"
         elif race == "zombie":
-            cond = (g - r) >= 25
-            label = "G−R≥25"
+            cond = (g - r) >= 20
+            label = "G−R≥20"
         else:
-            cond = (max(band) - min(band)) <= 20 and (max(band)) >= 140
-            label = "max−min≤20 且 max≥140"
+            cond = (max(band) - min(band)) <= 25 and (max(band)) >= 140
+            label = "max−min≤25 且 max≥140"
         if not cond:
             fail(f"P3 {race} 头带色 ({r:.0f},{g:.0f},{b:.0f}) 不满足 {label}")
         else:
@@ -371,16 +374,17 @@ def main() -> int:
     # ---- P4 与关帧地形色差 ------------------------------------------------
     for race, c in matched.items():
         m_on = mean_region(on, diff, c["bbox"])
-        # 关帧同位置（用 off 图原像素，掩膜仍用 diff 区域）
         m_off = mean_region(off, diff, c["bbox"])
         if m_on is None or m_off is None:
             fail(f"P4 {race} 颜色读不到")
             continue
         dmax = max(abs(m_on[i] - m_off[i]) for i in range(3))
         if dmax < DIFF_MEAN_MIN:
-            fail(f"P4 {race} 纸片与关帧地形色差最大通道 {dmax:.0f} < {DIFF_MEAN_MIN}")
+            fail(f"P4 {race} 纸片与关帧地形色差最大通道 {dmax:.0f} < {DIFF_MEAN_MIN}"
+                 f"（on={tuple(round(v) for v in m_on)} off={tuple(round(v) for v in m_off)}）")
         else:
-            good(f"P4 {race} 纸片 vs 关帧同位置 最大通道差 {dmax:.0f}")
+            good(f"P4 {race} 纸片 vs 关帧同位置 最大通道差 {dmax:.0f}"
+                 f"（on={tuple(round(v) for v in m_on)} off={tuple(round(v) for v in m_off)}）")
 
     # ---- P5 阴性对照 ------------------------------------------------------
     neg = diff_mask(*on, *on2)

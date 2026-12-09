@@ -5,13 +5,15 @@
 #   residents.sh 的机位是 799 121 807 俯仰 10°（透视近景档），它取证的是实体外观；
 #   俯瞰段（progress=1、正交、真方块层隐藏）的居民是另一条渲染路径
 #   —— ResidentRenderer + sprite.vsh，数据 = SimSnapshot 名册 ∪ 相机附近居民实体，
-#   俯瞰段把 MinSpritePixels 打开把纸片放大到看得见。机位、要读的状态行、断言全都不一样，
-#   混进一个脚本既脆又读不出「到底是哪条路径画出来的」。
+#   俯瞰段把 MinSpritePixels 打开把纸片放大到看得见。机位、要读的状态行、断言全都不一样。
 #
-# 画面：石台面上站三族居民（人 / 僵尸 / 骷髅），相机正上方俯视（yaw 0 pitch 90），
-#   纸片 off / on 各一张做差分，on 连拍两张做阴性对照。
-#   实体在 159 格外被原版 shouldRenderAtSqrDistance 剔除（人 115.2、僵尸 124.8、骷髅 127.4），
-#   所以差分里只有纸片，不含真身。
+# 几何（为什么人悬在 y=130）：
+#   ① 俯瞰段要求相机离海平面 > 120 格（ViewState），本场景相机 y=190（海平面 66，相对 124）。
+#   ② 实体层 ResidentEntityService 每秒按「玩家与实体 3D 距离 > 半径 64+4」回收，
+#      人站地面（y≈70）离相机 120 格必被回收（上一轮实测日志 reason=despawn），
+#      所以三只实体悬空在 y=130（离相机约 62 格，留 6 格余量）。
+#   ③ 正交俯视（pitch 90）下屏幕位置只由 XZ 决定，纸片锚点用实体 y，悬空不影响投影；
+#      实体加 Invisible:1b，关帧里连真身都没有，差分只有纸片。
 #
 # 判据：ci/visual/scenario/worldbox/residents-paper-gate.sh -> residents_paper_gate.py
 set -uo pipefail
@@ -25,24 +27,29 @@ STRUCT="${VB_OUT_DIR:-build}/g211-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
 : > "$STRUCT"
 
-# 俯瞰机位：y=280 离海平面约 214 格，viewHalfHeight = 214*tan(38.5°) ≈ 169 >> 120，
-# ViewState 一定落在 OVERVIEW 段；pitch 90 被相机锁钉死（进段时那一帧的玩家 yaw）。
-CAM_X=799; CAM_Y=280; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
-STAGE_Y=120
-FLOOR_X0=776; FLOOR_X1=822; FLOOR_Z0=788; FLOOR_Z1=828
-CLEAR_X0=780; CLEAR_X1=818; CLEAR_Z0=794; CLEAR_Z1=830
+CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
+STAGE_Y=130              # 实体悬空高度：离相机约 62 格，逃过 68 格回收
 TAG=g211paper
-HUMAN_X=785; ZOMBIE_X=799; SKELETON_X=813
+HUMAN_X=787; ZOMBIE_X=799; SKELETON_X=811
 PAPER_Z=807
 
-srv_read() {  # 读数：执行一条 srv 指令，2 秒后 grep 客户端日志写进 STRUCT
-    local label="$1" pat="$2" cmd="$3" hits
-    srv "$cmd"; sleep 2
-    hits=$(grep -a -- "$pat" "${VB_RUN_LOG:-build/visual-client.log}" 2>/dev/null \
-        | tr '\n' '\036' | sed 's/\x1e$//' | sed 's/\x1e/ ‖ /g')
+# 只读「命令之后新增」的日志行：老日志里同样的 "has the following entity data" 会串行
+# （上一轮 POS-* 全读到相机坐标就是这个坑）。
+read_after() {  # read_after <label> <pat> <runner> <cmd>
+    local label="$1" pat="$2" runner="$3" cmd="$4"
+    local log="${VB_RUN_LOG:-build/visual-client.log}" before=0 hits=''
+    [ -f "$log" ] && before=$(wc -l < "$log" 2>/dev/null || echo 0)
+    "$runner" "$cmd"; sleep 2
+    if [ -f "$log" ]; then
+        hits=$(tail -n "+$((before + 1))" "$log" 2>/dev/null | grep -a -- "$pat" \
+            | tr '\n' '\036' | sed 's/\x1e$//' | sed 's/\x1e/ ‖ /g')
+    fi
     printf '%s\t%s\n' "$label" "${hits:-<MISSING>}" >> "$STRUCT"
     echo "  读数 ${label}: ${hits:-<MISSING>}"
 }
+
+srv_read() { read_after "$1" "$2" srv "$3"; }
+cli_read() { read_after "$1" "$2" cli "$3"; }
 
 srv_json() {  # 读数：把 vb_server_cmd 的 JSON 回执原文写进 STRUCT
     local label="$1" cmd="$2" reply
@@ -51,20 +58,10 @@ srv_json() {  # 读数：把 vb_server_cmd 的 JSON 回执原文写进 STRUCT
     echo "  回执 ${label}: $reply"
 }
 
-# 台子必须相机 tp 之后再 fill：fill 只认已加载区块，先 fill 会被 chunk 更新冲掉。
-build_stage() {
-    srv_json FILL-FLOOR "/execute in worldbox:sandbox run fill $FLOOR_X0 $STAGE_Y $FLOOR_Z0 $FLOOR_X1 $STAGE_Y $FLOOR_Z1 stone"
-    # 清掉台面上方（含台面上方 20 格的空气，免得远山/树冠挡住纸片）
-    for lo in 121 141 161 181; do
-        srv_json FILL-CLEAR-$lo "/execute in worldbox:sandbox run fill $CLEAR_X0 $lo $CLEAR_Z0 $CLEAR_X1 $((lo+19)) $CLEAR_Z1 air"
-    done
-    sleep 4
-}
-
-summon_one() {  # 三族各一只，站台面，NoGravity 免得掉下去
+summon_one() {  # 三族各一只，悬空 NoGravity、隐身（画面上只留纸片）
     local race="$1" x="$2" id="$3"
     srv "/execute in worldbox:sandbox run summon worldbox:${race}_resident $x $STAGE_Y $PAPER_Z \
-{Tags:[\"$TAG\"],residentId:$id,cityId:7,duty:\"CITIZEN\",raceKey:\"$race\",NoGravity:1b}"
+{Tags:[\"$TAG\"],residentId:$id,cityId:7,duty:\"CITIZEN\",raceKey:\"$race\",NoGravity:1b,Invisible:1b}"
     srv "/execute in worldbox:sandbox run tp @e[type=worldbox:${race}_resident,tag=$TAG] $x $STAGE_Y $PAPER_Z 0 0"
     sleep 1
 }
@@ -84,11 +81,14 @@ srv '/worldbox sim speed 0'
 srv '/gamemode spectator Dev'
 srv '/gamerule doDaylightCycle false'
 srv '/gamerule fallDamage false'
+srv '/gamerule randomTickSpeed 0'
 srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
 srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
 srv '/execute in worldbox:sandbox run gamerule fallDamage false'
+srv '/execute in worldbox:sandbox run gamerule doMobSpawning false'
+srv '/execute in worldbox:sandbox run gamerule randomTickSpeed 0'
 srv '/execute in worldbox:sandbox run time set 6000'
-srv '/worldbox weather clear'
+srv '/execute in worldbox:sandbox run weather clear'
 srv '/worldbox ui labels off'      # 关掉原版头顶名牌，差分只算纸片
 srv '/worldbox ui hud off'
 srv '/worldbox ui panel off'
@@ -97,19 +97,19 @@ sleep 2
 
 echo "== 相机拉到俯瞰档 =="
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH"
-sleep 20
+sleep 20                            # 等区块加载 + 视角状态机落定（400ms 停留 + 300ms 渐变）
+cli '/worldbox view force overview' # 钉死俯瞰段（调试手段，换维度自动失效）
+sleep 2
 srv_read CAMERA-POS 'has the following entity data' '/data get entity @a[limit=1] Pos'
-build_stage
-sleep 6
-srv_read VIEW-STATE '视角状态' '/worldbox view'
-srv_read VIEW-PROJ '投影 ORTHO' '/worldbox view'
-srv_read VIEW-CTRL '操控 ' '/worldbox view'
+cli_read VIEW-STATE '视角状态' '/worldbox view info'
+cli_read VIEW-PROJ '投影 ORTHO' '/worldbox view info'
+cli_read VIEW-CTRL '操控 ' '/worldbox view info'
 
-echo "== 摆三族居民 =="
+echo "== 摆三族居民（悬空 + 隐身）=="
 summon_one human    "$HUMAN_X"    12001
 summon_one zombie   "$ZOMBIE_X"   12002
 summon_one skeleton "$SKELETON_X" 12003
-sleep 6
+sleep 3
 srv_read POS-human    'has the following entity data' '/data get entity @e[type=worldbox:human_resident,tag='"$TAG"',limit=1] Pos'
 srv_read POS-zombie   'has the following entity data' '/data get entity @e[type=worldbox:zombie_resident,tag='"$TAG"',limit=1] Pos'
 srv_read POS-skeleton 'has the following entity data' '/data get entity @e[type=worldbox:skeleton_resident,tag='"$TAG"',limit=1] Pos'
@@ -120,13 +120,13 @@ shot_valid 'paper-off.png'
 echo "== 纸片 on =="
 cli '/worldbox view residents on'
 sleep 4
-srv_read RESSTAT '居民 活跃=' '/worldbox view residents'
+cli_read RESSTAT '居民 活跃=' '/worldbox view residents'
 shot_valid 'paper-on.png'
 sleep 2
 shot_valid 'paper-on2.png'   # 阴性对照：什么都没改，再拍一张
 
 echo "== 收尾读数 =="
-srv_read VIEW-PROJ2 '投影 ORTHO' '/worldbox view'
+cli_read VIEW-PROJ2 '投影 ORTHO' '/worldbox view info'
 srv_read RESIDENTS 'resident entity' '/worldbox residents list'
 
 echo "== 恢复浮层 =="
