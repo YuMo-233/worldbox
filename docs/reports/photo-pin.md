@@ -75,26 +75,28 @@ gh workflow run visual.yml --ref YuMo-233/photo-shots \
 - 世界左键 / 右键走 `POST /api/control {"state":"human"}` + `xdotool`：AI 态下 `MouseHandlerMixin.aiscaffold$cutHumanPress` 与 `AiControl.onMouseButtonPre` 会掐掉真鼠标，HUMAN 态不拦；AUI 按钮改用 `DOM.click`（进程内，与脚手架控制权无关）。
 - 取景框由客户端自绘，非黑比例恒 1.0000 量不到，所以 `ci/visual/frame_probe.py` 直接数像素：四角折线白像素占比、中心十字连续白像素、顶部提示带近白像素。
 
-门禁读数（run 48195967163 / artifact `visual-worldbox-80`，head `e42b6b0`，**32 PASS / 0 FAIL**）：
+门禁读数（合并主干后的复跑：run 48202344926 / artifact `visual-worldbox-91`，head `f557f08`，**32 PASS / 0 FAIL**）：
 
 | 门禁 | 读数 |
 |---|---|
-| G264 聊天框两按钮 | `#wb-pin-button x=324 y=210 w=18 h=11`、`#wb-photo-button x=360 y=210 w=18 h=11`、`#ya-send x=288 y=210 w=18 h=11`、`#ya-input x=47 y=211 w=223 h=11`（GUI 宽 427 → 阈值 213 / 106） |
-| G265 取景框 + 十字 | `size=854x480 gui=427x240 scale=2.00`；`corners TL=1.00 TR=1.00 BL=1.00 BR=1.00`；`crosshair h_run=43 v_run=14`；`topline_white_px=2960`；`02 进模式后 screen=None 427x240 scale=2.0`（对照组 01 图四角 0.00~0.09、十字 0、文字带 767 → 判据有区分度） |
-| G266 照片气泡 | 落盘 `run/apricity/yumoai/ai/photos/shot-1-425967426911.png（110582 字节）`，`.ya-photo` 的 `src=photos/shot-1-425967426911.png`；日志 `[worldbox] 拍照 [照片] 已发送（第 40 天 · 已暂停 · 正交视角 · 坐标 480, 768），PNG 110582 字节`；回复「你给的是坐标 480,768、第 40 天、「无」」 |
-| G267 标点发言 | 落点日志 `[worldbox] 标点 （坐标 480, 768，在「银杉堡4」附近）（owner=1, city=1）`；`#ya-log` 出现 `（坐标 480, 768，在「银杉堡4」附近）我想说的是这里：`；桩模型 `pin coord=480,768 day=- speed=- city=银杉堡4` |
-| G268 连发三张 | 三行 `status=200 tools=submit_plan images=1 bytes=110583 body_bytes=150672`（00:30:09 / 00:30:17 / 00:30:26，三次相同 → 后两次没把旧图带上）；请求体字节 150672 ×3。**token 真值没有**：桩模型回固定 `input_tokens=8 / output_tokens=24` 是假值 |
-| G269 回归 | `hud off` 后 `status=0 eventlog=0 panel=0 selection=0`、`on` 后回来；`log off` 只拆 eventlog；`panel off` 只拆 panel；点「关闭」后 `screen=` 空；发送「回归测试一句话」后 `#ya-log` 含该句（`含那句话：1`） |
+| G264 聊天框两按钮 | `#wb-pin-button x=324 y=210 w=18 h=11`、`#wb-photo-button x=360 y=210 w=18 h=11`、`#ya-input x=47 y=211 w=223 h=11`（GUI 宽 427 → 按钮阈值 0<w≤213、输入框 ≥106，全过） |
+| G265 取景框 + 十字 | `size=854x480 gui=427x240 scale=2.00`；`corners TL=1.00 TR=1.00 BL=1.00 BR=1.00`；`crosshair h_run=43 v_run=14`；`topline_white_px=2760`；`02 进模式后 screen=None 427x240 scale=2.0`、光标钉到 `x=427 y=240`（对照组 01 图四角 0.00~0.09、十字 0、文字带 767 → 判据有区分度） |
+| G266 照片气泡 | 落盘 `run/apricity/yumoai/ai/photos/shot-1-576692519514.png（88911 字节）`，`.ya-photo` 的 `src=photos/shot-1-576692519514.png`，气泡盒 `123 43 256 34`；日志 `[worldbox] 拍照 [照片] 已发送（第 40 天 · 已暂停 · 正交视角 · 坐标 480, 768），PNG 88911 字节`；回复「你给的是坐标 480,768、第 40 天、「无」」 |
+| G267 标点发言 | 落点日志 `[worldbox] 标点 （坐标 480, 768，在「银杉堡4」附近）（owner=1, city=1）`；发言气泡出现 `（坐标 480, 768，在「银杉堡4」附近）我想说的是这里：`；桩模型 `pin coord=480,768 day=- speed=- city=银杉堡4` |
+| G268 连发三张 | 三行 `status=200 tools=submit_plan images=1 bytes=88911 body_bytes=121776 blocks=text reply=text`（01:13:46 / 01:13:55 / 01:14:04，三次相同 → 后两次没把旧图带上）；请求体字节 121776 ×3。**token 真值没有**：桩模型回固定 `input_tokens=8 / output_tokens=24` 是假值 |
+| G269 回归 | `hud off` 后 `status=0 eventlog=0 panel=0 selection=0`、`on` 后 `status=1 eventlog=1 panel=0 selection=1`；`log off` 只拆 eventlog、`panel off` 只拆 panel；点「关闭」后 `screen` 空；发送「回归测试一句话」后 `#ya-log` 含该句 |
 
-四张图（`docs/debug_shots/` 已 `.gitignore`，只存盘不回看）：
+同一套判据的早前读数（run 48195967163 / head `e42b6b0`）与这次只差像素带行数（`topline_white_px` 2960 → 2760，光合成的文字带随相机与世界状态浮动）与图字节，判定全部一致。
+
+五张图（`docs/debug_shots/` 已 `.gitignore`，只存盘不回看；字节是本次 run 的 artifact 读数）：
 
 | 图 | 字节 | 内容 |
 |---|---|---|
 | `docs/debug_shots/photo/01-chat-buttons.png` | 45517 | 聊天操作行：标点 / 拍照 / 发送 三按钮 + 输入框 |
-| `docs/debug_shots/photo/02-photo-mode.png` | 111993 | 取景框四角折线 + 中心光标十字 + 顶部「拍照模式 · 第 40 天 · 已暂停」+ 底部「左键拍照 · 右键退出」 |
-| `docs/debug_shots/photo/03-photo-reply.png` | 78933 | 照片气泡（缩略图 + 图注）+ 参谋回复 |
-| `docs/debug_shots/photo/04-pin.png` | 96282 | 标点落点圈 + 发言气泡带坐标与城名 |
-| `docs/debug_shots/photo/05-burst.png` | 90742 | 连发第三张的取景框（G268 留痕） |
+| `docs/debug_shots/photo/02-photo-mode.png` | 90434 | 取景框四角折线 + 中心光标十字 + 顶部「拍照模式 · 第 40 天 · 已暂停」+ 底部「左键拍照 · 右键退出」 |
+| `docs/debug_shots/photo/03-photo-reply.png` | 78563 | 照片气泡（缩略图 + 图注）+ 参谋回复 |
+| `docs/debug_shots/photo/04-pin.png` | 96392 | 标点落点圈 + 发言气泡带坐标与城名 |
+| `docs/debug_shots/photo/05-burst.png` | 90199 | 连发第三张的取景框（G268 留痕） |
 
 ## 单测与本机构建读数
 
@@ -117,11 +119,11 @@ gh workflow run visual.yml --ref YuMo-233/photo-shots \
 ## CI
 
 - PR #35（已合入 master `4aab7e0`）：https://github.com/YuMo-233/worldbox/pull/35
-- 云端取证 run：https://github.com/YuMo-233/worldbox/actions/runs/48195967163（head `e42b6b0`，scene `worldbox/photo-pin`，32 PASS / 0 FAIL，artifact `visual-worldbox-80`）；同参数的早一轮 run 48193331418（head `9432ab6`）29 PASS / 0 FAIL，差的是 G265 那三条像素判据当时还没加。
-- PR #52：https://github.com/YuMo-233/worldbox/pull/52 —— run 48197791311 `build` pass（49s）+ `game-test` pass（3m44s）
+- 云端取证（合并主干后复跑）run：https://github.com/YuMo-233/worldbox/actions/runs/48202344926（head `f557f08`，scene `worldbox/photo-pin`，32 PASS / 0 FAIL，artifact `visual-worldbox-91`）；同参数的早前两轮 run 48195967163（head `e42b6b0`）与 48193331418（head `9432ab6`）分别 32 / 29 PASS。
+- PR #52：https://github.com/YuMo-233/worldbox/pull/52 —— head `f557f08` 上 run 48202319392 `build` pass（27s）+ `game-test` pass（4m38s）；此前 48197791311 同样两绿
 - 早前 run 48040405089（head `4ec5894`，`build` + `game-test` 双绿）、run 48035697831（head `5f006b4`，仅 1.1.5 依赖升级）同样两绿。
 
 ## 提交链
 
 `cdf3b9b` 拆掉命令取证口 → `2ade558` 照片入气泡标点预填 → `08a722a` 拍照取证脚本 → `5f006b4` 升依赖到 1.1.5 → `e2c0d1a` 报告补 CI 读数（#35）。
-`YuMo-233/photo-shots`：`fd2588d` AUI 调试客户端与桩模型 → `5bd138c` 云端拍照场景脚本 → `669b771` 修云端判据与连拍读数 → `9432ab6` 修屏幕读数解包与缩略图判据 → `e42b6b0` 取景框像素探针。
+`YuMo-233/photo-shots`：`fd2588d` AUI 调试客户端与桩模型 → `5bd138c` 云端拍照场景脚本 → `669b771` 修云端判据与连拍读数 → `9432ab6` 修屏幕读数解包与缩略图判据 → `e42b6b0` 取景框像素探针 → `06e6b79` 报告补读数 → `f6fd671` 报告加 PR 链接 → `35d74ae` 报告记 PR 52 双绿 → `f557f08` 合并主干（桩模型两份合一、双场景共用）。
