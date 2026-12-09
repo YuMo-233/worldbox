@@ -87,13 +87,14 @@ if [ -n "$photo_w" ] && [ "$photo_w" -gt 0 ] && [ "$photo_w" -le "$half" ]; then
 else
     bad "「拍照」按钮宽 '${photo_w:-未读到}' GUI px（期望 0 < w ≤ $half）"
 fi
-# 输入框判据：1.1.7 起 #ya-input 改 flex:1 自适应，AUI 1.3.2 不实现 flex-grow，盒宽退回固有值
-# （本场景 35 GUI；1.1.6 时是 223）。worldbox 两个注入按钮只能挤掉它的「伸缩余量」，挤不到固有宽，
-# 所以旧判据「> gui_w/4」在新布局下必红、且量的不是 worldbox 的回归 —— 改成「还在、没被挤成 0」。
+# 输入框判据：1.1.7 起 #ya-input 改 flex:1 自适应，它的宽 = 面板内宽减去三个按钮和间隙的余量，
+# 所以跟着面板走：640x400 视口（面板 356 GUI）195 GUI，小视口压到 200 GUI 面板时只剩 35 GUI；
+# 1.1.6 同视口 223。旧判据「> gui_w/4」按窗口 GUI 宽算，量的是面板大小、不是 worldbox 注入的
+# 两个按钮有没有把输入框挤掉 —— 换窗口尺寸就误红 —— 改成「还在、没被挤成 0（≥24）」。
 if [ "$input_missing" != "0" ]; then
     bad "输入框 #ya-input 被挤没了"
 elif [ -n "$input_w" ] && [ "$input_w" -ge 24 ]; then
-    ok "输入框宽 $input_w GUI px（≥24，没被按钮挤掉；1.1.7 布局固有宽 35，1.1.6 为 223）"
+    ok "输入框宽 $input_w GUI px（≥24，没被按钮挤掉；1.1.6 同视口 223）"
 else
     bad "输入框宽 '${input_w:-未读到}' GUI px（期望 ≥24）"
 fi
@@ -214,11 +215,13 @@ fi
 #   先把气泡底色（#95EC69，旧布局是 #3c8527）的最大连通域当「种子」——它的左右边界就是
 #   气泡左右边界（说明条是整宽块）；再从它往上逐行扩，把被照片盖住的 img 区补进气泡框。
 #   然后在气泡框里数「平涂」（同色连通域 ≥300px）像素占比：
-#     旧布局 = 0.82（两侧大片绿底 + img 的 rgba(0,0,0,0.35) 底），新布局 ≈ 0.15（只剩说明条）。
+#     旧布局 = 0.82（两侧大片绿底 + img 的 rgba(0,0,0,0.35) 底），
+#     新布局 = 0.36（只剩气泡底下那条 346x57 px 的说明条，占气泡框面积 36%；照片区没有平涂）。
 #   另量「气泡框里绿调像素占比」和「气泡四边 2px 环绿调占比」作诊断：旧 0.91 / 1.00。
-#   断言只用 flat_ratio（新布局受照片内容里天空等平涂区影响最小）；阈值写在下面两个变量里，
-#   定稿前先用一次校准跑把数出来。
-FLAT_MAX=0.45
+#   断言只用 flat_ratio（新布局受照片内容里天空等平涂区影响最小）；阈值 FLAT_MAX 取两版实测中点：
+#   1.1.6 = 0.8191（旧图，--target 60,133,39）、1.1.7 = 0.3615（新图），中点是 0.59，
+#   往新布局一侧收一点写成 0.55 —— 老图照样判红，新图留 0.19 余量（说明条换行数变多也不误伤）。
+FLAT_MAX=0.55
 note ""
 note "== G270 照片气泡被照片填满（1.1.7 对话式布局） =="
 BUBBLE_PY=""
@@ -235,17 +238,22 @@ else
     while IFS= read -r line; do
         [ -n "$line" ] && note "  $line"
     done <<< "$bubble_json"
-    bubble_box=$(printf '%s' "$bubble_json" | sed -nE 's/.*"bubble":\{([^}]*)\}.*/\1/p')
-    bubble_flat=$(printf '%s' "$bubble_json" | sed -nE 's/.*"flat_ratio":([0-9.]+).*/\1/p' | head -1)
-    bubble_greenish=$(printf '%s' "$bubble_json" | sed -nE 's/.*"greenish_ratio":([0-9.]+).*/\1/p' | head -1)
-    bubble_ring=$(printf '%s' "$bubble_json" | sed -nE 's/.*"ring_green_ratio":([0-9.]+).*/\1/p' | head -1)
+    bubble_box=$(printf '%s' "$bubble_json" | sed -nE 's/.*"bubble": *\{([^}]*)\}.*/\1/p')
+    bubble_flat=$(printf '%s' "$bubble_json" | sed -nE 's/.*"flat_ratio": *([0-9.]+).*/\1/p' | head -1)
+    bubble_greenish=$(printf '%s' "$bubble_json" | sed -nE 's/.*"greenish_ratio": *([0-9.]+).*/\1/p' | head -1)
+    bubble_ring=$(printf '%s' "$bubble_json" | sed -nE 's/.*"ring_green_ratio": *([0-9.]+).*/\1/p' | head -1)
     if [ -z "$bubble_box" ]; then
         bad "截图里找不到玩家气泡（底色 #95EC69 ±14）：对话式布局没生效，或气泡底色换了色"
     else
         ok "找到玩家气泡框（$bubble_box px，种子=#95EC69 ±14 的说明条，往上扩照片区）"
         note "  诊断指标：绿调占比 ${bubble_greenish:-?}，四边环绿调占比 ${bubble_ring:-?}（旧布局 0.91 / 1.00）"
+        # 只记不断言：1.1.7 的 .ya-photo 是 max-width:100% + height:auto，但 AUI 1.3.2 不按固有比例
+        # 解 height:auto（盒高恒等于 CSS min-height 36 GUI），于是照片被压成宽扁条 —— 横向填满、纵向压扁。
+        band_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_band": *\{([^}]*)\}.*/\1/p' | sed -nE 's/.*"h": *([0-9]+).*/\1/p')
+        cap_h=$(printf '%s' "$bubble_json" | sed -nE 's/.*"caption_h": *([0-9]+).*/\1/p' | head -1)
+        note "  几何：照片带高 ${band_h:-?} px、说明条高 ${cap_h:-?} px（照片 1280x800=1.6:1，压成宽扁条属 yumoai/AUI 侧，见报告）"
         # 上限：气泡宽 ≤ 0.75 × 消息区宽。新 CSS 是 max-width:68%，0.75 留一点余量。
-        bw=$(printf '%s' "$bubble_box" | sed -nE 's/.*"w":([0-9]+).*/\1/p')
+        bw=$(printf '%s' "$bubble_box" | sed -nE 's/.*"w": *([0-9]+).*/\1/p')
         cap_px=$(awk -v gw="$gui_w" -v s="$gui_scale" 'BEGIN{p=360; if (gw-16 < p) p=gw-16; if (p<1) p=360; printf "%d", (p-24)*s*0.75+0.5}')
         if [ -n "$bw" ] && [ "$bw" -le "$cap_px" ]; then
             ok "气泡宽 ${bw}px ≤ ${cap_px}px（上限 0.75 × 消息区宽；68% 自适应气泡，旧布局 78% 会超）"
@@ -289,7 +297,7 @@ else
         fi
         # 04 里同一个气泡应该还在：只记数不断言（04 多一块标点面板，怕误伤）。
         bubble_04=$(python3 "$BUBBLE_PY" "$SHOTS/04-pin.png" 2>/dev/null \
-            | sed -nE 's/.*"flat_ratio":([0-9.]+).*/\1/p' | tail -1)
+            | sed -nE 's/.*"flat_ratio": *([0-9.]+).*/\1/p' | tail -1)
         note "  04-pin.png 里同一个气泡的平涂像素占比：${bubble_04:-（量不到）}"
     fi
 fi
