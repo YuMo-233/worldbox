@@ -6,16 +6,17 @@
 
 ## 结论
 
-**管线九轮全通；A1 / A5 每轮都过，A3 有工具调用硬证据，A2 在 run14（沙盘工具注册修好 + `query_world` 真被调用）第一次真过。
-只剩 A4 在 run14 因该轮 runner CPU 只有平常 1/3 的生成速度、30 秒读超时把每一步都截断而红——不是场景或模型不交计划。**
+**管线十轮全通；run15（合入后的 master，正常速度 runner）判据 PASS 14 / FAIL 0，A1~A5 全部过，
+A4 计划卡结算完成。** run14 唯一红过的 A4 是该轮 runner CPU 只有平常 1/3 的生成速度（3.26~3.58 t/s）、
+30 秒读超时把每一步都截断；run15 换回正常速度（6.97~8.15 t/s）后宣战一次就交出了计划卡。
 
 | 判据 | 结果 | 依据 |
 |---|---|---|
-| A1 真引擎 | 9/9 过 | run6~run14 每轮客户端日志都有「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …gguf」、引擎日志有 `model loaded`、`stub-model` 零命中 |
-| A3 工具调用 | 7/9 过 | run6、run8、run10~run14 有工具成功回执；run7、run9 一次都没调。**九轮合计：`query_world` 成功 1 次（run14，回执「世界：共 18 座城、1027 人」）、`set_city_policy` 0 次、`submit_plan` 15 次** |
-| A4 计划卡 | run6 / run10~run13 过，run14 红 | 卡片 DOM 出现 + `submit_plan` 计数新增 + 「计划已确认」「diplo 回执」各 0 行；run8 是残影卡（判据正确拦下），run9 没卡，run14 三个 30 秒读超时把宣战请求全截断（`submit_plan 0 → 0`） |
-| A5 两张截图 | 9/9 过 | 每轮两张 1280×800 PNG，nonblack 都是 0.9992（run14 为 567729 / 568761 字节） |
-| A2 世界数字 | 1/9 过 | 3B 六轮依次 `18座 1027人`（抄提示词样例，假 PASS，已修判据）→ `3座 45人` → `6座 345人` → `108座` → `30座` → 只交计划不出文字；4B 三轮依次拒答（run11）→「没看到那行数据」（run12）→ 只交计划不出文字（run13）；**run14 `18座1027人。` 真过**（`query_world` 回执原文 `世界：共 18 座城、1027 人、3 个国`，回复与回执逐字一致） |
+| A1 真引擎 | 10/10 过 | run6~run15 每轮客户端日志都有「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …gguf」、引擎日志有 `model loaded`、`stub-model` 零命中 |
+| A3 工具调用 | 8/10 过 | run6、run8、run10~run15 有工具成功回执；run7、run9 一次都没调。**十轮合计：`query_world` 成功 2 次（run14 / run15，回执「世界：共 18 座城、1027 人」）、`set_city_policy` 成功 0 次（run15 尝试过 1 次，被产品侧 phase 校验拒掉）、`submit_plan` 16 次** |
+| A4 计划卡 | run6 / run10~run13 / run15 过，run14 红 | 卡片 DOM 出现 + `submit_plan` 计数新增 + 「计划已确认」「diplo 回执」各 0 行；run8 是残影卡（判据正确拦下），run9 没卡，run14 三个 30 秒读超时把宣战请求全截断（`submit_plan 0 → 0`），run15 `submit_plan 0 → 1`、box(157 176 326 85) |
+| A5 两张截图 | 10/10 过 | 每轮两张 1280×800 PNG，nonblack 都是 0.9992（run15 为 567459 / 602786 字节） |
+| A2 世界数字 | 2/10 过 | 3B 六轮依次 `18座 1027人`（抄提示词样例，假 PASS，已修判据）→ `3座 45人` → `6座 345人` → `108座` → `30座` → 只交计划不出文字；4B 三轮依次拒答（run11）→「没看到那行数据」（run12）→ 只交计划不出文字（run13）；run14 `18座1027人。` 真过；**run15 再次 `18座1027人。`（`query_world` 回执照抄，18 秒）** |
 
 最后四轮是「上下文补丁 → 提示词补丁 → 工具补丁」之后跑的：
 
@@ -546,6 +547,47 @@ client.log 里 6 次 `[yumoai-ai] 网络错误`（20:05:19 / 20:06:54 / 20:09:02
 模型 `qwen3.5-4b-instruct-Q4_K_M.gguf`（2,708,804,384 B）10.9 秒（20:02:30.82 → 20:02:41.71）；
 一轮总耗时 728.3 s（环境 48.0 / 构建 58.7 / 客户端启动 19.4 / 拍图 599.0 / 收尾 3.1），场景预算 1500 s。
 
+## 合入后的 master 复验（run15）—— A4 结算
+
+run15 = [48402544822](https://github.com/YuMo-233/worldbox/actions/runs/48402544822)，
+artifact `visual-worldbox-196`（1208602 B），head `17558a1`（master，PR #70 合入后的第一个 commit），
+4B `qwen3.5-4b-instruct-Q4_K_M.gguf` + llama.cpp b12972，**conclusion = success，判据 PASS 14 / FAIL 0**。
+场景 / prep / 判据三个脚本一个字没改，判据口径未放宽。
+
+- **A1 真引擎**：`启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/models/qwen3.5-4b-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 11434 --api-key a0c9**** --parallel 1 -c 8192 -ngl 99 -t 2 -a qwen3.5-4b-instruct-Q4_K_M --no-webui -fa on --no-context-shift -rea off`；
+  引擎日志 75 行（拷进 artifact 的那份 73 行）、`model loaded` 命中 1 行（`0.03.732.882 I srv  server_run_i: model loaded`）；`stub-model` 0 行。
+- **A2 世界数字**：读数行 `1 了解局 | … | 18座1027人。 | 18`；gate `[PASS] 回复里城数与人口都对上了读数：18座 1027人（要 18座 1027人）`。
+  `sim info` = `城18座`、`sim residents` = `居民1027人`。回复是 `query_world` 回执的逐字照抄
+  （回执原文 `世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；各国：#1 绿野汗国，城 7，人 459，兵 23；…`）。
+- **A3 工具调用**：成功结束的工具调用共 2 次：`query_world` 1 次、`submit_plan` 1 次。
+  `query_world(scope=world)` 回执 0 次（走默认 `scope=self`，沙盘无王国时回执即世界合计），gate 打 `[NOTE]` 不判红。
+  **第 2 步模型这次真的尝试了 `set_city_policy`**：`[20:59:02] 参谋调用工具 set_city_policy（批量改城策）` →
+  `[20:59:02] 工具 set_city_policy 结束：失败（对局不在进行中（现在是 IDLE），参谋不能动手）`。
+  这是产品侧 phase 校验（写类工具要求 RUNNING，沙盘恒 IDLE），不是模型没调；城策列前后完全一致，记录项 `[NOTE]`。
+- **A4 计划卡（本轮结算）**：读数 `计划节点出现：yes`、`第 3 步时 submit_plan 调用次数：0 → 1`；
+  计划卡 `box(x y w h): 157 176 326 85`、摘要「向黄沙联盟宣战展开」、状态「待确认」；
+  `计划已确认` 0 行、`diplo 回执` 0 行；02 图 `02-plan-card.png` 602786 字节 nonblack=0.9992（brightness 93.13）。
+- **A5 两张截图**：`01-chat-reply.png` 567459 字节 nonblack=0.9992（brightness 110.64）、`02-plan-card.png` 602786 字节 nonblack=0.9992（brightness 93.13），均 1280×800。
+
+每步读数：
+
+| 步骤 | 发送 | 回复首 80 字 | 用时 s |
+|---|---|---|---|
+| 0 热身 | （固定热身句） | 出错了，看下面那条红框。（首请求 30 s 读超时；引擎把首单算完、缓存热了） | 99 |
+| 1 了解局（第 1 次） | 现在世界上一共几座城、多少人？先用 query_world… | 出错了，看下面那条红框。（超时） | — |
+| 1 了解局（第 2 次） | 同上 | 18座1027人。 | 18 |
+| 2 改城策（记录项） | 把编号 1 到 18 这 18 座城的策略改成征兵… | 目前无法修改，因为游戏尚未开始。请在玩家确认后继续操作。 | 23 |
+| 3 宣战 | 向黄沙联盟宣战，请用 submit_plan 交一份计划让我确认… | （本轮无文字回复） | 23 |
+
+`client.log` 共 2 次 `[yumoai-ai] 网络错误`（热身与第 1 步第 1 次各一次，都是 30 秒读超时）；「本轮回复」行 9 / 28 / 0 字。
+
+**引擎速度（这条能过 A4 的关键）**：`print_timing` 生成 7.59 / 8.15 / 6.97 / 8.12 t/s、预填 33.81 / 27.42 / 21.75 / 24.02 t/s
+（run14 同命令只有 3.26~3.58 t/s、预填 30~41 t/s）——同一份二进制、同一份模型，纯属 runner 快慢差。
+场景总用时 356 s；一轮总耗时 464.1 s（环境 29.1 / 构建 61.1 / 客户端启动 14.9 / 拍图 356.1 / 收尾 2.7）。
+
+**下载耗时**：引擎 `llama-b12972-bin-ubuntu-x64.tar.gz` 0.68 秒（20:52:57.16 → 20:52:57.84，解压后扁平目录定位到 `llama-server`）；
+模型 `qwen3.5-4b-instruct-Q4_K_M.gguf`（2,708,804,384 B）18.7 秒（20:52:57.84 → 20:53:16.52）。
+
 ## query_world 的 scope（产品侧改动，commit `f948070`）
 
 世界合计在系统上下文里（PR #65），但模型不肯照抄；于是给 `query_world` 加一条「世界总览」的取数路径，让数字有工具可查。
@@ -663,27 +705,23 @@ run12 证明模型仍不照抄注入的世界行，run13 证明它也不会主�
   要做缓存得给 reusable workflow 加 `cache_paths` 输入（跨仓改动，不在本工单范围）。
 - **读数抓取**：run12 起 `本轮回复 0 字` 一律记「（本轮无文字回复）」、状态栏文案进了切尾停止词，噪声已消；
   但读数每步只留一行，重发的单次用时只能从 `client.log` 的「本轮回复 N 字」行反推。
-- **城策（第 2 步）是记录项**，不判红：四轮模型都只 `submit_plan` 或干脆超时、没调 `set_city_policy`，城策列前后完全一致，只打 `[NOTE]`。
+- **城策（第 2 步）是记录项**，不判红：run15 模型确实调了 `set_city_policy`，但被产品侧 phase 校验拒（`对局不在进行中（现在是 IDLE），参谋不能动手`）；沙盘场景恒 IDLE，写类工具在此场景下必然失败，城策列前后完全一致，只打 `[NOTE]`。
 - 判据只判结构事实（日志行、DOM 节点、像素非黑比例），不判回复内容好不好。
   这是故意的：CPU 上的小模型文彩不稳，拿它当门禁会变成「门禁在测模型的幽默感」。
 - 02-plan-card.png 只有在计划的 DOM 节点真出现时才是有意义的证据；run14 那张拍的是普通聊天画面（A4 判据已拦下，不认图）。
 
 ## Item 181 评论稿（可直接照贴）
 
-> **AI 参谋真引擎云端验收（Item 181）—— 沙盘工具注册修好之后复验**
+> **AI 参谋真引擎云端验收（Item 181）—— 合入后的 master 复验，A1~A5 全过**
 >
-> run14：[48392691908](https://github.com/YuMo-233/worldbox/actions/runs/48392691908)，artifact `visual-worldbox-195`，head `dbec463`，Qwen3.5-4B Q4_K_M + llama.cpp b12972（4 vCPU 纯 CPU）。
-> 判据 `PASS 12 / FAIL 2`，失败的两条都在 A4 计划卡。
+> run15：[48402544822](https://github.com/YuMo-233/worldbox/actions/runs/48402544822)，artifact `visual-worldbox-196`，head `17558a1`（master，PR #70 合入后的第一个 commit），Qwen3.5-4B Q4_K_M + llama.cpp b12972（4 vCPU 纯 CPU）。
+> **判据 `PASS 14 / FAIL 0`，conclusion = success。场景 / prep / 判据三个脚本一个字未改，口径未放宽。**
 >
-> - **A1 真引擎 [过]**：客户端日志「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf …」；引擎日志 65 行、`model loaded` 命中 1 行（`0.04.783.462 I srv server_run_i: model loaded`）；`stub-model` 零命中。
-> - **A2 世界数字 [过，本轮首次真过]**：第 1 步读数 `18座1027人。`（24 秒），与 sim info `城18座` / sim residents `居民1027人` 一致；
->   这是模型真的调了 `query_world` 后照抄回执（回执原文 `世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；…`）。
->   ⇒ 之前的「模型不肯答世界合计」在 Item 190 修好沙盘工具注册后消失。
-> - **A3 工具调用 [过]**：本轮成功工具调用 1 次（`query_world`）；`scope=world` 这条子判据仍是 0 次（gate 打 `[NOTE]`，不算红）。
-> - **A4 计划卡 [未过]**：`submit_plan 0 → 0`、计划节点 no、「计划已确认」「diplo 回执」各 0 行。
->   原因是这一台 runner 上 4B 生成只有 **3.26~3.58 t/s**（run11 同样命令行是 9.17~9.98 t/s），
->   六个请求全部在 30 秒读超时处被 `stop: cancel task` 掐掉，第 2、3 步的回复都是客户端套话「节点排队超时，换一个节点或稍后再试」。
-> - **A5 两张截图 [过]**：`01-chat-reply.png` 567729 B、`02-plan-card.png` 568761 B，均 1280×800、nonblack=0.9992（02 拍的是普通聊天画面，A4 不认这张当证据）。
+> - **A1 真引擎 [过]**：客户端日志「启动引擎：…/yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf …」；引擎日志 75 行、`model loaded` 命中 1 行（`0.03.732.882 I srv server_run_i: model loaded`）；`stub-model` 零命中。
+> - **A2 世界数字 [过]**：第 1 步读数 `18座1027人。`（18 秒），与 sim info `城18座` / sim residents `居民1027人` 一致；来自 `query_world` 回执逐字照抄（回执原文 `世界：共 18 座城、1027 人、3 个国；你还没有自己的王国；…`）。
+> - **A3 工具调用 [过]**：成功工具调用 2 次（`query_world` 1 + `submit_plan` 1）；`scope=world` 子判据 0 次（gate 打 `[NOTE]`）。第 2 步模型尝试了 `set_city_policy`，被产品侧 phase 校验拒（`对局不在进行中（现在是 IDLE），参谋不能动手`），城策未变，记录项 `[NOTE]`。
+> - **A4 计划卡 [过]**：`计划节点出现：yes`、`submit_plan 0 → 1`、`box(x y w h): 157 176 326 85`、摘要「向黄沙联盟宣战展开」、状态「待确认」、`计划已确认` 0 行、`diplo 回执` 0 行 → 没点就不发。
+> - **A5 两张截图 [过]**：`01-chat-reply.png` 567459 B、`02-plan-card.png` 602786 B，均 1280×800、nonblack=0.9992（brightness 110.64 / 93.13）。
 >
-> 勾门禁：A1 / A3 / A5；A2 本轮 gate 实测 PASS（G444 写的复核条件已满足，但 G444 是既有条目、按「不改已有勾选」的规矩没有回改，A2 是否标过请你定）；A4 不勾。
-> 报告：`docs/reports/ai-advisor-cloud.md`（run14 一节有完整引擎速度对照与超时日志）。
+> 结论：**A1~A5 全部通过**。run14 唯一红过的 A4 是该轮 runner 只有 3.26~3.58 t/s（30 秒读超时截断）；run15 同一命令行 6.97~8.15 t/s，宣战一次就交卡，属环境速度差异，不是产品问题。
+> 报告：`docs/reports/ai-advisor-cloud.md`（「合入后的 master 复验（run15）—— A4 结算」一节）。
