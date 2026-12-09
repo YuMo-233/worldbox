@@ -302,18 +302,14 @@ shot "$OUT/09-plan-card.png"
 key ESC
 sleep 2
 
-# 10 外交面板：按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，
-# 所以云端 options.txt 里把原版成就键置空（key_key.advancements:key.keyboard.unknown），
-# L 才只会落在外交面板上。产品默认键一个字没改。
-# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:key.keyboard.k）也没用——mod 的键位
-# 在 options.txt 读完以后才注册，改不动，实测按 K 毫无反应。键位行格式是「key_ + 注册名」，
-# 多写一层 key.（key_key.key.advancements）会静默不生效。
-key L
-if ! wait_log 'diplo-hitbox' 20; then
-  note "  【提示】按 L 没开面板，再试 K 一次"
-  key K
-  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
-fi
+# 10 外交面板：按产品的默认键 B（item 174 把默认键从 L 改成 B，见 DiplomacyKeys.DEFAULT_KEY；
+# 以前按 L/K 的写法在改键后必然打不开面板，下游 10/11 全红，还连带 ESC 弹暂停屏把 01 也带塌）。
+# 万一以后默认键又落到原版占用的键上，云端 options.txt 里得把原版那一行置空
+# （例：成就 key_key.advancements:key.keyboard.unknown），否则原版先吃按键。
+# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:...）也没用——mod 的键位
+# 在 options.txt 读完以后才注册，改不动。
+key B
+wait_log 'diplo-hitbox' 40 || note "  【警告】按 B 没开外交面板——默认键改过就把这里一起改（DiplomacyKeys.DEFAULT_KEY）"
 sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
