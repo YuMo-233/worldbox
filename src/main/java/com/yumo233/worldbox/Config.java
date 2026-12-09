@@ -100,6 +100,24 @@ public class Config {
                     "A single setBlock cannot be interrupted, so frames that hit a chunk border can run some tens of ms over.")
             .defineInRange("build.tickBudgetMillis", 8, 1, 50);
 
+    // ---- 居民实体层（Item 110 B4 / G211-9）----
+    // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。
+    public static final ModConfigSpec.IntValue RESIDENT_ENTITY_CAP = BUILDER
+            .comment("实体层上限：一个玩家周围同时存在的居民真实体最多几个，默认 64。范围 0 ~ 512；0 = 关掉实体层（只画纸片）。",
+                    "改大：同屏人更多、real 实体跟纸片的对得上，但服务端 tick 和客户端渲染一起变贵（每 20 tick 一次的全量扫描 + 寻路）。",
+                    "改小：更稳、更省，但近处会有纸片和实体交接时的『人突然冒出来』感。",
+                    "Hard cap on materialised resident mobs around players (default 64, range 0-512; 0 = entity layer off).",
+                    "Larger means more mobs on screen and more server tick + client render cost; smaller is cheaper but shows pop-in.")
+            .defineInRange("residentEntityCap", 64, 0, 512);
+
+    public static final ModConfigSpec.IntValue RESIDENT_ENTITY_RADIUS = BUILDER
+            .comment("实体层半径（格）：离玩家这么近的居民才生成真实体，默认 64。范围 8 ~ 256；回收半径比它多 4 格，避免边缘反复生灭。",
+                    "改大：远处也是真身（能被打、会寻路），但实体数和 tick 一起涨。",
+                    "改小：近处才实体化，远处只剩纸片轮廓；太小（<32）会让玩家看到头顶纸片和实体穿帮。",
+                    "Radius in blocks around a player where residents become real mobs (default 64, range 8-256).",
+                    "Recycling uses radius + 4 blocks so mobs do not flicker in and out at the edge.")
+            .defineInRange("residentEntityRadius", 64, 8, 256);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     // ---- 客户端（只管画面，服务端不读）----

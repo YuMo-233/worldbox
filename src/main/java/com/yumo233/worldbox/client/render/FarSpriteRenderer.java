@@ -902,6 +902,9 @@ public final class FarSpriteRenderer {
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
             shader.safeGetUniform("NearCullRadius").set(radius);
             shader.safeGetUniform("DebugMode").set(probe);
+            // 共用 sprite.vsh 的调用方必须把「最小尺寸放大」显式清零：居民纸片在俯瞰档会设成 8，
+            // 同一帧里本渲染器先画，残留值会把树 / 房子一起放大。
+            shader.safeGetUniform("MinSpritePixels").set(0.0f);
             shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : (float) SpriteMath.DOT_THRESHOLD_PX);
             TREES.draw(modelView, projection, shader);
             shader.safeGetUniform("MinPixels").set(probe >= 1.5f ? 0.0f : Math.max(iconMinPixels, minHouseArtPx));

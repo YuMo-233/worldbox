@@ -38,6 +38,8 @@ import net.minecraft.resources.ResourceLocation;
  * @param modelLayer    原版模型层路径（{@code player} / {@code zombie} / {@code skeleton}）
  * @param texture       原版实体贴图
  * @param zombieArms    是否套 {@code AnimationUtils.animateZombieArms} 的前伸手臂姿态
+ * @param armorInner    内层盔甲模型层（脚/腿/身体），取值同 {@code modelLayer} 那三个字面量
+ * @param armorOuter    外层盔甲模型层（头），原版人形盔甲分内外两层，头盔画在外层
  */
 public record RaceProfile(
         String key,
@@ -50,7 +52,9 @@ public record RaceProfile(
         int trackingRange,
         String modelLayer,
         ResourceLocation texture,
-        boolean zombieArms) {
+        boolean zombieArms,
+        String armorInner,
+        String armorOuter) {
 
     /** 人类居民：玩家宽臂模型 + Steve 贴图，站姿正常。 */
     public static final RaceProfile HUMAN = new RaceProfile(
@@ -64,7 +68,9 @@ public record RaceProfile(
             10,
             "player",
             ResourceLocation.withDefaultNamespace("textures/entity/player/wide/steve.png"),
-            false);
+            false,
+            "player",
+            "player");
 
     /** 僵尸居民：僵尸模型 + 僵尸贴图，手臂前伸。 */
     public static final RaceProfile ZOMBIE = new RaceProfile(
@@ -78,7 +84,9 @@ public record RaceProfile(
             10,
             "zombie",
             ResourceLocation.withDefaultNamespace("textures/entity/zombie/zombie.png"),
-            true);
+            true,
+            "zombie",
+            "zombie");
 
     /** 骷髅居民：骷髅模型 + 骷髅贴图，站姿正常（原版骷髅不伸胳膊）。 */
     public static final RaceProfile SKELETON = new RaceProfile(
@@ -92,7 +100,9 @@ public record RaceProfile(
             10,
             "skeleton",
             ResourceLocation.withDefaultNamespace("textures/entity/skeleton/skeleton.png"),
-            false);
+            false,
+            "skeleton",
+            "skeleton");
 
     /** 表本体。加种族 = 在上面加一个常量 + 在这里追加一项 + 在 ResidentEntityTypes 加一条注册。 */
     public static final List<RaceProfile> ALL = List.of(HUMAN, ZOMBIE, SKELETON);
@@ -111,6 +121,16 @@ public record RaceProfile(
     public static RaceProfile byKey(String key) {
         RaceProfile profile = BY_KEY.get(key);
         return profile != null ? profile : HUMAN;
+    }
+
+    /**
+     * 这个种族的人是否穿「属主玩家的皮肤」（G211-7）。
+     *
+     * <p>只有人类居民这么做；僵尸 / 骷髅套玩家皮肤会变成花脸（僵尸皮是变体贴图，人脸贴图
+     * 在它们身上对不上 UV），所以仍是各自的原版贴图。</p>
+     */
+    public boolean usesPlayerSkin() {
+        return "player".equals(this.modelLayer);
     }
 
 }

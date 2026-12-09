@@ -25,6 +25,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -37,6 +38,8 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.entity.ResidentDeaths;
+import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.GodPermissions;
@@ -125,10 +128,20 @@ public final class WorldBoxCommands {
                                 .then(Commands.literal("2").executes(context -> simSpeed(context.getSource(), 2)))
                                 .then(Commands.literal("4").executes(context -> simSpeed(context.getSource(), 4)))
                                 .then(Commands.literal("8").executes(context -> simSpeed(context.getSource(), 8)))))
-                // ---- 实体居民（Item 110 B1）：真实体名单。跟 sim residents（模拟名册）分开，
-                // B1 阶段两边还没绑定，这里只报世界里真存在、带 residentId 的实体。 ----
+                // ---- 实体居民（Item 110 B1 / B4）：真实体名单、诊断、刷人。
+                // 跟 sim residents（模拟名册）分开：这里报的是世界里真存在、带 residentId 的实体，
+                // info 查不到真身时再翻死亡账本（B3），所以「死掉的人」也查得到死因。 ----
                 .then(gated("residents")
-                        .then(Commands.literal("list").executes(context -> residentsList(context.getSource()))))
+                        .then(Commands.literal("list").executes(context -> residentsList(context.getSource())))
+                        .then(Commands.literal("count").executes(context -> residentsCount(context.getSource())))
+                        .then(Commands.literal("info")
+                                .then(Commands.argument("residentId", IntegerArgumentType.integer(0))
+                                        .executes(context -> residentsInfo(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "residentId")))))
+                        .then(Commands.literal("spawn")
+                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 512))
+                                        .executes(context -> residentsSpawn(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "count"))))))
                 // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
                 .then(gated("pixel")
                         .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
@@ -634,12 +647,7 @@ public final class WorldBoxCommands {
      */
     private static int residentsList(CommandSourceStack source) {
         ServerLevel level = source.getLevel();
-        List<AbstractResident> residents = new ArrayList<>();
-        for (Entity entity : level.getAllEntities()) {
-            if (entity instanceof AbstractResident resident) {
-                residents.add(resident);
-            }
-        }
+        List<AbstractResident> residents = ResidentEntityService.residentsIn(level);
         residents.sort(Comparator.comparingInt(AbstractResident::getResidentId));
         String head = "实体居民 " + residents.size() + " 人 · " + level.dimension().location();
         WorldBoxMod.LOGGER.info("[worldbox] residents list: {}", head);
@@ -649,7 +657,135 @@ public final class WorldBoxCommands {
             WorldBoxMod.LOGGER.info("[worldbox] resident entity: {}", line);
             source.sendSuccess(() -> Component.literal(line), false);
         }
+        // 死了的人在实体列表里看不到，但从名册里摘掉了 —— 这里补一段死亡账本，
+        // 门禁 G211-5 就是靠这一行看到 residentId 被标成 died 的。
+        MinecraftServer server = source.getServer();
+        if (server != null) {
+            ResidentDeaths deaths = ResidentDeaths.get(server);
+            List<ResidentDeaths.Death> records = deaths.all();
+            if (!records.isEmpty()) {
+                String tail = "死亡居民 " + records.size() + " 人（最近一条 #"
+                        + records.get(records.size() - 1).residentId() + "）";
+                WorldBoxMod.LOGGER.info("[worldbox] residents list: {}", tail);
+                source.sendSuccess(() -> Component.literal(tail), false);
+                for (ResidentDeaths.Death death : records) {
+                    String line = "#" + death.residentId() + " " + death.describe();
+                    WorldBoxMod.LOGGER.info("[worldbox] resident death: {}", line);
+                    source.sendSuccess(() -> Component.literal(line), false);
+                }
+            }
+        }
         return 1;
+    }
+
+    /** {@code /worldbox residents count}：实体数 / 上限 / 半径 / 名册总数（G211-9 的读数行）。 */
+    private static int residentsCount(CommandSourceStack source) {
+        ServerLevel level = source.getLevel();
+        String text = ResidentEntityService.describeCount(level, SimHost.peek(source.getServer()));
+        WorldBoxMod.LOGGER.info("[worldbox] residents count: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox residents info <residentId>}：这个居民现在什么状态。
+     *
+     * <p>先看世界里有没有真身（活着），没有再翻 {@link ResidentDeaths} 死亡账本。
+     * 两条来源都走「编号」这一个键，所以门禁在实体消失之后仍然查得到 {@code died=true} /
+     * {@code deathCause=} / {@code killer=}。</p>
+     */
+    private static int residentsInfo(CommandSourceStack source, int residentId) {
+        MinecraftServer server = source.getServer();
+        ServerLevel level = source.getLevel();
+        if (level != null) {
+            for (AbstractResident resident : ResidentEntityService.residentsIn(level)) {
+                if (resident.getResidentId() == residentId) {
+                    // 键值齐全：门禁 G211-8 靠 duty=soldier / armorHead=iron_helmet 抠读数，
+                    // residents list 里那条是给人看的短句，和这里不冲突。
+                    String text = "#" + residentId
+                            + " race=" + resident.getRaceKey()
+                            + " city=" + resident.getCityId()
+                            + " duty=" + resident.getDuty().name().toLowerCase(java.util.Locale.ROOT)
+                            + " died=false @" + String.format(java.util.Locale.ROOT, "%.1f,%.1f,%.1f",
+                                    resident.getX(), resident.getY(), resident.getZ())
+                            + " health=" + resident.getHealth()
+                            + " armorHead=" + resident.getItemBySlot(EquipmentSlot.HEAD).getItem();
+                    WorldBoxMod.LOGGER.info("[worldbox] residents info: {}", text);
+                    source.sendSuccess(() -> Component.literal(text), false);
+                    return 1;
+                }
+            }
+        }
+        ResidentDeaths.Death death = server == null ? null : ResidentDeaths.get(server).get(residentId);
+        if (death != null) {
+            String text = "#" + death.residentId() + " " + death.describe();
+            WorldBoxMod.LOGGER.info("[worldbox] residents info: {}", text);
+            source.sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        }
+        String text = "没有 #" + residentId + " 这个居民：世界里没有真身，死亡账本里也没有";
+        WorldBoxMod.LOGGER.info("[worldbox] residents info: {}", text);
+        source.sendFailure(Component.literal(text));
+        return 0;
+    }
+
+    /**
+     * {@code /worldbox residents spawn <n>}：朝玩家名下王国最近的一座城刷 n 个居民（G211-9 用）。
+     *
+     * <p>只动名册，真身由实体层在下一轮扫描（1 秒内）按上限补齐 —— 所以「刷 100 人、实体只到 64」
+     * 是这个设计的正常结果，不是漏刷。</p>
+     */
+    private static int residentsSpawn(CommandSourceStack source, int count) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            source.sendFailure(Component.literal("这条指令要玩家来执行（要知道往哪座城刷）"));
+            return 0;
+        }
+        int polityId = sim.playerPolityId(player.getUUID().toString());
+        if (polityId == 0) {
+            polityId = sim.playerPolityId();
+        }
+        if (polityId == 0) {
+            source.sendFailure(Component.literal("你还没有王国，先站到自己的城里再用"));
+            return 0;
+        }
+        City city = nearestCityOf(sim, polityId, player.getX(), player.getZ());
+        if (city == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 名下还没有城"));
+            return 0;
+        }
+        int added = sim.spawnResidents(city.id, count);
+        String text = "刷居民 " + count + " 人 → 本次 +" + added
+                + " · 城#" + city.id + "「" + city.name + "」名册 " + sim.residentsOf(city.id).size() + " 人"
+                + " · 名册总数 " + sim.residentCount() + " 人";
+        WorldBoxMod.LOGGER.info("[worldbox] residents spawn: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        source.sendSuccess(() -> Component.literal("实体层会在 1 秒内补齐到 residentEntityCap 上限"
+                + "（/worldbox residents count 可复查）"), false);
+        return 1;
+    }
+
+    /** 这个王国名下离 (x,z) 最近的一座城；名下一座城都没有返回 null。 */
+    private static City nearestCityOf(SandboxSim sim, int polityId, double x, double z) {
+        City best = null;
+        double bestSq = Double.MAX_VALUE;
+        for (City city : sim.cities()) {
+            if (city.polityId != polityId) {
+                continue;
+            }
+            double dx = city.x - x;
+            double dz = city.z - z;
+            double distSq = dx * dx + dz * dz;
+            if (distSq < bestSq) {
+                bestSq = distSq;
+                best = city;
+            }
+        }
+        return best;
     }
 
     /** {@code /worldbox sim city found <x> <z>}：在指定位置建一座新城（走 foundCity，间距不合会拒）。 */
