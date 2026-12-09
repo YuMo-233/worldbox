@@ -109,8 +109,3 @@
 源码可见，但**不是开源**：你可以免费游玩，也可以为个人或公开服务器、整合包平台修改与再分发（包括通过广告、捐赠、订阅或平台分成获得的收入）；但不能把本项目或其修改版当作独立付费产品出售或做成付费托管服务。每个版本自首次公开发布起满 **两个星期** 后，自动转为 **GPL-3.0-or-later**。
 
 来自 NeoForge MDK 的模板文件仍按 [TEMPLATE_LICENSE.txt](TEMPLATE_LICENSE.txt) 的 MIT 许可。
-
-## 链接
-
-- 问题反馈：https://github.com/YuMo-233/worldbox/issues
-- 项目主页：https://github.com/YuMo-233/worldbox
