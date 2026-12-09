@@ -252,6 +252,9 @@ if want height; then
     pixel_on
     H_X=$C1_X; H_Z=$C1_Z
     consts HEIGHT_CAM_X "$H_X"; consts HEIGHT_CAM_Z "$H_Z"
+    # 两张图之间必须只有「高度口径」这一项在变：暂停模拟，否则小人位移会污染差分。
+    srv '/worldbox sim speed 0'
+    sleep 2
     # A：surfaceYAt（旧口径）；切完等重建再拍。
     srv '/worldbox territory height raw'
     sleep 6
@@ -260,6 +263,8 @@ if want height; then
     srv '/worldbox territory height rendered'
     sleep 6
     clean_shot 06-height-rendered.png height "$H_X" 420 "$H_Z" 135 89
+    srv '/worldbox sim speed 1'
+    sleep 2
 fi
 
 echo "== 画面 07 / 08 / 09：近景 3D 疆域（只画边界线） =="
@@ -274,6 +279,8 @@ if want near3d; then
     N_YAW=$(awk -v dx=$((C1_X - NA_X)) -v dz=$((C1_Z - NA_Z)) 'BEGIN{print atan2(-dx, dz) * 57.29578}')
     echo "  近景机位 ($NA_X,$NA_Z) 朝锚城 ($C1_X,$C1_Z)"
     consts NEAR_X "$NA_X"; consts NEAR_Z "$NA_Z"
+    srv '/worldbox sim speed 0'
+    sleep 2
     srv '/worldbox ui territory mode fill'
     sleep 5
     clean_shot 07-near3d-on.png near3d "$NA_X" 110 "$NA_Z" "$N_YAW" 30
@@ -284,6 +291,7 @@ if want near3d; then
     sleep 5
     Z_X=$((C1_X - 130)); Z_Z=$((C1_Z - 130))
     clean_shot 09-near3d-zoomout.png near3d "$Z_X" 170 "$Z_Z" "$N_YAW" 25
+    srv '/worldbox sim speed 1'
 fi
 
 echo "== 画面 10：行军虚线（纯白） =="

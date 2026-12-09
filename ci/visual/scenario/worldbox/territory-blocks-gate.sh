@@ -10,7 +10,7 @@ python3 -m pip install --quiet --disable-pip-version-check \
 
 python3 tools/territory_blocks_gate.py \
   --dir "${VB_SHOT_DIR}" --out "${VB_OUT_DIR}" \
-  --run "${VB_TERRITORY_RUN:-after}"
+  --run "${VB_TERRITORY_RUN:-before}"
 code=$?
 echo "territory_blocks_gate 退出码=$code"
 exit "$code"
