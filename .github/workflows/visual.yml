@@ -20,7 +20,7 @@ on:
         type: boolean
         default: false
       gate_script:
-        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh）'
+        description: '判据脚本（默认 G167 组；地形遮挡组用 terrain-occlusion-gate.sh，界面截图组用 ui-gate.sh）'
         type: string
         default: 'ci/visual/scenario/worldbox/g167-gate.sh'
       scaffold_ref:

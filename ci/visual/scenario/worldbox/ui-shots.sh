@@ -1,0 +1,375 @@
+#!/usr/bin/env bash
+# 云端界面截图：一次跑完设置页与聊天面板两组，图落 $VB_SHOT_DIR（默认 docs/debug_shots/ui-cloud/）。
+#
+# 顺序不能换（InjectionHooks 只有一个槽位：GameSetupScreen 一挂桥就抢走 yumoai 的点击桥，
+# 聊天面板按钮此后点不动，只能重启客户端恢复；不许为此改产品代码）：
+#   第一段（guiScale=auto，云端 854×480 下是 2）：进沙盘 → 桩模型 → V 开聊天 → 04
+#                                              → Esc → J 开设置页 → 01
+#   重启游戏进程（保留 Xvfb），run/options.txt 改 guiScale:1：
+#        重进世界 → J 开设置页 → 02 → tap「开始对局」→ 03
+#
+# 每张图的判据都在 ui-gate.sh 里读游戏状态与请求日志，本脚本只负责拍与留读数。
+#
+# 纪律：tap 点不动先查坐标系（/api/input/tap 吃 GUI 缩放坐标），再点一次；两次都不行
+#   就是产品 bug，照实记录、不改断言凑绿。
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../lib.sh
+. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
+
+SEED="${VB_WORLD_SEED:-20261206}"
+WORLD="${VB_WORLD_NAME:-ui-cloud}"
+OUT="${VB_SHOT_DIR:-docs/debug_shots/ui-cloud}"
+RUN_DIR="${VB_RUN_DIR:-run}"
+RESULT="${VB_OUT_DIR:-build}/ui-shots-readings.txt"
+# 第一段与第二段是两个客户端进程、日志各写一份：重启前把第一段日志留个底，门禁两段都读
+SESSION1_LOG="${VB_OUT_DIR:-build}/ui-shots-session1.log"
+mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
+: >"$RESULT"
+
+# 开 yumoai 的 uirects 探针：聊天输入框 / 发送按钮的坐标只能从探针日志拿（产品没打固定日志）。
+# 探针按游戏工作目录读 run/yumoai-debug-uirects.on，每 40 tick 打一份，两个客户端进程都能读到。
+touch "$RUN_DIR/yumoai-debug-uirects.on"
+
+note() { echo "$*" | tee -a "$RESULT"; }
+cli() { local r; r=$(vb_cmd "$1"); note "> $1 => $r"; }
+srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
+
+log_text() {
+  if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then cat "$VB_RUN_LOG"
+  else iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"; fi
+}
+# 等日志里出现某行（默认 60 秒）；日志是追加重读到尾，够用
+wait_log() { # pattern timeout
+  local i=0 limit=$(( ${2:-60} * 2 ))
+  while [ "$i" -lt "$limit" ]; do
+    log_text | grep -aq "$1" && return 0
+    sleep 0.5; i=$((i + 1))
+  done
+  return 1
+}
+shot() { vb_shot "$1" >/dev/null && note "  图 $1 ($(wc -c <"$1" 2>/dev/null || echo 0) 字节)"; }
+state_json() { vb_get /api/screen/state; }
+# 从 JSON 取一个扁平键（world.name / screen.scale / ...）；只认字符串与数字，够用
+jget() { # json path
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    node = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+for part in sys.argv[2].split("."):
+    if not isinstance(node, dict):
+        sys.exit(0)
+    node = node.get(part)
+print("" if node is None else node)
+PY
+}
+
+# 设置页按钮中心点：只认产品自己打的 hitbox 日志（GUI 坐标，可直接喂 tap）
+# 脚手架 /api/input/tap 的 x/y 只收整数（小数会被拒：param y must be int, got number），
+# 而命中框日志是一位小数（cx=128.0 / cy=46.5），这里四舍五入成整数再交出去。
+hitbox() { # id -> "cx cy"（整数）
+  local line cx cy
+  line=$(log_text | grep -a "setup-hitbox $1 " | tail -1)
+  [ -z "$line" ] && return 1
+  cx=$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2)
+  cy=$(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)
+  [ -z "$cx" ] && return 1
+  [ -z "$cy" ] && return 1
+  awk -v x="$cx" -v y="$cy" 'BEGIN { printf "%d %d\n", int(x + 0.5), int(y + 0.5) }'
+}
+tap_at() { # x y label
+  local resp
+  resp=$(vb_post /api/input/tap "{\"x\":$1,\"y\":$2}")
+  echo "  tap $3 @($1,$2) 返回=$resp" | tee -a "$RESULT"
+}
+key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 返回=$r"; }
+# 把界面关干净，停在世界画面（屏幕类读到 null）。对局进行中按 ESC，关闭一个面板后会停在
+# 暂停界面（PauseScreen），再按一次才回到世界画面——多按几次把两种都收掉。
+close_screens() {
+  local i name
+  for i in 1 2 3; do
+    name=$(jget "$(state_json)" screen.name)
+    [ -z "$name" ] && return 0
+    note "  关界面：现在=$name，按 ESC"
+    key ESC
+    sleep 2
+  done
+  note "  【警告】界面没关干净，现在=$(jget "$(state_json)" screen.name)"
+}
+# 等桩模型第 n 次文本回复落地（日志 reply=text 的行数）。yumoai 没有「回复完成」日志，
+# 只能从请求次数反推：发一句带工具调用的消息会发两次请求（一次 tool_use、一次带 tool_result
+# 的最终文字），所以「文本回复数到 2」= 自检 1 + 这句的最终回复 1 = 这句轮完了，才敢发下一句，
+# 否则 sendFromInput 会回「上一句还没答完」直接把第二句吞掉。
+wait_stub_text() { # 期望次数 超时秒
+  local want=${1:-1} limit=$(( ${2:-30} * 2 )) n
+  local log="${VB_OUT_DIR:-build}/stub-requests.log"
+  while [ "$limit" -gt 0 ]; do
+    [ -f "$log" ] && n=$(grep -ac 'reply=text' "$log") || n=0
+    [ "$n" -ge "$want" ] && return 0
+    sleep 0.5; limit=$((limit - 1))
+  done
+  note "  【警告】桩模型文本回复只等到 $(grep -ac 'reply=text' "${VB_OUT_DIR:-build}/stub-requests.log" 2>/dev/null || echo 0) 条，想要 $want"
+  return 1
+}
+
+# 元素中心点（GUI 坐标，整数）。优先读产品日志里的 cx/cy：
+#   [worldbox] setup-hitbox / diplo-hitbox / chat-button 都带 cx= cy=
+# 读不到再从 [yumoai-ai] uirects rect 行的 x/y/w/h 自己算中心（探针只给边界）。
+element_center() { # 日志行过滤模式
+  local line cx cy x y w h
+  line=$(log_text | grep -a "$1" | tail -1)
+  [ -z "$line" ] && return 1
+  cx=$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2)
+  cy=$(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)
+  if [ -n "$cx" ] && [ -n "$cy" ]; then
+    awk -v x="$cx" -v y="$cy" 'BEGIN { printf "%d %d\n", int(x + 0.5), int(y + 0.5) }'
+    return 0
+  fi
+  x=$(echo "$line" | grep -oE ' x=[0-9.-]+' | head -1 | cut -d= -f2)
+  y=$(echo "$line" | grep -oE ' y=[0-9.-]+' | head -1 | cut -d= -f2)
+  w=$(echo "$line" | grep -oE ' w=[0-9.-]+' | head -1 | cut -d= -f2)
+  h=$(echo "$line" | grep -oE ' h=[0-9.-]+' | head -1 | cut -d= -f2)
+  if [ -n "$x" ] && [ -n "$y" ] && [ -n "$w" ] && [ -n "$h" ]; then
+    awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" \
+      'BEGIN { printf "%d %d\n", int(x + w / 2 + 0.5), int(y + h / 2 + 0.5) }'
+    return 0
+  fi
+  return 1
+}
+tap_elem() { # 日志行过滤模式 说明
+  local cx cy
+  if ! read -r cx cy <<<"$(element_center "$1")"; then
+    note "  【失败】日志里读不到 $1 的中心点（$2）"; return 1
+  fi
+  tap_at "$cx" "$cy" "$2"
+}
+# 聊天面板：先点输入框拿焦点，再写文字、点发送；坐标全从 uirects 探针日志拿，不写死
+focus_chat() { tap_elem 'sel=#ya-input' '输入框'; }
+send_chat() { tap_elem 'sel=#ya-send' '发送'; }
+type_chat() { # 文字
+  # 参数名是 text 不是 value：InputInjector.textInternal 的 Param 名字就叫 text，
+  # 传 value 会被 HTTP 层直接打回 missing required param: text（第一次跑就是这么空发的）。
+  note "  输入「$1」返回=$(vb_post /api/input/text "$(printf '{"text":"%s"}' "$1")")"
+}
+# 外交面板的行是按 id 前缀找的：diplo-hitbox target-line-0 / ui-send
+diplo_center() { tap_elem "diplo-hitbox $1" "$2"; }
+
+# 服务端指令的文本输出脚手架不返回（只有 ok + count），真正的内容在产品日志里。
+# 这一行是门禁读「阶段 chip 到底变没变」的唯一证据，必须原样落进读数文件。
+phase_note() {
+  local line
+  line=$(log_text | grep -a '\[worldbox\] game status：' | tail -1 | sed 's/.*game status：//')
+  note "  服务端阶段：${line:-（日志里没找到 game status）}"
+}
+
+# 只杀游戏进程，**不碰 Xvfb**（client.sh stop 会连 Xvfb 一起杀，第二段还要用），
+# 也不碰 gradle daemon（杀掉第二段就得重新起守护进程，白等一分钟）。
+is_daemon() { case "$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null)" in *GradleDaemon*) return 0;; *) return 1;; esac; }
+kill_outside_baseline() { # TERM|KILL
+  local pid
+  for pid in $(pgrep -x java || true); do
+    grep -qx "$pid" build/java-before.txt 2>/dev/null && continue
+    is_daemon "$pid" && continue
+    [ "$1" = KILL ] && kill -KILL "$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  done
+}
+stop_game() {
+  if [ -f build/visual-client.pid ]; then kill -TERM "$(cat build/visual-client.pid)" 2>/dev/null || true; fi
+  kill_outside_baseline TERM
+  for _ in $(seq 1 40); do
+    local alive=0 pid
+    for pid in $(pgrep -x java || true); do
+      grep -qx "$pid" build/java-before.txt 2>/dev/null && continue
+      is_daemon "$pid" && continue
+      alive=$((alive + 1))
+    done
+    [ "$alive" -eq 0 ] && break
+    sleep 1
+  done
+  kill_outside_baseline KILL
+  sleep 3
+}
+
+enter_sandbox() {
+  local resp
+  resp=$(VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}")
+  CREATED_WORLD=$(jget "$resp" world)
+  note "  建世界返回 world=$CREATED_WORLD"
+  sleep 12
+  srv '/gamerule fallDamage false'
+  srv '/execute as @a at @s run worldbox enter'
+  sleep 10   # 相机过渡，不能省
+  srv '/worldbox setup start'
+  sleep 2
+  srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+  srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+  srv '/execute in worldbox:sandbox run time set 6000'
+  srv '/execute in worldbox:sandbox run weather clear'
+}
+
+reenter_sandbox() { # 世界名 [nostart]
+  local world_name="$1"
+  VB_HTTP_TIMEOUT=300 vb_post /api/game/enter "{\"world\":\"$world_name\"}" >/dev/null
+  sleep 15
+  srv '/execute as @a at @s run worldbox enter'
+  sleep 10
+  # nostart：留给 02/03 那一段——要拍到「等待开局 → 选点中」的真跳变，
+  # 先在 IDLE 停住，等 tap「开始对局」由产品自己发 setup start。
+  if [ "${2:-}" != "nostart" ]; then
+    srv '/worldbox setup start'
+    sleep 2
+  fi
+  srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+  srv '/execute in worldbox:sandbox run time set 6000'
+}
+
+# ------------------------------------------------------------------ 第一段
+note "== 第一段：聊天 / 参谋 / 外交 / 设置页（guiScale 自动） =="
+bash "$HERE/prep-stub.sh" | tee -a "$RESULT"
+enter_sandbox
+note "  当前世界=${CREATED_WORLD:-未知}"
+
+# 三国开局并跑起来：参谋的五个工具只在「对局在跑」时注册，外交面板也要有王国和信件才有内容
+srv "/worldbox setup three $SEED"
+sleep 3
+srv '/worldbox setup go'
+sleep 8
+srv '/worldbox game status'
+phase_note
+
+# 外交面板按「玩家 UUID → 王国」查数据（DiplomacyService.payloadFor → sim.playerPolityId(uuid)），
+# 而 setup three 只造三个 AI 王国、不绑玩家，面板会显示「没有对局」且目标行为空。
+# 用上帝工具 settle 让玩家挂上一个王国：ensurePlayerPolity 在建城之前就跑完，就算城没落成，
+# 玩家也已经绑上了（后面 10/11 要的只有这个绑定）。先让玩家低头看脚下，pick 才落得到地面。
+srv '/execute as @a at @s run tp @s ~ ~ ~2 0 90'
+sleep 1
+srv '/execute as @a at @s run worldbox settle 我的第一座城'
+wait_log '玩家还没有王国' 30 || note "  【警告】没等到「玩家还没有王国」——外交面板可能还是没有归属"
+sleep 2
+
+# 桩模型：/yumoai on 拉起 <run>/yumoai-ai/bin/llama-server.exe（prep-stub.sh 放的同名 shell 脚本）
+cli '/yumoai on'
+if wait_log '引擎就绪' 120; then note "  引擎就绪"; else note "  【警告】120 秒内没等到「引擎就绪」"; fi
+cli '/yumoai status'
+
+# 04 聊天面板：V 开聊天，等「标点」「拍照」两个按钮注入完
+key V
+wait_log '聊天面板已注入' 60 || note "  【警告】没等到「聊天面板已注入」"
+sleep 3   # 留够 20 tick，让 yumoai 的自愈把注入桥抢回来
+note "  04 视图 $(state_json)"
+shot "$OUT/04-chat-buttons.png"
+
+# 08 工具记录：发一句 → 桩模型回一次 query_world → 客户端回 tool_result → 桩模型回最终文字
+focus_chat
+type_chat '现在世界什么情况'
+send_chat
+wait_log '参谋调用工具' 90 || note "  【警告】没等到「参谋调用工具」"
+# 工具记录行出现 ≠ 这一轮答完：还要等桩模型把带 tool_result 的最终文字回完，
+# 否则下一句会被「上一句还没答完」吞掉（09 就拍成空聊天面板）。
+wait_stub_text 2 40 || true
+sleep 3
+note "  08 视图 $(state_json)"
+shot "$OUT/08-tool-record.png"
+
+# 09 计划卡：再发一句带「计划」的，桩模型回 submit_plan（三段中文，不出现工具名）
+focus_chat
+type_chat '帮我计划一下接下来怎么打'
+send_chat
+wait_log '参谋交了一份计划' 90 || note "  【警告】没等到「参谋交了一份计划」"
+sleep 3
+note "  09 视图 $(state_json)"
+shot "$OUT/09-plan-card.png"
+key ESC
+sleep 2
+
+# 10 外交面板：按产品的默认键 L。原版「成就」也占着 L，且原版处理比 mod 的 tick 更早，
+# 所以云端 options.txt 里把原版成就键置空（key_key.advancements:key.keyboard.unknown），
+# L 才只会落在外交面板上。产品默认键一个字没改。
+# 注意：写 mod 自己的键位行（key_worldbox.key.diplomacy:key.keyboard.k）也没用——mod 的键位
+# 在 options.txt 读完以后才注册，改不动，实测按 K 毫无反应。键位行格式是「key_ + 注册名」，
+# 多写一层 key.（key_key.key.advancements）会静默不生效。
+key L
+if ! wait_log 'diplo-hitbox' 20; then
+  note "  【提示】按 L 没开面板，再试 K 一次"
+  key K
+  wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+fi
+sleep 3
+note "  10 视图 $(state_json)"
+shot "$OUT/10-diplomacy-panel.png"
+
+# 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
+diplo_center 'target-line-' '对象行'
+sleep 1
+diplo_center 'ui-send' '发信（第一次）'
+sleep 2
+note "  11 视图 $(state_json)"
+shot "$OUT/11-diplomacy-confirm.png"
+key ESC
+close_screens
+
+# 01 设置页（当前缩放档）——设置页一挂桥就抢走 yumoai 的点击桥，所以放第一段最后
+key J
+wait_log 'setup-hitbox ui-start' 60 || note "  【警告】没等到 setup-hitbox 日志"
+sleep 2
+note "  01 视图 $(state_json)"
+shot "$OUT/01-setup-scale2.png"
+key ESC
+sleep 2
+
+# ------------------------------------------------------------------ 第二段：缩放 1
+note "== 第二段：guiScale:1 =="
+stop_game
+# 先停进程再改配置：MC 退出时会把内存里的 options 写回 options.txt，先改会被盖掉
+OPTS="$RUN_DIR/options.txt"
+if [ -f "$OPTS" ]; then
+  sed -i 's/^guiScale:.*/guiScale:1/' "$OPTS"
+  note "  options.txt: $(grep -a '^guiScale:' "$OPTS")"
+else
+  note "  【警告】找不到 $OPTS，缩放档可能不变"
+fi
+# client.sh start 会把 VB_RUN_LOG 截断重写；第一段的证据先留底
+if [ -f "$VB_RUN_LOG" ]; then cp "$VB_RUN_LOG" "$SESSION1_LOG"; note "  第一段日志留底 $SESSION1_LOG"; fi
+bash "${VB_LIB_DIR:-$HERE/../../}/client.sh" start | tee -a "$RESULT" || note "  【失败】客户端没起来"
+sleep 5
+note "  重启后 $(state_json)"
+reenter_sandbox "${CREATED_WORLD:-$WORLD}" nostart
+key J
+wait_log 'setup-hitbox ui-start' 60 || note "  【警告】第二段没等到 setup-hitbox"
+sleep 2
+note "  02 视图 $(state_json)"
+shot "$OUT/02-setup-scale1.png"
+
+# 03 点「开始对局」：坐标从 hitbox 日志的 cx/cy 取，不写死
+read -r SX SY <<<"$(hitbox ui-start || echo "")"
+if [ -z "${SX:-}" ]; then
+  note "  【失败】读不到 ui-start 的中心点"
+else
+  tap_at "$SX" "$SY" '开始对局'
+  sleep 3
+  srv '/worldbox game status'
+  sleep 1
+  phase_note
+  note "  03 视图 $(state_json)"
+  shot "$OUT/03-clicked-start.png"
+fi
+key ESC
+sleep 2
+
+# 05 取景框：V 开聊天 → 点「拍照」进拍照模式，界面变成取景框 + 「左键拍照 · 右键退出」。
+# 放最后一张：拍照模式进来之后没有干净的退出路径，拍完就让它停在那儿。
+key V
+wait_log '聊天面板已注入' 60 || note "  【警告】第二段没等到「聊天面板已注入」"
+sleep 3
+tap_elem 'chat-button wb-photo-button' '拍照'
+wait_log '进拍照模式' 30 || note "  【警告】没等到「进拍照模式」"
+sleep 2
+note "  05 视图 $(state_json)"
+shot "$OUT/05-viewfinder.png"
+
+note "== 读数汇总 =="
+cat "$RESULT"
+exit 0

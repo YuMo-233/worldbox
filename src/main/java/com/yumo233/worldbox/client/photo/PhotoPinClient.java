@@ -375,6 +375,7 @@ public final class PhotoPinClient {
         }
         if (document.getElementById(PHOTO_BUTTON_ID) != null) {
             prefillPin(document);
+            dumpButtonRects(document);
             return;
         }
         if (!(send.getParentNode() instanceof Element row)) {
@@ -394,6 +395,42 @@ public final class PhotoPinClient {
         });
         prefillPin(document);
         LOGGER.info("[worldbox] 聊天面板已注入「标点」「拍照」按钮");
+        dumpButtonRects(document);
+    }
+
+    /** 上一次打进日志的按钮位置指纹；缩放 / 窗口变了才重打。 */
+    private static String buttonDump = "";
+
+    /**
+     * 把「标点」「拍照」两个按钮的屏幕矩形打进日志——云端 tap 只认 GUI 坐标，
+     * 而 yumoai 的界面探针只认它自己那几个选择器，认不到这两个后插的按钮，只能这里自己报。
+     */
+    private static void dumpButtonRects(Document document) {
+        StringBuilder text = new StringBuilder();
+        for (String id : new String[] {PIN_BUTTON_ID, PHOTO_BUTTON_ID}) {
+            Element element = document.getElementById(id);
+            if (element == null) {
+                continue;
+            }
+            Element.DOMRect rect = element.getBoundingClientRect();
+            if (rect == null || rect.width <= 0 || rect.height <= 0) {
+                continue;
+            }
+            text.append(String.format(java.util.Locale.ROOT,
+                    "%s x=%.1f y=%.1f w=%.1f h=%.1f cx=%.1f cy=%.1f%n",
+                    id, rect.x, rect.y, rect.width, rect.height,
+                    rect.x + rect.width / 2, rect.y + rect.height / 2));
+        }
+        String dump = text.toString();
+        if (dump.equals(buttonDump)) {
+            return;
+        }
+        buttonDump = dump;
+        for (String line : dump.split("\n")) {
+            if (!line.isBlank()) {
+                LOGGER.info("[worldbox] chat-button {}", line);
+            }
+        }
     }
 
     /**

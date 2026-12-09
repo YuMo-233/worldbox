@@ -30,6 +30,11 @@ public final class SetupHitTest {
      * 不用靠肉眼看图猜；ASCII 前缀是为了 GBK 日志也好 grep。</p>
      */
     public static String describe(List<Box> boxes) {
+        return describe("setup-hitbox", boxes);
+    }
+
+    /** 同上，但日志前缀可换：外交面板用 `diplo-hitbox`，免得不认识的人把它当成设置页的框。 */
+    public static String describe(String prefix, List<Box> boxes) {
         StringBuilder text = new StringBuilder();
         if (boxes == null) {
             return "";
@@ -41,7 +46,7 @@ public final class SetupHitTest {
             if (!text.isEmpty()) {
                 text.append('\n');
             }
-            text.append("[worldbox] setup-hitbox ").append(box.id())
+            text.append("[worldbox] ").append(prefix).append(' ').append(box.id())
                     .append(" x=").append(format(box.x()))
                     .append(" y=").append(format(box.y()))
                     .append(" w=").append(format(box.width()))
