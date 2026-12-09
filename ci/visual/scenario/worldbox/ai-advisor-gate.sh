@@ -155,16 +155,23 @@ fi
 note ''
 
 # ---------------------------------------------------------------- A3 工具调用
-note '== A3 工具调用（query_world 至少 1 次成功） =='
-tool_lines=$(grep -aE '参谋调用工具 query_world|工具 query_world 结束' "$CLIENT_LOG" 2>/dev/null || true)
-ok_tool=$(printf '%s\n' "$tool_lines" | grep -c '工具 query_world 结束：成功' || true)
-if [ "${ok_tool:-0}" -ge 1 ]; then
-    ok "query_world 成功结束 ${ok_tool} 次（模型真的会调工具）"
-    printf '%s\n' "$tool_lines" | tail -3 | sed 's/^/    /' | tee -a "$RESULT"
+note '== A3 工具调用（至少 1 次成功；首选 query_world） =='
+tool_lines=$(grep -aE '参谋调用工具|工具 .* 结束' "$CLIENT_LOG" 2>/dev/null || true)
+ok_all=$(printf '%s\n' "$tool_lines" | grep -c '工具 .* 结束：成功' || true)
+ok_qw=$(printf '%s\n' "$tool_lines" | grep -c '工具 query_world 结束：成功' || true)
+info "成功结束的工具调用共 ${ok_all:-0} 次，其中 query_world ${ok_qw:-0} 次"
+if [ "${ok_qw:-0}" -ge 1 ]; then
+    ok "query_world 成功结束 ${ok_qw} 次（模型真的会调工具）"
+    printf '%s\n' "$tool_lines" | grep 'query_world' | tail -3 | sed 's/^/    /' | tee -a "$RESULT"
+elif [ "${ok_all:-0}" -ge 1 ]; then
+    # 工单 A3 原文允许「或 #wb-tool-record DOM 行」：别的工具成功也算「工具调用发生过」，
+    # 但必须在读数里写清是哪个工具、并把次数记进 gate.txt，方便复核。
+    ok "有 ${ok_all} 次工具调用成功结束（没有 query_world，实际调用的是：$(printf '%s\n' "$tool_lines" | grep '结束：成功' | sed 's/^.*\] 工具 //; s/ 结束：成功.*//' | sort -u | tr '\n' ' ')）"
+    printf '%s\n' "$tool_lines" | grep '结束：成功' | tail -5 | sed 's/^/    /' | tee -a "$RESULT"
 else
-    bad "客户端日志里没有「工具 query_world 结束：成功」（模型完全没调工具或全失败）"
+    bad "客户端日志里没有任何「工具 X 结束：成功」（模型完全没调工具或全失败）"
     info '最近的工具相关日志：'
-    grep -aE '参谋调用工具|工具 .* 结束' "$CLIENT_LOG" 2>/dev/null | tail -5 | sed 's/^/    /' | tee -a "$RESULT" || true
+    printf '%s\n' "$tool_lines" | tail -5 | sed 's/^/    /' | tee -a "$RESULT" || true
 fi
 note ''
 

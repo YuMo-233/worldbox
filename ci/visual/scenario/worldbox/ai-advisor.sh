@@ -7,11 +7,17 @@
 # 判据只认结构事实（见 ai-advisor-gate.sh）：
 #   - 客户端日志里 `[yumoai-ai] 启动引擎：` 且命令行指向 yumoai-ai/bin/llama-server.exe
 #   - 引擎日志 llama-server.log 里 `model loaded` / `llama_model_load`
-#   - 客户端日志里 `参谋调用工具 query_world`（模型真的会调工具）
+#   - 客户端日志里 `参谋调用工具 <工具名>` + `工具 <工具名> 结束：成功`（模型真的会调工具）
 #   - 第 3 步出现计划节点 #ya-plan（只弹卡，不点执行），服务端没有「计划已确认」
 #
 # 超时纪律：每步等回复最多 300 秒；整场场景有 25 分钟硬上限（超时自动收尾）。
 # 模型若完全不出工具调用，不重试到死：把第几步、模型原话记进 readings 后结束场景。
+#
+# 关于 yumoai 的 30 秒读超时（这是本场景最坑的一条，改脚本前先看）：
+#   YumoAiClient.timeoutSeconds() 对本机节点硬编码 30 秒，而 3B 模型在 4 vCPU 上冷启动预填
+#   一段局势上下文就要约 50 秒 —— 第一单必撞「节点排队超时」。超时后客户端撒手，但
+#   llama-server 还会把这一单算完（约再 20 秒），这期间发下一条只会继续排队超时。
+#   所以：①先发一句热身把冷启动吃掉；②每步超时后等引擎日志出现新的 `slot release:` 再往下走。
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -158,35 +164,15 @@ start_engine() {
 # 这里先发一句热身把冷启动吃掉：成功会算一轮无害对话，超时也不会进历史（只有成功才写历史），
 # 两种情况都把引擎捂热，后面正式三步就能在 30 秒内出首字。
 warm_engine() {
-    note '--- 热身：吃掉冷启动（首请求可能撞 30s 本地读超时） ---'
-    CHAT_SENT='热身，一句话就行：你是谁？'
-    chat_send "$CHAT_SENT" || return 0
-    local t0 t=1 status
+    note '--- 热身：吃掉冷启动（首请求几乎必撞 30s 本地读超时） ---'
+    local t0
     t0=$(date +%s)
-    while [ "$t" -le 70 ]; do
-        status=$(aui text '#ya-status' 2>/dev/null || true)
-        case "$status" in
-            *说完了*|*出错了*)
-                note "  热身结束（用时 $(( $(date +%s) - t0 ))s，状态：$status）"
-                sleep 2
-                return 0
-                ;;
-        esac
-        sleep 2
-        t=$((t + 2))
-    done
-    note "  热身 70s 未收尾（状态：$status），照样往下走"
-    sleep 3
-    return 0
-}
-
-chat_send() {
-    ctl_ai
-    ensure_chat || return 1
-    aui fill '#ya-input' "$1"
-    aui click '#ya-send'
-    # 先等状态离开上一轮的「说完了」，否则 wait_reply 会抢跑读到旧状态
-    sleep 2
+    if ask_step '热身' '热身，一句话就行：你是谁？' soft; then
+        note "  热身成功（$(( $(date +%s) - t0 ))s，回复：${CHAT_REPLY:0:60}）"
+    else
+        note "  热身撞超时（$(( $(date +%s) - t0 ))s）—— 预期内；服务端已把首单算完，缓存热了"
+    fi
+    note "  剩余预算 $(elapsed_left)s"
     return 0
 }
 
@@ -204,10 +190,73 @@ print(full[i + len(sent):].strip() if i >= 0 else full.strip())
 ' 2>/dev/null
 }
 
+log_len() { aui text '#ya-log' 2>/dev/null | wc -c | tr -d ' '; }
+
+# 等上一轮彻底收尾（状态不是思考/生成/排队），最多 180s；避免发送时撞上忙态把消息吞了。
+wait_idle() { # 秒
+    local to="${1:-180}" t=0 st
+    while [ "$t" -lt "$to" ]; do
+        st=$(aui text '#ya-status' 2>/dev/null || true)
+        case "$st" in
+            *思考*|*生成*|*排队*) sleep 2; t=$((t + 2));;
+            *) return 0;;
+        esac
+    done
+    return 0
+}
+
+# ------------------------------------------------- 引擎"这一单跑完没有"（见文件头那段说明）
+# llama-server 每结束一单打一行 `slot release:`，用它的行数当"引擎真的空了"的信号。
+eng_log_path() { echo "${VB_RUN_DIR:-run}/yumoai-ai/logs/llama-server.log"; }
+eng_releases() {
+    local f n
+    f=$(eng_log_path)
+    [ -f "$f" ] || { echo 0; return 0; }
+    n=$(grep -ac 'release:' "$f" 2>/dev/null || true)
+    echo "${n:-0}"
+}
+wait_engine_free() { # 发这一单之前的 release 计数  timeout(秒)
+    local prev="${1:-0}" to="${2:-150}" t=0 cur
+    while [ "$t" -lt "$to" ]; do
+        cur=$(eng_releases)
+        if [ "${cur:-0}" -gt "${prev:-0}" ]; then
+            note "  引擎已把上一单跑完（release $prev → $cur，等了 ${t}s）"
+            return 0
+        fi
+        sleep 2
+        t=$((t + 2))
+    done
+    note "  [NOTE] ${to}s 内没等到引擎释放（release 仍是 $prev），直接往下走"
+    return 1
+}
+
+chat_send() {
+    ctl_ai
+    ensure_chat || return 1
+    wait_idle 180
+    CHAT_SENT="$1"
+    local before t=0
+    before=$(log_len)
+    aui fill '#ya-input' "$1"
+    aui click '#ya-send'
+    # 等「我方原话」真的进了聊天记录（日志变长），确认这一轮发出去了；
+    # 基准 CHAT_BASE_LEN 必须取在"我方气泡已进日志"之后 —— 之后 #ya-log 再变长才是参谋说的话。
+    while [ "$t" -lt 20 ]; do
+        if [ "$(log_len)" -gt "${before:-0}" ]; then
+            CHAT_BASE_LEN=$(log_len)
+            return 0
+        fi
+        sleep 1
+        t=$((t + 1))
+    done
+    CHAT_BASE_LEN=${before:-0}
+    return 1
+}
+
 CHAT_REPLY=""
 CHAT_SECONDS=0
-wait_reply() { # 步骤名
-    local name="$1" t0 t=1 status
+wait_reply() { # 步骤名 [soft]
+    local name="$1" soft="${2:-}" t0 t=1 st seen=0
     t0=$(date +%s)
     while [ "$t" -le "$CHAT_TIMEOUT" ]; do
         if [ "$(elapsed_left)" -le 0 ]; then
@@ -216,20 +265,44 @@ wait_reply() { # 步骤名
             fail "整场预算 ${SCENE_BUDGET_SECONDS}s 用尽，第 ${name} 步不等了"
             return 1
         fi
-        status=$(aui text '#ya-status' 2>/dev/null || true)
-        case "$status" in
-            *说完了*|*出错了*)
-                CHAT_SECONDS=$(( $(date +%s) - t0 ))
-                CHAT_REPLY=$(reply_after "$CHAT_SENT")
-                return 0
-                ;;
+        st=$(aui text '#ya-status' 2>/dev/null || true)
+        case "$st" in
+            *思考*|*生成*|*排队*|*工具*|*正在*) seen=1;;
         esac
+        # 收尾三条件同时满足才算"这一轮的回复"：
+        #   ①#ya-log 在我方气泡之后又长长了（不是上一轮的残影）
+        #   ②状态已收尾（说完了 / 出错了）
+        #   ③这一轮确实"忙过"，或者切出来的回复非空
+        if [ "$(log_len)" -gt "${CHAT_BASE_LEN:-0}" ]; then
+            case "$st" in
+                *说完了*|*出错了*)
+                    CHAT_SECONDS=$(( $(date +%s) - t0 ))
+                    CHAT_REPLY=$(reply_after "$CHAT_SENT")
+                    if [ "$seen" = 1 ] || [ -n "${CHAT_REPLY// /}" ]; then
+                        return 0
+                    fi
+                    ;;
+            esac
+        fi
         sleep 2
         t=$((t + 2))
     done
     CHAT_SECONDS=$(( $(date +%s) - t0 ))
     CHAT_REPLY=$(reply_after "$CHAT_SENT")
-    fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到「说完了」（状态现为：$status）"
+    [ -z "$soft" ] && fail "第 ${name} 步 ${CHAT_TIMEOUT}s 没等到「说完了」（状态现为：${st:-空}）"
+    return 1
+}
+
+# 一步 = 发 + 等；超时就把引擎等空（顺便把缓存捂热），重不重发交给上层决定。
+ask_step() { # 步骤名 文本 [soft]
+    local name="$1" text="$2" soft="${3:-}" prev
+    prev=$(eng_releases)
+    if ! chat_send "$text"; then
+        fail "第 ${name} 步：消息 20s 内没进聊天记录（#ya-log 没变长），这一发丢了"
+        return 2
+    fi
+    wait_reply "$name" "$soft" && return 0
+    wait_engine_free "$prev" 150 || true
     return 1
 }
 
@@ -273,18 +346,17 @@ INFO_BEFORE="$(sim_info_text)"
 RESIDENTS_BEFORE="$(sim_residents_text)"
 note "  读数前 sim info：$INFO_BEFORE"
 note "  读数前 sim residents：$RESIDENTS_BEFORE"
-CHAT_SENT='先用 query_world 查一下：现在世界上一共有几座城、多少人口？'
-chat_send "$CHAT_SENT"
-wait_reply '1 了解局' || true
-# 撞上本地 30s 读超时（热身没捂够）：再补一次，读超时只出现一次，第二次基本都是热的。
-case "$CHAT_REPLY" in
-    *节点排队超时*|*暂无可用算力*|'')
-        note "  [RETRY] 第 1 步回复是超时/空（$CHAT_REPLY），隔 3s 再发一次"
+CHAT_SENT='先用 query_world 工具查一遍世界，再用一句话回答：现在世界上一共有几座城、多少人口？不要超过 30 字。'
+STEP1_TRIES=0
+for attempt in 1 2 3; do
+    STEP1_TRIES=$attempt
+    ask_step '1 了解局' "$CHAT_SENT" && break
+    if [ "$attempt" -lt 3 ]; then
+        note "  [RETRY] 第 1 步第 ${attempt} 次没拿到回复（现为：${CHAT_REPLY:0:40}），重发"
         sleep 3
-        chat_send "$CHAT_SENT"
-        wait_reply '1 了解局(重)' || true
-        ;;
-esac
+    fi
+done
+note "  第 1 步共发了 ${STEP1_TRIES} 次"
 log_reading '1 了解局' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
 note '  本轮工具调用记录（客户端日志）：'
 log_text 2>/dev/null | grep -a '参谋调用工具\|工具 .* 结束' | tail -6 | sed 's/^/    /' | tee -a "$READINGS"
@@ -299,9 +371,8 @@ printf '%s\n' "$POLICY_BEFORE" | sed 's/^/    /' | tee -a "$READINGS"
 if [ "$(elapsed_left)" -le 180 ]; then
     note '  [NOTE] 预算不足，跳过改城策'
 else
-    CHAT_SENT='把所有城市的策略都改成征兵。'
-    chat_send "$CHAT_SENT"
-    wait_reply '2 改城策' || true
+    CHAT_SENT='把所有城市的策略都改成征兵，改完用一句话汇报。'
+    ask_step '2 改城策' "$CHAT_SENT" || true
     log_reading '2 改城策' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     srv '/worldbox sim city list' >/dev/null
     sleep 1
@@ -329,9 +400,8 @@ WAR_STAGED=0
 if [ "$(elapsed_left)" -le 240 ]; then
     note '  [NOTE] 预算不足，跳过宣战'
 else
-    CHAT_SENT="向${ENEMY}宣战，请提交一份计划让我确认。"
-    chat_send "$CHAT_SENT"
-    wait_reply '3 宣战' || true
+    CHAT_SENT="向${ENEMY}宣战，请提交一份计划让我确认；提交完一句话说完就行。"
+    ask_step '3 宣战' "$CHAT_SENT" || true
     log_reading '3 宣战' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
     t=1
     while [ "$t" -le 60 ]; do
@@ -339,6 +409,21 @@ else
         sleep 2
         t=$((t + 2))
     done
+    if ! plan_present; then
+        case "$CHAT_REPLY" in
+            *节点排队超时*|*暂无可用算力*|'')
+                note '  [RETRY] 第 3 步撞超时、又没弹出计划卡，重发一次'
+                ask_step '3 宣战(重)' "$CHAT_SENT" || true
+                log_reading '3 宣战(重)' "$CHAT_SENT" "$CHAT_REPLY" "$CHAT_SECONDS"
+                t=1
+                while [ "$t" -le 60 ]; do
+                    plan_present && break
+                    sleep 2
+                    t=$((t + 2))
+                done
+                ;;
+        esac
+    fi
     if plan_present; then
         WAR_STAGED=1
         note "  计划节点 #ya-plan 已出现（等了 ${t}s）"
@@ -364,6 +449,7 @@ note "  客户端日志「启动引擎」行：$(log_text 2>/dev/null | grep -a 
 note "  客户端日志「计划已确认」命中：$(log_text 2>/dev/null | grep -ac '计划已确认' || true)"
 note "  客户端日志「diplo 回执」命中：$(log_text 2>/dev/null | grep -ac 'diplo 回执' || true)"
 note "  stub-model 命中：$(log_text 2>/dev/null | grep -ac 'stub-model' || true)"
+note "  成功的工具调用（工具名 × 次数）：$(log_text 2>/dev/null | grep -a '工具 .* 结束：成功' | sed 's/^.*\] 工具 //; s/ 结束：成功.*//' | sort | uniq -c | tr '\n' ' ')"
 ENGINE_LOG="$VB_RUN_DIR/yumoai-ai/logs/llama-server.log"
 if [ -f "$ENGINE_LOG" ]; then
     note "  引擎日志存在，$(wc -l <"$ENGINE_LOG") 行；model loaded 命中：$(grep -ac 'model loaded\|llama_model_load' "$ENGINE_LOG" || true)"
