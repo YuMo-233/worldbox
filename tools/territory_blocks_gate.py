@@ -421,25 +421,37 @@ def main() -> int:
                            f" 台面像素 {int(disc.sum())} / 环像素 {int(ring.sum())}")
 
     # 高度 A/B：两张同机位图必须有差异（证明切了口径确实重建了疆域）。
+    # 拍这两张时场景里已经 `sim speed 0`（小人不动），差分只剩「几何被重算」这一项，
+    # 所以门槛可以按真实信号定：改造后 A/B 差 10 万像素、关掉重算的对照是 2 万级噪声。
     raw = img("05-height-raw.png")
     rendered = img("06-height-rendered.png")
     if raw is not None and rendered is not None:
         diff = (np.abs(raw - rendered).mean(axis=-1) > 8.0)
-        record(int(diff.sum()) > 200,
-               f"高度 A/B 差异像素 {int(diff.sum())} > 200（切换高度口径确实重建了疆域）",
+        record(int(diff.sum()) > 5000,
+               f"高度 A/B 差异像素 {int(diff.sum())} > 5000（切换高度口径确实重建了疆域）",
                hard=False if before else None)
         km_raw = int(kingdom_mask(raw).sum())
         km_rendered = int(kingdom_mask(rendered).sum())
+        denom = max(km_raw, km_rendered, 1)
+        # 判据用「可见疆域像素的相对变化」而不是裸像素差：小人位移与光照变化会同时压到两张图上，
+        # 相对量对这类共模噪声不敏感。改造后 33578 → 10351（−69%），基线同口径只差 353（−3.5%）。
+        rel = abs(km_raw - km_rendered) / denom
+        record(rel >= 0.05,
+               f"高度口径 A/B 可见疆域像素相对变化 {rel:.1%} >= 5%"
+               f"（A {km_raw} / B {km_rendered}）",
+               hard=False if before else None)
         results.append(f"READ 高度口径 A(surfaceYAt) 可见疆域像素 {km_raw} / B(renderedTopYAt) "
                        f"{km_rendered} / 差 {km_raw - km_rendered}")
 
     # 近景 3D：开/关两张同机位图必须有差异（关了就不画疆域）。
+    # 门槛按机制定：改造前 3D 层在 art 路径生效时直接 return（一行不画），开关两张只差小人位移
+    # （实测 9844 px）；改造后近景由 3D 层接手画边界线，开关差 35 万 px。2 万这条线正好把它们分开。
     near_on = img("07-near3d-on.png")
     near_off = img("08-near3d-off.png")
     if near_on is not None and near_off is not None:
         diff = (np.abs(near_on - near_off).mean(axis=-1) > 8.0)
-        record(int(diff.sum()) > 500,
-               f"近景 3D 开关差异像素 {int(diff.sum())} > 500（关了就不画疆域）",
+        record(int(diff.sum()) > 20000,
+               f"近景 3D 开关差异像素 {int(diff.sum())} > 20000（关了就不画疆域）",
                hard=False if before else None)
         # 「只画边界、不填色」由代码与单测保证；像素侧只给读数（3D 视图里地形块本身
         # 就有橙色/褐色，色相阈值会误计，所以不当硬判据）。
