@@ -278,12 +278,11 @@ else
         pw_dom=$(printf '%s' "$panel_dom" | sed -nE 's/.*：(-?[0-9]+) (-?[0-9]+) ([0-9]+) ([0-9]+).*/\3/p')
         note "  DOM：img 宽 ${iw:-?} / 气泡框宽 ${bw_dom:-?} / 面板宽 ${pw_dom:-?}（GUI px）"
         if [ -n "$iw" ] && [ -n "$bw_dom" ] && [ "$bw_dom" -gt 0 ]; then
+            # 1.1.8 起不再断言「照片横向填满气泡」：照片按源图比例画，高上限（日志区 60%）先
+            # 命中时图片会比气泡窄一圈（气泡宽被说明条撑开），这是正确行为而不是留白。
+            # 1.1.6 那种「宽气泡 + 中间一条小图」由上面的 flat_ratio（0.82 vs 0.36）兜底。
             fill_pct=$(awk -v a="$iw" -v b="$bw_dom" 'BEGIN{printf "%.2f", a/b}')
-            if awk -v r="$fill_pct" 'BEGIN{exit !(r+0 >= 0.95)}'; then
-                ok "照片盒宽 ${iw} / 气泡框宽 ${bw_dom} = ${fill_pct} ≥ 0.95（照片横向填满气泡）"
-            else
-                bad "照片盒宽 ${iw} / 气泡框宽 ${bw_dom} = ${fill_pct} < 0.95（照片没填满气泡宽）"
-            fi
+            note "  照片盒宽 ${iw} / 气泡框宽 ${bw_dom} = ${fill_pct}（1.1.8 只记不判：高上限先命中时图会比气泡窄，比例见 G271）"
             if [ -n "$pw_dom" ] && [ "$pw_dom" -gt 0 ]; then
                 share=$(awk -v b="$bw_dom" -v p="$pw_dom" 'BEGIN{printf "%.2f", b/p}')
                 if awk -v r="$share" 'BEGIN{exit !(r+0 <= 0.75)}'; then
@@ -293,7 +292,7 @@ else
                 fi
             fi
         else
-            note "  【注意】DOM 读数不全，横向填满只靠像素指标兜底"
+            note "  【注意】DOM 读数不全，气泡宽只用像素指标兜底"
         fi
         # 04 里同一个气泡应该还在：只记数不断言（04 多一块标点面板，怕误伤）。
         bubble_04=$(python3 "$BUBBLE_PY" "$SHOTS/04-pin.png" 2>/dev/null \
@@ -306,9 +305,11 @@ fi
 # 照片被压成约 4.8:1 的宽扁条。1.1.8 起 yumoai 读 PNG 头按固有宽高写死 width/height。
 # 判据两件：
 #   1) img 盒高 ≥ 60 GUI px（DOM 读数；旧值 36 会红，新值按 68% 宽上限约 130~150 会绿）；
-#   2) 照片带像素宽高比 ≈ 源 PNG 固有比例，容差 ±0.15。比例从「03 缩略图文件」指向的真
-#      PNG 头读，不写死 1.78：prep-photo 钉的窗口是 1280x800，截图长边再缩到 1024 → 1024x640，
-#      比例是 1.6。写死 854x480/1.78 会因窗口不同误红。
+#   1) img 盒高 ≥ 60 GUI px（DOM 读数；旧值 36 会红，新值 90 起会绿）；
+#   2) 照片本体像素宽高比（bubble_fill.py 的 photo_region）≈ 源 PNG 固有比例，容差 ±0.15。
+#      比例从「03 缩略图文件」指向的真 PNG 头读，不写死 1.78：prep-photo 钉的窗口是
+#      1280x800，截图长边再缩到 1024 → 1024x640，比例是 1.6。写死 854x480/1.78 会因窗口不同误红。
+#      像素量不到时退回 DOM 的 img 盒宽/高（同一套精确布局读数）。
 note ""
 note "== G271 照片按原图比例（1.1.8 按 PNG 固有宽高写盒尺寸） =="
 src_file=$(printf '%s' "$file_line" | sed -nE 's/^03 缩略图文件：(.*)（[0-9]+ 字节）$/\1/p')
@@ -333,15 +334,23 @@ else
     note "  源照片 PNG 尺寸读不到：${file_line:-（无读数）}"
 fi
 img_aspect=$(printf '%s' "$bubble_json" | sed -nE 's/.*"photo_aspect": *([0-9.]+).*/\1/p' | head -1)
+dom_aspect=""
+if [ -n "$iw" ] && [ -n "$px_h" ] && [ "$px_h" -gt 0 ]; then
+    dom_aspect=$(awk -v w="$iw" -v h="$px_h" 'BEGIN{printf "%.3f", w/h}')
+fi
+if [ -z "$img_aspect" ] && [ -n "$dom_aspect" ]; then
+    img_aspect="$dom_aspect"
+    note "  像素照片区量不到，退回 DOM img 盒宽高比：$dom_aspect"
+fi
 if [ -n "$img_aspect" ] && [ -n "$src_aspect" ]; then
     diff_aspect=$(awk -v a="$img_aspect" -v b="$src_aspect" 'BEGIN{d=a-b; if(d<0)d=-d; printf "%.3f", d}')
     if awk -v d="$diff_aspect" 'BEGIN{exit !(d+0 <= 0.15)}'; then
-        ok "照片带宽高比 $img_aspect ≈ 源图 $src_aspect（差 $diff_aspect ≤ 0.15，照片不再被压扁）"
+        ok "照片宽高比 $img_aspect ≈ 源图 $src_aspect（差 $diff_aspect ≤ 0.15，照片不再被压扁）"
     else
-        bad "照片带宽高比 $img_aspect 与源图 $src_aspect 差 $diff_aspect > 0.15（照片被压扁/拉伸）"
+        bad "照片宽高比 $img_aspect 与源图 $src_aspect 差 $diff_aspect > 0.15（照片被压扁/拉伸）"
     fi
 elif [ -z "$img_aspect" ]; then
-    bad "量不出照片带宽高比（bubble_fill.py 没返回 photo_aspect；照片带高可能为 0）"
+    bad "量不出照片宽高比（bubble_fill.py 没返回 photo_aspect，DOM img 盒也读不到）"
 else
     bad "没有源 PNG 尺寸，比例判不了：${file_line:-（无读数）}"
 fi

@@ -198,6 +198,41 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
             grew += 1
     box = (x0, top, x1, seed["y"] + seed["h"] - 1)
     area = (box[2] - box[0] + 1) * (box[3] - box[1] + 1)
+    # 照片本体在气泡框里的位置：逐行数「非气泡底色」像素占比。照片行几乎整行都是照片
+    # （1.1.8 里图片可能比气泡窄一圈，左右各留十几 px 绿边，非底色仍 ≥0.8）；说明条行
+    # 只有文字那几粒非底色。取最长的一段连续照片行，再取这些行的左右边界 = img 盒。
+    # 这样即使绿底把照片整圈围住（seed 成了「相框」而不是说明条），也能量出照片带比例。
+    photo_rows = []
+    row_w = box[2] - box[0] + 1
+    for y in range(box[1], box[3] + 1):
+        base = y * w
+        lo = hi = None
+        n = 0
+        for x in range(box[0], box[2] + 1):
+            if not mask[base + x]:
+                n += 1
+                if lo is None:
+                    lo = x
+                hi = x
+        if row_w and n / row_w >= 0.5:
+            photo_rows.append((y, lo, hi))
+    photo_region = None
+    best = []
+    cur = []
+    prev = None
+    for item in photo_rows:
+        if prev is not None and item[0] != prev + 1:
+            if len(cur) > len(best):
+                best = cur
+            cur = []
+        cur.append(item)
+        prev = item[0]
+    if len(cur) > len(best):
+        best = cur
+    if best:
+        rx0 = min(r[1] for r in best)
+        rx1 = max(r[2] for r in best)
+        photo_region = {"x": rx0, "y": best[0][0], "w": rx1 - rx0 + 1, "h": best[-1][0] - best[0][0] + 1}
     green = 0
     for y in range(box[1], box[3] + 1):
         base = y * w
@@ -250,9 +285,11 @@ def measure(path, target, tol, bg_tol, row_min, flat_tol=6, flat_min=300):
         "green_in_bubble": green,
         "caption_h": seed["h"],
         "photo_band": {"y": top, "h": band_h, "grew_rows": grew},
-        # 照片带（=被照片盖住的 img 区）的宽高比：气泡左右边界 / 照片带高。1.1.7 被压成
-        # 宽扁条时是 5 以上；1.1.8 按 PNG 固有比例画，应约等于源图比例（1280x800 窗口 → 1.6）。
-        "photo_aspect": round((box[2] - box[0] + 1) / band_h, 3) if band_h else None,
+        "photo_region": photo_region,
+        # 照片本体（img 盒）的宽高比。1.1.7 被压成宽扁条时是 5 左右；1.1.8 按 PNG 固有
+        # 比例画，应约等于源图（1280x800 窗口 → 1024x640 → 1.6）。photo_region 量不到时为 null。
+        "photo_aspect": round(photo_region["w"] / photo_region["h"], 3)
+        if photo_region and photo_region["h"] else None,
         "bg": list(bg),
         "non_photo_ratio": round(green / area, 4) if area else None,
     })
@@ -292,8 +329,9 @@ def main():
     for i, c in enumerate(r["components"]):
         print("  comp[%d] x=%d y=%d w=%d h=%d area=%d" % (
             i, c["x"], c["y"], c["w"], c["h"], c["area"]))
-    print("bubble=%s photo_band=%s bg=%s" % (
-        json.dumps(r["bubble"]), json.dumps(r["photo_band"]), json.dumps(r.get("bg"))))
+    print("bubble=%s photo_band=%s photo_region=%s bg=%s" % (
+        json.dumps(r["bubble"]), json.dumps(r["photo_band"]),
+        json.dumps(r.get("photo_region")), json.dumps(r.get("bg"))))
     print("bubble_area=%d green_in_bubble=%d green_ratio=%s flat_pixels=%d flat_ratio=%s" % (
         r["bubble_area"], r["green_in_bubble"], r.get("green_ratio"),
         r.get("flat_pixels", 0), r.get("flat_ratio")))
