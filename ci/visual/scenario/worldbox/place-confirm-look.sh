@@ -7,7 +7,7 @@
 #   → 落点自己钉（中心偏 50 格、离城 130 格：客户端的建议落点在 settle 后不刷新，靠不住）
 #   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
 #   → /worldbox ui select city:<城号> 让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
-#     G-PCF-06 量不到「确认框压没压住城市信息」）
+#     G-PCF-07 量不到「确认框压没压住城市信息」）
 #   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05/06 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
 #   → tp 到新城近景 → 拍「房子与名牌」。
@@ -221,7 +221,7 @@ done
 note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
 if [ "$BASE" -lt 1 ]; then note "【失败】四个候选格都没settle 成城，G-PCF-04 的构造前提不成立"; VERDICT=1; fi
 
-echo "== 选城：让左上城市信息 #panel 上屏（G-PCF-06 的构造前提）=="
+echo "== 选城：让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
 # #panel 没选中任何城/军队时按设计整块隐藏（AuiHud.updateSelection → setSelectionPanelHidden），
 # 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」这一条。城号从服务端日志里抓：
 # SettleService 成功时打「[worldbox] settle 成功：城 #N「名」建好了 …」；mc.runCommand 只回成功与否，
@@ -233,7 +233,7 @@ if [ -n "$CITY_ID" ]; then
   note "  已选中城 #$CITY_ID（/worldbox ui select），左上城市信息 #panel 应当上屏"
   note "  ui select 回读：$(log_text | grep -a 'ui select 选中' | tail -1 | sed 's/^.*\[worldbox\] //')"
 else
-  note "  【注意】日志里没抓到 settle 的城号：#panel 不会上屏，G-PCF-06 对 #panel 只能记 SKIP"
+  note "  【注意】日志里没抓到 settle 的城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
 fi
 
 echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
@@ -315,10 +315,10 @@ else
   CVR=$(grep -ac '^1$' "$CVR_TMP")
   rm -f "$CVR_TMP"
   note "  被确认框整块盖住的名牌数=$CVR / $PLATE_N"
-  assert_num "没有名牌被确认框整块盖住" "$CVR" 0 "="
+  assert_num "（G-PCF-04b）没有名牌被确认框整块盖住" "$CVR" 0 "="
 fi
 
-echo "== 断言 G-PCF-06：确认框不被事件日志 / 左上城市信息面板压住、说明文字不溢出 =="
+echo "== 断言 G-PCF-07：确认框不被事件日志 / 左上城市信息面板压住、说明文字不溢出 =="
 # Item 160 把事件日志从 #panel 上方挪到了它下面（top:calc(30px + --wb-ov-h)，hud.css 事件日志段），
 # 两条观感读数都从 RECT- 探针里算，不靠人眼：确认框与这两块取相交，边贴边不算相交。
 # 读不到矩形时显式记 SKIP 并写清原因（不拿「读不到」冒充通过）。
@@ -326,7 +326,7 @@ for el in "#eventlog" "#panel"; do
   ex=$(rect_field "el=$el " x); ey=$(rect_field "el=$el " y)
   ew=$(rect_field "el=$el " w); eh=$(rect_field "el=$el " h)
   if [ -z "$ew" ] || [ "$ew" = 0 ]; then
-    note "SKIP G-PCF-06 $el 本帧没有矩形：面板未上屏（读不到包围盒），量不到与确认框的相交"
+    note "SKIP G-PCF-07 $el 本帧没有矩形：面板未上屏（读不到包围盒），量不到与确认框的相交"
     continue
   fi
   note "  $el=($ex,$ey,$ew,$eh)"
@@ -343,7 +343,7 @@ if [ -n "$TW" ]; then
   assert_num "说明下缘不越出底框" "$(awk -v a="$TY" -v b="$TH" 'BEGIN{printf "%.1f", a+b}')" \
     "$(awk -v c="$PY" -v d="$PH" 'BEGIN{printf "%.1f", c+d}')" "<="
 else
-  note "SKIP G-PCF-06 说明行文字不溢出：本帧读不到 #place-tip 矩形（说明行不在文档里）"
+  note "SKIP G-PCF-07 说明行文字不溢出：本帧读不到 #place-tip 矩形（说明行不在文档里）"
 fi
 
 echo "== 断言 G-PCF-05：yumoai 引擎提示不越出视口、不压世界面板 =="
