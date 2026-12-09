@@ -65,6 +65,9 @@ public final class NameplateRenderer {
     static final int KIND_CITY = 1;
     static final int KIND_ARMY = 2;
 
+    /** 诊断行里最多列几块牌面矩形（门禁靠它们给差分开洞，列少了会把没列出的牌当噪声）。 */
+    private static final int MAX_RECT_SUMMARY = NameplateLayout.MAX_PLATES;
+
     /** 牌面高度（牌面像素）：单行飘带，所有牌一样高。 */
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
 
@@ -105,8 +108,16 @@ public final class NameplateRenderer {
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
-    /** 诊断用：本帧相机的俯仰角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
+    /**
+     * 诊断用：本帧真正画出来的前几块牌的 GUI 矩形（{@code 城/军#序号 左/上 宽×高}，GUI 像素）。
+     * 门禁要「让一块牌恰好落在某个 AUI 面板矩形里」（item 175 层级顺序），机位得照着这个数调，
+     * 所以画出来的时候也要报一份（不画的时候 {@link #lastDetail} 里已经有每块的屏幕中心）。
+     */
+    private static String lastRects = "";
+    /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
+    /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
+    private static double lastYawDegrees;
     private static double lastCameraX;
     private static double lastCameraY;
     private static double lastCameraZ;
@@ -167,18 +178,40 @@ public final class NameplateRenderer {
         }
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
-                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
+                "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
-                Math.round(lastPitchDegrees), String.format("%.2f", lastOrthoWeight),
+                Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
                 NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS, NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS,
                 lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
-                lastDrawn > 0 ? "" : "（" + lastReason + "）" + lastDetail);
+                lastDrawn > 0 ? "；牌面" + lastRects : "（" + lastReason + "）" + lastDetail);
     }
 
     private static void reason(String text) {
         lastReason = text;
+    }
+
+    /**
+     * 诊断用：牌的 GUI 矩形，一行写完（{@code #序号 城|军 左/上 宽x高}，GUI 像素）。
+     *
+     * <p>门禁靠这些矩形给差分「开洞」：面板矩形里常常不止一块牌，只列前几块会让没列出的牌
+     * 在「面板内差分必须落在牌上」那条判据里被当成噪声（item 175 二次取证踩过）。上限
+     * {@link #MAX_RECT_SUMMARY} 块，超出部分用结尾的 {@code …+} 标出来，别让读的人以为列全了。
+     */
+    private static String rectSummary(List<NameplateTextLayout.Entry> overlay) {
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            sb.append(" #").append(i).append(entry.kind() == KIND_CITY ? " 城" : " 军").append(' ')
+                    .append(Math.round(entry.left())).append('/').append(Math.round(entry.top())).append(' ')
+                    .append(Math.round(entry.width())).append('x').append(Math.round(entry.height()));
+        }
+        if (overlay.size() > shown) {
+            sb.append(" …+").append(overlay.size() - shown);
+        }
+        return sb.toString();
     }
 
     /** 本帧的 GUI 缩放（整数、≥1），取整口径与 {@link NameplateOverlay} 相同。 */
@@ -186,10 +219,36 @@ public final class NameplateRenderer {
         return Math.max(1, (int) Math.round(lastGuiScale));
     }
 
+    /**
+     * 每帧一进来先抓相机姿态，早于任何提前返回。
+     *
+     * <p>诊断行（{@link #announce}）里的相机坐标/俯仰/偏航必须是**当前帧**的：名牌开关关着、
+     * 界面打开、还没收到快照时 {@link #draw} 会直接 return，姿态若只在能画的帧里更新，
+     * 就会冻结在最后一次真正绘制的那帧上。调机位脚本靠「命令的 yaw/pitch 与诊断对得上」
+     * 判断相机真的转过去了；冻结过一次，它就会把几分钟前的旧牌面矩形当本帧结果，
+     * 调机位越调越偏、最后拍出一堆没有名牌的天空图（item 175 近景取证踩过这个坑）。
+     */
+    private static void capturePose(RenderLevelStageEvent event, Minecraft minecraft) {
+        Camera camera = event.getCamera();
+        Vec3 cameraPos = camera.getPosition();
+        Vector3f look = camera.getLookVector();
+        // 俯仰：正 = 低头（与原版 xRot 同号）。偏航：0 = 正南(+Z)，90 = 正西(-X)，与 /tp 的 yaw 同一套口径。
+        double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
+        lastYawDegrees = Math.toDegrees(Math.atan2(-look.x(), look.z()));
+        mode = NameplateLayout.nextMode(mode, pitchDegrees);
+        lastPitchDegrees = pitchDegrees;
+        lastCameraX = cameraPos.x;
+        lastCameraY = cameraPos.y;
+        lastCameraZ = cameraPos.z;
+        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
+        lastOrthoWeight = ViewState.get().orthoWeight();
+    }
+
     private static void draw(RenderLevelStageEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
         // 先清空上一帧的屏幕层排版：任何一条提前返回都不会留下过期的文字
         NameplateOverlay.clear();
+        capturePose(event, minecraft);
         if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             reason("不在沙盘维度");
             reset();
@@ -223,15 +282,6 @@ public final class NameplateRenderer {
 
         Camera camera = event.getCamera();
         Vec3 cameraPos = camera.getPosition();
-        Vector3f look = camera.getLookVector();
-        double pitchDegrees = Math.toDegrees(Math.asin(clamp(-look.y(), -1.0, 1.0)));
-        mode = NameplateLayout.nextMode(mode, pitchDegrees);
-        lastPitchDegrees = pitchDegrees;
-        lastCameraX = cameraPos.x;
-        lastCameraY = cameraPos.y;
-        lastCameraZ = cameraPos.z;
-        lastGuiScale = Math.max(1.0, minecraft.getWindow().getGuiScale());
-        lastOrthoWeight = ViewState.get().orthoWeight();
         // 牌面大小按当前帧的投影/分辨率标定：1 个牌面像素 ≈ 1.25 个屏幕像素（距离 32 格处）
         double tanHalfFovY = 1.0 / Math.max(1.0E-4, event.getProjectionMatrix().m11());
         frameWorldPerPixel = NameplateLayout.baseWorldPerPixel(tanHalfFovY, minecraft.getWindow().getHeight());
@@ -388,6 +438,7 @@ public final class NameplateRenderer {
             }
         }
         lastDrawn = jobs.size();
+        lastRects = rectSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -757,6 +808,7 @@ public final class NameplateRenderer {
         lastAvoidDropped = 0;
         lastPlates = 0;
         lastCandidates = 0;
+        lastRects = "";
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }

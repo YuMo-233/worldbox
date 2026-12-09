@@ -10,6 +10,9 @@
 #   ① #eventlog 贴左 left:6，宽高 = 本档位，顶边 = 26 + 档位高 + 4（两组各按自己的档位查）；
 #   ② 有行的包围盒高 > 12（长句换行，没被裁掉）；
 #   ③ 日志框里出现金色像素（§6/§r 段渲染成金色，和正文区分开）。
+# g1 组额外做 item175 的**层级取证**（layer_shots）：原机位拍一对「面板外的牌仍可见」，
+# 再把一块牌整块挪进日志面板矩形拍「面板开/关 × 名牌开/关」五张，
+# 判据在 tools/overlay_audit/item175_gate.py。
 #
 # 语言怎么定：MC 的 lang 只在起客户端时读 options.txt，所以场景**自己重启客户端**
 # 来切语言——workflow 把 `lang` 输入当场景参数传进来（bash scenario.sh zh_cn）。
@@ -18,6 +21,7 @@
 # 每组都要重建世界（事件日志是每局独立的），重建走 bootstrap_world（同 wbov-overlay.sh）。
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ROOT=$(cd "$HERE/../../../.." && pwd)
 # shellcheck source=../../lib.sh
 . "$HERE/../../lib.sh"
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
@@ -94,6 +98,105 @@ state_probe() {
 
 # 拍照走 three-cities.sh 的 shot_valid（非黑比例 < 0.99 重拍）。
 shot_state() { shot_valid "eventlog-$1.png"; }
+
+# 交给 Windows 版 python 的路径要是 Windows 形式（本机 Git Bash 的 /c/... 它打不开），
+# 云端没有 cygpath，原样透传。只转绝对路径：相对路径两边都认。
+wpath() {
+    case "$1" in
+        /*) if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+# Item 175 层级取证（只在 g1 组做）。
+# 目的：证明「名牌画在所有 AUI 面板之下」——把一块牌**整块**挪进事件日志面板矩形，
+# 让面板正好压着它，再拍：
+#   item175-wide.png     原机位 + 面板开 + 名牌开  ┐ 面板矩形**外**照样有牌 → 没一刀切藏掉
+#   item175-wide-off.png 原机位 + 面板开 + 名牌关  ┘
+#   item175-on.png          牌压面板 + 名牌开  ┐ 面板压在牌上：牌面区域应被压暗、差 ≤ 透光上限
+#   item175-on-dup.png      同状态连拍           ┘ 只用来量同状态噪声上限
+#   item175-on-off.png      牌压面板 + 名牌关
+#   item175-nopanel-off.png 面板关 + 名牌开    ┐ 面板关上：牌面矩形内出现整块牌（强差 ≥200）
+#   item175-nopanel.png     名牌关             ┘ 同一个矩形里没有牌 → 上面那条差的对照底图
+# 机位：相机 XYZ 钉在 PERSP（three-cities 的实测机位），只在必要时转 yaw/pitch 把牌挪进面板；
+# 相机不动 → 后五张同机位；世界时间天气在 bootstrap 里已冻结。
+# **面板关那两张必须挨着拍**（只差 labels 开关）：两帧之间隔得越久，身后的 villagers 走动越
+# 容易在牌面矩形里冒出假差，判据就把噪声当成牌了（item 175 第一轮就是这么假绿的）。
+# 注意 hud off 会 detach 事件日志文档并清空内容，所以本函数放在 g1 主截图之后，
+# 收尾恢复 hud on（g2 会自己重建世界，不受影响）。
+
+# 把当前状态的名牌诊断原文落盘（判据拿它取牌面矩形）。
+# **必须在 labels on 时调**：名牌关着时 draw() 提前返回，日志只有「名牌开关关着」，没有牌面矩形。
+diag_dump() {
+    local out="$1" last
+    last=$(diag_tail)
+    if [ -z "$last" ]; then
+        echo "  【警告】日志里没有名牌诊断，落不了 $out" >&2
+        return 1
+    fi
+    printf '%s\n' "$last" >"$out"
+    echo "  诊断落盘 $out：$(printf '%s' "$last" | sed -E 's/^.*名牌诊断: //' | cut -c1-160)"
+}
+
+layer_shots() {
+    local tag="$1" aim="$RECT_DIR/item175-$1.json" aim_py i
+    aim_py="$ROOT/tools/overlay_audit/item175_aim.py"
+    if [ ! -f "$aim_py" ]; then
+        echo "  【警告】找不到 $aim_py，层级取证跳过（判据会红）" >&2
+        return 1
+    fi
+    echo "== item175 层级取证（$tag）：面板压名牌 =="
+    srv '/worldbox ui labels on'
+    srv '/worldbox ui hud on'
+    tp "${PERSP[@]}"
+    sleep 10
+    wait_plates_stable 180 || true
+    dump_diag '  全景机位'
+    shot_valid item175-wide.png
+    srv '/worldbox ui labels off'
+    sleep 3
+    shot_valid item175-wide-off.png
+    srv '/worldbox ui labels on'
+    sleep 2
+    for i in 1 2 3; do
+        if "$PY" "$(wpath "$aim_py")" --host "$VB_BASE" \
+            --log "$(wpath "$LOG")" --rects "$(wpath "$RECT_DIR/$tag.txt")" \
+            --out "$(wpath "$aim")" --diag-out "$(wpath "$RECT_DIR/item175-$tag-diag.txt")" \
+            --cam "${PERSP[0]}" "${PERSP[1]}" "${PERSP[2]}" \
+            --yaw "${PERSP[3]}" --pitch "${PERSP[4]}"; then
+            break
+        fi
+        echo "  【重试 $i】调机位没成，等牌子稳定后再来一次" >&2
+        sleep 10
+        wait_plates_stable 120 || true
+    done
+    sleep 5
+    wait_plates_stable 120 || true
+    dump_diag '  取证机位'
+    diag_dump "$RECT_DIR/item175-$tag-on-diag.txt"
+    shot_valid item175-on.png
+    sleep 3
+    shot_valid item175-on-dup.png
+    srv '/worldbox ui labels off'
+    sleep 3
+    shot_valid item175-on-off.png
+    srv '/worldbox ui labels on'
+    sleep 4
+    srv '/worldbox ui hud off'
+    sleep 6
+    wait_plates_stable 60 || true
+    dump_diag '  面板关·牌开（C/D 的牌面矩形取这条）'
+    diag_dump "$RECT_DIR/item175-$tag-nopanel-diag.txt"
+    shot_valid item175-nopanel-off.png # 面板关 + 名牌开 → 牌面矩形里必须看见整块牌
+    srv '/worldbox ui labels off'
+    sleep 2
+    shot_valid item175-nopanel.png # 名牌关 → 同一个矩形里没有牌
+    srv '/worldbox ui labels on'
+    srv '/worldbox ui hud on'
+    sleep 3
+    echo "  调机位结论：$aim"
+    echo "  面板关状态诊断：$RECT_DIR/item175-$tag-nopanel-diag.txt"
+}
 
 # 改 NeoForge 早期显示窗尺寸（fml.toml 顶层键）。options 改了不重启也可能不生效，
 # 所以 g2 两个口子都改（wbov-overlay.sh 踩过：只写 options 组 2 仍是 854×480）。
@@ -189,6 +292,7 @@ restart_client
 bootstrap_world wbov-g1
 state_probe g1
 shot_state g1
+layer_shots g1
 cp "$LOG" "$RECT_DIR/g1-client.log" 2>/dev/null || true
 
 echo
@@ -206,7 +310,7 @@ echo
 echo "== 产物 =="
 ls -l "$RECT_DIR" | sed 's/^/  /'
 echo "== 截图（$SHOT_DIR） =="
-ls -l "$SHOT_DIR"/eventlog-*.png 2>/dev/null | sed 's/^/  /' || echo "  （没有 PNG，判据会红）"
+ls -l "$SHOT_DIR"/eventlog-*.png "$SHOT_DIR"/item175-*.png 2>/dev/null | sed 's/^/  /' || echo "  （没有 PNG，判据会红）"
 echo "== #eventlog 行 =="
 grep -ah 'el=#eventlog' "$RECT_DIR"/g1.txt "$RECT_DIR"/g2.txt 2>/dev/null | sed 's/^/  /'
 echo "场景完成（判据在 gate 脚本里，两个入口的结论以 verdict= 为准）"
