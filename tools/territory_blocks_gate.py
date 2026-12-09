@@ -92,6 +92,85 @@ def nonblack_ratio(rgb: np.ndarray) -> float:
     return float(((rgb @ LUM) > 8.0).mean())
 
 
+def _label(mask: np.ndarray):
+    """连通块标记：有 scipy 就用 scipy，没有就用自己写的栈式泛洪（一次快照就够了）。"""
+    try:
+        from scipy import ndimage
+
+        labels, n = ndimage.label(mask)
+        return labels, n, True
+    except ImportError:
+        labels = np.zeros(mask.shape, dtype=np.int32)
+        n = 0
+        h, w = mask.shape
+        ys, xs = np.where(mask)
+        for sy, sx in zip(ys.tolist(), xs.tolist()):
+            if labels[sy, sx]:
+                continue
+            n += 1
+            stack = [(sy, sx)]
+            labels[sy, sx] = n
+            while stack:
+                cy, cx = stack.pop()
+                for dy in (-1, 0, 1):
+                    for dx in (-1, 0, 1):
+                        if (dy or dx) == 0:
+                            continue
+                        ny, nx = cy + dy, cx + dx
+                        if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not labels[ny, nx]:
+                            labels[ny, nx] = n
+                            stack.append((ny, nx))
+        return labels, n, False
+
+
+def component_count(mask: np.ndarray) -> int:
+    return int(_label(mask)[1])
+
+
+def largest_component_share(mask: np.ndarray) -> float:
+    total = int(mask.sum())
+    if total <= 0:
+        return 0.0
+    labels, n, scipy = _label(mask)
+    if n <= 1:
+        return 1.0
+    if scipy:
+        from scipy import ndimage
+
+        return float(ndimage.sum(mask, labels, range(1, n + 1)).max()) / total
+    counts = np.bincount(labels.ravel())
+    counts[0] = 0
+    return float(counts.max()) / total
+
+
+def enclosed_hole_share(mask: np.ndarray) -> float:
+    """被疆域色完全包住的空洞像素 / 疆域色像素。
+
+    「洞」= 掩膜的补集里、与画面边缘不连通的那部分背景（scipy 的 binary_holes 就是这层意思）。
+    改造前山脊断崖会在疆域内部留孤立未填区域，改造后（3×3 众数滤波 + 泛洪填洞）应当没有。
+    """
+    total = int(mask.sum())
+    if total <= 0:
+        return 0.0
+    try:
+        from scipy import ndimage
+
+        holes = ndimage.binary_fill_holes(mask) & ~mask
+        return float(holes.sum()) / total
+    except ImportError:
+        # 兜底：补集里不与边框连通的连通块就是洞（栈式泛洪）。
+        border = np.zeros(mask.shape, dtype=bool)
+        border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+        bg = (~mask) | border
+        labels, n, _ = _label(bg)
+        hole = 0
+        for i in range(1, n + 1):
+            ys, xs = np.where(labels == i)
+            if len(ys) and not border[ys[0], xs[0]]:
+                hole += int(len(ys))
+        return hole / total
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True, help="截图目录")
@@ -142,6 +221,13 @@ def main() -> int:
         total = int(kingdom_mask(wide).sum())
         record(total > 800, f"01 王国色像素 {total} > 800（疆域块画出来了）")
         results.append("READ 01 三色像素 " + " / ".join(f"{k}={v}" for k, v in bands.items()))
+        # 「一整块」的证据：全体王国色像素里，被包在内部的空洞占比（改造前山脊处留孤立洞、
+        # 波浪边会让填充被切成碎块，改造后 4 方块众数 + 3×3 滤波 + 泛洪填洞应当没有内部空洞）。
+        # 连通块数也读出来做对照（本图是多个王国拼成的一片，不判红，只写读数）。
+        holes = enclosed_hole_share(kingdom_mask(wide))
+        record(holes < 0.02, f"01 疆域色内部空洞占比 {holes:.4f} < 0.02（整块、无孤洞）")
+        results.append(f"READ 01 连通块 {component_count(kingdom_mask(wide))} 个 / "
+                       f"最大块占比 {largest_component_share(kingdom_mask(wide)):.3f}")
 
     teal = img("02-teal-topdown.png")
     if teal is not None:
