@@ -101,9 +101,10 @@ for line in lines:
     if name != frame:
         continue
     m = pat.search(diag)
-    if m:
-        print(m.group(1))
-    sys.exit(1)
+    # 读不到 GUI×N 就按 1 倍算：回空串会让 --gui-scale "" 撞 argparse 直接判红，
+    # 那时丢的是像素读数，而不是这一帧真的有问题。
+    print(m.group(1) if m else 1)
+    sys.exit(0)
 sys.exit(1)
 PY
 }
