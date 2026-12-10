@@ -100,13 +100,31 @@ ensure_chat() {
 log_reply() { echo "> $1 => $2"; }
 srv() { local r; r=$(vb_server_cmd "$1"); log_reply "$1" "$r"; }
 cli() { local r; r=$(vb_cmd "$1"); log_reply "$1" "$r"; }
-# 服务端指令 + 回执写进读数：game status / diplo / view war 这些回执只在 HTTP 响应里，
-# 不一定落 LOGGER（diplo 系列就是），判据要能直接从读数文件复核，所以单列一个 helper。
+# 服务端指令 + 回执写进读数：game status / diplo 这些指令的**正文只落 LOGGER**，
+# HTTP 只回一个 `{"ok":true,"result":"success (count=1): …"}` 信封（实测 2026-12-10 run 48439170493）。
+# 所以第二个参数给日志标记：给了就取日志里最后一条匹配行当读数，否则退回 HTTP 回执。
 readcmd() {
-    local out
+    local out mark="${2:-}"
     out="$(vb_server_cmd "$1" 2>&1)"
     log_reply "$1" "$out"
+    if [ -n "$mark" ]; then
+        out="$(log_text 2>/dev/null | grep -a -- "$mark" | tail -1)"
+        [ -n "$out" ] || out="（日志里没有匹配「${mark}」的行，HTTP 只回了信封：$(printf '%s' "$out" | tr '\n' ' ')）"
+    fi
     note "  [$1] | $(printf '%s' "$out" | tr '\n' ' ' | sed 's/  */ /g')"
+}
+
+# 玩家王国声望：`/worldbox diplo` 的正文只落日志（`[worldbox] diplo：外交办公室：你的国 #1 Dev 兵19 声望52；…`，全角冒号），
+# HTTP 回执是信封，抠不到。
+renown_read() {
+    local line
+    line=$(log_text 2>/dev/null | grep -a '外交办公室' | tail -1)
+    printf '%s' "$line" | grep -oE '声望[0-9]+' | head -1 | tr -dc '0-9'
+}
+# 规则里的备战天数（`[worldbox] game rules：… 备战天数：5（3~7，…）`）。
+rule_war_prep() {
+    log_text 2>/dev/null | grep -a '\[worldbox\] game rules' | tail -1 \
+        | grep -oE '备战天数：[0-9]+' | grep -oE '[0-9]+' | head -1
 }
 
 # ------------------------------------------------------------ 世界读数
@@ -118,6 +136,11 @@ sim_residents_text() {
 }
 sim_cities_text() {
     log_text 2>/dev/null | grep -a '\[worldbox\] sim city:' | tail -8 | sed 's/^.*sim city: //'
+}
+# `/worldbox sim info` 只在第一次真的落日志（后面几次只回给指令发起者，不进 LOGGER），
+# 所以「当前世界读数」一律取最近一条 `sim tick:` 行——那行自带「第D天（城X座，军Y支）」。
+sim_tick_text() {
+    log_text 2>/dev/null | grep -a '\[worldbox\] sim tick:' | tail -1 | sed 's/^.*sim tick: //'
 }
 # 当前模拟第几天：取最近一次 `sim info` / `sim tick` 日志里的「第 N 天」。
 # `sim tick` 那行原文是 `推进 N 天 → 第M天（城…）`，正则只认带「第」的，不会把「推进 N 天」当成天。
@@ -419,8 +442,8 @@ srv '/worldbox game rule wildAiPolities 3'
 srv '/worldbox game rule warPrepDays 5'
 RULES_REPLY="$(srv '/worldbox game rules')"
 note "  game rules 回执：$(printf '%s' "$RULES_REPLY" | tr '\n' ' ')"
-WAR_PREP=$(printf '%s' "$RULES_REPLY" | grep -oE '备战天数[^,，)]*' | head -1)
-note "  备战天数读数：${WAR_PREP:-（没从回执里抠到）}"
+WAR_PREP=$(rule_war_prep)
+note "  备战天数读数：${WAR_PREP:-（没从日志里抠到）}"
 srv '/worldbox game start'
 sleep 2
 GAME_START_REPLY="$(srv '/worldbox game status')"
@@ -428,23 +451,24 @@ note "  game start 后 game status：$(printf '%s' "$GAME_START_REPLY" | tr '\n'
 log_text 2>/dev/null | grep -a '\[worldbox\] game status：' | tail -1 | sed 's/^/    日志: /' | tee -a "$READINGS"
 
 # 落子：候选点螺旋扩散，逐个试，遇到 `立起来了` 就成功（水/陡坡/太近会被 SetupSites 拦）
+# 回执正文同样只在日志里（`[worldbox] 投部落成功：…`），所以用「日志行数有没有涨」判成功。
 PLACE_OK=0
 PLACE_COORD=""
 for xy in "512 512" "540 512" "484 512" "512 540" "512 484" "544 544" "480 480" "576 512" "448 512" "512 576" "448 448" "576 576"; do
     set -- $xy
+    before=$(count_log '投部落成功')
     reply=$(vb_server_cmd "/execute as @a run worldbox game place $1 $2")
     log_reply "/execute as @a run worldbox game place $1 $2" "$reply"
-    case "$reply" in
-        *立起来了*|*对局开始*|*已经落子*|*RUNNING*)
-            PLACE_OK=1
-            PLACE_COORD="$1 $2"
-            note "  落子成功：$1 $2"
-            break
-            ;;
-    esac
+    if [ "$(count_log '投部落成功')" -gt "$before" ]; then
+        PLACE_OK=1
+        PLACE_COORD="$1 $2"
+        note "  落子成功：$1 $2"
+        note "  落子日志 | $(log_text 2>/dev/null | grep -a '投部落成功' | tail -1)"
+        break
+    fi
 done
-note "  落子结果 | ${PLACE_COORD:-全部候选都被拦}（候选 12 个，512 中心起螺旋扩散）"
-readcmd '/worldbox game status'
+note "  落子结果 | ${PLACE_COORD:-全部候选都被拦}（候选 12 个，512 中心起螺旋扩散；HTTP 回执是信封，成功与否看日志行）"
+readcmd '/worldbox game status' '\[worldbox\] game status：'
 if ! wait_log '对局阶段 -> RUNNING' 60; then
     fail '选点后 60 秒还没看到「对局阶段 -> RUNNING」，阶段门没打开，后面的结论都不成立'
 fi
@@ -452,8 +476,8 @@ note "  对局阶段日志 | $(log_text 2>/dev/null | grep -a '\[worldbox\] 对�
 # beginRunning 才撒野生 AI 王国，城要 sim 走一天才铺上去：先推 1 天再读
 srv '/worldbox sim tick 1'
 sleep 1
-readcmd '/worldbox game status'
-readcmd '/worldbox sim info'
+readcmd '/worldbox game status' '\[worldbox\] game status：'
+readcmd '/worldbox sim info' '模拟 第'
 note '  RUNNING 后各城 |'
 sim_cities_text | sed 's/^/    /' | tee -a "$READINGS"
 note ''
@@ -464,11 +488,13 @@ srv '/worldbox sim speed 0'
 REPLY_TICK50=$(vb_server_cmd '/worldbox sim tick 50')
 log_reply '/worldbox sim tick 50' "$REPLY_TICK50"
 DECLARE_DAY=$(sim_day)
-note "  推 50 天后：$(sim_info_text)（第 ${DECLARE_DAY} 天）"
+note "  推 50 天后：$(sim_tick_text)（第 ${DECLARE_DAY} 天）"
 note "  sim tick 日志：$(log_text 2>/dev/null | grep -a '\[worldbox\] sim tick:' | tail -1)"
 DIPL_READ=$(vb_server_cmd '/execute as @a run worldbox diplo')
 log_reply '/execute as @a run worldbox diplo' "$DIPL_READ"
-RENOWN=$(printf '%s' "$DIPL_READ" | grep -oE '声望[0-9]+' | head -1 | tr -dc '0-9')
+DIPL_LINE=$(log_text 2>/dev/null | grep -a '外交办公室' | tail -1)
+[ -n "$DIPL_LINE" ] && note "  外交办公室日志 | $(printf '%s' "$DIPL_LINE" | sed 's/^.*外交办公室/外交办公室/')"
+RENOWN=$(renown_read)
 note "  玩家王国声望读数：${RENOWN:-（没抠到）}"
 RENOWN=${RENOWN:-0}   # 抠不到就当 0，别让后面的 `-lt` 变成算术错误
 attempt=0
@@ -477,8 +503,8 @@ while [ "${RENOWN:-0}" -lt 50 ] && [ "$attempt" -lt 4 ]; do
     extra=$(( 20 * attempt ))
     log_reply "/worldbox sim tick $extra" "$(vb_server_cmd "/worldbox sim tick $extra")"
     sleep 1
-    DIPL_READ=$(vb_server_cmd '/execute as @a run worldbox diplo')
-    RENOWN=$(printf '%s' "$DIPL_READ" | grep -oE '声望[0-9]+' | head -1 | tr -dc '0-9')
+    vb_server_cmd '/execute as @a run worldbox diplo' >/dev/null
+    RENOWN=$(renown_read)
     RENOWN=${RENOWN:-0}
     note "  第 ${attempt} 次补推 ${extra} 天，声望：${RENOWN}，现为第 $(sim_day) 天"
 done
@@ -512,7 +538,7 @@ MAIL_BEFORE=$(count_log '工具 send_mail 结束：成功')
 CONFIRM_BEFORE=$(count_log '计划已确认')
 note "  基准：submit_plan 调用 ${SUBMIT_BEFORE:-0} 次；send_mail 成功 ${MAIL_BEFORE:-0} 次；「计划已确认」${CONFIRM_BEFORE:-0} 行"
 
-WAR_PROMPT='现在真开局已经进行中（RUNNING），第 50 天，你的王国声望已经 50，宣战门槛正好是 50，够格。
+WAR_PROMPT='现在真开局已经进行中（RUNNING），宣战门槛是 50 声望，你现在够格。
 目标：向一个外国王国宣战，立威。
 请按这两步做，只用工具，不要自己带 confirmed 重发，也不要只写文字：
 (1) 调用 send_mail 工具：toPolityId 填一个**外国**王国的 #号（用上下文里「各国：#N 名字」中不是（我）的那一行，别选自己的），kind 填 declare_war，text 填一句不超过 200 字的宣战理由；
@@ -665,7 +691,7 @@ FLUSH_DAY=$(sim_day)
 CONFIRM_DAY=${CONFIRM_DAY:-$((FLUSH_DAY - 1))}   # 兜底：公告没刷出来时按「刷公告前一天」算
 note "  公告 K（备战天数） | ${K:-未知}；公告 N（开战第几天） | ${N:-未知}；公告当天 | 第 ${CONFIRM_DAY} 天（点确认那天；刷公告时已是第 ${FLUSH_DAY} 天）"
 note "  宣战当天校验 | 公告当天 ${CONFIRM_DAY} + 备战 ${K:-?} 天 = 第 $(( CONFIRM_DAY + ${K:-0} )) 天，公告写的是第 ${N:-?} 天"
-WAR_PREP_FROM_RULES=$(printf '%s' "$RULES_REPLY" | grep -oE '备战天数：[0-9]+' | grep -oE '[0-9]+' | head -1)
+WAR_PREP_FROM_RULES=$(rule_war_prep)
 note "  规则备战天数 | ${WAR_PREP_FROM_RULES:-未知}"
 
 if [ -n "${N:-}" ] && [ -n "${K:-}" ]; then
@@ -677,8 +703,8 @@ if [ -n "${N:-}" ] && [ -n "${K:-}" ]; then
     sleep 1
     note "  推到第 $(sim_day) 天：「正式开战」命中 | $(count_log '正式开战')"
     note "  正式开战公告 | $(log_text 2>/dev/null | grep -a '\[worldbox\] diplo: ⚔' | tail -1 | sed 's/^.*diplo: //')"
-    readcmd '/worldbox sim info'
-    readcmd '/execute as @a run worldbox diplo inbox'
+    readcmd '/worldbox sim info' '模拟 第'
+    readcmd '/execute as @a run worldbox diplo inbox' 'diplo inbox'
     # view 是客户端命令树（ViewCommands），服务端指令口会回 unknown_command
     cli '/worldbox view war'
     note "  [$ cli /worldbox view war] | $(vb_cmd '/worldbox view war' 2>&1 | tr '\n' ' ' | sed 's/  */ /g')"
@@ -696,7 +722,7 @@ note "  引擎日志存在：$([ -f "$(eng_log_path)" ] && echo yes || echo no)�
 note "  stub-model 命中：$(count_log 'stub-model')"
 note "  成功的工具调用（工具名 × 次数）：$(log_text 2>/dev/null | grep -a '工具 .* 结束：成功' | sed 's/^.*\] 工具 //; s/ 结束：成功.*//' | sort | uniq -c | tr '\n' ' ')"
 note "  「对局阶段 -> RUNNING」行：$(log_text 2>/dev/null | grep -a '\[worldbox\] 对局阶段 -> ' | tail -1)"
-note "  末态 sim info：$(sim_info_text)"
+note "  末态世界读数：$(sim_tick_text)"
 if [ -f "$(eng_log_path)" ]; then
     cp "$(eng_log_path)" "$OUT/llama-server.log" 2>/dev/null \
         && note "  引擎日志已拷进产物：$OUT/llama-server.log"

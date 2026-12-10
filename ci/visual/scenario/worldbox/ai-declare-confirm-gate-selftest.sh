@@ -27,11 +27,13 @@ write_fixture() { # 目录
 === worldbox × AI 参谋 真开局 + 计划确认 云端场景 ===
 --- 步骤 1：开真局（game rule + game start + 单人落子） ---
   落子成功：512 512
-  落子结果 | 512 512（候选 12 个，512 中心起螺旋扩散）
-  [/worldbox game status] | 阶段：进行中 第 6 局 · 第 1 天 · 模拟速度 1×（规则全局速度 1×）
+  落子结果 | 512 512（候选 12 个，512 中心起螺旋扩散；HTTP 回执是信封，成功与否看日志行）
+  落子日志 | [worldbox] 投部落成功：城 #1「Dev」立起来了 @512,512
+  [/worldbox game status] | [worldbox] game status：阶段：RUNNING（进行中） 第 1 局 · 第 52 天 · 模拟速度 1×（规则全局速度 1×） 选点进度：已选 1/1 王国：4 个（野生 AI 3 个）
   对局阶段日志 | [worldbox] 对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）
 --- 步骤 2：推 50 天把声望推到宣战门槛 ---
-  玩家王国声望读数：50
+  玩家王国声望读数：52
+  外交办公室日志 | [worldbox] diplo：外交办公室：你的国 #1 Dev 兵30 声望52；信箱 0 封
   宣战前读数：第 50 天，声望 50
 --- 步骤 4：参谋宣战 → 计划卡 ---
   计划节点出现 | yes
@@ -91,7 +93,7 @@ say '== fixture 2：K 与开战日做坏、声望不足、计划没点 → 期�
 write_fixture "$ROOT/red"
 sed -i "s/公告 K（备战天数） | 5；/公告 K（备战天数） | 9；/" "$ROOT/red/ai-declare-confirm-readings.txt"
 sed -i 's/推到第 54 天（开战前一天）：「正式开战」命中 | 0/推到第 54 天（开战前一天）：「正式开战」命中 | 1/' "$ROOT/red/ai-declare-confirm-readings.txt"
-sed -i 's/  玩家王国声望读数：50/  玩家王国声望读数：40/' "$ROOT/red/ai-declare-confirm-readings.txt"
+sed -i 's/玩家王国声望读数：52/玩家王国声望读数：40/' "$ROOT/red/ai-declare-confirm-readings.txt"
 sed -i 's/  点确认方式 | DOM.click #ya-detail-exec/  点确认方式 | 计划详情页没弹出来/' "$ROOT/red/ai-declare-confirm-readings.txt"
 rc=$(run_gate "$ROOT/red")
 nfail=$(grep -ac '\[FAIL\]' "$ROOT/red/ai-declare-confirm-gate.txt" 2>/dev/null || true)
