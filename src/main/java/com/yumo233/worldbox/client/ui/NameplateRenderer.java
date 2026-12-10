@@ -149,6 +149,16 @@ public final class NameplateRenderer {
      * 云端像素门禁只靠差分形状分不出首都和普通城，要靠这一项精确挑出首都那块牌去量头像 / 皇冠角标。
      */
     private static String lastCapitals = "";
+    /**
+     * 诊断用：本帧画出来的牌里每块的盟友数（下标同 {@link #lastRects} 的 {@code #i}，形如
+     * {@code #1=1 #2=0}；本帧没画牌就 {@code 无}）。
+     *
+     * <p>item 188「同盟拼图」的云端判据靠它判「同盟城的牌有盟友小格、对照城没有」：拼图是画在
+     * 牌身下沿之外的一排 11 像素小格（{@link NameplateLayout#allyCells}），像素差分只能说
+     * 「这里多了一块」，说不出它是不是盟友格；盟友数还剔掉了 {@code playerUuid} 为空的政体
+     * （见 {@link #allyUuids}），光看「有盟友」不够，得看「有几个能画头的盟友」。</p>
+     */
+    private static String lastAllies = "";
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -243,7 +253,7 @@ public final class NameplateRenderer {
         WorldBoxMod.LOGGER.info(
                 "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块"
-                        + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}",
+                        + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}，盟友格 {}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
@@ -256,7 +266,8 @@ public final class NameplateRenderer {
                 String.format("%.2f", lastFadeAlpha),
                 String.format("%.0f", lastFadeNearDistance),
                 String.format("%.0f", lastFadeFarDistance),
-                lastDrawn > 0 ? lastCapitals : "无");
+                lastDrawn > 0 ? lastCapitals : "无",
+                lastDrawn > 0 ? lastAllies : "无");
     }
 
     /**
@@ -283,6 +294,26 @@ public final class NameplateRenderer {
                     .append(Math.round(entry.top())).append(' ')
                     .append(Math.round(entry.width())).append('x')
                     .append(Math.round(entry.height()));
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧画出来的牌各自的盟友数，形如 {@code #1=1 #2=0}（没有牌就 {@code 无}）。
+     *
+     * <p>下标与 {@link #rectSummary} 的 {@code #i} 对齐。这里报的是<b>能画出头的盟友数</b>
+     * （{@link Plate#allyUuids()} 已经剔掉 {@code playerUuid} 为空的政体），拼图实际格数再经
+     * {@link NameplateLayout#allyCells} 折算：{@code n <= MAX_ALLY_CELLS} 时 n 格，超出时
+     * {@code MAX_ALLY_CELLS - 1} 个头像 + 一格 {@code +N} 角标。</p>
+     */
+    private static String alliesSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=').append(overlay.get(i).allyUuids().size());
         }
         return sb.length() == 0 ? "无" : sb.toString();
     }
@@ -560,6 +591,7 @@ public final class NameplateRenderer {
         lastDrawn = jobs.size();
         lastRects = rectSummary(overlay);
         lastCapitals = capitalSummary(overlay);
+        lastAllies = alliesSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;

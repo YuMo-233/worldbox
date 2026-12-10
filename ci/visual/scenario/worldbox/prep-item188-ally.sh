@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Item 188「同盟拼图」云端场景的 prep。
+#
+# 「一台专用服 + 两台 runClient」这一整套（三个运行目录、工具层 jar 各铺一份、
+# skipMultiplayerWarning、eula / server.properties 模板、两份独立 project cache 预热）
+# 都由 prep-two-player.sh 提供（Item 122 已进主线），这里不复制第二份。
+# 为什么必须两个真人玩家：名牌的盟友小格只在「盟友政体的 playerUuid 非空」时才画得出来
+# （NameplateRenderer.allyUuids 跳过空/空白 playerUuid），AI 王国恒为空 ⇒ 拼图一格格都是 0。
+#
+# 本脚本在 prep-two-player.sh 之上只补两件本场景特有的事：
+#   1) 窗口 1536x864 且 guiScale=1。通用 options.txt 是 overrideWidth:0（窗口会退成 854x480），
+#      而 guiScale=1 让设备像素与 GUI 像素一比一，诊断行里的牌面矩形即设备像素，
+#      判据里「1 牌面像素 = 牌高/20 设备像素」的换算不带 GUI 取整误差。
+#   2) 专用服 level-seed 钉成 20261206：沙盘地形与其它场景同一份，画面基线才可复现。
+#
+# 本脚本由 visual-shot.yml 在「工具层 jar 铺进 $VB_RUN_DIR/mods/ 之后、./gradlew build 之前」调用，
+# cwd = 仓库根。
+set -euo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../../.." && pwd)"
+cd "$REPO"
+
+RUN_DIR="${VB_RUN_DIR:-$REPO/run}"
+B_DIR="$REPO/run-client2"
+SRV_DIR="$REPO/run-server"
+say() { printf '== [item188-ally] %s\n' "$*"; }
+
+say "1/2 复用 Item 122 的 prep-two-player.sh（三个运行目录 + jar + 模板 + cache 预热）"
+bash "$HERE/prep-two-player.sh"
+
+say "2/2 本场景专属：窗口 1536x864 + guiScale 1 + 专用服种子"
+BASE="$HERE/options-1536x864-scale2.txt"
+[ -f "$BASE" ] || { echo "缺 $BASE（窗口尺寸模板）" >&2; exit 1; }
+sed -e 's/^guiScale:.*/guiScale:1/' \
+    -e 's/^skipMultiplayerWarning:.*/skipMultiplayerWarning:true/' "$BASE" > "$RUN_DIR/options.txt"
+grep -q '^skipMultiplayerWarning:' "$RUN_DIR/options.txt" || echo 'skipMultiplayerWarning:true' >> "$RUN_DIR/options.txt"
+cp -f "$RUN_DIR/options.txt" "$B_DIR/options.txt"
+grep -E '^(guiScale|renderDistance|overrideWidth|overrideHeight|skipMultiplayerWarning|lang):' "$RUN_DIR/options.txt" || true
+
+# server.properties 已存在就不动（同 prep-two-player 的约定），只在没写种子时补一行。
+grep -q '^level-seed:' "$SRV_DIR/server.properties" || echo 'level-seed=20261206' >> "$SRV_DIR/server.properties"
+grep -E '^(online-mode|level-seed|level-type|view-distance|simulation-distance):' "$SRV_DIR/server.properties" || true
+
+say "prep 完成。A=$RUN_DIR(25599) B=$B_DIR(25600) 专用服=$SRV_DIR(25601)，MC 端口 25565"
