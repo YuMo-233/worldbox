@@ -118,4 +118,67 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 
 ## 验证
 
-（读数见下方各节；本机零 JVM，全部在 GitHub Actions 上跑。）
+本机零 JVM：编译 / 单测 / GameTest / 拍图全部在 GitHub Actions 上跑。
+
+### 一、编译 + 单测（PR #90 的 build job）
+
+run **48654695993**，job `build` **pass**（58 s），`712 tests completed`，其中本次新增：
+`GodActionKindTest`（6 条：协议值稳定唯一 / 认不出的值返回 null / 按钮 id 由常量名推出且不撞 /
+四个分类都有内容 / 只有下令类要城 / 每个分类 ≤ 4 格）、`GodTargetTest`（5 条：选最近别国城 /
+排除自己 / 没有别国城返回 null / 空入参不炸 / 等距平局结果确定）。
+
+### 二、GameTest 两档（同一个 run 的 game-test job）
+
+job `game-test` **pass**（9 m 56 s），两档都是 `All 114 required tests passed :)`：
+`GameTest sandbox.size=512`（2 m 交卷）与 `GameTest sandbox.size=1024`（5 m）。
+
+新增用例 **`g509` / `GodDisasterGameTest.godPanelActionsReachTheWorld`**：走
+`GodActionService.apply(...)` —— **和面板按钮完全同一个服务端入口**。实测读数：
+
+| 读数 | 512 沙盘 | 1024 沙盘 |
+|---|---|---|
+| 面板常量 | `sculptRadius=12 sculptAmount=4 reach=256 actions=12` | 同 |
+| 房主点「放火」 | `火放起来了：圆心(194,98) 半径6 → 点着 109 格` | `圆心(698,42) … → 点着 112 格` |
+| 非房主点同一个按钮 | `只有裁判能动这个世界`（火格 0） | 同 |
+| 认不出的协议值 | `不认识的上帝动作：sculpt.explode` | 同 |
+| 没选城就点「扩张」 | `先左键点选一座城，再点「扩张」` | 同 |
+
+### 三、云端画面（visual.yml，run 48654719000，**success**，8 m 45 s）
+
+场景 `worldbox/god-panel`，判据 `worldbox/god-panel-gate.sh`，
+prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`。
+**判据 19 条全 PASS / 0 FAIL / 0 SKIP**（原文见
+`docs/debug_shots/god-panel/god-panel-gate-assertions.txt`）。
+
+为什么要专用服务端：单机单人机的房主**永远**有 op（`IntegratedServer` 的 owner 判定），
+而且集成服上 `/op` / `/deop` 根本没注册（云端实测回 `Unknown or incomplete command: op Dev`）——
+**「没权限」这个状态在单人客户端上造不出来**。所以借 Item 122 的双人基建：
+`runServerMp`（控制台 25601）+ `runClient2`（Alex，25600，quickPlay 直连），
+用服务端控制台的 `/op Alex` / `/deop Alex` 做权威开关，机位一动不动 —— 这才是真的同机位对照。
+
+| 图 | 路径 | 这一张证明什么 |
+|---|---|---|
+| ① 有权限 | `docs/debug_shots/god-panel/god-panel-allowed.png` | 沙盘里有上帝权限时面板**常驻**在左下角：4 个分类 tab + 当前分类 4 个能力按钮 + 回话行都在（同帧读数 `上帝面板 来源=AUI 根rect=(6.0,177.0,184.0,57.0)`，4 个 tab / 4 个能力按钮都有命中框） |
+| ① 特写 | `docs/debug_shots/god-panel/closeup-god-panel-allowed.png` | 上面那张裁左下角面板再放大 3 倍（裁自设备像素 `12,354,368,114`），看清分类与按钮文字，不用眯眼 |
+| ② 没权限 | `docs/debug_shots/god-panel/god-panel-denied.png` | `/deop Alex` 之后**同一机位**（相机一行没动）面板整块消失：同帧读数 `上帝面板 来源=无 根rect=(无)`，日志 `上帝面板已拆下` 1 条，拆掉之后新命中框 0 条 —— 不是画了一块空板子 |
+| ③ 真的放出灾 | `docs/debug_shots/god-panel/god-panel-fire.png` | 点面板「灾害 → 放火」之后世界里真的有火：产品回执 `god panel disaster.fire → ok=true 火放起来了：圆心(32,32) 半径6 → 点着 109 格`，`DisasterService` 自己那条 `disaster fire: … 点着 109 格` 也在 |
+
+对应判据编号（GATES.md）：G509 常驻显示、G510 没权限不显示、G511 点一下真放灾、G512 三图 + 特写。
+图只存盘不回看；观感归人眼，判据只读 DOM 读数与日志。
+
+### 四、这一轮踩到并修掉的真问题（不是凑绿）
+
+| 现象 | 根因 | 修法 |
+|---|---|---|
+| 面板被撑到 **536px**（云端实测 `根rect=(6,177,536,57)`） | 隐藏按钮仍占布局：`.wb-hidden{display:none}` 与 `.wb-god-cell{display:flex}` 特指度相同、后者后写 | 补 `.wb-god-cell.wb-hidden` / `.wb-god-cat.wb-hidden` 更高特指度规则（同 `.wb-log-row.wb-hidden` 先例），收回 184px；G509e 把这条钉住 |
+| `/op @a`、`/op Dev` 都是 `Unknown or incomplete command` | 集成服不注册 `OpCommand/DeOpCommand`；且 `/op` 只收玩家名，不吃选择器 | 改用专用服务端 + `/op <玩家名>`（名字从日志 `高度图发给 <名>` 取） |
+| 垂直俯视那片草地 `unique=494`，被有效帧判据拦下 | 机位正对一片平色草地，颜色种类不够 | A/B 机位改成 130 高、俯角 55°、偏航 20°（`unique=1794`），放火前再垂直对准那座城 |
+| 云端 tap 点面板没反应 | 脚手架 `/api/input/tap` 的注入槽是**单例**，被 `PlacementInjectHook` 占着 | 在 `PlacementInjectHook.click` 里串一层：放置确认没吃掉时再交给 `GodPanel.tap` |
+| 单测 5 条全红 | `setSettleMinDistance(8)` 被 `SandboxSim` 的硬校验（16~512）拒了 | 改 16，坐标按 ≥40 格重摆 |
+
+## 未做 / 留给下一块
+
+- 面板只有 12 个能力，报告里的 374 个 power 绝大部分不在本仓能力范围内（召唤生物、天气、
+  打印机、图层等），本块不新增世界操作，只做入口。
+- 面板参数是固定档（捏地形 半径 12 / 量 4，三灾走各自默认半径），没有做「画笔档位 / 半径滑条」。
+  要精细控制仍走 `/worldbox` 指令（参数一个没少）。
