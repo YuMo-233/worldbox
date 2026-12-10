@@ -12,6 +12,9 @@
 | `game/GameRules.java` | 三个默认值常量 + 类注释里的默认值口径 |
 | `game/GameRulesTest.java` | 默认值断言：3 / true / 4；越界被拒后旧值不变（3 / 4） |
 | `game/GameRulesUiFieldsTest.java` | 同上两条 |
+| `gametest/GameFrameworkGameTest.java` | G86 改成先 set 5 再发越界；G90 显式 `wildAiPolities=0`，速度断 `== rules.globalSpeed()` |
+| `gametest/GameFramework2GameTest.java` | G123 显式 `wildAiPolities=0`；新增 batch `g512` 默认档用例 |
+| `gametest/GameSetupUiGameTest.java` | G292 显式 `wildAiPolities=0` |
 
 ## 测试钉子怎么改的
 
@@ -30,4 +33,16 @@
 ## 证据
 
 - `grep WILD_AI_POLITIES_DEFAULT|GOD_TOOLS_ENABLED_DEFAULT|GLOBAL_SPEED_DEFAULT src/main/java/com/yumo233/worldbox/game/GameRules.java` → `= 3;` `= true;` `= 4;`。
-- 云端 build + 512/1024 两档 game-test 见 PR 链接与 run。
+- 旧口径断言 / 文字零残留：全 `src` 与 `docs` 里搜不到任何把默认值钉在 0 / false / 1× 的断言或说明（`ProjectionMorph` 的「默认关」是正交开关，`PopulationCapTest` 的「speed 默认 0」是沙盘暂停档，都跟 `GameRules` 无关）。
+- **PR [#87](https://github.com/YuMo-233/worldbox/pull/87)**，run [48614934482](https://github.com/YuMo-233/worldbox/actions/runs/48614934482)：
+  - `build`（编译 + `:test` 单测）✅ 通过。
+  - `game-test` sandbox.size=512：**106/106 通过**，0 FAIL。
+  - `game-test` sandbox.size=1024：**106/106 通过**，0 FAIL。
+  - 新用例 batch `g512`（`defaults_are_three_true_four`）两档都 `PASS`。
+
+## 一个发现（未改，超出本工单范围）
+
+`GameRules.godToolsEnabled()` 这个访问器在 `src/main` 里**没有任何调用点**，只有测试在读。
+实际的上帝工具权限判走 `GodTools.allowed(op 等级)`。也就是说这个规则目前是「显示 / 存档项」，
+不拦功能；改成默认 `true` 只影响界面与存档，不会放开任何功能。要它真的生效得让
+`GodTools` / 指令层去读这条规则——那是另一件事，工单明确不许动玩法实现。
