@@ -165,7 +165,25 @@ diag_screen() { # port
     note "  [$port] state =$(raw_at "$port" /api/screen/state 300)"
     note "  [$port] ui    =$(raw_at "$port" /api/screen/ui 300)"
 }
-tap_at() { h_post "$1" /api/input/tap "{\"x\":$2,\"y\":$3}"; }
+tap_at() { # port x y
+    # 坐标必须是整数：/api/input/tap 的两个参数声明成 int，服务端用 BigDecimal.intValueExact()
+    # 强转，386.5 会被当场拒掉（"value 386.5 is not an int"）。而 hitbox 日志里的 cx/cy
+    # 是浮点，直接透传 ⇒ 每次点击都 400，应答又被调用方 >/dev/null 吞了 ⇒ 表现成
+    # 「点了没反应」（run 48439878908 两端开局全废在这里）。这里四舍五入，并把路由方式打出来。
+    local port=$1 x y resp mode
+    x=$(printf '%.0f' "$2"); y=$(printf '%.0f' "$3")
+    resp=$(h_post "$port" /api/input/tap "{\"x\":$x,\"y\":$y}" 2>/dev/null)
+    case "$resp" in
+        *'"mode":"hook"'*) mode=hook;;
+        *'"mode":"screen-event"'*) mode=screen-event;;
+        *'"mode":"screen"'*) mode=screen;;
+        *'"mode":"world"'*) mode=world;;
+        *'"ok":false'*|"") mode="失败：$(printf '%s' "${resp:-没有应答}" | head -c 120)";;
+        *) mode="?$(printf '%s' "$resp" | head -c 80)";;
+    esac
+    note "  [$port] tap($x,$y) → $mode"
+    printf '%s' "$resp"
+}
 key_on() { h_post "$1" /api/input/key "{\"key\":\"$2\"}"; }
 # 点一个文案命中 button 的控件
 click_text() { # port 文案 [type]

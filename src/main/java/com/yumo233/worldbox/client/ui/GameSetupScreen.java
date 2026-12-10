@@ -193,11 +193,16 @@ public class GameSetupScreen extends ApricityScreen {
         if (document == null || button != 0) {
             return false;
         }
-        String id = SetupHitTest.hit(hitBoxes(), guiX, guiY);
+        List<SetupHitTest.Box> boxes = hitBoxes();
+        String id = SetupHitTest.hit(boxes, guiX, guiY);
+        // 云端拍图只能看日志判「这一下到底点没点到」，所以每次点击留一行（命中/没命中、发没发出去）。
         if (id == null) {
+            LOGGER.info("[worldbox] 设置页点击 ({}, {}) 没命中，本帧可点区域 {} 个", fmt(guiX), fmt(guiY), boxes.size());
             return false;
         }
-        return activate(id);
+        boolean sent = activate(id);
+        LOGGER.info("[worldbox] 设置页点击 ({}, {}) 命中 {} 已发={}", fmt(guiX), fmt(guiY), id, sent);
+        return sent;
     }
 
     /** 本帧可点区域的屏幕矩形：全部可点按钮都用 {@code getBoundingClientRect()}，置灰/隐藏的不算。 */
