@@ -839,7 +839,7 @@ public final class NameplateRenderer {
                 NameplateLayout.scaleAlpha(0x66000000, alpha), BANNER_SLICES / 2);
         // 顶边王国色细条：牌上除了字还有一处王国色，三块牌一眼分得清是谁的
         bannerBand(quads, matrix, hw, hh, TIP, -hh, -hh + 2F, accent, 1);
-        int crestX = -hw + CREST_RADIUS;
+        float crestX = -hw + CREST_RADIUS;
         if (wearsAvatar(plate)) {
             // 首都与军牌：左端圆里是玩家皮肤头（下方 drawAvatars 贴），这里只保留一圈深色环，
             // 免得头像旁边露出王国色圆盘显得像「头像贴在纹章上」两层皮。

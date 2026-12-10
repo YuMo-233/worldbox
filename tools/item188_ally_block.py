@@ -273,6 +273,11 @@ def write_evidence(src, plate, out_dir, tag):
 
 # ---------------------------------------------------------------- 主流程
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--tsv", required=True, help="场景脚本产出的诊断 tsv（帧名 \\t 诊断行）")
     ap.add_argument("--shots", required=True, help="截图目录")
@@ -298,6 +303,7 @@ def main():
     fails = []
     fails_by = {}
     notes = []
+    measured = {"anchor": 0, "pixel": 0}
 
     def ok(msg, key="其它"):
         passes.append(msg)
@@ -358,13 +364,26 @@ def main():
         ally_slots = parse_slots(ally_line)
         ally_anchors = parse_anchors(ally_line)
 
-        # ② 按盟友数挑出目标牌：这一帧里只有一块牌的盟友数等于期望值
-        hits = [i for i in ally_counts if ally_counts[i] == expect_n]
-        if len(hits) != 1:
-            bad("[%s] 盟友数 = %d 的牌有 %d 块（要正好 1 块）；本帧读数 %s"
-                % (ally_name, expect_n, len(hits), ally_counts), "target")
+        # ② 挑目标牌：盟友数等于期望的那块。多块并列时（盟友是互相的 ⇒ 双方牌都出同样的格数）
+        # 取**屏幕中心最近**的那块 —— 机位就是对着这座城市拍的，它必然在画面正中；
+        # 只认「唯一」会在「两块牌都 n=1」这种合法的对称结盟上假红。
+        hits = [i for i in ally_counts if ally_counts[i] == expect_n and i in ally_rects]
+        info("[%s] 本帧盟友格数读数：%s（期望 %d 的有 %d 块）" % (ally_name, ally_counts, expect_n, len(hits)))
+        if not hits:
+            bad("[%s] 没有任何一块牌的盟友数 = %d（本帧读数 %s）" % (ally_name, expect_n, ally_counts), "target")
             continue
-        target = hits[0]
+        screen_w = screen_h = 0
+        try:
+            from PIL import Image as _Image
+            with _Image.open(shots / (ally_name + "-on.png")) as _im:
+                screen_w, screen_h = _im.size
+        except Exception:
+            pass
+        if screen_w > 0:
+            target = min(hits, key=lambda i: (ally_rects[i][1] + ally_rects[i][3] / 2.0 - screen_w / 2.0) ** 2
+                         + (ally_rects[i][2] + ally_rects[i][4] / 2.0 - screen_h / 2.0) ** 2)
+        else:
+            target = hits[0]
         plate = ally_rects.get(target)
         if plate is None:
             bad("[%s] 目标牌 #%s 没有牌面矩形" % (ally_name, target), "frames")
@@ -474,6 +493,7 @@ def main():
         # ④ 块起点 == 锚点右沿 + 2（锚点恒 18，不参与缩放）
         anchor = ally_anchors.get(target)
         if anchor:
+            measured["anchor"] += 1
             anchor_right_plate = (anchor[0] - plate_xywh[0] + anchor[2]) / u
             want_size = int(round(AVATAR_SIZE * u))
             if abs(anchor[2] - want_size) <= 1:
@@ -568,6 +588,7 @@ def main():
                                  max(s[1] + s[2] for s in slots) - min(s[1] for s in slots))
                         stats = crop_stats(ally_img, solo_img, union)
                         pair_out["cell_vs_solo"] = stats
+                        measured["pixel"] += 1
                         if stats and stats["changed_ratio"] >= MIN_CHANGED and stats["mean_abs"] >= MIN_MEAN_ABS:
                             ok("[%s] 块矩形像素差分达标：changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
                                % (ally_name, stats["changed_ratio"], MIN_CHANGED, stats["mean_abs"], MIN_MEAN_ABS))
@@ -595,9 +616,14 @@ def main():
                         info("[%s] 证据图没写成：%s" % (ally_name, exc))
 
     print("")
+    # 「必须真的量到」：没量到 ≠ 达标。旧产物没有这些读数，不能因为「没量到」就显示绿色。
+    if measured["anchor"] == 0:
+        bad("整轮没有任何目标牌报出「锚点头像」读数——锚点固定这件事没验到", "anchor")
+    if measured["pixel"] == 0:
+        bad("整轮没有任何目标牌量到块矩形像素差分——像素这一关没验到", "pixel")
     flags = {
         "①帧读数（含 GUI×1、同机位）": not fails_by.get("frames"),
-        "②目标牌按盟友数唯一": not fails_by.get("target"),
+        "②按盟友数挑出目标牌（并列时取画面中心那块）": not fails_by.get("target"),
         "③块几何==独立反算": not fails_by.get("geom"),
         "④等大方形+每行居中+上下对称": not fails_by.get("cells"),
         "⑤锚点固定（18 不缩放，块在它右边）": not fails_by.get("anchor"),
