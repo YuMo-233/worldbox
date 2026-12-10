@@ -38,8 +38,8 @@ else
   bad "G509a 有权限时面板不在场（读数为 ${A_READ:-空}）"
 fi
 A_BOXES=$(line_of "A 段命中框：")
-CAT_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*分类 \([0-9]*\) 条.*/\1/p')
-CELL_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*能力 \([0-9]*\) 条.*/\1/p')
+CAT_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*tab \([0-9]*\) 个.*/\1/p')
+CELL_N=$(printf '%s' "$A_BOXES" | sed -n 's/.*按钮 \([0-9]*\) 条.*/\1/p')
 if [ "${CAT_N:-0}" -ge 4 ] 2>/dev/null; then
   ok "G509b 四个分类 tab 都有命中框（分类 $CAT_N ≥ 4）"
 else
@@ -58,6 +58,13 @@ if [ -n "${RX:-}" ] && awk -v x="$RX" -v y="$RY" -v w="$RW" -v h="$RH" \
 else
   bad "G509d 面板根矩形量不出来或为零（实得 ${A_RECT:-空}）"
 fi
+# 面板宽度必须按「只排当前分类的按钮」收住：以前隐藏按钮仍占布局，12 个全排出来 = 536px，
+# 在 427 逻辑宽的视口里直接吃满半屏。修好后应该是 184（4 格 × 40 + 3 × 4 + 内边距描边）。
+if [ -n "${RW:-}" ] && awk -v w="$RW" 'BEGIN { exit !(w > 0 && w <= 200) }'; then
+  ok "G509e 面板宽度收住了（$RW ≤ 200，隐藏的分类按钮不占布局）"
+else
+  bad "G509e 面板宽度没收住（实得 ${RW:-空}，期望 0 < w ≤ 200）"
+fi
 
 echo "== G510 没权限时整块不显示（不画占位空面板） ==" | tee -a "$GATE_RESULT"
 B_READ=$(line_of "B 段面板读数：")
@@ -72,7 +79,7 @@ if [ "${B_DETACH:-0}" -ge 1 ] 2>/dev/null; then
 else
   bad "G510b 没有「已拆下」日志（实得 ${B_DETACH:-空}，期望 ≥ 1）"
 fi
-B_NEWBOX=$(line_of "B 段新打出的命中框条数 =" | sed 's/.*= *//')
+B_NEWBOX=$(line_of "B 段新打出的命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
 if [ "${B_NEWBOX:-1}" = "0" ]; then
   ok "G510c 拆掉之后不再打出任何命中框（$B_NEWBOX 条）"
 else

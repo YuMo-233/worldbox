@@ -982,6 +982,15 @@ body.form-hidden #selpanel {
     color: #9fb0c4;
 }
 
+/* .wb-hidden 在文件里比 .wb-god-cell / .wb-god-cat 早、特指度相同（都是类选择器），
+   而 .wb-god-cell 自己写了 display:flex，按后写的覆盖前写的，隐藏就失效 —— 12 个按钮会
+   全部占位，面板从 184px 被撑到 536px（12×40 + 11×4，云端实测）。所以这里补一条更高
+   特指度的隐藏规则，跟 .wb-log-row.wb-hidden 同一个先例。 */
+.wb-god-cell.wb-hidden,
+.wb-god-cat.wb-hidden {
+    display: none;
+}
+
 /* 回话行：动作成没成、为什么不成，全在这一行（沙盘里原版聊天层是关的，
    这是面板唯一回执通道） */
 .wb-god-msg {

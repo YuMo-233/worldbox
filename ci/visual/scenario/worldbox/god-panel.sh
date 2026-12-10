@@ -7,7 +7,7 @@
 #     那一行（GodActionService 每条动作都打一行，消息里带「点着 N 格」）。
 #
 # 权限怎么造：开局把上帝工具规则卡关成 false，于是「能不能用上帝工具」回到老门槛 op≥2，
-#           然后 /op @a 与 /deop @a 各走一遍。这样 hostUuid 快照走哪条路都不影响结果
+#           然后 /op <玩家名> 与 /deop <玩家名> 各走一遍（名字从日志里取，/op 不吃 @a）。这样 hostUuid 快照走哪条路都不影响结果
 #           （卡片开着时 allowed=host，deop 未必撤得掉；关着时 allowed=op，op/deop 是干净的开关）。
 #
 # 坐标：/api/input/tap 吃 GUI 缩放坐标（脚手架 CursorControl 那套才是物理像素），
@@ -158,10 +158,21 @@ else
   note "  玩家站到 ($CITY_X,$CITY_Z) 上方 12 格、pitch=90（面板放火的落点就在这座城上）"
 fi
 
+# 玩家名：/op 与 /deop 只认玩家名（不吃 @a 选择器：云端实测回「Unknown or incomplete command」）。
+# 名字从产品日志里取——「高度图发给 <名>」每进一次沙盘都会打，比写死可靠。
+player_name() {
+  local name
+  name=$(log_text | grep -oE '发给 [A-Za-z0-9_]+' | tail -1 | sed 's/^发给 //')
+  [ -z "$name" ] && name=$(log_text | grep -oE '快照发给了 [A-Za-z0-9_]+' | tail -1 | sed 's/^快照发给了 //')
+  printf '%s' "${name:-Dev}"
+}
+PLAYER=$(player_name)
+note "  玩家名（用于 op / deop）：$PLAYER"
+
 echo "== 断言 A：有权限时面板常驻显示（分类 + 能力按钮都在） =="
 srv '/worldbox game rule godToolsEnabled false'
 sleep 1
-srv '/op @a'
+srv "/op $PLAYER"
 sleep 1
 for i in $(seq 1 20); do
   log_text | grep -aq "god-hitbox cat-" && break
@@ -169,9 +180,9 @@ for i in $(seq 1 20); do
 done
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
-CATN=$(log_text | grep -ac 'god-hitbox cat-')
+CATN=$(log_text | grep -aoE 'god-hitbox cat-[a-z]+ ' | sort -u | wc -l | tr -d ' ')
 CELLN=$(log_text | grep -ac 'god-hitbox god-cell-')
-note "  A 段命中框：分类 $CATN 条、能力 $CELLN 条"
+note "  A 段命中框：不同分类 tab $CATN 个、能力按钮 $CELLN 条"
 if printf '%s' "$GOD_A" | grep -q "来源=AUI"; then
   note "PASS A 有权限时面板在场（来源=AUI）"
 else
@@ -197,7 +208,7 @@ fi
 
 echo "== 断言 B：没权限时整块不显示（同一机位对照） =="
 A_MARK=$(log_text | wc -l)
-srv '/deop @a'
+srv "/deop $PLAYER"
 sleep 1
 GOD_B=$(god_info)
 note "  B 段面板读数：$GOD_B"
@@ -218,7 +229,7 @@ note "  B 段「已拆下」日志条数 = $DETACH"
 shot "$OUT/god-panel-denied.png"
 
 echo "== 断言 C：从面板点一下真的放出了灾 =="
-srv '/op @a'
+srv "/op $PLAYER"
 sleep 1
 GOD_C=$(god_info)
 note "  C 段面板读数：$GOD_C"

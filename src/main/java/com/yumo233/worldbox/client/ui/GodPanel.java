@@ -300,7 +300,8 @@ public final class GodPanel {
                 continue;
             }
             Element cell = doc.getElementById(kind.htmlId());
-            addBox(kind.id(), cell);
+            // 命中框用页面 id：跟 DOM 同一串，云端脚本 grep 一眼对得上，不用背协议值
+            addBox(kind.htmlId(), cell);
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
         if (dump.equals(boxesDump)) {
@@ -345,7 +346,9 @@ public final class GodPanel {
             }
             return;
         }
-        GodActionKind kind = GodActionKind.fromId(id);
+        GodActionKind kind = id.startsWith("god-cell-")
+                ? GodActionKind.fromHtmlId(id)
+                : GodActionKind.fromId(id);
         if (kind == null) {
             return;
         }

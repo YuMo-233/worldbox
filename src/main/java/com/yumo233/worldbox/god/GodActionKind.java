@@ -121,4 +121,22 @@ public enum GodActionKind {
         }
         return null;
     }
+
+    /**
+     * 按页面按钮 id（{@link #htmlId()}）找；认不出来返回 {@code null}。
+     *
+     * <p>客户端命中框日志用的是这个 id（{@code god-hitbox god-cell-sculpt-raise …}），
+     * 跟页面上的 DOM id 同一串，云端脚本 {@code grep} 一眼就对得上；点击回来时再翻成枚举。</p>
+     */
+    public static GodActionKind fromHtmlId(String htmlId) {
+        if (htmlId == null) {
+            return null;
+        }
+        for (GodActionKind kind : values()) {
+            if (kind.htmlId().equals(htmlId)) {
+                return kind;
+            }
+        }
+        return null;
+    }
 }
