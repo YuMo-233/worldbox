@@ -219,6 +219,9 @@ public class GodDisasterGameTest {
         for (int day = 0; day < 5; day++) {
             SimHost.advance(server, 1);
             DisasterService.tick(server);
+            if (state.infected().isEmpty()) {
+                break; // 病人已见分晓（死 / 康复），plagueDay 从这天起不再跟着日数走
+            }
             GameTestSupport.check(state.plagueDay() == sim.day(),
                     "plagueDay 应走到 " + sim.day() + "，实际 " + state.plagueDay());
         }
