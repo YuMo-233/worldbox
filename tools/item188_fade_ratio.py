@@ -17,8 +17,12 @@
   2. 档位：`mid ≤ 0.75 × near`、`far ≤ 0.50 × near`（对应「60 格起淡、160 格最虚」）；
   3. 沙盘正交段（`05-ortho`）：`a = 1.00 ± 0.05`，俯瞰不衰减。
 
+`--expect flat` 是**改前基线**的另一套期望值：三档齐平（mid 差 ≤ 0.10、far/沙盘差 ≤ 0.15），
+并且 after 的判据在这份产物上必须不成立 —— 改前没有淡出代码，拿 after 判据跑它必然全红，
+但那是「没有周边功能」，不是产品缺陷，所以 before 只证「没有衰减」这一条。
+
 用法：
-    python tools/item188_fade_ratio.py --shots <shots 目录> [--tsv item188-diag.tsv]
+    python tools/item188_fade_ratio.py --shots <shots 目录> [--tsv item188-diag.tsv] [--expect fade|flat]
 退出码：0 = 全部成立；1 = 有档对不上；2 = 缺图 / 缺牌框 / 牌身像素太少。
 """
 
@@ -49,6 +53,12 @@ FAR_MAX_RATIO = 0.50
 MONOTONE_MARGIN = 0.02
 ORTHO_TOLERANCE = 0.05
 NEAR_MIN = 0.90
+
+# 改前对照（`--expect flat`）的容差：三档必须「差不多相等」，1.0 附近的浮点偏差给到
+# 0.10~0.15（这块用 mid/far 基准的偏差在真实改前产物上量到 2%~12%，同一套掩码下稳定）。
+MID_FLAT_TOL = 0.10
+FAR_FLAT_TOL = 0.15
+ORTHO_FLAT_TOL = 0.15
 
 
 def plate_box(tsv: str) -> dict[str, tuple[int, int, int, int]]:
@@ -98,6 +108,8 @@ def main() -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--shots", required=True, help="截图目录（含 <帧名>-on.png / -off.png）")
     parser.add_argument("--tsv", default=None, help="item188-diag.tsv（默认取截图目录下的）")
+    parser.add_argument("--expect", choices=["fade", "flat"], default="fade",
+                        help="fade = after 分支：越远越淡（默认）；flat = 改前基线：三档齐平（无衰减）")
     args = parser.parse_args()
 
     tsv = args.tsv or os.path.join(args.shots, "item188-diag.tsv")
@@ -140,8 +152,8 @@ def main() -> int:
     mid = measurements[MID][0]
     far = measurements[FAR][0]
     ortho = measurements[ORTHO][0]
-    print(f"== item188 整块牌淡出：同机位开/关混合比例（基准 C = 01-near 牌身 "
-          f"{np.round(base, 1).tolist()}）==")
+    print(f"== item188 整块牌：同机位开/关混合比例（期望 {'齐平 / 无衰减' if args.expect == 'flat' else '越远越淡'}；"
+          f"基准 C = 01-near 牌身 {np.round(base, 1).tolist()}）==")
     for frame in frames:
         value, count = measurements[frame]
         ratio = value / near if near > 0 else 0.0
@@ -155,6 +167,29 @@ def main() -> int:
     problems: list[str] = []
     if near < NEAR_MIN:
         problems.append(f"近景基准 a={near:.3f} < {NEAR_MIN:.2f}（01-near 应全实，机位没怼到城边？）")
+
+    if args.expect == "flat":
+        # 改前对照：**没有衰减**才是对的。三档（含沙盘）必须差不多相等，
+        # 并且 after 的淡出判据在这份产物上必须不成立，否则这条对照没意义。
+        if abs(mid - near) > MID_FLAT_TOL:
+            problems.append(f"中途档和近景不一致：{mid:.3f} 与 {near:.3f} 差 {abs(mid - near):.3f} "
+                            f"> {MID_FLAT_TOL}")
+        if abs(far - near) > FAR_FLAT_TOL:
+            problems.append(f"远景档和近景不一致：{far:.3f} 与 {near:.3f} 差 {abs(far - near):.3f} "
+                            f"> {FAR_FLAT_TOL}")
+        if abs(ortho - near) > ORTHO_FLAT_TOL:
+            problems.append(f"沙盘正交帧和近景不一致：{ortho:.3f} 与 {near:.3f} 差 "
+                            f"{abs(ortho - near):.3f} > {ORTHO_FLAT_TOL}")
+        if far <= near * FAR_MAX_RATIO:
+            problems.append(f"对照组竟然也淡了：远景 {far:.3f} 已低于近景的 {FAR_MAX_RATIO:.0%}"
+                            f"（{near * FAR_MAX_RATIO:.3f}），改前基线不该有衰减")
+        if problems:
+            print("【红】改前基线不该有衰减，但读数对不上齐平：" + "；".join(problems))
+            return 1
+        print(f"【绿】改前基线没有衰减：{near:.3f} / {mid:.3f} / {far:.3f} / 沙盘 {ortho:.3f} 齐平"
+              f"（after 判据在这份产物上不成立）")
+        return 0
+
     if not (mid <= near * MID_MAX_RATIO):
         problems.append(f"中途档没变淡：{mid:.3f} 高于近景 {near:.3f} 的 {MID_MAX_RATIO:.0%}")
     if not (far <= near * FAR_MAX_RATIO):
