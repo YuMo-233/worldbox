@@ -16,6 +16,7 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.ServerOpListEntry;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.block.Blocks;
@@ -392,13 +393,15 @@ public class GodDisasterGameTest {
         // 关卡：房主没 op 也不该能用，给了 op 才行（维持老口径）。
         GameService.setRule(server, "godToolsEnabled", "false");
         GameTestSupport.check(!GodPermissions.allowed(server, host), "关了卡，没 op 的房主也不该能用（维持 op≥2）");
-        server.getPlayerList().op(host.getGameProfile());
+        grantOp(server, host);
+        GameTestSupport.logLine("权限-给 op", "op=" + host.hasPermissions(HostGate.OP_LEVEL)
+                + " allowed=" + GodPermissions.allowed(server, host));
         GameTestSupport.check(GodPermissions.allowed(server, host), "关了卡，op 该能用");
         DisasterService.reset(server);
         server.getCommands().performPrefixedCommand(host.createCommandSourceStack().withSuppressedOutput(), command);
         GameTestSupport.logLine("权限-关卡的 op 放火", "火格 " + DisasterService.fireCells(server));
         GameTestSupport.check(DisasterService.fireCells(server) > 0, "关了卡，op 该放得起火");
-        server.getPlayerList().deop(host.getGameProfile());
+        revokeOp(server, host);
 
         GameSavedData.get(server).markDisastersDirty();
         cleanup(server);
@@ -546,9 +549,26 @@ public class GodDisasterGameTest {
         return probe;
     }
 
+    /**
+     * 把这名玩家提成 op（等级 4）。
+     *
+     * <p>不能只用 {@code PlayerList.op(profile)}：它对外发的是
+     * {@code server.getOperatorUserPermissionLevel()}，而 {@code GameTestServer} 把它写死成
+     * <b>0</b>（真服是 4），于是 {@code op()} 之后 {@code getProfilePermissions} 还是 0，
+     * {@code hasPermissions(2)} 仍然假 —— 那样就测不到「关卡维持 op≥2」这条老口径。
+     * 这里直接把 4 级写进 ops 表，等价于真实服务器上提 op 的效果。</p>
+     */
+    private static void grantOp(MinecraftServer server, ServerPlayer player) {
+        server.getPlayerList().getOps().add(new ServerOpListEntry(player.getGameProfile(), 4, false));
+    }
+
+    /** 收回 {@link #grantOp}。直接用 ops 表，不走 {@code deop()}（那条会先过 NeoForge 的权限事件）。 */
+    private static void revokeOp(MinecraftServer server, ServerPlayer player) {
+        server.getPlayerList().getOps().remove(player.getGameProfile());
+    }
+
     /** 脱离玩家列表的真 ServerPlayer：只挂内存连接，不走 placeNewPlayer（会触发 yumoai 推 payload）。 */
-    private static ServerPlayer detachedPlayer(MinecraftServer server, ServerLevel level, String name) {
-        GameProfile profile = new GameProfile(UUID.randomUUID(), name);
+    private static ServerPlayer detachedPlayer(MinecraftServer server, ServerLevel level, String name) {        GameProfile profile = new GameProfile(UUID.randomUUID(), name);
         CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         ServerPlayer player = new ServerPlayer(server, level, profile, cookie.clientInformation());
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
