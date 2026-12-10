@@ -4,6 +4,8 @@ import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Minecraft;
 
+import com.yumo233.worldbox.client.ui.GodPanel;
+
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.fml.ModList;
