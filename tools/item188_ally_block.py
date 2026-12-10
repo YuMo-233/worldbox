@@ -1,23 +1,22 @@
-#!/usr/bin/env python3
-"""Item 188 v3「盟友头像块」云端判据（块几何 + 位置 + 像素）。
+"""Item 188 v4「头像积木块」云端判据（块几何 + 位置 + 像素）。
 
 判什么（每一条都能被「把块挪个位置」弄红）：
 
   ① 帧读数齐全、GUI×1（设备像素 == GUI 像素，牌面矩形可直接当设备像素用）；
-  ② 目标牌上能画出盟友块，且盟友数就是期望的那个 n（本轮验 n=1 与 n=3）；
-  ③ 块几何：行/列/格边长/块宽/块高由 n **独立反算**（ceil(sqrt) + min(27, 36/max(r,c))），
-     与渲染器报的读数逐项相等；块起点 = 城牌 24 / 军牌 38 牌面像素。
+  ② 目标牌上能画出头像积木块，且盟友数就是期望的那个 n（本轮验 n=1 与 n=3）；
+  ③ 块几何：格数 m = 1 + 盟友数（首都/军牌，块里含城主格）或 m = 盟友数（普通城），
+     行/列/格边长/块宽/块高由 m **独立反算**（ceil(sqrt) + min(18, 36/max(r,c))），
+     与渲染器报的读数逐项相等；块起点 = 带城主格 4（原地顶替头像）/ 否则城 24、军 38 牌面像素。
   ④ 每格是等大方形（w == h == round(格边长 × u)）；同一行内相邻格紧贴无缝（间距正好一格）；
-     每行的左右留白相等（行中心 == 块中心）；块竖直中心 == 牌身竖直中心（上下对称凸出）。
-  ⑤ 块起点与**锚点头像**对得上：锚点右沿（换算回牌面像素）+ 2 == 块起点 —— 锚点恒 18 不参与缩放。
-  ⑥ 牌宽增量 == 块宽 + 块后空档（GAP=4）：证明「牌按块宽加宽、文字整体右移让位」。
-  ⑦ **像素定位**：块高 > 牌高（n=1 → 27、n=3 → 36 都高过 20），所以块必然凸出飘带上下沿。
-     在牌身上沿之上 / 下沿之下各取 5 设备像素的带，逐列统计「结盟前 vs 结盟后」的变化像素，
-     找出真正凸出来的那一列区段；它的左右沿必须落在渲染器报的块位置 ±4 设备像素内，
-     且只该有这一段（别处不许再冒出宽 ≥8 的凸出段）。这条判据完全不依赖渲染器自报的格子坐标，
-     是从画面上量出来的 —— 把块改成右对齐、或者塞回飘带体内，这里立刻红。
-  ⑧ 格矩形像素差分（沿用既有阈值：changed_ratio ≥ 0.35、mean_abs ≥ 8.0）高于同机位连拍噪声基线。
-  ⑨ 顺带出证据图：n=1 / n=3 各一张整牌裁图 + 一张 6 倍最近邻放大图（存 shots/，判据只存盘不回看）。
+     每行的左右留白相等（行中心 == 块中心）；块竖直中心 == 牌身竖直中心。
+  ⑤ 城主格边长 == 队友格边长，且城主格就是块的第 0 格（块起点，无错位）。
+  ⑥ 王冠角标落在城主格右上角范围内。
+  ⑦ 牌宽增量对得上：带城主格 = 块宽 − 18（块原地顶替头像），普通城 = 块宽 + 空档 4。
+  ⑧ **像素定位**（按行数分档）：1 行的块高 18 ≤ 牌高 20，嵌在飘带里**不量凸出**；
+     ≥2 行的块高 36 > 20，必然上下对称凸出，就在牌身上下沿之外各取 5 设备像素的带逐列量，
+     凸出段必须落在报的顶行 / 底行位置 ±4 设备像素内。
+  ⑨ 格矩形像素差分（沿用既有阈值：changed_ratio ≥ 0.35、mean_abs ≥ 8.0）高于同机位连拍噪声基线。
+  ⑩ 顺带出证据图：每对帧各一张整牌裁图 + 一张 6 倍最近邻放大图（存 shots/，判据只存盘不回看）。
 
 用法：
     python3 tools/item188_ally_block.py --tsv <diag.tsv> --shots <shots 目录> [--json] [--require]
@@ -40,15 +39,18 @@ from pathlib import Path
 
 # ---------------------------------------------------------------- 判据常量
 PLATE_H = 20.0            # NameplateLayout.PLATE_HEIGHT_PIXELS（牌高恒定 → 牌面像素 ↔ 设备像素的唯一桥）
-ALLY_CELL_BASE = 18       # NameplateLayout.ALLY_CELL_BASE_PIXELS（= 城主头像）
-ALLY_CELL_MAX = 27        # round(18 × 1.5)
+ALLY_CELL_BASE = 18       # 格边长基准 = 城主头像（AVATAR_SIZE_PIXELS），只缩不放
 ALLY_BLOCK_BOX = 36       # 2 × 18（最大占地：最多 2 列 × 2 行）
 MAX_ALLY_CELLS = 5        # 最多画 5 个头，再多补一格「+N」
-ALLY_BLOCK_TEXT_GAP = 4   # 块右沿到文字的空档（牌面像素）
+ALLY_BLOCK_TEXT_GAP = 4   # 块右沿到文字的空档（普通城：块排在纹章圆盘之后）
 TIP = 8.0                 # 飘带右端尖角
 RIGHT_PAD = 4.0
-AVATAR_X = 4              # 锚点头像左沿（牌面像素）
+AVATAR_X = 4              # 块起点（带城主格时块原地顶替头像）
 AVATAR_SIZE = 18
+TEXT_START = 24.0         # 城牌文字起点（无块 / 0 盟友）
+ARMY_TEXT_START = 38.0    # 军牌文字起点（军旗 24..36 之后）
+LEADER_GAP = TEXT_START - (AVATAR_X + AVATAR_SIZE)   # 带城主格的块右沿 → 下一个东西 = 2
+CROWN_TOL = 2             # 王冠角标贴城主格右上角的容差（设备像素）
 
 MIN_CHANGED = 0.35        # 与 item188_ally_band.py 同值，不放宽
 MIN_MEAN_ABS = 8.0
@@ -76,21 +78,40 @@ CELLS_RE = re.compile(r"盟友格\s+([^，]*)")
 BLOCK_RE = re.compile(r"盟友块\s+([^，]*)")
 SLOTS_RE = re.compile(r"盟友格位\s+([^，]*)")
 ANCHOR_RE = re.compile(r"锚点头像\s+([^，]*)")
+CROWN_RE = re.compile(r"王冠角标\s+([^，]*)")
 
 
 # ---------------------------------------------------------------- 几何（独立反算）
-def block_geometry(ally_count):
-    """照口径独立反算块几何：返回 (rows, cols, cell, block_w, block_h, cells, overflow)。"""
+def block_geometry(ally_count, leader):
+    """照口径独立反算块几何。
+
+    返回 (rows, cols, cell, block_w, block_h, cells, overflow, leader_cells)：
+    {m = 城主格 + 画出来的盟友格 + 「+N」角标格}，{cell = min(18, 36 / max(rows, cols))}。
+    """
     count = max(0, ally_count)
     cells = min(count, MAX_ALLY_CELLS)
     overflow = count - MAX_ALLY_CELLS if count > MAX_ALLY_CELLS else 0
-    slots = cells + (1 if overflow > 0 else 0)
+    ldr = 1 if leader else 0
+    badge = 1 if overflow > 0 else 0
+    slots = ldr + cells + badge
     if slots <= 0:
-        return 0, 0, 0, 0, 0, 0, 0
+        return 0, 0, 0, 0, 0, 0, 0, 0
     cols = int(math.ceil(math.sqrt(slots)))
     rows = int(math.ceil(slots / float(cols)))
-    cell = min(ALLY_CELL_MAX, ALLY_BLOCK_BOX // max(rows, cols))
-    return rows, cols, cell, cols * cell, rows * cell, cells, overflow
+    cell = min(ALLY_CELL_BASE, ALLY_BLOCK_BOX // max(rows, cols))
+    return rows, cols, cell, cols * cell, rows * cell, cells, overflow, ldr
+
+
+def block_start(kind_mark, leader):
+    """块起点（牌面像素）：带城主格时原地顶替头像（4），否则排在左端装饰之后（城 24 / 军 38）。"""
+    if leader:
+        return AVATAR_X
+    return ARMY_TEXT_START if kind_mark == "军" else TEXT_START
+
+
+def gap_after_block(leader):
+    """块右沿到下一个东西的空档（牌面像素）。"""
+    return LEADER_GAP if leader else ALLY_BLOCK_TEXT_GAP
 
 
 def slot_offsets(rows, cols, cell, block_w, slots):
@@ -155,6 +176,15 @@ def parse_slots(line):
 def parse_anchors(line):
     out = {}
     for body in seg(ANCHOR_RE, line).split():
+        m = re.match(r"#(\d+)=(-?\d+),(-?\d+),(-?\d+)$", body)
+        if m:
+            out[m.group(1)] = tuple(int(m.group(i)) for i in range(2, 5))
+    return out
+
+
+def parse_crowns(line):
+    out = {}
+    for body in seg(CROWN_RE, line).split():
         m = re.match(r"#(\d+)=(-?\d+),(-?\d+),(-?\d+)$", body)
         if m:
             out[m.group(1)] = tuple(int(m.group(i)) for i in range(2, 5))
@@ -303,7 +333,7 @@ def main():
     fails = []
     fails_by = {}
     notes = []
-    measured = {"anchor": 0, "pixel": 0}
+    measured = {"anchor": 0, "crown": 0, "pixel": 0}
 
     def ok(msg, key="其它"):
         passes.append(msg)
@@ -363,6 +393,7 @@ def main():
         ally_blocks = parse_blocks(ally_line)
         ally_slots = parse_slots(ally_line)
         ally_anchors = parse_anchors(ally_line)
+        ally_crowns = parse_crowns(ally_line)
 
         # ② 挑目标牌：盟友数等于期望的那块。多块并列时（盟友是互相的 ⇒ 双方牌都出同样的格数）
         # 取**屏幕中心最近**的那块 —— 机位就是对着这座城市拍的，它必然在画面正中；
@@ -394,25 +425,33 @@ def main():
         ok("[%s] 目标牌 #%s 盟友数 = %d，牌面 %d,%d %dx%d"
            % ((ally_name, target, expect_n) + plate_xywh), "target")
 
-        # 块几何：渲染器报的六个数 vs 独立反算
-        rows, cols, cell, block_w, block_h, cells, overflow = block_geometry(expect_n)
+        # 块几何：渲染器报的六个数 vs 独立反算。
+        # v4 口径：块 = 城主格 + 盟友格，m = 1 + 画出来的盟友数（首都/军牌）或 = 盟友数（普通城）。
+        leader = (plate[0] == "军") or plate[5]
+        pair_out["leader"] = leader
+        rows, cols, cell, block_w, block_h, cells, overflow, ldr = block_geometry(expect_n, leader)
         reported = ally_blocks.get(target)
         if not reported:
             bad("[%s] 诊断行没有「盟友块 #%s=行,列,格边长,块宽,块高,起点」读数" % (ally_name, target), "geom")
         else:
             want = (rows, cols, cell, block_w, block_h)
             if tuple(reported[:5]) == want:
-                ok("[%s] 块几何 %s = 反算值（%dx%d 格，边长 %d，块 %dx%d）"
-                   % ((ally_name, list(reported[:5]), rows, cols, cell, block_w, block_h)), "geom")
+                ok("[%s] 块几何 %s = 反算值（%d 格 → %dx%d，边长 %d，块 %dx%d）"
+                   % ((ally_name, list(reported[:5]), ldr + cells + (1 if overflow else 0),
+                       rows, cols, cell, block_w, block_h)), "geom")
             else:
                 bad("[%s] 块几何读数 %s ≠ 反算值 %s"
                     % (ally_name, list(reported[:5]), list(want)), "geom")
             start_x = reported[5]
-            want_start = 24 if plate[0] == "城" else 38
+            want_start = block_start(plate[0], leader)
             if start_x == want_start:
-                ok("[%s] 块起点 %d 牌面像素（%s牌：左端装饰之后）" % (ally_name, start_x, plate[0]), "geom")
+                ok("[%s] 块起点 %d 牌面像素（%s牌：%s）"
+                   % (ally_name, start_x, plate[0],
+                      "原地顶替头像" if leader else "左端装饰之后"), "geom")
             else:
-                bad("[%s] 块起点 %d ≠ %d 牌面像素" % (ally_name, start_x, want_start), "geom")
+                bad("[%s] 块起点 %d ≠ %d 牌面像素（%s牌，%s）"
+                    % (ally_name, start_x, want_start, plate[0],
+                       "带城主格" if leader else "无城主格"), "geom")
             pair_out["block"] = list(reported)
 
         # u 由牌高推出：牌面投到屏幕上正好占 20 个牌面像素
@@ -424,13 +463,13 @@ def main():
         if not slots:
             bad("[%s] 诊断行没有「盟友格位 #%s=…」逐格矩形读数" % (ally_name, target), "cells")
         else:
-            want_slots = cells + (1 if overflow > 0 else 0)
+            want_slots = ldr + cells + (1 if overflow > 0 else 0)
             if len(slots) == want_slots:
-                ok("[%s] 逐格读数 %d 格（头像 %d + 角标 %d）"
-                   % (ally_name, len(slots), cells, overflow))
+                ok("[%s] 逐格读数 %d 格（城主 %d + 头像 %d + 角标 %d）"
+                   % (ally_name, len(slots), ldr, cells, overflow))
             else:
-                bad("[%s] 逐格读数 %d 格 ≠ %d（头像 %d + 角标 %d）"
-                    % (ally_name, len(slots), want_slots, cells, overflow), "cells")
+                bad("[%s] 逐格读数 %d 格 ≠ %d（城主 %d + 头像 %d + 角标 %d）"
+                    % (ally_name, len(slots), want_slots, ldr, cells, overflow), "cells")
             sizes = sorted({s[2] for s in slots})
             if len(sizes) == 1 and abs(sizes[0] - device_cell) <= 1:
                 ok("[%s] 每格等大方形：边长 %d 设备像素（≈ %d 牌面像素 × u，u 由整数牌高反推带取整）"
@@ -491,29 +530,47 @@ def main():
                     % (ally_name, (min_y + max_y) / 2.0, plate_center_y), "cells")
             pair_out["slots"] = [list(s) for s in slots]
 
-        # ④ 块起点 == 锚点右沿 + 2（锚点恒 18，不参与缩放）
+        # ⑤ 城主格 = 块的第 0 格：边长与队友格等大、位置就是块起点
         anchor = ally_anchors.get(target)
         if anchor:
             measured["anchor"] += 1
-            anchor_right_plate = (anchor[0] - plate_xywh[0] + anchor[2]) / u
-            want_size = int(round(AVATAR_SIZE * u))
-            if abs(anchor[2] - want_size) <= 1:
-                ok("[%s] 锚点头像边长 %d 设备像素（恒 18 牌面像素，不参与缩放）"
-                   % (ally_name, anchor[2]))
+            leader_x = plate_xywh[0] + int(round(start_x * u)) if reported else None
+            if abs(anchor[2] - device_cell) <= 1:
+                ok("[%s] 城主格边长 %d 设备像素 == 队友格边长 %d（所有格等大）"
+                   % (ally_name, anchor[2], device_cell))
             else:
-                bad("[%s] 锚点头像边长 %d ≠ %d（锚点被缩小/放大了）"
-                    % (ally_name, anchor[2], want_size), "anchor")
-            if abs(anchor_right_plate + 2 - (reported[5] if reported else 24)) <= 1.5:
-                ok("[%s] 块起点 = 锚点右沿 + 2（锚点右沿 %.1f 牌面像素）"
-                   % (ally_name, anchor_right_plate))
+                bad("[%s] 城主格边长 %d != 队友格边长 %d（城主格没跟块等大）"
+                    % (ally_name, anchor[2], device_cell), "anchor")
+            if leader_x is not None and abs(anchor[0] - leader_x) <= 1:
+                ok("[%s] 城主格就是块的第 0 格（块起点 %s 牌面像素，无错位）"
+                   % (ally_name, start_x))
             else:
-                bad("[%s] 块起点 %s ≠ 锚点右沿 + 2（锚点右沿 %.1f）"
-                    % (ally_name, reported[5] if reported else "?", anchor_right_plate), "anchor")
+                bad("[%s] 城主格左沿 %s != 块起点 %s"
+                    % (ally_name, anchor[0] if reported else "?", leader_x if reported else "?"), "anchor")
             pair_out["anchor"] = list(anchor)
         else:
-            info("[%s] 这块牌不是首都/军牌，没有锚点头像（锚点口径由单测钉死）" % ally_name)
+            info("[%s] 这块牌不是首都/军牌，没有城主格（城主格口径由单测钉死）" % ally_name)
 
-        # ⑤ 牌宽增量 == 块宽 + GAP
+        # ⑥ 王冠角标落在城主格右上角范围内（不飘到盟友格上）
+        crown = ally_crowns.get(target)
+        if crown and anchor:
+            measured["crown"] += 1
+            inside = (crown[0] >= anchor[0] - CROWN_TOL and crown[1] >= anchor[1] - CROWN_TOL
+                      and crown[0] + crown[2] <= anchor[0] + anchor[2] + CROWN_TOL
+                      and crown[1] + crown[2] <= anchor[1] + anchor[2] + CROWN_TOL)
+            corner = (abs((crown[0] + crown[2]) - (anchor[0] + anchor[2])) <= CROWN_TOL
+                      and abs(crown[1] - anchor[1]) <= CROWN_TOL)
+            if inside and corner:
+                ok("[%s] 王冠角标 %s 贴在城主格右上角范围内"
+                   % (ally_name, list(crown)))
+            else:
+                bad("[%s] 王冠角标 %s 不在城主格 %s 的右上角范围内"
+                    % (ally_name, list(crown), list(anchor)), "crown")
+            pair_out["crown"] = list(crown)
+        elif anchor:
+            info("[%s] 这块牌不是首都，没有王冠角标" % ally_name)
+
+        # ⑦ 牌宽增量：带城主格 = 块宽 − 18（原地顶替头像），普通城 = 块宽 + 空档 4
         solo_rect = None
         solo_center = (plate_xywh[0] + plate_xywh[2] / 2.0, plate_xywh[1] + plate_xywh[3] / 2.0)
         best = None
@@ -528,23 +585,29 @@ def main():
         else:
             solo_rect = best[2]
             delta = plate_xywh[2] - solo_rect[3]
-            want_delta = int(round((block_w + ALLY_BLOCK_TEXT_GAP) * u)) if block_w else 0
-            if abs(delta - want_delta) <= 2:
-                ok("[%s] 牌宽增量 %d 设备像素 = 块宽 %d + 空档 %d（牌按块加宽、文字整体右移）"
-                   % (ally_name, delta, block_w, ALLY_BLOCK_TEXT_GAP))
+            delta = plate_xywh[2] - solo_rect[3]
+            if block_w and leader:
+                want_delta = int(round((block_w - AVATAR_SIZE) * u))
+                formula = "块宽 %d − 头像 %d（块原地顶替头像）" % (block_w, AVATAR_SIZE)
             else:
-                bad("[%s] 牌宽增量 %d ≠ 块宽+空档 %d 设备像素（solo %dx%d → ally %dx%d）"
-                    % (ally_name, delta, want_delta, solo_rect[3], solo_rect[4],
+                want_delta = int(round((block_w + ALLY_BLOCK_TEXT_GAP) * u)) if block_w else 0
+                formula = "块宽 %d + 空档 %d（块排在纹章圆盘之后）" % (block_w, ALLY_BLOCK_TEXT_GAP)
+            if abs(delta - want_delta) <= 2:
+                ok("[%s] 牌宽增量 %d 设备像素 = %s（文字整体右移让位）"
+                   % (ally_name, delta, formula))
+            else:
+                bad("[%s] 牌宽增量 %d != %d 设备像素（%s；solo %dx%d -> ally %dx%d）"
+                    % (ally_name, delta, want_delta, formula, solo_rect[3], solo_rect[4],
                        plate_xywh[2], plate_xywh[3]), "width")
-            pair_out["width_delta"] = delta
             pair_out["width_delta_expect"] = want_delta
 
             if plate_xywh[3] != solo_rect[4]:
                 info("[%s] 牌高 %d → %d（飘带高度应恒定 20 牌面像素）" % (ally_name, solo_rect[4], plate_xywh[3]))
 
-            # ⑥ 像素：凸出定位 + 格矩形差分 + 连拍噪声
-            if block_h <= PLATE_H:
-                info("[%s] 块高 %d ≤ 牌高 %d，没有凸出可量" % (ally_name, block_h, PLATE_H))
+            # ⑧ 像素：凸出定位（按行数分档）+ 格矩形差分 + 连拍噪声
+            if rows <= 1:
+                info("[%s] 块只有 1 行（高 %d ≤ 牌高 %d），嵌在飘带里不凸出，本档不量凸出"
+                     % (ally_name, block_h, PLATE_H))
             else:
                 try:
                     ally_img = load_rgb(shots / (ally_name + "-on.png"))
@@ -622,7 +685,9 @@ def main():
     print("")
     # 「必须真的量到」：没量到 ≠ 达标。旧产物没有这些读数，不能因为「没量到」就显示绿色。
     if measured["anchor"] == 0:
-        bad("整轮没有任何目标牌报出「锚点头像」读数——锚点固定这件事没验到", "anchor")
+        bad("整轮没有任何目标牌报出「锚点头像」读数——城主格这件事没验到", "anchor")
+    if measured["crown"] == 0:
+        bad("整轮没有任何目标牌报出「王冠角标」读数——王冠落点这件事没验到", "crown")
     if measured["pixel"] == 0:
         bad("整轮没有任何目标牌量到块矩形像素差分——像素这一关没验到", "pixel")
     flags = {
@@ -630,10 +695,11 @@ def main():
         "②按盟友数挑出目标牌（并列时取画面中心那块）": not fails_by.get("target"),
         "③块几何==独立反算": not fails_by.get("geom"),
         "④等大方形+每行居中+上下对称": not fails_by.get("cells"),
-        "⑤锚点固定（18 不缩放，块在它右边）": not fails_by.get("anchor"),
-        "⑥牌宽增量=块宽+空档": not fails_by.get("width"),
-        "⑦像素凸出定位（画面上量出来）": not fails_by.get("protrude"),
-        "⑧格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
+        "⑤城主格边长==队友格边长、且就是块的第 0 格": not fails_by.get("anchor"),
+        "⑥王冠角标落在城主格右上角": not fails_by.get("crown"),
+        "⑦牌宽增量对得上（城主格 / 普通城两套口径）": not fails_by.get("width"),
+        "⑧像素凸出定位（≥2 行才量，画面上量出来）": not fails_by.get("protrude"),
+        "⑨格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
     }
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
     out["checks"] = flags

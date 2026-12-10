@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Item 188 v3「盟友头像块」云端判据（薄壳）：判据本体全在 tools/item188_ally_block.py，
+# Item 188 v4「头像积木块」云端判据（薄壳）：判据本体全在 tools/item188_ally_block.py，
 # 这里只负责「文件齐不齐 + 装 pillow + 跑判据 + 写报告」。
 #
 # 判据要的东西（两对帧，各三张 PNG + 一行诊断）：
-#   01-dev-solo / 03-dev-ally     Dev 的城：结盟前 0 格 → 结盟后 1 格
-#   02-alex-solo / 04-alex-ally   Alex 的城：结盟前 0 格 → 结盟后 3 格
+#   01-dev-solo / 03-dev-ally     Dev 的城：结盟前 0 盟友 → 结盟后 1 盟友（块 2 格 = 城主 + 盟友，1×2）
+#   02-alex-solo / 04-alex-ally   Alex 的城：结盟前 0 盟友 → 结盟后 3 盟友（块 4 格，2×2）
 # 每对同机位、同世界时间，所以「结盟前 vs 结盟后」的差就是盟友块本身。
 #
 # 同一个脚本也要能吃**旧产物**（PR #86 那版右对齐小格带的图与诊断行）：把帧名换掉即可，
@@ -12,7 +12,7 @@
 #   VB_SHOT_DIR=<解包目录>/shots VB_DIAG_TSV=<解包目录>/shots/item188-ally-diag.tsv \
 #   VB_PAIRS="01-solo:02-ally 01-solo:02-ally" VB_EXPECT="1,3" \
 #   bash ci/visual/scenario/worldbox/item188-ally-gate.sh
-# 旧产物上必须判红（没有块几何/逐格读数、牌宽增量只有一格 11、块没凸出飘带），
+# 旧产物上必须判红（没有块几何/逐格读数、块起点还是 24 不是 4、牌宽增量只有一格 11、块没凸出飘带），
 # 这是「格子是不是真画成了新块」唯一说得清的对照。
 set +e
 
