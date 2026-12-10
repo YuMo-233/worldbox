@@ -137,6 +137,9 @@ public class GameSetupUiGameTest {
         ServerPlayer host = godReferee(server, sandbox, "host");
         ServerPlayer guest = detachedPlayer(server, sandbox, "guest");
 
+        // 本条只测「人数不足不误开局」：野生部落显式关掉，否则默认档（2026-12-10 起 3）
+        // 会在开跑时补三个野生王国，下面「剩余国家应是 2」就变成五个。
+        check(dispatch(host, "rule", "wildAiPolities", "0").ok(), "把野生部落改成 0 应成功");
         check(dispatch(host, "start", "", "").ok(), "点「开始」应成功");
         // start 会按「在线玩家」拍名单快照；GameTest 里的假玩家不在玩家列表里，这里显式补上，
         // 模拟「两个人都在线」。

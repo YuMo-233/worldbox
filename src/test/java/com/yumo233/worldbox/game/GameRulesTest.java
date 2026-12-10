@@ -18,14 +18,14 @@ class GameRulesTest {
         assertEquals(100, rules.settleMinDistance());
         assertEquals(4, rules.marchSpeedBlocksPerDay());
         assertEquals(60, rules.maxGameMinutes());
-        assertEquals(1, rules.globalSpeed());
+        assertEquals(4, rules.globalSpeed());
     }
 
     @Test
-    void wild_ai_and_god_tools_default_off() {
+    void wild_ai_and_god_tools_default_on() {
         GameRules rules = new GameRules();
-        assertEquals(0, rules.wildAiPolities(), "野生 AI 默认必须是 0");
-        assertFalse(rules.godToolsEnabled(), "上帝工具默认必须是关");
+        assertEquals(3, rules.wildAiPolities(), "野生 AI 默认必须是 3");
+        assertTrue(rules.godToolsEnabled(), "上帝工具默认必须是开");
     }
 
     /** 第十项规则 warPrepDays：默认 5，范围 3~7，不是 mapLocked（开局后能改）。 */
@@ -62,11 +62,11 @@ class GameRulesTest {
         GameRules.Result wild = rules.set(GameRules.Field.WILD_AI_POLITIES, "99");
         assertFalse(wild.ok());
         assertTrue(wild.message().contains("0~8"));
-        assertEquals(0, rules.wildAiPolities());
+        assertEquals(3, rules.wildAiPolities());
 
         GameRules.Result speed = rules.set(GameRules.Field.GLOBAL_SPEED, "3");
         assertFalse(speed.ok());
-        assertEquals(1, rules.globalSpeed());
+        assertEquals(4, rules.globalSpeed());
     }
 
     /**
