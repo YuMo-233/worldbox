@@ -345,7 +345,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/health"):
             self._send(200, {"status": "ok", "slots_idle": 1})
         elif self.path.startswith("/props"):
-            self._send(200, {"model_path": "stub"})
+            # yumoai 的 VisionCapability.parseProps 只看 modalities.vision：
+            # 没这个字段就当「老引擎不支持视觉」→ 拍照降级成纯文字，image 块根本不会发出来。
+            # 桩要验的就是「照片真的上去了」，所以这里必须自报能看图。
+            self._send(200, {"model_path": "stub", "modalities": {"vision": True}})
         else:
             self._send(404, {"error": "not found"})
 

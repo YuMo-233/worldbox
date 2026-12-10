@@ -212,6 +212,8 @@ enter_world() {
     srv "/worldbox setup three $SEED"
     sleep 3
     srv '/worldbox sim tick 40'
+    # 速度钉在 1 倍：读数里的「- 速度：」才有数字（0 是「已暂停」，门禁 03c 要的是数字）
+    srv '/worldbox sim speed 1'
     sleep 3
     srv '/execute in worldbox:sandbox run time set 6000'
     srv '/execute in worldbox:sandbox run weather clear'
