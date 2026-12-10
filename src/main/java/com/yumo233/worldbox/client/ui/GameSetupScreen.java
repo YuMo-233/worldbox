@@ -219,10 +219,23 @@ public class GameSetupScreen extends ApricityScreen {
 
     private void addBox(List<SetupHitTest.Box> boxes, String id) {
         Element element = document.getElementById(id);
+        boolean queried = false;
+        if (element == null) {
+            // ApricityUI 的 id 索引是一张 HashMap，重挂子树时条目会被摘掉、又不保证放回来，
+            // 于是「页面上明明看得见按钮，getElementById 却查不到」——命中框会当场塌成个位数，
+            // 云端点击就全落在空处（run 48443813969 的两端开局卡死在这）。退回走树查询，
+            // 元素只要还在树上就找得到。
+            element = document.querySelector("#" + id);
+            queried = true;
+        }
         if (element == null || element.isDisabled()) {
             return;
         }
         Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect != null && queried) {
+            LOGGER.info("[worldbox] 设置页命中框补查 id={} x={} y={} w={} h={}",
+                    id, fmt(rect.x), fmt(rect.y), fmt(rect.width), fmt(rect.height));
+        }
         if (rect == null) {
             return;
         }
