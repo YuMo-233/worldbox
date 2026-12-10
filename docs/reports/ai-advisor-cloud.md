@@ -1010,3 +1010,68 @@ fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零
   `📜 … 5 天后（第 56 天）开战`、`K=5 == warPrepDays=5`、`公告当天 51 + 5 = 第 56 天 == N`；`55 天 0 次 / 56 天 3 次`。**被宣战门槛拒不许绕**：点确认前公告 0 条。
 - **G480 diff 白名单**：成立。本轮相对 `origin/master` 只动 `build.gradle`（yumoai 1.1.10）、`.github/workflows/build.yml`（`YUMOAI_REF` + 制品牌本读法）、
   `ci/visual/scenario/worldbox/**`（场景与判据自检）、`docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+
+## 城策真变（run23 → run24）：快照从「策扩张」变成「策征兵」，判据 PASS 14 / FAIL 0
+
+这一节补的是 Item 181 最后一条口径：**「说全改征兵城策，城策真变」**。和宣战那条（`docs/reports/ai-advisor-cloud.md` 上面 run22，看板上已改定 G485~G489）是两回事，本节的门禁号从 **G490** 起。判据只认服务端快照读数 + 工具成功回执，模型嘴上说「改好了」不算。两个 run 都是同一条派发命令，分支 `YuMo-233/ai-city-policy`，从 master `e0a9b14` 拉出：
+
+```
+gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/ai-city-policy \
+  -f scene=worldbox/ai-city-policy \
+  -f prep_script=ci/visual/scenario/worldbox/prep-real-engine.sh \
+  -f gate_script=ci/visual/scenario/worldbox/ai-city-policy-gate.sh \
+  -f seed=20261206 -f timeout_minutes=90
+```
+
+- **run23**（首跑，如实记红）：<https://github.com/YuMo-233/worldbox/actions/runs/48520489414>（head `8e684e3`，10:00:42Z → 10:16:13Z，15 分 31 秒）。
+  25 步里 24 success，唯一红 `22 判据脚本（调用方）`，gate **PASS 13 / FAIL 1**。红的只有 A2「没有 `/worldbox game status` 读数」——
+  **我新判据自己的读数键没对上**（场景只 `log_reply`，没写 `[/worldbox game status]` 读数键），不是产品问题；`对局阶段 -> RUNNING` 那条已 PASS。
+  产品结论在 run23 其实已经成立：快照 `#1 … 策扩张` → `#1 … 策征兵`，`set_city_policy 成功回执 1 条`。
+- **run24**（修读面后复跑，全绿）：<https://github.com/YuMo-233/worldbox/actions/runs/48563296530>（head `6e51516`，14:03:48Z → 14:12:32Z，8 分 44 秒）。
+  分段：环境准备 34.1 s、构建 58.3 s、客户端启动 16.5 s、**拍图 387.4 s**、收尾 3.2 s、总 499.5 s；场景自己记 `总用时 388s`。
+  25 步**全 success**（含 `22 判据脚本（调用方）`），**gate PASS 14 / FAIL 0**，失败步骤数 0，`场景结论：所有关键步骤都跑完`。
+
+### 判据逐条（run24 的 `ai-city-policy-gate.txt`）
+
+| 段 | 读数 | 结果 |
+|---|---|---|
+| A1 真引擎（G490） | `[14:06:10] … [yumoai-ai] 启动引擎：…/yumoai-ai/bin/llama-server.exe -m …/qwen3.5-4b-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 11434 … -c 8192 -ngl 99 -t 2 …`；`model loaded` 1 行；`stub-model` 0 命中 | PASS 3/3 |
+| A2 真开局（G491） | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`（14:06:07）；客户端日志 `game status：阶段：RUNNING（进行中） 第 1 局 · 第 1 天 … 选点进度：已选 1/1 王国：4 个（野生 AI 3 个）… warPrepDays=5`；落子 `512 512`（`投部落成功：Dev → 王国 #1「Dev」城 #1「Dev的城」立起来了 @512,512 人口 60；铺了 2660 格`）；目标城号 `#1` | PASS 3/3 |
+| A3 快照真变（G492） | 改前 `#1 Dev的城 国1 @512,512 人口62 等级2 粮325 幸福52 科技4 兵6 墙1 策扩张`；改后 `#1 Dev的城 国1 @512,512 人口266 等级3 粮5538 幸福100 科技813 兵39 墙2 策征兵`；前后不同，两行原文都能在 `client.log` 里 `grep -aF` 找到 | PASS 4/4 |
+| A4 参谋真动手（G493） | `参谋调用工具 set_city_policy` 1 次；`工具 set_city_policy 结束：成功（已把 1 座城改成征兵：#1）` 1 条、失败 0；`计划节点出现 no`（没交卡，直接调工具）；模型另调 `query_polity` 自查，回执原文里也带 `城策 征兵` | PASS 2/2 |
+| A5 截图 | `01-chat-reply.png` 115675 B nonblack 1.0000；`03-city-policy.png` 115671 B nonblack 1.0000；`02-plan-card.png` 没生成（没交卡，只记不判） | PASS 2/2 |
+| A6 场景没替模型改（G494） | 场景脚本剔除整行注释后零命中 `/worldbox city policy`；改城策只能出自参谋工具 | PASS 1/1 |
+
+模型那轮原话：`#1 城策已改成征兵。当前确认：#1 Dev的城，兵 15，城策 征兵。`（用时 113 s）。
+热身 81 s 回复「我是你的参谋，帮你打江山。」。模型自己补查的第二条独立佐证：
+`[14:08:57] … 工具 query_polity 结束：成功（#1 Dev：城 11，总兵 44，首都 #1；城：#1 Dev的城 人口 101 兵 15 城策 征兵 墙 1；城：…）`。
+**走的是直接调 `set_city_policy` 路线，没交计划卡**——和「PlanConfirm.Stashed 只 permits SendMail/ReplyMail、城策没有暂存态」的产品事实吻合，
+所以 A4 认的是工具成功回执，不拿「已按计划执行」硬凑。
+
+### run23 为什么红、改了什么（判据一条没放水）
+
+1. **A2 读键**：新判据从读数文件找 `[/worldbox game status]`，run23 场景只写 `log_reply`、没写这个键 → `[FAIL] 没有「/worldbox game status」读数`。
+   修复（`6e51516`）：阶段判定改读**客户端日志里服务端自己那条** `[worldbox] game status：阶段：RUNNING（进行中）…`，来源比场景转述更硬；场景也补了一条机读读数键。语义不变（仍必须是真开局 RUNNING），源从「场景转述」换成「服务端原文」。
+2. **落子检测抢读**：run23 读数写「全部候选都被拦」，但 `client.log` 明明白白有第一点 `512 512` 的 `投部落成功`。同 run21 A3 的服务端异步落盘时序：
+   `before=$(count_log …)` 紧跟比较，读早了一拍。改成每个候选后轮询 12 秒等日志出现；run24 一次命中 `落子点 512 512`，`失败步骤数 0`。
+3. **两处 cosmetic**：步骤 3 标题原用单引号，`#${TARGET_ID}` 被打成字面量，改双引号；run23 步骤 3 因模型气泡收尾慢记过一次 `[FAIL] 260s 没等到本轮收尾`（工具其实已成功），run24 113 s 一次收尾，场景自记 `失败步骤数 0`。这个数不进 gate，判据从未看它。
+
+改完本机 `bash -n` 双脚本通过，`ai-city-policy-gate-selftest.sh` 五套 fixture 复跑 **PASS 7 / FAIL 0**（green / plan 期望 exit 0；nomutate / stuboridle / fabricated 期望 exit 1 且分别 ≥4 / ≥4 / 2 条 FAIL）；
+本机零 JVM，所有构建与视觉都在 GitHub Actions 上跑。
+
+### 与门禁 G490~G494 的对应
+
+- **G490 真引擎**：成立。`llama-server.exe` + 真 GGUF `qwen3.5-4b-instruct-Q4_K_M.gguf`，`model loaded` 1 行，全日志 `stub-model` 0 命中。
+- **G491 真开局**：成立。真 `game start` + 单人落子 `512 512` → `对局阶段 -> RUNNING`，`game status` 服务端原文阶段 `RUNNING（进行中）`、选点 `已选 1/1`、目标城号 `#1`。
+- **G492 城策快照真变**：成立。`sim city list` 服务端快照 `策扩张` → `策征兵`，前后两行原文都能在 `client.log` 里找到，不是模型自述。
+- **G493 参谋真动手**：成立。`set_city_policy` 调用 1 次、成功回执 1 条且写明「已把 1 座城改成征兵：#1」、失败回执 0；模型另用 `query_polity` 自查回执也带「城策 征兵」。
+- **G494 不许场景自己改**：成立。场景脚本零命中 `/worldbox city policy`；城策只由参谋工具改。
+
+### 产物与还没解决的
+
+- 两轮产物只存盘、没 Read 回看图片：`.tmp-run23/art/worldbox/ai-city-policy/`、`.tmp-run24/art/worldbox/ai-city-policy/`
+  （`ai-city-policy-gate.txt`、`ai-city-policy-readings.txt`、`client.log`、`timing.txt`、`png-stats.txt`、`shots/`）。这些是云端 artifact 的本地下载，不入库。
+- `02-plan-card.png` 两轮都没有：模型直接调工具，不交计划卡；按判据只记不判，不强行要求它交卡。
+- `步骤 0 进世界后 sim info` 仍为空（同 run22 的已知限制，沙盘阶段这版读数取不到，后面靠 `sim tick:` / `game status` 行兜住）。
+- 场景 diff 白名单（`git diff --stat origin/master...HEAD` 当时基于 `e0a9b14`）：只新增 `ci/visual/scenario/worldbox/ai-city-policy.sh`、
+  `ai-city-policy-gate.sh`、`ai-city-policy-gate-selftest.sh` 三个文件，没碰 `advisor/`、`sim/`、`net/`、`game/`；加上本节报告后 `docs/reports/**`。
