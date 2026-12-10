@@ -17,7 +17,7 @@
 
 **「0 分钟」不出现**：`maxGameMinutes` 的 0 档明细是「（不限时）/ (no limit)」，不是「0 分钟」。
 
-明细是**注解**不是数值重点：颜色 `#a3adb8`（饱和度 21，与卡里说明文字同一灰系），字号与标题同级（9px / 大档 13px）—— 不撑卡头行高。排版钉的是**底边**（`.wb-card-head { align-items: flex-end }`）：明细底边与标题底边差 ≤ 1 逻辑 px。为什么要钉底边而不是基线：标题的文字住在自己的 `<translation>` 子元素里，ApricityUI 的 `Flex.baselineFromCrossStart` 对这类元素取不到 TextNode（`Text.resolveElementTextContent` 的 builder 是空的），基线退化成整个盒子高，跟自身带文字的明细正好错 2px —— 改用 `flex-end` 绕开这条，两项同字号同行高时底边就是文字底边。
+明细是**注解**不是数值重点：颜色 `#a3adb8`（饱和度 21，与卡里说明文字同一灰系），字号比标题**矮一档**（9px 标题配 8px 明细、13px 标题配 12px 明细）—— 一眼看出是注解，也不撑卡头行高。排版钉的是**底边**（`.wb-card-head { align-items: flex-end }`）：明细盒子更矮，但底边与标题底边差 ≤ 1 逻辑 px。为什么要钉底边而不是基线：标题的文字住在自己的 `<translation>` 子元素里，ApricityUI 的 `Flex.baselineFromCrossStart` 对这类元素取不到 TextNode（`Text.resolveElementTextContent` 的 builder 是空的），基线退化成整个盒子高，跟自身带文字的明细正好错 2px —— 改用 `flex-end` 绕开这条。
 
 状态行也改了：原来把 `已改 ` + `field.key` + ` = ` 直接糊给玩家（截图里是「已改 godToolsEnabled = true」），现在用字段的中文短名与开/关：「已改：上帝工具 = 开」。`GameRules.Field` 加第三参 `label`（世界大小 / 世界种子 / 开局人口 / 最短建城距离 / 行军速度 / 野外部落 / 这局打多久 / 游戏速度 / 上帝工具 / 备战天数），**不是协议字段**：协议与 `summary()` 仍走 `key` + `display`，新加的 `displayLabel` 只给状态行用。
 
@@ -29,9 +29,9 @@
 | `GameSetupScreen.java` | `paintCards` 按视口高选字号档（`<300` 用 9px，否则 13px，与 `hud.css` 的 `@media(min-height:300px)` 同一口径），写入 `detail-<fieldKey>`；删掉右侧黄色标签的写入 |
 | `game/GameRules.java` | `Field` 加中文短名 `label`；`set()` 的状态行改成「已改：<短名> = <值>」，开关类写开/关（`displayLabel`）；`display()` 与协议不动 |
 | `setup.html` | 每卡由「标题 + `.wb-card-val`」改成「标题（`title-<fieldKey>`）+ 明细（`detail-<fieldKey>`）」；游戏速度卡只有标题 |
-| `hud.css` | `.wb-card-val` 整块换成 `.wb-card-detail`（灰色注解 `#a3adb8`、`nowrap` + 省略号兜底）；`.wb-card-head` 由 `align-items: baseline` 改成 `flex-end`；`.wb-card-name` 加 `flex:0 0 auto` |
+| `hud.css` | `.wb-card-val` 整块换成 `.wb-card-detail`（灰色注解 `#a3adb8`、字号比标题矮一档 8px/12px、`nowrap` + 省略号兜底）；`.wb-card-head` 由 `align-items: baseline` 改成 `flex-end`；`.wb-card-name` 加 `flex:0 0 auto` |
 | `zh_cn.json` / `en_us.json` | 各加 20 个键（19 档明细 + `detail.fallback`），括号直接写进译文（中文全角、英文半角）；随后删掉 `detail.globalSpeed.1/2/4/8` 四条 |
-| `HudResources.java` | `UI_VERSION` **11 → 12 → 13**（v12 换卡头结构，v13 改底边对齐、去掉游戏速度的明细节点、颜色换灰） |
+| `HudResources.java` | `UI_VERSION` **11 → 12 → 13 → 14**（v12 换卡头结构；v13 改底边对齐、去掉游戏速度的明细节点、颜色换灰；v14 明细字号矮一档） |
 | 单测 | 新增 `SetupCardDetailTest`；`GameSetupPageTest` 的 id 清单改成 `title-*` / `detail-*`、断 `val-*` 与 `detail-globalSpeed` 都不存在、断兜底与灰字；`GameRulesTest` 断状态行写人话 |
 | 云端工装 | 新增 `ci/visual/scenario/worldbox/setup-cards.sh`（场景）与 `setup-cards-gate.sh`（判据） |
 

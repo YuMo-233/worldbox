@@ -91,6 +91,20 @@ public final class SetupPresets {
 
     public static final int LARGE_FONT_PX = 13;
 
+    /**
+     * 明细比标题再矮一档（9 → 8 / 13 → 12），与 {@code hud.css} 里 {@code .wb-card-detail}
+     * 的 8px / {@code @media (min-height:300px)} 的 12px 对齐。主人 2026-12-10 定「矮一点」：
+     * 明细是注解，字号必须明显小于标题。
+     */
+    public static final int SMALL_DETAIL_FONT_PX = 8;
+
+    public static final int LARGE_DETAIL_FONT_PX = 12;
+
+    /** 明细字号：跟着卡头的标题档走，永远比标题小一档。 */
+    public static int detailFontPx(int titleFontPx) {
+        return titleFontPx >= LARGE_FONT_PX ? LARGE_DETAIL_FONT_PX : SMALL_DETAIL_FONT_PX;
+    }
+
     /** 两档的分界视口高，与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛。 */
     public static final int LARGE_TIER_MIN_HEIGHT = 300;
 
@@ -196,7 +210,7 @@ public final class SetupPresets {
     public static double cardHeadWidth(String fieldKey, String value, int fontPx, Phrase phrase) {
         return textWidth(cardTitle(fieldKey, phrase), fontPx)
                 + HEAD_GAP
-                + textWidth(cardDetail(fieldKey, value, phrase), fontPx);
+                + textWidth(cardDetail(fieldKey, value, phrase), detailFontPx(fontPx));
     }
 
     /** 该字号档下的卡头可用宽。 */
@@ -217,12 +231,13 @@ public final class SetupPresets {
     public static String cardDetailFitted(String fieldKey, String value, int fontPx, double maxWidth,
                                           Phrase phrase) {
         double titleWidth = textWidth(cardTitle(fieldKey, phrase), fontPx) + HEAD_GAP;
+        int detailFontPx = detailFontPx(fontPx);
         String detail = cardDetail(fieldKey, value, phrase);
-        if (titleWidth + textWidth(detail, fontPx) <= maxWidth) {
+        if (titleWidth + textWidth(detail, detailFontPx) <= maxWidth) {
             return detail;
         }
         String tight = detail.replace(" × ", "×");
-        if (titleWidth + textWidth(tight, fontPx) <= maxWidth) {
+        if (titleWidth + textWidth(tight, detailFontPx) <= maxWidth) {
             return tight;
         }
         return halfWidthParens(tight);

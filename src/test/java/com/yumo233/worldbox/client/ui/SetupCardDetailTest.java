@@ -232,18 +232,44 @@ class SetupCardDetailTest {
     @Test
     void overlong_detail_degrades_in_the_order_the_ticket_asks_for() throws IOException {
         SetupPresets.Phrase zh = phrase("zh_cn");
+        int detailPx = SetupPresets.detailFontPx(SetupPresets.SMALL_FONT_PX);
         String full = SetupPresets.cardDetail("worldSize", "1024", zh);
+        String tight = "（1024×1024）";
+        String half = "(1024×1024)";
         assertTrue(full.contains("1024 × 1024"), "正常形态保留 × 两侧空格：" + full);
 
-        // 卡头可用宽卡到只够一半：先去掉 × 两侧空格
+        // 三档宽度都用明细自己那一档字号量（明细比标题小一号）
         double titleWidth = SetupPresets.textWidth(SetupPresets.cardTitle("worldSize", zh), 9) + 4;
-        double tightWidth = titleWidth + SetupPresets.textWidth("（1024×1024）", 9);
-        String step1 = SetupPresets.cardDetailFitted("worldSize", "1024", 9, tightWidth + 1, zh);
-        assertEquals("（1024×1024）", step1, "第一档退让是去掉 × 两侧空格");
+        double fullWidth = titleWidth + SetupPresets.textWidth(full, detailPx);
+        double tightWidth = titleWidth + SetupPresets.textWidth(tight, detailPx);
+        double halfWidth = titleWidth + SetupPresets.textWidth(half, detailPx);
+        assertTrue(tightWidth < fullWidth, "紧凑版必须比原版窄，否则退让链断在第一档");
+        assertTrue(halfWidth < tightWidth, "半角括号必须比全角窄，否则退让链断在第二档");
 
-        // 再窄一点：括号换半角
-        String step2 = SetupPresets.cardDetailFitted("worldSize", "1024", 9,
-                titleWidth + SetupPresets.textWidth("(1024×1024)", 9) + 1, zh);
-        assertEquals("(1024×1024)", step2, "第二档退让是把全角括号换半角");
+        // 卡到「原版放不下、紧凑版放得下」之间：先去掉 × 两侧空格
+        assertEquals(tight, SetupPresets.cardDetailFitted("worldSize", "1024", 9,
+                (fullWidth + tightWidth) / 2, zh), "第一档退让是去掉 × 两侧空格");
+
+        // 再窄一点（紧凑版放不下、半角放得下）：括号换半角
+        assertEquals(half, SetupPresets.cardDetailFitted("worldSize", "1024", 9,
+                (tightWidth + halfWidth) / 2, zh), "第二档退让是把全角括号换半角");
+    }
+
+    @Test
+    void detail_font_is_one_tier_smaller_than_the_title() throws IOException {
+        // 主人 2026-12-10 定「明细矮一点」：明细字号必须严格小于标题，不是「不超过」
+        assertEquals(8, SetupPresets.detailFontPx(SetupPresets.SMALL_FONT_PX), "小档 9px 标题配 8px 明细");
+        assertEquals(12, SetupPresets.detailFontPx(SetupPresets.LARGE_FONT_PX), "大档 13px 标题配 12px 明细");
+        for (int titlePx : new int[] {SetupPresets.SMALL_FONT_PX, SetupPresets.LARGE_FONT_PX}) {
+            assertTrue(SetupPresets.detailFontPx(titlePx) < titlePx,
+                    titlePx + "px 的标题必须配更小的明细，实际 " + SetupPresets.detailFontPx(titlePx) + "px");
+        }
+        // 卡头宽度模型也得用明细自己那一档量，否则明细缩了宽度还按旧的算
+        SetupPresets.Phrase zh = phrase("zh_cn");
+        double expected = SetupPresets.textWidth(SetupPresets.cardTitle("worldSize", zh), 9) + 4
+                + SetupPresets.textWidth(SetupPresets.cardDetail("worldSize", "1024", zh),
+                        SetupPresets.detailFontPx(9));
+        assertEquals(expected, SetupPresets.cardHeadWidth("worldSize", "1024", 9, zh), 1e-9,
+                "卡头宽 = 标题(9px) + 4 + 明细(8px)");
     }
 }

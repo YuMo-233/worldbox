@@ -104,11 +104,23 @@ class GameSetupPageTest {
         assertTrue(!css.contains(".wb-card-val"), "hud.css 还留着 .wb-card-val 的死样式");
     }
 
-    /** 取某条选择器的第一个规则块（基档那份；媒体查询里的覆盖在后面）。 */
+    /** 取某条选择器的第一个规则块（基档那份）。 */
     private static String ruleBlock(String css, String selector) {
         int at = css.indexOf(selector + " {");
         assertTrue(at >= 0, "hud.css 里找不到 " + selector + " 的规则块");
         return css.substring(at, css.indexOf('}', at) + 1);
+    }
+
+    /** 大档媒体查询（视口高 ≥ 300px）里某选择器的规则块。 */
+    private static String mediaRuleBlock(String css, String selector) {
+        int media = css.indexOf("@media (min-height: 300px)");
+        int second = css.indexOf("@media (min-height: 300px)", media + 1);
+        assertTrue(second >= 0, "hud.css 里找不到大档的媒体查询");
+        int regionEnd = css.indexOf("@media (max-width: 400px)", second);
+        String region = css.substring(second, regionEnd < 0 ? css.length() : regionEnd);
+        int at = region.indexOf(selector + " {");
+        assertTrue(at >= 0, "大档媒体查询里找不到 " + selector + " 的规则块");
+        return region.substring(at, region.indexOf('}', at) + 1);
     }
 
     private static int px(String ruleBlock, String property) {
@@ -127,11 +139,12 @@ class GameSetupPageTest {
     }
 
     /**
-     * 明细跟标题钉的是**底边**，且是灰色的注解。
+     * 明细跟标题钉的是**底边**，且是灰色的注解、字号明显比标题小一档。
      *
      * <p>标题的文字住在自己的 {@code <translation>} 子元素里，ApricityUI 算这一项的基线会退化成
-     * 整个盒子高，跟自身带文字的明细差一截，所以靠 {@code baseline} 对不齐；两项同字号同行高时
-     * {@code flex-end} 就等于把文字底边钉在一起。明细字号不许超过标题，否则会把卡头行高撑起来。</p>
+     * 整个盒子高，跟自身带文字的明细差一截，所以靠 {@code baseline} 对不齐；改成 {@code flex-end}
+     * 把两个盒子的底边钉在一起——明细比标题矮一档（9→8 / 13→12），盒子更矮，但底边仍是同一条线，
+     * 所以既不撑卡头行高、底边也对齐。字号必须严格小于标题（{@code <}，不是 {@code <=}）。</p>
      */
     @Test
     void card_detail_pins_the_bottom_edge_and_stays_a_grey_annotation() throws IOException {
@@ -140,14 +153,17 @@ class GameSetupPageTest {
         assertTrue(head.contains("align-items: flex-end"),
                 "卡头要对齐底边（align-items: flex-end），实际：" + head);
 
-        String detail = ruleBlock(css, ".wb-card-detail");
-        String name = ruleBlock(css, ".wb-card-name");
-        int detailPx = px(detail, "font-size");
-        int namePx = px(name, "font-size");
-        assertTrue(detailPx <= namePx,
-                "明细字号 " + detailPx + "px 不许超过标题 " + namePx + "px，否则会撑高卡头");
+        // 两档都断：小档在基档，大档在 @media (min-height:300px) 里
+        int smallDetail = px(ruleBlock(css, ".wb-card-detail"), "font-size");
+        int smallTitle = px(ruleBlock(css, ".wb-card-name"), "font-size");
+        assertTrue(smallDetail < smallTitle, "小档明细字号必须严格小于标题（明细 " + smallDetail
+                + "px 标题 " + smallTitle + "px），否则看不出注解、也撑高卡头");
+        int largeDetail = px(mediaRuleBlock(css, ".wb-card-detail"), "font-size");
+        int largeTitle = px(mediaRuleBlock(css, ".wb-card-name"), "font-size");
+        assertTrue(largeDetail < largeTitle, "大档明细字号必须严格小于标题（明细 " + largeDetail
+                + "px 标题 " + largeTitle + "px），否则看不出注解、也撑高卡头");
 
-        int[] rgb = hexColor(detail);
+        int[] rgb = hexColor(ruleBlock(css, ".wb-card-detail"));
         int saturation = Math.max(rgb[0], Math.max(rgb[1], rgb[2])) - Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
         assertTrue(saturation <= 24, "明细要灰色注解（饱和度 " + saturation + " > 24），实际 #"
                 + String.format("%02x%02x%02x", rgb[0], rgb[1], rgb[2]));
