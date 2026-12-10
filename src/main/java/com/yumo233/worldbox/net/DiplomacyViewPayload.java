@@ -29,6 +29,8 @@ import net.minecraft.resources.ResourceLocation;
  * @param alliances    我参加的联盟
  * @param truces       我身上的停战期，每项一句人话（如「与「乙国」停战到第 12 天」）
  * @param pendingInbox 还没答复的信有几封（AI 参谋的主动汇报用这个数比对增量）
+ * @param vassals      我是宗主的那些政体（名字 + 兵力 + 城数）
+ * @param suzerain     我的宗主；独立时为 {@code null}
  */
 public record DiplomacyViewPayload(
         int polityId,
@@ -40,7 +42,9 @@ public record DiplomacyViewPayload(
         List<AllianceView> alliances,
         List<TargetView> targets,
         List<String> truces,
-        int pendingInbox) implements CustomPacketPayload, MailboxView {
+        int pendingInbox,
+        List<VassalView> vassals,
+        SuzerainView suzerain) implements CustomPacketPayload, MailboxView {
 
     /** 一封信的界面视图。 */
     public record MailView(
@@ -61,8 +65,23 @@ public record DiplomacyViewPayload(
             implements MailboxView.Alliance {
     }
 
-    /** 可以寄信的对象（写信区那几行，点一下就把编号填进输入框）。 */
-    public record TargetView(int polityId, String name) {
+    /**
+     * 可以寄信的对象（写信区那几行，点一下就把编号填进输入框）。
+     *
+     * <p>{@code stanceOrdinal} 是 {@code DiplomacyPanelModel.StanceLabel} 的序号：中立 / 宣战 /
+     * 停战 / 盟友 / 我是其宗主 / 我为其附庸。{@code blockedByPolityId} 非 0 表示「已被这个国附庸」，
+     * 不能再对它提附庸要求 —— 玩家在面板上就能看见，不必等寄出去被服务端拒。</p>
+     */
+    public record TargetView(int polityId, String name, int stanceOrdinal, int troops, int cities,
+                             int blockedByPolityId, String blockedByName) {
+    }
+
+    /** 「我的附庸」栏一行。 */
+    public record VassalView(int polityId, String name, int troops, int cities) {
+    }
+
+    /** 「我的宗主」栏；独立时整份包里 {@code suzerain == null}。 */
+    public record SuzerainView(int polityId, String name) {
     }
 
     public static final CustomPacketPayload.Type<DiplomacyViewPayload> TYPE =
@@ -78,6 +97,8 @@ public record DiplomacyViewPayload(
     /** 写信对象最多列几个（面板上写不下更多）。 */
     public static final int TARGET_LIMIT = 8;
     public static final int TRUCE_LIMIT = 8;
+    /** 附庸栏最多列几个（与 {@code DiplomacyPanelModel.VASSAL_LIMIT} 同口径）。 */
+    public static final int VASSAL_LIMIT = 8;
     public static final int MEMBER_LIMIT = 16;
     public static final int NAME_LIMIT = 32;
     public static final int NOTE_LIMIT = 64;
@@ -91,6 +112,8 @@ public record DiplomacyViewPayload(
         alliances = cleanAlliances(alliances);
         targets = cleanTargets(targets);
         truces = copyStrings(truces);
+        vassals = cleanVassals(vassals);
+        suzerain = cleanSuzerain(suzerain);
         polityId = Math.max(0, polityId);
         pendingInbox = Math.max(0, pendingInbox);
     }
@@ -98,7 +121,7 @@ public record DiplomacyViewPayload(
     /** 没有王国 / 还没开局时的空视图。 */
     public static DiplomacyViewPayload empty(String message) {
         return new DiplomacyViewPayload(0, 0L, false, message, List.of(), List.of(), List.of(),
-                List.of(), List.of(), 0);
+                List.of(), List.of(), 0, List.of(), null);
     }
 
     private static MailView clean(MailView mail) {
@@ -143,12 +166,36 @@ public record DiplomacyViewPayload(
         }
         List<TargetView> out = new ArrayList<>(Math.min(values.size(), TARGET_LIMIT));
         for (TargetView value : values) {
-            out.add(new TargetView(Math.max(0, value.polityId()), cut(value.name(), NAME_LIMIT)));
+            out.add(new TargetView(Math.max(0, value.polityId()), cut(value.name(), NAME_LIMIT),
+                    value.stanceOrdinal(), Math.max(0, value.troops()), Math.max(0, value.cities()),
+                    Math.max(0, value.blockedByPolityId()), cut(value.blockedByName(), NAME_LIMIT)));
             if (out.size() >= TARGET_LIMIT) {
                 break;
             }
         }
         return List.copyOf(out);
+    }
+
+    private static List<VassalView> cleanVassals(List<VassalView> values) {
+        if (values == null) {
+            return List.of();
+        }
+        List<VassalView> out = new ArrayList<>(Math.min(values.size(), VASSAL_LIMIT));
+        for (VassalView value : values) {
+            out.add(new VassalView(Math.max(0, value.polityId()), cut(value.name(), NAME_LIMIT),
+                    Math.max(0, value.troops()), Math.max(0, value.cities())));
+            if (out.size() >= VASSAL_LIMIT) {
+                break;
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static SuzerainView cleanSuzerain(SuzerainView value) {
+        if (value == null || value.polityId() <= 0) {
+            return null;
+        }
+        return new SuzerainView(value.polityId(), cut(value.name(), NAME_LIMIT));
     }
 
     private static List<String> copyStrings(List<String> values) {
@@ -181,6 +228,8 @@ public record DiplomacyViewPayload(
         writeAlliances(buf, payload.alliances);
         writeTargets(buf, payload.targets);
         writeStringList(buf, payload.truces, TEXT_LIMIT, TRUCE_LIMIT);
+        writeVassals(buf, payload.vassals);
+        writeSuzerain(buf, payload.suzerain);
     }
 
     private static void writeTargets(FriendlyByteBuf buf, List<TargetView> targets) {
@@ -191,7 +240,35 @@ public record DiplomacyViewPayload(
             TargetView target = targets.get(i);
             buf.writeVarInt(target.polityId());
             buf.writeUtf(target.name(), NAME_LIMIT);
+            buf.writeVarInt(target.stanceOrdinal());
+            buf.writeVarInt(target.troops());
+            buf.writeVarInt(target.cities());
+            buf.writeVarInt(target.blockedByPolityId());
+            buf.writeUtf(target.blockedByName(), NAME_LIMIT);
         }
+    }
+
+    private static void writeVassals(FriendlyByteBuf buf, List<VassalView> vassals) {
+        int size = Math.min(vassals.size(), VASSAL_LIMIT);
+        buf.writeVarInt(size);
+        for (int i = 0; i < size; i++) {
+            VassalView vassal = vassals.get(i);
+            buf.writeVarInt(vassal.polityId());
+            buf.writeUtf(vassal.name(), NAME_LIMIT);
+            buf.writeVarInt(vassal.troops());
+            buf.writeVarInt(vassal.cities());
+        }
+    }
+
+    private static void writeSuzerain(FriendlyByteBuf buf, SuzerainView suzerain) {
+        // 独立国没有宗主：写一个 false，别写 0 号王国（读侧还得再判一次）。
+        if (suzerain == null) {
+            buf.writeBoolean(false);
+            return;
+        }
+        buf.writeBoolean(true);
+        buf.writeVarInt(suzerain.polityId());
+        buf.writeUtf(suzerain.name(), NAME_LIMIT);
     }
 
     private static DiplomacyViewPayload read(FriendlyByteBuf buf) {
@@ -205,17 +282,37 @@ public record DiplomacyViewPayload(
         List<AllianceView> alliances = readAlliances(buf);
         List<TargetView> targets = readTargets(buf);
         List<String> truces = readStringList(buf, TEXT_LIMIT, TRUCE_LIMIT);
+        List<VassalView> vassals = readVassals(buf);
+        SuzerainView suzerain = readSuzerain(buf);
         return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
-                alliances, targets, truces, pendingInbox);
+                alliances, targets, truces, pendingInbox, vassals, suzerain);
     }
 
     private static List<TargetView> readTargets(FriendlyByteBuf buf) {
         int count = readCount(buf, TARGET_LIMIT);
         List<TargetView> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            out.add(new TargetView(buf.readVarInt(), buf.readUtf(NAME_LIMIT)));
+            out.add(new TargetView(buf.readVarInt(), buf.readUtf(NAME_LIMIT), buf.readVarInt(),
+                    buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readUtf(NAME_LIMIT)));
         }
         return out;
+    }
+
+    private static List<VassalView> readVassals(FriendlyByteBuf buf) {
+        int count = readCount(buf, VASSAL_LIMIT);
+        List<VassalView> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            out.add(new VassalView(buf.readVarInt(), buf.readUtf(NAME_LIMIT), buf.readVarInt(),
+                    buf.readVarInt()));
+        }
+        return out;
+    }
+
+    private static SuzerainView readSuzerain(FriendlyByteBuf buf) {
+        if (!buf.readBoolean()) {
+            return null;
+        }
+        return new SuzerainView(buf.readVarInt(), buf.readUtf(NAME_LIMIT));
     }
 
     private static void writeMails(FriendlyByteBuf buf, List<MailView> mails) {

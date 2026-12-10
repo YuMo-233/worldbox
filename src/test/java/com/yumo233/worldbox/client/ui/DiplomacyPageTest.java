@@ -37,24 +37,29 @@ class DiplomacyPageTest {
         String[] ids = {
                 // 壳与状态
                 "diplomacy", "ui-day", "ui-pending", "ui-role", "ui-msg", "ui-keyhint",
+                // 我的宗主 / 我的附庸（item 216）
+                "ui-suzerain",
                 // 写信 / 答复
                 "ui-type", "type-prev", "ui-send", "input-target", "input-note",
         };
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "diplomacy.html 缺元素 id=" + id);
         }
-        // 固定行池：每边 8 行、联盟/停战各 3 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
+        // 固定行池：每边 8 行、附庸/联盟/停战各 8 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
         for (int i = 0; i < 8; i++) {
             for (String prefix : new String[] {"inbox-row-", "inbox-line-", "inbox-accept-",
-                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-"}) {
+                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-",
+                    "vassal-line-"}) {
                 assertTrue(html.contains("id=\"" + prefix + i + "\""), "缺行池元素 id=" + prefix + i);
             }
         }
-        for (int i = 0; i < 3; i++) {
+        // item 216：联盟与停战不再是 3 行硬上限
+        for (int i = 0; i < 8; i++) {
             assertTrue(html.contains("id=\"alliance-line-" + i + "\""), "缺联盟行 alliance-line-" + i);
             assertTrue(html.contains("id=\"truce-line-" + i + "\""), "缺停战行 truce-line-" + i);
         }
         assertTrue(!html.contains("id=\"inbox-row-8\""), "行池多出来的行没有代码去填，别扩到 8 行以上");
+        assertTrue(!html.contains("id=\"alliance-line-8\""), "联盟行池别超过 DiplomacyScreen 的 ALLIANCE_ROWS");
     }
 
     @Test

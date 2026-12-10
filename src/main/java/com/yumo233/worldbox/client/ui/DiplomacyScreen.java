@@ -18,6 +18,7 @@ import com.yumo233.worldbox.client.DiplomacyKeys;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.DiplomacyActionPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
+import com.yumo233.worldbox.sim.DiplomacyPanelModel;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 
@@ -46,10 +47,11 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 模板路径（和 {@link HudResources} 的解压目录对齐）。 */
     public static final String PATH = "worldbox/hud/diplomacy.html";
 
-    /** 每边固定几行：沿用本仓的行池做法，不动态建 DOM。 */
+    /** 每边固定几行：沿用本仓的行池做法，不动态建 DOM（item 216 起附庸/联盟/停战各放宽到 8 行）。 */
     private static final int ROWS = 8;
-    private static final int ALLIANCE_ROWS = 3;
-    private static final int TRUCE_ROWS = 3;
+    private static final int VASSAL_ROWS = 8;
+    private static final int ALLIANCE_ROWS = 8;
+    private static final int TRUCE_ROWS = 8;
 
     /** 二次确认的窗口：5 秒（20 tick/秒）。 */
     private static final long CONFIRM_WINDOW_TICKS = 100L;
@@ -431,11 +433,13 @@ public class DiplomacyScreen extends ApricityScreen {
         String[] inboxLines = new String[ROWS];
         String[] outboxLines = new String[ROWS];
         String[] targetLines = new String[ROWS];
+        String[] vassalLines = new String[VASSAL_ROWS];
         String[] allianceLines = new String[ALLIANCE_ROWS];
         String[] truceLines = new String[TRUCE_ROWS];
         Arrays.fill(inboxLines, "");
         Arrays.fill(outboxLines, "");
         Arrays.fill(targetLines, "");
+        Arrays.fill(vassalLines, "");
         Arrays.fill(allianceLines, "");
         Arrays.fill(truceLines, "");
         Arrays.fill(inboxIds, 0L);
@@ -447,6 +451,7 @@ public class DiplomacyScreen extends ApricityScreen {
         String pendingText;
         String roleText;
         String messageText;
+        String suzerainText;
         boolean confirming = false;
         String confirmText = "";
 
@@ -454,6 +459,7 @@ public class DiplomacyScreen extends ApricityScreen {
             dayText = text("worldbox.diplomacy.no_game");
             pendingText = "-";
             roleText = "-";
+            suzerainText = text("worldbox.diplomacy.independent");
             messageText = view == null ? text("worldbox.diplomacy.no_view") : view.message();
         } else {
             dayText = text("worldbox.diplomacy.day", view.day());
@@ -462,6 +468,9 @@ public class DiplomacyScreen extends ApricityScreen {
             roleText = view.canControl()
                     ? text("worldbox.diplomacy.role_host")
                     : text("worldbox.diplomacy.role_player");
+            suzerainText = view.suzerain() == null
+                    ? text("worldbox.diplomacy.independent")
+                    : text("worldbox.diplomacy.suzerain_row", view.suzerain().name());
             messageText = view.message() == null || view.message().isBlank() ? "-" : view.message();
 
             List<DiplomacyViewPayload.MailView> inbox = view.inbox();
@@ -487,10 +496,17 @@ public class DiplomacyScreen extends ApricityScreen {
             for (int i = 0; i < Math.min(truces.size(), TRUCE_ROWS); i++) {
                 truceLines[i] = truces.get(i);
             }
+            List<DiplomacyViewPayload.VassalView> vassals = view.vassals();
+            for (int i = 0; i < Math.min(vassals.size(), VASSAL_ROWS); i++) {
+                DiplomacyViewPayload.VassalView vassal = vassals.get(i);
+                vassalLines[i] = text("worldbox.diplomacy.vassal_row", vassal.name(), vassal.troops(),
+                        vassal.cities());
+            }
             List<DiplomacyViewPayload.TargetView> targets = view.targets();
             for (int i = 0; i < Math.min(targets.size(), ROWS); i++) {
-                targetIds[i] = targets.get(i).polityId();
-                targetLines[i] = targets.get(i).name();
+                DiplomacyViewPayload.TargetView target = targets.get(i);
+                targetIds[i] = target.polityId();
+                targetLines[i] = targetLine(target);
             }
 
             MailType type = selectedType();
@@ -499,9 +515,14 @@ public class DiplomacyScreen extends ApricityScreen {
                 confirmText = text("worldbox.diplomacy.confirm_again", DiplomacyText.kind(type));
             }
         }
+        // 附庸栏空的时候给一行「暂无」，不留一片空白（item 216 §1）。
+        if (Arrays.stream(vassalLines).allMatch(String::isEmpty)) {
+            vassalLines[0] = text("worldbox.diplomacy.vassals_none");
+        }
 
-        String signature = signature(dayText, pendingText, roleText, messageText, inboxLines,
-                outboxLines, targetLines, allianceLines, truceLines, confirming, confirmText, view);
+        String signature = signature(dayText, pendingText, roleText, messageText, suzerainText,
+                inboxLines, outboxLines, targetLines, vassalLines, allianceLines, truceLines,
+                confirming, confirmText, view);
         if (signature.equals(painted)) {
             return;
         }
@@ -513,6 +534,7 @@ public class DiplomacyScreen extends ApricityScreen {
         setText("ui-msg", messageText);
         setText("ui-keyhint", keyHint());
         setText("ui-type", selectedType() == null ? "-" : DiplomacyText.kind(selectedType()));
+        setText("ui-suzerain", suzerainText);
 
         for (int i = 0; i < ROWS; i++) {
             boolean inboxRow = inboxLines[i] != null && !inboxLines[i].isEmpty();
@@ -526,6 +548,10 @@ public class DiplomacyScreen extends ApricityScreen {
             setRow("outbox-row-" + i, outboxRow);
             setText("outbox-line-" + i, outboxLines[i]);
         }
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            setText("vassal-line-" + i, vassalLines[i]);
+            setRow("vassal-line-" + i, !vassalLines[i].isEmpty(), "block");
+        }
         for (int i = 0; i < ALLIANCE_ROWS; i++) {
             setText("alliance-line-" + i, allianceLines[i]);
             setRow("alliance-line-" + i, !allianceLines[i].isEmpty(), "block");
@@ -538,6 +564,10 @@ public class DiplomacyScreen extends ApricityScreen {
             setText("target-line-" + i, targetLines[i]);
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
         }
+
+        // 云端画面判据靠这一行读数（不靠肉眼看图）：附庸名字、宗主、目标行数、联盟行数。
+        // 只在真正重画（指纹变了）时打一遍，别每 tick 刷屏。
+        logPanelState(vassalLines, suzerainText, targetLines, allianceLines);
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
         if (confirming) {
@@ -553,12 +583,14 @@ public class DiplomacyScreen extends ApricityScreen {
     }
 
     private String signature(String dayText, String pendingText, String roleText, String messageText,
-                             String[] inboxLines, String[] outboxLines, String[] targetLines,
-                             String[] allianceLines, String[] truceLines, boolean confirming,
-                             String confirmText, DiplomacyViewPayload view) {
+                             String suzerainText, String[] inboxLines, String[] outboxLines,
+                             String[] targetLines, String[] vassalLines, String[] allianceLines,
+                             String[] truceLines, boolean confirming, String confirmText,
+                             DiplomacyViewPayload view) {
         StringBuilder out = new StringBuilder();
         out.append(dayText).append('|').append(pendingText).append('|').append(roleText)
-                .append('|').append(messageText).append('|').append(typeIndex).append('|')
+                .append('|').append(messageText).append('|').append(suzerainText).append('|')
+                .append(typeIndex).append('|')
                 .append(confirming).append('|').append(confirmText).append('|');
         if (view == null) {
             out.append("no-view");
@@ -575,6 +607,9 @@ public class DiplomacyScreen extends ApricityScreen {
         for (String line : targetLines) {
             out.append(line).append(';');
         }
+        for (String line : vassalLines) {
+            out.append(line).append(';');
+        }
         for (String line : allianceLines) {
             out.append(line).append(';');
         }
@@ -582,6 +617,65 @@ public class DiplomacyScreen extends ApricityScreen {
             out.append(line).append(';');
         }
         return out.toString();
+    }
+
+    /**
+     * 目标行的一句话：{@code 名字 · 立场 · 兵 N · 城 M}，已被别国附庸的再挂一句「已被 X 附庸」。
+     *
+     * <p>立场只翻成六档里的一个（见 {@code DiplomacyPanelModel.StanceLabel}），序号由服务端算好
+     * 随包带过来，界面不再自己判断谁跟谁打没打仗。</p>
+     */
+    private String targetLine(DiplomacyViewPayload.TargetView target) {
+        String base = text("worldbox.diplomacy.target_row", target.name(), stanceText(target.stanceOrdinal()),
+                target.troops(), target.cities());
+        if (target.blockedByPolityId() <= 0) {
+            return base;
+        }
+        String blockedBy = target.blockedByName() == null || target.blockedByName().isBlank()
+                ? target.blockedByPolityId() + " 号国"
+                : target.blockedByName();
+        return base + text("worldbox.diplomacy.target_blocked", blockedBy);
+    }
+
+    /** 立场序号 → 语言键；序号来自服务端，越界就当「中立」，不让一行坏数据把整块列表变空。 */
+    private static String stanceText(int stanceOrdinal) {
+        DiplomacyPanelModel.StanceLabel[] all = DiplomacyPanelModel.StanceLabel.values();
+        DiplomacyPanelModel.StanceLabel label = stanceOrdinal >= 0 && stanceOrdinal < all.length
+                ? all[stanceOrdinal]
+                : DiplomacyPanelModel.StanceLabel.NEUTRAL;
+        return text(switch (label) {
+            case WAR -> "worldbox.diplomacy.stance.war";
+            case TRUCE -> "worldbox.diplomacy.stance.truce";
+            case ALLIANCE -> "worldbox.diplomacy.stance.alliance";
+            case MY_VASSAL -> "worldbox.diplomacy.stance.my_vassal";
+            case MY_SUZERAIN -> "worldbox.diplomacy.stance.my_suzerain";
+            default -> "worldbox.diplomacy.stance.neutral";
+        });
+    }
+
+    /**
+     * 打一行面板读数，给云端画面判据用（判据抓这行、断言名字与行数，不靠肉眼看图）：
+     * {@code [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N}。
+     */
+    private void logPanelState(String[] vassalLines, String suzerainText, String[] targetLines,
+                               String[] allianceLines) {
+        String vassals = Arrays.stream(vassalLines)
+                .filter(line -> !line.isEmpty() && !line.equals(text("worldbox.diplomacy.vassals_none")))
+                .map(DiplomacyScreen::firstSegment)
+                .reduce((left, right) -> left + "," + right)
+                .orElse("-");
+        int targetRows = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
+        int allianceRows = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
+        LOGGER.info("[diplo-panel] 附庸={} 宗主={} 目标行数={} 联盟行数={}", vassals,
+                suzerainText == null || suzerainText.isBlank() ? "-" : firstSegment(suzerainText),
+                targetRows, allianceRows);
+    }
+
+    /** 「名字（N 号）…」→「名字」：诊断行只报名字，别把整句描述塞进日志。 */
+    private static String firstSegment(String line) {
+        int cut = line.indexOf('（');
+        String name = cut > 0 ? line.substring(0, cut) : line;
+        return name.trim();
     }
 
     // ------------------------------------------------------------------ DOM 小工具
