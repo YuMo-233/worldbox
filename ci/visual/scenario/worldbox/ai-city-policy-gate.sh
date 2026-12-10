@@ -114,17 +114,19 @@ if printf '%s' "$phase_line" | grep -q 'RUNNING'; then
 else
     bad "没有「对局阶段 -> RUNNING」：${phase_line:-（一条阶段行都没有）}"
 fi
-status_line=$(read_line '\[/worldbox game status\]')
-info "game status 读数：${status_line:-（无）}"
+info "game status 读数（场景读数文件）：$(read_line '\[/worldbox game status\]' | sed 's/^ *//')"
+# 阶段判定不认读数文件的转述，只认客户端日志里服务端自己那条 game status 行（run23 就是读数键没对上而误红）
+status_line=$(clog 'game status：' | tail -1)
+info "客户端日志 game status 行：${status_line:-（无）}"
 if [ -n "$status_line" ]; then
-    st=$(printf '%s' "$status_line" | grep -oE '阶段：[^第]*' | head -1)
+    st=$(printf '%s' "$status_line" | grep -oE '阶段：[^ ]*' | head -1)
     if printf '%s' "$st" | grep -q 'RUNNING\|进行中'; then
         ok "game status 阶段 = ${st:-（抠不到）}"
     else
-        bad "game status 阶段不是进行中：$st"
+        bad "game status 阶段不是进行中：${st:-（抠不到）}"
     fi
 else
-    bad '没有「/worldbox game status」读数（场景没读到 game status）'
+    bad '客户端日志里没有「game status：」行（场景没读到 game status）'
 fi
 id_line=$(read_line '目标城号')
 target_id=$(num_in "$(printf '%s' "$id_line" | sed 's/.*| #//')")

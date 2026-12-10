@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # ai-city-policy-gate-selftest.sh —— 城策判据自检（不依赖云、不碰客户端）
 #
-# 用四套 fixture 喂 ai-city-policy-gate.sh：
+# 用五套 fixture 喂 ai-city-policy-gate.sh：
 #   green      全对（直接调 set_city_policy，快照 扩张 → 征兵）        → 期望退出 0、零 [FAIL]
 #   plan       走计划卡路线（set_city_policy 成功回执 0、「已按计划执行」≥1，快照 征兵）→ 期望退出 0
 #   nomutate   模型嘴上说改了、快照没变（改后还是 扩张，工具成功回执 0）  → 期望退出 1，不许假 PASS
 #   stuboridle 沙盘 IDLE + 桩顶替引擎（真开局没进 RUNNING、stub-model 命中） → 期望退出 1
+#   fabricated 读数捏造（快照行在客户端日志里找不到）                    → 期望退出 1
 # 这样云端一轮之前就能确认判据不是恒绿/恒红。
 #
 # 跑法：bash ci/visual/scenario/worldbox/ai-city-policy-gate-selftest.sh
@@ -60,6 +61,7 @@ EOF
     cat >"$d/client.log" <<EOF
 [Render thread/INFO] [worldbox]: [worldbox] [yumoai-ai] 启动引擎：/run/yumoai-ai/bin/llama-server.exe -m models/qwen3.5-4b-instruct-Q4_K_M.gguf
 [Render thread/INFO] [worldbox]: [worldbox] 对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）
+[Render thread/INFO] [worldbox]: [worldbox] game status：阶段：RUNNING（进行中） 第 1 局 · 第 1 天 · 模拟速度 1× 选点进度：已选 1/1 王国：4 个（野生 AI 3 个） 规则：warPrepDays=5
 [Render thread/INFO] [worldbox]: [worldbox] sim city: ${CITY_BEFORE}
 [Render thread/INFO] [worldbox]: [worldbox] 参谋调用工具 set_city_policy（{"cityIds":[1],"policy":"muster"}）
 [Render thread/INFO] [worldbox]: [worldbox] 工具 set_city_policy 结束：成功（已把 1 座城改成征兵：#1）

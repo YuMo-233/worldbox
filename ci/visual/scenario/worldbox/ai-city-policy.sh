@@ -416,18 +416,25 @@ for xy in "512 512" "540 512" "484 512" "512 540" "512 484" "544 544" "480 480" 
     before=$(count_log '投部落成功')
     reply=$(vb_server_cmd "/execute as @a run worldbox game place $1 $2")
     log_reply "/execute as @a run worldbox game place $1 $2" "$reply"
-    if [ "$(count_log '投部落成功')" -gt "$before" ]; then
-        PLACE_OK=1
-        PLACE_COORD="$1 $2"
-        note "  落子成功：$1 $2"
-        note "  落子日志 | $(log_text 2>/dev/null | grep -a '投部落成功' | tail -1)"
-        break
-    fi
+    # 服务端「投部落成功」这条是异步落盘（run23 第一点 512,512 就成功，读早了却报「全被拦」），
+    # 所以每个候选落子后最多轮询 12 秒等它出现，等到了才认。
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        if [ "$(count_log '投部落成功')" -gt "$before" ]; then
+            PLACE_OK=1
+            PLACE_COORD="$1 $2"
+            note "  落子成功：$1 $2"
+            note "  落子日志 | $(log_text 2>/dev/null | grep -a '投部落成功' | tail -1)"
+            break 2
+        fi
+        sleep 1
+    done
 done
 note "  落子结果 | ${PLACE_COORD:-全部候选都被拦}（候选 12 个，512 中心起螺旋扩散；HTTP 回执是信封，成功与否看日志行）"
 readcmd='/worldbox game status'
 out="$(vb_server_cmd "$readcmd")"
 log_reply "$readcmd" "$out"
+# 判据 A2 要一条能机读的 game status 读数（同 ai-declare-confirm 的键名，别让判据自己从别处猜）
+note "  [/worldbox game status] | $(printf '%s' "$out" | tr '\n' ' ')"
 if ! wait_log '对局阶段 -> RUNNING' 60; then
     fail '选点后 60 秒还没看到「对局阶段 -> RUNNING」，阶段门没打开，后面的结论都不成立'
 fi
@@ -464,7 +471,7 @@ fi
 note ''
 
 # 步骤 3：让参谋把 #1 城城策改成征兵（直接调 set_city_policy；交计划也接受，照样用快照读数验收）
-note '--- 步骤 3：参谋改城策（#${TARGET_ID} → 征兵） ---'
+note "--- 步骤 3：参谋改城策（#${TARGET_ID} → 征兵） ---"
 SUBMIT_BEFORE=$(tool_call submit_plan)
 CONFIRM_BEFORE=$(count_log '计划已确认')
 note "  基准：set_city_policy 调用 $(tool_call set_city_policy) 次；「计划已确认」${CONFIRM_BEFORE} 行"
