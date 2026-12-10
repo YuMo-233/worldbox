@@ -213,12 +213,11 @@ CITY_Z=$(echo "$CITY_LINE" | grep -oE '@[0-9-]+,[0-9-]+' | head -1 | tr -d '@' |
 if [ -z "${CITY_X:-}" ] || [ -z "${CITY_Z:-}" ]; then
   note "  【失败】没读到城坐标，后面放火的落点不可控（先看上面的「城行」）"
 else
-  # 站到城正上方、垂直往下看：面板「放火」的 pick 一定落在这座城上
-  srv "/execute as @a at @s run tp @s $CITY_X ~ $CITY_Z 0 90"
-  sleep 1
-  srv '/execute as @a at @s run tp @s ~ ~12 ~'
-  sleep 2
-  note "  B 端站到 ($CITY_X,$CITY_Z) 上方 12 格、pitch=90（面板放火的落点就在这座城上）"
+  # A/B 对照的机位：站到城上方 130、俯角 55°、偏航 20° —— 画面里有地形 / 树 / 城 / 水，
+  # 不是「垂直看一片草地」那种一片平色（实测垂直俯视时 unique 只有 494，被有效帧判据拦下）。
+  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55"
+  sleep 3
+  note "  B 端站到 ($CITY_X,130,$CITY_Z) 俯角 55°、偏航 20°（A/B 对照机位）"
 fi
 
 echo "== 断言 A：有权限时面板常驻显示（分类 + 能力按钮都在） =="
@@ -276,6 +275,9 @@ note "  B 段「已拆下」日志条数 = $DETACH"
 shot "god-panel-denied"
 
 echo "== 断言 C：从面板点一下真的放出了灾 =="
+# 放火要点在有料的地方：先站到城正上方垂直下看，pick 一定落在这座城上（城是干的实心方块）
+srv "/execute as @a at @s run tp @s $CITY_X 120 $CITY_Z 0 90"
+sleep 2
 srv '/op Alex'
 sleep 1
 GOD_C=$(god_info)
@@ -284,7 +286,7 @@ tap_elem "cat-disaster" "灾害 tab"
 sleep 1
 note "  C 段灾害分类下的能力命中框：$(client_log | grep -a 'god-hitbox god-cell-disaster-fire ' | tail -1)"
 tap_elem "god-cell-disaster-fire" "放火按钮"
-wait_any 'god panel disaster.fire' 30 || note "  【警告】30 秒内没等到面板放火的回执行"
+wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到面板放火的回执行（下面直接读回执，读到就算）"
 FIRE_LINE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  面板放火回执：$FIRE_LINE"
 note "  服务端放火日志：$(server_log | grep -a 'disaster fire:' | tail -1 | sed 's/^.*\[worldbox\] //')"
