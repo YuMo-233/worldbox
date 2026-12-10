@@ -2,6 +2,8 @@ package com.yumo233.worldbox.net;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -180,7 +182,7 @@ class SimSnapshotTest {
         byte[] v7 = snapshot.encode();
 
         int[] cursor = {4}; // 跳过 MAGIC
-        assertEquals(SimSnapshot.VERSION, readVarInt(v7, cursor), "版本号应为 v7");
+        assertEquals(SimSnapshot.VERSION, readVarInt(v7, cursor), "版本号应为 v8");
         assertEquals(0, v7[v7.length - 2], "空快照末尾的交战对表长度应为 0");
         assertEquals(0, v7[v7.length - 1], "空快照末尾的居民活跃集长度应为 0");
 
@@ -194,6 +196,41 @@ class SimSnapshotTest {
         assertTrue(decoded.residents().isEmpty(), "v6 老数据解出来必须补一张空居民表");
         assertEquals(cities, decoded.cities(), "v6 老数据的城表不能受影响");
         assertEquals(7L, decoded.day());
+    }
+
+    @Test
+    void godAllowedSurvivesRoundTrip() {
+        List<SimSnapshot.CityInfo> cities = List.of(
+                new SimSnapshot.CityInfo(3, 7, "首府", 500, 510, 1234, 567, 89, 72, 4, 2, 1, 60));
+        SimSnapshot base = new SimSnapshot(9L, 1, 512, 10L,
+                SimSnapshot.SELECT_CITY, 3, true, true, true, false,
+                true, true, true, true, 48, List.of(), cities, List.of(), List.of(), 2,
+                List.of(), List.of(), List.of());
+        assertFalse(base.godAllowed(), "不显式给值时默认没权限");
+
+        SimSnapshot withGod = base.withGodAllowed(true);
+        assertTrue(withGod.godAllowed());
+        assertSame(withGod, withGod.withGodAllowed(true), "值没变就该原样返回，别白拷");
+        assertFalse(withGod.withGodAllowed(false).godAllowed());
+
+        assertTrue(SimSnapshot.decode(withGod.encode()).godAllowed(), "上帝工具权限位要能过线");
+        assertFalse(SimSnapshot.decode(base.encode()).godAllowed());
+        assertEquals(base.cities(), SimSnapshot.decode(withGod.encode()).cities(),
+                "多带一位不影响别的字段");
+        assertNotEquals(base.signature(), withGod.signature(),
+                "权限位变了必须换签名，否则面板开关不重发");
+    }
+
+    @Test
+    void versionSevenDataDecodesAsNoGodPermission() {
+        SimSnapshot snapshot = new SimSnapshot(5L, 1, 256, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true,
+                List.of(), List.of(), List.of());
+        byte[] bytes = snapshot.encode();
+        int versionByte = 4; // MAGIC 之后第一个字节就是 varint 版本号（8 < 128，只占一字节）
+        assertEquals(SimSnapshot.VERSION, bytes[versionByte], "版本号应是单字节的 v8");
+        bytes[versionByte] = 7;
+        assertFalse(SimSnapshot.decode(bytes).godAllowed(), "v7 老数据解出来按没权限");
     }
 
     /** 测试用 varint 读取（和小工具一样：低 7 位 + 续位）。 */

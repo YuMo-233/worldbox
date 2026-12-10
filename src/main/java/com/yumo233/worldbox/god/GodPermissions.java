@@ -1,21 +1,69 @@
 package com.yumo233.worldbox.god;
 
+import com.yumo233.worldbox.command.HostCheck;
+import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.game.GameService;
+
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 
 /**
- * 把 {@link GodTools#allowed(int)} 的纯判定套到指令来源上。
+ * 把 {@link GodAccess} 那条纯规则套到指令来源 / 玩家上：规则卡读值、房主判定都在这里做完，
+ * 最后只调纯方法。判定集中一处 = {@link GodAccess#allowed(boolean, boolean, boolean)}，
+ * 本类只是它的 Minecraft 适配层。
  *
- * <p>单独一个类是为了让 {@link GodTools} 保持「不引用任何 {@code net.minecraft} 类型」，纯 Java 单测能直接跑。
- * 这里不抛异常：source 为 null（理论上不该有）也当成没权限。</p>
+ * <p>房主以开局那一刻的存档快照为准（{@link com.yumo233.worldbox.game.GameState#hostUuid()}），
+ * 存档里没有（自由模式 / 没开局 / 老存档）才按 {@link HostCheck#isFirstOp(ServerPlayer)} 现算。</p>
+ *
+ * <p>控制台 / 命令方块没有玩家实体，按「够 op 就当房主」处理 —— 和 {@link HostCheck} 的老口径一致。</p>
  */
 public final class GodPermissions {
 
     private GodPermissions() {}
 
-    /** 指令 source 的显式判定；不抛异常。 */
+    /**
+     * 指令 source 的显式判定；不抛异常。规则卡 {@code godToolsEnabled} 开着时只认本局房主，
+     * 关着时维持 op≥2。
+     */
     public static boolean allowed(CommandSourceStack source) {
-        return source != null && source.hasPermission(GodTools.REQUIRED_PERMISSION);
+        if (source == null) {
+            return false;
+        }
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return source.hasPermission(HostGate.OP_LEVEL);
+        }
+        return allowed(source.getServer(), player);
+    }
+
+    /** 玩家版本的完整判定；服务器 / 玩家丢了就当没权限。 */
+    public static boolean allowed(MinecraftServer server, ServerPlayer player) {
+        if (server == null || player == null) {
+            return false;
+        }
+        boolean op = player.hasPermissions(HostGate.OP_LEVEL);
+        return GodAccess.allowed(cardOn(server), isHost(server, player), op);
+    }
+
+    /** 规则卡 {@code godToolsEnabled} 现在的值（读不到就当关）。 */
+    public static boolean cardOn(MinecraftServer server) {
+        return server != null && GameService.state(server).rules().godToolsEnabled();
+    }
+
+    /**
+     * 这个玩家是不是<b>本局房主</b>：优先认开局快照的 UUID，没有快照就按「第一个 op」现算。
+     */
+    public static boolean isHost(MinecraftServer server, ServerPlayer player) {
+        if (server == null || player == null) {
+            return false;
+        }
+        String stored = GameService.state(server).hostUuid();
+        if (stored != null && !stored.isBlank()) {
+            return stored.equals(player.getUUID().toString());
+        }
+        return HostCheck.isFirstOp(player);
     }
 
     /**

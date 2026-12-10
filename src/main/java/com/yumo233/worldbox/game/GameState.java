@@ -29,6 +29,7 @@ public final class GameState {
     private static final String TAG_ROUND_SEED = "roundSeed";
     private static final String TAG_RANDOM_SEED = "randomSeed";
     private static final String TAG_PARTICIPANTS = "participants";
+    private static final String TAG_HOST_UUID = "hostUuid";
 
     private GamePhase phase = GamePhase.IDLE;
     private final GameRules rules = new GameRules();
@@ -45,6 +46,23 @@ public final class GameState {
     private boolean randomSeed;
     /** 本局参与者（UUID 字符串）快照，开局时定死。 */
     private final List<String> participants = new ArrayList<>();
+
+    /**
+     * 本局房主的 UUID（开局时拍一次，{@code GodAccess} 认这个判「开卡后只有房主能动上帝工具」）。
+     *
+     * <p>空串表示还没拍过（自由模式、没开局、或者老存档）：此时按「第一个 op」现算。</p>
+     */
+    private String hostUuid = "";
+
+    /** 本局房主 UUID（没拍过是空串）。 */
+    public String hostUuid() {
+        return hostUuid;
+    }
+
+    /** 拍本局房主（开局时用一次）。 */
+    public void setHostUuid(String hostUuid) {
+        this.hostUuid = hostUuid == null ? "" : hostUuid;
+    }
 
     public GamePhase phase() {
         return phase;
@@ -163,6 +181,7 @@ public final class GameState {
             roster.add(StringTag.valueOf(uuid));
         }
         tag.put(TAG_PARTICIPANTS, roster);
+        tag.putString(TAG_HOST_UUID, hostUuid);
         return tag;
     }
 
@@ -192,6 +211,8 @@ public final class GameState {
                 state.participants.add(uuid);
             }
         }
+        // 房主快照是这一批加的，老存档没有这个键：空串 = 没拍过，GodAccess 退回「第一个 op」现算。
+        state.hostUuid = tag.getString(TAG_HOST_UUID);
         return state;
     }
 }

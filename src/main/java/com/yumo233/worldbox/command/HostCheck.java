@@ -91,7 +91,10 @@ public final class HostCheck {
         return HostGate.isHost(level, isFirstOp(player));
     }
 
-    private static boolean isFirstOp(ServerPlayer self) {
+    /**
+     * 第一个 op 就是房主（没有存档快照时的现算口径，{@code GodAccess} 的「没开局」分支也用它）。
+     */
+    public static boolean isFirstOp(ServerPlayer self) {
         MinecraftServer server = self.getServer();
         if (server == null) {
             return false;

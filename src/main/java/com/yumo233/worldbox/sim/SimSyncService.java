@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -209,15 +210,38 @@ public final class SimSyncService {
         }
         Settings st = settings(server);
         st.lastBuildMillis = System.currentTimeMillis();
-        long sig = snapshot.signature();
-        byte[] data = null;
+        // 上帝工具权限是按人算的（规则卡 + 房主），所以同一 tick 里要按收包人各拷一份：
+        // 只有那一位布尔不同，其余世界内容共用同一份组装结果。
+        ByteArrayCache cache = new ByteArrayCache();
         for (ServerPlayer player : sandboxPlayers(server)) {
-            if (data == null) {
-                data = snapshot.encode();
-            }
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(data));
-            st.lastSentSignature.put(player.getUUID(), sig);
+            SimSnapshot mine = forPlayer(snapshot, server, player);
+            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(cache.encode(mine)));
+            st.lastSentSignature.put(player.getUUID(), mine.signature());
         }
+    }
+
+    /** 同一 tick 里按 godAllowed 分两份缓存字节，别为每个人重编一遍整个世界。 */
+    static final class ByteArrayCache {
+        private byte[] whenAllowed;
+        private byte[] whenDenied;
+
+        byte[] encode(SimSnapshot snapshot) {
+            if (snapshot.godAllowed()) {
+                if (whenAllowed == null) {
+                    whenAllowed = snapshot.encode();
+                }
+                return whenAllowed;
+            }
+            if (whenDenied == null) {
+                whenDenied = snapshot.encode();
+            }
+            return whenDenied;
+        }
+    }
+
+    /** 这份世界快照对这个玩家来说「能不能用上帝工具」。 */
+    public static SimSnapshot forPlayer(SimSnapshot snapshot, MinecraftServer server, ServerPlayer player) {
+        return snapshot.withGodAllowed(GodPermissions.allowed(server, player));
     }
 
     /** 选中的城 / 军队没了就退回「没选」。 */
@@ -287,18 +311,16 @@ public final class SimSyncService {
         if (players.isEmpty()) {
             return;
         }
-        long sig = snapshot.signature();
-        byte[] data = null;
+        ByteArrayCache cache = new ByteArrayCache();
         int sent = 0;
         for (ServerPlayer player : players) {
+            SimSnapshot mine = forPlayer(snapshot, server, player);
+            long sig = mine.signature();
             Long last = st.lastSentSignature.get(player.getUUID());
             if (last != null && last == sig) {
                 continue;
             }
-            if (data == null) {
-                data = snapshot.encode();
-            }
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(data));
+            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(cache.encode(mine)));
             st.lastSentSignature.put(player.getUUID(), sig);
             sent++;
         }
