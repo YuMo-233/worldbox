@@ -460,20 +460,30 @@ sleep 3
 
 place_as() { # 玩家 坐标列表（"x,z" ...）
     local who=$1; shift
-    local cand X Z
+    local cand X Z rep i
     for cand in "$@"; do
+        # 每次试之前先记下「这一行之前最后一次回执是哪条」，别把上一位玩家的成功当成本次成功
         X=${cand%%,*}; Z=${cand#*,}
         srv "/execute as $who run worldbox game place $X $Z" >/dev/null
-        if wait_in "$SRV_LOG" "投部落成功：$who" 90; then
-            note "  $who 落在 $X,$Z"
-            return 0
-        fi
-        note "  $who 落点 $X,$Z 被拒：$(last_line "$SRV_LOG" '投部落被拒')"
+        for i in $(seq 1 60); do
+            rep=$(last_line "$SRV_LOG" "投部落成功：$who")
+            if [ -n "$rep" ] && [ "$rep" != "${LAST_OK[$who]:-}" ]; then
+                LAST_OK[$who]=$rep
+                note "  $who 落在 $X,$Z"
+                return 0
+            fi
+            if grep -aqF "投部落被拒：$who @$X,$Z" "$SRV_LOG"; then
+                note "  $who 落点 $X,$Z 被拒：$(last_line "$SRV_LOG" "投部落被拒：$who")"
+                break
+            fi
+            sleep 1.5
+        done
     done
     return 1
 }
 
 DEV_XYZ=""; ALEX_XYZ=""; BO_XYZ=""; CY_XYZ=""
+declare -A LAST_OK=()
 place_as Dev "${COORDS[@]}" && DEV_XYZ=$(last_line "$SRV_LOG" '投部落成功：Dev' | sed -n 's/.*@\([-0-9]*\),\([-0-9]*\).*/\1 \2/p') || true
 [ -n "$DEV_XYZ" ] || { note "【红】Dev 没落下城"; tail -40 "$SRV_LOG" | tee -a "$READINGS"; exit 1; }
 DX=${DEV_XYZ%% *}; DZ=${DEV_XYZ##* }
@@ -492,10 +502,14 @@ for cand in "${REST[@]}"; do
 done
 place_as Bo "${REST2[@]}" && BO_XYZ=$(last_line "$SRV_LOG" '投部落成功：Bo' | sed -n 's/.*@\([-0-9]*\),\([-0-9]*\).*/\1 \2/p') || true
 [ -n "$BO_XYZ" ] || { note "【红】Bo 没落下城"; tail -40 "$SRV_LOG" | tee -a "$READINGS"; exit 1; }
-# Cy 的城只要「合法+离别人远」就行，不进画面 ⇒ 手挑几个远处的点逐个试
-place_as Cy "$((DX + 700)),$((DZ + 700))" "$((DX - 700)),$((DZ - 700))" "$((DX + 900)),$((DZ - 200))" "$((DX - 900)),$((DZ + 200))" \
+# Cy 的城只要「合法 + 离别人 ≥ 结盟门槛」就行，它不进任何一张证据图。
+# 别拿「Dev 城 ±700」这种偏移猜：棋盘是 1024（边距 100 ⇒ 合法区约 24..1000），
+# 480+700 = 1180 直接 out_of_bounds（run 48626279570 实测，四个备选全被拒）。
+# 这里按盘面网格给一串稳在合法区里、彼此散开的点，让服务端的 settleMinDistance 自己筛。
+CY_CANDIDATES=("512,512" "256,256" "768,768" "768,256" "256,768" "512,256" "256,512" "896,512" "512,896" "128,512")
+place_as Cy "${CY_CANDIDATES[@]}" \
     && CY_XYZ=$(last_line "$SRV_LOG" '投部落成功：Cy' | sed -n 's/.*@\([-0-9]*\),\([-0-9]*\).*/\1 \2/p') || true
-[ -n "$CY_XYZ" ] || { note "【红】Cy 没落下城"; tail -40 "$SRV_LOG" | tee -a "$READINGS"; exit 1; }
+[ -n "$CY_XYZ" ] || { note "【红】Cy 没落下城（候选：${CY_CANDIDATES[*]}）"; tail -40 "$SRV_LOG" | tee -a "$READINGS"; exit 1; }
 
 wait_in "$SRV_LOG" '对局阶段 -> RUNNING' 120 && note "$(last_line "$SRV_LOG" '对局阶段 -> RUNNING')"
 srv '/worldbox sim speed 0' >/dev/null
@@ -526,7 +540,9 @@ travel_ground() { # <城 id> → 地面顶 y（只有那个数字进 stdout；�
     TRAVEL_NOTE=""
     srv "/execute as Dev run worldbox travel city $city" >/dev/null
     sleep 3
-    y=$(last_line "$SRV_LOG" 'travel city →' | sed -n 's/.*(\(-*[0-9.]*\), \(-*[0-9.]*\), \(-*[0-9.]*\)).*/\2/p')
+    # 日志原文：`[worldbox] travel city 480 → #1 银杉堡4 (480.5, 95.0, 768.5)`
+    # （中间是城 id，所以 grep 'travel city' 而不是 'travel city →'）
+    y=$(last_line "$SRV_LOG" 'travel city' | sed -n 's/.*(\(-*[0-9.]*\), \(-*[0-9.]*\), \(-*[0-9.]*\)).*/\2/p')
     if [ -z "$y" ]; then
         # travel 的反馈进玩家聊天、不进专用服日志 ⇒ 抠不到就用棋盘默认高度（item188 第一轮实测）
         y=125
