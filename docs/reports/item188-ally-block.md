@@ -226,14 +226,16 @@ verdict=RED
 - n=3：块是 **2×2 三格**（底行两格、顶行一格居中），整块 36×36，上下凸出更多；
 - 两块牌的左端都是「锚点头像 → 盟友块 → 文字」，文字整体右移让位。
 
-## 8. CI 读数（PR #86，head `ff66d42`）
+## 8. CI 读数（PR #86，最终 head `934bc14`）
 
 | check | 结论 |
 |---|---|
-| build（`Build & GameTest` run [48638525450](https://github.com/YuMo-233/worldbox/actions/runs/48638525450) job `build`） | **SUCCESS**（2026-12-10 20:20:17） |
-| game-test（同 run，job `game-test`） | **SUCCESS**（2026-12-10 20:32:27，沙箱 512 / 1024 两档都过） |
+| build（`Build & GameTest` run [48644752856](https://github.com/YuMo-233/worldbox/actions/runs/48644752856) job `build`） | **SUCCESS**（2026-12-10 20:53:04） |
+| game-test（同 run，job `game-test`） | **SUCCESS**（2026-12-10 21:03:24，沙箱 512 / 1024 两档都过） |
 | visual（run [48638533754](https://github.com/YuMo-233/worldbox/actions/runs/48638533754)） | **success**，判据 verdict=GREEN |
 
+云端判绿那次（48638533754）跑在 head `ff66d42`（只差一份报告文本到最终 head `934bc14`，
+代码与判据逐字节相同）；最终 head 的 build + game-test 已全绿。
 PR #86 = `同盟拼图格挪进牌身（item 188）`，OPEN，未合并（等主人核图后自己合）。
 
 ## 9. 云端踩过的两道坑（都为流程问题，没有为凑绿改判据）
