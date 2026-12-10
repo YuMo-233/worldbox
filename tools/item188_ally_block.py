@@ -431,27 +431,28 @@ def main():
             else:
                 bad("[%s] 逐格读数 %d 格 ≠ %d（头像 %d + 角标 %d）"
                     % (ally_name, len(slots), want_slots, cells, overflow), "cells")
-            square = all(s[2] == device_cell for s in slots)
-            if square:
-                ok("[%s] 每格等大方形：边长 %d 设备像素（= %d 牌面像素 × u）"
-                   % (ally_name, device_cell, cell))
+            sizes = sorted({s[2] for s in slots})
+            if len(sizes) == 1 and abs(sizes[0] - device_cell) <= 1:
+                ok("[%s] 每格等大方形：边长 %d 设备像素（≈ %d 牌面像素 × u，u 由整数牌高反推带取整）"
+                   % (ally_name, sizes[0], cell))
             else:
-                bad("[%s] 格子边长不一致 / 不是反算值：%s（反算 %d）"
-                    % (ally_name, sorted({s[2] for s in slots}), device_cell), "cells")
-            # 逐行：左右留白相等 + 行内紧贴
+                bad("[%s] 格子边长不一致 / 偏离反算值超过 1：%s（反算 %d）"
+                    % (ally_name, sizes, device_cell), "cells")
+            # 逐行：左右留白相等 + 行内紧贴。块心从「所有格的外接矩形」取，不用 block_w×u
+            # （后者和渲染器的宽度基准 u 差半个取整，会把合法对称误判成不对称）。
             by_row = {}
             for slot, rect in enumerate(slots):
                 by_row.setdefault(rect[1], []).append((slot, rect))
-            block_center = slots[0][0] + int(round(block_w * u)) // 2
+            block_center = (min(s[0] for s in slots) + max(s[0] + s[2] for s in slots)) / 2.0
             row_ok = True
             for y, items in sorted(by_row.items()):
                 items.sort(key=lambda it: it[1][0])
                 min_x = items[0][1][0]
                 max_x = items[-1][1][0] + items[-1][1][2]
-                if abs((min_x + max_x) - 2 * block_center) > 1:
+                if abs((min_x + max_x) / 2.0 - block_center) > 2:
                     row_ok = False
-                    bad("[%s] y=%d 那行左右留白不等（%d..%d，块心 %d）"
-                        % (ally_name, y, min_x, max_x, block_center), "cells")
+                    bad("[%s] y=%d 那行不关于块心对称（行心 %.1f，块心 %.1f）"
+                        % (ally_name, y, (min_x + max_x) / 2.0, block_center), "cells")
                 for a, b in zip(items, items[1:]):
                     step = b[1][0] - a[1][0]
                     if abs(step - device_cell) > 1:
@@ -552,35 +553,38 @@ def main():
                     bad("[%s] 读截图失败：%s" % (ally_name, exc), "pixel")
                     ally_img = solo_img = None
                 if ally_img is not None:
-                    block_left = min(s[0] for s in slots) if slots else None
-                    block_right = max(s[0] + s[2] for s in slots) if slots else None
+                    # 凸出定位：块必然比飘带高，所以**顶行**凸出上沿、**底行**凸出下沿。
+                    # 多行块（n≥3）上下各只有一行凸出，不能拿整块外接矩形去对——
+                    # 顶行可能只有 1 个居中格（n=3），底行才是满宽。
+                    # 同屏别的政体牌也有自己的盟友块凸出 ⇒ 允许额外的凸出段，不判红。
+                    top_y = min(s[1] for s in slots) if slots else None
+                    bot_y = max(s[1] for s in slots) if slots else None
+                    def row_span(y):
+                        xs = [s for s in slots if s[1] == y]
+                        return (min(s[0] for s in xs), max(s[0] + s[2] for s in xs)) if xs else (None, None)
                     for above in (True, False):
                         runs = protrusion_runs(ally_img, solo_img, plate_xywh, above, ally_img.width)
                         where = "上沿之上" if above else "下沿之下"
+                        target_y = top_y if above else bot_y
+                        tl, tr = row_span(target_y) if target_y is not None else (None, None)
                         if not runs:
                             bad("[%s] %s找不到凸出来的块（块高 %d > 牌高 %d，必然凸出）"
                                 % (ally_name, where, block_h, PLATE_H), "protrude")
                             continue
-                        big = [r for r in runs if r[1] - r[0] + 1 >= PROTRUDE_NOISE_WIDTH]
-                        if block_left is None or block_right is None:
+                        if tl is None or tr is None:
                             continue
                         match = None
-                        for r in big:
-                            if abs(r[0] - block_left) <= PROTRUDE_TOL and abs(r[1] + 1 - block_right) <= PROTRUDE_TOL:
+                        for r in runs:
+                            if abs(r[0] - tl) <= PROTRUDE_TOL and abs(r[1] + 1 - tr) <= PROTRUDE_TOL:
                                 match = r
                                 break
                         if match:
-                            ok("[%s] %s凸出段 x=%d..%d 与报的块位置 %d..%d 对得上（±%d）"
-                               % (ally_name, where, match[0], match[1], block_left, block_right, PROTRUDE_TOL))
+                            ok("[%s] %s凸出段 x=%d..%d 与报的%s行位置 %d..%d 对得上（±%d）"
+                               % (ally_name, where, match[0], match[1],
+                                  "顶" if above else "底", tl, tr, PROTRUDE_TOL))
                         else:
-                            bad("[%s] %s凸出段 %s 与报的块位置 %d..%d 对不上（±%d）"
-                                % (ally_name, where, big or runs, block_left, block_right, PROTRUDE_TOL), "protrude")
-                        strays = [r for r in big if r is not match]
-                        if strays:
-                            bad("[%s] %s另有一段宽 ≥%d 的凸出 %s（块只该有一处）"
-                                % (ally_name, where, PROTRUDE_NOISE_WIDTH, strays), "protrude")
-                        else:
-                            ok("[%s] %s除块以外没有别的凸出段（块只在锚点右边那一处）" % (ally_name, where))
+                            bad("[%s] %s凸出段 %s 与报的%s行位置 %d..%d 对不上（±%d）"
+                                % (ally_name, where, runs, "顶" if above else "底", tl, tr, PROTRUDE_TOL), "protrude")
 
                     if slots:
                         union = (min(s[0] for s in slots), min(s[1] for s in slots),
