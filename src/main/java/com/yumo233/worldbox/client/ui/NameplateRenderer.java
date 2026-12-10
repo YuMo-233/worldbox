@@ -364,7 +364,8 @@ public final class NameplateRenderer {
         int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
         for (int i = 0; i < shown; i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
-            NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(entry.allyUuids().size());
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyUuids().size(), leader);
             if (!block.present()) {
                 continue;
             }
@@ -374,7 +375,7 @@ public final class NameplateRenderer {
             sb.append('#').append(i).append('=').append(block.rows()).append(',').append(block.cols())
                     .append(',').append(block.cellSize()).append(',').append(block.blockWidth())
                     .append(',').append(block.blockHeight()).append(',')
-                    .append(Math.round(NameplateTextLayout.textStart(entry.kind())));
+                    .append(Math.round(NameplateTextLayout.blockStart(entry.kind(), leader)));
         }
         return sb.length() == 0 ? "无" : sb.toString();
     }
@@ -391,12 +392,14 @@ public final class NameplateRenderer {
         int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
         for (int i = 0; i < shown; i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
-            NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(entry.allyUuids().size());
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyUuids().size(), leader);
             if (!block.present()) {
                 continue;
             }
             double u = entry.width() / (double) entry.plateWidthPixels();
-            double leftDev = entry.left() + NameplateTextLayout.px(NameplateTextLayout.textStart(entry.kind()), u);
+            double leftDev = entry.left() + NameplateTextLayout.px(
+                    NameplateTextLayout.blockStart(entry.kind(), leader), u);
             double topDev = entry.top() + NameplateTextLayout.px(
                     (NameplateLayout.PLATE_HEIGHT_PIXELS - block.blockHeight()) / 2F, u);
             double cellDev = Math.max(1, NameplateTextLayout.px(block.cellSize(), u));
@@ -417,24 +420,33 @@ public final class NameplateRenderer {
     }
 
     /**
-     * 诊断用：本帧每块牌**锚点头像**的设备像素矩形，形如 {@code #1=693,495,22}（普通城不出现）。
+     * 诊断用：本帧每块牌**城主格**的设备像素矩形，形如 {@code #1=693,495,22}（普通城不出现）。
      *
-     * <p>城主/军牌自己的头恒 18 牌面像素、固定最左，是整块「头像积木」的锚点：判据拿它证明
-     * 盟友块排在锚点右边（{@code 块起点 == 锚点右沿 + 2}），而且锚点本身没跟着块一起缩放。</p>
+     * <p>v4 起城主就是块的第 0 格（底行最左），它的边长恒等于格边长、位置跟着块走：
+     * 判据拿它证明「城主格边长 == 盟友格边长」以及「王冠角标落在城主格右上角范围内」。
+     * 1 个盟友都没有时它就是一格 18 的城主头，读数与 v3 之前的单个头像逐像素一致。</p>
      */
     private static String allyAnchorSummary(List<NameplateTextLayout.Entry> overlay) {
         StringBuilder sb = new StringBuilder();
         int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
         for (int i = 0; i < shown; i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
-            boolean avatarOn = entry.capital() || entry.kind() == KIND_ARMY;
-            if (!avatarOn) {
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            if (!leader) {
+                continue;
+            }
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyUuids().size(), true);
+            int leaderSlot = block.leaderSlot();
+            if (!block.present() || leaderSlot < 0) {
                 continue;
             }
             double u = entry.width() / (double) entry.plateWidthPixels();
-            double size = Math.max(1, NameplateTextLayout.px(NameplateLayout.AVATAR_SIZE_PIXELS, u));
-            double x = entry.left() + NameplateTextLayout.px(NameplateLayout.AVATAR_X_PIXELS, u);
-            double y = entry.top() + entry.height() / 2.0 - size / 2.0;
+            double size = Math.max(1, NameplateTextLayout.px(block.cellSize(), u));
+            double x = entry.left() + NameplateTextLayout.px(
+                    NameplateTextLayout.blockStart(entry.kind(), true) + block.slotX(leaderSlot), u);
+            double y = entry.top()
+                    + NameplateTextLayout.px((NameplateLayout.PLATE_HEIGHT_PIXELS - block.blockHeight()) / 2F
+                            + block.slotY(leaderSlot), u);
             if (sb.length() > 0) {
                 sb.append(' ');
             }
@@ -850,12 +862,14 @@ public final class NameplateRenderer {
             discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
         }
 
-        // 「+N」角标格：盟友头像块里挂不下的成员。块常常凸出飘带，角标格底由这里铺深色格
+        // 「+N」角标格：块里挂不下的成员。块常常凸出飘带，角标格底由这里铺深色格
         // （白字由 GUI 层画上去），不然白字压在草地上读不出来。
-        NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(plate.allyUuids().size());
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(plate.allyUuids().size(),
+                wearsAvatar(plate));
         if (block.overflow() > 0) {
             int slot = block.slots() - 1;
-            float badgeX = -hw + NameplateTextLayout.textStart(plate.kind()) + block.slotX(slot);
+            float badgeX = -hw + NameplateTextLayout.blockStart(plate.kind(), wearsAvatar(plate))
+                    + block.slotX(slot);
             float badgeY = -block.blockHeight() / 2F + block.slotY(slot);
             quad(quads, matrix, badgeX, badgeY, badgeX + block.cellSize(), badgeY + block.cellSize(), rim);
         }
@@ -881,15 +895,16 @@ public final class NameplateRenderer {
      * {@code TextureStateShard(texture, blur=false, mipmap=false)} 两个 false 就是干这个的；
      * 皮肤图的 {@code .mcmeta} 里没有 blur 声明，所以不会被打回线性。</p>
      *
-     * <p>图元顺序：先画城主自己的头（恒 18、固定最左当锚点），再画盟友头像块——
-     * 块紧跟在左端装饰之后，格与格紧贴无缝，块竖直居中于飘带中轴（可能上下凸出飘带）。
+     * <p>图元顺序：整块一次画完 —— 块里每格等大、紧贴无缝，第 0 格是城主自己的头（1 个盟友都没有时
+     * 就是整块），其余格按填格顺序贴盟友头像；块竖直居中于飘带中轴（1 行不凸出、≥2 行上下对称凸出）。
      * 块内填格顺序 = 从底行往上、行内从左到右（见 {@link NameplateLayout.AllyBlock#slotX}）。</p>
      */
     private static void drawAvatars(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
             Vector3f down) {
         Plate plate = job.plate();
-        NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(plate.allyUuids().size());
-        if (!wearsAvatar(plate) && !block.present()) {
+        boolean leader = wearsAvatar(plate);
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(plate.allyUuids().size(), leader);
+        if (!leader && !block.present()) {
             return;
         }
         float alpha = job.alpha();
@@ -897,22 +912,22 @@ public final class NameplateRenderer {
         // 头像与飘带画在同一层深度（localZ = 0），靠绘制顺序压在牌身之上：
         // 头先画会让牌身盖住它，所以头像必须画在 drawBackdrop 之后（调用方保证）。
         Matrix4f matrix = transform(job, right, down, 0F);
-        if (wearsAvatar(plate)) {
-            float size = NameplateLayout.AVATAR_SIZE_PIXELS;
-            float x0 = -hw + NameplateLayout.AVATAR_X_PIXELS;
-            float y0 = -size / 2F;
-            drawSkinHead(buffer, matrix, plate.playerUuid(), x0, y0, size, alpha);
-        }
         if (block.present()) {
-            // 块起点 = 牌面左沿 + textStart(kind)（城牌 24 / 军牌 38），块竖居中于牌中心
-            float blockLeft = -hw + NameplateTextLayout.textStart(plate.kind());
+            // 块起点 = 牌面左沿 + blockStart（城主格的块顶替头像，原地从 4 起）；
+            // 块竖直居中于牌中心，1 行时嵌在 20 高的飘带里、≥2 行时上下对称凸出。
+            float blockLeft = -hw + NameplateTextLayout.blockStart(plate.kind(), leader);
             float blockTop = -block.blockHeight() / 2F;
             float cell = block.cellSize();
-            List<String> allies = plate.allyUuids();
-            for (int slot = 0; slot < block.cells(); slot++) {
+            for (int slot = 0; slot < block.slots(); slot++) {
+                int ally = block.allyIndexOf(slot);
+                // 城主格（slot 0）画这张牌自己的脸；「+N」角标格不画头，底色在 drawBackdrop 铺，字在 GUI 层画。
+                if (ally < 0 && block.overflow() > 0 && slot == block.slots() - 1) {
+                    continue;
+                }
+                String uuid = ally >= 0 ? plate.allyUuids().get(ally) : plate.playerUuid();
                 float x0 = blockLeft + block.slotX(slot);
                 float y0 = blockTop + block.slotY(slot);
-                drawSkinHead(buffer, matrix, slot < allies.size() ? allies.get(slot) : "", x0, y0, cell, alpha);
+                drawSkinHead(buffer, matrix, uuid, x0, y0, cell, alpha);
             }
         }
     }
@@ -1065,7 +1080,7 @@ public final class NameplateRenderer {
                     font.width(city.name()), font.width(Integer.toString(city.population())), 0, 0);
             plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(),
                     NameplateTextLayout.bannerWidth(metrics, KIND_CITY,
-                            allyUuids(polities, polity).size()),
+                            allyUuids(polities, polity).size(), capital),
                     city.population(), city.troops(), null,
                     capital, selected, city.x() + 0.5, y, city.z() + 0.5,
                     ownerUuid(polity), allyUuids(polities, polity)));
@@ -1084,7 +1099,7 @@ public final class NameplateRenderer {
                 SimSnapshot.PolityInfo polity = polities.get(army.polityId());
                 plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), name,
                         NameplateTextLayout.bannerWidth(metrics, KIND_ARMY,
-                                allyUuids(polities, polity).size()),
+                                allyUuids(polities, polity).size(), true),
                         army.strength(), army.strength(), target, false, selected, x, y, z,
                         ownerUuid(polity), allyUuids(polities, polity)));
             }
