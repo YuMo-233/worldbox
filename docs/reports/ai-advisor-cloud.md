@@ -725,3 +725,53 @@ run12 证明模型仍不照抄注入的世界行，run13 证明它也不会主�
 >
 > 结论：**A1~A5 全部通过**。run14 唯一红过的 A4 是该轮 runner 只有 3.26~3.58 t/s（30 秒读超时截断）；run15 同一命令行 6.97~8.15 t/s，宣战一次就交卡，属环境速度差异，不是产品问题。
 > 报告：`docs/reports/ai-advisor-cloud.md`（「合入后的 master 复验（run15）—— A4 结算」一节）。
+
+## 真开局点确认（沙盘 → 真局，run19）
+
+沙盘场景（`ai-advisor.sh`）永远进不了「点确认执行」：`advisor/AiActionService.java:84` 的动作门要求
+`GamePhase.RUNNING`，而 `/worldbox setup three` 恒 IDLE。所以另起一对脚本做**真开局**：
+
+- `ci/visual/scenario/worldbox/ai-declare-confirm.sh`：`/worldbox game start` → 落到 (512,512) →
+  `/worldbox sim tick 50` 把声望从 0 刷过 `SimRules.WAR_RENOWN_MIN=50` → 问参谋向外国宣战交计划卡 →
+  `aui_dom.py` 的 `DOM.click` 点 `#ya-plan` → `#ya-detail-exec` **真点确认** → 断言回执 + 备战；
+- `ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh`：20 条判据（真引擎、真 RUNNING、声望门槛、
+  计划卡、未点前「计划已确认」零命中、点后命中、备战 K 天与开战日 N 对得上、推到 N-1 无开战、推到 N 才开战、两张图非黑）；
+- `ai-declare-confirm-gate-selftest.sh`：两份 fixture（全对 / 把 K、开战日、声望、点确认全做坏）自检 2/2。
+
+**为什么要「推到第 N-1 天无开战、推到第 N 天才开战」**：产品没有任何命令能 dump `SimSnapshot.StanceInfo.daysLeft`
+（`AdvisorContext.stanceText` 对 TENSION 只写「关系紧张」不带天数，`/worldbox view war` 只给 `wars=` 计数），
+所以备战天数只能用《`DiplomacyOffice.java:697-725 tickWarCountdowns`：`day >= warStartDay` 才转 WAR 并 announce
+「⚔ 第 D 天，A 与 B 的备战期结束，正式开战」》做**行为性证明**：推 `N-1` 天日志里零命中，推 `N` 天命中即证
+`warStartDay == 宣战当天 + warPrepDays`。
+
+### run19（`48439170493`，head `dee044f`）：gate PASS 7 / FAIL 13，红的全是脚本读面，不是产品
+
+**产品侧实际全对**（都在 client.log 里，读者可复核）：
+
+- 真引擎：`[yumoai-ai] 启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 11434 … -t 2 …`；引擎日志 `model loaded` 1 行；`stub-model` 0 命中；
+- 真开局：`[worldbox] 对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`，game status 日志
+  `阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 王国：4 个（野生 AI 3 个） - Dev（玩家：Dev）城 1 …`；
+- 声望：`[worldbox] diplo：外交办公室：你的国 #1 Dev 兵619 声望100` —— 早就过门槛（`RENOWN_MAX=100`）。
+
+**红的原因（全部是本轮的脚本 bug + runner 慢）**：
+
+1. **HTTP 回执只是信封**：`vb_server_cmd /worldbox game status` 回
+   `{"ok":true,"result":"success (count=1): worldbox game status"}`，正文只落 LOGGER ⇒ 读数、gate 抠不到阶段/声望/备战天数。
+   修：`readcmd <cmd> '<日志标记>'` 取日志最后一条匹配行。
+2. **声望恒 0 → 自伤**：`grep -oE '声望[0-9]+'` 打在信封上恒空，补推循环跑满 4 次把世界推到第 252 天 / 102 城。
+   修：`renown_read()` 从 `外交办公室` 日志行读（注意是**全角冒号** `diplo：`）。
+3. **落子误判**：用回执匹配 `立起来了` 恒不匹配，读数误报「全部候选都被拦」，其实第一次就成功了。
+   修：看 `[worldbox] 投部落成功` 日志行数有没有涨。
+4. **`/worldbox sim info` 只在首次落日志**：后面几次只回给发起者，`sim_info_text` 读到的是第 2 天的陈旧行。
+   修：当前世界读数改取最近一条 `sim tick:` 行（自带「第D天（城X座，军Y支）」）。
+5. **模型四轮全撞 30 秒读超时**：`建立客户端，baseUrl=http://127.0.0.1:11434（超时 30 秒）`，随后四次
+   `[yumoai-ai] 网络错误`（00:26:27 / 00:29:59 / 00:33:58 / 00:38:01），气泡是「节点排队超时，换一个节点或稍后再试」。
+   引擎日志同一时刻显示预填只有 ~10 tok/s（`prompt processing … 8.41 s / 10.22 tokens per second`），
+   而世界被 bug 2 推到 102 城，上下文变长、服务端 CPU 被拖 ⇒ 30 秒内读不完。修好 bug 2 后世界是 13 城、第 51 天，
+   与 run15 那种「37 t/s 预填、A4 全过」的档位相当。
+
+### 还没拿到的东西（如实记）
+
+- 一次「点确认 → 服务端真的进备战 → 推到 N-1 无开战、推到 N 才开战」的完整绿读数，尚未观测到（run19 的模型四轮全超时，没交计划卡）；
+- 因此 G476~G480 这几条：**云端跑通（G476）已经拿到**（场景/拍图/上传全 success，红的是 gate），
+  **G477 拿不到读数**（信封 bug，但产品侧日志证明 RUNNING），**G478~G479 尚未验证**。
