@@ -12,6 +12,7 @@ import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.screen.ApricityScreen;
+import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.GameSetupActionPayload;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 
@@ -192,11 +193,16 @@ public class GameSetupScreen extends ApricityScreen {
         if (document == null || button != 0) {
             return false;
         }
-        String id = SetupHitTest.hit(hitBoxes(), guiX, guiY);
+        List<SetupHitTest.Box> boxes = hitBoxes();
+        String id = SetupHitTest.hit(boxes, guiX, guiY);
+        // 云端拍图只能看日志判「这一下到底点没点到」，所以每次点击留一行（命中/没命中、发没发出去）。
         if (id == null) {
+            LOGGER.info("[worldbox] 设置页点击 ({}, {}) 没命中，本帧可点区域 {} 个", fmt(guiX), fmt(guiY), boxes.size());
             return false;
         }
-        return activate(id);
+        boolean sent = activate(id);
+        LOGGER.info("[worldbox] 设置页点击 ({}, {}) 命中 {} 已发={}", fmt(guiX), fmt(guiY), id, sent);
+        return sent;
     }
 
     /** 本帧可点区域的屏幕矩形：全部可点按钮都用 {@code getBoundingClientRect()}，置灰/隐藏的不算。 */
@@ -213,10 +219,23 @@ public class GameSetupScreen extends ApricityScreen {
 
     private void addBox(List<SetupHitTest.Box> boxes, String id) {
         Element element = document.getElementById(id);
+        boolean queried = false;
+        if (element == null) {
+            // ApricityUI 的 id 索引是一张 HashMap，重挂子树时条目会被摘掉、又不保证放回来，
+            // 于是「页面上明明看得见按钮，getElementById 却查不到」——命中框会当场塌成个位数，
+            // 云端点击就全落在空处（run 48443813969 的两端开局卡死在这）。退回走树查询，
+            // 元素只要还在树上就找得到。
+            element = document.querySelector("#" + id);
+            queried = true;
+        }
         if (element == null || element.isDisabled()) {
             return;
         }
         Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect != null && queried) {
+            LOGGER.info("[worldbox] 设置页命中框补查 id={} x={} y={} w={} h={}",
+                    id, fmt(rect.x), fmt(rect.y), fmt(rect.width), fmt(rect.height));
+        }
         if (rect == null) {
             return;
         }
@@ -298,6 +317,10 @@ public class GameSetupScreen extends ApricityScreen {
     @Override
     public void removed() {
         unregisterBridge();
+        // 脚手架输入槽是单例（见 AiscaffoldBridge 类注释）：本页关掉只撤了自己那份，
+        // 槽空着就没人接了。放置确认那条钩子（客户端初始化时装过一次）在这里交还回去，
+        // 否则「设置页 → 开始 → 关页 → 点地面选点」的自动流程点地面完全无效。
+        PlacementInjectHook.install();
         super.removed();
     }
 

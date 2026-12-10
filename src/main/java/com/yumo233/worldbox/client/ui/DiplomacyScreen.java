@@ -15,6 +15,7 @@ import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.worldbox.advisor.MailDigest;
 import com.yumo233.worldbox.advisor.MailLabeler;
 import com.yumo233.worldbox.client.DiplomacyKeys;
+import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.DiplomacyActionPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
 import com.yumo233.worldbox.sim.MailStatus;
@@ -125,6 +126,8 @@ public class DiplomacyScreen extends ApricityScreen {
     @Override
     public void removed() {
         unregisterBridge();
+        // 同 GameSetupScreen.removed()：脚手架输入槽是单例，交还放置确认那条钩子。
+        PlacementInjectHook.install();
         super.removed();
     }
 
