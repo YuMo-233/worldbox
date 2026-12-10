@@ -327,7 +327,25 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         LOGGER.info("[worldbox] {}", rects);
+        // 断词门禁（item 138）：面板文字在 AUI 里真正排出来的每一行，一行一条读数
+        logWrapLines("place-hint", com.yumo233.worldbox.client.setup.PlacementConfirmHud.hintWrapLines());
+        logWrapLines("place-tip", com.yumo233.worldbox.client.setup.PlacementConfirmHud.tipWrapLines());
         return 1;
+    }
+
+    /**
+     * 换行读数：每个排出来的行单独一条日志，格式
+     * {@code WRAP-<id> i=<行号>/<总行数> text=<这一行的文字>}。
+     *
+     * <p>行数与行内容都要给：断言既要判「有几行」（没读数 = 门禁断档），
+     * 也要逐行判「词有没有从中间断开」（{@code Right-click} 被切成 {@code Right-c} / {@code lick}）。</p>
+     */
+    private static void logWrapLines(String id, String[] lines) {
+        int total = lines == null ? 0 : lines.length;
+        LOGGER.info("[worldbox] WRAP-{} n={}", id, total);
+        for (int i = 0; i < total; i++) {
+            LOGGER.info("[worldbox] WRAP-{} i={}/{} text={}", id, i, total, lines[i]);
+        }
     }
 
     /** {@code /worldbox view place click x z}：与真实左键单击同一条路径，只挪预览不建城。 */

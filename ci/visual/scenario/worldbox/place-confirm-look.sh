@@ -8,7 +8,7 @@
 #   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
 #   → 投一次 TAB（客户端选中路径）让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
 #     G-PCF-07 量不到「确认框压没压住城市信息」）
-#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/04b/05/07 → 拍「确认框」
+#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/04b/05/07/08 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
 #   → tp 到新城近景 → 拍「房子与名牌」。
 #
@@ -82,11 +82,20 @@ log_text() {
 }
 PLACE_LINE=""
 RECT_LINE=""
+# 断词门禁（G-PCF-08）的读数：/worldbox view place info 打出来的 WRAP-place-tip 行
+WRAP_TIP_N=""
+WRAP_TIP_LINES=""
 place_info() {
   vb_cmd '/worldbox view place info' >/dev/null
   sleep 0.8
   PLACE_LINE=$(log_text | grep -a "放置 选点=" | tail -1 | sed 's/^.*\[worldbox\] //')
   RECT_LINE=$(log_text | grep -a "放置按钮 来源=" | tail -1 | sed 's/^.*\[worldbox\] //')
+  # 换行读数：只认「最后一次 dump」的行（n= 给行数，i=k/n 给每一行）
+  WRAP_TIP_N=$(log_text | grep -a "WRAP-place-tip n=" | tail -1 | sed 's/^.*n=//' | tr -dc '0-9')
+  WRAP_TIP_LINES=""
+  if [ -n "$WRAP_TIP_N" ] && [ "$WRAP_TIP_N" -gt 0 ] 2>/dev/null; then
+    WRAP_TIP_LINES=$(log_text | grep -a "WRAP-place-tip i=" | sed 's/^.*text=//' | tail -n "$WRAP_TIP_N")
+  fi
   note "  读数 line1：${PLACE_LINE:-（无）}"
   note "  读数 line2：${RECT_LINE:-（无）}"
 }
@@ -323,6 +332,28 @@ else
   click_to_preview || true
 fi
 if [ -z "${PICK_X:-}" ]; then note "【失败】没出预览，后续断言按缺读数记"; VERDICT=1; fi
+
+echo "== 断言 G-PCF-08：说明行按词换行（Right-click 不许从词中间断开）=="
+# 读数口径：PlacementConfirmHud 每 tick 用 AUI 的 Text.wrap 取 #place-tip **真正排出来的行**，
+# /worldbox view place info 把它们逐行打进日志（WRAP-place-tip i=k/n text=…）。
+# 只认刚出的这一次预览读数：确定之后说明行会换成 tip_idle（本来就没有 Right-click），拿它判会假绿。
+# 旧实现（word-break: break-all）把每个非 CJK 字符都当断点，行尾停在 Right-c；
+# 只改 word-break 不动连字符断点的话，行尾会停在 Right-。两种都判红。
+if [ "$(preview)" != 是 ]; then
+  note "SKIP G-PCF-08 没进预览态（预览=$(preview)），没有 Right-click 那一行可判"
+elif [ -z "$WRAP_TIP_N" ] || [ "$WRAP_TIP_N" -lt 1 ] 2>/dev/null; then
+  note "FAIL G-PCF-08 读不到说明行换行读数（日志里没有 WRAP-place-tip n=≥1）：门禁断档，判红"
+  VERDICT=1
+else
+  note "  读数 #place-tip 行数=$WRAP_TIP_N"
+  while IFS= read -r wrap_line; do note "    | $wrap_line"; done <<<"$WRAP_TIP_LINES"
+  TAILC=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c 'Right-c$' || true)
+  HYPHC=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c -e '-$' || true)
+  WHOLE=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c 'Right-click' || true)
+  assert_num "（G-PCF-08a）没有一行停在 Right-c（词中间不许断）" "$TAILC" 0 "="
+  assert_num "（G-PCF-08b）没有一行以连字符结尾（停在 Right- 也算断词）" "$HYPHC" 0 "="
+  assert_num "（G-PCF-08c）至少一行含完整的 Right-click" "$WHOLE" 1 ">="
+fi
 
 echo "== 取数（G-PCF-03/04/05）+ 等名牌上屏 =="
 wait_plates && note "  名牌已上屏" || note "  【注意】8 轮没等到名牌，G-PCF-04 只能拿空表"

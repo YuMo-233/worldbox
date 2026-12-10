@@ -90,6 +90,7 @@ public final class PlacementConfirmHud {
             // 强制兜底：文档不卸载，只藏面板 + 清包围盒，本 tick 不再碰 AUI 排版
             setRootHidden(true);
             AuiSwitch.clearRects();
+            clearWrapLines();
             return;
         }
         if (!ensureDocument()) {
@@ -151,6 +152,62 @@ public final class PlacementConfirmHud {
         generation = -1L;
         lastKey = "";
         AuiSwitch.clearRects();
+        clearWrapLines();
+    }
+
+    // ------------------------------------------------------------------ 门禁读数：AUI 算出来的换行结果
+
+    /**
+     * 门禁读数（item 138 断词）：{@code #place-hint} / {@code #place-tip} <b>这一帧排出来的每一行</b>。
+     *
+     * <p>为什么要从 Java 取：换不换行、在哪断，全由 AUI 的 {@code Text.wrapHardLine} 决定
+     * （word-break / 连字符断点那些规则只活在那里），而 AUI 没有可读的 DOM 文本端点，
+     * 云端断言只能读日志 —— 拿到行数组才算拿到唯一事实，光看文字够不够宽是猜。</p>
+     *
+     * <p>只在 {@link #tick()} 里刷（客户端线程、紧跟 {@link #applyLayout()}），
+     * 与绘制吃同一份 {@code wrap} 缓存；别的线程读到的永远是上一帧的完整数组
+     * （volatile 换引用，不就地改）。本帧量不出宽度（还没布局）时保留上一次读数，不倒空。</p>
+     */
+    private static volatile String[] hintWrapLines = new String[0];
+    private static volatile String[] tipWrapLines = new String[0];
+
+    /** {@code #place-hint} 上一帧的换行结果（面板不在时是空数组）。 */
+    public static String[] hintWrapLines() {
+        return hintWrapLines;
+    }
+
+    /** {@code #place-tip} 上一帧的换行结果（面板不在时是空数组）。 */
+    public static String[] tipWrapLines() {
+        return tipWrapLines;
+    }
+
+    private static void clearWrapLines() {
+        hintWrapLines = new String[0];
+        tipWrapLines = new String[0];
+    }
+
+    private static void refreshWrapLines() {
+        String[] hint = wrapLines("place-hint");
+        String[] tip = wrapLines("place-tip");
+        if (hint != null) {
+            hintWrapLines = hint;
+        }
+        if (tip != null) {
+            tipWrapLines = tip;
+        }
+    }
+
+    /** 元素这一帧的行；元素不在或还没量出宽度（{@code width <= 0}）返回 null = 这次不作数。 */
+    private static String[] wrapLines(String id) {
+        Element element = doc == null || !doc.isActive() ? null : doc.getElementById(id);
+        if (element == null) {
+            return null;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.0) {
+            return null;
+        }
+        return com.sighs.apricityui.style.Text.wrap(element).lines().toArray(new String[0]);
     }
 
     // ------------------------------------------------------------------ 纯文字兜底的按钮矩形（与 overlay 共用）
@@ -271,6 +328,8 @@ public final class PlacementConfirmHud {
         // 工单 place-confirm-fix A/B：先按视口收宽度、再按名牌让位，最后才读按钮包围盒
         // （读到的永远是上一次布局的坐标，挪完晚一 tick 生效，肉眼看不出来）
         applyLayout();
+        // 断词门禁读数（item 138）：换行结果紧跟布局取，写的是这一帧真正排出来的行
+        refreshWrapLines();
         // 按钮命中不靠 AUI 事件分发，每 tick 把包围盒（GUI 坐标）存下来给 PlacementInput 用
         if (preview) {
             Element confirm = doc.getElementById("place-confirm");
