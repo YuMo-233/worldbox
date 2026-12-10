@@ -78,25 +78,24 @@ public final class NameplateLayout {
     /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
     public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
 
-    // ---- 同盟头像块（Item 188 v3：一块居中分行的等大拼图，取代旧的「右对齐小格带」）----
+    // ---- 头像积木块（Item 188 v4：城主格 + 盟友格拼成一整块，所有格等大）----
     //
-    // 口径（主人 2026-12-11 定，别再改回去）：
-    //   · n 个等大方形头像，n = 盟友数（上限 MAX_ALLY_CELLS），边长基准 = 城主头像 18；
-    //   · 边长最大可放大到 1.5 × 18 = 27，盟友多到装不下最大占地时自动缩小；
-    //   · 城主/军牌自己的头恒 18、固定最左当锚点，块排在它右边；
-    //   · 块以飘带中轴为中心上下对称地凸出飘带（飘带高 20 不动），整块轮廓恒关于竖轴对称。
-
-    /** 盟友格的基准边长（牌面像素）＝城主头像边长；格边长只在这个基准上放大或缩小。 */
-    public static final int ALLY_CELL_BASE_PIXELS = AVATAR_SIZE_PIXELS;
-
-    /** 盟友格边长上限（牌面像素）：初始的 1.5 倍，18 → 27。 */
-    public static final int ALLY_CELL_MAX_PIXELS = Math.round(ALLY_CELL_BASE_PIXELS * 1.5F);
+    // 口径（主人 2026-12-11 看图后亲口改的，别再改回去）：
+    //   · 一整块 = 城主格 + 盟友格，**所有格等大、紧贴无缝、只留外轮廓**；
+    //   · 城主是第一格（底行最左），王冠角标贴城主格右上角，跟着城主的格走；
+    //   · 块**原地**取代这块牌原来那张头像（4..22），文字起点 = 块右沿 + 空档；
+    //     所以盟友数为 0 时就是一格 18 的城主头，跟 v3 之前逐像素一致，左端深色圆环也不动；
+    //   · 格边长基准 18，**不再主动放大**（v3 那条「最大 1.5 倍 = 27」作废：块里有城主的头，
+    //     放大等于把城主的头也放大，与「盟友跟城主一样大」直接冲突 —— 主人第一句挑的就是这个）；
+    //   · 只在装不下时整体缩小：{@code cell = min(18, 36 / max(rows, cols))}，块最大占地仍 36×36；
+    //   · 块以飘带中轴为中心：1 行时块高 18 < 牌高 20，正好嵌在飘带里不凸出；
+    //     2 行及以上块高 36/48 > 牌高 20，必然上下对称地凸出。
 
     /**
-     * 盟友块最大占地：外接方形边长 2 × 基准 = 36 牌面像素（最多 2 列 × 2 行的区域）。
-     * 格边长按 {@code min(上限, 占地 / max(行,列))} 自适应，盟友多了就缩格而不是撑爆牌面。
+     * 块最大占地：外接方形边长 2 × 城主头像边长 = 36 牌面像素（最多 2 列 × 2 行的区域）。
+     * 格边长按 {@code min(18, 占地 / max(行,列))} 自适应，格数多了就缩格而不是撑爆牌面。
      */
-    public static final int ALLY_BLOCK_BOX_PIXELS = 2 * ALLY_CELL_BASE_PIXELS;
+    public static final int ALLY_BLOCK_BOX_PIXELS = 2 * AVATAR_SIZE_PIXELS;
 
     /** 最多画几个盟友头；再多就画 5 个头 + 一个「+N」角标格（角标另占一格）。 */
     public static final int MAX_ALLY_CELLS = 5;
@@ -107,31 +106,38 @@ public final class NameplateLayout {
     private NameplateLayout() {}
 
     /**
-     * 盟友头像块的几何（全部牌面像素）。{@code n} 个盟友 → 一张居中分行的等大方形拼图。
+     * 头像积木块的几何（全部牌面像素）。{@code m} 个格（城主格 + 盟友格 + 「+N」角标格）→ 一张居中分行的等大拼图。
      *
-     * <p>行数/列数取 {@code cols = ceil(sqrt(格数))}、{@code rows = ceil(格数 / cols)}，
-     * <b>从下往上填</b>、余数放最上那行并<b>水平居中</b>，所以任何 {@code n} 都关于竖轴对称；
-     * {@code n = 4}（或任何完全平方数）每行都填满，自然四方对称。</p>
+     * <p>行数/列数取 {@code cols = ceil(sqrt(m))}、{@code rows = ceil(m / cols)}，
+     * <b>从下往上填</b>、余数放最上那行并<b>水平居中</b>，所以任何 {@code m} 都关于竖轴对称；
+     * {@code m = 4}（或任何完全平方数）每行都填满，自然四方对称。</p>
      *
-     * <p>{@code cellSize = min(ALLY_CELL_MAX_PIXELS, ALLY_BLOCK_BOX_PIXELS / max(rows, cols))}。
-     * 算例：{@code n=1 → 27}、{@code n=2 → 18}、{@code n=3 → 18}、{@code n=4 → 18}、{@code n=5 → 12}。</p>
+     * <p>{@code cellSize = min(AVATAR_SIZE_PIXELS, ALLY_BLOCK_BOX_PIXELS / max(rows, cols))}。
+     * 算例：{@code m=1 → 18（18×18）}、{@code m=2 → 18（36×18）}、{@code m=3,4 → 18（36×36）}、
+     * {@code m=5,6 → 12（36×24）}。格边长恒 ≤ 18，绝不比城主头像大。</p>
      *
-     * @param cells    真画出来的盟友头格数（≤ {@link #MAX_ALLY_CELLS}）
+     * @param cells    真画出来的<b>盟友</b>头格数（≤ {@link #MAX_ALLY_CELLS}；城主格另算，见 {@code leader}）
+     * @param leader   块里有没有城主格（0 = 没有，1 = 有）。首都/军牌有，普通城没有
      * @param overflow 没画出来的盟友数（> 0 时最后那格是「+N」角标）
      */
     public record AllyBlock(int rows, int cols, int cellSize, int blockWidth, int blockHeight,
-            int cells, int overflow) {
+            int cells, int leader, int overflow) {
 
-        /** 一个盟友都没有：不画块，牌面也不加宽。 */
-        public static final AllyBlock EMPTY = new AllyBlock(0, 0, 0, 0, 0, 0, 0);
+        /** 什么都不画（普通城且没有盟友）。 */
+        public static final AllyBlock EMPTY = new AllyBlock(0, 0, 0, 0, 0, 0, 0, 0);
 
-        /** 总格数 = 头像格 + 有没有「+N」角标格。 */
+        /** 总格数 = 城主格 + 盟友头像格 + 有没有「+N」角标格。 */
         public int slots() {
-            return cells + (overflow > 0 ? 1 : 0);
+            return leader + cells + (overflow > 0 ? 1 : 0);
         }
 
         public boolean present() {
             return slots() > 0;
+        }
+
+        /** 城主格在填格顺序里的下标；没有城主格返回 −1。城主恒是第一格（底行最左）。 */
+        public int leaderSlot() {
+            return leader > 0 ? 0 : -1;
         }
 
         public int rowCount(int rowFromTop) {
@@ -157,25 +163,56 @@ public final class NameplateLayout {
             int fromBottom = slot / cols;
             return (rows - 1 - fromBottom) * cellSize;
         }
+
+        /** 第 {@code slot} 格对应哪个盟友（{@code allyUuids} 的下标）；城主格与「+N」格返回 −1。 */
+        public int allyIndexOf(int slot) {
+            int firstAlly = leader;
+            int index = slot - firstAlly;
+            if (index < 0 || index >= cells) {
+                return -1;
+            }
+            return index;
+        }
     }
 
     /**
-     * 盟友数 → 块几何。纯函数，单测直接喂 0..16 看行/列/边长/宽高。
+     * 格数 → 块几何（纯函数）。{@code m} = 块里一共有几个格（城主格 + 盟友格 + 「+N」角标格）。
      *
-     * @param allyCount 该政体有玩家皮肤的盟友数（0 → {@link AllyBlock#EMPTY}）
+     * @param m        格数（≤ 0 → {@link AllyBlock#EMPTY}）
+     * @param leader   城主格数（0 或 1；决定 {@link AllyBlock#leaderSlot()}）
+     * @param overflow 没画出来的盟友数（> 0 时末格是「+N」角标格，`m` 里已经算进去了）
      */
-    public static AllyBlock allyBlockGeometry(int allyCount) {
-        int count = Math.max(0, allyCount);
-        int cells = Math.min(count, MAX_ALLY_CELLS);
-        int overflow = count > MAX_ALLY_CELLS ? count - MAX_ALLY_CELLS : 0;
-        int slots = cells + (overflow > 0 ? 1 : 0);
-        if (slots <= 0) {
+    public static AllyBlock allyBlockGeometry(int m, int leader, int overflow) {
+        if (m <= 0) {
             return AllyBlock.EMPTY;
         }
-        int cols = (int) Math.ceil(Math.sqrt(slots));
-        int rows = (int) Math.ceil(slots / (double) cols);
-        int cell = Math.min(ALLY_CELL_MAX_PIXELS, ALLY_BLOCK_BOX_PIXELS / Math.max(rows, cols));
-        return new AllyBlock(rows, cols, cell, cols * cell, rows * cell, cells, overflow);
+        int ldr = leader > 0 ? 1 : 0;
+        int badge = overflow > 0 ? 1 : 0;
+        int cells = Math.max(0, m - ldr - badge);
+        int cols = (int) Math.ceil(Math.sqrt(m));
+        int rows = (int) Math.ceil(m / (double) cols);
+        int cell = Math.min(AVATAR_SIZE_PIXELS, ALLY_BLOCK_BOX_PIXELS / Math.max(rows, cols));
+        return new AllyBlock(rows, cols, cell, cols * cell, rows * cell, cells, ldr, overflow);
+    }
+
+    /** 格数 → 块几何（没有城主格、没有「+N」的简化口径，单测算例表直接喂 m=1..6）。 */
+    public static AllyBlock allyBlockGeometry(int m) {
+        return allyBlockGeometry(m, 0, 0);
+    }
+
+    /**
+     * 盟友数 → 块几何：{@code m = 1 + 画出来的盟友数}（首都有城主格）或 {@code m = 盟友数}
+     * （普通城没有城主格，只有盟友格），盟友超过 {@link #MAX_ALLY_CELLS} 时末格换成「+N」。
+     *
+     * @param allyCount 该政体有玩家皮肤的盟友数（0 = 没有盟友格）
+     * @param leader    这块牌画不画城主格（首都 / 军牌 = true；普通城 = false，见类注释）
+     * @return 块几何；{@code leader = false} 且没有盟友时返回 {@link AllyBlock#EMPTY}（不画块）
+     */
+    public static AllyBlock allyBlock(int allyCount, boolean leader) {
+        int[] split = allyCells(allyCount);
+        int ldr = leader ? 1 : 0;
+        int badge = split[1] > 0 ? 1 : 0;
+        return allyBlockGeometry(ldr + split[0] + badge, ldr, split[1]);
     }
 
     /**
