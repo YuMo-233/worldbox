@@ -35,8 +35,10 @@ public final class HudResources {
      * {@code title-*}/{@code detail-*}，hud.css 的 {@code .wb-card-val} 换成 {@code .wb-card-detail}）。
      * v13 = 明细对齐改钉底边（去掉 globalSpeed 卡的明细节点、颜色换成灰色注解系）。
      * v14 = 明细字号比标题矮一档（9→8 / 13→12），hud.css 的 {@code .wb-card-detail} 两处字号。
+     * v15 = 放置确认面板按词换行（item 138）：place.html 加 {@code aui-hyphen-break} meta，
+     * hud.css 的 {@code .wb-place .wb-hint} 由 {@code break-all} 改 {@code normal}。
      */
-    public static final String UI_VERSION = "14";
+    public static final String UI_VERSION = "15";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

@@ -284,15 +284,21 @@ body.wb-body {
     pointer-events: none;
 }
 
-/* 工单 place-confirm-fix A：文字必须在框内换行。基类 .wb-hint 是 nowrap + 省略号，
+/* 工单 place-confirm-fix A + item 138 断词：文字必须在框内**按词**换行。基类 .wb-hint 是 nowrap + 省略号，
    一行装不下就会溢出底框（实拍 look-02 / look-04 就是这个）。
-   AUI 1.3.2 实测：word-break 只认 normal / break-all / keep-all，break-word 会被规范化成 normal，
-   overflow-wrap 压根不在属性表里 —— 所以这里用 break-all：CJK 本来就断，数字与括号也能断。
+   AUI 1.3.2 怎么断行（查的是 style/Text.java，别只看 CSS 猜）：
+   - word-break 只认 normal / break-all / keep-all，break-word 会被规范化成 normal，overflow-wrap 不在属性表里；
+   - break-all 会把**每个非 CJK 字符**都当断点（isBreakAllOpportunity），于是 "Right-click"
+     被切成 Right-c / lick —— item 138 云端两档实拍就是这个糙法；
+   - 只用 normal 还不够：'-' 是首选断点（isPreferredBreakChar → isHyphenBreakOpportunity），
+     行尾刚好卡在连字符时仍会断成 Right- / click，所以配套用 place.html 的
+     <meta name="aui-hyphen-break" content="none">（Document 级开关，只影响本页）。
+   normal 下没有断点的超长单词仍按字符紧急断（Text.wrapHardLine 的 resolvedEnd），不会溢出框。
    max-width 只认裸长度（calc/min 会被静默跳过），所以这里写死 208 = 220 − 12（padding 5×2 + border 1×2）；
    真正生效的上限由 PlacementConfirmHud 每 tick 写的 inline width 决定（视口窄时 = 视口宽 − 16 − 12）。 */
 .wb-place .wb-hint {
     white-space: normal;
-    word-break: break-all;
+    word-break: normal;
     overflow: hidden;
     text-overflow: clip;
     text-align: center;

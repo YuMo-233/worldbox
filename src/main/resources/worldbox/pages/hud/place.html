@@ -3,6 +3,9 @@
 <head>
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <!-- item 138 断词：关掉连字符断点（Document 级开关，只影响本页）。AUI 1.3.2 里 '-' 是首选断点，
+         不关的话说明行会断成 "Right-" / "click"；参见 hud.css 的 .wb-place .wb-hint 注释。 -->
+    <meta name="aui-hyphen-break" content="none">
     <link rel="stylesheet" href="hud.css">
     <title>worldbox.hud.place.title</title>
 </head>
