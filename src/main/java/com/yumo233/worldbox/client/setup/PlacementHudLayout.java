@@ -15,7 +15,9 @@ import com.yumo233.worldbox.client.ui.NameplateTextLayout;
  *   <li><b>A 不溢出</b>：底框宽 ≤ 视口宽 − {@link #VIEWPORT_INSET}（{@link #panelWidth}），
  *       框内文字可用宽 = 底框宽 − {@link #PANEL_CHROME_X}（{@link #textWidth}，比底框宽 − 4 更紧），
  *       文字在框内换行（{@link #wrap}，兜底路径用；AUI 路径靠 hud.css 的
- *       {@code white-space: normal} + {@code word-break: break-all} + inline 宽度）。</li>
+ *       {@code white-space: normal} + {@code word-break: normal} + place.html 的
+ *       {@code aui-hyphen-break=none} + inline 宽度 —— item 138：两条路径都按词换行，
+ *       不许把 {@code Right-click} 从中间切开）。</li>
  *   <li><b>B 不盖名牌</b>：确认框矩形与任一名牌屏幕矩形相交时整体上下让位
  *       （{@link #resolveBottom}），让位后仍夹在视口内。横向永远居中，只动纵向 ——
  *       工单明写「不许挪到屏幕角落」。</li>
@@ -141,7 +143,9 @@ public final class PlacementHudLayout {
 
     /**
      * 兜底路径的折行：按 {@code measure} 贪心装，装不下的字符在最后一个空格处断；
-     * 没有空格（CJK / 数字串）就地硬断 —— 与 AUI 侧 {@code word-break: break-all} 同一口径。
+     * 没有空格（CJK / 数字串）就地硬断 —— 与 AUI 侧的按词换行同一口径
+     * （item 138 之后 AUI 那边是 {@code word-break: normal} + 关连字符断点，
+     * 两条路径都只在空格 / CJK / 无断点的超长词上断，不会把 {@code Right-click} 切开）。
      *
      * @param maxWidth 一行最多能装多少像素
      * @param measure  量一段文字的宽度（生产里传 {@code minecraft.font.width}）
