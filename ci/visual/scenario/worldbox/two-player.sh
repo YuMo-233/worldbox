@@ -116,7 +116,10 @@ if isinstance(scr, dict) or scr is None:
 scr = scr or ""
 # 出错时函数注册表回的是 {"ok":false,"error":"..."}，没有界面名 —— 必须显式喊出来，
 # 否则「界面一直读不到」会被误当成「还在加载」。
-if not scr and not d.get("widgets"):
+# 只有应答自己说了 ok=false 才算错。世界里没有界面时 /api/screen/ui 是
+# {"screen":null,"width":427,"height":240,"widgets":[]}，这是正常「没界面」，不能当报错 ——
+# 否则 close_screens 每次都会误判成「接口报错了」并改走盲按（run 48437183883 两次都这么走）。
+if d.get("ok") is False and not scr:
     msg = "ERR: " + str(d.get("error") or d.get("message") or d)[:200]
     if mode == "screen":
         print(msg); sys.exit(0)
@@ -446,7 +449,9 @@ shot a-setup "$A_PORT"
 
 step "A 端点非默认预设（世界大小 1024）+ 点开始"
 hit_center() { # 日志 id → "cx cy"
-    last_line "$1" "setup-hitbox $2 " | sed -n 's/.*cx=\([-0-9]*\) cy=\([-0-9]*\).*/\1 \2/p'
+    # 坐标是浮点（cx=386.5），字符集必须带小数点；run 48437183883 就是漏了 '.'，
+    # 「开始按钮 @(,)」空坐标打出去，A 端点了空气、B 端拿到空坐标，两边的开局全废。
+    last_line "$1" "setup-hitbox $2 " | sed -n 's/.*cx=\([-0-9.]*\) cy=\([-0-9.]*\).*/\1 \2/p'
 }
 preset=$(hit_center "$A_LOG" preset-worldSize-1024)
 if [ -n "$preset" ]; then
@@ -457,7 +462,14 @@ else
 fi
 start_btn=$(hit_center "$A_LOG" ui-start)
 note "  开始按钮 @(${start_btn% *},${start_btn#* })"
-tap_at "$A_PORT" "${start_btn% *}" "${start_btn#* }" >/dev/null
+if [ -n "$start_btn" ]; then
+    # 连点两下：AUI 的 hover 状态要等一帧才更新（同 PlacementOverlay.updateHover 的坑），
+    # 单次点击可能落在「还没 hover 到」的那一帧上。
+    tap_at "$A_PORT" "${start_btn% *}" "${start_btn#* }" >/dev/null; sleep 1.2
+    tap_at "$A_PORT" "${start_btn% *}" "${start_btn#* }" >/dev/null
+else
+    note "  开始按钮坐标没读到，跳过（★ 这一步不点就没有后面的一切）"
+fi
 wait_in "$SRV_LOG" '对局阶段 -> PLACING' 60 && note "服务端日志出现 对局阶段 -> PLACING" || note "60s 内没进 PLACING"
 sleep 2
 srv '/worldbox game status' >/dev/null; sleep 1.5
