@@ -30,7 +30,8 @@ import com.yumo233.worldbox.net.SimSnapshot.EventInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.MailType;
-import com.yumo233.yumoai.ContextProvider;
+import com.yumo233.yumoai.ChatTurn;
+import com.yumo233.yumoai.ContextSource;
 import com.yumo233.yumoai.YumoAi;
 import com.yumo233.yumoai.tool.ToolObserver;
 
@@ -46,7 +47,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *
  * <p>四件事，全在这一个类里：</p>
  * <ol>
- *   <li><b>上下文</b>：给 yumoai 注册 {@link ContextProvider}，每轮说话前现拼一份自己的局势；</li>
+ *   <li><b>上下文</b>：给 yumoai 注册 {@link ContextSource}，每轮说话前现拼一份自己的局势；</li>
  *   <li><b>工具</b>：手上有世界快照就注册八个工具，快照没了立刻注销（判据与注册循环见
  *       {@link AdvisorToolSync}）—— 沙盘也算有快照，所以沙盘里也能查、也能出计划卡；
  *       真落动作的三个写类工具由服务端 {@code AiActionService} 的 phase 校验挡（沙盘不是对局）；</li>
@@ -96,11 +97,37 @@ public final class AdvisorClient {
     /** 工具挂没挂、什么时候挂：判据和注册循环都在这个纯类里（单测能直接驱动）。 */
     private static final AdvisorToolSync TOOLS = new AdvisorToolSync();
 
+    /** 参谋局势来源的注册 id。 */
+    public static final String ADVISOR_SOURCE_ID = "worldbox.advisor";
+
+    /**
+     * 参谋的局势上下文来源。
+     *
+     * <p>id 跟 {@code worldbox.world} 并列：两个来源各管一摊，谁也不拼对方的活——
+     * 这里只有「局势」（天数速度、各国、我的城/军队、最近事件、参谋信箱），
+     * 光标坐标 / 视角 / 取景在 {@code client/chat/WorldInfoSource}。两段文本由 yumoai
+     * 按注册顺序用空行拼进系统提示词，不会出现「同一段拼两遍」。</p>
+     */
+    private static final ContextSource ADVISOR_CONTEXT = new ContextSource() {
+        @Override
+        public String id() {
+            return ADVISOR_SOURCE_ID;
+        }
+
+        @Override
+        public String textFor(ChatTurn turn) {
+            return contextText();
+        }
+    };
+
     private AdvisorClient() {}
 
     /** 客户端初始化时调一次：注册上下文、计划回调、工具观察者（工具本身进对局才注册）。 */
     public static void install() {
-        YumoAi.setContextProvider((ContextProvider) question -> contextText());
+        // Item 191：上下文改走 ContextSource（1.1.9 起旧的「上下文提供者」接口已废弃）。
+        // 这里只管「局势」（天数速度、各国、我的城/军队、最近事件、参谋信箱）；
+        // 光标坐标、视角这些「看世界」的读数归 client/chat/WorldInfoSource，别在这儿再拼一遍。
+        YumoAi.registerContextSource(ADVISOR_CONTEXT);
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setPlanListener(plan -> LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary));
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
@@ -185,9 +212,10 @@ public final class AdvisorClient {
     // ---------------------------------------------------------------- 上下文
 
     /**
-     * 每轮对话的世界上下文（yumoai 在模型请求前调）。
+     * 每轮对话的参谋世界读数（yumoai 在模型请求前调）。
      *
-     * <p>标点不进这里：它走可见预填（坐标句进了聊天输入框），请求体里不塞隐藏坐标。</p>
+     * <p>Item 191：这段文本由 id 为 {@code worldbox.advisor} 的 {@link ContextSource} 送进系统提示词，
+     * 与 worldbox 的「沙盘世界信息」一节并列；照片/取景坐标不在这里面，两边不重复拼。</p>
      */
     public static String contextText() {
         SimSnapshot snapshot = SimClientState.snapshot();

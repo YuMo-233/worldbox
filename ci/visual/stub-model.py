@@ -12,20 +12,22 @@
   - POST /v1/messages/count_tokens → 估算 token 数
 
 剧本（按请求内容挑，不看调用次数，回放稳定）：
-  1. 请求里带 image 块 → 照片回复，并把照片附带的坐标/天数/速度/城名回显出来
+  1. 请求里带 image 块 → 照片回复，并把那一轮系统提示词里的坐标/天数/速度/城名回显出来
+     （Item 191 起这些读数走 ContextSource 拼进系统提示词，不再随附在玩家消息里）
   2. 最后一条 user 消息里已有 tool_result → 收尾文字（只看最后一条：更早轮次的旧结果
      不能再触发，否则「先问世界再出计划」的第二轮会被收尾文字抢走）
   3. 最后一条 user 文字里有「计划/规划/安排/plan」且 tools 里有 submit_plan → submit_plan
   4. tools 非空且还没有 tool_result → 一次 query_world 工具调用
-  5. 其余 → 普通中文文字；文字里有标点的「我想说的是这里」，回标点应答
+  5. 玩家问「我在看哪 / 刚才拍的是哪儿」→ 世界信息回显（天数 + 最近一次拍照对准的坐标）
+  6. 其余 → 普通中文文字
 
 每次请求都把 image 块个数、各自字节数、请求体字节数、这一轮回的剧本追加进 STUB_MODEL_LOG
 （默认脚本同目录 stub-model.log），给两类门禁当读数：
   - `body_bytes` / `status`：连发照片的「图上去了没有、请求体多大」
   - `reply=`：界面截图场景等「这一轮回的是文字还是哪个工具调用」
-照片回复里回显的坐标/天数/速度/城名也进同一份日志（`photo coord= day= speed= city=`），
-带标点预填的发言进 `pin coord= day= speed= city=`，门禁不用看像素就能断言
-「照片信息真的到了模型」「坐标和城名真的发出去了」。
+拍照轮与追问轮回显的坐标/天数/速度/城名也进同一份日志（`photo coord= day= speed= city=` 与
+`world coord= day= speed= city=`），门禁不用看像素就能断言「照片信息真的到了模型」
+「追问时「最近一次拍照对准」真的带出了坐标」。
 """
 
 import base64
@@ -41,7 +43,6 @@ LOG_PATH = os.environ.get("STUB_MODEL_LOG") or os.path.join(HERE, "stub-model.lo
 
 TEXT_REPLY = "你现在 3 座城，粮食够吃 2 天，先把粮仓补满再往北扩。"
 PHOTO_REPLY = "看到了，图上这片地在河边，先修粮仓更稳。"
-PIN_REPLY = "收到，你说的是那个位置，先把那儿的外圈补上。"
 PLAN = {
     "summary": "先把三座城稳住，再往外扩一步",
     "steps": [
@@ -53,14 +54,17 @@ PLAN = {
 }
 
 PLAN_WORDS = ("计划", "规划", "安排", "plan")
-PIN_MARK = "我想说的是这里"
+# 玩家拍照后追问「我刚拍的是哪儿」：worldbox 的 WorldInfoSource 会把「- 最近一次拍照对准：…」
+# 写进系统提示词，桩模型照抄回来，门禁只看文字就能断言读数真的到了模型。
+WHERE_WORDS = ("我在看哪", "刚才拍的是哪", "拍的是哪儿")
+WHERE_REPLY = "刚拍的是这一块："
 
-# worldbox 的 PhotoShot.extraContext() / PinLocator 会把这些话送进模型：
-#   "- 光标世界点：沙盘平面格 (495, 512)，地表 y=64"
-#   "- 光标世界点：方块坐标 (495, 63, 512)"
-#   "- 我的政体：城1"
-#   "[照片] 已发送（第 138 天 · 3 倍速 · 沙盘视角 · 坐标 495, 512）"
-#   "（坐标 495, 512，在「城1」附近）我想说的是这里："
+# worldbox 的 WorldInfoSource 会把这些话拼进系统提示词（Item 191）：
+#   "沙盘世界信息（画面就是玩家刚拍的这张截图）："
+#   "- 取景：沙盘平面格 (495, 512)，地表 y=64"
+#   "- 天数：第 138 天"
+#   "- 我的政体：#1「南国」"
+# 普通轮的同一节标题是「沙盘世界信息（每轮实时读数）：」，另有一行「- 最近一次拍照对准：…」。
 GRID_RE = re.compile(r"沙盘平面格 \((-?\d+), (-?\d+)\)")
 BLOCK_RE = re.compile(r"方块坐标 \((-?\d+), (-?\d+), (-?\d+)\)")
 COORD_RE = re.compile(r"坐标 (-?\d+), (-?\d+)")
@@ -101,6 +105,39 @@ def user_text(messages):
     return "\n".join(parts)
 
 
+def system_text(body):
+    """系统提示词正文（Anthropic 允许 system 是字符串或文本块数组）。
+
+    Item 191 起世界读数（天数 / 速度 / 光标世界点 / 取景 / 我的政体）走 ContextSource
+    拼在系统提示词末尾，玩家消息里已经没有了，读数要从这儿抠。
+    """
+    raw = body.get("system")
+    if isinstance(raw, str):
+        return raw
+    parts = []
+    for block in blocks_of(raw):
+        if isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text") or "")
+    return "\n".join(parts)
+
+
+AIM_PREFIXES = ("- 取景：", "- 最近一次拍照对准：")
+
+
+def aim_line(text):
+    """取景坐标那一行，比光标世界点更该被回显。
+
+    拍照轮是「- 取景：…」（按下快门那一刻对准的点）；聊天轮是「- 最近一次拍照对准：…」
+    （玩家拍完照追问「我在看哪」，照片本身不进聊天历史，只有这一行带得出来）。
+    """
+    for line in (text or "").splitlines():
+        stripped = line.strip()
+        for prefix in AIM_PREFIXES:
+            if stripped.startswith(prefix):
+                return stripped[len(prefix):]
+    return ""
+
+
 def has_tool_result(messages):
     """只看最后一条：第二轮请求的最后一条才是 tool_result；更早轮次的旧结果不能再触发。"""
     if not messages or not isinstance(messages[-1], dict):
@@ -134,11 +171,17 @@ def tool_names(tools):
 
 
 def readout(text):
-    """从玩家消息里抠出坐标/天数/速度/城名，给门禁当读数。"""
+    """从世界信息里抠出坐标/天数/速度/城名，给门禁当读数。
+
+    坐标优先取「- 取景：」那一行（拍照轮按下快门时对准的点）；没有取景行时按老顺序
+    在整段里找平面格 / 方块坐标 / 「坐标 x, z」。
+    """
+    aim = aim_line(text)
+    scope = aim or (text or "")
     coord = ""
-    grid = GRID_RE.search(text or "")
-    block = BLOCK_RE.search(text or "")
-    plain = COORD_RE.search(text or "")
+    grid = GRID_RE.search(scope)
+    block = BLOCK_RE.search(scope)
+    plain = COORD_RE.search(scope)
     if grid:
         coord = "%s,%s" % (grid.group(1), grid.group(2))
     elif block:
@@ -153,13 +196,31 @@ def readout(text):
     if near:
         city = near.group(1)
     elif polity:
-        city = (polity.group(1) or "").strip()
+        raw = (polity.group(1) or "").strip()
+        inner = re.search(r"「([^」]*)」", raw)
+        city = inner.group(1) if inner else raw
     return {"coord": coord, "day": day, "speed": speed, "city": city}
 
 
 def readout_line(prefix, info):
     return "%s coord=%s day=%s speed=%s city=%s" % (
         prefix, info["coord"] or "-", info["day"] or "-", info["speed"] or "-", info["city"] or "-")
+
+
+def world_reply(text):
+    info = readout(text)
+    bits = []
+    if info["coord"]:
+        bits.append("坐标 " + info["coord"])
+    if info["day"]:
+        bits.append("第 " + info["day"] + " 天")
+    if info["speed"]:
+        bits.append(info["speed"] + " 倍速")
+    if info["city"]:
+        bits.append("「" + info["city"] + "」")
+    if bits:
+        return WHERE_REPLY + "、".join(bits) + "。"
+    return "刚拍的地方没打到地面，说不清是哪儿。"
 
 
 def photo_reply(text):
@@ -186,16 +247,17 @@ def pick_blocks(body):
     if image_blocks(messages):
         # 带图就回照片回复（回显坐标/天数/速度/城名）；这一轮有没有 tool_result 都不影响，
         # 免得照片过了一次工具调用之后再被收尾文字顶掉。
-        return [("text", photo_reply(text))]
+        return [("text", photo_reply(system_text(body)))]
     if has_tool_result(messages):
         return [("text", TEXT_REPLY)]
+    if any(word in text for word in WHERE_WORDS):
+        # 追问「我在看哪」：读数在系统提示词的「最近一次拍照对准」那一行。
+        return [("text", world_reply(system_text(body)))]
     if "submit_plan" in tools and any(word in text.lower() for word in PLAN_WORDS):
         return [("tool_use", ("submit_plan", PLAN))]
     if tools:
         # 第一轮：调一次世界查询，客户端会带 tool_result 再来一次。
         return [("tool_use", ("query_world", {}))]
-    if PIN_MARK in text:
-        return [("text", PIN_REPLY)]
     return [("text", TEXT_REPLY)]
 
 
@@ -309,9 +371,9 @@ class Handler(BaseHTTPRequestHandler):
             ",".join(kind for kind, _ in blocks),
             ",".join(payload[0] if kind == "tool_use" else "text" for kind, payload in blocks)))
         if images:
-            log_line(readout_line("photo", readout(text)))
-        elif PIN_MARK in text:
-            log_line(readout_line("pin", readout(text)))
+            log_line(readout_line("photo", readout(system_text(body))))
+        elif any(word in text for word in WHERE_WORDS):
+            log_line(readout_line("world", readout(system_text(body))))
 
         if body.get("stream"):
             payload = sse_stream(body, blocks)
