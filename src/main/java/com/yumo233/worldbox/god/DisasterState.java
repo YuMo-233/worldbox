@@ -1,9 +1,11 @@
 package com.yumo233.worldbox.god;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -32,9 +34,40 @@ public final class DisasterState {
     private final Map<Integer, Integer> infected = new LinkedHashMap<>();
     /** 最近一次瘟疫是按哪个模拟日结算的（-1 = 还没结算过）。 */
     private long plagueDay = -1L;
+    /** 火已经烧到第几 tick（瞬态：只用来数「20 tick 一圈」，不进存档）。 */
+    private int fireTick;
+    /**
+     * 已经烧尽的格子（瞬态）：扩散时跳过它们，免得平地上的火在原地反复复燃、永远不灭。
+     * 显式点火不受它限制；火全灭时清空，大小因此被这一场火的面积夹住。
+     */
+    private final Set<Long> burntCells = new HashSet<>();
 
     public Map<Long, Integer> fireCells() {
         return this.fireCells;
+    }
+
+    public boolean wasBurnt(long key) {
+        return this.burntCells.contains(key);
+    }
+
+    public void markBurnt(long key) {
+        this.burntCells.add(key);
+    }
+
+    public void clearBurntCells() {
+        this.burntCells.clear();
+    }
+
+    public int fireTick() {
+        return this.fireTick;
+    }
+
+    public void bumpFireTick() {
+        this.fireTick++;
+    }
+
+    public void resetFireTick() {
+        this.fireTick = 0;
     }
 
     public Map<Integer, Integer> infected() {

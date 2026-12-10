@@ -11,7 +11,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.game.GameService;
-import com.yumo233.worldbox.god.GodAccess;
+import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -241,7 +241,7 @@ public final class SimSyncService {
 
     /** 这份世界快照对这个玩家来说「能不能用上帝工具」。 */
     public static SimSnapshot forPlayer(SimSnapshot snapshot, MinecraftServer server, ServerPlayer player) {
-        return snapshot.withGodAllowed(GodAccess.allowed(server, player));
+        return snapshot.withGodAllowed(GodPermissions.allowed(server, player));
     }
 
     /** 选中的城 / 军队没了就退回「没选」。 */

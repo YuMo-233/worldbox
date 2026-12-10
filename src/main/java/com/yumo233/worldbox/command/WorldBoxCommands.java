@@ -42,6 +42,7 @@ import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.god.DisasterCommands;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -202,10 +203,14 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
-                .then(gated(SandboxGodCommands.node()))
-                .then(gated(SandboxGodCommands.settleNode()))
-                .then(gated(SandboxGodCommands.orderNode()))
-                .then(gated(SandboxGodCommands.statusNode()))
+                .then(godGated(SandboxGodCommands.node()))
+                .then(godGated(SandboxGodCommands.settleNode()))
+                .then(godGated(SandboxGodCommands.orderNode()))
+                .then(godGated(SandboxGodCommands.statusNode()))
+                // ---- 三灾（工单 B）：/worldbox disaster fire|plague|quake [半径] [强度]、at <x> <z>、status ----
+                // 判定在 DisasterService 里过 GodPermissions（= GodAccess 那一条口径），
+                // 这里也用同一条口径挡在解析阶段，免得房主没 op 时连命令都碰不到。
+                .then(godGated(DisasterCommands.node()))
                 // ---- 城策（G140 批）：/worldbox city policy <城号> <城策> ----
                 // 三选一：muster / expand / defend。挂在根链上的一行，跟 god 那支一样过 opOrGod 门槛。
                 .then(gated(CityPolicyCommands.node()))
@@ -239,6 +244,19 @@ public final class WorldBoxCommands {
     /** 给别的类返回的节点补上 {@link #opOrGod} 门槛。 */
     private static LiteralArgumentBuilder<CommandSourceStack> gated(LiteralArgumentBuilder<CommandSourceStack> node) {
         return node.requires(WorldBoxCommands::opOrGod);
+    }
+
+    /**
+     * 上帝那一支的门槛：跟 {@link GodPermissions#allowed}（{@link com.yumo233.worldbox.god.GodAccess}）
+     * 同一条口径 —— 规则卡开着时只认本局房主（哪怕没 op），关着时维持 op≥2。
+     *
+     * <p>为什么不能用 {@link #gated}：那条 requires 是「op 或带 god 标签」，房主开了卡但没 op、
+     * 也没 god 标签时会被挡在解析阶段外面，连 executor 都进不去。判定本身在各自的
+     * service 里还会再跑一遍，这里只是别让有权限的人看不见命令。</p>
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> godGated(
+            LiteralArgumentBuilder<CommandSourceStack> node) {
+        return node.requires(GodPermissions::allowed);
     }
 
     // ---------------------------------------------------------------- pixel
