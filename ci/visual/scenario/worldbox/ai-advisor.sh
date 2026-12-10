@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # worldbox × AI 参谋「真引擎」云端场景：真 llama-server + 真 GGUF 模型，跑一轮玩家 ↔ 参谋对话。
 #
-# 照抄 photo-pin.sh 的骨架（起世界 → 冻结 → 开聊天面板 → AUI 填字发送 → 等回复 → 截图），
+# 照抄 context-source.sh 的骨架（起世界 → 冻结 → 开聊天面板 → AUI 填字发送 → 等回复 → 截图），
 # 只把「stub 模型」换成真引擎（prep-real-engine.sh 装的 llama.cpp b12972 + Qwen2.5 GGUF）。
 #
 # 判据只认结构事实（见 ai-advisor-gate.sh）：

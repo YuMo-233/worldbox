@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# photo-pin 场景的运行时准备：在 prep-stub.sh 的桩模型之上，补齐拍照链路要的两份配置。
+# 拍照场景（context-source）的运行时准备：在 prep-stub.sh 的桩模型之上，补齐拍照链路要的两份配置。
 #
 # 为什么必须补：
 #   1) yumoai 的 photoGuardMessage() 只看 [engine] mmproj 配置是否为空，空着一律拒绝拍照
@@ -55,7 +55,7 @@ mkdir -p "$VB_RUN_DIR/config"
 
 # yumoai 客户端配置：桩模型 + 空 mmproj 占位 + 自动起引擎（YumoAiRuntime 只判 isRegularFile）。
 cat > "$VB_RUN_DIR/config/yumoai-client.toml" <<'EOF'
-# 云端 photo-pin 场景专用：引擎是 ci/visual/stub-model.py 冒充的 llama-server。
+# 云端拍照场景专用：引擎是 ci/visual/stub-model.py 冒充的 llama-server。
 [hud]
 	enabled = true
 	anchor = "BOTTOM_LEFT"
