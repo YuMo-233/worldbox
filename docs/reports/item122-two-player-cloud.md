@@ -73,7 +73,7 @@ two-player.sh 内的进程与接口：
 | 3 | 48431841224 | 探针 | 失败（脚本读屏），但 `srv()` 的 JSON 修复被验明 | `op Dev → {"ok":true,"result":"success (count=1): op Dev"}`；`list → success (count=1)`；status 全文读出来了（`阶段：IDLE` / `已选 0/1` / `王国：3 个`）。A 端仍然「还没有界面」，根因见下 |
 | 4 | 48437183883 | 正式流程 | 失败（脚本），**界面链首次全通** | A 端 `Multiplayer → Direct Connection → 填 127.0.0.1:25565 → Join Server` 全中，服务端日志 `Dev joined the game`，`已选 0/2`（从 0/1 涨上来）；两台设置页各拍到一张图（a-setup/b-select/a-running/b-running 四张，nonblack=0.9901）；但「开始」按钮没点下去，见下方第三个脚本 bug |
 | 5 | 48439878908 | 正式流程 | 失败（脚本），坐标解析与 ESC 已修好 | 读到了 `世界大小 1024 卡 @(128.2,51.6)`、`开始按钮 @(386.5,16.0)`，界面也能按 ESC 正常关掉；但两端点「开始」都没回执。根因见下方「点击坐标必须是整数」 |
-| 6 | 48443813969 | 正式流程 | 待填 | 待填 |
+| 6 | 48443813969 | 正式流程 | 失败（产品 UI 缺陷），**点击路由这一层首次被看见** | 读数里开始有 `tap(x,y) → mode`：标题界面 `tap(213,126) → screen`（点得动）、预设卡与「开始」`tap(128,52)/(386,16) → screen-event`（屏幕层的 `mouseClicked` 也没接住）。产品日志两端一致：`[worldbox] 设置页点击 (386.0, 16.0) 没命中，本帧可点区域 1 个`；B 端 hitbox 转储稳定后只剩 1 条 `ui-advanced-toggle`，A 端第一次 22 条之后不再有转储。根因见下方「命中框塌成一个」 |
 
 ### 三个 gradle 调用能不能并发（本工单点名的最小验证）
 
@@ -133,6 +133,47 @@ param x must be int, got number
 「点击落在哪一层」的唯一无命令观测点。
 
 
+### 点击落在哪一层：`/api/input/tap` 的 `mode`
+
+脚手架把一次点击依次交给四层，应答里 `mode` 字段就是落点，没别的办法在不起命令的前提下看出来：
+
+```
+hook          注入钩子（InjectionHooks.handleClick 返回 true）
+world         世界里（screen == null，走 worldClick，选点期就走这条）
+screen        屏幕自己的 mouseClicked 接住了
+screen-event  上面全没接住，退到事件层硬发鼠标事件
+```
+
+run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层一直是对的），
+设置页 `tap(386,16) → screen-event` ⇒ **命中测试没命中**，不是命令通道、不是坐标类型
+（上一轮已修）的问题。选点阶段的 20 个地面点全 `→ world`，因为局根本没开，选点期压根没到。
+
+### run 48443813969 的根因：命中框塌成一个
+
+两端「开始」都点不动，产品日志（本轮新加的）在 A、B 上给出同一句话：
+
+```
+[worldbox] 设置页点击 (386.0, 16.0) 没命中，本帧可点区域 1 个
+```
+
+`hitBoxes()` 按 `CLICKABLE_IDS`（预设 18 + 折叠 + 5 个动作 + 10 条规则 ≈ 34 个）遍历，
+每帧返回的却只有 1 个 —— 而且那个唯一幸存的是 `ui-advanced-toggle`。逐项排除：
+
+- 置灰？`Element.isDisabled()` 只看 `disabled` 属性，页面里没人设它。
+- 矩形为空？AUI 的 `getBoundingClientRect()` **永不返回 null**，元素不显示时给 `DOMRect(0,0,0,0)`。
+- 于是只剩一种可能：**`document.getElementById(id)` 查不到元素。** 而元素明明还在页面上。
+  AUI 的 id 索引是一张 `HashMap`（`com/sighs/apricityui/dom/ElementTree.java` 的 `idMap`），
+  重挂子树（`moveSubtree` → `detachSubtree` → `removeID`）时条目被摘掉、并不保证放回；
+  页面重排一次（`setup-layout panel` 200.9→212.9、`cards y` 24→36）之后索引就和树对不上了。
+
+修法（客户端 UI 胶水，G473 白名单内）：`GameSetupScreen.addBox()` 在 `getElementById` 返回 null 时
+退回 `document.querySelector("#"+id)` 走树查询，元素还在树上就找得到；补查命中时留一行
+`[worldbox] 设置页命中框补查 id=…`，云端日志能看出走的是哪条路。
+
+**这条是上游 AUI 的缺陷**，本仓库只是绕开；真报给上游要带的最小复现是「DOM 连续两次重排后
+`getElementById` 对未动过的元素返回 null」。已记进产品 bug 清单。
+
+
 ## 绕路与风险实测
 
 <!-- DETOURS -->
@@ -140,3 +181,7 @@ param x must be int, got number
 ## 产品 bug 清单
 
 <!-- BUGS -->
+
+| # | 位置 | 现象 | 影响 | 处置 |
+|---|---|---|---|---|
+| 1 | 上游 ApricityUI 1.3.2 `com/sighs/apricityui/dom/ElementTree.java` 的 `idMap` / `Document.getElementById` | 页面重排一次之后 `getElementById` 对仍在树上的元素返回 null（`HashMap` 里的条目在 `detachSubtree`/`removeID` 时被摘掉、不一定放回） | 凡是靠 `getElementById` 取包围盒或改文案的界面，重排后按钮就「看得见点不着」。本任务里两个客户端都卡在「点开始没反应」 | 上游缺陷。本仓库 `GameSetupScreen.addBox()` 用 `document.querySelector("#id")` 兜底绕开，未上报上游 |
