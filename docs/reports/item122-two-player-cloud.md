@@ -178,7 +178,34 @@ run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层�
 
 <!-- DETOURS -->
 
-## 产品 bug 清单
+1. **A 端不能用启动参数直连，只能走原版界面。**
+   `client.sh` 起的是 MDG 的 `runClient`，把 `VB_CLIENT_ARGS` 接成 `--args` 会把 MDG 的主类
+   打坏（实测 `Could not find main class or main method. Given main class: --width`）。
+   所以 A 端老老实实 `Multiplayer → Direct Connection → 填 127.0.0.1:25565 → Join Server`，
+   B 端才用 `--quickPlayMultiplayer`（游戏自己的进服方式）。两条路都属于「玩家用界面进服」，
+   不算敲命令。
+2. **只有 A 端有 AUI 调试端口。** ApricityUI 的调试端口 25321 写死在 `ExternalDebugServer.PORT`，
+   B 端绑不上只打一行日志，所以 `ci/visual/aui_dom.py` 只对 A 可用。
+   B 端的按钮坐标只能靠产品自己的 `setup-hitbox` 日志（GUI 坐标）——这条日志于是从「诊断」
+   升格成「唯一坐标来源」，别删。
+3. **控制台指令只走服务端的 25601。** G471 要求两个玩家零命令，所以 `op Dev`、
+   `/worldbox game status` 这类只发到专用服务端的 `mc.runCommand`（控制台 source，
+   `HostCheck.isFirstOp()` 恒真），两个客户端的 `/api/clientcommand` 一次都没碰。
+   服务端日志里 `issued server command` 的计数是判据，不是证据的都不算数。
+4. **同一项目目录里三个 gradle 调用并发，靠独立 `--project-cache-dir` + `--no-daemon`。**
+   默认 project cache 被一直跑着的 A 端占着文件锁；换目录能绕锁，但新目录没有任务历史会当场
+   重编译 `build/`，而 A 正在跑会读到半截 class。所以准备脚本先把两套 cache 各预热一次
+   `./gradlew classes`，把历史钉死再并发。详见上面「并发验证」一节。
+5. **云端没有 numpy / pillow。** 工具层的 `frame_diff.py` 用不了，G470 的逐像素差是判据脚本
+   自己拿纯标准库的 `png_stats._decode_png` 解 PNG 后逐字节比出来的。
+6. **本机约束全程守住**：一次 MC 客户端都没起，一次本机 build / 单测都没跑，
+   G463/G464 由 PR #75 的 `Build & GameTest` 在云端给读数。
+7. **风险：命中框兜底依赖 AUI 的 `querySelector` 走树查询。**
+   上游哪天把索引修好，这条路自然退化成原来的直查；反过来若 `querySelector` 也走索引，
+   兜底会失效——日志里 `设置页命中框补查 id=…` 有输出就说明兜底真被用到过，判据能看出来。
+8. **G472 留一个 WARN**：`visual.yml` 的 `with:` 块里 `timeout_minutes` 已只剩一个（PASS），
+   但 `workflow_dispatch.inputs.timeout_minutes.default` 仍是 `'45'`。那一行归 Item 181 路线维护，
+   本分支不动，实跑一律显式 `-f timeout_minutes=90`。
 
 <!-- BUGS -->
 
