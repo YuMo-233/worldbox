@@ -160,10 +160,11 @@ fi
 LABELS=$(line_of "A 段面板文案：" | sed -n 's/.*文案=\[(.*)\].*/\1/p')
 if [ "$WANT_LANG" != "zh_cn" ]; then
   skip "G514c 本次请求 $WANT_LANG，不判中文文案（文案：${LABELS:-空}）"
-elif printf '%s' "$LABELS" | grep -q '地形' && printf '%s' "$LABELS" | grep -q '抬高'; then
-  ok "G514c 面板文案是中文（$LABELS）"
+elif printf '%s' "$LABELS" | grep -q '=地形' && printf '%s' "$LABELS" | grep -q '=抬高' \
+     && ! printf '%s' "$LABELS" | grep -q '=Terrain'; then
+  ok "G514c 面板文案解析成中文（$LABELS）"
 else
-  bad "G514c 面板文案里没有 zh_cn 的标签（${LABELS:-空}，期望含「地形」与「抬高」）"
+  bad "G514c 面板文案没解析成中文（${LABELS:-空}，期望含「=地形」与「=抬高」且不含「=Terrain」）"
 fi
 # 参数两种取值都得认（只是接受性自检，不额外起客户端）：
 #   中文 / 英文都「接受」，非法值「拒绝（退出码 2）」

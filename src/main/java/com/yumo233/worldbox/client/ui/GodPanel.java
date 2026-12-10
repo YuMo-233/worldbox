@@ -179,11 +179,11 @@ public final class GodPanel {
         Box llm = llmPanelBox();
         Box shared = llm == null ? null : Box.intersection(self, llm);
         return String.format(Locale.ROOT,
-                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 文案=[%s]",
+                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 语言=%s 文案=[%s]",
                 rect.x, rect.y, rect.width, rect.height, activeGroup.name(),
                 message.isEmpty() ? "-" : message,
                 viewportWidth, viewportHeight, boxText(band, 'd'), boxText(llm, 'd'),
-                shared == null ? 0 : 1, labelTexts());
+                shared == null ? 0 : 1, HudText.language(), labelTexts());
     }
 
     private static String boxText(Box box, char digits) {
@@ -195,32 +195,45 @@ public final class GodPanel {
     }
 
     /**
-     * 面板上一屏的实际文案：4 个分类 tab + 当前分类的每个能力按钮（{@code 地形/文明/灾害/视角 | 抬高/…}）。
+     * 面板上一屏的实际文案：4 个分类 tab + 当前分类的每个能力按钮，**每个都打成
+     * {@code 键=当前语言下的解析结果}**（{@code worldbox.god.group.terrain=地形/… | …=抬高}）。
      *
-     * <p>这是「语言真的生效了」的读书证据：{@code <translation>} 由 AUI 按当前语言解析，
-     * 解析成什么这里就打出什么 —— 判据既不读像素，也不靠猜。</p>
+     * <p>为什么要打两截：页面里那些标签是静态 {@code <translation>} 元素，AUI 1.3.2 的
+     * {@code getTextContent()} 只回<b>键</b>（翻译在排版时才替换，没有可读的 DOM 文本端点，
+     * 见 {@code PlacementConfirmHud} 里同一坑）。所以这里把 DOM 里的键拿给
+     * {@link HudText#tr}（= {@code Component.translatable().getString()}，跟 AUI 走同一份语言表）
+     * 解析一次并排出来 —— 云端口禁据此判「面板这块真的出中文」，既不读像素也不靠猜。</p>
      */
     private static String labelTexts() {
-        StringBuilder cats = new StringBuilder();
+        StringBuilder out = new StringBuilder();
         for (GodActionKind.Group group : GodActionKind.Group.values()) {
-            Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
-            if (cats.length() > 0) {
-                cats.append('/');
-            }
-            cats.append(cat == null ? "-" : cat.getTextContent().trim());
+            appendLabel(out, doc.getElementById("god-cat-" + group.htmlSuffix()));
         }
-        StringBuilder cells = new StringBuilder();
+        out.append(" | ");
+        int mark = out.length();
         for (GodActionKind kind : GodActionKind.values()) {
             if (kind.group() != activeGroup) {
                 continue;
             }
-            Element cell = doc.getElementById(kind.htmlId());
-            if (cells.length() > 0) {
-                cells.append('/');
-            }
-            cells.append(cell == null ? "-" : cell.getTextContent().trim());
+            appendLabel(out, doc.getElementById(kind.htmlId()));
         }
-        return cats + " | " + cells;
+        if (out.length() == mark) {
+            out.append('-');
+        }
+        return out.toString();
+    }
+
+    /** 一个标签打成 {@code 键=译文}；元素缺了就记 {@code -}。 */
+    private static void appendLabel(StringBuilder out, Element element) {
+        if (out.length() > 0 && out.charAt(out.length() - 1) != ' ') {
+            out.append('/');
+        }
+        if (element == null) {
+            out.append('-');
+            return;
+        }
+        String key = element.getTextContent().trim();
+        out.append(key).append('=').append(key.isEmpty() ? "-" : HudText.tr(key));
     }
 
     /**
