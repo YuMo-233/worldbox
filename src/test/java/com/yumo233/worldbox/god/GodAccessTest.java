@@ -32,7 +32,7 @@ class GodAccessTest {
     void cardIsTheOnlySwitch() {
         // 卡从关到开，同一个「非房主的 op」立刻失权 —— 规则卡一热生效就靠这一条。
         boolean opButNotHost = false;
-        assertFalse(GodAccess.allowed(false, opButNotHost, true));
-        assertFalse(GodAccess.allowed(true, opButNotHost, true));
+        assertTrue(GodAccess.allowed(false, opButNotHost, true), "关卡时这个 op 照旧有权限");
+        assertFalse(GodAccess.allowed(true, opButNotHost, true), "开卡后同一个 op 立刻失权");
     }
 }
