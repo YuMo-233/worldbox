@@ -4,7 +4,7 @@
 - 范围：**只补证据，不改产品行为**。分支 `YuMo-233/item138-evidence`（PR [#77](https://github.com/YuMo-233/worldbox/pull/77)，base `master` —— 本仓库默认分支就是 `master`，没有 `main`）相对 origin/master（`274b978`）只动两个文件：
   `ci/visual/scenario/worldbox/place-confirm-look.sh`、`ci/visual/scenario/worldbox/place-look-gate.sh`；
   `git diff --name-only origin/master...HEAD | grep -E '^src/'` 无命中。
-- 本机零 JVM：两次拍图与两次 GameTest 全在云端（不占 mcgate）。
+- 本机零 JVM：本轮所有拍图与 GameTest 全在云端（不占 mcgate，本机未起任何客户端）。
 
 ## 结论（一句话）
 
@@ -78,9 +78,10 @@
   - `All 105 required tests passed :)`
   - `PASS 行数：70`
 - 同 run 的 1024 段：`-Dsandbox.size=1024` 指定行、`105 GAME TESTS COMPLETE IN 2.306 min`、`All 105 required tests passed :)`、`PASS 行数：70`。
-- **最终 head 复核**：PR #77 的 `Build & GameTest` run **[48453252507](https://github.com/YuMo-233/worldbox/actions/runs/48453252507)**（head `6ae7295`，build=success / game-test=success）：
-  512 段 `[02:04:17] … -Dsandbox.size=512 指定，压过配置文件` → `[02:05:36] … 105 GAME TESTS COMPLETE IN 1.274 min` → `All 105 required tests passed :)` / `PASS 行数：70`；
-  1024 段 `[02:05:59] … -Dsandbox.size=1024` → `105 GAME TESTS COMPLETE IN 2.291 min` → `All 105 required tests passed :)` / `PASS 行数：70`。
+- **最终 head 复核**：PR #77 的 `Build & GameTest` 最后一次全绿 run 是 **[48455498786](https://github.com/YuMo-233/worldbox/actions/runs/48455498786)**（head `fd493c1`，build=success / game-test=success；日志抄本 `.tmp-item138/pr-ci-final.log`）：
+  512 段 `[02:21:18] … -Dsandbox.size=512 指定，压过配置文件` → `[02:22:24] … 105 GAME TESTS COMPLETE IN 59.24 s` → `All 105 required tests passed :)` / `PASS 行数：70`；
+  1024 段 `[02:22:37] … -Dsandbox.size=1024` → `[02:24:33] … 105 GAME TESTS COMPLETE IN 1.910 min` → `All 105 required tests passed :)` / `PASS 行数：70`。
+  同一 PR 更早的 run [48453252507](https://github.com/YuMo-233/worldbox/actions/runs/48453252507)（head `6ae7295`）读数同款（1.274 min / 2.291 min）。此后分支上的提交只动 `docs/`。
 
 ## 6. 判据脚本这轮补了什么（都是取证侧，不进产品）
 
