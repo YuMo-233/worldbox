@@ -116,10 +116,33 @@ readcmd() {
 
 # 玩家王国声望：`/worldbox diplo` 的正文只落日志（`[worldbox] diplo：外交办公室：你的国 #1 Dev 兵19 声望52；…`，全角冒号），
 # HTTP 回执是信封，抠不到。
+# 日志写入比 HTTP 回执晚（实测 2026-12-10 run 48462314358：回执先到，`外交办公室` 行晚约 1 秒才落盘），
+# 读一次就定会抠空；这里轮询——每 1 秒看一次，最多 15 秒，等 `外交办公室…声望<数字>` 出现。
+# 只认 $1 行之后的内容（默认从头），避免拿到上一次 diplo 的旧行。
 renown_read() {
-    local line
-    line=$(log_text 2>/dev/null | grep -a '外交办公室' | tail -1)
-    printf '%s' "$line" | grep -oE '声望[0-9]+' | head -1 | tr -dc '0-9'
+    local since="${1:-0}" line ren tries=0
+    while :; do
+        line=$(log_text 2>/dev/null | sed -n "$((since + 1)),\$p" | grep -a '外交办公室' | tail -1)
+        ren=$(printf '%s' "$line" | grep -oE '声望[0-9]+' | head -1 | tr -dc '0-9')
+        if [ -n "$ren" ]; then
+            printf '%s' "$ren"
+            return
+        fi
+        tries=$((tries + 1))
+        [ "$tries" -ge 15 ] && return
+        sleep 1
+    done
+}
+
+# 发一条 diplo 再读回声望（结果写进全局 RENOWN）：先记日志行数，只认之后新落的行。
+diplo_read() {
+    local base line
+    base=$(log_text 2>/dev/null | wc -l)
+    log_reply '/execute as @a run worldbox diplo' "$(vb_server_cmd '/execute as @a run worldbox diplo')"
+    RENOWN=$(renown_read "$base")
+    line=$(log_text 2>/dev/null | sed -n "$((base + 1)),\$p" | grep -a '外交办公室' | tail -1)
+    [ -n "$line" ] && note "  外交办公室日志 | $(printf '%s' "$line" | sed 's/^.*外交办公室/外交办公室/')"
+    return 0
 }
 # 规则里的备战天数（`[worldbox] game rules：… 备战天数：5（3~7，…）`）。
 rule_war_prep() {
@@ -490,11 +513,7 @@ log_reply '/worldbox sim tick 50' "$REPLY_TICK50"
 DECLARE_DAY=$(sim_day)
 note "  推 50 天后：$(sim_tick_text)（第 ${DECLARE_DAY} 天）"
 note "  sim tick 日志：$(log_text 2>/dev/null | grep -a '\[worldbox\] sim tick:' | tail -1)"
-DIPL_READ=$(vb_server_cmd '/execute as @a run worldbox diplo')
-log_reply '/execute as @a run worldbox diplo' "$DIPL_READ"
-DIPL_LINE=$(log_text 2>/dev/null | grep -a '外交办公室' | tail -1)
-[ -n "$DIPL_LINE" ] && note "  外交办公室日志 | $(printf '%s' "$DIPL_LINE" | sed 's/^.*外交办公室/外交办公室/')"
-RENOWN=$(renown_read)
+diplo_read
 note "  玩家王国声望读数：${RENOWN:-（没抠到）}"
 RENOWN=${RENOWN:-0}   # 抠不到就当 0，别让后面的 `-lt` 变成算术错误
 attempt=0
@@ -502,9 +521,7 @@ while [ "${RENOWN:-0}" -lt 50 ] && [ "$attempt" -lt 4 ]; do
     attempt=$((attempt + 1))
     extra=$(( 20 * attempt ))
     log_reply "/worldbox sim tick $extra" "$(vb_server_cmd "/worldbox sim tick $extra")"
-    sleep 1
-    vb_server_cmd '/execute as @a run worldbox diplo' >/dev/null
-    RENOWN=$(renown_read)
+    diplo_read
     RENOWN=${RENOWN:-0}
     note "  第 ${attempt} 次补推 ${extra} 天，声望：${RENOWN}，现为第 $(sim_day) 天"
 done
@@ -665,15 +682,20 @@ if [ "${WAR_STAGED}" = 1 ]; then
     note "  点确认方式 | $CONFIRM_METHOD"
     note "  「已按计划执行」回执行数 | $(count_log '已按计划执行')"
     if ! log_text 2>/dev/null | grep -aq '📜.*宣战'; then
-        # 走了兜底路：没暂存动作时客户端会再发一轮让参谋带 confirmed 重走一遍
-        note '  [NOTE] 120s 内没有宣战公告；客户端走了兜底（让参谋带 confirmed 重走一遍），再等一轮模型回复'
-        prev_eng=$(eng_releases)
-        prev_turn=$(turn_marker)
-        if wait_turn '计划确认兜底' "$prev_turn" soft; then
-            wait_engine_free "$prev_eng" 120 || true
+        if [ "$(confirmed_log)" -le "${CONFIRM_BEFORE:-0}" ]; then
+            # 计划没被确认（走了兜底路）：客户端会再发一轮让参谋带 confirmed 重走一遍
+            note '  [NOTE] 120s 内既没有宣战公告、也没有「计划已确认」；客户端走了兜底（让参谋带 confirmed 重走一遍），再等一轮模型回复'
+            prev_eng=$(eng_releases)
+            prev_turn=$(turn_marker)
+            if wait_turn '计划确认兜底' "$prev_turn" soft; then
+                wait_engine_free "$prev_eng" 120 || true
+            fi
+            sleep 2
+            note "  兜底后「计划已确认」行数 | $(confirmed_log)"
+        else
+            # 已确认、只是世界 speed 0 不 tick，📜 要等步骤 7 的 sim tick 1 才落日志，不是兜底
+            note '  [NOTE] 「计划已确认」已命中、宣战公告还没落日志（世界 speed 0 不 tick，步骤 7 推 1 天时刷出），不再空等模型回复'
         fi
-        sleep 2
-        note "  兜底后「计划已确认」行数 | $(confirmed_log)"
     fi
 else
     note "  点确认后「计划已确认」行数 | $(confirmed_log)"
