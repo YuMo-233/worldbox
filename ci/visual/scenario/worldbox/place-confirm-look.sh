@@ -221,22 +221,27 @@ done
 note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
 if [ "$BASE" -lt 1 ]; then note "【失败】四个候选格都没settle 成城，G-PCF-04 的构造前提不成立"; VERDICT=1; fi
 
-echo "== 选城：让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
-# #panel 没选中任何城/军队时按设计整块隐藏（AuiHud.updateSelection → setSelectionPanelHidden），
-# 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」这一条。城号从服务端日志里抓：
-# SettleService 成功时打「[worldbox] settle 成功：城 #N「名」建好了 …」；mc.runCommand 只回成功与否，
-# 不含指令文本输出，所以这里绕日志取号，取不到就显式记 SKIP（不伪造读数）。
-# 必须走 srv（/api 的服务端控制台、权限 4），不能走 cli（/api/clientcommand）：
-# 客户端也注册了 /worldbox view，第一个词撞表后 scaffold 判「客户端指令」直接回 unknown_command，
-# 服务端永远收不到（lib.sh 里 vb_server_cmd 的注释记了这条）。
+echo "== 让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
+# #panel 有两道隐藏规则叠在一起（AuiHud.updateSelection 那条注释写得很明白）：
+#   1) 没选中城/军队 → 整块不画（空面板只是噪音，还会跟事件日志上下叠）；
+#   2) 右上角 #selpanel 在场 → 左上这套让位（item 98 / G163，同一时刻只留一套）。
+# 所以光选中还不够：SimSyncService.Settings.panel 默认 true，一旦选中，#panel 就被规则 2 关成 display:none，
+# 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」。这里先把 panel 关到 off 再选中。
+# 两条指令都必须走 srv（/api 的服务端控制台、权限 4）：客户端也注册了 /worldbox view，
+# 第一个词撞表后 scaffold 判「客户端指令」直接回 unknown_command，服务端永远收不到。
+# mc.runCommand 的回调只在指令 sendSuccess 时触发，指令走了 sendFailure（比如城市号没对上）
+# 或没解析成功就永远等不到回调 —— 回包会是 "command timed out after 10s"，这本身是一条读数。
 CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
-if [ -n "$CITY_ID" ]; then
-  echo "  选中城 #$CITY_ID 回包：$(vb_server_cmd "/worldbox ui select city:$CITY_ID")"
-  sleep 2
-  note "  已选中城 #$CITY_ID（/worldbox ui select），左上城市信息 #panel 应当上屏"
-  note "  ui select 回读：$(log_text | grep -a 'ui select 选中' | tail -1 | sed 's/^.*\[worldbox\] //')"
-else
+if [ -z "$CITY_ID" ]; then
   note "  【注意】日志里没抓到 settle 的城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
+else
+  srv "/worldbox ui panel off"
+  srv "/worldbox ui status"
+  srv "/worldbox ui select city:$CITY_ID"
+  srv "/worldbox ui status"
+  sleep 2
+  note "  已对城 #$CITY_ID 执行 /worldbox ui select（左上城市信息 #panel 应当上屏）"
+  note "  ui status 回读：$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')"
 fi
 
 echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
@@ -290,13 +295,18 @@ else
 fi
 
 echo "== 断言 G-PCF-04：确认框与城市名牌屏幕矩形无交叠 =="
-PLATE_N=$(grep -ac "RECT-PLATE " "$RECT_FILE")
-note "  名牌块数=$PLATE_N"
+# /worldbox ui rects 会连着打两版 dump（RECT-BEGIN 出现两次），同一块牌就跟着出现两行；
+# 直接按行数当「块数」会翻倍。这里只留最后一次 dump 的牌、再按行内容去重，块数才是真的。
+PLATE_FILE="${VB_OUT_DIR:-build}/place-look-plates.txt"
+awk '/RECT-BEGIN/ { out = "" }
+     /RECT-PLATE / { line = $0; sub(/.+RECT-PLATE /, "", line); if (!(line in seen)) { seen[line] = 1; out = out $0 "\n" } }
+     END { printf "%s", out }' "$RECT_FILE" >"$PLATE_FILE"
+PLATE_N=$(grep -ac "RECT-PLATE " "$PLATE_FILE" || true)
+note "  名牌块数=$PLATE_N（同一块牌在两次 dump 里重复出现，已去重）"
 if [ "$PLATE_N" -eq 0 ]; then
   note "FAIL G-PCF-04 名牌块数为 0（要「名牌与确认框同屏」的构造）"
   VERDICT=1
 else
-  grep -a "RECT-PLATE " "$RECT_FILE" >"${VB_OUT_DIR:-build}/place-look-plates.txt"
   # 本循环要额外记「被确认框整块盖住」的牌数：循环体里写的变量出了子 shell 回不来，
   # 所以改成读文件（不用管道喂），并单独落一份计数文件。
   CVR_TMP="${VB_OUT_DIR:-build}/place-look-cover.txt"; : >"$CVR_TMP"
@@ -336,6 +346,15 @@ for el in "#eventlog" "#panel"; do
   hit=$(overlap "$PX" "$PY" "$PW" "$PH" "$ex" "$ey" "$ew" "$eh")
   note "  $el 与 #place 相交=$hit"
   assert_num "确认框与 $el 无交叠（不被压住）" "$hit" 0 "="
+  if [ "$hit" = 1 ] && [ "$el" = "#eventlog" ]; then
+    # 相交就给出几何换算，别只留一个 FAIL 让人猜是不是云窗口太小：
+    # #place 是居中定宽（left:50% + margin-left:-110px，宽 220，左缘 = 视口宽/2 − 110），
+    # #eventlog 钉在左边（left:6，宽吃覆盖层预算：窄档实测 140 / 主档 176）。
+    # 纵向已重叠的前提下，「不相交」等价于 GUI 视口宽 ≥ (事件日志右缘 + 110) × 2。
+    need=$(awk -v r="$ex" -v w="$ew" 'BEGIN{printf "%d", ((r+w)+110)*2}')
+    note "  几何换算：#eventlog 右缘=$(awk -v a="$ex" -v b="$ew" 'BEGIN{printf "%.1f", a+b}')，#place 左缘=视口宽/2−110；"
+    note "           不相交需 GUI 视口宽 ≥ $need，本帧 vw=$VW → 窄视口下几何上必然相交（属视口档位，不是本单改出来的）"
+  fi
 done
 # 说明行（#place-tip）：G-PCF-03 只量了提示行 #place-hint，这里补上说明行同一套「不越框」判据。
 if [ -n "$TW" ]; then
