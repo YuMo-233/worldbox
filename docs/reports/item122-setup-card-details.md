@@ -21,6 +21,8 @@
 
 状态行也改了：原来把 `已改 ` + `field.key` + ` = ` 直接糊给玩家（截图里是「已改 godToolsEnabled = true」），现在用字段的中文短名与开/关：「已改：上帝工具 = 开」。`GameRules.Field` 加第三参 `label`（世界大小 / 世界种子 / 开局人口 / 最短建城距离 / 行军速度 / 野外部落 / 这局打多久 / 游戏速度 / 上帝工具 / 备战天数），**不是协议字段**：协议与 `summary()` 仍走 `key` + `display`，新加的 `displayLabel` 只给状态行用。
 
+**时长卡说明改成「到点自动暂停」**（2026-12-10 主人看过设置页提的文案修正）：原来写「到点自动结算，不限可以慢慢打」，玩家会以为到点这局就结束了；实际时长上限只把模拟速度压到 0（`GameService` 的时长上限分支 `broadcast("对局时长上限（N 分钟）已到，时间暂停；房主或上帝可以手动恢复。")`，G91 用例断的就是「只暂停一次、阶段仍 RUNNING」），可以接着打。中文键 `worldbox.hud.setup.note.max_game_minutes` 改成「到点自动暂停，不限可以慢慢打」，英文 `Pauses automatically when time is up; unlimited lets you play on`，`SetupPresets.CARDS` 里那份 Java 兜底文案同步；全仓 grep「自动结算」只剩下游报告 `docs/reports/setup-simple-mode.md` 的历史引用，不改（那是当时的快照），其余「结算」字样全在 `sim/` 的战斗/每日结算注释与代码里，与界面无关。单测新增 `time_limit_note_says_pause_not_settle_in_both_languages` 钉住这条（中英都不许再出现结算口径，且 Java 兜底与中文语言文件逐字一致），免得以后又写回去。
+
 明细文案一个中文字都没写在 Java 里——全部来自语言文件的新键 `worldbox.hud.setup.detail.<fieldKey>.<value>`（15 档，游戏速度那 4 条已删）+ 一个格式串 `detail.fallback`。
 
 | 文件 | 改动 |

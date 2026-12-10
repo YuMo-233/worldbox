@@ -133,7 +133,7 @@
   "worldbox.hud.setup.card.god_tools": "上帝工具",
   "worldbox.hud.setup.note.world_size": "小世界跑得快，适合两个人玩",
   "worldbox.hud.setup.note.start_population": "每座城开局住多少人",
-  "worldbox.hud.setup.note.max_game_minutes": "到点自动结算，不限可以慢慢打",
+  "worldbox.hud.setup.note.max_game_minutes": "到点自动暂停，不限可以慢慢打",
   "worldbox.hud.setup.note.global_speed": "时间走多快，开局后也能改",
   "worldbox.hud.setup.note.wild_ai_polities": "沙盘里随机游荡的野生部落",
   "worldbox.hud.setup.note.god_tools": "给自己开上帝按钮，房主专属",
