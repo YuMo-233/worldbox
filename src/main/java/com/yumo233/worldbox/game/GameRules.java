@@ -73,25 +73,33 @@ public final class GameRules {
             Field.GOD_TOOLS_ENABLED,
             Field.WAR_PREP_DAYS);
 
-    /** 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。 */
+    /**
+     * 规则字段。{@code mapLocked} 为真的字段在开局后拒绝修改。
+     *
+     * <p>{@code label} 是给人看的短名（「已改：上帝工具 = 开」这句用的就是它）。
+     * 它不是协议字段：协议里仍然只走 {@code key}，界面上的卡名另有语言键
+     * {@code worldbox.hud.setup.card.*}，两处措辞保持一致便于对照。</p>
+     */
     public enum Field {
-        WORLD_SIZE("worldSize", true),
-        WORLD_SEED("worldSeed", true),
-        START_POPULATION("startPopulation", false),
-        SETTLE_MIN_DISTANCE("settleMinDistance", false),
-        MARCH_SPEED_BLOCKS_PER_DAY("marchSpeedBlocksPerDay", false),
-        WILD_AI_POLITIES("wildAiPolities", false),
-        MAX_GAME_MINUTES("maxGameMinutes", false),
-        GLOBAL_SPEED("globalSpeed", false),
-        GOD_TOOLS_ENABLED("godToolsEnabled", false),
-        WAR_PREP_DAYS("warPrepDays", false);
+        WORLD_SIZE("worldSize", true, "世界大小"),
+        WORLD_SEED("worldSeed", true, "世界种子"),
+        START_POPULATION("startPopulation", false, "开局人口"),
+        SETTLE_MIN_DISTANCE("settleMinDistance", false, "最短建城距离"),
+        MARCH_SPEED_BLOCKS_PER_DAY("marchSpeedBlocksPerDay", false, "行军速度"),
+        WILD_AI_POLITIES("wildAiPolities", false, "野外部落"),
+        MAX_GAME_MINUTES("maxGameMinutes", false, "这局打多久"),
+        GLOBAL_SPEED("globalSpeed", false, "游戏速度"),
+        GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
+        WAR_PREP_DAYS("warPrepDays", false, "备战天数");
 
         public final String key;
         public final boolean mapLocked;
+        public final String label;
 
-        Field(String key, boolean mapLocked) {
+        Field(String key, boolean mapLocked, String label) {
             this.key = key;
             this.mapLocked = mapLocked;
+            this.label = label;
         }
 
         public static Field byKey(String key) {
@@ -262,7 +270,20 @@ public final class GameRules {
         } catch (NumberFormatException e) {
             return Result.fail(field.key + " 需要整数，收到「" + text + "」");
         }
-        return Result.ok("已改 " + field.key + " = " + display(field));
+        return Result.ok("已改：" + field.label + " = " + displayLabel(field));
+    }
+
+    /**
+     * 状态行里给人看的值：开关类字段写「开/关」，其余照 {@link #display} 的原值。
+     *
+     * <p>状态行是玩家读的，不许把 {@code godToolsEnabled}、{@code true} 这种机器写法糊上去；
+     * 协议与 {@link #summary()} 里的 {@link #display} 保持不变。</p>
+     */
+    public String displayLabel(Field field) {
+        if (field == Field.GOD_TOOLS_ENABLED) {
+            return godToolsEnabled ? "开" : "关";
+        }
+        return display(field);
     }
 
     public String display(Field field) {

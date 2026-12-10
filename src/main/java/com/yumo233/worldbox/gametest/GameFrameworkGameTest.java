@@ -129,17 +129,19 @@ public class GameFrameworkGameTest {
                 "被拒的 worldSize 不应改变，实际：" + GameService.state(server).rules().worldSize());
 
         out = run(server, op, "worldbox game rule marchSpeedBlocksPerDay 8");
-        check(out.contains("marchSpeedBlocksPerDay"), "改行军速度应成功，实际：" + out);
+        // 回执是给玩家读的中文（「已改：行军速度 = 8」）：驼峰键名只活在命令与存档里，
+        // 不再往状态行上糊——这里跟着改成按短名断言（2026-12-10 主人定）。
+        check(out.contains("已改：行军速度 = 8"), "改行军速度应成功，实际：" + out);
         check(GameService.state(server).rules().marchSpeedBlocksPerDay() == 8,
                 "规则值应变成 8，实际：" + GameService.state(server).rules().marchSpeedBlocksPerDay());
         check(sim.marchSpeed() == 8, "模拟层行军速度应热生效成 8，实际：" + sim.marchSpeed());
 
         out = run(server, op, "worldbox game rule settleMinDistance 64");
-        check(out.contains("settleMinDistance"), "改新城间距应成功，实际：" + out);
+        check(out.contains("已改：最短建城距离 = 64"), "改新城间距应成功，实际：" + out);
         check(sim.settleMinDistance() == 64, "模拟层新城间距应热生效成 64，实际：" + sim.settleMinDistance());
 
         out = run(server, op, "worldbox game rule globalSpeed 4");
-        check(out.contains("globalSpeed"), "改全局速度应成功，实际：" + out);
+        check(out.contains("已改：游戏速度 = 4"), "改全局速度应成功，实际：" + out);
         check(sim.speed() == 4, "RUNNING 下全局速度应热生效成 4，实际：" + sim.speed());
 
         cleanup(server);

@@ -571,10 +571,14 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
+/* 卡头一行：标题 + 括号明细。**底边对齐**（不是基线、不是居中）：
+   标题的文字住在它自己的 <translation> 子元素里，AUI 算这一项的基线时会退化成「整个盒子高」，
+   和明细（自身带文字、基线按字体的 ascent 算）差着一截，所以靠 baseline 对不齐；
+   改成钉底边：明细比标题矮一档、盒子更矮，但两者的盒子底边叠在同一条线上（差 ≤1px）。 */
 .wb-card-head {
     display: flex;
     flex-direction: row;
-    align-items: baseline;
+    align-items: flex-end;
     gap: 4px;
 }
 
@@ -582,15 +586,18 @@ body.wb-body {
     font-size: 9px;
     color: #9fb0c4;
     white-space: nowrap;
+    flex: 0 0 auto;
 }
 
-.wb-card-val {
-    font-size: 12px;
-    font-weight: bold;
-    color: #ffd24a;
+/* 标题后面紧跟的括号明细：字号比标题矮一档（9→8 / 13→12），比标题明显小一圈，
+   颜色用灰的、不用强调色——它是注解不是数值重点，跟下面的说明文字同一灰系。 */
+.wb-card-detail {
+    font-size: 8px;
+    color: #a3adb8;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    min-width: 0;
 }
 
 .wb-card-opts {
@@ -667,8 +674,8 @@ body.wb-body {
         font-size: 13px;
     }
 
-    .wb-card-val {
-        font-size: 17px;
+    .wb-card-detail {
+        font-size: 12px;
     }
 
     .wb-card-opts {

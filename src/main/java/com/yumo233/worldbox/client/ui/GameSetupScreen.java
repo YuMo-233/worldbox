@@ -379,14 +379,27 @@ public class GameSetupScreen extends ApricityScreen {
     private void paintCards(GameUiStatePayload state) {
         boolean can = state.canControl();
         boolean lockMap = mapLocked(state);
+        int fontPx = cardFontPx();
         for (SetupPresets.Card card : SetupPresets.CARDS) {
             String raw = fieldValue(state.fields(), card.fieldKey());
-            setText("val-" + card.fieldKey(), SetupPresets.valueText(card.fieldKey(), raw));
+            setText("detail-" + card.fieldKey(),
+                    SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr));
             boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(card.fieldKey()));
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
             }
         }
+    }
+
+    /**
+     * 卡头字号档：与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛，
+     * 小视口 9px、大视口 13px——量宽要跟实际画出来的字号对齐。
+     */
+    private int cardFontPx() {
+        Size viewport = document == null ? null : document.getViewportSize();
+        int height = viewport == null ? 0 : (int) Math.round(viewport.height());
+        return height >= SetupPresets.LARGE_TIER_MIN_HEIGHT
+                ? SetupPresets.LARGE_FONT_PX : SetupPresets.SMALL_FONT_PX;
     }
 
     private void paintRuleLines(List<String> lines) {

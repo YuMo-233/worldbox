@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -31,9 +32,12 @@ class GameSetupPageTest {
         String[] ids = {
                 // 顶部状态与唯一主按钮
                 "ui-title", "ui-status", "ui-start", "ui-msg",
-                // 简单档卡片区与每张卡的当前值
-                "ui-cards", "val-worldSize", "val-startPopulation", "val-maxGameMinutes",
-                "val-globalSpeed", "val-wildAiPolities", "val-godToolsEnabled",
+                // 简单档卡片区 + 每张卡的标题与括号明细（明细由 Java 按当前值写；
+                // 游戏速度卡的按钮本身就是 1x/2x/4x/8x，不挂明细）
+                "ui-cards", "title-worldSize", "detail-worldSize", "title-startPopulation",
+                "detail-startPopulation", "title-maxGameMinutes", "detail-maxGameMinutes",
+                "title-globalSpeed", "title-wildAiPolities", "detail-wildAiPolities",
+                "title-godToolsEnabled", "detail-godToolsEnabled",
                 // 高级设置折叠
                 "ui-advanced-toggle", "ui-advanced", "ui-rule-hint",
                 // 操作按钮（下一局/结束/暂停/恢复收在高级区）
@@ -42,6 +46,13 @@ class GameSetupPageTest {
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
         }
+        for (String field : new String[] {
+                "worldSize", "startPopulation", "maxGameMinutes", "wildAiPolities", "godToolsEnabled"}) {
+            assertTrue(html.contains("id=\"detail-" + field + "\""),
+                    "setup.html 缺 " + field + " 的明细节点");
+        }
+        assertFalse(html.contains("id=\"detail-globalSpeed\""),
+                "游戏速度卡不挂明细，setup.html 不该有 detail-globalSpeed");
         String[] fields = {"worldSize", "worldSeed", "startPopulation", "settleMinDistance",
                 "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
                 "godToolsEnabled", "warPrepDays"};
@@ -77,8 +88,86 @@ class GameSetupPageTest {
     void setup_styles_exist() throws IOException {
         String css = resource("worldbox/pages/hud/hud.css");
         for (String selector : new String[] {
-                ".wb-setup {", ".wb-cards", ".wb-card", ".wb-preset", ".wb-adv-toggle", ".wb-input", ".wb-btn-mini"}) {
+                ".wb-setup {", ".wb-cards", ".wb-card", ".wb-preset", ".wb-adv-toggle", ".wb-input",
+                ".wb-btn-mini", ".wb-card-detail"}) {
             assertTrue(css.contains(selector), "hud.css 缺样式：" + selector);
         }
+    }
+
+    @Test
+    void card_head_drops_the_right_side_value_tag() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        String css = resource("worldbox/pages/hud/hud.css");
+        // 明细已经写在标题后面了，右边那个黄标签不能再回来（同一件事写两遍）
+        assertTrue(!html.contains("wb-card-val"), "setup.html 还留着旧的右侧数值标签 wb-card-val");
+        assertTrue(!html.contains("id=\"val-"), "setup.html 还留着旧的 val-* 元素");
+        assertTrue(!css.contains(".wb-card-val"), "hud.css 还留着 .wb-card-val 的死样式");
+    }
+
+    /** 取某条选择器的第一个规则块（基档那份）。 */
+    private static String ruleBlock(String css, String selector) {
+        int at = css.indexOf(selector + " {");
+        assertTrue(at >= 0, "hud.css 里找不到 " + selector + " 的规则块");
+        return css.substring(at, css.indexOf('}', at) + 1);
+    }
+
+    /** 大档媒体查询（视口高 ≥ 300px）里某选择器的规则块。 */
+    private static String mediaRuleBlock(String css, String selector) {
+        int media = css.indexOf("@media (min-height: 300px)");
+        int second = css.indexOf("@media (min-height: 300px)", media + 1);
+        assertTrue(second >= 0, "hud.css 里找不到大档的媒体查询");
+        int regionEnd = css.indexOf("@media (max-width: 400px)", second);
+        String region = css.substring(second, regionEnd < 0 ? css.length() : regionEnd);
+        int at = region.indexOf(selector + " {");
+        assertTrue(at >= 0, "大档媒体查询里找不到 " + selector + " 的规则块");
+        return region.substring(at, region.indexOf('}', at) + 1);
+    }
+
+    private static int px(String ruleBlock, String property) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile(property + "\\s*:\\s*(\\d+)px").matcher(ruleBlock);
+        assertTrue(m.find(), "规则块里没有 " + property + "，实际：" + ruleBlock);
+        return Integer.parseInt(m.group(1));
+    }
+
+    private static int[] hexColor(String ruleBlock) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("color\\s*:\\s*#([0-9a-fA-F]{6})").matcher(ruleBlock);
+        assertTrue(m.find(), "规则块里没有十六进制 color，实际：" + ruleBlock);
+        int rgb = Integer.parseInt(m.group(1), 16);
+        return new int[] {(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF};
+    }
+
+    /**
+     * 明细跟标题钉的是**底边**，且是灰色的注解、字号明显比标题小一档。
+     *
+     * <p>标题的文字住在自己的 {@code <translation>} 子元素里，ApricityUI 算这一项的基线会退化成
+     * 整个盒子高，跟自身带文字的明细差一截，所以靠 {@code baseline} 对不齐；改成 {@code flex-end}
+     * 把两个盒子的底边钉在一起——明细比标题矮一档（9→8 / 13→12），盒子更矮，但底边仍是同一条线，
+     * 所以既不撑卡头行高、底边也对齐。字号必须严格小于标题（{@code <}，不是 {@code <=}）。</p>
+     */
+    @Test
+    void card_detail_pins_the_bottom_edge_and_stays_a_grey_annotation() throws IOException {
+        String css = resource("worldbox/pages/hud/hud.css");
+        String head = ruleBlock(css, ".wb-card-head");
+        assertTrue(head.contains("align-items: flex-end"),
+                "卡头要对齐底边（align-items: flex-end），实际：" + head);
+
+        // 两档都断：小档在基档，大档在 @media (min-height:300px) 里
+        int smallDetail = px(ruleBlock(css, ".wb-card-detail"), "font-size");
+        int smallTitle = px(ruleBlock(css, ".wb-card-name"), "font-size");
+        assertTrue(smallDetail < smallTitle, "小档明细字号必须严格小于标题（明细 " + smallDetail
+                + "px 标题 " + smallTitle + "px），否则看不出注解、也撑高卡头");
+        int largeDetail = px(mediaRuleBlock(css, ".wb-card-detail"), "font-size");
+        int largeTitle = px(mediaRuleBlock(css, ".wb-card-name"), "font-size");
+        assertTrue(largeDetail < largeTitle, "大档明细字号必须严格小于标题（明细 " + largeDetail
+                + "px 标题 " + largeTitle + "px），否则看不出注解、也撑高卡头");
+
+        int[] rgb = hexColor(ruleBlock(css, ".wb-card-detail"));
+        int saturation = Math.max(rgb[0], Math.max(rgb[1], rgb[2])) - Math.min(rgb[0], Math.min(rgb[1], rgb[2]));
+        assertTrue(saturation <= 24, "明细要灰色注解（饱和度 " + saturation + " > 24），实际 #"
+                + String.format("%02x%02x%02x", rgb[0], rgb[1], rgb[2]));
+        assertTrue(!(rgb[0] > 200 && rgb[1] > 170 && rgb[2] < 120),
+                "明细不许用黄色强调色，实际 #" + String.format("%02x%02x%02x", rgb[0], rgb[1], rgb[2]));
     }
 }
