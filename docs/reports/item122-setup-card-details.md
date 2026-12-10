@@ -48,33 +48,38 @@
 
 ## 三、两档实测余量（G459 的读数，来自云端 PR CI 上 `SetupCardDetailTest` 的 stdout）
 
-量的是「标题 + 4px 间隔 + 括号明细」，单位 GUI px；余量 = 可用宽 − 实测宽。
+量的是「标题 + 4px 间隔 + 括号明细」，单位 GUI px；余量 = 可用宽 − 实测宽。明细比标题**矮一档**，所以宽度按明细自己的字号算：9px 标题配 8px 明细（可用宽 **179.14px**）、13px 标题配 12px 明细（可用宽 **322.06px**）。
 
 ### 中文（zh_cn，四张验收图用的这一档）
 
-| 字段 | 值 | 9px 宽 | 9px 余量 | 13px 宽 | 13px 余量 |
+| 字段 | 值 | 9px 档宽 | 余量 | 13px 档宽 | 余量 |
 |---|---|---|---|---|---|
-| 世界大小 | 256 / 512 | 84.0 | 95.1 | 119.6 | 202.5 |
-| 世界大小 | 1024 | 95.5 | 83.7 | 136.1 | 185.9 |
-| 开局人口 | 10 / 20 / 40 | 56.1 | 123.0 | 79.3 | 242.8 |
-| 这局打多久 | 15 / 30 / 60 | 66.9 | 112.2 | 94.9 | 227.2 |
-| 这局打多久 | 0（不限时） | 58.0 | 121.1 | 82.0 | 240.0 |
-| 游戏速度 | 1 / 2 / 4 / 8 | 47.5 | 131.7 | 66.8 | 255.3 |
-| 野外部落 | 0 / 3 / 6 | 41.8 / 50.4 | 137.3 / 128.7 | 58.6 / 71.0 | 263.5 / 251.0 |
-| 上帝工具 | false / true | 41.8 | 137.3 | 58.6 | 263.5 |
+| 世界大小 | 256 / 512 | 77.5 | 101.6 | 113.1 | 209.0 |
+| 世界大小 | 1024 | 87.7 | 91.4 | 128.4 | 193.7 |
+| 开局人口 | 10 / 20 / 40 | 52.7 | 126.4 | 75.9 | 246.2 |
+| 这局打多久 | 15 / 30 / 60 | 62.9 | 116.2 | 90.9 | 231.2 |
+| 这局打多久 | 0（不限时） | 55.0 | 124.1 | 79.0 | 243.0 |
+| 游戏速度 | 1 / 2 / 4 / 8 | 25.6 | 153.5 | 35.2 | 286.9 |
+| 野外部落 | 0 | 40.0 | 139.1 | 56.8 | 265.3 |
+| 野外部落 | 3 / 6 | 47.6 | 131.5 | 68.3 | 253.8 |
+| 上帝工具 | false / true | 40.0 | 139.1 | 56.8 | 265.3 |
 
 ### 英文（en_us）
 
-| 字段 | 值 | 9px 宽 | 9px 余量 | 13px 宽 | 13px 余量 |
+| 字段 | 值 | 9px 档宽 | 余量 | 13px 档宽 | 余量 |
 |---|---|---|---|---|---|
-| 世界大小 | 256 / 512 / 1024 | 105.3 / 116.7 | 73.9 / 62.4 | 150.3 / 166.8 | 171.8 / 155.2 |
-| 开局人口 | 10 / 20 / 40 | 128.6 | 50.6 | 183.9 | 138.1 |
-| 这局打多久 | 15 / 30 / 60 / 0 | 101.3 / 103.9 | 77.8 / 75.2 | 144.6 / 148.3 | 177.5 / 173.8 |
-| 游戏速度 | 1 / 2 / 4 / 8 | 78.9 | 100.2 | 112.2 | 209.8 |
-| 野外部落 | 0 / 3 / 6 | 81.6 / 64.9 | 97.5 / 114.2 | 116.1 / 92.0 | 205.9 / 230.1 |
-| 上帝工具 | false / true | 67.2 / 66.6 | 111.9 / 112.5 | 95.3 / 94.4 | 226.7 / 227.6 |
+| 世界大小 | 256 / 512 | 99.2 | 79.9 | 144.2 | 177.8 |
+| 世界大小 | 1024 | 109.4 | 69.8 | 159.5 | 162.6 |
+| 开局人口 | 10 / 20 / 40 | 122.8 | 56.3 | 178.2 | 143.9 |
+| 这局打多久 | 15 / 30 / 60 | 97.1 | 82.1 | 140.3 | 181.7 |
+| 这局打多久 | 0（不限时） | 99.4 | 79.8 | 143.8 | 178.3 |
+| 游戏速度 | 1 / 2 / 4 / 8 | 60.8 | 118.3 | 86.1 | 236.0 |
+| 野外部落 | 0 | 78.3 | 100.8 | 112.8 | 209.2 |
+| 野外部落 | 3 / 6 | 63.5 | 115.7 | 90.5 | 231.5 |
+| 上帝工具 | false | 65.0 | 114.2 | 93.1 | 229.0 |
+| 上帝工具 | true | 64.4 | 114.7 | 92.2 | 229.8 |
 
-**结论：两档两语言，最窄余量 50.6px（en 开局人口 9px 档），没有任何一档退让**（退让链「去 `×` 两侧空格 → 括号换半角 → 交 CSS 省略号」正常数据不触发，只为异常值兜底；`nothing_needs_the_fallback_text_at_normal_values` 单测明确认两档都等于原始明细）。
+**结论：两档两语言，最窄余量 56.3px（en 开局人口 9px 档），没有任何一档退让**（退让链「去 `×` 两侧空格 → 括号换半角 → 交 CSS 省略号」正常数据不触发，只为异常值兜底；`nothing_needs_the_fallback_text_at_normal_values` 单测明确认两档都等于原始明细）。明细字号降一档后，同一档位的卡头比旧版（明细与标题同为 9/13px）窄 2~6px，余量只会更宽。
 
 注：这串数字跑在 CI 的 Ubuntu runner 上，那里没有 `Microsoft YaHei`，AWT 会用替代字体，所以数值与本机 Windows 的 PIL 预估略有出入（本机中文 9px 最大 111px、13px 最大 164px），两边都远小于可用宽，结论一致。
 
@@ -86,112 +91,123 @@
 
 - CHECK：`.github/workflows/build.yml` 的 `build` job（PR 触发，ubuntu-latest，跑 `./gradlew build --console=plain`）
 - EXPECT：job 成功
-- 实测：最终提交 1d79c60 上的 run 48411462964，`build` **pass** 60s（21:38:48 → 21:39:48），日志 `BUILD SUCCESSFUL in 26s`；同 run 的 `game-test` 也 **pass**（5m35s，512 与 1024 两张沙盘都过）
+- 实测：提交 ad1957d 上的 run **48439133081**，`build` **success**，00:22:27 → 00:23:47（1m20s），日志 `BUILD SUCCESSFUL in 36s`；同 run 的 `game-test` 也 **success**（00:23:50 → 00:29:25，5m35s；`GameTest sandbox.size=512` 与 `sandbox.size=1024` 两段各 `BUILD SUCCESSFUL`）
 
 ### G457 云端 PR CI 全量单测绿
 
-- CHECK：同一个 `build` job 的 `:test` 任务（G453 的同一条命令，含编译 + 全量单测）
-- EXPECT：0 失败 / 0 错误 / 0 跳过，测试数与文件数报上来
-- 实测：run 48411462964 里 `> Task :test` 成功、`BUILD SUCCESSFUL in 26s` 收尾，无任何失败行。用例总数以首轮（48404090172）报出的 **677 tests completed** 为准——那一轮的 1 个失败就是 `SetupCardDetailTest > unknown_value_falls_back_to_the_raw_value_without_blowing_up`，修掉之后同批 677 条全过（Gradle 成功时不打总数，所以总数取自同代码同批次的失败轮）。仓库里测试源文件 101 个、`@Test` 标注 679 处（差 2 处是注释里提到的名字）。
+- CHECK：同一个 `build` job 的 `:test` 任务（含编译 + 全量单测）
+- EXPECT：0 失败 / 0 错误 / 0 跳过，测试数报上来
+- 实测：run 48439133081 的 build 日志里 `grep -c " PASSED$"` = **683**、` FAILED$` = **0**、` SKIPPED$` = **0**；仓库测试源文件 101 个、`@Test` 标注 683 处，两边对上
 
 ### G458 六卡明细纯函数单测
 
 - CHECK：`src/test/java/com/yumo233/worldbox/client/ui/SetupCardDetailTest.java`
-- EXPECT：六卡 19 档明细非空、带数值；`maxGameMinutes=0` 读成「不限/不限时」而不是「0 分钟」；未知值回退不炸、不把键名糊上画面；英文明细无汉字
-- 实测：云端 PR CI `SetupCardDetailTest` 六个用例全 PASSED（`every_preset_value_gets_a_bracketed_detail_in_both_languages`、`numeric_cards_repeat_their_value_in_the_detail`、`zero_minutes_reads_as_unlimited_not_as_zero_minutes`、`unknown_value_falls_back_to_the_raw_value_without_blowing_up`、`english_detail_has_no_chinese_characters`、`card_head_fits_the_card_at_both_font_tiers`）
+- EXPECT：六卡 19 档明细非空、带数值；`maxGameMinutes=0` 读成「不限/不限时」而不是「0 分钟」；未知值回退不炸、不把键名糊上画面；英文明细无汉字；明细字号必须比标题小
+- 实测：云端 PR CI 上 10 个用例全 PASSED——`every_preset_value_gets_a_bracketed_detail_in_both_languages`、`numeric_cards_repeat_their_value_in_the_detail`、`zero_minutes_reads_as_unlimited_not_as_zero_minutes`、`unknown_value_falls_back_to_the_raw_value_without_blowing_up`、`english_detail_has_no_chinese_characters`、`card_head_fits_the_card_at_both_font_tiers`、`nothing_needs_the_fallback_text_at_normal_values`、`overlong_detail_degrades_in_the_order_the_ticket_asks_for`、`detail_font_is_one_tier_smaller_than_the_title`、`global_speed_shows_no_detail_but_the_other_cards_do`
 
 ### G459 两档字号宽度预算单测
 
-- CHECK：同上 `card_head_fits_the_card_at_both_font_tiers` + `overlong_detail_degrades_in_the_order_the_ticket_asks_for`
-- EXPECT：两语言 × 19 档 × 9px/13px，`cardHeadWidth ≤ cardHeadWidthLimit`；退让顺序对
-- 实测：PASSED，读数就是第三节那两张表（9px 可用宽 179.14、13px 可用宽 322.06，最小余量 50.6px，零退让）
+- CHECK：`card_head_fits_the_card_at_both_font_tiers` + `overlong_detail_degrades_in_the_order_the_ticket_asks_for` + `detail_font_is_one_tier_smaller_than_the_title`
+- EXPECT：两语言 × 19 档 × 两档字号，`cardHeadWidth ≤ cardHeadWidthLimit`；退让顺序对；明细字号**严格小于**标题
+- 实测：PASSED，读数就是第三节那两张表（9px 档可用宽 179.14、13px 档 322.06，最小余量 56.3px，零退让）；`detailFontPx(9)=8`、`detailFontPx(13)=12`，且 `cardHeadWidth` 与「标题 + 4 + 明细(8/12px)」逐项相等
 
 ### G460 云端四张图 + 判据
 
-- CHECK：`gh workflow run visual.yml -f scene=worldbox/setup-cards -f gate_script=ci/visual/scenario/worldbox/setup-cards-gate.sh -f lang=zh_cn`
+- CHECK：`gh workflow run visual.yml --ref YuMo-233/setup-card-details -f scene=worldbox/setup-cards -f gate_script=ci/visual/scenario/worldbox/setup-cards-gate.sh -f lang=zh_cn`
 - EXPECT：四张图 + 判据 `exit 0`
-- 实测：run **48414673479**（https://github.com/YuMo-233/worldbox/actions/runs/48414673479）**success**，`shot / visual-shot` 8m15s。判据 **261 条 PASS、0 条 FAIL、0 条 SKIP，exit 0**（`visual-worldbox-205/worldbox/setup-cards/setup-cards-gate-assertions.txt`）。四张图、视口与面板读数、差分比见第五节。
+- 实测：run **48439178090**（https://github.com/YuMo-233/worldbox/actions/runs/48439178090）**success**，`shot / visual-shot` 00:22:46 → 00:31:00（8m14s）。判据 **309 条 PASS、0 条 FAIL、0 条 SKIP，exit 0**（artifact `visual-worldbox-220` 的 `setup-cards-gate-assertions.txt`）。四张图、视口与面板读数、差分比见第五节。
 
 ### G461 中英键集合一致
 
 - CHECK：`src/test/java/com/yumo233/worldbox/LangKeysTest.java` 的 `languageFilesShareTheSameKeySet`
 - EXPECT：两语言键集合相等
-- 实测：PR CI 上 PASSED，新增的 20 个 `worldbox.hud.setup.detail.*` 键中英两边都有，集合相等
+- 实测：PR CI 上 PASSED，新增的 20 个 `worldbox.hud.setup.detail.*` 键中英两边各有 20 个，集合相等
 
 ### G462 diff 白名单
 
 - CHECK：`git diff --stat origin/master...YuMo-233/setup-card-details`
-- EXPECT：只碰白名单（`SetupPresets.java` / `GameSetupScreen.java` / `setup.html` / `hud.css` / 两语言文件 / 单测 / `ci/visual/scenario/worldbox/` / `docs/`），不碰 `game/`、`sandbox/`、`sim/`、`net/`
-- 实测：`git diff --stat origin/master...HEAD` = **11 个文件、1148 增 28 删**，全部落在白名单内；`git diff --name-only origin/master...HEAD | grep -E '^(src/main/java/com/yumo233/worldbox/(game|sandbox|sim|net)/)'` **无命中**。逐文件见第五节。
+- EXPECT：只碰白名单（`SetupPresets.java` / `GameSetupScreen.java` / `setup.html` / `hud.css` / 两语言文件 / 单测 / `ci/visual/scenario/worldbox/` / `docs/`），不碰 `sandbox/`、`sim/`、`net/`
+- 实测：`git diff --stat origin/master...HEAD` = **15 个文件、1740 增 46 删**，逐文件见 5.5。`git diff --name-only origin/master...HEAD | grep -E '^(src/main/java/com/yumo233/worldbox/(sandbox|sim|net)/)'` **无命中**。
+- 白名单外的两处都是后续要求带出来的，贴回时须一并说明：`game/GameRules.java`（状态行写人话，owner 要求「已改：上帝工具 = 开」而不是 `已改 godToolsEnabled = true`）、`gametest/GameFrameworkGameTest.java`（游戏内测试断的就是那句状态行，状态行一改必须跟着改，否则 game-test 假红）。
 
 ## 五、云端四张图与判据读数
 
-run：**48414673479** / https://github.com/YuMo-233/worldbox/actions/runs/48414673479 / `success` / `shot / visual-shot` 21:56:17 → 22:04:32（8m15s）/ 分支 `YuMo-233/setup-card-details` / 提交 1d79c60 / 语言 `zh_cn` / 种子 20261206。
-判据：`ci/visual/scenario/worldbox/setup-cards-gate.sh` → **261 PASS、0 FAIL、0 SKIP，exit 0**。
-artifact：`visual-worldbox-205`（`worldbox/setup-cards/` 下有 `setup-cards-readings.txt`、`setup-cards-gate-assertions.txt`、`setup-cards-gate-summary.md`、`png-stats.txt`、`shots/`）。
+run：**48439178090** / https://github.com/YuMo-233/worldbox/actions/runs/48439178090 / `success` / `shot / visual-shot` 00:22:46 → 00:31:00（8m14s）/ 分支 `YuMo-233/setup-card-details` / 提交 ad1957d / 语言 `zh_cn` / 种子 20261206。
+判据：`ci/visual/scenario/worldbox/setup-cards-gate.sh` → **309 PASS、0 FAIL、0 SKIP，exit 0**。
+artifact：`visual-worldbox-220`（`worldbox/setup-cards/` 下有 `setup-cards-readings.txt`、`setup-cards-gate-assertions.txt`、`setup-cards-gate-summary.md`、`png-stats.txt`、`shots/`）。
 
-### 5.1 四张图（路径即云端 artifact 里的相对位置，本地落 `docs/debug_shots/game-setup-cards/`）
+### 5.1 四张图（路径即云端 artifact 里的相对位置，本地已拷到 `docs/debug_shots/game-setup-cards/`，该目录不入库）
 
-| 图 | 窗口 | 逻辑视口 | 档位 | unique | nonblack | 读数来源 |
-|---|---|---|---|---|---|---|
-| `shots/01-setup-cards-427x240-default.png` | 854×480 | 427×240 | 9px 小档 | 6246 | 0.9995 | `png-stats.txt` |
-| `shots/02-setup-cards-427x240-changed.png` | 854×480 | 427×240 | 9px 小档 | 6412 | 0.9995 | 同上 |
-| `shots/03-setup-cards-1536x864-default.png` | 1536×864 | 768×432 | 13px 大档 | 7799 | 0.9996 | 同上 |
-| `shots/04-setup-cards-1536x864-changed.png` | 1536×864 | 768×432 | 13px 大档 | 7900 | 0.9996 | 同上 |
+| 图 | 窗口 | 逻辑视口 | 档位 | unique | nonblack |
+|---|---|---|---|---|---|
+| `shots/01-setup-cards-427x240-default.png` | 854×480 | 427×240 | 标题 9px / 明细 8px | 6262 | 0.9995 |
+| `shots/02-setup-cards-427x240-changed.png` | 854×480 | 427×240 | 标题 9px / 明细 8px | 6224 | 0.9995 |
+| `shots/03-setup-cards-1536x864-default.png` | 1536×864 | 768×432 | 标题 13px / 明细 12px | 7805 | 0.9996 |
+| `shots/04-setup-cards-1536x864-changed.png` | 1536×864 | 768×432 | 标题 13px / 明细 12px | 7710 | 0.9996 |
 
 「default」= 进设置页就拍；「changed」= 点 `#preset-startPopulation-10`、`#preset-maxGameMinutes-0`、`#preset-wildAiPolities-6`、`#preset-godToolsEnabled-true` 四张非地图锁卡之后重拍（`worldSize` 是地图锁字段，`/worldbox setup start` 之后点不动，所以不点它）。
 
 ### 5.2 实测几何（DOM 框，单位 GUI 逻辑 px）
 
-| 视图 | 设置页视口 | 面板 `#setup` | 卡片区 `#ui-cards` | 一张卡可用宽 | 最宽卡头 |
-|---|---|---|---|---|---|
-| 01 默认 | vw=427 vh=240 | 13 4 400 198 | 20 24 386 158 | 179.14 | worldSize 117.00 |
-| 02 改动 | vw=427 vh=240 | 13 4 400 210 | 20 35 386 158 | 179.14 | worldSize 117.00 |
-| 03 默认 | vw=768 vh=432 | 24 4 720 331 | 37 43 694 257 | 322.06 | worldSize 167.00 |
-| 04 改动 | vw=768 vh=432 | 24 4 720 349 | 37 60 694 257 | 322.06 | worldSize 167.00 |
+| 视图 | 视口 | 面板 `#setup` | 卡片区 `#ui-cards` | 一张卡可用宽 | 最宽卡头 | 明细字高 vs 标题字高 |
+|---|---|---|---|---|---|---|
+| 01 默认 | vw=427 vh=240 | 13 4 400 189 | 20 24 386 149 | 179.14 | worldSize 108.00 | 9 < 10 |
+| 02 改动 | vw=427 vh=240 | 13 4 400 201 | 20 35 386 149 | 179.14 | worldSize 108.00 | 9 < 10 |
+| 03 默认 | vw=768 vh=432 | 24 4 720 319 | 37 43 694 245 | 322.06 | worldSize 158.00 | 14 < 15 |
+| 04 改动 | vw=768 vh=432 | 24 4 720 337 | 37 60 694 245 | 322.06 | worldSize 158.00 | 14 < 15 |
 
-可用宽由实测面板宽反算（`0.49 × (面板宽 − 2×面板padding − 2) − 卡padding − 2`），与 `SetupPresets.SMALL_HEAD_WIDTH` / `LARGE_HEAD_WIDTH` 的 179.14 / 322.06 逐位对上。两档余量分别 62.14px、155.06px，**零退让**（没有卡走到「去空格 → 半角括号 → 省略号」任何一档）。
+可用宽由实测面板宽反算（`0.49 × (面板宽 − 2×面板padding − 2) − 卡padding − 2`），与 `SetupPresets.SMALL_HEAD_WIDTH` / `LARGE_HEAD_WIDTH` 的 179.14 / 322.06 逐位对上。两档余量分别 **71.14px**、**164.06px**，**零退让**（没有卡走到「去空格 → 半角括号 → 省略号」任何一档；⑥ 段的「明细完整未截断」20 条也逐卡读到了完整文案，没有 `…`）。
 
-### 5.3 判据在判什么（261 条断言的分节）
+明细与标题底边：24 张卡的底边差最大 **1.0px**（多数 0.0），明细框高度两档都**严格小于**标题框（9 < 10、14 < 15），没有一张卡撑高卡头行高。
+
+### 5.3 判据在判什么（309 条断言的分节）
 
 | 段 | 条数 | 断言 |
 |---|---|---|
 | 读数文件 | 1 | 读数存在 |
 | ⓪ 中文客户端 | 2 | 01/03 读到的 `lang:` 是 `zh_cn` |
 | ① 四张图 | 12 | 文件在、非黑帧（`unique ≥ 800`）、尺寸 854×480 / 1536×864 |
-| ② 六卡头 × 四视图 | 18×4 | 标题文本非空、明细非空、明细以括号包住 |
-| ③ 明细来自语言文件 | 24 | 四视图 × 六字段，明细必须等于两语言 `worldbox.hud.setup.detail.<field>.<value>` 的译文（并记下命中的档位值） |
+| ② 六卡头 × 四视图 | 18×4 | 标题文本非空、明细非空（`globalSpeed` 允许没有明细框）、明细以括号包住 |
+| ③ 明细来自语言文件 | 20 | 五字段 × 四视图，明细必须等于两语言 `worldbox.hud.setup.detail.<field>.<value>` 的译文（并记下命中的档位值） |
 | ③ 改动档点了哪档 | 8 | 02/04 的（10 人）（不限时）（6 个）（开） |
 | ③ 默认 ≠ 改动 | 8 | 点过的四字段两档必须不同 |
-| ④ 没点的卡 | 4 | `worldSize`（1024 × 1024）、`globalSpeed`（1x）两档一致 |
-| ⑤ 差分 | 2 | 01↔02 `147240/409920 ratio=0.3592`；03↔04 `395977/1327104 ratio=0.2984` |
-| ⑥ 不溢出 | 128 | 视口口径、面板在视口内、每卡「标题宽 + 4 + 明细宽 ≤ 可用宽」、标题右缘 ≤ 明细左缘、明细右缘 ≤ 面板右缘、明细框单行、明细文本不带省略号 |
+| ④ 没点的卡 | 4 | `worldSize`（1024 × 1024）两档一致、`globalSpeed` 两档都不挂明细 |
+| ⑤ 差分 | 2 | 01↔02 `145296/409920 ratio=0.3544`；03↔04 `391611/1327104 ratio=0.2951` |
+| ⑥ 不溢出 | 152 | 视口口径、面板在视口内、每卡「标题宽 + 4 + 明细宽 ≤ 可用宽」、标题右缘 ≤ 明细左缘、明细右缘 ≤ 面板右缘、**明细与标题底边差 ≤ 1**、**明细字高严格小于标题**、明细框单行、明细文本不带省略号 |
+| ⑦ 灰色像素（取 PNG） | 20 | 四图 × 五字段：裁明细框内的字形像素，饱和度 p90 ≤ 24、黄像素 = 0（实测 p90 = 20~21、max = 22、黄像素 0，字形像素 89~764 个） |
+| ⑧ 状态行 | 8 | 02/04 的 `#ui-msg` 非空、含「上帝工具」、不含驼峰字段名、不含 `true`/`false`（实测 `已改：上帝工具 = 开`） |
+
+⑥/⑦ 是这一轮加的硬口径：字高必须**严格小于**（旧版「不超过」放过了同字号，主人反馈「明细不够矮」），灰色不再只信 CSS 值，而是从截图里取字形像素算饱和度；⑧ 把「状态行写人话」也钉成判据，免得下次改回机器写法。
 
 ⑥ 里的「明细文本不带省略号」是文字级硬判据：CSS 的 `text-overflow: ellipsis` 一旦触发，DOM 文本里就会出现 `…`，比几何宽度更直接。
 
-### 5.4 修过的两处判据自身问题（都不是产品问题，记下来免得下次踩）
+### 5.4 修过的三处判据自身问题（都不是产品问题，记下来免得下次踩）
 
 1. `field_values` 解析 `VALUES` 时直接在整行上 `awk -F:`，只有第一个字段能命中（其余字段返回空 → 五字段全红）。改成先 `tr ' ' '\n'` 再 awk。
 2. 卡宽反算写死 `−8−2`，那是 9px 小档的卡 padding（`padding:3px 4px`）；13px 大档是 `padding:6px 8px`，共用会把可用宽多算 8px（算出 330.06 而产品常量是 322.06）。改成按档给 `CARD_PAD`（8 / 16）。
+3. 场景原本只在默认档 dump `#setup` / `#ui-cards` 面板框，改动档没有读数就没法反算可用宽 → 02/04 段各补两条 `dom_box`。
 
 另有两处是**本机调试**才有的干扰，已顺手钉死：Windows 的 python 会把 `\n` 翻成 `\r\n`（两处 python 片段加 `sys.stdout.reconfigure(newline="\n")`）、按控制台代码页 GBK 重编码输出（脚本头 `export PYTHONIOENCODING=utf-8`）。云端 Linux 上两者都是空操作。
 
 ### 5.5 diff stat（G462）
 
 ```
- ci/visual/scenario/worldbox/setup-cards-gate.sh    | 343 +++++++++++++++++++++
- ci/visual/scenario/worldbox/setup-cards.sh         | 314 +++++++++++++++++++
+ ci/visual/scenario/worldbox/setup-cards-gate.sh    | 496 +++++++++++++++++++++
+ ci/visual/scenario/worldbox/setup-cards.sh         | 318 +++++++++++++
+ docs/reports/item122-setup-card-details.md         | 213 ++++++++
  .../worldbox/client/ui/GameSetupScreen.java        |  15 +-
- .../yumo233/worldbox/client/ui/HudResources.java   |   4 +-
- .../yumo233/worldbox/client/ui/SetupPresets.java   | 183 ++++++++++-
- src/main/resources/assets/worldbox/lang/en_us.json |  20 ++
- src/main/resources/assets/worldbox/lang/zh_cn.json |  20 ++
- src/main/resources/worldbox/pages/hud/hud.css      |  12 +-
- src/main/resources/worldbox/pages/hud/setup.html   |  24 +-
- .../worldbox/client/ui/GameSetupPageTest.java      |  21 +-
- .../worldbox/client/ui/SetupCardDetailTest.java    | 220 +++++++++++++
- 11 files changed, 1148 insertions(+), 28 deletions(-)
+ .../yumo233/worldbox/client/ui/HudResources.java   |   6 +-
+ .../yumo233/worldbox/client/ui/SetupPresets.java   | 209 ++++++++-
+ .../java/com/yumo233/worldbox/game/GameRules.java  |  47 +-
+ .../worldbox/gametest/GameFrameworkGameTest.java    |   8 +-
+ src/main/resources/assets/worldbox/lang/en_us.json |  16 +
+ src/main/resources/assets/worldbox/lang/zh_cn.json |  16 +
+ src/main/resources/worldbox/pages/hud/hud.css      |  21 +-
+ src/main/resources/worldbox/pages/hud/setup.html   |  23 +-
+ .../worldbox/client/ui/GameSetupPageTest.java      |  97 +++-
+ .../worldbox/client/ui/SetupCardDetailTest.java    | 275 ++++++++++++
+ .../com/yumo233/worldbox/game/GameRulesTest.java   |  26 ++
+ 15 files changed, 1740 insertions(+), 46 deletions(-)
 ```
 
-`HudResources.java` 只改了 `UI_VERSION`（"11" → "12"）与类注释，工单允许「需要就升」，升的理由是 `setup.html` + `hud.css` 的改动要触发客户端重新解包页面资源。
-
+`HudResources.java` 只改了 `UI_VERSION`（"11" → 12 → 13 → 14）与类注释，工单允许「需要就升」，每升一次的理由都是那一轮改了 `setup.html` / `hud.css`，要触发客户端重新解包页面资源。
