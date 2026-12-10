@@ -24,7 +24,7 @@
 | `ci/visual/scenario/worldbox/pixel-bands.sh`（新） | 云端场景：建 1024 世界 → `worldbox enter` → `worldbox setup three` → 捏「回」字（`/worldbox sculpt` 铺亮板 + 沿内外框下挖海床）→ 三档 × 回字/城市各 6 张干净帧，每机位先打 `/worldbox view pixel` 再拍 | 验收 C |
 | `ci/visual/scenario/worldbox/pixel-bands-gate.py`（新） | 判 3 组：6 图存在且非黑 ≥ 0.9；三档读数（近段 vhh∈[145,155] 且画布≠1024²、中远段 [315,325] 且画布=1024²、最远段 [595,605] 且画布=1024² 且一格投影<1）；回字环区 vs 留空色差 ≥ 25 | 验收 C/D |
 | `ci/visual/scenario/worldbox/pixel-bands-gate.sh`（新） | 薄壳：装 numpy/pillow/scipy，调 py，summary 写 `$GITHUB_STEP_SUMMARY`，透传退出码 | 同上 |
-| `docs/adr/0022-sandbox-pixel-bands.md`（新） | ADR：为什么切 240/400（原版 QualityChanger.cs 取证）、为什么中远段画布跟世界锁死（正北朝上固定地图 + 合成时旋转采样）、为什么近段保留像素风、为什么 FAR 关精灵 + 平滑、地形 LOD 解耦理由、拒绝方案 | 工单第 6 条 |
+| `docs/adr/0022-sandbox-pixel-bands.md`（新） | ADR：为什么切 240/400（原版有「拉到一定距离就整图降级」的机制，切点数值已按 2026-12-11 规矩脱敏、标未取证）、为什么中远段画布跟世界锁死（正北朝上固定地图 + 合成时旋转采样）、为什么近段保留像素风、为什么 FAR 关精灵 + 平滑、地形 LOD 解耦理由、拒绝方案 | 工单第 6 条 |
 | `CONTEXT.md` | 「艺术像素」词条按三档重写（近段屏幕÷4、中远段一格=一艺术像素、最远段精灵不画+平滑），只改定义 | 工单第 5 条 |
 
 ## 关键决策（为什么这么做）
