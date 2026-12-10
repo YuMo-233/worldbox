@@ -17,12 +17,24 @@
 
 ## 安装
 
-1. 装好 **Minecraft 1.21.1 + NeoForge 21.1.268**（官方安装器即可）。
-2. 把 `worldbox-1.0.0.jar` 丢进 `.minecraft/mods/` 文件夹。
-3. **必须同时安装 `yumoai` 客户端模组**（1.0.2 及以上）——聊天面板、HUD 与本地 AI 引擎由它提供，worldbox 只做接入。缺了它游戏会在加载阶段报依赖错误。
+1. 装好 **Minecraft 1.21.1 + NeoForge 21.1.268**（官方安装器即可，Java 21 交给启动器管）。
+2. 下载 release 里的 zip 解开，把 `mods/` 里**三个** jar 全部丢进 `.minecraft/mods/`：
+
+   | jar | 是谁的 | 干什么 |
+   | --- | --- | --- |
+   | `worldbox-<版本>.jar` | 本项目 | 沙盘本体：模拟、建造、画面、指令 |
+   | `yumoai-1.1.10.jar` | [yumoai](https://github.com/YuMo-233/yumoai) | 聊天面板、HUD、本地 AI 引擎；worldbox 只做接入 |
+   | `ApricityUI-neoforge-1.21.1-1.3.2.jar` | [ApricityUI](https://maven.sighs.cc/) | HUD 的 HTML/CSS 渲染引擎 |
+
+3. 三个缺任何一个游戏都会在加载阶段报依赖错误：没有 worldbox 就没有沙盘；少了 yumoai 或 ApricityUI，HUD 画不出来。
+
+   > 版本别搞混：`ApricityUI-neoforge-1.21.1-1.3.2.jar` 里那个 `1.21.1` 是 **Minecraft 版本**，末尾的 `1.3.2` 才是 ApricityUI 的版本；本模组要的是 ApricityUI 1.3.2（NeoForge 1.21.1 构建）。
+
 4. 启动游戏，进一个世界后执行 `/worldbox enter` 进入沙盘。
 
-> 这是客户端模组：单人游戏直接装即可。联机时客户端与服务端都要装 worldbox（`yumoai` 只在客户端需要）。
+> 这是客户端模组：单人游戏直接装即可。联机时**服务端只需要 `worldbox-<版本>.jar` 一个**——`yumoai` 与 `ApricityUI` 在本模组的 `neoforge.mods.toml` 里都声明成 `side="CLIENT"`，专用服务端不装它们也能正常加载；但**每个客户端**都要装齐这三个。
+>
+> 没有显卡时 AI 参谋会降级（本地引擎不自启），联机各端装什么、要不要装显卡，细节看 [`INSTALL.md`](INSTALL.md)。
 
 ## 玩法与指令
 
@@ -100,7 +112,7 @@
 ./gradlew runData      # 运行数据生成器
 ```
 
-构建依赖 `yumoai` 与 `ApricityUI` 的本地 Maven 工件（`com.yumo233:yumoai:1.0.2`），需先在对应工程执行 `publishToMavenLocal`，详见 `build.gradle` 内注释。
+构建依赖两个外部工件：`com.yumo233:yumoai:1.1.10`（从 Maven Local 解析，需要先在 yumoai 工程执行 `publishToMavenLocal`）与 `com.sighs:ApricityUI-neoforge-1.21.1:1.3.2`（从 `maven.sighs.cc` 解析）。两者的版本与坐标都只写在 `build.gradle`，`ci/visual/scenario/worldbox/prep-yumoai.sh` 与 `.github/workflows/build.yml` 从那里抠，不要各处各写一份。
 
 ## 许可证
 
