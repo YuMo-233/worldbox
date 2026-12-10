@@ -37,6 +37,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
@@ -47,7 +48,7 @@ import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
- * 对局框架第二批的 GameTest：G122 ~ G129。
+ * 对局框架第二批的 GameTest：G122 ~ G129，外加默认档那条（batch {@code g512}）。
  *
  * <p>每个用例独占一个 batch：它们都会换模拟核心、挪沙盘维度，跟别的用例同批并行会互相踩。
  * 开头统一 {@link #freshGame}，结尾统一 {@link #cleanup}（重建过沙盘的用例传 {@code true}，
@@ -102,6 +103,9 @@ public class GameFramework2GameTest {
         ServerPlayer a = detachedPlayer(server, sandbox, "g123-a");
         ServerPlayer b = detachedPlayer(server, sandbox, "g123-b");
         GameService.setParticipantsForTesting(server, List.of(a, b));
+        // 本条只测「两名玩家落子」：野生部落显式关掉，否则默认档（2026-12-10 起 3）会在开跑时
+        // 额外撒三个王国，下面的「正好两个王国」就变成五个。
+        GameService.setRule(server, "wildAiPolities", "0");
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
         SandboxSim sim = SimHost.get(server);
@@ -275,6 +279,46 @@ public class GameFramework2GameTest {
 
         cleanup(server, false);
         pass("game_wild_ai_spawns_per_rule");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ 默认档
+
+    /**
+     * 默认档「一上手就有戏」：一条规则都不改，直接开一局，默认值真的落到模拟层——
+     * 野外部落 3（空局开跑撒出三个野生王国）、全局速度 4×、上帝工具开。
+     *
+     * <p>只钉默认值与「范围没被顺手收窄」，不看界面；界面那侧另有单测管。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g512")
+    public static void defaults_are_three_true_four(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        freshGame(server);
+        GameService.setParticipantsForTesting(server, List.of());
+        FakeSource op = fakeSource(server, sandboxLevel(helper), 4, false);
+
+        GameRules rules = GameService.state(server).rules();
+        check(rules.wildAiPolities() == 3, "默认野外部落应是 3，实际：" + rules.wildAiPolities());
+        check(rules.godToolsEnabled(), "默认上帝工具应是开，实际：" + rules.godToolsEnabled());
+        check(rules.globalSpeed() == 4, "默认全局速度应是 4，实际：" + rules.globalSpeed());
+        // 范围不许跟着收窄：改默认值不等于改规则区间。
+        check(GameRules.WILD_AI_POLITIES_MIN == 0 && GameRules.WILD_AI_POLITIES_MAX == 8,
+                "野外部落范围应仍是 0~8，实际：" + GameRules.WILD_AI_POLITIES_MIN
+                        + "~" + GameRules.WILD_AI_POLITIES_MAX);
+
+        // 把城距压小一点，让 1024 的棋盘稳稳放得下三个野生王国（默认 100 在本测试世界里也能放，
+        // 但换成小间距不会因为地形水多而漏放，测的仍然是「默认 3 个」这件事）。
+        GameService.setRule(server, "settleMinDistance", "16");
+        run(server, op, "worldbox game start");
+        SandboxSim sim = SimHost.get(server);
+        GameService.beginRunning(server);
+
+        check(sim.speed() == 4, "开跑后模拟速度应是 4×，实际：" + sim.speed());
+        check(sim.polities().size() == 3,
+                "空局按默认档开跑应撒出三个野生王国，实际：" + sim.polities().size());
+
+        cleanup(server, false);
+        pass("defaults_are_three_true_four");
         helper.succeed();
     }
 

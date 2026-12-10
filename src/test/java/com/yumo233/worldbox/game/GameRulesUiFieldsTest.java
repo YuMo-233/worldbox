@@ -63,11 +63,11 @@ class GameRulesUiFieldsTest {
 
         GameRules.Result speed = rules.set(GameRules.Field.GLOBAL_SPEED, "3");
         assertFalse(speed.ok(), "全局速度只允许 1/2/4/8");
-        assertEquals(1, rules.globalSpeed());
+        assertEquals(4, rules.globalSpeed());
 
         GameRules.Result god = rules.set(GameRules.Field.GOD_TOOLS_ENABLED, "maybe");
         assertFalse(god.ok(), "上帝工具开关只认 true/false");
-        assertFalse(rules.godToolsEnabled());
+        assertTrue(rules.godToolsEnabled());
     }
 
     @Test
