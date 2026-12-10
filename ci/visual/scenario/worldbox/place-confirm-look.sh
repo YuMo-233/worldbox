@@ -6,9 +6,9 @@
 #   （settle 不置 hasPlaced，选点态仍保留 → 城与确认框能同屏，这是 G-PCF-04 的构造前提）
 #   → 落点自己钉（中心偏 50 格、离城 130 格：客户端的建议落点在 settle 后不刷新，靠不住）
 #   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
-#   → /worldbox ui select city:<城号> 让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
+#   → 投一次 TAB（客户端选中路径）让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
 #     G-PCF-07 量不到「确认框压没压住城市信息」）
-#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05/06 → 拍「确认框」
+#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/04b/05/07 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
 #   → tp 到新城近景 → 拍「房子与名牌」。
 #
@@ -241,12 +241,10 @@ echo "== 让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
 #   2) 右上角 #selpanel 在场 → 左上这套让位（item 98 / G163，同一时刻只留一套）。
 # 所以光选中还不够：SimSyncService.Settings.panel 默认 true，一旦选中，#panel 就被规则 2 关成 display:none，
 # 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」。这里先把 panel 关到 off 再选中。
-# 两条指令都必须走 srv（/api 的服务端控制台、权限 4）：客户端也注册了 /worldbox view，
-# 第一个词撞表后 scaffold 判「客户端指令」直接回 unknown_command，服务端永远收不到。
-# mc.runCommand 的回调只在指令 sendSuccess 时触发，指令走了 sendFailure（比如城市号没对上）
-# 或没解析成功就永远等不到回调 —— 回包会是 "command timed out after 10s"，这本身是一条读数。
-# 上一轮就是这么超时的，所以城号不再猜 settle 文案，直接向模拟核心要：/worldbox sim city list
-# 每座城打一行「[worldbox] sim city: #N 名 国…」（City.describe），城号取最后一行。
+# 选中靠投一次 TAB（/api/input/key）：走 SandboxInputHandler.onKey → SimSelectPayload 网络包，
+# 不经指令层、也不经 mc.runCommand 那个「只在 sendSuccess 才回调」的 10 秒等待。
+# 城号向模拟核心要（/worldbox sim city list，每座城一行「[worldbox] sim city: #N 名 国…」，取最后一行），
+# 因为 TAB 循环按 id 升序取下一座，只有一座城时必中，但仍要能自证选中的是这座。
 srv "/worldbox sim city list"
 CITY_ID=$(log_text | grep -a 'sim city: #' | tail -1 | grep -oE '#[0-9]+' | head -1 | grep -oE '[0-9]+')
 if [ -z "$CITY_ID" ]; then
@@ -257,15 +255,25 @@ if [ -z "$CITY_ID" ]; then
 else
   srv "/worldbox ui panel off"
   srv "/worldbox ui status"
-  # 先打一次 select none 当探针：它和 select city:N 走同一个节点，
-  # 若 none 也超时 → 是节点/参数通道的问题；若 none 通、city:N 超时 → 是城号没对上。
-  srv "/worldbox ui select none"
+  # 选中走客户端那条：投一次 TAB，SandboxInputHandler.onKey 收到后调 select(kind,id)
+  # → SimClientState.setLocalSelection + SimSelectPayload 网络包，不经指令层。
+  # 为什么不用 /worldbox ui select：它经 mc.runCommand 的 10 秒回调，上一轮超时且服务端没留任何痕迹；
+  # 走网络包这条不依赖指令解析，也就没有那个回调。
+  TAB_RESP=$(vb_post /api/input/key '{"key":"TAB"}')
+  note "  投 TAB 回包：$TAB_RESP"
+  sleep 1
   srv "/worldbox ui status"
-  srv "/worldbox ui select city:$CITY_ID"
-  srv "/worldbox ui status"
-  sleep 2
-  note "  已对城 #$CITY_ID 执行 /worldbox ui select（左上城市信息 #panel 应当上屏）"
-  note "  ui status 回读：$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')"
+  TAB_STATUS=$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')
+  note "  TAB 之后 ui status 回读：$TAB_STATUS"
+  case "$TAB_STATUS" in
+    *"selected=city:$CITY_ID"*) note "  TAB 选中生效（选中=city:$CITY_ID，左上城市信息 #panel 应当上屏）" ;;
+    *)
+      note "  TAB 没选中（投键回包 mode/inputReady 见上），退回 /worldbox ui select city:$CITY_ID 再试一次"
+      srv "/worldbox ui select city:$CITY_ID"
+      srv "/worldbox ui status"
+      note "  退回之后 ui status 回读：$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')"
+      ;;
+  esac
   note "  sim city list 回读：$(log_text | grep -a 'sim city: #' | tail -1 | sed 's/^.*\[worldbox\] //')"
 fi
 
