@@ -1,11 +1,15 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
+import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -14,9 +18,12 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderStateShard;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.api.distmarker.Dist;
@@ -27,11 +34,13 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
 
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.render.ResidentSkin;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -44,10 +53,22 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  * {@link NameplateLayout#worldPerPixel} 封不封顶（工单 §3.3 / §3.2）。</p>
  *
  * <p>形状（{@link NameplateLayout#bannerLeftEdge} / {@link NameplateLayout#bannerRightEdge}）：
- * 左端是半径 = 半高的圆（圆形纹章就扣在这个圆上，王国色圆盘 + 深色环），右端收成一个尖角；
- * <b>宽度随文字长度自适应</b>（{@link NameplateTextLayout#bannerWidth}），高度固定
- * {@link NameplateLayout#PLATE_HEIGHT_PIXELS} 牌面像素。牌上只有一行字，不再有头像、同盟拼图、
- * 人口图标和兵力行——原作就是「城名 + 人口」一行。</p>
+ * 左端是半径 = 半高的圆，右端收成一个尖角；<b>宽度随文字长度自适应</b>
+ * （{@link NameplateTextLayout#bannerWidth}），高度固定
+ * {@link NameplateLayout#PLATE_HEIGHT_PIXELS} 牌面像素。牌上只有一行字
+ * （「城名 人口」/「军队 编号 → 目的地」）。</p>
+ *
+ * <p>左端那个圆上画什么（item 188，口径「用该城所属玩家的皮肤头」）：首都与军牌画<b>玩家皮肤头</b>
+ * （2D 裁脸，最近邻，见 {@link #drawAvatars}），首都再在头像右上角贴一个皇冠角标；普通城仍是
+ * 王国色圆盘 + 城图标。某个王国还有盟友玩家时，飘带下沿右端再挂一条同盟拼图（一人一格）。
+ * 头像与拼图格是<b>带贴图的图元</b>，走自己的渲染类型（{@link #texturedType}）；皇冠角标、
+ * 军旗、{@code +N} 这类 Twemoji 图标仍在 GUI 层画（线性过滤更清晰）。</p>
+ *
+ * <p><b>远近靠透明度表达，不靠数量截断</b>（item 188 取消「最近若干块」的上限）：相机到牌子的
+ * 欧氏距离过 {@link NameplateLayout#fadeAlpha}（{@code nameplateFadeNearBlocks} /
+ * {@code nameplateFadeFarBlocks} / {@code nameplateFadeMinAlpha} 三个配置项）得透视段的 alpha，
+ * 再过 {@link NameplateLayout#viewAlpha} 与正交权重混合——<b>沙盘俯瞰段恒为 1.0</b>
+ * （主人 2026-12-10 定：沙盘不做透明度衰减），切换途中线性过渡不硬跳。</p>
  *
  * <p><b>文字与纹章里的图案不在这里画</b>：世界空间里 1 个字体像素会落成 1.6×1.25 这种非整数屏幕像素，
  * 汉字笔画必然糊（G240）。它们由 {@link NameplateOverlay} 在 GUI 层按整数设备像素重新排版，
@@ -65,8 +86,13 @@ public final class NameplateRenderer {
     static final int KIND_CITY = 1;
     static final int KIND_ARMY = 2;
 
-    /** 诊断行里最多列几块牌面矩形（门禁靠它们给差分开洞，列少了会把没列出的牌当噪声）。 */
-    private static final int MAX_RECT_SUMMARY = NameplateLayout.MAX_PLATES;
+    /**
+     * 诊断行里最多列几块牌面矩形（门禁靠它们给差分开洞，列少了会把没列出的牌当噪声）。
+     *
+     * <p>item 188 取消了「每帧最多画 N 块」的截断，这里只剩「诊断行最多列几块」的作用，
+     * 与画多少块无关；超出的部分用结尾的 {@code …+N} 标出来。</p>
+     */
+    private static final int MAX_RECT_SUMMARY = 24;
 
     /** 牌面高度（牌面像素）：单行飘带，所有牌一样高。 */
     private static final float PLATE_H = NameplateLayout.PLATE_HEIGHT_PIXELS;
@@ -92,6 +118,10 @@ public final class NameplateRenderer {
     private static final int RIM_SELECTED = 0xFFFFD24A;
 
     private static final Map<Boolean, RenderType> SOLID_TYPES = new HashMap<>();
+    /** 带贴图的图元按 (贴图, 是否穿透) 缓存渲染类型：皮肤贴图种类就那么几张，别每帧重建。 */
+    private static final Map<String, RenderType> TEXTURED_TYPES = new HashMap<>();
+    /** 贴图真实宽高（UV 按它算）：皮肤 64×64 / 128×128 都有，读不到就兜底 64×64。 */
+    private static final Map<ResourceLocation, int[]> TEXTURE_SIZES = new HashMap<>();
 
     private static NameplateLayout.Mode mode = NameplateLayout.Mode.PERSPECTIVE;
     private static double frameWorldPerPixel = 1.0;
@@ -114,6 +144,11 @@ public final class NameplateRenderer {
      * 所以画出来的时候也要报一份（不画的时候 {@link #lastDetail} 里已经有每块的屏幕中心）。
      */
     private static String lastRects = "";
+    /**
+     * 诊断用：本帧画出来的牌里哪几块是首都（下标同 {@link #lastRects} 的 {@code #i}）。
+     * 云端像素门禁只靠差分形状分不出首都和普通城，要靠这一项精确挑出首都那块牌去量头像 / 皇冠角标。
+     */
+    private static String lastCapitals = "";
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -123,6 +158,20 @@ public final class NameplateRenderer {
     private static double lastCameraZ;
     private static double lastGuiScale = 1.0;
     private static float lastOrthoWeight;
+    /**
+     * 诊断用：本帧画出来的牌里最虚的那块的 alpha（淡出强度）。沙盘俯瞰段应恒为 1.00
+     * （{@link NameplateLayout#viewAlpha} 把正交权重压到 1），近景段越远越小、下限是
+     * {@code nameplateFadeMinAlpha}。门禁拿这行判断「沙盘没衰减 / 近景按距离变虚」。
+     */
+    private static float lastFadeAlpha = 1.0F;
+    /**
+     * 诊断用：本帧画出来的牌里离相机最近 / 最远的那块的欧氏距离（格，0 = 本帧没画牌）。
+     * 门禁拿它跟 {@link #lastFadeAlpha} 对账：近景段应满足
+     * {@code 最虚 == NameplateLayout.fadeAlpha(最远, 近, 远, 最低)}，沙盘俯瞰段例外
+     * （那一段 {@link NameplateLayout#viewAlpha} 把 alpha 一律压回 1）。
+     */
+    private static double lastFadeNearDistance;
+    private static double lastFadeFarDistance;
     private static long lastFailureNanos;
     private static long lastAnnounceNanos;
 
@@ -133,12 +182,20 @@ public final class NameplateRenderer {
      *
      * @param plateWidth 飘带宽度（牌面像素），按本块牌的文字长度算出来
      *                  （{@link NameplateTextLayout#bannerWidth}，{@code collect} 里算）
+     * @param playerUuid 这块牌所属王国的玩家 UUID（{@code polity.playerUuid}）；空串表示没主，
+     *                   头像兜底画 {@code DefaultPlayerSkin} 的默认皮
+     * @param allyUuids  盟友王国里有主的玩家 UUID（升序、去重、不含自己、不含附庸），
+     *                   同盟拼图一人一格；空列表表示不画拼图
      */
     private record Plate(int kind, int id, int polityId, String name, int plateWidth,
             int population, int troops, String targetName, boolean capital, boolean selected,
-            double x, double y, double z) {}
+            double x, double y, double z, String playerUuid, List<String> allyUuids) {}
 
-    private record Job(Plate plate, double distance, Matrix4f origin, double offsetY) {}
+    /**
+     * @param alpha 这块牌本帧的整牌透明度（淡出）：世界层乘进每个顶点色的 alpha，
+     *              GUI 层乘进图标与文字色，飘带 / 头像 / 纹章 / 文字一起淡
+     */
+    private record Job(Plate plate, double distance, Matrix4f origin, double offsetY, float alpha) {}
 
     @SubscribeEvent
     public static void onRenderLevelStage(RenderLevelStageEvent event) {
@@ -170,7 +227,13 @@ public final class NameplateRenderer {
         }
     }
 
-    /** 每 5 秒报一次诊断：为什么一块都没画、画了多少块、被距离剔掉多少块。 */
+    /**
+     * 每 5 秒报一次诊断：为什么一块都没画、画了多少块、被距离剔掉多少块、本帧最虚一块有多虚。
+     *
+     * <p><b>格式不许动前面那段</b>：{@code tools/g243_behavior.py:47}、
+     * {@code tools/g245_plate_survival.py:30}、{@code tools/g246_diag.py:41} 都用正则抓
+     * 「牌子 N 块 → 候选 N 块 → 本帧画 N 块」这几段。新增读数只能往行尾追加。</p>
+     */
     private static void announce() {
         long now = System.nanoTime();
         if (now - lastAnnounceNanos < 5_000_000_000L) {
@@ -179,13 +242,49 @@ public final class NameplateRenderer {
         lastAnnounceNanos = now;
         WorldBoxMod.LOGGER.info(
                 "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
-                        + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块{}",
+                        + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块"
+                        + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
                 NameplateTextLayout.MIN_PLATE_W_DEVICE_PIXELS, NameplateTextLayout.MIN_PLATE_H_DEVICE_PIXELS,
                 lastPlates, lastCandidates, lastDrawn, lastTooSmall, lastAvoidMoved, lastAvoidDropped,
-                lastDrawn > 0 ? "；牌面" + lastRects : "（" + lastReason + "）" + lastDetail);
+                lastDrawn > 0 ? "；牌面" + lastRects : "（" + lastReason + "）" + lastDetail,
+                String.format("%.0f", Config.NAMEPLATE_FADE_NEAR_BLOCKS.get()),
+                String.format("%.0f", Config.NAMEPLATE_FADE_FAR_BLOCKS.get()),
+                String.format("%.2f", Config.NAMEPLATE_FADE_MIN_ALPHA.get()),
+                String.format("%.2f", lastFadeAlpha),
+                String.format("%.0f", lastFadeNearDistance),
+                String.format("%.0f", lastFadeFarDistance),
+                lastDrawn > 0 ? lastCapitals : "无");
+    }
+
+    /**
+     * 诊断用：本帧画出来的首都牌，形如 {@code #0 中123,456 88x25}（没有就 {@code 无}）。
+     *
+     * <p>下标与 {@link #rectSummary} 的 {@code #i} 对齐；矩形是**设备像素**（左,上,宽,高 的
+     * 中心与尺寸），云端判据直接拿它裁图量头像与皇冠角标——差分只给形状，认不出哪个是首都。
+     * {@link #rectSummary} 里那块牌已经带了 {@code 首} 标记，这里的矩形是同一块牌的冗余副本，
+     * 方便判据脚本一行取到，不必先解析整行牌面段。</p>
+     */
+    private static String capitalSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            if (!entry.capital()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i)
+                    .append(" ").append(Math.round(entry.left())).append(',')
+                    .append(Math.round(entry.top())).append(' ')
+                    .append(Math.round(entry.width())).append('x')
+                    .append(Math.round(entry.height()));
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
     }
 
     private static void reason(String text) {
@@ -207,6 +306,11 @@ public final class NameplateRenderer {
             sb.append(" #").append(i).append(entry.kind() == KIND_CITY ? " 城" : " 军").append(' ')
                     .append(Math.round(entry.left())).append('/').append(Math.round(entry.top())).append(' ')
                     .append(Math.round(entry.width())).append('x').append(Math.round(entry.height()));
+            if (entry.capital()) {
+                // 首都标记（item 188）：云端判据靠它从同帧的牌面矩形里挑出首都那块牌，
+                // 再按 (左,上,宽,高) 裁出来量头像与皇冠角标——差分只给形状，认不出哪个是首都。
+                sb.append(" 首");
+            }
         }
         if (overlay.size() > shown) {
             sb.append(" …+").append(overlay.size() - shown);
@@ -405,6 +509,10 @@ public final class NameplateRenderer {
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
+        // 本帧最虚的一块（诊断行报它）；沙盘俯瞰段应恒为 1.00
+        lastFadeAlpha = 1.0F;
+        lastFadeNearDistance = 0.0;
+        lastFadeFarDistance = 0.0;
         for (NameplateLayout.Candidate candidate : chosen) {
             Plate plate = byKey.get(key(candidate.kind(), candidate.id()));
             if (plate == null) {
@@ -417,6 +525,17 @@ public final class NameplateRenderer {
                 continue;
             }
             double distance = distances.getOrDefault(plateKey, candidate.distance());
+            // 整块牌的透明度（淡出）：世界层与 GUI 层吃同一份，飘带 / 头像 / 文字一起淡
+            float alpha = plateAlpha(distance);
+            if (alpha < lastFadeAlpha) {
+                lastFadeAlpha = alpha;
+            }
+            if (lastFadeNearDistance == 0.0 || distance < lastFadeNearDistance) {
+                lastFadeNearDistance = distance;
+            }
+            if (distance > lastFadeFarDistance) {
+                lastFadeFarDistance = distance;
+            }
             double localOffsetY = 0.0;
             if (box != null && box.height() > 1.0E-6) {
                 // 屏幕像素 → 牌面局部像素：这块牌在屏幕上高 = 牌高 个牌面像素
@@ -424,7 +543,7 @@ public final class NameplateRenderer {
             }
             jobs.add(new Job(plate, distance, new Matrix4f(event.getModelViewMatrix())
                     .translate((float) (plate.x() - cameraPos.x), (float) (plate.y() - cameraPos.y),
-                            (float) (plate.z() - cameraPos.z)), localOffsetY));
+                            (float) (plate.z() - cameraPos.z)), localOffsetY, alpha));
             if (box != null) {
                 // 文字与纹章图案交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去。
                 // 文字颜色取王国色，同一个 wolfram 值也只有这一处来源（快照 → 牌版 → 文字）。
@@ -434,11 +553,13 @@ public final class NameplateRenderer {
                         snapshot.polityColor(plate.polityId()), plate.plateWidth(),
                         box.centerX() - box.width() / 2.0,
                         box.centerY() + screenOffsetY - box.height() / 2.0,
-                        box.width(), box.height()));
+                        box.width(), box.height(),
+                        plate.playerUuid(), plate.allyUuids(), alpha));
             }
         }
         lastDrawn = jobs.size();
         lastRects = rectSummary(overlay);
+        lastCapitals = capitalSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -465,6 +586,8 @@ public final class NameplateRenderer {
         // 透视段同理：llvmpipe（云端 Xvfb 软件渲染）下带 LEQUAL 深度测试的牌一个像素都不出，
         // 统一关掉后两条路径行为一致（视觉槽扩容 spike 的结论）。
         RenderSystem.disableDepthTest();
+        // 顶点色里已经乘进了淡出 alpha，着色器色必须回白，否则会和上一帧 GUI 层残留的颜色相乘
+        RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
 
         try {
             for (Job job : jobs) {
@@ -473,6 +596,13 @@ public final class NameplateRenderer {
                 }
             }
             buffer.endBatch(solid);
+            // 头像走另一套带贴图的渲染类型，单独一批：必须在牌身之后画（否则被牌身盖住）
+            for (Job job : jobs) {
+                if (!job.plate().selected()) {
+                    drawAvatars(buffer, job, right, down);
+                }
+            }
+            buffer.endBatch();
 
             drawSelected(buffer, jobs, right, down, snapshot);
         } finally {
@@ -504,6 +634,8 @@ public final class NameplateRenderer {
         try {
             drawBackdrop(buffer, selected, right, down, snapshot, solid);
             buffer.endBatch(solid);
+            drawAvatars(buffer, selected, right, down);
+            buffer.endBatch();
         } finally {
             RenderSystem.depthMask(true);
             RenderSystem.enableDepthTest();
@@ -514,19 +646,25 @@ public final class NameplateRenderer {
 
     /**
      * 一条飘带底版：外扩一圈深色描边（选中时金色）→ 王国色压暗的牌身 → 下沿递进压暗 →
-     * 顶边王国色细条 → 左端纹章圆盘（深色环 + 王国色盘）。
+     * 顶边王国色细条 → 左端那个圆（首都 / 军牌由 {@link #drawAvatars} 贴玩家皮肤头，
+     * 普通城画王国色圆盘、图案由 GUI 层叠城图标）。
      *
      * <p>所有横条都按 {@link NameplateLayout#bannerLeftEdge} / {@link NameplateLayout#bannerRightEdge}
      * 收口，所以描边等宽地贴着轮廓走，不会像矩形边框那样在圆角和尖角上戳出去（G167 的像素判据）。</p>
+     *
+     * <p>每个颜色都先过 {@link NameplateLayout#scaleAlpha}：整块牌（含描边、牌身、顶边条、圆盘）
+     * 按 {@code job.alpha()} 一起淡，不是只淡底框（item 188 §二.4）。{@code alpha = 1} 时
+     * 原样返回，不改变既有观感。</p>
      */
     private static void drawBackdrop(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
             Vector3f down, SimSnapshot snapshot, RenderType type) {
         Plate plate = job.plate();
+        float alpha = job.alpha();
         Matrix4f matrix = transform(job, right, down, 0F);
         int argb = snapshot.polityColor(plate.polityId());
-        int body = darken(argb, BG_ALPHA);
-        int accent = 0xFF000000 | (argb & 0x00FFFFFF);
-        int rim = plate.selected() ? RIM_SELECTED : RIM_DARK;
+        int body = NameplateLayout.scaleAlpha(darken(argb, BG_ALPHA), alpha);
+        int accent = NameplateLayout.scaleAlpha(0xFF000000 | (argb & 0x00FFFFFF), alpha);
+        int rim = NameplateLayout.scaleAlpha(plate.selected() ? RIM_SELECTED : RIM_DARK, alpha);
         float rimWidth = plate.selected() ? 2.2F : 1.2F;
         VertexConsumer quads = buffer.getBuffer(type);
         float hw = plate.plateWidth() / 2F;
@@ -537,14 +675,165 @@ public final class NameplateRenderer {
                 -(hh + rimWidth), hh + rimWidth, rim, BANNER_SLICES);
         bannerBand(quads, matrix, hw, hh, TIP, -hh, hh, body, BANNER_SLICES);
         // 下沿递进压暗：两档黑叠出来，飘带才不像一块平贴的纸（工单 §3.5 的原观感）
-        bannerBand(quads, matrix, hw, hh, TIP, hh / 3F, hh * 2F / 3F, 0x3A000000, BANNER_SLICES / 2);
-        bannerBand(quads, matrix, hw, hh, TIP, hh * 2F / 3F, hh, 0x66000000, BANNER_SLICES / 2);
+        bannerBand(quads, matrix, hw, hh, TIP, hh / 3F, hh * 2F / 3F,
+                NameplateLayout.scaleAlpha(0x3A000000, alpha), BANNER_SLICES / 2);
+        bannerBand(quads, matrix, hw, hh, TIP, hh * 2F / 3F, hh,
+                NameplateLayout.scaleAlpha(0x66000000, alpha), BANNER_SLICES / 2);
         // 顶边王国色细条：牌上除了字还有一处王国色，三块牌一眼分得清是谁的
         bannerBand(quads, matrix, hw, hh, TIP, -hh, -hh + 2F, accent, 1);
-        // 左端圆形纹章：深色环 + 王国色圆盘，图案由文字层叠上去（高清图标，G242）
         float crestX = -hw + CREST_RADIUS;
-        discFill(quads, matrix, crestX, 0F, CREST_RADIUS + 1.2F, rim, CREST_SLICES);
-        discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
+        if (wearsAvatar(plate)) {
+            // 首都与军牌：左端圆里是玩家皮肤头（下方 drawAvatars 贴），这里只保留一圈深色环，
+            // 免得头像旁边露出王国色圆盘显得像「头像贴在纹章上」两层皮。
+            discFill(quads, matrix, crestX, 0F, CREST_RADIUS + 1.2F, rim, CREST_SLICES);
+        } else {
+            // 普通城的圆形纹章：深色环 + 王国色圆盘，图案由文字层叠上去（高清城图标，G242）
+            discFill(quads, matrix, crestX, 0F, CREST_RADIUS + 1.2F, rim, CREST_SLICES);
+            discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
+        }
+    }
+
+    /**
+     * 这块牌左端画不画玩家皮肤头：首都与军牌画，普通城保留王国色纹章圆盘
+     * （item 188 §一.2 / §一.3 / §一.4）。
+     */
+    private static boolean wearsAvatar(Plate plate) {
+        return plate.kind() == KIND_ARMY || plate.capital();
+    }
+
+    /**
+     * 左端的玩家皮肤头 + 同盟拼图：<b>带贴图</b>的四边形，走 {@link #texturedType}（最近邻取样）。
+     *
+     * <p>头像是「该城所属玩家的皮肤脸」：取皮肤图 {@code (8,8)-(16,16)} 那块 8×8（MC 皮肤的脸就在这），
+     * 放大到 {@link NameplateLayout#AVATAR_SIZE_PIXELS} 牌面像素；贴图高度
+     * {@code >= 64} 时再叠一层帽子层 {@code (40,8)-(48,16)}（发带 / 帽子 / 眼镜都在这一层），
+     * 否则戴帽子的皮会缺一截——旧实现（commit {@code cc22310^}）就是这么处理的。</p>
+     *
+     * <p>取样必须是<b>最近邻</b>：皮肤是 8×8 像素画，线性过滤会把眼睛糊成一团。渲染类型的
+     * {@code TextureStateShard(texture, blur=false, mipmap=false)} 两个 false 就是干这个的；
+     * 皮肤图的 {@code .mcmeta} 里没有 blur 声明，所以不会被打回线性。</p>
+     *
+     * <p>图元顺序：先画头（和它的帽子层），再画同盟格——后者在飘带下沿之外，不会跟头抢位置。</p>
+     */
+    private static void drawAvatars(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
+            Vector3f down) {
+        Plate plate = job.plate();
+        if (!wearsAvatar(plate) && plate.allyUuids().isEmpty()) {
+            return;
+        }
+        float alpha = job.alpha();
+        float hw = plate.plateWidth() / 2F;
+        float hh = PLATE_H / 2F;
+        // 头像与飘带画在同一层深度（localZ = 0），靠绘制顺序压在牌身之上：
+        // 头先画会让牌身盖住它，所以头像必须画在 drawBackdrop 之后（调用方保证）。
+        Matrix4f matrix = transform(job, right, down, 0F);
+        if (wearsAvatar(plate)) {
+            float size = NameplateLayout.AVATAR_SIZE_PIXELS;
+            float x0 = -hw + NameplateLayout.AVATAR_X_PIXELS;
+            float y0 = -size / 2F;
+            drawSkinHead(buffer, matrix, plate.playerUuid(), x0, y0, size, alpha);
+        }
+        if (!plate.allyUuids().isEmpty()) {
+            // 同盟拼图：飘带下沿之外、右对齐，一人一格（格宽 ALLY_CELL_SIZE_PIXELS、
+            // 间距 ALLY_CELL_PIXELS，沿用旧实现「一格 11 牌面像素」的口径）。
+            // 出现「+N」时最后一格留给角标，所以头像只占到倒数第二格。
+            int[] cells = NameplateLayout.allyCells(plate.allyUuids().size());
+            float pitch = NameplateLayout.ALLY_CELL_PIXELS;
+            float size = NameplateLayout.ALLY_CELL_SIZE_PIXELS;
+            float rightEdge = hw - NameplateTextLayout.RIGHT_PAD - (cells[1] > 0 ? pitch : 0F);
+            float y0 = NameplateLayout.ALLY_STRIP_TOP_PIXELS;
+            for (int i = 0; i < cells[0]; i++) {
+                float x0 = rightEdge - (i + 1) * pitch;
+                drawSkinHead(buffer, matrix, plate.allyUuids().get(i), x0, y0, size, alpha);
+            }
+        }
+    }
+
+    /**
+     * 一张玩家皮肤脸（最近邻贴图四边形），可选叠帽子层。
+     *
+     * <p>贴图查询走 {@link ResidentSkin#texture(String)}：它内部是
+     * {@code getInsecureSkin}（只查本地缓存，不阻塞），空串 / 坏 UUID / 没缓存都兜底成
+     * {@code DefaultPlayerSkin.getDefaultTexture()}，所以这里永远有一张能画的图。</p>
+     */
+    private static void drawSkinHead(MultiBufferSource.BufferSource buffer, Matrix4f matrix, String uuid,
+            float x0, float y0, float size, float alpha) {
+        ResourceLocation texture = ResidentSkin.texture(uuid);
+        int[] texSize = textureSize(texture);
+        float tw = Math.max(1, texSize[0]);
+        float th = Math.max(1, texSize[1]);
+        int tint = NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha);
+        VertexConsumer quads = buffer.getBuffer(texturedType(texture, true));
+        quadUv(quads, matrix, x0, y0, x0 + size, y0 + size,
+                8F / tw, 8F / th, 16F / tw, 16F / th, tint);
+        if (texSize[1] >= 64) {
+            // 帽子层：同一块位置的第二层皮（透明底，只有发带 / 帽子 / 眼镜有像素）
+            quadUv(quads, matrix, x0, y0, x0 + size, y0 + size,
+                    40F / tw, 8F / th, 48F / tw, 16F / th, tint);
+        }
+    }
+
+    /** 带 UV 的四边形（顶点顺序与 {@link #quad} 一致）。 */
+    private static void quadUv(VertexConsumer consumer, Matrix4f matrix, float x0, float y0, float x1, float y1,
+            float u0, float v0, float u1, float v1, int argb) {
+        consumer.addVertex(matrix, x0, y0, 0F).setColor(argb).setUv(u0, v0).setLight(LightTexture.FULL_BRIGHT);
+        consumer.addVertex(matrix, x0, y1, 0F).setColor(argb).setUv(u0, v1).setLight(LightTexture.FULL_BRIGHT);
+        consumer.addVertex(matrix, x1, y1, 0F).setColor(argb).setUv(u1, v1).setLight(LightTexture.FULL_BRIGHT);
+        consumer.addVertex(matrix, x1, y0, 0F).setColor(argb).setUv(u1, v0).setLight(LightTexture.FULL_BRIGHT);
+    }
+
+    /**
+     * 皮肤贴图的真实宽高（像素），按贴图缓存。读不到就按 64×64 算——那是原版皮肤的尺寸，
+     * 也是最常见的尺寸，读失败时 UV 仍然是对的。
+     */
+    private static int[] textureSize(ResourceLocation texture) {
+        int[] cached = TEXTURE_SIZES.get(texture);
+        if (cached != null) {
+            return cached;
+        }
+        int[] size = {64, 64};
+        try {
+            Optional<Resource> resource = minecraft().getResourceManager().getResource(texture);
+            if (resource.isPresent()) {
+                try (InputStream stream = resource.get().open();
+                        NativeImage image = NativeImage.read(stream)) {
+                    size = new int[] {image.getWidth(), image.getHeight()};
+                }
+            }
+        } catch (IOException | RuntimeException ignored) {
+            // 贴图还没加载完 / 被资源包换掉：先用 64×64，不强求（UV 兜底值就是原版尺寸）
+        }
+        TEXTURE_SIZES.put(texture, size);
+        return size;
+    }
+
+    /**
+     * 带贴图的四边形用的渲染类型：{@code POSITION_COLOR_TEX_LIGHTMAP}，顶点色带 alpha（淡出）、
+     * 光照钉死全亮、{@code NO_DEPTH_TEST}（与牌面一致，画在最上层）。
+     *
+     * <p>关键是 {@code new TextureStateShard(texture, false, false)} 的两个 {@code false}：
+     * {@code blur=false} + {@code mipmap=false} = <b>最近邻</b>取样。皮肤是 8×8 的像素画，
+     * 线性过滤会把眼睛糊成一片；Twemoji 图标反而不受影响（它们是矢量风格的大图，留在 GUI 层
+     * 用线性过滤画，更清晰）。</p>
+     */
+    private static RenderType texturedType(ResourceLocation texture, boolean seeThrough) {
+        return TEXTURED_TYPES.computeIfAbsent(texture.toString() + '|' + seeThrough, key -> RenderType.create(
+                "worldbox_plate_textured",
+                DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                VertexFormat.Mode.QUADS,
+                8192,
+                false,
+                false,
+                RenderType.CompositeState.builder()
+                        .setShaderState(RenderStateShard.RENDERTYPE_TEXT_SHADER)
+                        .setTextureState(new RenderStateShard.TextureStateShard(texture, false, false))
+                        .setTransparencyState(RenderStateShard.TRANSLUCENT_TRANSPARENCY)
+                        .setCullState(RenderStateShard.NO_CULL)
+                        .setWriteMaskState(RenderStateShard.COLOR_WRITE)
+                        .setDepthTestState(seeThrough ? RenderStateShard.NO_DEPTH_TEST
+                                : RenderStateShard.LEQUAL_DEPTH_TEST)
+                        .setLightmapState(RenderStateShard.LIGHTMAP)
+                        .createCompositeState(false)));
     }
 
     /** 飘带在某一段 y 区间内的填充：逐条横切，每条的左右边界取该行的轮廓。 */
@@ -609,7 +898,8 @@ public final class NameplateRenderer {
             plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(),
                     NameplateTextLayout.bannerWidth(metrics, KIND_CITY),
                     city.population(), city.troops(), null,
-                    capital, selected, city.x() + 0.5, y, city.z() + 0.5));
+                    capital, selected, city.x() + 0.5, y, city.z() + 0.5,
+                    ownerUuid(polity), allyUuids(polities, polity)));
         }
         if (snapshot.armiesOn()) {
             for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
@@ -622,12 +912,44 @@ public final class NameplateRenderer {
                 NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
                         font.width(name), 0, 0,
                         target == null || target.isBlank() ? 0 : font.width(target));
+                SimSnapshot.PolityInfo polity = polities.get(army.polityId());
                 plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), name,
                         NameplateTextLayout.bannerWidth(metrics, KIND_ARMY),
-                        army.strength(), army.strength(), target, false, selected, x, y, z));
+                        army.strength(), army.strength(), target, false, selected, x, y, z,
+                        ownerUuid(polity), allyUuids(polities, polity)));
             }
         }
         return plates;
+    }
+
+    /** 王国的玩家 UUID；没这个王国或没主 → 空串（头像走 {@link ResidentSkin} 的默认皮兜底）。 */
+    private static String ownerUuid(SimSnapshot.PolityInfo polity) {
+        return polity == null || polity.playerUuid() == null ? "" : polity.playerUuid();
+    }
+
+    /**
+     * 同盟拼图要画的玩家 UUID（升序、去重、不含自己）。
+     *
+     * <p>{@code polity.allyPolityIds()} 来自 {@code SimSnapshot.alliesOf}，只收
+     * {@code stance == ALLIANCE}，<b>天然不含附庸</b>（{@code Stance.VASSAL} 是另一个值）。
+     * 盟友王国没主（{@code playerUuid} 空）就跳过——画一格默认皮 Steve 会让人误以为那是某个玩家。</p>
+     */
+    private static List<String> allyUuids(Map<Integer, SimSnapshot.PolityInfo> polities,
+            SimSnapshot.PolityInfo self) {
+        if (self == null || self.allyPolityIds().isEmpty()) {
+            return List.of();
+        }
+        List<String> uuids = new ArrayList<>(self.allyPolityIds().size());
+        for (int allyId : self.allyPolityIds()) {
+            SimSnapshot.PolityInfo ally = polities.get(allyId);
+            if (ally == null || ally.playerUuid() == null || ally.playerUuid().isBlank()) {
+                continue;
+            }
+            if (!uuids.contains(ally.playerUuid())) {
+                uuids.add(ally.playerUuid());
+            }
+        }
+        return List.copyOf(uuids);
     }
 
     private static boolean hasTarget(Plate plate) {
@@ -707,6 +1029,29 @@ public final class NameplateRenderer {
                     / Math.max(1, minecraft().getWindow().getHeight()) * NameplateLayout.SCREEN_SCALE;
         }
         return NameplateLayout.worldPerPixel(distance, mode, frameWorldPerPixel);
+    }
+
+    /**
+     * 一块牌本帧的整牌透明度（item 188 距离淡出）。
+     *
+     * <p>两段串联，都是纯函数、单测直接喂数字：</p>
+     * <ol>
+     *   <li>{@link NameplateLayout#fadeAlpha}：相机到牌子的欧氏距离 → 透视段 alpha
+     *       （{@code nameplateFadeNearBlocks} 内全实、{@code nameplateFadeFarBlocks} 外
+     *       降到 {@code nameplateFadeMinAlpha}，中间线性）；</li>
+     *   <li>{@link NameplateLayout#viewAlpha}：再按本帧正交权重混合——<b>沙盘俯瞰段恒 1.0</b>
+     *       （主人 2026-12-10「沙盘模式不做透明度衰减」），近景 ↔ 俯瞰过渡途中线性过渡不硬跳。</li>
+     * </ol>
+     *
+     * <p>三个阈值读 {@code worldbox-common.toml}（{@code Config.NAMEPLATE_FADE_*}），每帧读一次，
+     * 改配置文件不用重开游戏。</p>
+     */
+    private static float plateAlpha(double distance) {
+        float perspective = NameplateLayout.fadeAlpha(distance,
+                Config.NAMEPLATE_FADE_NEAR_BLOCKS.get(),
+                Config.NAMEPLATE_FADE_FAR_BLOCKS.get(),
+                Config.NAMEPLATE_FADE_MIN_ALPHA.get());
+        return NameplateLayout.viewAlpha(perspective, lastOrthoWeight);
     }
 
     private static Matrix4f transform(Job job, Vector3f right, Vector3f down, float localZ) {
@@ -809,6 +1154,7 @@ public final class NameplateRenderer {
         lastPlates = 0;
         lastCandidates = 0;
         lastRects = "";
+        lastCapitals = "";
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }

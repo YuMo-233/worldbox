@@ -36,6 +36,24 @@ public final class ResidentSkin {
         return new Skin(uuidText, DefaultPlayerSkin.getDefaultTexture(), false, false);
     }
 
+    /**
+     * 该不该走默认皮肤：空串 / 空白 / 解析不了的 UUID 一律 {@code true}。
+     *
+     * <p>纯判定、不碰 {@code Minecraft}、不查任何缓存，所以能无头单测（{@link Skin} 里那张
+     * 贴图是 {@code ResourceLocation}，单测 classpath 上没有 Minecraft 类）。</p>
+     */
+    public static boolean usesFallback(String uuidText) {
+        if (uuidText == null || uuidText.isBlank()) {
+            return true;
+        }
+        try {
+            UUID.fromString(uuidText);
+            return false;
+        } catch (IllegalArgumentException broken) {
+            return true;
+        }
+    }
+
     /** 按 UUID 字符串取皮肤；空串 / 解析失败 / 本地没缓存 → 默认皮（{@code real=false}）。 */
     public static Skin skin(String uuidText) {
         if (uuidText == null || uuidText.isBlank()) {

@@ -55,8 +55,40 @@ public final class NameplateLayout {
     /** 左侧纹章圆盘的半径（牌面像素）：比半高 10 大 1，圆盘上下各探出 1 像素。 */
     public static final int CREST_RADIUS_PIXELS = 11;
 
-    /** 同屏最多几块牌（工单 §3.2：超出按人口取前 120）。 */
-    public static final int MAX_PLATES = 120;
+    // ---- 头像与小装饰（Item 188，牌面像素口径）----
+
+    /**
+     * 玩家皮肤头方块边长（牌面像素）。旧实现同口径（{@code AVATAR_SIZE = 18F}），
+     * 放在飘带左端圆内：左端圆直径 = 牌高 = 20，18 方块上下各留 1 像素。
+     */
+    public static final int AVATAR_SIZE_PIXELS = 18;
+
+    /** 头像方块左沿距飘带左边缘的牌面像素。4 + 18 = 22，正好等于纹章圆盘直径，文字左边沿不变。 */
+    public static final int AVATAR_X_PIXELS = 4;
+
+    /** 首都的皇冠角标边长（牌面像素）：约为头像直径的 1/3。 */
+    public static final float CROWN_BADGE_PIXELS = AVATAR_SIZE_PIXELS / 3F;
+
+    /** 军牌在头像右边挂的军旗图标边长（牌面像素），与纹章里的小图案同尺寸。 */
+    public static final int ARMY_FLAG_PIXELS = 12;
+
+    /** 军旗图标左沿距飘带左边缘的牌面像素：头像（4..22）之后空 2 像素。 */
+    public static final int ARMY_FLAG_X_PIXELS = AVATAR_X_PIXELS + AVATAR_SIZE_PIXELS + 2;
+
+    /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
+    public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
+
+    /** 同盟拼图一格的宽度（牌面像素），沿用旧实现的 {@code ALLY_CELL = 11F}。 */
+    public static final int ALLY_CELL_PIXELS = 11;
+
+    /** 同盟拼图单格实际画出来的边长（牌面像素）：格内留 1 像素缝。 */
+    public static final int ALLY_CELL_SIZE_PIXELS = ALLY_CELL_PIXELS - 1;
+
+    /** 同盟拼图最多几格：超出一格画「+N」角标（角标自己占一格，格数恒 ≤ 这个值）。 */
+    public static final int MAX_ALLY_CELLS = 5;
+
+    /** 同盟拼图那条带的顶沿（牌面像素，相对飘带中心）：飘带下沿（半高）再往下 1 像素。 */
+    public static final float ALLY_STRIP_TOP_PIXELS = PLATE_HEIGHT_PIXELS / 2F + 1F;
 
     private NameplateLayout() {}
 
@@ -153,7 +185,7 @@ public final class NameplateLayout {
     public record Candidate(int kind, int id, double distance, int population,
                             boolean selected, boolean onScreen) {}
 
-    /** 先按「选中 → 人口多 → 距离近」排，决定谁能挤进 120 个名额。 */
+    /** 先按「选中 → 人口多 → 距离近」排：人口多的先拿到避让的好位置。 */
     private static final Comparator<Candidate> RANK = Comparator
             .comparing(Candidate::selected).reversed()
             .thenComparing(Comparator.comparingInt(Candidate::population).reversed())
@@ -168,8 +200,9 @@ public final class NameplateLayout {
     /**
      * 挑出这一帧真要画的牌子，并按绘制顺序（远 → 近，选中的最后）排好。
      *
-     * <p>规则（工单 §3.2）：屏幕外的一律不画；透视段再加距离上限；剩下按人口取前
-     * {@link #MAX_PLATES} 块。选中的那块即使人口垫底也一定留着。</p>
+     * <p><b>数量上限已取消（Item 188）：</b>屏幕内的牌子一块不落全画，远近靠透明度表达
+     * （{@link #fadeAlpha}），不再按人口截前 N 块。仍保留两道与数量无关的剔除：
+     * 屏幕外的一律不画；透视段再加距离上限 {@link #MAX_PERSPECTIVE_DISTANCE}。</p>
      */
     public static List<Candidate> choose(List<Candidate> candidates, Mode mode) {
         List<Candidate> visible = new ArrayList<>(candidates.size());
@@ -184,20 +217,104 @@ public final class NameplateLayout {
         }
         visible.sort(RANK);
 
-        List<Candidate> chosen = new ArrayList<>(Math.min(visible.size(), MAX_PLATES + 1));
-        // 选中的那块先占名额：人口垫底也不能被挤掉
+        List<Candidate> chosen = new ArrayList<>(visible.size());
+        // 选中的那块先占名额：它永远画在最上层，排序上也不许被挤掉
         for (Candidate candidate : visible) {
             if (candidate.selected()) {
                 chosen.add(candidate);
             }
         }
         for (Candidate candidate : visible) {
-            if (!candidate.selected() && chosen.size() < MAX_PLATES) {
+            if (!candidate.selected()) {
                 chosen.add(candidate);
             }
         }
         chosen.sort(DRAW_ORDER);
         return chosen;
+    }
+
+    /**
+     * 距离淡出：近景段按相机到城中心的距离给整块牌的透明度。
+     *
+     * <p>口径（主人 2026-12-10 定的 A 案）：{@code d <= near} 全实；{@code near < d < far}
+     * 线性降到 {@code minAlpha}；{@code d >= far} 恒为 {@code minAlpha}（不消失，还能看见远处有牌）。
+     * 三个参数都来自 {@code worldbox-common.toml}。</p>
+     *
+     * <p>退化保护：{@code far <= near}（配置写反了）时不再插值，按 {@code d <= near} 二值化，
+     * 免得除零。{@code minAlpha} 夹在 [0,1]。</p>
+     *
+     * @param distance 相机位置到城/军队中心的欧氏距离（格）
+     * @param near     开始变虚的距离（格）
+     * @param far      降到最虚的距离（格）
+     * @param minAlpha 最虚时的透明度（0..1）
+     * @return 透明度，1.0 = 全实
+     */
+    public static float fadeAlpha(double distance, double near, double far, double minAlpha) {
+        double rawFloor = Double.isNaN(minAlpha) ? 0.0 : minAlpha;
+        double floor = Math.max(0.0, Math.min(1.0, rawFloor));
+        if (distance <= near) {
+            return 1.0F;
+        }
+        if (!(far > near)) {
+            return (float) floor;
+        }
+        if (distance >= far) {
+            return (float) floor;
+        }
+        double t = (distance - near) / (far - near);
+        return (float) (1.0 + (floor - 1.0) * t);
+    }
+
+    /**
+     * 把「近景段的距离淡出」和「沙盘段不衰减」合成一个透明度。
+     *
+     * <p>主人 2026-12-10：<b>沙盘模式不做透明度衰减</b>。所以正交权重 {@code w = 0}（近景）时
+     * 用距离淡出值，{@code w = 1}（沙盘俯瞰）时恒 1.0，中间按 {@code w} 线性混合 —— 300ms 的
+     * 投影过渡期里牌不会突然变实或变虚。</p>
+     *
+     * @param perspectiveAlpha {@link #fadeAlpha} 的结果（近景段想要的透明度）
+     * @param orthoWeight      {@code ViewState.orthoWeight()}，0 = 近景，1 = 沙盘
+     * @return 本帧该用的透明度
+     */
+    public static float viewAlpha(float perspectiveAlpha, float orthoWeight) {
+        float w = Math.max(0.0F, Math.min(1.0F, orthoWeight));
+        return perspectiveAlpha + (1.0F - perspectiveAlpha) * w;
+    }
+
+    /**
+     * 把透明度乘进一个 ARGB 颜色。
+     *
+     * <p>世界层所有几何都是自建纯色 RenderType（顶点色带 alpha），所以整块牌淡出就是
+     * 把每个顶点色过一遍这里。{@code alpha >= 1} 时原样返回，避免 0xFF 反复乘出 0xFE。</p>
+     *
+     * @param argb  原色（alpha 一般已是 0xFF）
+     * @param alpha 0..1
+     * @return 乘过 alpha 的新色
+     */
+    public static int scaleAlpha(int argb, float alpha) {
+        if (alpha >= 1.0F) {
+            return argb;
+        }
+        int a = Math.round(((argb >>> 24) & 0xFF) * Math.max(0.0F, alpha));
+        return (Math.max(0, Math.min(255, a)) << 24) | (argb & 0xFFFFFF);
+    }
+
+    /**
+     * 同盟拼图要画几格、溢出几个。
+     *
+     * <p>格子上限 {@link #MAX_ALLY_CELLS}：成员数不超过上限就一人一格；超了就画
+     * 「上限-1」个头 + 最后一格画「+N」（N = 没画出来的成员数），所以格数恒 ≤ 上限，
+     * 牌面宽度不会被同盟人数撑爆。</p>
+     *
+     * @param memberCount 同盟里带玩家皮肤的成员数（已去重、已剔空 uuid）
+     * @return {@code [头像格数, 溢出的 +N]}；都为 0 表示不画这条带
+     */
+    public static int[] allyCells(int memberCount) {
+        int count = Math.max(0, Math.min(memberCount, MAX_ALLY_CELLS));
+        if (memberCount <= MAX_ALLY_CELLS) {
+            return new int[] {count, 0};
+        }
+        return new int[] {MAX_ALLY_CELLS - 1, memberCount - (MAX_ALLY_CELLS - 1)};
     }
 
     /** 一块牌在屏幕上的矩形：中心点 + 宽高（屏幕像素）。 */
