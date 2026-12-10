@@ -60,9 +60,11 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  *
  * <p>左端那个圆上画什么（item 188，口径「用该城所属玩家的皮肤头」）：首都与军牌画<b>玩家皮肤头</b>
  * （2D 裁脸，最近邻，见 {@link #drawAvatars}），首都再在头像右上角贴一个皇冠角标；普通城仍是
- * 王国色圆盘 + 城图标。某个王国还有盟友玩家时，飘带下沿右端再挂一条同盟拼图（一人一格）。
- * 头像与拼图格是<b>带贴图的图元</b>，走自己的渲染类型（{@link #texturedType}）；皇冠角标、
- * 军旗、{@code +N} 这类 Twemoji 图标仍在 GUI 层画（线性过滤更清晰）。</p>
+ * 王国色圆盘 + 城图标。某个王国还有盟友玩家时，头像右边再接一块<b>盟友头像积木</b>
+ * （等大方形、居中分行、紧贴无缝，见 {@link NameplateLayout#allyBlockGeometry}），
+ * 整块以飘带中轴为中心上下对称地凸出飘带。头像与积木是<b>带贴图的图元</b>，走自己的渲染类型
+ * （{@link #texturedType}）；皇冠角标、军旗、{@code +N} 这类 Twemoji 图标仍在 GUI 层画
+ * （线性过滤更清晰）。</p>
  *
  * <p><b>远近靠透明度表达，不靠数量截断</b>（item 188 取消「最近若干块」的上限）：相机到牌子的
  * 欧氏距离过 {@link NameplateLayout#fadeAlpha}（{@code nameplateFadeNearBlocks} /
@@ -153,21 +155,35 @@ public final class NameplateRenderer {
      * 诊断用：本帧画出来的牌里每块的盟友数（下标同 {@link #lastRects} 的 {@code #i}，形如
      * {@code #1=1 #2=0}；本帧没画牌就 {@code 无}）。
      *
-     * <p>item 188「同盟拼图」的云端判据靠它判「同盟城的牌有盟友小格、对照城没有」：拼图是画在
-     * 牌身里右端一排 11 像素小格（{@link NameplateLayout#allyCells}），像素差分只能说
+     * <p>item 188「盟友头像块」的云端判据靠它判「同盟城的牌有盟友格、对照城没有」：块是画在
+     * 头像右边的一坨等大方形（{@link NameplateLayout#allyBlockGeometry}），像素差分只能说
      * 「这里多了一块」，说不出它是不是盟友格；盟友数还剔掉了 {@code playerUuid} 为空的政体
      * （见 {@link #allyUuids}），光看「有盟友」不够，得看「有几个能画头的盟友」。</p>
      */
     private static String lastAllies = "";
     /**
-     * 诊断用：本帧拼图带里**实际画出来的格子**（设备像素矩形，下标同 {@link #lastRects} 的
-     * {@code #i}，形如 {@code #1=813,501,13,13}；本帧没画牌或没有盟友就 {@code 无}）。
+     * 诊断用：本帧盟友头像块的**几何读数**（牌面像素，下标同 {@link #lastRects} 的 {@code #i}，
+     * 形如 {@code #1=2,3,12,36,24,24}；本帧没有块就 {@code 无}）。
      *
-     * <p>像素门禁按这个矩形裁图，不靠公式算位置：矩形是渲染器按自己画的坐标直接报的，
-     * 读数与画面是同一条坐标链，不会出现「诊断说画了、画面上那个位置没有」的情况。
-     * 判据另会校验它落在该牌的牌身矩形里。</p>
+     * <p>字段顺序 = {@code 行,列,格边长,块宽,块高,块起点x}。云端判据拿它跟几何公式反算的
+     * 行/列/边长/宽高逐项对账，再拿 {@link #lastAllySlots} 的每格矩形核对「行内居中、行高一致」。
+     * 块起点 x 在这里单列一项，是为了让判据能从<b>锚点头像</b>反推它
+     * （{@code 锚点右沿 + 2}），而不是自己照抄渲染器的数。</p>
      */
-    private static String lastAlliesRect = "";
+    private static String lastAllyBlocks = "";
+    /**
+     * 诊断用：本帧盟友头像块里**每一格**的设备像素矩形（下标同 {@link #lastRects} 的 {@code #i}，
+     * 形如 {@code #1=x,y,s|x,y,s|…}，顺序 = 填格顺序；末格可能是「+N」角标格）。
+     *
+     * <p>像素门禁按这些矩形裁图，判据另会校验它们落在块外接矩形里、同一行内等距紧贴、
+     * 每行以块中心左右对称。</p>
+     */
+    private static String lastAllySlots = "";
+    /**
+     * 诊断用：本帧每块牌**锚点头像**（城主/军牌自己的头，恒 18、固定最左）的设备像素矩形，
+     * 形如 {@code #1=x,y,s}；不戴头的普通城不出现。判据拿它证明「块排在锚点右边、锚点没被缩放挤走」。
+     */
+    private static String lastAllyAnchors = "";
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -204,7 +220,7 @@ public final class NameplateRenderer {
      * @param playerUuid 这块牌所属王国的玩家 UUID（{@code polity.playerUuid}）；空串表示没主，
      *                   头像兜底画 {@code DefaultPlayerSkin} 的默认皮
      * @param allyUuids  盟友王国里有主的玩家 UUID（升序、去重、不含自己、不含附庸），
-     *                   同盟拼图一人一格；空列表表示不画拼图
+     *                   盟友头像块一人一格；空列表表示不画块
      */
     private record Plate(int kind, int id, int polityId, String name, int plateWidth,
             int population, int troops, String targetName, boolean capital, boolean selected,
@@ -262,7 +278,8 @@ public final class NameplateRenderer {
         WorldBoxMod.LOGGER.info(
                 "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块"
-                        + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}，盟友格 {}，盟友格矩形 {}",
+                        + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}，盟友格 {}，"
+                        + "盟友块 {}，盟友格位 {}，锚点头像 {}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
@@ -277,7 +294,9 @@ public final class NameplateRenderer {
                 String.format("%.0f", lastFadeFarDistance),
                 lastDrawn > 0 ? lastCapitals : "无",
                 lastDrawn > 0 ? lastAllies : "无",
-                lastDrawn > 0 ? lastAlliesRect : "无");
+                lastDrawn > 0 ? lastAllyBlocks : "无",
+                lastDrawn > 0 ? lastAllySlots : "无",
+                lastDrawn > 0 ? lastAllyAnchors : "无");
     }
 
     /**
@@ -312,9 +331,9 @@ public final class NameplateRenderer {
      * 诊断用：本帧画出来的牌各自的盟友数，形如 {@code #1=1 #2=0}（没有牌就 {@code 无}）。
      *
      * <p>下标与 {@link #rectSummary} 的 {@code #i} 对齐。这里报的是<b>能画出头的盟友数</b>
-     * （{@link Plate#allyUuids()} 已经剔掉 {@code playerUuid} 为空的政体），拼图实际格数再经
-     * {@link NameplateLayout#allyCells} 折算：{@code n <= MAX_ALLY_CELLS} 时 n 格，超出时
-     * {@code MAX_ALLY_CELLS - 1} 个头像 + 一格 {@code +N} 角标。</p>
+     * （{@link Plate#allyUuids()} 已经剔掉 {@code playerUuid} 为空的政体），块实际格数再经
+     * {@link NameplateLayout#allyBlockGeometry} 折算：{@code n <= MAX_ALLY_CELLS} 时 n 个格，
+     * 超出时 {@code MAX_ALLY_CELLS} 个头像 + 一格 {@code +N} 角标。</p>
      */
     private static String alliesSummary(List<NameplateTextLayout.Entry> overlay) {
         StringBuilder sb = new StringBuilder();
@@ -333,42 +352,95 @@ public final class NameplateRenderer {
     }
 
     /**
-     * 诊断用：本帧画出来的拼图格（设备像素矩形），形如 {@code #1=813,501,13,13}（没画就 {@code 无}）。
+     * 诊断用：本帧每块牌的盟友头像块几何（牌面像素），形如 {@code #1=2,3,12,36,24,24}（没有就 {@code 无}）。
      *
-     * <p>下标与 {@link #alliesSummary} / {@link #rectSummary} 的 {@code #i} 对齐，只列有盟友的牌，
-     * 矩形只覆盖<b>实际画出来的头像格</b>（「+N」角标那格不列）。几何与 {@code drawAvatars} 同源：
-     * 牌面像素 → 设备像素用 {@code u = 设备宽 / 牌面宽}（{@code NameplateTextLayout.layout} 里
-     * 那个换算），带右沿 {@link NameplateTextLayout#ALLY_STRIP_RIGHT_EDGE}、顶沿
-     * {@link NameplateLayout#ALLY_STRIP_TOP_PIXELS}。云端判据按这个矩形裁图量像素，
-     * 读数与画面是同一条坐标链，不会出现「诊断说画了、画面上那个位置没有」的空判。</p>
+     * <p>下标与 {@link #rectSummary} / {@link #alliesSummary} 的 {@code #i} 对齐，只列有块的牌。
+     * 六个数依次是 行、列、格边长、块宽、块高、块起点 x。判据拿它跟自己按
+     * {@code ceil(sqrt(slots))} 反算的结果逐项对账——所以「块被画成了右对齐的一条带」或者
+     * 「格不是等大方形」都会在这里露出来。</p>
      */
-    private static String alliesRectSummary(List<NameplateTextLayout.Entry> overlay) {
+    private static String allyBlockSummary(List<NameplateTextLayout.Entry> overlay) {
         StringBuilder sb = new StringBuilder();
         int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
         for (int i = 0; i < shown; i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
-            int[] cells = NameplateLayout.allyCells(entry.allyUuids().size());
-            int slots = cells[0] + (cells[1] > 0 ? 1 : 0);
-            if (slots == 0) {
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(entry.allyUuids().size());
+            if (!block.present()) {
                 continue;
             }
-            // 设备像素 = 牌中心 + 牌面像素 × u；格子从右往左排，最右一格占 [带右沿 − 11, 带右沿 − 1]
-            // （有「+N」角标时整条带头像格再往左让一格，与 drawAvatars 同口径）
-            double u = entry.width() / (double) entry.plateWidthPixels();
-            double centerX = entry.left() + entry.width() / 2.0;
-            double rightEdge = entry.plateWidthPixels() / 2.0 - NameplateTextLayout.ALLY_STRIP_RIGHT_EDGE
-                    - (cells[1] > 0 ? NameplateLayout.ALLY_CELL_PIXELS : 0);
-            double x0 = centerX + (rightEdge - slots * NameplateLayout.ALLY_CELL_PIXELS) * u;
-            double x1 = centerX + (rightEdge - 1.0) * u;
-            double y0 = entry.top() + entry.height() / 2.0 + NameplateLayout.ALLY_STRIP_TOP_PIXELS * u;
-            double y1 = y0 + NameplateLayout.ALLY_CELL_SIZE_PIXELS * u;
             if (sb.length() > 0) {
                 sb.append(' ');
             }
-            sb.append(" #").append(i).append('=')
-                    .append(Math.round(x0)).append(',').append(Math.round(y0)).append(',')
-                    .append(Math.max(1, Math.round(x1 - x0))).append(',')
-                    .append(Math.max(1, Math.round(y1 - y0)));
+            sb.append('#').append(i).append('=').append(block.rows()).append(',').append(block.cols())
+                    .append(',').append(block.cellSize()).append(',').append(block.blockWidth())
+                    .append(',').append(block.blockHeight()).append(',')
+                    .append(Math.round(NameplateTextLayout.textStart(entry.kind())));
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧每块牌的盟友头像块**逐格**设备像素矩形，形如 {@code #1=815,494,22|837,494,22}。
+     *
+     * <p>几何与 {@code drawAvatars} 同源（牌面像素 → 设备像素用 {@code u = 设备宽 / 牌面宽}），
+     * 所以判据量的就是画上去的那几格。填格顺序 = 从底行往上、行内从左到右；有「+N」时末格是角标格。
+     * 云端判据按这些矩形裁图做差分，也按它们核对「同一行等距紧贴、每行以块中心对称」。</p>
+     */
+    private static String allySlotSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(entry.allyUuids().size());
+            if (!block.present()) {
+                continue;
+            }
+            double u = entry.width() / (double) entry.plateWidthPixels();
+            double leftDev = entry.left() + NameplateTextLayout.px(NameplateTextLayout.textStart(entry.kind()), u);
+            double topDev = entry.top() + NameplateTextLayout.px(
+                    (NameplateLayout.PLATE_HEIGHT_PIXELS - block.blockHeight()) / 2F, u);
+            double cellDev = Math.max(1, NameplateTextLayout.px(block.cellSize(), u));
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=');
+            for (int slot = 0; slot < block.slots(); slot++) {
+                if (slot > 0) {
+                    sb.append('|');
+                }
+                sb.append(Math.round(leftDev + NameplateTextLayout.px(block.slotX(slot), u))).append(',')
+                        .append(Math.round(topDev + NameplateTextLayout.px(block.slotY(slot), u))).append(',')
+                        .append(Math.round(cellDev));
+            }
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧每块牌**锚点头像**的设备像素矩形，形如 {@code #1=693,495,22}（普通城不出现）。
+     *
+     * <p>城主/军牌自己的头恒 18 牌面像素、固定最左，是整块「头像积木」的锚点：判据拿它证明
+     * 盟友块排在锚点右边（{@code 块起点 == 锚点右沿 + 2}），而且锚点本身没跟着块一起缩放。</p>
+     */
+    private static String allyAnchorSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            boolean avatarOn = entry.capital() || entry.kind() == KIND_ARMY;
+            if (!avatarOn) {
+                continue;
+            }
+            double u = entry.width() / (double) entry.plateWidthPixels();
+            double size = Math.max(1, NameplateTextLayout.px(NameplateLayout.AVATAR_SIZE_PIXELS, u));
+            double x = entry.left() + NameplateTextLayout.px(NameplateLayout.AVATAR_X_PIXELS, u);
+            double y = entry.top() + entry.height() / 2.0 - size / 2.0;
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=')
+                    .append(Math.round(x)).append(',').append(Math.round(y)).append(',')
+                    .append(Math.round(size));
         }
         return sb.length() == 0 ? "无" : sb.toString();
     }
@@ -643,7 +715,9 @@ public final class NameplateRenderer {
         lastRects = rectSummary(overlay);
         lastCapitals = capitalSummary(overlay);
         lastAllies = alliesSummary(overlay);
-        lastAlliesRect = alliesRectSummary(overlay);
+        lastAllyBlocks = allyBlockSummary(overlay);
+        lastAllySlots = allySlotSummary(overlay);
+        lastAllyAnchors = allyAnchorSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -765,7 +839,7 @@ public final class NameplateRenderer {
                 NameplateLayout.scaleAlpha(0x66000000, alpha), BANNER_SLICES / 2);
         // 顶边王国色细条：牌上除了字还有一处王国色，三块牌一眼分得清是谁的
         bannerBand(quads, matrix, hw, hh, TIP, -hh, -hh + 2F, accent, 1);
-        float crestX = -hw + CREST_RADIUS;
+        int crestX = -hw + CREST_RADIUS;
         if (wearsAvatar(plate)) {
             // 首都与军牌：左端圆里是玩家皮肤头（下方 drawAvatars 贴），这里只保留一圈深色环，
             // 免得头像旁边露出王国色圆盘显得像「头像贴在纹章上」两层皮。
@@ -774,6 +848,16 @@ public final class NameplateRenderer {
             // 普通城的圆形纹章：深色环 + 王国色圆盘，图案由文字层叠上去（高清城图标，G242）
             discFill(quads, matrix, crestX, 0F, CREST_RADIUS + 1.2F, rim, CREST_SLICES);
             discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
+        }
+
+        // 「+N」角标格：盟友头像块里挂不下的成员。块常常凸出飘带，角标格底由这里铺深色格
+        // （白字由 GUI 层画上去），不然白字压在草地上读不出来。
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(plate.allyUuids().size());
+        if (block.overflow() > 0) {
+            int slot = block.slots() - 1;
+            float badgeX = -hw + NameplateTextLayout.textStart(plate.kind()) + block.slotX(slot);
+            float badgeY = -block.blockHeight() / 2F + block.slotY(slot);
+            quad(quads, matrix, badgeX, badgeY, badgeX + block.cellSize(), badgeY + block.cellSize(), rim);
         }
     }
 
@@ -786,7 +870,7 @@ public final class NameplateRenderer {
     }
 
     /**
-     * 左端的玩家皮肤头 + 同盟拼图：<b>带贴图</b>的四边形，走 {@link #texturedType}（最近邻取样）。
+     * 左端的玩家皮肤头 + 盟友头像块：<b>带贴图</b>的四边形，走 {@link #texturedType}（最近邻取样）。
      *
      * <p>头像是「该城所属玩家的皮肤脸」：取皮肤图 {@code (8,8)-(16,16)} 那块 8×8（MC 皮肤的脸就在这），
      * 放大到 {@link NameplateLayout#AVATAR_SIZE_PIXELS} 牌面像素；贴图高度
@@ -797,17 +881,19 @@ public final class NameplateRenderer {
      * {@code TextureStateShard(texture, blur=false, mipmap=false)} 两个 false 就是干这个的；
      * 皮肤图的 {@code .mcmeta} 里没有 blur 声明，所以不会被打回线性。</p>
      *
-     * <p>图元顺序：先画头（和它的帽子层），再画同盟格——后者在飘带下沿之外，不会跟头抢位置。</p>
+     * <p>图元顺序：先画城主自己的头（恒 18、固定最左当锚点），再画盟友头像块——
+     * 块紧跟在左端装饰之后，格与格紧贴无缝，块竖直居中于飘带中轴（可能上下凸出飘带）。
+     * 块内填格顺序 = 从底行往上、行内从左到右（见 {@link NameplateLayout.AllyBlock#slotX}）。</p>
      */
     private static void drawAvatars(MultiBufferSource.BufferSource buffer, Job job, Vector3f right,
             Vector3f down) {
         Plate plate = job.plate();
-        if (!wearsAvatar(plate) && plate.allyUuids().isEmpty()) {
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlockGeometry(plate.allyUuids().size());
+        if (!wearsAvatar(plate) && !block.present()) {
             return;
         }
         float alpha = job.alpha();
         float hw = plate.plateWidth() / 2F;
-        float hh = PLATE_H / 2F;
         // 头像与飘带画在同一层深度（localZ = 0），靠绘制顺序压在牌身之上：
         // 头先画会让牌身盖住它，所以头像必须画在 drawBackdrop 之后（调用方保证）。
         Matrix4f matrix = transform(job, right, down, 0F);
@@ -817,19 +903,16 @@ public final class NameplateRenderer {
             float y0 = -size / 2F;
             drawSkinHead(buffer, matrix, plate.playerUuid(), x0, y0, size, alpha);
         }
-        if (!plate.allyUuids().isEmpty()) {
-            // 同盟拼图：牌身内、右对齐（牌面已按带宽加宽，格子落在右端那一段里），一人一格
-            // （格宽 ALLY_CELL_SIZE_PIXELS、间距 ALLY_CELL_PIXELS，沿用旧实现「一格 11 牌面像素」
-            // 的口径）。带右沿停在 ALLY_STRIP_RIGHT_EDGE，与 TextLayout 的留白同源。
-            // 出现「+N」时最后一格留给角标，所以头像只占到倒数第二格。
-            int[] cells = NameplateLayout.allyCells(plate.allyUuids().size());
-            float pitch = NameplateLayout.ALLY_CELL_PIXELS;
-            float size = NameplateLayout.ALLY_CELL_SIZE_PIXELS;
-            float rightEdge = hw - NameplateTextLayout.ALLY_STRIP_RIGHT_EDGE - (cells[1] > 0 ? pitch : 0F);
-            float y0 = NameplateLayout.ALLY_STRIP_TOP_PIXELS;
-            for (int i = 0; i < cells[0]; i++) {
-                float x0 = rightEdge - (i + 1) * pitch;
-                drawSkinHead(buffer, matrix, plate.allyUuids().get(i), x0, y0, size, alpha);
+        if (block.present()) {
+            // 块起点 = 牌面左沿 + textStart(kind)（城牌 24 / 军牌 38），块竖居中于牌中心
+            float blockLeft = -hw + NameplateTextLayout.textStart(plate.kind());
+            float blockTop = -block.blockHeight() / 2F;
+            float cell = block.cellSize();
+            List<String> allies = plate.allyUuids();
+            for (int slot = 0; slot < block.cells(); slot++) {
+                float x0 = blockLeft + block.slotX(slot);
+                float y0 = blockTop + block.slotY(slot);
+                drawSkinHead(buffer, matrix, slot < allies.size() ? allies.get(slot) : "", x0, y0, cell, alpha);
             }
         }
     }
@@ -1015,7 +1098,7 @@ public final class NameplateRenderer {
     }
 
     /**
-     * 同盟拼图要画的玩家 UUID（升序、去重、不含自己）。
+     * 盟友头像块要画的玩家 UUID（升序、去重、不含自己）。
      *
      * <p>{@code polity.allyPolityIds()} 来自 {@code SimSnapshot.alliesOf}，只收
      * {@code stance == ALLIANCE}，<b>天然不含附庸</b>（{@code Stance.VASSAL} 是另一个值）。
@@ -1242,7 +1325,9 @@ public final class NameplateRenderer {
         lastCandidates = 0;
         lastRects = "";
         lastCapitals = "";
-        lastAlliesRect = "";
+        lastAllyBlocks = "";
+        lastAllySlots = "";
+        lastAllyAnchors = "";
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }

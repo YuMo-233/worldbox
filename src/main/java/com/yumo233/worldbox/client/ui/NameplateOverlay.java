@@ -17,7 +17,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.client.ui.NameplateTextLayout.AllyStrip;
+import com.yumo233.worldbox.client.ui.NameplateTextLayout.AllyBlockRects;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Entry;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.FontMetrics;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Layout;
@@ -115,7 +115,7 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
      *   <li><b>首都</b>：左端是玩家皮肤头（世界层 {@code NameplateRenderer#drawAvatars} 贴的），
      *       这一层只补一个<b>皇冠角标</b>压在头像右上角内侧（item 188 §一.2）。</li>
      *   <li><b>军牌</b>：同样戴玩家皮肤头，右边加一个军旗图标 {@code army.png}（§一.4）。</li>
-     *   <li><b>同盟拼图</b>：成员头像在世界层贴（最近邻放大），这一层只管画不下的「+N」角标（§一.5）。</li>
+     *   <li><b>同盟头像块</b>：盟友头像在世界层贴（最近邻放大），这一层只管画挂不下的「+N」角标。</li>
      * </ul>
      *
      * <p>淡出分两条路：图标是 {@code blit}（原版没有顶点色，叠不了 alpha），只能靠
@@ -183,13 +183,26 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
                     layout.rowDevicePerFontPixel(), guiScale);
         }
 
-        AllyStrip allies = layout.allies();
+        AllyBlockRects allies = layout.allies();
         if (allies.present() && allies.overflow() > 0) {
-            // 同盟拼图放不下的成员：最后一格写「+N」。底色是飘带外的地形，
-            // 用白色 + 原版投影，深色浅色地形上都读得出来（王国色在草地上会糊）。
-            drawText(graphics, font, "+" + allies.overflow(), allies.badgeX(), allies.badgeY(),
-                    NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha),
-                    layout.rowDevicePerFontPixel(), guiScale);
+            // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
+            // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心——白字 + 原版投影，
+            // 块又凸出飘带、底色可能是草地或地形，白字最稳。
+            Rect badge = allies.badge();
+            String text = "+" + allies.overflow();
+            int devPerFont = layout.rowDevicePerFontPixel();
+            int textWidth = font.width(text) * devPerFont;
+            int textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
+            // 角标格只有一格宽（n>5 时 12 牌面像素），字数多了会顶出格子：收字号（仍是整数个设备像素）
+            if (textWidth > badge.size() - 2 && font.width(text) > 0) {
+                devPerFont = Math.max(1, (badge.size() - 2) / font.width(text));
+                textWidth = font.width(text) * devPerFont;
+                textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
+            }
+            drawText(graphics, font, text,
+                    badge.x() + (badge.size() - textWidth) / 2,
+                    badge.y() + (badge.size() - textHeight) / 2,
+                    NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha), devPerFont, guiScale);
         }
     }
 

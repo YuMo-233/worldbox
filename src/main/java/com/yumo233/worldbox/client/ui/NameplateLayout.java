@@ -78,26 +78,105 @@ public final class NameplateLayout {
     /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
     public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
 
-    /** 同盟拼图一格的宽度（牌面像素），沿用旧实现的 {@code ALLY_CELL = 11F}。 */
-    public static final int ALLY_CELL_PIXELS = 11;
+    // ---- 同盟头像块（Item 188 v3：一块居中分行的等大拼图，取代旧的「右对齐小格带」）----
+    //
+    // 口径（主人 2026-12-11 定，别再改回去）：
+    //   · n 个等大方形头像，n = 盟友数（上限 MAX_ALLY_CELLS），边长基准 = 城主头像 18；
+    //   · 边长最大可放大到 1.5 × 18 = 27，盟友多到装不下最大占地时自动缩小；
+    //   · 城主/军牌自己的头恒 18、固定最左当锚点，块排在它右边；
+    //   · 块以飘带中轴为中心上下对称地凸出飘带（飘带高 20 不动），整块轮廓恒关于竖轴对称。
 
-    /** 同盟拼图单格实际画出来的边长（牌面像素）：格内留 1 像素缝。 */
-    public static final int ALLY_CELL_SIZE_PIXELS = ALLY_CELL_PIXELS - 1;
+    /** 盟友格的基准边长（牌面像素）＝城主头像边长；格边长只在这个基准上放大或缩小。 */
+    public static final int ALLY_CELL_BASE_PIXELS = AVATAR_SIZE_PIXELS;
 
-    /** 同盟拼图最多几格：超出一格画「+N」角标（角标自己占一格，格数恒 ≤ 这个值）。 */
-    public static final int MAX_ALLY_CELLS = 5;
+    /** 盟友格边长上限（牌面像素）：初始的 1.5 倍，18 → 27。 */
+    public static final int ALLY_CELL_MAX_PIXELS = Math.round(ALLY_CELL_BASE_PIXELS * 1.5F);
 
     /**
-     * 同盟拼图那条带的顶沿（牌面像素，相对飘带中心）。
-     *
-     * <p><b>格子在飘带体内</b>：单格高 {@link #ALLY_CELL_SIZE_PIXELS} = 10，飘带全高
-     * {@link #PLATE_HEIGHT_PIXELS} = 20，所以整条带垂直居中后顶沿在 −5、底沿 +5，
-     * 完全落在牌身里。旧实现挂在飘带下沿之外（顶沿 = 半高 + 1），云端判据只能量到牌身外，
-     * 等于没验到牌面本身。</p>
+     * 盟友块最大占地：外接方形边长 2 × 基准 = 36 牌面像素（最多 2 列 × 2 行的区域）。
+     * 格边长按 {@code min(上限, 占地 / max(行,列))} 自适应，盟友多了就缩格而不是撑爆牌面。
      */
-    public static final float ALLY_STRIP_TOP_PIXELS = -ALLY_CELL_SIZE_PIXELS / 2F;
+    public static final int ALLY_BLOCK_BOX_PIXELS = 2 * ALLY_CELL_BASE_PIXELS;
+
+    /** 最多画几个盟友头；再多就画 5 个头 + 一个「+N」角标格（角标另占一格）。 */
+    public static final int MAX_ALLY_CELLS = 5;
+
+    /** 块右沿到文字左边沿的空档（牌面像素）。 */
+    public static final int ALLY_BLOCK_TEXT_GAP = 4;
 
     private NameplateLayout() {}
+
+    /**
+     * 盟友头像块的几何（全部牌面像素）。{@code n} 个盟友 → 一张居中分行的等大方形拼图。
+     *
+     * <p>行数/列数取 {@code cols = ceil(sqrt(格数))}、{@code rows = ceil(格数 / cols)}，
+     * <b>从下往上填</b>、余数放最上那行并<b>水平居中</b>，所以任何 {@code n} 都关于竖轴对称；
+     * {@code n = 4}（或任何完全平方数）每行都填满，自然四方对称。</p>
+     *
+     * <p>{@code cellSize = min(ALLY_CELL_MAX_PIXELS, ALLY_BLOCK_BOX_PIXELS / max(rows, cols))}。
+     * 算例：{@code n=1 → 27}、{@code n=2 → 18}、{@code n=3 → 18}、{@code n=4 → 18}、{@code n=5 → 12}。</p>
+     *
+     * @param cells    真画出来的盟友头格数（≤ {@link #MAX_ALLY_CELLS}）
+     * @param overflow 没画出来的盟友数（> 0 时最后那格是「+N」角标）
+     */
+    public record AllyBlock(int rows, int cols, int cellSize, int blockWidth, int blockHeight,
+            int cells, int overflow) {
+
+        /** 一个盟友都没有：不画块，牌面也不加宽。 */
+        public static final AllyBlock EMPTY = new AllyBlock(0, 0, 0, 0, 0, 0, 0);
+
+        /** 总格数 = 头像格 + 有没有「+N」角标格。 */
+        public int slots() {
+            return cells + (overflow > 0 ? 1 : 0);
+        }
+
+        public boolean present() {
+            return slots() > 0;
+        }
+
+        public int rowCount(int rowFromTop) {
+            int fromBottom = rows - 1 - rowFromTop;
+            return Math.min(cols, slots() - fromBottom * cols);
+        }
+
+        /** 该行左边沿（块内坐标）：行内居中，所以左右留白相等。 */
+        public int rowLeft(int rowFromTop) {
+            return (blockWidth - rowCount(rowFromTop) * cellSize) / 2;
+        }
+
+        /** 第 {@code slot} 格的左上角 x（块内坐标）；填格顺序 = 从底行往上、行内从左到右。 */
+        public int slotX(int slot) {
+            int fromBottom = slot / cols;
+            int indexInRow = slot - fromBottom * cols;
+            int count = Math.min(cols, slots() - fromBottom * cols);
+            return (blockWidth - count * cellSize) / 2 + indexInRow * cellSize;
+        }
+
+        /** 第 {@code slot} 格的左上角 y（块内坐标，0 = 块顶）。 */
+        public int slotY(int slot) {
+            int fromBottom = slot / cols;
+            return (rows - 1 - fromBottom) * cellSize;
+        }
+    }
+
+    /**
+     * 盟友数 → 块几何。纯函数，单测直接喂 0..16 看行/列/边长/宽高。
+     *
+     * @param allyCount 该政体有玩家皮肤的盟友数（0 → {@link AllyBlock#EMPTY}）
+     */
+    public static AllyBlock allyBlockGeometry(int allyCount) {
+        int count = Math.max(0, allyCount);
+        int cells = Math.min(count, MAX_ALLY_CELLS);
+        int overflow = count > MAX_ALLY_CELLS ? count - MAX_ALLY_CELLS : 0;
+        int slots = cells + (overflow > 0 ? 1 : 0);
+        if (slots <= 0) {
+            return AllyBlock.EMPTY;
+        }
+        int cols = (int) Math.ceil(Math.sqrt(slots));
+        int rows = (int) Math.ceil(slots / (double) cols);
+        int cell = Math.min(ALLY_CELL_MAX_PIXELS, ALLY_BLOCK_BOX_PIXELS / Math.max(rows, cols));
+        return new AllyBlock(rows, cols, cell, cols * cell, rows * cell, cells, overflow);
+    }
 
     /**
      * 飘带左边缘：左端是一个半径 = 半高的圆，圆心在 {@code -halfWidth + halfHeight}。
@@ -307,21 +386,21 @@ public final class NameplateLayout {
     }
 
     /**
-     * 同盟拼图要画几格、溢出几个。
+     * 同盟头像块里画几个头像格、溢出几个。
      *
-     * <p>格子上限 {@link #MAX_ALLY_CELLS}：成员数不超过上限就一人一格；超了就画
-     * 「上限-1」个头 + 最后一格画「+N」（N = 没画出来的成员数），所以格数恒 ≤ 上限，
-     * 牌面宽度不会被同盟人数撑爆。</p>
+     * <p>头像格上限 {@link #MAX_ALLY_CELLS}：成员数不超过上限就一人一格；超了就画满上限的
+     * 5 个头 + 最后那格画「+N」（N = 没画出来的成员数），格数恒 ≤ 上限 + 1，
+     * 牌面宽度不会被同盟人数撑爆。格子的排布见 {@link #allyBlockGeometry}。</p>
      *
      * @param memberCount 同盟里带玩家皮肤的成员数（已去重、已剔空 uuid）
-     * @return {@code [头像格数, 溢出的 +N]}；都为 0 表示不画这条带
+     * @return {@code [头像格数, 溢出的 +N]}；都为 0 表示不画这块
      */
     public static int[] allyCells(int memberCount) {
-        int count = Math.max(0, Math.min(memberCount, MAX_ALLY_CELLS));
-        if (memberCount <= MAX_ALLY_CELLS) {
+        int count = Math.max(0, memberCount);
+        if (count <= MAX_ALLY_CELLS) {
             return new int[] {count, 0};
         }
-        return new int[] {MAX_ALLY_CELLS - 1, memberCount - (MAX_ALLY_CELLS - 1)};
+        return new int[] {MAX_ALLY_CELLS, count - MAX_ALLY_CELLS};
     }
 
     /** 一块牌在屏幕上的矩形：中心点 + 宽高（屏幕像素）。 */

@@ -1,0 +1,622 @@
+#!/usr/bin/env python3
+"""Item 188 v3「盟友头像块」云端判据（块几何 + 位置 + 像素）。
+
+判什么（每一条都能被「把块挪个位置」弄红）：
+
+  ① 帧读数齐全、GUI×1（设备像素 == GUI 像素，牌面矩形可直接当设备像素用）；
+  ② 目标牌上能画出盟友块，且盟友数就是期望的那个 n（本轮验 n=1 与 n=3）；
+  ③ 块几何：行/列/格边长/块宽/块高由 n **独立反算**（ceil(sqrt) + min(27, 36/max(r,c))），
+     与渲染器报的读数逐项相等；块起点 = 城牌 24 / 军牌 38 牌面像素。
+  ④ 每格是等大方形（w == h == round(格边长 × u)）；同一行内相邻格紧贴无缝（间距正好一格）；
+     每行的左右留白相等（行中心 == 块中心）；块竖直中心 == 牌身竖直中心（上下对称凸出）。
+  ⑤ 块起点与**锚点头像**对得上：锚点右沿（换算回牌面像素）+ 2 == 块起点 —— 锚点恒 18 不参与缩放。
+  ⑥ 牌宽增量 == 块宽 + 块后空档（GAP=4）：证明「牌按块宽加宽、文字整体右移让位」。
+  ⑦ **像素定位**：块高 > 牌高（n=1 → 27、n=3 → 36 都高过 20），所以块必然凸出飘带上下沿。
+     在牌身上沿之上 / 下沿之下各取 5 设备像素的带，逐列统计「结盟前 vs 结盟后」的变化像素，
+     找出真正凸出来的那一列区段；它的左右沿必须落在渲染器报的块位置 ±4 设备像素内，
+     且只该有这一段（别处不许再冒出宽 ≥8 的凸出段）。这条判据完全不依赖渲染器自报的格子坐标，
+     是从画面上量出来的 —— 把块改成右对齐、或者塞回飘带体内，这里立刻红。
+  ⑧ 格矩形像素差分（沿用既有阈值：changed_ratio ≥ 0.35、mean_abs ≥ 8.0）高于同机位连拍噪声基线。
+  ⑨ 顺带出证据图：n=1 / n=3 各一张整牌裁图 + 一张 6 倍最近邻放大图（存 shots/，判据只存盘不回看）。
+
+用法：
+    python3 tools/item188_ally_block.py --tsv <diag.tsv> --shots <shots 目录> [--json] [--require]
+
+    # 换一对帧名（例：把旧产物 01-solo/02-ally 喂进来复跑）
+    python3 tools/item188_ally_block.py --tsv old.tsv --shots old/ \
+        --pair 01-solo:02-ally --pair 01-solo:02-ally --expect 1,3
+
+退出码：0 全绿；1 有红；2 输入不全（缺图 / 缺诊断行）。
+阈值常量一个都不许放宽：MIN_CHANGED / MIN_MEAN_ABS / MAX_DUP_CHANGED / MAX_DUP_MEAN 与
+item188_ally_band.py 里的旧判据同值；新增的凸出带高度 / 位置容差是从「块必然比飘带高」这条
+几何事实推出来的（见函数 protrusion_runs 的注释），不是拿读数回填的。
+"""
+import argparse
+import json
+import math
+import re
+import sys
+from pathlib import Path
+
+# ---------------------------------------------------------------- 判据常量
+PLATE_H = 20.0            # NameplateLayout.PLATE_HEIGHT_PIXELS（牌高恒定 → 牌面像素 ↔ 设备像素的唯一桥）
+ALLY_CELL_BASE = 18       # NameplateLayout.ALLY_CELL_BASE_PIXELS（= 城主头像）
+ALLY_CELL_MAX = 27        # round(18 × 1.5)
+ALLY_BLOCK_BOX = 36       # 2 × 18（最大占地：最多 2 列 × 2 行）
+MAX_ALLY_CELLS = 5        # 最多画 5 个头，再多补一格「+N」
+ALLY_BLOCK_TEXT_GAP = 4   # 块右沿到文字的空档（牌面像素）
+TIP = 8.0                 # 飘带右端尖角
+RIGHT_PAD = 4.0
+AVATAR_X = 4              # 锚点头像左沿（牌面像素）
+AVATAR_SIZE = 18
+
+MIN_CHANGED = 0.35        # 与 item188_ally_band.py 同值，不放宽
+MIN_MEAN_ABS = 8.0
+MAX_DUP_CHANGED = 0.10
+MAX_DUP_MEAN = 3.0
+
+# 凸出带：块比飘带高多少，就往上下各取这么高的带（设备像素）。取 5 而不是按块高算，
+# 是为了让「块没凸出来」这种退化也能给出干净的「0 列」读数，而不是被带高带着变。
+PROTRUDE_BAND = 5
+# 一列算「真凸出来」的像素比例：5 行的带里至少 3 行有变化。
+# 左端纹章圆盘也凸出 1~2 行（半径 11 + 描边 1.2 > 半高 10），这条门槛把它挡在外面。
+PROTRUDE_MIN_ROWS = 3
+# 凸出段与大块位置的容差（设备像素）：px() 取整 + 带边界取整各占 1~2。
+PROTRUDE_TOL = 4
+# 「别处不许再冒出一段」的最小宽度
+PROTRUDE_NOISE_WIDTH = 8
+
+ZOOM = 6                  # 证据图放大倍数（最近邻）
+CROP_MARGIN = 8           # 整牌裁图外扩（设备像素）：让凸出的块完整入镜
+
+RECT_RE = re.compile(r"#(\d+) (城|军) (-?\d+)/(-?\d+) (\d+)x(\d+)( 首)?")
+CAM_RE = re.compile(r"相机 (-?\d+)/(-?\d+)/(-?\d+) 俯仰(-?\d+)° 偏航(-?\d+)°")
+GUI_RE = re.compile(r"GUI×(\d+)")
+CELLS_RE = re.compile(r"盟友格\s+([^，]*)")
+BLOCK_RE = re.compile(r"盟友块\s+([^，]*)")
+SLOTS_RE = re.compile(r"盟友格位\s+([^，]*)")
+ANCHOR_RE = re.compile(r"锚点头像\s+([^，]*)")
+
+
+# ---------------------------------------------------------------- 几何（独立反算）
+def block_geometry(ally_count):
+    """照口径独立反算块几何：返回 (rows, cols, cell, block_w, block_h, cells, overflow)。"""
+    count = max(0, ally_count)
+    cells = min(count, MAX_ALLY_CELLS)
+    overflow = count - MAX_ALLY_CELLS if count > MAX_ALLY_CELLS else 0
+    slots = cells + (1 if overflow > 0 else 0)
+    if slots <= 0:
+        return 0, 0, 0, 0, 0, 0, 0
+    cols = int(math.ceil(math.sqrt(slots)))
+    rows = int(math.ceil(slots / float(cols)))
+    cell = min(ALLY_CELL_MAX, ALLY_BLOCK_BOX // max(rows, cols))
+    return rows, cols, cell, cols * cell, rows * cell, cells, overflow
+
+
+def slot_offsets(rows, cols, cell, block_w, slots):
+    """每格的块内左上角（填格顺序：从底行往上、行内从左到右）。"""
+    out = []
+    for slot in range(slots):
+        from_bottom = slot // cols
+        index_in_row = slot - from_bottom * cols
+        count = min(cols, slots - from_bottom * cols)
+        x = (block_w - count * cell) // 2 + index_in_row * cell
+        y = (rows - 1 - from_bottom) * cell
+        out.append((x, y, count))
+    return out
+
+
+# ---------------------------------------------------------------- 解析
+def seg(regex, line):
+    m = regex.search(line or "")
+    return m.group(1).strip() if m else ""
+
+
+def parse_rects(line):
+    out = {}
+    for m in RECT_RE.finditer(line or ""):
+        out[m.group(1)] = (m.group(2), int(m.group(3)), int(m.group(4)),
+                           int(m.group(5)), int(m.group(6)), bool(m.group(7)))
+    return out
+
+
+def parse_counts(line):
+    return {i: int(v) for i, v in re.findall(r"#(\d+)=(\d+)", seg(CELLS_RE, line))}
+
+
+def parse_blocks(line):
+    out = {}
+    for body in seg(BLOCK_RE, line).split():
+        m = re.match(r"#(\d+)=(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)$", body)
+        if m:
+            out[m.group(1)] = tuple(int(m.group(i)) for i in range(2, 8))
+    return out
+
+
+def parse_slots(line):
+    out = {}
+    for body in seg(SLOTS_RE, line).split():
+        m = re.match(r"#(\d+)=(.*)$", body)
+        if not m:
+            continue
+        cells = []
+        ok = True
+        for item in m.group(2).split("|"):
+            parts = item.split(",")
+            if len(parts) != 3:
+                ok = False
+                break
+            cells.append(tuple(int(float(p)) for p in parts))
+        if ok and cells:
+            out[m.group(1)] = cells
+    return out
+
+
+def parse_anchors(line):
+    out = {}
+    for body in seg(ANCHOR_RE, line).split():
+        m = re.match(r"#(\d+)=(-?\d+),(-?\d+),(-?\d+)$", body)
+        if m:
+            out[m.group(1)] = tuple(int(m.group(i)) for i in range(2, 5))
+    return out
+
+
+def load_frames(tsv):
+    out = {}
+    for raw in Path(tsv).read_text(encoding="utf-8", errors="replace").splitlines():
+        if "\t" not in raw:
+            continue
+        name, line = raw.split("\t", 1)
+        out[name.strip()] = line.strip()
+    return out
+
+
+# ---------------------------------------------------------------- 像素
+def load_rgb(path):
+    from PIL import Image
+    with Image.open(path) as im:
+        return im.convert("RGB")
+
+
+def crop_stats(a, b, rect):
+    x, y, w, h = rect
+    if w <= 0 or h <= 0:
+        return None
+    region_a = a.crop((x, y, x + w, y + h))
+    region_b = b.crop((x, y, x + w, y + h))
+    pa = list(region_a.getdata())
+    pb = list(region_b.getdata())
+    changed = 0
+    total = 0
+    sum_abs = 0
+    max_abs = 0
+    for ca, cb in zip(pa, pb):
+        delta = sum(abs(ca[i] - cb[i]) for i in range(3))
+        total += 1
+        sum_abs += delta / 3.0
+        if delta > max_abs:
+            max_abs = delta
+        if delta >= 24:
+            changed += 1
+    if total == 0:
+        return None
+    return {
+        "pixels": total,
+        "changed_px": changed,
+        "changed_ratio": round(changed / float(total), 4),
+        "mean_abs": round(sum_abs / total, 3),
+        "max_abs": max_abs,
+    }
+
+
+def band_column_changed(a, b, x, y0, y1):
+    """一列在 [y0, y1) 里有多少行「和对照帧不一样」。"""
+    n = 0
+    for y in range(y0, y1):
+        ca = a.getpixel((x, y))
+        cb = b.getpixel((x, y))
+        if sum(abs(ca[i] - cb[i]) for i in range(3)) >= 24:
+            n += 1
+    return n
+
+
+def protrusion_runs(ally_img, solo_img, plate, above, width):
+    """在牌身上沿之上 / 下沿之下找「真凸出来的列区段」。
+
+    块高（n=1: 27、n=3: 36）恒大于牌高 20，所以块必然上下对称地凸出飘带；这条判据就量这块凸出。
+    每列必须在带里至少 PROTRUDE_MIN_ROWS 行有变化才算数（左端纹章圆盘只凸 1~2 行，被挡掉）。
+    """
+    x0, y0, w, h = plate
+    runs = []
+    if above:
+        band_top = y0 - PROTRUDE_BAND
+        band_bottom = y0
+    else:
+        band_top = y0 + h
+        band_bottom = y0 + h + PROTRUDE_BAND
+    columns = []
+    for x in range(x0, x0 + w):
+        if x < 0 or x >= width:
+            continue
+        if band_column_changed(ally_img, solo_img, x, band_top, band_bottom) >= PROTRUDE_MIN_ROWS:
+            columns.append(x)
+    if not columns:
+        return runs
+    start = columns[0]
+    prev = columns[0]
+    for x in columns[1:]:
+        if x == prev + 1:
+            prev = x
+            continue
+        runs.append((start, prev))
+        start = x
+        prev = x
+    runs.append((start, prev))
+    return runs
+
+
+def write_evidence(src, plate, out_dir, tag):
+    """整牌裁图（1×）+ 6 倍最近邻放大图：判据只存盘，不回看。"""
+    x, y, w, h = plate
+    left = max(0, x - CROP_MARGIN)
+    top = max(0, y - CROP_MARGIN)
+    right = min(src.width, x + w + CROP_MARGIN)
+    bottom = min(src.height, y + h + CROP_MARGIN)
+    crop = src.crop((left, top, right, bottom))
+    plain = out_dir / ("%s-plate.png" % tag)
+    zoomed = out_dir / ("%s-plate-6x.png" % tag)
+    crop.save(plain)
+    from PIL import Image
+    crop.resize((crop.width * ZOOM, crop.height * ZOOM), Image.NEAREST).save(zoomed)
+    return {"plate": str(plain), "zoom6x": str(zoomed), "crop": [left, top, right, bottom]}
+
+
+# ---------------------------------------------------------------- 主流程
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tsv", required=True, help="场景脚本产出的诊断 tsv（帧名 \\t 诊断行）")
+    ap.add_argument("--shots", required=True, help="截图目录")
+    ap.add_argument("--pair", action="append", default=[],
+                    help="solo帧名:ally帧名，可给两次；第 1 对按 --expect 的第 1 个数，第 2 对按第 2 个")
+    ap.add_argument("--expect", default="1,3", help="两对帧各自期望的盟友数（默认 1,3）")
+    ap.add_argument("--tag", default="", help="证据图文件名前缀（默认按 expect 生成 n1/n3）")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--require", action="store_true", help="有红就以 1 退出（判据用）")
+    args = ap.parse_args()
+
+    shots = Path(args.shots)
+    tsv = Path(args.tsv)
+    pairs = [p.split(":", 1) for p in (args.pair or [])]
+    if not pairs:
+        pairs = [["01-dev-solo", "03-dev-ally"], ["02-alex-solo", "04-alex-ally"]]
+    expects = [int(v) for v in args.expect.split(",")]
+    while len(expects) < len(pairs):
+        expects.append(expects[-1])
+
+    out = {"pairs": [], "checks": [], "verdict": "RED"}
+    passes = []
+    fails = []
+    fails_by = {}
+    notes = []
+
+    def ok(msg, key="其它"):
+        passes.append(msg)
+        print("【达标】" + msg, flush=True)
+
+    def bad(msg, key="其它"):
+        fails.append(msg)
+        fails_by.setdefault(key, []).append(msg)
+        print("【不达标】" + msg, flush=True)
+
+    def info(msg):
+        notes.append(msg)
+        print(msg, flush=True)
+
+    if not tsv.is_file():
+        print("【红】缺诊断行文件 %s" % tsv, file=sys.stderr)
+        return 2
+    frames = load_frames(tsv)
+    try:
+        from PIL import Image  # noqa: F401
+    except Exception as exc:  # 判据离不开 pillow（裁图/差分都要它）
+        print("【红】没装 pillow（%s），判据量不了像素" % exc, file=sys.stderr)
+        return 2
+
+    for index, (solo_name, ally_name) in enumerate(pairs):
+        expect_n = expects[index]
+        tag = args.tag or ("n%d" % expect_n)
+        if sum(1 for e in expects if e == expect_n) > 1:
+            tag = "%s-p%d" % (tag, index + 1)
+        solo_line = frames.get(solo_name, "")
+        ally_line = frames.get(ally_name, "")
+        pair_out = {"solo": solo_name, "ally": ally_name, "expect": expect_n}
+        out["pairs"].append(pair_out)
+        if not solo_line or not ally_line:
+            bad("缺诊断行：solo=%s(%s) ally=%s(%s)"
+                % (solo_name, "有" if solo_line else "无", ally_name, "有" if ally_line else "无"), "frames")
+            continue
+
+        # ① GUI×1：诊断里的牌面矩形（GUI 像素）才会等于设备像素
+        gui = GUI_RE.search(ally_line)
+        if gui and int(gui.group(1)) == 1:
+            ok("[%s] GUI×1（牌面矩形即设备像素）" % ally_name)
+        else:
+            bad("[%s] GUI 缩放 = %s（判据要求 ×1，否则牌面矩形不是设备像素）"
+                % (ally_name, gui.group(1) if gui else "?"), "frames")
+        cam_a = CAM_RE.search(solo_line)
+        cam_b = CAM_RE.search(ally_line)
+        if cam_a and cam_b and cam_a.groups() == cam_b.groups():
+            ok("[%s] 两帧同机位：相机 %s/%s/%s 俯仰%s° 偏航%s°" % ((ally_name,) + cam_a.groups()))
+        else:
+            bad("[%s] 两帧机位不一致：%s vs %s"
+                % (ally_name, cam_a.groups() if cam_a else None, cam_b.groups() if cam_b else None), "frames")
+
+        solo_rects = parse_rects(solo_line)
+        ally_rects = parse_rects(ally_line)
+        ally_counts = parse_counts(ally_line)
+        ally_blocks = parse_blocks(ally_line)
+        ally_slots = parse_slots(ally_line)
+        ally_anchors = parse_anchors(ally_line)
+
+        # ② 按盟友数挑出目标牌：这一帧里只有一块牌的盟友数等于期望值
+        hits = [i for i in ally_counts if ally_counts[i] == expect_n]
+        if len(hits) != 1:
+            bad("[%s] 盟友数 = %d 的牌有 %d 块（要正好 1 块）；本帧读数 %s"
+                % (ally_name, expect_n, len(hits), ally_counts), "target")
+            continue
+        target = hits[0]
+        plate = ally_rects.get(target)
+        if plate is None:
+            bad("[%s] 目标牌 #%s 没有牌面矩形" % (ally_name, target), "frames")
+            continue
+        plate_xywh = (plate[1], plate[2], plate[3], plate[4])
+        pair_out["plate"] = list(plate_xywh)
+        pair_out["target"] = target
+        ok("[%s] 目标牌 #%s 盟友数 = %d，牌面 %d,%d %dx%d"
+           % ((ally_name, target, expect_n) + plate_xywh), "target")
+
+        # 块几何：渲染器报的六个数 vs 独立反算
+        rows, cols, cell, block_w, block_h, cells, overflow = block_geometry(expect_n)
+        reported = ally_blocks.get(target)
+        if not reported:
+            bad("[%s] 诊断行没有「盟友块 #%s=行,列,格边长,块宽,块高,起点」读数" % (ally_name, target), "geom")
+        else:
+            want = (rows, cols, cell, block_w, block_h)
+            if tuple(reported[:5]) == want:
+                ok("[%s] 块几何 %s = 反算值（%dx%d 格，边长 %d，块 %dx%d）"
+                   % ((ally_name, list(reported[:5]), rows, cols, cell, block_w, block_h)), "geom")
+            else:
+                bad("[%s] 块几何读数 %s ≠ 反算值 %s"
+                    % (ally_name, list(reported[:5]), list(want)), "geom")
+            start_x = reported[5]
+            want_start = 24 if plate[0] == "城" else 38
+            if start_x == want_start:
+                ok("[%s] 块起点 %d 牌面像素（%s牌：左端装饰之后）" % (ally_name, start_x, plate[0]), "geom")
+            else:
+                bad("[%s] 块起点 %d ≠ %d 牌面像素" % (ally_name, start_x, want_start), "geom")
+            pair_out["block"] = list(reported)
+
+        # u 由牌高推出：牌面投到屏幕上正好占 20 个牌面像素
+        u = plate_xywh[3] / PLATE_H
+
+        # ③ 每格等大方形 + 行内紧贴 + 每行居中
+        slots = ally_slots.get(target)
+        device_cell = int(round(cell * u)) if cell else 0
+        if not slots:
+            bad("[%s] 诊断行没有「盟友格位 #%s=…」逐格矩形读数" % (ally_name, target), "cells")
+        else:
+            want_slots = cells + (1 if overflow > 0 else 0)
+            if len(slots) == want_slots:
+                ok("[%s] 逐格读数 %d 格（头像 %d + 角标 %d）"
+                   % (ally_name, len(slots), cells, overflow))
+            else:
+                bad("[%s] 逐格读数 %d 格 ≠ %d（头像 %d + 角标 %d）"
+                    % (ally_name, len(slots), want_slots, cells, overflow), "cells")
+            square = all(s[2] == device_cell for s in slots)
+            if square:
+                ok("[%s] 每格等大方形：边长 %d 设备像素（= %d 牌面像素 × u）"
+                   % (ally_name, device_cell, cell))
+            else:
+                bad("[%s] 格子边长不一致 / 不是反算值：%s（反算 %d）"
+                    % (ally_name, sorted({s[2] for s in slots}), device_cell), "cells")
+            # 逐行：左右留白相等 + 行内紧贴
+            by_row = {}
+            for slot, rect in enumerate(slots):
+                by_row.setdefault(rect[1], []).append((slot, rect))
+            block_center = slots[0][0] + int(round(block_w * u)) // 2
+            row_ok = True
+            for y, items in sorted(by_row.items()):
+                items.sort(key=lambda it: it[1][0])
+                min_x = items[0][1][0]
+                max_x = items[-1][1][0] + items[-1][1][2]
+                if abs((min_x + max_x) - 2 * block_center) > 1:
+                    row_ok = False
+                    bad("[%s] y=%d 那行左右留白不等（%d..%d，块心 %d）"
+                        % (ally_name, y, min_x, max_x, block_center), "cells")
+                for a, b in zip(items, items[1:]):
+                    step = b[1][0] - a[1][0]
+                    if abs(step - device_cell) > 1:
+                        row_ok = False
+                        bad("[%s] y=%d 那行有缝：相邻格间距 %d ≠ 格边长 %d"
+                            % (ally_name, y, step, device_cell), "cells")
+            if row_ok:
+                ok("[%s] 每行水平居中、行内紧贴无缝（行中心 == 块中心）" % ally_name)
+            # 逐格位置 == 口径算出来的位置（块起点 + 行内居中 + 行高 = 格边长）
+            block_top_plate = (PLATE_H - block_h) / 2.0
+            pos_ok = True
+            for slot, (ox, oy, _count) in enumerate(slot_offsets(rows, cols, cell, block_w, want_slots)):
+                if slot >= len(slots):
+                    break
+                want_x = plate_xywh[0] + int(round((start_x + ox) * u)) if reported else None
+                want_y = plate_xywh[1] + int(round((block_top_plate + oy) * u))
+                got = slots[slot]
+                if want_x is not None and abs(got[0] - want_x) > 1:
+                    pos_ok = False
+                    bad("[%s] 第 %d 格 x=%d ≠ 口径算出的 %d" % (ally_name, slot, got[0], want_x), "cells")
+                if abs(got[1] - want_y) > 1:
+                    pos_ok = False
+                    bad("[%s] 第 %d 格 y=%d ≠ 口径算出的 %d" % (ally_name, slot, got[1], want_y), "cells")
+            if pos_ok:
+                ok("[%s] 每格位置 = 口径算出的位置（起点 %d + 行内居中 + 行高=格边长）"
+                   % (ally_name, start_x if reported else 24))
+            # 块竖直中心 == 牌身中心
+            min_y = min(s[1] for s in slots)
+            max_y = max(s[1] + s[2] for s in slots)
+            plate_center_y = plate_xywh[1] + plate_xywh[3] / 2.0
+            if abs((min_y + max_y) / 2.0 - plate_center_y) <= 1.5:
+                ok("[%s] 块竖直中心 = 牌身中心（%s ≈ %.1f），上下对称凸出飘带"
+                   % (ally_name, (min_y + max_y) / 2.0, plate_center_y))
+            else:
+                bad("[%s] 块竖直中心 %.1f ≠ 牌身中心 %.1f（没有上下对称）"
+                    % (ally_name, (min_y + max_y) / 2.0, plate_center_y), "cells")
+            pair_out["slots"] = [list(s) for s in slots]
+
+        # ④ 块起点 == 锚点右沿 + 2（锚点恒 18，不参与缩放）
+        anchor = ally_anchors.get(target)
+        if anchor:
+            anchor_right_plate = (anchor[0] - plate_xywh[0] + anchor[2]) / u
+            want_size = int(round(AVATAR_SIZE * u))
+            if abs(anchor[2] - want_size) <= 1:
+                ok("[%s] 锚点头像边长 %d 设备像素（恒 18 牌面像素，不参与缩放）"
+                   % (ally_name, anchor[2]))
+            else:
+                bad("[%s] 锚点头像边长 %d ≠ %d（锚点被缩小/放大了）"
+                    % (ally_name, anchor[2], want_size), "anchor")
+            if abs(anchor_right_plate + 2 - (reported[5] if reported else 24)) <= 1.5:
+                ok("[%s] 块起点 = 锚点右沿 + 2（锚点右沿 %.1f 牌面像素）"
+                   % (ally_name, anchor_right_plate))
+            else:
+                bad("[%s] 块起点 %s ≠ 锚点右沿 + 2（锚点右沿 %.1f）"
+                    % (ally_name, reported[5] if reported else "?", anchor_right_plate), "anchor")
+            pair_out["anchor"] = list(anchor)
+        else:
+            info("[%s] 这块牌不是首都/军牌，没有锚点头像（锚点口径由单测钉死）" % ally_name)
+
+        # ⑤ 牌宽增量 == 块宽 + GAP
+        solo_rect = None
+        solo_center = (plate_xywh[0] + plate_xywh[2] / 2.0, plate_xywh[1] + plate_xywh[3] / 2.0)
+        best = None
+        for i, r in solo_rects.items():
+            cx = r[1] + r[3] / 2.0
+            cy = r[2] + r[4] / 2.0
+            d = (cx - solo_center[0]) ** 2 + (cy - solo_center[1]) ** 2
+            if best is None or d < best[0]:
+                best = (d, i, r)
+        if best is None:
+            bad("[%s] 对照帧里没有牌，量不了牌宽增量" % ally_name, "width")
+        else:
+            solo_rect = best[2]
+            delta = plate_xywh[2] - solo_rect[3]
+            want_delta = int(round((block_w + ALLY_BLOCK_TEXT_GAP) * u)) if block_w else 0
+            if abs(delta - want_delta) <= 2:
+                ok("[%s] 牌宽增量 %d 设备像素 = 块宽 %d + 空档 %d（牌按块加宽、文字整体右移）"
+                   % (ally_name, delta, block_w, ALLY_BLOCK_TEXT_GAP))
+            else:
+                bad("[%s] 牌宽增量 %d ≠ 块宽+空档 %d 设备像素（solo %dx%d → ally %dx%d）"
+                    % (ally_name, delta, want_delta, solo_rect[3], solo_rect[4],
+                       plate_xywh[2], plate_xywh[3]), "width")
+            pair_out["width_delta"] = delta
+            pair_out["width_delta_expect"] = want_delta
+
+            if plate_xywh[3] != solo_rect[4]:
+                info("[%s] 牌高 %d → %d（飘带高度应恒定 20 牌面像素）" % (ally_name, solo_rect[4], plate_xywh[3]))
+
+            # ⑥ 像素：凸出定位 + 格矩形差分 + 连拍噪声
+            if block_h <= PLATE_H:
+                info("[%s] 块高 %d ≤ 牌高 %d，没有凸出可量" % (ally_name, block_h, PLATE_H))
+            else:
+                try:
+                    ally_img = load_rgb(shots / (ally_name + "-on.png"))
+                    solo_img = load_rgb(shots / (solo_name + "-on.png"))
+                except Exception as exc:
+                    bad("[%s] 读截图失败：%s" % (ally_name, exc), "pixel")
+                    ally_img = solo_img = None
+                if ally_img is not None:
+                    block_left = min(s[0] for s in slots) if slots else None
+                    block_right = max(s[0] + s[2] for s in slots) if slots else None
+                    for above in (True, False):
+                        runs = protrusion_runs(ally_img, solo_img, plate_xywh, above, ally_img.width)
+                        where = "上沿之上" if above else "下沿之下"
+                        if not runs:
+                            bad("[%s] %s找不到凸出来的块（块高 %d > 牌高 %d，必然凸出）"
+                                % (ally_name, where, block_h, PLATE_H), "protrude")
+                            continue
+                        big = [r for r in runs if r[1] - r[0] + 1 >= PROTRUDE_NOISE_WIDTH]
+                        if block_left is None or block_right is None:
+                            continue
+                        match = None
+                        for r in big:
+                            if abs(r[0] - block_left) <= PROTRUDE_TOL and abs(r[1] + 1 - block_right) <= PROTRUDE_TOL:
+                                match = r
+                                break
+                        if match:
+                            ok("[%s] %s凸出段 x=%d..%d 与报的块位置 %d..%d 对得上（±%d）"
+                               % (ally_name, where, match[0], match[1], block_left, block_right, PROTRUDE_TOL))
+                        else:
+                            bad("[%s] %s凸出段 %s 与报的块位置 %d..%d 对不上（±%d）"
+                                % (ally_name, where, big or runs, block_left, block_right, PROTRUDE_TOL), "protrude")
+                        strays = [r for r in big if r is not match]
+                        if strays:
+                            bad("[%s] %s另有一段宽 ≥%d 的凸出 %s（块只该有一处）"
+                                % (ally_name, where, PROTRUDE_NOISE_WIDTH, strays), "protrude")
+                        else:
+                            ok("[%s] %s除块以外没有别的凸出段（块只在锚点右边那一处）" % (ally_name, where))
+
+                    if slots:
+                        union = (min(s[0] for s in slots), min(s[1] for s in slots),
+                                 max(s[0] + s[2] for s in slots) - min(s[0] for s in slots),
+                                 max(s[1] + s[2] for s in slots) - min(s[1] for s in slots))
+                        stats = crop_stats(ally_img, solo_img, union)
+                        pair_out["cell_vs_solo"] = stats
+                        if stats and stats["changed_ratio"] >= MIN_CHANGED and stats["mean_abs"] >= MIN_MEAN_ABS:
+                            ok("[%s] 块矩形像素差分达标：changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
+                               % (ally_name, stats["changed_ratio"], MIN_CHANGED, stats["mean_abs"], MIN_MEAN_ABS))
+                        else:
+                            bad("[%s] 块矩形像素差分不够：%s（要 ≥%.2f / ≥%.1f）"
+                                % (ally_name, stats, MIN_CHANGED, MIN_MEAN_ABS), "pixel")
+                    try:
+                        dup_img = load_rgb(shots / (ally_name + "-dup.png"))
+                    except Exception:
+                        dup_img = None
+                    if dup_img is not None and slots:
+                        dup = crop_stats(ally_img, dup_img, union)
+                        pair_out["cell_vs_dup"] = dup
+                        if dup and dup["changed_ratio"] <= MAX_DUP_CHANGED and dup["mean_abs"] <= MAX_DUP_MEAN:
+                            ok("[%s] 连拍噪声基线低：changed_ratio %.4f mean_abs %.2f（≤%.2f / ≤%.1f）"
+                               % (ally_name, dup["changed_ratio"], dup["mean_abs"], MAX_DUP_CHANGED, MAX_DUP_MEAN))
+                        else:
+                            bad("[%s] 连拍噪声太高，差分不可信：%s" % (ally_name, dup), "pixel")
+                    # 证据图
+                    try:
+                        pair_out["evidence"] = write_evidence(ally_img, plate_xywh, shots, tag)
+                        info("[%s] 证据图：%s / %s"
+                             % (ally_name, pair_out["evidence"]["plate"], pair_out["evidence"]["zoom6x"]))
+                    except Exception as exc:
+                        info("[%s] 证据图没写成：%s" % (ally_name, exc))
+
+    print("")
+    flags = {
+        "①帧读数（含 GUI×1、同机位）": not fails_by.get("frames"),
+        "②目标牌按盟友数唯一": not fails_by.get("target"),
+        "③块几何==独立反算": not fails_by.get("geom"),
+        "④等大方形+每行居中+上下对称": not fails_by.get("cells"),
+        "⑤锚点固定（18 不缩放，块在它右边）": not fails_by.get("anchor"),
+        "⑥牌宽增量=块宽+空档": not fails_by.get("width"),
+        "⑦像素凸出定位（画面上量出来）": not fails_by.get("protrude"),
+        "⑧格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
+    }
+    print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
+    out["checks"] = flags
+    out["passes"] = passes
+    out["fails"] = fails
+    out["verdict"] = "RED" if fails else "GREEN"
+    print("verdict=%s" % out["verdict"])
+    if args.json:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
+    if args.require and fails:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

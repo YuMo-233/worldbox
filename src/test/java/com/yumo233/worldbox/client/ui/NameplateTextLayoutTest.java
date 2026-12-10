@@ -238,71 +238,188 @@ class NameplateTextLayoutTest {
         assertTrue(layout.crown().present(), "没 UUID 不影响它是首都");
     }
 
-    /** 同盟拼图：一格 10 牌面像素、间距 11，最多 5 格；画在牌身内、右对齐。 */
+    /**
+     * 盟友头像块：紧跟锚点头像、文字整体右移、块竖直居中于牌中心（上下对称凸出）。
+     *
+     * <p>n=3 → 2 列 × 2 行、格边长 18 牌面像素 ⇒ 36×36，比牌高 20 高，必然上下各凸出 8。</p>
+     */
     @Test
-    void allyMosaicSitsInsideBannerRightAligned() {
-        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(3), 1.0F);
+    void allyBlockSitsAfterAnchorAndCentersOnPlateAxis() {
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM,
+                "069a79f4-44e9-4726-a5be-fca90e38aaf5", uuids(3), 1.0F);
         Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
 
         assertNotNull(layout);
-        NameplateTextLayout.AllyStrip allys = layout.allies();
-        assertTrue(allys.present(), "3 个盟友要画拼图");
-        assertEquals(3, allys.cells(), "3 个成员画 3 格");
-        assertEquals(0, allys.overflow(), "装得下就没有「+N」");
-        assertTrue(allys.y() >= layout.top(), "拼图上沿在牌身里（不挂到飘带外面）");
-        assertTrue(allys.y() + allys.cellSize() <= layout.bottom(), "拼图下沿也在牌身里，一格不外溢");
-        assertTrue(allys.x() >= layout.left(), "拼图左沿不越出牌面左沿");
-        assertTrue(allys.x() + allys.cells() * allys.cellSize() <= layout.right() + 1,
-                "拼图右端对齐牌面右边界（允许取整误差 1）");
-        assertTrue(allys.cellSize() > 0 && allys.cellSize() <= allys.cells() * allys.cellSize());
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+        assertTrue(block.present(), "3 个盟友要画一块拼图");
+        assertEquals(3, block.cells(), "3 个成员画 3 格");
+        assertEquals(0, block.overflow(), "装得下就没有「+N」");
+        assertEquals(2, block.rows(), "n=3 → 2 行");
+        assertEquals(2, block.cols(), "n=3 → 2 列");
+        assertEquals(3, block.slots().size(), "3 个盟友 = 3 格（顶行只填 1 个）");
+
+        // 每格都是等大方形
+        for (NameplateTextLayout.Rect slot : block.slots()) {
+            assertEquals(block.cellSize(), slot.size(), "每格边长必须相同（等大方形）");
+        }
+
+        // 锚点固定在左：块起点在头像右边，不压脸
+        NameplateTextLayout.Rect avatar = layout.avatar();
+        assertTrue(block.x() >= avatar.x() + avatar.size() - 1, "块排在锚点头像右边");
+
+        // 文字让位：城名在块右沿之后
+        assertTrue(layout.nameX() >= block.x() + block.blockWidth() - 1,
+                "文字起点在块右沿之后（块=" + block.blockWidth() + "，nameX=" + layout.nameX() + "）");
+
+        // 竖直：块以牌中心为中轴，上下对称地凸出飘带
+        int plateCenterY = layout.top() + layout.height() / 2;
+        int blockCenterY = block.y() + block.blockHeight() / 2;
+        assertTrue(Math.abs(blockCenterY - plateCenterY) <= 1,
+                "块竖直中心 = 飘带中心，实际块心 " + blockCenterY + " 牌心 " + plateCenterY);
+        assertTrue(block.blockHeight() > layout.height(), "36 高的块必然高过 20 高的飘带（上下凸出）");
+        assertTrue(block.y() < layout.top(), "块顶凸出飘带上沿");
+        assertTrue(block.y() + block.blockHeight() > layout.bottom(), "块底凸出飘带下沿");
+
+        // 左右对称：逐行"最左 + 最右"关于块中心镜像
+        int blockCenterX = block.x() + block.blockWidth() / 2;
+        for (int row = 0; row < block.rows(); row++) {
+            int minX = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            for (NameplateTextLayout.Rect slot : block.slots()) {
+                if (slot.y() != block.y() + row * block.cellSize()) {
+                    continue;
+                }
+                minX = Math.min(minX, slot.x());
+                maxX = Math.max(maxX, slot.x() + slot.size());
+            }
+            if (minX == Integer.MAX_VALUE) {
+                continue;
+            }
+            assertTrue(Math.abs((minX + maxX) - 2 * blockCenterX) <= 1,
+                    "第 " + row + " 行左右留白不等（" + minX + ".." + maxX + "，块心 " + blockCenterX + "）");
+        }
     }
 
-    /** 牌面按拼图带宽加宽：有盟友的牌比没盟友的宽整整几格（拼图才有地方落）。 */
+    /** n=3 的顶行只有 1 个格，它必须居中；底行 2 个格填满。 */
     @Test
-    void bannerWidthGrowsByAllyStrip() {
+    void allyBlockTopRowIsCentered() {
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(3), 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        assertNotNull(layout);
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+
+        int cell = block.cellSize();
+        // 填格顺序从底行开始：slot0/slot1 在底行，slot2 在顶行
+        assertEquals(block.y() + cell, block.slot(0).y(), "slot 0 在底行");
+        assertEquals(block.slot(0).y(), block.slot(1).y(), "底行两格同一行");
+        assertEquals(block.slot(0).x(), block.x(), "底行填满，从块左沿起");
+        assertEquals(block.slot(1).x(), block.x() + cell, "底行紧贴无缝（间距正好一格）");
+        assertEquals(block.y(), block.slot(2).y(), "slot 2 在顶行");
+        assertTrue(Math.abs(block.slot(2).x() - (block.x() + cell / 2)) <= 1,
+                "顶行那 1 格水平居中（半格偏移），实际 x=" + block.slot(2).x());
+    }
+
+    /** 牌面宽按「块宽 + 块后空档」加宽：n=1 → +31、n=3 → +40、n=5/6 → +40。 */
+    @Test
+    void bannerWidthGrowsByBlockPlusGap() {
         FontMetrics metrics = fm("青石城", 285);
         int plain = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY);
+        int gap = NameplateLayout.ALLY_BLOCK_TEXT_GAP;
+
         int one = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 1);
-        int four = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 4);
-        assertEquals(plain + NameplateLayout.ALLY_CELL_PIXELS * 1, one, "1 个盟友加宽一格");
-        assertEquals(plain + NameplateLayout.ALLY_CELL_PIXELS * 4, four, "4 个盟友加宽四格");
+        assertEquals(plain + NameplateLayout.ALLY_CELL_MAX_PIXELS + gap, one, "1 个盟友：加一块 27 宽的块 + 空档");
+
+        int three = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 3);
+        assertEquals(plain + 2 * NameplateLayout.AVATAR_SIZE_PIXELS + gap, three, "3 个盟友：36 宽的块 + 空档");
+
+        int five = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 5);
+        assertEquals(plain + 3 * 12 + gap, five, "5 个盟友：3 列 × 12 = 36 宽的块 + 空档");
+
+        int six = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 6);
+        assertEquals(five, six, "再多也只是多一格角标，块宽封顶在 36");
+
         assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 0),
                 "没有盟友时牌面宽与两参版完全一致");
+        assertEquals(NameplateLayout.ALLY_CELL_MAX_PIXELS, NameplateTextLayout.allyBlockPixels(1));
+        assertEquals(2 * NameplateLayout.AVATAR_SIZE_PIXELS, NameplateTextLayout.allyBlockPixels(3));
     }
 
-    /** 同盟拼图溢出：6 个成员 → 4 格头像 + 最后一格「+2」。 */
+    /** 文字起点随块宽右移：{@code textStart + 块宽 + 空档}，没有盟友时 == textStart。 */
     @Test
-    void allyMosaicOverflowShowsBadge() {
+    void textStartShiftsByBlockWidth() {
+        float base = NameplateTextLayout.textStart(NameplateRenderer.KIND_CITY);
+        assertEquals(base, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 0), 1.0E-6,
+                "没有盟友时文字仍在左端装饰之后");
+        assertEquals(base + 27 + NameplateLayout.ALLY_BLOCK_TEXT_GAP,
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 1), 1.0E-6);
+        assertEquals(base + 36 + NameplateLayout.ALLY_BLOCK_TEXT_GAP,
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 3), 1.0E-6);
+        float armyBase = NameplateTextLayout.textStart(NameplateRenderer.KIND_ARMY);
+        assertEquals(armyBase + 36 + NameplateLayout.ALLY_BLOCK_TEXT_GAP,
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_ARMY, 4), 1.0E-6,
+                "军牌的块从军旗右边（38）起");
+
+        // 版面里 nameX 真的跟着右移：同一块牌有盟友时比没盟友时靠右
+        Entry plain = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(0), 1.0F);
+        Entry ally = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(3), 1.0F);
+        Layout a = NameplateTextLayout.layout(plain, 2, fm("青石城", 285));
+        Layout b = NameplateTextLayout.layout(ally, 2, fm("青石城", 285));
+        assertNotNull(a);
+        assertNotNull(b);
+        assertTrue(b.nameX() > a.nameX(), "有盟友的牌文字必须右移（" + a.nameX() + " → " + b.nameX() + "）");
+    }
+
+    /** 锚点固定：城主/军牌自己的头恒 18、固定最左，不随盟友块缩放。 */
+    @Test
+    void avatarAnchorStaysFixedSize() {
+        Layout plain = NameplateTextLayout.layout(decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "",
+                true, KINGDOM, "", uuids(0), 1.0F), 2, fm("青石城", 285));
+        Layout one = NameplateTextLayout.layout(decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "",
+                true, KINGDOM, "", uuids(1), 1.0F), 2, fm("青石城", 285));
+        Layout four = NameplateTextLayout.layout(decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "",
+                true, KINGDOM, "", uuids(4), 1.0F), 2, fm("青石城", 285));
+        assertNotNull(plain);
+        assertNotNull(one);
+        assertNotNull(four);
+        assertEquals(plain.avatar().size(), one.avatar().size(), "1 个盟友时锚点不变");
+        assertEquals(plain.avatar().size(), four.avatar().size(), "4 个盟友时锚点也不变（锚点不参与缩放）");
+        assertEquals(plain.avatar().x(), one.avatar().x(), "锚点固定最左");
+        assertEquals(plain.avatar().y(), four.avatar().y());
+        assertTrue(one.allies().slot(0).size() > plain.avatar().size(),
+                "n=1 的盟友格（27）比锚点头像（18）大，这是「可放大到 1.5 倍」的口径");
+    }
+
+    /** 溢出：6 个成员 → 5 个头 + 一格「+N」，角标格与头像格同高、接在块尾。 */
+    @Test
+    void allyBlockOverflowBadgeIsLastCell() {
         Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(6), 1.0F);
         Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
 
         assertNotNull(layout);
-        NameplateTextLayout.AllyStrip allys = layout.allies();
-        assertEquals(4, allys.cells(), "最多 5 格，最后一格让给角标");
-        assertEquals(2, allys.overflow(), "6 - 4 = 2 个没画");
-        assertTrue(allys.badgeX() >= allys.x() + allys.cells() * allys.cellSize() - 1,
-                "角标在头像格右边");
-        assertTrue(allys.badgeX() < layout.right(), "角标不越出牌面右边界");
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+        assertEquals(5, block.cells(), "最多画 5 个头");
+        assertEquals(1, block.overflow(), "6 - 5 = 1 个没画");
+        assertEquals(6, block.slots().size(), "5 个头 + 1 个角标格");
+
+        NameplateTextLayout.Rect badge = block.badge();
+        assertTrue(badge.present(), "有溢出就必须有角标格");
+        assertEquals(block.cellSize(), badge.size(), "角标格与头像格同高同宽");
+        assertEquals(block.slot(block.slots().size() - 1), badge, "角标就是最后填的那一格（块尾）");
+        assertTrue(badge.x() + badge.size() <= block.x() + block.blockWidth() + 1, "角标不出块");
+        assertTrue(badge.y() >= block.y(), "角标在块内");
     }
 
-    /** 同盟格数不超过 5（再多也是 4 + 角标）。 */
+    /** 没有玩家成员就不画块，文字起点回到左端装饰之后。 */
     @Test
-    void allyMosaicNeverExceedsFiveSlots() {
-        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(20), 1.0F);
-        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
-        assertNotNull(layout);
-        assertEquals(NameplateLayout.MAX_ALLY_CELLS - 1, layout.allies().cells());
-        assertEquals(16, layout.allies().overflow());
-    }
-
-    /** 没有玩家成员就不画拼图。 */
-    @Test
-    void noAllyMosaicWithoutPlayerMembers() {
+    void noAllyBlockWithoutPlayerMembers() {
         Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "",
                 java.util.List.of(), 1.0F);
         Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
         assertNotNull(layout);
-        assertFalse(layout.allies().present(), "盟友都是 AI（没 playerUuid）时不画拼图");
+        assertFalse(layout.allies().present(), "盟友都是 AI（没 playerUuid）时不画块");
+        assertEquals(NameplateTextLayout.px(NameplateTextLayout.TEXT_START,
+                layout.width() / (double) entry.plateWidthPixels()), layout.nameX() - layout.left(),
+                "没有块时文字仍在 24 牌面像素处");
     }
 
     // ------------------------------------------------- 整牌淡出（item 188 §二.4）
