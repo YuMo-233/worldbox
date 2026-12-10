@@ -7,8 +7,12 @@
 **五个判据阈值（`MIN_CHANGED=0.35`、`MIN_MEAN_ABS=8.0`、`MAX_DUP_CHANGED=0.10`、`MAX_DUP_MEAN=3.0`、`MIN_BAND_SIDE=8`）一个字节没改**；
 改的是几何常量（跟着产品把格子从飘带外挪进牌身）与判据量法。
 
-- 分支 `YuMo-233/item188-ally-mosaic`（从 master `851e0c8` 起，未开 PR、未合）
+- 分支 `YuMo-233/item188-ally-mosaic`（从 master `851e0c8` 起，已 `git merge origin/master` = `a054ccb`，未合）
 - 判绿 run [48570179686](https://github.com/YuMo-233/worldbox/actions/runs/48570179686)（head `750f317`，artifact `visual-worldbox-251`）
+  - 该读数的取证代码与场景脚本在合并后**逐字节未变**（`git diff --name-only 3fd306c HEAD -- <本分支 9 个文件>` 为空），
+    因此**未重跑云端**；master 后来的 `f292633` / `6e51516` / `84002f8` / `a054ccb` 只动
+    `ci/visual/scenario/worldbox/ai-city-policy*.sh` 与 `docs/reports/ai-advisor-cloud.md`，
+    与本分支 9 个文件零重叠（`git diff --name-only HEAD...origin/master` 已核），读数仍然成立。
 - 历史 run：[48464321511](https://github.com/YuMo-233/worldbox/actions/runs/48464321511)（首跑，取证工具侧两条红）、
   [48466555557](https://github.com/YuMo-233/worldbox/actions/runs/48466555557)（旧几何下判绿，`0.5542 / 40.23`）、
   [48564211183](https://github.com/YuMo-233/worldbox/actions/runs/48564211183)（专用服被 MC watchdog 强杀，见 §7）
