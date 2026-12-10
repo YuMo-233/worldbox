@@ -4,7 +4,8 @@ PR：[#90](https://github.com/YuMo-233/worldbox/pull/90)。设计事实底座见
 
 ## 结论
 
-沙盘里**有上帝权限就常驻显示**一块 HUD 面板（左下角），把本仓已有 / 已合并的能力摆到鼠标底下：
+沙盘里**有上帝权限就常驻显示**一块 HUD 面板（**原版快捷栏那条底带**：底部居中、撞上 LLM 聊天面板就顺移），
+把本仓已有 / 已合并的能力摆到鼠标底下：
 捏地形、放移民建城、给城下令、三灾、旁观视角。**没权限时整份文档拆掉**，不画占位空面板。
 
 面板只是入口：每个按钮最终都落到**同一个已有服务**上，权限判定仍在
@@ -59,13 +60,15 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 | `net/GodActionPayload.java` | 面板按钮（C→S）：只带一个协议值，不带坐标 |
 | `net/GodActionResultPayload.java` | 执行回话（S→C）：沙盘里聊天层是关的，这是面板唯一回执通道 |
 | `net/GodActionNetwork.java` | 单开一个 registrar（版本 1），不碰 far/ 那条老链路 |
-| `client/ui/GodPanel.java` | AUI 平面文档 + 每 tick 缓存命中框 + 显隐判定 |
+| `client/ui/GodPanel.java` | AUI 平面文档 + 每 tick 缓存命中框 + 显隐判定 + 运行时落位 |
+| `client/ui/GodPanelLayout.java` | 落位口径（纯算术）：居中于原版快捷栏、撞上 LLM 聊天面板就顺移 |
 | `resources/worldbox/pages/hud/god.html` | 12 个按钮 + 4 个分类 tab 的静态行池 |
-| `ci/visual/scenario/worldbox/god-panel.sh` | 云端场景（有权限 / 没权限 / 点一下真放灾） |
-| `ci/visual/scenario/worldbox/god-panel-gate.sh` | 云端判据（G509~G512） |
+| `ci/visual/scenario/worldbox/god-panel.sh` | 云端场景（有权限 / 没权限 / 点一下真放灾）+ 语言参数 + RECT 探针取证 |
+| `ci/visual/scenario/worldbox/god-panel-gate.sh` | 云端判据（G509~G515） |
 | `ci/visual/crop_png.py` | 纯标准库裁切放大（给特写用，不参与断言） |
 | `test/.../god/GodActionKindTest.java` | 协议值稳定 / 按钮 id 唯一 / 分类覆盖 |
 | `test/.../god/GodTargetTest.java` | 进攻选目标：最近别国城 / 排除自己与同国 / 平局确定 |
+| `test/.../client/ui/GodPanelLayoutTest.java` | 落位算术：快捷栏带 / 与聊天面板不相交 / 越界兜底 |
 
 ### 改动
 
@@ -79,7 +82,8 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 | `client/setup/PlacementInjectHook.java` | 脚手架 tap 槽是单例：放置确认没吃掉时再交给面板 |
 | `command/WorldBoxCommands.java` | `god(...)` 由 private 提成 public，让面板复用同一段旁观切换（行为一字未改） |
 | `gametest/GodDisasterGameTest.java` | 追加一条 `g509`：面板动作的服务端路径 + 非房主被拒 |
-| `resources/.../hud.css` | 末尾追加 `.wb-god*` 段 |
+| `resources/.../hud.css` | 末尾追加 `.wb-god*` 段（落点由 Java 每 tick 写内联 left/bottom，CSS 只留首帧兜底） |
+| `.github/workflows/visual.yml` | `lang` 输入默认 `en_us` → **`zh_cn`**（仍可 `-f lang=en_us`） |
 | `assets/worldbox/lang/{zh_cn,en_us}.json` | 各加 18 个键（1 标题 + 4 分类 + 12 能力 + 1 回话模板） |
 
 ### 明说没做的事
@@ -95,7 +99,8 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 分页**量的。我们只有 **12 个能力 / 4 个分类、一页装得下**，照搬会白占 23% 屏高、挡住世界。
 所以按同一套密度口径缩下来（报告 §8.2 的备选「方案 C」思路）：
 
-- 位置：**左下角**贴底（`left:6px; bottom:6px`），垂直只吃约 60px（240 逻辑高的 25%）；
+- 位置：**原版快捷栏那条底带**（底部居中、贴底 2px），落点由 `GodPanelLayout.place()` 每 tick 按
+  「视口 + yumoai 聊天面板真矩形」算，见下节；垂直只吃约 60px（240 逻辑高的 25%）；
 - 分类：**一行 4 个 tab**（40×12），当前分类描边转金色 `#ffd24a`（报告 §8.2 最后一条）；
 - 能力：一行最多 4 格（40×18，间隔 4px），12 个能力分 4 类翻；
 - 回话：底部一行 9px，成功灰字、失败红字 —— 沙盘里原版聊天层被 `SandboxHud` 关掉了，
@@ -104,6 +109,52 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 按钮上写文字标签而不是图标：报告 §6.1 说原版是手绘像素 sprite，我们这批能力没有对应图标资产，
 现造图标不在本块范围内；9px 短标签（抬高 / 降低 / 铲平 / 撤销 / 建城 / 扩张 / 进攻 /
 放火 / 瘟疫 / 地震 / 旁观 / 落地）在 40×18 里读得清、点得中。
+
+## 落位：快捷栏底带 × 不压 LLM 聊天面板（两条硬约束怎么同时成立）
+
+主人两条要求在这里打架：位置要「原本相当于我的世界快捷栏的位置」，又**不许挡住 LLM 面板**。
+云端档（427×240 逻辑屏）真读数：yumoai 1.1.10 的覆盖层预算把小视口聊天 HUD 压成
+`persistent-micro` **176×22** 钉在 `left:10px; bottom:26px` → 矩形 **(10,192,176,22)**；
+而快捷栏带是 **(123,218,182,22)**。面板自己排出来 184×57，**水平居中于快捷栏的落点
+(121.5,181,184,57) 会压住聊天面板**（实测交集 `(121.5,192.0,64.5,22.0)`），旧的左下角落点
+`(6,177,184,57)` 更是整块盖住（实测交集 `(10.0,192.0,176.0,22.0)`）。
+
+所以落点不能写死在 CSS 里（任何一组坐标只对某一档视口成立），改由 `GodPanelLayout.place()` 算：
+
+1. 首选：**水平居中于原版快捷栏 + 贴底 2px**；
+2. 与聊天面板（外扩 4px 缝）相撞 → **顺移到它右侧**（右缘 + 4）；
+3. 右边塞不下 → 试左侧；左右都塞不下 → 从聊天面板上方过；
+4. 全程夹在视口内。
+
+云端实测落点 **`根rect=(190.0,181.0,184.0,57.0)`**：底边 238（贴底、进快捷栏带），
+左缘 190 = 聊天面板右缘 186 + 4 缝，**与 (10,192,176,22) 严格几何相交 = 0**。
+`GodPanel.applyPlacement()` 每 tick 写 `#god` 的内联 `left` / `bottom`，落点没变就不写（避免每 tick 重排）。
+
+为什么读 yumoai 的文档不算越界：只做 `getElementById("ya-hud-panel").getBoundingClientRect()`
+只读查询，一行样式都不改（`EngineHintGuard` 的红线同款）。单测 `GodPanelLayoutTest` 7 条把
+427×240 / 512×288 / 960×540 等档位的「不越界 + 不相交」扫了一遍。
+
+## 语言：云端拍图必须出中文（一个真缺陷）
+
+**缺陷**：`visual.yml` 有 `lang` 输入并把语言当**第一个场景参数**传（`:62`，注释写着「场景自己重启客户端切语言」），
+但 `god-panel.sh` 当时**完全没解析脚本级参数**（`$1` 全是函数内参数），所以 **lang 被静默丢掉、
+客户端一直跑 `en_us`** —— 主人看我们的面板截图，标签全是 Terrain/Civ/Disaster/Raise。
+
+**现在的做法**（照 `eventlog-i18n.sh` 的口径，但省掉一次重启）：
+
+1. `god-panel.sh` 接住 `$1` 当语言，只认 `en_us | zh_cn`，非法值 `exit 2`（`parse_lang()`）；
+2. 起客户端 B **之前**把 `run-client2/options.txt` 的 `lang:` 行改掉（有就 `sed` 替换、没有就追加，
+   `set_options_lang()`）——客户端由本场景自己 `gradlew runClient2` 起，所以「改完再起」就等于
+   「改完重启」，不像 `eventlog-i18n` 那样客户端已经被 workflow 起好、必须杀一次；
+3. `visual.yml` 的 `lang` 默认值 `en_us` → **`zh_cn`**，仍可 `-f lang=en_us`；
+4. 场景里 `lang_selftest()` 跑三遍读数，判据据此断「两种取值都认、非法值报错」。
+
+**文案怎么读出来**：面板标签是页面里的静态 `<translation>` 元素，AUI 1.3.2 的 `getTextContent()`
+只回**键**（翻译在排版时才替换，没有可读的 DOM 文本端点 —— `PlacementConfirmHud` 里同一条坑）。
+所以 `GodPanel.rectDebug()` 把 DOM 里的键交给 `HudText.tr()`（= `Component.translatable().getString()`，
+与 AUI 排版用同一份语言表）解析一次，读数形如
+`语言=zh_cn 文案=[worldbox.god.group.terrain=地形/…view=视角 | sculpt_raise=抬高/…sculpt_undo=撤销]`。
+G514c 就断这一行里**同时有「=地形」「=抬高」且没有「=Terrain」**。
 
 ## 交互与坐标（踩过的坑）
 
@@ -120,19 +171,23 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 
 本机零 JVM：编译 / 单测 / GameTest / 拍图全部在 GitHub Actions 上跑。
 
-### 一、编译 + 单测（PR #90 的 build job）
+### 一、编译 + 单测（PR #90 的 build job，head `7d21fdf`）
 
-run **48654695993**，job `build` **pass**（58 s），`712 tests completed`，其中本次新增：
-`GodActionKindTest`（6 条：协议值稳定唯一 / 认不出的值返回 null / 按钮 id 由常量名推出且不撞 /
-四个分类都有内容 / 只有下令类要城 / 每个分类 ≤ 4 格）、`GodTargetTest`（5 条：选最近别国城 /
-排除自己 / 没有别国城返回 null / 空入参不炸 / 等距平局结果确定）。
+run **48674361959**，job `build` **pass**（1 m 3 s）：`> Task :testClasses`、`> Task :test` 均通过，
+`BUILD SUCCESSFUL in 1m 3s`。（Gradle 默认不打印用例条数，这一跑没有 `N tests completed` 那一行，
+所以不编条数；G513 记的 712 条是上一跑的读数，本单只加了 `GodPanelLayoutTest` 7 条。）
+
+新增单测 `GodPanelLayoutTest`（7 条）：427×240 下 184×57 与聊天面板 `(10,192,176,22)` 算出
+`(190,181,184,57)` 且交集为空；无聊天面板时居中于快捷栏；宽视口照旧居中；左右都塞不下时改从上方过；
+常见视口扫一遍不越界；严格相交口径（贴边不算、重叠 0.1px 算）。
 
 ### 二、GameTest 两档（同一个 run 的 game-test job）
 
-job `game-test` **pass**（9 m 56 s），两档都是 `All 114 required tests passed :)`：
-`GameTest sandbox.size=512`（2 m 交卷）与 `GameTest sandbox.size=1024`（5 m）。
+job `game-test` **pass**（8 m 23 s），两档都是 `All 114 required tests passed :)`：
+`PASS 行数：71`、`GameTest sandbox.size=512`（`BUILD SUCCESSFUL in 2m 34s`）与
+`GameTest sandbox.size=1024`（`BUILD SUCCESSFUL in 5m 55s`）。
 
-新增用例 **`g509` / `GodDisasterGameTest.godPanelActionsReachTheWorld`**：走
+用例 **`g509` / `GodDisasterGameTest.godPanelActionsReachTheWorld`**：走
 `GodActionService.apply(...)` —— **和面板按钮完全同一个服务端入口**。实测读数：
 
 | 读数 | 512 沙盘 | 1024 沙盘 |
@@ -143,12 +198,11 @@ job `game-test` **pass**（9 m 56 s），两档都是 `All 114 required tests pa
 | 认不出的协议值 | `不认识的上帝动作：sculpt.explode` | 同 |
 | 没选城就点「扩张」 | `先左键点选一座城，再点「扩张」` | 同 |
 
-### 三、云端画面（visual.yml，run 48654719000，**success**，8 m 45 s）
+### 三、云端画面（visual.yml，run 48674379852，**success**，5 m 51 s）
 
 场景 `worldbox/god-panel`，判据 `worldbox/god-panel-gate.sh`，
-prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`。
-**判据 19 条全 PASS / 0 FAIL / 0 SKIP**（原文见
-`docs/debug_shots/god-panel/god-panel-gate-assertions.txt`）。
+prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`，`-f lang=zh_cn`。
+**判据 24 条全 PASS / 0 FAIL / 0 SKIP**（原文见 artifact 的 `god-panel-gate-assertions.txt`）。
 
 为什么要专用服务端：单机单人机的房主**永远**有 op（`IntegratedServer` 的 owner 判定），
 而且集成服上 `/op` / `/deop` 根本没注册（云端实测回 `Unknown or incomplete command: op Dev`）——
@@ -158,13 +212,37 @@ prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`。
 
 | 图 | 路径 | 这一张证明什么 |
 |---|---|---|
-| ① 有权限 | `docs/debug_shots/god-panel/god-panel-allowed.png` | 沙盘里有上帝权限时面板**常驻**在左下角：4 个分类 tab + 当前分类 4 个能力按钮 + 回话行都在（同帧读数 `上帝面板 来源=AUI 根rect=(6.0,177.0,184.0,57.0)`，4 个 tab / 4 个能力按钮都有命中框） |
-| ① 特写 | `docs/debug_shots/god-panel/closeup-god-panel-allowed.png` | 上面那张裁左下角面板再放大 3 倍（裁自设备像素 `12,354,368,114`），看清分类与按钮文字，不用眯眼 |
-| ② 没权限 | `docs/debug_shots/god-panel/god-panel-denied.png` | `/deop Alex` 之后**同一机位**（相机一行没动）面板整块消失：同帧读数 `上帝面板 来源=无 根rect=(无)`，日志 `上帝面板已拆下` 1 条，拆掉之后新命中框 0 条 —— 不是画了一块空板子 |
-| ③ 真的放出灾 | `docs/debug_shots/god-panel/god-panel-fire.png` | 点面板「灾害 → 放火」之后世界里真的有火：产品回执 `god panel disaster.fire → ok=true 火放起来了：圆心(32,32) 半径6 → 点着 109 格`，`DisasterService` 自己那条 `disaster fire: … 点着 109 格` 也在 |
+| ① 有权限 | `docs/debug_shots/god-panel/god-panel-allowed.png` | 沙盘里有上帝权限时面板**常驻在快捷栏那条底带**：4 个分类 tab + 当前分类 4 个能力按钮 + 回话行都在，标签是中文（同帧读数 `根rect=(190.0,181.0,184.0,57.0) 快捷栏=(123,218,182,22) LLM面板=(10,192,176,22) 相交=0 语言=zh_cn`；图 122204 B、`unique=1349 nonblack=1.0000`） |
+| ① 特写 | `docs/debug_shots/god-panel/closeup-god-panel-allowed.png` | 上面那张按面板根矩形裁下来再放大 3 倍（21236 B），看清中文分类与按钮文字，不用眯眼 |
+| ② 没权限 | `docs/debug_shots/god-panel/god-panel-denied.png` | `/deop Alex` 之后**同一机位**（相机一行没动）面板整块消失：同帧读数 `上帝面板 来源=无 根rect=(无)`，日志 `上帝面板已拆下` 1 条，拆掉之后新命中框 0 条 —— 不是画了一块空板子（图 488066 B、`unique=12635`） |
+| ③ 真的放出灾 | `docs/debug_shots/god-panel/god-panel-fire.png` | 点快捷栏位置上那块面板的「灾害 → 放火」之后世界里真的有火：产品回执 `god panel disaster.fire → ok=true 火放起来了：圆心(40,24) 半径6 → 点着 110 格`，`DisasterService` 自己那条也在（图 591486 B、`unique=15991`） |
 
-对应判据编号（GATES.md）：G509 常驻显示、G510 没权限不显示、G511 点一下真放灾、G512 三图 + 特写。
-图只存盘不回看；观感归人眼，判据只读 DOM 读数与日志。
+对应判据编号（GATES.md）：G509 常驻显示、G510 没权限不显示、G511 点一下真放灾、G512 三图 + 特写、
+**G514 文案是真中文、G515 落在快捷栏带且不压 LLM 面板**。图只存盘不回看；观感归人眼，判据只读读数与日志。
+
+### 四、这一轮两条新判据的原文读数（run 48674379852）
+
+```
+PASS G514a 客户端 B 的 options.txt 语言行 = 请求的语言（  run-client2/options.txt lang 行：lang:zh_cn）
+PASS G514b 客户端真的用 zh_cn 起的（RECT-BEGIN 里 lang=zh_cn）
+PASS G514c 面板文案解析成中文（worldbox.god.group.terrain=地形/worldbox.god.group.civ=文明/
+        worldbox.god.group.disaster=灾害/worldbox.god.group.view=视角 | worldbox.god.action.sculpt_raise=抬高/
+        worldbox.god.action.sculpt_lower=降低/worldbox.god.action.sculpt_flatten=铲平/worldbox.god.action.sculpt_undo=撤销）
+PASS G514d 语言参数只认 en_us / zh_cn，非法值报错退出（en_us 与 zh_cn 仍都可用）
+PASS G515a 面板贴底（底边 238.0 ≤ 视口高 240，留白 ≤ 4px）
+PASS G515b 面板进了原版快捷栏那条底带（底边 238.0 ≥ 快捷栏顶边 218）
+PASS G515c 面板横向在视口内（左 190.0 ≥ 0、右 374.0 ≤ 427）
+PASS G515d 与 LLM 面板严格几何不相交（  A 段相交判定：面板根rect=(190.0,181.0,184.0,57.0) ∩
+        LLM面板=(10.0,192.0,176.0,22.0) → 相交=0 交集=空）
+PASS G515e 聊天面板矩形有原文读数（  A 段 LLM 面板矩形（探针 el=#ya-hud-panel）：(10.0,192.0,176.0,22.0)）
+```
+
+参数自检三行（同一次 run 的 readings）：`语言参数自检：en_us → 接受（认成 en_us）` /
+`zh_cn → 接受（认成 zh_cn）` / `xx_yy → 拒绝（退出码 2）`。
+
+**落点反证**（本地纯 bash 跑同一段 `rect_intersect`，不起 JVM）：旧落点 `(6,177,184,57)` 与聊天面板
+→ `相交=1 交集=(10.0,192.0,176.0,22.0)`；居中落点 `(121.5,181,184,57)` → `相交=1 交集=(121.5,192.0,64.5,22.0)`；
+新落点 `(190,181,184,57)` → `相交=0 交集=空`。这就是「居中会压住聊天面板、所以必须顺移」的量化证据。
 
 ### 四、这一轮踩到并修掉的真问题（不是凑绿）
 
@@ -175,6 +253,10 @@ prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`。
 | 垂直俯视那片草地 `unique=494`，被有效帧判据拦下 | 机位正对一片平色草地，颜色种类不够 | A/B 机位改成 130 高、俯角 55°、偏航 20°（`unique=1794`），放火前再垂直对准那座城 |
 | 云端 tap 点面板没反应 | 脚手架 `/api/input/tap` 的注入槽是**单例**，被 `PlacementInjectHook` 占着 | 在 `PlacementInjectHook.click` 里串一层：放置确认没吃掉时再交给 `GodPanel.tap` |
 | 单测 5 条全红 | `setSettleMinDistance(8)` 被 `SandboxSim` 的硬校验（16~512）拒了 | 改 16，坐标按 ≥40 格重摆 |
+| 面板截图标签全是 Terrain/Civ/Disaster/Raise | `visual.yml` 把 `lang` 当第一个场景参数传，但 `god-panel.sh` 一行脚本级参数都没解析 → **参数被静默丢掉**，客户端一直 `en_us` | 场景接住 `$1` 当语言（只认 `en_us/zh_cn`，非法 `exit 2`），起客户端前写 `run-client2/options.txt` 的 `lang:` 行；`visual.yml` 默认值改 `zh_cn` |
+| 面板读数里的 `文案` 打出 `worldbox.god.group.terrain` 这种键 | AUI 1.3.2 的 `getTextContent()` 对 `<translation>` 只回键（翻译在排版时才替换，没有可读的 DOM 文本端点） | 读数改打「键=当前语言解析结果」（`HudText.tr`），判据据此断中文 |
+| G514c 连续两跑都红、文案取到空串 | 判据脚本自己的 bug：`sed` 的分组写成 `(.*)` 没转义，BRE 里那是字面括号，`\1` 报 `invalid reference` | 改成 `\(.*\)`；用上一跑的真 readings 本地复跑抽取校验 |
+| 旧落点挡住 LLM 面板 | 面板贴左下角，yumoai 聊天 HUD 面板在小视口被压成 176×22 钉在 `left:10;bottom:26` | 落点改运行时算：居中于快捷栏，撞上就顺移到它右侧（交集实测从 `(10,192,176,22)` 收到 0） |
 
 ## 未做 / 留给下一块
 
