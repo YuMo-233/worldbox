@@ -12,20 +12,32 @@
   - POST /v1/messages/count_tokens → 估算 token 数
 
 剧本（按请求内容挑，不看调用次数，回放稳定）：
-  1. 请求里带 image 块 → 照片回复，并把照片附带的坐标/天数/速度/城名回显出来
+  1. 拍照轮（带 image 块，或系统提示词里有「本轮是拍照轮」）→ 照片回复，并把坐标/天数/
+     速度/城名回显出来。为什么两种都认：云端桩引擎没有视觉能力（客户端日志
+     `视觉能力：NO`），yumoai 会把 image 块降级掉，只剩拍照轮的 header；本门禁要判的是
+     **世界信息源给的取景坐标进没进系统提示词**，不该被视觉能力卡住。
   2. 最后一条 user 消息里已有 tool_result → 收尾文字（只看最后一条：更早轮次的旧结果
      不能再触发，否则「先问世界再出计划」的第二轮会被收尾文字抢走）
-  3. 最后一条 user 文字里有「计划/规划/安排/plan」且 tools 里有 submit_plan → submit_plan
-  4. tools 非空且还没有 tool_result → 一次 query_world 工具调用
-  5. 其余 → 普通中文文字；文字里有标点的「我想说的是这里」，回标点应答
+  3. 最后一条 user 文字里在问「看哪/在哪」→ 把系统提示词里的光标世界点回显出来
+  4. 最后一条 user 文字里有「计划/规划/安排/plan」且 tools 里有 submit_plan → submit_plan
+  5. tools 非空且还没有 tool_result → 一次 query_world 工具调用
+  6. 其余 → 普通中文文字；文字里有标点的「我想说的是这里」，回标点应答
+
+读数从两处取：玩家这条消息（`#ya-input` 里写的话）**和系统提示词**。玩法模组注册的
+ContextSource（worldbox 的 `worldbox.world` / `worldbox.advisor`）把坐标、天数、速度、
+镜头视角都拼在系统提示词里，只看 user 文本会读不到。
 
 每次请求都把 image 块个数、各自字节数、请求体字节数、这一轮回的剧本追加进 STUB_MODEL_LOG
 （默认脚本同目录 stub-model.log），给两类门禁当读数：
   - `body_bytes` / `status`：连发照片的「图上去了没有、请求体多大」
   - `reply=`：界面截图场景等「这一轮回的是文字还是哪个工具调用」
+  - `context day_hits= src_day_hits= src_speed_hits= photo_turn= photo_header= chat_header=
+    aim= src_aim= src_cursor= view= sys_coord=`：
+    系统提示词里那几段世界信息长什么样（天数有没有被两份来源各写一遍、拍照轮的取景坐标
+    进没进去），门禁不用看像素就能断言。`src_*` 只数世界信息源自己那一段（从它的段标题截到
+    下一个空行），整份 `day_hits` 会掺参谋的事件行「[第 N 天] …」，不能拿它判「重复了没」。
 照片回复里回显的坐标/天数/速度/城名也进同一份日志（`photo coord= day= speed= city=`），
-带标点预填的发言进 `pin coord= day= speed= city=`，门禁不用看像素就能断言
-「照片信息真的到了模型」「坐标和城名真的发出去了」。
+带标点预填的发言进 `pin coord= day= speed= city=`。
 """
 
 import base64
@@ -54,13 +66,17 @@ PLAN = {
 
 PLAN_WORDS = ("计划", "规划", "安排", "plan")
 PIN_MARK = "我想说的是这里"
+LOOK_WORDS = ("我在看哪", "我在这哪", "看哪", "看着哪", "在哪")
+LOOK_REPLY = "镜头这会儿对着"
+# 拍照之后再问一次用这套：开场白不同，门禁才能分清是这一轮的回话而不是上一轮那条
+LOOK_AGAIN_WORDS = ("拍完", "现在看哪", "还看哪", "拍到了哪")
+LOOK_AGAIN_REPLY = "照片拍完了，镜头这会儿还在"
 
-# worldbox 的 PhotoShot.extraContext() / PinLocator 会把这些话送进模型：
+# 世界信息（玩法模组注册的 ContextSource）会把这些话送进系统提示词，也可能出现在玩家消息里：
 #   "- 光标世界点：沙盘平面格 (495, 512)，地表 y=64"
-#   "- 光标世界点：方块坐标 (495, 63, 512)"
-#   "- 我的政体：城1"
-#   "[照片] 已发送（第 138 天 · 3 倍速 · 沙盘视角 · 坐标 495, 512）"
-#   "（坐标 495, 512，在「城1」附近）我想说的是这里："
+#   "- 取景坐标：方块坐标 (495, 63, 512)"
+#   "- 视角：沙盘视角" / "- 我的政体：#1「青国」"
+#   "本轮是拍照轮，玩家刚拍了一张截图，取景是沙盘平面格 (495, 512)，地表 y=64"
 GRID_RE = re.compile(r"沙盘平面格 \((-?\d+), (-?\d+)\)")
 BLOCK_RE = re.compile(r"方块坐标 \((-?\d+), (-?\d+), (-?\d+)\)")
 COORD_RE = re.compile(r"坐标 (-?\d+), (-?\d+)")
@@ -68,6 +84,16 @@ DAY_RE = re.compile(r"第 (\d+) 天")
 SPEED_RE = re.compile(r"(\d+) 倍速")
 POLITY_RE = re.compile(r"我的政体[：:]\s*(.+)")
 NEAR_RE = re.compile(r"在「([^」]+)」附近")
+VIEW_RE = re.compile(r"视角[：:]\s*([^\n，,。]+)")
+AIM_RE = re.compile(r"取景是([^\n]+)")
+# 世界信息源自己那两行：拍照轮写「- 取景坐标：…」，普通轮写「- 光标世界点：…」
+SOURCE_LINE_RE = re.compile(r"(取景坐标|光标世界点)[：:]\s*([^\n]+)")
+
+# 拍照轮的 header 与两份世界信息源的标题（worldbox 的 WorldInfoSource）：门禁靠它们判
+# 「普通轮没混进拍照字样」「拍照轮的取景坐标真进了系统提示词」。
+PHOTO_TURN_MARK = "本轮是拍照轮"
+PHOTO_HEADER = "本次取景（worldbox.world）"
+CHAT_HEADER = "当前镜头与选中（worldbox.world）"
 
 
 def log_line(text):
@@ -96,6 +122,18 @@ def last_user(messages):
 def user_text(messages):
     parts = []
     for block in last_user(messages):
+        if isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text") or "")
+    return "\n".join(parts)
+
+
+def system_text(body):
+    """系统提示词：Anthropic 协议里可以是字符串，也可以是 text 块列表。"""
+    system = (body or {}).get("system")
+    if isinstance(system, str):
+        return system
+    parts = []
+    for block in blocks_of(system or ""):
         if isinstance(block, dict) and block.get("type") == "text":
             parts.append(block.get("text") or "")
     return "\n".join(parts)
@@ -134,7 +172,7 @@ def tool_names(tools):
 
 
 def readout(text):
-    """从玩家消息里抠出坐标/天数/速度/城名，给门禁当读数。"""
+    """从一段文本里抠出坐标/天数/速度/城名/视角，给门禁当读数。"""
     coord = ""
     grid = GRID_RE.search(text or "")
     block = BLOCK_RE.search(text or "")
@@ -154,7 +192,10 @@ def readout(text):
         city = near.group(1)
     elif polity:
         city = (polity.group(1) or "").strip()
-    return {"coord": coord, "day": day, "speed": speed, "city": city}
+        if city in ("无", "-", "没有"):
+            city = ""
+    view = (VIEW_RE.search(text or "") or [None, ""])[1]
+    return {"coord": coord, "day": day, "speed": speed, "city": city, "view": view}
 
 
 def readout_line(prefix, info):
@@ -163,8 +204,39 @@ def readout_line(prefix, info):
 
 
 def photo_reply(text):
+    """照片回复：把这一轮真收到的坐标/天数/速度/城名回显出来。
+
+    {@code text} 由调用方拼好（玩家的话 + 系统提示词），因为取景坐标走的是
+    ContextSource → 系统提示词，不在玩家消息里。
+    """
     info = readout(text)
     bits = []
+    if info["coord"]:
+        bits.append("坐标 " + info["coord"])
+    if info["day"]:
+        bits.append("第 " + info["day"] + " 天")
+    if info["speed"]:
+        bits.append(info["speed"] + " 倍速")
+    if info["view"]:
+        bits.append(info["view"])
+    if info["city"]:
+        bits.append("「" + info["city"] + "」")
+    if bits:
+        return PHOTO_REPLY + " 你给的是" + "、".join(bits) + "。"
+    return PHOTO_REPLY
+
+
+def look_reply(text, head=None):
+    """「我在看哪」的答复：把系统提示词里的光标世界点回显出来（门禁靠它判信息到没到）。
+
+    {@code head} 换成另一句开场白：拍照之后再问一次时用它，门禁才能靠**开场白**分清
+    是哪一轮的回话（聊天记录里前一轮的同款回话还在，光等关键词会立刻命中旧的那条）。
+    """
+    lead = head or LOOK_REPLY
+    info = readout(text)
+    bits = []
+    if info["view"]:
+        bits.append(info["view"])
     if info["coord"]:
         bits.append("坐标 " + info["coord"])
     if info["day"]:
@@ -174,8 +246,53 @@ def photo_reply(text):
     if info["city"]:
         bits.append("「" + info["city"] + "」")
     if bits:
-        return PHOTO_REPLY + " 你给的是" + "、".join(bits) + "。"
-    return PHOTO_REPLY
+        return lead + "：" + "、".join(bits) + "。"
+    return lead + "一片没算出来的地方，先给我坐标。"
+
+
+def section_of(sys_text, header):
+    """系统提示词里某一份来源那一段：从它的标题到下一个空行为止。"""
+    idx = sys_text.find(header)
+    if idx < 0:
+        return ""
+    rest = sys_text[idx + len(header):]
+    end = rest.find("\n\n")
+    return rest if end < 0 else rest[:end]
+
+
+def context_line(body):
+    """系统提示词里那几段世界信息长什么样 —— 给门禁当读数，不看像素。
+
+    读数含义（门禁 G191 组就断言这几个键）：
+      day_hits       系统提示词里「第 N 天」出现几次（参谋局势段与事件行都会算，只做参考）
+      src_day_hits   世界信息源**自己那一段**里「第 N 天」出现几次（必须 0：天数只由参谋那份写）
+      src_speed_hits 同上，「速度 xN / N 倍速」出现几次（必须 0）
+      photo_turn     有没有拍照轮的 header
+      photo_header   拍照那一份世界信息源的标题在不在
+      chat_header    普通轮那一份世界信息源的标题在不在
+      aim            拍照轮 header 里写的取景（PhotoAim.text()）
+      src_aim        世界信息源自己那行「- 取景坐标：…」
+      src_cursor     世界信息源自己那行「- 光标世界点：…」
+      sys_coord      系统提示词里第一个坐标
+    """
+    sys_text = system_text(body)
+    info = readout(sys_text)
+    aim = AIM_RE.search(sys_text)
+    src = {}
+    for match in SOURCE_LINE_RE.finditer(sys_text):
+        key = "aim" if match.group(1) == "取景坐标" else "cursor"
+        src.setdefault(key, readout(match.group(2))["coord"] or "-")
+    section = section_of(sys_text, PHOTO_HEADER) + "\n" + section_of(sys_text, CHAT_HEADER)
+    return ("context day_hits={} src_day_hits={} src_speed_hits={} photo_turn={} photo_header={} chat_header={} "
+            "aim={} src_aim={} src_cursor={} view={} sys_coord={} grid_hits={} sys_bytes={}").format(
+        len(DAY_RE.findall(sys_text)),
+        len(DAY_RE.findall(section)), len(SPEED_RE.findall(section)),
+        int(PHOTO_TURN_MARK in sys_text),
+        int(PHOTO_HEADER in sys_text), int(CHAT_HEADER in sys_text),
+        (aim.group(1).strip() if aim else "-") or "-",
+        src.get("aim", "-"), src.get("cursor", "-"),
+        info["view"] or "-", info["coord"] or "-",
+        len(GRID_RE.findall(sys_text)), len(sys_text))
 
 
 def pick_blocks(body):
@@ -183,12 +300,21 @@ def pick_blocks(body):
     messages = body.get("messages") or []
     tools = tool_names(body.get("tools"))
     text = user_text(messages)
-    if image_blocks(messages):
-        # 带图就回照片回复（回显坐标/天数/速度/城名）；这一轮有没有 tool_result 都不影响，
-        # 免得照片过了一次工具调用之后再被收尾文字顶掉。
-        return [("text", photo_reply(text))]
+    sys_text = system_text(body)
+    if image_blocks(messages) or PHOTO_TURN_MARK in sys_text:
+        # 带图、或系统提示词里明说「本轮是拍照轮」就回照片回复（回显坐标/天数/速度/城名）；
+        # 这一轮有没有 tool_result 都不影响，免得照片过了一次工具调用之后再被收尾文字顶掉。
+        # 取景坐标在系统提示词里，两处一起给。没视觉能力时 image 块会被 yumoai 降级掉，
+        # 只剩这个 header —— 所以两种信号都认。
+        return [("text", photo_reply(text + "\n" + sys_text))]
     if has_tool_result(messages):
         return [("text", TEXT_REPLY)]
+    if any(word in text for word in LOOK_AGAIN_WORDS):
+        # 拍完照再问一次：内容与第一次一样，开场白换成 LOOK_AGAIN_REPLY 方便门禁认轮次
+        return [("text", look_reply(text + "\n" + sys_text, LOOK_AGAIN_REPLY))]
+    if any(word in text for word in LOOK_WORDS):
+        # 「我在看哪」：直接照着世界信息回答，别去调工具（玩家的问法不产生工具调用）。
+        return [("text", look_reply(text + "\n" + sys_text))]
     if "submit_plan" in tools and any(word in text.lower() for word in PLAN_WORDS):
         return [("tool_use", ("submit_plan", PLAN))]
     if tools:
@@ -308,8 +434,9 @@ class Handler(BaseHTTPRequestHandler):
             ",".join(str(size) for size in images) or "-", request_bytes,
             ",".join(kind for kind, _ in blocks),
             ",".join(payload[0] if kind == "tool_use" else "text" for kind, payload in blocks)))
+        log_line(context_line(body))
         if images:
-            log_line(readout_line("photo", readout(text)))
+            log_line(readout_line("photo", readout(text + "\n" + system_text(body))))
         elif PIN_MARK in text:
             log_line(readout_line("pin", readout(text)))
 

@@ -166,10 +166,16 @@ public final class AdvisorContext {
      * 一句「你还没有自己的王国」、各国一行、最近事件 —— 查询够了，写操作仍由服务端
      * {@code AiActionService} 的 phase 校验挡住（沙盘不是对局）。</p>
      *
+     * <p>天数/速度/阶段同样照实给（与 {@link #render} 首行同一句）：沙盘里旁观的玩家没有
+     * 自己的王国，照片又不再自带世界信息，这条上下文就是模型唯一能看到天数的渠道。</p>
+     *
      * <p>没有「我的城 / 在外军队 / 各国态度」三块：这些都要先有自己才能算，编不出来也不编。</p>
      */
     private static String renderNoPolity(SimSnapshot snapshot, EventText resolver) {
         List<String> lines = new ArrayList<>();
+
+        lines.add("第 " + snapshot.day() + " 天，速度 x" + snapshot.speed()
+                + "，阶段 " + SimSnapshot.phaseName(snapshot.phase()));
 
         List<CityInfo> allCities = snapshot.cities();
         lines.add("世界：共 " + allCities.size() + " 座城、" + sumPopulation(allCities) + " 人、"

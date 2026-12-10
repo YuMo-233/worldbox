@@ -4,15 +4,15 @@
 
 只在**真客户端**上跑：界面用 ApricityUI 自带外部调试服务器点（它按元素 rect 中心
 合成 mousemove/mousedown/mouseup，绕开 GLFW 光标），世界里的左右键用**真实系统鼠标**
-（PhotoPinClient 只认 NeoForge 的 MouseButton 事件，脚手架 AI 态的世界点击不发事件），
+（yumoai 拍照模式只认 NeoForge 的 MouseButton 事件，脚手架 AI 态的世界点击不发事件），
 画面一律 `/api/screen/shot` 取真机帧。脚本不回看图片，只报路径、字节数与 PNG 尺寸。
 
 用法（客户端已起、已进沙盘世界）：
 
     python tools/g264_photo_shots.py --port 25603 --out docs/debug_shots/photo all
 
-分步排查时一截一截来：open-chat / shot 01 / photo-mode / shot 02 / shoot / shot 03 /
-pin-mode / pin / shot 04。参数 `--tag` 换文件名后缀。
+分步排查时一截一截来：open-chat / shot 01 / photo-mode / shot 02 / shoot / shot 03。
+参数 `--tag` 换文件名后缀。
 """
 import argparse
 import ctypes
@@ -49,9 +49,8 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_ABSOLUTE = 0x8000
 
-# 注入用按钮 id（worldbox 注入到 yumoai 聊天输入行里的两个按钮）
-PIN_BUTTON_ID = "wb-pin-button"
-PHOTO_BUTTON_ID = "wb-photo-button"
+# 聊天屏里的控件 id（拍照按钮是 yumoai 自带的 `#ya-photo`，item 191 起 worldbox 不再注入）
+PHOTO_BUTTON_ID = "ya-photo"
 CHAT_SEND_ID = "ya-send"
 CHAT_INPUT_ID = "ya-input"
 
@@ -380,10 +379,10 @@ def step_open_chat(args):
 
 def check_buttons():
     boxes = {}
-    for bid in (PIN_BUTTON_ID, PHOTO_BUTTON_ID, CHAT_SEND_ID, CHAT_INPUT_ID):
+    for bid in (CHAT_INPUT_ID, CHAT_SEND_ID, PHOTO_BUTTON_ID):
         node = aui_query("#" + bid)
         if not node:
-            raise SystemExit("聊天屏里没有 #%s（worldbox 注入失败？看游戏日志）" % bid)
+            raise SystemExit("聊天屏里没有 #%s（yumoai 的面板没画好？看游戏日志）" % bid)
         boxes[bid] = aui_box("#" + bid)
     print("按钮盒：%s" % json.dumps(boxes, ensure_ascii=False))
 
@@ -409,7 +408,7 @@ def step_photo_mode(args):
 
 
 def step_shoot(args):
-    """拍照模式里左键：真实鼠标，走 NeoForge 事件，worldbox 自己处理。"""
+    """拍照模式里左键：真实鼠标，走 NeoForge 事件，yumoai 的拍照模式自己处理。"""
     http("/api/control", {"state": "human"})
     x, y = center_gui()
     real_click(x, y)
@@ -431,38 +430,6 @@ def step_shot03(args):
         time.sleep(0.5)
     print("状态行：%s" % (aui_text("#ya-status") or "")[:80])
     shot(args.out, "03-photo-reply%s.png" % args.tag)
-
-
-def step_pin_mode(args):
-    step_open_chat(args)
-    check_buttons()
-    aui_click("#" + PIN_BUTTON_ID)
-    time.sleep(1.0)
-    http("/api/control", {"state": "human"})
-    x, y = center_gui()
-    real_click(x, y)          # 落点
-    time.sleep(0.5)
-    real_click(x, y, right=True)   # 右键退出，坐标句预填进输入框
-    for _ in range(30):
-        if chat_ready():
-            break
-        time.sleep(0.5)
-    before = aui_text("#ya-log") or ""
-    aui_click("#" + CHAT_SEND_ID)
-    for _ in range(40):
-        log = aui_text("#ya-log") or ""
-        if log != before:
-            break
-        time.sleep(0.5)
-    log = aui_text("#ya-log") or ""
-    tail = log[-200:].replace(chr(10), " / ")
-    print("发言后 #ya-log 尾巴：%s" % tail)
-    if "坐标" not in log:
-        print("warn: 聊天记录里没看到「坐标」")
-
-
-def step_shot04(args):
-    shot(args.out, "04-pin%s.png" % args.tag)
 
 
 def step_burst(args):
@@ -496,8 +463,6 @@ STEPS = {
     "shoot": step_shoot,
     "shot02": lambda a: shot(a.out, "02-photo-mode%s.png" % a.tag),
     "shot03": step_shot03,
-    "pin-mode": step_pin_mode,
-    "shot04": step_shot04,
     "burst": step_burst,
 }
 
@@ -518,7 +483,7 @@ def main():
     todo = []
     for name in args.steps:
         if name == "all":
-            todo = ["ensure-world", "shot01", "photo-mode", "shoot", "shot03", "pin-mode", "shot04"]
+            todo = ["ensure-world", "shot01", "photo-mode", "shoot", "shot03"]
             break
         if name == "shot02":
             todo.append("shot02")
