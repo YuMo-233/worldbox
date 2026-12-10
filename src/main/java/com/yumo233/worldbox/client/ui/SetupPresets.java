@@ -35,7 +35,7 @@ public final class SetupPresets {
                     preset("startPopulation", "10", "少"),
                     preset("startPopulation", "20", "标准"),
                     preset("startPopulation", "40", "多"))),
-            new Card("maxGameMinutes", "这局打多久", "到点自动结算，不限可以慢慢打", List.of(
+            new Card("maxGameMinutes", "这局打多久", "到点自动暂停，不限可以慢慢打", List.of(
                     preset("maxGameMinutes", "15", "短局"),
                     preset("maxGameMinutes", "30", "标准"),
                     preset("maxGameMinutes", "60", "长局"),

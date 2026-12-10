@@ -133,7 +133,7 @@
   "worldbox.hud.setup.card.god_tools": "God tools",
   "worldbox.hud.setup.note.world_size": "Small worlds run fast, good for two players",
   "worldbox.hud.setup.note.start_population": "How many people live in each city at the start",
-  "worldbox.hud.setup.note.max_game_minutes": "Settles automatically when time is up; unlimited lets you play on",
+  "worldbox.hud.setup.note.max_game_minutes": "Pauses automatically when time is up; unlimited lets you play on",
   "worldbox.hud.setup.note.global_speed": "How fast time runs; can still change after the match starts",
   "worldbox.hud.setup.note.wild_ai_polities": "Wild tribes roaming the sandbox",
   "worldbox.hud.setup.note.god_tools": "Gives you god tools; host only",
