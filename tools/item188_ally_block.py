@@ -604,27 +604,29 @@ def main():
             if plate_xywh[3] != solo_rect[4]:
                 info("[%s] 牌高 %d → %d（飘带高度应恒定 20 牌面像素）" % (ally_name, solo_rect[4], plate_xywh[3]))
 
-            # ⑧ 像素：凸出定位（按行数分档）+ 格矩形差分 + 连拍噪声
-            if rows <= 1:
-                info("[%s] 块只有 1 行（高 %d ≤ 牌高 %d），嵌在飘带里不凸出，本档不量凸出"
-                     % (ally_name, block_h, PLATE_H))
-            else:
-                try:
-                    ally_img = load_rgb(shots / (ally_name + "-on.png"))
-                    solo_img = load_rgb(shots / (solo_name + "-on.png"))
-                except Exception as exc:
-                    bad("[%s] 读截图失败：%s" % (ally_name, exc), "pixel")
-                    ally_img = solo_img = None
-                if ally_img is not None:
+            # ⑧ 像素：凸出定位按行数分档（1 行不量、≥2 行量上下对称凸出）+ 格矩形差分 + 连拍噪声
+            try:
+                ally_img = load_rgb(shots / (ally_name + "-on.png"))
+                solo_img = load_rgb(shots / (solo_name + "-on.png"))
+            except Exception as exc:
+                bad("[%s] 读截图失败：%s" % (ally_name, exc), "pixel")
+                ally_img = solo_img = None
+            if ally_img is not None:
+                if rows <= 1:
+                    info("[%s] 块只有 1 行（高 %d ≤ 牌高 %d），嵌在飘带里不凸出，本档不量凸出"
+                         % (ally_name, block_h, PLATE_H))
+                else:
                     # 凸出定位：块必然比飘带高，所以**顶行**凸出上沿、**底行**凸出下沿。
-                    # 多行块（n≥3）上下各只有一行凸出，不能拿整块外接矩形去对——
-                    # 顶行可能只有 1 个居中格（n=3），底行才是满宽。
-                    # 同屏别的政体牌也有自己的盟友块凸出 ⇒ 允许额外的凸出段，不判红。
+                    # 多行块上下各只有一行凸出，不能拿整块外接矩形去对——
+                    # 顶行可能不满（余数行居中），底行才是满宽。
+                    # 同屏别的政体牌也有自己的块凸出 ⇒ 允许额外的凸出段，不判红。
                     top_y = min(s[1] for s in slots) if slots else None
                     bot_y = max(s[1] for s in slots) if slots else None
+
                     def row_span(y):
                         xs = [s for s in slots if s[1] == y]
                         return (min(s[0] for s in xs), max(s[0] + s[2] for s in xs)) if xs else (None, None)
+
                     for above in (True, False):
                         runs = protrusion_runs(ally_img, solo_img, plate_xywh, above, ally_img.width)
                         where = "上沿之上" if above else "下沿之下"
@@ -649,24 +651,24 @@ def main():
                             bad("[%s] %s凸出段 %s 与报的%s行位置 %d..%d 对不上（±%d）"
                                 % (ally_name, where, runs, "顶" if above else "底", tl, tr, PROTRUDE_TOL), "protrude")
 
-                    if slots:
-                        union = (min(s[0] for s in slots), min(s[1] for s in slots),
-                                 max(s[0] + s[2] for s in slots) - min(s[0] for s in slots),
-                                 max(s[1] + s[2] for s in slots) - min(s[1] for s in slots))
-                        stats = crop_stats(ally_img, solo_img, union)
-                        pair_out["cell_vs_solo"] = stats
-                        measured["pixel"] += 1
-                        if stats and stats["changed_ratio"] >= MIN_CHANGED and stats["mean_abs"] >= MIN_MEAN_ABS:
-                            ok("[%s] 块矩形像素差分达标：changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
-                               % (ally_name, stats["changed_ratio"], MIN_CHANGED, stats["mean_abs"], MIN_MEAN_ABS))
-                        else:
-                            bad("[%s] 块矩形像素差分不够：%s（要 ≥%.2f / ≥%.1f）"
-                                % (ally_name, stats, MIN_CHANGED, MIN_MEAN_ABS), "pixel")
+                if slots:
+                    union = (min(s[0] for s in slots), min(s[1] for s in slots),
+                             max(s[0] + s[2] for s in slots) - min(s[0] for s in slots),
+                             max(s[1] + s[2] for s in slots) - min(s[1] for s in slots))
+                    stats = crop_stats(ally_img, solo_img, union)
+                    pair_out["cell_vs_solo"] = stats
+                    measured["pixel"] += 1
+                    if stats and stats["changed_ratio"] >= MIN_CHANGED and stats["mean_abs"] >= MIN_MEAN_ABS:
+                        ok("[%s] 块矩形像素差分达标：changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
+                           % (ally_name, stats["changed_ratio"], MIN_CHANGED, stats["mean_abs"], MIN_MEAN_ABS))
+                    else:
+                        bad("[%s] 块矩形像素差分不够：%s（要 ≥%.2f / ≥%.1f）"
+                            % (ally_name, stats, MIN_CHANGED, MIN_MEAN_ABS), "pixel")
                     try:
                         dup_img = load_rgb(shots / (ally_name + "-dup.png"))
                     except Exception:
                         dup_img = None
-                    if dup_img is not None and slots:
+                    if dup_img is not None:
                         dup = crop_stats(ally_img, dup_img, union)
                         pair_out["cell_vs_dup"] = dup
                         if dup and dup["changed_ratio"] <= MAX_DUP_CHANGED and dup["mean_abs"] <= MAX_DUP_MEAN:
@@ -674,14 +676,13 @@ def main():
                                % (ally_name, dup["changed_ratio"], dup["mean_abs"], MAX_DUP_CHANGED, MAX_DUP_MEAN))
                         else:
                             bad("[%s] 连拍噪声太高，差分不可信：%s" % (ally_name, dup), "pixel")
-                    # 证据图
-                    try:
-                        pair_out["evidence"] = write_evidence(ally_img, plate_xywh, shots, tag)
-                        info("[%s] 证据图：%s / %s"
-                             % (ally_name, pair_out["evidence"]["plate"], pair_out["evidence"]["zoom6x"]))
-                    except Exception as exc:
-                        info("[%s] 证据图没写成：%s" % (ally_name, exc))
-
+                # 证据图
+                try:
+                    pair_out["evidence"] = write_evidence(ally_img, plate_xywh, shots, tag)
+                    info("[%s] 证据图：%s / %s"
+                         % (ally_name, pair_out["evidence"]["plate"], pair_out["evidence"]["zoom6x"]))
+                except Exception as exc:
+                    info("[%s] 证据图没写成：%s" % (ally_name, exc))
     print("")
     # 「必须真的量到」：没量到 ≠ 达标。旧产物没有这些读数，不能因为「没量到」就显示绿色。
     if measured["anchor"] == 0:
