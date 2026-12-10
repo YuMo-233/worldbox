@@ -775,3 +775,107 @@ run12 证明模型仍不照抄注入的世界行，run13 证明它也不会主�
 - 一次「点确认 → 服务端真的进备战 → 推到 N-1 无开战、推到 N 才开战」的完整绿读数，尚未观测到（run19 的模型四轮全超时，没交计划卡）；
 - 因此 G476~G480 这几条：**云端跑通（G476）已经拿到**（场景/拍图/上传全 success，红的是 gate），
   **G477 拿不到读数**（信封 bug，但产品侧日志证明 RUNNING），**G478~G479 尚未验证**。
+
+## 真开局点确认（run20）：真开局链路全绿，确认链没走到 —— 四轮全被 30 秒读超时掐死
+
+- run：`48445463762`（head `9e062c9`，分支 `YuMo-233/ai-advisor-cloud`），
+  派发：`gh workflow run visual.yml --ref YuMo-233/ai-advisor-cloud -f scene=worldbox/ai-declare-confirm
+  -f prep_script=ci/visual/scenario/worldbox/prep-real-engine.sh
+  -f gate_script=ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh -f seed=20261206 -f timeout_minutes=90`。
+- 场景/拍图/停客户端/上传四步全 success，红的只有判据：**gate PASS 9 / FAIL 11**，场景总用时 978 s，失败步骤 3。
+- 一句话结论：**真开局、声望门槛、真引擎三件都验成了；「模型交计划卡 → 玩家点执行 → 服务端进备战」这一段没验到**，
+  断在模型侧——本 runner 上四次请求（热身 + 3 次宣战重发）**全部在 30.0 秒被客户端的本地读超时取消**，
+  模型一句话都没吐出来，`submit_plan` 零新增，没有计划卡，于是点确认、公告、开战日行为验证、两张图全部无从谈起。
+
+### 判据逐条（run20 的 `ai-declare-confirm-gate.txt`）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| A1 真引擎 | `启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/qwen3.5-4b-instruct-Q4_K_M.gguf …`；引擎日志 `model loaded`；stub-model 0 命中 | PASS |
+| A2 真开局 | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`；`game status：阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 选点进度：已选 1/1（还剩 0 人） 王国：4 个（野生 AI 3 个）` | PASS |
+| A3 声望门槛 | `玩家王国声望读数：52`、`宣战前读数：第 52 天，声望 52`；`sim tick: 推进 50 天 → 第52天（城13座，军0支，耗时 9 ms）`，**一次就够、零补推** | PASS |
+| A4 计划卡 + 点确认 | `计划节点出现 | no`、`点确认方式 | 没有计划卡，跳过点确认`、`点确认后「计划已确认」行数 | 0` | FAIL |
+| A5 服务端进备战 | `宣战公告 | （没有宣战公告）`、`公告 K（备战天数） | 未知` | FAIL |
+| A6 两张图 | 01 / 02 都没生成 | FAIL |
+
+落子：`落子成功：540 512`，日志
+`[worldbox] 投部落成功：Dev → 王国 #1「Dev」城 #1「Dev的城」立起来了 @512,512 人口 60；铺了 2660 格（已投 1 人）`
+（`512 512` 正中格被 `sinkStep` 拦掉，`place-confirm.sh` 那套螺旋候选第一次成功）。
+
+### 30 秒读超时的硬证据（`shots/llama-server.log` 原文，时间戳是 `时.分.秒.毫秒`）
+
+```
+0.21.318.980 I slot launch_slot_: id  0 | task 10 | processing task, is_child = 0
+0.51.325.004 W srv          stop: cancel task, id_task = 10
+3.13.184.029 I slot      release: id  0 | task 10 | stop processing: n_tokens = 2048, truncated = 0
+3.19.346.614 I slot launch_slot_: id  0 | task 13 | processing task, is_child = 0
+3.49.361.319 W srv          stop: cancel task, id_task = 13
+4.26.112.149 I slot      release: id  0 | task 13 | stop processing: n_tokens = 2827, truncated = 0
+7.34.543.427 I slot launch_slot_: id  0 | task 16 | processing task, is_child = 0
+8.04.553.080 W srv          stop: cancel task, id_task = 16
+8.05.695.060 I slot      release: id  0 | task 16 | stop processing: n_tokens = 3185, truncated = 0
+11.35.722.066 I slot launch_slot_: id  0 | task 19 | processing task, is_child = 0
+11.43.653.122 I slot print_timing: id  0 | task 19 | prompt processing, n_tokens =     86, progress = 1.00, t =   7.93 s / 10.84 tokens per second
+12.05.471.897 I slot print_timing: id  0 | task 19 | n_gen =    100, tg =   4.67 t/s, tg_3s =   4.72 t/s
+12.05.862.275 W srv          stop: cancel task, id_task = 19
+12.05.862.383 I slot      release: id  0 | task 19 | stop processing: n_tokens = 3376, truncated = 0
+```
+
+四次 `launch → cancel` 的间隔分别是 **30.007 / 30.015 / 30.010 / 30.140 秒**，一刀切在 30.0 s 上，
+发起方不是 llama-server 自己（`stop: cancel task` 是 HTTP 客户端断开），对上客户端日志
+`[yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:11434（超时 30 秒）`（01:08:43）之后的
+`[yumoai-ai] 网络错误` 01:09:14 / 01:12:12 / 01:16:27 / 01:20:28，每轮 DOM 气泡都是 `出错了，看下面那条红框。`。
+
+节奏账：本轮预填 **10.84 t/s**、生成 **4.67 t/s**，`-t 2`（`YumoAiRuntime` 拼 `核数/2`，runner 4 vCPU），
+一轮「预填 2–3 k token 上下文 + 生成 100 token」≈ 30 s，正好压在 `YumoAiClient` 给本机节点写死的 30 秒读超时边界上，
+四次全部落在边界外侧。run15 同一条链路能过，是因为那台 runner 预填 ~37 t/s；run14 也是同一症状（3.26–3.58 t/s 生成）。
+
+### 每步用时（读数文件 `ai-declare-confirm-readings.txt`）
+
+| 步骤 | 发出的话（摘要） | 回复 | 用时 |
+|---|---|---|---|
+| 热身 | 一句「随便说句话」类热身 | `出错了，看下面那条红框。` | 56 s（服务端 118 s 后才 release） |
+| 4 宣战(1) | 「现在真开局已经进行中（RUNNING），宣战门槛是 50 声望…调用 send_mail + submit_plan」 | 同上 | 52 s |
+| 4 宣战(2) | 点名工具的硬提示 | 同上 | 52 s |
+| 4 宣战(3) | 同上 | 同上 | 54 s |
+
+`submit_plan` 计数 0 → 0，`send_mail 成功` 0 次。场景按纪律停下（不重试到死），三个 FAIL 步骤如实记进读数。
+
+### 下载 / 模型（run20 job 日志原文）
+
+- 引擎：`https://github.com/ggml-org/llama.cpp/releases/download/b12972/llama-b12972-bin-ubuntu-x64.tar.gz`，
+  23 771 043 B，01:06:34.8 → 01:06:35.1（缓存命中，0.3 s）。
+- 模型：`https://huggingface.co/openresearchtools/Qwen3.5-4B-Instruct-GGUF/resolve/main/qwen3.5-4b-instruct-Q4_K_M.gguf`，
+  2 708 804 384 B（2.52 GiB），01:06:35.4 → 01:06:45.5（10 s）。
+- prep 全段 01:06:27.5 → 01:06:45.5（18 s）；引擎 `model loaded` 用 6.9 s，`n_threads = 2`、`n_ctx_slot = 8192`。
+
+### 本轮 gate 自己的三条假 PASS（已修，别拿 run20 的 gate.txt 当最终判据）
+
+run20 的 gate.txt 里有三条 `[PASS]` 是错的，都不是产品问题，是判据写法问题：
+
+1. `[PASS] 服务端公告：（没有宣战公告）` —— 原判定只拒 `（日志里没有` 这个前缀，场景模板给的是 `（没有宣战公告）`。
+2. `[PASS] 公告 K = 52 天（备战期长度）` —— 原 `k=$(num_in "$(grep -oE '[0-9]+')")` 从整行瞎抓第一个数字，
+   抓到同一行里「公告当天 | 第 52 天」的 52，于是「K 未知」也能先 PASS 再撞 FAIL。
+3. 「点确认之前服务端一条宣战公告都没有」这种 PASS 只在计划卡真的出现过时才有意义，没卡片时那个 0 什么也证明不了。
+
+三条都已改（`grep -qE '没有|未抠出'`、只认 `备战天数） | <数字>` 字段、卡片未出现直接 FAIL），
+自检脚本加 fixture 3 照 run20 现场造（无计划卡、无公告、K/N 未知），**自检 4/4 绿**：
+fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零假 PASS。
+
+### 与门禁 G476~G480 的对应（如实标）
+
+- **G476 云端跑通**：成立。场景、拍图、停客户端、上传产物四步全 success，run 红的原因是判据（gate exit 1）。
+- **G477 选点后 RUNNING**：成立。`对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）` + `game status … 阶段：RUNNING（进行中） 选点进度：已选 1/1`。
+- **G478 计划卡出现且未点时零「计划已确认」**：**不成立**（计划卡没出现，`submit_plan 0 → 0`；「计划已确认」0 行是空的 0，不能当证据）。
+- **G479 点确认后回执 + stance 进备战**：**不成立**（没卡可点，无公告、无 K/N、无开战日行为验证）。
+- **G480 diff 白名单**：成立。本轮只动 `ci/visual/**`（场景、判据、判据自检）与 `docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+
+### 已知限制 / 下一步（不属于本工单范围）
+
+- 本 runner（GitHub 免费 4 vCPU）跑 4B q4 的档位是预填 ~10 t/s、生成 ~4.7 t/s，一轮 30 s 上下；
+  `YumoAiClient` 把本机节点的读超时写死 30 秒，**每次都在边界上赌**——run14/run19/run20 三次红都是它，run15 能过是因为那天 runner 快。
+  要稳，只有两条路：产品侧给本机节点放宽超时或改流式读（run11 那次 37 t/s 也不该靠运气），或者给 CI 换更快的档。
+  本轮按纪律**没有**去改产品代码，也没在本机复现（本机零 JVM）。
+- `/worldbox sim info` 这次一次都没落日志（读数行是 `（日志里没有匹配「模拟 第」的行，HTTP 只回了信封：）`），
+  世界读数靠 `sim tick:` 行兜住；这是 `/worldbox` 指令「只在首次/发起者可见」的老习性，不是本轮改动引入的。
+- 3B/1.5B 档没试（`AI_ADVISOR_MODEL` 可切）；本轮 4B 都卡在超时，换更小的模型只会更慢地调工具，不会解决 30 秒墙。
