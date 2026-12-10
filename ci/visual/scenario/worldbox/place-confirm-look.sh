@@ -183,6 +183,37 @@ overlap() { # ax ay aw ah bx by bw bh → 1 表示相交（边贴边不算）
     'BEGIN{print (ax < bx+bw && bx < ax+aw && ay < by+bh && by < ay+ah) ? 1 : 0}'
 }
 
+# 可选参数 --wide：换成 1536×864 + guiScale 2（GUI 768×432）再重启客户端，之后流程照旧。
+# 默认 options 是 guiScale:0(auto) + 854×480 → GUI 427×240，是「最窄」档；这个档下
+# #eventlog（贴左边、宽吃预算 140~176）与居中的确认框（左缘 = 视口宽/2 − 110）几何上必然相交。
+# 只测窄档等于只测坏档：真机 1920×1080@2 的 GUI 是 960 宽，所以补一档宽窗口作观感对照。
+WIDE=0
+for arg in "$@"; do [ "$arg" = "--wide" ] && WIDE=1; done
+if [ "$WIDE" = 1 ]; then
+  RUN_DIR="${VB_RUN_DIR:-run}"
+  LIBDIR="${VB_LIB_DIR:-$HERE/../..}"
+  echo "== 换窗口 1536×864 + guiScale 2（GUI 768×432），重启客户端 =="
+  mkdir -p "$RUN_DIR"
+  cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
+  grep -E '^(guiScale|overrideWidth|overrideHeight):' "$RUN_DIR/options.txt" | sed 's/^/  options.txt /'
+  # 早窗口尺寸在 fml.toml 的 earlyWindow*，options 的 override* 只管运行期，两个都要写
+  cfg="$RUN_DIR/config/fml.toml"; mkdir -p "$RUN_DIR/config"
+  if [ -f "$cfg" ]; then
+    sed -i -E "s/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = 1536/" "$cfg"
+    sed -i -E "s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = 864/" "$cfg"
+    grep -q '^earlyWindowWidth' "$cfg" || printf 'earlyWindowWidth = 1536\n' >>"$cfg"
+    grep -q '^earlyWindowHeight' "$cfg" || printf 'earlyWindowHeight = 864\n' >>"$cfg"
+  else
+    printf 'earlyWindowWidth = 1536\nearlyWindowHeight = 864\n' >"$cfg"
+  fi
+  unset VB_XVFB_PID   # client.sh stop 会顺着 VB_XVFB_PID 把 Xvfb 一起杀，宽档就没显示器了
+  bash "$LIBDIR/client.sh" stop || true
+  sleep 2
+  bash "$LIBDIR/client.sh" start || echo "  【警告】客户端重启失败" >&2
+  sleep 5
+  note "  宽档重启完成，screen/state=$(vb_get /api/screen/state)"
+fi
+
 echo "== 进世界 seed=$SEED =="
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null
 sleep 12
