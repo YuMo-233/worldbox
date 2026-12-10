@@ -3,9 +3,10 @@
 ## 顶部
 
 > 范围：worldbox 不再自己实现拍照与标点——`client/photo/` 整包（8 个类）与两个云端场景脚本删掉，改为向 yumoai 注册一个上下文来源 `worldbox.world`，每轮（含拍照轮）把视角/坐标/选中/政体喂给模型；拍照轮用 `aimForPhoto()` 给出取景坐标（沙盘/正交=平面格，近景=方块坐标）。
-> 验收：G191-01 ~ G191-08（`GATES.md` 末尾 G485 ~ G492）。
-> 分支：`YuMo-233/item-191-context-source`，PR https://github.com/YuMo-233/worldbox/pull/81，head `a458ed9`。
+> 验收：G191-01 ~ G191-08（`GATES.md` 末尾 G490 ~ G497）。
+> 分支：`YuMo-233/item-191-context-source`，PR https://github.com/YuMo-233/worldbox/pull/81，head `53015b424616217afa5b2c5f09d62687ccc637e4`（rebase 到当时的 origin/master 之后）。
 > 前置：yumoai「拍照成默认能力」（item 189）已合入 yumoai main，merge commit `eeffe44e1bcbdaae2544929b81b63ec662d9b0b7`，`mod_version=1.1.9`。
+> 版本说明：**工单钉的是 1.1.9 / `eeffe44`，开工过程中 master 已随 PR #82 升到 yumoai 1.1.10 / `248270e`**，所以本单没有把 master 降回去，而是 rebase 到 master、版本钉随 master 走。已核对 `248270e` 的 `ContextSource`（`id()` / `textFor(ChatTurn)` / `default PhotoAim aimForPhoto()`）与 `PhotoAim`（`none()` / `block(x,y,z)` / `flat(x,surfaceY,z)` / `text()`）与 1.1.9 一字未变，本单代码不用动。
 
 ## 一句话
 
@@ -56,21 +57,22 @@
 
 ## 跨仓版本钉（G191-06）
 
+工单 §3 的表按当时 master 写的（1.1.9 / `eeffe44`），rebase 之后 master 已是 1.1.10 / `248270e`，故钉 1.1.10。逐条 grep 原文：
+
 ```
-$ git grep -n "1\.1\.9\|YUMOAI_REF:" -- build.gradle .github/workflows/build.yml .github/workflows/visual-spike.yml .github/workflows/visual.yml
-.github/workflows/build.yml:25:  # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.1.9"，靠 mavenLocal() 解析，
-.github/workflows/build.yml:28:  #   eeffe44e1bcbdaae2544929b81b63ec662d9b0b7（gradle.properties mod_version=1.1.9），
-.github/workflows/build.yml:29:  #   和上面坐标 1.1.9 对齐。
-.github/workflows/build.yml:34:  YUMOAI_REF: eeffe44e1bcbdaae2544929b81b63ec662d9b0b7
-.github/workflows/build.yml:88:        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.9/
-.github/workflows/build.yml:135:        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.9/
-.github/workflows/visual-spike.yml:44:  #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.9，和 build.gradle 的依赖坐标对齐）。
-.github/workflows/visual-spike.yml:47:  YUMOAI_REF: eeffe44e1bcbdaae2544929b81b63ec662d9b0b7
-.github/workflows/visual-spike.yml:136:          ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.9/
-build.gradle:229:    implementation "com.yumo233:yumoai:1.1.9"
+$ git grep -n "1\.1\.10\|YUMOAI_REF:" -- build.gradle .github/workflows/build.yml .github/workflows/visual-spike.yml .github/workflows/visual.yml
+.github/workflows/build.yml:25:  # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.1.10"，靠 mavenLocal() 解析，
+.github/workflows/build.yml:28:  #   248270ed098c36877ae560f670dbfe10f29e9978（gradle.properties mod_version=1.1.10），
+.github/workflows/build.yml:29:  #   和上面坐标 1.1.10 对齐。
+.github/workflows/build.yml:34:  YUMOAI_REF: 248270ed098c36877ae560f670dbfe10f29e9978
+.github/workflows/visual-spike.yml:44:  #   ref 钉死 commit（那个 commit 的 mod_version = 1.1.10，和 build.gradle 的依赖坐标对齐）。
+.github/workflows/visual-spike.yml:47:  YUMOAI_REF: 248270ed098c36877ae560f670dbfe10f29e9978
+build.gradle:229:    implementation "com.yumo233:yumoai:1.1.10"
 ```
 
-`build.gradle` 的依赖行本轮在 **229 行**（工单表格写 198 是当时 master 的行号，中间合进来的改动把它往下推了），坐标与表格一致。
+对照工单的表格（工单写 198 行 / 1.1.9 / `eeffe44`），本次实际是：依赖坐标 `229` 行、`1.1.10`、两处 `YUMOAI_REF` 同一 SHA `248270e`。另外 master 的 `build.yml` 已把 m2 校验改成从 `build.gradle` 抠版本（`V=$(grep -m1 -oE …)`），我把 `visual-spike.yml` 也改成同一条抠法——它原来写死 `yumoai/1.1.8/` 那串路径，master 升版时它就是下一个红的；顺带把它的 `YUMOAI_REF` 从旧 SHA `6f656e3` 对齐到 `248270e`（master 上它俩不一致，本单一并修掉）。
+
+判据脚本 `ci/visual/scenario/worldbox/context-source-gate.sh` 的 S5 同步断言：依赖坐标是 `1.1.10`、两个 workflow 的 `YUMOAI_REF` 都是 `248270e`，并额外断言「两个 workflow 的 ref 是同一个 SHA」。
 
 `visual.yml` 不写版本：`ci/visual/scenario/worldbox/prep-yumoai.sh:15` 从 `build.gradle` 抠版本号，唯一事实源在那里——
 
@@ -96,11 +98,11 @@ gh workflow run visual.yml --ref YuMo-233/item-191-context-source \
 
 ### G191-01：build + game-test 全绿
 
-run [48470346687](https://github.com/YuMo-233/worldbox/actions/runs/48470346687)（head `a458ed9`）：`build` success、`game-test` success。
+run [48473481386](https://github.com/YuMo-233/worldbox/actions/runs/48473481386)（head `53015b4`，rebase 后的新 head，yumoai 1.1.10）：`build` success、`game-test` success。
 
 ### G191-02 ~ G191-07：视觉 run 全绿
 
-run [48470359670](https://github.com/YuMo-233/worldbox/actions/runs/48470359670)（head `a458ed9`，artifact `visual-worldbox-244`），25 步全 success，判据 `汇总：PASS 51 / FAIL 0`。分段耗时：环境准备 26.4s / 构建 41.3s / 客户端启动 22.6s / 拍图 96.1s / 收尾 3.2s，一轮 189.5s。
+run [48473607190](https://github.com/YuMo-233/worldbox/actions/runs/48473607190)（head `53015b4`，artifact `visual-worldbox-247`），25 步全 success，判据 `汇总：PASS 52 / FAIL 0`。分段耗时：环境准备 26.2s / 构建 40.1s / 客户端启动 22.4s / 拍图 102.1s / 收尾 3.2s，一轮 193.4s。
 
 | 门禁 | 判据位置 | 实测读数 |
 |---|---|---|
@@ -108,17 +110,17 @@ run [48470359670](https://github.com/YuMo-233/worldbox/actions/runs/48470359670)
 | G191-03 | S2 | `wb-photo-button / wb-pin-button 在 src/、ci/、tools/ 零命中` |
 | G191-04 | S3 | `setContextProvider 在 src/main/java 零命中` |
 | — | S4 | `ci/ 与 tools/ 里没有 photo-pin 字样`（`.github/workflows/` 也查过：`visual.yml` 只有一处描述字符串提脚本名，无矩阵硬列；`visual-spike.yml` 无引用） |
-| G191-06 | S5 | `build.gradle 依赖坐标是 1.1.9（229:implementation"com.yumo233:yumoai:1.1.9"）`；`build.yml YUMOAI_REF 已钉到 ContextSource 那一版（34:YUMOAI_REF:eeffe44…）`；`visual-spike.yml YUMOAI_REF 同步（47:…）` |
-| G191-05 | S6 | `WorldInfoTextTest 有 17 个 @Test`；`单测覆盖了 PhotoAim.block(` / `PhotoAim.flat(` / `PhotoAim.none(` / `text(` / `aim(`；`WorldInfoText 一条 net.minecraft 都不引用`；`注册 id 常量是 worldbox.world` |
-| G191-07 | R1 | `[worldbox] 世界信息源已注册：id=worldbox.world`（04:15:43） |
+| G191-06 | S5 | `build.gradle 依赖坐标是 1.1.10（229:implementation"com.yumo233:yumoai:1.1.10"）`；`build.yml YUMOAI_REF 已钉到 ContextSource 之后那一版（34:YUMOAI_REF:248270ed…）`；`visual-spike.yml YUMOAI_REF 同步（47:YUMOAI_REF:248270ed…）`；`两个 workflow 的 YUMOAI_REF 是同一个 SHA` |
+| G191-05 | S6 | `WorldInfoTextTest 有 17 个 @Test`；`单测覆盖了 PhotoAim.block(` / `PhotoAim.flat(` / `PhotoAim.none(` / `text(` / `aim(`；`WorldInfoText 一条 net.minecraft 都不引用`；`注册 id 常量是 worldbox.world（ID = "worldbox.world";）` |
+| G191-07 | R1 | `[worldbox] 世界信息源已注册：id=worldbox.world`（04:41:31） |
 | G191-07 | R2 普通轮 | context 行 `day_hits=1 src_day_hits=0 src_speed_hits=0 photo_turn=0 photo_header=0 chat_header=1 src_cursor=480,768 view=正交视角 sys_coord=480,768 grid_hits=1 sys_bytes=1176`；回复 `我在看哪镜头这会儿对着：正交视角、坐标 480,768、第 40 天。` |
 | G191-07 | R3 拍照轮 | context 行 `photo_turn=1 photo_header=1 aim=沙盘平面格 (480, 768)，地表 y=78 src_aim=480,768 view=正交视角 grid_hits=2 sys_bytes=1218`；快门日志 `世界信息源取景：沙盘平面格 (480, 768)，地表 y=78，命中：城「银杉堡4」（绿野汗国）`；回复 `… 你给的是坐标 480,768、第 40 天、正交视角。`；`aimForPhoto()` 与段落里的取景坐标是同一个点 |
 | G191-07 | R3B 拍照后再问 | 末条普通轮 context 行 `day_hits=1 src_day_hits=0 src_speed_hits=0 photo_turn=0 chat_header=1 sys_coord=480,768 sys_bytes=1176`；回复 `照片拍完了，镜头这会儿还在：正交视角、坐标 480,768、第 40 天。` |
-| G191-07 | R4 快门链 | `照片已发送：PNG 1551089 字节，取景 沙盘平面格 (480, 768)，地表 y=78。`；落盘 `run/apricity/yumoai/ai/photos/shot-1-196676992641.png`（1551089 字节）；`uirects … sel=#ya-photo x=400 y=292 w=38 h=19 insideViewport=true insidePanel=true` |
+| G191-07 | R4 快门链 | `照片已发送：PNG 1539959 字节，取景 沙盘平面格 (480, 768)，地表 y=78。`；落盘 `run/apricity/yumoai/ai/photos/shot-1-218154507415.png`（1539959 字节）；`uirects … sel=#ya-photo x=400 y=292 w=38 h=19 insideViewport=true insidePanel=true` |
 | G191-07 | R5 旧注入清干净 | 客户端日志里 `聊天面板已注入` / `wb-photo-button` / `wb-pin-button` 全部零命中 |
-| G191-07 | R6 截图 | `01-chat-panel.png` 1280×800 nonblack=1.0000 342199 字节；`02-plain-turn.png` 345896；`03-viewfinder.png` 542189；`04-photo-reply.png` 519541；`05-look-after-photo.png` 377037（全部 nonblack=1.0000，只量非黑比例，不回看图片内容） |
+| G191-07 | R6 截图 | `01-chat-panel.png` nonblack=1.0000 339307 字节；`02-plain-turn.png` 343398；`03-viewfinder.png` 541405；`04-photo-reply.png` 515105；`05-look-after-photo.png` 373989（全部 nonblack=1.0000，只量非黑比例，不回看图片内容） |
 
-截图原文件在 artifact `visual-worldbox-244` 的 `worldbox/context-source/shots/`，看图与观感验收归人。
+截图原文件在 artifact `visual-worldbox-247` 的 `worldbox/context-source/shots/`，看图与观感验收归人。
 
 ### G191-05 单测用例（`src/test/java/com/yumo233/worldbox/client/context/WorldInfoTextTest.java`）
 
@@ -149,4 +151,4 @@ run [48470359670](https://github.com/YuMo-233/worldbox/actions/runs/48470359670)
 
 ## 门禁对应
 
-G485 ~ G492（见 `GATES.md` 末尾 Item 191 段）逐条对应 G191-01 ~ G191-08。
+G490 ~ G497（见 `GATES.md` 末尾 Item 191 段）逐条对应 G191-01 ~ G191-08。
