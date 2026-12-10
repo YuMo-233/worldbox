@@ -513,6 +513,16 @@ note "PLACING status：$(last_line "$SRV_LOG" 'game status：')"
 reading "phase.placing=$(phase_now)"
 reading "placed.placing=$(placed_now)"
 
+step "控制台把最小间距调小（不然两个人都被送到同一个俯瞰位，第二个永远没合法落点）"
+# 开局会把所有人送到同一个俯瞰位，两人的十字射线都落在世界中心附近。run 8 里 A 占了
+# (512,512)，B 试的 20 个点全在 60 格内，全部「合法=否」→ 永远凑不齐 2/2。
+# GameService.start 走 SetupService.start → SimHost.startEmpty，那里把 settleMinDistance
+# 重置成配置默认值 100，所以这条规则必须在进 PLACING 之后再改，改完由 A 的落子触发
+# GameService.place → SetupSyncService.pushGrid，B 收栅格时用的就是 16。
+note "rule settleMinDistance 16 → $(srv '/worldbox game rule settleMinDistance 16')"
+sleep 2
+reading "rule.settle=$(last_line "$SRV_LOG" '规则变更：')"
+
 step "A 端关设置页（界面不会自己关），等视角过渡"
 close_screens "$A_PORT" A
 sleep 8
