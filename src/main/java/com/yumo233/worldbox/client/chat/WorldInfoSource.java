@@ -13,7 +13,6 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
-import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.ContextSource;
@@ -56,8 +55,8 @@ import org.slf4j.Logger;
 @EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class WorldInfoSource implements ContextSource {
 
-    /** 注册 id：{@code YumoAi.registerContextSource} 用的键，登出时按它注销。 */
-    public static final String ID = "worldbox.world";
+    /** 注册 id：{@code YumoAi.registerContextSource} 用的键，登出时按它注销（定义在 {@link WorldInfoText}）。 */
+    public static final String ID = WorldInfoText.SOURCE_ID;
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
@@ -99,17 +98,9 @@ public final class WorldInfoSource implements ContextSource {
      */
     @Override
     public String textFor(ChatTurn turn) {
-        return textFor(captured, turn);
+        return WorldInfoText.textFor(captured, turn);
     }
 
-    /**
-     * 本轮小节（纯函数版）：{@code info} 为 {@code null}（不在沙盘 / 还没收到快照）就不贡献。
-     *
-     * <p>单测拿这一版盖普通轮与拍照轮两套文案，不用起客户端。</p>
-     */
-    static String textFor(WorldInfo info, ChatTurn turn) {
-        return info == null ? null : info.text(turn);
-    }
 
     /**
      * 按下快门那一刻的取景坐标。
@@ -277,42 +268,16 @@ public final class WorldInfoSource implements ContextSource {
     // ------------------------------------------------------------------ 人话描述
 
     static String describeCandidate(SimSnapshot snapshot, ScreenProjector.Candidate candidate) {
-        return candidate == null ? WorldInfo.NONE : describe(snapshot, candidate.kind(), candidate.id());
+        return candidate == null
+                ? WorldInfo.NONE
+                : WorldInfoText.describe(snapshot, candidate.kind(), candidate.id());
     }
 
     static String describeSelection(SimSnapshot snapshot) {
-        return describe(snapshot, SimClientState.selectedKind(), SimClientState.selectedId());
-    }
-
-    static String describe(SimSnapshot snapshot, int kind, int id) {
-        if (snapshot == null) {
-            return WorldInfo.NONE;
-        }
-        if (kind == SimSnapshot.SELECT_CITY) {
-            CityInfo city = snapshot.city(id);
-            if (city == null) {
-                return WorldInfo.NONE;
-            }
-            PolityInfo polity = snapshot.polity(city.polityId());
-            return "城「" + city.name() + "」" + (polity == null ? "" : "（" + polity.name() + "）");
-        }
-        if (kind == SimSnapshot.SELECT_ARMY) {
-            ArmyInfo army = snapshot.army(id);
-            if (army == null) {
-                return WorldInfo.NONE;
-            }
-            PolityInfo polity = snapshot.polity(army.polityId());
-            return "军队#" + id + (polity == null ? "" : "（" + polity.name() + "）");
-        }
-        return WorldInfo.NONE;
+        return WorldInfoText.describe(snapshot, SimClientState.selectedKind(), SimClientState.selectedId());
     }
 
     static String describeSelf(SimSnapshot snapshot) {
-        int id = AdvisorClient.selfPolityId();
-        if (id == 0) {
-            return WorldInfo.NONE;
-        }
-        PolityInfo polity = snapshot == null ? null : snapshot.polity(id);
-        return "#" + id + "「" + (polity == null ? "?" : polity.name()) + "」";
+        return WorldInfoText.describeSelf(snapshot, AdvisorClient.selfPolityId());
     }
 }
