@@ -74,6 +74,7 @@ two-player.sh 内的进程与接口：
 | 4 | 48437183883 | 正式流程 | 失败（脚本），**界面链首次全通** | A 端 `Multiplayer → Direct Connection → 填 127.0.0.1:25565 → Join Server` 全中，服务端日志 `Dev joined the game`，`已选 0/2`（从 0/1 涨上来）；两台设置页各拍到一张图（a-setup/b-select/a-running/b-running 四张，nonblack=0.9901）；但「开始」按钮没点下去，见下方第三个脚本 bug |
 | 5 | 48439878908 | 正式流程 | 失败（脚本），坐标解析与 ESC 已修好 | 读到了 `世界大小 1024 卡 @(128.2,51.6)`、`开始按钮 @(386.5,16.0)`，界面也能按 ESC 正常关掉；但两端点「开始」都没回执。根因见下方「点击坐标必须是整数」 |
 | 6 | 48443813969 | 正式流程 | 失败（产品 UI 缺陷），**点击路由这一层首次被看见** | 读数里开始有 `tap(x,y) → mode`：标题界面 `tap(213,126) → screen`（点得动）、预设卡与「开始」`tap(128,52)/(386,16) → screen-event`（屏幕层的 `mouseClicked` 也没接住）。产品日志两端一致：`[worldbox] 设置页点击 (386.0, 16.0) 没命中，本帧可点区域 1 个`；B 端 hitbox 转储稳定后只剩 1 条 `ui-advanced-toggle`，A 端第一次 22 条之后不再有转储。根因见下方「命中框塌成一个」 |
+| 7 | 48448145615 | 正式流程 | 失败（产品状态包缺陷），**根因查清** | A 端界面链仍全通（`tap(213,126)/(213,196)/(213,178) → screen`，地址框内容 `127.0.0.1:25565`，服务端 `Dev joined the game`），`op Dev → success (count=1)`，`已选 0/2`；但设置页点击还是 `setup-hitbox` 只剩 `ui-advanced-toggle` 一条、**零条 `设置页命中框补查`** ⇒ idMap 假设被推翻，真因是**状态包陈旧导致按钮被置灰**。见下方同名一节 |
 
 ### 三个 gradle 调用能不能并发（本工单点名的最小验证）
 
@@ -148,7 +149,7 @@ run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层�
 设置页 `tap(386,16) → screen-event` ⇒ **命中测试没命中**，不是命令通道、不是坐标类型
 （上一轮已修）的问题。选点阶段的 20 个地面点全 `→ world`，因为局根本没开，选点期压根没到。
 
-### run 48443813969 的根因：命中框塌成一个
+### run 48443813969 的假设：命中框塌成一个（**已被 run 48448145615 推翻**）
 
 两端「开始」都点不动，产品日志（本轮新加的）在 A、B 上给出同一句话：
 
@@ -171,7 +172,38 @@ run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层�
 `[worldbox] 设置页命中框补查 id=…`，云端日志能看出走的是哪条路。
 
 **这条是上游 AUI 的缺陷**，本仓库只是绕开；真报给上游要带的最小复现是「DOM 连续两次重排后
-`getElementById` 对未动过的元素返回 null」。已记进产品 bug 清单。
+`getElementById` 对未动过的元素返回 null」。
+
+**不过 run 48448145615 把这套推断推翻了**：那一轮补查一次都没触发（`设置页命中框补查` 零行），
+说明 `getElementById` 全都查得到、是元素本身被 `isDisabled()` 过滤了。兜底留着（无害、躺平），
+真因见下一节。
+
+
+### run 48448145615 的根因：状态包陈旧，op 之后不重推
+
+命中框塌成一个的**真因不是 idMap，是按钮被置灰**。`GameSetupScreen.paintButtons(GameUiStatePayload state)`
+第一句是 `boolean can = state.canControl();`，34 个可点控件里除 `ui-advanced-toggle` 之外全都
+`setEnabled(can)`；`can=false` 时 `addBox()` 因 `element.isDisabled()` 全跳过，转储自然只剩一条。
+
+`canControl` 来自服务端推下来的状态包，而包是按指纹推的：
+
+- `GameUiSyncService.buildPayload()` 用 `HostCheck.isHostOrGod(player)` 算 `canControl`；
+- `GameUiSyncService.onServerTick` 只在 `signature(server)` 变化时推包，**`canControl` 不在指纹里**；
+- A 端进服时控制台还没 `op Dev`，那份包里 `canControl=false`；之后改了权限指纹没变 ⇒ 不重推
+  ⇒ A 端从进服到开局一直拿着旧包，设置页永远是灰的，点「开始」等于点背景。
+
+修法两选：
+
+1. 玩家一进服就已经是 op（预置 `ops.json`）。`online-mode=false` 下 UUID 由 `OfflinePlayer:<名字>`
+   的 MD5 变体算，写错就白搭。
+2. **改一次规则逼服务端重推**：`GameService.setRule` 末尾已有 `GameUiSyncService.pushNow(server)`，
+   走的是本轮已实测通的同一条控制台通道。
+
+选了 2（run 8 = 48452299788 的生效形态）：`op Dev` 之后控制台发 `/worldbox game rule worldSize 512`，
+两人各拿一份现算的包（A ⇒ `canControl=true`）；A 端随后在设置页点 1024 预设卡正好改回 1024，
+那一下同时成了真改动、顺带验了「界面能改规则」。读数 `rule.forced=规则变更：…` 就是重推的直接证据。
+
+**这是产品缺陷**（bug 清单第 2 条）：权限变更后界面不刷新，不只是测试脚本的问题。
 
 
 ## 绕路与风险实测
@@ -200,9 +232,8 @@ run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层�
    自己拿纯标准库的 `png_stats._decode_png` 解 PNG 后逐字节比出来的。
 6. **本机约束全程守住**：一次 MC 客户端都没起，一次本机 build / 单测都没跑，
    G463/G464 由 PR #75 的 `Build & GameTest` 在云端给读数。
-7. **风险：命中框兜底依赖 AUI 的 `querySelector` 走树查询。**
-   上游哪天把索引修好，这条路自然退化成原来的直查；反过来若 `querySelector` 也走索引，
-   兜底会失效——日志里 `设置页命中框补查 id=…` 有输出就说明兜底真被用到过，判据能看出来。
+7. **命中框兜底（`querySelector` 树查询）至今没被用到过。** run 48448145615 里
+   `设置页命中框补查` 零行 ⇒ 它只是保险，不是病因；病因见「状态包陈旧」一节。
 8. **G472 留一个 WARN**：`visual.yml` 的 `with:` 块里 `timeout_minutes` 已只剩一个（PASS），
    但 `workflow_dispatch.inputs.timeout_minutes.default` 仍是 `'45'`。那一行归 Item 181 路线维护，
    本分支不动，实跑一律显式 `-f timeout_minutes=90`。
@@ -211,4 +242,5 @@ run 48443813969 的读数：标题界面 `tap(213,126) → screen`（这一层�
 
 | # | 位置 | 现象 | 影响 | 处置 |
 |---|---|---|---|---|
-| 1 | 上游 ApricityUI 1.3.2 `com/sighs/apricityui/dom/ElementTree.java` 的 `idMap` / `Document.getElementById` | 页面重排一次之后 `getElementById` 对仍在树上的元素返回 null（`HashMap` 里的条目在 `detachSubtree`/`removeID` 时被摘掉、不一定放回） | 凡是靠 `getElementById` 取包围盒或改文案的界面，重排后按钮就「看得见点不着」。本任务里两个客户端都卡在「点开始没反应」 | 上游缺陷。本仓库 `GameSetupScreen.addBox()` 用 `document.querySelector("#id")` 兜底绕开，未上报上游 |
+| 1 | 上游 ApricityUI 1.3.2 `com/sighs/apricityui/dom/ElementTree.java` 的 `idMap` / `Document.getElementById` | 页面重排一次之后 `getElementById` 对仍在树上的元素返回 null（`HashMap` 里的条目在 `detachSubtree`/`removeID` 时被摘掉、不一定放回） | 凡是靠 `getElementById` 取包围盒或改文案的界面，重排后按钮就「看得见点不着」。**云端 8 轮实测里一次都没复现**，属推断性缺陷，只保留兜底 | 未证实。本仓库 `GameSetupScreen.addBox()` 用 `document.querySelector("#id")` 兜底；`设置页命中框补查` 日志零触发即证明未被用到。未上报上游 |
+| 2 | `src/main/java/com/yumo233/worldbox/game/GameUiSyncService.java` 的 `onServerTick` 与 `signature(MinecraftServer)` | 状态包只在指纹变化时推，而 `canControl`（房主/op 判定）不在指纹里 | 玩家进服之后再 `op` 自己，界面一直拿旧包：设置页所有按钮置灰、点「开始」等于点背景（run 48443813969 / 48448145615 卡死在这里），只有等下一次规则变更/阶段流转才恢复 | 测试脚本用控制台改一条规则（`GameService.setRule` → `pushNow`）绕过；**产品侧未修**，建议把 `canControl` 并进指纹，或在权限变更事件里 `pushNow` |
