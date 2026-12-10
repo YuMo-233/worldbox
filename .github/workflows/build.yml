@@ -84,8 +84,14 @@ jobs:
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
           ./gradlew publishToMavenLocal --console=plain
 
+      # 版本号从 build.gradle 抠，别在这里写死：yumoai 升版时漏改这一行会让 CI 直接
+      # 红在「ls: cannot access …/yumoai/1.1.8/」（2026-12-10 升 1.1.10 时就踩了，
+      # 本机因为 ~/.m2 里早有旧版一直看不出来）。prep-yumoai.sh 用的是同一条抠法。
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.8/
+        run: |
+          V=$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)
+          echo "build.gradle 要的 yumoai 版本：$V"
+          ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
       - name: Build with Gradle
         run: ./gradlew build --console=plain
@@ -131,8 +137,14 @@ jobs:
           sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
           ./gradlew publishToMavenLocal --console=plain
 
+      # 版本号从 build.gradle 抠，别在这里写死：yumoai 升版时漏改这一行会让 CI 直接
+      # 红在「ls: cannot access …/yumoai/1.1.8/」（2026-12-10 升 1.1.10 时就踩了，
+      # 本机因为 ~/.m2 里早有旧版一直看不出来）。prep-yumoai.sh 用的是同一条抠法。
       - name: 确认 yumoai 制品就位
-        run: ls -l ~/.m2/repository/com/yumo233/yumoai/1.1.8/
+        run: |
+          V=$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)
+          echo "build.gradle 要的 yumoai 版本：$V"
+          ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
 
       # 沙盘尺寸不用改 run/config/worldbox-common.toml（那个目录整个在 .gitignore 里，
       # runner 上本来就不存在）：build.gradle 的 runs.configureEach 通过
