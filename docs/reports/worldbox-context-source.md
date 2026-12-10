@@ -83,8 +83,8 @@ $ git grep --untracked -n "setContextProvider" -- src/main/java
 
 ### G191-05：单测
 
-`src/test/java/com/yumo233/worldbox/client/chat/WorldInfoTest.java`（12 例，排版与取点）与
-`WorldInfoTextTest.java`（6 例，来源侧文案与称谓）。覆盖点：
+`src/test/java/com/yumo233/worldbox/client/chat/WorldInfoTest.java`（11 例，排版与取点）与
+`WorldInfoTextTest.java`（6 例，来源侧文案与称谓），共 17 例。覆盖点：
 
 | 用例 | 钉住什么 |
 |---|---|
@@ -102,7 +102,33 @@ $ git grep --untracked -n "setContextProvider" -- src/main/java
 | `registrationIdIsStable` / `noSnapshotContributesNothing` | id 固定 `worldbox.world`；没快照返回 null 不抛 |
 | `describesSelectionInPlainWords` / `selfPolityIsNoneBeforeSittingDown` | 城/军队/无三态描述、未落座写「无」、政体查不到写「?」 |
 
-实跑读数（GitHub Actions `build`）：见下方「云端实跑」。
+实跑读数（GitHub Actions `build` job 的 `Build with Gradle` 步，run `48464518160`，head `d1c6ae6`）：
+
+```
+$ gh run view 48464518160 --log | grep -cE "WorldInfo(Text)?Test > .* PASSED"
+17
+$ gh run view 48464518160 --log | grep -E "WorldInfoTest > " | sed 's/.*Z //' | sort
+WorldInfoTest > chatTurnAfterAPhotoRemembersTheLastAim() PASSED
+WorldInfoTest > chatTurnNeverMentionsPhotoTurnOrViewfinder() PASSED
+WorldInfoTest > chatTurnReadsLikeAWorldSnapshot() PASSED
+WorldInfoTest > fallsBackToTheCityOrArmyUnderTheCursor() PASSED
+WorldInfoTest > fallsBackToTheFlatGridUnderTheCursor() PASSED
+WorldInfoTest > nearViewWithoutBlockStillFallsBackToFlat() PASSED
+WorldInfoTest > neverInventsAZeroPoint() PASSED
+WorldInfoTest > photoTurnCarriesTheViewfinderPoint() PASSED
+WorldInfoTest > photoTurnWithoutPointSaysSoInsteadOfInventingZero() PASSED
+WorldInfoTest > picksTheBlockUnderTheCrosshairInNearView() PASSED
+WorldInfoTest > speedAndDayFallBackHonestly() PASSED
+```
+
+（`WorldInfoTextTest` 的 6 例同样 PASSED，`BUILD SUCCESSFUL in 33s`。）
+
+为什么拆成两层测：`WorldInfoSource` 自己碰 `Minecraft` / `LevelAccessor`，而单测源集里没有 Minecraft
+（`ToolRegistryTest` 早就写明这条）——只要加载这个类，验证器解析签名时就 `NoClassDefFoundError`。
+所以文案与称谓全下沉进纯 Java 的 `WorldInfo` / `WorldInfoText`，单测只测这两层；
+`WorldInfoSource` 只剩「事件订阅 + 线程交接 + 注册/注销」的接线，交给云端视觉场景按日志断言（G191-07）。
+`aimForPhoto()` 的三态在单测里由 `WorldInfo.pickAim(view, block, flat, entityXZ, surfaceY)` 直接覆盖
+（它是 `aimForPhoto()` 里唯一有分支的那一段）。
 
 ### G191-06：三处版本钉一致
 
@@ -125,7 +151,10 @@ build.gradle:229:    implementation "com.yumo233:yumoai:1.1.9"
 ```
 
 `1.1.8` 只剩历史注释（`ci/visual/bubble_fill.py:202,297`、`place-confirm-look.sh:298,312`）里的字，
-按工单不动。`visual.yml` 为什么不用改（`.github/workflows/visual.yml:53-55`）：
+按工单不动。工单 §4 的原式 `git grep -n "1\.1\.9\|YUMOAI_REF:" -- .github build.gradle` 命中同样 10 行
+（`build.gradle:229`、`build.yml:25,28,29,34,88,135`、`visual-spike.yml:44,47,136`），
+两处 `YUMOAI_REF` 是同一个 SHA `eeffe44e1bcbdaae2544929b81b63ec662d9b0b7`，与 `build.gradle` 的 `1.1.9` 对齐。
+`visual.yml` 为什么不用改（`.github/workflows/visual.yml:53-55`）：
 
 ```
       # yumoai 版本不在这里写：prep-yumoai.sh 从 build.gradle 抠版本号，
@@ -158,12 +187,14 @@ gh workflow run visual.yml \
 
 ```
 $ gh pr checks 79
-game-test	pass	3m55s	.../actions/runs/48464518160/job/148873509113
-build	pass	1m8s	.../actions/runs/48464518160/job/148873013593
+build	pass	1m19s	https://github.com/YuMo-233/worldbox/actions/runs/48467334635/job/148882591596
+game-test	pass	5m49s	https://github.com/YuMo-233/worldbox/actions/runs/48467334635/job/148883170396
 ```
 
-`build` 含 `compileJava` + `compileTestJava` + `test`（WorldInfoTest 12 例、WorldInfoTextTest 6 例全过），
-`game-test` 走 runGameTest。结论：**PASS**，run id `48464518160`，head `d1c6ae6`。
+`build` 含 `compileJava` + `compileTestJava` + `test`（WorldInfoTest 11 例、WorldInfoTextTest 6 例，17 例全过），
+`game-test` 走 runGameTest（512 / 1024 两种沙盘各一遍）。结论：**PASS**，run id `48467334635`，
+head `341e01c`（PR 最新头）。中间那次 `48464518160`（head `d1c6ae6`，build 1m8s / game-test 3m55s）也是全绿，
+跑的是单测拆分那一版。
 
 ### G191-08：本报告
 
@@ -175,12 +206,89 @@ build	pass	1m8s	.../actions/runs/48464518160/job/148873013593
 
 | job | 结果 | 耗时 | run |
 |---|---|---|---|
-| `build` | pass | 1m8s | https://github.com/YuMo-233/worldbox/actions/runs/48464518160 |
-| `game-test` | pass | 3m55s | 同上 |
+| `build` | pass | 1m19s | https://github.com/YuMo-233/worldbox/actions/runs/48467334635 （head `341e01c`） |
+| `game-test` | pass | 5m49s | 同上 |
 
 ### 云端视觉场景 `worldbox/context-source`（G191-07）
 
-（待回填：dispatch 命令、run id、门禁 7 条逐条原始读数。）
+实际跑的 dispatch（`--ref` 指分支；`scene` / `gate_script` / `prep_script` 三个输入一起换，
+桩引擎复用 `prep-photo.sh`，不给云端留「找不到脚本」的残脚）：
+
+```
+gh workflow run visual.yml --ref YuMo-233/feat-contextsource-191 \
+  -f scene=worldbox/context-source \
+  -f gate_script=ci/visual/scenario/worldbox/context-source-gate.sh \
+  -f prep_script=ci/visual/scenario/worldbox/prep-photo.sh
+```
+
+| 轮次 | run id | head | 结论 |
+|---|---|---|---|
+| 第 1 轮 | `48464900146` | `d1c6ae6` | 失败（桩模型的问题，见下） |
+| 第 2 轮 | `48467341495` | `341e01c` | **通过**（`verdict=0`，artifact `visual-worldbox-240`） |
+
+第 2 轮门禁原始输出（`artifact/visual-worldbox-240/worldbox/context-source/gate-context-source.txt`）：
+
+```
+== 世界信息上下文来源门禁（Item 191 / G191-07）==
+---- 断言 1：上下文来源注册（id 固定 worldbox.world）----
+PASS  01 注册日志出现次数｜实得=2｜期望=> 0
+    [03:52:03] [Worker-Main-3/INFO] [co.yu.wo.cl.ch.WorldInfoSource/]: [worldbox] 世界信息上下文来源已注册（id=worldbox.world）
+    [03:52:29] [Render thread/INFO] [co.yu.wo.cl.ch.WorldInfoSource/]: [worldbox] 世界信息上下文来源已注册（id=worldbox.world）
+---- 断言 2：拍照链（进模式 → 取景框 → 照片已发送）----
+PASS  02a 进入拍照模式｜实得=1｜期望=> 0
+PASS  02b 取景框已画出｜实得=1｜期望=> 0
+PASS  02c 照片已发送｜实得=1｜期望=> 0
+PASS  02d 拍照失败次数｜实得=0｜期望=0
+---- 断言 3：拍照轮的取景坐标真的到了模型（aimForPhoto → ContextSource）----
+INFO  桩拍照轮原文｜实得=2026-12-10 03:53:38 photo coord=512,41,512 day=40 speed=1 city=无
+PASS  03a 拍照轮取景坐标｜实得=512,41,512｜期望=非空（x,z 或 x,y,z）
+PASS  03b 拍照轮天数｜实得=第 40 天｜期望=数字
+PASS  03c 拍照轮倍速｜实得=1 倍速｜期望=数字
+INFO  03d 拍照轮政体/城名（软判据）｜实得=无
+---- 断言 4：追问轮的「最近一次拍照对准」把坐标带出来了 ----
+INFO  桩聊天轮原文｜实得=2026-12-10 03:53:44 world coord=512,41,512 day=41 speed=1 city=无
+PASS  04a 追问轮坐标｜实得=512,41,512｜期望=非空
+PASS  04b 追问轮坐标 == 拍照轮取景坐标｜实得=512,41,512｜期望=512,41,512
+---- 断言 5：模型的回复里能读到天数与坐标（桩按系统提示词回显）----
+INFO  本轮回复（场景读数）｜实得=刚拍的是这一块：坐标 512,41,512、第 41 天、1 倍速、「无」。
+PASS  05a 回复非空｜实得=38 字｜期望=> 0 字
+PASS  05b 回复里有拍照小结｜实得=…｜期望=含「刚拍的是这一块」
+PASS  05c 回复里有天数｜实得=第 41 天｜期望=第 N 天
+PASS  05d 回复里有坐标｜实得=坐标 512,41,512｜期望=坐标 x,z
+---- 断言 6：场景自检与截图落盘（只量大小，不读像素）----
+PASS  06a 场景自检｜实得=ok｜期望=ok
+INFO  06b 场景 flags｜实得=registered photo_mode viewfinder photo_sent stub_photo reply stub_world
+PASS  06c 截图 01-viewfinder.png 字节数｜实得=576463｜期望=> 1000
+PASS  06c 截图 02-after-photo.png 字节数｜实得=507587｜期望=> 1000
+PASS  06c 截图 03-after-ask.png 字节数｜实得=431411｜期望=> 1000
+
+verdict=0
+```
+
+照片确实以图片块送到模型（`stub-requests.log`，拍照轮那行 `images=1`、`bytes=800037`、
+`body_bytes=1077532`；追问轮 `images=0`）：
+
+```
+$ cat artifact/visual-worldbox-240/worldbox/context-source/stub-requests.log
+2026-12-10 03:53:26 messages stream=False status=200 tools=- images=0 bytes=- body_bytes=75 blocks=text reply=text
+2026-12-10 03:53:38 messages stream=True status=200 tools=query_world,query_polity,set_city_policy,order_army,send_mail,read_mail,draft_mail,list_alliances,submit_plan images=1 bytes=800037 body_bytes=1077532 blocks=text reply=text
+2026-12-10 03:53:38 photo coord=512,41,512 day=40 speed=1 city=无
+2026-12-10 03:53:44 messages stream=True status=200 tools=… images=0 bytes=- body_bytes=10866 blocks=text reply=text
+2026-12-10 03:53:44 world coord=512,41,512 day=41 speed=1 city=无
+```
+
+场景读数（`context-source-scene.txt`）：`photo_rect=… sel=#ya-photo x=400 y=292 w=38 h=19`、`gui=640x400`、
+`photo_file=…/apricity/yumoai/ai/photos/shot-1-*.png`、`reply=刚拍的是这一块：坐标 512,41,512、第 41 天、1 倍速、「无」。`、`scene=ok`。
+
+天数从拍照轮 40 到追问轮 41 是正常的：速度钉 1 倍，世界在走（门禁只比坐标，不比天数）。
+
+**第 1 轮为什么红（教训，别归给 worldbox 侧）**：拍照链一路 PASS（02a–02d），但拍照轮读数全空（03a–03c）、
+`06a scene=fail_no_stub_photo`。根因不在本仓库：yumoai 的 `VisionCapability.parseProps` 只认
+`/props` 响应里的 `modalities.vision`，缺这个字段一律判「老引擎不支持视觉」，
+于是 `YumoAiClient.sendPhoto` 走 `buildTextOnlyPhotoMessage` 降级——请求照发但不带 image 块，
+桩模型收到的 `images=0`，落到工具分支回了 `query_world`，`photo coord=` 行根本不存在。
+桩模型以前 `/props` 只回 `{"model_path":"stub"}`，现在回 `{"model_path":"stub","modalities":{"vision":true}}`。
+连带一处：速度 0 时读数写「已暂停」，场景因此在 `sim tick 40` 之后补了 `sim speed 1`。
 
 ## 已知边界
 
