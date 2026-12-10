@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """通用层：PNG 取景框像素探针（G265 的云端判据）。
 
-为什么需要它：`PhotoOverlay` 是客户端自己画的（`client/photo/PhotoOverlay.java`），
-`/api/screen/state` 读不到，云端截图也「非黑比例=1.0000」——那是整个世界渲染在，
+为什么需要它：旧版 worldbox 自己画取景框（`client/photo` 那个包，item 191 起整包删除，
+取景框改由 yumoai 自己画），`/api/screen/state` 读不到，云端截图也「非黑比例=1.0000」——那是整个世界渲染在，
 说明不了「取景框有没有画出来」。所以这一条直接量像素：
 
 - 四角折线：`MARGIN=16 / CORNER=30 / THICK=3`（GUI 坐标），颜色 `0xE6FFFFFF`（白，alpha 224）；

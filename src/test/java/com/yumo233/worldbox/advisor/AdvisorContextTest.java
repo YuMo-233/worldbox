@@ -45,9 +45,11 @@ class AdvisorContextTest {
                 SELF);
         assertNotEquals(AdvisorContext.NOT_IN_GAME, text);
         String[] lines = text.split("\n");
-        assertEquals("世界：共 0 座城、0 人、1 个国", lines[0]);
-        assertEquals(AdvisorContext.NO_POLITY, lines[1]);
-        assertEquals("各国：#9 别人，城 1，人 0，兵 10", lines[2]);
+        // 天数/速度/阶段照给（worldbox 不再自带拍照上下文后，这里是模型唯一的天数来源）
+        assertEquals("第 42 天，速度 x2，阶段 RUNNING", lines[0]);
+        assertEquals("世界：共 0 座城、0 人、1 个国", lines[1]);
+        assertEquals(AdvisorContext.NO_POLITY, lines[2]);
+        assertEquals("各国：#9 别人，城 1，人 0，兵 10", lines[3]);
     }
 
     /** 没有王国时也要有事件行，且照样只留最后 10 条。 */

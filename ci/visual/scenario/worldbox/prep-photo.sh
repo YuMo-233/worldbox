@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# photo-pin 场景的运行时准备：在 prep-stub.sh 的桩模型之上，补齐拍照链路要的两份配置。
+# 拍照场景（yumoai 自带拍照模式）的运行时准备：在 prep-stub.sh 的桩模型之上，补齐拍照链路要的两份配置。
 #
 # 为什么必须补：
-#   1) yumoai 的 photoGuardMessage() 只看 [engine] mmproj 配置是否为空，空着一律拒绝拍照
-#      （「当前模型看不了图（没有视觉投影文件），先在设置里配上再拍」）。
-#      云端没有真视觉模型，所以把 mmproj 指到 prep-stub 造的空占位 stub.gguf 上——
+#   1) [engine] mmproj 空着时 yumoai 不拦拍照，而是**降级**：截图照常落盘、聊天栏照常出照片气泡，
+#      但送给模型的那一轮里没有图片，只有「当前模型看不了图」的说明（yumoai 1.1.9 起）。
+#      桩模型靠「这一轮带 image 块」区分拍照轮，所以得把 mmproj 指到 prep-stub 造的空占位 stub.gguf 上——
 #      resolveMmproj 对纯文件名只在 models/ 里找文件、不读内容，桩模型也原样忽略 --mmproj。
 #   2) AUI 的外部调试服（DOM.click/DOM.getBoxModel）由 [debug] remoteDebug 控制，
 #      dev runClient 默认开，但这里显式写死，免得以后默认值改动把场景弄哑。
@@ -55,7 +55,7 @@ mkdir -p "$VB_RUN_DIR/config"
 
 # yumoai 客户端配置：桩模型 + 空 mmproj 占位 + 自动起引擎（YumoAiRuntime 只判 isRegularFile）。
 cat > "$VB_RUN_DIR/config/yumoai-client.toml" <<'EOF'
-# 云端 photo-pin 场景专用：引擎是 ci/visual/stub-model.py 冒充的 llama-server。
+# 云端拍照场景专用：引擎是 ci/visual/stub-model.py 冒充的 llama-server。
 [hud]
 	enabled = true
 	anchor = "BOTTOM_LEFT"

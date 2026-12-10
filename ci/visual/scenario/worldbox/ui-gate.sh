@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# 界面截图（13 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
+# 界面截图（12 张）的判据：**只读游戏状态与日志，不读像素**。像素观感归主人看。
 #
 #   01/02 设置页两档缩放：屏幕类名 + state 接口的 scale 字段 + 打出过 ui-start 命中框
 #   01b 窄档展开高级设置：面板框在视口内 + 「世界大小」规则行框高没涨（没折行出孤括号）
 #   02b 高级设置折叠展开：同一屏点开折叠区，十项输入的应用按钮都有命中框，面板仍在视口内
 #   03  点「开始对局」：tap 走了注入桥（mode=hook）+ 阶段从「等待开局」变「选点中」
-#   04  聊天面板：产品日志里「标点」「拍照」两个按钮都注入过
-#   05  取景框：产品日志里「进拍照模式」
+#   04  聊天面板：AUI 探针日志里读到输入框命中框（#ya-input），面板确实画出来了
+#       （拍照与标点按钮 item 191 起由 yumoai 自己画，worldbox 不再注自己的那两个）
 #   08  参谋工具记录：世界日志里有「参谋调用工具」，桩日志里这一轮回的是 query_world
 #   09  计划卡：世界日志里有「参谋交了一份计划」，桩日志里这一轮回的是 submit_plan
 #   10  外交面板：屏幕类名 DiplomacyScreen + 打出了目标行命中框 + 面板边框框整个在视口内
@@ -243,7 +243,7 @@ assert_box() { # <名称> <mode> <a> <b>
 
 echo "== 图片：文件在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
 for shot in 01-setup-scale2.png 01b-setup-advanced-scale2.png 02-setup-scale1.png 02b-setup-advanced.png \
-            03-clicked-start.png 04-chat-buttons.png 05-viewfinder.png 08-tool-record.png \
+            03-clicked-start.png 04-chat-buttons.png 08-tool-record.png \
             09-plan-card.png 10-diplomacy-panel.png 11-diplomacy-confirm.png \
             12-game-running.png 13-game-ended.png; do
   assert_valid_frame "$shot"
@@ -281,12 +281,8 @@ assert_eq "03 的 tap 走了注入桥（mode=hook）" "$(grep -a '开始对局' 
 assert_eq "03 点完进入选点" "$(grep -aE '^[[:space:]]*03 服务端阶段：' "$RESULT" | tail -1 | grep -oE '阶段：PLACING')" 阶段：PLACING
 
 echo "== 04 聊天面板 ==" | tee -a "$GATE_RESULT"
-assert_has "04 两个按钮注入过" "$SESSION1" '聊天面板已注入「标点」「拍照」按钮'
-assert_has "04 标点按钮有矩形" "$SESSION1" 'chat-button wb-pin-button'
-assert_has "04 拍照按钮有矩形" "$SESSION1" 'chat-button wb-photo-button'
+assert_has "04 面板画出来了（探针读到 #ya-input 命中框）" "$SESSION1" 'sel=#ya-input'
 
-echo "== 05 取景框 ==" | tee -a "$GATE_RESULT"
-assert_has "05 进了拍照模式" "$VB_RUN_LOG" '进拍照模式'
 
 echo "== 08 参谋工具记录 ==" | tee -a "$GATE_RESULT"
 assert_has "08 世界里有工具调用记录" "$SESSION1" '参谋调用工具'

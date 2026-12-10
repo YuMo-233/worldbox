@@ -4,7 +4,7 @@
 为什么自己搓 WebSocket：云端 runner 上没有 websocket-client，而 AUI 调试协议
 （JSON-RPC over WebSocket）是点 AUI 界面的唯一正路——
 `/api/screen/ui` 只 walk 原版 GuiEventListener/AbstractWidget，AUI 自绘界面 dump 出来
-widgets 为空，读不到 `.ya-panel` 和注入按钮。
+widgets 为空，读不到 `.ya-panel` 和聊天控件。
 
 协议要点（见 ApricityUI `dev/debug/DebugProtocolSession.java`）：
 - 每条连接一个 DebugProtocolSession，sessionId 必须和连接一起用；
@@ -33,7 +33,7 @@ widgets 为空，读不到 `.ya-panel` 和注入按钮。
   aui_dom.py borderbox <selector> # 一行 "x y w h"（GUI 坐标，border 框；溢出判据用它）
   aui_dom.py attrs <selector>     # 每行 "key=value"（元素属性；img 的 src 在这里）
   aui_dom.py css <selector>       # 计算样式（cssText）
-  aui_dom.py boxes                # 聊天面板四个关键控件 + 打印门禁读数
+  aui_dom.py boxes                # 聊天面板两个关键控件（输入框/发送）+ 打印门禁读数
 
 退出码：0 成功；2 界面没开 / 元素找不到；3 调试服没起来；1 协议错误。
 """
@@ -50,8 +50,6 @@ HOST = "127.0.0.1"
 PORT = int(os.environ.get("AUI_PORT", "25321"))
 PATH = "/apricity"
 
-PIN_BUTTON_ID = "wb-pin-button"
-PHOTO_BUTTON_ID = "wb-photo-button"
 CHAT_SEND_ID = "ya-send"
 CHAT_INPUT_ID = "ya-input"
 
@@ -228,7 +226,7 @@ def main(argv):
         if command == "boxes":
             # 缺哪个打「找不到」但继续量下一个：判据要一次拿全（缺一个就少一条读数）
             missing = 0
-            for item in ["#" + PIN_BUTTON_ID, "#" + PHOTO_BUTTON_ID, "#" + CHAT_SEND_ID, "#" + CHAT_INPUT_ID]:
+            for item in ["#" + CHAT_SEND_ID, "#" + CHAT_INPUT_ID]:
                 try:
                     _, session, node = find(ws, item)
                     content = ws.call("DOM.getBoxModel", {"sessionId": session, "nodeId": node})["content"]

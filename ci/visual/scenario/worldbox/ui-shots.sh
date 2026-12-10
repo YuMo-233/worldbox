@@ -8,7 +8,6 @@
 #   重启游戏进程（保留 Xvfb），run/options.txt 改 guiScale:1：
 #        重进世界 → J 开设置页 → 02 → tap「开始对局」→ 03
 #        → 命令口落子开局 → 12（状态条）→ 命令口结束 → J 展开高级 → 13（下一局入口）
-#        → V 开聊天 → 05 取景框（最后一张：拍照模式没有干净退出路径）
 #
 # 每张图的判据都在 ui-gate.sh 里读游戏状态与请求日志，本脚本只负责拍与留读数。
 #
@@ -314,7 +313,7 @@ cli '/yumoai on'
 if wait_log '引擎就绪' 120; then note "  引擎就绪"; else note "  【警告】120 秒内没等到「引擎就绪」"; fi
 cli '/yumoai status'
 
-# 04 聊天面板：V 开聊天，等「标点」「拍照」两个按钮注入完
+# 04 聊天面板：V 开聊天，等面板画出来（按钮由 yumoai 自己画，worldbox 不再注入）
 # 拍图前先把镜头抬平：上面 settle 让玩家低头 90° 看脚下，画面里只剩一两块地面材质，
 # 「有效帧」判据（unique ≥ 800）就挂在这一点背景细节上——2026-12-09 白天那次掉到 661 假红
 # （夜里那次 1102 侥幸过线）。站高 10 格、低头 30°，天空 + 地平线 + 地形都在画面里。
@@ -322,8 +321,9 @@ cli '/yumoai status'
 srv '/execute as @a at @s run tp @s ~ ~10 ~ 0 30'
 sleep 2
 key V
-wait_log '聊天面板已注入' 60 || note "  【警告】没等到「聊天面板已注入」"
-sleep 3   # 留够 20 tick，让 yumoai 的自愈把注入桥抢回来
+# 等输入框的命中框出现在探针日志里（最多 30 秒）；等不到照拍，读数会记下来
+for _ in $(seq 1 30); do element_center 'sel=#ya-input' >/dev/null 2>&1 && break; sleep 1; done
+sleep 3   # 留够 20 tick，让 yumoai 的自愈把界面拉齐
 note "  04 视图 $(state_json)"
 shot "$OUT/04-chat-buttons.png"
 
@@ -536,17 +536,6 @@ dom_box 13 '#ui-next'
 dom_text 13u '#ui-status'
 shot "$OUT/13-game-ended.png"
 close_screens
-
-# 05 取景框：V 开聊天 → 点「拍照」进拍照模式，界面变成取景框 + 「左键拍照 · 右键退出」。
-# 放最后一张：拍照模式进来之后没有干净的退出路径，拍完就让它停在那儿。
-key V
-wait_log '聊天面板已注入' 60 || note "  【警告】第二段没等到「聊天面板已注入」"
-sleep 3
-tap_elem 'chat-button wb-photo-button' '拍照'
-wait_log '进拍照模式' 30 || note "  【警告】没等到「进拍照模式」"
-sleep 2
-note "  05 视图 $(state_json)"
-shot "$OUT/05-viewfinder.png"
 
 note "== 读数汇总 =="
 cat "$RESULT"

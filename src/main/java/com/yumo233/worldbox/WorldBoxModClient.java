@@ -61,12 +61,14 @@ public class WorldBoxModClient {
                 上下文里以「世界：」「我是」「我的城」「各国」开头的那几行，是游戏每轮自动写进对话的实时数据，直接照抄引用。
                 不存在「没有权限」这回事，问局势就用它答，别再说自己看不了存档。
                 问全世界局势（全世界几座城、多少人、各国兵力）就用 query_world，scope 填 world，别自己相加。
-                玩家发照片时，照片随附几行信息：第几天、几倍速、什么视角、光标所指的世界坐标、当前选中的城或军队。
-                看图说话要引用这些数字（比如「第 138 天，你标的那座城」），坐标写成 (x, z) 或 (x, y, z)，别自己另算一套。
-                玩家标了点（上下文第一行是「玩家刚才在世界里标了个点」）时，就问的就是那个点，回答别跑题。""");
+                玩家发照片时，照片随附几行世界信息：第几天、几倍速、什么视角、取景坐标（光标指的世界位置）、当前选中的城或军队。
+                看图说话要引用这些数字（天数、视角、坐标），坐标写成 (x, z) 或 (x, y, z)，别自己另算一套。""");
         // 顾问：上下文提供者 + 计划回调 + 工具观察者（工具本身进对局才注册）
         com.yumo233.worldbox.advisor.AdvisorClient.install();
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.advisor.AdvisorClient.class);
+        // item 191：镜头视角 / 取景坐标 / 选中 / 政体这一份上下文（拍照与对话都吃它）。
+        // 注册在参谋之后：系统提示词里「世界：…我是…」的局势段在前，镜头段在后。
+        com.yumo233.worldbox.client.context.WorldInfoSource.install();
         // 脚手架 /api/input/tap 的注入回调接到放置确认判定口（反射接 aiscaffold，没装就静默跳过）
         com.yumo233.worldbox.client.setup.PlacementInjectHook.install();
     }
