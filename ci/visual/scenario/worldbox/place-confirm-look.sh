@@ -226,9 +226,12 @@ echo "== 选城：让左上城市信息 #panel 上屏（G-PCF-07 的构造前提
 # 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」这一条。城号从服务端日志里抓：
 # SettleService 成功时打「[worldbox] settle 成功：城 #N「名」建好了 …」；mc.runCommand 只回成功与否，
 # 不含指令文本输出，所以这里绕日志取号，取不到就显式记 SKIP（不伪造读数）。
+# 必须走 srv（/api 的服务端控制台、权限 4），不能走 cli（/api/clientcommand）：
+# 客户端也注册了 /worldbox view，第一个词撞表后 scaffold 判「客户端指令」直接回 unknown_command，
+# 服务端永远收不到（lib.sh 里 vb_server_cmd 的注释记了这条）。
 CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
 if [ -n "$CITY_ID" ]; then
-  cli "/worldbox ui select city:$CITY_ID" >/dev/null
+  echo "  选中城 #$CITY_ID 回包：$(vb_server_cmd "/worldbox ui select city:$CITY_ID")"
   sleep 2
   note "  已选中城 #$CITY_ID（/worldbox ui select），左上城市信息 #panel 应当上屏"
   note "  ui select 回读：$(log_text | grep -a 'ui select 选中' | tail -1 | sed 's/^.*\[worldbox\] //')"
