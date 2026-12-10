@@ -127,3 +127,17 @@ PASS （G-PCF-08c）至少一行含完整的 Right-click 实得=1 >= 1
 - 判据常量一个没改：`G-PCF-03/04/05/07` 全部沿用。
 - 窄档「确认框压事件日志」（`FAIL 确认框与 #eventlog 无交叠`）是**视口档位的几何必然**（推导见 `docs/reports/item138-place-confirm-look-evidence.md` §2 与 `GATES.md` G481），本单不碰，主人在单独决定。
 - 文案没改字：还是 lang 键里的原句，只改排版。
+
+## 6. 交付
+
+- 分支 `YuMo-233/fix-rightclick`，head `c815c59`（读数与断言 `3dc0101`、修复 `c815c59`、报告补充），PR [#83](https://github.com/YuMo-233/worldbox/pull/83)「确认框提示按词换行」，base `master`，**未自合**。
+- 旧实现对照分支 `YuMo-233/item138-wrap-probe`（head `3dc0101`，只含读数与断言，排版未改）。
+- 云端 run：窄 48470171832（探针，判红）/ 48470879284（修复，判绿）；宽 48470188036（探针，判红）/ 48470903623（修复，判绿）。
+- artifact 绝对路径（图只存盘未回看，`place-look-confirm.png` 即确认框那张）：
+  - `C:\Users\Administrator\orca\workspaces\小游戏mod\dragonfish\.tmp-item138\artifacts\probe-narrow-48470171832\visual-worldbox-242\worldbox\place-confirm-look\`
+  - `C:\Users\Administrator\orca\workspaces\小游戏mod\dragonfish\.tmp-item138\artifacts\probe-wide-48470188036\visual-worldbox-243\worldbox\place-confirm-look\`
+  - `C:\Users\Administrator\orca\workspaces\小游戏mod\dragonfish\.tmp-item138\artifacts\fix-narrow-48470879284\visual-worldbox-245\worldbox\place-confirm-look\`
+  - `C:\Users\Administrator\orca\workspaces\小游戏mod\dragonfish\.tmp-item138\artifacts\fix-wide-48470903623\visual-worldbox-246\worldbox\place-confirm-look\`
+  - PNG 副本：`C:\Users\Administrator\orca\workspaces\小游戏mod\dragonfish\docs\debug_shots\item138-word-break\<run-名>\`
+- 门禁：主检出 `D:\app\小游戏mod\GATES.md` 末尾追加 **G490 / G491 / G492**（本单开工时文件末尾是 G482，写条目时已有别的工单把 G483–G489 占掉，故编号顺延到最大号 +1）。
+
