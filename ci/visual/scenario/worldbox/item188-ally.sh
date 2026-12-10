@@ -64,6 +64,21 @@ srv() {
     printf '%s' "$out"
 }
 
+# 专用服被 MC watchdog 强杀后，/api/call 会「连得上但永远不回」，curl 只能等满 240 秒超时。
+# 一条回执都没有就等于没执行 —— 立刻把 watchdog 原文贴出来并退出，别拿 3×240 秒空转。
+srv_or_die() { # <指令> <这一步在干啥>
+    local out
+    out=$(srv "$1")
+    if [ -z "$out" ]; then
+        note "【红】专用服没回执（$2）。指令原文：$1"
+        note "【红】server.log 末尾："
+        grep -aF -e 'A single server tick took' -e 'server will forcibly shutdown' -e 'Stopping server' "$SRV_LOG" | tail -5 | tee -a "$READINGS"
+        tail -5 "$SRV_LOG" | tee -a "$READINGS"
+        exit 1
+    fi
+    printf '%s' "$out"
+}
+
 # 只挪 Dev（three-cities 的 tp 是 `execute as @a`，会把 B 端 Alex 一起拽进同一机位：
 # 两个旁观者叠在一处，Alex 的牌/身体可能入镜干扰拼图那条带子的差分）。
 tp() {
@@ -509,9 +524,12 @@ reading "ally.rects.solo=$(ally_rects_of "$SOLO_LINE")"
 reading "ally.capital.solo=$(capital_ally_count "$SOLO_LINE")"
 
 step "10 结盟：Dev 发信（声望不足再推天数）→ Alex 接受 → alliance list 确认"
+# 先确认服端还活着：run 48564211183 就是服被 watchdog 强杀后，这一段的回执全是空串。
+srv_or_die '/worldbox game status' '结盟前探活' >/dev/null
+note "  服端探活 OK；watchdog 警告数=$(grep -acF 'A single server tick took' "$SRV_LOG" 2>/dev/null || true)"
 MAIL=""
 for attempt in 1 2 3; do
-    srv "/execute as Dev run worldbox diplo send ALLIANCE $ALEX_POLITY" >/dev/null
+    srv_or_die "/execute as Dev run worldbox diplo send ALLIANCE $ALEX_POLITY" "第 $attempt 次发结盟信" >/dev/null
     sleep 2
     REP=$(grep -aF 'diplo 回执' "$SRV_LOG" | tail -1)
     note "  send 第 $attempt 次 → $REP"
@@ -528,10 +546,10 @@ if [ -z "$MAIL" ]; then
     exit 1
 fi
 reading "ally.mail=#${MAIL}"
-srv "/execute as Alex run worldbox diplo respond $MAIL accept" >/dev/null
+srv_or_die "/execute as Alex run worldbox diplo respond $MAIL accept" 'Alex 接受结盟信' >/dev/null
 sleep 2
 note "  respond → $(grep -aF 'diplo 回执' "$SRV_LOG" | tail -1)"
-srv '/worldbox diplo alliance list' >/dev/null
+srv_or_die '/worldbox diplo alliance list' '列出全服联盟' >/dev/null
 sleep 1
 note "  alliance list → $(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 400)"
 reading "ally.list=$(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 400)"
@@ -561,6 +579,7 @@ reading "ally.capital.ally=$(capital_ally_count "$ALLY_LINE")"
 step "13 汇总"
 note "solo 首都盟友数=${SOLO_LINE:+$(capital_ally_count "$SOLO_LINE")} / ally 首都盟友数=${ALLY_LINE:+$(capital_ally_count "$ALLY_LINE")}"
 note "ally 拼图格矩形=$(ally_rects_of "$ALLY_LINE")（判据就围着这条矩形量）"
+note "服端 watchdog 单 tick 超时警告数=$(grep -acF 'A single server tick took' "$SRV_LOG" 2>/dev/null || true)（关掉 max-tick-time 后应不再强杀）"
 cat "$DIAG_TSV" | cut -f1 | tr '\n' ' '; echo
 ls -l "$SHOTS" | tee -a "$READINGS"
 if [ -f "${VB_OUT_DIR:-}/resample.tsv" ]; then cat "${VB_OUT_DIR}/resample.tsv"; fi

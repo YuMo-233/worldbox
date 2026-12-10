@@ -7,11 +7,15 @@
 # 为什么必须两个真人玩家：名牌的盟友小格只在「盟友政体的 playerUuid 非空」时才画得出来
 # （NameplateRenderer.allyUuids 跳过空/空白 playerUuid），AI 王国恒为空 ⇒ 拼图一格格都是 0。
 #
-# 本脚本在 prep-two-player.sh 之上只补两件本场景特有的事：
+# 本脚本在 prep-two-player.sh 之上只补三件本场景特有的事：
 #   1) 窗口 1536x864 且 guiScale=1。通用 options.txt 是 overrideWidth:0（窗口会退成 854x480），
 #      而 guiScale=1 让设备像素与 GUI 像素一比一，诊断行里的牌面矩形即设备像素，
 #      判据里「1 牌面像素 = 牌高/20 设备像素」的换算不带 GUI 取整误差。
 #   2) 专用服 level-seed 钉成 20261206：沙盘地形与其它场景同一份，画面基线才可复现。
+#   3) 给 4 核 runner 减负：B 端只当「登录着的第二个玩家」，画面没人看 ⇒ 窗口缩到 480x270、
+#      视距 2；专用服关掉 MC watchdog（max-tick-time=-1）。watchdog 会在软渲染三开把单 tick
+#      拖过 60 秒时**强杀服**（run 48564211183 就是死在 14:14:06 这一条），之后所有指令回执变空。
+#      这不是放宽判据：判据看的是 A 端截图与诊断行，服端只是执行器。
 #
 # 本脚本由 visual-shot.yml 在「工具层 jar 铺进 $VB_RUN_DIR/mods/ 之后、./gradlew build 之前」调用，
 # cwd = 仓库根。
@@ -36,7 +40,10 @@ sed -e 's/^guiScale:.*/guiScale:1/' \
     -e 's/^skipMultiplayerWarning:.*/skipMultiplayerWarning:true/' "$BASE" > "$RUN_DIR/options.txt"
 grep -q '^skipMultiplayerWarning:' "$RUN_DIR/options.txt" || echo 'skipMultiplayerWarning:true' >> "$RUN_DIR/options.txt"
 cp -f "$RUN_DIR/options.txt" "$B_DIR/options.txt"
+# B 端只当「登录着的第二个玩家」用：画面不进任何一张证据图，砍到最小换 CPU。
+sed -i -e 's/^renderDistance:.*/renderDistance:2/' -e 's/^simulationDistance:.*/simulationDistance:2/' "$B_DIR/options.txt"
 grep -E '^(guiScale|renderDistance|overrideWidth|overrideHeight|skipMultiplayerWarning|lang):' "$RUN_DIR/options.txt" || true
+grep -E '^(guiScale|renderDistance):' "$B_DIR/options.txt" || true
 
 # 只改 options.txt 不够：窗口是 FML 的 early window 先建出来的，options 里的 overrideWidth 会被它盖掉
 # （云端首跑就是 854x480，见 run 48464321511 的 png 尺寸）。要动 run/config/fml.toml 的 earlyWindowWidth /
@@ -54,11 +61,14 @@ set_fml_window() { # <run目录> <w> <h>
     fi
 }
 set_fml_window "$RUN_DIR" 1536 864
-set_fml_window "$B_DIR" 1536 864
+set_fml_window "$B_DIR" 480 270
 grep -E '^earlyWindow(Width|Height)' "$RUN_DIR/config/fml.toml" || true
+grep -E '^earlyWindow(Width|Height)' "$B_DIR/config/fml.toml" || true
 
 # server.properties 已存在就不动（同 prep-two-player 的约定），只在没写种子时补一行。
 grep -q '^level-seed:' "$SRV_DIR/server.properties" || echo 'level-seed=20261206' >> "$SRV_DIR/server.properties"
-grep -E '^(online-mode|level-seed|level-type|view-distance|simulation-distance):' "$SRV_DIR/server.properties" || true
+# 关 watchdog：软渲染三开时单 tick 会被拖过 60 秒，watchdog 会直接强杀服（run 48564211183）。
+grep -q '^max-tick-time=' "$SRV_DIR/server.properties" || echo 'max-tick-time=-1' >> "$SRV_DIR/server.properties"
+grep -E '^(online-mode|level-seed|level-type|view-distance|simulation-distance|max-tick-time):' "$SRV_DIR/server.properties" || true
 
 say "prep 完成。A=$RUN_DIR(25599) B=$B_DIR(25600) 专用服=$SRV_DIR(25601)，MC 端口 25565"
