@@ -43,7 +43,8 @@ write_fixture() { # 目录
   点确认后「计划已确认」行数 | 1（点之前 0）
 --- 步骤 7：服务端备战断言（公告 K + 推到开战日） ---
   宣战公告 | [worldbox] diplo: 📜 #1 赤石堡 向 #2 黄沙联盟 宣战，5 天后（第 55 天）开战
-  公告 K（备战天数） | 5；公告 N（开战第几天） | 55；公告当天 | 第 50 天
+  点确认时天数 | 第 50 天（公告排队的当天，TENSION 起点）
+  公告 K（备战天数） | 5；公告 N（开战第几天） | 55；公告当天 | 第 50 天（点确认那天；刷公告时已是第 51 天）
   宣战当天校验 | 公告当天 50 + 备战 5 天 = 第 55 天，公告写的是第 55 天
   规则备战天数 | 5
   推到第 54 天（开战前一天）：「正式开战」命中 | 0
@@ -88,7 +89,7 @@ fi
 
 say '== fixture 2：K 与开战日做坏、声望不足、计划没点 → 期望 FAIL =='
 write_fixture "$ROOT/red"
-sed -i 's/  公告 K（备战天数） | 5；/  公告 K（备战天数） | 9；/' "$ROOT/red/ai-declare-confirm-readings.txt"
+sed -i "s/公告 K（备战天数） | 5；/公告 K（备战天数） | 9；/" "$ROOT/red/ai-declare-confirm-readings.txt"
 sed -i 's/推到第 54 天（开战前一天）：「正式开战」命中 | 0/推到第 54 天（开战前一天）：「正式开战」命中 | 1/' "$ROOT/red/ai-declare-confirm-readings.txt"
 sed -i 's/  玩家王国声望读数：50/  玩家王国声望读数：40/' "$ROOT/red/ai-declare-confirm-readings.txt"
 sed -i 's/  点确认方式 | DOM.click #ya-detail-exec/  点确认方式 | 计划详情页没弹出来/' "$ROOT/red/ai-declare-confirm-readings.txt"

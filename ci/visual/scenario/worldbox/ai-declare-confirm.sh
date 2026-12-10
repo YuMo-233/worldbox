@@ -608,6 +608,10 @@ note ''
 # 步骤 6：等服务端真的进备战
 note '--- 步骤 6：等「计划已确认」与服务端宣战公告 ---'
 if [ "${WAR_STAGED}" = 1 ]; then
+    # 公告是在这一刻排队的，之后每次 sim tick 都会把天数 +1；天数必须以「点确认时」为准，
+    # 否则拿刷公告那天去加 K 会整体差一天（判据会误红）。
+    CONFIRM_DAY=$(sim_day)
+    note "  点确认时天数 | 第 ${CONFIRM_DAY} 天（公告排队的当天，TENSION 起点）"
     TAP_TRIED=0
     t=0
     while [ "$t" -lt 120 ]; do
@@ -658,8 +662,9 @@ note "  宣战公告 | ${DECLARE_LINE:-（日志里没有 📜 宣战公告）}"
 K=$(printf '%s' "$DECLARE_LINE" | grep -oE '宣战，[0-9]+ 天后' | grep -oE '[0-9]+' | head -1)
 N=$(printf '%s' "$DECLARE_LINE" | grep -oE '第 [0-9]+ 天）开战' | grep -oE '[0-9]+' | head -1)
 FLUSH_DAY=$(sim_day)
-note "  公告 K（备战天数） | ${K:-未知}；公告 N（开战第几天） | ${N:-未知}；公告当天 | 第 ${FLUSH_DAY} 天"
-note "  宣战当天校验 | 公告当天 ${FLUSH_DAY} + 备战 ${K:-?} 天 = 第 $(( FLUSH_DAY + ${K:-0} )) 天，公告写的是第 ${N:-?} 天"
+CONFIRM_DAY=${CONFIRM_DAY:-$((FLUSH_DAY - 1))}   # 兜底：公告没刷出来时按「刷公告前一天」算
+note "  公告 K（备战天数） | ${K:-未知}；公告 N（开战第几天） | ${N:-未知}；公告当天 | 第 ${CONFIRM_DAY} 天（点确认那天；刷公告时已是第 ${FLUSH_DAY} 天）"
+note "  宣战当天校验 | 公告当天 ${CONFIRM_DAY} + 备战 ${K:-?} 天 = 第 $(( CONFIRM_DAY + ${K:-0} )) 天，公告写的是第 ${N:-?} 天"
 WAR_PREP_FROM_RULES=$(printf '%s' "$RULES_REPLY" | grep -oE '备战天数：[0-9]+' | grep -oE '[0-9]+' | head -1)
 note "  规则备战天数 | ${WAR_PREP_FROM_RULES:-未知}"
 
