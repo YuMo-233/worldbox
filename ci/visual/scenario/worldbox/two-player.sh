@@ -65,6 +65,12 @@ last_line() { # file pattern
     log_of "$1" | grep -aF -- "$2" | tail -1
 }
 
+# 最后一次转储里有几个可点框。按钮被置灰（canControl=false）时只剩折叠按钮一个，
+# 这时设置页上点哪儿都是点空气——这条读数是「按钮到底灰没灰」的直接证据。
+hitbox_dump_count() { # 日志文件
+    log_of "$1" | awk '/setup-hitbox/{n++; next} {if (n > 0) best = n; n = 0} END{if (n > 0) best = n; print best + 0}'
+}
+
 # ── HTTP（按端口，不走 VB_BASE） ───────────────────────────────────────────
 HTTP_TIMEOUT="${VB_HTTP_TIMEOUT:-60}"
 h_get() { curl -sS --max-time "$HTTP_TIMEOUT" "http://127.0.0.1:$1$2"; }
@@ -432,6 +438,16 @@ note "开局前 status：$(last_line "$SRV_LOG" 'game status：')"
 reading "phase.idle=$(phase_now)"
 reading "placed.idle=$(placed_now)"
 
+step "控制台改一条规则，逼服务端重推状态包（op 不在状态指纹里）"
+# run 48448145615 的根因：状态包是按「每 5 tick 打一次指纹、变了才推」发的，而 canControl
+# 不在指纹里。A 端进服时还不是 op，那份包里 canControl=false，设置页于是把所有按钮都置灰，
+# 「开始」点上去等于点了块灰色的背景；之后 console 的 op 不会触发重推，A 一直拿着旧包。
+# 改一次规则会走 GameService.setRule → GameUiSyncService.pushNow，两个人各拿一份现算的包。
+# 这里把世界大小改成 512，A 端随后在设置页点 1024 卡正好改回来——那一下也就成了真改动。
+note "rule worldSize 512 → $(srv '/worldbox game rule worldSize 512')"
+sleep 2
+reading "rule.forced=$(last_line "$SRV_LOG" '规则变更：')"
+
 if [ "$PROBE" = "1" ]; then
     step "PROBE：只验最小闭环"
     for p in "$A_PORT" "$B_PORT"; do
@@ -461,8 +477,10 @@ fi
 
 step "A 端点 J 开设置页"
 key_on "$A_PORT" J >/dev/null
-wait_in "$A_LOG" 'setup-hitbox ui-start' 60 && note "A 端设置页 hitbox 已落日志" || note "A 端设置页没开出来（界面=$(screen_of "$A_PORT")）"
+wait_in "$A_LOG" 'setup-hitbox ' 60 && note "A 端设置页 hitbox 已落日志" || note "A 端设置页没开出来（界面=$(screen_of "$A_PORT")）"
 sleep 2
+# 最后一次转储里有几个可点框：按钮全被置灰时只剩折叠按钮一个，这时候点什么都是点空气。
+reading "a.hitbox_dump=$(hitbox_dump_count "$A_LOG")"
 shot a-setup "$A_PORT"
 
 step "A 端点非默认预设（世界大小 1024）+ 点开始"
@@ -518,8 +536,11 @@ reading "placed.after_a=$(placed_now)"
 
 step "B 端点 J 开设置页 + 点开始（预期被房主判定拒，落日志证据）"
 key_on "$B_PORT" J >/dev/null
-wait_in "$B_LOG" 'setup-hitbox ui-start' 60 && note "B 端设置页已开" || note "B 端设置页没开（界面=$(screen_of "$B_PORT")）"
+wait_in "$B_LOG" 'setup-hitbox ' 60 && note "B 端设置页已开" || note "B 端设置页没开（界面=$(screen_of "$B_PORT")）"
 sleep 1
+# 非房主的 B 端，设置页上的按钮本来就是灰的（canControl=false），所以「点开始」拿到回执
+# 是正常结果，拿不到回执也正常（按钮置灰 ⇒ 点击不进界面 ⇒ 服务端没有回执行）——只读数，不判负。
+reading "b.hitbox_dump=$(hitbox_dump_count "$B_LOG")"
 b_start=$(hit_center "$B_LOG" ui-start)
 if [ -n "$b_start" ]; then
     tap_at "$B_PORT" "${b_start% *}" "${b_start#* }" >/dev/null; sleep 2
