@@ -27,6 +27,8 @@ WORLD="${VB_WORLD_NAME:-place-look}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/place-look}"
 RESULT="${VB_OUT_DIR:-build}/place-look-assertions.txt"
 RECT_FILE="${VB_OUT_DIR:-build}/place-look-rects.txt"
+# dump 的原始全量（日志会堆积很多版），log_rects 再从里面挑「同一帧」的一版
+RECT_RAW="${VB_OUT_DIR:-build}/place-look-rects-raw.txt"
 mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
 : >"$RESULT"
 
@@ -145,7 +147,19 @@ click_to_preview() {
 log_rects() {
   cli '/worldbox ui rects' >/dev/null
   sleep 1
-  log_text | grep -aE 'RECT-BEGIN|RECT-VIEW|RECT doc=|RECT-PLATE' >"$RECT_FILE"
+  log_text | grep -aE 'RECT-BEGIN|RECT-VIEW|RECT doc=|RECT-PLATE|RECT-PLATES' >"$RECT_RAW"
+  # 一次 /ui rects 会在连续几帧里各打一版 dump，wait_plates 又反复喊，历史都堆在日志里。
+  # 若按「最后一条匹配行」取数，#place 可能来自这一版、名牌来自另一版（甚至某一版压根没名牌），
+  # 相交判定就自相矛盾。这里只留「最后一版同时含 #place 矩形与至少一块名牌」的 dump，
+  # 之后所有 rect_field 都从这一版读，读数出自同一帧。
+  awk '
+    /RECT-BEGIN/ { if (plate && place) last = buf; buf = $0 "\n"; plate = 0; place = 0; next }
+    { buf = buf $0 "\n" }
+    /RECT-PLATE / { plate = 1 }
+    /RECT doc=.*el=#place / { place = 1 }
+    END { if (plate && place) last = buf; printf "%s", last }
+  ' "$RECT_RAW" >"$RECT_FILE"
+  echo "  取数版：日志里共 $(grep -ac 'RECT-BEGIN' "$RECT_RAW") 版 dump，取最后一版同时含 #place 矩形与名牌的"
 }
 rect_field() { # 精确子串 字段
   grep -a -F -- "$1" "$RECT_FILE" | tail -1 | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2
@@ -231,17 +245,28 @@ echo "== 让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
 # 第一个词撞表后 scaffold 判「客户端指令」直接回 unknown_command，服务端永远收不到。
 # mc.runCommand 的回调只在指令 sendSuccess 时触发，指令走了 sendFailure（比如城市号没对上）
 # 或没解析成功就永远等不到回调 —— 回包会是 "command timed out after 10s"，这本身是一条读数。
-CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
+# 上一轮就是这么超时的，所以城号不再猜 settle 文案，直接向模拟核心要：/worldbox sim city list
+# 每座城打一行「[worldbox] sim city: #N 名 国…」（City.describe），城号取最后一行。
+srv "/worldbox sim city list"
+CITY_ID=$(log_text | grep -a 'sim city: #' | tail -1 | grep -oE '#[0-9]+' | head -1 | grep -oE '[0-9]+')
 if [ -z "$CITY_ID" ]; then
-  note "  【注意】日志里没抓到 settle 的城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
+  CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
+fi
+if [ -z "$CITY_ID" ]; then
+  note "  【注意】日志里既没 sim city list 也没抓到 settle 城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
 else
   srv "/worldbox ui panel off"
+  srv "/worldbox ui status"
+  # 先打一次 select none 当探针：它和 select city:N 走同一个节点，
+  # 若 none 也超时 → 是节点/参数通道的问题；若 none 通、city:N 超时 → 是城号没对上。
+  srv "/worldbox ui select none"
   srv "/worldbox ui status"
   srv "/worldbox ui select city:$CITY_ID"
   srv "/worldbox ui status"
   sleep 2
   note "  已对城 #$CITY_ID 执行 /worldbox ui select（左上城市信息 #panel 应当上屏）"
   note "  ui status 回读：$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')"
+  note "  sim city list 回读：$(log_text | grep -a 'sim city: #' | tail -1 | sed 's/^.*\[worldbox\] //')"
 fi
 
 echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
@@ -295,14 +320,12 @@ else
 fi
 
 echo "== 断言 G-PCF-04：确认框与城市名牌屏幕矩形无交叠 =="
-# /worldbox ui rects 会连着打两版 dump（RECT-BEGIN 出现两次），同一块牌就跟着出现两行；
-# 直接按行数当「块数」会翻倍。这里只留最后一次 dump 的牌、再按行内容去重，块数才是真的。
+# RECT_FILE 已被 log_rects 收敛成「同一帧的一版」dump，每块牌只出现一次，按行数算块数即可
+# （旧版「/ui rects 连打两版 dump 导致同一块牌重复两行」的去重逻辑不再需要）。
 PLATE_FILE="${VB_OUT_DIR:-build}/place-look-plates.txt"
-awk '/RECT-BEGIN/ { out = "" }
-     /RECT-PLATE / { line = $0; sub(/.+RECT-PLATE /, "", line); if (!(line in seen)) { seen[line] = 1; out = out $0 "\n" } }
-     END { printf "%s", out }' "$RECT_FILE" >"$PLATE_FILE"
+grep -a "RECT-PLATE " "$RECT_FILE" >"$PLATE_FILE" || true
 PLATE_N=$(grep -ac "RECT-PLATE " "$PLATE_FILE" || true)
-note "  名牌块数=$PLATE_N（同一块牌在两次 dump 里重复出现，已去重）"
+note "  名牌块数=$PLATE_N（取数版里每块牌只出现一次）"
 if [ "$PLATE_N" -eq 0 ]; then
   note "FAIL G-PCF-04 名牌块数为 0（要「名牌与确认框同屏」的构造）"
   VERDICT=1

@@ -5,7 +5,7 @@ set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 RESULT="$OUT/place-look-assertions.txt"
 {
-  echo "## 放置确认框观感（G-PCF-03/04/05/06）云端断言"
+  echo "## 放置确认框观感（G-PCF-03/04/04b/05/07）云端断言"
   echo
   echo '```'
   cat "$RESULT" 2>/dev/null || echo "（没有断言文件，场景没跑到断言阶段）"
