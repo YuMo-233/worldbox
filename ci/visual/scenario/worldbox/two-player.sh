@@ -83,10 +83,18 @@ health_has() { health "$1" | grep -qF -- "\"$2\":$3"; }
 #   edittext          → 唯一的 EditBox 当前值
 #   dump              → 全部控件一行一个
 ui_py() {
-    python3 - "$@" <<'PY'
+    # 为什么绕一道临时文件：`python3 - <<'PY'` 是拿 stdin 当**程序源**读的，读完 stdin 就到 EOF，
+    # 程序里再 sys.stdin.read() 永远是空串。实测（run 48431841224）就是这一条把 A 端卡了
+    # 900 秒：每次读屏都 "ERR: 不是 JSON: "（stderr 被丢了）→ shell 收到空串 → 判成「加载中」。
+    # 所以把 JSON 落临时文件、走 argv 递给 python，heredoc 只当程序源用。
+    local f rc
+    f=$(mktemp)
+    cat >"$f"
+    python3 - "$f" "$@" <<'PY'
 import json, sys
-mode = sys.argv[1] if len(sys.argv) > 1 else "dump"
-raw = sys.stdin.read()
+path = sys.argv[1]
+mode = sys.argv[2] if len(sys.argv) > 2 else "dump"
+raw = open(path, "r", encoding="utf-8", errors="replace").read()
 try:
     d = json.loads(raw)
 except Exception:
@@ -95,9 +103,20 @@ except Exception:
 # 表现为「一直显示加载中」，白等 15 分钟（run 48425098312 就是这么废掉的）。
 if isinstance(d.get("result"), dict):
     d = d["result"]
-# 出错时函数注册表回的是 {"ok":false,"error":"..."}，没有 screen 键 —— 必须显式喊出来，
+# 实测（run 48431841224）：/api/screen/ui 的界面名在 **字符串键 "screen"** 上
+# （"screen":"net.minecraft...TitleScreen"），/api/screen/state 的界面名在 **对象键
+# "screen"** 上（"screen":{"name":"...TitleScreen",...}）。上一版只认 "screen" 键名，
+# 被对象型顶掉后再拿它当字符串用，TitleScreen 被判成"没有界面"，又白等 900 秒。
+# 两个键都认，并且对象型优先取 name。
+scr = d.get("screen")
+if isinstance(scr, dict) or scr is None:
+    scr = d.get("name")
+    if scr is None and isinstance(d.get("screen"), dict):
+        scr = d["screen"].get("name")
+scr = scr or ""
+# 出错时函数注册表回的是 {"ok":false,"error":"..."}，没有界面名 —— 必须显式喊出来，
 # 否则「界面一直读不到」会被误当成「还在加载」。
-if "screen" not in d:
+if not scr and not d.get("widgets"):
     msg = "ERR: " + str(d.get("error") or d.get("message") or d)[:200]
     if mode == "screen":
         print(msg); sys.exit(0)
@@ -106,10 +125,10 @@ w = d.get("widgets") or []
 def text(it): return (it.get("text") or "")
 def typ(it): return (it.get("type") or "")
 if mode == "screen":
-    print(d.get("screen") or ""); sys.exit(0)
+    print(scr); sys.exit(0)
 if mode == "click":
-    want = sys.argv[2].lower()
-    only = (sys.argv[3].lower() if len(sys.argv) > 3 else "")
+    want = sys.argv[3].lower()
+    only = (sys.argv[4].lower() if len(sys.argv) > 4 else "")
     for it in w:
         if only and typ(it).lower() != only: continue
         if want in text(it).lower():
@@ -126,6 +145,9 @@ if mode in ("editbox", "edittext"):
 for it in w:
     print(typ(it), json.dumps(text(it), ensure_ascii=False), it["x"], it["y"], it["w"], it["h"], it.get("active"))
 PY
+    rc=$?
+    rm -f "$f"
+    return "$rc"
 }
 screen_of() { h_get "$1" /api/screen/ui | ui_py screen; }
 # 诊断用：原始应答 + HTTP 码 + 耗时 + curl 退出码（区分「加载中」「接口不通」「超时」）
@@ -454,9 +476,10 @@ sleep 1
 shot a-select "$A_PORT"
 
 step "A 端点确定"
-gs=$(h_get "$A_PORT" /api/screen/state | python3 -c 'import json,sys
+gs=$(h_get "$A_PORT" /api/screen/ui | python3 -c 'import json,sys
 d=json.load(sys.stdin)
 d=d.get("result") or d
+if isinstance(d.get("screen"), dict): d=d["screen"]
 print("%d %d" % (d.get("width") or 427, d.get("height") or 240))' 2>/dev/null)
 gw=${gs% *}; gh=${gs#* }
 note "  A 端 GUI=${gw}x${gh}"
