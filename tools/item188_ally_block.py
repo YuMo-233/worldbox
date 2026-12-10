@@ -523,10 +523,11 @@ def main():
             max_y = max(s[1] + s[2] for s in slots)
             plate_center_y = plate_xywh[1] + plate_xywh[3] / 2.0
             if abs((min_y + max_y) / 2.0 - plate_center_y) <= 1.5:
-                ok("[%s] 块竖直中心 = 牌身中心（%s ≈ %.1f），上下对称凸出飘带"
-                   % (ally_name, (min_y + max_y) / 2.0, plate_center_y))
+                ok("[%s] 块竖直居中于飘带中轴（块心 %s ≈ 牌心 %.1f），%s"
+                   % (ally_name, (min_y + max_y) / 2.0, plate_center_y,
+                      "上下对称凸出" if rows > 1 else "1 行嵌在牌内不凸出"))
             else:
-                bad("[%s] 块竖直中心 %.1f ≠ 牌身中心 %.1f（没有上下对称）"
+                bad("[%s] 块竖直中心 %.1f ≠ 牌身中心 %.1f（没有居中）"
                     % (ally_name, (min_y + max_y) / 2.0, plate_center_y), "cells")
             pair_out["slots"] = [list(s) for s in slots]
 
