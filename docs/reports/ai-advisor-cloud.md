@@ -897,7 +897,8 @@ fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零
 - `build.gradle` → `com.yumo233:yumoai:1.1.10`，`.github/workflows/build.yml` 的 `YUMOAI_REF` = `248270ed098c36877ae560f670dbfe10f29e9978`（`YuMo-233/yumoai` 的 `main`，`gradle.properties` 里 `mod_version=1.1.10`）；
   `prep-yumoai.sh` 入库前比对过这对值，对不上会直接失败。
 - 现场证据 `client.log:6245`：`[yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:11434（超时 1800 秒）`——本机流式总兜底 30 分钟（run20 同一行是 `超时 30 秒`）；
-  另有 `[yumoai-ai-chat] … （超时 10 秒）` 的 10 秒开流看门狗，两者分工：10 秒内没吐第一个 token 判死换节点，吐了就一直续。
+  判死不靠这个总期限，靠 `YumoAiClient.NODE_STALL_MS = 10_000L` 的首字 / 读响应头看门狗（10 秒没动静就换节点）。
+  日志里另有一条 `[yumoai-ai-chat] … （超时 10 秒）` 是 `YumoAiClient.java:243` 给 `countTokens` 用的短超时客户端，与生成无关，别把它当看门狗。
 - 结果：热身一轮 **163 s** 拿到回复 `我是你的参谋，负责看局势、改设置、发命令。`（21 字），run20 同一步是 30.0 s 被掐 + `网络错误`。
 
 ### 判据逐条（本 run 的 `ai-declare-confirm-gate.txt`）
@@ -907,7 +908,7 @@ fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零
 | A1 真引擎 | `启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/qwen3.5-4b-instruct-Q4_K_M.gguf … -t 2`；`model loaded` 1 行；`stub-model` 0 命中 | PASS 3/3 |
 | A2 真开局 | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`；`game status：阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 选点进度：已选 1/1（还剩 0 人） 王国：4 个`；宣战前读数 `第 71 天` | PASS 3/3 |
 | A3 声望门槛 | **`玩家王国声望读数：（没抠到）` → FAIL**；下一行 `第 1 次补推 20 天，声望：51，现为第 71 天`；`宣战前读数：第 71 天，声望 51` | **FAIL 1** |
-| A4 计划卡 + 点确认 | `计划节点出现 | yes`；`submit_plan 0 → 1`；`send_mail 成功 1 / 失败 0`；`点确认方式 | DOM.click #ya-detail-exec`（画框 `354 181 52 13`）；`点确认前宣战公告命中 0`；`「计划已确认」点前 0 → 点后 1（暂存路径 1、兜底路径 0）` | PASS 5/5 |
+| A4 计划卡 + 点确认 | 计划节点出现 `yes`；`submit_plan 0 → 1`；`send_mail` 成功 1 / 失败 0；点确认方式 `DOM.click #ya-detail-exec`（画框 `354 181 52 13`）；点确认前宣战公告 0 条；`「计划已确认」点前 0 → 点后 1（暂存路径 1、兜底路径 0）` | PASS 5/5 |
 | A5 服务端进备战 | `📜 Dev 向 银杉部落 宣战，5 天后（第 76 天）开战`；`K=5 == 规则备战天数 5`；`公告当天 71 + 5 = 第 76 天`；`推到第 75 天「正式开战」0 次`、`推到第 76 天 3 次`；`⚔ 第 76 天，Dev 与 银杉部落 的备战期结束，正式开战` | PASS 6/6 |
 | A6 截图 | `01-chat-reply.png` 166 396 B（nonblack 1.0000）、`02-plan-card.png` 190 586 B（1.0000）；`03-war-start.png` 192 287 B（1.0000，只记不判） | PASS 2/2 |
 
