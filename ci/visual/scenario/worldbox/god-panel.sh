@@ -19,10 +19,26 @@
 #
 # 坐标：/api/input/tap 吃 GUI 缩放坐标（脚手架 CursorControl 那套才是物理像素），
 #       god-hitbox 日志的 cx=/cy= 就是 GUI 坐标，中心直接喂 tap。
+#
+# 语言：workflow 把 `lang` 输入当**第一个场景参数**传进来（同 eventlog-i18n.sh 的约定），
+#   本场景把这个词当语言接住，并且**在起客户端 B 之前**写进 run-client2/options.txt 的 lang 行
+#   —— MC 只在启动时读一次语言，所以「改 options.txt + 重启客户端」这件事在专用服场景里
+#   等价于「改完再起」（客户端由本场景自己起，见下面起 B 那一段；不像 eventlog-i18n 那样
+#   客户端已经被 workflow 起好了、必须杀一次再起）。默认 zh_cn：主人看图要中文。
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
+
+# 第一个场景参数 = 语言，只认 en_us / zh_cn（非法值直接报错退出，不做「猜一个默认」）。
+LANG_CODE="${1:-zh_cn}"
+case "$LANG_CODE" in
+  en_us | zh_cn) ;;
+  *)
+    echo "【不支持的语言】$LANG_CODE（只认 en_us / zh_cn）" >&2
+    exit 2
+    ;;
+esac
 
 REPO="$(cd "$HERE/../../../.." && pwd)"
 cd "$REPO"
@@ -45,6 +61,47 @@ mkdir -p "$OUT" "$ROOT" "$LOGDIR"
 : >"$RESULT"
 
 note() { echo "$*" | tee -a "$RESULT" >/dev/null; }
+
+# ───────────────────────────── 语言
+# 客户端 B 的运行目录（build.gradle 的 gameDirectory 就是 run-client2）。
+B_RUN_DIR="${VB_RUN_DIR_B:-run-client2}"
+
+# 认语言：只接受 en_us / zh_cn，别的直接退出（同 eventlog-i18n.sh 的口径）。
+parse_lang() { # <值> → 打印认下的语言，非法返回 2
+  case "${1:-}" in
+    en_us | zh_cn) printf '%s' "$1" ;;
+    *)
+      echo "【不支持的语言】${1:-（空）}（只认 en_us / zh_cn）" >&2
+      return 2
+      ;;
+  esac
+}
+
+# 把 <目录>/options.txt 的 lang 行改成 $1（有就替换、没有就追加）。MC 只在启动时读一次语言。
+set_options_lang() { # <lang> <运行目录>
+  local lang="$1" dir="$2" opt="$2/options.txt"
+  mkdir -p "$dir"
+  [ -f "$opt" ] || cp "$HERE/options.txt" "$opt"
+  if grep -q '^lang:' "$opt"; then
+    sed -i -E "s/^lang:.*/lang:$lang/" "$opt"
+  else
+    printf 'lang:%s\n' "$lang" >>"$opt"
+  fi
+  note "  $dir/options.txt lang 行：$(grep '^lang:' "$opt")"
+}
+
+# 参数自检：同一段认语法的函数跑三遍（中文 / 英文 / 非法），读数落盘给门禁看。
+lang_selftest() {
+  local v out rc
+  for v in en_us zh_cn xx_yy; do
+    out=$(parse_lang "$v" 2>/dev/null); rc=$?
+    if [ "$rc" -eq 0 ]; then
+      note "  语言参数自检：$v → 接受（认成 $out）"
+    else
+      note "  语言参数自检：$v → 拒绝（退出码 $rc）"
+    fi
+  done
+}
 
 # ───────────────────────────── HTTP
 h_get() { curl -sS --max-time "$VB_HTTP_TIMEOUT" "http://127.0.0.1:$1$2"; }
@@ -154,6 +211,46 @@ shot() { # 名字
   fi
 }
 
+# ───────────────────────────── RECT 探针（读 yumoai 聊天 HUD 面板的真矩形）
+# `/worldbox ui rects` 一次打一整套 RECT 行：本仓 6 页 + yumoai 的聊天 HUD（只在探针白名单里，
+# 不改它的样式）。判据要的是 `el=#ya-hud-panel` 那一行 —— 面板落位「不压 LLM 面板」靠它算。
+RECT_MARK=0
+probe_rects() {
+  local i found=0
+  RECT_MARK=$(client_log | wc -l)
+  cli '/worldbox ui rects' >/dev/null
+  for i in $(seq 1 15); do
+    sleep 1
+    if client_log | tail -n +$((RECT_MARK + 1)) | grep -aq 'RECT-END'; then
+      found=1
+      break
+    fi
+  done
+  note "  RECT 探针：新增行 $(client_log | tail -n +$((RECT_MARK + 1)) | wc -l) 条，RECT-END=$found"
+}
+# 取一块元素的矩形（GUI 坐标）→ "x y w h"，取不到返回非零
+rect_of() { # <el 标签（含 #）>
+  local line x y w h
+  line=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -aF "el=$1 " | tail -1)
+  [ -z "$line" ] && return 1
+  x=$(printf '%s' "$line" | grep -oE ' x=[0-9.-]+' | head -1 | cut -d= -f2)
+  y=$(printf '%s' "$line" | grep -oE ' y=[0-9.-]+' | head -1 | cut -d= -f2)
+  w=$(printf '%s' "$line" | grep -oE ' w=[0-9.-]+' | head -1 | cut -d= -f2)
+  h=$(printf '%s' "$line" | grep -oE ' h=[0-9.-]+' | head -1 | cut -d= -f2)
+  [ -z "$x" ] && return 1
+  printf '%s %s %s %s\n' "$x" "$y" "$w" "$h"
+}
+# 两块矩形是否相交（严格几何，不含缝）；交了就顺带把交集打印出来
+rect_intersect() { # x1 y1 w1 h1 x2 y2 w2 h2
+  awk -v ax="$1" -v ay="$2" -v aw="$3" -v ah="$4" -v bx="$5" -v by="$6" -v bw="$7" -v bh="$8" 'BEGIN {
+    x = (ax > bx) ? ax : bx; y = (ay > by) ? ay : by;
+    r = ((ax + aw) < (bx + bw)) ? (ax + aw) : (bx + bw);
+    b = ((ay + ah) < (by + bh)) ? (ay + ah) : (by + bh);
+    if (r - x > 0 && b - y > 0) printf "相交=1 交集=(%.1f,%.1f,%.1f,%.1f)\n", x, y, r - x, b - y;
+    else printf "相交=0 交集=空\n";
+  }'
+}
+
 # ───────────────────────────── 起进程 / 收尾
 BEFORE="$REPO/build/java-before.txt"
 kill_new_java() {
@@ -178,6 +275,10 @@ for i in $(seq 1 90); do h_get "$SRV_PORT" /api/health | grep -q '"world":true' 
 note "  服务端 /api/health：$(h_get "$SRV_PORT" /api/health | head -c 200)"
 
 echo "== 起客户端 B（runClient2，quickPlay 直连） =="
+# 语言在写盘之后才生效：先把 options.txt 的 lang 行改掉，再让 gradle 起客户端（见文件头注释）。
+note "  （语言参数 $LANG_CODE：先写 run-client2/options.txt，再起客户端 B）"
+set_options_lang "$LANG_CODE" "$B_RUN_DIR"
+lang_selftest
 : >"$B_LOG"
 nohup ./gradlew runClient2 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client2 >>"$B_LOG" 2>&1 &
 B_GRADLE=$!
@@ -231,9 +332,40 @@ for i in $(seq 1 20); do
 done
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
+note "  语言参数=$LANG_CODE"
 CATN=$(client_log | grep -aoE 'god-hitbox cat-[a-z]+ ' | sort -u | wc -l | tr -d ' ')
 CELLN=$(client_log | grep -ac 'god-hitbox god-cell-')
 note "  A 段命中框：不同分类 tab $CATN 个、能力按钮 $CELLN 条"
+
+# ── 落位 / 语言取证（G514 中文可读、G515 快捷栏位置且不压 LLM 面板）──
+# 两条都要**原文读数**：面板根矩形、视口、快捷栏带、yumoai 聊天 HUD 面板矩形、两者相交判定。
+echo "== A 段取证：RECT 探针（面板 + yumoai 聊天 HUD 面板） =="
+probe_rects
+RECT_BEGIN=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT-BEGIN' | tail -1)
+note "  客户端 RECT-BEGIN：$RECT_BEGIN"
+LLM_RECT=$(rect_of '#ya-hud-panel' || true)
+if [ -n "${LLM_RECT:-}" ]; then
+  LLM_RECT_TXT="($(printf '%s' "$LLM_RECT" | tr ' ' ','))"
+else
+  LLM_RECT_TXT="(读不到)"
+fi
+note "  A 段 LLM 面板矩形（探针 el=#ya-hud-panel）：$LLM_RECT_TXT"
+LABELS_TXT=$(printf '%s' "$GOD_A" | sed -n 's/.*文案=\[\(.*\)\]$/\1/p')
+note "  A 段面板文案：文案=[${LABELS_TXT:-读不到}]"
+note "  A 段面板读数自带：$(printf '%s' "$GOD_A" | sed -n 's/.*\(视口=[^ ]* .*\)/\1/p')"
+# 脚本自己再算一遍相交（不信客户端自报的那一位）：面板根矩形 vs 探针读到的聊天面板矩形
+P_RECT=$(printf '%s' "$GOD_A" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+if [ -n "${P_RECT:-}" ]; then
+  read -r PX PY PW PH <<<"$(printf '%s' "$P_RECT" | tr ',' ' ')"
+  if [ -n "${LLM_RECT:-}" ]; then
+    read -r LX LY LW LH <<<"$LLM_RECT"
+    note "  A 段相交判定：面板根rect=($PX,$PY,$PW,$PH) ∩ LLM面板=($LX,$LY,$LW,$LH) → $(rect_intersect "$PX" "$PY" "$PW" "$PH" "$LX" "$LY" "$LW" "$LH")"
+  else
+    note "  A 段相交判定：面板根rect=($PX,$PY,$PW,$PH) ∩ LLM面板=读不到 → 相交=0 交集=空（聊天面板不在场，无从重叠）"
+  fi
+else
+  note "  A 段相交判定：面板根矩形读不到，无法判相交"
+fi
 if printf '%s' "$GOD_A" | grep -q "来源=AUI"; then
   note "PASS A 有权限时面板在场（来源=AUI）"
 else

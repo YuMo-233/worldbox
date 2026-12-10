@@ -11,6 +11,7 @@ import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
 
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -18,11 +19,13 @@ import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.net.GodActionPayload;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.yumoai.ui.YumoAiUi;
 
 /**
  * 上帝面板（Item 200 第三块）：沙盘里常驻的一小块 HUD，把本仓已有的上帝能力摆到鼠标底下。
@@ -44,7 +47,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * {@code #god-msg} —— 玩家唯一能看到的「点下去发生了什么」。</p>
  *
  * <p><b>布局</b>：见 {@code god.html} 与 hud.css 的 {@code .wb-god} 段（报告 §8.2 的密度
- * 口径，缩到我们的 12 个能力 / 4 分类）。</p>
+ * 口径，缩到我们的 12 个能力 / 4 分类）。<b>落点</b>不写死在 CSS 里 —— 走
+ * {@link GodPanelLayout}：落在原版快捷栏那条底带，撞上 yumoai 的 LLM 聊天 HUD 面板时顺移，
+ * 两条（「在快捷栏位置」「不压聊天面板」）要同时成立只能按运行时读到的真矩形算。</p>
  */
 @OnlyIn(Dist.CLIENT)
 public final class GodPanel {
@@ -64,6 +69,8 @@ public final class GodPanel {
     private static final List<SetupHitTest.Box> BOXES = new ArrayList<>();
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
+    /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
+    private static String placementKey = "";
 
     private static Document doc;
     /**
@@ -145,7 +152,16 @@ public final class GodPanel {
         return !root.getClassList().contains("wb-hidden");
     }
 
-    /** 面板根元素这一帧排出来的包围盒（GUI 坐标；门禁判「面板有没有挡住世界」用）。 */
+    /**
+     * 面板根元素这一帧排出来的包围盒（GUI 坐标），外加落位判据要读的四样读数：
+     * <ul>
+     *   <li>{@code 根rect} —— 面板自己的矩形（显隐 / 宽度 / 越界判据读它）；</li>
+     *   <li>{@code 视口 / 快捷栏} —— 落点是不是快捷栏那条底带（{@link GodPanelLayout#hotbar}）；</li>
+     *   <li>{@code LLM面板} —— yumoai 聊天 HUD 面板的真矩形；</li>
+     *   <li>{@code 相交} —— 两者<b>严格几何</b>交集（{@code 0} = 一根像素都不共用）；
+     *       {@code 文案} —— tab 与当前分类按钮的实际文字（语言是否真的生效读它，不读像素）。</li>
+     * </ul>
+     */
     public static String rectDebug() {
         Element root = doc == null || !doc.isActive() ? null : doc.getElementById("god");
         if (root == null) {
@@ -155,10 +171,122 @@ public final class GodPanel {
         if (rect == null || rect.width <= 0.0 || rect.height <= 0.0) {
             return "上帝面板 来源=AUI 根rect=(无)";
         }
+        Size size = doc.getViewportSize();
+        int viewportWidth = (int) Math.round(size.width());
+        int viewportHeight = (int) Math.round(size.height());
+        Box band = GodPanelLayout.hotbar(viewportWidth, viewportHeight);
+        Box self = new Box(rect.x, rect.y, rect.width, rect.height);
+        Box llm = llmPanelBox();
+        Box shared = llm == null ? null : Box.intersection(self, llm);
         return String.format(Locale.ROOT,
-                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s",
+                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 文案=[%s]",
                 rect.x, rect.y, rect.width, rect.height, activeGroup.name(),
-                message.isEmpty() ? "-" : message);
+                message.isEmpty() ? "-" : message,
+                viewportWidth, viewportHeight, boxText(band, 'd'), boxText(llm, 'd'),
+                shared == null ? 0 : 1, labelTexts());
+    }
+
+    private static String boxText(Box box, char digits) {
+        if (box == null) {
+            return "(无)";
+        }
+        String format = digits == 'd' ? "(%.0f,%.0f,%.0f,%.0f)" : "(%.1f,%.1f,%.1f,%.1f)";
+        return String.format(Locale.ROOT, format, box.x(), box.y(), box.w(), box.h());
+    }
+
+    /**
+     * 面板上一屏的实际文案：4 个分类 tab + 当前分类的每个能力按钮（{@code 地形/文明/灾害/视角 | 抬高/…}）。
+     *
+     * <p>这是「语言真的生效了」的读书证据：{@code <translation>} 由 AUI 按当前语言解析，
+     * 解析成什么这里就打出什么 —— 判据既不读像素，也不靠猜。</p>
+     */
+    private static String labelTexts() {
+        StringBuilder cats = new StringBuilder();
+        for (GodActionKind.Group group : GodActionKind.Group.values()) {
+            Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
+            if (cats.length() > 0) {
+                cats.append('/');
+            }
+            cats.append(cat == null ? "-" : cat.getTextContent().trim());
+        }
+        StringBuilder cells = new StringBuilder();
+        for (GodActionKind kind : GodActionKind.values()) {
+            if (kind.group() != activeGroup) {
+                continue;
+            }
+            Element cell = doc.getElementById(kind.htmlId());
+            if (cells.length() > 0) {
+                cells.append('/');
+            }
+            cells.append(cell == null ? "-" : cell.getTextContent().trim());
+        }
+        return cats + " | " + cells;
+    }
+
+    /**
+     * yumoai 的 LLM 聊天 HUD 面板（{@code #ya-hud-panel}）的真矩形；不在场（没装 / 没建出来 /
+     * 这一帧没画）返回 {@code null}。
+     *
+     * <p>读别人的文档只做<b>只读</b>查询，不改它的任何样式（{@code EngineHintGuard} 的红线同理）。
+     * yumoai 的覆盖层预算会把小视口的聊天面板压成 176×22 贴底 26 处，所以落位口径不能写死宽度。</p>
+     */
+    private static Box llmPanelBox() {
+        try {
+            for (Document other : Document.get(YumoAiUi.HUD_PATH)) {
+                if (other == null || other.isDisposed()) {
+                    continue;
+                }
+                Element panel = other.getElementById("ya-hud-panel");
+                if (panel == null) {
+                    continue;
+                }
+                Element.DOMRect rect = panel.getBoundingClientRect();
+                if (rect == null || rect.width <= 0.0 || rect.height <= 0.0) {
+                    continue;
+                }
+                return new Box(rect.x, rect.y, rect.width, rect.height);
+            }
+        } catch (RuntimeException ignored) {
+            // 文档树没起来 / 类加载异常：这一帧当「聊天面板不在场」，下 tick 再来
+            return null;
+        }
+        return null;
+    }
+
+    /**
+     * 把面板挪到算出来的落点（{@link GodPanelLayout}）。写 {@code left} + {@code bottom} 两个内联样式：
+     * 面板高度是内容撑出来的（CSS 不写死 height），所以拿 {@code bottom} 锚底比 {@code top} 稳，
+     * 也不会出现「top/bottom 同时写、auto 高度被拉长」。
+     *
+     * <p>只在落点变了才写：写内联样式会作废样式缓存、触发重排（{@code AuiHud} 的预算下发同一坑）。</p>
+     */
+    private static void applyPlacement(Element root) {
+        if (root == null) {
+            return;
+        }
+        Element.DOMRect rect = root.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.0 || rect.height <= 0.0) {
+            return;
+        }
+        Size size = doc.getViewportSize();
+        int viewportWidth = (int) Math.round(size.width());
+        int viewportHeight = (int) Math.round(size.height());
+        Box llm = llmPanelBox();
+        Box placed = GodPanelLayout.place(viewportWidth, viewportHeight, rect.width, rect.height, llm);
+        String key = viewportWidth + "x" + viewportHeight + "|" + rect.width + "x" + rect.height + "|"
+                + boxText(llm, 'f');
+        if (key.equals(placementKey)) {
+            return;
+        }
+        placementKey = key;
+        setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
+        setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", viewportHeight - placed.bottom()));
+    }
+
+    private static void setStyle(Element element, String property, String value) {
+        if (!value.equals(element.getInlineStylePropertyValue(property))) {
+            element.setInlineStyleProperty(property, value);
+        }
     }
 
     /**
@@ -179,6 +307,7 @@ public final class GodPanel {
         generation = -1L;
         BOXES.clear();
         boxesDump = "";
+        placementKey = "";
         // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
     }
 
@@ -219,6 +348,8 @@ public final class GodPanel {
             generation = refresh;
             BOXES.clear();
             boxesDump = "";
+            // 内联样式也在新 DOM 上：键必须重算，否则这一帧会跳过写入、面板停在 CSS 默认落点
+            placementKey = "";
         }
         Element root = doc.getElementById("god");
         if (root != null) {
@@ -227,7 +358,10 @@ public final class GodPanel {
         boolean citySelected = snapshot.selectedKind() == SimSnapshot.SELECT_CITY;
         refreshVisibility(citySelected);
         refreshMessage();
-        // 命中框每 tick 读一次：换分类 / 换语言 / 换按钮态都会改 DOM 几何
+        // 先挪落点再缓存命中框：面板高度是内容撑出来的，left/bottom 一写下一帧才生效，
+        // 所以命中框跟着落点滞后一 tick —— 云端场景等它稳定（cacheBoxes 只在几何变了才重打日志，
+        // 最后一条就是新落点的框）。
+        applyPlacement(root);
         cacheBoxes();
     }
 

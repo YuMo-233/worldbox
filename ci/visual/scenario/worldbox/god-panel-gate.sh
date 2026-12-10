@@ -8,8 +8,12 @@
 #   G511 从面板点一下真的放出灾：产品自己的回执行 ok=true + 消息里「点着 N 格」N>0
 #        （GameTest g509 走同一个 GodActionService.apply，两条路交叉验证）
 #   G512 三张证据图都在且不是黑帧；特写图存在（裁切放大，只给人看，不参与断言）
+#   G514 面板文案是真中文：run-client2/options.txt 的 lang 行 = zh_cn、客户端 RECT-BEGIN 的
+#        lang=zh_cn、面板文案里出现中文（不是 Terrain/Raise 那套英文）
+#   G515 面板落在原版快捷栏那条底带、且**不压** yumoai 的 LLM 聊天 HUD 面板：
+#        底边贴底、横向在视口内、与聊天面板严格几何相交为 0
 #
-# 门禁号从 G509 起（G508 是写这条时的最大号）。
+# 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/god-panel}"
@@ -19,6 +23,16 @@ PASS=0
 FAIL=0
 SKIP=0
 : >"$GATE_RESULT"
+
+# 判据脚本也会收到 workflow 那个 `lang` 场景参数（和场景脚本同一串参数）。
+# 这里**认下来但不用来推算**：语言以场景真跑出来的读数为准（options.txt 行 + RECT-BEGIN），
+# 只拿它做一致性对照 —— 传了 en_us 却跑出 zh_cn 就是「参数又被丢了」，必须显形。
+REQUESTED_LANG=""
+case "${1:-}" in
+  en_us | zh_cn) REQUESTED_LANG="$1" ;;
+  *) ;;
+esac
+echo "== 上帝面板判据：请求语言=${REQUESTED_LANG:-（未传）} ==" | tee -a "$GATE_RESULT"
 
 note() { echo "$*" | tee -a "$GATE_RESULT"; }
 ok() { PASS=$((PASS + 1)); note "PASS $*"; }
@@ -126,6 +140,83 @@ if [ -f "$CLOSEUP" ]; then
   ok "G512 特写在（closeup-god-panel-allowed.png，$(wc -c <"$CLOSEUP") 字节）"
 else
   bad "G512 特写缺（closeup-god-panel-allowed.png）"
+fi
+
+echo "== G514 面板文案是真中文（语言参数接住了，不是一直跑 en_us） ==" | tee -a "$GATE_RESULT"
+# 期望语言：判据收到 lang 参数就以它为准，没收到按场景默认（zh_cn）。
+WANT_LANG="${REQUESTED_LANG:-zh_cn}"
+LANG_OPT=$(line_of "options.txt lang 行：")
+if printf '%s' "$LANG_OPT" | grep -q "lang:$WANT_LANG\$"; then
+  ok "G514a 客户端 B 的 options.txt 语言行 = 请求的语言（$LANG_OPT）"
+else
+  bad "G514a options.txt 语言行不是 $WANT_LANG（${LANG_OPT:-空}）—— 场景参数可能又被丢了"
+fi
+RECT_BEGIN=$(line_of "客户端 RECT-BEGIN：")
+if printf '%s' "$RECT_BEGIN" | grep -q "lang=$WANT_LANG"; then
+  ok "G514b 客户端真的用 $WANT_LANG 起的（RECT-BEGIN 里 lang=$WANT_LANG）"
+else
+  bad "G514b 客户端语言不是 $WANT_LANG（${RECT_BEGIN:-空}）"
+fi
+LABELS=$(line_of "A 段面板文案：" | sed -n 's/.*文案=\[(.*)\].*/\1/p')
+if [ "$WANT_LANG" != "zh_cn" ]; then
+  skip "G514c 本次请求 $WANT_LANG，不判中文文案（文案：${LABELS:-空}）"
+elif printf '%s' "$LABELS" | grep -q '地形' && printf '%s' "$LABELS" | grep -q '抬高'; then
+  ok "G514c 面板文案是中文（$LABELS）"
+else
+  bad "G514c 面板文案里没有 zh_cn 的标签（${LABELS:-空}，期望含「地形」与「抬高」）"
+fi
+# 参数两种取值都得认（只是接受性自检，不额外起客户端）：
+#   中文 / 英文都「接受」，非法值「拒绝（退出码 2）」
+SELF_EN=$(line_of "语言参数自检：en_us")
+SELF_ZH=$(line_of "语言参数自检：zh_cn")
+SELF_BAD=$(line_of "语言参数自检：xx_yy")
+if printf '%s' "$SELF_EN" | grep -q '接受' && printf '%s' "$SELF_ZH" | grep -q '接受' \
+   && printf '%s' "$SELF_BAD" | grep -q '拒绝（退出码 2）'; then
+  ok "G514d 语言参数只认 en_us / zh_cn，非法值报错退出（en_us 与 zh_cn 仍都可用）"
+else
+  bad "G514d 语言参数自检不对（en=[${SELF_EN:-空}] zh=[${SELF_ZH:-空}] 非法=[${SELF_BAD:-空}]）"
+fi
+
+echo "== G515 落在原版快捷栏那条底带，且不压 LLM 聊天面板 ==" | tee -a "$GATE_RESULT"
+PANEL_READ=$(line_of "A 段面板读数：")
+VRECT=$(printf '%s' "$PANEL_READ" | sed -n 's/.*根rect=(\([0-9.,]*\)).*/\1/p')
+VW=$(printf '%s' "$PANEL_READ" | sed -n 's/.*视口=\([0-9]*\)x[0-9]*.*/\1/p')
+VH=$(printf '%s' "$PANEL_READ" | sed -n 's/.*视口=[0-9]*x\([0-9]*\).*/\1/p')
+BAND=$(printf '%s' "$PANEL_READ" | sed -n 's/.*快捷栏=(\([0-9,-]*\)).*/\1/p')
+read -r PX PY PW PH <<<"$(printf '%s' "$VRECT" | tr ',' ' ')"
+read -r BX BY BW BH <<<"$(printf '%s' "$BAND" | tr ',' ' ')"
+if [ -n "${VW:-}" ] && [ -n "${VH:-}" ] && [ -n "${PX:-}" ]; then
+  PBOTTOM=$(awk -v y="$PY" -v h="$PH" 'BEGIN { printf "%.1f", y + h }')
+  PRIGHT=$(awk -v x="$PX" -v w="$PW" 'BEGIN { printf "%.1f", x + w }')
+  if awk -v b="$PBOTTOM" -v vh="$VH" 'BEGIN { exit !(b <= vh + 0.5 && b >= vh - 4) }'; then
+    ok "G515a 面板贴底（底边 $PBOTTOM ≤ 视口高 $VH，留白 ≤ 4px）"
+  else
+    bad "G515a 面板没贴底（底边 ${PBOTTOM:-空}，视口高 ${VH:-空}，期望 vh-4 ≤ 底边 ≤ vh）"
+  fi
+  if awk -v b="$PBOTTOM" -v by="$BY" 'BEGIN { exit !(b >= by) }'; then
+    ok "G515b 面板进了原版快捷栏那条底带（底边 $PBOTTOM ≥ 快捷栏顶边 $BY）"
+  else
+    bad "G515b 面板底边 $PBOTTOM 没到快捷栏顶边 ${BY:-空}（还贴在底带上面）"
+  fi
+  if awk -v x="$PX" -v r="$PRIGHT" -v vw="$VW" 'BEGIN { exit !(x >= 0 && r <= vw) }'; then
+    ok "G515c 面板横向在视口内（左 $PX ≥ 0、右 $PRIGHT ≤ $VW）"
+  else
+    bad "G515c 面板横向越界（左 ${PX:-空}、右 ${PRIGHT:-空}、视口宽 ${VW:-空}）"
+  fi
+else
+  bad "G515a~c 读不到视口 / 面板根矩形（读数：${PANEL_READ:-空}）"
+fi
+CROSS=$(line_of "A 段相交判定：")
+if printf '%s' "$CROSS" | grep -q '相交=0'; then
+  ok "G515d 与 LLM 面板严格几何不相交（$CROSS）"
+else
+  bad "G515d 面板压住了 LLM 面板（$CROSS）"
+fi
+LLM_READ=$(line_of "A 段 LLM 面板矩形（探针 el=#ya-hud-panel）：")
+if [ "${LLM_READ##*：(}" = "读不到)" ]; then
+  skip "G515e 探针没读到聊天面板矩形（那一档没画聊天面板），相交按 0 记：$LLM_READ"
+else
+  ok "G515e 聊天面板矩形有原文读数（$LLM_READ）"
 fi
 
 {
