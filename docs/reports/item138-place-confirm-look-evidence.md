@@ -1,7 +1,7 @@
 # Item 138 收尾取证：放营地确认框观感 + 512 档 GameTest
 
 - 工单：Item 138（沙盒操控第三轮）的收尾两条证据；阻塞它的 Item 160（事件日志与城市信息换位 + 接 OverlayBudget）已在 master。
-- 范围：**只补证据，不改产品行为**。分支 `YuMo-233/item138-evidence`（PR [#77](https://github.com/YuMo-233/worldbox/pull/77)，base `master`）相对 origin/master（`274b978`）只动两个文件：
+- 范围：**只补证据，不改产品行为**。分支 `YuMo-233/item138-evidence`（PR [#77](https://github.com/YuMo-233/worldbox/pull/77)，base `master` —— 本仓库默认分支就是 `master`，没有 `main`）相对 origin/master（`274b978`）只动两个文件：
   `ci/visual/scenario/worldbox/place-confirm-look.sh`、`ci/visual/scenario/worldbox/place-look-gate.sh`；
   `git diff --name-only origin/master...HEAD | grep -E '^src/'` 无命中。
 - 本机零 JVM：两次拍图与两次 GameTest 全在云端（不占 mcgate）。
