@@ -39,6 +39,15 @@ public final class NameplateTextLayout {
     /** 文字到尖角根部之间要留的余量（再往右就是斜边了）。 */
     public static final float RIGHT_PAD = 4F;
 
+    /**
+     * 同盟拼图带的右沿（牌面像素，自飘带中心）：右端尖角 {@link #TIP} + 内边距 {@link #RIGHT_PAD}。
+     *
+     * <p>拼图带整条落在这条竖线左边——飘带在 y = ±半高处的右沿正好是半宽 − TIP，所以带右沿
+     * 在这条线内，格子不会压到飘带外面。牌面按带宽加宽（{@link #allyStripPixels}），文字留白
+     * 也按同一段扣掉（{@link #bannerWidth}、{@link #layout}），字和格子不抢位置。</p>
+     */
+    public static final float ALLY_STRIP_RIGHT_EDGE = TIP + RIGHT_PAD;
+
     /** 军队牌「→」箭头的占位（字体像素）。 */
     public static final int ARROW_FONT_PX = 6;
 
@@ -206,6 +215,15 @@ public final class NameplateTextLayout {
      * 同一套数字也喂给 {@link #layout}，所以字和飘带不会各说各话。</p>
      */
     public static int bannerWidth(FontMetrics metrics, int kind) {
+        return bannerWidth(metrics, kind, 0);
+    }
+
+    /**
+     * 带拼图带的牌面宽：牌面按拼图带宽度加宽，格子就落在新增的那段里。
+     *
+     * @param allyCount 该政体有头像的盟友数（0 → 与两参版完全一致，不加宽）
+     */
+    public static int bannerWidth(FontMetrics metrics, int kind, int allyCount) {
         int width = (int) Math.ceil(textStart(kind)) + textPlatePixels(metrics.name());
         if (kind == NameplateRenderer.KIND_CITY) {
             // 城牌：城名 + 一格空档 + 人口
@@ -215,8 +233,20 @@ public final class NameplateTextLayout {
             width += (int) Math.ceil(GAP) + textPlatePixels(ARROW_FONT_PX)
                     + (int) Math.ceil(GAP) + textPlatePixels(metrics.target());
         }
+        // 拼图带（含「+N」角标那一格）加宽，右沿仍停在 ALLY_STRIP_RIGHT_EDGE 之内
+        width += allyStripPixels(allyCount);
         width += (int) Math.ceil(TIP) + (int) Math.ceil(RIGHT_PAD);
         return Math.max(NameplateLayout.BANNER_MIN_WIDTH_PIXELS, width);
+    }
+
+    /**
+     * 拼图带占的牌面像素宽：一格 {@link NameplateLayout#ALLY_CELL_PIXELS}（含 1 像素缝），
+     * 「+N」角标也算一格，所以格数取 {@link NameplateLayout#allyCells} 的「头像格 + 角标格」。
+     */
+    public static int allyStripPixels(int allyCount) {
+        int[] cells = NameplateLayout.allyCells(allyCount);
+        int slots = cells[0] + (cells[1] > 0 ? 1 : 0);
+        return slots * NameplateLayout.ALLY_CELL_PIXELS;
     }
 
     /**
@@ -314,8 +344,9 @@ public final class NameplateTextLayout {
         // 这一行在牌面里垂直居中
         int nameY = top + (height - GLYPH_LINE_PX * fontDev) / 2;
 
-        // 文字右边界：尖角根部再留 RIGHT_PAD
-        int textLimit = left + width - px(TIP + RIGHT_PAD, u);
+        // 文字右边界：尖角根部再留 RIGHT_PAD，拼图带那一段先扣掉
+        int allyStrip = allyStripPixels(entry.allyUuids().size());
+        int textLimit = left + width - px(TIP + RIGHT_PAD + allyStrip, u);
         int gap = px(GAP, u);
 
         int popX = textLimit;
@@ -370,7 +401,8 @@ public final class NameplateTextLayout {
         int flagX = flagSize > 0 ? left + px(NameplateLayout.ARMY_FLAG_X_PIXELS, u) : 0;
         int flagY = flagSize > 0 ? top + height / 2 - flagSize / 2 : 0;
 
-        // 同盟拼图条带：挂在飘带下沿之外，右对齐；最多 MAX_ALLY_CELLS 格，多出来的一格画「+N」
+        // 同盟拼图条带：牌身内、右对齐（bannerWidth 已按它加宽）；最多 MAX_ALLY_CELLS 格，
+        // 多出来的一格画「+N」角标。GUI 层只画角标，头像在世界层 drawAvatars 里画。
         int[] ally = NameplateLayout.allyCells(entry.allyUuids().size());
         int allyCells = ally[0];
         int allyOverflow = ally[1];
@@ -380,10 +412,9 @@ public final class NameplateTextLayout {
         int allyBadgeX = 0;
         int allyBadgeY = 0;
         if (allyCells > 0 || allyOverflow > 0) {
-            allyX = left + width - px(RIGHT_PAD, u) - (allyCells + (allyOverflow > 0 ? 1 : 0))
-                    * allyCellSize;
-            allyY = top + height + px(NameplateLayout.ALLY_STRIP_TOP_PIXELS - NameplateLayout.PLATE_HEIGHT_PIXELS / 2F, u);
-            allyBadgeX = allyX + allyCells * allyCellSize;
+            allyX = left + width - px(ALLY_STRIP_RIGHT_EDGE + allyStrip, u);
+            allyY = top + height / 2 + px(NameplateLayout.ALLY_STRIP_TOP_PIXELS, u);
+            allyBadgeX = allyX + px(NameplateLayout.ALLY_CELL_PIXELS * allyCells, u);
             allyBadgeY = allyY;
         }
 

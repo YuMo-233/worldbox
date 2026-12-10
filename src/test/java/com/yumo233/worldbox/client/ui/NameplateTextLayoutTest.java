@@ -57,7 +57,7 @@ class NameplateTextLayoutTest {
             int color, String playerUuid, java.util.List<String> allyUuids, float alpha) {
         FontMetrics metrics = new FontMetrics(name.length() * 9, digits(population) * 9, 0,
                 target.isEmpty() ? 0 : target.length() * 9);
-        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind);
+        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, allyUuids.size());
         return new Entry(kind, name, population, target.isEmpty() ? 0 : 480, target, capital, color, plateWidth,
                 0.0, 0.0,
                 plateWidth * NameplateLayout.SCREEN_SCALE / 2,
@@ -238,9 +238,9 @@ class NameplateTextLayoutTest {
         assertTrue(layout.crown().present(), "没 UUID 不影响它是首都");
     }
 
-    /** 同盟拼图：一格 10 牌面像素、间距 11，最多 5 格；挂在下沿之外、右对齐。 */
+    /** 同盟拼图：一格 10 牌面像素、间距 11，最多 5 格；画在牌身内、右对齐。 */
     @Test
-    void allyMosaicSitsBelowBannerRightAligned() {
+    void allyMosaicSitsInsideBannerRightAligned() {
         Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(3), 1.0F);
         Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
 
@@ -249,10 +249,25 @@ class NameplateTextLayoutTest {
         assertTrue(allys.present(), "3 个盟友要画拼图");
         assertEquals(3, allys.cells(), "3 个成员画 3 格");
         assertEquals(0, allys.overflow(), "装得下就没有「+N」");
-        assertTrue(allys.y() >= layout.bottom(), "拼图挂在飘带下沿之外，不压文字");
+        assertTrue(allys.y() >= layout.top(), "拼图上沿在牌身里（不挂到飘带外面）");
+        assertTrue(allys.y() + allys.cellSize() <= layout.bottom(), "拼图下沿也在牌身里，一格不外溢");
+        assertTrue(allys.x() >= layout.left(), "拼图左沿不越出牌面左沿");
         assertTrue(allys.x() + allys.cells() * allys.cellSize() <= layout.right() + 1,
                 "拼图右端对齐牌面右边界（允许取整误差 1）");
         assertTrue(allys.cellSize() > 0 && allys.cellSize() <= allys.cells() * allys.cellSize());
+    }
+
+    /** 牌面按拼图带宽加宽：有盟友的牌比没盟友的宽整整几格（拼图才有地方落）。 */
+    @Test
+    void bannerWidthGrowsByAllyStrip() {
+        FontMetrics metrics = fm("青石城", 285);
+        int plain = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY);
+        int one = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 1);
+        int four = NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 4);
+        assertEquals(plain + NameplateLayout.ALLY_CELL_PIXELS * 1, one, "1 个盟友加宽一格");
+        assertEquals(plain + NameplateLayout.ALLY_CELL_PIXELS * 4, four, "4 个盟友加宽四格");
+        assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 0),
+                "没有盟友时牌面宽与两参版完全一致");
     }
 
     /** 同盟拼图溢出：6 个成员 → 4 格头像 + 最后一格「+2」。 */

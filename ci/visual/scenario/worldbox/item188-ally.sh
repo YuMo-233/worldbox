@@ -247,15 +247,28 @@ for m in pat.finditer(line):
     break
 ' "$kind" "$flag"
 }
+# 诊断行末尾是两段「盟友格 #0=0 #1=0」「盟友格矩形 #1=813,501,13,13」。
+# 一律只取「盟友格 」到下一个全角逗号为止，别把矩形的 `#1=813` 当格数。
 ally_cells_of() { # 诊断行 → 盟友格读数字符串（如 "#0=1 #1=0"）
-    printf '%s' "$1" | sed -n 's/.*盟友格 \(.*\)$/\1/p'
+    printf '%s' "$1" | sed -n 's/.*盟友格 \([^，]*\).*$/\1/p'
+}
+ally_rects_of() { # 诊断行 → 盟友格矩形读数字符串（如 "#1=813,501,13,13"，没有则空）
+    printf '%s' "$1" | sed -n 's/.*盟友格矩形 \([^，]*\).*$/\1/p'
 }
 ally_has_cell() { # 诊断行 → 1/0（有没有任何一块牌带 ≥1 个能画头的盟友）
     printf '%s' "$1" | python3 -c '
 import re, sys
 line = sys.stdin.read()
-m = re.search(r"盟友格\s*(.*)$", line)
+m = re.search(r"盟友格 ([^，]*)", line)
 print(1 if (m and re.search(r"#\d+=[1-9]\d*", m.group(1))) else 0)
+'
+}
+ally_has_rect() { # 诊断行 → 1/0（有没有报出拼图格的设备像素矩形）
+    printf '%s' "$1" | python3 -c '
+import re, sys
+line = sys.stdin.read()
+m = re.search(r"盟友格矩形 ([^，]*)", line)
+print(1 if (m and re.search(r"#\d+=-?\d+,-?\d+,\d+,\d+", m.group(1))) else 0)
 '
 }
 capital_ally_count() { # 诊断行 → 首都那块牌的盟友数（找不到 → 空）
@@ -263,7 +276,7 @@ capital_ally_count() { # 诊断行 → 首都那块牌的盟友数（找不到 �
 import re, sys
 line = sys.stdin.read()
 caps = {m.group(1) for m in re.finditer(r"#(\d+) (-?\d+),(-?\d+) (\d+)x(\d+)", line)}
-seg = re.search(r"盟友格\s*(.*)$", line)
+seg = re.search(r"盟友格 ([^，]*)", line)
 if not seg: print(""); raise SystemExit
 vals = dict(re.findall(r"#(\d+)=(\d+)", seg.group(1)))
 out = [vals[i] for i in caps if i in vals]
@@ -492,6 +505,7 @@ frame 01-solo
 SOLO_LINE=$(grep -aF '01-solo' "$DIAG_TSV" | head -1 | cut -f2-)
 reading "diag.solo=$(printf '%s' "$SOLO_LINE" | head -c 900)"
 reading "ally.cells.solo=$(ally_cells_of "$SOLO_LINE")"
+reading "ally.rects.solo=$(ally_rects_of "$SOLO_LINE")"
 reading "ally.capital.solo=$(capital_ally_count "$SOLO_LINE")"
 
 step "10 结盟：Dev 发信（声望不足再推天数）→ Alex 接受 → alliance list 确认"
@@ -522,23 +536,31 @@ sleep 1
 note "  alliance list → $(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 400)"
 reading "ally.list=$(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 400)"
 
-step "11 等客户端快照里出现盟友格（最多 120 秒）"
+step "11 等客户端快照里出现盟友格**及其矩形**（最多 120 秒）"
 ALLY_SEEN=0
 for i in $(seq 1 60); do
-    if [ "$(ally_has_cell "$(diag_raw)")" = "1" ]; then ALLY_SEEN=1; note "  第 $i 轮看到盟友格读数：$(ally_cells_of "$(diag_raw)")"; break; fi
+    DIAG_NOW=$(diag_raw)
+    if [ "$(ally_has_cell "$DIAG_NOW")" = "1" ] && [ "$(ally_has_rect "$DIAG_NOW")" = "1" ]; then
+        ALLY_SEEN=1
+        note "  第 $i 轮看到盟友格读数：$(ally_cells_of "$DIAG_NOW")"
+        note "  第 $i 轮看到盟友格矩形：$(ally_rects_of "$DIAG_NOW")"
+        break
+    fi
     sleep 2
 done
-[ "$ALLY_SEEN" = 1 ] || note "【红】等 120 秒客户端诊断里还是没看到盟友格"
+[ "$ALLY_SEEN" = 1 ] || note "【红】等 120 秒客户端诊断里还是没看到盟友格（或没报矩形）"
 
 step "12 同盟帧 02-ally（同一机位、同一世界时间）"
 frame 02-ally
 ALLY_LINE=$(grep -aF '02-ally' "$DIAG_TSV" | head -1 | cut -f2-)
 reading "diag.ally=$(printf '%s' "$ALLY_LINE" | head -c 900)"
 reading "ally.cells.ally=$(ally_cells_of "$ALLY_LINE")"
+reading "ally.rects.ally=$(ally_rects_of "$ALLY_LINE")"
 reading "ally.capital.ally=$(capital_ally_count "$ALLY_LINE")"
 
 step "13 汇总"
 note "solo 首都盟友数=${SOLO_LINE:+$(capital_ally_count "$SOLO_LINE")} / ally 首都盟友数=${ALLY_LINE:+$(capital_ally_count "$ALLY_LINE")}"
+note "ally 拼图格矩形=$(ally_rects_of "$ALLY_LINE")（判据就围着这条矩形量）"
 cat "$DIAG_TSV" | cut -f1 | tr '\n' ' '; echo
 ls -l "$SHOTS" | tee -a "$READINGS"
 if [ -f "${VB_OUT_DIR:-}/resample.tsv" ]; then cat "${VB_OUT_DIR}/resample.tsv"; fi

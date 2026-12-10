@@ -87,8 +87,15 @@ public final class NameplateLayout {
     /** 同盟拼图最多几格：超出一格画「+N」角标（角标自己占一格，格数恒 ≤ 这个值）。 */
     public static final int MAX_ALLY_CELLS = 5;
 
-    /** 同盟拼图那条带的顶沿（牌面像素，相对飘带中心）：飘带下沿（半高）再往下 1 像素。 */
-    public static final float ALLY_STRIP_TOP_PIXELS = PLATE_HEIGHT_PIXELS / 2F + 1F;
+    /**
+     * 同盟拼图那条带的顶沿（牌面像素，相对飘带中心）。
+     *
+     * <p><b>格子在飘带体内</b>：单格高 {@link #ALLY_CELL_SIZE_PIXELS} = 10，飘带全高
+     * {@link #PLATE_HEIGHT_PIXELS} = 20，所以整条带垂直居中后顶沿在 −5、底沿 +5，
+     * 完全落在牌身里。旧实现挂在飘带下沿之外（顶沿 = 半高 + 1），云端判据只能量到牌身外，
+     * 等于没验到牌面本身。</p>
+     */
+    public static final float ALLY_STRIP_TOP_PIXELS = -ALLY_CELL_SIZE_PIXELS / 2F;
 
     private NameplateLayout() {}
 

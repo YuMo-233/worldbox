@@ -1,38 +1,39 @@
 #!/usr/bin/env python
 """item 188：同盟拼图（盟友皮肤头小格）的像素读数与判据。
 
-## 这条带子在哪
+## 这条格在哪
 
-`NameplateRenderer.drawAvatars` 把同盟拼图画在**牌身下沿之外**：一格 11 牌面像素的
-格子（`NameplateLayout.ALLY_CELL_PIXELS`），格内实际画出来 10 牌面像素的头
-（`ALLY_CELL_SIZE_PIXELS`），右对齐到 `牌宽/2 - RIGHT_PAD(4)`，纵向从牌中心往下
-`ALLY_STRIP_TOP_PIXELS = 牌高/2 + 1` 起。
+`NameplateRenderer.drawAvatars` 把同盟拼图画在**牌身里**（item 188 返工后改的：旧版挂在飘带下沿之外，
+云端判据只能量到牌身外，等于没验到牌面本身）。一格 11 牌面像素的节距
+（`NameplateLayout.ALLY_CELL_PIXELS`），格内实际画出来 10 牌面像素的头
+（`ALLY_CELL_SIZE_PIXELS`），带右沿停在 `牌宽/2 − (TIP + RIGHT_PAD)`（`NameplateTextLayout.ALLY_STRIP_RIGHT_EDGE`），
+纵向从牌中心往上 `ALLY_STRIP_TOP_PIXELS = −5`（整条带在牌身内）。
 
-已知诊断行给的是**牌面矩形（GUI 像素）**、截图是**设备像素**，两者差 `GUI×N`；而
-「牌高 = 20 牌面像素」是唯一的换算桥（`tools/item188_plate_readings.py` 同一个口径）。
-所以牌面像素 → 设备像素的倍数 `u = 牌高设备像素 / 20`，拼图带（n 格）在设备像素上是：
+**位置不靠这个脚本猜**：渲染器把每条拼图画在哪，直接报成设备像素矩形
+（诊断行 `盟友格矩形 #i=x,y,w,h`）。本脚本按这个矩形裁图量像素，另加两条结构校验：
 
-    x ∈ [左 + 宽/2 − (4 + 11·n)·u,  左 + 宽/2 − 4·u]
-    y ∈ [上 + 高/2 + 11·u,          上 + 高/2 + 21·u]
-
-这条带子里除了盟友头像**什么都没有**（牌身到 `高/2` 就结束了），所以
-「开图里这条带子有手感像素 vs 关图里这条带子是原地形」就是拼图真的画出来的直接证据。
+1. 这个矩形必须**落在那块牌的牌身矩形里**（诊断行 `首都牌面 #i … w×h 首`）——
+   保证「拼图格长在牌上」，不是量到了牌外的地形（旧实现就栽在这里：格子挂在飘带外，
+   牌身内 0 差异，而量到的那 55% 变化全是沙地）；
+2. 同帧连拍噪声为 0（云端 llvmpipe 的低频噪声只有跟「原样再拍一张」比才压得住）。
 
 ## 判据（`--require` 才有退出码）
 
-1. 带子本身得是个能测的矩形（≥ 8×8 设备像素，且整块落在图内）；
-2. **同盟帧 vs 对照帧**，同一片带子：变化像素占比 ≥ 0.35、平均绝对差 ≥ 8.0；
+1. 格子矩形本身得是个能测的（≥ 8×8 设备像素，整块落在图内，且落在牌身里）；
+2. **同盟帧 vs 对照帧**，同一片格子：变化像素占比 ≥ 0.35、平均绝对差 ≥ 8.0；
 3. **同一帧原样连拍两张**（噪声基线）：变化像素占比 ≤ 0.10、平均绝对差 ≤ 3.0。
 
-第 3 条是必须的：云端 llvmpipe 的噪声是低频的，只有跟「同一帧什么都不动再拍一张」
-比，才能说第 2 条那点差异不是噪声。
+第 3 条是必须的：只有它说「两张连拍一致」，第 2 条那点差异才不可能是噪声。
 
-退出码：0 通过；2 缺图 / 裁切越界 / 带子太小；3 差异不够（拼图没画出来）；
-        4 噪声基线太高（两张连拍就不一样，读数不可信）。
+退出码：0 通过；2 缺图 / 裁切越界 / 格子太小 / 参数不合法；
+        3 差异不够（拼图没画出来）；
+        4 噪声基线太高（两张连拍就不一样，读数不可信）；
+        5 拼图格没落在牌身里（画到了牌外）；6 诊断报的格子位置与几何反推对不上。
 
 用法：
     python tools/item188_ally_band.py --ally 02-ally-on.png --solo 01-solo-on.png
-        --dup 02-ally-dup.png --box 583,412,120,25 --gui-scale 2 --count 1 [--json] [--require]
+        --dup 02-ally-dup.png --rect 813,501,13,13 --plate 700,500,163,25 [--predicted 813,501,13,13]
+        [--macro /tmp/x.png] [--json] [--require]
 """
 
 from __future__ import annotations
@@ -50,14 +51,14 @@ except (AttributeError, ValueError):
 
 PLATE_H = 20            # NameplateLayout.PLATE_HEIGHT_PIXELS
 ALLY_CELL = 11          # NameplateLayout.ALLY_CELL_PIXELS（格子节距）
-ALLY_TOP = 11.0         # NameplateLayout.ALLY_STRIP_TOP_PIXELS（= 牌高/2 + 1）
+ALLY_TOP = -5.0         # NameplateLayout.ALLY_STRIP_TOP_PIXELS（格子顶沿，牌面像素、相对牌中心）
+ALLY_RIGHT_INSET = 12.0  # NameplateTextLayout.ALLY_STRIP_RIGHT_EDGE（TIP + RIGHT_PAD）
 ALLY_SIZE = 10          # NameplateLayout.ALLY_CELL_SIZE_PIXELS（格内画出来的头）
-RIGHT_PAD = 4.0         # NameplateTextLayout.RIGHT_PAD
 AVATAR_X = 4            # NameplateLayout.AVATAR_X_PIXELS
 AVATAR_SIZE = 18        # NameplateLayout.AVATAR_SIZE_PIXELS
 
 # 判据常量（只在本文件出现一次，别的脚本不许改）
-MIN_BAND_SIDE = 8           # 带子至少 8 设备像素见方才量得动
+MIN_BAND_SIDE = 8           # 格子至少 8×8 设备像素见方才量得动
 MIN_CHANGED = 0.35          # 同盟帧 vs 对照帧：变化像素占比下限
 MIN_MEAN_ABS = 8.0          # 同盟帧 vs 对照帧：平均绝对差下限（0~255）
 MAX_DUP_CHANGED = 0.10      # 连拍噪声：变化像素占比上限
@@ -65,54 +66,68 @@ MAX_DUP_MEAN = 3.0          # 连拍噪声：平均绝对差上限
 DIFF_PIXEL_DELTA = 16       # 「变化像素」= 任一通道差 > 16（JPEG 类噪声够不着，色阶抖动够不着）
 
 
-def band_rect(box, gui_scale, cells):
-    """诊断行的牌面矩形（GUI 像素）+ GUI 倍率 + 拼图格数 → 设备像素矩形 (x0, y0, x1, y1)。"""
-    left, top, width, height = box
-    n = gui_scale
-    u = height * n / float(PLATE_H)          # 1 牌面像素 = u 设备像素
-    cx = left * n + width * n / 2.0
-    cy = top * n + height * n / 2.0
-    # 拼图贴牌身右端画：NameplateRenderer 里 rightEdge = hw - RIGHT_PAD（local 原点在牌中心、
-    # 正 x 朝右），一格在 rightEdge 左侧 11 牌面像素处起画、宽 10。换到设备像素就是从牌的
-    # **右边缘**往回减 4 牌面像素，不是在中心左右对称 —— 早期写成 cx - RIGHT_PAD*u 把带子
-    # 整体裁到了中心左侧 75 px 外的空地上，云端首跑因此 255 像素里只变了 9 个（2026-12-10，
-    # run 48464321511 的 item188-ally-band.json）。
-    x1 = cx + width * n / 2.0 - RIGHT_PAD * u
-    x0 = x1 - ALLY_CELL * cells * u
+def parse_rect(text):
+    """'x,y,w,h' → [float x4]（x/y 允许带小数，w/h 也是）。"""
+    try:
+        parts = [float(v) for v in str(text).replace(" ", "").split(",")]
+    except ValueError:
+        raise ValueError("矩形要 4 个数 x,y,w,h，收到 %r" % text)
+    if len(parts) != 4:
+        raise ValueError("矩形要 4 个数 x,y,w,h，收到 %r" % text)
+    return parts
+
+
+def rect_of(box):
+    x, y, w, h = box
+    return (x, y, x + w, y + h)
+
+
+def inside(outer_corners, inner_corners, tol=1.0):
+    """inner 整块落在 outer 里（两个参数都是角点 (x0,y0,x1,y1)，容 tol 像素抗取整）。"""
+    ox0, oy0, ox1, oy1 = outer_corners
+    ix0, iy0, ix1, iy1 = inner_corners
+    return (ix0 >= ox0 - tol and iy0 >= oy0 - tol
+            and ix1 <= ox1 + tol and iy1 <= oy1 + tol)
+
+
+def predicted_rect(plate, cells):
+    """按渲染器那套几何，从牌身矩形反推拼图格该在哪（只作旁证，不判）。
+
+    u = 设备宽 / 牌面宽（`NameplateTextLayout.layout` 的换算），带右沿停在
+    牌宽/2 − 12 牌面像素，最右一格占 [带右沿 − 11, 带右沿 − 1]，顶沿在 −5。
+    """
+    left, top, width, height = plate
+    face = width / max(1.0, float(height) / PLATE_H) if height else width
+    u = width / float(face)
+    cx = left + width / 2.0
+    cy = top + height / 2.0
+    right_edge = face / 2.0 - ALLY_RIGHT_INSET
+    x0 = cx + (right_edge - cells * ALLY_CELL) * u
+    x1 = cx + (right_edge - 1.0) * u
     y0 = cy + ALLY_TOP * u
     y1 = y0 + ALLY_SIZE * u
-    return x0, y0, x1, y1
+    return (x0, y0, x1, y1)
 
 
-def avatar_rect(box, gui_scale):
+def avatar_rect(plate):
     """头像区（牌身左端 4..22 牌面像素、纵向居中 18 格），只作读数用。"""
-    left, top, width, height = box
-    n = gui_scale
-    u = height * n / float(PLATE_H)
-    # 牌面局部原点在牌中心：头像贴左缘画（NameplateRenderer :764 `x0 = -hw + AVATAR_X`），
-    # 换到设备像素就是「牌的左边缘 + 4u」（box 的 left 已经是牌左边缘，不能再减半个宽）。
-    x0 = left * n + AVATAR_X * u
-    y0 = top * n + height * n / 2.0 - AVATAR_SIZE * u / 2.0
+    left, top, width, height = plate
+    u = float(height) / PLATE_H
+    x0 = left + AVATAR_X * u
+    y0 = top + height / 2.0 - AVATAR_SIZE * u / 2.0
     return x0, y0, x0 + AVATAR_SIZE * u, y0 + AVATAR_SIZE * u
 
 
-def plate_body_rect(box, gui_scale):
-    """牌身（诊断行给的那块矩形）的设备像素矩形。"""
-    left, top, width, height = box
-    n = gui_scale
-    return left * n, top * n, (left + width) * n, (top + height) * n
-
-
-def write_macro(src, box, gui_scale, cells, path, zoom=6):
-    """把「牌身 + 拼图带」一起裁下来放大存盘（NEAREST，像素不糊），给人眼看。"""
+def write_macro(src, plate, rect, path, zoom=6):
+    """把「牌身 + 拼图格」一起裁下来放大存盘（NEAREST，像素不糊），给人眼看。"""
     from PIL import Image
-    bx0, by0, bx1, by1 = plate_body_rect(box, gui_scale)
-    sx0, sy0, sx1, sy1 = band_rect(box, gui_scale, cells)
+    px0, py0, px1, py1 = rect_of(rect)
+    bx0, by0, bx1, by1 = rect_of(plate)
     pad = 3
-    x0 = max(0, int(math.floor(min(bx0, sx0))) - pad)
-    y0 = max(0, int(math.floor(min(by0, sy0))) - pad)
-    x1 = min(src.size[0], int(math.ceil(max(bx1, sx1))) + pad)
-    y1 = min(src.size[1], int(math.ceil(max(by1, sy1))) + pad)
+    x0 = max(0, int(math.floor(min(bx0, px0))) - pad)
+    y0 = max(0, int(math.floor(min(by0, py0))) - pad)
+    x1 = min(src.size[0], int(math.ceil(max(bx1, px1))) + pad)
+    y1 = min(src.size[1], int(math.ceil(max(by1, py1))) + pad)
     crop = src.crop((x0, y0, x1, y1))
     crop = crop.resize((crop.size[0] * zoom, crop.size[1] * zoom), Image.NEAREST)
     crop.save(path)
@@ -165,8 +180,48 @@ def crop_stats(ia, ib, rect, tag):
     }
 
 
-def band_color_readings(img, rect):
-    """带子里的颜色读数（只作旁证，不做判据）：量化色桶数 + 近白像素数。"""
+def grid_of(img, rect, tag):
+    """把矩形压成一张 8×8 的粗网格（'#' 大变化 / '+' 有一点 / '.' 没变化），给人看形状。"""
+    from PIL import Image
+    x0, y0, x1, y1 = rect
+    ix0, iy0 = int(math.floor(x0)) - 1, int(math.floor(y0)) - 1
+    ix1, iy1 = int(math.ceil(x1)) + 1, int(math.ceil(y1)) + 1
+    a = img.convert("RGB")
+    px = a.load()
+    w, h = a.size
+    ix0, iy0 = max(0, ix0), max(0, iy0)
+    ix1, iy1 = min(w, ix1), min(h, iy1)
+    rows = []
+    for gy in range(8):
+        line = ""
+        for gx in range(8):
+            sx = ix0 + (ix1 - ix0) * gx // 8
+            sy = iy0 + (iy1 - iy0) * gy // 8
+            ex = ix0 + (ix1 - ix0) * (gx + 1) // 8
+            ey = iy0 + (iy1 - iy0) * (gy + 1) // 8
+            ex = max(sx + 1, ex)
+            ey = max(sy + 1, ey)
+            tot = 0
+            hot = 0
+            for y in range(sy, ey):
+                for x in range(sx, ex):
+                    tot += 1
+            # 只看这个格子相对自身均值亮不亮：画出来的头比牌面底色暗，用来给人看形状
+            vals = [px[x, y] for y in range(sy, ey) for x in range(sx, ex)]
+            lum = [sum(v) / 3.0 for v in vals]
+            if not lum:
+                line += "."
+                continue
+            mean = sum(lum) / len(lum)
+            dark = sum(1 for v in lum if v < mean - 12)
+            frac = dark / float(max(1, len(lum)))
+            line += "#" if frac > 0.5 else ("+" if frac > 0.12 else ".")
+        rows.append(line)
+    return rows
+
+
+def rect_colors(img, rect):
+    """矩形里的颜色读数（只作旁证，不做判据）：量化色桶数 + 近白像素数。"""
     x0, y0, x1, y1 = rect
     px = img.load()
     w, h = img.size
@@ -190,26 +245,34 @@ def main(argv=None):
     ap.add_argument("--ally", required=True, help="结盟后的同机位截图（名牌开）")
     ap.add_argument("--solo", help="结盟前同一机位的截图（名牌开）＝对照帧")
     ap.add_argument("--dup", help="与 --ally 同一状态连拍的第二张＝噪声基线")
-    ap.add_argument("--box", required=True, help="诊断行里同盟城那块牌的矩形（GUI 像素）x,y,w,h")
-    ap.add_argument("--gui-scale", type=int, default=1)
-    ap.add_argument("--count", type=int, default=1, help="诊断行读到的盟友格数")
+    ap.add_argument("--rect", required=True, help="诊断行「盟友格矩形 #i=x,y,w,h」的设备像素矩形")
+    ap.add_argument("--plate", required=True, help="同一块牌的牌身矩形（诊断行「首都牌面 … w×h」）")
+    ap.add_argument("--cells", type=int, default=1, help="诊断行读到的盟友格数（只用于旁证换算）")
+    ap.add_argument("--predicted", help="按几何反推的格子矩形 x,y,w,h；给了就和 --rect 对一遍")
     ap.add_argument("--require", action="store_true", help="不达标就给非零退出码")
-    ap.add_argument("--macro", help="把「牌身 + 拼图带」放大存到这个路径（给人和报告看）")
+    ap.add_argument("--macro", help="把「牌身 + 拼图格」放大存到这个路径（给人和报告看）")
     ap.add_argument("--zoom", type=int, default=6, help="--macro 的放大倍数（NEAREST）")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
 
-    code = 0
-    out = {"box": args.box, "gui_scale": args.gui_scale, "count": args.count}
-    try:
-        box = [int(v) for v in args.box.replace(" ", "").split(",")]
-        if len(box) != 4:
-            raise ValueError("--box 要 4 个数 x,y,w,h")
-    except ValueError as exc:
-        print("【红】%s" % exc)
-        return 2
-    out["band"] = [round(v, 2) for v in band_rect(box, args.gui_scale, args.count)]
-    out["avatar"] = [round(v, 2) for v in avatar_rect(box, args.gui_scale)]
+    out = {"rect": args.rect, "plate": args.plate, "cells": args.cells}
+    rect = parse_rect(args.rect)
+    plate = parse_rect(args.plate)
+    out["rect_px"] = [round(v, 2) for v in rect]
+    out["plate_px"] = [round(v, 2) for v in plate]
+
+    # 结构校验：格子必须整块落在牌身里（容 1 像素抗取整）
+    rect_c = rect_of(rect)
+    plate_c = rect_of(plate)
+    out["rect_px"] = [round(v, 2) for v in rect_c]
+    out["plate_px"] = [round(v, 2) for v in plate_c]
+    out["check_rect_inside_plate"] = inside(plate_c, rect_c)
+    if args.predicted:
+        want = rect_of(parse_rect(args.predicted))
+        tol = 2.0
+        ok = all(abs(g - w) <= tol for g, w in zip(rect_c, want))
+        out["predicted"] = [round(v, 2) for v in want]
+        out["check_rect_matches_predicted"] = ok
 
     try:
         ally = load_rgb(args.ally)
@@ -223,79 +286,101 @@ def main(argv=None):
             solo = load_rgb(args.solo)
             if solo.size != ally.size:
                 raise ValueError("对照帧尺寸 %s 与同盟帧 %s 不一致" % (solo.size, ally.size))
-            out["band_vs_solo"] = crop_stats(ally, solo, band_rect(box, args.gui_scale, args.count), "拼图带")
-            out["avatar_vs_solo"] = crop_stats(ally, solo, avatar_rect(box, args.gui_scale), "头像区")
+            out["cell_vs_solo"] = crop_stats(ally, solo, rect_c, "拼图格")
+            out["avatar_vs_solo"] = crop_stats(ally, solo, avatar_rect(plate), "头像区")
         if args.dup:
             dup = load_rgb(args.dup)
             if dup.size != ally.size:
                 raise ValueError("连拍帧尺寸 %s 与同盟帧 %s 不一致" % (dup.size, ally.size))
-            out["band_vs_dup"] = crop_stats(ally, dup, band_rect(box, args.gui_scale, args.count), "拼图带")
-        out["band_colors"] = band_color_readings(ally, band_rect(box, args.gui_scale, args.count))
+            out["cell_vs_dup"] = crop_stats(ally, dup, rect_c, "拼图格")
+        out["cell_colors"] = rect_colors(ally, rect_c)
+        out["grid"] = grid_of(ally, rect_c, "拼图格")
         if args.macro:
-            out["macro"] = write_macro(ally, box, args.gui_scale, args.count, args.macro, args.zoom)
+            out["macro"] = write_macro(ally, plate_c, rect_c, args.macro, args.zoom)
     except ValueError as exc:
         print("【红】%s" % exc)
         return 2
 
     verdicts = []
-    failed_diff = False
-    failed_dup = False
+    code = 0
+    if not out["check_rect_inside_plate"]:
+        verdicts.append(("rect_inside_plate", False, "拼图格没落在牌身里"))
+        code = 5
+    if args.predicted and not out["check_rect_matches_predicted"]:
+        verdicts.append(("rect_matches_predicted", False, "诊断报的格子位置和几何对不上"))
+        if code == 0:
+            code = 6
     if args.require:
-        if "band_vs_solo" not in out:
-            verdicts.append(("band_vs_solo", False, "没给 --solo，量不了拼图带"))
+        failed_diff = False
+        failed_dup = False
+        if "cell_vs_solo" not in out:
+            verdicts.append(("cell_vs_solo", False, "没给 --solo，量不了拼图格"))
         else:
-            st = out["band_vs_solo"]
+            st = out["cell_vs_solo"]
             ok_ratio = st["changed_ratio"] >= MIN_CHANGED
             ok_mean = st["mean_abs"] >= MIN_MEAN_ABS
-            verdicts.append(("band_changed_ratio", ok_ratio,
-                             "%s %s 下限" % (st["changed_ratio"], MIN_CHANGED)))
-            verdicts.append(("band_mean_abs", ok_mean,
-                             "%s %s 下限" % (st["mean_abs"], MIN_MEAN_ABS)))
-        if "band_vs_dup" not in out:
-            verdicts.append(("band_vs_dup", False, "没给 --dup，量不了噪声基线"))
+            verdicts.append(("cell_changed_ratio", ok_ratio,
+                             "%s ≥ %s" % (st["changed_ratio"], MIN_CHANGED)))
+            verdicts.append(("cell_mean_abs", ok_mean,
+                             "%s ≥ %s" % (st["mean_abs"], MIN_MEAN_ABS)))
+            if not (ok_ratio and ok_mean):
+                failed_diff = True
+        if "cell_vs_dup" not in out:
+            verdicts.append(("cell_vs_dup", False, "没给 --dup，量不了噪声基线"))
         else:
-            st = out["band_vs_dup"]
-            verdicts.append(("dup_changed_ratio", st["changed_ratio"] <= MAX_DUP_CHANGED,
-                             "%s 上限 %s" % (st["changed_ratio"], MAX_DUP_CHANGED)))
-            verdicts.append(("dup_mean_abs", st["mean_abs"] <= MAX_DUP_MEAN,
-                             "%s 上限 %s" % (st["mean_abs"], MAX_DUP_MEAN)))
-        for name, ok, detail in verdicts:
-            out["check_" + name] = ok
-            if not ok:
-                if name.startswith("dup_"):
-                    failed_dup = True
-                else:
-                    failed_diff = True
-        if failed_diff:
-            code = 3       # 拼图没画出来 / 差异不够：先报这个
-        elif failed_dup:
-            code = 4       # 连拍就不一样：读数不可信
+            st = out["cell_vs_dup"]
+            ok_ratio = st["changed_ratio"] <= MAX_DUP_CHANGED
+            ok_mean = st["mean_abs"] <= MAX_DUP_MEAN
+            verdicts.append(("dup_changed_ratio", ok_ratio,
+                             "%s ≤ %s" % (st["changed_ratio"], MAX_DUP_CHANGED)))
+            verdicts.append(("dup_mean_abs", ok_mean,
+                             "%s ≤ %s" % (st["mean_abs"], MAX_DUP_MEAN)))
+            if not (ok_ratio and ok_mean):
+                failed_dup = True
+        for name, ok, _detail in verdicts:
+            out["check_" + name] = bool(ok)
+        if code == 0:
+            if failed_diff:
+                code = 3       # 拼图没画出来 / 差异不够：先报这个
+            elif failed_dup:
+                code = 4       # 连拍就不一样：读数不可信
 
     if args.json:
         print(json.dumps(out, ensure_ascii=False, indent=2))
     else:
-        print("拼图带（设备像素，含 1 像素余量）：%s" % (out.get("band_vs_solo", {}).get("rect") or out.get("band_vs_dup", {}).get("rect") or "—"))
-        print("  头像区（旁证，不变才对）：%s" % out["avatar"])
-        for key, label in (("band_vs_solo", "同盟帧 vs 对照帧"), ("band_vs_dup", "同盟帧 vs 同帧连拍")):
+        print("拼图格（设备像素，含 1 像素余量）：%s" % (out.get("cell_vs_solo", {}).get("rect")
+                                                        or out.get("cell_vs_dup", {}).get("rect") or "—"))
+        print(" 牌身：%s" % out["plate"])
+        print(" 格子落在牌身内：%s" % ("是" if out["check_rect_inside_plate"] else "否（画到牌外了）"))
+        if "predicted" in out:
+            print(" 几何反推（旁证）：%s，和诊断报的 %s" % (out["predicted"], out["rect_px"]))
+        for key, label in (("cell_vs_solo", "同盟帧 vs 对照帧"), ("cell_vs_dup", "同盟帧 vs 同帧连拍")):
             st = out.get(key)
             if not st:
                 continue
-            print("  %s：%d 像素里 %d 个变了（%s，下限/上限见判据），平均绝对差 %s，最大 %d"
-                  % (label, st["pixels"], st["changed_px"], st["changed_ratio"], st["mean_abs"], st["max_abs"]))
+            print("  %s：%d 像素里 %d 个变了（%s），平均绝对差 %s，最大 %d"
+                  % (label, st["pixels"], st["changed_px"], st["changed_ratio"],
+                     st["mean_abs"], st["max_abs"]))
         av = out.get("avatar_vs_solo")
         if av:
             print("  头像区对照：变化占比 %s，平均绝对差 %s（只报读数，不做判据）"
                   % (av["changed_ratio"], av["mean_abs"]))
-        col = out.get("band_colors") or {}
+        col = out.get("cell_colors") or {}
         if col:
-            print("  带子颜色：%s 个色桶，近白像素 %s 个（皮肤头的眼白；只作旁证）"
+            print("  格子颜色：%s 个色桶，近白像素 %s 个（只作旁证）"
                   % (col.get("buckets"), col.get("white_px")))
+        g = out.get("grid")
+        if g:
+            print("  格子内形状（'#'＝比周边暗、'+'＝稍暗、'.'＝一样）：")
+            for row in g:
+                print("     ", row)
         mac = out.get("macro")
         if mac:
             print("  放大图：%s（裁 %s，×%d → %dx%d）"
                   % (mac["path"], mac["crop"], mac["zoom"], mac["size"][0], mac["size"][1]))
         for name, ok, detail in verdicts:
-            print("  %s %s：%s" % ("✔" if ok else "✘", name, detail))
+            print("  %s %s%s" % ("✔" if ok else "✘", name,
+                                 ("：" + detail) if detail else ""))
     return code
 
 
