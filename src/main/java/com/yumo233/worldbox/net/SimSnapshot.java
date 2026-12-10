@@ -53,9 +53,16 @@ public final class SimSnapshot {
      * v5：顶层加城市光束开关（{@code /worldbox ui territory beam on|off}）；
      * v6：flags 里塞对局阶段、末尾带非和平的两国关系（AI 参谋读局势用）；
      * v7：末尾再追加交战对表（item 104，战线描红用）与居民活跃集（{@link ResidentInfo}，
-     * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）。
+     * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）；
+     * v8：flags 加一位「这个玩家能不能用上帝工具」（{@link #godAllowed()}，只读，人手一份）。
      */
-    public static final int VERSION = 7;
+    public static final int VERSION = 8;
+
+    /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
+    public static final int FLAG_GOD_ALLOWED = 1 << 10;
+
+    /** 有交战对表与居民、还没有上帝工具权限位的那版（v7）；decode 时按「没权限」补。 */
+    private static final int VERSION_BEFORE_GOD = 7;
 
     /** 有对局阶段和关系表、还没有交战对表与居民的那版（AI 参谋那次的 v6）；decode 时按空表补。 */
     private static final int VERSION_WITHOUT_WARS = 6;
@@ -264,6 +271,17 @@ public final class SimSnapshot {
     /** 交战对（v7，item 104）：polityA < polityB，升序、去重，最多 {@link #MAX_WARS} 对。 */
     private final List<WarInfo> wars;
 
+    /**
+     * 收这份快照的玩家能不能用上帝工具（v8，只读）。按人算，同一个服务端同一 tick
+     * 可能给不同玩家发不同值的快照（见 {@code SimSyncService}）。
+     */
+    private final boolean godAllowed;
+
+    /** 这份快照的主人能不能用上帝工具（客户端据此决定面显不显示）。 */
+    public boolean godAllowed() {
+        return godAllowed;
+    }
+
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
@@ -297,7 +315,20 @@ public final class SimSnapshot {
                 marchSpeed, polities, cities, armies, events, PHASE_RUNNING, List.of(), List.of(), List.of());
     }
 
-    /** v7 完整构造：多一个对局阶段、非和平关系、交战对表和居民活跃集。 */
+    /** v8 完整构造：v7 那套 + 一个「这个玩家能不能用上帝工具」。 */
+    public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                       int selectedKind, int selectedId,
+                       boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                       boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                       List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                       List<EventInfo> events, int phase, List<StanceInfo> stances,
+                       List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, true);
+    }
+
+    /** v7 老构造：没有上帝工具权限位（按 false）。 */
     public SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                        int selectedKind, int selectedId,
                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
@@ -305,6 +336,32 @@ public final class SimSnapshot {
                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
                        List<EventInfo> events, int phase, List<StanceInfo> stances,
                        List<WarInfo> wars, List<ResidentInfo> residents) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, false);
+    }
+
+    /**
+     * 复制一份、只换「这个玩家能不能用上帝工具」；值没变就返回自己（省得白编一遍）。
+     *
+     * <p>服务端一 tick 只组一份世界快照，按收包玩家各拷一份改这一个布尔。</p>
+     */
+    public SimSnapshot withGodAllowed(boolean allowed) {
+        if (allowed == godAllowed) {
+            return this;
+        }
+        return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, allowed);
+    }
+    private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                        int selectedKind, int selectedId,
+                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                        List<EventInfo> events, int phase, List<StanceInfo> stances,
+                        List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
+                        @SuppressWarnings("unused") boolean assign) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -328,6 +385,7 @@ public final class SimSnapshot {
         this.stances = List.copyOf(stances);
         this.wars = normalizeWars(wars);
         this.residents = clipResidents(residents);
+        this.godAllowed = godAllowed;
     }
 
     /** 交战对排序 + 去重 + 截断（超过 {@link #MAX_WARS} 时丢尾部并打一次日志）。 */
@@ -618,6 +676,8 @@ public final class SimSnapshot {
                 | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
                 | (panel ? 64 : 0) | (log ? 128 : 0)
                 | ((long) marchSpeed << 8));
+        // v8：上帝工具权限按人算，变了必须重发（否则卡一开一关客户端面板不动）
+        h = mix(h, godAllowed ? 1L : 0L);
         // v3：王国也进指纹，首都是谁的皇冠 / 同盟角标变了要重发
         h = mix(h, polities.size());
         for (PolityInfo p : polities) {
@@ -721,7 +781,7 @@ public final class SimSnapshot {
             writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
                     | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
                     | (panel ? 64 : 0) | (log ? 128 : 0)
-                    | (phase << 8));
+                    | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0));
             writeVarInt(out, marchSpeed);
 
             writeVarInt(out, polities.size());
@@ -839,7 +899,7 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION && version != VERSION_WITHOUT_WARS) {
+            if (version != VERSION && version != VERSION_BEFORE_GOD && version != VERSION_WITHOUT_WARS) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -960,7 +1020,7 @@ public final class SimSnapshot {
             List<WarInfo> wars = new ArrayList<>();
             // v7 起才有居民活跃集；v6 老数据补空表
             List<ResidentInfo> residents = new ArrayList<>();
-            if (version >= VERSION) {
+            if (version >= VERSION_BEFORE_GOD) {
                 int warCount = readVarInt(in);
                 if (warCount < 0 || warCount > MAX_WARS) {
                     throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
@@ -990,7 +1050,8 @@ public final class SimSnapshot {
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events, phase, stances, wars, residents);
+                    marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
+                    (flags & FLAG_GOD_ALLOWED) != 0);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

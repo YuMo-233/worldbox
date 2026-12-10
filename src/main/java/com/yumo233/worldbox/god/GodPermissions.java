@@ -13,9 +13,12 @@ public final class GodPermissions {
 
     private GodPermissions() {}
 
-    /** 指令 source 的显式判定；不抛异常。 */
+    /**
+     * 指令 source 的显式判定；不抛异常。委托给 {@link GodAccess}：规则卡
+     * {@code godToolsEnabled} 开着时只认本局房主，关着时维持 op≥2。
+     */
     public static boolean allowed(CommandSourceStack source) {
-        return source != null && source.hasPermission(GodTools.REQUIRED_PERMISSION);
+        return GodAccess.allowed(source);
     }
 
     /**
