@@ -6,7 +6,9 @@
 #   （settle 不置 hasPlaced，选点态仍保留 → 城与确认框能同屏，这是 G-PCF-04 的构造前提）
 #   → 落点自己钉（中心偏 50 格、离城 130 格：客户端的建议落点在 settle 后不刷新，靠不住）
 #   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
-#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/05 → 拍「确认框」
+#   → 投一次 TAB（客户端选中路径）让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
+#     G-PCF-07 量不到「确认框压没压住城市信息」）
+#   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/04b/05/07/08 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
 #   → tp 到新城近景 → 拍「房子与名牌」。
 #
@@ -25,6 +27,8 @@ WORLD="${VB_WORLD_NAME:-place-look}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/place-look}"
 RESULT="${VB_OUT_DIR:-build}/place-look-assertions.txt"
 RECT_FILE="${VB_OUT_DIR:-build}/place-look-rects.txt"
+# dump 的原始全量（日志会堆积很多版），log_rects 再从里面挑「同一帧」的一版
+RECT_RAW="${VB_OUT_DIR:-build}/place-look-rects-raw.txt"
 mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
 : >"$RESULT"
 
@@ -78,11 +82,20 @@ log_text() {
 }
 PLACE_LINE=""
 RECT_LINE=""
+# 断词门禁（G-PCF-08）的读数：/worldbox view place info 打出来的 WRAP-place-tip 行
+WRAP_TIP_N=""
+WRAP_TIP_LINES=""
 place_info() {
   vb_cmd '/worldbox view place info' >/dev/null
   sleep 0.8
   PLACE_LINE=$(log_text | grep -a "放置 选点=" | tail -1 | sed 's/^.*\[worldbox\] //')
   RECT_LINE=$(log_text | grep -a "放置按钮 来源=" | tail -1 | sed 's/^.*\[worldbox\] //')
+  # 换行读数：只认「最后一次 dump」的行（n= 给行数，i=k/n 给每一行）
+  WRAP_TIP_N=$(log_text | grep -a "WRAP-place-tip n=" | tail -1 | sed 's/^.*n=//' | tr -dc '0-9')
+  WRAP_TIP_LINES=""
+  if [ -n "$WRAP_TIP_N" ] && [ "$WRAP_TIP_N" -gt 0 ] 2>/dev/null; then
+    WRAP_TIP_LINES=$(log_text | grep -a "WRAP-place-tip i=" | sed 's/^.*text=//' | tail -n "$WRAP_TIP_N")
+  fi
   note "  读数 line1：${PLACE_LINE:-（无）}"
   note "  读数 line2：${RECT_LINE:-（无）}"
 }
@@ -143,7 +156,19 @@ click_to_preview() {
 log_rects() {
   cli '/worldbox ui rects' >/dev/null
   sleep 1
-  log_text | grep -aE 'RECT-BEGIN|RECT-VIEW|RECT doc=|RECT-PLATE' >"$RECT_FILE"
+  log_text | grep -aE 'RECT-BEGIN|RECT-VIEW|RECT doc=|RECT-PLATE|RECT-PLATES' >"$RECT_RAW"
+  # 一次 /ui rects 会在连续几帧里各打一版 dump，wait_plates 又反复喊，历史都堆在日志里。
+  # 若按「最后一条匹配行」取数，#place 可能来自这一版、名牌来自另一版（甚至某一版压根没名牌），
+  # 相交判定就自相矛盾。这里只留「最后一版同时含 #place 矩形与至少一块名牌」的 dump，
+  # 之后所有 rect_field 都从这一版读，读数出自同一帧。
+  awk '
+    /RECT-BEGIN/ { if (plate && place) last = buf; buf = $0 "\n"; plate = 0; place = 0; next }
+    { buf = buf $0 "\n" }
+    /RECT-PLATE / { plate = 1 }
+    /RECT doc=.*el=#place / { place = 1 }
+    END { if (plate && place) last = buf; printf "%s", last }
+  ' "$RECT_RAW" >"$RECT_FILE"
+  echo "  取数版：日志里共 $(grep -ac 'RECT-BEGIN' "$RECT_RAW") 版 dump，取最后一版同时含 #place 矩形与名牌的"
 }
 rect_field() { # 精确子串 字段
   grep -a -F -- "$1" "$RECT_FILE" | tail -1 | grep -oE "$2=[0-9.]+" | head -1 | cut -d= -f2
@@ -166,6 +191,37 @@ overlap() { # ax ay aw ah bx by bw bh → 1 表示相交（边贴边不算）
       -v bx="$5" -v by="$6" -v bw="$7" -v bh="$8" \
     'BEGIN{print (ax < bx+bw && bx < ax+aw && ay < by+bh && by < ay+ah) ? 1 : 0}'
 }
+
+# 可选参数 --wide：换成 1536×864 + guiScale 2（GUI 768×432）再重启客户端，之后流程照旧。
+# 默认 options 是 guiScale:0(auto) + 854×480 → GUI 427×240，是「最窄」档；这个档下
+# #eventlog（贴左边、宽吃预算 140~176）与居中的确认框（左缘 = 视口宽/2 − 110）几何上必然相交。
+# 只测窄档等于只测坏档：真机 1920×1080@2 的 GUI 是 960 宽，所以补一档宽窗口作观感对照。
+WIDE=0
+for arg in "$@"; do [ "$arg" = "--wide" ] && WIDE=1; done
+if [ "$WIDE" = 1 ]; then
+  RUN_DIR="${VB_RUN_DIR:-run}"
+  LIBDIR="${VB_LIB_DIR:-$HERE/../..}"
+  echo "== 换窗口 1536×864 + guiScale 2（GUI 768×432），重启客户端 =="
+  mkdir -p "$RUN_DIR"
+  cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
+  grep -E '^(guiScale|overrideWidth|overrideHeight):' "$RUN_DIR/options.txt" | sed 's/^/  options.txt /'
+  # 早窗口尺寸在 fml.toml 的 earlyWindow*，options 的 override* 只管运行期，两个都要写
+  cfg="$RUN_DIR/config/fml.toml"; mkdir -p "$RUN_DIR/config"
+  if [ -f "$cfg" ]; then
+    sed -i -E "s/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = 1536/" "$cfg"
+    sed -i -E "s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = 864/" "$cfg"
+    grep -q '^earlyWindowWidth' "$cfg" || printf 'earlyWindowWidth = 1536\n' >>"$cfg"
+    grep -q '^earlyWindowHeight' "$cfg" || printf 'earlyWindowHeight = 864\n' >>"$cfg"
+  else
+    printf 'earlyWindowWidth = 1536\nearlyWindowHeight = 864\n' >"$cfg"
+  fi
+  unset VB_XVFB_PID   # client.sh stop 会顺着 VB_XVFB_PID 把 Xvfb 一起杀，宽档就没显示器了
+  bash "$LIBDIR/client.sh" stop || true
+  sleep 2
+  bash "$LIBDIR/client.sh" start || echo "  【警告】客户端重启失败" >&2
+  sleep 5
+  note "  宽档重启完成，screen/state=$(vb_get /api/screen/state)"
+fi
 
 echo "== 进世界 seed=$SEED =="
 VB_HTTP_TIMEOUT=300 vb_post /api/game/create "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null
@@ -219,6 +275,48 @@ done
 note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
 if [ "$BASE" -lt 1 ]; then note "【失败】四个候选格都没settle 成城，G-PCF-04 的构造前提不成立"; VERDICT=1; fi
 
+echo "== 让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
+# #panel 有两道隐藏规则叠在一起（AuiHud.updateSelection 那条注释写得很明白）：
+#   1) 没选中城/军队 → 整块不画（空面板只是噪音，还会跟事件日志上下叠）；
+#   2) 右上角 #selpanel 在场 → 左上这套让位（item 98 / G163，同一时刻只留一套）。
+# 所以光选中还不够：SimSyncService.Settings.panel 默认 true，一旦选中，#panel 就被规则 2 关成 display:none，
+# 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」。这里先把 panel 关到 off 再选中。
+# 选中靠投一次 TAB（/api/input/key）：走 SandboxInputHandler.onKey → SimSelectPayload 网络包，
+# 不经指令层、也不经 mc.runCommand 那个「只在 sendSuccess 才回调」的 10 秒等待。
+# 城号向模拟核心要（/worldbox sim city list，每座城一行「[worldbox] sim city: #N 名 国…」，取最后一行），
+# 因为 TAB 循环按 id 升序取下一座，只有一座城时必中，但仍要能自证选中的是这座。
+srv "/worldbox sim city list"
+CITY_ID=$(log_text | grep -a 'sim city: #' | tail -1 | grep -oE '#[0-9]+' | head -1 | grep -oE '[0-9]+')
+if [ -z "$CITY_ID" ]; then
+  CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
+fi
+if [ -z "$CITY_ID" ]; then
+  note "  【注意】日志里既没 sim city list 也没抓到 settle 城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
+else
+  srv "/worldbox ui panel off"
+  srv "/worldbox ui status"
+  # 选中走客户端那条：投一次 TAB，SandboxInputHandler.onKey 收到后调 select(kind,id)
+  # → SimClientState.setLocalSelection + SimSelectPayload 网络包，不经指令层。
+  # 为什么不用 /worldbox ui select：它经 mc.runCommand 的 10 秒回调，上一轮超时且服务端没留任何痕迹；
+  # 走网络包这条不依赖指令解析，也就没有那个回调。
+  TAB_RESP=$(vb_post /api/input/key '{"key":"TAB"}')
+  note "  投 TAB 回包：$TAB_RESP"
+  sleep 1
+  srv "/worldbox ui status"
+  TAB_STATUS=$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')
+  note "  TAB 之后 ui status 回读：$TAB_STATUS"
+  case "$TAB_STATUS" in
+    *"selected=city:$CITY_ID"*) note "  TAB 选中生效（选中=city:$CITY_ID，左上城市信息 #panel 应当上屏）" ;;
+    *)
+      note "  TAB 没选中（投键回包 mode/inputReady 见上），退回 /worldbox ui select city:$CITY_ID 再试一次"
+      srv "/worldbox ui select city:$CITY_ID"
+      srv "/worldbox ui status"
+      note "  退回之后 ui status 回读：$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')"
+      ;;
+  esac
+  note "  sim city list 回读：$(log_text | grep -a 'sim city: #' | tail -1 | sed 's/^.*\[worldbox\] //')"
+fi
+
 echo "== 俯视机位：城市牌落在确认框那条横带（B 条原始构造）=="
 tp_at "$CITY_X" 142 "$((CITY_Z + 20))" 0 90
 
@@ -234,6 +332,28 @@ else
   click_to_preview || true
 fi
 if [ -z "${PICK_X:-}" ]; then note "【失败】没出预览，后续断言按缺读数记"; VERDICT=1; fi
+
+echo "== 断言 G-PCF-08：说明行按词换行（Right-click 不许从词中间断开）=="
+# 读数口径：PlacementConfirmHud 每 tick 用 AUI 的 Text.wrap 取 #place-tip **真正排出来的行**，
+# /worldbox view place info 把它们逐行打进日志（WRAP-place-tip i=k/n text=…）。
+# 只认刚出的这一次预览读数：确定之后说明行会换成 tip_idle（本来就没有 Right-click），拿它判会假绿。
+# 旧实现（word-break: break-all）把每个非 CJK 字符都当断点，行尾停在 Right-c；
+# 只改 word-break 不动连字符断点的话，行尾会停在 Right-。两种都判红。
+if [ "$(preview)" != 是 ]; then
+  note "SKIP G-PCF-08 没进预览态（预览=$(preview)），没有 Right-click 那一行可判"
+elif [ -z "$WRAP_TIP_N" ] || [ "$WRAP_TIP_N" -lt 1 ] 2>/dev/null; then
+  note "FAIL G-PCF-08 读不到说明行换行读数（日志里没有 WRAP-place-tip n=≥1）：门禁断档，判红"
+  VERDICT=1
+else
+  note "  读数 #place-tip 行数=$WRAP_TIP_N"
+  while IFS= read -r wrap_line; do note "    | $wrap_line"; done <<<"$WRAP_TIP_LINES"
+  TAILC=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c 'Right-c$' || true)
+  HYPHC=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c -e '-$' || true)
+  WHOLE=$(printf '%s\n' "$WRAP_TIP_LINES" | grep -c 'Right-click' || true)
+  assert_num "（G-PCF-08a）没有一行停在 Right-c（词中间不许断）" "$TAILC" 0 "="
+  assert_num "（G-PCF-08b）没有一行以连字符结尾（停在 Right- 也算断词）" "$HYPHC" 0 "="
+  assert_num "（G-PCF-08c）至少一行含完整的 Right-click" "$WHOLE" 1 ">="
+fi
 
 echo "== 取数（G-PCF-03/04/05）+ 等名牌上屏 =="
 wait_plates && note "  名牌已上屏" || note "  【注意】8 轮没等到名牌，G-PCF-04 只能拿空表"
@@ -270,13 +390,20 @@ else
 fi
 
 echo "== 断言 G-PCF-04：确认框与城市名牌屏幕矩形无交叠 =="
-PLATE_N=$(grep -ac "RECT-PLATE " "$RECT_FILE")
-note "  名牌块数=$PLATE_N"
+# RECT_FILE 已被 log_rects 收敛成「同一帧的一版」dump，每块牌只出现一次，按行数算块数即可
+# （旧版「/ui rects 连打两版 dump 导致同一块牌重复两行」的去重逻辑不再需要）。
+PLATE_FILE="${VB_OUT_DIR:-build}/place-look-plates.txt"
+grep -a "RECT-PLATE " "$RECT_FILE" >"$PLATE_FILE" || true
+PLATE_N=$(grep -ac "RECT-PLATE " "$PLATE_FILE" || true)
+note "  名牌块数=$PLATE_N（取数版里每块牌只出现一次）"
 if [ "$PLATE_N" -eq 0 ]; then
   note "FAIL G-PCF-04 名牌块数为 0（要「名牌与确认框同屏」的构造）"
   VERDICT=1
 else
-  grep -a "RECT-PLATE " "$RECT_FILE" | while IFS= read -r line; do
+  # 本循环要额外记「被确认框整块盖住」的牌数：循环体里写的变量出了子 shell 回不来，
+  # 所以改成读文件（不用管道喂），并单独落一份计数文件。
+  CVR_TMP="${VB_OUT_DIR:-build}/place-look-cover.txt"; : >"$CVR_TMP"
+  while IFS= read -r line; do
     pname=$(printf '%s' "$line" | grep -oE 'name=[^ ]+' | cut -d= -f2)
     lx=$(printf '%s' "$line" | grep -oE ' x=[0-9.]+' | cut -d= -f2)
     ly=$(printf '%s' "$line" | grep -oE ' y=[0-9.]+' | cut -d= -f2)
@@ -285,7 +412,53 @@ else
     hit=$(overlap "$PX" "$PY" "$PW" "$PH" "$lx" "$ly" "$lw" "$lh")
     note "  名牌 $pname 矩形=($lx,$ly,$lw,$lh) 与确认框相交=$hit"
     if [ "$hit" = 1 ]; then note "FAIL G-PCF-04 名牌 $pname 压住确认框"; else note "PASS G-PCF-04 名牌 $pname 不压确认框"; fi
-  done
+    # 「整块盖住」= 名牌四条边全在确认框内（是「相交」的子情形，单独记数方便报告）
+    contain=$(awk -v ax="$PX" -v ay="$PY" -v aw="$PW" -v ah="$PH" \
+                -v bx="$lx" -v by="$ly" -v bw="$lw" -v bh="$lh" \
+      'BEGIN{ print (bx>=ax && by>=ay && bx+bw<=ax+aw && by+bh<=ay+ah) ? 1 : 0 }')
+    [ "$contain" = 1 ] && printf '1\n' >>"$CVR_TMP"
+  done <"${VB_OUT_DIR:-build}/place-look-plates.txt"
+  CVR=$(grep -ac '^1$' "$CVR_TMP")
+  rm -f "$CVR_TMP"
+  note "  被确认框整块盖住的名牌数=$CVR / $PLATE_N"
+  assert_num "（G-PCF-04b）没有名牌被确认框整块盖住" "$CVR" 0 "="
+fi
+
+echo "== 断言 G-PCF-07：确认框不被事件日志 / 左上城市信息面板压住、说明文字不溢出 =="
+# Item 160 把事件日志从 #panel 上方挪到了它下面（top:calc(30px + --wb-ov-h)，hud.css 事件日志段），
+# 两条观感读数都从 RECT- 探针里算，不靠人眼：确认框与这两块取相交，边贴边不算相交。
+# 读不到矩形时显式记 SKIP 并写清原因（不拿「读不到」冒充通过）。
+for el in "#eventlog" "#panel"; do
+  ex=$(rect_field "el=$el " x); ey=$(rect_field "el=$el " y)
+  ew=$(rect_field "el=$el " w); eh=$(rect_field "el=$el " h)
+  if [ -z "$ew" ] || [ "$ew" = 0 ]; then
+    note "SKIP G-PCF-07 $el 本帧没有矩形：面板未上屏（读不到包围盒），量不到与确认框的相交"
+    continue
+  fi
+  note "  $el=($ex,$ey,$ew,$eh)"
+  hit=$(overlap "$PX" "$PY" "$PW" "$PH" "$ex" "$ey" "$ew" "$eh")
+  note "  $el 与 #place 相交=$hit"
+  assert_num "确认框与 $el 无交叠（不被压住）" "$hit" 0 "="
+  if [ "$hit" = 1 ] && [ "$el" = "#eventlog" ]; then
+    # 相交就给出几何换算，别只留一个 FAIL 让人猜是不是云窗口太小：
+    # #place 是居中定宽（left:50% + margin-left:-110px，宽 220，左缘 = 视口宽/2 − 110），
+    # #eventlog 钉在左边（left:6，宽吃覆盖层预算：窄档实测 140 / 主档 176）。
+    # 纵向已重叠的前提下，「不相交」等价于 GUI 视口宽 ≥ (事件日志右缘 + 110) × 2。
+    need=$(awk -v r="$ex" -v w="$ew" 'BEGIN{printf "%d", ((r+w)+110)*2}')
+    note "  几何换算：#eventlog 右缘=$(awk -v a="$ex" -v b="$ew" 'BEGIN{printf "%.1f", a+b}')，#place 左缘=视口宽/2−110；"
+    note "           不相交需 GUI 视口宽 ≥ $need，本帧 vw=$VW → 窄视口下几何上必然相交（属视口档位，不是本单改出来的）"
+  fi
+done
+# 说明行（#place-tip）：G-PCF-03 只量了提示行 #place-hint，这里补上说明行同一套「不越框」判据。
+if [ -n "$TW" ]; then
+  assert_num "说明文本宽 ≤ 底框宽−12" "$TW" "$(awk -v v="$PW" 'BEGIN{printf "%.1f", v-12}')" "<="
+  assert_num "说明左缘不越出底框" "$TX" "$PX" ">="
+  assert_num "说明右缘不越出底框" "$(awk -v a="$TX" -v b="$TW" 'BEGIN{printf "%.1f", a+b}')" \
+    "$(awk -v c="$PX" -v d="$PW" 'BEGIN{printf "%.1f", c+d}')" "<="
+  assert_num "说明下缘不越出底框" "$(awk -v a="$TY" -v b="$TH" 'BEGIN{printf "%.1f", a+b}')" \
+    "$(awk -v c="$PY" -v d="$PH" 'BEGIN{printf "%.1f", c+d}')" "<="
+else
+  note "SKIP G-PCF-07 说明行文字不溢出：本帧读不到 #place-tip 矩形（说明行不在文档里）"
 fi
 
 echo "== 断言 G-PCF-05：yumoai 引擎提示不越出视口、不压世界面板 =="

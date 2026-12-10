@@ -147,8 +147,6 @@ public final class SandboxHud implements LayeredDraw.Layer {
         if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
-        // Item 121：拍照 / 标点的取景框、提示行、标点圈（截图那一帧它自己让路）
-        com.yumo233.worldbox.client.photo.PhotoOverlay.render(graphics, minecraft);
         renderForcedBanner(graphics, minecraft);
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud() || AuiHud.available()) {

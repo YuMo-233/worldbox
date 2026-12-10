@@ -1,13 +1,14 @@
-package com.yumo233.worldbox.client.photo;
+package com.yumo233.worldbox.client.chat;
 
 /**
- * 拍照时画面的视角（工单 item 121 §1.2）。
+ * 玩家当前看世界的视角档位（沿用 Item 121 拍照上下文的口径）。
  *
  * <p>沙盘有两个视觉段：俯瞰段是 90° 正俯的正交画面（{@link #ORTHO}），近景段是真方块 3D
- * （{@link #NEAR}）；俯瞰段渐变中仍按 {@link #SANDBOX} 算，300ms 内取点误差可以接受。
- * 纯枚举，不引用 {@code net.minecraft}，方便单测。</p>
+ * （{@link #NEAR}）；俯瞰段渐变中仍按 {@link #SANDBOX} 算，300ms 内取点误差可以接受。</p>
+ *
+ * <p>纯枚举，不引用 {@code net.minecraft}，方便单测。</p>
  */
-public enum PhotoView {
+public enum WorldView {
 
     /** 沙盘俯瞰段（正交渐变中或正交被排障开关关掉）。 */
     SANDBOX("沙盘视角"),
@@ -20,11 +21,11 @@ public enum PhotoView {
 
     private final String label;
 
-    PhotoView(String label) {
+    WorldView(String label) {
         this.label = label;
     }
 
-    /** 给人看的名字，直接进回执与模型上下文。 */
+    /** 给人看的名字，直接进世界信息与模型上下文。 */
     public String label() {
         return label;
     }
@@ -32,11 +33,11 @@ public enum PhotoView {
     /**
      * 按当前视角段挑一个。
      *
-     * @param overview     是否俯瞰段（{@code ViewState.Phase.OVERVIEW}）
+     * @param overview      是否俯瞰段（{@code ViewState.Phase.OVERVIEW}）
      * @param transitioning 是否正在渐变（过渡中不按正交算）
      * @param orthoLocked   正交是否真的生效（{@code orthoWeight >= 1} 且没被排障开关关掉）
      */
-    public static PhotoView of(boolean overview, boolean transitioning, boolean orthoLocked) {
+    public static WorldView of(boolean overview, boolean transitioning, boolean orthoLocked) {
         if (!overview) {
             return NEAR;
         }
