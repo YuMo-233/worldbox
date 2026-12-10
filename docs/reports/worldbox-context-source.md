@@ -193,7 +193,7 @@ game-test	pass	5m49s	https://github.com/YuMo-233/worldbox/actions/runs/484673346
 
 `build` 含 `compileJava` + `compileTestJava` + `test`（WorldInfoTest 11 例、WorldInfoTextTest 6 例，17 例全过），
 `game-test` 走 runGameTest（512 / 1024 两种沙盘各一遍）。结论：**PASS**，run id `48467334635`，
-head `341e01c`（PR 最新头）。中间那次 `48464518160`（head `d1c6ae6`，build 1m8s / game-test 3m55s）也是全绿，
+head `341e01c`（功能与云端场景代码的最后一次提交，其后只有报告文字提交）。中间那次 `48464518160`（head `d1c6ae6`，build 1m8s / game-test 3m55s）也是全绿，
 跑的是单测拆分那一版。
 
 ### G191-08：本报告
