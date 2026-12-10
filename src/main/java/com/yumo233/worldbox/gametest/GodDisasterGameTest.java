@@ -6,6 +6,7 @@ import com.mojang.authlib.GameProfile;
 
 import io.netty.channel.embedded.EmbeddedChannel;
 
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -25,6 +26,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.command.HostGate;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameSavedData;
@@ -34,8 +36,10 @@ import com.yumo233.worldbox.god.DisasterService;
 import com.yumo233.worldbox.god.DisasterState;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.GodTools;
+import com.yumo233.worldbox.god.SculptPlan;
 import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
+import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
@@ -49,6 +53,11 @@ import com.yumo233.worldbox.sim.SimHost;
  *
  * <p>不靠真实时间：火的扩散与烧尽直接循环调 {@link DisasterService#tick(MinecraftServer)}，
  * 瘟疫的逐日结算用 {@link SimHost#advance(MinecraftServer, int)} 推模拟日。</p>
+ *
+ * <p><b>落点一律用 {@link #flatPad} 现造</b>：512 / 1024 的沙盘地形是一片起伏海岸，现成找不到
+ * 一块半径 8 的平地；地震的中心列读数依赖「这块地原本是平的」，所以只能自己铺。
+ * 铺出来的方块在 {@link #cleanup} 里按世界种子拆层重建，别让后面的用例看到一张陌生地图
+ * （同 {@code GameFramework2GameTest} 那条「本用例换过地形」的收尾）。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -71,10 +80,10 @@ public class GodDisasterGameTest {
         }
         sim.setSpeed(0);
 
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 5);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
-        int[] spot = flatSpot(sandbox, map, SandboxParams.get(), 5);
         int top = topBlock(sandbox, map, spot[0], spot[1]);
-        int planks = layPlanks(sandbox, map, spot[0], spot[1], 4, top);
+        int planks = layPlanks(sandbox, spot[0], spot[1], 4, top);
         GameTestSupport.logLine("火-铺料", "圆心 " + spot[0] + "," + spot[1] + " 地表 " + top + "，木料 " + planks + " 块");
         GameTestSupport.check(planks >= 8, "圆里铺得下木料太少，测不出燃烧：" + planks);
 
@@ -116,10 +125,10 @@ public class GodDisasterGameTest {
         }
         sim.setSpeed(0);
 
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 5);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
-        int[] spot = flatSpot(sandbox, map, SandboxParams.get(), 5);
         int top = topBlock(sandbox, map, spot[0], spot[1]);
-        layPlanks(sandbox, map, spot[0], spot[1], 3, top);
+        layPlanks(sandbox, spot[0], spot[1], 3, top);
 
         DisasterService.Result started = DisasterService.start(server, DisasterKind.FIRE, spot[0], spot[1], 3, 1);
         GameTestSupport.check(started.ok(), "火该点着，回了：" + started.message());
@@ -161,7 +170,7 @@ public class GodDisasterGameTest {
             throw new AssertionError("沙盘模拟核心没起来");
         }
         sim.setSpeed(0);
-        int[] spot = flatSpot(sandbox, SandboxHeightmapSender.map(sandbox), SandboxParams.get(), 4);
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 4);
         int polity = sim.foundPolity("疫国", 0xFF44AA44);
         int cityId = sim.foundCityForce(polity, spot[0], spot[1], 120, "疫城");
         City city = sim.city(cityId);
@@ -195,7 +204,7 @@ public class GodDisasterGameTest {
             throw new AssertionError("沙盘模拟核心没起来");
         }
         sim.setSpeed(0);
-        int[] spot = flatSpot(sandbox, SandboxHeightmapSender.map(sandbox), SandboxParams.get(), 4);
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 4);
         int polity = sim.foundPolity("疫国", 0xFF44AA44);
         int cityId = sim.foundCityForce(polity, spot[0], spot[1], 2, "小疫城");
 
@@ -255,8 +264,8 @@ public class GodDisasterGameTest {
         }
         sim.setSpeed(0);
 
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 8);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
-        int[] spot = flatSpot(sandbox, map, SandboxParams.get(), 8);
         int top = topBlock(sandbox, map, spot[0], spot[1]);
         long seqBefore = SculptService.resendSeq(server);
 
@@ -283,13 +292,17 @@ public class GodDisasterGameTest {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
+        // 建造器关掉：它每 tick 会按新地形往城里补墙，中心列的高度就会被建筑块抢走，
+        // 「中心抬几格」这个读数就不再是地形本身的事了。
+        CityBuilder.forceActive(server, false);
         SandboxSim sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
         sim.setSpeed(0);
+
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 8);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
-        int[] spot = flatSpot(sandbox, map, SandboxParams.get(), 8);
         int top = topBlock(sandbox, map, spot[0], spot[1]);
         int polity = sim.foundPolity("震国", 0xFFAA4444);
         int cityId = sim.foundCityForce(polity, spot[0], spot[1], 60, "震城");
@@ -312,7 +325,14 @@ public class GodDisasterGameTest {
 
     // ---------------------------------------------------------------- 规则卡权限
 
-    /** G504：开卡只有本局房主能用；关卡维持 op≥2；命令树与判定同口径。 */
+    /**
+     * G504：开卡只有本局房主能用；关卡维持 op≥2；命令树与判定同口径。
+     *
+     * <p>房主是<b>没 op 的真玩家</b>，所以两条路都要走他自己的命令源：
+     * {@link GodPermissions} 的房主判定读 {@code GameState.hostUuid}，不看 op。
+     * 打不出火来时要能分清是「判定没过」还是「落点没料」，所以判定值、服务层回执、
+     * 指令后的火格三样各记一行。</p>
+     */
     @GameTest(template = "empty", timeoutTicks = 1200, batch = "g504")
     public static void godCardGatesTheHostOnly(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
@@ -333,19 +353,39 @@ public class GodDisasterGameTest {
         GameTestSupport.check(GodPermissions.allowed(server, host), "开了卡，本局房主应当能用上帝工具");
         GameTestSupport.check(!GodPermissions.allowed(server, guest), "开了卡，非房主没 op 不该能用上帝工具");
 
-        // 命令树同口径：房主没 op 也解析得到 disaster。
-        String spot = disasterSpot(server, sandbox);
-        int x = Integer.parseInt(spot.split(" ")[0]);
-        int z = Integer.parseInt(spot.split(" ")[1]);
+        // 平地上先铺一层木料：火要靠可燃方块才点得着，落点不给料就分不清
+        // 是「没权限」还是「没料」。
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 6);
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        int top = topBlock(sandbox, map, spot[0], spot[1]);
+        int planks = layPlanks(sandbox, spot[0], spot[1], 3, top);
+        GameTestSupport.logLine("权限-铺料", "圆心 " + spot[0] + "," + spot[1] + " 地表 " + top + "，木料 " + planks + " 块");
+        GameTestSupport.check(planks >= 8, "圆里铺得下木料太少，测不出放火：" + planks);
+
+        CommandSourceStack hostSource = host.createCommandSourceStack().withSuppressedOutput();
+        GameTestSupport.logLine("权限-来源判定", "allowed=" + GodPermissions.allowed(hostSource)
+                + " 房主=" + GodPermissions.isHost(server, host)
+                + " op=" + host.hasPermissions(HostGate.OP_LEVEL)
+                + " 卡=" + GodPermissions.cardOn(server)
+                + " server=" + (hostSource.getServer() != null)
+                + " player=" + (hostSource.getPlayer() != null));
+
+        // ① 服务层：房主（没 op）调服务端入口，该放得起火。
+        DisasterService.Result direct = DisasterService.start(hostSource, DisasterKind.FIRE, spot[0], spot[1], 3, 1);
+        GameTestSupport.logLine("权限-房主放火（服务层）", direct.message());
+        GameTestSupport.check(direct.ok(), "开了卡，房主（没 op）该放得起火，服务层回了：" + direct.message());
+        GameTestSupport.check(DisasterService.fireCells(server) > 0, "房主服务层放火后火格应为正");
         DisasterService.reset(server);
-        server.getCommands().performPrefixedCommand(host.createCommandSourceStack().withSuppressedOutput(),
-                "worldbox disaster at " + x + " " + z + " fire 3 1");
-        GameTestSupport.logLine("权限-房主放火", "火格 " + DisasterService.fireCells(server));
+
+        // ② 命令树同口径：同一个房主、同一条指令。
+        String command = "worldbox disaster at " + spot[0] + " " + spot[1] + " fire 3 1";
+        server.getCommands().performPrefixedCommand(hostSource, command);
+        GameTestSupport.logLine("权限-房主放火（指令）", "火格 " + DisasterService.fireCells(server)
+                + " · " + DisasterService.status(server));
         GameTestSupport.check(DisasterService.fireCells(server) > 0, "开了卡，房主该放得起火（没 op 也算）");
 
         DisasterService.reset(server);
-        server.getCommands().performPrefixedCommand(guest.createCommandSourceStack().withSuppressedOutput(),
-                "worldbox disaster at " + x + " " + z + " fire 3 1");
+        server.getCommands().performPrefixedCommand(guest.createCommandSourceStack().withSuppressedOutput(), command);
         GameTestSupport.logLine("权限-路人放火", "火格 " + DisasterService.fireCells(server));
         GameTestSupport.check(DisasterService.fireCells(server) == 0, "开了卡，非房主不该放得起火");
 
@@ -355,8 +395,8 @@ public class GodDisasterGameTest {
         server.getPlayerList().op(host.getGameProfile());
         GameTestSupport.check(GodPermissions.allowed(server, host), "关了卡，op 该能用");
         DisasterService.reset(server);
-        server.getCommands().performPrefixedCommand(host.createCommandSourceStack().withSuppressedOutput(),
-                "worldbox disaster at " + x + " " + z + " fire 3 1");
+        server.getCommands().performPrefixedCommand(host.createCommandSourceStack().withSuppressedOutput(), command);
+        GameTestSupport.logLine("权限-关卡的 op 放火", "火格 " + DisasterService.fireCells(server));
         GameTestSupport.check(DisasterService.fireCells(server) > 0, "关了卡，op 该放得起火");
         server.getPlayerList().deop(host.getGameProfile());
 
@@ -375,10 +415,25 @@ public class GodDisasterGameTest {
         DisasterService.reset(server);
     }
 
+    /**
+     * 收尾：三灾状态清干净、城块拆掉、沙盘按世界种子拆层重建、自动开局恢复回来。
+     *
+     * <p>后三步是硬要求：这些用例 {@code GameService.resetForTesting} + {@code SimHost.startEmpty}
+     * 之后不还原的话，同服后面按自动开局取世界的用例（{@code speed_and_jump_commands_work}）
+     * 会看着一个空局跑红；造过平地的用例不重建的话，捏地形的按列覆盖还挂在
+     * {@code SculptService} 上、真实方块却已经在板子里，后面的地形判据跟着假红。</p>
+     */
     private static void cleanup(MinecraftServer server) {
         DisasterService.reset(server);
         CityBuilder.clearAll(server);
         CityBuilder.forceActive(server, false);
+        SculptService.reset(server);
+        SandboxLevels.rebuild(server, SandboxLevels.builtSeed(server));
+        GameService.resetForTesting(server);
+        GameService.resetClockForTesting();
+        SimHost.clearSaved(server);
+        SimHost.reset(server);
+        SimHost.get(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {
@@ -389,23 +444,46 @@ public class GodDisasterGameTest {
         return sandbox;
     }
 
-    /** 挑一片「圆里高度全一样、且离上下夹紧边界都够远」的空地：地震 / 火都靠它才可复现。 */
-    private static int[] flatSpot(ServerLevel sandbox, SandboxHeightmap map, SandboxParams params, int radius) {
-        int size = params.size();
+    /**
+     * 现造一块半径 {@code radius} 的平地：找一片干的实地，用核心里那条 {@code sculpt flatten}
+     * 把中心列的高度铺满一圈，再按真实方块复核。
+     *
+     * <p>512 / 1024 的沙盘是起伏海岸，找不到现成的半径 8 平地；地震的中心列读数又依赖
+     * 「这块地原本是平的」，所以只能自己铺。走 {@link SculptService} 就是走产品那条路。</p>
+     */
+    private static int[] flatPad(ServerLevel sandbox, SandboxHeightmap map, int radius) {
+        int size = SandboxParams.get().size();
         int minTop = GodTools.minSurfaceY();
         int maxTop = GodTools.maxSurfaceY();
         int margin = radius + 4;
+        MinecraftServer server = sandbox.getServer();
         for (int z = margin; z < size - margin; z += SPOT_STEP) {
             for (int x = margin; x < size - margin; x += SPOT_STEP) {
-                if (flatEnough(sandbox, map, x, z, radius, minTop, maxTop)) {
+                int base = map.topSolidAt(x, z);
+                if (base < minTop + 12 || base > maxTop - 12) {
+                    continue;
+                }
+                if (!solidDry(sandbox, x, z, base)) {
+                    continue;
+                }
+                SculptService.Submission submission = SculptService.submit(server.createCommandSourceStack(),
+                        x, z, radius + 2, SculptPlan.Mode.FLATTEN, 0);
+                if (!submission.ok()) {
+                    continue;
+                }
+                for (int i = 0; i < 64 && SculptService.pending(server) > 0; i++) {
+                    SculptService.flush(server, 1);
+                }
+                if (flatEnough(sandbox, SandboxHeightmapSender.map(sandbox), x, z, radius, minTop, maxTop)) {
                     return new int[] {x, z};
                 }
             }
         }
-        throw new AssertionError("整张 " + size + "×" + size + " 棋盘上找不到一块半径 " + radius + " 的平地（火 / 地震测不了）");
+        throw new AssertionError("造不出半径 " + radius + " 的平地，size=" + size);
     }
 
-    private static boolean flatEnough(ServerLevel sandbox, SandboxHeightmap map, int cx, int cz, int radius, int minTop, int maxTop) {
+    private static boolean flatEnough(ServerLevel sandbox, SandboxHeightmap map, int cx, int cz,
+                                      int radius, int minTop, int maxTop) {
         int base = map.topSolidAt(cx, cz);
         if (base < minTop + 8 || base > maxTop - 12) {
             return false;
@@ -423,13 +501,22 @@ public class GodDisasterGameTest {
                 if (!state.isSolid() || state.liquid()) {
                     return false;
                 }
+                // 火要铺得上、地震要往上抬：圆里得是干地面，且头顶没挡。
+                if (!sandbox.getBlockState(pos.above()).isAir()) {
+                    return false;
+                }
             }
         }
         return true;
     }
 
+    private static boolean solidDry(ServerLevel sandbox, int x, int z, int base) {
+        BlockState state = sandbox.getBlockState(new BlockPos(x, base, z));
+        return state.isSolid() && !state.liquid() && sandbox.getBlockState(new BlockPos(x, base + 1, z)).isAir();
+    }
+
     /** 圆内地表上方铺一层木料，返回铺了几块（火要靠可燃方块才走得到「烧尽改地形」那条路）。 */
-    private static int layPlanks(ServerLevel sandbox, SandboxHeightmap map, int cx, int cz, int radius, int top) {
+    private static int layPlanks(ServerLevel sandbox, int cx, int cz, int radius, int top) {
         int laid = 0;
         for (int dz = -radius; dz <= radius; dz++) {
             for (int dx = -radius; dx <= radius; dx++) {
@@ -457,13 +544,6 @@ public class GodDisasterGameTest {
             }
         }
         return probe;
-    }
-
-    /** 权限用例里放火用的落点（"x z" 文本，commands 用）。 */
-    private static String disasterSpot(MinecraftServer server, ServerLevel sandbox) {
-        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
-        int[] spot = flatSpot(sandbox, map, SandboxParams.get(), 4);
-        return spot[0] + " " + spot[1];
     }
 
     /** 脱离玩家列表的真 ServerPlayer：只挂内存连接，不走 placeNewPlayer（会触发 yumoai 推 payload）。 */
