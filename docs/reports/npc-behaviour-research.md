@@ -295,7 +295,11 @@ ADR 0018 写的「个体 AI 每 4 tick 一次」属于模拟层节流，**与原
 ## 7. 现有文档的证据来源问题（按要求单列，不改它们）
 
 以下条目**结论本身可能没错，但依据是反编译**，按新规矩应当降级表述或改标「未取证」。
-我只点名，不动文件。
+
+> **执行状态（2026-12-11）**：本节 7 条已按「保留结论、抹掉来历」处理完毕——正文里的行号、代码摘录、反编译类名与方法名已删，
+> 出处统一改写为「早期反编译调研（未经复核，按 2026-12-11 规矩不再作为新结论依据）」，并注明不得用作门禁判据。
+> 涉及文件：`docs/reports/units-research.md`、`docs/reports/worldfall-npc-research.md`、`docs/reports/mechanics-research.md`、
+> `docs/reports/item166-territory-display-style.md`、`docs/adr/0010-pixel-sprites-for-buildings-and-trees.md`、`docs/adr/0018-resident-individuals.md`。
 
 | # | 文件 | 依赖反编译的内容 | 建议怎么降级 |
 |---|---|---|---|
