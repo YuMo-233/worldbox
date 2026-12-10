@@ -1,0 +1,357 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+import org.slf4j.Logger;
+
+import com.mojang.logging.LogUtils;
+
+import com.sighs.apricityui.ApricityUI;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.neoforge.network.PacketDistributor;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.god.GodActionKind;
+import com.yumo233.worldbox.net.GodActionPayload;
+import com.yumo233.worldbox.net.GodActionResultPayload;
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+
+/**
+ * 上帝面板（Item 200 第三块）：沙盘里常驻的一小块 HUD，把本仓已有的上帝能力摆到鼠标底下。
+ *
+ * <p><b>显隐判定只有一行</b>：{@link #tick()} 里
+ * {@code if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) { detach(); return; }}
+ * —— {@code SimSnapshot.godAllowed()} 是服务端按人推的「本局房主 / 规则卡口径」（见
+ * {@code SimSyncService.forPlayer}）。没权限时整个文档被拆掉，<b>不画任何占位空面板</b>，
+ * 这正是主人定的口径第二条。</p>
+ *
+ * <p><b>按钮点击不靠 AUI 事件</b>：AUI 1.3.2 的平面文档只在 {@code screen == null} 时绘制，
+ * 元素输入只挂界面事件层，游戏里的鼠标分发不到元素上（这条坑 {@code PlacementConfirmHud}
+ * 已经踩过并写死做法）。所以这里每 tick 缓存按钮的 GUI 坐标包围盒，由
+ * {@code SandboxInputHandler} 在 {@code InputEvent.MouseButton.Pre} 里自己调
+ * {@link #tap(double, double)} 命中，命中就吃掉这一下（不触发相机平移 / 城点选）。</p>
+ *
+ * <p><b>回话</b>：沙盘里原版聊天层是关掉的（{@code SandboxHud} 把它整个包成不画），所以
+ * {@code GodActionService} 的结果经 {@link GodActionResultPayload} 回到这里，画进
+ * {@code #god-msg} —— 玩家唯一能看到的「点下去发生了什么」。</p>
+ *
+ * <p><b>布局</b>：见 {@code god.html} 与 hud.css 的 {@code .wb-god} 段（报告 §8.2 的密度
+ * 口径，缩到我们的 12 个能力 / 4 分类）。</p>
+ */
+@OnlyIn(Dist.CLIENT)
+public final class GodPanel {
+
+    /** AUI 页面路径（和 {@code HudResources} 的解压目录对齐）。 */
+    public static final String PATH = "worldbox/hud/god.html";
+
+    /** 默认选中的分类：地形类。 */
+    private static GodActionKind.Group activeGroup = GodActionKind.Group.TERRAIN;
+
+    /** 面板这一行回话（成功 / 失败原因）。 */
+    private static String message = "";
+    /** 上一条回话成没成（给 {@code #god-msg} 挂 wb-bad）。 */
+    private static boolean messageOk = true;
+
+    /** 这一 tick 缓存的命中框（GUI 坐标）：按钮 + tab。 */
+    private static final List<SetupHitTest.Box> BOXES = new ArrayList<>();
+    /** 上一次打日志的框快照指纹，变了才重打。 */
+    private static String boxesDump = "";
+
+    private static Document doc;
+    /**
+     * 面板文档是不是真的挂进 AUI 文档树了（item 144 的教训：文档被拆掉后 doc 引用仍可能非 null，
+     * 只认 {@code isActive} 会拿裸文档继续排版）。拆掉之后必须置 false。
+     */
+    private static boolean attached;
+    private static long generation = -1L;
+    private static int retryCooldown;
+    private static boolean warned;
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    private GodPanel() {}
+
+    /**
+     * 每客户端 tick 调一次（由 {@code SandboxHud#onClientTick} 驱动，跟
+     * {@link EventLogPanel} / {@link SelectionPanel} 同一处）。
+     *
+     * <p><b>显隐判据就在这里</b>：不在沙盘 / 快照没到 / HUD 总开关关着 / 这个玩家没上帝权限 ——
+     * 四种情况一律整份拆掉，绝不留一块空面板占屏。</p>
+     */
+    public static void tick() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            detach();
+            return;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        // ── 主人定的口径：有上帝权限就常驻显示，没权限就不显示（不画占位空面板）──
+        if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
+            detach();
+            return;
+        }
+        // 结果包先取走：面板上一句没看完又被盖掉，是「旧了」，不算漏
+        GodActionResultPayload echoed = GodActionResultPayload.poll();
+        if (echoed != null && echoed.message() != null && !echoed.message().isEmpty()) {
+            message = echoed.message();
+            messageOk = echoed.ok();
+        }
+        if (!ensureDocument()) {
+            return;
+        }
+        update(snapshot);
+    }
+
+    /**
+     * {@code SandboxInputHandler} 收到左键（GUI 坐标）时调：点在面板按钮上就执行并吃掉这一下。
+     *
+     * @return 命中并执行了返回 {@code true}（调用方不该再触发相机平移 / 城点选）；
+     *        点在面板外面返回 {@code false}
+     */
+    public static boolean tap(double guiX, double guiY) {
+        if (!attached || doc == null || !doc.isActive() || BOXES.isEmpty()) {
+            return false;
+        }
+        String id = SetupHitTest.hit(BOXES, guiX, guiY);
+        if (id == null) {
+            return false;
+        }
+        activate(id);
+        return true;
+    }
+
+    /** 面板文档活着没（调试 / 截图脚本读它）。 */
+    public static boolean available() {
+        return doc != null && doc.isActive();
+    }
+
+    /** 面板根元素可见没（显隐判据的证据行，门禁读它）。 */
+    public static boolean visible() {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element root = doc.getElementById("god");
+        if (root == null) {
+            return false;
+        }
+        return !root.getClassList().contains("wb-hidden");
+    }
+
+    /** 面板根元素这一帧排出来的包围盒（GUI 坐标；门禁判「面板有没有挡住世界」用）。 */
+    public static String rectDebug() {
+        Element root = doc == null || !doc.isActive() ? null : doc.getElementById("god");
+        if (root == null) {
+            return "上帝面板 来源=无 根rect=(无)";
+        }
+        Element.DOMRect rect = root.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.0 || rect.height <= 0.0) {
+            return "上帝面板 来源=AUI 根rect=(无)";
+        }
+        return String.format(Locale.ROOT,
+                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s",
+                rect.x, rect.y, rect.width, rect.height, activeGroup.name(),
+                message.isEmpty() ? "-" : message);
+    }
+
+    /**
+     * 拆掉文档。{@code AuiHud#remove(String)} 也会调它 —— 面板和状态条同属 HUD 文档，
+     * 离开沙盘时一起清。
+     */
+    public static void detach() {
+        if (attached) {
+            // 只在「真的挂过」时记一行：没权限时本方法每 tick 都会被调到，别刷屏。
+            // 这一行也是门禁的「面板确实被拆掉」证据（有权限→没权限时日志里必须出现它）。
+            WorldBoxMod.LOGGER.info("[worldbox] 上帝面板已拆下（不在沙盘 / hud 关着 / 这个玩家没有上帝权限）");
+        }
+        if (doc != null) {
+            ApricityUI.removeDocument(PATH);
+        }
+        doc = null;
+        attached = false;
+        generation = -1L;
+        BOXES.clear();
+        boxesDump = "";
+        // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
+    }
+
+    // ---------------------------------------------------------------- 内部
+
+    private static boolean ensureDocument() {
+        if (doc != null && doc.isActive()) {
+            attached = true;
+            return true;
+        }
+        if (retryCooldown > 0) {
+            retryCooldown--;
+            attached = false;
+            return false;
+        }
+        doc = Document.create(PATH);
+        if (doc == null) {
+            doc = null;
+            attached = false;
+            retryCooldown = 100;
+            if (!warned) {
+                warned = true;
+                WorldBoxMod.LOGGER.warn("worldbox 上帝面板页面没建出来（{}），面板先不显示", PATH);
+            }
+            return false;
+        }
+        attached = true;
+        generation = -1L;
+        // 可见性 / 命中框都由紧跟其后的 update() 按真实选中态刷，这里不预先猜一份
+        return true;
+    }
+
+    /** 按 activeGroup 把 tab 与按钮的可见类、置灰类刷一遍（文案由页面静态 <translation> 提供）。 */
+    private static void update(SimSnapshot snapshot) {
+        long refresh = doc.getRefreshGeneration();
+        if (refresh != generation) {
+            // 资源重载 / 换语言：DOM 是新的一张白纸，上一轮的类名与命中框都不算数
+            generation = refresh;
+            BOXES.clear();
+            boxesDump = "";
+        }
+        Element root = doc.getElementById("god");
+        if (root != null) {
+            root.getClassList().remove("wb-hidden");
+        }
+        boolean citySelected = snapshot.selectedKind() == SimSnapshot.SELECT_CITY;
+        refreshVisibility(citySelected);
+        refreshMessage();
+        // 命中框每 tick 读一次：换分类 / 换语言 / 换按钮态都会改 DOM 几何
+        cacheBoxes();
+    }
+
+    /** tab 高亮 + 当前分类的按钮露出、其余隐藏；需要城的两枚在没选中时置灰（仍可见）。 */
+    private static void refreshVisibility(boolean citySelected) {
+        for (GodActionKind.Group group : GodActionKind.Group.values()) {
+            Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
+            if (cat == null) {
+                continue;
+            }
+            if (group == activeGroup) {
+                cat.getClassList().add("wb-god-cat-on");
+            } else {
+                cat.getClassList().remove("wb-god-cat-on");
+            }
+        }
+        for (GodActionKind kind : GodActionKind.values()) {
+            Element cell = doc.getElementById(kind.htmlId());
+            if (cell == null) {
+                continue;
+            }
+            if (kind.group() == activeGroup) {
+                cell.getClassList().remove("wb-hidden");
+            } else {
+                cell.getClassList().add("wb-hidden");
+            }
+            if (kind.needsCity() && !citySelected) {
+                cell.getClassList().add("wb-god-cell-off");
+            } else {
+                cell.getClassList().remove("wb-god-cell-off");
+            }
+            if (kind.group() == GodActionKind.Group.DISASTER) {
+                cell.getClassList().add("wb-god-cell-danger");
+            } else {
+                cell.getClassList().remove("wb-god-cell-danger");
+            }
+        }
+    }
+
+    private static void refreshMessage() {
+        Element msg = doc.getElementById("god-msg");
+        if (msg == null) {
+            return;
+        }
+        String text = message.isEmpty() ? "-" : message;
+        if (!text.equals(msg.getTextContent())) {
+            msg.setTextContent(text);
+        }
+        if (messageOk) {
+            msg.getClassList().remove("wb-bad");
+        } else {
+            msg.getClassList().add("wb-bad");
+        }
+    }
+
+    /**
+     * 把当前分类的 tab 与按钮包围盒存下来给 {@link #tap} 用（GUI 坐标，zoom 已补偿）。
+     *
+     * <p>只在变了的时候重打日志：云端场景脚本要拿 {@code cx= / cy=} 喂 {@code /api/input/tap}，
+     * 每 tick 一行会把日志刷爆。指纹 = 可见按钮 id + 各自矩形。</p>
+     */
+    private static void cacheBoxes() {
+        BOXES.clear();
+        for (GodActionKind.Group group : GodActionKind.Group.values()) {
+            Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
+            addBox("cat-" + group.htmlSuffix(), cat);
+        }
+        for (GodActionKind kind : GodActionKind.values()) {
+            if (kind.group() != activeGroup) {
+                continue;
+            }
+            Element cell = doc.getElementById(kind.htmlId());
+            addBox(kind.id(), cell);
+        }
+        String dump = SetupHitTest.describe("god-hitbox", BOXES);
+        if (dump.equals(boxesDump)) {
+            return;
+        }
+        boxesDump = dump;
+        if (!dump.isEmpty()) {
+            for (String line : dump.split("\n")) {
+                LOGGER.info(line);
+            }
+        }
+        LOGGER.info("[worldbox] 上帝面板 可见={} 分类={} 根rect={}", visible(), activeGroup.name(),
+                rectDebug());
+    }
+
+    private static void addBox(String id, Element element) {
+        if (element == null || element.getClassList().contains("wb-hidden")) {
+            return;
+        }
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null) {
+            return;
+        }
+        BOXES.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+    }
+
+    // ---------------------------------------------------------------- 点一下 → 动作包
+
+    /** id → 动作。人和脚本走同一条路（真鼠标经 {@link #tap}，注入的 tap 也进 {@link #tap}）。 */
+    private static void activate(String id) {
+        if (id == null) {
+            return;
+        }
+        if (id.startsWith("cat-")) {
+            GodActionKind.Group group = GodActionKind.Group.valueOf(
+                    id.substring("cat-".length()).toUpperCase(Locale.ROOT));
+            if (group != activeGroup) {
+                activeGroup = group;
+                message = "";
+                messageOk = true;
+                boxesDump = ""; // 可见按钮换了一整套，下一 tick 必须重打命中框
+            }
+            return;
+        }
+        GodActionKind kind = GodActionKind.fromId(id);
+        if (kind == null) {
+            return;
+        }
+        // 本地先给一句回话：服务端回执还在路上（聊天层是关的，等不到就永远没反馈）
+        message = HudText.tr("worldbox.god.msg.sent", kind.id());
+        messageOk = true;
+        PacketDistributor.sendToServer(new GodActionPayload(kind.id()));
+    }
+}

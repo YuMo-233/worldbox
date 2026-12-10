@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <!-- 断词：按钮与 tab 里的标签都是短词，一律不折行（AUI 1.3.2 里 '-' 是首选断点，
+         不关会把 "raise" 之外的英文标签断在连字符上）；关掉只影响本页。 -->
+    <meta name="aui-hyphen-break" content="none">
+    <link rel="stylesheet" href="hud.css">
+    <title>worldbox.hud.god.title</title>
+</head>
+<!-- 上帝面板（Item 200 第三块）：沙盘里有上帝权限时常驻显示，没权限时整份文档被拆掉
+     （不显示空面板 —— 判据在 GodPanel.tick() 那一行 godAllowed() 上）。
+
+     布局照 docs/reports/worldbox-god-panel-research.md §8.2 的建议尺寸落到我们的 427×240 逻辑屏：
+       分类一行（4 个 tab，12px 高）+ 能力一行（每个 30×18，间隔 4）+ 一行回话（9px）。
+     报告建议的「左侧 7 格竖条」没有照搬：那是按原版 7 个分类量的，我们只有 4 类，
+     196px 的竖条会吃掉半屏；改成一行 tab，分类照样一眼可见（主人要求①「含分类/能力按钮」）。
+
+     按钮是静态行池（12 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
+     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点。 -->
+<body class="wb-body">
+    <div id="god" class="wb-god wb-hidden">
+        <div id="god-cats" class="wb-god-cats">
+            <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
+            <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
+            <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
+            <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
+        </div>
+        <div id="god-grid" class="wb-god-grid">
+            <div id="god-cell-sculpt-raise" class="wb-god-cell"><translation>worldbox.god.action.sculpt_raise</translation></div>
+            <div id="god-cell-sculpt-lower" class="wb-god-cell"><translation>worldbox.god.action.sculpt_lower</translation></div>
+            <div id="god-cell-sculpt-flatten" class="wb-god-cell"><translation>worldbox.god.action.sculpt_flatten</translation></div>
+            <div id="god-cell-sculpt-undo" class="wb-god-cell"><translation>worldbox.god.action.sculpt_undo</translation></div>
+            <div id="god-cell-settle" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.settle</translation></div>
+            <div id="god-cell-order-expand" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.order_expand</translation></div>
+            <div id="god-cell-order-attack" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.order_attack</translation></div>
+            <div id="god-cell-disaster-fire" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_fire</translation></div>
+            <div id="god-cell-disaster-plague" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_plague</translation></div>
+            <div id="god-cell-disaster-quake" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_quake</translation></div>
+            <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.view_god_on</translation></div>
+            <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.view_god_off</translation></div>
+        </div>
+        <div id="god-msg" class="wb-god-msg">-</div>
+    </div>
+</body>
+</html>

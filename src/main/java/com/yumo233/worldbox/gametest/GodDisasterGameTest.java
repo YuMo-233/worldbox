@@ -35,6 +35,8 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.DisasterKind;
 import com.yumo233.worldbox.god.DisasterService;
 import com.yumo233.worldbox.god.DisasterState;
+import com.yumo233.worldbox.god.GodActionKind;
+import com.yumo233.worldbox.god.GodActionService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.god.SculptPlan;
@@ -575,5 +577,85 @@ public class GodDisasterGameTest {
         new EmbeddedChannel(connection);
         new ServerGamePacketListenerImpl(server, connection, player, cookie);
         return player;
+    }
+
+    // ================================================================ 上帝面板（Item 200 第三块，batch g509） ================================================================
+
+    /**
+     * <b>G509</b>：上帝面板按钮的服务端入口（{@link GodActionService#apply}）跟三灾同一条路，
+     * 权限挡在面板门口（非房主点了什么都不发生），落点 / 参数都由服务端定。
+     *
+     * <p>为什么要单独测这个入口：面板点一下之后客户端只发一个「按了哪个」，服务端自己取落点、
+     * 自己补半径，<b>不</b>用命令树的解析结果。这个类里所有分支都还没被哪条用例走到过，
+     * 不测就等于面板是摆设。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g509")
+    public static void godPanelActionsReachTheWorld(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        GameService.resetForTesting(server);
+        SandboxSim sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            throw new AssertionError("沙盘模拟核心没起来");
+        }
+        sim.setSpeed(0);
+
+        ServerPlayer host = detachedPlayer(server, sandbox, "god-panel-host");
+        ServerPlayer guest = detachedPlayer(server, sandbox, "god-panel-guest");
+
+        GameService.setRule(server, "godToolsEnabled", "true");
+        GameService.state(server).setHostUuid(host.getUUID().toString());
+        GameTestSupport.check(GodPermissions.allowed(server, host), "开了卡，房主该有面板权限");
+        GameTestSupport.check(!GodPermissions.allowed(server, guest), "开了卡，非房主不该有面板权限");
+
+        GameTestSupport.logLine("面板常量", GodActionService.constants());
+        GameTestSupport.check(GodActionService.selectedCityId(host) == 0,
+                "开局没选中任何城，下令类按钮该置灰");
+
+        // 面板捏地形的半径 / 量 / 默认灾半径，都必须是正数（面板没有参数口，全走这几个常量）
+        GameTestSupport.check(GodActionService.SCULPT_RADIUS >= 1
+                && GodActionService.SCULPT_AMOUNT >= 1, "面板捏地形的半径 / 量得是正数");
+
+        // ① 面板放火：房主按「放火」，服务端自己取落点（玩家视线正下方是木料），火该点得着
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 6);
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        int top = topBlock(sandbox, map, spot[0], spot[1]);
+        int planks = layPlanks(sandbox, spot[0], spot[1], 3, top);
+        GameTestSupport.check(planks >= 8, "圆里铺得下木料太少，测不出放火：" + planks);
+        host.teleportTo(sandbox, spot[0] + 0.5D, top + 3.5D, spot[1] + 0.5D, 0.0F, 90.0F);
+
+        GodActionService.Result fire = GodActionService.apply(host, GodActionKind.DISASTER_FIRE);
+        GameTestSupport.logLine("面板放火", fire.message());
+        GameTestSupport.check(fire.ok(), "房主点「放火」该放得起火，服务层回了：" + fire.message());
+        GameTestSupport.check(DisasterService.fireCells(server) > 0, "面板放火后火格应为正（跟指令是同一条路）");
+
+        // ② 非房主点同一个按钮：什么都不发生，回执是「只有裁判能动这个世界」
+        DisasterService.reset(server);
+        GodActionService.Result refused = GodActionService.apply(guest, GodActionKind.DISASTER_FIRE);
+        GameTestSupport.logLine("路人点面板", refused.message());
+        GameTestSupport.check(!refused.ok(), "非房主点了面板也不该动世界");
+        GameTestSupport.check(DisasterService.fireCells(server) == 0,
+                "非房主点面板不该放起任何火，回执是：" + refused.message());
+
+        // ③ 面板不认识的协议值：回一句人话，不抛异常（旧客户端版本对不上时别把连接打崩）
+        GodActionService.Result unknown = GodActionService.apply(host, "sculpt.explode");
+        GameTestSupport.logLine("协议值对不上", unknown.message());
+        GameTestSupport.check(!unknown.ok(), "认不出来的面板动作该被拒，不该执行");
+
+        // ④ 下令类按钮没选中城时：拒在门口，而不是报一座不存在的城
+        GodActionService.Result expand = GodActionService.apply(host, GodActionKind.ORDER_EXPAND);
+        GameTestSupport.logLine("没选中就下令", expand.message());
+        GameTestSupport.check(!expand.ok(), "没选城时面板「扩张」该被拒");
+
+        // ⑤ 协议值清单本身：面板按钮 ↔ 协议值一一对应，客户端发错就点错按钮
+        for (GodActionKind kind : GodActionKind.values()) {
+            GameTestSupport.check(kind == GodActionKind.fromId(kind.id()),
+                    "面板协议值对不上按钮：" + kind.id());
+        }
+
+        GameSavedData.get(server).markDisastersDirty();
+        cleanup(server);
+        helper.succeed();
     }
 }

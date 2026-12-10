@@ -133,6 +133,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
             EventLogPanel.tick();
         }
         SelectionPanel.tick();
+        // 上帝面板（Item 200）：自己看「有没有上帝权限」决定显不显示，没权限就整份拆掉。
+        GodPanel.tick();
     }
 
     /**
