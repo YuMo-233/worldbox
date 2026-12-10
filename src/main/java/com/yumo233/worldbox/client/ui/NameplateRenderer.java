@@ -184,6 +184,11 @@ public final class NameplateRenderer {
      * 形如 {@code #1=x,y,s}；不戴头的普通城不出现。判据拿它证明「块排在锚点右边、锚点没被缩放挤走」。
      */
     private static String lastAllyAnchors = "";
+    /**
+     * 诊断用：本帧每块首都牌**王冠角标**的设备像素矩形，形如 {@code #1=x,y,s}；
+     * 没有王冠的牌不出现。判据拿它证明「王冠落在城主格右上角范围内」。
+     */
+    private static String lastCrowns = "";
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -279,7 +284,7 @@ public final class NameplateRenderer {
                 "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块"
                         + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}，盟友格 {}，"
-                        + "盟友块 {}，盟友格位 {}，锚点头像 {}",
+                        + "盟友块 {}，盟友格位 {}，锚点头像 {}，王冠角标 {}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
@@ -296,7 +301,8 @@ public final class NameplateRenderer {
                 lastDrawn > 0 ? lastAllies : "无",
                 lastDrawn > 0 ? lastAllyBlocks : "无",
                 lastDrawn > 0 ? lastAllySlots : "无",
-                lastDrawn > 0 ? lastAllyAnchors : "无");
+                lastDrawn > 0 ? lastAllyAnchors : "无",
+                lastDrawn > 0 ? lastCrowns : "无");
     }
 
     /**
@@ -453,6 +459,40 @@ public final class NameplateRenderer {
             sb.append('#').append(i).append('=')
                     .append(Math.round(x)).append(',').append(Math.round(y)).append(',')
                     .append(Math.round(size));
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧每块首都牌**王冠角标**的设备像素矩形，形如 {@code #1=700,495,8}（没有就 {@code 无}）。
+     *
+     * <p>读数走 {@link NameplateTextLayout#layout} —— 与 GUI 层真正画角标时同一条路径、同一套
+     * 字体度量，不是拿公式另算一遍。判据拿它证明「王冠贴在城主格右上角、不飘到盟友格上」。</p>
+     */
+    private static String crownSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        Font font = minecraft().font;
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            if (!entry.capital()) {
+                continue;
+            }
+            NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
+                    font.width(entry.name()),
+                    font.width(Integer.toString(entry.population())),
+                    font.width(Integer.toString(entry.troops())),
+                    entry.target().isEmpty() ? 0 : font.width(entry.target()));
+            NameplateTextLayout.Layout layout = NameplateTextLayout.layout(entry, guiScale(), metrics);
+            if (layout == null || !layout.crown().present()) {
+                continue;
+            }
+            NameplateTextLayout.Rect crown = layout.crown();
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=').append(crown.x()).append(',')
+                    .append(crown.y()).append(',').append(crown.size());
         }
         return sb.length() == 0 ? "无" : sb.toString();
     }
@@ -730,6 +770,7 @@ public final class NameplateRenderer {
         lastAllyBlocks = allyBlockSummary(overlay);
         lastAllySlots = allySlotSummary(overlay);
         lastAllyAnchors = allyAnchorSummary(overlay);
+        lastCrowns = crownSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -1343,6 +1384,7 @@ public final class NameplateRenderer {
         lastAllyBlocks = "";
         lastAllySlots = "";
         lastAllyAnchors = "";
+        lastCrowns = "";
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }
