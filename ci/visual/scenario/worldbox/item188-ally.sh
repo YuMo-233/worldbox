@@ -367,31 +367,53 @@ fi
 for i in $(seq 1 90); do health_has "$SRV_PORT" world true && break; sleep 1; done
 note "服务端 health：$(health "$SRV_PORT" | head -c 300)"
 
-step "2 起 B/C/D 三台客户端（Alex / Bo / Cy，quickPlay 直连）"
-# 小号的 java 从这一刻开始算「新起的」，结完盟按它杀
+step "2 依次起 B/C/D 三台客户端（Alex / Bo / Cy，quickPlay 直连）"
+# 为什么一台一台起：NeoForge MDG 的 downloadAssets 只写一份 assets 属性文件，
+# 并发起多台时一台正写、另一台的 prepareXXXRun 正读，就炸
+# 「Asset properties file does not contain assets_root」（run 48622409195 实测）。
+# 依次起、每台等到「joined the game」再起下一台，这一步就不可能撞。
 BOT_JAVA_BEFORE="$(pgrep -x java 2>/dev/null | sort -n | tr '\n' ' ')"
-: >"$B_LOG"
-nohup ./gradlew runClient2 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client2 >>"$B_LOG" 2>&1 &
-B_PID=$!
-: >"$C_LOG"
-nohup ./gradlew runClient3 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client3 >>"$C_LOG" 2>&1 &
-C_PID=$!
-: >"$D_LOG"
-nohup ./gradlew runClient4 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client4 >>"$D_LOG" 2>&1 &
-D_PID=$!
-note "B/C/D 的 gradle 包装 pid=$B_PID/$C_PID/$D_PID"
+say_client() { # <日志> <gradle run 任务> <project cache>  → 只把 pid 打到 stdout（别混进别的话）
+    local log="$1" task="$2" cache="$3" pid
+    : >"$log"
+    nohup ./gradlew "$task" "${GRADLE_EXTRA[@]}" --project-cache-dir="$cache" >>"$log" 2>&1 &
+    pid=$!
+    printf '%s' "$pid"
+}
+B_PID=$(say_client "$B_LOG" runClient2 build/.gpc-client2)
+note "Alex：runClient2 pid=$B_PID 日志 $B_LOG"
+if ! wait_in "$SRV_LOG" 'Alex joined the game' 420; then
+    note "【红】Alex 没进服（看 $B_LOG）"
+    tail -40 "$B_LOG" | tee -a "$READINGS"
+    exit 1
+fi
+note "Alex 已进服"
+C_PID=$(say_client "$C_LOG" runClient3 build/.gpc-client3)
+note "Bo：runClient3 pid=$C_PID 日志 $C_LOG"
+if ! wait_in "$SRV_LOG" 'Bo joined the game' 420; then
+    note "【红】Bo 没进服（看 $C_LOG）"
+    tail -40 "$C_LOG" | tee -a "$READINGS"
+    exit 1
+fi
+note "Bo 已进服"
+D_PID=$(say_client "$D_LOG" runClient4 build/.gpc-client4)
+note "Cy：runClient4 pid=$D_PID 日志 $D_LOG"
+if ! wait_in "$SRV_LOG" 'Cy joined the game' 420; then
+    note "【红】Cy 没进服（看 $D_LOG）"
+    tail -40 "$D_LOG" | tee -a "$READINGS"
+    exit 1
+fi
+note "Cy 已进服"
 
 step "3 A 端（Dev）走界面直连进服"
 if join_by_ui "$A_PORT" "A" "$MC_ADDR"; then note "A 端点了 Join Server"; else note "【红】A 端进服失败"; exit 1; fi
-for who in Dev Alex Bo Cy; do
-    if wait_in "$SRV_LOG" "$who joined the game" 600; then
-        note "$who 已进服"
-    else
-        note "【红】服务端日志没等到 $who joined（看 2/3 步的日志）"
-        tail -40 "$SRV_LOG" | tee -a "$READINGS"
-        exit 1
-    fi
-done
+if wait_in "$SRV_LOG" 'Dev joined the game' 600; then
+    note "Dev 已进服"
+else
+    note "【红】服务端日志没等到 Dev joined"
+    tail -40 "$SRV_LOG" | tee -a "$READINGS"
+    exit 1
+fi
 for who in Dev Alex Bo Cy; do
     srv "op $who" >/dev/null
     sleep 1

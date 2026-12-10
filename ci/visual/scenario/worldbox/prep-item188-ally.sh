@@ -98,4 +98,12 @@ for c in client3 client4; do
     ./gradlew classes --project-cache-dir="build/.gpc-$c" "${WARM3[@]}"
 done
 
+# 四个客户端 run 的「准备」任务必须先串行做一次（downloadAssets 只写一份 assets 属性文件）。
+# 并发起多台时，一台的 downloadAssets 正在写、另一台的 prepareXXXRun 正在读，就会炸
+# 「Asset properties file does not contain assets_root」（run 48622409195 实测：
+# client3 的 :downloadAssets 跑起来时 client2 正在写同一个文件，prepareClient3Run 直接失败）。
+# 这里串行预热一遍，场景里那几台起的时候就都是 UP-TO-DATE。
+say "串行预热四个客户端 run 的 prepare（assets 属性文件只许写一次）"
+./gradlew prepareClientRun prepareClient2Run prepareClient3Run prepareClient4Run "${WARM3[@]}"
+
 say "prep 完成。A=$RUN_DIR(25599) B=$B_DIR(25600) 小号=run-client3(25602)/run-client4(25603) 专用服=$SRV_DIR(25601)，MC 端口 25565"
