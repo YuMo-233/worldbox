@@ -157,7 +157,7 @@ if printf '%s' "$RECT_BEGIN" | grep -q "lang=$WANT_LANG"; then
 else
   bad "G514b 客户端语言不是 $WANT_LANG（${RECT_BEGIN:-空}）"
 fi
-LABELS=$(line_of "A 段面板文案：" | sed -n 's/.*文案=\[(.*)\].*/\1/p')
+LABELS=$(line_of "A 段面板文案：" | sed -n 's/.*文案=\[\(.*\)\].*/\1/p')
 if [ "$WANT_LANG" != "zh_cn" ]; then
   skip "G514c 本次请求 $WANT_LANG，不判中文文案（文案：${LABELS:-空}）"
 elif printf '%s' "$LABELS" | grep -q '=地形' && printf '%s' "$LABELS" | grep -q '=抬高' \
