@@ -671,19 +671,18 @@ public final class DisasterService {
      */
     private static int applyQuakeColumn(MinecraftServer server, ServerLevel sandbox,
                                         int x, int z, int oldTop, int newTop) {
-        BlockPos pos = new BlockPos(x, 0, z);
         int blocks = 0;
         if (newTop > oldTop) {
             // 抬：地表以上整段用同色地表料填上去（跟捏地形「抬高」同一套算法）。
             BlockState material = surfaceState(sandbox, x, z, oldTop);
             for (int y = oldTop + 1; y <= newTop; y++) {
-                sandbox.setBlock(pos.set(x, y, z), material, 2);
+                sandbox.setBlock(new BlockPos(x, y, z), material, 2);
                 blocks++;
             }
         } else {
             // 压：多出来的整段挖成空气（压在地表上的建筑块就跟着掉没了）。
             for (int y = newTop + 1; y <= oldTop; y++) {
-                sandbox.setBlock(pos.set(x, y, z), Blocks.AIR.defaultBlockState(), 2);
+                sandbox.setBlock(new BlockPos(x, y, z), Blocks.AIR.defaultBlockState(), 2);
                 blocks++;
             }
         }

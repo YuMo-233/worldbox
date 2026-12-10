@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
 import net.minecraft.commands.CommandSourceStack;
@@ -39,7 +40,7 @@ public final class DisasterCommands {
 
     /** {@code /worldbox disaster ...} 整支。 */
     public static LiteralArgumentBuilder<CommandSourceStack> node() {
-        LiteralArgumentBuilder<CommandSourceStack> zNode = Commands.argument("z", IntegerArgumentType.integer());
+        ArgumentBuilder<CommandSourceStack, ?> zNode = Commands.argument("z", IntegerArgumentType.integer());
         kinds(zNode, true);
         return Commands.literal("disaster")
                 .then(Commands.literal("status").executes(DisasterCommands::status))
@@ -51,7 +52,7 @@ public final class DisasterCommands {
     }
 
     /** 根下（不带 {@code at}）的三个种类，名字跟 {@link DisasterKind#id()} 对齐。 */
-    private static void kinds(LiteralArgumentBuilder<CommandSourceStack> parent, boolean at) {
+    private static void kinds(ArgumentBuilder<CommandSourceStack, ?> parent, boolean at) {
         for (DisasterKind kind : DisasterKind.values()) {
             parent.then(kindsTail(Commands.literal(kind.id()), kind, at));
         }
