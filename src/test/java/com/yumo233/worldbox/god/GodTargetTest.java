@@ -39,8 +39,9 @@ class GodTargetTest {
     @BeforeEach
     void setUp() {
         sim = new SandboxSim(20261211L, SIZE, ALL_LAND);
-        // 城与城的最小间距放宽：这个测试只关心「谁离谁近」，不关心建城规则
-        sim.setSettleMinDistance(8);
+        // 新城间距下限是 16（SandboxSim.setSettleMinDistance 的硬校验），取最小值让建城最宽松；
+        // 下面的坐标都按 ≥40 格摆，跨王国也满足这条。
+        sim.setSettleMinDistance(16);
         red = sim.foundPolity("赤", 0xFFFF5555);
         blue = sim.foundPolity("蓝", 0xFF5555FF);
         green = sim.foundPolity("绿", 0xFF55FF55);
@@ -50,16 +51,16 @@ class GodTargetTest {
     @DisplayName("选最近的别国城，不选同国的城（哪怕同国的更近）")
     void picksNearestForeignNotNearestSamePolity() {
         int home = sim.foundCity(red, 100, 100, 20, "赤城");
-        // 同国且非常近（10 格），必须在选目标时被排除
-        sim.foundCity(red, 110, 100, 20, "赤二城");
-        // 别国：一个 40 格、一个 200 格，要选 40 那个
-        int nearForeign = sim.foundCity(blue, 140, 100, 20, "近蓝城");
+        // 同国且更近（40 格），必须在选目标时被排除
+        sim.foundCity(red, 140, 100, 20, "赤二城");
+        // 别国：一个 80 格、一个 200 格，要选 80 那个
+        int nearForeign = sim.foundCity(blue, 180, 100, 20, "近蓝城");
         sim.foundCity(green, 300, 100, 20, "远绿城");
 
         City city = sim.city(home);
         City target = GodTarget.nearestForeignCity(sim, city);
         assertNotNull(target, "周围有别国城时必须挑出一座");
-        assertEquals(nearForeign, target.id, "应该选 40 格外的蓝城，不是 200 格外的绿城、也不是自己人");
+        assertEquals(nearForeign, target.id, "应该选 80 格外的蓝城，不是 200 格外的绿城、也不是自己人");
         assertEquals(blue, target.polityId, "目标必须是别国的城");
     }
 
@@ -93,9 +94,9 @@ class GodTargetTest {
     @DisplayName("等距平局也有确定结果（两次调用必须同一个目标）")
     void tiesAreDeterministic() {
         int home = sim.foundCity(red, 100, 100, 20, "赤城");
-        // 两座别国城与赤城等距（都 50 格，一左一右）
-        int leftForeign = sim.foundCity(blue, 50, 100, 20, "左蓝城");
-        int rightForeign = sim.foundCity(green, 150, 100, 20, "右绿城");
+        // 两座别国城与赤城等距（都 40 格，一左一右）
+        int leftForeign = sim.foundCity(blue, 60, 100, 20, "左蓝城");
+        int rightForeign = sim.foundCity(green, 140, 100, 20, "右绿城");
 
         City first = GodTarget.nearestForeignCity(sim, sim.city(home));
         City second = GodTarget.nearestForeignCity(sim, sim.city(home));
