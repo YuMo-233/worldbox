@@ -104,6 +104,35 @@ else
     sed 's/^/      /' "$ROOT/red/ai-declare-confirm-gate.txt" | tail -20
 fi
 
+say '== fixture 3：run20 的现场（模型被 30 秒读超时掐死 → 没计划卡、没宣战公告）→ 期望 FAIL，且不许出现假 PASS =='
+write_fixture "$ROOT/nocard"
+R="$ROOT/nocard/ai-declare-confirm-readings.txt"
+sed -i 's/  计划节点出现 | yes/  计划节点出现 | no/' "$R"
+sed -i 's/  submit_plan 次数 | 0 → 1/  submit_plan 次数 | 0 → 0/' "$R"
+sed -i 's/  点确认方式 | DOM.click #ya-detail-exec/  点确认方式 | （没点成）/' "$R"
+sed -i 's/  点确认后「计划已确认」行数 | 1（点之前 0）/  点确认后「计划已确认」行数 | 0/' "$R"
+sed -i 's#^  宣战公告 | .*#  宣战公告 | （没有宣战公告）#' "$R"
+sed -i 's/  公告 K（备战天数） | 5；公告 N（开战第几天） | 55；公告当天 | 第 50 天（点确认那天；刷公告时已是第 51 天）/  公告 K（备战天数） | 未知；公告 N（开战第几天） | 未知；公告当天 | 第 51 天（点确认那天；刷公告时已是第 52 天）/' "$R"
+sed -i 's#^  宣战当天校验 | .*#  宣战当天校验 | 公告当天 51 + 备战 天 = 第 天，公告写的是第 天#' "$R"
+sed -i 's#^  推到第 54 天（开战前一天）：「正式开战」命中 | 0#  推到第 51 天（开战前一天）：「正式开战」命中 | 0#' "$R"
+sed -i 's#^  推到第 55 天：「正式开战」命中 | 1#  推到第 51 天：「正式开战」命中 | 0#' "$R"
+G="$ROOT/nocard/ai-declare-confirm-gate.txt"
+rc=$(run_gate "$ROOT/nocard")
+nfail=$(grep -ac '\[FAIL\]' "$G" 2>/dev/null || true)
+if [ "$rc" = 1 ] && [ "${nfail:-0}" -ge 6 ]; then
+    ok "退出码 1，[FAIL] ${nfail} 条（计划卡/点确认/公告/K/开战日全被抓到）"
+else
+    bad "期望退出 1 且至少 6 条 FAIL，实际 rc=$rc，FAIL ${nfail:-?} 条"
+    tail -20 "$G" | sed 's/^/      /'
+fi
+fake=$(grep -a '\[PASS\]' "$G" 2>/dev/null | grep -acE '服务端公告|公告 K = |点确认之前服务端一条宣战公告都没有' || true)
+if [ "${fake:-0}" = 0 ]; then
+    ok '没有假 PASS：没有公告时不会「服务端公告」PASS，K 未知时不会从整行瞎抓数字，没计划卡时不会拿「没宣战」当证据'
+else
+    bad "出现 ${fake} 条假 PASS（run20 的三个判据 bug 回来了）"
+    grep -a '\[PASS\]' "$G" | grep -aE '服务端公告|公告 K = |点确认之前服务端一条宣战公告都没有' | sed 's/^/      /'
+fi
+
 say ''
 say "自检结果：PASS ${PASS} / FAIL ${FAIL}"
 [ "$FAIL" = 0 ] || exit 1

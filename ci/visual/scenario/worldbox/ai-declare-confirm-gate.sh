@@ -188,7 +188,9 @@ fi
 before_conf=$(read_line '点确认前宣战公告命中')
 info "点确认前宣战公告命中：${before_conf:-（无）}"
 pre_war=$(num_in "$(printf '%s' "$before_conf" | grep -oE '[0-9]+')")
-if [ -n "$pre_war" ] && [ "$pre_war" = 0 ]; then
+if ! printf '%s' "$card_line" | grep -q 'yes'; then
+    bad '计划卡没出现，「没宣战」不能当成「没点就不发」的证据（这条判据只在计划卡真的出现时才有意义）'
+elif [ -n "$pre_war" ] && [ "$pre_war" = 0 ]; then
     ok '点确认之前服务端一条宣战公告都没有（没点就不发，模型不能自己带 confirmed 绕过去）'
 elif [ -z "$pre_war" ]; then
     bad '没有「点确认前宣战公告命中」读数'
@@ -214,14 +216,14 @@ note ''
 note '== A5 服务端真的进备战（公告 K + 推到开战日行为验证） =='
 decl_line=$(read_line '宣战公告')
 info "宣战公告：${decl_line:-（无）}"
-if [ -n "$decl_line" ] && ! printf '%s' "$decl_line" | grep -q '（日志里没有'; then
+if [ -n "$decl_line" ] && ! printf '%s' "$decl_line" | grep -qE '没有|未抠出'; then
     ok "服务端公告：$(printf '%s' "$decl_line" | sed 's/^.*宣战公告 | //')"
 else
     bad '日志里没有宣战公告（计划确认没有真的变成一次宣战）'
 fi
 k_line=$(read_line '公告 K（备战天数）')
 info "公告 K：${k_line:-（无）}"
-k=$(num_in "$(printf '%s' "$k_line" | grep -oE '[0-9]+')")
+k=$(printf '%s' "$k_line" | sed -nE 's/.*备战天数） \| ([0-9]+).*/\1/p')
 rule_prep=$(num_in "$(read_line '规则备战天数' | sed 's/^.*| //')")
 if [ -n "$k" ] && [ "$k" -gt 0 ]; then
     ok "公告 K = ${k} 天（备战期长度）"
