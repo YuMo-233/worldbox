@@ -41,9 +41,12 @@ A2 把块挪到 4 之后必须换成 2，否则文字整体右移 2 像素，和
 | `src/test/…/NameplateLayoutTest.java`、`NameplateTextLayoutTest.java` | 算例表补 `m=1..6`；新增 6 条（见 §5） |
 | `tools/item188_ally_block_selftest.py` | 新增：合成帧零云端自检（m=4 绿 / m=2 绿 / 旧产物红） |
 
-## 3. 云端读数（run [48665350955](https://github.com/YuMo-233/worldbox/actions/runs/48665350955)，head `3c5ae61`）
+## 3. 云端读数
 
-两块目标牌，`GUI×1`（牌面矩形即设备像素）、同机位：
+两块目标牌，`GUI×1`（牌面矩形即设备像素）、同机位。最终 head 上跑了两次，读数逐条一致：
+
+- run [48665350955](https://github.com/YuMo-233/worldbox/actions/runs/48665350955)（head `3c5ae61`，14m25s，成功）
+- run [48669360522](https://github.com/YuMo-233/worldbox/actions/runs/48669360522)（head `64bfcfc`，含报告，11m59s，成功）
 
 ```
 【达标】[03-dev-ally] 目标牌 #1 盟友数 = 1，牌面 681,320 173x25
