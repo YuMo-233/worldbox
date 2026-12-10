@@ -31,11 +31,15 @@ class WorldInfoSourceTest {
                 "登出按 id 注销、云端场景按 id 找日志，改了就是跨仓破坏");
     }
 
-    /** 不在沙盘 / 没快照：本轮干脆不贡献，别让模型读到一段空壳。 */
+    /**
+     * 不在沙盘 / 没快照：本轮干脆不贡献，别让模型读到一段空壳。
+     *
+     * <p>{@code capture(Minecraft)} 在这里调不了——单测源集没有 Minecraft（参见
+     * {@code ToolRegistryTest} 的同类说明）；它返回 null 的那两支由云端场景兜底。</p>
+     */
     @Test
     void noSnapshotContributesNothing() {
         assertNull(WorldInfoSource.textFor(null, ChatTurn.chat("现在啥情况")));
-        assertNull(WorldInfoSource.capture(null), "拿不到客户端要给 null 而不是抛");
     }
 
     /** 普通轮：世界读数照写，但一个字都不许提照片。 */
