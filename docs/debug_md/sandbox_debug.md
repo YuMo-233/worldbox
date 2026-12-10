@@ -165,6 +165,7 @@
 **坑**
 
 - 指令回包只有 ok + 数量、不带文案：成败一律看日志 `[worldbox] 对局阶段 -> …`；落点被拒另有 `[worldbox] 投部落被拒：… —— <原因>`（水 / 陡坡 / 太近 / 出界）。
+- 云端 `srv`/`mc.runCommand` 回 `{"ok":false,"error":"command timed out after 10s: …"}` **不等于指令没执行**：回调只在 `sendSuccess` 时触发，落到 `sendFailure`（如 `没有这座城：#N`）就永远等不到回调；反过来也有指令已生效但仍报超时的情形。判生效一律用状态回读（`/worldbox ui status` 的 `selected=…` 之类），别拿回包当结论。
 - 棋盘中心那一格能不能落不确定（随世界大小与地形），被拒就相对挪几十格再试。
 - 顶部状态条是 AUI 浮层，**只在没有界面挡着时才画**；屏幕还开着截图，拍到的是界面而不是状态条。
 - 「下一局」按钮在设置页的高级折叠区里，默认收着，要先展开。
@@ -172,3 +173,9 @@
 
 云端取证：场景与判据在 `ci/visual/scenario/worldbox/ui-shots.sh` / `ui-gate.sh`（设置页 → 结束态共 13 张）；
 为什么这么拍、实测读数见 `docs/reports/game-setup-ui.md` §8。
+
+**覆盖层视口档位（放营地确认框与事件日志）**：`#place` 左缘 = GUI 视口宽/2 − 110（`.wb-place left:50%; width:220px; margin-left:-110px`），
+与贴左上角的事件日志不相交需 **vw ≥ 512**（事件日志走窄档预算 140 宽）/ **≥ 584**（紧凑或主档 176 宽）。
+云端默认 `854×480` + `guiScale:0`(auto) 落在 **GUI 427×240**（最窄档），该档下两者几何上必然相交，不是回归；
+观感档要带 `-f scenario_args=--wide`（1536×864 + guiScale 2 → 768×432，场景自己拷 options 并重启客户端）。
+读数与门槛推导见 `docs/reports/item138-place-confirm-look-evidence.md`。
