@@ -72,7 +72,12 @@ def band_rect(box, gui_scale, cells):
     u = height * n / float(PLATE_H)          # 1 牌面像素 = u 设备像素
     cx = left * n + width * n / 2.0
     cy = top * n + height * n / 2.0
-    x1 = cx - RIGHT_PAD * u
+    # 拼图贴牌身右端画：NameplateRenderer 里 rightEdge = hw - RIGHT_PAD（local 原点在牌中心、
+    # 正 x 朝右），一格在 rightEdge 左侧 11 牌面像素处起画、宽 10。换到设备像素就是从牌的
+    # **右边缘**往回减 4 牌面像素，不是在中心左右对称 —— 早期写成 cx - RIGHT_PAD*u 把带子
+    # 整体裁到了中心左侧 75 px 外的空地上，云端首跑因此 255 像素里只变了 9 个（2026-12-10，
+    # run 48464321511 的 item188-ally-band.json）。
+    x1 = cx + width * n / 2.0 - RIGHT_PAD * u
     x0 = x1 - ALLY_CELL * cells * u
     y0 = cy + ALLY_TOP * u
     y1 = y0 + ALLY_SIZE * u

@@ -38,6 +38,25 @@ grep -q '^skipMultiplayerWarning:' "$RUN_DIR/options.txt" || echo 'skipMultiplay
 cp -f "$RUN_DIR/options.txt" "$B_DIR/options.txt"
 grep -E '^(guiScale|renderDistance|overrideWidth|overrideHeight|skipMultiplayerWarning|lang):' "$RUN_DIR/options.txt" || true
 
+# 只改 options.txt 不够：窗口是 FML 的 early window 先建出来的，options 里的 overrideWidth 会被它盖掉
+# （云端首跑就是 854x480，见 run 48464321511 的 png 尺寸）。要动 run/config/fml.toml 的 earlyWindowWidth /
+# earlyWindowHeight，且必须在这里写 —— visual-shot.yml 是先跑 prep、再起客户端。
+set_fml_window() { # <run目录> <w> <h>
+    local dir="$1" w="$2" h="$3" cfg="$1/config/fml.toml"
+    mkdir -p "$dir/config"
+    if [ -f "$cfg" ]; then
+        sed -i -E "s/^earlyWindowWidth[[:space:]]*=.*/earlyWindowWidth = $w/" "$cfg"
+        sed -i -E "s/^earlyWindowHeight[[:space:]]*=.*/earlyWindowHeight = $h/" "$cfg"
+        grep -q '^earlyWindowWidth' "$cfg" || printf 'earlyWindowWidth = %s\n' "$w" >> "$cfg"
+        grep -q '^earlyWindowHeight' "$cfg" || printf 'earlyWindowHeight = %s\n' "$h" >> "$cfg"
+    else
+        printf 'earlyWindowWidth = %s\nearlyWindowHeight = %s\n' "$w" "$h" > "$cfg"
+    fi
+}
+set_fml_window "$RUN_DIR" 1536 864
+set_fml_window "$B_DIR" 1536 864
+grep -E '^earlyWindow(Width|Height)' "$RUN_DIR/config/fml.toml" || true
+
 # server.properties 已存在就不动（同 prep-two-player 的约定），只在没写种子时补一行。
 grep -q '^level-seed:' "$SRV_DIR/server.properties" || echo 'level-seed=20261206' >> "$SRV_DIR/server.properties"
 grep -E '^(online-mode|level-seed|level-type|view-distance|simulation-distance):' "$SRV_DIR/server.properties" || true
