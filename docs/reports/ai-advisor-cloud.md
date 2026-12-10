@@ -725,3 +725,288 @@ run12 证明模型仍不照抄注入的世界行，run13 证明它也不会主�
 >
 > 结论：**A1~A5 全部通过**。run14 唯一红过的 A4 是该轮 runner 只有 3.26~3.58 t/s（30 秒读超时截断）；run15 同一命令行 6.97~8.15 t/s，宣战一次就交卡，属环境速度差异，不是产品问题。
 > 报告：`docs/reports/ai-advisor-cloud.md`（「合入后的 master 复验（run15）—— A4 结算」一节）。
+
+## 真开局点确认（沙盘 → 真局，run19）
+
+沙盘场景（`ai-advisor.sh`）永远进不了「点确认执行」：`advisor/AiActionService.java:84` 的动作门要求
+`GamePhase.RUNNING`，而 `/worldbox setup three` 恒 IDLE。所以另起一对脚本做**真开局**：
+
+- `ci/visual/scenario/worldbox/ai-declare-confirm.sh`：`/worldbox game start` → 落到 (512,512) →
+  `/worldbox sim tick 50` 把声望从 0 刷过 `SimRules.WAR_RENOWN_MIN=50` → 问参谋向外国宣战交计划卡 →
+  `aui_dom.py` 的 `DOM.click` 点 `#ya-plan` → `#ya-detail-exec` **真点确认** → 断言回执 + 备战；
+- `ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh`：20 条判据（真引擎、真 RUNNING、声望门槛、
+  计划卡、未点前「计划已确认」零命中、点后命中、备战 K 天与开战日 N 对得上、推到 N-1 无开战、推到 N 才开战、两张图非黑）；
+- `ai-declare-confirm-gate-selftest.sh`：两份 fixture（全对 / 把 K、开战日、声望、点确认全做坏）自检 2/2。
+
+**为什么要「推到第 N-1 天无开战、推到第 N 天才开战」**：产品没有任何命令能 dump `SimSnapshot.StanceInfo.daysLeft`
+（`AdvisorContext.stanceText` 对 TENSION 只写「关系紧张」不带天数，`/worldbox view war` 只给 `wars=` 计数），
+所以备战天数只能用《`DiplomacyOffice.java:697-725 tickWarCountdowns`：`day >= warStartDay` 才转 WAR 并 announce
+「⚔ 第 D 天，A 与 B 的备战期结束，正式开战」》做**行为性证明**：推 `N-1` 天日志里零命中，推 `N` 天命中即证
+`warStartDay == 宣战当天 + warPrepDays`。
+
+### run19（`48439170493`，head `dee044f`）：gate PASS 7 / FAIL 13，红的全是脚本读面，不是产品
+
+**产品侧实际全对**（都在 client.log 里，读者可复核）：
+
+- 真引擎：`[yumoai-ai] 启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf --host 127.0.0.1 --port 11434 … -t 2 …`；引擎日志 `model loaded` 1 行；`stub-model` 0 命中；
+- 真开局：`[worldbox] 对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`，game status 日志
+  `阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 王国：4 个（野生 AI 3 个） - Dev（玩家：Dev）城 1 …`；
+- 声望：`[worldbox] diplo：外交办公室：你的国 #1 Dev 兵619 声望100` —— 早就过门槛（`RENOWN_MAX=100`）。
+
+**红的原因（全部是本轮的脚本 bug + runner 慢）**：
+
+1. **HTTP 回执只是信封**：`vb_server_cmd /worldbox game status` 回
+   `{"ok":true,"result":"success (count=1): worldbox game status"}`，正文只落 LOGGER ⇒ 读数、gate 抠不到阶段/声望/备战天数。
+   修：`readcmd <cmd> '<日志标记>'` 取日志最后一条匹配行。
+2. **声望恒 0 → 自伤**：`grep -oE '声望[0-9]+'` 打在信封上恒空，补推循环跑满 4 次把世界推到第 252 天 / 102 城。
+   修：`renown_read()` 从 `外交办公室` 日志行读（注意是**全角冒号** `diplo：`）。
+3. **落子误判**：用回执匹配 `立起来了` 恒不匹配，读数误报「全部候选都被拦」，其实第一次就成功了。
+   修：看 `[worldbox] 投部落成功` 日志行数有没有涨。
+4. **`/worldbox sim info` 只在首次落日志**：后面几次只回给发起者，`sim_info_text` 读到的是第 2 天的陈旧行。
+   修：当前世界读数改取最近一条 `sim tick:` 行（自带「第D天（城X座，军Y支）」）。
+5. **模型四轮全撞 30 秒读超时**：`建立客户端，baseUrl=http://127.0.0.1:11434（超时 30 秒）`，随后四次
+   `[yumoai-ai] 网络错误`（00:26:27 / 00:29:59 / 00:33:58 / 00:38:01），气泡是「节点排队超时，换一个节点或稍后再试」。
+   引擎日志同一时刻显示预填只有 ~10 tok/s（`prompt processing … 8.41 s / 10.22 tokens per second`），
+   而世界被 bug 2 推到 102 城，上下文变长、服务端 CPU 被拖 ⇒ 30 秒内读不完。修好 bug 2 后世界是 13 城、第 51 天，
+   与 run15 那种「37 t/s 预填、A4 全过」的档位相当。
+
+### 还没拿到的东西（如实记）
+
+- 一次「点确认 → 服务端真的进备战 → 推到 N-1 无开战、推到 N 才开战」的完整绿读数，尚未观测到（run19 的模型四轮全超时，没交计划卡）；
+- 因此 G476~G480 这几条：**云端跑通（G476）已经拿到**（场景/拍图/上传全 success，红的是 gate），
+  **G477 拿不到读数**（信封 bug，但产品侧日志证明 RUNNING），**G478~G479 尚未验证**。
+
+## 真开局点确认（run20）：真开局链路全绿，确认链没走到 —— 四轮全被 30 秒读超时掐死
+
+- run：`48445463762`（head `9e062c9`，分支 `YuMo-233/ai-advisor-cloud`），
+  派发：`gh workflow run visual.yml --ref YuMo-233/ai-advisor-cloud -f scene=worldbox/ai-declare-confirm
+  -f prep_script=ci/visual/scenario/worldbox/prep-real-engine.sh
+  -f gate_script=ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh -f seed=20261206 -f timeout_minutes=90`。
+- 场景/拍图/停客户端/上传四步全 success，红的只有判据：**gate PASS 9 / FAIL 11**，场景总用时 978 s，失败步骤 3。
+- 一句话结论：**真开局、声望门槛、真引擎三件都验成了；「模型交计划卡 → 玩家点执行 → 服务端进备战」这一段没验到**，
+  断在模型侧——本 runner 上四次请求（热身 + 3 次宣战重发）**全部在 30.0 秒被客户端的本地读超时取消**，
+  模型一句话都没吐出来，`submit_plan` 零新增，没有计划卡，于是点确认、公告、开战日行为验证、两张图全部无从谈起。
+
+### 判据逐条（run20 的 `ai-declare-confirm-gate.txt`）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| A1 真引擎 | `启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/qwen3.5-4b-instruct-Q4_K_M.gguf …`；引擎日志 `model loaded`；stub-model 0 命中 | PASS |
+| A2 真开局 | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`；`game status：阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 选点进度：已选 1/1（还剩 0 人） 王国：4 个（野生 AI 3 个）` | PASS |
+| A3 声望门槛 | `玩家王国声望读数：52`、`宣战前读数：第 52 天，声望 52`；`sim tick: 推进 50 天 → 第52天（城13座，军0支，耗时 9 ms）`，**一次就够、零补推** | PASS |
+| A4 计划卡 + 点确认 | `计划节点出现 | no`、`点确认方式 | 没有计划卡，跳过点确认`、`点确认后「计划已确认」行数 | 0` | FAIL |
+| A5 服务端进备战 | `宣战公告 | （没有宣战公告）`、`公告 K（备战天数） | 未知` | FAIL |
+| A6 两张图 | 01 / 02 都没生成 | FAIL |
+
+落子：`落子成功：540 512`，日志
+`[worldbox] 投部落成功：Dev → 王国 #1「Dev」城 #1「Dev的城」立起来了 @512,512 人口 60；铺了 2660 格（已投 1 人）`
+（`512 512` 正中格被 `sinkStep` 拦掉，`place-confirm.sh` 那套螺旋候选第一次成功）。
+
+### 30 秒读超时的硬证据（`shots/llama-server.log` 原文，时间戳是 `时.分.秒.毫秒`）
+
+```
+0.21.318.980 I slot launch_slot_: id  0 | task 10 | processing task, is_child = 0
+0.51.325.004 W srv          stop: cancel task, id_task = 10
+3.13.184.029 I slot      release: id  0 | task 10 | stop processing: n_tokens = 2048, truncated = 0
+3.19.346.614 I slot launch_slot_: id  0 | task 13 | processing task, is_child = 0
+3.49.361.319 W srv          stop: cancel task, id_task = 13
+4.26.112.149 I slot      release: id  0 | task 13 | stop processing: n_tokens = 2827, truncated = 0
+7.34.543.427 I slot launch_slot_: id  0 | task 16 | processing task, is_child = 0
+8.04.553.080 W srv          stop: cancel task, id_task = 16
+8.05.695.060 I slot      release: id  0 | task 16 | stop processing: n_tokens = 3185, truncated = 0
+11.35.722.066 I slot launch_slot_: id  0 | task 19 | processing task, is_child = 0
+11.43.653.122 I slot print_timing: id  0 | task 19 | prompt processing, n_tokens =     86, progress = 1.00, t =   7.93 s / 10.84 tokens per second
+12.05.471.897 I slot print_timing: id  0 | task 19 | n_gen =    100, tg =   4.67 t/s, tg_3s =   4.72 t/s
+12.05.862.275 W srv          stop: cancel task, id_task = 19
+12.05.862.383 I slot      release: id  0 | task 19 | stop processing: n_tokens = 3376, truncated = 0
+```
+
+四次 `launch → cancel` 的间隔分别是 **30.007 / 30.015 / 30.010 / 30.140 秒**，一刀切在 30.0 s 上，
+发起方不是 llama-server 自己（`stop: cancel task` 是 HTTP 客户端断开），对上客户端日志
+`[yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:11434（超时 30 秒）`（01:08:43）之后的
+`[yumoai-ai] 网络错误` 01:09:14 / 01:12:12 / 01:16:27 / 01:20:28，每轮 DOM 气泡都是 `出错了，看下面那条红框。`。
+
+节奏账：本轮预填 **10.84 t/s**、生成 **4.67 t/s**，`-t 2`（`YumoAiRuntime` 拼 `核数/2`，runner 4 vCPU），
+一轮「预填 2–3 k token 上下文 + 生成 100 token」≈ 30 s，正好压在 `YumoAiClient` 给本机节点写死的 30 秒读超时边界上，
+四次全部落在边界外侧。run15 同一条链路能过，是因为那台 runner 预填 ~37 t/s；run14 也是同一症状（3.26–3.58 t/s 生成）。
+
+### 每步用时（读数文件 `ai-declare-confirm-readings.txt`）
+
+| 步骤 | 发出的话（摘要） | 回复 | 用时 |
+|---|---|---|---|
+| 热身 | 一句「随便说句话」类热身 | `出错了，看下面那条红框。` | 56 s（服务端 118 s 后才 release） |
+| 4 宣战(1) | 「现在真开局已经进行中（RUNNING），宣战门槛是 50 声望…调用 send_mail + submit_plan」 | 同上 | 52 s |
+| 4 宣战(2) | 点名工具的硬提示 | 同上 | 52 s |
+| 4 宣战(3) | 同上 | 同上 | 54 s |
+
+`submit_plan` 计数 0 → 0，`send_mail 成功` 0 次。场景按纪律停下（不重试到死），三个 FAIL 步骤如实记进读数。
+
+### 下载 / 模型（run20 job 日志原文）
+
+- 引擎：`https://github.com/ggml-org/llama.cpp/releases/download/b12972/llama-b12972-bin-ubuntu-x64.tar.gz`，
+  23 771 043 B，01:06:34.8 → 01:06:35.1（缓存命中，0.3 s）。
+- 模型：`https://huggingface.co/openresearchtools/Qwen3.5-4B-Instruct-GGUF/resolve/main/qwen3.5-4b-instruct-Q4_K_M.gguf`，
+  2 708 804 384 B（2.52 GiB），01:06:35.4 → 01:06:45.5（10 s）。
+- prep 全段 01:06:27.5 → 01:06:45.5（18 s）；引擎 `model loaded` 用 6.9 s，`n_threads = 2`、`n_ctx_slot = 8192`。
+
+### 本轮 gate 自己的三条假 PASS（已修，别拿 run20 的 gate.txt 当最终判据）
+
+run20 的 gate.txt 里有三条 `[PASS]` 是错的，都不是产品问题，是判据写法问题：
+
+1. `[PASS] 服务端公告：（没有宣战公告）` —— 原判定只拒 `（日志里没有` 这个前缀，场景模板给的是 `（没有宣战公告）`。
+2. `[PASS] 公告 K = 52 天（备战期长度）` —— 原 `k=$(num_in "$(grep -oE '[0-9]+')")` 从整行瞎抓第一个数字，
+   抓到同一行里「公告当天 | 第 52 天」的 52，于是「K 未知」也能先 PASS 再撞 FAIL。
+3. 「点确认之前服务端一条宣战公告都没有」这种 PASS 只在计划卡真的出现过时才有意义，没卡片时那个 0 什么也证明不了。
+
+三条都已改（`grep -qE '没有|未抠出'`、只认 `备战天数） | <数字>` 字段、卡片未出现直接 FAIL），
+自检脚本加 fixture 3 照 run20 现场造（无计划卡、无公告、K/N 未知），**自检 4/4 绿**：
+fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零假 PASS。
+
+### 与门禁 G476~G480 的对应（如实标）
+
+- **G476 云端跑通**：成立。场景、拍图、停客户端、上传产物四步全 success，run 红的原因是判据（gate exit 1）。
+- **G477 选点后 RUNNING**：成立。`对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）` + `game status … 阶段：RUNNING（进行中） 选点进度：已选 1/1`。
+- **G478 计划卡出现且未点时零「计划已确认」**：**不成立**（计划卡没出现，`submit_plan 0 → 0`；「计划已确认」0 行是空的 0，不能当证据）。
+- **G479 点确认后回执 + stance 进备战**：**不成立**（没卡可点，无公告、无 K/N、无开战日行为验证）。
+- **G480 diff 白名单**：成立。本轮只动 `ci/visual/**`（场景、判据、判据自检）与 `docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+
+### 已知限制 / 下一步（不属于本工单范围）
+
+- 本 runner（GitHub 免费 4 vCPU）跑 4B q4 的档位是预填 ~10 t/s、生成 ~4.7 t/s，一轮 30 s 上下；
+  `YumoAiClient` 把本机节点的读超时写死 30 秒，**每次都在边界上赌**——run14/run19/run20 三次红都是它，run15 能过是因为那天 runner 快。
+  要稳，只有两条路：产品侧给本机节点放宽超时或改流式读（run11 那次 37 t/s 也不该靠运气），或者给 CI 换更快的档。
+  本轮按纪律**没有**去改产品代码，也没在本机复现（本机零 JVM）。
+- `/worldbox sim info` 这次一次都没落日志（读数行是 `（日志里没有匹配「模拟 第」的行，HTTP 只回了信封：）`），
+  世界读数靠 `sim tick:` 行兜住；这是 `/worldbox` 指令「只在首次/发起者可见」的老习性，不是本轮改动引入的。
+- 3B/1.5B 档没试（`AI_ADVISOR_MODEL` 可切）；本轮 4B 都卡在超时，换更小的模型只会更慢地调工具，不会解决 30 秒墙。
+
+## 真开局点确认（run21）：模型交卡 → 点确认 → 服务端进备战 → 推到开战日，全链路首次走通
+
+- run：<https://github.com/YuMo-233/worldbox/actions/runs/48462314358>（`48462314358`，head `4e2fd5f`，分支 `YuMo-233/ai-advisor-cloud`），
+  派发：`gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/ai-advisor-cloud -f scene=worldbox/ai-declare-confirm
+  -f prep_script=ci/visual/scenario/worldbox/prep-real-engine.sh
+  -f gate_script=ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh -f seed=20261206 -f timeout_minutes=90`。
+- job `03:10:43Z → 03:23:40Z`（12 分 57 秒）；分段：环境准备 35.4 s、构建 59.5 s、客户端启动 19.7 s、**拍图 642.6 s**、收尾 3.3 s、总 760.6 s。
+  步骤 1–21 与 23–25 全 success，唯一红的是 `22 判据脚本（调用方）`。
+- **gate PASS 19 / FAIL 1**，`失败步骤数 0`、`场景结论：所有关键步骤都跑完`。
+- 一句话结论：**本轮首次拿到「模型真的交计划卡 → 玩家点执行 → 服务端排备战 → 推到第 N-1 天不开战、推到第 N 天才开战」的完整绿读数**；
+  那条 FAIL 是**脚本读音时序**（A3 第一次读声望抢在日志落盘前），不是产品侧问题，全轮**没有改任何判据、没有重跑**。
+
+### 依赖这次真生效了（30 秒墙已消失）
+
+- `build.gradle` → `com.yumo233:yumoai:1.1.10`，`.github/workflows/build.yml` 的 `YUMOAI_REF` = `248270ed098c36877ae560f670dbfe10f29e9978`（`YuMo-233/yumoai` 的 `main`，`gradle.properties` 里 `mod_version=1.1.10`）；
+  `prep-yumoai.sh` 入库前比对过这对值，对不上会直接失败。
+- 现场证据 `client.log:6245`：`[yumoai-ai] 建立客户端，baseUrl=http://127.0.0.1:11434（超时 1800 秒）`——本机流式总兜底 30 分钟（run20 同一行是 `超时 30 秒`）；
+  判死不靠这个总期限，靠 `YumoAiClient.NODE_STALL_MS = 10_000L` 的首字 / 读响应头看门狗（10 秒没动静就换节点）。
+  日志里另有一条 `[yumoai-ai-chat] … （超时 10 秒）` 是 `YumoAiClient.java:243` 给 `countTokens` 用的短超时客户端，与生成无关，别把它当看门狗。
+- 结果：热身一轮 **163 s** 拿到回复 `我是你的参谋，负责看局势、改设置、发命令。`（21 字），run20 同一步是 30.0 s 被掐 + `网络错误`。
+
+### 判据逐条（本 run 的 `ai-declare-confirm-gate.txt`）
+
+| 判据 | 读数 | 结论 |
+|---|---|---|
+| A1 真引擎 | `启动引擎：…/run/yumoai-ai/bin/llama-server.exe -m …/qwen3.5-4b-instruct-Q4_K_M.gguf … -t 2`；`model loaded` 1 行；`stub-model` 0 命中 | PASS 3/3 |
+| A2 真开局 | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`；`game status：阶段：RUNNING（进行中） 第 1 局 · 第 0 天 … 选点进度：已选 1/1（还剩 0 人） 王国：4 个`；宣战前读数 `第 71 天` | PASS 3/3 |
+| A3 声望门槛 | **`玩家王国声望读数：（没抠到）` → FAIL**；下一行 `第 1 次补推 20 天，声望：51，现为第 71 天`；`宣战前读数：第 71 天，声望 51` | **FAIL 1** |
+| A4 计划卡 + 点确认 | 计划节点出现 `yes`；`submit_plan 0 → 1`；`send_mail` 成功 1 / 失败 0；点确认方式 `DOM.click #ya-detail-exec`（画框 `354 181 52 13`）；点确认前宣战公告 0 条；`「计划已确认」点前 0 → 点后 1（暂存路径 1、兜底路径 0）` | PASS 5/5 |
+| A5 服务端进备战 | `📜 Dev 向 银杉部落 宣战，5 天后（第 76 天）开战`；`K=5 == 规则备战天数 5`；`公告当天 71 + 5 = 第 76 天`；`推到第 75 天「正式开战」0 次`、`推到第 76 天 3 次`；`⚔ 第 76 天，Dev 与 银杉部落 的备战期结束，正式开战` | PASS 6/6 |
+| A6 截图 | `01-chat-reply.png` 166 396 B（nonblack 1.0000）、`02-plan-card.png` 190 586 B（1.0000）；`03-war-start.png` 192 287 B（1.0000，只记不判） | PASS 2/2 |
+
+计划卡原样（读数文件）：摘要 `向银杉部落宣战`、两步（先发宣战信 → 再提交宣战计划）、状态 `待确认`、
+风险 `可能要留个心宣战可能引发周边国家共同对抗，需提前布局防御或外交。`；
+点确认后 `[03:17:26] 计划已确认，按暂存的参数发出：对 2 号国宣战`，同刻 CHAT `已按计划执行：对 2 号国宣战` /
+`对 2 号国宣战：Dev 向 银杉部落 宣战，第 76 天开战（信 #1）`、回执 `成功`；收尾 `发件箱（1 封）：#1 宣战 Dev → 银杉部落 第71天 已接受`。
+
+### 那条 FAIL 的机制（产品侧门槛其实成立）
+
+- 脚本在 `/execute as @a run worldbox diplo` 之后**立刻** `renown_read()`，而这条回执是**异步落日志**的：
+  `client.log:3800`（`03:13:14`）才有 `[worldbox] diplo：外交办公室：你的国 #1 Dev 兵16 声望51…`，
+  读的时候文件里还没有这一行 ⇒ 抠空 ⇒ 按纪律当 0 ⇒ 触发补推 20 天。
+- 补推后第二次读到的 `51` 也是**上一行**（`client.log:3942` `03:13:15` 已是 `声望71`），同样是读早了一拍。
+  两次真实读数都 ≥ `SimRules.WAR_RENOWN_MIN=50`，所以「门槛放行」这件事在现场日志里是成立的，红的只是读数时序。
+- 处置：按「只跑一轮、再红就如实记红、不许改判据」记 FAIL，不放宽判据（`G476`~`G480` 语义一条没动）；
+  第二轮按上面这两条改了场景脚本的**读面**（见下方「A3 与 NOTE 的读面修复」）。
+
+### 场景自己那条 [NOTE] 也是读早了（不是客户端兜底）
+
+读数里的 `[NOTE] 120s 内没有宣战公告；客户端走了兜底（让参谋带 confirmed 重走一遍）` 与事实不符：
+
+- `暂存路径 1 / 兜底路径 0`、`兜底后「计划已确认」行数 1`、`send_mail 成功 1`、发件箱只有 1 封 ⇒ **客户端没有走兜底，也没重复宣战**；
+- 真相是这一步 `/worldbox sim speed 0` 之后**世界不 tick**，而 `📜` 公告是在 tick 里把邮件队列排空时才落日志的：
+  点确认 `03:17:26` 排队 → 步骤 7 先 `sim tick 1` → `03:23:19` 才刷出公告（`client.log:81593`），此时第 72 天；
+- 脚本那段 `if ! grep '📜.*宣战'` 在「已确认但还没 tick」时也会进分支，于是白等了一轮模型回复（约 5 分钟，`03:17:26 → 03:23:19` 的空档主要就是它）。
+  文案与判据都**没改**；第二轮把 NOTE 的条件收紧成「已过 120 s 且确认行数没涨」（见下节）。
+
+### A3 与 NOTE 的读面修复（commit `d7ab1bc`，判据语义零改动）
+
+只动 `ci/visual/scenario/worldbox/ai-declare-confirm.sh` 的读法，`ai-declare-confirm-gate.sh` 与 `G476`~`G480` 判据一字未动：
+
+- `renown_read`：从「读一次就定」改成**轮询**——每 1 秒 tail 一次日志、最多等 15 秒，等到 `外交办公室…声望<数字>` 出现才取值，仍取不到才按 0。
+  新增 `diplo_read`：发 diplo 前先记日志行数（`wc -l`），只认之后的**新行**，避免拿到上一轮 diplo 的旧读数（run21 那次补推后读到的 51 就是上一行）。
+- 步骤 6 的 NOTE 条件：只有「120 秒跑完 **且** `计划已确认` 行数没涨」才判客户端走了兜底、再等一轮模型回复；
+  已确认、只是 `📜` 公告还没落日志（世界 `speed 0` 不 tick，步骤 7 推 1 天时刷出）只记一条说明，不再白等（run21 白等了约 5 分钟）。
+
+### 与门禁 G476~G480 的对应（run21）
+
+- **G476 云端跑通**：成立。场景、拍图、停客户端、画面统计、分段耗时、上传产物全 success；红的是判据脚本（gate exit 1），不是链路。
+- **G477 选点后 RUNNING**：成立。`对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）` + `game status … 阶段：RUNNING（进行中） 选点进度：已选 1/1`，落子 `512 512`（`投部落成功…立起来了 @512,512 人口 60；铺了 2660 格`）。
+- **G478 计划卡出现且未点时零「计划已确认」**：**成立**。`计划节点出现 yes`、`submit_plan 0 → 1`、`send_mail 成功 1`、`点确认前宣战公告命中 0`、`点确认前「计划已确认」0 行`。
+- **G479 点确认后回执 + stance 进备战（剩余天数 == warPrepDays）**：**成立**。回执 `计划已确认…按暂存的参数发出`（1 行，暂存路径）、`已按计划执行` 1 行；
+  服务端 `📜 … 5 天后（第 76 天）开战`、`K=5 == warPrepDays=5`、`公告当天 71 + 5 = 第 76 天 == N`；
+  `75 天 0 次 / 76 天 3 次` 行为性证明剩余天数没提前归零。**被宣战门槛拒不许绕**：点确认前公告 0 条，模型没带 `confirmed` 自己发出去。
+- **G480 diff 白名单**：成立。本轮只动 `build.gradle`（yumoai 1.1.10）、`.github/workflows/build.yml`（`YUMOAI_REF` 与制品牌本读法）、`docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+
+### 升版顺手补的一处写死（PR #82 的 build job 先红后修）
+
+- PR #82 第一次跑的 `build` job **37 秒就红**：`ls: cannot access '/home/runner/.m2/repository/com/yumo233/yumoai/1.1.8/': No such file or directory`（exit 2），
+  原因是 `build.yml` 的「确认 yumoai 制品就位」还写死 `1.1.8` 路径，两个 job 各一处；本机看不出来是因为 `~/.m2` 里旧版还在。
+- 改成从 `build.gradle` 抠版本（`grep -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' | cut -d: -f3`），与 `ci/visual/scenario/worldbox/prep-yumoai.sh` 同一条事实源；
+  `visual-spike.yml` 里同样的写死**不动**（`workflow_dispatch` 手动的可行性 spike 存档，正式跑走 `visual.yml`）。
+
+### 还没解决的（下一轮才处理）
+
+- ~~A3 的读音时序、场景那条会空等一轮的 NOTE 条件~~ —— 已在 `d7ab1bc` 改场景读面（判据不动），run22 复验通过（PASS 20 / FAIL 0）；
+- `步骤 0 进世界后 sim info` 仍为空：`/worldbox sim info` 这版只在首次/发起者可见，沙盘阶段读数取不到，后面靠 `sim tick:` 行兜住
+  （`第76天 · 速度0 · 城20座 · 军1支 · 国4个`）；
+- 世界仍在 `speed 0` 下推进：`sim tick` 手工推天，不代表 1× 实时速度下的表现（实时下公告会随 tick 自然刷出，不会卡 120 s）。
+
+## 真开局点确认（run22）：判据 PASS 20 / FAIL 0，全链路首次全绿
+
+- run：<https://github.com/YuMo-233/worldbox/actions/runs/48467718174>（`48467718174`，head `d7ab1bc`，分支 `YuMo-233/ai-advisor-cloud`），
+  派发命令与 run21 完全一致（`scene=worldbox/ai-declare-confirm`、`prep_script=ci/visual/scenario/worldbox/prep-real-engine.sh`、
+  `gate_script=ci/visual/scenario/worldbox/ai-declare-confirm-gate.sh`、`seed=20261206`、`timeout_minutes=90`）。
+- job `03:52:58Z → 03:58:34Z`（5 分 36 秒）；分段：环境准备 26.0 s、构建 57.1 s、客户端启动 17.5 s、**拍图 209.5 s**、收尾 3.2 s、总 313.3 s。
+  25 个步骤**全 success**（含 `22 判据脚本（调用方）`）。
+- **gate PASS 20 / FAIL 0**，失败步骤数 0，`场景结论：所有关键步骤都跑完`。
+- 一句话结论：**run21 剩下的两条读面问题都修好了，判据一条没动；整条真开局点确认链路首次全绿**（真引擎 → RUNNING → 计划卡 → 真点执行 → 备战 → 第 N 天开战）。
+
+### 判据逐条（本 run 的 `ai-declare-confirm-gate.txt`）
+
+| 段 | 读数 | 结果 |
+|---|---|---|
+| A1 真引擎 | 启动行 `yumoai-ai/bin/llama-server.exe -m …qwen3.5-4b-instruct-Q4_K_M.gguf`；`model loaded` 1 行；`stub-model` 0 命中 | PASS 3/3 |
+| A2 真开局 | `对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）`（03:55:11）；`game status … 阶段：RUNNING（进行中） 选点进度：已选 1/1 王国：4 个（野生 AI 3 个）… warPrepDays=5`；落子 `540 512`（`投部落成功…立起来了 @512,512 人口 60；铺了 2660 格`）；宣战前第 51 天（≥50） | PASS 3/3 |
+| A3 声望门槛 | `玩家王国声望读数：51`（≥ `WAR_RENOWN_MIN=50`）；**补推 0 次**（一次就读到） | PASS 1/1 |
+| A4 计划卡 + 点确认 | 计划节点出现 `yes`；`submit_plan 0 → 1`；`send_mail` 成功 1 / 失败 0；点确认方式 `DOM.click #ya-detail-exec`（画框 `354 181 52 13`）；点确认前宣战公告 0 条；`「计划已确认」点前 0 → 点后 1（暂存路径 1、兜底路径 0）`；`已按计划执行` 1 | PASS 5/5 |
+| A5 服务端备战 | `📜 Dev 向 赤岩汗国 宣战，5 天后（第 56 天）开战`；K=5 == `warPrepDays=5`；公告当天 51 + 5 = 第 56 天 == N；第 55 天「正式开战」0 次、第 56 天 3 次；`⚔ 第 56 天…备战期结束，正式开战`（03:58:10） | PASS 6/6 |
+| A6 截图 | 01 `152655 B` nonblack 1.0000、02 `163735 B` 1.0000、03 `167762 B` 1.0000（只记不判） | PASS 2/2 |
+
+计划卡原文：摘要「向赤岩汗国宣战」、两步、状态「待确认」、风险句「可能要留个心无风险」；
+点确认回执 `[03:58:08] 计划已确认，按暂存的参数发出：对 4 号国宣战` + `已按计划执行：对 4 号国宣战`。模型原话「我选向 #4 赤岩汗国宣战。」
+
+### 两条读面修复的现场复验
+
+- **A3**：`外交办公室日志 | 外交办公室：你的国 #1 Dev 兵16 声望51；信箱 0 封，联盟 0 个。` 第一次就读到 51，`补推读数：（没有补推，说明一次就够）`——
+  run21 那种「读早一拍、当 0、白推 20 天」没再出现。
+- **步骤 6 NOTE**：走的是新分支 `[NOTE] 「计划已确认」已命中、宣战公告还没落日志（世界 speed 0 不 tick，步骤 7 推 1 天时刷出），不再空等模型回复`，
+  没有再等一轮模型回复。**拍图段 209.5 s vs run21 的 642.6 s**（少 7 分 13 秒），这是主要来源。
+
+### 与门禁 G476~G480 的对应（run22）
+
+- **G476 云端跑通**：成立。25 个步骤全 success，判据脚本自己 exit 0。
+- **G477 选点后 RUNNING**：成立。`对局阶段 -> RUNNING（速度 1×，野生 AI 3 个）` + `game status … 阶段：RUNNING（进行中） 选点进度：已选 1/1`，落子 `540 512`。
+- **G478 计划卡出现且未点时零「计划已确认」**：成立。`计划节点出现 yes`、`submit_plan 0 → 1`、`send_mail 成功 1`、`点确认前宣战公告命中 0`、点确认前「计划已确认」0 行。
+- **G479 点确认后回执 + stance 进备战（剩余天数 == warPrepDays）**：成立。回执 `计划已确认…按暂存的参数发出`（1 行，暂存路径）、`已按计划执行` 1 行；
+  `📜 … 5 天后（第 56 天）开战`、`K=5 == warPrepDays=5`、`公告当天 51 + 5 = 第 56 天 == N`；`55 天 0 次 / 56 天 3 次`。**被宣战门槛拒不许绕**：点确认前公告 0 条。
+- **G480 diff 白名单**：成立。本轮相对 `origin/master` 只动 `build.gradle`（yumoai 1.1.10）、`.github/workflows/build.yml`（`YUMOAI_REF` + 制品牌本读法）、
+  `ci/visual/scenario/worldbox/**`（场景与判据自检）、`docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
