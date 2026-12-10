@@ -944,7 +944,14 @@ fixture 1 green PASS 20 条 / fixture 2 FAIL 5 条 / fixture 3 FAIL 10 条且零
 - **G479 点确认后回执 + stance 进备战（剩余天数 == warPrepDays）**：**成立**。回执 `计划已确认…按暂存的参数发出`（1 行，暂存路径）、`已按计划执行` 1 行；
   服务端 `📜 … 5 天后（第 76 天）开战`、`K=5 == warPrepDays=5`、`公告当天 71 + 5 = 第 76 天 == N`；
   `75 天 0 次 / 76 天 3 次` 行为性证明剩余天数没提前归零。**被宣战门槛拒不许绕**：点确认前公告 0 条，模型没带 `confirmed` 自己发出去。
-- **G480 diff 白名单**：成立。本轮只动 `build.gradle`（yumoai 1.1.10）、`.github/workflows/build.yml`（`YUMOAI_REF`）、`docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+- **G480 diff 白名单**：成立。本轮只动 `build.gradle`（yumoai 1.1.10）、`.github/workflows/build.yml`（`YUMOAI_REF` 与制品牌本读法）、`docs/reports/**`，没碰 `advisor/`、`sim/`、`net/`、`game/`。
+
+### 升版顺手补的一处写死（PR #82 的 build job 先红后修）
+
+- PR #82 第一次跑的 `build` job **37 秒就红**：`ls: cannot access '/home/runner/.m2/repository/com/yumo233/yumoai/1.1.8/': No such file or directory`（exit 2），
+  原因是 `build.yml` 的「确认 yumoai 制品就位」还写死 `1.1.8` 路径，两个 job 各一处；本机看不出来是因为 `~/.m2` 里旧版还在。
+- 改成从 `build.gradle` 抠版本（`grep -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' | cut -d: -f3`），与 `ci/visual/scenario/worldbox/prep-yumoai.sh` 同一条事实源；
+  `visual-spike.yml` 里同样的写死**不动**（`workflow_dispatch` 手动的可行性 spike 存档，正式跑走 `visual.yml`）。
 
 ### 还没解决的（下一轮才处理）
 
