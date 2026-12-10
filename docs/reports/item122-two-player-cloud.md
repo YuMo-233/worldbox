@@ -63,7 +63,57 @@ two-player.sh 内的进程与接口：
 
 ## 实测记录
 
-<!-- RUN_LOG -->
+云端预算 ≤10 次 run，本任务共发出 **N 次**（下表）。每次都能在
+`https://github.com/YuMo-233/worldbox/actions/runs/<id>` 复现，artifact 名 `visual-YuMo-233/worldbox-<n>`。
+
+| # | run | 模式 | 结论 | 关键读数 |
+|---|---|---|---|---|
+| 1 | 48412800827 | 探针 | 失败（脚本） | gradle 任务名写成 `client2`/`serverMp`，MDG 实际叫 `runClient2`/`runServerMp` —— 服务端日志原文 `Task 'serverMp' not found in root project 'worldbox'. Some candidates are: 'runServerMp'.`；A 端界面读屏失败白等 15 分钟 |
+| 2 | 48425098312 | 探针 | 失败（脚本），但拿到关键正面结论 | 见下方「并发验证」与「两个脚本 bug」 |
+| 3 | 48431841224 | 探针 | 失败（脚本读屏），但 `srv()` 的 JSON 修复被验明 | `op Dev → {"ok":true,"result":"success (count=1): op Dev"}`；`list → success (count=1)`；status 全文读出来了（`阶段：IDLE` / `已选 0/1` / `王国：3 个`）。A 端仍然「还没有界面」，根因见下 |
+| 4 | 48437183883 | 正式流程 | 失败（脚本），**界面链首次全通** | A 端 `Multiplayer → Direct Connection → 填 127.0.0.1:25565 → Join Server` 全中，服务端日志 `Dev joined the game`，`已选 0/2`（从 0/1 涨上来）；两台设置页各拍到一张图（a-setup/b-select/a-running/b-running 四张，nonblack=0.9901）；但「开始」按钮没点下去，见下方第三个脚本 bug |
+| 5 | 48439878908 | 正式流程 | 待填 | 待填 |
+
+### 三个 gradle 调用能不能并发（本工单点名的最小验证）
+
+**能**，run 48425098312 实测。那一轮：
+
+- `prep` 阶段两次 `./gradlew classes --project-cache-dir=build/.gpc-{server,client2} --no-daemon -Dorg.gradle.jvmargs=-Xmx1024m`
+  都在 A 端 `runClient` 已经跑着的情况下跑完，没有撞锁；
+- 场景里 `./gradlew runServerMp --project-cache-dir=build/.gpc-server --no-daemon` 与
+  `./gradlew runClient2 --project-cache-dir=build/.gpc-client2 --no-daemon` 同时起，两个 JVM 都起来了；
+- 服务端日志 `Alex[/127.0.0.1:51582] logged in`、`Alex joined the game`、
+  `There are 1 of a max of 4 players online: Alex`。
+
+结论：同项目目录下多个 gradle invocation 并发**不锁死**，前提是各自 `--project-cache-dir` + `--no-daemon`
+（A 端一直占着默认 project cache 的文件锁，共用就会排队到超时）。
+
+### run 48425098312 暴露的两个脚本 bug（都不是产品问题）
+
+1. 客户端路由 `/api/screen/ui`、`/api/screen/state` 的应答是 `{"ok":true,"result":{...}}`，
+   脚本按顶层找 `screen` 键，永远读成空 → 一路打成「还没有界面（加载中）」，300 轮 ×3 秒白等 15 分钟。
+   同一时刻读 `state` 明明写着 `TitleScreen`、`widgets` 里 `Multiplayer` 按钮齐全。
+2. 拼 `mc.runCommand` 的 JSON 时 `command` 值少了一对引号，实际发出去是 `{"command":op Dev}`。
+   Gson 宽松模式把 `list` 这种单字硬吞当字符串（所以 `list` 看着是好的），带空格的
+   `op Dev`、`/worldbox game status` 就在空格处断掉，服务端回
+   `MalformedJsonException: Unterminated object at line 1 column 47`。
+   同一个毛病还在 `client.text` 填服务器地址上。
+
+两处都已修（提交 `be6cd12`），`ui_py` 先钻一层 `result`，`srv()` / `client.text` 给值补引号。
+
+### run 48437183883 暴露的三个脚本 bug（也不是产品问题）
+
+1. **`ui_py` 用 `python3 - <<'PY'` 拿 stdin 当程序源，程序里再读 stdin 永远是空串。**
+   于是每次读屏都 `json.loads("")` 抛异常，stderr 的「ERR: 不是 JSON:」被管道吞掉，
+   shell 只拿到空串，判成「还没有界面（加载中）」白等 900 秒 —— 前面三轮 A 端全废在这一条。
+   改成 JSON 落临时文件走 argv 递给 python，heredoc 只当程序源（提交 `464e5d9`）。
+2. **`hit_center` 的 sed 字符集漏了小数点**，日志里 hitbox 坐标是浮点
+   （`setup-hitbox ui-start ... cx=386.5 cy=16.0`），捕获被 `.` 断开 ⇒ 一直返回空
+   ⇒「开始按钮 @(,)」把空坐标发给 `/api/input/tap`，A、B 两端的「开始」都没点下去，
+   局永远停在 IDLE。字符集改成 `[-0-9.]*`，空坐标不再乱发 tap。
+3. **`{"screen":null,...,"widgets":[]}` 被当成接口报错。** 世界里没有界面时这本来就是正常应答，
+   结果 `close_screens` 每次都误判「接口报错了」改走盲按 ESC。改成只有应答自己写 `ok=false` 才判错。
+
 
 ## 绕路与风险实测
 
