@@ -658,25 +658,33 @@ public class GodDisasterGameTest {
 
         // ⑥ 3D 快捷栏的「最近用过」顺序：刚点过的动作排第一，而且**真的进了存档**
         //    （主人定的口径：重开不能丢，否则玩家刚调出来的一排又没了）
-        GameSavedData saved = GameSavedData.get(server);
         long worldSeed = server.overworld().getSeed();
-        List<String> recents = saved.ensureGodRecents(worldSeed);
-        GameTestSupport.logLine("快捷栏初填", GodRecents.describe(recents));
-        GameTestSupport.check(recents.size() == GodRecents.SLOTS,
-                "初填该是 9 格（能力不足 9 种才少），实得：" + GodRecents.describe(recents));
-        GameTestSupport.check(recents.equals(GodRecents.initialFill(worldSeed)),
-                "初填必须只由世界种子决定（同种子同一排），实得：" + GodRecents.describe(recents));
-        GameTestSupport.check(recents.get(0).equals(GodActionKind.DISASTER_FIRE.id()),
-                "刚点过的放火该排在快捷栏第一位，实得：" + GodRecents.describe(recents));
 
-        // 存档往返：编成 tag 再解回来，顺序必须一字不差（这就是「进存档」的实证）
+        // ⑥a 初填只由世界种子决定：拿一份**干净**的存档实例算（它没有使用历史，才能跟 initialFill 对齐）
+        GameSavedData clean = new GameSavedData();
+        List<String> filled = clean.ensureGodRecents(worldSeed);
+        GameTestSupport.logLine("快捷栏初填", GodRecents.describe(filled));
+        GameTestSupport.check(filled.size() == GodRecents.SLOTS,
+                "初填该是 9 格（能力不足 9 种才少），实得：" + GodRecents.describe(filled));
+        GameTestSupport.check(filled.equals(GodRecents.initialFill(worldSeed)),
+                "初填必须只由世界种子决定（同种子同一排），实得：" + GodRecents.describe(filled));
+
+        // ⑥b 真实存档实例：刚才房主点「放火」成功，它该被记到第一位
+        GameSavedData saved = GameSavedData.get(server);
+        List<String> recents = saved.godRecents();
+        GameTestSupport.logLine("快捷栏顺序", GodRecents.describe(recents));
+        GameTestSupport.check(!recents.isEmpty() && recents.get(0).equals(GodActionKind.DISASTER_FIRE.id()),
+                "刚点过的放火该排在快捷栏第一位，实得：" + GodRecents.describe(recents));
+        GameTestSupport.check(recents.size() <= GodRecents.SLOTS, "快捷栏恒 ≤ 9 格");
+
+        // ⑥c 存档往返：编成 tag 再解回来，顺序必须一字不差（这就是「进存档」的实证）
         CompoundTag lruTag = saved.save(new CompoundTag(), server.registryAccess());
         GameSavedData reloaded = GameSavedData.load(lruTag, server.registryAccess());
         GameTestSupport.logLine("快捷栏存档往返", GodRecents.describe(reloaded.godRecents()));
         GameTestSupport.check(reloaded.godRecents().equals(recents),
                 "读回来的快捷栏顺序该跟存下去的一致：" + GodRecents.describe(reloaded.godRecents()));
 
-        // 老档 / 空档：读出来是空表，按世界种子确定性初填（不是随机乱填）
+        // ⑥d 老档 / 空档：读出来是空表，按世界种子确定性初填（不是随机乱填）
         GameSavedData blank = GameSavedData.load(new CompoundTag(), server.registryAccess());
         GameTestSupport.check(blank.godRecents().isEmpty(), "空 tag 读出来该是空表");
         GameTestSupport.check(blank.ensureGodRecents(worldSeed).equals(GodRecents.initialFill(worldSeed)),
