@@ -551,7 +551,13 @@ public final class WorldBoxCommands {
 
     // ---------------------------------------------------------------- god
 
-    private static int god(CommandSourceStack source, boolean on) {
+    /**
+     * {@code /worldbox god on|off}：上帝视角 = 旁观者模式 / 创造模式。
+     *
+     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换，
+     * 不让面板另抄一份（{@code GodActionService} 调这里）。行为、回话、判定一个字没改。</p>
+     */
+    public static int god(CommandSourceStack source, boolean on) {
         ServerPlayer player = source.getPlayer();
         if (player == null) {
             source.sendFailure(Component.literal("这条指令要玩家来执行"));
