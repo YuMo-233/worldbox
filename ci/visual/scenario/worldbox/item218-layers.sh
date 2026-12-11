@@ -156,17 +156,19 @@ if [ "${CLEAR:-0}" -lt 300 ]; then
     echo "  【警告】空地不够大（$CLEAR < 300），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
 fi
 
-# 采样用的四座城排成**东西一排、与机位同一 z**：
-# 像素艺术层把棋盘画到屏幕上时整体比相机投影下移约 120 像素（云端实测：战争掩膜质心比
-# 投影预测低 ~120 px），排成方阵时北面两块会被推出画面（联盟帧与默认帧逐像素相同，判据判红）。
-# 同一 z、贴着画面竖直中线排开，四块疆域就都在视野里，也不受这个偏移影响。
-# 间距 240 格 > 2×90（3 级城疆域半径 90），四块疆域互不重叠，掩膜不会连成一团。
-CZ_ROW=$((CZ))
-SPACING=240
-AX=$((CX - 360)); AZ=$CZ_ROW
-BX=$((CX - 120)); BZ=$CZ_ROW
-CCX=$((CX + 120)); CCZ=$CZ_ROW
-DX=$((CX + 360)); DZ=$CZ_ROW
+# 四座城摆成方阵（边长 220）。为什么是方阵 + 相机偏北 100 格：
+# 像素艺术层把世界画到屏幕时，整体比相机投影下移约 120 像素（云端实测：战争掩膜质心比
+# 投影预测低 ~120 px）。相机正对中心时，北面那两块会被推到画面下缘之外 —— 实测拍出来
+# 联盟帧与默认帧逐像素相同（联盟那块根本没进画面）。把相机放在方阵中心以北 100 格，
+# 这个偏移正好把四块疆域都推到画面中央。
+# 边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠，掩膜不会连成一团。
+HALF=110
+AX=$((CX - HALF)); AZ=$((CZ - HALF))
+BX=$((CX + HALF)); BZ=$((CZ - HALF))
+CCX=$((CX - HALF)); CCZ=$((CZ + HALF))
+DX=$((CX + HALF)); DZ=$((CZ + HALF))
+CAM_X=$CX
+CAM_Z=$((CZ - 100))
 
 echo "== 给四个政体各建一座 3 级城（人口 200，疆域半径 90） =="
 MISSING=0
@@ -196,14 +198,14 @@ found_for() {   # $1 标签 $2 国号；后面是候选 "x,z" 列表
     return 1
 }
 declare -A CITY_X CITY_Z
-found_for A 1 "$((CX - 360)),$CZ" "$((CX - 360)),$((CZ - 120))" "$((CX - 360)),$((CZ + 120))" \
-    "$((CX - 300)),$CZ" "$((CX - 420)),$CZ"
-found_for B 2 "$((CX - 120)),$CZ" "$((CX - 120)),$((CZ - 120))" "$((CX - 120)),$((CZ + 120))" \
-    "$((CX - 60)),$CZ" "$((CX - 180)),$CZ"
-found_for C 3 "$((CX + 120)),$CZ" "$((CX + 120)),$((CZ - 120))" "$((CX + 120)),$((CZ + 120))" \
-    "$((CX + 60)),$CZ" "$((CX + 180)),$CZ"
-found_for D 4 "$((CX + 360)),$CZ" "$((CX + 360)),$((CZ - 120))" "$((CX + 360)),$((CZ + 120))" \
-    "$((CX + 300)),$CZ" "$((CX + 420)),$CZ"
+found_for A 1 "$AX,$AZ" "$((AX - 40)),$AZ" "$((AX + 40)),$AZ" \
+    "$AX,$((AZ - 40))" "$AX,$((AZ + 40))"
+found_for B 2 "$BX,$BZ" "$((BX - 40)),$BZ" "$((BX + 40)),$BZ" \
+    "$BX,$((BZ - 40))" "$BX,$((BZ + 40))"
+found_for C 3 "$CCX,$CCZ" "$((CCX - 40)),$CCZ" "$((CCX + 40)),$CCZ" \
+    "$CCX,$((CCZ - 40))" "$CCX,$((CCZ + 40))"
+found_for D 4 "$DX,$DZ" "$((DX - 40)),$DZ" "$((DX + 40)),$DZ" \
+    "$DX,$((DZ - 40))" "$DX,$((DZ + 40))"
 AX=${CITY_X[1]:-0}; AZ=${CITY_Z[1]:-0}
 BX=${CITY_X[2]:-0}; BZ=${CITY_Z[2]:-0}
 CCX=${CITY_X[3]:-0}; CCZ=${CITY_Z[3]:-0}
@@ -230,14 +232,14 @@ consts "CITY A $AX $AZ 1"
 consts "CITY B $BX $BZ 2"
 consts "CITY C $CCX $CCZ 3"
 consts "CITY D $DX $DZ 4"
-consts "CAMERA $CX 420 $CZ"
+consts "CAMERA $CAM_X 420 $CAM_Z"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
-echo "== 落机位：正俯视 $CX/420/$CZ（像素风开，疆域走艺术填充路径） =="
+echo "== 落机位：正俯视 $CAM_X/420/$CAM_Z（像素风开，疆域走艺术填充路径） =="
 srv '/worldbox pixel on'
 sleep 4
-tp "$CX" 420 "$CZ" 135 89
+tp "$CAM_X" 420 "$CAM_Z" 0 90
 # 等俯瞰段的区块/远景网格把这片地都流式加载完再拍（llvmpipe 下慢，短了会拍到半张地）。
 # 这里不用 wait_plates_stable：它等的是名牌，而本场景拍图前名牌是关的。
 sleep 12
@@ -246,13 +248,13 @@ sleep 12
 # （云端对比过：01 vs 02 只差 2000 来个像素=只换了边界线，01 vs 03 差 2.4 万像素=换了填充）。
 # 挪一格相机再挪回来就把「视图变了」这件事交给渲染器，它会把艺术缓冲重画一遍。
 refresh_view() {
-    srv "/execute as @a at @s run tp @s $((CX + 2)) 420 $CZ 135 89"
+    srv "/execute as @a at @s run tp @s $((CAM_X + 2)) 420 $CAM_Z 0 90"
     sleep 2
-    srv "/execute as @a at @s run tp @s $CX 420 $CZ 135 89"
+    srv "/execute as @a at @s run tp @s $CAM_X 420 $CAM_Z 0 90"
     sleep 8
 }
 
-consts "CAMERA $CX 420 $CZ"
+consts "CAMERA $CAM_X 420 $CAM_Z"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
