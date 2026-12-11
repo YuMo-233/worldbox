@@ -25,6 +25,13 @@ mkdir -p "$WORK/shots"
 code=0
 note() { echo "$*" | tee -a "$OUT"; }
 
+# 判据要 numpy / Pillow 才能裁框算差分，这里也得先装上：不然「造不出基线 PNG」会把对照
+# 变成「文件缺失 → 判红」，那就证明不了判据本身拦得住改前形态。
+note "== 装判据依赖（numpy / pillow） =="
+python3 -m pip install --quiet --disable-pip-version-check \
+    'numpy==2.5.5' 'pillow==13.0.0' >>"$OUT" 2>&1 \
+  || note "【警告】pip 装包有失败，继续"
+
 # 两帧完全一致的纯色 PNG：模拟「外交面板那块区域什么都没画」。
 python3 - "$WORK/shots/item216-diplo-closed.png" "$WORK/shots/item216-diplo-panel.png" <<'PY'
 import sys
