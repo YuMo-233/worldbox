@@ -435,6 +435,54 @@ else
 fi
 shot "god-panel-fire"
 
+echo "== 断言 D：3D（近景）段的 9 格快捷栏 =="
+# 近景段：只该画 9 格快捷栏（分类 tab 与全部按钮都不画），数字键 1~9 只选中、左键点同一格才执行。
+NEAR_MARK=$(client_log | wc -l)
+cli '/worldbox view near' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n +"$NEAR_MARK" | grep -aq '视角段=NEAR' && break
+  sleep 1
+done
+GOD_D=$(god_info)
+note "  D 段面板读数：$GOD_D"
+note "  D 段视角段：$(printf '%s' "$GOD_D" | grep -oE '视角段=[A-Z]+' | head -1)"
+note "  D 段快捷栏格：$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
+note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | head -1)"
+# 近景段新打出的命中框：应当全是 god-slot-N，一条 god-cell- / cat- 都不该有
+NEW_CAT=$(client_log | tail -n +"$NEAR_MARK" | grep -ac 'god-hitbox cat-')
+NEW_CELL=$(client_log | tail -n +"$NEAR_MARK" | grep -ac 'god-hitbox god-cell-')
+NEW_SLOT=$(client_log | tail -n +"$NEAR_MARK" | grep -aoE 'god-hitbox god-slot-[0-9]+ ' | sort -u | wc -l | tr -d ' ')
+note "  D 段新命中框：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
+note "  D 段快捷栏命中框原文：$(client_log | tail -n +"$NEAR_MARK" | grep -a 'god-hitbox god-slot-' | tail -1)"
+# 找「放火」排在第几格（C 段刚用过，按 LRU 它应该在第一位）
+RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
+FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n '^disaster\.fire$' | head -1 | cut -d: -f1)
+note "  D 段 LRU 顺序：$RECENTS（放火在第 ${FIRE_SLOT:-?} 格）"
+if [ -n "${FIRE_SLOT:-}" ]; then
+  # 数字键选中它（第 N 格对应数字键 N）
+  key_press() { note "  [B] key $1 返回=$(h_post "$B_PORT" /api/input/key "{\"key\":\"$1\"}")"; }
+  key_press "$FIRE_SLOT"
+  sleep 1
+  GOD_D2=$(god_info)
+  note "  D 段敲数字键 $FIRE_SLOT 之后的面板读数：$GOD_D2"
+  note "  D 段选中格（敲键后）：$(printf '%s' "$GOD_D2" | grep -oE '选中格=[0-9]+' | head -1)"
+  note "  D 段选中日志：$(client_log | grep -a '快捷栏选中第' | tail -1 | sed 's/^.*\[worldbox\] //')"
+  # 左键点这一格 → 真的再放一次火
+  FIRE_MARK=$(client_log | wc -l)
+  tap_elem "god-slot-$((FIRE_SLOT - 1))" "快捷栏第 $FIRE_SLOT 格（放火）"
+  wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到快捷栏放火的回执（下面直接读回执）"
+  HOT_FIRE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
+  note "  快捷栏放火回执：$HOT_FIRE"
+  HOT_N=$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
+  note "  快捷栏放火条数：$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | head -1)"
+  note "  D 段新打出的命中框行数 = $(client_log | tail -n +"$FIRE_MARK" | grep -ac 'god-hitbox ')"
+else
+  note "  【失败】快捷栏里找不到 disaster.fire，后面的「数字键 + 左键」无从验"
+  HOT_FIRE=""
+  HOT_N=""
+fi
+shot "god-panel-hotbar"
+
 echo "== 读数汇总 =="
 cat "$RESULT"
 exit 0

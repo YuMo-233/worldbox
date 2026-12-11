@@ -12,8 +12,14 @@
 #        lang=zh_cn、面板文案里出现中文（不是 Terrain/Raise 那套英文）
 #   G515 面板落在原版快捷栏那条底带、且**不压** yumoai 的 LLM 聊天 HUD 面板：
 #        底边贴底、横向在视口内、与聊天面板严格几何相交为 0
+#   G516 3D（近景）段只画 9 格快捷栏：视角段=NEAR + 9 格 + 分类/按钮命中框 0 条 + 9 个格子有命中框
+#   G517 数字键 1~9 只负责选中（选中格 = 放火那一格，日志有「选中第 N 格」）
+#   G518 左键点同一格才执行：回执 ok=true + 点着 N > 0
+#   G519 最近使用顺序：刚用过的「放火」排在第一位（LRU 新用挤旧）
+#   G520 快捷栏那张证据图在且不是黑帧
 #
-# 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）。
+# 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
+# 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/god-panel}"
@@ -121,7 +127,7 @@ else
 fi
 
 echo "== G512 证据图：在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
-for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png; do
+for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png god-panel-hotbar.png; do
   f="$SHOT_DIR/$shot"
   if [ ! -f "$f" ]; then
     bad "G512 图文件缺（$shot）"
@@ -218,6 +224,81 @@ if [ "${LLM_READ##*：(}" = "读不到)" ]; then
   skip "G515e 探针没读到聊天面板矩形（那一档没画聊天面板），相交按 0 记：$LLM_READ"
 else
   ok "G515e 聊天面板矩形有原文读数（$LLM_READ）"
+fi
+
+echo "== G516 3D（近景）段只画 9 格快捷栏，不画分类与全部按钮 ==" | tee -a "$GATE_RESULT"
+D_PHASE=$(line_of "D 段视角段：" | grep -oE '视角段=[A-Z]+' | head -1 | cut -d= -f2)
+if [ "$D_PHASE" = "NEAR" ]; then
+  ok "G516a 视角段是近景（$D_PHASE，3D 下才该画快捷栏）"
+else
+  bad "G516a 视角段不是近景（实得 ${D_PHASE:-空}，期望 NEAR）"
+fi
+D_RECENTS=$(line_of "D 段快捷栏格：")
+D_N=$(printf '%s' "$D_RECENTS" | grep -oE 'n=[0-9]+' | cut -d= -f2)
+D_SLOTS=$(printf '%s' "$D_RECENTS" | grep -oE 'slots=[0-9]+' | cut -d= -f2)
+if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null; then
+  ok "G516b 快捷栏是 9 格（n=$D_N slots=$D_SLOTS）"
+else
+  bad "G516b 快捷栏不是 9 格（实得 n=${D_N:-空} slots=${D_SLOTS:-空}）"
+fi
+D_CAT=$(line_of "D 段新命中框：分类 tab" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CELL=$(line_of "D 段新命中框：能力按钮" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+if [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; then
+  ok "G516c 近景段不画分类与全部按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条）"
+else
+  bad "G516c 近景段还画着分类 / 按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0）"
+fi
+D_SLOTS_BOX=$(line_of "D 段新命中框：快捷栏格" | grep -oE '格 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
+if [ "${D_SLOTS_BOX:-0}" -eq 9 ] 2>/dev/null; then
+  ok "G516d 近景段 9 个快捷栏格都有命中框（$D_SLOTS_BOX 个）"
+else
+  bad "G516d 快捷栏格命中框不对（实得 ${D_SLOTS_BOX:-空}，期望 9）"
+fi
+
+echo "== G517 数字键只选中，不执行 ==" | tee -a "$GATE_RESULT"
+D_AFTER=$(line_of "D 段选中格（敲键后）：")
+D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '[0-9]+' | head -1)
+D_WANT=$(line_of "D 段 LRU 顺序：" | grep -oE '第 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
+D_SEL_LOG=$(line_of "D 段选中日志：")
+if [ -n "$D_SEL" ] && [ "$D_SEL" = "$D_WANT" ] 2>/dev/null && printf '%s' "$D_SEL_LOG" | grep -q "选中第 $D_SEL 格"; then
+  ok "G517 数字键选中第 $D_SEL 格（日志：$D_SEL_LOG）"
+else
+  bad "G517 数字键没选中（实得 选中格=${D_SEL:-空} 期望=${D_WANT:-空}，日志=${D_SEL_LOG:-空}）"
+fi
+
+echo "== G518 从快捷栏左键真的放出灾 ==" | tee -a "$GATE_RESULT"
+HOT_FIRE=$(line_of "快捷栏放火回执：")
+if printf '%s' "$HOT_FIRE" | grep -q 'ok=true'; then
+  ok "G518a 快捷栏回执 ok=true（$HOT_FIRE）"
+else
+  bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
+fi
+HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
+if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null; then
+  ok "G518b 快捷栏真的点着了 $HOT_N 格（> 0）"
+else
+  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}）"
+fi
+
+echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
+D_IDS=$(line_of "D 段 LRU 顺序：" | sed -n 's/.*顺序：\(.*\)（.*/\1/p')
+if printf '%s' "$D_IDS" | grep -q '^disaster\.fire'; then
+  ok "G519 刚用过的放火排在第一位（$D_IDS）"
+else
+  bad "G519 第一位不是刚用过的放火（$D_IDS）"
+fi
+
+echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"
+if [ -f "$SHOT_DIR/god-panel-hotbar.png" ]; then
+  unique=$(grep -a "god-panel-hotbar.png" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(grep -a "god-panel-hotbar.png" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
+    ok "G520 god-panel-hotbar.png 在且不是黑帧（$(wc -c <"$SHOT_DIR/god-panel-hotbar.png") 字节，unique=$unique nonblack=$nonblack）"
+  else
+    bad "G520 像黑帧（unique=${unique:-空} nonblack=${nonblack:-空}）"
+  fi
+else
+  bad "G520 缺图 $SHOT_DIR/god-panel-hotbar.png"
 fi
 
 {

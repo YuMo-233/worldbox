@@ -55,9 +55,12 @@ public final class GodRecents {
             if (next.size() >= SLOTS) {
                 break;
             }
-            if (!existing.equals(id)) {
-                next.add(existing);
+            // 旧列表里可能有这一版已经删掉的能力 / 空串：顺手清掉，别让它占着一格
+            if (existing == null || existing.isEmpty() || existing.equals(id)
+                    || GodActionKind.fromId(existing) == null) {
+                continue;
             }
+            next.add(existing);
         }
         return List.copyOf(next);
     }
