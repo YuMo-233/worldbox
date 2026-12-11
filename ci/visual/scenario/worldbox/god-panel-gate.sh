@@ -241,14 +241,14 @@ if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null; t
 else
   bad "G516b 快捷栏不是 9 格（实得 n=${D_N:-空} slots=${D_SLOTS:-空}）"
 fi
-D_CAT=$(line_of "D 段新命中框：分类 tab" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
-D_CELL=$(line_of "D 段新命中框：能力按钮" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CAT=$(line_of "D 段命中框（日志尾部那组）：分类 tab" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CELL=$(line_of "D 段命中框（日志尾部那组）：分类 tab" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
 if [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; then
   ok "G516c 近景段不画分类与全部按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条）"
 else
   bad "G516c 近景段还画着分类 / 按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0）"
 fi
-D_SLOTS_BOX=$(line_of "D 段新命中框：快捷栏格" | grep -oE '格 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
+D_SLOTS_BOX=$(line_of "D 段命中框（日志尾部那组）：分类 tab" | grep -oE '格 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
 if [ "${D_SLOTS_BOX:-0}" -eq 9 ] 2>/dev/null; then
   ok "G516d 近景段 9 个快捷栏格都有命中框（$D_SLOTS_BOX 个）"
 else

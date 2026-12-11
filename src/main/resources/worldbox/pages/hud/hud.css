@@ -993,6 +993,17 @@ body.form-hidden #selpanel {
     display: none;
 }
 
+/* 3D 段要把整条容器从流里摘掉，不能只摘里头的格子：#god 是纵向 flex + gap，
+   容器本身若只是「里头的格子 display:none」，它仍是 flex 子项、gap 照样给它留缝，
+   于是近景段下面板高度不是 9 格那么高（云端实测 66px、本应 28）。容器整块 display:none
+   才会从 flex 流里彻底出去，gap 也不再留。 */
+.wb-god-cats.wb-hidden,
+.wb-god-grid.wb-hidden,
+.wb-god-msg.wb-hidden,
+.wb-god-bar.wb-hidden {
+    display: none;
+}
+
 /* 回话行：动作成没成、为什么不成，全在这一行（沙盘里原版聊天层是关的，
    这是面板唯一回执通道） */
 .wb-god-msg {

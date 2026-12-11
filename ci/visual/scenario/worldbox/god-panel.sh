@@ -322,6 +322,14 @@ else
 fi
 
 echo "== 断言 A：有权限时面板常驻显示（分类 + 能力按钮都在） =="
+# 面板画什么按视角段分（主人定的口径）：俯瞰段才画分类 tab + 全部按钮，近景（3D）段只画 9 格快捷栏。
+# 所以「完整面板」这一组必须先**强制回俯瞰段** —— 前面把玩家 tp 到城上方 130 高，那是近景段。
+cli '/worldbox view overview' >/dev/null
+for i in $(seq 1 20); do
+  client_log | grep -aq '视角段=OVERVIEW' && break
+  sleep 1
+done
+note "  A 段前视角段：$(god_info | grep -oE '视角段=[A-Z]+' | head -1)"
 srv '/worldbox game rule godToolsEnabled false'
 sleep 1
 srv '/op Alex'
@@ -448,12 +456,13 @@ note "  D 段面板读数：$GOD_D"
 note "  D 段视角段：$(printf '%s' "$GOD_D" | grep -oE '视角段=[A-Z]+' | head -1)"
 note "  D 段快捷栏格：$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
 note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | head -1)"
-# 近景段新打出的命中框：应当全是 god-slot-N，一条 god-cell- / cat- 都不该有
-NEW_CAT=$(client_log | tail -n +"$NEAR_MARK" | grep -ac 'god-hitbox cat-')
-NEW_CELL=$(client_log | tail -n +"$NEAR_MARK" | grep -ac 'god-hitbox god-cell-')
-NEW_SLOT=$(client_log | tail -n +"$NEAR_MARK" | grep -aoE 'god-hitbox god-slot-[0-9]+ ' | sort -u | wc -l | tr -d ' ')
-note "  D 段新命中框：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
-note "  D 段快捷栏命中框原文：$(client_log | tail -n +"$NEAR_MARK" | grep -a 'god-hitbox god-slot-' | tail -1)"
+# 近景段当前的命中框：命中框日志是「变了才重打」的去抖，**最后一组就是当前状态**，
+# 所以按日志尾部取，不按「切近景之后的新增行」（A 段若已经是近景，那组就落在标记线之前）。
+NEW_CAT=$(client_log | tail -n 80 | grep -ac 'god-hitbox cat-')
+NEW_CELL=$(client_log | tail -n 80 | grep -ac 'god-hitbox god-cell-')
+NEW_SLOT=$(client_log | tail -n 80 | grep -aoE 'god-hitbox god-slot-[0-9]+ ' | sort -u | wc -l | tr -d ' ')
+note "  D 段命中框（日志尾部那组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
+note "  D 段快捷栏命中框原文：$(client_log | tail -n 80 | grep -a 'god-hitbox god-slot-' | tail -1)"
 # 找「放火」排在第几格（C 段刚用过，按 LRU 它应该在第一位）
 RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n '^disaster\.fire$' | head -1 | cut -d: -f1)
@@ -475,7 +484,7 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   note "  快捷栏放火回执：$HOT_FIRE"
   HOT_N=$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
   note "  快捷栏放火条数：$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | head -1)"
-  note "  D 段新打出的命中框行数 = $(client_log | tail -n +"$FIRE_MARK" | grep -ac 'god-hitbox ')"
+  note "  D 段快捷栏放火后的命中框：$(client_log | tail -n 80 | grep -ac 'god-hitbox god-slot-') 条（去抖日志，尾部即当前）"
 else
   note "  【失败】快捷栏里找不到 disaster.fire，后面的「数字键 + 左键」无从验"
   HOT_FIRE=""
