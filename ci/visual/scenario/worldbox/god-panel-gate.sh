@@ -70,7 +70,7 @@ if [ "${CELL_N:-0}" -ge 1 ] 2>/dev/null; then
 else
   bad "G509c 能力按钮命中框不足（实得 ${CELL_N:-空}，期望 ≥ 1）"
 fi
-A_RECT=$(line_of "A 段根矩形：" | sed 's/.*根矩形：//' | tr ',' ' ')
+A_RECT=$(line_of "A 段完整面板根矩形：" | sed 's/.*根矩形：//' | tr ',' ' ')
 read -r RX RY RW RH <<<"$A_RECT"
 if [ -n "${RX:-}" ] && awk -v x="$RX" -v y="$RY" -v w="$RW" -v h="$RH" \
      'BEGIN { exit !(x >= 0 && y >= 0 && w > 0 && h > 0) }'; then

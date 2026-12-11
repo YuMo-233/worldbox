@@ -342,6 +342,10 @@ done
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
 note "  语言参数=$LANG_CODE"
+# 完整面板的根矩形（俯瞰段这一档就是 184×57）：G509d/e 判「排出来了 / 宽度收住」读它。
+# 近景段的根矩形是快捷栏那条（9 格 200×28），两者不是一块东西，分开记，别混用。
+A_RECT_FULL=$(printf '%s' "$GOD_A" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+note "  A 段完整面板根矩形：$A_RECT_FULL"
 CATN=$(client_log | grep -aoE 'god-hitbox cat-[a-z]+ ' | sort -u | wc -l | tr -d ' ')
 CELLN=$(client_log | grep -ac 'god-hitbox god-cell-')
 note "  A 段命中框：不同分类 tab $CATN 个、能力按钮 $CELLN 条"
@@ -399,8 +403,9 @@ for i in $(seq 1 20); do
   sleep 1
 done
 shot "god-panel-allowed"
+# 近景段的根矩形（快捷栏那条）：特写就按它裁（图是在近景段拍的）
 A_RECT=$(client_log | grep -a "上帝面板 来源=AUI" | tail -1 | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
-note "  A 段根矩形：$A_RECT"
+note "  A 段近景根矩形（快捷栏那条，特写按它裁）：$A_RECT"
 if [ -n "$A_RECT" ]; then
   read -r RX RY RW RH <<<"$(echo "$A_RECT" | tr ',' ' ')"
   crop_closeup god-panel-allowed "$OUT/god-panel-allowed.png" "$(gui_scale)" "$RX" "$RY" "$RW" "$RH"
