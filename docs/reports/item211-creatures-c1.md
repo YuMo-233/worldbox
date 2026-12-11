@@ -79,9 +79,13 @@
 - `Config` 新增 8 个键：`sim.creatureRosterCap` / `creatureEntityCap` / `creatureEntityRadius` /
   `creatureAiPeriodTicks` / `creatureRespawnPerDay` / `banditRaidEnabled` / `banditRaidMinDay` / `banditRaidIntervalDays`，
   由 `SimHost#shell` 一次性灌进 `CreatureLedger`（模拟层是纯 Java，自己读不到配置）。
-- `SimStateRecord`：`DATA_VERSION` **4 → 5**，新增 `CREATURE_VERSION = 5`；末尾追加**野兽块**与**袭城块**，
+- `SimStateRecord`：`DATA_VERSION` **5 → 7**，新增 `CREATURE_VERSION = 7`；末尾追加**野兽块**与**袭城块**，
   位置 x/z 直接存 double（不取整，避免每步都在引入量化误差；128 条也就 1 KB）。
-  **v2/v3/v4 老档照常能读**，野兽表读成空 —— 就是「这个世界还没有野兽」。
+  **v2~v5 老档照常能读**，野兽表读成空 —— 就是「这个世界还没有野兽」。
+  > **版本号为什么是 7 而不是 5**：合 master 时发现存档版本号是三家抢的资源 ——
+  > v5 已被**殖民落点**（Item 210）占用、v6 被**外交修整**那一批（PR #98，未合）预定，
+  > 所以野兽层让号取 **v7**，殖民块保持 v5 不动。存档版本号抢号会让别的分支的老档读成错位的块，
+  > 让号比插队安全。写盘顺序固定为「… → v5 落点块 → v7 野兽块 + 袭城块」，解码同序。
 
 ---
 
@@ -103,7 +107,7 @@
 ## 3. 门禁真实输出（G528 ~ G539）
 
 > 读数一律贴命令/日志原文，不做概括。全部来自同一次云端运行
-> **run 48695647552**（`gh workflow run build.yml --ref YuMo-233/creatures-c1`，提交 `442e4f3`）。
+> **run 48705384167**（`gh workflow run build.yml --ref YuMo-233/creatures-c1`，提交 `2abb2e0`，已合 master）。
 
 ### G528 构建 / G529 单测
 
@@ -136,16 +140,27 @@ CHECK: `./gradlew runGameTestServer -Dsandbox.size=512` / `=1024`
 EXPECT: `All ... required tests passed`
 
 ```
-sandbox.size=512   [02:12:00] All 118 required tests passed :)
-sandbox.size=512   PASS 行数：71
-sandbox.size=512   BUILD SUCCESSFUL in 2m 53s
+sandbox.size=512   [03:28:22] All 121 required tests passed :)
+sandbox.size=512   PASS 行数：74
+sandbox.size=512   BUILD SUCCESSFUL
 
-sandbox.size=1024  [02:18:24] All 118 required tests passed :)
-sandbox.size=1024  PASS 行数：71
-sandbox.size=1024  BUILD SUCCESSFUL in 6m 18s
+sandbox.size=1024  [03:36:21] All 121 required tests passed :)
+sandbox.size=1024  PASS 行数：74
+sandbox.size=1024  BUILD SUCCESSFUL
 ```
 
-（本轮新增 5 条，两档从 113 长到 118；两档读数逐字相同，说明野兽层是确定性的。）
+（这一组读数是**解完 master 冲突之后**的：run 48705384167 / 提交 `2abb2e0`。
+本轮新增 5 条野兽用例，合进来的殖民落点又带 3 条，两档 113 → 121；两档读数逐字相同，说明野兽层是确定性的。
+合入前那一轮是 118 条、run 48701965271，那两档也是全绿。）
+
+**殖民落点那两条必须仍 PASS（解冲突不能弄坏别人）**，两档都是：
+
+```
+sandbox.size=512   PASS colony_illegal_target_falls_back_to_auto
+sandbox.size=512   PASS colony_target_founds_city_there
+sandbox.size=1024  PASS colony_illegal_target_falls_back_to_auto
+sandbox.size=1024  PASS colony_target_founds_city_there
+```
 
 ### G533 `creature_wanders`：8 头羊跑 200 天，每头位移 > 2.0 格、位置互不相同
 
@@ -277,7 +292,7 @@ beasts-off        1.0
 
 **调参结论**：现在的节奏是「狼很快咬死一个、也很快被驻军打死」，等于城门口的狼基本是一次性威胁；
 想要狼更耐打就抬 `CREATURE_HIT_DAMAGE` 之下的血量，想要袭城更凶就抬 `CREATURE_RAID_SIZE`。
-补种（默认 2 头/天/物种）与表上限（128）配合的实际密度还没在真机长局里量过，见 §7。
+补种（默认 2 头/天/物种）与表上限（128）配合的实际密度还没在真机长局里量过，见 §8。
 
 ---
 
@@ -303,14 +318,39 @@ ADR 0024 的原句要求：把外部外观模组整个删掉，野兽的行为�
 
 - 新增：`sim/Creature*`（7 个）、`entity/Creature*`（7 个）、`client/render/Creature*`（3 个）、
   `gametest/CreatureGameTest`、`src/test/.../sim/CreatureLedgerTest`。
-- 必要注册点：`SandboxSim`（第 ⑨ 步 + 野兽交互入口）、`SimStateRecord`（v5 块）、`SimEventKind` / `SimEvent`（末尾追加）、
+- 必要注册点：`SandboxSim`（第 ⑨ 步 + 野兽交互入口）、`SimStateRecord`（v7 块）、`SimEventKind` / `SimEvent`（末尾追加）、
   `SimRules`（野兽数值 + `applyHit`）、`Config`（8 键）、`SimHost`（灌配置）、`WorldBoxMod` / `WorldBoxModClient`（注册）、
   `WorldBoxCommands`（`sim creatures` 节点）、两个语言文件。
 - **没动**：`client/ui/GOD*`、`entity/AbstractResident*`、`GodPanel` 及任何既有用例与既有门禁条目。
+- 解 master 冲突时**唯一改到别人文件的一行**是 `test/.../sim/ColonySiteTest.java:210`：那句原本断言
+  `DATA_VERSION == 5`，而版本号按本单要求让到了 v7。改成断言 `COLONY_VERSION == 5`，
+  **判的仍然是「落点块从第 5 版开始有」这件事，只是不再锁全局最大号** —— 否则下一个批次加号就会把它弄红。
 
 ---
 
-## 7. 待办 / 已知限制
+## 7. 解冲突记（每一处怎么合的、为什么）
+
+合 `origin/master`（落后 12 个提交）时只冲突两个文件、共 4 处，全部按「两边都在」处理，
+没有删掉任何一边，也没有发明第三种行为：
+
+| # | 位置 | 冲突内容 | 合并方式 |
+|---|---|---|---|
+| 1 | `SimStateRecord` 版本常量与版本史 | 我写 `v5 = 野兽层`，master 写 `v5 = 殖民落点` | 让号：殖民留 v5，v6 写进注释「预留给外交修整」不占用，野兽取 **v7**；版本史三段都留着 |
+| 2 | `SimStateRecord` 字段区 | 野兽块字段 vs 殖民落点字段 | 两块都留，按版本顺序（v5 落点在上、v7 野兽在下） |
+| 3 | `SimStateRecord` `encode` | 两段都写在末尾、共用同一个收尾 `}` | 拆成两个独立 `if`：先 `COLONY_VERSION` 后 `CREATURE_VERSION`，各自闭合 |
+| 4 | `SimStateRecord` `decode` + `SandboxSim` 的 `restoreState` / `currentState` | 互相不知道对方多了个块 | 保持**写盘与解码同序**：`readColony` → `readCreatures` → `readRaids`；`restoreColonyTarget` + `restoreCreatures` 各调一次；导出同理 |
+
+**有没有语义互斥的地方**：有，但不在冲突标记里 —— **tick 顺序**。殖民落点作用于**第 ④ 步自动分城**
+（决定「新城建在哪」），野兽层是**第 ⑨ 步**（最后一步）。两者不读同一份数据、也不写同一个字段，
+所以是「并存」而不是「抢」：殖民选点先跑完，野兽才动。这一处**没有**做任何特殊处理，
+也不需要上报取舍 —— 除非将来有人把野兽也接进分城判定。
+
+`WorldBoxCommands` 是自动合并的（`sim colony` 与 `sim creatures` 两棵树各在自己的位置），
+合并后逐条确认过两边的方法与节点都在。
+
+---
+
+## 8. 待办 / 已知限制
 
 1. **G539（云端出图）未达成**：场景脚本与判据脚本都已落地并跑过两轮，但第二轮虽然判 GREEN，
    同屏真身是 0（野兽放到了棋盘四角、全在活跃半径外），差分来自城建推进而不是野兽 ——

@@ -263,11 +263,13 @@ CREATURE_SPAWNED          // 补种（低频，别每头一条刷屏——同一
 
 ## 八、存档
 
-- `net/SimStateRecord.java`：`DATA_VERSION` **4 → 5**，新增 `CREATURE_VERSION = 5`。
-- 块顺序：王国 → 城 → 军队 → 外交 → 居民 → **野兽** → **袭城**（新块放最后）。
-- 野兽块：`count`（varint）+ 每条 `id, speciesKey(utf，上限 32 字节), x, z（各 double 或 ×100 的 int，二选一并写明）, health(float), state(byte), bornDay(varint)`。`MAX_CREATURES = 4096`，超了整份丢弃（同 `MAX_CITIES` 的处理）。
+- `net/SimStateRecord.java`：`DATA_VERSION` **5 → 7**，新增 `CREATURE_VERSION = 7`。
+  > 版本号是**先合先占**的资源：v5 已被殖民落点（Item 210）占用、v6 被外交修整（PR #98）预定，
+  > 野兽层让号取 **v7**，殖民块保持 v5 不动。
+- 块顺序：王国 → 城 → 军队 → 外交 → 居民 → **落点（v5）** → **野兽（v7）** → **袭城（v7）**（新块放最后，写盘与解码同序）。
+- 野兽块：`count`（varint）+ 每条 `id, speciesKey(utf，上限 32 字节), x, z（各 double 或 ×100 的 int，二选一并写明；**实现取 double**）, health(float), state(byte), bornDay(varint)`。`MAX_CREATURES = 4096`，超了整份丢弃（同 `MAX_CITIES` 的处理）。
 - 袭城块：`count` + 每条 `id, targetCityId, startDay, remaining, stage(byte), outcome(byte)`。
-- **老档仍能读**：`dataVersion < 5` 时野兽表与袭城表留空，其余字段照原样恢复，不抛异常。
+- **老档仍能读**：`dataVersion < 7` 时野兽表与袭城表留空，其余字段照原样恢复，不抛异常。
 - `SandboxSim.currentState()` / `restoreState(...)` 带上两张表；恢复时 `nextCreatureId = 已用最大 id + 1`。
 
 ---
