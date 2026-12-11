@@ -3,8 +3,8 @@
 - 日期：2026-12-11（2026-12-12 定稿：外观可选借用，行为一律自有）
 - 状态：已采纳
 - 相关：ADR 0004（Sodium 软依赖范式）、ADR 0018（居民个体化）、ADR 0022（俯瞰像素分档）、
-  ADR 0023（居民行为层）、调研 `docs/reports/creatures-research.md` 与
-  `docs/reports/alexsmobs-integration.md`、工单 `specs/worldbox-creatures-c1.md`
+  ADR 0023（居民行为层）、调研 `docs/reports/creatures-research.md`、
+  工单 `specs/worldbox-creatures-c1.md`
 - 影响：新增一层独立的「野兽表」；**不改**名册、人口、城等级、征兵公式、外交与战争结算的任何既有规则
 
 ## 结论
@@ -201,7 +201,7 @@
 
 ### 为什么 ② 默认关：许可自相矛盾，按更严的判
 
-三处证据互相冲突（`docs/reports/alexsmobs-integration.md`）：
+三处证据互相冲突，取自该项目的 Modrinth 官方页、其仓库元数据与 GitHub 仓库根目录：
 
 1. **Modrinth 官方页**（作者自己的发布渠道）：**GPL-3.0-only**。
 2. **仓库元数据**：1.20 分支 `META-INF/mods.toml`、1.21 分支 `gradle.properties`，写的都是 **LGPL**。
@@ -296,7 +296,7 @@
 - [0022](0022-sandbox-pixel-bands.md)：俯瞰像素分档——远景野兽的纸片与像素点画法归它管。
 - [0023](0023-resident-behaviour-layer.md)：居民行为层——本条只借「候选行为 + 权重 + 冷却 + 优先级层」的**形状**
   与确定性抽签工具，不依赖它的实现。
-- `docs/reports/creatures-research.md`、`docs/reports/alexsmobs-integration.md`：原版两套生物机制与
-  Alex's Mobs 许可·技术取证的来源。
+- `docs/reports/creatures-research.md`：原版两套生物机制（常态生物与事件型怪物）的取证来源；
+  Alex's Mobs 的许可与技术结论取自该项目的公开页面与 GitHub 源码树，本章按结论记录。
 - `specs/worldbox-creatures-c1.md`：第一批的工单范围与门禁。
 
