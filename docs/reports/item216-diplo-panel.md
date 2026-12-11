@@ -127,7 +127,17 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item216-diplo-pan
 
 运行方式与 B 相同，只把 `gate_script` 换成 `.../item216-diplo-gate-before.sh`。
 
-<!-- CONTRAST_RESULT -->
+- run `48683667394`：**conclusion = success**（对照脚本自己判绿 = 两种改前输入都被判红了；有任一判绿它才红）。
+
+| 对照输入 | 判据退出码 | verdict | 关键读数 |
+| --- | --- | --- | --- |
+| ① 日志里没有 `[diplo-panel]` | 1 | **RED** | 诊断行缺失 → 五条日志判据全红；像素 `changed_ratio=0.000 / mean_abs=0.00` |
+| ② 联盟 3 行 + 面板区域空白 | 1 | **RED** | `附庸=-`（无乙国/丙国）、`联盟行数=3`（< 4）；像素 `changed_ratio=0.000 / mean_abs=0.00` |
+
+两次的 `ok 判红（本来就该红）` 都打出来了 —— 判据没有放水：改前形态的产物过不去。
+
+> 这一轮也踩过一个坑：第一版对照脚本没自己装 numpy / Pillow，基线帧造不出来，判红其实来自
+> 「文件缺失」。已改成先装依赖再造帧、再跑判据，上面这两行的像素读数才是判据自己算出来的。
 
 ## 交付状态
 
