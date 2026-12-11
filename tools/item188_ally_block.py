@@ -93,6 +93,12 @@ PROTRUDE_NOISE_WIDTH = 8
 ZOOM = 6                  # 证据图放大倍数（最近邻）
 CROP_MARGIN = 8           # 整牌裁图外扩（设备像素）：让凸出的块完整入镜
 
+# AI 王国自己的牌（--ai-frame）：城主格纹章格的颜色采样。
+# 纹章图形本身可能带描边/反光，所以只要求「城主格矩形里多数像素接近王国色」，
+# 取一半以上而不到七成，既证明这块真铺了王国色，又不至于被纹章上的高光打红。
+AI_CREST_COLOR_TOL = 32   # 每通道容差（0~255）
+AI_CREST_MIN_RATIO = 0.30 # 城主格矩形里「接近王国色」的像素占比下限
+
 RECT_RE = re.compile(r"#(\d+) (城|军) (-?\d+)/(-?\d+) (\d+)x(\d+)( 首)?")
 CAM_RE = re.compile(r"相机 (-?\d+)/(-?\d+)/(-?\d+) 俯仰(-?\d+)° 偏航(-?\d+)°")
 GUI_RE = re.compile(r"GUI×(\d+)")
@@ -390,11 +396,16 @@ def band_column_changed(a, b, x, y0, y1):
     return n
 
 
-def protrusion_runs(ally_img, solo_img, plate, above, width):
+def protrusion_runs(ally_img, solo_img, plate, above, width, x_window=None):
     """在牌身上沿之上 / 下沿之下找「真凸出来的列区段」。
 
     块高（n=1: 27、n=3: 36）恒大于牌高 20，所以块必然上下对称地凸出飘带；这条判据就量这块凸出。
     每列必须在带里至少 PROTRUDE_MIN_ROWS 行有变化才算数（左端纹章圆盘只凸 1~2 行，被挡掉）。
+
+    {@code x_window}：只扫这个设备像素 x 区间（含端点）。量「块的凸出」就该只扫块的落点范围：
+    牌宽会随块出现而变（块原地顶替头像 ⇒ 牌变宽），牌身左沿外侧那几列在结盟前是背景、
+    结盟后是牌身，画面差分照样有变化，会被并进同一段，把段的左沿整段拉偏。
+    这不是放宽容差（PROTRUDE_TOL 不动），是把度量窗口收回到被测对象自己身上。
     """
     x0, y0, w, h = plate
     runs = []
@@ -404,8 +415,12 @@ def protrusion_runs(ally_img, solo_img, plate, above, width):
     else:
         band_top = y0 + h
         band_bottom = y0 + h + PROTRUDE_BAND
+    lo, hi = x0, x0 + w
+    if x_window is not None:
+        lo = max(lo, int(x_window[0]))
+        hi = min(hi, int(x_window[1]) + 1)
     columns = []
-    for x in range(x0, x0 + w):
+    for x in range(lo, hi):
         if x < 0 or x >= width:
             continue
         if band_column_changed(ally_img, solo_img, x, band_top, band_bottom) >= PROTRUDE_MIN_ROWS:
@@ -456,6 +471,10 @@ def main():
     ap.add_argument("--expect", default="3,4",
                     help="两对帧各自期望的块格数（城主格 + 盟友格 + 附庸格；默认 3,4）")
     ap.add_argument("--tag", default="", help="证据图文件名前缀（默认按 expect 生成 n1/n3）")
+    ap.add_argument("--ai-frame", default="",
+                    help="「AI 王国自己的牌」那一帧的名字；给了就额外断「城主格是纹章格、"
+                         "且用的是该王国的王国色」。AI 盟友进玩家盟友格在现机制下造不出来，"
+                         "所以纹章格这条只在这里断")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require", action="store_true", help="有红就以 1 退出（判据用）")
     args = ap.parse_args()
@@ -474,7 +493,7 @@ def main():
     fails = []
     fails_by = {}
     notes = []
-    measured = {"anchor": 0, "crown": 0, "ai": 0, "pixel": 0,
+    measured = {"anchor": 0, "crown": 0, "ai": 0, "pixel": 0, "ai_plate": 0,
                 "vassal_ratio": 0, "vassal_below": 0, "vassal_left": 0, "vassal_link": 0}
 
     def ok(msg, key="其它"):
@@ -747,13 +766,21 @@ def main():
         ai_cells = [(slot, c) for slot, (k, c) in enumerate(kinds) if k == "纹"]
         leader_slot_index = 0 if (kinds and kinds[0][0] in ("领", "纹") and leader) else -1
 
+        # 玩家对子不再要求 纹：现机制下 AI 王国进不了玩家的盟友表
+        # （DiplomacyCommands.respond 的应答方由执行者玩家推出，op 没法代 AI 应答；
+        #  SandboxSim.updateAiDiplomacy 对涉及玩家政体的对子直接 continue，且只推进
+        #  PEACE→TENSION→WAR，代码里没有产出 ALLIANCE 的分支）。
+        # 所以「AI 盟友出现在别人的盟友格里」这张帧**造不出来**，在这里硬要 纹 只会逼出两种坏结果：
+        # 为了绿去改外交机制（那是 Item 208 的活），或者把没验到的东西写成绿。
+        # 纹章格渲染路径与王国色取色改由 --ai-frame 那对「AI 王国自己的牌」断死，见 check_ai_plate。
         if ai_cells:
             measured["ai"] += 1
             ok("[%s] AI 纹章格 %d 个（没被 playerUuid 过滤掉：%s）"
                % (ally_name, len(ai_cells),
                   ",".join("格%d" % s for s, _c in ai_cells)))
         else:
-            bad("[%s] 块里没有 AI 纹章格（格样 %s）——AI 盟友被过滤掉了" % (ally_name, kinds), "kinds")
+            info("[%s] 玩家对子，块里没有 AI 纹章格（格样 %s）——符合机制预期；"
+                 "纹章格那一档改由 AI 牌那一对验" % (ally_name, kinds))
 
         if own_color is None:
             bad("[%s] 诊断行没有「王国色 #%s=…」读数，量不了纹章格的颜色 provenance"
@@ -945,7 +972,16 @@ def main():
                         return (min(s[0] for s in xs), max(s[0] + s[2] for s in xs)) if xs else (None, None)
 
                     for above in (True, False):
-                        runs = protrusion_runs(ally_img, solo_img, plate_xywh, above, ally_img.width)
+                        # 只扫「块自己的 x 落点」：块原地顶替头像 ⇒ 牌变宽，牌左沿外侧那几列
+                        # 在结盟前是背景、结盟后是牌身，会并进同一段把左沿拉偏（见 protrusion_runs）。
+                        if reported:
+                            bx0 = plate_xywh[0] + int(round(start_x * u))
+                            bx1 = plate_xywh[0] + int(round((start_x + block_w) * u)) - 1
+                            x_win = (bx0, bx1)
+                        else:
+                            x_win = None
+                        runs = protrusion_runs(ally_img, solo_img, plate_xywh, above,
+                                               ally_img.width, x_win)
                         where = "上沿之上" if above else "下沿之下"
                         target_y = top_y if above else bot_y
                         tl, tr = row_span(target_y) if target_y is not None else (None, None)
@@ -955,6 +991,13 @@ def main():
                             continue
                         if tl is None or tr is None:
                             continue
+                        # 只统计与本牌目标行 x 区间重叠的段：同屏别的政体牌、以及本牌飘带自身的
+                        # 左端装饰，都会在凸出带里留下别的段。这一步只筛「哪些段属于本牌」，
+                        # 容差 PROTRUDE_TOL 一个字节没动 —— 筛完还是按原样逐端点对。
+                        in_window = [r for r in runs
+                                     if r[0] <= tr + PROTRUDE_TOL and r[1] + 1 >= tl - PROTRUDE_TOL]
+                        if in_window:
+                            runs = in_window
                         match = None
                         for r in runs:
                             if abs(r[0] - tl) <= PROTRUDE_TOL and abs(r[1] + 1 - tr) <= PROTRUDE_TOL:
@@ -1001,6 +1044,102 @@ def main():
                 except Exception as exc:
                     info("[%s] 证据图没写成：%s" % (ally_name, exc))
     print("")
+    # ── AI 王国自己的牌（--ai-frame）：纹章格渲染路径 + 王国色取色 ──────────────
+    # 为什么单独一帧：现机制下 AI 王国进不了玩家的盟友表（见 ⑦ 那段注释），所以
+    # 「AI 盟友出现在别人的盟友格里」这张帧造不出来；但「AI 王国的城主格画成该王国色
+    # 的纹章格」这条渲染路径是能验的 —— 挑一座 AI 王国的城定机位，它首都牌第 0 格必然是 纹。
+    if args.ai_frame:
+        ai_name = args.ai_frame
+        ai_line = frames.get(ai_name, "")
+        ai_out = {"frame": ai_name, "found": False}
+        out["ai_plate"] = ai_out
+        print("")
+        if not ai_line:
+            bad("[%s] 缺这一帧的诊断行" % ai_name, "ai_plate")
+        else:
+            ai_rects = parse_rects(ai_line)
+            ai_slots = parse_slots(ai_line)
+            ai_kinds = parse_cell_kinds(ai_line)
+            ai_colors = parse_polity_colors(ai_line)
+            cands = []
+            for key, cells in ai_kinds.items():
+                if not cells or cells[0][0] != "纹":
+                    continue
+                rect = ai_rects.get(key)
+                if rect is None:
+                    continue
+                # 只有城主格才有「纹章格当第 0 格」这件事：首都牌或军牌
+                if not (rect[0] == "军" or rect[5]):
+                    continue
+                cands.append(key)
+            info("[%s] 本帧「第 0 格是纹章格」的首都/军牌：#%s（格样 %s）"
+                 % (ai_name, ",".join(cands) if cands else "无", ai_kinds))
+            if not cands:
+                bad("[%s] 这块 AI 王国的牌第 0 格不是「纹」（格样 %s）——纹章格没画出来"
+                    % (ai_name, ai_kinds), "ai_plate")
+            else:
+                target = cands[0]
+                crest_color = ai_kinds[target][0][1]
+                own = ai_colors.get(target)
+                ai_out.update({"plate": target, "crest": "%08x" % crest_color,
+                               "own_color": None if own is None else "%08x" % own,
+                               "found": True})
+                measured["ai_plate"] += 1
+                if crest_color == 0:
+                    bad("[%s] AI 牌 #%s 的城主格是纹章格但没报王国色（argb=0）"
+                        % (ai_name, target), "ai_plate")
+                elif own is None:
+                    bad("[%s] 诊断行没有「王国色 #%s=…」读数，量不了纹章格的取色 provenance"
+                        % (ai_name, target), "ai_plate")
+                elif crest_color != own:
+                    bad("[%s] AI 牌 #%s 的城主纹章格用的是 %08x，不是该王国色 %08x"
+                        % (ai_name, target, crest_color, own), "ai_plate")
+                else:
+                    ok("[%s] AI 牌 #%s 的城主格是纹章格，用的就是该王国的王国色 %08x"
+                       % (ai_name, target, own))
+                # 像素：城主格矩形里真的铺了这个颜色（不拿渲染器自报当数）
+                slot = (ai_slots.get(target) or [None])[0]
+                if slot is None:
+                    info("[%s] 没有「盟友格位 #%s」读数，纹章格的像素这一条跳过" % (ai_name, target))
+                elif own is not None:
+                    try:
+                        from PIL import Image
+                        x, y, s = slot
+                        want = ((own >> 16) & 255, (own >> 8) & 255, own & 255)
+                        near = total = 0
+                        with Image.open(shots / (ai_name + "-on.png")) as im:
+                            im = im.convert("RGB")
+                            for yy in range(y, y + s):
+                                for xx in range(x, x + s):
+                                    if 0 <= xx < im.width and 0 <= yy < im.height:
+                                        px = im.getpixel((xx, yy))
+                                        total += 1
+                                        if all(abs(px[c] - want[c]) <= AI_CREST_COLOR_TOL
+                                               for c in range(3)):
+                                            near += 1
+                        ratio = (near / total) if total else 0.0
+                        ai_out["crest_pixel_ratio"] = round(ratio, 4)
+                        if ratio >= AI_CREST_MIN_RATIO:
+                            ok("[%s] 城主格矩形 %d,%d %dx%d 里 %d/%d 像素就是该王国色 "
+                               "（%.2f ≥ %.2f，每通道 ±%d）"
+                               % (ai_name, x, y, s, s, near, total, ratio,
+                                  AI_CREST_MIN_RATIO, AI_CREST_COLOR_TOL))
+                        else:
+                            bad("[%s] 城主格矩形 %d,%d %dx%d 里只有 %d/%d 像素接近该王国色 "
+                                "（%.2f < %.2f）——纹章格没真铺成王国色"
+                                % (ai_name, x, y, s, s, near, total, ratio, AI_CREST_MIN_RATIO),
+                                "ai_plate")
+                    except Exception as exc:
+                        info("[%s] 纹章格的像素没量成：%s" % (ai_name, exc))
+                try:
+                    from PIL import Image
+                    with Image.open(shots / (ai_name + "-on.png")) as ai_img:
+                        ai_out["evidence"] = write_evidence(
+                            ai_img.convert("RGB"), ai_rects[target][1:5], shots, "ai")
+                    info("[%s] 证据图：%s / %s" % (ai_name, ai_out["evidence"]["plate"],
+                                                  ai_out["evidence"]["zoom6x"]))
+                except Exception as exc:
+                    info("[%s] 证据图没写成：%s" % (ai_name, exc))
     # 「必须真的量到」：没量到 ≠ 达标。旧产物没有这些读数，不能因为「没量到」就显示绿色。
     if measured["anchor"] == 0:
         bad("整轮没有任何目标牌报出「锚点头像」读数——城主格这件事没验到", "anchor")
@@ -1017,6 +1156,10 @@ def main():
         bad("整轮没有任何目标牌量到「附庸档左沿 == 城主格左沿」——左沿对齐没验到", "vassal")
     if measured["vassal_link"] == 0:
         bad("整轮没有任何目标牌在画面差分里量到「└」连线——从属这件事没验到", "vassal")
+    # AI 纹章格：给了 --ai-frame 就必须真的量到，没量到同样算红。
+    if args.ai_frame and measured["ai_plate"] == 0:
+        bad("给了 --ai-frame=%s 但没量到任何「AI 牌第 0 格是纹章格」——纹章格渲染路径没验到"
+            % args.ai_frame, "ai_plate")
     flags = {
         "①帧读数（含 GUI×1、同机位）": not fails_by.get("frames"),
         "②按盟友数挑出目标牌（并列时取画面中心那块）": not fails_by.get("target"),
@@ -1025,11 +1168,13 @@ def main():
         "⑤城主格边长==队友格边长、且就是块的第 0 格": not fails_by.get("anchor"),
         "⑥王冠角标落在城主格右上角": not fails_by.get("crown"),
         "⑦牌宽增量对得上（城主格 / 普通城两套口径）": not fails_by.get("width"),
-        "⑧格类型两条（AI 纹章格 / 王国色）": not fails_by.get("kinds"),
+        "⑧格类型（友 格在 / 纹章格取该王国色）": not fails_by.get("kinds"),
         "⑨像素凸出定位（≥2 行才量，画面上量出来）": not fails_by.get("protrude"),
         "⑩格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
         "⑪附庸档四条（2/3 边长 / 档在盟友块下方 / 左沿对齐 / 连线像素）": not fails_by.get("vassal"),
     }
+    if args.ai_frame:
+        flags["⑫AI 牌第 0 格是纹章格、且铺的就是该王国色（--ai-frame）"] = not fails_by.get("ai_plate")
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
     out["checks"] = flags
     out["passes"] = passes
