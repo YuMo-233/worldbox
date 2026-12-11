@@ -22,7 +22,9 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *   <li>地表高度 ≤ 海平面 → 不宣称（海岸线成为天然边界）。</li>
  *   <li>陡坡阻断：从该格走向最近城，按 4 格步长采样，任一步高差 &gt; {@link #STEEP_STEP} → 不宣称（山脊当边界）。</li>
  *   <li>外缘噪声：半径阈值 × (1 + value-noise)，种子 = polityId，约每 8 格一个起伏，幅度 ±{@link #NOISE_AMPLITUDE}。</li>
- *   <li>填充色 = 王国色单色（不再逐格抖动），alpha 近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}。</li>
+ *   <li>填充色 = 王国色单色（不再逐格抖动），alpha 近景 {@link #ALPHA} / 俯瞰 {@link #ART_ALPHA}。
+ *       颜色由 {@link MapLayerColors} 按图层给（Item 218）：默认档就是王国色，
+ *       切到联盟 / 战争图层时同一个 {@code argb} 换成联盟色 / 战争色，填充与边界一起跟着换。</li>
  *   <li>边界完整闭合、内外两层：贴边一层压暗（{@link #borderColorOuter}），靠内一层提亮
  *       （{@link #borderColorInner}）——单方向在浅色/深色地形上总有一头看不见，必须两层互补。
  *       近景 3D 只画一层，改用「王国色压暗」({@link #borderColorNear})：既分得清国界归属，
@@ -145,8 +147,22 @@ public final class TerritoryClaim {
 
     // ------------------------------------------------------------------ 构建
 
-    /** 按快照里的城宣称整张图（只算归属与颜色，几何按需生成）。 */
+    /** 按快照里的城宣称整张图（只算归属与颜色，几何按需生成）：王国色口径。 */
     public static TerritoryClaim build(SimSnapshot snapshot, Height height, int size, int seaLevel) {
+        return build(snapshot, height, size, seaLevel, null);
+    }
+
+    /**
+     * 按快照里的城宣称整张图，疆域色由 {@code colors} 定（Item 218 图层）。
+     *
+     * <p>{@code colors == null} 走王国色（改前的老口径），此时结果与四参版本逐格一致 ——
+     * 「默认观感不许变」就是靠这一点保证的：填充色与边界色都从同一个 {@code argb} 派生，
+     * 只要这里取到的是 {@code snapshot.polityColor(id)}，画出来就和加图层之前一模一样。</p>
+     *
+     * @param colors 图层取色表（{@link MapLayerColors#of}）；{@code null} = 王国色
+     */
+    public static TerritoryClaim build(SimSnapshot snapshot, Height height, int size, int seaLevel,
+                                       MapLayerColors colors) {
         int grid = size <= 0 ? 0 : (size + CELL - 1) / CELL;
         int[] owners = new int[grid * grid];
         int[] fills = new int[grid * grid];
@@ -184,7 +200,8 @@ public final class TerritoryClaim {
             if (polityId == UNCLAIMED) {
                 continue;
             }
-            int argb = snapshot.polityColor(polityId);
+            // 图层取色（Item 218）：null = 王国色，与加图层之前的读数逐格一致。
+            int argb = colors == null ? snapshot.polityColor(polityId) : colors.colorOf(polityId);
             owners[idx] = polityId;
             baseColors[idx] = argb;
             fills[idx] = fillColor(argb, ALPHA);
