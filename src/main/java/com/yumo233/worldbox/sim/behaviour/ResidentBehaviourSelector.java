@@ -43,6 +43,9 @@ public final class ResidentBehaviourSelector {
             if (!cooldowns.isReady(behaviour, nowTick)) {
                 continue; // 冷却中不进候选集
             }
+            if (ResidentGates.blocked(behaviour, state)) {
+                continue; // 门控挡住的不进候选集
+            }
             candidates.add(behaviour);
         }
         Map<ResidentBehaviour, Double> weights = weightModifiers(state);
