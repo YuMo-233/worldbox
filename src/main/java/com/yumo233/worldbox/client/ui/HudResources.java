@@ -39,8 +39,10 @@ public final class HudResources {
      * hud.css 的 {@code .wb-place .wb-hint} 由 {@code break-all} 改 {@code normal}。
      * v16 = 外交面板加「我的宗主 / 我的附庸」两栏、联盟与停战行池 3 → 8（item 216）。
      * v17 = 这两栏挪到面板最上面（放底部会被 max-height 裁在屏幕外），item 216 云端判据的可见性修正。
+     * v18 = 栏位标签列宽按实测字宽下发（不再写死 40px，`My overlord` 曾被切成 `My overl**`）、
+     * 五栏空着时显示「暂无」占位（item 216 打回）。
      */
-    public static final String UI_VERSION = "17";
+    public static final String UI_VERSION = "18";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

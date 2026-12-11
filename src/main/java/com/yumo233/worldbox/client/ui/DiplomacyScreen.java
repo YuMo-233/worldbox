@@ -2,7 +2,10 @@ package com.yumo233.worldbox.client.ui;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
 import org.slf4j.Logger;
 
@@ -87,6 +90,36 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 上一次打出去的那整行诊断（含几何），没变就不重复打。 */
     private String diagDump = "";
 
+    /** 面板里每个「栏位标签」的 id：诊断行逐个量「渲染宽 vs 允许宽」，判据断言全都不许截断。 */
+    private static final String[] LABEL_IDS = {
+            "label-title", "label-suzerain", "label-vassals", "label-inbox", "label-outbox",
+            "label-alliances", "label-truces", "label-targets", "label-compose",
+            "label-target", "label-kind", "label-note",
+    };
+
+    /** 五栏的空栏占位元素 id（收件箱 / 发件箱 / 联盟 / 停战 / 目标）。 */
+    private static final String[] EMPTY_IDS = {
+            "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
+    };
+
+    /** 这五栏的诊断名，与 {@link #EMPTY_IDS} 同序。 */
+    private static final String[] EMPTY_NAMES = {"inbox", "outbox", "alliance", "truce", "targets"};
+
+    /** 栏位标签的字号：hud.css 里 .wb-key / .wb-subtitle / .wb-title 都是 9px。 */
+    private static final int LABEL_FONT_PX = 9;
+
+    /** 已经下发给 DOM 的标签列宽（按 id 记），没变就不再写内联样式。 */
+    private final Map<String, Integer> labelWidths = new HashMap<>();
+
+    /** 上一次打出去的标签几何 / 空栏读数，没变就不重复打。 */
+    private String labelDump = "";
+    private String emptyDump = "";
+
+    /** 各栏当前行数（空栏占位与诊断行共用）。 */
+    private int diagInbox = 0;
+    private int diagOutbox = 0;
+    private int diagTruces = 0;
+
     /** 上一次下发给 DOM 的视口预算（去抖键 = 视口宽x高），没变就不重写内联样式。 */
     private String budgetApplied = "";
 
@@ -129,8 +162,11 @@ public class DiplomacyScreen extends ApricityScreen {
             }
         }
         applyViewportBudget();
+        applyLabelWidths();
         paint();
         logPanelDiagnostic();
+        logLabelFit();
+        logEmptyColumns();
         dumpHitBoxes();
     }
 
@@ -585,6 +621,18 @@ public class DiplomacyScreen extends ApricityScreen {
         diagSuzerain = suzerainToken;
         diagTargets = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
         diagAlliances = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
+        diagInbox = (int) Arrays.stream(inboxLines).filter(line -> line != null && !line.isEmpty()).count();
+        diagOutbox = (int) Arrays.stream(outboxLines).filter(line -> !line.isEmpty()).count();
+        diagTruces = (int) Arrays.stream(truceLines).filter(line -> !line.isEmpty()).count();
+
+        // 空栏占位「暂无」：哪一栏一行内容都没有就显示占位行，不留一片空白
+        // （item 216 打回：左栏空着看着像没做完）。行高与有内容时一致：
+        // 收件箱/发件箱是 flex 行（CSS 钉 14px 对齐带按钮的真实行），其余是 hint 行。
+        setRow("inbox-empty", diagInbox == 0, "flex");
+        setRow("outbox-empty", diagOutbox == 0, "flex");
+        setRow("alliance-empty", diagAlliances == 0, "block");
+        setRow("truce-empty", diagTruces == 0, "block");
+        setRow("targets-empty", diagTargets == 0, "block");
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
         if (confirming) {
@@ -710,6 +758,161 @@ public class DiplomacyScreen extends ApricityScreen {
     private Element.DOMRect rectOf(String id) {
         Element element = document == null ? null : document.getElementById(id);
         return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /**
+     * 标签列宽按**实测字宽**内联下发，不吃 CSS 里写死的 40px。
+     *
+     * <p>hud.css 的 {@code .wb-key { width: 40px }} 是给短的「目标 / 事项 / 附言」定的；英文
+     * {@code My overlord} 在 9px 下要 ~51px，40px 的列只会把它切成 {@code My overl**}（item 216
+     * 打回的第一处）。这里对每个 {@code .wb-key} 单独取「这句标签实际要多宽」，四舍五入 +1 写进内联
+     * {@code width}：标签永远完整，短标签也不会被无故拉宽。</p>
+     *
+     * <p>副标题与标题（{@code .wb-subtitle} / {@code .wb-title}）不写死宽度、按内容自适应，所以不下发；
+     * 它们是否被裁由 {@link #logLabelFit()} 量出来断言。</p>
+     *
+     * <p>只在宽度变了才写：写内联样式会作废样式缓存、下一个 tick 重排。</p>
+     */
+    private void applyLabelWidths() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        for (String id : LABEL_IDS) {
+            Element element = document.getElementById(id);
+            if (element == null || !isKeyLabel(element)) {
+                continue;
+            }
+            String content = element.getTextContent();
+            int width = (int) Math.ceil(SetupPresets.textWidth(content, LABEL_FONT_PX)) + 1;
+            Integer applied = labelWidths.get(id);
+            if (applied != null && applied == width) {
+                continue;
+            }
+            labelWidths.put(id, width);
+            element.setInlineStyleProperty("width", width + "px");
+        }
+    }
+
+    private static boolean isKeyLabel(Element element) {
+        String className = element.getClassName();
+        return className != null && className.contains("wb-key");
+    }
+
+    /**
+     * 每个栏位标签一行几何读数，给云端判据断言「没被截断」：
+     * {@code [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=52.0 截断=no 文本=My overlord}。
+     *
+     * <p><b>为什么不拿「文本里出现过 My overlord」当判据</b>：文本一直在 DOM 里，被省略号切成
+     * {@code My overl**} 时它也照样「出现过」。这里量的是<b>这句字要多宽</b>（与 AUI 同一条尺子，
+     * 见 {@link SetupPresets#textWidth}）与<b>布局实际给了多宽</b>（元素的 bounding rect），
+     * 前者大于后者就是被裁，跟语言无关。（打回的那一版：渲染宽≈51、允许宽=40 → 截断=yes。）</p>
+     */
+    private void logLabelFit() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (String id : LABEL_IDS) {
+            Element element = document.getElementById(id);
+            if (element == null) {
+                out.append("[diplo-label] 栏位=").append(id)
+                        .append(" 渲染宽=- 允许宽=- 截断=yes 文本=(元素缺失)").append('\n');
+                continue;
+            }
+            Element.DOMRect rect = element.getBoundingClientRect();
+            String content = element.getTextContent() == null ? "" : element.getTextContent();
+            double need = labelNeedWidth(element, content);
+            double box = rect == null ? 0 : rect.width;
+            boolean clipped = rect == null || need > box + 0.5;
+            out.append("[diplo-label] 栏位=").append(id)
+                    .append(" 渲染宽=").append(oneDecimal(need))
+                    .append(" 允许宽=").append(oneDecimal(box))
+                    .append(" 截断=").append(clipped ? "yes" : "no")
+                    .append(" 文本=").append(content)
+                    .append('\n');
+        }
+        String dump = out.toString().stripTrailing();
+        if (dump.equals(labelDump)) {
+            return;
+        }
+        labelDump = dump;
+        for (String line : dump.split("\n")) {
+            LOGGER.info(line);
+        }
+    }
+
+    /** 这句标签实际要多宽。粗体标题比正体宽，按正体量会低估，这里补 6%（宁可误判也不敢漏判）。 */
+    private static double labelNeedWidth(Element element, String content) {
+        double width = SetupPresets.textWidth(content, LABEL_FONT_PX);
+        String className = element.getClassName();
+        if (className != null && className.contains("wb-title")) {
+            width *= 1.06;
+        }
+        return width;
+    }
+
+    /**
+     * 每一栏一行读数，给云端判据断言「空栏有占位」：
+     * {@code [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=86 行高=14 屏高=240 盒=16,172,822,28}。
+     *
+     * <p>有内容的栏只报 {@code 行数}；空栏额外报「占位行在屏幕上的位置」与盒（**物理像素**，
+     * 已乘 guiScale），判据拿 {@code y + 行高 <= 屏高} 断言占位行在屏幕内，再把盒从面板帧里裁出来
+     * 断言那块**不是纯背景色**（占位字真的画出来了，不是只在日志里写了「暂无」）。</p>
+     */
+    private void logEmptyColumns() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        Size size = document.getViewportSize();
+        int screenHeight = size == null ? 0 : (int) Math.round(size.height());
+        double scale = guiScale();
+        int[] rows = {diagInbox, diagOutbox, diagAlliances, diagTruces, diagTargets};
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < EMPTY_NAMES.length; i++) {
+            out.append("[diplo-col] 栏=").append(EMPTY_NAMES[i]).append(" 行数=").append(rows[i]);
+            if (rows[i] != 0) {
+                out.append('\n');
+                continue;
+            }
+            Element.DOMRect rect = rectOf(EMPTY_IDS[i]);
+            if (rect == null) {
+                out.append(" 空栏=缺失 盒=missing").append('\n');
+                continue;
+            }
+            int boxX = (int) Math.round(rect.x * scale);
+            int boxY = (int) Math.round(rect.y * scale);
+            int boxW = (int) Math.round(rect.width * scale);
+            int boxH = (int) Math.round(Math.max(1, rect.height) * scale);
+            out.append(" 空栏=暂无")
+                    .append(" y=").append((int) Math.round(rect.y))
+                    .append(" 行高=").append((int) Math.round(rect.height))
+                    .append(" 屏高=").append(screenHeight)
+                    .append(" 盒=").append(boxX).append(',').append(boxY)
+                    .append(',').append(boxW).append(',').append(boxH)
+                    .append('\n');
+        }
+        String dump = out.toString().stripTrailing();
+        if (dump.equals(emptyDump)) {
+            return;
+        }
+        emptyDump = dump;
+        for (String line : dump.split("\n")) {
+            LOGGER.info(line);
+        }
+    }
+
+    /** GUI 缩放（GUI 逻辑 px → 窗口物理 px），云端裁像素要用。 */
+    private static double guiScale() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getWindow() == null) {
+            return 1.0;
+        }
+        double scale = minecraft.getWindow().getGuiScale();
+        return scale > 0 ? scale : 1.0;
+    }
+
+    private static String oneDecimal(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /** 诊断行里的附庸名字串：「暂无」那一行不算附庸，只报真名字。 */
