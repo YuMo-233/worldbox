@@ -390,13 +390,14 @@ if [ "$CELLN" -ge 1 ] 2>/dev/null; then
 else
   note "FAIL A 能力按钮命中框不足（实得 $CELLN，期望 ≥ 1）"
 fi
-# 拍 ① 之前把机位压低贴近城：俯瞰段的俯仰被锁成垂直下看，站太高（130）时整帧只剩大片平色，
-# 上一跑 unique=747 被判「像黑帧」。压到 64 能看到方块与城的细部，颜色种类够（只动机位，不动面板）。
-if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
-  srv "/execute as @a at @s run tp @s $CITY_X 64 $CITY_Z 90 90" >/dev/null
-  sleep 3
-  note "  ① 机位压到 ($CITY_X,64,$CITY_Z) 垂直下看（颜色种类够不着 800 就判黑帧）"
-fi
+# ① 图画在**近景段**拍：完整面板的断言在俯瞰段跑（上面那几行），但俯瞰段画面是正交平色
+# （上一跑 unique=612 被判「像黑帧」），拍不出可看的证据。近景段有透视细节，且这才是主人要看的
+# 3D 快捷栏形态；B 段对照（deop）紧接着在同一机位拍，两张仍然是同机位一对。
+cli '/worldbox view force near' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq '视角段=NEAR' && break
+  sleep 1
+done
 shot "god-panel-allowed"
 A_RECT=$(client_log | grep -a "上帝面板 来源=AUI" | tail -1 | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
 note "  A 段根矩形：$A_RECT"
@@ -428,6 +429,12 @@ srv "/execute as @a at @s run tp @s $CITY_X 120 $CITY_Z 0 90"
 sleep 2
 srv '/op Alex'
 sleep 1
+# C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
+cli '/worldbox view force overview' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
+  sleep 1
+done
 GOD_C=$(god_info)
 note "  C 段面板读数：$GOD_C"
 tap_elem "cat-disaster" "灾害 tab"
