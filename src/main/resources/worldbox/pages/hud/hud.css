@@ -150,6 +150,20 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
+/* 外交面板里的提示/联盟行必须在框内折行，不能靠省略号把字吃掉。
+   基类 .wb-hint 是 nowrap + ellipsis（hud.css:144），一行装不下就截断 —— 联盟行成员一多
+   就变成「名称 Lv3 成员…」，提示语也会顶出面板右缘。这里按 .wb-place .wb-hint 的同一套
+   断行参数覆写（normal 断词、无断点超长词仍按字符紧急断，见 style/Text.java wrapHardLine）。
+   宽度由 flex 列容器（.wb-diplo / .wb-diplo-col）的 stretch 给出，故只需放开 nowrap。 */
+.wb-diplo .wb-hint {
+    white-space: normal;
+    word-break: normal;
+    overflow: hidden;
+    text-overflow: clip;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
 .wb-row {
     display: flex;
     flex-direction: row;

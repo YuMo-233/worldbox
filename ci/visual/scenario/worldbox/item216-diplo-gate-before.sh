@@ -14,8 +14,12 @@
 #   ⑤ 上一版的列宽按真实值喂：写死 40px、`label-inbox` 实测要 101.0px → `截断=yes`，
 #      其余全部合规 —— 这一例只该被标签完整性判红；
 #   ⑥ 其余全对，只把 `附庸文本` 喂成空 —— 只该被「附庸行真的有字」判红。
+#   ⑦ 其余全对，只把 `[diplo-hint]` / `[diplo-alliance]` 喂成改前的 `.wb-hint` 形态
+#      （`nowrap` + `ellipsis` + `flex:0 0 auto`）：长提示按内容宽撑开、右缘顶出面板右缘
+#      （越界=yes），联盟行一行装不下却只渲染 1 行（截断=yes）—— 只该被新加的那两条判红。
+#      这条是「新断言不是空转」的正经对照：同一份判据喂改前形态必须红。
 #
-# 断言：上面五种输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
+# 断言：上面这些输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
 # 任何一种是 GREEN，就说明判据放水了，本脚本自己也判红。
 set +e
 
@@ -101,6 +105,24 @@ emit_cols() {
     '[Render thread/INFO] [worldbox]: [diplo-col] 栏=targets 行数=5'
 }
 
+# 合规的提示行 / 联盟行读数（改后形态：提示不越界、联盟行折了行没被省略号吃）。
+# 只给「只让某一条红」的对照用，免得那些 case 因为缺 hint 行而多红、失去精确性。
+emit_hints_ok() {
+  printf '%s\n' \
+    '[Render thread/INFO] [worldbox]: [diplo-hint] 名=#hint0 渲染宽=120.0 允许宽=192.5 提示右缘=200.5 面板右缘=411.0 越界=no 行数=1 该折行数=1 最宽行=120.0 截断=no 文本=点上面某个国家就能填进输入框' \
+    '[Render thread/INFO] [worldbox]: [diplo-hint] 名=#hint1 渲染宽=300.0 允许宽=393.0 提示右缘=401.0 面板右缘=411.0 越界=no 行数=2 该折行数=2 最宽行=190.0 截断=no 文本=按钮会发一封解除附庸信对方接受就和平散伙不打仗不掉声望' \
+    '[Render thread/INFO] [worldbox]: [diplo-alliance] 行=alliance-line-0 渲染宽=280.0 允许宽=192.5 行数=2 该折行数=2 最宽行=180.0 截断=no 文本=乙国 Lv3 成员 丙国 丁国'
+}
+
+# 改前形态的提示行 / 联盟行读数：.wb-hint 是 nowrap + ellipsis + flex:0 0 auto。
+#   - 长提示按内容宽撑开，右缘顶出面板右缘 → 越界=yes；
+#   - 联盟行一行装不下却只画 1 行 → 截断=yes（被省略号吃了）。
+emit_hints_before() {
+  printf '%s\n' \
+    '[Render thread/INFO] [worldbox]: [diplo-hint] 名=#hint1 渲染宽=520.0 允许宽=520.0 提示右缘=560.0 面板右缘=411.0 越界=yes 行数=1 该折行数=3 最宽行=520.0 截断=yes 文本=按钮会发一封解除附庸信对方接受就和平散伙不打仗不掉声望' \
+    '[Render thread/INFO] [worldbox]: [diplo-alliance] 行=alliance-line-0 渲染宽=280.0 允许宽=192.5 行数=1 该折行数=2 最宽行=280.0 截断=yes 文本=乙国 Lv3 成员 丙国 丁国'
+}
+
 # 一张合规的 [diplo-panel]（附庸块有文本），供「只让某一条红」的对照用。
 # 文本里的空格换成下划线：诊断行是空格分隔的，判据按 [^ ]* 抓这个字段。
 emit_panel() { # <ok|empty>
@@ -111,7 +133,7 @@ emit_panel() { # <ok|empty>
   printf '%s\n' "[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=180 附庸行高=11 宗主行y=160 宗主行高=11 附庸文本=$text 屏高=240"
 }
 
-run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-label-cut|only-vassal-text>
+run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-label-cut|only-vassal-text|only-hint-before>
   local label="$1" kind="$2" rc verdict
   : >"$WORK/client.log"
   case "$kind" in
@@ -133,12 +155,21 @@ run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-
       # 上一版的列宽按真实值喂进来，其余全部合规 —— 这一例必须**只**被标签完整性那条判红。
       emit_panel ok >"$WORK/client.log"
       emit_labels cut >>"$WORK/client.log"
-      emit_cols >>"$WORK/client.log" ;;
+      emit_cols >>"$WORK/client.log"
+      emit_hints_ok >>"$WORK/client.log" ;;
     only-vassal-text)
       # 其余全部合规，只把「附庸文本」喂成空行 —— 必须只被「附庸行真的有字」那条判红。
       emit_panel empty >"$WORK/client.log"
       emit_labels fit >>"$WORK/client.log"
-      emit_cols >>"$WORK/client.log" ;;
+      emit_cols >>"$WORK/client.log"
+      emit_hints_ok >>"$WORK/client.log" ;;
+    only-hint-before)
+      # 其余全部合规，只把提示行/联盟行喂成**改前形态**（nowrap 撑宽 + 省略号吃掉）
+      # —— 必须只被新的「提示右缘 <= 面板右缘 / 联盟行不被截断」那两条判红。
+      emit_panel ok >"$WORK/client.log"
+      emit_labels fit >>"$WORK/client.log"
+      emit_cols >>"$WORK/client.log"
+      emit_hints_before >>"$WORK/client.log" ;;
   esac
   note "--- 对照 $label ---"
   VB_OUT_DIR="$WORK" VB_SHOT_DIR="$WORK/shots" VB_RUN_LOG="$WORK/client.log" \
@@ -161,6 +192,7 @@ run_case "③ 数据都对但附庸栏被裁在屏幕外" clipped
 run_case "④ 上一版 b77beb9 全部产物（没有标签几何、没有空栏读数、没有附庸文本）" old-all
 run_case "⑤ 上一版真实列宽：40px 切掉 label-inbox 那行标签" only-label-cut
 run_case "⑥ 附庸块是空壳：其余全对，只把附庸行喂成空" only-vassal-text
+run_case "⑦ 改前 .wb-hint 形态：提示顶出面板右缘 + 联盟行被省略号吃" only-hint-before
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN

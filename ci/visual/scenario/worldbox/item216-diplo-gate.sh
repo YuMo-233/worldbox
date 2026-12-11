@@ -19,6 +19,13 @@
 #       断言：行数为 0 的栏必须带「空栏=暂无」（主人打回的「空栏整片空白」），
 #       并且占位行 y > 0、y + 行高 <= 屏高（在屏幕内），盒里还得真的画出了字（见第三段）。
 #
+#         [diplo-hint] 名= 渲染宽= 允许宽= 提示右缘= 面板右缘= 越界=yes|no 行数= 该折行数= 最宽行= 截断=yes|no 文本=
+#         [diplo-alliance] 行= 渲染宽= 允许宽= 行数= 该折行数= 最宽行= 截断=yes|no 文本=
+#       断言：提示行 越界=no（右缘 <= 面板右缘）、截断=no；联盟行 截断=no。
+#       截断的定义：一行装不下（渲染宽 > 允许宽）而 AUI 只渲染了 1 行（行数<=1）——
+#       行数是问 AUI 自己（Text.wrap）拿的真实渲染行数，不是自己按宽度估的，
+#       所以 white-space:nowrap 的省略号截断能被抓出来（改前红、改后绿）。
+#
 #   二、像素读数（外交面板矩形区域）——同机位「面板关 / 面板开」两帧差分：
 #         changed_ratio >= 0.35、mean_abs >= 8.0
 #       证明面板真的画进那块矩形了、不是一片空白。框由场景脚本当场量（DOM.getBoxModel
@@ -158,6 +165,70 @@ else
       bad "$label 被截断（渲染宽=${NEED:-空} > 允许宽=${BOX:-空}，截断=${CUT:-空}）"
     fi
   done
+fi
+
+# ---------------------------------------------------------------- 一·五·二、提示行 / 联盟行不许溢出、不许被省略号吃
+
+# 两件事，都只看读数：
+#   1) 提示行（.wb-hint）的**右缘**不得超过面板右缘 —— 基类 .wb-hint 是 flex:0 0 auto，
+#      盒子按内容宽撑开，长句会把右缘顶出面板（越界=yes）。
+#   2) 联盟行（alliance-line-N）不许被省略号截断 —— 一行装不下（渲染宽 > 允许宽）
+#      而 AUI 又只渲染了 1 行（行数<=1），就是被 ellipsis 吃了（截断=yes）。
+note
+note "== 提示行右缘 <= 面板右缘 / 联盟行不被省略号截断 =="
+
+HINT_LOG=$(grep -a '\[diplo-hint\]' "$CLIENT_LOG" 2>/dev/null)
+if [ -z "$HINT_LOG" ]; then
+  bad "日志里没有 [diplo-hint] 读数（提示行溢出无从断言）"
+else
+  hint_seen=0
+  while IFS= read -r one; do
+    [ -n "$one" ] || continue
+    hint_seen=$((hint_seen + 1))
+    name=$(printf '%s' "$one" | sed -n 's/.*名=\([^ ]*\).*/\1/p')
+    need=$(printf '%s' "$one" | sed -n 's/.*渲染宽=\([^ ]*\).*/\1/p')
+    box=$(printf '%s' "$one" | sed -n 's/.*允许宽=\([^ ]*\).*/\1/p')
+    hright=$(printf '%s' "$one" | sed -n 's/.*提示右缘=\([^ ]*\).*/\1/p')
+    pright=$(printf '%s' "$one" | sed -n 's/.*面板右缘=\([^ ]*\).*/\1/p')
+    over=$(printf '%s' "$one" | sed -n 's/.*越界=\([^ ]*\).*/\1/p')
+    cut=$(printf '%s' "$one" | sed -n 's/.*截断=\([^ ]*\).*/\1/p')
+    if [ "$over" = "no" ]; then
+      note "  ok 提示 $name 未越界（提示右缘=$hright <= 面板右缘=$pright）"
+    else
+      bad "提示 $name 顶出面板右缘（提示右缘=${hright:-空} > 面板右缘=${pright:-空}，越界=${over:-空}）"
+    fi
+    if [ "$cut" = "no" ]; then
+      note "  ok 提示 $name 未被截断（渲染宽=$need 允许宽=$box）"
+    else
+      bad "提示 $name 被截断（渲染宽=${need:-空} > 允许宽=${box:-空}，截断=${cut:-空}）"
+    fi
+  done <<EOF
+$HINT_LOG
+EOF
+  [ "$hint_seen" -gt 0 ] || bad "日志里 [diplo-hint] 一条都没解析出来（格式变了？）"
+fi
+
+ALLIANCE_LOG=$(grep -a '\[diplo-alliance\]' "$CLIENT_LOG" 2>/dev/null)
+if [ -z "$ALLIANCE_LOG" ]; then
+  bad "日志里没有 [diplo-alliance] 读数（联盟行截断无从断言）"
+else
+  alliance_seen=0
+  while IFS= read -r one; do
+    [ -n "$one" ] || continue
+    alliance_seen=$((alliance_seen + 1))
+    row=$(printf '%s' "$one" | sed -n 's/.*行=\([^ ]*\).*/\1/p')
+    need=$(printf '%s' "$one" | sed -n 's/.*渲染宽=\([^ ]*\).*/\1/p')
+    box=$(printf '%s' "$one" | sed -n 's/.*允许宽=\([^ ]*\).*/\1/p')
+    cut=$(printf '%s' "$one" | sed -n 's/.*截断=\([^ ]*\).*/\1/p')
+    if [ "$cut" = "no" ]; then
+      note "  ok 联盟行 $row 未被省略号截断（渲染宽=$need 允许宽=$box）"
+    else
+      bad "联盟行 $row 被省略号截断（渲染宽=${need:-空} > 允许宽=${box:-空}，截断=${cut:-空}）"
+    fi
+  done <<EOF
+$ALLIANCE_LOG
+EOF
+  [ "$alliance_seen" -gt 0 ] || bad "日志里 [diplo-alliance] 一条都没解析出来（格式变了？）"
 fi
 
 # ---------------------------------------------------------------- 一·六、空栏占位

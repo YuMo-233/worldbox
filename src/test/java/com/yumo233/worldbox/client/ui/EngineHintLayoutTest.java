@@ -106,4 +106,29 @@ class EngineHintLayoutTest {
             assertTrue(hint.y() >= 0 && hint.bottom() <= guiHeight, where + "：提示框纵向越界 " + hint);
         }
     }
+
+    /** 假字体：每个字符 6px（ASCII 与 CJK 同宽，够测折行边界）。 */
+    private static final java.util.function.ToIntFunction<String> SIX_PX_PER_CHAR = s -> s.length() * 6;
+
+    @Test
+    @DisplayName("提示折行走通用工具：宽度口径 = 面板内容宽，超宽才折、装得下不折")
+    void hintLinesUseSharedTextFit() {
+        // 427 视口 → 提示宽 306px = 51 字/行（6px/字）
+        assertEquals(306, EngineHintLayout.hintWidth(427));
+        String shortText = "按 F 确认落点";
+        assertEquals(1, EngineHintLayout.hintLines(shortText, 427, SIX_PX_PER_CHAR).size(),
+                "短提示装得下，不该折行");
+        assertFalse(EngineHintLayout.hintNeedsWrap(shortText, 427, SIX_PX_PER_CHAR));
+
+        String longText = "落点 (444, 444)：点「确定」在这里建部落，点「取消」换个地方，按住 Shift 可以微调";
+        assertTrue(EngineHintLayout.hintNeedsWrap(longText, 427, SIX_PX_PER_CHAR), "长提示必须折行");
+        java.util.List<String> lines = EngineHintLayout.hintLines(longText, 427, SIX_PX_PER_CHAR);
+        assertTrue(lines.size() > 1);
+        for (String line : lines) {
+            assertTrue(SIX_PX_PER_CHAR.applyAsInt(line) <= EngineHintLayout.hintWidth(427),
+                    "折出来的行超面板内容宽：" + line);
+        }
+        assertEquals(longText.replace(" ", ""),
+                String.join("", lines).replace(" ", ""), "折行不该丢字");
+    }
 }
