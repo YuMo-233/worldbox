@@ -477,7 +477,7 @@ public final class NameplateTextLayout {
 
         /** 本帧有没有展开名单。 */
         public boolean showsAllyList() {
-            return allyList != null && allyList.height() > 0 && allyList.rows() + allyList.more() > 0;
+            return allyList != null && allyList.height() > 0;
         }
 
         /** 牌面像素宽（渲染器喂进来的那块牌的宽度口径），设备像素 ↔ 牌面像素换算用。 */
@@ -880,10 +880,13 @@ public final class NameplateTextLayout {
         // Item 220 的名单面板：只由「+N 角标 + 屏幕尺寸 + 名字最长宽度」算，与飘带几何无关。
         // 角标格按名单自己的行数推（见 allyListBadge），吃的是同一套块几何函数。
         int allyTotal = entry.allyTotal() > 0 ? entry.allyTotal() : entry.allyCount();
-        AllyListRects allyListRects = allyListLayout(
-                entry.allyListLines() > 0 ? allyListBadge(entry, allyTotal, u, scale) : new Rect(0, 0, 0),
-                entry.allyListLines(), entry.allyListMore(), entry.allyListNameFontPx(),
-                fontDev, screenWidth, screenHeight);
+        // 没展开就交一块空版面（height = 0，showsAllyList() = false）：绝不留下一块「零行却有尺寸」的
+        // 面板，那样 GUI 层会画一块空底、判据也会把它当「名单画出来了」。
+        AllyListRects allyListRects = entry.allyListLines() > 0
+                ? allyListLayout(allyListBadge(entry, allyTotal, u, scale),
+                        entry.allyListLines(), entry.allyListMore(), entry.allyListNameFontPx(),
+                        fontDev, screenWidth, screenHeight)
+                : EMPTY_ALLY_LIST;
 
         return new Layout(left, top, width, height, entry.plateWidthPixels(), scale, fontDev,
                 textColor(entry.color(), entry.alpha()),
