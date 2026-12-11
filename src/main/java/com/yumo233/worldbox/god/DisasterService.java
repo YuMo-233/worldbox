@@ -228,13 +228,15 @@ public final class DisasterService {
             // 烧掉的木料让地表矮了一格：高度图得重发
             SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
         }
-        DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
         GameSavedData.get(server).markDisastersDirty();
         if (ignited == 0) {
             return fail(String.format(Locale.ROOT,
                     "落点 (%d,%d) 半径 %d 里没有能烧的地表（整片是水 / 悬空 / 已被水隔开）",
                     centerX, centerZ, radius));
         }
+        // 画面：受影响区域的地表成片换成焦黑料（Item 217）。放在 ignited 判空之后 ——
+        // 一把没点着的火不该在画面上留下痕迹。
+        DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
                         + "地表焦黑 %d 格（%s）",
