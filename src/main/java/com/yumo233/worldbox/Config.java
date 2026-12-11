@@ -165,6 +165,44 @@ public class Config {
                     "Minimum nameplate opacity (default 0.25, range 0.05-1.0; 1.0 disables fading).")
             .defineInRange("nameplateFadeMinAlpha", 0.25, 0.05, 1.0);
 
+    // ---- 居民行为层 IDLE 防站桩（ADR 0023 决定第 3 节）----
+    // 无目标时必须自己动起来：低频随机位移 + 随机转身。间隔都是 tick 数，做成上下沿随机取。
+    // 总口径：改大更静止、改小更躁动。关掉位移（把位移间隔拉到很大）时转身仍然生效。
+    public static final ModConfigSpec.IntValue IDLE_MOVE_INTERVAL_MIN = BUILDER
+            .comment("IDLE 随机位移的最短间隔（tick），默认 60（3 秒）。范围 1 ~ 12000。",
+                    "IDLE 时每隔一段随机时间挑一个附近的小目标点走过去（几格内、不寻路、失败即放弃）。",
+                    "改大更静止、改小更躁动；把上下沿都拉到很大等于关掉位移（转身仍生效）。",
+                    "Minimum interval between idle random steps, in ticks (default 60 = 3s, range 1-12000).",
+                    "Larger = calmer, smaller = fidgetier; pushing both bounds very high disables stepping (turning still works).")
+            .defineInRange("residentIdle.moveIntervalMinTicks", 60, 1, 12000);
+
+    public static final ModConfigSpec.IntValue IDLE_MOVE_INTERVAL_MAX = BUILDER
+            .comment("IDLE 随机位移的最长间隔（tick），默认 160（8 秒）。范围 1 ~ 12000，且不小于最短间隔。",
+                    "实际间隔在 [最短, 最长] 之间按居民确定性随机取。",
+                    "Maximum interval between idle random steps, in ticks (default 160 = 8s, range 1-12000).")
+            .defineInRange("residentIdle.moveIntervalMaxTicks", 160, 1, 12000);
+
+    public static final ModConfigSpec.IntValue IDLE_MOVE_MAX_DISTANCE = BUILDER
+            .comment("IDLE 随机位移的最大距离（格），默认 4。范围 1 ~ 32。",
+                    "只在这么近的范围内挑目标点，不做寻路；走不到就放弃，等下一个间隔。",
+                    "改大：一次挪得更远、更活；改小：只挪一点点。",
+                    "Max distance of an idle random step, in blocks (default 4, range 1-32). No pathfinding; give up if blocked.")
+            .defineInRange("residentIdle.moveMaxDistance", 4, 1, 32);
+
+    public static final ModConfigSpec.IntValue IDLE_TURN_INTERVAL_MIN = BUILDER
+            .comment("IDLE 随机转身的最短间隔（tick），默认 80（4 秒）。范围 1 ~ 12000。",
+                    "IDLE 期间随机改变朝向，不依赖移动——这是「不直愣」的直接解法。",
+                    "改大更少转头、改小更频繁转头；关掉位移时这条仍然生效。",
+                    "Minimum interval between idle random turns, in ticks (default 80 = 4s, range 1-12000).",
+                    "Turning does not depend on moving; it still works when stepping is disabled.")
+            .defineInRange("residentIdle.turnIntervalMinTicks", 80, 1, 12000);
+
+    public static final ModConfigSpec.IntValue IDLE_TURN_INTERVAL_MAX = BUILDER
+            .comment("IDLE 随机转身的最长间隔（tick），默认 200（10 秒）。范围 1 ~ 12000，且不小于最短间隔。",
+                    "实际间隔在 [最短, 最长] 之间按居民确定性随机取。",
+                    "Maximum interval between idle random turns, in ticks (default 200 = 10s, range 1-12000).")
+            .defineInRange("residentIdle.turnIntervalMaxTicks", 200, 1, 12000);
+
     static final ModConfigSpec SPEC = BUILDER.build();
 
     // ---- 客户端（只管画面，服务端不读）----
