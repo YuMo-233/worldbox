@@ -264,10 +264,18 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
     @Override
     public void setSimDestination(double x, double z,
                                   java.util.List<SimPathGrid.Point> path, double speed) {
-        // 空路径 = IDLE 微动：走两点直线，不建搜索结构（ADR 0025 决定第 2 条）。
-        java.util.List<SimPathGrid.Point> points = path.isEmpty()
-                ? SimPathFollower.straightLine(this.getX(), this.getZ(), x, z)
-                : path;
+        java.util.List<SimPathGrid.Point> points;
+        if (path.size() <= 1) {
+            // 空路径（IDLE 微动）或「已经在目标格里」：走两点直线，不建搜索结构
+            // （ADR 0025 决定第 2 条）。也顺手把终点落到精确坐标，而不是格心。
+            points = SimPathFollower.straightLine(this.getX(), this.getZ(), x, z);
+        } else {
+            // 网格路径的首点是出发格的格心，先把「实体此刻的精确位置」接上去，
+            // 免得第一拍被拽回格心（ADR 0025 决定第 1 条：连续推进、不瞬移）。
+            points = new java.util.ArrayList<>(path.size() + 1);
+            points.add(new SimPathGrid.Point(this.getX(), this.getZ()));
+            points.addAll(path);
+        }
         this.follower = new SimPathFollower(points, BASE_BLOCKS_PER_TICK * speed);
     }
 
