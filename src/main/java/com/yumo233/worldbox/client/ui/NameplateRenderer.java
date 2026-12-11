@@ -1216,12 +1216,14 @@ public final class NameplateRenderer {
      *
      * <p>格式（{@code [allylist]} 开头，一行到底）：</p>
      * <pre>
-     * [allylist] 展开=开 牌=#1 角标x,y,s 行数=3 首行=国#6 末行=国#8 行高=13 首行y=612 末行y=638
-     *   名单=国#6,国#7,国#8 盟友数=7 N=2 还有=0 名单矩形=x,y,w,h 屏=1536x864 来源=mouse|probe
+     * [allylist] 展开=开 牌=#1 角标=x,y,s 行数=20 条数=21 首行=A 末行=T 行高=26
+     *   首行y=612 末行y=638 屏高=864 名单=A,B,... 盟友数=34 N=29 还有=9
+     *   名单矩形=x,y,w,h 屏=1536x864 来源=mouse|probe
      * </pre>
      *
-     * <p>「行数」是<b>名字行</b>（不含「还有 M 个」那一行）；「首行y / 末行y + 行高」是判据的可见性
-     * 断言（{@code 首行y > 0 且 末行y + 行高 ≤ 屏高}）—— 数据有 ≠ 玩家看得见。</p>
+     * <p>「行数」= 名字行数（不含「还有 M 个」那一行）；「条数」= 面板里一共几行（含那一行）。
+     * 「首行y / 末行y / 行高 / 屏高」是判据的<b>可见性</b>断言
+     * （{@code 末行y > 0 且 末行y + 行高 ≤ 屏高}）—— 数据有 ≠ 玩家看得见。</p>
      */
     static void announceAllyList(List<NameplateTextLayout.Entry> overlay) {
         long now = System.nanoTime();
@@ -1261,22 +1263,22 @@ public final class NameplateRenderer {
             NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(entry,
                     entry.allyTotal(), u, scale);
             return String.format(java.util.Locale.ROOT,
-                    "[allylist] 展开=开 牌=#%d 角标=%d,%d,%d 行数=%d 首行=%s 末行=%s 行高=%d"
-                            + " 首行y=%d 末行y=%d 名单=%s 盟友数=%d N=%d 还有=%d"
+                    "[allylist] 展开=开 牌=#%d 角标=%d,%d,%d 行数=%d 条数=%d 首行=%s 末行=%s"
+                            + " 行高=%d 首行y=%d 末行y=%d 屏高=%d 名单=%s 盟友数=%d N=%d 还有=%d"
                             + " 名单矩形=%d,%d,%d,%d 屏=%dx%d 来源=%s",
-                    i, badge.x(), badge.y(), badge.size(), list.rows(), entry.allyListRows().isEmpty()
-                            ? "-" : entry.allyListRows().get(0).name(),
+                    i, badge.x(), badge.y(), badge.size(), list.rows(), list.rows() + (list.more() > 0 ? 1 : 0),
+                    entry.allyListRows().isEmpty() ? "-" : entry.allyListRows().get(0).name(),
                     entry.allyListRows().isEmpty() ? "-"
                             : entry.allyListRows().get(entry.allyListRows().size() - 1).name(),
-                    list.rowHeight(), list.firstRowY(), list.lastRowY(), namesOf(entry),
+                    list.rowHeight(), list.firstRowY(), list.lastRowY(), screenHeight, namesOf(entry),
                     entry.allyTotal(), NameplateTextLayout.allyListCollapsed(entry.allyTotal()),
                     list.more(), list.x(), list.y(), list.width(), list.height(),
                     screenWidth, screenHeight, source);
         }
         return String.format(java.util.Locale.ROOT,
-                "[allylist] 展开=关 牌=- 角标=- 行数=0 首行=- 末行=- 行高=0 首行y=- 末行y=- 名单=-"
-                        + " 盟友数=- N=- 还有=0 名单矩形=- 屏=%dx%d 来源=%s",
-                screenWidth, screenHeight, source);
+                "[allylist] 展开=关 牌=- 角标=- 行数=0 条数=0 首行=- 末行=- 行高=0 首行y=- 末行y=-"
+                        + " 屏高=%d 名单=- 盟友数=- N=- 还有=0 名单矩形=- 屏=%dx%d 来源=%s",
+                screenHeight, screenWidth, screenHeight, source);
     }
 
     private static String namesOf(NameplateTextLayout.Entry entry) {
