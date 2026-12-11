@@ -226,16 +226,25 @@ join_by_ui() { # port label addr
 
 # ── 诊断行 ──────────────────────────────────────────────────────────────
 diag_raw() { diag_tail | sed -E 's/^.*worldbox 名牌诊断: //'; }
-allylist_raw() { # 最后一条 [allylist] 诊断
-    grep -a '\[allylist\]' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/'
+# 只认「完整诊断行」（带 展开=…）。日志里还有一种 [allylist] 靶子=… 的回显行，
+# 两者都含 [allylist]；按关键字抓会把回显行当成诊断行喂给判据，判据就读不到 展开/来源。
+allylist_raw() { # 最后一条 [allylist] 完整诊断
+    grep -a '\[allylist\]' "$A_LOG" 2>/dev/null | grep -a '展开=' | tail -1 \
+        | sed -E 's/^.*\[allylist\]/[allylist]/'
 }
 record_diag() { # 名字
     local name=$1 line list
     line=$(diag_raw)
     if [ -z "$line" ]; then echo "  【警】$name 没有诊断行" >&2; return 1; fi
     printf '%s\t%s\n' "$name" "$line" >>"$DIAG_TSV"
-    # [allylist] 那行单独抓一次：判据读的是它，不是名牌诊断行
+    # [allylist] 那行单独抓一次：判据读的是它，不是名牌诊断行。
+    # 那次日志行是节流发的（5 秒一条），首帧可能刚好卡在两次之间 ⇒ 等一小会儿再抓。
+    local waited=0
     list=$(allylist_raw)
+    while [ -z "$list" ] && [ "$waited" -lt 15 ]; do
+        sleep 3; waited=$((waited + 3))
+        list=$(allylist_raw)
+    done
     if [ -n "$list" ]; then
         printf '%s\t%s\n' "$name" "$list" >>"$DIAG_TSV"
         note "  名单行[$name]：$(printf '%s' "$list" | head -c 400)"
@@ -669,7 +678,7 @@ step "12 怼 +N 角标 + 拍 02-open"
 # 怎么找到角标：折叠帧的诊断行现在**直接报角标矩形**（`角标=x,y,s`，取折叠态那块牌算，
 # 正是 pickAllyBadge 判命中的同一份几何），所以直接读它、怼中心即可，不用复算几何。
 # 万一改前产物没有这行（没有 [allylist] 诊断行），退回「盟友格位末格右沿 + 半格」的估算。
-BADGE_FOLD=$(badge_of "$(grep -aF '01-folds' "$DIAG_TSV" | head -1 | cut -f2- | sed -E 's/^.*\[allylist\]/[allylist]/')")
+BADGE_FOLD=$(badge_of "$(grep -aF '01-folds' "$DIAG_TSV" | grep -aF '[allylist]' | head -1 | cut -f2-)")
 note "  折叠帧角标读数：${BADGE_FOLD:-（诊断行没报角标）}"
 if [ -n "$BADGE_FOLD" ]; then
     set -- $BADGE_FOLD
