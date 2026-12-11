@@ -54,19 +54,19 @@ judge() {
 }
 
 echo >>"$OUT"
-echo "== 1/4 噪声基线：每组灾前两帧（同状态连拍，整幅） ==" | tee -a "$OUT"
+echo "== 1/5 噪声基线：每组灾前两帧（同状态连拍，整幅） ==" | tee -a "$OUT"
 judge "火-基线"   "01-fire-before.png"   "01-fire-before-dup.png"   "0,0,100,100" --expect-control
 judge "瘟疫-基线" "02-plague-before.png" "02-plague-before-dup.png" "0,0,100,100" --expect-control
 judge "地震-基线" "03-quake-before.png"  "03-quake-before-dup.png"  "0,0,100,100" --expect-control
 
 echo >>"$OUT"
-echo "== 2/4 受灾区：灾前 → 灾后（火 / 瘟疫 / 地震各一组） ==" | tee -a "$OUT"
+echo "== 2/5 受灾区：灾前 → 灾后（火 / 瘟疫 / 地震各一组） ==" | tee -a "$OUT"
 judge "火-受灾区"   "01-fire-before.png"   "01-fire-after.png"   "$AFFECTED_BOX" --expect-affected
 judge "瘟疫-受灾区" "02-plague-before.png" "02-plague-after.png" "$AFFECTED_BOX" --expect-affected
 judge "地震-受灾区" "03-quake-before.png"  "03-quake-after.png"  "$AFFECTED_BOX" --expect-affected
 
 echo >>"$OUT"
-echo "== 3/4 局部对照：同一对帧里画面左缘的未受灾地面 ==" | tee -a "$OUT"
+echo "== 3/5 局部对照：同一对帧里画面左缘的未受灾地面 ==" | tee -a "$OUT"
 judge "火-左缘"   "01-fire-before.png"   "01-fire-after.png"   "$CONTROL_BOX" --expect-control
 judge "瘟疫-左缘" "02-plague-before.png" "02-plague-after.png" "$CONTROL_BOX" --expect-control
 judge "地震-左缘" "03-quake-before.png"  "03-quake-after.png"  "$CONTROL_BOX" --expect-control
@@ -74,6 +74,41 @@ judge "地震-左缘" "03-quake-before.png"  "03-quake-after.png"  "$CONTROL_BOX
 echo >>"$OUT"
 echo "== 4/4 时间对照：不放灾，只等同样长的时间与加载 ==" | tee -a "$OUT"
 judge "时间对照" "04-control-before.png" "04-control-after.png" "$AFFECTED_BOX" --expect-control
+
+# ---------------------------------------------------------------- 五、改写读数（读日志，不读像素）
+# 纯像素差不分辨「地震的建筑移除」和「地震的地形升降」——原版地震抬压地形本身就会动掉三四成像素
+# （改前对照实测 0.4267，也过 0.35）。所以补一条**读数**：服务端回执里写明了这次到底换了多少格。
+# 改前的实现没有这几句，日志里一条都 grep 不到 → 这一组必红。
+echo >>"$OUT"
+echo "== 5/5 改写读数（读服务端回执，不读像素） ==" | tee -a "$OUT"
+LOG="${VB_RUN_LOG:-${VB_RUN_DIR:-run}/logs/latest.log}"
+
+# 阈值：一次半径 40 的灾至少要在受影响区域改掉这么多格，否则算不上「成片」
+MIN_BURNT_CELLS=1000
+MIN_BLIGHT_CELLS=1000
+MIN_REMOVED_BUILDINGS=100
+
+# reading <标签> <正则> <下限>
+reading() {
+    local label="$1" pattern="$2" floor="$3" value
+    value=$(grep -aoE -- "$pattern" "$LOG" 2>/dev/null | tail -1 | grep -oE '[0-9]+' | head -1)
+    if [ -z "$value" ]; then
+        echo "label=$label 读数=缺（日志里没有这句：改前的实现没有这段读数） 下限=$floor verdict=FAIL" >>"$OUT"
+        code=1
+        return 0
+    fi
+    local verdict=PASS
+    if [ "$value" -lt "$floor" ]; then
+        verdict=FAIL
+        code=1
+    fi
+    echo "label=$label 读数=$value 下限=$floor verdict=$verdict" >>"$OUT"
+}
+
+reading "火-焦黑格"       '地表焦黑 [0-9]+ 格'      "$MIN_BURNT_CELLS"
+reading "瘟疫-病斑格"     '地表病斑 [0-9]+ 格'      "$MIN_BLIGHT_CELLS"
+reading "瘟疫-枯死格"     '植被枯死 [0-9]+ 格'      0
+reading "地震-移除建筑格" '建筑移除 [0-9]+ 格'      "$MIN_REMOVED_BUILDINGS"
 
 # ---------------------------------------------------------------- 汇总
 verdict=RED
