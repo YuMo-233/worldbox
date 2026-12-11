@@ -4,6 +4,8 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentNameplate;
+import com.yumo233.worldbox.sim.behaviour.SimPathFollower;
+import com.yumo233.worldbox.sim.behaviour.SimPathGrid;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -247,51 +249,87 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
         }
     }
 
-    // ---- 共用基类目标 setter 的占位实现（基类合入后整段删掉，行为层不用改）----
+    // ---- 目标 setter 与跟随（ADR 0025；SimAgentEntity 落地后整段删掉、改继承）----
 
-    /** 本拍的目标点；{@code null} = 没目标。基类会用自己的字段替换。 */
+    /** 走路基准速度（格 / tick）：1.2 m/s ≈ 0.06 格/tick；行为层传的是倍率。 */
+    private static final double BASE_BLOCKS_PER_TICK = 0.06d;
+
+    /** 沿路径推进的位置产出点；{@code null} = 没任务。 */
     @Nullable
-    private SimDestination simDestination;
+    private SimPathFollower follower;
+    /** 行为层想要的朝向；{@code null} = 没指定，静止时保持上一帧朝向。 */
+    @Nullable
+    private Float desiredYaw;
 
-    /**
-     * 记录本拍目标（占位）。真正的连续推进 / 朝向插值 / 走路动画由共用基类做；
-     * 这里只保存，好让 {@code /data get entity} 与门禁读得到「行为层想让他去哪」。
-     */
     @Override
     public void setSimDestination(double x, double z,
-                                  java.util.List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> path,
-                                  double speed) {
-        this.simDestination = new SimDestination(x, z, java.util.List.copyOf(path), speed);
+                                  java.util.List<SimPathGrid.Point> path, double speed) {
+        // 空路径 = IDLE 微动：走两点直线，不建搜索结构（ADR 0025 决定第 2 条）。
+        java.util.List<SimPathGrid.Point> points = path.isEmpty()
+                ? SimPathFollower.straightLine(this.getX(), this.getZ(), x, z)
+                : path;
+        this.follower = new SimPathFollower(points, BASE_BLOCKS_PER_TICK * speed);
     }
 
-    /** 记录朝向（占位）。基类合入后由它插值过去，这里直接落位以保证「该转时真转」。 */
     @Override
     public void setSimFacing(float yaw) {
-        this.setYRot(yaw);
-        this.setYHeadRot(yaw);
+        this.desiredYaw = yaw;
     }
 
-    /** 有没走完的模拟目标（占位：有目标即算）。基类合入后改读它自己的推进状态。 */
     @Override
     public boolean hasSimTask() {
-        return this.simDestination != null;
+        return this.follower != null && !this.follower.done();
     }
 
-    /** 清目标。 */
     @Override
     public void clearSimDestination() {
-        this.simDestination = null;
+        this.follower = null;
     }
 
-    /** 本拍目标（诊断 / 门禁用）。 */
-    @Nullable
-    public SimDestination getSimDestination() {
-        return this.simDestination;
+    /** 每个服务端 tick 把模拟层算出的位置推给 {@link #applySimTransform}。 */
+    @Override
+    protected void aiStep() {
+        super.aiStep();
+        if (this.level().isClientSide() || this.follower == null || this.follower.done()) {
+            return;
+        }
+        this.follower.tick();
+        this.applySimTransform(this.follower.x(), this.follower.z(),
+                this.desiredYaw == null ? this.getYRot() : this.desiredYaw, 1.0f);
     }
 
-    /** 模拟层下发的目标：目的地 + 路径点序列 + 速度。 */
-    public record SimDestination(double x, double z,
-                                 java.util.List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> path,
-                                 double speed) {
+    /**
+     * 把实体推到模拟层给的位置并转身（ADR 0025 决定第 1 条）。
+     *
+     * <p><b>只做三件事</b>：推进位置、喂走路动画、按移动方向设 yaw。不选目标、不算路径、
+     * 不读世界状态、不掷随机数。</p>
+     *
+     * <p>这是 {@code SimAgentEntity} 落地前的过渡实现：签名与语义照 ADR 0025 写死，
+     * 基类合入后删掉本方法、改为继承，行为层与模拟层都不用改。</p>
+     *
+     * @param tx          模拟层给的目标 x
+     * @param tz          模拟层给的目标 z
+     * @param targetYaw   模拟层给的目标朝向；静止时传上一帧朝向，保持不抖
+     * @param partialTick 插值用
+     */
+    protected void applySimTransform(double tx, double tz, float targetYaw, float partialTick) {
+        double fromX = this.getX();
+        double fromZ = this.getZ();
+        double dx = tx - fromX;
+        double dz = tz - fromZ;
+        double dist = Math.sqrt(dx * dx + dz * dz);
+
+        if (dist > 1e-6d) {
+            this.setPos(tx, this.getY(), tz);
+            // 有位移：朝向位移方向（MC yaw：0 = +Z，-90 = +X）。
+            this.setYRot((float) (Math.atan2(dz, dx) * 180.0d / Math.PI) - 90.0f);
+        } else {
+            // 静止：用模拟层给的朝向（IDLE 随机转身走这条），不归零、不抖。
+            this.setYRot(targetYaw);
+        }
+        this.setYHeadRot(this.getYRot());
+        this.yBodyRot = this.getYRot();
+        // 喂走路动画：没位移就归零，别原地蹬腿。
+        this.walkAnimation.update(dist > 1e-6d ? (float) (dist * 20.0d) : 0.0f, partialTick);
     }
 }

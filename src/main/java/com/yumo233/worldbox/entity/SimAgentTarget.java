@@ -3,13 +3,14 @@ package com.yumo233.worldbox.entity;
 import java.util.List;
 
 /**
- * 共用基类要暴露给行为层的目标 setter（ADR 0023 分工边界）。
+ * 共用基类要暴露给行为层的目标 setter（ADR 0023 分工边界 / ADR 0025 决定第 1、2 条）。
  *
  * <p><b>行为层只写这里</b>：写到「这个人这一拍想去哪、朝哪、沿哪串点走」。位置推进、朝向插值、
- * 走路动画、原版导航的启停——一律归共用基类，行为层不碰、也不调 {@code getNavigation()}。</p>
+ * 走路动画一律归共用基类的 {@code applySimTransform(tx, tz, targetYaw, partialTick)}，
+ * 行为层不碰、也不调 {@code getNavigation()}（ADR 0025 决定第 4 条：全仓库调用数为 0）。</p>
  *
- * <p>基类尚未合入时，{@link AbstractResident} 用同签名的占位实现先顶上，接口签名就是将来基类的
- * 方法名，两边合入时不需要改行为层。</p>
+ * <p>基类尚未合入时，{@link AbstractResident} 用同签名的过渡实现先顶上；基类落地后删掉它、
+ * 改为继承，行为层不用改。</p>
  */
 public interface SimAgentTarget {
 
