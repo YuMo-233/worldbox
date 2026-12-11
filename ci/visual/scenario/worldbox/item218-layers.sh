@@ -201,7 +201,8 @@ sleep 2
 log_lines 'sim stance' | tail -2 | sed 's/^/    /'
 log_lines 'diplomacy\|联盟' | tail -3 | sed 's/^/    /' || true
 
-# 采样点：从城心朝「四方形外侧」偏 49 格 —— 保证落在自己那块疆域里、不碰城址也不碰边界线。
+# 采样点：从城心朝「四方形外侧」偏 45 格（只作留档；判据不靠屏幕投影换算，
+# 它拿渲染器自己改动的像素当区域掩膜，见 tools/item218_layers.py 顶部说明）。
 consts "SAMPLE A $((AX - SAMPLE_OFF)) $((AZ - SAMPLE_OFF))"
 consts "SAMPLE B $((BX + SAMPLE_OFF)) $((BZ - SAMPLE_OFF))"
 consts "SAMPLE C $((CCX - SAMPLE_OFF)) $((CCZ + SAMPLE_OFF))"
@@ -222,54 +223,33 @@ tp "$CX" 420 "$CZ" 0 90
 # 这里不用 wait_plates_stable：它等的是名牌，而本场景拍图前名牌是关的。
 sleep 12
 
-echo "== 标定「屏幕像素 ↔ 世界坐标」（客户端 picktest 反解口） =="
-# picktest 走的是**鼠标/GUI 缩放后的坐标**（MC 的左键点选就在这个空间里），不是窗口物理像素；
-# 而截图是窗口物理像素。日志每 5 秒报一次 `GUI×N`，据此换算：缩放坐标 × N = 图像像素。
-GUI_SCALE=$(log_lines '名牌诊断' | tail -1 | sed -nE 's/.*GUI[^0-9]*([0-9]+).*/\1/p')
-GUI_SCALE=${GUI_SCALE:-2}
-PSX=$((W / GUI_SCALE))
-PSY=$((H / GUI_SCALE))
-echo "  GUI 缩放 ×$GUI_SCALE ⇒ picktest 坐标空间 ${PSX}×${PSY}（图像 ${W}×${H}）"
-consts "GUI_SCALE $GUI_SCALE"
-cli "/worldbox view picktest $((PSX / 2)) $((PSY / 2))"
-sleep 2
-cli "/worldbox view picktest $((PSX / 2 + 40)) $((PSY / 2))"
-sleep 2
-cli "/worldbox view picktest $((PSX / 2)) $((PSY / 2 - 30))"
-sleep 3
-# picktest 的读数在日志里出现**两次**（客户端聊天栏回显 + ViewCommands 正式日志），
-# 所以先按「解析出来的四元组」去重再取最后 3 个：否则 tail -3 可能只拿到两个不同点，
-# 仿射变换欠定，算出来的屏幕坐标是垃圾（云端实测：A 被算到 (1326,732)，直接跑出画面）。
-PICKS=$(log_lines '点选测试' | tail -12 \
-    | sed -nE 's/.*screen=\((-?[0-9]+),(-?[0-9]+)\).*ground=\((-?[0-9]+),(-?[0-9]+)\).*/\1 \2 \3 \4/p' \
-    | awk -v g="$GUI_SCALE" '{ printf "%d %d %d %d\n", $1 * g, $2 * g, $3, $4 }' \
-    | awk '!seen[$0]++' | tail -3)
-PICK_COUNT=$(printf '%s' "$PICKS" | grep -c . 2>/dev/null || echo 0)
-if [ "${PICK_COUNT:-0}" -lt 3 ]; then
-    echo "  【警告】只拿到 $PICK_COUNT 个不同的 picktest 点（要 3 个才能定仿射）—— 判据会报「校准点不足」" >&2
-    echo "$PICKS" | sed 's/^/    /' >&2
-else
-    echo "$PICKS" | while read -r sx sy wx wz; do
-        echo "  屏幕 ($sx,$sy) -> 地面 ($wx,$wz)"
-        consts "PICK $sx $sy $wx $wz"
-    done
-fi
+# 切图层之后必须让艺术层真正重画一遍：只换图层时世界没动，实测拍到的还是上一档的画布
+# （云端对比过：01 vs 02 只差 2000 来个像素=只换了边界线，01 vs 03 差 2.4 万像素=换了填充）。
+# 挪一格相机再挪回来就把「视图变了」这件事交给渲染器，它会把艺术缓冲重画一遍。
+refresh_view() {
+    srv "/execute as @a at @s run tp @s $((CX + 2)) 420 $CZ 0 90"
+    sleep 2
+    srv "/execute as @a at @s run tp @s $CX 420 $CZ 0 90"
+    sleep 8
+}
+
+consts "CAMERA $CX 420 $CZ"
+consts "WINDOW $W $H"
+consts "MISSING_CITIES $MISSING"
 
 echo "== 画面 01：默认图层（王国色，与改前一致） =="
 cli '/worldbox view maplayer kingdom'
-sleep 10
+refresh_view
 shot_valid 01-default.png
 
 echo "== 画面 02：联盟图层（A 与 B 同色） =="
 cli '/worldbox view maplayer alliance'
-# 疆域几何重建有节流（TerritoryArtLayer.rebuildIntervalMillis 上限 5 秒），等够再拍，
-# 否则拍到的是还没换色的旧画布。
-sleep 12
+refresh_view
 shot_valid 02-alliance.png
 
 echo "== 画面 03：战争图层（C 与 D 两种战争色） =="
 cli '/worldbox view maplayer war'
-sleep 12
+refresh_view
 shot_valid 03-war.png
 
 echo "== 诊断行留档（判据读这一行对账） =="
