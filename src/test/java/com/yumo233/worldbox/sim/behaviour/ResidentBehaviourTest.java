@@ -303,4 +303,52 @@ class ResidentBehaviourTest {
         }
         return sb.toString();
     }
+
+    // ---------------------------------------------------------------- 路径跟随（模拟层每 tick 位置）
+
+    /** 跟随器按固定步长推进，最终落在终点附近。 */
+    @Test
+    void follower_reaches_end() {
+        List<SimPathGrid.Point> path = List.of(
+                new SimPathGrid.Point(0.0, 0.0),
+                new SimPathGrid.Point(10.0, 0.0));
+        SimPathFollower follower = new SimPathFollower(path, 0.5d);
+        int ticks = 0;
+        while (!follower.done() && ticks < 1000) {
+            follower.tick();
+            ticks++;
+        }
+        assertTrue(follower.done(), "跟随器应走到终点");
+        assertEquals(10.0, follower.x(), 1e-9);
+        assertEquals(0.0, follower.z(), 1e-9);
+    }
+
+    /** 直线微动：不寻路、两点走完，每 tick 位移不超过步长。 */
+    @Test
+    void follower_straight_line_micro_step() {
+        List<SimPathGrid.Point> line = SimPathFollower.straightLine(1.0, 2.0, 4.0, 2.0);
+        SimPathFollower follower = new SimPathFollower(line, 0.1d);
+        double prev = follower.x();
+        follower.tick();
+        double moved = Math.abs(follower.x() - prev);
+        assertTrue(moved <= 0.1d + 1e-9, "单拍位移 " + moved + " 不该超过步长 0.1");
+        assertEquals(2.0, follower.z(), 1e-9);
+    }
+
+    /** 同路径同速度：两遍跟随逐拍位置逐字相同（重放一致）。 */
+    @Test
+    void follower_replay_identical() {
+        List<SimPathGrid.Point> path = new SimPathGrid().find(0.5, 0.5, 30.5, 18.5);
+        StringBuilder first = new StringBuilder();
+        StringBuilder second = new StringBuilder();
+        SimPathFollower a = new SimPathFollower(path, 0.06d);
+        SimPathFollower b = new SimPathFollower(path, 0.06d);
+        for (int i = 0; i < 200; i++) {
+            a.tick();
+            b.tick();
+            first.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f;", a.x(), a.z()));
+            second.append(String.format(java.util.Locale.ROOT, "%.4f,%.4f;", b.x(), b.z()));
+        }
+        assertEquals(first.toString(), second.toString(), "同路径同速度，重放逐拍位置应完全一致");
+    }
 }
