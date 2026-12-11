@@ -36,15 +36,36 @@ VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
 echo
 sleep 3
 
+# 服端就绪判定：建世界后服务端可能还没起来，这时发指令会回 {"ok":false,"error":"timeout"}
+# （首轮实测 worldbox enter / gamemode / gamerule 三条都超时）。先用一条无害指令探活，
+# 探到 ok:true 再往下走，别靠固定 sleep 硬等。
+srv_until_ok() {  # srv_until_ok <指令> [最多试几次]
+    local cmd="$1" tries="${2:-20}" i reply
+    for ((i = 0; i < tries; i++)); do
+        reply=$(vb_server_cmd "$cmd")
+        case "$reply" in
+            *'"ok":true'*) log_reply "$reply" "$cmd"; return 0 ;;
+        esac
+        echo "  【等服端】$cmd => $reply（第 $((i + 1)) 次，等 3 秒重试）"
+        sleep 3
+    done
+    log_reply "$reply" "$cmd"
+    return 1
+}
+
+echo "== 等服端就绪 =="
+srv_until_ok '/execute in worldbox:sandbox run time query gametime' 30 \
+    || echo "  【警告】探活一直没 ok，继续（后面每条指令自己重试）"
+
 echo "== 进沙盘维度 =="
-srv '/execute as @a run worldbox enter'
+srv_until_ok '/execute as @a run worldbox enter' 10
 sleep 5
 wait_in_sandbox || true
 check_in_sandbox
 
 echo "== 冻结（时间 / 天气 / HUD 全关，差分成纯地形变化）=="
-srv '/execute as @a run gamemode spectator @s'
-srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+srv_until_ok '/execute as @a run gamemode spectator @s' 10
+srv_until_ok '/execute in worldbox:sandbox run gamerule doDaylightCycle false' 10
 srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
 srv '/execute in worldbox:sandbox run time set 6000'
 srv '/execute in worldbox:sandbox run weather clear'
@@ -86,12 +107,12 @@ done
 
 # ---------------------------------------------------------------- 机位（远景 / 正交，世界锁死）
 # 相机在目标落点正上方、离地 CAM_Y、近乎正俯（pitch 89）。
-# CAM_Y 选 500：sea=66 时 cameraY-sea=434 > overviewAbove(120)，落在 OVERVIEW 段（正交远景）；
-# 正交视野半高 = 434 × tan(35°) ≈ 304 格 > PixelBand.midMax(240) ⇒ 像素档位进 MID（**世界锁死画布**）。
+# CAM_Y 选 460：sea=66 时 cameraY-sea=394 > overviewAbove(120)，落在 OVERVIEW 段（正交远景）；
+# 正交视野半高 = 394 × tan(35°) ≈ 276 格 > PixelBand.midMax(240) ⇒ 像素档位进 MID（**世界锁死画布**）。
 # 为什么必须世界锁死：NEAR 档画布是「屏幕分辨率 / 缩放」，远景网格一重建（灾害换料后重发高度图会重建）
 # 整幅的 bayer 抖动就整体错位，before/after 全屏都在飘（首轮实测：左缘对照 0.12~0.16，过不了 0.10）。
 # 世界锁死画布宽高 = 地图格数、抖动锚在世界坐标上，重建前后同一块地抖出同样的格 → 稳定。
-CAM_Y=500
+CAM_Y=460
 aim_far_camera() {  # aim_far_camera <落点X> <落点Z>
     local x=$1 z=$2
     # 正北看 = yaw 180；pitch 89 近乎正俯（90 会被相机锁钉死，89 稳）
