@@ -132,7 +132,8 @@ public class ResidentBehaviourSeamGameTest {
                 logLine("a3b3 dead at", String.format(Locale.ROOT, "%.3f, %.3f", deadX, deadZ));
 
                 // 先等 10 tick 让击退/重力落定，再量「后续 30 tick 有没有被驱动」：
-                // 没守卫的话 30 tick × 0.06 格 ≈ 1.8 格，腰斩也看得出来。
+                // 没守卫的话这个窗口里每 tick 会走 0.06 格（deathTime 到 20 就 remove，之后 aiStep 根本不调），
+                // 量级远超 0.05。
                 helper.runAfterDelay(10, () -> {
                     double settledX = resident.getX();
                     double settledZ = resident.getZ();
