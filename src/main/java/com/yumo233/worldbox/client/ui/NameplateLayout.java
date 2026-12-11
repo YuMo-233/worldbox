@@ -266,21 +266,22 @@ public final class NameplateLayout {
     /**
      * 块里每一格画什么（城主格 / 玩家盟友格 / AI 盟友纹章格 / 附庸纹章格）→ 块几何。
      *
-     * <p>格数上限按「总格数」算：城主格 + 盟友格 + 附庸格合计超过 {@link #MAX_ALLY_CELLS} 时
-     * 末格画「+N」（N = 被挤掉的成员数）。填格顺序不变：第 0 格是城主格（底行最左），
-     * 之后按盟友、附庸的顺序排。</p>
+     * <p>格数上限只卡「盟友格 + 附庸格」：这两类合计超过 {@link #MAX_ALLY_CELLS} 时末格画「+N」
+     * （N = 被挤掉的成员数）。城主格是这块牌自己的头，<b>不占盟友名额</b>。填格顺序不变：
+     * 第 0 格是城主格（底行最左），之后按盟友、附庸的顺序排。</p>
      *
-     * @param cells 块里要画的格（不含「+N」）；{@code null} / 空且没有城主格时返回 {@link AllyBlock#EMPTY}
-     * @return 块几何；{@code leader = false} 且没有盟友时返回 {@link AllyBlock#EMPTY}（不画块）
+     * @param cells 块里要画的格（不含「+N」）；{@code null} / 空时返回 {@link AllyBlock#EMPTY}（不画块）
+     * @return 块几何；没有城主格又没有盟友时返回 {@link AllyBlock#EMPTY}（不画块）
      */
     public static AllyBlock allyBlock(List<AllyCell> cells) {
         if (cells == null || cells.isEmpty()) {
             return AllyBlock.EMPTY;
         }
         int ldr = cells.get(0).leader() ? 1 : 0;
-        int[] split = allyCells(cells.size());
+        // 上限只卡「盟友格 + 附庸格」；城主格是这块牌自己的头，不占盟友名额
+        int[] split = allyCells(cells.size() - ldr);
         int badge = split[1] > 0 ? 1 : 0;
-        return allyBlockGeometry(split[0] + badge, ldr, split[1]);
+        return allyBlockGeometry(ldr + split[0] + badge, ldr, split[1]);
     }
 
     /**
