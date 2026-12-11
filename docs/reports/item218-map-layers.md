@@ -63,8 +63,11 @@
 
 ### 4.1 单测（`./gradlew build` 的 build job）
 
-- run **48684859501**（sha `590bd36`）：`build` **success**、`game-test` **success**，整套 **709 条测试全过**，
-  其中 `MapLayerColorsTest` 新增 6 条：
+- run **48707023248**（`gh workflow run build.yml -R YuMo-233/worldbox --ref YuMo-233/item218-map-layers`，
+  HEAD `493795a`）：`build` job **success**（编译 + 709 条单测 + 打包）。
+  早前同一条 PR 上的 run **48684859501**（sha `590bd36`）`build` **success**、`game-test` **success**，
+  那一轮的 Java 代码与 HEAD 完全一致（此后只动过 CI 脚本与文档）。
+  其中 `MapLayerColorsTest` 新增用例：
 
 | 测试 | 断言 |
 | --- | --- |
