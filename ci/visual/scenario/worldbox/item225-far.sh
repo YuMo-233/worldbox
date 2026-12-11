@@ -151,12 +151,19 @@ control_pair() {
     echo
 }
 
-# 半径 40：把城整座盖住，受灾区在远景画面中央成片
-disaster_pair "01-fire"    fire    "${CITY_X[1]}" "${CITY_Z[1]}" 40
-disaster_pair "02-plague"  plague  "${CITY_X[2]}" "${CITY_Z[2]}" 40
+# 灾害落点放在**开阔地、远离城市精灵**：远景会把城画成色块 + 旗子 + 浮空数字，落点压在城上，
+# 焦黑/病斑环会被名牌和屋顶盖住、远景看不出来（首轮实测：圆心在城 (480,768)，采样区全是城贴图）。
+# 所以落点挪到盘心开阔地（离三座城都 ≥250 格），相机跟着落点走，采样框也跟落点走。
+# 火 / 瘟疫各一个落点，相距 128 格（半径 40 的圆盘不重叠）。
+FIRE_X=512;   FIRE_Z=512
+PLAGUE_X=512; PLAGUE_Z=384
+
+# 半径 40：开阔地上成片，受灾区在远景画面中央（相机正对落点，圆盘居中）
+disaster_pair "01-fire"    fire    "$FIRE_X"   "$FIRE_Z"   40
+disaster_pair "02-plague"  plague  "$PLAGUE_X" "$PLAGUE_Z" 40
 # 地震：远景本来就不画建筑（ADR 0002：远景只有色块+旗子+数字，房子看不见），
 # 所以「建筑移除」在远景不可见。这里只拍灾前/灾后存盘作证据，判据不拿它当焦黑/病斑那一档。
-disaster_pair "03-quake"   quake   "${CITY_X[3]}" "${CITY_Z[3]}" 40 3
+disaster_pair "03-quake"   quake   700 512 40 3
 control_pair
 
 echo "== 产物 =="
