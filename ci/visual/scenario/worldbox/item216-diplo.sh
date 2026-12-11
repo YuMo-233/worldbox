@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# item 216 外交面板：云端拍一张「我的宗主 / 我的附庸 / 目标列表带状态 / 联盟不再 3 行」的全屏图。
+#
+# 造局交给产品自己的 `/worldbox setup diplo`（SetupService.diplo）：它摆六个王国、
+# 把附庸（乙丙归甲、戊归己）、交战（甲 vs 丁）、4 个联盟与 4 段停战一次配好，并把本地玩家
+# 绑定到宗主「甲」。这样判据读到的是一个固定局面，不靠脚本拼运气。
+#
+# 产物（落 $OUT = $VB_SHOT_DIR）：
+#   item216-diplo-closed.png  面板关着时的同机位基线帧（判据拿它当「面板画出来之前」的对照）
+#   item216-diplo-panel.png   外交面板打开后的整帧（交付图，只存盘不回看）
+#   item216-diplo-rect.tsv    `#diplomacy` 的矩形：name \t x,y,w,h（**物理像素**，已乘 guiScale）
+#
+# 矩形为什么必须由本脚本当场量：判据脚本跑在客户端被杀之后，DOM 已经读不到了
+# （同 ui-shots.sh 的 panel_box 注释）。
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../../lib.sh
+. "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
+
+SEED="${VB_WORLD_SEED:-20261206}"
+WORLD="${VB_WORLD_NAME:-item216-diplo}"
+OUT="${VB_SHOT_DIR:-docs/debug_shots/item216-diplo}"
+RESULT="${VB_OUT_DIR:-build}/item216-diplo-readings.txt"
+AUI_PY="$HERE/../../aui_dom.py"
+RECT_TSV="$OUT/item216-diplo-rect.tsv"
+mkdir -p "$OUT" "${VB_OUT_DIR:-build}"
+: >"$RESULT"
+: >"$RECT_TSV"
+
+note() { echo "$*" | tee -a "$RESULT"; }
+srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
+key() { local r; r=$(vb_post /api/input/key "{\"key\":\"$1\"}"); note "  key $1 返回=$r"; }
+shot() { vb_shot "$1" >/dev/null && note "  图 $1 ($(wc -c <"$1" 2>/dev/null || echo 0) 字节)"; }
+
+# 客户端日志：云端是 UTF-8，本机是 GBK，两种都认（同 ui-shots.sh 的 log_text）。
+log_text() {
+  if [ -n "${VB_RUN_LOG:-}" ] && [ -f "$VB_RUN_LOG" ]; then
+    if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then cat "$VB_RUN_LOG"
+    else iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"; fi
+  fi
+}
+wait_log() { # pattern timeoutSeconds
+  local i=0 limit=$(( ${2:-60} * 2 ))
+  while [ "$i" -lt "$limit" ]; do
+    log_text | grep -aq "$1" && return 0
+    sleep 0.5; i=$((i + 1))
+  done
+  return 1
+}
+jget() { # json path
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    node = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+for part in sys.argv[2].split("."):
+    if not isinstance(node, dict):
+        sys.exit(0)
+    node = node.get(part)
+print("" if node is None else node)
+PY
+}
+
+# 把 `#diplomacy` 的 GUI 矩形换算成**物理像素**写进 tsv：判据只在像素上裁框。
+# GUI 逻辑 px × guiScale = 窗口像素（见 ci/visual/aui_dom.py 头注释）。
+record_panel_rect() {
+  local box scale
+  box=$(python3 "$AUI_PY" borderbox '#diplomacy' 2>&1)
+  if [ -z "$box" ]; then
+    printf '%s\t%s\n' "panel" "missing" >>"$RECT_TSV"
+    note "  【红】量不到 #diplomacy 的矩形（AUI 调试协议没给框）"
+    return 1
+  fi
+  scale=$(jget "$(vb_get /api/screen/state)" result.scale)
+  [ -n "$scale" ] || scale=1
+  python3 - "$box" "$scale" >>"$RECT_TSV" <<'PY'
+import sys
+parts = sys.argv[1].split()
+x, y, w, h = (float(v) for v in parts[:4])
+scale = float(sys.argv[2])
+print("panel\t%d,%d,%d,%d" % (round(x * scale), round(y * scale),
+                              round(w * scale), round(h * scale)))
+PY
+  note "  面板矩形（GUI $box，guiScale=$scale）→ 物理 $(tail -1 "$RECT_TSV" | cut -f2)"
+}
+
+echo "== 建世界（种子 $SEED，创造） =="
+VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+sleep 12
+srv '/gamerule fallDamage false'
+
+echo "== 进沙盘 =="
+srv '/execute as @a at @s run worldbox enter'
+sleep 10
+
+echo "== 造局：/worldbox setup diplo（甲宗主 / 乙丙附庸 / 丁交战 / 4 联盟） =="
+srv "/worldbox setup diplo $SEED"
+sleep 3
+srv '/worldbox setup go'
+sleep 3
+srv '/worldbox game status'
+srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+srv '/execute in worldbox:sandbox run time set 6000'
+sleep 2
+
+echo "== 基线帧：面板还没开 =="
+shot "$OUT/item216-diplo-closed.png"
+
+echo "== 开外交面板（产品默认键 B；旧版试 L / K 兜底） =="
+key B
+if ! wait_log 'diplo-hitbox' 20; then
+  note "  【提示】按 B 没开面板，再试 L"
+  key L
+  if ! wait_log 'diplo-hitbox' 20; then
+    note "  【提示】按 L 也没开，再试 K"
+    key K
+    wait_log 'diplo-hitbox' 40 || note "  【警告】没等到 diplo-hitbox 日志"
+  fi
+fi
+# [diplo-panel] 是面板真正把一份数据画上去时打的那行（item 216 加的），判据读它。
+if wait_log '\[diplo-panel\]' 60; then
+  note "  面板诊断：$(log_text | grep -a '\[diplo-panel\]' | tail -1 | sed 's/^.*\[diplo-panel\]/[diplo-panel]/')"
+else
+  note "  【红】60 秒内没等到 [diplo-panel] 诊断行"
+fi
+sleep 3
+shot "$OUT/item216-diplo-panel.png"
+record_panel_rect || true
+
+echo "== 场景结束，产物 =="
+ls -l "$OUT"
