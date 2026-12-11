@@ -37,6 +37,58 @@ mkdir -p "$(dirname "$READOUT")"
 : >"$READOUT"
 note() { echo "$*" | tee -a "$READOUT"; }
 
+# ---------------------------------------------------------------- 读数（从客户端日志取）
+# 为什么不解析 HTTP 回包：mc.runCommand 只回
+#   {"ok":true,"result":"success (count=N): <指令原文>"}
+# 指令自己的文字根本不在回包里 —— `time set 6000` 回 count=6000 就是铁证：那不是文字条数，
+# 是指令的返回值。带文字的地方只有客户端日志，两条路：
+#   读数      → [worldbox] <读数名>: <文本>                     （WorldBoxMod 打的）
+#   /data get → <名> has the following entity data: [...]        （MinecraftServer 打的）
+# 所以读数一律「先记日志位置、再发指令、再从新日志里取那一行」，不碰回包。
+LOGF="${VB_RUN_LOG:-build/visual-client.log}"
+LOG_MARK=0
+# 实体读数那一行（喂给 log_nums 抠数字）。
+ENT_DATA=': entity\.worldbox\.[a-z_]+ has the following entity data'
+CAM_DATA=': [A-Za-z0-9_]+ has the following entity data'
+log_mark() { LOG_MARK=$(wc -c <"$LOGF" 2>/dev/null || echo 0); }
+log_since() { # [起点字节] → 该字节之后的日志（本机 GBK / 云端 UTF-8 都吃）
+    local from="${1:-$LOG_MARK}" chunk
+    chunk=$(tail -c "+$((from + 1))" "$LOGF" 2>/dev/null) || return 1
+    if printf '%s' "$chunk" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1; then
+        printf '%s' "$chunk"
+    else
+        printf '%s' "$chunk" | iconv -f GBK -t UTF-8 -c 2>/dev/null
+    fi
+}
+wait_log() { # <ERE> [轮数] → 最后一条匹配行；默认最多等 10 秒
+    local pat="$1" iters="${2:-20}" i out
+    for ((i = 0; i < iters; i++)); do
+        out=$(log_since | grep -aE -- "$pat" | tail -1) || true
+        if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+read_log() { # <日志正则> <完整指令（不带斜杠）> → 该指令写进日志的那一行（去掉日志前缀）
+    log_mark
+    srv "/$2" >/dev/null 2>&1
+    wait_log "$1" | sed -E 's/^.*\]: //' || true
+}
+log_nums() { # <日志行> → "670.0 79.0 638.2679491924312"（去掉 d/f 后缀）
+    printf '%s' "$1" | sed -nE 's/.*entity data: \[([^]]*)\].*/\1/p' \
+        | tr ',' '\n' | sed -E 's/[^0-9.eE+-]//g' | grep -v '^$' | tr '\n' ' '
+}
+# 世界里某类真身有几个 —— 判据「帧里实体数 ≥ 1」就用这个读数。
+# 用 `/execute if entity`：回包的 count 就是匹配到的实体数（真返回值）；
+# `as @a[limit=1] at @s` 让计数落在玩家（即相机）所在维度、64 格内，
+# 正好等于「这台相机会画到的真身」范围；也就不存在「按谁的维度数」的歧义。
+count_near() { # <实体 id> → 0..N
+    local reply n
+    reply=$(vb_server_cmd "/execute as @a[limit=1] at @s run execute if entity @e[type=worldbox:$1,distance=..64]")
+    n=$(printf '%s' "$reply" | sed -nE 's/.*"count":([0-9]+).*/\1/p')
+    printf '%s' "${n:-0}"
+}
+
 # 从一段 JSON / 文本回包里抠出前 2 个浮点数（`/data get ... Rotation` 的 [yaw, pitch]）。
 first2() {
     "$PY" -c '
@@ -52,20 +104,112 @@ print(" ".join(n[:2]) if len(n)>=2 else "")
 # 输出 "x y z yaw pitch"；查不到则空。
 actual_cam() {
     local p r
-    p=$(first3 <<<"$(vb_server_cmd '/data get entity @a[limit=1] Pos')")
-    r=$(first2 <<<"$(vb_server_cmd '/data get entity @a[limit=1] Rotation')")
+    p=$(first3 <<<"$(log_nums "$(read_log "$CAM_DATA" 'execute as @a[limit=1] at @s run data get entity @s Pos')")")
+    r=$(first2 <<<"$(log_nums "$(read_log "$CAM_DATA" 'execute as @a[limit=1] at @s run data get entity @s Rotation')")")
     if [ -n "$p" ] && [ -n "$r" ]; then echo "$p $r"; fi
 }
+# 在沙盘维度里问「这块方块是不是空气」—— 判「相机没钻进地皮 / 山体 / 树干」。
+# /execute if block 自己不进日志，所以让条件成立时再跑一条会打日志的读数指令：
+# 日志里出现 `[worldbox] sim creatures: ` 就是「条件成立」。
+# 输出 1=空气 / 0=不是空气 / 空=读不到（读不到一律按不通过算）。
+air_at() { # <x> <y> <z>
+    local x="$1" y="$2" z="$3"
+    log_mark
+    srv "/execute in worldbox:sandbox if block $x $y $z minecraft:air run worldbox sim creatures" >/dev/null 2>&1
+    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then printf 1; return 0; fi
+    log_mark
+    srv "/execute in worldbox:sandbox unless block $x $y $z minecraft:air run worldbox sim creatures" >/dev/null 2>&1
+    if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then printf 0; return 0; fi
+    printf ''
+}
 
-# 用「相机实际值」判目标在不在视锥里，输出 "yes|no 角差 距离"。
-# 相机读不到 → 判 no（宁可红，不许假装绿）。
-frustum_actual() { # tx ty tz
-    local tx="$1" ty="$2" tz="$3" cam
-    cam=$(actual_cam)
-    if [ -z "$cam" ]; then echo "no 999.0 999.0"; return; fi
+# 机位：从目标沿 (dx,dz) 方向后退 back 格、抬高 up 格，朝目标看。
+# 俯角 = atan2(up, back)，本场景的取值都落在 20~30 度之间 —— 站在目标上方偏后俯看，
+# 不贴地、不钻地皮；目标坐标一律用命令查回来的真身实际值，不拿落点估算冒充。
+cam_behind() { # tx ty tz dx dz back up -> "cx cy cz"
+    "$PY" -c '
+import sys, math
+tx, ty, tz, dx, dz, back, up = [float(v) for v in sys.argv[1:8]]
+L = math.hypot(dx, dz) or 1.0
+print("%.2f %.2f %.2f" % (tx + dx / L * back, ty + up, tz + dz / L * back))
+' "$1" "$2" "$3" "$4" "$5" "$6" "$7"
+}
+
+# 目标在不在视锥里 —— 用「相机实际值」算，不用我发下去的目标值。
+# 相机读不到判 no（宁可红，不许假装绿）。输出 "yes|no 角差 距离"。
+frustum_cam() { # "<x y z yaw pitch>" tx ty tz
+    local cam="$1"; shift
+    if [ -z "$cam" ]; then echo "no 999.0 999.0"; return 0; fi
     # shellcheck disable=SC2086
+    frustum $cam "$@"
+}
+
+# 目标在不在画面「中间一半」：把目标投到屏幕，u/v 归一化（0 正中、±1 画面边缘）。
+# 比「在视锥里」更严：证明画面中央真有这个身体，而不是贴在边角上。
+# 输出 "yes|no u v 距离"。
+center_cam() { # "<x y z yaw pitch>" tx ty tz
+    local cam="$1"; shift
+    if [ -z "$cam" ]; then echo "no 0.00 0.00 999.0"; return 0; fi
+    # shellcheck disable=SC2086
+    set -- $cam "$@"
+    "$PY" -c '
+import sys, math
+cx, cy, cz, yaw, pitch, tx, ty, tz = [float(v) for v in sys.argv[1:9]]
+w, h = 854.0, 480.0
+half_v = math.radians(70.0) / 2.0
+half_h = math.atan(math.tan(half_v) * (w / h))
+yy, py = math.radians(yaw), math.radians(pitch)
+fwd = (-math.sin(yy) * math.cos(py), -math.sin(py), math.cos(yy) * math.cos(py))
+rl = math.hypot(fwd[2], fwd[0]) or 1e-9
+right = (fwd[2] / rl, 0.0, -fwd[0] / rl)
+up2 = (right[1] * fwd[2] - right[2] * fwd[1],
+       right[2] * fwd[0] - right[0] * fwd[2],
+       right[0] * fwd[1] - right[1] * fwd[0])
+d = (tx - cx, ty - cy, tz - cz)
+L = math.sqrt(sum(v * v for v in d)) or 1e-9
+f = sum(d[i] * fwd[i] for i in range(3)) / L
+r = sum(d[i] * right[i] for i in range(3)) / L
+v = sum(d[i] * up2[i] for i in range(3)) / L
+if f <= 0:
+    print("no 9.00 9.00 %.1f" % L); raise SystemExit
+su = math.atan2(r, f) / half_h
+sv = math.atan2(v, f) / half_v
+ok = abs(su) <= 0.5 and abs(sv) <= 0.5
+print("%s %.2f %.2f %.1f" % ("yes" if ok else "no", su, sv, L))
+' "$1" "$2" "$3" "$4" "$5" "$6" "$7" "$8"
+}
+
+# 一处分镜：算机位 → tp → 断言相机处是空气（没钻地皮）→ 用相机实际值算视锥与中央区 → 拍。
+# 所有读数进 bodies-readout.txt，判据只认这些行；相机不合格就不拍，也不许报绿。
+take_shot() { # <名字> <tx> <ty> <tz> <dx> <dz> <back> <up>
+    local name="$1" tx="$2" ty="$3" tz="$4" dx="$5" dz="$6" back="$7" up="$8"
+    local cam cx cy cz cy2 ang yaw pitch a1 a2 camv
+    cam=$(cam_behind "$tx" "$ty" "$tz" "$dx" "$dz" "$back" "$up")
     set -- $cam
-    frustum "$1" "$2" "$3" "$4" "$5" "$tx" "$ty" "$tz"
+    cx=$1; cy=$2; cz=$3
+    cy2=$("$PY" -c "print('%.2f'%($cy+2.0))")
+    ang=$(angles "$cx" "$cy" "$cz" "$tx" "$ty" "$tz")
+    set -- $ang
+    yaw=$1; pitch=$2
+    note "${name}_aim cam=$cx,$cy,$cz yaw=$yaw pitch=$pitch target=$tx,$ty,$tz back=$back up=$up"
+    tp "$cx" "$cy" "$cz" "$yaw" "$pitch"
+    sleep 6
+    # 「该坐标附近的 ground height 必须低于相机 y」：相机处与再往上 2 格都得是空气，
+    # 否则就是钻进了地皮 / 山体 / 树干 —— 这一条不过，这张图不拍。
+    a1=$(air_at "$cx" "$cy" "$cz")
+    a2=$(air_at "$cx" "$cy2" "$cz")
+    note "${name}_ground air_at_cam=${a1:-?} air_at_cam_up2=${a2:-?} cam_y=$cy"
+    if [ "$a1" != 1 ] || [ "$a2" != 1 ]; then
+        note "${name}_frustum no 0.0 0.0"
+        note "${name}_center no 0.00 0.00 0.0"
+        echo "  【警告】相机处不是空气（钻地皮了），$name.png 不拍" >&2
+        return 0
+    fi
+    camv=$(actual_cam)
+    note "${name}_camera ${camv:-（查不到）}"
+    note "${name}_frustum $(frustum_cam "$camv" "$tx" "$ty" "$tz")"
+    note "${name}_center $(center_cam "$camv" "$tx" "$ty" "$tz")"
+    shot_valid "${name}.png"
 }
 
 # 从一段 JSON / 文本回包里抠出前 3 个浮点数（`/data get ... Pos` 的 [x, y, z]）。
@@ -158,146 +302,96 @@ srv '/worldbox ui panel off'
 # ------------------------------------------------------------------ 野兽
 echo
 echo "== 野兽：宽景 =="
-# 先把玩家挪到城#1 那一带的空地上空，让区块与实体流式加载。
-tp 700 100 620 55 27
+# 先把玩家迁到羊群落点上空，让区块与实体流式加载。
+# 在落点上放 6 只羊、2 只狼（显式坐标，成群半径 2 格）。
+tp 671 100 640 90 30
 sleep 10
-# 在相机前方约 35 格的地面上放 6 只羊、2 只狼（显式坐标，落点确定）。
 srv '/worldbox sim creatures spawn sheep 6 671 640'
 srv '/worldbox sim creatures spawn wolf 2 671 640'
 srv '/worldbox sim tick 1'
 srv '/execute in worldbox:sandbox run time set 6000'
 sleep 4
 
-# 查一只羊的实际坐标 => 地面 Y 与落点。
-BPOS=$(first3 <<<"$(vb_server_cmd '/data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")
+# 真身坐标只认「命令查回来的实际值」。查不到就没有这张图 —— 不拿落点估算冒充。
+BPOS=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")")
 note "beast_pos ${BPOS:-（查不到）}"
 if [ -z "$BPOS" ]; then
-    # 兜底：用落点附近的地面高度估算，至少把相机放到能看见地面的地方。
-    note "beast_pos_fallback 671 68 640"
-    BPOS="671 68 640"
+    note "beasts_wide_frustum no 0.0 0.0"
+    note "beasts_wide_center no 0.00 0.00 0.0"
+else
+    set -- $BPOS
+    BX=$1; BY=$2; BZ=$3
+    # 相机站在羊群 +X 侧 12 格外、抬高 5.2 格：俯角 atan(5.2/12)≈23°，落在 20~30 度里。
+    # 6 只羊 + 2 只狼挤在半径 2 格内，退 12 格能把整群收进画面中间。
+    take_shot beasts-wide "$BX" "$BY" "$BZ" 1 0 12 5.2
+    note "beasts_wide_near $(count_near sheep_creature)"
 fi
-set -- $BPOS
-BX=$1; BY=$2; BZ=$3
-# 相机后退 45 格、只抬高 10 格：俯仰 ~12.5°，羊群（近、低）和城（远、近地平线）
-# 才落在同一张图里。抬太高会变成「俯拍羊群」，城被挤出画面顶部。
-CAMY=$("$PY" -c "print('%.1f'%($BY+10.0))")
-# 相机站在羊群「后方」：沿 yaw≈56（城#1 方向）反着退。
-CAMXZ=$("$PY" -c '
-import sys,math
-bx,bz=float(sys.argv[1]),float(sys.argv[2])
-yaw=math.radians(56.0)
-fx,fz=-math.sin(yaw),math.cos(yaw)   # yaw56 的前方（朝城#1）
-print("%.1f %.1f"%(bx-fx*45.0, bz-fz*45.0))
-' "$BX" "$BZ")
-set -- $CAMXZ
-CX=$1; CZ=$2
-ANG=$(angles "$CX" "$CAMY" "$CZ" "$BX" "$BY" "$BZ")
-set -- $ANG
-CYAW=$1; CPITCH=$2
-note "beasts_wide_aim cam=$CX,$CAMY,$CZ yaw=$CYAW pitch=$CPITCH target=$BX,$BY,$BZ"
-tp "$CX" "$CAMY" "$CZ" "$CYAW" "$CPITCH"
-sleep 8
-FR=$(frustum_actual "$BX" "$BY" "$BZ")
-note "beasts_wide_frustum $FR"
-note "beasts_wide_count $(vb_server_cmd '/worldbox sim creatures')"
-shot_valid beasts-wide.png
+note "beasts_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
 
 echo
 echo "== 野兽：近景 =="
 # 贴着最近一只羊看：相机站在它一旁 5 格、抬高 2 格。
-BPOS2=$(first3 <<<"$(vb_server_cmd '/data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")
-[ -n "$BPOS2" ] || BPOS2="$BX $BY $BZ"
-set -- $BPOS2
-BX2=$1; BY2=$2; BZ2=$3
-NCAM=$("$PY" -c '
-import sys,math
-bx,by,bz=[float(v) for v in sys.argv[1:4]]
-# 站在羊的 +X 侧 5 格、抬高 2 格，朝 -X 看
-print("%.1f %.1f %.1f"%(bx+5.0, by+2.0, bz))
-' "$BX2" "$BY2" "$BZ2")
-set -- $NCAM
-NX=$1; NY=$2; NZ=$3
-NANG=$(angles "$NX" "$NY" "$NZ" "$BX2" "$("$PY" -c "print('%.1f'%($BY2+0.9))")" "$BZ2")
-set -- $NANG
-NYAW=$1; NPITCH=$2
-note "beasts_close_aim cam=$NX,$NY,$NZ yaw=$NYAW pitch=$NPITCH target=$BX2,$BY2,$BZ2"
-tp "$NX" "$NY" "$NZ" "$NYAW" "$NPITCH"
-sleep 6
-FR2=$(frustum_actual "$BX2" "$BY2" "$BZ2")
-note "beasts_close_frustum $FR2"
-note "beasts_close_aim_cam $(actual_cam)"
-shot_valid beasts-close.png
+# 近景重查一次最近的羊（拍宽景那会儿它可能已经动了）。
+BPOS2=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")")
+note "beast_pos2 ${BPOS2:-（查不到）}"
+if [ -z "$BPOS2" ]; then
+    note "beasts_close_frustum no 0.0 0.0"
+    note "beasts_close_center no 0.00 0.00 0.0"
+else
+    set -- $BPOS2
+    # 相机在它 +X 侧 6 格外、抬高 2.6 格（俯角 23°），羊占住画面中间一大块。
+    take_shot beasts-close "$1" "$2" "$3" 1 0 6 2.6
+    note "beasts_close_near $(count_near sheep_creature)"
+fi
 
 # ------------------------------------------------------------------ 居民
 echo
 echo "== 居民：先在城#1 门口站定让真身生成 =="
-# 城#1 的坐标从游戏里查（/worldbox sim city list 每行形如「#1 名 国1 @x,z 人口…」），
-# 比翻日志稳：日志编码/格式随平台变，游戏回包是结构化的。
-CITYLIST=$(vb_server_cmd '/worldbox sim city list')
-note "city_list_raw $CITYLIST"
-# 从回包里抠 #1 那行的 @x,z。
+# 城#1 的坐标从日志里取：`[worldbox] sim city: #1 名 国1 @480,768 人口…`。
+# 为什么不解析回包：mc.runCommand 只回 success(count=N)+指令原文，城市描述根本不在回包里。
+CITYV=$(read_log '\[worldbox\] sim city: #1 ' 'execute in worldbox:sandbox run worldbox sim city list')
+note "city_list_raw ${CITYV:-（查不到）}"
 CITY=$("$PY" -c '
-import re,sys
-s=sys.stdin.read()
-m=re.search(r"#1\b[^@]*@(-?[0-9]+),(-?[0-9]+)", s)
-print("%s %s"%(m.group(1),m.group(2)) if m else "")
-' <<<"$CITYLIST")
+import re, sys
+s = sys.stdin.read()
+m = re.search(r"#1\b[^@]*@(-?[0-9]+),(-?[0-9]+)", s)
+print("%s %s" % (m.group(1), m.group(2)) if m else "")
+' <<<"$CITYV")
 if [ -z "$CITY" ]; then
-    echo "  【警告】查不到城#1 坐标，退到城#1 附近固定点" >&2
-    CITY="480 769"
-fi
-set -- $CITY
-CTX=$1; CTZ=$2
-note "city1_xz $CTX $CTZ"
-# 站到城中心上方一点，居民（半径 64 内）就会实体化。等两轮扫描（>20 tick）。
-tp "$CTX" 100 "$CTZ" 0 30
-sleep 12
-note "humans_count_raw $(vb_server_cmd '/worldbox residents count')"
-HPOS=$(first3 <<<"$(vb_server_cmd '/data get entity @e[type=worldbox:human_resident,limit=1,sort=nearest] Pos')")
-note "human_pos ${HPOS:-（查不到）}"
-if [ -z "$HPOS" ]; then
+    note "city1_xz （查不到）"
+    note "humans_wide_count （城#1 坐标查不到，没拍）"
     note "humans_wide_frustum no 0.0 0.0"
+    note "humans_wide_center no 0.00 0.00 0.0"
     note "humans_close_frustum no 0.0 0.0"
+    note "humans_close_center no 0.00 0.00 0.0"
 else
-    set -- $HPOS
-    HX=$1; HY=$2; HZ=$3
-    # 宽景：退到居民后方 26 格、抬高 14 格，朝居民看（城在他们身后自然同框）。
-    WCAM=$("$PY" -c '
-import sys,math
-hx,hy,hz=[float(v) for v in sys.argv[1:4]]
-# 相机放在城中心那一侧的反方向：从居民朝远离城中心的方向退
-cx,cz=float(sys.argv[4]),float(sys.argv[5])
-dx,dz=hx-cx,hz-cz
-L=math.hypot(dx,dz) or 1.0
-dx,dz=dx/L,dz/L
-print("%.1f %.1f %.1f"%(hx+dx*26.0, hy+14.0, hz+dz*26.0))
-' "$HX" "$HY" "$HZ" "$CTX" "$CTZ")
-    set -- $WCAM
-    WX=$1; WY=$2; WZ=$3
-    WANG=$(angles "$WX" "$WY" "$WZ" "$HX" "$HY" "$HZ")
-    set -- $WANG
-    WYAW=$1; WPITCH=$2
-    note "humans_wide_aim cam=$WX,$WY,$WZ yaw=$WYAW pitch=$WPITCH target=$HX,$HY,$HZ"
-    tp "$WX" "$WY" "$WZ" "$WYAW" "$WPITCH"
-    sleep 8
-    note "humans_wide_frustum $(frustum_actual "$HX" "$HY" "$HZ")"
-    note "humans_wide_count $(vb_server_cmd '/worldbox residents count')"
-    shot_valid humans-wide.png
-
-    # 近景：站到这个人 +X 侧 4 格、抬高 1.6 格。
-    set -- $HPOS
-    HX=$1; HY=$2; HZ=$3
-    HCAM=$("$PY" -c 'import sys; hx,hy,hz=[float(v) for v in sys.argv[1:4]]; print("%.1f %.1f %.1f"%(hx+4.0,hy+1.6,hz))' "$HX" "$HY" "$HZ")
-    set -- $HCAM
-    HNX=$1; HNY=$2; HNZ=$3
-    HANG=$(angles "$HNX" "$HNY" "$HNZ" "$HX" "$("$PY" -c "print('%.1f'%($HY+1.0))")" "$HZ")
-    set -- $HANG
-    HYAW=$1; HPITCH=$2
-    note "humans_close_aim cam=$HNX,$HNY,$HNZ yaw=$HYAW pitch=$HPITCH target=$HX,$HY,$HZ"
-    tp "$HNX" "$HNY" "$HNZ" "$HYAW" "$HPITCH"
-    sleep 6
-    note "humans_close_frustum $(frustum_actual "$HX" "$HY" "$HZ")"
-    shot_valid humans-close.png
+    set -- $CITY
+    CTX=$1; CTZ=$2
+    note "city1_xz $CTX $CTZ"
+    # 站到城中心上方一点，居民（半径 64 内）就会实体化。等两轮扫描（>20 tick）。
+    tp "$CTX" 100 "$CTZ" 0 30
+    sleep 12
+    note "humans_wide_count $(read_log '\[worldbox\] residents count: ' 'execute in worldbox:sandbox run worldbox residents count')"
+    HPOS=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:human_resident,limit=1,sort=nearest] Pos')")")
+    note "human_pos ${HPOS:-（查不到）}"
+    if [ -z "$HPOS" ]; then
+        note "humans_wide_frustum no 0.0 0.0"
+        note "humans_wide_center no 0.00 0.00 0.0"
+        note "humans_close_frustum no 0.0 0.0"
+        note "humans_close_center no 0.00 0.00 0.0"
+    else
+        set -- $HPOS
+        HX=$1; HY=$2; HZ=$3
+        # 机位统一放在「居民背离城中心」那一侧：朝居民看时城在他们身后，自然同框。
+        HDX=$("$PY" -c "print('%.2f'%($HX-$CTX))")
+        HDZ=$("$PY" -c "print('%.2f'%($HZ-$CTZ))")
+        # 宽景：退 8 格、抬高 3.4 格（俯角 23°），城在居民身后。
+        take_shot humans-wide "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 8 3.4
+        note "humans_wide_near $(count_near human_resident)"
+        # 近景：同一侧退 5 格、抬高 2.1 格（俯角 23°），人占住画面中间。
+        take_shot humans-close "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 5 2.1
+        note "humans_close_near $(count_near human_resident)"
+    fi
 fi
 
 echo "== 场景结束，产物 =="
