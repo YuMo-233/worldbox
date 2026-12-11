@@ -240,6 +240,15 @@ public final class SandboxPixelRenderer {
         // 每 5 秒最多打一条，形如 [far-view] mode=ortho dist=<相机离海平面高度> band=<档> vhh=<正交视野半高>。
         logFarView(minecraft, band, viewHalfHeight);
 
+        // Item 225：把灾害圆盘投影成屏幕矩形打一行 [disaster-region]（判据读它当采样区）。
+        // 用这一帧真正的相机 / 投影矩阵（和画远景同一套），所以采样区是程序算的、不是写死的。
+        {
+            Vec3 camPos = event.getCamera().getPosition();
+            Matrix4f drModelView = new Matrix4f(event.getModelViewMatrix())
+                    .translate((float) -camPos.x, (float) -camPos.y, (float) -camPos.z);
+            logDisasterRegion(event.getProjectionMatrix(), drModelView, screenWidth, screenHeight);
+        }
+
         RenderTarget target = ensureTarget(artWidth, artHeight);
         // 一格投影不足 1 个屏幕像素时改平滑采样（最远段）：再按最近邻画只会抖成噪点
         applySmooth(target, smooth);
@@ -506,6 +515,92 @@ public final class SandboxPixelRenderer {
 
     /** 上一次打 {@code [far-view]} 诊断的墙钟毫秒（节流用）。 */
     private static long lastFarViewLogMillis;
+
+    /**
+     * 要标注的灾害区域（世界坐标 + 半径 + 种类），由 {@code /worldbox view disaster-region ...} 设置。
+     * 拍图前那一刻，渲染器用当前相机 / 投影把它投影成屏幕矩形打一行 {@code [disaster-region]}，
+     * 判据读这行当采样区，不再写死坐标（Item 225）。
+     */
+    private record DisasterRegion(String kind, double centerX, double centerZ, double radius) {}
+
+    private static volatile DisasterRegion disasterRegion;
+    /** 上一次打 {@code [disaster-region]} 的墙钟毫秒（节流到 1 秒一条，别每帧刷屏）。 */
+    private static long lastDisasterRegionLogMillis;
+
+    /** {@code /worldbox view disaster-region <x> <z> <r> <kind>} 设置要标注的灾害区域。 */
+    public static void setDisasterRegion(String kind, double centerX, double centerZ, double radius) {
+        disasterRegion = new DisasterRegion(kind, centerX, centerZ, radius);
+    }
+
+    /** 清掉灾害区域标注（{@code /worldbox view disaster-region clear}）。 */
+    public static void clearDisasterRegion() {
+        disasterRegion = null;
+    }
+
+    /**
+     * 把灾害圆盘投影成屏幕矩形并打一行 {@code [disaster-region]}（Item 225）。
+     *
+     * <p>用<b>当前这一帧</b>的相机与投影（和真正画远景用的是同一套矩阵）把圆心和半径投到屏幕，
+     * 得到采样矩形。判据读这行的 {@code screen_rect} 当采样区，不再靠肉眼猜坐标。
+     * 格式：{@code [disaster-region] kind=fire center=wx,wz radius=r screen_rect=x,y,w,h 屏=WxH 模式=远景|近景}。</p>
+     *
+     * @param projection 这一帧的投影矩阵（近景透视 / 远景正交都在里面）
+     * @param modelView  这一帧的视图矩阵（含相机平移）
+     * @param screenW    屏幕宽（物理像素）
+     * @param screenH    屏幕高（物理像素）
+     */
+    private static void logDisasterRegion(org.joml.Matrix4f projection, org.joml.Matrix4f modelView,
+                                          int screenW, int screenH) {
+        DisasterRegion region = disasterRegion;
+        if (region == null) {
+            return;
+        }
+        long nowMillis = System.currentTimeMillis();
+        if (nowMillis - lastDisasterRegionLogMillis < 1000L) {
+            return;
+        }
+        lastDisasterRegionLogMillis = nowMillis;
+        org.joml.Matrix4f viewProj = new org.joml.Matrix4f(projection).mul(modelView);
+        // 圆盘中心取海平面高度附近（远景看的是地表色块，取 sea 附近即可；投影对 y 不敏感，正交更是无关）。
+        double sea = SandboxParams.get().seaLevel();
+        // 投影圆心 + 圆盘在 +X / +Z 两个方向的边缘点，反算「一格几像素」，再拼出屏幕矩形。
+        double[] cx = projectToScreen(viewProj, region.centerX(), sea, region.centerZ(), screenW, screenH);
+        double[] ex = projectToScreen(viewProj, region.centerX() + region.radius(), sea, region.centerZ(), screenW, screenH);
+        double[] ez = projectToScreen(viewProj, region.centerX(), sea, region.centerZ() + region.radius(), screenW, screenH);
+        if (cx == null || ex == null || ez == null) {
+            return;
+        }
+        double pxPerCellX = Math.hypot(ex[0] - cx[0], ex[1] - cx[1]) / Math.max(1.0, region.radius());
+        double pxPerCellZ = Math.hypot(ez[0] - cx[0], ez[1] - cx[1]) / Math.max(1.0, region.radius());
+        double pxPerCell = (pxPerCellX + pxPerCellZ) * 0.5;
+        double halfPx = pxPerCell * region.radius();
+        int rectX = (int) Math.round(cx[0] - halfPx);
+        int rectY = (int) Math.round(cx[1] - halfPx);
+        int rectW = Math.max(1, (int) Math.round(halfPx * 2));
+        int rectH = Math.max(1, (int) Math.round(halfPx * 2));
+        String mode = ViewState.get().orthoWeight() >= 0.5f ? "远景" : "近景";
+        LOGGER.info("[worldbox] [disaster-region] kind={} center={},{} radius={} screen_rect={},{},{},{} 屏={}x{} 模式={}",
+                region.kind(), String.format(java.util.Locale.ROOT, "%.1f", region.centerX()),
+                String.format(java.util.Locale.ROOT, "%.1f", region.centerZ()),
+                String.format(java.util.Locale.ROOT, "%.1f", region.radius()),
+                rectX, rectY, rectW, rectH, screenW, screenH, mode);
+    }
+
+    /** 世界点 (wx,wy,wz) → 屏幕像素 (x,y)；在相机背后 / 退化返回 {@code null}。 */
+    private static double[] projectToScreen(org.joml.Matrix4f viewProj, double wx, double wy, double wz,
+                                            int screenW, int screenH) {
+        org.joml.Vector4f clip = new org.joml.Vector4f((float) wx, (float) wy, (float) wz, 1.0f);
+        viewProj.transform(clip);
+        if (Math.abs(clip.w) < 1.0e-6f) {
+            return null;
+        }
+        double ndcX = clip.x / clip.w;
+        double ndcY = clip.y / clip.w;
+        // NDC → 屏幕像素（左上原点）
+        double sx = (ndcX * 0.5 + 0.5) * screenW;
+        double sy = (1.0 - (ndcY * 0.5 + 0.5)) * screenH;
+        return new double[]{sx, sy};
+    }
 
     /**
      * 远景/正交模式诊断行（Item 225）。每 5 秒最多一条，判据靠它断言「这一帧确实是远景」。

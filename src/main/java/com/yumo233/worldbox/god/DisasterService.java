@@ -186,11 +186,31 @@ public final class DisasterService {
             return fail(String.format(Locale.ROOT,
                     "落点 (%d,%d) 不在沙盘 %d×%d 里，挪一下再放", centerX, centerZ, size, size));
         }
+        // 记下这一轮灾害的落点 / 半径（只读快照，给客户端投影成屏幕矩形用；不改任何行为）。
+        LAST_DISASTER = new LastDisaster(kind, centerX, centerZ, r);
         return switch (kind) {
             case FIRE -> startFire(server, sandbox, sim, centerX, centerZ, r);
             case PLAGUE -> startPlague(server, sandbox, sim, centerX, centerZ, r);
             case QUAKE -> startQuake(server, sandbox, sim, centerX, centerZ, r, strength);
         };
+    }
+
+    /**
+     * 最近一次灾害的落点快照（只读）。客户端拍图时拿它把灾害圆盘投影成屏幕矩形，
+     * 让判据读「程序算出来的采样区」而不是写死坐标。
+     *
+     * @param kind    灾害种类
+     * @param centerX 圆心世界 X（格）
+     * @param centerZ 圆心世界 Z（格）
+     * @param radius  半径（格）
+     */
+    public record LastDisaster(DisasterKind kind, int centerX, int centerZ, int radius) {}
+
+    private static volatile LastDisaster LAST_DISASTER;
+
+    /** 最近一次灾害的落点快照；还没放过灾返回 {@code null}。只读，不改行为。 */
+    public static LastDisaster lastDisaster() {
+        return LAST_DISASTER;
     }
 
     // ---------------------------------------------------------------- 火
