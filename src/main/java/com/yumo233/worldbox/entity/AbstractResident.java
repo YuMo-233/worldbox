@@ -31,7 +31,7 @@ import net.minecraft.world.level.Level;
  *
  * <p>B1 不挂任何 goal，实体召唤后只会原地站着（重力 / 碰撞还是原版的）；移动、寻路、战斗是 B2。</p>
  */
-public abstract class AbstractResident extends PathfinderMob {
+public abstract class AbstractResident extends PathfinderMob implements SimAgentTarget {
 
     public static final String TAG_RESIDENT_ID = "residentId";
     public static final String TAG_CITY_ID = "cityId";
@@ -245,5 +245,53 @@ public abstract class AbstractResident extends PathfinderMob {
         } catch (IllegalArgumentException ignored) {
             return ResidentDuty.CITIZEN;
         }
+    }
+
+    // ---- 共用基类目标 setter 的占位实现（基类合入后整段删掉，行为层不用改）----
+
+    /** 本拍的目标点；{@code null} = 没目标。基类会用自己的字段替换。 */
+    @Nullable
+    private SimDestination simDestination;
+
+    /**
+     * 记录本拍目标（占位）。真正的连续推进 / 朝向插值 / 走路动画由共用基类做；
+     * 这里只保存，好让 {@code /data get entity} 与门禁读得到「行为层想让他去哪」。
+     */
+    @Override
+    public void setSimDestination(double x, double z,
+                                  java.util.List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> path,
+                                  double speed) {
+        this.simDestination = new SimDestination(x, z, java.util.List.copyOf(path), speed);
+    }
+
+    /** 记录朝向（占位）。基类合入后由它插值过去，这里直接落位以保证「该转时真转」。 */
+    @Override
+    public void setSimFacing(float yaw) {
+        this.setYRot(yaw);
+        this.setYHeadRot(yaw);
+    }
+
+    /** 有没走完的模拟目标（占位：有目标即算）。基类合入后改读它自己的推进状态。 */
+    @Override
+    public boolean hasSimTask() {
+        return this.simDestination != null;
+    }
+
+    /** 清目标。 */
+    @Override
+    public void clearSimDestination() {
+        this.simDestination = null;
+    }
+
+    /** 本拍目标（诊断 / 门禁用）。 */
+    @Nullable
+    public SimDestination getSimDestination() {
+        return this.simDestination;
+    }
+
+    /** 模拟层下发的目标：目的地 + 路径点序列 + 速度。 */
+    public record SimDestination(double x, double z,
+                                 java.util.List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> path,
+                                 double speed) {
     }
 }
