@@ -307,11 +307,16 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
         if (!walking && this.desiredYaw == null) {
             return;
         }
-        if (walking) {
+        // 过渡实现用 setPos 硬摆位置，会把垂直下落一起吃掉（摔落测试踩到：空中每 tick 被摆回原 Y，
+        // 掉 4 格就冻住）。所以离地时不跟随、也不推进路径，等落地再续；空中只保留朝向。
+        // 真正的 SimAgentEntity 按位移推进、不瞬移，不会有这个问题，这段随过渡实现一起删。
+        boolean airborne = walking && !this.onGround();
+        if (walking && !airborne) {
             this.follower.tick();
         }
-        this.applySimTransform(walking ? this.follower.x() : this.getX(),
-                walking ? this.follower.z() : this.getZ(),
+        boolean follow = walking && !airborne;
+        this.applySimTransform(follow ? this.follower.x() : this.getX(),
+                follow ? this.follower.z() : this.getZ(),
                 this.desiredYaw == null ? this.getYRot() : this.desiredYaw, 1.0f);
     }
 
