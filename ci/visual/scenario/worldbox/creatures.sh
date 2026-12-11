@@ -96,7 +96,14 @@ echo "== 推 5 天：同机位再拍一张，看位置有没有变 =="
 srv '/worldbox sim tick 5'
 srv '/execute in worldbox:sandbox run time set 6000'
 sleep 2
-srv '/worldbox sim creatures'
+# 把读数落盘给判据用：判据要能看见「同屏真身几个」，
+# 否则「真身 0、画面却因为城建推进而变」会被当成野兽差分成 GREEN（2026-12-11 实踩）。
+READOUT="${VB_OUT_DIR:-build}/creatures-readout.txt"
+mkdir -p "$(dirname "$READOUT")"
+{
+    srv '/worldbox sim creatures'
+} 2>&1 | tee -a "$READOUT"
+echo "  （读数已写入 $READOUT）"
 sleep 3
 shot_valid beasts-on-moved.png
 
