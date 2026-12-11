@@ -96,7 +96,9 @@ srv '/execute as @a at @s run worldbox enter'
 sleep 10
 
 echo "== 造局：/worldbox setup diplo（甲宗主 / 乙丙附庸 / 丁交战 / 4 联盟） =="
-srv "/worldbox setup diplo $SEED"
+# 必须 as @a 执行：setup diplo 要把**执行者**绑到宗主「甲」，控制台没有玩家身份，绑不上
+# 的话外交面板查不到自己的王国，整块面板会是空的。
+srv "/execute as @a at @s run worldbox setup diplo $SEED"
 sleep 3
 srv '/worldbox setup go'
 sleep 3
