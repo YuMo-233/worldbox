@@ -782,7 +782,7 @@ public class DiplomacyScreen extends ApricityScreen {
             if (element == null || !isKeyLabel(element)) {
                 continue;
             }
-            String content = element.getTextContent();
+            String content = labelText(element);
             int width = (int) Math.ceil(SetupPresets.textWidth(content, LABEL_FONT_PX)) + 1;
             Integer applied = labelWidths.get(id);
             if (applied != null && applied == width) {
@@ -820,7 +820,7 @@ public class DiplomacyScreen extends ApricityScreen {
                 continue;
             }
             Element.DOMRect rect = element.getBoundingClientRect();
-            String content = element.getTextContent() == null ? "" : element.getTextContent();
+            String content = labelText(element);
             double need = labelNeedWidth(element, content);
             double box = rect == null ? 0 : rect.width;
             boolean clipped = rect == null || need > box + 0.5;
@@ -849,6 +849,24 @@ public class DiplomacyScreen extends ApricityScreen {
             width *= 1.06;
         }
         return width;
+    }
+
+    /**
+     * 标签的**显示文字**。AUI 的 {@code <translation>} 子元素在 DOM 里留下的是语言键，
+     * 屏幕上画的是它翻出来的那句 —— {@code getTextContent()} 拿到的是
+     * {@code worldbox.diplomacy.suzerain}，不是 {@code My overlord}。
+     *
+     * <p>量宽必须量屏幕上那句：拿语言键量会把 27 个字符当成标签宽度，算出来的「允许宽」
+     * 一路虚高到 133px（云端 run 48765908554 就是这么回事，断言等于在自说自话）。
+     * 以 {@code worldbox.} 开头就按语言键翻一次，否则就是已经翻好的字面文案，直接用。</p>
+     */
+    private String labelText(Element element) {
+        String raw = element == null ? null : element.getTextContent();
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        return trimmed.startsWith("worldbox.") ? text(trimmed) : raw;
     }
 
     /**

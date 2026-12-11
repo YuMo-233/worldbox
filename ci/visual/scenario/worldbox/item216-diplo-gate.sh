@@ -283,7 +283,8 @@ BOXES=""
 if [ -n "${COL_LOG:-}" ]; then
   while IFS= read -r one; do
     [ -n "$one" ] || continue
-    col=$(printf '%s' "$one" | sed -n 's/.*栏=\([^ ]*\).*/\1/p')
+    # 必须锚在 `[diplo-col] 栏=` 上：这一行里还有一个「空栏=暂无」，贪婪匹配会认成栏=暂无。
+    col=$(printf '%s' "$one" | sed -n 's/.*\[diplo-col\] 栏=\([^ ]*\).*/\1/p')
     rows=$(printf '%s' "$one" | sed -n 's/.*行数=\([0-9]*\).*/\1/p')
     mark=$(printf '%s' "$one" | sed -n 's/.*空栏=\([^ ]*\).*/\1/p')
     box=$(printf '%s' "$one" | sed -n 's/.*盒=\([^ ]*\).*/\1/p')
@@ -309,8 +310,8 @@ elif [ ! -f "$PANEL_PNG" ]; then
 else
   python3 - "$PANEL_PNG" "$BOXES_TSV" "$INK_MIN_PIXELS" "$INK_CHANNEL_DIFF" >>"$OUT" 2>&1 <<'PY'
 import sys
-from collections import Counter
 
+import numpy as np
 from PIL import Image
 
 panel_path, boxes_path, min_ink, channel_diff = (
@@ -332,10 +333,10 @@ for name, box in boxes:
         print("  FAIL 栏=%s 的盒 %d,%d,%d,%d 不在 %dx%d 的帧里" % (name, x, y, w, h, width, height))
         ok = False
         continue
-    pixels = list(img.crop((x, y, x + w, y + h)).getdata())
-    base = Counter(pixels).most_common(1)[0][0]
-    ink = sum(1 for p in pixels
-              if max(abs(p[0] - base[0]), abs(p[1] - base[1]), abs(p[2] - base[2])) > channel_diff)
+    pixels = np.asarray(img.crop((x, y, x + w, y + h))).reshape(-1, 3).astype(int)
+    colors, counts = np.unique(pixels, axis=0, return_counts=True)
+    base = colors[int(np.argmax(counts))]
+    ink = int((np.abs(pixels - base).max(axis=1) > channel_diff).sum())
     ratio = ink / float(len(pixels))
     print("  栏=%s 盒=%d,%d,%d,%d 底色=%s 墨点=%d/%d (%.1f%%)"
           % (name, x, y, w, h, base, ink, len(pixels), ratio * 100))
