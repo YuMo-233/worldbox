@@ -22,7 +22,17 @@ export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/creatures}}"
+OUT="${VB_SHOT_DIR:-docs/debug_shots/creatures}"
+# visual.yml 把 `lang` 输入当场景参数传进来（$1 可能是 en_us / zh_cn），
+# **不能直接当输出目录**：那样图会落到 <仓库>/en_us/ 下，判据脚本按 VB_SHOT_DIR 找图会
+# 「缺对照组」、产物上传也拿不到 PNG（three-cities.sh 头部记过这个坑）。
+OUT_ARG=""
+case "${1:-}" in
+    "") ;;
+    en_us|zh_cn) ;;
+    *) OUT_ARG="$1" ;;
+esac
+OUT="${OUT_ARG:-$OUT}"
 mkdir -p "$OUT"
 
 # 机位：沿用 09 贴地低机位那一带（朝城#1 方向），俯仰稍抬，好让地面上的羊狼落在画面里。
