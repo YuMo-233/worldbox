@@ -169,34 +169,52 @@ CCX=$((CX + 120)); CCZ=$CZ_ROW
 DX=$((CX + 360)); DZ=$CZ_ROW
 
 echo "== 给四个政体各建一座 3 级城（人口 200，疆域半径 90） =="
-srv "/worldbox sim city found $AX $AZ 1 200"
-sleep 2
-srv "/worldbox sim city found $BX $BZ 2 200"
-sleep 2
-srv "/worldbox sim city found $CCX $CCZ 3 200"
-sleep 2
-srv "/worldbox sim city found $DX $DZ 4 200"
-sleep 3
+MISSING=0
+# 建城会被地形（水/陡坡）和 settleMinDistance 拒，所以每个政体给一串候选点逐个试，
+# 建成再记实际坐标 —— 上一版写死一个点，(160,200) 直接没建成，联盟那一侧只剩一块地。
+found_for() {   # $1 标签 $2 国号；后面是候选 "x,z" 列表
+    local label="$1" polity="$2"; shift 2
+    local cand fx fz before after
+    for cand in "$@"; do
+        fx="${cand%%,*}"; fz="${cand#*,}"
+        before=$(city_rows | wc -l)
+        srv "/worldbox sim city found $fx $fz $polity 200"
+        sleep 2
+        srv '/worldbox sim city list'
+        sleep 2
+        after=$(city_rows | wc -l)
+        if [ "$after" -gt "$before" ]; then
+            echo "  $label：国$polity 城 ($fx,$fz) ✓"
+            CITY_X[$polity]=$fx
+            CITY_Z[$polity]=$fz
+            return 0
+        fi
+        echo "  $label：($fx,$fz) 没建成，换下一个候选"
+    done
+    echo "  【警告】$label：国$polity 所有候选点都建不成" >&2
+    MISSING=$((MISSING + 1))
+    return 1
+}
+declare -A CITY_X CITY_Z
+found_for A 1 "$((CX - 360)),$CZ" "$((CX - 360)),$((CZ - 120))" "$((CX - 360)),$((CZ + 120))" \
+    "$((CX - 300)),$CZ" "$((CX - 420)),$CZ"
+found_for B 2 "$((CX - 120)),$CZ" "$((CX - 120)),$((CZ - 120))" "$((CX - 120)),$((CZ + 120))" \
+    "$((CX - 60)),$CZ" "$((CX - 180)),$CZ"
+found_for C 3 "$((CX + 120)),$CZ" "$((CX + 120)),$((CZ - 120))" "$((CX + 120)),$((CZ + 120))" \
+    "$((CX + 60)),$CZ" "$((CX + 180)),$CZ"
+found_for D 4 "$((CX + 360)),$CZ" "$((CX + 360)),$((CZ - 120))" "$((CX + 360)),$((CZ + 120))" \
+    "$((CX + 300)),$CZ" "$((CX + 420)),$CZ"
+AX=${CITY_X[1]:-0}; AZ=${CITY_Z[1]:-0}
+BX=${CITY_X[2]:-0}; BZ=${CITY_Z[2]:-0}
+CCX=${CITY_X[3]:-0}; CCZ=${CITY_Z[3]:-0}
+DX=${CITY_X[4]:-0}; DZ=${CITY_Z[4]:-0}
 
 echo "== 复核四座城都建成了 =="
 LOG_BEFORE=$(wc -l < "$CITY_LOG" 2>/dev/null || echo 0)
 srv '/worldbox sim city list'
 sleep 3
 city_rows "$LOG_BEFORE" > "$OUT/city-pos-all.txt"
-MISSING=0
-check_city() {   # $1 标签 $2 x $3 z $4 国号
-    if awk -v x="$2" -v z="$3" -v p="$4" '$1 == x && $2 == z && $3 == p { found = 1 } END { exit !found }' \
-        "$OUT/city-pos-all.txt"; then
-        echo "  $1：国$4 城 ($2,$3) ✓"
-    else
-        echo "  【警告】$1：国$4 在 ($2,$3) 没建成（采样点会落在没主的荒野上，判据要红）" >&2
-        MISSING=$((MISSING + 1))
-    fi
-}
-check_city A "$AX" "$AZ" 1
-check_city B "$BX" "$BZ" 2
-check_city C "$CCX" "$CCZ" 3
-check_city D "$DX" "$DZ" 4
+echo "  四座城：A($AX,$AZ) B($BX,$BZ) C($CCX,$CCZ) D($DX,$DZ)；缺 $MISSING 座"
 
 echo "== 摆关系：A(#1) 与 B(#2) 结盟；C(#3) 与 D(#4) 交战 =="
 srv '/worldbox sim stance 1 2 alliance'
@@ -219,7 +237,7 @@ consts "MISSING_CITIES $MISSING"
 echo "== 落机位：正俯视 $CX/420/$CZ（像素风开，疆域走艺术填充路径） =="
 srv '/worldbox pixel on'
 sleep 4
-tp "$CX" 420 "$CZ" 0 90
+tp "$CX" 420 "$CZ" 135 89
 # 等俯瞰段的区块/远景网格把这片地都流式加载完再拍（llvmpipe 下慢，短了会拍到半张地）。
 # 这里不用 wait_plates_stable：它等的是名牌，而本场景拍图前名牌是关的。
 sleep 12
@@ -228,9 +246,9 @@ sleep 12
 # （云端对比过：01 vs 02 只差 2000 来个像素=只换了边界线，01 vs 03 差 2.4 万像素=换了填充）。
 # 挪一格相机再挪回来就把「视图变了」这件事交给渲染器，它会把艺术缓冲重画一遍。
 refresh_view() {
-    srv "/execute as @a at @s run tp @s $((CX + 2)) 420 $CZ 0 90"
+    srv "/execute as @a at @s run tp @s $((CX + 2)) 420 $CZ 135 89"
     sleep 2
-    srv "/execute as @a at @s run tp @s $CX 420 $CZ 0 90"
+    srv "/execute as @a at @s run tp @s $CX 420 $CZ 135 89"
     sleep 8
 }
 
