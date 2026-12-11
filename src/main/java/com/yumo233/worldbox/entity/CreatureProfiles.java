@@ -23,7 +23,7 @@ import net.minecraft.resources.ResourceLocation;
  * @param key          物种键（与 {@link CreatureSpecies#key()} 同一个字面量）
  * @param entityId     实体注册 id（不带命名空间）
  * @param maxHealth    血量基准
- * @param movementSpeed 移动速度属性基准（格/tick）
+ * @param movementSpeed 移动速度属性基准（格/tick），由物种表的「格/天」按每秒 20 tick 换算
  * @param attackDamage 攻击力基准（伤害结算在模拟层，这里只是把属性面留好）
  * @param width        碰撞箱宽
  * @param height       碰撞箱高

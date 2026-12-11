@@ -636,7 +636,12 @@ public final class SimRules {
     /** 驻军会出手打门口野兽的半径（格）。 */
     public static final double CREATURE_CITY_DEFENSE_RADIUS = 12.0d;
 
-    /** 速度表里的「格/秒」换算成「格/tick」的补间数：模拟层一 tick 走 {@code moveSpeed / 这个数} 格。 */
+    /**
+     * 速度表的「格/天」换算成实体 {@code MOVEMENT_SPEED}（格/tick）用的除数。
+     *
+     * <p>只给实体层算属性基准用；模拟层一个 tick 就是一天，直接按格/天走（见
+     * {@code CreatureLedger#move}）。</p>
+     */
     public static final double CREATURE_TICKS_PER_SECOND = 20.0d;
 
     /** 强盗行军的移动倍率：比游荡快，才像「打过来」。 */

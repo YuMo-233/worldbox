@@ -444,7 +444,8 @@ public final class CreatureLedger {
 
     /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
     private void move(SandboxSim sim, Creature creature) {
-        double speed = creature.species.moveSpeed() / SimRules.CREATURE_TICKS_PER_SECOND;
+        // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
+        double speed = creature.species.moveSpeed();
         double dirX = 0.0d;
         double dirZ = 0.0d;
         boolean moves = false;

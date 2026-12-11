@@ -20,9 +20,8 @@ import java.util.Map;
  * @param key       物种键，落盘用；全小写
  * @param entityId  实体注册 id（不带命名空间），全小写下划线
  * @param maxHealth 血量上限
- * @param moveSpeed 移动速度，<b>格/秒</b>；模拟层每 tick 走 {@code moveSpeed / 20} 格
- *                  （见 {@link SimRules#CREATURE_TICKS_PER_SECOND}），实体层换算成
- *                  {@code MOVEMENT_SPEED} 用同一个数
+ * @param moveSpeed 移动速度，<b>格/天</b>（模拟层一个 tick 就是一天）；实体层的
+ *                  {@code MOVEMENT_SPEED} 由 {@link SimRules#CREATURE_TICKS_PER_SECOND} 换算
  * @param hostile   是否主动攻击（狼、强盗为真；羊为假）
  * @param prey      可捕食的物种键；羊为空表
  * @param raider    是否只由袭城事件生成、不常驻
