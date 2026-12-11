@@ -11,7 +11,7 @@
 #   ③ 面板矩形里那两栏被面板底边裁在屏幕外（数据读数全对也没用）→ 可见性判据必须判红；
 #   ④ b77beb9 那一版的全部产物：没有 `[diplo-label]` 标签几何、没有 `[diplo-col]` 空栏读数
 #      —— 这次新加的两条断言都得判红（读数缺失即红）；
-#   ⑤ 上一版的几何按真实值喂：列宽写死 40px、`My overlord` 要 51.3px → `截断=yes`，
+#   ⑤ 上一版的几何按真实值喂：列宽写死 40px、`My overlord` 实测要 53.4px → `截断=yes`，
 #      其余（数据、可见性、空栏读数、像素墨水）全部合规 —— 这一例只该被标签完整性判红。
 #
 # 断言：上面五种输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
@@ -66,27 +66,28 @@ fi
 printf 'panel\t120,60,460,360\n' >"$WORK/shots/item216-diplo-rect.tsv"
 
 # 改后面板那 12 个栏位标签在旧版 CSS 下长什么样：列宽写死 40px，
-# "My overlord" 需要 51.3px —— 这就是被切成 "My overl**" 的那一条。
+# "My overlord" 实测要 53.4px —— 这就是被切成 "My overl**" 的那一条。
+# 其余 11 个标签的渲染宽/允许宽照云端实测（run 48767574101）填，只把宗主那一条换回旧列宽 40。
 emit_labels() { # <宗主标签: cut|fit>
   local suz=""
   if [ "$1" = "cut" ]; then
-    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=40.0 截断=yes 文本=My overlord'
+    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=53.4 允许宽=40.0 截断=yes 文本=My overlord'
   else
-    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=52.0 截断=no 文本=My overlord'
+    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=53.4 允许宽=55.0 截断=no 文本=My overlord'
   fi
   printf '%s\n' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-title 渲染宽=30.0 允许宽=400.0 截断=no 文本=Diplomacy' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-title 渲染宽=50.6 允许宽=393.0 截断=no 文本=Diplomacy' \
     "$suz" \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-vassals 渲染宽=32.0 允许宽=400.0 截断=no 文本=My vassals' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=60.0 允许宽=200.0 截断=no 文本=What others did to me' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-outbox 渲染宽=62.0 允许宽=200.0 截断=no 文本=What I did to others' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-alliances 渲染宽=28.0 允许宽=200.0 截断=no 文本=Alliances' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-truces 渲染宽=20.0 允许宽=200.0 截断=no 文本=Truces' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-targets 渲染宽=72.0 允许宽=400.0 截断=no 文本=Polities you can write to' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-compose 渲染宽=58.0 允许宽=400.0 截断=no 文本=Write a new letter' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-target 渲染宽=10.0 允许宽=40.0 截断=no 文本=To' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-kind 渲染宽=25.0 允许宽=40.0 截断=no 文本=Subject' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-note 渲染宽=17.0 允许宽=40.0 截断=no 文本=Note'
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-vassals 渲染宽=48.9 允许宽=393.0 截断=no 文本=My vassals' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=101.0 允许宽=192.5 截断=no 文本=What others did to me' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-outbox 渲染宽=89.4 允许宽=192.5 截断=no 文本=What I did to others' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-alliances 渲染宽=40.1 允许宽=192.5 截断=no 文本=Alliances' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-truces 渲染宽=30.1 允许宽=192.5 截断=no 文本=Truces' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-targets 渲染宽=114.5 允许宽=393.0 截断=no 文本=Polities you can write to' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-compose 渲染宽=86.1 允许宽=393.0 截断=no 文本=Write a new letter' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-target 渲染宽=11.0 允许宽=13.0 截断=no 文本=To' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-kind 渲染宽=33.6 允许宽=35.0 截断=no 文本=Subject' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-note 渲染宽=21.3 允许宽=23.0 截断=no 文本=Note'
 }
 
 # 五栏读数：左栏空着、带「空栏=暂无」与盒（和上面 PNG 里画墨的地方对得上）。
