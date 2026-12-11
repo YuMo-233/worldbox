@@ -20,7 +20,10 @@ class ColonySiteTest {
     private static final long SEED = 20261206L;
     private static final int SIZE = 256;
 
-    /** 母城位置：人口 200 → 2 级城（疆域 60），分城搜索半径 = 60 × 3 = 180。 */
+    /**
+     * 母城位置：人口 200 → 3 级城（疆域 90），分城搜索半径 = 90 × 3 = 270。
+     * （3 级的下限正好是 200，写 199 就掉回 2 级、半径变 180 —— 落点用例别踩这个边界。）
+     */
     private static final int HOME_X = 128;
     private static final int HOME_Z = 128;
     private static final int HOME_POPULATION = 200;
@@ -119,14 +122,14 @@ class ColonySiteTest {
 
     @Test
     void target_outside_expansion_radius_falls_back_to_auto() {
-        // 512 的盘才放得下「240 格外」这个落点（母城在正中 256,256）
-        SandboxSim sim = oneCityWorld(512, SimTerrain.allLand(), 256, 256);
+        // 512 的盘才放得下「200 格外」这个落点（母城在正中 256,256）。
+        // 人口 150 → 2 级城（疆域 60），分城半径 60 × 3 = 180，所以 200 格处去不了。
+        SandboxSim sim = oneCityWorld(512, SimTerrain.allLand(), 256, 256, 150);
         int polity = firstPolity(sim);
         int home = homeCity(sim);
         sim.orderExpand(home);
 
-        // 母城 2 级 → 分城半径 180；落在 240 格外，这座城去不了
-        sim.setColonyTarget(polity, 256 + 240, 256);
+        sim.setColonyTarget(polity, 256 + 200, 256);
         sim.tick();
 
         assertEquals(2, sim.cities().size(), "落点太远也要照常分城（退回自动选点）");
@@ -257,13 +260,17 @@ class ColonySiteTest {
 
     /** 一个王国 + 一座母城（人口 200、间距 60），分城令还没下。 */
     private static SandboxSim oneCityWorld(int size, SimTerrain terrain) {
-        return oneCityWorld(size, terrain, HOME_X, HOME_Z);
+        return oneCityWorld(size, terrain, HOME_X, HOME_Z, HOME_POPULATION);
     }
 
     private static SandboxSim oneCityWorld(int size, SimTerrain terrain, int homeX, int homeZ) {
+        return oneCityWorld(size, terrain, homeX, homeZ, HOME_POPULATION);
+    }
+
+    private static SandboxSim oneCityWorld(int size, SimTerrain terrain, int homeX, int homeZ, int population) {
         SandboxSim sim = new SandboxSim(SEED, size, terrain);
         int polity = sim.foundPolity("测", 0xFF00FF00);
-        sim.foundCityForce(polity, homeX, homeZ, HOME_POPULATION, "母城");
+        sim.foundCityForce(polity, homeX, homeZ, population, "母城");
         sim.setSettleMinDistance(MIN_DISTANCE);
         return sim;
     }

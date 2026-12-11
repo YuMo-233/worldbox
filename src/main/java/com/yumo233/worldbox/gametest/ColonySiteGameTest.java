@@ -42,7 +42,7 @@ public class ColonySiteGameTest {
     private static final long SEED = 20261206L;
     private static final int SIZE = 256;
 
-    /** 母城在正中，人口 200 → 2 级城，疆域 60、分城半径 180；间距钉 60。 */
+    /** 母城在正中，人口 200 → 3 级城（疆域 90、分城半径 270）；间距钉 60。 */
     private static final int HOME_X = 128;
     private static final int HOME_Z = 128;
     private static final int MIN_DISTANCE = 60;
