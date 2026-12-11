@@ -87,26 +87,49 @@ public final class NameplateTextLayout {
      * @param height            牌面高（GUI 像素）
      * @param plateWidthPixels  飘带宽度（牌面像素），{@link #layout} 拿它算 u
      * @param playerUuid        该城/该军队所属玩家的 UUID（空串 = 没有玩家，玩家头走默认皮肤）
-     * @param allyUuids         同盟成员的玩家 UUID（已去重、已剔空），画拼图用；非同盟 / 无成员时为空
+     * @param allyCells         盟友块里每格画什么（城主格 / 玩家盟友格 / AI 纹章格）；
+     *                          非同盟 / 无成员时为空。{@link NameplateLayout.AllyCell#LEADER} 恒在第 0 位
+     * @param vassalCells       附庸档里每格画什么（附庸纹章格，单行挂在盟友块下方）；没有附庸时为空
      * @param alpha             本帧整块牌的透明度（{@link NameplateLayout#viewAlpha} 的结果）
      */
     public record Entry(int kind, String name, int population, int troops, String target,
             boolean capital, int color, int plateWidthPixels,
             double left, double top, double width, double height,
-            String playerUuid, java.util.List<String> allyUuids, float alpha) {
+            String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells,
+            java.util.List<NameplateLayout.AllyCell> vassalCells, float alpha) {
 
         /** 老口径（无头像 / 无同盟 / 全实）的兼容构造：单测与几何用例还在用它。 */
         public Entry(int kind, String name, int population, int troops, String target,
                 boolean capital, int color, int plateWidthPixels,
                 double left, double top, double width, double height) {
             this(kind, name, population, troops, target, capital, color, plateWidthPixels,
-                    left, top, width, height, "", java.util.List.of(), 1.0F);
+                    left, top, width, height, "", java.util.List.of(), java.util.List.of(), 1.0F);
+        }
+
+        /** v4 口径（有块、没有附庸档）的兼容构造：既有单测与调用方用。 */
+        public Entry(int kind, String name, int population, int troops, String target,
+                boolean capital, int color, int plateWidthPixels,
+                double left, double top, double width, double height,
+                String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells, float alpha) {
+            this(kind, name, population, troops, target, capital, color, plateWidthPixels,
+                    left, top, width, height, playerUuid, allyCells, java.util.List.of(), alpha);
         }
 
         public Entry {
             playerUuid = playerUuid == null ? "" : playerUuid;
-            allyUuids = allyUuids == null ? java.util.List.of() : java.util.List.copyOf(allyUuids);
+            allyCells = allyCells == null ? java.util.List.of() : java.util.List.copyOf(allyCells);
+            vassalCells = vassalCells == null ? java.util.List.of() : java.util.List.copyOf(vassalCells);
             alpha = Math.max(0.0F, Math.min(1.0F, alpha));
+        }
+
+        /** 盟友块里要画的格数（城主格 + 盟友格）。 */
+        public int allyCount() {
+            return allyCells.size();
+        }
+
+        /** 附庸档里要画的格数（附庸本身，不含折叠出来的「+N」角标格）。 */
+        public int vassalCount() {
+            return vassalCells.size();
         }
     }
 
@@ -122,17 +145,112 @@ public final class NameplateTextLayout {
     }
 
     /**
-     * 同盟拼图条带（设备像素）。挂在飘带下沿之外，右对齐。
+     * 一格落地结果：设备像素矩形 + 画什么（格类型、皮肤 UUID、纹章色）。
      *
-     * @param cellSize 格的边长（设备像素；格间距由调用方按牌面像素口径算）
-     * @param cells    要画几格成员头像
-     * @param overflow 没画出来的成员数（>0 时最后一格画「+N」角标）
-     * @param badgeX  「+N」角标的左上角；{@code overflow = 0} 时无意义
-     * @param badgeY  「+N」角标的左上角
+     * @param x,y  设备像素左上角
+     * @param size 设备像素边长
+     * @param cell 这一格的口径（类型 / UUID / 王国色）
      */
-    public record AllyStrip(int x, int y, int cellSize, int cells, int overflow, int badgeX, int badgeY) {
+    public record SlotRect(int x, int y, int size, NameplateLayout.AllyCell cell) {}
+
+    /**
+     * 头像积木块在设备像素里的落地结果（Item 188 v4）。
+     *
+     * <p>锚点是<b>块左上角</b>（{@code x,y}），格边长 {@code cellSize}，{@code slots} 是每一格的
+     * 设备像素矩形（顺序 = 填格顺序：从底行往上、行内从左到右）。块竖直居中在飘带中轴上，
+     * 所以它可能凸出牌身上下沿（{@code y < layout.top()}），这是设计口径，不是画错。</p>
+     *
+     * @param rows     行数
+     * @param cols     列数（每行最多这么多格；最上面那行可能不满、且水平居中）
+     * @param cells    真画出来的盟友格数（不含城主格与「+N」）
+     * @param leader   城主格数（0 = 普通城只有盟友格，1 = 首都/军牌的块带城主格）
+     * @param overflow 没画出来的成员数（> 0 时最后一格是「+N」角标）
+     */
+    public record AllyBlockRects(int x, int y, int cellSize, int rows, int cols,
+            int cells, int leader, int overflow, java.util.List<SlotRect> slots) {
+
+        public AllyBlockRects {
+            slots = slots == null ? java.util.List.of() : java.util.List.copyOf(slots);
+        }
+
         public boolean present() {
-            return cells > 0 || overflow > 0;
+            return !slots.isEmpty();
+        }
+
+        /** 第 {@code index} 格（填格顺序）。 */
+        public SlotRect slot(int index) {
+            return slots.get(index);
+        }
+
+        /** 「+N」角标那一格；没有溢出时是 {@code size = 0} 的空格。 */
+        public SlotRect badge() {
+            return overflow > 0 && !slots.isEmpty()
+                    ? slots.get(slots.size() - 1)
+                    : new SlotRect(0, 0, 0, null);
+        }
+
+        /** 这一格是不是「+N」角标格（末格 + 有溢出）。 */
+        public boolean isBadge(int index) {
+            return overflow > 0 && index == slots.size() - 1;
+        }
+
+        public int blockWidth() {
+            return cols * cellSize;
+        }
+
+        public int blockHeight() {
+            return rows * cellSize;
+        }
+    }
+
+    /**
+     * 设备像素矩形（左上角 + 宽高，屏幕左上角原点、y 向下）。给「不是方形」的东西用（连线细条）。
+     */
+    public record Box(int x, int y, int width, int height) {}
+
+    /**
+     * 附庸档在设备像素里的落地结果（Item 188 v5）。
+     *
+     * <p>单行、左对齐、从左往右排；格边长比盟友格小一档（{@link NameplateLayout#vassalCellSize}），
+     * 上沿挂在盟友块下沿之下（{@link NameplateLayout#vassalTierTop}），左沿对齐城主格左沿。
+     * 末格可能是「+N」角标格（与附庸格等大）。</p>
+     *
+     * @param x,y      档左上角（设备像素）
+     * @param cellSize 附庸格边长（设备像素）
+     * @param cells    真画出来的附庸格数
+     * @param overflow 折成「+N」的成员数（0 = 没溢出）
+     * @param link     连线「└」的矩形（两段竖 / 横，{@code size} 恒 1 个设备像素级别的细条）
+     */
+    public record VassalTierRects(int x, int y, int cellSize, int cells, int overflow,
+            java.util.List<SlotRect> slots, java.util.List<Box> link) {
+
+        public VassalTierRects {
+            slots = slots == null ? java.util.List.of() : java.util.List.copyOf(slots);
+            link = link == null ? java.util.List.of() : java.util.List.copyOf(link);
+        }
+
+        public boolean present() {
+            return !slots.isEmpty();
+        }
+
+        /** 第 {@code index} 格（从左往右）。 */
+        public SlotRect slot(int index) {
+            return slots.get(index);
+        }
+
+        /** 档宽（设备像素）= 格数 × 格边长。 */
+        public int width() {
+            return slots.size() * cellSize;
+        }
+
+        /** 档高（设备像素）= 格边长（单行）。 */
+        public int height() {
+            return present() ? cellSize : 0;
+        }
+
+        /** 这一格是不是「+N」角标格（末格 + 有溢出）。 */
+        public boolean isBadge(int index) {
+            return overflow > 0 && index == slots.size() - 1;
         }
     }
 
@@ -146,16 +264,23 @@ public final class NameplateTextLayout {
      * @param avatar     玩家皮肤头（设备像素方块，{@code size = 0} 表示这块牌不戴头）
      * @param crown      首都的皇冠角标（设备像素方块，{@code size = 0} 表示不是首都）
      * @param flag       军牌的军旗图标（设备像素方块，{@code size = 0} 表示不是军牌）
-     * @param allies     同盟拼图条带（{@code cells = 0} 且 {@code overflow = 0} 表示不画）
+     * @param allies     盟友头像块（{@code cells = 0} 且 {@code overflow = 0} 表示不画）
+     * @param vassals    附庸档（单独一档，挂在盟友块下方；不画时 {@code present()} 为 false）
      */
-    public record Layout(int left, int top, int width, int height, int guiScale,
+    public record Layout(int left, int top, int width, int height, int plateWidth, int guiScale,
             int fontDev, int textColor,
             int nameX, int nameY, int nameMaxFontPx,
             int popX, int popY,
             int arrowX, int targetX, int targetY, boolean drawTarget, int targetMaxFontPx,
             int crestX, int crestY, int crestSize,
             float alpha,
-            Rect avatar, Rect crown, Rect flag, AllyStrip allies) {
+            Rect avatar, Rect crown, Rect flag, AllyBlockRects allies,
+            VassalTierRects vassals) {
+
+        /** 牌面像素宽（渲染器喂进来的那块牌的宽度口径），设备像素 ↔ 牌面像素换算用。 */
+        public int plateWidthPixels() {
+            return plateWidth;
+        }
 
         /** 1 个字体像素 = 几个设备像素（G240 判据：整数）。 */
         public int nameDevicePerFontPixel() {
@@ -206,7 +331,17 @@ public final class NameplateTextLayout {
      * 同一套数字也喂给 {@link #layout}，所以字和飘带不会各说各话。</p>
      */
     public static int bannerWidth(FontMetrics metrics, int kind) {
-        int width = (int) Math.ceil(textStart(kind)) + textPlatePixels(metrics.name());
+        return bannerWidth(metrics, kind, java.util.List.<NameplateLayout.AllyCell>of());
+    }
+
+    /**
+     * 带头像积木块的牌面宽：块宽 + 块后空档都算进去，块就落在新增的那段里。
+     *
+     * @param cells 块里每格画什么（{@link NameplateLayout.AllyCell#LEADER} 在第 0 位就说明带城主格）
+     */
+    public static int bannerWidth(FontMetrics metrics, int kind, java.util.List<NameplateLayout.AllyCell> cells) {
+        // 文字起点已经把「块起点 + 块宽 + 空档」算进去了（textStartAfterBlock），所以这里只加一次
+        int width = (int) Math.ceil(textStartAfterBlock(kind, cells)) + textPlatePixels(metrics.name());
         if (kind == NameplateRenderer.KIND_CITY) {
             // 城牌：城名 + 一格空档 + 人口
             width += (int) Math.ceil(GAP) + textPlatePixels(metrics.population());
@@ -219,17 +354,126 @@ public final class NameplateTextLayout {
         return Math.max(NameplateLayout.BANNER_MIN_WIDTH_PIXELS, width);
     }
 
+    /** 带头像积木块的牌面宽（带城主格的块，用于首都 / 军牌的便捷口径）。 */
+    public static int bannerWidth(FontMetrics metrics, int kind, int allyCount, boolean leader) {
+        return bannerWidth(metrics, kind, cellsOf(allyCount, leader));
+    }
+
+    /** 便利口径：{@code allyCount} 个玩家盟友 + 可选的城主格，拼成格表（单测与旧调用方用）。 */
+    public static java.util.List<NameplateLayout.AllyCell> cellsOf(int allyCount, boolean leader) {
+        int n = Math.max(0, allyCount);
+        java.util.List<NameplateLayout.AllyCell> cells = new java.util.ArrayList<>(n + 1);
+        if (leader) {
+            cells.add(NameplateLayout.AllyCell.leader("00000000-0000-0000-0000-000000000000", 0));
+        }
+        for (int i = 0; i < n; i++) {
+            cells.add(NameplateLayout.AllyCell.ally(
+                    String.format("00000000-0000-0000-0000-%012d", i), 0));
+        }
+        return java.util.List.copyOf(cells);
+    }
+
+    /** 块里第 0 格是不是城主格。 */
+    public static boolean ledByLeader(java.util.List<NameplateLayout.AllyCell> cells) {
+        return cells != null && !cells.isEmpty() && cells.get(0).leader();
+    }
+
+    /**
+     * 头像积木块占的牌面像素宽（0 = 不画块）。
+     *
+     * <p>块宽 = 列数 × 格边长，见 {@link NameplateLayout#allyBlock}。格与格之间紧贴无缝，
+     * 所以块宽就是「列数 × 边长」的整数倍。</p>
+     */
+    public static int allyBlockPixels(java.util.List<NameplateLayout.AllyCell> cells) {
+        return NameplateLayout.allyBlock(cells).blockWidth();
+    }
+
+    /** 头像积木块占的牌面像素宽（{@code allyCount} 个玩家盟友的便捷口径）。 */
+    public static int allyBlockPixels(int allyCount, boolean leader) {
+        return allyBlockPixels(cellsOf(allyCount, leader));
+    }
+
     /**
      * 文字左边沿（牌面像素）：左边的装饰之后留 2 像素。
      *
      * <p>城牌 / 首都牌左边是纹章圆盘或头像（宽度同为 22），军牌左边多一个军旗图标，
      * 所以军牌用 {@link NameplateLayout#ARMY_TEXT_START_PIXELS}，城牌用
-     * {@link #TEXT_START}。两个常数都由装饰本身的位置推出来，加装饰时只改这一处。</p>
+     * {@link #TEXT_START}。这是<b>没有块</b>时的文字起点；有块时见 {@link #textStartAfterBlock}。</p>
      */
     public static float textStart(int kind) {
         return kind == NameplateRenderer.KIND_ARMY
                 ? NameplateLayout.ARMY_TEXT_START_PIXELS
                 : TEXT_START;
+    }
+
+    /**
+     * 块从哪起排（牌面像素）。
+     *
+     * <p><b>A2 口径</b>：整块<b>原地取代</b>这块牌原来那张头像 —— 首都/军牌的块从
+     * {@link NameplateLayout#AVATAR_X_PIXELS}（4）起；盟友数为 0 时块就是 4..22 的一格 18，
+     * 与 v3 之前的单个头像<b>逐像素一致</b>。</p>
+     *
+     * <p>普通城（没有城主格）沿用 v3：块排在纹章圆盘（4..22）之后，从 {@link #textStart}（24）起。</p>
+     */
+    public static float blockStart(int kind, boolean leader) {
+        return leader ? NameplateLayout.AVATAR_X_PIXELS : textStart(kind);
+    }
+
+    /**
+     * 块右沿到「下一个东西」的空档（牌面像素）。
+     *
+     * <p>有城主格时块顶替头像，所以这一段就是 v3 之前「头像右沿 22 → 文字 24」那 2 像素
+     * （{@link #TEXT_START} 减去头像右沿正好是 2）—— 只有这样「0 盟友时逐像素一致」才成立。
+     * 工单里写的「空档 4」是按 v3 那块（起点 24）算的；A2 把块挪到 4 之后必须换成 2，
+     * 否则文字会整体右移 2 像素、和「0 盟友跟现在一模一样」直接打架。</p>
+     *
+     * <p>普通城的块仍排在 24，沿用 v3 的 4 像素空档。</p>
+     */
+    public static float gapAfterBlock(boolean leader) {
+        return leader ? (TEXT_START - (NameplateLayout.AVATAR_X_PIXELS + NameplateLayout.AVATAR_SIZE_PIXELS))
+                : NameplateLayout.ALLY_BLOCK_TEXT_GAP;
+    }
+
+    /**
+     * 文字左边沿（牌面像素），已经让过整块；没有块时 == {@link #textStart}。
+     *
+     * <p>牌面宽（{@link #bannerWidth}）与文字位置（{@link #layout}）都只吃这一个函数，
+     * 所以「块占多宽」只有一处来源，不会出现「牌按块宽加宽了、字没让位」。
+     *
+     * <p>军牌在块与文字之间还挂着军旗：{@code 块右沿 + 2 → 军旗 12 → +2 → 文字}，
+     * 盟友数为 0 时整条链正好回到 {@link NameplateLayout#ARMY_TEXT_START_PIXELS}（38）。</p>
+     */
+    public static float textStartAfterBlock(int kind, java.util.List<NameplateLayout.AllyCell> cells) {
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(cells);
+        if (!block.present()) {
+            return textStart(kind);
+        }
+        boolean leader = ledByLeader(cells);
+        float afterBlock = blockStart(kind, leader) + block.blockWidth() + gapAfterBlock(leader);
+        if (kind == NameplateRenderer.KIND_ARMY) {
+            return afterBlock + NameplateLayout.ARMY_FLAG_PIXELS + gapAfterBlock(leader);
+        }
+        return afterBlock;
+    }
+
+    /** 文字左边沿（{@code allyCount} 个玩家盟友的便捷口径）。 */
+    public static float textStartAfterBlock(int kind, int allyCount, boolean leader) {
+        return textStartAfterBlock(kind, cellsOf(allyCount, leader));
+    }
+
+    /** 军旗左沿（牌面像素）：块右沿 + 空档；军牌专用。 */
+    public static float armyFlagX(java.util.List<NameplateLayout.AllyCell> cells) {
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(cells);
+        if (!block.present()) {
+            return NameplateLayout.ARMY_FLAG_X_PIXELS;
+        }
+        boolean leader = ledByLeader(cells);
+        return blockStart(NameplateRenderer.KIND_ARMY, leader) + block.blockWidth() + gapAfterBlock(leader);
+    }
+
+    /** 军旗左沿（{@code allyCount} 个玩家盟友的便捷口径）。 */
+    public static float armyFlagX(int allyCount, boolean leader) {
+        return armyFlagX(cellsOf(allyCount, leader));
     }
 
     /** 字体像素 → 牌面像素，向上取整（宁可宽一点，也别把字压到尖角上）。 */
@@ -310,11 +554,18 @@ public final class NameplateTextLayout {
         // GUI 缩放 1/2（主人常用）时 18 ≤ 25，这条不生效；缩放 ≥3 时按剩下的高度收。
         fontDev = Math.min(fontDev, Math.max(1, (height - 2) / GLYPH_LINE_PX));
 
-        int nameX = left + px(textStart(entry.kind()), u);
+        // 左端装饰：首都 / 军牌的块里带城主格（原来那张头像的位置），普通城仍是纹章圆盘。
+        boolean avatarOn = entry.capital() || entry.kind() == NameplateRenderer.KIND_ARMY;
+        java.util.List<NameplateLayout.AllyCell> cells = entry.allyCells();
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(cells);
+        boolean blockLeader = ledByLeader(cells);
+
+        // 文字左边沿：整块之后（军牌还要让过军旗）。牌面宽（bannerWidth）吃同一个函数。
+        int nameX = left + px(textStartAfterBlock(entry.kind(), cells), u);
         // 这一行在牌面里垂直居中
         int nameY = top + (height - GLYPH_LINE_PX * fontDev) / 2;
 
-        // 文字右边界：尖角根部再留 RIGHT_PAD
+        // 文字右边界：尖角根部再留 RIGHT_PAD（块在左端，不再从右边扣一段）
         int textLimit = left + width - px(TIP + RIGHT_PAD, u);
         int gap = px(GAP, u);
 
@@ -341,15 +592,7 @@ public final class NameplateTextLayout {
             nameMaxFontPx = Math.max(1, (Math.min(targetX, textLimit) - gap - nameX) / fontDev);
         }
 
-        // 左端的装饰：首都与军牌戴玩家皮肤头，普通城仍用纹章圆盘。
-        // 头像（18×18，垂直居中，左沿离飘带左边缘 4 牌面像素）——位置照
-        // NameplateLayout.AVATAR_X_PIXELS / AVATAR_SIZE_PIXELS 算，渲染器世界层用同一套常数。
-        boolean avatarOn = entry.capital() || entry.kind() == NameplateRenderer.KIND_ARMY;
-        int avatarSize = avatarOn ? iconPx(NameplateLayout.AVATAR_SIZE_PIXELS, u) : 0;
-        int avatarX = avatarSize > 0 ? left + px(NameplateLayout.AVATAR_X_PIXELS, u) : 0;
-        int avatarY = avatarSize > 0 ? top + height / 2 - avatarSize / 2 : 0;
-
-        // 普通城的纹章圆盘里的图标（首都的圆盘换成了头像，军牌左边挂的是军旗，都没有这个）
+        // 普通城的纹章圆盘里的图标（首都的圆盘被城主格顶掉，军牌左边挂的是军旗，都没有这个）
         int crestSize = 0;
         int crestX = 0;
         int crestY = 0;
@@ -360,34 +603,75 @@ public final class NameplateTextLayout {
             crestY = top + height / 2 - crestSize / 2;
         }
 
-        // 首都的皇冠角标：贴在头像右上角内侧，约为头像直径的 1/3
-        int crownSize = avatarOn && entry.capital() ? iconPx(NameplateLayout.CROWN_BADGE_PIXELS, u) : 0;
+        // 整块：起点照 blockStart（有城主格时 = 头像原位 4），块竖直居中于飘带中轴。
+        // 每格等大，城主格是第 0 格（底行最左）。
+        int blockCellSize = block.present() ? Math.max(1, px(block.cellSize(), u)) : 0;
+        int blockX = block.present() ? left + px(blockStart(entry.kind(), blockLeader), u) : 0;
+        int blockY = block.present() ? top + px((PLATE_H - block.blockHeight()) / 2F, u) : 0;
+        java.util.List<SlotRect> blockSlots = new java.util.ArrayList<>(block.slots());
+        for (int slot = 0; slot < block.slots(); slot++) {
+            NameplateLayout.AllyCell cell = slot < cells.size() ? cells.get(slot) : null;
+            blockSlots.add(new SlotRect(blockX + px(block.slotX(slot), u),
+                    blockY + px(block.slotY(slot), u), blockCellSize, cell));
+        }
+
+        // 城主格 = 第 0 格（头像位置）。`avatar` 这个读数保留原语义：它是「城主那张脸」的矩形，
+        // v4 起就是块里的第 0 格，所以皇冠跟着它走、也跟着格边长走。
+        int leaderSlot = block.leaderSlot();
+        int avatarSize = blockCellSize;
+        int avatarX = leaderSlot >= 0 && blockSlots.size() > leaderSlot ? blockSlots.get(leaderSlot).x() : 0;
+        int avatarY = leaderSlot >= 0 && blockSlots.size() > leaderSlot ? blockSlots.get(leaderSlot).y() : 0;
+
+        // 首都的皇冠角标：贴在**城主格**右上角内侧，约为格边长的 1/3（不能飘到盟友格上）
+        int crownSize = avatarOn && entry.capital() && blockCellSize > 0
+                ? Math.max(1, Math.min(px(NameplateLayout.CROWN_BADGE_PIXELS, u), blockCellSize))
+                : 0;
         int crownX = crownSize > 0 ? avatarX + avatarSize - crownSize : 0;
         int crownY = crownSize > 0 ? avatarY : 0;
 
-        // 军牌的军旗：在头像右边，同一行高度
-        int flagSize = entry.kind() == NameplateRenderer.KIND_ARMY ? iconPx(NameplateLayout.ARMY_FLAG_PIXELS, u) : 0;
-        int flagX = flagSize > 0 ? left + px(NameplateLayout.ARMY_FLAG_X_PIXELS, u) : 0;
-        int flagY = flagSize > 0 ? top + height / 2 - flagSize / 2 : 0;
-
-        // 同盟拼图条带：挂在飘带下沿之外，右对齐；最多 MAX_ALLY_CELLS 格，多出来的一格画「+N」
-        int[] ally = NameplateLayout.allyCells(entry.allyUuids().size());
-        int allyCells = ally[0];
-        int allyOverflow = ally[1];
-        int allyCellSize = iconPx(NameplateLayout.ALLY_CELL_SIZE_PIXELS, u);
-        int allyX = 0;
-        int allyY = 0;
-        int allyBadgeX = 0;
-        int allyBadgeY = 0;
-        if (allyCells > 0 || allyOverflow > 0) {
-            allyX = left + width - px(RIGHT_PAD, u) - (allyCells + (allyOverflow > 0 ? 1 : 0))
-                    * allyCellSize;
-            allyY = top + height + px(NameplateLayout.ALLY_STRIP_TOP_PIXELS - NameplateLayout.PLATE_HEIGHT_PIXELS / 2F, u);
-            allyBadgeX = allyX + allyCells * allyCellSize;
-            allyBadgeY = allyY;
+        // 附庸档（v5）：单独一档，挂在盟友块**下沿之下**、左沿对齐城主格左沿、边长缩到盟友格的 2/3。
+        // 格内只画王国色纹章（不画王冠）；溢出折成末格「+N」。连线「└」只在本档真的存在时画。
+        NameplateLayout.VassalTier vassalTier = NameplateLayout.vassalTier(block.cellSize(),
+                entry.vassalCells().size());
+        int vassalCellSize = vassalTier.present() ? Math.max(1, px(vassalTier.cellSize(), u)) : 0;
+        int vassalX = 0;
+        int vassalY = 0;
+        java.util.List<SlotRect> vassalSlots = new java.util.ArrayList<>();
+        java.util.List<Box> vassalLink = new java.util.ArrayList<>();
+        if (vassalTier.present()) {
+            // 左沿对齐城主格左沿：城主格是盟友块的第 0 格（底行最左），通常就是块起点。
+            // 盟友块为空（没有城主的普通城）时退回块起点，不做无依据的对齐。
+            float leaderLeft = block.present() && block.leaderSlot() >= 0
+                    ? blockStart(entry.kind(), blockLeader) + block.slotX(block.leaderSlot())
+                    : blockStart(entry.kind(), blockLeader);
+            vassalX = left + px(leaderLeft, u);
+            vassalY = top + px(NameplateLayout.vassalTierTop(block.blockHeight()), u);
+            for (int slot = 0; slot < vassalTier.slots(); slot++) {
+                int vassalIndex = vassalTier.vassalIndexOf(slot);
+                NameplateLayout.AllyCell cell = vassalIndex >= 0 && vassalIndex < entry.vassalCells().size()
+                        ? entry.vassalCells().get(vassalIndex)
+                        : null;
+                vassalSlots.add(new SlotRect(vassalX + px(vassalTier.slotX(slot), u),
+                        vassalY, vassalCellSize, cell));
+            }
+            // 连线「└」：竖笔从城主格下沿落到附庸档上沿，横笔在附庸档上沿前一行向右拐进档左沿。
+            // 没有城主格的牌（普通城）没有「从城主格下来」这件事，就不画连线。
+            if (block.present() && block.leaderSlot() >= 0) {
+                int linkThick = Math.max(1, px(NameplateLayout.VASSAL_LINK_PIXELS, u));
+                int linkHeight = Math.max(1, px(NameplateLayout.VASSAL_TIER_GAP_PIXELS, u));
+                int linkRun = Math.max(linkThick, px(NameplateLayout.VASSAL_LINK_RUN_PIXELS, u));
+                vassalLink.add(new Box(vassalX, vassalY - linkHeight, linkThick, linkHeight));
+                vassalLink.add(new Box(vassalX, vassalY - linkThick, linkRun, linkThick));
+            }
         }
 
-        return new Layout(left, top, width, height, scale, fontDev, textColor(entry.color(), entry.alpha()),
+        // 军牌的军旗：挂在整块右边（块右沿 + 空档），同一行高度
+        int flagSize = entry.kind() == NameplateRenderer.KIND_ARMY ? iconPx(NameplateLayout.ARMY_FLAG_PIXELS, u) : 0;
+        int flagX = flagSize > 0 ? left + px(armyFlagX(cells), u) : 0;
+        int flagY = flagSize > 0 ? top + height / 2 - flagSize / 2 : 0;
+
+        return new Layout(left, top, width, height, entry.plateWidthPixels(), scale, fontDev,
+                textColor(entry.color(), entry.alpha()),
                 snap(nameX, scale), snap(nameY, scale), nameMaxFontPx,
                 snap(popX, scale), snap(nameY, scale),
                 snap(arrowX, scale), snap(targetX, scale), snap(nameY, scale), drawTarget, targetMaxFontPx,
@@ -396,7 +680,10 @@ public final class NameplateTextLayout {
                 new Rect(avatarX, avatarY, avatarSize),
                 new Rect(crownX, crownY, crownSize),
                 new Rect(flagX, flagY, flagSize),
-                new AllyStrip(allyX, allyY, allyCellSize, allyCells, allyOverflow, allyBadgeX, allyBadgeY));
+                new AllyBlockRects(blockX, blockY, blockCellSize, block.rows(), block.cols(),
+                        block.cells(), block.leader(), block.overflow(), blockSlots),
+                new VassalTierRects(vassalX, vassalY, vassalCellSize, vassalTier.cells(),
+                        vassalTier.overflow(), vassalSlots, vassalLink));
     }
 
     /**
