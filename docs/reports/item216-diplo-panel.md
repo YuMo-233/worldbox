@@ -47,7 +47,8 @@
 
 `./gradlew build` → GitHub Actions `Build & GameTest` 的 **`build` job**。
 
-- run `48681547105`，job `149633595448`：**conclusion = success**，「Build with Gradle」步骤 success。
+- 最终一次（PR 96 的合并前检查）：run `48684698333`，`build` **pass**（1m3s）、`game-test` **pass**（12m13s，
+  两种沙盘尺寸 512 / 1024 各跑一遍）。job `149644462521` 的「Build with Gradle」步骤 success。
 - 新测试 `DiplomacyPanelModelTest` 出现在测试清单里，5 条全绿：
 
 | 用例 | 断言 |
@@ -72,7 +73,8 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item216-diplo-pan
   -f timeout_minutes=90
 ```
 
-- run `48681560440`：**conclusion = success，`verdict=GREEN`**（5m0s）。
+- run `48681560440`：**conclusion = success，`verdict=GREEN`**（5m0s）。对应提交 `7382f2d`；
+  之后的两个提交只动了改前对照脚本（加依赖安装）与本报告，场景与判据常量一字未改。
 
 ### 判据逐条读数
 
