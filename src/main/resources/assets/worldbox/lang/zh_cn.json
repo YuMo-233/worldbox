@@ -260,5 +260,23 @@
   "worldbox.setup.hint.water": "不可建立：水里",
   "worldbox.setup.hint.too_steep": "不可建立：坡太陡",
   "worldbox.setup.hint.too_near": "不可建立：离城 %s 格太近",
-  "worldbox.view.fade.reason.none": "无"
+  "worldbox.view.fade.reason.none": "无",
+  "worldbox.hud.god.title": "上帝面板",
+  "worldbox.god.group.terrain": "地形",
+  "worldbox.god.group.civ": "文明",
+  "worldbox.god.group.disaster": "灾害",
+  "worldbox.god.group.view": "视角",
+  "worldbox.god.action.sculpt_raise": "抬高",
+  "worldbox.god.action.sculpt_lower": "降低",
+  "worldbox.god.action.sculpt_flatten": "铲平",
+  "worldbox.god.action.sculpt_undo": "撤销",
+  "worldbox.god.action.settle": "建城",
+  "worldbox.god.action.order_expand": "扩张",
+  "worldbox.god.action.order_attack": "进攻",
+  "worldbox.god.action.disaster_fire": "放火",
+  "worldbox.god.action.disaster_plague": "瘟疫",
+  "worldbox.god.action.disaster_quake": "地震",
+  "worldbox.god.action.view_god_on": "旁观",
+  "worldbox.god.action.view_god_off": "落地",
+  "worldbox.god.msg.sent": "已发出：%s"
 }

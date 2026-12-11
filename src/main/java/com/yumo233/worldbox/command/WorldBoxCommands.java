@@ -118,6 +118,48 @@ public final class WorldBoxCommands {
                                                         SimRules.MARCH_SPEED_MAX))
                                         .executes(context -> simMarch(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "blocksPerDay")))))
+// ---- 造局口子（Item 218）：直接摆关系与新建王国 ----
+                        // 外交正路是「发信 → 对方答复」，云端场景脚本没法分饰两角；
+                        // 这两条就是 setStance / foundPolity 的薄包装（本来就写着「调试指令」用途），
+                        // 门槛跟 sim 其余节点一样是 op/god。
+                        .then(Commands.literal("stance")
+                                .then(Commands.argument("polityA", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("polityB", IntegerArgumentType.integer(1))
+                                                .then(Commands.argument("stance", StringArgumentType.word())
+                                                        .suggests((context, builder) -> {
+                                                            for (com.yumo233.worldbox.sim.Stance stance
+                                                                    : com.yumo233.worldbox.sim.Stance.values()) {
+                                                                builder.suggest(stance.name().toLowerCase(Locale.ROOT));
+                                                            }
+                                                            return builder.buildFuture();
+                                                        })
+                                                        .executes(context -> simStance(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "polityA"),
+                                                                IntegerArgumentType.getInteger(context, "polityB"),
+                                                                StringArgumentType.getString(context, "stance")))))))
+                        .then(Commands.literal("polity")
+                                .then(Commands.literal("new")
+                                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                                .executes(context -> simPolityNew(context.getSource(),
+                                                        StringArgumentType.getString(context, "name"))))))
+                        .then(Commands.literal("colony")
+                                .executes(context -> simColony(context.getSource()))
+                                .then(Commands.literal("set")
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                        .executes(context -> simColonySet(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "z"),
+                                                                -1))
+                                                        .then(Commands.argument("polity",
+                                                                        IntegerArgumentType.integer(1))
+                                                                .executes(context -> simColonySet(context.getSource(),
+                                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                                        IntegerArgumentType.getInteger(context,
+                                                                                "polity")))))))
+                                .then(Commands.literal("clear")
+                                        .executes(context -> simColonyClear(context.getSource()))))
                         .then(Commands.literal("speed")
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
@@ -533,7 +575,13 @@ public final class WorldBoxCommands {
 
     // ---------------------------------------------------------------- god
 
-    private static int god(CommandSourceStack source, boolean on) {
+    /**
+     * {@code /worldbox god on|off}：上帝视角 = 旁观者模式 / 创造模式。
+     *
+     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换，
+     * 不让面板另抄一份（{@code GodActionService} 调这里）。行为、回话、判定一个字没改。</p>
+     */
+    public static int god(CommandSourceStack source, boolean on) {
         ServerPlayer player = source.getPlayer();
         if (player == null) {
             source.sendFailure(Component.literal("这条指令要玩家来执行"));
@@ -950,6 +998,70 @@ public final class WorldBoxCommands {
     }
 
     /**
+     * {@code /worldbox sim stance <a> <b> <stance>}：直接把两国关系摆成指定值（Item 218 造局用）。
+     *
+     * <p>正路是 {@code /worldbox diplo send ...} 等对方答复，云端场景脚本没法分饰两角，
+     * 所以给一个薄包装落到 {@link SandboxSim#setStance(int, int, com.yumo233.worldbox.sim.Stance)}
+     * （该方法本来就是「调试指令 / 测试」用途，见其注释）。门槛与 {@code sim} 其余节点一致：op / god。</p>
+     *
+     * <p>{@code alliance} 会顺带建联盟实体（并记 ALLIANCE_FORMED 事件），{@code war} 记 WAR_DECLARED，
+     * 和外交正路走的是同一段逻辑，不是另开一条。</p>
+     */
+    private static int simStance(CommandSourceStack source, int polityA, int polityB, String stanceRaw) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        com.yumo233.worldbox.sim.Stance stance = null;
+        for (com.yumo233.worldbox.sim.Stance candidate : com.yumo233.worldbox.sim.Stance.values()) {
+            if (candidate.name().equalsIgnoreCase(stanceRaw.trim())) {
+                stance = candidate;
+            }
+        }
+        if (stance == null) {
+            source.sendFailure(Component.literal("没有这种关系：" + stanceRaw
+                    + "（可用 peace / truce / alliance / tension / war / vassal）"));
+            return 0;
+        }
+        try {
+            sim.setStance(polityA, polityB, stance);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("改不了关系：" + e.getMessage()));
+            return 0;
+        }
+        String text = String.format(Locale.ROOT, "#%d 与 #%d 的关系：%s", polityA, polityB,
+                stance.name().toLowerCase(Locale.ROOT));
+        WorldBoxMod.LOGGER.info("[worldbox] sim stance: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox sim polity new <name>}：新建一个王国（Item 218 造局用）。
+     *
+     * <p>旗色走 {@code GodTools.nextPolityColor}，和玩家新建王国同一条取色规则，不另起一套。
+     * 新王国没有城，要再 {@code /worldbox sim city found <x> <z> <新国号> <人口>} 才会有疆域 ——
+     * 疆域是按城宣称的，没城就没地。</p>
+     */
+    private static int simPolityNew(CommandSourceStack source, String name) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) {
+            source.sendFailure(Component.literal("新王国得起个名字"));
+            return 0;
+        }
+        int polityId = sim.foundPolity(trimmed, com.yumo233.worldbox.god.GodTools.nextPolityColor(sim));
+        String text = String.format(Locale.ROOT, "新建王国 #%d %s（旗色 #%06X）",
+                polityId, trimmed, sim.polity(polityId).colorArgb & 0xFFFFFF);
+        WorldBoxMod.LOGGER.info("[worldbox] sim polity new: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
      * {@code /worldbox sim march [blocksPerDay]}：查 / 设军队每天走几格（格/天）。
      * 不带参数只查；带参数走 {@link SandboxSim#setMarchSpeed(int)} 的校验。
      */
@@ -969,6 +1081,99 @@ public final class WorldBoxCommands {
         String text = "行军速度 " + sim.marchSpeed() + " 格/天（可用 /worldbox sim march <"
                 + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + "> 改）";
         WorldBoxMod.LOGGER.info("[worldbox] sim march: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- 殖民落点（item 210）
+
+    /**
+     * {@code /worldbox sim colony}：落点诊断读数 —— 当前落点、上次分城是自动还是按落点、被拒原因。
+     *
+     * <p>只读，不动任何状态；没有落点时也说清楚「维持自动选点」，免得玩家以为指过点了。</p>
+     */
+    private static int simColony(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String text = colonyDiagText(sim);
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 落点读数的一行字。抽出来给指令与测试共用，省得两处各写一套格式。 */
+    static String colonyDiagText(SandboxSim sim) {
+        SandboxSim.ColonyTarget target = sim.colonyTarget();
+        StringBuilder text = new StringBuilder();
+        if (target == null) {
+            text.append("落点：无（维持自动选点）");
+        } else {
+            text.append("落点：").append(target.x()).append(",").append(target.z())
+                    .append("（国#").append(target.polityId())
+                    .append("，第").append(target.setDay()).append("天设）");
+        }
+        text.append(" · 上次分城：").append(sim.lastExpansionChoice().displayName());
+        String reject = sim.lastColonyReject();
+        if (reject.isEmpty()) {
+            text.append(" · 落点拒绝原因：无");
+        } else {
+            text.append(" · 落点拒绝原因：").append(reject)
+                    .append("（第").append(sim.lastColonyRejectDay()).append("天，已退回自动选点）");
+        }
+        return text.toString();
+    }
+
+    /**
+     * {@code /worldbox sim colony set <x> <z> [polity]}：指定下一座新城的落点。
+     *
+     * <p>只校验棋盘范围与王国是否存在；地形 / 间距 / 分城半径留到真的分城那一步判 ——
+     * 判不过就退回自动选点，指令这一层不预先拦（见 {@code SandboxSim#chooseExpansionSite}）。
+     * 不传王国号时按 {@code sim city found} 的老规矩：玩家王国优先，其次第一个王国。</p>
+     */
+    private static int simColonySet(CommandSourceStack source, int x, int z, int requestedPolity) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        int polityId = requestedPolity;
+        if (polityId <= 0) {
+            polityId = sim.playerPolityId();
+            if (polityId == 0 && !sim.polities().isEmpty()) {
+                polityId = sim.polities().iterator().next().id;
+            }
+        } else if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
+            return 0;
+        }
+        if (polityId == 0) {
+            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
+            return 0;
+        }
+        try {
+            sim.setColonyTarget(polityId, x, z);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("记不下落点：" + e.getMessage()));
+            return 0;
+        }
+        String text = "下一座新城落点：" + x + "," + z + "（国#" + polityId + "）"
+                + " · 分城按原来的条件照旧触发，只改往哪长 · 用掉一次即清空";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony set: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim colony clear}：取消落点，恢复纯自动选点。 */
+    private static int simColonyClear(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        boolean had = sim.colonyTarget() != null;
+        sim.clearColonyTarget();
+        String text = had ? "落点已清空（恢复自动选点）" : "本来就没有落点";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony clear: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
