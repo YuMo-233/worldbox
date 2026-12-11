@@ -37,8 +37,9 @@ public final class HudResources {
      * v14 = 明细字号比标题矮一档（9→8 / 13→12），hud.css 的 {@code .wb-card-detail} 两处字号。
      * v15 = 放置确认面板按词换行（item 138）：place.html 加 {@code aui-hyphen-break} meta，
      * hud.css 的 {@code .wb-place .wb-hint} 由 {@code break-all} 改 {@code normal}。
+     * v16 = 上帝面板（Item 200）：新增 {@code god.html} 与 hud.css 的 {@code .wb-god*} 段。
      */
-    public static final String UI_VERSION = "15";
+    public static final String UI_VERSION = "16";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -53,6 +54,8 @@ public final class HudResources {
             "place.html",
             "setup.html",
             "diplomacy.html",
+            // Item 200：上帝面板（沙盘里有权限时常驻显示）
+            "god.html",
             "hud.css",
             VERSION_FILE);
 

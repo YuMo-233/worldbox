@@ -145,6 +145,35 @@ neoForge {
             jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25601']
         }
 
+        // ---------------------------------------------------------------
+        // 两台「小号」客户端（Item 188 v3 取证专用）。
+        //
+        // 为什么：盟友头像块只数「盟友政体的 playerUuid 非空」的政体（NameplateRenderer.allyUuids
+        // 跳过空 uuid），所以要拍 n=3 的块必须有 3 个真人玩家的王国互相同盟 —— 两台不够。
+        // 两个小号只负责「落子 + 结盟」，画面一张都不进证据图，所以窗口 480x270、视距 2
+        // （prep-item188-ally.sh 在 run-client3/4 的 options.txt 里钉死），CPU 占用按最低给。
+        //
+        // 端口：aiscaffold 的 HTTP 端口各占一个（25602 / 25603），游戏本体都连 25565。
+        // 运行目录：run-client3 / run-client4 各一份（存档与日志不打架）。
+        // ---------------------------------------------------------------
+        client3 {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            gameDirectory = project.file('run-client3')
+            programArguments.addAll '--username', 'Bo'
+            programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25602']
+        }
+
+        client4 {
+            client()
+            systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
+            gameDirectory = project.file('run-client4')
+            programArguments.addAll '--username', 'Cy'
+            programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25603']
+        }
+
         // This run config launches GameTestServer and runs all registered gametests, then exits.
         // By default, the server will crash when no gametests are provided.
         // The gametest system is also enabled by default for other run configs under the /test command.

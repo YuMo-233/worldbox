@@ -4,6 +4,8 @@ import com.mojang.logging.LogUtils;
 
 import net.minecraft.client.Minecraft;
 
+import com.yumo233.worldbox.client.ui.GodPanel;
+
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.fml.ModList;
@@ -87,18 +89,24 @@ public final class PlacementInjectHook {
     }
 
     /**
-     * 一次注入点击：只吃左键、只在没开界面、选点模式活着时接（视角过渡等都在
-     * {@link PlacementInput#placementActive} 里），其余交回脚手架默认的世界点击。
+     * 一次注入点击：只吃左键、只在没开界面时接。
+     *
+     * <p>顺序：先走放置确认（选点模式活着时那一击归「确定 / 取消」），没吃掉再问上帝面板
+     * （{@link com.yumo233.worldbox.client.ui.GodPanel#tap}）—— 脚手架的 tap 槽是<b>单例</b>，
+     * 两个界面都靠这一个槽收脚本点击，所以必须在这里串起来，不能各挂各的。</p>
      */
     private static boolean click(double guiX, double guiY, int button) {
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             return false;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || !PlacementInput.placementActive(minecraft)) {
+        if (minecraft.screen != null) {
             return false;
         }
-        return PlacementInput.handleClick(guiX, guiY, button);
+        if (PlacementInput.placementActive(minecraft) && PlacementInput.handleClick(guiX, guiY, button)) {
+            return true;
+        }
+        return GodPanel.tap(guiX, guiY);
     }
 
     private static Object defaultValue(Class<?> returnType) {

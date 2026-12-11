@@ -207,9 +207,9 @@ class ColonySiteTest {
         sim.setColonyTarget(polity, SITE_X, SITE_Z);
 
         SimStateRecord state = sim.currentState();
-        // 判的是「落点块自己从哪一版开始有」，不是「当前全局最大版本号」：
-        // 全局号是共享资源，后面别的批次（野兽层 v7 等）会往上加号，落点块仍是 v5。
-        assertEquals(5, SimStateRecord.COLONY_VERSION, "殖民落点是第 5 版存档格式");
+        // 落点块从 v5 起就在（COLONY_VERSION）；判这个门槛，不锁全局最大版本号
+        // （DATA_VERSION 会随别的特性往上走，锁死它会让每条改存档格式的分支都红）
+        assertEquals(SimStateRecord.COLONY_VERSION, 5, "落点块本身的版本门槛不许动");
         assertEquals(polity, state.colonyPolityId, "落点归属王国要进存档");
         assertEquals(SITE_X, state.colonyX);
         assertEquals(SITE_Z, state.colonyZ);

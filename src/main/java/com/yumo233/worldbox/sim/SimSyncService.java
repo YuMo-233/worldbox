@@ -10,6 +10,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
+import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -170,7 +171,10 @@ public final class SimSyncService {
                 : activeResidentInfos(live, sandboxPlayers(server));
         return SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(), residents);
+                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(), residents)
+                // v9：3D 快捷栏顺序（整世界一份，读档后照旧；老档第一次取时按世界种子确定性初填）
+                .withGodRecents(GameSavedData.get(server)
+                        .ensureGodRecents(server.overworld().getSeed()));
     }
 
     /**
@@ -306,7 +310,10 @@ public final class SimSyncService {
         SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
                 st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
                 st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(),
-                activeResidentInfos(sim, players));
+                activeResidentInfos(sim, players))
+                // v9：3D 快捷栏顺序（同 buildSnapshot，整世界一份）
+                .withGodRecents(GameSavedData.get(server)
+                        .ensureGodRecents(server.overworld().getSeed()));
         st.lastBuildMillis = now;
         if (players.isEmpty()) {
             return;

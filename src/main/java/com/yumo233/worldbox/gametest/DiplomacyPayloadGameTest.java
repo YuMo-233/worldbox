@@ -43,7 +43,9 @@ public class DiplomacyPayloadGameTest {
                 List.of(new DiplomacyViewPayload.AllianceView(2, "北方同盟", 1, 15L, List.of("甲国", "乙国"))),
                 List.of(new DiplomacyViewPayload.TargetView(3, "赤岩王国（3 号）")),
                 List.of("与「乙国」停战到第 30 天"),
-                1);
+                1,
+                new DiplomacyViewPayload.VassalView(3, "赤岩王国", 12, 2, 7, 24),
+                List.of(new DiplomacyViewPayload.VassalView(5, "南国", 8, 1, 3, 6)));
 
         DiplomacyViewPayload decoded = roundTripView(original);
         check(original.equals(decoded), "状态包往返之后每个字段都要一模一样，实际：" + decoded);

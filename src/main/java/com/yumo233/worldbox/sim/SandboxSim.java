@@ -526,7 +526,8 @@ public final class SandboxSim implements SimView, SimControl {
                 outStrength += army.strength;
             }
         }
-        city.troops = Math.max(0, SimRules.garrisonForPopulation(city.population, policy) - outStrength);
+        city.troops = SimRules.garrisonWithTribute(
+                SimRules.garrisonForPopulation(city.population, policy), city.tributeDelta, outStrength);
     }
 
     @Override
@@ -732,6 +733,8 @@ public final class SandboxSim implements SimView, SimControl {
             city.walls = Math.max(0, Math.min(SimRules.MAX_WALLS, record.walls()));
             // v2 老档没有政策字段（policyId() 回 expand），读不出来也按默认档补，不报错。
             city.policy = CityPolicy.fromIdOrDefault(record.policyId());
+            // v5 之前没有上缴扣减，record 侧已补 0。
+            city.tributeDelta = record.tributeDelta();
             cities.put(city.id, city);
             Polity owner = polities.get(city.polityId);
             if (owner != null) {
@@ -844,7 +847,7 @@ public final class SandboxSim implements SimView, SimControl {
             cityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
                     city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
-                    CityPolicy.orDefault(city.policy).id()));
+                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta));
         }
         List<com.yumo233.worldbox.net.SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
         for (Army army : armies.values()) {
@@ -1783,7 +1786,8 @@ public final class SandboxSim implements SimView, SimControl {
         }
         for (City city : cities.values()) {
             int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
-            city.troops = Math.max(0, garrison - outStrength.getOrDefault(city.id, 0));
+            city.troops = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
+                    outStrength.getOrDefault(city.id, 0));
         }
 
         // ②-b 兵民分工：这次同步用的是当天最终的驻军数（① 里那次是拿昨天的数定的），

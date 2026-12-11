@@ -94,7 +94,11 @@ public final class DiplomacyCommands {
                                 .executes(context -> allianceList(context.getSource(), null))
                                 .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
                                         .executes(context -> allianceList(context.getSource(),
-                                                IntegerArgumentType.getInteger(context, "polityId"))))))
+                                                IntegerArgumentType.getInteger(context, "polityId")))))
+                        .then(Commands.literal("rename")
+                                .then(Commands.argument("name", StringArgumentType.greedyString())
+                                        .executes(context -> allianceRename(context.getSource(),
+                                                StringArgumentType.getString(context, "name"))))))
                 .then(Commands.literal("vassal")
                         .then(Commands.literal("list")
                                 .executes(context -> vassalList(context.getSource(), null))
@@ -116,7 +120,9 @@ public final class DiplomacyCommands {
                 + "；信箱 " + sim.diplomacy().mails().size() + " 封，联盟 "
                 + sim.diplomacy().alliances().size() + " 个。"
                 + "\n可用：/worldbox diplo inbox | send <类型> <目标> [附言] | respond <信id> accept|reject|counter <类型>"
-                + " | alliance list | vassal list";
+                + " | alliance list | alliance rename <新名> | vassal list"
+                + "\n附庸和平退出：附庸发 send RELEASE_VASSAL <宗主>，宗主发 send RELEASE_VASSAL <附庸>，"
+                + "对方 respond accept 即可（不打仗、不掉声望；造反那条路照样在）";
         return success(source, text);
     }
 
@@ -200,17 +206,57 @@ public final class DiplomacyCommands {
         text.append("#").append(polityId).append(" ").append(polityName(sim, polityId));
         if (self != null && self.vassalOf > 0) {
             text.append("（是 #").append(self.vassalOf).append(" ").append(polityName(sim, self.vassalOf))
-                    .append(" 的附庸）");
+                    .append(" 的附庸");
+            long until = office.daysUntilTribute(sim, polityId);
+            if (until >= 0) {
+                text.append("，距下次上缴 ").append(until).append(" 天");
+            }
+            int owed = -office.tributeDeltaOf(sim, polityId);
+            if (owed > 0) {
+                text.append("，已上缴兵 ").append(owed);
+            }
+            text.append("）");
         }
         text.append(" 的附庸（").append(vassals.size()).append(" 个）：");
         if (vassals.isEmpty()) {
             text.append("\n（没有）");
         }
         for (Polity vassal : vassals) {
+            int owed = -office.tributeDeltaOf(sim, vassal.id);
+            long until = office.daysUntilTribute(sim, vassal.id);
             text.append('\n').append("#").append(vassal.id).append(' ').append(vassal.name)
                     .append(" 兵").append(vassal.totalTroops()).append(" 城").append(vassal.cityIds.size());
+            if (owed > 0) {
+                text.append(" 已上缴兵").append(owed);
+            }
+            if (until >= 0) {
+                text.append(" 距下次上缴").append(until).append("天");
+            }
         }
         return success(source, text.toString());
+    }
+
+    /**
+     * 给自己的联盟改名（item 214 M10）。
+     *
+     * <p>外交面板 / 名牌 / 联盟列表读的都是 {@code Alliance.name} 本体，改完三处自然同步；
+     * 面板靠服务端每 20 tick 的状态包刷新，所以命令这边只推一次就够了。</p>
+     */
+    private static int allianceRename(CommandSourceStack source, String name) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        int self = selfPolity(sim, source);
+        if (self <= 0) {
+            return failure(source, "你还没有国，没有联盟可改名");
+        }
+        DiplomacyOffice.Result result = sim.diplomacy().renameAlliance(self, name);
+        if (result.ok()) {
+            // 面板靠服务端每 20 tick 的状态包刷新，改完立刻推一份，不用等人等下个周期
+            com.yumo233.worldbox.net.DiplomacyService.pushNow(source.getServer());
+        }
+        return reply(source, result);
     }
 
     // ---------------------------------------------------------------- 动作
@@ -223,7 +269,8 @@ public final class DiplomacyCommands {
         MailType type = MailType.parse(typeRaw);
         if (type == null) {
             return failure(source, "没这种外交类型：「" + typeRaw + "」。可用：DECLARE_WAR / PEACE / ALLIANCE / "
-                    + "BREAK_ALLIANCE / BETRAY / VASSAL / THREAT（也可以写中文：宣战 / 求和 / 结盟 / 解盟 / 背叛 / 附庸 / 威胁）");
+                    + "BREAK_ALLIANCE / BETRAY / VASSAL / THREAT / RELEASE_VASSAL"
+                    + "（也可以写中文：宣战 / 求和 / 结盟 / 解盟 / 背叛 / 附庸 / 威胁 / 解除附庸）");
         }
         int from = selfPolity(sim, source);
         if (from <= 0) {

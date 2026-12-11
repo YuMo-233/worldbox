@@ -49,6 +49,15 @@ public final class City {
      */
     public CityPolicy policy = CityPolicy.DEFAULT;
 
+    /**
+     * 附庸上缴的常备扣减（{@link DiplomacyOffice} 记的持久项，存盘）。
+     *
+     * <p>附庸城每缴一次兵就往下扣（负数），宗主都城收到的那一份往上加（正数）；每天的驻军重算
+     * 都把它算进去（{@link SimRules#garrisonWithTribute}），所以「上缴掉的兵」不会第二天被
+     * 人口重算补回来。不再是附庸之后这个数照旧留着 —— 交出去的兵是真的走了，人口越多占比越小。</p>
+     */
+    public int tributeDelta = 0;
+
     /** 模拟核心内部构造用。 */
     City(int id, int polityId, int x, int z, String name, int population,
          int food, int happiness, int tech, long foundedDay) {
@@ -84,6 +93,7 @@ public final class City {
         this.walls = other.walls;
         this.foundedDay = other.foundedDay;
         this.policy = other.policy;
+        this.tributeDelta = other.tributeDelta;
     }
 
     /** 疆域半径（格），由等级决定。M3 画领土范围也用它。 */
