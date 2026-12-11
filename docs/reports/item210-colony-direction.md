@@ -111,7 +111,7 @@ ColonySiteTest > reset_clears_target() PASSED
 [worldbox-gametest] PASS colony_target_founds_city_there
 [worldbox-gametest] PASS colony_illegal_target_falls_back_to_auto
 [worldbox-gametest] PASS colony_command_roundtrip
-========= 116 GAME TESTS COMPLETE IN 2.810 min ======================
+========= 116 GAME TESTS COMPLETE ======================
 All 116 required tests passed :)
 PASS 行数：74
 
@@ -119,7 +119,7 @@ PASS 行数：74
 [worldbox-gametest] PASS colony_command_roundtrip
 [worldbox-gametest] PASS colony_illegal_target_falls_back_to_auto
 [worldbox-gametest] PASS colony_target_founds_city_there
-========= 116 GAME TESTS COMPLETE IN 7.405 min ======================
+========= 116 GAME TESTS COMPLETE ======================
 All 116 required tests passed :)
 PASS 行数：74
 ```
