@@ -348,6 +348,25 @@ def main() -> int:
         problems.append("战争图层：交战两块地同色（%.1f ＜ %d），看不出谁在打谁"
                         % (distance(war_c1, war_c2), DIFF_MIN))
 
+    # 判据 3b：战争那两块地**各自相对默认帧的位移** —— 和判据 3 同一套算法、同一个阈值。
+    # 为什么必须有这条：「交战两块不同色 ≥ 55」在没做图层时也成立（默认王国色本来就不同色），
+    # 只有「各自都被重新涂过」才证明战争图层真的生效。
+    print("== 判据 3b：战争帧里交战两块地各自相对默认帧的位移 ≥ %d ==" % DIFF_MIN)
+    war_shift_1 = war_shift_2 = None
+    if war_c1 is not None and war_c2 is not None and war_left.any() and war_right.any():
+        war_before_1 = mean_color(arrays["war_kingdom"], list(zip(*np.nonzero(war_left))))
+        war_before_2 = mean_color(arrays["war_kingdom"], list(zip(*np.nonzero(war_right))))
+        war_shift_1 = distance(war_c1, war_before_1)
+        war_shift_2 = distance(war_c2, war_before_2)
+        both = war_shift_1 >= DIFF_MIN and war_shift_2 >= DIFF_MIN
+        print("  左侧位移 %6.1f / 右侧位移 %6.1f %s"
+              % (war_shift_1, war_shift_2, "PASS" if both else "FAIL"))
+        if not both:
+            problems.append("战争帧里有一块地没被重涂（位移 %.1f / %.1f）：战争色只上了一侧"
+                            % (war_shift_1, war_shift_2))
+    else:
+        problems.append("战争掩膜里没有两块地，判不了「两块都被重涂」")
+
     # ---------------------------------------------------------------- 对照
     print()
     print("== 对照（改前产物）：把默认帧当联盟帧喂判据 2，必须判红 ==")
@@ -371,6 +390,28 @@ def main() -> int:
             print("  对照判红（符合预期：改前只有王国色，这两块地本来就不同色）")
             control_verdict = "RED"
 
+    print()
+    print("== 对照（改前产物）：把默认帧当战争帧喂判据 3b，必须判红（位移应为 0） ==")
+    ctl_shift_1 = ctl_shift_2 = None
+    if war_left.any() and war_right.any():
+        # 「改前产物」= 只有王国色：把默认帧同时当 before 与 after，位移必然是 0 → 判红。
+        old_c1 = mean_color(arrays["war_kingdom"], list(zip(*np.nonzero(war_left))))
+        old_c2 = mean_color(arrays["war_kingdom"], list(zip(*np.nonzero(war_right))))
+        ctl_shift_1 = distance(old_c1, old_c1)
+        ctl_shift_2 = distance(old_c2, old_c2)
+        ctl_ok = ctl_shift_1 >= DIFF_MIN and ctl_shift_2 >= DIFF_MIN
+        print("  左 %6.1f / 右 %6.1f（需 ≥ %d）%s"
+              % (ctl_shift_1, ctl_shift_2, DIFF_MIN, "PASS" if ctl_ok else "FAIL"))
+        if ctl_ok:
+            problems.append("3b 对照没判红：改前产物居然满足「两块地都被重涂」—— 判据没在测东西")
+            control_3b_verdict = "GREEN"
+        else:
+            print("  对照判红（符合预期：改前没有图层，位移只能是 0）")
+            control_3b_verdict = "RED"
+    else:
+        problems.append("3b 对照跑了但战争掩膜里没有两块地")
+        control_3b_verdict = "RED"
+
     readings_out = {
         "recolor_px": {"alliance": int(mask_alliance.sum()), "war": int(mask_war.sum())},
         "clusters": {"alliance": [b[0] for b in blocks_alliance[:6]],
@@ -388,12 +429,17 @@ def main() -> int:
             "alliance_shift_2": round(shift_2, 2) if shift_2 is not None else None,
             "war_sides": round(distance(war_c1, war_c2), 2)
             if war_c1 is not None and war_c2 is not None else None,
+            "war_shift_1": round(war_shift_1, 2) if war_shift_1 is not None else None,
+            "war_shift_2": round(war_shift_2, 2) if war_shift_2 is not None else None,
             "control_kingdom": round(distance(control_c1, control_c2), 2)
             if control_c1 is not None and control_c2 is not None else None,
+            "control_war_shift": round(max(ctl_shift_1, ctl_shift_2), 2)
+            if ctl_shift_1 is not None and ctl_shift_2 is not None else None,
         },
         "log_detail": log_detail,
         "log_colours": {mode: entry["colors"] for mode, entry in lines.items()},
         "control_verdict": control_verdict,
+        "control_3b_verdict": control_3b_verdict,
         "thresholds": {"CHANGED_TAU": CHANGED_TAU, "MIN_RECOLOR_PX": MIN_RECOLOR_PX,
                        "MIN_CLUSTER_PX": MIN_CLUSTER_PX, "SAME_MAX": SAME_MAX,
                        "DIFF_MIN": DIFF_MIN},
