@@ -147,6 +147,20 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 修：离地时不跟随、不推进路径，落地再续，空中只保留朝向（限制记在下面「过渡实现收尾」一节）。
 钉死：`g211_fall_kills_resident`——本分支没写它，但它是现成的回归网，恰好接住。
 
+**死亡与实体 tick 的耦合**：原版移除尸体只有一条链——`baseTick()` 里 `deathTime++`，到 20 就
+`remove(KILLED)`；`Level.shouldTickDeath()` 恒为 `true`，没有任何否决点。而 `ServerLevel.tick()` 遍历
+`entityTickList` 时，是**按实体当前区块是否在 `inEntityTickingRange` 内、每 tick 实时判定**要不要 tick 的：
+不在范围就整段跳过，`deathTime` 于是冻住、`remove` 永不发生，现象正是 `health=0.0` 却 `isRemoved()` 恒 false。
+也就是说，接缝只要能在实体死后继续挪它，就能把「死亡」整个冻掉。
+
+本分支实测**走不到**这条：`ResidentBehaviourGoal.canContinueToUse()` 返回 `resident.isAlive()`，
+`health` 一归零，下一拍 goal 就 `stop()` → `clearSimDestination()`，`follower` 立刻为 null，
+`aiStep` 走的是原有的「没位移也没朝向」早退分支——多拍搬运尸体的窗口不存在，最多在死亡那一拍被摆一次（≤1 步长）。
+`g211_fall_kills_resident` 在 `c0816fc` 上红过一次（run 48893406085 attempt 1），同一 run 同一 head 的
+attempt 2 两档全绿，是 flake。窗口既不存在，就不加 `isDeadOrDying()` 守卫：没有能让它失败的用例，
+加了就是没证据的兜底。约束留给 `SimAgentEntity`——**位置推进不得把尸体带出 `inEntityTickingRange`，
+也不得在 `isDeadOrDying()` 时推进**，否则死亡流程会被无声冻掉。
+
 **路径起点不是实体当前位置**：网格 A* 的 `path[0]` 是起点**格子中心**，直接交给跟随器会让实体第一拍被
 拽回格子中心（约 0.7 格瞬移），破坏 ADR 0025「连续推进位置、不瞬移」。跟随器单测以 `path[0]` 为起点，
 所以全绿。修：交给跟随器前先把实体当前精确位置补进序列头。钉死：`follower_straight_line_micro_step`
@@ -154,6 +168,7 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 
 判据：**模拟层单测通过，不算接缝上的过关证据**。接缝上的行为必须由 GameTest 或真实命令回执钉住。
 
+## 判据对账
 
 | 判据 | 落在哪 | 怎么算过 |
 |---|---|---|
@@ -167,10 +182,11 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 
 ## 过渡实现收尾（等 `SimAgentEntity` 落地后删）
 
-`src/main/java/com/yumo233/worldbox/entity/AbstractResident.java` **252–352 行**整段是
+`src/main/java/com/yumo233/worldbox/entity/AbstractResident.java` 里从第 252 行注释
+`// ---- 目标 setter 与跟随（ADR 0025；...）----` 起、到文件末尾 `applySimTransform` 方法结束的整段，就是
 「`SimAgentEntity` 落地前的过渡实现」，段首注释已标明。等 `SimAgentEntity` 合进 master 后：
 
-- 删掉 252–352 行：`BASE_BLOCKS_PER_TICK`、`follower` / `desiredYaw` 字段、
+- 删掉这一整段：`BASE_BLOCKS_PER_TICK`、`follower` / `desiredYaw` 字段、
   `setSimDestination` / `setSimFacing` / `hasSimTask` / `clearSimDestination`、`aiStep`、`applySimTransform`；
 - `AbstractResident` 改 `extends SimAgentEntity`，位置 / 朝向 / 走路动画由基类唯一负责；
 - `entity/SimAgentTarget.java` 是行为层唯一依赖的门面；基类提供同名 setter 就一并删掉，行为层改指基类；
@@ -180,6 +196,8 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 过渡实现有一个已知限制：它用 `setPos` 硬摆位置，会把垂直下落一起吃掉（跟随中的居民被抬到空中后
 每 tick 被摆回原 Y，掉几格就冻住）。所以 `aiStep` 在离地时不跟随、不推进路径，落地再续，空中只保留朝向。
 真正的 `SimAgentEntity` 按位移推进、不瞬移，不存在这个问题——这段随过渡实现一起删。
+
+另一条同类限制是死亡：位置推进不能碰尸体（理由见上面「死亡与实体 tick 的耦合」）。
 
 ## 没做的
 
