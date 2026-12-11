@@ -1,7 +1,13 @@
 package com.yumo233.worldbox.game;
 
+import java.util.ArrayList;
+import java.util.List;
+
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.slf4j.Logger;
@@ -9,6 +15,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 
 import com.yumo233.worldbox.god.DisasterState;
+import com.yumo233.worldbox.god.GodRecents;
 
 /**
  * 对局状态存档。挂在主世界的 {@code DataStorage} 上，跟 {@code SimSavedData} 同一套持久化方式，
@@ -16,6 +23,9 @@ import com.yumo233.worldbox.god.DisasterState;
  *
  * <p>上帝工具三灾的可存档部分（{@link DisasterState}：烧着的格子、瘟疫感染名单）也挂这份存档，
  * 不另开 SavedData —— 三灾的生命周期就是「这一局」，跟阶段 / 规则同进同出。</p>
+ *
+ * <p>3D 快捷栏的「最近使用 9 格」顺序（{@link GodRecents}）也挂这份存档：这是<b>这一世界</b>的
+ * 一条记录（不是「这一局」的开局标记），所以单独立一段、自带版本号，阶段 / 规则重开都不清它。</p>
  */
 public final class GameSavedData extends SavedData {
 
@@ -23,10 +33,16 @@ public final class GameSavedData extends SavedData {
 
     private static final String TAG_STATE = "state";
     private static final String TAG_DISASTERS = "disasters";
+    /** 3D 快捷栏「最近使用」顺序这一段（自带版本，跟名册同一版追加的口径）。 */
+    private static final String TAG_GOD_RECENTS = "godRecents";
+    private static final String TAG_GOD_RECENTS_VERSION = "godRecentsVersion";
+    /** 这一段落的格式版本：改了字段含义 +1。 */
+    private static final int GOD_RECENTS_VERSION = 1;
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private GameState state;
     private DisasterState disasters;
+    private List<String> godRecents = List.of();
 
     public GameSavedData() {
     }
@@ -73,9 +89,50 @@ public final class GameSavedData extends SavedData {
         return disasters != null;
     }
 
+    // ---------------------------------------------------------------- 3D 快捷栏：最近使用 9 格
+
+    /** 存档里记的顺序（第 0 位最新）。老档读出来是空表，调用方用 {@link #ensureGodRecents} 初填。 */
+    public List<String> godRecents() {
+        return godRecents;
+    }
+
+    /**
+     * 拿一排可用的顺序：存档里有就照存档，没有（老档 / 新世界）就按世界种子<b>确定性初填</b>并落盘。
+     *
+     * <p>初填只做一次：填完就非空，后面每 tick 只是一次 {@code isEmpty} 判断，不做任何重算。</p>
+     *
+     * @param worldSeed {@code server.overworld().getSeed()}，同一存档恒定
+     */
+    public List<String> ensureGodRecents(long worldSeed) {
+        if (!godRecents.isEmpty()) {
+            return godRecents;
+        }
+        List<String> filled = GodRecents.initialFill(worldSeed);
+        godRecents = filled;
+        setDirty();
+        LOGGER.info("[worldbox] 3D 快捷栏初填（世界种子 {}）：{}", worldSeed, GodRecents.describe(filled));
+        return godRecents;
+    }
+
+    /**
+     * 记一次使用：挪到最前、挤掉最旧的。
+     *
+     * @return 变没变（没变就不标脏，省一次落盘）
+     */
+    public boolean touchGodRecent(String id) {
+        List<String> next = GodRecents.touch(godRecents, id);
+        if (next.equals(godRecents)) {
+            return false;
+        }
+        godRecents = next;
+        setDirty();
+        return true;
+    }
+
     public void clear() {
         this.state = null;
         this.disasters = null;
+        // 快捷栏顺序不清：它是「这个世界里我用过什么」，不是这一局的临时状态
         setDirty();
     }
 
@@ -102,6 +159,15 @@ public final class GameSavedData extends SavedData {
                 data.disasters = null;
             }
         }
+        // 3D 快捷栏顺序：版本对不上 / 读不出来就当空表（调用方会按确定性初填补一排）
+        if (tag.contains(TAG_GOD_RECENTS) && tag.getInt(TAG_GOD_RECENTS_VERSION) == GOD_RECENTS_VERSION) {
+            ListTag list = tag.getList(TAG_GOD_RECENTS, Tag.TAG_STRING);
+            List<String> recents = new ArrayList<>(list.size());
+            for (int i = 0; i < list.size(); i++) {
+                recents.add(list.getString(i));
+            }
+            data.godRecents = GodRecents.sanitize(recents);
+        }
         return data;
     }
 
@@ -113,6 +179,12 @@ public final class GameSavedData extends SavedData {
         if (disasters != null) {
             tag.put(TAG_DISASTERS, disasters.save());
         }
+        tag.putInt(TAG_GOD_RECENTS_VERSION, GOD_RECENTS_VERSION);
+        ListTag recents = new ListTag();
+        for (String id : godRecents) {
+            recents.add(StringTag.valueOf(id));
+        }
+        tag.put(TAG_GOD_RECENTS, recents);
         return tag;
     }
 }

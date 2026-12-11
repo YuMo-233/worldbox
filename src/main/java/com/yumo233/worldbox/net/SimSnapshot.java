@@ -55,11 +55,16 @@ public final class SimSnapshot {
      * v7：末尾再追加交战对表（item 104，战线描红用）与居民活跃集（{@link ResidentInfo}，
      * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）；
      * v8：flags 加一位「这个玩家能不能用上帝工具」（{@link #godAllowed()}，只读，人手一份）。
+     * v9：末尾追加 3D 快捷栏的「最近用过 9 格」顺序（{@link #godRecents()}，整世界一份）。
+     * v8 数据仍可解（按空表补，客户端会自己按世界种子初填）。
      */
-    public static final int VERSION = 8;
+    public static final int VERSION = 9;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
+
+    /** 有上帝工具权限位、还没带快捷栏顺序的那版（v8）；decode 时按空表补。 */
+    private static final int VERSION_BEFORE_RECENTS = 8;
 
     /** 有交战对表与居民、还没有上帝工具权限位的那版（v7）；decode 时按「没权限」补。 */
     private static final int VERSION_BEFORE_GOD = 7;
@@ -79,6 +84,8 @@ public final class SimSnapshot {
 
     /** 一份快照里最多带多少条事件（item 97：只传最近的，别每 tick 全量推）。 */
     public static final int MAX_EVENTS_IN_SNAPSHOT = 60;
+    /** 3D 快捷栏最多几格（v9）：跟原版快捷栏一样 9 格，多传也没用。 */
+    public static final int MAX_GOD_RECENTS = 9;
     /** 单条事件最多带几个文案参数。 */
     public static final int MAX_PARAMS_PER_EVENT = 8;
 
@@ -277,9 +284,22 @@ public final class SimSnapshot {
      */
     private final boolean godAllowed;
 
+    /**
+     * 3D 快捷栏「最近用过」的能力协议值顺序（v9，第 0 位最新），整世界一份。
+     *
+     * <p>客户端据此画 9 格快捷栏；空表说明服务端还没填过（老档 / 刚开始），客户端按世界种子
+     * 自己初填一排画出来，等服务端第一次填好就跟着走。</p>
+     */
+    private final List<String> godRecents;
+
     /** 这份快照的主人能不能用上帝工具（客户端据此决定面显不显示）。 */
     public boolean godAllowed() {
         return godAllowed;
+    }
+
+    /** 3D 快捷栏的「最近用过」顺序（v9，第 0 位最新，最多 9 条；可能是空表）。 */
+    public List<String> godRecents() {
+        return godRecents;
     }
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
@@ -352,8 +372,25 @@ public final class SimSnapshot {
         }
         return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
-                polities, cities, armies, events, phase, stances, wars, residents, allowed);
+                polities, cities, armies, events, phase, stances, wars, residents, allowed, godRecents);
     }
+
+    /**
+     * 复制一份、只换 3D 快捷栏的顺序（v9）；值没变就返回自己。
+     *
+     * <p>顺序是<b>整世界一份</b>（不是按人），所以组包时先 {@link #withGodRecents} 一次，
+     * 再按收包人 {@link #withGodAllowed}，字节缓存那两个槽仍然有效。</p>
+     */
+    public SimSnapshot withGodRecents(List<String> recents) {
+        List<String> clean = recents == null ? List.of() : List.copyOf(recents);
+        if (clean.equals(godRecents)) {
+            return this;
+        }
+        return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, clean);
+    }
+
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                         int selectedKind, int selectedId,
                         boolean hud, boolean labels, boolean territory, boolean territoryOutline,
@@ -362,6 +399,19 @@ public final class SimSnapshot {
                         List<EventInfo> events, int phase, List<StanceInfo> stances,
                         List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
                         @SuppressWarnings("unused") boolean assign) {
+        this(day, speed, size, nextTickInMillis, selectedKind, selectedId, hud, labels, territory,
+                territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed, polities, cities, armies,
+                events, phase, stances, wars, residents, godAllowed, List.of());
+    }
+
+    private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
+                        int selectedKind, int selectedId,
+                        boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                        boolean armiesOn, boolean territoryBeam, boolean panel, boolean log, int marchSpeed,
+                        List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
+                        List<EventInfo> events, int phase, List<StanceInfo> stances,
+                        List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
+                        List<String> godRecents) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -386,6 +436,24 @@ public final class SimSnapshot {
         this.wars = normalizeWars(wars);
         this.residents = clipResidents(residents);
         this.godAllowed = godAllowed;
+        this.godRecents = clipRecents(godRecents);
+    }
+
+    /** 快捷栏顺序只留前 {@link #MAX_GOD_RECENTS} 条，并丢掉空串 / 重复项。 */
+    private static List<String> clipRecents(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>(Math.min(raw.size(), MAX_GOD_RECENTS));
+        for (String id : raw) {
+            if (out.size() >= MAX_GOD_RECENTS) {
+                break;
+            }
+            if (id != null && !id.isEmpty() && !out.contains(id)) {
+                out.add(id);
+            }
+        }
+        return List.copyOf(out);
     }
 
     /** 交战对排序 + 去重 + 截断（超过 {@link #MAX_WARS} 时丢尾部并打一次日志）。 */
@@ -737,6 +805,11 @@ public final class SimSnapshot {
             h = mix(h, r.cityId());
             h = mix(h, r.duty());
         }
+        // v9：快捷栏顺序变了要重发（否则用过一次栏位不动）
+        h = mix(h, godRecents.size());
+        for (String id : godRecents) {
+            h = mix(h, id.hashCode());
+        }
         return h;
     }
 
@@ -875,6 +948,12 @@ public final class SimSnapshot {
                 out.writeFloat(r.x());
                 out.writeFloat(r.z());
             }
+
+            // v9：3D 快捷栏的「最近用过」顺序（整世界一份，最多 9 条）
+            writeVarInt(out, godRecents.size());
+            for (String id : godRecents) {
+                writeString(out, id);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
         }
@@ -899,7 +978,8 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION && version != VERSION_BEFORE_GOD && version != VERSION_WITHOUT_WARS) {
+            if (version != VERSION && version != VERSION_BEFORE_RECENTS
+                    && version != VERSION_BEFORE_GOD && version != VERSION_WITHOUT_WARS) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -1047,11 +1127,23 @@ public final class SimSnapshot {
                 }
             }
 
+            // v9 起才有快捷栏顺序；v8 老数据补空表
+            List<String> recents = new ArrayList<>();
+            if (version >= VERSION) {
+                int recentCount = readVarInt(in);
+                if (recentCount < 0 || recentCount > MAX_GOD_RECENTS) {
+                    throw new IllegalArgumentException("worldbox 快照快捷栏格数越界: " + recentCount);
+                }
+                for (int i = 0; i < recentCount; i++) {
+                    recents.add(readString(in));
+                }
+            }
+
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                     (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                     (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                     marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
-                    (flags & FLAG_GOD_ALLOWED) != 0);
+                    (flags & FLAG_GOD_ALLOWED) != 0, recents);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {

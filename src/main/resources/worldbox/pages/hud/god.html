@@ -42,6 +42,20 @@
             <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.view_god_off</translation></div>
         </div>
         <div id="god-msg" class="wb-god-msg">-</div>
+        <!-- 3D（近景）段的快捷栏：9 格，内容是「最近用过的 9 种能力」（顺序由服务端存档给）。
+             文案由 GodPanel 按当前语言写进每格（#god-slot-N），这里只留空壳。
+             沙盒俯瞰段不画这一条（只画上面的分类 + 全部按钮），两边互斥。 -->
+        <div id="god-bar" class="wb-god-bar wb-hidden">
+            <div id="god-slot-0" class="wb-god-slot"></div>
+            <div id="god-slot-1" class="wb-god-slot"></div>
+            <div id="god-slot-2" class="wb-god-slot"></div>
+            <div id="god-slot-3" class="wb-god-slot"></div>
+            <div id="god-slot-4" class="wb-god-slot"></div>
+            <div id="god-slot-5" class="wb-god-slot"></div>
+            <div id="god-slot-6" class="wb-god-slot"></div>
+            <div id="god-slot-7" class="wb-god-slot"></div>
+            <div id="god-slot-8" class="wb-god-slot"></div>
+        </div>
     </div>
 </body>
 </html>

@@ -13,6 +13,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.HitResult;
 
 import com.yumo233.worldbox.command.WorldBoxCommands;
+import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
@@ -102,8 +103,22 @@ public final class GodActionService {
             case VIEW_GOD_ON -> view(source, true);
             case VIEW_GOD_OFF -> view(source, false);
         };
+        // 3D 快捷栏的「最近用过」在这里记：面板按钮与快捷栏格子都走这一个入口，
+        // 所以两条路记出来的顺序天然一致。成不成算「用过」——按过就算，别让失败的点击把栏位顺序搞乱不更新。
+        remember(player, kind);
         LOGGER.info("[worldbox] god panel {} → ok={} {}", kind.id(), result.ok(), result.message());
         return result;
+    }
+
+    /** 把这次用的能力挪到快捷栏最前面（顺序落在 {@code GameSavedData}，读档 / 重开都还在）。 */
+    private static void remember(ServerPlayer player, GodActionKind kind) {
+        MinecraftServer server = player.getServer();
+        if (server == null || kind == null) {
+            return;
+        }
+        if (GameSavedData.get(server).touchGodRecent(kind.id())) {
+            LOGGER.info("[worldbox] god panel 快捷栏顺序更新：{}", GodRecents.describe(GameSavedData.get(server).godRecents()));
+        }
     }
 
     // ---------------------------------------------------------------- 各类动作

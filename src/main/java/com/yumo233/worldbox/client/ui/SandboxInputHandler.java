@@ -133,7 +133,14 @@ public final class SandboxInputHandler {
 
     @SubscribeEvent
     public static void onKey(InputEvent.Key event) {
-        if (event.getAction() != InputConstants.PRESS || event.getKey() != GLFW.GLFW_KEY_TAB) {
+        if (event.getAction() != InputConstants.PRESS) {
+            return;
+        }
+        // 3D 快捷栏：数字键 1~9 只负责「选中第几格」，执行交给左键（主人定的口径）
+        if (godHotbarKey(event.getKey())) {
+            return;
+        }
+        if (event.getKey() != GLFW.GLFW_KEY_TAB) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -159,6 +166,29 @@ public final class SandboxInputHandler {
             }
         }
         select(SimSnapshot.SELECT_CITY, cities.get(nextIndex).id());
+    }
+
+    /**
+     * 数字键 1~9 → 3D 快捷栏的第几格。
+     *
+     * <p>只在「沙盘 + 没开界面 + 俯瞰/近景都行」里接：近景段才是快捷栏的主场，但站在俯瞰视角
+     * 敲数字键也不该报错，所以两段都接（面板在俯瞰段画的是完整面板，选中态照记，切回近景就对上）。</p>
+     *
+     * @return 这次按键被快捷栏吃掉了（调用方别再当 Tab / 其他键处理）
+     */
+    private static boolean godHotbarKey(int key) {
+        int index = key - GLFW.GLFW_KEY_1;
+        if (index < 0 || index >= com.yumo233.worldbox.god.GodRecents.SLOTS) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen != null || minecraft.level == null
+                || !SandboxDimension.isSandbox(minecraft.level)) {
+            return false;
+        }
+        // 消化掉这一下：点了没选中态变化也算「我处理了」，免得掉到原版那里去（原版 1~9 是快捷栏切物品）
+        GodPanel.selectSlot(index);
+        return true;
     }
 
     // ------------------------------------------------------------------ 手势状态机

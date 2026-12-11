@@ -1010,3 +1010,42 @@ body.form-hidden #selpanel {
 .wb-god-msg.wb-bad {
     color: #ff7777;
 }
+
+/* ==================== 3D（近景）段的快捷栏（#god-bar） ==================== */
+/* 主人定的口径：3D 下只画这一条 9 格快捷栏（跟原版快捷栏同一个底带），不画分类 tab 与全部按钮；
+   沙盒俯瞰段仍画完整面板。两段互斥，由 GodPanel 挂 / 摘 wb-hidden 切换。
+   格子 20×20 = 原版快捷栏的单格尺寸，9 格 + 8 道 1px 缝 = 188 宽。 */
+
+.wb-god-bar {
+    display: flex;
+    flex-direction: row;
+    gap: 1px;
+}
+
+.wb-god-slot {
+    box-sizing: border-box;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    color: #eef3fa;
+    background: rgba(46, 54, 70, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.30);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+/* 当前选中那一格：金色描边（跟分类 tab 的选中态同一套语义） */
+.wb-god-slot-on {
+    color: #ffd24a;
+    border-color: #ffd24a;
+}
+
+/* 空格（能力不足 9 种 / 顺序还没到 9 条）：压暗，别让它看起来可点 */
+.wb-god-slot-empty {
+    color: #6b7a8c;
+    background: rgba(24, 30, 42, 0.90);
+}
