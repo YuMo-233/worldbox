@@ -72,8 +72,8 @@ public record DiplomacyViewPayload(
      * 国名 / 兵 / 城数 / 距下次上缴几天 / 已经上缴扣掉的兵。
      *
      * <p>{@link #polityId()} 为 0 表示这一方不存在（{@code overlord} 用它表示「我不是附庸」）。
-     * {@link #tributeTroops()} 读的是 {@code City.tributeDelta} 的真值：附庸一侧是「少了多少兵」，
-     * 宗主一侧是「收到了多少兵」。</p>
+     * {@link #tributeTroops()} 读的是 {@code City.tributeDelta} 的真值，<b>统一取正数</b>：
+     * 附庸一侧是「交出去多少」（模拟层里那个数是负的），宗主一侧是「收到多少」。</p>
      */
     public record VassalView(int polityId, String name, int troops, int cities,
                              int daysUntilTribute, int tributeTroops) {
@@ -85,7 +85,7 @@ public record DiplomacyViewPayload(
             name = name == null ? "" : name;
             troops = Math.max(0, troops);
             cities = Math.max(0, cities);
-            tributeTroops = Math.max(0, tributeTroops);
+            tributeTroops = Math.abs(tributeTroops);
         }
 
         /** 真有这一方（不是 {@link #NONE}）。 */
