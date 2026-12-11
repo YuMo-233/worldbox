@@ -76,6 +76,7 @@ def parse_calib(path: str):
     picks = []      # [(sx, sy, wx, wz)]
     samples = {}    # label -> (wx, wz)
     polities = {}   # label -> polity id
+    camera = None   # (cx, cy, cz)
     if not os.path.isfile(path):
         fail("没有校准文件：" + path)
     with open(path, encoding="utf-8", errors="replace") as handle:
@@ -89,14 +90,27 @@ def parse_calib(path: str):
                 samples[parts[1]] = (float(parts[2]), float(parts[3]))
             elif parts[0] == "POLITY" and len(parts) >= 3:
                 polities[parts[1]] = int(parts[2])
+            elif parts[0] == "CAMERA" and len(parts) >= 4:
+                camera = tuple(float(v) for v in parts[1:4])
+    # 去重：同一个 (屏幕, 地面) 只算一个点 —— 日志里会有聊天栏回显的重复行。
+    unique = []
+    seen = set()
+    for point in picks:
+        key = tuple(round(v, 3) for v in point)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(point)
+    picks = unique
     if len(picks) < 3:
-        fail("校准点不足 3 个（%d）：场景脚本里的 /worldbox view picktest 没跑成" % len(picks))
+        fail("不同的校准点不足 3 个（%d）：判不出屏幕→世界的仿射，多半是 picktest 那句没跑成"
+             "或日志里只有重复的回显行" % len(picks))
     if len(samples) < 4:
         fail("采样点不足 4 个（%d）" % len(samples))
     for label in ("A", "B", "C", "D"):
         if label not in samples:
             fail("校准文件里没有 %s 的采样点" % label)
-    return picks, samples, polities
+    return picks, samples, polities, camera
 
 
 def fit_affine(picks):
@@ -274,7 +288,7 @@ def main() -> int:
     parser.add_argument("--json", default="", help="读数另存一份 JSON")
     args = parser.parse_args()
 
-    picks, samples, polities = parse_calib(args.calib)
+    picks, samples, polities, camera = parse_calib(args.calib)
     forward, inverse, offset = fit_affine(picks)
 
     print("== 校准（屏幕 → 世界，仿射） ==")
@@ -282,6 +296,26 @@ def main() -> int:
         print("  屏幕 (%g,%g) -> 地面 (%g,%g)" % point)
     blocks_per_pixel = float(np.sqrt(abs(np.linalg.det(forward))))
     print("  投影比：1 像素 ~ %.3f 格（仿射行列式开方）" % blocks_per_pixel)
+
+    # 自检一：三个校准点必须真的张成一片面积（挤在一起 / 共线时仿射虽然可逆，外推会飞）。
+    span_x = max(p[0] for p in picks) - min(p[0] for p in picks)
+    span_y = max(p[1] for p in picks) - min(p[1] for p in picks)
+    print("  校准点跨度 %g x %g 像素" % (span_x, span_y))
+    if max(span_x, span_y) < 30:
+        fail("校准点挤在一起（跨度 %g x %g 像素）：仿射外推到画面远端会偏得离谱" % (span_x, span_y))
+
+    # 自检二：正俯视下「画面中心」应当落在相机脚下。这条专治「标定能算、但坐标空间搞错」
+    # （云端实测过一次：picktest 吃的是 GUI 缩放坐标，按窗口物理像素传参时标定照样能算，
+    #  但整张图偏了半屏，采样点全跑出画面）。
+    if camera is not None:
+        center_x, center_z = to_screen(inverse, offset, camera[0], camera[2])
+        miss = max(abs(center_x - EXPECT_WIDTH / 2.0), abs(center_z - EXPECT_HEIGHT / 2.0))
+        print("  自检：相机脚下 (%g,%g) 投到画面 (%d,%d)，画面中心 (%d,%d)，偏差 %d 像素"
+              % (camera[0], camera[2], round(center_x), round(center_z),
+                 EXPECT_WIDTH // 2, EXPECT_HEIGHT // 2, round(miss)))
+        if miss > 60:
+            fail("标定坐标系不对：相机正下方的地面点在画面里偏了 %d 像素（期望 ≤ 60）"
+                 % round(miss))
 
     arrays = {}
     for key, name in FRAMES.items():

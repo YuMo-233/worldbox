@@ -237,11 +237,17 @@ cli "/worldbox view picktest $((PSX / 2 + 40)) $((PSY / 2))"
 sleep 2
 cli "/worldbox view picktest $((PSX / 2)) $((PSY / 2 - 30))"
 sleep 3
-PICKS=$(log_lines '点选测试' | tail -3 \
+# picktest 的读数在日志里出现**两次**（客户端聊天栏回显 + ViewCommands 正式日志），
+# 所以先按「解析出来的四元组」去重再取最后 3 个：否则 tail -3 可能只拿到两个不同点，
+# 仿射变换欠定，算出来的屏幕坐标是垃圾（云端实测：A 被算到 (1326,732)，直接跑出画面）。
+PICKS=$(log_lines '点选测试' | tail -12 \
     | sed -nE 's/.*screen=\((-?[0-9]+),(-?[0-9]+)\).*ground=\((-?[0-9]+),(-?[0-9]+)\).*/\1 \2 \3 \4/p' \
-    | awk -v g="$GUI_SCALE" '{ printf "%d %d %d %d\n", $1 * g, $2 * g, $3, $4 }')
-if [ -z "$PICKS" ]; then
-    echo "  【警告】没从客户端日志里读到 picktest 的 ground=(x,z)，标定为空 —— 判据会报「校准点不足」" >&2
+    | awk -v g="$GUI_SCALE" '{ printf "%d %d %d %d\n", $1 * g, $2 * g, $3, $4 }' \
+    | awk '!seen[$0]++' | tail -3)
+PICK_COUNT=$(printf '%s' "$PICKS" | grep -c . 2>/dev/null || echo 0)
+if [ "${PICK_COUNT:-0}" -lt 3 ]; then
+    echo "  【警告】只拿到 $PICK_COUNT 个不同的 picktest 点（要 3 个才能定仿射）—— 判据会报「校准点不足」" >&2
+    echo "$PICKS" | sed 's/^/    /' >&2
 else
     echo "$PICKS" | while read -r sx sy wx wz; do
         echo "  屏幕 ($sx,$sy) -> 地面 ($wx,$wz)"
