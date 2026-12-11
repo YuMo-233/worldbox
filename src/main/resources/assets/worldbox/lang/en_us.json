@@ -270,5 +270,23 @@
   "worldbox.setup.hint.water": "Cannot build: in water",
   "worldbox.setup.hint.too_steep": "Cannot build: slope too steep",
   "worldbox.setup.hint.too_near": "Cannot build: %s blocks from a city",
-  "worldbox.view.fade.reason.none": "none"
+  "worldbox.view.fade.reason.none": "none",
+  "worldbox.hud.god.title": "God panel",
+  "worldbox.god.group.terrain": "Terrain",
+  "worldbox.god.group.civ": "Civ",
+  "worldbox.god.group.disaster": "Disaster",
+  "worldbox.god.group.view": "View",
+  "worldbox.god.action.sculpt_raise": "Raise",
+  "worldbox.god.action.sculpt_lower": "Lower",
+  "worldbox.god.action.sculpt_flatten": "Level",
+  "worldbox.god.action.sculpt_undo": "Undo",
+  "worldbox.god.action.settle": "Settle",
+  "worldbox.god.action.order_expand": "Expand",
+  "worldbox.god.action.order_attack": "Attack",
+  "worldbox.god.action.disaster_fire": "Fire",
+  "worldbox.god.action.disaster_plague": "Plague",
+  "worldbox.god.action.disaster_quake": "Quake",
+  "worldbox.god.action.view_god_on": "Spectate",
+  "worldbox.god.action.view_god_off": "Land",
+  "worldbox.god.msg.sent": "Sent: %s"
 }

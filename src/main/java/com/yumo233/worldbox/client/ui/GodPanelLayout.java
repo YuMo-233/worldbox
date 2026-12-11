@@ -1,0 +1,117 @@
+package com.yumo233.worldbox.client.ui;
+
+/**
+ * 上帝面板落位口径（纯算术，普通 JUnit 能直接测）。
+ *
+ * <p><b>为什么归 Java 而不是写死在 hud.css 里</b>：面板要落在<b>原版快捷栏那条底带</b>
+ * （2026-12-11 主人定），而底带旁边同时站着 yumoai 的 LLM 聊天 HUD 面板 —— 贴左下角（旧落点）
+ * 会把它整块盖住。两条要求打架时，只有<b>运行时读到 LLM 面板的真矩形</b>才能同时满足：
+ * 小视口下 yumoai 的覆盖层预算把聊天 HUD 压成 176×22 贴在底 26 处，于是快捷栏带左半边被它占着，
+ * 面板（184 宽）想水平居中于快捷栏就会撞上它。所以先按「居中于快捷栏」算落点，
+ * 撞上就<b>顺移</b>到 LLM 面板右侧（再不行才左移、再不行才整体上移）。
+ * 这些数字只有客户端 tick 里读得到，CSS 里写死任何一组坐标都只对某一档视口成立。</p>
+ *
+ * <p>与 {@code OverlayBudget.partition} 共用一套口径：快捷栏就是
+ * {@code VANILLA_HOTBAR_WIDTH × VANILLA_HOTBAR_HEIGHT} 那条底带，判相交的外扩缝用
+ * {@code AUI_GAP} —— 这样「面板与快捷栏同带、与 LLM 面板不相交」两条断言有同一处算法。</p>
+ */
+public final class GodPanelLayout {
+
+    /** 判相交时外扩的缝，与 {@link OverlayBudget#AUI_GAP} 同口径（4）。 */
+    public static final int GAP = OverlayBudget.AUI_GAP;
+    /** 左右留白（同 {@link OverlayBudget#AUI_MARGIN}）：顺移之后别贴死像素边。 */
+    public static final int EDGE = OverlayBudget.AUI_MARGIN;
+    /** 底边留白：快捷栏自己就是贴底的，面板跟它同带，所以只留 2 px 让描边不糊在像素边上。 */
+    public static final int BOTTOM_INSET = 2;
+
+    private GodPanelLayout() {}
+
+    /** 一个 GUI 坐标矩形。 */
+    public record Box(double x, double y, double w, double h) {
+
+        public double right() {
+            return x + w;
+        }
+
+        public double bottom() {
+            return y + h;
+        }
+
+        /** 中心 x。 */
+        public double centerX() {
+            return x + w / 2.0;
+        }
+
+        /**
+         * 严格几何相交（不含任何缝）：两者交集非空即 {@code true}。
+         * 门禁读它判「面板与 LLM 面板没有一根像素是共用的」。
+         */
+        public boolean overlaps(Box other) {
+            return x < other.right() && right() > other.x()
+                    && y < other.bottom() && bottom() > other.y();
+        }
+
+        /** 判落位时用、带缝的「占住」：外扩 {@code gap} 后相交。 */
+        public boolean claims(Box other, double gap) {
+            return x - gap < other.right() && right() + gap > other.x()
+                    && y - gap < other.bottom() && bottom() + gap > other.y();
+        }
+
+        /** 两块矩形的交集（严格几何，不含缝）；不相交返回 {@code null}。 */
+        public static Box intersection(Box a, Box b) {
+            double x = Math.max(a.x, b.x);
+            double y = Math.max(a.y, b.y);
+            double right = Math.min(a.right(), b.right());
+            double bottom = Math.min(a.bottom(), b.bottom());
+            if (right <= x || bottom <= y) {
+                return null;
+            }
+            return new Box(x, y, right - x, bottom - y);
+        }
+    }
+
+    /**
+     * 原版快捷栏那条底带（GUI 坐标）：水平居中、贴底。
+     *
+     * @param viewportWidth  GUI 视口宽
+     * @param viewportHeight GUI 视口高
+     */
+    public static Box hotbar(int viewportWidth, int viewportHeight) {
+        return new Box((viewportWidth - OverlayBudget.VANILLA_HOTBAR_WIDTH) / 2.0,
+                viewportHeight - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
+                OverlayBudget.VANILLA_HOTBAR_WIDTH, OverlayBudget.VANILLA_HOTBAR_HEIGHT);
+    }
+
+    /**
+     * 面板落点：首选<b>居中于快捷栏</b>并贴底（这就是「快捷栏的位置」）；与 LLM 面板相撞时
+     * 顺移到它右边（放不下再左移，还不行才整体上移）。
+     *
+     * @param viewportWidth  GUI 视口宽
+     * @param viewportHeight GUI 视口高
+     * @param panelWidth     面板这一档铺出来的宽（CSS 决定，纯读，不改布局）
+     * @param panelHeight    面板这一档铺出来的高
+     * @param llmPanel       yumoai 聊天 HUD 面板的真矩形；不在场传 {@code null}
+     */
+    public static Box place(int viewportWidth, int viewportHeight,
+                            double panelWidth, double panelHeight, Box llmPanel) {
+        Box band = hotbar(viewportWidth, viewportHeight);
+        Box centered = new Box(band.centerX() - panelWidth / 2.0,
+                viewportHeight - BOTTOM_INSET - panelHeight, panelWidth, panelHeight);
+        if (llmPanel == null || !centered.claims(llmPanel, GAP)) {
+            return centered;
+        }
+        // 顺移到 LLM 面板右侧：仍在快捷栏那条底带上，只是不压在聊天面板上
+        double right = llmPanel.right() + GAP;
+        if (right + panelWidth <= viewportWidth - EDGE) {
+            return new Box(right, centered.y(), panelWidth, panelHeight);
+        }
+        // 左侧有空位（聊天面板偏右时）
+        double left = llmPanel.x() - GAP - panelWidth;
+        if (left >= EDGE) {
+            return new Box(left, centered.y(), panelWidth, panelHeight);
+        }
+        // 左右都塞不下：从 LLM 面板上方过
+        return new Box(centered.x(), Math.max(EDGE, llmPanel.y() - GAP - panelHeight),
+                panelWidth, panelHeight);
+    }
+}
