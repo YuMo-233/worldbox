@@ -11,6 +11,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.Vec3;
 
@@ -20,6 +21,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.entity.CreatureEntityService;
+import com.yumo233.worldbox.entity.CreatureEntityTypes;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
 import com.yumo233.worldbox.sim.CreatureLedger;
@@ -332,6 +334,102 @@ public class CreatureGameTest {
         for (CreatureEntity leftover : CreatureEntityService.creaturesIn(level)) {
             leftover.discard();
         }
+        helper.succeed();
+    }
+
+    /**
+     * 验收第 6 条：<b>腿上真的在摆</b>，且<b>转身跟着走的方向</b>。
+     *
+     * <p>同步单元测试：自己 {@code tick()} 若干次，不把它塞进世界、也不等服务器 tick。
+     * 这样既不受「无玩家时第 20 tick 扫描会回收真身」的干扰，也不会被世界 tick 重复驱动。
+     * 判的是实体自己的字段，不是像素、不是画面差分 —— 城建推进、光照抖动都影响不到这几个数。</p>
+     *
+     * <ul>
+     *   <li>摆动：{@code walkAnimation.position()} 在<b>相邻两 tick</b>必须不同。
+     *       它是原版按「本 tick 位置差」累加出来的相量，只有真的在走才会变；
+     *       旧的 {@code moveTo} 写法下它恒为 0 —— 这正是缺陷一的表象。</li>
+     *   <li>转身：目标从 +X 换成 -X 之后 {@code yRot} 必须变；追上目标站住之后 {@code yRot} 必须<b>不再变</b>
+     *       （不许原地乱转）。</li>
+     * </ul>
+     */
+    @GameTest(template = "empty", timeoutTicks = 100, batch = "g211cre")
+    public static void creature_legs_swing_and_turns(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos base = helper.absolutePos(new BlockPos(0, 1, 0));
+        double x = base.getX() + 0.5d;
+        double z = base.getZ() + 0.5d;
+        double y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
+                base.getX(), base.getZ());
+
+        CreatureEntity sheep = CreatureEntityTypes.typeFor("sheep").create(level);
+        check(sheep != null, "羊真身没造出来");
+        sheep.moveTo(x, y, z, 0.0f, 0.0f);
+        sheep.setCreatureId(9001);
+        sheep.setSpeciesKey("sheep");
+        sheep.setStateName("WANDER");
+
+        // 目标 7 格开外、仍小于 SNAP_DISTANCE(8)：一步一步走过去，不是瞬移。
+        // 7 / 0.3 ≈ 24 tick 才走完，读摆动相位时它一定还在路上。
+        sheep.setSimTarget(x + 7.0d, z);
+
+        // 先走 5 tick 让它加速起来
+        for (int i = 0; i < 5; i++) {
+            sheep.tick();
+        }
+        float swing0 = sheep.walkAnimation.position();
+        float yawWalking = sheep.getYRot();
+        sheep.tick();
+        float swing1 = sheep.walkAnimation.position();
+        logLine("creature_legs", String.format(Locale.ROOT,
+                "相邻两 tick：walkAnimation.position %.5f → %.5f（差 %.5f）· 行走中 yRot=%.2f 位置=(%.2f,%.2f)",
+                swing0, swing1, swing1 - swing0, yawWalking, sheep.getX(), sheep.getZ()));
+
+        // 再走 40 tick 走到位并站住
+        for (int i = 0; i < 40; i++) {
+            sheep.tick();
+        }
+        float yawStand1 = sheep.getYRot();
+        double standX = sheep.getX();
+        for (int i = 0; i < 20; i++) {
+            sheep.tick();
+        }
+        float yawStand2 = sheep.getYRot();
+        logLine("creature_legs", String.format(Locale.ROOT,
+                "站定 20 tick：yRot %.2f → %.2f · 位置=(%.2f,%.2f) 目标 x=%.2f",
+                yawStand1, yawStand2, sheep.getX(), sheep.getZ(), x + 7.0d));
+
+        // 目标换到反方向，逼它掉头
+        sheep.setSimTarget(sheep.getX() - 5.0d, sheep.getZ());
+        for (int i = 0; i < 20; i++) {
+            sheep.tick();
+        }
+        float yawTurned = sheep.getYRot();
+        logLine("creature_legs", String.format(Locale.ROOT,
+                "掉头 20 tick：yRot %.2f → %.2f（转了 %.1f 度）· 位置=(%.2f,%.2f)",
+                yawStand2, yawTurned, Mth.wrapDegrees(yawTurned - yawStand2), sheep.getX(), sheep.getZ()));
+
+        // 判据 1：相邻两 tick 摆动相位必须不同（= 腿在摆）
+        check(Math.abs(swing1 - swing0) > 1.0e-4f,
+                "相邻两 tick 的 walkAnimation.position 一样（" + swing0 + " vs " + swing1
+                        + "）—— 腿没在摆，真身还是站着平移");
+
+        // 判据 2：站定时朝向不许乱变
+        check(Math.abs(yawStand2 - yawStand1) < 1.0e-3f,
+                "追到目标站住之后 yRot 还在变（" + yawStand1 + " → " + yawStand2 + "）—— 静止时不该自己转");
+        check(Math.abs(standX - (x + 7.0d)) < 0.5d,
+                "没走到目标就停了（x=" + standX + "，目标 " + (x + 7.0d) + "）");
+
+        // 判据 3：方向反了必须转身
+        check(Math.abs(Mth.wrapDegrees(yawTurned - yawStand2)) > 90.0f,
+                "目标换到反方向之后 yRot 没跟着掉头（" + yawStand2 + " → " + yawTurned
+                        + "，只转了 " + Mth.wrapDegrees(yawTurned - yawStand2) + " 度）");
+
+        logLine("creature_legs", String.format(Locale.ROOT,
+                "判决：摆动 %.5f→%.5f 有变 · 站定 yRot %.2f→%.2f 未变 · 掉头 yRot %.2f→%.2f 转了 %.1f 度",
+                swing0, swing1, yawStand1, yawStand2, yawStand2, yawTurned,
+                Mth.wrapDegrees(yawTurned - yawStand2)));
+
+        sheep.discard();
         helper.succeed();
     }
 }
