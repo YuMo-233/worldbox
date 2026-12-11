@@ -39,6 +39,17 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     /** item 104：战斗事件，params 依次是攻方伤亡、守方伤亡、是否破城（"1" / "0"）。 */
     public static final String KEY_BATTLE = "worldbox.log.battle";
 
+    /** ADR 0024：野兽死亡，params 依次是物种名、死因。 */
+    public static final String KEY_CREATURE_KILLED = "worldbox.log.creature_killed";
+    /** ADR 0024：野兽咬死居民，params 依次是野兽名、居民名、城名。 */
+    public static final String KEY_CREATURE_KILLED_RESIDENT = "worldbox.log.creature_killed_resident";
+    /** ADR 0024：袭城开始，params 依次是城名、强盗队规模。 */
+    public static final String KEY_RAID_STARTED = "worldbox.log.raid_started";
+    /** ADR 0024：袭城结束，params 依次是城名、结果。 */
+    public static final String KEY_RAID_ENDED = "worldbox.log.raid_ended";
+    /** ADR 0024：补种，params 依次是物种名、头数。 */
+    public static final String KEY_CREATURE_SPAWNED = "worldbox.log.creature_spawned";
+
     private static final Object[] NO_PARAMS = new Object[0];
 
     public SimEvent {
@@ -60,6 +71,11 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case POLITY_DESTROYED -> KEY_POLITY_DESTROYED;
             case POPULATION_MILESTONE -> KEY_POPULATION_MILESTONE;
             case BATTLE -> KEY_BATTLE;
+            case CREATURE_KILLED -> KEY_CREATURE_KILLED;
+            case CREATURE_KILLED_RESIDENT -> KEY_CREATURE_KILLED_RESIDENT;
+            case RAID_STARTED -> KEY_RAID_STARTED;
+            case RAID_ENDED -> KEY_RAID_ENDED;
+            case CREATURE_SPAWNED -> KEY_CREATURE_SPAWNED;
         };
     }
 
