@@ -252,13 +252,16 @@ public final class NameplateRenderer {
      *                    那一帧非 {@link NameplateAllyList.ListData#NONE}；数据源就是 {@code polity} 自己的
      *                    {@code allyPolityIds()}，见 {@link NameplateAllyList#of}
      * @param allyListNameFontPx 名单里最长那行名字的字体像素宽（定名单面板宽度用；{@code Font#width}）
+     * @param allyTotal   这块牌的<b>盟友总数</b>（{@code polity.allyPolityIds()} 剔掉自己之后的个数）。
+     *                    {@code N = allyTotal − MAX_ALLY_CELLS}；「+N」角标格的位置与大小由它推出来，
+     *                    所以展开时不必让 {@code allyCells} 带一个不属于它格表的角标格
      */
     private record Plate(int kind, int id, int polityId, String name, int plateWidth,
             int population, int troops, String targetName, boolean capital, boolean selected,
             double x, double y, double z, String playerUuid,
             List<NameplateLayout.AllyCell> allyCells,
             List<NameplateLayout.AllyCell> vassalCells,
-            NameplateAllyList.ListData allyList, int allyListNameFontPx) {}
+            NameplateAllyList.ListData allyList, int allyListNameFontPx, int allyTotal) {}
 
     /**
      * @param alpha 这块牌本帧的整牌透明度（淡出）：世界层乘进每个顶点色的 alpha，
@@ -991,7 +994,8 @@ public final class NameplateRenderer {
                         box.centerY() + screenOffsetY - box.height() / 2.0,
                         box.width(), box.height(),
                         plate.playerUuid(), plate.allyCells(), plate.vassalCells(), alpha,
-                        plate.allyList().rows(), plate.allyList().more(), plate.allyListNameFontPx()));
+                        plate.allyList().rows(), plate.allyList().more(), plate.allyListNameFontPx(),
+                        plate.allyTotal()));
             }
         }
         lastDrawn = jobs.size();
@@ -1756,7 +1760,8 @@ public final class NameplateRenderer {
                     city.population(), city.troops(), null,
                     capital, selected, city.x() + 0.5, y, city.z() + 0.5,
                     ownerUuid(polity), cityCells, cityVassals,
-                    cityList, longestNameFontPx(font, cityList)));
+                    cityList, longestNameFontPx(font, cityList),
+                    NameplateAllyList.allyIds(polity).size()));
         }
         if (snapshot.armiesOn()) {
             for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
@@ -1777,7 +1782,8 @@ public final class NameplateRenderer {
                         NameplateTextLayout.bannerWidth(metrics, KIND_ARMY, armyCells),
                         army.strength(), army.strength(), target, false, selected, x, y, z,
                         ownerUuid(polity), armyCells, armyVassals,
-                        armyList, longestNameFontPx(font, armyList)));
+                        armyList, longestNameFontPx(font, armyList),
+                        NameplateAllyList.allyIds(polity).size()));
             }
         }
         return plates;
