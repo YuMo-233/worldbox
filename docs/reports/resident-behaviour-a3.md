@@ -21,20 +21,34 @@
 | `sim/behaviour/ResidentAnchors.java` | 城级的家点 / 工作点 / 食物点（确定性，不加经济） |
 | `sim/behaviour/IdleMotion.java` | 闲时的低频位移 + 随机转身（间隔可配） |
 | `sim/behaviour/SimPathGrid.java` | 模拟层共用网格 A*（一张网格、一套搜索，同输入必得同一串路径点） |
+| `sim/behaviour/SimPathFollower.java` | 沿路径按固定步长推进，每 tick 产出位置（纯几何，无随机） |
 | `sim/behaviour/BehaviourPlan.java` | 行为意图（目的地 + 路径点 + 朝向），不含任何实体操作 |
 | `entity/SimAgentTarget.java` | 共用基类的目标 setter 接口（行为层只写这里） |
 | `entity/ResidentBehaviourGoal.java` | 实体侧执行器：每 4 tick 决策一次，把结果翻成「去哪、朝哪、走哪串点」 |
-| `entity/AbstractResident.java` | `registerGoals()` 挂上这一个 goal；实现 `SimAgentTarget` 占位 |
+| `entity/AbstractResident.java` | `registerGoals()` 挂上这一个 goal；实现 `SimAgentTarget`；过渡版 `applySimTransform` |
 | `Config.java` | 新增 `residentIdle.*` 五项配置 |
 
-### 寻路：模拟层共用网格 A*，不碰原版导航
+### 寻路与跟随：模拟层网格 A* + 基类只跟随
 
-行为层只决定「去哪、朝哪、走哪串点」，写进 `SimAgentTarget` 的目标 setter；位置推进、朝向插值、
-走路动画归共用基类（`SimAgentEntity`，另一分支落地）。路径由 `SimPathGrid` 一张网格 8 邻域 A* 算：
-出队按 `(f, h, x, z)` 四级决胜，展开次序只由坐标决定，**同一存档重放路径点序列逐字相同**。
-**不调原版 `getNavigation()`**：原版给每个实体各建一套搜索结构，几百个活跃实体撑不住，且吃世界
-状态与随机源、重放对不上（ADR 0023 第 105 行、ADR 0018 决定第 7 条）。IDLE 微动不走寻路，
-几格内直接给一个短目标点，走不到就算了（ADR 0023 第 62 行）。
+ADR 0025（共用实体抽象层与移动分层）把这条链路定死了，本实现照它写：
+
+| 层 | 谁 | 做什么 |
+|---|---|---|
+| 模拟层（唯一权威） | `sim/behaviour/SimPathGrid` + `SimPathFollower` | 算路径点、每 tick 产出位置与朝向 |
+| 实体层（表现跟随） | `AbstractResident.applySimTransform(tx, tz, targetYaw, partialTick)` | 只推进位置、喂走路动画、按位移方向转身 |
+
+`SimPathGrid` 是一张网格 8 邻域 A*：出队按 `(f, h, x, z)` 四级决胜，展开次序只由坐标决定，
+**同一存档重放路径点序列逐字相同**。`SimPathFollower` 沿这串点按固定步长推进，逐拍位置同样可重放。
+
+**不调原版 `getNavigation()`**（ADR 0025 决定第 4 条，硬禁止）：原版每个实体一套搜索结构，
+活跃集 256 人时是几百套并存，撑不住；而且它吃世界状态与随机源，重放对不上。
+本仓库 `getNavigation()` **实际调用数为 0**（仅两处 Javadoc 提及）。
+
+IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线走，碰墙滑、走不到就放弃
+（ADR 0025 决定第 2 条 / ADR 0023 第 62 行）。
+
+`SimAgentEntity` 尚未合入，本分支的 `AbstractResident` 带一份**过渡版** `applySimTransform`
+（签名与语义照 ADR 0025 写死）。基类落地后删掉该方法、改为继承，行为层与模拟层都不用改。
 
 ### 五种行为（层 / 权重 / 冷却）
 
@@ -92,10 +106,11 @@
 
 ## 怎么验的
 
-- 单测 `src/test/java/com/yumo233/worldbox/sim/behaviour/ResidentBehaviourTest.java`，17 条：
+- 单测 `src/test/java/com/yumo233/worldbox/sim/behaviour/ResidentBehaviourTest.java`，20 条：
   四道闸各一条「挡得住」，优先级压权重，CRITICAL 压全层，加权分布比例，同种子同结果（确定性），
   冷却生效 / 到期解冻，冷却把行为移出候选集，关位移仍转身，位移不超最大距离；
-  网格寻路四条：同输入同路径点、重放序列化逐字相同、首末点连上起终点、终点被挡返回空。
+  网格寻路四条：同输入同路径点、重放序列化逐字相同、首末点连上起终点、终点被挡返回空；
+  路径跟随三条：走到终点、直线微动单拍位移不超步长、逐拍位置重放一致。
 - 云端 `build.yml`：`./gradlew build` + `runGameTestServer -Dsandbox.size=512` +
   `-Dsandbox.size=1024`（尺寸自己钉死，不读 run 配置），三档全绿。
 - 云端 `visual.yml` 场景 `worldbox/residents-behaviour`：同机位、同世界时间连拍三组，
@@ -107,3 +122,9 @@
 
 按 ADR 边界：不做完整朝向系统（只做随机转身）、不做 NPC 真自治、不动名册/人口/战斗结算、
 不铺整套原版行为表。赶路/战斗等行为留给后续。
+
+`SimAgentEntity` 本身（居民与野兽共用的父类、扫描与摆位合并）不在本分支，见 ADR 0025。
+
+**已知例外**：`ResidentEntityService` 复活摆位用 `level.getRandom()` 取初始朝向（`entity.moveTo` 的 yaw 参数）。
+那是实体生成摆放、不是行为决策，属于实体同步范围，本分支不动；若将来要求整局重放逐字一致，
+这一行要改成按居民 id 派生的确定性朝向。
