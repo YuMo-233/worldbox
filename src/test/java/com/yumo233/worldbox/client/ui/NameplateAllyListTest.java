@@ -92,7 +92,7 @@ class NameplateAllyListTest {
     }
 
     @Test
-    void 盟友数超过上限时_行数等于上限且还有M个 = 总数减已列出的() {
+    void 盟友数超过上限时_行数等于上限且还有M个等于总数减已列出的() {
         int count = NameplateLayout.MAX_ALLY_CELLS + NameplateAllyList.MAX_ROWS + 12;
         int[] ids = new int[count];
         for (int i = 0; i < count; i++) {
@@ -129,7 +129,7 @@ class NameplateAllyListTest {
     }
 
     @Test
-    void 角标N = 盟友数减5() {
+    void 角标N等于盟友数减5() {
         for (int count = NameplateLayout.MAX_ALLY_CELLS + 1; count <= 40; count++) {
             int[] ids = new int[count];
             for (int i = 0; i < count; i++) {
