@@ -38,6 +38,8 @@ run/
 # ci/visual/scenario/worldbox/two-player/ 下，由 prep-two-player.sh 拷进来
 run-server/
 run-client2/
+run-client3/
+run-client4/
 !**/src/**/run/
 **/src/generated/**/.cache/
 repo/

@@ -41,8 +41,10 @@ public final class HudResources {
      * v17 = 这两栏挪到面板最上面（放底部会被 max-height 裁在屏幕外），item 216 云端判据的可见性修正。
      * v18 = 栏位标签列宽按实测字宽下发（不再写死 40px，`My overlord` 曾被切成 `My overl**`）、
      * 五栏空着时显示「暂无」占位（item 216 打回）。
+     * v19 = 上帝面板（Item 200）：新增 {@code god.html} 与 hud.css 的 {@code .wb-god*} 段
+     * （master 上编号是 16，与 item 216 的 16 撞号，合并时顺延到这里）。
      */
-    public static final String UI_VERSION = "18";
+    public static final String UI_VERSION = "19";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -57,6 +59,8 @@ public final class HudResources {
             "place.html",
             "setup.html",
             "diplomacy.html",
+            // Item 200：上帝面板（沙盘里有权限时常驻显示）
+            "god.html",
             "hud.css",
             VERSION_FILE);
 

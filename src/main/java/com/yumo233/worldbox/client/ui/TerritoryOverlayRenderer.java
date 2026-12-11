@@ -128,12 +128,14 @@ public final class TerritoryOverlayRenderer {
         // 只画边界线（工单 Item 166 第 8 条）：近景 3D 世界不填色，几何与相机距离无关，签名里不再有画法位。
         float opacity = lineOpacity(minecraft, cameraPos.y);
 
-        long signature = signature(snapshot);
+        // 图层（Item 218）：这条近景兜底路径只有一层边界线，线色同样跟着图层走。
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
+        long signature = signature(snapshot, colors);
         if (handle == null || signature != builtSignature) {
             long now = System.currentTimeMillis();
             // handle 为空（第一次 / 刚切出过沙盘）必须立刻重建，不等节流窗口
             if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                rebuild(snapshot, signature);
+                rebuild(snapshot, signature, colors);
             }
         }
         if (handle == null) {
@@ -189,11 +191,13 @@ public final class TerritoryOverlayRenderer {
         return Math.max(MIN_LINE_OPACITY, Math.min(0.78F, zoom * 0.3F));
     }
 
-    /** 城的坐标 / 半径 / 归属 / 王国色 + 棋盘尺寸 + 高度图版本，任一变化都要重建。 */
-    private static long signature(SimSnapshot snapshot) {
+    /** 城的坐标 / 半径 / 归属 / 王国色 + 棋盘尺寸 + 高度图版本 + 图层，任一变化都要重建。 */
+    private static long signature(SimSnapshot snapshot, MapLayerColors colors) {
         long h = 1469598103934665603L;
         h = mix(h, FarTerrainClient.heightmapStamp());
         h = mix(h, snapshot.size());
+        // Item 218：图层位进签名，切图层立刻重建（世界没变、只是取色变了）。
+        h = mix(h, colors == null ? 0 : colors.mode().ordinal());
         // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
         h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
@@ -208,7 +212,7 @@ public final class TerritoryOverlayRenderer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
-            h = mix(h, polity.colorArgb());
+            h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
         }
         return h;
     }
@@ -232,12 +236,12 @@ public final class TerritoryOverlayRenderer {
         return Math.max(MIN_REBUILD_INTERVAL_MS, Math.min(MAX_REBUILD_INTERVAL_MS, wanted));
     }
 
-    private static void rebuild(SimSnapshot snapshot, long signature) {
+    private static void rebuild(SimSnapshot snapshot, long signature, MapLayerColors colors) {
         release();
         lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
-                snapshot.size(), FarTerrainClient.seaLevel());
+                snapshot.size(), FarTerrainClient.seaLevel(), colors);
         // 近景 3D：只画一层、1 格宽、闭合的王国界线，顶点 alpha 拉满 255，
         // 实际浓度交给每帧的 setShaderColor(…, opacity)（见 lineOpacity）。
         var geometry = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA, 1, 255, 1.0F);
@@ -254,6 +258,8 @@ public final class TerritoryOverlayRenderer {
         }
         handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
+        // Item 218：图层诊断行（和艺术路径同一格式，门禁只认 `[map-layer]` 前缀）。
+        WorldBoxMod.LOGGER.info(colors.diagnosticLine());
         WorldBoxMod.LOGGER.info("[worldbox] 疆域宣称重建（{}）：{} 城 / {} 采样格有主 / {} 四边形 / {} 顶点，{} ms，高度={}",
                 "只画边界线", snapshot.cities().size(), claim.claimedCells(),
                 geometry.quadCount(), geometry.vertexCount(), lastBuildMillis, TerritoryGround.name());
