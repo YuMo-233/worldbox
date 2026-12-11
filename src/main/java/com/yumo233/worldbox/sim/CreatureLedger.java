@@ -96,6 +96,11 @@ public final class CreatureLedger {
         return nextId;
     }
 
+    /** 下一场袭城的编号。 */
+    public int nextRaidId() {
+        return nextRaidId;
+    }
+
     // ---------------------------------------------------------------- 表
 
     /** 全部活着（未被移除）的野兽，只读副本，按编号升序。 */
@@ -172,6 +177,43 @@ public final class CreatureLedger {
         nextRaidId = 1;
         lastRespawnDay = Long.MIN_VALUE;
         lastRaidDay = Long.MIN_VALUE;
+    }
+
+    /**
+     * 按存档字段原样建一头野兽（<b>不重发编号</b>）。
+     *
+     * <p>读档专用：{@link #add} 会把编号重排，而存档里的编号是权威值（居民 / 野兽两套 id 空间都不许撞）。</p>
+     */
+    public void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
+                                CreatureState state, int targetCreatureId, int targetCityId,
+                                long bornDay) {
+        Creature creature = new Creature(id, species, x, z, bornDay);
+        creature.health = Math.max(0.0F, health);
+        creature.state = state == null ? CreatureState.IDLE : state;
+        creature.targetCreatureId = Math.max(0, targetCreatureId);
+        creature.targetCityId = Math.max(0, targetCityId);
+        byId.put(creature.id, creature);
+    }
+
+    /** 读档后把发号器抬到「不小于存档里的下一个号」，防止新旧编号撞车。 */
+    public void ensureNextId(int next) {
+        this.nextId = Math.max(this.nextId, next);
+    }
+
+    /** 按存档字段原样建一条袭城记录（不重发编号）。 */
+    public void restoreRaid(int id, int targetCityId, long startDay, int remaining,
+                            CreatureRaid.RaidStage stage, CreatureRaid.RaidOutcome outcome) {
+        CreatureRaid raid = new CreatureRaid(id, targetCityId, startDay, remaining);
+        raid.stage = stage == null ? CreatureRaid.RaidStage.APPROACH : stage;
+        raid.outcome = outcome == null ? CreatureRaid.RaidOutcome.NONE : outcome;
+        raids.add(raid);
+        // 袭城节奏靠「上次袭城是哪天」，从表里重算，读档后不会立刻又打一次。
+        lastRaidDay = Math.max(lastRaidDay, startDay);
+    }
+
+    /** 读档后把袭城发号器抬到「不小于存档里的下一个号」。 */
+    public void ensureNextRaidId(int next) {
+        this.nextRaidId = Math.max(this.nextRaidId, next);
     }
 
     /**
@@ -526,7 +568,8 @@ public final class CreatureLedger {
                 prey.health = SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE);
                 if (prey.isDead()) {
                     remove(prey.id, "被" + creature.species.key() + "吃掉");
-                    sim.emitCreatureKilled(prey, creature.x, creature.z);
+                    sim.emitCreatureKilled(prey, "被" + creature.species.key() + "吃掉",
+                            creature.x, creature.z);
                     creature.targetCreatureId = 0;
                 }
             }
@@ -555,7 +598,7 @@ public final class CreatureLedger {
         }
         creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
         if (creature.isDead()) {
-            sim.emitCreatureKilled(creature, city.x, city.z);
+            sim.emitCreatureKilled(creature, "被士兵打死", city.x, city.z);
             sim.killSoldier(city.id);
             remove(creature.id, "被士兵打死");
         }
@@ -575,7 +618,9 @@ public final class CreatureLedger {
      * <p>触发是一个最小触发器（定时 + 间隔），不是纪元系统——ADR 0024 第 6 节把 Ages 明确列进「不做」。</p>
      */
     private void raidTick(SandboxSim sim, long day) {
-        if (raidEnabled && day >= raidMinDay && day - lastRaidDay >= raidIntervalDays) {
+        boolean intervalPassed = lastRaidDay == Long.MIN_VALUE
+                || day - lastRaidDay >= raidIntervalDays;
+        if (raidEnabled && day >= raidMinDay && intervalPassed) {
             City target = raidTarget(sim);
             if (target != null && activeRaid() == null) {
                 startRaid(sim, target.id, SimRules.CREATURE_RAID_SIZE);
@@ -729,7 +774,7 @@ public final class CreatureLedger {
                 creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
             }
             if (creature.isDead()) {
-                sim.emitCreatureKilled(creature, city.x, city.z);
+                sim.emitCreatureKilled(creature, "被守军打死", city.x, city.z);
                 remove(creature.id, "被守军打死");
             }
         }

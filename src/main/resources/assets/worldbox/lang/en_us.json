@@ -23,7 +23,6 @@
   "worldbox.log.polity_destroyed": "%s \u00a76has fallen\u00a7r, its last city taken by %s",
   "worldbox.log.population_milestone": "%s \u00a76passed %s people\u00a7r",
   "worldbox.log.battle": "A battle was fought: \u00a76attacker lost %s, defender lost %s\u00a7r",
-
   "worldbox.panel.title": "Selection",
   "worldbox.panel.city": "City",
   "worldbox.panel.polity": "Polity",
@@ -260,5 +259,10 @@
   "worldbox.setup.hint.water": "Cannot build: in water",
   "worldbox.setup.hint.too_steep": "Cannot build: slope too steep",
   "worldbox.setup.hint.too_near": "Cannot build: %s blocks from a city",
-  "worldbox.view.fade.reason.none": "none"
+  "worldbox.view.fade.reason.none": "none",
+  "worldbox.log.creature_killed": "%s was \u00a76killed\u00a7r (%s)",
+  "worldbox.log.creature_killed_resident": "%s \u00a76killed\u00a7r %s of %s",
+  "worldbox.log.raid_started": "Bandits are marching on %s: \u00a76%s\u00a7r of them",
+  "worldbox.log.raid_ended": "The raid on %s is over: \u00a76%s\u00a7r",
+  "worldbox.log.creature_spawned": "%s appeared in the wild: \u00a76%s\u00a7r"
 }

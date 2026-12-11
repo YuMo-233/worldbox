@@ -142,6 +142,54 @@ public class Config {
                     "Recycling uses radius + 4 blocks so mobs do not flicker in and out at the edge.")
             .defineInRange("residentEntityRadius", 64, 8, 256);
 
+    // ---- 野兽层（ADR 0024）----
+    // 羊与狼是常驻野兽，强盗只由袭城事件生成。表上限 / 真身上限 / 活跃半径三档与居民的实体层同一套口径。
+    public static final ModConfigSpec.IntValue SIM_CREATURE_ROSTER_CAP = BUILDER
+            .comment("野兽表总上限，默认 128。范围 0 ~ 1024；0 = 关掉野兽层（不再补种，也不生成真身）。",
+                    "改大：世界里能同时存在更多羊与狼；改小：世界更空。强盗袭城的队伍也占这张表。",
+                    "Maximum number of creatures in the sim table (default 128, range 0-1024; 0 = creature layer off).",
+                    "Larger means more sheep and wolves; smaller means a quieter world.")
+            .defineInRange("sim.creatureRosterCap", 128, 0, 1024);
+
+    public static final ModConfigSpec.IntValue SIM_CREATURE_ENTITY_CAP = BUILDER
+            .comment("同屏野兽真身上限，默认 48。范围 0 ~ 256；0 = 只跑模拟不画（纯读数验证用）。",
+                    "改大：镜头周围真身更多，服务端 tick 与渲染一起变贵；改小：远处只剩位置近似。",
+                    "Hard cap on materialised creature mobs around players (default 48, range 0-256; 0 = sim only).")
+            .defineInRange("sim.creatureEntityCap", 48, 0, 256);
+
+    public static final ModConfigSpec.IntValue SIM_CREATURE_ENTITY_RADIUS = BUILDER
+            .comment("野兽真身的活跃半径（格），默认 64。范围 8 ~ 256；回收半径比它多 4 格，避免边缘反复生灭。",
+                    "比居民的 96 格更小：野兽只要「在镜头附近看得见」，远处不需要真身。",
+                    "Radius in blocks around a player where creatures become real mobs (default 64, range 8-256).")
+            .defineInRange("sim.creatureEntityRadius", 64, 8, 256);
+
+    public static final ModConfigSpec.IntValue SIM_CREATURE_AI_PERIOD_TICKS = BUILDER
+            .comment("野兽个体多久决策一次（tick），默认 8。范围 1 ~ 40。",
+                    "改大更省、动作更迟钝；改小更灵敏、开销更高。这是我们的预算，不是任何外部作品的数字。",
+                    "How often one creature makes a decision, in ticks (default 8, range 1-40).")
+            .defineInRange("sim.creatureAiPeriodTicks", 8, 1, 40);
+
+    public static final ModConfigSpec.IntValue SIM_CREATURE_RESPAWN_PER_DAY = BUILDER
+            .comment("羊与狼每天各补种几头，默认 2。范围 0 ~ 32；0 = 不补种（只死不生）。",
+                    "到 sim.creatureRosterCap 就停。这是替代繁殖链的最便宜的节奏参数。",
+                    "Sheep and wolves spawned per day, per species (default 2, range 0-32; 0 = no respawn).")
+            .defineInRange("sim.creatureRespawnPerDay", 2, 0, 32);
+
+    public static final ModConfigSpec.BooleanValue SIM_BANDIT_RAID_ENABLED = BUILDER
+            .comment("强盗袭城开关，默认开。关掉之后只有常驻的羊与狼，世界不会自己发起袭击。",
+                    "Whether the bandit raid event can fire (default on).")
+            .define("sim.banditRaidEnabled", true);
+
+    public static final ModConfigSpec.IntValue SIM_BANDIT_RAID_MIN_DAY = BUILDER
+            .comment("第一次袭城最早在第几天，默认 30。范围 1 ~ 1000。改小：世界一开局就可能被打。",
+                    "Earliest sim day a raid may start (default 30, range 1-1000).")
+            .defineInRange("sim.banditRaidMinDay", 30, 1, 1000);
+
+    public static final ModConfigSpec.IntValue SIM_BANDIT_RAID_INTERVAL_DAYS = BUILDER
+            .comment("两次袭城之间的最小间隔（天），默认 60。范围 1 ~ 1000。改大：袭击更稀。",
+                    "Minimum days between two raids (default 60, range 1-1000).")
+            .defineInRange("sim.banditRaidIntervalDays", 60, 1, 1000);
+
     // ---- 名牌距离淡出（Item 188）----
     // 近景（透视）段按相机到城中心的欧氏距离给整块牌配透明度：near 内全实、far 外最虚。
     // 沙盘俯瞰（正交）段不做衰减，恒 1.0（主人 2026-12-10 定），过渡期按相位线性混合。

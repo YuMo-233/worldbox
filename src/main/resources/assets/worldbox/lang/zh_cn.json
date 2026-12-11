@@ -260,5 +260,10 @@
   "worldbox.setup.hint.water": "不可建立：水里",
   "worldbox.setup.hint.too_steep": "不可建立：坡太陡",
   "worldbox.setup.hint.too_near": "不可建立：离城 %s 格太近",
-  "worldbox.view.fade.reason.none": "无"
+  "worldbox.view.fade.reason.none": "无",
+  "worldbox.log.creature_killed": "%s \u00a76没了\u00a7r（%s）",
+  "worldbox.log.creature_killed_resident": "%s \u00a76咬死了\u00a7r %s（%s）",
+  "worldbox.log.raid_started": "\u00a76强盗\u00a7r朝 %s 来了：一共 %s 个",
+  "worldbox.log.raid_ended": "%s 的袭城结束了：\u00a76%s\u00a7r",
+  "worldbox.log.creature_spawned": "%s 出现在野外：\u00a76%s\u00a7r 头"
 }

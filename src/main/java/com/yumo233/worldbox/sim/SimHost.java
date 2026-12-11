@@ -183,6 +183,14 @@ public final class SimHost {
         sim.setSpeed(0);
         // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
         sim.diplomacy().setWarPrepDays(prepDays(level));
+        // 野兽层（ADR 0024）：表上限 / 决策间隔 / 补种节奏 / 袭城节奏都来自配置，sim 层自己读不到。
+        sim.creatures().configure(
+                Config.SIM_CREATURE_ROSTER_CAP.getAsInt(),
+                Config.SIM_CREATURE_AI_PERIOD_TICKS.getAsInt(),
+                Config.SIM_CREATURE_RESPAWN_PER_DAY.getAsInt(),
+                Config.SIM_BANDIT_RAID_ENABLED.get(),
+                Config.SIM_BANDIT_RAID_MIN_DAY.getAsInt(),
+                Config.SIM_BANDIT_RAID_INTERVAL_DAYS.getAsInt());
         return sim;
     }
 
