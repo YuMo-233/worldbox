@@ -42,6 +42,10 @@ public final class IdleMotion {
         this.moveMaxDistance = Math.max(1, moveMaxDistance);
         this.turnIntervalMin = Math.max(1, Math.min(turnIntervalMin, turnIntervalMax));
         this.turnIntervalMax = Math.max(this.turnIntervalMin, Math.max(turnIntervalMin, turnIntervalMax));
+        // 第一次位移 / 转身都要等满一个最短间隔才触发，不能在第 0 tick 立刻动
+        // （否则「把间隔拉到很大」也拦不住开局那一下，关位移就关不干净）。
+        this.nextMoveTick = this.moveIntervalMin;
+        this.nextTurnTick = this.turnIntervalMin;
     }
 
     /**
