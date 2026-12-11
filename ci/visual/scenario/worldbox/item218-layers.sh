@@ -5,6 +5,8 @@
 #   01-default.png   默认图层（王国色）—— 与改前逐像素一致的那一档，同时充当「改前产物」对照
 #   02-alliance.png  联盟图层（A 与 B 同色）
 #   03-war.png       战争图层（C 与 D 两种战争色，看得出互相交战）
+# 四座城沿东西一排排开（A、B 在西、C、D 在东），都在机位正南正北方向上，避免艺术层的
+# 竖直偏移把任何一块推出画面。
 #
 # 判据读两类读数，都不靠肉眼：
 #   1. 客户端日志里的图层诊断行 `[map-layer] mode=… colors=…`（渲染器重建疆域几何时打）；
@@ -149,19 +151,22 @@ CENTER=$(awk -v board="$BOARD" -v existing_file="$OUT/city-pos-origin.txt" '
     }')
 set -- $CENTER
 CX=$1; CZ=$2; CLEAR=$3
-echo "== 采样四方形中心 ($CX,$CZ)，离最近的开局城 $CLEAR 格 =="
+echo "== 采样一排中心 ($CX,$CZ)，离最近的开局城 $CLEAR 格 =="
 if [ "${CLEAR:-0}" -lt 300 ]; then
     echo "  【警告】空地不够大（$CLEAR < 300），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
 fi
 
-HALF=110
-SAMPLE_OFF=45   # 采样点离城心 45 格 ≈ 疆域半径（90）的一半：在圆内、在城址（十几格）之外
-
-# A=国1 左上，B=国2 右上，C=国3 左下，D=国4 右下
-AX=$((CX - HALF)); AZ=$((CZ - HALF))
-BX=$((CX + HALF)); BZ=$((CZ - HALF))
-CCX=$((CX - HALF)); CCZ=$((CZ + HALF))
-DX=$((CX + HALF)); DZ=$((CZ + HALF))
+# 采样用的四座城排成**东西一排、与机位同一 z**：
+# 像素艺术层把棋盘画到屏幕上时整体比相机投影下移约 120 像素（云端实测：战争掩膜质心比
+# 投影预测低 ~120 px），排成方阵时北面两块会被推出画面（联盟帧与默认帧逐像素相同，判据判红）。
+# 同一 z、贴着画面竖直中线排开，四块疆域就都在视野里，也不受这个偏移影响。
+# 间距 240 格 > 2×90（3 级城疆域半径 90），四块疆域互不重叠，掩膜不会连成一团。
+CZ_ROW=$((CZ))
+SPACING=240
+AX=$((CX - 360)); AZ=$CZ_ROW
+BX=$((CX - 120)); BZ=$CZ_ROW
+CCX=$((CX + 120)); CCZ=$CZ_ROW
+DX=$((CX + 360)); DZ=$CZ_ROW
 
 echo "== 给四个政体各建一座 3 级城（人口 200，疆域半径 90） =="
 srv "/worldbox sim city found $AX $AZ 1 200"
@@ -201,16 +206,12 @@ sleep 2
 log_lines 'sim stance' | tail -2 | sed 's/^/    /'
 log_lines 'diplomacy\|联盟' | tail -3 | sed 's/^/    /' || true
 
-# 采样点：从城心朝「四方形外侧」偏 45 格（只作留档；判据不靠屏幕投影换算，
-# 它拿渲染器自己改动的像素当区域掩膜，见 tools/item218_layers.py 顶部说明）。
-consts "SAMPLE A $((AX - SAMPLE_OFF)) $((AZ - SAMPLE_OFF))"
-consts "SAMPLE B $((BX + SAMPLE_OFF)) $((BZ - SAMPLE_OFF))"
-consts "SAMPLE C $((CCX - SAMPLE_OFF)) $((CCZ + SAMPLE_OFF))"
-consts "SAMPLE D $((DX + SAMPLE_OFF)) $((DZ + SAMPLE_OFF))"
-consts "POLITY A 1"
-consts "POLITY B 2"
-consts "POLITY C 3"
-consts "POLITY D 4"
+# 四座城的坐标进留档（判据不靠屏幕投影换算：它拿渲染器自己改动的像素当区域掩膜，
+# 见 tools/item218_layers.py 顶部说明。这里只留住坐标，方便人核对画面）。
+consts "CITY A $AX $AZ 1"
+consts "CITY B $BX $BZ 2"
+consts "CITY C $CCX $CCZ 3"
+consts "CITY D $DX $DZ 4"
 consts "CAMERA $CX 420 $CZ"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
