@@ -18,7 +18,12 @@ export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/residents-behaviour}}"
+# $1 是 visual.yml 传进来的语言标记（zh_cn / en_us），不是输出目录——three-cities.sh
+# 已按同一约定把 OUT 定成 VB_SHOT_DIR。这里只在显式给了非语言参数时才改 OUT，
+# 否则图会落到 <仓库>/zh_cn/ 下、产物上传拿不到 PNG（2026-12-11 实踩）。
+if [ -n "${1:-}" ] && [ "$1" != "zh_cn" ] && [ "$1" != "en_us" ]; then
+    OUT="$1"
+fi
 mkdir -p "$OUT"
 STRUCT="${VB_OUT_DIR:-build}/a3-behaviour-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
