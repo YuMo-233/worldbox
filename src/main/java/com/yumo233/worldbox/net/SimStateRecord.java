@@ -34,17 +34,27 @@ public final class SimStateRecord {
      *   <li>v4：居民名册 —— 末尾追加居民块（编号 / 所属城 / 名字 / 职业 / 生日）。
      *       <b>v2 / v3 老档仍然能读</b>，按每城 {@code population} 用 {@code ResidentNames}
      *       一次性补齐；没有居民块的档读进来和 v4 看到的世界一样。</li>
-     *   <li>v5：野兽层 —— 末尾追加「野兽块」与「袭城块」（ADR 0024）。
-     *       <b>v2 / v3 / v4 老档仍然能读</b>，野兽表与袭城表留空（世界里就是还没有野兽）。</li>
+     *   <li>v5：殖民落点 —— 末尾追加一个落点块（王国 / x / z / 设定日）。
+     *       <b>v2~v4 老档仍然能读</b>，落点一律为空 = 维持原来的自动选点。</li>
+     *   <li>v6：<b>预留</b>给外交修整那一批（附庸上缴口径），本条不占这一版号。</li>
+     *   <li>v7：野兽层 —— 末尾追加「野兽块」与「袭城块」（ADR 0024）。
+     *       <b>v2~v5 老档仍然能读</b>，野兽表与袭城表留空（世界里就是还没有野兽）。</li>
      * </ul>
+     *
+     * <p><b>为什么野兽块从 v5 挪到 v7</b>：合 master 时发现 v5 已被殖民落点占用，
+     * v6 又被外交修整那一批（未合）预定。存档版本号是「谁先合谁占号」的资源，
+     * 抢号会让别的分支的老档读成错位的块，所以这里让号而不是插队。</p>
      */
-    public static final int DATA_VERSION = 5;
+    public static final int DATA_VERSION = 7;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
 
-    /** 从这一版起，末尾带野兽块与袭城块。v2 / v3 / v4 老档没有这一段。 */
-    public static final int CREATURE_VERSION = 5;
+    /** 从这一版起，末尾带殖民落点块。v2~v4 老档没有这一段（落点为空）。 */
+    public static final int COLONY_VERSION = 5;
+
+    /** 从这一版起，末尾带野兽块与袭城块。v2~v5 老档没有这一段。 */
+    public static final int CREATURE_VERSION = 7;
 
     /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
     public static final int CITY_POLICY_VERSION = 3;
@@ -105,7 +115,17 @@ public final class SimStateRecord {
     /** 全世界活着的居民。顺序 = 城创建顺序 + 城内出生顺序，编码逐字节确定。 */
     public List<ResidentRecord> residents = new ArrayList<>();
 
-    // ---- v5（野兽层）追加 ----
+    // ---- v5（殖民落点）追加 ----
+    /**
+     * 下一座新城的落点归属王国；{@code <= 0} 表示没有落点（v2~v4 老档一律如此）。
+     * 没有落点时 {@link #colonyX} / {@link #colonyZ} / {@link #colonySetDay} 无意义。
+     */
+    public int colonyPolityId;
+    public int colonyX;
+    public int colonyZ;
+    public long colonySetDay;
+
+    // ---- v7（野兽层）追加 ----
     /**
      * 野兽表。顺序 = 编号升序，编码逐字节确定。
      * 强盗与羊 / 狼同在这张表里（实现上共用一张表，语义上强盗是「袭城」不是「野兽」）。
@@ -365,7 +385,15 @@ public final class SimStateRecord {
                 }
             }
 
-            // ---- v5：野兽层（野兽块 + 袭城块，放最后）----
+            // ---- v5：殖民落点（v4 老档写到这儿就结束了）----
+            if (dataVersion >= COLONY_VERSION) {
+                out.writeInt(colonyPolityId);
+                out.writeInt(colonyX);
+                out.writeInt(colonyZ);
+                out.writeLong(colonySetDay);
+            }
+
+            // ---- v7：野兽层（野兽块 + 袭城块，放最后）----
             if (dataVersion >= CREATURE_VERSION) {
                 List<CreatureRecord> beings = creatures == null ? List.of() : creatures;
                 writeVarInt(out, beings.size());
@@ -462,6 +490,8 @@ public final class SimStateRecord {
                     polities, cities, armies);
             readDiplomacy(in, state);
             readResidents(in, state);
+            // 顺序必须与 encode 一致：先 v5 的殖民落点块，再 v7 的野兽块与袭城块。
+            readColony(in, state);
             readCreatures(in, state);
             readRaids(in, state);
             return state;
@@ -512,6 +542,35 @@ public final class SimStateRecord {
         }
     }
 
+    /**
+     * 读 v5 才有的落点块。v2~v4 的流里没有这一段，落点一律为空（= 维持原来的自动选点）。
+     * 落点归属的王国不在读出来的王国表里的，也按「没有落点」处理，免得手改档让分城跑偏。
+     */
+    private static void readColony(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < COLONY_VERSION) {
+            // v2~v4 老档到此结束，没有落点块：留空 = 维持原来的自动选点
+            state.colonyPolityId = 0;
+            return;
+        }
+        int polityId = in.readInt();
+        int x = in.readInt();
+        int z = in.readInt();
+        long setDay = in.readLong();
+        boolean hasPolity = false;
+        for (PolityRecord polity : state.polities) {
+            if (polity.id() == polityId) {
+                hasPolity = true;
+                break;
+            }
+        }
+        if (polityId > 0 && hasPolity) {
+            state.colonyPolityId = polityId;
+            state.colonyX = x;
+            state.colonyZ = z;
+            state.colonySetDay = setDay;
+        }
+    }
+
     private static int readCount(DataInputStream in, int max, String what) throws IOException {
         int count = in.readInt();
         if (count < 0 || count > max) {
@@ -541,7 +600,7 @@ public final class SimStateRecord {
         }
     }
 
-    /** 读 v5 才有的野兽块。v2 / v3 / v4 的流里没有这一段，留空即可。 */
+    /** 读 v7 才有的野兽块。v2~v5 的流里没有这一段，留空即可。 */
     private static void readCreatures(DataInputStream in, SimStateRecord state) throws IOException {
         if (state.dataVersion < CREATURE_VERSION) {
             state.creatures = new ArrayList<>();
@@ -570,7 +629,7 @@ public final class SimStateRecord {
         }
     }
 
-    /** 读 v5 才有的袭城块（紧跟野兽块）。 */
+    /** 读 v7 才有的袭城块（紧跟野兽块）。 */
     private static void readRaids(DataInputStream in, SimStateRecord state) throws IOException {
         if (state.dataVersion < CREATURE_VERSION) {
             return;

@@ -96,6 +96,31 @@ public final class SandboxSim implements SimView, SimControl {
     /** 被 {@link #orderExpand(int)} 点过名的城，优先在下次检查日分城。 */
     private final Set<Integer> expandRequested = new java.util.LinkedHashSet<>();
 
+    /**
+     * 玩家指定的「下一座新城落点」（item 210，A 落点式）。{@code null} = 没指定，走原来的自动选点。
+     *
+     * <p>只改「往哪长」，不动自动分城的任何触发条件（人口门槛 / 冷却 / 检查周期 / 城数上限）。
+     * 落点只对 {@code polityId} 名下的城生效；被真的用掉一次后清空（一次性）。</p>
+     */
+    private ColonyTarget colonyTarget;
+
+    /** 上一次真的把城分出去时，落点是玩家点的那一个还是自动找的。诊断读数用，不进存档。 */
+    private ColonyChoice lastExpansionChoice = ColonyChoice.NONE;
+
+    /** 上一次落点被拒的原因（人话）。没被拒过 / 已经成功用掉过 = 空串。诊断读数用，不进存档。 */
+    private String lastColonyReject = "";
+
+    /** 上一次落点被拒是第几天（0 = 没被拒过）。诊断读数用，不进存档。 */
+    private long lastColonyRejectDay;
+
+    /**
+     * 一次分城选址的结果：坐标 + 这一点是怎么选出来的。
+     *
+     * <p>{@code site} 沿用 {@code {x, z}} 二元数组，和 {@link #findExpansionSite(City)} 同一个形状。</p>
+     */
+    private record SiteChoice(int[] site, ColonyChoice source) {
+    }
+
     /** 积累的生长事件，{@link #drainGrowth()} 取走即清。 */
     private final List<CityGrowth> growthQueue = new ArrayList<>();
 
@@ -390,6 +415,99 @@ public final class SandboxSim implements SimView, SimControl {
         expandRequested.add(cityId);
     }
 
+    // ---------------------------------------------------------------- 殖民落点（item 210）
+
+    /** 记下「下一座新城往这儿长」。{@code polityId} 名下哪座城先到分城条件，就由它去这个点。 */
+    public record ColonyTarget(int polityId, int x, int z, long setDay) {
+    }
+
+    /** 上一次分城的选点来源。诊断读数用。 */
+    public enum ColonyChoice {
+        /** 还没分过城。 */
+        NONE("还没分过城"),
+        /** 按原来的自动选点找的位置。 */
+        AUTO("自动"),
+        /** 用玩家指定的落点。 */
+        COLONY("按落点");
+
+        private final String displayName;
+
+        ColonyChoice(String displayName) {
+            this.displayName = displayName;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+    }
+
+    /**
+     * 指定下一座新城的落点（item 210 A 方案）。
+     *
+     * <p>只接受棋盘内的坐标；地形能不能建、离别的城够不够远、在不在分城半径内，都在<b>真的分城那一步</b>
+     * 再判 —— 判不过就退回自动选点，绝不因此卡住分城（见 {@link #updateExpansion()}）。</p>
+     *
+     * @throws IllegalArgumentException 坐标出界 / 王国不存在
+     */
+    public void setColonyTarget(int polityId, int x, int z) {
+        if (polities.get(polityId) == null) {
+            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
+        }
+        if (x < 0 || z < 0 || x >= size || z >= size) {
+            throw new IllegalArgumentException("落点 " + x + "," + z + " 超出沙盘范围 0.." + (size - 1));
+        }
+        colonyTarget = new ColonyTarget(polityId, x, z, day);
+    }
+
+    /** 取消落点。没有落点时调用是空操作。 */
+    public void clearColonyTarget() {
+        colonyTarget = null;
+    }
+
+    /** 当前落点；没有返回 {@code null}。 */
+    public ColonyTarget colonyTarget() {
+        return colonyTarget;
+    }
+
+    /** 上一次分城的选点来源（{@link ColonyChoice#NONE} = 还没分过城）。 */
+    public ColonyChoice lastExpansionChoice() {
+        return lastExpansionChoice;
+    }
+
+    /** 上一次落点被拒的原因；没被拒过 / 已经成功用掉过 = 空串。 */
+    public String lastColonyReject() {
+        return lastColonyReject;
+    }
+
+    /** 上一次落点被拒是第几天；0 = 没被拒过。 */
+    public long lastColonyRejectDay() {
+        return lastColonyRejectDay;
+    }
+
+    /**
+     * 这个落点现在合不合法。{@code null} = 合法。
+     *
+     * <p>判据和自动选点完全同一套（{@link #isSiteLegal} / {@link #tooCloseToOtherCity} /
+     * 分城半径），所以「玩家点的地方」与「自动能找的地方」共用一条规则，不会出现两套口径。</p>
+     */
+    private String colonyRejectReason(City city, int x, int z) {
+        if (x < 0 || z < 0 || x >= size || z >= size) {
+            return "(" + x + "," + z + ") 超出沙盘 " + size + "×" + size;
+        }
+        if (!terrain.isSettleable(x, z)) {
+            return "(" + x + "," + z + ") 地形不可建城（水 / 坡太陡）";
+        }
+        if (tooCloseToOtherCity(x, z)) {
+            return "(" + x + "," + z + ") 离已有城太近（要求 ≥ " + settleMinDistance + " 格）";
+        }
+        int maxRadius = city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
+        if (maxRadius <= 0
+                || squaredDistance(x, z, city.x, city.z) > (long) maxRadius * maxRadius) {
+            return "(" + x + "," + z + ") 在城 #" + city.id + " 的分城半径外（上限 " + maxRadius + " 格）";
+        }
+        return null;
+    }
+
     /**
      * 改城策。只换一个枚举，并立刻按新系数重算一次驻军（跟 tick 里同一个公式、同样扣掉在外行军的兵），
      * 这样指令回话里报的兵数就是改完后的真值，不用等下一次每日结算。
@@ -539,6 +657,10 @@ public final class SandboxSim implements SimView, SimControl {
         lastExpandDay.clear();
         lastAttackDay.clear();
         expandRequested.clear();
+        colonyTarget = null;
+        lastExpansionChoice = ColonyChoice.NONE;
+        lastColonyReject = "";
+        lastColonyRejectDay = 0;
         growthQueue.clear();
         battleQueue.clear();
         battleHistory.clear();
@@ -633,9 +755,24 @@ public final class SandboxSim implements SimView, SimControl {
         this.nextPolityId = Math.max(state.nextPolityId, maxId(polities.keySet()));
         restoreDiplomacy(state);
         restoreResidents(state);
+        restoreColonyTarget(state);
         restoreCreatures(state);
         recomputePolityTroops();
         this.lastAdvanceMillis = System.currentTimeMillis();
+    }
+
+    /**
+     * 把存档里的落点灌回来。老档（v4 及以前）没有这一段，读出来 {@code colonyPolityId <= 0}，
+     * 按「没有落点」处理 = 维持原来的自动选点。
+     */
+    private void restoreColonyTarget(com.yumo233.worldbox.net.SimStateRecord state) {
+        if (state.colonyPolityId <= 0) {
+            colonyTarget = null;
+            return;
+        }
+        // 坐标裁剪进棋盘：手改档写了 99999 也不该让分城去越界点上建城。
+        colonyTarget = new ColonyTarget(state.colonyPolityId,
+                clamp(state.colonyX, 0, size - 1), clamp(state.colonyZ, 0, size - 1), state.colonySetDay);
     }
 
     /** 把存档里的外交切片灌回 {@link #diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
@@ -730,11 +867,22 @@ public final class SandboxSim implements SimView, SimControl {
                 nextCityId, nextArmyId, nextPolityId, polityRecords, cityRecords, armyRecords);
         exportDiplomacy(state);
         state.residents = residentRecords;
+        // 顺序与 SimStateRecord#encode 一致：先 v5 的殖民落点，再 v7 的野兽表与袭城表。
+        exportColonyTarget(state);
         exportCreatures(state);
         return state;
     }
 
-    /** 把野兽表与袭城表摊平进存档（v5 块，放最后）。 */
+    /** 把落点摊平进存档；没有落点写 0，读档那边按「没有落点」处理。 */
+    private void exportColonyTarget(com.yumo233.worldbox.net.SimStateRecord state) {
+        ColonyTarget target = colonyTarget;
+        state.colonyPolityId = target == null ? 0 : target.polityId();
+        state.colonyX = target == null ? 0 : target.x();
+        state.colonyZ = target == null ? 0 : target.z();
+        state.colonySetDay = target == null ? 0L : target.setDay();
+    }
+
+    /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */
     private void exportCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
         List<com.yumo233.worldbox.net.SimStateRecord.CreatureRecord> creaturesRecords =
                 new ArrayList<>(creatures.count());
@@ -759,7 +907,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /**
-     * 灌野兽表与袭城表（v5）。v4 及更早的存档没有这两块，读进来就是「世界里还没有野兽」，
+     * 灌野兽表与袭城表（v7）。v5 及更早的存档没有这两块，读进来就是「世界里还没有野兽」，
      * 不抛异常 —— 老档照常能玩。
      */
     private void restoreCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
@@ -2012,11 +2160,13 @@ public final class SandboxSim implements SimView, SimControl {
             if (last != null && day - last < SimRules.expandCooldownDays(city.policy)) {
                 continue;
             }
-            int[] site = findExpansionSite(city);
-            if (site == null) {
+            SiteChoice choice = chooseExpansionSite(city);
+            if (choice == null) {
                 expandRequested.remove(city.id);
                 continue; // 找不到合法点就跳过这天，别死循环
             }
+            int[] site = choice.site();
+            ColonyChoice source = choice.source();
             int migrants = Math.max(1, city.population * SimRules.EXPAND_SHARE_PERCENT / 100);
             migrants = Math.min(migrants, Math.max(1, city.population - 1));
             removeResidents(city.id, migrants, "分城迁出");
@@ -2026,7 +2176,37 @@ public final class SandboxSim implements SimView, SimControl {
             growthQueue.add(new CityGrowth(newId, 0, newCity.population, 0, newCity.tier));
             lastExpandDay.put(city.id, day);
             expandRequested.remove(city.id);
+            lastExpansionChoice = source;
+            // 落点是一次性的：真的在落点上把城立起来了就清空，下一次恢复自动选点。
+            if (source == ColonyChoice.COLONY) {
+                colonyTarget = null;
+            }
         }
+    }
+
+    /**
+     * 给这座城挑这次分城的地点：有落点且落点合法就用落点，否则退回自动选点。
+     *
+     * <p>规则只有这一份：落点与自动选点共用 {@link #colonyRejectReason} / {@link #findExpansionSite}
+     * 里的同一套判据。落点非法时<b>不返回 null</b>（那样会卡住分城），而是记下原因再走自动选点。</p>
+     *
+     * @return 选好的点与来源；连自动选点也找不到合法位置时返回 {@code null}
+     */
+    private SiteChoice chooseExpansionSite(City city) {
+        ColonyTarget target = colonyTarget;
+        if (target != null && target.polityId() == city.polityId) {
+            String reject = colonyRejectReason(city, target.x(), target.z());
+            if (reject == null) {
+                return new SiteChoice(new int[]{target.x(), target.z()}, ColonyChoice.COLONY);
+            }
+            // 落点非法：记下原因供 /worldbox sim colony 读，然后照旧自动选点 —— 分城不许因此卡住。
+            lastColonyReject = reject;
+            lastColonyRejectDay = day;
+            int[] fallback = findExpansionSite(city);
+            return fallback == null ? null : new SiteChoice(fallback, ColonyChoice.AUTO);
+        }
+        int[] auto = findExpansionSite(city);
+        return auto == null ? null : new SiteChoice(auto, ColonyChoice.AUTO);
     }
 
     /**
