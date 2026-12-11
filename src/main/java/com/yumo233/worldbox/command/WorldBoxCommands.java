@@ -118,6 +118,30 @@ public final class WorldBoxCommands {
                                                         SimRules.MARCH_SPEED_MAX))
                                         .executes(context -> simMarch(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "blocksPerDay")))))
+                        // ---- 造局口子（Item 218）：直接摆关系与新建王国 ----
+                        // 外交正路是「发信 → 对方答复」，云端场景脚本没法分饰两角；
+                        // 这两条就是 setStance / foundPolity 的薄包装（本来就写着「调试指令」用途），
+                        // 门槛跟 sim 其余节点一样是 op/god。
+                        .then(Commands.literal("stance")
+                                .then(Commands.argument("polityA", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("polityB", IntegerArgumentType.integer(1))
+                                                .then(Commands.argument("stance", StringArgumentType.word())
+                                                        .suggests((context, builder) -> {
+                                                            for (com.yumo233.worldbox.sim.Stance stance
+                                                                    : com.yumo233.worldbox.sim.Stance.values()) {
+                                                                builder.suggest(stance.name().toLowerCase(Locale.ROOT));
+                                                            }
+                                                            return builder.buildFuture();
+                                                        })
+                                                        .executes(context -> simStance(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "polityA"),
+                                                                IntegerArgumentType.getInteger(context, "polityB"),
+                                                                StringArgumentType.getString(context, "stance")))))))
+                        .then(Commands.literal("polity")
+                                .then(Commands.literal("new")
+                                        .then(Commands.argument("name", StringArgumentType.greedyString())
+                                                .executes(context -> simPolityNew(context.getSource(),
+                                                        StringArgumentType.getString(context, "name"))))))
                         .then(Commands.literal("speed")
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
@@ -947,6 +971,70 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal("出不了兵：" + e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * {@code /worldbox sim stance <a> <b> <stance>}：直接把两国关系摆成指定值（Item 218 造局用）。
+     *
+     * <p>正路是 {@code /worldbox diplo send ...} 等对方答复，云端场景脚本没法分饰两角，
+     * 所以给一个薄包装落到 {@link SandboxSim#setStance(int, int, com.yumo233.worldbox.sim.Stance)}
+     * （该方法本来就是「调试指令 / 测试」用途，见其注释）。门槛与 {@code sim} 其余节点一致：op / god。</p>
+     *
+     * <p>{@code alliance} 会顺带建联盟实体（并记 ALLIANCE_FORMED 事件），{@code war} 记 WAR_DECLARED，
+     * 和外交正路走的是同一段逻辑，不是另开一条。</p>
+     */
+    private static int simStance(CommandSourceStack source, int polityA, int polityB, String stanceRaw) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        com.yumo233.worldbox.sim.Stance stance = null;
+        for (com.yumo233.worldbox.sim.Stance candidate : com.yumo233.worldbox.sim.Stance.values()) {
+            if (candidate.name().equalsIgnoreCase(stanceRaw.trim())) {
+                stance = candidate;
+            }
+        }
+        if (stance == null) {
+            source.sendFailure(Component.literal("没有这种关系：" + stanceRaw
+                    + "（可用 peace / truce / alliance / tension / war / vassal）"));
+            return 0;
+        }
+        try {
+            sim.setStance(polityA, polityB, stance);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("改不了关系：" + e.getMessage()));
+            return 0;
+        }
+        String text = String.format(Locale.ROOT, "#%d 与 #%d 的关系：%s", polityA, polityB,
+                stance.name().toLowerCase(Locale.ROOT));
+        WorldBoxMod.LOGGER.info("[worldbox] sim stance: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox sim polity new <name>}：新建一个王国（Item 218 造局用）。
+     *
+     * <p>旗色走 {@code GodTools.nextPolityColor}，和玩家新建王国同一条取色规则，不另起一套。
+     * 新王国没有城，要再 {@code /worldbox sim city found <x> <z> <新国号> <人口>} 才会有疆域 ——
+     * 疆域是按城宣称的，没城就没地。</p>
+     */
+    private static int simPolityNew(CommandSourceStack source, String name) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) {
+            source.sendFailure(Component.literal("新王国得起个名字"));
+            return 0;
+        }
+        int polityId = sim.foundPolity(trimmed, com.yumo233.worldbox.god.GodTools.nextPolityColor(sim));
+        String text = String.format(Locale.ROOT, "新建王国 #%d %s（旗色 #%06X）",
+                polityId, trimmed, sim.polity(polityId).colorArgb() & 0xFFFFFF);
+        WorldBoxMod.LOGGER.info("[worldbox] sim polity new: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
     }
 
     /**
