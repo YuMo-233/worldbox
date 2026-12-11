@@ -111,8 +111,14 @@ public final class DisasterService {
 
     /** 火烧完的地表料（Item 217）：暗到一眼看出「这片烧过」，又不是纯灰黑（纯灰会跟岩石糊在一起）。 */
     private static final BlockState BURNT_BLOCK = Blocks.COAL_BLOCK.defaultBlockState();
-    /** 瘟疫染过的地表料（Item 217）：菌丝体的灰紫，和草地/土都分得开。 */
-    private static final BlockState BLIGHT_BLOCK = Blocks.MYCELIUM.defaultBlockState();
+    /**
+     * 瘟疫染过的地表料（Item 217）：幽匿块的暗青灰。
+     *
+     * <p>为什么不用菌丝体（mycelium）：它顶面和草地绿只差一档亮度，俯拍缩到像素级就糊成同一片。
+     * 第一次云端跑用的就是菌丝体，受灾区 changed_ratio 只有 0.2971（阈值 0.35）、mean_abs 7.82
+     * （阈值 8.0），两条都差一点。<b>没有降阈值</b>，改成压得更暗、带冷色的幽匿块重跑。</p>
+     */
+    private static final BlockState BLIGHT_BLOCK = Blocks.SCULK.defaultBlockState();
     /** 瘟疫枯死的植被（Item 217）：枯灌木。 */
     private static final BlockState DEAD_PLANT_BLOCK = Blocks.DEAD_BUSH.defaultBlockState();
 
