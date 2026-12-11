@@ -112,30 +112,40 @@ public final class SimSnapshot {
      * 一个王国在界面上的样子。
      *
      * <p>v3 加了三个只给名牌用的字段：{@link #race()}（挑头像用哪套种族贴图）、
-     * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有）、
-     * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画「同盟」角标）。
-     * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。</p>
+     * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有 → 名牌画王国色纹章格）、
+     * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画同盟格）。
+     * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。
+     * {@link #vassalOf()} 是宗主 id（0 = 不是附庸），名牌上把「谁是自己的附庸」画成带边条的纹章格。</p>
      */
     public record PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                              int cityCount, int totalTroops,
                              String race, String playerUuid, List<Integer> allyPolityIds,
-                             int allianceLevel) {
+                             int allianceLevel, int vassalOf) {
 
         /** 默认种族。 */
         public static final String DEFAULT_RACE = "human";
 
-        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟。 */
+        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟、不是附庸。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops) {
-            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0);
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0, 0);
         }
 
-        /** v3 的构造（没有同盟等级）。 */
+        /** v3 的构造（没有同盟等级、不是附庸）。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops,
                           String race, String playerUuid, List<Integer> allyPolityIds) {
             this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
-                    allyPolityIds, 0);
+                    allyPolityIds, 0, 0);
+        }
+
+        /** v4 的构造（带同盟等级，不是附庸）。 */
+        public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
+                          int cityCount, int totalTroops,
+                          String race, String playerUuid, List<Integer> allyPolityIds,
+                          int allianceLevel) {
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
+                    allyPolityIds, allianceLevel, 0);
         }
 
         public PolityInfo {
@@ -143,6 +153,7 @@ public final class SimSnapshot {
             playerUuid = playerUuid == null ? "" : playerUuid;
             allyPolityIds = allyPolityIds == null ? List.of() : List.copyOf(allyPolityIds);
             allianceLevel = Math.max(0, allianceLevel);
+            vassalOf = Math.max(0, vassalOf);
         }
     }
 
@@ -410,7 +421,7 @@ public final class SimSnapshot {
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
                     p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id)));
+                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
@@ -628,6 +639,9 @@ public final class SimSnapshot {
             h = mix(h, p.allyPolityIds().size());
             h = mix(h, p.race().hashCode());
             h = mix(h, p.allianceLevel());
+            // item188 v4：附庸关系与王国色都进指纹（带边条的附庸格 / 纹章格颜色变了要立刻重发）
+            h = mix(h, p.vassalOf());
+            h = mix(h, p.colorArgb());
         }
         // v6：交战对也进指纹（战线描红变了要立刻重发）
         h = mix(h, wars.size());
@@ -741,6 +755,8 @@ public final class SimSnapshot {
                 }
                 // v4：同盟等级
                 writeVarInt(out, p.allianceLevel());
+                // item188 v4：宗主 id（0 = 不是附庸），名牌把「自己的附庸」画成带边条的纹章格
+                writeVarInt(out, p.vassalOf());
             }
 
             writeVarInt(out, cities.size());
@@ -876,8 +892,9 @@ public final class SimSnapshot {
                     allies.add(readVarInt(in));
                 }
                 int allianceLevel = readVarInt(in);
+                int vassalOf = readVarInt(in);
                 polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
-                        race, playerUuid, allies, allianceLevel));
+                        race, playerUuid, allies, allianceLevel, vassalOf));
             }
 
             int cityCount = readVarInt(in);

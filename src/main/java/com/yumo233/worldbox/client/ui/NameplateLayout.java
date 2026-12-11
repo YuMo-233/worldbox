@@ -78,10 +78,10 @@ public final class NameplateLayout {
     /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
     public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
 
-    // ---- 头像积木块（Item 188 v4：城主格 + 盟友格拼成一整块，所有格等大）----
+    // ---- 头像积木块（Item 188 v4：城主格 + 盟友格 + 附庸格拼成一整块，所有格等大）----
     //
     // 口径（主人 2026-12-11 看图后亲口改的，别再改回去）：
-    //   · 一整块 = 城主格 + 盟友格，**所有格等大、紧贴无缝、只留外轮廓**；
+    //   · 一整块 = 城主格 + 盟友格 + 附庸格，**所有格等大、紧贴无缝、只留外轮廓**；
     //   · 城主是第一格（底行最左），王冠角标贴城主格右上角，跟着城主的格走；
     //   · 块**原地**取代这块牌原来那张头像（4..22），文字起点 = 块右沿 + 空档；
     //     所以盟友数为 0 时就是一格 18 的城主头，跟 v3 之前逐像素一致，左端深色圆环也不动；
@@ -89,7 +89,61 @@ public final class NameplateLayout {
     //     放大等于把城主的头也放大，与「盟友跟城主一样大」直接冲突 —— 主人第一句挑的就是这个）；
     //   · 只在装不下时整体缩小：{@code cell = min(18, 36 / max(rows, cols))}，块最大占地仍 36×36；
     //   · 块以飘带中轴为中心：1 行时块高 18 < 牌高 20，正好嵌在飘带里不凸出；
-    //     2 行及以上块高 36/48 > 牌高 20，必然上下对称地凸出。
+    //     2 行及以上块高 36/48 > 牌高 20，必然上下对称地凸出；
+    //   · 有玩家皮肤的格画皮肤头，**AI 王国没有玩家皮肤 ⇒ 画该王国的王国色纹章格**
+    //     （不再按 playerUuid 过滤掉），**附庸格 = 纹章格 + 一条边条**，与普通盟友格区分。
+
+    /**
+     * 块里一格画什么（主人 2026-12-11 拍板：AI 盟友画王国色纹章格、附庸画纹章格 + 边条）。
+     *
+     * @param kind   格类型，见 {@link #LEADER} / {@link #PLAYER} / {@link #AI} / {@link #VASSAL}
+     * @param uuid   玩家皮肤 UUID（只有皮肤格有；纹章格是空串）
+     * @param color  王国色 ARGB（只有纹章格用得上；皮肤格填 0）
+     * @param leader 这一格是不是城主格（<b>与类型无关</b>：AI 王国的城主格是纹章格，但仍是城主格，
+     *               块照样原地顶替头像从 4 起排）
+     */
+    public record AllyCell(int kind, String uuid, int color, boolean leader) {
+
+        /** 城主格（有玩家时是皮肤格）。 */
+        public static final int LEADER = 0;
+        /** 玩家盟友格：有玩家皮肤，画脸。 */
+        public static final int PLAYER = 1;
+        /** AI 格：没有玩家皮肤，画该王国的王国色纹章。 */
+        public static final int AI = 2;
+        /** 附庸格：画王国色纹章 + 一条边条（与普通盟友格区分）。 */
+        public static final int VASSAL = 3;
+
+        public AllyCell {
+            uuid = uuid == null ? "" : uuid;
+        }
+
+        /** 城主格；{@code uuid} 空着就说明这国没玩家 → 格类型按 AI 纹章格画。 */
+        public static AllyCell leader(String uuid, int color) {
+            boolean hasPlayer = uuid != null && !uuid.isBlank();
+            return new AllyCell(hasPlayer ? LEADER : AI, hasPlayer ? uuid : "", hasPlayer ? 0 : color, true);
+        }
+
+        /** 盟友格：有皮肤画脸，没皮肤画王国色纹章。 */
+        public static AllyCell ally(String uuid, int color) {
+            boolean hasPlayer = uuid != null && !uuid.isBlank();
+            return new AllyCell(hasPlayer ? PLAYER : AI, hasPlayer ? uuid : "", hasPlayer ? 0 : color, false);
+        }
+
+        /** 附庸格：王国色纹章 + 边条（附庸国没有皮肤也照样是附庸格）。 */
+        public static AllyCell vassal(int color) {
+            return new AllyCell(VASSAL, "", color, false);
+        }
+
+        /** 这一格画纹章（不画皮肤头）。 */
+        public boolean crest() {
+            return kind == AI || kind == VASSAL;
+        }
+
+        /** 这一格是附庸（要画边条）。 */
+        public boolean vassalCell() {
+            return kind == VASSAL;
+        }
+    }
 
     /**
      * 块最大占地：外接方形边长 2 × 城主头像边长 = 36 牌面像素（最多 2 列 × 2 行的区域）。
@@ -97,11 +151,20 @@ public final class NameplateLayout {
      */
     public static final int ALLY_BLOCK_BOX_PIXELS = 2 * AVATAR_SIZE_PIXELS;
 
-    /** 最多画几个盟友头；再多就画 5 个头 + 一个「+N」角标格（角标另占一格）。 */
+    /** 最多画几个格（城主格 + 盟友格 + 附庸格）；再多就画 5 格 + 一个「+N」角标格。 */
     public static final int MAX_ALLY_CELLS = 5;
 
     /** 块右沿到文字左边沿的空档（牌面像素）。 */
     public static final int ALLY_BLOCK_TEXT_GAP = 4;
+
+    /**
+     * 附庸格那条边条的宽度（牌面像素）：贴在格子左沿，跟格内的王国色明显不同。
+     * 取 4 是因为格边长基准 18 时它占 2/9，缩到 12 时也不会糊在一起。
+     */
+    public static final int VASSAL_BAR_PIXELS = 4;
+
+    /** 附庸边条的颜色（ARGB）：近白，压在王国色上任何颜色都读得出来。 */
+    public static final int VASSAL_BAR_COLOR = 0xFFF2F2F2;
 
     private NameplateLayout() {}
 
@@ -164,7 +227,7 @@ public final class NameplateLayout {
             return (rows - 1 - fromBottom) * cellSize;
         }
 
-        /** 第 {@code slot} 格对应哪个盟友（{@code allyUuids} 的下标）；城主格与「+N」格返回 −1。 */
+        /** 第 {@code slot} 格对应哪个盟友格（播放盟友的下标）；城主格与「+N」格返回 −1。 */
         public int allyIndexOf(int slot) {
             int firstAlly = leader;
             int index = slot - firstAlly;
@@ -201,18 +264,23 @@ public final class NameplateLayout {
     }
 
     /**
-     * 盟友数 → 块几何：{@code m = 1 + 画出来的盟友数}（首都有城主格）或 {@code m = 盟友数}
-     * （普通城没有城主格，只有盟友格），盟友超过 {@link #MAX_ALLY_CELLS} 时末格换成「+N」。
+     * 块里每一格画什么（城主格 / 玩家盟友格 / AI 盟友纹章格 / 附庸纹章格）→ 块几何。
      *
-     * @param allyCount 该政体有玩家皮肤的盟友数（0 = 没有盟友格）
-     * @param leader    这块牌画不画城主格（首都 / 军牌 = true；普通城 = false，见类注释）
+     * <p>格数上限按「总格数」算：城主格 + 盟友格 + 附庸格合计超过 {@link #MAX_ALLY_CELLS} 时
+     * 末格画「+N」（N = 被挤掉的成员数）。填格顺序不变：第 0 格是城主格（底行最左），
+     * 之后按盟友、附庸的顺序排。</p>
+     *
+     * @param cells 块里要画的格（不含「+N」）；{@code null} / 空且没有城主格时返回 {@link AllyBlock#EMPTY}
      * @return 块几何；{@code leader = false} 且没有盟友时返回 {@link AllyBlock#EMPTY}（不画块）
      */
-    public static AllyBlock allyBlock(int allyCount, boolean leader) {
-        int[] split = allyCells(allyCount);
-        int ldr = leader ? 1 : 0;
+    public static AllyBlock allyBlock(List<AllyCell> cells) {
+        if (cells == null || cells.isEmpty()) {
+            return AllyBlock.EMPTY;
+        }
+        int ldr = cells.get(0).leader() ? 1 : 0;
+        int[] split = allyCells(cells.size());
         int badge = split[1] > 0 ? 1 : 0;
-        return allyBlockGeometry(ldr + split[0] + badge, ldr, split[1]);
+        return allyBlockGeometry(split[0] + badge, ldr, split[1]);
     }
 
     /**
@@ -423,14 +491,14 @@ public final class NameplateLayout {
     }
 
     /**
-     * 同盟头像块里画几个头像格、溢出几个。
+     * 块里要画几个格、溢出几个（城主格、盟友格、附庸格都算格）。
      *
-     * <p>头像格上限 {@link #MAX_ALLY_CELLS}：成员数不超过上限就一人一格；超了就画满上限的
-     * 5 个头 + 最后那格画「+N」（N = 没画出来的成员数），格数恒 ≤ 上限 + 1，
-     * 牌面宽度不会被同盟人数撑爆。格子的排布见 {@link #allyBlockGeometry}。</p>
+     * <p>格数上限 {@link #MAX_ALLY_CELLS}：不超过上限就一格一个；超了就画满上限的 5 格 +
+     * 最后那格画「+N」（N = 没画出来的成员数），格数恒 ≤ 上限 + 1，牌面宽度不会被同盟人数撑爆。
+     * 格子的排布见 {@link #allyBlockGeometry}。</p>
      *
-     * @param memberCount 同盟里带玩家皮肤的成员数（已去重、已剔空 uuid）
-     * @return {@code [头像格数, 溢出的 +N]}；都为 0 表示不画这块
+     * @param memberCount 块里要画的格数（城主格 + 盟友格 + 附庸格）
+     * @return {@code [画出来的格数, 溢出的 +N]}；都为 0 表示不画这块
      */
     public static int[] allyCells(int memberCount) {
         int count = Math.max(0, memberCount);
