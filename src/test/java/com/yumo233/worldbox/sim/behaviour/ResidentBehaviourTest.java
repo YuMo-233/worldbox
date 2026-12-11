@@ -252,4 +252,55 @@ class ResidentBehaviourTest {
         }
         assertTrue(stepped, "间隔到点应触发位移");
     }
+
+    // ---------------------------------------------------------------- 模拟层网格寻路
+
+    /** 同一起终点，两次求路径点序列逐字相同（确定性）。 */
+    @Test
+    void path_same_input_same_points() {
+        SimPathGrid grid = new SimPathGrid();
+        List<SimPathGrid.Point> a = grid.find(0.5, 0.5, 20.5, 13.5);
+        List<SimPathGrid.Point> b = grid.find(0.5, 0.5, 20.5, 13.5);
+        assertEquals(a, b, "同输入必须得到同一串路径点");
+        assertFalse(a.isEmpty(), "开阔地应能求出路径");
+    }
+
+    /** 重放：把路径点序列序列化成字符串，两次逐字相同（证明不是原版寻路、可重放）。 */
+    @Test
+    void path_replay_byte_identical() {
+        String first = serialize(new SimPathGrid().find(-7.5, 3.5, 40.5, -22.5));
+        String second = serialize(new SimPathGrid().find(-7.5, 3.5, 40.5, -22.5));
+        assertEquals(first, second, "同一存档重放，路径点序列逐字相同");
+    }
+
+    /** 路径首点贴近起点、末点贴近终点（确实连起来了）。 */
+    @Test
+    void path_connects_start_and_end() {
+        SimPathGrid grid = new SimPathGrid();
+        List<SimPathGrid.Point> path = grid.find(2.5, 2.5, 15.5, 9.5);
+        assertFalse(path.isEmpty(), "应能求出路径");
+        SimPathGrid.Point start = path.get(0);
+        SimPathGrid.Point end = path.get(path.size() - 1);
+        assertEquals(2.5, start.x(), 1e-9);
+        assertEquals(2.5, start.z(), 1e-9);
+        assertEquals(15.5, end.x(), 1e-9);
+        assertEquals(9.5, end.z(), 1e-9);
+    }
+
+    /** 终点不可走：返回空路径（调用方按放弃处理，不退回原版寻路）。 */
+    @Test
+    void path_unroutable_when_target_blocked() {
+        SimPathGrid grid = new SimPathGrid((gx, gz) -> !(gx == 5 && gz == 5));
+        List<SimPathGrid.Point> path = grid.find(0.5, 0.5, 5.5, 5.5);
+        assertTrue(path.isEmpty(), "终点被挡时应无解");
+    }
+
+    /** 把路径点序列化成稳定字符串（逐字比较用）。 */
+    private static String serialize(List<SimPathGrid.Point> path) {
+        StringBuilder sb = new StringBuilder();
+        for (SimPathGrid.Point p : path) {
+            sb.append(String.format(java.util.Locale.ROOT, "%.3f,%.3f;", p.x(), p.z()));
+        }
+        return sb.toString();
+    }
 }
