@@ -9,6 +9,9 @@
 屏幕外，数据读数全绿、图上没有。现在诊断行带几何，判据断言 `行y > 0 且 行y + 行高 <= 屏高`，
 改前形态（`y=236 行高=9 屏高=240`）会被判红。
 
+第一版过审时被主人打回两处，已修并补了对应判据（见下面「打回后的两处修复」）：
+`My overlord` 被列宽切成 `My overl**`、左栏空着没有「暂无」占位。
+
 ## 改了哪些文件
 
 ### 新增
@@ -183,9 +186,93 @@ artifact 内（`gh run download 48692519251`）：`ci-visual-out/worldbox/item21
 > 这一轮也踩过一个坑：第一版对照脚本没自己装 numpy / Pillow，基线帧造不出来，判红其实来自
 > 「文件缺失」。已改成先装依赖再造帧、再跑判据。
 
+## 打回后的两处修复
+
+主人看过图后打回两处：标签被切成 `My overl**`、左栏空着没有占位文案。
+
+### 一、标签不再被截断
+
+根因：`hud.css` 的 `.wb-key { width: 40px }` 是给「寄给 / 事项 / 附言」这类短标签定的，
+英文 `My overlord` 在 9px 下要 **53.4px**，多出来的被 `text-overflow: ellipsis` 吃掉。
+
+修法：**列宽按实测字宽下发**，不吃写死的 40px。
+
+- 页面给每个栏位标签加 id（`label-title` / `label-suzerain` / `label-vassals` / `label-inbox` /
+  `label-outbox` / `label-alliances` / `label-truces` / `label-targets` / `label-compose` /
+  `label-target` / `label-kind` / `label-note`），共 12 个。
+- `DiplomacyScreen.applyLabelWidths()`：每个 `.wb-key` 取「这句字要多宽」+1 写进内联 `width`，
+  宽度没变不重复写。短标签（`To` 11px）不会被无故拉宽，长标签（`My overlord` 53.4 → 55px）完整。
+- 量宽的口径与 AUI 同一条尺子（`SetupPresets.textWidth`，48px 基准 × 字号/48）；粗体标题
+  （`.wb-title`）按正体量会低估，补 6%。
+
+**踩过一个自说自话的坑**：第一版用 `element.getTextContent()` 量宽，云端读数打出
+`文本=worldbox.diplomacy.suzerain` —— AUI 的 `<translation>` 在 DOM 里留的是语言键，屏幕上画的是
+译文。于是「渲染宽=131.6 / 允许宽=133.0」量的是 27 个字符的键宽，允许宽跟着虚高，断言怎么都会绿。
+现在 `labelText()` 以 `worldbox.` 开头就按语言键翻一次再量，读数才对得上屏幕。
+
+### 二、空栏写「暂无」
+
+- 收件箱 / 发件箱 / 联盟 / 停战 / 目标五栏各加一个占位行（`inbox-empty` / `outbox-empty` /
+  `alliance-empty` / `truce-empty` / `targets-empty`），该栏一行内容都没有时显示「暂无」。
+- 行高与有内容时一致：收件箱/发件箱的真实行里有 14px 迷你按钮，占位行在 CSS 里也钉 14px
+  （`.wb-diplo-row.wb-diplo-empty`）；联盟/停战/目标是 `.wb-hint` 行，同一个类自然等高。
+- 新语言键 `worldbox.diplomacy.empty`（中「暂无」/ 英「None」）。
+
+### 两条新判据（都进云端判据，不是人工看图）
+
+| 判据 | 读数格式 | 断言 |
+| --- | --- | --- |
+| 标签完整性 | `[diplo-label] 栏位=<id> 渲染宽=W 允许宽=MAX 截断=no\|yes 文本=<译文>` | 12 个标签逐个 `截断=no`；**不**用「文本里出现过 My overlord」判 —— 被省略号切掉时那句话照样成立 |
+| 空栏占位 | `[diplo-col] 栏=<id> 行数=N [空栏=暂无 y= 行高= 屏高= 盒=x,y,w,h]` | 行数为 0 的栏必须带 `空栏=暂无`、占位行 `y > 0 且 y + 行高 <= 屏高`；再把盒（物理像素）从面板帧裁出来，断言盒内与最常见色通道差 > 40 的像素 ≥ 60 个（占位字真的画出来了） |
+
+原有断言与像素阈值（`0.35` / `8.0`）一个字节没动；附庸/宗主可见性断言照旧，且复查未回退
+（`附庸行y=86 行高=11`、`宗主行y=60 行高=11`、屏高 240）。
+
+### 读数（最终 head `434d71c`）
+
+画面判据 run `48772071903`：**conclusion = success，`verdict=GREEN`**。
+
+```
+ok label-suzerain 未截断（渲染宽=53.4 <= 允许宽=55.0）
+ok label-title 未截断（渲染宽=50.6 <= 允许宽=393.0）
+ok label-inbox 未截断（渲染宽=101.0 <= 允许宽=192.5）
+ok label-target 未截断（渲染宽=11.0 <= 允许宽=13.0）
+（12 个栏位标签全部 截断=no）
+ok 栏=inbox 空栏有占位（行数=0，空栏=暂无，y=130 行高=14 屏高=240）
+ok 栏=outbox 空栏有占位（行数=0，空栏=暂无，y=130 行高=14 屏高=240）
+栏=inbox 盒=30,260,385,28 底色=[13 16 23] 墨点=262/10780 (2.4%)   ok 占位行里画出了字
+栏=outbox 盒=431,260,385,28 底色=[13 16 23] 墨点=262/10780 (2.4%)  ok 占位行里画出了字
+ok changed_ratio 0.940 >= 0.35 / mean_abs 63.67 >= 8.00
+```
+
+证据图（只存盘未回看）：`item216-diplo-proof-2x.png`，1644×352，按面板自报坐标裁
+「My overlord 那一行 + 附庸两行 + 两栏的暂无占位」822×176 再放大 2 倍。
+本机副本在 `docs/debug_shots/item216-diplo/`（该目录 gitignore）。
+
+### 改前对照（同一份判据、只换输入，五例都必须红）
+
+脚本 `item216-diplo-gate-before.sh`，run `48772088162`：**conclusion = success**
+（对照脚本自判绿 = 五例都被判红）。新增两例的原文读数：
+
+| 对照 | 喂什么 | 判据原文 |
+| --- | --- | --- |
+| ④ 上一版 b77beb9 全部产物 | 只有 `[diplo-panel]`，没有标签几何、没有空栏读数 | `【红】日志里没有 [diplo-label] 几何读数（标签完整性无从断言）` / `【红】日志里没有 [diplo-col] 栏位读数（空栏占位无从断言）` / `【红】没有可裁的空栏占位盒` → `verdict=RED` |
+| ⑤ 上一版真实几何 | 列宽 40px vs `My overlord` 实测 53.4px，其余全部合规 | `【红】label-suzerain 被截断（渲染宽=53.4 > 允许宽=40.0，截断=yes）` → `verdict=RED`（**只有这一条红**，像素/数据/可见性/占位都过） |
+
+⑤ 的红只出在标签那条上，才证明得了新断言真在拦「被裁」而不是靠别的 red 蒙对。为让它只红一处，
+伪造帧改成「面板矩形填色 + 占位盒里画一排浅色点当字」，像素差分与墨水两条判据都能过。
+
+## 与 master 的合并
+
+master 上 item 200（上帝面板）把 `UI_VERSION` 推到 16，与本工单的 16 撞号，且分支已
+`CONFLICTING` —— 冲突状态下 GitHub 不给 `pull_request` 生成合并提交，`Build & GameTest` 干脆不跑
+（PR 显示 `no checks reported`）。合并 master 时把上帝面板顺延为 **v19**，版本号取 19，
+两边历史都留在注释里；其余文件自动合并。合并后 `mergeable=MERGEABLE`，build 恢复触发。
+
 ## 交付状态
 
-- 分支：`YuMo-233/item216-diplo-panel`；PR：<https://github.com/YuMo-233/worldbox/pull/96>
+- 分支：`YuMo-233/item216-diplo-panel`，head `434d71c`；PR：<https://github.com/YuMo-233/worldbox/pull/96>
+- `Build & GameTest`（head `434d71c`）：run `48769782620`，`build` **pass**、`game-test` **pass**。
 - 合并等主人拍板。
 - 本机没有起任何 JVM：build / test / runClient 全在 GitHub Actions。
-- `GATES.md` 未改动。
+- `GATES.md` 未改动（本仓没有这份文件）。
