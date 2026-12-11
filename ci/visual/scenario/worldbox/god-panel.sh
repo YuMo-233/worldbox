@@ -475,6 +475,9 @@ GOD_D=$(god_info)
 note "  D 段面板读数：$GOD_D"
 note "  D 段视角段：$(printf '%s' "$GOD_D" | grep -oE '视角段=[A-Z]+' | head -1)"
 note "  D 段快捷栏格：$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
+# 初填/顺序的**服务端**原文（确定性初填是服务端在组包时做的，日志在服务端那份）
+note "  D 段服务端快捷栏初填：$(server_log | grep -a '3D 快捷栏初填' | tail -1 | sed 's/^.*\[worldbox\] //')"
+note "  D 段服务端顺序更新：$(server_log | grep -a '快捷栏顺序更新' | tail -1 | sed 's/^.*\[worldbox\] //')"
 note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | head -1)"
 # 近景段当前的命中框：命中框日志是「变了才重打」的去抖，**最后一组就是当前状态**。
 # 取法：按 `上帝面板 可见=` 这道分界取最后一组（上一条分界之后、最后一条分界之前的所有 god-hitbox 行），

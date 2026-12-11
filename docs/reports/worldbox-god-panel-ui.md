@@ -156,6 +156,43 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 `语言=zh_cn 文案=[worldbox.god.group.terrain=地形/…view=视角 | sculpt_raise=抬高/…sculpt_undo=撤销]`。
 G514c 就断这一行里**同时有「=地形」「=抬高」且没有「=Terrain」**。
 
+## 3D 快捷栏（近景段）
+
+主人第三条口径：**3D（近景）下只画一条 9 格快捷栏**（原版快捷栏那条底带），内容是「最近用过的 9 种」，
+新用挤旧；**数字键 1~9 只选中，左键点同一格才执行**；一次没用过时按**世界种子确定性初填**；
+顺序**进存档**。沙盒俯瞰段照旧画完整面板（分类 + 全部按钮）—— 顺手修掉了旧口径里那个真陷阱：
+以前**没有任何按视角段的绘制门控**，3D 下面板看得见却点不到（输入层只认俯瞰段）。
+
+### 画在哪 / 按在哪（三处接线）
+
+| 事 | 写在哪一行 |
+|---|---|
+| 按视角段切画法 | `GodPanel.update()`：`boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;` → `refreshMode(near)`（近景段挂 `wb-hidden` 到 `#god-cats`/`#god-grid`/`#god-msg`，摘掉 `#god-bar` 的） |
+| 9 格内容 | `GodPanel.refreshHotbar(snapshot)`：把快照里的 `godRecents()` 依次写进 `#god-slot-0..8`，文案 `HudText.tr("worldbox.god.action." + kindKey(id))`（中文靠语言文件） |
+| 数字键 1~9 | `SandboxInputHandler.onKey` → `godHotbarKey(key)` → `GodPanel.selectSlot(index)`（**只改选中**，不执行） |
+| 左键触发 | `SandboxInputHandler.onMouseButton` 里本来就是「先问面板」，`GodPanel.tap()`：点在 `god-slot-N` 上——`N == 选中格` 才执行，否则只改选中；执行走 `activate(id)` → `GodActionPayload(kind.id())`，跟面板按钮同一个包、同一个服务端入口 |
+| 落点 | 复用上一条的 `GodPanelLayout.place()`（运行时算，近景段就是 9 格那条 200×28，仍在快捷栏底带、仍不压 LLM 面板） |
+
+### LRU 怎么记、存到哪（版本从几升到几）
+
+- 纯逻辑在 `god/GodRecents.java`：**第 0 位最新**、同 id 只留一份、第 10 个挤掉末尾、长度恒 ≤ 9；
+  `touch()` 顺手清洗「这版已经删掉的能力 / 空串」（否则老档里过期的 id 会一直占格）。
+- 记录点在 `GodActionService.apply(...)` 尾部：`if (result.ok()) remember(player, kind);`
+  —— **只记真执行成功的**（点了个没选城的「扩张」不算用过）。面板按钮与快捷栏格子都走这一个入口，顺序天然一致。
+- 存档在 `game/GameSavedData.java`：新增 `godRecents` 段 + 段内自带 `godRecentsVersion = 1`，
+  `clear()` **不清它**（这是「这个世界里我用过什么」，不是这一局的一次性状态）。
+  **`GameState.DATA_VERSION` 没动（仍是 1）**：LRU 不是对局状态，跟着对局版本号升会把阶段/规则一起废掉。
+  老档读出来是空表 → `ensureGodRecents(世界种子)` 确定性初填后落盘。
+- 下发走快照：`SimSnapshot` **v8 → v9**（末尾追加 `godRecents` ≤ 9 条，v8 老包按空表补）；
+  `SimSyncService` 两处组包都 `.withGodRecents(GameSavedData.get(server).ensureGodRecents(世界种子))`。
+
+### 确定性来源（为什么不是随机乱填）
+
+`GodRecents.initialFill(worldSeed)`：**splitmix64 风格的纯哈希**（`mix(seed ^ 盐, 序号)`）+ **不放回抽样**，
+输入只有 `server.overworld().getSeed()`（同一存档恒定）。**全程没有 `Math.random()` / `new Random()`**，
+也不落盘任何随机数 —— 同种子重放必然得到同一排（`GodRecentsTest` 有一条专门验「同种子两次完全一样」，
+另一条验「换种子会换一排」，证明种子真参与了）。
+
 ## 交互与坐标（踩过的坑）
 
 1. **AUI 平面文档收不到游戏内鼠标事件**（1.3.2：元素输入只挂界面事件层）。所以面板按钮

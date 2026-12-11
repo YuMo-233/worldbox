@@ -104,8 +104,10 @@ public final class GodActionService {
             case VIEW_GOD_OFF -> view(source, false);
         };
         // 3D 快捷栏的「最近用过」在这里记：面板按钮与快捷栏格子都走这一个入口，
-        // 所以两条路记出来的顺序天然一致。成不成算「用过」——按过就算，别让失败的点击把栏位顺序搞乱不更新。
-        remember(player, kind);
+        // 所以两条路记出来的顺序天然一致。只记**真执行成功**的（点了个没选城的「扩张」不算用过）。
+        if (result.ok()) {
+            remember(player, kind);
+        }
         LOGGER.info("[worldbox] god panel {} → ok={} {}", kind.id(), result.ok(), result.message());
         return result;
     }
