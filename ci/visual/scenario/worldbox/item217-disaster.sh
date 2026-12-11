@@ -53,7 +53,10 @@ srv '/worldbox ui labels off'
 sleep 3
 
 echo "== 三国开局：一座灾用一座城（同种子同坐标，机位随城平移）=="
-srv "/worldbox setup three $SEED"
+# setup three 会同步把三座城铺完（buildUntilSettled），云端实测超过默认 HTTP 60 s；
+# 超时只是「回包等不到」，活其实还在干（首轮日志里 setup three 回 timeout 但城都在）。
+# 这里把超时放宽到 600 s，让它老实等到铺完再往下走。
+VB_HTTP_TIMEOUT=600 srv "/worldbox setup three $SEED"
 sleep 5
 srv '/worldbox build flush 64'
 sleep 5
