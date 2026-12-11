@@ -63,8 +63,25 @@ public record AllianceBonuses(int maxWarriors, int towerLimit, double armorRatio
         return (1.0d + armorRatio) * (1.0d + SimRules.ALLIANCE_UNIT_LEVEL_STRENGTH_BONUS * unitLevel);
     }
 
-    /** 一句话摘要，指令回执用。 */
+    /**
+     * 本级有没有<b>真正接进模拟</b>的加成：只有 3 级护甲 / 4 级伤害 / 5 级单位等级是真的；
+     * 1 级兵力上限、2 级塔上限在本模拟没有对应物（没有兵力上限、没有塔实体），永远是 N/A。
+     */
+    public boolean hasImplementedEffect() {
+        return armorRatio > 0.0d || damageRatio > 0.0d || unitLevel > 0;
+    }
+
+    /**
+     * 一句话摘要，指令回执用。
+     *
+     * <p><b>N/A 的两条不许当成已生效的加成摆出来（item 209）</b>：1、2 级的收益只有
+     * 兵力上限 / 塔上限，本模拟都没实现，所以到 3 级之前如实写「本作未实现」；3 / 4 / 5 级
+     * 的写法跟接入战斗公式之前一字不差。</p>
+     */
     public String describe() {
+        if (!hasImplementedEffect()) {
+            return "兵力上限+" + maxWarriors + " 塔上限+" + towerLimit + "（本作未实现）";
+        }
         return "兵力上限+" + maxWarriors + " 塔上限+" + towerLimit
                 + " 护甲+" + Math.round(armorRatio * 100) + "%"
                 + " 伤害+" + Math.round(damageRatio * 100) + "%"

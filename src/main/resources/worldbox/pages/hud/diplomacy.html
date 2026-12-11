@@ -21,28 +21,29 @@
     </div>
     <div class="wb-setup-divider"></div>
 
-    <!-- 我的宗主 / 我的附庸（Item 216）：放在**面板最上面**，紧跟状态条。
-         为什么不是放在列表后面：854×480 在 GUI 缩放 2 下只有 427×224 逻辑像素，下面那几块
-         列表本身就撑满整块面板，放到底部的栏会被 max-height + overflow 裁在屏幕外 ——
-         数据读得到、玩家看不见（实测 2026-12-11 云端图就是这样）。这两栏是本职内容，
-         必须开机就在视野里，所以钉在最上面。
-         标签列的宽度由 DiplomacyScreen.applyLabelWidths 按实测字宽内联下发（CSS 里那个
-         40px 写死不够「My overlord」用，会被省略号切成「My overl**」）。 -->
-    <div class="wb-row">
-        <span class="wb-key" id="label-suzerain"><translation>worldbox.diplomacy.suzerain</translation></span>
-        <span class="wb-val" id="ui-suzerain">-</span>
+    <!-- 附庸区块（item 208 / #98）：钉在**面板最上面**，紧跟状态条。
+         为什么不能排在列表后面：854×480 在 GUI 缩放 2 下只有 427×224 逻辑像素，面板竖直预算
+         只有 208px，下面那几列本身就撑满，排到后面的块会被 max-height + overflow 裁在屏幕外 ——
+         数据读得到、玩家看不见（item 216 云端判据就是这么抓到的假绿）。
+         这块是本职内容，必须开机就在视野里。 -->
+    <div class="wb-title" id="label-vassals"><translation>worldbox.diplomacy.vassals</translation></div>
+    <div class="wb-diplo-row" id="vassal-self-row">
+        <span class="wb-diplo-text" id="vassal-self">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-request"><translation>worldbox.diplomacy.vassal.request</translation></div>
     </div>
-    <div class="wb-subtitle" id="label-vassals"><translation>worldbox.diplomacy.vassals</translation></div>
-    <div class="wb-diplo-targets">
-        <div class="wb-hint" id="vassal-line-0">-</div>
-        <div class="wb-hint" id="vassal-line-1">-</div>
-        <div class="wb-hint" id="vassal-line-2">-</div>
-        <div class="wb-hint" id="vassal-line-3">-</div>
-        <div class="wb-hint" id="vassal-line-4">-</div>
-        <div class="wb-hint" id="vassal-line-5">-</div>
-        <div class="wb-hint" id="vassal-line-6">-</div>
-        <div class="wb-hint" id="vassal-line-7">-</div>
+    <div class="wb-diplo-row" id="vassal-row-0">
+        <span class="wb-diplo-text" id="vassal-line-0">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-0"><translation>worldbox.diplomacy.vassal.free</translation></div>
     </div>
+    <div class="wb-diplo-row" id="vassal-row-1">
+        <span class="wb-diplo-text" id="vassal-line-1">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-1"><translation>worldbox.diplomacy.vassal.free</translation></div>
+    </div>
+    <div class="wb-diplo-row" id="vassal-row-2">
+        <span class="wb-diplo-text" id="vassal-line-2">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-2"><translation>worldbox.diplomacy.vassal.free</translation></div>
+    </div>
+    <div class="wb-hint"><translation>worldbox.diplomacy.vassal.hint</translation></div>
     <div class="wb-setup-divider"></div>
 
     <div class="wb-diplo-cols">

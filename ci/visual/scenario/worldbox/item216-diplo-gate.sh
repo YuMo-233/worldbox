@@ -118,6 +118,14 @@ else
     # 二·五 可见性：这两栏的名字必须真的落在屏幕内，不能只活在诊断行里。
     assert_visible "附庸栏第一行" "${VASSAL_Y:-}" "${VASSAL_H:-0}" "${SCREEN_H:-0}"
     assert_visible "宗主栏那一行" "${SUZ_Y:-}" "${SUZ_H:-0}" "${SCREEN_H:-0}"
+
+    # 二·六 附庸行真的有字：附庸块是 item 208（#98）的节点，这里读它的文本，
+    # 证明这块不是「有坐标但空壳」。空行是 "-"，不许算过。
+    VASSAL_TEXT=$(printf '%s' "$LINE" | sed -n 's/.*附庸文本=\([^ ]*\).*/\1/p')
+    case "${VASSAL_TEXT:-}" in
+      ''|-) bad "附庸行 vassal-line-0 没有文本（拿到：${VASSAL_TEXT:-空}），这块可能是空壳" ;;
+      *) note "  ok 附庸行有文本（附庸文本=${VASSAL_TEXT}）" ;;
+    esac
   fi
 fi
 
@@ -129,7 +137,7 @@ fi
 note
 note "== 标签完整性：每个栏位标签的渲染宽 <= 允许宽 =="
 
-LABELS="label-title label-suzerain label-vassals label-inbox label-outbox label-alliances label-truces label-targets label-compose label-target label-kind label-note"
+LABELS="label-title label-vassals label-inbox label-outbox label-alliances label-truces label-targets label-compose label-target label-kind label-note"
 
 LABEL_LOG=$(grep -a '\[diplo-label\]' "$CLIENT_LOG" 2>/dev/null)
 if [ -z "$LABEL_LOG" ]; then

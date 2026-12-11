@@ -21,7 +21,7 @@ import com.yumo233.worldbox.client.DiplomacyKeys;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.DiplomacyActionPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
-import com.yumo233.worldbox.sim.DiplomacyPanelModel;
+import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 
@@ -50,11 +50,12 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 模板路径（和 {@link HudResources} 的解压目录对齐）。 */
     public static final String PATH = "worldbox/hud/diplomacy.html";
 
-    /** 每边固定几行：沿用本仓的行池做法，不动态建 DOM（item 216 起附庸/联盟/停战各放宽到 8 行）。 */
+    /** 每边固定几行：沿用本仓的行池做法，不动态建 DOM（item 216 起联盟/停战放宽到 8 行）。 */
     private static final int ROWS = 8;
-    private static final int VASSAL_ROWS = 8;
     private static final int ALLIANCE_ROWS = 8;
     private static final int TRUCE_ROWS = 8;
+    /** 附庸区块的行池：这块是 item 208（#98）做的，行数跟着它 3 行。 */
+    private static final int VASSAL_ROWS = 3;
 
     /** 二次确认的窗口：5 秒（20 tick/秒）。 */
     private static final long CONFIRM_WINDOW_TICKS = 100L;
@@ -63,6 +64,45 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /** 上一次画到 DOM 上的状态指纹，避免每 tick 白写一遍 DOM。 */
     private String painted = "";
+
+    /** 各栏当前行数（空栏占位与 [diplo-col] 诊断行共用）。 */
+    private int diagInbox;
+    private int diagOutbox;
+    private int diagAlliances;
+    private int diagTruces;
+    private int diagTargets;
+
+    /** 上一次打出去的诊断行，没变就不重复打。 */
+    private String diagDump = "";
+    private String labelDump = "";
+    private String emptyDump = "";
+
+    /** 诊断行里的附庸名串与宗主记号（都语言无关：宗主是名字或 {@code -}）。 */
+    private String diagVassals = "-";
+    private String diagSuzerain = "-";
+
+    /**
+     * 面板里所有「栏位标签」的 id：诊断行逐个量「渲染宽 vs 允许宽」，判据断言全都不许截断。
+     * 附庸块的标题也算一个（{@code label-vassals}）。
+     */
+    private static final String[] LABEL_IDS = {
+            "label-title", "label-vassals", "label-inbox", "label-outbox",
+            "label-alliances", "label-truces", "label-targets", "label-compose",
+            "label-target", "label-kind", "label-note",
+    };
+
+    /** 五栏的空栏占位元素 id，与 {@link #EMPTY_NAMES} 同序。 */
+    private static final String[] EMPTY_IDS = {
+            "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
+    };
+
+    private static final String[] EMPTY_NAMES = {"inbox", "outbox", "alliance", "truce", "targets"};
+
+    /** 栏位标签的字号：hud.css 里 .wb-key / .wb-subtitle / .wb-title 都是 9px。 */
+    private static final int LABEL_FONT_PX = 9;
+
+    /** 已经下发给 DOM 的标签列宽（按 id 记），没变就不再写内联样式。 */
+    private final Map<String, Integer> labelWidths = new HashMap<>();
 
     /** 写信区当前选的事项（在 {@link MailType} 里循环）。 */
     private int typeIndex = 0;
@@ -75,50 +115,16 @@ public class DiplomacyScreen extends ApricityScreen {
     private final long[] outboxIds = new long[ROWS];
     /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
     private final int[] targetIds = new int[ROWS];
+    /** 附庸区块每行对应的附庸王国 id（0 = 这一行是空的）。 */
+    private final int[] vassalIds = new int[VASSAL_ROWS];
+    /** 我自己的宗主 id（0 = 我不是附庸），点「请求解除」用。 */
+    private int overlordId;
 
     /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     private Object bridge;
 
     /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
     private String hitDump = "";
-
-    /** 面板读数（诊断行用）：上一帧画出来的附庸名字 / 宗主记号 / 目标行数 / 联盟行数。 */
-    private String diagVassals = "-";
-    private String diagSuzerain = "-";
-    private int diagTargets = 0;
-    private int diagAlliances = 0;
-    /** 上一次打出去的那整行诊断（含几何），没变就不重复打。 */
-    private String diagDump = "";
-
-    /** 面板里每个「栏位标签」的 id：诊断行逐个量「渲染宽 vs 允许宽」，判据断言全都不许截断。 */
-    private static final String[] LABEL_IDS = {
-            "label-title", "label-suzerain", "label-vassals", "label-inbox", "label-outbox",
-            "label-alliances", "label-truces", "label-targets", "label-compose",
-            "label-target", "label-kind", "label-note",
-    };
-
-    /** 五栏的空栏占位元素 id（收件箱 / 发件箱 / 联盟 / 停战 / 目标）。 */
-    private static final String[] EMPTY_IDS = {
-            "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
-    };
-
-    /** 这五栏的诊断名，与 {@link #EMPTY_IDS} 同序。 */
-    private static final String[] EMPTY_NAMES = {"inbox", "outbox", "alliance", "truce", "targets"};
-
-    /** 栏位标签的字号：hud.css 里 .wb-key / .wb-subtitle / .wb-title 都是 9px。 */
-    private static final int LABEL_FONT_PX = 9;
-
-    /** 已经下发给 DOM 的标签列宽（按 id 记），没变就不再写内联样式。 */
-    private final Map<String, Integer> labelWidths = new HashMap<>();
-
-    /** 上一次打出去的标签几何 / 空栏读数，没变就不重复打。 */
-    private String labelDump = "";
-    private String emptyDump = "";
-
-    /** 各栏当前行数（空栏占位与诊断行共用）。 */
-    private int diagInbox = 0;
-    private int diagOutbox = 0;
-    private int diagTruces = 0;
 
     /** 上一次下发给 DOM 的视口预算（去抖键 = 视口宽x高），没变就不重写内联样式。 */
     private String budgetApplied = "";
@@ -270,6 +276,14 @@ public class DiplomacyScreen extends ApricityScreen {
         if (target.closest("#ui-send") != null) {
             return "ui-send";
         }
+        if (target.closest("#vassal-request") != null && overlordId > 0) {
+            return "vassal-request";
+        }
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            if (vassalIds[i] > 0 && target.closest("#vassal-free-" + i) != null) {
+                return "vassal-free-" + i;
+            }
+        }
         return null;
     }
 
@@ -302,7 +316,14 @@ public class DiplomacyScreen extends ApricityScreen {
             fillTarget(targetIds[row]);
             return true;
         }
+        if (id.startsWith("vassal-free-")) {
+            onVassalClicked(vassalIds[row]);
+            return true;
+        }
         switch (id) {
+            case "vassal-request":
+                onVassalClicked(overlordId);
+                return true;
             case "type-prev":
                 typeIndex = (typeIndex + 1) % MailType.values().length;
                 confirmSince = Long.MIN_VALUE;
@@ -339,6 +360,10 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         addBox(boxes, "ui-send");
         addBox(boxes, "type-prev");
+        addBox(boxes, "vassal-request");
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            addBox(boxes, "vassal-free-" + i);
+        }
         for (int i = 0; i < ROWS; i++) {
             addBox(boxes, "target-line-" + i);
             addBox(boxes, "inbox-accept-" + i);
@@ -462,6 +487,21 @@ public class DiplomacyScreen extends ApricityScreen {
         return type == MailType.DECLARE_WAR || type == MailType.BETRAY;
     }
 
+    /**
+     * 附庸区块的两个按钮都发同一封信 {@link MailType#RELEASE_VASSAL}：
+     * 我是附庸 → 「请求解除」（发给宗主），我有附庸 → 「解放」（发给那个附庸）。
+     *
+     * <p>这是<b>请求信</b>，不是当场生效：对方接受才散伙，不打仗也不掉声望（item 208）。
+     * 造反那条路留在写信区，照旧二次确认 + 扣声望。</p>
+     */
+    private void onVassalClicked(int otherPolityId) {
+        if (otherPolityId <= 0) {
+            return;
+        }
+        send(DiplomacyActionPayload.ofSend(otherPolityId, MailType.RELEASE_VASSAL, ""));
+        painted = "";
+    }
+
     private static void send(DiplomacyActionPayload payload) {
         PacketDistributor.sendToServer(payload);
     }
@@ -478,13 +518,11 @@ public class DiplomacyScreen extends ApricityScreen {
         String[] inboxLines = new String[ROWS];
         String[] outboxLines = new String[ROWS];
         String[] targetLines = new String[ROWS];
-        String[] vassalLines = new String[VASSAL_ROWS];
         String[] allianceLines = new String[ALLIANCE_ROWS];
         String[] truceLines = new String[TRUCE_ROWS];
         Arrays.fill(inboxLines, "");
         Arrays.fill(outboxLines, "");
         Arrays.fill(targetLines, "");
-        Arrays.fill(vassalLines, "");
         Arrays.fill(allianceLines, "");
         Arrays.fill(truceLines, "");
         Arrays.fill(inboxIds, 0L);
@@ -496,19 +534,22 @@ public class DiplomacyScreen extends ApricityScreen {
         String pendingText;
         String roleText;
         String messageText;
-        String suzerainText;
-        // 诊断行用的宗主记号：语言无关（独立 = "-"，否则是宗主名字），判据读它而不是界面上那句译文。
-        String suzerainToken;
         boolean confirming = false;
         String confirmText = "";
+        String[] vassalLines = new String[VASSAL_ROWS];
+        int[] allianceLevels = new int[ALLIANCE_ROWS];
+        Arrays.fill(vassalLines, "");
+        Arrays.fill(vassalIds, 0);
+        overlordId = 0;
+        String vassalSelfLine = "";
 
         if (view == null || view.polityId() <= 0) {
             dayText = text("worldbox.diplomacy.no_game");
             pendingText = "-";
             roleText = "-";
-            suzerainText = text("worldbox.diplomacy.independent");
-            suzerainToken = "-";
             messageText = view == null ? text("worldbox.diplomacy.no_view") : view.message();
+            diagVassals = "-";
+            diagSuzerain = "-";
         } else {
             dayText = text("worldbox.diplomacy.day", view.day());
             pendingText = view.pendingInbox() == 0 ? text("worldbox.diplomacy.pending_none")
@@ -516,10 +557,6 @@ public class DiplomacyScreen extends ApricityScreen {
             roleText = view.canControl()
                     ? text("worldbox.diplomacy.role_host")
                     : text("worldbox.diplomacy.role_player");
-            suzerainText = view.suzerain() == null
-                    ? text("worldbox.diplomacy.independent")
-                    : text("worldbox.diplomacy.suzerain_row", view.suzerain().name());
-            suzerainToken = view.suzerain() == null ? "-" : firstSegment(view.suzerain().name());
             messageText = view.message() == null || view.message().isBlank() ? "-" : view.message();
 
             List<DiplomacyViewPayload.MailView> inbox = view.inbox();
@@ -538,6 +575,7 @@ public class DiplomacyScreen extends ApricityScreen {
             List<DiplomacyViewPayload.AllianceView> alliances = view.alliances();
             for (int i = 0; i < Math.min(alliances.size(), ALLIANCE_ROWS); i++) {
                 DiplomacyViewPayload.AllianceView alliance = alliances.get(i);
+                allianceLevels[i] = alliance.level();
                 allianceLines[i] = text("worldbox.diplomacy.alliance.row", alliance.name(),
                         alliance.level(), String.join("、", alliance.members()));
             }
@@ -545,18 +583,32 @@ public class DiplomacyScreen extends ApricityScreen {
             for (int i = 0; i < Math.min(truces.size(), TRUCE_ROWS); i++) {
                 truceLines[i] = truces.get(i);
             }
-            List<DiplomacyViewPayload.VassalView> vassals = view.vassals();
-            for (int i = 0; i < Math.min(vassals.size(), VASSAL_ROWS); i++) {
-                DiplomacyViewPayload.VassalView vassal = vassals.get(i);
-                vassalLines[i] = text("worldbox.diplomacy.vassal_row", vassal.name(), vassal.troops(),
-                        vassal.cities());
-            }
             List<DiplomacyViewPayload.TargetView> targets = view.targets();
             for (int i = 0; i < Math.min(targets.size(), ROWS); i++) {
-                DiplomacyViewPayload.TargetView target = targets.get(i);
-                targetIds[i] = target.polityId();
-                targetLines[i] = targetLine(target);
+                targetIds[i] = targets.get(i).polityId();
+                targetLines[i] = targets.get(i).name();
             }
+            DiplomacyViewPayload.VassalView overlord = view.overlord();
+            overlordId = overlord.present() ? overlord.polityId() : 0;
+            vassalSelfLine = overlord.present()
+                    ? text("worldbox.diplomacy.vassal.self", overlord.name(),
+                            overlord.troops(), tributeDaysText(overlord.daysUntilTribute()),
+                            overlord.tributeTroops())
+                    : text("worldbox.diplomacy.vassal.none");
+            for (int i = 0; i < Math.min(view.vassals().size(), VASSAL_ROWS); i++) {
+                DiplomacyViewPayload.VassalView vassal = view.vassals().get(i);
+                vassalIds[i] = vassal.polityId();
+                vassalLines[i] = text("worldbox.diplomacy.vassal.row", vassal.name(),
+                        vassal.troops(), vassal.cities(), tributeDaysText(vassal.daysUntilTribute()),
+                        vassal.tributeTroops());
+            }
+            // 诊断行只报名字（语言无关），别把整句描述塞进日志。
+            diagVassals = view.vassals().isEmpty() ? "-"
+                    : String.join(",", view.vassals().stream()
+                            .limit(VASSAL_ROWS)
+                            .map(DiplomacyViewPayload.VassalView::name)
+                            .toList());
+            diagSuzerain = overlord.present() ? overlord.name() : "-";
 
             MailType type = selectedType();
             if (isDangerous(type) && isConfirming()) {
@@ -564,14 +616,10 @@ public class DiplomacyScreen extends ApricityScreen {
                 confirmText = text("worldbox.diplomacy.confirm_again", DiplomacyText.kind(type));
             }
         }
-        // 附庸栏空的时候给一行「暂无」，不留一片空白（item 216 §1）。
-        if (Arrays.stream(vassalLines).allMatch(String::isEmpty)) {
-            vassalLines[0] = text("worldbox.diplomacy.vassals_none");
-        }
 
-        String signature = signature(dayText, pendingText, roleText, messageText, suzerainText,
-                inboxLines, outboxLines, targetLines, vassalLines, allianceLines, truceLines,
-                confirming, confirmText, view);
+        String signature = signature(dayText, pendingText, roleText, messageText, inboxLines,
+                outboxLines, targetLines, allianceLines, truceLines, confirming, confirmText, view,
+                vassalSelfLine, vassalLines);
         if (signature.equals(painted)) {
             return;
         }
@@ -583,7 +631,6 @@ public class DiplomacyScreen extends ApricityScreen {
         setText("ui-msg", messageText);
         setText("ui-keyhint", keyHint());
         setText("ui-type", selectedType() == null ? "-" : DiplomacyText.kind(selectedType()));
-        setText("ui-suzerain", suzerainText);
 
         for (int i = 0; i < ROWS; i++) {
             boolean inboxRow = inboxLines[i] != null && !inboxLines[i].isEmpty();
@@ -597,13 +644,14 @@ public class DiplomacyScreen extends ApricityScreen {
             setRow("outbox-row-" + i, outboxRow);
             setText("outbox-line-" + i, outboxLines[i]);
         }
-        for (int i = 0; i < VASSAL_ROWS; i++) {
-            setText("vassal-line-" + i, vassalLines[i]);
-            setRow("vassal-line-" + i, !vassalLines[i].isEmpty(), "block");
-        }
         for (int i = 0; i < ALLIANCE_ROWS; i++) {
-            setText("alliance-line-" + i, allianceLines[i]);
-            setRow("alliance-line-" + i, !allianceLines[i].isEmpty(), "block");
+            String line = allianceLines[i];
+            if (!line.isEmpty() && allianceLevels[i] > 0
+                    && !AllianceBonuses.forLevel(allianceLevels[i]).hasImplementedEffect()) {
+                line = line + " · " + text("worldbox.diplomacy.alliance.na");
+            }
+            setText("alliance-line-" + i, line);
+            setRow("alliance-line-" + i, !line.isEmpty(), "block");
         }
         for (int i = 0; i < TRUCE_ROWS; i++) {
             setText("truce-line-" + i, truceLines[i]);
@@ -614,25 +662,27 @@ public class DiplomacyScreen extends ApricityScreen {
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
         }
 
-        // 云端画面判据靠这一行读数（不靠肉眼看图）：附庸名字、宗主、目标行数、联盟行数，
-        // 外加「这两栏在屏幕上到底落在哪」的几何。几何在 tick() 里打 —— 刚写完 DOM 的同一 tick
-        // 读矩形可能还是旧布局，下一 tick 才稳。
-        diagVassals = vassalsForDiagnostic(vassalLines);
-        diagSuzerain = suzerainToken;
-        diagTargets = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
-        diagAlliances = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
+        // 各栏行数：空栏占位与诊断行共用（item 216 打回：空栏不许留一片空白）。
         diagInbox = (int) Arrays.stream(inboxLines).filter(line -> line != null && !line.isEmpty()).count();
         diagOutbox = (int) Arrays.stream(outboxLines).filter(line -> !line.isEmpty()).count();
+        diagAlliances = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
         diagTruces = (int) Arrays.stream(truceLines).filter(line -> !line.isEmpty()).count();
-
-        // 空栏占位「暂无」：哪一栏一行内容都没有就显示占位行，不留一片空白
-        // （item 216 打回：左栏空着看着像没做完）。行高与有内容时一致：
-        // 收件箱/发件箱是 flex 行（CSS 钉 14px 对齐带按钮的真实行），其余是 hint 行。
+        diagTargets = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
         setRow("inbox-empty", diagInbox == 0, "flex");
         setRow("outbox-empty", diagOutbox == 0, "flex");
         setRow("alliance-empty", diagAlliances == 0, "block");
         setRow("truce-empty", diagTruces == 0, "block");
         setRow("targets-empty", diagTargets == 0, "block");
+
+        // 附庸区块：我是谁的附庸（宗主行 + 请求解除按钮）、我名下的附庸（每行 + 解放按钮）
+        setText("vassal-self", vassalSelfLine);
+        setButton("vassal-request", overlordId > 0);
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            boolean rowVisible = vassalLines[i] != null && !vassalLines[i].isEmpty();
+            setRow("vassal-row-" + i, rowVisible);
+            setText("vassal-line-" + i, vassalLines[i]);
+            setButton("vassal-free-" + i, rowVisible);
+        }
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
         if (confirming) {
@@ -647,15 +697,19 @@ public class DiplomacyScreen extends ApricityScreen {
                 && gameTime() - confirmSince <= CONFIRM_WINDOW_TICKS;
     }
 
+    /** 距下次上缴的天数；负数是「还没排上 / 不再是附庸」，界面显示成破折号。 */
+    private static String tributeDaysText(int days) {
+        return days < 0 ? "-" : Integer.toString(days);
+    }
+
     private String signature(String dayText, String pendingText, String roleText, String messageText,
-                             String suzerainText, String[] inboxLines, String[] outboxLines,
-                             String[] targetLines, String[] vassalLines, String[] allianceLines,
-                             String[] truceLines, boolean confirming, String confirmText,
-                             DiplomacyViewPayload view) {
+                             String[] inboxLines, String[] outboxLines, String[] targetLines,
+                             String[] allianceLines, String[] truceLines, boolean confirming,
+                             String confirmText, DiplomacyViewPayload view,
+                             String vassalSelfLine, String[] vassalLines) {
         StringBuilder out = new StringBuilder();
         out.append(dayText).append('|').append(pendingText).append('|').append(roleText)
-                .append('|').append(messageText).append('|').append(suzerainText).append('|')
-                .append(typeIndex).append('|')
+                .append('|').append(messageText).append('|').append(typeIndex).append('|')
                 .append(confirming).append('|').append(confirmText).append('|');
         if (view == null) {
             out.append("no-view");
@@ -672,81 +726,87 @@ public class DiplomacyScreen extends ApricityScreen {
         for (String line : targetLines) {
             out.append(line).append(';');
         }
-        for (String line : vassalLines) {
-            out.append(line).append(';');
-        }
         for (String line : allianceLines) {
             out.append(line).append(';');
         }
         for (String line : truceLines) {
             out.append(line).append(';');
         }
+        out.append(vassalSelfLine).append('|').append(overlordId).append('|');
+        for (String line : vassalLines) {
+            out.append(line).append(';');
+        }
         return out.toString();
     }
 
-    /**
-     * 目标行的一句话：{@code 名字 · 立场 · 兵 N · 城 M}，已被别国附庸的再挂一句「已被 X 附庸」。
-     *
-     * <p>立场只翻成六档里的一个（见 {@code DiplomacyPanelModel.StanceLabel}），序号由服务端算好
-     * 随包带过来，界面不再自己判断谁跟谁打没打仗。</p>
-     */
-    private String targetLine(DiplomacyViewPayload.TargetView target) {
-        String base = text("worldbox.diplomacy.target_row", target.name(), stanceText(target.stanceOrdinal()),
-                target.troops(), target.cities());
-        if (target.blockedByPolityId() <= 0) {
-            return base;
-        }
-        String blockedBy = target.blockedByName() == null || target.blockedByName().isBlank()
-                ? target.blockedByPolityId() + " 号国"
-                : target.blockedByName();
-        return base + text("worldbox.diplomacy.target_blocked", blockedBy);
+    // ------------------------------------------------------------------ DOM 小工具
+
+    /** 界面文案一律走语言键（{@code assets/worldbox/lang/*.json}），页面里不写死中文。 */
+    private static String text(String key, Object... args) {
+        return Component.translatable(key, args).getString();
     }
 
-    /** 立场序号 → 语言键；序号来自服务端，越界就当「中立」，不让一行坏数据把整块列表变空。 */
-    private static String stanceText(int stanceOrdinal) {
-        DiplomacyPanelModel.StanceLabel[] all = DiplomacyPanelModel.StanceLabel.values();
-        DiplomacyPanelModel.StanceLabel label = stanceOrdinal >= 0 && stanceOrdinal < all.length
-                ? all[stanceOrdinal]
-                : DiplomacyPanelModel.StanceLabel.NEUTRAL;
-        return text(switch (label) {
-            case WAR -> "worldbox.diplomacy.stance.war";
-            case TRUCE -> "worldbox.diplomacy.stance.truce";
-            case ALLIANCE -> "worldbox.diplomacy.stance.alliance";
-            case MY_VASSAL -> "worldbox.diplomacy.stance.my_vassal";
-            case MY_SUZERAIN -> "worldbox.diplomacy.stance.my_suzerain";
-            default -> "worldbox.diplomacy.stance.neutral";
-        });
+    private void setText(String id, String text) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        String next = text == null ? "" : text;
+        if (!next.equals(element.getTextContent())) {
+            element.setTextContent(next);
+        }
+    }
+
+    /** 固定行池显隐：沿用 hud.css 的 .wb-diplo-row 布局，不用动态建 DOM。 */
+    private void setRow(String id, boolean visible) {
+        setRow(id, visible, "flex");
+    }
+
+    private void setRow(String id, boolean visible, String display) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        element.setInlineStyleProperty("display", visible ? display : "none");
+    }
+
+    // ------------------------------------------------------------------ 云端判据的读数
+
+    private Element.DOMRect rectOf(String id) {
+        Element element = document == null ? null : document.getElementById(id);
+        return element == null ? null : element.getBoundingClientRect();
     }
 
     /**
      * 打一行面板读数，给云端画面判据用（判据抓这行、断言名字与行数，不靠肉眼看图）：
      * {@code [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N 附庸行y= 附庸行高= 宗主行y= 宗主行高= 屏高=}。
      *
-     * <p>{@code suzerainToken} 是<b>语言无关</b>的记号（独立国是 {@code -}，否则是宗主名字）：
-     * 界面那句「独立 / Independent」跟着客户端语言走，判据拿它当断言值会在英文客户端上假红
-     * （实测 2026-12-11：en_us 下打出 {@code 宗主=Independent}）。</p>
+     * <p>{@code 宗主} 是<b>语言无关</b>的记号（独立国是 {@code -}，否则是宗主名字）：界面那句
+     * 「独立 / Independent」跟着客户端语言走，判据拿它当断言值会在英文客户端上假红。</p>
      *
-     * <p><b>为什么还要打坐标</b>：`附庸=乙国,丙国` 只证明数据有，不证明玩家看得见 ——
+     * <p><b>为什么还要打坐标</b>：{@code 附庸=乙国,丙国} 只证明数据有，不证明玩家看得见 ——
      * 2026-12-11 云端就出现过「读数全对、那两栏被面板底边裁掉」的假绿。判据拿
-     * {@code 行y + 行高 <= 屏高} 断言「真的落在屏幕内」，坐标与屏高都是 GUI 逻辑 px，
-     * 同一个坐标系（同 {@link #applyViewportBudget}）。</p>
+     * {@code 行y + 行高 <= 屏高} 断言「真的落在屏幕内」，坐标与屏高都是 GUI 逻辑 px
+     * （同 {@link #applyViewportBudget}）。</p>
+     *
+     * <p>附庸块是 item 208（#98）做的，这里的行 y 读的是它的节点 {@code vassal-line-0}
+     * 与宗主行 {@code vassal-self}；item 216 原来那份顶部两栏已让位（见 PR #96）。</p>
      */
     private void logPanelDiagnostic() {
         if (document == null || document.isDisposed()) {
             return;
         }
-        Element.DOMRect vassalRect = rectOf("vassal-line-0");
-        Element.DOMRect suzerainRect = rectOf("ui-suzerain");
         Size size = document.getViewportSize();
         int screenHeight = size == null ? 0 : (int) Math.round(size.height());
-        int vassalY = vassalRect == null ? -1 : (int) Math.round(vassalRect.y);
-        int vassalH = vassalRect == null ? 0 : (int) Math.round(vassalRect.height);
-        int suzerainY = suzerainRect == null ? -1 : (int) Math.round(suzerainRect.y);
-        int suzerainH = suzerainRect == null ? 0 : (int) Math.round(suzerainRect.height);
+        int vassalY = rowY("vassal-line-0");
+        int vassalH = rowHeight("vassal-line-0");
+        int suzerainY = rowY("vassal-self");
+        int suzerainH = rowHeight("vassal-self");
         String line = "[diplo-panel] 附庸=" + diagVassals + " 宗主=" + diagSuzerain
                 + " 目标行数=" + diagTargets + " 联盟行数=" + diagAlliances
                 + " 附庸行y=" + vassalY + " 附庸行高=" + vassalH
                 + " 宗主行y=" + suzerainY + " 宗主行高=" + suzerainH
+                + " 附庸文本=" + blankAsDash(textOf("vassal-line-0"))
                 + " 屏高=" + screenHeight;
         if (line.equals(diagDump)) {
             return;
@@ -755,21 +815,31 @@ public class DiplomacyScreen extends ApricityScreen {
         LOGGER.info(line);
     }
 
-    private Element.DOMRect rectOf(String id) {
+    private int rowY(String id) {
+        Element.DOMRect rect = rectOf(id);
+        return rect == null ? -1 : (int) Math.round(rect.y);
+    }
+
+    private int rowHeight(String id) {
+        Element.DOMRect rect = rectOf(id);
+        return rect == null ? 0 : (int) Math.round(rect.height);
+    }
+
+    private String textOf(String id) {
         Element element = document == null ? null : document.getElementById(id);
-        return element == null ? null : element.getBoundingClientRect();
+        return element == null || element.getTextContent() == null ? "" : element.getTextContent().trim();
+    }
+
+    private static String blankAsDash(String value) {
+        return value == null || value.isBlank() ? "-" : value.replace(' ', '_');
     }
 
     /**
      * 标签列宽按**实测字宽**内联下发，不吃 CSS 里写死的 40px。
      *
-     * <p>hud.css 的 {@code .wb-key { width: 40px }} 是给短的「目标 / 事项 / 附言」定的；英文
-     * {@code My overlord} 在 9px 下要 ~51px，40px 的列只会把它切成 {@code My overl**}（item 216
-     * 打回的第一处）。这里对每个 {@code .wb-key} 单独取「这句标签实际要多宽」，四舍五入 +1 写进内联
-     * {@code width}：标签永远完整，短标签也不会被无故拉宽。</p>
-     *
-     * <p>副标题与标题（{@code .wb-subtitle} / {@code .wb-title}）不写死宽度、按内容自适应，所以不下发；
-     * 它们是否被裁由 {@link #logLabelFit()} 量出来断言。</p>
+     * <p>hud.css 的 {@code .wb-key { width: 40px }} 是给短的「寄给 / 事项 / 附言」定的；英文标签
+     * 比 40px 宽时会被省略号切掉（item 216 打回的第一处）。这里对每个 {@code .wb-key} 单独取
+     * 「这句字实际要多宽」，四舍五入 +1 写进内联 {@code width}：标签永远完整，短标签也不会被无故拉宽。</p>
      *
      * <p>只在宽度变了才写：写内联样式会作废样式缓存、下一个 tick 重排。</p>
      */
@@ -800,12 +870,11 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /**
      * 每个栏位标签一行几何读数，给云端判据断言「没被截断」：
-     * {@code [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=52.0 截断=no 文本=My overlord}。
+     * {@code [diplo-label] 栏位=label-inbox 渲染宽=101.0 允许宽=192.5 截断=no 文本=What others did to me}。
      *
-     * <p><b>为什么不拿「文本里出现过 My overlord」当判据</b>：文本一直在 DOM 里，被省略号切成
-     * {@code My overl**} 时它也照样「出现过」。这里量的是<b>这句字要多宽</b>（与 AUI 同一条尺子，
-     * 见 {@link SetupPresets#textWidth}）与<b>布局实际给了多宽</b>（元素的 bounding rect），
-     * 前者大于后者就是被裁，跟语言无关。（打回的那一版：渲染宽≈51、允许宽=40 → 截断=yes。）</p>
+     * <p><b>为什么不拿「文本里出现过某标签」当判据</b>：文本一直在 DOM 里，被省略号切掉时它也照样
+     * 「出现过」。这里量的是<b>这句字要多宽</b>（与 AUI 同一条尺子，见 {@link SetupPresets#textWidth}）
+     * 与<b>布局实际给了多宽</b>（元素的 bounding rect），前者大于后者就是被裁，跟语言无关。</p>
      */
     private void logLabelFit() {
         if (document == null || document.isDisposed()) {
@@ -854,10 +923,10 @@ public class DiplomacyScreen extends ApricityScreen {
     /**
      * 标签的**显示文字**。AUI 的 {@code <translation>} 子元素在 DOM 里留下的是语言键，
      * 屏幕上画的是它翻出来的那句 —— {@code getTextContent()} 拿到的是
-     * {@code worldbox.diplomacy.suzerain}，不是 {@code My overlord}。
+     * {@code worldbox.diplomacy.inbox}，不是 {@code What others did to me}。
      *
-     * <p>量宽必须量屏幕上那句：拿语言键量会把 27 个字符当成标签宽度，算出来的「允许宽」
-     * 一路虚高到 133px（云端 run 48765908554 就是这么回事，断言等于在自说自话）。
+     * <p>量宽必须量屏幕上那句：拿语言键量会把二十几个字符当成标签宽度，算出来的「允许宽」
+     * 一路虚高，断言等于在自说自话（云端 run 48765908554 就是这么回事）。
      * 以 {@code worldbox.} 开头就按语言键翻一次，否则就是已经翻好的字面文案，直接用。</p>
      */
     private String labelText(Element element) {
@@ -871,7 +940,7 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /**
      * 每一栏一行读数，给云端判据断言「空栏有占位」：
-     * {@code [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=86 行高=14 屏高=240 盒=16,172,822,28}。
+     * {@code [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=130 行高=14 屏高=240 盒=30,260,385,28}。
      *
      * <p>有内容的栏只报 {@code 行数}；空栏额外报「占位行在屏幕上的位置」与盒（**物理像素**，
      * 已乘 guiScale），判据拿 {@code y + 行高 <= 屏高} 断言占位行在屏幕内，再把盒从面板帧里裁出来
@@ -931,53 +1000,6 @@ public class DiplomacyScreen extends ApricityScreen {
 
     private static String oneDecimal(double value) {
         return String.format(Locale.ROOT, "%.1f", value);
-    }
-
-    /** 诊断行里的附庸名字串：「暂无」那一行不算附庸，只报真名字。 */
-    private String vassalsForDiagnostic(String[] vassalLines) {
-        return Arrays.stream(vassalLines)
-                .filter(line -> !line.isEmpty() && !line.equals(text("worldbox.diplomacy.vassals_none")))
-                .map(DiplomacyScreen::firstSegment)
-                .reduce((left, right) -> left + "," + right)
-                .orElse("-");
-    }
-
-    /** 「名字（N 号）…」→「名字」：诊断行只报名字，别把整句描述塞进日志。 */
-    private static String firstSegment(String line) {
-        int cut = line.indexOf('（');
-        String name = cut > 0 ? line.substring(0, cut) : line;
-        return name.trim();
-    }
-
-    // ------------------------------------------------------------------ DOM 小工具
-
-    /** 界面文案一律走语言键（{@code assets/worldbox/lang/*.json}），页面里不写死中文。 */
-    private static String text(String key, Object... args) {
-        return Component.translatable(key, args).getString();
-    }
-
-    private void setText(String id, String text) {
-        Element element = document == null ? null : document.getElementById(id);
-        if (element == null) {
-            return;
-        }
-        String next = text == null ? "" : text;
-        if (!next.equals(element.getTextContent())) {
-            element.setTextContent(next);
-        }
-    }
-
-    /** 固定行池显隐：沿用 hud.css 的 .wb-diplo-row 布局，不用动态建 DOM。 */
-    private void setRow(String id, boolean visible) {
-        setRow(id, visible, "flex");
-    }
-
-    private void setRow(String id, boolean visible, String display) {
-        Element element = document == null ? null : document.getElementById(id);
-        if (element == null) {
-            return;
-        }
-        element.setInlineStyleProperty("display", visible ? display : "none");
     }
 
     /** 行内小按钮：置灰就加 wb-btn-off。按钮上的字是页面里的语言键，这里不动。 */

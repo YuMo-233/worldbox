@@ -9,10 +9,11 @@
 #   ① 旧面板**不打印** `[diplo-panel]` 诊断行（这行本身是 item 216 才加的）；
 #   ② 旧面板的联盟栏是 3 行硬上限，读数只能是 联盟行数=3；
 #   ③ 面板矩形里那两栏被面板底边裁在屏幕外（数据读数全对也没用）→ 可见性判据必须判红；
-#   ④ b77beb9 那一版的全部产物：没有 `[diplo-label]` 标签几何、没有 `[diplo-col]` 空栏读数
-#      —— 这次新加的两条断言都得判红（读数缺失即红）；
-#   ⑤ 上一版的几何按真实值喂：列宽写死 40px、`My overlord` 实测要 53.4px → `截断=yes`，
-#      其余（数据、可见性、空栏读数、像素墨水）全部合规 —— 这一例只该被标签完整性判红。
+#   ④ 上一版的全部产物：没有 `[diplo-label]` 标签几何、没有 `[diplo-col]` 空栏读数、
+#      也没有 `附庸文本=` —— 这次新加的三条断言都得判红（读数缺失即红）；
+#   ⑤ 上一版的列宽按真实值喂：写死 40px、`label-inbox` 实测要 101.0px → `截断=yes`，
+#      其余全部合规 —— 这一例只该被标签完整性判红；
+#   ⑥ 其余全对，只把 `附庸文本` 喂成空 —— 只该被「附庸行真的有字」判红。
 #
 # 断言：上面五种输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
 # 任何一种是 GREEN，就说明判据放水了，本脚本自己也判红。
@@ -65,21 +66,21 @@ if [ $? -ne 0 ]; then
 fi
 printf 'panel\t120,60,460,360\n' >"$WORK/shots/item216-diplo-rect.tsv"
 
-# 改后面板那 12 个栏位标签在旧版 CSS 下长什么样：列宽写死 40px，
-# "My overlord" 实测要 53.4px —— 这就是被切成 "My overl**" 的那一条。
-# 其余 11 个标签的渲染宽/允许宽照云端实测（run 48767574101）填，只把宗主那一条换回旧列宽 40。
-emit_labels() { # <宗主标签: cut|fit>
-  local suz=""
+# 改后面板那 11 个栏位标签在旧版 CSS 下长什么样：列宽写死 40px。
+# item 216 顶部那块（含 label-suzerain）已让位给 #98，所以截断这一例挂到仍然存在的
+# label-inbox 上：它实测要 101.0px，写死 40px 的列必然切掉。
+# 其余标签的渲染宽/允许宽照云端实测（run 48772071903）填。
+emit_labels() { # <栏位: cut|fit>
+  local cut=""
   if [ "$1" = "cut" ]; then
-    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=53.4 允许宽=40.0 截断=yes 文本=My overlord'
+    cut='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=101.0 允许宽=40.0 截断=yes 文本=What others did to me'
   else
-    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=53.4 允许宽=55.0 截断=no 文本=My overlord'
+    cut='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=101.0 允许宽=192.5 截断=no 文本=What others did to me'
   fi
   printf '%s\n' \
     '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-title 渲染宽=50.6 允许宽=393.0 截断=no 文本=Diplomacy' \
-    "$suz" \
     '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-vassals 渲染宽=48.9 允许宽=393.0 截断=no 文本=My vassals' \
-    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=101.0 允许宽=192.5 截断=no 文本=What others did to me' \
+    "$cut" \
     '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-outbox 渲染宽=89.4 允许宽=192.5 截断=no 文本=What I did to others' \
     '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-alliances 渲染宽=40.1 允许宽=192.5 截断=no 文本=Alliances' \
     '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-truces 渲染宽=30.1 允许宽=192.5 截断=no 文本=Truces' \
@@ -93,14 +94,24 @@ emit_labels() { # <宗主标签: cut|fit>
 # 五栏读数：左栏空着、带「空栏=暂无」与盒（和上面 PNG 里画墨的地方对得上）。
 emit_cols() {
   printf '%s\n' \
-    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=150 行高=14 屏高=240 盒=130,300,200,28' \
-    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=outbox 行数=3' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=130 行高=14 屏高=240 盒=130,300,200,28' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=outbox 行数=0 空栏=暂无 y=130 行高=14 屏高=240 盒=340,300,200,28' \
     '[Render thread/INFO] [worldbox]: [diplo-col] 栏=alliance 行数=4' \
     '[Render thread/INFO] [worldbox]: [diplo-col] 栏=truce 行数=4' \
     '[Render thread/INFO] [worldbox]: [diplo-col] 栏=targets 行数=5'
 }
 
-run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-label-cut>
+# 一张合规的 [diplo-panel]（附庸块有文本），供「只让某一条红」的对照用。
+# 文本里的空格换成下划线：诊断行是空格分隔的，判据按 [^ ]* 抓这个字段。
+emit_panel() { # <ok|empty>
+  local text="【乙国】兵_108_城_1"
+  if [ "$1" = "empty" ]; then
+    text="-"
+  fi
+  printf '%s\n' "[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=180 附庸行高=11 宗主行y=160 宗主行高=11 附庸文本=$text 屏高=240"
+}
+
+run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-label-cut|only-vassal-text>
   local label="$1" kind="$2" rc verdict
   : >"$WORK/client.log"
   case "$kind" in
@@ -111,19 +122,22 @@ run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-
     clipped)
       # 改前的真实形态（2026-12-11 云端假绿）：数据读数全对，但那两栏被面板底边裁在屏幕外。
       # 屏高 240（854×480 GUI 缩放 2），附庸行 y=236 + 行高 9 → 下沿 245 > 240。
-      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=236 附庸行高=9 宗主行y=228 宗主行高=9 屏高=240' \
+      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=236 附庸行高=9 宗主行y=228 宗主行高=9 附庸文本=【乙国】兵_108_城_1 屏高=240' \
         >"$WORK/client.log" ;;
     old-all)
-      # b77beb9 那一版的全部产物：只有 [diplo-panel]，既没有标签几何也没有空栏读数
-      # （这两行是这次才加的），左栏整片空白 —— 主人打回时的真实形态。
+      # 上一版的全部产物：只有 [diplo-panel]，既没有标签几何也没有空栏读数，
+      # 也没有「附庸文本」（这三样都是这次才加的），左栏整片空白 —— 主人打回时的真实形态。
       printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=86 附庸行高=11 宗主行y=60 宗主行高=11 屏高=240' \
         >"$WORK/client.log" ;;
     only-label-cut)
-      # 上一版的几何按真实值喂进来（列宽写死 40px vs "My overlord" 需要 51.3px），
-      # 其余全部合规 —— 这一例必须**只**被标签完整性那条判红。
-      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=86 附庸行高=11 宗主行y=60 宗主行高=11 屏高=240' \
-        >"$WORK/client.log"
+      # 上一版的列宽按真实值喂进来，其余全部合规 —— 这一例必须**只**被标签完整性那条判红。
+      emit_panel ok >"$WORK/client.log"
       emit_labels cut >>"$WORK/client.log"
+      emit_cols >>"$WORK/client.log" ;;
+    only-vassal-text)
+      # 其余全部合规，只把「附庸文本」喂成空行 —— 必须只被「附庸行真的有字」那条判红。
+      emit_panel empty >"$WORK/client.log"
+      emit_labels fit >>"$WORK/client.log"
       emit_cols >>"$WORK/client.log" ;;
   esac
   note "--- 对照 $label ---"
@@ -144,8 +158,9 @@ note "== 改前形态对照（同一套判据、同样常量，只换输入） =
 run_case "① 旧面板不打印诊断行" none
 run_case "② 联盟只有 3 行 + 面板区域空白" three
 run_case "③ 数据都对但附庸栏被裁在屏幕外" clipped
-run_case "④ 上一版 b77beb9 全部产物（没有标签几何、没有空栏读数）" old-all
-run_case "⑤ 上一版真实几何：列宽 40px 切掉 My overlord" only-label-cut
+run_case "④ 上一版 b77beb9 全部产物（没有标签几何、没有空栏读数、没有附庸文本）" old-all
+run_case "⑤ 上一版真实列宽：40px 切掉 label-inbox 那行标签" only-label-cut
+run_case "⑥ 附庸块是空壳：其余全对，只把附庸行喂成空" only-vassal-text
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN

@@ -13,7 +13,6 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.DiplomacyActionPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
-import com.yumo233.worldbox.sim.DiplomacyPanelModel;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.SimRules;
 
@@ -42,12 +41,11 @@ public class DiplomacyPayloadGameTest {
                 List.of(new DiplomacyViewPayload.MailView(12L, 7, "我的国（7 号）", 3, "赤岩王国（3 号）",
                         21L, MailType.THREAT.ordinal(), 1, 4, "别碰我的边境")),
                 List.of(new DiplomacyViewPayload.AllianceView(2, "北方同盟", 1, 15L, List.of("甲国", "乙国"))),
-                List.of(new DiplomacyViewPayload.TargetView(3, "赤岩王国（3 号）",
-                        DiplomacyPanelModel.StanceLabel.WAR.ordinal(), 120, 4, 0, "")),
+                List.of(new DiplomacyViewPayload.TargetView(3, "赤岩王国（3 号）")),
                 List.of("与「乙国」停战到第 30 天"),
                 1,
-                List.of(new DiplomacyViewPayload.VassalView(9, "乙国（9 号）", 40, 2)),
-                new DiplomacyViewPayload.SuzerainView(2, "北方同盟（2 号）"));
+                new DiplomacyViewPayload.VassalView(3, "赤岩王国", 12, 2, 7, 24),
+                List.of(new DiplomacyViewPayload.VassalView(5, "南国", 8, 1, 3, 6)));
 
         DiplomacyViewPayload decoded = roundTripView(original);
         check(original.equals(decoded), "状态包往返之后每个字段都要一模一样，实际：" + decoded);
@@ -60,15 +58,10 @@ public class DiplomacyPayloadGameTest {
         }
         List<DiplomacyViewPayload.TargetView> manyTargets = new ArrayList<>();
         for (int i = 0; i < DiplomacyViewPayload.TARGET_LIMIT + 4; i++) {
-            manyTargets.add(new DiplomacyViewPayload.TargetView(i + 1, "国",
-                    DiplomacyPanelModel.StanceLabel.NEUTRAL.ordinal(), 10, 1, 0, ""));
-        }
-        List<DiplomacyViewPayload.VassalView> manyVassals = new ArrayList<>();
-        for (int i = 0; i < DiplomacyViewPayload.VASSAL_LIMIT + 4; i++) {
-            manyVassals.add(new DiplomacyViewPayload.VassalView(i + 1, "附庸", 10, 1));
+            manyTargets.add(new DiplomacyViewPayload.TargetView(i + 1, "国"));
         }
         DiplomacyViewPayload capped = new DiplomacyViewPayload(7, 1L, false, "", manyMails, manyMails,
-                List.of(), manyTargets, List.of(), 0, manyVassals, null);
+                List.of(), manyTargets, List.of(), 0);
         check(roundTripView(capped).equals(capped), "超限列表截断之后要能正常往返");
 
         // 动作包三条路

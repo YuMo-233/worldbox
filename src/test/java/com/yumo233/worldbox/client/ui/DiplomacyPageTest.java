@@ -37,22 +37,28 @@ class DiplomacyPageTest {
         String[] ids = {
                 // 壳与状态
                 "diplomacy", "ui-day", "ui-pending", "ui-role", "ui-msg", "ui-keyhint",
-                // 我的宗主 / 我的附庸（item 216）
-                "ui-suzerain",
+                // 空栏占位（item 216 打回：空栏必须写「暂无」）
+                "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
                 // 写信 / 答复
                 "ui-type", "type-prev", "ui-send", "input-target", "input-note",
+                // 附庸区块（item 208；item 216 原来那份顶部两栏已让位，ui-suzerain 没了）
+                "vassal-self", "vassal-request", "vassal-row-0", "vassal-line-0", "vassal-free-0",
         };
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "diplomacy.html 缺元素 id=" + id);
         }
-        // 固定行池：每边 8 行、附庸/联盟/停战各 8 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
+        // 固定行池：每边 8 行、联盟/停战各 8 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
         for (int i = 0; i < 8; i++) {
             for (String prefix : new String[] {"inbox-row-", "inbox-line-", "inbox-accept-",
-                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-",
-                    "vassal-line-"}) {
+                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-"}) {
                 assertTrue(html.contains("id=\"" + prefix + i + "\""), "缺行池元素 id=" + prefix + i);
             }
         }
+        // 附庸区块是 item 208（#98）的 3 行池；item 216 原来那份 8 行已让位（PR #96）
+        for (int i = 0; i < 3; i++) {
+            assertTrue(html.contains("id=\"vassal-line-" + i + "\""), "缺附庸行 vassal-line-" + i);
+        }
+        assertTrue(!html.contains("id=\"vassal-line-3\""), "附庸行池只有 3 行（跟 DiplomacyScreen.VASSAL_ROWS 对齐）");
         // item 216：联盟与停战不再是 3 行硬上限
         for (int i = 0; i < 8; i++) {
             assertTrue(html.contains("id=\"alliance-line-" + i + "\""), "缺联盟行 alliance-line-" + i);

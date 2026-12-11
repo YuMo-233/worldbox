@@ -23,7 +23,12 @@ public enum MailType {
     /** 附庸：接受后成为对方的附庸国，按时上缴粮兵。 */
     VASSAL,
     /** 威胁：纯喊话，不改任何状态，只写进对方信箱。 */
-    THREAT;
+    THREAT,
+    /**
+     * 解除附庸（item 208）：附庸递「请求解除」，宗主递「解放附庸」，都是正常协商 ——
+     * 对方接受就散伙，不改声望、不开战。造反（{@link #BETRAY}）那条路仍然保留。
+     */
+    RELEASE_VASSAL;
 
     /** 是否「发出去立刻生效」而不需要对方点同意。 */
     public boolean selfExecuting() {
@@ -40,6 +45,7 @@ public enum MailType {
             case BETRAY -> "背叛";
             case VASSAL -> "附庸";
             case THREAT -> "威胁";
+            case RELEASE_VASSAL -> "解除附庸";
         };
     }
 
@@ -62,6 +68,7 @@ public enum MailType {
             case "BETRAY", "背叛" -> BETRAY;
             case "VASSAL", "附庸", "附庸国" -> VASSAL;
             case "THREAT", "威胁" -> THREAT;
+            case "RELEASE_VASSAL", "RELEASE", "解附", "解放附庸", "请求解除" -> RELEASE_VASSAL;
             default -> null;
         };
     }

@@ -181,6 +181,34 @@ public final class DiplomacyOffice {
     }
 
     /**
+     * 给自己的联盟改名（item 214 M10）：只有联盟成员能改。
+     *
+     * <p>{@code Alliance.name} 是<b>唯一一份真名</b> —— 外交面板、名牌、{@code alliance list}
+     * 都是从它现读（面板走每 20 tick 的状态包、指令走现算），所以改完不用另外同步。</p>
+     */
+    public Result renameAlliance(int polityId, String rawName) {
+        Alliance alliance = allianceOf(polityId);
+        if (alliance == null) {
+            return Result.fail("你不在任何联盟里，没得改名");
+        }
+        String name = rawName == null ? "" : rawName.trim();
+        if (name.isEmpty()) {
+            return Result.fail("联盟名不能为空");
+        }
+        if (name.codePointCount(0, name.length()) > SimRules.MAX_ALLIANCE_NAME_CHARS) {
+            return Result.fail("联盟名太长：最多 " + SimRules.MAX_ALLIANCE_NAME_CHARS + " 个字，现在 "
+                    + name.codePointCount(0, name.length()) + " 个");
+        }
+        if (name.equals(alliance.name)) {
+            return Result.fail("联盟本来就叫「" + name + "」");
+        }
+        String before = alliance.name;
+        alliance.name = name;
+        announce("🏷 联盟「" + before + "」改名为「" + name + "」");
+        return Result.ok("联盟「" + before + "」改名为「" + name + "」（# " + alliance.id + "）");
+    }
+
+    /**
      * 一场攻城结束后的停战（item 99）：记 {@link SimRules#PEACE_COOLDOWN_DAYS} 天冷却，
      * 期间 {@link #declareWar} 会被拦。stance 由 {@code SandboxSim} 置成 {@link Stance#TRUCE}。
      */
@@ -266,6 +294,49 @@ public final class DiplomacyOffice {
             }
         }
         return out;
+    }
+
+    /** {@code polityId} 的宗主；不是附庸（或宗主已经没了）返回 {@code null}。 */
+    public Polity overlordOf(SandboxSim sim, int polityId) {
+        Polity self = sim.polity(polityId);
+        if (self == null || self.vassalOf <= 0) {
+            return null;
+        }
+        return sim.polity(self.vassalOf);
+    }
+
+    /** 上次上缴是哪天；没有记录（刚称臣 / 已经解除）返回 -1。 */
+    public long lastTributeDayOf(int vassalPolityId) {
+        Long last = lastTributeDay.get(vassalPolityId);
+        return last == null ? -1L : last;
+    }
+
+    /** 距下一次上缴还有几天；不是附庸返回 -1。 */
+    public long daysUntilTribute(SandboxSim sim, int vassalPolityId) {
+        long last = lastTributeDayOf(vassalPolityId);
+        if (last < 0) {
+            return -1L;
+        }
+        return Math.max(0L, last + SimRules.VASSAL_TRIBUTE_DAYS - sim.day());
+    }
+
+    /**
+     * 这个王国名下各城累计被上缴扣掉的兵（正数＝少了多少兵；宗主一侧是收到的）。
+     * 面板 / 指令的「上缴读数」直接读它，读的就是 {@link City#tributeDelta} 的真值。
+     */
+    public int tributeDeltaOf(SandboxSim sim, int polityId) {
+        Polity polity = sim.polity(polityId);
+        if (polity == null) {
+            return 0;
+        }
+        int sum = 0;
+        for (int cityId : polity.cityIds) {
+            City city = sim.city(cityId);
+            if (city != null) {
+                sum += city.tributeDelta;
+            }
+        }
+        return sum;
     }
 
     /**
@@ -403,6 +474,14 @@ public final class DiplomacyOffice {
         }
         if (type == MailType.BREAK_ALLIANCE && allianceOf(from) == null) {
             return Result.fail("不在任何联盟里，没什么可解的");
+        }
+        if (type == MailType.RELEASE_VASSAL) {
+            // 附庸递「请求解除」，宗主递「解放附庸」：两条都走正常协商，接受才散伙。
+            boolean vassalAsks = sender.vassalOf == to;
+            boolean overlordFrees = receiver.vassalOf == from;
+            if (!vassalAsks && !overlordFrees) {
+                return Result.fail("你和 " + receiver.name + " 之间没有附庸关系，没什么可解除的");
+            }
         }
         if (type == MailType.PEACE && sim.stance(from, to) != Stance.WAR) {
             return Result.fail("你们没在打仗，不用求和");
@@ -635,6 +714,18 @@ public final class DiplomacyOffice {
                         + SimRules.VASSAL_TRIBUTE_DAYS + " 天上缴一次");
                 return Result.ok("已接受附庸：" + responder.name + " → " + sender.name);
             }
+            case RELEASE_VASSAL -> {
+                // 谁附庸谁：递信那侧或收信那侧，总有一个的 vassalOf 指向另一个。
+                int vassalId = sender.vassalOf == responder.id ? sender.id
+                        : (responder.vassalOf == sender.id ? responder.id : 0);
+                if (vassalId == 0) {
+                    mail.status = MailStatus.EXPIRED;
+                    return Result.fail("附庸关系已经不存在了，这封信作废");
+                }
+                int overlordId = vassalId == sender.id ? responder.id : sender.id;
+                mail.status = MailStatus.ACCEPTED;
+                return releaseVassal(sim, vassalId, overlordId);
+            }
             case THREAT -> {
                 mail.status = MailStatus.ACCEPTED;
                 return Result.ok("已回应威胁 #" + mail.id);
@@ -655,6 +746,27 @@ public final class DiplomacyOffice {
         if (alliance.memberPolityIds.isEmpty()) {
             alliances.remove(alliance.id);
         }
+    }
+
+    /**
+     * 和平解除附庸（item 208）：不经战争、不扣声望，双方回 {@link Stance#PEACE}。
+     *
+     * <p>造反（{@link #betray}）那条路仍然保留：它照样当场开战、扣声望，只是也走这里收尾。
+     * 上缴账本当天就清，已经交出去的兵（{@code City.tributeDelta}）不会退回 —— 那些人是真的走了。</p>
+     */
+    private Result releaseVassal(SandboxSim sim, int vassalId, int overlordId) {
+        Polity vassal = sim.polity(vassalId);
+        Polity overlord = sim.polity(overlordId);
+        if (vassal == null || overlord == null) {
+            return Result.fail("有一方已经不在了，这桩附庸作废");
+        }
+        vassal.vassalOf = 0;
+        lastTributeDay.remove(vassalId);
+        if (sim.stance(vassalId, overlordId) == Stance.VASSAL) {
+            sim.setStance(vassalId, overlordId, Stance.PEACE);
+        }
+        announce("🕊 " + overlord.name + " 与 " + vassal.name + " 解除附庸关系（没打仗，也没掉声望）");
+        return Result.ok(vassal.name + " 不再是 " + overlord.name + " 的附庸了");
     }
 
     // ---------------------------------------------------------------- 附庸
@@ -772,9 +884,14 @@ public final class DiplomacyOffice {
     /**
      * 上缴：附庸每座城扣 20% 粮、10% 兵，汇总进宗主的都城。
      *
-     * <p>注意兵力那一半只在当天看得到：城里的驻军每天由「人口 / 10」重算，
-     * 所以扣掉的兵第二天就按人口长回来了 —— 这是现有模拟的规则（驻军不是常备军而是民兵），
-     * 本批不去改它，只在缴纳当天如实结算，让「上缴」这件事有可观测的后果。</p>
+     * <p><b>兵是真扣的（item 208 修）</b>：驻军每天由「人口 / 10」重算，光在当天减
+     * {@code city.troops} 第二天就按人口长回来，等于白交。所以这里同时把扣掉的数目记进
+     * {@link City#tributeDelta}（持久项，存盘），宗主都城那侧记正数；每天的驻军重算都会把它
+     * 算进去（{@link SimRules#garrisonWithTribute}），交出去的兵不会「次日回满」。
+     * 附庸一侧被 {@link SimRules#VASSAL_TRIBUTE_TROOPS_CAP_PERCENT} 封顶，最多扣掉基准驻军的一半，
+     * 免得几轮之后附庸彻底没兵可守。</p>
+     *
+     * <p>粮本来就是真扣（粮库不按人口重算），这一半逻辑没动。</p>
      */
     private void payTribute(SandboxSim sim, Polity vassal) {
         Polity overlord = sim.polity(vassal.vassalOf);
@@ -799,9 +916,10 @@ public final class DiplomacyOffice {
                 city.food -= food;
                 foodPaid += food;
             }
-            int troops = city.troops * SimRules.VASSAL_TRIBUTE_TROOPS_PERCENT / 100;
+            int troops = tributeTroopsOf(city);
             if (troops > 0) {
-                city.troops -= troops;
+                city.tributeDelta -= troops;
+                city.troops = Math.max(0, city.troops - troops);
                 troopsPaid += troops;
             }
         }
@@ -809,8 +927,23 @@ public final class DiplomacyOffice {
             return;
         }
         capital.food += foodPaid;
-        capital.troops += troopsPaid;
+        if (troopsPaid > 0) {
+            // 宗主那边也记成持久项：不然收到的兵第二天同样被人口重算抹掉
+            capital.tributeDelta += troopsPaid;
+            capital.troops += troopsPaid;
+        }
         announce("💰 " + vassal.name + " 向宗主 " + overlord.name + " 上缴粮 " + foodPaid + "、兵 " + troopsPaid);
+    }
+
+    /**
+     * 这座城这次能缴多少兵：驻军的 {@link SimRules#VASSAL_TRIBUTE_TROOPS_PERCENT}%，
+     * 并且不超过「扣减还允许加多少」（累计扣减封顶在基准驻军的一半）。
+     */
+    private static int tributeTroopsOf(City city) {
+        int base = SimRules.garrisonForPopulation(city.population, city.policy);
+        int floor = -(base * SimRules.VASSAL_TRIBUTE_TROOPS_CAP_PERCENT / 100);
+        int room = Math.max(0, city.tributeDelta - floor);
+        return Math.min(city.troops * SimRules.VASSAL_TRIBUTE_TROOPS_PERCENT / 100, room);
     }
 
     private static City capitalOf(SandboxSim sim, Polity polity) {

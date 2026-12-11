@@ -8,9 +8,9 @@ import java.util.Map;
 import com.yumo233.worldbox.command.HostCheck;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.DiplomacyMail;
 import com.yumo233.worldbox.sim.DiplomacyOffice;
-import com.yumo233.worldbox.sim.DiplomacyPanelModel;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
@@ -132,7 +132,7 @@ public final class DiplomacyService {
         if (sim == null || polityId <= 0) {
             return new DiplomacyViewPayload(Math.max(0, polityId), sim == null ? 0L : sim.day(),
                     canControl, message, List.of(), List.of(), List.of(), List.of(), List.of(), 0,
-                    List.of(), null);
+                    DiplomacyViewPayload.VassalView.NONE, List.of());
         }
         long day = sim.day();
         DiplomacyOffice office = sim.diplomacy();
@@ -144,32 +144,51 @@ public final class DiplomacyService {
                 pending++;
             }
         }
-        DiplomacyPanelModel.Snapshot panel = DiplomacyPanelModel.of(sim, polityId);
-        List<DiplomacyViewPayload.AllianceView> alliances = new ArrayList<>();
-        for (DiplomacyPanelModel.AllianceRow row : panel.alliances()) {
-            alliances.add(new DiplomacyViewPayload.AllianceView(row.id(), row.name(), row.level(),
-                    sim.day(), row.members()));
+        return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
+                alliances(sim, office, polityId), targets(sim, polityId), truces(sim, office, polityId, day),
+                pending, overlordView(sim, office, office.overlordOf(sim, polityId)),
+                vassals(sim, office, polityId));
+    }
+
+    /** 我的宗主（没有返回 {@link DiplomacyViewPayload.VassalView#NONE}）。 */
+    private static DiplomacyViewPayload.VassalView overlordView(SandboxSim sim, DiplomacyOffice office,
+                                                              Polity polity) {
+        if (polity == null) {
+            return DiplomacyViewPayload.VassalView.NONE;
         }
-        List<DiplomacyViewPayload.TargetView> targets = new ArrayList<>();
-        for (DiplomacyPanelModel.TargetRow row : panel.targets()) {
-            targets.add(new DiplomacyViewPayload.TargetView(row.polityId(), row.name(),
-                    row.stance().ordinal(), row.troops(), row.cities(), row.blockedByPolityId(),
-                    row.blockedByName()));
+        return new DiplomacyViewPayload.VassalView(polity.id, shortName(sim, polity.id),
+                polity.totalTroops(), polity.cityIds.size(),
+                (int) office.daysUntilTribute(sim, polity.id),
+                office.tributeDeltaOf(sim, polity.id));
+    }
+
+    /** 我名下的附庸（item 208 面板要看得见的那一份）。 */
+    private static List<DiplomacyViewPayload.VassalView> vassals(SandboxSim sim, DiplomacyOffice office,
+                                                                 int polityId) {
+        List<DiplomacyViewPayload.VassalView> out = new ArrayList<>();
+        for (Polity vassal : office.vassalsOf(sim, polityId)) {
+            if (out.size() >= DiplomacyViewPayload.VASSAL_LIMIT) {
+                break;
+            }
+            out.add(new DiplomacyViewPayload.VassalView(vassal.id, shortName(sim, vassal.id),
+                    vassal.totalTroops(), vassal.cityIds.size(),
+                    (int) office.daysUntilTribute(sim, vassal.id),
+                    office.tributeDeltaOf(sim, vassal.id)));
         }
-        List<DiplomacyViewPayload.VassalView> vassals = new ArrayList<>();
-        for (DiplomacyPanelModel.VassalRow row : panel.vassals()) {
-            vassals.add(new DiplomacyViewPayload.VassalView(row.polityId(), row.name(),
-                    row.troops(), row.cities()));
+        return out;
+    }
+
+    /** 写信区那几行：所有别的王国（不超过 {@link DiplomacyViewPayload#TARGET_LIMIT}）。 */
+    private static List<DiplomacyViewPayload.TargetView> targets(SandboxSim sim, int polityId) {
+        List<DiplomacyViewPayload.TargetView> out = new ArrayList<>();
+        for (Polity polity : sim.polities()) {
+            if (polity.id == polityId || out.size() >= DiplomacyViewPayload.TARGET_LIMIT) {
+                continue;
+            }
+            out.add(new DiplomacyViewPayload.TargetView(polity.id, shortName(sim, polity.id) + "（"
+                    + polity.id + " 号）"));
         }
-        List<String> truces = new ArrayList<>();
-        for (DiplomacyPanelModel.TruceRow row : panel.truces()) {
-            truces.add("与「" + shortName(sim, row.polityId()) + "」停战到第 " + row.untilDay() + " 天");
-        }
-        DiplomacyPanelModel.SuzerainRow suzerainRow = panel.suzerain();
-        DiplomacyViewPayload.SuzerainView suzerain = suzerainRow == null ? null
-                : new DiplomacyViewPayload.SuzerainView(suzerainRow.polityId(), suzerainRow.name());
-        return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox, alliances,
-                targets, truces, pending, vassals, suzerain);
+        return out;
     }
 
     private static List<DiplomacyViewPayload.MailView> mails(SandboxSim sim, List<DiplomacyMail> source,
@@ -185,6 +204,40 @@ public final class DiplomacyService {
             out.add(new DiplomacyViewPayload.MailView(mail.id, mail.fromPolityId, polityName(sim, mail.fromPolityId),
                     mail.toPolityId, polityName(sim, mail.toPolityId), mail.createdDay, mail.type.ordinal(),
                     mail.status.ordinal(), daysLeft, mail.note));
+        }
+        return out;
+    }
+
+    private static List<DiplomacyViewPayload.AllianceView> alliances(SandboxSim sim, DiplomacyOffice office,
+                                                                     int polityId) {
+        List<DiplomacyViewPayload.AllianceView> out = new ArrayList<>();
+        for (Alliance alliance : office.alliances()) {
+            if (!alliance.has(polityId) || out.size() >= DiplomacyViewPayload.ALLIANCE_LIMIT) {
+                continue;
+            }
+            List<String> members = new ArrayList<>();
+            for (int memberId : alliance.memberPolityIds) {
+                if (members.size() >= DiplomacyViewPayload.MEMBER_LIMIT) {
+                    break;
+                }
+                members.add(shortName(sim, memberId));
+            }
+            out.add(new DiplomacyViewPayload.AllianceView(alliance.id, alliance.name, alliance.level,
+                    alliance.foundedDay, members));
+        }
+        return out;
+    }
+
+    private static List<String> truces(SandboxSim sim, DiplomacyOffice office, int polityId, long day) {
+        List<String> out = new ArrayList<>();
+        for (Polity other : sim.polities()) {
+            if (other.id == polityId || out.size() >= DiplomacyViewPayload.TRUCE_LIMIT) {
+                continue;
+            }
+            long until = office.truceUntilDay(polityId, other.id);
+            if (until > day) {
+                out.add("与「" + shortName(sim, other.id) + "」停战到第 " + until + " 天");
+            }
         }
         return out;
     }

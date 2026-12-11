@@ -36,9 +36,12 @@ public final class SimStateRecord {
      *       一次性补齐；没有居民块的档读进来和 v4 看到的世界一样。</li>
      *   <li>v5：殖民落点 —— 末尾追加一个落点块（王国 / x / z / 设定日）。
      *       <b>v2~v4 老档仍然能读</b>，落点一律为空 = 维持原来的自动选点。</li>
+     *   <li>v6：附庸上缴扣减 —— 城块在 {@code policy} 之后多一个 {@code tributeDelta}
+     *       （附庸交出去的兵，负数；宗主都城收到的，正数）。<b>v2 ~ v5 老档仍然能读</b>，
+     *       一律补 0，也就是「还没缴过」。</li>
      * </ul>
      */
-    public static final int DATA_VERSION = 5;
+    public static final int DATA_VERSION = 6;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
@@ -48,6 +51,9 @@ public final class SimStateRecord {
 
     /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
     public static final int CITY_POLICY_VERSION = 3;
+
+    /** 从这一版起，城块末尾带上附庸上缴扣减。v2 ~ v5 老档没有这一段。 */
+    public static final int CITY_TRIBUTE_VERSION = 6;
 
     /** 老档 / 读不出来时的城策词（与 {@code sim.CityPolicy.EXPAND.id()} 同字）。 */
     public static final String DEFAULT_CITY_POLICY = "expand";
@@ -155,16 +161,26 @@ public final class SimStateRecord {
      *
      * <p>{@code policy} 是 v3 加的城策词（{@code muster} / {@code expand} / {@code defend}）。
      * 老的 13 参构造保留 = 「默认档（expand）」，既有的构造点一行都不用改。</p>
+     *
+     * <p>{@code tributeDelta} 是 v6 加的附庸上缴扣减（见 {@code City.tributeDelta}），
+     * 老构造补 0。</p>
      */
     public record CityRecord(int id, int polityId, int x, int z, String name, int population,
                              int food, int troops, int happiness, int tech, int tier, int walls,
-                             long foundedDay, String policy) {
+                             long foundedDay, String policy, int tributeDelta) {
+
+        public CityRecord(int id, int polityId, int x, int z, String name, int population,
+                          int food, int troops, int happiness, int tech, int tier, int walls,
+                          long foundedDay, String policy) {
+            this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
+                    foundedDay, policy, 0);
+        }
 
         public CityRecord(int id, int polityId, int x, int z, String name, int population,
                           int food, int troops, int happiness, int tech, int tier, int walls,
                           long foundedDay) {
             this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
-                    foundedDay, DEFAULT_CITY_POLICY);
+                    foundedDay, DEFAULT_CITY_POLICY, 0);
         }
 
         /** 存档用的政策词；{@code null} / 空串一律当默认档。 */
@@ -267,6 +283,9 @@ public final class SimStateRecord {
                 out.writeLong(city.foundedDay());
                 if (dataVersion >= CITY_POLICY_VERSION) {
                     writeString(out, city.policyId());
+                }
+                if (dataVersion >= CITY_TRIBUTE_VERSION) {
+                    out.writeInt(city.tributeDelta());
                 }
             }
             out.writeInt(armies.size());
@@ -395,8 +414,10 @@ public final class SimStateRecord {
                 long foundedDay = in.readLong();
                 // v2 老档没有这一段：整座城按默认档（expand）补，不报错。
                 String policy = dataVersion >= CITY_POLICY_VERSION ? readString(in) : DEFAULT_CITY_POLICY;
+                // v6 之前没有上缴扣减：补 0（＝还没缴过）。
+                int tributeDelta = dataVersion >= CITY_TRIBUTE_VERSION ? in.readInt() : 0;
                 cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
-                        happiness, tech, tier, walls, foundedDay, policy));
+                        happiness, tech, tier, walls, foundedDay, policy, tributeDelta));
             }
             int armyCount = readCount(in, MAX_ARMIES, "军队");
             List<ArmyRecord> armies = new ArrayList<>(armyCount);

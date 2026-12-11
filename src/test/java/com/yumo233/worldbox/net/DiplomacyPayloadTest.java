@@ -21,6 +21,8 @@ class DiplomacyPayloadTest {
     void mailTypeOrdinalOrderIsFrozen() {
         String[] expected = {
                 "DECLARE_WAR", "PEACE", "ALLIANCE", "BREAK_ALLIANCE", "BETRAY", "VASSAL", "THREAT",
+                // item 208 追加在末尾：老档里的 ordinal 一位都没动，所以不需要数据迁移
+                "RELEASE_VASSAL",
         };
         MailType[] all = MailType.values();
         assertEquals(expected.length, all.length, "MailType 的数量变了就得写迁移，不能顺手加/删");
