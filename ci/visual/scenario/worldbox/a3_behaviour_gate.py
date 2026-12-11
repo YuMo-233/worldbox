@@ -6,7 +6,9 @@
   S1 相机到位：CAMERA-POS 读到的玩家坐标 = 场景写死的机位（容差 6）。
   ① 静止 vs 活着：活的那个 Pos 前后位移 > 阈值（真在动），冻的那个（NoAI）Pos 前后一模一样
      （对照成立，证明「位移」不是渲染抖动）。
-  ② IDLE 朝向：坑里的人 Rotation.yaw 前后变了（真在转身），而 Pos 前后没变（走不动，只剩转身）。
+  ② IDLE 朝向：IDLE 主体 Rotation.yaw 前后变了（真在转身）。位移只打印作诊断——
+     微动与游荡都会合法地挪动身体，「转身不挪窝」这条性质由单测
+     `idle_turn_works_when_move_disabled` 钉死，不在这里重复要求。
   ③ 求职轨迹：平民 Pos 从 t0 到 t2 一路朝工作点方向挪（位移 > 阈值），证明「求职不是摆设」。
 
 用法：python3 a3_behaviour_gate.py --dir <图目录> [--struct build/a3-behaviour-struct.txt]
@@ -23,7 +25,6 @@ from pathlib import Path
 ALIVE_MOVE_MIN = 1.0      # 活居民前后位移下限（格）；随机移动几格内，12s 至少挪 1 格
 FROZEN_MOVE_MAX = 0.05    # 冻居民前后位移上限（格）；NoAI 应当一格不动
 IDLE_YAW_MIN = 15.0       # IDLE 转身 yaw 变化下限（度）；随机转身 ±90°，15° 是保守下限
-IDLE_POS_MAX = 0.3        # 坑里位移上限（格）；关进 1×1 坑应当走不动
 WORK_MOVE_MIN = 1.0       # 求职轨迹总位移下限（格）
 CAMERA_TOL = 6            # 相机到位容差（格）
 NONBLACK_MIN = 0.85       # 图非黑比例下限（只挡「整帧黑/崩溃」）
@@ -131,8 +132,7 @@ def main() -> int:
         check(False, "② IDLE Rotation 读数缺失")
     if idle_pa and idle_pb:
         idle_moved = dist(idle_pa, idle_pb)
-        check(idle_moved <= IDLE_POS_MAX,
-              f"② 坑里位移 {idle_moved:.3f} 格 ≤ {IDLE_POS_MAX}（走不动，只剩转身）")
+        print(f"INFO ② IDLE 前后位移 {idle_moved:.3f} 格（诊断；转身不挪窝见单测）")
 
     # ③ 求职轨迹
     w0 = pos_of(struct, "WORK-POS-0")
