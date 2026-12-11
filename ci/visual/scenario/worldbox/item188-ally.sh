@@ -752,8 +752,59 @@ ALLY_ALEX=$(grep -aF '04-alex-ally' "$DIAG_TSV" | head -1 | cut -f2-)
 reading "diag.alex.ally=$(printf '%s' "$ALLY_ALEX" | head -c 900)"
 reading "diag.alex.vassal=$(vassal_tier_of "$ALLY_ALEX")"
 
-step "15 汇总"
-for f in 01-dev-solo 02-alex-solo 03-dev-ally 04-alex-ally; do
+step "15 AI 王国自己的牌（05-ai-kingdom）：证明纹章格渲染路径与王国色取色"
+# 为什么单独拍这一帧：现机制下 AI 王国进不了玩家的盟友表（respond 的应答方由执行者玩家推出，
+# op 没法代 AI 应答；updateAiDiplomacy 对涉及玩家政体的对子直接 continue，且只推进
+# PEACE→TENSION→WAR，没有产出 ALLIANCE 的分支），所以「AI 盟友出现在别人的盟友格里」
+# 这张帧造不出来。但「AI 王国的城主格画成该王国色的纹章格」这条渲染路径本身能验：
+# 挑一座不属于 Dev/Alex/Bo/Cy 的城（= AI 王国的城），它的首都牌第 0 格必然是「纹」。
+srv '/worldbox sim city list' >/dev/null
+sleep 3
+AI_CANDIDATES=$(grep -aF 'sim city: #' "$SRV_LOG" | tail -60 | python3 -c '
+import re, sys
+skip = set(sys.argv[1:])
+out = []
+for line in sys.stdin:
+    m = re.search(r"#(\d+) .*?国(\d+) @(-?\d+),(-?\d+)", line)
+    if not m:
+        continue
+    cid, pol, x, z = m.group(1), m.group(2), m.group(3), m.group(4)
+    if pol in skip:
+        continue
+    if any(o.split(",")[0] == cid for o in out):
+        continue
+    out.append("%s,%s,%s,%s" % (cid, x, z, pol))
+print("\n".join(out))
+' "$DEV_POLITY" "$ALEX_POLITY" "$BO_POLITY" "$CY_POLITY")
+reading "ai.candidates=$(printf '%s' "$AI_CANDIDATES" | tr '\n' ' ')"
+AI_FRAME=""
+for cand in $AI_CANDIDATES; do
+    ai_cid=${cand%%,*}; ai_rest=${cand#*,}
+    ai_x=${ai_rest%%,*}; ai_rest=${ai_rest#*,}
+    ai_z=${ai_rest%%,*}; ai_pol=${ai_rest#*,}
+    srv "/execute as Dev run worldbox travel city $ai_cid" >/dev/null
+    sleep 3
+    if ! find_camera "$ai_x" "$ai_z" ai; then
+        note "  AI 城 #$ai_cid（国$ai_pol）没挑到牌，换下一个"
+        continue
+    fi
+    ai_line=$(diag_raw)
+    if printf '%s' "$ai_line" | grep -q '纹:'; then
+        note "  AI 城 #$ai_cid（国$ai_pol @$ai_x,$ai_z）机位=$(cat "$ROOT/camera-ai.txt" 2>/dev/null)"
+        frame 05-ai-kingdom
+        AI_FRAME=05-ai-kingdom
+        reading "ai.city=$ai_cid ai.polity=$ai_pol ai.xyz=$ai_x,$ai_z"
+        reading "diag.ai=$(grep -aF '05-ai-kingdom' "$DIAG_TSV" | head -1 | cut -f2- | head -c 900)"
+        break
+    fi
+    note "  AI 城 #$ai_cid（国$ai_pol）这一帧没有「纹」城主格，换下一个"
+done
+if [ -z "$AI_FRAME" ]; then
+    note "【红】没找到能拍到「纹」城主格的 AI 王国城牌——纹章格那一档这次没验到"
+fi
+
+step "16 汇总"
+for f in 01-dev-solo 02-alex-solo 03-dev-ally 04-alex-ally 05-ai-kingdom; do
     line=$(grep -aF "$f" "$DIAG_TSV" | head -1 | cut -f2-)
     reading "$f.cells=$(ally_cells_of "$line")"
     reading "$f.blocks=$(ally_blocks_of "$line")"
