@@ -381,9 +381,9 @@ public final class SimStateRecord {
                     writeVarLong(out, creature.bornDay());
                 }
 
-                List<RaidRecord> raids = raids == null ? List.of() : raids;
-                writeVarInt(out, raids.size());
-                for (RaidRecord raid : raids) {
+                List<RaidRecord> raidList = raids == null ? List.of() : raids;
+                writeVarInt(out, raidList.size());
+                for (RaidRecord raid : raidList) {
                     out.writeInt(raid.id());
                     out.writeInt(raid.targetCityId());
                     writeVarLong(out, raid.startDay());

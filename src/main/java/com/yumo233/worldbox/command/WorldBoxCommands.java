@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -34,10 +35,12 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 
+import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.entity.AbstractResident;
+import com.yumo233.worldbox.entity.CreatureEntityService;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.FarDebugStats;
@@ -49,6 +52,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureLedger;
+import com.yumo233.worldbox.sim.CreatureRaid;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
@@ -105,6 +112,36 @@ public final class WorldBoxCommands {
                                 .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
                                         .executes(context -> simResidents(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "cityId")))))
+                        // ---- 野兽层（ADR 0024）：读数 + 调试用的 spawn / kill / raid ----
+                        .then(Commands.literal("creatures")
+                                .executes(context -> simCreatures(context.getSource()))
+                                .then(Commands.literal("spawn")
+                                        .then(Commands.argument("species", StringArgumentType.word())
+                                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                                                        List.of(CreatureSpecies.SHEEP.key(),
+                                                                CreatureSpecies.WOLF.key(),
+                                                                CreatureSpecies.BANDIT.key()), builder))
+                                                .then(Commands.argument("count", IntegerArgumentType.integer(1, 256))
+                                                        .executes(context -> simCreaturesSpawn(context.getSource(),
+                                                                StringArgumentType.getString(context, "species"),
+                                                                IntegerArgumentType.getInteger(context, "count"),
+                                                                null, null))
+                                                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                                                .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                                        .executes(context -> simCreaturesSpawn(
+                                                                                context.getSource(),
+                                                                                StringArgumentType.getString(context, "species"),
+                                                                                IntegerArgumentType.getInteger(context, "count"),
+                                                                                DoubleArgumentType.getDouble(context, "x"),
+                                                                                DoubleArgumentType.getDouble(context, "z"))))))))
+                                .then(Commands.literal("kill")
+                                        .then(Commands.argument("id", IntegerArgumentType.integer(1))
+                                                .executes(context -> simCreaturesKill(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "id")))))
+                                .then(Commands.literal("raid")
+                                        .then(Commands.argument("cityId", IntegerArgumentType.integer(1))
+                                                .executes(context -> simCreaturesRaid(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "cityId"))))))
                         .then(Commands.literal("attack")
                                 .then(Commands.argument("from", IntegerArgumentType.integer(1))
                                         .then(Commands.argument("to", IntegerArgumentType.integer(1))
@@ -683,8 +720,7 @@ public final class WorldBoxCommands {
         }
         List<Resident> roster = sim.residentsOf(cityId);
         String head = String.format(Locale.ROOT, "城#%d %s · 人口%d · 居民%d人",
-                city.id, city.name, city.population, roster.size());
-        WorldBoxMod.LOGGER.info("[worldbox] sim residents {}: {}", cityId, head);
+                city.id, city.name, city.population, roster.size());        WorldBoxMod.LOGGER.info("[worldbox] sim residents {}: {}", cityId, head);
         source.sendSuccess(() -> Component.literal(head), false);
         int shown = Math.min(10, roster.size());
         for (int i = 0; i < shown; i++) {
@@ -695,9 +731,148 @@ public final class WorldBoxCommands {
         return 1;
     }
 
+    // ---------------------------------------------------------------- 野兽层（ADR 0024）
+
+    /**
+     * {@code /worldbox sim creatures}：野兽层读数，一行看全。
+     *
+     * <p>格式照工单给的样例：总数 · 上限 · 半径 · 各物种数量 · 编号范围，再补上「同屏真身几个」
+     * 与「正在打的袭城」，这样「狼咬死谁」「军队打死它」这两条验收的读数入口就是这一行。</p>
+     */
+    private static int simCreatures(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        CreatureLedger ledger = sim.creatures();
+        ServerLevel level = source.getLevel();
+        int entities = CreatureEntityService.creaturesIn(level).size();
+        String text = String.format(Locale.ROOT,
+                "野兽 %d 头 · 上限 %d · 半径 %d格 · %s · id 1..%d · 真身 %d",
+                ledger.count(), ledger.rosterCap(),
+                Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt(),
+                CreatureEntityService.describeSpecies(ledger),
+                Math.max(0, ledger.nextId() - 1), entities);
+        WorldBoxMod.LOGGER.info("[worldbox] sim creatures: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+
+        CreatureRaid raid = ledger.activeRaid();
+        if (raid != null) {
+            String raidLine = "袭城 #" + raid.id + " · 城#" + raid.targetCityId
+                    + " · 第" + raid.startDay + "天开始 · 余 " + raid.remaining
+                    + " · " + raid.stage.name();
+            WorldBoxMod.LOGGER.info("[worldbox] sim creatures raid: {}", raidLine);
+            source.sendSuccess(() -> Component.literal(raidLine), false);
+        }
+        // 已结束的袭城也给一行，验收要「三条事件齐全」时能对着看。
+        for (CreatureRaid done : ledger.raids()) {
+            if (!done.over()) {
+                continue;
+            }
+            String doneLine = "袭城 #" + done.id + " 已结束 · 城#" + done.targetCityId
+                    + " · " + done.outcome.name();
+            WorldBoxMod.LOGGER.info("[worldbox] sim creatures raid: {}", doneLine);
+            source.sendSuccess(() -> Component.literal(doneLine), false);
+        }
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox sim creatures spawn <species> <count> [x z]}：调试用，就地放几头。
+     *
+     * <p>不给坐标就放在执行者脚下；物种名不认识、数量不合法一律回一行中文拒绝，**不抛异常**。</p>
+     */
+    private static int simCreaturesSpawn(CommandSourceStack source, String speciesKey, int count,
+                                         Double x, Double z) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        CreatureSpecies species = speciesOf(speciesKey);
+        if (species == null) {
+            source.sendSuccess(() -> Component.literal(
+                    "不认识的物种「" + speciesKey + "」，可用：sheep / wolf / bandit"), false);
+            return 1;
+        }
+        double px = x == null ? source.getPosition().x : x;
+        double pz = z == null ? source.getPosition().z : z;
+        int spawned = 0;
+        for (int i = 0; i < count; i++) {
+            // 稍微散开，免得一队野兽叠在同一个点上（斩获 / 观测都不方便）。
+            double angle = (Math.PI * 2.0d * i) / Math.max(1, count);
+            double cx = px + Math.cos(angle) * 2.0d;
+            double cz = pz + Math.sin(angle) * 2.0d;
+            if (sim.creatures().add(species, cx, cz, sim.day()) != null) {
+                spawned++;
+            }
+        }
+        String text = String.format(Locale.ROOT, "放了 %s %d 头（要求 %d 头，野兽表现在 %d 头 / 上限 %d）",
+                CreatureEntityService.displayName(species), spawned, count,
+                sim.creatures().count(), sim.creatures().rosterCap());
+        WorldBoxMod.LOGGER.info("[worldbox] sim creatures spawn: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim creatures kill <id>}：调试用，杀掉一头。 */
+    private static int simCreaturesKill(CommandSourceStack source, int id) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        Creature creature = sim.creatures().byId(id);
+        if (creature == null) {
+            source.sendSuccess(() -> Component.literal("野兽表里没有 #" + id), false);
+            return 1;
+        }
+        sim.emitCreatureKilled(creature, "调试指令", creature.x, creature.z);
+        sim.creatures().remove(id, "调试指令");
+        String text = "杀掉了 " + creature.describe() + " · 野兽表剩 " + sim.creatures().count() + " 头";
+        WorldBoxMod.LOGGER.info("[worldbox] sim creatures kill: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim creatures raid <cityId>}：调试用，立刻对某城发起一次袭城。 */
+    private static int simCreaturesRaid(CommandSourceStack source, int cityId) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (sim.city(cityId) == null) {
+            source.sendSuccess(() -> Component.literal(
+                    "没有城 #" + cityId + "，用 /worldbox sim city list 看现有城"), false);
+            return 1;
+        }
+        if (sim.creatures().activeRaid() != null) {
+            source.sendSuccess(() -> Component.literal("已经有一场袭城在打了，等它结束"), false);
+            return 1;
+        }
+        CreatureRaid raid = sim.creatures().startRaid(sim, cityId, SimRules.CREATURE_RAID_SIZE);
+        if (raid == null) {
+            source.sendSuccess(() -> Component.literal(
+                    "袭城没发起来（野兽表满了？现在 " + sim.creatures().count() + " 头）"), false);
+            return 1;
+        }
+        String text = "袭城 #" + raid.id + " 开始 · 目标城#" + cityId
+                + " · 强盗 " + raid.remaining + " 个，从棋盘边缘行军";
+        WorldBoxMod.LOGGER.info("[worldbox] sim creatures raid: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 物种键 → 物种；不认识返回 {@code null}（命令层用它回一句中文，而不是抛异常）。 */
+    private static CreatureSpecies speciesOf(String key) {
+        for (CreatureSpecies species : CreatureSpecies.ALL) {
+            if (species.key().equalsIgnoreCase(key)) {
+                return species;
+            }
+        }
+        return null;
+    }
+
     /**
      * {@code /worldbox residents list}：世界里真实存在的居民实体名单（Item 110 B1）。
-     *
      * <p>和 {@code /worldbox sim residents}（模拟名册）刻意分开：B1 还没把名册和实体绑起来，
      * 这里只报「有实体、带 residentId」的那些，用于召唤后对账（G211-2）。按 residentId 升序，
      * 每行一个 {@link AbstractResident#describe()}。</p>

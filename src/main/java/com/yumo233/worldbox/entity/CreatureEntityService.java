@@ -76,7 +76,7 @@ public final class CreatureEntityService {
             return;
         }
 
-        double radius = Config.SIM_CREATURE_ENTITY_RADIUS.getAsDouble();
+        double radius = Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt();
         double keepSq = sq(radius + RECYCLE_MARGIN);
 
         // ① 回收：出半径 / 没玩家

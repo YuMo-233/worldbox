@@ -7,7 +7,6 @@ import com.yumo233.worldbox.entity.CreatureProfiles;
 
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HumanoidModel;
-import net.minecraft.client.model.QuadrupedModel;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.world.entity.EntityType;
@@ -64,10 +63,10 @@ public final class CreatureEntityRenderers {
             EntityRendererProvider.Context context, CreatureProfiles profile) {
         return switch (profile.modelLayer()) {
             case "player" -> new HumanoidModel<CreatureEntity>(context.bakeLayer(ModelLayers.PLAYER));
-            case "wolf" -> new QuadrupedModel<CreatureEntity>(
+            case "wolf" -> new CreatureQuadrupedModel(
                     context.bakeLayer(ModelLayers.WOLF), false,
                     BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE, 0);
-            default -> new QuadrupedModel<CreatureEntity>(
+            default -> new CreatureQuadrupedModel(
                     context.bakeLayer(ModelLayers.SHEEP), false,
                     BABY_HEAD_OFFSET_Y, BABY_HEAD_OFFSET_Z, BABY_HEAD_SCALE, BABY_BODY_SCALE,
                     BODY_Y_OFFSET);
