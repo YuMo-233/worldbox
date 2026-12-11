@@ -238,10 +238,13 @@
 
 本地代码事实（worktree `YuMo-233/diplomacy-research`）：
 
-- `src/main/java/com/yumo233/worldbox/sim/Stance.java:15-22`：`PEACE, TRUCE, ALLIANCE, TENSION, WAR, VASSAL`；注释写明 `TRUCE`/`VASSAL`「v0 只占位」。
+- `src/main/java/com/yumo233/worldbox/sim/Stance.java`：`PEACE, TRUCE, ALLIANCE, TENSION, WAR, VASSAL`。当时注释只把 `TRUCE`/`VASSAL` 记为「v0 只占位」；两者后来都实现了，`VASSAL` 那段注释已按实现重写，`TRUCE` 现由 `SandboxSim` 写入。
 - `SimRules.java:185`：`AI_TENSION_TROOP_RATIO = 1.4d`；`:191` `AI_ATTACK_MIN_TROOPS = 10`；`:194/:197` `AI_WAR_DELAY_MIN=3`、`AI_WAR_DELAY_RANGE=12`（实际 3–14 天）；`:200` `AI_ATTACK_COOLDOWN_DAYS=30`。
 - `SandboxSim.java:1077` `updateAiDiplomacy()`：跳过玩家王国；WAR/ALLIANCE/VASSAL 直接 continue；TENSION 到 `day - since >= delay` 变 WAR，并给双方 `lastAttackDay = day`（宣战当天不出兵）；PEACE/TRUCE 需双方有城、接壤、兵力强/弱 ≥ 1.4 才进 TENSION。
-- 全仓库没有任何代码写入 `TRUCE` 或 `VASSAL`；`stances.put` 只有 PEACE 初始化、TENSION、WAR。**没有 WAR → PEACE/TRUCE 的路径**，战争只能靠灭国自然消失。
+- ~~全仓库没有任何代码写入 `TRUCE` 或 `VASSAL`；`stances.put` 只有 PEACE 初始化、TENSION、WAR。**没有 WAR → PEACE/TRUCE 的路径**，战争只能靠灭国自然消失。~~
+  **该结论已被后续实现取代，不再成立**：`SandboxSim` 会写入 `Stance.TRUCE`（攻城结束后自动停战，到期回 PEACE），`DiplomacyOffice` 会写入 `Stance.VASSAL`（附庸成立 / 造反脱离）。当前状态见 `docs/reports/worldbox-original-alignment.md` 与代码本身；本文其余段落的历史结论按当时快照读，不要当现状引用。
+
+下表是当时的对照快照（「战争没有结束路径」「附庸=占位」等已被后续实现取代）：现状以本节末条与代码为准，原版侧口径见 `docs/reports/worldbox-original-alignment.md`。
 
 | 维度 | 原版 WorldBox | 我们 | 差距 / 建议 |
 |---|---|---|---|

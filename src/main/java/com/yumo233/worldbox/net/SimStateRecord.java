@@ -34,12 +34,17 @@ public final class SimStateRecord {
      *   <li>v4：居民名册 —— 末尾追加居民块（编号 / 所属城 / 名字 / 职业 / 生日）。
      *       <b>v2 / v3 老档仍然能读</b>，按每城 {@code population} 用 {@code ResidentNames}
      *       一次性补齐；没有居民块的档读进来和 v4 看到的世界一样。</li>
+     *   <li>v5：殖民落点 —— 末尾追加一个落点块（王国 / x / z / 设定日）。
+     *       <b>v2~v4 老档仍然能读</b>，落点一律为空 = 维持原来的自动选点。</li>
      * </ul>
      */
-    public static final int DATA_VERSION = 4;
+    public static final int DATA_VERSION = 5;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
+
+    /** 从这一版起，末尾带殖民落点块。v2~v4 老档没有这一段（落点为空）。 */
+    public static final int COLONY_VERSION = 5;
 
     /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
     public static final int CITY_POLICY_VERSION = 3;
@@ -93,6 +98,16 @@ public final class SimStateRecord {
     // ---- v4（居民名册）追加 ----
     /** 全世界活着的居民。顺序 = 城创建顺序 + 城内出生顺序，编码逐字节确定。 */
     public List<ResidentRecord> residents = new ArrayList<>();
+
+    // ---- v5（殖民落点）追加 ----
+    /**
+     * 下一座新城的落点归属王国；{@code <= 0} 表示没有落点（v2~v4 老档一律如此）。
+     * 没有落点时 {@link #colonyX} / {@link #colonyZ} / {@link #colonySetDay} 无意义。
+     */
+    public int colonyPolityId;
+    public int colonyX;
+    public int colonyZ;
+    public long colonySetDay;
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -318,6 +333,14 @@ public final class SimStateRecord {
                     writeVarLong(out, resident.bornDay());
                 }
             }
+
+            // ---- v5：殖民落点（放最后；v4 老档写到这儿就结束了）----
+            if (dataVersion >= COLONY_VERSION) {
+                out.writeInt(colonyPolityId);
+                out.writeInt(colonyX);
+                out.writeInt(colonyZ);
+                out.writeLong(colonySetDay);
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -386,6 +409,7 @@ public final class SimStateRecord {
                     polities, cities, armies);
             readDiplomacy(in, state);
             readResidents(in, state);
+            readColony(in, state);
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -431,6 +455,35 @@ public final class SimStateRecord {
         state.tributes = new ArrayList<>(tributeCount);
         for (int i = 0; i < tributeCount; i++) {
             state.tributes.add(new VassalTributeRecord(in.readInt(), in.readLong()));
+        }
+    }
+
+    /**
+     * 读 v5 才有的落点块。v2~v4 的流里没有这一段，落点一律为空（= 维持原来的自动选点）。
+     * 落点归属的王国不在读出来的王国表里的，也按「没有落点」处理，免得手改档让分城跑偏。
+     */
+    private static void readColony(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < COLONY_VERSION) {
+            // v2~v4 老档到此结束，没有落点块：留空 = 维持原来的自动选点
+            state.colonyPolityId = 0;
+            return;
+        }
+        int polityId = in.readInt();
+        int x = in.readInt();
+        int z = in.readInt();
+        long setDay = in.readLong();
+        boolean hasPolity = false;
+        for (PolityRecord polity : state.polities) {
+            if (polity.id() == polityId) {
+                hasPolity = true;
+                break;
+            }
+        }
+        if (polityId > 0 && hasPolity) {
+            state.colonyPolityId = polityId;
+            state.colonyX = x;
+            state.colonyZ = z;
+            state.colonySetDay = setDay;
         }
     }
 

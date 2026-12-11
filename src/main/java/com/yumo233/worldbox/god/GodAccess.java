@@ -1,0 +1,35 @@
+package com.yumo233.worldbox.god;
+
+/**
+ * 上帝工具的<b>唯一一条判定规则</b>：规则卡 {@code godToolsEnabled} 开着时只认本局房主，
+ * 关着时维持老规矩 op≥2。指令、服务、面板动作最后都落到这一个方法上。
+ *
+ * <p>这个类故意<b>不引用任何 {@code net.minecraft} 类型</b>（跟 {@link GodTools} 一样）：
+ * 纯布尔进、纯布尔出，单测源集里没有 MC 也能直接跑三种情形。
+ * 「谁算房主」「规则卡现在开着没」这些要碰服务端的事，全在
+ * {@link GodPermissions} 里算完了再传进来 —— 那边是这条规则的唯一调用方。</p>
+ *
+ * <p>判定为什么这么定（取舍，代码读不到）：</p>
+ * <ul>
+ *   <li>卡开着时<b>不</b>再认「别的 op」：工单要的是「这局的房主一个人说了算」，
+ *       多认一个 op 就等于卡上写的「房主专属」没意义。</li>
+ *   <li>卡关着时<b>不</b>降级成「谁都不行」：老存档、自由模式、没开卡的服，行为必须跟接线前一模一样。</li>
+ *   <li>房主判定用开局快照的 UUID（见 {@code GameState.hostUuid()}），没快照才回退「第一个 op」现算 ——
+ *       否则开局后 op 顺序一变，权限就跟着漂。</li>
+ * </ul>
+ */
+public final class GodAccess {
+
+    private GodAccess() {}
+
+    /**
+     * 纯判定（单测得起来）：卡开着只认房主，卡关着只看 op。
+     *
+     * @param godToolsEnabled 本局规则卡开没开
+     * @param host            这个来源算不算本局房主
+     * @param op              这个来源够不够 op 门槛
+     */
+    public static boolean allowed(boolean godToolsEnabled, boolean host, boolean op) {
+        return godToolsEnabled ? host : op;
+    }
+}

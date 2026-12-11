@@ -2,7 +2,9 @@
 
 > 类型：调研报告（本轮**不改代码**，只出结论与方案）
 > 触发：Item 104 评论里主人的三条反馈
-> 素材：原版 WorldBox 反编译源码（build 719，未混淆）+ 官方商店实机截图 + 本仓库代码与历史读数
+> 素材：官方商店实机截图 + 本仓库代码与历史读数
+> **脱敏（2026-12-11）**：原版行为口径取自早期反编译调研（未经复核，按 2026-12-11 规矩不再作为新结论依据，也不作门禁判据）。
+> 具体行号、代码摘录与反编译类名/方法名已按脱敏要求删除；技术结论保留，改动前需另取公开依据。
 
 ## 0. 一句话结论
 
@@ -39,50 +41,28 @@
 
 ---
 
-## 2. 原版 WorldBox 怎么做（逐条带来源）
+## 2. 原版 WorldBox 怎么做
 
-**来源说明**：反编译仓库 [`KhromeHearts/MainModdingWorkspacee`](https://github.com/KhromeHearts/MainModdingWorkspacee)（默认分支 `master`），
-路径 `Worldbox_code/Assembly-CSharp/<类名>.cs`；该仓库标注为 ilspycmd 9.1.0 对 `Assembly-CSharp.dll`（build 719）的反编译产物，
-类名与方法体完整（未混淆）。下文凡标 `ZoneCalculator.cs:NNN` 者即此仓库文件，可直接用
-`https://github.com/KhromeHearts/MainModdingWorkspacee/blob/master/Worldbox_code/Assembly-CSharp/ZoneCalculator.cs#L861` 复核。
-**这是拆包/反编译参考，报告只引用结论，未下载任何游戏资源。**
+**来源与降级（2026-12-11）**：以下「原版怎么做」的口径来自早期反编译调研，未经复核，
+按新规矩**不再作为新结论依据，也不作门禁判据**；技术结论保留，改动前需另取公开依据。
+具体行号、代码摘录、反编译类名与方法名已删除。
 
 ### 2.1 填充：整块纯色，逐 tile 点色，无纹理、无渐变、无抖动
 
-- 领土**不是多边形**，而是**一张与地图同尺寸的 `Texture2D` 逐像素点色**：
-  `MapLayer.createTextureNew()`（`MapLayer.cs:66`）建 `Texture2D` + `SpriteRenderer`，
-  分配 `Color32[width*height]`；`updatePixels()` 里 `texture.SetPixels32(this.pixels); texture.Apply();`。
-- 纹理过滤是 **`FilterMode.Point`**（`Texture2DStorage`）→ 放大不插值，像素边缘是硬的。
-- **归属粒度 = TileZone（8×8 tile）**，不是逐 tile：`MetaTypeLibrary.drawZonesForMeta(...)`（`MetaTypeLibrary.cs:2216`）
-  对每个 `TileZone` 调一次 `zone_manager.drawZoneMeta(tZone, ...)`，**一个 zone 只问一次「这里归谁」**
-  （`ZoneCalculator.drawZoneMeta(TileZone, MetaTypeAsset, MetaZoneGetMetaSimple)`，`ZoneCalculator.cs:353`）。
-- **一个 zone 内部整块同色**：`ZoneCalculator.applyMetaColorsToZone(TileZone, ref inside, ref outside, up, down, left, right)`
-  （`ZoneCalculator.cs:861`）遍历该 zone 全部 tile：
-  ```csharp
-  if (!tBorderData.border) { tPixels[tTileID] = pColorInside; }
-  else if (pUp && tBorderData.border_up) { tPixels[tTileID] = pColorOutside; }
-  ... // down/left/right 同理，都不中则回落到 pColorInside
-  ```
-  → **内部纯色，只有贴着 zone 外边界的那一圈 tile 用第二种颜色**。全程没有噪声、没有抖动、没有渐变。
-- 另有 `applyMetaColorsToZoneFull(TileZone, ref Color32)`（`ZoneCalculator.cs:841`）：整块单色（fluid / 选中态用）。
-- 尺寸口径：`MapBox.setMapSize`（`MapBox.cs:762-773`）`width = Config.ZONE_AMOUNT_X * 64`（默认 4×4 → **256×256 tile**）；
-  `ZoneCalculator.generate()`（`ZoneCalculator.cs:57-80`）`zones_total_x = Config.ZONE_AMOUNT_X * 8`（=32）→ **每个 zone 8×8 tile**。
+- 领土**不是多边形**，而是**一张与地图同尺寸的纹理逐像素点色**，每帧重刷、放大不插值，像素边缘是硬的。
+- **归属粒度 = zone（8×8 tile）**，不是逐 tile：一个 zone 只问一次「这里归谁」，所以天然是整块同色。
+- **一个 zone 内部整块同色**：只有贴着 zone 外边界的那一圈 tile 用第二种颜色（边界色），其余一律填充色；不中任何边界方向的回落到填充色。
+- 另有整块单色模式（流体 / 选中态用）。
+- 尺寸口径：地图边长 = zone 数 × 64（默认 4×4 → **256×256 tile**）；zone 总数 = zone 数 × 8（=32）→ **每个 zone 8×8 tile**。
 
 > **结论：原版的「一整块一整块」不是美术风格，是数据结构——领土在 8×8 的 zone 网格上量化，一个 zone 一个颜色，边界只占 1 tile 宽。**
 
 ### 2.2 边界：只有 1 tile 宽的一条，两层色，没有多层轮廓
 
-- 边界数据在 `WorldTileZoneBorder`：`bool border, border_up/down/left/right, corner_*`，由 `TileZone` 在邻居 zone 归属不同时置位。
-- 上色就靠 §2.1 那段 `pColorOutside`——**宽度恒为 1 tile**，没有内描边、没有外发光、没有双层轮廓。
-- 两种颜色来自 `ColorAsset`：`drawZoneMeta(...)`（`ZoneCalculator.cs:391`）里
-  `tColorBorder = tColorAsset.getColorMainSecond32(); tColorInside = tColorAsset.getColorBorderInsideAlpha32();`；
-  城市模式（`drawZoneCity`，`ZoneCalculator.cs:431`）内外层**反过来**用。
-- `ColorAsset.initColor()`（`ColorAsset.cs:93-126`）：
-  - `_color_border_inside_alpha_32 = new Color(tColor.r, tColor.g, tColor.b); ... .a = 170;` → **填充本身就是半透明的（170/255 ≈ 0.67）**；
-  - `Color32 tColorDarkVersion = new Color32(30, 30, 30, 255);`，`k_color_1..4 = Lerp(k_color_0, tColorDarkVersion, 0.13/0.35/0.51/0.66)`
-    → 每国一套**向深灰渐变的色阶**（给 UI / 图标 / 单位 / 不同图层用），**不是**给领土填充用的；
-  - `checkIfColorTooDark(Color32)`：`if (r < 128 && g < 128 && b < 128) { r += 50; g += 50; b += 50; }`
-    → 只有 r、g、b **全**小于 128 才整体提亮 50（防深色看不清）。
+- 边界数据是一组布尔（是否边界 + 上下左右四向 + 四角），由 zone 在邻居 zone 归属不同时置位。
+- 上色就靠 §2.1 那段边界色——**宽度恒为 1 tile**，没有内描边、没有外发光、没有双层轮廓。
+- 两种颜色来自一份颜色资产：一种作主边界色、一种作内部填充色（含 alpha）；城市模式内外层**反过来**用。
+- 每国一套**向深灰渐变的色阶**（给 UI / 图标 / 单位 / 不同图层用），**不是**给领土填充用的；其中只有「颜色过暗」的阈值处理：RGB 全小于 128 时整体提亮 50（防深色看不清）。
 
 ### 2.3 颜色：从固定调色板里取，不是任意 RGB
 
@@ -97,53 +77,39 @@
   - 每 6 秒检查最多 64 个王国，RGB 欧氏距离 **< 95** 就把较小/较新的王国换成调色板里「离别人最远」的颜色。
   其 README 原文：「the game switches from sprites to its blocky pixel map when you zoom out」。
 
-> **没查到**：`kingdom_colors_library` 的**具体色值表**（那是 Unity 资源里的 asset，反编译只有代码、没有资产内容）。
+> **没查到**：`kingdom_colors_library` 的**具体色值表**（那是游戏资源里的资产，早期反编译只有代码、没有资产内容）。
 > **没查到**：`color_main` 与 `color_main_2`（填充色 vs 边界色）的**配对规则**。
 
 ### 2.4 地图 vs 世界：原版**在两个视图里画法不同**（这条最关键）
 
-- `ZoneCalculator.shouldBeClearColor()`（`ZoneCalculator.cs:502-505`）：`return MapBox.isRenderGameplay();`
-- `MapBox.isRenderGameplay()`（`MapBox.cs:2520-2523`）= `!quality_changer.isLowRes()`；`MapBox.isRenderMiniMap()`（`MapBox.cs:2513-2516`）= `quality_changer.isLowRes()`。
-- 于是 `drawZoneMeta` 里：
-  - **高分辨率 3D 世界视图（`isRenderGameplay` = true）→ 内部色置为 `_color_clear` → 世界里根本不填色，只画 1 tile 宽的边界线**；
-  - **低分辨率像素地图模式（`isLowRes`）→ 才填内部色（0.67 alpha）**。
-- 透明度**由整层统一控制，且随缩放自动加浓**：`getMapOpacity()`（`ZoneCalculator.cs:487-499`）
-  ```csharp
-  if (MapBox.isRenderMiniMap()) tAlpha = this.minimap_opacity;                 // 地图模式：固定 0.78
-  else tAlpha = Mathf.Clamp(getCameraScaleZoom() * 0.3f, 0f, 0.78f);           // 世界视图：拉远自动加浓，上限 0.78
-  return tAlpha * this._night_multiplier;
-  ```
-  其中 `getCameraScaleZoom()`（`ZoneCalculator.cs:279-282`）= `clamp(main_camera.orthographicSize / 20f, 1f, 30f)`。
-- 整层的亮度/透明度是写在 `SpriteRenderer.color` 上的：`updateAnimationsAndSelections()`（`ZoneCalculator.cs:212`）
-  `tColor.r = this.border_brightness; ... tColor.a = this._cached_map_opacity; this.sprRnd.color = tColor;`
-- 选中/悬停：非选中对象 alpha ×0.6、非收藏 ×0.5；选中时边界色 Lerp 到黑色做脉冲（`updateOutlineAnimation`，2f/s）。
+- 原版的填充开关就是「是否为正常画质」：**正常 3D 世界视图不填色，只有低分辨率像素地图模式才填内部色**。
+- 于是：
+  - **高分辨率 3D 世界视图 → 内部色置为透明 → 世界里根本不填色，只画 1 tile 宽的边界线**；
+  - **低分辨率像素地图模式 → 才填内部色（0.67 alpha）**。
+- 透明度**由整层统一控制，且随缩放自动加浓**：像素地图模式取固定值 0.78；世界视图按「正交视野 / 20」钳到 [1,30] 再乘 0.3 算浓度，封顶 0.78。
+- 整层的亮度/透明度统一写在渲染器颜色上（含夜间系数）；选中/悬停时非选中对象 alpha ×0.6、非收藏 ×0.5；选中时边界色 Lerp 到黑色做脉冲。
 
 > **原版的设计是「世界里只画线，地图上才填色」**——这正是主人说的「世界上还行、地图上反而看不见」的反面。
 > 我们的做法是「两个视图都填色，只是 alpha 不同」，方向恰好反了。见 §4.1。
 
 ### 2.5 行军 / 战争线：拉伸的贴图精灵，随缩放自动变粗
 
-原版**没有逐点自绘的虚线多边形**。玩家能看到的「线」全在 QuantumSprite 精灵层：
+原版**没有逐点自绘的虚线多边形**。玩家能看到的「线」全在精灵层：
 
 | 资产 id | 预制体 | 关键参数 | 何时显示 |
 |---|---|---|---|
-| `arrows_unit_cursor_destination`（`QuantumSpriteLibrary.cs:33`） | `p_mapArrow_stroke` | `base_scale = 0.1`, `arrow_animation = true`, `color = (1,1,1,0.95)` **白** | `render_gameplay = true`（世界内） |
-| `arrows_unit_cursor_destination_selected`（`:43`） | 同上 | `color = (0.3,1,1,0.7)` 青 | 同上 |
-| `arrows_army_targets`（`:582`） | `p_mapArrow_stroke` | `base_scale = 0.3`, `arrow_animation`, `selected_city_scale` | `render_map = true`（**只在像素地图模式**） |
-| `wars_lines`（`:456`） | `p_mapArrow_arrows` | **`line_width = 5`, `line_height = 7`**, `arrow_animation` | `render_map = true` |
+| `arrows_unit_cursor_destination` | `p_mapArrow_stroke` | `base_scale = 0.1`, `arrow_animation = true`, `color = (1,1,1,0.95)` **白** | `render_gameplay = true`（世界内） |
+| `arrows_unit_cursor_destination_selected` | 同上 | `color = (0.3,1,1,0.7)` 青 | 同上 |
+| `arrows_army_targets` | `p_mapArrow_stroke` | `base_scale = 0.3`, `arrow_animation`, `selected_city_scale` | `render_map = true`（**只在像素地图模式**） |
+| `wars_lines` | `p_mapArrow_arrows` | **`line_width = 5`, `line_height = 7`**, `arrow_animation` | `render_map = true` |
 
-- 画法：`drawArrowQuantumSprite(QuantumSpriteAsset, Vector3 start, Vector3 end, ref Color, City)`（`QuantumSpriteLibrary.cs:3608-3661`）
-  —— 把**头 / 中 / 尾三个 SpriteRenderer** 沿线段拉伸旋转：`spriteArrowMiddle.size = new Vector2(tSizeMiddle, pAsset.line_height)`、
-  `transform.rotation = Quaternion.Euler(0,0,tAngle)`、`localScale = (tScale,tScale,1)`；
-  中段的 `spriteArrowMiddle` 位置由 `QuantumSpriteManager.arrow_middle_current` 驱动 → **沿线的流动动画**。
+- 画法是把**头 / 中 / 尾三个精灵**沿线段拉伸旋转；中段的流动动画由运行时变量驱动，所以沿线会流动。
   虚线/点状的**外观来自预制体贴图本身**，不是代码算出来的。
-- **线宽随相机拉远线性变粗**：`getCameraScaleZoomMultiplier(pAsset)`（`QuantumSpriteLibrary.cs:3714-3717`）
-  `clamp(main_camera.orthographicSize / 30f, add_camera_zoom_multiplier_min(=1), max(=8))` → **最多 8 倍**。
+- **线宽随相机拉远线性变粗**：按「正交视野 / 30」钳到 [1,8] 再乘 → **最多 8 倍**。
   这是原版「拉到全图还能看见细线」的核心机制。
-- 颜色：`drawWars(...)`（`QuantumSpriteLibrary.cs:3191-3257`）用 `tMainAttacker.getColor().getColorMainSecond()`
-  —— **主色之外的第二种颜色**，不是填充色本身。
+- 颜色：战争线用「主色之外的第二种颜色」，不是填充色本身。
 
-> **没查到**：`p_mapArrow_stroke` / `p_mapArrow_arrows` 的贴图实际尺寸与虚线节拍（Unity 资源未开源，代码侧只有 `line_width/line_height` 的数值）。
+> **没查到**：`p_mapArrow_stroke` / `p_mapArrow_arrows` 的贴图实际尺寸与虚线节拍（游戏资源未开源，早期反编译只有贴图引用，没有像素内容）。
 > **没查到**：`color_main_2` 的具体色值。
 
 ### 2.6 实机截图（目测，用于交叉验证上面的代码结论）
@@ -156,7 +122,7 @@
 | 蒸汽-0 | [`ss_54c925a4...1920x1080.jpg`](https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1206560/ss_54c925a46d6b769b22fdde20c88b61f7e4a4d426.1920x1080.jpg) | **1920×1080 世界视图：完全没有国土填充与边界**，只有名牌（`Greg 1` 紫红、`Dragon Leg 44` 绿）+ 一块选中高亮区 |
 | 蒸汽-1 | [`ss_c8308f95...1920x1080.jpg`](https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1206560/ss_c8308f959146715491fa734ade1a708392c080e8.1920x1080.jpg) | 远景岛屿，同样无领土色 |
 
-> 蒸汽-0 与 §2.4 的 `shouldBeClearColor() = isRenderGameplay()` **完全吻合**：世界视图只画线不填色。
+> 蒸汽-0 与 §2.4 的「世界视图只画线不填色」**完全吻合**。
 
 ---
 
@@ -372,7 +338,7 @@ tier1 城半径 40 格 → 半径在 **±7.2 方块**之间波动，周期 8 方
 原版没有；且我们的领土层在量化**之后**叠加，纹理不会被调色板吃掉，技术上可行，但会与像素风和其他王国不一致，观感最脏。
 
 #### 顺带（低成本、收益明确）
-- **调色板层面的通用保险**：原版 `checkIfColorTooDark`（`ColorAsset.cs:163`）的思路可以借用——若某王国色在其领地的地形槽上 dE76 < 15，**自动把该色的明度推离地形**（往亮推或往暗推，取能达到目标 dE76 的方向）。
+- **调色板层面的通用保险**：早期反编译调研记录原版有一条「颜色过暗就整体提亮」的阈值检查（`ColorAsset` 里的暗色保护），思路可以借用——若某王国色在其领地的地形槽上 dE76 < 15，**自动把该色的明度推离地形**（往亮推或往暗推，取能达到目标 dE76 的方向）。
   我们有地形槽数据（`SandboxPixelLook`），做得到；代价是 `TerritoryClaim` 要能查到地形槽（新增一个 `IntBinaryOperator terrainSlotAt` 参数）。
 
 ### 4.3 反馈①「行军虚线在沙盒地图上几乎看不见」
@@ -441,7 +407,7 @@ tier1 城半径 40 格 → 半径在 **±7.2 方块**之间波动，周期 8 方
 
 ## 7. 没查到 / 未能验证的（明确列出，不猜）
 
-- **没查到**：`kingdom_colors_library` 的具体色值表（Unity 资产，反编译无法得到）。
+- **没查到**：`kingdom_colors_library` 的具体色值表（游戏资源里的资产，早期反编译也拿不到）。
 - **没查到**：`color_main` 与 `color_main_2`（填充色与边界色）的配对规则与具体值。
 - **没查到**：`p_mapArrow_stroke` / `p_mapArrow_arrows` 预制体的贴图尺寸、虚线节拍、圆角与否（资源未开源）。
 - **没查到**：原版 zone 归属委托（`tile_get_metaobject_*`）的**具体实现细节**——只确认了「一个 zone 问一次归属」这个粒度，

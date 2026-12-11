@@ -9,8 +9,9 @@ import net.minecraft.nbt.CompoundTag;
  * 一局对局的规则。跟 {@link com.yumo233.worldbox.sim.SimRules}（公式常量）不同，这里的值
  * 每局都能改、要存档，并且分「地图项」和「热项」：地图项开局后锁死，热项随时改、立即生效。
  *
- * <p>默认值按主人拍板：{@code wildAiPolities = 0}（野生 AI 默认关）、
- * {@code godToolsEnabled = false}（玩家自己的上帝按钮默认关，AI 不受影响）。</p>
+ * <p>默认值按主人拍板：{@code wildAiPolities = 3}（开局就撒三个野生部落，有仗可打）、
+ * {@code godToolsEnabled = true}（玩家自己的上帝按钮默认开，AI 不受影响）、
+ * {@code globalSpeed = 4}（4× 速度开局，完整一局不必等一小时）。</p>
  */
 public final class GameRules {
 
@@ -30,7 +31,7 @@ public final class GameRules {
     public static final int MARCH_SPEED_MIN = 1;
     public static final int MARCH_SPEED_MAX = 32;
 
-    public static final int WILD_AI_POLITIES_DEFAULT = 0;
+    public static final int WILD_AI_POLITIES_DEFAULT = 3;
     public static final int WILD_AI_POLITIES_MIN = 0;
     public static final int WILD_AI_POLITIES_MAX = 8;
 
@@ -38,9 +39,9 @@ public final class GameRules {
     public static final int MAX_GAME_MINUTES_MIN = 0;
     public static final int MAX_GAME_MINUTES_MAX = 600;
 
-    public static final int GLOBAL_SPEED_DEFAULT = 1;
+    public static final int GLOBAL_SPEED_DEFAULT = 4;
 
-    public static final boolean GOD_TOOLS_ENABLED_DEFAULT = false;
+    public static final boolean GOD_TOOLS_ENABLED_DEFAULT = true;
 
     /**
      * 宣战后的备战天数（第十项规则）。默认 5 天，范围 3~7。

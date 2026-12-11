@@ -163,10 +163,13 @@ public class GameFrameworkGameTest {
         check(GameService.state(server).rules().worldSize() == GameRules.WORLD_SIZE_DEFAULT,
                 "被拒的 worldSize 不应改变，实际：" + GameService.state(server).rules().worldSize());
 
+        // 先把规则钉成一个已知的非默认值，再发越界值——这样「被拒后不变」的断言不依赖默认档
+        // （默认档 2026-12-10 已从 0 改成 3，继续断言 ==0 会红）。
+        GameService.setRule(server, "wildAiPolities", "5");
         out = run(server, op, "worldbox game rule wildAiPolities 99");
         check(out.contains("0~8"), "wildAiPolities 99 应回 0~8 的范围提示，实际：" + out);
-        check(GameService.state(server).rules().wildAiPolities() == 0,
-                "被拒的 wildAiPolities 不应改变，实际：" + GameService.state(server).rules().wildAiPolities());
+        check(GameService.state(server).rules().wildAiPolities() == 5,
+                "被拒的 wildAiPolities 应保持原值 5，实际：" + GameService.state(server).rules().wildAiPolities());
 
         cleanup(server);
         helper.succeed();
@@ -265,6 +268,9 @@ public class GameFrameworkGameTest {
         SandboxSim sim = freshGame(server);
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
+        // 本条手工造「甲国 / 乙国」两国：野生部落显式关掉，否则默认档（2026-12-10 起 3）
+        // 会在开跑时多撒三个王国，「只剩一国」就永远等不到。
+        GameService.setRule(server, "wildAiPolities", "0");
         run(server, op, "worldbox game start");
         GameService.beginRunning(server);
 
@@ -286,7 +292,9 @@ public class GameFrameworkGameTest {
                 "只剩一国应恰好公告一次，实际次数：" + GameService.survivorAnnouncementCount(server));
         check(GameService.state(server).phase() == GamePhase.RUNNING,
                 "只剩一国不应强制停局，实际阶段：" + GameService.state(server).phase());
-        check(sim.speed() == 1, "只剩一国不应暂停时间，实际速度：" + sim.speed());
+        // 默认档 2026-12-10 起全局速度是 4×；这里断的是「没被暂停」而不是某个具体档位。
+        check(sim.speed() == GameService.state(server).rules().globalSpeed(),
+                "只剩一国不应暂停时间，实际速度：" + sim.speed());
 
         cleanup(server);
         helper.succeed();

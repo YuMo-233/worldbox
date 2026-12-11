@@ -1,0 +1,385 @@
+name: Release
+
+# 出发布件：把「能直接丢进 mods/ 的三件套」打成 zip，挂到 GitHub Release。
+#
+# 为什么只能在云端做：ApricityUI 的 jar 只在 maven.sighs.cc（本机连不上），yumoai 没有 release
+# 只能从源码 publishToMavenLocal 现构建。两者都不许进仓库（能从源码与上游重现 ⇒ 临时产物），
+# 所以组装 zip 这一步天然落在 runner 上。
+#
+# 两个入口，同一条链路：
+#   - workflow_dispatch：version 留空 ⇒ 取 gradle.properties 的 mod_version；
+#   - push tag v*：版本取标签名去掉 v。
+# 版本最终通过 -Pmod_version 传给 Gradle，jar 名、mods.toml 的 version 都跟它走，
+# 所以「输入什么版本」和「产物叫什么」不会各说一套。
+#
+# 步骤顺序是刻意的：ApricityUI 的下载排在 yumoai 构建之前。那个仓库是本机唯一验证不了的一环，
+# 先撞它，失败时只花十几秒就能从日志里看清是哪一步拿不到，不用等 5 分钟编译。
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '发布版本号（留空 = 用 gradle.properties 的 mod_version）'
+        required: false
+        default: ''
+  push:
+    tags:
+      - 'v*'
+
+# 建 release、传 asset 要 token 的写权限。
+permissions:
+  contents: write
+
+# 发布不并发：同一个 ref 上连着点两次会互相踩同名 tag 和同名 asset。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # yumoai 的仓库。ref 不在这里钉：只认 build.yml 的 YUMOAI_REF（唯一事实源，见下文读出步骤）。
+  YUMOAI_REPO: YuMo-233/yumoai
+  # ApricityUI 的仓库地址，与 build.gradle 里 repositories 那条保持一致。
+  APRICITY_REPO: https://maven.sighs.cc/repository/maven-public
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # 版本优先级：手动输入的 > tag 名 > gradle.properties 的 mod_version。
+      # 末一种是「什么都不填直接点运行」的默认值，也是本地构建一直在用的那个数。
+      - name: 解析发布版本
+        run: |
+          VER="${{ inputs.version }}"
+          if [ -z "$VER" ] && [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            VER="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$VER" ]; then
+            VER="$(grep -m1 -E '^mod_version=' gradle.properties | cut -d= -f2 | tr -d '[:space:]')"
+          fi
+          if ! printf '%s' "$VER" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::解析不出合法版本号（拿到 '$VER'）"
+            exit 1
+          fi
+          echo "发布版本：$VER"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+
+      # 所有版本号都从 build.gradle 抠，这里一个都不写死。
+      # 写死过一次的教训在 ci/visual/scenario/worldbox/prep-yumoai.sh 里记着：
+      # 硬写 1.1.2 之后 build.gradle 升到 1.1.4，云端每轮报「Could not find …:1.1.4」，
+      # 而本地因为 ~/.m2 早有旧版一直看不出来。
+      - name: 抠依赖版本（唯一事实源 build.gradle）
+        run: |
+          YV="$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)"
+          if [ -z "$YV" ]; then
+            echo "::error::没能从 build.gradle 抠出 yumoai 坐标（找不到 implementation \"com.yumo233:yumoai:X.Y.Z\"？）"
+            exit 1
+          fi
+          AUI_COORD="$(grep -m1 -oE 'com\.sighs:[A-Za-z0-9._-]+:[0-9]+\.[0-9]+\.[0-9]+' build.gradle)"
+          if [ -z "$AUI_COORD" ]; then
+            echo "::error::没能从 build.gradle 抠出 ApricityUI 坐标"
+            exit 1
+          fi
+          AUI_A="$(printf '%s' "$AUI_COORD" | cut -d: -f2)"
+          AUI_V="$(printf '%s' "$AUI_COORD" | cut -d: -f3)"
+          AUI_G="$(printf '%s' "$AUI_COORD" | cut -d: -f1)"
+          echo "build.gradle 要的 yumoai：$YV"
+          echo "build.gradle 要的 ApricityUI：$AUI_COORD"
+          {
+            echo "YUMOAI_VERSION=$YV"
+            echo "AUI_A=$AUI_A"
+            echo "AUI_V=$AUI_V"
+            echo "AUI_G=$AUI_G"
+            echo "AUI_JAR=$AUI_A-$AUI_V.jar"
+          } >> "$GITHUB_ENV"
+
+      # 本机连不上 maven.sighs.cc，这个 jar 只能靠 runner 去拿。
+      # 拿不到就当场红 —— 不许回退成手工塞 jar、本地路径或仓库内文件（工单 G202-3）。
+      - name: 下载 ApricityUI jar
+        run: |
+          AUI_GROUP_PATH="$(printf '%s' "$AUI_G" | tr '.' '/')"
+          AUI_URL="$APRICITY_REPO/$AUI_GROUP_PATH/$AUI_A/$AUI_V/$AUI_JAR"
+          echo "GET $AUI_URL"
+          mkdir -p dist
+          if ! curl -fsSL --retry 2 --retry-delay 3 --connect-timeout 25 -o "dist/$AUI_JAR" "$AUI_URL"; then
+            echo "::error::拿不到 ApricityUI jar：$AUI_URL（工单 G202-3：不许改用本地/手工 jar）"
+            exit 1
+          fi
+          SZ="$(stat -c%s "dist/$AUI_JAR")"
+          echo "下载完成：dist/$AUI_JAR  $SZ 字节"
+          if [ "$SZ" -lt 100000 ]; then
+            echo "::error::ApricityUI jar 只有 $SZ 字节，不像是真制品"
+            exit 1
+          fi
+          if ! unzip -l "dist/$AUI_JAR" >/dev/null 2>&1; then
+            echo "::error::ApricityUI 下下来的不是 zip（可能拿到了 HTML 错误页）"
+            head -c 400 "dist/$AUI_JAR" || true
+            exit 1
+          fi
+          if ! unzip -l "dist/$AUI_JAR" | grep -qE 'META-INF/(neoforge\.)?mods\.toml'; then
+            echo "::error::ApricityUI jar 里没有 mods.toml，不是可安装的模组"
+            unzip -l "dist/$AUI_JAR" | head -30
+            exit 1
+          fi
+          echo "校验通过：确实是带 mods.toml 的模组 jar"
+
+      # ref 只从 build.yml 读，不在这里再钉一份 commit。
+      # 两份 sha 迟早会漂：改了一处忘了另一处，CI 构建的 yumoai 跟发布件里塞的就不是同一个提交。
+      - name: 读出 build.yml 钉的 yumoai ref
+        run: |
+          REF="$(awk '/^[[:space:]]*YUMOAI_REF:/ {print $2; exit}' .github/workflows/build.yml)"
+          if [ -z "$REF" ]; then
+            echo "::error::没从 .github/workflows/build.yml 读到 YUMOAI_REF"
+            exit 1
+          fi
+          echo "yumoai ref（跟随 build.yml）：$REF"
+          echo "YUMOAI_REF=$REF" >> "$GITHUB_ENV"
+
+      # 目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒。
+      - name: 检出 yumoai 源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.YUMOAI_REPO }}
+          ref: ${{ env.YUMOAI_REF }}
+          path: yumoai-src
+
+      # 硬断言 1：检出的 yumoai 源码版本必须等于 build.gradle 的坐标。
+      # 判据抄 prep-yumoai.sh 的同一条 —— 对不上就别浪费后面的编译时间。
+      - name: 断言 yumoai 源码版本 == build.gradle 坐标
+        run: |
+          SRC_V="$(grep -m1 -E '^mod_version=' yumoai-src/gradle.properties | cut -d= -f2 | tr -d '[:space:]')"
+          echo "yumoai 源码 gradle.properties mod_version：$SRC_V"
+          if [ "$SRC_V" != "$YUMOAI_VERSION" ]; then
+            echo "::error::yumoai 版本对不上：build.gradle 要 $YUMOAI_VERSION，但 $YUMOAI_REF 是 ${SRC_V:-空}。请把 build.yml 的 YUMOAI_REF 换成发布 $YUMOAI_VERSION 的那个提交。"
+            exit 1
+          fi
+          echo "PASS yumoai 源码版本 $SRC_V == build.gradle 坐标 $YUMOAI_VERSION"
+
+      - name: 构建 yumoai 并发布到本地 Maven 仓库
+        working-directory: yumoai-src
+        run: |
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+          ./gradlew publishToMavenLocal --console=plain
+
+      # 硬断言 2：m2 里必须真有这个版本的 jar，而且文件名就是 zip 里要放的那个名字。
+      - name: 断言 m2 里的 yumoai 制品就位
+        run: |
+          M2="$HOME/.m2/repository/com/yumo233/yumoai/$YUMOAI_VERSION"
+          if [ ! -f "$M2/yumoai-$YUMOAI_VERSION.jar" ]; then
+            echo "::error::m2 里没有 yumoai-$YUMOAI_VERSION.jar"
+            ls -l "$M2" || true
+            exit 1
+          fi
+          echo "PASS m2 制品：$M2/yumoai-$YUMOAI_VERSION.jar  $(stat -c%s "$M2/yumoai-$YUMOAI_VERSION.jar") 字节"
+
+      # gradlew 在仓库里是 100644（Windows 上提交的，没有执行位），Linux runner 上直接
+      # "./gradlew: Permission denied"（exit 126）。补执行位，不动仓库里的文件模式。
+      # gradle.properties 里写死了本机路径 org.gradle.java.home=C:/Program Files/…（本地构建专用，
+      # 禁止改），runner 上不存在会让 Gradle 报 "Java home supplied is invalid" 直接退出。
+      - name: 修 gradlew 执行位与去掉本机专用的 org.gradle.java.home
+        run: |
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 构建 worldbox jar
+        run: ./gradlew build -Pmod_version="$VER" --console=plain
+
+      # 硬断言 3：jar 名必须跟着发布版本走。-Pmod_version 没生效（比如哪天 build.gradle 改读
+      # 别的属性）这里就会红，而不是悄悄发布一个名字对不上的 jar。
+      - name: 断言 worldbox jar 名与发布版本一致
+        run: |
+          JAR="build/libs/worldbox-$VER.jar"
+          if [ ! -f "$JAR" ]; then
+            echo "::error::没有 $JAR"
+            ls -l build/libs/ || true
+            exit 1
+          fi
+          echo "PASS worldbox jar：$JAR  $(stat -c%s "$JAR") 字节"
+
+      - name: 组装 zip
+        run: |
+          STAGE="dist/worldbox-$VER"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE/mods"
+          cp "build/libs/worldbox-$VER.jar" "$STAGE/mods/"
+          cp "$HOME/.m2/repository/com/yumo233/yumoai/$YUMOAI_VERSION/yumoai-$YUMOAI_VERSION.jar" "$STAGE/mods/"
+          cp "dist/$AUI_JAR" "$STAGE/mods/"
+          cp README.md "$STAGE/README.md"
+          cp INSTALL.md "$STAGE/安装说明.md"
+          ( cd dist && zip -qr "worldbox-$VER.zip" "worldbox-$VER" )
+          echo "===== zip 内文件清单 ====="
+          unzip -l "dist/worldbox-$VER.zip"
+
+      # 工单 G202-1：版本三处对齐，任一处不一致就红，不许警告放过。
+      #   处 1 = build.gradle 的坐标
+      #   处 2 = zip 里 jar 的文件名（且不许出现第二个版本的 jar）
+      #   处 3 = README / 安装说明里写的版本（每一处都必须等于坐标版本）
+      - name: 版本一致性硬断言（三处对齐）
+        run: |
+          set -u
+          FAIL=0
+          ok()  { echo "PASS $*"; }
+          bad() { echo "FAIL $*"; FAIL=1; }
+          STAGE="dist/worldbox-$VER"
+          ZIP="dist/worldbox-$VER.zip"
+          echo "=============== 版本一致性硬断言 ==============="
+          echo "build.gradle 抠出来的 yumoai=$YUMOAI_VERSION  ApricityUI=$AUI_A-$AUI_V"
+
+          # ── 处 1：build.gradle 坐标 ───────────────────────────────
+          COORD="$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)"
+          if [ "$COORD" = "$YUMOAI_VERSION" ]; then
+            ok "处1 build.gradle yumoai 坐标 = $COORD"
+          else
+            bad "处1 build.gradle yumoai 坐标 = ${COORD:-空}，期望 $YUMOAI_VERSION"
+          fi
+          ACOORD="$(grep -m1 -oE 'com\.sighs:[A-Za-z0-9._-]+:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)"
+          if [ "$ACOORD" = "$AUI_V" ]; then
+            ok "处1 build.gradle ApricityUI 坐标 = $ACOORD"
+          else
+            bad "处1 build.gradle ApricityUI 坐标 = ${ACOORD:-空}，期望 $AUI_V"
+          fi
+
+          # ── 处 2：zip 里的文件名 ──────────────────────────────────
+          if [ "$(unzip -l "$ZIP" | grep -c "mods/yumoai-$YUMOAI_VERSION.jar")" = "1" ]; then
+            ok "处2 zip 内 mods/yumoai-$YUMOAI_VERSION.jar"
+          else
+            bad "处2 zip 内找不到刚好一个 mods/yumoai-$YUMOAI_VERSION.jar"
+          fi
+          N_YV="$(unzip -l "$ZIP" | grep -cE 'mods/yumoai-[0-9]+\.[0-9]+\.[0-9]+\.jar')"
+          if [ "$N_YV" = "1" ]; then
+            ok "处2 zip 内只有 1 个 yumoai jar（不存在第二个版本）"
+          else
+            bad "处2 zip 内有 $N_YV 个 yumoai jar，期望 1 个"
+          fi
+          if [ "$(unzip -l "$ZIP" | grep -c "mods/$AUI_JAR")" = "1" ]; then
+            ok "处2 zip 内 mods/$AUI_JAR"
+          else
+            bad "处2 zip 内找不到刚好一个 mods/$AUI_JAR"
+          fi
+          if [ "$(unzip -l "$ZIP" | grep -c "mods/worldbox-$VER.jar")" = "1" ]; then
+            ok "处2 zip 内 mods/worldbox-$VER.jar"
+          else
+            bad "处2 zip 内找不到刚好一个 mods/worldbox-$VER.jar"
+          fi
+          N_JARS="$(unzip -l "$ZIP" | grep -cE 'mods/[^/]+\.jar')"
+          if [ "$N_JARS" = "3" ]; then
+            ok "处2 zip 内 mods/ 下恰好 3 个 jar"
+          else
+            bad "处2 zip 内 mods/ 下有 $N_JARS 个 jar，期望 3 个"
+          fi
+
+          # ── 处 3：文档里写的版本（每一处都要对）────────────────────
+          # 只认「名字 + 一个非字母数字分隔符 + 版本号」这种写法：
+          # yumoai-1.1.10 / yumoai 1.1.10 / com.yumo233:yumoai:1.1.10 都算，
+          # 而 yumoai-hardware.toml、yumoai-client.toml 这种不带版本号的名字不会被误当版本。
+          plain_versions() { grep -oE "$2[^0-9A-Za-z]{1}[0-9]+\.[0-9]+\.[0-9]+" "$1" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | sort -u | tr '\n' ' '; }
+          name_count()     { grep -oE "$2[^0-9A-Za-z]{1}[0-9]+\.[0-9]+\.[0-9]+" "$1" | wc -l | tr -d ' '; }
+          jar_names()      { grep -oE "$2-[0-9]+\.[0-9]+\.[0-9]+\.jar" "$1" | sort -u | tr '\n' ' '; }
+
+          for f in README.md "$STAGE/安装说明.md"; do
+            echo "--- $f ---"
+            N="$(name_count "$f" yumoai)"
+            GOT="$(plain_versions "$f" yumoai)"
+            if [ "$N" -gt 0 ] && [ "$GOT" = "$YUMOAI_VERSION " ]; then
+              ok "处3 $f 的 yumoai 版本全部 = $YUMOAI_VERSION（$N 处）"
+            else
+              bad "处3 $f 的 yumoai 版本：[$GOT]（$N 处），期望只有 $YUMOAI_VERSION"
+            fi
+            GOTJ="$(jar_names "$f" yumoai)"
+            if [ "$GOTJ" = "yumoai-$YUMOAI_VERSION.jar " ]; then
+              ok "处3 $f 的 yumoai jar 名 = yumoai-$YUMOAI_VERSION.jar"
+            else
+              bad "处3 $f 的 yumoai jar 名：[$GOTJ]，期望 yumoai-$YUMOAI_VERSION.jar"
+            fi
+            AN="$(name_count "$f" ApricityUI)"
+            AGOT="$(plain_versions "$f" ApricityUI)"
+            if [ "$AN" -gt 0 ] && [ "$AGOT" = "$AUI_V " ]; then
+              ok "处3 $f 的 ApricityUI 版本全部 = $AUI_V（$AN 处）"
+            else
+              bad "处3 $f 的 ApricityUI 版本：[$AGOT]（$AN 处），期望只有 $AUI_V"
+            fi
+            # 完整文件名单独钉一次：ApricityUI-neoforge-1.21.1-X.Y.Z.jar 里的 1.21.1 不算版本号，
+            # 所以上面那条例判不到它，这里按完整文件名逐个核。
+            AGOTJ="$(grep -oE "ApricityUI-neoforge-[0-9]+\.[0-9]+\.[0-9]+-[0-9]+\.[0-9]+\.[0-9]+\.jar" "$f" | sort -u | tr '\n' ' ')"
+            if [ "$AGOTJ" = "$AUI_JAR " ]; then
+              ok "处3 $f 的 ApricityUI jar 名 = $AUI_JAR"
+            else
+              bad "处3 $f 的 ApricityUI jar 名：[$AGOTJ]，期望 $AUI_JAR"
+            fi
+          done
+
+          echo "=============== 三个 jar 的文件名与字节数 ==============="
+          for j in "$STAGE/mods"/*.jar; do
+            printf '%s\t%s 字节\n' "$(basename "$j")" "$(stat -c%s "$j")"
+          done
+          echo "======================================================"
+
+          if [ "$FAIL" -ne 0 ]; then
+            echo "::error::版本一致性硬断言未通过，拒绝发版"
+            exit 1
+          fi
+          echo "全部断言通过"
+
+      - name: 生成 release 说明
+        run: |
+          STAGE="dist/worldbox-$VER"
+          {
+            echo "## WorldBox $VER"
+            echo
+            echo "适用环境：Minecraft 1.21.1 + NeoForge 21.1.268，Java 21。客户端模组。"
+            echo
+            echo "下载下面的 zip，把 \`mods/\` 里**三个** jar 全部放进 \`.minecraft/mods/\`；"
+            echo "只放 worldbox 一个会在加载阶段报依赖错误。zip 里另附 \`安装说明.md\` 与 \`README.md\`。"
+            echo
+            echo "| 文件 | 字节数 |"
+            echo "| --- | --- |"
+            for j in "$STAGE/mods"/*.jar; do
+              printf '| `%s` | %s |\n' "$(basename "$j")" "$(stat -c%s "$j")"
+            done
+            echo
+            echo "依赖版本：yumoai $YUMOAI_VERSION、ApricityUI $AUI_V（均由本次构建现取，不进仓库）。"
+            echo
+            echo "首次进服后执行 \`/worldbox enter\` 进入沙盘。"
+          } > dist/notes.md
+          cat dist/notes.md
+
+      # 先 draft + prerelease：人工看过产物再决定对外（工单要求）。
+      # --draft 的 release 不会出现在「Latest」里，--prerelease 再加一层，避免被当成正式版。
+      - name: 建 Release（draft + prerelease）
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$VER"
+          ZIP="dist/worldbox-$VER.zip"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "已存在 $TAG，改为覆盖上传 zip"
+            gh release upload "$TAG" "$ZIP" --clobber
+          else
+            # --target 钉这次构建的提交：不加的话新 tag 会落在默认分支 HEAD 上，
+            # 而 zip 是用当前分支的代码构建的，对不上。
+            gh release create "$TAG" "$ZIP" \
+              --draft \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "WorldBox $VER" \
+              --notes-file dist/notes.md
+          fi
+          echo "===== release 现状 ====="
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,url,assets

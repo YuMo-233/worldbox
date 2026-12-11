@@ -11,7 +11,10 @@ package com.yumo233.worldbox.sim;
  *   <li>{@link #ALLIANCE} —— 同盟。{@code stance(a,a)} 恒为它。</li>
  *   <li>{@link #TENSION} —— 紧张。疆域接壤 + 兵力差 1.4 倍以上时进入，过几天变 WAR。</li>
  *   <li>{@link #WAR} —— 战争。双方都可以互相下攻击令。</li>
- *   <li>{@link #VASSAL} —— 附庸。v0 只占位。</li>
+ *   <li>{@link #VASSAL} —— 附庸。已实现（自创机制，原版没有附庸）：目标兵力不超过我方的
+ *       {@link SimRules#VASSAL_STRENGTH_RATIO} 时可提出要求附庸，对方同意后成立；附庸每
+ *       {@link SimRules#VASSAL_TRIBUTE_DAYS} 天上缴粮与兵；附庸不能宣战；宗主开战时附庸跟进；
+ *       附庸可造反脱离（目前唯一退出路径）。</li>
  * </ul>
  */
 public enum Stance {

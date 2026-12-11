@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.command.HostGate;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
@@ -23,6 +24,7 @@ import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimSyncService;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -210,7 +212,18 @@ public final class GameService {
             ids.add(player.getUUID());
         }
         state.setParticipants(ids);
-        LOGGER.info("[worldbox] 本局参与者 {} 人：{}", ids.size(), ids);
+        // 房主也在开局那一刻定死：口径同 HostCheck.isFirstOp（玩家列表里第一个 op）。
+        // 一个 op 都没有就留空串，GodAccess 到时候再按「第一个 op」现算。
+        String host = "";
+        for (ServerPlayer player : online(server)) {
+            if (player.hasPermissions(HostGate.OP_LEVEL)) {
+                host = player.getUUID().toString();
+                break;
+            }
+        }
+        state.setHostUuid(host);
+        LOGGER.info("[worldbox] 本局参与者 {} 人：{}；房主 {}",
+                ids.size(), ids, host.isBlank() ? "(没有 op，按现场算)" : host);
     }
 
     /** 本局要落子的参与者数量（给状态条「剩余人数」用）。 */
@@ -642,6 +655,15 @@ public final class GameService {
     }
 
     private static void applyHotRule(MinecraftServer server, GameState state, GameRules.Field field) {
+        if (field == GameRules.Field.GOD_TOOLS_ENABLED) {
+            // 规则卡一开一关，客户端的上帝面板要立刻出现 / 消失：直接把带新权限位的快照推一遍，
+            // 不等下一次 tick 的签名比较。跟 sim 在不在没关系，所以放在最前面。
+            SimSyncService.pushNow(server);
+            LOGGER.info("[worldbox] 上帝工具规则：{}（本局房主 {}）",
+                    state.rules().godToolsEnabled() ? "开" : "关",
+                    state.hostUuid().isBlank() ? "(没快照，按现场算)" : state.hostUuid());
+            return;
+        }
         SandboxSim sim = SimHost.peek(server);
         if (sim == null) {
             return;
@@ -658,7 +680,7 @@ public final class GameService {
                     }
                 }
                 default -> {
-                    // startPopulation / wildAiPolities / godToolsEnabled 等留给各自批次接线。
+                    // startPopulation / wildAiPolities 等留给各自批次接线。
                 }
             }
         } catch (IllegalArgumentException e) {

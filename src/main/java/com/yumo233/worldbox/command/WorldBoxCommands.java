@@ -42,6 +42,7 @@ import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.god.DisasterCommands;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -117,6 +118,24 @@ public final class WorldBoxCommands {
                                                         SimRules.MARCH_SPEED_MAX))
                                         .executes(context -> simMarch(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "blocksPerDay")))))
+                        .then(Commands.literal("colony")
+                                .executes(context -> simColony(context.getSource()))
+                                .then(Commands.literal("set")
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                        .executes(context -> simColonySet(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "z"),
+                                                                -1))
+                                                        .then(Commands.argument("polity",
+                                                                        IntegerArgumentType.integer(1))
+                                                                .executes(context -> simColonySet(context.getSource(),
+                                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                                        IntegerArgumentType.getInteger(context,
+                                                                                "polity")))))))
+                                .then(Commands.literal("clear")
+                                        .executes(context -> simColonyClear(context.getSource()))))
                         .then(Commands.literal("speed")
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
@@ -202,10 +221,14 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
-                .then(gated(SandboxGodCommands.node()))
-                .then(gated(SandboxGodCommands.settleNode()))
-                .then(gated(SandboxGodCommands.orderNode()))
-                .then(gated(SandboxGodCommands.statusNode()))
+                .then(godGated(SandboxGodCommands.node()))
+                .then(godGated(SandboxGodCommands.settleNode()))
+                .then(godGated(SandboxGodCommands.orderNode()))
+                .then(godGated(SandboxGodCommands.statusNode()))
+                // ---- 三灾（工单 B）：/worldbox disaster fire|plague|quake [半径] [强度]、at <x> <z>、status ----
+                // 判定在 DisasterService 里过 GodPermissions（= GodAccess 那一条口径），
+                // 这里也用同一条口径挡在解析阶段，免得房主没 op 时连命令都碰不到。
+                .then(godGated(DisasterCommands.node()))
                 // ---- 城策（G140 批）：/worldbox city policy <城号> <城策> ----
                 // 三选一：muster / expand / defend。挂在根链上的一行，跟 god 那支一样过 opOrGod 门槛。
                 .then(gated(CityPolicyCommands.node()))
@@ -239,6 +262,19 @@ public final class WorldBoxCommands {
     /** 给别的类返回的节点补上 {@link #opOrGod} 门槛。 */
     private static LiteralArgumentBuilder<CommandSourceStack> gated(LiteralArgumentBuilder<CommandSourceStack> node) {
         return node.requires(WorldBoxCommands::opOrGod);
+    }
+
+    /**
+     * 上帝那一支的门槛：跟 {@link GodPermissions#allowed}（{@link com.yumo233.worldbox.god.GodAccess}）
+     * 同一条口径 —— 规则卡开着时只认本局房主（哪怕没 op），关着时维持 op≥2。
+     *
+     * <p>为什么不能用 {@link #gated}：那条 requires 是「op 或带 god 标签」，房主开了卡但没 op、
+     * 也没 god 标签时会被挡在解析阶段外面，连 executor 都进不去。判定本身在各自的
+     * service 里还会再跑一遍，这里只是别让有权限的人看不见命令。</p>
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> godGated(
+            LiteralArgumentBuilder<CommandSourceStack> node) {
+        return node.requires(GodPermissions::allowed);
     }
 
     // ---------------------------------------------------------------- pixel
@@ -951,6 +987,99 @@ public final class WorldBoxCommands {
         String text = "行军速度 " + sim.marchSpeed() + " 格/天（可用 /worldbox sim march <"
                 + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + "> 改）";
         WorldBoxMod.LOGGER.info("[worldbox] sim march: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- 殖民落点（item 210）
+
+    /**
+     * {@code /worldbox sim colony}：落点诊断读数 —— 当前落点、上次分城是自动还是按落点、被拒原因。
+     *
+     * <p>只读，不动任何状态；没有落点时也说清楚「维持自动选点」，免得玩家以为指过点了。</p>
+     */
+    private static int simColony(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String text = colonyDiagText(sim);
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 落点读数的一行字。抽出来给指令与测试共用，省得两处各写一套格式。 */
+    static String colonyDiagText(SandboxSim sim) {
+        SandboxSim.ColonyTarget target = sim.colonyTarget();
+        StringBuilder text = new StringBuilder();
+        if (target == null) {
+            text.append("落点：无（维持自动选点）");
+        } else {
+            text.append("落点：").append(target.x()).append(",").append(target.z())
+                    .append("（国#").append(target.polityId())
+                    .append("，第").append(target.setDay()).append("天设）");
+        }
+        text.append(" · 上次分城：").append(sim.lastExpansionChoice().displayName());
+        String reject = sim.lastColonyReject();
+        if (reject.isEmpty()) {
+            text.append(" · 落点拒绝原因：无");
+        } else {
+            text.append(" · 落点拒绝原因：").append(reject)
+                    .append("（第").append(sim.lastColonyRejectDay()).append("天，已退回自动选点）");
+        }
+        return text.toString();
+    }
+
+    /**
+     * {@code /worldbox sim colony set <x> <z> [polity]}：指定下一座新城的落点。
+     *
+     * <p>只校验棋盘范围与王国是否存在；地形 / 间距 / 分城半径留到真的分城那一步判 ——
+     * 判不过就退回自动选点，指令这一层不预先拦（见 {@code SandboxSim#chooseExpansionSite}）。
+     * 不传王国号时按 {@code sim city found} 的老规矩：玩家王国优先，其次第一个王国。</p>
+     */
+    private static int simColonySet(CommandSourceStack source, int x, int z, int requestedPolity) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        int polityId = requestedPolity;
+        if (polityId <= 0) {
+            polityId = sim.playerPolityId();
+            if (polityId == 0 && !sim.polities().isEmpty()) {
+                polityId = sim.polities().iterator().next().id;
+            }
+        } else if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
+            return 0;
+        }
+        if (polityId == 0) {
+            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
+            return 0;
+        }
+        try {
+            sim.setColonyTarget(polityId, x, z);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("记不下落点：" + e.getMessage()));
+            return 0;
+        }
+        String text = "下一座新城落点：" + x + "," + z + "（国#" + polityId + "）"
+                + " · 分城按原来的条件照旧触发，只改往哪长 · 用掉一次即清空";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony set: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim colony clear}：取消落点，恢复纯自动选点。 */
+    private static int simColonyClear(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        boolean had = sim.colonyTarget() != null;
+        sim.clearColonyTarget();
+        String text = had ? "落点已清空（恢复自动选点）" : "本来就没有落点";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony clear: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

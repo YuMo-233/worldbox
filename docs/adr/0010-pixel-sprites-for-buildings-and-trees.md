@@ -10,11 +10,13 @@
 
 主人看了世界盒子原版后改主意：**地图本体只保留地形；建筑和树不进地图取色**，改用像素版 emoji 图标来撑画面——城堡一个比较大的城堡 emoji、房屋就是房子、树就是树。
 
-查世界盒子反编译源码（`KhromeHearts/MainModdingWorkspacee`，`Worldbox_code/Assembly-CSharp/`）确认：
+据早期反编译调研（未经复核，按 2026-12-11 规矩不再作为新结论依据），原版表现层是：
 
-- `BuildingMapIcon.cs` / `Building.cs:1326` 的彩色建筑图标是**小地图**用的（`pTile.minimap_building_x/y`），不是主画面。
-- 主画面（`BuildingManager.fillVisibleObjects`）是每栋建筑各画自己的 sprite，没有「合成一个城图标」。
-- `QualityChanger.update()`：`isLowRes()` 且 `_tween_buildings < 0.3f` 时 `_render_buildings = false`——**缩到很远时建筑整体淡出不画**，主画面只剩地形和名牌。
+- 彩色建筑图标是**小地图**用的，不是主画面。
+- 主画面是每栋建筑各画自己的 sprite，没有「合成一个城图标」。
+- **缩到很远时建筑整体淡出不画**（低分辨率模式 + 建筑淡出阈值），主画面只剩地形和名牌。
+
+> 本节的结论只用于解释「为什么分层」，**不作为门禁判据**；具体阈值属于未复核的早期调研，改动前需另取公开依据。
 
 ## 决定
 

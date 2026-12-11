@@ -385,6 +385,32 @@ public final class SculptService {
         LOGGER.info("[worldbox] {}", text);
     }
 
+    /**
+     * 灾害改了地形之后，把这一列的高度图补丁登记上（免得远处网格又把原始高度画回去）。
+     */
+    public static void recordColumnOverride(MinecraftServer server, int x, int z, int top) {
+        state(server).overrides.put(columnKey(x, z), top);
+    }
+
+    /**
+     * 灾害（火/地震）直接动了方块之后，作废城市地形缓存、把新的高度图重发给沙盘玩家。
+     * 跟 {@link #resend} 同一套，只是没有规划对象可打日志。
+     */
+    public static void notifyExternalTerrainChange(MinecraftServer server, String action) {
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return;
+        }
+        State state = state(server);
+        CityBuilder.invalidateTerrain(server);
+        SandboxHeightmapSender.bumpOverlayVersion();
+        state.lastMap = SandboxHeightmapSender.map(sandbox);
+        state.lastResendSeq++;
+        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.broadcast(sandbox);
+        LOGGER.info("[worldbox] {} seq={}，发给了 {} 个玩家", action, state.lastResendSeq,
+                report == null ? 0 : report.players());
+    }
+
     private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,
                             int x, int y, int z, BlockState state) {
         if (!sandbox.setBlock(pos.set(x, y, z), state, SET_FLAGS)) {
