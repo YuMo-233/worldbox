@@ -74,6 +74,23 @@ public final class NameplateHover {
     }
 
     /**
+     * 靶子换算出来的鼠标位置（设备像素）；没有活着的靶子 / 靶子不在屏幕内时返回 {@code null}。
+     *
+     * <p>口径与 {@link NameplateRenderer#pointerDevice()} 完全一样：换算是「GUI 像素 × GUI 缩放」，
+     * 所以它和真鼠标走的是同一条命中判定，不是另一套坐标。</p>
+     */
+    public static int[] pointerDevice() {
+        Probe current = probe;
+        if (!probeActive() || current == null || current.deviceX() < 0 || current.deviceY() < 0) {
+            return null;
+        }
+        if (current.deviceX() >= current.screenWidth() || current.deviceY() >= current.screenHeight()) {
+            return null;
+        }
+        return new int[] {current.deviceX(), current.deviceY()};
+    }
+
+    /**
      * 给诊断 / 测试看的「镜头对着谁」列表（世界坐标 → 屏幕点）。
      *
      * <p>这里不猜：{@link NameplateRenderer} 每帧把画出来的牌报一遍，probe 靶子由场景脚本按
@@ -85,7 +102,8 @@ public final class NameplateHover {
             return List.of();
         }
         List<String> out = new ArrayList<>(1);
-        out.add(current.target() + " " + current.deviceX() + "," + current.deviceY());
+        out.add("[allylist] 靶子=" + current.target() + " 点=" + current.deviceX() + ","
+                + current.deviceY() + " 存活=" + probeActive());
         return out;
     }
 }

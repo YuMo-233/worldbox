@@ -1029,8 +1029,11 @@ public final class NameplateRenderer {
     /** 悬停判定半径的额外余量（设备像素）：手抖 1~2 像素不算离开。 */
     static final int HOVER_SLOP = 2;
 
-    /** 最近一次悬停命中的「+N」角标（诊断与被测数据都用它）。 */
+    /** 最近一次悬停命中的「+N」角标（诊断用）。 */
     private static String lastAllyHover = "";
+
+    /** 展开状态刚变过：诊断行不许等 5 秒节流，立刻把新状态打出来（判据要读到「展开=开」那一行）。 */
+    private static boolean allyListDirty = true;
 
     /**
      * 鼠标现在怼在哪一格的「+N」上、靶子是谁。两个 sources：
@@ -1063,7 +1066,10 @@ public final class NameplateRenderer {
         if (scale < 1.0) {
             scale = 1.0;
         }
-        return new int[] {(int) Math.round(mx), (int) Math.round(my)};
+        int[] real = new int[] {(int) Math.round(mx), (int) Math.round(my)};
+        // 云端人机没有真鼠标（Xvfb 下坐标恒在窗口外）：probe 投递的靶子优先，喂给同一条判定
+        int[] probed = NameplateHover.pointerDevice();
+        return NameplateHover.probeActive() && probed != null ? probed : real;
     }
 
     /**
@@ -1086,11 +1092,7 @@ public final class NameplateRenderer {
         Font font = minecraft().font;
         for (int i = 0; i < kept.size(); i++) {
             NameplateTextLayout.Entry entry = kept.get(i);
-            if (entry.allyCells().isEmpty()) {
-                continue;
-            }
-            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyCells());
-            if (block.overflow() <= 0) {
+            if (entry.allyTotal() <= NameplateLayout.MAX_ALLY_CELLS) {
                 continue;
             }
             NameplateTextLayout.Layout layout = NameplateTextLayout.layout(entry, guiScale,
@@ -1098,8 +1100,12 @@ public final class NameplateRenderer {
             if (layout == null) {
                 continue;
             }
-            NameplateTextLayout.SlotRect badge = layout.allies().badge();
-            if (!badge.present() || badge.cell() == null) {
+            int scale = Math.max(1, guiScale);
+            double u = Math.round(entry.width() * scale)
+                    / (double) Math.max(1, entry.plateWidthPixels());
+            NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(entry,
+                    entry.allyTotal(), u, scale);
+            if (!badge.present()) {
                 continue;
             }
             boolean hit = pointer[0] >= badge.x() - HOVER_SLOP
@@ -1144,8 +1150,47 @@ public final class NameplateRenderer {
     /**
      * 把本帧命中的那块牌的名单填进它要画的数据里（其余牌原样）。
      *
-     * <p>名单本身在这一步才算出来：它来自牌自己的盟友列表（{@link Plate#allyList()} 在
-     * {@code collect} 里就已经从 {@code polity.allyPolityIds()} 映射好了），这里只决定「展开不展开」。</p>
+     * <p>名单本身在 {@code collect} 里就已经从牌自己的盟友列表映射好了
+     * （{@link NameplateAllyList#of}），这里只决定「展开不展开」。</p>
+     */
+    public static List<NameplateTextLayout.Entry> withAllyListExpanded(List<NameplateTextLayout.Entry> overlay,
+            List<Integer> targets) {
+        if (overlay == null || overlay.isEmpty()) {
+            return overlay == null ? List.of() : overlay;
+        }
+        List<NameplateTextLayout.Entry> out = new ArrayList<>(overlay.size());
+        for (int i = 0; i < overlay.size(); i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            if (!targets.contains(i) || entry.allyListRows().isEmpty()) {
+                out.add(entry);
+                continue;
+            }
+            // 展开时块里多一格真的角标格（与 allyListBadge 推的 geometry 同源）：块几何要跟着变，
+            // 但不许再补一份「+N」数值 —— N 由 allyTotal 算，两处各算会差一格。
+            NameplateLayout.AllyBlock listed = NameplateLayout.allyBlock(entry.allyCells());
+            if (!listed.present() || listed.overflow() > 0) {
+                out.add(entry);
+                continue;
+            }
+            List<NameplateLayout.AllyCell> cells = new ArrayList<>(entry.allyCells());
+            NameplateLayout.AllyCell last = cells.get(cells.size() - 1);
+            cells.add(new NameplateLayout.AllyCell(last.kind(), last.uuid(), last.color(), false));
+            out.add(new NameplateTextLayout.Entry(entry.kind(), entry.name(), entry.population(),
+                    entry.troops(), entry.target(), entry.capital(), entry.color(),
+                    entry.plateWidthPixels(), entry.left(), entry.top(), entry.width(), entry.height(),
+                    entry.playerUuid(), cells, entry.vassalCells(), entry.alpha(),
+                    entry.allyListRows(), entry.allyListMore(), entry.allyListNameFontPx(),
+                    entry.allyTotal()));
+        }
+        return out;
+    }
+
+    /**
+     * 本帧鼠标怼在哪一格的「+N」上，以及要不要展开。
+     *
+     * <p>交互选的是<b>悬停</b>（不是点击）：名牌本来就跟着相机满屏飞，点击要先「选中再展开」两步、
+     * 还得跟点击选城抢同一个左键；悬停一问就走、鼠标一挪就收，最贴近「看看把谁折起来了」这个念头，
+     * 也不会在世界里留下任何状态（不必记「上一帧点开了谁」）。</p>
      */
     static List<NameplateTextLayout.Entry> expandAllyListIfHovered(List<NameplateTextLayout.Entry> overlay) {
         Minecraft minecraft = minecraft();
@@ -1154,11 +1199,12 @@ public final class NameplateRenderer {
         int screenHeight = minecraft.getWindow().getGuiScaledHeight() * guiScale;
         int[] pointer = pointerDevice();
         int hit = pickAllyBadge(pointer, guiScale, screenWidth, screenHeight, overlay);
-        List<Integer> hovered = pointer == null ? List.of() : List.of(hit);
-        List<NameplateTextLayout.Entry> next = NameplateOverlay.withAllyListExpanded(overlay, hovered,
-                pointer, guiScale, screenWidth, screenHeight, minecraft.font);
         lastAllyHover = hit >= 0 ? "开 #" + hit : "关";
-        return next;
+        if (hit < 0) {
+            return overlay;
+        }
+        allyListDirty = true;
+        return withAllyListExpanded(overlay, List.of(hit));
     }
 
     /**
@@ -1175,22 +1221,25 @@ public final class NameplateRenderer {
      */
     static void announceAllyList(List<NameplateTextLayout.Entry> overlay) {
         long now = System.nanoTime();
-        if (now - lastAllyListNanos < 5_000_000_000L) {
+        if (now - lastAllyListNanos < 5_000_000_000L && !allyListDirty) {
             return;
         }
         lastAllyListNanos = now;
+        allyListDirty = false;
         Minecraft minecraft = minecraft();
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
         int screenWidth = minecraft.getWindow().getGuiScaledWidth() * guiScale;
         int screenHeight = minecraft.getWindow().getGuiScaledHeight() * guiScale;
-        String body = allyListDiagLine(overlay, guiScale, screenWidth, screenHeight, minecraft.font,
-                lastAllyHover, hoverSource());
-        WorldBoxMod.LOGGER.info("{}", body);
+        WorldBoxMod.LOGGER.info("{}", allyListDiagLine(overlay, guiScale, screenWidth, screenHeight,
+                minecraft.font, hoverSource()));
+        if (NameplateHover.probeActive()) {
+            WorldBoxMod.LOGGER.debug("{}", NameplateHover.probeLog());
+        }
     }
 
     /** 见 {@link #announceAllyList} 的格式说明；单独抽出来是为了让判据的读法在代码里只有一处。 */
     static String allyListDiagLine(List<NameplateTextLayout.Entry> overlay, int guiScale,
-            int screenWidth, int screenHeight, Font font, String hover, String source) {
+            int screenWidth, int screenHeight, Font font, String source) {
         for (int i = 0; i < overlay.size(); i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
             if (entry.allyListLines() <= 0) {
@@ -1202,22 +1251,26 @@ public final class NameplateRenderer {
                 continue;
             }
             NameplateTextLayout.AllyListRects list = layout.allyList();
-            NameplateTextLayout.SlotRect badge = layout.allies().badge();
+            int scale = Math.max(1, guiScale);
+            double u = Math.round(entry.width() * scale)
+                    / (double) Math.max(1, entry.plateWidthPixels());
+            NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(entry,
+                    entry.allyTotal(), u, scale);
             return String.format(java.util.Locale.ROOT,
                     "[allylist] 展开=开 牌=#%d 角标=%d,%d,%d 行数=%d 首行=%s 末行=%s 行高=%d"
                             + " 首行y=%d 末行y=%d 名单=%s 盟友数=%d N=%d 还有=%d"
                             + " 名单矩形=%d,%d,%d,%d 屏=%dx%d 来源=%s",
                     i, badge.x(), badge.y(), badge.size(), list.rows(), entry.allyListRows().isEmpty()
-                            ? "" : entry.allyListRows().get(0).name(),
-                    entry.allyListRows().isEmpty() ? ""
+                            ? "-" : entry.allyListRows().get(0).name(),
+                    entry.allyListRows().isEmpty() ? "-"
                             : entry.allyListRows().get(entry.allyListRows().size() - 1).name(),
                     list.rowHeight(), list.firstRowY(), list.lastRowY(), namesOf(entry),
-                    entry.allyCount() + (entry.allyCount() > 0 ? -1 : 0), entry.allyCount() - 1,
+                    entry.allyTotal(), NameplateTextLayout.allyListCollapsed(entry.allyTotal()),
                     list.more(), list.x(), list.y(), list.width(), list.height(),
                     screenWidth, screenHeight, source);
         }
         return String.format(java.util.Locale.ROOT,
-                "[allylist] 展开=关 角标=- 行数=0 首行=- 末行=- 行高=0 首行y=- 末行y=- 名单=-"
+                "[allylist] 展开=关 牌=- 角标=- 行数=0 首行=- 末行=- 行高=0 首行y=- 末行y=- 名单=-"
                         + " 盟友数=- N=- 还有=0 名单矩形=- 屏=%dx%d 来源=%s",
                 screenWidth, screenHeight, source);
     }

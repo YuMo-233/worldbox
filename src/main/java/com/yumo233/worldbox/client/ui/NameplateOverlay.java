@@ -60,6 +60,12 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     private static final ResourceLocation ICON_CROWN = icon("crown");
     private static final ResourceLocation ICON_ARMY = icon("army");
 
+    /** 「+N」展开名单面板的配色（Item 220）：底板半透明近黑、描边近黑，字与「+N」同款白。 */
+    private static final int ALLY_LIST_BG = 0xE6101419;
+    private static final int ALLY_LIST_RIM = 0xFF0A0D12;
+    private static final int ALLY_LIST_TEXT = 0xFFFFFFFF;
+    private static final int ALLY_LIST_TITLE = 0xFFB8C4D4;
+
     /** 本帧要画的牌（世界层每帧在 AFTER_LEVEL 阶段发过来，GUI 层随后照着画）。 */
     private static List<Entry> entries = List.of();
 
@@ -102,9 +108,11 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
             return;
         }
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
+        int guiWidth = minecraft.getWindow().getGuiScaledWidth();
+        int guiHeight = minecraft.getWindow().getGuiScaledHeight();
         Font font = minecraft.font;
         for (Entry entry : entries) {
-            draw(graphics, font, entry, guiScale);
+            draw(graphics, font, entry, guiScale, guiWidth, guiHeight);
         }
     }
 
@@ -124,14 +132,16 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
      * 保留 alpha），不受 shader 色影响。所以顺序必须是「先 setColor 画图标 → flush → 复位成白 →
      * 再画文字」，否则文字会被再乘一次 alpha（0.25² = 0.06，等于看不见）。</p>
      */
-    private static void draw(GuiGraphics graphics, Font font, Entry entry, int guiScale) {
+    private static void draw(GuiGraphics graphics, Font font, Entry entry, int guiScale,
+            int guiWidth, int guiHeight) {
         // 四个字段量的都是「几个字体像素宽」，与渲染器算飘带宽度时喂的同一套数字
         FontMetrics metrics = new FontMetrics(
                 font.width(entry.name()),
                 font.width(Integer.toString(entry.population())),
                 font.width(Integer.toString(entry.troops())),
                 entry.target().isEmpty() ? 0 : font.width(entry.target()));
-        Layout layout = NameplateTextLayout.layout(entry, guiScale, metrics);
+        Layout layout = NameplateTextLayout.layout(entry, guiScale, metrics,
+                guiWidth * guiScale, guiHeight * guiScale);
         if (layout == null) {
             // 牌太小（贴脸）或贴图还没就绪：不画字，别糊成一团
             return;
@@ -202,8 +212,16 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         if (allies.present() && allies.overflow() > 0) {
             // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
             // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心。
-            drawBadge(graphics, font, layout, new Rect(allies.badge().x(), allies.badge().y(),
-                    allies.badge().size()), "+" + allies.overflow(), alpha);
+            // Item 220 起这块牌展开时块里已经带了一格真的角标格（见 NameplateRenderer#withAllyListExpanded），
+            // 角标格与「+N」由名单本身给出，不再依赖 overflow 那个数（两处各算会差一格）。
+            if (!layout.showsAllyList()) {
+                drawBadge(graphics, font, layout, new Rect(allies.badge().x(), allies.badge().y(),
+                        allies.badge().size()), "+" + allies.overflow(), alpha);
+            }
+        }
+        if (layout.showsAllyList()) {
+            // 展开：角标格写「+N」，下面弹一块名单面板（Item 220）
+            drawAllyList(graphics, font, entry, layout, guiScale);
         }
 
         VassalTierRects vassals = layout.vassals();
@@ -226,6 +244,79 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
                         new Rect(badge.x(), badge.y(), badge.size()), "+" + vassals.overflow(), alpha);
             }
         }
+    }
+
+    /**
+     * 「+N」展开出来的名单面板（Item 220）。
+     *
+     * <p>面板自己铺底、自己描边，所以它压在草地上也读得出来；每行左边一个小方块填该政体的
+     * 王国色（和盟友格里的纹章格同一个色），右边写名字 —— 「这几个就是被折起来的」一眼对得上。
+     * 被折叠的盟友比上限多时，末行写「还有 M 个」。</p>
+     *
+     * <p>面板的每一个数都来自 {@link NameplateTextLayout.Layout#allyList()}（与渲染器诊断行同一个函数），
+     * 所以判据按诊断行裁的那块矩形，就是这里画的那块矩形。</p>
+     */
+    private static void drawAllyList(GuiGraphics graphics, Font font, Entry entry,
+            Layout layout, int guiScale) {
+        NameplateTextLayout.AllyListRects list = layout.allyList();
+        if (list.height() <= 0) {
+            return;
+        }
+        int devPerFont = layout.rowDevicePerFontPixel();
+        // 面板底 + 一圈描边：底板半透明，下面的地形还能透出来一点，但字一定读得出
+        fillDev(graphics, list.x(), list.y(), list.width(), list.height(), ALLY_LIST_BG, guiScale);
+        fillDev(graphics, list.x(), list.y(), list.width(), 1, ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, list.x(), list.bottom() - 1, list.width(), 1, ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, list.x(), list.y(), 1, list.height(), ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, list.right() - 1, list.y(), 1, list.height(), ALLY_LIST_RIM, guiScale);
+
+        // 角标格里的「+N」：展开时块里已经带了一格角标格，同样在这里写白字
+        int scale = Math.max(1, guiScale);
+        double u = Math.round(entry.width() * scale) / (double) Math.max(1, entry.plateWidthPixels());
+        NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(entry, entry.allyTotal(), u, scale);
+        if (badge.present()) {
+            drawBadge(graphics, font, layout, new Rect(badge.x(), badge.y(), badge.size()),
+                    "+" + NameplateTextLayout.allyListCollapsed(entry.allyTotal()), layout.alpha());
+        }
+
+        // 标题：一眼看出这是「盟友」而不是别的名单
+        String title = "盟友 " + entry.allyTotal() + " 个，展开 "
+                + NameplateTextLayout.allyListCollapsed(entry.allyTotal()) + " 个";
+        drawText(graphics, font, font.plainSubstrByWidth(title,
+                        (list.width() - NameplateTextLayout.ALLY_LIST_PAD * 2) / Math.max(1, devPerFont)),
+                list.x() + NameplateTextLayout.ALLY_LIST_PAD, list.titleY(), ALLY_LIST_TITLE, devPerFont, guiScale);
+
+        int rowY = list.firstRowY();
+        for (NameplateAllyList.AllyEntry row : entry.allyListRows()) {
+            int textX = list.x() + NameplateTextLayout.ALLY_LIST_PAD;
+            // 行首的小色块：该政体的王国色（与它那一格纹章同色）
+            int chip = Math.max(2, (NameplateTextLayout.GLYPH_LINE_PX * devPerFont) / 2);
+            fillDev(graphics, textX, rowY + (NameplateTextLayout.GLYPH_LINE_PX * devPerFont - chip) / 2,
+                    chip, chip, 0xFF000000 | (row.color() & 0x00FFFFFF), guiScale);
+            drawText(graphics, font, row.name(), textX + chip + NameplateTextLayout.ALLY_LIST_PAD / 2,
+                    rowY, ALLY_LIST_TEXT, devPerFont, guiScale);
+            rowY += list.rowHeight();
+        }
+        if (list.more() > 0) {
+            drawText(graphics, font, "还有 " + list.more() + " 个",
+                    list.x() + NameplateTextLayout.ALLY_LIST_PAD, rowY, ALLY_LIST_TITLE, devPerFont, guiScale);
+        }
+    }
+
+    /**
+     * 设备像素矩形填充：GUI 层收的是 GUI 像素，这里统一按 GUI 缩放除回去（对齐到整数设备像素）。
+     *
+     * <p>不用 {@code GuiGraphics#fill} 的 {@code z} 参数：名牌整层在最底的 GUI 层里，按绘制顺序压
+     * 牌面即可，抬 z 反而会和 AUI 面板抢层级（item 175）。</p>
+     */
+    private static void fillDev(GuiGraphics graphics, int xDev, int yDev, int widthDev, int heightDev,
+            int argb, int guiScale) {
+        int scale = Math.max(1, guiScale);
+        int x = Math.round(xDev / (float) scale);
+        int y = Math.round(yDev / (float) scale);
+        int w = Math.max(1, Math.round(widthDev / (float) scale));
+        int h = Math.max(1, Math.round(heightDev / (float) scale));
+        graphics.fill(x, y, x + w, y + h, argb);
     }
 
     /** 一格纹章图案：图标比格子小 2 个设备像素，画在格心（免得压到外框上）。 */
