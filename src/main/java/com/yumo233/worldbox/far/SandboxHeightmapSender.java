@@ -8,6 +8,8 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -45,6 +47,7 @@ public final class SandboxHeightmapSender {
     /** 装饰层的工作数组：{@link #decorated} 与它们共用同一份数据，增量刷新就地改。 */
     private static short[] decoratedTops;
     private static byte[] decoratedColors;
+    private static byte[] decoratedOverrides;
 
     private SandboxHeightmapSender() {}
 
@@ -100,6 +103,7 @@ public final class SandboxHeightmapSender {
             decoratedVersion = -1L;
             decoratedTops = null;
             decoratedColors = null;
+            decoratedOverrides = null;
         }
     }
 
@@ -148,6 +152,7 @@ public final class SandboxHeightmapSender {
             decoratedVersion = -1L;
             decoratedTops = null;
             decoratedColors = null;
+            decoratedOverrides = null;
         }
     }
 
@@ -213,6 +218,7 @@ public final class SandboxHeightmapSender {
             int size = base.size();
             int seaLevel = base.seaLevel();
             int width = size;
+            byte[] overrides = new byte[base.cellCount()];
             for (int z = 0; z < size; z++) {
                 int row = z * width;
                 for (int x = 0; x < size; x++) {
@@ -223,20 +229,45 @@ public final class SandboxHeightmapSender {
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);
+                        overrides[index] = (byte) surfaceOverrideId(sandbox, x, base.topSolidAt(x, z), z);
                     } else {
                         topSolid[index] = (short) top;
                         colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                 TerrainPalette.patchNoise(x, z));
+                        overrides[index] = (byte) surfaceOverrideId(sandbox, x, top, z);
                     }
                 }
             }
             decoratedTops = topSolid;
             decoratedColors = colors;
-            decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors);
+            decoratedOverrides = overrides;
+            decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides);
             decoratedBase = base;
             decoratedVersion = version;
             return decorated;
         }
+    }
+
+    /**
+     * 这一列地表方块状态 → 远景覆盖 id（{@link VoxelSurfaceOverride}）。
+     *
+     * <p>Item 217 在方块层把受灾地表换成了 {@code coal_block}（焦黑）/ {@code sculk}（病斑）；
+     * 远景调色板不看方块，所以这里读一眼地表那一格的真方块，折成覆盖 id 随高度图下发，
+     * 远景取色时就能画出焦黑 / 病斑（Item 225）。其它方块（草 / 土 / 沙 / 石 / 雪 / 水）一律
+     * {@link VoxelSurfaceOverride#NONE}，走原调色板。</p>
+     */
+    static int surfaceOverrideId(ServerLevel sandbox, int x, int topSolidY, int z) {
+        if (topSolidY < -64 || topSolidY > 320) {
+            return VoxelSurfaceOverride.NONE;
+        }
+        BlockState state = sandbox.getBlockState(new net.minecraft.core.BlockPos(x, topSolidY, z));
+        if (state.is(Blocks.COAL_BLOCK)) {
+            return VoxelSurfaceOverride.COAL;
+        }
+        if (state.is(Blocks.SCULK)) {
+            return VoxelSurfaceOverride.BLIGHT;
+        }
+        return VoxelSurfaceOverride.NONE;
     }
 
     /**
@@ -268,7 +299,8 @@ public final class SandboxHeightmapSender {
             SandboxHeightmap base = decoratedBase;
             short[] tops = decoratedTops;
             byte[] colors = decoratedColors;
-            if (base == null || tops == null || colors == null) {
+            byte[] overrides = decoratedOverrides;
+            if (base == null || tops == null || colors == null || overrides == null) {
                 // 还没有装饰层（没人取过图）：直接走整图那一遍，反正只发生一次。
                 SandboxHeightmap star = cacheGet(SandboxParams.get().size(), SandboxParams.get().seaLevel(),
                         () -> SandboxHeightmapFactory.build(sandbox, SandboxParams.get().size(),
@@ -293,19 +325,21 @@ public final class SandboxHeightmapSender {
                         if (top < 0) {
                             tops[index] = (short) base.topSolidAt(x, z);
                             colors[index] = (byte) base.colorAt(x, z);
+                            overrides[index] = (byte) surfaceOverrideId(sandbox, x, base.topSolidAt(x, z), z);
                         } else {
                             tops[index] = (short) top;
                             colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                     TerrainPalette.patchNoise(x, z));
+                            overrides[index] = (byte) surfaceOverrideId(sandbox, x, top, z);
                         }
                     }
                     if (System.nanoTime() > deadlineNanos) {
-                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
+                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
                         return false;
                     }
                 }
             }
-            decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
+            decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
             return true;
         }
     }
@@ -321,25 +355,29 @@ public final class SandboxHeightmapSender {
         int seaLevel;
         short[] tops;
         byte[] colors;
+        byte[] overrides;
         synchronized (CACHE_LOCK) {
             SandboxHeightmap map = map(sandbox);
             size = map.size();
             seaLevel = map.seaLevel();
             tops = decoratedTops != null ? decoratedTops.clone() : null;
             colors = decoratedColors != null ? decoratedColors.clone() : null;
-            if (tops == null || colors == null) {
+            overrides = decoratedOverrides != null ? decoratedOverrides.clone() : null;
+            if (tops == null || colors == null || overrides == null) {
                 // 没有任何补丁（decorate 直接返回生成器图）：照样复制一份再压。
                 tops = new short[map.cellCount()];
                 colors = new byte[map.cellCount()];
+                overrides = new byte[map.cellCount()];
                 for (int z = 0; z < size; z++) {
                     for (int x = 0; x < size; x++) {
                         tops[z * size + x] = (short) map.topSolidAt(x, z);
                         colors[z * size + x] = (byte) map.colorAt(x, z);
+                        overrides[z * size + x] = (byte) map.overrideAt(x, z);
                     }
                 }
             }
         }
-        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors);
+        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
         long encodeStart = System.nanoTime();
         byte[] compressed = snapshot.encode();
         long encodeNanos = System.nanoTime() - encodeStart;

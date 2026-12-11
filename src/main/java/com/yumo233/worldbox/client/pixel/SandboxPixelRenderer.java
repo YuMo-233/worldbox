@@ -30,6 +30,7 @@ import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 
 /**
  * 沙盘远景层的像素风管线：<b>低分辨率离屏缓冲 → 最近邻放大 → 调色板量化 + 4x4 抖动</b>。
@@ -234,6 +235,10 @@ public final class SandboxPixelRenderer {
         }
         lastReadout = new Readout(band, viewHalfHeight, worldLocked, artWidth, artHeight,
                 pixelsPerCell, smooth, sprites);
+
+        // Item 225：远景/正交模式诊断行（判据靠它确认「这一帧确实是远景，不是拿近景帧冒充」）。
+        // 每 5 秒最多打一条，形如 [far-view] mode=ortho dist=<相机离海平面高度> band=<档> vhh=<正交视野半高>。
+        logFarView(minecraft, band, viewHalfHeight);
 
         RenderTarget target = ensureTarget(artWidth, artHeight);
         // 一格投影不足 1 个屏幕像素时改平滑采样（最远段）：再按最近邻画只会抖成噪点
@@ -497,6 +502,33 @@ public final class SandboxPixelRenderer {
             art.resize(width, height, Minecraft.ON_OSX);
         }
         return art;
+    }
+
+    /** 上一次打 {@code [far-view]} 诊断的墙钟毫秒（节流用）。 */
+    private static long lastFarViewLogMillis;
+
+    /**
+     * 远景/正交模式诊断行（Item 225）。每 5 秒最多一条，判据靠它断言「这一帧确实是远景」。
+     *
+     * <p>格式：{@code [far-view] mode=ortho dist=<d> band=<档> vhh=<正交视野半高>}。
+     * {@code mode} 取 {@link ViewState#orthoWeight()}：≥0.5 记 {@code ortho}（俯瞰/远景段），
+     * 否则 {@code persp}（近景段）。{@code dist} 是相机离海平面的高度（世界格），远景时很大。</p>
+     */
+    private static void logFarView(Minecraft minecraft, PixelBand.Band band, double viewHalfHeight) {
+        long now = System.currentTimeMillis();
+        if (now - lastFarViewLogMillis < 5000L) {
+            return;
+        }
+        lastFarViewLogMillis = now;
+        float orthoWeight = ViewState.get().orthoWeight();
+        String mode = orthoWeight >= 0.5f ? "ortho" : "persp";
+        double seaLevel = SandboxParams.get().seaLevel();
+        double cameraY = minecraft.player != null ? minecraft.player.getY() : 0.0d;
+        double dist = cameraY - seaLevel;
+        LOGGER.info("[worldbox] [far-view] mode={} dist={} band={} vhh={} orthoWeight={}",
+                mode, String.format(java.util.Locale.ROOT, "%.1f", dist), band.id(),
+                String.format(java.util.Locale.ROOT, "%.1f", viewHalfHeight),
+                String.format(java.util.Locale.ROOT, "%.2f", orthoWeight));
     }
 
     /** G19：窗口或缩放一变就打一行，形如 {@code sandbox art 341x192 from 1024x576 scale 3}。 */

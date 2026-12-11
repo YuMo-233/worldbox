@@ -243,6 +243,12 @@ public final class DisasterService {
         // 画面：受影响区域的地表成片换成焦黑料（Item 217）。放在 ignited 判空之后 ——
         // 一把没点着的火不该在画面上留下痕迹。
         DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
+        // Item 225：焦黑料换上去之后重发高度图，远景（沙盒俯视）才跟着变焦黑。
+        // 上面的 notifyExternalTerrainChange 只在「烧掉木头」时发；这里换的是地表料、不改高度，
+        // 但覆盖色变了，必须让客户端拿到新的覆盖 id。
+        if (paint.burnt() > 0) {
+            SculptService.notifyExternalTerrainChange(server, "火灾焦黑后重发高度图");
+        }
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
                         + "地表焦黑 %d 格（%s）",
@@ -548,6 +554,10 @@ public final class DisasterService {
         }
         // 画面：地表与植被层成片换成病斑 / 枯死（Item 217）
         DisasterVisuals.Result paint = paintPlague(sandbox, centerX, centerZ, radius);
+        // Item 225：病斑料换上去之后重发高度图，远景（沙盒俯视）才跟着变病色。
+        if (paint.blighted() > 0) {
+            SculptService.notifyExternalTerrainChange(server, "瘟疫病斑后重发高度图");
+        }
         String text = String.format(Locale.ROOT,
                 "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人），"
                         + "地表病斑 %d 格 / 植被枯死 %d 格",

@@ -177,6 +177,16 @@ public final class VoxelSurface {
         return map.colorAt(clamp(x), clamp(z)) & 0xFF;
     }
 
+    /**
+     * 这一格地表的覆盖 id（{@link VoxelSurfaceOverride}），取格原点方块。
+     *
+     * <p>跟 {@link #colorIndex} 同口径：细层/粗层都按格原点那一列的地表方块状态算。
+     * 没覆盖段（旧图）时恒 {@link VoxelSurfaceOverride#NONE}。</p>
+     */
+    public int overrideIndex(int x, int z) {
+        return map.overrideAt(clamp(x), clamp(z));
+    }
+
     /** 棋盘外或越界时夹回盘内。 */
     public int clamp(int v) {
         return Math.max(0, Math.min(size - 1, v));
