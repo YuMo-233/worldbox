@@ -1190,7 +1190,7 @@ public final class NameplateRenderer {
             // 展开时块里多一格真的角标格（与 allyListBadge 推的 geometry 同源）：块几何要跟着变，
             // 但不许再补一份「+N」数值 —— N 由 allyTotal 算，两处各算会差一格。
             NameplateLayout.AllyBlock listed = NameplateLayout.allyBlock(entry.allyCells());
-            if (!listed.present() || listed.overflow() > 0) {
+            if (!listed.present()) {
                 out.add(entry);
                 continue;
             }
