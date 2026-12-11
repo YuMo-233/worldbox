@@ -13,14 +13,19 @@
      不是「弹出了一块东西」，而是「弹出的是对的那几个人」。判据拿场景脚本落盘的
      盟友名单（同源读数）逐项对账。
   ⑤ **N 口径**：{@code N = 盟友数 − 5}，且与诊断行的「盟友数」对得上。
-  ⑥ **像素**：展开帧相对折叠帧，名单矩形区域 {@code changed_ratio ≥ 0.35}、{@code mean_abs ≥ 8.0}
-     （与 Item 188 / 216 同一套常量，**不放宽**）；
-  ⑦ **关闭**：关闭帧相对折叠帧，名单矩形区域接近 0（{@code changed_ratio ≤ 0.10}、
-     {@code mean_abs ≤ 3.0}）—— 证明关得掉，而且是「同一块矩形变回原样」，不是整屏变了。
-  ⑧ 证据图：名单区域裁图 1× + 2× 最近邻放大（只存盘，不回看）。
+  ⑥ **像素 ROI**：{@code ROI = 名单矩形 ∪ 角标矩形，各向外扩 8 像素}，面积须 > 2000。
+     不量整帧：名单矩形约 7.3k 像素、整帧 132.7 万，占比 0.55% —— 一个占整帧 0.55% 的弹层
+     无论怎么变都拉不动全帧平均差，拿整帧阈值量它必然假红（这不是产物不够明显）。
+  ⑦ **像素**（在 ROI 内比）：展开帧相对折叠帧 {@code changed_ratio ≥ 0.35}、{@code mean_abs ≥ 8.0}
+     （与 Item 188 / 216 同一套常量，**数字一个没放宽**，只把统计域从整帧换成 ROI）；
+     关闭帧相对折叠帧在 ROI 内接近 0（{@code changed_ratio ≤ 0.10}、{@code mean_abs ≤ 3.0}）
+     —— 证明关得掉，而且是「同一块矩形变回原样」。
+  ⑧ **ROI 之外必须几乎不动**（{@code changed_ratio ≤ 0.02}）：整帧统计精确减去 ROI 统计。
+     这条证明「只有弹层变了，机位没动、没别的东西在闪」，比全帧平均差更能说明问题。
+  ⑨ 证据图：名单区域裁图 1× + 2× 最近邻放大（只存盘，不回看）。
 
 **改前对照**：把同一份判据喂「改前产物」（只有 +N 角标、点不开）必须判红。改前产物没有
-`[allylist]` 诊断行（②③④⑤ 全红）、名单矩形区域在「展开帧」等于折叠帧（⑥ 红）。
+`[allylist]` 诊断行（②③④⑤ 全红）、ROI 内「展开帧」等于折叠帧（⑦ 红）。
 
 用法：
     python3 tools/item220_allylist_gate.py --tsv <diag.tsv> --shots <shots 目录> \
@@ -47,6 +52,13 @@ MAX_CLOSE_MEAN = 3.0
 MAX_ALLY_CELLS = 5
 # 名单至少要有这么多行（主人报数门槛：不是「弹出了一块东西」就算）
 MIN_LIST_ROWS = 2
+# 像素对比的测量域：名单矩形 ∪ 角标矩形，各向外扩 ROI_PAD。
+# 为什么不量整帧：名单矩形只有约 7.3k 像素，整帧 1536x864 是 132.7 万，占比 0.55%
+# —— 一个占整帧 0.55% 的弹层，无论怎么变都拉不动全帧平均差，拿整帧阈值量它必然假红。
+ROI_PAD = 8
+MIN_ROI_AREA = 2000
+# ROI 之外必须几乎不动：证明「只有弹层变了」，机位没动、没别的东西在闪。
+MAX_OUTSIDE_CHANGED = 0.02
 
 ZOOM = 2                  # 名单特写放大倍数（主人点名要 2 倍）
 
@@ -74,6 +86,7 @@ LIST_RECT_RE = re.compile(r"名单矩形=(-?\d+),(-?\d+),(-?\d+),(-?\d+)")
 LIST_SCREEN_RE = re.compile(r"屏=(\d+)x(\d+)")
 LIST_SRC_RE = re.compile(r"来源=(\S+)")
 LIST_MOUSE_RE = re.compile(r"鼠标=(-?\d+),(-?\d+)")
+LIST_BADGE_RE = re.compile(r"角标=(-?\d+),(-?\d+),(-?\d+)")
 
 
 def load_frames(tsv):
@@ -124,6 +137,56 @@ def crop_stats(a, b, rect):
         "changed_px": changed,
         "changed_ratio": round(changed / float(total), 4),
         "mean_abs": round(sum_abs / total, 3),
+        "sum_abs": sum_abs,
+    }
+
+
+def pad_union(rect, badge, pad, screen):
+    """名单矩形 ∪ 角标矩形，各向外扩 {@code pad}，再夹到屏幕内。
+
+    为什么要并上角标：角标本身就是变化的一部分（折叠态画「+N」，展开态画成名单的头一格），
+    只量名单矩形会把它漏在框外。
+    """
+    boxes = []
+    if rect:
+        x, y, w, h = rect
+        boxes.append((x, y, x + w, y + h))
+    if badge:
+        bx, by, bs = badge
+        boxes.append((bx, by, bx + bs, by + bs))
+    if not boxes:
+        return None
+    left = min(b[0] for b in boxes) - pad
+    top = min(b[1] for b in boxes) - pad
+    right = max(b[2] for b in boxes) + pad
+    bottom = max(b[3] for b in boxes) + pad
+    if screen:
+        left = max(0, left)
+        top = max(0, top)
+        right = min(screen[0], right)
+        bottom = min(screen[1], bottom)
+    if right <= left or bottom <= top:
+        return None
+    return (int(left), int(top), int(right - left), int(bottom - top))
+
+
+def outside_stats(full, roi):
+    """「ROI 之外」的差分：整帧统计减去 ROI 统计（精确相减，不是抽样）。
+
+    {@code crop_stats} 的差值是逐像素累加的，所以整帧减去 ROI 就等于 ROI 之外的合计。
+    """
+    if not full or not roi:
+        return None
+    total = full["pixels"] - roi["pixels"]
+    if total <= 0:
+        return None
+    changed = full["changed_px"] - roi["changed_px"]
+    sum_abs = full["sum_abs"] - roi["sum_abs"]
+    return {
+        "pixels": total,
+        "changed_px": changed,
+        "changed_ratio": round(changed / float(total), 4),
+        "mean_abs": round(sum_abs / total, 3),
     }
 
 
@@ -151,6 +214,7 @@ def parse_list_line(line):
     rect = LIST_RECT_RE.search(line)
     screen = LIST_SCREEN_RE.search(line)
     mouse = LIST_MOUSE_RE.search(line)
+    badge = LIST_BADGE_RE.search(line)
     names = text(LIST_NAMES_RE, "-")
     return {
         "expanded": opened,
@@ -170,6 +234,7 @@ def parse_list_line(line):
         "screen": (int(screen.group(1)), int(screen.group(2))) if screen else None,
         "source": text(LIST_SRC_RE, "-"),
         "mouse": (int(mouse.group(1)), int(mouse.group(2))) if mouse else None,
+        "badge": (int(badge.group(1)), int(badge.group(2)), int(badge.group(3))) if badge else None,
     }
 
 
@@ -416,13 +481,26 @@ def main():
             else:
                 ok("%s 鼠标=%d,%d" % ((role,) + parsed["mouse"]), "mouse")
 
-    # ⑥⑦ 像素：名单矩形区域
+    # ⑥⑦ 像素：ROI（名单矩形 ∪ 角标矩形，外扩 ROI_PAD）内对比，阈值原样
     rect = opened["rect"] if opened else None
-    if rect is None:
+    roi = pad_union(rect, opened["badge"] if opened else None, ROI_PAD,
+                    opened["screen"] if opened else None)
+    if roi is None or roi[2] * roi[3] < MIN_ROI_AREA:
         # 改前产物根本没有名单矩形：判据自己从「展开帧相对折叠帧哪里变了」找不出来，
         # 于是明确记一条红 —— 没有名单矩形就没有「名单区域」，像素这条不能凭空放过。
-        bad("没有名单矩形，像素差分（展开 vs 折叠、关闭 vs 折叠）判不了", "pixel")
+        bad("算不出像素 ROI（名单矩形=%s 角标=%s），像素差分判不了"
+            % (rect, (opened or {}).get("badge")), "pixel")
     else:
+        out["roi"] = {"x": roi[0], "y": roi[1], "w": roi[2], "h": roi[3],
+                      "area": roi[2] * roi[3], "screen": opened["screen"]}
+        info("像素ROI=%d,%d,%d,%d（名单矩形 ∪ 角标，外扩 %d 像素）面积 %d"
+             % (roi[0], roi[1], roi[2], roi[3], ROI_PAD, roi[2] * roi[3]))
+        if opened["screen"]:
+            frame_area = opened["screen"][0] * opened["screen"][1]
+            info("ROI占比=%.2f%%（%d / %d）"
+                 % (100.0 * roi[2] * roi[3] / frame_area, roi[2] * roi[3], frame_area))
+        ok("像素 ROI 面积 %d > %d" % (roi[2] * roi[3], MIN_ROI_AREA), "roi")
+
         try:
             open_img = load_rgb(shots / ("%s-on.png" % tags["open"]))
             folds_img = load_rgb(shots / ("%s-on.png" % tags["folds"]))
@@ -431,26 +509,36 @@ def main():
             bad("读截图失败：%s" % exc, "pixel")
             open_img = folds_img = closed_img = None
         if open_img is not None:
-            grow = crop_stats(open_img, folds_img, rect)
+            grow = crop_stats(open_img, folds_img, roi)
             out["open_vs_folds"] = grow
             if grow and grow["changed_ratio"] >= MIN_CHANGED and grow["mean_abs"] >= MIN_MEAN_ABS:
-                ok("展开 vs 折叠：名单矩形 changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
+                ok("展开 vs 折叠（ROI 内）：changed_ratio %.4f（≥%.2f）mean_abs %.2f（≥%.1f）"
                    % (grow["changed_ratio"], MIN_CHANGED, grow["mean_abs"], MIN_MEAN_ABS), "pixel")
             else:
-                bad("展开 vs 折叠：名单矩形差分不够 %s（要 ≥%.2f / ≥%.1f）—— 名单没画出来"
+                bad("展开 vs 折叠（ROI 内）：差分不够 %s（要 ≥%.2f / ≥%.1f）—— 名单没画出来"
                     % (grow, MIN_CHANGED, MIN_MEAN_ABS), "pixel")
-            shrink = crop_stats(closed_img, folds_img, rect)
+            shrink = crop_stats(closed_img, folds_img, roi)
             out["closed_vs_folds"] = shrink
             if shrink and shrink["changed_ratio"] <= MAX_CLOSE_CHANGED and shrink["mean_abs"] <= MAX_CLOSE_MEAN:
-                ok("关闭 vs 折叠：名单矩形 changed_ratio %.4f mean_abs %.2f（≤%.2f / ≤%.1f）—— 关得掉"
+                ok("关闭 vs 折叠（ROI 内）：changed_ratio %.4f mean_abs %.2f（≤%.2f / ≤%.1f）—— 关得掉"
                    % (shrink["changed_ratio"], shrink["mean_abs"], MAX_CLOSE_CHANGED, MAX_CLOSE_MEAN), "pixel")
             else:
-                bad("关闭 vs 折叠：名单矩形差分没回到 0 %s（要 ≤%.2f / ≤%.1f）—— 关不掉或残留"
+                bad("关闭 vs 折叠（ROI 内）：差分没回到 0 %s（要 ≤%.2f / ≤%.1f）—— 关不掉或残留"
                     % (shrink, MAX_CLOSE_CHANGED, MAX_CLOSE_MEAN), "pixel")
+            # ROI 之外几乎不动：证明只有弹层变了
+            full = crop_stats(open_img, folds_img, (0, 0, open_img.width, open_img.height))
+            rest = outside_stats(full, grow)
+            out["outside_roi"] = rest
+            if rest and rest["changed_ratio"] <= MAX_OUTSIDE_CHANGED:
+                ok("ROI 之外几乎不动：changed_ratio %.4f（≤%.2f）mean_abs %.3f —— 只有弹层变了"
+                   % (rest["changed_ratio"], MAX_OUTSIDE_CHANGED, rest["mean_abs"]), "pixel")
+            else:
+                bad("ROI 之外也在变 %s（要 changed_ratio ≤%.2f）—— 机位动了或有别的东西在闪"
+                    % (rest, MAX_OUTSIDE_CHANGED), "pixel")
             # 连拍噪声（折叠帧自己两张）：给上面两个数一个可信度基线
             try:
                 folds_dup = load_rgb(shots / ("%s-dup.png" % tags["folds"]))
-                dup = crop_stats(folds_img, folds_dup, rect)
+                dup = crop_stats(folds_img, folds_dup, roi)
                 out["folds_vs_dup"] = dup
                 if dup and dup["changed_ratio"] <= MAX_DUP_CHANGED and dup["mean_abs"] <= MAX_DUP_MEAN:
                     ok("连拍噪声基线低：changed_ratio %.4f mean_abs %.2f（≤%.2f / ≤%.1f）"
@@ -460,8 +548,9 @@ def main():
             except Exception as exc:
                 info("折叠帧连拍没读到（%s），噪声基线跳过" % exc)
             # ⑧ 证据图：名单特写（只存盘，不回看）
+            crop_box = rect if rect else roi
             try:
-                out["evidence"] = evidence_shot(open_img, rect, shots, tags["open"])
+                out["evidence"] = evidence_shot(open_img, crop_box, shots, tags["open"])
                 ev = out["evidence"]
                 info("[crop] 名单特写 %d,%d %dx%d → %s / %s"
                      % (ev["box"][0], ev["box"][1], ev["box"][2] - ev["box"][0],
@@ -482,7 +571,9 @@ def main():
         "③可见性（末行y>0、末行y+行高≤屏高、名单矩形在屏内）": not by_key.get("visible"),
         "④名单内容（列出的就是被折叠的那几个盟友）": not by_key.get("content"),
         "⑤鼠标（三帧 来源=probe；折叠/关闭 鼠标=-1,-1，展开帧真怼角标）": not by_key.get("mouse"),
-        "⑥像素（展开 vs 折叠 changed_ratio≥0.35 / mean_abs≥8.0）": not by_key.get("pixel"),
+        "⑥像素ROI（面积> %d）" % MIN_ROI_AREA: not by_key.get("roi"),
+        "⑦像素（ROI 内 展开 vs 折叠 changed_ratio≥0.35 / mean_abs≥8.0）": not by_key.get("pixel"),
+        "⑧ROI 之外几乎不动（changed_ratio ≤%.2f）" % MAX_OUTSIDE_CHANGED: not by_key.get("pixel"),
     }
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()), flush=True)
     out["checks"] = flags
