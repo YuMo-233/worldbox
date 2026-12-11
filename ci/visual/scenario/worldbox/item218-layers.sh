@@ -129,36 +129,38 @@ srv '/worldbox sim polity new 丁国'
 sleep 2
 log_lines 'sim polity new' | tail -2 | sed 's/^/    /'
 
-# 采样用的四方形：找一块「离开局三城都远」的空地，四个政体各建一座城（人口 200 → 3 级城，
-# 疆域半径 90；两两相距 220 > 2×90，四块疆域互不重叠，采样框不会串色）。
-CENTER=$(awk -v board="$BOARD" -v existing_file="$OUT/city-pos-origin.txt" '
-    BEGIN {
-        n = 0;
-        while ((getline line < existing_file) > 0) {
-            split(line, f, " ");
-            if (f[1] != "" && f[2] != "") { n++; ex[n] = f[1]; ez[n] = f[2] }
-        }
-        close(existing_file);
-        best = -1; bx = board / 2; bz = board / 2;
-        for (gx = 200; gx <= board - 200; gx += 64) {
-            for (gz = 200; gz <= board - 200; gz += 64) {
-                mind = 1e9;
-                for (i = 1; i <= n; i++) {
-                    dx = gx - ex[i]; dz = gz - ez[i];
-                    d = sqrt(dx * dx + dz * dz);
-                    if (d < mind) mind = d;
-                }
-                # 四座新城离中心 156 格（斜对角），要求离已有城 ≥ 260 才不会撞 settleMinDistance
-                if (mind > best) { best = mind; bx = gx; bz = gz }
+# 方阵中心：必须在棋盘**中部**，不能贴近边缘 —— 像素艺术层在棋盘边缘会把视野裁掉一半，
+# 靠近北缘时那一对疆域会几乎整块被裁到画面外（实测只剩 400 来像素，判据判红）。
+# 依次试几个中部候选点，取第一个离开局城够远的。
+clearance_at() {   # $1=x $2=z → 打到最近开局城的距离（没有开局城时给 9999）
+    awk -v cx="$1" -v cz="$2" -v f="$OUT/city-pos-origin.txt" '
+        BEGIN {
+            mind = 9999;
+            while ((getline line < f) > 0) {
+                split(line, a, " ");
+                if (a[1] == "") continue;
+                dx = cx - a[1]; dz = cz - a[2];
+                d = sqrt(dx * dx + dz * dz);
+                if (d < mind) mind = d;
             }
-        }
-        printf "%d %d %d", bx, bz, best;
-    }')
-set -- $CENTER
-CX=$1; CZ=$2; CLEAR=$3
-echo "== 采样一排中心 ($CX,$CZ)，离最近的开局城 $CLEAR 格 =="
-if [ "${CLEAR:-0}" -lt 300 ]; then
-    echo "  【警告】空地不够大（$CLEAR < 300），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
+            close(f);
+            printf "%d", mind;
+        }'
+}
+CX=""; CZ=""; CLEAR=0
+for cand in "286,696" "320,704" "250,650" "700,700" "750,250" "512,700" "200,300"; do
+    tx="${cand%%,*}"; tz="${cand#*,}"
+    tc=$(clearance_at "$tx" "$tz")
+    echo "  候选中心 ($tx,$tz)：离开局城 $tc 格"
+    if [ "$tc" -ge 150 ]; then CX=$tx; CZ=$tz; CLEAR=$tc; break; fi
+done
+if [ -z "$CX" ]; then
+    CX="${BOARD_HALF:-512}"; CZ=$((BOARD / 2)); CLEAR=0
+    echo "  【警告】没有候选点够开阔，退回棋盘中心 ($CX,$CZ)" >&2
+fi
+echo "== 采样方阵中心 ($CX,$CZ)，离最近的开局城 $CLEAR 格 =="
+if [ "${CLEAR:-0}" -lt 150 ]; then
+    echo "  【警告】空地不够大（$CLEAR < 150），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
 fi
 
 # 四座城摆成方阵（边长 220）：A、B 在北（联盟那一对），C、D 在南（交战那一对）。
