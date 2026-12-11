@@ -52,6 +52,10 @@ ARMY_TEXT_START = 38.0    # 军牌文字起点（军旗 24..36 之后）
 LEADER_GAP = TEXT_START - (AVATAR_X + AVATAR_SIZE)   # 带城主格的块右沿 → 下一个东西 = 2
 CROWN_TOL = 2             # 王冠角标贴城主格右上角的容差（设备像素）
 
+VASSAL_BAR_PIXELS = 4     # NameplateLayout.VASSAL_BAR_PIXELS：附庸格那条白边的宽度（牌面像素）
+VASSAL_BAR_MIN_DIFF = 30.0  # 附庸边条与格内王国色的平均通道差下限（0~255 归一后的绝对值均值）
+VASSAL_BAR_TOL = 2        # 边条宽度的设备像素容差
+
 MIN_CHANGED = 0.35        # 与 item188_ally_band.py 同值，不放宽
 MIN_MEAN_ABS = 8.0
 MAX_DUP_CHANGED = 0.10
@@ -79,27 +83,64 @@ BLOCK_RE = re.compile(r"盟友块\s+([^，]*)")
 SLOTS_RE = re.compile(r"盟友格位\s+([^，]*)")
 ANCHOR_RE = re.compile(r"锚点头像\s+([^，]*)")
 CROWN_RE = re.compile(r"王冠角标\s+([^，]*)")
+CELLKIND_RE = re.compile(r"盟友格样\s+([^，]*)")
+POLCOLOR_RE = re.compile(r"王国色\s+([^，]*)")
 
 
 # ---------------------------------------------------------------- 几何（独立反算）
-def block_geometry(ally_count, leader):
+def parse_cell_kinds(line):
+    """`盟友格样 #0=领:0,友:0,纹:ff00ff00,附:ff0000ff` → {#i: [(type, argb), ...]}。"""
+    out = {}
+    for body in seg(CELLKIND_RE, line).split():
+        m = re.match(r"#(\d+)=(.*)$", body)
+        if not m:
+            continue
+        cells = []
+        ok = True
+        for item in m.group(2).split(","):
+            parts = item.split(":")
+            if len(parts) != 2:
+                ok = False
+                break
+            try:
+                argb = int(parts[1], 16)
+            except ValueError:
+                ok = False
+                break
+            cells.append((parts[0], argb))
+        if ok and cells:
+            out[m.group(1)] = cells
+    return out
+
+
+def parse_polity_colors(line):
+    """`王国色 #0=ff00ff00 #1=ffff0000` → {#i: argb}。"""
+    out = {}
+    for body in seg(POLCOLOR_RE, line).split():
+        m = re.match(r"#(\d+)=([0-9a-fA-F]{1,8})$", body)
+        if m:
+            out[m.group(1)] = int(m.group(2), 16)
+    return out
+
+
+def block_geometry(ally_count, leader, vassals=0):
     """照口径独立反算块几何。
 
-    返回 (rows, cols, cell, block_w, block_h, cells, overflow, leader_cells)：
-    {m = 城主格 + 画出来的盟友格 + 「+N」角标格}，{cell = min(18, 36 / max(rows, cols))}。
+    返回 (rows, cols, cell, block_w, block_h, ally_cells, overflow, leader_cells, total_slots)：
+    {m = 城主格 + 盟友格（含 AI）+ 附庸格 + 「+N」角标格}，{cell = min(18, 36 / max(rows, cols))}。
     """
-    count = max(0, ally_count)
-    cells = min(count, MAX_ALLY_CELLS)
-    overflow = count - MAX_ALLY_CELLS if count > MAX_ALLY_CELLS else 0
+    total = max(0, ally_count) + max(0, vassals)
+    cells = min(total, MAX_ALLY_CELLS)
+    overflow = total - MAX_ALLY_CELLS if total > MAX_ALLY_CELLS else 0
     ldr = 1 if leader else 0
     badge = 1 if overflow > 0 else 0
     slots = ldr + cells + badge
     if slots <= 0:
-        return 0, 0, 0, 0, 0, 0, 0, 0
+        return 0, 0, 0, 0, 0, 0, 0, 0, 0
     cols = int(math.ceil(math.sqrt(slots)))
     rows = int(math.ceil(slots / float(cols)))
     cell = min(ALLY_CELL_BASE, ALLY_BLOCK_BOX // max(rows, cols))
-    return rows, cols, cell, cols * cell, rows * cell, cells, overflow, ldr
+    return rows, cols, cell, cols * cell, rows * cell, cells, overflow, ldr, slots
 
 
 def block_start(kind_mark, leader):
@@ -206,6 +247,28 @@ def load_rgb(path):
     from PIL import Image
     with Image.open(path) as im:
         return im.convert("RGB")
+
+
+def region_mean(img, x, y, w, h):
+    """一块矩形区域的平均 RGB（越界自动夹到图内）；面积 0 返回 None。"""
+    x0 = max(0, int(x)); y0 = max(0, int(y))
+    x1 = min(img.width, int(x + w)); y1 = min(img.height, int(y + h))
+    if x1 <= x0 or y1 <= y0:
+        return None
+    px = img.crop((x0, y0, x1, y1)).getdata()
+    n = 0
+    r = g = b = 0
+    for c in px:
+        r += c[0]; g += c[1]; b += c[2]
+        n += 1
+    return (r / float(n), g / float(n), b / float(n)) if n else None
+
+
+def mean_channel_diff(a, b):
+    """两个平均色的平均通道差（0~255）。"""
+    if a is None or b is None:
+        return None
+    return sum(abs(a[i] - b[i]) for i in range(3)) / 3.0
 
 
 def crop_stats(a, b, rect):
@@ -333,7 +396,7 @@ def main():
     fails = []
     fails_by = {}
     notes = []
-    measured = {"anchor": 0, "crown": 0, "pixel": 0}
+    measured = {"anchor": 0, "crown": 0, "ai": 0, "pixel": 0}
 
     def ok(msg, key="其它"):
         passes.append(msg)
@@ -388,20 +451,23 @@ def main():
                 % (ally_name, cam_a.groups() if cam_a else None, cam_b.groups() if cam_b else None), "frames")
 
         solo_rects = parse_rects(solo_line)
+        solo_rects = parse_rects(solo_line)
         ally_rects = parse_rects(ally_line)
         ally_counts = parse_counts(ally_line)
         ally_blocks = parse_blocks(ally_line)
         ally_slots = parse_slots(ally_line)
         ally_anchors = parse_anchors(ally_line)
         ally_crowns = parse_crowns(ally_line)
+        ally_kinds = parse_cell_kinds(ally_line)
+        ally_polcolors = parse_polity_colors(ally_line)
 
-        # ② 挑目标牌：盟友数等于期望的那块。多块并列时（盟友是互相的 ⇒ 双方牌都出同样的格数）
-        # 取**屏幕中心最近**的那块 —— 机位就是对着这座城市拍的，它必然在画面正中；
-        # 只认「唯一」会在「两块牌都 n=1」这种合法的对称结盟上假红。
+        # ② 挑目标牌：块格数（盟友格读数 = 块里要画的格数）等于期望的那块。
+        # 多块并列时（结成同盟是互相的 ⇒ 双方牌都出同样的格数）取**屏幕中心最近**的那块 ——
+        # 机位就是对着这座城市拍的，它必然在画面正中；只认「唯一」会在合法对称结盟上假红。
         hits = [i for i in ally_counts if ally_counts[i] == expect_n and i in ally_rects]
-        info("[%s] 本帧盟友格数读数：%s（期望 %d 的有 %d 块）" % (ally_name, ally_counts, expect_n, len(hits)))
+        info("[%s] 本帧块格数读数：%s（期望 %d 的有 %d 块）" % (ally_name, ally_counts, expect_n, len(hits)))
         if not hits:
-            bad("[%s] 没有任何一块牌的盟友数 = %d（本帧读数 %s）" % (ally_name, expect_n, ally_counts), "target")
+            bad("[%s] 没有任何一块牌的块格数 = %d（本帧读数 %s）" % (ally_name, expect_n, ally_counts), "target")
             continue
         screen_w = screen_h = 0
         try:
@@ -422,14 +488,33 @@ def main():
         plate_xywh = (plate[1], plate[2], plate[3], plate[4])
         pair_out["plate"] = list(plate_xywh)
         pair_out["target"] = target
-        ok("[%s] 目标牌 #%s 盟友数 = %d，牌面 %d,%d %dx%d"
+        ok("[%s] 目标牌 #%s 块格数 = %d，牌面 %d,%d %dx%d"
            % ((ally_name, target, expect_n) + plate_xywh), "target")
 
-        # 块几何：渲染器报的六个数 vs 独立反算。
-        # v4 口径：块 = 城主格 + 盟友格，m = 1 + 画出来的盟友数（首都/军牌）或 = 盟友数（普通城）。
-        leader = (plate[0] == "军") or plate[5]
+        # 格类型读数：判据靠它证明 AI 盟友没被过滤、附庸格带边条
+        kinds = ally_kinds.get(target)
+        if not kinds:
+            bad("[%s] 诊断行没有「盟友格样 #%s=领:0,友:0,纹:…,附:…」读数" % (ally_name, target), "kinds")
+            kinds = []
+        pair_out["kinds"] = [[k, "%08x" % c] for k, c in kinds]
+        own_color = ally_polcolors.get(target)
+        pair_out["own_color"] = None if own_color is None else "%08x" % own_color
+
+        # 由格样反推：第 0 格是不是城主格、一共几个附庸格
+        leader = bool(kinds) and kinds[0][0] in ("领", "纹") and ((plate[0] == "军") or plate[5])
+        vassals = sum(1 for k, _c in kinds if k == "附")
+        if kinds:
+            leader = kinds[0][0] in ("领", "纹") and ((plate[0] == "军") or plate[5])
         pair_out["leader"] = leader
-        rows, cols, cell, block_w, block_h, cells, overflow, ldr = block_geometry(expect_n, leader)
+        pair_out["vassals"] = vassals
+
+        # 块几何：渲染器报的六个数 vs 独立反算。
+        # v4 口径：块 = 城主格 + 盟友格（含 AI）+ 附庸格，m = 城主格 + 盟友 + 附庸（超过 5 格补「+N」）。
+        ally_cell_count = max(0, len(kinds) - (1 if leader else 0) - vassals) if kinds else max(0, expect_n - (1 if leader else 0))
+        if not kinds:
+            ally_cell_count = max(0, expect_n - (1 if leader else 0))
+        rows, cols, cell, block_w, block_h, cells, overflow, ldr, total_slots = block_geometry(
+            ally_cell_count, leader, vassals)
         reported = ally_blocks.get(target)
         if not reported:
             bad("[%s] 诊断行没有「盟友块 #%s=行,列,格边长,块宽,块高,起点」读数" % (ally_name, target), "geom")
@@ -437,7 +522,7 @@ def main():
             want = (rows, cols, cell, block_w, block_h)
             if tuple(reported[:5]) == want:
                 ok("[%s] 块几何 %s = 反算值（%d 格 → %dx%d，边长 %d，块 %dx%d）"
-                   % ((ally_name, list(reported[:5]), ldr + cells + (1 if overflow else 0),
+                   % ((ally_name, list(reported[:5]), total_slots,
                        rows, cols, cell, block_w, block_h)), "geom")
             else:
                 bad("[%s] 块几何读数 %s ≠ 反算值 %s"
@@ -571,7 +656,50 @@ def main():
         elif anchor:
             info("[%s] 这块牌不是首都，没有王冠角标" % ally_name)
 
-        # ⑦ 牌宽增量：带城主格 = 块宽 − 18（原地顶替头像），普通城 = 块宽 + 空档 4
+        # ⑦ 格类型（主人 2026-12-11 拍板）：AI 纹章格被画出来 / 用该王国的王国色 / 附庸格带边条
+        ai_cells = [(slot, c) for slot, (k, c) in enumerate(kinds) if k == "纹"]
+        vassal_slots = [slot for slot, (k, _c) in enumerate(kinds) if k == "附"]
+        leader_slot_index = 0 if (kinds and kinds[0][0] in ("领", "纹") and leader) else -1
+
+        if ai_cells:
+            measured["ai"] += 1
+            ok("[%s] AI 纹章格 %d 个（没被 playerUuid 过滤掉：%s）"
+               % (ally_name, len(ai_cells),
+                  ",".join("格%d" % s for s, _c in ai_cells)))
+        else:
+            bad("[%s] 块里没有 AI 纹章格（格样 %s）——AI 盟友被过滤掉了" % (ally_name, kinds), "kinds")
+
+        if own_color is None:
+            bad("[%s] 诊断行没有「王国色 #%s=…」读数，量不了纹章格的颜色 provenance"
+                % (ally_name, target), "kinds")
+        else:
+            color_ok = True
+            for slot, argb in ai_cells + [(s, kinds[s][1]) for s in vassal_slots]:
+                if argb == 0:
+                    bad("[%s] 第 %d 格是纹章格但没有王国色（argb=0）" % (ally_name, slot), "kinds")
+                    color_ok = False
+                    continue
+                is_own_leader = slot == leader_slot_index
+                if is_own_leader:
+                    if argb != own_color:
+                        bad("[%s] 城主纹章格用的是 %08x，不是本王国色 %08x"
+                            % (ally_name, argb, own_color), "kinds")
+                        color_ok = False
+                elif argb == own_color:
+                    bad("[%s] 第 %d 格纹章格用了本牌的王国色 %08x（应是盟友 / 附庸自己的颜色）"
+                        % (ally_name, slot, own_color), "kinds")
+                    color_ok = False
+            if color_ok:
+                ok("[%s] 纹章格都用各自王国的王国色（盟友 / 附庸 ≠ 本牌 %08x，城主格 == 本牌）"
+                   % (ally_name, own_color))
+
+        if vassal_slots:
+            ok("[%s] 附庸格 %d 个（格样里是「附」，与普通盟友格区分）"
+               % (ally_name, len(vassal_slots)))
+        else:
+            info("[%s] 这块牌没有附庸格（本对帧不验边条）" % ally_name)
+
+        # ⑧ 牌宽增量：带城主格 = 块宽 − 18（原地顶替头像），普通城 = 块宽 + 空档 4
         solo_rect = None
         solo_center = (plate_xywh[0] + plate_xywh[2] / 2.0, plate_xywh[1] + plate_xywh[3] / 2.0)
         best = None
@@ -605,7 +733,7 @@ def main():
             if plate_xywh[3] != solo_rect[4]:
                 info("[%s] 牌高 %d → %d（飘带高度应恒定 20 牌面像素）" % (ally_name, solo_rect[4], plate_xywh[3]))
 
-            # ⑧ 像素：凸出定位按行数分档（1 行不量、≥2 行量上下对称凸出）+ 格矩形差分 + 连拍噪声
+            # ⑨ 像素：凸出定位按行数分档 + 附庸边条色差 + 格矩形差分 + 连拍噪声
             try:
                 ally_img = load_rgb(shots / (ally_name + "-on.png"))
                 solo_img = load_rgb(shots / (solo_name + "-on.png"))
@@ -613,6 +741,25 @@ def main():
                 bad("[%s] 读截图失败：%s" % (ally_name, exc), "pixel")
                 ally_img = solo_img = None
             if ally_img is not None:
+                # 附庸边条（主人拍板：附庸格 = 纹章格 + 一条边条）：像素上量「边条 vs 格内」的色差。
+                # 边条贴格子左沿，宽 VASSAL_BAR_PIXELS 牌面像素；对照组是同一块牌里的普通盟友格（无条）。
+                if vassal_slots and slots:
+                    bar_dev = max(1, int(round(VASSAL_BAR_PIXELS * u)))
+                    for slot in vassal_slots:
+                        if slot >= len(slots):
+                            continue
+                        sx, sy, ssz = slots[slot]
+                        bar = region_mean(ally_img, sx, sy, bar_dev, ssz)
+                        inner = region_mean(ally_img, sx + bar_dev + 1, sy, ssz - bar_dev - 1, ssz)
+                        diff = mean_channel_diff(bar, inner)
+                        pair_out.setdefault("vassal_bar", []).append(None if diff is None else round(diff, 2))
+                        if diff is not None and diff >= VASSAL_BAR_MIN_DIFF:
+                            ok("[%s] 附庸格第 %d 格带边条：左沿 %.1f 牌面像素宽的白条与格内色差 %.1f（≥%.1f）"
+                               % (ally_name, slot, VASSAL_BAR_PIXELS, diff, VASSAL_BAR_MIN_DIFF))
+                        else:
+                            bad("[%s] 附庸格第 %d 格看不到边条：边条 vs 格内色差 %s（要 ≥%.1f）"
+                                % (ally_name, slot, "量不到" if diff is None else "%.2f" % diff,
+                                   VASSAL_BAR_MIN_DIFF), "kinds")
                 if rows <= 1:
                     info("[%s] 块只有 1 行（高 %d ≤ 牌高 %d），嵌在飘带里不凸出，本档不量凸出"
                          % (ally_name, block_h, PLATE_H))
@@ -700,8 +847,9 @@ def main():
         "⑤城主格边长==队友格边长、且就是块的第 0 格": not fails_by.get("anchor"),
         "⑥王冠角标落在城主格右上角": not fails_by.get("crown"),
         "⑦牌宽增量对得上（城主格 / 普通城两套口径）": not fails_by.get("width"),
-        "⑧像素凸出定位（≥2 行才量，画面上量出来）": not fails_by.get("protrude"),
-        "⑨格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
+        "⑧格类型三条（AI 纹章格 / 王国色 / 附庸格）": not fails_by.get("kinds"),
+        "⑨像素凸出定位（≥2 行才量，画面上量出来）": not fails_by.get("protrude"),
+        "⑩格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
     }
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
     out["checks"] = flags

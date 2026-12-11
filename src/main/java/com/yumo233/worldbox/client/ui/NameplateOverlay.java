@@ -204,7 +204,8 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
             // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
             // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心——白字 + 原版投影，
             // 块又凸出飘带、底色可能是草地或地形，白字最稳。
-            Rect badge = allies.badge();
+            NameplateTextLayout.SlotRect badgeSlot = allies.badge();
+            Rect badge = new Rect(badgeSlot.x(), badgeSlot.y(), badgeSlot.size());
             String text = "+" + allies.overflow();
             int devPerFont = layout.rowDevicePerFontPixel();
             int textWidth = font.width(text) * devPerFont;
