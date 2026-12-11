@@ -281,11 +281,11 @@ else
 fi
 
 echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
-D_IDS=$(line_of "D 段 LRU 顺序：" | sed -n 's/.*顺序：\(.*\)（.*/\1/p')
+D_IDS=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
 if printf '%s' "$D_IDS" | grep -q '^disaster\.fire'; then
   ok "G519 刚用过的放火排在第一位（$D_IDS）"
 else
-  bad "G519 第一位不是刚用过的放火（$D_IDS）"
+  bad "G519 第一位不是刚用过的放火（${D_IDS:-空}）"
 fi
 
 echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"
