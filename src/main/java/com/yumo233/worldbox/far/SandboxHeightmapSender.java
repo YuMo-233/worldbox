@@ -302,8 +302,17 @@ public final class SandboxHeightmapSender {
      * @return true = 这一批矩形都算完了
      */
     public static boolean refreshColumns(ServerLevel sandbox, List<int[]> rects, long deadlineNanos) {
+        return refreshColumnsReported(sandbox, rects, deadlineNanos).done();
+    }
+
+    /**
+     * 同 {@link #refreshColumns}，多回一份读数：本批碰了多少列、其中焦黑 / 病斑各多少列。
+     *
+     * <p>读数只统计本批矩形里的列（不是全图），所以它同时是一条「这次只刷了一小块」的证据。</p>
+     */
+    public static Refresh refreshColumnsReported(ServerLevel sandbox, List<int[]> rects, long deadlineNanos) {
         if (rects == null || rects.isEmpty()) {
-            return true;
+            return Refresh.NONE;
         }
         ColumnOverride sculpt = columnOverride;
         ColumnPlate city = cityPlate;
@@ -318,7 +327,7 @@ public final class SandboxHeightmapSender {
                         () -> SandboxHeightmapFactory.build(sandbox, SandboxParams.get().size(),
                                 SandboxParams.get().seaLevel()));
                 decorate(sandbox, star);
-                return true;
+                return new Refresh(true, star.cellCount(), 0, 0);
             }
             int size = base.size();
             int seaLevel = base.seaLevel();
@@ -347,12 +356,13 @@ public final class SandboxHeightmapSender {
                     }
                     if (System.nanoTime() > deadlineNanos) {
                         decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
-                        return false;
+                        return new Refresh(false, 0, 0, 0);
                     }
                 }
             }
+            int[] counted = countOverrides(overrides, rects, size);
             decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
-            return true;
+            return new Refresh(true, counted[0], counted[1], counted[2]);
         }
     }
 
@@ -425,6 +435,42 @@ public final class SandboxHeightmapSender {
         return new SendReport(prepared.size(), prepared.seaLevel(), prepared.rawBytes(),
                 prepared.compressed().length, prepared.partCount(), prepared.transferId(),
                 players.size(), 0L, prepared.encodeNanos());
+    }
+
+    /**
+     * 数一遍本批矩形里的覆盖色：{列数, 焦黑列, 病斑列}。
+     *
+     * <p>只读数组，不碰世界，代价是矩形面积次数组访问。</p>
+     */
+    private static int[] countOverrides(byte[] overrides, List<int[]> rects, int size) {
+        int columns = 0;
+        int coal = 0;
+        int blight = 0;
+        for (int[] rect : rects) {
+            int minX = Math.max(0, rect[0]);
+            int minZ = Math.max(0, rect[1]);
+            int maxX = Math.min(size - 1, rect[2]);
+            int maxZ = Math.min(size - 1, rect[3]);
+            for (int z = minZ; z <= maxZ; z++) {
+                int row = z * size;
+                for (int x = minX; x <= maxX; x++) {
+                    columns++;
+                    byte id = overrides[row + x];
+                    if (id == VoxelSurfaceOverride.COAL) {
+                        coal++;
+                    } else if (id == VoxelSurfaceOverride.BLIGHT) {
+                        blight++;
+                    }
+                }
+            }
+        }
+        return new int[] {columns, coal, blight};
+    }
+
+    /** 一次增量刷新的读数：算完没有、本批碰了多少列、其中焦黑 / 病斑各多少列。 */
+    public record Refresh(boolean done, int columns, int coal, int blight) {
+        /** 没活干（矩形为空）。 */
+        public static final Refresh NONE = new Refresh(true, 0, 0, 0);
     }
 
     /** 后台压好的高度图（{@link #prepare} 的产物）。 */

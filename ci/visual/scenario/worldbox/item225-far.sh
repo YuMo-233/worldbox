@@ -131,6 +131,16 @@ settle_at() {  # settle_at <城X> <城Z>
     sleep 5
 }
 
+# 把「此刻日志写到第几行 + 本地时刻」落成一份小记，紧跟在截图之前调。
+# 判据里没法用文件 mtime（云端产物拷回来就成新的了），也跨不了两本日志的时钟；
+# 但同一本 client.log 的行号是单调的，用它就能证明「某条刷新日志发生在截图之前、又在放灾之后」。
+shot_timeline() {  # shot_timeline <标签>
+    local tag=$1 lines
+    lines=$(wc -l <"$LOG" 2>/dev/null) || lines=0
+    printf 'lines=%s time=%s\n' "$lines" "$(date +%H:%M:%S)" >"$OUT/shot-$tag.txt"
+}
+
+
 # 灾害圆心夹到盘内（同 217：setup three 有两座城落在角上，半径 40 的圆盘会有四分之一落到盘外）。
 BOARD=1024
 clamp_center() {  # clamp_center <中心> <半径> → 夹进 [半径+4, 边长-半径-4]
@@ -167,6 +177,7 @@ disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度
         srv "/worldbox disaster at $x $z $kind $radius"
         sleep 6
     fi
+    shot_timeline "$tag"
     shot_valid "${tag}-after.png"
     sleep 8
     shot_valid "${tag}-after-dup.png"
