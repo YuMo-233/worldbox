@@ -31,6 +31,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -251,8 +252,8 @@ public final class DisasterService {
             }
         }
         if (fuel > 0) {
-            // 烧掉的木料让地表矮了一格：高度图得重发
-            SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
+            // 烧掉的木料让地表矮了一格：远景装饰层跟着刷（只刷这一片，不整图重算）
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         }
         GameSavedData.get(server).markDisastersDirty();
         if (ignited == 0) {
@@ -263,11 +264,10 @@ public final class DisasterService {
         // 画面：受影响区域的地表成片换成焦黑料（Item 217）。放在 ignited 判空之后 ——
         // 一把没点着的火不该在画面上留下痕迹。
         DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
-        // Item 225：焦黑料换上去之后重发高度图，远景（沙盒俯视）才跟着变焦黑。
-        // 上面的 notifyExternalTerrainChange 只在「烧掉木头」时发；这里换的是地表料、不改高度，
-        // 但覆盖色变了，必须让客户端拿到新的覆盖 id。
+        // Item 225：焦黑料换上去之后刷远景装饰层，远景（沙盒俯视）才跟着变焦黑。
+        // 这里换的是地表料、不改高度，但覆盖色变了，必须让客户端拿到新的覆盖 id。
         if (paint.burnt() > 0) {
-            SculptService.notifyExternalTerrainChange(server, "火灾焦黑后重发高度图");
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         }
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
@@ -411,13 +411,11 @@ public final class DisasterService {
                 changed = true;
                 SculptService.recordColumnOverride(server, pos.getX(), pos.getZ(),
                         Math.max(GodTools.minSurfaceY(), topSolid(sandbox, pos.getX(), pos.getZ())));
+                OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
             }
         }
         if (!burntOut.isEmpty() || !pending.isEmpty()) {
             GameSavedData.get(server).markDisastersDirty();
-        }
-        if (changed) {
-            SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
         }
         if (cells.isEmpty()) {
             // 这一场火烧完了：清掉「烧过的地方」标记，下次点还能着
@@ -574,9 +572,9 @@ public final class DisasterService {
         }
         // 画面：地表与植被层成片换成病斑 / 枯死（Item 217）
         DisasterVisuals.Result paint = paintPlague(sandbox, centerX, centerZ, radius);
-        // Item 225：病斑料换上去之后重发高度图，远景（沙盒俯视）才跟着变病色。
+        // Item 225：病斑料换上去之后刷远景装饰层，远景（沙盒俯视）才跟着变病色。
         if (paint.blighted() > 0) {
-            SculptService.notifyExternalTerrainChange(server, "瘟疫病斑后重发高度图");
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         }
         String text = String.format(Locale.ROOT,
                 "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人），"
@@ -820,12 +818,12 @@ public final class DisasterService {
             }
             blocks += applyQuakeColumn(server, sandbox, column[0], column[1], column[2], column[3]);
             columns++;
+            OverlayRefreshQueue.markColumns(column[0], column[1]);
             if (System.nanoTime() >= deadline) {
                 break;
             }
         }
         if (queue.pending.isEmpty()) {
-            SculptService.notifyExternalTerrainChange(server, "地震后重发高度图");
             CityBuilder.invalidateTerrain(server);
             LOGGER.info("[worldbox] quake done: 共 {} 列，建筑层下一 tick 重算", queue.applied + columns);
             queue.applied = 0;
@@ -892,11 +890,14 @@ public final class DisasterService {
         if (queue != null && !queue.pending.isEmpty()) {
             drainQuake(server, sandbox, queue);
         }
+        // 本 tick 改过的地表列，按节拍增量刷远景装饰层（只碰变过的矩形，不整图重算）
+        OverlayRefreshQueue.tick(sandbox);
     }
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         QUAKES.remove(event.getServer());
+        OverlayRefreshQueue.reset();
     }
 
     // ---------------------------------------------------------------- 读数入口（指令 / GameTest）

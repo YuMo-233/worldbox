@@ -80,7 +80,7 @@ judge() {
 }
 
 # ---------------------------------------------------------------- 零、远景模式 + 采样区
-echo "== 0/5 远景模式与采样区：读 [disaster-region] 行 ==" | tee -a "$OUT"
+echo "== 0/6 远景模式与采样区：读 [disaster-region] 行 ==" | tee -a "$OUT"
 FIRE_REGION=$(region_of fire)
 FIRE_BOX=$(printf '%s\n' "$FIRE_REGION" | sed -n 's/^BOX=//p')
 FIRE_MODE=$(printf '%s\n' "$FIRE_REGION" | sed -n 's/^MODE=//p')
@@ -108,27 +108,27 @@ check_region "瘟疫-远景模式" "$PLAGUE_BOX" "$PLAGUE_MODE"
 
 # 兼容：老场景没设 disaster-region 时（不该发生），受灾区框为空 → judge 会判红。
 echo >>"$OUT"
-echo "== 1/5 噪声基线：每组灾前两帧（同状态连拍，整幅） ==" | tee -a "$OUT"
+echo "== 1/6 噪声基线：每组灾前两帧（同状态连拍，整幅） ==" | tee -a "$OUT"
 judge "火-基线"   "01-fire-before.png"   "01-fire-before-dup.png"   "0,0,100,100" --expect-control
 judge "瘟疫-基线" "02-plague-before.png" "02-plague-before-dup.png" "0,0,100,100" --expect-control
 
 echo >>"$OUT"
-echo "== 2/5 受灾区：灾前 → 灾后（火 / 瘟疫各一组，采样区=程序投影的 screen_rect） ==" | tee -a "$OUT"
+echo "== 2/6 受灾区：灾前 → 灾后（火 / 瘟疫各一组，采样区=程序投影的 screen_rect） ==" | tee -a "$OUT"
 judge "火-受灾区"   "01-fire-before.png"   "01-fire-after.png"   "$FIRE_BOX"   --expect-affected
 judge "瘟疫-受灾区" "02-plague-before.png" "02-plague-after.png" "$PLAGUE_BOX" --expect-affected
 
 echo >>"$OUT"
-echo "== 3/5 局部对照：同一对帧里画面左上角的未受灾地面 ==" | tee -a "$OUT"
+echo "== 3/6 局部对照：同一对帧里画面左上角的未受灾地面 ==" | tee -a "$OUT"
 judge "火-左缘"   "01-fire-before.png"   "01-fire-after.png"   "$CONTROL_BOX" --expect-control
 judge "瘟疫-左缘" "02-plague-before.png" "02-plague-after.png" "$CONTROL_BOX" --expect-control
 
 echo >>"$OUT"
-echo "== 4/5 时间对照：不放灾，只等同样长的时间与加载 ==" | tee -a "$OUT"
+echo "== 4/6 时间对照：不放灾，只等同样长的时间与加载 ==" | tee -a "$OUT"
 judge "时间对照" "04-control-before.png" "04-control-after.png" "$CONTROL_BOX" --expect-control
 
 # ---------------------------------------------------------------- 五、改写读数（读日志，不读像素）
 echo >>"$OUT"
-echo "== 5/5 改写读数（读服务端回执，不读像素） ==" | tee -a "$OUT"
+echo "== 5/6 改写读数（读服务端回执，不读像素） ==" | tee -a "$OUT"
 
 MIN_BURNT_CELLS=1000
 MIN_BLIGHT_CELLS=1000
@@ -152,6 +152,60 @@ reading() {
 reading "火-焦黑格"   '地表焦黑 [0-9]+ 格'  "$MIN_BURNT_CELLS"
 reading "瘟疫-病斑格" '地表病斑 [0-9]+ 格'  "$MIN_BLIGHT_CELLS"
 reading "瘟疫-枯死格" '植被枯死 [0-9]+ 格'  0
+
+# ---------------------------------------------------------------- 六、刷新时序（证明「站在沙盘里实时看到」）
+echo >>"$OUT"
+echo "== 6/6 刷新时序：远景装饰层重算行必须落在「放灾之后、截图之前」，且期间没重新进沙盘 ==" | tee -a "$OUT"
+
+# 依据：同一本 client.log 的行号单调递增。场景在每张 -after.png 之前把「此刻日志写到第几行」落进
+# shot-<tag>.txt；这里要求存在一条 [far-override] 装饰层重算行，其行号 > 放灾命令那行、<= 截图行号，
+# 且读数对得上（火看 COAL>0，瘟疫看 BLIGHT>0）。这样才能排除「刷新发生在放灾之前」与「截图之后才刷」
+# 两种假绿；同时断言这段窗口里没有第二条 worldbox enter（即没靠退出重进把画面「刷」出来）。
+shot_lines() {  # shot_lines <tag> → 截图那一刻日志已写到第几行
+    sed -n 's/^lines=//p' "$SHOTS/shot-$1.txt" 2>/dev/null | head -1
+}
+line_no_of() {  # line_no_of <正则> → 日志里第一条匹配的行号（1 起）
+    grep -anE -- "$1" "$LOG" 2>/dev/null | head -1 | cut -d: -f1
+}
+order_check() {  # order_check <标签> <放灾正则> <刷新正则> <截图tag>
+    local label="$1" fire_re="$2" refresh_re="$3" tag="$4"
+    local fire_line shot_line refresh_hit reenter
+    fire_line=$(line_no_of "$fire_re")
+    shot_line=$(shot_lines "$tag")
+    if [ -z "$fire_line" ]; then
+        echo "label=$label 放灾行=缺（日志里没有「$fire_re」） verdict=FAIL" >>"$OUT"
+        code=1
+        return 0
+    fi
+    if [ -z "$shot_line" ]; then
+        echo "label=$label 截图行号=缺（缺 shot-$tag.txt） verdict=FAIL" >>"$OUT"
+        code=1
+        return 0
+    fi
+    refresh_hit=$(awk -v a="$fire_line" -v b="$shot_line" -v re="$refresh_re" \
+        'NR>a && NR<=b && $0 ~ re {print NR; exit}' "$LOG" 2>/dev/null)
+    reenter=$(awk -v a="$fire_line" -v b="$shot_line" \
+        'NR>a && NR<=b && /worldbox enter/ {print NR; exit}' "$LOG" 2>/dev/null)
+    if [ -z "$refresh_hit" ]; then
+        echo "label=$label 放灾行=$fire_line 截图行=$shot_line 刷新行=缺" >>"$OUT"
+        echo "  → 放灾到截图之间没有一条匹配「$refresh_re」的装饰层重算行 verdict=FAIL" >>"$OUT"
+        code=1
+        return 0
+    fi
+    if [ -n "$reenter" ]; then
+        echo "label=$label 放灾行=$fire_line 截图行=$shot_line 刷新行=$refresh_hit" >>"$OUT"
+        echo "  → 窗口内第 $reenter 行又进了一次沙盘（worldbox enter），不能证明是实时刷新 verdict=FAIL" >>"$OUT"
+        code=1
+        return 0
+    fi
+    echo "label=$label 放灾行=$fire_line 刷新行=$refresh_hit 截图行=$shot_line" >>"$OUT"
+    echo "  → 刷新发生在放灾之后、截图之前，且未重新进沙盘 verdict=PASS" >>"$OUT"
+}
+
+order_check "火-刷新时序" '\[worldbox\] disaster fire:' \
+    '装饰层重算：COAL=[1-9][0-9]* 列' "01-fire"
+order_check "瘟疫-刷新时序" '\[worldbox\] disaster plague:' \
+    '装饰层重算：COAL=[0-9]+ 列，BLIGHT=[1-9][0-9]* 列' "02-plague"
 
 # ---------------------------------------------------------------- 汇总
 verdict=RED
