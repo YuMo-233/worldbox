@@ -54,16 +54,32 @@ class NameplateTextLayoutTest {
 
     /** 一块带装饰的牌（item 188）：首都 / 军牌戴头、同盟拼图、淡出 alpha 一起喂进去。 */
     private static Entry decorated(int kind, String name, int population, String target, boolean capital,
-            int color, String playerUuid, java.util.List<String> allyUuids, float alpha) {
+            int color, String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells, float alpha) {
         FontMetrics metrics = new FontMetrics(name.length() * 9, digits(population) * 9, 0,
                 target.isEmpty() ? 0 : target.length() * 9);
-        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, allyUuids.size(),
-                capital || kind == NameplateRenderer.KIND_ARMY);
+        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, allyCells);
         return new Entry(kind, name, population, target.isEmpty() ? 0 : 480, target, capital, color, plateWidth,
                 0.0, 0.0,
                 plateWidth * NameplateLayout.SCREEN_SCALE / 2,
                 NameplateTextLayout.PLATE_H * NameplateLayout.SCREEN_SCALE / 2,
-                playerUuid, allyUuids, alpha);
+                playerUuid, allyCells, alpha);
+    }
+
+    /**
+     * 便捷口径：{@code allyUuids} 全是<b>有皮肤的玩家盟友</b>，城主格按 {@code capital}/军牌自动加。
+     * 旧用例都用这个两段式，AI 纹章格 / 附庸格另走 {@link #cellsOfVassal} 那类显式构造。
+     */
+    private static Entry decorated(int kind, String name, int population, String target, boolean capital,
+            int color, String playerUuid, java.util.List<String> allyUuids, float alpha) {
+        boolean leader = capital || kind == NameplateRenderer.KIND_ARMY;
+        java.util.List<NameplateLayout.AllyCell> cells = new java.util.ArrayList<>();
+        if (leader) {
+            cells.add(NameplateLayout.AllyCell.leader(playerUuid, KINGDOM));
+        }
+        for (String uuid : allyUuids) {
+            cells.add(NameplateLayout.AllyCell.ally(uuid, KINGDOM));
+        }
+        return decorated(kind, name, population, target, capital, color, playerUuid, cells, alpha);
     }
 
     /** 把同盟成员凑成 n 个各不相同的假 UUID（拼图只数个数，不查皮肤，随便填）。 */
@@ -258,7 +274,7 @@ class NameplateTextLayoutTest {
         assertEquals(4, block.slots().size(), "城主格 + 3 个盟友格");
 
         // 每格都是等大方形（王冠、盟友头、城主头同一边长）
-        for (NameplateTextLayout.Rect slot : block.slots()) {
+        for (NameplateTextLayout.SlotRect slot : block.slots()) {
             assertEquals(block.cellSize(), slot.size(), "每格边长必须相同（等大方形）");
         }
 
@@ -288,7 +304,7 @@ class NameplateTextLayoutTest {
         for (int row = 0; row < block.rows(); row++) {
             int minX = Integer.MAX_VALUE;
             int maxX = Integer.MIN_VALUE;
-            for (NameplateTextLayout.Rect slot : block.slots()) {
+            for (NameplateTextLayout.SlotRect slot : block.slots()) {
                 if (slot.y() != block.y() + row * block.cellSize()) {
                     continue;
                 }
@@ -333,9 +349,9 @@ class NameplateTextLayoutTest {
             NameplateTextLayout.AllyBlockRects block = layout.allies();
             assertTrue(block.present(), "城主格恒在，块必画");
             double u = layout.width() / (double) layout.plateWidthPixels();
-            assertEquals(NameplateTextLayout.px(NameplateLayout.allyBlock(allies, true).cellSize(), u),
+            assertEquals(NameplateTextLayout.px(NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(allies, true)).cellSize(), u),
                     block.cellSize(), allies + " 个盟友时格边长 = 口径算出的值");
-            for (NameplateTextLayout.Rect slot : block.slots()) {
+            for (NameplateTextLayout.SlotRect slot : block.slots()) {
                 assertEquals(block.cellSize(), slot.size(), allies + " 个盟友时每格等大");
             }
             // 城主格边长也等于队友格边长（同一格）
@@ -455,31 +471,31 @@ class NameplateTextLayoutTest {
         int gap = NameplateLayout.ALLY_BLOCK_TEXT_GAP;
 
         // 带城主格（首都）：1 格 18 时块正好顶替头像，牌面宽一点不动
-        assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 0, true),
+        assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(0, true)),
                 "0 盟友时一格 18 顶替头像，牌面宽与无块版完全一致");
         // 1 盟友 = 2 格 36：块比头像宽 18，文字整体右移 18
         assertEquals(plain + 36 - NameplateLayout.AVATAR_SIZE_PIXELS,
-                NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 1, true),
+                NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(1, true)),
                 "1 盟友 + 城主 = 2 格 36：增量 = 块宽 − 18");
         // 3 盟友 = 4 格 36：同样宽
         assertEquals(plain + 36 - NameplateLayout.AVATAR_SIZE_PIXELS,
-                NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 3, true),
+                NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(3, true)),
                 "3 盟友 + 城主 = 4 格 36：增量不变");
 
         // 普通城（没有城主格）：块排在 24 之后，增量 = 块宽 + 空档 4（v3 口径不变）
-        assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 0, false),
+        assertEquals(plain, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(0, false)),
                 "普通城 0 盟友不加宽");
-        assertEquals(plain + 18 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 1, false),
+        assertEquals(plain + 18 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(1, false)),
                 "普通城 1 个盟友：18 宽的块 + 空档 4");
-        assertEquals(plain + 36 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 3, false),
+        assertEquals(plain + 36 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(3, false)),
                 "普通城 3 个盟友：36 宽的块 + 空档 4");
-        assertEquals(plain + 36 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, 6, false),
+        assertEquals(plain + 36 + gap, NameplateTextLayout.bannerWidth(metrics, NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(6, false)),
                 "再多也只是多一格角标，块宽封顶在 36");
 
-        assertEquals(18, NameplateTextLayout.allyBlockPixels(0, true), "0 盟友时块就是一格 18");
-        assertEquals(36, NameplateTextLayout.allyBlockPixels(1, true), "1 盟友 + 城主 = 36 宽");
-        assertEquals(18, NameplateTextLayout.allyBlockPixels(1, false), "普通城 1 个盟友只有一格 18");
-        assertEquals(36, NameplateTextLayout.allyBlockPixels(3, false));
+        assertEquals(18, NameplateTextLayout.allyBlockPixels(NameplateTextLayout.cellsOf(0, true)), "0 盟友时块就是一格 18");
+        assertEquals(36, NameplateTextLayout.allyBlockPixels(NameplateTextLayout.cellsOf(1, true)), "1 盟友 + 城主 = 36 宽");
+        assertEquals(18, NameplateTextLayout.allyBlockPixels(NameplateTextLayout.cellsOf(1, false)), "普通城 1 个盟友只有一格 18");
+        assertEquals(36, NameplateTextLayout.allyBlockPixels(NameplateTextLayout.cellsOf(3, false)));
     }
 
     /** 文字起点随块右移；没有盟友时仍 == textStart（逐像素一致）。 */
@@ -487,20 +503,20 @@ class NameplateTextLayoutTest {
     void textStartShiftsByBlockWidth() {
         float base = NameplateTextLayout.textStart(NameplateRenderer.KIND_CITY);
         float armyBase = NameplateTextLayout.textStart(NameplateRenderer.KIND_ARMY);
-        assertEquals(base, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 0, true), 1.0E-6,
+        assertEquals(base, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(0, true)), 1.0E-6,
                 "0 盟友时文字仍在左端装饰之后（24）");
-        assertEquals(base, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 0, false), 1.0E-6,
+        assertEquals(base, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(0, false)), 1.0E-6,
                 "普通城 0 盟友文字在 24");
         // 带城主格：文字 = 块起点 4 + 块宽 + 空档 2
         assertEquals(4F + 36F + 2F,
-                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 1, true), 1.0E-6);
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(1, true)), 1.0E-6);
         assertEquals(4F + 18F + 2F,
-                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 0, true), 1.0E-6);
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(0, true)), 1.0E-6);
         // 普通城：文字 = 24 + 块宽 + 空档 4
         assertEquals(base + 18 + NameplateLayout.ALLY_BLOCK_TEXT_GAP,
-                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, 1, false), 1.0E-6);
+                NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_CITY, NameplateTextLayout.cellsOf(1, false)), 1.0E-6);
         // 军牌：块（顶替头像，从 4 起）→ 军旗 → 文字；0 盟友时整条链回到 38
-        assertEquals(armyBase, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_ARMY, 0, true), 1.0E-6,
+        assertEquals(armyBase, NameplateTextLayout.textStartAfterBlock(NameplateRenderer.KIND_ARMY, NameplateTextLayout.cellsOf(0, true)), 1.0E-6,
                 "军牌 0 盟友时文字仍在 38（与无块版一致）");
         assertEquals(4F + 18F + 2F, NameplateTextLayout.armyFlagX(0, true), 1.0E-6,
                 "军旗仍在 24（头像右沿 + 2）");
@@ -546,8 +562,7 @@ class NameplateTextLayoutTest {
     /** 溢出：城主 + 6 个成员 → 1 格城主 + 5 个头 + 一格「+N」，角标格与头像格同高、接在块尾。 */
     @Test
     void allyBlockOverflowBadgeIsLastCell() {
-        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(6), 1.0F);
-        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(6), 1.0F);        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
 
         assertNotNull(layout);
         NameplateTextLayout.AllyBlockRects block = layout.allies();
@@ -556,7 +571,7 @@ class NameplateTextLayoutTest {
         assertEquals(1, block.overflow(), "6 - 5 = 1 个没画");
         assertEquals(7, block.slots().size(), "1 格城主 + 5 个头 + 1 个角标格");
 
-        NameplateTextLayout.Rect badge = block.badge();
+        NameplateTextLayout.SlotRect badge = block.badge();
         assertTrue(badge.present(), "有溢出就必须有角标格");
         assertEquals(block.cellSize(), badge.size(), "角标格与头像格同高同宽");
         assertEquals(block.slot(block.slots().size() - 1), badge, "角标就是最后填的那一格（块尾）");
@@ -609,11 +624,73 @@ class NameplateTextLayoutTest {
     void legacyConstructorDefaultsToPlainPlate() {
         Entry plain = city(2, "青石城", 285, KINGDOM);
         assertEquals("", plain.playerUuid());
-        assertTrue(plain.allyUuids().isEmpty());
+        assertTrue(plain.allyCells().isEmpty());
         assertEquals(1.0F, plain.alpha(), 1.0E-6);
         Layout layout = NameplateTextLayout.layout(plain, 2, fm("青石城", 285));
         assertNotNull(layout);
         assertFalse(layout.avatar().present());
         assertEquals(KINGDOM, layout.textColor());
+    }
+
+    // ------------------------------------------------- AI 盟友纹章格 / 附庸格（主人 2026-12-11）
+
+    /** AI 盟友格在落地结果里带它自己的王国色，判据才能拿这个颜色去对账。 */
+    @Test
+    void aiAllyCellCarriesKingdomColor() {
+        int aiColor = 0xFF20C040;
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", java.util.List.of(
+                NameplateLayout.AllyCell.ally("", aiColor)), 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        assertNotNull(layout);
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+        assertEquals(2, block.slots().size(), "城主格 + AI 盟友格 = 2 格");
+        NameplateLayout.AllyCell aiSpec = block.slot(1).cell();
+        assertNotNull(aiSpec);
+        assertEquals(NameplateLayout.AllyCell.AI, aiSpec.kind(), "AI 盟友是纹章格");
+        assertEquals(aiColor, aiSpec.color(), "格上带着它的王国色");
+        assertTrue(aiSpec.crest());
+        assertEquals(block.slot(0).size(), block.slot(1).size(), "AI 格与城主格等大");
+    }
+
+    /** 附庸格：落地结果里带边条标记与王国色，跟普通盟友格能区分开。 */
+    @Test
+    void vassalCellCarriesBarAndColor() {
+        int vassalColor = 0xFF4060FF;
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "",
+                java.util.List.of(NameplateLayout.AllyCell.vassal(vassalColor)), 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        assertNotNull(layout);
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+        assertEquals(2, block.slots().size(), "城主格 + 附庸格 = 2 格");
+        NameplateLayout.AllyCell spec = block.slot(1).cell();
+        assertNotNull(spec);
+        assertEquals(NameplateLayout.AllyCell.VASSAL, spec.kind(), "附庸是独立类型");
+        assertTrue(spec.vassalCell(), "附庸格带边条");
+        assertEquals(vassalColor, spec.color());
+        assertTrue(spec.crest());
+    }
+
+    /** 城主 + 1 玩家盟友 + 1 AI 盟友 + 1 附庸 = 4 格 → 2×2，四种格类型都在。 */
+    @Test
+    void mixedCellsKeepFourfoldSymmetry() {
+        java.util.List<NameplateLayout.AllyCell> cells = java.util.List.of(
+                NameplateLayout.AllyCell.leader("00000000-0000-0000-0000-000000000009", 0),
+                NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000001", 0),
+                NameplateLayout.AllyCell.ally("", 0xFF20C040),
+                NameplateLayout.AllyCell.vassal(0xFF4060FF));
+        Entry entry = new Entry(NameplateRenderer.KIND_CITY, "青石城", 285, 0, "", true, KINGDOM,
+                NameplateTextLayout.bannerWidth(new FontMetrics("青石城".length() * 9, 27, 0, 0),
+                        NameplateRenderer.KIND_CITY, cells),
+                0.0, 0.0, 200.0, 25.0, "00000000-0000-0000-0000-000000000009", cells, 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        assertNotNull(layout);
+        NameplateTextLayout.AllyBlockRects block = layout.allies();
+        assertEquals(2, block.rows());
+        assertEquals(2, block.cols());
+        assertEquals(4, block.slots().size());
+        assertEquals(block.cellSize(), block.slot(0).size(), "任意格都等大");
+        for (int i = 0; i < block.slots().size(); i++) {
+            assertNotNull(block.slot(i).cell(), "每格都带着自己的类型");
+        }
     }
 }

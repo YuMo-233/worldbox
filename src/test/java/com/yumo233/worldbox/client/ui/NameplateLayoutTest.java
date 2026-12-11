@@ -356,7 +356,7 @@ class NameplateLayoutTest {
     @Test
     void allyBlockWithLeaderIsOnePlusAllies() {
         // 0 盟友 + 城主 = 1 格 18
-        NameplateLayout.AllyBlock solo = NameplateLayout.allyBlock(0, true);
+        NameplateLayout.AllyBlock solo = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(0, true));
         assertEquals(1, solo.slots(), "0 盟友时块就是一格城主格");
         assertEquals(0, solo.cells(), "0 个盟友就没有盟友格");
         assertEquals(1, solo.leader(), "带城主格");
@@ -367,7 +367,7 @@ class NameplateLayoutTest {
         assertEquals(18, solo.blockHeight());
 
         // 1 盟友 + 城主 = 2 格（1×2），城主是底行最左的第 0 格
-        NameplateLayout.AllyBlock two = NameplateLayout.allyBlock(1, true);
+        NameplateLayout.AllyBlock two = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(1, true));
         assertEquals(2, two.slots());
         assertEquals(1, two.cells(), "盟友 1 个");
         assertEquals(1, two.leader());
@@ -381,7 +381,7 @@ class NameplateLayoutTest {
         assertEquals(18, two.blockHeight());
 
         // 3 盟友 + 城主 = 4 格 → 2×2 四方，城主在底行最左，盟友 3 个
-        NameplateLayout.AllyBlock four = NameplateLayout.allyBlock(3, true);
+        NameplateLayout.AllyBlock four = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(3, true));
         assertEquals(4, four.slots());
         assertEquals(3, four.cells());
         assertEquals(1, four.leader());
@@ -395,7 +395,7 @@ class NameplateLayoutTest {
         assertEquals(-1, four.allyIndexOf(4), "只有 4 格，没有第 4 格");
 
         // 普通城（无城主）：只有盟友格，1 个盟友 = 1 格
-        NameplateLayout.AllyBlock plain = NameplateLayout.allyBlock(1, false);
+        NameplateLayout.AllyBlock plain = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(1, false));
         assertEquals(1, plain.slots());
         assertEquals(0, plain.leader());
         assertEquals(1, plain.cells());
@@ -407,7 +407,7 @@ class NameplateLayoutTest {
     @Test
     void allyBlockNeverExceedsMaxBox() {
         for (int allies = 0; allies <= 16; allies++) {
-            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(allies, true);
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(allies, true));
             assertTrue(block.cellSize() <= NameplateLayout.AVATAR_SIZE_PIXELS,
                     "盟友 " + allies + " 格边长 " + block.cellSize() + " 超过城主头像 18");
             assertTrue(block.cellSize() >= 1, "盟友 " + allies + " 格边长至少 1");
@@ -528,7 +528,7 @@ class NameplateLayoutTest {
     /** 超过 5 个：5 个头 + 一格「+N」角标，角标是最后填的那格（块尾）。 */
     @Test
     void allyBlockOverflowAppendsBadgeCell() {
-        NameplateLayout.AllyBlock six = NameplateLayout.allyBlock(6, false);
+        NameplateLayout.AllyBlock six = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(6, false));
         assertEquals(6, six.slots(), "5 个头 + 1 个角标格");
         assertEquals(5, six.cells());
         assertEquals(1, six.overflow());
@@ -542,7 +542,7 @@ class NameplateLayoutTest {
         assertEquals(six.blockWidth() - six.cellSize(), six.slotX(badge), "角标在顶行最右（块尾）");
 
         // 有城主格时角标仍在块尾：5 头 + 1 城主 + 1 角标 = 7 格
-        NameplateLayout.AllyBlock leader = NameplateLayout.allyBlock(6, true);
+        NameplateLayout.AllyBlock leader = NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(6, true));
         assertEquals(7, leader.slots());
         assertEquals(1, leader.leader());
         assertEquals(5, leader.cells());
@@ -552,8 +552,76 @@ class NameplateLayoutTest {
         assertEquals(0, leader.slotY(badgeSlot), "角标落在最上面那行");
         assertTrue(leader.slotX(badgeSlot) + leader.cellSize() <= leader.blockWidth(), "角标不出块");
 
-        assertEquals(5, NameplateLayout.allyBlock(16, false).cells());
-        assertEquals(11, NameplateLayout.allyBlock(16, false).overflow());
+        assertEquals(5, NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(16, false)).cells());
+        assertEquals(11, NameplateLayout.allyBlock(NameplateTextLayout.cellsOf(16, false)).overflow());
+    }
+
+    // ------------------------------------------- AI 盟友纹章格 / 附庸格（主人 2026-12-11 拍板）
+
+    /** AI 盟友（没有玩家皮肤）也占一格：格数照样进 m，只是类型是纹章格、颜色是该王国的王国色。 */
+    @Test
+    void aiAllyTakesACellWithKingdomColor() {
+        int aiColor = 0xFF20C040;
+        NameplateLayout.AllyCell ai = NameplateLayout.AllyCell.ally("", aiColor);
+        assertEquals(NameplateLayout.AllyCell.AI, ai.kind(), "没玩家皮肤 → 纹章格");
+        assertTrue(ai.crest(), "纹章格要画纹章，不画皮肤头");
+        assertFalse(ai.vassalCell(), "AI 盟友不是附庸，不带边条");
+        assertEquals(aiColor, ai.color(), "纹章格的底色就是那个王国的王国色");
+        assertEquals("", ai.uuid(), "纹章格没有皮肤 UUID");
+
+        // 城主格 + 1 个玩家盟友 + 1 个 AI 盟友 = 3 格 → 2×2，顶行 1 格居中
+        java.util.List<NameplateLayout.AllyCell> cells = java.util.List.of(
+                NameplateLayout.AllyCell.leader("00000000-0000-0000-0000-000000000009", 0),
+                NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000001", 0),
+                ai);
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(cells);
+        assertEquals(3, block.slots(), "AI 盟友算一格，不许被过滤掉");
+        assertEquals(2, block.rows());
+        assertEquals(2, block.cols());
+        assertEquals(1, block.leader());
+        assertEquals(0, block.overflow());
+    }
+
+    /** 附庸：纹章格 + 边条，是独立类型（不是普通盟友格）。 */
+    @Test
+    void vassalCellIsCrestWithBar() {
+        int vassalColor = 0xFF4060FF;
+        NameplateLayout.AllyCell vassal = NameplateLayout.AllyCell.vassal(vassalColor);
+        assertEquals(NameplateLayout.AllyCell.VASSAL, vassal.kind(), "附庸是独立格类型");
+        assertTrue(vassal.crest(), "附庸格画纹章");
+        assertTrue(vassal.vassalCell(), "附庸格带边条");
+        assertEquals(vassalColor, vassal.color());
+        assertEquals("", vassal.uuid());
+        assertTrue(NameplateLayout.VASSAL_BAR_PIXELS > 0, "边条得有宽度");
+        assertTrue(NameplateLayout.VASSAL_BAR_PIXELS * 2 < NameplateLayout.AVATAR_SIZE_PIXELS,
+                "边条宽度不能把格子吃掉一半");
+
+        // 附庸格与普通盟友格在「类型 / 边条」上必须能区分开
+        NameplateLayout.AllyCell ally = NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000002", 0);
+        assertFalse(ally.vassalCell(), "普通盟友格不带边条");
+        assertFalse(ally.crest(), "普通盟友格画皮肤头");
+    }
+
+    /** 没主的王国（AI 首都 / 军牌）城主格也是纹章格，但仍是城主格：位置与块起点不变。 */
+    @Test
+    void aiLeaderCellIsCrestButStillLeader() {
+        NameplateLayout.AllyCell leader = NameplateLayout.AllyCell.leader("", 0xFF996633);
+        assertEquals(NameplateLayout.AllyCell.AI, leader.kind(), "没主的城主格画纹章");
+        assertTrue(leader.leader(), "但它仍然是城主格（块照样原地顶替头像）");
+        assertTrue(leader.crest(), "画纹章不画脸");
+        assertEquals(0xFF996633, leader.color());
+
+        java.util.List<NameplateLayout.AllyCell> cells = java.util.List.of(leader);
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(cells);
+        assertEquals(1, block.slots(), "1 格 18");
+        assertEquals(1, block.leader(), "仍是城主格");
+        assertEquals(0, block.leaderSlot());
+
+        // 有玩家的城主格才是皮肤格
+        NameplateLayout.AllyCell skin = NameplateLayout.AllyCell.leader("00000000-0000-0000-0000-00000000000a", 0xFF996633);
+        assertEquals(NameplateLayout.AllyCell.LEADER, skin.kind());
+        assertFalse(skin.crest());
+        assertEquals(0, skin.color(), "皮肤格不记王国色");
     }
 
     // ------------------------------------------------------------ 距离淡出（item 188 §二）
