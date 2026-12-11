@@ -21,6 +21,10 @@
 # 用法：ci/visual/scenario/worldbox/item218-layers.sh [语言标记] [输出目录]
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# set -u 撞到未定义变量会直接结束脚本，而 git-bash 下退出码看着跟正常结束一样：
+# 上一版就是这样「造完局就静默没影了」，日志里只有一行 `CAM_X: unbound variable`。
+# 挂个 trap 把出错的函数/行号打到 stderr，省一轮 8 分钟的云端排查。
+trap 'echo "【场景中断】第 $LINENO 行：$BASH_COMMAND" >&2' ERR
 
 # 只当库用：three-cities.sh 提供 lib.sh 的 HTTP 客户端与 srv / cli / tp / shot_valid /
 # wait_in_sandbox / check_in_sandbox / wait_plates_stable / dump_diag。
@@ -232,7 +236,8 @@ consts "CITY A $AX $AZ 1"
 consts "CITY B $BX $BZ 2"
 consts "CITY C $CCX $CCZ 3"
 consts "CITY D $DX $DZ 4"
-consts "CAMERA $CAM_X 420 $CAM_Z"
+consts "CAMERA_ALLIANCE $CAM_ALLIANCE_X 420 $CAM_ALLIANCE_Z"
+consts "CAMERA_WAR $CAM_WAR_X 420 $CAM_WAR_Z"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
