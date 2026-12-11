@@ -948,6 +948,9 @@ public final class NameplateRenderer {
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
+        // 与 overlay 下标一一对齐：每块牌的名单数据（展开时才填进 Entry，见 expandAllyListIfHovered）。
+        // 名单只此一份，折叠帧 Entry 里是空的 —— 面板「画不画」由这里的数据决定，不是常驻。
+        List<NameplateAllyList.ListData> allyData = new ArrayList<>(chosen.size());
         // 本帧最虚的一块（诊断行报它）；沙盘俯瞰段应恒为 1.00
         lastFadeAlpha = 1.0F;
         lastFadeNearDistance = 0.0;
@@ -994,8 +997,10 @@ public final class NameplateRenderer {
                         box.centerY() + screenOffsetY - box.height() / 2.0,
                         box.width(), box.height(),
                         plate.playerUuid(), plate.allyCells(), plate.vassalCells(), alpha,
-                        plate.allyList().rows(), plate.allyList().more(), plate.allyListNameFontPx(),
+                        // 折叠态：名单行留空（面板不画）；真数据在 allyData 里，悬停时才填进来
+                        List.of(), 0, plate.allyListNameFontPx(),
                         plate.allyTotal()));
+                allyData.add(plate.allyList());
             }
         }
         lastDrawn = jobs.size();
@@ -1011,8 +1016,9 @@ public final class NameplateRenderer {
         lastVassalTiers = vassalTierSummary(overlay);
         lastVassalSlots = vassalSlotSummary(overlay);
         lastVassalColors = vassalColorSummary(overlay);
-        announceAllyList(overlay);
-        NameplateOverlay.publish(expandAllyListIfHovered(overlay));
+        List<NameplateTextLayout.Entry> shown = expandAllyListIfHovered(overlay, allyData);
+        announceAllyList(overlay, shown);
+        NameplateOverlay.publish(shown);
         if (jobs.isEmpty()) {
             return;
         }
@@ -1159,18 +1165,20 @@ public final class NameplateRenderer {
     /**
      * 把本帧命中的那块牌的名单填进它要画的数据里（其余牌原样）。
      *
-     * <p>名单本身在 {@code collect} 里就已经从牌自己的盟友列表映射好了
-     * （{@link NameplateAllyList#of}），这里只决定「展开不展开」。</p>
+     * <p>名单数据只此一份，来自 {@code draw} 里与 overlay 下标对齐的 {@code allyData}
+     * （源头是牌自己的盟友列表，{@link NameplateAllyList#of}）；折叠帧的 Entry 里是空的，
+     * 所以「面板画不画」完全由这里决定 —— 不是常驻。</p>
      */
     public static List<NameplateTextLayout.Entry> withAllyListExpanded(List<NameplateTextLayout.Entry> overlay,
-            List<Integer> targets) {
+            List<Integer> targets, List<NameplateAllyList.ListData> allyData) {
         if (overlay == null || overlay.isEmpty()) {
             return overlay == null ? List.of() : overlay;
         }
         List<NameplateTextLayout.Entry> out = new ArrayList<>(overlay.size());
         for (int i = 0; i < overlay.size(); i++) {
             NameplateTextLayout.Entry entry = overlay.get(i);
-            if (!targets.contains(i) || entry.allyListRows().isEmpty()) {
+            NameplateAllyList.ListData data = allyData != null && i < allyData.size() ? allyData.get(i) : null;
+            if (!targets.contains(i) || data == null || !data.present()) {
                 out.add(entry);
                 continue;
             }
@@ -1188,7 +1196,7 @@ public final class NameplateRenderer {
                     entry.troops(), entry.target(), entry.capital(), entry.color(),
                     entry.plateWidthPixels(), entry.left(), entry.top(), entry.width(), entry.height(),
                     entry.playerUuid(), cells, entry.vassalCells(), entry.alpha(),
-                    entry.allyListRows(), entry.allyListMore(), entry.allyListNameFontPx(),
+                    data.rows(), data.more(), entry.allyListNameFontPx(),
                     entry.allyTotal()));
         }
         return out;
@@ -1201,7 +1209,8 @@ public final class NameplateRenderer {
      * 还得跟点击选城抢同一个左键；悬停一问就走、鼠标一挪就收，最贴近「看看把谁折起来了」这个念头，
      * 也不会在世界里留下任何状态（不必记「上一帧点开了谁」）。</p>
      */
-    static List<NameplateTextLayout.Entry> expandAllyListIfHovered(List<NameplateTextLayout.Entry> overlay) {
+    static List<NameplateTextLayout.Entry> expandAllyListIfHovered(List<NameplateTextLayout.Entry> overlay,
+            List<NameplateAllyList.ListData> allyData) {
         Minecraft minecraft = minecraft();
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
         int screenWidth = minecraft.getWindow().getGuiScaledWidth() * guiScale;
@@ -1213,7 +1222,7 @@ public final class NameplateRenderer {
             return overlay;
         }
         allyListDirty = true;
-        return withAllyListExpanded(overlay, List.of(hit));
+        return withAllyListExpanded(overlay, List.of(hit), allyData);
     }
 
     /**
@@ -1230,7 +1239,7 @@ public final class NameplateRenderer {
      * 「首行y / 末行y / 行高 / 屏高」是判据的<b>可见性</b>断言
      * （{@code 末行y > 0 且 末行y + 行高 ≤ 屏高}）—— 数据有 ≠ 玩家看得见。</p>
      */
-    static void announceAllyList(List<NameplateTextLayout.Entry> overlay) {
+    static void announceAllyList(List<NameplateTextLayout.Entry> overlay, List<NameplateTextLayout.Entry> shown) {
         long now = System.nanoTime();
         if (now - lastAllyListNanos < 5_000_000_000L && !allyListDirty) {
             return;
@@ -1241,36 +1250,45 @@ public final class NameplateRenderer {
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
         int screenWidth = minecraft.getWindow().getGuiScaledWidth() * guiScale;
         int screenHeight = minecraft.getWindow().getGuiScaledHeight() * guiScale;
-        WorldBoxMod.LOGGER.info("{}", allyListDiagLine(overlay, guiScale, screenWidth, screenHeight,
+        WorldBoxMod.LOGGER.info("{}", allyListDiagLine(shown, overlay, guiScale, screenWidth, screenHeight,
                 minecraft.font, hoverSource()));
         if (NameplateHover.probeActive()) {
-            WorldBoxMod.LOGGER.debug("{}", NameplateHover.probeLog());
+            // info 不是 debug：这行是给判据读的证据（靶子坐标 + 存活），云端只抓 info 及以上
+            WorldBoxMod.LOGGER.info("{}", NameplateHover.probeLog());
         }
     }
 
-    /** 见 {@link #announceAllyList} 的格式说明；单独抽出来是为了让判据的读法在代码里只有一处。 */
-    static String allyListDiagLine(List<NameplateTextLayout.Entry> overlay, int guiScale,
+    /**
+     * 见 {@link #announceAllyList} 的格式说明；单独抽出来是为了让判据的读法在代码里只有一处。
+     *
+     * <p>角标矩形必须取<b>折叠态</b>那块牌算（{@code folded}）—— 那正是
+     * {@link #pickAllyBadge} 判「怼没怼上」用的同一份几何。展开态的牌盟友格多了一格，
+     * 拿它算角标会整体错位一格，判据照着诊断行去点会点空。</p>
+     */
+    static String allyListDiagLine(List<NameplateTextLayout.Entry> shown,
+            List<NameplateTextLayout.Entry> folded, int guiScale,
             int screenWidth, int screenHeight, Font font, String source) {
-        for (int i = 0; i < overlay.size(); i++) {
-            NameplateTextLayout.Entry entry = overlay.get(i);
+        for (int i = 0; i < shown.size(); i++) {
+            NameplateTextLayout.Entry entry = shown.get(i);
             if (entry.allyListLines() <= 0) {
                 continue;
             }
             NameplateTextLayout.Layout layout = NameplateTextLayout.layout(entry, guiScale,
                     metricsOf(font, entry), screenWidth, screenHeight);
-            if (layout == null) {
+            if (layout == null || !layout.showsAllyList()) {
                 continue;
             }
             NameplateTextLayout.AllyListRects list = layout.allyList();
             int scale = Math.max(1, guiScale);
-            double u = Math.round(entry.width() * scale)
-                    / (double) Math.max(1, entry.plateWidthPixels());
-            NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(entry,
-                    entry.allyTotal(), u, scale);
+            NameplateTextLayout.Entry badgeSource = folded != null && i < folded.size() ? folded.get(i) : entry;
+            double u = Math.round(badgeSource.width() * scale)
+                    / (double) Math.max(1, badgeSource.plateWidthPixels());
+            NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(badgeSource,
+                    badgeSource.allyTotal(), u, scale);
             return String.format(java.util.Locale.ROOT,
                     "[allylist] 展开=开 牌=#%d 角标=%d,%d,%d 行数=%d 条数=%d 首行=%s 末行=%s"
                             + " 行高=%d 首行y=%d 末行y=%d 屏高=%d 名单=%s 盟友数=%d N=%d 还有=%d"
-                            + " 名单矩形=%d,%d,%d,%d 屏=%dx%d 来源=%s",
+                            + " 名单矩形=%d,%d,%d,%d 屏=%dx%d 来源=%s 鼠标=%s",
                     i, badge.x(), badge.y(), badge.size(), list.rows(), list.rows() + (list.more() > 0 ? 1 : 0),
                     entry.allyListRows().isEmpty() ? "-" : entry.allyListRows().get(0).name(),
                     entry.allyListRows().isEmpty() ? "-"
@@ -1278,12 +1296,23 @@ public final class NameplateRenderer {
                     list.rowHeight(), list.firstRowY(), list.lastRowY(), screenHeight, namesOf(entry),
                     entry.allyTotal(), NameplateTextLayout.allyListCollapsed(entry.allyTotal()),
                     list.more(), list.x(), list.y(), list.width(), list.height(),
-                    screenWidth, screenHeight, source);
+                    screenWidth, screenHeight, source, pointerOf());
         }
         return String.format(java.util.Locale.ROOT,
                 "[allylist] 展开=关 牌=- 角标=- 行数=0 条数=0 首行=- 末行=- 行高=0 首行y=- 末行y=-"
-                        + " 屏高=%d 名单=- 盟友数=- N=- 还有=0 名单矩形=- 屏=%dx%d 来源=%s",
-                screenHeight, screenWidth, screenHeight, source);
+                        + " 屏高=%d 名单=- 盟友数=- N=- 还有=0 名单矩形=- 屏=%dx%d 来源=%s 鼠标=%s",
+                screenHeight, screenWidth, screenHeight, source, pointerOf());
+    }
+
+    /**
+     * 本帧判定实际用到的鼠标点（设备像素），诊断行末尾的 {@code 鼠标=x,y}。
+     *
+     * <p>和 {@link #pointerDevice()} 是同一个入口：折叠帧要同时看到 {@code 来源=probe} 与
+     * {@code 鼠标=-1,-1}，一行就能证明「靶子活着且被挪开了」，不必再猜。</p>
+     */
+    private static String pointerOf() {
+        int[] pointer = pointerDevice();
+        return pointer == null ? "无" : pointer[0] + "," + pointer[1];
     }
 
     private static String namesOf(NameplateTextLayout.Entry entry) {

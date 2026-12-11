@@ -333,18 +333,21 @@ probe_wait_state() { # 开|关  [最多等几秒]
     return 1
 }
 # park 之后立刻读一次诊断，判定「展开到底是不是悬停触发的」：
-#   展开=关 → park 生效，展开是悬停；展开=开 且鼠标在 −1,−1 → 展开是点击粘住的。
+#   展开=关 且 鼠标=−1,−1 → park 生效，展开是悬停；
+#   展开=开 且 鼠标=−1,−1 → 展开被点击粘住了（悬停语义没做到）。
 probe_park_and_report() {
     probe_cmd park || true
     # 等到诊断行真的翻成「关」；翻不动就是另一回事，直接照实报出来
     probe_wait_state 关 40 || true
-    local line state mouse
+    local line state src point
     line=$(allylist_raw)
     state=$(printf '%s' "$line" | sed -n 's/.*展开=\([开关]\).*/\1/p')
-    mouse=$(printf '%s' "$line" | sed -n 's/.*来源=\([a-z]*\).*/\1/p')
-    note "  [allylist-park] 执行后 展开=${state:-?} 鼠标=${mouse:-?}"
+    src=$(printf '%s' "$line" | sed -n 's/.*来源=\([a-zA-Z]*\).*/\1/p')
+    point=$(printf '%s' "$line" | sed -n 's/.*鼠标=\([-0-9,]*\).*/\1/p')
+    note "  [allylist-park] 执行后 展开=${state:-?} 来源=${src:-?} 鼠标=${point:-?}"
     reading "park.state=${state:-?}"
-    reading "park.mouse=${mouse:-?}"
+    reading "park.source=${src:-?}"
+    reading "park.point=${point:-?}"
 }
 badge_of() { printf '%s' "$1" | sed -n 's/.*角标=\([0-9-]*\),\([0-9-]*\),\([0-9-]*\).*/\1 \2 \3/p'; }
 
@@ -365,11 +368,36 @@ frame() { # 名字
     sleep 6
     wait_plates_stable 180 || echo "  【警】牌子没稳定，照拍" >&2
     check_mode PERSPECTIVE || true
+    # 拍之前重新投一次靶子：park/probe 有存活上限，而「等牌子稳定」可能等上百秒，
+    # 早先投的那一发早就过期了 —— 过期会静默退回 Xvfb 冻住的真鼠标（它往往正压着 +N），
+    # 于是折叠帧也读成展开、像素差归零。每帧拍前都必须重投（FRAME_REARM 指定投法）。
+    if [ -n "${FRAME_REARM:-}" ]; then
+        note "  拍前重投靶子：$FRAME_REARM"
+        $FRAME_REARM || true
+    fi
     sleep 3
     shot_valid "${name}-on.png"
     record_diag "$name"
     sleep 3
     shot_valid "${name}-dup.png"
+}
+
+# 拍前重投：把鼠标挪开（折叠帧 / 关闭帧用）
+rearm_park() {
+    probe_cmd park || true
+    probe_wait_state 关 40 || true
+}
+# 拍前重投：怼回 +N 角标中心（展开帧用）。角标读数取当前诊断行的「角标=x,y,s」。
+rearm_badge() {
+    local badge
+    badge=$(badge_of "$(allylist_raw)")
+    if [ -z "$badge" ]; then
+        note "  【警】重投靶子时读不到角标读数，沿用上一发"
+        return 0
+    fi
+    set -- $badge
+    probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+    probe_wait_state 开 40 || true
 }
 
 # ── 收尸 ────────────────────────────────────────────────────────────────
@@ -634,6 +662,7 @@ step "11 挪开鼠标 + 拍 01-folds"
 # 往往正好压着 +N 角标 —— probe off 会落回真鼠标位置，折叠帧就也变成「展开」了。
 # park 之后立刻读诊断，判定「展开是不是悬停触发的」（[allylist-park] 那行）。
 probe_park_and_report
+FRAME_REARM=rearm_park
 frame 01-folds
 
 step "12 怼 +N 角标 + 拍 02-open"
@@ -680,6 +709,7 @@ note "  角标读数（最终）：${BADGE2:-（没命中）}"
 probe_wait_state 开 40 || true
 sleep 2
 wait_plates_stable 120 || true
+FRAME_REARM=rearm_badge
 frame 02-open
 OPEN_LIST=$(grep -a '\[allylist\] 展开=开' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')
 reading "list.open=$(printf '%s' "$OPEN_LIST" | head -c 600)"
@@ -687,6 +717,7 @@ note "  展开帧名单行：${OPEN_LIST:-（没有）}"
 
 step "13 挪开鼠标 + 拍 03-closed"
 probe_park_and_report
+FRAME_REARM=rearm_park
 frame 03-closed
 CLOSED_LIST=$(grep -a '\[allylist\] 展开=关' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')
 reading "list.closed=$(printf '%s' "$CLOSED_LIST" | head -c 300)"

@@ -73,6 +73,7 @@ LIST_MORE_RE = re.compile(r"还有=(-?\d+)")
 LIST_RECT_RE = re.compile(r"名单矩形=(-?\d+),(-?\d+),(-?\d+),(-?\d+)")
 LIST_SCREEN_RE = re.compile(r"屏=(\d+)x(\d+)")
 LIST_SRC_RE = re.compile(r"来源=(\S+)")
+LIST_MOUSE_RE = re.compile(r"鼠标=(-?\d+),(-?\d+)")
 
 
 def load_frames(tsv):
@@ -149,6 +150,7 @@ def parse_list_line(line):
 
     rect = LIST_RECT_RE.search(line)
     screen = LIST_SCREEN_RE.search(line)
+    mouse = LIST_MOUSE_RE.search(line)
     names = text(LIST_NAMES_RE, "-")
     return {
         "expanded": opened,
@@ -167,6 +169,7 @@ def parse_list_line(line):
         "rect": tuple(int(rect.group(i)) for i in range(1, 5)) if rect else None,
         "screen": (int(screen.group(1)), int(screen.group(2))) if screen else None,
         "source": text(LIST_SRC_RE, "-"),
+        "mouse": (int(mouse.group(1)), int(mouse.group(2))) if mouse else None,
     }
 
 
@@ -387,6 +390,32 @@ def main():
         else:
             ok("%s 名单关着（展开=关）" % role, "frames")
 
+    # ⑤ 鼠标来源与坐标：三帧都得是 probe 投的，折叠/关闭帧的鼠标必须被挪开
+    for role, line, want_park in (("折叠帧", folds_line, True), ("展开帧", open_line, False),
+                                  ("关闭帧", closed_line, True)):
+        parsed = parse_list_line(line)
+        if parsed is None:
+            bad("%s 没有 [allylist] 诊断行，读不到 来源/鼠标" % role, "mouse")
+            continue
+        if parsed["source"] != "probe":
+            bad("%s 来源=%s（云端没有真鼠标，三帧都必须是 probe；来源=mouse 说明靶子过期退回了冻住的真鼠标）"
+                % (role, parsed["source"]), "mouse")
+        else:
+            ok("%s 来源=probe" % role, "mouse")
+        if parsed["mouse"] is None:
+            bad("%s 诊断行缺「鼠标=x,y」读数（没法证明鼠标真的挪开了）" % role, "mouse")
+        elif want_park:
+            if parsed["mouse"] == (-1, -1):
+                ok("%s 鼠标=-1,-1（已挪开角标）" % role, "mouse")
+            else:
+                bad("%s 鼠标=%d,%d（本该是 -1,-1：鼠标还赖在角标上，这一帧不算折叠）"
+                    % ((role,) + parsed["mouse"]), "mouse")
+        else:
+            if parsed["mouse"] == (-1, -1):
+                bad("%s 鼠标=-1,-1（展开帧得真怼在角标上）" % role, "mouse")
+            else:
+                ok("%s 鼠标=%d,%d" % ((role,) + parsed["mouse"]), "mouse")
+
     # ⑥⑦ 像素：名单矩形区域
     rect = opened["rect"] if opened else None
     if rect is None:
@@ -452,7 +481,8 @@ def main():
                                                   and not by_key.get("content"),
         "③可见性（末行y>0、末行y+行高≤屏高、名单矩形在屏内）": not by_key.get("visible"),
         "④名单内容（列出的就是被折叠的那几个盟友）": not by_key.get("content"),
-        "⑤像素（展开 vs 折叠 changed_ratio≥0.35 / mean_abs≥8.0）": not by_key.get("pixel"),
+        "⑤鼠标（三帧 来源=probe；折叠/关闭 鼠标=-1,-1，展开帧真怼角标）": not by_key.get("mouse"),
+        "⑥像素（展开 vs 折叠 changed_ratio≥0.35 / mean_abs≥8.0）": not by_key.get("pixel"),
     }
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()), flush=True)
     out["checks"] = flags

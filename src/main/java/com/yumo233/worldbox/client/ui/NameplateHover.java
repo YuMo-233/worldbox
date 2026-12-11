@@ -27,8 +27,14 @@ import net.neoforged.api.distmarker.OnlyIn;
 @OnlyIn(Dist.CLIENT)
 public final class NameplateHover {
 
-    /** 一次悬停靶子应该是活的这么久：probe 收到之后留这么久，足够拍「展开帧」。 */
-    public static final int PROBE_TTL_TICKS = 400;
+    /**
+     * 一次悬停靶子应该是活的这么久：probe 收到之后留这么久，足够拍「展开帧」。
+     *
+     * <p>必须显著长于场景脚本等状态的上限（{@code probe_wait_state} 最多等 40 秒）：
+     * 靶子一过期，{@code pointerDevice()} 就悄悄退回冻住的真鼠标，而真鼠标往往正压在角标上，
+     * 「挪开鼠标」那一帧于是读出来还是展开的 —— 差值直接归零、像素判据假红。</p>
+     */
+    public static final int PROBE_TTL_TICKS = 2400;
 
     /** 靶子坐标（设备像素）与屏幕尺寸。 */
     private record Probe(String target, int deviceX, int deviceY, int screenWidth, int screenHeight,
@@ -40,9 +46,14 @@ public final class NameplateHover {
     private NameplateHover() {
     }
 
-    /** 最近一次交互的来源（诊断行里报 {@code 来源=mouse|probe}）。 */
+    /**
+     * 最近一次交互的来源（诊断行里报 {@code 来源=mouse|probe}）。
+     *
+     * <p>靶子过期后必须报 {@code mouse}：过期那一刻 {@code pointerDevice()} 已经不再用靶子坐标，
+     * 改用真鼠标，这时再报 {@code probe} 就是骗判据（读数说「来源=probe」，实际用的是真鼠标）。</p>
+     */
     public static String source() {
-        return probeOn && probe != null ? "probe" : "mouse";
+        return probeActive() ? "probe" : "mouse";
     }
 
     /** 云端人机注入的靶子还在不在生命周期里。 */
