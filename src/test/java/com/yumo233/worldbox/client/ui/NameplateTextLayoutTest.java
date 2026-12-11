@@ -53,40 +53,31 @@ class NameplateTextLayoutTest {
     }
 
     /** 一块带装饰的牌（item 188）：首都 / 军牌戴头、同盟拼图、淡出 alpha 一起喂进去。 */
+    /** 一块带装饰的牌（item 188）：城主格按 capital / 军牌自动加在队首，其余格按传入顺序排。 */
     private static Entry decorated(int kind, String name, int population, String target, boolean capital,
             int color, String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells, float alpha) {
+        boolean leader = capital || kind == NameplateRenderer.KIND_ARMY;
+        java.util.List<NameplateLayout.AllyCell> cells = new java.util.ArrayList<>(allyCells.size() + 1);
+        if (leader) {
+            cells.add(NameplateLayout.AllyCell.leader(playerUuid, KINGDOM));
+        }
+        cells.addAll(allyCells);
         FontMetrics metrics = new FontMetrics(name.length() * 9, digits(population) * 9, 0,
                 target.isEmpty() ? 0 : target.length() * 9);
-        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, allyCells);
+        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, cells);
         return new Entry(kind, name, population, target.isEmpty() ? 0 : 480, target, capital, color, plateWidth,
                 0.0, 0.0,
                 plateWidth * NameplateLayout.SCREEN_SCALE / 2,
                 NameplateTextLayout.PLATE_H * NameplateLayout.SCREEN_SCALE / 2,
-                playerUuid, allyCells, alpha);
+                playerUuid, cells, alpha);
     }
 
-    /**
-     * 便捷口径：{@code allyUuids} 全是<b>有皮肤的玩家盟友</b>，城主格按 {@code capital}/军牌自动加。
-     * 旧用例都用这个两段式，AI 纹章格 / 附庸格另走 {@link #cellsOfVassal} 那类显式构造。
-     */
-    private static Entry decorated(int kind, String name, int population, String target, boolean capital,
-            int color, String playerUuid, java.util.List<String> allyUuids, float alpha) {
-        boolean leader = capital || kind == NameplateRenderer.KIND_ARMY;
-        java.util.List<NameplateLayout.AllyCell> cells = new java.util.ArrayList<>();
-        if (leader) {
-            cells.add(NameplateLayout.AllyCell.leader(playerUuid, KINGDOM));
-        }
-        for (String uuid : allyUuids) {
-            cells.add(NameplateLayout.AllyCell.ally(uuid, KINGDOM));
-        }
-        return decorated(kind, name, population, target, capital, color, playerUuid, cells, alpha);
-    }
-
-    /** 把同盟成员凑成 n 个各不相同的假 UUID（拼图只数个数，不查皮肤，随便填）。 */
-    private static java.util.List<String> uuids(int n) {
-        java.util.List<String> list = new java.util.ArrayList<>();
+    /** 把同盟成员凑成 n 个各不相同的假玩家盟友格（拼图只数个数，不查皮肤，随便填）。 */
+    private static java.util.List<NameplateLayout.AllyCell> uuids(int n) {
+        java.util.List<NameplateLayout.AllyCell> list = new java.util.ArrayList<>();
         for (int i = 0; i < n; i++) {
-            list.add(String.format("00000000-0000-0000-0000-%012d", i));
+            list.add(NameplateLayout.AllyCell.ally(
+                    String.format("00000000-0000-0000-0000-%012d", i), KINGDOM));
         }
         return java.util.List.copyOf(list);
     }
@@ -562,7 +553,8 @@ class NameplateTextLayoutTest {
     /** 溢出：城主 + 6 个成员 → 1 格城主 + 5 个头 + 一格「+N」，角标格与头像格同高、接在块尾。 */
     @Test
     void allyBlockOverflowBadgeIsLastCell() {
-        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(6), 1.0F);        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "", uuids(6), 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
 
         assertNotNull(layout);
         NameplateTextLayout.AllyBlockRects block = layout.allies();
@@ -572,7 +564,7 @@ class NameplateTextLayoutTest {
         assertEquals(7, block.slots().size(), "1 格城主 + 5 个头 + 1 个角标格");
 
         NameplateTextLayout.SlotRect badge = block.badge();
-        assertTrue(badge.present(), "有溢出就必须有角标格");
+        assertTrue(badge.size() > 0, "有溢出就必须有角标格");
         assertEquals(block.cellSize(), badge.size(), "角标格与头像格同高同宽");
         assertEquals(block.slot(block.slots().size() - 1), badge, "角标就是最后填的那一格（块尾）");
         assertTrue(badge.x() + badge.size() <= block.x() + block.blockWidth() + 1, "角标不出块");
