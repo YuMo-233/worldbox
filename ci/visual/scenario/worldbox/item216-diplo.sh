@@ -131,5 +131,54 @@ sleep 3
 shot "$OUT/item216-diplo-panel.png"
 record_panel_rect || true
 
+# 「附庸栏名字可见」的证据图：从面板帧里裁出宗主 + 附庸那几行，放大 2 倍另存。
+# 裁框用诊断行里的 GUI 坐标（宗主线与附庸第一行），乘 guiScale 换成物理像素。
+# 只存盘，不回看。
+crop_vassals() {
+  local diag scale rect
+  diag=$(log_text | grep -a '\[diplo-panel\]' | tail -1)
+  if [ -z "$diag" ]; then
+    note "  【红】没有 [diplo-panel] 诊断行，裁不出附庸栏证据图"
+    return 1
+  fi
+  scale=$(jget "$(vb_get /api/screen/state)" result.scale)
+  [ -n "$scale" ] || scale=1
+  rect=$(awk -F'\t' '$1=="panel"{print $2}' "$RECT_TSV" 2>/dev/null | tail -1)
+  python3 - "$OUT/item216-diplo-panel.png" "$OUT/item216-diplo-vassals-2x.png" \
+           "$diag" "$scale" "$rect" <<'PY'
+import re, sys
+
+from PIL import Image
+
+src, dst, diag, scale, rect = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
+panel = [int(v) for v in rect.split(",")]
+if len(panel) != 4:
+    print("FAIL 面板矩形读数不对：%s" % rect)
+    sys.exit(1)
+suz = re.search(r"宗主行y=([-\d]+)", diag)
+suz_h = re.search(r"宗主行高=([\d]+)", diag)
+vas = re.search(r"附庸行y=([-\d]+)", diag)
+vas_h = re.search(r"附庸行高=([\d]+)", diag)
+scr = re.search(r"屏高=([\d]+)", diag)
+if not (suz and vas and scr):
+    print("FAIL 诊断行里没有几何读数：%s" % diag)
+    sys.exit(1)
+screen_h = int(scr.group(1))
+top = max(0, int(suz.group(1)) - 2) * scale
+bottom = min(screen_h * scale, (int(vas.group(1)) + max(1, int(vas_h.group(1) if vas_h else 1)) * 3) * scale)
+if bottom <= top:
+    bottom = min(screen_h * scale, top + int(40 * scale))
+img = Image.open(src).convert("RGB")
+x0, y0, w, _h = panel
+crop = img.crop((x0, int(top), min(img.width, x0 + w), int(bottom)))
+crop = crop.resize((crop.width * 2, crop.height * 2), Image.LANCZOS)
+crop.save(dst)
+print("  附庸栏证据图 %s（裁 %d×%d，放大 2 倍 → %d×%d）"
+      % (dst, w, int(bottom) - int(top), crop.width, crop.height))
+PY
+  note "  裁图退出码 $?"
+}
+crop_vassals || true
+
 echo "== 场景结束，产物 =="
 ls -l "$OUT"

@@ -79,6 +79,14 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
     private String hitDump = "";
 
+    /** 面板读数（诊断行用）：上一帧画出来的附庸名字 / 宗主记号 / 目标行数 / 联盟行数。 */
+    private String diagVassals = "-";
+    private String diagSuzerain = "-";
+    private int diagTargets = 0;
+    private int diagAlliances = 0;
+    /** 上一次打出去的那整行诊断（含几何），没变就不重复打。 */
+    private String diagDump = "";
+
     /** 上一次下发给 DOM 的视口预算（去抖键 = 视口宽x高），没变就不重写内联样式。 */
     private String budgetApplied = "";
 
@@ -122,6 +130,7 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         applyViewportBudget();
         paint();
+        logPanelDiagnostic();
         dumpHitBoxes();
     }
 
@@ -569,9 +578,13 @@ public class DiplomacyScreen extends ApricityScreen {
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
         }
 
-        // 云端画面判据靠这一行读数（不靠肉眼看图）：附庸名字、宗主、目标行数、联盟行数。
-        // 只在真正重画（指纹变了）时打一遍，别每 tick 刷屏。
-        logPanelState(vassalLines, suzerainToken, targetLines, allianceLines);
+        // 云端画面判据靠这一行读数（不靠肉眼看图）：附庸名字、宗主、目标行数、联盟行数，
+        // 外加「这两栏在屏幕上到底落在哪」的几何。几何在 tick() 里打 —— 刚写完 DOM 的同一 tick
+        // 读矩形可能还是旧布局，下一 tick 才稳。
+        diagVassals = vassalsForDiagnostic(vassalLines);
+        diagSuzerain = suzerainToken;
+        diagTargets = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
+        diagAlliances = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
         if (confirming) {
@@ -659,24 +672,53 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /**
      * 打一行面板读数，给云端画面判据用（判据抓这行、断言名字与行数，不靠肉眼看图）：
-     * {@code [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N}。
+     * {@code [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N 附庸行y= 附庸行高= 宗主行y= 宗主行高= 屏高=}。
      *
      * <p>{@code suzerainToken} 是<b>语言无关</b>的记号（独立国是 {@code -}，否则是宗主名字）：
      * 界面那句「独立 / Independent」跟着客户端语言走，判据拿它当断言值会在英文客户端上假红
      * （实测 2026-12-11：en_us 下打出 {@code 宗主=Independent}）。</p>
+     *
+     * <p><b>为什么还要打坐标</b>：`附庸=乙国,丙国` 只证明数据有，不证明玩家看得见 ——
+     * 2026-12-11 云端就出现过「读数全对、那两栏被面板底边裁掉」的假绿。判据拿
+     * {@code 行y + 行高 <= 屏高} 断言「真的落在屏幕内」，坐标与屏高都是 GUI 逻辑 px，
+     * 同一个坐标系（同 {@link #applyViewportBudget}）。</p>
      */
-    private void logPanelState(String[] vassalLines, String suzerainToken, String[] targetLines,
-                               String[] allianceLines) {
-        String vassals = Arrays.stream(vassalLines)
+    private void logPanelDiagnostic() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        Element.DOMRect vassalRect = rectOf("vassal-line-0");
+        Element.DOMRect suzerainRect = rectOf("ui-suzerain");
+        Size size = document.getViewportSize();
+        int screenHeight = size == null ? 0 : (int) Math.round(size.height());
+        int vassalY = vassalRect == null ? -1 : (int) Math.round(vassalRect.y);
+        int vassalH = vassalRect == null ? 0 : (int) Math.round(vassalRect.height);
+        int suzerainY = suzerainRect == null ? -1 : (int) Math.round(suzerainRect.y);
+        int suzerainH = suzerainRect == null ? 0 : (int) Math.round(suzerainRect.height);
+        String line = "[diplo-panel] 附庸=" + diagVassals + " 宗主=" + diagSuzerain
+                + " 目标行数=" + diagTargets + " 联盟行数=" + diagAlliances
+                + " 附庸行y=" + vassalY + " 附庸行高=" + vassalH
+                + " 宗主行y=" + suzerainY + " 宗主行高=" + suzerainH
+                + " 屏高=" + screenHeight;
+        if (line.equals(diagDump)) {
+            return;
+        }
+        diagDump = line;
+        LOGGER.info(line);
+    }
+
+    private Element.DOMRect rectOf(String id) {
+        Element element = document == null ? null : document.getElementById(id);
+        return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /** 诊断行里的附庸名字串：「暂无」那一行不算附庸，只报真名字。 */
+    private String vassalsForDiagnostic(String[] vassalLines) {
+        return Arrays.stream(vassalLines)
                 .filter(line -> !line.isEmpty() && !line.equals(text("worldbox.diplomacy.vassals_none")))
                 .map(DiplomacyScreen::firstSegment)
                 .reduce((left, right) -> left + "," + right)
                 .orElse("-");
-        int targetRows = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
-        int allianceRows = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
-        LOGGER.info("[diplo-panel] 附庸={} 宗主={} 目标行数={} 联盟行数={}", vassals,
-                suzerainToken == null || suzerainToken.isBlank() ? "-" : suzerainToken,
-                targetRows, allianceRows);
     }
 
     /** 「名字（N 号）…」→「名字」：诊断行只报名字，别把整句描述塞进日志。 */

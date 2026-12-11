@@ -21,6 +21,28 @@
     </div>
     <div class="wb-setup-divider"></div>
 
+    <!-- 我的宗主 / 我的附庸（Item 216）：放在**面板最上面**，紧跟状态条。
+         为什么不是放在列表后面：854×480 在 GUI 缩放 2 下只有 427×224 逻辑像素，下面那几块
+         列表本身就撑满整块面板，放到底部的栏会被 max-height + overflow 裁在屏幕外 ——
+         数据读得到、玩家看不见（实测 2026-12-11 云端图就是这样）。这两栏是本职内容，
+         必须开机就在视野里，所以钉在最上面。 -->
+    <div class="wb-row">
+        <span class="wb-key"><translation>worldbox.diplomacy.suzerain</translation></span>
+        <span class="wb-val" id="ui-suzerain">-</span>
+    </div>
+    <div class="wb-subtitle"><translation>worldbox.diplomacy.vassals</translation></div>
+    <div class="wb-diplo-targets">
+        <div class="wb-hint" id="vassal-line-0">-</div>
+        <div class="wb-hint" id="vassal-line-1">-</div>
+        <div class="wb-hint" id="vassal-line-2">-</div>
+        <div class="wb-hint" id="vassal-line-3">-</div>
+        <div class="wb-hint" id="vassal-line-4">-</div>
+        <div class="wb-hint" id="vassal-line-5">-</div>
+        <div class="wb-hint" id="vassal-line-6">-</div>
+        <div class="wb-hint" id="vassal-line-7">-</div>
+    </div>
+    <div class="wb-setup-divider"></div>
+
     <div class="wb-diplo-cols">
         <div class="wb-diplo-col">
             <div class="wb-subtitle"><translation>worldbox.diplomacy.inbox</translation></div>
@@ -102,25 +124,6 @@
             <div class="wb-hint" id="truce-line-6">-</div>
             <div class="wb-hint" id="truce-line-7">-</div>
         </div>
-    </div>
-
-    <!-- 我的宗主 / 我的附庸（Item 216）：面板自己说清「我归谁、谁归我」，
-         不用再敲 /worldbox diplo vassal list。附庸为空时 Java 侧填一行「暂无」。 -->
-    <div class="wb-setup-divider"></div>
-    <div class="wb-row">
-        <span class="wb-key"><translation>worldbox.diplomacy.suzerain</translation></span>
-        <span class="wb-val" id="ui-suzerain">-</span>
-    </div>
-    <div class="wb-subtitle"><translation>worldbox.diplomacy.vassals</translation></div>
-    <div class="wb-diplo-targets">
-        <div class="wb-hint" id="vassal-line-0">-</div>
-        <div class="wb-hint" id="vassal-line-1">-</div>
-        <div class="wb-hint" id="vassal-line-2">-</div>
-        <div class="wb-hint" id="vassal-line-3">-</div>
-        <div class="wb-hint" id="vassal-line-4">-</div>
-        <div class="wb-hint" id="vassal-line-5">-</div>
-        <div class="wb-hint" id="vassal-line-6">-</div>
-        <div class="wb-hint" id="vassal-line-7">-</div>
     </div>
 
     <div class="wb-setup-divider"></div>
