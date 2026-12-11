@@ -120,7 +120,7 @@ class EngineHintLayoutTest {
                 "短提示装得下，不该折行");
         assertFalse(EngineHintLayout.hintNeedsWrap(shortText, 427, SIX_PX_PER_CHAR));
 
-        String longText = "落点 (444, 444)：点「确定」在这里建部落，点「取消」换个地方，按住 Shift 可以微调";
+        String longText = "落点 (444, 444)：点「确定」在这里建部落，点「取消」换个地方，按住 Shift 可以微调，滚轮缩放地图看清周围地形";
         assertTrue(EngineHintLayout.hintNeedsWrap(longText, 427, SIX_PX_PER_CHAR), "长提示必须折行");
         java.util.List<String> lines = EngineHintLayout.hintLines(longText, 427, SIX_PX_PER_CHAR);
         assertTrue(lines.size() > 1);
