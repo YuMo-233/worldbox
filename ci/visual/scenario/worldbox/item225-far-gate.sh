@@ -39,11 +39,16 @@ else
         || echo '【警告】pip 装包有失败，继续' | tee -a "$OUT"
 fi
 
-# 从 client log 抓某种灾最后一条 [disaster-region] 的 screen_rect 与 模式。
+# 从场景当场落盘的 region-<kind>.txt 抓 [disaster-region] 行；没有才回退读日志 tail -1。
 # 输出两行：BOX=<x,y,w,h> 和 MODE=<远景|近景>；抓不到输出空。
 region_of() {  # region_of <kind>
     local kind="$1" line
-    line=$(grep -aoE "\[disaster-region\] kind=${kind} [^\"]*模式=[^ ]+" "$LOG" 2>/dev/null | tail -1)
+    # 首选：场景在「相机已就位、区域刚设好」那一刻抓的 sidecar，矩形必然对应当前这一对。
+    if [ -f "$SHOTS/region-${kind}.txt" ]; then
+        line=$(cat "$SHOTS/region-${kind}.txt" 2>/dev/null | tail -1)
+    fi
+    # 回退：直接读日志（老场景没落盘 sidecar 时）。注意 tail -1 可能被下一对灾的错位投影污染。
+    [ -n "$line" ] || line=$(grep -aoE "\[disaster-region\] kind=${kind} [^\"]*模式=[^ ]+" "$LOG" 2>/dev/null | tail -1)
     [ -n "$line" ] || { echo "BOX="; echo "MODE="; return 0; }
     local rect mode
     rect=$(printf '%s' "$line" | grep -oE 'screen_rect=[0-9]+,[0-9]+,[0-9]+,[0-9]+' | head -1 | cut -d= -f2)

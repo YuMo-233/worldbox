@@ -152,6 +152,11 @@ disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度
     # 判据读 screen_rect 当采样区（不再写死坐标）。灾前灾后各设一次（相机没动，矩形一样）。
     cli "/worldbox view disaster-region $x $z $radius $kind" >/dev/null
     shot_valid "${tag}-before.png"
+    # 把这一对的 [disaster-region] 行（含 screen_rect 与 模式）当场落到文件里，判据读它当采样区。
+    # 不能事后从整份日志 tail -1：相机一挪、旧区域没清，就会被新机位重新投影，最后一条往往
+    # 属于下一对灾（实测：fire 的 tail 是 403,-21，plague 是 196,401，全错位）。
+    grep -aoE "\[disaster-region\] kind=$kind [^\"]*模式=[^ ]+" "$LOG" 2>/dev/null | tail -1 \
+        >"$OUT/region-$kind.txt"
     sleep 8
     shot_valid "${tag}-before-dup.png"
 
@@ -165,6 +170,9 @@ disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度
     shot_valid "${tag}-after.png"
     sleep 8
     shot_valid "${tag}-after-dup.png"
+    # 清掉区域标注：不清的话下一对挪相机时，这个旧区域会被新机位重新投影，污染日志里的
+    # [disaster-region] 行（判据若回退读日志 tail 就会拿到错位的矩形）。
+    cli "/worldbox view disaster-region clear" >/dev/null
     echo
 }
 
