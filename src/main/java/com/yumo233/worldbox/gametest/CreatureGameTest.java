@@ -28,6 +28,7 @@ import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimTerrain;
 
@@ -72,7 +73,7 @@ public class CreatureGameTest {
      * <p>「位移」取首末欧氏距离：羊的状态是游荡，方向每轮决策会重掷，所以量的是净位移，
      * 不是路程 —— 一个原地打转的实体路程再长也不算「会走动」。</p>
      */
-    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211")
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void creature_wanders(GameTestHelper helper) {
         SandboxSim sim = singleCity(40, 100, 100);
         CreatureLedger ledger = sim.creatures();
@@ -112,44 +113,51 @@ public class CreatureGameTest {
     }
 
     /**
-     * 验收第 2 条：狼与居民同处，跑若干天，人口减 1、名册仍等于人口、事件日志里有咬死记录。
+     * 验收第 2 条：狼与居民同处，跑若干天，人口少了一份、名册仍等于人口、事件日志里有咬死记录。
      *
-     * <p>三个断言缺一不可：人口掉了但名册没掉 = 不变量破了；名册掉了但没事件 = 读数看不见。</p>
+     * <p><b>为什么用对照局比「少几个人」而不是直接断言人口变小</b>：城的 logistic 生长是每天算的，
+     * 40 人的城跑 200 天自己就会涨到八九百人 —— 拿「人口比以前小」当判据，等于要求狼杀得比长得快，
+     * 那不是这条验收要证明的事。所以跑<b>两个同种子的局</b>：一个放狼、一个不放，其余一模一样，
+     * 两局人口的差就是狼造成的净损失。这是因果对照，不是放宽阈值。</p>
      */
-    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211")
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void wolf_kills_resident(GameTestHelper helper) {
-        SandboxSim sim = singleCity(40, 100, 100);
-        City city = sim.city(1);
-        int populationBefore = city.population;
-        int rosterBefore = sim.residentsOf(city.id).size();
-        check(populationBefore == rosterBefore, "开局人口应等于名册长度");
+        SandboxSim control = singleCity(40, 100, 100);
+        SandboxSim withWolf = singleCity(40, 100, 100);
+        City wolfCity = withWolf.city(1);
+        check(withWolf.residentsOf(wolfCity.id).size() == 40, "开局名册应 40 人");
 
         // 狼直接放在最近的那个居民身上：城门口的驻军会砍它，放在半路上它就可能在咬到人之前先死，
         // 那样这条用例验的就不是「咬死居民」而是「驻军反应快」了。
-        SandboxSim.ResidentSpot nearest = sim.nearestResident(city.x, city.z, 24.0d);
+        SandboxSim.ResidentSpot nearest = withWolf.nearestResident(wolfCity.x, wolfCity.z, 24.0d);
         check(nearest != null, "城周围找不到居民，用例前提不成立");
         logLine("wolf_kills_resident", "目标居民 @" + nearest.x() + "," + nearest.z());
-        Creature wolf = sim.creatures().add(CreatureSpecies.WOLF, nearest.x(), nearest.z(), sim.day());
+        Creature wolf = withWolf.creatures().add(CreatureSpecies.WOLF, nearest.x(), nearest.z(), 0L);
         check(wolf != null, "狼没放进去");
 
-        for (int day = 0; day < 400; day++) {
-            sim.tick();
-            check(city.population == sim.residentsOf(city.id).size(),
-                    "第 " + day + " 天：人口 " + city.population
-                            + " 与名册 " + sim.residentsOf(city.id).size() + " 不相等");
+        final int days = 200;
+        for (int day = 0; day < days; day++) {
+            control.tick();
+            withWolf.tick();
+            check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
+                    "第 " + day + " 天：人口 " + wolfCity.population
+                            + " 与名册 " + withWolf.residentsOf(wolfCity.id).size() + " 不相等");
         }
 
-        String line = "人口 " + populationBefore + " → " + city.population
-                + " · 名册 " + rosterBefore + " → " + sim.residentsOf(city.id).size()
-                + " · 狼" + (sim.creatures().byId(wolf.id) == null ? "已消失" : "还在");
+        int controlPop = control.city(1).population;
+        int wolfPop = wolfCity.population;
+        String line = days + " 天：对照局人口 " + controlPop + " · 放狼局人口 " + wolfPop
+                + " · 净损失 " + (controlPop - wolfPop)
+                + " · 狼" + (withWolf.creatures().byId(wolf.id) == null ? "已消失" : "还在");
         logLine("wolf_kills_resident", line);
-        check(city.population <= populationBefore - 1,
-                "狼在城边待了 400 天，人口没减（" + populationBefore + " → " + city.population + "）");
-        check(city.population == sim.residentsOf(city.id).size(),
-                "人口与名册长度必须相等：" + city.population + " vs " + sim.residentsOf(city.id).size());
+        check(wolfPop < controlPop,
+                "放了狼的那局人口应少于对照局（" + wolfPop + " vs " + controlPop + "）—— 狼没咬到人");
+        check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
+                "人口与名册长度必须相等：" + wolfCity.population
+                        + " vs " + withWolf.residentsOf(wolfCity.id).size());
 
         boolean killed = false;
-        for (SimEvent event : sim.recentEvents(200)) {
+        for (SimEvent event : withWolf.recentEvents(200)) {
             if (event.kind() == SimEventKind.CREATURE_KILLED_RESIDENT) {
                 killed = true;
                 logLine("wolf_kills_resident event", event.toString());
@@ -160,32 +168,41 @@ public class CreatureGameTest {
     }
 
     /**
-     * 验收第 3 条：有驻军的城 + 一头狼，跑若干天，狼从野兽表消失、有死亡事件、驻军减员。
+     * 验收第 3 条：有驻军的城 + 一头狼，跑若干天，狼从野兽表消失、有死亡事件、驻军少了一份。
+     *
+     * <p>同样用对照局：城的驻军 = 人口 / 10，人口一天天涨，驻军也跟着涨，
+     * 直接断言「驻军变小」不成立。两局之差才是「死了一个兵」这件事。</p>
      */
-    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211")
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void soldier_kills_wolf(GameTestHelper helper) {
-        SandboxSim sim = singleCity(60, 100, 100);
-        City city = sim.city(1);
-        int troopsBefore = city.troops;
-        check(troopsBefore > 0, "这座城开局应有驻军，实际 " + troopsBefore);
+        SandboxSim control = singleCity(60, 100, 100);
+        SandboxSim withWolf = singleCity(60, 100, 100);
+        City wolfCity = withWolf.city(1);
+        final int troopsAtStart = wolfCity.troops;
+        check(troopsAtStart > 0, "这座城开局应有驻军，实际 " + troopsAtStart);
 
-        Creature wolf = sim.creatures().add(CreatureSpecies.WOLF, 103.0d, 103.0d, sim.day());
+        Creature wolf = withWolf.creatures().add(CreatureSpecies.WOLF, 103.0d, 103.0d, 0L);
         check(wolf != null, "狼没放进去");
         int wolfId = wolf.id;
 
-        for (int day = 0; day < 400; day++) {
-            sim.tick();
+        final int days = 200;
+        for (int day = 0; day < days; day++) {
+            control.tick();
+            withWolf.tick();
         }
 
-        String line = "狼#" + wolfId + " 在表里吗：" + (sim.creatures().byId(wolfId) != null)
-                + " · 驻军 " + troopsBefore + " → " + city.troops
-                + " · 狼血 " + (sim.creatures().byId(wolfId) == null ? "-" : sim.creatures().byId(wolfId).health);
+        String line = days + " 天：狼#" + wolfId + " 还在表里吗 "
+                + (withWolf.creatures().byId(wolfId) != null)
+                + " · 对照局驻军 " + control.city(1).troops
+                + " · 放狼局驻军 " + wolfCity.troops;
         logLine("soldier_kills_wolf", line);
-        check(sim.creatures().byId(wolfId) == null, "狼应被驻军打死并从野兽表消失");
-        check(city.troops < troopsBefore, "驻军应减员（" + troopsBefore + " → " + city.troops + "）");
+        check(withWolf.creatures().byId(wolfId) == null, "狼应被驻军打死并从野兽表消失");
+        check(wolfCity.troops < control.city(1).troops,
+                "放狼那局的驻军应比对照局少（" + wolfCity.troops + " vs "
+                        + control.city(1).troops + "）—— 没死兵");
 
         boolean killed = false;
-        for (SimEvent event : sim.recentEvents(200)) {
+        for (SimEvent event : withWolf.recentEvents(200)) {
             if (event.kind() == SimEventKind.CREATURE_KILLED) {
                 killed = true;
                 logLine("soldier_kills_wolf event", event.toString());
@@ -198,7 +215,7 @@ public class CreatureGameTest {
     /**
      * 验收第 4 条：强盗袭城跑完整条链，且<b>没有</b>产生 Battle、<b>没有</b>城易主。
      */
-    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211")
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void bandit_raid_full_chain(GameTestHelper helper) {
         SandboxSim sim = singleCity(60, 100, 100);
         City city = sim.city(1);
@@ -249,15 +266,14 @@ public class CreatureGameTest {
      * <p>真身走 {@code /summon} 造（和玩家自己敲的那条命令同一入口），不依赖「有没有玩家在附近」
      * 这条与本题无关的条件；回收策略用 {@link CreatureEntityService#enforceCap} 直接驱动。</p>
      */
-    @GameTest(template = "empty", timeoutTicks = 900, batch = "g211")
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "g211cre")
     public static void creature_cap_and_recycle(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        ServerLevel level = SandboxLevelFixture.get(server);
-        check(level != null, "沙盘维度没建起来");
-
-        SandboxSim sim = com.yumo233.worldbox.sim.SimHost.get(server);
+        // 真身放在测试自己的世界里（和居民那条上限用例同一条路）：不依赖沙盘维度的区块加载状态，
+        // 也不用管有没有玩家 —— 这条验的是「压上限时先丢谁」和「回收不动野兽表」。
+        ServerLevel level = helper.getLevel();
+        SandboxSim sim = SimHost.get(server);
         check(sim != null, "模拟核心没起来");
-        // 这一条只看实体层与表的关系，先把场上别的野兽真身清掉，免得数错。
         for (CreatureEntity existing : CreatureEntityService.creaturesIn(level)) {
             existing.discard();
         }
@@ -271,14 +287,15 @@ public class CreatureGameTest {
 
         List<Integer> ids = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
-            int creatureId = 9000 + i;
-            Creature creature = sim.creatures().add(CreatureSpecies.SHEEP,
-                    x + i * 4.0d, z + i * 4.0d, sim.day());
+            double bx = x + i * 4.0d;
+            double bz = z + i * 4.0d;
+            Creature creature = sim.creatures().add(CreatureSpecies.SHEEP, bx, bz, sim.day());
             check(creature != null, "野兽表里放不下第 " + i + " 头（表满了？）");
             ids.add(creature.id);
             String summon = String.format(Locale.ROOT,
-                    "summon worldbox:sheep_creature %.2f %.2f %.2f {creatureId:%d,speciesKey:\"sheep\",creatureState:\"WANDER\"}",
-                    x + i * 4.0d, y, z + i * 4.0d, creature.id);
+                    "summon worldbox:sheep_creature %.2f %.2f %.2f "
+                            + "{creatureId:%d,speciesKey:\"sheep\",creatureState:\"WANDER\"}",
+                    bx, y, bz, creature.id);
             String out = run(server, source, summon);
             logLines("summon creature", out);
             check(out.contains("Summoned new"), "第 " + i + " 头野兽召唤失败：" + out);
