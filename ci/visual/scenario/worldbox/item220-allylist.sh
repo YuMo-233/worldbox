@@ -666,33 +666,14 @@ FRAME_REARM=rearm_park
 frame 01-folds
 
 step "12 怼 +N 角标 + 拍 02-open"
-# 怎么找到角标：折叠态下块里**没有**角标格，但角标的位置是可以由盟友格推出来的 ——
-# 与其在场景里复算一遍几何（复算一定和渲染器对不上），不如从「折叠帧诊断行」里挑那块
-# 盟友格最多、又在屏内的牌，用它的 **盟友格位末格** 往右一格的位置当靶子：
-# 展开后格子边长会缩一档（5 格 → 6 格），所以这里把靶子取在「末格右沿 + 半格」，
-# 再让客户端自己报 [allylist] 角标=x,y,s —— 打不中就把靶子按读数精修一轮。
-PLATE_CELLS=$(printf '%s' "$(grep -aF '01-folds' "$DIAG_TSV" | head -1 | cut -f2-)" | python3 -c '
-import re, sys
-line = sys.stdin.read()
-cells = re.search(r"盟友格 ([^，]*)", line)
-slots = re.search(r"盟友格位 ([^，]*)", line)
-if not slots:
-    print(""); sys.exit(0)
-best = None
-for m in re.finditer(r"#(\d+)=([0-9,\|]+)", slots.group(1)):
-    idx = m.group(1)
-    rects = [tuple(int(v) for v in r.split(",")) for r in m.group(2).split("|")]
-    last = rects[-1]
-    span = last[0] + last[2] - rects[0][0]
-    if best is None or span > best[0]:
-        best = (span, last)
-print("%d %d %d" % best[1] if best else "")
-')
-note "  折叠帧目标牌的末格（设备像素）：${PLATE_CELLS:-（没读到）}"
-if [ -n "$PLATE_CELLS" ]; then
-    set -- $PLATE_CELLS
-    # 折叠态末格右沿再往右半格：展开后角标格就落在这一带（5→6 格时格边长缩一档）
-    probe_point "$(( $1 + $3 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+# 怎么找到角标：折叠帧的诊断行现在**直接报角标矩形**（`角标=x,y,s`，取折叠态那块牌算，
+# 正是 pickAllyBadge 判命中的同一份几何），所以直接读它、怼中心即可，不用复算几何。
+# 万一改前产物没有这行（没有 [allylist] 诊断行），退回「盟友格位末格右沿 + 半格」的估算。
+BADGE_FOLD=$(badge_of "$(grep -aF '01-folds' "$DIAG_TSV" | head -1 | cut -f2- | sed -E 's/^.*\[allylist\]/[allylist]/')")
+note "  折叠帧角标读数：${BADGE_FOLD:-（诊断行没报角标）}"
+if [ -n "$BADGE_FOLD" ]; then
+    set -- $BADGE_FOLD
+    probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
     sleep 3
     BADGE=$(badge_of "$(allylist_raw)")
     note "  角标读数（第一轮投点之后）：${BADGE:-（没命中）}"
@@ -700,6 +681,36 @@ if [ -n "$PLATE_CELLS" ]; then
         set -- $BADGE
         probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
         sleep 4
+    fi
+else
+    # 兜底：从折叠帧挑盟友格最多的那块牌，用末格右沿 + 半格当靶子（展开后格边长缩一档）
+    PLATE_CELLS=$(printf '%s' "$(grep -aF '01-folds' "$DIAG_TSV" | head -1 | cut -f2-)" | python3 -c '
+import re, sys
+line = sys.stdin.read()
+slots = re.search(r"盟友格位 ([^，]*)", line)
+if not slots:
+    print(""); sys.exit(0)
+best = None
+for m in re.finditer(r"#(\d+)=([0-9,\|]+)", slots.group(1)):
+    rects = [tuple(int(v) for v in r.split(",")) for r in m.group(2).split("|")]
+    last = rects[-1]
+    span = last[0] + last[2] - rects[0][0]
+    if best is None or span > best[0]:
+        best = (span, last)
+print("%d %d %d" % best[1] if best else "")
+')
+    note "  折叠帧目标牌末格（设备像素）：${PLATE_CELLS:-（没读到）}"
+    if [ -n "$PLATE_CELLS" ]; then
+        set -- $PLATE_CELLS
+        probe_point "$(( $1 + $3 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+        sleep 3
+        BADGE=$(badge_of "$(allylist_raw)")
+        note "  角标读数（第一轮投点之后）：${BADGE:-（没命中）}"
+        if [ -n "$BADGE" ]; then
+            set -- $BADGE
+            probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+            sleep 4
+        fi
     fi
 fi
 BADGE2=$(badge_of "$(allylist_raw)")

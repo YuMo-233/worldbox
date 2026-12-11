@@ -1268,23 +1268,33 @@ public final class NameplateRenderer {
     static String allyListDiagLine(List<NameplateTextLayout.Entry> shown,
             List<NameplateTextLayout.Entry> folded, int guiScale,
             int screenWidth, int screenHeight, Font font, String source) {
+        int scale = Math.max(1, guiScale);
         for (int i = 0; i < shown.size(); i++) {
             NameplateTextLayout.Entry entry = shown.get(i);
-            if (entry.allyListLines() <= 0) {
+            NameplateTextLayout.Entry badgeSource = folded != null && i < folded.size() ? folded.get(i) : entry;
+            // 「能不能展开」看盟友数，不看这一帧填没填名单 —— 折叠帧的名单是空的，
+            // 但角标照样画在屏幕上，判据必须能从折叠帧读出角标矩形去怼它。
+            if (badgeSource.allyTotal() <= NameplateLayout.MAX_ALLY_CELLS) {
                 continue;
             }
             NameplateTextLayout.Layout layout = NameplateTextLayout.layout(entry, guiScale,
                     metricsOf(font, entry), screenWidth, screenHeight);
-            if (layout == null || !layout.showsAllyList()) {
-                continue;
-            }
-            NameplateTextLayout.AllyListRects list = layout.allyList();
-            int scale = Math.max(1, guiScale);
-            NameplateTextLayout.Entry badgeSource = folded != null && i < folded.size() ? folded.get(i) : entry;
+            int badgeTotal = badgeSource.allyTotal();
             double u = Math.round(badgeSource.width() * scale)
                     / (double) Math.max(1, badgeSource.plateWidthPixels());
             NameplateTextLayout.Rect badge = NameplateTextLayout.allyListBadge(badgeSource,
-                    badgeSource.allyTotal(), u, scale);
+                    badgeTotal, u, scale);
+            if (layout == null || !layout.showsAllyList()) {
+                // 折叠态：名单没画，但角标在 —— 报角标（判据拿它当靶子），名单矩形记 '-'。
+                return String.format(java.util.Locale.ROOT,
+                        "[allylist] 展开=关 牌=#%d 角标=%d,%d,%d 行数=0 条数=0 首行=- 末行=-"
+                                + " 行高=0 首行y=- 末行y=- 屏高=%d 名单=- 盟友数=%d N=%d 还有=0"
+                                + " 名单矩形=- 屏=%dx%d 来源=%s 鼠标=%s",
+                        i, badge.x(), badge.y(), badge.size(), screenHeight, badgeTotal,
+                        NameplateTextLayout.allyListCollapsed(badgeTotal),
+                        screenWidth, screenHeight, source, pointerOf());
+            }
+            NameplateTextLayout.AllyListRects list = layout.allyList();
             return String.format(java.util.Locale.ROOT,
                     "[allylist] 展开=开 牌=#%d 角标=%d,%d,%d 行数=%d 条数=%d 首行=%s 末行=%s"
                             + " 行高=%d 首行y=%d 末行y=%d 屏高=%d 名单=%s 盟友数=%d N=%d 还有=%d"
