@@ -26,6 +26,16 @@ import java.util.TreeMap;
  */
 public final class CreatureLedger {
 
+    /*
+     * 参数的默认值是「惰性」的：不补种、不自动袭城。
+     *
+     * 理由：模拟层是纯 Java，配置项它自己读不到，真正开局由 SimHost#shell 把 Config 灌进来
+     * （默认 2 头/天、袭城开）。而大量既有单测直接 new 一个 SandboxSim 推天数、断言的是
+     * 「没有野兽这一层时」的确定性基线（驻军数、粮库上限、tick 开销）。如果默认就补种，
+     * 那些基线会被野兽咬人改掉 —— 那不是回归，是把别的门禁的判据换掉了。
+     * 所以默认惰性、由开局入口显式打开；野兽自己的能力（表 / 决策 / 袭城）照样随时可调可用。
+     */
+
     /** 抽签用途：一次决策。 */
     private static final int PURPOSE_DECISION = 1;
     /** 抽签用途：游荡朝向。 */
@@ -50,10 +60,10 @@ public final class CreatureLedger {
     /** 个体决策间隔（tick，{@code sim.creatureAiPeriodTicks}）。 */
     private int aiPeriodTicks = SimRules.CREATURE_AI_PERIOD_TICKS;
     /** 羊与狼每天补几头（{@code sim.creatureRespawnPerDay}）。 */
-    private int respawnPerDay = SimRules.CREATURE_RESPAWN_PER_DAY;
+    private int respawnPerDay = 0;
 
     /** 袭城开关与节奏（{@code sim.banditRaid*}）。 */
-    private boolean raidEnabled = true;
+    private boolean raidEnabled = false;
     private int raidMinDay = SimRules.CREATURE_RAID_MIN_DAY;
     private int raidIntervalDays = SimRules.CREATURE_RAID_INTERVAL_DAYS;
 

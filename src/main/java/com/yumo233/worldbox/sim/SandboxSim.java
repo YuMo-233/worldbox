@@ -1253,16 +1253,25 @@ public final class SandboxSim implements SimView, SimControl {
      */
     public ResidentSpot nearestResident(double x, double z, double radius) {
         double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
+        // 先用城中心筛一遍：居民离城中心最多 ResidentPlacement.MAX_OFFSET，够不着整座城就不用逐个算。
+        double reach = Math.max(0.0d, radius) + ResidentPlacement.MAX_OFFSET;
+        double reachSq = reach * reach;
         ResidentSpot best = null;
         double bestSq = Double.MAX_VALUE;
         for (City city : cities.values()) {
+            double cityDx = city.x - x;
+            double cityDz = city.z - z;
+            if (cityDx * cityDx + cityDz * cityDz > reachSq) {
+                continue;
+            }
             List<Resident> roster = residentsByCity.get(city.id);
             if (roster == null || roster.isEmpty()) {
                 continue;
             }
+            int territory = city.territoryRadius();
             for (Resident resident : roster) {
-                double rx = ResidentPlacement.x(city.id, resident.id, city.x, city.territoryRadius());
-                double rz = ResidentPlacement.z(city.id, resident.id, city.z, city.territoryRadius());
+                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
+                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
                 double dx = rx - x;
                 double dz = rz - z;
                 double distSq = dx * dx + dz * dz;

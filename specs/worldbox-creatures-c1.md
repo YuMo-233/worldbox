@@ -45,18 +45,21 @@ public record CreatureSpecies(
         String key,            // "sheep" / "wolf" / "bandit"
         String entityId,       // "sheep_creature" / "wolf_creature" / "bandit_creature"
         float  maxHealth,
-        double moveSpeed,      // 每秒移动格数，实现换算成实体的 MOVEMENT_SPEED
+        double moveSpeed,      // 格/天：模拟层一个 tick 就是一天，直接用这个数
         boolean hostile,       // 是否主动攻击居民
         List<String> prey,     // 可捕食物种键；羊为空，狼为 ["sheep"]
         boolean raider         // 是否只由袭城事件生成、不常驻
 ) { }
 ```
 
+> 实体层的 `MOVEMENT_SPEED`（格/tick）由 `SimRules.CREATURE_TICKS_PER_SECOND` 换算，与模拟层的
+> 「格/天」是同一份数值的两种单位，不另设第二套速度。
+
 三个常量 + `ALL` + `byKey(key)`（未知 key 落回 `sheep`，手改档不炸）。
 
 **初值（可调，但必须在报告里写明实测手感）**：
 
-| 物种 | maxHealth | moveSpeed | hostile | prey | raider |
+| 物种 | maxHealth | moveSpeed（格/天） | hostile | prey | raider |
 |---|---|---|---|---|---|
 | sheep | 8 | 1.2 | false | — | false |
 | wolf | 20 | 3.2 | true | sheep | false |
@@ -83,8 +86,11 @@ public final class Creature {
 
 ### 2.3 `sim/CreatureState.java`（新，枚举，只许在末尾追加）
 
-`IDLE` / `WANDER` / `HUNT` / `FLEE` / `MARCH`（强盗行军）/ `DEAD`
+`IDLE` / `WANDER` / `HUNT` / `FLEE` / `MARCH`（强盗行军）
 
+> **五态**（ADR 0024「行为与状态」）。**死亡不是一个状态**：血到 0 就从野兽表移除，
+> 表里不存在「已经死了但还占着编号」的条目，所以没有 `DEAD`。
+>
 > 与 `ResidentDuty` 同一条规矩：枚举按 `ordinal` 落盘，只能追加，不能插队或改名。
 
 ### 2.4 `sim/CreatureLedger.java`（新）
@@ -193,8 +199,13 @@ public final class SimRandom {
 | 强盗袭城 | `CreatureRaid` 状态推进 | 不换旗、不产生 `Battle`、不夺城 |
 
 **伤害口径**：一次命中扣「攻击方基础伤害」点血，血 ≤ 0 判定死亡。
-伤害常量与既有逐个体战斗**共用同一个来源**，不许另立一套数字。若既有代码里没有可直接复用的单一常量，
-在报告里写明取的是哪一个，并说明为什么它算「共用」而不是「另起一套」。
+
+> **实现结论（C1 落地时核实过）**：既有逐个体战斗里**没有**「单次命中伤害」这一个常量 ——
+> `SandboxSim#resolveBattle` 是按攻守兵力比例结算伤亡的（`COMBAT_JITTER` / `WALL_DEFENSE_BONUS` /
+> `CIVILIAN_LOSS_PER_SOLDIER`），不存在「打一下掉几点血」的量。所以野兽的命中在 `SimRules` 里
+> 新增了 `CREATURE_HIT_DAMAGE` 与 `RESIDENT_HIT_POINTS` 两个常量，**与战斗结算同处一个数值来源**
+> （同一个 `SimRules`，不另立结算器），并且三处伤害（野兽咬野兽 / 野兽咬居民 / 驻军砍野兽）
+> 全部走同一个 `SimRules.applyHit`「扣血、血到 0 即死」的最小路径。
 
 ---
 
@@ -208,8 +219,11 @@ public final class SimRandom {
 | `entity/SheepCreature.java` / `WolfCreature.java` / `BanditCreature.java` | 三个具体类，只设默认 `speciesKey` |
 | `entity/CreatureEntityTypes.java` | 三个 `EntityType` 注册 + `bootstrap()` + `typeFor(key)` + `all()`。**照抄 `ResidentEntityTypes` 的类初始化陷阱说明与 `bootstrap()` 写法**（本类若在 `RegisterEvent` 之后才被首次访问会直接抛 `IllegalStateException`，模组加载失败） |
 | `entity/CreatureProfiles.java` | 外形 / 属性表（模型层、贴图、碰撞箱、属性基准），形状照 `RaceProfile`，渲染器与属性注册都遍历它 |
+| `entity/CreatureAttributes.java` | 属性注册（`EntityAttributeCreationEvent`）；**每个 `EntityType` 都必须有一条**，否则实体构造时拿不到 `AttributeSupplier`，召唤瞬间 NPE |
 | `entity/CreatureEntityService.java` | 生成 / 回收 / 压上限；形状与语义照搬 `ResidentEntityService`（含 4 格滞回、不在未加载区块刷、`discard()` 不是死亡） |
-| `entity/CreatureDecision.java` | 候选集构造 + 调 `WeightedDraw`；调色板式，不写长 if |
+| `entity/CreatureDecision.java` | **未单独成类**：候选集与抽签在 `sim/CreatureLedger#decide` 里，候选表是野兽自己的（游荡 / 追猎 / 逃开），与居民那份不同源 |
+| `client/render/CreatureMobRenderer.java` | 渲染器本体（贴图从表里取，不按状态换） |
+| `client/render/CreatureQuadrupedModel.java` | 四足模型薄子类：原版 `QuadrupedModel` 的绑定构造器是 `protected`，且原版 `SheepModel` / `WolfModel` 的泛型绑死在 `Sheep` / `Wolf` 上，只能这样复用原版几何 |
 | `client/render/CreatureEntityRenderers.java` | 渲染器注册 |
 
 ### 6.2 模型复用（不新增美术管线）
@@ -291,23 +305,23 @@ C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder creatures-
 
 ### 10.2 门禁条目
 
-`GATES.md` 不在本分支检出里，**实现轮在 master 上按该文件现有最大号 +1 追加**。下表用占位名指代，
-落地时按实际编号重命名，判据原文照抄不改。
+`GATES.md` 不入库（各机器本地维护），**编号接 master 现有最大号**：本轮占 **G516 ~ G527**。
+下表是判据原文；落地的门禁段写在本地 `GATES.md`，读数是真命令的真输出，报告 `docs/reports/item211-creatures-c1.md` 里逐条贴。
 
-| 占位 | 判据 | 真命令 |
+| 编号 | 判据 | 真命令 |
 |---|---|---|
-| G-CRE-1 | 构建成功 | `./gradlew build --console=plain` |
-| G-CRE-2 | 单测全绿（不许用 `cleanTest test`，会从缓存秒还原） | `./gradlew test --no-build-cache --rerun-tasks --console=plain` |
-| G-CRE-3 | 单测文件 `CreatureLedgerTest` 至少 8 条 | 见 10.3 |
-| G-CRE-4 | GameTest 1024 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=1024` |
-| G-CRE-5 | GameTest 512 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=512` |
-| G-CRE-6 | 野兽会走动 | 见 10.4 `creature_wanders` |
-| G-CRE-7 | 狼会咬死居民且名册 / 人口不变量成立 | 见 10.4 `wolf_kills_resident` |
-| G-CRE-8 | 士兵能打死狼 | 见 10.4 `soldier_kills_wolf` |
-| G-CRE-9 | 强盗袭城跑完整条链、且没产生 `Battle` / 没易主 | 见 10.4 `bandit_raid_full_chain` |
-| G-CRE-10 | 上限裁剪与回收语义 | 见 10.4 `creature_cap_and_recycle` |
-| G-CRE-11 | 命令读数（贴真实输出） | `/worldbox sim creatures` |
-| G-CRE-12 | 云端出图：野兽 on/off 差分 + 袭城一帧 | 见 10.5 |
+| G516 | 构建成功 | `./gradlew build --console=plain` |
+| G517 | 单测全绿（不许用 `cleanTest test`，会从缓存秒还原） | `./gradlew test --no-build-cache --rerun-tasks --console=plain` |
+| G518 | 单测文件 `CreatureLedgerTest` 至少 8 条 | 见 10.3 |
+| G519 | GameTest 1024 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=1024` |
+| G520 | GameTest 512 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=512` |
+| G521 | 野兽会走动 | 见 10.4 `creature_wanders` |
+| G522 | 狼会咬死居民且名册 / 人口不变量成立 | 见 10.4 `wolf_kills_resident` |
+| G523 | 士兵能打死狼 | 见 10.4 `soldier_kills_wolf` |
+| G524 | 强盗袭城跑完整条链、且没产生 `Battle` / 没易主 | 见 10.4 `bandit_raid_full_chain` |
+| G525 | 上限裁剪与回收语义 | 见 10.4 `creature_cap_and_recycle` |
+| G526 | 命令读数（贴真实输出） | `/worldbox sim creatures` |
+| G527 | 云端出图：野兽 on/off 差分 + 袭城一帧 | 见 10.5 |
 
 > 两档 GameTest 跑完把 `run/config/worldbox-common.toml` 还原（`size = 1024`）。
 
