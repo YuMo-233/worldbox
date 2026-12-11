@@ -72,7 +72,7 @@ class NameplateAllyListTest {
             assertEquals(polity.name(), row.name(), "名字必须取自该政体本身");
             assertEquals(polity.colorArgb(), row.color(), "颜色必须是该政体的王国色");
         }
-        assertEquals("国#6,国#7", data.names(), "名单名字串 == 被折叠的那两个盟友");
+        assertEquals("国#7,国#8", data.names(), "名单名字串 == 被折叠的那两个盟友（第 6、7 个：id 7、8）");
     }
 
     @Test
@@ -86,8 +86,9 @@ class NameplateAllyListTest {
         Map<Integer, SimSnapshot.PolityInfo> otherTable = table(1, 9, 10, 11, 12, 13, 14, 15);
         NameplateAllyList.ListData b = NameplateAllyList.of(other, otherTable);
 
-        assertEquals(List.of(6, 7), ids(a), "第一份名单 = 第一份盟友列表的第 6、7 项");
-        assertEquals(List.of(14, 15), ids(b), "换了盟友列表，名单必须跟着换");
+        // SEVEN = {2,3,4,5,6,7,8}：前 5 个（2..6）画成头像格，折叠的是第 6、7 个（7、8）
+        assertEquals(List.of(7, 8), ids(a), "第一份名单 = 第一份盟友列表的第 6、7 项（id 7、8）");
+        assertEquals(List.of(14, 15), ids(b), "换了盟友列表，名单必须跟着换（同样取第 6、7 项）");
         assertFalse(a.names().equals(b.names()), "两份名单不该是同一份缓存");
     }
 
@@ -121,6 +122,19 @@ class NameplateAllyListTest {
     }
 
     @Test
+    void 六个盟友时折叠的是最后一个且N等于1() {
+        // 6 个盟友 = 5 个头像格 + 「+1」；折叠的是盟友列表的第 6 个（最后那个）
+        int[] six = {2, 3, 4, 5, 6, 7};
+        SimSnapshot.PolityInfo self = polity(1, "甲", 0xFF00FF00, six);
+        NameplateAllyList.ListData data = NameplateAllyList.of(self, table(1, six));
+        assertEquals(1, data.collapsed(), "6 个盟友 → 「+1」");
+        assertEquals(1, data.rows().size(), "名单只有一行");
+        assertEquals(7, data.rows().get(0).polityId(), "折叠的是盟友列表的第 6 个（id 7）");
+        assertEquals(0, data.more(), "没超过上限，不该有「还有 M 个」");
+        assertEquals(6 - 5, NameplateTextLayout.allyListCollapsed(6), "N = 盟友数 − 5 = 1");
+    }
+
+    @Test
     void 刚好到上限时不展开() {
         // 盟友数 == 上限（5）时盟友块一格不折，也就没有「+N」可点
         int[] five = {2, 3, 4, 5, 6};
@@ -139,10 +153,16 @@ class NameplateAllyListTest {
             NameplateAllyList.ListData data = NameplateAllyList.of(self, table(1, ids));
             assertEquals(count - NameplateLayout.MAX_ALLY_CELLS, data.collapsed(),
                     count + " 个盟友时「+N」的 N 必须是 " + (count - NameplateLayout.MAX_ALLY_CELLS));
+            // N 的算式钉死：总盟友数 − 显示出来的格数（城主/盟友格 5 个），不是「名单行数」
+            assertEquals(count - 5, NameplateTextLayout.allyListCollapsed(count),
+                    count + " 个盟友时 N 必须 = 盟友数 − 5");
             // 与盟友块角标同一口径：块里溢出的数也是 盟友数 − MAX_ALLY_CELLS
             assertEquals(NameplateLayout.allyCells(count)[1], data.collapsed(),
                     "名单折叠数必须等于盟友块角标的两数（同一口径，不许各算各的）");
         }
+        // 具体点名的两档（主人报数里用的就是这两档）
+        assertEquals(2, NameplateTextLayout.allyListCollapsed(7), "7 个盟友 → 「+2」");
+        assertEquals(1, NameplateTextLayout.allyListCollapsed(6), "6 个盟友 → 「+1」");
     }
 
     @Test
@@ -158,12 +178,13 @@ class NameplateAllyListTest {
 
     @Test
     void 查不到的王国用id兜底不跳过() {
-        // 王国表里没有 #7（例如盟友政体这一帧不在表里）：名单照样列，名字退成「#7」
-        Map<Integer, SimSnapshot.PolityInfo> polities = table(1, 2, 3, 4, 5, 6);
+        // 王国表里没有 #8（例如盟友政体这一帧不在表里）：名单照样列，名字退成「#8」。
+        // SEVEN 的折叠段是第 6、7 个 = id 7、8，所以缺的是 #8。
+        Map<Integer, SimSnapshot.PolityInfo> polities = table(1, 7);
         NameplateAllyList.ListData data = NameplateAllyList.of(
                 polity(1, "甲", 0xFF00FF00, SEVEN), polities);
         assertEquals(2, data.rows().size(), "查不到名字也不许把这行吞掉（否则 N 与行数对不上）");
-        assertEquals("#7", data.rows().get(1).name(), "查不到的王国用 #id 兜底");
+        assertEquals("#8", data.rows().get(1).name(), "查不到的王国用 #id 兜底");
         assertEquals(0, data.rows().get(1).color(), "查不到就没有王国色");
     }
 
