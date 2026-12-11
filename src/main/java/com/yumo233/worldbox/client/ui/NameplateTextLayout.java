@@ -96,6 +96,9 @@ public final class NameplateTextLayout {
      *                          是同一个列表，单测能直接断言「名单 == 盟友列表那一段」
      * @param allyListMore      「还有 M 个」里的 M（0 = 没有这一行）
      * @param allyListNameFontPx 名单里最长那行名字的字体像素宽（{@code Font#width}，定面板宽度用）
+     * @param allyTotal         这块牌<b>盟友总数</b>（{@code polity.allyPolityIds()} 剔掉自己之后的个数）。
+     *                          {@code N = allyTotal − MAX_ALLY_CELLS}；角标格的位置与大小由它推出来，
+     *                          不必让 {@code allyCells} 带上角标格
      */
     public record Entry(int kind, String name, int population, int troops, String target,
             boolean capital, int color, int plateWidthPixels,
@@ -103,7 +106,7 @@ public final class NameplateTextLayout {
             String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells,
             java.util.List<NameplateLayout.AllyCell> vassalCells, float alpha,
             java.util.List<NameplateAllyList.AllyEntry> allyListRows, int allyListMore,
-            int allyListNameFontPx) {
+            int allyListNameFontPx, int allyTotal) {
 
         /** 老口径（无头像 / 无同盟 / 全实）的兼容构造：单测与几何用例还在用它。 */
         public Entry(int kind, String name, int population, int troops, String target,
@@ -111,7 +114,7 @@ public final class NameplateTextLayout {
                 double left, double top, double width, double height) {
             this(kind, name, population, troops, target, capital, color, plateWidthPixels,
                     left, top, width, height, "", java.util.List.of(), java.util.List.of(), 1.0F,
-                    java.util.List.of(), 0, 0);
+                    java.util.List.of(), 0, 0, 0);
         }
 
         /** v4 口径（有块、没有附庸档 / 没有名单）的兼容构造：既有单测与调用方用。 */
@@ -121,7 +124,7 @@ public final class NameplateTextLayout {
                 String playerUuid, java.util.List<NameplateLayout.AllyCell> allyCells, float alpha) {
             this(kind, name, population, troops, target, capital, color, plateWidthPixels,
                     left, top, width, height, playerUuid, allyCells, java.util.List.of(), alpha,
-                    java.util.List.of(), 0, 0);
+                    java.util.List.of(), 0, 0, allyCells == null ? 0 : allyCells.size());
         }
 
         /** v5 口径（有附庸档、还没有展开名单）的兼容构造：Item 188 那批调用方用。 */
@@ -132,7 +135,7 @@ public final class NameplateTextLayout {
                 java.util.List<NameplateLayout.AllyCell> vassalCells, float alpha) {
             this(kind, name, population, troops, target, capital, color, plateWidthPixels,
                     left, top, width, height, playerUuid, allyCells, vassalCells, alpha,
-                    java.util.List.of(), 0, 0);
+                    java.util.List.of(), 0, 0, allyCells == null ? 0 : allyCells.size());
         }
 
         public Entry {
@@ -143,6 +146,7 @@ public final class NameplateTextLayout {
             allyListRows = allyListRows == null ? java.util.List.of() : java.util.List.copyOf(allyListRows);
             allyListMore = Math.max(0, allyListMore);
             allyListNameFontPx = Math.max(0, allyListNameFontPx);
+            allyTotal = Math.max(0, allyTotal);
         }
 
         /** 盟友块里要画的格数（城主格 + 盟友格）。 */
@@ -332,6 +336,47 @@ public final class NameplateTextLayout {
 
     /** 名单面板的最小宽度（设备像素）：再窄就装不下标题，读不出这是名单。 */
     public static final int MIN_ALLY_LIST_W = 96;
+
+    /**
+     * 「+N」折叠了几个盟友：{@code N = 盟友数 − MAX_ALLY_CELLS}（与 {@link NameplateLayout#allyCells}
+     * 的角标读数同一口径）。
+     */
+    public static int allyListCollapsed(int allyTotal) {
+        return Math.max(0, allyTotal - NameplateLayout.MAX_ALLY_CELLS);
+    }
+
+    /**
+     * 被展开的那格「+N」角标（设备像素矩形）。
+     *
+     * <p>它<b>只由名单自己</b>算：{@code N = 盟友数 − MAX_ALLY_CELLS} 是角标里的那个数，角标格恒在
+     * 块的最末格，格子边长（= 它自己的边长）与块几何里的那一个同值。这样展开时不必让
+     * {@link Entry#allyCells()} 带上一个并不属于它格表的角标格 —— 名单与角标各算各的会差一格。</p>
+     *
+     * @param entry    这块牌（用它的 {@code width / plateWidthPixels / left / top / kind}）
+     * @param allyTotal 盟友总数（剔掉自己之后的个数）
+     * @param u         设备像素 / 牌面像素
+     * @param guiScale 本帧 GUI 缩放（与 {@link #layout} 同一份）
+     */
+    public static Rect allyListBadge(Entry entry, int allyTotal, double u, int guiScale) {
+        if (allyTotal <= NameplateLayout.MAX_ALLY_CELLS) {
+            return new Rect(0, 0, 0);
+        }
+        java.util.List<NameplateLayout.AllyCell> cells = entry.allyCells();
+        NameplateLayout.AllyBlock listed = NameplateLayout.allyBlock(cells);
+        if (!listed.present()) {
+            return new Rect(0, 0, 0);
+        }
+        // 展开时的块：盟友格多了一格角标格 ⇒ 与任何一处外层读数无关
+        NameplateLayout.AllyBlock expanded = NameplateLayout.allyBlockGeometry(
+                listed.cells() + listed.leader() + 1, listed.leader(), 1);
+        int left = (int) Math.round(entry.left() * Math.max(1, guiScale));
+        int top = (int) Math.round(entry.top() * Math.max(1, guiScale));
+        int cell = Math.max(1, px(expanded.cellSize(), u));
+        int slot = expanded.slots() - 1;
+        int x = left + px(blockStart(entry.kind(), listed.leader() > 0) + expanded.slotX(slot), u);
+        int y = top + px((PLATE_H - expanded.blockHeight()) / 2F + expanded.slotY(slot), u);
+        return new Rect(x, y, cell);
+    }
 
     /** 「没展开名单」的空版面：{@code rows = 0}、{@code height = 0}，{@link Layout#showsAllyList()} 为 false。 */
     public static final AllyListRects EMPTY_ALLY_LIST = new AllyListRects(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
@@ -832,6 +877,14 @@ public final class NameplateTextLayout {
         int flagX = flagSize > 0 ? left + px(armyFlagX(cells), u) : 0;
         int flagY = flagSize > 0 ? top + height / 2 - flagSize / 2 : 0;
 
+        // Item 220 的名单面板：只由「+N 角标 + 屏幕尺寸 + 名字最长宽度」算，与飘带几何无关。
+        // 角标格按名单自己的行数推（见 allyListBadge），吃的是同一套块几何函数。
+        int allyTotal = entry.allyTotal() > 0 ? entry.allyTotal() : entry.allyCount();
+        AllyListRects allyListRects = allyListLayout(
+                entry.allyListLines() > 0 ? allyListBadge(entry, allyTotal, u, scale) : new Rect(0, 0, 0),
+                entry.allyListLines(), entry.allyListMore(), entry.allyListNameFontPx(),
+                fontDev, screenWidth, screenHeight);
+
         return new Layout(left, top, width, height, entry.plateWidthPixels(), scale, fontDev,
                 textColor(entry.color(), entry.alpha()),
                 snap(nameX, scale), snap(nameY, scale), nameMaxFontPx,
@@ -846,12 +899,7 @@ public final class NameplateTextLayout {
                         block.cells(), block.leader(), block.overflow(), blockSlots),
                 new VassalTierRects(vassalX, vassalY, vassalCellSize, vassalTier.cells(),
                         vassalTier.overflow(), vassalSlots, vassalLink),
-                allyListLayout(new Rect(blockSlots.isEmpty() ? 0 : blockSlots.get(blockSlots.size() - 1).x(),
-                                blockSlots.isEmpty() ? 0 : blockSlots.get(blockSlots.size() - 1).y(),
-                                block.overflow() > 0 && !blockSlots.isEmpty()
-                                        ? blockSlots.get(blockSlots.size() - 1).size() : 0),
-                        entry.allyListRows(), entry.allyListMore(), entry.allyListNameFontPx(),
-                        fontDev, screenWidth, screenHeight));
+                allyListRects);
     }
 
     /**
