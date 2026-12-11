@@ -9,14 +9,15 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.behaviour.BehaviourCooldowns;
+import com.yumo233.worldbox.sim.behaviour.BehaviourPlan;
 import com.yumo233.worldbox.sim.behaviour.BehaviourRandom;
 import com.yumo233.worldbox.sim.behaviour.IdleMotion;
 import com.yumo233.worldbox.sim.behaviour.ResidentAnchors;
 import com.yumo233.worldbox.sim.behaviour.ResidentBehaviour;
 import com.yumo233.worldbox.sim.behaviour.ResidentBehaviourSelector;
 import com.yumo233.worldbox.sim.behaviour.ResidentBehaviourState;
+import com.yumo233.worldbox.sim.behaviour.SimPathGrid;
 
-import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -38,12 +39,17 @@ import net.minecraft.world.phys.AABB;
  * <p><b>近似判定</b>（A3 拿不到精确信号，报告里写明）：</p>
  * <ul>
  *   <li>战斗中 = {@code getTarget() != null}（有攻击目标）。</li>
- *   <li>有不可取消任务 = 当前导航还没走完（{@code !getNavigation().isDone()}）。</li>
+ *   <li>有不可取消任务 = 模拟层目标还没走完（{@link SimAgentTarget#hasSimTask()}），<b>不读原版导航</b>。</li>
  *   <li>睡觉 = {@code isSleeping()}。</li>
  *   <li>震惊 = {@code hurtTime > 0}（原版受击闪红窗口）。</li>
  *   <li>饥饿 = 本类自带的 {@code hungerTicks} 计时（PathfinderMob 没有原版饥饿值）。</li>
  *   <li>威胁 = 附近有敌对怪，或附近有别的城的居民。</li>
  * </ul>
+ *
+ * <p><b>不碰位置与朝向的推进</b>：本类只产出「去哪、朝哪、走哪串点」，写进共用基类的目标 setter
+ * （{@link SimAgentTarget}）；位置推进、朝向插值、走路动画归基类。路径由模拟层共用网格
+ * {@link SimPathGrid} 计算，<b>不调原版 {@code getNavigation()}</b>（ADR 0023 第 105 行）。
+ * </p>
  */
 public class ResidentBehaviourGoal extends Goal {
 
@@ -67,6 +73,8 @@ public class ResidentBehaviourGoal extends Goal {
     private final AbstractResident resident;
 
     private final BehaviourCooldowns cooldowns = new BehaviourCooldowns();
+    /** 模拟层共用网格寻路（ADR 0023 第 105 行）；同输入必得同一串路径点。 */
+    private final SimPathGrid pathGrid = new SimPathGrid();
     private IdleMotion idle;
     private int decisionSeq;
     private int tickCounter;
@@ -75,6 +83,9 @@ public class ResidentBehaviourGoal extends Goal {
     /** 当前正在执行的行为（诊断 / 测试用）。 */
     @Nullable
     private ResidentBehaviour current;
+    /** 最近一次下发的计划（诊断 / 测试用）。 */
+    @Nullable
+    private BehaviourPlan lastPlan;
 
     public ResidentBehaviourGoal(AbstractResident resident) {
         this.resident = resident;
@@ -109,7 +120,7 @@ public class ResidentBehaviourGoal extends Goal {
 
     @Override
     public void stop() {
-        this.resident.getNavigation().stop();
+        this.resident.clearSimDestination();
         this.current = null;
     }
 
@@ -147,7 +158,7 @@ public class ResidentBehaviourGoal extends Goal {
             return;
         }
         this.cooldowns.markUsed(picked, nowTick);
-        execute(picked, level, sim);
+        execute(picked, level, sim, random);
     }
 
     /** 从实体 + 模拟层收集状态快照。 */
@@ -167,7 +178,7 @@ public class ResidentBehaviourGoal extends Goal {
         boolean hungry = this.hungerTicks >= HUNGER_THRESHOLD_TICKS;
         boolean threatNear = threatNear(level);
         boolean inCombat = this.resident.getTarget() != null && this.resident.getTarget().isAlive();
-        boolean hasUncancellableTask = !this.resident.getNavigation().isDone();
+        boolean hasUncancellableTask = this.resident.hasSimTask();
         boolean sleeping = this.resident.isSleeping();
         boolean shocked = this.resident.hurtTime > 0;
         return new ResidentBehaviourState(hasHome, homeFar, hasJob, jobAvailable, hungry, threatNear,
@@ -190,45 +201,46 @@ public class ResidentBehaviourGoal extends Goal {
     }
 
     /** 执行一条行为。 */
-    private void execute(ResidentBehaviour behaviour, ServerLevel level, @Nullable SandboxSim sim) {
+    private void execute(ResidentBehaviour behaviour, ServerLevel level, @Nullable SandboxSim sim,
+                         BehaviourRandom random) {
         City city = sim == null ? null : sim.city(this.resident.getCityId());
         switch (behaviour) {
             case WANDER -> {
                 // 随机移动：在城内随机挑一个点走过去（用 IDLE 的位移目标即可）。
                 this.idle.consumeMove();
-                stepRandomly(level);
+                stepRandomly(random);
             }
             case GO_HOME -> {
                 if (city != null) {
                     ResidentAnchors.Point home = ResidentAnchors.home(sim.seed(), city.id,
                             this.resident.getResidentId(), city.x, city.z, city.territoryRadius());
-                    navigateTo(home.x(), home.z(), WALK_SPEED);
+                    goTo(ResidentBehaviour.GO_HOME, home.x(), home.z(), WALK_SPEED);
                 }
             }
             case SEEK_WORK -> {
                 if (city != null) {
                     ResidentAnchors.Point work = ResidentAnchors.work(sim.seed(), city.id,
                             city.x, city.z, city.territoryRadius());
-                    navigateTo(work.x(), work.z(), WALK_SPEED);
+                    goTo(ResidentBehaviour.SEEK_WORK, work.x(), work.z(), WALK_SPEED);
                 }
             }
             case EAT -> {
                 if (city != null) {
                     ResidentAnchors.Point food = ResidentAnchors.food(sim.seed(), city.id,
                             city.x, city.z, city.territoryRadius());
-                    navigateTo(food.x(), food.z(), WALK_SPEED);
+                    goTo(ResidentBehaviour.EAT, food.x(), food.z(), WALK_SPEED);
                     // 近似：走到食物点附近就算吃到，重置饥饿计时。
                     if (this.resident.distanceToSqr(food.x(), this.resident.getY(), food.z()) < 4.0) {
                         this.hungerTicks = HUNGER_RESET_TICKS;
                     }
                 }
             }
-            case FLEE -> flee(level);
+            case FLEE -> flee(level, random);
         }
     }
 
     /** 逃命：朝背离威胁的方向跑开一段。 */
-    private void flee(ServerLevel level) {
+    private void flee(ServerLevel level, BehaviourRandom random) {
         LivingEntity threat = nearestThreat(level);
         double awayX;
         double awayZ;
@@ -236,8 +248,8 @@ public class ResidentBehaviourGoal extends Goal {
             awayX = this.resident.getX() - threat.getX();
             awayZ = this.resident.getZ() - threat.getZ();
         } else {
-            // 没锁定具体威胁：朝随机方向跑。
-            double angle = level.getRandom().nextDouble() * Math.PI * 2.0;
+            // 没锁定具体威胁：朝确定性随机方向跑。
+            double angle = random.nextDouble() * Math.PI * 2.0;
             awayX = Math.cos(angle);
             awayZ = Math.sin(angle);
         }
@@ -249,7 +261,7 @@ public class ResidentBehaviourGoal extends Goal {
         }
         double tx = this.resident.getX() + awayX / len * FLEE_DISTANCE;
         double tz = this.resident.getZ() + awayZ / len * FLEE_DISTANCE;
-        navigateTo(tx, tz, FLEE_SPEED);
+        goTo(ResidentBehaviour.FLEE, tx, tz, FLEE_SPEED);
     }
 
     @Nullable
@@ -281,31 +293,52 @@ public class ResidentBehaviourGoal extends Goal {
         if (this.idle.shouldStep(nowTick, random)) {
             double tx = this.resident.getX() + this.idle.pendingDx();
             double tz = this.resident.getZ() + this.idle.pendingDz();
-            // 不寻路：直接朝目标走一小步，走不到就算了。
-            this.resident.getNavigation().moveTo(tx, this.resident.getY(), tz, WALK_SPEED);
+            // IDLE 微动不走寻路（ADR 0023 第 62 行）：几格内直接给一个短目标点，走不到就算了。
+            this.resident.setSimDestination(tx, tz, List.of(), WALK_SPEED);
             this.idle.consumeMove();
         }
     }
 
-    /** 随机移动：挑一个附近点走过去。 */
-    private void stepRandomly(ServerLevel level) {
-        double angle = level.getRandom().nextDouble() * Math.PI * 2.0;
-        double dist = 2.0 + level.getRandom().nextDouble() * Config.IDLE_MOVE_MAX_DISTANCE.get();
+    /** 随机移动：挑一个附近点走过去（确定性随机，重放一致）。 */
+    private void stepRandomly(BehaviourRandom random) {
+        double angle = random.nextDouble() * Math.PI * 2.0;
+        double dist = 2.0 + random.nextDouble() * Config.IDLE_MOVE_MAX_DISTANCE.get();
         double tx = this.resident.getX() + Math.cos(angle) * dist;
         double tz = this.resident.getZ() + Math.sin(angle) * dist;
-        navigateTo(tx, tz, WALK_SPEED);
+        goTo(ResidentBehaviour.WANDER, tx, tz, WALK_SPEED);
     }
 
-    /** 寻路到 (x,z)：地面高度用高度图取，避免走进地里。 */
-    private void navigateTo(double x, double z, double speed) {
-        BlockPos pos = BlockPos.containing(x, this.resident.getY(), z);
-        this.resident.getNavigation().moveTo(x, pos.getY(), z, speed);
+    /**
+     * 把「去 (x,z)」交给共用基类：路径由模拟层共用网格 A* 算，本类只下发目的地与路径点。
+     *
+     * @param x     目的地 x
+     * @param z     目的地 z
+     * @param speed 速度系数
+     * @return 算出的计划（诊断 / 测试用）；无解时 {@link BehaviourPlan#routable()} 为 false
+     */
+    private BehaviourPlan goTo(ResidentBehaviour behaviour, double x, double z, double speed) {
+        List<SimPathGrid.Point> path = this.pathGrid.find(
+                this.resident.getX(), this.resident.getZ(), x, z);
+        if (path.isEmpty()) {
+            // 无解：不退回原版寻路，直接放弃本拍，等下一个决策窗口。
+            this.resident.clearSimDestination();
+            return BehaviourPlan.unroutable(behaviour, x, z);
+        }
+        this.resident.setSimDestination(x, z, path, speed);
+        this.lastPlan = new BehaviourPlan(behaviour, x, z, path, null);
+        return this.lastPlan;
     }
 
     /** 当前行为（诊断 / 测试用）。 */
     @Nullable
     public ResidentBehaviour currentBehaviour() {
         return this.current;
+    }
+
+    /** 最近一次下发的计划（诊断 / 测试用）。 */
+    @Nullable
+    public BehaviourPlan lastPlan() {
+        return this.lastPlan;
     }
 
     /** 当前饥饿计时（诊断 / 测试用）。 */
