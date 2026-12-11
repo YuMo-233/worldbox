@@ -117,9 +117,27 @@ settle_at() {  # settle_at <城X> <城Z>
 
 # 灾前拍两帧（第二帧只等 8 s，不发任何指令）量「同状态两帧差多少」= 噪声基线；
 # 灾后同样拍两帧。
+# 沙盘边长：run/client 默认 1024（build.yml 的 -Dsandbox.size 只作用于 GameTest）。
+BOARD=1024
+
+# 灾害圆心夹到盘内：setup three 的三座城里有两座落在角上（(1000,24) / (24,24)），
+# 半径 40 的圆盘会有四分之一落到盘外、根本染不到 —— 首轮实测瘟疫那组只有 0.3071，
+# 而同样半径的火（城在盘心）是 0.4378，差的就是这块盘外面积。这里把圆心往里挪，
+# 让圆盘整块落在盘内（仍盖住城的一部分），**不动判据阈值**。
+clamp_center() {  # clamp_center <中心> <半径> → 夹进 [半径+4, 边长-半径-4]
+    local value=$1 radius=$2
+    local low=$((radius + 4))
+    local high=$((BOARD - radius - 4))
+    if [ "$value" -lt "$low" ]; then value=$low; fi
+    if [ "$value" -gt "$high" ]; then value=$high; fi
+    echo "$value"
+}
+
 disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度]
     local tag=$1 kind=$2 x=$3 z=$4 radius=$5 strength=${6:-}
-    echo "== $tag（$kind @($x,$z) 半径 $radius）=="
+    x=$(clamp_center "$x" "$radius")
+    z=$(clamp_center "$z" "$radius")
+    echo "== $tag（$kind @($x,$z) 半径 $radius，圆心已夹到盘内）=="
     settle_at "$x" "$z"
     shot_valid "${tag}-before.png"
     sleep 8
