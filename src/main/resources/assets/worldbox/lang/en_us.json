@@ -194,6 +194,7 @@
   "worldbox.diplomacy.independent": "Independent",
   "worldbox.diplomacy.vassals": "My vassals",
   "worldbox.diplomacy.vassals_none": "None",
+  "worldbox.diplomacy.empty": "None",
   "worldbox.diplomacy.vassal_row": "%s troops %d cities %d",
   "worldbox.diplomacy.target_row": "%s · %s · troops %d · cities %d",
   "worldbox.diplomacy.target_blocked": " (vassal of %s)",

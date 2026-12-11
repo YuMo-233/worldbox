@@ -836,6 +836,14 @@ body.form-hidden #selpanel {
     flex: 0 0 auto;
 }
 
+/* 空栏占位「暂无」（item 216 打回）：空栏不许留一片空白。
+   - 文字类栏（联盟/停战/目标）跟该栏真实行同一个 .wb-hint，行高天然一致，不加规则；
+   - 收件箱/发件箱的真实行里有 14px 高的迷你按钮，占位行只有文字会塌到 11px，
+     所以给占位行钉 14px，看上去跟有内容时一样高。 */
+.wb-diplo-row.wb-diplo-empty {
+    height: 14px;
+}
+
 /* 行文字跟着栏宽走（同 .wb-val 的成熟写法）；窄栏时先省略，不撑破面板 */
 .wb-diplo-text {
     box-sizing: border-box;

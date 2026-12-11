@@ -194,6 +194,7 @@
   "worldbox.diplomacy.independent": "独立",
   "worldbox.diplomacy.vassals": "我的附庸",
   "worldbox.diplomacy.vassals_none": "暂无",
+  "worldbox.diplomacy.empty": "暂无",
   "worldbox.diplomacy.vassal_row": "%s 兵%d 城%d",
   "worldbox.diplomacy.target_row": "%s · %s · 兵%d · 城%d",
   "worldbox.diplomacy.target_blocked": "（已被%s附庸）",
