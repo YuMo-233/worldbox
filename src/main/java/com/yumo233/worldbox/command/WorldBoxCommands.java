@@ -118,7 +118,7 @@ public final class WorldBoxCommands {
                                                         SimRules.MARCH_SPEED_MAX))
                                         .executes(context -> simMarch(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "blocksPerDay")))))
-                        // ---- 造局口子（Item 218）：直接摆关系与新建王国 ----
+// ---- 造局口子（Item 218）：直接摆关系与新建王国 ----
                         // 外交正路是「发信 → 对方答复」，云端场景脚本没法分饰两角；
                         // 这两条就是 setStance / foundPolity 的薄包装（本来就写着「调试指令」用途），
                         // 门槛跟 sim 其余节点一样是 op/god。
@@ -142,6 +142,24 @@ public final class WorldBoxCommands {
                                         .then(Commands.argument("name", StringArgumentType.greedyString())
                                                 .executes(context -> simPolityNew(context.getSource(),
                                                         StringArgumentType.getString(context, "name"))))))
+                        .then(Commands.literal("colony")
+                                .executes(context -> simColony(context.getSource()))
+                                .then(Commands.literal("set")
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                        .executes(context -> simColonySet(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "z"),
+                                                                -1))
+                                                        .then(Commands.argument("polity",
+                                                                        IntegerArgumentType.integer(1))
+                                                                .executes(context -> simColonySet(context.getSource(),
+                                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                                        IntegerArgumentType.getInteger(context, "z"),
+                                                                        IntegerArgumentType.getInteger(context,
+                                                                                "polity")))))))
+                                .then(Commands.literal("clear")
+                                        .executes(context -> simColonyClear(context.getSource()))))
                         .then(Commands.literal("speed")
                                 .then(Commands.literal("0").executes(context -> simSpeed(context.getSource(), 0)))
                                 .then(Commands.literal("1").executes(context -> simSpeed(context.getSource(), 1)))
@@ -1057,6 +1075,99 @@ public final class WorldBoxCommands {
         String text = "行军速度 " + sim.marchSpeed() + " 格/天（可用 /worldbox sim march <"
                 + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + "> 改）";
         WorldBoxMod.LOGGER.info("[worldbox] sim march: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    // ---------------------------------------------------------------- 殖民落点（item 210）
+
+    /**
+     * {@code /worldbox sim colony}：落点诊断读数 —— 当前落点、上次分城是自动还是按落点、被拒原因。
+     *
+     * <p>只读，不动任何状态；没有落点时也说清楚「维持自动选点」，免得玩家以为指过点了。</p>
+     */
+    private static int simColony(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        String text = colonyDiagText(sim);
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** 落点读数的一行字。抽出来给指令与测试共用，省得两处各写一套格式。 */
+    static String colonyDiagText(SandboxSim sim) {
+        SandboxSim.ColonyTarget target = sim.colonyTarget();
+        StringBuilder text = new StringBuilder();
+        if (target == null) {
+            text.append("落点：无（维持自动选点）");
+        } else {
+            text.append("落点：").append(target.x()).append(",").append(target.z())
+                    .append("（国#").append(target.polityId())
+                    .append("，第").append(target.setDay()).append("天设）");
+        }
+        text.append(" · 上次分城：").append(sim.lastExpansionChoice().displayName());
+        String reject = sim.lastColonyReject();
+        if (reject.isEmpty()) {
+            text.append(" · 落点拒绝原因：无");
+        } else {
+            text.append(" · 落点拒绝原因：").append(reject)
+                    .append("（第").append(sim.lastColonyRejectDay()).append("天，已退回自动选点）");
+        }
+        return text.toString();
+    }
+
+    /**
+     * {@code /worldbox sim colony set <x> <z> [polity]}：指定下一座新城的落点。
+     *
+     * <p>只校验棋盘范围与王国是否存在；地形 / 间距 / 分城半径留到真的分城那一步判 ——
+     * 判不过就退回自动选点，指令这一层不预先拦（见 {@code SandboxSim#chooseExpansionSite}）。
+     * 不传王国号时按 {@code sim city found} 的老规矩：玩家王国优先，其次第一个王国。</p>
+     */
+    private static int simColonySet(CommandSourceStack source, int x, int z, int requestedPolity) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        int polityId = requestedPolity;
+        if (polityId <= 0) {
+            polityId = sim.playerPolityId();
+            if (polityId == 0 && !sim.polities().isEmpty()) {
+                polityId = sim.polities().iterator().next().id;
+            }
+        } else if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("王国 #" + polityId + " 不存在"));
+            return 0;
+        }
+        if (polityId == 0) {
+            source.sendFailure(Component.literal("还没有任何王国，先等开局生成"));
+            return 0;
+        }
+        try {
+            sim.setColonyTarget(polityId, x, z);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal("记不下落点：" + e.getMessage()));
+            return 0;
+        }
+        String text = "下一座新城落点：" + x + "," + z + "（国#" + polityId + "）"
+                + " · 分城按原来的条件照旧触发，只改往哪长 · 用掉一次即清空";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony set: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return 1;
+    }
+
+    /** {@code /worldbox sim colony clear}：取消落点，恢复纯自动选点。 */
+    private static int simColonyClear(CommandSourceStack source) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        boolean had = sim.colonyTarget() != null;
+        sim.clearColonyTarget();
+        String text = had ? "落点已清空（恢复自动选点）" : "本来就没有落点";
+        WorldBoxMod.LOGGER.info("[worldbox] sim colony clear: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }
