@@ -308,6 +308,18 @@ public final class SimRules {
     public static final int VASSAL_TRIBUTE_TROOPS_PERCENT = 10;
 
     /**
+     * 附庸上缴的兵「真扣」的上限：累计扣减最多吃掉当天基准驻军（人口 / 10）的 50%。
+     *
+     * <p>上缴扣减写进 {@code City.tributeDelta}，之后每天驻军重算都减它。没有上限的话附庸每
+     * 30 天再交 10%，几轮下来驻军归零、附庸彻底丧失防务；留一半底线，让附庸被解放后还能重新
+     * 长回军队（人口在长，扣减是固定数，比例会越来越小）。</p>
+     */
+    public static final int VASSAL_TRIBUTE_TROOPS_CAP_PERCENT = 50;
+
+    /** 联盟名最大长度（字符，不是字节）。和状态包 {@code DiplomacyViewPayload.NAME_LIMIT} 对齐。 */
+    public static final int MAX_ALLIANCE_NAME_CHARS = 24;
+
+    /**
      * 要求附庸时的兵力门槛：对方总兵力必须 &le; 自己总兵力的这个倍数。
      * 取 0.5 对应工单「对方总兵力 ≤ 自己总兵力的 50%」。
      */
@@ -413,6 +425,19 @@ public final class SimRules {
     /** 驻军数：人口 / 10，至少 0。 */
     public static int garrisonForPopulation(int population) {
         return Math.max(0, population / GARRISON_PER_POPULATION);
+    }
+
+    /**
+     * 当天实际驻军 = 基准驻军 + 上缴折算 − 在外行军的兵，不低于 0。
+     *
+     * <p>{@code tributeDelta} 是 {@code City.tributeDelta}：附庸城上缴出去、被宗主扣住的兵，
+     * 负数；宗主都城收到的那部分，正数。附庸一侧会被 {@link #VASSAL_TRIBUTE_TROOPS_CAP_PERCENT}
+     * 封顶，保证扣完还剩一半基准驻军。上缴扣减跟着这个公式走，所以「交出去的兵」不会第二天
+     * 又被人口重算补回来。</p>
+     */
+    public static int garrisonWithTribute(int baseGarrison, int tributeDelta, int outStrength) {
+        int capped = Math.max(tributeDelta, -(baseGarrison * VASSAL_TRIBUTE_TROOPS_CAP_PERCENT / 100));
+        return Math.max(0, baseGarrison + capped - outStrength);
     }
 
     // ---------------------------------------------------------------- 城策查表

@@ -40,7 +40,9 @@ public record DiplomacyViewPayload(
         List<AllianceView> alliances,
         List<TargetView> targets,
         List<String> truces,
-        int pendingInbox) implements CustomPacketPayload, MailboxView {
+        int pendingInbox,
+        VassalView overlord,
+        List<VassalView> vassals) implements CustomPacketPayload, MailboxView {
 
     /** 一封信的界面视图。 */
     public record MailView(
@@ -65,6 +67,33 @@ public record DiplomacyViewPayload(
     public record TargetView(int polityId, String name) {
     }
 
+    /**
+     * 附庸关系的一方（item 208）。面板要「看得见」的就是这几格读数：
+     * 国名 / 兵 / 城数 / 距下次上缴几天 / 已经上缴扣掉的兵。
+     *
+     * <p>{@link #polityId()} 为 0 表示这一方不存在（{@code overlord} 用它表示「我不是附庸」）。
+     * {@link #tributeTroops()} 读的是 {@code City.tributeDelta} 的真值，<b>统一取正数</b>：
+     * 附庸一侧是「交出去多少」（模拟层里那个数是负的），宗主一侧是「收到多少」。</p>
+     */
+    public record VassalView(int polityId, String name, int troops, int cities,
+                             int daysUntilTribute, int tributeTroops) {
+
+        public static final VassalView NONE = new VassalView(0, "", 0, 0, -1, 0);
+
+        public VassalView {
+            polityId = Math.max(0, polityId);
+            name = name == null ? "" : name;
+            troops = Math.max(0, troops);
+            cities = Math.max(0, cities);
+            tributeTroops = Math.abs(tributeTroops);
+        }
+
+        /** 真有这一方（不是 {@link #NONE}）。 */
+        public boolean present() {
+            return polityId > 0;
+        }
+    }
+
     public static final CustomPacketPayload.Type<DiplomacyViewPayload> TYPE =
             new CustomPacketPayload.Type<>(
                     ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "diplomacy_view"));
@@ -82,6 +111,8 @@ public record DiplomacyViewPayload(
     public static final int NAME_LIMIT = 32;
     public static final int NOTE_LIMIT = 64;
     public static final int TEXT_LIMIT = 128;
+    /** 面板上最多列几个附庸（行池也就这么几行）。 */
+    public static final int VASSAL_LIMIT = 8;
     private static final int LIST_LIMIT = 64;
 
     public DiplomacyViewPayload {
@@ -93,12 +124,26 @@ public record DiplomacyViewPayload(
         truces = copyStrings(truces);
         polityId = Math.max(0, polityId);
         pendingInbox = Math.max(0, pendingInbox);
+        overlord = cleanVassal(overlord);
+        vassals = cleanVassals(vassals);
     }
 
     /** 没有王国 / 还没开局时的空视图。 */
     public static DiplomacyViewPayload empty(String message) {
         return new DiplomacyViewPayload(0, 0L, false, message, List.of(), List.of(), List.of(),
-                List.of(), List.of(), 0);
+                List.of(), List.of(), 0, VassalView.NONE, List.of());
+    }
+
+    /**
+     * 兼容构造：没有附庸区块的老调用点（测试 / 早期代码）用这个，两块都给空。
+     * 新代码请用 12 参的那个。
+     */
+    public DiplomacyViewPayload(int polityId, long day, boolean canControl, String message,
+                                List<MailView> inbox, List<MailView> outbox,
+                                List<AllianceView> alliances, List<TargetView> targets,
+                                List<String> truces, int pendingInbox) {
+        this(polityId, day, canControl, message, inbox, outbox, alliances, targets, truces,
+                pendingInbox, VassalView.NONE, List.of());
     }
 
     private static MailView clean(MailView mail) {
@@ -151,6 +196,31 @@ public record DiplomacyViewPayload(
         return List.copyOf(out);
     }
 
+    private static VassalView cleanVassal(VassalView value) {
+        if (value == null || !value.present()) {
+            return VassalView.NONE;
+        }
+        return new VassalView(value.polityId(), cut(value.name(), NAME_LIMIT), value.troops(),
+                value.cities(), value.daysUntilTribute(), value.tributeTroops());
+    }
+
+    private static List<VassalView> cleanVassals(List<VassalView> values) {
+        if (values == null) {
+            return List.of();
+        }
+        List<VassalView> out = new ArrayList<>(Math.min(values.size(), VASSAL_LIMIT));
+        for (VassalView value : values) {
+            if (value == null || !value.present()) {
+                continue;
+            }
+            out.add(cleanVassal(value));
+            if (out.size() >= VASSAL_LIMIT) {
+                break;
+            }
+        }
+        return List.copyOf(out);
+    }
+
     private static List<String> copyStrings(List<String> values) {
         if (values == null) {
             return List.of();
@@ -181,6 +251,45 @@ public record DiplomacyViewPayload(
         writeAlliances(buf, payload.alliances);
         writeTargets(buf, payload.targets);
         writeStringList(buf, payload.truces, TEXT_LIMIT, TRUCE_LIMIT);
+        writeVassal(buf, payload.overlord);
+        writeVassals(buf, payload.vassals);
+    }
+
+    private static void writeVassal(FriendlyByteBuf buf, VassalView vassal) {
+        VassalView view = vassal == null ? VassalView.NONE : vassal;
+        buf.writeVarInt(view.polityId());
+        buf.writeUtf(view.name(), NAME_LIMIT);
+        buf.writeVarInt(view.troops());
+        buf.writeVarInt(view.cities());
+        buf.writeVarInt(view.daysUntilTribute());
+        buf.writeVarInt(view.tributeTroops());
+    }
+
+    private static VassalView readVassal(FriendlyByteBuf buf) {
+        int polityId = buf.readVarInt();
+        String name = buf.readUtf(NAME_LIMIT);
+        int troops = buf.readVarInt();
+        int cities = buf.readVarInt();
+        int daysUntilTribute = buf.readVarInt();
+        int tributeTroops = buf.readVarInt();
+        return new VassalView(polityId, name, troops, cities, daysUntilTribute, tributeTroops);
+    }
+
+    private static void writeVassals(FriendlyByteBuf buf, List<VassalView> vassals) {
+        int size = Math.min(vassals.size(), VASSAL_LIMIT);
+        buf.writeVarInt(size);
+        for (int i = 0; i < size; i++) {
+            writeVassal(buf, vassals.get(i));
+        }
+    }
+
+    private static List<VassalView> readVassals(FriendlyByteBuf buf) {
+        int count = readCount(buf, VASSAL_LIMIT);
+        List<VassalView> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            out.add(readVassal(buf));
+        }
+        return out;
     }
 
     private static void writeTargets(FriendlyByteBuf buf, List<TargetView> targets) {
@@ -205,8 +314,10 @@ public record DiplomacyViewPayload(
         List<AllianceView> alliances = readAlliances(buf);
         List<TargetView> targets = readTargets(buf);
         List<String> truces = readStringList(buf, TEXT_LIMIT, TRUCE_LIMIT);
+        VassalView overlord = readVassal(buf);
+        List<VassalView> vassals = readVassals(buf);
         return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
-                alliances, targets, truces, pendingInbox);
+                alliances, targets, truces, pendingInbox, overlord, vassals);
     }
 
     private static List<TargetView> readTargets(FriendlyByteBuf buf) {
