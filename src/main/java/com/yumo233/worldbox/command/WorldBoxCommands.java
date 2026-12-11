@@ -51,6 +51,7 @@ import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.Stance;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 
@@ -111,6 +112,21 @@ public final class WorldBoxCommands {
                                                 .executes(context -> simAttack(context.getSource(),
                                                         IntegerArgumentType.getInteger(context, "from"),
                                                         IntegerArgumentType.getInteger(context, "to"))))))
+                        // Item 220 取证：把一批 AI 王国直接拉进某个王国的盟友表。
+                        // 为什么需要它：正常的结盟信要「答复方是该政体自己的执行者」，
+                        // AI 王国没有玩家，控制台又没有玩家身份 ⇒ 云端造不出「一个国有 ≥6 个盟友」的牌，
+                        // 名牌的「+N」就永远验不到（Item 224 的机制缺口）。这一条只走
+                        // DemostrationSim.setStance(ALLIANCE)，就是既有外交最终写的那一个状态，
+                        // 不改任何外交规则，也不进正常玩家路径（只有 god/op 的 gated 节点能用）。
+                        .then(Commands.literal("ally")
+                                .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
+                                        .then(Commands.argument("allyIds",
+                                                        com.mojang.brigadier.arguments.StringArgumentType
+                                                                .greedyString())
+                                                .executes(context -> simAlly(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "polityId"),
+                                                        com.mojang.brigadier.arguments.StringArgumentType
+                                                                .getString(context, "allyIds"))))))
                         .then(Commands.literal("march")
                                 .executes(context -> simMarch(context.getSource(), -1))
                                 .then(Commands.argument("blocksPerDay",
@@ -969,6 +985,57 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal("建不了城：" + e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * {@code /worldbox sim ally <polityId> <allyId,allyId,…>}：把一批王国直接拉进某个王国的盟友表。
+     *
+     * <p><b>只给取证用</b>（god/op 的 {@code gated} 节点，正常玩家路径到不了）。理由：
+     * 正规的结盟信要求「答复方是该政体自己的执行者」，AI 王国没有玩家、控制台又没有玩家身份，
+     * 所以云端造不出「一个国有 ≥6 个盟友」的名牌，{@code +N} 就永远验不到（Item 224 的机制缺口）。
+     * 这一条只调 {@link SandboxSim#setStance(int, int, Stance)} 写 {@code ALLIANCE} ——
+     * 那正是正规外交最终落下的同一个状态，不改任何外交规则。</p>
+     *
+     * @param ids 逗号分隔的王国 id（顺序即盟友表顺序，名牌与名单都按它列）
+     */
+    private static int simAlly(CommandSourceStack source, int polityId, String ids) {
+        SandboxSim sim = sim(source);
+        if (sim == null) {
+            return 0;
+        }
+        if (sim.polity(polityId) == null) {
+            source.sendFailure(Component.literal("没有 #" + polityId + " 这个王国"));
+            return 0;
+        }
+        int linked = 0;
+        StringBuilder bad = new StringBuilder();
+        for (String raw : ids.split(",")) {
+            String token = raw.trim();
+            if (token.isEmpty()) {
+                continue;
+            }
+            int ally;
+            try {
+                ally = Integer.parseInt(token);
+            } catch (NumberFormatException e) {
+                bad.append(' ').append(token).append("(不是数)");
+                continue;
+            }
+            if (sim.polity(ally) == null) {
+                bad.append(" #").append(ally).append("(不存在)");
+                continue;
+            }
+            if (ally == polityId) {
+                continue;
+            }
+            sim.setStance(polityId, ally, Stance.ALLIANCE);
+            linked++;
+        }
+        String text = "#" + polityId + " 的盟友表补了 " + linked + " 个"
+                + (bad.length() > 0 ? "；跳过：" + bad : "");
+        WorldBoxMod.LOGGER.info("[worldbox] sim ally: {}", text);
+        source.sendSuccess(() -> Component.literal(text), false);
+        return linked > 0 ? 1 : 0;
     }
 
     /** {@code /worldbox sim attack <from> <to>}：下攻击指令。 */
