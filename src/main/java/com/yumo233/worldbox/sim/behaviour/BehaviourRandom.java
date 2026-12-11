@@ -25,7 +25,7 @@ public final class BehaviourRandom {
      */
     public BehaviourRandom(long worldSeed, int residentId, int decisionSeq) {
         // 用 mix 把三样东西揉成一个种子；day 槽塞决策序号，x 槽塞居民 id。
-        this.state = SimRules.mix(worldSeed, decisionSeq, residentId, 0x5EED_BEEFL & 0x7FFFFFFF);
+        this.state = SimRules.mix(worldSeed, decisionSeq, residentId, (int) (0x5EED_BEEFL & 0x7FFFFFFFL));
     }
 
     /** 直接吃一个 long 种子（测试 / 需要自己拼种子时用）。 */
