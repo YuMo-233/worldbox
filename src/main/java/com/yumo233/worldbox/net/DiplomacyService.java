@@ -131,7 +131,8 @@ public final class DiplomacyService {
     public static DiplomacyViewPayload view(SandboxSim sim, int polityId, boolean canControl, String message) {
         if (sim == null || polityId <= 0) {
             return new DiplomacyViewPayload(Math.max(0, polityId), sim == null ? 0L : sim.day(),
-                    canControl, message, List.of(), List.of(), List.of(), List.of(), List.of(), 0);
+                    canControl, message, List.of(), List.of(), List.of(), List.of(), List.of(), 0,
+                    DiplomacyViewPayload.VassalView.NONE, List.of());
         }
         long day = sim.day();
         DiplomacyOffice office = sim.diplomacy();
@@ -145,7 +146,36 @@ public final class DiplomacyService {
         }
         return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
                 alliances(sim, office, polityId), targets(sim, polityId), truces(sim, office, polityId, day),
-                pending);
+                pending, overlordView(sim, office, office.overlordOf(sim, polityId)),
+                vassals(sim, office, polityId));
+    }
+
+    /** 我的宗主（没有返回 {@link DiplomacyViewPayload.VassalView#NONE}）。 */
+    private static DiplomacyViewPayload.VassalView overlordView(SandboxSim sim, DiplomacyOffice office,
+                                                              Polity polity) {
+        if (polity == null) {
+            return DiplomacyViewPayload.VassalView.NONE;
+        }
+        return new DiplomacyViewPayload.VassalView(polity.id, shortName(sim, polity.id),
+                polity.totalTroops(), polity.cityIds.size(),
+                (int) office.daysUntilTribute(sim, polity.id),
+                office.tributeDeltaOf(sim, polity.id));
+    }
+
+    /** 我名下的附庸（item 208 面板要看得见的那一份）。 */
+    private static List<DiplomacyViewPayload.VassalView> vassals(SandboxSim sim, DiplomacyOffice office,
+                                                                 int polityId) {
+        List<DiplomacyViewPayload.VassalView> out = new ArrayList<>();
+        for (Polity vassal : office.vassalsOf(sim, polityId)) {
+            if (out.size() >= DiplomacyViewPayload.VASSAL_LIMIT) {
+                break;
+            }
+            out.add(new DiplomacyViewPayload.VassalView(vassal.id, shortName(sim, vassal.id),
+                    vassal.totalTroops(), vassal.cityIds.size(),
+                    (int) office.daysUntilTribute(sim, vassal.id),
+                    office.tributeDeltaOf(sim, vassal.id)));
+        }
+        return out;
     }
 
     /** 写信区那几行：所有别的王国（不超过 {@link DiplomacyViewPayload#TARGET_LIMIT}）。 */

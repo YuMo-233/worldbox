@@ -55,8 +55,10 @@ public final class SimSnapshot {
      * v7：末尾再追加交战对表（item 104，战线描红用）与居民活跃集（{@link ResidentInfo}，
      * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）；
      * v8：flags 加一位「这个玩家能不能用上帝工具」（{@link #godAllowed()}，只读，人手一份）。
+     * v9：王国加 {@link PolityInfo#overlordId()}（附庸的宗主 id，item 208 名牌标记用）。
+     * v6 ~ v8 数据仍可解（宗主补 0）。
      */
-    public static final int VERSION = 8;
+    public static final int VERSION = 9;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
@@ -64,8 +66,14 @@ public final class SimSnapshot {
     /** 有交战对表与居民、还没有上帝工具权限位的那版（v7）；decode 时按「没权限」补。 */
     private static final int VERSION_BEFORE_GOD = 7;
 
+    /** 有宗主字段、还没有上帝工具权限位的那版（v8）；decode 时按「没权限」补。 */
+    private static final int VERSION_BEFORE_OVERLORD = 8;
+
     /** 有对局阶段和关系表、还没有交战对表与居民的那版（AI 参谋那次的 v6）；decode 时按空表补。 */
     private static final int VERSION_WITHOUT_WARS = 6;
+
+    /** 从这一版起，王国块末尾带宗主 id（item 208）。 */
+    private static final int VERSION_WITH_OVERLORD = 9;
 
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
@@ -121,28 +129,38 @@ public final class SimSnapshot {
      * <p>v3 加了三个只给名牌用的字段：{@link #race()}（挑头像用哪套种族贴图）、
      * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有）、
      * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画「同盟」角标）。
-     * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。</p>
+     * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。
+     * v9 加了 {@link #overlordId()}（0 = 不是附庸，名牌据此挂一个最小「附庸」标记）。</p>
      */
     public record PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                              int cityCount, int totalTroops,
                              String race, String playerUuid, List<Integer> allyPolityIds,
-                             int allianceLevel) {
+                             int allianceLevel, int overlordId) {
 
         /** 默认种族。 */
         public static final String DEFAULT_RACE = "human";
 
-        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟。 */
+        /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟、不是附庸。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops) {
-            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0);
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0, 0);
         }
 
-        /** v3 的构造（没有同盟等级）。 */
+        /** v3 的构造（没有同盟等级、没有宗主）。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops,
                           String race, String playerUuid, List<Integer> allyPolityIds) {
             this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
-                    allyPolityIds, 0);
+                    allyPolityIds, 0, 0);
+        }
+
+        /** v4 的构造（没有宗主）。 */
+        public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
+                          int cityCount, int totalTroops,
+                          String race, String playerUuid, List<Integer> allyPolityIds,
+                          int allianceLevel) {
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
+                    allyPolityIds, allianceLevel, 0);
         }
 
         public PolityInfo {
@@ -150,6 +168,7 @@ public final class SimSnapshot {
             playerUuid = playerUuid == null ? "" : playerUuid;
             allyPolityIds = allyPolityIds == null ? List.of() : List.copyOf(allyPolityIds);
             allianceLevel = Math.max(0, allianceLevel);
+            overlordId = Math.max(0, overlordId);
         }
     }
 
@@ -468,7 +487,7 @@ public final class SimSnapshot {
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
                     p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id)));
+                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
@@ -688,6 +707,7 @@ public final class SimSnapshot {
             h = mix(h, p.allyPolityIds().size());
             h = mix(h, p.race().hashCode());
             h = mix(h, p.allianceLevel());
+            h = mix(h, p.overlordId());
         }
         // v6：交战对也进指纹（战线描红变了要立刻重发）
         h = mix(h, wars.size());
@@ -801,6 +821,8 @@ public final class SimSnapshot {
                 }
                 // v4：同盟等级
                 writeVarInt(out, p.allianceLevel());
+                // v9：附庸的宗主 id（0 = 不是附庸）
+                writeVarInt(out, p.overlordId());
             }
 
             writeVarInt(out, cities.size());
@@ -899,7 +921,8 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION && version != VERSION_BEFORE_GOD && version != VERSION_WITHOUT_WARS) {
+            if (version != VERSION && version != VERSION_BEFORE_OVERLORD && version != VERSION_BEFORE_GOD
+                    && version != VERSION_WITHOUT_WARS) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -936,8 +959,10 @@ public final class SimSnapshot {
                     allies.add(readVarInt(in));
                 }
                 int allianceLevel = readVarInt(in);
+                // v9 之前没有宗主字段：补 0（不是附庸）
+                int overlordId = version >= VERSION_WITH_OVERLORD ? readVarInt(in) : 0;
                 polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
-                        race, playerUuid, allies, allianceLevel));
+                        race, playerUuid, allies, allianceLevel, overlordId));
             }
 
             int cityCount = readVarInt(in);

@@ -207,7 +207,9 @@ class ColonySiteTest {
         sim.setColonyTarget(polity, SITE_X, SITE_Z);
 
         SimStateRecord state = sim.currentState();
-        assertEquals(5, SimStateRecord.DATA_VERSION, "殖民落点是第 5 版存档格式");
+        // 落点块从 v5 起就在（COLONY_VERSION）；v6 是外交侧加的附庸上缴扣减，跟落点无关
+        assertEquals(6, SimStateRecord.DATA_VERSION, "落点块自 v5 起就在，当前存档格式是第 6 版");
+        assertEquals(SimStateRecord.COLONY_VERSION, 5, "落点块本身的版本门槛不许动");
         assertEquals(polity, state.colonyPolityId, "落点归属王国要进存档");
         assertEquals(SITE_X, state.colonyX);
         assertEquals(SITE_Z, state.colonyZ);

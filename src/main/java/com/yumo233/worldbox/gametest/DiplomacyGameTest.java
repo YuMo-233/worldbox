@@ -430,10 +430,230 @@ public class DiplomacyGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", "diplo_commands_registered");
     }
 
+    /**
+     * G514（item 208）：上缴的兵是真扣的 —— 缴纳日少 12 兵，之后几天**不回满**；
+     * 宗主都城那边收到的 12 兵同样留着。附庸城钉在人口 1200（承载上限）、粮满，
+     * 所以 10% 兵 = 12、20% 粮 = 7200 都是可精确断言的数。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g514a")
+    public static void diplo_vassal_tribute_persists(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        SandboxSim sim = freshGame(server);
+        sim.setSettleMinDistance(512);
+        int overlord = sim.foundPolity("甲国", 0xFFFF0000);
+        int vassal = sim.foundPolity("乙国", 0xFF0000FF);
+        int quarter = sim.size() / 4;
+        int threeQuarters = sim.size() * 3 / 4;
+        int overlordCity = sim.foundCityForce(overlord, quarter, quarter, 400, "甲城");
+        int vassalCity = sim.foundCityForce(vassal, quarter, threeQuarters, 400, "乙城");
+        sim.tick();
+
+        // 削到 20 人口（2 兵），压到宗主的 50% 以下才有资格要求附庸
+        sim.city(vassalCity).population = 20;
+        sim.tick();
+        DiplomacyOffice.Result request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+        check(request.ok(), "要求附庸被拒：" + request.message());
+        check(sim.diplomacy().respond(sim, request.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
+                "接受附庸失败");
+
+        City vc = sim.city(vassalCity);
+        vc.population = 1200;
+        vc.food = 1200 * SimRules.FOOD_STORE_MAX_DAYS;
+        long acceptDay = sim.day();
+        long guard = 0L;
+        while (sim.day() < acceptDay + SimRules.VASSAL_TRIBUTE_DAYS && guard++ < 200L) {
+            sim.tick();
+        }
+        check(sim.day() == acceptDay + SimRules.VASSAL_TRIBUTE_DAYS,
+                "没跑到缴纳日：第 " + sim.day() + " 天");
+        int tributeDayTroops = vc.troops;
+        check(tributeDayTroops == 120 - 12, "缴纳日附庸驻军不对：" + tributeDayTroops);
+        check(sim.diplomacy().tributeDeltaOf(sim, vassal) == -12,
+                "上缴扣减没记账：" + sim.diplomacy().tributeDeltaOf(sim, vassal));
+        check(sim.diplomacy().tributeDeltaOf(sim, overlord) == 12,
+                "宗主那边没记收到：" + sim.diplomacy().tributeDeltaOf(sim, overlord));
+        LOGGER.info("[worldbox-gametest] 上缴日读数：附庸城兵={}（基准 120） 扣减={} 宗主扣减={}",
+                tributeDayTroops, sim.diplomacy().tributeDeltaOf(sim, vassal),
+                sim.diplomacy().tributeDeltaOf(sim, overlord));
+
+        // 之后三天：兵必须还是 108（修之前第二天就按人口长回 120）
+        for (int i = 0; i < 3; i++) {
+            sim.tick();
+            check(vc.troops == 120 - 12,
+                    "第 " + (i + 1) + " 天后附庸驻军回满了：" + vc.troops + "（应是 108）");
+            check(sim.city(overlordCity).troops >= 40 + 12,
+                    "宗主都城的兵第 " + (i + 1) + " 天就没了：" + sim.city(overlordCity).troops);
+        }
+        LOGGER.info("[worldbox-gametest] 缴纳后连跑 3 天：附庸城兵恒 {}，宗主都城兵 {}",
+                vc.troops, sim.city(overlordCity).troops);
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_vassal_tribute_persists");
+    }
+
+    /**
+     * G515（item 208）：和平解除附庸两条路都通 —— 附庸「请求解除」、宗主「解放附庸」，
+     * 接受后 vassalOf 归 0、双方回 PEACE、**声望一点没掉**（跟造反区别就在这）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g514b")
+    public static void diplo_vassal_release_peaceful(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        SandboxSim sim = freshGame(server);
+        sim.setSettleMinDistance(512);
+        int overlord = sim.foundPolity("甲国", 0xFFFF0000);
+        int vassal = sim.foundPolity("乙国", 0xFF0000FF);
+        int quarter = sim.size() / 4;
+        int threeQuarters = sim.size() * 3 / 4;
+        sim.foundCityForce(overlord, quarter, quarter, 400, "甲城");
+        int vassalCity = sim.foundCityForce(vassal, quarter, threeQuarters, 400, "乙城");
+        sim.tick();
+        sim.city(vassalCity).population = 20;
+        sim.tick();
+
+        // --- 第一次：附庸递「请求解除」，宗主接受
+        makeVassal(sim, overlord, vassal);
+        check(sim.stance(overlord, vassal) == Stance.VASSAL, "称臣后 stance 不是 VASSAL");
+        int renownBefore = sim.polity(vassal).renown;
+        DiplomacyOffice.Result ask = sim.diplomacy().send(sim, vassal, overlord,
+                MailType.RELEASE_VASSAL, "");
+        check(ask.ok(), "附庸请求解除被拒：" + ask.message());
+        DiplomacyOffice.Result freed = sim.diplomacy().respond(
+                sim, ask.mail().id, overlord, MailStatus.ACCEPTED, null);
+        check(freed.ok(), "宗主接受解除失败：" + freed.message());
+        check(sim.polity(vassal).vassalOf == 0, "解除后 vassalOf 不是 0：" + sim.polity(vassal).vassalOf);
+        check(sim.stance(overlord, vassal) == Stance.PEACE,
+                "解除后不是 PEACE：" + sim.stance(overlord, vassal));
+        check(sim.polity(vassal).renown == renownBefore,
+                "和平解除不该掉声望：" + renownBefore + " → " + sim.polity(vassal).renown);
+        LOGGER.info("[worldbox-gametest] 附庸请求解除：vassalOf={} stance={} 声望 {}→{}",
+                sim.polity(vassal).vassalOf, sim.stance(overlord, vassal), renownBefore,
+                sim.polity(vassal).renown);
+
+        // --- 第二次：宗主「解放附庸」，附庸接受
+        makeVassal(sim, overlord, vassal);
+        check(sim.polity(vassal).vassalOf == overlord, "重新称臣失败");
+        int renownBefore2 = sim.polity(vassal).renown;
+        DiplomacyOffice.Result free = sim.diplomacy().send(sim, overlord, vassal,
+                MailType.RELEASE_VASSAL, "");
+        check(free.ok(), "宗主解放附庸被拒：" + free.message());
+        check(sim.diplomacy().respond(sim, free.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
+                "附庸接受解放失败");
+        check(sim.polity(vassal).vassalOf == 0, "解放后 vassalOf 不是 0");
+        check(sim.stance(overlord, vassal) == Stance.PEACE, "解放后不是 PEACE");
+        check(sim.polity(vassal).renown == renownBefore2, "解放不该掉声望");
+        LOGGER.info("[worldbox-gametest] 宗主解放附庸：vassalOf={} stance={} 声望 {}→{}",
+                sim.polity(vassal).vassalOf, sim.stance(overlord, vassal), renownBefore2,
+                sim.polity(vassal).renown);
+
+        // --- 没有附庸关系时这两条要被拒
+        DiplomacyOffice.Result nonsense = sim.diplomacy().send(sim, vassal, overlord,
+                MailType.RELEASE_VASSAL, "");
+        check(!nonsense.ok(), "没有附庸关系居然能发解除信");
+        check(nonsense.message().contains("附庸"), "拒绝原因里没有「附庸」：" + nonsense.message());
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_vassal_release_peaceful");
+    }
+
+    /**
+     * G516（item 214 M10）：联盟改名入口 —— 命令改完，外交面板那份视图读到的是新名字
+     * （面板 / 联盟列表 / 名牌都读同一个 {@code Alliance.name}）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g514c")
+    public static void diplo_alliance_rename(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxSim sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        joinAlliance(sim, a, b);
+        String before = sim.diplomacy().allianceOf(a).name;
+
+        FakeSource op = fakeSource(server, sandbox, 4, false);
+        String out = run(server, op, "worldbox diplo alliance rename 铁血同盟");
+        check(out.contains("铁血同盟"), "改名回执里没有新名字：" + out);
+        check("铁血同盟".equals(sim.diplomacy().allianceOf(a).name),
+                "模拟里联盟名没改成：" + sim.diplomacy().allianceOf(a).name);
+
+        // 面板读的那份视图（服务端现算）
+        com.yumo233.worldbox.net.DiplomacyViewPayload view =
+                com.yumo233.worldbox.net.DiplomacyService.view(sim, a, false, "");
+        check(!view.alliances().isEmpty(), "视图里没有联盟");
+        check("铁血同盟".equals(view.alliances().get(0).name()),
+                "面板视图里还是旧名字：" + view.alliances().get(0).name());
+
+        // 空名字要被拒
+        String blank = run(server, op, "worldbox diplo alliance rename   ");
+        check(blank.contains("不能为空") || blank.contains("本来就叫"), "空名字没被拒：" + blank);
+        LOGGER.info("[worldbox-gametest] 联盟改名：{} → {}，面板视图={}", before,
+                sim.diplomacy().allianceOf(a).name, view.alliances().get(0).name());
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_rename");
+    }
+
+    /**
+     * G517（item 209）：1、2 级的加成是 N/A，不许当成已生效的加成摆出来。
+     * 1 级列表写「本作未实现」，5 级的五条原样保留（一个字节都不改）。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g514d")
+    public static void diplo_alliance_na_bonus_display(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxSim sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        joinAlliance(sim, a, b);
+        Alliance alliance = sim.diplomacy().allianceOf(a);
+        check(alliance != null, "联盟没建起来");
+        alliance.level = 1;
+
+        FakeSource op = fakeSource(server, sandbox, 4, false);
+        String lv1 = run(server, op, "worldbox diplo alliance list");
+        check(lv1.contains("本作未实现"), "1 级列表没标「本作未实现」：" + lv1);
+        check(!lv1.contains("护甲+10%"), "1 级不该出现 3 级才有的护甲加成：" + lv1);
+        LOGGER.info("[worldbox-gametest] 1 级联盟列表：{}", lv1.replace('\n', ' '));
+
+        alliance.level = 2;
+        String lv2 = run(server, op, "worldbox diplo alliance list");
+        check(lv2.contains("本作未实现"), "2 级列表没标「本作未实现」：" + lv2);
+
+        alliance.level = 5;
+        String lv5 = run(server, op, "worldbox diplo alliance list");
+        for (String part : new String[]{"兵力上限+5", "塔上限+1", "护甲+10%", "伤害+10%", "单位等级+1"}) {
+            check(lv5.contains(part), "5 级的展示变了，缺 " + part + "：" + lv5);
+        }
+        check(!lv5.contains("本作未实现"), "5 级不该再标 N/A：" + lv5);
+        LOGGER.info("[worldbox-gametest] 5 级联盟列表：{}", lv5.replace('\n', ' '));
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_na_bonus_display");
+    }
+
     // ------------------------------------------------------------ 工具
 
-    private static SandboxSim freshGame(MinecraftServer server) {
-        GameService.resetForTesting(server);
+    /** 走完「要求附庸 → 对方接受」。 */
+    private static void makeVassal(SandboxSim sim, int overlord, int vassal) {
+        DiplomacyOffice.Result request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+        check(request.ok(), "要求附庸被拒：" + request.message());
+        check(sim.diplomacy().respond(sim, request.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
+                "接受附庸失败");
+    }
+
+    /** 直接结盟（不经过声望门槛）。 */
+    private static void joinAlliance(SandboxSim sim, int a, int b) {
+        Alliance alliance = sim.diplomacy().formAlliance(a, b, sim.day(), "临时同盟", 0xFF00FF00);
+        sim.setStance(a, b, Stance.ALLIANCE);
+        check(alliance.has(a) && alliance.has(b), "结盟没成功");
+    }
+
+    private static SandboxSim freshGame(MinecraftServer server) {        GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
         CityBuilder.setPersistenceEnabled(false);

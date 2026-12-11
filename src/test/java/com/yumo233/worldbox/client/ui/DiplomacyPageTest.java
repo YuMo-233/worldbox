@@ -39,6 +39,8 @@ class DiplomacyPageTest {
                 "diplomacy", "ui-day", "ui-pending", "ui-role", "ui-msg", "ui-keyhint",
                 // 写信 / 答复
                 "ui-type", "type-prev", "ui-send", "input-target", "input-note",
+                // 附庸区块（item 208）
+                "vassal-self", "vassal-request", "vassal-row-0", "vassal-line-0", "vassal-free-0",
         };
         for (String id : ids) {
             assertTrue(html.contains("id=\"" + id + "\""), "diplomacy.html 缺元素 id=" + id);

@@ -893,9 +893,10 @@ public final class NameplateRenderer {
             double y = surfaceY(city.x(), city.z()) + LIFT;
             boolean selected = selectedKind == SimSnapshot.SELECT_CITY && selectedId == city.id();
             boolean capital = polity != null && polity.capitalCityId() == city.id();
+            String plateName = vassalMarkedName(city.name(), polity);
             NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
-                    font.width(city.name()), font.width(Integer.toString(city.population())), 0, 0);
-            plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(),
+                    font.width(plateName), font.width(Integer.toString(city.population())), 0, 0);
+            plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), plateName,
                     NameplateTextLayout.bannerWidth(metrics, KIND_CITY),
                     city.population(), city.troops(), null,
                     capital, selected, city.x() + 0.5, y, city.z() + 0.5,
@@ -925,6 +926,20 @@ public final class NameplateRenderer {
     /** 王国的玩家 UUID；没这个王国或没主 → 空串（头像走 {@link ResidentSkin} 的默认皮兜底）。 */
     private static String ownerUuid(SimSnapshot.PolityInfo polity) {
         return polity == null || polity.playerUuid() == null ? "" : polity.playerUuid();
+    }
+
+    /**
+     * 附庸关系在名牌上的最小标记（item 208）：附庸国的城名牌名前挂「附庸·」。
+     *
+     * <p><b>只加前缀，不动任何几何 / 布局</b>：{@code plateWidth} 本来就是按名字宽度算的
+     * （{@link NameplateTextLayout#bannerWidth}），所以前缀会跟着把飘带撑宽，布局代码一行没改。
+     * 这个文件 Item 188 正在改（同盟拼图），冲突面刻意压到 {@code collect()} 里的两行。</p>
+     */
+    private static String vassalMarkedName(String name, SimSnapshot.PolityInfo polity) {
+        if (polity == null || polity.overlordId() <= 0) {
+            return name;
+        }
+        return "附庸·" + name;
     }
 
     /**

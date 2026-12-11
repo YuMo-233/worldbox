@@ -18,6 +18,7 @@ import com.yumo233.worldbox.client.DiplomacyKeys;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
 import com.yumo233.worldbox.net.DiplomacyActionPayload;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
+import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 
@@ -50,6 +51,9 @@ public class DiplomacyScreen extends ApricityScreen {
     private static final int ROWS = 8;
     private static final int ALLIANCE_ROWS = 3;
     private static final int TRUCE_ROWS = 3;
+    /** 附庸区块的行池：最多列几个附庸（跟 {@code DiplomacyViewPayload.VASSAL_LIMIT} 不强制对齐，
+     *  面板上三行够看）。 */
+    private static final int VASSAL_ROWS = 3;
 
     /** 二次确认的窗口：5 秒（20 tick/秒）。 */
     private static final long CONFIRM_WINDOW_TICKS = 100L;
@@ -70,6 +74,10 @@ public class DiplomacyScreen extends ApricityScreen {
     private final long[] outboxIds = new long[ROWS];
     /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
     private final int[] targetIds = new int[ROWS];
+    /** 附庸区块每行对应的附庸王国 id（0 = 这一行是空的）。 */
+    private final int[] vassalIds = new int[VASSAL_ROWS];
+    /** 我自己的宗主 id（0 = 我不是附庸），点「请求解除」用。 */
+    private int overlordId;
 
     /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     private Object bridge;
@@ -223,6 +231,14 @@ public class DiplomacyScreen extends ApricityScreen {
         if (target.closest("#ui-send") != null) {
             return "ui-send";
         }
+        if (target.closest("#vassal-request") != null && overlordId > 0) {
+            return "vassal-request";
+        }
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            if (vassalIds[i] > 0 && target.closest("#vassal-free-" + i) != null) {
+                return "vassal-free-" + i;
+            }
+        }
         return null;
     }
 
@@ -255,7 +271,14 @@ public class DiplomacyScreen extends ApricityScreen {
             fillTarget(targetIds[row]);
             return true;
         }
+        if (id.startsWith("vassal-free-")) {
+            onVassalClicked(vassalIds[row]);
+            return true;
+        }
         switch (id) {
+            case "vassal-request":
+                onVassalClicked(overlordId);
+                return true;
             case "type-prev":
                 typeIndex = (typeIndex + 1) % MailType.values().length;
                 confirmSince = Long.MIN_VALUE;
@@ -292,6 +315,10 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         addBox(boxes, "ui-send");
         addBox(boxes, "type-prev");
+        addBox(boxes, "vassal-request");
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            addBox(boxes, "vassal-free-" + i);
+        }
         for (int i = 0; i < ROWS; i++) {
             addBox(boxes, "target-line-" + i);
             addBox(boxes, "inbox-accept-" + i);
@@ -415,6 +442,21 @@ public class DiplomacyScreen extends ApricityScreen {
         return type == MailType.DECLARE_WAR || type == MailType.BETRAY;
     }
 
+    /**
+     * 附庸区块的两个按钮都发同一封信 {@link MailType#RELEASE_VASSAL}：
+     * 我是附庸 → 「请求解除」（发给宗主），我有附庸 → 「解放」（发给那个附庸）。
+     *
+     * <p>这是<b>请求信</b>，不是当场生效：对方接受才散伙，不打仗也不掉声望（item 208）。
+     * 造反那条路留在写信区，照旧二次确认 + 扣声望。</p>
+     */
+    private void onVassalClicked(int otherPolityId) {
+        if (otherPolityId <= 0) {
+            return;
+        }
+        send(DiplomacyActionPayload.ofSend(otherPolityId, MailType.RELEASE_VASSAL, ""));
+        painted = "";
+    }
+
     private static void send(DiplomacyActionPayload payload) {
         PacketDistributor.sendToServer(payload);
     }
@@ -449,6 +491,12 @@ public class DiplomacyScreen extends ApricityScreen {
         String messageText;
         boolean confirming = false;
         String confirmText = "";
+        String[] vassalLines = new String[VASSAL_ROWS];
+        int[] allianceLevels = new int[ALLIANCE_ROWS];
+        Arrays.fill(vassalLines, "");
+        Arrays.fill(vassalIds, 0);
+        overlordId = 0;
+        String vassalSelfLine = "";
 
         if (view == null || view.polityId() <= 0) {
             dayText = text("worldbox.diplomacy.no_game");
@@ -480,6 +528,7 @@ public class DiplomacyScreen extends ApricityScreen {
             List<DiplomacyViewPayload.AllianceView> alliances = view.alliances();
             for (int i = 0; i < Math.min(alliances.size(), ALLIANCE_ROWS); i++) {
                 DiplomacyViewPayload.AllianceView alliance = alliances.get(i);
+                allianceLevels[i] = alliance.level();
                 allianceLines[i] = text("worldbox.diplomacy.alliance.row", alliance.name(),
                         alliance.level(), String.join("、", alliance.members()));
             }
@@ -492,6 +541,20 @@ public class DiplomacyScreen extends ApricityScreen {
                 targetIds[i] = targets.get(i).polityId();
                 targetLines[i] = targets.get(i).name();
             }
+            DiplomacyViewPayload.VassalView overlord = view.overlord();
+            overlordId = overlord.present() ? overlord.polityId() : 0;
+            vassalSelfLine = overlord.present()
+                    ? text("worldbox.diplomacy.vassal.self", overlord.name(),
+                            overlord.troops(), tributeDaysText(overlord.daysUntilTribute()),
+                            overlord.tributeTroops())
+                    : text("worldbox.diplomacy.vassal.none");
+            for (int i = 0; i < Math.min(view.vassals().size(), VASSAL_ROWS); i++) {
+                DiplomacyViewPayload.VassalView vassal = view.vassals().get(i);
+                vassalIds[i] = vassal.polityId();
+                vassalLines[i] = text("worldbox.diplomacy.vassal.row", vassal.name(),
+                        vassal.troops(), vassal.cities(), tributeDaysText(vassal.daysUntilTribute()),
+                        vassal.tributeTroops());
+            }
 
             MailType type = selectedType();
             if (isDangerous(type) && isConfirming()) {
@@ -501,7 +564,8 @@ public class DiplomacyScreen extends ApricityScreen {
         }
 
         String signature = signature(dayText, pendingText, roleText, messageText, inboxLines,
-                outboxLines, targetLines, allianceLines, truceLines, confirming, confirmText, view);
+                outboxLines, targetLines, allianceLines, truceLines, confirming, confirmText, view,
+                vassalSelfLine, vassalLines);
         if (signature.equals(painted)) {
             return;
         }
@@ -527,8 +591,13 @@ public class DiplomacyScreen extends ApricityScreen {
             setText("outbox-line-" + i, outboxLines[i]);
         }
         for (int i = 0; i < ALLIANCE_ROWS; i++) {
-            setText("alliance-line-" + i, allianceLines[i]);
-            setRow("alliance-line-" + i, !allianceLines[i].isEmpty(), "block");
+            String line = allianceLines[i];
+            if (!line.isEmpty() && allianceLevels[i] > 0
+                    && !AllianceBonuses.forLevel(allianceLevels[i]).hasImplementedEffect()) {
+                line = line + " · " + text("worldbox.diplomacy.alliance.na");
+            }
+            setText("alliance-line-" + i, line);
+            setRow("alliance-line-" + i, !line.isEmpty(), "block");
         }
         for (int i = 0; i < TRUCE_ROWS; i++) {
             setText("truce-line-" + i, truceLines[i]);
@@ -537,6 +606,16 @@ public class DiplomacyScreen extends ApricityScreen {
         for (int i = 0; i < ROWS; i++) {
             setText("target-line-" + i, targetLines[i]);
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
+        }
+
+        // 附庸区块：我是谁的附庸（宗主行 + 请求解除按钮）、我名下的附庸（每行 + 解放按钮）
+        setText("vassal-self", vassalSelfLine);
+        setButton("vassal-request", overlordId > 0);
+        for (int i = 0; i < VASSAL_ROWS; i++) {
+            boolean rowVisible = vassalLines[i] != null && !vassalLines[i].isEmpty();
+            setRow("vassal-row-" + i, rowVisible);
+            setText("vassal-line-" + i, vassalLines[i]);
+            setButton("vassal-free-" + i, rowVisible);
         }
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
@@ -552,10 +631,16 @@ public class DiplomacyScreen extends ApricityScreen {
                 && gameTime() - confirmSince <= CONFIRM_WINDOW_TICKS;
     }
 
+    /** 距下次上缴的天数；负数是「还没排上 / 不再是附庸」，界面显示成破折号。 */
+    private static String tributeDaysText(int days) {
+        return days < 0 ? "-" : Integer.toString(days);
+    }
+
     private String signature(String dayText, String pendingText, String roleText, String messageText,
                              String[] inboxLines, String[] outboxLines, String[] targetLines,
                              String[] allianceLines, String[] truceLines, boolean confirming,
-                             String confirmText, DiplomacyViewPayload view) {
+                             String confirmText, DiplomacyViewPayload view,
+                             String vassalSelfLine, String[] vassalLines) {
         StringBuilder out = new StringBuilder();
         out.append(dayText).append('|').append(pendingText).append('|').append(roleText)
                 .append('|').append(messageText).append('|').append(typeIndex).append('|')
@@ -579,6 +664,10 @@ public class DiplomacyScreen extends ApricityScreen {
             out.append(line).append(';');
         }
         for (String line : truceLines) {
+            out.append(line).append(';');
+        }
+        out.append(vassalSelfLine).append('|').append(overlordId).append('|');
+        for (String line : vassalLines) {
             out.append(line).append(';');
         }
         return out.toString();
