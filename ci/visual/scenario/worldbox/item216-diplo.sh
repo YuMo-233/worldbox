@@ -180,8 +180,10 @@ if not (suz and vas and scr):
     sys.exit(1)
 screen_h = int(scr.group(1))
 top = max(0, int(suz.group(1)) - 2) * scale
-# 下沿取「附庸那几行」与「空栏占位行」里更低的一个：一张图同时证明
-# 「My overlord 完整」和「空栏写了暂无」（主人打回的两处）。
+# 下沿取「附庸那几行」与「空栏占位行」里更低的一个，再兜到整个面板底：
+# 一张图要同时看清「剩下五栏的标签都完整」「空栏写了暂无」「#98 的附庸行可见」
+# （主人打回的两处 + 换挂点后的可见性）。联盟/停战/目标那三个标签在面板下半截，
+# 只裁到占位行的话它们进不了图，所以下沿直接放到面板底。
 bottom = min(screen_h * scale, (int(vas.group(1)) + max(1, int(vas_h.group(1) if vas_h else 1)) * 3) * scale)
 for one in empty_log.splitlines():
     if "空栏=暂无" not in one:
@@ -191,6 +193,7 @@ for one in empty_log.splitlines():
         parts = [int(v) for v in m.group(1).split(",")]
         if len(parts) == 4:
             bottom = max(bottom, min(screen_h * scale, parts[1] + parts[3] + 2 * scale))
+bottom = max(bottom, min(screen_h * scale, panel[1] + panel[3]))
 if bottom <= top:
     bottom = min(screen_h * scale, top + int(40 * scale))
 img = Image.open(src).convert("RGB")
