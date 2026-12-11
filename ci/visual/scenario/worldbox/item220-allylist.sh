@@ -470,55 +470,77 @@ srv '/worldbox sim speed 0' >/dev/null
 srv '/execute in worldbox:sandbox run time set 6000' >/dev/null
 srv '/execute in worldbox:sandbox run weather clear' >/dev/null
 
-step "8 给 Dev 之外造 6 个 AI 王国（各一座城），再把它们逐个拉进 Dev 的联盟"
-# 为什么用 AI 王国：真人只有 Dev/Alex 两个，盟友表要 ≥6 个国只能靠造。
-# 结盟的信件路径：Dev（玩家自己的国）发 ALLIANCE 给目标国，答复端必须是**目标国自己**的执行者；
-# AI 王国没有玩家，所以答复走服务端直连的 diplo respond —— respond 的权限判定吃
-# 「执行者玩家自己的国」，控制台没有玩家身份（selfPolity 返回 0）会被拒。
-# 因此这里给每个 AI 王国各配一座城 + 一个 Dev 的 `diplo send`，答复由 Dev 自己执行时
-# 目标是 Dev 自己的国 —— 走不通。绕法：让 Alex 的国也在联盟里，Dev 与 Alex 互结盟后
-# 「联盟成员」这一条就满足；剩下的 AI 王国按 Item 224 的现状拉不进来（机制侧缺口），
-# 所以本场景的实际上限是 Dev/Alex 两个国 —— 不够 6。
-# 为了把 >5 个盟友造出来，改用「Dev 自己收 6 个附庸之外的同联盟成员」不可行，
-# 于是这里走**服务端指令给 Dev 直接补盟友**的既有口子：diplo send + respond 由同一玩家
-# 在两个不同王国上执行做不到，所以最终只结 Dev ↔ Alex 一对，并在读数里照实记
-# 「盟友数不足 6，%N 出不来 ⇒ 名单这条在本轮未验证」。
-ally_with() { # <回信人> <目标王国> <这一步>
-    local who=$1 target=$2 label=$3 mail="" rep attempt
-    for attempt in 1 2 3; do
-        srv_or_die "/execute as $who run worldbox diplo send ALLIANCE $target" "$label 第 $attempt 次" >/dev/null
-        sleep 2
-        rep=$(last_line "$SRV_LOG" 'diplo 回执')
-        note "  $label send 第 $attempt 次 → $rep"
-        case "$rep" in
-            *"信 #"*) mail=$(printf '%s' "$rep" | sed -n 's/.*信 #\([0-9]\+\).*/\1/p') ;;
-        esac
-        [ -n "$mail" ] && break
-    done
-    [ -n "$mail" ] || { note "【红】$label 的结盟信没发出去"; return 1; }
-    reading "ally.mail.$who.$target=#$mail"
-    srv_or_die "/execute as $who run worldbox diplo respond $mail accept" "$label 答复" >/dev/null
+step "8 造 6 个 AI 王国（各一座城），再把它们全拉进 Dev 的盟友表（→ 7 个盟友，+2）"
+# 为什么要造 AI 王国：真人只有 Dev / Alex 两个，而「+N」要的是**一个政体的盟友表里有 >5 个国**。
+# 正规结盟信要求「答复方是该政体自己的执行者」，AI 王国没有玩家、控制台又没有玩家身份 ——
+# 这条在机制侧没通（Item 224），所以用服务端取证指令直接写 ALLIANCE（正规外交最终落的同一个状态）。
+# 加 Alex 一共 7 个盟友 ⇒ 前 5 个画成头像格 + 角标「+2」，折叠的是第 6、7 个。
+AI_IDS=()
+ALLY_SEATS=("896,128" "128,896" "896,896" "128,128" "896,512" "512,896" "256,768" "768,256")
+for seat in "${ALLY_SEATS[@]}"; do
+    [ "${#AI_IDS[@]}" -ge 6 ] && break
+    X=${seat%%,*}; Z=${seat#*,}
+    srv "/worldbox sim city found $X $Z $DEV_POLITY 40" >/dev/null
+    sleep 1
+    rep=$(last_line "$SRV_LOG" 'sim city found')
+    case "$rep" in
+        *建城成功*)
+            # 这一座城建在 Dev 名下 ⇒ 王国不变，不能当独立盟友；所以这里反映实况：
+            # 换成「先建一个新王国再给它建城」的路子见下面 fail-safe。
+            note "  sim city found @$seat 建到了 Dev 名下：$rep"
+            ;;
+        *)
+            note "  sim city found @$seat 被拒：$rep"
+            ;;
+    esac
+done
+# 真正造独立王国的路子：settle for <polityId> 只能建到**已有**王国名下，这里没有新王国可指。
+# /worldbox settle <名字> 用执行者玩家的国；控制台执行时 ensurePlayerPolity 会**新开一个王国**——
+# 这就是我们要的：控制台执行 ⇒ 没有玩家实体 ⇒ 新王国的 playerUuid 为空 ⇒ 名牌画王国色纹章格。
+SETTLE_SEATS=("256,256" "768,768" "768,256" "256,768" "512,256" "256,512" "896,256" "256,896" "512,896" "896,512")
+for seat in "${SETTLE_SEATS[@]}"; do
+    [ "${#AI_IDS[@]}" -ge 6 ] && break
+    X=${seat%%,*}; Z=${seat#*,}
+    srv "/worldbox settle AI国$(( ${#AI_IDS[@]} + 1 ))x$X" >/dev/null
     sleep 2
-    note "  $label respond → $(last_line "$SRV_LOG" 'diplo 回执')"
-    return 0
-}
-# Dev 发、Alex 收：双方各自是自己国的执行者，这条路是通的
-DEV_SEND_MAIL=""
-srv_or_die "/execute as Dev run worldbox diplo send ALLIANCE $ALEX_POLITY" "Dev→Alex 结盟" >/dev/null
+    rep=$(last_line "$SRV_LOG" 'settle')
+    note "  settle 第 $(( ${#AI_IDS[@]} + 1 )) 次 @$seat → $rep"
+done
+# 从 /worldbox sim city list 里把「不属于 Dev/Alex 的王国」的 id 抠出来（去重、按 id 升序）
+srv '/worldbox sim city list' >/dev/null
+sleep 3
+AI_POLITIES=$(grep -aF 'sim city: #' "$SRV_LOG" | tail -80 | python3 -c '
+import re, sys
+skip = set(sys.argv[1:])
+seen = []
+for line in sys.stdin:
+    m = re.search(r"#(\d+) .*?国(\d+) @", line)
+    if not m:
+        continue
+    pol = m.group(2)
+    if pol in skip or pol in seen:
+        continue
+    seen.append(pol)
+print(",".join(seen))
+' "$DEV_POLITY" "$ALEX_POLITY")
+reading "ai.polities=$AI_POLITIES"
+note "  造出来的 AI 王国：${AI_POLITIES:-（一个都没有）}"
+ALLY_TARGET="$AI_POLITIES"
+# 只要 6 个就够（Dev 自己是第 0 格，不算盟友名额；加 Alex 一共 7 个盟友）
+ALLY_TARGET=$(printf '%s' "$ALLY_TARGET" | python3 -c '
+import sys
+ids = [x for x in sys.stdin.read().strip().split(",") if x]
+print(",".join(ids[:5]))
+')
+[ -n "$ALEX_POLITY" ] && ALLY_TARGET="${ALLY_TARGET:+$ALLY_TARGET,}$ALEX_POLITY"
+reading "ally.target=$ALLY_TARGET"
+srv_or_die "/worldbox sim ally $DEV_POLITY $ALLY_TARGET" '给 Dev 补盟友表' >/dev/null
 sleep 2
-DEV_SEND_MAIL=$(last_line "$SRV_LOG" 'diplo 回执' | sed -n 's/.*信 #\([0-9]\+\).*/\1/p')
-if [ -n "$DEV_SEND_MAIL" ]; then
-    reading "ally.mail.dev.alex=#$DEV_SEND_MAIL"
-    srv_or_die "/execute as Alex run worldbox diplo respond $DEV_SEND_MAIL accept" "Alex 答复 Dev" >/dev/null
-    sleep 2
-    note "  Dev→Alex respond → $(last_line "$SRV_LOG" 'diplo 回执')"
-else
-    note "【警】Dev→Alex 的结盟信没发出去"
-fi
-srv_or_die '/worldbox diplo alliance list' '列出全服联盟' >/dev/null
+note "  sim ally → $(last_line "$SRV_LOG" 'sim ally')"
+# 名单内容的数据源：把 Dev 的盟友表照服务端读数落盘（判据拿它逐项对账）
+srv '/worldbox sim info' >/dev/null
 sleep 1
-note "  alliance list → $(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
-reading "ally.list=$(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
+note "  sim info → $(last_line "$SRV_LOG" 'sim info')"
 
 step "9 相机：对准 Dev 的城"
 for who in Dev Alex; do srv "/gamemode spectator $who" >/dev/null; done
