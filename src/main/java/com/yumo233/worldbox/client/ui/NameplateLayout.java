@@ -78,19 +78,323 @@ public final class NameplateLayout {
     /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
     public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
 
-    /** 同盟拼图一格的宽度（牌面像素），沿用旧实现的 {@code ALLY_CELL = 11F}。 */
-    public static final int ALLY_CELL_PIXELS = 11;
+    // ---- 头像积木块（Item 188 v5：城主格 + 盟友格拼成一整块，附庸另起一档见文件后部）----
+    //
+    // 口径（主人 2026-12-11 看图后亲口改的，别再改回去）：
+    //   · 一整块 = 城主格 + 盟友格，**所有格等大、紧贴无缝、只留外轮廓**；
+    //     附庸**不进这一块**（v4 曾把它当第 5 格混进来，v5 作废：地位不同、画法就要不同）；
+    //   · 城主是第一格（底行最左），王冠角标贴城主格右上角，跟着城主的格走；
+    //   · 块**原地**取代这块牌原来那张头像（4..22），文字起点 = 块右沿 + 空档；
+    //     所以盟友数为 0 时就是一格 18 的城主头，跟 v3 之前逐像素一致，左端深色圆环也不动；
+    //   · 格边长基准 18，**不再主动放大**（v3 那条「最大 1.5 倍 = 27」作废：块里有城主的头，
+    //     放大等于把城主的头也放大，与「盟友跟城主一样大」直接冲突 —— 主人第一句挑的就是这个）；
+    //   · 只在装不下时整体缩小：{@code cell = min(18, 36 / max(rows, cols))}，块最大占地仍 36×36；
+    //   · 块以飘带中轴为中心：1 行时块高 18 < 牌高 20，正好嵌在飘带里不凸出；
+    //     2 行及以上块高 36/48 > 牌高 20，必然上下对称地凸出；
+    //   · 有玩家皮肤的格画皮肤头，**AI 王国没有玩家皮肤 ⇒ 画该王国的王国色纹章格**
+    //     （不再按 playerUuid 过滤掉），**附庸格 = 纹章格 + 一条边条**，与普通盟友格区分。
 
-    /** 同盟拼图单格实际画出来的边长（牌面像素）：格内留 1 像素缝。 */
-    public static final int ALLY_CELL_SIZE_PIXELS = ALLY_CELL_PIXELS - 1;
+    /**
+     * 块里一格画什么（主人 2026-12-11 拍板：AI 盟友画王国色纹章格、附庸画纹章格 + 边条）。
+     *
+     * @param kind   格类型，见 {@link #LEADER} / {@link #PLAYER} / {@link #AI} / {@link #VASSAL}
+     * @param uuid   玩家皮肤 UUID（只有皮肤格有；纹章格是空串）
+     * @param color  王国色 ARGB（只有纹章格用得上；皮肤格填 0）
+     * @param leader 这一格是不是城主格（<b>与类型无关</b>：AI 王国的城主格是纹章格，但仍是城主格，
+     *               块照样原地顶替头像从 4 起排）
+     */
+    public record AllyCell(int kind, String uuid, int color, boolean leader) {
 
-    /** 同盟拼图最多几格：超出一格画「+N」角标（角标自己占一格，格数恒 ≤ 这个值）。 */
+        /** 城主格（有玩家时是皮肤格）。 */
+        public static final int LEADER = 0;
+        /** 玩家盟友格：有玩家皮肤，画脸。 */
+        public static final int PLAYER = 1;
+        /** AI 格：没有玩家皮肤，画该王国的王国色纹章。 */
+        public static final int AI = 2;
+        /** 附庸格：画王国色纹章 + 一条边条（与普通盟友格区分）。 */
+        public static final int VASSAL = 3;
+
+        public AllyCell {
+            uuid = uuid == null ? "" : uuid;
+        }
+
+        /** 城主格；{@code uuid} 空着就说明这国没玩家 → 格类型按 AI 纹章格画。 */
+        public static AllyCell leader(String uuid, int color) {
+            boolean hasPlayer = uuid != null && !uuid.isBlank();
+            return new AllyCell(hasPlayer ? LEADER : AI, hasPlayer ? uuid : "", hasPlayer ? 0 : color, true);
+        }
+
+        /** 盟友格：有皮肤画脸，没皮肤画王国色纹章。 */
+        public static AllyCell ally(String uuid, int color) {
+            boolean hasPlayer = uuid != null && !uuid.isBlank();
+            return new AllyCell(hasPlayer ? PLAYER : AI, hasPlayer ? uuid : "", hasPlayer ? 0 : color, false);
+        }
+
+        /** 附庸格：画王国色纹章（不画皮肤头）。v5 起附庸不画边条，靠「单独一档 + 缩小 + 连线」表地位。 */
+        public static AllyCell vassal(int color) {
+            return new AllyCell(VASSAL, "", color, false);
+        }
+
+        /** 这一格画纹章（不画皮肤头）。 */
+        public boolean crest() {
+            return kind == AI || kind == VASSAL;
+        }
+
+        /** 这一格是附庸。 */
+        public boolean vassalCell() {
+            return kind == VASSAL;
+        }
+    }
+
+    /**
+     * 块最大占地：外接方形边长 2 × 城主头像边长 = 36 牌面像素（最多 2 列 × 2 行的区域）。
+     * 格边长按 {@code min(18, 占地 / max(行,列))} 自适应，格数多了就缩格而不是撑爆牌面。
+     */
+    public static final int ALLY_BLOCK_BOX_PIXELS = 2 * AVATAR_SIZE_PIXELS;
+
+    /** 最多画几个格（城主格 + 盟友格 + 附庸格）；再多就画 5 格 + 一个「+N」角标格。 */
     public static final int MAX_ALLY_CELLS = 5;
 
-    /** 同盟拼图那条带的顶沿（牌面像素，相对飘带中心）：飘带下沿（半高）再往下 1 像素。 */
-    public static final float ALLY_STRIP_TOP_PIXELS = PLATE_HEIGHT_PIXELS / 2F + 1F;
+    /** 块右沿到文字左边沿的空档（牌面像素）。 */
+    public static final int ALLY_BLOCK_TEXT_GAP = 4;
+
+    // ---- 附庸档（Item 188 v5：附庸不进盟友块，单独一档挂在下面）----
+    //
+    // 口径（主人 2026-12-11 亲口改的：「附庸或殖民地别用联盟一样的方式表现，联盟看上去应该是
+    // 同等地位的，但附庸压根不是同等地位」）。地位差用「大小 + 位置 + 连线」三件事画：
+    //   · 盟友（平级）= 城主格 + 盟友格，等大、同一块、居中分行 —— 保持 v4 不动；
+    //   · 附庸（下级）= **单独一档**，边长缩到盟友格的 2/3，挂在盟友块**下方**，
+    //     **左沿对齐城主格左沿**，格内只画该政体的王国色纹章（不画王冠、不画皮肤头）；
+    //   · 两档之间画一条 1 像素的「└」直角短线（牌底近黑），没有这条线就读成「另一组小盟友」；
+    //   · 附庸档最多 3 格，多的折成一个和附庸格等大的「+N」角标接在档尾。
+
+    /** 附庸档最多画几格；再多就把剩下的折成一个等大的「+N」角标接在档尾。 */
+    public static final int VASSAL_TIER_MAX_CELLS = 3;
+
+    /** 附庸格边长 = {@code max(6, round(盟友格边长 × 2 / 3))} 的比值（分子 / 分母）。 */
+    public static final int VASSAL_CELL_RATIO_NUMERATOR = 2;
+    public static final int VASSAL_CELL_RATIO_DENOMINATOR = 3;
+
+    /** 附庸格边长下限（牌面像素）：再缩就画不出可辨认的纹章了。 */
+    public static final int VASSAL_CELL_MIN_PIXELS = 6;
+
+    /** 盟友块下沿 ↔ 附庸档上沿之间的空档（牌面像素）：够画那条 1 像素的「└」短线。 */
+    public static final int VASSAL_TIER_GAP_PIXELS = 3;
+
+    /** 连线粗细（牌面像素）：1 像素的直角短线。 */
+    public static final int VASSAL_LINK_PIXELS = 1;
+
+    /** 连线「└」那一横有多长（牌面像素）：从竖笔拐进附庸档左沿，够读成折角就行。 */
+    public static final int VASSAL_LINK_RUN_PIXELS = 2;
 
     private NameplateLayout() {}
+
+    /**
+     * 附庸档的几何（全部牌面像素，单行、左对齐、从左往右排）。
+     *
+     * <p>它是<b>单独一档</b>，不是盟友块里的一行：宽度 = 格数 × 格边长，左沿由调用方对齐到城主格左沿，
+     * 上沿 = 盟友块下沿 + {@link #VASSAL_TIER_GAP_PIXELS}。格内是纹章（不画王冠），
+     * 超过 {@link #VASSAL_TIER_MAX_CELLS} 的成员折成末格「+N」——那个角标<b>和附庸格等大</b>。</p>
+     *
+     * @param cellSize 附庸格边长（{@link #vassalCellSize}）
+     * @param cells    真画出来的附庸格数（≤ {@link #VASSAL_TIER_MAX_CELLS}）
+     * @param overflow 没画出来、折成「+N」的成员数（0 = 没溢出）
+     */
+    public record VassalTier(int cellSize, int cells, int overflow) {
+
+        /** 不画附庸档。 */
+        public static final VassalTier EMPTY = new VassalTier(0, 0, 0);
+
+        /** 档里一共几个格（附庸格 + 有没有「+N」角标格）。 */
+        public int slots() {
+            return cells + (overflow > 0 ? 1 : 0);
+        }
+
+        public boolean present() {
+            return slots() > 0;
+        }
+
+        /** 档宽（牌面像素）：单行等大紧贴，所以 = 格数 × 格边长。 */
+        public int width() {
+            return slots() * cellSize;
+        }
+
+        /** 档高（牌面像素）：单行，等于格边长。 */
+        public int height() {
+            return present() ? cellSize : 0;
+        }
+
+        /** 第 {@code slot} 格的档内左上角 x（从左往右排，档内坐标）。 */
+        public int slotX(int slot) {
+            return slot * cellSize;
+        }
+
+        /** 第 {@code slot} 格是不是「+N」角标格（末格 + 有溢出）。 */
+        public boolean isBadge(int slot) {
+            return overflow > 0 && slot == slots() - 1;
+        }
+
+        /** 第 {@code slot} 格对应第几个附庸（角标格返回 −1）。 */
+        public int vassalIndexOf(int slot) {
+            return isBadge(slot) || slot >= cells ? -1 : slot;
+        }
+    }
+
+    /**
+     * 附庸格边长（牌面像素）：{@code max(VASSAL_CELL_MIN_PIXELS, round(allyCell × 2 / 3))}。
+     *
+     * <p>算例：盟友格 18 → 附庸 12；盟友格缩到 12（格数多）→ 附庸 8；盟友格 9 → 6（撞下限）。</p>
+     */
+    public static int vassalCellSize(int allyCellSize) {
+        int base = Math.max(1, allyCellSize);
+        int scaled = (int) Math.round(
+                base * VASSAL_CELL_RATIO_NUMERATOR / (double) VASSAL_CELL_RATIO_DENOMINATOR);
+        return Math.max(VASSAL_CELL_MIN_PIXELS, scaled);
+    }
+
+    /**
+     * 附庸个数 → 附庸档几何（纯函数，{@link VassalTier#EMPTY} 表示不画档）。
+     *
+     * @param allyCellSize 盟友块那一档的格边长（牌面像素，{@link AllyBlock#cellSize()}）
+     * @param vassalCount  这块牌要画的附庸数（0 → 不画档）
+     */
+    public static VassalTier vassalTier(int allyCellSize, int vassalCount) {
+        int count = Math.max(0, vassalCount);
+        if (count <= 0) {
+            return VassalTier.EMPTY;
+        }
+        int drawn = Math.min(count, VASSAL_TIER_MAX_CELLS);
+        return new VassalTier(vassalCellSize(allyCellSize), drawn, count - drawn);
+    }
+
+    /**
+     * 附庸档上沿在牌面里的 y（牌面像素，原点 = 飘带左上角，y 朝下）。
+     *
+     * <p>盟友块竖直居中于飘带中轴，所以它的下沿在 {@code (PLATE_H + blockHeight) / 2}；
+     * 附庸档上沿 = 那个数 + {@link #VASSAL_TIER_GAP_PIXELS}。1 行的盟友块（高 18）时附庸档
+     * 上沿 = 19 + 3 = 22 > 牌高 20 ⇒ 必然凸出飘带，这是设计口径。</p>
+     *
+     * @param blockHeight 盟友块的高（牌面像素，{@link AllyBlock#blockHeight()}；没有块时传 0）
+     */
+    public static float vassalTierTop(int blockHeight) {
+        return (PLATE_HEIGHT_PIXELS + Math.max(0, blockHeight)) / 2F + VASSAL_TIER_GAP_PIXELS;
+    }
+
+    /**
+     * 头像积木块的几何（全部牌面像素）。{@code m} 个格（城主格 + 盟友格 + 「+N」角标格）→ 一张居中分行的等大拼图。
+     *
+     * <p>行数/列数取 {@code cols = ceil(sqrt(m))}、{@code rows = ceil(m / cols)}，
+     * <b>从下往上填</b>、余数放最上那行并<b>水平居中</b>，所以任何 {@code m} 都关于竖轴对称；
+     * {@code m = 4}（或任何完全平方数）每行都填满，自然四方对称。</p>
+     *
+     * <p>{@code cellSize = min(AVATAR_SIZE_PIXELS, ALLY_BLOCK_BOX_PIXELS / max(rows, cols))}。
+     * 算例：{@code m=1 → 18（18×18）}、{@code m=2 → 18（36×18）}、{@code m=3,4 → 18（36×36）}、
+     * {@code m=5,6 → 12（36×24）}。格边长恒 ≤ 18，绝不比城主头像大。</p>
+     *
+     * @param cells    真画出来的<b>盟友</b>头格数（≤ {@link #MAX_ALLY_CELLS}；城主格另算，见 {@code leader}）
+     * @param leader   块里有没有城主格（0 = 没有，1 = 有）。首都/军牌有，普通城没有
+     * @param overflow 没画出来的盟友数（> 0 时最后那格是「+N」角标）
+     */
+    public record AllyBlock(int rows, int cols, int cellSize, int blockWidth, int blockHeight,
+            int cells, int leader, int overflow) {
+
+        /** 什么都不画（普通城且没有盟友）。 */
+        public static final AllyBlock EMPTY = new AllyBlock(0, 0, 0, 0, 0, 0, 0, 0);
+
+        /** 总格数 = 城主格 + 盟友头像格 + 有没有「+N」角标格。 */
+        public int slots() {
+            return leader + cells + (overflow > 0 ? 1 : 0);
+        }
+
+        public boolean present() {
+            return slots() > 0;
+        }
+
+        /** 城主格在填格顺序里的下标；没有城主格返回 −1。城主恒是第一格（底行最左）。 */
+        public int leaderSlot() {
+            return leader > 0 ? 0 : -1;
+        }
+
+        public int rowCount(int rowFromTop) {
+            int fromBottom = rows - 1 - rowFromTop;
+            return Math.min(cols, slots() - fromBottom * cols);
+        }
+
+        /** 该行左边沿（块内坐标）：行内居中，所以左右留白相等。 */
+        public int rowLeft(int rowFromTop) {
+            return (blockWidth - rowCount(rowFromTop) * cellSize) / 2;
+        }
+
+        /** 第 {@code slot} 格的左上角 x（块内坐标）；填格顺序 = 从底行往上、行内从左到右。 */
+        public int slotX(int slot) {
+            int fromBottom = slot / cols;
+            int indexInRow = slot - fromBottom * cols;
+            int count = Math.min(cols, slots() - fromBottom * cols);
+            return (blockWidth - count * cellSize) / 2 + indexInRow * cellSize;
+        }
+
+        /** 第 {@code slot} 格的左上角 y（块内坐标，0 = 块顶）。 */
+        public int slotY(int slot) {
+            int fromBottom = slot / cols;
+            return (rows - 1 - fromBottom) * cellSize;
+        }
+
+        /** 第 {@code slot} 格对应哪个盟友格（播放盟友的下标）；城主格与「+N」格返回 −1。 */
+        public int allyIndexOf(int slot) {
+            int firstAlly = leader;
+            int index = slot - firstAlly;
+            if (index < 0 || index >= cells) {
+                return -1;
+            }
+            return index;
+        }
+    }
+
+    /**
+     * 格数 → 块几何（纯函数）。{@code m} = 块里一共有几个格（城主格 + 盟友格 + 「+N」角标格）。
+     *
+     * @param m        格数（≤ 0 → {@link AllyBlock#EMPTY}）
+     * @param leader   城主格数（0 或 1；决定 {@link AllyBlock#leaderSlot()}）
+     * @param overflow 没画出来的盟友数（> 0 时末格是「+N」角标格，`m` 里已经算进去了）
+     */
+    public static AllyBlock allyBlockGeometry(int m, int leader, int overflow) {
+        if (m <= 0) {
+            return AllyBlock.EMPTY;
+        }
+        int ldr = leader > 0 ? 1 : 0;
+        int badge = overflow > 0 ? 1 : 0;
+        int cells = Math.max(0, m - ldr - badge);
+        int cols = (int) Math.ceil(Math.sqrt(m));
+        int rows = (int) Math.ceil(m / (double) cols);
+        int cell = Math.min(AVATAR_SIZE_PIXELS, ALLY_BLOCK_BOX_PIXELS / Math.max(rows, cols));
+        return new AllyBlock(rows, cols, cell, cols * cell, rows * cell, cells, ldr, overflow);
+    }
+
+    /** 格数 → 块几何（没有城主格、没有「+N」的简化口径，单测算例表直接喂 m=1..6）。 */
+    public static AllyBlock allyBlockGeometry(int m) {
+        return allyBlockGeometry(m, 0, 0);
+    }
+
+    /**
+     * 块里每一格画什么（城主格 / 玩家盟友格 / AI 盟友纹章格 / 附庸纹章格）→ 块几何。
+     *
+     * <p>格数上限只卡「盟友格 + 附庸格」：这两类合计超过 {@link #MAX_ALLY_CELLS} 时末格画「+N」
+     * （N = 被挤掉的成员数）。城主格是这块牌自己的头，<b>不占盟友名额</b>。填格顺序不变：
+     * 第 0 格是城主格（底行最左），之后按盟友、附庸的顺序排。</p>
+     *
+     * @param cells 块里要画的格（不含「+N」）；{@code null} / 空时返回 {@link AllyBlock#EMPTY}（不画块）
+     * @return 块几何；没有城主格又没有盟友时返回 {@link AllyBlock#EMPTY}（不画块）
+     */
+    public static AllyBlock allyBlock(List<AllyCell> cells) {
+        if (cells == null || cells.isEmpty()) {
+            return AllyBlock.EMPTY;
+        }
+        int ldr = cells.get(0).leader() ? 1 : 0;
+        // 上限只卡「盟友格 + 附庸格」；城主格是这块牌自己的头，不占盟友名额
+        int[] split = allyCells(cells.size() - ldr);
+        int badge = split[1] > 0 ? 1 : 0;
+        return allyBlockGeometry(ldr + split[0] + badge, ldr, split[1]);
+    }
 
     /**
      * 飘带左边缘：左端是一个半径 = 半高的圆，圆心在 {@code -halfWidth + halfHeight}。
@@ -300,21 +604,21 @@ public final class NameplateLayout {
     }
 
     /**
-     * 同盟拼图要画几格、溢出几个。
+     * 块里要画几个格、溢出几个（城主格、盟友格、附庸格都算格）。
      *
-     * <p>格子上限 {@link #MAX_ALLY_CELLS}：成员数不超过上限就一人一格；超了就画
-     * 「上限-1」个头 + 最后一格画「+N」（N = 没画出来的成员数），所以格数恒 ≤ 上限，
-     * 牌面宽度不会被同盟人数撑爆。</p>
+     * <p>格数上限 {@link #MAX_ALLY_CELLS}：不超过上限就一格一个；超了就画满上限的 5 格 +
+     * 最后那格画「+N」（N = 没画出来的成员数），格数恒 ≤ 上限 + 1，牌面宽度不会被同盟人数撑爆。
+     * 格子的排布见 {@link #allyBlockGeometry}。</p>
      *
-     * @param memberCount 同盟里带玩家皮肤的成员数（已去重、已剔空 uuid）
-     * @return {@code [头像格数, 溢出的 +N]}；都为 0 表示不画这条带
+     * @param memberCount 块里要画的格数（城主格 + 盟友格 + 附庸格）
+     * @return {@code [画出来的格数, 溢出的 +N]}；都为 0 表示不画这块
      */
     public static int[] allyCells(int memberCount) {
-        int count = Math.max(0, Math.min(memberCount, MAX_ALLY_CELLS));
-        if (memberCount <= MAX_ALLY_CELLS) {
+        int count = Math.max(0, memberCount);
+        if (count <= MAX_ALLY_CELLS) {
             return new int[] {count, 0};
         }
-        return new int[] {MAX_ALLY_CELLS - 1, memberCount - (MAX_ALLY_CELLS - 1)};
+        return new int[] {MAX_ALLY_CELLS, count - MAX_ALLY_CELLS};
     }
 
     /** 一块牌在屏幕上的矩形：中心点 + 宽高（屏幕像素）。 */
