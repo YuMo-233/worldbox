@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
-"""Item 218 图层判据：同机位三帧 + 图层诊断行，双读数判「联盟 / 战争」是否真画出来。
+"""Item 218 图层判据：两对四帧 + 图层诊断行，双读数判「联盟 / 战争」是否真画出来。
 
-三帧（由 ci/visual/scenario/worldbox/item218-layers.sh 拍，机位与世界完全冻结）：
-    01-default.png   默认图层（王国色）—— 也正是改前产物的样子
-    02-alliance.png  联盟图层
-    03-war.png       战争图层
+四帧（由 ci/visual/scenario/worldbox/item218-layers.sh 拍，机位与世界在每对内部完全冻结）：
+    01-alliance-kingdom.png  对准联盟那一对（A、B），默认图层（王国色）= 改前产物
+    02-alliance-layer.png    同机位，联盟图层
+    03-war-kingdom.png       对准交战那一对（C、D），默认图层
+    04-war-layer.png         同机位，战争图层
 
-**区域怎么定（不靠投影换算，也不靠目测）**：三帧之间世界是冻结的，同一像素唯一可能变的原因
-就是图层换色。所以「联盟图层把哪两块地重新涂了」= 01 与 02 的差异掩膜；「战争图层涂了哪两块」
-= 01 与 03 的差异掩膜。掩膜里的连通块就是各政体的疆域区域 —— 这是渲染器自己给出的边界，
-比把世界坐标换算成屏幕像素稳（云端实测过：艺术层的投影与相机投影不是同一套，换算出来的
-采样框会落到没主的荒野上，读数全是草地）。
+为什么分两个机位而不是一帧全拍：像素艺术层把世界画到屏幕时比相机投影整体偏一截
+（云端实测约 120 像素），四块疆域塞进同一帧时靠边那一对会被裁掉大半 —— 实测联盟那对只剩
+391 像素，判据只能判红。各自对准一对中心就与这个偏移无关。
+
+**区域怎么定（不靠投影换算，也不靠目测）**：同一对的两帧之间世界是冻结的，同一像素唯一
+可能变的原因就是图层换色。所以「联盟图层把哪两块地重新涂了」= 01 与 02 的差异掩膜；
+「战争图层涂了哪两块」= 03 与 04 的差异掩膜。掩膜里的连通块就是各政体的疆域区域 ——
+这是渲染器自己给出的边界，比把世界坐标换算成屏幕像素稳（云端实测过：艺术层的投影与相机
+投影不是同一套，换算出来的采样框会落到没主的荒野上，读数全是草地）。
 
 判据（阈值写死，只用通道绝对差，不做事后放宽）：
     0. 日志：`[map-layer] mode=… groups=… colors=… wars=…` —— 联盟同色、异盟异色、
-       交战两侧不同色、战争色不借联盟色。
-    1. 两套图层都真的重涂了成片的疆域（不是只描了边）：各自 ≥ MIN_RECOLOR_PX，且各有 ≥2 个连通块；
-    2. 联盟帧里那两块地同色（块间平均色差 ≤ SAME_MAX）；
-    3. 联盟帧里联盟色的两块地，与战争图层那两块地（此时仍是王国色）明显不同（≥ DIFF_MIN）；
-    4. 战争帧里那两块地不同色（≥ DIFF_MIN）——「A 与 B 在打」看得出生生两方；
-    5. 两套掩膜基本不重叠（重叠率 ≤ OVERLAP_MAX）—— 两套图层涂的是不同政体，互不污染；
-    6. **对照**：把默认帧（= 改前产物）当成联盟帧喂判据 2，必须判红（王国色本来就不同色）。
+       交战两侧不同色、战争色不借联盟色（这一条是精确对账，不受渲染噪声影响）。
+    1. 两套图层都真的重涂了成片的疆域：各自 ≥ MIN_RECOLOR_PX，且各有 ≥2 个连通块；
+    2. 联盟那一对：两块地平均色相同（≤ SAME_MAX）—— 联盟色把它们涂成一家；
+    3. 联盟那一对：两块地各自相对默认帧都变了色（位移 ≥ DIFF_MIN）—— 不是只上了一块；
+    4. 交战那一对：两块地平均色不同（≥ DIFF_MIN）—— 看得出「A 与 B 在打」；
+    5. **对照**：把默认帧（= 改前产物）当联盟帧喂判据 2，必须判红（王国色本来就不同色）。
 
 用法：
     python3 tools/item218_layers.py --shots <目录> --log <客户端日志> [--json 输出.json]
@@ -51,13 +55,12 @@ MIN_CLUSTER_PX = 300
 # 两块地「同色」的上限 / 「异色」的下限（通道绝对差之和）。
 SAME_MAX = 40
 DIFF_MIN = 55
-# 两套掩膜的重叠率上限：联盟涂的政体与战争涂的政体不该是同一批。
-OVERLAP_MAX = 0.20
 
 FRAMES = {
-    "default": "01-default.png",
-    "alliance": "02-alliance.png",
-    "war": "03-war.png",
+    "ally_kingdom": "01-alliance-kingdom.png",
+    "ally_layer": "02-alliance-layer.png",
+    "war_kingdom": "03-war-kingdom.png",
+    "war_layer": "04-war-layer.png",
 }
 
 EXPECT_WIDTH = 854
@@ -116,12 +119,6 @@ def mean_color(array, pixels):
     ys = np.array([p[0] for p in pixels])
     xs = np.array([p[1] for p in pixels])
     return array[ys, xs].astype(np.float64).mean(axis=0)
-
-
-def region_mean(array, mask):
-    if not mask.any():
-        return None
-    return array[mask].astype(np.float64).mean(axis=0)
 
 
 def distance(left, right) -> float:
@@ -261,15 +258,17 @@ def main() -> int:
         print("  诊断行判据全过")
 
     # ---------------------------------------------------------------- 区域掩膜
-    mask_alliance = recolor_mask(arrays["default"], arrays["alliance"])
-    mask_war = recolor_mask(arrays["default"], arrays["war"])
+    # 每一对政体各拍「默认图层 / 图层」两帧，机位就在这一对中心：
+    # 差异掩膜 = 该图层把这两块地重新涂过的像素（区域由渲染器自己给出，不用投影换算）。
+    mask_alliance = recolor_mask(arrays["ally_kingdom"], arrays["ally_layer"])
+    mask_war = recolor_mask(arrays["war_kingdom"], arrays["war_layer"])
     print()
     print("== 判据 1：两套图层都重涂了成片的疆域 ==")
-    print("  联盟掩膜 %d 像素 / 战争掩膜 %d 像素（下限 %d）"
+    print("  联盟那一对的重涂掩膜 %d 像素 / 交战那一对的重涂掩膜 %d 像素（下限 %d）"
           % (int(mask_alliance.sum()), int(mask_war.sum()), MIN_RECOLOR_PX))
     for name, mask in (("联盟", mask_alliance), ("战争", mask_war)):
         if int(mask.sum()) < MIN_RECOLOR_PX:
-            problems.append("%s图层只改了 %d 个像素（少于 %d）：疆域填充没跟着换色，或只描了边"
+            problems.append("%s图层只改了 %d 个像素（少于 %d）：疆域没跟着换色，或两块地没进画面"
                             % (name, int(mask.sum()), MIN_RECOLOR_PX))
 
     blocks_alliance = cluster(mask_alliance, MIN_CLUSTER_PX)
@@ -283,10 +282,10 @@ def main() -> int:
         problems.append("战争掩膜里认不出两块独立的疆域（连通块只有 %d 个）" % len(blocks_war))
 
     # 两块最大的连通块 = 那两块地
-    ally_c1 = mean_color(arrays["alliance"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
-    ally_c2 = mean_color(arrays["alliance"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
-    war_c1 = mean_color(arrays["war"], blocks_war[0][1]) if len(blocks_war) > 0 else None
-    war_c2 = mean_color(arrays["war"], blocks_war[1][1]) if len(blocks_war) > 1 else None
+    ally_c1 = mean_color(arrays["ally_layer"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
+    ally_c2 = mean_color(arrays["ally_layer"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
+    war_c1 = mean_color(arrays["war_layer"], blocks_war[0][1]) if len(blocks_war) > 0 else None
+    war_c2 = mean_color(arrays["war_layer"], blocks_war[1][1]) if len(blocks_war) > 1 else None
 
     def same_colour(left, right, label, limit, must_pass):
         """同/异色判据（返回 ok）。"""
@@ -303,13 +302,20 @@ def main() -> int:
     elif not same_colour(ally_c1, ally_c2, "联盟块间色差", SAME_MAX, True):
         problems.append("联盟图层：两块联盟地不同色（%.1f ＞ %d）" % (distance(ally_c1, ally_c2), SAME_MAX))
 
-    print("== 判据 3：联盟色的两块地 ≠ 战争图层那两块地（此时仍是王国色） ==")
-    kingdom_of_war_region = region_mean(arrays["alliance"], mask_war)
-    if ally_c1 is None or kingdom_of_war_region is None:
-        problems.append("拿不到「联盟地」或「战争图层那两块地」的平均色")
-    elif not same_colour(ally_c1, kingdom_of_war_region, "联盟块 vs 战争块（联盟帧）", DIFF_MIN, False):
-        problems.append("联盟图层：联盟色与另外两块地的王国色太接近（%.1f ＜ %d）"
-                        % (distance(ally_c1, kingdom_of_war_region), DIFF_MIN))
+    print("== 判据 3：联盟帧里两块地都真的被重涂了（各自相对默认帧的位移 ≥ %d） ==" % DIFF_MIN)
+    shift_1 = shift_2 = None
+    if len(blocks_alliance) >= 2:
+        before_1 = mean_color(arrays["ally_kingdom"], blocks_alliance[0][1])
+        before_2 = mean_color(arrays["ally_kingdom"], blocks_alliance[1][1])
+        shift_1 = distance(ally_c1, before_1)
+        shift_2 = distance(ally_c2, before_2)
+        both = shift_1 >= DIFF_MIN and shift_2 >= DIFF_MIN
+        print("  块1 位移 %6.1f / 块2 位移 %6.1f %s" % (shift_1, shift_2, "PASS" if both else "FAIL"))
+        if not both:
+            problems.append("联盟帧里有一块地没被重涂（位移 %.1f / %.1f）：联盟色只上了一块"
+                            % (shift_1, shift_2))
+    else:
+        problems.append("联盟掩膜里没有两块地，判不了「两块都被重涂」")
 
     print("== 判据 4：战争帧里交战两块地不同色 ==")
     if war_c1 is None or war_c2 is None:
@@ -318,21 +324,11 @@ def main() -> int:
         problems.append("战争图层：交战两块地同色（%.1f ＜ %d），看不出谁在打谁"
                         % (distance(war_c1, war_c2), DIFF_MIN))
 
-    print("== 判据 5：两套图层涂的是不同政体（掩膜重叠率 ≤ %.0f%%） ==" % (OVERLAP_MAX * 100))
-    both = int((mask_alliance & mask_war).sum())
-    smaller = max(1, min(int(mask_alliance.sum()), int(mask_war.sum())))
-    overlap = both / smaller
-    print("  重叠 %d 像素 / 较小掩膜 %d 像素 = %.1f%% %s"
-          % (both, smaller, overlap * 100, "PASS" if overlap <= OVERLAP_MAX else "FAIL"))
-    if overlap > OVERLAP_MAX:
-        problems.append("两套图层涂到了同一批地（重叠 %.1f%%）：联盟与战争互相污染"
-                        % (overlap * 100))
-
     # ---------------------------------------------------------------- 对照
     print()
-    print("== 对照（改前产物）：把 01-default.png 当联盟帧喂判据 2，必须判红 ==")
-    control_c1 = mean_color(arrays["default"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
-    control_c2 = mean_color(arrays["default"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
+    print("== 对照（改前产物）：把默认帧当联盟帧喂判据 2，必须判红 ==")
+    control_c1 = mean_color(arrays["ally_kingdom"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
+    control_c2 = mean_color(arrays["ally_kingdom"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
     if control_c1 is None or control_c2 is None:
         problems.append("对照跑了但拿不到两块地（联盟掩膜里没有两块完整的疆域）")
         control_verdict = "RED"
@@ -358,27 +354,23 @@ def main() -> int:
             "alliance_block_2": [round(float(v), 2) for v in ally_c2] if ally_c2 is not None else None,
             "war_block_1": [round(float(v), 2) for v in war_c1] if war_c1 is not None else None,
             "war_block_2": [round(float(v), 2) for v in war_c2] if war_c2 is not None else None,
-            "kingdom_of_war_region_in_alliance_frame":
-                [round(float(v), 2) for v in kingdom_of_war_region]
-                if kingdom_of_war_region is not None else None,
         },
         "delta": {
             "alliance_same": round(distance(ally_c1, ally_c2), 2)
             if ally_c1 is not None and ally_c2 is not None else None,
-            "alliance_vs_war_region": round(distance(ally_c1, kingdom_of_war_region), 2)
-            if ally_c1 is not None and kingdom_of_war_region is not None else None,
+            "alliance_shift_1": round(shift_1, 2) if shift_1 is not None else None,
+            "alliance_shift_2": round(shift_2, 2) if shift_2 is not None else None,
             "war_sides": round(distance(war_c1, war_c2), 2)
             if war_c1 is not None and war_c2 is not None else None,
             "control_kingdom": round(distance(control_c1, control_c2), 2)
             if control_c1 is not None and control_c2 is not None else None,
         },
-        "overlap_ratio": round(overlap, 3),
         "log_detail": log_detail,
         "log_colours": {mode: entry["colors"] for mode, entry in lines.items()},
         "control_verdict": control_verdict,
         "thresholds": {"CHANGED_TAU": CHANGED_TAU, "MIN_RECOLOR_PX": MIN_RECOLOR_PX,
                        "MIN_CLUSTER_PX": MIN_CLUSTER_PX, "SAME_MAX": SAME_MAX,
-                       "DIFF_MIN": DIFF_MIN, "OVERLAP_MAX": OVERLAP_MAX},
+                       "DIFF_MIN": DIFF_MIN},
         "problems": problems,
     }
     if args.json:

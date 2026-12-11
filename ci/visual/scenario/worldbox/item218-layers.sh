@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Item 218 云端场景：地图图层（王国色 / 联盟 / 战争）。
 #
-# 造一局「A、B 结盟，C、D 交战」，同一个机位分别拍三帧：
-#   01-default.png   默认图层（王国色）—— 与改前逐像素一致的那一档，同时充当「改前产物」对照
-#   02-alliance.png  联盟图层（A 与 B 同色）
-#   03-war.png       战争图层（C 与 D 两种战争色，看得出互相交战）
-# 四座城沿东西一排排开（A、B 在西、C、D 在东），都在机位正南正北方向上，避免艺术层的
-# 竖直偏移把任何一块推出画面。
+# 造一局「A、B 结盟，C、D 交战」，两对政体各拍两帧（同机位，世界冻结）：
+#   01-alliance-kingdom.png  对准联盟那一对（A、B），默认图层（王国色）= 改前产物
+#   02-alliance-layer.png    同机位，联盟图层（A 与 B 同色）
+#   03-war-kingdom.png       对准交战那一对（C、D），默认图层
+#   04-war-layer.png         同机位，战争图层（C 与 D 两种战争色）
+# 为什么分两个机位：像素艺术层的画面比相机投影整体偏一截（云端实测约 120 像素），
+# 四块疆域塞进同一帧时靠边那一对会被裁掉大半（实测联盟那对只剩 391 像素）。
 #
 # 判据读两类读数，都不靠肉眼：
 #   1. 客户端日志里的图层诊断行 `[map-layer] mode=… colors=…`（渲染器重建疆域几何时打）；
@@ -156,19 +157,18 @@ if [ "${CLEAR:-0}" -lt 300 ]; then
     echo "  【警告】空地不够大（$CLEAR < 300），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
 fi
 
-# 四座城摆成方阵（边长 220）。为什么是方阵 + 相机偏北 100 格：
-# 像素艺术层把世界画到屏幕时，整体比相机投影下移约 120 像素（云端实测：战争掩膜质心比
-# 投影预测低 ~120 px）。相机正对中心时，北面那两块会被推到画面下缘之外 —— 实测拍出来
-# 联盟帧与默认帧逐像素相同（联盟那块根本没进画面）。把相机放在方阵中心以北 100 格，
-# 这个偏移正好把四块疆域都推到画面中央。
-# 边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠，掩膜不会连成一团。
+# 四座城摆成方阵（边长 220）：A、B 在北（联盟那一对），C、D 在南（交战那一对）。
+# 边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠。
+# 两个机位分别对准两对的中心（见拍图那段的注释：艺术层有整体偏移，一帧塞四块会被裁）。
 HALF=110
 AX=$((CX - HALF)); AZ=$((CZ - HALF))
 BX=$((CX + HALF)); BZ=$((CZ - HALF))
 CCX=$((CX - HALF)); CCZ=$((CZ + HALF))
 DX=$((CX + HALF)); DZ=$((CZ + HALF))
-CAM_X=$CX
-CAM_Z=$((CZ - 100))
+CAM_ALLIANCE_X=$CX
+CAM_ALLIANCE_Z=$((CZ - HALF))
+CAM_WAR_X=$CX
+CAM_WAR_Z=$((CZ + HALF))
 
 echo "== 给四个政体各建一座 3 级城（人口 200，疆域半径 90） =="
 MISSING=0
@@ -236,42 +236,47 @@ consts "CAMERA $CAM_X 420 $CAM_Z"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
-echo "== 落机位：正俯视 $CAM_X/420/$CAM_Z（像素风开，疆域走艺术填充路径） =="
+echo "== 落机位（两个机位各拍两帧）：像素风开，疆域走艺术填充路径 =="
 srv '/worldbox pixel on'
 sleep 4
-tp "$CAM_X" 420 "$CAM_Z" 0 90
-# 等俯瞰段的区块/远景网格把这片地都流式加载完再拍（llvmpipe 下慢，短了会拍到半张地）。
-# 这里不用 wait_plates_stable：它等的是名牌，而本场景拍图前名牌是关的。
-sleep 12
 
-# 切图层之后必须让艺术层真正重画一遍：只换图层时世界没动，实测拍到的还是上一档的画布
-# （云端对比过：01 vs 02 只差 2000 来个像素=只换了边界线，01 vs 03 差 2.4 万像素=换了填充）。
-# 挪一格相机再挪回来就把「视图变了」这件事交给渲染器，它会把艺术缓冲重画一遍。
-refresh_view() {
-    srv "/execute as @a at @s run tp @s $((CAM_X + 2)) 420 $CAM_Z 0 90"
+# 为什么分两个机位：像素艺术层把世界画到屏幕上时比相机投影整体偏一截（云端实测约 120 像素），
+# 四块疆域硬塞进同一帧时，靠画面边缘那一对总被裁掉一半以上（实测联盟那对只剩 391 像素）。
+# 于是「联盟那一对」和「交战那一对」各用一个机位、各自落在画面正中：与偏移无关，稳。
+# 机位 = 那一对的中心；两城相距 220 格、疆域半径 90，画面竖直半高 282 格，两块都装得下。
+tp "$CAM_ALLIANCE_X" 420 "$CAM_ALLIANCE_Z" 0 90
+sleep 10
+
+# 来回挪 2 格：让渲染器把艺术缓冲按新机位重画一遍（否则拍到的是上一个机位的画布）。
+refresh_view() {   # $1=x $2=z
+    srv "/execute as @a at @s run tp @s $(($1 + 2)) 420 $2 0 90"
     sleep 2
-    srv "/execute as @a at @s run tp @s $CAM_X 420 $CAM_Z 0 90"
+    srv "/execute as @a at @s run tp @s $1 420 $2 0 90"
     sleep 8
 }
 
-consts "CAMERA $CAM_X 420 $CAM_Z"
+consts "CAMERA_ALLIANCE $CAM_ALLIANCE_X 420 $CAM_ALLIANCE_Z"
+consts "CAMERA_WAR $CAM_WAR_X 420 $CAM_WAR_Z"
 consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
-echo "== 画面 01：默认图层（王国色，与改前一致） =="
+echo "== 联盟那一对：默认图层 / 联盟图层 =="
 cli '/worldbox view maplayer kingdom'
-refresh_view
-shot_valid 01-default.png
-
-echo "== 画面 02：联盟图层（A 与 B 同色） =="
+refresh_view "$CAM_ALLIANCE_X" "$CAM_ALLIANCE_Z"
+shot_valid 01-alliance-kingdom.png
 cli '/worldbox view maplayer alliance'
-refresh_view
-shot_valid 02-alliance.png
+refresh_view "$CAM_ALLIANCE_X" "$CAM_ALLIANCE_Z"
+shot_valid 02-alliance-layer.png
 
-echo "== 画面 03：战争图层（C 与 D 两种战争色） =="
+echo "== 交战那一对：默认图层 / 战争图层 =="
+cli '/worldbox view maplayer kingdom'
+tp "$CAM_WAR_X" 420 "$CAM_WAR_Z" 0 90
+sleep 6
+refresh_view "$CAM_WAR_X" "$CAM_WAR_Z"
+shot_valid 03-war-kingdom.png
 cli '/worldbox view maplayer war'
-refresh_view
-shot_valid 03-war.png
+refresh_view "$CAM_WAR_X" "$CAM_WAR_Z"
+shot_valid 04-war-layer.png
 
 echo "== 诊断行留档（判据读这一行对账） =="
 log_lines '\[map-layer\]' > "$OUT/map-layer.log" || true

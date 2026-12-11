@@ -32,7 +32,7 @@ fi
 
 echo >>"$OUT"
 echo "== 输入检查 ==" | tee -a "$OUT"
-for file in 01-default.png 02-alliance.png 03-war.png; do
+for file in 01-alliance-kingdom.png 02-alliance-layer.png 03-war-kingdom.png 04-war-layer.png; do
     if [ ! -f "$SHOTS/$file" ]; then
         echo "【红】缺 $SHOTS/$file" | tee -a "$OUT"
         code=1
