@@ -69,6 +69,8 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 | `test/.../god/GodActionKindTest.java` | 协议值稳定 / 按钮 id 唯一 / 分类覆盖 |
 | `test/.../god/GodTargetTest.java` | 进攻选目标：最近别国城 / 排除自己与同国 / 平局确定 |
 | `test/.../client/ui/GodPanelLayoutTest.java` | 落位算术：快捷栏带 / 与聊天面板不相交 / 越界兜底 |
+| `god/GodRecents.java` | 3D 快捷栏的「最近用过 9 格」LRU + 按世界种子确定性初填（纯 Java） |
+| `test/.../god/GodRecentsTest.java` | 去重 / 挤旧 / 定长 9 / 同种子同一排 / 换种子会变 / 读档优先 / 清洗 |
 
 ### 改动
 
@@ -84,6 +86,13 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 | `gametest/GodDisasterGameTest.java` | 追加一条 `g509`：面板动作的服务端路径 + 非房主被拒 |
 | `resources/.../hud.css` | 末尾追加 `.wb-god*` 段（落点由 Java 每 tick 写内联 left/bottom，CSS 只留首帧兜底） |
 | `.github/workflows/visual.yml` | `lang` 输入默认 `en_us` → **`zh_cn`**（仍可 `-f lang=en_us`） |
+| `game/GameSavedData.java` | 新增 `godRecents` 段（段内 `godRecentsVersion=1`）：读档 / 初填 / 记一次使用；`clear()` 不清它 |
+| `god/GodActionService.java` | 动作执行成功后记一次快捷栏顺序（面板按钮与快捷栏格子共用这一个入口） |
+| `net/SimSnapshot.java` | v8→v9：末尾带 `godRecents`（≤ 9 条），v8 老包按空表补，signature 也掺它 |
+| `sim/SimSyncService.java` | 两处组包都 `.withGodRecents(ensureGodRecents(世界种子))` |
+| `client/ui/GodPanel.java` | 按视角段切画法（近景只画 9 格 / 俯瞰画完整面板）、`refreshHotbar`、`selectSlot`、`tap` 认 `god-slot-N` |
+| `client/ui/SandboxInputHandler.java` | 数字键 1~9 → `GodPanel.selectSlot`（沙盘 + 没开界面时吃掉这一下） |
+| `resources/.../god.html` | 新增 `#god-bar` 与 9 个 `#god-slot-N` 空壳 |
 | `assets/worldbox/lang/{zh_cn,en_us}.json` | 各加 18 个键（1 标题 + 4 分类 + 12 能力 + 1 回话模板） |
 
 ### 明说没做的事
@@ -192,6 +201,62 @@ G514c 就断这一行里**同时有「=地形」「=抬高」且没有「=Terrai
 输入只有 `server.overworld().getSeed()`（同一存档恒定）。**全程没有 `Math.random()` / `new Random()`**，
 也不落盘任何随机数 —— 同种子重放必然得到同一排（`GodRecentsTest` 有一条专门验「同种子两次完全一样」，
 另一条验「换种子会换一排」，证明种子真参与了）。
+
+### 五、3D 快捷栏的实测读数（visual run 48696223785，**success**，7 m 26 s）
+
+判据 **29 条全 PASS / 0 FAIL / 0 SKIP**（G509~G515 + G516~G520），原文见 artifact 的
+`god-panel-gate-assertions.txt`。
+
+近景段（D 段）读数：
+
+```
+视角段=NEAR
+快捷栏格=n=9 slots=9 ids=disaster.fire,order.expand,sculpt.flatten,view.god_off,sculpt.undo,sculpt.raise,view.god_on,settle,disaster.quake
+命中框（日志最后一组）：分类 tab 0 条、能力按钮 0 条、快捷栏格 9 个
+快捷栏命中框原文：god-hitbox god-slot-8 x=364.0 y=214.0 w=20.0 h=20.0 cx=374.0 cy=224.0
+数字键：先敲 2 → 选中格=2；再敲 1 → 选中格=1，日志「上帝面板快捷栏选中第 1 格：disaster.fire」
+左键点第 1 格 → god panel disaster.fire → ok=true 火放起来了：圆心(24,24) 半径6 → 点着 113 格（上限 2048，现有 113 格在烧）
+放火后 LRU 顺序：disaster.fire,sculpt.undo,view.god_off,settle,order.expand,order.attack,sculpt.raise,sculpt.lower,disaster.quake
+```
+
+**确定性初填的服务端原文**（同一个 run 的 readings，世界种子是真值不是 0）：
+
+```
+3D 快捷栏初填（世界种子 -567997140979985057）：n=9 slots=9 ids=order.expand,sculpt.flatten,view.god_off,sculpt.undo,sculpt.raise,view.god_on,settle,disaster.quake,disaster.plague
+god panel 快捷栏顺序更新：n=9 slots=9 ids=disaster.fire,order.expand,sculpt.flatten,view.god_off,sculpt.undo,sculpt.raise,view.god_on,settle,disaster.quake
+```
+
+第二行就是「新用挤旧」的实证：放火从第 5 格挪到第 1 格，末尾的 `disaster.plague` 被挤出去。
+（第一行与 `GodRecents.initialFill(同种子)` 的计算结果一致 —— 单测
+`初填：同一个种子两次完全一样` 与 `初填：换种子会换一排` 把这条钉死。）
+
+| 图 | 路径 | 这一张证明什么 |
+|---|---|---|
+| ④ 3D 快捷栏 | `docs/debug_shots/god-panel/god-panel-hotbar.png` | 近景段画的是**一条 9 格快捷栏**（不是完整面板）：格子里是中文能力名、第 1 格金色描边=选中（534810 B、`unique=12096 nonblack=1.0000`） |
+| ① 有权限 | `docs/debug_shots/god-panel/god-panel-allowed.png` | 有权限时面板在场（同帧读数 `来源=AUI 根rect=(190.0,181.0,184.0,57.0) 快捷栏=(123,218,182,22) LLM面板=(10,192,176,22) 相交=0 语言=zh_cn`；407269 B、`unique=1747`） |
+| ② 没权限 | `docs/debug_shots/god-panel/god-panel-denied.png` | `/deop` 之后同一机位整块消失（`来源=无 根rect=(无)`、`已拆下` 1 条、新命中框 0 条；425786 B、`unique=9767`） |
+| ③ 真放灾 | `docs/debug_shots/god-panel/god-panel-fire.png` | 点面板「灾害→放火」世界里真有火（回执 `ok=true … 点着 112 格`；78541 B、`unique=3518`） |
+
+**存档往返的实证**（两档 GameTest 内，见下节 g509 的第 ⑥ 段）。
+
+### 六、这一轮的编译 + 单测 + 两档 GameTest（run 48696192638，**success**，14 m 3 s）
+
+`build` **pass**（1 m 13 s）、`game-test` **pass**（12 m 44 s）；`GodRecentsTest` 9 条全 PASS
+（日志里逐条 `上帝快捷栏：最近用过 9 格 + 确定性初填 > … PASSED`）。
+
+两档读数都是 `All 117 required tests passed :)`：
+`GameTest sandbox.size=512`（`117 GAME TESTS COMPLETE IN 3.146 min`）、
+`GameTest sandbox.size=1024`（`7.908 min`）。
+
+g509 新增第 ⑥ 段的原文（两档一样）：
+
+```
+[g211] 快捷栏初填: n=9 slots=9 ids=sculpt.flatten,disaster.fire,sculpt.undo,view.god_off,order.expand,sculpt.lower,settle,disaster.plague,disaster.quake
+[g211] 快捷栏顺序: n=9 slots=9 ids=disaster.fire,sculpt.flatten,sculpt.undo,view.god_off,order.expand,sculpt.lower,settle,disaster.plague,disaster.quake
+[g211] 快捷栏存档往返: n=9 slots=9 ids=disaster.fire,sculpt.flatten,sculpt.undo,view.god_off,order.expand,sculpt.lower,settle,disaster.plague,disaster.quake
+```
+
+三行说明：初填只用种子决定；房主点「放火」后它排第一；**存档编解码往返顺序一字不差**（这就是「进存档」）。
 
 ## 交互与坐标（踩过的坑）
 
