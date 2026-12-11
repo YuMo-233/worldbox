@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
@@ -90,16 +91,11 @@ public final class ViewCommands {
                 // 否则「+N 能展开名单」这条在云端永远验不到。点 = 设备像素坐标。
                 .then(Commands.literal("probe")
                         .then(Commands.literal("x")
-                                .then(Commands.argument("x",
-                                                com.mojang.brigadier.arguments.IntegerArgumentType.integer())
-                                        .then(Commands.argument("y",
-                                                        com.mojang.brigadier.arguments.IntegerArgumentType
-                                                                .integer())
+                                .then(Commands.argument("x", IntegerArgumentType.integer())
+                                        .then(Commands.argument("y", IntegerArgumentType.integer())
                                                 .executes(context -> probe(context.getSource(),
-                                                        com.mojang.brigadier.arguments.IntegerArgumentType
-                                                                .getInteger(context, "x"),
-                                                        com.mojang.brigadier.arguments.IntegerArgumentType
-                                                                .getInteger(context, "y")))))
+                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                        IntegerArgumentType.getInteger(context, "y"))))))
                         .then(Commands.literal("off").executes(context -> probeOff(context.getSource()))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
