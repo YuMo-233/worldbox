@@ -72,6 +72,30 @@ class NameplateTextLayoutTest {
                 playerUuid, cells, alpha);
     }
 
+    /**
+     * 一块带装饰的牌（item 188 v5）：城主格按 capital / 军牌自动加在队首，
+     * 盟友格与附庸格<b>分两档</b>（附庸不进盟友块）。
+     */
+    private static Entry decoratedVassal(int kind, String name, int population, String target,
+            boolean capital, int color, String playerUuid,
+            java.util.List<NameplateLayout.AllyCell> allyCells,
+            java.util.List<NameplateLayout.AllyCell> vassalCells, float alpha) {
+        boolean leader = capital || kind == NameplateRenderer.KIND_ARMY;
+        java.util.List<NameplateLayout.AllyCell> cells = new java.util.ArrayList<>(allyCells.size() + 1);
+        if (leader) {
+            cells.add(NameplateLayout.AllyCell.leader(playerUuid, KINGDOM));
+        }
+        cells.addAll(allyCells);
+        FontMetrics metrics = new FontMetrics(name.length() * 9, digits(population) * 9, 0,
+                target.isEmpty() ? 0 : target.length() * 9);
+        int plateWidth = NameplateTextLayout.bannerWidth(metrics, kind, cells);
+        return new Entry(kind, name, population, target.isEmpty() ? 0 : 480, target, capital, color, plateWidth,
+                0.0, 0.0,
+                plateWidth * NameplateLayout.SCREEN_SCALE / 2,
+                NameplateTextLayout.PLATE_H * NameplateLayout.SCREEN_SCALE / 2,
+                playerUuid, cells, vassalCells, alpha);
+    }
+
     /** 把同盟成员凑成 n 个各不相同的假玩家盟友格（拼图只数个数，不查皮肤，随便填）。 */
     private static java.util.List<NameplateLayout.AllyCell> uuids(int n) {
         java.util.List<NameplateLayout.AllyCell> list = new java.util.ArrayList<>();
@@ -644,32 +668,87 @@ class NameplateTextLayoutTest {
         assertEquals(block.slot(0).size(), block.slot(1).size(), "AI 格与城主格等大");
     }
 
-    /** 附庸格：落地结果里带边条标记与王国色，跟普通盟友格能区分开。 */
+    /** 附庸档（v5）：单独一档、边长 2/3、挂在盟友块下方、左沿对齐城主格左沿，还带那条「└」连线。 */
     @Test
-    void vassalCellCarriesBarAndColor() {
+    void vassalTierLandsBelowAllyBlockAndSmaller() {
         int vassalColor = 0xFF4060FF;
-        Entry entry = decorated(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "",
+        Entry entry = decoratedVassal(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "",
+                java.util.List.of(NameplateLayout.AllyCell.ally(
+                        "00000000-0000-0000-0000-000000000001", 0xFF20C040)),
                 java.util.List.of(NameplateLayout.AllyCell.vassal(vassalColor)), 1.0F);
         Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
         assertNotNull(layout);
+
+        // 盟友块只有「城主格 + 1 个盟友格」= 2 格（附庸不进这一块）
         NameplateTextLayout.AllyBlockRects block = layout.allies();
-        assertEquals(2, block.slots().size(), "城主格 + 附庸格 = 2 格");
-        NameplateLayout.AllyCell spec = block.slot(1).cell();
+        assertEquals(2, block.slots().size(), "盟友块 = 城主格 + 1 盟友格，附庸不在里面");
+        assertEquals(1, block.rows(), "2 格 → 1 行");
+
+        NameplateTextLayout.VassalTierRects tier = layout.vassals();
+        assertTrue(tier.present(), "有附庸就要画附庸档");
+        assertEquals(1, tier.slots().size(), "1 个附庸");
+        assertEquals(0, tier.overflow(), "没溢出");
+
+        // ① 边长 = 盟友格的 2/3（±1 设备像素）
+        int allyCell = block.cellSize();
+        int wantVassal = Math.max(1, (int) Math.round(allyCell * 2 / 3.0));
+        assertTrue(Math.abs(tier.cellSize() - wantVassal) <= 1,
+                "附庸格边长 " + tier.cellSize() + " 应 ≈ 2/3 × 盟友格 " + allyCell + " = " + wantVassal);
+        assertTrue(tier.cellSize() < allyCell, "附庸格必须比盟友格小");
+
+        // ② 附庸档在盟友块下沿之下
+        int allyBottom = block.y() + block.height();
+        assertTrue(tier.y() > allyBottom,
+                "附庸档上沿 " + tier.y() + " 必须在盟友块下沿 " + allyBottom + " 之下");
+
+        // ③ 左沿对齐城主格左沿（±2 牌面像素）
+        NameplateTextLayout.SlotRect leaderCell = block.slot(0);
+        double u = entry.width() / (double) entry.plateWidthPixels();
+        double tol = Math.max(2.0, Math.round(2 * u));
+        assertTrue(Math.abs(tier.x() - leaderCell.x()) <= tol,
+                "附庸档左沿 " + tier.x() + " 要对齐城主格左沿 " + leaderCell.x() + "（±" + tol + " 设备像素）");
+
+        // ④ 连线「└」存在：一段竖 + 一段横，都是 1 个设备像素级别的细条
+        assertEquals(2, tier.link().size(), "连线是「└」：竖笔 + 横笔两段");
+        for (NameplateTextLayout.Box box : tier.link()) {
+            assertTrue(box.width() >= 1 && box.height() >= 1, "连线段要有实际像素");
+        }
+
+        NameplateLayout.AllyCell spec = tier.slot(0).cell();
         assertNotNull(spec);
         assertEquals(NameplateLayout.AllyCell.VASSAL, spec.kind(), "附庸是独立类型");
-        assertTrue(spec.vassalCell(), "附庸格带边条");
+        assertTrue(spec.vassalCell(), "这一格是附庸");
+        assertTrue(spec.crest(), "附庸格画纹章，不画皮肤头");
         assertEquals(vassalColor, spec.color());
-        assertTrue(spec.crest());
     }
 
-    /** 城主 + 1 玩家盟友 + 1 AI 盟友 + 1 附庸 = 4 格 → 2×2，四种格类型都在。 */
+    /** 附庸超过 3 个：末格是等大的「+N」角标格，不画纹章。 */
+    @Test
+    void vassalTierFoldsOverflowIntoBadge() {
+        java.util.List<NameplateLayout.AllyCell> vassals = new java.util.ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            vassals.add(NameplateLayout.AllyCell.vassal(0xFF4060FF + i));
+        }
+        Entry entry = decoratedVassal(NameplateRenderer.KIND_CITY, "青石城", 285, "", true, KINGDOM, "",
+                java.util.List.of(), vassals, 1.0F);
+        Layout layout = NameplateTextLayout.layout(entry, 2, fm("青石城", 285));
+        assertNotNull(layout);
+        NameplateTextLayout.VassalTierRects tier = layout.vassals();
+        assertEquals(NameplateLayout.VASSAL_TIER_MAX_CELLS + 1, tier.slots().size(),
+                "最多 3 格 + 1 个「+N」角标格");
+        assertEquals(2, tier.overflow(), "5 个附庸折掉 2 个");
+        assertTrue(tier.isBadge(tier.slots().size() - 1), "末格是角标格");
+        assertEquals(tier.cellSize(), tier.slot(tier.slots().size() - 1).size(), "角标格与附庸格等大");
+    }
+
+    /** 城主 + 3 个盟友 = 4 格 → 2×2，四种格类型都在（附庸另档，不占盟友块）。 */
     @Test
     void mixedCellsKeepFourfoldSymmetry() {
         java.util.List<NameplateLayout.AllyCell> cells = java.util.List.of(
                 NameplateLayout.AllyCell.leader("00000000-0000-0000-0000-000000000009", 0),
                 NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000001", 0),
                 NameplateLayout.AllyCell.ally("", 0xFF20C040),
-                NameplateLayout.AllyCell.vassal(0xFF4060FF));
+                NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000003", 0));
         Entry entry = new Entry(NameplateRenderer.KIND_CITY, "青石城", 285, 0, "", true, KINGDOM,
                 NameplateTextLayout.bannerWidth(new FontMetrics("青石城".length() * 9, 27, 0, 0),
                         NameplateRenderer.KIND_CITY, cells),
@@ -684,5 +763,6 @@ class NameplateTextLayoutTest {
         for (int i = 0; i < block.slots().size(); i++) {
             assertNotNull(block.slot(i).cell(), "每格都带着自己的类型");
         }
+        assertFalse(layout.vassals().present(), "没有附庸就不画附庸档");
     }
 }

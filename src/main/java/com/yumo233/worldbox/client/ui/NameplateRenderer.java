@@ -199,6 +199,15 @@ public final class NameplateRenderer {
     private static String lastAllyCellKinds = "";
     /** 诊断用：本帧每块牌自己的王国色，形如 {@code #0=ff00ff00 #1=ffff0000}（判据用它给格色做provenance）。 */
     private static String lastPolityColors = "";
+    /**
+     * 诊断用：本帧每块牌**附庸档**的几何读数（牌面像素），形如 {@code #1=1,0,12,4,22}。
+     * 五个数 = 真画的附庸格数、折成「+N」的成员数、格边长、档左沿 x、档上沿 y。
+     */
+    private static String lastVassalTiers = "";
+    /** 诊断用：本帧每块牌**附庸档逐格**的设备像素矩形，形如 {@code #1=700,522,15|715,522,15}。 */
+    private static String lastVassalSlots = "";
+    /** 诊断用：本帧每块牌**附庸格的颜色**，形如 {@code #1=ff4060ff|ff4060ff}（「+N」角标记 {@code -}）。 */
+    private static String lastVassalColors = "";
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -234,13 +243,15 @@ public final class NameplateRenderer {
      *                  （{@link NameplateTextLayout#bannerWidth}，{@code collect} 里算）
      * @param playerUuid 这块牌所属王国的玩家 UUID（{@code polity.playerUuid}）；空串表示没主，
      *                   城主格画该王国的王国色纹章（不是默认皮 Steve）
-     * @param allyCells  块里每格画什么（城主格 / 玩家盟友格 / AI 纹章格 / 附庸纹章格），
-     *                   第 0 位是城主格；空列表表示不画块
+     * @param allyCells  盟友块里每格画什么（城主格 / 玩家盟友格 / AI 纹章格），
+     *                   第 0 位是城主格；空列表表示不画块（v5：附庸不进这一块）
+     * @param vassalCells 附庸档里的每格（附庸纹章格），单行、挂在盟友块下方；空列表表示不画档
      */
     private record Plate(int kind, int id, int polityId, String name, int plateWidth,
             int population, int troops, String targetName, boolean capital, boolean selected,
             double x, double y, double z, String playerUuid,
-            List<NameplateLayout.AllyCell> allyCells) {}
+            List<NameplateLayout.AllyCell> allyCells,
+            List<NameplateLayout.AllyCell> vassalCells) {}
 
     /**
      * @param alpha 这块牌本帧的整牌透明度（淡出）：世界层乘进每个顶点色的 alpha，
@@ -295,7 +306,8 @@ public final class NameplateRenderer {
                 "worldbox 名牌诊断: 模式 {}，相机 {}/{}/{} 俯仰{}° 偏航{}° 正交权重{} GUI×{} 可读门槛{}×{}设备像素，"
                         + "牌子 {} 块 → 候选 {} 块 → 本帧画 {} 块（距离剔除 {} 块）重叠避让：移动 {} 块，丢弃 {} 块"
                         + "{}；淡化 近{}格 远{}格 最低{}，本帧最虚 {}，本帧最近 {}格 最远 {}格，首都牌面 {}，盟友格 {}，"
-                        + "盟友块 {}，盟友格位 {}，锚点头像 {}，王冠角标 {}，盟友格样 {}，王国色 {}",
+                        + "盟友块 {}，盟友格位 {}，锚点头像 {}，王冠角标 {}，盟友格样 {}，王国色 {}，"
+                        + "附庸档 {}，附庸格位 {}，附庸格样 {}",
                 mode, Math.round(lastCameraX), Math.round(lastCameraY), Math.round(lastCameraZ),
                 Math.round(lastPitchDegrees), Math.round(lastYawDegrees), String.format("%.2f", lastOrthoWeight),
                 Math.round(lastGuiScale),
@@ -315,7 +327,10 @@ public final class NameplateRenderer {
                 lastDrawn > 0 ? lastAllyAnchors : "无",
                 lastDrawn > 0 ? lastCrowns : "无",
                 lastDrawn > 0 ? lastAllyCellKinds : "无",
-                lastDrawn > 0 ? lastPolityColors : "无");
+                lastDrawn > 0 ? lastPolityColors : "无",
+                lastDrawn > 0 ? lastVassalTiers : "无",
+                lastDrawn > 0 ? lastVassalSlots : "无",
+                lastDrawn > 0 ? lastVassalColors : "无");
     }
 
     /**
@@ -439,6 +454,130 @@ public final class NameplateRenderer {
 
     private static void reason(String text) {
         lastReason = text;
+    }
+
+    /**
+     * 诊断用：本帧每块牌**附庸档**的几何读数（牌面像素），形如 {@code #1=1,0,12,4,22}（没有就 {@code 无}）。
+     *
+     * <p>五个数依次是 <b>真画的附庸格数、折成「+N」的成员数、格边长、档左沿 x、档上沿 y</b>；
+     * 左沿相对牌面左边缘、上沿相对牌面上边缘（都按牌面像素）。判据拿它跟自己按
+     * {@link NameplateLayout#vassalCellSize} / {@link NameplateLayout#vassalTierTop} 反算的结果对账，
+     * 并跟盟友块的读数比出「附庸格 = 盟友格的 2/3」「附庸档在盟友块下沿之下」。</p>
+     */
+    private static String vassalTierSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            java.util.List<NameplateLayout.AllyCell> vassals = entry.vassalCells();
+            if (vassals.isEmpty()) {
+                continue;
+            }
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyCells());
+            NameplateLayout.VassalTier tier = NameplateLayout.vassalTier(block.cellSize(), vassals.size());
+            if (!tier.present()) {
+                continue;
+            }
+            float leaderLeft = block.present() && block.leaderSlot() >= 0
+                    ? NameplateTextLayout.blockStart(entry.kind(), leader) + block.slotX(block.leaderSlot())
+                    : NameplateTextLayout.blockStart(entry.kind(), leader);
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=').append(tier.cells()).append(',').append(tier.overflow())
+                    .append(',').append(tier.cellSize()).append(',')
+                    .append(Math.round(leaderLeft)).append(',')
+                    .append(Math.round(NameplateLayout.vassalTierTop(block.blockHeight())));
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧每块牌**附庸档逐格**的设备像素矩形，形如 {@code #1=700,522,15|715,522,15}。
+     *
+     * <p>几何与 {@link #drawVassalTier} 同源（牌面像素 → 设备像素用 {@code u}），
+     * 末格在溢出时是「+N」角标格。判据按这些矩形量的就是画上去的那几格：
+     * 「附庸格边长 = 盟友格的 2/3（±1 设备像素）」「附庸档 y 起点在盟友块下沿之下」都靠它。</p>
+     */
+    private static String vassalSlotSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            java.util.List<NameplateLayout.AllyCell> vassals = entry.vassalCells();
+            if (vassals.isEmpty()) {
+                continue;
+            }
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyCells());
+            NameplateLayout.VassalTier tier = NameplateLayout.vassalTier(block.cellSize(), vassals.size());
+            if (!tier.present()) {
+                continue;
+            }
+            double u = entry.width() / (double) entry.plateWidthPixels();
+            float leaderLeft = block.present() && block.leaderSlot() >= 0
+                    ? NameplateTextLayout.blockStart(entry.kind(), leader) + block.slotX(block.leaderSlot())
+                    : NameplateTextLayout.blockStart(entry.kind(), leader);
+            double leftDev = entry.left() + NameplateTextLayout.px(leaderLeft, u);
+            double topDev = entry.top()
+                    + NameplateTextLayout.px(NameplateLayout.vassalTierTop(block.blockHeight()), u);
+            double cellDev = Math.max(1, NameplateTextLayout.px(tier.cellSize(), u));
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=');
+            for (int slot = 0; slot < tier.slots(); slot++) {
+                if (slot > 0) {
+                    sb.append('|');
+                }
+                sb.append(Math.round(leftDev + NameplateTextLayout.px(tier.slotX(slot), u))).append(',')
+                        .append(Math.round(topDev)).append(',')
+                        .append(Math.round(cellDev));
+            }
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
+    }
+
+    /**
+     * 诊断用：本帧每块牌**附庸档里每格的颜色**（{@code 附庸格样}），形如
+     * {@code #1=ff4060ff|ff4060ff}；「+N」角标格记 {@code -}（它没有王国色）。
+     *
+     * <p>判据拿它证明「附庸格画的是该政体自己的王国色纹章」：每一格都必须非 0、且
+     * <b>不等于本牌自己的王国色</b>（附庸是另一个政体），末位角标格除外。</p>
+     */
+    private static String vassalColorSummary(List<NameplateTextLayout.Entry> overlay) {
+        StringBuilder sb = new StringBuilder();
+        int shown = Math.min(MAX_RECT_SUMMARY, overlay.size());
+        for (int i = 0; i < shown; i++) {
+            NameplateTextLayout.Entry entry = overlay.get(i);
+            java.util.List<NameplateLayout.AllyCell> vassals = entry.vassalCells();
+            if (vassals.isEmpty()) {
+                continue;
+            }
+            boolean leader = entry.capital() || entry.kind() == KIND_ARMY;
+            NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(entry.allyCells());
+            NameplateLayout.VassalTier tier = NameplateLayout.vassalTier(block.cellSize(), vassals.size());
+            if (!tier.present()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append('#').append(i).append('=');
+            for (int slot = 0; slot < tier.slots(); slot++) {
+                if (slot > 0) {
+                    sb.append('|');
+                }
+                int index = tier.vassalIndexOf(slot);
+                if (index < 0 || index >= vassals.size()) {
+                    sb.append('-');
+                } else {
+                    sb.append(String.format("%08x", vassals.get(index).color()));
+                }
+            }
+        }
+        return sb.length() == 0 ? "无" : sb.toString();
     }
 
     /**
@@ -844,7 +983,7 @@ public final class NameplateRenderer {
                         box.centerX() - box.width() / 2.0,
                         box.centerY() + screenOffsetY - box.height() / 2.0,
                         box.width(), box.height(),
-                        plate.playerUuid(), plate.allyCells(), alpha));
+                        plate.playerUuid(), plate.allyCells(), plate.vassalCells(), alpha));
             }
         }
         lastDrawn = jobs.size();
@@ -857,6 +996,9 @@ public final class NameplateRenderer {
         lastCrowns = crownSummary(overlay);
         lastAllyCellKinds = allyCellSummary(overlay);
         lastPolityColors = polityColorSummary(overlay);
+        lastVassalTiers = vassalTierSummary(overlay);
+        lastVassalSlots = vassalSlotSummary(overlay);
+        lastVassalColors = vassalColorSummary(overlay);
         NameplateOverlay.publish(overlay);
         if (jobs.isEmpty()) {
             return;
@@ -989,13 +1131,17 @@ public final class NameplateRenderer {
             discFill(quads, matrix, crestX, 0F, CREST_RADIUS, accent, CREST_SLICES);
         }
 
-        // 头像积木块：纹章格（AI 盟友 / 附庸）的底色 + 外框 + 附庸边条都跟牌身同一个 solid 批次画，
+        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(plate.allyCells());
+
+        // 头像积木块：纹章格（AI 盟友）的底色 + 外框都跟牌身同一个 solid 批次画，
         // 皮肤格（城主 / 玩家盟友）由 drawAvatars 贴（走贴图渲染类型，单独一批）。
         drawCrestCells(quads, matrix, plate, alpha);
 
-        // 「+N」角标格：块里挂不下的成员。块常常凸出飘带，角标格底由这里铺深色格
+        // 附庸档（v5）：单独一档挂在盟友块下方，格边长缩到 2/3，外加那条「└」连线。
+        // 同一批次纯色四边形，跟牌身一起淡出。
+        drawVassalTier(quads, matrix, plate, block, alpha);
+        // 「+N」角标格：盟友块里挂不下的成员。块常常凸出飘带，角标格底由这里铺深色格
         // （白字由 GUI 层画上去），不然白字压在草地上读不出来。
-        NameplateLayout.AllyBlock block = NameplateLayout.allyBlock(plate.allyCells());
         if (block.overflow() > 0) {
             int slot = block.slots() - 1;
             float badgeX = -hw + NameplateTextLayout.blockStart(plate.kind(), NameplateTextLayout.ledByLeader(plate.allyCells()))
@@ -1047,14 +1193,72 @@ public final class NameplateRenderer {
                     NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
             quad(quads, matrix, x0 + cell - frame, y0, x0 + cell, y0 + cell,
                     NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
-            // 附庸边条：贴格子左沿的一条白条（判据在像素上量边条 vs 邻边的色差）
-            if (spec.vassalCell()) {
-                float bar = Math.min(NameplateLayout.VASSAL_BAR_PIXELS, cell / 2F);
-                if (bar > 0.0F) {
-                    quad(quads, matrix, x0, y0, x0 + bar, y0 + cell,
-                            NameplateLayout.scaleAlpha(NameplateLayout.VASSAL_BAR_COLOR, alpha));
-                }
+        }
+    }
+
+    /**
+     * 附庸档（Item 188 v5）：单独一档，挂在盟友块下方、边长缩到盟友格的 2/3、左沿对齐城主格左沿。
+     *
+     * <p>格内只铺<b>该政体的王国色纹章</b>底色 + 一圈深色外框（纹章图案由 GUI 层叠上去），
+     * 不画皮肤头、不画王冠。溢出时末格是「+N」角标格，铺深色底（白字由 GUI 层画），
+     * 底色不压草地才读得出字。两档之间那条「└」直角短线也在这里画（牌底近黑）。</p>
+     */
+    private static void drawVassalTier(VertexConsumer quads, Matrix4f matrix, Plate plate,
+            NameplateLayout.AllyBlock block, float alpha) {
+        java.util.List<NameplateLayout.AllyCell> cells = plate.vassalCells();
+        NameplateLayout.VassalTier tier = NameplateLayout.vassalTier(block.cellSize(), cells.size());
+        if (!tier.present()) {
+            return;
+        }
+        float hw = plate.plateWidth() / 2F;
+        float leaderLeft = block.present() && block.leaderSlot() >= 0
+                ? NameplateTextLayout.blockStart(plate.kind(), NameplateTextLayout.ledByLeader(plate.allyCells()))
+                        + block.slotX(block.leaderSlot())
+                : NameplateTextLayout.blockStart(plate.kind(),
+                        NameplateTextLayout.ledByLeader(plate.allyCells()));
+        float tierLeft = -hw + leaderLeft;
+        float tierTop = -PLATE_H / 2F + NameplateLayout.vassalTierTop(block.blockHeight());
+        float cell = tier.cellSize();
+        float frame = Math.max(0.5F, cell / 14F);
+        for (int slot = 0; slot < tier.slots(); slot++) {
+            float x0 = tierLeft + tier.slotX(slot);
+            if (tier.isBadge(slot)) {
+                // 「+N」角标格：深色底，白字由 GUI 层写
+                quad(quads, matrix, x0, tierTop, x0 + cell, tierTop + cell,
+                        NameplateLayout.scaleAlpha(RIM_DARK, alpha));
+                continue;
             }
+            int vassalIndex = tier.vassalIndexOf(slot);
+            NameplateLayout.AllyCell spec = vassalIndex >= 0 && vassalIndex < cells.size()
+                    ? cells.get(vassalIndex)
+                    : null;
+            if (spec == null) {
+                continue;
+            }
+            quad(quads, matrix, x0, tierTop, x0 + cell, tierTop + cell,
+                    NameplateLayout.scaleAlpha(spec.color(), alpha));
+            quad(quads, matrix, x0, tierTop, x0 + cell, tierTop + frame,
+                    NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
+            quad(quads, matrix, x0, tierTop + cell - frame, x0 + cell, tierTop + cell,
+                    NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
+            quad(quads, matrix, x0, tierTop, x0 + frame, tierTop + cell,
+                    NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
+            quad(quads, matrix, x0 + cell - frame, tierTop, x0 + cell, tierTop + cell,
+                    NameplateLayout.scaleAlpha(CREST_RING_ARGB, alpha));
+        }
+        // 连线「└」：城主格下沿 → 附庸档上沿的一条 1 像素直角短线（牌底近黑）。
+        // 没有这条线，读者会以为附庸是「另一组小盟友」；加了才读成「从属」。
+        // 没有城主格的牌（普通城）没有「从城主格下来」这件事，就不画连线。
+        if (block.present() && block.leaderSlot() >= 0) {
+            float allyBottom = block.blockHeight() / 2F;
+            float link = NameplateLayout.VASSAL_LINK_PIXELS;
+            float run = NameplateLayout.VASSAL_LINK_RUN_PIXELS;
+            // 竖笔：从盟友块下沿落到附庸档上沿
+            quad(quads, matrix, tierLeft, allyBottom, tierLeft + link, tierTop,
+                    NameplateLayout.scaleAlpha(RIM_DARK, alpha));
+            // 横笔：附庸档上沿前一行向右拐进档左沿
+            quad(quads, matrix, tierLeft, tierTop - link, tierLeft + run, tierTop,
+                    NameplateLayout.scaleAlpha(RIM_DARK, alpha));
         }
     }
 
@@ -1256,11 +1460,12 @@ public final class NameplateRenderer {
             NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
                     font.width(city.name()), font.width(Integer.toString(city.population())), 0, 0);
             java.util.List<NameplateLayout.AllyCell> cityCells = allyCells(polities, polity, capital);
+            java.util.List<NameplateLayout.AllyCell> cityVassals = vassalCells(polities, polity);
             plates.add(new Plate(KIND_CITY, city.id(), city.polityId(), city.name(),
                     NameplateTextLayout.bannerWidth(metrics, KIND_CITY, cityCells),
                     city.population(), city.troops(), null,
                     capital, selected, city.x() + 0.5, y, city.z() + 0.5,
-                    ownerUuid(polity), cityCells));
+                    ownerUuid(polity), cityCells, cityVassals));
         }
         if (snapshot.armiesOn()) {
             for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
@@ -1275,10 +1480,11 @@ public final class NameplateRenderer {
                         target == null || target.isBlank() ? 0 : font.width(target));
                 SimSnapshot.PolityInfo polity = polities.get(army.polityId());
                 java.util.List<NameplateLayout.AllyCell> armyCells = allyCells(polities, polity, true);
+                java.util.List<NameplateLayout.AllyCell> armyVassals = vassalCells(polities, polity);
                 plates.add(new Plate(KIND_ARMY, army.id(), army.polityId(), name,
                         NameplateTextLayout.bannerWidth(metrics, KIND_ARMY, armyCells),
                         army.strength(), army.strength(), target, false, selected, x, y, z,
-                        ownerUuid(polity), armyCells));
+                        ownerUuid(polity), armyCells, armyVassals));
             }
         }
         return plates;
@@ -1290,15 +1496,16 @@ public final class NameplateRenderer {
     }
 
     /**
-     * 块里每格画什么：城主格（只有首都 / 军牌有）+ 盟友格 + 附庸格。
+     * 盟友块里每格画什么：城主格（只有首都 / 军牌有）+ 盟友格。
      *
      * <p>{@code polity.allyPolityIds()} 来自 {@code SimSnapshot.alliesOf}，只收
-     * {@code stance == ALLIANCE}，<b>天然不含附庸</b>（{@code Stance.VASSAL} 是另一个值），
-     * 所以附庸要另按 {@code vassalOf} 反查一遍，排在盟友格后面（块尾）。</p>
+     * {@code stance == ALLIANCE}，<b>天然不含附庸</b>（{@code Stance.VASSAL} 是另一个值）。
+     * v5 起附庸<b>不进这一块</b>，由 {@link #vassalCells} 单独成档（见 {@link NameplateLayout#vassalTier}）：
+     * 联盟是平级关系，画成一样大才读得出「同类」；附庸是下级，靠「缩小 + 下移 + 连线」表地位。</p>
      *
      * <p>主人 2026-12-11 拍板：<b>不再按 {@code playerUuid} 过滤</b>——盟友王国没主（AI 王国）
-     * 就画它自己的<b>王国色纹章格</b>，而不是跳过（旧口径会画出默认皮 Steve，看着像某个玩家）；
-     * <b>附庸</b>画纹章格 + 一条白边条，与普通盟友格区分。城主格同理：这国没主就画纹章。</p>
+     * 就画它自己的<b>王国色纹章格</b>，而不是跳过（旧口径会画出默认皮 Steve，看着像某个玩家）。
+     * 城主格同理：这国没主就画纹章。</p>
      *
      * @param leader 这块牌画不画城主格（首都 / 军牌 = true，普通城 = false）
      */
@@ -1319,6 +1526,21 @@ public final class NameplateRenderer {
             int color = ally == null ? 0 : ally.colorArgb();
             cells.add(NameplateLayout.AllyCell.ally(ownerUuid(ally), color));
         }
+        return List.copyOf(cells);
+    }
+
+    /**
+     * 附庸档里每格画什么：{@code self} 的附庸们（按 id 升序），一律画该政体的王国色纹章。
+     *
+     * <p>附庸国是<b>下级政体</b>，格内不画皮肤头、不画王冠；档内的缩放、下移、连线由
+     * {@link NameplateLayout#vassalTier} 与 {@link #drawVassalTier} 负责。</p>
+     */
+    private static List<NameplateLayout.AllyCell> vassalCells(Map<Integer, SimSnapshot.PolityInfo> polities,
+            SimSnapshot.PolityInfo self) {
+        if (self == null) {
+            return List.of();
+        }
+        List<NameplateLayout.AllyCell> cells = new ArrayList<>();
         for (SimSnapshot.PolityInfo vassal : vassalsOf(polities, self.id())) {
             cells.add(NameplateLayout.AllyCell.vassal(vassal.colorArgb()));
         }

@@ -78,10 +78,11 @@ public final class NameplateLayout {
     /** 军牌文字左边沿（牌面像素）：军旗（24..36）之后空 2 像素。 */
     public static final int ARMY_TEXT_START_PIXELS = ARMY_FLAG_X_PIXELS + ARMY_FLAG_PIXELS + 2;
 
-    // ---- 头像积木块（Item 188 v4：城主格 + 盟友格 + 附庸格拼成一整块，所有格等大）----
+    // ---- 头像积木块（Item 188 v5：城主格 + 盟友格拼成一整块，附庸另起一档见文件后部）----
     //
     // 口径（主人 2026-12-11 看图后亲口改的，别再改回去）：
-    //   · 一整块 = 城主格 + 盟友格 + 附庸格，**所有格等大、紧贴无缝、只留外轮廓**；
+    //   · 一整块 = 城主格 + 盟友格，**所有格等大、紧贴无缝、只留外轮廓**；
+    //     附庸**不进这一块**（v4 曾把它当第 5 格混进来，v5 作废：地位不同、画法就要不同）；
     //   · 城主是第一格（底行最左），王冠角标贴城主格右上角，跟着城主的格走；
     //   · 块**原地**取代这块牌原来那张头像（4..22），文字起点 = 块右沿 + 空档；
     //     所以盟友数为 0 时就是一格 18 的城主头，跟 v3 之前逐像素一致，左端深色圆环也不动；
@@ -129,7 +130,7 @@ public final class NameplateLayout {
             return new AllyCell(hasPlayer ? PLAYER : AI, hasPlayer ? uuid : "", hasPlayer ? 0 : color, false);
         }
 
-        /** 附庸格：王国色纹章 + 边条（附庸国没有皮肤也照样是附庸格）。 */
+        /** 附庸格：画王国色纹章（不画皮肤头）。v5 起附庸不画边条，靠「单独一档 + 缩小 + 连线」表地位。 */
         public static AllyCell vassal(int color) {
             return new AllyCell(VASSAL, "", color, false);
         }
@@ -139,7 +140,7 @@ public final class NameplateLayout {
             return kind == AI || kind == VASSAL;
         }
 
-        /** 这一格是附庸（要画边条）。 */
+        /** 这一格是附庸。 */
         public boolean vassalCell() {
             return kind == VASSAL;
         }
@@ -157,16 +158,127 @@ public final class NameplateLayout {
     /** 块右沿到文字左边沿的空档（牌面像素）。 */
     public static final int ALLY_BLOCK_TEXT_GAP = 4;
 
-    /**
-     * 附庸格那条边条的宽度（牌面像素）：贴在格子左沿，跟格内的王国色明显不同。
-     * 取 4 是因为格边长基准 18 时它占 2/9，缩到 12 时也不会糊在一起。
-     */
-    public static final int VASSAL_BAR_PIXELS = 4;
+    // ---- 附庸档（Item 188 v5：附庸不进盟友块，单独一档挂在下面）----
+    //
+    // 口径（主人 2026-12-11 亲口改的：「附庸或殖民地别用联盟一样的方式表现，联盟看上去应该是
+    // 同等地位的，但附庸压根不是同等地位」）。地位差用「大小 + 位置 + 连线」三件事画：
+    //   · 盟友（平级）= 城主格 + 盟友格，等大、同一块、居中分行 —— 保持 v4 不动；
+    //   · 附庸（下级）= **单独一档**，边长缩到盟友格的 2/3，挂在盟友块**下方**，
+    //     **左沿对齐城主格左沿**，格内只画该政体的王国色纹章（不画王冠、不画皮肤头）；
+    //   · 两档之间画一条 1 像素的「└」直角短线（牌底近黑），没有这条线就读成「另一组小盟友」；
+    //   · 附庸档最多 3 格，多的折成一个和附庸格等大的「+N」角标接在档尾。
 
-    /** 附庸边条的颜色（ARGB）：近白，压在王国色上任何颜色都读得出来。 */
-    public static final int VASSAL_BAR_COLOR = 0xFFF2F2F2;
+    /** 附庸档最多画几格；再多就把剩下的折成一个等大的「+N」角标接在档尾。 */
+    public static final int VASSAL_TIER_MAX_CELLS = 3;
+
+    /** 附庸格边长 = {@code max(6, round(盟友格边长 × 2 / 3))} 的比值（分子 / 分母）。 */
+    public static final int VASSAL_CELL_RATIO_NUMERATOR = 2;
+    public static final int VASSAL_CELL_RATIO_DENOMINATOR = 3;
+
+    /** 附庸格边长下限（牌面像素）：再缩就画不出可辨认的纹章了。 */
+    public static final int VASSAL_CELL_MIN_PIXELS = 6;
+
+    /** 盟友块下沿 ↔ 附庸档上沿之间的空档（牌面像素）：够画那条 1 像素的「└」短线。 */
+    public static final int VASSAL_TIER_GAP_PIXELS = 3;
+
+    /** 连线粗细（牌面像素）：1 像素的直角短线。 */
+    public static final int VASSAL_LINK_PIXELS = 1;
+
+    /** 连线「└」那一横有多长（牌面像素）：从竖笔拐进附庸档左沿，够读成折角就行。 */
+    public static final int VASSAL_LINK_RUN_PIXELS = 2;
 
     private NameplateLayout() {}
+
+    /**
+     * 附庸档的几何（全部牌面像素，单行、左对齐、从左往右排）。
+     *
+     * <p>它是<b>单独一档</b>，不是盟友块里的一行：宽度 = 格数 × 格边长，左沿由调用方对齐到城主格左沿，
+     * 上沿 = 盟友块下沿 + {@link #VASSAL_TIER_GAP_PIXELS}。格内是纹章（不画王冠），
+     * 超过 {@link #VASSAL_TIER_MAX_CELLS} 的成员折成末格「+N」——那个角标<b>和附庸格等大</b>。</p>
+     *
+     * @param cellSize 附庸格边长（{@link #vassalCellSize}）
+     * @param cells    真画出来的附庸格数（≤ {@link #VASSAL_TIER_MAX_CELLS}）
+     * @param overflow 没画出来、折成「+N」的成员数（0 = 没溢出）
+     */
+    public record VassalTier(int cellSize, int cells, int overflow) {
+
+        /** 不画附庸档。 */
+        public static final VassalTier EMPTY = new VassalTier(0, 0, 0);
+
+        /** 档里一共几个格（附庸格 + 有没有「+N」角标格）。 */
+        public int slots() {
+            return cells + (overflow > 0 ? 1 : 0);
+        }
+
+        public boolean present() {
+            return slots() > 0;
+        }
+
+        /** 档宽（牌面像素）：单行等大紧贴，所以 = 格数 × 格边长。 */
+        public int width() {
+            return slots() * cellSize;
+        }
+
+        /** 档高（牌面像素）：单行，等于格边长。 */
+        public int height() {
+            return present() ? cellSize : 0;
+        }
+
+        /** 第 {@code slot} 格的档内左上角 x（从左往右排，档内坐标）。 */
+        public int slotX(int slot) {
+            return slot * cellSize;
+        }
+
+        /** 第 {@code slot} 格是不是「+N」角标格（末格 + 有溢出）。 */
+        public boolean isBadge(int slot) {
+            return overflow > 0 && slot == slots() - 1;
+        }
+
+        /** 第 {@code slot} 格对应第几个附庸（角标格返回 −1）。 */
+        public int vassalIndexOf(int slot) {
+            return isBadge(slot) || slot >= cells ? -1 : slot;
+        }
+    }
+
+    /**
+     * 附庸格边长（牌面像素）：{@code max(VASSAL_CELL_MIN_PIXELS, round(allyCell × 2 / 3))}。
+     *
+     * <p>算例：盟友格 18 → 附庸 12；盟友格缩到 12（格数多）→ 附庸 8；盟友格 9 → 6（撞下限）。</p>
+     */
+    public static int vassalCellSize(int allyCellSize) {
+        int base = Math.max(1, allyCellSize);
+        int scaled = (int) Math.round(
+                base * VASSAL_CELL_RATIO_NUMERATOR / (double) VASSAL_CELL_RATIO_DENOMINATOR);
+        return Math.max(VASSAL_CELL_MIN_PIXELS, scaled);
+    }
+
+    /**
+     * 附庸个数 → 附庸档几何（纯函数，{@link VassalTier#EMPTY} 表示不画档）。
+     *
+     * @param allyCellSize 盟友块那一档的格边长（牌面像素，{@link AllyBlock#cellSize()}）
+     * @param vassalCount  这块牌要画的附庸数（0 → 不画档）
+     */
+    public static VassalTier vassalTier(int allyCellSize, int vassalCount) {
+        int count = Math.max(0, vassalCount);
+        if (count <= 0) {
+            return VassalTier.EMPTY;
+        }
+        int drawn = Math.min(count, VASSAL_TIER_MAX_CELLS);
+        return new VassalTier(vassalCellSize(allyCellSize), drawn, count - drawn);
+    }
+
+    /**
+     * 附庸档上沿在牌面里的 y（牌面像素，原点 = 飘带左上角，y 朝下）。
+     *
+     * <p>盟友块竖直居中于飘带中轴，所以它的下沿在 {@code (PLATE_H + blockHeight) / 2}；
+     * 附庸档上沿 = 那个数 + {@link #VASSAL_TIER_GAP_PIXELS}。1 行的盟友块（高 18）时附庸档
+     * 上沿 = 19 + 3 = 22 > 牌高 20 ⇒ 必然凸出飘带，这是设计口径。</p>
+     *
+     * @param blockHeight 盟友块的高（牌面像素，{@link AllyBlock#blockHeight()}；没有块时传 0）
+     */
+    public static float vassalTierTop(int blockHeight) {
+        return (PLATE_HEIGHT_PIXELS + Math.max(0, blockHeight)) / 2F + VASSAL_TIER_GAP_PIXELS;
+    }
 
     /**
      * 头像积木块的几何（全部牌面像素）。{@code m} 个格（城主格 + 盟友格 + 「+N」角标格）→ 一张居中分行的等大拼图。

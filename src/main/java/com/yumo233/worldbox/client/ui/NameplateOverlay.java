@@ -22,6 +22,7 @@ import com.yumo233.worldbox.client.ui.NameplateTextLayout.Entry;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.FontMetrics;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Layout;
 import com.yumo233.worldbox.client.ui.NameplateTextLayout.Rect;
+import com.yumo233.worldbox.client.ui.NameplateTextLayout.VassalTierRects;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -185,8 +186,8 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
 
         AllyBlockRects allies = layout.allies();
         if (allies.present()) {
-            // 纹章格（AI 盟友 / 附庸 / 没主的城主）：底色与边条由世界层（NameplateRenderer#drawCrestCells）
-            // 铺，这里把纹章图案叠在格心。图案跟着格子一起缩，留 2 个设备像素余量免得压到外框上。
+            // 纹章格（AI 盟友 / 没主的城主）：底色由世界层（NameplateRenderer#drawCrestCells）铺，
+            // 这里把纹章图案叠在格心。图案跟着格子一起缩，留 2 个设备像素余量免得压到外框上。
             for (int slot = 0; slot < allies.slots().size(); slot++) {
                 if (allies.isBadge(slot)) {
                     continue;
@@ -195,32 +196,64 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
                 if (rect.cell() == null || !rect.cell().crest()) {
                     continue;
                 }
-                int icon = Math.max(2, rect.size() - 2);
-                blitIcon(graphics, ICON_CITY, rect.x() + (rect.size() - icon) / 2,
-                        rect.y() + (rect.size() - icon) / 2, icon, guiScale);
+                blitCrest(graphics, rect, guiScale);
             }
         }
         if (allies.present() && allies.overflow() > 0) {
             // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
-            // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心——白字 + 原版投影，
-            // 块又凸出飘带、底色可能是草地或地形，白字最稳。
-            NameplateTextLayout.SlotRect badgeSlot = allies.badge();
-            Rect badge = new Rect(badgeSlot.x(), badgeSlot.y(), badgeSlot.size());
-            String text = "+" + allies.overflow();
-            int devPerFont = layout.rowDevicePerFontPixel();
-            int textWidth = font.width(text) * devPerFont;
-            int textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
-            // 角标格只有一格宽（n>5 时 12 牌面像素），字数多了会顶出格子：收字号（仍是整数个设备像素）
-            if (textWidth > badge.size() - 2 && font.width(text) > 0) {
-                devPerFont = Math.max(1, (badge.size() - 2) / font.width(text));
-                textWidth = font.width(text) * devPerFont;
-                textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
-            }
-            drawText(graphics, font, text,
-                    badge.x() + (badge.size() - textWidth) / 2,
-                    badge.y() + (badge.size() - textHeight) / 2,
-                    NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha), devPerFont, guiScale);
+            // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心。
+            drawBadge(graphics, font, layout, new Rect(allies.badge().x(), allies.badge().y(),
+                    allies.badge().size()), "+" + allies.overflow(), alpha);
         }
+
+        VassalTierRects vassals = layout.vassals();
+        if (vassals.present()) {
+            // 附庸档（v5）：格内只画该政体的王国色纹章（不画王冠），底色由世界层
+            // （NameplateRenderer#drawVassalTier）铺。
+            for (int slot = 0; slot < vassals.slots().size(); slot++) {
+                if (vassals.isBadge(slot)) {
+                    continue;
+                }
+                NameplateTextLayout.SlotRect rect = vassals.slot(slot);
+                if (rect.cell() == null || !rect.cell().crest()) {
+                    continue;
+                }
+                blitCrest(graphics, rect, guiScale);
+            }
+            if (vassals.overflow() > 0) {
+                NameplateTextLayout.SlotRect badge = vassals.slot(vassals.slots().size() - 1);
+                drawBadge(graphics, font, layout,
+                        new Rect(badge.x(), badge.y(), badge.size()), "+" + vassals.overflow(), alpha);
+            }
+        }
+    }
+
+    /** 一格纹章图案：图标比格子小 2 个设备像素，画在格心（免得压到外框上）。 */
+    private static void blitCrest(GuiGraphics graphics, NameplateTextLayout.SlotRect rect, int guiScale) {
+        int icon = Math.max(2, rect.size() - 2);
+        blitIcon(graphics, ICON_CITY, rect.x() + (rect.size() - icon) / 2,
+                rect.y() + (rect.size() - icon) / 2, icon, guiScale);
+    }
+
+    /**
+     * 「+N」角标格里的白字：格心居中，字宽超出格宽就收字号（仍是整数个设备像素）。
+     *
+     * <p>格子常常凸出飘带、底色可能是草地或地形，所以用白字 + 原版投影最稳。</p>
+     */
+    private static void drawBadge(GuiGraphics graphics, Font font, NameplateTextLayout.Layout layout,
+            Rect slot, String text, float alpha) {
+        int devPerFont = layout.rowDevicePerFontPixel();
+        int textWidth = font.width(text) * devPerFont;
+        int textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
+        if (textWidth > slot.size() - 2 && font.width(text) > 0) {
+            devPerFont = Math.max(1, (slot.size() - 2) / font.width(text));
+            textWidth = font.width(text) * devPerFont;
+            textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
+        }
+        drawText(graphics, font, text,
+                slot.x() + (slot.size() - textWidth) / 2,
+                slot.y() + (slot.size() - textHeight) / 2,
+                NameplateLayout.scaleAlpha(0xFFFFFFFF, alpha), devPerFont, layout.guiScale());
     }
 
     /**

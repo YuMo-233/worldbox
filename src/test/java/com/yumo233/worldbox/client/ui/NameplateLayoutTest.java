@@ -565,7 +565,7 @@ class NameplateLayoutTest {
         NameplateLayout.AllyCell ai = NameplateLayout.AllyCell.ally("", aiColor);
         assertEquals(NameplateLayout.AllyCell.AI, ai.kind(), "没玩家皮肤 → 纹章格");
         assertTrue(ai.crest(), "纹章格要画纹章，不画皮肤头");
-        assertFalse(ai.vassalCell(), "AI 盟友不是附庸，不带边条");
+        assertFalse(ai.vassalCell(), "AI 盟友不是附庸");
         assertEquals(aiColor, ai.color(), "纹章格的底色就是那个王国的王国色");
         assertEquals("", ai.uuid(), "纹章格没有皮肤 UUID");
 
@@ -582,24 +582,79 @@ class NameplateLayoutTest {
         assertEquals(0, block.overflow());
     }
 
-    /** 附庸：纹章格 + 边条，是独立类型（不是普通盟友格）。 */
+    /** 附庸格：纹章格（不画皮肤头），是独立类型；v5 起它不进盟友块，另起一档。 */
     @Test
-    void vassalCellIsCrestWithBar() {
+    void vassalCellIsCrest() {
         int vassalColor = 0xFF4060FF;
         NameplateLayout.AllyCell vassal = NameplateLayout.AllyCell.vassal(vassalColor);
         assertEquals(NameplateLayout.AllyCell.VASSAL, vassal.kind(), "附庸是独立格类型");
         assertTrue(vassal.crest(), "附庸格画纹章");
-        assertTrue(vassal.vassalCell(), "附庸格带边条");
+        assertTrue(vassal.vassalCell(), "这一格是附庸");
         assertEquals(vassalColor, vassal.color());
         assertEquals("", vassal.uuid());
-        assertTrue(NameplateLayout.VASSAL_BAR_PIXELS > 0, "边条得有宽度");
-        assertTrue(NameplateLayout.VASSAL_BAR_PIXELS * 2 < NameplateLayout.AVATAR_SIZE_PIXELS,
-                "边条宽度不能把格子吃掉一半");
 
-        // 附庸格与普通盟友格在「类型 / 边条」上必须能区分开
+        // 附庸格与普通盟友格在「类型 / 纹章」上必须能区分开
         NameplateLayout.AllyCell ally = NameplateLayout.AllyCell.ally("00000000-0000-0000-0000-000000000002", 0);
-        assertFalse(ally.vassalCell(), "普通盟友格不带边条");
+        assertFalse(ally.vassalCell(), "普通盟友格不是附庸");
         assertFalse(ally.crest(), "普通盟友格画皮肤头");
+    }
+
+    /** 附庸档几何：边长 = 盟友格的 2/3（撞下限 6），单行左对齐，最多 3 格，多的折成「+N」。 */
+    @Test
+    void vassalTierIsTwoThirdsAndCapsAtThree() {
+        // 盟友格 18 → 附庸 12；18 × 2 / 3 = 12
+        assertEquals(12, NameplateLayout.vassalCellSize(18), "盟友 18 → 附庸 12");
+        // 盟友格缩到 12（格数多）→ 8
+        assertEquals(8, NameplateLayout.vassalCellSize(12), "盟友 12 → 附庸 8");
+        // 再小就撞下限 6，不再缩
+        assertEquals(NameplateLayout.VASSAL_CELL_MIN_PIXELS, NameplateLayout.vassalCellSize(9),
+                "9 × 2/3 = 6，正好等于下限");
+        assertEquals(NameplateLayout.VASSAL_CELL_MIN_PIXELS, NameplateLayout.vassalCellSize(4),
+                "再小也不低于下限");
+
+        NameplateLayout.VassalTier none = NameplateLayout.vassalTier(18, 0);
+        assertFalse(none.present(), "0 个附庸不画档");
+
+        NameplateLayout.VassalTier two = NameplateLayout.vassalTier(18, 2);
+        assertTrue(two.present());
+        assertEquals(2, two.cells(), "2 个附庸都画出来");
+        assertEquals(0, two.overflow(), "没溢出");
+        assertEquals(12, two.cellSize());
+        assertEquals(2, two.slots(), "单行 2 格（没有角标）");
+        assertEquals(24, two.width(), "档宽 = 2 × 12");
+        assertEquals(12, two.height(), "档高 = 格边长（单行）");
+        assertEquals(0, two.slotX(0), "第 0 格贴档左沿");
+        assertEquals(12, two.slotX(1), "第 1 格紧贴第 0 格右侧");
+        assertEquals(1, two.vassalIndexOf(1), "第 1 格是第 1 个附庸");
+
+        NameplateLayout.VassalTier many = NameplateLayout.vassalTier(18, 5);
+        assertEquals(NameplateLayout.VASSAL_TIER_MAX_CELLS, many.cells(), "最多画 3 格");
+        assertEquals(2, many.overflow(), "剩下的 2 个折成「+N」");
+        assertEquals(4, many.slots(), "3 个附庸 + 1 个角标格");
+        assertTrue(many.isBadge(3), "末格是「+N」角标格");
+        assertEquals(-1, many.vassalIndexOf(3), "角标格不对应任何附庸");
+        assertEquals(NameplateLayout.VASSAL_TIER_MAX_CELLS * 12 + 12, many.width(),
+                "角标格与附庸格等大");
+    }
+
+    /** 附庸档上沿 = 盟友块下沿 + 空档：必然在盟友块下方（1 行块就已凸出飘带）。 */
+    @Test
+    void vassalTierTopSitsBelowAllyBlock() {
+        // 1 行的盟友块（高 18）竖直居中在 20 高的飘带里：下沿 = (20 + 18) / 2 = 19
+        float oneRowBottom = (NameplateLayout.PLATE_HEIGHT_PIXELS + 18) / 2F;
+        float oneRowTop = NameplateLayout.vassalTierTop(18);
+        assertTrue(oneRowTop > oneRowBottom, "附庸档上沿必须在盟友块下沿之下");
+        assertEquals(oneRowBottom + NameplateLayout.VASSAL_TIER_GAP_PIXELS, oneRowTop,
+                "中间正好留一个空档（够画 1 像素的「└」连线）");
+        assertTrue(oneRowTop > NameplateLayout.PLATE_HEIGHT_PIXELS,
+                "1 行的盟友块只占 18（嵌在 20 高的飘带里），附庸档上沿 22 仍凸出飘带下沿");
+
+        // 2 行的盟友块（高 36）：下沿 = (20 + 36) / 2 = 28
+        assertEquals((NameplateLayout.PLATE_HEIGHT_PIXELS + 36) / 2F
+                + NameplateLayout.VASSAL_TIER_GAP_PIXELS, NameplateLayout.vassalTierTop(36),
+                "2 行块时附庸档跟着往下挪");
+        assertTrue(NameplateLayout.vassalTierTop(36) > NameplateLayout.vassalTierTop(18),
+                "盟友块越高，附庸档越低");
     }
 
     /** 没主的王国（AI 首都 / 军牌）城主格也是纹章格，但仍是城主格：位置与块起点不变。 */
