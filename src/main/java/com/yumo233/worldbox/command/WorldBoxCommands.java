@@ -1031,7 +1031,7 @@ public final class WorldBoxCommands {
         }
         int polityId = sim.foundPolity(trimmed, com.yumo233.worldbox.god.GodTools.nextPolityColor(sim));
         String text = String.format(Locale.ROOT, "新建王国 #%d %s（旗色 #%06X）",
-                polityId, trimmed, sim.polity(polityId).colorArgb() & 0xFFFFFF);
+                polityId, trimmed, sim.polity(polityId).colorArgb & 0xFFFFFF);
         WorldBoxMod.LOGGER.info("[worldbox] sim polity new: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
