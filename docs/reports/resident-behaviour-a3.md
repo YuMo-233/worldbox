@@ -111,6 +111,10 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
   冷却生效 / 到期解冻，冷却把行为移出候选集，关位移仍转身，位移不超最大距离；
   网格寻路四条：同输入同路径点、重放序列化逐字相同、首末点连上起终点、终点被挡返回空；
   路径跟随三条：走到终点、直线微动单拍位移不超步长、逐拍位置重放一致。
+- 游戏内 GameTest `src/main/java/com/yumo233/worldbox/gametest/ResidentBehaviourSeamGameTest.java`，2 条：
+  `a3b1` 给目的地后位置推进、走路动画有速度（腿真在摆）、朝向跟着位移方向；
+  `a3b2` 只给朝向不给目的地时 yaw 推得出去且原地不动（「转身独立于位移」在实体层成立）。
+  两条都先清空 `goalSelector`，断言的是「模拟层给什么，实体就照做」。
 - 云端 `build.yml`：`./gradlew build` + `runGameTestServer -Dsandbox.size=512` +
   `-Dsandbox.size=1024`（尺寸自己钉死，不读 run 配置），三档全绿。
 - 云端 `visual.yml` 场景 `worldbox/residents-behaviour`：同机位、同世界时间连拍三组，
@@ -120,9 +124,33 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
   ③ 城内持续位移（有职责的平民位置一路在挪，证明「决策 → 路径 → 跟随」整条链路通）。
 
   画面只能证明**链路通**，证明不了「这一拍选的是哪个行为」——行为选择本身由单测钉死
-  （优先级压权重、CRITICAL 压全层、加权分布、四道闸）。同理「转身不挪窝」由单测
-  `idle_turn_works_when_move_disabled` 保证，不靠把居民关进坑里（跟随器直接摆位、不吃碰撞，
-  坑拦不住它）。
+  （优先级压权重、CRITICAL 压全层、加权分布、四道闸）。「转身不挪窝」同理：跟随器直接摆位、
+  不吃碰撞，把居民关进坑里也拦不住它，所以不靠坑取证，改由 GameTest `a3b2` 在实体层钉死。
+
+## 判据对账
+
+| 判据 | 落在哪 | 怎么算过 |
+|---|---|---|
+| 同存档重放 → 路径点序列逐字相同 | 单测 `path_replay_byte_identical` / `follower_replay_identical` | 同一输入跑两遍，序列化后字符串相等 |
+| 全仓库 `getNavigation()` 调用数为 0 | 源码扫描 | `grep -rn 'getNavigation()' src/main/java` 只命中 Javadoc 说明，无调用 |
+| 走路动画被喂（腿摆） | GameTest `a3b1` | 位移后 `walkAnimation.speed() > 0` |
+| 转身时 yRot 变化 | 视觉判据 ② + GameTest `a3b2` | Rotation 差分 ≥ 15°；只给朝向时 yaw 误差 < 1° 且位置不动 |
+
+`GATES.md` 不在本工区（分支从 master 切出时就没有这个文件），所以这几条没追加成 GATES 条目，
+只落在上表与对应单测 / GameTest / 视觉判据里；合入时按 `GATES.md` 现有最大号 +1 补条目。
+
+## 过渡实现收尾（等 `SimAgentEntity` 落地后删）
+
+`src/main/java/com/yumo233/worldbox/entity/AbstractResident.java` **252–352 行**整段是
+「`SimAgentEntity` 落地前的过渡实现」，段首注释已标明。等 `SimAgentEntity` 合进 master 后：
+
+- 删掉 252–352 行：`BASE_BLOCKS_PER_TICK`、`follower` / `desiredYaw` 字段、
+  `setSimDestination` / `setSimFacing` / `hasSimTask` / `clearSimDestination`、`aiStep`、`applySimTransform`；
+- `AbstractResident` 改 `extends SimAgentEntity`，位置 / 朝向 / 走路动画由基类唯一负责；
+- `entity/SimAgentTarget.java` 是行为层唯一依赖的门面；基类提供同名 setter 就一并删掉，行为层改指基类；
+- `sim/behaviour/SimPathFollower.java` 是模拟层产点（纯 Java、不碰 MC），**保留**：
+  它把路径点序列摊成每 tick 的位置，正是 ADR 0025「模拟层唯一权威」的那一半。
+
 
 ## 没做的
 

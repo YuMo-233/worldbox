@@ -298,11 +298,20 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
     @Override
     public void aiStep() {
         super.aiStep();
-        if (this.level().isClientSide() || this.follower == null || this.follower.done()) {
+        if (this.level().isClientSide()) {
             return;
         }
-        this.follower.tick();
-        this.applySimTransform(this.follower.x(), this.follower.z(),
+        boolean walking = this.follower != null && !this.follower.done();
+        // 朝向可以脱离位移单独生效：IDLE 关掉微动、只留转身时走这条
+        // （ADR 0023「转身仍可用，即使位移关掉」）。既没位移也没朝向就什么都不做。
+        if (!walking && this.desiredYaw == null) {
+            return;
+        }
+        if (walking) {
+            this.follower.tick();
+        }
+        this.applySimTransform(walking ? this.follower.x() : this.getX(),
+                walking ? this.follower.z() : this.getZ(),
                 this.desiredYaw == null ? this.getYRot() : this.desiredYaw, 1.0f);
     }
 
