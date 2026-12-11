@@ -45,6 +45,8 @@ public class WorldBoxModClient {
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
         // Item 110 B1：居民真实体渲染器（EntityRenderersEvent.RegisterRenderers，走 mod 总线）
         com.yumo233.worldbox.client.render.ResidentEntityRenderers.register(container.getEventBus());
+        // ADR 0024：野兽真实体渲染器（原版羊 / 狼 / 人形模型层，同样走 mod 总线）
+        com.yumo233.worldbox.client.render.CreatureEntityRenderers.register(container.getEventBus());
     }
 
     @SubscribeEvent

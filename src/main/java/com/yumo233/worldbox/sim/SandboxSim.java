@@ -1301,10 +1301,15 @@ public final class SandboxSim implements SimView, SimControl {
                 SimEvent.KEY_CREATURE_SPAWNED, species.key(), count);
     }
 
-    /** 野兽死亡（被士兵 / 被同类吃掉）。 */
-    public void emitCreatureKilled(Creature creature, String cause, int x, int z) {
-        emit(SimEventKind.CREATURE_KILLED, 0, 0, x, z,
+    /** 野兽死亡（被士兵 / 被同类吃掉）。坐标用世界格（浮点），写进事件时取整。 */
+    public void emitCreatureKilled(Creature creature, String cause, double x, double z) {
+        emit(SimEventKind.CREATURE_KILLED, 0, 0, floor(x), floor(z),
                 SimEvent.KEY_CREATURE_KILLED, creature.species.key(), cause);
+    }
+
+    /** 世界格坐标取整成事件里的格坐标。 */
+    private static int floor(double value) {
+        return (int) Math.floor(value);
     }
 
     /** 野兽咬死了居民：带城与被咬者名字。 */
