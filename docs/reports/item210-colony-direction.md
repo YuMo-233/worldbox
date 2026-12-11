@@ -82,9 +82,69 @@ B 的问题不在工作量，而在于它会与现有的冷却、城数上限、
 
 见 `GATES.md` 本轮段 G514~G518。两处证据：
 
-- 单测 `src/test/java/com/yumo233/worldbox/sim/ColonySiteTest.java`（11 例）；
+- 单测 `src/test/java/com/yumo233/worldbox/sim/ColonySiteTest.java`（12 例）；
 - GameTest `src/main/java/com/yumo233/worldbox/gametest/ColonySiteGameTest.java`（3 例，
   对应 `PASS colony_target_founds_city_there` / `PASS colony_illegal_target_falls_back_to_auto` /
   `PASS colony_command_roundtrip`）。
 
 判据阈值未动：本单不引入新的平衡常数。
+
+### 云端实测（`build.yml` 一次 run 同时跑 512 / 1024 两档 GameTest）
+
+```
+# build job（编译 + 全部单测 + 打包；Gradle 只在失败时打印用例总数，成功时只打 BUILD SUCCESSFUL）
+BUILD SUCCESSFUL in 39s
+ColonySiteTest > colony_target_founds_the_city_exactly_there() PASSED
+ColonySiteTest > later_expansion_after_target_used_goes_back_to_auto() PASSED
+ColonySiteTest > illegal_target_too_close_falls_back_to_auto() PASSED
+ColonySiteTest > illegal_target_on_water_falls_back_to_auto() PASSED
+ColonySiteTest > target_outside_expansion_radius_falls_back_to_auto() PASSED
+ColonySiteTest > target_for_another_polity_is_ignored() PASSED
+ColonySiteTest > set_target_rejects_out_of_board_and_unknown_polity() PASSED
+ColonySiteTest > clear_target_restores_pure_auto_expansion() PASSED
+ColonySiteTest > fresh_sim_has_no_target_and_no_expansion_history() PASSED
+ColonySiteTest > target_survives_save_and_load() PASSED
+ColonySiteTest > old_save_without_colony_block_restores_as_no_target() PASSED
+ColonySiteTest > reset_clears_target() PASSED
+
+# game-test · sandbox.size=512
+[worldbox-gametest] PASS colony_target_founds_city_there
+[worldbox-gametest] PASS colony_illegal_target_falls_back_to_auto
+[worldbox-gametest] PASS colony_command_roundtrip
+========= 116 GAME TESTS COMPLETE IN 2.810 min ======================
+All 116 required tests passed :)
+PASS 行数：74
+
+# game-test · sandbox.size=1024
+[worldbox-gametest] PASS colony_command_roundtrip
+[worldbox-gametest] PASS colony_illegal_target_falls_back_to_auto
+[worldbox-gametest] PASS colony_target_founds_city_there
+========= 116 GAME TESTS COMPLETE IN 7.405 min ======================
+All 116 required tests passed :)
+PASS 行数：74
+```
+
+`/worldbox sim colony` 的实测读数（1024 档，G516 那条用例打的）：
+
+```
+落点：无（维持自动选点） · 上次分城：还没分过城 · 落点拒绝原因：无
+下一座新城落点：208,128（国#1） · 分城按原来的条件照旧触发，只改往哪长 · 用掉一次即清空
+落点：208,128（国#1，第0天设） · 上次分城：还没分过城 · 落点拒绝原因：无
+落点：无（维持自动选点） · 上次分城：按落点 · 落点拒绝原因：无
+本来就没有落点
+落点：133,128（国#1，第1天设） · 上次分城：自动 · 落点拒绝原因：(133,128) 地形不可建城（水 / 坡太陡）（第23天，已退回自动选点）
+```
+
+### 两条必验用例的实测一句话
+
+- **落点 → 建城**：人口 200 的 3 级母城下分城令、落点钉在 (208,128)，走一天后新城正好在 (208,128)，
+  `上次分城：按落点`，落点随即清空。
+- **非法落点 → 退回自动**：落点离母城 10 格（< 间距 60）或落在水里，一天后照样分出一座城，
+  但不在落点上，`上次分城：自动`，拒绝原因写明「太近」/「地形不可建城」，落点不被消耗。
+
+### 一处实测已知差异（不是缺陷）
+
+G516 那条用例在**真沙盘地形**上跑，落点 (133,128) 在真高度图上先被判「地形不可建城」，
+所以拒绝原因显示的是地形而不是「太近」——地形检查排在间距检查之前，两条都在同一套判据里；
+「太近」那条由单测 `illegal_target_too_close_falls_back_to_auto` 在 allLand 地形上单独锁死。
+
