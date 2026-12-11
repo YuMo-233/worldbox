@@ -19,9 +19,12 @@
 # 两个机位各拍两轮（结盟前 / 结盟后，同机位同世界时间）：
 #   01-dev-solo  → 机位对准 Dev 的城，此时 Dev 牌上 0 格盟友
 #   02-alex-solo → 机位对准 Alex 的城
-#   03-dev-ally  → 结盟后回到机位一，Dev 牌 1 格
-#   04-alex-ally → 结盟后回到机位二，Alex 牌 3 格
+#   03-dev-ally  → 结盟后回到机位一，Dev 牌 2 个盟友格（城主 + Alex）+ 1 个附庸格（Bo）
+#   04-alex-ally → 结盟后回到机位二，Alex 牌 4 个盟友格（城主 + Dev / Bo / Cy）
 # 判据（item188-ally-gate.sh）只吃这 12 张图 + 诊断 tsv，阈值常量不许放宽。
+#
+# v5 口径：附庸不进盟友块，单独成档挂在盟友块下方（边长 2/3、左沿对齐城主格、1 像素「└」连线）。
+# 所以「盟友格」读数只数城主格 + 盟友格；附庸格在「附庸档 / 附庸格位 / 附庸格样」三段读数里。
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -261,12 +264,24 @@ ally_cells_of() { printf '%s' "$1" | sed -n 's/.*盟友格 \([^，]*\).*$/\1/p';
 ally_blocks_of() { printf '%s' "$1" | sed -n 's/.*盟友块 \([^，]*\).*$/\1/p'; }
 ally_slots_of() { printf '%s' "$1" | sed -n 's/.*盟友格位 \([^，]*\).*$/\1/p'; }
 ally_anchors_of() { printf '%s' "$1" | sed -n 's/.*锚点头像 \([^，]*\).*$/\1/p'; }
-ally_max_cells() { # 诊断行 → 本帧所有牌里最大的盟友数（用来判断这块牌有没有块）
+vassal_tier_of() { printf '%s' "$1" | sed -n 's/.*附庸档 \([^，]*\).*$/\1/p'; }
+vassal_slots_of() { printf '%s' "$1" | sed -n 's/.*附庸格位 \([^，]*\).*$/\1/p'; }
+vassal_colors_of() { printf '%s' "$1" | sed -n 's/.*附庸格样 \([^，]*\).*$/\1/p'; }
+ally_max_cells() { # 诊断行 → 本帧所有牌里最大的盟友块格数（用来判断这块牌有没有块）
     printf '%s' "$1" | python3 -c '
 import re, sys
 line = sys.stdin.read()
 m = re.search(r"盟友格 ([^，]*)", line)
 vals = [int(v) for v in re.findall(r"#\d+=(\d+)", m.group(1))] if m else []
+print(max(vals) if vals else 0)
+'
+}
+vassal_max_cells() { # 诊断行 → 本帧所有牌里最大的附庸档格数（0 = 一张附庸档都没画出来）
+    printf '%s' "$1" | python3 -c '
+import re, sys
+line = sys.stdin.read()
+m = re.search(r"附庸档 ([^，]*)", line)
+vals = [int(v.split(",")[0]) for v in re.findall(r"#\d+=([^ ]+)", m.group(1))] if m else []
 print(max(vals) if vals else 0)
 '
 }
@@ -524,6 +539,27 @@ reading "city.dev=${DEV_XYZ:-NA} city.alex=${ALEX_XYZ:-NA} city.bo=${BO_XYZ:-NA}
 reading "cityid.dev=${DEV_CITY:-NA} cityid.alex=${ALEX_CITY:-NA}"
 note "Dev 城#${DEV_CITY} 王国#${DEV_POLITY}@${DEV_XYZ}；Alex 城#${ALEX_CITY} 王国#${ALEX_POLITY}@${ALEX_XYZ}；Bo 王国#${BO_POLITY}@${BO_XYZ}；Cy 王国#${CY_POLITY}@${CY_XYZ}"
 
+# 附庸门槛（SimRules.VASSAL_STRENGTH_RATIO = 0.5）：附庸国兵力必须 ≤ 宗主的一半。
+# 「每人只能投一次」挡住了同一玩家投第二座城，所以这里用服务端口子给 Dev 再建一座高人口城
+# （/worldbox sim city found <x> <z> <王国> <人口>），把 Dev 的兵力拉到 Bo 的两倍以上。
+DEV2_CANDIDATES=("896,896" "896,128" "128,896" "128,128" "896,512" "512,896")
+DEV_SECOND=""
+for cand in "${DEV2_CANDIDATES[@]}"; do
+    X=${cand%%,*}; Z=${cand#*,}
+    srv "/worldbox sim city found $X $Z $DEV_POLITY 400" >/dev/null
+    sleep 1
+    if last_line "$SRV_LOG" 'sim city found' | grep -qF '建城成功'; then
+        DEV_SECOND="$X $Z"
+        break
+    fi
+done
+if [ -n "$DEV_SECOND" ]; then
+    reading "city.dev.second=${DEV_SECOND/ /,}"
+    note "  Dev 第二座城 @${DEV_SECOND/ /,}（人口 400，用来满足附庸兵力门槛）"
+else
+    note "【警】Dev 第二座城没建成（附庸那一步可能凑不出比值，看下面回执）"
+fi
+
 step "7 让模拟走 60 天攒声望（结盟门槛 60），之后冻住模拟"
 srv '/worldbox sim tick 60' >/dev/null
 if wait_in "$SRV_LOG" 'sim tick: 推进 60 天' 420; then note "$(last_line "$SRV_LOG" 'sim tick: 推进 60 天')"; fi
@@ -644,24 +680,59 @@ srv_or_die '/worldbox diplo alliance list' '列出全服联盟' >/dev/null
 sleep 1
 note "  alliance list → $(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
 reading "ally.list=$(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
+
+# 附庸：Dev 收 Bo 当附庸（Dev 兵力已在上一步拉到 Bo 的两倍以上）。
+# 之后 Dev 的块 = 城主格 + Alex（盟友）+ Bo（附庸，带边条）= 3 格，
+# Alex 的块 = 城主格 + Dev/Bo/Cy 三个盟友 = 4 格 —— 正好是主人要的两张图。
+if [ -n "$DEV_SECOND" ] && [ -n "$BO_POLITY" ]; then
+    vassal_mail=""
+    for attempt in 1 2 3; do
+        srv_or_die "/execute as Dev run worldbox diplo send VASSAL $BO_POLITY" "Dev→Bo 附庸信 第 $attempt 次" >/dev/null
+        sleep 2
+        vrep=$(last_line "$SRV_LOG" 'diplo 回执')
+        note "  Dev send VASSAL 第 $attempt 次 → $vrep"
+        case "$vrep" in
+            *"信 #"*) vassal_mail=$(printf '%s' "$vrep" | sed -n 's/.*信 #\([0-9]\+\).*/\1/p') ;;
+        esac
+        [ -n "$vassal_mail" ] && break
+        srv '/worldbox sim tick 5' >/dev/null
+        wait_in "$SRV_LOG" 'sim tick: 推进 5 天' 120 || true
+        srv '/worldbox sim speed 0' >/dev/null
+    done
+    if [ -n "$vassal_mail" ]; then
+        reading "vassal.mail=#$vassal_mail"
+        srv_or_die "/execute as Bo run worldbox diplo respond $vassal_mail accept" "Dev→Bo 附庸答复" >/dev/null
+        sleep 2
+        note "  Bo → respond：$(last_line "$SRV_LOG" 'diplo 回执')"
+        srv_or_die '/worldbox diplo vassal list' '列出附庸' >/dev/null
+        sleep 1
+        reading "vassal.list=$(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
+        note "  vassal list → $(grep -aF 'diplo：' "$SRV_LOG" | tail -1 | head -c 500)"
+    else
+        note "【警】Dev→Bo 的附庸信没发出去（多半是兵力比没达标，看上面的回执）"
+    fi
+fi
 # 三台客户端的活干完了：杀掉，把 CPU 让给 A 端拍图（城与王国留在模拟里，名牌不看属主在不在线）
 kill_clients
 
-step "12 等客户端快照里出现盟友块（最多 120 秒）"
+step "12 等客户端快照里出现盟友块与附庸档（最多 120 秒）"
 ALLY_SEEN=0
 for i in $(seq 1 60); do
     DIAG_NOW=$(diag_raw)
-    if [ "$(ally_max_cells "$DIAG_NOW")" -ge 3 ] 2>/dev/null; then
+    # v5：要同时看到「盟友块」和「附庸档」两件东西 —— 只看盟友格会漏掉附庸这一档。
+    if [ "$(ally_max_cells "$DIAG_NOW")" -ge 4 ] 2>/dev/null \
+            && [ "$(vassal_max_cells "$DIAG_NOW")" -ge 1 ] 2>/dev/null; then
         ALLY_SEEN=1
         note "  第 $i 轮看到盟友格读数：$(ally_cells_of "$DIAG_NOW")"
         note "  第 $i 轮看到盟友块：$(ally_blocks_of "$DIAG_NOW")"
+        note "  第 $i 轮看到附庸档：$(vassal_tier_of "$DIAG_NOW")"
         break
     fi
     sleep 2
 done
-[ "$ALLY_SEEN" = 1 ] || note "【警】等 120 秒客户端诊断里仍没看到 3 格盟友"
+[ "$ALLY_SEEN" = 1 ] || note "【警】等 120 秒客户端诊断里仍没同时看到 4 格盟友块与附庸档"
 
-step "13 结盟后：Dev 城（03-dev-ally，应有 1 格）"
+step "13 结盟后：Dev 城（03-dev-ally，城主 + 1 盟友 = 2 盟友格；另 1 个附庸格）"
 srv "/execute as Dev run worldbox travel city $DEV_CITY" >/dev/null
 sleep 3
 # shellcheck disable=SC2086
@@ -669,8 +740,9 @@ camera_try $CAM_DEV || note "【警】Dev 机位没重新命中首都牌，照�
 frame 03-dev-ally
 ALLY_DEV=$(grep -aF '03-dev-ally' "$DIAG_TSV" | head -1 | cut -f2-)
 reading "diag.dev.ally=$(printf '%s' "$ALLY_DEV" | head -c 900)"
+reading "diag.dev.vassal=$(vassal_tier_of "$ALLY_DEV")"
 
-step "14 结盟后：Alex 城（04-alex-ally，应有 3 格）"
+step "14 结盟后：Alex 城（04-alex-ally，城主 + 3 盟友 = 4 盟友格）"
 srv "/execute as Dev run worldbox travel city $ALEX_CITY" >/dev/null
 sleep 3
 # shellcheck disable=SC2086
@@ -678,6 +750,7 @@ camera_try $CAM_ALEX || note "【警】Alex 机位没重新命中首都牌，照
 frame 04-alex-ally
 ALLY_ALEX=$(grep -aF '04-alex-ally' "$DIAG_TSV" | head -1 | cut -f2-)
 reading "diag.alex.ally=$(printf '%s' "$ALLY_ALEX" | head -c 900)"
+reading "diag.alex.vassal=$(vassal_tier_of "$ALLY_ALEX")"
 
 step "15 汇总"
 for f in 01-dev-solo 02-alex-solo 03-dev-ally 04-alex-ally; do
@@ -686,6 +759,9 @@ for f in 01-dev-solo 02-alex-solo 03-dev-ally 04-alex-ally; do
     reading "$f.blocks=$(ally_blocks_of "$line")"
     reading "$f.slots=$(ally_slots_of "$line")"
     reading "$f.anchors=$(ally_anchors_of "$line")"
+    reading "$f.vassal_tier=$(vassal_tier_of "$line")"
+    reading "$f.vassal_slots=$(vassal_slots_of "$line")"
+    reading "$f.vassal_colors=$(vassal_colors_of "$line")"
 done
 note "服端 watchdog 单 tick 超时警告数=$(grep -acF 'A single server tick took' "$SRV_LOG" 2>/dev/null || true)"
 cut -f1 "$DIAG_TSV" | tr '\n' ' '; echo

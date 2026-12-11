@@ -55,7 +55,7 @@ PAIR_ARGS=()
 for p in ${VB_PAIRS:-}; do
     PAIR_ARGS+=(--pair "$p")
 done
-EXPECT="${VB_EXPECT:-1,3}"
+EXPECT="${VB_EXPECT:-2,4}"
 
 PY_OUT=$(python3 tools/item188_ally_block.py --tsv "$DIAG_TSV" --shots "$SHOTS" \
     --expect "$EXPECT" "${PAIR_ARGS[@]}" --json --require 2>&1)
