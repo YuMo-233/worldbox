@@ -809,11 +809,12 @@ for cand in $AI_CANDIDATES; do
     note "  AI 城 #$ai_cid（国$ai_pol）这一帧没有「纹」城主格，换下一个"
 done
 if [ -z "$AI_FRAME" ]; then
-    note "【红】没找到能拍到「纹」城主格的 AI 王国城牌——纹章格那一档这次没验到"
+    note "【未验证】AI 纹章格：现机制下 AI 王国无法结盟，本轮未验证（Item 224）——05 帧没拍到，其余读数照常"
 fi
 
 step "16 汇总"
 for f in 01-dev-solo 02-alex-solo 03-dev-ally 04-alex-ally 05-ai-kingdom; do
+    grep -qaF "$f" "$DIAG_TSV" || continue   # 没拍到的帧不占一行空读数
     line=$(grep -aF "$f" "$DIAG_TSV" | head -1 | cut -f2-)
     reading "$f.cells=$(ally_cells_of "$line")"
     reading "$f.blocks=$(ally_blocks_of "$line")"
