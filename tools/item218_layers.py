@@ -281,11 +281,35 @@ def main() -> int:
     if len(blocks_war) < 2:
         problems.append("战争掩膜里认不出两块独立的疆域（连通块只有 %d 个）" % len(blocks_war))
 
-    # 两块最大的连通块 = 那两块地
-    ally_c1 = mean_color(arrays["ally_layer"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
-    ally_c2 = mean_color(arrays["ally_layer"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
-    war_c1 = mean_color(arrays["war_layer"], blocks_war[0][1]) if len(blocks_war) > 0 else None
-    war_c2 = mean_color(arrays["war_layer"], blocks_war[1][1]) if len(blocks_war) > 1 else None
+    # 两块地怎么分：机位就架在那一对的正中，两块疆域必然分列画面左右，所以按画面竖直中线
+    # 分左右两半取平均。不用「两个最大连通块」——实测一块地会被地形（河流/山脊/城址）切成
+    # 好几片，最大的两块往往是同一块地的两半，于是把「交战两侧不同色」判成同色（第 12 轮实测 4.2）。
+    def halves(mask):
+        left = mask.copy()
+        left[:, EXPECT_WIDTH // 2:] = False
+        right = mask.copy()
+        right[:, :EXPECT_WIDTH // 2] = False
+        return left, right
+
+    ally_left, ally_right = halves(mask_alliance)
+    war_left, war_right = halves(mask_war)
+    print("  联盟掩膜左 %d / 右 %d 像素；战争掩膜左 %d / 右 %d 像素"
+          % (int(ally_left.sum()), int(ally_right.sum()),
+             int(war_left.sum()), int(war_right.sum())))
+    for label, mask_left, mask_right in (("联盟", ally_left, ally_right),
+                                         ("战争", war_left, war_right)):
+        if int(mask_left.sum()) < MIN_CLUSTER_PX or int(mask_right.sum()) < MIN_CLUSTER_PX:
+            problems.append("%s那一对：左右两侧有一侧没重涂（左 %d / 右 %d 像素），两块地没都进画面"
+                            % (label, int(mask_left.sum()), int(mask_right.sum())))
+
+    ally_c1 = mean_color(arrays["ally_layer"], list(zip(*np.nonzero(ally_left)))) \
+        if ally_left.any() else None
+    ally_c2 = mean_color(arrays["ally_layer"], list(zip(*np.nonzero(ally_right)))) \
+        if ally_right.any() else None
+    war_c1 = mean_color(arrays["war_layer"], list(zip(*np.nonzero(war_left)))) \
+        if war_left.any() else None
+    war_c2 = mean_color(arrays["war_layer"], list(zip(*np.nonzero(war_right)))) \
+        if war_right.any() else None
 
     def same_colour(left, right, label, limit, must_pass):
         """同/异色判据（返回 ok）。"""
@@ -304,13 +328,13 @@ def main() -> int:
 
     print("== 判据 3：联盟帧里两块地都真的被重涂了（各自相对默认帧的位移 ≥ %d） ==" % DIFF_MIN)
     shift_1 = shift_2 = None
-    if len(blocks_alliance) >= 2:
-        before_1 = mean_color(arrays["ally_kingdom"], blocks_alliance[0][1])
-        before_2 = mean_color(arrays["ally_kingdom"], blocks_alliance[1][1])
+    if ally_c1 is not None and ally_c2 is not None:
+        before_1 = mean_color(arrays["ally_kingdom"], list(zip(*np.nonzero(ally_left))))
+        before_2 = mean_color(arrays["ally_kingdom"], list(zip(*np.nonzero(ally_right))))
         shift_1 = distance(ally_c1, before_1)
         shift_2 = distance(ally_c2, before_2)
         both = shift_1 >= DIFF_MIN and shift_2 >= DIFF_MIN
-        print("  块1 位移 %6.1f / 块2 位移 %6.1f %s" % (shift_1, shift_2, "PASS" if both else "FAIL"))
+        print("  左侧位移 %6.1f / 右侧位移 %6.1f %s" % (shift_1, shift_2, "PASS" if both else "FAIL"))
         if not both:
             problems.append("联盟帧里有一块地没被重涂（位移 %.1f / %.1f）：联盟色只上了一块"
                             % (shift_1, shift_2))
@@ -327,8 +351,10 @@ def main() -> int:
     # ---------------------------------------------------------------- 对照
     print()
     print("== 对照（改前产物）：把默认帧当联盟帧喂判据 2，必须判红 ==")
-    control_c1 = mean_color(arrays["ally_kingdom"], blocks_alliance[0][1]) if len(blocks_alliance) > 0 else None
-    control_c2 = mean_color(arrays["ally_kingdom"], blocks_alliance[1][1]) if len(blocks_alliance) > 1 else None
+    control_c1 = mean_color(arrays["ally_kingdom"], list(zip(*np.nonzero(ally_left)))) \
+        if ally_left.any() else None
+    control_c2 = mean_color(arrays["ally_kingdom"], list(zip(*np.nonzero(ally_right)))) \
+        if ally_right.any() else None
     if control_c1 is None or control_c2 is None:
         problems.append("对照跑了但拿不到两块地（联盟掩膜里没有两块完整的疆域）")
         control_verdict = "RED"
