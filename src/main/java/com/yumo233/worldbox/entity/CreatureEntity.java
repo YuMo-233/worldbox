@@ -50,6 +50,9 @@ public abstract class CreatureEntity extends PathfinderMob {
      */
     public static final double SNAP_DISTANCE = 8.0d;
 
+    /** 每 tick 最多转这么多度（约 2 秒转半圈）。限速是为了不抽搐，不是为了跟得慢。 */
+    public static final float MAX_TURN_PER_TICK = 12.0f;
+
     /** 模拟层给的目标坐标；{@link Double#NaN} 表示还没被摆过。 */
     private double simTargetX = Double.NaN;
     private double simTargetZ = Double.NaN;
@@ -94,6 +97,34 @@ public abstract class CreatureEntity extends PathfinderMob {
     }
 
     /**
+     * 按移动方向转身，每 tick 最多转 {@link #MAX_TURN_PER_TICK} 度。
+     *
+     * <p>口径与原版一致：{@code atan2(dz, dx)} 换成角度再减 90（yRot 的 0 面向 +Z）。</p>
+     *
+     * <p><b>只动 {@code yRot}，不碰 {@code yBodyRot} / {@code yHeadRot}</b>：
+     * {@code LivingEntity.tick()} 在 {@code aiStep()} 之后已经拿「本 tick 位移」算出朝向，
+     * 交给 {@code tickHeadTurn} 去把 {@code yBodyRot} 平滑转过去（每 tick 逼近 30%）。
+     * 我们只要把 {@code yRot}（实体自身朝向，存档 / AI / 生成都用它）对齐到同一个方向，
+     * 身体自然跟上。反过来若在这里硬写 {@code yBodyRot}，会被 {@code tickHeadTurn} 再改一遍，两下打架。</p>
+     *
+     * <p>不设 {@code yRot} 的后果正是「朝向永久固定」：{@code yRot} 停在生成时那个随机角，
+     * {@code tickHeadTurn} 发现 {@code yRot} 与身体差超过 50 度就把身体拽回去，于是身体也跟着不动。</p>
+     *
+     * <p>目标就压在脚下时不转 —— 也就是<b>静止保持上一次朝向</b>，不会原地乱转。</p>
+     */
+    private void turnToward(double dx, double dz) {
+        float desired = (float) (Mth.atan2(dz, dx) * (180.0d / Math.PI)) - 90.0f;
+        float current = this.getYRot();
+        float delta = Mth.wrapDegrees(desired - current);
+        if (delta > MAX_TURN_PER_TICK) {
+            delta = MAX_TURN_PER_TICK;
+        } else if (delta < -MAX_TURN_PER_TICK) {
+            delta = -MAX_TURN_PER_TICK;
+        }
+        this.setYRot(current + delta);
+    }
+
+    /**
      * 朝目标迈一小步；差得太远就直接落位。竖直方向永远贴地（野兽不飞、不游泳）。
      *
      * <p>落位走 {@link #moveTo}，迈步走 {@link #setPos} —— 两者都不推进动量，
@@ -109,6 +140,7 @@ public abstract class CreatureEntity extends PathfinderMob {
         if (dist < 1.0e-4d) {
             return;
         }
+        this.turnToward(dx, dz);
         double nx;
         double nz;
         if (dist > SNAP_DISTANCE) {
