@@ -135,7 +135,7 @@ record_panel_rect || true
 # 裁框用诊断行里的 GUI 坐标（宗主线与附庸第一行），乘 guiScale 换成物理像素。
 # 只存盘，不回看。
 crop_vassals() {
-  local diag scale rect
+  local diag scale rect out rc
   diag=$(log_text | grep -a '\[diplo-panel\]' | tail -1)
   if [ -z "$diag" ]; then
     note "  【红】没有 [diplo-panel] 诊断行，裁不出附庸栏证据图"
@@ -144,8 +144,15 @@ crop_vassals() {
   scale=$(jget "$(vb_get /api/screen/state)" result.scale)
   [ -n "$scale" ] || scale=1
   rect=$(awk -F'\t' '$1=="panel"{print $2}' "$RECT_TSV" 2>/dev/null | tail -1)
-  python3 - "$OUT/item216-diplo-panel.png" "$OUT/item216-diplo-vassals-2x.png" \
-           "$diag" "$scale" "$rect" <<'PY'
+  # 场景步骤跟判据步骤是两个 shell，Pillow 不会从判据那边继承过来；
+  # 少了它 python 直接 ModuleNotFoundError，而裁图失败必须看得见，所以这里自己保证依赖。
+  if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+    note "  装 Pillow（场景步骤里没有）"
+    python3 -m pip install --quiet --disable-pip-version-check 'pillow==13.0.0' >>"$RESULT" 2>&1 \
+      || note "  【警告】Pillow 装不上，证据图会出不来"
+  fi
+  out=$(python3 - "$OUT/item216-diplo-panel.png" "$OUT/item216-diplo-vassals-2x.png" \
+           "$diag" "$scale" "$rect" <<'PY' 2>&1
 import re, sys
 
 from PIL import Image
@@ -176,7 +183,13 @@ crop.save(dst)
 print("  附庸栏证据图 %s（裁 %d×%d，放大 2 倍 → %d×%d）"
       % (dst, w, int(bottom) - int(top), crop.width, crop.height))
 PY
-  note "  裁图退出码 $?"
+)
+  rc=$?
+  note "${out:-（python 没有输出）}"
+  if [ "$rc" -ne 0 ]; then
+    note "  【红】附庸栏证据图没生成（退出码 $rc）"
+    return 1
+  fi
 }
 crop_vassals || true
 
