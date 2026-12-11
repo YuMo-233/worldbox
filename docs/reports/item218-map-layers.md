@@ -118,7 +118,7 @@ verdict=GREEN
 
 ### 4.4 截图存盘路径
 
-云端产物 artifact `visual-worldbox-<N>`（run 48703777131 的 `-n` 见 run 页），解包后：
+云端产物 artifact **`visual-worldbox-316`**（run 48703777131），解包后：
 
 ```
 worldbox/item218-layers/shots/01-alliance-kingdom.png   联盟那一对，默认图层（王国色）
