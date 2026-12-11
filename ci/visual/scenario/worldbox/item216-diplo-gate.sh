@@ -3,13 +3,21 @@
 #
 # 两条腿，缺一不可，全靠**读数**，不靠肉眼看图：
 #
-#   一、诊断行（客户端日志）——面板自己打的那行：
+#   一、诊断行（客户端日志）——面板自己打的那几行：
 #         [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N
 #                         附庸行y=A 附庸行高=B 宗主行y=C 宗主行高=D 屏高=H
 #       断言：附庸栏含乙国、丙国；目标行数 == 5；联盟行数 >= 4。
 #       这条证明「面板拿到了自己的附庸、目标行数对得上、联盟不再被 3 行卡死」。
 #       再加上可见性断言：A > 0、A + B <= H（宗主行同理）—— 数据有 ≠ 玩家看得见，
 #       854×480 下这两栏曾被面板底边裁在屏幕外，读数全绿、图上没有（2026-12-11 假绿）。
+#
+#         [diplo-label] 栏位=<id> 渲染宽=W 允许宽=MAX 截断=no|yes 文本=<标签原文>
+#       断言：每个栏位标签 截断=no。渲染宽是「这句字要多宽」，允许宽是布局实际给的宽度；
+#       不用「文本里出现过某标签」判 —— 被省略号切成 `My overl**` 时那句话照样成立。
+#
+#         [diplo-col] 栏=inbox|outbox|alliance|truce|targets 行数=N [空栏=暂无 y= 行高= 屏高= 盒=x,y,w,h]
+#       断言：行数为 0 的栏必须带「空栏=暂无」（主人打回的「空栏整片空白」），
+#       并且占位行 y > 0、y + 行高 <= 屏高（在屏幕内），盒里还得真的画出了字（见第三段）。
 #
 #   二、像素读数（外交面板矩形区域）——同机位「面板关 / 面板开」两帧差分：
 #         changed_ratio >= 0.35、mean_abs >= 8.0
@@ -58,7 +66,7 @@ assert_visible() { # <标签> <y> <行高> <屏高>
 
 # ---------------------------------------------------------------- 一、诊断行
 
-note "== 1/2 面板诊断行（读客户端日志，不读像素） =="
+note "== 面板诊断行（读客户端日志，不读像素） =="
 if [ ! -f "$CLIENT_LOG" ]; then
   bad "没有客户端日志 $CLIENT_LOG（场景脚本没跑完？）"
 else
@@ -113,10 +121,82 @@ else
   fi
 fi
 
+# ---------------------------------------------------------------- 一·五、标签完整性
+
+# 判据只认「渲染宽 <= 允许宽」：文本一直躺在 DOM 里，被省略号切成 `My overl**` 时
+# 「文本里出现过 My overlord」照样成立 —— 那种判法证明不了没被裁。
+# 渲染宽由面板用与 AUI 同一条尺子量（SetupPresets.textWidth），允许宽是布局实际给的 bounding rect。
+note
+note "== 标签完整性：每个栏位标签的渲染宽 <= 允许宽 =="
+
+LABELS="label-title label-suzerain label-vassals label-inbox label-outbox label-alliances label-truces label-targets label-compose label-target label-kind label-note"
+
+LABEL_LOG=$(grep -a '\[diplo-label\]' "$CLIENT_LOG" 2>/dev/null)
+if [ -z "$LABEL_LOG" ]; then
+  bad "日志里没有 [diplo-label] 几何读数（标签完整性无从断言）"
+else
+  for label in $LABELS; do
+    ONE=$(printf '%s\n' "$LABEL_LOG" | grep -a "栏位=$label " | tail -1)
+    if [ -z "$ONE" ]; then
+      bad "$label 没有几何读数（元素缺失，或那一步没跑到）"
+      continue
+    fi
+    NEED=$(printf '%s' "$ONE" | sed -n 's/.*渲染宽=\([^ ]*\).*/\1/p')
+    BOX=$(printf '%s' "$ONE" | sed -n 's/.*允许宽=\([^ ]*\).*/\1/p')
+    CUT=$(printf '%s' "$ONE" | sed -n 's/.*截断=\([^ ]*\).*/\1/p')
+    if [ "$CUT" = "no" ]; then
+      note "  ok $label 未截断（渲染宽=$NEED <= 允许宽=$BOX）"
+    else
+      bad "$label 被截断（渲染宽=${NEED:-空} > 允许宽=${BOX:-空}，截断=${CUT:-空}）"
+    fi
+  done
+fi
+
+# ---------------------------------------------------------------- 一·六、空栏占位
+
+# 空栏不许留一片空白（主人打回的第二处）：空栏时诊断行必须带「空栏=暂无」。
+# 判据只认读数 + 屏幕内位置；「占位字真的画出来了」由下面第三段的像素断面证明。
+note
+note "== 空栏占位：行数为 0 的栏必须带「空栏=暂无」 =="
+
+COL_LOG=$(grep -a '\[diplo-col\]' "$CLIENT_LOG" 2>/dev/null | tail -5)
+if [ -z "$COL_LOG" ]; then
+  bad "日志里没有 [diplo-col] 栏位读数（空栏占位无从断言）"
+else
+  for col in inbox outbox alliance truce targets; do
+    ONE=$(printf '%s\n' "$COL_LOG" | grep -a "栏=$col " | tail -1)
+    if [ -z "$ONE" ]; then
+      bad "栏=$col 没有读数（这一批 [diplo-col] 不完整）"
+      continue
+    fi
+    ROWS=$(printf '%s' "$ONE" | sed -n 's/.*行数=\([0-9]*\).*/\1/p')
+    if [ "${ROWS:-0}" = "0" ]; then
+      MARK=$(printf '%s' "$ONE" | sed -n 's/.*空栏=\([^ ]*\).*/\1/p')
+      Y=$(printf '%s' "$ONE" | sed -n 's/.* y=\([^ ]*\).*/\1/p')
+      H=$(printf '%s' "$ONE" | sed -n 's/.*行高=\([^ ]*\).*/\1/p')
+      SH=$(printf '%s' "$ONE" | sed -n 's/.*屏高=\([^ ]*\).*/\1/p')
+      if [ "$MARK" = "暂无" ]; then
+        note "  ok 栏=$col 空栏有占位（行数=0，空栏=暂无，y=$Y 行高=$H 屏高=$SH）"
+        assert_visible "栏=$col 的占位行" "${Y:-}" "${H:-0}" "${SH:-0}"
+      else
+        bad "栏=$col 行数为 0 却没有「空栏=暂无」（拿到：${MARK:-空}）"
+      fi
+    else
+      note "  ok 栏=$col 有内容（行数=$ROWS），不需要占位"
+    fi
+  done
+  # 这个场景本来就没有来信：左栏必须是空的 —— 主人打回时看到整片空白的正是这一栏。
+  if printf '%s\n' "$COL_LOG" | grep -aq '栏=inbox 行数=0 '; then
+    note "  ok 左栏（inbox）在这个场景里确实是空的，占位得撑住画面"
+  else
+    bad "左栏（inbox）在这个场景里应当是空的（没有来信），实际行数不是 0 —— 造局或读数变了"
+  fi
+fi
+
 # ---------------------------------------------------------------- 二、像素读数
 
 note
-note "== 2/2 外交面板矩形：面板开 / 关两帧差分 =="
+note "== 外交面板矩形：面板开 / 关两帧差分 =="
 
 if [ "${VB_SKIP_PIP:-0}" = "1" ]; then
   note "  【跳过】VB_SKIP_PIP=1，不装包"
@@ -184,6 +264,91 @@ sys.exit(0 if ok else 1)
 PY
   rc=$?
   note "  像素判据退出码 $rc"
+  [ "$rc" -ne 0 ] && code=1
+fi
+
+# ---------------------------------------------------------------- 三、占位字画没画出来
+
+# 「空栏=暂无」只是读数，读数不等于画出来了（上一轮就是这么假绿的）。
+# 这里把每个空栏占位行的盒（物理像素，面板自己乘好 guiScale）从面板帧里裁出来，
+# 断言盒里**不是纯背景**：与盒内最常见颜色的通道差 > 40 的像素至少占 INK_MIN_PIXELS 个。
+# 文字是浅色（#9fb0c4 一档）、面板底是近黑，40 的通道差把「世界透出来那点抖动」排除掉。
+note
+note "== 空栏占位像素：占位行的盒里必须有字 =="
+
+INK_MIN_PIXELS=60
+INK_CHANNEL_DIFF=40
+
+BOXES=""
+if [ -n "${COL_LOG:-}" ]; then
+  while IFS= read -r one; do
+    [ -n "$one" ] || continue
+    col=$(printf '%s' "$one" | sed -n 's/.*栏=\([^ ]*\).*/\1/p')
+    rows=$(printf '%s' "$one" | sed -n 's/.*行数=\([0-9]*\).*/\1/p')
+    mark=$(printf '%s' "$one" | sed -n 's/.*空栏=\([^ ]*\).*/\1/p')
+    box=$(printf '%s' "$one" | sed -n 's/.*盒=\([^ ]*\).*/\1/p')
+    [ "${rows:-0}" = "0" ] || continue
+    [ "$mark" = "暂无" ] || continue
+    case "$box" in
+      ''|missing) bad "栏=$col 空栏占位没有可裁的盒（盒=${box:-空}），没法验它画出来了"; continue ;;
+    esac
+    BOXES="$BOXES$col,$box
+"
+  done <<EOF
+$COL_LOG
+EOF
+fi
+
+BOXES_TSV="${OUT_DIR}/item216-empty-boxes.tsv"
+printf '%s' "$BOXES" >"$BOXES_TSV"
+
+if [ -z "$BOXES" ]; then
+  bad "没有可裁的空栏占位盒（空栏读数缺失，或盒没报）"
+elif [ ! -f "$PANEL_PNG" ]; then
+  bad "缺面板帧 $PANEL_PNG，占位像素判据没法跑"
+else
+  python3 - "$PANEL_PNG" "$BOXES_TSV" "$INK_MIN_PIXELS" "$INK_CHANNEL_DIFF" >>"$OUT" 2>&1 <<'PY'
+import sys
+from collections import Counter
+
+from PIL import Image
+
+panel_path, boxes_path, min_ink, channel_diff = (
+    sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+boxes = []
+with open(boxes_path, encoding="utf-8") as handle:
+    for line in handle.read().splitlines():
+        if not line.strip():
+            continue
+        name, box = line.split(",", 1)
+        boxes.append((name, [int(v) for v in box.split(",")]))
+
+img = Image.open(panel_path).convert("RGB")
+width, height = img.size
+ok = True
+for name, box in boxes:
+    x, y, w, h = box
+    if w <= 0 or h <= 0 or x < 0 or y < 0 or x + w > width or y + h > height:
+        print("  FAIL 栏=%s 的盒 %d,%d,%d,%d 不在 %dx%d 的帧里" % (name, x, y, w, h, width, height))
+        ok = False
+        continue
+    pixels = list(img.crop((x, y, x + w, y + h)).getdata())
+    base = Counter(pixels).most_common(1)[0][0]
+    ink = sum(1 for p in pixels
+              if max(abs(p[0] - base[0]), abs(p[1] - base[1]), abs(p[2] - base[2])) > channel_diff)
+    ratio = ink / float(len(pixels))
+    print("  栏=%s 盒=%d,%d,%d,%d 底色=%s 墨点=%d/%d (%.1f%%)"
+          % (name, x, y, w, h, base, ink, len(pixels), ratio * 100))
+    if ink >= min_ink:
+        print("  ok 栏=%s 占位行里画出了字（墨点 %d >= %d）" % (name, ink, min_ink))
+    else:
+        print("  FAIL 栏=%s 占位行的盒里几乎是纯底色（墨点 %d < %d，看着就是一片空白）"
+              % (name, ink, min_ink))
+        ok = False
+sys.exit(0 if ok else 1)
+PY
+  rc=$?
+  note "  占位像素判据退出码 $rc"
   [ "$rc" -ne 0 ] && code=1
 fi
 
