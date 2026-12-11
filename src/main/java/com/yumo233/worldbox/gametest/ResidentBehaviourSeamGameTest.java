@@ -29,7 +29,8 @@ import com.yumo233.worldbox.entity.ResidentEntityTypes;
  * <ul>
  *   <li>{@code a3b1}：给了目的地之后位置真的推进，且<b>走路动画被喂</b>（腿在摆）；</li>
  *   <li>{@code a3b2}：<b>不给位移只给朝向</b>时 yaw 也会推出去且原地不动——ADR 0023 要求
- *       「转身仍可用，即使位移关掉」，这条只能在这一层验。</li>
+ *   <li>{@code a3b3}：<b>死亡瞬间仍在跟随路径上</b>时，尸体不得被跟随器继续驱动，且死亡流程
+ *       照常走完——死亡后 {@code serverAiStep()} 不调、{@code goalSelector} 不 tick，没人替我们清任务。</li>
  * </ul>
  *
  * <p>两条用例都先清空 {@code goalSelector}，免得行为层自己的决策插进来盖掉断言对象；
@@ -102,6 +103,54 @@ public class ResidentBehaviourSeamGameTest {
             });
         });
     }
+
+    /**
+     * 死亡瞬间仍在跟随路径上 → 尸体不再被驱动，且死亡流程照常走完（被移除）。
+     *
+     * <p>死亡时 {@code isImmobile()} 就是 {@code isDeadOrDying()}，{@code serverAiStep()} 不调，
+     * {@code goalSelector} 不 tick，所以没有东西会替我们清 {@code follower}；不拦就会每 tick
+     * 被 {@code setPos} 挪一段。这条用例先证明跟随器真在推进，再让它带着任务死。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 200, batch = "a3b3")
+    public static void a3b3_dead_resident_not_driven(GameTestHelper helper) {
+        HumanResident resident = spawn(helper);
+        helper.runAfterDelay(SETTLE_TICKS, () -> {
+            double startX = resident.getX();
+            double startZ = resident.getZ();
+            // 4 格直线，让跟随器真的在推进。
+            resident.setSimDestination(startX + 4.0d, startZ, List.of(), 1.0d);
+
+            helper.runAfterDelay(10, () -> {
+                double liveMoved = Math.sqrt(resident.distanceToSqr(startX, resident.getY(), startZ));
+                logLine("a3b3 live moved", String.format(Locale.ROOT, "%.3f", liveMoved));
+                check(liveMoved > 0.2d, "跟随器没在推进，用例前提不成立：" + liveMoved);
+
+                // 带着未完成的路径任务死亡：这正是可能驱动尸体的状态。
+                double deadX = resident.getX();
+                double deadZ = resident.getZ();
+                resident.kill();
+                logLine("a3b3 dead at", String.format(Locale.ROOT, "%.3f, %.3f", deadX, deadZ));
+
+                // 先等 10 tick 让击退/重力落定，再量「后续 30 tick 有没有被驱动」：
+                // 没守卫的话 30 tick × 0.06 格 ≈ 1.8 格，腰斩也看得出来。
+                helper.runAfterDelay(10, () -> {
+                    double settledX = resident.getX();
+                    double settledZ = resident.getZ();
+                    helper.runAfterDelay(30, () -> {
+                        // 只看水平：applySimTransform 只写 X/Z，Y 受重力影响，拿来判「被驱动」是噪声。
+                        double drift = Math.sqrt(resident.distanceToSqr(settledX, resident.getY(), settledZ));
+                        logLine("a3b3 corpse drift", String.format(Locale.ROOT, "%.4f", drift));
+                        check(drift < 0.05d, "尸体被跟随器驱动了：" + drift + " 格");
+                        boolean removed = resident.isRemoved();
+                        logLine("a3b3 removed", String.valueOf(removed));
+                        check(removed, "死亡流程没走完：40 tick 后仍未被移除");
+                        helper.succeed();
+                    });
+                });
+            });
+        });
+    }
+
 
     private static HumanResident spawn(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
