@@ -1009,11 +1009,10 @@ public class DiplomacyScreen extends ApricityScreen {
         String id = element.getAttribute("id");
         String name = id == null || id.isEmpty() ? "#hint" + index : id;
         String content = textOf(element);
-        String content = textOf(element);
-        double box = rect == null ? 0 : rect.width;
+        double box = rect.width;
         double need = SetupPresets.textWidth(content, HINT_FONT_PX);
-        double right = rect == null ? 0 : rect.x + rect.width;
-        boolean over = rect != null && right > panelRight + 0.5;
+        double right = rect.x + rect.width;
+        boolean over = right > panelRight + 0.5;
         int rendered = renderedLines(element);
         int wouldWrap = TextFit.lineCount(content, (int) Math.floor(box), hintMeasure);
         double widest = TextFit.widestLine(content, (int) Math.floor(box), hintMeasure);
@@ -1039,7 +1038,7 @@ public class DiplomacyScreen extends ApricityScreen {
         if (element == null || element.getRenderer() == null) {
             return "?";
         }
-        var style = element.getComputedStyle();
+        com.sighs.apricityui.style.Style style = element.getComputedStyle();
         return style == null || style.whiteSpace == null ? "?" : style.whiteSpace;
     }
 
