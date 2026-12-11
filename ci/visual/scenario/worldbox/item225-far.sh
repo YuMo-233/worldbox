@@ -148,6 +148,9 @@ disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度
     z=$(clamp_center "$z" "$radius")
     echo "== $tag（$kind @($x,$z) 半径 $radius，圆心已夹到盘内）=="
     settle_at "$x" "$z"
+    # 告诉客户端「要标注的灾害区域」，渲染器每帧把它投影成屏幕矩形打 [disaster-region] 行，
+    # 判据读 screen_rect 当采样区（不再写死坐标）。灾前灾后各设一次（相机没动，矩形一样）。
+    cli "/worldbox view disaster-region $x $z $radius $kind" >/dev/null
     shot_valid "${tag}-before.png"
     sleep 8
     shot_valid "${tag}-before-dup.png"

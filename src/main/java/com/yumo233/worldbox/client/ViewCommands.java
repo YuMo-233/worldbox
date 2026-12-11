@@ -36,6 +36,20 @@ public final class ViewCommands {
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
                 // item167：像素档位只读读数（档位名 / vhh / 画布宽高 / 一格投影像素数），G-D 直接 grep 这一行
                 .then(Commands.literal("pixel").executes(context -> pixel(context.getSource())))
+                // Item 225：设置要标注的灾害区域，渲染器每帧把它投影成屏幕矩形打 [disaster-region]
+                // （判据读 screen_rect 当采样区，不再写死坐标）。clear 清掉。
+                .then(Commands.literal("disaster-region")
+                        .then(Commands.literal("clear")
+                                .executes(context -> disasterRegionClear(context.getSource())))
+                        .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("z", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("radius", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                        .executes(context -> disasterRegion(context.getSource(),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "z"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "radius"),
+                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(context, "kind"))))))))
                 .then(Commands.literal("residents")
                         .executes(context -> residents(context.getSource()))
                         .then(Commands.literal("on").executes(context -> residentsToggle(context.getSource(), true)))
@@ -253,6 +267,23 @@ public final class ViewCommands {
             return 0;
         }
         String line = readout.describe();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 0;
+    }
+
+    /** {@code /worldbox view disaster-region clear}：清掉灾害区域标注。 */
+    private static int disasterRegionClear(CommandSourceStack source) {
+        SandboxPixelRenderer.clearDisasterRegion();
+        source.sendSuccess(() -> Component.literal("灾害区域标注已清"), false);
+        return 0;
+    }
+
+    /** {@code /worldbox view disaster-region <x> <z> <r> <kind>}：设置要投影成屏幕矩形的灾害区域。 */
+    private static int disasterRegion(CommandSourceStack source, double x, double z, double radius, String kind) {
+        SandboxPixelRenderer.setDisasterRegion(kind, x, z, radius);
+        String line = String.format(java.util.Locale.ROOT,
+                "灾害区域标注 kind=%s center=%.1f,%.1f radius=%.1f", kind, x, z, radius);
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 0;
