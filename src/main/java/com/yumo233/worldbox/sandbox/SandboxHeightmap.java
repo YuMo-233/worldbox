@@ -18,12 +18,16 @@ import java.util.zip.Inflater;
  * <p><b>编码格式</b>（全部大端，压之前）：</p>
  * <pre>
  * int  magic      'WBM1'
- * short version   1
+ * short version   2
  * int  size       棋盘边长
  * int  seaLevel   海平面
  * short[size*size] 高度，行优先；每行第 0 格存原值，其余存「减左边一格」的差值（好压）
  * byte[size*size]  色号（{@link TerrainPalette}）
+ * byte[size*size]  地表覆盖 id（{@link com.yumo233.worldbox.far.VoxelSurfaceOverride}；版本 2 起才有）
  * </pre>
+ *
+ * <p>版本 1 没有最后那段覆盖 id：解码版本 1 的旧字节流时整段按 {@code NONE} 补齐，所以旧存档/旧包
+ * 照样能读，只是没有覆盖色（远景按原调色板画）。</p>
  *
  * <p>最后用 {@link Deflater} 整块压一次。差值编码只是为了压缩率高一点，
  * 解码时顺手累加回去，格式上不算多一层。</p>
@@ -31,8 +35,10 @@ import java.util.zip.Inflater;
 public final class SandboxHeightmap {
     /** 魔数 {@code 'WBM1'}。 */
     public static final int MAGIC = 0x57424D31;
-    /** 当前格式版本。 */
-    public static final short VERSION = 1;
+    /** 当前格式版本（2 = 加了地表覆盖 id 段）。 */
+    public static final short VERSION = 2;
+    /** 版本 1：只有高度 + 色号，没有覆盖 id 段。 */
+    public static final short VERSION_1 = 1;
     /** 压缩前头部字节数。 */
     public static final int HEADER_BYTES = 4 + 2 + 4 + 4;
 
@@ -40,8 +46,13 @@ public final class SandboxHeightmap {
     private final int seaLevel;
     private final short[] topSolid;
     private final byte[] colors;
+    private final byte[] surfaceOverride;
 
     public SandboxHeightmap(int size, int seaLevel, short[] topSolid, byte[] colors) {
+        this(size, seaLevel, topSolid, colors, null);
+    }
+
+    public SandboxHeightmap(int size, int seaLevel, short[] topSolid, byte[] colors, byte[] surfaceOverride) {
         if (size <= 0) {
             throw new IllegalArgumentException("size 必须为正：" + size);
         }
@@ -50,10 +61,15 @@ public final class SandboxHeightmap {
             throw new IllegalArgumentException("数组长度不对：期望 " + cells
                     + "，高度 " + topSolid.length + "，色号 " + colors.length);
         }
+        if (surfaceOverride != null && surfaceOverride.length != cells) {
+            throw new IllegalArgumentException("覆盖 id 数组长度不对：期望 " + cells
+                    + "，实际 " + surfaceOverride.length);
+        }
         this.size = size;
         this.seaLevel = seaLevel;
         this.topSolid = topSolid;
         this.colors = colors;
+        this.surfaceOverride = surfaceOverride;
     }
 
     public int size() {
@@ -83,9 +99,27 @@ public final class SandboxHeightmap {
         return this.colors[z * this.size + x] & 0xFF;
     }
 
-    /** 压缩前有多少字节（头部 + 每格 3 字节）。G12 报数用。 */
+    /**
+     * 这一列地表的覆盖 id（{@link com.yumo233.worldbox.far.VoxelSurfaceOverride}）。
+     *
+     * <p>没有覆盖段（版本 1 的旧图，或没设过）时恒返回 {@code 0}（NONE）。</p>
+     */
+    public int overrideAt(int x, int z) {
+        if (this.surfaceOverride == null) {
+            return 0;
+        }
+        return this.surfaceOverride[z * this.size + x] & 0xFF;
+    }
+
+    /** 这份图带不带覆盖 id 段（版本 2 起有）。 */
+    public boolean hasSurfaceOverride() {
+        return this.surfaceOverride != null;
+    }
+
+    /** 压缩前有多少字节（头部 + 每格 3 字节，版本 2 再加每格 1 字节覆盖 id）。G12 报数用。 */
     public int rawByteSize() {
-        return HEADER_BYTES + this.cellCount() * 3;
+        int perCell = this.surfaceOverride == null ? 3 : 4;
+        return HEADER_BYTES + this.cellCount() * perCell;
     }
 
     /** 整块压一次。返回的字节流可以直接塞进网络包或落盘。 */
@@ -93,7 +127,8 @@ public final class SandboxHeightmap {
         byte[] raw = new byte[this.rawByteSize()];
         ByteBuffer buffer = ByteBuffer.wrap(raw);
         buffer.putInt(MAGIC);
-        buffer.putShort(VERSION);
+        // 有覆盖段就写版本 2，没有就写版本 1（保持旧图字节流不变，旧客户端/旧测试照旧能读）。
+        buffer.putShort(this.surfaceOverride == null ? VERSION_1 : VERSION);
         buffer.putInt(this.size);
         buffer.putInt(this.seaLevel);
         int row = this.size;
@@ -104,6 +139,9 @@ public final class SandboxHeightmap {
             buffer.putShort(delta);
         }
         buffer.put(this.colors, 0, this.colors.length);
+        if (this.surfaceOverride != null) {
+            buffer.put(this.surfaceOverride, 0, this.surfaceOverride.length);
+        }
 
         // 等级 6（默认）而不是 9：1024² 的盘压缩后本来就只有两百多 KB，离 1 MB 预算很远，
         // 而 9 级在这份数据上要花十倍时间（实测 3 MB 输入 2000 ms vs 200 ms），
@@ -155,13 +193,15 @@ public final class SandboxHeightmap {
             throw new IllegalArgumentException("高度图魔数不对：" + Integer.toHexString(magic));
         }
         short version = buffer.getShort();
-        if (version != VERSION) {
+        if (version != VERSION && version != VERSION_1) {
             throw new IllegalArgumentException("高度图版本不认识：" + version);
         }
         int size = buffer.getInt();
         int seaLevel = buffer.getInt();
         int cells = size * size;
-        if (size <= 0 || raw.length != HEADER_BYTES + cells * 3) {
+        boolean hasOverride = version >= VERSION;
+        int expected = HEADER_BYTES + cells * (hasOverride ? 4 : 3);
+        if (size <= 0 || raw.length != expected) {
             throw new IllegalArgumentException("高度图长度对不上：size=" + size + "，长度 " + raw.length);
         }
 
@@ -172,6 +212,11 @@ public final class SandboxHeightmap {
         }
         byte[] colors = new byte[cells];
         buffer.get(colors, 0, cells);
-        return new SandboxHeightmap(size, seaLevel, topSolid, colors);
+        byte[] surfaceOverride = null;
+        if (hasOverride) {
+            surfaceOverride = new byte[cells];
+            buffer.get(surfaceOverride, 0, cells);
+        }
+        return new SandboxHeightmap(size, seaLevel, topSolid, colors, surfaceOverride);
     }
 }

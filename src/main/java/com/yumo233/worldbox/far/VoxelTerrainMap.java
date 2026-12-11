@@ -160,7 +160,13 @@ public final class VoxelTerrainMap {
                 float centerX = x + w * 0.5f;
                 float centerZ = z + d * 0.5f;
                 float hash = SeamMask.cellHash(x, z);
-                int topColor = VoxelStyle.of(base, VoxelStyle.TOP * sun);
+                // 地表方块覆盖色（Item 225）：这一列地表被灾害换过料（coal_block / sculk）就用覆盖色，
+                // 否则走原调色板。**只改顶面那一层**，侧壁 / 水面 / 侧裙照旧按地形基色画，
+                // 不改地形高度、不改其他区域。
+                int override = surface.overrideIndex(x, z);
+                int topColor = VoxelSurfaceOverride.hasOverride(override)
+                        ? VoxelStyle.raw(VoxelSurfaceOverride.color(override), VoxelStyle.TOP * sun)
+                        : VoxelStyle.of(base, VoxelStyle.TOP * sun);
                 builder.quad(x, z, topFace(x, h, z, fx1, fz1), topColor, topColor, topColor, topColor,
                         centerX, centerZ, hash);
                 counters.cells++;

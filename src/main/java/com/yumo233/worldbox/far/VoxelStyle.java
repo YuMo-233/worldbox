@@ -117,6 +117,21 @@ public final class VoxelStyle {
     }
 
     /**
+     * 覆盖色的顶点色：{@code 覆盖色 × f}，<b>不走</b> {@link #color} 的受光窗口夹紧。
+     *
+     * <p>为什么单独一条：{@link #color} 会把受光系数夹进 [0.62,1.61] 并回验长度比，目的是让
+     * 普通地形色量化后落进「基色槽 ± 一档」。但覆盖色（焦黑 / 病斑）要的恰恰是<b>很暗</b>——
+     * 受光系数远低于 0.62，量化后落到最暗的槽。走 {@link #color} 会被夹回 0.62、落不到暗槽。
+     * 所以这里只做「乘 f、通道夹到 255」，不碰受光窗口。f 由调用方给（顶面用 {@link #TOP}×太阳）。</p>
+     */
+    public static int raw(int packedColor, float factor) {
+        int r = Math.min(255, Math.round((packedColor & 0xFF) * factor));
+        int g = Math.min(255, Math.round(((packedColor >> 8) & 0xFF) * factor));
+        int b = Math.min(255, Math.round(((packedColor >> 16) & 0xFF) * factor));
+        return TerrainPalette.pack(r, g, b);
+    }
+
+    /**
      * 太阳因子 s ∈ [0.88,1.12]：按 16 格一块的确定性散列取值，让大地表不至于一片死平，
      * 又不会小到一格一噪点。棋盘外/负坐标同样有定义。
      */
