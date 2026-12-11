@@ -322,7 +322,6 @@ public final class NameplateTextLayout {
     public static int allyBlockPixels(int allyCount, boolean leader) {
         return allyBlockPixels(cellsOf(allyCount, leader));
     }
-    }
 
     /**
      * 文字左边沿（牌面像素）：左边的装饰之后留 2 像素。
