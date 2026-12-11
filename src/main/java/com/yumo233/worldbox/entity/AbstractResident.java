@@ -288,7 +288,7 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
 
     /** 每个服务端 tick 把模拟层算出的位置推给 {@link #applySimTransform}。 */
     @Override
-    protected void aiStep() {
+    public void aiStep() {
         super.aiStep();
         if (this.level().isClientSide() || this.follower == null || this.follower.done()) {
             return;
