@@ -2,20 +2,20 @@
 # Item 217 云端判据：三灾放完之后，受影响区域在画面上有没有「大面积变化」。
 #
 # 读数全部来自 tools/item217_disaster.py（两张同机位 PNG 的 changed_ratio / mean_abs），
-# **不看图**。阈值写死在那支工具里（0.35 / 8.0 / 对照 0.05），本脚本只负责把几组配对喂进去、
-# 汇总成 verdict，绝不按结果放宽阈值。
+# **不看图**。阈值写死在那支工具里（受影响区域 0.35 / 8.0，对照 0.05），本脚本只负责把几组
+# 配对喂进去、汇总成 verdict，绝不按结果放宽阈值。
 #
-# 五组读数（每组都要过，缺一组判红）：
-#   一、噪声基线：灾前两帧 vs 灾前两帧（同状态连拍）—— 云端画面自己在飘多少
-#   二、火：灾前 → 灾后，受影响区域
-#   三、瘟疫：灾前 → 灾后，受影响区域
-#   四、地震：灾前 → 灾后，受影响区域（这一片就是「有建筑的那块地」）
-#   五、对照：灾前 → 灾后，画面左缘那条没受灾的地面 —— 必须几乎不动，证明不是全局抖动
+# 读数分三类，缺一类判红：
+#   一、噪声基线：每组的灾前两帧（同状态连拍）—— 云端画面自己在飘多少
+#   二、受灾区：每组的灾前 → 灾后 —— 本条要证明的东西
+#   三、对照：<br>
+#       (a) 同一对帧里画面左缘那条没受灾的地面（局部对照：证明变化只发生在受影响区域）
+#       (b) 一场**不放灾**、但等同样长的时间与加载的配对（时间对照：证明不是「时间过去画面就会动」）
 #
-# 区域怎么定的（不是拍脑袋）：相机永远在目标城正南 50 格、离地 136 俯拍 55°，城的半径 40
-# 格的受灾圆盘正好落在画面中央：横向约占画面 25%~75%，纵向约占 25%~80%。所以
-#   受影响区域 --frac 25,25,50,55
-#   对照区域   --frac  2,35,10,30   （画面左缘，离城心 90 格开外，肯定在圆盘外）
+# 区域怎么定的（不是拍脑袋）：相机永远在目标城正南 50 格、离地 136 俯拍 55°，城的半径 40 格
+# 受灾圆盘落在画面中央，横向约占 25%~75%、纵向约占 25%~80%。所以
+#   受灾区 --frac 25,25,50,55
+#   左缘   --frac  2,35,10,30   （离城心 90 格开外，肯定在圆盘外）
 set +e
 
 mkdir -p "${VB_OUT_DIR}"
@@ -54,28 +54,26 @@ judge() {
 }
 
 echo >>"$OUT"
-echo "== 1/5 噪声基线（同状态连拍，整幅） ==" | tee -a "$OUT"
+echo "== 1/4 噪声基线：每组灾前两帧（同状态连拍，整幅） ==" | tee -a "$OUT"
 judge "火-基线"   "01-fire-before.png"   "01-fire-before-dup.png"   "0,0,100,100" --expect-control
 judge "瘟疫-基线" "02-plague-before.png" "02-plague-before-dup.png" "0,0,100,100" --expect-control
 judge "地震-基线" "03-quake-before.png"  "03-quake-before-dup.png"  "0,0,100,100" --expect-control
 
 echo >>"$OUT"
-echo "== 2/5 火：受影响区域成片烧黑 ==" | tee -a "$OUT"
-judge "火-受灾区" "01-fire-before.png" "01-fire-after.png" "$AFFECTED_BOX" --expect-affected
-
-echo >>"$OUT"
-echo "== 3/5 瘟疫：受影响区域成片病斑 ==" | tee -a "$OUT"
+echo "== 2/4 受灾区：灾前 → 灾后（火 / 瘟疫 / 地震各一组） ==" | tee -a "$OUT"
+judge "火-受灾区"   "01-fire-before.png"   "01-fire-after.png"   "$AFFECTED_BOX" --expect-affected
 judge "瘟疫-受灾区" "02-plague-before.png" "02-plague-after.png" "$AFFECTED_BOX" --expect-affected
+judge "地震-受灾区" "03-quake-before.png"  "03-quake-after.png"  "$AFFECTED_BOX" --expect-affected
 
 echo >>"$OUT"
-echo "== 4/5 地震：有建筑的那块地，建筑被移除 ==" | tee -a "$OUT"
-judge "地震-受灾区" "03-quake-before.png" "03-quake-after.png" "$AFFECTED_BOX" --expect-affected
+echo "== 3/4 局部对照：同一对帧里画面左缘的未受灾地面 ==" | tee -a "$OUT"
+judge "火-左缘"   "01-fire-before.png"   "01-fire-after.png"   "$CONTROL_BOX" --expect-control
+judge "瘟疫-左缘" "02-plague-before.png" "02-plague-after.png" "$CONTROL_BOX" --expect-control
+judge "地震-左缘" "03-quake-before.png"  "03-quake-after.png"  "$CONTROL_BOX" --expect-control
 
 echo >>"$OUT"
-echo "== 5/5 对照：画面左缘的未受灾地面几乎不动 ==" | tee -a "$OUT"
-judge "火-对照"   "01-fire-before.png"   "01-fire-after.png"   "$CONTROL_BOX" --expect-control
-judge "瘟疫-对照" "02-plague-before.png" "02-plague-after.png" "$CONTROL_BOX" --expect-control
-judge "地震-对照" "03-quake-before.png"  "03-quake-after.png"  "$CONTROL_BOX" --expect-control
+echo "== 4/4 时间对照：不放灾，只等同样长的时间与加载 ==" | tee -a "$OUT"
+judge "时间对照" "04-control-before.png" "04-control-after.png" "$AFFECTED_BOX" --expect-control
 
 # ---------------------------------------------------------------- 汇总
 verdict=RED
