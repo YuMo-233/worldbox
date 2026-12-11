@@ -758,6 +758,9 @@ step "15 AI 王国自己的牌（05-ai-kingdom）：证明纹章格渲染路径�
 # PEACE→TENSION→WAR，没有产出 ALLIANCE 的分支），所以「AI 盟友出现在别人的盟友格里」
 # 这张帧造不出来。但「AI 王国的城主格画成该王国色的纹章格」这条渲染路径本身能验：
 # 挑一座不属于 Dev/Alex/Bo/Cy 的城（= AI 王国的城），它的首都牌第 0 格必然是「纹」。
+srv '/worldbox settle CI无主城' >/dev/null
+sleep 4
+note "  放移民（控制台执行 ⇒ 没有玩家实体 ⇒ 政体不绑 playerUuid，就是个 AI 王国）：$(last_line "$SRV_LOG" 'settle')"
 srv '/worldbox sim city list' >/dev/null
 sleep 3
 AI_CANDIDATES=$(grep -aF 'sim city: #' "$SRV_LOG" | tail -60 | python3 -c '
@@ -784,6 +787,12 @@ for cand in $AI_CANDIDATES; do
     ai_z=${ai_rest%%,*}; ai_pol=${ai_rest#*,}
     srv "/execute as Dev run worldbox travel city $ai_cid" >/dev/null
     sleep 3
+    # 这座城的地面高度跟 Dev 的城不一样，机位候选要按它自己的落点算
+    ai_ground=$(travel_ground "$ai_cid")
+    case "$ai_ground" in
+        ''|*[!0-9]*) ai_ground=$GROUND_Y ;;
+    esac
+    GROUND_Y=$ai_ground
     if ! find_camera "$ai_x" "$ai_z" ai; then
         note "  AI 城 #$ai_cid（国$ai_pol）没挑到牌，换下一个"
         continue
