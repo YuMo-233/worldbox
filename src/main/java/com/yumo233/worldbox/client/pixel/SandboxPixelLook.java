@@ -135,8 +135,33 @@ public final class SandboxPixelLook {
             log("toneIndex 自检 {} 原色 -> 槽 {}（阈值中枢 x=0,y=0）", TERRAIN_NAMES[i],
                     toneIndex(data, chosen, r, g, b, 0, 0));
         }
+        // 覆盖色（Item 225）落槽自检：焦黑 / 病斑 与原地形各自量化到第几槽、差多远
+        logFarPalette(data, chosen, "原地形", com.yumo233.worldbox.far.VoxelBaseColors.rgb(
+                com.yumo233.worldbox.far.VoxelBaseColors.GRASS));
+        logFarPalette(data, chosen, "烧后", com.yumo233.worldbox.far.VoxelBaseColors.rgb(
+                com.yumo233.worldbox.far.VoxelSurfaceOverride.COAL_COLOR));
+        logFarPalette(data, chosen, "病后", com.yumo233.worldbox.far.VoxelBaseColors.rgb(
+                com.yumo233.worldbox.far.VoxelSurfaceOverride.BLIGHT_COLOR));
         selected = chosen;
         return data;
+    }
+
+    /**
+     * 打一行 {@code [far-palette]}：某种顶点色量化到 Moss 第几槽、出来是什么 RGB。
+     *
+     * <p>判据用：把「原地形 / 烧后 / 病后」三条并排看，Δ 小就是色差不够（要调映射），
+     * Δ 大而画面上看不到，就是覆盖色没送到客户端（要查下发链）。</p>
+     */
+    private static void logFarPalette(SandboxPaletteData data, SandboxPaletteData.Palette palette,
+                                      String name, int packed) {
+        int r = (packed >> 16) & 0xFF;
+        int g = (packed >> 8) & 0xFF;
+        int b = packed & 0xFF;
+        int slot = toneIndex(data, palette, r / 255.0f, g / 255.0f, b / 255.0f, 0, 0);
+        int out = palette != null ? palette.color(Math.min(slot, palette.colors().length - 1)) : 0;
+        log("[far-palette] {} 方块色={} rgb={},{},{} 量化槽={} 远景rgb={},{},{}", name,
+                String.format(Locale.ROOT, "%06X", packed & 0xFFFFFF), r, g, b, slot,
+                (out >> 16) & 0xFF, (out >> 8) & 0xFF, out & 0xFF);
     }
 
     private static SandboxPaletteData.Palette selected;

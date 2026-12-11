@@ -206,6 +206,7 @@ public final class SandboxHeightmapSender {
         ColumnOverride sculpt = columnOverride;
         ColumnPlate city = cityPlate;
         if (sculpt == null && city == null) {
+            WorldBoxMod.LOGGER.info("[worldbox] [far-override] 跳过装饰层：sculpt/city 均为 null，覆盖色一律 NONE");
             return base;
         }
         long version = OVERLAY_VERSION.get();
@@ -219,6 +220,8 @@ public final class SandboxHeightmapSender {
             int seaLevel = base.seaLevel();
             int width = size;
             byte[] overrides = new byte[base.cellCount()];
+            int coalCount = 0;
+            int blightCount = 0;
             for (int z = 0; z < size; z++) {
                 int row = z * width;
                 for (int x = 0; x < size; x++) {
@@ -236,7 +239,16 @@ public final class SandboxHeightmapSender {
                                 TerrainPalette.patchNoise(x, z));
                         overrides[index] = (byte) surfaceOverrideId(sandbox, x, top, z);
                     }
+                    if (overrides[index] == VoxelSurfaceOverride.COAL) {
+                        coalCount++;
+                    } else if (overrides[index] == VoxelSurfaceOverride.BLIGHT) {
+                        blightCount++;
+                    }
                 }
+            }
+            if (coalCount > 0 || blightCount > 0) {
+                WorldBoxMod.LOGGER.info("[worldbox] [far-override] 装饰层重算：COAL={} 列，BLIGHT={} 列（共 {} 列）",
+                        coalCount, blightCount, base.cellCount());
             }
             decoratedTops = topSolid;
             decoratedColors = colors;
