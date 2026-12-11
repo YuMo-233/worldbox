@@ -96,7 +96,9 @@ public final class ViewCommands {
                                                 .executes(context -> probe(context.getSource(),
                                                         IntegerArgumentType.getInteger(context, "x"),
                                                         IntegerArgumentType.getInteger(context, "y"))))))
-                        .then(Commands.literal("off").executes(context -> probeOff(context.getSource()))))
+                        .then(Commands.literal("off").executes(context -> probeOff(context.getSource())))
+                        // 把鼠标挪开（不落回冻住的真鼠标位置）：折叠帧 / 关闭帧靠它
+                        .then(Commands.literal("park").executes(context -> probePark(context.getSource()))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -227,6 +229,16 @@ public final class ViewCommands {
     private static int probe(CommandSourceStack source, int x, int y) {
         com.yumo233.worldbox.client.ui.NameplateHover.probe("x", x, y);
         String line = "名牌悬停靶子 点=" + x + "," + y + " 来源="
+                + com.yumo233.worldbox.client.ui.NameplateHover.source();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view probe park}：把鼠标挪到不压任何 +N 角标的地方（折叠帧 / 关闭帧用）。 */
+    private static int probePark(CommandSourceStack source) {
+        com.yumo233.worldbox.client.ui.NameplateHover.parkPointer();
+        String line = "名牌悬停靶子 已挪开 来源="
                 + com.yumo233.worldbox.client.ui.NameplateHover.source();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);

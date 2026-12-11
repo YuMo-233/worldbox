@@ -17,8 +17,8 @@
 #
 # 三帧（同机位、同世界时间，中间只动「鼠标怼没怼在 +N 角标上」）：
 #   01-folds   鼠标怼在屏幕角落（不碰任何 +N）         → 名单关
-#   02-open    /worldbox view probe x <角标 x+w/2> <y+h/2> → 名单开
-#   03-closed  /worldbox view probe off                → 名单关回去
+#   02-open    /worldbox view probe x <角标中心>      → 名单开
+#   03-closed  /worldbox view probe park              → 名单关回去（鼠标挪到不压角标的地方）
 # 判据（item220-allylist-gate.sh）只吃这 6 张图 + 诊断 tsv。
 #
 # 为什么用 /worldbox view probe 而不是真鼠标：云端是 Xvfb，鼠标坐标恒在窗口外，
@@ -280,10 +280,25 @@ print(max(vals) if vals else 0)
 # 场景只负责把鼠标怼到一个已知在屏内的位置；究竟怼没怼中，由 [allylist] 诊断行
 # 的「角标=x,y,s」自己报（判据也读那一行）。为了把鼠标投过去，这里用展开帧时
 # 客户端日志里那条 [allylist] 的角标读数（先 probe 一次随便的点让它展开，再按读数精修）。
-probe_point() { # <x_dev> <y_dev>
-    call_on "$A_PORT" client.command "{\"command\":\"worldbox view probe x $1 $2\"}" >/dev/null 2>&1 \
-        || srv "/execute as Dev run worldbox view probe x $1 $2" >/dev/null
+# 悬停靶子的投递口：**只走客户端指令**（/worldbox view probe 是 RegisterClientCommands，
+# 服务端没有这条命令，写成 `execute as Dev run worldbox view probe …` 一定失败）。
+# 它拿到的是「GUI 像素」，而诊断行里的矩形是**设备像素**（GUI 像素 × guiScale），
+# 所以这里统一除一次再发。
+probe_cmd() { # <子命令> [设备像素 x] [设备像素 y]
+    local scale cmd
+    scale=$(diag_raw | sed -n 's/.*GUI×\([0-9]\+\).*/\1/p')
+    scale=${scale:-1}
+    [ "$scale" -lt 1 ] && scale=1
+    if [ "$#" -ge 3 ]; then
+        cmd="worldbox view probe x $(( $2 / scale )) $(( $3 / scale ))"
+    else
+        cmd="worldbox view probe $1"
+    fi
+    call_on "$A_PORT" client.command "{\"command\":\"$cmd\"}" >/dev/null 2>&1
     sleep 1
+}
+probe_point() { # <x_dev> <y_dev>
+    probe_cmd x "$1" "$2"
 }
 badge_of() { printf '%s' "$1" | sed -n 's/.*角标=\([0-9-]*\),\([0-9-]*\),\([0-9-]*\).*/\1 \2 \3/p'; }
 
@@ -568,10 +583,11 @@ if [ "${ALLY_NOW:-0}" -lt 6 ]; then
     note "【未验证】盟友数 < 6，+N 出不来 ⇒ 名单这条本轮未验证（结盟机制侧：AI 王国进不了玩家联盟表，Item 224）"
 fi
 
-step "11 关名单 + 拍 01-folds（鼠标不在角标上）"
-call_on "$A_PORT" client.command "{\"command\":\"worldbox view probe off\"}" >/dev/null 2>&1 || \
-    srv '/execute as Dev run worldbox view probe off' >/dev/null
-sleep 3
+step "11 挪开鼠标 + 拍 01-folds"
+# 必须 park 而不是 probe off：云端 Xvfb 的真鼠标冻在窗口中心，而相机对着的那块牌的中心
+# 往往正好压着 +N 角标 —— probe off 会落回真鼠标位置，折叠帧就也变成「展开」了。
+probe_cmd park
+sleep 4
 frame 01-folds
 
 step "12 怼 +N 角标 + 拍 02-open"
@@ -621,9 +637,8 @@ OPEN_LIST=$(grep -a '\[allylist\] 展开=开' "$A_LOG" 2>/dev/null | tail -1 | s
 reading "list.open=$(printf '%s' "$OPEN_LIST" | head -c 600)"
 note "  展开帧名单行：${OPEN_LIST:-（没有）}"
 
-step "13 收掉鼠标 + 拍 03-closed"
-call_on "$A_PORT" client.command "{\"command\":\"worldbox view probe off\"}" >/dev/null 2>&1 || \
-    srv '/execute as Dev run worldbox view probe off' >/dev/null
+step "13 挪开鼠标 + 拍 03-closed"
+probe_cmd park
 sleep 5
 frame 03-closed
 CLOSED_LIST=$(grep -a '\[allylist\] 展开=关' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')

@@ -54,13 +54,28 @@ public final class NameplateHover {
     /** 收掉靶子（场景脚本关名单时调）。 */
     public static void clearProbe() {
         probeOn = false;
+        probe = null;
+    }
+
+    /**
+     * 把鼠标「挪到角落」：不让它落在任何 +N 角标上，但也不回到冻住的真鼠标位置。
+     *
+     * <p>为什么需要它：云端 Xvfb 的真鼠标会冻在窗口中心，而相机对准的那块牌的中心往往正好
+     * 压着它的 +N 角标 —— 于是「折叠帧」也会是展开的、三帧读出来一模一样。折叠 / 关闭帧
+     * 必须显式把鼠标挪开，这样「展开 vs 折叠」的差才只由「鼠标在不在角标上」决定。</p>
+     */
+    public static void parkPointer() {
+        probe = new Probe("park", -1, -1, 0, 0, System.currentTimeMillis() + PROBE_TTL_TICKS * 50L);
+        probeOn = true;
     }
 
     /**
      * 云端人机投递的「鼠标怼在这里」。
      *
      * @param target 靶子的文字标识（诊断用：城 id / 世界坐标）
-     * @param deviceX, deviceY 屏幕点（设备像素；{@code < 0} 表示没有点，退回真实鼠标）
+     * @param deviceX, deviceY 屏幕点（设备像素；{@code < 0} 表示「把鼠标挪出窗口 / 挪到角落」，
+     *        也就是「鼠标不在任何 +N 角标上」。云端 Xvfb 的真鼠标会冻在窗口中心，
+     *        而中心往往正好压在某块牌的角标上 —— 折叠帧必须显式把它挪开，不然三帧全是展开的）
      */
     public static void probe(String target, int deviceX, int deviceY) {
         Minecraft minecraft = Minecraft.getInstance();
@@ -81,12 +96,10 @@ public final class NameplateHover {
      */
     public static int[] pointerDevice() {
         Probe current = probe;
-        if (!probeActive() || current == null || current.deviceX() < 0 || current.deviceY() < 0) {
+        if (!probeActive() || current == null) {
             return null;
         }
-        if (current.deviceX() >= current.screenWidth() || current.deviceY() >= current.screenHeight()) {
-            return null;
-        }
+        // parkPointer 投的是 −1,−1：落在任何判定矩形之外（「鼠标不在角标上」）
         return new int[] {current.deviceX(), current.deviceY()};
     }
 
