@@ -129,52 +129,29 @@ srv '/worldbox sim polity new 丁国'
 sleep 2
 log_lines 'sim polity new' | tail -2 | sed 's/^/    /'
 
-# 方阵中心：必须在棋盘**中部**，不能贴近边缘 —— 像素艺术层在棋盘边缘会把视野裁掉一半，
-# 靠近北缘时那一对疆域会几乎整块被裁到画面外（实测只剩 400 来像素，判据判红）。
-# 依次试几个中部候选点，取第一个离开局城够远的。
-clearance_at() {   # $1=x $2=z → 打到最近开局城的距离（没有开局城时给 9999）
-    awk -v cx="$1" -v cz="$2" -v f="$OUT/city-pos-origin.txt" '
-        BEGIN {
-            mind = 9999;
-            while ((getline line < f) > 0) {
-                split(line, a, " ");
-                if (a[1] == "") continue;
-                dx = cx - a[1]; dz = cz - a[2];
-                d = sqrt(dx * dx + dz * dz);
-                if (d < mind) mind = d;
-            }
-            close(f);
-            printf "%d", mind;
-        }'
-}
-CX=""; CZ=""; CLEAR=0
-for cand in "286,696" "320,704" "250,650" "700,700" "750,250" "512,700" "200,300"; do
-    tx="${cand%%,*}"; tz="${cand#*,}"
-    tc=$(clearance_at "$tx" "$tz")
-    echo "  候选中心 ($tx,$tz)：离开局城 $tc 格"
-    if [ "$tc" -ge 150 ]; then CX=$tx; CZ=$tz; CLEAR=$tc; break; fi
-done
-if [ -z "$CX" ]; then
-    CX="${BOARD_HALF:-512}"; CZ=$((BOARD / 2)); CLEAR=0
-    echo "  【警告】没有候选点够开阔，退回棋盘中心 ($CX,$CZ)" >&2
-fi
-echo "== 采样方阵中心 ($CX,$CZ)，离最近的开局城 $CLEAR 格 =="
-if [ "${CLEAR:-0}" -lt 150 ]; then
-    echo "  【警告】空地不够大（$CLEAR < 150），建城可能被 settleMinDistance 拒 —— 判据会红，看下面回执" >&2
-fi
+# 这里不再动态挑中心：机位必须落在「x≈512、z∈[282,742]」这条带里（见下面坐标那段注释），
+# 位置是算好的，不由「离开局城最远」决定。
+echo "== 四座城的目标坐标：A/B ($((512 - 110)),350)/($((512 + 110)),350)，C/D ($((512 - 110)),700)/($((512 + 110)),700) =="
 
-# 四座城摆成方阵（边长 220）：A、B 在北（联盟那一对），C、D 在南（交战那一对）。
+# 四座城摆成两对：A、B 在北（联盟那一对），C、D 在南（交战那一对）；每对东西向并排、相距 220。
 # 边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠。
-# 两个机位分别对准两对的中心（见拍图那段的注释：艺术层有整体偏移，一帧塞四块会被裁）。
+#
+# 坐标为什么是这个数：像素艺术层在棋盘边缘会把视野裁掉一半（实测相机贴着北缘时，
+# 那一对疆域只剩 400 来像素；贴着南缘时整块跑到画面右半边之外）。而棋盘 1024 格、
+# 俯瞰视野约 1006×564 格，所以**相机必须落在 x≈512、z∈[282,742] 这一条带里**。
+# 于是两个机位放在 z=350 与 z=700（都在带内），各自正对一对。
+CX=512
+ALLIANCE_Z=350
+WAR_Z=700
 HALF=110
-AX=$((CX - HALF)); AZ=$((CZ - HALF))
-BX=$((CX + HALF)); BZ=$((CZ - HALF))
-CCX=$((CX - HALF)); CCZ=$((CZ + HALF))
-DX=$((CX + HALF)); DZ=$((CZ + HALF))
+AX=$((CX - HALF)); AZ=$ALLIANCE_Z
+BX=$((CX + HALF)); BZ=$ALLIANCE_Z
+CCX=$((CX - HALF)); CCZ=$WAR_Z
+DX=$((CX + HALF)); DZ=$WAR_Z
 CAM_ALLIANCE_X=$CX
-CAM_ALLIANCE_Z=$((CZ - HALF))
+CAM_ALLIANCE_Z=$ALLIANCE_Z
 CAM_WAR_X=$CX
-CAM_WAR_Z=$((CZ + HALF))
+CAM_WAR_Z=$WAR_Z
 
 echo "== 给四个政体各建一座 3 级城（人口 200，疆域半径 90） =="
 MISSING=0
