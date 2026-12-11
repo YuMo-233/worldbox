@@ -278,7 +278,7 @@ public final class CreatureLedger {
         }
         raidTick(sim, day);
 
-        boolean decideNow = aiPeriodTicks <= 1 || (tickIndex % aiPeriodTicks) == 0L;
+        boolean decideAll = aiPeriodTicks <= 1;
         // 先快照编号再遍历：决策与伤害结算都会删表，直接遍历会 ConcurrentModificationException。
         List<Integer> ids = new ArrayList<>(byId.keySet());
         for (int id : ids) {
@@ -286,6 +286,11 @@ public final class CreatureLedger {
             if (creature == null) {
                 continue;
             }
+            // 决策按编号分相：{@code tickIndex % period == id % period}。全表同相的话，
+            // 新生的野兽要等到下一个整除点才动（最多站 8 天，够被驻军砍死两轮了），
+            // 分相之后每头各有各的节拍，同一 tick 上要算的个体也少，摊得更平。
+            boolean decideNow = decideAll
+                    || Math.floorMod(tickIndex, aiPeriodTicks) == Math.floorMod(creature.id, aiPeriodTicks);
             if (decideNow) {
                 decide(sim, creature, tickIndex);
             }
