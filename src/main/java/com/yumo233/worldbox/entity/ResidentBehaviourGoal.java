@@ -273,7 +273,7 @@ public class ResidentBehaviourGoal extends Goal {
                 this.resident.getResidentId() * 0x9E3779B97F4A7C15L ^ nowTick);
         // 随机转身（不依赖移动）。
         if (this.idle.shouldTurn(nowTick, random)) {
-            float newYaw = this.resident.getYRot() + (random.nextDouble() - 0.5f) * 180.0f;
+            float newYaw = this.resident.getYRot() + (float) ((random.nextDouble() - 0.5d) * 180.0d);
             this.resident.setYRot(newYaw);
             this.resident.setYHeadRot(newYaw);
         }
