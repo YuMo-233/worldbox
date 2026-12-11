@@ -48,9 +48,6 @@ public final class CreatureEntityService {
     /** 回收半径比生成半径多出来的格数（滞回）。 */
     static final double RECYCLE_MARGIN = 4.0d;
 
-    /** 真身与模拟坐标差超过这么多格才挪（省掉每轮无意义的 moveTo）。 */
-    static final double POSITION_EPSILON = 0.05d;
-
     private CreatureEntityService() {}
 
     @SubscribeEvent
@@ -197,6 +194,7 @@ public final class CreatureEntityService {
             return false;
         }
         entity.moveTo(bx + 0.5d, by, bz + 0.5d, level.getRandom().nextFloat() * 360.0f, 0.0f);
+        entity.setSimTarget(spot.x(), spot.z());
         entity.setCreatureId(source.id);
         entity.setSpeciesKey(source.species.key());
         entity.setStateName(source.state.name());
@@ -208,19 +206,22 @@ public final class CreatureEntityService {
         return true;
     }
 
-    /** 把真身摆到模拟坐标上：模拟层是权威，实体层只是跟着站。 */
+    /**
+     * 把模拟坐标交给真身，让它每 tick 自己迈过去（见 {@link CreatureEntity#aiStep()}）。
+     *
+     * <p>这里<b>不再 moveTo</b>：tick 结尾硬设坐标的话，下一 tick 的 {@code xo} 已经等于新坐标，
+     * 位置差恒为 0，{@code walkAnimation} 不推进 —— 四条腿会站着平移。真正的迈步在实体自己的
+     * {@code aiStep} 里，那里才看得见「这一 tick 走了多远」。</p>
+     *
+     * <p>只做一件实体侧的事：区块没加载就别给目标，免得它朝未加载的地形迈。</p>
+     */
     private static void snapTo(ServerLevel level, CreatureEntity entity, double x, double z) {
-        if (Math.abs(entity.getX() - x) < POSITION_EPSILON && Math.abs(entity.getZ() - z) < POSITION_EPSILON) {
-            return;
-        }
         int bx = Mth.floor(x);
         int bz = Mth.floor(z);
         if (!level.hasChunk(bx >> 4, bz >> 4)) {
             return;
         }
-        int by = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, bx, bz);
-        entity.moveTo(x, Math.max(by, level.getMinBuildHeight() + 1), z,
-                entity.getYRot(), entity.getXRot());
+        entity.setSimTarget(x, z);
     }
 
     /** 回收一个真身：直接 discard（不触发死亡事件），野兽表一条都不动。 */
