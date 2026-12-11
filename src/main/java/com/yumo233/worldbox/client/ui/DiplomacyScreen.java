@@ -452,6 +452,8 @@ public class DiplomacyScreen extends ApricityScreen {
         String roleText;
         String messageText;
         String suzerainText;
+        // 诊断行用的宗主记号：语言无关（独立 = "-"，否则是宗主名字），判据读它而不是界面上那句译文。
+        String suzerainToken;
         boolean confirming = false;
         String confirmText = "";
 
@@ -460,6 +462,7 @@ public class DiplomacyScreen extends ApricityScreen {
             pendingText = "-";
             roleText = "-";
             suzerainText = text("worldbox.diplomacy.independent");
+            suzerainToken = "-";
             messageText = view == null ? text("worldbox.diplomacy.no_view") : view.message();
         } else {
             dayText = text("worldbox.diplomacy.day", view.day());
@@ -471,6 +474,7 @@ public class DiplomacyScreen extends ApricityScreen {
             suzerainText = view.suzerain() == null
                     ? text("worldbox.diplomacy.independent")
                     : text("worldbox.diplomacy.suzerain_row", view.suzerain().name());
+            suzerainToken = view.suzerain() == null ? "-" : firstSegment(view.suzerain().name());
             messageText = view.message() == null || view.message().isBlank() ? "-" : view.message();
 
             List<DiplomacyViewPayload.MailView> inbox = view.inbox();
@@ -567,7 +571,7 @@ public class DiplomacyScreen extends ApricityScreen {
 
         // 云端画面判据靠这一行读数（不靠肉眼看图）：附庸名字、宗主、目标行数、联盟行数。
         // 只在真正重画（指纹变了）时打一遍，别每 tick 刷屏。
-        logPanelState(vassalLines, suzerainText, targetLines, allianceLines);
+        logPanelState(vassalLines, suzerainToken, targetLines, allianceLines);
 
         // 两个输入框的内容归玩家：这里不回写，免得把正在打的字冲掉。
         if (confirming) {
@@ -656,8 +660,12 @@ public class DiplomacyScreen extends ApricityScreen {
     /**
      * 打一行面板读数，给云端画面判据用（判据抓这行、断言名字与行数，不靠肉眼看图）：
      * {@code [diplo-panel] 附庸=名字1,名字2 宗主=- 目标行数=N 联盟行数=N}。
+     *
+     * <p>{@code suzerainToken} 是<b>语言无关</b>的记号（独立国是 {@code -}，否则是宗主名字）：
+     * 界面那句「独立 / Independent」跟着客户端语言走，判据拿它当断言值会在英文客户端上假红
+     * （实测 2026-12-11：en_us 下打出 {@code 宗主=Independent}）。</p>
      */
-    private void logPanelState(String[] vassalLines, String suzerainText, String[] targetLines,
+    private void logPanelState(String[] vassalLines, String suzerainToken, String[] targetLines,
                                String[] allianceLines) {
         String vassals = Arrays.stream(vassalLines)
                 .filter(line -> !line.isEmpty() && !line.equals(text("worldbox.diplomacy.vassals_none")))
@@ -667,7 +675,7 @@ public class DiplomacyScreen extends ApricityScreen {
         int targetRows = (int) Arrays.stream(targetLines).filter(line -> !line.isEmpty()).count();
         int allianceRows = (int) Arrays.stream(allianceLines).filter(line -> !line.isEmpty()).count();
         LOGGER.info("[diplo-panel] 附庸={} 宗主={} 目标行数={} 联盟行数={}", vassals,
-                suzerainText == null || suzerainText.isBlank() ? "-" : firstSegment(suzerainText),
+                suzerainToken == null || suzerainToken.isBlank() ? "-" : suzerainToken,
                 targetRows, allianceRows);
     }
 
