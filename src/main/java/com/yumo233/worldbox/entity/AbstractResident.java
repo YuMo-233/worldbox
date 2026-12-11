@@ -329,11 +329,12 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
 
         if (dist > 1e-6d) {
             this.setPos(tx, this.getY(), tz);
-            // 有位移：朝向位移方向（MC yaw：0 = +Z，-90 = +X）。
-            this.setYRot((float) (Math.atan2(dz, dx) * 180.0d / Math.PI) - 90.0f);
+            // 有位移：朝向位移方向（MC yaw：0 = +Z，-90 = +X），归一到 [-180, 180)。
+            this.setYRot(net.minecraft.util.Mth.wrapDegrees(
+                    (float) (Math.atan2(dz, dx) * 180.0d / Math.PI) - 90.0f));
         } else {
             // 静止：用模拟层给的朝向（IDLE 随机转身走这条），不归零、不抖。
-            this.setYRot(targetYaw);
+            this.setYRot(net.minecraft.util.Mth.wrapDegrees(targetYaw));
         }
         this.setYHeadRot(this.getYRot());
         this.yBodyRot = this.getYRot();
