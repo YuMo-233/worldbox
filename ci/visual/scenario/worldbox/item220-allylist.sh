@@ -285,7 +285,7 @@ print(max(vals) if vals else 0)
 # 它拿到的是「GUI 像素」，而诊断行里的矩形是**设备像素**（GUI 像素 × guiScale），
 # 所以这里统一除一次再发。
 probe_cmd() { # <子命令> [设备像素 x] [设备像素 y]
-    local scale cmd want before tries=0
+    local scale cmd want before tries=0 now
     scale=$(diag_raw | sed -n 's/.*GUI×\([0-9]\+\).*/\1/p')
     scale=${scale:-1}
     [ "$scale" -lt 1 ] && scale=1
@@ -300,13 +300,16 @@ probe_cmd() { # <子命令> [设备像素 x] [设备像素 y]
             *)    want="名牌悬停靶子" ;;
         esac
     fi
-    # 必须确认指令真的落到客户端：上一轮 step 11 的 park 静默失败（客户端还没连上），
-    # 结果折叠帧也读成「展开=开」。这里按日志里的回显轮询，最多试 6 次。
-    before=$(grep -acF "$want" "$A_LOG" 2>/dev/null || echo 0)
-    while [ "$tries" -lt 6 ]; do
+    # 必须确认指令真的落到客户端：客户端刚连上时指令会被吞，折叠帧就也读成「展开=开」。
+    # 注意 `grep -c` 数到 0 时会**同时**打印 0 并以 1 退出，写成 `|| echo 0` 会把 before
+    # 拼成 "0\n0"，`-gt` 直接报整数错误 ⇒ 循环永远试满 6 次、永远报「没回显」。
+    count_echo() { grep -acF "$1" "$A_LOG" 2>/dev/null | head -1 | tr -d '\n'; }
+    before=$(count_echo "$want"); before=${before:-0}
+    while [ "$tries" -lt 10 ]; do
         call_on "$A_PORT" client.command "{\"command\":\"$cmd\"}" >/dev/null 2>&1
         sleep 2
-        if [ "$(grep -acF "$want" "$A_LOG" 2>/dev/null || echo 0)" -gt "$before" ]; then
+        now=$(count_echo "$want"); now=${now:-0}
+        if [ "$now" -gt "$before" ] 2>/dev/null; then
             return 0
         fi
         tries=$((tries + 1))
@@ -317,12 +320,24 @@ probe_cmd() { # <子命令> [设备像素 x] [设备像素 y]
 probe_point() { # <x_dev> <y_dev>
     probe_cmd x "$1" "$2"
 }
+# 投完点别急着拍：等诊断行真的翻到想要的状态（客户端把指令排进渲染线程要几秒）。
+probe_wait_state() { # 开|关  [最多等几秒]
+    local want=$1 limit=${2:-40} waited=0 line state
+    while [ "$waited" -lt "$limit" ]; do
+        line=$(allylist_raw)
+        state=$(printf '%s' "$line" | sed -n 's/.*展开=\([开关]\).*/\1/p')
+        [ "$state" = "$want" ] && return 0
+        sleep 2
+        waited=$((waited + 2))
+    done
+    return 1
+}
 # park 之后立刻读一次诊断，判定「展开到底是不是悬停触发的」：
 #   展开=关 → park 生效，展开是悬停；展开=开 且鼠标在 −1,−1 → 展开是点击粘住的。
 probe_park_and_report() {
     probe_cmd park || true
-    # 诊断有 5 秒节流；park 不置 dirty，所以等够 6 秒让新状态落一行
-    sleep 6
+    # 等到诊断行真的翻成「关」；翻不动就是另一回事，直接照实报出来
+    probe_wait_state 关 40 || true
     local line state mouse
     line=$(allylist_raw)
     state=$(printf '%s' "$line" | sed -n 's/.*展开=\([开关]\).*/\1/p')
@@ -661,7 +676,9 @@ fi
 BADGE2=$(badge_of "$(allylist_raw)")
 reading "badge.dev=${BADGE2:-NA}"
 note "  角标读数（最终）：${BADGE2:-（没命中）}"
-sleep 4
+# 别拍早了：等诊断行真的翻成「展开=开」再拍（客户端把指令排进渲染线程要几秒）
+probe_wait_state 开 40 || true
+sleep 2
 wait_plates_stable 120 || true
 frame 02-open
 OPEN_LIST=$(grep -a '\[allylist\] 展开=开' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')
