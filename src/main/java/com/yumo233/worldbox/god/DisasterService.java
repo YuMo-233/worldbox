@@ -109,6 +109,22 @@ public final class DisasterService {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /** 火烧完的地表料（Item 217）：暗到一眼看出「这片烧过」，又不是纯灰黑（纯灰会跟岩石糊在一起）。 */
+    private static final BlockState BURNT_BLOCK = Blocks.COAL_BLOCK.defaultBlockState();
+    /** 瘟疫染过的地表料（Item 217）：菌丝体的灰紫，和草地/土都分得开。 */
+    private static final BlockState BLIGHT_BLOCK = Blocks.MYCELIUM.defaultBlockState();
+    /** 瘟疫枯死的植被（Item 217）：枯灌木。 */
+    private static final BlockState DEAD_PLANT_BLOCK = Blocks.DEAD_BUSH.defaultBlockState();
+
+    /**
+     * 一次灾害最多给多少列换料（Item 217）。
+     *
+     * <p>默认半径（火 6 / 瘟疫 64 / 地震 16）全部落在预算内，一整块圆盘都盖得到；只有玩家手动把半径
+     * 开到几百格时才按「离圆心由近到远」切到这么多列 —— 半径 256 的圆盘有二十万列，一次性铺满会把
+     * 服务端卡住十几秒，那是比「外圈少染一点」严重得多的问题。</p>
+     */
+    public static final int MAX_PAINT_COLUMNS = 20000;
+
     /** 地震的排队状态（瞬时，不进存档）。 */
     private static final Map<MinecraftServer, QuakeQueue> QUAKES = new IdentityHashMap<>();
 
@@ -166,7 +182,7 @@ public final class DisasterService {
         }
         return switch (kind) {
             case FIRE -> startFire(server, sandbox, sim, centerX, centerZ, r);
-            case PLAGUE -> startPlague(server, sim, centerX, centerZ, r);
+            case PLAGUE -> startPlague(server, sandbox, sim, centerX, centerZ, r);
             case QUAKE -> startQuake(server, sandbox, sim, centerX, centerZ, r, strength);
         };
     }
@@ -212,6 +228,7 @@ public final class DisasterService {
             // 烧掉的木料让地表矮了一格：高度图得重发
             SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
         }
+        DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
         GameSavedData.get(server).markDisastersDirty();
         if (ignited == 0) {
             return fail(String.format(Locale.ROOT,
@@ -219,9 +236,10 @@ public final class DisasterService {
                     centerX, centerZ, radius));
         }
         String text = String.format(Locale.ROOT,
-                "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s）",
+                "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
+                        + "地表焦黑 %d 格（%s）",
                 centerX, centerZ, radius, ignited, MAX_FIRE_CELLS, state.fireCells().size(),
-                full > 0 ? "，到上限后剩下的点不着" : "");
+                full > 0 ? "，到上限后剩下的点不着" : "", paint.burnt(), paint.text());
         LOGGER.info("[worldbox] disaster fire: {}", text);
         return new Result(true, text);
     }
@@ -389,12 +407,122 @@ public final class DisasterService {
         }
     }
 
+    // ---------------------------------------------------------------- 画面表现（Item 217）
+
+    /**
+     * 火放完的痕迹（Item 217）：半径内地表成片换成焦黑方块。
+     *
+     * <p>跟火本身是两件事：火会自己烧、自己灭；这里换上去的焦黑料<b>留着</b>，一格不还原
+     * ——玩家回头看到的就是「这片烧过」。烟照旧由 {@link #puffs} 冒。</p>
+     */
+    private static DisasterVisuals.Result paintFire(ServerLevel sandbox, int centerX, int centerZ, int radius) {
+        return DisasterVisuals.burn(grid(sandbox), centerX, centerZ, radius, MAX_PAINT_COLUMNS);
+    }
+
+    /** 瘟疫放完的痕迹（Item 217）：半径内地表换病斑、地表之上的植被换枯死。 */
+    private static DisasterVisuals.Result paintPlague(ServerLevel sandbox, int centerX, int centerZ, int radius) {
+        return DisasterVisuals.blight(grid(sandbox), centerX, centerZ, radius, MAX_PAINT_COLUMNS);
+    }
+
+    /** 地震的画面（Item 217）：半径内的建筑方块整片移除（不是变废墟），地形升降另算。 */
+    private static DisasterVisuals.Result paintQuake(ServerLevel sandbox, int centerX, int centerZ, int radius) {
+        return DisasterVisuals.quake(grid(sandbox), centerX, centerZ, radius, MAX_PAINT_COLUMNS);
+    }
+
+    /**
+     * 把沙盘世界包成 {@link DisasterVisuals.Grid}。
+     *
+     * <p>「地表」取<b>高度图</b>的 {@code topSolidAt}（生成器地形 + 雕塑/城市地坪补丁），
+     * 不是逐列扫方块：一来高度图本来就有缓存，二来它天然不含房子/树 —— 拿「最高固体方块」
+     * 当表的话，城里那列的地表会变成屋顶，瘟疫就去染屋顶了。</p>
+     *
+     * <p>地表之上的分类只有三条：空气 / 植被（{@code BushBlock} 与树叶）/ 建筑（其余非空气）。
+     * 液体一律当「没地表」跳过（火点不着、瘟疫染不上）。</p>
+     */
+    private static DisasterVisuals.Grid grid(ServerLevel sandbox) {
+        return new LevelGrid(sandbox, SandboxHeightmapSender.map(sandbox), SandboxParams.get().size());
+    }
+
+    /** {@link #grid} 的实现：只碰 {@code worldbox:sandbox} 里的真方块。 */
+    private static final class LevelGrid implements DisasterVisuals.Grid {
+        private final ServerLevel level;
+        private final SandboxHeightmap map;
+        private final int size;
+        private final BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
+
+        LevelGrid(ServerLevel level, SandboxHeightmap map, int size) {
+            this.level = level;
+            this.map = map;
+            this.size = size;
+        }
+
+        @Override
+        public int size() {
+            return this.size;
+        }
+
+        @Override
+        public int surfaceY(int x, int z) {
+            if (x < 0 || z < 0 || x >= this.size || z >= this.size) {
+                return -1;
+            }
+            return this.map.topSolidAt(x, z);
+        }
+
+        @Override
+        public DisasterVisuals.DisasterTile surfaceTile(int x, int z) {
+            int y = surfaceY(x, z);
+            if (y < 0) {
+                return DisasterVisuals.DisasterTile.LIQUID;
+            }
+            BlockState state = this.level.getBlockState(this.cursor.set(x, y, z));
+            return state.liquid() ? DisasterVisuals.DisasterTile.LIQUID : DisasterVisuals.DisasterTile.GROUND;
+        }
+
+        @Override
+        public DisasterVisuals.DisasterTile aboveTile(int x, int z, int y) {
+            BlockState state = this.level.getBlockState(this.cursor.set(x, y, z));
+            if (state.isAir()) {
+                return DisasterVisuals.DisasterTile.AIR;
+            }
+            if (state.liquid()) {
+                return DisasterVisuals.DisasterTile.LIQUID;
+            }
+            if (isPlant(state)) {
+                return DisasterVisuals.DisasterTile.PLANT;
+            }
+            return DisasterVisuals.DisasterTile.BUILDING;
+        }
+
+        @Override
+        public void set(int x, int z, int y, DisasterVisuals.DisasterTile tile) {
+            BlockState state = switch (tile) {
+                case AIR -> Blocks.AIR.defaultBlockState();
+                case BURNT -> BURNT_BLOCK;
+                case BLIGHT -> BLIGHT_BLOCK;
+                case DEAD_PLANT -> DEAD_PLANT_BLOCK;
+                default -> null;
+            };
+            if (state == null) {
+                return;
+            }
+            this.level.setBlock(this.cursor.set(x, y, z), state, 2);
+        }
+
+        /** 植被层：花草树苗这类（{@code BushBlock}）与树叶。 */
+        private static boolean isPlant(BlockState state) {
+            return state.getBlock() instanceof net.minecraft.world.level.block.BushBlock
+                    || state.is(BlockTags.LEAVES);
+        }
+    }
+
     // ---------------------------------------------------------------- 瘟疫
 
     /**
      * 播种瘟疫：半径内的城各感染几个人，之后每天按密度传播（见 {@link #tickPlague}）。
      */
-    private static Result startPlague(MinecraftServer server, SandboxSim sim, int centerX, int centerZ, int radius) {
+    private static Result startPlague(MinecraftServer server, ServerLevel sandbox, SandboxSim sim,
+                                      int centerX, int centerZ, int radius) {
         DisasterState state = state(server);
         int seeded = 0;
         List<City> hitCities = new ArrayList<>();
@@ -410,9 +538,13 @@ public final class DisasterService {
             return fail(String.format(Locale.ROOT,
                     "圆心(%d,%d) 半径%d 里没有城 / 城里没人，瘟疫播不下去", centerX, centerZ, radius));
         }
+        // 画面：地表与植被层成片换成病斑 / 枯死（Item 217）
+        DisasterVisuals.Result paint = paintPlague(sandbox, centerX, centerZ, radius);
         String text = String.format(Locale.ROOT,
-                "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人）",
-                centerX, centerZ, radius, hitCities.size(), seeded, MAX_INFECTED, state.infected().size());
+                "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人），"
+                        + "地表病斑 %d 格 / 植被枯死 %d 格",
+                centerX, centerZ, radius, hitCities.size(), seeded, MAX_INFECTED, state.infected().size(),
+                paint.blighted(), paint.plantsKilled());
         LOGGER.info("[worldbox] disaster plague: {}", text);
         return new Result(true, text);
     }
@@ -619,10 +751,14 @@ public final class DisasterService {
         for (int[] column : columns) {
             queue.pending.add(column);
         }
+        // 画面：受影响区域内的建筑方块直接移除（不是变废墟），地形升降照旧往下走（Item 217）
+        DisasterVisuals.Result paint = paintQuake(sandbox, centerX, centerZ, radius);
         int applied = drainQuake(server, sandbox, queue);
         String text = String.format(Locale.ROOT,
-                "地震了：圆心(%d,%d) 半径%d 强度%d → 计划 %d 列，本 tick 改了 %d 列，还剩 %d 列分帧继续",
-                centerX, centerZ, radius, power, columns.size(), applied, queue.pending.size());
+                "地震了：圆心(%d,%d) 半径%d 强度%d → 计划 %d 列，本 tick 改了 %d 列，还剩 %d 列分帧继续；"
+                        + "建筑移除 %d 格（扫过 %d 列）",
+                centerX, centerZ, radius, power, columns.size(), applied, queue.pending.size(),
+                paint.cleared(), paint.columns());
         LOGGER.info("[worldbox] disaster quake: {}", text);
         return new Result(true, text);
     }
