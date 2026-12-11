@@ -76,12 +76,21 @@ LIST_SRC_RE = re.compile(r"来源=(\S+)")
 
 
 def load_frames(tsv):
+    """一帧可能有两行（名牌诊断行 + [allylist] 行），同一个 tag 要**拼起来**读。
+
+    早先这里是后者覆盖前者，于是相机/GUI 字段（只在名牌诊断行里）全丢了，
+    ①同机位与 GUI×1 两条恒读成 None —— 那不是产品的问题，是读法把行吃了。
+    """
     out = {}
     for raw in Path(tsv).read_text(encoding="utf-8", errors="replace").splitlines():
         if "\t" not in raw:
             continue
         name, line = raw.split("\t", 1)
-        out[name.strip()] = line.strip()
+        name = name.strip()
+        line = line.strip()
+        if not line:
+            continue
+        out[name] = (out[name] + " " + line) if name in out else line
     return out
 
 

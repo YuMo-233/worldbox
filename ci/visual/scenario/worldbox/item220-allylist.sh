@@ -285,20 +285,51 @@ print(max(vals) if vals else 0)
 # 它拿到的是「GUI 像素」，而诊断行里的矩形是**设备像素**（GUI 像素 × guiScale），
 # 所以这里统一除一次再发。
 probe_cmd() { # <子命令> [设备像素 x] [设备像素 y]
-    local scale cmd
+    local scale cmd want before tries=0
     scale=$(diag_raw | sed -n 's/.*GUI×\([0-9]\+\).*/\1/p')
     scale=${scale:-1}
     [ "$scale" -lt 1 ] && scale=1
     if [ "$#" -ge 3 ]; then
         cmd="worldbox view probe x $(( $2 / scale )) $(( $3 / scale ))"
+        want="名牌悬停靶子 点="
     else
         cmd="worldbox view probe $1"
+        case "$1" in
+            park) want="名牌悬停靶子 已挪开" ;;
+            off)  want="名牌悬停靶子 已收掉" ;;
+            *)    want="名牌悬停靶子" ;;
+        esac
     fi
-    call_on "$A_PORT" client.command "{\"command\":\"$cmd\"}" >/dev/null 2>&1
-    sleep 1
+    # 必须确认指令真的落到客户端：上一轮 step 11 的 park 静默失败（客户端还没连上），
+    # 结果折叠帧也读成「展开=开」。这里按日志里的回显轮询，最多试 6 次。
+    before=$(grep -acF "$want" "$A_LOG" 2>/dev/null || echo 0)
+    while [ "$tries" -lt 6 ]; do
+        call_on "$A_PORT" client.command "{\"command\":\"$cmd\"}" >/dev/null 2>&1
+        sleep 2
+        if [ "$(grep -acF "$want" "$A_LOG" 2>/dev/null || echo 0)" -gt "$before" ]; then
+            return 0
+        fi
+        tries=$((tries + 1))
+    done
+    note "  【警】probe 指令没回显（$cmd，找「$want」），试了 $tries 次"
+    return 1
 }
 probe_point() { # <x_dev> <y_dev>
     probe_cmd x "$1" "$2"
+}
+# park 之后立刻读一次诊断，判定「展开到底是不是悬停触发的」：
+#   展开=关 → park 生效，展开是悬停；展开=开 且鼠标在 −1,−1 → 展开是点击粘住的。
+probe_park_and_report() {
+    probe_cmd park || true
+    # 诊断有 5 秒节流；park 不置 dirty，所以等够 6 秒让新状态落一行
+    sleep 6
+    local line state mouse
+    line=$(allylist_raw)
+    state=$(printf '%s' "$line" | sed -n 's/.*展开=\([开关]\).*/\1/p')
+    mouse=$(printf '%s' "$line" | sed -n 's/.*来源=\([a-z]*\).*/\1/p')
+    note "  [allylist-park] 执行后 展开=${state:-?} 鼠标=${mouse:-?}"
+    reading "park.state=${state:-?}"
+    reading "park.mouse=${mouse:-?}"
 }
 badge_of() { printf '%s' "$1" | sed -n 's/.*角标=\([0-9-]*\),\([0-9-]*\),\([0-9-]*\).*/\1 \2 \3/p'; }
 
@@ -586,8 +617,8 @@ fi
 step "11 挪开鼠标 + 拍 01-folds"
 # 必须 park 而不是 probe off：云端 Xvfb 的真鼠标冻在窗口中心，而相机对着的那块牌的中心
 # 往往正好压着 +N 角标 —— probe off 会落回真鼠标位置，折叠帧就也变成「展开」了。
-probe_cmd park
-sleep 4
+# park 之后立刻读诊断，判定「展开是不是悬停触发的」（[allylist-park] 那行）。
+probe_park_and_report
 frame 01-folds
 
 step "12 怼 +N 角标 + 拍 02-open"
@@ -638,8 +669,7 @@ reading "list.open=$(printf '%s' "$OPEN_LIST" | head -c 600)"
 note "  展开帧名单行：${OPEN_LIST:-（没有）}"
 
 step "13 挪开鼠标 + 拍 03-closed"
-probe_cmd park
-sleep 5
+probe_park_and_report
 frame 03-closed
 CLOSED_LIST=$(grep -a '\[allylist\] 展开=关' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')
 reading "list.closed=$(printf '%s' "$CLOSED_LIST" | head -c 300)"

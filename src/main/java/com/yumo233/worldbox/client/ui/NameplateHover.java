@@ -67,6 +67,7 @@ public final class NameplateHover {
     public static void parkPointer() {
         probe = new Probe("park", -1, -1, 0, 0, System.currentTimeMillis() + PROBE_TTL_TICKS * 50L);
         probeOn = true;
+        NameplateRenderer.markAllyListDirty();
     }
 
     /**

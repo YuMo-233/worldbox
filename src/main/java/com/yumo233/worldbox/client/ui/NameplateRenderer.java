@@ -1039,6 +1039,11 @@ public final class NameplateRenderer {
     /** 展开状态刚变过：诊断行不许等 5 秒节流，立刻把新状态打出来（判据要读到「展开=开」那一行）。 */
     private static boolean allyListDirty = true;
 
+    /** 让下一帧的诊断行立刻重打（probe park / off 改的是靶子，不经过 hit 分支，得手动置脏）。 */
+    public static void markAllyListDirty() {
+        allyListDirty = true;
+    }
+
     /**
      * 鼠标现在怼在哪一格的「+N」上、靶子是谁。两个 sources：
      * <ul>
