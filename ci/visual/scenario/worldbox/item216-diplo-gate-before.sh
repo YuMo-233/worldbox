@@ -8,9 +8,13 @@
 #
 #   ① 旧面板**不打印** `[diplo-panel]` 诊断行（这行本身是 item 216 才加的）；
 #   ② 旧面板的联盟栏是 3 行硬上限，读数只能是 联盟行数=3；
-#   ③ 外交面板那块矩形里没有内容（面板没画进去）→ 像素判据必须判红。
+#   ③ 面板矩形里那两栏被面板底边裁在屏幕外（数据读数全对也没用）→ 可见性判据必须判红；
+#   ④ b77beb9 那一版的全部产物：没有 `[diplo-label]` 标签几何、没有 `[diplo-col]` 空栏读数
+#      —— 这次新加的两条断言都得判红（读数缺失即红）；
+#   ⑤ 上一版的几何按真实值喂：列宽写死 40px、`My overlord` 要 51.3px → `截断=yes`，
+#      其余（数据、可见性、空栏读数、像素墨水）全部合规 —— 这一例只该被标签完整性判红。
 #
-# 断言：上面三种输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
+# 断言：上面五种输入各自跑一遍 `item216-diplo-gate.sh`，都必须 verdict=RED / 退出码 1。
 # 任何一种是 GREEN，就说明判据放水了，本脚本自己也判红。
 set +e
 
@@ -32,12 +36,28 @@ python3 -m pip install --quiet --disable-pip-version-check \
     'numpy==2.5.5' 'pillow==13.0.0' >>"$OUT" 2>&1 \
   || note "【警告】pip 装包有失败，继续"
 
-# 两帧完全一致的纯色 PNG：模拟「外交面板那块区域什么都没画」。
+# 基帧：`closed` 是纯底色；`panel` 在面板矩形里填一块面板色，并在「左栏空栏占位」那个盒里
+# 画一排浅色点当字。这样像素判据（面板开/关差分）与占位墨水判据都能过，
+# 「④/⑤」这两例的红就只可能出在标签完整性那条上 —— 才证明得了判据不是靠别的 red 蒙对的。
 python3 - "$WORK/shots/item216-diplo-closed.png" "$WORK/shots/item216-diplo-panel.png" <<'PY'
 import sys
-from PIL import Image
-for path in sys.argv[1:]:
-    Image.new("RGB", (854, 480), (10, 12, 16)).save(path)
+from PIL import Image, ImageDraw
+
+closed, panel = sys.argv[1], sys.argv[2]
+bg, panel_color, ink = (10, 12, 16), (30, 34, 44), (159, 176, 196)
+size = (854, 480)
+
+Image.new("RGB", size, bg).save(closed)
+
+img = Image.new("RGB", size, bg)
+draw = ImageDraw.Draw(img)
+draw.rectangle([120, 60, 120 + 460 - 1, 60 + 360 - 1], fill=panel_color)
+# 左栏空栏占位的盒（和 ④/⑤ 日志里那个 盒=130,300,200,28 对上）：画成一串浅色点当「暂无」两个字
+for i in range(60):
+    x = 136 + (i % 20) * 9
+    y = 306 + (i // 20) * 4
+    draw.rectangle([x, y, x + 4, y + 2], fill=ink)
+img.save(panel)
 PY
 if [ $? -ne 0 ]; then
   note "【红】造不出基线 PNG（PIL 没装？）"
@@ -45,7 +65,41 @@ if [ $? -ne 0 ]; then
 fi
 printf 'panel\t120,60,460,360\n' >"$WORK/shots/item216-diplo-rect.tsv"
 
-run_case() { # <说明> <客户端日志形态: none|three|clipped>
+# 改后面板那 12 个栏位标签在旧版 CSS 下长什么样：列宽写死 40px，
+# "My overlord" 需要 51.3px —— 这就是被切成 "My overl**" 的那一条。
+emit_labels() { # <宗主标签: cut|fit>
+  local suz=""
+  if [ "$1" = "cut" ]; then
+    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=40.0 截断=yes 文本=My overlord'
+  else
+    suz='[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-suzerain 渲染宽=51.3 允许宽=52.0 截断=no 文本=My overlord'
+  fi
+  printf '%s\n' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-title 渲染宽=30.0 允许宽=400.0 截断=no 文本=Diplomacy' \
+    "$suz" \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-vassals 渲染宽=32.0 允许宽=400.0 截断=no 文本=My vassals' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-inbox 渲染宽=60.0 允许宽=200.0 截断=no 文本=What others did to me' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-outbox 渲染宽=62.0 允许宽=200.0 截断=no 文本=What I did to others' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-alliances 渲染宽=28.0 允许宽=200.0 截断=no 文本=Alliances' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-truces 渲染宽=20.0 允许宽=200.0 截断=no 文本=Truces' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-targets 渲染宽=72.0 允许宽=400.0 截断=no 文本=Polities you can write to' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-compose 渲染宽=58.0 允许宽=400.0 截断=no 文本=Write a new letter' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-target 渲染宽=10.0 允许宽=40.0 截断=no 文本=To' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-kind 渲染宽=25.0 允许宽=40.0 截断=no 文本=Subject' \
+    '[Render thread/INFO] [worldbox]: [diplo-label] 栏位=label-note 渲染宽=17.0 允许宽=40.0 截断=no 文本=Note'
+}
+
+# 五栏读数：左栏空着、带「空栏=暂无」与盒（和上面 PNG 里画墨的地方对得上）。
+emit_cols() {
+  printf '%s\n' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=inbox 行数=0 空栏=暂无 y=150 行高=14 屏高=240 盒=130,300,200,28' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=outbox 行数=3' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=alliance 行数=4' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=truce 行数=4' \
+    '[Render thread/INFO] [worldbox]: [diplo-col] 栏=targets 行数=5'
+}
+
+run_case() { # <说明> <客户端日志形态: none|three|clipped|old-all|only-label-cut>
   local label="$1" kind="$2" rc verdict
   : >"$WORK/client.log"
   case "$kind" in
@@ -58,6 +112,18 @@ run_case() { # <说明> <客户端日志形态: none|three|clipped>
       # 屏高 240（854×480 GUI 缩放 2），附庸行 y=236 + 行高 9 → 下沿 245 > 240。
       printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=236 附庸行高=9 宗主行y=228 宗主行高=9 屏高=240' \
         >"$WORK/client.log" ;;
+    old-all)
+      # b77beb9 那一版的全部产物：只有 [diplo-panel]，既没有标签几何也没有空栏读数
+      # （这两行是这次才加的），左栏整片空白 —— 主人打回时的真实形态。
+      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=86 附庸行高=11 宗主行y=60 宗主行高=11 屏高=240' \
+        >"$WORK/client.log" ;;
+    only-label-cut)
+      # 上一版的几何按真实值喂进来（列宽写死 40px vs "My overlord" 需要 51.3px），
+      # 其余全部合规 —— 这一例必须**只**被标签完整性那条判红。
+      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=86 附庸行高=11 宗主行y=60 宗主行高=11 屏高=240' \
+        >"$WORK/client.log"
+      emit_labels cut >>"$WORK/client.log"
+      emit_cols >>"$WORK/client.log" ;;
   esac
   note "--- 对照 $label ---"
   VB_OUT_DIR="$WORK" VB_SHOT_DIR="$WORK/shots" VB_RUN_LOG="$WORK/client.log" \
@@ -77,6 +143,8 @@ note "== 改前形态对照（同一套判据、同样常量，只换输入） =
 run_case "① 旧面板不打印诊断行" none
 run_case "② 联盟只有 3 行 + 面板区域空白" three
 run_case "③ 数据都对但附庸栏被裁在屏幕外" clipped
+run_case "④ 上一版 b77beb9 全部产物（没有标签几何、没有空栏读数）" old-all
+run_case "⑤ 上一版真实几何：列宽 40px 切掉 My overlord" only-label-cut
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN

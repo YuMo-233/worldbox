@@ -131,16 +131,23 @@ sleep 3
 shot "$OUT/item216-diplo-panel.png"
 record_panel_rect || true
 
-# 「附庸栏名字可见」的证据图：从面板帧里裁出宗主 + 附庸那几行，放大 2 倍另存。
-# 裁框用诊断行里的 GUI 坐标（宗主线与附庸第一行），乘 guiScale 换成物理像素。
-# 只存盘，不回看。
+# 主人打回的两处，读数也抄进本脚本的 readings（报告要用；判据另有一份自己的输出）。
+note "  标签几何："
+log_text | grep -a '\[diplo-label\]' | sed 's/^.*\[diplo-label\]/    [diplo-label]/' >>"$RESULT"
+note "  空栏读数："
+log_text | grep -a '\[diplo-col\]' | sed 's/^.*\[diplo-col\]/    [diplo-col]/' >>"$RESULT"
+
+# 「主人打回的两处」证据图：从面板帧里裁出「我的宗主（My overlord）」那一行 + 附庸那几行
+# + 空栏的「暂无」占位行，放大 2 倍另存。裁框全部用面板自己报的读数（GUI 坐标 × guiScale，
+# 空栏盒已经是物理像素）。只存盘，不回看。
 crop_vassals() {
-  local diag scale rect out rc
+  local diag empty_diag scale rect out rc
   diag=$(log_text | grep -a '\[diplo-panel\]' | tail -1)
   if [ -z "$diag" ]; then
-    note "  【红】没有 [diplo-panel] 诊断行，裁不出附庸栏证据图"
+    note "  【红】没有 [diplo-panel] 诊断行，裁不出证据图"
     return 1
   fi
+  empty_diag=$(log_text | grep -a '\[diplo-col\]' | grep -a '空栏=暂无')
   scale=$(jget "$(vb_get /api/screen/state)" result.scale)
   [ -n "$scale" ] || scale=1
   rect=$(awk -F'\t' '$1=="panel"{print $2}' "$RECT_TSV" 2>/dev/null | tail -1)
@@ -151,13 +158,14 @@ crop_vassals() {
     python3 -m pip install --quiet --disable-pip-version-check 'pillow==13.0.0' >>"$RESULT" 2>&1 \
       || note "  【警告】Pillow 装不上，证据图会出不来"
   fi
-  out=$(python3 - "$OUT/item216-diplo-panel.png" "$OUT/item216-diplo-vassals-2x.png" \
-           "$diag" "$scale" "$rect" <<'PY' 2>&1
+  out=$(python3 - "$OUT/item216-diplo-panel.png" "$OUT/item216-diplo-proof-2x.png" \
+           "$diag" "$scale" "$rect" "$(printf '%s\n' "${empty_diag:-}")" <<'PY' 2>&1
 import re, sys
 
 from PIL import Image
 
 src, dst, diag, scale, rect = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
+empty_log = sys.argv[6] if len(sys.argv) > 6 else ""
 panel = [int(v) for v in rect.split(",")]
 if len(panel) != 4:
     print("FAIL 面板矩形读数不对：%s" % rect)
@@ -172,7 +180,17 @@ if not (suz and vas and scr):
     sys.exit(1)
 screen_h = int(scr.group(1))
 top = max(0, int(suz.group(1)) - 2) * scale
+# 下沿取「附庸那几行」与「空栏占位行」里更低的一个：一张图同时证明
+# 「My overlord 完整」和「空栏写了暂无」（主人打回的两处）。
 bottom = min(screen_h * scale, (int(vas.group(1)) + max(1, int(vas_h.group(1) if vas_h else 1)) * 3) * scale)
+for one in empty_log.splitlines():
+    if "空栏=暂无" not in one:
+        continue
+    m = re.search(r"盒=([\d,\-]+)", one)
+    if m:
+        parts = [int(v) for v in m.group(1).split(",")]
+        if len(parts) == 4:
+            bottom = max(bottom, min(screen_h * scale, parts[1] + parts[3] + 2 * scale))
 if bottom <= top:
     bottom = min(screen_h * scale, top + int(40 * scale))
 img = Image.open(src).convert("RGB")
@@ -180,14 +198,14 @@ x0, y0, w, _h = panel
 crop = img.crop((x0, int(top), min(img.width, x0 + w), int(bottom)))
 crop = crop.resize((crop.width * 2, crop.height * 2), Image.LANCZOS)
 crop.save(dst)
-print("  附庸栏证据图 %s（裁 %d×%d，放大 2 倍 → %d×%d）"
+print("  打回两处证据图 %s（裁 %d×%d，放大 2 倍 → %d×%d）"
       % (dst, w, int(bottom) - int(top), crop.width, crop.height))
 PY
 )
   rc=$?
   note "${out:-（python 没有输出）}"
   if [ "$rc" -ne 0 ]; then
-    note "  【红】附庸栏证据图没生成（退出码 $rc）"
+    note "  【红】打回两处的证据图没生成（退出码 $rc）"
     return 1
   fi
 }
