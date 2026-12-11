@@ -488,6 +488,23 @@ public class DiplomacyGameTest {
         LOGGER.info("[worldbox-gametest] 缴纳后连跑 3 天：附庸城兵恒 {}，宗主都城兵 {}",
                 vc.troops, sim.city(overlordCity).troops);
 
+        // 面板读数：外交面板拿到的就是这两份视图（服务端现算）
+        com.yumo233.worldbox.net.DiplomacyViewPayload overlordView =
+                com.yumo233.worldbox.net.DiplomacyService.view(sim, overlord, true, "");
+        check(overlordView.vassals().size() == 1, "宗主视图里附庸数不对：" + overlordView.vassals().size());
+        com.yumo233.worldbox.net.DiplomacyViewPayload.VassalView vv = overlordView.vassals().get(0);
+        LOGGER.info("[worldbox-gametest] 宗主面板附庸行：name={} troops={} cities={} 距下次上缴={}天 已上缴兵={}",
+                vv.name(), vv.troops(), vv.cities(), vv.daysUntilTribute(), vv.tributeTroops());
+        check(vv.tributeTroops() == 12, "面板上缴读数不对：" + vv.tributeTroops());
+
+        com.yumo233.worldbox.net.DiplomacyViewPayload vassalView =
+                com.yumo233.worldbox.net.DiplomacyService.view(sim, vassal, false, "");
+        check(vassalView.overlord().present(), "附庸视图里没有宗主");
+        LOGGER.info("[worldbox-gametest] 附庸面板宗主行：name={} troops={} 距下次上缴={}天 已上缴兵={}",
+                vassalView.overlord().name(), vassalView.overlord().troops(),
+                vassalView.overlord().daysUntilTribute(), vassalView.overlord().tributeTroops());
+        check(vassalView.overlord().polityId() == overlord, "附庸视图的宗主 id 不对");
+
         cleanup(server);
         helper.succeed();
         LOGGER.info("[worldbox-gametest] PASS {}", "diplo_vassal_tribute_persists");
@@ -571,6 +588,8 @@ public class DiplomacyGameTest {
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         joinAlliance(sim, a, b);
+        // 指令走「调用者自己的国」：假指令源没有玩家身份，只能靠 sim 上的玩家王国
+        sim.setPlayerPolity(a);
         String before = sim.diplomacy().allianceOf(a).name;
 
         FakeSource op = fakeSource(server, sandbox, 4, false);
@@ -586,9 +605,11 @@ public class DiplomacyGameTest {
         check("铁血同盟".equals(view.alliances().get(0).name()),
                 "面板视图里还是旧名字：" + view.alliances().get(0).name());
 
-        // 空名字要被拒
-        String blank = run(server, op, "worldbox diplo alliance rename   ");
-        check(blank.contains("不能为空") || blank.contains("本来就叫"), "空名字没被拒：" + blank);
+        // 空名字 / 没联盟 要被拒（走模拟层，免得被 Brigadier 的空格解析干扰）
+        DiplomacyOffice.Result empty = sim.diplomacy().renameAlliance(a, "   ");
+        check(!empty.ok() && empty.message().contains("不能为空"), "空名字没被拒：" + empty.message());
+        DiplomacyOffice.Result noAlliance = sim.diplomacy().renameAlliance(999, "随便");
+        check(!noAlliance.ok(), "不在联盟里居然改名成功了：" + noAlliance.message());
         LOGGER.info("[worldbox-gametest] 联盟改名：{} → {}，面板视图={}", before,
                 sim.diplomacy().allianceOf(a).name, view.alliances().get(0).name());
 
