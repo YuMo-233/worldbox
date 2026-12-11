@@ -471,10 +471,14 @@ def main():
     ap.add_argument("--expect", default="3,4",
                     help="两对帧各自期望的块格数（城主格 + 盟友格 + 附庸格；默认 3,4）")
     ap.add_argument("--tag", default="", help="证据图文件名前缀（默认按 expect 生成 n1/n3）")
+    ap.add_argument("--vassal-frame", action="append", default=[],
+                    help="哪一对（用它的 ally 帧名）负责断附庸档；给了就只在这些对上断，"
+                         "别的对明确记「本对不覆盖附庸档」。不给 = 老口径（每对都断），"
+                         "旧产物对照靠这个保持必红")
     ap.add_argument("--ai-frame", default="",
-                    help="「AI 王国自己的牌」那一帧的名字；给了就额外断「城主格是纹章格、"
-                         "且用的是该王国的王国色」。AI 盟友进玩家盟友格在现机制下造不出来，"
-                         "所以纹章格这条只在这里断")
+                    help="「AI 王国自己的牌」那一帧的名字。现机制下 AI 王国进不了玩家的盟友表"
+                         "（见 Item 224），这一帧通常拿不到：缺帧时输出【未验证】、不计红，"
+                         "不许把它写成已验过")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require", action="store_true", help="有红就以 1 退出（判据用）")
     args = ap.parse_args()
@@ -493,6 +497,8 @@ def main():
     fails = []
     fails_by = {}
     notes = []
+    # 「本轮没验到」的事：不是红，但也不许写成绿。
+    unverified = []
     measured = {"anchor": 0, "crown": 0, "ai": 0, "pixel": 0, "ai_plate": 0,
                 "vassal_ratio": 0, "vassal_below": 0, "vassal_left": 0, "vassal_link": 0}
 
@@ -500,7 +506,17 @@ def main():
         passes.append(msg)
         print("【达标】" + msg, flush=True)
 
+    # 当前这一对负不负责断附庸档（由 --vassal-frame 决定；不给就是老口径「每对都断」）。
+    # 附庸档挂在 03-dev-ally 上就够了：那五条读数就是附庸档的全部证据，
+    # 在 04 上再要一遍是重复，不是加严 —— 而 04 的 Alex 在 4 个政体下根本拿不到附庸
+    # （一个政体只有一个 vassalOf，且附庸与盟友互斥，Bo 已是 Dev 的附庸、Cy 是 Alex 的盟友）。
+    state = {"cover_vassal": True}
+
     def bad(msg, key="其它"):
+        if key == "vassal" and not state["cover_vassal"]:
+            notes.append("本对不覆盖附庸档，跳过：" + msg)
+            print("【跳过】附庸档：本对不覆盖（见 --vassal-frame）", flush=True)
+            return
         fails.append(msg)
         fails_by.setdefault(key, []).append(msg)
         print("【不达标】" + msg, flush=True)
@@ -521,6 +537,10 @@ def main():
 
     for index, (solo_name, ally_name) in enumerate(pairs):
         expect_n = expects[index]
+        state["cover_vassal"] = (not args.vassal_frame) or (ally_name in args.vassal_frame)
+        if not state["cover_vassal"]:
+            info("[%s] 本对不覆盖附庸档：附庸档的全部断言挂在 %s 上（那五条读数就是全部证据，"
+                 "在本对上再验一遍是重复不是加严）" % (ally_name, ",".join(args.vassal_frame)))
         tag = args.tag or ("m%d" % expect_n)
         if sum(1 for e in expects if e == expect_n) > 1:
             tag = "%s-p%d" % (tag, index + 1)
@@ -1055,7 +1075,10 @@ def main():
         out["ai_plate"] = ai_out
         print("")
         if not ai_line:
-            bad("[%s] 缺这一帧的诊断行" % ai_name, "ai_plate")
+            # 缺帧不是「失败」：现机制下 AI 王国进不了任何人的盟友表（Item 224），
+            # 造不出 AI 的那一帧。照实记「未验证」，verdict 不计它红 —— 也不许把它写成已验过。
+            unverified.append("AI 纹章格：现机制下 AI 王国无法结盟，本轮未验证（Item 224）")
+            print("【未验证】AI 纹章格：现机制下 AI 王国无法结盟，本轮未验证（Item 224）", flush=True)
         else:
             ai_rects = parse_rects(ai_line)
             ai_slots = parse_slots(ai_line)
@@ -1156,9 +1179,9 @@ def main():
         bad("整轮没有任何目标牌量到「附庸档左沿 == 城主格左沿」——左沿对齐没验到", "vassal")
     if measured["vassal_link"] == 0:
         bad("整轮没有任何目标牌在画面差分里量到「└」连线——从属这件事没验到", "vassal")
-    # AI 纹章格：给了 --ai-frame 就必须真的量到，没量到同样算红。
-    if args.ai_frame and measured["ai_plate"] == 0:
-        bad("给了 --ai-frame=%s 但没量到任何「AI 牌第 0 格是纹章格」——纹章格渲染路径没验到"
+    # AI 纹章格：帧在就必须真的量到（没量到 = 真红）；帧不在就是「未验证」，上面已经记过。
+    if args.ai_frame and frames.get(args.ai_frame) and measured["ai_plate"] == 0:
+        bad("给了 --ai-frame=%s 且这一帧有诊断行，但没量到「AI 牌第 0 格是纹章格」——纹章格渲染路径没验到"
             % args.ai_frame, "ai_plate")
     flags = {
         "①帧读数（含 GUI×1、同机位）": not fails_by.get("frames"),
@@ -1173,12 +1196,17 @@ def main():
         "⑩格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
         "⑪附庸档四条（2/3 边长 / 档在盟友块下方 / 左沿对齐 / 连线像素）": not fails_by.get("vassal"),
     }
-    if args.ai_frame:
+    # ⑫ 只在「真的量到」或「真红」时进断言表；没验到就走上面的【未验证】那一行，
+    #    绝不进断言表打 ✗ —— 未验证不是失败，也不许被读成通过。
+    if args.ai_frame and (measured["ai_plate"] > 0 or "ai_plate" in fails_by):
         flags["⑫AI 牌第 0 格是纹章格、且铺的就是该王国色（--ai-frame）"] = not fails_by.get("ai_plate")
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
     out["checks"] = flags
     out["passes"] = passes
     out["fails"] = fails
+    out["unverified"] = unverified
+    if unverified:
+        print("未验证：" + " | ".join(unverified))
     out["verdict"] = "RED" if fails else "GREEN"
     print("verdict=%s" % out["verdict"])
     if args.json:
