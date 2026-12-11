@@ -92,7 +92,21 @@ sleep 2
 
 echo "== 三国开局（政体 #1 #2 #3，各有都城） =="
 srv "/worldbox setup three $SEED"
-sleep 6
+# setup three 要现造三座城，云端实测会超过 scaffold 的 30 秒命令回执窗口，回包是
+# {"ok":false,"error":"timeout"}（命令本身在服务端跑完了）。所以不看回包，改成轮询城数。
+TRIES=0
+while [ "$TRIES" -lt 12 ]; do
+    srv '/worldbox sim city list'
+    sleep 3
+    CITY_COUNT=$(city_rows | wc -l)
+    if [ "$CITY_COUNT" -ge 3 ]; then
+        echo "  三国已就位（$CITY_COUNT 座城）"
+        break
+    fi
+    TRIES=$((TRIES + 1))
+    echo "  等三国开局：当前 $CITY_COUNT 座城（第 $TRIES 次）"
+    sleep 5
+done
 srv '/worldbox sim tick 1'
 sleep 3
 
@@ -209,19 +223,28 @@ tp "$CX" 420 "$CZ" 0 90
 sleep 12
 
 echo "== 标定「屏幕像素 ↔ 世界坐标」（客户端 picktest 反解口） =="
-cli "/worldbox view picktest $((W / 2)) $((H / 2))"
+# picktest 走的是**鼠标/GUI 缩放后的坐标**（MC 的左键点选就在这个空间里），不是窗口物理像素；
+# 而截图是窗口物理像素。日志每 5 秒报一次 `GUI×N`，据此换算：缩放坐标 × N = 图像像素。
+GUI_SCALE=$(log_lines '名牌诊断' | tail -1 | sed -nE 's/.*GUI[^0-9]*([0-9]+).*/\1/p')
+GUI_SCALE=${GUI_SCALE:-2}
+PSX=$((W / GUI_SCALE))
+PSY=$((H / GUI_SCALE))
+echo "  GUI 缩放 ×$GUI_SCALE ⇒ picktest 坐标空间 ${PSX}×${PSY}（图像 ${W}×${H}）"
+consts "GUI_SCALE $GUI_SCALE"
+cli "/worldbox view picktest $((PSX / 2)) $((PSY / 2))"
 sleep 2
-cli "/worldbox view picktest $((W / 2 + 180)) $((H / 2))"
+cli "/worldbox view picktest $((PSX / 2 + 40)) $((PSY / 2))"
 sleep 2
-cli "/worldbox view picktest $((W / 2)) $((H / 2 - 120))"
+cli "/worldbox view picktest $((PSX / 2)) $((PSY / 2 - 30))"
 sleep 3
 PICKS=$(log_lines '点选测试' | tail -3 \
-    | sed -nE 's/.*screen=\((-?[0-9]+),(-?[0-9]+)\).*ground=\((-?[0-9]+),(-?[0-9]+)\).*/\1 \2 \3 \4/p')
+    | sed -nE 's/.*screen=\((-?[0-9]+),(-?[0-9]+)\).*ground=\((-?[0-9]+),(-?[0-9]+)\).*/\1 \2 \3 \4/p' \
+    | awk -v g="$GUI_SCALE" '{ printf "%d %d %d %d\n", $1 * g, $2 * g, $3, $4 }')
 if [ -z "$PICKS" ]; then
     echo "  【警告】没从客户端日志里读到 picktest 的 ground=(x,z)，标定为空 —— 判据会报「校准点不足」" >&2
 else
     echo "$PICKS" | while read -r sx sy wx wz; do
-        echo "  屏幕 ($sx,$sy) ⇒ 地面 ($wx,$wz)"
+        echo "  屏幕 ($sx,$sy) -> 地面 ($wx,$wz)"
         consts "PICK $sx $sy $wx $wz"
     done
 fi

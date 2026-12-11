@@ -33,14 +33,16 @@ fi
 
 echo >>"$OUT"
 echo "== 输入检查 ==" | tee -a "$OUT"
-for file in 01-default.png 02-alliance.png 03-war.png "$CALIB"; do
+for file in 01-default.png 02-alliance.png 03-war.png; do
     if [ ! -f "$SHOTS/$file" ]; then
         echo "【红】缺 $SHOTS/$file" | tee -a "$OUT"
         code=1
     fi
 done
+# 校准文件是场景脚本落在同一个目录里的（$SHOTS/item218-calib.txt），路径别拼两遍。
 if [ ! -f "$CALIB" ]; then
-    echo "  （校准文件没找到时，工具会直接报红并说明原因，下面照跑）" | tee -a "$OUT"
+    echo "【红】缺 $CALIB（场景脚本没跑成，或 picktest 标定那一步没落文件）" | tee -a "$OUT"
+    code=1
 fi
 if [ ! -f "$LOG_FILE" ]; then
     echo "【提示】没有客户端日志 $LOG_FILE —— 日志判据那一条会判红（缺读数不算通过）" | tee -a "$OUT"
