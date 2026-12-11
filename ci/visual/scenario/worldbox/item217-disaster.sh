@@ -94,19 +94,13 @@ aim_camera() {  # aim_camera <城X> <城Z>
     dump_diag '  机位'
 }
 
-# 等地震排空：quakePending 归 0 为止（最多 240 s）
+# 等地震排空。scaffold 的 mc.runCommand 回包只带「success (count=1)」，读不到
+# /worldbox disaster status 的正文（`fire=.. quakePending=..` 那句不在回包里），
+# 所以这里不轮询文本，直接给一段足够长的墙钟：半径 40 的地震约 5000 列，
+# 每 tick 200 格预算，60 s 足够排空（云端实测 20 s 内就完）。
 wait_quake() {
-    local tries=0 reply
-    while [ "$tries" -lt 120 ]; do
-        reply=$(vb_server_cmd '/worldbox disaster status' || true)
-        if printf '%s' "$reply" | grep -q 'quakePending=0'; then
-            echo "  地震队列已排空（第 $((tries * 2)) s）"
-            return 0
-        fi
-        tries=$((tries + 1))
-        sleep 2
-    done
-    echo "  【警告】240 s 后地震队列还没空：$(printf '%s' "$reply" | head -c 120)" >&2
+    sleep 60
+    echo "  地震队列：等了 60 s"
 }
 
 # 灾前拍两帧（第二帧只等 3 s，不发任何指令）量「同状态两帧差多少」= 噪声基线；
