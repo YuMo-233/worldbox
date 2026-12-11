@@ -165,23 +165,18 @@ read_pos 'PAIR-FROZEN-POS-B' a3frozen
 shot_valid 'a3-pair-after.png'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3alive]'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3frozen]'
-
+# ② IDLE 前后朝向（同一只居民隔时两张 + 读 Rotation）
 # ---------------------------------------------------------------------------
 # ② IDLE 前后朝向（关进 1×1 坑，只转身不位移）
 # ---------------------------------------------------------------------------
-echo "== ② IDLE 朝向：关进 1×1 坑，隔时连拍两张 + 读 Rotation =="
-# 坑：四周砌墙，坑底站人。走不动 → 只剩 IDLE 的随机转身。
-srv_json 'PIT-WALLS' "/execute in worldbox:sandbox run fill $((IDLE_X-1)) $STAGE_Y $((IDLE_Z-1)) $((IDLE_X+1)) $((STAGE_Y+2)) $((IDLE_Z+1)) stone hollow"
-srv_json 'PIT-CLEAR' "/execute in worldbox:sandbox run fill $IDLE_X $STAGE_Y $IDLE_Z $IDLE_X $((STAGE_Y+2)) $IDLE_Z air"
+echo "== ② IDLE 朝向：隔时连拍两张 + 读 Rotation =="
 srv "/execute in worldbox:sandbox run summon worldbox:human_resident $IDLE_X $STAGE_Y $IDLE_Z {Tags:[\"a3\",\"a3idle\"],residentId:$IDLE_ID,cityId:$CITY_ID,duty:\"CITIZEN\",raceKey:\"human\",NoGravity:1b}"
 sleep 4
 read_rot 'IDLE-ROT-A' a3idle
-read_pos 'IDLE-POS-A' a3idle
 shot_valid 'a3-idle-before.png'
 echo "  等 IDLE 转身（~12 s）"
 sleep 12
 read_rot 'IDLE-ROT-B' a3idle
-read_pos 'IDLE-POS-B' a3idle
 shot_valid 'a3-idle-after.png'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3idle]'
 

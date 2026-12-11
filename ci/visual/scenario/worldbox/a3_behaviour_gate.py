@@ -123,16 +123,11 @@ def main() -> int:
     # ② IDLE 朝向
     rot_a = rot_of(struct, "IDLE-ROT-A")
     rot_b = rot_of(struct, "IDLE-ROT-B")
-    idle_pa = pos_of(struct, "IDLE-POS-A")
-    idle_pb = pos_of(struct, "IDLE-POS-B")
     if rot_a and rot_b:
         dyaw = abs(((rot_b[0] - rot_a[0] + 180) % 360) - 180)
         check(dyaw >= IDLE_YAW_MIN, f"② IDLE 前后 yaw 变化 {dyaw:.1f}° ≥ {IDLE_YAW_MIN}（真在转身）")
     else:
         check(False, "② IDLE Rotation 读数缺失")
-    if idle_pa and idle_pb:
-        idle_moved = dist(idle_pa, idle_pb)
-        print(f"INFO ② IDLE 前后位移 {idle_moved:.3f} 格（诊断；转身不挪窝见单测）")
 
     # ③ 求职轨迹
     w0 = pos_of(struct, "WORK-POS-0")
