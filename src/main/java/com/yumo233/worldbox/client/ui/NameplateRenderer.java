@@ -1122,11 +1122,15 @@ public final class NameplateRenderer {
                     entry.allyTotal(), u, scale);
             if (!badge.present()) {
                 continue;
-            }
             boolean hit = pointer[0] >= badge.x() - HOVER_SLOP
                     && pointer[0] < badge.x() + badge.size() + HOVER_SLOP
                     && pointer[1] >= badge.y() - HOVER_SLOP
                     && pointer[1] < badge.y() + badge.size() + HOVER_SLOP;
+            if (NameplateHover.probeActive()) {
+                // 探针活着时才打：判据对不上时就靠这一行分清「几何错位」还是「指针没进来」
+                WorldBoxMod.LOGGER.info("[allylist] 探针命中 #%d 指针=%d,%d 角标=%d,%d,%d 命中=%s",
+                        i, pointer[0], pointer[1], badge.x(), badge.y(), badge.size(), hit);
+            }
             // 上一帧已经展开的那块：鼠标落在面板里也算「还怼着」，不然名单一弹出来就闪断
             if (!hit) {
                 NameplateTextLayout.AllyListRects list = layout.allyList();
