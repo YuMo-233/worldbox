@@ -165,8 +165,11 @@ public final class DiplomacyService {
         for (DiplomacyPanelModel.TruceRow row : panel.truces()) {
             truces.add("与「" + shortName(sim, row.polityId()) + "」停战到第 " + row.untilDay() + " 天");
         }
+        DiplomacyPanelModel.SuzerainRow suzerainRow = panel.suzerain();
+        DiplomacyViewPayload.SuzerainView suzerain = suzerainRow == null ? null
+                : new DiplomacyViewPayload.SuzerainView(suzerainRow.polityId(), suzerainRow.name());
         return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox, alliances,
-                targets, truces, pending, vassals, panel.suzerain());
+                targets, truces, pending, vassals, suzerain);
     }
 
     private static List<DiplomacyViewPayload.MailView> mails(SandboxSim sim, List<DiplomacyMail> source,

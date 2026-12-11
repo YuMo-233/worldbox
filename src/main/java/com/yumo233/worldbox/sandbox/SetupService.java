@@ -153,7 +153,7 @@ public final class SetupService {
      * <p>关系（和 {@code DiplomacyPanelModelTest} 造的是同一套，判据口径一致）：</p>
      * <ul>
      *   <li>乙、丙 是甲的附庸；戊 是己 的附庸；丁与甲 交战；</li>
-     *   <li>甲身上 4 个联盟（甲-乙 / 甲-丙 / 甲-戊 / 甲-己）、4 段停战期。</li>
+     *   <li>全服 4 个联盟、甲身上 4 段停战期。</li>
      * </ul>
      *
      * <p>不铺方块：这块世界只是给面板判据用的背景，省掉 {@link #three} 那套建造流程，
@@ -202,12 +202,16 @@ public final class SetupService {
         // 丁与甲 交战。
         sim.setStance(jia, ding, com.yumo233.worldbox.sim.Stance.WAR);
 
-        // 甲身上 4 个联盟 + 4 段停战期（面板联盟行要能读到 > 3）。
-        String[] allyNames = {"甲乙盟", "甲丙盟", "甲戊盟", "甲己盟"};
-        int[] allyWith = {yi, bing, wu, ji};
-        for (int i = 0; i < allyWith.length; i++) {
-            sim.diplomacy().foundAlliance(sim, jia, allyWith[i], allyNames[i]);
-            sim.diplomacy().startTruce(jia, allyWith[i], sim.day() + 30);
+        // 全服 4 个联盟（面板联盟栏最多 8 行，item 216 要证明不再被 3 行卡死）。
+        // 故意不把甲拉进联盟：甲与乙丙是附庸、与丁交战，结盟会把这几对的立场改掉。
+        sim.diplomacy().foundAlliance(sim, yi, bing, "乙丙盟");
+        sim.diplomacy().foundAlliance(sim, yi, ji, "乙己盟");
+        sim.diplomacy().foundAlliance(sim, bing, ji, "丙己盟");
+        sim.diplomacy().foundAlliance(sim, ding, ji, "丁己盟");
+
+        // 甲身上 4 段停战期（停战栏同样不再 3 行封顶）。
+        for (int other : new int[] {yi, bing, wu, ji}) {
+            sim.diplomacy().startTruce(jia, other, sim.day() + 30);
         }
 
         // 玩家绑定宗主「甲」：面板按「玩家 UUID → 王国」取数据。

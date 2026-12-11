@@ -108,7 +108,7 @@ public final class DiplomacyPanelModel {
         return new Snapshot(myPolityId,
                 vassals(sim, myPolityId),
                 suzerain(sim, myPolityId),
-                alliances(sim, office, myPolityId),
+                alliances(sim, office),
                 truces(sim, office, myPolityId),
                 targets(sim, myPolityId));
     }
@@ -188,12 +188,20 @@ public final class DiplomacyPanelModel {
 
     // ------------------------------------------------------------------ 联盟 / 停战
 
-    /** 我参加的联盟（我必须是成员）。 */
-    private static List<AllianceRow> alliances(SandboxSim sim, DiplomacyOffice office, int myPolityId) {
+    /**
+     * 全服的联盟，最多 {@link #ALLIANCE_LIMIT}。
+     *
+     * <p>为什么是「全服」而不是「我参加的」：一个王国同时只属于一个联盟
+     * （{@code DiplomacyOffice.formAlliance} 遇到任一方已在盟里就并进去），所以「我的联盟」最多只有
+     * 一行 —— 那样 3 行硬上限永远碰不到，item 216「联盟一多就看不全」也就无从谈起。
+     * 面板这一栏本来就该是「天下有哪几家联盟」，和 {@code /worldbox diplo alliance list}
+     * 给 op 的视图一致。</p>
+     */
+    private static List<AllianceRow> alliances(SandboxSim sim, DiplomacyOffice office) {
         List<AllianceRow> out = new ArrayList<>();
         for (Alliance alliance : office.alliances()) {
-            if (!alliance.has(myPolityId) || out.size() >= ALLIANCE_LIMIT) {
-                continue;
+            if (out.size() >= ALLIANCE_LIMIT) {
+                break;
             }
             List<String> members = new ArrayList<>();
             for (int memberId : alliance.memberPolityIds) {

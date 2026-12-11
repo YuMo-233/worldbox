@@ -65,11 +65,13 @@ class DiplomacyPanelModelTest {
         // 甲与丁交战。
         sim.setStance(world.jia(), world.ding(), Stance.WAR);
 
-        // 甲身上的 4 个联盟（两两一盟，和正式入盟后建出来的结构一致）。
-        sim.diplomacy().foundAlliance(sim, world.jia(), world.yi(), "甲乙盟");
-        sim.diplomacy().foundAlliance(sim, world.jia(), world.bing(), "甲丙盟");
-        sim.diplomacy().foundAlliance(sim, world.jia(), world.wu(), "甲戊盟");
-        sim.diplomacy().foundAlliance(sim, world.jia(), world.ji(), "甲己盟");
+        // 全服 4 个联盟（两两一盟，和正式入盟后建出来的结构一致）。故意都不带甲：
+        // 「我的联盟」一栏早就改成全服视图（见 DiplomacyPanelModel.alliances 的注释），
+        // 而甲与这些国家的立场另有断言，别让结盟把它们改成「盟友」。
+        sim.diplomacy().foundAlliance(sim, world.yi(), world.bing(), "乙丙盟");
+        sim.diplomacy().foundAlliance(sim, world.yi(), world.ji(), "乙己盟");
+        sim.diplomacy().foundAlliance(sim, world.bing(), world.ji(), "丙己盟");
+        sim.diplomacy().foundAlliance(sim, world.ding(), world.ji(), "丁己盟");
 
         // 甲身上的 4 段停战期（到第 30 天，晚于当前天数）。
         long until = sim.day() + 30L;

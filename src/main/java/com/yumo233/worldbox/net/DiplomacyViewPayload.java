@@ -26,7 +26,7 @@ import net.minecraft.resources.ResourceLocation;
  * @param message      最近一次动作的回执（没有就是空串）
  * @param inbox        别人寄给我的信，新的在前
  * @param outbox       我寄出去的信，新的在前
- * @param alliances    我参加的联盟
+ * @param alliances    全服的联盟（一个王国同时只属于一个联盟，列「我的」永远只有一行）
  * @param truces       我身上的停战期，每项一句人话（如「与「乙国」停战到第 12 天」）
  * @param pendingInbox 还没答复的信有几封（AI 参谋的主动汇报用这个数比对增量）
  * @param vassals      我是宗主的那些政体（名字 + 兵力 + 城数）
