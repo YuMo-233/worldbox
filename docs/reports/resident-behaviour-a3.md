@@ -20,9 +20,21 @@
 | `sim/behaviour/ResidentBehaviourState.java` | 决策用的状态快照（10 个布尔 + 是否闲） |
 | `sim/behaviour/ResidentAnchors.java` | 城级的家点 / 工作点 / 食物点（确定性，不加经济） |
 | `sim/behaviour/IdleMotion.java` | 闲时的低频位移 + 随机转身（间隔可配） |
-| `entity/ResidentBehaviourGoal.java` | 实体侧执行器：每 4 tick 决策一次，把结果翻成导航 / 转身 / 逃 |
-| `entity/AbstractResident.java` | `registerGoals()` 挂上上面这一个 goal |
+| `sim/behaviour/SimPathGrid.java` | 模拟层共用网格 A*（一张网格、一套搜索，同输入必得同一串路径点） |
+| `sim/behaviour/BehaviourPlan.java` | 行为意图（目的地 + 路径点 + 朝向），不含任何实体操作 |
+| `entity/SimAgentTarget.java` | 共用基类的目标 setter 接口（行为层只写这里） |
+| `entity/ResidentBehaviourGoal.java` | 实体侧执行器：每 4 tick 决策一次，把结果翻成「去哪、朝哪、走哪串点」 |
+| `entity/AbstractResident.java` | `registerGoals()` 挂上这一个 goal；实现 `SimAgentTarget` 占位 |
 | `Config.java` | 新增 `residentIdle.*` 五项配置 |
+
+### 寻路：模拟层共用网格 A*，不碰原版导航
+
+行为层只决定「去哪、朝哪、走哪串点」，写进 `SimAgentTarget` 的目标 setter；位置推进、朝向插值、
+走路动画归共用基类（`SimAgentEntity`，另一分支落地）。路径由 `SimPathGrid` 一张网格 8 邻域 A* 算：
+出队按 `(f, h, x, z)` 四级决胜，展开次序只由坐标决定，**同一存档重放路径点序列逐字相同**。
+**不调原版 `getNavigation()`**：原版给每个实体各建一套搜索结构，几百个活跃实体撑不住，且吃世界
+状态与随机源、重放对不上（ADR 0023 第 105 行、ADR 0018 决定第 7 条）。IDLE 微动不走寻路，
+几格内直接给一个短目标点，走不到就算了（ADR 0023 第 62 行）。
 
 ### 五种行为（层 / 权重 / 冷却）
 
@@ -67,7 +79,7 @@
 | ADR 概念 | 近似用的量 |
 |---|---|
 | 正在打架 | `getTarget()` 还活着（有攻击目标） |
-| 有收不了的任务 | `navigation` 还没走完（`!isDone()`） |
+| 有收不了的任务 | 模拟层目标还没走完（`hasSimTask()`），不读原版导航 |
 | 在睡觉 | `isSleeping()` |
 | 被惊到 | `hurtTime > 0`（刚挨打的短窗口） |
 | 饿了 | 每个居民自己的计时器 `hungerTicks` ≥ 1200 tick |
@@ -80,9 +92,10 @@
 
 ## 怎么验的
 
-- 单测 `src/test/java/com/yumo233/worldbox/sim/behaviour/ResidentBehaviourTest.java`，13 条：
+- 单测 `src/test/java/com/yumo233/worldbox/sim/behaviour/ResidentBehaviourTest.java`，17 条：
   四道闸各一条「挡得住」，优先级压权重，CRITICAL 压全层，加权分布比例，同种子同结果（确定性），
-  冷却生效 / 到期解冻，冷却把行为移出候选集，关位移仍转身，位移不超最大距离。
+  冷却生效 / 到期解冻，冷却把行为移出候选集，关位移仍转身，位移不超最大距离；
+  网格寻路四条：同输入同路径点、重放序列化逐字相同、首末点连上起终点、终点被挡返回空。
 - 云端 `build.yml`：`./gradlew build` + `runGameTestServer -Dsandbox.size=512` +
   `-Dsandbox.size=1024`（尺寸自己钉死，不读 run 配置），三档全绿。
 - 云端 `visual.yml` 场景 `worldbox/residents-behaviour`：同机位、同世界时间连拍三组，
