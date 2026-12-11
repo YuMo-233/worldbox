@@ -80,14 +80,18 @@ public abstract class AbstractResident extends PathfinderMob {
     }
 
     /**
-     * B1：不注册任何原版 goal。
+     * 注册居民行为层（ADR 0023，A3）。
      *
-     * <p>{@code Mob} 的构造器会在字段初始化之前调到这里，所以这里只能为空——要加行为也得等
-     * B2 用自定义 {@code Goal}，并且不能碰原版 {@code Zombie} 那套。</p>
+     * <p>只挂一个自定义 {@link ResidentBehaviourGoal}：它每 4 tick 抽一条行为（随机移动 / 回家 / 求职 /
+     * 进食 / 逃命），两次决策之间做 IDLE 防站桩（低频位移 + 随机转身）。不挂任何原版 {@code Zombie} /
+     * {@code Villager} 的 goal——居民的 AI 由模拟层下指令、我们自己写。</p>
+     *
+     * <p>注意：{@code Mob} 的构造器会在字段初始化之前调到这里，所以 goal 的构造器不许读本类字段；
+     * {@link ResidentBehaviourGoal} 只存 {@code this} 引用，字段都在 {@code tick()} 里才读。</p>
      */
     @Override
     protected void registerGoals() {
-        // 故意留空：B1 只验证「实体存在 + 字段同步 + 原版外观」，行为由 B2 的自定义 AI 接管。
+        this.goalSelector.addGoal(0, new ResidentBehaviourGoal(this));
     }
 
     @Override
