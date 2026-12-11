@@ -7,7 +7,7 @@
 | 灾 | 画面上留下什么 | 实现 |
 |---|---|---|
 | 火 | 半径内地表整片换成**焦黑料**（`coal_block`），烟照旧由原机制冒 | `DisasterVisuals.burn` |
-| 瘟疫 | 半径内地表换**病斑**（`mycelium`）、地表之上的植被换**枯死**（`dead_bush`） | `DisasterVisuals.blight` |
+| 瘟疫 | 半径内地表换**病斑**（`sculk`）、地表之上的植被换**枯死**（`dead_bush`） | `DisasterVisuals.blight` |
 | 地震 | 半径内**建筑方块直接移除**（变空气，不是变废墟），地形升降保留 | `DisasterVisuals.quake` |
 
 ## 改了哪些文件
@@ -16,11 +16,11 @@
 |---|---|
 | `src/main/java/com/yumo233/worldbox/god/DisasterVisuals.java`（新增） | 纯 Java 的改写内核：世界抽象成 `Grid`（`surfaceY` / `surfaceTile` / `aboveTile` / `set`），三种灾各一个入口；不引用任何 `net.minecraft` 类型 |
 | `src/main/java/com/yumo233/worldbox/god/DisasterService.java` | 三条灾各挂一次画面改写；新增 `LevelGrid` 适配器把沙盘包成 `Grid`，`MAX_PAINT_COLUMNS = 20000` 的列预算；回执文本带上改写读数 |
-| `src/test/java/com/yumo233/worldbox/god/DisasterVisualTest.java`（新增） | 纯逻辑单测，喂假网格数格子（11 条断言） |
+| `src/test/java/com/yumo233/worldbox/god/DisasterVisualTest.java`（新增） | 纯逻辑单测，喂假网格数格子（9 个用例 / 35 条断言） |
 | `tools/item217_disaster.py`（新增） | 判据读数工具：两张同机位 PNG → `changed_ratio` / `mean_abs`，阈值写死在文件头 |
 | `ci/visual/scenario/worldbox/prep-item217-disaster.sh`（新增） | 运行时准备（yumoai 发布 + options 基线） |
 | `ci/visual/scenario/worldbox/item217-disaster.sh`（新增） | 场景：造局、落机位、三灾各拍灾前/灾后（各带一帧重复图作噪声基线） |
-| `ci/visual/scenario/worldbox/item217-disaster-gate.sh`（新增） | 判据薄壳：噪声基线 / 三灾受灾区 / 对照区，汇总 `verdict` |
+| `ci/visual/scenario/worldbox/item217-disaster-gate.sh`（新增） | 判据薄壳：噪声基线 / 三灾受灾区 / 左缘对照 / 时间对照 / 改写读数，汇总 `verdict` |
 
 **没改**：`SimEventKind`（灾害进事件日志是 Item 213 的范围）、灾害的连锁与存档逻辑、`GATES.md`（不入 git）。
 
