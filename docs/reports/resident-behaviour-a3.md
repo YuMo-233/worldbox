@@ -1,0 +1,96 @@
+# A3 居民行为层（ADR 0023 落地）
+
+实现 ADR 0023「居民行为层」：让居民从「站桩的实体」变成「会在城里自己做点事」的角色。
+一次决策只出一个行为；高优先级层压过低优先级层；同层按权重抽；每个行为各自带冷却。
+
+## 改了什么
+
+行为判定与选择全部落在 `sim/behaviour/`（纯 Java，不碰 Minecraft，单测直接跑），
+实体侧只做一层薄执行器。
+
+| 文件 | 作用 |
+|---|---|
+| `sim/behaviour/BehaviourLayer.java` | 四个优先层：LOW(0) / MID(1) / HIGH(2) / CRITICAL(3) |
+| `sim/behaviour/ResidentBehaviour.java` | 五种行为的定义（所属层 / 权重 / 冷却） |
+| `sim/behaviour/BehaviourRandom.java` | 确定性随机源（世界种子 + 居民 id + 决策序号 → SplitMix64） |
+| `sim/behaviour/ResidentBehaviourBrain.java` | 决策核心：取最高层可用的那层，按权重抽一个 |
+| `sim/behaviour/BehaviourCooldowns.java` | 每个行为各自的冷却记账（冷却中 = 不在候选集里） |
+| `sim/behaviour/ResidentBehaviourSelector.java` | 加权抽取（饥饿时把「吃饭」权重乘 2） |
+| `sim/behaviour/ResidentGates.java` | 四道闸：只过滤候选集，不做「抽完再取消」 |
+| `sim/behaviour/ResidentBehaviourState.java` | 决策用的状态快照（10 个布尔 + 是否闲） |
+| `sim/behaviour/ResidentAnchors.java` | 城级的家点 / 工作点 / 食物点（确定性，不加经济） |
+| `sim/behaviour/IdleMotion.java` | 闲时的低频位移 + 随机转身（间隔可配） |
+| `entity/ResidentBehaviourGoal.java` | 实体侧执行器：每 4 tick 决策一次，把结果翻成导航 / 转身 / 逃 |
+| `entity/AbstractResident.java` | `registerGoals()` 挂上上面这一个 goal |
+| `Config.java` | 新增 `residentIdle.*` 五项配置 |
+
+### 五种行为（层 / 权重 / 冷却）
+
+| 行为 | 层 | 权重 | 冷却(tick) |
+|---|---|---|---|
+| 随机移动 WANDER | LOW | 10 | 40 |
+| 回家 GO_HOME | MID | 6 | 200 |
+| 求职 SEEK_WORK | MID | 5 | 400 |
+| 吃饭 EAT | HIGH | 8 | 300 |
+| 逃跑 FLEE | CRITICAL | 20 | 60 |
+
+## 配置项
+
+全在 `residentIdle` 下（`Config.java`），单位 tick / 格：
+
+| 键 | 默认 | 范围 | 含义 |
+|---|---|---|---|
+| `moveIntervalMinTicks` | 60（3s） | 1-12000 | 闲时随机位移的最短间隔 |
+| `moveIntervalMaxTicks` | 160（8s） | 1-12000 | 闲时随机位移的最长间隔（实际在 [min,max] 内按居民确定性取） |
+| `moveMaxDistance` | 4 | 1-32 | 一次位移的最大距离；不做寻路，走不到就放弃 |
+| `turnIntervalMinTicks` | 80（4s） | 1-12000 | 闲时随机转身的最短间隔 |
+| `turnIntervalMaxTicks` | 200（10s） | 1-12000 | 闲时随机转身的最长间隔 |
+
+调法：**调大更静止、调小更躁动**。把两个位移间隔都拉到极大 = 只起身不挪窝（转身照样生效）；
+关掉位移那条判据就是靠这个验的（单测 `idle_turn_works_when_move_disabled`）。
+
+## 四道闸（过滤候选集，不是抽完再取消）
+
+| 触发 | 被挡掉的行为 |
+|---|---|
+| 正在打架（有活着的攻击目标） | 吃饭 / 回家 / 求职 |
+| 手上有收不了的任务 | 一切「会换目标」的行为 |
+| 正在睡觉 | 除逃跑外全挡 |
+| 被惊到（刚挨打） | 除逃跑外全挡 |
+
+逃跑对「睡觉 / 惊到 / 有任务」三行都豁免——生存反射该压过这些，和 ADR 表里这两行的口径一致。
+
+## 用了哪些近似
+
+实体层拿不到 ADR 描述的理想信号，`snapshot()` 里用最近的可得量顶替，这里写清楚：
+
+| ADR 概念 | 近似用的量 |
+|---|---|
+| 正在打架 | `getTarget()` 还活着（有攻击目标） |
+| 有收不了的任务 | `navigation` 还没走完（`!isDone()`） |
+| 在睡觉 | `isSleeping()` |
+| 被惊到 | `hurtTime > 0`（刚挨打的短窗口） |
+| 饿了 | 每个居民自己的计时器 `hungerTicks` ≥ 1200 tick |
+| 有工作 | `duty != CITIZEN` |
+| 城里有空位 | 所属城 `sim.city(cityId) != null` |
+| 附近有威胁 | 12 格内有 Monster 或别城居民 |
+
+家点 / 工作点 / 食物点原先 sim 里没有，新增 `ResidentAnchors`：按城中心 + 确定性偏移算出来，
+不引入任何经济或新玩法，重放同种子得到同一套锚点。
+
+## 怎么验的
+
+- 单测 `src/test/java/com/yumo233/worldbox/sim/behaviour/ResidentBehaviourTest.java`，13 条：
+  四道闸各一条「挡得住」，优先级压权重，CRITICAL 压全层，加权分布比例，同种子同结果（确定性），
+  冷却生效 / 到期解冻，冷却把行为移出候选集，关位移仍转身，位移不超最大距离。
+- 云端 `build.yml`：`./gradlew build` + `runGameTestServer -Dsandbox.size=512` +
+  `-Dsandbox.size=1024`（尺寸自己钉死，不读 run 配置），三档全绿。
+- 云端 `visual.yml` 场景 `worldbox/residents-behaviour`：同机位、同世界时间连拍三组，
+  判据只认真实命令回执里的 Pos / Rotation 差分：
+  ① 静止 vs 活着（活的位置变、冻的 NoAI 一格不动）；② IDLE 前后朝向（坑里 yaw 变、位置不变）；
+  ③ 求职轨迹（平民位置一路朝工作点挪）。
+
+## 没做的
+
+按 ADR 边界：不做完整朝向系统（只做随机转身）、不做 NPC 真自治、不动名册/人口/战斗结算、
+不铺整套原版行为表。赶路/战斗等行为留给后续。
