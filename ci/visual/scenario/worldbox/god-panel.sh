@@ -390,6 +390,13 @@ if [ "$CELLN" -ge 1 ] 2>/dev/null; then
 else
   note "FAIL A 能力按钮命中框不足（实得 $CELLN，期望 ≥ 1）"
 fi
+# 拍 ① 之前把机位压低贴近城：俯瞰段的俯仰被锁成垂直下看，站太高（130）时整帧只剩大片平色，
+# 上一跑 unique=747 被判「像黑帧」。压到 64 能看到方块与城的细部，颜色种类够（只动机位，不动面板）。
+if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
+  srv "/execute as @a at @s run tp @s $CITY_X 64 $CITY_Z 90 90" >/dev/null
+  sleep 3
+  note "  ① 机位压到 ($CITY_X,64,$CITY_Z) 垂直下看（颜色种类够不着 800 就判黑帧）"
+fi
 shot "god-panel-allowed"
 A_RECT=$(client_log | grep -a "上帝面板 来源=AUI" | tail -1 | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
 note "  A 段根矩形：$A_RECT"
@@ -458,20 +465,33 @@ note "  D 段视角段：$(printf '%s' "$GOD_D" | grep -oE '视角段=[A-Z]+' | 
 note "  D 段快捷栏格：$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
 note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | head -1)"
 # 近景段当前的命中框：命中框日志是「变了才重打」的去抖，**最后一组就是当前状态**。
-# 取法：日志里最后 20 条 god-hitbox 行（一组最多 4 tab + 4 按钮 + 9 格 = 17 条），按这一窗数。
-BOX_TAIL=$(client_log | grep -a 'god-hitbox ' | tail -20)
+# 取法：按 `上帝面板 可见=` 这道分界取最后一组（上一条分界之后、最后一条分界之前的所有 god-hitbox 行），
+# 这样窗口里不会混进上一段（俯瞰段）那组 4 tab + N 按钮。
+LAST_MARK=$(client_log | grep -an '上帝面板 可见=' | tail -1 | cut -d: -f1)
+PREV_MARK=$(client_log | grep -an '上帝面板 可见=' | tail -2 | head -1 | cut -d: -f1)
+if [ -n "${PREV_MARK:-}" ] && [ -n "${LAST_MARK:-}" ]; then
+  BOX_TAIL=$(client_log | sed -n "$((PREV_MARK + 1)),$((LAST_MARK))p")
+else
+  BOX_TAIL=$(client_log | grep -a 'god-hitbox ')
+fi
 NEW_CAT=$(printf '%s' "$BOX_TAIL" | grep -ac 'god-hitbox cat-')
 NEW_CELL=$(printf '%s' "$BOX_TAIL" | grep -ac 'god-hitbox god-cell-')
 NEW_SLOT=$(printf '%s' "$BOX_TAIL" | grep -aoE 'god-hitbox god-slot-[0-9]+ ' | sort -u | wc -l | tr -d ' ')
-note "  D 段命中框（日志尾部那组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
+note "  D 段命中框（日志最后一组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
 note "  D 段快捷栏命中框原文：$(printf '%s' "$BOX_TAIL" | grep -a 'god-hitbox god-slot-' | tail -1)"
 # 找「放火」排在第几格（C 段刚用过，按 LRU 它应该在第一位）
 RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n '^disaster\.fire$' | head -1 | cut -d: -f1)
 note "  D 段 LRU 顺序：$RECENTS（放火在第 ${FIRE_SLOT:-?} 格）"
 if [ -n "${FIRE_SLOT:-}" ]; then
-  # 数字键选中它（第 N 格对应数字键 N）
   key_press() { note "  [B] key $1 返回=$(h_post "$B_PORT" /api/input/key "{\"key\":\"$1\"}")"; }
+  # 先敲一个**别的**格子，把选中挪开：放火可能本来就在第 1 格、默认选中也是 1，直接敲 1 不会产生变化，
+  # 也就没有「选中第 N 格」那行日志可读（上一跑就是这么红的）。
+  if [ "$FIRE_SLOT" = "1" ] && [ "${D_N:-9}" -ge 2 ] 2>/dev/null; then
+    key_press 2
+    sleep 1
+    note "  D 段先敲 2 之后的选中格：$(god_info | grep -oE '选中格=[0-9]+' | head -1)"
+  fi
   key_press "$FIRE_SLOT"
   sleep 1
   GOD_D2=$(god_info)
