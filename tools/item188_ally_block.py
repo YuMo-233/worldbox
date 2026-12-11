@@ -440,20 +440,43 @@ def protrusion_runs(ally_img, solo_img, plate, above, width, x_window=None):
     return runs
 
 
-def write_evidence(src, plate, out_dir, tag):
-    """整牌裁图（1×）+ 6 倍最近邻放大图：判据只存盘，不回看。"""
-    x, y, w, h = plate
-    left = max(0, x - CROP_MARGIN)
-    top = max(0, y - CROP_MARGIN)
-    right = min(src.width, x + w + CROP_MARGIN)
-    bottom = min(src.height, y + h + CROP_MARGIN)
+def evidence_bbox(plate, slots, vassal_slots):
+    """证据图的包围盒（设备像素，不含外扩）：块各格 + 附庸档各格的并集；都没有就退回牌面矩形。
+
+    **不能拿飘带矩形当包围盒**：块恒比牌高，上下都凸出飘带；附庸档挂在飘带下方，
+    那条「└」连线也在档上面。按飘带裁会把凸出的顶排和整个附庸档连连线一起切掉，
+    图上就看不出「附庸比盟友小、挂下面、有线连着」——那正是要给人眼核的东西。
+    """
+    boxes = []
+    for group in (slots or [], vassal_slots or []):
+        for s in group:
+            boxes.append((s[0], s[1], s[0] + s[2], s[1] + s[2]))
+    if not boxes:
+        x, y, w, h = plate
+        return (x, y, x + w, y + h)
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+            max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def write_evidence(src, bbox, out_dir, tag):
+    """按包围盒裁图（1×）+ 6 倍最近邻放大图：判据只存盘，不回看。
+
+    {@code bbox} 是 {@link evidence_bbox} 算出来的 (x0,y0,x1,y1)，这里统一外扩 CROP_MARGIN。
+    文件名固定 {@code <tag>-1x.png / <tag>-6x.png}。
+    """
+    x0, y0, x1, y1 = bbox
+    left = max(0, int(x0) - CROP_MARGIN)
+    top = max(0, int(y0) - CROP_MARGIN)
+    right = min(src.width, int(x1) + CROP_MARGIN)
+    bottom = min(src.height, int(y1) + CROP_MARGIN)
     crop = src.crop((left, top, right, bottom))
-    plain = out_dir / ("%s-plate.png" % tag)
-    zoomed = out_dir / ("%s-plate-6x.png" % tag)
+    plain = out_dir / ("%s-1x.png" % tag)
+    zoomed = out_dir / ("%s-6x.png" % tag)
     crop.save(plain)
     from PIL import Image
     crop.resize((crop.width * ZOOM, crop.height * ZOOM), Image.NEAREST).save(zoomed)
-    return {"plate": str(plain), "zoom6x": str(zoomed), "crop": [left, top, right, bottom]}
+    return {"crop_1x": str(plain), "crop_6x": str(zoomed),
+            "box": [left, top, right, bottom], "zoom": ZOOM}
 
 
 # ---------------------------------------------------------------- 主流程
@@ -1056,11 +1079,18 @@ def main():
                                % (ally_name, dup["changed_ratio"], dup["mean_abs"], MAX_DUP_CHANGED, MAX_DUP_MEAN))
                         else:
                             bad("[%s] 连拍噪声太高，差分不可信：%s" % (ally_name, dup), "pixel")
-                # 证据图
+                # 证据图：包围盒按「块各格 + 附庸档各格」的并集算，别用飘带矩形
                 try:
-                    pair_out["evidence"] = write_evidence(ally_img, plate_xywh, shots, tag)
+                    box = evidence_bbox(plate_xywh, slots, vassal_slots)
+                    pair_out["evidence"] = write_evidence(ally_img, box, shots, tag)
+                    ev = pair_out["evidence"]
+                    info("[crop] %s %d,%d %dx%d（包围盒 %d,%d..%d,%d 外扩 %d；块 %d 格 + 附庸档 %d 格）"
+                         % (tag, ev["box"][0], ev["box"][1],
+                            ev["box"][2] - ev["box"][0], ev["box"][3] - ev["box"][1],
+                            box[0], box[1], box[2], box[3], CROP_MARGIN,
+                            len(slots or []), len(vassal_slots or [])))
                     info("[%s] 证据图：%s / %s"
-                         % (ally_name, pair_out["evidence"]["plate"], pair_out["evidence"]["zoom6x"]))
+                         % (ally_name, ev["crop_1x"], ev["crop_6x"]))
                 except Exception as exc:
                     info("[%s] 证据图没写成：%s" % (ally_name, exc))
     print("")
@@ -1157,10 +1187,14 @@ def main():
                 try:
                     from PIL import Image
                     with Image.open(shots / (ai_name + "-on.png")) as ai_img:
+                        ai_box = evidence_bbox(ai_rects[target][1:5], ai_slots.get(target), [])
                         ai_out["evidence"] = write_evidence(
-                            ai_img.convert("RGB"), ai_rects[target][1:5], shots, "ai")
-                    info("[%s] 证据图：%s / %s" % (ai_name, ai_out["evidence"]["plate"],
-                                                  ai_out["evidence"]["zoom6x"]))
+                            ai_img.convert("RGB"), ai_box, shots, "ai")
+                    ev = ai_out["evidence"]
+                    info("[crop] ai %d,%d %dx%d" % (ev["box"][0], ev["box"][1],
+                                                    ev["box"][2] - ev["box"][0],
+                                                    ev["box"][3] - ev["box"][1]))
+                    info("[%s] 证据图：%s / %s" % (ai_name, ev["crop_1x"], ev["crop_6x"]))
                 except Exception as exc:
                     info("[%s] 证据图没写成：%s" % (ai_name, exc))
     # 「必须真的量到」：没量到 ≠ 达标。旧产物没有这些读数，不能因为「没量到」就显示绿色。
