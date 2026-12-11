@@ -1122,6 +1122,7 @@ public final class NameplateRenderer {
                     entry.allyTotal(), u, scale);
             if (!badge.present()) {
                 continue;
+            }
             boolean hit = pointer[0] >= badge.x() - HOVER_SLOP
                     && pointer[0] < badge.x() + badge.size() + HOVER_SLOP
                     && pointer[1] >= badge.y() - HOVER_SLOP
