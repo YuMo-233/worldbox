@@ -159,9 +159,8 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 `follower` 一直留着。于是 `AbstractResident.aiStep()` 里 `walking` 恒为真，尸体顺着剩余路径每 tick 被
 `setPos` 挪一段、`walkAnimation` 也继续被喂。修：`aiStep` 在 `isDeadOrDying()` 时整段 return，
 不 setPos、不推进路径、不喂走路动画、不转朝向。
-
-但它**挪不出 `inEntityTickingRange`**：那是以区块计的 128 格级门槛，而跟随位移受剩余路径长度封顶
-（WANDER 一次 ≤ 4 格），量级差两个数量级。所以这修的是「尸体被跟随器驱动」，不是
+但它**挪不出 `inEntityTickingRange`**：那是按区块算的范围（由模拟距离决定，量级是几十格以上），
+而跟随位移受剩余路径长度封顶（WANDER 一次 ≤ 4 格），差两个数量级。所以这修的是「尸体被跟随器驱动」，不是
 `g211_fall_kills_resident` 那次假红的原因——那次是同一 head（`c0816fc`）下 attempt 1 红、attempt 2 两档全绿，
 属于断言时序 flake（六个 `runAfterDelay` 采样在毫秒级内被成批刷出，`deathTime` 尚未到 20 就断了）。
 两件事分开记，不要混成「修了一个回归」。
@@ -181,6 +180,7 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 | 全仓库 `getNavigation()` 调用数为 0 | 源码扫描 | `grep -rn 'getNavigation()' src/main/java` 只命中 Javadoc 说明，无调用 |
 | 走路动画被喂（腿摆） | GameTest `a3b1` | 位移后 `walkAnimation.speed() > 0` |
 | 转身时 yRot 变化 | 视觉判据 ② + GameTest `a3b2` | Rotation 差分 ≥ 15°；只给朝向时 yaw 误差 < 1° 且位置不动 |
+| 死亡后尸体不被跟随器驱动 | GameTest `a3b3` | 带未完成路径死亡，先证跟随器在推进，再量后续 30 tick 水平位移 < 0.05 格；且 40 tick 后 `isRemoved()` 为真 |
 
 `GATES.md` 不在本工区（分支从 master 切出时就没有这个文件），所以这几条没追加成 GATES 条目，
 只落在上表与对应单测 / GameTest / 视觉判据里；合入时按 `GATES.md` 现有最大号 +1 补条目。
