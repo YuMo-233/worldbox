@@ -184,6 +184,22 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         }
 
         AllyBlockRects allies = layout.allies();
+        if (allies.present()) {
+            // 纹章格（AI 盟友 / 附庸 / 没主的城主）：底色与边条由世界层（NameplateRenderer#drawCrestCells）
+            // 铺，这里把纹章图案叠在格心。图案跟着格子一起缩，留 2 个设备像素余量免得压到外框上。
+            for (int slot = 0; slot < allies.slots().size(); slot++) {
+                if (allies.isBadge(slot)) {
+                    continue;
+                }
+                NameplateTextLayout.SlotRect rect = allies.slot(slot);
+                if (rect.cell() == null || !rect.cell().crest()) {
+                    continue;
+                }
+                int icon = Math.max(2, rect.size() - 2);
+                blitIcon(graphics, ICON_CITY, rect.x() + (rect.size() - icon) / 2,
+                        rect.y() + (rect.size() - icon) / 2, icon, guiScale);
+            }
+        }
         if (allies.present() && allies.overflow() > 0) {
             // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
             // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心——白字 + 原版投影，
