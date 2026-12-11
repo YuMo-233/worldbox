@@ -1002,9 +1002,13 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /** 一行提示：右缘是否越过面板右缘 + 折行后最宽行是否超允许宽。 */
     private String hintFitLine(Element element, int index, double panelRight) {
+        Element.DOMRect rect = element.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || !element.isVisible) {
+            return ""; // 隐藏 / 零宽（display:none 的空占位）不参与断言
+        }
         String id = element.getAttribute("id");
         String name = id == null || id.isEmpty() ? "#hint" + index : id;
-        Element.DOMRect rect = element.getBoundingClientRect();
+        String content = textOf(element);
         String content = textOf(element);
         double box = rect == null ? 0 : rect.width;
         double need = SetupPresets.textWidth(content, HINT_FONT_PX);
@@ -1014,7 +1018,7 @@ public class DiplomacyScreen extends ApricityScreen {
         int wouldWrap = TextFit.lineCount(content, (int) Math.floor(box), hintMeasure);
         double widest = TextFit.widestLine(content, (int) Math.floor(box), hintMeasure);
         // 只有「一行装不下、AUI 又确实只画了一行」才是被省略号吃了（截断）。
-        boolean clipped = rect == null || (need > box + 0.5 && rendered <= 1);
+        boolean clipped = need > box + 0.5 && rendered <= 1;
         return "[diplo-hint] 名=" + name
                 + " 渲染宽=" + oneDecimal(need)
                 + " 允许宽=" + oneDecimal(box)
@@ -1025,10 +1029,31 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 该折行数=" + wouldWrap
                 + " 最宽行=" + oneDecimal(widest)
                 + " 截断=" + (clipped ? "yes" : "no")
+                + " 空白=" + wrapWhiteSpace(element)
+                + " AUI折宽=" + oneDecimal(auiWrapWidth(element))
                 + " 文本=" + content
                 + '\n';
     }
+    /** 元素计算出的 {@code white-space}；量不到时返回 {@code ?}（诊断用，不参与断言）。 */
+    private static String wrapWhiteSpace(Element element) {
+        if (element == null || element.getRenderer() == null) {
+            return "?";
+        }
+        var style = element.getComputedStyle();
+        return style == null || style.whiteSpace == null ? "?" : style.whiteSpace;
+    }
 
+    /**
+     * AUI 实际拿到的折行宽（{@code WrappedText.width()}）：这是它自己算出来的数字，不是我们重算的。
+     * 它跟「允许宽」（元素盒宽）不一致，就说明折行时用的还是未收紧的宽，文字会在画的时候被裁掉。
+     */
+    private static double auiWrapWidth(Element element) {
+        if (element == null || element.getRenderer() == null) {
+            return 0;
+        }
+        com.sighs.apricityui.style.Text.WrappedText wrapped = com.sighs.apricityui.style.Text.wrap(element);
+        return wrapped == null ? 0 : wrapped.width();
+    }
     /** 一行联盟行：AUI 渲染了几行 vs 该折几行（只画 1 行且装不下 = 被省略号吃了）。 */
     private String allianceFitLine(String id) {
         Element element = document.getElementById(id);
@@ -1056,6 +1081,8 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 该折行数=" + wouldWrap
                 + " 最宽行=" + oneDecimal(widest)
                 + " 截断=" + (clipped ? "yes" : "no")
+                + " 空白=" + wrapWhiteSpace(element)
+                + " AUI折宽=" + oneDecimal(auiWrapWidth(element))
                 + " 文本=" + content
                 + '\n';
     }
