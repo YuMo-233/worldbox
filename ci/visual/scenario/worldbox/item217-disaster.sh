@@ -103,30 +103,51 @@ wait_quake() {
     echo "  地震队列：等了 60 s"
 }
 
-# 灾前拍两帧（第二帧只等 3 s，不发任何指令）量「同状态两帧差多少」= 噪声基线；
-# 灾后同样拍两帧。判据要求基线远低于灾后读数，否则没法说「这是灾变的、不是云在飘」。
+# 落机位后先「热身」：连拍两张丢掉。llvmpipe 下区块是流式加载的，机位一挪要几十秒才把
+# 地皮 / 建筑 / 像素精灵都画出来；不等就拍，两张「同状态」帧之间会差出一整片新加载的地形
+# （首轮实测瘟疫那组基线 0.1136，判定为画面还在加载，不是灾变）。
+settle_at() {  # settle_at <城X> <城Z>
+    aim_camera "$1" "$2"
+    sleep 20
+    shot_valid "warmup-a.png"
+    sleep 10
+    shot_valid "warmup-b.png"
+    sleep 5
+}
+
+# 灾前拍两帧（第二帧只等 8 s，不发任何指令）量「同状态两帧差多少」= 噪声基线；
+# 灾后同样拍两帧。
 disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度]
     local tag=$1 kind=$2 x=$3 z=$4 radius=$5 strength=${6:-}
     echo "== $tag（$kind @($x,$z) 半径 $radius）=="
-    aim_camera "$x" "$z"
-    sleep 8
+    settle_at "$x" "$z"
     shot_valid "${tag}-before.png"
-    sleep 3
+    sleep 8
     shot_valid "${tag}-before-dup.png"
 
     if [ -n "$strength" ]; then
         srv "/worldbox disaster at $x $z $kind $radius $strength"
+        # 地震的队列跨 tick 排空；方块痕迹当帧就落，留点等烟散
+        wait_quake
     else
         srv "/worldbox disaster at $x $z $kind $radius"
+        sleep 6
     fi
-    # 地震的队列跨 tick 排空；火 / 瘟疫的方块痕迹当帧就落，留点等烟散
-    if [ "$kind" = "quake" ]; then
-        wait_quake
-    fi
-    sleep 6
     shot_valid "${tag}-after.png"
-    sleep 3
+    sleep 8
     shot_valid "${tag}-after-dup.png"
+    echo
+}
+
+# 对照：同一套相机 / 同一套等待，但**不放假灾**。这块地离三座城都在 500 格开外，
+# 任何一场灾都够不着。它量的是「时间过去 + 流式加载 + 云端软件渲染」本身会让画面动多少
+# —— 受影响区域的读数必须显著高于这条基线，否则不能说「这是灾变出来的」。
+control_pair() {
+    echo "== 04-control（不放灾，只等同样长的时间）=="
+    settle_at 512 200
+    shot_valid "04-control-before.png"
+    sleep 14
+    shot_valid "04-control-after.png"
     echo
 }
 
@@ -134,6 +155,7 @@ disaster_pair() {  # <标签> <fire|plague|quake> <城X> <城Z> <半径> [强度
 disaster_pair "01-fire"    fire    "${CITY_X[1]}" "${CITY_Z[1]}" 40
 disaster_pair "02-plague"  plague  "${CITY_X[2]}" "${CITY_Z[2]}" 40
 disaster_pair "03-quake"   quake   "${CITY_X[3]}" "${CITY_Z[3]}" 40 3
+control_pair
 
 echo "== 产物 =="
 ls -l "$OUT"
