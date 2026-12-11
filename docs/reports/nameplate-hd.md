@@ -194,7 +194,7 @@ G243 的「被挡不画」已经随 #9 删除（`isOccluded` 删除、遮挡 `co
 - G245 专门证明「牌没被悄悄干掉」：近处 `距离剔除 = 0` 且带牌帧 `本帧画 ≥ 1`、
   远档（≥600 格）`本帧画 = 0` 且 `距离剔除 ≥ 1`（`--culled-out`）、同机位牌数不比基线少（`--parity`）。
 
-并入边界：本分支随后又并入 master `7aff40c`（PR #20 + 视觉流水线 `ci/visual/` + `docs/adr/0021`），
+并入边界：本分支随后又并入 master `7aff40c`（PR #20 + 视觉流水线 `ci/visual/` + `docs/adr/0026`），
 当时把门槛按「24×10 设备像素」折算成 1280 格（牌面高 40 → 10 设备像素即 `scale = 0.25`）。
 
 ### 2026-12-08 门槛：1 个字体像素至少 2 个设备像素（监工拍板）
@@ -228,7 +228,7 @@ G243 的「被挡不画」已经随 #9 删除（`isOccluded` 删除、遮挡 `co
 - 等价断言：`NameplateLayoutTest.readableFloorIsLayoutLineAndKeepsG168Camera()`
   （278 格牌宽 ≈170 > 160，那 2 块牌必须还在；正交段恒不触发）、
   `NameplateTextLayoutTest.readableLineMatchesLayoutNullExactly()`（`isReadable` ↔ `layout() == null` 逐尺寸逐缩放对齐）。
-- `docs/adr/0021-nameplate-always-on-top.md` 补「2026-12-08 门槛…」引用块，`CONTEXT.md`「名牌」词条同步。
+- `docs/adr/0026-nameplate-always-on-top.md` 补「2026-12-08 门槛…」引用块，`CONTEXT.md`「名牌」词条同步。
 
 ### 截图（`docs/debug_shots/nameplate-hd/`，854×480，仅存盘不入库）
 

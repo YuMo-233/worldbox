@@ -684,6 +684,6 @@ PR #9 在 master `c34e3b6`（GATES.md 移出 git 的 PR #17）之上 squash 成�
   `uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v1`，`scaffold_ref: visual-v1`。
 - worldbox 只新增场景侧 `prep-yumoai.sh` 与 `g167-gate.sh`（判据常量留在本仓库）；
   `ci/visual` 通用工具脚本未改，`visual-spike.yml` 保留为 spike 存档。
-- 行为变更落在 `docs/adr/0021-nameplate-always-on-top.md`，`CONTEXT.md` 名牌词条同步。
+- 行为变更落在 `docs/adr/0026-nameplate-always-on-top.md`，`CONTEXT.md` 名牌词条同步。
 - 三档口径（UI 观感只能本机 / UI 交互逻辑可上云 / 世界内画面云端主力）与同机位同世界时间硬要求
   写进脚手架 `docs/visual-shot.md`（mc-ai-scaffold PR #13，docs-only，不动 visual-v1 tag）。
