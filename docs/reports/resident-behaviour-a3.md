@@ -153,13 +153,18 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 不在范围就整段跳过，`deathTime` 于是冻住、`remove` 永不发生，现象正是 `health=0.0` 却 `isRemoved()` 恒 false。
 也就是说，接缝只要能在实体死后继续挪它，就能把「死亡」整个冻掉。
 
-本分支实测**走不到**这条：`ResidentBehaviourGoal.canContinueToUse()` 返回 `resident.isAlive()`，
-`health` 一归零，下一拍 goal 就 `stop()` → `clearSimDestination()`，`follower` 立刻为 null，
-`aiStep` 走的是原有的「没位移也没朝向」早退分支——多拍搬运尸体的窗口不存在，最多在死亡那一拍被摆一次（≤1 步长）。
-`g211_fall_kills_resident` 在 `c0816fc` 上红过一次（run 48893406085 attempt 1），同一 run 同一 head 的
-attempt 2 两档全绿，是 flake。窗口既不存在，就不加 `isDeadOrDying()` 守卫：没有能让它失败的用例，
-加了就是没证据的兜底。约束留给 `SimAgentEntity`——**位置推进不得把尸体带出 `inEntityTickingRange`，
-也不得在 `isDeadOrDying()` 时推进**，否则死亡流程会被无声冻掉。
+这条在**本分支就是活的**：死亡时 `LivingEntity.isImmobile()` 返回的就是 `isDeadOrDying()`，
+`LivingEntity.aiStep()` 因此走 `isImmobile()` 那一支、**根本不调 `serverAiStep()`**，`goalSelector` 不 tick——
+行为层 goal 的 `canContinueToUse()`（`isAlive()`）不会被问、`stop()` 不会被调，`clearSimDestination()` 也就不跑，
+`follower` 一直留着。于是 `AbstractResident.aiStep()` 里 `walking` 恒为真，尸体顺着剩余路径每 tick 被
+`setPos` 挪一段、`walkAnimation` 也继续被喂。修：`aiStep` 在 `isDeadOrDying()` 时整段 return，
+不 setPos、不推进路径、不喂走路动画、不转朝向。
+
+但它**挪不出 `inEntityTickingRange`**：那是以区块计的 128 格级门槛，而跟随位移受剩余路径长度封顶
+（WANDER 一次 ≤ 4 格），量级差两个数量级。所以这修的是「尸体被跟随器驱动」，不是
+`g211_fall_kills_resident` 那次假红的原因——那次是同一 head（`c0816fc`）下 attempt 1 红、attempt 2 两档全绿，
+属于断言时序 flake（六个 `runAfterDelay` 采样在毫秒级内被成批刷出，`deathTime` 尚未到 20 就断了）。
+两件事分开记，不要混成「修了一个回归」。
 
 **路径起点不是实体当前位置**：网格 A* 的 `path[0]` 是起点**格子中心**，直接交给跟随器会让实体第一拍被
 拽回格子中心（约 0.7 格瞬移），破坏 ADR 0025「连续推进位置、不瞬移」。跟随器单测以 `path[0]` 为起点，
@@ -197,7 +202,7 @@ attempt 2 两档全绿，是 flake。窗口既不存在，就不加 `isDeadOrDyi
 每 tick 被摆回原 Y，掉几格就冻住）。所以 `aiStep` 在离地时不跟随、不推进路径，落地再续，空中只保留朝向。
 真正的 `SimAgentEntity` 按位移推进、不瞬移，不存在这个问题——这段随过渡实现一起删。
 
-另一条同类限制是死亡：位置推进不能碰尸体（理由见上面「死亡与实体 tick 的耦合」）。
+另一条同类限制是死亡：`aiStep` 不能驱动尸体（理由见上面「死亡与实体 tick 的耦合」）。
 
 ## 没做的
 

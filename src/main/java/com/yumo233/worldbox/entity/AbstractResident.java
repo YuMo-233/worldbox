@@ -301,6 +301,14 @@ public abstract class AbstractResident extends PathfinderMob implements SimAgent
         if (this.level().isClientSide()) {
             return;
         }
+        // 死后模拟层必须收手：不再 setPos、不推进路径、不喂走路动画、不转朝向。
+        // 死亡时 LivingEntity.isImmobile() 就是 isDeadOrDying()，于是 LivingEntity.aiStep() 走
+        // isImmobile 那一支、根本不调 serverAiStep()，goalSelector 也不 tick：行为层 goal 的
+        // canContinueToUse() 不会被问、stop() 不会被调，follower 不会被清。不在这里拦，尸体就会
+        // 顺着剩余路径每 tick 被 setPos 挪一段、腿也继续摆。
+        if (this.isDeadOrDying()) {
+            return;
+        }
         boolean walking = this.follower != null && !this.follower.done();
         // 朝向可以脱离位移单独生效：IDLE 关掉微动、只留转身时走这条
         // （ADR 0023「转身仍可用，即使位移关掉」）。既没位移也没朝向就什么都不做。
