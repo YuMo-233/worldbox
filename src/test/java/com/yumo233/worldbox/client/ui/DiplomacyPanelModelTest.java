@@ -47,7 +47,6 @@ class DiplomacyPanelModelTest {
 
     private static World world() {
         SandboxSim sim = new SandboxSim(SEED, SIZE);
-        sim.setSettleMinDistance(1);
         String[] names = {"甲国", "乙国", "丙国", "丁国", "戊国", "己国"};
         int[] colors = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00, 0xFFFF00FF, 0xFF00FFFF};
         int[] ids = new int[names.length];
