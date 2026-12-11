@@ -697,7 +697,7 @@ class NameplateTextLayoutTest {
         assertTrue(tier.cellSize() < allyCell, "附庸格必须比盟友格小");
 
         // ② 附庸档在盟友块下沿之下
-        int allyBottom = block.y() + block.height();
+        int allyBottom = block.y() + block.blockHeight();
         assertTrue(tier.y() > allyBottom,
                 "附庸档上沿 " + tier.y() + " 必须在盟友块下沿 " + allyBottom + " 之下");
 
