@@ -45,14 +45,20 @@ if [ $? -ne 0 ]; then
 fi
 printf 'panel\t120,60,460,360\n' >"$WORK/shots/item216-diplo-rect.tsv"
 
-run_case() { # <说明> <客户端日志内容文件的写法: none|three>
+run_case() { # <说明> <客户端日志形态: none|three|clipped>
   local label="$1" kind="$2" rc verdict
   : >"$WORK/client.log"
-  if [ "$kind" = "three" ]; then
-    # 改前形态的读数：附庸栏不存在、联盟只有 3 行。
-    printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=- 宗主=- 目标行数=5 联盟行数=3' \
-      >"$WORK/client.log"
-  fi
+  case "$kind" in
+    three)
+      # 改前形态的读数：附庸栏不存在、联盟只有 3 行。
+      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=- 宗主=- 目标行数=5 联盟行数=3' \
+        >"$WORK/client.log" ;;
+    clipped)
+      # 改前的真实形态（2026-12-11 云端假绿）：数据读数全对，但那两栏被面板底边裁在屏幕外。
+      # 屏高 240（854×480 GUI 缩放 2），附庸行 y=236 + 行高 9 → 下沿 245 > 240。
+      printf '%s\n' '[Render thread/INFO] [worldbox]: [diplo-panel] 附庸=乙国,丙国 宗主=- 目标行数=5 联盟行数=4 附庸行y=236 附庸行高=9 宗主行y=228 宗主行高=9 屏高=240' \
+        >"$WORK/client.log" ;;
+  esac
   note "--- 对照 $label ---"
   VB_OUT_DIR="$WORK" VB_SHOT_DIR="$WORK/shots" VB_RUN_LOG="$WORK/client.log" \
     VB_SKIP_PIP=1 bash "$GATE" >>"$OUT" 2>&1
@@ -70,6 +76,7 @@ run_case() { # <说明> <客户端日志内容文件的写法: none|three>
 note "== 改前形态对照（同一套判据、同样常量，只换输入） =="
 run_case "① 旧面板不打印诊断行" none
 run_case "② 联盟只有 3 行 + 面板区域空白" three
+run_case "③ 数据都对但附庸栏被裁在屏幕外" clipped
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN

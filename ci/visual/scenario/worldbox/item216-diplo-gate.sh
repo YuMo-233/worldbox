@@ -31,6 +31,24 @@ code=0
 note() { echo "$*" | tee -a "$OUT"; }
 bad() { echo "【红】$*" | tee -a "$OUT"; code=1; }
 
+# 「数据有 ≠ 玩家看得见」：断言这行**落在屏幕内**。y / 行高 / 屏高 都是 GUI 逻辑 px。
+assert_visible() { # <标签> <y> <行高> <屏高>
+  local label="$1" y="$2" h="$3" vh="$4"
+  case "${y:-}" in
+    ''|-) bad "$label 没有坐标读数（面板没报几何，或元素没布局）"; return ;;
+  esac
+  case "$y" in
+    -*) bad "$label y=$y 是负值（元素没上屏）"; return ;;
+  esac
+  if [ "${h:-0}" = "0" ]; then
+    bad "$label 行高为 0（元素被压没了）"
+  elif [ $((y + h)) -le "$vh" ]; then
+    note "  ok $label 在屏幕内（y=$y 行高=$h 下沿=$((y + h)) <= 屏高=$vh）"
+  else
+    bad "$label 被裁在屏幕外（y=$y 行高=$h 下沿=$((y + h)) > 屏高=$vh）"
+  fi
+}
+
 # ---------------------------------------------------------------- 一、诊断行
 
 note "== 1/2 面板诊断行（读客户端日志，不读像素） =="
@@ -47,7 +65,13 @@ else
     SUZERAIN=$(printf '%s' "$LINE" | sed -n 's/.*宗主=\([^ ]*\).*/\1/p')
     TARGET_ROWS=$(printf '%s' "$LINE" | sed -n 's/.*目标行数=\([0-9]*\).*/\1/p')
     ALLIANCE_ROWS=$(printf '%s' "$LINE" | sed -n 's/.*联盟行数=\([0-9]*\).*/\1/p')
+    VASSAL_Y=$(printf '%s' "$LINE" | sed -n 's/.*附庸行y=\([^ ]*\).*/\1/p')
+    VASSAL_H=$(printf '%s' "$LINE" | sed -n 's/.*附庸行高=\([^ ]*\).*/\1/p')
+    SUZ_Y=$(printf '%s' "$LINE" | sed -n 's/.*宗主行y=\([^ ]*\).*/\1/p')
+    SUZ_H=$(printf '%s' "$LINE" | sed -n 's/.*宗主行高=\([^ ]*\).*/\1/p')
+    SCREEN_H=$(printf '%s' "$LINE" | sed -n 's/.*屏高=\([^ ]*\).*/\1/p')
     note "  读数：附庸=$VASSALS 宗主=$SUZERAIN 目标行数=${TARGET_ROWS:-空} 联盟行数=${ALLIANCE_ROWS:-空}"
+    note "  几何：附庸行y=${VASSAL_Y:-空} 行高=${VASSAL_H:-空} 宗主行y=${SUZ_Y:-空} 行高=${SUZ_H:-空} 屏高=${SCREEN_H:-空}"
 
     case "$VASSALS" in
       *乙国*) note "  ok 附庸栏含「乙国」" ;;
@@ -75,6 +99,10 @@ else
     else
       bad "联盟行数应 >= 4，实际：${ALLIANCE_ROWS:-空}"
     fi
+
+    # 二·五 可见性：这两栏的名字必须真的落在屏幕内，不能只活在诊断行里。
+    assert_visible "附庸栏第一行" "${VASSAL_Y:-}" "${VASSAL_H:-0}" "${SCREEN_H:-0}"
+    assert_visible "宗主栏那一行" "${SUZ_Y:-}" "${SUZ_H:-0}" "${SCREEN_H:-0}"
   fi
 fi
 
