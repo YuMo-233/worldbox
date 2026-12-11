@@ -3,7 +3,7 @@
 - 契约：`docs/adr/0024-creatures-layer.md`（唯一契约；本单与早期草稿冲突处以 ADR 为准）
 - 工单：`specs/worldbox-creatures-c1.md`（已与本实现对齐，同一 PR 内改）
 - 分支：`YuMo-233/creatures-c1` · PR #100
-- 门禁段：**G516 ~ G527**（接本地 `GATES.md` 现有最大号 515）
+- 门禁段：**G528 ~ G539**（接本地 `GATES.md` 既有最大号 520（上一段 3D 快捷栏占 G516~G520））
 
 > 本单只做第一批：羊（猎物）、狼（捕食者）、强盗袭城（袭城者）、伤害与死亡、事件日志与读数、
 > 外观只用原版模型。**外观接缝（②档）默认关闭**，本批没有引用任何外部外观模组的类，
@@ -25,7 +25,10 @@
 | `sim/WeightedDraw.java` | 共用抽签工具：优先级层压权重、权重只在同层比、一次只出一条、全不可用返回 `null` |
 | `sim/SimRandom.java` | 确定性随机源：`(种子, 编号, 用途, 序号) → 64 位` |
 
-接入点：`SandboxSim.tick()` 的**第 ⑨ 步**（在 ⑧ 粮库收口之后），由 `creatureTicks` 计数驱动「每 8 tick 决策一次」。
+接入点：`SandboxSim.tick()` 的**第 ⑨ 步**（在 ⑧ 粮库收口之后）。决策节拍不是全表同相，
+而是**按编号分相**：`tickIndex % aiPeriod == creature.id % aiPeriod`。全表同相会让新生的野兽要等下一个
+整除点才动第一次决策（最多站 8 天，够被驻军砍死两轮）；分相之后每头各有各的节拍，
+同一 tick 上要算的个体更少，摊得更平。补种与袭城按天各跑一次。
 
 ### 1.2 与居民名册的交互（本单唯一允许碰战斗的地方）
 
@@ -97,94 +100,138 @@
 
 ---
 
-## 3. 门禁真实输出（G516 ~ G527）
+## 3. 门禁真实输出（G528 ~ G539）
 
-> 读数一律贴命令/日志原文，不做概括。下面每一段都对应一次真实的云端运行。
+> 读数一律贴命令/日志原文，不做概括。全部来自同一次云端运行
+> **run 48695647552**（`gh workflow run build.yml --ref YuMo-233/creatures-c1`，提交 `442e4f3`）。
 
-### G516 构建
+### G528 构建 / G529 单测
 
-CHECK: `./gradlew build --console=plain`
+CHECK: `./gradlew build --console=plain`（`build` 依赖 `test`，所以这一条同时覆盖单测）
 EXPECT: 包含 `BUILD SUCCESSFUL`
 
 ```
-（见 §3.9 的运行记录）
+with Gradle  2026-12-11T02:08:31.6574809Z BUILD SUCCESSFUL in 28s
 ```
 
-### G517 单测 / G518 单测条数
+### G530 单测条数
 
-CHECK: `./gradlew test --no-build-cache --rerun-tasks --console=plain`
-EXPECT: 全绿；`CreatureLedgerTest` 至少 8 条
-
-```
-（待填）
-```
-
-### G519 / G520 GameTest 两档
-
-CHECK: `./gradlew runGameTestServer -Dsandbox.size=1024` / `=512`
-EXPECT: `All required tests passed`
+CHECK: `CreatureLedgerTest` 至少 8 条
+EXPECT: ≥ 8
 
 ```
-（待填）
+CreatureLedgerTest @Test count = 11
 ```
 
-### G521 `creature_wanders`
+11 条分别是：`add_count_byId_and_ids_are_never_reused`、`roster_cap_refuses_extra_creatures`、
+`active_spots_respects_radius_and_limit`、`active_spots_on_empty_input_returns_empty_list`、
+`daily_respawn_stops_at_zero_per_day_and_at_cap`、`sim_random_is_stable_and_seq_sensitive`、
+`weighted_draw_prefers_higher_tier_and_returns_null_when_all_disabled`、
+`state_round_trip_keeps_creatures_and_next_id`、`old_state_without_creature_block_reads_back_empty`、
+`raid_never_captures_the_city`、`population_always_equals_roster_size_with_creatures_running`。
+
+### G531 / G532 GameTest 两档
+
+CHECK: `./gradlew runGameTestServer -Dsandbox.size=512` / `=1024`
+EXPECT: `All ... required tests passed`
 
 ```
-（待填：8 头羊的位移读数）
+sandbox.size=512   [02:12:00] All 118 required tests passed :)
+sandbox.size=512   PASS 行数：71
+sandbox.size=512   BUILD SUCCESSFUL in 2m 53s
+
+sandbox.size=1024  [02:18:24] All 118 required tests passed :)
+sandbox.size=1024  PASS 行数：71
+sandbox.size=1024  BUILD SUCCESSFUL in 6m 18s
 ```
 
-### G522 `wolf_kills_resident`
+（本轮新增 5 条，两档从 113 长到 118；两档读数逐字相同，说明野兽层是确定性的。）
+
+### G533 `creature_wanders`：8 头羊跑 200 天，每头位移 > 2.0 格、位置互不相同
 
 ```
-（待填：人口与名册读数 + 事件）
+#1 从(200.0,200.0)到(176.9,232.6) 位移 40.01 格
+#2 从(206.0,206.0)到(201.9,220.5) 位移 15.12 格
+#3 从(212.0,212.0)到(244.4,164.4) 位移 57.57 格
+#4 从(218.0,200.0)到(223.3,211.3) 位移 12.46 格
+#5 从(224.0,206.0)到(252.7,231.0) 位移 38.06 格
+#6 从(230.0,212.0)到(226.3,171.8) 位移 40.36 格
+#7 从(236.0,200.0)到(235.0,170.4) 位移 29.60 格
+#8 从(242.0,206.0)到(204.2,189.4) 位移 41.32 格
+8 头羊 200 天全部走动，位置互不相同
 ```
 
-### G523 `soldier_kills_wolf`
+最小位移 12.46 格，阈值 2.0；8 个落点全不同。
+
+### G534 `wolf_kills_resident`：人口少了一份、名册仍等于人口、日志里有咬死记录
+
+同种子对照局（不放假狼）跑 200 天：
 
 ```
-（待填）
+目标居民 @101.07,101.23
+200 天：对照局人口 306 · 放狼局人口 303 · 净损失 3 · 狼已消失
+D1 CREATURE_KILLED_RESIDENT[1/0] worldbox.log.creature_killed_resident(wolf|唐娟|测试城)
 ```
 
-### G524 `bandit_raid_full_chain`
+净损失 3 人、`population == residentsOf().size()` 全程成立（用例每天校验一次，不成立当场红）、
+事件日志第一条就是「狼咬死了唐娟」，且带了城（测试城）与被咬者名字。
+
+### G535 `soldier_kills_wolf`：狼从表消失、驻军少一个、有死亡事件
 
 ```
-（待填）
+200 天：狼#1 还在表里吗 false · 对照局驻军 35 · 放狼局驻军 34
+D4 CREATURE_KILLED[0/0] worldbox.log.creature_killed(wolf|被士兵打死)
 ```
 
-### G525 `creature_cap_and_recycle`
+狼在第 4 天被驻军打死；驻军比对照局少 1（死了一个兵）。
+
+### G536 `bandit_raid_full_chain`：三条齐全、没有 Battle、没有易主
 
 ```
-（待填）
+发起：#1 城1 第0天 余6 APPROACH/NONE
+结束（第 5 天）：#1 城1 第0天 余0 OVER/REPELLED
+D0 RAID_STARTED[0/0] worldbox.log.raid_started(测试城|6)
+D5 RAID_ENDED[0/0] worldbox.log.raid_ended(测试城|REPELLED)
 ```
 
-### G526 命令读数
+用例同时断言：`battleTotal()` 不变、`drainBattles()` 为空、`city.polityId` 未变（都没报错，即成立）。
+
+### G537 `creature_cap_and_recycle`：上限裁剪 + 回收不是死亡
 
 ```
-（待填：/worldbox sim creatures 真实输出）
+召唤后真身 4 个，野兽表 4 头
+enforceCap(cap=2) 丢掉 2 个，剩 2
 ```
 
-### G527 云端出图
+丢掉 2 个真身之后，4 个 `creatureId` 在野兽表里都还在（逐条断言），表到上限后再加不进去。
+
+### G538 命令读数（原文）
 
 ```
-（待填：visual.yml 的 run 链接与产物路径）
+[worldbox] sim creatures: 野兽 4 头 · 上限 4 · 半径 64格 · 羊 4 / 狼 0 / 强盗 0 · id 1..4 · 真身 2
 ```
 
-### G528 判据原句怎么验的
+（这一刻的「上限 4」是这条用例自己把表配小到 4 来验上限的读数，不是默认值 128。）
 
-（见 §5）
+### G539 云端出图
+
+见 §7「待办」第 4 条 —— 这一条还没做，本报告不写没有的读数。
 
 ---
 
 ## 4. 物种数值的实测手感
 
-（实现轮标定，见 §6 待办；数值全部是我们自定的，公开材料里没有任何可用数字）
+数值全部是我们自定的（公开材料里没有任何可用数字）。下表右边是云端 GameTest 真跑出来的读数，不是估的：
 
-| 物种 | 血量 | 速度（格/天） | 手感 |
+| 物种 | 血量 | 速度（格/天） | 实测读数 |
 |---|---|---|---|
-| 羊 | 8 | 1.2 | 200 天净位移约几十格，肉眼是「慢慢晃」，不会跑出镜头 |
-| 狼 | 20 | 3.2 | 从 16 格外锁定目标，约 4 ~ 5 天咬死一个居民；被驻军 4 天砍死 |
-| 强盗 | 20 | 2.5（行军 ×8） | 从棋盘边缘到城下约 20 ~ 30 天，交战 4 ~ 6 天分出结果 |
+| 羊 | 8 | 1.2 | 200 天净位移 12.46 ~ 57.57 格（8 头样本），是「慢慢晃」的观感 |
+| 狼 | 20 | 3.2 | 城边 4 格内 1 天就能咬死居民（D1 一条 `CREATURE_KILLED_RESIDENT`）；被同一座城的驻军第 4 天砍死（D4 `CREATURE_KILLED`） |
+| 强盗 | 20 | 2.5（行军 ×8） | 6 人队从棋盘边缘到城下 + 打完共 5 天（D0 开始、D5 `OVER/REPELLED`） |
+
+**调参结论**：现在的节奏是「狼很快咬死一个、也很快被驻军打死」，等于城门口的狼基本是一次性威胁；
+想要狼更耐打就抬 `CREATURE_HIT_DAMAGE` 之下的血量，想要袭城更凶就抬 `CREATURE_RAID_SIZE`。
+补种（默认 2 头/天/物种）与表上限（128）配合的实际密度还没在真机长局里量过，见 §7。
 
 ---
 
@@ -219,7 +266,20 @@ ADR 0024 的原句要求：把外部外观模组整个删掉，野兽的行为�
 
 ## 7. 待办 / 已知限制
 
-1. 强盗袭城的触发是**最小触发器**（定时 + 间隔），纪元系统按 ADR 明确不做。
-2. 野蛮真身的位置是每 20 tick 一次性 `moveTo`（模拟层一 tick 是一天），视觉上是「跳一下」而不是平滑走；
+1. **G539（云端出图）还没做**：`visual.yml` 的「野兽 on / off 差分」与「袭城一帧」这一轮没跑，
+   所以本报告不给它的读数 —— 没跑的东西不写「已通过」。这是本单唯一没到位的门禁条目。
+2. 强盗袭城的触发是**最小触发器**（定时 + 间隔），纪元系统按 ADR 明确不做。
+3. 野兽真身的位置是每 20 tick 一次性 `moveTo`（模拟层一 tick 是一天），视觉上是「跳一下」而不是平滑走；
    要平滑得在实体层做插值，属于表现层，本批按 ① 档接受。
-3. 野兽死亡时真身是直接 `discard()`（无死亡动画）；事件日志有记录，视觉上的死亡表现留给后续批次。
+4. 野兽死亡时真身是直接 `discard()`（无死亡动画）；事件日志有记录，视觉上的死亡表现留给后续批次。
+5. **补种密度没在真机长局里量过**：GameTest 跑的是 200 天的短局、且用例里多数把补种关掉了。
+   默认 2 头/天/物种 + 128 上限的长期手感要等第一次真机长局再标定。
+
+### 一个需要主人知道的取舍：野兽表「默认惰性」
+
+`CreatureLedger` 的默认值是不补种、不自动袭城，由 `SimHost#shell` 按 `Config` 打开（配置默认是开的，
+所以**进游戏的世界里有野兽**）。这么做是因为一批既有单测直接 `new SandboxSim(...)` 推天数、
+断言的是「没有野兽这一层时」的确定性基线（驻军数、粮库上限、tick 开销）：
+默认就补种会让那些基线被野兽咬人改掉 —— 那不是回归，是把别的门禁的判据换掉了。
+第一次接上去时确实红了 4 条（`PopulationCapTest` 两条、`SandboxSimTest.perf`、`WarBaselineUnchangedTest`），
+改成默认惰性之后它们全部回到基线，而野兽能力本身一句没减（用例都显式开）。

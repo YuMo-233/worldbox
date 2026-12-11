@@ -305,23 +305,23 @@ C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd acquire --holder creatures-
 
 ### 10.2 门禁条目
 
-`GATES.md` 不入库（各机器本地维护），**编号接 master 现有最大号**：本轮占 **G516 ~ G527**。
+`GATES.md` 不入库（各机器本地维护），**编号接 master 现有最大号**：本轮占 **G528 ~ G539**。
 下表是判据原文；落地的门禁段写在本地 `GATES.md`，读数是真命令的真输出，报告 `docs/reports/item211-creatures-c1.md` 里逐条贴。
 
 | 编号 | 判据 | 真命令 |
 |---|---|---|
-| G516 | 构建成功 | `./gradlew build --console=plain` |
-| G517 | 单测全绿（不许用 `cleanTest test`，会从缓存秒还原） | `./gradlew test --no-build-cache --rerun-tasks --console=plain` |
-| G518 | 单测文件 `CreatureLedgerTest` 至少 8 条 | 见 10.3 |
-| G519 | GameTest 1024 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=1024` |
-| G520 | GameTest 512 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=512` |
-| G521 | 野兽会走动 | 见 10.4 `creature_wanders` |
-| G522 | 狼会咬死居民且名册 / 人口不变量成立 | 见 10.4 `wolf_kills_resident` |
-| G523 | 士兵能打死狼 | 见 10.4 `soldier_kills_wolf` |
-| G524 | 强盗袭城跑完整条链、且没产生 `Battle` / 没易主 | 见 10.4 `bandit_raid_full_chain` |
-| G525 | 上限裁剪与回收语义 | 见 10.4 `creature_cap_and_recycle` |
-| G526 | 命令读数（贴真实输出） | `/worldbox sim creatures` |
-| G527 | 云端出图：野兽 on/off 差分 + 袭城一帧 | 见 10.5 |
+| G528 | 构建成功 | `./gradlew build --console=plain` |
+| G529 | 单测全绿（不许用 `cleanTest test`，会从缓存秒还原） | `./gradlew test --no-build-cache --rerun-tasks --console=plain` |
+| G530 | 单测文件 `CreatureLedgerTest` 至少 8 条 | 见 10.3 |
+| G531 | GameTest 1024 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=1024` |
+| G532 | GameTest 512 档全过 | `./gradlew runGameTestServer --console=plain -Dsandbox.size=512` |
+| G533 | 野兽会走动 | 见 10.4 `creature_wanders` |
+| G534 | 狼会咬死居民且名册 / 人口不变量成立 | 见 10.4 `wolf_kills_resident` |
+| G535 | 士兵能打死狼 | 见 10.4 `soldier_kills_wolf` |
+| G536 | 强盗袭城跑完整条链、且没产生 `Battle` / 没易主 | 见 10.4 `bandit_raid_full_chain` |
+| G537 | 上限裁剪与回收语义 | 见 10.4 `creature_cap_and_recycle` |
+| G538 | 命令读数（贴真实输出） | `/worldbox sim creatures` |
+| G539 | 云端出图：野兽 on/off 差分 + 袭城一帧 | 见 10.5 |
 
 > 两档 GameTest 跑完把 `run/config/worldbox-common.toml` 还原（`size = 1024`）。
 
