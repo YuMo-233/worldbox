@@ -85,6 +85,22 @@ public final class ViewCommands {
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
+                // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
+                // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
+                // 否则「+N 能展开名单」这条在云端永远验不到。点 = 设备像素坐标。
+                .then(Commands.literal("probe")
+                        .then(Commands.literal("x")
+                                .then(Commands.argument("x",
+                                                com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .then(Commands.argument("y",
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType
+                                                                .integer())
+                                                .executes(context -> probe(context.getSource(),
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType
+                                                                .getInteger(context, "x"),
+                                                        com.mojang.brigadier.arguments.IntegerArgumentType
+                                                                .getInteger(context, "y")))))
+                        .then(Commands.literal("off").executes(context -> probeOff(context.getSource()))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -201,6 +217,33 @@ public final class ViewCommands {
                 Component.translatable("worldbox.view.fade.reason." + report.reason()),
                 report.texture(), report.created(), report.released()), false);
         LOGGER.info("[worldbox] {}", report.logLine());
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox view probe x <x> <y>}：把「鼠标现在在屏幕 (x,y)」这一件事投给名牌的悬停判定。
+     *
+     * <p>坐标是<b>设备像素</b>（= GUI 像素 × GUI 缩放），与名牌诊断行里的牌面矩形、{@code +N} 角标
+     * 矩形同一套单位，所以场景脚本拿到读数就能直接怼上去，不用换算。它喂的是
+     * {@link com.yumo233.worldbox.client.ui.NameplateRenderer#pickAllyBadge} —— 和真鼠标同一条判定，
+     * 不是另一套坐标系；真鼠标活着时仍然优先（只在没有真鼠标的人机里才走它）。</p>
+     */
+    private static int probe(CommandSourceStack source, int x, int y) {
+        com.yumo233.worldbox.client.ui.NameplateHover.probe("x", x, y);
+        String line = "名牌悬停靶子 点=" + x + "," + y + " 来源="
+                + com.yumo233.worldbox.client.ui.NameplateHover.source();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view probe off}：收掉靶子（回到真鼠标 / 不展开）。 */
+    private static int probeOff(CommandSourceStack source) {
+        com.yumo233.worldbox.client.ui.NameplateHover.clearProbe();
+        String line = "名牌悬停靶子 已收掉 来源="
+                + com.yumo233.worldbox.client.ui.NameplateHover.source();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
         return 1;
     }
 
