@@ -470,45 +470,19 @@ srv '/worldbox sim speed 0' >/dev/null
 srv '/execute in worldbox:sandbox run time set 6000' >/dev/null
 srv '/execute in worldbox:sandbox run weather clear' >/dev/null
 
-step "8 造 6 个 AI 王国（各一座城），再把它们全拉进 Dev 的盟友表（→ 7 个盟友，+2）"
-# 为什么要造 AI 王国：真人只有 Dev / Alex 两个，而「+N」要的是**一个政体的盟友表里有 >5 个国**。
-# 正规结盟信要求「答复方是该政体自己的执行者」，AI 王国没有玩家、控制台又没有玩家身份 ——
-# 这条在机制侧没通（Item 224），所以用服务端取证指令直接写 ALLIANCE（正规外交最终落的同一个状态）。
-# 加 Alex 一共 7 个盟友 ⇒ 前 5 个画成头像格 + 角标「+2」，折叠的是第 6、7 个。
-AI_IDS=()
-ALLY_SEATS=("896,128" "128,896" "896,896" "128,128" "896,512" "512,896" "256,768" "768,256")
-for seat in "${ALLY_SEATS[@]}"; do
-    [ "${#AI_IDS[@]}" -ge 6 ] && break
-    X=${seat%%,*}; Z=${seat#*,}
-    srv "/worldbox sim city found $X $Z $DEV_POLITY 40" >/dev/null
-    sleep 1
-    rep=$(last_line "$SRV_LOG" 'sim city found')
-    case "$rep" in
-        *建城成功*)
-            # 这一座城建在 Dev 名下 ⇒ 王国不变，不能当独立盟友；所以这里反映实况：
-            # 换成「先建一个新王国再给它建城」的路子见下面 fail-safe。
-            note "  sim city found @$seat 建到了 Dev 名下：$rep"
-            ;;
-        *)
-            note "  sim city found @$seat 被拒：$rep"
-            ;;
-    esac
-done
-# 真正造独立王国的路子：settle for <polityId> 只能建到**已有**王国名下，这里没有新王国可指。
-# /worldbox settle <名字> 用执行者玩家的国；控制台执行时 ensurePlayerPolity 会**新开一个王国**——
-# 这就是我们要的：控制台执行 ⇒ 没有玩家实体 ⇒ 新王国的 playerUuid 为空 ⇒ 名牌画王国色纹章格。
-SETTLE_SEATS=("256,256" "768,768" "768,256" "256,768" "512,256" "256,512" "896,256" "256,896" "512,896" "896,512")
-for seat in "${SETTLE_SEATS[@]}"; do
-    [ "${#AI_IDS[@]}" -ge 6 ] && break
-    X=${seat%%,*}; Z=${seat#*,}
-    srv "/worldbox settle AI国$(( ${#AI_IDS[@]} + 1 ))x$X" >/dev/null
-    sleep 2
-    rep=$(last_line "$SRV_LOG" 'settle')
-    note "  settle 第 $(( ${#AI_IDS[@]} + 1 )) 次 @$seat → $rep"
-done
-# 从 /worldbox sim city list 里把「不属于 Dev/Alex 的王国」的 id 抠出来（去重、按 id 升序）
-srv '/worldbox sim city list' >/dev/null
+step "8 造 6 个 AI 王国并拉进 Dev 的盟友表（→ 7 个盟友，+2）"
+# 「+N」要的是「一个政体的盟友表里有 >5 个国」。真人只有 Dev / Alex 两个，其余靠服务端造：
+#   /worldbox sim ally <Dev 的王国> new:6,<Alex 的王国>
+# new:6 = 新开 6 个 AI 王国（各一座城；控制台没有玩家实体 ⇒ playerUuid 为空 ⇒ 名牌画王国色纹章格），
+# 再把它们和 Alex 一起写进 Dev 的盟友表。为什么不用正规结盟信：答复方必须是该政体自己的执行者，
+# AI 王国没有玩家、控制台又没有玩家身份 —— 那条在机制侧没通（Item 224）。sim ally 只写
+# setStance(ALLIANCE)，就是正规外交最终落下的同一个状态。
+srv_or_die "/worldbox sim ally $DEV_POLITY new:6,$ALEX_POLITY" '给 Dev 造盟友并补盟友表' >/dev/null
 sleep 3
+note "  sim ally → $(last_line "$SRV_LOG" 'sim ally')"
+reading "ally.sim=$(last_line "$SRV_LOG" 'sim ally')"
+srv '/worldbox sim city list' >/dev/null
+sleep 2
 AI_POLITIES=$(grep -aF 'sim city: #' "$SRV_LOG" | tail -80 | python3 -c '
 import re, sys
 skip = set(sys.argv[1:])
@@ -522,22 +496,9 @@ for line in sys.stdin:
         continue
     seen.append(pol)
 print(",".join(seen))
-' "$DEV_POLITY" "$ALEX_POLITY")
+' "$DEV_POLITY")
 reading "ai.polities=$AI_POLITIES"
-note "  造出来的 AI 王国：${AI_POLITIES:-（一个都没有）}"
-ALLY_TARGET="$AI_POLITIES"
-# 只要 6 个就够（Dev 自己是第 0 格，不算盟友名额；加 Alex 一共 7 个盟友）
-ALLY_TARGET=$(printf '%s' "$ALLY_TARGET" | python3 -c '
-import sys
-ids = [x for x in sys.stdin.read().strip().split(",") if x]
-print(",".join(ids[:5]))
-')
-[ -n "$ALEX_POLITY" ] && ALLY_TARGET="${ALLY_TARGET:+$ALLY_TARGET,}$ALEX_POLITY"
-reading "ally.target=$ALLY_TARGET"
-srv_or_die "/worldbox sim ally $DEV_POLITY $ALLY_TARGET" '给 Dev 补盟友表' >/dev/null
-sleep 2
-note "  sim ally → $(last_line "$SRV_LOG" 'sim ally')"
-# 名单内容的数据源：把 Dev 的盟友表照服务端读数落盘（判据拿它逐项对账）
+note "  本局非 Dev 的王国：${AI_POLITIES:-（一个都没有）}"
 srv '/worldbox sim info' >/dev/null
 sleep 1
 note "  sim info → $(last_line "$SRV_LOG" 'sim info')"
@@ -614,20 +575,46 @@ sleep 3
 frame 01-folds
 
 step "12 怼 +N 角标 + 拍 02-open"
-# 先随便投一个屏内点拿到当前帧的角标读数（[allylist] 行里报的「角标=x,y,s」），再按角标中心精修一次。
-probe_point 2 2
-sleep 3
-BADGE=$(badge_of "$(allylist_raw)")
-note "  角标读数（粗投一轮之后）：${BADGE:-（没有）}"
-if [ -n "$BADGE" ]; then
-    set -- $BADGE
-    probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
-    sleep 4
-    BADGE2=$(badge_of "$(allylist_raw)")
-    note "  角标读数（按中心精修之后）：${BADGE2:-（没有）}"
-    reading "badge.dev=$BADGE2"
+# 怎么找到角标：折叠态下块里**没有**角标格，但角标的位置是可以由盟友格推出来的 ——
+# 与其在场景里复算一遍几何（复算一定和渲染器对不上），不如从「折叠帧诊断行」里挑那块
+# 盟友格最多、又在屏内的牌，用它的 **盟友格位末格** 往右一格的位置当靶子：
+# 展开后格子边长会缩一档（5 格 → 6 格），所以这里把靶子取在「末格右沿 + 半格」，
+# 再让客户端自己报 [allylist] 角标=x,y,s —— 打不中就把靶子按读数精修一轮。
+PLATE_CELLS=$(printf '%s' "$(grep -aF '01-folds' "$DIAG_TSV" | head -1 | cut -f2-)" | python3 -c '
+import re, sys
+line = sys.stdin.read()
+cells = re.search(r"盟友格 ([^，]*)", line)
+slots = re.search(r"盟友格位 ([^，]*)", line)
+if not slots:
+    print(""); sys.exit(0)
+best = None
+for m in re.finditer(r"#(\d+)=([0-9,\|]+)", slots.group(1)):
+    idx = m.group(1)
+    rects = [tuple(int(v) for v in r.split(",")) for r in m.group(2).split("|")]
+    last = rects[-1]
+    span = last[0] + last[2] - rects[0][0]
+    if best is None or span > best[0]:
+        best = (span, last)
+print("%d %d %d" % best[1] if best else "")
+')
+note "  折叠帧目标牌的末格（设备像素）：${PLATE_CELLS:-（没读到）}"
+if [ -n "$PLATE_CELLS" ]; then
+    set -- $PLATE_CELLS
+    # 折叠态末格右沿再往右半格：展开后角标格就落在这一带（5→6 格时格边长缩一档）
+    probe_point "$(( $1 + $3 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+    sleep 3
+    BADGE=$(badge_of "$(allylist_raw)")
+    note "  角标读数（第一轮投点之后）：${BADGE:-（没命中）}"
+    if [ -n "$BADGE" ]; then
+        set -- $BADGE
+        probe_point "$(( $1 + $3 / 2 ))" "$(( $2 + $3 / 2 ))"
+        sleep 4
+    fi
 fi
-sleep 3
+BADGE2=$(badge_of "$(allylist_raw)")
+reading "badge.dev=${BADGE2:-NA}"
+note "  角标读数（最终）：${BADGE2:-（没命中）}"
+sleep 4
 wait_plates_stable 120 || true
 frame 02-open
 OPEN_LIST=$(grep -a '\[allylist\] 展开=开' "$A_LOG" 2>/dev/null | tail -1 | sed -E 's/^.*\[allylist\]/[allylist]/')
