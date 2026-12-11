@@ -200,7 +200,8 @@ class MapLayerColorsTest {
 
         String war = MapLayerColors.of(staged(), MapLayerMode.WAR).diagnosticLine();
         assertTrue(war.startsWith("[map-layer] mode=war "), "前缀与模式固定：" + war);
-        assertTrue(war.contains("colors=" + C + ":#" + hex(MapLayerColors.WAR_COLORS[0])), war);
+        // 战争档里 C、D 不是第一、第二个政体，所以只能按 `<id>:#RRGGBB` 匹配，不能带 colors= 前缀。
+        assertTrue(war.contains(C + ":#" + hex(MapLayerColors.WAR_COLORS[0])), war);
         assertTrue(war.contains(D + ":#" + hex(MapLayerColors.WAR_COLORS[1])), war);
 
         String kingdom = MapLayerColors.of(staged(), MapLayerMode.KINGDOM).diagnosticLine();
