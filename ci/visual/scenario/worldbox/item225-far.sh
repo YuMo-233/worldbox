@@ -107,12 +107,13 @@ done
 
 # ---------------------------------------------------------------- 机位（远景 / 正交，世界锁死）
 # 相机在目标落点正上方、离地 CAM_Y、近乎正俯（pitch 89）。
-# CAM_Y 选 460：sea=66 时 cameraY-sea=394 > overviewAbove(120)，落在 OVERVIEW 段（正交远景）；
-# 正交视野半高 = 394 × tan(35°) ≈ 276 格 > PixelBand.midMax(240) ⇒ 像素档位进 MID（**世界锁死画布**）。
+# CAM_Y 选 430：sea=66 时 cameraY-sea=364 > overviewAbove(120)，落在 OVERVIEW 段（正交远景）；
+# 正交视野半高 = 364 × tan(35°) ≈ 255 格 > PixelBand.midMax(240) ⇒ 像素档位进 MID（**世界锁死画布**）。
 # 为什么必须世界锁死：NEAR 档画布是「屏幕分辨率 / 缩放」，远景网格一重建（灾害换料后重发高度图会重建）
 # 整幅的 bayer 抖动就整体错位，before/after 全屏都在飘（首轮实测：左缘对照 0.12~0.16，过不了 0.10）。
 # 世界锁死画布宽高 = 地图格数、抖动锚在世界坐标上，重建前后同一块地抖出同样的格 → 稳定。
-CAM_Y=460
+# 430 是「刚好进 MID 且留 15 格余量」：再低（<409）会掉回 NEAR，再高灾变圆盘在画面里太小。
+CAM_Y=430
 aim_far_camera() {  # aim_far_camera <落点X> <落点Z>
     local x=$1 z=$2
     # 正北看 = yaw 180；pitch 89 近乎正俯（90 会被相机锁钉死，89 稳）
@@ -183,12 +184,13 @@ FIRE_X=512;   FIRE_Z=512
 # 所以瘟疫用城 #1 的坐标（setup 读出来的），相机跟到城上；病斑环在城色块外圈仍可见。
 PLAGUE_X="${CITY_X[1]}"; PLAGUE_Z="${CITY_Z[1]}"
 
-# 半径 40：受灾区在远景画面中央（相机正对落点，圆盘居中）
-disaster_pair "01-fire"    fire    "$FIRE_X"   "$FIRE_Z"   40
-disaster_pair "02-plague"  plague  "$PLAGUE_X" "$PLAGUE_Z" 40
+# 半径 60：MID 档一格≈0.94 屏幕像素，半径 60 的圆盘直径≈113 屏幕像素，圆盘够大、中心成片，
+# 采样框紧贴圆盘时受灾区占满采样框（半径 40 时圆盘只有 75 像素，边缘抖动占比太高、读数被稀释）。
+disaster_pair "01-fire"    fire    "$FIRE_X"   "$FIRE_Z"   60
+disaster_pair "02-plague"  plague  "$PLAGUE_X" "$PLAGUE_Z" 60
 # 地震：远景本来就不画建筑（ADR 0002：远景只有色块+旗子+数字，房子看不见），
 # 所以「建筑移除」在远景不可见。这里只拍灾前/灾后存盘作证据，判据不拿它当焦黑/病斑那一档。
-disaster_pair "03-quake"   quake   700 512 40 3
+disaster_pair "03-quake"   quake   700 512 60 3
 control_pair
 
 echo "== 产物 =="
