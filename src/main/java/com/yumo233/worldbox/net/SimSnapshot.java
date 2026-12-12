@@ -541,7 +541,7 @@ public final class SimSnapshot {
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
                     p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf(),
+                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf,
                     view.allianceId(p.id)));
         }
         List<CityInfo> cts = new ArrayList<>();
