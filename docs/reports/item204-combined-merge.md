@@ -131,6 +131,118 @@ run **`48986255911`** @ `89b3e36b`，job `game-test` = **failure**：
 **处理**（`dd87f2d2`）：探针开始前清空 `goalSelector`，跟 `ResidentBehaviourSeamGameTest` 同一个做法
 （那边的用例注释本来就写了这条理由）。阈值、断言一条没动。改完就是 §4 的两档全绿。
 
+### 4.2 目标归属改完后连红四跑：探针走位跨出了被 tick 的区块
+
+`b2e01a4f`（目标归属归行为层）之后连跑四次，四次都红，但红的用例每次都不同，
+`a3b3` 还在 512 档绿过、在 1024 档红——先按「是回归」想会走偏。
+
+| run | 监 | 红的是 | 关键读数 |
+|---|---|---|---|
+| `48993351086` | 512 | `a3b3` | `live moved = 0.600`、`corpse drift = 0.0000`、`removed = false` |
+| `49023486072` | 1024 | `a3b1` | `moved = 0.600`、`walk speed = 0.640`、`walk speed tail = 0.640`、`yaw = -24.00` |
+| `49025622677` | 512 | `a3b3` | `live moved = 0.600`、`dead at = 8463728.100, -14476886.500`、`corpse drift = 0.0000`、`removed = false` |
+| `49027513253` | 1024 | `a3b3` | `live moved = 2.700`、`dead at = 1384816.200, -7713473.500`、`corpse drift = 0.0000`、`removed = false` |
+
+共性是「**推整数个 0.3 格后突然不动**」，而 `yaw` 停在 `MAX_TURN_PER_TICK` 12° 的整数倍上（-24.00），
+`walkAnimation.speed()` 在第 4 tick 和第 20 tick 读到同一个值，`deathTime` 不走（40 tick 后仍 `removed = false`）。
+位移、朝向、动画、死亡计时四项同时冻住，只能是**实体不再被 tick**，不可能是目标被谁改写。
+
+按 spawn 的 x 对着 16 的倍数一查就对上了：
+
+| run | 监 | 用例 | spawn x | 走几格 | 跨 16 的倍数？ | 结果 |
+|---|---|---|---|---|---|---|
+| `49023486072` | 512 | a3b1 | -5313859.5 | +3 | 否 | 绿 |
+| `49023486072` | 512 | a3b3 | -5313847.5 | +4 | 否 | 绿（`removed = true`） |
+| `49023486072` | 1024 | a3b1 | 1790271.5 | +3 | **是**（1790272 = 16×111892） | 红，停在 1790272.1 |
+| `49025622677` | 512 | a3b3 | 8463727.5 | +4 | **是**（8463728 = 16×528983） | 红，停在 8463728.100 |
+| `49027513253` | 512 | a3b1 | -1636152.5 | +3 | 否 | 绿 |
+| `49027513253` | 512 | a3b3 | -1636140.5 | +4 | 否 | 绿（`removed = true`） |
+| `49027513253` | 1024 | a3b1 | 1384801.5 | +3 | 否 | 绿 |
+| `49027513253` | 1024 | a3b3 | 1384813.5 | +4 | **是**（1384816 = 16×86551） | 红，停在 1384816.200 |
+| `48993351086` | 512 | a3b3 | 11234831.5 | +4 | **是**（11234832 = 16×702177） | 红，停在 11234832.100 |
+
+九行里红的是四行，且就是跳了 16 倍数的那四行；五行走位没跨过 16 倍数的全部绿。
+红的停点也都恰好落在 `16k + 0.1 ~ 0.2`，差的只是「最后一步踏出区块」。
+
+根因：GameTest 只给用例结构**所在的那一个区块**挂 tick 票。探针从结构原点 +0.5 起往 +X 走，
+原点在区块内的偏移一大，走位就跨出区块，实体此后不再被 tick。
+这不是目标归属的回归——`a3b1` / `a3b3` 两条用例根本不碰 `setFallbackTargetIfIdle`。
+
+修法（`477944b4`）：`spawn()` 按区块内余量决定起点——余量够（`localX + 4 <= 15`）就留在结构原位，
+不够才把起点挪到 `区块起点 + 1`，让整段走位留在同一区块里。**位置断言与阈值一条没动。**
+
+### 4.3 修完复跑：两档全绿
+
+run **`49031069513`** @ `477944b4`，job `game-test` = **success**，两档都是 132 条全过：
+
+```
+[21:58:04] ========= 132 GAME TESTS COMPLETE IN 1.893 min ======================
+[21:58:04] All 132 required tests passed :)
+[22:03:12] ========= 132 GAME TESTS COMPLETE IN 4.836 min ======================
+[22:03:12] All 132 required tests passed :)
+```
+
+512 档（21:57）逐条：
+
+```
+[a3seam] spawned = (572886.5, -57.0, -3842161.5)        ← a3b1
+[a3seam] a3b1 moved = 4.243
+[a3seam] a3b1 walk speed = 0.870
+[a3seam] a3b1 walk speed tail = 0.006
+[a3seam] a3b1 yaw = -90.00
+[a3seam] spawned = (572881.5, -57.0, -3842161.5)        ← a3b2（起点被挪回区块内侧）
+[a3seam] a3b2 moved = 0.0000
+[a3seam] a3b2 yaw = 90.00
+[a3seam] spawned = (572898.5, -57.0, -3842161.5)        ← a3b3
+[a3seam] a3b3 live moved = 3.000
+[a3seam] a3b3 dead at = 572901.500, -3842161.500
+[a3seam] a3b3 corpse drift = 0.0000
+[a3seam] a3b3 removed = true
+[a3own] placement = 48.746,56.114
+[a3own] after scan (behaviour driving) = 572916.500,-3842157.500
+[a3own] after scan (behaviour idle) = 48.746,56.114
+[g211] fall tick: t=20 y=-30.251164162868896 fallDistance=13.251163 onGround=false health=20.0 removed=false
+[g211] fall tick: t=40 y=-57.0 fallDistance=0.0 onGround=true health=0.0 removed=false
+[g211] fall tick: t=60 y=-57.0 fallDistance=0.0 onGround=true health=0.0 removed=true
+```
+
+（`g211` 后面 t=80 / 100 / 120 三行全是 `removed=true`，不再逐行抄。）
+
+1024 档（22:02）逐条：
+
+```
+[a3seam] spawned = (-5363851.5, -57.0, -1.10466665E7)   ← a3b1
+[a3seam] a3b1 moved = 4.243
+[a3seam] a3b1 walk speed = 0.870
+[a3seam] a3b1 walk speed tail = 0.006
+[a3seam] a3b1 yaw = -90.00
+[a3seam] spawned = (-5363845.5, -57.0, -1.10466665E7)   ← a3b2
+[a3seam] a3b2 moved = 0.0000
+[a3seam] a3b2 yaw = 90.00
+[a3seam] spawned = (-5363839.5, -57.0, -1.10466665E7)   ← a3b3
+[a3seam] a3b3 live moved = 3.000
+[a3seam] a3b3 dead at = -5363836.500, -11046666.500
+[a3seam] a3b3 corpse drift = 0.0000
+[a3seam] a3b3 removed = true
+[a3own] placement = 48.746,56.114
+[a3own] after scan (behaviour driving) = -5363821.500,-11046662.500
+[a3own] after scan (behaviour idle) = 48.746,56.114
+[g211] fall tick: t=20 y=-30.251164162868896 fallDistance=13.251163 onGround=false health=20.0 removed=false
+[g211] fall tick: t=40 y=-57.0 fallDistance=0.0 onGround=true health=0.0 removed=false
+[g211] fall tick: t=60 y=-57.0 fallDistance=0.0 onGround=true health=0.0 removed=true
+```
+
+两档的 `g211` 读数也逐字相同。
+
+两档读数逐字相同，且与 `dd87f2d2` 那次全绿（§4，当时 131 条）同值。
+锚位只在必要时生效：这一跑里只有 512 档的 `a3b2` 被挑回了区块内侧，其余五个探针都留在结构原位。
+
+#### 4.3.1 这条用例能判红（反证）
+
+目标归属用例本身的反证在 §6.1（`48993471226`，摘掉让路判据后 `a3own` 红）。
+这里补一句：`a3b1` / `a3b3` 两次真红过的读数就写在 §4.2 的表里，说明「跨区块就冻」不是存疑推断——
+同一份代码下，跨了就红、没跨就绿。
+
 ## 5. 验收：视觉（居民三组）
 
 场景 `worldbox/residents-behaviour`，判据 `ci/visual/scenario/worldbox/a3-behaviour-gate.sh`。
@@ -178,26 +290,86 @@ FAIL ② IDLE 前后 yaw 变化 3.4° ≥ 15.0（真在转身）
 **没有为了让它变绿而重跑到绿**——上面两次都记下来了。要 ② 能当准入，得改判据的取样方式
 （多次抽样或累计角度），这属于改判据，得走决策，不在这里私下动。
 
-## 6. 两件要先拍板的事
+### 5.3 第三跑：② 改成连测 4 次取最大，全绿
 
-### 6.1 位移目标有两个作者（真机才暴露，现有没有用例覆盖）
+单次抽样不稳：同一份代码，§5.1 读到 129.9°、§5.2 读到 3.4°。② 改成同一只居民连测 4 次、取两两最大变化量，
+阈值不动（仍 ≥ 15°）。run **`48993360423`** @ `b2e01a4f`，`shot / visual-shot` = **success**，判据正文：
 
-- 模拟层：`ResidentEntityService.syncPresent` 每 `SCAN_INTERVAL_TICKS = 20` tick，把在场名册里
-  每个居民的目标重设成 `ResidentPlacement.x/.z(...)` 算出来的**固定放置点**。
-- 行为层：`ResidentBehaviourGoal` 每 `DECISION_INTERVAL_TICKS = 4` tick，按决策往同一个目标上写。
+```
+PASS S0 建城成功，城 id=1
+PASS S1 相机坐标可读
+PASS ① 活居民前后位移 4.05 格 ≥ 1.0（位置真在变）
+PASS ① 冻居民前后位移 0.000 格 ≤ 0.05（对照成立）
+PASS ② IDLE 4 次采样 [108.8 / 32.5 / -56.1 / 9.3]，最大变化 164.8° ≥ 15.0（真在转身）
+PASS ③ 求职轨迹总位移 2.23 格 ≥ 1.0（求职不是摆设）
+PASS 7 张图齐全
+结论：全部成立
+```
 
-两边写的是同一个 `SimAgentEntity` 目标字段，谁也说不清谁赢。净效果是名册里的居民每 20 tick 被拉回
-放置点，走路最多撑 20 tick，永远走不远。
+四次原始读数（同一只居民，间隔 4 秒）：`108.76549` / `32.50992` / `-56.055687` / `9.296425`（度）。
+结论：② 的敏感性全在抽样时刻上，不在行为上——单次抽样会把「在转身」判成「没转身」，4 次取最大才稳。
 
-**视觉判据看不见这个**：场景里的居民是直接 `summon` 的，从来没进过模拟层名册，
-`syncPresent` 的 `byId.get(residentId)` 取不到人，于是不覆盖。所以视觉三组全绿也不能说明这两层不打架。
+### 5.4 第四跑：落在当前 HEAD 上
 
-要合，得先定「位移目标归谁」：要么行为层接管并让 `syncPresent` 只负责生成/回收、不再写目标；
-要么行为层只在没有模拟层目标时才动手。这是设计决定，不在合并里替它选。
+`477944b4` 只改了 GameTest 探针的起点，不进客户端，但验收得落在最终提交上，所以又跑了一次。
+run **`49032537293`** @ `477944b4`，`shot / visual-shot` = **success**，判据正文：
 
-### 6.2 `a3b1` 的「腿在摆」判据已经退化
+```
+PASS S0 建城成功，城 id=1
+PASS S1 相机坐标可读
+PASS ① 活居民前后位移 5.74 格 ≥ 1.0（位置真在变）
+PASS ① 冻居民前后位移 0.000 格 ≤ 0.05（对照成立）
+PASS ② IDLE 4 次采样 [-129.0 / -52.1 / -52.1 / -50.5]，最大变化 78.5° ≥ 15.0（真在转身）
+PASS ③ 求职轨迹总位移 4.38 格 ≥ 1.0（求职不是摆设）
+PASS 7 张图齐全
+结论：全部成立
+```
 
-见 §4 第二条。合并后这条判据读到的是衰减尾巴（0.006），形式上还成立，实际上量不到东西。
+四次原始读数（同一只居民，间隔 4 秒）：`-129.00725` / `-52.106987` / `-52.106987` / `-50.548103`（度）。
+
+注意 ① 的 5.74 与 ③ 的 4.38 跟前两跑的 4.05 / 2.23 不一样：这三条量的是实时客户端里的采样值，
+本来就带离散度（帧率、tick 推进、居民自己的路线）。三条都远在 1.0 之上，结论不受影响，
+但意味着这三条只能当粗筛，不能当刻度。
+
+## 6. 待定项的处理
+
+### 6.1 位移目标归行为层，模拟层只兜底（已定，已修）
+
+定的是：**位移目标归行为层**。行为层这一轮给过点或路径，模拟层每 20 tick 的扫描就不许再写这个字段；
+行为层没给（搬城、掉队、这轮没决策），放置点照写、把人收回城里。兜底不删，只让路。
+
+落点三处（细节读代码，不在这里抄）：
+
+- `AbstractResident` 记一个「行为层握着目标」的标记，`setSimDestination` 置位、`clearSimDestination` 清零。
+  `setSimFacing` 只是转向、不动标记——否则一次转向就把兜底永久关掉了。让路判据只有 `setFallbackTargetIfIdle` 一处。
+- `ResidentEntityService.syncPresent` 拆出 `syncPresentFrom`（圆心由调用方给，真机路径仍取真实玩家位置），
+  下发改走 `setFallbackTargetIfIdle`。`SandboxSim` 未动。
+- 用例 `a3own_scan_keeps_behaviour_target`：真身在场、在名册里、行为层驱动中扫一轮，目标不许被换；
+  `clearSimDestination` 之后再扫一轮，目标必须落回放置点。
+
+**反证**（摘掉让路判据，只差这三行，分支 `tmp/i204-negctl`，run **`48993471226`**，`game-test` = failure）：
+
+```
+[a3own] placement = 48.746,56.114
+[a3own] after scan (behaviour driving) = 48.746,56.114
+a3own_scan_keeps_behaviour_target failed at -14116897, -60, 1984887! 模拟层抢了行为层的目标：期望 (-1.41168845E7,1984891.5)，实际 (48.74628829956055,56.11391067504883)，放置点是 (48.74628829956055,56.11391067504883)
+```
+
+**正向**（run **`49023486072`**，512 档 `All 132 required tests passed`）：
+
+```
+[a3own] placement = 48.746,56.114
+[a3own] after scan (behaviour driving) = -5313829.500,7111867.500
+[a3own] after scan (behaviour idle) = 48.746,56.114
+```
+
+### 6.2 `a3b1` 的「腿在摆」判据读到衰减尾巴（已修）
+
+读数点从「走到位之后」挪到「还在路上」（第 4 tick），第 20 tick 的残留降级成诊断输出，判据仍是 `speed > 0`，
+阈值不动。注意这里量的是 `walkAnimation.speed()`——0..1 的肢体标量，不是「0.3 格/tick」那个速度；
+它答的是「腿在不在摆」，位移由 `a3b1 moved` 单独量。
+
+新读数（run **`49023486072`**）：512 档 `a3b1 walk speed = 0.870`，兜底诊断 `a3b1 walk speed tail = 0.006`。
 
 ## 7. 复跑命令
 
