@@ -1,0 +1,311 @@
+#!/usr/bin/env bash
+# Item 224 画面验收场景：AI 盟国的纹章格画的是**它自己的王国色**。
+#
+# 造局（都是模拟器的正路，没有一句把关系硬塞进去）：
+#   worldbox setup three <seed>                       借它算三组合法落点（planTriangle）
+#   worldbox setup start                              清成空局、进选点模式
+#   execute as Dev run worldbox game place x z        玩家政体（会绑 playerUuid）
+#   worldbox sim polity new 甲国 / 乙国 + sim city found 两个 AI 政体（没有 playerUuid）
+#   worldbox sim tick 60                              声望 +1/天 → 60，够结盟门槛
+#   execute as Dev run worldbox diplo send ALLIANCE 2 玩家政体发结盟信
+#   worldbox diplo respond <信> accept 2              控制台用 respond 的可选政体参数替甲国作答
+# 最后一步是「AI 那边代为作答」：真人不在场，也不靠模拟器自己长出来。
+#
+# 拍三张（同机位、同一世界时间；03 是在结盟**之前**拍的，所以它是「联盟没形成」的对照）：
+#   01-overview.png   玩家首都名牌全景（AI 盟国纹章格在牌上）
+#   02-closeup.png    从 01 按诊断读数里的「首都牌面 / 盟友格位」裁出来的特写（只给人看）
+#   03-noalliance.png 对照：同机位、同一世界时间，联盟还没形成
+#
+# 判据读日志两行，见 item224-ally-crest-gate.sh：
+#   [nameplate] ally-cell polity=<盟国> crest=#RRGGBB kingdom=#RRGGBB plate=<本牌政体> self=#RRGGBB match=true
+#   [alliance] formed a=<政体> b=<政体> via=<respond|ai> day=<n>
+#
+# 图只存盘，不许 Read 回看。
+# 用法：ci/visual/scenario/worldbox/item224-ally-crest.sh [语言标记] [输出目录]
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# set -u 撞到未定义变量会静默结束脚本；挂 trap 把出错行打到 stderr，省一轮云端排查。
+trap 'echo "【场景中断】第 $LINENO 行：$BASH_COMMAND" >&2' ERR
+
+VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "${1:-en_us}"
+
+SEED="${VB_WORLD_SEED:-20261206}"
+# 场景里的唯一玩家（云端脚手架起的客户端就是 Dev）。
+PLAYER_NAME="${VB_PLAYER_NAME:-Dev}"
+WORLD="${VB_WORLD_NAME:-visual-item224}"
+OUT="${VB_SHOT_DIR:-docs/debug_shots/cloud-item224}"
+mkdir -p "$OUT"
+
+# 判据按 854×480 定采样框（options.txt 的 overrideWidth/Height 都是 0 = 自动档）。
+W="${VB_WINDOW_WIDTH:-854}"
+H="${VB_WINDOW_HEIGHT:-480}"
+
+LOG="${VB_RUN_LOG:-build/visual-client.log}"
+READINGS="$OUT/item224-readings.txt"
+: > "$READINGS"
+reading() { printf '%s\n' "$*" | tee -a "$READINGS"; }
+note() { printf '%s\n' "$*" | tee -a "$READINGS"; }
+step() { echo; echo "== $* ==" ; }
+
+# 单机内建服下客户端日志就是服务端日志：世界侧（/worldbox）与渲染侧（名牌诊断）都在同一个 stdout。
+# 客户端 stdout 在本机是 GBK、云端是 UTF-8，读中文一律先按 UTF-8 找、找不到再转码。
+log_lines() {
+    local pattern="$1"
+    [ -f "$LOG" ] || return 0
+    if grep -aq -- "$pattern" "$LOG"; then
+        grep -a -- "$pattern" "$LOG"
+    else
+        grep -a 'worldbox\|WorldBoxMod' "$LOG" | iconv -f GBK -t UTF-8 -c | grep -a -- "$pattern"
+    fi
+}
+last_line() { log_lines "$1" | tail -1; }
+
+# 等到日志里出现某行（或超时）。$1 模式 $2 秒数
+wait_in() {
+    local pattern="$1" limit="${2:-120}" i=0
+    while [ "$i" -lt "$limit" ]; do
+        if log_lines "$pattern" | grep -aq .; then
+            return 0
+        fi
+        sleep 2
+        i=$((i + 2))
+    done
+    return 1
+}
+
+# 像素艺术层会把画面整体偏一截（云端实测约 120 像素），机位挪完要先用 ±2 格“抖”一下
+# 让渲染器重建一次画布，否则拍的还是上一张 canvas。
+refresh_view() {   # $1=x $2=z
+    srv "/execute as @a at @s run tp @s $(($1 + 2)) 420 $2 0 90" >/dev/null
+    sleep 2
+    srv "/execute as @a at @s run tp @s $1 420 $2 0 90" >/dev/null
+    sleep 8
+}
+
+srv_rep() { vb_server_cmd "$1"; }
+
+echo "== Item 224 场景：输出 $OUT =="
+
+step "1 建世界 / 进沙盘维度 / 冻结时间与天气"
+VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}" >/dev/null
+sleep 3
+srv '/execute as @a run worldbox enter'
+sleep 5
+wait_in_sandbox || true
+check_in_sandbox || note "【警】没确认在沙盘维度里，继续"
+srv '/gamemode creative Dev'
+for g in doDaylightCycle doWeatherCycle; do srv "/execute in worldbox:sandbox run gamerule $g false" >/dev/null; done
+srv '/execute in worldbox:sandbox run time set 6000' >/dev/null
+srv '/execute in worldbox:sandbox run weather clear' >/dev/null
+
+step "2 setup three 借它算合法落点（planTriangle），再从日志抠坐标"
+srv "/worldbox setup three $SEED" >/dev/null
+if wait_in 'setup three 完成' 240; then
+    note "$(last_line 'setup three 完成')"
+else
+    note "【红】setup three 没完成（日志尾：$(tail -5 "$LOG" | tr '\n' ' ')）"
+    exit 1
+fi
+COORDS=($(log_lines 'setup three：' | tail -3 | sed -n 's/.*@\([-0-9]*\),\([-0-9]*\).*/\1,\2/p'))
+note "合法落点候选：${COORDS[*]:-（空）}"
+if [ "${#COORDS[@]}" -lt 3 ]; then
+    note "【红】落点少于 3 组，三个政体排不开"
+    exit 1
+fi
+
+step "3 setup start 清成空局（顺带进选点模式），玩家政体投部落"
+# setup start 会 startEmpty：清空模拟、速度 0、Mode.MANUAL（= selecting），
+# 这样世界里的政体号从 #1 起、没有 setup three 留下的三个 AI 政体。
+srv '/worldbox setup start' >/dev/null
+if wait_in 'setup start：清空成空局' 120; then
+    note "$(last_line 'setup start：清空成空局')"
+else
+    note "【红】setup start 没生效"
+    exit 1
+fi
+sleep 2
+
+DEV_XYZ=""
+for cand in "${COORDS[@]}"; do
+    X=${cand%%,*}; Z=${cand#*,}
+    srv "/execute as $PLAYER_NAME run worldbox game place $X $Z" >/dev/null || true
+    if wait_in "投部落成功：$PLAYER_NAME" 30; then
+        DEV_XYZ="$X $Z"
+        break
+    fi
+    note "  落点 $X,$Z 被拒：$(last_line "投部落被拒：$PLAYER_NAME")"
+    sleep 2
+done
+if [ -z "$DEV_XYZ" ]; then
+    note "【红】玩家政体没落下城（候选：${COORDS[*]}）"
+    exit 1
+fi
+DEV_PLACE=$(last_line "投部落成功：$PLAYER_NAME")
+DEV_POLITY=$(printf '%s' "$DEV_PLACE" | sed -n 's/.*王国 #\([0-9][0-9]*\).*/\1/p')
+DEV_CITY=$(printf '%s' "$DEV_PLACE" | sed -n 's/.*城 #\([0-9][0-9]*\).*/\1/p')
+reading "place.dev=${DEV_PLACE:-NA}"
+reading "polity.dev=#${DEV_POLITY:-NA} city.dev=#${DEV_CITY:-NA} at=${DEV_XYZ/ /,}"
+DX=${DEV_XYZ%% *}; DZ=${DEV_XYZ##* }
+if [ -z "$DEV_POLITY" ]; then
+    note "【红】没从投部落回执里抠出王国号：$DEV_PLACE"
+    exit 1
+fi
+DEV_NAME=$(printf '%s' "$DEV_PLACE" | sed -n 's/.*王国 #[0-9]*「\([^」]*\)」.*/\1/p')
+reading "name.dev=${DEV_NAME:-NA}"
+
+step "4 两个 AI 政体（无 playerUuid）各建一座城"
+# 建 polity：回复里带王国号就用它，没带就按顺序兜底（空局后是 #1 玩家、#2、#3）。
+REP=$(srv_rep '/worldbox sim polity new 甲国')
+note "  甲国 => $(printf '%s' "$REP" | tr -d '\n' | cut -c1-200)"
+AI1_POLITY=$(printf '%s' "$REP" | sed -n 's/.*王国[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)
+[ -n "$AI1_POLITY" ] || AI1_POLITY=2
+REP=$(srv_rep '/worldbox sim polity new 乙国')
+note "  乙国 => $(printf '%s' "$REP" | tr -d '\n' | cut -c1-200)"
+AI2_POLITY=$(printf '%s' "$REP" | sed -n 's/.*王国[^0-9]*\([0-9][0-9]*\).*/\1/p' | head -1)
+[ -n "$AI2_POLITY" ] || AI2_POLITY=3
+found_city() {
+    local x="$1" z="$2" polity="$3" pop="$4" i
+    srv "/worldbox sim city found $x $z $polity $pop" >/dev/null || true
+    for i in $(seq 1 30); do
+        if last_line 'sim city found' | grep -qF '建城成功'; then
+            return 0
+        fi
+        sleep 2
+    done
+    return 1
+}
+
+reading "polity.ai1=#${AI1_POLITY} polity.ai2=#${AI2_POLITY}"
+if [ "$AI1_POLITY" = "$AI2_POLITY" ] || [ "$AI1_POLITY" = "$DEV_POLITY" ]; then
+    note "【红】政体号撞了：玩家 #$DEV_POLITY / 甲 #$AI1_POLITY / 乙 #$AI2_POLITY"
+    exit 1
+fi
+
+REST=()
+for cand in "${COORDS[@]}"; do
+    [ "$cand" = "${DEV_XYZ/ /,}" ] || REST+=("$cand")
+done
+if [ "${#REST[@]}" -lt 2 ]; then
+    note "【红】扣掉玩家那组后只剩 ${#REST[@]} 组合法落点，两个 AI 排不开"
+    exit 1
+fi
+AI1_XYZ="${REST[0]//,/ }"
+AI2_XYZ="${REST[1]//,/ }"
+if found_city $AI1_XYZ "$AI1_POLITY" 200; then
+    reading "city.ai1=${REST[0]}"; note "  甲国城 @${REST[0]}"
+else
+    note "【红】甲国城没建成 @${REST[0]}"
+fi
+if found_city $AI2_XYZ "$AI2_POLITY" 200; then
+    reading "city.ai2=${REST[1]}"; note "  乙国城 @${REST[1]}"
+else
+    note "【红】乙国城没建成 @${REST[1]}"
+fi
+
+step "5 sim tick 60 攒声望（结盟门槛 60，+1/天），之后冻住"
+srv '/worldbox sim tick 60' >/dev/null
+if wait_in 'sim tick: 推进 60 天' 600; then
+    note "$(last_line 'sim tick: 推进 60 天')"
+else
+    note "【警】60 天没推完（继续拍，结盟那步可能被声望门槛拒）"
+fi
+srv '/worldbox sim speed 0' >/dev/null
+
+# 一张宽景：把玩家首都和甲国首都都框进来。它的用处不是给人看，是让诊断里的「王国色」集合
+# 同时包含两个政体的色——判据 3 拿它证明「格子用的色是服务端下发过的王国色」。
+step "5b 宽景（两个政体都在画面里）"
+WX=$(( (DX + ${AI1_XYZ%% *}) / 2 ))
+WZ=$(( (DZ + ${AI1_XYZ##* }) / 2 ))
+tp "$WX" 760 "$WZ" 0 90 || true
+sleep 4
+refresh_view "$WX" "$WZ"
+wait_plates_stable 90 || note "【警】宽景名牌没稳定"
+shot_valid 00-wide.png
+reading "wide.camera=$WX,760,$WZ plates=$(diag_tail | sed -E 's/.*本帧画 ([0-9]+) 块.*/\1/')"
+reading "wide.colors=$(diag_tail | sed -nE 's/.*王国色 ([^ ]*).*/\1/p')"
+
+step "6 结盟**之前**拍对照帧（同机位、同一世界时间）"
+tp "$DX" 420 "$DZ" 0 90 || true
+sleep 4
+refresh_view "$DX" "$DZ"
+wait_plates_stable || note "【警】名牌没稳定"
+shot_valid 03-noalliance.png
+
+step "7 玩家政体发结盟信，控制台用 respond 替甲国作答"
+MAIL=""
+for attempt in 1 2 3; do
+    rep=$(srv_rep "/execute as $PLAYER_NAME run worldbox diplo send ALLIANCE $AI1_POLITY")
+    note "  发信第 $attempt 次 => $(printf '%s' "$rep" | tr -d '\n' | cut -c1-200)"
+    MAIL=$(printf '%s' "$rep" | sed -n 's/.*信 #\([0-9][0-9]*\).*/\1/p' | head -1)
+    [ -n "$MAIL" ] && break
+    srv '/worldbox sim speed 0' >/dev/null
+    sleep 5
+done
+if [ -z "$MAIL" ]; then
+    note "【红】结盟信没发出去（声望不够 / 政体号不对），对照帧已留档"
+    exit 1
+fi
+reading "mail.alliance=#${MAIL}"
+rep=$(srv_rep "/worldbox diplo respond $MAIL accept $AI1_POLITY")
+note "  respond accept $AI1_POLITY => $(printf '%s' "$rep" | tr -d '\n' | cut -c1-200)"
+if wait_in '\[alliance\] formed' 60; then
+    note "$(last_line '\[alliance\] formed')"
+else
+    note "【红】日志里没有 [alliance] formed"
+fi
+srv '/worldbox sim speed 0' >/dev/null
+
+step "8 等客户端把盟国纹章格画出来，同机位重拍 + 裁特写"
+if wait_in '\[nameplate\] ally-cell' 180; then
+    note "$(last_line '\[nameplate\] ally-cell')"
+else
+    note "【红】客户端没打 [nameplate] ally-cell"
+fi
+sleep 3
+tp "$DX" 420 "$DZ" 0 90
+sleep 4
+refresh_view "$DX" "$DZ"
+wait_plates_stable || note "【警】名牌没稳定"
+shot_valid 01-overview.png
+
+# 特写：从最后一条诊断里取「首都牌面」矩形与「盟友格位」逐格矩形，
+# 裁成一条「名牌 + 纹章格」的长条再放大——只给人看，不参与断言。
+diag=$(diag_tail | sed -E 's/^.*worldbox 名牌诊断: //')
+plate=$(printf '%s' "$diag" | sed -nE 's/.*首都牌面 #([0-9]+) ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+).*/\1 \2 \3 \4 \5/p')
+if [ -n "$plate" ]; then
+    set -- $plate
+    IDX=$1; PL=$2; PT=$3; PW=$4; PH=$5
+    slots=$(printf '%s' "$diag" | sed -nE "s/.*盟友格位 #$IDX=([^ ]*).*/\1/p")
+    SX=$(printf '%s' "$slots" | cut -d'|' -f1 | cut -d, -f1)
+    [ -n "${SX:-}" ] || SX=$((PL - 40))
+    X0=$((SX - 8)); [ "$X0" -lt 0 ] && X0=0
+    Y0=$((PT - 16)); [ "$Y0" -lt 0 ] && Y0=0
+    X1=$((PL + PW + 8)); [ "$X1" -gt "$W" ] && X1=$W
+    Y1=$((PT + PH + 16)); [ "$Y1" -gt "$H" ] && Y1=$H
+    CW=$((X1 - X0)); CH=$((Y1 - Y0))
+    reading "closeup.rect=$X0,$Y0,$CW,$CH plate=#$IDX slots=${slots:-无}"
+    if python3 ci/visual/crop_png.py --in "$OUT/01-overview.png" --out "$OUT/02-closeup.png" \
+            --rect "$X0,$Y0,$CW,$CH" --scale 4 2>&1 | sed 's/^/  /'; then
+        note "  特写已裁：$OUT/02-closeup.png"
+    else
+        note "【警】裁特写失败（读数已留档，01 仍在）"
+    fi
+else
+    note "【警】诊断里没有首都牌面矩形，跳过特写"
+fi
+
+step "9 诊断行留档"
+log_lines '\[nameplate\] ally-cell' > "$OUT/ally-cell.log" || true
+log_lines '\[alliance\] formed' > "$OUT/alliance.log" || true
+log_lines '王国色' | tail -1 > "$OUT/polity-colors.log" || true
+wc -l "$OUT"/ally-cell.log "$OUT"/alliance.log 2>/dev/null | sed 's/^/    /'
+
+# 收尾：浮层复原、模拟速度回到 1（下一段场景要用）
+srv '/worldbox ui hud on' >/dev/null
+srv '/worldbox ui panel on' >/dev/null
+srv '/worldbox ui labels on' >/dev/null
+srv '/worldbox sim speed 1' >/dev/null
+echo
+echo "== 场景结束：图与读数在 $OUT =="
+ls -1 "$OUT" | sed 's/^/    /'
