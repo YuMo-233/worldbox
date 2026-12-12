@@ -377,6 +377,13 @@ public final class SandboxSim implements SimView, SimControl {
         return diplomacy.allianceLevel(polityId);
     }
 
+    /** 这个王国所属的联盟 id（v10 快照带它），没入盟返回 0。 */
+    @Override
+    public int allianceId(int polityId) {
+        Alliance alliance = diplomacy.allianceOf(polityId);
+        return alliance == null ? 0 : alliance.id;
+    }
+
     /** 外交台账（只读，测试与调试用）。 */
     public DiplomacyOffice diplomacy() {
         return diplomacy;
@@ -2530,6 +2537,8 @@ public final class SandboxSim implements SimView, SimControl {
         private final long eventsAdded;
         /** 王国 id → 同盟等级（0 = 没入盟）。 */
         private final Map<Integer, Integer> allianceLevels = new LinkedHashMap<>();
+        /** 王国 id → 联盟 id（0 = 没入盟）。v10 带上，客户端拿它查联盟真色。 */
+        private final Map<Integer, Integer> allianceIds = new LinkedHashMap<>();
         /** 军队每天走几格。 */
         private final int marchSpeed;
 
@@ -2549,6 +2558,7 @@ public final class SandboxSim implements SimView, SimControl {
             for (Map.Entry<Integer, Polity> e : sim.polities.entrySet()) {
                 this.polities.put(e.getKey(), new Polity(e.getValue()));
                 this.allianceLevels.put(e.getKey(), sim.diplomacy.allianceLevel(e.getKey()));
+                this.allianceIds.put(e.getKey(), sim.allianceId(e.getKey()));
             }
             this.stances.putAll(sim.stances);
             this.events = sim.events.recent(EventLog.MAX_EVENTS);
@@ -2648,6 +2658,12 @@ public final class SandboxSim implements SimView, SimControl {
         public int allianceLevel(int polityId) {
             Integer level = allianceLevels.get(polityId);
             return level == null ? 0 : level;
+        }
+
+        @Override
+        public int allianceId(int polityId) {
+            Integer id = allianceIds.get(polityId);
+            return id == null ? 0 : id;
         }
 
         @Override

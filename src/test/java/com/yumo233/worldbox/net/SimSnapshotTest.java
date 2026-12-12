@@ -172,30 +172,66 @@ class SimSnapshotTest {
         assertTrue(peace.signature() != war.signature(), "开战必须改变快照签名，客户端才会重建战线");
     }
 
+    /**
+     * 版本号只要不是 {@link SimSnapshot#VERSION} 就明确拒绝，绝不「按老格式猜着读」。
+     *
+     * <p>v10 在政体块里多写了一个联盟 id，老快照照新格式读会<b>错位</b>，还会读出一个假的 0
+     * （「这个国没入盟」），客户端于是把它画成王国色 —— 这比直接报错难查得多。所以一律拒绝。</p>
+     */
     @Test
-    void versionSixDataStillDecodesWithEmptyWarsAndResidents() {
-        List<SimSnapshot.CityInfo> cities = List.of(
-                new SimSnapshot.CityInfo(3, 7, "首府", 500, 510, 1234, 567, 89, 72, 4, 2, 1, 60));
+    void oldSnapshotVersionsAreRejectedOutright() {
         SimSnapshot snapshot = new SimSnapshot(7L, 1, 512, 10L,
                 SimSnapshot.SELECT_NONE, 0, true, true, true, true,
-                List.of(), cities, List.of());
-        byte[] v7 = snapshot.encode();
+                List.of(), List.of(), List.of());
+        byte[] bytes = snapshot.encode();
+        int versionByte = 4; // MAGIC 之后第一个字节就是 varint 版本号（10 < 128，只占一字节）
+        assertEquals(SimSnapshot.VERSION, bytes[versionByte], "版本号应是单字节的 v10");
 
-        int[] cursor = {4}; // 跳过 MAGIC
-        assertEquals(SimSnapshot.VERSION, readVarInt(v7, cursor), "版本号应为 v8");
-        assertEquals(0, v7[v7.length - 2], "空快照末尾的交战对表长度应为 0");
-        assertEquals(0, v7[v7.length - 1], "空快照末尾的居民活跃集长度应为 0");
+        for (int old = 6; old < SimSnapshot.VERSION; old++) {
+            byte[] tampered = bytes.clone();
+            tampered[versionByte] = (byte) old;
+            int version = old;
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                    () -> SimSnapshot.decode(tampered), "v" + version + " 老快照必须明确拒绝");
+            assertTrue(error.getMessage().contains("worldbox 快照版本不支持: " + version),
+                    "报错要带上实际版本号：" + error.getMessage());
+        }
+    }
 
-        // v7 把交战对表和居民活跃集都放在最末尾、空表各占 1 字节：剪掉这两字节再把版本号改回 6，即真正的 v6 字节
-        byte[] v6 = new byte[v7.length - 2];
-        System.arraycopy(v7, 0, v6, 0, v6.length);
-        v6[4] = 6;
+    /**
+     * 政体块里的联盟 id（v10 新增）要写得出、读得回、且参与签名。
+     *
+     * <p>客户端完全靠这个 id 去查服务端分配的真色（{@code PolityInfo.allianceId()} → 盟色），
+     * 所以「写进去 / 读出来 / 签名跟着变」三处必须一致：写漏了读不出来，读漏了会错位，
+     * 不进签名则改了联盟客户端的配色不重建。</p>
+     */
+    @Test
+    void allianceIdSurvivesRoundTripAndChangesSignature() {
+        SimSnapshot joined = twoPolities(9);
+        SimSnapshot loners = twoPolities(0);
 
-        SimSnapshot decoded = SimSnapshot.decode(v6);
-        assertTrue(decoded.wars().isEmpty(), "v6 老数据解出来必须补一张空交战表");
-        assertTrue(decoded.residents().isEmpty(), "v6 老数据解出来必须补一张空居民表");
-        assertEquals(cities, decoded.cities(), "v6 老数据的城表不能受影响");
-        assertEquals(7L, decoded.day());
+        SimSnapshot decoded = SimSnapshot.decode(joined.encode());
+        assertEquals(9, decoded.polities().get(0).allianceId(), "联盟 id 必须原样过线（甲国）");
+        assertEquals(9, decoded.polities().get(1).allianceId(), "联盟 id 必须原样过线（乙国）");
+        assertEquals(joined.polities(), decoded.polities(), "整个政体块（含联盟 id）要原样往返");
+
+        assertEquals(0, SimSnapshot.decode(loners.encode()).polities().get(0).allianceId(),
+                "没入盟的政体读回来必须是 0");
+        assertNotEquals(joined.signature(), loners.signature(),
+                "联盟 id 变了必须换签名，否则客户端会拿旧配色一直画");
+        assertEquals(0, new SimSnapshot.PolityInfo(1, "甲国", 0xFF4FA3FF, 1, 1, 10, "human", "",
+                List.of(), 0, 0, -3).allianceId(), "负数按没入盟（0）处理，不把垃圾值传给客户端");
+    }
+
+    private static SimSnapshot twoPolities(int allianceId) {
+        List<SimSnapshot.PolityInfo> polities = List.of(
+                new SimSnapshot.PolityInfo(1, "甲国", 0xFF4FA3FF, 1, 1, 10, "human", "",
+                        List.of(2), 1, 0, allianceId),
+                new SimSnapshot.PolityInfo(2, "乙国", 0xFF00A693, 2, 1, 10, "human", "",
+                        List.of(1), 1, 0, allianceId));
+        return new SimSnapshot(42L, 2, 1024, 1234L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, false,
+                polities, List.of(), List.of());
     }
 
     @Test
@@ -219,18 +255,6 @@ class SimSnapshotTest {
                 "多带一位不影响别的字段");
         assertNotEquals(base.signature(), withGod.signature(),
                 "权限位变了必须换签名，否则面板开关不重发");
-    }
-
-    @Test
-    void versionSevenDataDecodesAsNoGodPermission() {
-        SimSnapshot snapshot = new SimSnapshot(5L, 1, 256, 10L,
-                SimSnapshot.SELECT_NONE, 0, true, true, true, true,
-                List.of(), List.of(), List.of());
-        byte[] bytes = snapshot.encode();
-        int versionByte = 4; // MAGIC 之后第一个字节就是 varint 版本号（8 < 128，只占一字节）
-        assertEquals(SimSnapshot.VERSION, bytes[versionByte], "版本号应是单字节的 v8");
-        bytes[versionByte] = 7;
-        assertFalse(SimSnapshot.decode(bytes).godAllowed(), "v7 老数据解出来按没权限");
     }
 
     /** 测试用 varint 读取（和小工具一样：低 7 位 + 续位）。 */

@@ -99,6 +99,16 @@ public interface SimView {
     }
 
     /**
+     * 这个王国所属的联盟 id，没入盟返回 0。
+     *
+     * <p>v10 快照带的就是它 —— 客户端据此查「这个联盟的真色」，不再按「第几个联盟」猜。
+     * 未实现的测试桩默认 0 就行。</p>
+     */
+    default int allianceId(int polityId) {
+        return 0;
+    }
+
+    /**
      * 停战期还剩几天（含当天）；不在停战期返回 0。
      *
      * <p>v6 快照要带「战争 / 停战中(剩N天)」，只有 {@link SandboxSim} 有这张表，

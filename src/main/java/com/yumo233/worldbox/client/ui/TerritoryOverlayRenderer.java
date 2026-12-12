@@ -129,7 +129,8 @@ public final class TerritoryOverlayRenderer {
         float opacity = lineOpacity(minecraft, cameraPos.y);
 
         // 图层（Item 218）：这条近景兜底路径只有一层边界线，线色同样跟着图层走。
-        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current(),
+                DiplomacyClientState.allianceColors());
         long signature = signature(snapshot, colors);
         if (handle == null || signature != builtSignature) {
             long now = System.currentTimeMillis();

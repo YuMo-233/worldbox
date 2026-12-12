@@ -26,6 +26,7 @@ import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.client.ui.DiplomacyClientState;
 import com.yumo233.worldbox.client.ui.MapLayerColors;
 import com.yumo233.worldbox.client.ui.MapLayerMode;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
@@ -131,7 +132,9 @@ public final class TerritoryArtLayer {
             boolean outline = outlineFor(snapshot);
             // 图层取色表每帧算一次：政体数很少（<64），比逐格重建便宜几个量级；
             // 切图层时这张表变了 ⇒ 签名变 ⇒ 立刻重建，画面下一帧就跟着换。
-            MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
+            // 联盟色是服务端结盟时定下的（Alliance.colorArgb），从外交视图里取，客户端不自己编。
+            MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current(),
+                    DiplomacyClientState.allianceColors());
             long signature = signature(snapshot, outline, colors);
             long now = System.currentTimeMillis();
             if (handle == null || signature != builtSignature) {

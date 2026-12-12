@@ -56,22 +56,13 @@ public final class SimSnapshot {
      * A2「把人画出来」）。v6 数据仍可解（交战对表与居民都按空表补）；
      * v8：flags 加一位「这个玩家能不能用上帝工具」（{@link #godAllowed()}，只读，人手一份）。
      * v9：末尾追加 3D 快捷栏的「最近用过 9 格」顺序（{@link #godRecents()}，整世界一份）。
-     * v8 数据仍可解（按空表补，客户端会自己按世界种子初填）。
+     * v10：政体块追加联盟 id（{@link PolityInfo#allianceId()}，0 = 没入盟），客户端拿它查服务端分配的真色；
+     *       **v10 只认 v10**，旧版本一律在 decode 里明确拒绝（不再按老格式补空）。</p>
      */
-    public static final int VERSION = 9;
+    public static final int VERSION = 10;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
-
-    /** 有上帝工具权限位、还没带快捷栏顺序的那版（v8）；decode 时按空表补。 */
-    private static final int VERSION_BEFORE_RECENTS = 8;
-
-    /** 有交战对表与居民、还没有上帝工具权限位的那版（v7）；decode 时按「没权限」补。 */
-    private static final int VERSION_BEFORE_GOD = 7;
-
-    /** 有对局阶段和关系表、还没有交战对表与居民的那版（AI 参谋那次的 v6）；decode 时按空表补。 */
-    private static final int VERSION_WITHOUT_WARS = 6;
-
     public static final int MAX_CITIES = 4096;
     public static final int MAX_ARMIES = 4096;
     public static final int MAX_POLITIES = 1024;
@@ -129,12 +120,14 @@ public final class SimSnapshot {
      * {@link #playerUuid()}（人类王国拿它去拉玩家皮肤，空串表示没有 → 名牌画王国色纹章格）、
      * {@link #allyPolityIds()}（盟友 id，升序、不含自己，名牌上画同盟格）。
      * v4 加了 {@link #allianceLevel()}（0 = 没入盟，信息面板显示「无」）。
-     * {@link #vassalOf()} 是宗主 id（0 = 不是附庸），名牌上把「谁是自己的附庸」画成带边条的纹章格。</p>
+     * {@link #vassalOf()} 是宗主 id（0 = 不是附庸），名牌上把「谁是自己的附庸」画成带边条的纹章格。
+     * v10 加了 {@link #allianceId()}（0 = 没入盟）：服务端分配的联盟 id，客户端拿它去查这个联盟的真色，
+     * 不再按「第几个联盟」猜颜色。</p>
      */
     public record PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                              int cityCount, int totalTroops,
                              String race, String playerUuid, List<Integer> allyPolityIds,
-                             int allianceLevel, int vassalOf) {
+                             int allianceLevel, int vassalOf, int allianceId) {
 
         /** 默认种族。 */
         public static final String DEFAULT_RACE = "human";
@@ -142,7 +135,7 @@ public final class SimSnapshot {
         /** 兼容老代码 / 老测试的构造：种族默认 human、没有玩家 UUID、没有盟友、没入盟、不是附庸。 */
         public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
                           int cityCount, int totalTroops) {
-            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0, 0);
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, DEFAULT_RACE, "", List.of(), 0, 0, 0);
         }
 
         /** v3 的构造（没有同盟等级、不是附庸）。 */
@@ -150,7 +143,7 @@ public final class SimSnapshot {
                           int cityCount, int totalTroops,
                           String race, String playerUuid, List<Integer> allyPolityIds) {
             this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
-                    allyPolityIds, 0, 0);
+                    allyPolityIds, 0, 0, 0);
         }
 
         /** v4 的构造（带同盟等级，不是附庸）。 */
@@ -159,7 +152,7 @@ public final class SimSnapshot {
                           String race, String playerUuid, List<Integer> allyPolityIds,
                           int allianceLevel) {
             this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
-                    allyPolityIds, allianceLevel, 0);
+                    allyPolityIds, allianceLevel, 0, 0);
         }
 
         public PolityInfo {
@@ -168,6 +161,7 @@ public final class SimSnapshot {
             allyPolityIds = allyPolityIds == null ? List.of() : List.copyOf(allyPolityIds);
             allianceLevel = Math.max(0, allianceLevel);
             vassalOf = Math.max(0, vassalOf);
+            allianceId = Math.max(0, allianceId);
         }
     }
 
@@ -547,7 +541,8 @@ public final class SimSnapshot {
         for (Polity p : view.polities()) {
             pol.add(new PolityInfo(p.id, p.name, p.colorArgb, p.capitalCityId,
                     p.cityIds.size(), p.totalTroops(),
-                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf));
+                    p.race, p.playerUuid, alliesOf(view, p), view.allianceLevel(p.id), p.vassalOf(),
+                    view.allianceId(p.id)));
         }
         List<CityInfo> cts = new ArrayList<>();
         for (City c : view.cities()) {
@@ -767,6 +762,8 @@ public final class SimSnapshot {
             h = mix(h, p.allyPolityIds().size());
             h = mix(h, p.race().hashCode());
             h = mix(h, p.allianceLevel());
+            // v10：联盟 id 也进指纹（换联盟 = 图上颜色得立刻换，不能等下一次状态变化）
+            h = mix(h, p.allianceId());
             // item188 v4：附庸关系与王国色都进指纹（带边条的附庸格 / 纹章格颜色变了要立刻重发）
             h = mix(h, p.vassalOf());
             h = mix(h, p.colorArgb());
@@ -890,6 +887,8 @@ public final class SimSnapshot {
                 writeVarInt(out, p.allianceLevel());
                 // item188 v4：宗主 id（0 = 不是附庸），名牌把「自己的附庸」画成带边条的纹章格
                 writeVarInt(out, p.vassalOf());
+                // v10：服务端分配的联盟 id（0 = 没入盟），客户端拿它查真色
+                writeVarInt(out, p.allianceId());
             }
 
             writeVarInt(out, cities.size());
@@ -994,8 +993,9 @@ public final class SimSnapshot {
                 throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
             }
             int version = readVarInt(in);
-            if (version != VERSION && version != VERSION_BEFORE_RECENTS
-                    && version != VERSION_BEFORE_GOD && version != VERSION_WITHOUT_WARS) {
+            // v10：版本严格相等。快照是逐帧重发的瞬态包，不做旧版本兼容 ——
+            // 版本不对就明确报错，绝不允许「按别的布局强行读完、联盟 id 读成 0」。（验收：unit 用例钉死）
+            if (version != VERSION) {
                 throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
             }
             long day = readVarInt(in) & 0xFFFFFFFFL;
@@ -1033,8 +1033,10 @@ public final class SimSnapshot {
                 }
                 int allianceLevel = readVarInt(in);
                 int vassalOf = readVarInt(in);
+                // v10：服务端分配的联盟 id（0 = 没入盟）
+                int allianceId = readVarInt(in);
                 polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
-                        race, playerUuid, allies, allianceLevel, vassalOf));
+                        race, playerUuid, allies, allianceLevel, vassalOf, allianceId));
             }
 
             int cityCount = readVarInt(in);
@@ -1113,47 +1115,39 @@ public final class SimSnapshot {
                 stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
             }
 
-            // v7 起才有交战对表；v6 老数据补空表
-            List<WarInfo> wars = new ArrayList<>();
-            // v7 起才有居民活跃集；v6 老数据补空表
-            List<ResidentInfo> residents = new ArrayList<>();
-            if (version >= VERSION_BEFORE_GOD) {
-                int warCount = readVarInt(in);
-                if (warCount < 0 || warCount > MAX_WARS) {
-                    throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
-                }
-                for (int i = 0; i < warCount; i++) {
-                    wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
-                }
-
-                // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
-                // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
-                int residentCount = readVarInt(in);
-                if (residentCount < 0) {
-                    throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
-                }
-                int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
-                residents = new ArrayList<>(residentKeep);
-                for (int i = 0; i < residentKeep; i++) {
-                    int id = readVarInt(in);
-                    int cityId = readVarInt(in);
-                    byte duty = in.readByte();
-                    float rx = in.readFloat();
-                    float rz = in.readFloat();
-                    residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
-                }
+            int warCount = readVarInt(in);
+            if (warCount < 0 || warCount > MAX_WARS) {
+                throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
+            }
+            List<WarInfo> wars = new ArrayList<>(warCount);
+            for (int i = 0; i < warCount; i++) {
+                wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
             }
 
-            // v9 起才有快捷栏顺序；v8 老数据补空表
-            List<String> recents = new ArrayList<>();
-            if (version >= VERSION) {
-                int recentCount = readVarInt(in);
-                if (recentCount < 0 || recentCount > MAX_GOD_RECENTS) {
-                    throw new IllegalArgumentException("worldbox 快照快捷栏格数越界: " + recentCount);
-                }
-                for (int i = 0; i < recentCount; i++) {
-                    recents.add(readString(in));
-                }
+            // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
+            // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
+            int residentCount = readVarInt(in);
+            if (residentCount < 0) {
+                throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
+            }
+            int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
+            List<ResidentInfo> residents = new ArrayList<>(residentKeep);
+            for (int i = 0; i < residentKeep; i++) {
+                int id = readVarInt(in);
+                int cityId = readVarInt(in);
+                byte duty = in.readByte();
+                float rx = in.readFloat();
+                float rz = in.readFloat();
+                residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
+            }
+
+            int recentCount = readVarInt(in);
+            if (recentCount < 0 || recentCount > MAX_GOD_RECENTS) {
+                throw new IllegalArgumentException("worldbox 快照快捷栏格数越界: " + recentCount);
+            }
+            List<String> recents = new ArrayList<>(recentCount);
+            for (int i = 0; i < recentCount; i++) {
+                recents.add(readString(in));
             }
 
             return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,

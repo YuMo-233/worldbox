@@ -223,7 +223,7 @@ public final class DiplomacyService {
                 members.add(shortName(sim, memberId));
             }
             out.add(new DiplomacyViewPayload.AllianceView(alliance.id, alliance.name, alliance.level,
-                    alliance.foundedDay, members));
+                    alliance.foundedDay, members, alliance.colorArgb));
         }
         return out;
     }
