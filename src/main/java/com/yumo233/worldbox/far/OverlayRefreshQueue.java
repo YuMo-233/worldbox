@@ -79,6 +79,8 @@ public final class OverlayRefreshQueue {
         if (minX > maxX || minZ > maxZ) {
             return;
         }
+        // 地表方块真换了（焦黑 / 病斑 / 被挖一格）：远景覆盖色缓存的那一片先作废，重算时才会重读
+        SandboxHeightmapSender.invalidateSurfaceOverrides(minX, minZ, maxX, maxZ);
         for (int[] rect : rects) {
             if (touches(rect, minX, minZ, maxX, maxZ)) {
                 rect[0] = Math.min(rect[0], minX);
@@ -99,6 +101,7 @@ public final class OverlayRefreshQueue {
     /** 干脆整图重算一次（退化路线）：下一轮 tick 会 bump 版本，让远景取图时整图重来。 */
     public static void markAll() {
         allDirty = true;
+        SandboxHeightmapSender.invalidateSurfaceOverrides(0, 0, Integer.MAX_VALUE, Integer.MAX_VALUE);
         rects.clear();
     }
 
