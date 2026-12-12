@@ -669,12 +669,15 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         for (int i = 0; i < ALLIANCE_ROWS; i++) {
             String line = allianceLines[i];
+            // 「这一级的加成没做」不是「同盟整体没做」：5 级以下只有兵力上限/塔上限这两项
+            // 还没实现（见 AllianceBonuses#hasImplementedEffect），行尾那句必须读成「本级加成」。
             if (!line.isEmpty() && allianceLevels[i] > 0
                     && !AllianceBonuses.forLevel(allianceLevels[i]).hasImplementedEffect()) {
                 line = line + " · " + text("worldbox.diplomacy.alliance.na");
             }
             setText("alliance-line-" + i, line);
-            setRow("alliance-line-" + i, !line.isEmpty(), "block");
+            // 显隐切整行（行 = 行首握手图标 + 文字）：只切文字那一半会把孤零零的图标留在面板上。
+            setRow("alliance-row-" + i, !line.isEmpty(), "flex");
         }
         for (int i = 0; i < TRUCE_ROWS; i++) {
             setText("truce-line-" + i, truceLines[i]);

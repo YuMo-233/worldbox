@@ -43,8 +43,10 @@ public final class HudResources {
      * 五栏空着时显示「暂无」占位（item 216 打回）。
      * v19 = 上帝面板（Item 200）：新增 {@code god.html} 与 hud.css 的 {@code .wb-god*} 段
      * （master 上编号是 16，与 item 216 的 16 撞号，合并时顺延到这里）。
+     * v20 = 联盟行行首加握手图标（{@code ally.png} 首次被页面引用）、联盟行改成「图标 + 文字」两段，
+     * 选城面板的联盟行行首也加同一个图标（item 188）。
      */
-    public static final String UI_VERSION = "19";
+    public static final String UI_VERSION = "20";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

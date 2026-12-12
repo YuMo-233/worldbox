@@ -114,14 +114,17 @@
             <div class="wb-diplo-row" id="outbox-row-7"><span class="wb-diplo-text" id="outbox-line-7">-</span></div>
             <div class="wb-subtitle" id="label-alliances"><translation>worldbox.diplomacy.alliances</translation></div>
             <div class="wb-hint" id="alliance-empty"><translation>worldbox.diplomacy.empty</translation></div>
-            <div class="wb-hint" id="alliance-line-0">-</div>
-            <div class="wb-hint" id="alliance-line-1">-</div>
-            <div class="wb-hint" id="alliance-line-2">-</div>
-            <div class="wb-hint" id="alliance-line-3">-</div>
-            <div class="wb-hint" id="alliance-line-4">-</div>
-            <div class="wb-hint" id="alliance-line-5">-</div>
-            <div class="wb-hint" id="alliance-line-6">-</div>
-            <div class="wb-hint" id="alliance-line-7">-</div>
+            <!-- 联盟行 = 握手图标 + 文字：同盟是这一栏的主角，行首给 ally.png（item 188）。
+                 图标不能放进 alliance-line-N 里（Java 每帧 setTextContent 会把子节点冲掉），
+                 所以图标与文字排在一个 .wb-diplo-row 里，显隐由 Java 切 alliance-row-N。 -->
+            <div class="wb-diplo-row" id="alliance-row-0"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-0">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-1"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-1">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-2"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-2">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-3"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-3">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-4"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-4">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-5"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-5">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-6"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-6">-</div></div>
+            <div class="wb-diplo-row" id="alliance-row-7"><img class="wb-ico" src="/worldbox/icons/ally.png" alt=""><div class="wb-hint" id="alliance-line-7">-</div></div>
             <div class="wb-subtitle" id="label-truces"><translation>worldbox.diplomacy.truces</translation></div>
             <div class="wb-hint" id="truce-empty"><translation>worldbox.diplomacy.empty</translation></div>
             <div class="wb-hint" id="truce-line-0">-</div>
