@@ -199,5 +199,31 @@ rc_c = run("01-solo", "03-ally", old.replace("盟友格 #0=1", "盟友格 #0=0")
            "diag-old.tsv", "1", "old")
 print("SELFTEST_C_OLD rc=%d verdict=%s" % (rc_c, "GREEN" if rc_c == 0 else "RED"))
 assert rc_c != 0, "旧产物（v3 口径：没有「附庸档」读数 / 起点 24 / 边长 27）必须判红"
+# ---------------------------------------------------------------- 场景 D：格心叠了图标必须判红
+# 「格内纯王国色、无图标」这条必须真有牙齿：把场景 A 的帧复制一份，在纹章格和附庸格的格心
+# 抹一块 5×5 杂色（就是当年那个小房子图标的占位），其余一个字不动 —— 必须判红。
+def blot_center(img, color, patch=5):
+    """在 color 铺满的那片格子里、格心抹一块 patch×patch 的杂色像素。"""
+    pts = [(i, j) for j in range(img.height) for i in range(img.width)
+           if img.getpixel((i, j)) == color]
+    assert pts, "帧里没有 %s 铺的格子" % (color,)
+    cx = (min(p[0] for p in pts) + max(p[0] for p in pts)) // 2
+    cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) // 2
+    half = patch // 2
+    for j in range(cy - half, cy - half + patch):
+        for i in range(cx - half, cx - half + patch):
+            img.putpixel((i, j), (255, 255, 255) if (i + j) % 2 else (10, 10, 10))
+
+
+img_icon = Image.open(SHOTS / "03-ally-on.png").convert("RGB")
+blot_center(img_icon, rgb(ALLY))    # AI 盟友的纹章格
+blot_center(img_icon, rgb(VASSAL))  # 附庸格
+img_icon.save(SHOTS / "03-ally-icon-on.png")
+(SHOTS / "03-ally-icon-dup.png").write_bytes((SHOTS / "03-ally-icon-on.png").read_bytes())
+rc_d = run("01-solo", "03-ally-icon", solo_line(SOLO), line_a, "diagD.tsv", "2", "m2-icon")
+print("SELFTEST_D_ICON rc=%d verdict=%s" % (rc_d, "GREEN" if rc_d == 0 else "RED"))
+assert rc_d != 0, "格心叠了图标（纹章格 / 附庸格里多了杂色像素）必须判红"
+
+
 
 print("SELFTEST_V5_ALL OK")

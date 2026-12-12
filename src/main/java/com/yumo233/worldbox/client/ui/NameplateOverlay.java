@@ -195,20 +195,12 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         }
 
         AllyBlockRects allies = layout.allies();
-        if (allies.present()) {
-            // 纹章格（AI 盟友 / 没主的城主）：底色由世界层（NameplateRenderer#drawCrestCells）铺，
-            // 这里把纹章图案叠在格心。图案跟着格子一起缩，留 2 个设备像素余量免得压到外框上。
-            for (int slot = 0; slot < allies.slots().size(); slot++) {
-                if (allies.isBadge(slot)) {
-                    continue;
-                }
-                NameplateTextLayout.SlotRect rect = allies.slot(slot);
-                if (rect.cell() == null || !rect.cell().crest()) {
-                    continue;
-                }
-                blitCrest(graphics, rect, guiScale);
-            }
-        }
+        // 盟友格 / 附庸格里**不叠任何图案**：底色就是该政体的王国色，由世界层
+        // （NameplateRenderer#drawCrestCells、#drawVassalTier）铺满整格。
+        // 曾经这里按格类型往格心叠过一个小房子（{@code blitCrest}）—— 格心一有图案，
+        // 「这一格是哪个王国」就变成看图案而不是看颜色，和王国色这条链打架，故去掉。
+        // 牌自己左端的圆形纹章（{@link #ICON_CITY}）、城主格右上角的王冠角标、军牌旗
+        // 都不在格心之内，照旧画。
         if (allies.present() && allies.overflow() > 0) {
             // 盟友头像块挂不下的成员：最后那格写「+N」。那格的深色底由世界层
             // （NameplateRenderer#drawBackdrop）铺，这里只把白字摆在格心。
@@ -225,24 +217,11 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         }
 
         VassalTierRects vassals = layout.vassals();
-        if (vassals.present()) {
-            // 附庸档（v5）：格内只画该政体的王国色纹章（不画王冠），底色由世界层
-            // （NameplateRenderer#drawVassalTier）铺。
-            for (int slot = 0; slot < vassals.slots().size(); slot++) {
-                if (vassals.isBadge(slot)) {
-                    continue;
-                }
-                NameplateTextLayout.SlotRect rect = vassals.slot(slot);
-                if (rect.cell() == null || !rect.cell().crest()) {
-                    continue;
-                }
-                blitCrest(graphics, rect, guiScale);
-            }
-            if (vassals.overflow() > 0) {
-                NameplateTextLayout.SlotRect badge = vassals.slot(vassals.slots().size() - 1);
-                drawBadge(graphics, font, layout,
-                        new Rect(badge.x(), badge.y(), badge.size()), "+" + vassals.overflow(), alpha);
-            }
+        if (vassals.present() && vassals.overflow() > 0) {
+            // 附庸档（v5）：格内同样只有王国色（见上），这里只处理挂不下的成员折成「+N」。
+            NameplateTextLayout.SlotRect badge = vassals.slot(vassals.slots().size() - 1);
+            drawBadge(graphics, font, layout,
+                    new Rect(badge.x(), badge.y(), badge.size()), "+" + vassals.overflow(), alpha);
         }
     }
 
@@ -317,13 +296,6 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         int w = Math.max(1, Math.round(widthDev / (float) scale));
         int h = Math.max(1, Math.round(heightDev / (float) scale));
         graphics.fill(x, y, x + w, y + h, argb);
-    }
-
-    /** 一格纹章图案：图标比格子小 2 个设备像素，画在格心（免得压到外框上）。 */
-    private static void blitCrest(GuiGraphics graphics, NameplateTextLayout.SlotRect rect, int guiScale) {
-        int icon = Math.max(2, rect.size() - 2);
-        blitIcon(graphics, ICON_CITY, rect.x() + (rect.size() - icon) / 2,
-                rect.y() + (rect.size() - icon) / 2, icon, guiScale);
     }
 
     /**

@@ -242,7 +242,7 @@
   "worldbox.diplomacy.alliance.title": "联盟与停战",
   "worldbox.diplomacy.alliance.none": "你现在没有联盟，也没有停战期。",
   "worldbox.diplomacy.alliance.row": "「%s」%s 级，成员 %s",
-  "worldbox.diplomacy.alliance.na": "本作未实现",
+  "worldbox.diplomacy.alliance.na": "本级加成未实现",
   "worldbox.diplomacy.vassals": "附庸",
   "worldbox.diplomacy.vassal.none": "你不是任何人的附庸",
   "worldbox.diplomacy.vassal.self": "你是「%s」的附庸 · 兵 %s · 距下次上缴 %s 天 · 已上缴兵 %s",

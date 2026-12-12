@@ -13,13 +13,19 @@
   ⑥ 王冠角标落在城主格右上角范围内。
   ⑦ 牌宽增量对得上：带城主格 = 块宽 − 18（块原地顶替头像），普通城 = 块宽 + 空档 4。
   ⑧ 格类型：AI 盟友画的是**纹章格**（不是默认皮 Steve）、纹章格用的是该王国的**王国色**。
-  ⑨ **附庸档**（v5，主人 2026-12-11 亲口改的口径）：附庸不进盟友块，单独一档挂在盟友块**下方** ——
+  ⑨ 像素凸出定位（≥2 行才量）。
+  ⑩ 格矩形差分高于同机位连拍噪声基线。
+  ⑪ **附庸档**（v5，主人 2026-12-11 亲口改的口径）：附庸不进盟友块，单独一档挂在盟友块**下方** ——
      ① 附庸格/盟友格边长比 = 2/3（±1 设备像素）；
      ② 附庸档 y 起点在盟友块下沿**之下**；
      ③ 附庸档左沿 == 城主格左沿（±2 牌面像素）；
      ④ 两档之间那条 1 像素「└」直角短线**在画面差分里量得到**（不靠渲染器自报）。
-  ⑩ 像素凸出定位（≥2 行才量）、格矩形差分高于同机位连拍噪声基线。
-  ⑪ 顺带出证据图：每对帧各一张整牌裁图 + 一张 6 倍最近邻放大图（存 shots/，判据只存盘不回看）。
+  ⑫ **格内纯王国色、无图标**：纹章格 / 附庸格里除了该政体的王国色和那圈深色外框，格心什么都不许有
+     （GUI 层曾经按格类型往格心叠过一个小房子图标，会让「这一格是哪个王国」变成看图案而不是看颜色）。
+     判法：剔掉外框后的内区必须 ≥95% 的像素就是那个王国色、且内区只有 ≤4 种颜色。
+  另出证据图：每对帧各一张整牌裁图 + 一张 6 倍最近邻放大图（存 shots/，判据只存盘不回看）。
+  （给了 --ai-frame 时断言表末尾再多一条 ⑬：AI 牌第 0 格是纹章格、且铺的就是该王国色。）
+  下文断言表的编号与本列表一一对应。
 
 用法：
     python3 tools/item188_ally_block.py --tsv <diag.tsv> --shots <shots 目录> [--json] [--require]
@@ -98,6 +104,18 @@ CROP_MARGIN = 8           # 整牌裁图外扩（设备像素）：让凸出的�
 # 取一半以上而不到七成，既证明这块真铺了王国色，又不至于被纹章上的高光打红。
 AI_CREST_COLOR_TOL = 32   # 每通道容差（0~255）
 AI_CREST_MIN_RATIO = 0.30 # 城主格矩形里「接近王国色」的像素占比下限
+
+# 格内「纯王国色、无图标」：纹章格 / 附庸格里除了该政体的王国色和那圈深色外框，格心什么都不许有。
+# 曾经的错法是 GUI 层按格类型往格心叠一个小房子图标（NameplateOverlay.blitCrest），于是「这一格是
+# 哪个王国」从「看颜色」变成「看图案」，和王国色这条链打架。判法：剔掉外框后的内区必须几乎就是
+# 一个颜色，而且那个颜色就是诊断行报的王国色。
+# 内区 = 格矩形向内缩 round(边长 × PLAIN_CELL_INSET_RATIO)，最少 PLAIN_CELL_INSET_MIN 设备像素；
+# 外框 = max(0.5, 格边长/14) 牌面像素 ≈ 1 设备像素，缩 2~3 像素后内区必然干净。
+PLAIN_CELL_INSET_RATIO = 0.2
+PLAIN_CELL_INSET_MIN = 2
+PLAIN_CELL_COLOR_TOL = 32    # 每通道容差（0~255），与 AI_CREST_COLOR_TOL 同口径
+PLAIN_CELL_MIN_RATIO = 0.95  # 内区「≈ 王国色」的像素占比下限（旧产物格心叠图标实测 0.00）
+PLAIN_CELL_MAX_COLORS = 4    # 内区允许的独立颜色数（纯色块 = 1，留 3 个给取样噪声）
 
 RECT_RE = re.compile(r"#(\d+) (城|军) (-?\d+)/(-?\d+) (\d+)x(\d+)( 首)?")
 CAM_RE = re.compile(r"相机 (-?\d+)/(-?\d+)/(-?\d+) 俯仰(-?\d+)° 偏航(-?\d+)°")
@@ -354,6 +372,35 @@ def load_rgb(path):
         return im.convert("RGB")
 
 
+def plain_cell_stats(img, rect, argb):
+    """量一格的内区（剔掉深色外框那一两圈）。
+
+    返回 (内区 x, 内区 y, 内区宽, 内区高, 近似王国色像素数, 内区像素数, 独立颜色数)。
+    「纯王国色」就是这两条：内区里几乎每个像素都 ≈ 诊断行报的那个王国色，而且内区只有一种颜色。
+    格心一叠图标，内区立刻变成十几种颜色、近似色占比塌到 0（旧产物实测 0.00 / 11 种）。
+    """
+    x, y, size = rect
+    inset = max(PLAIN_CELL_INSET_MIN, int(round(size * PLAIN_CELL_INSET_RATIO)))
+    inner = max(1, size - 2 * inset)
+    want = ((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF)
+    near = 0
+    total = 0
+    colors = set()
+    for yy in range(y + inset, y + inset + inner):
+        if yy < 0 or yy >= img.height:
+            continue
+        for xx in range(x + inset, x + inset + inner):
+            if xx < 0 or xx >= img.width:
+                continue
+            px = img.getpixel((xx, yy))
+            total += 1
+            colors.add(px)
+            if all(abs(px[c] - want[c]) <= PLAIN_CELL_COLOR_TOL for c in range(3)):
+                near += 1
+    return (x + inset, y + inset, inner, inner, near, total, len(colors))
+
+
+
 def crop_stats(a, b, rect):
     x, y, w, h = rect
     if w <= 0 or h <= 0:
@@ -523,7 +570,8 @@ def main():
     # 「本轮没验到」的事：不是红，但也不许写成绿。
     unverified = []
     measured = {"anchor": 0, "crown": 0, "ai": 0, "pixel": 0, "ai_plate": 0,
-                "vassal_ratio": 0, "vassal_below": 0, "vassal_left": 0, "vassal_link": 0}
+                "vassal_ratio": 0, "vassal_below": 0, "vassal_left": 0, "vassal_link": 0,
+                "plain": 0}
 
     def ok(msg, key="其它"):
         passes.append(msg)
@@ -1054,6 +1102,43 @@ def main():
                             bad("[%s] %s凸出段 %s 与报的%s行位置 %d..%d 对不上（±%d）"
                                 % (ally_name, where, runs, "顶" if above else "底", tl, tr, PROTRUDE_TOL), "protrude")
 
+                # ⑫ 格内纯王国色、无图标：纹章格 / 附庸格里只许有底色 + 那圈深色外框。
+                #    这条顶替掉「格心画没画图标」那类断言，而且反过来断：格心必须**什么都没有**，
+                #    只剩该格该是的那片王国色。格几何 / 格类型 / 凸出定位 / 差分 / 附庸档几条一条没动。
+                plain_cells = []
+                for idx, cell_kind in enumerate(kinds or []):
+                    if cell_kind[0] != "纹" or not cell_kind[1] or idx >= len(slots):
+                        continue
+                    plain_cells.append(("盟友格 #%s-%d" % (target, idx), slots[idx], cell_kind[1]))
+                for idx, argb in enumerate(vassal_colors):
+                    if argb is None or idx >= len(vassal_slots):
+                        continue
+                    plain_cells.append(("附庸格 #%s-%d" % (target, idx), vassal_slots[idx], argb))
+                if not plain_cells:
+                    info("[%s] 本帧没有纹章格 / 附庸格的逐格矩形，格内纯色那条跳过" % ally_name)
+                for label, rect, argb in plain_cells:
+                    inner = plain_cell_stats(ally_img, rect, argb)
+                    ix, iy, iw, ih, near, total, distinct = inner
+                    ratio = (near / total) if total else 0.0
+                    pair_out.setdefault("plain_cells", []).append({
+                        "cell": label, "rect": list(rect), "inner": [ix, iy, iw, ih],
+                        "want": "%08x" % argb, "near": near, "total": total,
+                        "ratio": round(ratio, 4), "distinct": distinct})
+                    # 「量到了」按真量到算（不管结论）：下面那条「没量到 ≠ 达标」只在整轮一个
+                    # 纹章格 / 附庸格都量不到时才红，不会与这一条的红重复报。
+                    measured["plain"] += 1
+                    if ratio >= PLAIN_CELL_MIN_RATIO and distinct <= PLAIN_CELL_MAX_COLORS:
+                        ok("[%s] %s 内区 %d,%d %dx%d 就是一片王国色 %08x：%d/%d 像素 ≈ 该色"
+                           "（%.2f ≥ %.2f）、只有 %d 种颜色（≤%d）"
+                           % (ally_name, label, ix, iy, iw, ih, argb, near, total,
+                              ratio, PLAIN_CELL_MIN_RATIO, distinct, PLAIN_CELL_MAX_COLORS))
+                    else:
+                        bad("[%s] %s 内区 %d,%d %dx%d 不是一片王国色 %08x：只有 %d/%d 像素 ≈ 该色"
+                            "（%.2f < %.2f）、%d 种颜色（要 ≤%d）——格心还叠着别的东西（图标？）"
+                            % (ally_name, label, ix, iy, iw, ih, argb, near, total,
+                               ratio, PLAIN_CELL_MIN_RATIO, distinct, PLAIN_CELL_MAX_COLORS),
+                            "plain")
+
                 if slots:
                     union = (min(s[0] for s in slots), min(s[1] for s in slots),
                              max(s[0] + s[2] for s in slots) - min(s[0] for s in slots),
@@ -1213,6 +1298,9 @@ def main():
         bad("整轮没有任何目标牌量到「附庸档左沿 == 城主格左沿」——左沿对齐没验到", "vassal")
     if measured["vassal_link"] == 0:
         bad("整轮没有任何目标牌在画面差分里量到「└」连线——从属这件事没验到", "vassal")
+    # ⑫ 格内纯王国色：整轮一个纹章格 / 附庸格都量不到 = 这件事没验到（旧产物没有「附庸格样」读数就落这里）。
+    if measured["plain"] == 0:
+        bad("整轮没有任何纹章格 / 附庸格量到「格内就是一片王国色」——格心无图标这件事没验到", "plain")
     # AI 纹章格：帧在就必须真的量到（没量到 = 真红）；帧不在就是「未验证」，上面已经记过。
     if args.ai_frame and frames.get(args.ai_frame) and measured["ai_plate"] == 0:
         bad("给了 --ai-frame=%s 且这一帧有诊断行，但没量到「AI 牌第 0 格是纹章格」——纹章格渲染路径没验到"
@@ -1229,11 +1317,12 @@ def main():
         "⑨像素凸出定位（≥2 行才量，画面上量出来）": not fails_by.get("protrude"),
         "⑩格矩形差分+连拍噪声基线": not fails_by.get("pixel"),
         "⑪附庸档四条（2/3 边长 / 档在盟友块下方 / 左沿对齐 / 连线像素）": not fails_by.get("vassal"),
+        "⑫格内纯王国色、无图标（纹章格 / 附庸格里只剩底色 + 深色外框）": not fails_by.get("plain"),
     }
     # ⑫ 只在「真的量到」或「真红」时进断言表；没验到就走上面的【未验证】那一行，
     #    绝不进断言表打 ✗ —— 未验证不是失败，也不许被读成通过。
     if args.ai_frame and (measured["ai_plate"] > 0 or "ai_plate" in fails_by):
-        flags["⑫AI 牌第 0 格是纹章格、且铺的就是该王国色（--ai-frame）"] = not fails_by.get("ai_plate")
+        flags["⑬AI 牌第 0 格是纹章格、且铺的就是该王国色（--ai-frame）"] = not fails_by.get("ai_plate")
     print("断言：" + " ".join("%s=%s" % (k, "✓" if v else "✗") for k, v in flags.items()))
     out["checks"] = flags
     out["passes"] = passes
