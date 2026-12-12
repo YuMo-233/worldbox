@@ -240,6 +240,14 @@ public final class SimRules {
     /** 每座城最多同时有多少支军队在外（防止每天派一支出门把军队表刷爆）。 */
     public static final int MAX_ARMIES_PER_CITY = 1;
 
+    /**
+     * AI 之间自动结盟的声望门槛。比递结盟信的 {@link #ALLIANCE_RENOWN_MIN}（60）高 20：
+     * AI 结盟没有「提议 → 答复」这一步，判出来就是既成事实，所以要比玩家发信更硬的信任才给。
+     * 声望每天自然涨 {@link #RENOWN_PER_DAY} 点，80 等于「开局起没打过仗、没背叛过」的最早第
+     * 80 天；背叛一次扣 {@link #BETRAY_RENOWN_PENALTY}，等于毁约方要再等 20 天才有资格再结盟。
+     */
+    public static final int AI_ALLIANCE_RENOWN_MIN = 80;
+
     // ---------------------------------------------------------------- 外交：信箱 / 联盟 / 附庸
 
     /**

@@ -72,11 +72,21 @@ public final class DiplomacyCommands {
                                 .then(Commands.literal("accept")
                                         .executes(context -> respond(context.getSource(),
                                                 LongArgumentType.getLong(context, "mailId"),
-                                                MailStatus.ACCEPTED, null)))
+                                                MailStatus.ACCEPTED, null, null))
+                                        .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
+                                                .executes(context -> respond(context.getSource(),
+                                                        LongArgumentType.getLong(context, "mailId"),
+                                                        MailStatus.ACCEPTED, null,
+                                                        IntegerArgumentType.getInteger(context, "polityId")))))
                                 .then(Commands.literal("reject")
                                         .executes(context -> respond(context.getSource(),
                                                 LongArgumentType.getLong(context, "mailId"),
-                                                MailStatus.REJECTED, null)))
+                                                MailStatus.REJECTED, null, null))
+                                        .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
+                                                .executes(context -> respond(context.getSource(),
+                                                        LongArgumentType.getLong(context, "mailId"),
+                                                        MailStatus.REJECTED, null,
+                                                        IntegerArgumentType.getInteger(context, "polityId")))))
                                 .then(Commands.literal("counter")
                                         .then(Commands.argument("type", StringArgumentType.word())
                                                 .suggests((context, builder) -> {
@@ -88,7 +98,14 @@ public final class DiplomacyCommands {
                                                 .executes(context -> respond(context.getSource(),
                                                         LongArgumentType.getLong(context, "mailId"),
                                                         MailStatus.COUNTERED,
-                                                        StringArgumentType.getString(context, "type")))))))
+                                                        StringArgumentType.getString(context, "type"), null))
+                                                .then(Commands.argument("polityId", IntegerArgumentType.integer(1))
+                                                        .executes(context -> respond(context.getSource(),
+                                                                LongArgumentType.getLong(context, "mailId"),
+                                                                MailStatus.COUNTERED,
+                                                                StringArgumentType.getString(context, "type"),
+                                                                IntegerArgumentType.getInteger(
+                                                                        context, "polityId"))))))))
                 .then(Commands.literal("alliance")
                         .then(Commands.literal("list")
                                 .executes(context -> allianceList(context.getSource(), null))
@@ -119,8 +136,9 @@ public final class DiplomacyCommands {
                 + (self > 0 ? "你的国 #" + self + describePolity(sim.polity(self)) : "你还没有国")
                 + "；信箱 " + sim.diplomacy().mails().size() + " 封，联盟 "
                 + sim.diplomacy().alliances().size() + " 个。"
-                + "\n可用：/worldbox diplo inbox | send <类型> <目标> [附言] | respond <信id> accept|reject|counter <类型>"
+                + "\n可用：/worldbox diplo inbox | send <类型> <目标> [附言] | respond <信id> accept|reject|counter <类型> [polityId]"
                 + " | alliance list | alliance rename <新名> | vassal list"
+                + "\n答复末尾可以带 <polityId>：op / 上帝能代某个 AI 王国作答（普通玩家带了也只按自己的国算）"
                 + "\n附庸和平退出：附庸发 send RELEASE_VASSAL <宗主>，宗主发 send RELEASE_VASSAL <附庸>，"
                 + "对方 respond accept 即可（不打仗、不掉声望；造反那条路照样在）";
         return success(source, text);
@@ -280,12 +298,22 @@ public final class DiplomacyCommands {
         return reply(source, result);
     }
 
-    private static int respond(CommandSourceStack source, long mailId, MailStatus decision, String counterTypeRaw) {
+    /**
+     * 答复一封外交信。
+     *
+     * @param askedPolityId 以哪个王国的身份答复，{@code null} = 调用者自己的国；op / 剧本脚本可以
+     *                      带一个 AI 王国的 id 代它作答（权限与 {@code inbox} 的 {@code <polityId>} 一致）
+     */
+    private static int respond(CommandSourceStack source, long mailId, MailStatus decision, String counterTypeRaw,
+            Integer askedPolityId) {
         SandboxSim sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        int self = selfPolity(sim, source);
+        int self = resolvePolity(sim, source, askedPolityId);
+        if (self < 0) {
+            return failure(source, "没有 #" + askedPolityId + " 这个王国");
+        }
         if (self <= 0) {
             return failure(source, "你还没有国，答复不了外交信");
         }
@@ -325,15 +353,14 @@ public final class DiplomacyCommands {
         return sim.playerPolityId();
     }
 
-    /** {@code <polityId>} 参数只有 op / god 能用；没传或没权限就用调用者自己的。查不到返回 -1。 */
+    /**
+     * {@code <polityId>} 参数只有 op / god 能用；没传或没权限就用调用者自己的。查不到返回 -1。
+     *
+     * <p>判定本身在 {@link DiplomacyActor}（不碰 {@code net.minecraft}，有单测钉）。</p>
+     */
     private static int resolvePolity(SandboxSim sim, CommandSourceStack source, Integer askedPolityId) {
-        if (askedPolityId == null) {
-            return selfPolity(sim, source);
-        }
-        if (!isOpOrGod(source)) {
-            return selfPolity(sim, source);
-        }
-        return sim.polity(askedPolityId) == null ? -1 : askedPolityId;
+        boolean askedExists = askedPolityId != null && sim.polity(askedPolityId) != null;
+        return DiplomacyActor.resolve(askedPolityId, isOpOrGod(source), selfPolity(sim, source), askedExists);
     }
 
     private static boolean isOpOrGod(CommandSourceStack source) {
