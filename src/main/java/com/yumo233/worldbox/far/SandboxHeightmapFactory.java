@@ -98,6 +98,9 @@ public final class SandboxHeightmapFactory {
 
         short[] topSolid = new short[size * size];
         byte[] colors = new byte[size * size];
+        // 生成器地形没有灾害痕迹：覆盖 id 全 NONE。灾害换料后的覆盖 id 由
+        // SandboxHeightmapSender.decorate 按真方块状态补上（Item 225）。
+        byte[] surfaceOverride = new byte[size * size];
         for (int z = 0; z < size; z++) {
             int gz = z / width;
             float fz = (z - gz * width) / (float) width;
@@ -129,6 +132,6 @@ public final class SandboxHeightmapFactory {
                         TerrainPalette.patchNoise(x, z));
             }
         }
-        return new SandboxHeightmap(size, seaLevel, topSolid, colors);
+        return new SandboxHeightmap(size, seaLevel, topSolid, colors, surfaceOverride);
     }
 }

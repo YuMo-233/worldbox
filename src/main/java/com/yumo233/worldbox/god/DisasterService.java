@@ -31,6 +31,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -186,11 +187,31 @@ public final class DisasterService {
             return fail(String.format(Locale.ROOT,
                     "落点 (%d,%d) 不在沙盘 %d×%d 里，挪一下再放", centerX, centerZ, size, size));
         }
+        // 记下这一轮灾害的落点 / 半径（只读快照，给客户端投影成屏幕矩形用；不改任何行为）。
+        LAST_DISASTER = new LastDisaster(kind, centerX, centerZ, r);
         return switch (kind) {
             case FIRE -> startFire(server, sandbox, sim, centerX, centerZ, r);
             case PLAGUE -> startPlague(server, sandbox, sim, centerX, centerZ, r);
             case QUAKE -> startQuake(server, sandbox, sim, centerX, centerZ, r, strength);
         };
+    }
+
+    /**
+     * 最近一次灾害的落点快照（只读）。客户端拍图时拿它把灾害圆盘投影成屏幕矩形，
+     * 让判据读「程序算出来的采样区」而不是写死坐标。
+     *
+     * @param kind    灾害种类
+     * @param centerX 圆心世界 X（格）
+     * @param centerZ 圆心世界 Z（格）
+     * @param radius  半径（格）
+     */
+    public record LastDisaster(DisasterKind kind, int centerX, int centerZ, int radius) {}
+
+    private static volatile LastDisaster LAST_DISASTER;
+
+    /** 最近一次灾害的落点快照；还没放过灾返回 {@code null}。只读，不改行为。 */
+    public static LastDisaster lastDisaster() {
+        return LAST_DISASTER;
     }
 
     // ---------------------------------------------------------------- 火
@@ -230,9 +251,10 @@ public final class DisasterService {
                 }
             }
         }
-        if (fuel > 0) {
-            // 烧掉的木料让地表矮了一格：高度图得重发
-            SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
+        boolean farView = fuel > 0;
+        if (farView) {
+            // 烧掉的木料让地表矮了一格：远景装饰层跟着刷（只刷这一片，不整图重算）
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         }
         GameSavedData.get(server).markDisastersDirty();
         if (ignited == 0) {
@@ -243,6 +265,16 @@ public final class DisasterService {
         // 画面：受影响区域的地表成片换成焦黑料（Item 217）。放在 ignited 判空之后 ——
         // 一把没点着的火不该在画面上留下痕迹。
         DisasterVisuals.Result paint = paintFire(sandbox, centerX, centerZ, radius);
+        // Item 225：焦黑料换上去之后刷远景装饰层，远景（沙盒俯视）才跟着变焦黑。
+        // 这里换的是地表料、不改高度，但覆盖色变了，必须让客户端拿到新的覆盖 id。
+        if (paint.burnt() > 0) {
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
+            farView = true;
+        }
+        if (farView) {
+            // 地表已经改了，序号当场记：队列要等节拍、送包又是异步的，序号不能跟着一起拖
+            SculptService.noteFarViewRefresh(server);
+        }
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
                         + "地表焦黑 %d 格（%s）",
@@ -304,6 +336,10 @@ public final class DisasterService {
             return;
         }
         state.bumpFireTick();
+        if (state.fireTick() % 200 == 0) {
+            // 火跑得慢的时候要能从日志看出「还在烧、还剩几格」，别只看到最后一句「没烧完」
+            LOGGER.info("[worldbox] fire tick={}，火格 {} 格", state.fireTick(), cells.size());
+        }
         boolean spreadRound = state.fireTick() % FIRE_SPREAD_TICKS == 0;
 
         int ops = 0;
@@ -385,13 +421,15 @@ public final class DisasterService {
                 changed = true;
                 SculptService.recordColumnOverride(server, pos.getX(), pos.getZ(),
                         Math.max(GodTools.minSurfaceY(), topSolid(sandbox, pos.getX(), pos.getZ())));
+                OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
             }
+        }
+        if (changed) {
+            // 这一 tick 真的吃掉了地表：远景该刷了
+            SculptService.noteFarViewRefresh(server);
         }
         if (!burntOut.isEmpty() || !pending.isEmpty()) {
             GameSavedData.get(server).markDisastersDirty();
-        }
-        if (changed) {
-            SculptService.notifyExternalTerrainChange(server, "火灾后重发高度图");
         }
         if (cells.isEmpty()) {
             // 这一场火烧完了：清掉「烧过的地方」标记，下次点还能着
@@ -548,6 +586,11 @@ public final class DisasterService {
         }
         // 画面：地表与植被层成片换成病斑 / 枯死（Item 217）
         DisasterVisuals.Result paint = paintPlague(sandbox, centerX, centerZ, radius);
+        // Item 225：病斑料换上去之后刷远景装饰层，远景（沙盒俯视）才跟着变病色。
+        if (paint.blighted() > 0) {
+            OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
+            SculptService.noteFarViewRefresh(server);
+        }
         String text = String.format(Locale.ROOT,
                 "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人），"
                         + "地表病斑 %d 格 / 植被枯死 %d 格",
@@ -790,13 +833,15 @@ public final class DisasterService {
             }
             blocks += applyQuakeColumn(server, sandbox, column[0], column[1], column[2], column[3]);
             columns++;
+            OverlayRefreshQueue.markColumns(column[0], column[1]);
             if (System.nanoTime() >= deadline) {
                 break;
             }
         }
         if (queue.pending.isEmpty()) {
-            SculptService.notifyExternalTerrainChange(server, "地震后重发高度图");
             CityBuilder.invalidateTerrain(server);
+            // 地抬完了：远景装饰层一次刷到底，序号当场记一次
+            SculptService.noteFarViewRefresh(server);
             LOGGER.info("[worldbox] quake done: 共 {} 列，建筑层下一 tick 重算", queue.applied + columns);
             queue.applied = 0;
         } else {
@@ -862,11 +907,14 @@ public final class DisasterService {
         if (queue != null && !queue.pending.isEmpty()) {
             drainQuake(server, sandbox, queue);
         }
+        // 本 tick 改过的地表列，按节拍增量刷远景装饰层（只碰变过的矩形，不整图重算）
+        OverlayRefreshQueue.tick(sandbox);
     }
 
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         QUAKES.remove(event.getServer());
+        OverlayRefreshQueue.reset();
     }
 
     // ---------------------------------------------------------------- 读数入口（指令 / GameTest）
