@@ -40,6 +40,13 @@ public final class SandboxSetupCommands {
                         .then(Commands.argument("seed", LongArgumentType.longArg())
                                 .executes(context -> three(context.getSource(),
                                         LongArgumentType.getLong(context, "seed")))))
+                // item 216：外交面板判据用的固定局面（宗主 / 附庸 / 交战 / 4 个联盟），
+                // 只给场景脚本与调试用，玩家正常开局走 start / three。
+                .then(Commands.literal("diplo")
+                        .executes(context -> diplo(context.getSource(), null))
+                        .then(Commands.argument("seed", LongArgumentType.longArg())
+                                .executes(context -> diplo(context.getSource(),
+                                        LongArgumentType.getLong(context, "seed")))))
                 .then(Commands.literal("go").executes(context -> go(context.getSource())))
                 .then(Commands.literal("reset").executes(context -> reset(context.getSource())))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())));
@@ -76,8 +83,17 @@ public final class SandboxSetupCommands {
         return outcome.ok() ? 1 : 0;
     }
 
-    private static int go(CommandSourceStack source) {
-        if (!hostAllows(source)) {
+    /** item 216：外交场景开局，玩家会被绑定到宗主「甲」。 */
+    private static int diplo(CommandSourceStack source, Long seed) {
+        SetupService.Outcome outcome = SetupService.diplo(source.getServer(), source.getPlayer(), seed);
+        reply(source, outcome);
+        if (outcome.ok()) {
+            SetupSyncService.pushGrid(source.getServer());
+        }
+        return outcome.ok() ? 1 : 0;
+    }
+
+    private static int go(CommandSourceStack source) {        if (!hostAllows(source)) {
             return 0;
         }
         SetupService.Outcome outcome = SetupService.go(source.getServer());

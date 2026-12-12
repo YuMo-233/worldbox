@@ -33,6 +33,17 @@ public final class SetupService {
     /** 三国开局摆几座。 */
     public static final int THREE_COUNT = 3;
 
+    /** 外交场景摆几个王国（甲 + 乙丙丁戊己），见 {@link #diplo}。 */
+    public static final int DIPLO_COUNT = 6;
+
+    /** 外交场景的六个王国名：甲是宗主（玩家），乙丙是甲的附庸，丁与甲交战，戊是己的附庸。 */
+    private static final String[] DIPLO_NAMES = {"甲国", "乙国", "丙国", "丁国", "戊国", "己国"};
+
+    /** 外交场景的旗色，与 {@link #DIPLO_NAMES} 一一对应。 */
+    private static final int[] DIPLO_COLORS = {
+            0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF, 0xFFFFD24A, 0xFF4AB4FF, 0xFF9B6BFF
+    };
+
     /** 摆完立刻铺方块最多铺几轮（每轮一整份建造预算）。 */
     private static final int FIRST_BUILD_ROUNDS = 4096;
 
@@ -131,6 +142,101 @@ public final class SetupService {
                 seed, detail.toString().trim(), rounds);
         return ok("三国开局就绪（seed " + seed + "）：" + detail.toString().trim()
                 + "；房主 /worldbox setup go 开跑");
+    }
+
+    // ---------------------------------------------------------------- setup diplo
+
+    /**
+     * 外交场景开局（Item 216）：六个王国摆好关系，玩家绑定宗主「甲」，好让云端画面判据有一块
+     * 能读出<b>附庸栏 / 宗主栏 / 目标行立场 / 联盟行数</b>的固定局面。
+     *
+     * <p>关系（和 {@code DiplomacyPanelModelTest} 造的是同一套，判据口径一致）：</p>
+     * <ul>
+     *   <li>乙、丙 是甲的附庸；戊 是己 的附庸；丁与甲 交战；</li>
+     *   <li>全服 4 个联盟、甲身上 4 段停战期。</li>
+     * </ul>
+     *
+     * <p>不铺方块：这块世界只是给面板判据用的背景，省掉 {@link #three} 那套建造流程，
+     * 场景脚本能在分钟级跑完。{@code speed=0} 停在这里等 {@code setup go}。</p>
+     */
+    public static Outcome diplo(MinecraftServer server, ServerPlayer player, Long seedArg) {
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+        }
+        long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
+        SandboxSim sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            return fail("模拟核心没起来，开不了局（看服务端日志）");
+        }
+        sim.setSpeed(0);
+
+        SetupSites.Grid grid = gridOf(server, sim);
+        if (grid == null) {
+            return fail("高度图没就绪，算不出落点（看服务端日志）");
+        }
+        // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
+        int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
+        int[][] sites = SetupSites.planTriangle(seed, grid, DIPLO_COUNT, sim.settleMinDistance(), margin);
+        if (sites == null) {
+            return fail("找不到六个互相隔开 " + sim.settleMinDistance() + " 格的合法落点，棋盘水面太多？");
+        }
+
+        int[] ids = new int[DIPLO_COUNT];
+        for (int i = 0; i < DIPLO_COUNT; i++) {
+            ids[i] = sim.foundPolity(DIPLO_NAMES[i], DIPLO_COLORS[i]);
+            int cityId = sim.foundCityForce(ids[i], sites[i][0], sites[i][1], SETUP_POPULATION,
+                    DIPLO_NAMES[i] + "城");
+            City city = sim.city(cityId);
+            LOGGER.info("[worldbox] setup diplo：王国 #{}「{}」城 #{}「{}」@{},{} 人口 {} tier {}",
+                    ids[i], sim.polity(ids[i]).name, cityId, city.name, city.x, city.z,
+                    city.population, city.tier);
+        }
+        int jia = ids[0], yi = ids[1], bing = ids[2], ding = ids[3], wu = ids[4], ji = ids[5];
+
+        // 附庸：乙、丙 归甲；戊 归己。
+        vassal(sim, jia, yi);
+        vassal(sim, jia, bing);
+        vassal(sim, ji, wu);
+
+        // 丁与甲 交战。
+        sim.setStance(jia, ding, com.yumo233.worldbox.sim.Stance.WAR);
+
+        // 全服 4 个联盟（面板联盟栏最多 8 行，item 216 要证明不再被 3 行卡死）。
+        // 故意不把甲拉进联盟：甲与乙丙是附庸、与丁交战，结盟会把这几对的立场改掉。
+        sim.diplomacy().foundAlliance(sim, yi, bing, "乙丙盟");
+        sim.diplomacy().foundAlliance(sim, yi, ji, "乙己盟");
+        sim.diplomacy().foundAlliance(sim, bing, ji, "丙己盟");
+        sim.diplomacy().foundAlliance(sim, ding, ji, "丁己盟");
+
+        // 甲身上 4 段停战期（停战栏同样不再 3 行封顶）。
+        for (int other : new int[] {yi, bing, wu, ji}) {
+            sim.diplomacy().startTruce(jia, other, sim.day() + 30);
+        }
+
+        // 玩家绑定宗主「甲」：面板按「玩家 UUID → 王国」取数据。
+        sim.setPlayerPolity(jia);
+        if (player != null) {
+            sim.bindPlayerPolity(player.getUUID().toString(), jia);
+        }
+
+        SetupSession session = SetupSession.get(server);
+        session.reset(SetupSession.Mode.THREE, seed);
+        if (player != null) {
+            session.markPlaced(player.getUUID());
+        }
+        String text = "外交场景就绪（seed " + seed + "）：宗主「甲」#" + jia + "，附庸乙、丙，"
+                + "交战国丁，己的附庸戊；房主 /worldbox setup go 开跑";
+        LOGGER.info("[worldbox] setup diplo 完成：seed {}，{}", seed, text);
+        return ok(text);
+    }
+
+    /** 立附庸：正式路径是「VASSAL 信被接受」，等价状态就是 {@code vassalOf} + {@code Stance.VASSAL}。 */
+    private static void vassal(SandboxSim sim, int overlordId, int vassalId) {
+        sim.polity(vassalId).vassalOf = overlordId;
+        // 登记上缴起点，否则「距下次上缴」会一直显示 -（正式路径在 VASSAL 信被接受时登记）。
+        sim.diplomacy().beginTribute(vassalId, sim.day());
+        sim.setStance(overlordId, vassalId, com.yumo233.worldbox.sim.Stance.VASSAL);
     }
 
     // ---------------------------------------------------------------- setup go / reset / status

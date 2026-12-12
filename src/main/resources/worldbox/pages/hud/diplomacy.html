@@ -13,7 +13,7 @@
   2. 列表沿用本仓的固定行池（每边 8 行），Java 侧只 setText + 显隐，不动态建 DOM。
 -->
 <div id="diplomacy" class="wb-diplo">
-    <div class="wb-title"><translation>worldbox.diplomacy.title</translation></div>
+    <div class="wb-title" id="label-title"><translation>worldbox.diplomacy.title</translation></div>
     <div class="wb-setup-stats">
         <span id="ui-day" class="wb-setup-stat">-</span>
         <span id="ui-pending" class="wb-setup-stat">-</span>
@@ -21,9 +21,37 @@
     </div>
     <div class="wb-setup-divider"></div>
 
+    <!-- 附庸区块（item 208 / #98）：钉在**面板最上面**，紧跟状态条。
+         为什么不能排在列表后面：854×480 在 GUI 缩放 2 下只有 427×224 逻辑像素，面板竖直预算
+         只有 208px，下面那几列本身就撑满，排到后面的块会被 max-height + overflow 裁在屏幕外 ——
+         数据读得到、玩家看不见（item 216 云端判据就是这么抓到的假绿）。
+         这块是本职内容，必须开机就在视野里。 -->
+    <div class="wb-title" id="label-vassals"><translation>worldbox.diplomacy.vassals</translation></div>
+    <div class="wb-diplo-row" id="vassal-self-row">
+        <span class="wb-diplo-text" id="vassal-self">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-request"><translation>worldbox.diplomacy.vassal.request</translation></div>
+    </div>
+    <div class="wb-diplo-row" id="vassal-row-0">
+        <span class="wb-diplo-text" id="vassal-line-0">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-0"><translation>worldbox.diplomacy.vassal.free</translation></div>
+    </div>
+    <div class="wb-diplo-row" id="vassal-row-1">
+        <span class="wb-diplo-text" id="vassal-line-1">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-1"><translation>worldbox.diplomacy.vassal.free</translation></div>
+    </div>
+    <div class="wb-diplo-row" id="vassal-row-2">
+        <span class="wb-diplo-text" id="vassal-line-2">-</span>
+        <div class="wb-btn wb-btn-mini" id="vassal-free-2"><translation>worldbox.diplomacy.vassal.free</translation></div>
+    </div>
+    <div class="wb-hint"><translation>worldbox.diplomacy.vassal.hint</translation></div>
+    <div class="wb-setup-divider"></div>
+
     <div class="wb-diplo-cols">
         <div class="wb-diplo-col">
-            <div class="wb-subtitle"><translation>worldbox.diplomacy.inbox</translation></div>
+            <div class="wb-subtitle" id="label-inbox"><translation>worldbox.diplomacy.inbox</translation></div>
+            <!-- 空栏占位：这一栏没有任何内容时显示一行「暂无」，跟真实行一样高，
+                 不留一片空白让人以为界面没做完（item 216 打回）。 -->
+            <div class="wb-diplo-row wb-diplo-empty" id="inbox-empty"><span class="wb-diplo-text"><translation>worldbox.diplomacy.empty</translation></span></div>
             <div class="wb-diplo-row" id="inbox-row-0">
                 <span class="wb-diplo-text" id="inbox-line-0">-</span>
                 <div class="wb-btn wb-btn-mini" id="inbox-accept-0"><translation>worldbox.diplomacy.accept</translation></div>
@@ -74,7 +102,8 @@
             </div>
         </div>
         <div class="wb-diplo-col">
-            <div class="wb-subtitle"><translation>worldbox.diplomacy.outbox</translation></div>
+            <div class="wb-subtitle" id="label-outbox"><translation>worldbox.diplomacy.outbox</translation></div>
+            <div class="wb-diplo-row wb-diplo-empty" id="outbox-empty"><span class="wb-diplo-text"><translation>worldbox.diplomacy.empty</translation></span></div>
             <div class="wb-diplo-row" id="outbox-row-0"><span class="wb-diplo-text" id="outbox-line-0">-</span></div>
             <div class="wb-diplo-row" id="outbox-row-1"><span class="wb-diplo-text" id="outbox-line-1">-</span></div>
             <div class="wb-diplo-row" id="outbox-row-2"><span class="wb-diplo-text" id="outbox-line-2">-</span></div>
@@ -83,40 +112,33 @@
             <div class="wb-diplo-row" id="outbox-row-5"><span class="wb-diplo-text" id="outbox-line-5">-</span></div>
             <div class="wb-diplo-row" id="outbox-row-6"><span class="wb-diplo-text" id="outbox-line-6">-</span></div>
             <div class="wb-diplo-row" id="outbox-row-7"><span class="wb-diplo-text" id="outbox-line-7">-</span></div>
-            <div class="wb-subtitle"><translation>worldbox.diplomacy.alliances</translation></div>
+            <div class="wb-subtitle" id="label-alliances"><translation>worldbox.diplomacy.alliances</translation></div>
+            <div class="wb-hint" id="alliance-empty"><translation>worldbox.diplomacy.empty</translation></div>
             <div class="wb-hint" id="alliance-line-0">-</div>
             <div class="wb-hint" id="alliance-line-1">-</div>
             <div class="wb-hint" id="alliance-line-2">-</div>
-            <div class="wb-subtitle"><translation>worldbox.diplomacy.truces</translation></div>
+            <div class="wb-hint" id="alliance-line-3">-</div>
+            <div class="wb-hint" id="alliance-line-4">-</div>
+            <div class="wb-hint" id="alliance-line-5">-</div>
+            <div class="wb-hint" id="alliance-line-6">-</div>
+            <div class="wb-hint" id="alliance-line-7">-</div>
+            <div class="wb-subtitle" id="label-truces"><translation>worldbox.diplomacy.truces</translation></div>
+            <div class="wb-hint" id="truce-empty"><translation>worldbox.diplomacy.empty</translation></div>
             <div class="wb-hint" id="truce-line-0">-</div>
             <div class="wb-hint" id="truce-line-1">-</div>
             <div class="wb-hint" id="truce-line-2">-</div>
+            <div class="wb-hint" id="truce-line-3">-</div>
+            <div class="wb-hint" id="truce-line-4">-</div>
+            <div class="wb-hint" id="truce-line-5">-</div>
+            <div class="wb-hint" id="truce-line-6">-</div>
+            <div class="wb-hint" id="truce-line-7">-</div>
         </div>
     </div>
 
     <div class="wb-setup-divider"></div>
-    <div class="wb-title"><translation>worldbox.diplomacy.vassals</translation></div>
-    <div class="wb-diplo-row" id="vassal-self-row">
-        <span class="wb-diplo-text" id="vassal-self">-</span>
-        <div class="wb-btn wb-btn-mini" id="vassal-request"><translation>worldbox.diplomacy.vassal.request</translation></div>
-    </div>
-    <div class="wb-diplo-row" id="vassal-row-0">
-        <span class="wb-diplo-text" id="vassal-line-0">-</span>
-        <div class="wb-btn wb-btn-mini" id="vassal-free-0"><translation>worldbox.diplomacy.vassal.free</translation></div>
-    </div>
-    <div class="wb-diplo-row" id="vassal-row-1">
-        <span class="wb-diplo-text" id="vassal-line-1">-</span>
-        <div class="wb-btn wb-btn-mini" id="vassal-free-1"><translation>worldbox.diplomacy.vassal.free</translation></div>
-    </div>
-    <div class="wb-diplo-row" id="vassal-row-2">
-        <span class="wb-diplo-text" id="vassal-line-2">-</span>
-        <div class="wb-btn wb-btn-mini" id="vassal-free-2"><translation>worldbox.diplomacy.vassal.free</translation></div>
-    </div>
-    <div class="wb-hint"><translation>worldbox.diplomacy.vassal.hint</translation></div>
-
-    <div class="wb-setup-divider"></div>
-    <div class="wb-title"><translation>worldbox.diplomacy.targets</translation></div>
+    <div class="wb-title" id="label-targets"><translation>worldbox.diplomacy.targets</translation></div>
     <div class="wb-diplo-targets">
+        <div class="wb-hint" id="targets-empty"><translation>worldbox.diplomacy.empty</translation></div>
         <div class="wb-hint" id="target-line-0">-</div>
         <div class="wb-hint" id="target-line-1">-</div>
         <div class="wb-hint" id="target-line-2">-</div>
@@ -128,17 +150,17 @@
     </div>
 
     <div class="wb-setup-divider"></div>
-    <div class="wb-title"><translation>worldbox.diplomacy.compose</translation></div>
+    <div class="wb-title" id="label-compose"><translation>worldbox.diplomacy.compose</translation></div>
     <div class="wb-row">
-        <span class="wb-key"><translation>worldbox.diplomacy.target</translation></span>
+        <span class="wb-key" id="label-target"><translation>worldbox.diplomacy.target</translation></span>
         <input class="wb-input" id="input-target" type="text" value="">
-        <span class="wb-key"><translation>worldbox.diplomacy.kind</translation></span>
+        <span class="wb-key" id="label-kind"><translation>worldbox.diplomacy.kind</translation></span>
         <span class="wb-val" id="ui-type">-</span>
         <div class="wb-btn wb-btn-mini" id="type-prev"><translation>worldbox.diplomacy.change_kind</translation></div>
     </div>
     <div class="wb-hint"><translation>worldbox.diplomacy.target_hint</translation></div>
     <div class="wb-row">
-        <span class="wb-key"><translation>worldbox.diplomacy.note</translation></span>
+        <span class="wb-key" id="label-note"><translation>worldbox.diplomacy.note</translation></span>
         <input class="wb-input" id="input-note" type="text" value="">
     </div>
     <div class="wb-setup-actions">

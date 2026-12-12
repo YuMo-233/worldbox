@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import com.yumo233.yumoai.ui.TextWrap;
 import com.yumo233.worldbox.client.setup.PlacementHudLayout;
 
 /**
@@ -72,5 +73,25 @@ public final class EngineHintLayout {
                 && hint.right() <= panel.right() + 0.5
                 && hint.y() >= panel.y() - 0.5
                 && hint.bottom() <= panel.bottom() + 0.5;
+    }
+
+    /**
+     * 提示文字在面板内容宽下会折成哪几行 —— 转调 yumoai 的通用工具 {@link TextWrap#wrap}，
+     * 与放置确认框、外交面板用<b>同一份</b>换行实现，不再各写一套。
+     * @param guiWidth 视口逻辑宽（GUI 像素）
+     * @param measure  量一段文字的宽度（生产里传 {@code minecraft.font::width}）
+     */
+    public static java.util.List<String> hintLines(String text, int guiWidth,
+                                                   java.util.function.ToIntFunction<String> measure) {
+        return TextWrap.wrap(text, hintWidth(guiWidth), measure::applyAsInt);
+    }
+
+    /**
+     * 提示文字在面板内容宽下会不会折行（= 一行装不下）。单行盒里为真即「会被截断」，
+     * 转调 {@link TextWrap#fits} 的取反。
+     */
+    public static boolean hintNeedsWrap(String text, int guiWidth,
+                                        java.util.function.ToIntFunction<String> measure) {
+        return !TextWrap.fits(text, hintWidth(guiWidth), measure::applyAsInt);
     }
 }

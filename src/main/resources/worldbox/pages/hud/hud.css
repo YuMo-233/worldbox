@@ -150,6 +150,22 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
+/* 外交面板里的提示/联盟行必须在框内折行，不能靠省略号把字吃掉。
+   基类 .wb-hint 是 nowrap + ellipsis（hud.css:144），一行装不下就截断 —— 联盟行成员一多
+   就变成「名称 Lv3 成员…」，提示语也会顶出面板右缘。
+   折行由 Java 侧用通用工具 TextWrap 预先算好，各行用 \n 连起来下发；这里必须用 pre-wrap：
+   normal / nowrap 会走 collapseToSingleLine 把 \n 吃掉（见 style/Text.java normalizeWhiteSpaceContent），
+   而 pre-wrap 只把 CRLF 归一成 LF、空格与换行原样保留，AUI 才会按 \n 画出多行。
+   宽度由 flex 列容器（.wb-diplo / .wb-diplo-col）的 stretch 给出。 */
+.wb-diplo .wb-hint {
+    white-space: pre-wrap;
+    word-break: normal;
+    overflow: hidden;
+    text-overflow: clip;
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
 .wb-row {
     display: flex;
     flex-direction: row;
@@ -834,6 +850,14 @@ body.form-hidden #selpanel {
     align-items: center;
     gap: 3px;
     flex: 0 0 auto;
+}
+
+/* 空栏占位「暂无」（item 216 打回）：空栏不许留一片空白。
+   - 文字类栏（联盟/停战/目标）跟该栏真实行同一个 .wb-hint，行高天然一致，不加规则；
+   - 收件箱/发件箱的真实行里有 14px 高的迷你按钮，占位行只有文字会塌到 11px，
+     所以给占位行钉 14px，看上去跟有内容时一样高。 */
+.wb-diplo-row.wb-diplo-empty {
+    height: 14px;
 }
 
 /* 行文字跟着栏宽走（同 .wb-val 的成熟写法）；窄栏时先省略，不撑破面板 */
