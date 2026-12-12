@@ -132,6 +132,21 @@ GET /api/screen/ui   → 断言：预期文本出现 / 旧屏唯一锚点消失
 | 单个界面流程（标题→存档→世界、背包、聊天） | aiscaffold 无人调试（§3） |
 | 视觉/手感/氛围 | 人工判断，**不许假装验过** |
 
+### 6.1 GameTest 探针别走出结构所在的区块
+
+GameTest **只给结构所在的那一个区块挂 tick 票**。实体一旦往 +X 走出该区块：
+
+- 位移、朝向、`walkAnimation`、`deathTime` **同时冻住**，而 `isRemoved()` 仍为 `false`，表现像「走两步就定住」。
+- 识别特征：`moved` 停在 0.3（`MAX_STEP_PER_TICK`）的整数倍、`yaw` 停在 12°（`MAX_TURN_PER_TICK`）的整数倍、
+  `walkAnimation.speed()` 在两个不同 tick 读到同一个值、死亡用例 40 tick 后仍 `removed = false`。
+- 它是**脚手架几何问题，不是行为代码的 bug**，别去改产品逻辑。
+
+写法：`spawn()` 里用 `Math.floorMod(base.getX(), 16)` 算区块内余量，余量够（`localX + 最大走位 <= 15`）就留在结构原位，
+不够才把起点挪到 `区块起点 + 1`。结构原点之间只隔 6 格，所以同一批用例里有的要挪、有的不挪，别写死一个偏移。
+
+判据：同一份代码下「跨了就红、没跨就绿」——把每次红绿的 `spawn x` 对 16 的倍数一列就能对上。
+读数与记录见 `docs/reports/item204-combined-merge.md` §4.2。
+
 ---
 
 ## 7. 环境基线
