@@ -39,15 +39,24 @@ public final class SimStateRecord {
      *   <li>v6：附庸上缴扣减 —— 城块在 {@code policy} 之后多一个 {@code tributeDelta}
      *       （附庸交出去的兵，负数；宗主都城收到的，正数）。<b>v2 ~ v5 老档仍然能读</b>，
      *       一律补 0，也就是「还没缴过」。</li>
+     *   <li>v7：野兽层 —— 末尾追加「野兽块」与「袭城块」（ADR 0024）。
+     *       <b>v2~v6 老档仍然能读</b>，野兽表与袭城表留空（世界里就是还没有野兽）。</li>
      * </ul>
+     *
+     * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
+     * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
+     * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 6;
+    public static final int DATA_VERSION = 7;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
 
     /** 从这一版起，末尾带殖民落点块。v2~v4 老档没有这一段（落点为空）。 */
     public static final int COLONY_VERSION = 5;
+
+    /** 从这一版起，末尾带野兽块与袭城块。v2~v5 老档没有这一段。 */
+    public static final int CREATURE_VERSION = 7;
 
     /** 从这一版起，城块带上城策词。v2 老档没有这一段。 */
     public static final int CITY_POLICY_VERSION = 3;
@@ -71,6 +80,12 @@ public final class SimStateRecord {
     public static final int MAX_RESIDENTS = 200_000;
     /** 居民名长度上限（字节，UTF-8）。中文名最多三字 = 9 字节，64 留足余量。 */
     private static final int MAX_RESIDENT_NAME_BYTES = 64;
+    /** 野兽条数上限。超了整份存档作废（和 {@code MAX_CITIES} 同一套处理）。 */
+    public static final int MAX_CREATURES = 4096;
+    /** 袭城记录条数上限。 */
+    public static final int MAX_RAIDS = 256;
+    /** 物种键长度上限（字节，UTF-8）。{@code bandit} 这类键最长 6 字节，32 留足余量。 */
+    private static final int MAX_SPECIES_KEY_BYTES = 32;
 
     // 字段全部 public 且非 final + 有无参构造：Gson 能直接灌（工单 §二.3 要的「Gson 友好纯数据」），
     // 同时手写字节流留给 SavedData 落盘和单测往返用。
@@ -114,6 +129,22 @@ public final class SimStateRecord {
     public int colonyX;
     public int colonyZ;
     public long colonySetDay;
+
+    // ---- v7（野兽层）追加 ----
+    /**
+     * 野兽表。顺序 = 编号升序，编码逐字节确定。
+     * 强盗与羊 / 狼同在这张表里（实现上共用一张表，语义上强盗是「袭城」不是「野兽」）。
+     */
+    public List<CreatureRecord> creatures = new ArrayList<>();
+
+    /** 袭城记录。 */
+    public List<RaidRecord> raids = new ArrayList<>();
+
+    /** 下一头野兽的编号。不存下来重开一局会和旧 id 撞号。 */
+    public int nextCreatureId = 1;
+
+    /** 下一场袭城的编号。 */
+    public int nextRaidId = 1;
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -222,6 +253,25 @@ public final class SimStateRecord {
      * 不让手改档炸掉整份存档。</p>
      */
     public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
+    }
+
+    /**
+     * 一头野兽（v5）。
+     *
+     * <p>{@code x} / {@code z} 直接存 double：位置是模拟层的权威值，×100 取整会引入每步都在变的
+     * 量化误差，而一条野兽才多 8 字节，整表 128 条也就 1 KB，不值得省。</p>
+     *
+     * <p>{@code stateOrdinal} 存 {@code CreatureState} 的 ordinal，{@code speciesKey} 是物种表键；
+     * 两者越界 / 不认识时由读档侧落回默认值，不让手改档炸掉整份存档。</p>
+     */
+    public record CreatureRecord(int id, String speciesKey, double x, double z, float health,
+                                 int stateOrdinal, int targetCreatureId, int targetCityId,
+                                 long bornDay) {
+    }
+
+    /** 一场袭城（v5）。阶段与结果都存 ordinal。 */
+    public record RaidRecord(int id, int targetCityId, long startDay, int remaining,
+                             int stageOrdinal, int outcomeOrdinal) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -353,12 +403,42 @@ public final class SimStateRecord {
                 }
             }
 
-            // ---- v5：殖民落点（放最后；v4 老档写到这儿就结束了）----
+            // ---- v5：殖民落点（v4 老档写到这儿就结束了）----
             if (dataVersion >= COLONY_VERSION) {
                 out.writeInt(colonyPolityId);
                 out.writeInt(colonyX);
                 out.writeInt(colonyZ);
                 out.writeLong(colonySetDay);
+            }
+
+            // ---- v7：野兽层（野兽块 + 袭城块，放最后）----
+            if (dataVersion >= CREATURE_VERSION) {
+                List<CreatureRecord> beings = creatures == null ? List.of() : creatures;
+                writeVarInt(out, beings.size());
+                for (CreatureRecord creature : beings) {
+                    out.writeInt(creature.id());
+                    writeString(out, creature.speciesKey(), MAX_SPECIES_KEY_BYTES);
+                    out.writeDouble(creature.x());
+                    out.writeDouble(creature.z());
+                    out.writeFloat(creature.health());
+                    out.writeByte(creature.stateOrdinal());
+                    out.writeInt(creature.targetCreatureId());
+                    out.writeInt(creature.targetCityId());
+                    writeVarLong(out, creature.bornDay());
+                }
+
+                List<RaidRecord> raidList = raids == null ? List.of() : raids;
+                writeVarInt(out, raidList.size());
+                for (RaidRecord raid : raidList) {
+                    out.writeInt(raid.id());
+                    out.writeInt(raid.targetCityId());
+                    writeVarLong(out, raid.startDay());
+                    out.writeInt(raid.remaining());
+                    out.writeByte(raid.stageOrdinal());
+                    out.writeByte(raid.outcomeOrdinal());
+                }
+                out.writeInt(nextCreatureId);
+                out.writeInt(nextRaidId);
             }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
@@ -430,7 +510,10 @@ public final class SimStateRecord {
                     polities, cities, armies);
             readDiplomacy(in, state);
             readResidents(in, state);
+            // 顺序必须与 encode 一致：先 v5 的殖民落点块，再 v7 的野兽块与袭城块。
             readColony(in, state);
+            readCreatures(in, state);
+            readRaids(in, state);
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -535,6 +618,59 @@ public final class SimStateRecord {
             long bornDay = readVarLong(in);
             state.residents.add(new ResidentRecord(id, cityId, name, dutyOrdinal, bornDay));
         }
+    }
+
+    /** 读 v7 才有的野兽块。v2~v5 的流里没有这一段，留空即可。 */
+    private static void readCreatures(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < CREATURE_VERSION) {
+            state.creatures = new ArrayList<>();
+            state.raids = new ArrayList<>();
+            state.nextCreatureId = 1;
+            state.nextRaidId = 1;
+            return;
+        }
+        int count = readVarInt(in);
+        if (count < 0 || count > MAX_CREATURES) {
+            throw new IllegalArgumentException("野兽数量不合法：" + count);
+        }
+        state.creatures = new ArrayList<>(Math.min(count, 256));
+        for (int i = 0; i < count; i++) {
+            int id = in.readInt();
+            String speciesKey = readString(in, MAX_SPECIES_KEY_BYTES);
+            double x = in.readDouble();
+            double z = in.readDouble();
+            float health = in.readFloat();
+            int stateOrdinal = in.readUnsignedByte();
+            int targetCreatureId = in.readInt();
+            int targetCityId = in.readInt();
+            long bornDay = readVarLong(in);
+            state.creatures.add(new CreatureRecord(id, speciesKey, x, z, health, stateOrdinal,
+                    targetCreatureId, targetCityId, bornDay));
+        }
+    }
+
+    /** 读 v7 才有的袭城块（紧跟野兽块）。 */
+    private static void readRaids(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < CREATURE_VERSION) {
+            return;
+        }
+        int count = readVarInt(in);
+        if (count < 0 || count > MAX_RAIDS) {
+            throw new IllegalArgumentException("袭城记录数量不合法：" + count);
+        }
+        state.raids = new ArrayList<>(Math.min(count, 64));
+        for (int i = 0; i < count; i++) {
+            int id = in.readInt();
+            int targetCityId = in.readInt();
+            long startDay = readVarLong(in);
+            int remaining = in.readInt();
+            int stageOrdinal = in.readUnsignedByte();
+            int outcomeOrdinal = in.readUnsignedByte();
+            state.raids.add(new RaidRecord(id, targetCityId, startDay, remaining,
+                    stageOrdinal, outcomeOrdinal));
+        }
+        state.nextCreatureId = in.readInt();
+        state.nextRaidId = in.readInt();
     }
 
     /**

@@ -11,7 +11,6 @@ import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 
@@ -30,8 +29,14 @@ import net.minecraft.world.level.Level;
  * 重启存档也不会丢。</p>
  *
  * <p>B1 不挂任何 goal，实体召唤后只会原地站着（重力 / 碰撞还是原版的）；移动、寻路、战斗是 B2。</p>
+ *
+ * <p>「追模拟坐标 + 摆腿 + 转身」这套写法与野兽完全一样，已经上提到
+ * {@link SimAgentEntity}；本类只留居民自己的名册 / 职责 / 种族字段。
+ * 真正让居民动起来的是 {@link ResidentEntityService} 每轮把模拟坐标经
+ * {@link SimAgentEntity#setSimTarget} 下发进来（之前它只补生成、从不摆已在场的人，
+ * 于是居民生成后永远站着——那是「居民站桩」的根因）。</p>
  */
-public abstract class AbstractResident extends PathfinderMob {
+public abstract class AbstractResident extends SimAgentEntity {
 
     public static final String TAG_RESIDENT_ID = "residentId";
     public static final String TAG_CITY_ID = "cityId";

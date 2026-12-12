@@ -152,6 +152,18 @@ public final class SandboxSim implements SimView, SimControl {
     /** 下一个居民编号。1 起自增，世界生命周期内不复用（死人也不回收）。 */
     private int nextResidentId = 1;
 
+    /**
+     * 野兽表（ADR 0024）：羊 / 狼 / 袭城强盗共用一张表，由模拟层独家持有。
+     *
+     * <p>它<b>不是</b>名册的一部分：野兽不进 {@code residentsByCity}、不进
+     * {@link City#population}、不参与任何外交与战争规则。编号空间也与居民分开
+     * （{@link CreatureLedger#nextId()} 独立自增）。</p>
+     */
+    private final CreatureLedger creatures = new CreatureLedger();
+
+    /** 野兽层的 tick 序号，用来算「每 N tick 决策一次」。不落盘：读档后从 0 重数不影响结果。 */
+    private long creatureTicks = 0L;
+
     /** 新城间距（格），默认 {@link #DEFAULT_SETTLE_MIN_DISTANCE}。 */
     private int settleMinDistance = DEFAULT_SETTLE_MIN_DISTANCE;
 
@@ -662,6 +674,8 @@ public final class SandboxSim implements SimView, SimControl {
         nextPolityId = 1;
         residentsByCity.clear();
         nextResidentId = 1;
+        creatures.clear();
+        creatureTicks = 0L;
         day = 0L;
         speed = 0;
         advanceUnits = 0;
@@ -745,6 +759,7 @@ public final class SandboxSim implements SimView, SimControl {
         restoreDiplomacy(state);
         restoreResidents(state);
         restoreColonyTarget(state);
+        restoreCreatures(state);
         recomputePolityTroops();
         this.lastAdvanceMillis = System.currentTimeMillis();
     }
@@ -855,7 +870,9 @@ public final class SandboxSim implements SimView, SimControl {
                 nextCityId, nextArmyId, nextPolityId, polityRecords, cityRecords, armyRecords);
         exportDiplomacy(state);
         state.residents = residentRecords;
+        // 顺序与 SimStateRecord#encode 一致：先 v5 的殖民落点，再 v7 的野兽表与袭城表。
         exportColonyTarget(state);
+        exportCreatures(state);
         return state;
     }
 
@@ -866,6 +883,59 @@ public final class SandboxSim implements SimView, SimControl {
         state.colonyX = target == null ? 0 : target.x();
         state.colonyZ = target == null ? 0 : target.z();
         state.colonySetDay = target == null ? 0L : target.setDay();
+    }
+
+    /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */
+    private void exportCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
+        List<com.yumo233.worldbox.net.SimStateRecord.CreatureRecord> creaturesRecords =
+                new ArrayList<>(creatures.count());
+        for (Creature creature : creatures.all()) {
+            creaturesRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CreatureRecord(
+                    creature.id, creature.species.key(), creature.x, creature.z, creature.health,
+                    creature.state.ordinal(), creature.targetCreatureId, creature.targetCityId,
+                    creature.bornDay));
+        }
+        state.creatures = creaturesRecords;
+
+        List<com.yumo233.worldbox.net.SimStateRecord.RaidRecord> raidRecords =
+                new ArrayList<>(creatures.raids().size());
+        for (CreatureRaid raid : creatures.raids()) {
+            raidRecords.add(new com.yumo233.worldbox.net.SimStateRecord.RaidRecord(
+                    raid.id, raid.targetCityId, raid.startDay, raid.remaining,
+                    raid.stage.ordinal(), raid.outcome.ordinal()));
+        }
+        state.raids = raidRecords;
+        state.nextCreatureId = creatures.nextId();
+        state.nextRaidId = creatures.nextRaidId();
+    }
+
+    /**
+     * 灌野兽表与袭城表（v7）。v5 及更早的存档没有这两块，读进来就是「世界里还没有野兽」，
+     * 不抛异常 —— 老档照常能玩。
+     */
+    private void restoreCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
+        if (state.dataVersion < com.yumo233.worldbox.net.SimStateRecord.CREATURE_VERSION) {
+            return;
+        }
+        if (state.creatures != null) {
+            for (com.yumo233.worldbox.net.SimStateRecord.CreatureRecord record : state.creatures) {
+                creatures.restoreCreature(record.id(),
+                        CreatureSpecies.byKey(record.speciesKey()),
+                        record.x(), record.z(), record.health(),
+                        CreatureState.fromOrdinal(record.stateOrdinal()),
+                        record.targetCreatureId(), record.targetCityId(), record.bornDay());
+            }
+        }
+        if (state.raids != null) {
+            for (com.yumo233.worldbox.net.SimStateRecord.RaidRecord record : state.raids) {
+                creatures.restoreRaid(record.id(), record.targetCityId(), record.startDay(),
+                        record.remaining(),
+                        CreatureRaid.RaidStage.fromOrdinal(record.stageOrdinal()),
+                        CreatureRaid.RaidOutcome.fromOrdinal(record.outcomeOrdinal()));
+            }
+        }
+        creatures.ensureNextId(state.nextCreatureId);
+        creatures.ensureNextRaidId(state.nextRaidId);
     }
 
     /** 把 {@link #diplomacy} 的账本摊平进存档。 */
@@ -1263,6 +1333,192 @@ public final class SandboxSim implements SimView, SimControl {
         return roster == null ? 0 : roster.size();
     }
 
+    // ---------------------------------------------------------------- 野兽层（ADR 0024）
+
+    /** 野兽表（羊 / 狼 / 袭城强盗）。生成、决策、袭城都从这一张表走。 */
+    public CreatureLedger creatures() {
+        return creatures;
+    }
+
+    /**
+     * 野兽咬死一个居民（ADR 0024 第 3 节：落名册，同步人口）。
+     *
+     * <p>走名册的唯一入口 {@link #removeResidents}，**不许**任何代码绕过它直接改
+     * {@code city.population}。咬到士兵时一并扣该城驻军，让「兵死了但兵还在」不发生。</p>
+     *
+     * @param damage 这次命中的伤害；够不上 {@link SimRules#RESIDENT_HIT_POINTS} 就不算咬死
+     * @return 被咬死的那个居民；咬不死（伤害不够 / 城里只剩最后一个人）返回 {@code null}
+     */
+    public Resident biteResident(int cityId, float damage) {
+        if (damage < SimRules.RESIDENT_HIT_POINTS) {
+            return null;
+        }
+        List<Resident> roster = residentsByCity.get(cityId);
+        if (roster == null || roster.size() <= 1) {
+            return null; // 名册底线：城再空也留一个人
+        }
+        Resident victim = roster.get(roster.size() - 1);
+        removeResidents(cityId, 1, "被野兽咬死");
+        City city = cities.get(cityId);
+        if (city != null && victim.duty == ResidentDuty.SOLDIER) {
+            city.troops = Math.max(0, city.troops - 1);
+        }
+        return victim;
+    }
+
+    /**
+     * 驻军打死一个士兵（野兽 / 强盗的击杀是要付代价的：ADR 0024 第 3 节）。
+     *
+     * <p>同样走名册入口（{@link #removeResident}，它内部调 {@code syncPopulation}），
+     * 再按被杀者的军人身份扣该城驻军。</p>
+     *
+     * @return 被杀的士兵；城没兵或名册里没有士兵时返回 {@code null}
+     */
+    public Resident killSoldier(int cityId) {
+        City city = cities.get(cityId);
+        if (city == null || city.troops <= 0) {
+            return null;
+        }
+        List<Resident> roster = residentsByCity.get(cityId);
+        if (roster == null) {
+            return null;
+        }
+        for (Resident resident : roster) {
+            if (resident.duty != ResidentDuty.SOLDIER) {
+                continue;
+            }
+            Resident victim = removeResident(resident.id);
+            if (victim != null) {
+                city.troops = Math.max(0, city.troops - 1);
+                return victim;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 离 {@code (x, z)} 最近、且在 {@code radius} 格内的居民（含他的固定撒点坐标）。
+     *
+     * <p>位置照 {@link ResidentPlacement} 的口径从城中心撒出来，跟
+     * {@link #activeResidentSpots} 是同一套数，所以「野兽看到的」和「发给客户端的」是同一处。</p>
+     */
+    public ResidentSpot nearestResident(double x, double z, double radius) {
+        double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
+        // 先用城中心筛一遍：居民离城中心最多 ResidentPlacement.MAX_OFFSET，够不着整座城就不用逐个算。
+        double reach = Math.max(0.0d, radius) + ResidentPlacement.MAX_OFFSET;
+        double reachSq = reach * reach;
+        ResidentSpot best = null;
+        double bestSq = Double.MAX_VALUE;
+        for (City city : cities.values()) {
+            double cityDx = city.x - x;
+            double cityDz = city.z - z;
+            if (cityDx * cityDx + cityDz * cityDz > reachSq) {
+                continue;
+            }
+            List<Resident> roster = residentsByCity.get(city.id);
+            if (roster == null || roster.isEmpty()) {
+                continue;
+            }
+            int territory = city.territoryRadius();
+            for (Resident resident : roster) {
+                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
+                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
+                double dx = rx - x;
+                double dz = rz - z;
+                double distSq = dx * dx + dz * dz;
+                if (distSq > radiusSq) {
+                    continue;
+                }
+                if (distSq < bestSq) {
+                    bestSq = distSq;
+                    best = new ResidentSpot(resident, rx, rz);
+                }
+            }
+        }
+        return best;
+    }
+
+    /** 离 {@code (x, z)} 最近、且在 {@code radius} 格内的城；没有返回 {@code null}。 */
+    public City nearestCity(double x, double z, double radius) {
+        double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
+        City best = null;
+        double bestSq = Double.MAX_VALUE;
+        for (City city : cities.values()) {
+            double dx = city.x - x;
+            double dz = city.z - z;
+            double distSq = dx * dx + dz * dz;
+            if (distSq <= radiusSq && distSq < bestSq) {
+                bestSq = distSq;
+                best = city;
+            }
+        }
+        return best;
+    }
+
+    /** 补种：一天、一个物种一条，别每头一条刷屏。 */
+    public void emitCreatureSpawned(CreatureSpecies species, int count) {
+        emit(SimEventKind.CREATURE_SPAWNED, 0, 0, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_CREATURE_SPAWNED, species.key(), count);
+    }
+
+    /** 野兽死亡（被士兵 / 被同类吃掉）。坐标用世界格（浮点），写进事件时取整。 */
+    public void emitCreatureKilled(Creature creature, String cause, double x, double z) {
+        emit(SimEventKind.CREATURE_KILLED, 0, 0, floor(x), floor(z),
+                SimEvent.KEY_CREATURE_KILLED, creature.species.key(), cause);
+    }
+
+    /** 世界格坐标取整成事件里的格坐标。 */
+    private static int floor(double value) {
+        return (int) Math.floor(value);
+    }
+
+    /** 野兽咬死了居民：带城与被咬者名字。 */
+    public void emitCreatureKilledResident(Creature creature, Resident victim) {
+        emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0,
+                cityX(victim.cityId), cityZ(victim.cityId),
+                SimEvent.KEY_CREATURE_KILLED_RESIDENT, creature.species.key(), victim.name,
+                cityName(victim.cityId));
+    }
+
+    /** 强盗袭城开始。 */
+    public void emitRaidStarted(CreatureRaid raid, City city) {
+        emit(SimEventKind.RAID_STARTED, 0, 0, city.x, city.z,
+                SimEvent.KEY_RAID_STARTED, city.name, raid.remaining);
+    }
+
+    /** 强盗袭城结束（结果：击退 / 被抢）。城已不在时坐标记成不适用。 */
+    public void emitRaidEnded(CreatureRaid raid, City city) {
+        emit(SimEventKind.RAID_ENDED, 0, 0,
+                city == null ? SimEvent.NO_POS : city.x,
+                city == null ? SimEvent.NO_POS : city.z,
+                SimEvent.KEY_RAID_ENDED, city == null ? "空城" : city.name, raid.outcome.name());
+    }
+
+    /** 强盗在袭城里打死居民：仍走「野兽咬死居民」这一条记账。 */
+    public void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) {
+        emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0, city.x, city.z,
+                SimEvent.KEY_CREATURE_KILLED_RESIDENT, CreatureSpecies.BANDIT.key(), victim.name,
+                city.name);
+    }
+
+    /** 城坐标（城不在了给 0，事件里至少不会是坏数）。 */
+    private int cityX(int cityId) {
+        City city = cities.get(cityId);
+        return city == null ? 0 : city.x;
+    }
+
+    /** 城坐标（城不在了给 0）。 */
+    private int cityZ(int cityId) {
+        City city = cities.get(cityId);
+        return city == null ? 0 : city.z;
+    }
+
+    /** 城名（城不在了给空串，文案里就是「空城」）。 */
+    private String cityName(int cityId) {
+        City city = cities.get(cityId);
+        return city == null ? "空城" : city.name;
+    }
+
     /** 从开局到现在一共打过多少场仗（含已从 {@link #drainBattles()} 取走的）。 */
     public int battleTotal() {
         return battleTotal;
@@ -1571,6 +1827,11 @@ public final class SandboxSim implements SimView, SimControl {
                 city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
             }
         }
+
+        // ⑨ 野兽层（ADR 0024）：插在最后。① 的名字对账、② 的驻军重算、⑧ 的粮库收口都跑完了，
+        // 野兽的伤亡才改名册，同一天里两处不会互相覆盖。顺序固定是为了确定性，不许往前挪。
+        creatureTicks++;
+        creatures.tick(this, creatureTicks);
     }
 
     // ---------------------------------------------------------------- ① 城市日常

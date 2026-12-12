@@ -183,6 +183,27 @@ public final class SimHost {
         sim.setSpeed(0);
         // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
         sim.diplomacy().setWarPrepDays(prepDays(level));
+        // 野兽层（ADR 0024）：表上限 / 决策间隔 / 补种节奏 / 袭城节奏都来自配置，sim 层自己读不到。
+        //
+        // GameTest 里把「自动补种」与「自动袭城」关掉（表上限与决策间隔照配置）。
+        // 理由不是「怕测不过」，而是**别的用例断言的是精确读数**：例如外交那条
+        // diplo_vassal_tribute_persists 把人口设成 1200、断言缴纳日驻军正好 108，
+        // 而城边一头狼咬死一个兵就会变成 107 —— 那是野兽层在正常工作，但会把别人的判据打偏。
+        // 这与本类既有的 dropGameTestLeftovers（GameTest 服务器丢掉盘上旧存档）是同一条隔离思路：
+        // 测试环境不该带着「世界自己会发生的随机事件」去量别的功能。
+        // 野兽层自己的用例不受影响：它们要么用本地 SandboxSim、要么自己往表里放野兽。
+        boolean gameTest = level != null
+                && level.getServer() instanceof net.minecraft.gametest.framework.GameTestServer;
+        sim.creatures().configure(
+                Config.SIM_CREATURE_ROSTER_CAP.getAsInt(),
+                Config.SIM_CREATURE_AI_PERIOD_TICKS.getAsInt(),
+                gameTest ? 0 : Config.SIM_CREATURE_RESPAWN_PER_DAY.getAsInt(),
+                !gameTest && Config.SIM_BANDIT_RAID_ENABLED.get(),
+                Config.SIM_BANDIT_RAID_MIN_DAY.getAsInt(),
+                Config.SIM_BANDIT_RAID_INTERVAL_DAYS.getAsInt());
+        if (gameTest) {
+            LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
+        }
         return sim;
     }
 
