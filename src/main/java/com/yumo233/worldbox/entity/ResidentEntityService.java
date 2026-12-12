@@ -152,6 +152,18 @@ public final class ResidentEntityService {
         for (ServerPlayer player : level.players()) {
             centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
         }
+        syncPresentFrom(level, sim, centers, radius);
+    }
+
+    /**
+     * 扫一轮：把活跃集里算出来的放置点下发给在场真身。
+     *
+     * <p>圆心由调用方给（{@code syncPresent} 用真实玩家位置，用例给固定点），其余同一段逻辑。
+     * 下发走 {@link AbstractResident#setFallbackTargetIfIdle}：行为层握着目标时让路，
+     * 模拟层只在它闲着时兜底。</p>
+     */
+    public static void syncPresentFrom(ServerLevel level, SandboxSim sim,
+                                      List<SandboxSim.Spot> centers, double radius) {
         List<AbstractResident> present = residentsIn(level);
         if (present.isEmpty()) {
             return;
@@ -166,7 +178,7 @@ public final class ResidentEntityService {
         for (AbstractResident resident : present) {
             SandboxSim.ResidentSpot spot = byId.get(resident.getResidentId());
             if (spot != null) {
-                resident.setSimTarget(spot.x(), spot.z());
+                resident.setFallbackTargetIfIdle(spot.x(), spot.z());
             }
         }
     }

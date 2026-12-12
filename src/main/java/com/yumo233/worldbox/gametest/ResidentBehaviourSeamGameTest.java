@@ -55,17 +55,25 @@ public class ResidentBehaviourSeamGameTest {
             double startZ = resident.getZ();
             resident.setYRot(0.0f);
 
-            // 空路径 = 两点直线（IDLE 微动走的就是这条），3 格远，20 tick ≈ 1.2 格。
+            // 空路径 = 两点直线（IDLE 微动走的就是这条），3 格远；0.3 格/tick，10 tick 内走完。
             resident.setSimDestination(startX + 3.0d, startZ, List.of(), 1.0d);
+
+            // 步速要在还在路上时读数：等走到位再读，读到的是走路动画衰减的尾巴。
+            float[] speedWhileWalking = { 0.0f };
+            helper.runAfterDelay(4, () -> speedWhileWalking[0] = resident.walkAnimation.speed());
 
             helper.runAfterDelay(20, () -> {
                 double moved = Math.sqrt(resident.distanceToSqr(startX, startY, startZ));
                 logLine("a3b1 moved", String.format(Locale.ROOT, "%.3f", moved));
                 check(moved > 0.5d, "位置没推进：20 tick 只走了 " + moved + " 格");
 
-                float speed = resident.walkAnimation.speed();
-                logLine("a3b1 walk speed", String.format(Locale.ROOT, "%.3f", speed));
-                check(speed > 0.0f, "走路动画没被喂（腿不摆）：speed=" + speed);
+                float speedWalking = speedWhileWalking[0];
+                logLine("a3b1 walk speed", String.format(Locale.ROOT, "%.3f", speedWalking));
+                check(speedWalking > 0.0f, "走路动画没被喂（腿不摆）：speed=" + speedWalking);
+
+                // 只作诊断：此刻已经站住了，读到的是衰减尾巴，不当判据。
+                logLine("a3b1 walk speed tail",
+                        String.format(Locale.ROOT, "%.3f", resident.walkAnimation.speed()));
 
                 double yaw = resident.getYRot();
                 logLine("a3b1 yaw", String.format(Locale.ROOT, "%.2f", yaw));

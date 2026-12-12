@@ -254,6 +254,8 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
         }
     }
 
+    /** 行为层是否正握着位移目标：{@code setSimDestination} 置位、{@code clearSimDestination} 清零。 */
+    private boolean behaviourDriving;
     // ---- 目标 setter（ADR 0025）：位置 / 朝向 / 走路动画由 SimAgentEntity 唯一负责 ----
     //
     // 本类只留一层转接：行为层经 SimAgentTarget 说「去哪、朝哪」，具体怎么推进由基类
@@ -264,6 +266,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     public void setSimDestination(double x, double z,
                                   java.util.List<SimPathGrid.Point> path, double speed) {
         // 基类只吃单个目标点，自己按位移连续逼近；路径点序列（网格 A*）留在模拟层。
+        this.behaviourDriving = true;
         this.setSimTarget(x, z);
     }
 
@@ -281,7 +284,26 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
     @Override
     public void clearSimDestination() {
         // 基类用 NaN 表示「没有目标」（hasSimTarget 判的就是这个）。
+        this.behaviourDriving = false;
         this.setSimTarget(Double.NaN, Double.NaN);
+    }
+
+    /**
+     * 模拟层兜底：行为层没握位移目标时，才把放置点写进去。
+     *
+     * <p>行为层每几个 tick 给一次目的地，模拟层每 {@code SCAN_INTERVAL_TICKS} 用确定性放置点
+     * （{@code ResidentPlacement.x/.z}，同一个城同一个人永远是同一个点）往回拽；两边写同一个
+     * sim 目标字段，谁后写谁赢。让模拟层无条件写，真机上就是每 20 tick 把人拽回原地，走路永远
+     * 走不到三步。</p>
+     *
+     * <p>归行为层，模拟层只在它闲着（没给点、没给路径）时兜底：城搬了、人掉队了、行为层这轮
+     * 没决策，还得靠放置点把人收回城里。</p>
+     */
+    public void setFallbackTargetIfIdle(double x, double z) {
+        if (this.behaviourDriving) {
+            return;
+        }
+        this.setSimTarget(x, z);
     }
 
     /**
