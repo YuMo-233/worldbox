@@ -48,7 +48,11 @@ note() { echo "$*" | tee -a "$READOUT"; }
 LOGF="${VB_RUN_LOG:-build/visual-client.log}"
 LOG_MARK=0
 # 实体读数那一行（喂给 log_nums 抠数字）。
-ENT_DATA=': entity\.worldbox\.[a-z_]+ has the following entity data'
+# 注意：`data get entity @e[type=...]` 的回覆用的是实体「显示名」，不是类型 id ——
+# 羊/狼没自定义名，回的是 `entity.worldbox.sheep_creature`；居民有名（如 `于强佳`），
+# 回的是那个名字。所以正则只能认尾巴 `has the following entity data: [`，
+# 认类型 id 会把居民读数全漏掉（云端实测：humans 两张图因此没拍）。
+ENT_DATA='has the following entity data: \['
 CAM_DATA=': [A-Za-z0-9_]+ has the following entity data'
 log_mark() { LOG_MARK=$(wc -c <"$LOGF" 2>/dev/null || echo 0); }
 log_since() { # [起点字节] → 该字节之后的日志（本机 GBK / 云端 UTF-8 都吃）
@@ -60,8 +64,10 @@ log_since() { # [起点字节] → 该字节之后的日志（本机 GBK / 云�
         printf '%s' "$chunk" | iconv -f GBK -t UTF-8 -c 2>/dev/null
     fi
 }
-wait_log() { # <ERE> [轮数] → 最后一条匹配行；默认最多等 10 秒
-    local pat="$1" iters="${2:-20}" i out
+wait_log() { # <ERE> [轮数] → 最后一条匹配行；默认最多等 30 秒
+# 云端软件渲染会“Can't keep up! 9 秒堆 187 tick”，服务线程一封指令回显就要十几秒，
+# 10 秒窗口实测漏读（实体坐标拿空→整张图不拍）。所以默认放到 30 秒。
+    local pat="$1" iters="${2:-60}" i out
     for ((i = 0; i < iters; i++)); do
         out=$(log_since | grep -aE -- "$pat" | tail -1) || true
         if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
@@ -113,7 +119,19 @@ actual_cam() {
 # 日志里出现 `[worldbox] sim creatures: ` 就是「条件成立」。
 # 输出 1=空气 / 0=不是空气 / 空=读不到（读不到一律按不通过算）。
 air_at() { # <x> <y> <z>
-    local x="$1" y="$2" z="$3"
+    # `/execute if block` 只吃整数方块坐标，拿 "676.00" 会报
+    #   Invalid integer '676.00'  → 指令根本不执行 → 两路都拿空 → 误判“不是空气”。
+    # 所以先四舍五入到整数方块（相机处取它所在的那一块）。
+    local x y z
+    # 取真 floor（方块坐标语义：-3.7 那格是 -4，不是 -3）。
+    read -r x y z <<<"$(awk -v a="$1" -v b="$2" -v c="$3" 'BEGIN{
+        n = 3; v[1] = a; v[2] = b; v[3] = c
+        for (i = 1; i <= n; i++) {
+            iv = int(v[i])
+            if (v[i] < 0 && v[i] != iv) iv = iv - 1
+            printf("%d%s", iv, (i < n ? " " : "\n"))
+        }
+    }')"
     log_mark
     srv "/execute in worldbox:sandbox if block $x $y $z minecraft:air run worldbox sim creatures" >/dev/null 2>&1
     if wait_log '\[worldbox\] sim creatures: ' 20 >/dev/null; then printf 1; return 0; fi
@@ -181,17 +199,24 @@ print("%s %.2f %.2f %.1f" % ("yes" if ok else "no", su, sv, L))
 
 # 一处分镜：算机位 → tp → 断言相机处是空气（没钻地皮）→ 用相机实际值算视锥与中央区 → 拍。
 # 所有读数进 bodies-readout.txt，判据只认这些行；相机不合格就不拍，也不许报绿。
-take_shot() { # <名字> <tx> <ty> <tz> <dx> <dz> <back> <up>
+# 一处分镜：算机位 → tp → 断言相机处是空气（没钻地皮）→ 用相机实际值算视锥与中央区 → 拍。
+# 瞄准点取「身体中心」（脚底 + aim_up），不是脚底：瞄脚底的话「主体在中央」只是瞄准点自己证自己，
+# 而身体会整体跑到画面上半部。瞄身体中心后，脚底到头顶落在 v 的 -0.2~+0.2，真的占住中间。
+# 但视锥 / 中央区读数仍用命令查回来的「脚底坐标」算 —— 判据对的是真身实际位置，不是我推导的瞄准点。
+# 所有读数进 bodies-readout.txt，判据只认这些行；相机不合格就不拍，也不许报绿。
+take_shot() { # <名字> <tx> <ty> <tz> <dx> <dz> <back> <up> [aim_up]
     local name="$1" tx="$2" ty="$3" tz="$4" dx="$5" dz="$6" back="$7" up="$8"
-    local cam cx cy cz cy2 ang yaw pitch a1 a2 camv
+    local aim_up="${9:-0.9}"
+    local cam cx cy cz cy2 ang yaw pitch a1 a2 camv ay
     cam=$(cam_behind "$tx" "$ty" "$tz" "$dx" "$dz" "$back" "$up")
     set -- $cam
     cx=$1; cy=$2; cz=$3
     cy2=$("$PY" -c "print('%.2f'%($cy+2.0))")
-    ang=$(angles "$cx" "$cy" "$cz" "$tx" "$ty" "$tz")
+    ay=$("$PY" -c "print('%.2f'%($ty+$aim_up))")
+    ang=$(angles "$cx" "$cy" "$cz" "$tx" "$ay" "$tz")
     set -- $ang
     yaw=$1; pitch=$2
-    note "${name}_aim cam=$cx,$cy,$cz yaw=$yaw pitch=$pitch target=$tx,$ty,$tz back=$back up=$up"
+    note "${name}_aim cam=$cx,$cy,$cz yaw=$yaw pitch=$pitch target=$tx,$ty,$tz aim_y=$ay back=$back up=$up"
     tp "$cx" "$cy" "$cz" "$yaw" "$pitch"
     sleep 6
     # 「该坐标附近的 ground height 必须低于相机 y」：相机处与再往上 2 格都得是空气，
@@ -220,6 +245,18 @@ s=sys.stdin.read()
 n=re.findall(r"-?[0-9]+(?:\.[0-9]+)?", s)
 print(" ".join(n[:3]) if len(n)>=3 else "")
 '
+}
+
+# 某类真身的实际坐标：最近一只的 Pos。查不到就重试一次（云端服务线程常堆 9~20 秒）。
+# 只认命令查回来的实际值；重试两次还拿不到就空着 —— 上层看到空就不拍这张图，不拿落点估算冒充。
+ent_pos() { # <实体 id> [nearest|furthest] → "x y z"
+    local id="$1" sort="${2:-nearest}" cmd out
+    # distance=..64 是必需的：不加限制时 `sort=furthest` 会跑到另外两座城（几百格外），
+    # 机位再往外退就看不见任何东西了。先圈进活跃半径，再按半径内的远近排。
+    cmd="execute as @a[limit=1] at @s run data get entity @e[type=worldbox:$id,distance=..64,limit=1,sort=$sort] Pos"
+    out=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" "$cmd")")")
+    [ -n "$out" ] || out=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" "$cmd")")")
+    printf '%s' "$out"
 }
 
 # 由相机坐标 + 目标坐标算 MC 的 yaw / pitch。
@@ -313,7 +350,7 @@ srv '/execute in worldbox:sandbox run time set 6000'
 sleep 4
 
 # 真身坐标只认「命令查回来的实际值」。查不到就没有这张图 —— 不拿落点估算冒充。
-BPOS=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")")
+BPOS=$(ent_pos sheep_creature)
 note "beast_pos ${BPOS:-（查不到）}"
 if [ -z "$BPOS" ]; then
     note "beasts_wide_frustum no 0.0 0.0"
@@ -321,9 +358,10 @@ if [ -z "$BPOS" ]; then
 else
     set -- $BPOS
     BX=$1; BY=$2; BZ=$3
-    # 相机站在羊群 +X 侧 12 格外、抬高 5.2 格：俯角 atan(5.2/12)≈23°，落在 20~30 度里。
-    # 6 只羊 + 2 只狼挤在半径 2 格内，退 12 格能把整群收进画面中间。
-    take_shot beasts-wide "$BX" "$BY" "$BZ" 1 0 12 5.2
+    # 机位：距目标 8.0 格、俯角 23°（都在 20~30 度里），且不贴地。
+    # 推导：back = 8*cos23 = 7.36，up = aim_up + 8*sin23 = 0.65 + 3.13 = 3.78。
+    # 6 只羊 + 2 只狼挤在半径 2 格内，7.36 格水平距离能把整群收进画面中间。
+    take_shot beasts-wide "$BX" "$BY" "$BZ" 1 0 7.36 3.78 0.65
     note "beasts_wide_near $(count_near sheep_creature)"
 fi
 note "beasts_wide_count $(read_log '\[worldbox\] sim creatures: ' 'execute in worldbox:sandbox run worldbox sim creatures')"
@@ -332,15 +370,16 @@ echo
 echo "== 野兽：近景 =="
 # 贴着最近一只羊看：相机站在它一旁 5 格、抬高 2 格。
 # 近景重查一次最近的羊（拍宽景那会儿它可能已经动了）。
-BPOS2=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:sheep_creature,limit=1,sort=nearest] Pos')")")
+BPOS2=$(ent_pos sheep_creature)
 note "beast_pos2 ${BPOS2:-（查不到）}"
 if [ -z "$BPOS2" ]; then
     note "beasts_close_frustum no 0.0 0.0"
     note "beasts_close_center no 0.00 0.00 0.0"
 else
     set -- $BPOS2
-    # 相机在它 +X 侧 6 格外、抬高 2.6 格（俯角 23°），羊占住画面中间一大块。
-    take_shot beasts-close "$1" "$2" "$3" 1 0 6 2.6
+    # 机位：距目标 6.0 格、俯角 23°：back = 6*cos23 = 5.52，up = 0.65 + 6*sin23 = 2.99。
+    # 3D 距目标 6.28 格，满足门禁「近景 <= 8 格」。
+    take_shot beasts-close "$1" "$2" "$3" 1 0 5.52 2.99 0.65
     note "beasts_close_near $(count_near sheep_creature)"
 fi
 
@@ -372,7 +411,9 @@ else
     tp "$CTX" 100 "$CTZ" 0 30
     sleep 12
     note "humans_wide_count $(read_log '\[worldbox\] residents count: ' 'execute in worldbox:sandbox run worldbox residents count')"
-    HPOS=$(first3 <<<"$(log_nums "$(read_log "$ENT_DATA" 'execute as @a[limit=1] at @s run data get entity @e[type=worldbox:human_resident,limit=1,sort=nearest] Pos')")")
+    # 取「离城中心最远」的那个居民（sort=furthest，玩家就站在城中心）：
+    # 边上的人 -> 机位再往外一点就是城外空地，不会钻进房子里。
+    HPOS=$(ent_pos human_resident furthest)
     note "human_pos ${HPOS:-（查不到）}"
     if [ -z "$HPOS" ]; then
         note "humans_wide_frustum no 0.0 0.0"
@@ -385,11 +426,11 @@ else
         # 机位统一放在「居民背离城中心」那一侧：朝居民看时城在他们身后，自然同框。
         HDX=$("$PY" -c "print('%.2f'%($HX-$CTX))")
         HDZ=$("$PY" -c "print('%.2f'%($HZ-$CTZ))")
-        # 宽景：退 8 格、抬高 3.4 格（俯角 23°），城在居民身后。
-        take_shot humans-wide "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 8 3.4
+        # 宽景：距目标 8.0 格、俯角 23°：back = 7.36，up = 0.9 + 3.13 = 4.03。城在居民身后。
+        take_shot humans-wide "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 7.36 4.03 0.9
         note "humans_wide_near $(count_near human_resident)"
-        # 近景：同一侧退 5 格、抬高 2.1 格（俯角 23°），人占住画面中间。
-        take_shot humans-close "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 5 2.1
+        # 近景：距目标 6.0 格：back = 5.52，up = 0.9 + 2.34 = 3.24。3D 距 6.28，满足 <= 7 格。
+        take_shot humans-close "$HX" "$HY" "$HZ" "$HDX" "$HDZ" 5.52 3.24 0.9
         note "humans_close_near $(count_near human_resident)"
     fi
 fi
