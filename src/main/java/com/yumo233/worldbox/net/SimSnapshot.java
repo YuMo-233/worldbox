@@ -155,6 +155,15 @@ public final class SimSnapshot {
                     allyPolityIds, allianceLevel, 0, 0);
         }
 
+        /** v4 的构造（带同盟等级与宗主，没入盟）。 */
+        public PolityInfo(int id, String name, int colorArgb, int capitalCityId,
+                          int cityCount, int totalTroops,
+                          String race, String playerUuid, List<Integer> allyPolityIds,
+                          int allianceLevel, int vassalOf) {
+            this(id, name, colorArgb, capitalCityId, cityCount, totalTroops, race, playerUuid,
+                    allyPolityIds, allianceLevel, vassalOf, 0);
+        }
+
         public PolityInfo {
             race = race == null || race.isBlank() ? DEFAULT_RACE : race;
             playerUuid = playerUuid == null ? "" : playerUuid;
