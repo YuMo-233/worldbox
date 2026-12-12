@@ -181,6 +181,7 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 | 走路动画被喂（腿摆） | GameTest `a3b1` | 位移后 `walkAnimation.speed() > 0` |
 | 转身时 yRot 变化 | 视觉判据 ② + GameTest `a3b2` | Rotation 差分 ≥ 15°；只给朝向时 yaw 误差 < 1° 且位置不动 |
 | 死亡后尸体不被跟随器驱动 | GameTest `a3b3` | 带未完成路径死亡，先证跟随器在推进，再量后续 30 tick 水平位移 < 0.05 格；且 40 tick 后 `isRemoved()` 为真 |
+| 死亡守卫本身是否承重（不是空写） | 反证对照：只回退守卫那 8 行、其余不动 | 512 档同一用例变红，`corpse drift = 0.5400`；加回守卫两档均为 `0.0000` |
 
 `GATES.md` 不在本工区（分支从 master 切出时就没有这个文件），所以这几条没追加成 GATES 条目，
 只落在上表与对应单测 / GameTest / 视觉判据里；合入时按 `GATES.md` 现有最大号 +1 补条目。
