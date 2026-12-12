@@ -251,7 +251,8 @@ public final class DisasterService {
                 }
             }
         }
-        if (fuel > 0) {
+        boolean farView = fuel > 0;
+        if (farView) {
             // 烧掉的木料让地表矮了一格：远景装饰层跟着刷（只刷这一片，不整图重算）
             OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
         }
@@ -268,6 +269,11 @@ public final class DisasterService {
         // 这里换的是地表料、不改高度，但覆盖色变了，必须让客户端拿到新的覆盖 id。
         if (paint.burnt() > 0) {
             OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
+            farView = true;
+        }
+        if (farView) {
+            // 地表已经改了，序号当场记：队列要等节拍、送包又是异步的，序号不能跟着一起拖
+            SculptService.noteFarViewRefresh(server);
         }
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
@@ -330,6 +336,10 @@ public final class DisasterService {
             return;
         }
         state.bumpFireTick();
+        if (state.fireTick() % 200 == 0) {
+            // 火跑得慢的时候要能从日志看出「还在烧、还剩几格」，别只看到最后一句「没烧完」
+            LOGGER.info("[worldbox] fire tick={}，火格 {} 格", state.fireTick(), cells.size());
+        }
         boolean spreadRound = state.fireTick() % FIRE_SPREAD_TICKS == 0;
 
         int ops = 0;
@@ -413,6 +423,10 @@ public final class DisasterService {
                         Math.max(GodTools.minSurfaceY(), topSolid(sandbox, pos.getX(), pos.getZ())));
                 OverlayRefreshQueue.markColumns(pos.getX(), pos.getZ());
             }
+        }
+        if (changed) {
+            // 这一 tick 真的吃掉了地表：远景该刷了
+            SculptService.noteFarViewRefresh(server);
         }
         if (!burntOut.isEmpty() || !pending.isEmpty()) {
             GameSavedData.get(server).markDisastersDirty();
@@ -575,6 +589,7 @@ public final class DisasterService {
         // Item 225：病斑料换上去之后刷远景装饰层，远景（沙盒俯视）才跟着变病色。
         if (paint.blighted() > 0) {
             OverlayRefreshQueue.markRect(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
+            SculptService.noteFarViewRefresh(server);
         }
         String text = String.format(Locale.ROOT,
                 "瘟疫播下去了：圆心(%d,%d) 半径%d → %d 座城、%d 人感染（上限 %d，现有 %d 人），"
@@ -825,6 +840,8 @@ public final class DisasterService {
         }
         if (queue.pending.isEmpty()) {
             CityBuilder.invalidateTerrain(server);
+            // 地抬完了：远景装饰层一次刷到底，序号当场记一次
+            SculptService.noteFarViewRefresh(server);
             LOGGER.info("[worldbox] quake done: 共 {} 列，建筑层下一 tick 重算", queue.applied + columns);
             queue.applied = 0;
         } else {

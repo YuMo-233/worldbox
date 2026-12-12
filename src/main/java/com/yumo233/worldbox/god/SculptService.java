@@ -220,6 +220,18 @@ public final class SculptService {
         return state == null ? 0L : state.lastResendSeq;
     }
 
+    /**
+     * 记一次「远景装饰层该刷了」。
+     *
+     * <p>灾害这类改动不走捏地形队列（队列一秒才排一次、送包还是异步的），但 {@link #resendSeq} 要跟捏地形
+     * 共用一个序号：调用方改完地表，当场就该查到新序号，不能等队列按节拍排到下一轮。</p>
+     *
+     * <p>一场改动记一次，<b>不按列记</b>：一个矩形几百列会把序号顶飞，捏地形那条「精确 +1」的断言也会破。</p>
+     */
+    public static void noteFarViewRefresh(MinecraftServer server) {
+        state(server).lastResendSeq++;
+    }
+
     /** 最近一次重发出去的高度图（M5-7 断言中心列与真方块一致用）。 */
     public static SandboxHeightmap lastHeightmap(MinecraftServer server) {
         State state = STATES.get(server);
