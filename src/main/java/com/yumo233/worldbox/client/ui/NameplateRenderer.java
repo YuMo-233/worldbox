@@ -210,11 +210,14 @@ public final class NameplateRenderer {
     private static String lastVassalColors = "";
     /**
      * 判据读数：本帧真填进盟友块里的每个「AI 盟国纹章格」，一行一个，形如
-     * {@code [nameplate] ally-cell polity=秦国 crest=#00ff00 kingdom=#00ff00 plate=中城 match=true}。
+     * {@code [nameplate] ally-cell polity=秦国 crest=#00ff00 kingdom=#00ff00 plate=中城 self=#ff0000 match=true}。
      *
      * <p>{@code crest} 是<b>这一格身上</b>的颜色（{@link NameplateLayout.AllyCell#color()}，就是真会画出去的那个），
-     * {@code kingdom} 是快照里该盟国自己的王国色；两者相等才说明「纹章格画的是这个盟国的品牌色」。
-     * 只记 AI 盟国（玩家盟友画的是皮肤，没纹章色可对），每帧重建。</p>
+     * <p>{@code kingdom} 是快照里该盟国自己的王国色，{@code crest} 是<b>这一格身上</b>的颜色
+     * （{@link NameplateLayout.AllyCell#color()}，就是真会画出去的那个）；两者相等才说明「纹章格画的是
+     * 这个盟国的品牌色」。{@code self} 是这块牌<b>自己</b>那个政体的王国色——判据拿它排掉「格子被画成
+     * 牌子自己的颜色」这种看似有格子、实则没画对家色的情况。只记 AI 盟国（玩家盟友画的是皮肤，
+     * 没纹章色可对），每帧重建。</p>
      */
     private static final java.util.LinkedHashSet<String> ALLY_CELL_LINES = new java.util.LinkedHashSet<>();
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
@@ -1923,9 +1926,10 @@ public final class NameplateRenderer {
             return;
         }
         ALLY_CELL_LINES.add(String.format(
-                "[nameplate] ally-cell polity=%s crest=#%06x kingdom=#%06x plate=%s match=%s",
+        ALLY_CELL_LINES.add(String.format(
+                "[nameplate] ally-cell polity=%s crest=#%06x kingdom=#%06x plate=%s self=#%06x match=%s",
                 ally.name(), cell.color() & 0xFFFFFF, ally.colorArgb() & 0xFFFFFF, self.name(),
-                cell.color() == ally.colorArgb()));
+                self.colorArgb() & 0xFFFFFF, cell.color() == ally.colorArgb()));
     }
 
     /**
