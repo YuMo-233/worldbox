@@ -88,8 +88,11 @@ public class SimAgentGameTest {
         double y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,
                 base.getX(), base.getZ());
 
+        // 探针本身就是唯一的位移作者：先清空 goalSelector。
+        // 居民那边注册了行为层 goal（{@code ResidentBehaviourGoal}），它也会往同一个 sim 目标上写；
+        // 不摘掉就会在探针走位途中另下一个目标，把断言对象换掉。
+        agent.goalSelector.removeAllGoals(goal -> true);
         agent.moveTo(x, y, z, 0.0f, 0.0f);
-
         // 目标 7 格开外、仍小于 SNAP_DISTANCE(8)：一步一步走过去，不是瞬移。
         // 7 / 0.3 ≈ 24 tick 才走完，读摆动相位时它一定还在路上。
         double startX = agent.getX();

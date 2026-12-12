@@ -4,6 +4,8 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentNameplate;
+import com.yumo233.worldbox.sim.behaviour.SimPathFollower;
+import com.yumo233.worldbox.sim.behaviour.SimPathGrid;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -36,7 +38,7 @@ import net.minecraft.world.level.Level;
  * {@link SimAgentEntity#setSimTarget} 下发进来（之前它只补生成、从不摆已在场的人，
  * 于是居民生成后永远站着——那是「居民站桩」的根因）。</p>
  */
-public abstract class AbstractResident extends SimAgentEntity {
+public abstract class AbstractResident extends SimAgentEntity implements SimAgentTarget {
 
     public static final String TAG_RESIDENT_ID = "residentId";
     public static final String TAG_CITY_ID = "cityId";
@@ -85,14 +87,18 @@ public abstract class AbstractResident extends SimAgentEntity {
     }
 
     /**
-     * B1：不注册任何原版 goal。
+     * 注册居民行为层（ADR 0023，A3）。
      *
-     * <p>{@code Mob} 的构造器会在字段初始化之前调到这里，所以这里只能为空——要加行为也得等
-     * B2 用自定义 {@code Goal}，并且不能碰原版 {@code Zombie} 那套。</p>
+     * <p>只挂一个自定义 {@link ResidentBehaviourGoal}：它每 4 tick 抽一条行为（随机移动 / 回家 / 求职 /
+     * 进食 / 逃命），两次决策之间做 IDLE 防站桩（低频位移 + 随机转身）。不挂任何原版 {@code Zombie} /
+     * {@code Villager} 的 goal——居民的 AI 由模拟层下指令、我们自己写。</p>
+     *
+     * <p>注意：{@code Mob} 的构造器会在字段初始化之前调到这里，所以 goal 的构造器不许读本类字段；
+     * {@link ResidentBehaviourGoal} 只存 {@code this} 引用，字段都在 {@code tick()} 里才读。</p>
      */
     @Override
     protected void registerGoals() {
-        // 故意留空：B1 只验证「实体存在 + 字段同步 + 原版外观」，行为由 B2 的自定义 AI 接管。
+        this.goalSelector.addGoal(0, new ResidentBehaviourGoal(this));
     }
 
     @Override
@@ -246,5 +252,84 @@ public abstract class AbstractResident extends SimAgentEntity {
         } catch (IllegalArgumentException ignored) {
             return ResidentDuty.CITIZEN;
         }
+    }
+
+    /** 行为层是否正握着位移目标：{@code setSimDestination} 置位、{@code clearSimDestination} 清零。 */
+    private boolean behaviourDriving;
+    // ---- 目标 setter（ADR 0025）：位置 / 朝向 / 走路动画由 SimAgentEntity 唯一负责 ----
+    //
+    // 本类只留一层转接：行为层经 SimAgentTarget 说「去哪、朝哪」，具体怎么推进由基类
+    // 按位移连续逼近。原先的 BASE_BLOCKS_PER_TICK / follower / applySimTransform
+    // 那套过渡实现已随基类落地删除。
+
+    @Override
+    public void setSimDestination(double x, double z,
+                                  java.util.List<SimPathGrid.Point> path, double speed) {
+        // 基类只吃单个目标点，自己按位移连续逼近；路径点序列（网格 A*）留在模拟层。
+        this.behaviourDriving = true;
+        this.setSimTarget(x, z);
+    }
+
+    @Override
+    public void setSimFacing(float yaw) {
+        // 目标点就设在脚下：位移为 0，基类只会转身，不挪窝。
+        this.setSimTarget(this.getX(), this.getZ(), yaw);
+    }
+
+    @Override
+    public boolean hasSimTask() {
+        return this.hasSimTarget();
+    }
+
+    @Override
+    public void clearSimDestination() {
+        // 基类用 NaN 表示「没有目标」（hasSimTarget 判的就是这个）。
+        this.behaviourDriving = false;
+        this.setSimTarget(Double.NaN, Double.NaN);
+    }
+
+    /**
+     * 模拟层兜底：行为层没握位移目标时，才把放置点写进去。
+     *
+     * <p>行为层每几个 tick 给一次目的地，模拟层每 {@code SCAN_INTERVAL_TICKS} 用确定性放置点
+     * （{@code ResidentPlacement.x/.z}，同一个城同一个人永远是同一个点）往回拽；两边写同一个
+     * sim 目标字段，谁后写谁赢。让模拟层无条件写，真机上就是每 20 tick 把人拽回原地，走路永远
+     * 走不到三步。</p>
+     *
+     * <p>归行为层，模拟层只在它闲着（没给点、没给路径）时兜底：城搬了、人掉队了、行为层这轮
+     * 没决策，还得靠放置点把人收回城里。</p>
+     */
+    public void setFallbackTargetIfIdle(double x, double z) {
+        if (this.behaviourDriving) {
+            return;
+        }
+        this.setSimTarget(x, z);
+    }
+
+    /**
+     * 死亡守卫：死后不再追模拟坐标。
+     *
+     * <p>死亡时 {@code LivingEntity.isImmobile()} 就是 {@code isDeadOrDying()}，于是
+     * {@code LivingEntity.aiStep()} 走 {@code isImmobile} 那一支、根本不调 {@code serverAiStep()}，
+     * {@code goalSelector} 也不 tick：行为层 goal 的 {@code canContinueToUse()} 不会被问、
+     * {@code stop()} 不会被调，模拟层目标不会被清。不在这里拦，尸体就会顺着剩余目标每 tick
+     * 被 {@code setPos} 挪一段、腿也继续摆。</p>
+     *
+     * <p>拦在 {@code applySimTransform} 而没拦整个 {@code aiStep}：原版物理照旧跑，
+     * 尸体该掉就掉，只停掉「追模拟目标」这一件事。</p>
+     *
+     * <p>离地守卫：基类落位会把 Y 直接贴到地形高度（{@code MOTION_BLOCKING_NO_LEAVES}），
+     * 不管实体是高是低。居民一旦在空中还有目标，就会被每 tick 拉回地面、垂直运动被吃干净，
+     * 格石摔下来也不掉血。所以离地时不下发位置，落地再续。</p>
+     */
+    @Override
+    public void applySimTransform(double tx, double tz, float targetYaw, float partialTick) {
+        if (this.isDeadOrDying()) {
+            return;
+        }
+        if (!this.onGround()) {
+            return;
+        }
+        super.applySimTransform(tx, tz, targetYaw, partialTick);
     }
 }
