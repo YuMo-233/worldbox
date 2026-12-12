@@ -295,10 +295,17 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
      *
      * <p>拦在 {@code applySimTransform} 而没拦整个 {@code aiStep}：原版物理照旧跑，
      * 尸体该掉就掉，只停掉「追模拟目标」这一件事。</p>
+     *
+     * <p>离地守卫：基类落位会把 Y 直接贴到地形高度（{@code MOTION_BLOCKING_NO_LEAVES}），
+     * 不管实体是高是低。居民一旦在空中还有目标，就会被每 tick 拉回地面、垂直运动被吃干净，
+     * 格石摔下来也不掉血。所以离地时不下发位置，落地再续。</p>
      */
     @Override
     public void applySimTransform(double tx, double tz, float targetYaw, float partialTick) {
         if (this.isDeadOrDying()) {
+            return;
+        }
+        if (!this.onGround()) {
             return;
         }
         super.applySimTransform(tx, tz, targetYaw, partialTick);
