@@ -310,6 +310,13 @@ public final class DiplomacyOffice {
         Long last = lastTributeDay.get(vassalPolityId);
         return last == null ? -1L : last;
     }
+    /**
+     * 立附庸时登记上缴起点（与「VASSAL 信被接受」同一条路径、同一口径）。
+     * 不登记的话 {@link #daysUntilTribute} 会一直返回 -1，面板上「距下次上缴」就会显示成「-」。
+     */
+    public void beginTribute(int vassalPolityId, long day) {
+        lastTributeDay.put(vassalPolityId, day);
+    }
 
     /** 距下一次上缴还有几天；不是附庸返回 -1。 */
     public long daysUntilTribute(SandboxSim sim, int vassalPolityId) {
@@ -337,6 +344,32 @@ public final class DiplomacyOffice {
             }
         }
         return sum;
+    }
+
+    /**
+     * 直接立一个两国联盟（成员就是 {@code polityA} 与 {@code polityB}），同时把这一对的姿态设成
+     * {@link Stance#ALLIANCE}。
+     *
+     * <p>正式入盟走 {@link #respond}（一封 ALLIANCE 信被接受后建盟），这里给的是同一条路的
+     * 「先有盟」入口：开局造场景（{@code /worldbox setup diplo}）与单测要摆「我已经在 4 个联盟里」
+     * 这种局面，没必要为了造数据去伪造四封信再逐封接受。建出来的联盟与信里建的完全同构，
+     * 之后照样能被解盟 / 退盟 / 涨级路径处理。</p>
+     */
+    public Alliance foundAlliance(SandboxSim sim, int polityA, int polityB, String name) {
+        if (sim.polity(polityA) == null || sim.polity(polityB) == null) {
+            throw new IllegalArgumentException("王国不存在：" + polityA + " / " + polityB);
+        }
+        if (polityA == polityB) {
+            throw new IllegalArgumentException("自己跟自己不用结盟");
+        }
+        Polity founder = sim.polity(polityA);
+        String allianceName = name == null || name.isBlank() ? founder.name + "联盟" : name;
+        Alliance alliance = new Alliance(nextAllianceId++, allianceName, founder.colorArgb, sim.day());
+        alliances.put(alliance.id, alliance);
+        alliance.memberPolityIds.add(polityA);
+        alliance.memberPolityIds.add(polityB);
+        sim.setStance(polityA, polityB, Stance.ALLIANCE);
+        return alliance;
     }
 
     /**

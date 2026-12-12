@@ -6,6 +6,7 @@ import java.util.Locale;
 import java.util.function.ToIntFunction;
 
 import com.yumo233.worldbox.client.ui.NameplateTextLayout;
+import com.yumo233.yumoai.ui.TextWrap;
 
 /**
  * 放置确认框的版面数学（工单 {@code worldbox-place-confirm-fix} 的 A / B 两条）。
@@ -142,45 +143,16 @@ public final class PlacementHudLayout {
     }
 
     /**
-     * 兜底路径的折行：按 {@code measure} 贪心装，装不下的字符在最后一个空格处断；
-     * 没有空格（CJK / 数字串）就地硬断 —— 与 AUI 侧的按词换行同一口径
-     * （item 138 之后 AUI 那边是 {@code word-break: normal} + 关连字符断点，
-     * 两条路径都只在空格 / CJK / 无断点的超长词上断，不会把 {@code Right-click} 切开）。
+     * 兜底路径的折行：转调 yumoai 的通用工具 {@link TextWrap#wrap}（口径见那边：贪心装，优先在空格处断，
+     * CJK / 数字串 / 超长英文词就地硬断，与 AUI 的按词换行同一口径）。
+     *
+     * <p>保留这个方法只为不改 {@code PlacementOverlay} 的调用点与既有单测；实现只此一份（在 yumoai）。</p>
      *
      * @param maxWidth 一行最多能装多少像素
      * @param measure  量一段文字的宽度（生产里传 {@code minecraft.font.width}）
      */
     public static List<String> wrap(String text, int maxWidth, ToIntFunction<String> measure) {
-        List<String> lines = new ArrayList<>();
-        if (text == null || text.isEmpty() || measure == null) {
-            return lines;
-        }
-        int limit = Math.max(1, maxWidth);
-        int start = 0;
-        while (start < text.length()) {
-            int end = start;
-            while (end < text.length() && measure.applyAsInt(text.substring(start, end + 1)) <= limit) {
-                end++;
-            }
-            int cut;
-            if (end <= start) {
-                cut = start + 1; // 一个字都装不下：硬断一个，别死循环
-            } else if (end < text.length()) {
-                cut = end;
-                int space = lastSpace(text, start, end);
-                if (space > start) {
-                    cut = space; // 在最后一个空格处断，别把词劈开
-                }
-            } else {
-                cut = end;
-            }
-            lines.add(text.substring(start, cut));
-            start = cut;
-            while (start < text.length() && isSpace(text.charAt(start))) {
-                start++;
-            }
-        }
-        return lines;
+        return TextWrap.wrap(text, maxWidth, measure::applyAsInt);
     }
 
     /** 名牌条目 → 屏幕矩形（牌面 GUI 像素，含名牌自己的避让位移）。 */
@@ -196,19 +168,6 @@ public final class PlacementHudLayout {
             boxes.add(new Box(entry.left(), entry.top(), entry.width(), entry.height()));
         }
         return boxes;
-    }
-
-    private static int lastSpace(String text, int from, int until) {
-        for (int i = until - 1; i > from; i--) {
-            if (isSpace(text.charAt(i))) {
-                return i; // 断在空格处：这一行不含行首空格
-            }
-        }
-        return -1;
-    }
-
-    private static boolean isSpace(char c) {
-        return c == ' ' || c == '\t' || c == '　';
     }
 
     private static double clamp(double value, double min, double max) {

@@ -145,7 +145,7 @@ public final class DiplomacyService {
             }
         }
         return new DiplomacyViewPayload(polityId, day, canControl, message, inbox, outbox,
-                alliances(sim, office, polityId), targets(sim, polityId), truces(sim, office, polityId, day),
+                alliances(sim, office), targets(sim, polityId), truces(sim, office, polityId, day),
                 pending, overlordView(sim, office, office.overlordOf(sim, polityId)),
                 vassals(sim, office, polityId));
     }
@@ -208,12 +208,18 @@ public final class DiplomacyService {
         return out;
     }
 
-    private static List<DiplomacyViewPayload.AllianceView> alliances(SandboxSim sim, DiplomacyOffice office,
-                                                                     int polityId) {
+    /**
+     * 「联盟」一栏列**全服**的联盟，不只列自己参与的（item 216）。
+     *
+     * <p>为什么不是「我参与的」：这一栏是给玩家看世界格局的，自己没入盟时整栏空着，
+     * 玩家就看不到谁跟谁结盟了；而且旧实现还按 3 行硬截断，第 4 个联盟起直接消失。
+     * 现在按 {@link DiplomacyViewPayload#ALLIANCE_LIMIT}（8 行）给，行池也按 8 行铺。</p>
+     */
+    private static List<DiplomacyViewPayload.AllianceView> alliances(SandboxSim sim, DiplomacyOffice office) {
         List<DiplomacyViewPayload.AllianceView> out = new ArrayList<>();
         for (Alliance alliance : office.alliances()) {
-            if (!alliance.has(polityId) || out.size() >= DiplomacyViewPayload.ALLIANCE_LIMIT) {
-                continue;
+            if (out.size() >= DiplomacyViewPayload.ALLIANCE_LIMIT) {
+                break;
             }
             List<String> members = new ArrayList<>();
             for (int memberId : alliance.memberPolityIds) {
