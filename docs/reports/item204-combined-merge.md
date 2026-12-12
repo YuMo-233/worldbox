@@ -22,7 +22,8 @@ GameTest 都是 `All 131 required tests passed :)`（512 / 1024，比原来的 1
 | 并入 | `origin/YuMo-233/creatures-c1` @ `d460e976`（PR #100） |
 | merge-base | `cf2f7bb6410c7890f60aba24e9c60bffdefa45b0` |
 | 合并提交 | `6cf76389` 合并两条分支的接缝 |
-| 追加提交 | `89b3e36b` 补离地守卫 · `dd87f2d2` 探针摘掉目标 · 报告 |
+| 追加提交 | `89b3e36b` 补离地守卫 · `dd87f2d2` 探针摘掉目标 · 报告 · `b2e01a4f` 目标归属归行为层 · `477944b4` 探针钉在区块内 · `f977dc86` / `e4b51dfc` 验收读数 |
+| 反证分支 | `tmp/i204-negctl` @ `5413f085`（只摘让路判据），**仅供反证，永不合并，留着别删** |
 
 PR #100 / #104 **都没合、没改 base、没 force-push**，`ci/visual/scenario/worldbox/creatures-bodies.sh`
 （PR #108）一行没碰。
