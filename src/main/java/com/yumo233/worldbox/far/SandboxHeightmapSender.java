@@ -8,6 +8,8 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import java.util.ArrayList;
@@ -45,6 +47,15 @@ public final class SandboxHeightmapSender {
     /** 装饰层的工作数组：{@link #decorated} 与它们共用同一份数据，增量刷新就地改。 */
     private static short[] decoratedTops;
     private static byte[] decoratedColors;
+    private static byte[] decoratedOverrides;
+
+    /** 覆盖 id 缓存的边长（跟装饰层同一张图）。 */
+    private static int overrideSize;
+    /** 缓存里「这列还没算过」的哨兵。 */
+    private static final short NO_CACHED_TOP = Short.MIN_VALUE;
+    /** 覆盖 id 缓存：{@code overrideTops[i]} 是算这个 id 时的地表 Y，{@code overrideIds[i]} 是 id。 */
+    private static byte[] overrideIds;
+    private static short[] overrideTops;
 
     private SandboxHeightmapSender() {}
 
@@ -100,6 +111,7 @@ public final class SandboxHeightmapSender {
             decoratedVersion = -1L;
             decoratedTops = null;
             decoratedColors = null;
+            decoratedOverrides = null;
         }
     }
 
@@ -148,6 +160,8 @@ public final class SandboxHeightmapSender {
             decoratedVersion = -1L;
             decoratedTops = null;
             decoratedColors = null;
+            decoratedOverrides = null;
+            clearOverrideCache();
         }
     }
 
@@ -201,6 +215,7 @@ public final class SandboxHeightmapSender {
         ColumnOverride sculpt = columnOverride;
         ColumnPlate city = cityPlate;
         if (sculpt == null && city == null) {
+            WorldBoxMod.LOGGER.info("[worldbox] [far-override] 跳过装饰层：sculpt/city 均为 null，覆盖色一律 NONE");
             return base;
         }
         long version = OVERLAY_VERSION.get();
@@ -213,6 +228,10 @@ public final class SandboxHeightmapSender {
             int size = base.size();
             int seaLevel = base.seaLevel();
             int width = size;
+            ensureOverrideCache(size);
+            byte[] overrides = new byte[base.cellCount()];
+            int coalCount = 0;
+            int blightCount = 0;
             for (int z = 0; z < size; z++) {
                 int row = z * width;
                 for (int x = 0; x < size; x++) {
@@ -223,20 +242,126 @@ public final class SandboxHeightmapSender {
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);
+                        overrides[index] = cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z);
                     } else {
                         topSolid[index] = (short) top;
                         colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                 TerrainPalette.patchNoise(x, z));
+                        overrides[index] = cachedOverrideId(sandbox, index, x, top, z);
+                    }
+                    if (overrides[index] == VoxelSurfaceOverride.COAL) {
+                        coalCount++;
+                    } else if (overrides[index] == VoxelSurfaceOverride.BLIGHT) {
+                        blightCount++;
                     }
                 }
             }
+            if (coalCount > 0 || blightCount > 0) {
+                WorldBoxMod.LOGGER.info("[worldbox] [far-override] 装饰层重算：COAL={} 列，BLIGHT={} 列（共 {} 列）",
+                        coalCount, blightCount, base.cellCount());
+            }
             decoratedTops = topSolid;
             decoratedColors = colors;
-            decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors);
+            decoratedOverrides = overrides;
+            decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides);
             decoratedBase = base;
             decoratedVersion = version;
             return decorated;
         }
+    }
+
+    /**
+     * 这一列地表方块状态 → 远景覆盖 id（{@link VoxelSurfaceOverride}）。
+     *
+     * <p>Item 217 在方块层把受灾地表换成了 {@code coal_block}（焦黑）/ {@code sculk}（病斑）；
+     * 远景调色板不看方块，所以这里读一眼地表那一格的真方块，折成覆盖 id 随高度图下发，
+     * 远景取色时就能画出焦黑 / 病斑（Item 225）。其它方块（草 / 土 / 沙 / 石 / 雪 / 水）一律
+     * {@link VoxelSurfaceOverride#NONE}，走原调色板。</p>
+     */
+    static int surfaceOverrideId(ServerLevel sandbox, int x, int topSolidY, int z) {
+        if (topSolidY < -64 || topSolidY > 320) {
+            return VoxelSurfaceOverride.NONE;
+        }
+        BlockState state = sandbox.getBlockState(new net.minecraft.core.BlockPos(x, topSolidY, z));
+        if (state.is(Blocks.COAL_BLOCK)) {
+            return VoxelSurfaceOverride.COAL;
+        }
+        if (state.is(Blocks.SCULK)) {
+            return VoxelSurfaceOverride.BLIGHT;
+        }
+        return VoxelSurfaceOverride.NONE;
+    }
+
+    /**
+     * 覆盖 id 的缓存要跟图一样大。
+     *
+     * <p>远景取图会整图重算装饰层（捏一次地形就 bump 一次版本），而<b>按列读方块很贵</b>：
+     * 1024 的棋盘一百万列读一遍就是几百毫秒，捏地形一轮几百次重发能把它拖成几分钟，比生成器那一遍还贵。
+     * 所以地表方块只在「没算过 / 高度变了 / 有人登记过这一片变了」时才真读一格，其余抄缓存。</p>
+     */
+    private static void ensureOverrideCache(int size) {
+        int cells = size * size;
+        if (overrideIds != null && overrideIds.length == cells) {
+            return;
+        }
+        overrideIds = new byte[cells];
+        overrideTops = new short[cells];
+        java.util.Arrays.fill(overrideTops, NO_CACHED_TOP);
+        overrideSize = size;
+    }
+
+    /** 整图重算用：缓存里有就抄，没有（或这一列高度变了）才真读一格方块。 */
+    private static byte cachedOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
+        if (overrideTops == null || index < 0 || index >= overrideTops.length) {
+            return (byte) surfaceOverrideId(sandbox, x, topY, z);
+        }
+        if (overrideTops[index] == (short) topY) {
+            return overrideIds[index];
+        }
+        return refreshOverrideCache(sandbox, index, x, topY, z);
+    }
+
+    /** 增量刷新用：这一列刚登记过变了，必读，顺手把缓存改写。 */
+    private static byte refreshOverrideCache(ServerLevel sandbox, int index, int x, int topY, int z) {
+        byte id = (byte) surfaceOverrideId(sandbox, x, topY, z);
+        if (overrideIds != null && index >= 0 && index < overrideIds.length) {
+            overrideIds[index] = id;
+            overrideTops[index] = topY < Short.MIN_VALUE || topY > Short.MAX_VALUE
+                    ? NO_CACHED_TOP : (short) topY;
+        }
+        return id;
+    }
+
+    /**
+     * 一片矩形里的地表方块换了（灾害画焦黑 / 病斑、被挖掉一格之类）：把缓存那一片作废。
+     *
+     * <p>作废必须由「知道哪片变了」的人做，别指望高度那条能兜住：焦黑是把地表那一格换成
+     * {@code coal_block}，高度根本不变。</p>
+     */
+    public static void invalidateSurfaceOverrides(int minX, int minZ, int maxX, int maxZ) {
+        synchronized (CACHE_LOCK) {
+            if (overrideTops == null) {
+                return;
+            }
+            int size = overrideSize;
+            int x0 = Math.max(0, Math.min(minX, maxX));
+            int x1 = Math.min(size - 1, Math.max(minX, maxX));
+            int z0 = Math.max(0, Math.min(minZ, maxZ));
+            int z1 = Math.min(size - 1, Math.max(minZ, maxZ));
+            for (int z = z0; z <= z1; z++) {
+                int row = z * size;
+                for (int x = x0; x <= x1; x++) {
+                    overrideTops[row + x] = NO_CACHED_TOP;
+                }
+            }
+        }
+    }
+
+    /** 换世界 / 换尺寸：缓存整个作废。 */
+    private static void clearOverrideCache() {
+        overrideIds = null;
+        overrideTops = null;
+        overrideSize = 0;
     }
 
     /**
@@ -259,8 +384,17 @@ public final class SandboxHeightmapSender {
      * @return true = 这一批矩形都算完了
      */
     public static boolean refreshColumns(ServerLevel sandbox, List<int[]> rects, long deadlineNanos) {
+        return refreshColumnsReported(sandbox, rects, deadlineNanos).done();
+    }
+
+    /**
+     * 同 {@link #refreshColumns}，多回一份读数：本批碰了多少列、其中焦黑 / 病斑各多少列。
+     *
+     * <p>读数只统计本批矩形里的列（不是全图），所以它同时是一条「这次只刷了一小块」的证据。</p>
+     */
+    public static Refresh refreshColumnsReported(ServerLevel sandbox, List<int[]> rects, long deadlineNanos) {
         if (rects == null || rects.isEmpty()) {
-            return true;
+            return Refresh.NONE;
         }
         ColumnOverride sculpt = columnOverride;
         ColumnPlate city = cityPlate;
@@ -268,13 +402,14 @@ public final class SandboxHeightmapSender {
             SandboxHeightmap base = decoratedBase;
             short[] tops = decoratedTops;
             byte[] colors = decoratedColors;
-            if (base == null || tops == null || colors == null) {
+            byte[] overrides = decoratedOverrides;
+            if (base == null || tops == null || colors == null || overrides == null) {
                 // 还没有装饰层（没人取过图）：直接走整图那一遍，反正只发生一次。
                 SandboxHeightmap star = cacheGet(SandboxParams.get().size(), SandboxParams.get().seaLevel(),
                         () -> SandboxHeightmapFactory.build(sandbox, SandboxParams.get().size(),
                                 SandboxParams.get().seaLevel()));
                 decorate(sandbox, star);
-                return true;
+                return new Refresh(true, star.cellCount(), 0, 0);
             }
             int size = base.size();
             int seaLevel = base.seaLevel();
@@ -293,20 +428,23 @@ public final class SandboxHeightmapSender {
                         if (top < 0) {
                             tops[index] = (short) base.topSolidAt(x, z);
                             colors[index] = (byte) base.colorAt(x, z);
+                            overrides[index] = refreshOverrideCache(sandbox, index, x, base.topSolidAt(x, z), z);
                         } else {
                             tops[index] = (short) top;
                             colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                     TerrainPalette.patchNoise(x, z));
+                            overrides[index] = refreshOverrideCache(sandbox, index, x, top, z);
                         }
                     }
                     if (System.nanoTime() > deadlineNanos) {
-                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
-                        return false;
+                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
+                        return new Refresh(false, 0, 0, 0);
                     }
                 }
             }
-            decorated = new SandboxHeightmap(size, seaLevel, tops, colors);
-            return true;
+            int[] counted = countOverrides(overrides, rects, size);
+            decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
+            return new Refresh(true, counted[0], counted[1], counted[2]);
         }
     }
 
@@ -321,25 +459,29 @@ public final class SandboxHeightmapSender {
         int seaLevel;
         short[] tops;
         byte[] colors;
+        byte[] overrides;
         synchronized (CACHE_LOCK) {
             SandboxHeightmap map = map(sandbox);
             size = map.size();
             seaLevel = map.seaLevel();
             tops = decoratedTops != null ? decoratedTops.clone() : null;
             colors = decoratedColors != null ? decoratedColors.clone() : null;
-            if (tops == null || colors == null) {
+            overrides = decoratedOverrides != null ? decoratedOverrides.clone() : null;
+            if (tops == null || colors == null || overrides == null) {
                 // 没有任何补丁（decorate 直接返回生成器图）：照样复制一份再压。
                 tops = new short[map.cellCount()];
                 colors = new byte[map.cellCount()];
+                overrides = new byte[map.cellCount()];
                 for (int z = 0; z < size; z++) {
                     for (int x = 0; x < size; x++) {
                         tops[z * size + x] = (short) map.topSolidAt(x, z);
                         colors[z * size + x] = (byte) map.colorAt(x, z);
+                        overrides[z * size + x] = (byte) map.overrideAt(x, z);
                     }
                 }
             }
         }
-        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors);
+        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
         long encodeStart = System.nanoTime();
         byte[] compressed = snapshot.encode();
         long encodeNanos = System.nanoTime() - encodeStart;
@@ -375,6 +517,42 @@ public final class SandboxHeightmapSender {
         return new SendReport(prepared.size(), prepared.seaLevel(), prepared.rawBytes(),
                 prepared.compressed().length, prepared.partCount(), prepared.transferId(),
                 players.size(), 0L, prepared.encodeNanos());
+    }
+
+    /**
+     * 数一遍本批矩形里的覆盖色：{列数, 焦黑列, 病斑列}。
+     *
+     * <p>只读数组，不碰世界，代价是矩形面积次数组访问。</p>
+     */
+    private static int[] countOverrides(byte[] overrides, List<int[]> rects, int size) {
+        int columns = 0;
+        int coal = 0;
+        int blight = 0;
+        for (int[] rect : rects) {
+            int minX = Math.max(0, rect[0]);
+            int minZ = Math.max(0, rect[1]);
+            int maxX = Math.min(size - 1, rect[2]);
+            int maxZ = Math.min(size - 1, rect[3]);
+            for (int z = minZ; z <= maxZ; z++) {
+                int row = z * size;
+                for (int x = minX; x <= maxX; x++) {
+                    columns++;
+                    byte id = overrides[row + x];
+                    if (id == VoxelSurfaceOverride.COAL) {
+                        coal++;
+                    } else if (id == VoxelSurfaceOverride.BLIGHT) {
+                        blight++;
+                    }
+                }
+            }
+        }
+        return new int[] {columns, coal, blight};
+    }
+
+    /** 一次增量刷新的读数：算完没有、本批碰了多少列、其中焦黑 / 病斑各多少列。 */
+    public record Refresh(boolean done, int columns, int coal, int blight) {
+        /** 没活干（矩形为空）。 */
+        public static final Refresh NONE = new Refresh(true, 0, 0, 0);
     }
 
     /** 后台压好的高度图（{@link #prepare} 的产物）。 */

@@ -26,6 +26,8 @@ import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.client.ui.MapLayerColors;
+import com.yumo233.worldbox.client.ui.MapLayerMode;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.client.ui.TerritoryBeam;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
@@ -127,11 +129,14 @@ public final class TerritoryArtLayer {
         // 填充/边界只在俯瞰段走 art RT；近景段让位给旧路径（见 fillInArtPath 的注释）。
         if (fillInArtPath()) {
             boolean outline = outlineFor(snapshot);
-            long signature = signature(snapshot, outline);
+            // 图层取色表每帧算一次：政体数很少（<64），比逐格重建便宜几个量级；
+            // 切图层时这张表变了 ⇒ 签名变 ⇒ 立刻重建，画面下一帧就跟着换。
+            MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.current());
+            long signature = signature(snapshot, outline, colors);
             long now = System.currentTimeMillis();
             if (handle == null || signature != builtSignature) {
                 if (handle == null || now - lastRebuildAtMillis >= rebuildIntervalMillis()) {
-                    rebuild(snapshot, signature, outline);
+                    rebuild(snapshot, signature, outline, colors);
                 }
             }
             if (handle != null) {
@@ -241,12 +246,13 @@ public final class TerritoryArtLayer {
         }
     }
 
-    private static void rebuild(SimSnapshot snapshot, long signature, boolean outline) {
+    private static void rebuild(SimSnapshot snapshot, long signature, boolean outline,
+                               MapLayerColors colors) {
         release();
         lastRebuildAtMillis = System.currentTimeMillis();
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
-                snapshot.size(), FarTerrainClient.seaLevel());
+                snapshot.size(), FarTerrainClient.seaLevel(), colors);
         // 城数之外的兜底：真正吃内存的是采样格数（每格 4 顶点 × 28 字节）。格数超预算就降轮廓，
         // 这样把城数上限从 32 提到 64 也不会在超大棋盘上 OOM。
         boolean mode = outline || TerritoryClaim.fillBudgetExceeded(claim.claimedCells());
@@ -263,16 +269,21 @@ public final class TerritoryArtLayer {
         }
         handle = UPLOADER.upload(geometry);
         lastBuildMillis = (System.nanoTime() - start) / 1_000_000L;
+        // Item 218：图层诊断行。门禁抓这一行判「同联盟同色 / 异联盟异色 / 交战两侧不同色」，
+        // 不靠看图。只在重建时打（切图层、换城、改色都会重建），不每帧刷屏。
+        LOGGER.info(colors.diagnosticLine());
         LOGGER.info("[worldbox] 疆域宣称重建（{}）：{} 城 / {} 采样格有主 / {} 四边形 / {} 顶点，{} ms",
                 mode ? "轮廓" : "填充", snapshot.cities().size(), claim.claimedCells(),
                 geometry.quadCount(), geometry.vertexCount(), lastBuildMillis);
     }
 
-    private static long signature(SimSnapshot snapshot, boolean outline) {
+    private static long signature(SimSnapshot snapshot, boolean outline, MapLayerColors colors) {
         long h = 1469598103934665603L;
         h = mix(h, FarTerrainClient.heightmapStamp());
         h = mix(h, snapshot.size());
         h = mix(h, outline ? 1 : 0);
+        // Item 218：图层也进签名。切图层不改世界、只改取色，不混这一位就会一直画旧色。
+        h = mix(h, colors == null ? 0 : colors.mode().ordinal());
         // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
         h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
@@ -287,7 +298,8 @@ public final class TerritoryArtLayer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
-            h = mix(h, polity.colorArgb());
+            // 图层色的而不是王国色：联盟 / 战争图层下换的是这张表里的颜色。
+            h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
         }
         return h;
     }

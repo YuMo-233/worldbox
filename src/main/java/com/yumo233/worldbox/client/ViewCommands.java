@@ -36,6 +36,20 @@ public final class ViewCommands {
                 .then(Commands.literal("info").executes(context -> info(context.getSource())))
                 // item167：像素档位只读读数（档位名 / vhh / 画布宽高 / 一格投影像素数），G-D 直接 grep 这一行
                 .then(Commands.literal("pixel").executes(context -> pixel(context.getSource())))
+                // Item 225：设置要标注的灾害区域，渲染器每帧把它投影成屏幕矩形打 [disaster-region]
+                // （判据读 screen_rect 当采样区，不再写死坐标）。clear 清掉。
+                .then(Commands.literal("disaster-region")
+                        .then(Commands.literal("clear")
+                                .executes(context -> disasterRegionClear(context.getSource())))
+                        .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("z", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("radius", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("kind", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                        .executes(context -> disasterRegion(context.getSource(),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "z"),
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "radius"),
+                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(context, "kind"))))))))
                 .then(Commands.literal("residents")
                         .executes(context -> residents(context.getSource()))
                         .then(Commands.literal("on").executes(context -> residentsToggle(context.getSource(), true)))
@@ -92,7 +106,20 @@ public final class ViewCommands {
                         .then(Commands.literal("freeze")
                                 .executes(context -> warFreeze(context.getSource(), null))
                                 .then(Commands.literal("on").executes(context -> warFreeze(context.getSource(), true)))
-                                .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))));
+                                .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))))
+                // Item 218 地图图层：王国色（默认）/ 联盟 / 战争。客户端状态，切完下一帧重建疆域几何。
+                .then(Commands.literal("maplayer")
+                        .executes(context -> mapLayer(context.getSource(), null))
+                        .then(Commands.literal("kingdom")
+                                .executes(context -> mapLayer(context.getSource(),
+                                        com.yumo233.worldbox.client.ui.MapLayerMode.KINGDOM)))
+                        .then(Commands.literal("alliance")
+                                .executes(context -> mapLayer(context.getSource(),
+                                        com.yumo233.worldbox.client.ui.MapLayerMode.ALLIANCE)))
+                        .then(Commands.literal("war")
+                                .executes(context -> mapLayer(context.getSource(),
+                                        com.yumo233.worldbox.client.ui.MapLayerMode.WAR)))
+                        .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))));
         // G211-7：居民实体皮肤来源（只有在渲染线程那侧才拿得到 SkinManager，所以是客户端命令）
         LiteralArgumentBuilder<CommandSourceStack> debug = Commands.literal("debug")
                 .then(Commands.literal("skin")
@@ -240,6 +267,23 @@ public final class ViewCommands {
             return 0;
         }
         String line = readout.describe();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 0;
+    }
+
+    /** {@code /worldbox view disaster-region clear}：清掉灾害区域标注。 */
+    private static int disasterRegionClear(CommandSourceStack source) {
+        SandboxPixelRenderer.clearDisasterRegion();
+        source.sendSuccess(() -> Component.literal("灾害区域标注已清"), false);
+        return 0;
+    }
+
+    /** {@code /worldbox view disaster-region <x> <z> <r> <kind>}：设置要投影成屏幕矩形的灾害区域。 */
+    private static int disasterRegion(CommandSourceStack source, double x, double z, double radius, String kind) {
+        SandboxPixelRenderer.setDisasterRegion(kind, x, z, radius);
+        String line = String.format(java.util.Locale.ROOT,
+                "灾害区域标注 kind=%s center=%.1f,%.1f radius=%.1f", kind, x, z, radius);
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 0;
@@ -394,6 +438,32 @@ public final class ViewCommands {
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] war {}", line);
         return 1;
+    }
+
+    /**
+     * {@code /worldbox view maplayer [kingdom|alliance|war]}（Item 218）：切疆域图层。
+     *
+     * <p>不带参数只报当前档；切档是<b>客户端</b>状态，改完立刻打一行读数（回执 + 日志），
+     * 下一帧重建疆域几何、换上新颜色。默认 {@code kingdom}，画面与加图层之前逐像素一致。</p>
+     */
+    private static int mapLayer(CommandSourceStack source, com.yumo233.worldbox.client.ui.MapLayerMode mode) {
+        com.yumo233.worldbox.client.ui.MapLayerMode current = com.yumo233.worldbox.client.ui.MapLayerMode.current();
+        if (mode == null) {
+            String line = String.format(java.util.Locale.ROOT, "图层 %s（%s）", current.id(), current.label());
+            source.sendSuccess(() -> Component.literal(line), false);
+            LOGGER.info("[worldbox] {}", line);
+            return 1;
+        }
+        com.yumo233.worldbox.client.ui.MapLayerMode.setCurrent(mode);
+        String line = String.format(java.util.Locale.ROOT, "图层 %s（%s）", mode.id(), mode.label());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view maplayer cycle}：王国色 → 联盟 → 战争 → 王国色。 */
+    private static int mapLayerCycle(CommandSourceStack source) {
+        return mapLayer(source, com.yumo233.worldbox.client.ui.MapLayerMode.cycle());
     }
 
     /**

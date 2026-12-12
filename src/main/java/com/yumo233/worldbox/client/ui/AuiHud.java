@@ -107,6 +107,8 @@ public final class AuiHud {
         // item 97/98 的两块浮层也一起拆（它们各管各的文档，但生命周期跟 HUD 绑死）
         EventLogPanel.detach();
         SelectionPanel.detach();
+        // Item 200：上帝面板同样跟 HUD 绑死，离开沙盘 / hud 关掉时一起拆
+        GodPanel.detach();
         if (statusDoc == null && selectionDoc == null) {
             return;
         }
@@ -393,9 +395,12 @@ public final class AuiHud {
     private static final String EVENTLOG_PATH = "worldbox/hud/eventlog.html";
     private static final String PANEL_PATH = "worldbox/hud/panel.html";
 
-    /** 5 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
+    /** 6 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
     private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH,
-            com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH);
+            com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH,
+            // Item 200：上帝面板也是我们的平面文档，zoom 必须跟着 GUI 档位补偿，
+            // 否则面板会按未补偿的视口排版、按钮框和真实命中区对不上。
+            GodPanel.PATH);
 
     /**
      * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
@@ -557,21 +562,37 @@ public final class AuiHud {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> rects = Commands.literal("rects")
                 .executes(context -> printRects(context.getSource()));
+        // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
+        // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
+        // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
+        LiteralArgumentBuilder<CommandSourceStack> godPanel = Commands.literal("godpanel")
+                .executes(context -> printGodPanel(context.getSource()));
         CommandNode<CommandSourceStack> worldbox = event.getDispatcher().getRoot().getChild("worldbox");
         if (worldbox == null) {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
-            event.getDispatcher().register(Commands.literal("worldbox").then(Commands.literal("ui").then(rects)));
+            event.getDispatcher().register(Commands.literal("worldbox")
+                    .then(Commands.literal("ui").then(rects))
+                    .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
             worldbox.addChild(Commands.literal("ui").then(rects).build());
-            return;
-        }
-        if (ui.getChild("rects") == null) {
+        } else if (ui.getChild("rects") == null) {
             ui.addChild(rects.build());
         }
+        if (worldbox.getChild("godpanel") == null) {
+            worldbox.addChild(godPanel.build());
+        }
+    }
+
+    /** {@code /worldbox godpanel}：把面板的显隐 / 分类 / 根矩形 / 回话打到日志（门禁 G509 的读数）。 */
+    private static int printGodPanel(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(() -> WorldBoxMod.LOGGER.info("[worldbox] {}", GodPanel.rectDebug()));
+        source.sendSuccess(() -> Component.literal("上帝面板读数已写进日志（搜「上帝面板 来源=」）"), false);
+        return 1;
     }
 
     private static int printRects(CommandSourceStack source) {
@@ -655,6 +676,8 @@ public final class AuiHud {
                     List.of("place", "place-hint", "place-tip");
             // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel / #panel 交叠。
             case com.yumo233.yumoai.ui.YumoAiUi.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
+            // Item 200：上帝面板的根与回话行（门禁要断「有权限时面板在、没权限时不在」）。
+            case GodPanel.PATH -> List.of("god", "god-msg");
             default -> List.of();
         };
     }
@@ -665,6 +688,8 @@ public final class AuiHud {
             case STATUS_PATH -> List.of("wb-chip");
             case EVENTLOG_PATH -> List.of("wb-log-row");
             case SELECTION_PATH, PANEL_PATH -> List.of("wb-row");
+            // Item 200：上帝面板的按钮 / tab 也是「行」，探针按它遍历
+            case GodPanel.PATH -> List.of("wb-god-cell", "wb-god-cat");
             default -> List.of();
         };
     }

@@ -220,6 +220,18 @@ public final class SculptService {
         return state == null ? 0L : state.lastResendSeq;
     }
 
+    /**
+     * 记一次「远景装饰层该刷了」。
+     *
+     * <p>灾害这类改动不走捏地形队列（队列一秒才排一次、送包还是异步的），但 {@link #resendSeq} 要跟捏地形
+     * 共用一个序号：调用方改完地表，当场就该查到新序号，不能等队列按节拍排到下一轮。</p>
+     *
+     * <p>一场改动记一次，<b>不按列记</b>：一个矩形几百列会把序号顶飞，捏地形那条「精确 +1」的断言也会破。</p>
+     */
+    public static void noteFarViewRefresh(MinecraftServer server) {
+        state(server).lastResendSeq++;
+    }
+
     /** 最近一次重发出去的高度图（M5-7 断言中心列与真方块一致用）。 */
     public static SandboxHeightmap lastHeightmap(MinecraftServer server) {
         State state = STATES.get(server);
@@ -390,25 +402,6 @@ public final class SculptService {
      */
     public static void recordColumnOverride(MinecraftServer server, int x, int z, int top) {
         state(server).overrides.put(columnKey(x, z), top);
-    }
-
-    /**
-     * 灾害（火/地震）直接动了方块之后，作废城市地形缓存、把新的高度图重发给沙盘玩家。
-     * 跟 {@link #resend} 同一套，只是没有规划对象可打日志。
-     */
-    public static void notifyExternalTerrainChange(MinecraftServer server, String action) {
-        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
-        if (sandbox == null) {
-            return;
-        }
-        State state = state(server);
-        CityBuilder.invalidateTerrain(server);
-        SandboxHeightmapSender.bumpOverlayVersion();
-        state.lastMap = SandboxHeightmapSender.map(sandbox);
-        state.lastResendSeq++;
-        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.broadcast(sandbox);
-        LOGGER.info("[worldbox] {} seq={}，发给了 {} 个玩家", action, state.lastResendSeq,
-                report == null ? 0 : report.players());
     }
 
     private static void set(ServerLevel sandbox, BlockPos.MutableBlockPos pos,

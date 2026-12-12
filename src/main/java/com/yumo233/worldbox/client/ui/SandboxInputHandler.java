@@ -77,6 +77,15 @@ public final class SandboxInputHandler {
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
         if (event.getAction() == InputConstants.PRESS) {
+            // 上帝面板（Item 200）先判：面板是常驻 HUD，点它的按钮不能同时触发相机平移 / 城点选。
+            // 这一判放在 gestureAllowed 之前 —— 近景段（鼠标被抓回去）里面板同样在屏上，
+            // 那时点它也该生效，而手势那套在近景段整段不接管。
+            // 命中就吃掉这一下（cancel）：否则「放火」会顺手把城也点选了。
+            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
+                    && godPanelTapped(minecraft, event.getButton())) {
+                event.setCanceled(true);
+                return;
+            }
             if (!gestureAllowed(minecraft)) {
                 // 近景段 / 离开沙盘：整段交还原版，手上的手势就地作废
                 reset();
@@ -124,7 +133,14 @@ public final class SandboxInputHandler {
 
     @SubscribeEvent
     public static void onKey(InputEvent.Key event) {
-        if (event.getAction() != InputConstants.PRESS || event.getKey() != GLFW.GLFW_KEY_TAB) {
+        if (event.getAction() != InputConstants.PRESS) {
+            return;
+        }
+        // 3D 快捷栏：数字键 1~9 只负责「选中第几格」，执行交给左键（主人定的口径）
+        if (godHotbarKey(event.getKey())) {
+            return;
+        }
+        if (event.getKey() != GLFW.GLFW_KEY_TAB) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -152,7 +168,52 @@ public final class SandboxInputHandler {
         select(SimSnapshot.SELECT_CITY, cities.get(nextIndex).id());
     }
 
+    /**
+     * 数字键 1~9 → 3D 快捷栏的第几格。
+     *
+     * <p>只在「沙盘 + 没开界面 + 俯瞰/近景都行」里接：近景段才是快捷栏的主场，但站在俯瞰视角
+     * 敲数字键也不该报错，所以两段都接（面板在俯瞰段画的是完整面板，选中态照记，切回近景就对上）。</p>
+     *
+     * @return 这次按键被快捷栏吃掉了（调用方别再当 Tab / 其他键处理）
+     */
+    private static boolean godHotbarKey(int key) {
+        int index = key - GLFW.GLFW_KEY_1;
+        if (index < 0 || index >= com.yumo233.worldbox.god.GodRecents.SLOTS) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.screen != null || minecraft.level == null
+                || !SandboxDimension.isSandbox(minecraft.level)) {
+            return false;
+        }
+        // 消化掉这一下：点了没选中态变化也算「我处理了」，免得掉到原版那里去（原版 1~9 是快捷栏切物品）
+        GodPanel.selectSlot(index);
+        return true;
+    }
+
     // ------------------------------------------------------------------ 手势状态机
+
+    /**
+     * 这一击落在上帝面板（Item 200）的按钮 / 分类 tab 上吗？落在就执行并返回 {@code true}。
+     *
+     * <p>坐标：鼠标位置是<b>窗口物理像素</b>，面板缓存的包围盒是 <b>GUI 逻辑像素</b>，
+     * 所以要过一遍 {@link CameraDragMath#windowToGui}（跟 {@link #pickAt} 同一套换算）。
+     * 换算不出来（窗口还没建好）就当没命中，交还原版。</p>
+     */
+    private static boolean godPanelTapped(Minecraft minecraft, int button) {
+        if (minecraft.screen != null || minecraft.level == null
+                || !SandboxDimension.isSandbox(minecraft.level)) {
+            return false;
+        }
+        if (button != InputConstants.MOUSE_BUTTON_LEFT) {
+            return false;
+        }
+        double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+        return GodPanel.tap(guiX, guiY);
+    }
 
     /** 手势只在「没开界面 + 沙盘 + 俯瞰段 + 不在过渡」里成立。 */
     private static boolean gestureAllowed(Minecraft minecraft) {
