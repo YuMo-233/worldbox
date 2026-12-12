@@ -45,6 +45,9 @@ public class ResidentBehaviourSeamGameTest {
     /** 落地稳定用的空跑 tick 数。 */
     private static final int SETTLE_TICKS = 10;
 
+    /** 探针最长的走位（a3b3 走 4 格）；拿来判断区块内 +X 还剩多少余量。 */
+    private static final int MAX_WALK_BLOCKS = 4;
+
     /** 给目的地 → 位置推进 + 走路动画有速度 + 朝向跟着位移方向。 */
     @GameTest(template = "empty", timeoutTicks = 200, batch = "a3b1")
     public static void a3b1_walk_animation_is_fed(GameTestHelper helper) {
@@ -164,7 +167,11 @@ public class ResidentBehaviourSeamGameTest {
     private static HumanResident spawn(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         BlockPos base = helper.absolutePos(new BlockPos(0, 1, 0));
-        int x = base.getX();
+        // GameTest 只给结构所在的那一个区块挂 tick 票：实体一旦走出这个区块就不再被 tick，
+        // 位移、朝向、死亡计时会同时冻住（表现像「走两 tick 就不动了」）。
+        // 所以 +X 余量不够时把起点挪回区块内侧；够就留在结构原位，别乱动。
+        int localX = Math.floorMod(base.getX(), 16);
+        int x = (localX + MAX_WALK_BLOCKS <= 15) ? base.getX() : base.getX() - localX + 1;
         int z = base.getZ();
         // 用高度图取地面：模板自带地板，别自己猜高度，也别让人从空中掉下来。
         int feetY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
