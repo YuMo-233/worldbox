@@ -91,7 +91,9 @@ log_nums() { # <日志行> → "670.0 79.0 638.2679491924312"（去掉 d/f 后�
 count_near() { # <实体 id> → 0..N
     local reply n
     reply=$(vb_server_cmd "/execute as @a[limit=1] at @s run execute if entity @e[type=worldbox:$1,distance=..64]")
-    n=$(printf '%s' "$reply" | sed -nE 's/.*"count":([0-9]+).*/\1/p')
+    # mc.runCommand 的回包是 {"ok":true,"result":"success (count=N): <指令原文>"}，
+    # 计数只在 result 文本里，不是 JSON 字段 —— 只找 "count":N 会恒得 0。两种都认。
+    n=$(printf '%s' "$reply" | sed -nE 's/.*"count":([0-9]+).*/\1/p;s/.*count=([0-9]+).*/\1/p' | tail -1)
     printf '%s' "${n:-0}"
 }
 
@@ -207,6 +209,9 @@ print("%s %.2f %.2f %.1f" % ("yes" if ok else "no", su, sv, L))
 take_shot() { # <名字> <tx> <ty> <tz> <dx> <dz> <back> <up> [aim_up]
     local name="$1" tx="$2" ty="$3" tz="$4" dx="$5" dz="$6" back="$7" up="$8"
     local aim_up="${9:-0.9}"
+    # 读数键名统一用下划线：图文件名用连字符（beasts-wide.png），判据脚本读的却是
+    # beasts_wide_frustum。两套名字不统一会让读数行静默变空、判据报「（无）」。
+    local key="${name//-/_}"
     local cam cx cy cz cy2 ang yaw pitch a1 a2 camv ay
     cam=$(cam_behind "$tx" "$ty" "$tz" "$dx" "$dz" "$back" "$up")
     set -- $cam
@@ -216,24 +221,24 @@ take_shot() { # <名字> <tx> <ty> <tz> <dx> <dz> <back> <up> [aim_up]
     ang=$(angles "$cx" "$cy" "$cz" "$tx" "$ay" "$tz")
     set -- $ang
     yaw=$1; pitch=$2
-    note "${name}_aim cam=$cx,$cy,$cz yaw=$yaw pitch=$pitch target=$tx,$ty,$tz aim_y=$ay back=$back up=$up"
+    note "${key}_aim cam=$cx,$cy,$cz yaw=$yaw pitch=$pitch target=$tx,$ty,$tz aim_y=$ay back=$back up=$up"
     tp "$cx" "$cy" "$cz" "$yaw" "$pitch"
     sleep 6
     # 「该坐标附近的 ground height 必须低于相机 y」：相机处与再往上 2 格都得是空气，
     # 否则就是钻进了地皮 / 山体 / 树干 —— 这一条不过，这张图不拍。
     a1=$(air_at "$cx" "$cy" "$cz")
     a2=$(air_at "$cx" "$cy2" "$cz")
-    note "${name}_ground air_at_cam=${a1:-?} air_at_cam_up2=${a2:-?} cam_y=$cy"
+    note "${key}_ground air_at_cam=${a1:-?} air_at_cam_up2=${a2:-?} cam_y=$cy"
     if [ "$a1" != 1 ] || [ "$a2" != 1 ]; then
-        note "${name}_frustum no 0.0 0.0"
-        note "${name}_center no 0.00 0.00 0.0"
+        note "${key}_frustum no 0.0 0.0"
+        note "${key}_center no 0.00 0.00 0.0"
         echo "  【警告】相机处不是空气（钻地皮了），$name.png 不拍" >&2
         return 0
     fi
     camv=$(actual_cam)
-    note "${name}_camera ${camv:-（查不到）}"
-    note "${name}_frustum $(frustum_cam "$camv" "$tx" "$ty" "$tz")"
-    note "${name}_center $(center_cam "$camv" "$tx" "$ty" "$tz")"
+    note "${key}_camera ${camv:-（查不到）}"
+    note "${key}_frustum $(frustum_cam "$camv" "$tx" "$ty" "$tz")"
+    note "${key}_center $(center_cam "$camv" "$tx" "$ty" "$tz")"
     shot_valid "${name}.png"
 }
 
