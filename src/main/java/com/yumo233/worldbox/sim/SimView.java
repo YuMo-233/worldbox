@@ -99,6 +99,16 @@ public interface SimView {
     }
 
     /**
+     * 这个王国所属的联盟 id，没入盟返回 0。
+     *
+     * <p>v10 快照带的就是它 —— 客户端据此查「这个联盟的真色」，不再按「第几个联盟」猜。
+     * 未实现的测试桩默认 0 就行。</p>
+     */
+    default int allianceId(int polityId) {
+        return 0;
+    }
+
+    /**
      * 停战期还剩几天（含当天）；不在停战期返回 0。
      *
      * <p>v6 快照要带「战争 / 停战中(剩N天)」，只有 {@link SandboxSim} 有这张表，
@@ -129,6 +139,19 @@ public interface SimView {
 
     /** 当前所有处于 {@link Stance#WAR} 的王国对（item 104 战线用）。 */
     default List<War> wars() {
+        return List.of();
+    }
+
+    /** 一条联盟的名册：编号 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值）。 */
+    record AllianceColor(int id, int colorArgb) {
+    }
+
+    /**
+     * 当前所有联盟（v10 快照里那张取色表就是它导出的）。
+     *
+     * <p>默认空表：快照对象不背外交台账时，别处实现 SimView 不用跟着改。</p>
+     */
+    default List<AllianceColor> alliances() {
         return List.of();
     }
 }

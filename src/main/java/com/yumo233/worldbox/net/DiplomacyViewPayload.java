@@ -58,8 +58,14 @@ public record DiplomacyViewPayload(
             String note) implements MailboxView.Mail {
     }
 
-    /** 一个联盟的界面视图；{@code members} 是「名字（3 号）」这种人话，不是 id 列表。 */
-    public record AllianceView(int id, String name, int level, long foundedDay, List<String> members)
+    /**
+     * 一个联盟的界面视图；{@code members} 是「名字（3 号）」这种人话，不是 id 列表。
+     *
+     * <p>{@code colorArgb} 就是服务端 {@code Alliance.colorArgb} 的原值 —— 地图联盟图层拿它上色，
+     * 不许客户端再自己编一套色板（用户口径：客户端只要服务端真分配的那个色）。</p>
+     */
+    public record AllianceView(int id, String name, int level, long foundedDay, List<String> members,
+                               int colorArgb)
             implements MailboxView.Alliance {
     }
 
@@ -174,7 +180,7 @@ public record DiplomacyViewPayload(
         List<AllianceView> out = new ArrayList<>(Math.min(values.size(), ALLIANCE_LIMIT));
         for (AllianceView value : values) {
             out.add(new AllianceView(value.id(), cut(value.name(), NAME_LIMIT), value.level(),
-                    value.foundedDay(), copyStrings(value.members())));
+                    value.foundedDay(), copyStrings(value.members()), value.colorArgb()));
             if (out.size() >= ALLIANCE_LIMIT) {
                 break;
             }
@@ -371,6 +377,7 @@ public record DiplomacyViewPayload(
             buf.writeUtf(alliance.name(), NAME_LIMIT);
             buf.writeVarInt(alliance.level());
             buf.writeVarLong(alliance.foundedDay());
+            buf.writeVarInt(alliance.colorArgb());
             writeStringList(buf, alliance.members(), NAME_LIMIT, MEMBER_LIMIT);
         }
     }
@@ -383,8 +390,9 @@ public record DiplomacyViewPayload(
             String name = buf.readUtf(NAME_LIMIT);
             int level = buf.readVarInt();
             long foundedDay = buf.readVarLong();
+            int colorArgb = buf.readVarInt();
             List<String> members = readStringList(buf, NAME_LIMIT, MEMBER_LIMIT);
-            alliances.add(new AllianceView(id, name, level, foundedDay, members));
+            alliances.add(new AllianceView(id, name, level, foundedDay, members, colorArgb));
         }
         return alliances;
     }

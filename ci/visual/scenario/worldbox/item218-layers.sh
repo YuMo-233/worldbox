@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # Item 218 云端场景：地图图层（王国色 / 联盟 / 战争）。
 #
-# 造一局「A、B 结盟，C、D 交战」，两对政体各拍两帧（同机位，世界冻结）：
-#   01-alliance-kingdom.png  对准联盟那一对（A、B），默认图层（王国色）= 改前产物
-#   02-alliance-layer.png    同机位，联盟图层（A 与 B 同色）
-#   03-war-kingdom.png       对准交战那一对（C、D），默认图层
-#   04-war-layer.png         同机位，战争图层（C 与 D 两种战争色）
+# 造一局「三个王国结盟，其中盟主又与第四个王国交战」，两对政体各拍两帧（同机位，世界冻结）：
+#   01-alliance-kingdom.png  对准联盟那两块（#1、#3，都不是盟主），默认图层（王国色）= 改前产物
+#   02-alliance-layer.png    同机位，联盟图层（#1、#3 同色）
+#   03-war-kingdom.png       对准交战那两块（#2、#4），默认图层
+#   04-war-layer.png         同机位，战争图层（#2 与 #4 两种战争色）
+#
+# 这两块为什么这么取（都是判据本身规定的，不是口味）：
+#   1. 取样块不能是盟主：#2 发起联盟，盟色就取发起国的王国色（DiplomacyOffice 结盟那行），
+#      所以盟主那块地在联盟图层下颜色分毫不变，判据「两块各自位移 ≥ DIFF_MIN」对它永远不成立。
+#   2. 盟主必须落在交战对里：盟主的战争档颜色若不是战争色，就还是自己的王国色 = 盟色，
+#      判据 0 的「战争档颜色落在联盟档色板里 = 两套图层互相污染」当场判红。
+# 于是：#2 发起联盟（#1、#3 入盟，取样取 #1/#3），#2 与 #4 交战（取样取 #2/#4）。
 # 为什么分两个机位：像素艺术层的画面比相机投影整体偏一截（云端实测约 120 像素），
 # 四块疆域塞进同一帧时靠边那一对会被裁掉大半（实测联盟那对只剩 391 像素）。
 #
@@ -131,10 +138,10 @@ log_lines 'sim polity new' | tail -2 | sed 's/^/    /'
 
 # 这里不再动态挑中心：机位必须落在「x≈512、z∈[282,742]」这条带里（见下面坐标那段注释），
 # 位置是算好的，不由「离开局城最远」决定。
-echo "== 四座城的目标坐标：A/B ($((512 - 110)),350)/($((512 + 110)),350)，C/D ($((512 - 110)),700)/($((512 + 110)),700) =="
+echo "== 四座城的目标坐标：联盟那对（#1/#3）$((512 - 110)),350 / $((512 + 110)),350；交战那对（#2/#4）$((512 - 110)),700 / $((512 + 110)),700 =="
 
-# 四座城摆成两对：A、B 在北（联盟那一对），C、D 在南（交战那一对）；每对东西向并排、相距 220。
-# 边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠。
+# 四座城摆成两对：北（z=350）是联盟那两块（左 #1、右 #3），南（z=700）是交战那两块（左 #2、右 #4）；
+# 每对东西向并排、相距 220。边长 220 > 2×90（3 级城疆域半径 90），四块疆域互不重叠。
 #
 # 坐标为什么是这个数：像素艺术层在棋盘边缘会把视野裁掉一半（实测相机贴着北缘时，
 # 那一对疆域只剩 400 来像素；贴着南缘时整块跑到画面右半边之外）。而棋盘 1024 格、
@@ -183,15 +190,15 @@ found_for() {   # $1 标签 $2 国号；后面是候选 "x,z" 列表
 declare -A CITY_X CITY_Z
 found_for A 1 "$AX,$AZ" "$((AX - 40)),$AZ" "$((AX + 40)),$AZ" \
     "$AX,$((AZ - 40))" "$AX,$((AZ + 40))"
-found_for B 2 "$BX,$BZ" "$((BX - 40)),$BZ" "$((BX + 40)),$BZ" \
+found_for B 3 "$BX,$BZ" "$((BX - 40)),$BZ" "$((BX + 40)),$BZ" \
     "$BX,$((BZ - 40))" "$BX,$((BZ + 40))"
-found_for C 3 "$CCX,$CCZ" "$((CCX - 40)),$CCZ" "$((CCX + 40)),$CCZ" \
+found_for C 2 "$CCX,$CCZ" "$((CCX - 40)),$CCZ" "$((CCX + 40)),$CCZ" \
     "$CCX,$((CCZ - 40))" "$CCX,$((CCZ + 40))"
 found_for D 4 "$DX,$DZ" "$((DX - 40)),$DZ" "$((DX + 40)),$DZ" \
     "$DX,$((DZ - 40))" "$DX,$((DZ + 40))"
 AX=${CITY_X[1]:-0}; AZ=${CITY_Z[1]:-0}
-BX=${CITY_X[2]:-0}; BZ=${CITY_Z[2]:-0}
-CCX=${CITY_X[3]:-0}; CCZ=${CITY_Z[3]:-0}
+BX=${CITY_X[3]:-0}; BZ=${CITY_Z[3]:-0}
+CCX=${CITY_X[2]:-0}; CCZ=${CITY_Z[2]:-0}
 DX=${CITY_X[4]:-0}; DZ=${CITY_Z[4]:-0}
 
 echo "== 复核四座城都建成了 =="
@@ -201,19 +208,21 @@ sleep 3
 city_rows "$LOG_BEFORE" > "$OUT/city-pos-all.txt"
 echo "  四座城：A($AX,$AZ) B($BX,$BZ) C($CCX,$CCZ) D($DX,$DZ)；缺 $MISSING 座"
 
-echo "== 摆关系：A(#1) 与 B(#2) 结盟；C(#3) 与 D(#4) 交战 =="
-srv '/worldbox sim stance 1 2 alliance'
+echo "== 摆关系：#2 发起联盟（#1、#3 入盟）；#2 与 #4 交战 =="
+srv '/worldbox sim stance 2 1 alliance'
 sleep 1
-srv '/worldbox sim stance 3 4 war'
+srv '/worldbox sim stance 2 3 alliance'
+sleep 1
+srv '/worldbox sim stance 2 4 war'
 sleep 2
-log_lines 'sim stance' | tail -2 | sed 's/^/    /'
+log_lines 'sim stance' | tail -3 | sed 's/^/    /'
 log_lines 'diplomacy\|联盟' | tail -3 | sed 's/^/    /' || true
 
 # 四座城的坐标进留档（判据不靠屏幕投影换算：它拿渲染器自己改动的像素当区域掩膜，
 # 见 tools/item218_layers.py 顶部说明。这里只留住坐标，方便人核对画面）。
 consts "CITY A $AX $AZ 1"
-consts "CITY B $BX $BZ 2"
-consts "CITY C $CCX $CCZ 3"
+consts "CITY B $BX $BZ 3"
+consts "CITY C $CCX $CCZ 2"
 consts "CITY D $DX $DZ 4"
 consts "CAMERA_ALLIANCE $CAM_ALLIANCE_X 420 $CAM_ALLIANCE_Z"
 consts "CAMERA_WAR $CAM_WAR_X 420 $CAM_WAR_Z"
@@ -226,7 +235,7 @@ sleep 4
 
 # 为什么分两个机位：像素艺术层把世界画到屏幕上时比相机投影整体偏一截（云端实测约 120 像素），
 # 四块疆域硬塞进同一帧时，靠画面边缘那一对总被裁掉一半以上（实测联盟那对只剩 391 像素）。
-# 于是「联盟那一对」和「交战那一对」各用一个机位、各自落在画面正中：与偏移无关，稳。
+# 于是「联盟那两块（#1/#3）」和「交战那两块（#2/#4）」各用一个机位、各自落在画面正中：与偏移无关，稳。
 # 机位 = 那一对的中心；两城相距 220 格、疆域半径 90，画面竖直半高 282 格，两块都装得下。
 tp "$CAM_ALLIANCE_X" 420 "$CAM_ALLIANCE_Z" 0 90
 sleep 10

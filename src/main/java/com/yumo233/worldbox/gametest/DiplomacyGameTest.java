@@ -18,6 +18,7 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.sim.Stance;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -588,6 +589,16 @@ public class DiplomacyGameTest {
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         joinAlliance(sim, a, b);
+
+        // 地图图层的盟色走快照（item238）：sim.snapshot() 得带着这个盟和它的颜色，
+        // 否则客户端只拿到一张空表，联盟图层退回王国色。
+        SimView snap = sim.snapshot();
+        check(snap.allianceId(a) == sim.diplomacy().allianceOf(a).id,
+                "快照视图里的盟 id 对不上：" + snap.allianceId(a));
+        check(snap.alliances().size() == 1, "快照视图里没有联盟取色：" + snap.alliances().size());
+        check(snap.alliances().get(0).colorArgb() == 0xFF00FF00,
+                "快照视图里的盟色不是服务端定的那个："
+                        + Integer.toHexString(snap.alliances().get(0).colorArgb()));
         // 指令走「调用者自己的国」：假指令源没有玩家身份，只能靠 sim 上的玩家王国
         sim.setPlayerPolity(a);
         String before = sim.diplomacy().allianceOf(a).name;
