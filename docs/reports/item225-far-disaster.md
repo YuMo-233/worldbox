@@ -161,12 +161,20 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
 
 | 点 | 做法 |
 |---|---|
-| 整图重算（`decorate`） | 抄按列缓存；只有「没算过」或「这一列高度变了」才真读一格 |
-| 增量刷新（`refreshColumnsReported`） | 这一批矩形里的人家刚登记过变了，**必读**，读完顺手把缓存改写 |
+| 整图重算（`decorate`） | 抄按列缓存；**只看「这列算过没有」**，没算过才真读一格 |
+| 增量刷新（`refreshColumnsReported`） | 同一条判据：算过抄缓存，没算过真读。第一块脏标落在没算过的列上照旧读、照旧广播 |
 | 作废 | `OverlayRefreshQueue.markRect/markAll` 登记时就地把那片缓存作废（它才知道哪片变了） |
 
-**作废不能靠「高度变了」判**：焦黑是把地表那一格换成 `coal_block`，高度根本不变；
-只按高度判失效，远景会永远看不到焦黑。
+**判据只能是「算过没有」，不能拿高度当判据**：焦黑是把地表那一格换成 `coal_block`，高度根本不变，
+按高度判就永远看不到焦黑；反过来城市地坪抬高会让整片矩形的高度全变，按高度判就变成每次全读，
+预算（单次 10 ms 切片）立刻破。谁真改了地表方块，由 `invalidateSurfaceOverrides` 显式作废。
+
+**已知边界**：缓存不感知「大面积换世界」——同尺寸重建地形（如 SimHost 重开一局）不经过 markRect，
+缓存里的「算过」会跟到新世界。以后要治，在重建地形那里补一次 `invalidateSurfaceOverrides(全图)`。
+
+**后台线程不许读方块**：`getBlockState` 会同步等区块加载（`ServerChunkCache.getChunk → join`），而区块加载得靠服务端线程推进；
+后台重发线程（`prepare`）若拿着 `CACHE_LOCK` 去读，就会和「在 `OverlayRefreshQueue`/`CityPlateRefresher` 里等这把锁的服务端线程」互相等死。
+所以 `decorate` 只在服务端线程真读；后台线程一律用缓存旧值（作废只清「算过没」，旧值仍在），漏的列由服务端线程下次刷新补。
 ## 已知边界
 
 - **地震在远景不可见**：远景不画建筑（ADR 0002），建筑移除在远景没有对应像素；地震的地形升降会改

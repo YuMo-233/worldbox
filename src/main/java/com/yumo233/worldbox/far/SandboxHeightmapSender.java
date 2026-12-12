@@ -235,6 +235,12 @@ public final class SandboxHeightmapSender {
             int width = size;
             ensureOverrideCache(size);
             byte[] overrides = new byte[base.cellCount()];
+            // 覆盖 id 要真读方块，而读方块会同步等区块加载（ServerChunkCache.getChunk → join），
+            // 区块加载又得靠服务端线程推进。后台重发线程（prepare）拿着 CACHE_LOCK 去读就是死锁：
+            // 服务端线程在 OverlayRefreshQueue/CityPlateRefresher 那边等这把锁，谁也别想走。
+            // 所以只有服务端线程才真读；后台线程一律用缓存里的旧值（作废只清「算过没」，旧值仍在），
+            // 漏掉的那几列由服务端线程下一次刷新补上。
+            boolean canReadWorld = sandbox.getServer() != null && sandbox.getServer().isSameThread();
             int coalCount = 0;
             int blightCount = 0;
             for (int z = 0; z < size; z++) {
@@ -247,12 +253,16 @@ public final class SandboxHeightmapSender {
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);
-                        overrides[index] = cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z);
+                        overrides[index] = canReadWorld
+                                ? cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z)
+                                : overrideIds[index];
                     } else {
                         topSolid[index] = (short) top;
                         colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                 TerrainPalette.patchNoise(x, z));
-                        overrides[index] = cachedOverrideId(sandbox, index, x, top, z);
+                        overrides[index] = canReadWorld
+                                ? cachedOverrideId(sandbox, index, x, top, z)
+                                : overrideIds[index];
                     }
                     if (overrides[index] == VoxelSurfaceOverride.COAL) {
                         coalCount++;
@@ -323,7 +333,7 @@ public final class SandboxHeightmapSender {
         return readOverrideId(sandbox, index, x, topY, z);
     }
 
-    /** 真读一格方块，顺手记进缓存。 */
+    /** 真读一格方块，顺手记进缓存。<b>只许服务端线程调</b>（非服务端线程读区块会把两边一起堵死，理由见 {@code decorate}）。 */
     private static byte readOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
         byte id = (byte) surfaceOverrideId(sandbox, x, topY, z);
         if (overrideComputed != null && index >= 0 && index < overrideComputed.length) {
