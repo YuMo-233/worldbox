@@ -114,14 +114,18 @@ if [ "${#COORDS[@]}" -lt 3 ]; then
     exit 1
 fi
 
-step "3 setup start 清成空局（顺带进选点模式），玩家政体投部落"
-# setup start 会 startEmpty：清空模拟、速度 0、Mode.MANUAL（= selecting），
-# 这样世界里的政体号从 #1 起、没有 setup three 留下的三个 AI 政体。
-srv '/worldbox setup start' >/dev/null
-if wait_in 'setup start：清空成空局' 120; then
-    note "$(last_line 'setup start：清空成空局')"
+step "3 game start 清成空局并进选点阶段，玩家政体投部落"
+# game start 内部就是 SetupService.start（startEmpty：清空模拟、速度 0、Manual 选点），
+# 但它还会把 GamePhase 推到 PLACING —— game place 只认这个阶段。setup start 只重置
+# SetupSession、不碰 GamePhase，直接用它再 place 会被「现在不是选点阶段（IDLE）」拒掉。
+# 野外部落先压成 0：单人局全员落子立刻开跑，开跑时撒的野生政体不归本场景管，
+# 它们会顶掉政体号、往画面里塞无关名牌。
+srv '/worldbox game rule wildAiPolities 0' >/dev/null || true
+srv '/worldbox game start' >/dev/null
+if wait_in '对局阶段 -> PLACING' 120; then
+    note "$(last_line '对局阶段 -> PLACING')"
 else
-    note "【红】setup start 没生效"
+    note "【红】game start 没进 PLACING（看上文 setup 回执）"
     exit 1
 fi
 sleep 2
@@ -137,6 +141,9 @@ for cand in "${COORDS[@]}"; do
     note "  落点 $X,$Z 被拒：$(last_line "投部落被拒：$PLAYER_NAME")"
     sleep 2
 done
+# 单人局全员落子会把 GamePhase 推到 RUNNING、把速度开回 1×；
+# 本场景要的是「固定时刻的固定画面」，落完就冻住，时间只由后面的 sim tick 推。
+srv '/worldbox sim speed 0' >/dev/null || true
 if [ -z "$DEV_XYZ" ]; then
     note "【红】玩家政体没落下城（候选：${COORDS[*]}）"
     exit 1
