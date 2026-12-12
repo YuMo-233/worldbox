@@ -339,6 +339,7 @@ srv '/execute in worldbox:sandbox run weather clear'
 srv '/worldbox ui labels on'
 sleep 2
 srv '/worldbox ui hud off'
+cli '/yumoai hud off'   # yumoai 的 HUD 是客户端指令（RegisterClientCommandsEvent），只能走 cli，不能跟上面几条一样走 srv
 srv '/worldbox ui panel off'
 
 # ------------------------------------------------------------------ 野兽
