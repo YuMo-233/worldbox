@@ -165,18 +165,18 @@ read_pos 'PAIR-FROZEN-POS-B' a3frozen
 shot_valid 'a3-pair-after.png'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3alive]'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3frozen]'
-# ② IDLE 前后朝向（同一只居民隔时两张 + 读 Rotation）
+# ② IDLE 朝向（关进 1×1 坑，只转身不位移）：连测 4 次 Rotation。
+# 单次抽样不稳（同一份代码两次跑出 129.9° 与 3.4°），判据侧取 4 次采样的最大变化量。
 # ---------------------------------------------------------------------------
-# ② IDLE 前后朝向（关进 1×1 坑，只转身不位移）
-# ---------------------------------------------------------------------------
-echo "== ② IDLE 朝向：隔时连拍两张 + 读 Rotation =="
+echo "== ② IDLE 朝向：连测 4 次 Rotation =="
 srv "/execute in worldbox:sandbox run summon worldbox:human_resident $IDLE_X $STAGE_Y $IDLE_Z {Tags:[\"a3\",\"a3idle\"],residentId:$IDLE_ID,cityId:$CITY_ID,duty:\"CITIZEN\",raceKey:\"human\",NoGravity:1b}"
 sleep 4
-read_rot 'IDLE-ROT-A' a3idle
 shot_valid 'a3-idle-before.png'
-echo "  等 IDLE 转身（~12 s）"
-sleep 12
-read_rot 'IDLE-ROT-B' a3idle
+echo "  等 IDLE 转身（每次采样间隔 ~6 s，共 4 次）"
+for i in 1 2 3 4; do
+    sleep 4
+    read_rot "IDLE-ROT-$i" a3idle
+done
 shot_valid 'a3-idle-after.png'
 srv '/execute in worldbox:sandbox run kill @e[tag=a3idle]'
 

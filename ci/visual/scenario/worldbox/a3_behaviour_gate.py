@@ -6,8 +6,9 @@
   S1 相机到位：CAMERA-POS 读到的玩家坐标 = 场景写死的机位（容差 6）。
   ① 静止 vs 活着：活的那个 Pos 前后位移 > 阈值（真在动），冻的那个（NoAI）Pos 前后一模一样
      （对照成立，证明「位移」不是渲染抖动）。
-  ② IDLE 朝向：IDLE 主体 Rotation.yaw 前后变了（真在转身）。位移只打印作诊断——
-     微动与游荡都会合法地挪动身体，「转身不挪窝」这条性质由单测
+  ② IDLE 朝向：IDLE 主体 Rotation.yaw 会变（真在转身）。场景连测 4 次，取 4 个采样里
+     最大的两两变化量判阈值——单次抽样不稳（同一份代码两次跑出 129.9° 与 3.4°）。
+     位移只打印作诊断：微动与游荡都会合法地挪动身体，「转身不挪窝」这条性质由单测
      `idle_turn_works_when_move_disabled` 钉死，不在这里重复要求。
   ③ 求职轨迹：平民 Pos 从 t0 到 t2 一路朝工作点方向挪（位移 > 阈值），证明「求职不是摆设」。
 
@@ -120,12 +121,15 @@ def main() -> int:
     else:
         check(False, "① 冻居民 Pos 读数缺失")
 
-    # ② IDLE 朝向
-    rot_a = rot_of(struct, "IDLE-ROT-A")
-    rot_b = rot_of(struct, "IDLE-ROT-B")
-    if rot_a and rot_b:
-        dyaw = abs(((rot_b[0] - rot_a[0] + 180) % 360) - 180)
-        check(dyaw >= IDLE_YAW_MIN, f"② IDLE 前后 yaw 变化 {dyaw:.1f}° ≥ {IDLE_YAW_MIN}（真在转身）")
+    # ② IDLE 朝向：场景连测 4 次，取最大变化量。单次抽样不稳，一次差一次好不说明行为对不对。
+    rots = [rot_of(struct, f"IDLE-ROT-{i}") for i in range(1, 5)]
+    rots = [r for r in rots if r]
+    if len(rots) >= 2:
+        dyaw = max(abs(((b[0] - a[0] + 180) % 360) - 180)
+                   for i, a in enumerate(rots) for b in rots[i + 1:])
+        samples = " / ".join(f"{r[0]:.1f}" for r in rots)
+        check(dyaw >= IDLE_YAW_MIN,
+              f"② IDLE {len(rots)} 次采样 [{samples}]，最大变化 {dyaw:.1f}° ≥ {IDLE_YAW_MIN}（真在转身）")
     else:
         check(False, "② IDLE Rotation 读数缺失")
 
