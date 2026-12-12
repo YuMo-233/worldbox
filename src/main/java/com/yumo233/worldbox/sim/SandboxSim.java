@@ -82,6 +82,12 @@ public final class SandboxSim implements SimView, SimControl {
     private final DiplomacyOffice diplomacy = new DiplomacyOffice();
 
     /**
+     * 结盟读数落日志的出口。默认空实现——纯 Java 单测里没人注入，一行都不打；
+     * MC 侧的 {@code SimHost} 会把它接到 {@code LOGGER} 上。
+     */
+    private java.util.function.Consumer<String> allianceLog = line -> { };
+
+    /**
      * 待结算的灭国：政体 id → {@code {凶手政体 id, x, z}}。
      * 攻城发生在 {@link #updateArmies()} 的遍历里，不能当场删集合，攒到这里统一处理。
      */
@@ -2109,6 +2115,22 @@ public final class SandboxSim implements SimView, SimControl {
         }
     }
 
+    /** 结盟读数接日志用（{@code null} = 关掉）。 */
+    void setAllianceLog(java.util.function.Consumer<String> sink) {
+        allianceLog = sink == null ? line -> { } : sink;
+    }
+
+    /**
+     * 联盟成形时记一行读数：{@code a} / {@code b} 是两个政体名，{@code via} 是它怎么成的——
+     * {@code ai} = AI 自己按声望+兵力判断出来的，{@code respond} = 有人回了那封外交信。
+     * 判据拿这一行分辨「联盟是世界模型结的」还是「场景脚本硬塞的」（硬塞走的是 {@link #setStance} 直调，
+     * 不经过这两个入口）。
+     */
+    void recordAllianceFormed(String a, String b, String via) {
+        allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, day));
+    }
+
+
     /**
      * AI↔AI 结盟：两个非玩家王国、接壤、声望都过 {@link SimRules#AI_ALLIANCE_RENOWN_MIN}、
      * 兵力又拉不开 {@link SimRules#AI_TENSION_TROOP_RATIO} 倍的差距时，直接进 {@link Stance#ALLIANCE}。
@@ -2141,6 +2163,7 @@ public final class SandboxSim implements SimView, SimControl {
             return false; // 一方压得住另一方：那是紧张 / 宣战那条路的事
         }
         setStance(a.id, b.id, Stance.ALLIANCE);
+        recordAllianceFormed(a.name, b.name, "ai");
         return true;
     }
 

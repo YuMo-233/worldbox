@@ -181,6 +181,8 @@ public final class SimHost {
         sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
         sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
         sim.setSpeed(0);
+        // 结盟读数（a / b / via / day）走 LOGGER：判据从服务端日志抓这一行分辨联盟是怎么成的。
+        sim.setAllianceLog(line -> LOGGER.info("{}", line));
         // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
         sim.diplomacy().setWarPrepDays(prepDays(level));
         return sim;

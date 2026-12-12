@@ -208,6 +208,15 @@ public final class NameplateRenderer {
     private static String lastVassalSlots = "";
     /** 诊断用：本帧每块牌**附庸格的颜色**，形如 {@code #1=ff4060ff|ff4060ff}（「+N」角标记 {@code -}）。 */
     private static String lastVassalColors = "";
+    /**
+     * 判据读数：本帧真填进盟友块里的每个「AI 盟国纹章格」，一行一个，形如
+     * {@code [nameplate] ally-cell polity=秦国 crest=#00ff00 kingdom=#00ff00 plate=中城 match=true}。
+     *
+     * <p>{@code crest} 是<b>这一格身上</b>的颜色（{@link NameplateLayout.AllyCell#color()}，就是真会画出去的那个），
+     * {@code kingdom} 是快照里该盟国自己的王国色；两者相等才说明「纹章格画的是这个盟国的品牌色」。
+     * 只记 AI 盟国（玩家盟友画的是皮肤，没纹章色可对），每帧重建。</p>
+     */
+    private static final java.util.LinkedHashSet<String> ALLY_CELL_LINES = new java.util.LinkedHashSet<>();
     /** 诊断用：本帧相机的俯仰角、偏航角、位置、GUI 缩放、正交权重（出问题时一眼看出机位/模式对不对）。 */
     private static double lastPitchDegrees;
     /** 诊断用：本帧相机的偏航角（度，原版口径 0=正南、90=正西）。调机位脚本用它核对相机真的转过去了。 */
@@ -341,6 +350,12 @@ public final class NameplateRenderer {
                 lastDrawn > 0 ? lastVassalTiers : "无",
                 lastDrawn > 0 ? lastVassalSlots : "无",
                 lastDrawn > 0 ? lastVassalColors : "无");
+        // item 224：AI 盟国纹章格的 provenance（哪个盟国、格子到底画了什么颜色），一行一个。
+        if (lastDrawn > 0) {
+            for (String allyCellLine : ALLY_CELL_LINES) {
+                WorldBoxMod.LOGGER.info("{}", allyCellLine);
+            }
+        }
     }
 
     /**
@@ -1780,6 +1795,7 @@ public final class NameplateRenderer {
     // ---------------------------------------------------------------- 数据
 
     private static List<Plate> collect(SimSnapshot snapshot) {
+        ALLY_CELL_LINES.clear();
         Map<Integer, SimSnapshot.PolityInfo> polities = new HashMap<>();
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             polities.put(polity.id(), polity);
@@ -1888,9 +1904,28 @@ public final class NameplateRenderer {
             }
             SimSnapshot.PolityInfo ally = polities.get(allyId);
             int color = ally == null ? 0 : ally.colorArgb();
-            cells.add(NameplateLayout.AllyCell.ally(ownerUuid(ally), color));
+            NameplateLayout.AllyCell cell = NameplateLayout.AllyCell.ally(ownerUuid(ally), color);
+            cells.add(cell);
+            if (ally != null && ownerUuid(ally).isEmpty()) {
+                recordAllyCell(self, ally, cell);
+            }
         }
         return List.copyOf(cells);
+    }
+
+    /**
+     * 记一条「AI 盟国纹章格」的 provenance（item 224）。{@code crest} 从格子上读回来、
+     * {@code kingdom} 从快照读，两边不是同一次取值——格色被谁篡改（写 0 / 写成自己的颜色 / 写成默认皮）都会对不上。
+     */
+    private static void recordAllyCell(SimSnapshot.PolityInfo self, SimSnapshot.PolityInfo ally,
+            NameplateLayout.AllyCell cell) {
+        if (ALLY_CELL_LINES.size() >= MAX_RECT_SUMMARY) {
+            return;
+        }
+        ALLY_CELL_LINES.add(String.format(
+                "[nameplate] ally-cell polity=%s crest=#%06x kingdom=#%06x plate=%s match=%s",
+                ally.name(), cell.color() & 0xFFFFFF, ally.colorArgb() & 0xFFFFFF, self.name(),
+                cell.color() == ally.colorArgb()));
     }
 
     /**
@@ -2136,6 +2171,7 @@ public final class NameplateRenderer {
         lastCrowns = "";
         lastAllyCellKinds = "";
         lastPolityColors = "";
+        ALLY_CELL_LINES.clear();
         mode = NameplateLayout.Mode.PERSPECTIVE;
         NameplateOverlay.clear();
     }

@@ -703,6 +703,7 @@ public final class DiplomacyOffice {
                 sim.setStance(mail.fromPolityId, mail.toPolityId, Stance.ALLIANCE);
                 mail.status = MailStatus.ACCEPTED;
                 announce("🤝 " + sender.name + " 与 " + responder.name + " 结盟（" + alliance.name + " Lv" + alliance.level + "）");
+                sim.recordAllianceFormed(sender.name, responder.name, "respond");
                 return Result.ok("已结盟：" + alliance.describe());
             }
             case BREAK_ALLIANCE -> {
