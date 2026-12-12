@@ -4,6 +4,8 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentNameplate;
+import com.yumo233.worldbox.sim.behaviour.SimPathFollower;
+import com.yumo233.worldbox.sim.behaviour.SimPathGrid;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -31,7 +33,7 @@ import net.minecraft.world.level.Level;
  *
  * <p>B1 不挂任何 goal，实体召唤后只会原地站着（重力 / 碰撞还是原版的）；移动、寻路、战斗是 B2。</p>
  */
-public abstract class AbstractResident extends PathfinderMob {
+public abstract class AbstractResident extends PathfinderMob implements SimAgentTarget {
 
     public static final String TAG_RESIDENT_ID = "residentId";
     public static final String TAG_CITY_ID = "cityId";
@@ -80,14 +82,18 @@ public abstract class AbstractResident extends PathfinderMob {
     }
 
     /**
-     * B1：不注册任何原版 goal。
+     * 注册居民行为层（ADR 0023，A3）。
      *
-     * <p>{@code Mob} 的构造器会在字段初始化之前调到这里，所以这里只能为空——要加行为也得等
-     * B2 用自定义 {@code Goal}，并且不能碰原版 {@code Zombie} 那套。</p>
+     * <p>只挂一个自定义 {@link ResidentBehaviourGoal}：它每 4 tick 抽一条行为（随机移动 / 回家 / 求职 /
+     * 进食 / 逃命），两次决策之间做 IDLE 防站桩（低频位移 + 随机转身）。不挂任何原版 {@code Zombie} /
+     * {@code Villager} 的 goal——居民的 AI 由模拟层下指令、我们自己写。</p>
+     *
+     * <p>注意：{@code Mob} 的构造器会在字段初始化之前调到这里，所以 goal 的构造器不许读本类字段；
+     * {@link ResidentBehaviourGoal} 只存 {@code this} 引用，字段都在 {@code tick()} 里才读。</p>
      */
     @Override
     protected void registerGoals() {
-        // 故意留空：B1 只验证「实体存在 + 字段同步 + 原版外观」，行为由 B2 的自定义 AI 接管。
+        this.goalSelector.addGoal(0, new ResidentBehaviourGoal(this));
     }
 
     @Override
@@ -241,5 +247,120 @@ public abstract class AbstractResident extends PathfinderMob {
         } catch (IllegalArgumentException ignored) {
             return ResidentDuty.CITIZEN;
         }
+    }
+
+    // ---- 目标 setter 与跟随（ADR 0025；SimAgentEntity 落地后整段删掉、改继承）----
+
+    /** 走路基准速度（格 / tick）：1.2 m/s ≈ 0.06 格/tick；行为层传的是倍率。 */
+    private static final double BASE_BLOCKS_PER_TICK = 0.06d;
+
+    /** 沿路径推进的位置产出点；{@code null} = 没任务。 */
+    @Nullable
+    private SimPathFollower follower;
+    /** 行为层想要的朝向；{@code null} = 没指定，静止时保持上一帧朝向。 */
+    @Nullable
+    private Float desiredYaw;
+
+    @Override
+    public void setSimDestination(double x, double z,
+                                  java.util.List<SimPathGrid.Point> path, double speed) {
+        java.util.List<SimPathGrid.Point> points;
+        if (path.size() <= 1) {
+            // 空路径（IDLE 微动）或「已经在目标格里」：走两点直线，不建搜索结构
+            // （ADR 0025 决定第 2 条）。也顺手把终点落到精确坐标，而不是格心。
+            points = SimPathFollower.straightLine(this.getX(), this.getZ(), x, z);
+        } else {
+            // 网格路径的首点是出发格的格心，先把「实体此刻的精确位置」接上去，
+            // 免得第一拍被拽回格心（ADR 0025 决定第 1 条：连续推进、不瞬移）。
+            points = new java.util.ArrayList<>(path.size() + 1);
+            points.add(new SimPathGrid.Point(this.getX(), this.getZ()));
+            points.addAll(path);
+        }
+        this.follower = new SimPathFollower(points, BASE_BLOCKS_PER_TICK * speed);
+    }
+
+    @Override
+    public void setSimFacing(float yaw) {
+        this.desiredYaw = yaw;
+    }
+
+    @Override
+    public boolean hasSimTask() {
+        return this.follower != null && !this.follower.done();
+    }
+
+    @Override
+    public void clearSimDestination() {
+        this.follower = null;
+    }
+
+    /** 每个服务端 tick 把模拟层算出的位置推给 {@link #applySimTransform}。 */
+    @Override
+    public void aiStep() {
+        super.aiStep();
+        if (this.level().isClientSide()) {
+            return;
+        }
+        // 死后模拟层必须收手：不再 setPos、不推进路径、不喂走路动画、不转朝向。
+        // 死亡时 LivingEntity.isImmobile() 就是 isDeadOrDying()，于是 LivingEntity.aiStep() 走
+        // isImmobile 那一支、根本不调 serverAiStep()，goalSelector 也不 tick：行为层 goal 的
+        // canContinueToUse() 不会被问、stop() 不会被调，follower 不会被清。不在这里拦，尸体就会
+        // 顺着剩余路径每 tick 被 setPos 挪一段、腿也继续摆。
+        if (this.isDeadOrDying()) {
+            return;
+        }
+        boolean walking = this.follower != null && !this.follower.done();
+        // 朝向可以脱离位移单独生效：IDLE 关掉微动、只留转身时走这条
+        // （ADR 0023「转身仍可用，即使位移关掉」）。既没位移也没朝向就什么都不做。
+        if (!walking && this.desiredYaw == null) {
+            return;
+        }
+        // 过渡实现用 setPos 硬摆位置，会把垂直下落一起吃掉（摔落测试踩到：空中每 tick 被摆回原 Y，
+        // 掉 4 格就冻住）。所以离地时不跟随、也不推进路径，等落地再续；空中只保留朝向。
+        // 真正的 SimAgentEntity 按位移推进、不瞬移，不会有这个问题，这段随过渡实现一起删。
+        boolean airborne = walking && !this.onGround();
+        if (walking && !airborne) {
+            this.follower.tick();
+        }
+        boolean follow = walking && !airborne;
+        this.applySimTransform(follow ? this.follower.x() : this.getX(),
+                follow ? this.follower.z() : this.getZ(),
+                this.desiredYaw == null ? this.getYRot() : this.desiredYaw, 1.0f);
+    }
+
+    /**
+     * 把实体推到模拟层给的位置并转身（ADR 0025 决定第 1 条）。
+     *
+     * <p><b>只做三件事</b>：推进位置、喂走路动画、按移动方向设 yaw。不选目标、不算路径、
+     * 不读世界状态、不掷随机数。</p>
+     *
+     * <p>这是 {@code SimAgentEntity} 落地前的过渡实现：签名与语义照 ADR 0025 写死，
+     * 基类合入后删掉本方法、改为继承，行为层与模拟层都不用改。</p>
+     *
+     * @param tx          模拟层给的目标 x
+     * @param tz          模拟层给的目标 z
+     * @param targetYaw   模拟层给的目标朝向；静止时传上一帧朝向，保持不抖
+     * @param partialTick 插值用
+     */
+    protected void applySimTransform(double tx, double tz, float targetYaw, float partialTick) {
+        double fromX = this.getX();
+        double fromZ = this.getZ();
+        double dx = tx - fromX;
+        double dz = tz - fromZ;
+        double dist = Math.sqrt(dx * dx + dz * dz);
+
+        if (dist > 1e-6d) {
+            this.setPos(tx, this.getY(), tz);
+            // 有位移：朝向位移方向（MC yaw：0 = +Z，-90 = +X），归一到 [-180, 180)。
+            this.setYRot(net.minecraft.util.Mth.wrapDegrees(
+                    (float) (Math.atan2(dz, dx) * 180.0d / Math.PI) - 90.0f));
+        } else {
+            // 静止：用模拟层给的朝向（IDLE 随机转身走这条），不归零、不抖。
+            this.setYRot(net.minecraft.util.Mth.wrapDegrees(targetYaw));
+        }
+        this.setYHeadRot(this.getYRot());
+        this.yBodyRot = this.getYRot();
+        // 喂走路动画：没位移就归零，别原地蹬腿。
+        this.walkAnimation.update(dist > 1e-6d ? (float) (dist * 20.0d) : 0.0f, partialTick);
     }
 }
