@@ -125,16 +125,89 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
 | 火-焦黑格 | ≥ **1000** | 服务端回执里的实际换料格数 |
 | 瘟疫-病斑格 | ≥ **1000** | 同上 |
 
-### 读数（run `48765265816`）
+### 读数（run `49025327613`）
 
-> 见下方「实测读数」节（CI 跑完后填入）。
+```
+label=火-基线 region=(0, 0, 100, 100) pixels=10000 changed_pixels=0 changed_ratio=0.0000 mean_abs=0.00 max_abs=0 verdict=PASS
+label=瘟疫-基线 region=(0, 0, 100, 100) pixels=10000 changed_pixels=0 changed_ratio=0.0000 mean_abs=0.00 max_abs=0 verdict=PASS
+label=火-受灾区 region=(377, 190, 99, 99) pixels=9801 changed_pixels=3760 changed_ratio=0.3836 mean_abs=29.78 max_abs=207 verdict=PASS
+label=瘟疫-受灾区 region=(377, 190, 99, 99) pixels=9801 changed_pixels=4003 changed_ratio=0.4084 mean_abs=25.11 max_abs=127 verdict=PASS
+label=火-左缘 region=(2, 2, 14, 14) pixels=196 changed_pixels=0 changed_ratio=0.0000 mean_abs=0.00 max_abs=0 verdict=PASS
+label=瘟疫-左缘 region=(2, 2, 14, 14) pixels=196 changed_pixels=0 changed_ratio=0.0000 mean_abs=0.00 max_abs=0 verdict=PASS
+label=时间对照 region=(2, 2, 14, 14) pixels=196 changed_pixels=0 changed_ratio=0.0000 mean_abs=0.00 max_abs=0 verdict=PASS
+label=火-焦黑格 读数=11288 下限=1000 verdict=PASS
+label=瘟疫-病斑格 读数=11289 下限=1000 verdict=PASS
+label=瘟疫-枯死格 读数=224 下限=0 verdict=PASS
+  → 确认是远景帧、采样区由程序投影给出 verdict=PASS
+  → 刷新发生在放灾之后、截图之前，且未重新进沙盘 verdict=PASS
+verdict=GREEN
+```
+
+## 云端 GameTest 读数（run `49023135345`，`bf9ab004`）
+
+两种沙盘尺寸各跑一遍，`] FAIL ` 一行都没有：
+
+```
+sandbox.size=512 ：========= 121 GAME TESTS COMPLETE IN 2.798 min ======================
+sandbox.size=512 ：All 121 required tests passed :)
+sandbox.size=1024：========= 121 GAME TESTS COMPLETE IN 7.776 min ======================
+sandbox.size=1024：All 121 required tests passed :)
+```
+
+跟按列缓存直接相关的两条用例（读数是缓存命中之后的量级，不是整块真读）：
+
+```
+512 ：地坪增量刷新：170×170，1 次处理，最慢 7 ms（防跑飞上限 40 ms），城心 topSolid 78 → 81
+512 ：地坪重发节流：广播 2 次，最近间隔 5000 ms
+1024：地坪增量刷新：300×300，8 次处理，最慢 10 ms（防跑飞上限 40 ms），城心 topSolid 67 → 70
+1024：地坪重发节流：广播 2 次，最近间隔 5000 ms
+```
 
 ## 对照（改前的产物）
 
 分支 `YuMo-233/item225-far-before` = 基线 `item217-disaster-visual` + 只 cherry-pick 场景/判据/工具
 （**不含任何 Java 改动**，即没有远景覆盖色）。同一套场景、同一套判据（run `48766002023`）。
 
-> 见下方「改前对照读数」节（CI 跑完后填入）。
+同一份判据在基线分支上是 RED：受灾区 `changed_ratio` 0.0876 / 0.0834（阈值 0.35），
+免灾前后画面几乎没变；左缘对照还因当时采样框是大框而误动。证明这条门禁认得出「没远景覆盖色」与「有」的差别。
+
+## 归因边界：这条 GREEN 证明不了 `(8,48,39)` 起了作用
+
+`verdict=GREEN` 只证明「远景帧里受灾区的画面变了、且远离灾害的地方没变」。它**不能**把
+`changed_ratio` 的上涨归给覆盖色，因为两次 run 之间采样方式同时变了三处：
+
+| 项 | 老 run `48765265816` | 新 run `49025327613` |
+|---|---|---|
+| `[far-view]` | `mode=ortho dist=174.0 band=NEAR vhh=139.7` | `mode=ortho dist=364.0 band=MID vhh=290.8` |
+| 采样框 | **写死** `342×192` = 65664 px（`region=(256,144,342,192)`） | **程序投影** `99×99` = 9801 px（`region=(377,190,99,99)`） |
+| 火-受灾区 `changed_ratio` | **0.2197** | **0.3836** |
+| 瘟疫-受灾区 `changed_ratio` | **0.2589** | **0.4084** |
+| 火-焦黑格 | 5025 | 11288 |
+| `verdict` | **RED** | **GREEN** |
+
+相机从 `dist=174/NEAR` 拉到 `dist=364/MID`，同一个灾害半径在屏上只剩 99 px 见方；框跟着收到灾害本体上，
+没被灾及的地面不再摊进来稀释。**框更紧 + 拉更远，本身就会把 `changed_ratio` 顶上去**，
+所以 `0.2197 → 0.3836` 里「覆盖色真的变暗了」与「采样框换成紧框」的贡献分不开。
+`焦黑格 5025 → 11288` 同理：那是 `[disaster-region]` 报的换料格数，跟像素判据不是一回事（换料本来就有，只是远景以前看不见）。
+
+颜色这条主张只能落在下面两组证据上 —— 它们都不经过帧比对：
+
+1. 三行 `[far-palette]`（同一 run 的 `client.log`，`Render thread` 打的调色板量化读数）：
+
+```
+[worldbox] [far-palette] 原地形 方块色=6D9930 rgb=109,153,48 量化槽=3 远景rgb=130,181,82
+[worldbox] [far-palette] 烧后 方块色=083027 rgb=8,48,39 量化槽=0 远景rgb=11,17,20
+[worldbox] [far-palette] 病后 方块色=002D00 rgb=0,45,0 量化槽=1 远景rgb=28,54,38
+```
+
+   `(8,48,39)` 落槽 0 → 远景 `(11,17,20)`（近黑），`(0,45,0)` 落槽 1 → `(28,54,38)`（暗绿），
+   两者与原地形 `(130,181,82)` 拉得很开；这就是「远景能看出焦黑与病斑」的**直接**证据。
+2. 单测 `VoxelSurfaceOverrideTest.overrideColorsAreDark()`（单测表 A.1）：覆盖色长度必须压到基色槽窗口下限以下，
+   否则量化时落不到暗槽（方向那一半见上面 §焦黑方向不能贴岩石）。
+
+要把「颜色」和「采样框」真正分开，得在**同一机位、同一采样框**下跑一次「有覆盖色 / 无覆盖色」两帧对拍。
+本轮没做，所以这条报告的结论只到「远景帧里灾区变了、颜色映射读数对」为止，
+不宣称 `changed_ratio` 的涨幅归因于颜色。
 
 ## 为什么要动 `SculptService`（远景色与「重发序号」的归属）
 
@@ -169,12 +242,20 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
 按高度判就永远看不到焦黑；反过来城市地坪抬高会让整片矩形的高度全变，按高度判就变成每次全读，
 预算（单次 10 ms 切片）立刻破。谁真改了地表方块，由 `invalidateSurfaceOverrides` 显式作废。
 
+**「第一次脏标必发」靠什么保证**：`refreshColumns` 只有把本批矩形啃完才返回 `done=true`；
+`CityPlateRefresher.tick` 见到 `done=false` 就直接 return，广播计数器不动、脏标留到下一 tick。
+所以「缓存是空的」这件事本身不会吞掉广播 —— 会吞的是「判据写错 → 第一次 tick 要真读一大片 → 把 10 ms 切片啃穿」，
+那一轮 run `48922145121` 两条用例就是一起红的：`第 1 次处理花了 669 ms，超过防跑飞上限 40 ms` 与
+`第一次脏标没广播出去：0`。判据换成「算过没有」之后，第一次 tick 走「算过就抄」，`done=true`，广播照发；
+上面那组读数（广播 2 次 / 间隔 5000 ms、最慢 7–10 ms）就是它现在的样子。
+
 **已知边界**：缓存不感知「大面积换世界」——同尺寸重建地形（如 SimHost 重开一局）不经过 markRect，
 缓存里的「算过」会跟到新世界。以后要治，在重建地形那里补一次 `invalidateSurfaceOverrides(全图)`。
 
 **后台线程不许读方块**：`getBlockState` 会同步等区块加载（`ServerChunkCache.getChunk → join`），而区块加载得靠服务端线程推进；
 后台重发线程（`prepare`）若拿着 `CACHE_LOCK` 去读，就会和「在 `OverlayRefreshQueue`/`CityPlateRefresher` 里等这把锁的服务端线程」互相等死。
 所以 `decorate` 只在服务端线程真读；后台线程一律用缓存旧值（作废只清「算过没」，旧值仍在），漏的列由服务端线程下次刷新补。
+
 ## 已知边界
 
 - **地震在远景不可见**：远景不画建筑（ADR 0002），建筑移除在远景没有对应像素；地震的地形升降会改
