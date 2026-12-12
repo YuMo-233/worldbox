@@ -2550,6 +2550,8 @@ public final class SandboxSim implements SimView, SimControl {
         private final Map<Integer, Integer> allianceLevels = new LinkedHashMap<>();
         /** 王国 id → 联盟 id（0 = 没入盟）。v10 带上，客户端拿它查联盟真色。 */
         private final Map<Integer, Integer> allianceIds = new LinkedHashMap<>();
+        /** 联盟取色表（v10）：盟 id → 服务端结盟时定下的颜色。 */
+        private final List<SimView.AllianceColor> alliances;
         /** 军队每天走几格。 */
         private final int marchSpeed;
 
@@ -2574,6 +2576,7 @@ public final class SandboxSim implements SimView, SimControl {
             this.stances.putAll(sim.stances);
             this.events = sim.events.recent(EventLog.MAX_EVENTS);
             this.eventsAdded = sim.events.addedCount();
+            this.alliances = List.copyOf(sim.alliances());
         }
 
         @Override
@@ -2675,6 +2678,11 @@ public final class SandboxSim implements SimView, SimControl {
         public int allianceId(int polityId) {
             Integer id = allianceIds.get(polityId);
             return id == null ? 0 : id;
+        }
+
+        @Override
+        public List<AllianceColor> alliances() {
+            return alliances;
         }
 
         @Override
