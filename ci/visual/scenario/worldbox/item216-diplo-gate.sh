@@ -19,9 +19,10 @@
 #       断言：行数为 0 的栏必须带「空栏=暂无」（主人打回的「空栏整片空白」），
 #       并且占位行 y > 0、y + 行高 <= 屏高（在屏幕内），盒里还得真的画出了字（见第三段）。
 #
-#         [diplo-hint] 名= 渲染宽= 允许宽= 提示右缘= 面板右缘= 越界=yes|no 行数= 该折行数= 最宽行= 截断=yes|no 文本=
+#         [diplo-hint] 名= 渲染宽= 允许宽= 提示右缘= 面板右缘= 越界=yes|no 行右缘= 行越界=yes|no 行数= 该折行数= 最宽行= 截断=yes|no 文本=
 #         [diplo-alliance] 行= 渲染宽= 允许宽= 行数= 该折行数= 最宽行= 截断=yes|no 文本=
-#       断言：提示行 越界=no（右缘 <= 面板右缘）、截断=no；联盟行 截断=no。
+#       断言：提示行 越界=no（右缘 <= 面板右缘）、行越界=no（折行后每一行的右端都不越过面板右缘）、
+#             截断=no；联盟行 截断=no。
 #       截断的定义：一行装不下（渲染宽 > 允许宽）而 AUI 只渲染了 1 行（行数<=1）——
 #       行数是问 AUI 自己（Text.wrap）拿的真实渲染行数，不是自己按宽度估的，
 #       所以 white-space:nowrap 的省略号截断能被抓出来（改前红、改后绿）。
@@ -133,6 +134,14 @@ else
       ''|-) bad "附庸行 vassal-line-0 没有文本（拿到：${VASSAL_TEXT:-空}），这块可能是空壳" ;;
       *) note "  ok 附庸行有文本（附庸文本=${VASSAL_TEXT}）" ;;
     esac
+
+    # 二·七 附庸行参数都填上了：不许有未替换的 %s，也不许「距下次上缴 - 天」这种空日数。
+    VASSAL_PH=$(printf '%s' "$LINE" | sed -n 's/.*附庸占位=\([^ ]*\).*/\1/p')
+    case "${VASSAL_PH:-}" in
+      no) note "  ok 附庸行参数已填（附庸占位=no，附庸文本=${VASSAL_TEXT}）" ;;
+      yes) bad "附庸行有空参数痕迹（附庸占位=yes，附庸文本=${VASSAL_TEXT}）：兵/城/天数/已上缴兵没填全" ;;
+      *) bad "诊断行里没有「附庸占位」字段（拿到：${VASSAL_PH:-空}）" ;;
+    esac
   fi
 fi
 
@@ -196,6 +205,14 @@ else
       note "  ok 提示 $name 未越界（提示右缘=$hright <= 面板右缘=$pright）"
     else
       bad "提示 $name 顶出面板右缘（提示右缘=${hright:-空} > 面板右缘=${pright:-空}，越界=${over:-空}）"
+    fi
+    # 折行后每一行的右端 x + 宽 都不许越过面板右缘：行右缘 = 最宽那一行的右端。
+    lright=$(printf '%s' "$one" | sed -n 's/.*行右缘=\([^ ]*\).*/\1/p')
+    lover=$(printf '%s' "$one" | sed -n 's/.*行越界=\([^ ]*\).*/\1/p')
+    if [ "$lover" = "no" ]; then
+      note "  ok 提示 $name 折行后每行都在框内（行右缘=$lright <= 面板右缘=$pright）"
+    else
+      bad "提示 $name 折行后仍有行顶出面板右缘（行右缘=${lright:-空} > 面板右缘=${pright:-空}，行越界=${lover:-空}）"
     fi
     if [ "$cut" = "no" ]; then
       note "  ok 提示 $name 未被截断（渲染宽=$need 允许宽=$box）"

@@ -111,8 +111,8 @@ class EngineHintLayoutTest {
     private static final java.util.function.ToIntFunction<String> SIX_PX_PER_CHAR = s -> s.length() * 6;
 
     @Test
-    @DisplayName("提示折行走通用工具：宽度口径 = 面板内容宽，超宽才折、装得下不折")
-    void hintLinesUseSharedTextFit() {
+    @DisplayName("提示折行走 yumoai 的 TextWrap：宽度口径 = 面板内容宽，超宽才折、装得下不折")
+    void hintLinesUseSharedTextWrap() {
         // 427 视口 → 提示宽 306px = 51 字/行（6px/字）
         assertEquals(306, EngineHintLayout.hintWidth(427));
         String shortText = "按 F 确认落点";

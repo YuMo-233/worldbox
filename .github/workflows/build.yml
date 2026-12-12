@@ -31,7 +31,7 @@ env:
   # 检出的目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒
   # （"The project name '.yumoai' must not start or end with a '.'"），所以叫 yumoai-src。
   YUMOAI_REPO: YuMo-233/yumoai
-  YUMOAI_REF: 248270ed098c36877ae560f670dbfe10f29e9978
+  YUMOAI_REF: ba30f307e3eaaf7f749e28e335130fd5a215f99d
   # GameTest 进程的堆。Gradle 的 JavaExec 会 fork 一个新 JVM 跑游戏，build.gradle 的 runs 块
   # 只把 sandbox.size 这一条系统属性传进去（没有留给堆的参数口子，且不允许改 build.gradle），
   # 所以用 _JAVA_OPTIONS 注入 —— JVM 自己认这个环境变量，和 Gradle 的命令行拼装无关。

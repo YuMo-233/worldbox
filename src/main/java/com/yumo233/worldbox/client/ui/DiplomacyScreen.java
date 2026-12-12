@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
+import com.yumo233.yumoai.ui.TextWrap;
+
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
@@ -114,10 +116,10 @@ public class DiplomacyScreen extends ApricityScreen {
     private static final String HINT_CLASS = "wb-hint";
 
     /**
-     * 给 {@link TextFit} 的尺子：{@link SetupPresets#textWidth} 返回 double，这里裁成 int。
+     * 给 {@link TextWrap} 的尺子：{@link SetupPresets#textWidth} 返回 double，这里裁成 int。
      * 提示行是 9px 字号，与 {@link #HINT_FONT_PX} 同一口径。
      */
-    private static final java.util.function.ToIntFunction<String> hintMeasure =
+    private static final TextWrap.Measurer hintMeasure =
             s -> (int) Math.ceil(SetupPresets.textWidth(s, HINT_FONT_PX));
 
     /** 已经下发给 DOM 的标签列宽（按 id 记），没变就不再写内联样式。 */
@@ -189,6 +191,7 @@ public class DiplomacyScreen extends ApricityScreen {
         applyViewportBudget();
         applyLabelWidths();
         paint();
+        wrapHintText();
         logPanelDiagnostic();
         logLabelFit();
         logHintFit();
@@ -827,6 +830,7 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 附庸行y=" + vassalY + " 附庸行高=" + vassalH
                 + " 宗主行y=" + suzerainY + " 宗主行高=" + suzerainH
                 + " 附庸文本=" + blankAsDash(textOf("vassal-line-0"))
+                + " 附庸占位=" + (hasPlaceholderTrace(textOf("vassal-line-0")) ? "yes" : "no")
                 + " 屏高=" + screenHeight;
         if (line.equals(diagDump)) {
             return;
@@ -852,6 +856,17 @@ public class DiplomacyScreen extends ApricityScreen {
 
     private static String blankAsDash(String value) {
         return value == null || value.isBlank() ? "-" : value.replace(' ', '_');
+    }
+
+    /**
+     * 附庸行文本里有没有「空参数痕迹」：未替换的 {@code %s} 占位符，或「距下次上缴 - 天」里的空日数。
+     * 门禁据此断言附庸行不是空壳（真实兵/城/天数/已上缴兵都填上了）。
+     */
+    private static boolean hasPlaceholderTrace(String text) {
+        if (text == null) {
+            return false;
+        }
+        return text.contains("%s") || text.contains(" - ");
     }
 
     /**
@@ -931,6 +946,56 @@ public class DiplomacyScreen extends ApricityScreen {
     }
 
     /**
+     * 把面板里的提示行 / 联盟行按各自盒宽预先折好，用 {@code \n} 连起来下发。
+     *
+     * <p>为什么在 Java 里折：{@code .wb-hint} 的 {@code white-space} 已改成 {@code pre-wrap}，
+     * AUI 会把 {@code \n} 当硬换行（{@code style/Text.java wrapUncached} 先 {@code splitLines}），
+     * 所以下发几行它就画几行，不再靠省略号。折宽取 AUI 自己解出的折行宽（装不到时退回盒宽），
+     * 保证下发的每一行都在 AUI 的折宽之内，不会被它再折一次。
+     * 折行工具是通用工具 {@link TextWrap}，与放置确认框、yumoai 提示同一份实现。</p>
+     *
+     * <p>幂等：已经带 {@code \n} 的文本再折一遍，每段都装得下，结果不变。</p>
+     */
+    private void wrapHintText() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        // getElementsByClassName 可能是活列表，先拷一份再改文本。
+        List<Element> hints = new ArrayList<>(document.getElementsByClassName(HINT_CLASS));
+        for (Element element : hints) {
+            if (element == null || !element.isVisible) {
+                continue;
+            }
+            Element.DOMRect rect = element.getBoundingClientRect();
+            if (rect == null || rect.width <= 0) {
+                continue; // 还没布局 / 隐藏的空占位
+            }
+            String content = textOf(element);
+            if (content == null || content.isEmpty()) {
+                continue;
+            }
+            // 折宽优先用 AUI 自己解出来的数（容器内容宽减掉内边距后的那个值），
+            // 它可能比盒宽略小（例如 190.2 vs 192.5）；按盒宽折的话，落在两者之间的行
+            // 会被 AUI 再折一次，行数就跟我们下发的不一致。AUI 拿不到时退回盒宽。
+            double aui = auiWrapWidth(element);
+            double limit = aui > 0 && aui < rect.width ? aui : rect.width;
+            int wrapWidth = (int) Math.floor(limit);
+            if (wrapWidth <= 0) {
+                continue;
+            }
+            List<String> lines = TextWrap.wrap(content, wrapWidth, hintMeasure);
+            if (lines.size() <= 1) {
+                continue; // 一行装得下，不动
+            }
+            String next = String.join("\n", lines);
+            if (!next.equals(content)) {
+                element.setTextContent(next);
+            }
+        }
+    }
+
+
+    /**
      * 面板里的提示行 / 联盟行各一行读数，给云端判据断言两件事：
      * <ol>
      *   <li><b>提示右缘不越面板右缘</b>：{@code 提示右缘 <= 面板右缘}；</li>
@@ -943,7 +1008,7 @@ public class DiplomacyScreen extends ApricityScreen {
      * 只能量几何：右缘比值、以及「这句字要多宽 vs 布局给了多宽」。</p>
      *
      * <p>宽度尺子用 {@link SetupPresets#textWidth}（与 AUI 同一把）；
-     * 「该折几行 / 折完最宽行」用通用工具 {@link TextFit}（与放置确认框、yumoai 提示同一份实现）；
+     * 「该折几行 / 折完最宽行」用通用工具 {@link TextWrap}（与放置确认框、yumoai 提示同一份实现）；
      * 「实际渲染几行」问 AUI 自己（{@link #renderedLines}）。两者对照才判得出截断：
      * 一行装不下（{@code 渲染宽 > 允许宽}）而 AUI 又只画了 1 行，才是被省略号吃了。</p>
      */
@@ -983,7 +1048,7 @@ public class DiplomacyScreen extends ApricityScreen {
     /**
      * 这一行 AUI 到底渲染成了几行。
      *
-     * <p><b>为什么不用自己的尺子算</b>：{@link TextFit} 只算「按宽度该折几行」，它不知道
+     * <p><b>为什么不用自己的尺子算</b>：{@link TextWrap} 只算「按宽度该折几行」，它不知道
      * {@code white-space}。而 {@code .wb-hint} 原来是 {@code nowrap}：内容再长也只画 1 行、
      * 多出来的用省略号吃掉 —— 这种情况在「该折几行」里看不出来，必须问 AUI 自己。
      * {@code Text.wrap(Element)} 就是渲染器用的那一个（{@code style/Text.java:1017}），
@@ -1014,8 +1079,11 @@ public class DiplomacyScreen extends ApricityScreen {
         double right = rect.x + rect.width;
         boolean over = right > panelRight + 0.5;
         int rendered = renderedLines(element);
-        int wouldWrap = TextFit.lineCount(content, (int) Math.floor(box), hintMeasure);
-        double widest = TextFit.widestLine(content, (int) Math.floor(box), hintMeasure);
+        int wouldWrap = wrappedLineCount(content, (int) Math.floor(box));
+        double widest = widestWrappedLine(content, (int) Math.floor(box));
+        // 折完每一行都同一个左边 x，所以「最宽那一行的右缘」就是各行右缘的上界。
+        double lineRight = rect.x + widest;
+        boolean lineOver = lineRight > panelRight + 0.5;
         // 只有「一行装不下、AUI 又确实只画了一行」才是被省略号吃了（截断）。
         boolean clipped = need > box + 0.5 && rendered <= 1;
         return "[diplo-hint] 名=" + name
@@ -1024,6 +1092,8 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 提示右缘=" + oneDecimal(right)
                 + " 面板右缘=" + oneDecimal(panelRight)
                 + " 越界=" + (over ? "yes" : "no")
+                + " 行右缘=" + oneDecimal(lineRight)
+                + " 行越界=" + (lineOver ? "yes" : "no")
                 + " 行数=" + rendered
                 + " 该折行数=" + wouldWrap
                 + " 最宽行=" + oneDecimal(widest)
@@ -1053,6 +1123,20 @@ public class DiplomacyScreen extends ApricityScreen {
         com.sighs.apricityui.style.Text.WrappedText wrapped = com.sighs.apricityui.style.Text.wrap(element);
         return wrapped == null ? 0 : wrapped.width();
     }
+
+    /** 按提示字号把文字折成几行（转调 yumoai 的 {@link TextWrap}）。 */
+    private static int wrappedLineCount(String text, int maxWidth) {
+        return TextWrap.wrap(text, maxWidth, hintMeasure).size();
+    }
+
+    /** 折完后最宽那一行的渲染宽（像素）。 */
+    private static double widestWrappedLine(String text, int maxWidth) {
+        double widest = 0;
+        for (String line : TextWrap.wrap(text, maxWidth, hintMeasure)) {
+            widest = Math.max(widest, SetupPresets.textWidth(line, HINT_FONT_PX));
+        }
+        return widest;
+    }
     /** 一行联盟行：AUI 渲染了几行 vs 该折几行（只画 1 行且装不下 = 被省略号吃了）。 */
     private String allianceFitLine(String id) {
         Element element = document.getElementById(id);
@@ -1070,8 +1154,8 @@ public class DiplomacyScreen extends ApricityScreen {
         double box = rect.width;
         double need = SetupPresets.textWidth(content, HINT_FONT_PX);
         int rendered = renderedLines(element);
-        int wouldWrap = TextFit.lineCount(content, (int) Math.floor(box), hintMeasure);
-        double widest = TextFit.widestLine(content, (int) Math.floor(box), hintMeasure);
+        int wouldWrap = wrappedLineCount(content, (int) Math.floor(box));
+        double widest = widestWrappedLine(content, (int) Math.floor(box));
         boolean clipped = rendered > 0 && need > box + 0.5 && rendered <= 1;
         return "[diplo-alliance] 行=" + id
                 + " 渲染宽=" + oneDecimal(need)

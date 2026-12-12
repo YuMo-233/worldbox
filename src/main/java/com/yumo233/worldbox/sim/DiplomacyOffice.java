@@ -310,6 +310,13 @@ public final class DiplomacyOffice {
         Long last = lastTributeDay.get(vassalPolityId);
         return last == null ? -1L : last;
     }
+    /**
+     * 立附庸时登记上缴起点（与「VASSAL 信被接受」同一条路径、同一口径）。
+     * 不登记的话 {@link #daysUntilTribute} 会一直返回 -1，面板上「距下次上缴」就会显示成「-」。
+     */
+    public void beginTribute(int vassalPolityId, long day) {
+        lastTributeDay.put(vassalPolityId, day);
+    }
 
     /** 距下一次上缴还有几天；不是附庸返回 -1。 */
     public long daysUntilTribute(SandboxSim sim, int vassalPolityId) {

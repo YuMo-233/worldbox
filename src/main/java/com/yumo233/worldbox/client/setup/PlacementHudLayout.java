@@ -6,7 +6,7 @@ import java.util.Locale;
 import java.util.function.ToIntFunction;
 
 import com.yumo233.worldbox.client.ui.NameplateTextLayout;
-import com.yumo233.worldbox.client.ui.TextFit;
+import com.yumo233.yumoai.ui.TextWrap;
 
 /**
  * 放置确认框的版面数学（工单 {@code worldbox-place-confirm-fix} 的 A / B 两条）。
@@ -143,16 +143,16 @@ public final class PlacementHudLayout {
     }
 
     /**
-     * 兜底路径的折行：转调通用工具 {@link TextFit#wrap}（口径见那边：贪心装，优先在空格处断，
+     * 兜底路径的折行：转调 yumoai 的通用工具 {@link TextWrap#wrap}（口径见那边：贪心装，优先在空格处断，
      * CJK / 数字串 / 超长英文词就地硬断，与 AUI 的按词换行同一口径）。
      *
-     * <p>保留这个方法只为不改 {@code PlacementOverlay} 的调用点与既有单测；实现只此一份。</p>
+     * <p>保留这个方法只为不改 {@code PlacementOverlay} 的调用点与既有单测；实现只此一份（在 yumoai）。</p>
      *
      * @param maxWidth 一行最多能装多少像素
      * @param measure  量一段文字的宽度（生产里传 {@code minecraft.font.width}）
      */
     public static List<String> wrap(String text, int maxWidth, ToIntFunction<String> measure) {
-        return TextFit.wrap(text, maxWidth, measure);
+        return TextWrap.wrap(text, maxWidth, measure::applyAsInt);
     }
 
     /** 名牌条目 → 屏幕矩形（牌面 GUI 像素，含名牌自己的避让位移）。 */

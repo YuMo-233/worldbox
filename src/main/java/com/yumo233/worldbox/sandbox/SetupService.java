@@ -234,6 +234,8 @@ public final class SetupService {
     /** 立附庸：正式路径是「VASSAL 信被接受」，等价状态就是 {@code vassalOf} + {@code Stance.VASSAL}。 */
     private static void vassal(SandboxSim sim, int overlordId, int vassalId) {
         sim.polity(vassalId).vassalOf = overlordId;
+        // 登记上缴起点，否则「距下次上缴」会一直显示 -（正式路径在 VASSAL 信被接受时登记）。
+        sim.diplomacy().beginTribute(vassalId, sim.day());
         sim.setStance(overlordId, vassalId, com.yumo233.worldbox.sim.Stance.VASSAL);
     }
 
