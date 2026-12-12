@@ -51,11 +51,16 @@ public final class SandboxHeightmapSender {
 
     /** 覆盖 id 缓存的边长（跟装饰层同一张图）。 */
     private static int overrideSize;
-    /** 缓存里「这列还没算过」的哨兵。 */
-    private static final short NO_CACHED_TOP = Short.MIN_VALUE;
-    /** 覆盖 id 缓存：{@code overrideTops[i]} 是算这个 id 时的地表 Y，{@code overrideIds[i]} 是 id。 */
+    /**
+     * 覆盖 id 缓存：{@code overrideIds[i]} 是 id，{@code overrideComputed[i]} 是「这一列算过没有」。
+     *
+     * <p>命中判据只有一条：<b>这列算过没有</b>。不拿高度当判据：高度一样不代表方块没换（焦黑 / 病斑
+     * 就是把地表那格换成 {@code coal_block} / {@code sculk}，高度一格都不动），反过来城市地坪抬高
+     * 又会让整片矩形的高度全变，拿高度判就成了每次全读。谁真改了地表方块，由
+     * {@link #invalidateSurfaceOverrides} 显式把那一片标成没算过。</p>
+     */
     private static byte[] overrideIds;
-    private static short[] overrideTops;
+    private static boolean[] overrideComputed;
 
     private SandboxHeightmapSender() {}
 
@@ -297,7 +302,7 @@ public final class SandboxHeightmapSender {
      *
      * <p>远景取图会整图重算装饰层（捏一次地形就 bump 一次版本），而<b>按列读方块很贵</b>：
      * 1024 的棋盘一百万列读一遍就是几百毫秒，捏地形一轮几百次重发能把它拖成几分钟，比生成器那一遍还贵。
-     * 所以地表方块只在「没算过 / 高度变了 / 有人登记过这一片变了」时才真读一格，其余抄缓存。</p>
+     * 所以地表方块只在「没算过 / 有人登记过这一片变了」时才真读一格，其余抄缓存。</p>
      */
     private static void ensureOverrideCache(int size) {
         int cells = size * size;
@@ -305,29 +310,25 @@ public final class SandboxHeightmapSender {
             return;
         }
         overrideIds = new byte[cells];
-        overrideTops = new short[cells];
-        java.util.Arrays.fill(overrideTops, NO_CACHED_TOP);
+        overrideComputed = new boolean[cells];
         overrideSize = size;
     }
 
-    /** 整图重算用：缓存里有就抄，没有（或这一列高度变了）才真读一格方块。 */
+    /** 整图重算用：这列算过就抄缓存，没算过才真读一格方块。 */
     private static byte cachedOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
-        if (overrideTops == null || index < 0 || index >= overrideTops.length) {
-            return (byte) surfaceOverrideId(sandbox, x, topY, z);
-        }
-        if (overrideTops[index] == (short) topY) {
+        if (overrideComputed != null && index >= 0 && index < overrideComputed.length
+                && overrideComputed[index]) {
             return overrideIds[index];
         }
-        return refreshOverrideCache(sandbox, index, x, topY, z);
+        return readOverrideId(sandbox, index, x, topY, z);
     }
 
-    /** 增量刷新用：这一列刚登记过变了，必读，顺手把缓存改写。 */
-    private static byte refreshOverrideCache(ServerLevel sandbox, int index, int x, int topY, int z) {
+    /** 真读一格方块，顺手记进缓存。 */
+    private static byte readOverrideId(ServerLevel sandbox, int index, int x, int topY, int z) {
         byte id = (byte) surfaceOverrideId(sandbox, x, topY, z);
-        if (overrideIds != null && index >= 0 && index < overrideIds.length) {
+        if (overrideComputed != null && index >= 0 && index < overrideComputed.length) {
             overrideIds[index] = id;
-            overrideTops[index] = topY < Short.MIN_VALUE || topY > Short.MAX_VALUE
-                    ? NO_CACHED_TOP : (short) topY;
+            overrideComputed[index] = true;
         }
         return id;
     }
@@ -335,12 +336,12 @@ public final class SandboxHeightmapSender {
     /**
      * 一片矩形里的地表方块换了（灾害画焦黑 / 病斑、被挖掉一格之类）：把缓存那一片作废。
      *
-     * <p>作废必须由「知道哪片变了」的人做，别指望高度那条能兜住：焦黑是把地表那一格换成
-     * {@code coal_block}，高度根本不变。</p>
+     * <p>作废必须由「知道哪片变了」的人做：缓存只记「这列算没算过」，一旦算过就抄回去，
+     * 它没法自己发现方块换了——焦黑就是把地表那一格换成 {@code coal_block}，高度都不变。</p>
      */
     public static void invalidateSurfaceOverrides(int minX, int minZ, int maxX, int maxZ) {
         synchronized (CACHE_LOCK) {
-            if (overrideTops == null) {
+            if (overrideComputed == null) {
                 return;
             }
             int size = overrideSize;
@@ -350,9 +351,7 @@ public final class SandboxHeightmapSender {
             int z1 = Math.min(size - 1, Math.max(minZ, maxZ));
             for (int z = z0; z <= z1; z++) {
                 int row = z * size;
-                for (int x = x0; x <= x1; x++) {
-                    overrideTops[row + x] = NO_CACHED_TOP;
-                }
+                java.util.Arrays.fill(overrideComputed, row + x0, row + x1 + 1, false);
             }
         }
     }
@@ -360,7 +359,7 @@ public final class SandboxHeightmapSender {
     /** 换世界 / 换尺寸：缓存整个作废。 */
     private static void clearOverrideCache() {
         overrideIds = null;
-        overrideTops = null;
+        overrideComputed = null;
         overrideSize = 0;
     }
 
@@ -428,12 +427,12 @@ public final class SandboxHeightmapSender {
                         if (top < 0) {
                             tops[index] = (short) base.topSolidAt(x, z);
                             colors[index] = (byte) base.colorAt(x, z);
-                            overrides[index] = refreshOverrideCache(sandbox, index, x, base.topSolidAt(x, z), z);
+                            overrides[index] = cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z);
                         } else {
                             tops[index] = (short) top;
                             colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                     TerrainPalette.patchNoise(x, z));
-                            overrides[index] = refreshOverrideCache(sandbox, index, x, top, z);
+                            overrides[index] = cachedOverrideId(sandbox, index, x, top, z);
                         }
                     }
                     if (System.nanoTime() > deadlineNanos) {

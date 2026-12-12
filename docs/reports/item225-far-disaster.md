@@ -25,8 +25,9 @@ Item 217 在**方块层**把受灾地表换成了 `coal_block`（焦黑）/ `scu
 | `src/main/java/com/yumo233/worldbox/far/VoxelTerrainMap.java` | `emitLayer` 顶面取色：有覆盖色用 `VoxelStyle.raw(覆盖色)`，否则原 `VoxelStyle.of`；**只改顶面**，侧壁/水面/侧裙不动 |
 | `src/main/java/com/yumo233/worldbox/sandbox/SandboxHeightmap.java` | 高度图格式升到**版本 2**：每列多一字节覆盖 id；解码兼容版本 1（旧图覆盖 id 全 NONE） |
 | `src/main/java/com/yumo233/worldbox/far/SandboxHeightmapFactory.java` | 生成器地形覆盖 id 全 NONE（灾害换料后的覆盖 id 由 Sender 补） |
-| `src/main/java/com/yumo233/worldbox/far/SandboxHeightmapSender.java` | `decorate`/`refreshColumns`/`prepare` 读地表真方块 → 覆盖 id（`coal_block`→COAL、`sculk`→BLIGHT、其余 NONE），随高度图下发 |
-| `src/main/java/com/yumo233/worldbox/god/DisasterService.java` | 火/瘟疫换料后重发高度图（`notifyExternalTerrainChange`），远景才跟着变。**只加重发调用，不动 217 的方块层实现** |
+| `src/main/java/com/yumo233/worldbox/far/SandboxHeightmapSender.java` | `decorate`/`refreshColumns`/`prepare` 读地表真方块 → 覆盖 id（`coal_block`→COAL、`sculk`→BLIGHT、其余 NONE），随高度图下发；`refreshColumnsReported` 支持带时间预算的分批刷新 |
+| `src/main/java/com/yumo233/worldbox/far/OverlayRefreshQueue.java`（新增） | 增量刷新队列：改方块的调用方只登记「哪几列/哪块矩形变了」，服务端 tick 按节拍（1 s）、按预算（单次 10 ms）分批落地，编码/压缩丢后台 |
+| `src/main/java/com/yumo233/worldbox/god/DisasterService.java` | 五处改地表的点（火烧掉燃料 / 火换料 / 瘟疫换料 / 火烧到地形 / 地震落列）改为向 `OverlayRefreshQueue` 登记矩形或列，远景才跟着变。**不动 217 的方块层实现** |
 | `src/main/java/com/yumo233/worldbox/client/pixel/SandboxPixelRenderer.java` | 加 `[far-view] mode=ortho dist=<d> band=<档> vhh=<半高>` 诊断行（每 5 秒一条），判据靠它确认是远景帧 |
 | `src/test/java/com/yumo233/worldbox/far/VoxelSurfaceOverrideTest.java`（新增） | 纯数据单测（纯函数 / 默认不变 / 只改顶面 / 格式往返） |
 | `tools/item225_far.py`（新增） | 判据读数工具：两帧 → `changed_ratio` / `mean_abs`，阈值写死（沿用 217 的 0.35 / 8.0） |
@@ -34,7 +35,7 @@ Item 217 在**方块层**把受灾地表换成了 `coal_block`（焦黑）/ `scu
 | `ci/visual/scenario/worldbox/item225-far.sh`（新增） | 远景正交机位造局、落机位、三灾各拍灾前/灾后（地震组只存盘并注明远景无建筑） |
 | `ci/visual/scenario/worldbox/item225-far-gate.sh`（新增） | 判据薄壳：远景模式断言 / 受灾区 / 左缘对照 / 时间对照 / 改写读数，汇总 `verdict` |
 
-**没改**：Item 217 的方块层实现（`DisasterVisuals`、`DisasterService` 的换料逻辑一字未动，只加了重发调用）；
+**没改**：Item 217 的方块层实现（`DisasterVisuals`、`DisasterService` 的换料逻辑一字未动，只加了登记刷新队列的调用）；
 shader（`sandbox_post.fsh`/`.json`）、`SandboxPixelLook`、调色板数据 —— 见下节「为什么不改 shader」。
 
 ## 为什么不改 shader uniform 数组长度（覆盖色怎么落槽）
@@ -53,13 +54,23 @@ uniform 数组长度（`TerrainColors[21]`、`TerrainSlots[7]`、`SeaIndex`）�
 
 | 覆盖色 | 打包 RGB | 方向贴的基色 | 长度比 | 量化落槽 |
 |---|---|---|---|---|
-| 焦黑 `COAL_COLOR` | (45,42,40) | 海床 SEABED (158,144,141) | 73/256 ≈ 0.29 | 海床槽 1 + 0 − 1 = **槽 0**（近黑 `#0b1114`） |
+| 焦黑 `COAL_COLOR` | (8,48,39) | 海床 SEABED (141,144,158) | 62/256 ≈ 0.24 | 海床槽 1 + 0 − 1 = **槽 0**（近黑 `#0b1114`） |
 | 病斑 `BLIGHT_COLOR` | (0,45,0) | 森林 FOREST (0,106,0) | 45/106 ≈ 0.42 | 森林槽 2 + 0 − 1 = **槽 1**（暗绿 `#1c3626`） |
 
 受光系数远低于 `ShadeMin=0.62`，量化时 `value=0`、`step=0`，落槽 = 基色槽 − 1（再被窗口夹住）。
 所以焦黑是「近黑」、病斑是「暗绿」，两者区分得开，且和 217 近景的焦黑（coal_block）/ 病色（sculk）
 色系协调（不要求逐像素一致）。这条「覆盖色 → 槽位」的分配写在这里，代码里 `VoxelSurfaceOverride`
 的常量注释也写了一遍。
+
+### 焦黑方向不能贴岩石（踩过的坑）
+
+中性灰黑（如 `(45,42,40)`）**不会**贴海床：中和色方向对「岩石」基色 `(96,96,96)` 的 dot 是 0.9988，
+对海床基色只有 0.9954 —— 岩石赢。而岩石槽是 3、`TerrainSlotLo` 下限夹到 2，量化结果是
+**中绿 `(53,107,54)`**，和草地明暗几乎分不出来，远景根本看不出烧过（实测该档 `changed_ratio=0.2924` 不过线）。
+
+只有**海床**基色的槽窗口下限是 0（另一个下限为 0 的是水面，但它会进 shader 的「海面分支」被涂成蓝色，
+不能用）。所以焦黑必须贴着海床的**偏蓝**方向、且压得够暗。`(8,48,39)` 对海床 dot 0.8893、对岩石 0.8795，
+余量 0.0099（比 float32 噪声大 5 个数量级）。**别把蓝调再抬高**：b 一高就翻到雪基色（槽 4 米白）。
 
 ## 单测
 
@@ -83,15 +94,18 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
   -f scene=worldbox/item225-far -f seed=20261206 \
   -f prep_script=ci/visual/scenario/worldbox/prep-item225-far.sh \
   -f gate_script=ci/visual/scenario/worldbox/item225-far-gate.sh \
-  -f timeout_minutes=90
+  -f timeout_minutes=90 -f lang=en_us
 ```
 
 场景做法：
 - 世界种子 `20261206`，`/worldbox setup three` 造三国开局（三座城）。
-- **机位是远景 / 正交**：相机在目标城正上方、离地 `CAM_Y=240`、pitch 89（近乎正俯）。
-  sea=66 时 `cameraY-sea=174 > overviewAbove(120)`，落在 `ViewState` 的 OVERVIEW 段（正交远景），
-  画的是远景体素网格、不是近景真方块。正交视野半高 ≈ 174 × tan(35°) ≈ 122 格，纵向约 244 格，
-  半径 40 的灾变圆盘（直径 80 格）占屏幕纵向约 33%、落在画面中央。
+- **机位是远景 / 正交**：相机在目标城正上方、`CAM_Y=430`、pitch 89（近乎正俯）。
+  sea=66 时 `cameraY-sea=364 > overviewAbove(120)`，落在 `ViewState` 的 OVERVIEW 段（正交远景），
+  画的是远景体素网格、不是近景真方块。`dist=364` 时像素档落 **MID**（世界锁定取样，
+  整幅不会随时间漂，否则「只等时间」的对照组会被抖动顶红）。
+- **采样区不写死，由程序投影给**：放灾时服务端把圆心 + 半径投到屏幕，打一行
+  `[disaster-region] … screen_rect=x,y,w,h 屏=WxH 模式=远景`，判据拿这条的 `screen_rect` 当采样区
+  （本轮 99×99 @ 377,190）。以前写死的 342×192 大框把大片没变的地面也算进去，读数会被稀释。
 - **一灾一座城**（同 217）：火用城 #1、瘟疫用城 #2（痕迹写进方块不还原，同块地放完火再放瘟疫染不上）。
   灾害圆心夹到盘内（`setup three` 有两座城在角上）。
 - 落位后先连拍两帧热身丢掉（llvmpipe 流式加载）。
@@ -103,9 +117,9 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
 | 判据 | 阈值 | 说明 |
 |---|---|---|
 | 远景模式 | 诊断行必须 `[far-view] mode=ortho` | 证明这一帧确实是远景/正交，不是拿近景帧冒充 |
-| 受灾区 `changed_ratio` | ≥ **0.35** | 受灾区 = 画面 30%~70% × 30%~70%（灾变圆盘落画面中央） |
+| 受灾区 `changed_ratio` | ≥ **0.35** | 采样区 = `[disaster-region]` 的 `screen_rect`（程序投影，本轮 99×99） |
 | 受灾区 `mean_abs` | ≥ **8.0** | 逐通道绝对差均值 |
-| 左缘对照 `changed_ratio` | ≤ **0.10** | 画面 2%~12% × 35%~65%，离城心 90 格开外 |
+| 左缘对照 `changed_ratio` | ≤ **0.10** | 同一对帧里画面左上角 `2,2,14,14`，离灾变圆心 90 格开外 |
 | 时间对照 `changed_ratio` | ≤ **0.10** | 不放灾、只等同样长的时间与加载 |
 | 噪声基线 `changed_ratio` | ≤ **0.10** | 同状态连拍两帧，整幅 |
 | 火-焦黑格 | ≥ **1000** | 服务端回执里的实际换料格数 |
@@ -122,6 +136,37 @@ gh workflow run visual.yml -R YuMo-233/worldbox --ref YuMo-233/item225-far-disas
 
 > 见下方「改前对照读数」节（CI 跑完后填入）。
 
+## 为什么要动 `SculptService`（远景色与「重发序号」的归属）
+
+远景色重算写在 `SandboxHeightmapSender`，但「远景被要求刷了一轮」这件事的**可观测点**只有一个：
+`SculptService.resendSeq(server)`。GameTest 用 `>`（变大了）与 `= 前值 + 1`（捏地形精确一次）两种写法断言它。
+
+灾害改地表不走捏地形那条路（它要过 `OverlayRefreshQueue` 的 1 s 节拍，`prepare` 还在后台线程压），
+序号不能跟着拖到下一轮，所以加了一个入口 `SculptService.noteFarViewRefresh(server)`：
+
+- 一场改动记**一次**，**不按列记**。按列记（一个矩形几百列）会把序号顶飞，捏地形那条「精确 +1」的断言会破。
+- 服务端没有状态时走 `state(server)` 现建（`computeIfAbsent`），不会 NPE。
+- 捏地形自己的 `resend(...)` 里的自增没动。
+
+## 为什么不按列读世界（覆盖 id 的缓存）
+
+覆盖 id 一开始是「整图重算时每列 `getBlockState` 读一格地表方块」。功能对，但代价是**按列读世界**，
+而远景取图**整图重算的频率等于捏地形的重发频率**（捏一次 `bumpOverlayVersion()` 一次 → 整图重建一次）。
+
+云端 1024 阶段直接因此超时：`The action 'GameTest sandbox.size=1024' has timed out after 20 minutes.`
+1024 是一百万列，一轮用例里重发上千次，读方块把整个步骤预算吃光（512 只是四分之一列数，所以只慢 1.6 倍，
+小尺寸看不出来）。
+
+改法：
+
+| 点 | 做法 |
+|---|---|
+| 整图重算（`decorate`） | 抄按列缓存；只有「没算过」或「这一列高度变了」才真读一格 |
+| 增量刷新（`refreshColumnsReported`） | 这一批矩形里的人家刚登记过变了，**必读**，读完顺手把缓存改写 |
+| 作废 | `OverlayRefreshQueue.markRect/markAll` 登记时就地把那片缓存作废（它才知道哪片变了） |
+
+**作废不能靠「高度变了」判**：焦黑是把地表那一格换成 `coal_block`，高度根本不变；
+只按高度判失效，远景会永远看不到焦黑。
 ## 已知边界
 
 - **地震在远景不可见**：远景不画建筑（ADR 0002），建筑移除在远景没有对应像素；地震的地形升降会改
