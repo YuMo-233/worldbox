@@ -7,7 +7,7 @@ import com.sighs.apricityui.init.Element;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.yumoai.ui.YumoAiUi;
+import com.yumo233.yumoai.api.AuiPaths;
 
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
@@ -102,7 +102,7 @@ public final class EngineHintGuard {
     /** yumoai 的提示文档（没装 / 没建出来时是空表，调用方照常跑）。 */
     private static List<Document> yumoaiHintDocuments() {
         try {
-            return Document.get(YumoAiUi.HUD_PATH);
+            return Document.get(AuiPaths.HUD_PATH);
         } catch (RuntimeException e) { // 文档树还没起来 / 类加载异常：这一帧不修，下 tick 再来
             return List.of();
         }

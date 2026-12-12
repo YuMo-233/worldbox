@@ -29,6 +29,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.yumoai.api.AuiPaths;
 
 /**
  * 沙盘 HUD 的 AUI 实现（工单 §2）：顶部状态条 + 左上角选中面板都由 HTML/CSS 排版，
@@ -406,7 +407,7 @@ public final class AuiHud {
      * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
      * 提示行矩形）。缩放补偿是我们自己的页面口径，别人的文档不能拿去改。
      */
-    private static final List<String> PROBE_ONLY_PATHS = List.of(com.yumo233.yumoai.ui.YumoAiUi.HUD_PATH);
+    private static final List<String> PROBE_ONLY_PATHS = List.of(AuiPaths.HUD_PATH);
 
     /** 每个页面上次打日志时的「档位 + 视口尺寸」，用来避免每 tick 刷屏。 */
     private static final Map<String, String> zoomLoggedKey = new HashMap<>();
@@ -675,7 +676,7 @@ public final class AuiHud {
             case com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH ->
                     List.of("place", "place-hint", "place-tip");
             // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel / #panel 交叠。
-            case com.yumo233.yumoai.ui.YumoAiUi.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
+            case AuiPaths.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
             // Item 200：上帝面板的根与回话行（门禁要断「有权限时面板在、没权限时不在」）。
             case GodPanel.PATH -> List.of("god", "god-msg");
             default -> List.of();

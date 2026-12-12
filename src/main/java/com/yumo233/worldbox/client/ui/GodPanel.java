@@ -27,7 +27,7 @@ import com.yumo233.worldbox.net.GodActionPayload;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.yumoai.ui.YumoAiUi;
+import com.yumo233.yumoai.api.AuiPaths;
 
 /**
  * 上帝面板（Item 200 第三块）：沙盘里常驻的一小块 HUD，把本仓已有的上帝能力摆到鼠标底下。
@@ -301,7 +301,7 @@ public final class GodPanel {
      */
     private static Box llmPanelBox() {
         try {
-            for (Document other : Document.get(YumoAiUi.HUD_PATH)) {
+            for (Document other : Document.get(AuiPaths.HUD_PATH)) {
                 if (other == null || other.isDisposed()) {
                     continue;
                 }
