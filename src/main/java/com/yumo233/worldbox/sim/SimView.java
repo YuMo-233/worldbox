@@ -141,4 +141,17 @@ public interface SimView {
     default List<War> wars() {
         return List.of();
     }
+
+    /** 一条联盟的名册：编号 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值）。 */
+    record AllianceColor(int id, int colorArgb) {
+    }
+
+    /**
+     * 当前所有联盟（v10 快照里那张取色表就是它导出的）。
+     *
+     * <p>默认空表：快照对象不背外交台账时，别处实现 SimView 不用跟着改。</p>
+     */
+    default List<AllianceColor> alliances() {
+        return List.of();
+    }
 }

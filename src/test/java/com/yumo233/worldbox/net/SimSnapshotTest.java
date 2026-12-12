@@ -223,6 +223,40 @@ class SimSnapshotTest {
                 List.of(), 0, 0, -3).allianceId(), "负数按没入盟（0）处理，不把垃圾值传给客户端");
     }
 
+    /**
+     * 联盟取色表（v10 新增）要写得出、读得回、且按 allianceId 升序（同一局两次快照指纹一致）。
+     *
+     * <p>地图的联盟图层就查这张表：缺一条客户端只能画王国色；顺序不稳则同一局两份快照指纹会抖，
+     * 图层每帧重建。</p>
+     */
+    @Test
+    void allianceColorsSurviveRoundTripInAscendingOrderAndJoinSignature() {
+        SimSnapshot snapshot = withAlliances(List.of(
+                new SimSnapshot.AllianceInfo(12, 0xFF00FF88),
+                new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF)));
+        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
+
+        assertEquals(List.of(new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF),
+                        new SimSnapshot.AllianceInfo(12, 0xFF00FF88)), decoded.alliances(),
+                "联盟取色要原样过线，且按 allianceId 升序");
+        assertEquals(snapshot.signature(), decoded.signature(), "同一份快照解回来指纹必须一致");
+        assertEquals(snapshot.signature(), withAlliances(List.of(
+                        new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF),
+                        new SimSnapshot.AllianceInfo(12, 0xFF00FF88))).signature(),
+                "只是入参顺序不同，指纹不能变（否则同一局两次快照会白重发）");
+        assertNotEquals(snapshot.signature(),
+                withAlliances(List.of(new SimSnapshot.AllianceInfo(7, 0xFF00FF88))).signature(),
+                "盟色变了必须换签名，否则客户端拿着旧色一直画");
+    }
+
+    private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {
+        return new SimSnapshot(42L, 2, 1024, 1234L,
+                SimSnapshot.SELECT_NONE, 0,
+                true, true, true, false, false, false, false, false, 4,
+                List.of(), List.of(), List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
+                List.of(), List.of(), List.of(), false, alliances);
+    }
+
     private static SimSnapshot twoPolities(int allianceId) {
         List<SimSnapshot.PolityInfo> polities = List.of(
                 new SimSnapshot.PolityInfo(1, "甲国", 0xFF4FA3FF, 1, 1, 10, "human", "",

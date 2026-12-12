@@ -5,9 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
@@ -45,8 +43,13 @@ class MapLayerColorsTest {
     private static final int ALLY_ID = 7;
     private static final int ALLY_COLOR = 0xFF2A6BFF;
 
-    /** 造局：A、B 在 7 号盟里；C、D 没入盟、彼此交战。王国色取旗色板前四槽。 */
+    /** 造局：A、B 在 7 号盟里（盟色是服务端定下的）；C、D 没入盟、彼此交战。王国色取旗色板前四槽。 */
     private static SimSnapshot staged() {
+        return staged(List.of(new SimSnapshot.AllianceInfo(ALLY_ID, ALLY_COLOR)));
+    }
+
+    /** 同上一局，只换快照里的联盟取色表（空表 = 快照里根本没有这个盟的颜色）。 */
+    private static SimSnapshot staged(List<SimSnapshot.AllianceInfo> alliances) {
         List<SimSnapshot.PolityInfo> polities = List.of(
                 polity(A, "甲国", PolityPalette.COLORS[0], List.of(B), ALLY_ID),
                 polity(B, "乙国", PolityPalette.COLORS[1], List.of(A), ALLY_ID),
@@ -58,23 +61,19 @@ class MapLayerColorsTest {
                 new SimSnapshot.StanceInfo(A, B, Stance.ALLIANCE.ordinal(), 0),
                 new SimSnapshot.StanceInfo(C, D, Stance.WAR.ordinal(), 0));
         List<SimSnapshot.WarInfo> wars = List.of(new SimSnapshot.WarInfo(C, D));
-        return snapshot(polities, cities, stances, wars);
+        return snapshot(polities, cities, stances, wars, alliances);
     }
 
     private static SimSnapshot snapshot(List<SimSnapshot.PolityInfo> polities,
                                         List<SimSnapshot.CityInfo> cities,
                                         List<SimSnapshot.StanceInfo> stances,
-                                        List<SimSnapshot.WarInfo> wars) {
+                                        List<SimSnapshot.WarInfo> wars,
+                                        List<SimSnapshot.AllianceInfo> alliances) {
         return new SimSnapshot(8L, 1, 128, 0L,
                 SimSnapshot.SELECT_NONE, 0,
                 false, false, true, false, true, false, false, false,
                 4, polities, cities, List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
-                stances, wars, List.of(), true);
-    }
-
-    /** 服务端推给客户端的那份「联盟 id → 盟色」。 */
-    private static Map<Integer, Integer> allyColors() {
-        return Map.of(ALLY_ID, ALLY_COLOR);
+                stances, wars, List.of(), true, alliances);
     }
 
     private static SimSnapshot.PolityInfo polity(int id, String name, int color, List<Integer> allies,
@@ -92,11 +91,11 @@ class MapLayerColorsTest {
      * 1) 联盟图层：A 与 B 同色（= 服务端给的颜色），与 C、D 都不同色。
      *
      * <p>「不是客户端自己编的」这条要单独钉：{@link #ALLY_COLOR} 只存在于上面的
-     * {@link #allyColors()} 里，客户端的常量表已经删掉了。</p>
+     * {@link #staged()} 造的快照里（{@code AllianceInfo} 那条），客户端的常量表已经删掉了。</p>
      */
     @Test
     void allianceLayerPaintsAlliesTheSameAndStrangersApart() {
-        MapLayerColors colors = MapLayerColors.of(staged(), MapLayerMode.ALLIANCE, allyColors());
+        MapLayerColors colors = MapLayerColors.of(staged(), MapLayerMode.ALLIANCE);
 
         assertEquals(ALLY_COLOR, colors.colorOf(A), "A 必须拿到服务端给这个盟的颜色");
         assertEquals(ALLY_COLOR, colors.colorOf(B), "同联盟的两个政体必须同色");
@@ -121,7 +120,7 @@ class MapLayerColorsTest {
     void fourthAllianceDoesNotReuseTheFirstAllianceColor() {
         int[] serverColors = {ALLY_COLOR, 0xFF9CFF00, 0xFF00FFC8, 0xFFFF7BD5};
         List<SimSnapshot.PolityInfo> polities = new ArrayList<>();
-        Map<Integer, Integer> colors = new LinkedHashMap<>();
+        List<SimSnapshot.AllianceInfo> allianceTable = new ArrayList<>();
         for (int alliance = 0; alliance < serverColors.length; alliance++) {
             int allianceId = 11 + alliance;
             int first = alliance * 2 + 1;
@@ -132,11 +131,11 @@ class MapLayerColorsTest {
             polities.add(polity(second, "国" + second,
                     PolityPalette.COLORS[(second - 1) % PolityPalette.COLORS.length],
                     List.of(first), allianceId));
-            colors.put(allianceId, serverColors[alliance]);
+            allianceTable.add(new SimSnapshot.AllianceInfo(allianceId, serverColors[alliance]));
         }
-        SimSnapshot snapshot = snapshot(polities, List.of(), List.of(), List.of());
+        SimSnapshot snapshot = snapshot(polities, List.of(), List.of(), List.of(), allianceTable);
 
-        MapLayerColors layered = MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE, colors);
+        MapLayerColors layered = MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE);
 
         assertEquals(4, layered.groups().size(), "4 个盟该分成 4 块");
         for (int i = 0; i < serverColors.length; i++) {
@@ -153,12 +152,12 @@ class MapLayerColorsTest {
     }
 
     /**
-     * 客户端还没收到这个盟的颜色时（服务端只推自己的盟），成员按王国色画，
+     * 快照里没有这个盟的取色时（老档、或服务端没填），成员按王国色画，
      * 也不该被报成「同色块」—— 否则云端门禁的「同组同色」判据会被拿去比一张混色表。
      */
     @Test
     void unknownAllianceColorFallsBackToKingdomColor() {
-        MapLayerColors colors = MapLayerColors.of(staged(), MapLayerMode.ALLIANCE, Map.of());
+        MapLayerColors colors = MapLayerColors.of(staged(List.of()), MapLayerMode.ALLIANCE);
 
         assertEquals(PolityPalette.COLORS[0], colors.colorOf(A), "没有盟色时 A 退回自己的王国色");
         assertEquals(PolityPalette.COLORS[1], colors.colorOf(B), "没有盟色时 B 退回自己的王国色");
@@ -168,7 +167,7 @@ class MapLayerColorsTest {
     /** 2) 战争图层：交战两方各不相同（看得出「互相交战」），且不借用联盟色。 */
     @Test
     void warLayerSeparatesTheTwoSidesAndDoesNotBorrowAllianceColors() {
-        MapLayerColors colors = MapLayerColors.of(staged(), MapLayerMode.WAR, allyColors());
+        MapLayerColors colors = MapLayerColors.of(staged(), MapLayerMode.WAR);
 
         assertNotEquals(colors.colorOf(C), colors.colorOf(D), "交战两方必须是两种颜色，否则看不出谁在打谁");
         assertNotEquals(ALLY_COLOR, colors.colorOf(C), "战争色不许落在联盟色上（两套图层会互相污染）");
@@ -183,7 +182,7 @@ class MapLayerColorsTest {
     @Test
     void kingdomLayerKeepsKingdomColors() {
         SimSnapshot snapshot = staged();
-        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.KINGDOM, allyColors());
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.KINGDOM);
 
         assertEquals(MapLayerMode.KINGDOM, colors.mode());
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
@@ -203,7 +202,7 @@ class MapLayerColorsTest {
         TerritoryClaim.Height flat = (x, z) -> 100;
         TerritoryClaim legacy = TerritoryClaim.build(snapshot, flat, snapshot.size(), 62);
         TerritoryClaim layered = TerritoryClaim.build(snapshot, flat, snapshot.size(), 62,
-                MapLayerColors.of(snapshot, MapLayerMode.KINGDOM, allyColors()));
+                MapLayerColors.of(snapshot, MapLayerMode.KINGDOM));
 
         assertEquals(legacy.claimedCells(), layered.claimedCells(), "宣称格数必须一致");
         assertTrue(legacy.claimedCells() > 0, "这局四座城应该有地，否则这条测试什么都没证明");
@@ -221,9 +220,9 @@ class MapLayerColorsTest {
         SimSnapshot snapshot = staged();
         TerritoryClaim.Height flat = (x, z) -> 100;
         TerritoryClaim kingdom = TerritoryClaim.build(snapshot, flat, snapshot.size(), 62,
-                MapLayerColors.of(snapshot, MapLayerMode.KINGDOM, allyColors()));
+                MapLayerColors.of(snapshot, MapLayerMode.KINGDOM));
         TerritoryClaim alliance = TerritoryClaim.build(snapshot, flat, snapshot.size(), 62,
-                MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE, allyColors()));
+                MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE));
 
         int different = 0;
         for (int z = 0; z < kingdom.gridHeight(); z++) {
@@ -253,20 +252,20 @@ class MapLayerColorsTest {
     /** 诊断行格式（云端门禁抓的就是这一行）：mode / colors / groups / wars 四个字段都在。 */
     @Test
     void diagnosticLineCarriesMachineReadableColors() {
-        String alliance = MapLayerColors.of(staged(), MapLayerMode.ALLIANCE, allyColors()).diagnosticLine();
+        String alliance = MapLayerColors.of(staged(), MapLayerMode.ALLIANCE).diagnosticLine();
         assertTrue(alliance.startsWith("[map-layer] mode=alliance "), "前缀与模式固定：" + alliance);
         assertTrue(alliance.contains("colors=" + A + ":#" + hex(ALLY_COLOR)),
                 "A 的颜色要写在诊断行里：" + alliance);
         assertTrue(alliance.contains("groups=" + A + "," + B), "同联盟成员表要在诊断行里：" + alliance);
         assertTrue(alliance.contains("wars=" + C + "-" + D), "交战对要在诊断行里：" + alliance);
 
-        String war = MapLayerColors.of(staged(), MapLayerMode.WAR, allyColors()).diagnosticLine();
+        String war = MapLayerColors.of(staged(), MapLayerMode.WAR).diagnosticLine();
         assertTrue(war.startsWith("[map-layer] mode=war "), "前缀与模式固定：" + war);
         // 战争档里 C、D 不是第一、第二个政体，所以只能按 `<id>:#RRGGBB` 匹配，不能带 colors= 前缀。
         assertTrue(war.contains(C + ":#" + hex(MapLayerColors.WAR_COLORS[0])), war);
         assertTrue(war.contains(D + ":#" + hex(MapLayerColors.WAR_COLORS[1])), war);
 
-        String kingdom = MapLayerColors.of(staged(), MapLayerMode.KINGDOM, allyColors()).diagnosticLine();
+        String kingdom = MapLayerColors.of(staged(), MapLayerMode.KINGDOM).diagnosticLine();
         assertTrue(kingdom.startsWith("[map-layer] mode=kingdom "), kingdom);
         assertTrue(kingdom.contains("groups= "), "没有联盟时该字段留空（不写「无」）：" + kingdom);
     }
@@ -274,7 +273,7 @@ class MapLayerColorsTest {
     /** 空快照不出岔子（刚进世界还没有王国时每帧都会算一遍）。 */
     @Test
     void emptySnapshotIsSafe() {
-        MapLayerColors colors = MapLayerColors.of(null, MapLayerMode.ALLIANCE, Map.of());
+        MapLayerColors colors = MapLayerColors.of(null, MapLayerMode.ALLIANCE);
         assertEquals(0, colors.size());
         assertEquals(MapLayerColors.UNKNOWN, colors.colorOf(A));
         assertTrue(colors.diagnosticLine().startsWith("[map-layer] mode=alliance "));

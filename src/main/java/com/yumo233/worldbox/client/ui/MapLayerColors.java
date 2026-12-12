@@ -78,14 +78,14 @@ public final class MapLayerColors {
 
     /**
      * 按图层口径算一张取色表。
+     * <p>联盟色不从外交面板那个包拿：它只在玩家发起外交动作时下发，而图层是常驻渲染，
+     * 两者生命周期对不上。盟色跟 {@code PolityInfo.allianceId} 一起在快照里，这里直接查快照。</p>
      *
-     * @param snapshot       客户端那份世界快照；{@code null} 给一张空表
-     * @param mode           图层，{@code null} 按 {@link MapLayerMode#KINGDOM} 算
-     * @param allianceColors 联盟 id → 服务端分配的联盟色（ARGB），见 {@link #of} 上面那段；
-     *                       查不到的盟按王国色画
+     * @param snapshot 客户端那份世界快照；{@code null} 给一张空表
+     * @param mode     图层，{@code null} 按 {@link MapLayerMode#KINGDOM} 算
      */
-    public static MapLayerColors of(SimSnapshot snapshot, MapLayerMode mode,
-                                    Map<Integer, Integer> allianceColors) {
+    public static MapLayerColors of(SimSnapshot snapshot, MapLayerMode mode) {
+        Map<Integer, Integer> allianceColors = allianceColorsOf(snapshot);
         MapLayerMode layer = mode == null ? MapLayerMode.KINGDOM : mode;
         if (snapshot == null) {
             return new MapLayerColors(layer, new int[0], new int[0], List.of(), List.of());
@@ -129,6 +129,18 @@ public final class MapLayerColors {
         return new MapLayerColors(layer, ids, colors, groupList, warPairs);
     }
 
+    /** 快照里的联盟取色表（{@code allianceId → ARGB}），客户端不再自己编颜色。 */
+    private static Map<Integer, Integer> allianceColorsOf(SimSnapshot snapshot) {
+        Map<Integer, Integer> colors = new TreeMap<>();
+        if (snapshot == null) {
+            return colors;
+        }
+        for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
+            colors.put(alliance.allianceId(), alliance.colorArgb());
+        }
+        return colors;
+    }
+
     /** 交战对：{@code a<b}、按 (a,b) 升序 —— 快照里已经是这个口径，这里只做兜底拷贝。 */
     private static List<int[]> warPairsOf(SimSnapshot snapshot) {
         List<int[]> pairs = new ArrayList<>();
@@ -144,8 +156,8 @@ public final class MapLayerColors {
      * 联盟分组：按服务端给的 {@code PolityInfo.allianceId()} 归堆（一个联盟 = 一块），
      * 块内成员 id 升序、块按最小成员 id 升序。
      *
-     * <p>只收「拿得到盟色」的盟：客户端只收到自己所在的盟（见 {@code DiplomacyClientState}），
-     * 别人的盟色未知，那些成员按王国色画，也就不该出现在「同色块」里。</p>
+     * <p>只收「快照里拿得到盟色」的盟：快照没带这个盟的取色（老档或服务端没填）时，
+     * 成员按王国色画，也就不该出现在「同色块」里。</p>
      */
     private static List<int[]> allianceGroups(Map<Integer, Integer> joined,
                                               Map<Integer, Integer> allianceColors) {

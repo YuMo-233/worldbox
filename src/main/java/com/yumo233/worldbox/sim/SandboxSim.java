@@ -384,6 +384,16 @@ public final class SandboxSim implements SimView, SimControl {
         return alliance == null ? 0 : alliance.id;
     }
 
+    /** 当前所有联盟的名册（id + 盟色），联盟图层取色用。 */
+    @Override
+    public List<SimView.AllianceColor> alliances() {
+        List<SimView.AllianceColor> out = new ArrayList<>();
+        for (Alliance alliance : diplomacy.alliances()) {
+            out.add(new SimView.AllianceColor(alliance.id, alliance.colorArgb));
+        }
+        return out;
+    }
+
     /** 外交台账（只读，测试与调试用）。 */
     public DiplomacyOffice diplomacy() {
         return diplomacy;
@@ -1328,7 +1338,8 @@ public final class SandboxSim implements SimView, SimControl {
                     SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
         }
         if (stance == Stance.ALLIANCE) {
-            diplomacy.formAlliance(polityA, polityB, day, polityName(polityA), 0);
+            diplomacy.formAlliance(polityA, polityB, day, polityName(polityA),
+                    polities.get(polityA).colorArgb);
             emit(SimEventKind.ALLIANCE_FORMED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
                     SimEvent.KEY_ALLIANCE_FORMED, polityName(polityA), polityName(polityB));
         }
