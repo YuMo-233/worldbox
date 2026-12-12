@@ -1926,7 +1926,6 @@ public final class NameplateRenderer {
             return;
         }
         ALLY_CELL_LINES.add(String.format(
-        ALLY_CELL_LINES.add(String.format(
                 "[nameplate] ally-cell polity=%s crest=#%06x kingdom=#%06x plate=%s self=#%06x match=%s",
                 ally.name(), cell.color() & 0xFFFFFF, ally.colorArgb() & 0xFFFFFF, self.name(),
                 self.colorArgb() & 0xFFFFFF, cell.color() == ally.colorArgb()));
