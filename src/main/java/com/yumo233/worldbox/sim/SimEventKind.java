@@ -26,5 +26,15 @@ public enum SimEventKind {
     /** 城市人口跨过 100 / 500 / 1000 这类里程碑。 */
     POPULATION_MILESTONE,
     /** 一场战斗结算完毕（item 104：客户端拿它在战场上撒血迹）。 */
-    BATTLE
+    BATTLE,
+    /** 野兽死了（被士兵打死 / 被同类吃掉）。ADR 0024 第 3 节。 */
+    CREATURE_KILLED,
+    /** 野兽咬死了城里的一个居民（带城名与被咬者名字）。 */
+    CREATURE_KILLED_RESIDENT,
+    /** 强盗袭城开始（带目标城）。 */
+    RAID_STARTED,
+    /** 强盗袭城结束（带结果：击退 / 被抢）。 */
+    RAID_ENDED,
+    /** 补种出新野兽（低频，同一天合并成一条，不刷屏）。 */
+    CREATURE_SPAWNED
 }

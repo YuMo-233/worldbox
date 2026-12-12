@@ -619,4 +619,93 @@ public final class SimRules {
         }
         return out;
     }
+
+    // ---------------------------------------------------------------- 野兽层（ADR 0024）
+
+    /*
+     * 数值全部是我们自定的：公开材料里没有任何可用的原版数字（见 docs/reports/creatures-research.md §7），
+     * 校准靠本机与云端实测。改大 / 改小的手感写在 Config 的注释里。
+     */
+
+    /** 野兽表上限（全局）。表本身一条只有几十字节，设上限只为防「无限繁殖」把表撑爆。 */
+    public static final int CREATURE_ROSTER_CAP = 128;
+
+    /** 同屏真身上限。落在主人要的「几十个以内」。 */
+    public static final int CREATURE_ENTITY_CAP = 48;
+
+    /** 真身活跃半径（格）。比居民的 96 格更小：野兽的价值是「在镜头附近看得见」。 */
+    public static final double CREATURE_ENTITY_RADIUS = 64.0d;
+
+    /** 个体决策间隔（tick）。居民是每 4 tick，野兽慢一倍够用。 */
+    public static final int CREATURE_AI_PERIOD_TICKS = 8;
+
+    /** 羊与狼每天最多补种几头（替代繁殖链的最便宜做法）。 */
+    public static final int CREATURE_RESPAWN_PER_DAY = 2;
+
+    /**
+     * 野兽一次命中扣多少血。与战斗结算共用同一个数值来源（本类）：
+     * 既有战斗按兵力比例结算伤亡、没有「单次命中」这个量，所以这里定一个，
+     * 但走的仍是「扣到 &le; 0 即死」这一条最小路径（{@link #applyHit}），不另立结算器。
+     */
+    public static final float CREATURE_HIT_DAMAGE = 5.0F;
+
+    /** 一个居民要承受多少点命中伤害才算被咬死（居民在名册里没有血条，这里只当折算口径）。 */
+    public static final float RESIDENT_HIT_POINTS = 5.0F;
+
+    /** 咬 / 砍的射程（格）。 */
+    public static final double CREATURE_BITE_RANGE = 4.0d;
+
+    /** 野兽的视野半径（格）：找猎物、找居民都看它。 */
+    public static final double CREATURE_SIGHT_RADIUS = 16.0d;
+
+    /** 驻军会出手打门口野兽的半径（格）。 */
+    public static final double CREATURE_CITY_DEFENSE_RADIUS = 12.0d;
+
+    /**
+     * 速度表的「格/天」换算成实体 {@code MOVEMENT_SPEED}（格/tick）用的除数。
+     *
+     * <p>只给实体层算属性基准用；模拟层一个 tick 就是一天，直接按格/天走（见
+     * {@code CreatureLedger#move}）。</p>
+     */
+    public static final double CREATURE_TICKS_PER_SECOND = 20.0d;
+
+    /** 强盗行军的移动倍率：比游荡快，才像「打过来」。 */
+    public static final double CREATURE_MARCH_SPEED_FACTOR = 8.0d;
+
+    /** 补种撒点离城中心的距离区间（格）。 */
+    public static final double CREATURE_SPAWN_RING_MIN = 16.0d;
+    public static final double CREATURE_SPAWN_RING_MAX = 40.0d;
+
+    /** 受伤到这个血量比例以下就抽「逃开」。 */
+    public static final double CREATURE_FLEE_HEALTH_RATIO = 0.35d;
+
+    /** 决策权重（同层之间比大小；层：FLEE 3 &gt; HUNT 2 &gt; IDLE/WANDER 0）。 */
+    public static final double CREATURE_WEIGHT_IDLE = 0.5d;
+    public static final double CREATURE_WEIGHT_WANDER = 1.0d;
+    public static final double CREATURE_WEIGHT_HUNT = 2.0d;
+    public static final double CREATURE_WEIGHT_FLEE = 2.0d;
+
+    /** 第一次袭城最早在第几天。 */
+    public static final int CREATURE_RAID_MIN_DAY = 30;
+
+    /** 两次袭城之间的最小间隔（天）。 */
+    public static final int CREATURE_RAID_INTERVAL_DAYS = 60;
+
+    /** 一次袭城的强盗队规模。 */
+    public static final int CREATURE_RAID_SIZE = 6;
+
+    /** 强盗队伍在入场点周围的散布半径（格）。 */
+    public static final double CREATURE_RAID_SPREAD = 4.0d;
+
+    /** 强盗进到这个半径内就算「抵达城下」，切 ENGAGED（格）。 */
+    public static final double CREATURE_RAID_ENGAGE_RADIUS = 10.0d;
+
+    /**
+     * 同一条最小伤害路径：扣血，血 &le; 0 就是死。
+     *
+     * <p>野兽咬野兽、野兽咬居民、驻军砍野兽三处都走这一个方法，谁都不许另写一套减法。</p>
+     */
+    public static float applyHit(float hitPoints, float damage) {
+        return Math.max(0.0F, hitPoints - Math.max(0.0F, damage));
+    }
 }

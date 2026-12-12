@@ -95,6 +95,9 @@ public class WorldBoxMod {
         // 才触发的话，那时 RegisterEvent 已经结束，DeferredRegister 会拒绝新登记（模组加载直接失败）。
         com.yumo233.worldbox.entity.ResidentEntityTypes.bootstrap();
         modEventBus.addListener(com.yumo233.worldbox.entity.ResidentAttributes::onEntityAttributeCreation);
+        // 野兽实体类型（ADR 0024）：和居民同一条规矩，类初始化必须在这里烧掉，属性在同一处补齐。
+        com.yumo233.worldbox.entity.CreatureEntityTypes.bootstrap();
+        modEventBus.addListener(com.yumo233.worldbox.entity.CreatureAttributes::onEntityAttributeCreation);
 
         // 沙盘的区块生成器（worldbox:sandbox，继承原版噪声生成器，只把棋盘外改成虚空）
         WorldBoxWorldgen.CHUNK_GENERATORS.register(modEventBus);
@@ -136,6 +139,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentEntityService.class);
         // 居民死亡记账（Item 110 B3）：LivingDeathEvent → 死因 / 凶手进账本、名册摘人、人口 -1
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.ResidentDeathHandler.class);
+        // 野兽实体层（ADR 0024）：每秒扫一次活跃集，生成 / 回收真身、压同屏上限，并把真身摆到模拟坐标上
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.entity.CreatureEntityService.class);
 
         // Register the item to a creative tab
         modEventBus.addListener(this::addCreative);

@@ -1,0 +1,827 @@
+package com.yumo233.worldbox.sim;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 野兽表 + 一次 tick（ADR 0024 第 1 / 4 / 5 节）。
+ *
+ * <p>为什么单开一张表而不是塞进 {@link SandboxSim}：{@code SandboxSim} 已经两千多行，
+ * 野兽是一个自成一体的子系统（表 / 决策 / 移动 / 袭城），混进去只会让两边都难读。
+ * 但**权威仍在模拟层**：本类只在 {@code SandboxSim.tick()} 的第 ⑨ 步被驱动，
+ * 所有改动都是模拟状态的一部分，随 {@code SimStateRecord} 落盘。</p>
+ *
+ * <p>几件定死的事：</p>
+ * <ul>
+ *   <li><b>编号空间独立</b>：{@link #nextId} 与居民的 {@code nextResidentId} 互不相干，
+ *       免得将来做「谁杀了谁」的历史记录时把两套 id 撞成同一个。</li>
+ *   <li><b>回收 ≠ 死亡</b>：走出活跃半径只是实体层 {@code discard()}，本表一条都不删（照 ADR 0018 的语义）。</li>
+ *   <li><b>补种有节奏</b>：羊与狼每天最多补 {@link #respawnPerDay} 头，到表上限即停，不做繁殖链。</li>
+ *   <li><b>强盗不算野兽</b>：它同表，但不补种、不吃羊、不算进常驻种群（见 {@link CreatureSpecies#residentBeast()}）。</li>
+ * </ul>
+ */
+public final class CreatureLedger {
+
+    /*
+     * 参数的默认值是「惰性」的：不补种、不自动袭城。
+     *
+     * 理由：模拟层是纯 Java，配置项它自己读不到，真正开局由 SimHost#shell 把 Config 灌进来
+     * （默认 2 头/天、袭城开）。而大量既有单测直接 new 一个 SandboxSim 推天数、断言的是
+     * 「没有野兽这一层时」的确定性基线（驻军数、粮库上限、tick 开销）。如果默认就补种，
+     * 那些基线会被野兽咬人改掉 —— 那不是回归，是把别的门禁的判据换掉了。
+     * 所以默认惰性、由开局入口显式打开；野兽自己的能力（表 / 决策 / 袭城）照样随时可调可用。
+     */
+
+    /** 抽签用途：一次决策。 */
+    private static final int PURPOSE_DECISION = 1;
+    /** 抽签用途：游荡朝向。 */
+    private static final int PURPOSE_WANDER = 2;
+    /** 抽签用途：补种撒点。 */
+    private static final int PURPOSE_SPAWN = 3;
+
+    /** 一个活跃野兽连同它的世界坐标（格）。 */
+    public record CreatureSpot(Creature creature, double x, double z) {}
+
+    /** key = 野兽编号，插入顺序即编号升序，遍历即确定性。 */
+    private final Map<Integer, Creature> byId = new LinkedHashMap<>();
+
+    /** 袭城记录，按开始顺序。 */
+    private final List<CreatureRaid> raids = new ArrayList<>();
+
+    private int nextId = 1;
+    private int nextRaidId = 1;
+
+    /** 表上限（{@code sim.creatureRosterCap}）。 */
+    private int rosterCap = SimRules.CREATURE_ROSTER_CAP;
+    /** 个体决策间隔（tick，{@code sim.creatureAiPeriodTicks}）。 */
+    private int aiPeriodTicks = SimRules.CREATURE_AI_PERIOD_TICKS;
+    /** 羊与狼每天补几头（{@code sim.creatureRespawnPerDay}）。 */
+    private int respawnPerDay = 0;
+
+    /** 袭城开关与节奏（{@code sim.banditRaid*}）。 */
+    private boolean raidEnabled = false;
+    private int raidMinDay = SimRules.CREATURE_RAID_MIN_DAY;
+    private int raidIntervalDays = SimRules.CREATURE_RAID_INTERVAL_DAYS;
+
+    /** 上次补种是第几天（同一天只补一次）。 */
+    private long lastRespawnDay = Long.MIN_VALUE;
+    /** 上次袭城是第几天；从袭城表里能算出来，读档后不影响节奏。 */
+    private long lastRaidDay = Long.MIN_VALUE;
+
+    // ---------------------------------------------------------------- 参数
+
+    /** 一次性灌入配置（{@code SimHost} 开局时调一次）。 */
+    public void configure(int rosterCap, int aiPeriodTicks, int respawnPerDay,
+                          boolean raidEnabled, int raidMinDay, int raidIntervalDays) {
+        this.rosterCap = Math.max(0, rosterCap);
+        this.aiPeriodTicks = Math.max(1, aiPeriodTicks);
+        this.respawnPerDay = Math.max(0, respawnPerDay);
+        this.raidEnabled = raidEnabled;
+        this.raidMinDay = Math.max(1, raidMinDay);
+        this.raidIntervalDays = Math.max(1, raidIntervalDays);
+    }
+
+    public int rosterCap() {
+        return rosterCap;
+    }
+
+    public int aiPeriodTicks() {
+        return aiPeriodTicks;
+    }
+
+    public int respawnPerDay() {
+        return respawnPerDay;
+    }
+
+    public boolean raidEnabled() {
+        return raidEnabled;
+    }
+
+    /** 下一头野兽的编号（诊断与测试用；发号只走 {@link #add}）。 */
+    public int nextId() {
+        return nextId;
+    }
+
+    /** 下一场袭城的编号。 */
+    public int nextRaidId() {
+        return nextRaidId;
+    }
+
+    // ---------------------------------------------------------------- 表
+
+    /** 全部活着（未被移除）的野兽，只读副本，按编号升序。 */
+    public List<Creature> all() {
+        return List.copyOf(byId.values());
+    }
+
+    /** 按编号查；没有返回 {@code null}。 */
+    public Creature byId(int id) {
+        return byId.get(id);
+    }
+
+    /** 现在有几头（含袭城强盗）。 */
+    public int count() {
+        return byId.size();
+    }
+
+    /** 某个物种有几头。 */
+    public int countOf(String speciesKey) {
+        int total = 0;
+        for (Creature creature : byId.values()) {
+            if (creature.species.key().equals(speciesKey)) {
+                total++;
+            }
+        }
+        return total;
+    }
+
+    /** 常驻野兽（羊 + 狼，不含袭城强盗）有几头。 */
+    public int residentBeastCount() {
+        int total = 0;
+        for (Creature creature : byId.values()) {
+            if (creature.species.residentBeast()) {
+                total++;
+            }
+        }
+        return total;
+    }
+
+    /**
+     * 往表里加一头。表满（{@link #rosterCap}）时返回 {@code null} 且不加。
+     *
+     * <p>编号从 {@link #nextId} 发，<b>只增不复用</b>：删掉再增，拿到的号与被删的号不同。</p>
+     */
+    public Creature add(CreatureSpecies species, double x, double z, long day) {
+        if (species == null || byId.size() >= rosterCap) {
+            return null;
+        }
+        Creature creature = new Creature(nextId++, species, x, z, day);
+        byId.put(creature.id, creature);
+        return creature;
+    }
+
+    /** 便捷重载（出生日取 0，测试与调试用）。 */
+    public Creature add(CreatureSpecies species, double x, double z) {
+        return add(species, x, z, 0L);
+    }
+
+    /**
+     * 从表里移除一头（死亡 / 被吃掉 / 被士兵打死）。返回是否真的移除了。
+     *
+     * <p>{@code reason} 只用于可读性，事件文案由调用方决定（本类不碰 {@code EventLog}，
+     * 免得模拟层多一条对 MC / 日志的依赖）。</p>
+     */
+    public boolean remove(int id, String reason) {
+        return byId.remove(id) != null;
+    }
+
+    /** 清空（读档 / 重开一局）。 */
+    public void clear() {
+        byId.clear();
+        raids.clear();
+        nextId = 1;
+        nextRaidId = 1;
+        lastRespawnDay = Long.MIN_VALUE;
+        lastRaidDay = Long.MIN_VALUE;
+    }
+
+    /**
+     * 按存档字段原样建一头野兽（<b>不重发编号</b>）。
+     *
+     * <p>读档专用：{@link #add} 会把编号重排，而存档里的编号是权威值（居民 / 野兽两套 id 空间都不许撞）。</p>
+     */
+    public void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
+                                CreatureState state, int targetCreatureId, int targetCityId,
+                                long bornDay) {
+        Creature creature = new Creature(id, species, x, z, bornDay);
+        creature.health = Math.max(0.0F, health);
+        creature.state = state == null ? CreatureState.IDLE : state;
+        creature.targetCreatureId = Math.max(0, targetCreatureId);
+        creature.targetCityId = Math.max(0, targetCityId);
+        byId.put(creature.id, creature);
+    }
+
+    /** 读档后把发号器抬到「不小于存档里的下一个号」，防止新旧编号撞车。 */
+    public void ensureNextId(int next) {
+        this.nextId = Math.max(this.nextId, next);
+    }
+
+    /** 按存档字段原样建一条袭城记录（不重发编号）。 */
+    public void restoreRaid(int id, int targetCityId, long startDay, int remaining,
+                            CreatureRaid.RaidStage stage, CreatureRaid.RaidOutcome outcome) {
+        CreatureRaid raid = new CreatureRaid(id, targetCityId, startDay, remaining);
+        raid.stage = stage == null ? CreatureRaid.RaidStage.APPROACH : stage;
+        raid.outcome = outcome == null ? CreatureRaid.RaidOutcome.NONE : outcome;
+        raids.add(raid);
+        // 袭城节奏靠「上次袭城是哪天」，从表里重算，读档后不会立刻又打一次。
+        lastRaidDay = Math.max(lastRaidDay, startDay);
+    }
+
+    /** 读档后把袭城发号器抬到「不小于存档里的下一个号」。 */
+    public void ensureNextRaidId(int next) {
+        this.nextRaidId = Math.max(this.nextRaidId, next);
+    }
+
+    /**
+     * 以每个玩家为圆心、{@code radius} 格内的野兽并集，按编号升序，最多 {@code limit} 个。
+     * <b>没有圆心 → 空表</b>（沙盘里没人看的时候一份都不发）。
+     */
+    public List<CreatureSpot> activeSpots(Collection<SandboxSim.Spot> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty() || limit <= 0) {
+            return List.of();
+        }
+        double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
+        TreeMap<Integer, CreatureSpot> hit = new TreeMap<>();
+        for (Creature creature : byId.values()) {
+            for (SandboxSim.Spot spot : centers) {
+                double dx = spot.x() - creature.x;
+                double dz = spot.z() - creature.z;
+                if (dx * dx + dz * dz <= radiusSq) {
+                    hit.put(creature.id, new CreatureSpot(creature, creature.x, creature.z));
+                    break;
+                }
+            }
+        }
+        if (hit.isEmpty()) {
+            return List.of();
+        }
+        List<CreatureSpot> out = new ArrayList<>(hit.values());
+        if (out.size() > limit) {
+            out = out.subList(0, limit);
+        }
+        return List.copyOf(out);
+    }
+
+    // ---------------------------------------------------------------- 主 tick
+
+    /**
+     * 每天一步：补种 → 袭城推进 → 逐个决策 → 移动 → 伤害结算。
+     *
+     * <p>由 {@code SandboxSim.tick()} 的第 ⑨ 步调用（在 ⑧ 粮库收口之后），所以同一天里
+     * 名册对账、驻军重算都已经跑完了，野兽这边的伤亡不会和它们互相覆盖。</p>
+     *
+     * @param sim       权威模拟层（读写名册、城、事件）
+     * @param tickIndex 从开局起的 tick 序号，用来算「每 8 tick 决策一次」
+     */
+    public void tick(SandboxSim sim, long tickIndex) {
+        if (sim == null) {
+            return;
+        }
+        long day = sim.day();
+        if (day != lastRespawnDay) {
+            lastRespawnDay = day;
+            dailyRespawn(sim, respawnPerDay, rosterCap, day);
+        }
+        raidTick(sim, day);
+
+        boolean decideAll = aiPeriodTicks <= 1;
+        // 先快照编号再遍历：决策与伤害结算都会删表，直接遍历会 ConcurrentModificationException。
+        List<Integer> ids = new ArrayList<>(byId.keySet());
+        for (int id : ids) {
+            Creature creature = byId.get(id);
+            if (creature == null) {
+                continue;
+            }
+            // 决策按编号分相：{@code tickIndex % period == id % period}。全表同相的话，
+            // 新生的野兽要等到下一个整除点才动（最多站 8 天，够被驻军砍死两轮了），
+            // 分相之后每头各有各的节拍，同一 tick 上要算的个体也少，摊得更平。
+            boolean decideNow = decideAll
+                    || Math.floorMod(tickIndex, aiPeriodTicks) == Math.floorMod(creature.id, aiPeriodTicks);
+            if (decideNow) {
+                decide(sim, creature, tickIndex);
+            }
+            move(sim, creature);
+            resolveContact(sim, creature);
+            if (creature.isDead()) {
+                remove(creature.id, "血尽");
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- 补种
+
+    /**
+     * 羊与狼的每日补种：每个常驻物种最多补 {@code perDay} 头，到 {@code cap} 即停。
+     *
+     * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。
+     * 强盗不补种——它只由袭城生成。</p>
+     */
+    public void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
+        if (perDay <= 0 || sim == null) {
+            return;
+        }
+        for (CreatureSpecies species : CreatureSpecies.ALL) {
+            if (!species.residentBeast()) {
+                continue;
+            }
+            int born = 0;
+            for (int i = 0; i < perDay; i++) {
+                if (count() >= cap) {
+                    break;
+                }
+                double[] spot = spawnPoint(sim, species, day * 31L + i);
+                if (spot == null) {
+                    continue;
+                }
+                if (add(species, spot[0], spot[1], day) != null) {
+                    born++;
+                }
+            }
+            // 同一天同一个物种只发一条，别每头一条把日志刷满。
+            if (born > 0) {
+                sim.emitCreatureSpawned(species, born);
+            }
+        }
+    }
+
+    /** 补种撒点：优先撒在某座城的外圈，没有城就撒在棋盘中心附近。 */
+    private double[] spawnPoint(SandboxSim sim, CreatureSpecies species, long salt) {
+        Collection<City> cities = sim.cities();
+        double cx;
+        double cz;
+        if (cities.isEmpty()) {
+            cx = sim.size() / 2.0d;
+            cz = sim.size() / 2.0d;
+        } else {
+            // 按城数取模挑一座城，撒在它的疆域外圈：羊狼都从「城边」出现，玩家才看得见。
+            List<City> cityList = new ArrayList<>(cities);
+            City city = cityList.get((int) Math.floorMod(salt, cityList.size()));
+            cx = city.x;
+            cz = city.z;
+        }
+        double angle = SimRandom.unit(sim.seed(), (int) salt, PURPOSE_SPAWN, 1) * Math.PI * 2.0d;
+        double distance = SimRules.CREATURE_SPAWN_RING_MIN
+                + SimRandom.unit(sim.seed(), (int) salt, PURPOSE_SPAWN, 2)
+                * (SimRules.CREATURE_SPAWN_RING_MAX - SimRules.CREATURE_SPAWN_RING_MIN);
+        double x = clamp(cx + Math.cos(angle) * distance, 1.0d, sim.size() - 1.0d);
+        double z = clamp(cz + Math.sin(angle) * distance, 1.0d, sim.size() - 1.0d);
+        return new double[]{x, z};
+    }
+
+    // ---------------------------------------------------------------- 决策
+
+    /**
+     * 一次决策只出一条行为（ADR 0024 第 5 节）。
+     *
+     * <p>候选表是野兽自己的，与居民那份（回家 / 求职 / 进食）不同源；但「优先级层压权重、
+     * 权重只在同层比、一次只出一条」的语义与抽签工具是共用的。</p>
+     */
+    private void decide(SandboxSim sim, Creature creature, long tickIndex) {
+        if (creature.species.raider()) {
+            // 强盗不听候选表：它只有一个任务——朝目标城走。
+            creature.state = creature.targetCityId > 0 ? CreatureState.MARCH : CreatureState.WANDER;
+            return;
+        }
+        if (creature.state == CreatureState.MARCH) {
+            return;
+        }
+        Creature prey = nearestPrey(sim, creature);
+        SandboxSim.ResidentSpot residentNear =
+                sim.nearestResident(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS);
+        boolean hurt = creature.health <= creature.species.maxHealth() * SimRules.CREATURE_FLEE_HEALTH_RATIO;
+
+        List<WeightedDraw.Candidate> candidates = new ArrayList<>(4);
+        candidates.add(new WeightedDraw.Candidate("IDLE", 0, SimRules.CREATURE_WEIGHT_IDLE, true));
+        candidates.add(new WeightedDraw.Candidate("WANDER", 0, SimRules.CREATURE_WEIGHT_WANDER, true));
+        boolean canHunt = creature.species.hostile() && (prey != null || residentNear != null);
+        candidates.add(new WeightedDraw.Candidate("HUNT", 2, SimRules.CREATURE_WEIGHT_HUNT, canHunt));
+        candidates.add(new WeightedDraw.Candidate("FLEE", 3, SimRules.CREATURE_WEIGHT_FLEE, hurt));
+
+        long bits = SimRandom.bits(sim.seed(), creature.id, PURPOSE_DECISION,
+                (int) (tickIndex & 0x7FFFFFFFL));
+        String pick = WeightedDraw.draw(candidates, bits);
+        if (pick == null) {
+            pick = "IDLE";
+        }
+        switch (pick) {
+            case "HUNT" -> {
+                if (prey != null) {
+                    creature.state = CreatureState.HUNT;
+                    creature.targetCreatureId = prey.id;
+                    creature.targetCityId = 0;
+                } else if (residentNear != null) {
+                    creature.state = CreatureState.HUNT;
+                    creature.targetCreatureId = 0;
+                    creature.targetCityId = residentNear.resident().cityId;
+                } else {
+                    setWander(sim, creature, tickIndex);
+                }
+            }
+            case "FLEE" -> {
+                creature.state = CreatureState.FLEE;
+                creature.targetCreatureId = 0;
+                creature.targetCityId = 0;
+            }
+            case "WANDER" -> setWander(sim, creature, tickIndex);
+            default -> {
+                creature.state = CreatureState.IDLE;
+                creature.targetCreatureId = 0;
+                creature.targetCityId = 0;
+            }
+        }
+    }
+
+    private void setWander(SandboxSim sim, Creature creature, long tickIndex) {
+        creature.state = CreatureState.WANDER;
+        creature.targetCreatureId = 0;
+        creature.targetCityId = 0;
+        creature.heading = SimRandom.unit(sim.seed(), creature.id, PURPOSE_WANDER,
+                (int) (tickIndex & 0x7FFFFFFFL)) * Math.PI * 2.0d;
+    }
+
+    /** 视野内最近的可捕食野兽；没有返回 {@code null}。 */
+    private Creature nearestPrey(SandboxSim sim, Creature creature) {
+        if (creature.species.prey().isEmpty()) {
+            return null;
+        }
+        double bestSq = SimRules.CREATURE_SIGHT_RADIUS * SimRules.CREATURE_SIGHT_RADIUS;
+        Creature best = null;
+        for (Creature other : byId.values()) {
+            if (other.id == creature.id || !creature.species.prey().contains(other.species.key())) {
+                continue;
+            }
+            double dx = other.x - creature.x;
+            double dz = other.z - creature.z;
+            double distSq = dx * dx + dz * dz;
+            if (distSq <= bestSq) {
+                bestSq = distSq;
+                best = other;
+            }
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- 移动
+
+    /** 按状态朝目标走一步；越出棋盘就夹回边界内。 */
+    private void move(SandboxSim sim, Creature creature) {
+        // 模拟层一个 tick 就是一个「天」，所以速度表里的格/天直接用，不再除补间数。
+        double speed = creature.species.moveSpeed();
+        double dirX = 0.0d;
+        double dirZ = 0.0d;
+        boolean moves = false;
+
+        switch (creature.state) {
+            case WANDER -> {
+                dirX = Math.cos(creature.heading);
+                dirZ = Math.sin(creature.heading);
+                moves = true;
+            }
+            case HUNT, MARCH -> {
+                double[] target = targetPoint(sim, creature);
+                if (target == null) {
+                    setWander(sim, creature, 0L);
+                    dirX = Math.cos(creature.heading);
+                    dirZ = Math.sin(creature.heading);
+                    moves = true;
+                } else {
+                    double vx = target[0] - creature.x;
+                    double vz = target[1] - creature.z;
+                    double length = Math.sqrt(vx * vx + vz * vz);
+                    if (length > 1.0E-6d) {
+                        dirX = vx / length;
+                        dirZ = vz / length;
+                        moves = true;
+                    }
+                }
+                if (creature.state == CreatureState.MARCH) {
+                    speed *= SimRules.CREATURE_MARCH_SPEED_FACTOR;
+                }
+            }
+            case FLEE -> {
+                double[] threat = nearestThreatPoint(sim, creature);
+                if (threat == null) {
+                    setWander(sim, creature, 0L);
+                    dirX = Math.cos(creature.heading);
+                    dirZ = Math.sin(creature.heading);
+                    moves = true;
+                } else {
+                    double vx = creature.x - threat[0];
+                    double vz = creature.z - threat[1];
+                    double length = Math.sqrt(vx * vx + vz * vz);
+                    if (length > 1.0E-6d) {
+                        dirX = vx / length;
+                        dirZ = vz / length;
+                        moves = true;
+                    }
+                }
+            }
+            default -> {
+                // IDLE：站着。
+            }
+        }
+        if (!moves) {
+            return;
+        }
+        creature.x = clamp(creature.x + dirX * speed, 1.0d, sim.size() - 1.0d);
+        creature.z = clamp(creature.z + dirZ * speed, 1.0d, sim.size() - 1.0d);
+    }
+
+    /** 当前状态要走去的点；没有目标返回 {@code null}。 */
+    private double[] targetPoint(SandboxSim sim, Creature creature) {
+        if (creature.targetCreatureId > 0) {
+            Creature prey = byId.get(creature.targetCreatureId);
+            if (prey != null) {
+                return new double[]{prey.x, prey.z};
+            }
+        }
+        if (creature.targetCityId > 0) {
+            City city = sim.city(creature.targetCityId);
+            if (city != null) {
+                return new double[]{city.x, city.z};
+            }
+        }
+        return null;
+    }
+
+    private static double clamp(double value, double min, double max) {
+        return value < min ? min : Math.min(value, max);
+    }
+
+    /** 逃开时参考的威胁点：最近的敌对野兽或最近的城。 */
+    private double[] nearestThreatPoint(SandboxSim sim, Creature creature) {
+        double bestSq = Double.MAX_VALUE;
+        double[] best = null;
+        for (Creature other : byId.values()) {
+            if (other.id == creature.id || !other.species.hostile()) {
+                continue;
+            }
+            double dx = other.x - creature.x;
+            double dz = other.z - creature.z;
+            double distSq = dx * dx + dz * dz;
+            if (distSq < bestSq) {
+                bestSq = distSq;
+                best = new double[]{other.x, other.z};
+            }
+        }
+        City city = sim.nearestCity(creature.x, creature.z, SimRules.CREATURE_SIGHT_RADIUS);
+        if (city != null) {
+            double dx = city.x - creature.x;
+            double dz = city.z - creature.z;
+            double distSq = dx * dx + dz * dz;
+            if (distSq < bestSq) {
+                best = new double[]{city.x, city.z};
+            }
+        }
+        return best;
+    }
+
+    // ---------------------------------------------------------------- 接触结算
+
+    /**
+     * 咬 / 被打：走「一次命中扣多少血、血到 0 就死」这一条最小路径，
+     * 与既有逐个体战斗共用 {@link SimRules} 这一处数值来源（不另立结算器）。
+     */
+    private void resolveContact(SandboxSim sim, Creature creature) {
+        // ① 野兽咬野兽（狼吃羊）：目标在咬程内就扣血，死了就移出表并发事件。
+        if (creature.targetCreatureId > 0 && creature.state == CreatureState.HUNT) {
+            Creature prey = byId.get(creature.targetCreatureId);
+            if (prey != null && withinReach(creature, prey.x, prey.z)) {
+                prey.health = SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE);
+                if (prey.isDead()) {
+                    remove(prey.id, "被" + creature.species.key() + "吃掉");
+                    sim.emitCreatureKilled(prey, "被" + creature.species.key() + "吃掉",
+                            creature.x, creature.z);
+                    creature.targetCreatureId = 0;
+                }
+            }
+        }
+
+        // ② 野兽咬居民（狼咬人）：走名册唯一入口，人口与名册的不变量由 SandboxSim 保证。
+        if (creature.targetCityId > 0 && creature.state == CreatureState.HUNT) {
+            SandboxSim.ResidentSpot victim =
+                    sim.nearestResident(creature.x, creature.z, SimRules.CREATURE_BITE_RANGE);
+            if (victim != null && victim.resident().cityId == creature.targetCityId) {
+                Resident killed = sim.biteResident(creature.targetCityId, SimRules.CREATURE_HIT_DAMAGE);
+                if (killed != null) {
+                    sim.emitCreatureKilledResident(creature, killed);
+                }
+                creature.targetCityId = 0;
+            }
+        }
+
+        // ③ 城里的驻军打门口的野兽（只打有威胁的：羊不挨刀）。
+        if (!creature.species.hostile()) {
+            return;
+        }
+        City city = sim.nearestCity(creature.x, creature.z, SimRules.CREATURE_CITY_DEFENSE_RADIUS);
+        if (city == null || city.troops <= 0) {
+            return;
+        }
+        creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
+        if (creature.isDead()) {
+            sim.emitCreatureKilled(creature, "被士兵打死", city.x, city.z);
+            sim.killSoldier(city.id);
+            remove(creature.id, "被士兵打死");
+        }
+    }
+
+    private boolean withinReach(Creature creature, double x, double z) {
+        double dx = x - creature.x;
+        double dz = z - creature.z;
+        return dx * dx + dz * dz <= SimRules.CREATURE_BITE_RANGE * SimRules.CREATURE_BITE_RANGE;
+    }
+
+    // ---------------------------------------------------------------- 袭城
+
+    /**
+     * 袭城推进：先看要不要发起新的，再推进已有的。
+     *
+     * <p>触发是一个最小触发器（定时 + 间隔），不是纪元系统——ADR 0024 第 6 节把 Ages 明确列进「不做」。</p>
+     */
+    private void raidTick(SandboxSim sim, long day) {
+        boolean intervalPassed = lastRaidDay == Long.MIN_VALUE
+                || day - lastRaidDay >= raidIntervalDays;
+        if (raidEnabled && day >= raidMinDay && intervalPassed) {
+            City target = raidTarget(sim);
+            if (target != null && activeRaid() == null) {
+                startRaid(sim, target.id, SimRules.CREATURE_RAID_SIZE);
+            }
+        }
+        for (CreatureRaid raid : raids) {
+            if (raid.over()) {
+                continue;
+            }
+            advanceRaid(sim, raid);
+        }
+    }
+
+    /** 目标城：人口最多的那座（同人口取编号小的），结果是确定的。 */
+    private City raidTarget(SandboxSim sim) {
+        City best = null;
+        for (City city : sim.cities()) {
+            if (best == null
+                    || city.population > best.population
+                    || (city.population == best.population && city.id < best.id)) {
+                best = city;
+            }
+        }
+        return best;
+    }
+
+    /** 正在打（未结束）的那一场；没有返回 {@code null}。 */
+    public CreatureRaid activeRaid() {
+        for (CreatureRaid raid : raids) {
+            if (!raid.over()) {
+                return raid;
+            }
+        }
+        return null;
+    }
+
+    /** 全部袭城记录（只读副本）。 */
+    public List<CreatureRaid> raids() {
+        return List.copyOf(raids);
+    }
+
+    /**
+     * 立刻对某城发起一次袭城：从棋盘边缘生成一队强盗，朝城行军。
+     *
+     * <p>{@code /worldbox sim creatures raid <cityId>} 与自动触发器走同一条路径。</p>
+     *
+     * @return 新建的袭城记录；城不存在或表满时返回 {@code null}
+     */
+    public CreatureRaid startRaid(SandboxSim sim, int cityId, int size) {
+        City city = sim.city(cityId);
+        if (city == null || size <= 0) {
+            return null;
+        }
+        CreatureRaid raid = new CreatureRaid(nextRaidId++, cityId, sim.day(), size);
+        double[] entry = edgeEntryPoint(sim, city);
+        int spawned = 0;
+        for (int i = 0; i < size; i++) {
+            double angle = SimRandom.unit(sim.seed(), raid.id * 131 + i, PURPOSE_SPAWN, 7) * Math.PI * 2.0d;
+            double x = clamp(entry[0] + Math.cos(angle) * SimRules.CREATURE_RAID_SPREAD,
+                    1.0d, sim.size() - 1.0d);
+            double z = clamp(entry[1] + Math.sin(angle) * SimRules.CREATURE_RAID_SPREAD,
+                    1.0d, sim.size() - 1.0d);
+            Creature bandit = add(CreatureSpecies.BANDIT, x, z, sim.day());
+            if (bandit == null) {
+                break;
+            }
+            bandit.state = CreatureState.MARCH;
+            bandit.targetCityId = city.id;
+            spawned++;
+        }
+        raid.remaining = spawned;
+        if (spawned <= 0) {
+            return null;
+        }
+        raids.add(raid);
+        lastRaidDay = sim.day();
+        sim.emitRaidStarted(raid, city);
+        return raid;
+    }
+
+    /** 强盗的入场点：从棋盘中心穿过目标城的方向，打到棋盘边缘那一点（「从边缘生成」）。 */
+    private double[] edgeEntryPoint(SandboxSim sim, City city) {
+        double center = sim.size() / 2.0d;
+        double vx = city.x - center;
+        double vz = city.z - center;
+        double length = Math.sqrt(vx * vx + vz * vz);
+        if (length < 1.0E-6d) {
+            // 城就在棋盘正中：退化成「正北边缘」。
+            return new double[]{center, 1.0d};
+        }
+        double reach = center - 1.0d;
+        double scale = reach / length;
+        return new double[]{
+                clamp(center + vx * scale, 1.0d, sim.size() - 1.0d),
+                clamp(center + vz * scale, 1.0d, sim.size() - 1.0d)
+        };
+    }
+
+    /** 推进一场袭城：刷新人数、按距离切阶段、交战一回合、判定结果。 */
+    private void advanceRaid(SandboxSim sim, CreatureRaid raid) {
+        City city = sim.city(raid.targetCityId);
+        if (city == null) {
+            // 城没了（被别国打掉）：袭城自然结束，不算得手也不算击退。
+            finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, null);
+            return;
+        }
+        int alive = 0;
+        boolean atGate = false;
+        for (Creature creature : byId.values()) {
+            if (creature.species != CreatureSpecies.BANDIT || creature.targetCityId != city.id) {
+                continue;
+            }
+            alive++;
+            double dx = creature.x - city.x;
+            double dz = creature.z - city.z;
+            if (dx * dx + dz * dz <= SimRules.CREATURE_RAID_ENGAGE_RADIUS
+                    * SimRules.CREATURE_RAID_ENGAGE_RADIUS) {
+                atGate = true;
+            }
+        }
+        raid.remaining = alive;
+        if (alive <= 0) {
+            finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, city);
+            return;
+        }
+        if (raid.stage == CreatureRaid.RaidStage.APPROACH) {
+            if (!atGate) {
+                return;
+            }
+            raid.stage = CreatureRaid.RaidStage.ENGAGED;
+        }
+        if (raid.stage != CreatureRaid.RaidStage.ENGAGED) {
+            return;
+        }
+
+        // 交战一回合：强盗抢人，驻军砍强盗（同一条最小伤害路径）。
+        if (city.population > 1) {
+            Resident killed = sim.biteResident(city.id, SimRules.RESIDENT_HIT_POINTS);
+            if (killed != null) {
+                sim.emitRaidResidentKilled(raid, killed, city);
+            }
+        }
+        if (city.troops > 0) {
+            sim.killSoldier(city.id);
+        }
+        for (Creature creature : new ArrayList<>(byId.values())) {
+            if (creature.species != CreatureSpecies.BANDIT || creature.targetCityId != city.id) {
+                continue;
+            }
+            if (city.troops > 0) {
+                creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
+            }
+            if (creature.isDead()) {
+                sim.emitCreatureKilled(creature, "被守军打死", city.x, city.z);
+                remove(creature.id, "被守军打死");
+            }
+        }
+        // 人数刷新后再判一次结果。
+        int left = 0;
+        for (Creature creature : byId.values()) {
+            if (creature.species == CreatureSpecies.BANDIT && creature.targetCityId == city.id) {
+                left++;
+            }
+        }
+        raid.remaining = left;
+        if (left <= 0) {
+            finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, city);
+        } else if (city.population <= 1 && city.troops <= 0) {
+            finishRaid(sim, raid, CreatureRaid.RaidOutcome.SACKED, city);
+        }
+    }
+
+    /** 收尾：清掉剩下的强盗（结束就是结束，别留孤儿在表里）、切 OVER、发事件。 */
+    private void finishRaid(SandboxSim sim, CreatureRaid raid, CreatureRaid.RaidOutcome outcome, City city) {
+        if (raid.over()) {
+            return;
+        }
+        for (Creature creature : new ArrayList<>(byId.values())) {
+            if (creature.species == CreatureSpecies.BANDIT && creature.targetCityId == raid.targetCityId) {
+                remove(creature.id, "袭城结束");
+            }
+        }
+        raid.remaining = 0;
+        raid.stage = CreatureRaid.RaidStage.OVER;
+        raid.outcome = outcome;
+        sim.emitRaidEnded(raid, city);
+    }
+}

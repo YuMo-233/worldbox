@@ -94,9 +94,18 @@ public final class ResidentEntityService {
         // ② 压上限（超了先丢最远的）
         enforceCap(level, cap);
 
-        // ③ 补生成：活跃集里还没有真身的人
         SandboxSim sim = SimHost.peek(level.getServer());
-        if (sim == null || level.players().isEmpty()) {
+        if (sim == null) {
+            return;
+        }
+
+        // ③ 同步已在场的人：把模拟坐标下发给真身，让它自己追过去（摆腿 / 转身）。
+        //    这一步以前根本没有——居民生成时 moveTo 到一个随机朝向的点，之后就永远站着，
+        //    这就是「居民站桩」的根因。现在每轮把模拟坐标推给真身，由 SimAgentEntity 负责逼近。
+        syncPresent(level, sim, radius);
+
+        // ④ 补生成：活跃集里还没有真身的人
+        if (level.players().isEmpty()) {
             return;
         }
         Set<Integer> present = residentIds(level);
@@ -121,6 +130,43 @@ public final class ResidentEntityService {
             }
             if (spawn(level, sim, spot)) {
                 spawned++;
+            }
+        }
+    }
+
+    /**
+     * 把已在场的居民真身朝模拟坐标推一步（每轮扫描一次）。
+     *
+     * <p>模拟坐标仍由 {@link SandboxSim#activeResidentSpots} 算，这里只是「读出来、下发」，
+     * 一步都不改。真身拿到目标后由 {@link SimAgentEntity#aiStep()} 每 tick 连续逼近，
+     * 于是腿会摆、朝向跟着走的方向。</p>
+     *
+     * <p>只同步「这一轮活跃集里还算得到」的人：算不到的（离玩家太远、城没了）保持上一次目标不动，
+     * 等回收那一步把它丢掉，不会因为一次算不到就瞬移。</p>
+     */
+    private static void syncPresent(ServerLevel level, SandboxSim sim, double radius) {
+        if (level.players().isEmpty()) {
+            return;
+        }
+        List<SandboxSim.Spot> centers = new ArrayList<>(level.players().size());
+        for (ServerPlayer player : level.players()) {
+            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+        }
+        List<AbstractResident> present = residentsIn(level);
+        if (present.isEmpty()) {
+            return;
+        }
+        // 活跃集按「离玩家最近的若干人」算，这里要覆盖所有在场的人，所以 limit 给足。
+        List<SandboxSim.ResidentSpot> spots =
+                sim.activeResidentSpots(centers, radius, present.size());
+        java.util.Map<Integer, SandboxSim.ResidentSpot> byId = new java.util.HashMap<>(spots.size());
+        for (SandboxSim.ResidentSpot spot : spots) {
+            byId.put(spot.resident().id, spot);
+        }
+        for (AbstractResident resident : present) {
+            SandboxSim.ResidentSpot spot = byId.get(resident.getResidentId());
+            if (spot != null) {
+                resident.setSimTarget(spot.x(), spot.z());
             }
         }
     }
@@ -194,6 +240,8 @@ public final class ResidentEntityService {
             return false;
         }
         entity.moveTo(bx + 0.5d, by, bz + 0.5d, level.getRandom().nextFloat() * 360.0f, 0.0f);
+        // 生成位置就是模拟坐标，先把目标钉在脚下，下一轮 syncPresent 再按活跃集刷新。
+        entity.setSimTarget(spot.x(), spot.z());
         entity.setResidentId(resident.id);
         entity.setCityId(resident.cityId);
         entity.setDuty(resident.duty);
