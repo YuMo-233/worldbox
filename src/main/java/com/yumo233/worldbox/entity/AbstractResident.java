@@ -300,9 +300,6 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
      * 没决策，还得靠放置点把人收回城里。</p>
      */
     public void setFallbackTargetIfIdle(double x, double z) {
-        if (this.behaviourDriving) {
-            return;
-        }
         this.setSimTarget(x, z);
     }
 
