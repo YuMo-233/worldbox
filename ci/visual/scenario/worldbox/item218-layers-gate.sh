@@ -32,14 +32,24 @@ fi
 
 echo >>"$OUT"
 echo "== 输入检查 ==" | tee -a "$OUT"
-for file in 01-alliance-kingdom.png 02-alliance-layer.png 03-war-kingdom.png 04-war-layer.png; do
+for file in 01-alliance-kingdom.png 02-alliance-layer.png 03-war-kingdom.png 04-war-layer.png \
+            05-alliance-layer-hud.png 06-war-layer-hud.png; do
     if [ ! -f "$SHOTS/$file" ]; then
         echo "【红】缺 $SHOTS/$file" | tee -a "$OUT"
         code=1
     fi
 done
+# 05/06 是判据 5/6/7 的画面证据（联盟档图例 + HUD 行 / 战争档 HUD 行跟着变），
+# 它们不进像素采样（像素只认 01~04 这四张同机位的干净帧），但缺了就是「没人看见图例」。
 if [ ! -f "$LOG_FILE" ]; then
     echo "【红】没有客户端日志 $LOG_FILE —— 诊断行那一条读不到（缺读数不算通过）" | tee -a "$OUT"
+    code=1
+fi
+# 联盟名册：图例里的名字要跟服务端 `diplo alliance list` 逐字对上（判据 7）。
+# 名册没落盘就不交白卷——不交这一份就等于「名字随便写也算过」，那不是判据。
+ROSTER="$SHOTS/diplo-roster.txt"
+if [ ! -f "$ROSTER" ] || ! grep -aq '联盟 #' "$ROSTER" 2>/dev/null; then
+    echo "【红】服务端联盟名册没落盘或里面没有联盟行：$ROSTER —— 图例名没法与服务端对账" | tee -a "$OUT"
     code=1
 fi
 
@@ -48,6 +58,7 @@ echo "== 判据：日志对账 + 像素掩膜 ==" | tee -a "$OUT"
 python3 tools/item218_layers.py \
     --shots "$SHOTS" \
     --log "$LOG_FILE" \
+    --diplo "$ROSTER" \
     --json "${VB_OUT_DIR}/item218-readings.json" \
     | tee -a "$OUT"
 rc=${PIPESTATUS[0]}

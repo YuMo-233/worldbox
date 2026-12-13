@@ -402,12 +402,12 @@ public final class SandboxSim implements SimView, SimControl {
         return alliance == null ? 0 : alliance.id;
     }
 
-    /** 当前所有联盟的名册（id + 盟色），联盟图层取色用。 */
+    /** 当前所有联盟的名册（id + 真名 + 盟色），联盟图层的取色与图例名都用它。 */
     @Override
     public List<SimView.AllianceColor> alliances() {
         List<SimView.AllianceColor> out = new ArrayList<>();
         for (Alliance alliance : diplomacy.alliances()) {
-            out.add(new SimView.AllianceColor(alliance.id, alliance.colorArgb));
+            out.add(new SimView.AllianceColor(alliance.id, alliance.name, alliance.colorArgb));
         }
         return out;
     }

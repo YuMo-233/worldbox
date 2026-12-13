@@ -224,29 +224,51 @@ class SimSnapshotTest {
     }
 
     /**
-     * 联盟取色表（v10 新增）要写得出、读得回、且按 allianceId 升序（同一局两次快照指纹一致）。
+     * 联盟名册（v10 加色、v11 加真名）要写得出、读得回、且按 allianceId 升序（同一局两次快照指纹一致）。
      *
-     * <p>地图的联盟图层就查这张表：缺一条客户端只能画王国色；顺序不稳则同一局两份快照指纹会抖，
-     * 图层每帧重建。</p>
+     * <p>地图的联盟图层查这张表的颜色，图例查这张表的名字：缺一条客户端只能画王国色，
+     * 名字丢了图例就是空的。顺序不稳则同一局两份快照指纹会抖，图层每帧重建。</p>
      */
     @Test
-    void allianceColorsSurviveRoundTripInAscendingOrderAndJoinSignature() {
+    void allianceNamesAndColorsSurviveRoundTripInAscendingOrderAndJoinSignature() {
         SimSnapshot snapshot = withAlliances(List.of(
-                new SimSnapshot.AllianceInfo(12, 0xFF00FF88),
-                new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF)));
+                new SimSnapshot.AllianceInfo(12, "丙盟", 0xFF00FF88),
+                new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF)));
         SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
 
-        assertEquals(List.of(new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF),
-                        new SimSnapshot.AllianceInfo(12, 0xFF00FF88)), decoded.alliances(),
-                "联盟取色要原样过线，且按 allianceId 升序");
+        assertEquals(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF),
+                        new SimSnapshot.AllianceInfo(12, "丙盟", 0xFF00FF88)), decoded.alliances(),
+                "联盟名和盟色都要原样过线，且按 allianceId 升序");
         assertEquals(snapshot.signature(), decoded.signature(), "同一份快照解回来指纹必须一致");
         assertEquals(snapshot.signature(), withAlliances(List.of(
-                        new SimSnapshot.AllianceInfo(7, 0xFF2A6BFF),
-                        new SimSnapshot.AllianceInfo(12, 0xFF00FF88))).signature(),
+                        new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF),
+                        new SimSnapshot.AllianceInfo(12, "丙盟", 0xFF00FF88))).signature(),
                 "只是入参顺序不同，指纹不能变（否则同一局两次快照会白重发）");
         assertNotEquals(snapshot.signature(),
-                withAlliances(List.of(new SimSnapshot.AllianceInfo(7, 0xFF00FF88))).signature(),
+                withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF00FF88))).signature(),
                 "盟色变了必须换签名，否则客户端拿着旧色一直画");
+        assertNotEquals(snapshot.signature(), withAlliances(List.of(
+                        new SimSnapshot.AllianceInfo(7, "改过的名字", 0xFF2A6BFF),
+                        new SimSnapshot.AllianceInfo(12, "丙盟", 0xFF00FF88))).signature(),
+                "只改联盟名也得换签名，否则图例上一直是旧名字");
+    }
+
+    /**
+     * v11 的版本号要认得出来、旧版本要拒收。
+     *
+     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 10 就该被明确拒绝 ——
+     * 宁可拒包，也不能按 v11 的布局去读 v10 的数据、把联盟名读成乱码。</p>
+     */
+    @Test
+    void versionElevenIsAcceptedAndTenIsRejected() {
+        byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
+        assertEquals(11, SimSnapshot.VERSION, "联盟名进快照就是 v11");
+        assertEquals(11, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
+        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v11 自己写得出来也读得回去");
+
+        encoded[4] = 10;
+        assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded),
+                "v10 的包必须被明确拒绝，不许强行按 v11 读");
     }
 
     private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {

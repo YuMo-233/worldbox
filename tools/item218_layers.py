@@ -24,10 +24,17 @@
     2. 联盟那一对：两块地平均色相同（≤ SAME_MAX）—— 联盟色把它们涂成一家；
     3. 联盟那一对：两块地各自相对默认帧都变了色（位移 ≥ DIFF_MIN）—— 不是只上了一块；
     4. 交战那一对：两块地平均色不同（≥ DIFF_MIN）—— 看得出「A 与 B 在打」；
-    5. **对照**：把默认帧（= 改前产物）当联盟帧喂判据 2，必须判红（王国色本来就不同色）。
+    5. X 键循环：从 kingdom 起按三次，依次得到 alliance → war → kingdom（三个枚举全覆盖，
+       不是「按一下有反应」就算过）。
+    6. HUD 常驻行：每一档打出的 `hud=` 必须逐字等于该图层 label()，三档都要有行。
+    7. 联盟图例：只在联盟档非空；行数 = 快照里的联盟分组数；每个名字非空、非 `?`、≥ 2 字、
+       与服务器 `diplo alliance list` 名册逐字对上；每行色块 = 该联盟成员疆域的填充色。
+    8. **像素对照**：把默认帧（= 改前产物）当联盟帧喂判据 2，必须判红（王国色本来就不同色）。
 
 用法：
-    python3 tools/item218_layers.py --shots <目录> --log <客户端日志> [--json 输出.json]
+    python3 tools/item218_layers.py --shots <目录> --log <客户端日志> [--diplo 名册.txt] [--json 输出.json]
+    python3 tools/item218_layers.py --overlay-only --log <日志> [--diplo 名册.txt]
+    （`--overlay-only` 只跑 5/6/7 三条日志判据，不看帧 —— 改前产物对照走这条。）
 退出码：0 = verdict=GREEN，1 = verdict=RED，2 = 输入不全（也是红，但不算判据失败）。
 """
 
@@ -234,16 +241,238 @@ def log_judgement(lines):
     return problems, detail
 
 
+OVERLAY_KEY = re.compile(r"\[map-layer\] key=X -> mode=(\w+)")
+OVERLAY_HUD = re.compile(r"\[map-layer\] hud=(.*)$")
+OVERLAY_LEGEND = re.compile(r"\[map-layer\] legend=(.*)$")
+OVERLAY_ROW = re.compile(r"\[map-layer\] legend name=(.*?) id=(-?\d+) color=(#[0-9A-Fa-f]{6}) swatch=(yes|no)")
+
+# 三个图层的中文标签（MapLayerMode.label() 的字面值）。HUD 行必须逐字等于它，
+# 所以判据里写死，不从日志里猜 —— 猜出来就成了自证。
+LABEL_OF = {"kingdom": "王国色（默认）", "alliance": "联盟", "war": "战争"}
+
+
+def parse_overlay_lines(path: str):
+    """取 `[map-layer]` 的按键 / HUD 行 / 图例读数，按时间顺序切成「段」。
+
+    一段 = 从一次 `key=X` 到下一次 `key=X` 之间的所有 HUD 行与图例行。第一段之前
+    还没按过 X，图层是初始的 kingdom，所以空段也按 kingdom 记。
+    返回 (按键序列, 段列表)，段里是 {mode, huds, legend, rows}。
+    """
+    keys = []
+    segments = []
+
+    def current():
+        if not segments:
+            segments.append({"mode": "kingdom", "huds": [], "legend": [], "rows": []})
+        return segments[-1]
+
+    if not os.path.isfile(path):
+        return keys, segments
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            line = line.strip()
+            match = OVERLAY_KEY.search(line)
+            if match:
+                keys.append(match.group(1))
+                segments.append({"mode": match.group(1), "huds": [], "legend": [], "rows": []})
+                continue
+            match = OVERLAY_ROW.search(line)
+            if match:
+                current()["rows"].append({"name": match.group(1), "id": int(match.group(2)),
+                                           "color": match.group(3).upper(),
+                                           "swatch": match.group(4)})
+                continue
+            match = OVERLAY_HUD.search(line)
+            if match:
+                current()["huds"].append(match.group(1))
+                continue
+            match = OVERLAY_LEGEND.search(line)
+            if match:
+                current()["legend"].append(match.group(1))
+    return keys, segments
+
+
+def _json_texts(node, out):
+    """把 JSON 里所有字符串叶子收集起来（名册可能包在 {"ok":…,"result":"…"} 里）。"""
+    if isinstance(node, str):
+        out.append(node)
+    elif isinstance(node, dict):
+        for value in node.values():
+            _json_texts(value, out)
+    elif isinstance(node, list):
+        for value in node:
+            _json_texts(value, out)
+
+
+def parse_diplo_roster(path: str):
+    """从服务端 `diplo alliance list` 的输出里取联盟名册：`联盟 #<id> <name>` → id → name。
+
+    这是「联盟名是服务端真名」的独立来源：图例里的名字必须跟它逐字对上，
+    而不是客户端自己编的或拿政体名拼的。
+    """
+    roster = {}
+    if not path or not os.path.isfile(path):
+        return roster
+    raw = open(path, encoding="utf-8", errors="replace").read()
+    text = raw
+    try:
+        # scaffold 的 /api/call 回的是 JSON；名字若被写成 \uXXXX 转义，在这里一次解回来。
+        chunks = []
+        _json_texts(json.loads(raw), chunks)
+        text = "\n".join(chunks)
+    except Exception:
+        text = raw
+    pattern = re.compile(r"联盟 #(\d+) (\S+)")
+    for line in text.splitlines():
+        match = pattern.search(line)
+        if match:
+            roster[int(match.group(1))] = match.group(2)
+    return roster
+
+
+def overlay_judgement(keys, segments, diplo, layer_lines):
+    """X 键循环 / HUD 常驻行 / 联盟图例三条门禁（只读日志，不读像素）。
+
+    1. X 键真的在循环：从 kingdom 起按三次，必须依次得到 alliance、war、kingdom，
+       且三个枚举都要覆盖到（只判「有反应」不算过）。
+    2. HUD 行跟着图层走：每一段里打出的 `hud=` 必须**逐字等于**该图层的 label()，
+       且三个图层都要有行（只判非空不算过）。
+    3. 图例带联盟名：只在联盟档有 `legend=` 且非空；行数等于快照里联盟分组的个数；
+       每个名字非空、不是 `?`、不少于 2 字、彼此不重复，且与服务端名册逐字对上；
+       每行的色块等于该联盟成员疆域的填充色（与 `mode=alliance` 的 colors 对账）。
+    """
+    problems = []
+    detail = []
+
+    # ---------------------------------------------------------------- 门禁 1
+    expected_keys = ["alliance", "war", "kingdom"]
+    if keys != expected_keys:
+        problems.append("X 键循环不对：期望依次 %s，实际 %s（不是「按一下换一个图层」）"
+                        % (" -> ".join(expected_keys), " -> ".join(keys) or "（没有按键读数）"))
+    else:
+        detail.append("X 键三次按下依次得到 %s，三个枚举全覆盖" % " -> ".join(keys))
+
+    # ---------------------------------------------------------------- 门禁 2
+    seen_modes = set()
+    for segment in segments:
+        mode = segment["mode"]
+        label = LABEL_OF.get(mode)
+        if label is None:
+            problems.append("HUD 行所属图层 %r 不是已知枚举" % mode)
+            continue
+        if not segment["huds"]:
+            problems.append("图层 %s 没打出 `[map-layer] hud=`：切到这一档时那一行没跟着变" % mode)
+            continue
+        seen_modes.add(mode)
+        for value in segment["huds"]:
+            if value != label:
+                problems.append("HUD 行与图层不符：mode=%s 时打出 `hud=%s`，应为 `%s`"
+                                % (mode, value, label))
+        detail.append("mode=%s 的 HUD 行读数：%s" % (mode, segment["huds"]))
+    missing = sorted(set(LABEL_OF) - seen_modes)
+    if missing:
+        problems.append("有图层没打出 HUD 行：%s" % "、".join(missing))
+
+    # ---------------------------------------------------------------- 门禁 3
+    alliance_segment = None
+    for segment in segments:
+        if segment["mode"] == "alliance":
+            alliance_segment = segment
+    if alliance_segment is None:
+        problems.append("日志里没有 mode=alliance 的图例段：X 键没切到联盟档，或图例没打读数")
+        return problems, detail
+
+    summaries = [value for value in alliance_segment["legend"] if value]
+    if not summaries:
+        problems.append("联盟档的 `[map-layer] legend=` 是空的：图例没带联盟名")
+        return problems, detail
+
+    summary = summaries[-1]
+    items = []
+    for item in summary.split(","):
+        if not item:
+            continue
+        if ":" not in item:
+            problems.append("图例汇总项 %r 不是 `名字:#RRGGBB` 的形态" % item)
+            continue
+        name, _, color = item.rpartition(":")
+        items.append((name, color.upper()))
+    detail.append("图例汇总：%s" % summary)
+
+    alliance = layer_lines.get("alliance")
+    groups = alliance["groups"] if alliance else []
+    if not groups:
+        problems.append("联盟档没有分组（groups= 空）：快照里没有同盟关系，没法核对图例行数")
+    else:
+        if len(items) != len(groups):
+            problems.append("图例行数 %d 与快照里的联盟分组数 %d 不一致（图例多了或少了联盟）"
+                            % (len(items), len(groups)))
+
+    names = [name for name, _ in items]
+    for name in names:
+        if not name or name == "?" or len(name) < 2:
+            problems.append("图例里的联盟名 %r 不合法（空 / `?` / 少于 2 字）：不许拿政体名冒充、不许拼 ?、不许留空" % name)
+    if len(names) != len(set(names)):
+        problems.append("图例里联盟名重复：%s" % names)
+
+    rows = alliance_segment["rows"]
+    if not rows:
+        problems.append("图例汇总有内容，但一条 `legend name=… id=… color=… swatch=…` 行都没有：DOM 里没读到图例行")
+    else:
+        if len(rows) != len(items):
+            problems.append("图例 DOM 行数 %d 与汇总项数 %d 不一致" % (len(rows), len(items)))
+        for index, row in enumerate(rows):
+            if row["swatch"] != "yes":
+                problems.append("图例第 %d 行没有色块（swatch=%s）：一行必须色块 + 名字"
+                                % (index + 1, row["swatch"]))
+            if index < len(items) and row["name"] != items[index][0]:
+                problems.append("图例第 %d 行的 DOM 名字 %r 与汇总里的 %r 不一致"
+                                % (index + 1, row["name"], items[index][0]))
+            if index < len(items) and row["color"] != items[index][1]:
+                problems.append("图例第 %d 行的 DOM 色块 %s 与汇总里的 %s 不一致"
+                                % (index + 1, row["color"], items[index][1]))
+            if diplo and row["id"] not in diplo:
+                problems.append("图例第 %d 行的联盟 #%d 不在服务端名册里（名册：%s）"
+                                % (index + 1, row["id"], sorted(diplo)))
+            elif diplo and diplo.get(row["id"]) != row["name"]:
+                problems.append("图例第 %d 行的名字 %r 与服务端名册里联盟 #%d 的 %r 不一致：不是服务端快照里的真名"
+                                % (index + 1, row["name"], row["id"], diplo.get(row["id"])))
+        detail.append("图例 DOM 行：%s" % [(row["id"], row["name"], row["color"]) for row in rows])
+
+    # 色块必须等于该联盟成员疆域的填充色：分组按联盟编号升序，图例也按联盟编号升序，
+    # 所以按下标一一对账（组内成员同色这条已由判据 0 钉住）。
+    colors = alliance["colors"] if alliance else {}
+    group_colors = []
+    for group in groups:
+        color = colors.get(group[0])
+        if color is None:
+            problems.append("联盟分组 %s 的首成员 #%d 在 colors= 里没有色值" % (group, group[0]))
+            continue
+        group_colors.append(color)
+    for index, item in enumerate(items):
+        if index < len(group_colors) and item[1] != group_colors[index]:
+            problems.append("图例里 %s 的色块 %s 与联盟成员疆域的填充色 %s 不一致"
+                            % (item[0], item[1], group_colors[index]))
+    if len(set(group_colors)) != len(group_colors):
+        problems.append("联盟分组之间撞色，图例没法按颜色区分联盟：%s" % group_colors)
+
+    if diplo:
+        missing_ids = sorted(set(diplo) - {row["id"] for row in rows})
+        if missing_ids:
+            problems.append("服务端名册里的联盟 %s 没出现在图例里" % missing_ids)
+
+    return problems, detail
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Item 218 地图图层判据")
-    parser.add_argument("--shots", required=True, help="三帧所在目录")
+    parser.add_argument("--shots", default="", help="帧所在目录（--overlay-only 时可以不传）")
     parser.add_argument("--log", required=True, help="客户端日志（读 `[map-layer]` 诊断行）")
+    parser.add_argument("--diplo", default="", help="服务端 `diplo alliance list` 输出（核对图例里的联盟名）")
+    parser.add_argument("--overlay-only", action="store_true",
+                        help="只跑按键 / HUD 行 / 图例三条判据，不看像素（改前产物对照走这条）")
     parser.add_argument("--json", default="", help="读数另存一份 JSON")
     args = parser.parse_args()
-
-    arrays = {}
-    for key, name in FRAMES.items():
-        arrays[key] = load_rgb(os.path.join(args.shots, name))
 
     problems = []
     print("== 判据 0：图层诊断行（读客户端日志，不读像素） ==")
@@ -256,6 +485,47 @@ def main() -> int:
     problems.extend(log_problems)
     if not log_problems:
         print("  诊断行判据全过")
+
+    keys, segments = parse_overlay_lines(args.log)
+    diplo = parse_diplo_roster(args.diplo)
+    print()
+    print("== 判据 5/6/7：X 键循环 + HUD 常驻行 + 联盟图例（读客户端日志，不读像素） ==")
+    overlay_problems, overlay_detail = overlay_judgement(keys, segments, diplo, lines)
+    for line in overlay_detail:
+        print("  " + line)
+    for problem in overlay_problems:
+        print("  【红】" + problem)
+    problems.extend(overlay_problems)
+    if not overlay_problems:
+        print("  X 键 / HUD 行 / 图例判据全过")
+
+    overlay_readings = {
+        "keys": keys,
+        "segments": [{"mode": segment["mode"], "huds": segment["huds"],
+                      "legend": segment["legend"],
+                      "rows": [[row["id"], row["name"], row["color"], row["swatch"]]
+                               for row in segment["rows"]]}
+                     for segment in segments],
+        "diplo": {str(key): value for key, value in sorted(diplo.items())},
+    }
+
+    if args.overlay_only:
+        # 改前产物对照：改前根本没有 X 键 / HUD 行 / 图例读数，只判日志面。
+        readings_out = {"overlay": overlay_readings, "problems": problems}
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as handle:
+                json.dump(readings_out, handle, ensure_ascii=False, indent=2)
+            print("读数已存：%s" % args.json)
+        verdict = "RED" if problems else "GREEN"
+        print()
+        for problem in problems:
+            print("【问题】" + problem)
+        print("verdict=%s" % verdict)
+        return 0 if verdict == "GREEN" else 1
+
+    arrays = {}
+    for key, name in FRAMES.items():
+        arrays[key] = load_rgb(os.path.join(args.shots, name))
 
     # ---------------------------------------------------------------- 区域掩膜
     # 每一对政体各拍「默认图层 / 图层」两帧，机位就在这一对中心：
@@ -413,6 +683,7 @@ def main() -> int:
         control_3b_verdict = "RED"
 
     readings_out = {
+        "overlay": overlay_readings,
         "recolor_px": {"alliance": int(mask_alliance.sum()), "war": int(mask_war.sum())},
         "clusters": {"alliance": [b[0] for b in blocks_alliance[:6]],
                      "war": [b[0] for b in blocks_war[:6]]},

@@ -142,12 +142,18 @@ public interface SimView {
         return List.of();
     }
 
-    /** 一条联盟的名册：编号 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值）。 */
-    record AllianceColor(int id, int colorArgb) {
+    /**
+     * 一条联盟的名册：编号 + 真名 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值）。
+     *
+     * <p>{@code name} 是服务端 {@code Alliance.name} 的原文，<b>不是</b>拿成员或发起国的政体名拼出来的：
+     * 联盟名可以单独改（{@code DiplomacyOffice.renameAlliance}），政体名跟它是两回事。
+     * 地图图例上要显示的就是它。</p>
+     */
+    record AllianceColor(int id, String name, int colorArgb) {
     }
 
     /**
-     * 当前所有联盟（v10 快照里那张取色表就是它导出的）。
+     * 当前所有联盟（v11 快照里那张取色表 + 图例名册就是它导出的）。
      *
      * <p>默认空表：快照对象不背外交台账时，别处实现 SimView 不用跟着改。</p>
      */

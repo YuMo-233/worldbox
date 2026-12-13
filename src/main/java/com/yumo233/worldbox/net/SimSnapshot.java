@@ -60,9 +60,11 @@ public final class SimSnapshot {
      * v8：flags 加一位「这个玩家能不能用上帝工具」（{@link #godAllowed()}，只读，人手一份）。
      * v9：末尾追加 3D 快捷栏的「最近用过 9 格」顺序（{@link #godRecents()}，整世界一份）。
      * v10：政体块追加联盟 id（{@link PolityInfo#allianceId()}，0 = 没入盟），客户端拿它查服务端分配的真色；
-     *       **v10 只认 v10**，旧版本一律在 decode 里明确拒绝（不再按老格式补空）。</p>
+     *       **v10 只认 v10**，旧版本一律在 decode 里明确拒绝（不再按老格式补空）；
+     * v11：联盟名册每条加真名（{@link AllianceInfo#name()}，图例用，改名后靠它更新），
+     *       **v11 只认 v11**，旧版本同样明确拒绝。</p>
      */
-    public static final int VERSION = 10;
+    public static final int VERSION = 11;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
@@ -216,13 +218,24 @@ public final class SimSnapshot {
     }
 
     /**
-     * 一个联盟的名册：编号 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值，v10）。
+    /**
+     * 一个联盟的名册：编号 + 真名 + 服务端结盟时定下的颜色（{@code Alliance.colorArgb} 原值，v10）。
      *
-     * <p>地图的联盟图层取的就是这里的颜色。它跟 {@link PolityInfo#allianceId()} 同在
-     * 一份快照里，不靠外交面板那个「只在玩家发起动作时下发」的包，所以常驻渲染一定拿得到；
-     * 按 {@code allianceId} 升序写，同一局两份快照的指纹才能一致。</p>
+     * <p>地图的联盟图层取的就是这里的颜色，图例显示的是这里的 {@link #name()}。两者跟
+     * {@link PolityInfo#allianceId()} 同在一份快照里，所以「哪块地是什么颜色、这条颜色叫什么」
+     * 永远出自同一份数据，不会出现颜色到了名字还没到的错位帧。</p>
+     *
+     * <p>{@code name} 是服务端 {@code Alliance.name} 的原文：它<b>可以单独改</b>（{@code DiplomacyOffice.renameAlliance}），
+     * 拿政体名重算一定错，所以必须由快照带过来。</p>
+     *
+     * <p>按 {@code allianceId} 升序写，同一局两份快照的指纹才能一致。</p>
      */
-    public record AllianceInfo(int allianceId, int colorArgb) {
+    public record AllianceInfo(int allianceId, String name, int colorArgb) {
+
+        public AllianceInfo {
+            // 解包与本地构造都走这里：名字缺了就是空串，别把 null 漏给图例
+            name = name == null ? "" : name;
+        }
     }
 
     /**
@@ -628,10 +641,10 @@ public final class SimSnapshot {
         for (SimView.War war : view.wars()) {
             wars.add(new WarInfo(war.polityA(), war.polityB()));
         }
-        // v10：联盟取色表也从服务端导出（客户端不按「第几个盟」猜），排序/去重在构造里做
+        // v10/v11：联盟名册（id + 真名 + 盟色）也从服务端导出（客户端既不猜色也不猜名），排序/去重在构造里做
         List<AllianceInfo> alk = new ArrayList<>();
         for (SimView.AllianceColor alliance : view.alliances()) {
-            alk.add(new AllianceInfo(alliance.id(), alliance.colorArgb()));
+            alk.add(new AllianceInfo(alliance.id(), alliance.name(), alliance.colorArgb()));
         }
         int ordinal = Math.max(PHASE_IDLE, Math.min(PHASE_ENDED, phase));
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
@@ -855,6 +868,12 @@ public final class SimSnapshot {
         for (AllianceInfo alliance : alliances) {
             h = mix(h, alliance.allianceId());
             h = mix(h, alliance.colorArgb());
+            // v11：盟名也进指纹 —— 改个名字图例就得重画，不能等别的字段变
+            String allianceName = alliance.name();
+            h = mix(h, allianceName.length());
+            for (int i = 0; i < allianceName.length(); i++) {
+                h = mix(h, allianceName.charAt(i));
+            }
         }
         h = mix(h, cities.size());
         for (CityInfo c : cities) {
@@ -1040,6 +1059,7 @@ public final class SimSnapshot {
             writeVarInt(out, alliances.size());
             for (AllianceInfo alliance : alliances) {
                 writeVarInt(out, alliance.allianceId());
+                writeString(out, alliance.name());
                 out.writeInt(alliance.colorArgb());
             }
 
@@ -1219,7 +1239,7 @@ public final class SimSnapshot {
             }
             List<AllianceInfo> alliances = new ArrayList<>(allianceCount);
             for (int i = 0; i < allianceCount; i++) {
-                alliances.add(new AllianceInfo(readVarInt(in), in.readInt()));
+                alliances.add(new AllianceInfo(readVarInt(in), readString(in), in.readInt()));
             }
 
             // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），

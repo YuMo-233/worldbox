@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <link rel="stylesheet" href="hud.css">
+    <title>worldbox.hud.maplayer.title</title>
+</head>
+<!-- 地图图层常驻行（右下一角）：上面一行是当前图层名，下面那张图例只在联盟图层出现，
+     每行 = 色块 + 联盟名（名册由 MapLayerHud 每 tick 从快照重写，页面里不带内容）。 -->
+<body class="wb-body">
+<div id="maplayer" class="wb-maplayer">
+    <div id="maplayer-line" class="wb-maplayer-line"></div>
+    <div id="layer-legend" class="wb-layer-legend wb-hidden"></div>
+</div>
+</body>
+</html>
