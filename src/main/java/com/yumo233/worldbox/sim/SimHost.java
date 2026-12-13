@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 
@@ -11,12 +12,10 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.PendingOrders;
-import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
-import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SimSavedData;
 
@@ -48,6 +47,19 @@ public final class SimHost {
 
     /** 每台服务器一份模拟核心。用 IdentityHashMap：服务器对象是唯一身份，不重写 equals。 */
     private static final Map<MinecraftServer, SandboxSim> SIMS = new IdentityHashMap<>();
+
+    /**
+     * 建高度图的端口实现（ADR 0027 第 2 节 far 行）。
+     *
+     * <p>端口只认 {@code (size, seaLevel)}，世界由实现方自己持有，所以注入的是「按世界造一份
+     * 实现」的工厂：具体怎么建图全部落在 far 侧，本类不再 import {@code far}。</p>
+     */
+    private static Function<ServerLevel, SimTerrainSource> terrainSourceFactory;
+
+    /** 注入建高度图的端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setTerrainSourceFactory(Function<ServerLevel, SimTerrainSource> factory) {
+        terrainSourceFactory = factory;
+    }
 
     private SimHost() {
     }
@@ -599,7 +611,7 @@ public final class SimHost {
     private static SimTerrain buildTerrain(ServerLevel level, int size, int seaLevel) {
         try {
             long start = System.nanoTime();
-            SandboxHeightmap map = SandboxHeightmapFactory.build(level, size, seaLevel);
+            SimHeightmap map = terrainSourceFactory.apply(level).buildHeightmap(size, seaLevel);
             long millis = (System.nanoTime() - start) / 1_000_000L;
             LOGGER.info("[worldbox] 模拟地形就绪：{}×{} 高度图，耗时 {} ms", size, size, millis);
             return new HeightmapTerrain(map);
@@ -665,9 +677,9 @@ public final class SimHost {
     /** 基于沙盘高度图的地形：水面不能建城、坡度 &lt; 3 才能建，陆地肥力恒 1.0。 */
     static final class HeightmapTerrain implements SimTerrain {
 
-        private final SandboxHeightmap map;
+        private final SimHeightmap map;
 
-        HeightmapTerrain(SandboxHeightmap map) {
+        HeightmapTerrain(SimHeightmap map) {
             this.map = map;
         }
 

@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.command.WorldBoxCommands;
+import com.yumo233.worldbox.far.HeightmapTerrainSource;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
@@ -121,6 +122,8 @@ public class WorldBoxMod {
         NeoForge.EVENT_BUS.register(WorldBoxCommands.class);
         // 模拟核心：ServerTickEvent.Post 里推进 /worldbox sim 的数据（静态方法，挂 NeoForge 总线）
         NeoForge.EVENT_BUS.register(SimHost.class);
+        // 建高度图的端口实现（ADR 0027 第 2 节 far 行）：sim 只认 SimTerrainSource，具体怎么建图由 far 定
+        SimHost.setTerrainSourceFactory(HeightmapTerrainSource::new);
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
