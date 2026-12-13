@@ -44,12 +44,29 @@ python3 tools/item224_crest.py \
 rc=${PIPESTATUS[0]}
 echo >>"$OUT"
 echo "  工具退出码 $rc" >>"$OUT"
-if [ "$rc" -ne 0 ]; then
-    code=1
+# 三种结局必须分得开：0=绿，1=有判据挂，2=脚本自己崩了。
+# 以前全归成 RED，判据一条没挂也报红，人就会把红当噪声看。
+case "$rc" in
+    0) : ;;
+    1) echo "  【红】判据挂（工具退 1）" >>"$OUT"; code=1 ;;
+    *) echo "  【错误】工具自己崩了（退出码 $rc）—— 这不等于判据挂，看上面 traceback" >>"$OUT"; code=2 ;;
+esac
+
+# JSON 产物是交付物；工具内已回读一遍，这里再从门禁侧验一次，防止工具没走到那一步就退出。
+JSON_FILE="${VB_OUT_DIR}/item224-readings.json"
+if [ ! -s "$JSON_FILE" ]; then
+    echo "  【红】读数 JSON 不存在或 0 字节：$JSON_FILE" >>"$OUT"
+    [ "$code" -eq 0 ] && code=1
+elif ! python3 -c 'import json,sys;d=json.load(open(sys.argv[1],encoding="utf-8"));assert isinstance(d,dict) and d.get("rows")' "$JSON_FILE" 2>/dev/null; then
+    echo "  【红】读数 JSON 解不开或没有 rows：$JSON_FILE" >>"$OUT"
+    [ "$code" -eq 0 ] && code=1
+else
+    echo "  √ 读数 JSON 可解析：$(wc -c <"$JSON_FILE") 字节" >>"$OUT"
 fi
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN
+[ "$code" -eq 2 ] && verdict=ERROR
 {
     echo "### Item 224 AI 盟国纹章格判据"
     echo '```'
