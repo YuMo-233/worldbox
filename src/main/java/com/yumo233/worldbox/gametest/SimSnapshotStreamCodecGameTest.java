@@ -41,7 +41,8 @@ public class SimSnapshotStreamCodecGameTest {
             0x03, (byte) 0xE5, (byte) 0xB2, (byte) 0xA9,  // name = "岩"
             (byte) 0xFF, 0x11, 0x22, 0x33,                // colorArgb = 0xFF112233
             0x02, 0x03, 0x04,                             // capitalCityId / cityCount / totalTroops
-            0x00, 0x00,                                   // race / playerUuid
+            0x05, 0x68, 0x75, 0x6D, 0x61, 0x6E,          // race = "human"（空串会被构造器回填）
+            0x00,                                         // playerUuid = ""
             0x00, 0x00, 0x00, 0x00,                       // 盟友空 / allianceLevel / vassalOf / allianceId
             0x00, 0x00, 0x00, 0x00,                       // cities / armies / events / stances
             0x00, 0x00, 0x00,                             // wars / alliances / residents

@@ -481,7 +481,7 @@ class SimSnapshotTest {
                 0x02,                               // capitalCityId = 2
                 0x03,                               // cityCount = 3
                 0x04,                               // totalTroops = 4
-                0x00,                               // race = ""
+                0x05, 0x68, 0x75, 0x6D, 0x61, 0x6E, // race = "human"（默认种族，空串会被构造器回填）
                 0x00,                               // playerUuid = ""
                 0x00,                               // allyPolityIds 为空
                 0x00,                               // allianceLevel = 0
