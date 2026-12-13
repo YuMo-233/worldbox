@@ -101,6 +101,17 @@ def parse_legend(lines: list[str]) -> tuple[list[tuple[str, str]], list[dict]]:
     summary: list[tuple[str, str]] = []
     rows: list[dict] = []
     for line in lines:
+        # 先认逐行读数：汇总行的正则也能匹配这几行（``legend name=...`` 里也有 ``legend=``），
+        # 顺序反了就会被当成「新一批汇总开头」把刚读到的行清空——实测就是这样白丢了两行。
+        match = LEGEND_ROW_RE.search(line)
+        if match:
+            rows.append({
+                "name": match.group(1),
+                "id": int(match.group(2)),
+                "color": match.group(3).upper(),
+                "swatch": match.group(4),
+            })
+            continue
         match = LEGEND_SUM_RE.search(line)
         if match:
             summary = []
@@ -112,15 +123,6 @@ def parse_legend(lines: list[str]) -> tuple[list[tuple[str, str]], list[dict]]:
                     summary.append((name, color.upper()))
             # 汇总行之后往往是新的一批逐行读数：清空，别把上一档的残影算进来
             rows = []
-            continue
-        match = LEGEND_ROW_RE.search(line)
-        if match:
-            rows.append({
-                "name": match.group(1),
-                "id": int(match.group(2)),
-                "color": match.group(3).upper(),
-                "swatch": match.group(4),
-            })
     return summary, rows
 
 
