@@ -335,8 +335,9 @@ def overlay_judgement(keys, segments, diplo, layer_lines):
 
     1. X 键真的在循环：从 kingdom 起按三次，必须依次得到 alliance、war、kingdom，
        且三个枚举都要覆盖到（只判「有反应」不算过）。
-    2. HUD 行跟着图层走：每一段里打出的 `hud=` 必须**逐字等于**该图层的 label()，
-       且三个图层都要有行（只判非空不算过）。
+    2. HUD 行跟着图层走：按下 X 之后的每一段里打出的 `hud=` 必须**逐字等于**该图层的 label()；
+       「按 X 之前」那一段（图层是场景用 `view maplayer` 复位的，会留着复位前的旧档）
+       只核对最后一次的值；且三个图层都要有行（只判非空不算过）。
     3. 图例带联盟名：只在联盟档有 `legend=` 且非空；行数等于快照里联盟分组的个数；
        每个名字非空、不是 `?`、不少于 2 字、彼此不重复，且与服务端名册逐字对上；
        每行的色块等于该联盟成员疆域的填充色（与 `mode=alliance` 的 colors 对账）。
@@ -353,12 +354,25 @@ def overlay_judgement(keys, segments, diplo, layer_lines):
         detail.append("X 键三次按下依次得到 %s，三个枚举全覆盖" % " -> ".join(keys))
 
     # ---------------------------------------------------------------- 门禁 2
+    # 第一段是「按 X 之前」的窗口：那时图层不是 X 键切的，而是场景用
+    # `/worldbox view maplayer kingdom` 复位的，HUD 行里会同时留着复位前的旧档
+    #（这正好反证 HUD 确实跟着图层走）。所以这一段只核对**最后一次**打出的值
+    # 必须等于 kingdom 的 label()；其余每一段都是「按下 X 之后」，逐字等于该档 label()。
     seen_modes = set()
-    for segment in segments:
+    for index, segment in enumerate(segments):
         mode = segment["mode"]
         label = LABEL_OF.get(mode)
         if label is None:
             problems.append("HUD 行所属图层 %r 不是已知枚举" % mode)
+            continue
+        if index == 0:
+            if segment["huds"]:
+                seen_modes.add(mode)
+                last = segment["huds"][-1]
+                if last != label:
+                    problems.append("HUD 行与图层不符：复位到 %s 之后打出 `hud=%s`，应为 `%s`"
+                                    % (mode, last, label))
+                detail.append("按 X 之前（复位到 %s）最后一次 HUD 行读数：%s" % (mode, last))
             continue
         if not segment["huds"]:
             problems.append("图层 %s 没打出 `[map-layer] hud=`：切到这一档时那一行没跟着变" % mode)
@@ -372,7 +386,6 @@ def overlay_judgement(keys, segments, diplo, layer_lines):
     missing = sorted(set(LABEL_OF) - seen_modes)
     if missing:
         problems.append("有图层没打出 HUD 行：%s" % "、".join(missing))
-
     # ---------------------------------------------------------------- 门禁 3
     alliance_segment = None
     for segment in segments:

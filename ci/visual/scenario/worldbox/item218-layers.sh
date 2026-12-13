@@ -295,9 +295,16 @@ refresh_view "$CAM_ALLIANCE_X" "$CAM_ALLIANCE_Z"
 
 # 服务端联盟名册：图例里的联盟名必须与它逐字对上（判据 7 的独立来源，见 tools/item218_layers.py）。
 # 显式带 #2：控制台没有绑定玩家，走「普通玩家只看自己联盟」那条分支会直接返回失败。
-vb_server_cmd '/worldbox diplo alliance list 2' > "$OUT/diplo-roster.txt" 2>&1
+# 名册**从客户端日志里抓**，不读 HTTP 回包：集成服务端与客户端同进程，指令的回显就落在同一份
+# stdout（client.log）里；而 scaffold 的 mc.runCommand 回包只有
+# `{"ok":true,"result":"success (count=N): <指令原文>"}`，联盟名根本不在回包里
+#（实测回包：`success (count=1): worldbox diplo alliance list 2`）。
+# 所以这一步先真的把指令跑掉，再把日志里的 `联盟 #<id> <名字>` 行落成名册文件给判据对账。
+vb_server_cmd '/worldbox diplo alliance list 2' >"$OUT/diplo-call.json" 2>&1 || true
+sleep 2
+log_lines '联盟 #' >"$OUT/diplo-roster.txt" || true
 echo "  服务端联盟名册："
-grep -a '联盟 #' "$OUT/diplo-roster.txt" | sed 's/^/    /' || true
+grep -a '联盟 #' "$OUT/diplo-roster.txt" | sed 's/^/    /' || echo "    （日志里没有联盟行）"
 
 # 日志里每多一行 `key=X`，就是客户端真的把这一次按下消费掉了（快照重发/渲染重建都会晚一帧，
 # 所以按一下之后轮询行数，不靠固定 sleep —— 固定 sleep 在云端会漏判，上一轮 241 栽在这上面）。
@@ -316,7 +323,7 @@ press_x() { # $1=这一下应该切到的图层（alliance / war / kingdom） $2
         sleep 1
     done
     if [ "$after" -le "$before" ]; then
-        echo "  【警告】按 X 后日志里没有多出 `key=X` 行（想要 mode=$want）：按键没落到客户端" >&2
+        echo "  【警告】按 X 后日志里没有多出 key=X 行（想要 mode=$want）：按键没落到客户端" >&2
         return 1
     fi
     # 等 HUD 行与图例按这一档对账完：AuiHud 每 tick 与快照对账一次，留三秒足够
