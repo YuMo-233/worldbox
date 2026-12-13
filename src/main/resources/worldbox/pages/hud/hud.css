@@ -544,6 +544,53 @@ body.wb-body {
     }
 }
 
+/* ---------- 档内细分：面板必须装进**逻辑视口**，高宽都要留得下 ----------
+   面板用 left:50% + 负 margin 居中，所以每一档的宽高都得对齐「逻辑视口」的尺寸：
+   逻辑高 = 窗口高 / GUI 缩放，缩放 1 的 854×480 就是 854×480，缩放 2 的 1536×864 是 768×432。
+   上面那一档写的是高 ≥ 460（缩放 1 的 854×480、1536×864 满屏），下面按逻辑高再切三档，
+   每档的 max-height 都算上 top 4px，保证「顶边 + 高」不越过逻辑高。
+   坑：max-height / max-width 只认裸长度，这里全部写裸 px。 */
+@media (min-height: 300px) and (max-height: 411px) {
+    /* 逻辑高 300~411：1280×720@2 → 640×360、1024×768@2 → 512×384、800×600@2 → 400×300 */
+    .wb-setup {
+        width: 460px;
+        margin-left: -230px;
+        max-height: 320px;
+    }
+}
+
+@media (min-height: 300px) and (max-height: 459px) {
+    /* 逻辑高 412~459：1536×864@2 → 768×432 */
+    .wb-setup {
+        width: 620px;
+        margin-left: -310px;
+        max-height: 404px;
+    }
+}
+
+/* 窄逻辑宽保护：面板按一半宽度居中，宽度档装不下就退到更窄的档，
+   否则左右会探出逻辑视口。 */
+@media (min-height: 300px) and (max-width: 635px) {
+    .wb-setup {
+        width: 460px;
+        margin-left: -230px;
+    }
+}
+
+@media (min-height: 300px) and (max-width: 475px) {
+    .wb-setup {
+        width: 400px;
+        margin-left: -200px;
+    }
+}
+
+@media (min-height: 460px) and (max-width: 735px) {
+    .wb-setup {
+        width: 620px;
+        margin-left: -310px;
+    }
+}
+
 /* ---------- 简单档：六张预设卡 + 高级设置折叠 ---------- */
 .wb-setup-head {
     display: flex;
