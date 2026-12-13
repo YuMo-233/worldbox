@@ -78,8 +78,14 @@ LOG
 
 run_case() { # <用例目录名> <日志> → 打印判据报告路径
   local dir="$1" log="$2"
+  # 内层门禁的输出单独落到用例目录：它自己也要打一行 verdict=，混进本报告会让「本报告的 verdict」
+  # 读成红的（它还要吃截图 / 矩形 / 像素读数，这里没给，那几条本来就红）。
   VB_OUT_DIR="$WORK/$dir" VB_SHOT_DIR="$WORK/$dir/shots" VB_RUN_LOG="$log" VB_SKIP_PIP=1 \
-    bash "$GATE" >>"$OUT" 2>&1
+    bash "$GATE" >"$WORK/$dir/gate-stdout.txt" 2>&1
+  # 这里不能走 note()：note 会同时写 stdout，而被 $(run_case) 摘走的就是 stdout，
+  # 多一行就会让调用方把「路径 + 这一行」当成文件名。
+  printf '  -- 内层判据（item216-diplo-gate.sh，同一份）自报 %s\n' \
+    "$(grep -a -m1 '^verdict=' "$WORK/$dir/gate-stdout.txt" 2>/dev/null || echo 'verdict=?')" >>"$OUT"
   echo "$WORK/$dir/item216-diplo-gate.txt"
 }
 
@@ -143,6 +149,8 @@ fi
 
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN
+# 报告文件里只留一行 verdict=，且是本脚本的结论；内层的已经单独落到用例目录了。
+printf 'verdict=%s\n' "$verdict" >>"$OUT"
 {
   echo "### Item 246 改前形态对照"
   echo '```'
