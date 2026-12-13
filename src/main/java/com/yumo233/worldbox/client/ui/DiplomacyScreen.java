@@ -1572,7 +1572,8 @@ public class DiplomacyScreen extends ApricityScreen {
         ScrollLayout.Metrics live = ScrollLayout.metrics(box);
         scrollLiveLimit = Math.max(0, box.scrollHeight - live.port().height());
         // 缓动跑够 20 tick 就落底：场景在面板画出来后只 sleep 3 秒（≈60 tick）就拍交付图，
-        // 20 tick 的缓动在实测里已走到 99% 以上，剩下的渐近尾交给下面的立即通路。
+        // 探针拖长了会把滚动移位的画面拍进去。20 tick（云端实测缓动走到 175.0 / 296.4）
+        // 足够证明「滚是真在动」，剩下的距离（包括渐近那段永远差一点的尾）交给下面的立即通路。
         double eased = now;
         boolean settled = now >= scrollLiveLimit - 1.0;
         if (!settled && scrollProbeTicks < 20) {
