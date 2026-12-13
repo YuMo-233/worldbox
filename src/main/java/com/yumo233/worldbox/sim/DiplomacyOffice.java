@@ -151,6 +151,11 @@ public final class DiplomacyOffice {
      * 让两个王国结盟（item 97）：已有共同联盟就复用，没有就新建一个。
      * 不写 stance —— 调用方 {@code SandboxSim.setStance(ALLIANCE)} 负责。
      *
+     * <p>联盟色不看 {@code colorArgb}，一律按新联盟的编号从 {@link AlliancePalette} 取
+     * （Item 248）：联盟是跨王国的实体，配色不该跟着某个成员国的旗色走 —— 改前直接抄创始国的
+     * 王国色，同一个国家拉起来的两个盟生下来就同色，图上分不出是两个盟。</p>
+     *
+     * @param colorArgb 旧参数，已不参与取色（保留形参只是为了不惊动既有调用点）
      * @return 同盟
      */
     public Alliance formAlliance(int polityA, int polityB, long day, String name, int colorArgb) {
@@ -159,7 +164,9 @@ public final class DiplomacyOffice {
             alliance = allianceOf(polityB);
         }
         if (alliance == null) {
-            alliance = new Alliance(nextAllianceId++, name == null ? "联盟" : name, colorArgb, day);
+            int allianceId = nextAllianceId++;
+            alliance = new Alliance(allianceId, name == null ? "联盟" : name,
+                    AlliancePalette.colorOf(allianceId), day);
             alliances.put(alliance.id, alliance);
         }
         alliance.memberPolityIds.add(polityA);
@@ -364,7 +371,8 @@ public final class DiplomacyOffice {
         }
         Polity founder = sim.polity(polityA);
         String allianceName = name == null || name.isBlank() ? founder.name + "联盟" : name;
-        Alliance alliance = new Alliance(nextAllianceId++, allianceName, founder.colorArgb, sim.day());
+        int allianceId = nextAllianceId++;
+        Alliance alliance = new Alliance(allianceId, allianceName, AlliancePalette.colorOf(allianceId), sim.day());
         alliances.put(alliance.id, alliance);
         alliance.memberPolityIds.add(polityA);
         alliance.memberPolityIds.add(polityB);
@@ -695,7 +703,9 @@ public final class DiplomacyOffice {
                     alliance = allianceOf(mail.toPolityId);
                 }
                 if (alliance == null) {
-                    alliance = new Alliance(nextAllianceId++, sender.name + "联盟", sender.colorArgb, sim.day());
+                    int allianceId = nextAllianceId++;
+                    alliance = new Alliance(allianceId, sender.name + "联盟",
+                            AlliancePalette.colorOf(allianceId), sim.day());
                     alliances.put(alliance.id, alliance);
                     alliance.memberPolityIds.add(sender.id);
                 }

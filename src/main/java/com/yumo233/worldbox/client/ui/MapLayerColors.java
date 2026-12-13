@@ -7,6 +7,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.AlliancePalette;
 
 /**
  * 一张「政体 → 疆域颜色」的表，按**图层**口径算出来（Item 218）。
@@ -16,10 +17,11 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *   <li>{@link MapLayerMode#KINGDOM}：政体自己的旗色（{@code PolityInfo.colorArgb()}），
  *       和加图层之前一模一样 —— 这是默认档，画面不许变。</li>
  *   <li>{@link MapLayerMode#ALLIANCE}：把「互相结盟」的政体连成连通块（一个联盟 = 一块），
- *       联盟 id 取 {@code SimSnapshot.PolityInfo#allianceId()}，颜色取服务端在结盟时定下的那个
- *       （{@code Alliance.colorArgb()}，由外交视图带进来），所以同联盟同色、异联盟异色，
- *       第 N 个盟也不会借第 1 个盟的颜色；没入盟（{@code allianceId == 0}）或客户端还没拿到
- *       盟色时保留自己的王国色 —— 两个没入盟的国因此也彼此不同色。</li>
+ *       联盟 id 取 {@code SimSnapshot.PolityInfo#allianceId()}，颜色按联盟编号从
+ *       {@link AlliancePalette} 取（不读快照里那个 {@code AllianceInfo.colorArgb()}：老档里它握着当年
+ *       抄来的王国色），所以同联盟同色、异联盟异色、第 N 个盟也不会借第 1 个盟的颜色；
+ *       没入盟（{@code allianceId == 0}）或快照里没有这条盟时保留自己的王国色 ——
+ *       两个没入盟的国因此也彼此不同色。</li>
  *   <li>{@link MapLayerMode#WAR}：交战对里的一侧取 {@link #WAR_COLORS} 的一个槽位（同一场战争的
  *       两侧取相邻两个槽位，红 / 紫），所以「A 与 B 在打」在图上就是两种战争色贴在一起；
  *       没在打的政体保留王国色。</li>
@@ -27,7 +29,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
  *
  * <p><b>配色的硬约束</b>：{@link #WAR_COLORS}（战争色）不得与 {@code PolityPalette.COLORS}
  * （王国色）撞色，也不得彼此撞色，否则战争图层会把两国涂成一家、或者把某个王国色冒充成「在打」。
- * 联盟色是服务端分配的，不经这张表，所以不在这一条里。
+ * 联盟色走 {@link AlliancePalette}（按联盟编号取），它自己的间距在 {@code AlliancePaletteTest} 里钉，
  * 这条由 {@code MapLayerColorsTest} 钉住（逐通道绝对差之和 ≥ {@link #MIN_PALETTE_DISTANCE}）。</p>
  *
  * <p>纯 Java，不碰 MC 也不碰 GL：图层选择与取色必须能在普通 JUnit 里断言（渲染另说）。</p>
@@ -48,10 +50,10 @@ public final class MapLayerColors {
      * 图层配色与王国色之间的最小距离（RGB 逐通道绝对差之和）。
      *
      * <p>这个数不是拍脑袋的：疆域填充 alpha 只有 0.55（{@link TerritoryClaim#ART_ALPHA}），
-     * 混过地形之后色差按 0.55 缩水，阈值定低了「异色」在画面上就看不出来。联盟色现在是服务端
-     * 给的（不进这张表），所以这条只管 {@link #WAR_COLORS}：战红 {@code #FF2000} / 战紫
-     * {@code #7000FF} 与王国 7 色、以及彼此之间的最小间距是 149
-     * （战红 vs 王国 {@code #FF6B4A}），所以下限钉在 120：
+     * 混过地形之后色差按 0.55 缩水，阈值定低了「异色」在画面上就看不出来。联盟色的间距在
+     * {@code AlliancePaletteTest} 里另钉；这里管 {@link #WAR_COLORS}：战红 {@code #FF2000} / 战紫
+     * {@code #7000FF} 与王国 7 色、以及彼此之间的最小间距是 149（战红 vs 王国 {@code #FF6B4A}），
+     * 所以下限钉在 120：
      * 以后再改色板，撞色会在单测里当场报出来，而不是等云端看图才发现。</p>
      */
     public static final int MIN_PALETTE_DISTANCE = 120;
@@ -129,16 +131,30 @@ public final class MapLayerColors {
         return new MapLayerColors(layer, ids, colors, groupList, warPairs);
     }
 
-    /** 快照里的联盟取色表（{@code allianceId → ARGB}），客户端不再自己编颜色。 */
+    /**
+     * 联盟取色表（{@code allianceId → ARGB}），按联盟编号从 {@link AlliancePalette} 取。
+     *
+     * <p><b>不读</b>快照里那条 {@code AllianceInfo.colorArgb}：颜色应该是联盟自己的属性，不是
+     * 某个成员国旗色的副本。新档里两个值本来就一致（服务端建盟时用的同一张表）；
+     * 老档里那个字段还握着当年抄来的王国色，照抄就会把旧毛病继续画在图上。</p>
+     *
+     * <p>只认「快照里出现的盟」：快照里没有这个盟时不进表中，成员退回王国色。
+     * 与 {@link #allianceGroups} 的收盟口径一致，两个图层不会各说各话。</p>
+     */
     private static Map<Integer, Integer> allianceColorsOf(SimSnapshot snapshot) {
         Map<Integer, Integer> colors = new TreeMap<>();
         if (snapshot == null) {
             return colors;
         }
         for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
-            colors.put(alliance.allianceId(), alliance.colorArgb());
+            colors.put(alliance.allianceId(), alliancePaletteColor(alliance.allianceId()));
         }
         return colors;
+    }
+
+    /** 按联盟编号取色：联盟有独立色板（{@link AlliancePalette}），不借成员国的王国色。 */
+    private static int alliancePaletteColor(int allianceId) {
+        return AlliancePalette.colorOf(allianceId);
     }
 
     /** 交战对：{@code a<b}、按 (a,b) 升序 —— 快照里已经是这个口径，这里只做兜底拷贝。 */

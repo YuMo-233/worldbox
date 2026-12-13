@@ -9,6 +9,7 @@ import com.yumo233.worldbox.net.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
+import com.yumo233.worldbox.sim.AlliancePalette;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.DiplomacyMail;
 import com.yumo233.worldbox.sim.DiplomacyOffice;
@@ -596,8 +597,8 @@ public class DiplomacyGameTest {
         check(snap.allianceId(a) == sim.diplomacy().allianceOf(a).id,
                 "快照视图里的盟 id 对不上：" + snap.allianceId(a));
         check(snap.alliances().size() == 1, "快照视图里没有联盟取色：" + snap.alliances().size());
-        check(snap.alliances().get(0).colorArgb() == 0xFF00FF00,
-                "快照视图里的盟色不是服务端定的那个："
+        check(snap.alliances().get(0).colorArgb() == AlliancePalette.colorOf(snap.alliances().get(0).id()),
+                "快照视图里的盟色不是色板按编号给的那个："
                         + Integer.toHexString(snap.alliances().get(0).colorArgb()));
         // 指令走「调用者自己的国」：假指令源没有玩家身份，只能靠 sim 上的玩家王国
         sim.setPlayerPolity(a);
