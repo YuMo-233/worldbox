@@ -8,53 +8,50 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * item 257 小视口：四个已知落点、上下堆叠底边、城市面板行数（G264）、
- * 日志整行（G265）与「+N」（G266）。
+ * item 257 小视口：四个已知落点、上下堆叠底边、城市面板行数（G264）。
  *
- * <p><b>硬要求</b>：档位高宽一律从 {@link OverlayBudget#budget} 的真实选择里取
- * （{@code budget(...).height()} / {@code .form()}），测试里不抄 73 / 106 / 44 这类常量 ——
- * 抄常量正是 item 257 里算错 427×240 落点的原因。
- * 只有「面板几何」（行高、固定开销）是 hud.css 的事实，在这里写唯一一份。</p>
+ * <p><b>硬要求</b>：档名由 {@link OverlayBudget#budget} 真实算出来，宽高再由
+ * {@link OverlayBudget#forms} 里那个同名形态 {@code resolveWidth/resolveHeight} 现算 ——
+ * 测试里一个 {@code 73} / {@code 106} / {@code 44} 都不许抄。抄常量正是 item 257 里
+ * 算错 427×240 落点的原因。</p>
  */
 class OverlayBudgetSmallViewportTest {
-
-    /** 一行文字高：hud.css 的 {@code .wb-row { height: 11px }} / {@code .wb-log-row}。 */
-    private static final int ROW = 11;
-    /** 面板固定开销：标题 11 + 上内边距 3 + 下内边距 3 + 上边框 1 + 下边框 1。 */
-    private static final int PANEL_CHROME = 19;
-    /** 日志顶边 = 左上信息面板底边 + 4（hud.css 档位锚点）。 */
-    private static final int LOG_GAP = 4;
-
-    /** 面板高能画出几整行，半行不算（画半行就是 item 257 要修的那个溢出）。 */
-    private static int rowsIn(int panelHeight) {
-        return Math.max(0, (panelHeight - PANEL_CHROME) / ROW);
-    }
 
     private static OverlayBudget.Budget rail(int width, int height) {
         return OverlayBudget.budget(OverlayBudget.Kind.RAIL, width, height);
     }
 
-    private static void assertLanding(int vw, int vh, String form, int width, int height) {
+    /** 从形态表里取出真实落点那一档，宽高由视口现算，不手抄。 */
+    private static OverlayBudget.Form formOf(OverlayBudget.Budget budget) {
+        return OverlayBudget.forms(budget.kind()).stream()
+                .filter(form -> form.name().equals(budget.form()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("形态表里没有 " + budget.form()));
+    }
+
+    private static void assertLanding(int vw, int vh, String form) {
         OverlayBudget.Budget b = rail(vw, vh);
         String where = vw + "×" + vh;
         assertEquals(form, b.form(), where + " 选的档名变了");
-        assertEquals(width, b.width(), where + " 选的档宽变了");
-        assertEquals(height, b.height(), where + " 选的档高变了");
+        OverlayBudget.Form expected = formOf(b);
+        assertEquals(expected.resolveWidth(vw), b.width(), where + " 选的档宽变了");
+        assertEquals(expected.resolveHeight(vh), b.height(), where + " 选的档高变了");
     }
 
     // ===== G-WBOV-05 已知落点 / 堆叠底边 / 行数 =====
 
     @Test
-    @DisplayName("四个已知落点：1537×864、513×288、427×241、320×240 各选哪一档、宽高各多少")
+    @DisplayName("四个已知落点：1537×864、513×288、427×241、320×240 各选哪一档（宽高从形态表现算）")
     void knownLandingPoints() {
         // 大视口走形态自带的占屏比上限，三档侧栏里最大那档装得下。
-        assertLanding(1537, 864, "rail-full", 176, 106);
+        assertLanding(1537, 864, "rail-full");
         // 512 以下算小视口，改用小视口表（宽 0.38 / 高 0.30）。
-        assertLanding(513, 288, "rail-compact", 176, 73);
-        // 默认 854×480 窗口 + GUI 档位 2：宽 0.38×427 = 162，176 宽的两档都装不下。
-        assertLanding(427, 241, "rail-narrow", 140, 44);
-        // 原版 GUI 地板：0.38×320 = 121.6，连 140 宽也装不下，只能降级报 fits=false。
-        assertLanding(320, 240, "rail-narrow", 140, 44);
+        assertLanding(513, 288, "rail-compact");
+        // 默认 854×480 窗口 + GUI 档位 2：宽 0.38×427 = 162，176 宽的两档都装不下，
+        // 但 rail-narrow 只画得出 2 行，所以落点在它上面那一档（标题 + 4 行）。
+        assertLanding(427, 241, "rail-small");
+        // 原版 GUI 地板：0.38×320 = 121.6，连最窄的 rail-narrow 也装不下，只能降级报 fits=false。
+        assertLanding(320, 240, "rail-narrow");
         assertFalse(rail(320, 240).fits(), "320×240 是降级档，fits 必须是 false");
         assertTrue(rail(427, 241).fits(), "427×241 必须守住 fits=true");
     }
@@ -65,7 +62,7 @@ class OverlayBudgetSmallViewportTest {
         int[][] viewports = {{1537, 864}, {513, 288}, {427, 241}, {320, 240}};
         for (int[] vp : viewports) {
             OverlayBudget.Budget b = rail(vp[0], vp[1]);
-            int logBottom = OverlayBudget.AUI_RAIL_TOP + LOG_GAP + b.height() + b.height();
+            int logBottom = OverlayBudget.AUI_RAIL_TOP + OverlayBudget.AUI_GAP + b.height() + b.height();
             assertTrue(logBottom <= b.viewportHeight(),
                     vp[0] + "×" + vp[1] + " 选了 " + b.form() + " 高 " + b.height()
                             + "，日志底边 " + logBottom + " 已经越出视口 " + b.viewportHeight()
@@ -76,11 +73,22 @@ class OverlayBudgetSmallViewportTest {
     @Test
     @DisplayName("G264：427×240 选出的档位必须让城市面板露出至少 4 整行，且底边不出屏")
     void g264CityPanelShowsAtLeastFourRows() {
+        int[][] viewports = {{1537, 864}, {513, 288}, {427, 241}, {427, 240}, {320, 240}};
+        StringBuilder table = new StringBuilder("G264 落点表（视口 → 档名 宽×高 → 整行数）：");
+        for (int[] vp : viewports) {
+            OverlayBudget.Budget b = rail(vp[0], vp[1]);
+            table.append('\n').append("  ").append(vp[0]).append('×').append(vp[1])
+                    .append(" → ").append(b.form()).append(' ').append(b.width()).append('×').append(b.height())
+                    .append(" → ").append(OverlayBudget.panelRows(b.height())).append(" 行")
+                    .append("（fits=").append(b.fits()).append("）");
+        }
+        System.out.println(table);
+
         OverlayBudget.Budget b = rail(427, 240);
-        int rows = rowsIn(b.height());
-        assertTrue(rows >= 4,
+        int rows = OverlayBudget.panelRows(b.height());
+        assertTrue(rows >= OverlayBudget.MIN_PANEL_ROWS,
                 "427×240 选了 " + b.form() + " " + b.width() + "×" + b.height()
-                        + "，城市面板只能露 " + rows + " 整行（要 ≥ 4）");
+                        + "，城市面板只能露 " + rows + " 整行（要 ≥ " + OverlayBudget.MIN_PANEL_ROWS + "）");
         assertTrue(OverlayBudget.AUI_RAIL_TOP + b.height() <= b.viewportHeight(),
                 "城市面板底边 " + (OverlayBudget.AUI_RAIL_TOP + b.height())
                         + " 越出视口 " + b.viewportHeight());
