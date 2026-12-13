@@ -534,6 +534,233 @@ else
 fi
 shot "god-panel-hotbar"
 
+# ══════════════════ Item 245：图案格 / 悬停名 / 数字键名字条 / E 详情面板
+# 这一段全部只读「产品自己打的日志行」，不读像素；四组读数与 GATES 里那四条一一对应：
+#   [god-cells] count=12 icons=12 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
+#   [god-panel] open source=hotbar screen=true paused=false / mouse=graboff grabbed=false / close / mouse=regrab
+echo "== 断言 E：俯瞰段悬停能力格，报出它的名字 =="
+# 悬停靠 `/worldbox view godhover <x> <y>` 注入：Xvfb 里真鼠标是冻的，靠它永远悬停不上。
+# 坐标用命中框日志里的 cx=/cy=（GUI 逻辑像素），走的是产品同一条 SetupHitTest.hit 判定。
+cli '/worldbox view force overview' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
+  sleep 1
+done
+sleep 1
+E_GROUP=$(client_log | grep -an '上帝面板 可见=' | tail -1 | cut -d: -f1)
+E_CELLS=$(client_log | tail -n +"${E_GROUP:-1}" | grep -aoE 'god-hitbox god-cell-[a-z-]+ ' | awk '{print $2}' | awk '!seen[$0]++')
+E_N=$(printf '%s\n' "$E_CELLS" | grep -c . || true)
+note "  E 段当前分类下的能力格：$E_N 个，悬停取第 3 个"
+HOVER_ID=$(printf '%s\n' "$E_CELLS" | sed -n '3p')
+if [ -z "${HOVER_ID:-}" ]; then
+  HOVER_ID=$(printf '%s\n' "$E_CELLS" | sed -n '1p')
+  note "  【提示】当前分类不足 3 格，退而取第 1 格（$HOVER_ID）"
+fi
+if read -r HX HY <<<"$(god_hitbox "$HOVER_ID")"; then
+  note "  E 段悬停目标：$HOVER_ID @($HX,$HY)"
+  E_MARK=$(client_log | wc -l)
+  cli "/worldbox view godhover $HX $HY" >/dev/null
+  for i in $(seq 1 20); do
+    client_log | tail -n +$((E_MARK + 1)) | grep -aq '\[god-hover\]' && break
+    sleep 0.5
+  done
+  HOVER_LINE=$(client_log | tail -n +$((E_MARK + 1)) | grep -a '\[god-hover\]' | tail -1 | sed 's/^.*\[god-hover\] //')
+  note "  E 段悬停日志：${HOVER_LINE:-（没打出来）}"
+  HOVER_GOT=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=\([^ ]*\) name=.*/\1/p')
+  HOVER_NAME=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=[^ ]* name=\(.*\)$/\1/p')
+  if [ "${HOVER_GOT:-}" = "$HOVER_ID" ]; then
+    note "PASS E 悬停命中的就是那一个格子（id=$HOVER_GOT）"
+  else
+    note "FAIL E 悬停 id 不对（期望 $HOVER_ID，实得 ${HOVER_GOT:-空}）"
+  fi
+  if [ -n "${HOVER_NAME:-}" ] && [ "$HOVER_NAME" != "$HOVER_ID" ] && ! printf '%s' "$HOVER_NAME" | grep -qE '[A-Za-z]'; then
+    note "PASS E 悬停名是本地化文案（name=$HOVER_NAME，不是回落到 id）"
+  else
+    note "FAIL E 悬停名不可用（name=${HOVER_NAME:-空}）"
+  fi
+  # 拍图要在注入口的存活窗口（3 秒）内：重新注一次再拍，别拿快要过期的悬停去拍
+  cli "/worldbox view godhover $HX $HY" >/dev/null
+  sleep 0.4
+  shot "god-hover-name"
+  read -r EX EY EW EH <<<"$(awk -v x="$HX" -v y="$HY" 'BEGIN {
+    cx = x - 70; if (cx < 0) cx = 0; cy = y - 30; if (cy < 0) cy = 0;
+    printf "%d %d %d %d", cx, cy, 140, 54 }')"
+  crop_closeup god-hover-name "$OUT/god-hover-name.png" "$(gui_scale)" "$EX" "$EY" "$EW" "$EH"
+  cli '/worldbox view godhover off' >/dev/null
+else
+  note "  【失败】读不到能力格的命中框，悬停这一段无从验（先看上面的命中框日志）"
+  note "FAIL E 悬停名没验到"
+fi
+
+echo "== 断言 F：近景段按数字键换能力，名字条 2 秒淡出 =="
+cli '/worldbox view force near' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq '视角段=NEAR' && break
+  sleep 1
+done
+sleep 1
+F_INFO=$(god_info)
+F_CUR=$(printf '%s' "$F_INFO" | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
+F_IDS=$(printf '%s' "$F_INFO" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
+# 挑一个「有东西、又不是当前选中」的格子：同格不会产生选中变化，也就没有名字条
+F_SLOT=$(printf '%s' "$F_IDS" | tr ',' '\n' | awk -v cur="${F_CUR:-0}" 'NR != cur + 1 && $0 != "" && $0 != "-" { print NR; exit }')
+[ -z "${F_SLOT:-}" ] && F_SLOT=1
+note "  F 段当前选中第 ${F_CUR:-?} 格，改敲 $F_SLOT（快捷栏 ids=$F_IDS）"
+F_MARK=$(client_log | wc -l)
+F_T0=$(date +%s%N)
+note "  [B] key $F_SLOT 返回=$(h_post "$B_PORT" /api/input/key "{\"key\":\"$F_SLOT\"}")"
+# 名字条全不透明窗口是 1500ms，拍图必须挤在里面
+sleep 0.25
+shot "god-toast-name"
+F_BAR_RECT=$(client_log | grep -a "上帝面板 来源=AUI" | tail -1 | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+if [ -n "${F_BAR_RECT:-}" ]; then
+  read -r FX FY FW FH <<<"$(printf '%s' "$F_BAR_RECT" | tr ',' ' ')"
+  read -r BX BY BW BH <<<"$(awk -v x="$FX" -v y="$FY" -v w="$FW" -v h="$FH" 'BEGIN {
+    cx = x - 20; if (cx < 0) cx = 0; cy = y - 26; if (cy < 0) cy = 0;
+    printf "%d %d %d %d", cx, cy, w + 40, h + 34 }')"
+  crop_closeup god-toast-name "$OUT/god-toast-name.png" "$(gui_scale)" "$BX" "$BY" "$BW" "$BH"
+fi
+for i in $(seq 1 40); do
+  client_log | tail -n +$((F_MARK + 1)) | grep -aq '\[god-toast\] gone' && break
+  sleep 0.1
+done
+F_T1=$(date +%s%N)
+F_TOAST=$(client_log | tail -n +$((F_MARK + 1)) | grep -a '\[god-toast\] slot=' | tail -1 | sed 's/^.*\[god-toast\] //')
+F_GONE=$(client_log | tail -n +$((F_MARK + 1)) | grep -a '\[god-toast\] gone' | tail -1 | sed 's/^.*\[god-toast\] //')
+F_AFTER=$(printf '%s' "$F_GONE" | grep -oE 'after=[0-9]+' | head -1 | cut -d= -f2)
+F_WALL=$(( (F_T1 - F_T0) / 1000000 ))
+note "  F 段名字条日志：${F_TOAST:-（没打出来）}"
+note "  F 段淡出日志：${F_GONE:-（没打出来）}（脚本侧墙钟测到 ${F_WALL}ms）"
+F_TOAST_SLOT=$(printf '%s' "$F_TOAST" | sed -n 's/^slot=\([0-9]*\) name=.*/\1/p')
+F_TOAST_NAME=$(printf '%s' "$F_TOAST" | sed -n 's/^slot=[0-9]* name=\(.*\)$/\1/p')
+if [ "${F_TOAST_SLOT:-}" = "$F_SLOT" ] && [ -n "${F_TOAST_NAME:-}" ] && ! printf '%s' "$F_TOAST_NAME" | grep -qE '[A-Za-z]'; then
+  note "PASS F 敲第 $F_SLOT 格报出了能力名（name=$F_TOAST_NAME）"
+else
+  note "FAIL F 数字键没报出能力名（日志：${F_TOAST:-空}，期望 slot=$F_SLOT）"
+fi
+if [ -n "${F_AFTER:-}" ] && [ "$F_AFTER" -ge 1500 ] 2>/dev/null && [ "$F_AFTER" -le 2600 ] 2>/dev/null; then
+  note "PASS F 名字条活了 ${F_AFTER}ms（2 秒档，窗口 1500~2600）"
+else
+  note "FAIL F 名字条存活时长不在 1500~2600ms 窗口（实得 ${F_AFTER:-空}）"
+fi
+if [ "$F_WALL" -ge 1500 ] 2>/dev/null && [ "$F_WALL" -le 2600 ] 2>/dev/null; then
+  note "PASS F 脚本侧墙钟也对得上（${F_WALL}ms，含 0.1s 轮询粒度）"
+else
+  note "NOTE F 脚本侧墙钟 ${F_WALL}ms 落在窗口外（含 HTTP 与轮询开销，判据以产品自报的 after= 为准）"
+fi
+# 淡完之后名字条必须真的收掉了（看不见了才叫「淡出」，不是一直挂着）
+if client_log | tail -n +$((F_MARK + 1)) | grep -aq '\[god-toast\] gone'; then
+  note "PASS F 淡完打了 [god-toast] gone（收干净了）"
+else
+  note "FAIL F 名字条一直没淡完（没有 gone 行）"
+fi
+
+echo "== 断言 G：近景段按 E 开详情面板（复用俯瞰段同一块 DOM，且不暂停） =="
+srv '/op Alex' >/dev/null
+sleep 1
+G_MARK=$(client_log | wc -l)
+note "  [B] key E 返回=$(h_post "$B_PORT" /api/input/key '{"key":"E"}')"
+for i in $(seq 1 40); do
+  client_log | tail -n +$((G_MARK + 1)) | grep -aq '\[god-panel\] open' && break
+  sleep 0.5
+done
+G_OPEN=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] open' | tail -1 | sed 's/^.*\[god-panel\] //')
+G_MOUSE=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] mouse=graboff' | tail -1 | sed 's/^.*\[god-panel\] //')
+note "  G 段开面板日志：${G_OPEN:-（没打出来）}"
+note "  G 段鼠标日志：${G_MOUSE:-（没打出来）}"
+# 详情面板的格子是另一套位置（面板居中），等它把新一组命中框打出来再去 tap，
+# 否则 god_hitbox 会拿到俯瞰段那套旧坐标，tap 就落到空处。
+for i in $(seq 1 20); do
+  client_log | tail -n +$((G_MARK + 1)) | grep -aq 'god-hitbox god-cell-' && break
+  sleep 0.5
+done
+if printf '%s' "$G_OPEN" | grep -q 'source=hotbar' && printf '%s' "$G_OPEN" | grep -q 'screen=true'; then
+  note "PASS G E 键开出了详情面板，而且 AUI 真在画（screen=true：MC 没开任何界面，AUI 才画得出来）"
+else
+  note "FAIL G E 键没开出详情面板 / 开出了真界面（日志：${G_OPEN:-空}）"
+fi
+if printf '%s' "$G_OPEN" | grep -q 'paused=false'; then
+  note "PASS G 开着面板时 game 没被暂停（paused=false）"
+else
+  note "FAIL G 开着面板时游戏被暂停了（日志：${G_OPEN:-空}）"
+fi
+if printf '%s' "$G_MOUSE" | grep -q 'grabbed=false'; then
+  note "PASS G 鼠标交回给玩家（graboff 且 grabbed=false）"
+else
+  note "FAIL G 鼠标没交回来（日志：${G_MOUSE:-空}）"
+fi
+G_INFO=$(god_info)
+note "  G 段面板读数：$G_INFO"
+if printf '%s' "$G_INFO" | grep -q '详情面板=开'; then
+  note "PASS G 面板读数里详情面板=开"
+else
+  note "FAIL G 面板读数里详情面板不是开（$G_INFO）"
+fi
+G_CELLS=$(client_log | grep -a '\[god-cells\]' | tail -1 | sed 's/^.*\[god-cells\] //')
+note "  G 段图标加载读数：${G_CELLS:-（没打出来）}"
+if [ "${G_CELLS:-}" = "count=12 icons=12" ]; then
+  note "PASS G 12 个能力格全换成图标且都真加载了（count=12 icons=12）"
+else
+  note "FAIL G 图标没全加载（实得 ${G_CELLS:-空}，期望 count=12 icons=12）"
+fi
+sleep 1
+shot "god-detail-panel"
+G_RECT=$(printf '%s' "$G_INFO" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+if [ -n "${G_RECT:-}" ]; then
+  read -r GX GY GW GH <<<"$(printf '%s' "$G_RECT" | tr ',' ' ')"
+  crop_closeup god-detail-panel "$OUT/god-detail-panel.png" "$(gui_scale)" "$GX" "$GY" "$GW" "$GH"
+fi
+# 详情面板里点一格：跟俯瞰段同一套命中框（id 还是 god-slot-/god-cell- 那一套，没另起一套坐标）
+G_FIRE_BEFORE=$(any_log | grep -ac 'god panel disaster.fire')
+note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
+tap_elem "god-cell-disaster-fire" "详情面板里的放火格"
+wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到详情面板放火的回执（下面直接数条数）"
+sleep 1
+G_FIRE_AFTER=$(any_log | grep -ac 'god panel disaster.fire')
+G_FIRE_LINE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
+note "  G 段点选后放火回执条数：$G_FIRE_AFTER（最新一条：$G_FIRE_LINE）"
+if [ "$G_FIRE_AFTER" -gt "$G_FIRE_BEFORE" ] 2>/dev/null; then
+  note "PASS G 详情面板里点一下真的执行了（回执多出 $((G_FIRE_AFTER - G_FIRE_BEFORE)) 条）"
+else
+  note "FAIL G 详情面板里点击没产生动作回执（$G_FIRE_BEFORE → $G_FIRE_AFTER）"
+fi
+if printf '%s' "$G_INFO" | grep -q '详情面板=开'; then
+  G_STILL=$(god_info)
+  if printf '%s' "$G_STILL" | grep -q '详情面板=开'; then
+    note "PASS G 点选之后面板还开着（不用每点一次就重按 E）"
+  else
+    note "FAIL G 点选之后面板自己关了"
+  fi
+fi
+# 再按一次 E：关掉，鼠标回到原版手里
+G_CLOSE_MARK=$(client_log | wc -l)
+note "  [B] key E（第二次）返回=$(h_post "$B_PORT" /api/input/key '{"key":"E"}')"
+for i in $(seq 1 40); do
+  client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] close' && break
+  sleep 0.5
+done
+G_CLOSE=$(client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -a '\[god-panel\] close' | tail -1 | sed 's/^.*\[god-panel\] //')
+G_REGRAB=$(client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -a '\[god-panel\] mouse=regrab' | tail -1 | sed 's/^.*\[god-panel\] //')
+note "  G 段关面板日志：${G_CLOSE:-（没打出来）} / ${G_REGRAB:-（没打出来）}"
+if [ -n "${G_CLOSE:-}" ]; then
+  note "PASS G 再按一次 E 关掉了详情面板（[god-panel] close）"
+else
+  note "FAIL G 再按一次 E 没关掉详情面板"
+fi
+if printf '%s' "$G_REGRAB" | grep -q 'grabbed=true'; then
+  note "PASS G 关掉之后鼠标回到原版手里（3D 段又能转视角了）"
+else
+  note "NOTE G 关掉之后鼠标没被抓回（${G_REGRAB:-无日志}；俯瞰段属正常）"
+fi
+G_CLOSED=$(god_info)
+if printf '%s' "$G_CLOSED" | grep -q '详情面板=关'; then
+  note "PASS G 面板读数里详情面板=关"
+else
+  note "FAIL G 面板读数里详情面板还是开（$G_CLOSED）"
+fi
+shot "god-detail-closed"
+
+
 echo "== 读数汇总 =="
 cat "$RESULT"
 exit 0

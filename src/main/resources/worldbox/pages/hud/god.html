@@ -3,8 +3,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
-    <!-- 断词：按钮与 tab 里的标签都是短词，一律不折行（AUI 1.3.2 里 '-' 是首选断点，
-         不关会把 "raise" 之外的英文标签断在连字符上）；关掉只影响本页。 -->
+    <!-- 断词：分类 tab 里是短词，一律不折行（AUI 1.3.2 里 '-' 是首选断点，不关会把英文标签断在连字符上）；
+         关掉只影响本页。 -->
     <meta name="aui-hyphen-break" content="none">
     <link rel="stylesheet" href="hud.css">
     <title>worldbox.hud.god.title</title>
@@ -13,12 +13,18 @@
      （不显示空面板 —— 判据在 GodPanel.tick() 那一行 godAllowed() 上）。
 
      布局照 docs/reports/worldbox-god-panel-research.md §8.2 的建议尺寸落到我们的 427×240 逻辑屏：
-       分类一行（4 个 tab，12px 高）+ 能力一行（每个 30×18，间隔 4）+ 一行回话（9px）。
-     报告建议的「左侧 7 格竖条」没有照搬：那是按原版 7 个分类量的，我们只有 4 类，
-     196px 的竖条会吃掉半屏；改成一行 tab，分类照样一眼可见（主人要求①「含分类/能力按钮」）。
+       分类一行（4 个 tab，12px 高）+ 能力一行（每个 40×18，间隔 4）+ 一行回话（9px）。
+
+     能力格画的是**图标不是文字**（Item 245）：图源是 assets 里那 12 张 72×72 高清 Twemoji，
+     HudResources 释放到 /worldbox/icons/ 供 <img> 取用；文件名由 GodActionKind#iconName() 生成，
+     一一对应关系由单测钉死。名字不写在格子里，改成悬停时显示（#god-tip），3D 段按数字键
+     换能力时在快捷栏上方显示 2 秒（#god-name）—— 格子里塞不下中文，图标反而一眼认得出。
 
      按钮是静态行池（12 个能力全写在这里），不动态建 DOM —— 本仓一直这么做。
-     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点。 -->
+     用不到的按钮由 GodPanel 挂 wb-hidden，不删节点。
+
+     #god-tip 故意放在 #god **外面**：面板是 flex column + gap，position:fixed 的子项在标准 CSS
+     里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
         <div id="god-cats" class="wb-god-cats">
@@ -28,34 +34,40 @@
             <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
         </div>
         <div id="god-grid" class="wb-god-grid">
-            <div id="god-cell-sculpt-raise" class="wb-god-cell"><translation>worldbox.god.action.sculpt_raise</translation></div>
-            <div id="god-cell-sculpt-lower" class="wb-god-cell"><translation>worldbox.god.action.sculpt_lower</translation></div>
-            <div id="god-cell-sculpt-flatten" class="wb-god-cell"><translation>worldbox.god.action.sculpt_flatten</translation></div>
-            <div id="god-cell-sculpt-undo" class="wb-god-cell"><translation>worldbox.god.action.sculpt_undo</translation></div>
-            <div id="god-cell-settle" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.settle</translation></div>
-            <div id="god-cell-order-expand" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.order_expand</translation></div>
-            <div id="god-cell-order-attack" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.order_attack</translation></div>
-            <div id="god-cell-disaster-fire" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_fire</translation></div>
-            <div id="god-cell-disaster-plague" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_plague</translation></div>
-            <div id="god-cell-disaster-quake" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.disaster_quake</translation></div>
-            <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.view_god_on</translation></div>
-            <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><translation>worldbox.god.action.view_god_off</translation></div>
+            <div id="god-cell-sculpt-raise" class="wb-god-cell"><img id="god-cell-sculpt-raise-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-cell-sculpt-lower" class="wb-god-cell"><img id="god-cell-sculpt-lower-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-lower.png" alt=""></div>
+            <div id="god-cell-sculpt-flatten" class="wb-god-cell"><img id="god-cell-sculpt-flatten-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-flatten.png" alt=""></div>
+            <div id="god-cell-sculpt-undo" class="wb-god-cell"><img id="god-cell-sculpt-undo-ico" class="wb-god-ico" src="/worldbox/icons/god-sculpt-undo.png" alt=""></div>
+            <div id="god-cell-settle" class="wb-god-cell wb-hidden"><img id="god-cell-settle-ico" class="wb-god-ico" src="/worldbox/icons/god-settle.png" alt=""></div>
+            <div id="god-cell-order-expand" class="wb-god-cell wb-hidden"><img id="god-cell-order-expand-ico" class="wb-god-ico" src="/worldbox/icons/god-order-expand.png" alt=""></div>
+            <div id="god-cell-order-attack" class="wb-god-cell wb-hidden"><img id="god-cell-order-attack-ico" class="wb-god-ico" src="/worldbox/icons/god-order-attack.png" alt=""></div>
+            <div id="god-cell-disaster-fire" class="wb-god-cell wb-hidden"><img id="god-cell-disaster-fire-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-fire.png" alt=""></div>
+            <div id="god-cell-disaster-plague" class="wb-god-cell wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
+            <div id="god-cell-disaster-quake" class="wb-god-cell wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
+            <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
+            <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
         </div>
         <div id="god-msg" class="wb-god-msg">-</div>
+        <!-- 名字条：3D 段按数字键换能力时出现，贴在这条快捷栏正上方，2 秒内淡出。
+             文案与透明度都由 GodPanel 每 tick 写（跟着语言走，不写死在页面里）。 -->
+        <div id="god-name" class="wb-god-name wb-hidden">-</div>
         <!-- 3D（近景）段的快捷栏：9 格，内容是「最近用过的 9 种能力」（顺序由服务端存档给）。
-             文案由 GodPanel 按当前语言写进每格（#god-slot-N），这里只留空壳。
+             图标由 GodPanel 按当前格子的能力改写 src（这里先放默认图，避免空 src）；
              沙盒俯瞰段不画这一条（只画上面的分类 + 全部按钮），两边互斥。 -->
         <div id="god-bar" class="wb-god-bar wb-hidden">
-            <div id="god-slot-0" class="wb-god-slot"></div>
-            <div id="god-slot-1" class="wb-god-slot"></div>
-            <div id="god-slot-2" class="wb-god-slot"></div>
-            <div id="god-slot-3" class="wb-god-slot"></div>
-            <div id="god-slot-4" class="wb-god-slot"></div>
-            <div id="god-slot-5" class="wb-god-slot"></div>
-            <div id="god-slot-6" class="wb-god-slot"></div>
-            <div id="god-slot-7" class="wb-god-slot"></div>
-            <div id="god-slot-8" class="wb-god-slot"></div>
+            <div id="god-slot-0" class="wb-god-slot"><img id="god-slot-ico-0" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-1" class="wb-god-slot"><img id="god-slot-ico-1" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-2" class="wb-god-slot"><img id="god-slot-ico-2" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-3" class="wb-god-slot"><img id="god-slot-ico-3" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-4" class="wb-god-slot"><img id="god-slot-ico-4" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-5" class="wb-god-slot"><img id="god-slot-ico-5" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-6" class="wb-god-slot"><img id="god-slot-ico-6" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-7" class="wb-god-slot"><img id="god-slot-ico-7" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
+            <div id="god-slot-8" class="wb-god-slot"><img id="god-slot-ico-8" class="wb-god-ico" src="/worldbox/icons/god-sculpt-raise.png" alt=""></div>
         </div>
     </div>
+    <!-- 悬停名（俯瞰段 / 详情面板）：鼠标压在那个能力格上时显示它的名字。
+         position:fixed + Java 每 tick 写 left/top，不吃鼠标事件。 -->
+    <div id="god-tip" class="wb-god-tip wb-hidden">-</div>
 </body>
 </html>

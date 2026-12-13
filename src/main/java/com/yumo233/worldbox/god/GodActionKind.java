@@ -109,6 +109,16 @@ public enum GodActionKind {
         return "god-cell-" + name().toLowerCase(Locale.ROOT).replace('_', '-');
     }
 
+    /**
+     * 能力图标名（{@code assets/worldbox/textures/gui/icons/<这个>.png}）：{@code god-<name 小写下划线换连字符>}。
+     *
+     * <p>高清 Twemoji（CC-BY 4.0），与 {@link #htmlId()} 同一套命名，只是少了 {@code cell} 那一段；
+     * 页面里写 {@code /worldbox/icons/<iconName>.png}，两边的对应关系由 {@code GodIconAssetTest} 钉死。</p>
+     */
+    public String iconName() {
+        return "god-" + name().toLowerCase(Locale.ROOT).replace('_', '-');
+    }
+
     /** 按协议值找；认不出来返回 {@code null}（服务端会回一行「不认识的动作」，不抛异常）。 */
     public static GodActionKind fromId(String id) {
         if (id == null) {
