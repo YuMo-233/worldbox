@@ -11,6 +11,7 @@ import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotInbox;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
+import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimSyncService;
@@ -120,7 +121,7 @@ public final class WorldBoxNetwork {
     private static void handleSnapshot(SimSnapshotPayload payload, IPayloadContext context) {
         SimSnapshot snapshot;
         try {
-            snapshot = SimSnapshot.decode(payload.data());
+            snapshot = SimSnapshotStreamCodec.fromBytes(payload.data());
         } catch (RuntimeException e) {
             WorldBoxMod.LOGGER.error("[worldbox] 模拟快照解包失败（{} 字节）", payload.data().length, e);
             return;

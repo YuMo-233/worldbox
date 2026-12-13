@@ -15,6 +15,7 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshotPayload;
+import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.minecraft.server.MinecraftServer;
@@ -232,12 +233,12 @@ public final class SimSyncService {
         byte[] encode(SimSnapshot snapshot) {
             if (snapshot.godAllowed()) {
                 if (whenAllowed == null) {
-                    whenAllowed = snapshot.encode();
+                    whenAllowed = SimSnapshotStreamCodec.toBytes(snapshot);
                 }
                 return whenAllowed;
             }
             if (whenDenied == null) {
-                whenDenied = snapshot.encode();
+                whenDenied = SimSnapshotStreamCodec.toBytes(snapshot);
             }
             return whenDenied;
         }
