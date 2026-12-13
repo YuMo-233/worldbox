@@ -180,11 +180,13 @@ TARGET_LOG=$(grep -a '\[diplo-target\]' "$CLIENT_LOG" 2>/dev/null)
 if [ -z "$TARGET_LOG" ]; then
   bad "日志里没有 [diplo-target] 读数（写信对象行没有字段读数，或那一步没跑到）"
 else
-  TARGET_COUNT=$(printf '%s\n' "$TARGET_LOG" | grep -ac '第=[0-9]')
+  # 同一条读数会重复打（行内容一变整批重打一次，云端实测 5 行 × 3 批 = 15 条），
+  # 所以按行号去重再数，数的是「画出来几行」不是「日志里有几行」。
+  TARGET_COUNT=$(printf '%s\n' "$TARGET_LOG" | grep -ao '行=target-line-[0-9]*' | sort -u | wc -l | tr -d ' ')
   if [ "$TARGET_COUNT" -eq 5 ]; then
-    note "  ok [diplo-target] 报出 5 行（行数照数）"
+    note "  ok [diplo-target] 覆盖 5 行（按行号去重后 5 个）"
   else
-    bad "[diplo-target] 应报 5 行，实际 ${TARGET_COUNT} 行"
+    bad "[diplo-target] 应覆盖 5 行，实际 ${TARGET_COUNT} 个不同行号"
   fi
 
   troop_max=0
@@ -851,7 +853,7 @@ fi
 # 第二条联盟行的上缘挪了多少、下沿是不是终于进到面板里，最后滚回 0 恢复画面。
 # 读不到这条读数 → 直接红：做不到就说做不到，不拿「滚动容器」四个字糊过去。
 note
-note "== 联盟栏够得着：内容溢出 + 真滚动了 + 顶行换了人 + 联盟行完整进面板 =="
+note "== 联盟栏够得着：内容溢出 + 真滚了 + 滚到真上限 + 顶行换了人 + 不再半截 =="
 
 num_ok() { # <标签> <值>
   case "${2:-}" in
@@ -876,10 +878,12 @@ else
   s_before=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动前=\([^ ]*\).*/\1/p')
   s_target=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动目标=\([^ ]*\).*/\1/p')
   s_after=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动后=\([^ ]*\).*/\1/p')
+  s_limit=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 限高=\([^ ]*\).*/\1/p')
   s_moved=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚了=\([^ ]*\).*/\1/p')
   s_settled=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 稳定=\([^ ]*\).*/\1/p')
   s_waited=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 等了=\([^ ]*\).*/\1/p')
   s_rowyb=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行y前=\([^ ]*\).*/\1/p')
+  s_rowbotb=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行底前=\([^ ]*\).*/\1/p')
   s_rowya=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行y后=\([^ ]*\).*/\1/p')
   s_rowshift=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行位移=\([^ ]*\).*/\1/p')
   s_rowbot=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行底后=\([^ ]*\).*/\1/p')
@@ -892,8 +896,8 @@ else
 
   scroll_nums_ok=1
   for pair in "视口高:$s_view" "内容总高:$s_content" "超出:$s_over" "滚动前:$s_before" \
-              "滚动目标:$s_target" "滚动后:$s_after" "滚了:$s_moved" \
-              "联盟行y前:$s_rowyb" "联盟行y后:$s_rowya" "联盟行位移:$s_rowshift" \
+              "滚动目标:$s_target" "限高:$s_limit" "滚动后:$s_after" "滚了:$s_moved" \
+              "联盟行y前:$s_rowyb" "联盟行底前:$s_rowbotb" "联盟行y后:$s_rowya" "联盟行位移:$s_rowshift" \
               "联盟行底后:$s_rowbot" "面板顶:$s_pantop" "面板底:$s_panbot"; do
     msg=$(num_ok "${pair%%:*}" "${pair#*:}") || { bad "$msg"; scroll_nums_ok=0; }
   done
@@ -911,16 +915,28 @@ else
     else
       bad "可滚不等于 yes（拿到：${s_can:-空}）：溢出量不足或 overflow 没生效"
     fi
-    # 三、真滚了：滚了 > 0，而且停在了目标位置
+    # 三、真滚了：滚了 > 0，而且滚的量得是「几乎到底」的量，不是抖了两个像素
+    #（只抖两像素也能让 scrollTop 变，但那证明不了后面那一截够得着）
     if gt "$s_moved" 0; then
       note "  ok 滚了 $s_moved（滚动前 $s_before → 滚动后 $s_after）"
     else
       bad "滚了 = ${s_moved:-空}（没真的滚：写着 overflow-y:auto 但滚不动）"
     fi
-    if near "$s_after" "$s_target" 0.5 && [ "$s_settled" = "yes" ]; then
-      note "  ok 缓动停住了（滚动后 $s_after == 滚动目标 $s_target，等了 ${s_waited:-?} tick）"
+    if awk -v a="$s_moved" -v b="$s_limit" 'BEGIN{exit !((a+0) >= (b+0)*0.9)}'; then
+      note "  ok 滚了 $s_moved，达到真上限 $s_limit 的九成以上（内容真的被整段带走）"
     else
-      bad "缓动没停（滚动后 ${s_after:-空} vs 目标 ${s_target:-空}，稳定=${s_settled:-空}，等了 ${s_waited:-?} tick）"
+      bad "只滚了 ${s_moved:-空}，真上限 ${s_limit:-空}，不足九成：证明不了后面那截够得着"
+    fi
+    # 三之二、滚到了真上限并停住。不能拿「滚动后 ≈ 滚动目标」判：滚动目标是下发那一刻
+    # 按当时内容高度夹出来的，内容一涨一缩它就偏离真上限（云端实测停在 288.0、目标报 296.4）；
+    # 真上限取 scrollHeight - 视口高，跟 ScrollModel 自己用的一致。
+    if near "$s_after" "$s_limit" 1 && [ "$s_settled" = "yes" ]; then
+      note "  ok 滚到真上限并停住（滚动后 $s_after == 限高 $s_limit，等了 ${s_waited:-?} tick）"
+    else
+      bad "没滚到真上限或没停住（滚动后 ${s_after:-空} vs 限高 ${s_limit:-空}，稳定=${s_settled:-空}，等了 ${s_waited:-?} tick）"
+    fi
+    if [ "${s_target:-}" != "${s_limit:-}" ] && [ -n "${s_target:-}" ]; then
+      note "  （滚动目标 ${s_target} 与限高 ${s_limit} 不一致：目标按下发那刻的内容高度夹的，判断以限高为准）"
     fi
     # 四、槽里的那一行跟着走了同样的距离（scrollTop 数字变了不等于 DOM 里动了）
     if near "$s_rowshift" "-$s_moved" 2; then
@@ -938,11 +954,18 @@ else
           bad "滚动前后顶行文本一样（$s_toptxb）：只滚了 scrollTop，内容没动"
         fi ;;
     esac
-    # 六、回报：第二条联盟行这次完整落在面板里（就是打回看到那个被切半的词）
-    if le "$s_rowbot" "$s_panbot"; then
-      note "  ok 滚到底后第二条联盟行下沿 $s_rowbot <= 面板下沿 $s_panbot（不再被切一半）"
+    # 六、回报：那条被切半的行滚完之后不再是「半截」
+    # 先把现象复现出来（滚动前它的下沿越过面板下沿），再说滚完之后的状态：
+    # 要么整行进框（下沿不超框）、要么整行滚出框上方（上沿已在框外）——都不许再横跨下沿。
+    if gt "$s_rowbotb" "$s_panbot"; then
+      note "  ok 滚动前第二条联盟行 $s_rowyb..$s_rowbotb 横跨面板下沿 $s_panbot（「被切一半」复现了）"
+      if le "$s_rowya" "$s_panbot" && gt "$s_rowbot" "$s_panbot"; then
+        bad "滚动后这一行 $s_rowya..$s_rowbot 仍横跨面板下沿 $s_panbot：滚了但还卡在边上（半截状态没解决）"
+      else
+        note "  ok 滚动后这一行 $s_rowya..$s_rowbot 不再横跨面板下沿 $s_panbot（整行进框或整行滚出，没有半截）"
+      fi
     else
-      bad "滚到底了第二条联盟行下沿 $s_rowbot 仍超出面板下沿 $s_panbot（溢出了但还够不着）"
+      bad "滚动前第二条联盟行下沿 ${s_rowbotb:-空} 没越过面板下沿 ${s_panbot:-空}：这次没复现「被切一半」，这条判据等于没验"
     fi
     if [ "$s_topida" = "$s_topidb" ]; then
       note "  ok 顶行元素前后都是 $s_topida（文字变了、行没换，可以接受）"

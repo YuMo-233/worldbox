@@ -155,6 +155,9 @@ public class DiplomacyScreen extends ApricityScreen {
     private double scrollLimit = 0;
     private double scrollBefore = 0;
     private double scrollRowYBefore = 0;
+    private double scrollRowBotBefore = 0;
+    private double scrollLastTop = 0;
+    private double scrollLiveLimit = 0;
     private String scrollIdBefore = "-";
     private String scrollTextBefore = "-";
     /** 附庸区块每行对应的附庸王国 id（0 = 这一行是空的）。 */
@@ -1510,7 +1513,12 @@ public class DiplomacyScreen extends ApricityScreen {
      * <p><b>为什么不能只说「.wb-diplo 是滚动容器」</b>：{@code overflow-y:auto} 只是页面里写着的一句话，
      * 跟「玩家真的滚得到」是两件事：没溢出、溢出得不够、溢出被别的容器吃掉，写着 auto 一样够不着。
      * 所以这里做实事：读端口高/内容高 → 把 {@code scrollTop} 推到底 → 等 AUI 缓动停住 →
-     * 读回滚了多少、顶行文字和第二条联盟行的上下缘 → 最后滚回 0 让画面恢复原样。</p>
+     * 读回滚了多少、顶行文字、第二条联盟行滚动前后的上下缘 → 最后滚回 0 让画面恢复原样。</p>
+     *
+     * <p><b>「停住」不拿滚动目标算</b>：{@code getTargetScrollTop()} 是下发那一刻按当时内容高度夹过
+     * 的值，内容一涨一缩它就偏离真上限（云端实测停在 288.0、目标报 296.4）。真上限取
+     * {@code scrollHeight - 视口高}，与 {@code ScrollModel} 自己用的一致；停住 = 到底了，或者连着
+     * 两帧 {@code scrollTop} 不再变。</p>
      *
      * <p><b>为什么必须跨 tick</b>：{@code ScrollModel} 是按目标值每帧 0.2 系数逼近的（缓动），
      * 推完当场读 {@code scrollTop} 还是 0，必须等几帧才看得出真滚了。</p>
@@ -1540,6 +1548,8 @@ public class DiplomacyScreen extends ApricityScreen {
             scrollLimit = limit;
             scrollBefore = box.getScrollTop();
             scrollRowYBefore = rowY("alliance-line-1");
+            scrollRowBotBefore = rowBottom("alliance-line-1");
+            scrollLastTop = scrollBefore;
             Element top = topVisibleText(box, boxRect);
             scrollIdBefore = idOf(top);
             scrollTextBefore = blankAsDash(top == null ? "" : textOf(top));
@@ -1551,7 +1561,15 @@ public class DiplomacyScreen extends ApricityScreen {
         scrollProbeTicks++;
         double now = box.getScrollTop();
         double target = box.getTargetScrollTop();
-        boolean settled = Math.abs(now - target) <= 0.5;
+        // 停没停不能拿「滚动后 ≈ 滚动目标」算：滚动目标是每次下发时按当时的内容高度夹住的，
+        // 内容一涨一缩它就不等于真正的上限（云端实测 288.0 对 296.4，差 8.4 就是被夹掉的）。
+        // 真正的上限和 ScrollModel 自己用的一致：scrollHeight - 视口高。
+        ScrollLayout.Metrics live = ScrollLayout.metrics(box);
+        scrollLiveLimit = Math.max(0, box.scrollHeight - live.port().height());
+        boolean atBottom = now >= scrollLiveLimit - 0.5;
+        boolean stopped = Math.abs(now - scrollLastTop) <= 0.05;
+        scrollLastTop = now;
+        boolean settled = atBottom || stopped;
         if (!settled && scrollProbeTicks < 60) {
             return;
         }
@@ -1567,11 +1585,13 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 可滚=" + (box.canScrollVertically() ? "yes" : "no")
                 + " 滚动前=" + oneDecimal(scrollBefore)
                 + " 滚动目标=" + oneDecimal(target)
+                + " 限高=" + oneDecimal(scrollLiveLimit)
                 + " 滚动后=" + oneDecimal(now)
                 + " 滚了=" + oneDecimal(now - scrollBefore)
                 + " 稳定=" + (settled ? "yes" : "no")
                 + " 等了=" + scrollProbeTicks
                 + " 联盟行y前=" + oneDecimal(scrollRowYBefore)
+                + " 联盟行底前=" + oneDecimal(scrollRowBotBefore)
                 + " 联盟行y后=" + oneDecimal(rowYAfter)
                 + " 联盟行位移=" + oneDecimal(rowYAfter - scrollRowYBefore)
                 + " 联盟行底后=" + oneDecimal(rowBottom("alliance-line-1"))
