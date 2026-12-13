@@ -116,6 +116,7 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
         // 上帝面板（Item 200）：面板按钮（C→S）+ 执行回话（S→C），单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GodActionNetwork::onRegisterPayloads);
+        modEventBus.addListener(com.yumo233.worldbox.net.CommandReceiptNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.
         // Note that this is necessary if and only if we want *this* class (WorldBoxMod) to respond directly to events.
