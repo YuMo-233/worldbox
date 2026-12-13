@@ -12,8 +12,6 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.PendingOrders;
-import com.yumo233.worldbox.game.GameService;
-import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -59,6 +57,17 @@ public final class SimHost {
     /** 注入建高度图的端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setTerrainSourceFactory(Function<ServerLevel, SimTerrainSource> factory) {
         terrainSourceFactory = factory;
+    }
+
+    /**
+     * 对局规则的只读投影（ADR 0027 第 2 节 game 行）：规则是热项，界面改完立刻生效，
+     * 所以注入的是「按服务器现读」的工厂，具体怎么读由 game 侧定，本类不再 import {@code game}。
+     */
+    private static Function<MinecraftServer, SimRuleSet> ruleSetFactory;
+
+    /** 注入对局规则端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setRuleSetFactory(Function<MinecraftServer, SimRuleSet> factory) {
+        ruleSetFactory = factory;
     }
 
     private SimHost() {
@@ -221,34 +230,21 @@ public final class SimHost {
         return sim;
     }
 
-    /** 对局规则里的备战期天数；规则读不出来时退回模拟层默认值。 */
+    /** 对局规则里的备战期天数；没有服务器时退回模拟层默认值（开局前的默认值由端口实现负责）。 */
     private static int prepDays(ServerLevel level) {
         MinecraftServer server = level == null ? null : level.getServer();
         if (server == null) {
             return SimRules.WAR_PREP_DAYS_DEFAULT;
         }
-        try {
-            GameRules rules = GameService.state(server).rules();
-            return rules == null ? SimRules.WAR_PREP_DAYS_DEFAULT : rules.warPrepDays();
-        } catch (RuntimeException e) {
-            return SimRules.WAR_PREP_DAYS_DEFAULT;
-        }
+        return ruleSetFactory.apply(server).warPrepDays();
     }
 
     /**
      * 把 {@code warPrepDays} 的热改动同步进模拟核心。规则是热项（{@code mapLocked=false}），
-     * 但 {@code GameService.applyHotRule} 是别人的地盘（本批不改），所以在每次推进前读一次。
+     * 界面改完就生效，没有「应用」这一步，所以在每次推进前经端口现读一次。
      */
     private static void syncDiplomacyRules(MinecraftServer server, SandboxSim sim) {
-        int wanted = SimRules.WAR_PREP_DAYS_DEFAULT;
-        try {
-            GameRules rules = GameService.state(server).rules();
-            if (rules != null) {
-                wanted = rules.warPrepDays();
-            }
-        } catch (RuntimeException ignored) {
-            // 规则还没初始化（开局之前），用默认值
-        }
+        int wanted = ruleSetFactory.apply(server).warPrepDays();
         if (sim.diplomacy().warPrepDays() != wanted) {
             sim.diplomacy().setWarPrepDays(wanted);
         }
