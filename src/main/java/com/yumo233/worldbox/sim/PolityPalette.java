@@ -12,13 +12,23 @@ package com.yumo233.worldbox.sim;
  * {@code NoClassDefFoundError: net/minecraft/network/chat/Component}，测不动）。</p>
  *
  * <p>槽位有语义：第 2 槽同时被 {@code SetupService} 的三国场景引用，换色不换位置。</p>
+ *
+ * <p>16 槽 = 原 7 槽 + Item 256 新增 9 槽。新增槽一律追加在末尾，前 7 个值一个字节没动——
+ * 先前的取色顺序（含 {@code GodTools#nextPolityColor} 的扫描起点）因此完全不变。
+ * 新增 9 色与原 7 色（灰槽无色相，不参与）色相间隔 ≥ 25°，且与客户端战争色表
+ * {@code com.yumo233.worldbox.client.ui.MapLayerColors#WAR_COLORS} 的任意一对
+ * RGB 欧氏距离 ≥ 60：这两条由纯 JUnit 的
+ * {@code com.yumo233.worldbox.sim.PolityPaletteTest} 钉住，改色必红。</p>
  */
 public final class PolityPalette {
 
-    /** 7 色：橙红 / 青绿 / 紫 / 黄 / 青 / 玫红 / 灰。 */
+    /** 16 色：橙红 / 青绿 / 紫 / 黄 / 青 / 玫红 / 灰 + 亮绿 / 薄荷 / 深绿 / 米白 / 橄榄 / 蓝 / 灰蓝 / 洋红 / 深紫。 */
     public static final int[] COLORS = {
             0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF, 0xFFFFC94A,
-            0xFF4AD9E0, 0xFFE04A8F, 0xFFB0B0B0
+            0xFF4AD9E0, 0xFFE04A8F, 0xFFB0B0B0,
+            0xFF33FF00, 0xFF7DF368, 0xFF006600, 0xFFE3F2EA,
+            0xFF56962C, 0xFF0051FF, 0xFF535FAC, 0xFFF906E0,
+            0xFF7E257B
     };
 
     private PolityPalette() {

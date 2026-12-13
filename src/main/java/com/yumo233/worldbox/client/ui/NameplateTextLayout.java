@@ -527,6 +527,17 @@ public final class NameplateTextLayout {
     /**
      * 飘带宽度：左边的小装饰 + 文字 + 空档 + 右端尖角，按文字长度自适应，牌面像素。
      *
+    /**
+     * 牌面右端那段数字的<b>文字口径</b>（Item 256）：城牌画人口，军牌画兵力。
+     *
+     * <p>牌子上的数字只此一处，量宽与画字吃同一个函数，不会出现「按 4 位数留了位置、
+     * 画字只画 3 位」的对不上。</p>
+     */
+    public static String countText(int kind, int population, int troops) {
+        return kind == NameplateRenderer.KIND_CITY ? Integer.toString(population) : Integer.toString(troops);
+    }
+
+
      * <p>城牌 = {@code 头像/纹章 + 城名 + 人口}，军牌 = {@code 头像 + 军旗 + 军名 + (箭头 + 目的地)}。
      * 军牌因为左边多一个军旗，文字左边沿比城牌靠右
      * （{@link NameplateLayout#ARMY_TEXT_START_PIXELS}）。宽度下限
@@ -548,10 +559,15 @@ public final class NameplateTextLayout {
         if (kind == NameplateRenderer.KIND_CITY) {
             // 城牌：城名 + 一格空档 + 人口
             width += (int) Math.ceil(GAP) + textPlatePixels(metrics.population());
-        } else if (metrics.target() > 0) {
-            // 军牌：军名 + 空档 + 箭头 + 空档 + 目的地
-            width += (int) Math.ceil(GAP) + textPlatePixels(ARROW_FONT_PX)
-                    + (int) Math.ceil(GAP) + textPlatePixels(metrics.target());
+        } else {
+            // 军牌：军名 + 一格空档 + 兵力，再按有没有目的地加箭头那段
+            if (metrics.troops() > 0) {
+                width += (int) Math.ceil(GAP) + textPlatePixels(metrics.troops());
+            }
+            if (metrics.target() > 0) {
+                width += (int) Math.ceil(GAP) + textPlatePixels(ARROW_FONT_PX)
+                        + (int) Math.ceil(GAP) + textPlatePixels(metrics.target());
+            }
         }
         width += (int) Math.ceil(TIP) + (int) Math.ceil(RIGHT_PAD);
         return Math.max(NameplateLayout.BANNER_MIN_WIDTH_PIXELS, width);
@@ -796,7 +812,20 @@ public final class NameplateTextLayout {
             } else {
                 targetX = textLimit;
             }
-            nameMaxFontPx = Math.max(1, (Math.min(targetX, textLimit) - gap - nameX) / fontDev);
+            // 兵力：与城牌人口同一套画法（同一行、最右、同一王国色）。军牌没挂目的地时
+            // 兵力贴右端；挂了目的地就让它退到箭头左边，名字再往右让一格。
+            int troopsFontPx = metrics.troops();
+            if (troopsFontPx > 0) {
+                popX = (drawTarget ? targetX - gap : textLimit) - troopsFontPx * fontDev;
+            }
+            int rightBound = Math.min(targetX, textLimit);
+            if (drawTarget) {
+                rightBound = Math.min(rightBound, arrowX - gap);
+            }
+            if (troopsFontPx > 0) {
+                rightBound = Math.min(rightBound, popX - gap);
+            }
+            nameMaxFontPx = Math.max(1, (rightBound - nameX) / fontDev);
         }
 
         // 普通城的纹章圆盘里的图标（首都的圆盘被城主格顶掉，军牌左边挂的是军旗，都没有这个）

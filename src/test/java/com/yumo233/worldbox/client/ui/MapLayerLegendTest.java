@@ -76,7 +76,7 @@ class MapLayerLegendTest {
 
         assertEquals(1, rows.size(), "只有一个联盟，图例就该一行");
         MapLayerLegend.Row row = rows.get(0);
-        assertEquals(ALLY_ID, row.allianceId());
+        assertEquals(ALLY_ID, row.id());
         assertEquals(ALLY_NAME, row.name(), "名字必须是快照里那条联盟的真名");
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             assertNotEquals(polity.name(), row.name(), "图例名不许用政体名顶替");
@@ -107,10 +107,10 @@ class MapLayerLegendTest {
         List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
 
         assertEquals(2, rows.size());
-        assertEquals(3, rows.get(0).allianceId(), "编号小的联盟排前面");
+        assertEquals(3, rows.get(0).id(), "编号小的联盟排前面");
         assertEquals("三号盟", rows.get(0).name());
         assertEquals(3, rows.get(0).name().length(), "名字是全名，不截断");
-        assertEquals(5, rows.get(1).allianceId());
+        assertEquals(5, rows.get(1).id());
         assertEquals(colors.colorOf(C), rows.get(0).colorArgb(), "3 号盟的色块 = 它的成员色");
         assertEquals(colors.colorOf(A), rows.get(1).colorArgb(), "5 号盟的色块 = 它的成员色");
         // 两个盟色不同，图例上不会混成一行
@@ -124,8 +124,38 @@ class MapLayerLegendTest {
 
         assertTrue(MapLayerLegend.rows(snapshot, MapLayerColors.of(snapshot, MapLayerMode.KINGDOM)).isEmpty(),
                 "王国色图层没有联盟图例");
+        // 战争图层不再出联盟行，它出的是「战争 n」行（本局没有战争，所以仍是空表）。
         assertTrue(MapLayerLegend.rows(snapshot, MapLayerColors.of(snapshot, MapLayerMode.WAR)).isEmpty(),
-                "战争图层没有联盟图例");
+                "没有战争时战争图层不出行");
+        assertTrue(MapLayerLegend.rows(null, MapLayerColors.of(snapshot, MapLayerMode.WAR)).isEmpty(),
+                "空快照在任何档都不出图例行");
+    }
+
+    /** 战争档的图例只认快照里的战争，没有战争就没有行；盟名一律不出现在战争图例里。 */
+    @Test
+    void warLegendDoesNotBorrowAllianceRows() {
+        List<SimSnapshot.PolityInfo> polities = List.of(
+                polity(A, "甲国", PolityPalette.COLORS[0], List.of(B), ALLY_ID),
+                polity(B, "乙国", PolityPalette.COLORS[1], List.of(A), ALLY_ID),
+                polity(C, "丙国", PolityPalette.COLORS[2], List.of(), 0),
+                polity(D, "丁国", PolityPalette.COLORS[3], List.of(), 0));
+        SimSnapshot snapshot = new SimSnapshot(8L, 1, 128, 0L,
+                SimSnapshot.SELECT_NONE, 0,
+                false, false, true, false, true, false, false, false,
+                4, polities, List.of(), List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
+                List.of(), List.of(new SimSnapshot.WarInfo(C, D)), List.of(), true,
+                List.of(new SimSnapshot.AllianceInfo(ALLY_ID, ALLY_NAME, ALLY_COLOR)));
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.WAR);
+
+        List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
+        assertEquals(1, rows.size(), "一场战争一行");
+        assertTrue(rows.get(0).name().contains("丙国"), "图例名字取快照里的政体名：" + rows.get(0).name());
+        assertTrue(rows.get(0).name().contains("丁国"), "图例名字取快照里的政体名：" + rows.get(0).name());
+        for (MapLayerLegend.Row row : rows) {
+            assertNotEquals(ALLY_NAME, row.name(), "战争档不许把联盟名当行名");
+            assertNotEquals(0, row.colorArgbB(), "战争行必须有两个色块");
+        }
+    }
     }
 
     /** 空输入不出岔子，也不凭空造行。 */
@@ -149,7 +179,7 @@ class MapLayerLegendTest {
         List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
 
         assertEquals(1, rows.size(), "没有成员的联盟不该在图例里占一行");
-        assertEquals(ALLY_ID, rows.get(0).allianceId());
+        assertEquals(ALLY_ID, rows.get(0).id());
     }
 
     /** 色号写法与 {@link MapLayerColors#diagnosticLine()} 一致，方便门禁两边并排读。 */

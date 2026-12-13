@@ -69,6 +69,10 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     /** 本帧要画的牌（世界层每帧在 AFTER_LEVEL 阶段发过来，GUI 层随后照着画）。 */
     private static List<Entry> entries = List.of();
 
+
+    /** 本帧没画出来的牌数（世界层每帧交过来，是「实际收集 − 实际画出」的真实差值）。 */
+    private static int culled = 0;
+
     private NameplateOverlay() {
     }
 
@@ -86,12 +90,14 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     }
 
     /** 世界层每帧调用一次：把这一帧真正画出来的牌交过来（空表 = 这帧没有牌）。 */
-    public static void publish(List<Entry> next) {
+    public static void publish(List<Entry> next, int culledCount) {
         entries = List.copyOf(next);
+        culled = Math.max(0, culledCount);
     }
 
     public static void clear() {
         entries = List.of();
+        culled = 0;
     }
 
     public static List<Entry> published() {
@@ -104,7 +110,7 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() && culled == 0) {
             return;
         }
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
@@ -114,6 +120,8 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         for (Entry entry : entries) {
             draw(graphics, font, entry, guiScale, guiWidth, guiHeight);
         }
+
+        drawCullCount(graphics, font, guiScale, guiHeight);
     }
 
     /**
@@ -180,18 +188,26 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         String name = font.plainSubstrByWidth(entry.name(), layout.nameMaxFontPx());
         drawText(graphics, font, name, layout.nameX(), layout.nameY(), layout.textColor(),
                 layout.nameDevicePerFontPixel(), guiScale);
-
         if (entry.kind() == NameplateRenderer.KIND_CITY) {
             // 人口：与城名同一行、同一王国色，中间空一格
-            drawText(graphics, font, Integer.toString(entry.population()), layout.popX(), layout.popY(),
+            drawText(graphics, font, NameplateTextLayout.countText(entry.kind(), entry.population(),
+                            entry.troops()), layout.popX(), layout.popY(),
                     layout.textColor(), layout.rowDevicePerFontPixel(), guiScale);
-        } else if (layout.drawTarget()) {
-            // 「→ 目的地」：原作军牌没有这一段，是 WorldBox 的既有表达，照旧保留
-            drawText(graphics, font, "→", layout.arrowX(), layout.targetY(), layout.textColor(),
-                    layout.rowDevicePerFontPixel(), guiScale);
-            String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
-            drawText(graphics, font, target, layout.targetX(), layout.targetY(), layout.textColor(),
-                    layout.rowDevicePerFontPixel(), guiScale);
+        } else {
+            // 兵力（Item 256）：军牌的兵力数与城牌人口同位、同色、同一行
+            if (entry.troops() > 0 && layout.popX() > 0) {
+                drawText(graphics, font, NameplateTextLayout.countText(entry.kind(), entry.population(),
+                        entry.troops()), layout.popX(), layout.popY(),
+                        layout.textColor(), layout.rowDevicePerFontPixel(), guiScale);
+            }
+            if (layout.drawTarget()) {
+                // 「→ 目的地」：原作军牌没有这一段，是 WorldBox 的既有表达，照旧保留
+                drawText(graphics, font, "→", layout.arrowX(), layout.targetY(), layout.textColor(),
+                        layout.rowDevicePerFontPixel(), guiScale);
+                String target = font.plainSubstrByWidth(entry.target(), layout.targetMaxFontPx());
+                drawText(graphics, font, target, layout.targetX(), layout.targetY(), layout.textColor(),
+                        layout.rowDevicePerFontPixel(), guiScale);
+            }
         }
 
         AllyBlockRects allies = layout.allies();
@@ -367,4 +383,33 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
     private static ResourceLocation icon(String name) {
         return ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "textures/gui/icons/" + name + ".png");
     }
+
+    /**
+     * 本帧没画出来的牌数（左下角角标，只报数不接交互）：屏外 / 超视距 / 叠到避不开都算在里头。
+     *
+     * <p>取的是世界层交过来的<b>真实差值</b>（收集 − 画出），不是拼出来的路径；为 0 时整个不画，
+     * 省得屏幕上挂一屏没用的角标。位置挑左下角（右下角被图例 DOM 面板占了）。</p>
+     */
+    private static void drawCullCount(GuiGraphics graphics, Font font, int guiScale, int guiHeight) {
+        if (culled <= 0) {
+            return;
+        }
+        String text = "  +" + culled + " ";
+        int devPerFont = Math.max(1, guiScale);
+        int pad = devPerFont;
+        int textWidth = font.width(text) * devPerFont;
+        int textHeight = NameplateTextLayout.GLYPH_LINE_PX * devPerFont;
+        int boxWidth = textWidth + pad * 2;
+        int boxHeight = textHeight + pad;
+        int margin = 2 * devPerFont;
+        int xDev = margin;
+        int yDev = guiHeight * devPerFont - margin - boxHeight;
+        fillDev(graphics, xDev, yDev, boxWidth, boxHeight, ALLY_LIST_BG, guiScale);
+        fillDev(graphics, xDev, yDev, boxWidth, 1, ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, xDev, yDev + boxHeight - 1, boxWidth, 1, ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, xDev, yDev, 1, boxHeight, ALLY_LIST_RIM, guiScale);
+        fillDev(graphics, xDev + boxWidth - 1, yDev, 1, boxHeight, ALLY_LIST_RIM, guiScale);
+        drawText(graphics, font, text, xDev + pad, yDev + pad / 2, ALLY_LIST_TEXT, devPerFont, guiScale);
+    }
+
 }

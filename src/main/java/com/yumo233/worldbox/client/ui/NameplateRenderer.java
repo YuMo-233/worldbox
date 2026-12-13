@@ -143,6 +143,8 @@ public final class NameplateRenderer {
     private static int lastAvoidMoved;
     private static int lastAvoidDropped;
     private static int lastPlates;
+    /** 本帧实际没画出来的牌数（收集 − 画出）：屏外 / 超视距 / 叠到避不开，全算在里头。 */
+    private static int lastCulled;
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
@@ -872,6 +874,8 @@ public final class NameplateRenderer {
             lastTooSmall = 0;
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
+            lastCulled = 0;
+            NameplateOverlay.publish(java.util.List.of(), 0);
             return;
         }
 
@@ -933,6 +937,8 @@ public final class NameplateRenderer {
             lastDrawn = 0;
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
+            lastCulled = lastPlates;
+            NameplateOverlay.publish(java.util.List.of(), lastPlates);
             return;
         }
 
@@ -1006,11 +1012,11 @@ public final class NameplateRenderer {
                             (float) (plate.z() - cameraPos.z)), localOffsetY, alpha));
             if (box != null) {
                 // 文字与纹章图案交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去。
-                // 文字颜色取王国色，同一个 wolfram 值也只有这一处来源（快照 → 牌版 → 文字）。
-                double screenOffsetY = offsetByKey.getOrDefault(plateKey, 0.0);
+                // 文字颜色跟着当前图层走（Item 256）：唯一出口 MapLayerColors.nameplateColor，
+                // 与底板 / 顶栏 / 圆盘同一个出口，名牌文字和名牌底色不再各说各话。
                 overlay.add(new NameplateTextLayout.Entry(plate.kind(), plate.name(), plate.population(),
                         plate.troops(), hasTarget(plate) ? plate.targetName() : "", plate.capital(),
-                        snapshot.polityColor(plate.polityId()), plate.plateWidth(),
+                        MapLayerColors.nameplateColor(snapshot, plate.polityId()), plate.plateWidth(),
                         box.centerX() - box.width() / 2.0,
                         box.centerY() + screenOffsetY - box.height() / 2.0,
                         box.width(), box.height(),
@@ -1036,7 +1042,9 @@ public final class NameplateRenderer {
         lastVassalColors = vassalColorSummary(overlay);
         List<NameplateTextLayout.Entry> shown = expandAllyListIfHovered(overlay, allyData);
         announceAllyList(overlay, shown);
-        NameplateOverlay.publish(shown);
+        int culled = Math.max(0, lastPlates - lastDrawn);
+        lastCulled = culled;
+        NameplateOverlay.publish(shown, culled);
         if (jobs.isEmpty()) {
             return;
         }
@@ -1459,7 +1467,7 @@ public final class NameplateRenderer {
         Plate plate = job.plate();
         float alpha = job.alpha();
         Matrix4f matrix = transform(job, right, down, 0F);
-        int argb = snapshot.polityColor(plate.polityId());
+        int argb = MapLayerColors.nameplateColor(snapshot, plate.polityId());
         int body = NameplateLayout.scaleAlpha(darken(argb, BG_ALPHA), alpha);
         int accent = NameplateLayout.scaleAlpha(0xFF000000 | (argb & 0x00FFFFFF), alpha);
         int rim = NameplateLayout.scaleAlpha(plate.selected() ? RIM_SELECTED : RIM_DARK, alpha);
@@ -1842,7 +1850,7 @@ public final class NameplateRenderer {
                 String target = army.targetCityId() == 0 ? null : cityNames.get(army.targetCityId());
                 String name = "军队 " + army.id();
                 NameplateTextLayout.FontMetrics metrics = new NameplateTextLayout.FontMetrics(
-                        font.width(name), 0, 0,
+                        font.width(name), 0, font.width(Integer.toString(army.strength())),
                         target == null || target.isBlank() ? 0 : font.width(target));
                 SimSnapshot.PolityInfo polity = polities.get(army.polityId());
                 java.util.List<NameplateLayout.AllyCell> armyCells = allyCells(polities, polity, true);
@@ -2165,6 +2173,7 @@ public final class NameplateRenderer {
         lastAvoidMoved = 0;
         lastAvoidDropped = 0;
         lastPlates = 0;
+        lastCulled = 0;
         lastCandidates = 0;
         lastRects = "";
         lastCapitals = "";
@@ -2181,6 +2190,10 @@ public final class NameplateRenderer {
 
     public static int lastDrawn() {
         return lastDrawn;
+    }
+
+    public static int lastCulled() {
+        return lastCulled;
     }
 
     public static int lastTooSmall() {
