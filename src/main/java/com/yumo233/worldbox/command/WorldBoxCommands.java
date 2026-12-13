@@ -44,11 +44,13 @@ import com.yumo233.worldbox.entity.CreatureEntityService;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.far.FarDebugStats;
+import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.DisasterCommands;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
@@ -250,7 +252,8 @@ public final class WorldBoxCommands {
                 // ---- 体素远景（M4）：LOD 与资源报告 ----
                 .then(gated("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
-                        .then(Commands.literal("info").executes(context -> farInfo(context.getSource()))))
+                        .then(Commands.literal("info").executes(context -> farInfo(context.getSource())))
+                        .then(Commands.literal("status").executes(context -> farStatus(context.getSource()))))
                 // ---- 疆域高度口径（Item 166 第 7 条）：A/B 用，只改渲染读取的高度源 ----
                 .then(gated("territory")
                         .then(Commands.literal("height")
@@ -449,6 +452,25 @@ public final class WorldBoxCommands {
         return 1;
     }
 
+    /**
+     * 远景装饰层的静止状态，一行严格 JSON：
+     * {@code {"pending":0,"busy":false,"refreshes":12,"maxStepMillis":7,"lastStepMillis":2}}。
+     *
+     * <p>画面侧的场景脚本直接读它判「都 false 了才截图」，免得拍到半成品判假红；所以必须从指令
+     * 通道回话，不能只在进程内可见。五个字段全对应 {@link OverlayRefreshQueue} 现成的只读访问器，
+     * 抄一遍就返回，不碰世界、不干重活。</p>
+     */
+    private static int farStatus(CommandSourceStack source) {
+        // 严格一行 JSON（画面侧场景脚本直接解析）：五个字段全部对应 OverlayRefreshQueue 现成的只读访问器。
+        String json = String.format(Locale.ROOT,
+                "{\"pending\":%d,\"busy\":%b,\"refreshes\":%d,\"maxStepMillis\":%d,\"lastStepMillis\":%d}",
+                OverlayRefreshQueue.pending() ? 1 : 0, OverlayRefreshQueue.busy(),
+                OverlayRefreshQueue.refreshes(), OverlayRefreshQueue.maxStepMillis(),
+                OverlayRefreshQueue.lastStepMillis());
+        source.sendSuccess(() -> Component.literal(json), false);
+        return 1;
+    }
+
     // ---------------------------------------------------------------- sprite
 
     private static final String PROP_SPRITES_OFF = "worldbox.sprites.off";
@@ -544,7 +566,13 @@ public final class WorldBoxCommands {
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
 
         // 整块棋盘的地形高度图（zlib 压一次）发给这个玩家，客户端拿它建远景网格。
-        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.send(sandbox, player);
+        //
+        // 走不读世界的那条口径（覆盖色只抄缓存）：装饰层要逐列真读地表方块，首次进入沙盘时
+        // 那些区块还没生成，等于在主线程上当场生成整块棋盘的区块 —— 1024 的棋盘会超看门狗
+        // 60 秒被判 crash（Item 252）。地形高度与色号照旧算全，只有焦黑 / 病斑退让：
+        // 它们由灾害发生时的 markRect / markColumns 增量补，重启前已烧过的痕迹会暂时看不到。
+        SandboxHeightmap terrain = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
+        SandboxHeightmapSender.SendReport report = SandboxHeightmapSender.send(sandbox, terrain, player);
         if (report != null) {
             source.sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
                     "远景网格高度图：%d×%d，原始 %d 字节 → 压缩 %d 字节（%d 片）",
