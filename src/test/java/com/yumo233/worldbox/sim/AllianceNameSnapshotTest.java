@@ -50,7 +50,7 @@ class AllianceNameSnapshotTest {
         assertEquals(new SimSnapshot.AllianceInfo(alliance.id, "甲乙同盟", AlliancePalette.colorOf(alliance.id)),
                 table.get(0), "联盟名取服务端 Alliance 的真名，盟色按联盟编号取色板");
         assertEquals(AlliancePalette.colorOf(alliance.id), table.get(0).colorArgb(),
-                "传进来的颜色不该再影响盟色（改前是拄某个王国的旗色）");
+                "传进来的颜色不该再影响盟色（改前是抄某个王国的旗色）");
         assertNotEquals(REQUESTED_COLOR, table.get(0).colorArgb(),
                 "调用方传的旧颜色值不该再被当成盟色用");
     }
@@ -65,4 +65,5 @@ class AllianceNameSnapshotTest {
         assertEquals(new SimSnapshot.AllianceInfo(alliance.id, "改名后的联盟", AlliancePalette.colorOf(alliance.id)),
                 allianceTableOf(sim).get(0),
                 "下一份快照必须带新名字（客户端拿政体名重算不出来，也不该一直挂旧名）");
+}
 }
