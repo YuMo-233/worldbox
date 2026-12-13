@@ -1,0 +1,197 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.sighs.apricityui.ApricityUI;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.net.SimSnapshot;
+
+/**
+ * 地图图层的常驻 HUD：一行「当前图层」+（只在联盟档）一张带联盟名的图例。
+ *
+ * <p>整份页面 {@code worldbox/hud/maplayer.html} 是平面文档，和状态条 / 选中框同一套：
+ * 只在没有界面（{@code Minecraft.screen == null}）时画，尺寸口径是 GUI 像素。</p>
+ *
+ * <p>三条读数是门禁抓的（都在写完 DOM <b>之后从 DOM 回读</b>，不是拿手里那两个变量打日志，
+ * 否则判据就成了自证）：</p>
+ * <pre>
+ * [map-layer] hud=联盟
+ * [map-layer] legend=甲乙同盟:#2A6BFF
+ * [map-layer] legend name=甲乙同盟 id=1 color=#2A6BFF swatch=yes
+ * </pre>
+ *
+ * <p>图例只在 {@link MapLayerMode#ALLIANCE} 档出现：切走图层时把根元素加回 {@code wb-hidden}
+ * 并清空子节点 —— 不清空就会留上一档的残影（{@code getTextContent()} 拼起来可能仍是空串，
+ * 所以「有没有内容」不能靠它判，只能主动清）。</p>
+ */
+public final class MapLayerHud {
+
+    /** AUI 页面路径（和 {@code HudResources} 的解压目录对齐）。 */
+    public static final String PATH = "worldbox/hud/maplayer.html";
+
+    private static final String LINE_ID = "wb-maplayer-line";
+    private static final String LEGEND_ID = "wb-layer-legend";
+    private static final String ROW_CLASS = "wb-legend-row";
+    private static final String SWATCH_CLASS = "wb-legend-swatch";
+    private static final String NAME_CLASS = "wb-legend-name";
+    private static final String HIDDEN = "wb-hidden";
+
+    private static Document doc;
+    /** 上次写进 DOM 的「形态」：变了才重写，省一次重排。 */
+    private static String writtenKey = "";
+    private static long generation = -1L;
+    private static int retryCooldown;
+    private static boolean warned;
+
+    private MapLayerHud() {}
+
+    /**
+     * 每 tick 刷一次（调用点 {@link AuiHud#tick()}，只有快照非空且 HUD 开着时才会进来）。
+     *
+     * @param snapshot 客户端那份世界快照；{@code null} 视为「没有世界」，整份文档拆掉
+     */
+    public static void update(SimSnapshot snapshot) {
+        if (snapshot == null) {
+            detach();
+            return;
+        }
+        if (!ensureDocument()) {
+            return;
+        }
+        long refresh = doc.getRefreshGeneration();
+        if (refresh != generation) {
+            // 资源重载 / 换语言：DOM 是新的一张白纸，上一轮写的内容全没了
+            generation = refresh;
+            writtenKey = "";
+        }
+        MapLayerMode mode = MapLayerMode.current();
+        MapLayerColors colors = MapLayerColors.of(snapshot, mode);
+        List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
+        String label = mode.label();
+        String wanted = generation + "|" + label + "|" + rows;
+        if (wanted.equals(writtenKey)) {
+            return;
+        }
+        writtenKey = wanted;
+        writeLine(label);
+        writeLegend(rows);
+    }
+
+    /** 拆掉整份文档（HUD 关掉、退出沙盘、断开连接时调）。 */
+    public static void detach() {
+        if (doc != null) {
+            ApricityUI.removeDocument(PATH);
+        }
+        doc = null;
+        writtenKey = "";
+        generation = -1L;
+        retryCooldown = 0;
+        warned = false;
+    }
+
+    /** 按需建文档；页面还没解压出来时给一段冷却，别每 tick 都试一次。 */
+    private static boolean ensureDocument() {
+        if (doc != null) {
+            return true;
+        }
+        if (retryCooldown > 0) {
+            retryCooldown--;
+            return false;
+        }
+        doc = Document.create(PATH);
+        if (doc == null) {
+            doc = null;
+            retryCooldown = 100;
+            if (!warned) {
+                warned = true;
+                WorldBoxMod.LOGGER.warn("worldbox 地图图层页面没建出来（{}），这一行先不显示", PATH);
+            }
+            return false;
+        }
+        return true;
+    }
+
+    private static void writeLine(String label) {
+        Element line = doc.getElementById(LINE_ID);
+        if (line == null) {
+            if (!warned) {
+                warned = true;
+                WorldBoxMod.LOGGER.warn("worldbox 地图图层页面缺 #{}（{}）", LINE_ID, PATH);
+            }
+            // 空读数就是红：门禁读的是这一行，没字就说明页面上真没那一行。
+            WorldBoxMod.LOGGER.info("[map-layer] hud=");
+            return;
+        }
+        if (!label.equals(line.getTextContent())) {
+            line.setTextContent(label);
+        }
+        WorldBoxMod.LOGGER.info("[map-layer] hud={}", line.getTextContent());
+    }
+
+    private static void writeLegend(List<MapLayerLegend.Row> rows) {
+        Element legend = doc.getElementById(LEGEND_ID);
+        if (legend == null) {
+            WorldBoxMod.LOGGER.info("[map-layer] legend=");
+            return;
+        }
+        if (rows.isEmpty()) {
+            legend.setTextContent("");
+            legend.getClassList().add(HIDDEN);
+            WorldBoxMod.LOGGER.info("[map-layer] legend=");
+            return;
+        }
+        legend.getClassList().remove(HIDDEN);
+        legend.setTextContent("");
+        for (MapLayerLegend.Row row : rows) {
+            Element item = doc.createElement("div");
+            item = legend.appendChild(item);
+            item.getClassList().add(ROW_CLASS);
+            Element swatch = doc.createElement("span");
+            swatch = item.appendChild(swatch);
+            swatch.getClassList().add(SWATCH_CLASS);
+            swatch.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgb()) + ";");
+            Element name = doc.createElement("span");
+            name = item.appendChild(name);
+            name.getClassList().add(NAME_CLASS);
+            name.setTextContent(row.name());
+        }
+        logLegend(rows);
+    }
+
+    /** 图例读数：先一行汇总（名字 + 色），再逐行从 DOM 回读（名字是页面上真渲染的那段字）。 */
+    private static void logLegend(List<MapLayerLegend.Row> rows) {
+        StringBuilder summary = new StringBuilder();
+        for (MapLayerLegend.Row row : rows) {
+            if (summary.length() > 0) {
+                summary.append(',');
+            }
+            summary.append(row.name()).append(':').append(MapLayerLegend.hex(row.colorArgb()));
+        }
+        WorldBoxMod.LOGGER.info("[map-layer] legend={}", summary);
+
+        List<String> names = new ArrayList<>();
+        for (Element node : doc.getElementsByClassName(NAME_CLASS)) {
+            names.add(node == null ? "" : node.getTextContent());
+        }
+        int swatches = 0;
+        for (Element node : doc.getElementsByClassName(SWATCH_CLASS)) {
+            if (node != null) {
+                swatches++;
+            }
+        }
+        // 行数与色块数对不上本身就说明 DOM 没照名册建：「只写了名字没画色块」会在这里露出来。
+        int lines = Math.max(names.size(), swatches);
+        for (int i = 0; i < lines; i++) {
+            MapLayerLegend.Row row = i < rows.size() ? rows.get(i) : null;
+            WorldBoxMod.LOGGER.info("[map-layer] legend name={} id={} color={} swatch={}",
+                    i < names.size() ? names.get(i) : "",
+                    row == null ? -1 : row.allianceId(),
+                    row == null ? "" : MapLayerLegend.hex(row.colorArgb()),
+                    // 名字与色块都是按名册顺序追加的，同一下标就是同一行
+                    i < swatches ? "yes" : "no");
+        }
+    }
+}

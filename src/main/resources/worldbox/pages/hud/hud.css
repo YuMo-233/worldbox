@@ -1084,3 +1084,63 @@ body.form-hidden #selpanel {
     color: #6b7a8c;
     background: rgba(24, 30, 42, 0.90);
 }
+
+/* ---------------------------------------------------------------- 地图图层（常驻一行 + 联盟图例） */
+/* 右下一角是唯一还空着的一角：左上状态条与事件日志、右上选中框与面板、左下上帝面板、下中建造确认。 */
+.wb-maplayer {
+    position: fixed;
+    right: 6px;
+    bottom: 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    /* 只显示不挡鼠标：世界里的点击要能穿过去 */
+    pointer-events: none;
+}
+
+/* 当前图层那一行（文字由 MapLayerHud 每档写一次，页面里不带内容） */
+.wb-maplayer-line {
+    padding: 0 4px;
+    color: #e8eef7;
+    background: rgba(10, 12, 16, 0.55);
+    white-space: nowrap;
+}
+
+.wb-layer-legend {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    padding: 2px 4px;
+    background: rgba(10, 12, 16, 0.55);
+}
+
+/* 上面这条把 .wb-layer-legend 设成 flex，会盖掉前面那条 .wb-hidden{display:none}，
+   所以复合选择器再钉一遍（.wb-sel / .wb-place 同款写法，item 98 起的老坑）。 */
+.wb-layer-legend.wb-hidden {
+    display: none;
+}
+
+.wb-legend-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+}
+
+/* 色块与联盟名各占一个 span：只画色块不给名字 = 看不出谁是谁，判据按行点名。 */
+.wb-legend-swatch {
+    display: block;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 8px;
+    height: 8px;
+    border: 1px solid rgba(0, 0, 0, 0.55);
+}
+
+.wb-legend-name {
+    color: #e8eef7;
+    white-space: nowrap;
+}
+

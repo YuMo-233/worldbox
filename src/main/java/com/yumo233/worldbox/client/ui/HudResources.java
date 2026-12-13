@@ -45,8 +45,10 @@ public final class HudResources {
      * （master 上编号是 16，与 item 216 的 16 撞号，合并时顺延到这里）。
      * v20 = 联盟行行首加握手图标（{@code ally.png} 首次被页面引用）、联盟行改成「图标 + 文字」两段，
      * 选城面板的联盟行行首也加同一个图标（item 188）。
+     * v21 = 地图图层常驻行（Item 242）：新增 {@code maplayer.html} 与 hud.css 的 {@code .wb-maplayer*}
+     * / {@code .wb-legend*} 段（底部缩放补偿的页也一起补上）。
      */
-    public static final String UI_VERSION = "20";
+    public static final String UI_VERSION = "21";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -63,6 +65,8 @@ public final class HudResources {
             "diplomacy.html",
             // Item 200：上帝面板（沙盘里有权限时常驻显示）
             "god.html",
+            // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）
+            "maplayer.html",
             "hud.css",
             VERSION_FILE);
 

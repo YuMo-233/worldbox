@@ -42,10 +42,12 @@ class MapLayerColorsTest {
     /** 服务端给「甲 - 乙」这个盟定的编号与颜色（颜色就是 {@code Alliance.colorArgb} 的值）。 */
     private static final int ALLY_ID = 7;
     private static final int ALLY_COLOR = 0xFF2A6BFF;
+    /** 服务端给这个盟起的名字（v11 快照带过来的真名）。 */
+    private static final String ALLY_NAME = "甲乙同盟";
 
     /** 造局：A、B 在 7 号盟里（盟色是服务端定下的）；C、D 没入盟、彼此交战。王国色取旗色板前四槽。 */
     private static SimSnapshot staged() {
-        return staged(List.of(new SimSnapshot.AllianceInfo(ALLY_ID, ALLY_COLOR)));
+        return staged(List.of(new SimSnapshot.AllianceInfo(ALLY_ID, ALLY_NAME, ALLY_COLOR)));
     }
 
     /** 同上一局，只换快照里的联盟取色表（空表 = 快照里根本没有这个盟的颜色）。 */
@@ -131,7 +133,8 @@ class MapLayerColorsTest {
             polities.add(polity(second, "国" + second,
                     PolityPalette.COLORS[(second - 1) % PolityPalette.COLORS.length],
                     List.of(first), allianceId));
-            allianceTable.add(new SimSnapshot.AllianceInfo(allianceId, serverColors[alliance]));
+            allianceTable.add(new SimSnapshot.AllianceInfo(allianceId, "盟" + allianceId,
+                    serverColors[alliance]));
         }
         SimSnapshot snapshot = snapshot(polities, List.of(), List.of(), List.of(), allianceTable);
 

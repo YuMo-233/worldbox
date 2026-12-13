@@ -275,6 +275,72 @@ echo "== 诊断行留档（判据读这一行对账） =="
 log_lines '\[map-layer\]' > "$OUT/map-layer.log" || true
 tail -6 "$OUT/map-layer.log" | sed 's/^/    /'
 
+# ---------------------------------------------------------------- X 键循环 + HUD 常驻行 + 联盟图例
+# 这三条判据（判据 5/6/7）读客户端日志里的 `[map-layer] key=X / hud= / legend=`，**不读像素**：
+# 判据要的是「按键真的在循环」和「HUD 行逐字等于该图层的 label()」、图例名与服务端名册逐字对上。
+# 开 HUD 才能跑：HUD 关着时 AuiHud 每 tick 拆文档，图例行一行都打不出来。面板与名牌仍关着，
+# 机位回到联盟那一对，让 05/06 与 01/02 同机位，方便人眼对账。
+echo "== X 键循环 + HUD 常驻行 + 联盟图例（判据读日志，不读像素） =="
+srv '/worldbox ui hud on'
+srv '/worldbox ui panel off'
+srv '/worldbox ui labels off'
+srv '/worldbox ui territory mode fill'
+sleep 4
+# 先复位到 kingdom：X 从 kingdom 起 → alliance → war → kingdom，三下要从一个档开始才谈得上顺序
+cli '/worldbox view maplayer kingdom'
+sleep 4
+tp "$CAM_ALLIANCE_X" 420 "$CAM_ALLIANCE_Z" 0 90
+sleep 8
+refresh_view "$CAM_ALLIANCE_X" "$CAM_ALLIANCE_Z"
+
+# 服务端联盟名册：图例里的联盟名必须与它逐字对上（判据 7 的独立来源，见 tools/item218_layers.py）。
+# 显式带 #2：控制台没有绑定玩家，走「普通玩家只看自己联盟」那条分支会直接返回失败。
+# 名册**从客户端日志里抓**，不读 HTTP 回包：集成服务端与客户端同进程，指令的回显就落在同一份
+# stdout（client.log）里；而 scaffold 的 mc.runCommand 回包只有
+# `{"ok":true,"result":"success (count=N): <指令原文>"}`，联盟名根本不在回包里
+#（实测回包：`success (count=1): worldbox diplo alliance list 2`）。
+# 所以这一步先真的把指令跑掉，再把日志里的 `联盟 #<id> <名字>` 行落成名册文件给判据对账。
+vb_server_cmd '/worldbox diplo alliance list 2' >"$OUT/diplo-call.json" 2>&1 || true
+sleep 2
+log_lines '联盟 #' >"$OUT/diplo-roster.txt" || true
+echo "  服务端联盟名册："
+grep -a '联盟 #' "$OUT/diplo-roster.txt" | sed 's/^/    /' || echo "    （日志里没有联盟行）"
+
+# 日志里每多一行 `key=X`，就是客户端真的把这一次按下消费掉了（快照重发/渲染重建都会晚一帧，
+# 所以按一下之后轮询行数，不靠固定 sleep —— 固定 sleep 在云端会漏判，上一轮 241 栽在这上面）。
+count_key_presses() { { log_lines '\[map-layer\] key=X' || true; } | wc -l; }
+
+press_x() { # $1=这一下应该切到的图层（alliance / war / kingdom） $2=等待秒数
+    local want="$1" limit="${2:-40}" before after i
+    before=$(count_key_presses)
+    # 与 item216 的 key B 同一个通道：/api/input/key，已实测能落到 KeyMapping
+    vb_post /api/input/key '{"key":"X"}' > /dev/null
+    for ((i = 0; i < limit; i++)); do
+        after=$(count_key_presses)
+        if [ "$after" -gt "$before" ]; then
+            break
+        fi
+        sleep 1
+    done
+    if [ "$after" -le "$before" ]; then
+        echo "  【警告】按 X 后日志里没有多出 key=X 行（想要 mode=$want）：按键没落到客户端" >&2
+        return 1
+    fi
+    # 等 HUD 行与图例按这一档对账完：AuiHud 每 tick 与快照对账一次，留三秒足够
+    sleep 3
+    echo "  按下 X（日志第 $((before + 1)) 行）→ $want，行数 $before -> $after"
+}
+
+press_x alliance || true
+shot_valid 05-alliance-layer-hud.png
+press_x war || true
+shot_valid 06-war-layer-hud.png
+press_x kingdom || true
+
+echo "== 图例与 HUD 行读数留档（判据读这一节对账） =="
+log_lines '\[map-layer\]' > "$OUT/map-layer-keys.log" || true
+tail -14 "$OUT/map-layer-keys.log" | sed 's/^/    /'
+
 # 收尾：回到默认图层 + 浮层复原
 cli '/worldbox view maplayer kingdom'
 srv '/worldbox ui hud on'
