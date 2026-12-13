@@ -109,11 +109,38 @@ wait_plate_rect() {
 
 # 像素艺术层会把画面整体偏一截（云端实测约 120 像素），机位挪完要先用 ±2 格“抖”一下
 # 让渲染器重建一次画布，否则拍的还是上一张 canvas。
-refresh_view() {   # $1=x $2=z
-    srv "/execute as @a at @s run tp @s $(($1 + 2)) 420 $2 0 90" >/dev/null
+refresh_view() {   # $1=x $2=y $3=z
+    srv "/execute as @a at @s run tp @s $(($1 + 2)) $2 $3 0 90" >/dev/null
     sleep 2
-    srv "/execute as @a at @s run tp @s $1 420 $2 0 90" >/dev/null
+    srv "/execute as @a at @s run tp @s $1 $2 $3 0 90" >/dev/null
     sleep 8
+}
+
+# 机位钉住自检：tp 到位后停 12 秒再读一次相机坐标。旁观者钉得住；创造模式会自由落体，
+# 这一步把它当场暴露出来，别等到拍完图才发现画面里没有牌。
+# 不直接用 expect_camera：它遇到「诊断里没相机坐标」会返回 0（把读不到当通过），
+# 而这里读不到恰恰是最该报红的情况。自己抽坐标，空就是红。
+move_camera() {   # $1=x $2=y $3=z
+    tp "$1" "$2" "$3" 0 90 || true
+    refresh_view "$1" "$2" "$3"
+    sleep 12
+    local cam cy
+    cam=$(diag_tail | sed -nE 's/.*相机 (-?[0-9]+)\/(-?[0-9]+)\/(-?[0-9]+).*/\1 \2 \3/p')
+    if [ -z "$cam" ]; then
+        reading "camera.fell=$1,$2,$3 -> 诊断里没有相机坐标"
+        note "【红】诊断里读不到相机坐标，机位是否稳住无从判定"
+        return 1
+    fi
+    cy=$(printf '%s' "$cam" | cut -d' ' -f2)
+    local dy=$((cy - $2))
+    [ "$dy" -lt 0 ] && dy=$((-dy))
+    if [ "$dy" -le 6 ]; then
+        reading "camera.held=$1,$2,$3 实测=$cam"
+        return 0
+    fi
+    reading "camera.fell=$1,$2,$3 -> $(printf '%s' "$cam" | tr ' ' ',')"
+    note "【红】机位没钉住：期望 y=$2，12 秒后实测 $cam（掉了 $dy 格），后面的画面拍不到牌"
+    return 1
 }
 
 srv_rep() { vb_server_cmd "$1"; }
@@ -196,10 +223,15 @@ DEV_NAME=$(printf '%s' "$DEV_PLACE" | sed -n 's/.*王国 #[0-9]*「\([^」]*\)�
 reading "name.dev=${DEV_NAME:-NA}"
 
 # 落子完成后切旁观者：开跑时 GameService 会把选点阶段存的模式还原成创造并关掉飞行，
-# 高空机位会自由落体——tp 到 y=420 后约 15 秒就掉回地面，所有名牌被距离剔除，
+# 高空机位会自由落体（云端实测：tp 到 y=760 后 8 秒就掉到地面），所有名牌被距离剔除，
 # 既拍不到牌也等不到 ally-cell。旁观者无碰撞无摔伤，机位钉得住。
-srv '/worldbox god on' >/dev/null || true
-note "  已切旁观者（上帝视角），高空机位不再落体"
+# 注意：god() 先取 source.getPlayer()，控制台执行会回「这条指令要玩家来执行」并静默返回 0，
+# 拒绝信息不进客户端日志、回执又被 >/dev/null 吞掉——这就是上一轮机位落体的根。
+# 先用 execute as 把执行源换成本地玩家，再无条件补一条 /gamemode spectator：
+# 两条都能把玩家切成旁观者，后者是原生指令必定生效，且重复执行无副作用。
+srv "/execute as $PLAYER_NAME run worldbox god on" >/dev/null || true
+srv "/gamemode spectator $PLAYER_NAME" >/dev/null || true
+note "  已切旁观者（上帝视角 / spectator），是否真钉住由后面的 move_camera 复核"
 
 step "4 两个 AI 政体（无 playerUuid）各建一座城"
 # 建 polity：回复里带王国号就用它，没带就按顺序兜底（空局后是 #1 玩家、#2、#3）。
@@ -264,9 +296,7 @@ srv '/worldbox sim speed 0' >/dev/null
 step "5b 宽景（两个政体都在画面里）"
 WX=$(( (DX + ${AI1_XYZ%% *}) / 2 ))
 WZ=$(( (DZ + ${AI1_XYZ##* }) / 2 ))
-tp "$WX" 760 "$WZ" 0 90 || true
-sleep 4
-refresh_view "$WX" "$WZ"
+move_camera "$WX" 760 "$WZ" || note "【红】宽景机位没钉住"
 wait_plates_stable 90 || note "【警】宽景名牌没稳定"
 wait_plate_rect 60 || note "【警】宽景里没有首都牌面矩形"
 shot_valid 00-wide.png
@@ -274,9 +304,7 @@ reading "wide.camera=$WX,760,$WZ plates=$(diag_tail | sed -E 's/.*本帧画 ([0-
 reading "wide.colors=$(diag_tail | sed -nE 's/.*王国色 ([^ ]*).*/\1/p')"
 
 step "6 结盟**之前**拍对照帧（同机位、同一世界时间）"
-tp "$DX" 420 "$DZ" 0 90 || true
-sleep 4
-refresh_view "$DX" "$DZ"
+move_camera "$DX" 420 "$DZ" || note "【红】对照帧机位没钉住"
 wait_plates_stable || note "【警】名牌没稳定"
 wait_plate_rect 60 || note "【警】对照帧里没有首都牌面矩形"
 shot_valid 03-noalliance.png
@@ -312,9 +340,7 @@ step "8 等客户端把盟国纹章格画出来，同机位重拍 + 裁特写"
 # 顺序不能反：ally-cell 是渲染器在**画出盟国纹章格的那一帧**才打的，机位没摆对之前
 # 干等必然落空（云端实测：旧机位空等 180 秒判超时，超时后 3 秒信号才出现）。
 # 先摆相机，再按「行数增量」等新出现的 ally-cell 行。
-tp "$DX" 420 "$DZ" 0 90
-sleep 4
-refresh_view "$DX" "$DZ"
+move_camera "$DX" 420 "$DZ" || note "【红】结盟帧机位没钉住"
 wait_plates_stable || note "【警】名牌没稳定"
 wait_plate_rect 120 || note "【警】诊断里始终没有首都牌面矩形"
 if wait_new_line '\[nameplate\] ally-cell' 240; then
@@ -330,7 +356,11 @@ wait_plate_rect 60 || note "【警】特写前诊断里没有首都牌面矩形"
 
 diag=$(diag_tail | sed -E 's/^.*worldbox 名牌诊断: //')
 plate=$(printf '%s' "$diag" | sed -nE 's/.*首都牌面 #([0-9]+) ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+).*/\1 \2 \3 \4 \5/p')
-if [ -n "$plate" ]; then
+# 牌面矩形是特写的唯一产地；上一次没抽到就当红报出来，不能静默跳过——
+# 跳过就等于特写不落盘，而「缺图」比「图错了」更容易被漏看。
+if [ -z "$plate" ]; then
+    note "【红】诊断里没有首都牌面矩形，特写无从裁起（02-closeup.png 不会落盘）"
+else
     set -- $plate
     IDX=$1; PL=$2; PT=$3; PW=$4; PH=$5
     slots=$(printf '%s' "$diag" | sed -nE "s/.*盟友格位 #$IDX=([^ ]*).*/\1/p")
@@ -342,16 +372,16 @@ if [ -n "$plate" ]; then
     Y1=$((PT + PH + 16)); [ "$Y1" -gt "$H" ] && Y1=$H
     CW=$((X1 - X0)); CH=$((Y1 - Y0))
     reading "closeup.rect=$X0,$Y0,$CW,$CH plate=#$IDX slots=${slots:-无}"
-
     reading "closeup.allys=$(printf '%s' "$diag" | sed -nE 's/.*盟友格样 ([^，]*).*/\1/p')"
-    if python3 ci/visual/crop_png.py --in "$OUT/01-overview.png" --out "$OUT/02-closeup.png" \
-            --rect "$X0,$Y0,$CW,$CH" --scale 4 2>&1 | sed 's/^/  /'; then
-        note "  特写已裁：$OUT/02-closeup.png"
+
+    # 注意不能写成 `if python3 … | sed`：那样判的是 sed 的退出码，裁图失败也会报「已裁」。
+    python3 ci/visual/crop_png.py --in "$OUT/01-overview.png" --out "$OUT/02-closeup.png" \
+        --rect "$X0,$Y0,$CW,$CH" --scale 4 2>&1 | sed 's/^/  /'
+    if [ -s "$OUT/02-closeup.png" ]; then
+        note "  特写已裁：$OUT/02-closeup.png（$(wc -c <"$OUT/02-closeup.png") 字节，rect=$X0,$Y0,$CW,$CH）"
     else
-        note "【警】裁特写失败（读数已留档，01 仍在）"
+        note "【红】裁特写失败：02-closeup.png 不存在或 0 字节（rect=$X0,$Y0,$CW,$CH）"
     fi
-else
-    note "【警】诊断里没有首都牌面矩形，跳过特写"
 fi
 
 step "9 诊断行留档"

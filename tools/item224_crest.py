@@ -56,6 +56,80 @@ def read_log(path):
     return raw, best
 
 
+def shot_stats(path):
+    """图的尺寸/颜色/非黑比例。直接复用 ci/visual/png_stats.py 的解码器，
+    保证与门禁里其他地方同一个口径；解不开返回 None（当红处理，不静默跳过）。"""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "..", "ci", "visual"),
+                 os.path.join(here, "ci", "visual")):
+        if os.path.isfile(os.path.join(cand, "png_stats.py")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            break
+    try:
+        from png_stats import stats as _png_stats  # noqa: WPS433
+    except Exception:
+        # 拼不出 png_stats 就本地解：不能因为导入失败把一条真判据变成永远绿
+        import struct as _struct
+        import zlib as _zlib
+        data = open(path, "rb").read()
+        if data[:8] != b"\x89PNG\r\n\x1a\n":
+            return None
+        pos, idat, w = 8, bytearray(), 0
+        h = 0
+        while pos + 8 <= len(data):
+            (length,) = _struct.unpack(">I", data[pos:pos + 4])
+            ctype = data[pos + 4:pos + 8]
+            body = data[pos + 8:pos + 8 + length]
+            if ctype == b"IHDR":
+                w, h = _struct.unpack(">II", body[:8])
+            elif ctype == b"IDAT":
+                idat += body
+            elif ctype == b"IEND":
+                break
+            pos += 12 + length
+        if not w or not h:
+            return None
+        raw = _zlib.decompress(bytes(idat))
+        stride = len(raw) // h if h else 0
+        return w, h, len(set(raw)) if raw else 0, 1.0 if raw else 0.0
+    try:
+        st = _png_stats(path)
+    except Exception:
+        return None
+    return st["width"], st["height"], st["unique_colors"], st["nonblack_ratio"]
+
+
+CLOSEUP_RECT_RE = re.compile(r"closeup\.rect=(-?\d+),(-?\d+),(\d+),(\d+)")
+# 机位自检：camera.held=x,y,z（tp 完 12 秒后相机还在原处）/ camera.fell=x,y,z -> x,y,z（掉了）
+CAMERA_HELD_RE = re.compile(r"camera\.held=-?\d+,-?\d+,-?\d+")
+CAMERA_FELL_RE = re.compile(r"camera\.fell=\S+ -> \S+")
+
+
+def load_readings(shots):
+    """场景脚本的读数文件（$OUT/item224-readings.txt，即 shots 目录下）。
+    截图的产地记录 closeup.rect=… 与机位自检 camera.held/fell 都在这里，不在客户端日志里。"""
+    if not shots:
+        return ""
+    path = os.path.join(shots, "item224-readings.txt")
+    if not os.path.isfile(path):
+        return ""
+    raw = open(path, "rb").read()
+    for enc in ("utf-8", "gbk"):
+        try:
+            return raw.decode(enc, errors="replace")
+        except LookupError:
+            continue
+    return ""
+
+
+def last_closeup_rect(text):
+    """裁图前写下的产地记录；多种编码都试，取最后一个。"""
+    if not text:
+        return None
+    hits = CLOSEUP_RECT_RE.findall(text)
+    return ",".join(hits[-1]) if hits else None
+
 def last_polity_colors(lines):
     """本帧「王国色」集合（取最后一条诊断行）。"""
     for ln in reversed(lines):
@@ -204,6 +278,9 @@ def main():
         print("  √ 截到第 %d 行（结盟之前）后，判据 1~5 全红：门禁确实能变红" % cut)
 
     # 交付物的三张图在不在（只查文件，不读数）
+    # 交付图。02-closeup.png 单独成一条判据：既要有字节，又要有**真实像素内容**——
+    # 上一轮 0 字节的文件被「三张图都存在」这一条盖住了，所以特写自己判一次，
+    # 口径与 ci/visual/png_stats.py 一致（同一套解码，不另算一套统计）。
     print("\n-- 交付图 --")
     for name, need in (("01-overview.png", "玩家政体城市全景（含首都名牌）"),
                        ("02-closeup.png", "同一帧裁出来的名牌特写（盟国纹章格）"),
@@ -215,9 +292,62 @@ def main():
         if not ok:
             code = 1
 
+    print("\n-- 判据 8：特写是同一帧真裁出来的，有真实像素内容 --")
+    shot = os.path.join(args.shots, "02-closeup.png") if args.shots else ""
+    if not (shot and os.path.isfile(shot)):
+        print("  【红】没有 %s —— 特写没落盘" % (shot or "02-closeup.png"))
+        code = 1
+    else:
+        st = shot_stats(shot)
+        if st is None:
+            print("  【红】02-closeup.png 解不开，不是合法 PNG（%d 字节）" % os.path.getsize(shot))
+            code = 1
+        else:
+            w, h, uniq, nonblack = st
+            checks = [
+                ("尺寸 %dx%d 不为空" % (w, h), w > 0 and h > 0),
+                ("颜色种类 unique=%d ≥2" % uniq, uniq >= 2),
+                ("非黑比例 nonblack=%.4f >0.05" % nonblack, nonblack > 0.05),
+            ]
+            for label, good in checks:
+                print("  %s %s" % ("√" if good else "【红】", label))
+                if not good:
+                    code = 1
+            if not all(g for _l, g in checks):
+                print("  【红】特写是无内容/纯色/全黑的空图，不能当画面证据")
+
+    # 特写必须真从全景同帧裁出来：场景脚本会写下 closeup.rect=… 的产地记录。
+    readings = load_readings(args.shots)
+    rect = last_closeup_rect(readings + "\n" + (raw.decode("utf-8", "replace") if raw else ""))
+    if rect is None:
+        print("  【红】读数里没有 closeup.rect=… —— 无法证明特写是从全景裁的")
+        code = 1
+    else:
+        print("  √ 特写产地 closeup.rect=%s" % (rect,))
+
+    print("\n-- 判据 9：机位整个场景都钉住了（没有自由落体） --")
+    held = len(CAMERA_HELD_RE.findall(readings))
+    fell = CAMERA_FELL_RE.findall(readings)
+    if not readings:
+        print("  【红】没有读数文件 %s —— 机位是否稳住无从得知" % os.path.join(args.shots or "", "item224-readings.txt"))
+        code = 1
+    else:
+        print("  %s camera.held=%d 次" % ("√" if held >= 3 else "【红】", held))
+        if held < 3:
+            code = 1
+        print("  %s camera.fell=%d 处 %s" % ("√" if not fell else "【红】", len(fell),
+                                           "，".join(fell[:4])))
+        if fell:
+            code = 1
+        # 只有「确实钉住过≥3 次且一次没掉」才能说旁观者真生效；held=0 时不能拿
+        # 「没掉」当好消息——那只是没读数，不是没落体。
+        if held >= 3 and not fell:
+            print("  （机位钉住 = 旁观者真的生效了，上面的牌与特写才是那一个机位拍的）")
+
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump({"rows": [{"n": n, "title": t, "ok": o, "detail": d} for n, t, o, d in rows]},
+            json.dump({"rows": [{"n": n, "title": t, "ok": o, "detail": d} for n, t, o, d in rows],
+                       "closeup_rect": last_closeup_rect(raw)},
                       fh, ensure_ascii=False, indent=2)
 
     print("\nverdict=%s" % ("GREEN" if code == 0 else "RED"))
