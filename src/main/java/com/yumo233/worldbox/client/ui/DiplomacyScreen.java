@@ -156,7 +156,6 @@ public class DiplomacyScreen extends ApricityScreen {
     private double scrollBefore = 0;
     private double scrollRowYBefore = 0;
     private double scrollRowBotBefore = 0;
-    private double scrollLastTop = 0;
     private double scrollLiveLimit = 0;
     private String scrollIdBefore = "-";
     private String scrollTextBefore = "-";
@@ -1517,8 +1516,13 @@ public class DiplomacyScreen extends ApricityScreen {
      *
      * <p><b>「停住」不拿滚动目标算</b>：{@code getTargetScrollTop()} 是下发那一刻按当时内容高度夹过
      * 的值，内容一涨一缩它就偏离真上限（云端实测停在 288.0、目标报 296.4）。真上限取
-     * {@code scrollHeight - 视口高}，与 {@code ScrollModel} 自己用的一致；停住 = 到底了，或者连着
-     * 两帧 {@code scrollTop} 不再变（且已经离开起点，否则推完的当帧也能叫「没再动」）。</p>
+     * {@code scrollHeight - 视口高}，与 {@code ScrollModel} 自己用的一致。</p>
+     *
+     * <p><b>「停住」只认到底</b>：缓动逐渲染帧走（{@code stepRender}），tick 比帧快很多，云端实测
+     * 每 3~4 个 tick 才走一帧、一帧正好 0.2（296.4 → 59.3），相邻两个 tick 常读到同一个值，
+     * 拿「两帧不变」当停住会在第一帧就收工（实测只走了 59.3 = 296.4×0.2、等了 3 tick）。
+     * 没到底就继续等，上限 60 tick（<= 场景拍交付图的 sleep 3 秒）；判据不要求正好等于限高，
+     * 只要求真滚了九成且目标行进框。
      *
      * <p><b>为什么必须跨 tick</b>：{@code ScrollModel} 是按目标值每帧 0.2 系数逼近的（缓动），
      * 推完当场读 {@code scrollTop} 还是 0，必须等几帧才看得出真滚了。</p>
@@ -1549,7 +1553,6 @@ public class DiplomacyScreen extends ApricityScreen {
             scrollBefore = box.getScrollTop();
             scrollRowYBefore = rowY("alliance-line-1");
             scrollRowBotBefore = rowBottom("alliance-line-1");
-            scrollLastTop = scrollBefore;
             Element top = topVisibleText(box, boxRect);
             scrollIdBefore = idOf(top);
             scrollTextBefore = blankAsDash(top == null ? "" : textOf(top));
@@ -1566,14 +1569,16 @@ public class DiplomacyScreen extends ApricityScreen {
         // 真正的上限和 ScrollModel 自己用的一致：scrollHeight - 视口高。
         ScrollLayout.Metrics live = ScrollLayout.metrics(box);
         scrollLiveLimit = Math.max(0, box.scrollHeight - live.port().height());
-        boolean atBottom = now >= scrollLiveLimit - 0.5;
-        boolean movedFromStart = Math.abs(now - scrollBefore) > 0.5;
-        boolean stopped = Math.abs(now - scrollLastTop) <= 0.05;
-        scrollLastTop = now;
-        // 「没再动」不能单独算停住：推完的当帧 scrollTop 还是 0，与起点一样也能叫「没再动」，
-        // 那样第一帧就收工（云端实测等到第 1 tick、滚了 0.0）。得先真的动过了再说停。
-        boolean settled = atBottom || (movedFromStart && stopped);
+        // 只认「到底」。不拿「相邻两帧不变」判停：缓动逐渲染帧走（ScrollModel.stepRender），
+        // 云端实测大约每 3~4 个 tick 才走一帧（一帧正好 0.2），两个相邻 tick 经常读到同一个数，
+        // 于是被当成「停了」提前收工（实测滚了 59.3 = 296.4×0.2，等了 3 tick）。
+        // 上限 60 tick：场景在面板画出来后只 sleep 3 秒（≤60 tick）就拍交付图，
+        // 探针拖长了就会把滚动移位的画面拍进去。
+        boolean settled = now >= scrollLiveLimit - 1.0;
         if (!settled && scrollProbeTicks < 60) {
+            // 每 tick 重新下发：内容高会随换行/行数变化涨，只推一次的话目标停在旧上限，
+            // 玩家继续往下滚就白瞎了——这里相当于一直滚到「当下真的底」。
+            box.setScrollTop(scrollLiveLimit);
             return;
         }
         Element.DOMRect portAfter = box.getBoundingClientRect();
@@ -1604,7 +1609,14 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 顶行后=" + idOf(topAfter)
                 + " 顶行文本前=" + scrollTextBefore
                 + " 顶行文本后=" + blankAsDash(topAfter == null ? "" : textOf(topAfter)));
-        box.setScrollTop(0);
+        // 回位必须是「立即生效」那条路：只改字段不算完，已经提交的滚动平移还在，
+        // 得跟 ScrollModel.setScrollImmediate 一样补一下平移提交，否则交付图/像素判据拍到的还是移位后的画面。
+        double back = -box.getScrollTop();
+        box.scrollTop = 0;
+        box.targetScrollTop = 0;
+        if (document != null) {
+            document.commitImmediateScroll(box, 0, back);
+        }
         scrollProbeStage = 2;
     }
 
