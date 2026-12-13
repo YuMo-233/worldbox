@@ -193,7 +193,7 @@
   "worldbox.diplomacy.empty": "暂无",
   "worldbox.diplomacy.vassal_row": "%s 兵%d 城%d",
   "worldbox.diplomacy.target_row": "%s · %s · 兵%d · 城%d",
-  "worldbox.diplomacy.target_blocked": "（已被%s附庸）",
+  "worldbox.diplomacy.target_blocked": " （已被%s附庸）",
   "worldbox.diplomacy.stance.neutral": "中立",
   "worldbox.diplomacy.stance.war": "宣战",
   "worldbox.diplomacy.stance.truce": "停战",

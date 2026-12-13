@@ -42,7 +42,8 @@ public class DiplomacyPayloadGameTest {
                         21L, MailType.THREAT.ordinal(), 1, 4, "别碰我的边境")),
                 List.of(new DiplomacyViewPayload.AllianceView(2, "北方同盟", 1, 15L,
                         List.of("甲国", "乙国"), 0xFF2A6BFF)),
-                List.of(new DiplomacyViewPayload.TargetView(3, "赤岩王国（3 号）")),
+                List.of(new DiplomacyViewPayload.TargetView(3, "赤岩王国（3 号）",
+                        DiplomacyViewPayload.StanceView.MY_SUZERAIN, 12, 2, 0, "")),
                 List.of("与「乙国」停战到第 30 天"),
                 1,
                 new DiplomacyViewPayload.VassalView(3, "赤岩王国", 12, 2, 7, 24),
@@ -50,7 +51,16 @@ public class DiplomacyPayloadGameTest {
 
         DiplomacyViewPayload decoded = roundTripView(original);
         check(original.equals(decoded), "状态包往返之后每个字段都要一模一样，实际：" + decoded);
-
+        // 目标行的字段名得真在包里（行数一样但字段丢了的话，上面那条 equals 也会红）
+        DiplomacyViewPayload.TargetView onlyTarget = decoded.targets().get(0);
+        check(onlyTarget.stance() == DiplomacyViewPayload.StanceView.MY_SUZERAIN,
+                "立场要往返，实际：" + onlyTarget.stance());
+        check(onlyTarget.troops() == 12 && onlyTarget.cities() == 2,
+                "兵力/城数要往返，实际：" + onlyTarget.troops() + "/" + onlyTarget.cities());
+        check(DiplomacyViewPayload.StanceView.of(-1) == DiplomacyViewPayload.StanceView.NEUTRAL
+                        && DiplomacyViewPayload.StanceView.of(99)
+                        == DiplomacyViewPayload.StanceView.NEUTRAL,
+                "越界的立场序号要落回中立（旧包/未来值不能把整包读炸）");
         // 写侧按上限截断，读侧才不会因为长度越界抛
         List<DiplomacyViewPayload.MailView> manyMails = new ArrayList<>();
         for (int i = 0; i < DiplomacyViewPayload.MAIL_LIMIT + 8; i++) {
@@ -59,7 +69,8 @@ public class DiplomacyPayloadGameTest {
         }
         List<DiplomacyViewPayload.TargetView> manyTargets = new ArrayList<>();
         for (int i = 0; i < DiplomacyViewPayload.TARGET_LIMIT + 4; i++) {
-            manyTargets.add(new DiplomacyViewPayload.TargetView(i + 1, "国"));
+            manyTargets.add(new DiplomacyViewPayload.TargetView(i + 1, "国",
+                    DiplomacyViewPayload.StanceView.of(i % 6), i, i, i % 3 == 0 ? i : 0, "宗主"));
         }
         DiplomacyViewPayload capped = new DiplomacyViewPayload(7, 1L, false, "", manyMails, manyMails,
                 List.of(), manyTargets, List.of(), 0);
