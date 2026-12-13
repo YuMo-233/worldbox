@@ -244,7 +244,10 @@ MAIL=""
 for attempt in 1 2 3; do
     rep=$(srv_rep "/execute as $PLAYER_NAME run worldbox diplo send ALLIANCE $AI1_POLITY")
     note "  发信第 $attempt 次 => $(printf '%s' "$rep" | tr -d '\n' | cut -c1-200)"
-    MAIL=$(printf '%s' "$rep" | sed -n 's/.*信 #\([0-9][0-9]*\).*/\1/p' | head -1)
+    # 信号不在这道 HTTP 回执里，它在服务端日志里（[worldbox] diplo 回执（成功）：… 递了结盟信 #N）。
+    # 只能读日志：信已经发出去后再发，回执只回「已经有一封结盟信在路上，等对方答复」，信号永远抠不出来。
+    MAIL=$(wait_in '递了结盟信' 30 && last_line '递了结盟信' \
+        | sed -n 's/.*结盟信 #\([0-9][0-9]*\).*/\1/p')
     [ -n "$MAIL" ] && break
     srv '/worldbox sim speed 0' >/dev/null
     sleep 5
