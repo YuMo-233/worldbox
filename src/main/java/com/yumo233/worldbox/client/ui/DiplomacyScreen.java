@@ -1518,7 +1518,7 @@ public class DiplomacyScreen extends ApricityScreen {
      * <p><b>「停住」不拿滚动目标算</b>：{@code getTargetScrollTop()} 是下发那一刻按当时内容高度夹过
      * 的值，内容一涨一缩它就偏离真上限（云端实测停在 288.0、目标报 296.4）。真上限取
      * {@code scrollHeight - 视口高}，与 {@code ScrollModel} 自己用的一致；停住 = 到底了，或者连着
-     * 两帧 {@code scrollTop} 不再变。</p>
+     * 两帧 {@code scrollTop} 不再变（且已经离开起点，否则推完的当帧也能叫「没再动」）。</p>
      *
      * <p><b>为什么必须跨 tick</b>：{@code ScrollModel} 是按目标值每帧 0.2 系数逼近的（缓动），
      * 推完当场读 {@code scrollTop} 还是 0，必须等几帧才看得出真滚了。</p>
@@ -1567,9 +1567,12 @@ public class DiplomacyScreen extends ApricityScreen {
         ScrollLayout.Metrics live = ScrollLayout.metrics(box);
         scrollLiveLimit = Math.max(0, box.scrollHeight - live.port().height());
         boolean atBottom = now >= scrollLiveLimit - 0.5;
+        boolean movedFromStart = Math.abs(now - scrollBefore) > 0.5;
         boolean stopped = Math.abs(now - scrollLastTop) <= 0.05;
         scrollLastTop = now;
-        boolean settled = atBottom || stopped;
+        // 「没再动」不能单独算停住：推完的当帧 scrollTop 还是 0，与起点一样也能叫「没再动」，
+        // 那样第一帧就收工（云端实测等到第 1 tick、滚了 0.0）。得先真的动过了再说停。
+        boolean settled = atBottom || (movedFromStart && stopped);
         if (!settled && scrollProbeTicks < 60) {
             return;
         }
