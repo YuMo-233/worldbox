@@ -19,14 +19,27 @@
 #       断言：行数为 0 的栏必须带「空栏=暂无」（主人打回的「空栏整片空白」），
 #       并且占位行 y > 0、y + 行高 <= 屏高（在屏幕内），盒里还得真的画出了字（见第三段）。
 #
-#         [diplo-hint] 名= 渲染宽= 允许宽= 提示右缘= 面板右缘= 越界=yes|no 行右缘= 行越界=yes|no 行数= 该折行数= 最宽行= 截断=yes|no 文本=
-#         [diplo-alliance] 行= 渲染宽= 允许宽= 行数= 该折行数= 最宽行= 截断=yes|no 文本=
+#         [diplo-hint] 名= 渲染宽= 允许宽= 折宽= 提示右缘= 面板右缘= 越界=yes|no 行右缘= 行越界=yes|no 行顶= 行底= 面板底= 行数= 该折行数= 最宽行= 截断=yes|no 空白= AUI折宽= 文本=
+#         [diplo-alliance] 行= 渲染宽= 允许宽= 折宽= 行顶= 行底= 面板底= 行数= 该折行数= 最宽行= 截断=yes|no 空白= AUI折宽= 文本=
 #       断言：提示行 越界=no（右缘 <= 面板右缘）、行越界=no（折行后每一行的右端都不越过面板右缘）、
 #             截断=no；联盟行 截断=no。
 #       截断的定义：一行装不下（渲染宽 > 允许宽）而 AUI 只渲染了 1 行（行数<=1）——
 #       行数是问 AUI 自己（Text.wrap）拿的真实渲染行数，不是自己按宽度估的，
 #       所以 white-space:nowrap 的省略号截断能被抓出来（改前红、改后绿）。
 #
+#       折宽 = 这一行实际用来折行的宽度，只由布局决定（父容器内容右缘 − 本行内容左缘），
+#       跟本行自己渲染成多宽无关。行顶/行底/面板底 = 这一行的上下缘与面板下缘，只做诊断用
+#       （面板是滚动容器，健康状态下联盟行自己就可能落在折线以下，不据此判红）。
+#
+#   一·五·三、折行结果本身（文本层面）——把每条读数重建回来（多行记录的续行仍带前缀，
+#        负载不以 `[` 开头），再逐行判：
+#        甲、非末行 >= 2 字（末行豁免：自然收尾允许只剩一个字）；
+#        乙、不许有整行只有分隔符（`、` / `·` / `，` …）；
+#        丙、`乙国` 两个字必须落在同一行（国家名不许被劈开）；
+#        丁、联盟行最多 4 行（这段文本 357px 宽、折宽 179px，正常折行 <= 3 行）；
+#        戊、【钉根因】同一行的 `折宽` 跨 tick 必须恒等，`允许宽` 跨 tick 收缩次数 <= 2
+#            （基线 172.2 → 163.2 → … → 125.1 这个逐 tick 收缩序列本身就是根因证据）。
+#        只看最终行数的话，下次换个内容又可能绕回去，所以戊必须单独钉。
 #   二、像素读数（外交面板矩形区域）——同机位「面板关 / 面板开」两帧差分：
 #         changed_ratio >= 0.35、mean_abs >= 8.0
 #       证明面板真的画进那块矩形了、不是一片空白。框由场景脚本当场量（DOM.getBoxModel
@@ -246,6 +259,255 @@ else
 $ALLIANCE_LOG
 EOF
   [ "$alliance_seen" -gt 0 ] || bad "日志里 [diplo-alliance] 一条都没解析出来（格式变了？）"
+fi
+
+# ---------------------------------------------------------------- 一·五·三、折行结果本身
+#
+# 前两段只看几何（右缘 / 截断），看不到「折成什么样」「乙国」被劈成「乙」+「国」、「、」独占一行、
+# 一 tick 比一 tick 折得更碎 —— 这三件都在**文本**里。而文本里的 \n 会被 LOGGER 拆成多条物理行，
+# 续行仍带 `[Render thread/INFO] [co.yu.wo.cl.ui.DiplomacyScreen/]: ` 前缀、负载不以 `[` 开头，
+# 所以先把每条读数重建回来（续行按原样拼回去），再逐条判。
+note
+note "== 折行结果：每行 >= 2 字 / 无孤立分隔符 / 乙国不劈开 / 行数上限 / 折宽跨 tick 恒等 =="
+
+WRAP_TSV="${OUT_DIR}/item246-wrap-lines.tsv"
+WRAP_ASSERT="${OUT_DIR}/item246-wrap-assert.tsv"
+rm -f "$WRAP_TSV" "$WRAP_ASSERT"
+
+if [ ! -f "$CLIENT_LOG" ]; then
+  bad "折行结果：缺客户端日志 $CLIENT_LOG"
+else
+  awk -v out="$WRAP_TSV" '
+    function fld(key,   i, s, j) {
+      i = index(cur, " " key "=")
+      if (i == 0) return ""
+      s = substr(cur, i + length(" " key "="))
+      j = index(s, " ")
+      if (j > 0) s = substr(s, 1, j - 1)
+      return s
+    }
+    function push(   kind, id, t, text, sep) {
+      if (cur == "") return
+      sep = sprintf("%c", 31)
+      kind = ""
+      if (cur ~ /^\[diplo-alliance\]/) kind = "alliance"
+      else if (cur ~ /^\[diplo-hint\]/) kind = "hint"
+      if (kind != "") {
+        id = fld("行")
+        if (id == "") id = fld("名")
+        t = index(cur, " 文本=")
+        text = t > 0 ? substr(cur, t + length(" 文本=")) : ""
+        gsub("\n", sprintf("%c", 30), text)
+        print kind sep id sep fld("允许宽") sep fld("折宽") sep fld("行数") sep \
+              fld("行底") sep fld("面板底") sep text >> out
+      }
+      cur = ""
+    }
+    {
+      if ($0 ~ /DiplomacyScreen\/\]:/) {
+        payload = $0
+        sub(/^.*DiplomacyScreen\/\]:/, "", payload)
+        sub(/^ /, "", payload)
+        if (payload ~ /^\[/) { push(); cur = payload }
+        else if (cur != "") cur = cur "\n" payload
+      } else {
+        push()
+      }
+    }
+    END { push() }
+  ' "$CLIENT_LOG"
+
+  if [ ! -s "$WRAP_TSV" ]; then
+    bad "折行结果：一条 [diplo-hint] / [diplo-alliance] 读数都没重建出来（日志缺失或格式变了）"
+  else
+    python3 - "$WRAP_TSV" "$WRAP_ASSERT" >>"$OUT" 2>&1 <<'PY'
+import sys
+from collections import OrderedDict
+
+tsv_path, out_path = sys.argv[1], sys.argv[2]
+SEP, RS = chr(31), chr(30)
+records = []
+with open(tsv_path, encoding="utf-8", errors="replace") as handle:
+    # 不能叫 splitlines()：它会把 chr(30)/chr(31) 也当换行，把一条读数撕碎
+    for raw in handle.read().split("\n"):
+        raw = raw.rstrip("\r")
+        if not raw.strip():
+            continue
+        parts = raw.split(SEP)
+        if len(parts) < 8:
+            continue
+        record = {
+            "kind": parts[0].strip(),
+            "id": parts[1].strip(),
+            "box": parts[2].strip(),
+            "fold": parts[3].strip(),
+            "rendered": parts[4].strip(),
+            "bottom": parts[5].strip(),
+            "pbottom": parts[6].strip(),
+        }
+        record["text"] = parts[7].replace(RS, "\n")
+        record["lines"] = record["text"].split("\n")
+        records.append(record)
+
+results = []
+
+
+def emit(tag, status, detail):
+    results.append("\t".join([tag, status, detail]))
+
+
+alliance = [r for r in records if r["kind"] == "alliance"]
+hints = [r for r in records if r["kind"] == "hint"]
+emit("重建读数", "note", "%d 条（联盟 %d / 提示 %d）" % (len(records), len(alliance), len(hints)))
+
+if not records:
+    emit("重建读数", "fail", "一条读数都没重建出来，后面的折行断言无从谈起")
+else:
+    # 甲：非末行 >= 2 字（末行豁免，自然收尾允许只剩一个字）
+    bad_count, first = 0, ""
+    for record in records:
+        for index, line in enumerate(record["lines"][:-1]):
+            stripped = line.strip()
+            if len(stripped) < 2:
+                bad_count += 1
+                if not first:
+                    first = "%s 第 %d 行只 %d 字「%s」" % (record["id"], index + 1, len(stripped), stripped)
+    if bad_count:
+        emit("甲 非末行>=2字", "fail", "%d 处单字行，例如 %s" % (bad_count, first))
+    else:
+        emit("甲 非末行>=2字", "ok", "所有非末行都 >= 2 字")
+
+    # 乙：不许整行只有分隔符
+    separators = set("、，,;；·．。:：/|")
+    bad_count, first = 0, ""
+    for record in records:
+        for line in record["lines"]:
+            stripped = line.strip()
+            if stripped and all(ch in separators for ch in stripped):
+                bad_count += 1
+                if not first:
+                    first = "%s 有一整行只有「%s」" % (record["id"], stripped)
+    if bad_count:
+        emit("乙 无孤立分隔符", "fail", "%d 行只有分隔符，例如 %s" % (bad_count, first))
+    else:
+        emit("乙 无孤立分隔符", "ok", "没有整行只有分隔符的行")
+
+    # 丙：乙国 两个字必须同在一行
+    checked, bad_count, first = 0, 0, ""
+    for record in records:
+        # 把折行处去掉再找：如果拼起来才有「乙国」、单行里找不到，就是被劈开了
+        if "乙国" not in record["text"].replace("\n", ""):
+            continue
+        checked += 1
+        if not any("乙国" in line for line in record["lines"]):
+            bad_count += 1
+            if not first:
+                first = "%s 把「乙国」劈成两行（折开看：%s）" % (
+                    record["id"], " / ".join(line.strip() for line in record["lines"])[:80])
+    if checked == 0:
+        # 判空比判错更危险：场景里政体名是写死的汉字，一条都摸不到就说明判据空了（场景换了 /
+        # 名字被翻译了），这时候说「通过」是假的，宁可判红。
+        emit("丙 乙国同在一行", "fail",
+             "没有一条读数含「乙国」，本条无从判定（联盟行原文见下面的「附 入参原文」）")
+    elif bad_count:
+        emit("丙 乙国同在一行", "fail", "%d/%d 条含「乙国」的读数里两个字不在同一行，例如 %s" % (bad_count, checked, first))
+    else:
+        emit("丙 乙国同在一行", "ok", "%d 条含「乙国」的读数里两个字都同在一行" % checked)
+
+    # 附：每条联盟读数画的第一帧原文 —— 甲/丙 这两条是语义断言，光说「通过」不算数。
+    # 贴出原文才能一眼看出「乙国」这两个汉字真在文本里（en_us 下政体名仍是汉字，不走翻译键），
+    # 也能看出判据摸到的是哪一条。
+    shown = OrderedDict()
+    for record in alliance:
+        shown.setdefault(record["id"], record)
+    for name, head in shown.items():
+        emit("附 入参原文 %s" % name, "note", head["text"].replace("\n", " ⏎ "))
+
+    # 丁：联盟行最多 4 行
+    limit = 4
+    over = []
+    for record in alliance:
+        folded = len(record["lines"])
+        drawn = record["rendered"]
+        if folded > limit or (drawn and float(drawn) > limit):
+            over.append("%s 折成 %d 行 / AUI 画 %s 行" % (record["id"], folded, drawn or "?"))
+    if over:
+        emit("丁 联盟行<=%d行" % limit, "fail", "%d 条超限，例如 %s" % (len(over), over[0]))
+    else:
+        emit("丁 联盟行<=%d行" % limit, "ok", "%d 条联盟读数都没超过 %d 行" % (len(alliance), limit))
+
+    # 戊：钉根因 —— 折宽跨 tick 必须恒等，允许宽不许逐 tick 收缩
+    by_id = OrderedDict()
+    for record in records:
+        by_id.setdefault(record["id"], []).append(record)
+    fold_seen, fold_missing, fold_varying = 0, 0, []
+    worst_drops, worst_id, worst_pairs = 0, "", ""
+    for name, group in by_id.items():
+        folds = [r["fold"] for r in group if r["fold"]]
+        if not folds:
+            fold_missing += 1
+        else:
+            fold_seen += 1
+            runs = []
+            for value in folds:
+                if not runs or runs[-1] != value:
+                    runs.append(value)
+            if len(set(folds)) > 1:
+                fold_varying.append("%s: %s" % (name, " -> ".join(runs[:8])))
+        boxes = [float(r["box"]) for r in group if r["box"]]
+        drops = 0
+        pairs = []
+        for before, after in zip(boxes, boxes[1:]):
+            if after < before - 0.05:
+                drops += 1
+                pairs.append("%.1f→%.1f" % (before, after))
+        if drops > worst_drops:
+            worst_drops, worst_id, worst_pairs = drops, name, "、".join(pairs[:6])
+    if fold_seen == 0:
+        emit("戊-1 折宽恒等", "note", "%d 行的读数都没有「折宽」字段（旧产物），本条跳过、不计红" % fold_missing)
+    elif fold_varying:
+        emit("戊-1 折宽恒等", "fail", "%d 行的折宽跨 tick 在变，例如 %s" % (len(fold_varying), fold_varying[0]))
+    else:
+        emit("戊-1 折宽恒等", "ok", "%d 行的折宽在所有 tick 上都一样" % fold_seen)
+    # 阈值取 > 1：修好之后首 tick 最多落一次（pre-wrap 宽 → 折后宽，浏览器与 Java 折法一致时
+    # 一次都不落），连落两次就说明环还在。写死「恰好 1 次」会假红，所以只堵「> 1」。
+    if worst_drops > 1:
+        emit("戊-2 允许宽不逐 tick 收缩", "fail",
+             "%s 的「允许宽」跨 tick 收缩了 %d 次（%s），这就是正反馈环" % (worst_id, worst_drops, worst_pairs))
+    else:
+        emit("戊-2 允许宽不逐 tick 收缩", "ok",
+             "最多收缩 %d 次（%s）%s" % (worst_drops, worst_id or "无",
+                                        "：" + worst_pairs if worst_pairs else ""))
+
+    # 附：行底 / 面板底（只诊断，不判红）
+    geo = [r for r in records if r["kind"] == "alliance" and r["bottom"] and r["pbottom"]]
+    if geo:
+        beyond = [r for r in geo if float(r["bottom"]) > float(r["pbottom"])]
+        emit("附 行底/面板底（只诊断）", "note",
+             "%d/%d 条联盟读数的行底越过面板底（面板是滚动容器，健康状态也可能如此）" % (len(beyond), len(geo)))
+    else:
+        emit("附 行底/面板底（只诊断）", "note", "旧产物没有行底/面板底字段，跳过")
+
+failures = sum(1 for row in results if row.split("\t")[1] == "fail")
+with open(out_path, "w", encoding="utf-8") as handle:
+    handle.write("\n".join(results) + "\n")
+sys.exit(1 if failures else 0)
+PY
+    rc=$?
+    if [ "$rc" -ne 0 ] && [ ! -s "$WRAP_ASSERT" ]; then
+      bad "折行结果判据没跑起来（python3 退出码 $rc，见上面的报错）"
+    fi
+    if [ -s "$WRAP_ASSERT" ]; then
+      while IFS="$(printf '\t')" read -r wtag wstatus wdetail; do
+        [ -n "$wtag" ] || continue
+        case "$wstatus" in
+          ok)   note "  ok $wtag：$wdetail" ;;
+          fail) bad "折行结果 $wtag：$wdetail" ;;
+          *)    note "  -- $wtag：$wdetail" ;;
+        esac
+      done <"$WRAP_ASSERT"
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------- 一·六、空栏占位
