@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
+import com.yumo233.worldbox.net.SimSyncService;
+
 /**
  * {@code /worldbox ui territory beam on|off} 的服务端状态（G109）。
  *

@@ -14,7 +14,7 @@ import com.yumo233.worldbox.net.SimSnapshotPayload;
 import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;

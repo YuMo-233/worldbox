@@ -4,25 +4,17 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.Config;
-import com.yumo233.worldbox.advisor.AiActionService;
-import com.yumo233.worldbox.advisor.PendingOrders;
-import com.yumo233.worldbox.far.SandboxHeightmapFactory;
-import com.yumo233.worldbox.game.GameService;
-import com.yumo233.worldbox.game.GameRules;
-import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
-import com.yumo233.worldbox.sandbox.SandboxHeightmap;
-import com.yumo233.worldbox.sandbox.SandboxParams;
-import com.yumo233.worldbox.sandbox.SimSavedData;
 
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -49,6 +41,74 @@ public final class SimHost {
     /** 每台服务器一份模拟核心。用 IdentityHashMap：服务器对象是唯一身份，不重写 equals。 */
     private static final Map<MinecraftServer, SandboxSim> SIMS = new IdentityHashMap<>();
 
+    /**
+     * 建高度图的端口实现（ADR 0027 第 2 节 far 行）。
+     *
+     * <p>端口只认 {@code (size, seaLevel)}，世界由实现方自己持有，所以注入的是「按世界造一份
+     * 实现」的工厂：具体怎么建图全部落在 far 侧，本类不再 import {@code far}。</p>
+     */
+    private static Function<ServerLevel, SimTerrainSource> terrainSourceFactory;
+
+    /** 注入建高度图的端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setTerrainSourceFactory(Function<ServerLevel, SimTerrainSource> factory) {
+        terrainSourceFactory = factory;
+    }
+
+    /**
+     * 对局规则的只读投影（ADR 0027 第 2 节 game 行）：规则是热项，界面改完立刻生效，
+     * 所以注入的是「按服务器现读」的工厂，具体怎么读由 game 侧定，本类不再 import {@code game}。
+     */
+    private static Function<MinecraftServer, SimRuleSet> ruleSetFactory;
+
+    /** 注入对局规则端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setRuleSetFactory(Function<MinecraftServer, SimRuleSet> factory) {
+        ruleSetFactory = factory;
+    }
+
+    /**
+     * 沙盘维度键（ADR 0027 第 2 节 sandbox 行）。维度归 {@code SimHost} 持有、不进
+     * {@link SimEnvironment} 端口：{@code ResourceKey<Level>} 是 {@code net.minecraft} 类型，
+     * 而本类就是 sim 里唯一碰 {@code net.minecraft} 的那个类。值由 {@code WorldBoxMod} 给。
+     */
+    private static ResourceKey<Level> sandboxDimension;
+
+    /** 沙盘环境端口（棋盘参数 / 种子）：按世界造一份，怎么读由 sandbox 侧定。 */
+    private static Function<ServerLevel, SimEnvironment> environmentFactory;
+
+    /** 模拟存档端口：sim 只认一份字节，编解码由 sandbox 侧做。 */
+    private static Function<MinecraftServer, SimStore> storeFactory;
+
+    /** 日结算事件端口：sim 回调它执行到点的带条件待办，具体由 advisor 侧做。 */
+    private static Function<MinecraftServer, SimEventSink> eventSinkFactory;
+
+    /** 注入沙盘维度键；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setSandboxDimension(ResourceKey<Level> key) {
+        sandboxDimension = key;
+    }
+
+    /** 注入沙盘环境端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setEnvironmentFactory(Function<ServerLevel, SimEnvironment> factory) {
+        environmentFactory = factory;
+    }
+
+    /** 注入模拟存档端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setStoreFactory(Function<MinecraftServer, SimStore> factory) {
+        storeFactory = factory;
+    }
+
+    /** 注入日结算事件端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setEventSinkFactory(Function<MinecraftServer, SimEventSink> factory) {
+        eventSinkFactory = factory;
+    }
+
+    /** 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：{@code Config} 是静态注册表，一份实例就够，真取值时才现读。 */
+    private static SimSettings settings;
+
+    /** 注入根目录配置端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setSettings(SimSettings impl) {
+        settings = impl;
+    }
+
     private SimHost() {
     }
 
@@ -68,7 +128,7 @@ public final class SimHost {
         if (sim != null) {
             return sim;
         }
-        ServerLevel level = server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server.getLevel(sandboxDimension);
         if (level == null) {
             return null;
         }
@@ -102,14 +162,14 @@ public final class SimHost {
             return;
         }
         if (DISK_STATE_DROPPED.add(server)) {
-            SimSavedData.get(server).clear();
+            storeFactory.apply(server).clear();
             LOGGER.info("[worldbox] 测试服务器：丢掉盘上的旧模拟存档，这一轮从自动开局起跑");
         }
     }
 
     /**
      * 有存档就先恢复，没有才走自动开局。读档失败（版本不认识 / 数据坏了）当没存档，
-     * 该记的日志在 {@code SimSavedData} 里记过了。
+     * 该记的日志在存档层里记过了。
      *
      * <p>「空局」存档（一个王国一座城都没有）不恢复，改走自动开局：{@code setup start}
      * 之后直接退出世界的话存档就是空的，选点进度只活在内存里，重进时接着摆一个空棋盘
@@ -117,9 +177,10 @@ public final class SimHost {
      */
     private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level) {
         try {
-            SimSavedData saved = SimSavedData.get(server);
-            if (saved.hasState()) {
-                com.yumo233.worldbox.net.SimStateRecord state = saved.state();
+            SimStore store = storeFactory.apply(server);
+            if (store.hasState()) {
+                com.yumo233.worldbox.net.SimStateRecord state =
+                        com.yumo233.worldbox.net.SimStateRecord.decode(store.load());
                 if (state.cities.isEmpty() && state.polities.isEmpty()) {
                     LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
                 } else {
@@ -148,21 +209,21 @@ public final class SimHost {
      * <p>已经存在模拟核心时也照样换掉（旧的那个连王国一起扔）。
      */
     public static SandboxSim startEmpty(MinecraftServer server) {
-        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
         if (level == null) {
             return null;
         }
         // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
-        PendingOrders.clear();
+        eventSinkFactory.apply(server).reset();
         SandboxSim existing = SIMS.get(server);
-        int size = SandboxParams.get().size();
+        int size = environmentFactory.apply(level).size();
         // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
         // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
         if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
             existing.resetToEmpty();
-            existing.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
-            existing.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
-            existing.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+            existing.setSettleMinDistance(settings.settleMinDistance());
+            existing.setTechFoodThreshold(settings.techFoodThreshold());
+            existing.setMarchSpeed(settings.marchSpeed());
             return existing;
         }
         SandboxSim sim = shell(level);
@@ -173,13 +234,13 @@ public final class SimHost {
 
     /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
     private static SandboxSim shell(ServerLevel level) {
-        SandboxParams params = SandboxParams.get();
-        int size = params.size();
-        int seaLevel = params.seaLevel();
+        SimEnvironment env = environmentFactory.apply(level);
+        int size = env.size();
+        int seaLevel = env.seaLevel();
         SandboxSim sim = new SandboxSim(deriveSeed(level), size, buildTerrain(level, size, seaLevel));
-        sim.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
-        sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
-        sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+        sim.setSettleMinDistance(settings.settleMinDistance());
+        sim.setTechFoodThreshold(settings.techFoodThreshold());
+        sim.setMarchSpeed(settings.marchSpeed());
         sim.setSpeed(0);
         // 结盟读数（a / b / via / day）走 LOGGER：判据从服务端日志抓这一行分辨联盟是怎么成的。
         sim.setAllianceLog(line -> LOGGER.info("{}", line));
@@ -197,46 +258,33 @@ public final class SimHost {
         boolean gameTest = level != null
                 && level.getServer() instanceof net.minecraft.gametest.framework.GameTestServer;
         sim.creatures().configure(
-                Config.SIM_CREATURE_ROSTER_CAP.getAsInt(),
-                Config.SIM_CREATURE_AI_PERIOD_TICKS.getAsInt(),
-                gameTest ? 0 : Config.SIM_CREATURE_RESPAWN_PER_DAY.getAsInt(),
-                !gameTest && Config.SIM_BANDIT_RAID_ENABLED.get(),
-                Config.SIM_BANDIT_RAID_MIN_DAY.getAsInt(),
-                Config.SIM_BANDIT_RAID_INTERVAL_DAYS.getAsInt());
+                settings.creatureRosterCap(),
+                settings.creatureAiPeriodTicks(),
+                gameTest ? 0 : settings.creatureRespawnPerDay(),
+                !gameTest && settings.banditRaidEnabled(),
+                settings.banditRaidMinDay(),
+                settings.banditRaidIntervalDays());
         if (gameTest) {
             LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
         }
         return sim;
     }
 
-    /** 对局规则里的备战期天数；规则读不出来时退回模拟层默认值。 */
+    /** 对局规则里的备战期天数；没有服务器时退回模拟层默认值（开局前的默认值由端口实现负责）。 */
     private static int prepDays(ServerLevel level) {
         MinecraftServer server = level == null ? null : level.getServer();
         if (server == null) {
             return SimRules.WAR_PREP_DAYS_DEFAULT;
         }
-        try {
-            GameRules rules = GameService.state(server).rules();
-            return rules == null ? SimRules.WAR_PREP_DAYS_DEFAULT : rules.warPrepDays();
-        } catch (RuntimeException e) {
-            return SimRules.WAR_PREP_DAYS_DEFAULT;
-        }
+        return ruleSetFactory.apply(server).warPrepDays();
     }
 
     /**
      * 把 {@code warPrepDays} 的热改动同步进模拟核心。规则是热项（{@code mapLocked=false}），
-     * 但 {@code GameService.applyHotRule} 是别人的地盘（本批不改），所以在每次推进前读一次。
+     * 界面改完就生效，没有「应用」这一步，所以在每次推进前经端口现读一次。
      */
     private static void syncDiplomacyRules(MinecraftServer server, SandboxSim sim) {
-        int wanted = SimRules.WAR_PREP_DAYS_DEFAULT;
-        try {
-            GameRules rules = GameService.state(server).rules();
-            if (rules != null) {
-                wanted = rules.warPrepDays();
-            }
-        } catch (RuntimeException ignored) {
-            // 规则还没初始化（开局之前），用默认值
-        }
+        int wanted = ruleSetFactory.apply(server).warPrepDays();
         if (sim.diplomacy().warPrepDays() != wanted) {
             sim.diplomacy().setWarPrepDays(wanted);
         }
@@ -270,19 +318,20 @@ public final class SimHost {
         if (sim == null) {
             return -1;
         }
-        SimSavedData.get(server).setState(sim.currentState());
+        storeFactory.apply(server).save(sim.currentState().encode());
         return sim.cities().size();
     }
 
     /** 当前的存档快照（内存里的那份，不落盘）；没有存档返回 null。 */
     public static com.yumo233.worldbox.net.SimStateRecord savedState(MinecraftServer server) {
-        return server == null ? null : SimSavedData.get(server).state();
+        byte[] data = server == null ? null : storeFactory.apply(server).load();
+        return data == null ? null : com.yumo233.worldbox.net.SimStateRecord.decode(data);
     }
 
     /** 丢掉存档（{@code setup reset} 用）。 */
     public static void clearSaved(MinecraftServer server) {
         if (server != null) {
-            SimSavedData.get(server).clear();
+            storeFactory.apply(server).clear();
         }
     }
 
@@ -359,7 +408,7 @@ public final class SimHost {
      * <p>只通知下单的那个玩家；人不在线就只写服务端日志，命令本身也已经出队。</p>
      */
     private static void tickConditions(MinecraftServer server, SandboxSim sim) {
-        for (PendingOrders.Notice notice : PendingOrders.tickDay(sim, AiActionService::executePending)) {
+        for (SimNotice notice : eventSinkFactory.apply(server).onDayTick()) {
             LOGGER.info("[worldbox] pending order: {}", notice.message());
             ServerPlayer player = server == null || server.getPlayerList() == null
                     ? null
@@ -441,14 +490,14 @@ public final class SimHost {
 
     private static void writeState(MinecraftServer server, SandboxSim sim) {
         try {
-            SimSavedData.get(server).setState(sim.currentState());
+            storeFactory.apply(server).save(sim.currentState().encode());
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
         }
     }
 
     /**
-     * 世界要保存了：先把模拟状态塞进 {@link SimSavedData}，这样紧随其后的世界存档
+     * 世界要保存了：先把模拟状态经存档端口写下去，这样紧随其后的世界存档
      * 会把这一份一起写下去（退出世界前不会丢最后一局）。
      */
     @SubscribeEvent
@@ -465,7 +514,7 @@ public final class SimHost {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         SandboxSim removed = SIMS.remove(event.getServer());
-        PendingOrders.clear();
+        eventSinkFactory.apply(event.getServer()).reset();
         lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
@@ -476,7 +525,7 @@ public final class SimHost {
     /** 测试 / 调试用：忘掉这台服务器的模拟（下一次 {@link #get} 会重新生成开局）。 */
     public static void reset(MinecraftServer server) {
         SIMS.remove(server);
-        PendingOrders.clear();
+        eventSinkFactory.apply(server).reset();
     }
 
     // ---------------------------------------------------------------- 初始化
@@ -486,12 +535,11 @@ public final class SimHost {
      */
     private static SandboxSim create(MinecraftServer server, ServerLevel level) {
         long seed = deriveSeed(level);
-        SandboxParams params = SandboxParams.get();
-        int size = params.size();
+        int size = environmentFactory.apply(level).size();
 
-        int settleDistance = Config.SIM_SETTLE_MIN_DISTANCE.getAsInt();
-        int aiPolities = Config.SIM_AI_POLITIES.getAsInt();
-        int startPopulation = Config.SIM_START_POPULATION.getAsInt();
+        int settleDistance = settings.settleMinDistance();
+        int aiPolities = settings.aiPolities();
+        int startPopulation = settings.startPopulation();
 
         SandboxSim sim = shell(level);
         sim.setSettleMinDistance(settleDistance);
@@ -580,15 +628,15 @@ public final class SimHost {
      * {@code /worldbox setup three} 省略 seed 参数时用的也是这个值。
      */
     public static long deriveSeed(ServerLevel level) {
-        // 地形种子只在生成器里有一份（见 SandboxChunkGenerator#effectiveSeed）：
+        // 地形种子经端口取（sandbox 实现里就是 SandboxChunkGenerator#effectiveSeed）：
         // 开过对局就是本局种子，没开过就是服务器世界种子。
-        // 这样「重建一局」连 AI 国名/国色那一套也跟着换，不会两局同名同色。
-        return SimRules.mix(SandboxChunkGenerator.effectiveSeed(level), 0x57424D32L, 0, 0);
+        // 再混一个常量派生出模拟种子，这样「重建一局」连 AI 国名/国色那套也跟着换。
+        return SimRules.mix(environmentFactory.apply(level).seed(), 0x57424D32L, 0, 0);
     }
 
     /** 取这台服务器沙盘世界派生的模拟种子；没有沙盘返回 0。 */
     public static long seedOf(MinecraftServer server) {
-        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
         return level == null ? 0L : deriveSeed(level);
     }
 
@@ -599,7 +647,7 @@ public final class SimHost {
     private static SimTerrain buildTerrain(ServerLevel level, int size, int seaLevel) {
         try {
             long start = System.nanoTime();
-            SandboxHeightmap map = SandboxHeightmapFactory.build(level, size, seaLevel);
+            SimHeightmap map = terrainSourceFactory.apply(level).buildHeightmap(size, seaLevel);
             long millis = (System.nanoTime() - start) / 1_000_000L;
             LOGGER.info("[worldbox] 模拟地形就绪：{}×{} 高度图，耗时 {} ms", size, size, millis);
             return new HeightmapTerrain(map);
@@ -665,9 +713,9 @@ public final class SimHost {
     /** 基于沙盘高度图的地形：水面不能建城、坡度 &lt; 3 才能建，陆地肥力恒 1.0。 */
     static final class HeightmapTerrain implements SimTerrain {
 
-        private final SandboxHeightmap map;
+        private final SimHeightmap map;
 
-        HeightmapTerrain(SandboxHeightmap map) {
+        HeightmapTerrain(SimHeightmap map) {
             this.map = map;
         }
 
