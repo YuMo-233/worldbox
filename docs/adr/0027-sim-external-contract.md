@@ -53,7 +53,7 @@ ADR 0001 定过「模拟核心纯 Java、不碰 `net.minecraft`」。核心确�
 | 根目录 | `Config`（`SIM_*`） | `SimSettings`（按类型取配置值） | 根目录 `Config` 适配，`WorldBoxMod` 注入 | 1 |
 | far | `SandboxHeightmapFactory`（建高度图） | `SimTerrainSource`（`buildHeightmap`） | far 实现 | 2 |
 | game | `GameRules`、`GameService.state(server).rules()` | `SimRuleSet`（读对局规则） | game 适配 | 3 |
-| sandbox | `SandboxDimension.KEY`、`SandboxParams`、`SandboxHeightmap`、`SimSavedData` | `SimEnvironment`（维度 / 参数 / 种子）、`SimStore`（存取盘） | sandbox 实现 | 4 |
+| sandbox | `SandboxDimension.KEY`、`SandboxParams`、`SandboxHeightmap`、`SimSavedData` | `SimEnvironment`（参数 / 种子；维度不进端口，由 `SimHost` 直接持有）、`SimStore`（存取盘） | sandbox 实现 | 4 |
 | advisor | `AiActionService`、`PendingOrders`（按天执行待办） | `SimEventSink`（`onDayTick` 等 sim 事件回调） | advisor 实现 | 5 |
 | worldgen | `SandboxChunkGenerator.effectiveSeed` | 收进 `SimEnvironment`（可选） | worldgen 实现 | 5（可选） |
 
@@ -88,6 +88,7 @@ GameTest 在 `src/main`，是最大越界者。按它 import 的 sim 类型成�
 - **为什么 `SimRules` 留在契约层**：它是无状态纯函数，外部要复用同一套规则。暴露它让规则只有一个来源，不是泄漏状态。
 - **为什么不动 worldgen**：`SandboxChunkGenerator` 只被 sim 单向 import，worldgen 不回引 sim，不构成反向边，不为不存在的环付代价。只作为阶段 1 顺手收进 `SimEnvironment` 的可选项。
 - **与 ADR 0001 的关系**：0001 定「模拟核心纯 Java」，本文定「适配层怎么对外」；0001 预告的投影/适配层就是 `SimHost` / `SimSyncService`，本文把它钉成三扇门 + 端口。
+- **为什么维度不进 `SimEnvironment`**：维度键 `ResourceKey<Level>` 是 `net.minecraft` 类型，收进端口会把 sim 碰 `net.minecraft` 的文件从 2 个变成 3 个，破坏「`SimHost` 是唯一触及 `net.minecraft` 的 sim 类」，且 sim 内除 `SimHost` 外无人读维度，故维度归 `SimHost`。
 
 ## 验证
 
