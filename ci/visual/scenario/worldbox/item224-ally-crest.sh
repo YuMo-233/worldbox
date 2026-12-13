@@ -363,15 +363,42 @@ if [ -z "$plate" ]; then
 else
     set -- $plate
     IDX=$1; PL=$2; PT=$3; PW=$4; PH=$5
-    slots=$(printf '%s' "$diag" | sed -nE "s/.*盟友格位 #$IDX=([^ ]*).*/\1/p")
-    SX=$(printf '%s' "$slots" | cut -d'|' -f1 | cut -d, -f1)
-    [ -n "${SX:-}" ] || SX=$((PL - 40))
-    X0=$((SX - 8)); [ "$X0" -lt 0 ] && X0=0
-    Y0=$((PT - 16)); [ "$Y0" -lt 0 ] && Y0=0
-    X1=$((PL + PW + 8)); [ "$X1" -gt "$W" ] && X1=$W
-    Y1=$((PT + PH + 16)); [ "$Y1" -gt "$H" ] && Y1=$H
+
+    # 诊断里的坐标是 **GUI 单位**，截图是设备像素。漏了这一步就会裁到别的地形上：
+    # 本轮实测 GUI×2，按原值裁 123,98,141,44 里纹章色像素 = 0（那片根本没有牌）。
+    GS=$(printf '%s' "$diag" | sed -nE 's/.*GUI×([0-9]+).*/\1/p')
+    GS=${GS:-1}
+
+    # 盟友格位是一行里连着写的：#0=… #1=… #5=174,115,11|185,115,11
+    # 不能写 `盟友格位 #$IDX=`（#5= 前面还跟着 #0~#4），抽不到就会静默走回退值。
+    slot_all=$(printf '%s' "$diag" | sed -nE 's/.*盟友格位 ([^，]*).*/\1/p')
+    slots=""
+    for tok in $slot_all; do
+        case "$tok" in
+            "#$IDX="*) slots="${tok#*=}"; break ;;
+        esac
+    done
+
+    # 裁图范围 = 牌面矩形 ∪ 所有盟友格，再留边，全部乘 GUI 缩放换成设备像素
+    X0=$(( (PL - 8) * GS ))
+    X1=$(( (PL + PW + 8) * GS ))
+    Y0=$(( (PT - 16) * GS ))
+    Y1=$(( (PT + PH + 16) * GS ))
+    if [ -n "$slots" ]; then
+        for pr in $(printf '%s' "$slots" | tr '|' ' '); do
+            sx=${pr%%[,]*}; rest=${pr#*,}; sy=${rest%%,*}; ss=${rest##*,}
+            [ $((sx * GS)) -lt "$X0" ] && X0=$(( (sx - 8) * GS ))
+            [ $((sy * GS)) -lt "$Y0" ] && Y0=$(( (sy - 16) * GS ))
+            [ $(((sx + ss) * GS)) -gt "$X1" ] && X1=$(( (sx + ss + 8) * GS ))
+            [ $(((sy + ss) * GS)) -gt "$Y1" ] && Y1=$(( (sy + ss + 16) * GS ))
+        done
+    fi
+    [ "$X0" -lt 0 ] && X0=0
+    [ "$Y0" -lt 0 ] && Y0=0
+    [ "$X1" -gt "$W" ] && X1=$W
+    [ "$Y1" -gt "$H" ] && Y1=$H
     CW=$((X1 - X0)); CH=$((Y1 - Y0))
-    reading "closeup.rect=$X0,$Y0,$CW,$CH plate=#$IDX slots=${slots:-无}"
+    reading "closeup.rect=$X0,$Y0,$CW,$CH plate=#$IDX slots=${slots:-无} gui=${GS}x"
     reading "closeup.allys=$(printf '%s' "$diag" | sed -nE 's/.*盟友格样 ([^，]*).*/\1/p')"
 
     # 注意不能写成 `if python3 … | sed`：那样判的是 sed 的退出码，裁图失败也会报「已裁」。
