@@ -98,7 +98,35 @@ def shot_stats(path):
     except Exception:
         return None
     return st["width"], st["height"], st["unique_colors"], st["nonblack_ratio"]
+def count_color(path, rgb, tol=18):
+    """数一张 PNG 里落在 rgb±tol（逐通道）内的像素个数。
 
+    用途：证明特写真的拍到了盟友格——诊断说纹章是 #00a693，数不到就是裁偏了。
+    只靠尺寸/颜色种类拦不住裁错位置：一块地形照样有几百种颜色、非黑比例 1.0。
+    解不开返回 -1（当红处理）。
+    """
+    here = os.path.dirname(os.path.abspath(__file__))
+    for cand in (os.path.join(here, "..", "ci", "visual"),
+                 os.path.join(here, "ci", "visual")):
+        if os.path.isfile(os.path.join(cand, "png_stats.py")):
+            if cand not in sys.path:
+                sys.path.insert(0, cand)
+            break
+    try:
+        import png_stats as _ps  # noqa: WPS433
+    except Exception:
+        return -1
+    try:
+        w, h, px = _ps._decode_png(path)
+    except Exception:
+        return -1
+    tr, tg, tb = rgb
+    n = 0
+    for i in range(w * h):
+        r, g, b = px[i][0], px[i][1], px[i][2]
+        if abs(r - tr) <= tol and abs(g - tg) <= tol and abs(b - tb) <= tol:
+            n += 1
+    return n
 
 CLOSEUP_RECT_RE = re.compile(r"closeup\.rect=(-?\d+),(-?\d+),(\d+),(\d+)")
 # 机位自检：camera.held=x,y,z（tp 完 12 秒后相机还在原处）/ camera.fell=x,y,z -> x,y,z（掉了）
@@ -343,6 +371,31 @@ def main():
         # 「没掉」当好消息——那只是没读数，不是没落体。
         if held >= 3 and not fell:
             print("  （机位钉住 = 旁观者真的生效了，上面的牌与特写才是那一个机位拍的）")
+
+
+    print("\n-- 判据 10：特写里真的有盟友纹章色（不是一块地形碎块） --")
+    # 这一条才是「图没骗人」的硬证据：诊断说盟友格的纹是 #00a693，那就去特写像素里数
+    # 这个颜色。裁偏了、裁成天空或地形，色数依旧能凑够（判据 8 拦不住），但纹章色
+    # 一个都数不到 —— 本轮就靠这一条发现了「按 GUI 坐标直接裁设备像素」的错位。
+    ally_cells = []
+    for ln in (lines or []):
+        m = ALLY_RE.search(ln)
+        if m:
+            ally_cells.append(m.group(2).lower())
+    if not ally_cells:
+        print("  【红】日志里没有 [nameplate] ally-cell 行，不知道要找哪个纹章色")
+        code = 1
+    elif not (shot and os.path.isfile(shot)):
+        print("  【红】没有 02-closeup.png，数不了纹章色")
+        code = 1
+    else:
+        want = ally_cells[-1]
+        rgb = (int(want[0:2], 16), int(want[2:4], 16), int(want[4:6], 16))
+        got = count_color(shot, rgb, tol=18)
+        print("  %s 特写里 #%s 的像素 = %d 个（容差 ±18）" % ("√" if got >= 50 else "【红】", want, got))
+        if got < 50:
+            print("  【红】特写里几乎没有盟友纹章色 —— 裁到的大概不是那块名牌")
+            code = 1
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
