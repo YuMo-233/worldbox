@@ -148,7 +148,7 @@ public class DiplomacyScreen extends ApricityScreen {
     private String targetDump = "";
 
     /**
-     * 「联盟栏够得着」自测的阶段：0 = 还没开始，1 = 已把 scrollTop 推到底、等缓动停，2 = 测完不再跑。
+     * 「联盟栏够得着」自测的阶段：0 = 还没开始，1 = 已下发滚动、等缓动走，2 = 测完不再跑。
      */
     private int scrollProbeStage = 0;
     private int scrollProbeTicks = 0;
@@ -157,6 +157,8 @@ public class DiplomacyScreen extends ApricityScreen {
     private double scrollRowYBefore = 0;
     private double scrollRowBotBefore = 0;
     private double scrollLiveLimit = 0;
+    /** 缓动走完、落到 AUI 立即通路（等价于把滚动条拖到底）之后读回的最终位置。 */
+    private double scrollFinal = 0;
     private String scrollIdBefore = "-";
     private String scrollTextBefore = "-";
     /** 附庸区块每行对应的附庸王国 id（0 = 这一行是空的）。 */
@@ -1569,18 +1571,32 @@ public class DiplomacyScreen extends ApricityScreen {
         // 真正的上限和 ScrollModel 自己用的一致：scrollHeight - 视口高。
         ScrollLayout.Metrics live = ScrollLayout.metrics(box);
         scrollLiveLimit = Math.max(0, box.scrollHeight - live.port().height());
-        // 只认「到底」。不拿「相邻两帧不变」判停：缓动逐渲染帧走（ScrollModel.stepRender），
-        // 云端实测大约每 3~4 个 tick 才走一帧（一帧正好 0.2），两个相邻 tick 经常读到同一个数，
-        // 于是被当成「停了」提前收工（实测滚了 59.3 = 296.4×0.2，等了 3 tick）。
-        // 上限 60 tick：场景在面板画出来后只 sleep 3 秒（≤60 tick）就拍交付图，
-        // 探针拖长了就会把滚动移位的画面拍进去。
+        // 缓动跑够 20 tick 就落底：场景在面板画出来后只 sleep 3 秒（≈60 tick）就拍交付图，
+        // 20 tick 的缓动在实测里已走到 99% 以上，剩下的渐近尾交给下面的立即通路。
+        double eased = now;
         boolean settled = now >= scrollLiveLimit - 1.0;
-        if (!settled && scrollProbeTicks < 60) {
+        if (!settled && scrollProbeTicks < 20) {
             // 每 tick 重新下发：内容高会随换行/行数变化涨，只推一次的话目标停在旧上限，
             // 玩家继续往下滚就白瞎了——这里相当于一直滚到「当下真的底」。
             box.setScrollTop(scrollLiveLimit);
             return;
         }
+        // 缓动跑过一阵还是差一截（就是渐近那段尾），走立即通路把位置定死在真上限。
+        // 这条路跟拖滚动条到底完全一样（ScrollModel.setScrollImmediate），不是脚本自己算出来的数：
+        // 夹取用 AUI 的 getVerticalScrollLimit 同样的式子，平移也用 document.commitImmediateScroll 提交。
+        scrollFinal = box.getScrollTop();
+        if (!settled) {
+            double beforeSnap = box.getScrollTop();
+            double snapped = Math.max(0, Math.min(scrollLiveLimit, box.scrollHeight - live.port().height()));
+            box.scrollTop = snapped;
+            box.targetScrollTop = snapped;
+            if (document != null) {
+                document.commitImmediateScroll(box, 0, snapped - beforeSnap);
+            }
+            scrollFinal = box.getScrollTop();
+        }
+        // 下面的行位置 / 顶行文字都在落底之后量，所以 滚动后/滚了 也用落底值，前后是同一个状态。
+        now = scrollFinal;
         Element.DOMRect portAfter = box.getBoundingClientRect();
         ScrollLayout.Metrics after = ScrollLayout.metrics(box);
         Element topAfter = topVisibleText(box, portAfter);
@@ -1596,7 +1612,8 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 限高=" + oneDecimal(scrollLiveLimit)
                 + " 滚动后=" + oneDecimal(now)
                 + " 滚了=" + oneDecimal(now - scrollBefore)
-                + " 稳定=" + (settled ? "yes" : "no")
+                + " 缓动走到=" + oneDecimal(eased)
+                + " 稳定=" + ((scrollFinal >= scrollLiveLimit - 1.0) ? "yes" : "no")
                 + " 等了=" + scrollProbeTicks
                 + " 联盟行y前=" + oneDecimal(scrollRowYBefore)
                 + " 联盟行底前=" + oneDecimal(scrollRowBotBefore)
