@@ -266,13 +266,77 @@ cleanup() {
 trap cleanup EXIT
 
 # ───────────────────────────── 主流程
+#
+# ───────────────────────────── 工具层 jar 分发（HTTP 通道的前提）
+# 专用服务端（runServerMp → run-server/）与第二台客户端（runClient2 → run-client2/）用的是各自独立的
+# gameDirectory，而 reusable workflow 只把 aiscaffold jar 铺进 $VB_RUN_DIR/mods（= run/mods）。
+# 那两个目录的 mods 里没有 jar ⇒ 25601 / 25600 的 HTTP 接口不会起来，/api/health 恒空，
+# 后面所有 `> [S]` / `> [B]` 调用全空（上一跑就是这么产出 72 条空读数的）。
+# 所以起进程之前必须自己把 jar 复制过去 —— 照 prep-two-player.sh 的写法，带「源目录没有 jar 就 exit 1」的硬检查。
+# $RUN_DIR 就是 workflow 当 A 端目录用的那份：只读，不覆盖、不删除。
+RUN_DIR="${VB_RUN_DIR:-run}"
+SERVER_RUN_DIR="run-server"
+distribute_scaffold_jars() {
+  mkdir -p "$RUN_DIR/mods" "$SERVER_RUN_DIR/mods" "$B_RUN_DIR/mods"
+  local j n=0
+  for j in "$RUN_DIR"/mods/*.jar; do
+    [ -e "$j" ] || {
+      echo "god-panel: $RUN_DIR/mods 里没有 jar，工具层没拷进来（reusable workflow 没铺 aiscaffold jar？）" >&2
+      exit 1
+    }
+    cp -f "$j" "$SERVER_RUN_DIR/mods/" || {
+      echo "god-panel: 复制 $j 到 $SERVER_RUN_DIR/mods/ 失败" >&2
+      exit 1
+    }
+    cp -f "$j" "$B_RUN_DIR/mods/" || {
+      echo "god-panel: 复制 $j 到 $B_RUN_DIR/mods/ 失败" >&2
+      exit 1
+    }
+    n=$((n + 1))
+  done
+  note "  分发 $RUN_DIR/mods 的 $n 个 jar → $SERVER_RUN_DIR/mods/ 与 $B_RUN_DIR/mods/"
+  echo "== $SERVER_RUN_DIR/mods/ 与 $B_RUN_DIR/mods/ 清单 ==" | tee -a "$RESULT"
+  ls -l "$SERVER_RUN_DIR/mods/" "$B_RUN_DIR/mods/" | tee -a "$RESULT"
+  # 自检：两个目录都必须至少有一个 jar。将来 workflow 改了铺 jar 的方式，这里立刻失败并指名道姓。
+  local s b
+  s=$(ls "$SERVER_RUN_DIR"/mods/*.jar 2>/dev/null | wc -l | tr -d ' ')
+  b=$(ls "$B_RUN_DIR"/mods/*.jar 2>/dev/null | wc -l | tr -d ' ')
+  note "  自检：$SERVER_RUN_DIR/mods 里 jar=$s 个，$B_RUN_DIR/mods 里 jar=$b 个"
+  if [ "$s" -lt 1 ] || [ "$b" -lt 1 ]; then
+    {
+      echo "god-panel: 自检失败 —— 两个目录里有目录没有 jar（$SERVER_RUN_DIR/mods=$s 个，$B_RUN_DIR/mods=$b 个）"
+      echo "---- $RUN_DIR/mods/ 清单（分发的源头）----"
+      ls -l "$RUN_DIR/mods/" 2>&1
+      echo "---- $SERVER_RUN_DIR/mods/ 清单 ----"
+      ls -l "$SERVER_RUN_DIR/mods/" 2>&1
+      echo "---- $B_RUN_DIR/mods/ 清单 ----"
+      ls -l "$B_RUN_DIR/mods/" 2>&1
+    } | tee -a "$RESULT" >&2
+    exit 1
+  fi
+}
+distribute_scaffold_jars
+
 echo "== 起专用服务端（runServerMp） =="
 : >"$SRV_LOG"
 nohup ./gradlew runServerMp "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-server >>"$SRV_LOG" 2>&1 &
 SRV_GRADLE=$!
 note "  服务端 gradle 包装 pid=$SRV_GRADLE"
-for i in $(seq 1 90); do h_get "$SRV_PORT" /api/health | grep -q '"world":true' && break; sleep 2; done
+SRV_OK=0
+for i in $(seq 1 90); do h_get "$SRV_PORT" /api/health | grep -q '"world":true' && SRV_OK=1 && break; sleep 2; done
 note "  服务端 /api/health：$(h_get "$SRV_PORT" /api/health | head -c 200)"
+if [ "$SRV_OK" -ne 1 ]; then
+  {
+    echo "god-panel: 【失败】$SRV_PORT 的 /api/health 在 90×2 秒内没等到 \"world\":true，服务端 HTTP 通道没起来（不做空读数、不继续往下跑）。"
+    echo "---- $SRV_LOG 尾部（最后 120 行）----"
+    tail -n 120 "$SRV_LOG" 2>/dev/null
+    echo "---- $SERVER_RUN_DIR/mods/ 清单 ----"
+    ls -l "$SERVER_RUN_DIR/mods/" 2>&1
+    echo "---- 下一步 ----"
+    echo "  先看上面的分发清单：$SERVER_RUN_DIR/mods 里没有 jar 就先补分发；jar 在但日志里有异常就按日志查。"
+  } | tee -a "$RESULT" >&2
+  exit 1
+fi
 
 echo "== 起客户端 B（runClient2，quickPlay 直连） =="
 # 语言在写盘之后才生效：先把 options.txt 的 lang 行改掉，再让 gradle 起客户端（见文件头注释）。
@@ -283,8 +347,21 @@ lang_selftest
 nohup ./gradlew runClient2 "${GRADLE_EXTRA[@]}" --project-cache-dir=build/.gpc-client2 >>"$B_LOG" 2>&1 &
 B_GRADLE=$!
 note "  客户端 B gradle 包装 pid=$B_GRADLE"
-for i in $(seq 1 120); do h_get "$B_PORT" /api/health | grep -q '"client":true' && break; sleep 2; done
+B_OK=0
+for i in $(seq 1 120); do h_get "$B_PORT" /api/health | grep -q '"client":true' && B_OK=1 && break; sleep 2; done
 note "  B 端 /api/health：$(h_get "$B_PORT" /api/health | head -c 200)"
+if [ "$B_OK" -ne 1 ]; then
+  {
+    echo "god-panel: 【失败】$B_PORT 的 /api/health 在 120×2 秒内没等到 \"client\":true，客户端 B 的 HTTP 通道没起来（不做空读数、不继续往下跑）。"
+    echo "---- $B_LOG 尾部（最后 120 行）----"
+    tail -n 120 "$B_LOG" 2>/dev/null
+    echo "---- $B_RUN_DIR/mods/ 清单 ----"
+    ls -l "$B_RUN_DIR/mods/" 2>&1
+    echo "---- 下一步 ----"
+    echo "  先看上面的分发清单：$B_RUN_DIR/mods 里没有 jar 就先补分发；jar 在但日志里有异常就按日志查。"
+  } | tee -a "$RESULT" >&2
+  exit 1
+fi
 if ! wait_log 'joined the game' 240 "$SERVER_LEVEL_LOG"; then
   note "  【警告】240 秒内没等到「Alex joined the game」，后面的画面/坐标可能不对"
 fi
