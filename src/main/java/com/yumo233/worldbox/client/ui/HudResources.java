@@ -47,8 +47,13 @@ public final class HudResources {
      * 选城面板的联盟行行首也加同一个图标（item 188）。
      * v21 = 地图图层常驻行（Item 242）：新增 {@code maplayer.html} 与 hud.css 的 {@code .wb-maplayer*}
      * / {@code .wb-legend*} 段（底部缩放补偿的页也一起补上）。
+     * v22 = 上帝面板能力格换高清 emoji 图标（item 245）：god.html 的格子由文字改 {@code <img>}，
+     * 新增 12 张 72×72 Twemoji（{@code god-*.png}，与 {@code com.yumo233.worldbox.god.GodActionKind}
+     * 一一对应），hud.css 加图标 / 悬停名 / 快捷栏名条 / 近景详情面板的样式。
+     * v23 = item 245 收回订正：4 张图标的码点改回主人指定的那四个（抹平 {@code 1f3d5}、
+     * 扩地 {@code 1f310}、地震 {@code 1f30b}、关门 {@code 1f6aa}），老安装要重解包。
      */
-    public static final String UI_VERSION = "21";
+    public static final String UI_VERSION = "23";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -73,7 +78,11 @@ public final class HudResources {
     /** AUI 页面里用到的图标名（图源是 assets 里的同一批 PNG）。 */
     private static final List<String> ICON_NAMES = List.of(
             "day", "speed", "city", "army", "clock", "population", "food", "happiness",
-            "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally");
+            "tech", "tier", "walls", "territory", "troops", "target", "crown", "ally",
+            // Item 245：上帝面板 12 个能力图标（GodActionKind#iconName 生成同样的名字）
+            "god-sculpt-raise", "god-sculpt-lower", "god-sculpt-flatten", "god-sculpt-undo",
+            "god-settle", "god-order-expand", "god-order-attack", "god-disaster-fire",
+            "god-disaster-plague", "god-disaster-quake", "god-view-god-on", "god-view-god-off");
 
     /** 种族数据（相对 {@code apricity/worldbox/races/}）。 */
     private static final List<String> RACE_FILES = List.of("human.json", "zombie.json", "skeleton.json",

@@ -17,9 +17,17 @@
 #   G518 左键点同一格才执行：回执 ok=true + 点着 N > 0
 #   G519 最近使用顺序：刚用过的「放火」排在第一位（LRU 新用挤旧）
 #   G520 快捷栏那张证据图在且不是黑帧
+#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
+#   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
+#   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
+#   G524 E 键开出详情面板：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open/screen/paused/mouse）
+#   G525 详情面板里点一下真的执行、面板不关（放火回执条数增加 + 详情面板=开）
+#   G526 再按 E 关掉详情面板、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
+#   G527 四张 Item 245 证据图在且不是黑帧（悬停名 / 名字条 / 详情面板 / 关闭后）
 #
 # 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
-# 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）。
+# 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）；G521~G527 是同一 PR 追加
+# 「能力格换 Twemoji 图标 / 悬停名 / 3D 名字条 / E 详情面板」时的编号（G520 是那时的最大号）。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/god-panel}"
@@ -300,6 +308,94 @@ if [ -f "$SHOT_DIR/god-panel-hotbar.png" ]; then
 else
   bad "G520 缺图 $SHOT_DIR/god-panel-hotbar.png"
 fi
+echo "== G521 能力格全部换成 Twemoji 图标且都真加载了 ==" | tee -a "$GATE_RESULT"
+CELLS_LINE=$(line_of "G 段图标加载读数：" | sed 's/.*图标加载读数：//')
+CELLS_COUNT=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
+CELLS_ICONS=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*icons=\([0-9]*\).*/\1/p')
+if [ "${CELLS_COUNT:-0}" -eq 12 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 12 ] 2>/dev/null; then
+  ok "G521 12 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
+else
+  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=12 icons=12）"
+fi
+
+echo "== G522 俯瞰段悬停能力格报出本地化名字（不是回落到 id） ==" | tee -a "$GATE_RESULT"
+HOVER_LINE=$(line_of "E 段悬停日志：" | sed 's/.*E 段悬停日志：//')
+HOVER_ID=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=\([^ ]*\) name=.*/\1/p')
+HOVER_NAME=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=[^ ]* name=\(.*\)$/\1/p')
+HOVER_EXPECT=$(line_of "E 段悬停目标：" | sed -n 's/.*悬停目标：\([^ ]*\).*/\1/p')
+if [ -n "${HOVER_ID:-}" ] && [ "$HOVER_ID" = "${HOVER_EXPECT:-}" ] \
+   && [ -n "${HOVER_NAME:-}" ] && ! printf '%s' "$HOVER_NAME" | grep -qE '[A-Za-z]'; then
+  ok "G522 悬停命中 $HOVER_ID 且报的是本地化名字（name=$HOVER_NAME）"
+else
+  bad "G522 悬停名不对（id=${HOVER_ID:-空} 期望=${HOVER_EXPECT:-空}，name=${HOVER_NAME:-空}，日志=${HOVER_LINE:-空}）"
+fi
+
+echo "== G523 3D 段数字键改名条：报出能力名 + 2 秒档淡出 ==" | tee -a "$GATE_RESULT"
+TOAST_LINE=$(line_of "F 段名字条日志：" | sed 's/.*F 段名字条日志：//')
+TOAST_SLOT=$(printf '%s' "$TOAST_LINE" | sed -n 's/.*slot=\([0-9]*\).*/\1/p')
+TOAST_NAME=$(printf '%s' "$TOAST_LINE" | sed -n 's/.*slot=[0-9]* name=\(.*\)$/\1/p')
+TOAST_WANT=$(line_of "F 段当前选中第" | sed -n 's/.*当前选中第 \([0-9]*\) 格.*/\1/p')
+GONE_LINE=$(line_of "F 段淡出日志：" | sed 's/.*F 段淡出日志：//')
+GONE_AFTER=$(printf '%s' "$GONE_LINE" | sed -n 's/.*gone after=\([0-9]*\).*/\1/p')
+if [ -n "${TOAST_SLOT:-}" ] && [ "$TOAST_SLOT" = "${TOAST_WANT:-}" ] \
+   && [ -n "${TOAST_NAME:-}" ] && ! printf '%s' "$TOAST_NAME" | grep -qE '[A-Za-z]' \
+   && [ -n "${GONE_AFTER:-}" ] && awk -v a="$GONE_AFTER" 'BEGIN { exit !(a + 0 >= 1500 && a + 0 <= 2600) }'; then
+  ok "G523 数字键报出能力名且 2 秒档淡出（slot=$TOAST_SLOT name=$TOAST_NAME，gone after=${GONE_AFTER}ms）"
+else
+  bad "G523 名字条没对（slot=${TOAST_SLOT:-空} 期望=${TOAST_WANT:-空}，name=${TOAST_NAME:-空}，after=${GONE_AFTER:-空} 窗口 1500~2600，日志=${TOAST_LINE:-空} / ${GONE_LINE:-空}）"
+fi
+
+echo "== G524 E 键开出详情面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
+G_OPEN=$(line_of "G 段开面板日志：" | sed 's/.*G 段开面板日志：//')
+G_MOUSE=$(line_of "G 段鼠标日志：" | sed 's/.*G 段鼠标日志：//')
+if printf '%s' "$G_OPEN" | grep -q 'open source=hotbar' \
+   && printf '%s' "$G_OPEN" | grep -q 'screen=true' \
+   && printf '%s' "$G_OPEN" | grep -q 'paused=false' \
+   && printf '%s' "$G_MOUSE" | grep -q 'mouse=graboff grabbed=false'; then
+  ok "G524 E 键开面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
+else
+  bad "G524 详情面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=hotbar screen=true paused=false + mouse=graboff grabbed=false）"
+fi
+
+echo "== G525 详情面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
+F_BEFORE=$(line_of "G 段点选前放火回执条数：" | sed -n 's/.*条数：\([0-9]*\).*/\1/p')
+F_AFTER=$(line_of "G 段点选后放火回执条数：" | sed -n 's/.*条数：\([0-9]*\).*/\1/p')
+F_STILL=$(line_of "点选之后面板还开着")
+if [ -n "${F_BEFORE:-}" ] && [ -n "${F_AFTER:-}" ] && [ "$F_AFTER" -gt "$F_BEFORE" ] 2>/dev/null \
+   && printf '%s' "$F_STILL" | grep -q '^PASS'; then
+  ok "G525 详情面板点一下真执行了（回执 $F_BEFORE → $F_AFTER），面板仍开着"
+else
+  bad "G525 详情面板点击没产生动作或面板被关掉（回执前=${F_BEFORE:-空} 后=${F_AFTER:-空}，面板状态=${F_STILL:-空}）"
+fi
+
+echo "== G526 再按 E 关掉详情面板、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
+G_CLOSE_RAW=$(line_of "G 段关面板日志：" | sed 's/.*G 段关面板日志：//')
+G_CLOSE=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/^\([^ /]*\).*/\1/p')
+G_REGRAB=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/.*mouse=regrab grabbed=\([a-z]*\).*/\1/p')
+G_CLOSED=$(line_of "面板读数里详情面板=关")
+if [ "${G_CLOSE:-}" = "close" ] && [ "${G_REGRAB:-}" = "true" ] \
+   && printf '%s' "$G_CLOSED" | grep -q '^PASS'; then
+  ok "G526 再按 E 关掉详情面板并抓回鼠标（close + grabbed=$G_REGRAB，读数=关）"
+else
+  bad "G526 关闭没对（关面板日志=$G_CLOSE_RAW，期望 close + mouse=regrab grabbed=true；面板读数=${G_CLOSED:-空}）"
+fi
+
+echo "== G527 四张 Item 245 证据图在且不是黑帧 ==" | tee -a "$GATE_RESULT"
+for shot in god-hover-name.png god-toast-name.png god-detail-panel.png god-detail-closed.png; do
+  f="$SHOT_DIR/$shot"
+  if [ ! -f "$f" ]; then
+    bad "G527 图文件缺（$shot）"
+    continue
+  fi
+  unique=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
+    ok "G527 图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
+  else
+    bad "G527 像黑帧（$shot，unique=${unique:-空} nonblack=${nonblack:-空}）"
+  fi
+done
+
 
 {
   echo '```'
