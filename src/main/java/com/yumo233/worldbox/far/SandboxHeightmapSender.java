@@ -134,6 +134,16 @@ public final class SandboxHeightmapSender {
         return sendMap(sandbox, map(sandbox), players);
     }
 
+    /** 把一张<b>已经算好的</b>高度图发给一个玩家（不重新取图，走哪条取图路径由调用方定）。 */
+    public static SendReport send(ServerLevel sandbox, SandboxHeightmap map, ServerPlayer player) {
+        if (sandbox == null || map == null || player == null) {
+            return null;
+        }
+        List<ServerPlayer> players = new ArrayList<>(1);
+        players.add(player);
+        return sendMap(sandbox, map, players);
+    }
+
     /**
      * 把当前高度图（含地形改造补丁）广播给沙盘里的所有玩家。没人也照常编号/打包，
      * 这样无头 GameTest 也能断言「重发确实发生了一次」。
@@ -152,6 +162,28 @@ public final class SandboxHeightmapSender {
         SandboxHeightmap base = cacheGet(size, seaLevel,
                 () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
         return decorate(sandbox, base);
+    }
+
+    /**
+     * 给「第一次进沙盘」用的取图：地形高度（含雕塑 / 城市地坪的加减）照旧算全，
+     * <b>只有覆盖色那一项不读世界</b> —— 直接抄覆盖色缓存里的旧值，缓存没算过就是
+     * {@link VoxelSurfaceOverride#NONE}。
+     *
+     * <p>为什么要一条单独的路径：{@link #decorate} 里「要不要真读」原本是靠线程身份推出来的
+     * （{@code isSameThread()}），为的是让后台重发线程不去读方块（那条链会死锁，见 decorate 的注释）。
+     * 可 {@code /worldbox enter} 跑在服务端主线程上，线程身份恰好允许它真读 —— 而首次进入沙盘时
+     * 这些列对应的区块一个都没生成，真读就是在主线程上当场生成整块棋盘的区块（1024 的棋盘 4096 个），
+     * 超过 60 秒被看门狗判 crash。所以这里把「要不要真读」提成显式开关，不看线程身份。</p>
+     *
+     * <p>高度与色号跟 {@link #map} 是同一份生成器结果、同一个缓存，逐列完全相同，差别只有覆盖色。
+     * 装饰层照旧由 {@code DisasterService} 在灾害发生时报的 markRect / markColumns 增量补。</p>
+     */
+    public static SandboxHeightmap mapWithoutWorldReads(ServerLevel sandbox) {
+        int size = SandboxParams.get().size();
+        int seaLevel = SandboxParams.get().seaLevel();
+        SandboxHeightmap base = cacheGet(size, seaLevel,
+                () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
+        return decorate(sandbox, base, false);
     }
 
     /** 世界重启时清缓存（尺寸可能跟着配置变）。 */
@@ -217,6 +249,28 @@ public final class SandboxHeightmapSender {
      * 只有它不答（{@code -1}）才轮到城市地坪（{@link ColumnPlate}）在生成器高度上做加减。</p>
      */
     private static SandboxHeightmap decorate(ServerLevel sandbox, SandboxHeightmap base) {
+        return decorate(sandbox, base, mayReadWorld(sandbox));
+    }
+
+    /**
+     * 取图口径：能不能真读方块由线程身份决定（历史语义，{@link #map} 走这条）。
+     *
+     * <p>读方块会同步等区块加载（{@code ServerChunkCache.getChunk → join}），区块加载又得靠服务端
+     * 线程推进。后台重发线程（{@link #prepare}）拿着 {@link #CACHE_LOCK} 去读就是死锁：服务端线程在
+     * {@code OverlayRefreshQueue} / {@code CityPlateRefresher} 那边等这把锁，谁也别想走。</p>
+     */
+    private static boolean mayReadWorld(ServerLevel sandbox) {
+        return sandbox.getServer() != null && sandbox.getServer().isSameThread();
+    }
+
+    /**
+     * 装饰层的唯一实现。
+     *
+     * @param readWorld 覆盖色要不要按列真读地表方块：{@code true} 读最新的；{@code false} 只抄
+     *                  {@link #overrideIds} 里的旧值（一格方块都不读，缓存没算过就是 NONE）。
+     *                  高度与色号两种口径完全一样。
+     */
+    private static SandboxHeightmap decorate(ServerLevel sandbox, SandboxHeightmap base, boolean readWorld) {
         ColumnOverride sculpt = columnOverride;
         ColumnPlate city = cityPlate;
         if (sculpt == null && city == null) {
@@ -235,12 +289,8 @@ public final class SandboxHeightmapSender {
             int width = size;
             ensureOverrideCache(size);
             byte[] overrides = new byte[base.cellCount()];
-            // 覆盖 id 要真读方块，而读方块会同步等区块加载（ServerChunkCache.getChunk → join），
-            // 区块加载又得靠服务端线程推进。后台重发线程（prepare）拿着 CACHE_LOCK 去读就是死锁：
-            // 服务端线程在 OverlayRefreshQueue/CityPlateRefresher 那边等这把锁，谁也别想走。
-            // 所以只有服务端线程才真读；后台线程一律用缓存里的旧值（作废只清「算过没」，旧值仍在），
-            // 漏掉的那几列由服务端线程下一次刷新补上。
-            boolean canReadWorld = sandbox.getServer() != null && sandbox.getServer().isSameThread();
+            // 覆盖 id 这一项是唯一会读方块的：readWorld 为 false 时一律抄缓存旧值，一格方块都不碰。
+            // （缓存被 invalidateSurfaceOverrides 作废时只清「算过没」，旧值仍在；没算过的就是 0 = NONE。）
             int coalCount = 0;
             int blightCount = 0;
             for (int z = 0; z < size; z++) {
@@ -253,14 +303,14 @@ public final class SandboxHeightmapSender {
                     if (top < 0) {
                         topSolid[index] = (short) base.topSolidAt(x, z);
                         colors[index] = (byte) base.colorAt(x, z);
-                        overrides[index] = canReadWorld
+                        overrides[index] = readWorld
                                 ? cachedOverrideId(sandbox, index, x, base.topSolidAt(x, z), z)
                                 : overrideIds[index];
                     } else {
                         topSolid[index] = (short) top;
                         colors[index] = (byte) TerrainPalette.colorIndex(top + 1, seaLevel,
                                 TerrainPalette.patchNoise(x, z));
-                        overrides[index] = canReadWorld
+                        overrides[index] = readWorld
                                 ? cachedOverrideId(sandbox, index, x, top, z)
                                 : overrideIds[index];
                     }

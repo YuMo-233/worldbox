@@ -385,7 +385,9 @@ public final class SetupService {
         }
         SandboxHeightmap map;
         try {
-            map = SandboxHeightmapSender.map(sandbox);
+            // 只要地形高度：覆盖色（焦黑 / 病斑）要逐列真读地表方块，建城栅格用不上，
+            // 而真读会把首次进入的区块全生成一遍、卡住服务端主线程（Item 252）。
+            map = SandboxHeightmapSender.mapWithoutWorldReads(sandbox);
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 算合法性栅格时高度图不可用", e);
             return null;

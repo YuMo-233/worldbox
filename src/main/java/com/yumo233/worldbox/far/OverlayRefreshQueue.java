@@ -110,6 +110,14 @@ public final class OverlayRefreshQueue {
         return allDirty || !rects.isEmpty();
     }
 
+    /** 刷完一轮打一行，前缀固定：自动化先等这一行再截图。 */
+    private static void logSettled() {
+        WorldBoxMod.LOGGER.info(
+                "[worldbox] [far-overlay] settled pending={} busy={} refreshes={} fallbacks={} lastStepMs={} maxStepMs={}",
+                pending() ? 1 : 0, busy() ? 1 : 0, refreshes, fallbacks, lastStepMillis(), maxStepMillis());
+    }
+
+
     /** 已经增量刷了多少次（调试/测试用）。 */
     public static int refreshes() {
         return refreshes;
@@ -175,6 +183,7 @@ public final class OverlayRefreshQueue {
             // 版本一 bump，下一次取图就是整图重算 —— 只在退化这一支发生。
             SandboxHeightmapSender.bumpOverlayVersion();
             enqueuePrepare(sandbox, now, 0L);
+            logSettled();
             return;
         }
         List<int[]> batch = pendingRects();
@@ -191,6 +200,7 @@ public final class OverlayRefreshQueue {
         }
         lastFlushAt = now;
         refreshes++;
+        logSettled();
         WorldBoxMod.LOGGER.info(
                 "[worldbox] [far-override] 装饰层重算：COAL={} 列，BLIGHT={} 列（增量 {} 列 / 全图 {} 列，{} 块矩形，{} ms）",
                 refresh.coal(), refresh.blight(), refresh.columns(), totalColumns(), batch.size(),
