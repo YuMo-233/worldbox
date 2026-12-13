@@ -7,6 +7,7 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.far.HeightmapTerrainSource;
+import com.yumo233.worldbox.advisor.AdvisorEventSink;
 import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.game.GameRuleSet;
 import com.yumo233.worldbox.game.GameService;
@@ -134,6 +135,8 @@ public class WorldBoxMod {
         SimHost.setSandboxDimension(SandboxDimension.KEY);
         SimHost.setEnvironmentFactory(SandboxEnvironment::new);
         SimHost.setStoreFactory(SandboxSimStore::new);
+        // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
+        SimHost.setEventSinkFactory(AdvisorEventSink::new);
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态

@@ -10,8 +10,6 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
-import com.yumo233.worldbox.advisor.AiActionService;
-import com.yumo233.worldbox.advisor.PendingOrders;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -81,6 +79,9 @@ public final class SimHost {
     /** 模拟存档端口：sim 只认一份字节，编解码由 sandbox 侧做。 */
     private static Function<MinecraftServer, SimStore> storeFactory;
 
+    /** 日结算事件端口：sim 回调它执行到点的带条件待办，具体由 advisor 侧做。 */
+    private static Function<MinecraftServer, SimEventSink> eventSinkFactory;
+
     /** 注入沙盘维度键；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setSandboxDimension(ResourceKey<Level> key) {
         sandboxDimension = key;
@@ -94,6 +95,11 @@ public final class SimHost {
     /** 注入模拟存档端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setStoreFactory(Function<MinecraftServer, SimStore> factory) {
         storeFactory = factory;
+    }
+
+    /** 注入日结算事件端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setEventSinkFactory(Function<MinecraftServer, SimEventSink> factory) {
+        eventSinkFactory = factory;
     }
 
     private SimHost() {
@@ -201,7 +207,7 @@ public final class SimHost {
             return null;
         }
         // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
-        PendingOrders.clear();
+        eventSinkFactory.apply(server).reset();
         SandboxSim existing = SIMS.get(server);
         int size = environmentFactory.apply(level).size();
         // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
@@ -395,7 +401,7 @@ public final class SimHost {
      * <p>只通知下单的那个玩家；人不在线就只写服务端日志，命令本身也已经出队。</p>
      */
     private static void tickConditions(MinecraftServer server, SandboxSim sim) {
-        for (PendingOrders.Notice notice : PendingOrders.tickDay(sim, AiActionService::executePending)) {
+        for (SimNotice notice : eventSinkFactory.apply(server).onDayTick()) {
             LOGGER.info("[worldbox] pending order: {}", notice.message());
             ServerPlayer player = server == null || server.getPlayerList() == null
                     ? null
@@ -501,7 +507,7 @@ public final class SimHost {
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         SandboxSim removed = SIMS.remove(event.getServer());
-        PendingOrders.clear();
+        eventSinkFactory.apply(event.getServer()).reset();
         lastAutosaveDay = -1L;
         if (removed != null) {
             LOGGER.info("[worldbox] 模拟核心已卸载：day {}，城 {} 座",
@@ -512,7 +518,7 @@ public final class SimHost {
     /** 测试 / 调试用：忘掉这台服务器的模拟（下一次 {@link #get} 会重新生成开局）。 */
     public static void reset(MinecraftServer server) {
         SIMS.remove(server);
-        PendingOrders.clear();
+        eventSinkFactory.apply(server).reset();
     }
 
     // ---------------------------------------------------------------- 初始化

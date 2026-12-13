@@ -11,7 +11,8 @@ import java.util.List;
  * 改为定义本端口，由 advisor 实现。</p>
  *
  * <p>不把 {@code SandboxSim} 当参数传进端口：模拟核心是 sim 内部实现类，让它出现在端口签名上，
- * 等于让外部实现反过来依赖 sim 内部，方向反了。实现方的适配器本就持有 sim 引用。</p>
+ * 等于让外部实现反过来依赖 sim 内部，方向反了。实现方的适配器手里只拿一份服务器引用，
+ * 要模拟核心时按服务器取（{@code SimHost#peek}）。</p>
  *
  * <p>返回 sim 自己的 {@link SimNotice}，不引用 advisor 的通知类型。</p>
  */
@@ -23,4 +24,11 @@ public interface SimEventSink {
      * @return 本批待办产生的通知，交回宿主派发
      */
     List<SimNotice> onDayTick();
+
+    /**
+     * 换局 / 卸载 / 重开时清空攒着的待办。
+     *
+     * <p>这几处 sim 手里只有服务器、没有当前模拟核心，所以本方法只按服务器定位。</p>
+     */
+    void reset();
 }
