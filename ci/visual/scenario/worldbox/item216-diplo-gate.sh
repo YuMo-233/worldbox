@@ -60,8 +60,10 @@ CLOSED_PNG="${SHOTS}/item216-diplo-closed.png"
 mkdir -p "$OUT_DIR"
 : >"$OUT"
 code=0
-note() { echo "$*" | tee -a "$OUT"; }
-bad() { echo "【红】$*" | tee -a "$OUT"; code=1; }
+# 产物是唯一的口：note/bad 只往 $OUT 里追加，stdout 在末尾由 cat "$OUT" 一次性出，
+# 所以每一行（包括 verdict=）在屏幕上只出现一次。
+note() { echo "$*" >>"$OUT"; }
+bad() { echo "【红】$*" >>"$OUT"; code=1; }
 
 # 「数据有 ≠ 玩家看得见」：断言这行**落在屏幕内**。y / 行高 / 屏高 都是 GUI 逻辑 px。
 assert_visible() { # <标签> <y> <行高> <屏高>
@@ -155,6 +157,133 @@ else
       yes) bad "附庸行有空参数痕迹（附庸占位=yes，附庸文本=${VASSAL_TEXT}）：兵/城/天数/已上缴兵没填全" ;;
       *) bad "诊断行里没有「附庸占位」字段（拿到：${VASSAL_PH:-空}）" ;;
     esac
+  fi
+fi
+
+# ---------------------------------------------------------------- 一·二、写信对象每行的字段
+#
+# 打回时的现象：这五行只画了个国名。所以这一段**不靠数行数过关**（行数照数，字段照验）：
+#   甲、数行：真画了几个对象行（`[diplo-target]` 的条数），跟「目标行数=5」对得上；
+#   乙、验字段：每行的 编号 / 立场 / 兵力 / 城 / 藩属 必须是合法取值，
+#       兵力、城这两个数还得真的出现在这行的文字里（字段填了但没画上去 = 白填）；
+#   丙、验解析：立场文本 不能为空，也不能是 `worldbox.diplomacy.*` 这种没解析的键名
+#       （键写错时 MC 会把键名原样画到屏幕上，看着像字、其实没翻译）；
+#   丁、对局面：setup diplo 摆的是「乙丙是我的附庸、丁在打、戊己在停战期、戊是己的附庸」，
+#       五行逐行对；对不上就是服务端算错立场，或者界面拿错了行。
+#
+# 立场比的是 `立场=` 那个**语言键尾巴**（my_vassal / war / …），不是屏幕上的字：
+# 同一个判据在 zh_cn / en_us 下都认（en_us 里 neutral 的译文恰好也是 neutral）。
+note
+note "== 写信对象每一行：立场 / 兵力 / 城 / 藩属 =="
+
+TARGET_LOG=$(grep -a '\[diplo-target\]' "$CLIENT_LOG" 2>/dev/null)
+if [ -z "$TARGET_LOG" ]; then
+  bad "日志里没有 [diplo-target] 读数（写信对象行没有字段读数，或那一步没跑到）"
+else
+  TARGET_COUNT=$(printf '%s\n' "$TARGET_LOG" | grep -ac '第=[0-9]')
+  if [ "$TARGET_COUNT" -eq 5 ]; then
+    note "  ok [diplo-target] 报出 5 行（行数照数）"
+  else
+    bad "[diplo-target] 应报 5 行，实际 ${TARGET_COUNT} 行"
+  fi
+
+  troop_max=0
+  # 行号:王国编号:应有立场:应有藩属（"-" = 它不是任何人的附庸）
+  for spec in "0:2:my_vassal:-" "1:3:my_vassal:-" "2:4:war:-" "3:5:truce:6" "4:6:truce:-"; do
+    tidx=$(printf '%s' "$spec" | cut -d: -f1)
+    want_id=$(printf '%s' "$spec" | cut -d: -f2)
+    want_stance=$(printf '%s' "$spec" | cut -d: -f3)
+    want_suz=$(printf '%s' "$spec" | cut -d: -f4)
+    where="target-line-$tidx（第 $((tidx + 1)) 行）"
+    ONE=$(printf '%s\n' "$TARGET_LOG" | grep -a " 行=target-line-$tidx " | tail -1)
+    if [ -z "$ONE" ]; then
+      bad "没有 $where 的字段读数（这一行没画出来）"
+      continue
+    fi
+    id=$(printf '%s' "$ONE" | sed -n 's/.* 编号=\([^ ]*\).*/\1/p')
+    stance=$(printf '%s' "$ONE" | sed -n 's/.* 立场=\([^ ]*\).*/\1/p')
+    troops=$(printf '%s' "$ONE" | sed -n 's/.* 兵力=\([^ ]*\).*/\1/p')
+    cities=$(printf '%s' "$ONE" | sed -n 's/.* 城=\([^ ]*\).*/\1/p')
+    suz=$(printf '%s' "$ONE" | sed -n 's/.* 藩属=\([^ ]*\).*/\1/p')
+    stance_text=$(printf '%s' "$ONE" | sed -n 's/.* 立场文本=\([^ ]*\).*/\1/p')
+    suz_text=$(printf '%s' "$ONE" | sed -n 's/.* 藩属文本=\([^ ]*\).*/\1/p')
+    row_text=$(printf '%s' "$ONE" | sed -n 's/.* 文本=//p')
+
+    if [ "${id:-}" = "$want_id" ]; then
+      note "  ok $where 编号=$id"
+    else
+      bad "$where 编号应为 $want_id，实际：${id:-空}"
+    fi
+
+    case "${stance:-}" in
+      neutral|war|truce|alliance|my_vassal|my_suzerain)
+        if [ "$stance" = "$want_stance" ]; then
+          note "  ok $where 立场=$stance（与局面一致）"
+        else
+          bad "$where 立场应为 $want_stance（setup diplo 摆的局面），实际：$stance"
+        fi ;;
+      *) bad "$where 立场不是六个取值之一（拿到：${stance:-空}）" ;;
+    esac
+
+    case "${stance_text:-}" in
+      ''|-)
+        bad "$where 立场文本为空（立场=$stance，翻译没解析？）" ;;
+      worldbox.*)
+        bad "$where 立场文本是没解析的键名（$stance_text）" ;;
+      *)
+        case "$row_text" in
+          *"$stance_text"*) note "  ok $where 立场文本「$stance_text」真的画在行里" ;;
+          *) bad "$where 立场文本「$stance_text」没出现在行文本里：$row_text" ;;
+        esac ;;
+    esac
+
+    case "${troops:-}" in
+      ''|*[!0-9]*)
+        bad "$where 兵力不是非负整数（拿到：${troops:-空}）" ;;
+      *)
+        [ "$troops" -gt "$troop_max" ] && troop_max=$troops
+        case "$row_text" in
+          *"$troops"*) note "  ok $where 兵力=$troops（这个数真的在行里）" ;;
+          *) bad "$where 兵力=$troops 但行文本里找不到这个数：$row_text" ;;
+        esac ;;
+    esac
+
+    case "${cities:-}" in
+      ''|*[!0-9]*)
+        bad "$where 城数不是非负整数（拿到：${cities:-空}）" ;;
+      *)
+        case "$row_text" in
+          *"$cities"*) note "  ok $where 城=$cities（这个数真的在行里）" ;;
+          *) bad "$where 城=$cities 但行文本里找不到这个数：$row_text" ;;
+        esac ;;
+    esac
+
+    if [ "${suz:-}" != "$want_suz" ]; then
+      bad "$where 藩属应为 $want_suz，实际：${suz:-空}"
+    else
+      note "  ok $where 藩属=$suz（与局面一致）"
+    fi
+    case "${suz:-}" in
+      -)
+        case "${suz_text:-}" in
+          ''|-) note "  ok $where 不是别人的附庸（不带附庸后缀）" ;;
+          *) bad "$where 藩属=- 却带着附庸后缀「$suz_text」（自相矛盾）" ;;
+        esac ;;
+      ''|*[!0-9]*)
+        bad "$where 藩属既不是王国编号也不是 -（拿到：${suz:-空}）" ;;
+      *)
+        [ "$suz" = "${id:-}" ] && bad "$where 藩属=$suz 指向自己（己国不能是自己的宗主）"
+        case "$row_text" in
+          *"$suz_text"*) note "  ok $where 是别人的附庸，那句「$suz_text」画在行里" ;;
+          *) bad "$where 藩属=$suz 但行里没有附庸那句（藩属文本=${suz_text:-空}）：$row_text" ;;
+        esac ;;
+    esac
+  done
+
+  if [ "$troop_max" -gt 0 ]; then
+    note "  ok 兵力不是常量 0（最大值 $troop_max，说明字段接到了真数据）"
+  else
+    bad "五行兵力全是 0：字段可能接错了（接到了个空壳）"
   fi
 fi
 
@@ -618,6 +747,7 @@ if mean_abs >= MEAN_ABS_MIN:
 else:
     print("  FAIL mean_abs %.2f < %.2f（矩形里几乎没有内容）" % (mean_abs, MEAN_ABS_MIN))
     ok = False
+print("  工具结论=%s" % ("GREEN" if ok else "RED"))
 sys.exit(0 if ok else 1)
 PY
   rc=$?
@@ -704,6 +834,7 @@ for name, box in boxes:
         print("  FAIL 栏=%s 占位行的盒里几乎是纯底色（墨点 %d < %d，看着就是一片空白）"
               % (name, ink, min_ink))
         ok = False
+print("  工具结论=%s" % ("GREEN" if ok else "RED"))
 sys.exit(0 if ok else 1)
 PY
   rc=$?
@@ -711,19 +842,133 @@ PY
   [ "$rc" -ne 0 ] && code=1
 fi
 
+# ---------------------------------------------------------------- 四、联盟栏真的够得着
+#
+# 打回的现象：第二条联盟行被面板底边横着切了一半 —— 数据在，但玩家「够不着」。
+# 「.wb-diplo 是个滚动容器」不算证据：index 里写着 overflow-y:auto，也可能根本没溢出、
+# 或溢出被别的容器吃掉、或滚了但里面那一行不动。所以这一段要的是一一真滚过的读数（路线 a）：
+# 面板把 scrollTop 推到底 → 等 AUI 缓动停住 → 读回滚了多少、顶行文字换没换、
+# 第二条联盟行的上缘挪了多少、下沿是不是终于进到面板里，最后滚回 0 恢复画面。
+# 读不到这条读数 → 直接红：做不到就说做不到，不拿「滚动容器」四个字糊过去。
+note
+note "== 联盟栏够得着：内容溢出 + 真滚动了 + 顶行换了人 + 联盟行完整进面板 =="
+
+num_ok() { # <标签> <值>
+  case "${2:-}" in
+    ''|-) echo "$1 没有读数"; return 1 ;;
+    *[!0-9.-]*) echo "$1 不是数字（拿到：$2）"; return 1 ;;
+  esac
+  return 0
+}
+gt() { awk -v a="$1" -v b="$2" 'BEGIN{exit !((a+0) > (b+0))}'; }
+le() { awk -v a="$1" -v b="$2" 'BEGIN{exit !((a+0) <= (b+0) + 0.51)}'; }
+near() { awk -v a="$1" -v b="$2" -v d="$3" 'BEGIN{x=(a+0)-(b+0); if(x<0)x=-x; exit !(x <= d+0.51)}'; }
+
+SCROLL_LINE=$(grep -a '\[diplo-scroll\]' "$CLIENT_LOG" 2>/dev/null | tail -1)
+if [ -z "$SCROLL_LINE" ]; then
+  bad "日志里没有 [diplo-scroll] 读数：这次运行没证明联盟栏滚得动（不拿「是滚动容器」当证据）"
+else
+  note "  读数：${SCROLL_LINE#*\[diplo-scroll\]}"
+  s_view=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 视口高=\([^ ]*\).*/\1/p')
+  s_content=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 内容总高=\([^ ]*\).*/\1/p')
+  s_over=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 超出=\([^ ]*\).*/\1/p')
+  s_can=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 可滚=\([^ ]*\).*/\1/p')
+  s_before=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动前=\([^ ]*\).*/\1/p')
+  s_target=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动目标=\([^ ]*\).*/\1/p')
+  s_after=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚动后=\([^ ]*\).*/\1/p')
+  s_moved=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 滚了=\([^ ]*\).*/\1/p')
+  s_settled=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 稳定=\([^ ]*\).*/\1/p')
+  s_waited=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 等了=\([^ ]*\).*/\1/p')
+  s_rowyb=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行y前=\([^ ]*\).*/\1/p')
+  s_rowya=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行y后=\([^ ]*\).*/\1/p')
+  s_rowshift=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行位移=\([^ ]*\).*/\1/p')
+  s_rowbot=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 联盟行底后=\([^ ]*\).*/\1/p')
+  s_pantop=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 面板顶=\([^ ]*\).*/\1/p')
+  s_panbot=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 面板底=\([^ ]*\).*/\1/p')
+  s_topidb=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 顶行前=\([^ ]*\).*/\1/p')
+  s_topida=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 顶行后=\([^ ]*\).*/\1/p')
+  s_toptxb=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 顶行文本前=\([^ ]*\).*/\1/p')
+  s_toptxa=$(printf '%s' "$SCROLL_LINE" | sed -n 's/.* 顶行文本后=\([^ ]*\).*/\1/p')
+
+  scroll_nums_ok=1
+  for pair in "视口高:$s_view" "内容总高:$s_content" "超出:$s_over" "滚动前:$s_before" \
+              "滚动目标:$s_target" "滚动后:$s_after" "滚了:$s_moved" \
+              "联盟行y前:$s_rowyb" "联盟行y后:$s_rowya" "联盟行位移:$s_rowshift" \
+              "联盟行底后:$s_rowbot" "面板顶:$s_pantop" "面板底:$s_panbot"; do
+    msg=$(num_ok "${pair%%:*}" "${pair#*:}") || { bad "$msg"; scroll_nums_ok=0; }
+  done
+
+  if [ "$scroll_nums_ok" -eq 1 ]; then
+    # 一、内容真的溢出了（没溢出就不存在「够不着」，也滚不出东西）
+    if gt "$s_content" "$s_view"; then
+      note "  ok 内容总高 $s_content > 视口高 $s_view（超出 $s_over，确实溢出）"
+    else
+      bad "内容总高 $s_content 不大于视口高 $s_view：根本没溢出（或量错了盒子），滚也滚不出东西"
+    fi
+    # 二、AUI 自己说这个盒子能竖着滚
+    if [ "$s_can" = "yes" ]; then
+      note "  ok 可滚=yes（AUI 自己认这个盒子能竖滚）"
+    else
+      bad "可滚不等于 yes（拿到：${s_can:-空}）：溢出量不足或 overflow 没生效"
+    fi
+    # 三、真滚了：滚了 > 0，而且停在了目标位置
+    if gt "$s_moved" 0; then
+      note "  ok 滚了 $s_moved（滚动前 $s_before → 滚动后 $s_after）"
+    else
+      bad "滚了 = ${s_moved:-空}（没真的滚：写着 overflow-y:auto 但滚不动）"
+    fi
+    if near "$s_after" "$s_target" 0.5 && [ "$s_settled" = "yes" ]; then
+      note "  ok 缓动停住了（滚动后 $s_after == 滚动目标 $s_target，等了 ${s_waited:-?} tick）"
+    else
+      bad "缓动没停（滚动后 ${s_after:-空} vs 目标 ${s_target:-空}，稳定=${s_settled:-空}，等了 ${s_waited:-?} tick）"
+    fi
+    # 四、槽里的那一行跟着走了同样的距离（scrollTop 数字变了不等于 DOM 里动了）
+    if near "$s_rowshift" "-$s_moved" 2; then
+      note "  ok 第二条联盟行位移 $s_rowshift 与滚动量对上（rowY $s_rowyb → $s_rowya）"
+    else
+      bad "联盟行位移 ${s_rowshift:-空} 跟滚动量 ${s_moved:-空} 对不上（滚动没带动内容）"
+    fi
+    # 五、顶行换人了：同一框子里开头的文字真的变了
+    case "${s_toptxb:-}" in
+      ''|-) bad "顶行文本前没有读数（比较不了滚动前后）" ;;
+      *)
+        if [ "${s_toptxa:-}" != "$s_toptxb" ]; then
+          note "  ok 顶行文本变了：$s_toptxb → ${s_toptxa:-空}（框子里内容真的动了）"
+        else
+          bad "滚动前后顶行文本一样（$s_toptxb）：只滚了 scrollTop，内容没动"
+        fi ;;
+    esac
+    # 六、回报：第二条联盟行这次完整落在面板里（就是打回看到那个被切半的词）
+    if le "$s_rowbot" "$s_panbot"; then
+      note "  ok 滚到底后第二条联盟行下沿 $s_rowbot <= 面板下沿 $s_panbot（不再被切一半）"
+    else
+      bad "滚到底了第二条联盟行下沿 $s_rowbot 仍超出面板下沿 $s_panbot（溢出了但还够不着）"
+    fi
+    if [ "$s_topida" = "$s_topidb" ]; then
+      note "  ok 顶行元素前后都是 $s_topida（文字变了、行没换，可以接受）"
+    else
+      note "  ok 顶行元素从 $s_topidb 换成了 $s_topida"
+    fi
+  fi
+fi
+
 # ---------------------------------------------------------------- 汇总
 
+# 只出一个口：verdict 只由门禁自己写一次，先追加进产物 $OUT，stdout 与 step summary
+# 都从产物里读（item 224 的教训：产物里那行 verdict 要是判据工具自己 echo 的，外人就分不清谁说的）。
+# 各段 python 判据只吐 工具结论=GREEN|RED，不许自己写 verdict。
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN
-{
-  echo "### Item 216 外交面板（附庸 / 宗主 / 目标立场 / 联盟行数）"
-  echo '```'
-  cat "$OUT"
-  echo '```'
-  echo "verdict=${verdict}"
-} >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+printf 'verdict=%s\n' "$verdict" >>"$OUT"
 
-echo
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  {
+    echo "### Item 216 外交面板（附庸 / 宗主 / 目标立场 / 联盟行数）"
+    echo '```'
+    cat "$OUT"
+    echo '```'
+  } >>"$GITHUB_STEP_SUMMARY"
+fi
+
 cat "$OUT"
-echo "verdict=${verdict}"
 exit "$code"

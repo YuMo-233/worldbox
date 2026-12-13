@@ -15,6 +15,7 @@ import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Box;
+import com.sighs.apricityui.layout.ScrollLayout;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.screen.ApricityScreen;
@@ -30,6 +31,7 @@ import com.yumo233.worldbox.sim.MailType;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.neoforged.fml.ModList;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -137,6 +139,24 @@ public class DiplomacyScreen extends ApricityScreen {
     private final long[] outboxIds = new long[ROWS];
     /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
     private final int[] targetIds = new int[ROWS];
+
+    /** 这一帧真的画上去的写信对象（诊断逐行报字段用；比重新取一次视图可靠）。 */
+    private final DiplomacyViewPayload.TargetView[] targetRows =
+            new DiplomacyViewPayload.TargetView[ROWS];
+
+    /** 上一次吐出去的写信对象读数，避免每 tick 刷屏。 */
+    private String targetDump = "";
+
+    /**
+     * 「联盟栏够得着」自测的阶段：0 = 还没开始，1 = 已把 scrollTop 推到底、等缓动停，2 = 测完不再跑。
+     */
+    private int scrollProbeStage = 0;
+    private int scrollProbeTicks = 0;
+    private double scrollLimit = 0;
+    private double scrollBefore = 0;
+    private double scrollRowYBefore = 0;
+    private String scrollIdBefore = "-";
+    private String scrollTextBefore = "-";
     /** 附庸区块每行对应的附庸王国 id（0 = 这一行是空的）。 */
     private final int[] vassalIds = new int[VASSAL_ROWS];
     /** 我自己的宗主 id（0 = 我不是附庸），点「请求解除」用。 */
@@ -197,6 +217,8 @@ public class DiplomacyScreen extends ApricityScreen {
         logLabelFit();
         logHintFit();
         logEmptyColumns();
+        logTargetRows();
+        probeAllianceScroll();
         dumpHitBoxes();
     }
 
@@ -552,6 +574,7 @@ public class DiplomacyScreen extends ApricityScreen {
         Arrays.fill(inboxIds, 0L);
         Arrays.fill(outboxIds, 0L);
         Arrays.fill(targetIds, 0);
+        Arrays.fill(targetRows, null);
         boolean[] inboxButtons = new boolean[ROWS];
 
         String dayText;
@@ -610,7 +633,8 @@ public class DiplomacyScreen extends ApricityScreen {
             List<DiplomacyViewPayload.TargetView> targets = view.targets();
             for (int i = 0; i < Math.min(targets.size(), ROWS); i++) {
                 targetIds[i] = targets.get(i).polityId();
-                targetLines[i] = targets.get(i).name();
+                targetRows[i] = targets.get(i);
+                targetLines[i] = targetLine(targets.get(i));
             }
             DiplomacyViewPayload.VassalView overlord = view.overlord();
             overlordId = overlord.present() ? overlord.polityId() : 0;
@@ -1414,7 +1438,215 @@ public class DiplomacyScreen extends ApricityScreen {
         }
     }
 
-    /** GUI 缩放（GUI 逻辑 px → 窗口物理 px），云端裁像素要用。 */
+    /**
+     * 写信对象一行的文字：<b>国名 · 立场 · 兵力</b>，已经是别人的附庸再加一句「附属于…」。
+     *
+     * <p>一个字都不写死（打回原因就是这里只剩国名）：文案走语言文件
+     * {@code worldbox.diplomacy.target_row} / {@code …target_blocked}，立场走
+     * {@code worldbox.diplomacy.stance.*}（这八个键早就在语言文件里，一直没人引用）。
+     * 判据认的是 {@link DiplomacyViewPayload.StanceView#key}，跟语言无关，{@code zh_cn} /
+     * {@code en_us} 下同一条断言都认。</p>
+     */
+    private static String targetLine(DiplomacyViewPayload.TargetView target) {
+        String line = text("worldbox.diplomacy.target_row", target.name(),
+                text(target.stance().langKey()), target.troops(), target.cities());
+        return line + suzerainSuffix(target);
+    }
+
+    /** 「已经是别人的附庸」那句尾巴；不是别人的附庸就是空字串（文案在语言文件里）。 */
+    private static String suzerainSuffix(DiplomacyViewPayload.TargetView target) {
+        if (target.suzerainPolityId() <= 0 || target.suzerainName().isBlank()) {
+            return "";
+        }
+        return text("worldbox.diplomacy.target_blocked", target.suzerainName());
+    }
+
+    /**
+     * 写信对象逐行读数（一行一条），给云端判据断言「字段真有、取值也对」：
+     * {@code [diplo-target] 第=1 行=target-line-0 编号=2 立场=my_vassal 兵力=95 藩属=- 立场文本=我是其宗主 文本=…}。
+     *
+     * <p><b>为什么不能只报「目标行数=5」</b>：行数只证明有五个壳子，立场和兵力填没填、
+     * 填得对不对它一个字都说不出来（打回时就是五个壳子里只有国名）。所以一行一条、字段各报一份：
+     * {@code 立场}报语言键后半截（跨语言可断言），{@code 立场文本}报屏幕上真画出来的那几个字
+     * （两个对不上 = 翻译键没解析），{@code 文本}是整行原文（判据拿它验「兵力这个数真的在行里」）。</p>
+     */
+    private void logTargetRows() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < ROWS; i++) {
+            DiplomacyViewPayload.TargetView target = targetRows[i];
+            if (target == null) {
+                continue;
+            }
+            out.append("[diplo-target] 第=").append(i + 1)
+                    .append(" 行=target-line-").append(i)
+                    .append(" 编号=").append(target.polityId())
+                    .append(" 立场=").append(target.stance().key)
+                    .append(" 兵力=").append(target.troops())
+                    .append(" 城=").append(target.cities())
+                    .append(" 藩属=").append(target.suzerainPolityId() > 0
+                            ? String.valueOf(target.suzerainPolityId()) : "-")
+                    .append(" 立场文本=").append(blankAsDash(text(target.stance().langKey())))
+                    .append(" 藩属文本=").append(blankAsDash(suzerainSuffix(target)))
+                    .append(" 文本=").append(blankAsDash(targetLines[i]))
+                    .append('\n');
+        }
+        String dump = out.toString().stripTrailing();
+        if (dump.isEmpty() || dump.equals(targetDump)) {
+            return;
+        }
+        targetDump = dump;
+        for (String line : dump.split("\n")) {
+            LOGGER.info(line);
+        }
+    }
+
+    /**
+     * 「联盟栏够得着」自测（打回现象：第二条联盟行被面板底边横着切一半）。
+     *
+     * <p><b>为什么不能只说「.wb-diplo 是滚动容器」</b>：{@code overflow-y:auto} 只是页面里写着的一句话，
+     * 跟「玩家真的滚得到」是两件事：没溢出、溢出得不够、溢出被别的容器吃掉，写着 auto 一样够不着。
+     * 所以这里做实事：读端口高/内容高 → 把 {@code scrollTop} 推到底 → 等 AUI 缓动停住 →
+     * 读回滚了多少、顶行文字和第二条联盟行的上下缘 → 最后滚回 0 让画面恢复原样。</p>
+     *
+     * <p><b>为什么必须跨 tick</b>：{@code ScrollModel} 是按目标值每帧 0.2 系数逼近的（缓动），
+     * 推完当场读 {@code scrollTop} 还是 0，必须等几帧才看得出真滚了。</p>
+     *
+     * <p><b>只在装了调试脚手架的锅里跑</b>：玩家开面板不该看到面板自己抖一下；
+     * 云端拍图那套脚手架（aiscaffold）在，所以判据照样读得到这条读数。</p>
+     */
+    private void probeAllianceScroll() {
+        if (document == null || document.isDisposed() || scrollProbeStage >= 2
+                || !ModList.get().isLoaded("aiscaffold")) {
+            return;
+        }
+        Element box = document.getElementById("diplomacy");
+        Element.DOMRect boxRect = box == null ? null : box.getBoundingClientRect();
+        if (boxRect == null || boxRect.height <= 0) {
+            return;
+        }
+        ScrollLayout.Metrics metrics = ScrollLayout.metrics(box);
+        if (metrics == null || metrics.port().height() <= 0) {
+            return;
+        }
+        if (scrollProbeStage == 0) {
+            double limit = metrics.content().height() - metrics.port().height();
+            if (limit <= 0.5) {
+                return; // 这一帧还没溢出（内容随视图重画会涨），下次再看
+            }
+            scrollLimit = limit;
+            scrollBefore = box.getScrollTop();
+            scrollRowYBefore = rowY("alliance-line-1");
+            Element top = topVisibleText(box, boxRect);
+            scrollIdBefore = idOf(top);
+            scrollTextBefore = blankAsDash(top == null ? "" : textOf(top));
+            box.setScrollTop(limit);
+            scrollProbeStage = 1;
+            scrollProbeTicks = 0;
+            return;
+        }
+        scrollProbeTicks++;
+        double now = box.getScrollTop();
+        double target = box.getTargetScrollTop();
+        boolean settled = Math.abs(now - target) <= 0.5;
+        if (!settled && scrollProbeTicks < 60) {
+            return;
+        }
+        Element.DOMRect portAfter = box.getBoundingClientRect();
+        ScrollLayout.Metrics after = ScrollLayout.metrics(box);
+        Element topAfter = topVisibleText(box, portAfter);
+        double rowYAfter = rowY("alliance-line-1");
+        LOGGER.info("[diplo-scroll]"
+                + " 容器=diplomacy"
+                + " 视口高=" + oneDecimal(after.port().height())
+                + " 内容总高=" + oneDecimal(after.content().height())
+                + " 超出=" + oneDecimal(scrollLimit)
+                + " 可滚=" + (box.canScrollVertically() ? "yes" : "no")
+                + " 滚动前=" + oneDecimal(scrollBefore)
+                + " 滚动目标=" + oneDecimal(target)
+                + " 滚动后=" + oneDecimal(now)
+                + " 滚了=" + oneDecimal(now - scrollBefore)
+                + " 稳定=" + (settled ? "yes" : "no")
+                + " 等了=" + scrollProbeTicks
+                + " 联盟行y前=" + oneDecimal(scrollRowYBefore)
+                + " 联盟行y后=" + oneDecimal(rowYAfter)
+                + " 联盟行位移=" + oneDecimal(rowYAfter - scrollRowYBefore)
+                + " 联盟行底后=" + oneDecimal(rowBottom("alliance-line-1"))
+                + " 面板顶=" + oneDecimal(portAfter == null ? 0 : portAfter.y)
+                + " 面板底=" + oneDecimal(portAfter == null ? 0 : portAfter.y + portAfter.height)
+                + " 顶行前=" + scrollIdBefore
+                + " 顶行后=" + idOf(topAfter)
+                + " 顶行文本前=" + scrollTextBefore
+                + " 顶行文本后=" + blankAsDash(topAfter == null ? "" : textOf(topAfter)));
+        box.setScrollTop(0);
+        scrollProbeStage = 2;
+    }
+
+    private double rowY(String id) {
+        Element.DOMRect rect = rectOf(id);
+        return rect == null ? -1 : rect.y;
+    }
+
+    private double rowBottom(String id) {
+        Element.DOMRect rect = rectOf(id);
+        return rect == null ? -1 : rect.y + rect.height;
+    }
+
+    private static String idOf(Element element) {
+        if (element == null) {
+            return "-";
+        }
+        String id = element.getAttribute("id");
+        return id == null || id.isBlank() ? "#text" : id;
+    }
+
+    /**
+     * 滚动容器里「露在视口顶端」的那一行文字：滚动的直接证据 —— 真滚了，它就换了个人。
+     *
+     * <p>只认叶子（子节点里没有带字的东西），否则容器自己也能选中 —— 它的 y 也是最小的。</p>
+     */
+    private Element topVisibleText(Element container, Element.DOMRect port) {
+        if (container == null || port == null) {
+            return null;
+        }
+        Element best = null;
+        double bestY = Double.MAX_VALUE;
+        double bestHeight = Double.MAX_VALUE;
+        List<Element> stack = new ArrayList<>(container.getRenderChildren());
+        while (!stack.isEmpty()) {
+            Element element = stack.remove(stack.size() - 1);
+            if (element == null) {
+                continue;
+            }
+            stack.addAll(element.getRenderChildren());
+            if (!element.isVisible) {
+                continue;
+            }
+            Element.DOMRect rect = element.getBoundingClientRect();
+            if (rect == null || rect.height <= 0 || rect.y < port.y - 0.5) {
+                continue; // 压在视口上沿上面那半截不算「顶行」
+            }
+            boolean hasTextChild = false;
+            for (Element child : element.getRenderChildren()) {
+                if (child != null && !textOf(child).isBlank()) {
+                    hasTextChild = true;
+                    break;
+                }
+            }
+            if (hasTextChild || textOf(element).isBlank()) {
+                continue;
+            }
+            if (rect.y < bestY - 0.5 || (Math.abs(rect.y - bestY) <= 0.5 && rect.height < bestHeight)) {
+                best = element;
+                bestY = rect.y;
+                bestHeight = rect.height;
+            }
+        }
+        return best;
+    }
+
     private static double guiScale() {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null || minecraft.getWindow() == null) {

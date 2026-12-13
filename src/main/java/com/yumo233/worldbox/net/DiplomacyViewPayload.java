@@ -69,8 +69,63 @@ public record DiplomacyViewPayload(
             implements MailboxView.Alliance {
     }
 
-    /** 可以寄信的对象（写信区那几行，点一下就把编号填进输入框）。 */
-    public record TargetView(int polityId, String name) {
+    /**
+     * 目标的立场（面板每行中间那两个字的来源）。
+     *
+     * <p><b>为什么不直接传 {@code sim.Stance} 的序号</b>：{@code Stance} 是按「两国关系」记的，
+     * {@code VASSAL} 不分方向，而界面上一句「我是其宗主」和一句「我为其附庸」是相反的两件事；
+     * {@code TENSION} 又没有对应文案，漏到界面上就是一个翻译键或者空白。这里按
+     * <b>「从我这个王国出发的一句话」</b>重开一套，一种说法一个值，序号从 0 起（同步按序号走）。</p>
+     *
+     * <p>语言键 {@code worldbox.diplomacy.stance.<key>}，六个键在 {@code zh_cn} / {@code en_us} 里都已存在。</p>
+     */
+    public enum StanceView {
+        NEUTRAL("neutral"),
+        WAR("war"),
+        TRUCE("truce"),
+        ALLIANCE("alliance"),
+        MY_VASSAL("my_vassal"),
+        MY_SUZERAIN("my_suzerain");
+
+        private static final StanceView[] VALUES = values();
+
+        /** 语言键后半截；也是日志判据认的那个与语言无关的记号。 */
+        public final String key;
+
+        StanceView(String key) {
+            this.key = key;
+        }
+
+        public String langKey() {
+            return "worldbox.diplomacy.stance." + key;
+        }
+
+        /** 序号 → 立场；越界（旧包 / 未来值）一律当中立，别把整包读炸。 */
+        public static StanceView of(int ordinal) {
+            return ordinal >= 0 && ordinal < VALUES.length ? VALUES[ordinal] : NEUTRAL;
+        }
+    }
+
+    /**
+     * 可以寄信的对象（写信区那几行，点一下就把编号填进输入框）。
+     *
+     * <p><b>每行带四个读数</b>（item 216 打回时这里只有国名）：立场 {@link #stance()}、
+     * 兵力 {@link #troops()}、城数 {@link #cities()}，以及「它已经是别人的附庸」这层事实
+     * （{@link #suzerainPolityId()} 大于 0 且不是我自己）。
+     * 立场是<b>服务端从我这一侧算好的</b>，客户端不再自己从快照反推 —— 面板、AI 参谋读同一份。</p>
+     */
+    public record TargetView(int polityId, String name, StanceView stance, int troops, int cities,
+                            int suzerainPolityId, String suzerainName) {
+
+        public TargetView {
+            polityId = Math.max(0, polityId);
+            name = name == null ? "" : name;
+            stance = stance == null ? StanceView.NEUTRAL : stance;
+            troops = Math.max(0, troops);
+            cities = Math.max(0, cities);
+            suzerainPolityId = Math.max(0, suzerainPolityId);
+            suzerainName = suzerainName == null ? "" : suzerainName;
+        }
     }
 
     /**
@@ -194,7 +249,9 @@ public record DiplomacyViewPayload(
         }
         List<TargetView> out = new ArrayList<>(Math.min(values.size(), TARGET_LIMIT));
         for (TargetView value : values) {
-            out.add(new TargetView(Math.max(0, value.polityId()), cut(value.name(), NAME_LIMIT)));
+            out.add(new TargetView(Math.max(0, value.polityId()), cut(value.name(), NAME_LIMIT),
+                    value.stance(), value.troops(), value.cities(), value.suzerainPolityId(),
+                    cut(value.suzerainName(), NAME_LIMIT)));
             if (out.size() >= TARGET_LIMIT) {
                 break;
             }
@@ -306,6 +363,11 @@ public record DiplomacyViewPayload(
             TargetView target = targets.get(i);
             buf.writeVarInt(target.polityId());
             buf.writeUtf(target.name(), NAME_LIMIT);
+            buf.writeVarInt(target.stance().ordinal());
+            buf.writeVarInt(target.troops());
+            buf.writeVarInt(target.cities());
+            buf.writeVarInt(target.suzerainPolityId());
+            buf.writeUtf(target.suzerainName(), NAME_LIMIT);
         }
     }
 
@@ -330,7 +392,9 @@ public record DiplomacyViewPayload(
         int count = readCount(buf, TARGET_LIMIT);
         List<TargetView> out = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            out.add(new TargetView(buf.readVarInt(), buf.readUtf(NAME_LIMIT)));
+            out.add(new TargetView(buf.readVarInt(), buf.readUtf(NAME_LIMIT),
+                    StanceView.of(buf.readVarInt()), buf.readVarInt(), buf.readVarInt(),
+                    buf.readVarInt(), buf.readUtf(NAME_LIMIT)));
         }
         return out;
     }
