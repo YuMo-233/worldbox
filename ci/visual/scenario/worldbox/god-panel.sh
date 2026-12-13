@@ -318,9 +318,11 @@ distribute_scaffold_jars() {
 distribute_scaffold_jars
 
 # 服务端配置文件：run-server/ 是新建目录，MDG 不会替它铺 server.properties / eula.txt。
-# 缺了就用默认值起（level-type=normal、view-distance / simulation-distance=10）。上一跑 server.log 里
-# 就是 java.nio.file.NoSuchFileException: server.properties，随后主线程在「进沙盘推送选点栅格」时
-# 单 tick 超 60s 被看门狗强杀。照 prep-two-player.sh 铺平世界模板；已存在就不动，重跑不覆盖。
+# 缺了就用默认值起（level-type=normal、view-distance / simulation-distance=10、allow-flight=false），
+# 跑起来之前那一轮 server.log 里就有 java.nio.file.NoSuchFileException: server.properties。
+# 照 prep-two-player.sh 铺平世界模板；已存在就不动，重跑不覆盖。
+# 实测（run 49105387017）：铺上之后 Done 从 10.062s 降到 1.994s，但「进沙盘卡 60 秒」没变，
+# 看门狗照样强杀，栈仍停在 SetupService.gridOf → SandboxHeightmapSender.decorate。两边是两回事。
 [ -f "$SERVER_RUN_DIR/eula.txt" ] || cp "$HERE/two-player/eula.txt" "$SERVER_RUN_DIR/eula.txt"
 [ -f "$SERVER_RUN_DIR/server.properties" ] || cp "$HERE/two-player/server.properties" "$SERVER_RUN_DIR/server.properties"
 echo "== $SERVER_RUN_DIR 配置文件清单 ==" | tee -a "$RESULT"
