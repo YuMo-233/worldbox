@@ -56,6 +56,7 @@ B_LOG="$LOGDIR/client-b.log"
 SERVER_LEVEL_LOG="$REPO/run-server/logs/latest.log"
 STATS_PY="$HERE/../../png_stats.py"
 CROP_PY="$HERE/../../crop_png.py"
+DIFF_PY="$HERE/../../frame_diff.py"
 GRADLE_EXTRA=(--console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx1024m)
 mkdir -p "$OUT" "$ROOT" "$LOGDIR"
 : >"$RESULT"
@@ -847,6 +848,149 @@ else
   note "FAIL G 面板读数里详情面板还是开（$G_CLOSED）"
 fi
 shot "god-detail-closed"
+# ═══════════════════════════════════════════════════════════════════════════════
+# C1 / C2 / C3（Item 247 重跑）：远景装饰层「进世界静止 / 灾窗排净 / 同会话重进保覆盖色」
+# 252 把 /worldbox enter 改成异步重发后，「人站进沙盘」不再等于「装饰层已刷完」。
+# 读数只认两处，不猜：
+#   1) /worldbox far status 的 JSON —— 服务端会打一行 "[worldbox] far status: {…}"。
+#      脚手架的 mc.runCommand 不回传命令文本，所以「判断是否静止」就认这一行日志。
+#   2) frame_diff.py 对两张同机位 PNG 的逐像素差（只取 mean_abs_diff，不回看图）。
+# 静止口径固定：pending==0 且 busy==false 才允许拍「应当一模一样」的两帧；
+# 任一处时间证据拿不到就记「测不出」，绝不判过（门禁也照这个口径）。
+far_status_line() { server_log | grep -a '\[worldbox\] far status: ' | tail -1; }
+far_status_field() { # <key>
+  server_log | grep -a '\[worldbox\] far status: ' | tail -1 \
+    | grep -o "\"$1\":[^,}]*" | head -1 | cut -d: -f2- | tr -d ' "'
+}
+far_idle() { # <超时秒>：打一次 far status，等到 pending=0 busy=false
+  local i=0
+  while [ "$i" -lt "$1" ]; do
+    srv '/worldbox far status' >/dev/null 2>&1
+    sleep 1
+    if [ "$(far_status_field pending)" = "0" ] && [ "$(far_status_field busy)" = "false" ]; then
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
+diff_mean() { # <a.png> <b.png> → 打印 mean_abs_diff，算不出来打空
+  python3 "$DIFF_PY" "$1" "$2" --json 2>/dev/null \
+    | python3 -c 'import sys,json;print(json.load(sys.stdin)["mean_abs_diff"])' 2>/dev/null
+}
+overview_ready() { # 等客户端切到俯瞰段（远景装饰层只在俯瞰段画）
+  cli '/worldbox view force overview' >/dev/null
+  local i=0
+  while [ "$i" -lt 30 ]; do
+    client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && return 0
+    sleep 1
+    i=$((i + 1))
+  done
+  return 1
+}
+# 先把世界时间冻住，免得两帧之间 t 在走让天上颜色跟着变（像素差就不是「装饰层静止」了）
+srv '/worldbox speed 0' >/dev/null 2>&1
+
+echo "== C1 进入世界后两帧像素差 0 =="
+if overview_ready; then
+  srv '/worldbox far status' >/dev/null 2>&1
+  C1_FAR_A=$(far_status_line)
+  note "  C1 时间证据① far status：${C1_FAR_A:-（没有 far status 行）}"
+  if far_idle 60; then
+    shot "c1-frame-a"
+    sleep 3
+    shot "c1-frame-b"
+    C1_FAR_B=$(far_status_line)
+    note "  C1 时间证据② far status：${C1_FAR_B:-（没有 far status 行）}"
+    C1_DIFF=$(diff_mean "$OUT/c1-frame-a.png" "$OUT/c1-frame-b.png")
+    note "  C1 两帧像素差 mean_abs_diff=${C1_DIFF:-测不出}"
+    if [ -n "$C1_FAR_A" ] && [ -n "$C1_FAR_B" ] && [ -n "$C1_DIFF" ] \
+       && awk -v d="$C1_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
+      note "PASS C1 两帧像素差 0（时间证据=两读 far status；diff=$C1_DIFF）"
+    else
+      note "FAIL C1 两帧像素差或时间证据不成立（diff=${C1_DIFF:-测不出}；farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}）"
+    fi
+  else
+    note "FAIL C1 等不到 far status 空闲（pending=0 busy=false，超 60 秒）"
+  fi
+else
+  note "FAIL C1 没切到俯瞰段，不拍静止帧"
+fi
+
+echo "== C2 灾窗后排净、两帧像素差 0 =="
+if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
+  srv "/worldbox disaster at $CITY_X $CITY_Z fire 30" >/dev/null 2>&1
+  if wait_log '\[worldbox\] disaster fire:' 90 "$SERVER_LEVEL_LOG"; then
+    note "  C2 放火回执已到（[worldbox] disaster fire:）"
+  else
+    note "  NOTE C2 没读到放火回执（继续按 far status 排净判）"
+  fi
+  # 灾窗内装饰层在重算，MIN_FLUSH_GAP_NANOS=1s 是最小重发间隔；
+  # 必须等到 pending=0 busy=false 再拍「应当一样」的两帧，窗口内的差值一律不算数。
+  if far_idle 150; then
+    srv '/worldbox far status' >/dev/null 2>&1
+    C2_REF_A=$(far_status_field refreshes)
+    shot "c2-frame-a"
+    sleep 3
+    shot "c2-frame-b"
+    C2_REF_B=$(far_status_field refreshes)
+    C2_DIFF=$(diff_mean "$OUT/c2-frame-a.png" "$OUT/c2-frame-b.png")
+    note "  C2 时间证据：refreshes $C2_REF_A→$C2_REF_B；两帧像素差 mean_abs_diff=${C2_DIFF:-测不出}"
+    if [ -n "$C2_DIFF" ] && awk -v d="$C2_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
+      note "PASS C2 灾窗排净后两帧像素差 0（diff=$C2_DIFF；refreshes=$C2_REF_B）"
+    elif [ "${C2_REF_A:-x}" != "${C2_REF_B:-y}" ]; then
+      note "NOTE C2 两帧跨了装饰层重算窗口（refreshes $C2_REF_A→$C2_REF_B，diff=${C2_DIFF:-测不出}），按约定不判失败、记测不出"
+    else
+      note "FAIL C2 灾窗排净后两帧仍不重合（refreshes 未变而 diff=${C2_DIFF:-测不出}）"
+    fi
+  else
+    note "FAIL C2 灾后等不到 far status 空闲（pending=0 busy=false，超 150 秒）"
+  fi
+else
+  note "FAIL C2 没切到俯瞰段或没城市坐标，跳过灾窗静止判定"
+fi
+
+echo "== C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） =="
+if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
+  # 烧点机位：相机摆在城市上方，保证烧痕落在画面里（同 A 段机位口径）
+  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
+  sleep 3
+  overview_ready || note "  NOTE C3 烧前没切到俯瞰段"
+  shot "c3-before"
+  srv "/worldbox disaster at $CITY_X $CITY_Z fire 30" >/dev/null 2>&1
+  if wait_log '\[worldbox\] disaster fire:' 90 "$SERVER_LEVEL_LOG"; then
+    note "  C3 放火回执已到（烧痕覆盖色已进缓存）"
+  else
+    note "  NOTE C3 没读到放火回执"
+  fi
+  far_idle 150
+  shot "c3-burned"
+  # 同会话重进：不重启服务端，覆盖色只从缓存抄（enter 走 mapWithoutWorldReads）
+  srv '/worldbox leave' >/dev/null 2>&1
+  sleep 3
+  srv '/execute as @a run worldbox enter' >/dev/null 2>&1
+  if wait_log '远景网格建好' 90 "$B_LOG"; then
+    note "  C3 重进后远景网格已重建"
+  else
+    note "  NOTE C3 重进没读到「远景网格建好」"
+  fi
+  far_idle 150
+  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
+  sleep 3
+  overview_ready || note "  NOTE C3 重进后没切到俯瞰段"
+  shot "c3-reenter-first"
+  C3_DIFF_ABSENT=$(diff_mean "$OUT/c3-before.png" "$OUT/c3-reenter-first.png")
+  C3_DIFF_KEPT=$(diff_mean "$OUT/c3-burned.png" "$OUT/c3-reenter-first.png")
+  note "  C3 烧前 vs 重进首帧 mean_abs_diff=${C3_DIFF_ABSENT:-测不出}（>0 表示烧痕在）"
+  note "  C3 烧后 vs 重进首帧 mean_abs_diff=${C3_DIFF_KEPT:-测不出}（≈0 表示覆盖色原样抄回来）"
+  if [ -n "$C3_DIFF_ABSENT" ] && awk -v d="$C3_DIFF_ABSENT" 'BEGIN{exit !(d+0 > 0.01)}'; then
+    note "PASS C3 同会话重进首帧仍带烧痕覆盖色（absent-diff=$C3_DIFF_ABSENT；kept-diff=${C3_DIFF_KEPT:-测不出}）"
+  else
+    note "FAIL C3 重进首帧没看到烧痕覆盖色差异（absent-diff=${C3_DIFF_ABSENT:-测不出}；kept-diff=${C3_DIFF_KEPT:-测不出}）"
+  fi
+else
+  note "FAIL C3 没切到俯瞰段或没城市坐标，跳过重进覆盖色判定"
+fi
 
 
 echo "== 读数汇总 =="

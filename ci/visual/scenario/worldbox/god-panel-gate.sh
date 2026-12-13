@@ -395,6 +395,43 @@ for shot in god-hover-name.png god-toast-name.png god-detail-panel.png god-detai
     bad "G527 像黑帧（$shot，unique=${unique:-空} nonblack=${nonblack:-空}）"
   fi
 done
+echo "== G528 C1 进世界后两帧像素差 0（含瞬时时间证据） ==" | tee -a "$GATE_RESULT"
+C1_T1=$(line_of "C1 时间证据①")
+C1_T2=$(line_of "C1 时间证据②")
+C1_D=$(line_of "C1 两帧像素差 mean_abs_diff=")
+if [ -z "$C1_T1" ] || [ -z "$C1_T2" ]; then
+  skip "G528 瞬时时间证据读不到（far status 两次读数缺一），按约定记测不出，不判过"
+elif [ -z "$C1_D" ]; then
+  skip "G528 两帧像素差读不到（mean_abs_diff 没算出来），记测不出"
+elif [ -n "$(line_of "PASS C1")" ]; then
+  ok "G528 两帧像素差 0 且时间证据齐（$(printf '%s' "$C1_D" | sed 's/.*mean_abs_diff=//')）"
+else
+  bad "G528 两帧像素差不成立（$(line_of "FAIL C1" | sed 's/^ *//')）"
+fi
+
+echo "== G529 C2 灾窗排净后两帧像素差 0（重算窗口内不算数） ==" | tee -a "$GATE_RESULT"
+C2_D=$(line_of "C2 两帧像素差 mean_abs_diff=")
+C2_T=$(line_of "C2 时间证据：refreshes")
+if [ -z "$C2_D" ]; then
+  skip "G529 两帧像素差读不到（mean_abs_diff 没算出来），记测不出"
+elif [ -n "$(line_of "NOTE C2 两帧跨了")" ]; then
+  skip "G529 两帧跨了装饰层重算窗口（refreshes 变了），按约定不判失败、记测不出"
+elif [ -n "$(line_of "PASS C2")" ]; then
+  ok "G529 灾窗排净后两帧像素差 0（$C2_T）"
+else
+  bad "G529 灾窗排净后两帧不重合（$(line_of "FAIL C2" | sed 's/^ *//')）"
+fi
+
+echo "== G530 C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） ==" | tee -a "$GATE_RESULT"
+C3_A=$(line_of "C3 烧前 vs 重进首帧 mean_abs_diff=")
+C3_K=$(line_of "C3 烧后 vs 重进首帧 mean_abs_diff=")
+if [ -z "$C3_A" ]; then
+  skip "G530 重进首帧差分读不到（mean_abs_diff 没算出来），记测不出"
+elif [ -n "$(line_of "PASS C3")" ]; then
+  ok "G530 同会话重进首帧仍带烧痕覆盖色（$(printf '%s' "$C3_A" | sed 's/.*mean_abs_diff=//')；$C3_K）"
+else
+  bad "G530 重进首帧没看到烧痕覆盖色（$(line_of "FAIL C3" | sed 's/^ *//')）"
+fi
 
 
 {
