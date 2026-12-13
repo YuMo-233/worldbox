@@ -112,13 +112,11 @@ public class SimAgentGameTest {
         // 再走 40 tick 走到位并站住
         for (int i = 0; i < 40; i++) {
             agent.tick();
-            traceTick(kind, i, agent);
         }
         float yawStand1 = agent.getYRot();
         double standX = agent.getX();
         for (int i = 0; i < 20; i++) {
             agent.tick();
-            traceTick(kind, i, agent);
         }
         float yawStand2 = agent.getYRot();
         logLine(kind + "_legs", String.format(Locale.ROOT,
@@ -129,7 +127,6 @@ public class SimAgentGameTest {
         agent.setSimTarget(agent.getX() - 5.0d, agent.getZ());
         for (int i = 0; i < 20; i++) {
             agent.tick();
-            traceTick(kind, i, agent);
         }
         float yawTurned = agent.getYRot();
         logLine(kind + "_legs", String.format(Locale.ROOT,
@@ -165,26 +162,5 @@ public class SimAgentGameTest {
 
         agent.discard();
         helper.succeed();
-    }
-
-    /**
-     * 逐 tick 追一次读数：位置 / sim 目标 / 距离 / 期望朝向 / 当前朝向。
-     *
-     * <p>只读，不写任何状态。{@code desired} 是在测试侧按 {@code applySimTransform} 的同一套算法重算的
-     * （{@code simTargetYaw} 为 NaN 时走 {@code yawToward}，否则用给定的 yaw），
-     * 这样「模拟层以为该朝哪」和「真身实际朝哪」就能逐 tick 对上。</p>
-     */
-    private static void traceTick(String kind, int i, SimAgentEntity agent) {
-        double dx = agent.simTargetX() - agent.getX();
-        double dz = agent.simTargetZ() - agent.getZ();
-        double dist = Math.sqrt(dx * dx + dz * dz);
-        float simYaw = agent.simTargetYaw();
-        String desired = Float.isNaN(simYaw)
-                ? String.format(Locale.ROOT, "yawToward(%.2f)", Math.atan2(dz, dx) * 180.0d / Math.PI - 90.0d)
-                : String.format(Locale.ROOT, "simYaw(%.2f)", simYaw);
-        logLine(kind + "_trace", String.format(Locale.ROOT,
-                "t%02d 位置=(%.4f,%.4f) 目标=(%.4f,%.4f) dist=%.6f desired=%s yRot=%.2f",
-                i, agent.getX(), agent.getZ(), agent.simTargetX(), agent.simTargetZ(),
-                dist, desired, agent.getYRot()));
     }
 }
