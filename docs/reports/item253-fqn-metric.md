@@ -1198,3 +1198,41 @@ sandbox | production+test | yes
 根目录 | production | -
 reverse_edge_count_fqn_inclusive: 4
 ```
+
+## 七、rebase 到 master 后的复测（2026-12-14）
+
+复测树 = `origin/master` `a35a30f1`（234 已并入）+ 本 item 单提交 `a9ad85d2`。本节读数取代上面所有「当时读数」；上面的表格只作为「新旧脚本同树 A/B 一致」的证据保留。
+
+老 14 字段（新旧脚本各跑一次、逐字节比对，全部一致）：
+
+| 字段 | 值 |
+|---|---|
+| `scanned_java_files` | 478 |
+| `sim_package` | com.yumo233.worldbox.sim |
+| `sim_type_count` | 98 |
+| `sim_production_type_count` | 75 |
+| `sim_production_public_method_count` | 429 |
+| `sim_public_type_count` | 49 |
+| `sim_public_method_count` | 434 |
+| `external_package_count` | 14 |
+| `reverse_edge_count` | 0 |
+| `reverse_edge_count_all` | 3 |
+| `reverse_edge_count_test_only` | 3 |
+| `gametest_class_count` | 36 |
+| `gametest_sim_import_count` | 107 |
+| `sim_production_outbound_file_count` | 0（清单为空） |
+
+FQN 新增列：`fqn_reference_count` 53、`fqn_javadoc_reference_count` 2、`reverse_edge_count_fqn_inclusive` 3。
+
+### 4 → 3 的原因（不动正则）
+
+`reverse_edge_count_fqn_inclusive` 从当时的 4 掉到 3，是 master 自己的改动：`d6fafe81`「根目录配置走端口」把 `SimHost` 对根包 `Config` 的 import 换成端口，`根目录` 那条生产反向边消失，`god` / `net` / `sandbox` 三条仍在。这一列数的是「外部包条数」，不是引用次数，所以它本来就不等于 `fqn_reference_count`（53 = 引用出现次数）。
+
+### 反证（本轮重测）
+
+1. 把 `src/main/java/com/yumo233/worldbox/sim/SimHost.java:191` 的 `com.yumo233.worldbox.sandbox.SetupSession` 全限定名写法临时改成短名 → `fqn_reference_count` 53 → **52**。
+2. 按字节还原该文件 → 回到 **53**（`git status` 干净）。
+3. 更粗的一刀：把 sim 生产代码里所有 `com.yumo233.worldbox.net.` 前缀临时去掉（命中 3 个文件）→ `fqn_reference_count` 53 → **1**（只剩 sandbox 那条）；`git checkout --` 还原后回到 **53**。
+
+`reverse_edge_count_fqn_inclusive` 在这两组里都是 3 不动：`net` / `sandbox` 本来就有测试代码诱导的反向边，FQN 只是把 `induced_by` 从「仅测试」升级成「生产 + 测试」。所以判「FQN 口径是否真的挂着」要看 `fqn_reference_count` 与逐行表，不看这条汇总数。
+
