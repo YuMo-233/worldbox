@@ -51,7 +51,10 @@ public final class ResidentTickBudgetGameTest {
      * 自己在演化（饿死 / 病死 / 走远被回收 / 到期），不是实体层把 tick 拖慢。反向验证时改成
      * {@code COUNT}，让补摆不触发、断言回到原来的严格行为。</p>
      */
-    private static final int MIN_PRESENT = COUNT * 9 / 10;
+    private static final int MIN_PRESENT = COUNT;
+
+    /** 反向验证开关：临时关掉补摆，断言回到原来的严格行为（量的时候必须满编）。 */
+    private static final boolean REFILL_FOR_REVERSE_PROOF = false;
 
     /** 补摆之后等多少 tick 再数：给 summon 出来的真身落地、进 {@code getAllEntities} 的时间。 */
     /** 补摆之后等多少 tick 再读：{@code getTickTimesNanos()} 是最后 100 tick 的滚动窗口，
@@ -156,7 +159,7 @@ public final class ResidentTickBudgetGameTest {
             GameTestSupport.FakeSource source, BlockPos base) {
         Sample sample = readSample(level, server);
         GameTestSupport.logLine("tick budget", sample.describe());
-        if (sample.present() < MIN_PRESENT) {
+        if (REFILL_FOR_REVERSE_PROOF && sample.present() < MIN_PRESENT) {
             GameTestSupport.logLine("tick budget refill", String.format(Locale.ROOT,
                     "present=%d min=%d expected=%d 缺人，补摆一轮再读", sample.present(), MIN_PRESENT, COUNT));
             int spawned = summonOwn(level, server, source, base);
