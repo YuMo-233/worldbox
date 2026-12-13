@@ -11,6 +11,9 @@ import com.yumo233.worldbox.far.WorldBoxNetwork;
 import com.yumo233.worldbox.game.GameRuleSet;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxEnvironment;
+import com.yumo233.worldbox.sandbox.SandboxSimStore;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.net.SimSyncService;
@@ -127,6 +130,10 @@ public class WorldBoxMod {
         SimHost.setTerrainSourceFactory(HeightmapTerrainSource::new);
         // 对局规则端口（ADR 0027 第 2 节 game 行）：规则是热项，game 侧每次现读，sim 只认 SimRuleSet
         SimHost.setRuleSetFactory(GameRuleSet::new);
+        // 沙盘维度键 / 环境 / 存档端口（ADR 0027 第 2 节 sandbox 行）：维度归 SimHost 持有，参数与存档走端口
+        SimHost.setSandboxDimension(SandboxDimension.KEY);
+        SimHost.setEnvironmentFactory(SandboxEnvironment::new);
+        SimHost.setStoreFactory(SandboxSimStore::new);
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态

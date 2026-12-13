@@ -12,14 +12,12 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.advisor.PendingOrders;
-import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
-import com.yumo233.worldbox.sandbox.SandboxParams;
-import com.yumo233.worldbox.sandbox.SimSavedData;
 
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.Level;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
@@ -70,6 +68,34 @@ public final class SimHost {
         ruleSetFactory = factory;
     }
 
+    /**
+     * 沙盘维度键（ADR 0027 第 2 节 sandbox 行）。维度归 {@code SimHost} 持有、不进
+     * {@link SimEnvironment} 端口：{@code ResourceKey<Level>} 是 {@code net.minecraft} 类型，
+     * 而本类就是 sim 里唯一碰 {@code net.minecraft} 的那个类。值由 {@code WorldBoxMod} 给。
+     */
+    private static ResourceKey<Level> sandboxDimension;
+
+    /** 沙盘环境端口（棋盘参数 / 种子）：按世界造一份，怎么读由 sandbox 侧定。 */
+    private static Function<ServerLevel, SimEnvironment> environmentFactory;
+
+    /** 模拟存档端口：sim 只认一份字节，编解码由 sandbox 侧做。 */
+    private static Function<MinecraftServer, SimStore> storeFactory;
+
+    /** 注入沙盘维度键；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setSandboxDimension(ResourceKey<Level> key) {
+        sandboxDimension = key;
+    }
+
+    /** 注入沙盘环境端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setEnvironmentFactory(Function<ServerLevel, SimEnvironment> factory) {
+        environmentFactory = factory;
+    }
+
+    /** 注入模拟存档端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setStoreFactory(Function<MinecraftServer, SimStore> factory) {
+        storeFactory = factory;
+    }
+
     private SimHost() {
     }
 
@@ -89,7 +115,7 @@ public final class SimHost {
         if (sim != null) {
             return sim;
         }
-        ServerLevel level = server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server.getLevel(sandboxDimension);
         if (level == null) {
             return null;
         }
@@ -123,14 +149,14 @@ public final class SimHost {
             return;
         }
         if (DISK_STATE_DROPPED.add(server)) {
-            SimSavedData.get(server).clear();
+            storeFactory.apply(server).clear();
             LOGGER.info("[worldbox] 测试服务器：丢掉盘上的旧模拟存档，这一轮从自动开局起跑");
         }
     }
 
     /**
      * 有存档就先恢复，没有才走自动开局。读档失败（版本不认识 / 数据坏了）当没存档，
-     * 该记的日志在 {@code SimSavedData} 里记过了。
+     * 该记的日志在存档层里记过了。
      *
      * <p>「空局」存档（一个王国一座城都没有）不恢复，改走自动开局：{@code setup start}
      * 之后直接退出世界的话存档就是空的，选点进度只活在内存里，重进时接着摆一个空棋盘
@@ -138,9 +164,10 @@ public final class SimHost {
      */
     private static SandboxSim restoreOrCreate(MinecraftServer server, ServerLevel level) {
         try {
-            SimSavedData saved = SimSavedData.get(server);
-            if (saved.hasState()) {
-                com.yumo233.worldbox.net.SimStateRecord state = saved.state();
+            SimStore store = storeFactory.apply(server);
+            if (store.hasState()) {
+                com.yumo233.worldbox.net.SimStateRecord state =
+                        com.yumo233.worldbox.net.SimStateRecord.decode(store.load());
                 if (state.cities.isEmpty() && state.polities.isEmpty()) {
                     LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
                 } else {
@@ -169,14 +196,14 @@ public final class SimHost {
      * <p>已经存在模拟核心时也照样换掉（旧的那个连王国一起扔）。
      */
     public static SandboxSim startEmpty(MinecraftServer server) {
-        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
         if (level == null) {
             return null;
         }
         // 换局（或原地清空）之后，上一局的带条件命令一条都不该留着
         PendingOrders.clear();
         SandboxSim existing = SIMS.get(server);
-        int size = SandboxParams.get().size();
+        int size = environmentFactory.apply(level).size();
         // 地形没变（种子 / 尺寸都一致）就原地 reset：调用方手里拿的那个 SandboxSim 引用
         // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
         if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
@@ -194,9 +221,9 @@ public final class SimHost {
 
     /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
     private static SandboxSim shell(ServerLevel level) {
-        SandboxParams params = SandboxParams.get();
-        int size = params.size();
-        int seaLevel = params.seaLevel();
+        SimEnvironment env = environmentFactory.apply(level);
+        int size = env.size();
+        int seaLevel = env.seaLevel();
         SandboxSim sim = new SandboxSim(deriveSeed(level), size, buildTerrain(level, size, seaLevel));
         sim.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
         sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
@@ -278,19 +305,20 @@ public final class SimHost {
         if (sim == null) {
             return -1;
         }
-        SimSavedData.get(server).setState(sim.currentState());
+        storeFactory.apply(server).save(sim.currentState().encode());
         return sim.cities().size();
     }
 
     /** 当前的存档快照（内存里的那份，不落盘）；没有存档返回 null。 */
     public static com.yumo233.worldbox.net.SimStateRecord savedState(MinecraftServer server) {
-        return server == null ? null : SimSavedData.get(server).state();
+        byte[] data = server == null ? null : storeFactory.apply(server).load();
+        return data == null ? null : com.yumo233.worldbox.net.SimStateRecord.decode(data);
     }
 
     /** 丢掉存档（{@code setup reset} 用）。 */
     public static void clearSaved(MinecraftServer server) {
         if (server != null) {
-            SimSavedData.get(server).clear();
+            storeFactory.apply(server).clear();
         }
     }
 
@@ -449,14 +477,14 @@ public final class SimHost {
 
     private static void writeState(MinecraftServer server, SandboxSim sim) {
         try {
-            SimSavedData.get(server).setState(sim.currentState());
+            storeFactory.apply(server).save(sim.currentState().encode());
         } catch (RuntimeException e) {
             LOGGER.warn("[worldbox] 模拟存档写入失败（不影响本局）", e);
         }
     }
 
     /**
-     * 世界要保存了：先把模拟状态塞进 {@link SimSavedData}，这样紧随其后的世界存档
+     * 世界要保存了：先把模拟状态经存档端口写下去，这样紧随其后的世界存档
      * 会把这一份一起写下去（退出世界前不会丢最后一局）。
      */
     @SubscribeEvent
@@ -494,8 +522,7 @@ public final class SimHost {
      */
     private static SandboxSim create(MinecraftServer server, ServerLevel level) {
         long seed = deriveSeed(level);
-        SandboxParams params = SandboxParams.get();
-        int size = params.size();
+        int size = environmentFactory.apply(level).size();
 
         int settleDistance = Config.SIM_SETTLE_MIN_DISTANCE.getAsInt();
         int aiPolities = Config.SIM_AI_POLITIES.getAsInt();
@@ -588,15 +615,15 @@ public final class SimHost {
      * {@code /worldbox setup three} 省略 seed 参数时用的也是这个值。
      */
     public static long deriveSeed(ServerLevel level) {
-        // 地形种子只在生成器里有一份（见 SandboxChunkGenerator#effectiveSeed）：
+        // 地形种子经端口取（sandbox 实现里就是 SandboxChunkGenerator#effectiveSeed）：
         // 开过对局就是本局种子，没开过就是服务器世界种子。
-        // 这样「重建一局」连 AI 国名/国色那一套也跟着换，不会两局同名同色。
-        return SimRules.mix(SandboxChunkGenerator.effectiveSeed(level), 0x57424D32L, 0, 0);
+        // 再混一个常量派生出模拟种子，这样「重建一局」连 AI 国名/国色那套也跟着换。
+        return SimRules.mix(environmentFactory.apply(level).seed(), 0x57424D32L, 0, 0);
     }
 
     /** 取这台服务器沙盘世界派生的模拟种子；没有沙盘返回 0。 */
     public static long seedOf(MinecraftServer server) {
-        ServerLevel level = server == null ? null : server.getLevel(SandboxDimension.KEY);
+        ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
         return level == null ? 0L : deriveSeed(level);
     }
 

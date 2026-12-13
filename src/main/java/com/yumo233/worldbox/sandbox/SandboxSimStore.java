@@ -1,0 +1,47 @@
+package com.yumo233.worldbox.sandbox;
+
+import net.minecraft.server.MinecraftServer;
+
+import com.yumo233.worldbox.net.SimStateRecord;
+import com.yumo233.worldbox.sim.SimStore;
+
+/**
+ * {@link SimStore} 的 sandbox 侧实现（ADR 0027 第 2 节 sandbox 行）。
+ *
+ * <p>端口只认「一份字节」，存档的数据结构与编解码全在这一侧：读出来先
+ * {@code SimStateRecord#encode()} 成字节，写回去先 {@code SimStateRecord#decode(byte[])}
+ * 成记录再交给 {@link SimSavedData}。sim 因此不必认得存档长什么样。</p>
+ */
+public final class SandboxSimStore implements SimStore {
+
+    private final MinecraftServer server;
+
+    public SandboxSimStore(MinecraftServer server) {
+        this.server = server;
+    }
+
+    @Override
+    public byte[] load() {
+        SimStateRecord state = SimSavedData.get(this.server).state();
+        return state == null ? null : state.encode();
+    }
+
+    @Override
+    public void save(byte[] data) {
+        if (data == null) {
+            clear();
+            return;
+        }
+        SimSavedData.get(this.server).setState(SimStateRecord.decode(data));
+    }
+
+    @Override
+    public boolean hasState() {
+        return SimSavedData.get(this.server).hasState();
+    }
+
+    @Override
+    public void clear() {
+        SimSavedData.get(this.server).clear();
+    }
+}
