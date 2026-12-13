@@ -24,7 +24,7 @@ import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;

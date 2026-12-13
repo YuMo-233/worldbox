@@ -18,7 +18,7 @@ import com.yumo233.worldbox.net.LogClearPayload;
 import com.yumo233.worldbox.sim.EventLog;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 import com.yumo233.worldbox.sim.SimView;
 
 /**

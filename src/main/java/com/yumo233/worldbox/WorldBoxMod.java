@@ -11,7 +11,7 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxChunkManager;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 import com.yumo233.worldbox.worldgen.WorldBoxWorldgen;
 
 import net.minecraft.core.registries.Registries;

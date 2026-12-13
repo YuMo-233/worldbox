@@ -27,7 +27,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TravelTargets;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 import com.yumo233.worldbox.sim.SimView;
 
 /**
