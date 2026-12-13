@@ -73,6 +73,40 @@ wait_in() {
     return 1
 }
 
+# 等日志里**新出现**一行匹配：先记下此刻已有的匹配行数，再等行数涨上去。
+# 比 wait_in 稳：wait_in 是「整窗重扫，窗口内没有就判超时」，信号恰好落在窗口
+# 边界外（刚超时 3 秒才打出来）就会被误判成红；按行数增量判不会漏。
+wait_new_line() {
+    local pattern="$1" limit="${2:-120}" base hits i=0
+    base=$(log_lines "$pattern" | grep -ac . || true)
+    while [ "$i" -lt "$limit" ]; do
+        hits=$(log_lines "$pattern" | grep -ac . || true)
+        if [ "$hits" -gt "$base" ]; then
+            return 0
+        fi
+        sleep 2
+        i=$((i + 2))
+    done
+    return 1
+}
+
+# 等最后一条名牌诊断里真的出现「首都牌面 #i L,T WxH」矩形。
+# 渲染器隔几秒才打一条，直接读 diag_tail 可能读到「本帧 0 块、牌面 无」的帧，
+# 裁特写就没了依据——先把矩形等出来再裁。
+wait_plate_rect() {
+    local limit="${1:-120}" i=0
+    while [ "$i" -lt "$limit" ]; do
+        if diag_tail | sed -E 's/^.*worldbox 名牌诊断: //' \
+            | sed -nE 's/.*首都牌面 #([0-9]+) ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+).*/\1/p' \
+            | grep -aq .; then
+            return 0
+        fi
+        sleep 2
+        i=$((i + 2))
+    done
+    return 1
+}
+
 # 像素艺术层会把画面整体偏一截（云端实测约 120 像素），机位挪完要先用 ±2 格“抖”一下
 # 让渲染器重建一次画布，否则拍的还是上一张 canvas。
 refresh_view() {   # $1=x $2=z
@@ -161,6 +195,12 @@ fi
 DEV_NAME=$(printf '%s' "$DEV_PLACE" | sed -n 's/.*王国 #[0-9]*「\([^」]*\)」.*/\1/p')
 reading "name.dev=${DEV_NAME:-NA}"
 
+# 落子完成后切旁观者：开跑时 GameService 会把选点阶段存的模式还原成创造并关掉飞行，
+# 高空机位会自由落体——tp 到 y=420 后约 15 秒就掉回地面，所有名牌被距离剔除，
+# 既拍不到牌也等不到 ally-cell。旁观者无碰撞无摔伤，机位钉得住。
+srv '/worldbox god on' >/dev/null || true
+note "  已切旁观者（上帝视角），高空机位不再落体"
+
 step "4 两个 AI 政体（无 playerUuid）各建一座城"
 # 建 polity：回复里带王国号就用它，没带就按顺序兜底（空局后是 #1 玩家、#2、#3）。
 REP=$(srv_rep '/worldbox sim polity new 甲国')
@@ -228,6 +268,7 @@ tp "$WX" 760 "$WZ" 0 90 || true
 sleep 4
 refresh_view "$WX" "$WZ"
 wait_plates_stable 90 || note "【警】宽景名牌没稳定"
+wait_plate_rect 60 || note "【警】宽景里没有首都牌面矩形"
 shot_valid 00-wide.png
 reading "wide.camera=$WX,760,$WZ plates=$(diag_tail | sed -E 's/.*本帧画 ([0-9]+) 块.*/\1/')"
 reading "wide.colors=$(diag_tail | sed -nE 's/.*王国色 ([^ ]*).*/\1/p')"
@@ -237,6 +278,7 @@ tp "$DX" 420 "$DZ" 0 90 || true
 sleep 4
 refresh_view "$DX" "$DZ"
 wait_plates_stable || note "【警】名牌没稳定"
+wait_plate_rect 60 || note "【警】对照帧里没有首都牌面矩形"
 shot_valid 03-noalliance.png
 
 step "7 玩家政体发结盟信，控制台用 respond 替甲国作答"
@@ -267,20 +309,25 @@ fi
 srv '/worldbox sim speed 0' >/dev/null
 
 step "8 等客户端把盟国纹章格画出来，同机位重拍 + 裁特写"
-if wait_in '\[nameplate\] ally-cell' 180; then
-    note "$(last_line '\[nameplate\] ally-cell')"
-else
-    note "【红】客户端没打 [nameplate] ally-cell"
-fi
-sleep 3
+# 顺序不能反：ally-cell 是渲染器在**画出盟国纹章格的那一帧**才打的，机位没摆对之前
+# 干等必然落空（云端实测：旧机位空等 180 秒判超时，超时后 3 秒信号才出现）。
+# 先摆相机，再按「行数增量」等新出现的 ally-cell 行。
 tp "$DX" 420 "$DZ" 0 90
 sleep 4
 refresh_view "$DX" "$DZ"
 wait_plates_stable || note "【警】名牌没稳定"
+wait_plate_rect 120 || note "【警】诊断里始终没有首都牌面矩形"
+if wait_new_line '\[nameplate\] ally-cell' 240; then
+    note "$(last_line '\[nameplate\] ally-cell')"
+else
+    note "【红】客户端没打 [nameplate] ally-cell"
+fi
 shot_valid 01-overview.png
 
 # 特写：从最后一条诊断里取「首都牌面」矩形与「盟友格位」逐格矩形，
 # 裁成一条「名牌 + 纹章格」的长条再放大——只给人看，不参与断言。
+wait_plate_rect 60 || note "【警】特写前诊断里没有首都牌面矩形"
+
 diag=$(diag_tail | sed -E 's/^.*worldbox 名牌诊断: //')
 plate=$(printf '%s' "$diag" | sed -nE 's/.*首都牌面 #([0-9]+) ([0-9]+),([0-9]+) ([0-9]+)x([0-9]+).*/\1 \2 \3 \4 \5/p')
 if [ -n "$plate" ]; then
@@ -295,6 +342,8 @@ if [ -n "$plate" ]; then
     Y1=$((PT + PH + 16)); [ "$Y1" -gt "$H" ] && Y1=$H
     CW=$((X1 - X0)); CH=$((Y1 - Y0))
     reading "closeup.rect=$X0,$Y0,$CW,$CH plate=#$IDX slots=${slots:-无}"
+
+    reading "closeup.allys=$(printf '%s' "$diag" | sed -nE 's/.*盟友格样 ([^，]*).*/\1/p')"
     if python3 ci/visual/crop_png.py --in "$OUT/01-overview.png" --out "$OUT/02-closeup.png" \
             --rect "$X0,$Y0,$CW,$CH" --scale 4 2>&1 | sed 's/^/  /'; then
         note "  特写已裁：$OUT/02-closeup.png"
