@@ -129,6 +129,7 @@ public class SimAgentGameTest {
         agent.setSimTarget(agent.getX() - 5.0d, agent.getZ());
         for (int i = 0; i < 20; i++) {
             agent.tick();
+            traceTick(kind, i, agent);
         }
         float yawTurned = agent.getYRot();
         logLine(kind + "_legs", String.format(Locale.ROOT,
