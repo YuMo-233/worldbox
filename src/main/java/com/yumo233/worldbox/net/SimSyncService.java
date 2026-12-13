@@ -1,4 +1,4 @@
-package com.yumo233.worldbox.sim;
+package com.yumo233.worldbox.net;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -13,10 +13,12 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
-import com.yumo233.worldbox.net.SimSnapshot;
-import com.yumo233.worldbox.net.SimSnapshotPayload;
-import com.yumo233.worldbox.net.SimSnapshotStreamCodec;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.ResidentPlacement;
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;

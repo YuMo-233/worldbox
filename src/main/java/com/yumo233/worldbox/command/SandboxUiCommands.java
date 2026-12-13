@@ -17,7 +17,7 @@ import net.minecraft.server.MinecraftServer;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.SimSnapshot;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 
 /**
  * {@code /worldbox ui ...}：M4 界面开关、选中、状态（工单里唯一允许往

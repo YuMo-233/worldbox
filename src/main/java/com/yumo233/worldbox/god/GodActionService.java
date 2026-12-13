@@ -18,7 +18,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimSyncService;
+import com.yumo233.worldbox.net.SimSyncService;
 
 /**
  * 上帝面板按钮的<b>服务端落点</b>：把 {@link GodActionKind} 翻译成一次已有的服务调用。
