@@ -97,12 +97,19 @@ def parse_layers(lines: list[str]) -> list[dict]:
 
 
 def parse_legend(lines: list[str]) -> tuple[list[tuple[str, str]], list[dict]]:
-    """返回（汇总行里的 ``(名字, 色)`` 列表, 逐行 DOM 回读列表），都取最后一次写的。"""
+    """返回（汇总行里的 ``(名字, 色)`` 列表, 逐行 DOM 回读列表），取**最后一批非空**的那次。
+
+    为什么不是「最后一次」：收尾时切回王国图层会再写一次图例，那一批必然是空（联盟档才有图例）。
+    直接取最后一次，就会把实测拍到的两行丢掉，整轮变假红（云端第一次真跑就是这样）。
+    所以改成「记住最后一个带行的批次」，同时带它自己的汇总行，两者不会错配。
+    """
     summary: list[tuple[str, str]] = []
     rows: list[dict] = []
+    best_summary: list[tuple[str, str]] = []
+    best_rows: list[dict] = []
     for line in lines:
         # 先认逐行读数：汇总行的正则也能匹配这几行（``legend name=...`` 里也有 ``legend=``），
-        # 顺序反了就会被当成「新一批汇总开头」把刚读到的行清空——实测就是这样白丢了两行。
+        # 顺序反了就会被当成「新一批汇总开头」把刚读到的行清空。
         match = LEGEND_ROW_RE.search(line)
         if match:
             rows.append({
@@ -114,6 +121,8 @@ def parse_legend(lines: list[str]) -> tuple[list[tuple[str, str]], list[dict]]:
             continue
         match = LEGEND_SUM_RE.search(line)
         if match:
+            if rows:
+                best_summary, best_rows = summary, rows
             summary = []
             for item in match.group(1).split(","):
                 if not item:
@@ -123,7 +132,9 @@ def parse_legend(lines: list[str]) -> tuple[list[tuple[str, str]], list[dict]]:
                     summary.append((name, color.upper()))
             # 汇总行之后往往是新的一批逐行读数：清空，别把上一档的残影算进来
             rows = []
-    return summary, rows
+    if rows:
+        best_summary, best_rows = summary, rows
+    return best_summary, best_rows
 
 
 def parse_roster(lines: list[str]) -> dict[int, str]:
@@ -235,6 +246,9 @@ def judge(layers: list[dict], summary, rows, roster: dict[int, str]) -> int:
     # 6) 图例名字 vs 服务端名册
     if not roster:
         verdict.check(False, "6 联盟名册", "服务端名册为空 —— 图例名字没有独立来源可对账")
+    elif not rows:
+        # 根本没读到图例行时不能空着一个 ✓ 过去：那等于「名字随便写也算过」。
+        verdict.check(False, "6 图例名字对上名册", "图例一行都没读到 —— 没有名字可以对账")
     else:
         unknown = [row["name"] for row in rows if row["name"] not in roster.values()]
         verdict.check(not unknown, "6 图例名字对上名册",
