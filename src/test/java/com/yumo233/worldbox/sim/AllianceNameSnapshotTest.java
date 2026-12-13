@@ -22,8 +22,13 @@ class AllianceNameSnapshotTest {
 
     private static final long SEED = 20261206L;
     private static final int SIZE = 64;
-    /** 旧口径的盟色（改前直接抄发起国的王国色）；现在已不参与取色，留着只是提醒别再拿它断言。 */
-    private static final int REQUESTED_COLOR = 0xFF2A6BFF;
+    /**
+     * 旧口径的盟色（改前直接抄发起国的王国色，这里是草绿）。
+     *
+     * <p>取值要点：**不能取联盟色板里的任何一个色** —— 取 {@code #2A6BFF} 的话，1 号盟的盟色
+     * 正好也是它，「传进来的颜色没生效」这条断言就永远分不清是真的没生效，还是恰巧相等。</p>
+     */
+    private static final int REQUESTED_COLOR = 0xFF00A693;
 
     private static SandboxSim newSim() {
         return new SandboxSim(SEED, SIZE, SimTerrain.allLand());
