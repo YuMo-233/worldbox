@@ -75,7 +75,6 @@ echo "verdict=${verdict}" >>"$OUT"
     echo '```'
     cat "$OUT"
     echo '```'
-    echo "verdict=${verdict}"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # 正文已经逐行 tee 到 stdout 了，末尾不要再 cat 一遍：
