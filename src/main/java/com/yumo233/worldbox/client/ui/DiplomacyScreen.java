@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Box;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.event.Event;
 import com.sighs.apricityui.screen.ApricityScreen;
@@ -949,13 +950,19 @@ public class DiplomacyScreen extends ApricityScreen {
     }
 
     /**
-     * 把面板里的提示行 / 联盟行按各自盒宽预先折好，用 {@code \n} 连起来下发。
+     * 把面板里的提示行 / 联盟行按各自的**可用宽**预先折好，用 {@code \n} 连起来下发。
      *
      * <p>为什么在 Java 里折：{@code .wb-hint} 的 {@code white-space} 已改成 {@code pre-wrap}，
      * AUI 会把 {@code \n} 当硬换行（{@code style/Text.java wrapUncached} 先 {@code splitLines}），
-     * 所以下发几行它就画几行，不再靠省略号。折宽取 AUI 自己解出的折行宽（装不到时退回盒宽），
-     * 保证下发的每一行都在 AUI 的折宽之内，不会被它再折一次。
-     * 折行工具是通用工具 {@link TextWrap}，与放置确认框、yumoai 提示同一份实现。</p>
+     * 所以下发几行它就画几行，不再靠省略号。</p>
+     *
+     * <p><b>折宽必须由一个稳定基准算出来</b>（{@link #stableWrapWidth}）：只读父容器的布局宽与
+     * 本行的 padding / border，跟本行自己这一 tick 渲染成多宽无关。曾经拿「本行的盒宽」当折宽，
+     * 而 {@code .wb-hint} 是 {@code flex:0 1 auto}（盒宽 = min(内容最宽行, 可用宽)），于是每 tick
+     * 的折宽就等于上一 tick 的最宽行，正反馈收缩 172.2 → 163.2 → … → 125.1，最后一行只剩一个字。
+     * 基准换成布局量之后这条环从根上断了，不靠任何兜底。</p>
+     *
+     * <p>折行用 {@link #wrapLines}：汉字串不可分，国家名不会被劈成两半。</p>
      *
      * <p>幂等：已经带 {@code \n} 的文本再折一遍，每段都装得下，结果不变。</p>
      */
@@ -977,16 +984,13 @@ public class DiplomacyScreen extends ApricityScreen {
             if (content == null || content.isEmpty()) {
                 continue;
             }
-            // 折宽优先用 AUI 自己解出来的数（容器内容宽减掉内边距后的那个值），
-            // 它可能比盒宽略小（例如 190.2 vs 192.5）；按盒宽折的话，落在两者之间的行
-            // 会被 AUI 再折一次，行数就跟我们下发的不一致。AUI 拿不到时退回盒宽。
-            double aui = auiWrapWidth(element);
-            double limit = aui > 0 && aui < rect.width ? aui : rect.width;
-            int wrapWidth = (int) Math.floor(limit);
+            // 折宽只取布局决定的量：父容器内容右缘 − 本行内容左缘。别用本行盒宽 ——
+            // .wb-hint 是 flex:0 1 auto，盒宽就是上一 tick 折出来的最宽行，拿它当折宽会逐 tick 收缩。
+            int wrapWidth = stableWrapWidth(element, rect);
             if (wrapWidth <= 0) {
-                continue;
+                continue; // 父容器还没布局、量不到基准：这一 tick 不折，也不退回盒宽（否则环又回来了）
             }
-            List<String> lines = TextWrap.wrap(content, wrapWidth, hintMeasure);
+            List<String> lines = wrapLines(content, wrapWidth);
             if (lines.size() <= 1) {
                 continue; // 一行装得下，不动
             }
@@ -995,6 +999,137 @@ public class DiplomacyScreen extends ApricityScreen {
                 element.setTextContent(next);
             }
         }
+    }
+
+    /**
+     * 这一行提示的稳定折宽：{@code 父容器的内容右缘 − 本行的内容左缘}。
+     *
+     * <p>两项都是布局算出来的，跟本行自己这一 tick 渲染成多宽无关 —— 这就是「稳定基准」的全部含义。
+     * {@code .wb-hint} 的盒宽是 {@code min(内容最宽行, 可用宽)}，把盒宽当折宽，折窄之后下个 tick
+     * 的盒宽只会更窄，于是每 tick 正反馈一次。</p>
+     *
+     * <p>父容器还没布局盒时返回 0：调用方应当<b>跳过折行</b>，不要退回盒宽。</p>
+     */
+    private static int stableWrapWidth(Element element, Element.DOMRect rect) {
+        Element parent = element == null ? null : element.parentElement;
+        if (parent == null || rect == null || parent.getBoundingClientRect() == null) {
+            return 0;
+        }
+        Element.DOMRect parentRect = parent.getBoundingClientRect();
+        Box parentBox = Box.of(parent);
+        Box selfBox = Box.of(element);
+        double parentContentRight =
+                parentRect.x + parentRect.width - parentBox.getBorderRight() - parentBox.getPaddingRight();
+        double selfContentLeft = rect.x + selfBox.getBorderLeft() + selfBox.getPaddingLeft();
+        return (int) Math.floor(parentContentRight - selfContentLeft);
+    }
+
+    /**
+     * 按 {@code maxWidth} 折行，但**不把一个汉字词劈成两半**。
+     *
+     * <p>{@link TextWrap} 在任意两个汉字之间都允许断行（{@code isBreakAfter} 对汉字返回真），
+     * 折窄了就会出现 {@code 乙} / {@code 国} 各占一行、{@code 、} 独占一行。这里先把段落切成
+     * 不可分的**原子**（一串汉字、一个西文单词、挂在词尾的标点与空白），再按宽度贪心装行；
+     * 单个原子比整行还宽时才退回 {@link TextWrap} 按字符硬断，保证不死循环、不丢字。</p>
+     *
+     * <p>只插入行边界、不删字符；幂等：已带 {@code \n} 的文本再折一遍结果不变。</p>
+     */
+    private static List<String> wrapLines(String text, int maxWidth) {
+        List<String> lines = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            return lines;
+        }
+        int start = 0;
+        while (true) {
+            int newline = text.indexOf('\n', start);
+            String paragraph = newline < 0 ? text.substring(start) : text.substring(start, newline);
+            wrapParagraph(paragraph, maxWidth, lines);
+            if (newline < 0) {
+                return lines;
+            }
+            start = newline + 1;
+        }
+    }
+
+    /** 折一个不含 {@code \n} 的段落：按原子贪心装行，装不下的原子再按字符硬断。 */
+    private static void wrapParagraph(String paragraph, int maxWidth, List<String> lines) {
+        if (paragraph.isEmpty()) {
+            lines.add("");
+            return;
+        }
+        StringBuilder line = new StringBuilder();
+        for (String atom : wrapAtoms(paragraph)) {
+            if (line.length() > 0 && SetupPresets.textWidth(line.toString() + atom, HINT_FONT_PX) <= maxWidth) {
+                line.append(atom);
+                continue;
+            }
+            if (line.length() > 0) {
+                lines.add(line.toString());
+                line.setLength(0);
+            }
+            if (SetupPresets.textWidth(atom, HINT_FONT_PX) <= maxWidth) {
+                line.append(atom);
+            } else {
+                lines.addAll(TextWrap.wrap(atom, maxWidth, hintMeasure));
+            }
+        }
+        if (line.length() > 0) {
+            lines.add(line.toString());
+        }
+    }
+
+    /**
+     * 把一段不含 {@code \n} 的文字切成不可分原子。
+     *
+     * <p>一串汉字是一个原子，紧跟其后的中日韩标点挂在它尾巴上，行首才不会出现标点；一段非空白、
+     * 非汉字的连续字（西文单词、数字、括号）是一个原子；空白挂在<b>前</b>一个原子尾巴上
+     * （行末的空白看不见，行首的空白会缩进）。</p>
+     */
+    private static List<String> wrapAtoms(String paragraph) {
+        List<String> atoms = new ArrayList<>();
+        int length = paragraph.length();
+        int index = 0;
+        while (index < length) {
+            int start = index;
+            char first = paragraph.charAt(index);
+            if (Character.isWhitespace(first)) {
+                while (index < length && Character.isWhitespace(paragraph.charAt(index))) {
+                    index++;
+                }
+            } else if (isHan(first)) {
+                while (index < length && isHan(paragraph.charAt(index))) {
+                    index++;
+                }
+                while (index < length && isHanPunct(paragraph.charAt(index))) {
+                    index++;
+                }
+            } else {
+                while (index < length) {
+                    char current = paragraph.charAt(index);
+                    if (Character.isWhitespace(current) || isHan(current)) {
+                        break;
+                    }
+                    index++;
+                }
+            }
+            String atom = paragraph.substring(start, index);
+            if (Character.isWhitespace(first) && !atoms.isEmpty()) {
+                int last = atoms.size() - 1;
+                atoms.set(last, atoms.get(last) + atom);
+            } else {
+                atoms.add(atom);
+            }
+        }
+        return atoms;
+    }
+
+    private static boolean isHan(char c) {
+        return Character.UnicodeScript.of(c) == Character.UnicodeScript.HAN;
+    }
+
+    /** 中日韩标点（{@code 、} U+3001 / {@code 。} U+3002 / 全角标点）：跟前面的字一起走，不单独起行。 */
+    private static boolean isHanPunct(char c) {
+        return (c >= '\u3000' && c <= '\u303f') || (c >= '\uff00' && c <= '\uffef');
     }
 
 
@@ -1021,16 +1156,17 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         Element.DOMRect panel = rectOf("diplomacy");
         double panelRight = panel == null ? 0 : panel.x + panel.width;
+        double panelBottom = panel == null ? 0 : panel.y + panel.height;
         StringBuilder out = new StringBuilder();
         int index = 0;
         for (Element element : document.getElementsByClassName(HINT_CLASS)) {
             if (isAllianceNode(element)) {
                 continue; // 联盟行另行用 [diplo-alliance] 报，避免同一行两份读数
             }
-            out.append(hintFitLine(element, index++, panelRight));
+            out.append(hintFitLine(element, index++, panelRight, panelBottom));
         }
         for (int i = 0; i < ALLIANCE_ROWS; i++) {
-            out.append(allianceFitLine("alliance-line-" + i));
+            out.append(allianceFitLine("alliance-line-" + i, panelBottom));
         }
         String dump = out.toString().stripTrailing();
         if (dump.equals(hintDump)) {
@@ -1068,8 +1204,8 @@ public class DiplomacyScreen extends ApricityScreen {
         return lines == null ? 0 : lines.size();
     }
 
-    /** 一行提示：右缘是否越过面板右缘 + 折行后最宽行是否超允许宽。 */
-    private String hintFitLine(Element element, int index, double panelRight) {
+    /** 一行提示：右缘是否越过面板右缘 + 折行后最宽行是否超允许宽 + 折宽 / 上下缘（诊断用）。 */
+    private String hintFitLine(Element element, int index, double panelRight, double panelBottom) {
         Element.DOMRect rect = element.getBoundingClientRect();
         if (rect == null || rect.width <= 0 || !element.isVisible) {
             return ""; // 隐藏 / 零宽（display:none 的空占位）不参与断言
@@ -1082,8 +1218,12 @@ public class DiplomacyScreen extends ApricityScreen {
         double right = rect.x + rect.width;
         boolean over = right > panelRight + 0.5;
         int rendered = renderedLines(element);
-        int wouldWrap = wrappedLineCount(content, (int) Math.floor(box));
-        double widest = widestWrappedLine(content, (int) Math.floor(box));
+        // 折宽与折行用同一个稳定基准（同一 tick 里 wrapHintText 用的就是它），
+        // 这样「该折行数 / 最宽行」说的就是真下发给 DOM 的那个结果。
+        int fold = stableWrapWidth(element, rect);
+        int foldWidth = fold > 0 ? fold : (int) Math.floor(box);
+        int wouldWrap = wrappedLineCount(content, foldWidth);
+        double widest = widestWrappedLine(content, foldWidth);
         // 折完每一行都同一个左边 x，所以「最宽那一行的右缘」就是各行右缘的上界。
         double lineRight = rect.x + widest;
         boolean lineOver = lineRight > panelRight + 0.5;
@@ -1092,11 +1232,15 @@ public class DiplomacyScreen extends ApricityScreen {
         return "[diplo-hint] 名=" + name
                 + " 渲染宽=" + oneDecimal(need)
                 + " 允许宽=" + oneDecimal(box)
+                + " 折宽=" + fold
                 + " 提示右缘=" + oneDecimal(right)
                 + " 面板右缘=" + oneDecimal(panelRight)
                 + " 越界=" + (over ? "yes" : "no")
                 + " 行右缘=" + oneDecimal(lineRight)
                 + " 行越界=" + (lineOver ? "yes" : "no")
+                + " 行顶=" + oneDecimal(rect.y)
+                + " 行底=" + oneDecimal(rect.y + rect.height)
+                + " 面板底=" + oneDecimal(panelBottom)
                 + " 行数=" + rendered
                 + " 该折行数=" + wouldWrap
                 + " 最宽行=" + oneDecimal(widest)
@@ -1127,21 +1271,21 @@ public class DiplomacyScreen extends ApricityScreen {
         return wrapped == null ? 0 : wrapped.width();
     }
 
-    /** 按提示字号把文字折成几行（转调 yumoai 的 {@link TextWrap}）。 */
+    /** 按提示字号把文字折成几行（与 {@link #wrapHintText} 同一个折行器）。 */
     private static int wrappedLineCount(String text, int maxWidth) {
-        return TextWrap.wrap(text, maxWidth, hintMeasure).size();
+        return wrapLines(text, maxWidth).size();
     }
 
     /** 折完后最宽那一行的渲染宽（像素）。 */
     private static double widestWrappedLine(String text, int maxWidth) {
         double widest = 0;
-        for (String line : TextWrap.wrap(text, maxWidth, hintMeasure)) {
+        for (String line : wrapLines(text, maxWidth)) {
             widest = Math.max(widest, SetupPresets.textWidth(line, HINT_FONT_PX));
         }
         return widest;
     }
     /** 一行联盟行：AUI 渲染了几行 vs 该折几行（只画 1 行且装不下 = 被省略号吃了）。 */
-    private String allianceFitLine(String id) {
+    private String allianceFitLine(String id, double panelBottom) {
         Element element = document.getElementById(id);
         if (element == null) {
             return "";
@@ -1157,12 +1301,19 @@ public class DiplomacyScreen extends ApricityScreen {
         double box = rect.width;
         double need = SetupPresets.textWidth(content, HINT_FONT_PX);
         int rendered = renderedLines(element);
-        int wouldWrap = wrappedLineCount(content, (int) Math.floor(box));
-        double widest = widestWrappedLine(content, (int) Math.floor(box));
+        // 折宽同 hintFitLine：稳定基准，跟这一行自己渲染成多宽无关。
+        int fold = stableWrapWidth(element, rect);
+        int foldWidth = fold > 0 ? fold : (int) Math.floor(box);
+        int wouldWrap = wrappedLineCount(content, foldWidth);
+        double widest = widestWrappedLine(content, foldWidth);
         boolean clipped = rendered > 0 && need > box + 0.5 && rendered <= 1;
         return "[diplo-alliance] 行=" + id
                 + " 渲染宽=" + oneDecimal(need)
                 + " 允许宽=" + oneDecimal(box)
+                + " 折宽=" + fold
+                + " 行顶=" + oneDecimal(rect.y)
+                + " 行底=" + oneDecimal(rect.y + rect.height)
+                + " 面板底=" + oneDecimal(panelBottom)
                 + " 行数=" + rendered
                 + " 该折行数=" + wouldWrap
                 + " 最宽行=" + oneDecimal(widest)
