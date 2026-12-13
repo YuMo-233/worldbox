@@ -1463,12 +1463,13 @@ public class DiplomacyScreen extends ApricityScreen {
 
     /**
      * 写信对象逐行读数（一行一条），给云端判据断言「字段真有、取值也对」：
-     * {@code [diplo-target] 第=1 行=target-line-0 编号=2 立场=my_vassal 兵力=95 藩属=- 立场文本=我是其宗主 文本=…}。
+     * {@code [diplo-target] 第=1 行=target-line-0 编号=2 立场=my_vassal 兵力=95 城=3 藩属=- 立场文本=我是其宗主 藩属文本=- 文本=…}。
      *
      * <p><b>为什么不能只报「目标行数=5」</b>：行数只证明有五个壳子，立场和兵力填没填、
      * 填得对不对它一个字都说不出来（打回时就是五个壳子里只有国名）。所以一行一条、字段各报一份：
      * {@code 立场}报语言键后半截（跨语言可断言），{@code 立场文本}报屏幕上真画出来的那几个字
-     * （两个对不上 = 翻译键没解析），{@code 文本}是整行原文（判据拿它验「兵力这个数真的在行里」）。</p>
+     * （两个对不上 = 翻译键没解析），{@code 文本} 是这一行 **从 DOM 里读回来的** 原文
+     * （不是我们算的那一份，判据拿它验「兵力、城、附庸那几句真的画在行里」）。</p>
      */
     private void logTargetRows() {
         if (document == null || document.isDisposed()) {
@@ -1490,7 +1491,7 @@ public class DiplomacyScreen extends ApricityScreen {
                             ? String.valueOf(target.suzerainPolityId()) : "-")
                     .append(" 立场文本=").append(blankAsDash(text(target.stance().langKey())))
                     .append(" 藩属文本=").append(blankAsDash(suzerainSuffix(target)))
-                    .append(" 文本=").append(blankAsDash(targetLines[i]))
+                    .append(" 文本=").append(blankAsDash(textOf("target-line-" + i)))
                     .append('\n');
         }
         String dump = out.toString().stripTrailing();
@@ -1582,11 +1583,6 @@ public class DiplomacyScreen extends ApricityScreen {
                 + " 顶行文本后=" + blankAsDash(topAfter == null ? "" : textOf(topAfter)));
         box.setScrollTop(0);
         scrollProbeStage = 2;
-    }
-
-    private double rowY(String id) {
-        Element.DOMRect rect = rectOf(id);
-        return rect == null ? -1 : rect.y;
     }
 
     private double rowBottom(String id) {
