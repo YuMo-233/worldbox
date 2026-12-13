@@ -13,6 +13,9 @@
   包；`package com.yumo233.worldbox;` 记作 `根目录`。
 - 反向边 = 外部包导入 sim 类型（`import com.yumo233.worldbox.sim.*`）形成的依赖，
   且 sim 侧也导入该外部包，构成双向环。按外部包去重，一条反向边 = 一个外部包。
+- FQN 引用 = sim 生产代码正文里直接写 `com.yumo233.worldbox.<pkg>.X`（不经 import，
+  含内部类 `X.Y`），按出现次数计；javadoc 的 `{@code ...}` / `{@link ...}` 提及单列，
+  不算真耦合。FQN 口径只加统计列，不改变上面任何既有字段。
 - GameTest 类 = `gametest` 包内出现 `@GameTest` 注册注解的源文件。
 - sim 类型 = sim 源文件里声明的类 / 接口 / 枚举 / record，含嵌套类型。
 - 公开方法 = sim 类型里对包外可见的方法：类 / 枚举 / record 里以 `public` 声明的
@@ -38,6 +41,9 @@ ROOT_PKG = "com.yumo233.worldbox"
 GAMETEST_PKG = "com.yumo233.worldbox.gametest"
 
 IMPORT_RE = re.compile(r"^import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;", re.M)
+# 全限定名（FQN）引用：正文里直接写 com.yumo233.worldbox.<pkg>.X，不经 import。
+# 含内部类（X.Y）与 javadoc 的 X#method；javadoc 里的提及单独统计，不算真耦合。
+FQN_REF_RE = re.compile(r"com\.yumo233\.worldbox\.[A-Za-z0-9_.]+")
 TYPE_RE = re.compile(r"\b(class|interface|enum|record)\s+([A-Z]\w*)")
 # 类 / 枚举 / record 里显式 public 的方法声明。
 PUBLIC_METHOD_RE = re.compile(
@@ -190,6 +196,56 @@ def is_sim_pkg(pkg: str) -> bool:
     return pkg == SIM_PREFIX or pkg.startswith(SIM_PREFIX + ".")
 
 
+def split_fqn_reference(text: str):
+    """把一条 FQN 文本拆成（外部包段, 类型段）。没有大写开头的类型段就返回 None。"""
+    rest = text[len(ROOT_PKG) + 1:]
+    segs = rest.split(".")
+    for i, seg in enumerate(segs):
+        if seg and seg[0].isupper():
+            return ".".join(segs[:i]), ".".join(segs[i:])
+    return None
+
+
+def fqn_package_key(text: str):
+    """FQN 文本所属外部包的统计键；sim 自身或无法解析的返回 None。"""
+    parts = split_fqn_reference(text)
+    if parts is None:
+        return None
+    pkg, _type = parts
+    full = (ROOT_PKG + "." + pkg) if pkg else ROOT_PKG
+    if is_sim_pkg(full):
+        return None
+    return classify_package(full)
+
+
+def scan_fqn_references(raw: str, code: str):
+    """统计一个 sim 源文件里的 FQN 引用，返回两张 `(文件, 外部包) -> 条数` 表。
+
+    code 是去注释后的正文：先抹掉字符串 / 字符字面量，再剔除 import / package 行，
+    剩下的 `com.yumo233.worldbox.<pkg>.X` 才算「真代码引用」。
+    javadoc 表只取本文件 `/** ... */` 注释块内的 FQN，是文档提及，不算真耦合。
+    """
+    code_refs = defaultdict(int)
+    doc_refs = defaultdict(int)
+    body = strip_literals(code)
+    body = "\n".join(
+        line for line in body.splitlines()
+        if not re.match(r"\s*(?:import|package)\b", line)
+    )
+    for text in FQN_REF_RE.findall(body):
+        key = fqn_package_key(text)
+        if key is not None:
+            code_refs[key] += 1
+    for block in BLOCK_COMMENT_RE.findall(raw):
+        if not block.startswith("/**"):
+            continue
+        for text in FQN_REF_RE.findall(block):
+            key = fqn_package_key(text)
+            if key is not None:
+                doc_refs[key] += 1
+    return code_refs, doc_refs
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="sim 对外契约盘点")
     parser.add_argument(
@@ -213,6 +269,8 @@ def main() -> int:
     sim_test_out_edges: dict[str, set] = defaultdict(set)
     sim_test_out_files: dict[str, set] = defaultdict(set)
     sim_production_types: set = set()
+    fqn_reference_table: dict = defaultdict(int)   # (文件, 外部包) -> 真代码 FQN 引用条数
+    fqn_javadoc_table: dict = defaultdict(int)     # (文件, 外部包) -> javadoc FQN 提及条数
 
     for path in files:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
@@ -229,6 +287,12 @@ def main() -> int:
                 sim_qualified_by_simple[t["simple"]].append(t["qualified"])
                 if not is_test:
                     sim_production_types.add(t["qualified"])
+            if not is_test:
+                code_refs, doc_refs = scan_fqn_references(raw, src)
+                for pkg_key, count in code_refs.items():
+                    fqn_reference_table[(file_rel, pkg_key)] += count
+                for pkg_key, count in doc_refs.items():
+                    fqn_javadoc_table[(file_rel, pkg_key)] += count
             for name in imports:
                 if name.startswith(ROOT_PKG) and not is_sim_pkg(name):
                     target = name[:-2] if name.endswith(".*") else name.rsplit(".", 1)[0]
@@ -305,6 +369,17 @@ def main() -> int:
     reverse_edge_count = len(reverse_edges)
     reverse_edge_count_test_only = len(reverse_edges_test_only)
     reverse_edge_count_all = len(reverse_edges_all)
+    # FQN 口径：把 sim 生产代码里的全限定名引用也当成依赖，再数一次反向边。
+    fqn_reference_count = sum(fqn_reference_table.values())
+    fqn_javadoc_reference_count = sum(fqn_javadoc_table.values())
+    fqn_ref_pkgs = {pkg for _file, pkg in fqn_reference_table}
+    fqn_out_pkgs = set(sim_out_edges) | fqn_ref_pkgs
+    fqn_only_pkgs = fqn_ref_pkgs - set(sim_out_edges)
+    reverse_edges_with_fqn = sorted(
+        pkg for pkg in external_edges
+        if pkg in fqn_out_pkgs or pkg in sim_test_out_edges
+    )
+    reverse_edge_count_fqn_inclusive = len(reverse_edges_with_fqn)
 
     # 公开面：逐个 sim 类型列包外调用方与被触到的方法。
     importer_files_by_type = defaultdict(set)
@@ -361,6 +436,9 @@ def main() -> int:
     out.append(f"reverse_edge_count_test_only: {reverse_edge_count_test_only}")
     out.append(f"gametest_class_count: {len(gametest_classes)}")
     out.append(f"gametest_sim_import_count: {gametest_sim_imports}")
+    out.append(f"fqn_reference_count: {fqn_reference_count}")
+    out.append(f"fqn_javadoc_reference_count: {fqn_javadoc_reference_count}")
+    out.append(f"reverse_edge_count_fqn_inclusive: {reverse_edge_count_fqn_inclusive}")
     out.append("")
 
     out.append("-- 反向边（外部包 -> sim，且 sim -> 该外部包，构成双向环；含仅测试诱导） --")
@@ -473,6 +551,32 @@ def main() -> int:
     for rel in sorted(gametest_classes):
         out.append(rel.replace(os.sep, "/"))
 
+    out.append("")
+    out.append("-- FQN 引用（sim 生产代码直接写全限定名，不经 import；含内部类 X.Y） --")
+    out.append("file / external_pkg / count")
+    for (_fqn_file, _fqn_pkg), _fqn_n in sorted(fqn_reference_table.items()):
+        out.append(f"{_fqn_file.replace(os.sep, '/')} / {_fqn_pkg} / {_fqn_n}")
+    out.append(f"fqn_reference_count: {fqn_reference_count}")
+    out.append("")
+    out.append("-- FQN 引用（javadoc 里的 {@code ...} / {@link ...}，仅文档提及，不算真耦合） --")
+    out.append("file / external_pkg / count")
+    for (_doc_file, _doc_pkg), _doc_n in sorted(fqn_javadoc_table.items()):
+        out.append(f"{_doc_file.replace(os.sep, '/')} / {_doc_pkg} / {_doc_n}")
+    out.append(f"fqn_javadoc_reference_count: {fqn_javadoc_reference_count}")
+    out.append("")
+    out.append("-- FQN 计入后的反向边（import 与 FQN 任一成立即算 sim 依赖该外部包） --")
+    out.append("pkg | induced_by | via_fqn_only")
+    for _fqn_edge_pkg in reverse_edges_with_fqn:
+        _prod = _fqn_edge_pkg in fqn_out_pkgs
+        _test = _fqn_edge_pkg in sim_test_out_edges
+        _by = ("production+test" if _prod and _test
+               else "production" if _prod else "test")
+        out.append(
+            f"{_fqn_edge_pkg} | {_by} | "
+            f"{'yes' if _fqn_edge_pkg in fqn_only_pkgs else '-'}"
+        )
+    out.append(f"reverse_edge_count_fqn_inclusive: {reverse_edge_count_fqn_inclusive}")
+    out.append("")
     text = "\n".join(out) + "\n"
     sys.stdout.write(text)
     return 0
