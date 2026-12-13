@@ -67,6 +67,9 @@ fi
 verdict=RED
 [ "$code" -eq 0 ] && verdict=GREEN
 [ "$code" -eq 2 ] && verdict=ERROR
+# 把结论也写进产物文件：item224-gate.txt 是下载后能看的官方原文，
+# 它里面如果没有 verdict=，读者就只能去猜日志里哪一行算数。
+echo "verdict=${verdict}" >>"$OUT"
 {
     echo "### Item 224 AI 盟国纹章格判据"
     echo '```'
@@ -75,7 +78,8 @@ verdict=RED
     echo "verdict=${verdict}"
 } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
 
-echo
-cat "$OUT"
+# 正文已经逐行 tee 到 stdout 了，末尾不要再 cat 一遍：
+# 原来两边都印，一份 43 行的产能在日志里出现两遍，verdict= 也跟着出现两次。
+# 现在**日志里恰好一行 verdict=**，产物 item224-gate.txt 里也恰好一行。
 echo "verdict=${verdict}"
 exit "$code"
