@@ -133,4 +133,31 @@ printf 'verdict=%s\n' "$verdict" >>"$OUT"
 
 1. **探针把缓动时间从 60 tick 压到 20 tick**，换取 3 秒拍摄窗口内落底。缓动实际只走到 175.0（59%），落底值来自立即通路。两个数都进日志，判据按落底值算。
 2. **云端是软件渲染**（Xvfb + llvmpipe），不代表最终画面；人眼观感仍留本机。
-3. **GameTest 抖动不归我**：`1952bcdc` 那次红在 `ResidentBehaviourSeamGameTest` 的 yaw 断言（行为层 `sim`，我没碰 `sim/`），master 同一时段也红在 `g211_tick_budget`；`441c4976` 重跑是绿的。
+3. **GameTest 有一次抖动，但不归本 PR**。代码在 `441c4976` 上 Build & GameTest 是**全绿**（run `49130836765`，136 个用例全过）。之后两轮（`74a532a0`，只加了报告与 `.gitignore`、没动代码）挂在 `g211_tick_budget_with_64_entities`，失败原文与 master 完全一致：
+
+```
+[LogTestReporter]: g211_tick_budget_with_64_entities failed at 13033667, -60, 8956211!
+读 tick 时间：量的时候真身应还在 64，实际 62
+```
+
+该用例是时序敏感的读数（量 tick 预算时真身应还在 64，实际 62），本仓库 `sim/` 层的用例，本 PR 没碰。
+
+**基线也是红的，但挂的是另一个 sim 层用例**。master `a35a30f1`（无本 PR）的 Build & GameTest 在 512 和 1024 两步都失败，其中 512 那步 136 个用例里挂的是：
+
+```
+[LogTestReporter]: creature_walks_and_turns failed at 10614702, -60, -6301894!
+creature：目标换到反方向之后 yRot 没跟着掉头（-260.32483 → -266.7671，只转了 -6.4422607 度）
+```
+
+即本分支侧挂 `g211_tick_budget_with_64_entities`、基线侧挂 `creature_walks_and_turns`，**两个都是 `sim/` 层的动画/时序用例，不是同一个，也不是本 PR 的用例**。跨 run 挂的用例都不一样，说明这条 GameTest 在本仓库就是抖的，不是本 PR 引入。
+
+本 PR 自己的 GameTest 用例 `diplomacy_payloads_round_trip` 在挂了的那轮里是过的，日志原文：
+
+```
+[diplomacy-payload] diplomacy_payloads_round_trip ok
+```
+
+
+```
+[diplomacy-payload] diplomacy_payloads_round_trip ok
+```
