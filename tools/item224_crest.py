@@ -98,8 +98,8 @@ def shot_stats(path):
     except Exception:
         return None
     return st["width"], st["height"], st["unique_colors"], st["nonblack_ratio"]
-def count_color(path, rgb, tol=18):
-    """数一张 PNG 里落在 rgb±tol（逐通道）内的像素个数。
+def count_color(path, rgb, tol=18, rect=None):
+    """数一张 PNG 里落在 rgb±tol（逐通道）内的像素个数；rect=(x,y,w,h) 限定区域，None 数全图。
 
     用途：证明特写真的拍到了盟友格——诊断说纹章是 #00a693，数不到就是裁偏了。
     只靠尺寸/颜色种类拦不住裁错位置：一块地形照样有几百种颜色、非黑比例 1.0。
@@ -120,12 +120,17 @@ def count_color(path, rgb, tol=18):
         w, h, px = _ps._decode_png(path)
     except Exception:
         return -1
+    x0, y0, cw, ch = rect if rect else (0, 0, w, h)
+    x0 = max(0, x0); y0 = max(0, y0)
+    x1 = min(w, x0 + cw); y1 = min(h, y0 + ch)
     tr, tg, tb = rgb
     n = 0
-    for i in range(w * h):
-        r, g, b = px[i][0], px[i][1], px[i][2]
-        if abs(r - tr) <= tol and abs(g - tg) <= tol and abs(b - tb) <= tol:
-            n += 1
+    for y in range(y0, y1):
+        base = y * w
+        for x in range(x0, x1):
+            r, g, b = px[base + x][0], px[base + x][1], px[base + x][2]
+            if abs(r - tr) <= tol and abs(g - tg) <= tol and abs(b - tb) <= tol:
+                n += 1
     return n
 
 CLOSEUP_RECT_RE = re.compile(r"closeup\.rect=(-?\d+),(-?\d+),(\d+),(\d+)")
@@ -276,7 +281,7 @@ def main():
     raw, lines = read_log(args.log)
     if raw is None:
         print("【红】没有日志 %s —— 判据全读不到（缺读数不算通过）" % args.log)
-        print("verdict=RED")
+        print("工具结论=RED")
         return 1
 
     code = 0
@@ -289,12 +294,15 @@ def main():
         if not ok:
             code = 1
 
+    extra = []  # 判据 7~11 的结果，跟上面 1~6 一起进 JSON
+
     # 7 红的能力：同一份日志截到结盟之前，1~5 必须全红
     print("\n-- 判据 7：同一份日志截到第一行 formed 之前，1~5 必须全红 --")
     cut = next((i for i, ln in enumerate(lines) if FORMED_RE.search(ln)), len(lines))
     prefix = lines[:cut]
     pre_rows = {num: ok for num, _t, ok, _d in evaluate(prefix)}
     green = [n for n in (1, 2, 3, 4, 5) if pre_rows.get(n)]
+    ok7 = cut != len(lines) and not green
     if cut == len(lines):
         print("  【红】整份日志里没有 formed 行，截断前后是一样的，自检不成立")
         code = 1
@@ -304,6 +312,8 @@ def main():
         code = 1
     else:
         print("  √ 截到第 %d 行（结盟之前）后，判据 1~5 全红：门禁确实能变红" % cut)
+    extra.append((7, "同一份日志截到 formed 之前，判据 1~5 必须全红", ok7,
+                  "截到第 %d 行，共 %d 行" % (cut, len(lines))))
 
     # 交付物的三张图在不在（只查文件，不读数）
     # 交付图。02-closeup.png 单独成一条判据：既要有字节，又要有**真实像素内容**——
@@ -321,6 +331,7 @@ def main():
             code = 1
 
     print("\n-- 判据 8：特写是同一帧真裁出来的，有真实像素内容 --")
+    ok8 = False
     shot = os.path.join(args.shots, "02-closeup.png") if args.shots else ""
     if not (shot and os.path.isfile(shot)):
         print("  【红】没有 %s —— 特写没落盘" % (shot or "02-closeup.png"))
@@ -341,7 +352,8 @@ def main():
                 print("  %s %s" % ("√" if good else "【红】", label))
                 if not good:
                     code = 1
-            if not all(g for _l, g in checks):
+            ok8 = all(g for _l, g in checks)
+            if not ok8:
                 print("  【红】特写是无内容/纯色/全黑的空图，不能当画面证据")
 
     # 特写必须真从全景同帧裁出来：场景脚本会写下 closeup.rect=… 的产地记录。
@@ -352,6 +364,8 @@ def main():
         code = 1
     else:
         print("  √ 特写产地 closeup.rect=%s" % (rect,))
+    extra.append((8, "特写有真实像素内容且留下 closeup.rect 产地", ok8 and rect is not None,
+                  "rect=%s" % (rect,)))
 
     print("\n-- 判据 9：机位整个场景都钉住了（没有自由落体） --")
     held = len(CAMERA_HELD_RE.findall(readings))
@@ -371,6 +385,8 @@ def main():
         # 「没掉」当好消息——那只是没读数，不是没落体。
         if held >= 3 and not fell:
             print("  （机位钉住 = 旁观者真的生效了，上面的牌与特写才是那一个机位拍的）")
+    extra.append((9, "机位整个场景都钉住了（held≥3 且无 fell）", bool(readings) and held >= 3 and not fell,
+                  "held=%d fell=%d" % (held, len(fell))))
 
 
     print("\n-- 判据 10：特写里真的有盟友纹章色（不是一块地形碎块） --")
@@ -378,6 +394,9 @@ def main():
     # 这个颜色。裁偏了、裁成天空或地形，色数依旧能凑够（判据 8 拦不住），但纹章色
     # 一个都数不到 —— 本轮就靠这一条发现了「按 GUI 坐标直接裁设备像素」的错位。
     ally_cells = []
+    crest_want = ""
+    crest_got = 0
+    crest_area = 0
     for ln in (lines or []):
         m = ALLY_RE.search(ln)
         if m:
@@ -390,22 +409,93 @@ def main():
         code = 1
     else:
         want = ally_cells[-1]
+        crest_want = want
         rgb = (int(want[0:2], 16), int(want[2:4], 16), int(want[4:6], 16))
-        got = count_color(shot, rgb, tol=18)
-        print("  %s 特写里 #%s 的像素 = %d 个（容差 ±18）" % ("√" if got >= 50 else "【红】", want, got))
-        if got < 50:
-            print("  【红】特写里几乎没有盟友纹章色 —— 裁到的大概不是那块名牌")
+        # 数**源分辨率**上的 01-overview.png，不数放大四倍的特写：
+        # 特写是 crop_png.py --scale 4 的产物，一个源像素变 16 个，在它上面数的值会大 16 倍，
+        # 拿来做阈值会把「裁偏了但碰到一点边」也放过。放大图只留给人眼看。
+        ov = os.path.join(args.shots or "", "01-overview.png")
+        if not os.path.isfile(ov):
+            print("  【红】没有 01-overview.png，数不了纹章色（特写就是从它裁的）")
+            code = 1
+        elif rect is None:
+            print("  【红】读数里没有 closeup.rect=… —— 不知道特写在源图的哪一块")
+            code = 1
+        else:
+            rx0, ry0, rcw, rch = [int(v) for v in rect.split(",")]
+            got = count_color(ov, rgb, tol=18, rect=(rx0, ry0, rcw, rch))
+            crest_got, crest_area = got, rcw * rch
+            area = rcw * rch
+            pct = (100.0 * got / area) if area else 0.0
+            ok = got >= 100
+            print("  %s 源图 %d,%d,%dx%d 里 #%s 的像素 = %d / %d（%.1f%%，容差 ±18）"
+                  % ("√" if ok else "【红】", rx0, ry0, rcw, rch, want, got, area, pct))
+            if not ok:
+                print("  【红】这块里几乎没有盟友纹章色 —— 裁到的大概不是那块名牌")
+                code = 1
+            print("  （对照：同矩形在 03-noalliance.png 上应当为 0，特写 12160 是同一块放大四倍后的数）")
+    extra.append((10, "源图 closeup.rect 那块里数得到盟友纹章色",
+                  bool(ally_cells) and bool(rect) and crest_got >= 100,
+                  "#%s x %d / %d" % (crest_want or "?", crest_got, crest_area)))
+
+    # 判据 11：JSON 产物本身就是交付物。上一次它 0 字节，而整跑还是报了个「红」——
+    # 跟「判据挂」长得一模一样。所以在写完立刻回读一遍，写不出来就算红。
+    print("\n-- 判据 11：读数 JSON 能写出来、非空、能解析 --")
+    if not args.json:
+        print("  【红】没传 --json，门禁拿不到机器可读的读数")
+        code = 1
+    else:
+        decoded = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else (raw or "")
+        payload = {"rows": [{"n": n, "title": t, "ok": o, "detail": d}
+                            for n, t, o, d in rows + extra],
+                   "closeup_rect": last_closeup_rect(readings + "\n" + decoded)}
+        try:
+            with open(args.json, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            size = os.path.getsize(args.json)
+            with open(args.json, "r", encoding="utf-8") as fh:
+                back = json.load(fh)
+            want_rows = len(rows) + len(extra)
+            got_rows = len(back.get("rows", [])) if isinstance(back, dict) else 0
+            good = size > 0 and isinstance(back, dict) and got_rows == want_rows
+            print("  %s %s：%d 字节，回读 %d / %d 条判据"
+                  % ("√" if good else "【红】", args.json, size, got_rows, want_rows))
+            if not good:
+                print("  【红】JSON 写了但内容不对，门禁的机器可读产物不可用")
+                code = 1
+            # 判据 11 自己也得在 JSON 里，否则 10 条全绿的面数对不上 11 条判据。
+            # 先把本条结果补进去再写一次，最终产物里 n 是 1..11 齐的。
+            extra.append((11, "读数 JSON 能写出来、非空、能回读", good,
+                          "%d 字节，%d 条" % (size, got_rows)))
+            payload["rows"] = [{"n": n, "title": t, "ok": o, "detail": d}
+                               for n, t, o, d in rows + extra]
+            with open(args.json, "w", encoding="utf-8") as fh:
+                json.dump(payload, fh, ensure_ascii=False, indent=2)
+            with open(args.json, "r", encoding="utf-8") as fh:
+                total = len(json.load(fh).get("rows", []))
+            print("  %s 复写后共 %d 条判据（1~11 齐全）"
+                  % ("√" if total == len(rows) + len(extra) else "【红】", total))
+            if total != len(rows) + len(extra):
+                code = 1
+        except Exception as exc:
+            print("  【红】JSON 写不出来或解不开：%s: %s" % (type(exc).__name__, exc))
             code = 1
 
-    if args.json:
-        with open(args.json, "w", encoding="utf-8") as fh:
-            json.dump({"rows": [{"n": n, "title": t, "ok": o, "detail": d} for n, t, o, d in rows],
-                       "closeup_rect": last_closeup_rect(raw)},
-                      fh, ensure_ascii=False, indent=2)
-
-    print("\nverdict=%s" % ("GREEN" if code == 0 else "RED"))
+    # 只说「工具结论」不说 verdict：verdict= 是门禁脚本的唯一出口，
+    # 一行日志里只能有一处，否则人/脚本拿哪个当准都不对。
+    print("\n工具结论=%s" % ("GREEN" if code == 0 else "RED"))
     return code
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # 崩了不等于判据挂。以前两者都是 exit 1 + verdict=RED，人就学会了无视红。
+    # 约定：exit 0 = GREEN，exit 1 = 有判据挂（RED），exit 2 = 脚本自己崩了（ERROR）。
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException as _exc:
+        import traceback
+        traceback.print_exc()
+        print("\n工具结论=ERROR（脚本崩了，不是判据挂；看上面的 traceback）")
+        sys.exit(2)
