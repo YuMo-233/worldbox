@@ -36,8 +36,8 @@
 
 ## 装饰层静止信号（G5）
 
-- `/worldbox far status` → 一行严格 JSON，走指令回话通道（和 `/worldbox enter` 同一条路）：
-  `{"pending":0,"busy":false,"refreshes":12,"maxStepMillis":7,"lastStepMillis":2}`
+- `/worldbox far status` → 一行严格 JSON，走指令回话通道（和 `/worldbox enter` 同一条路），
+  512 档实测：`{"pending":0,"busy":false,"refreshes":8,"maxStepMillis":2710,"lastStepMillis":0}`
   （五个字段全对应 `OverlayRefreshQueue` 现成的只读访问器，一个不多造。）
 - 每刷完一轮的日志行：
   `[worldbox] [far-overlay] settled pending=… busy=… refreshes=… fallbacks=… lastStepMs=… maxStepMs=…`
