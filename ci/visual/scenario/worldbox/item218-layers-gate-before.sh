@@ -35,6 +35,16 @@ note() { echo "$*" | tee -a "$OUT"; }
 
 if command -v python3 >/dev/null 2>&1; then PY=python3; else PY=python; fi
 
+# 判据工具顶层就 import numpy（--overlay-only 也躲不开），云端镜像不预装，必须先装。
+# 主门禁 item218-layers-gate.sh 同一段写法；没这一段的话判据每例都 ModuleNotFoundError，
+# 对照会全红成「判据恒红/判据放水」这种假结论。
+echo "== 装判据依赖（numpy / pillow） ==" | tee -a "$OUT"
+if [ "${VB_SKIP_PIP:-0}" = "1" ]; then
+    echo "【跳过】VB_SKIP_PIP=1，不装包" | tee -a "$OUT"
+else
+    $PY -m pip install --quiet --disable-pip-version-check numpy pillow >>"$OUT" 2>&1 \
+        || echo "【警告】pip 装包有失败，继续" | tee -a "$OUT"
+fi
 # 诊断行（改前改后都有；图层颜色那条判据 0 要靠它，所以对照里保持原样）。
 emit_diag() {
     printf '%s\n' \
