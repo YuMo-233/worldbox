@@ -9,7 +9,6 @@ import java.util.function.Function;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.Config;
 
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
@@ -100,6 +99,14 @@ public final class SimHost {
     /** 注入日结算事件端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
     public static void setEventSinkFactory(Function<MinecraftServer, SimEventSink> factory) {
         eventSinkFactory = factory;
+    }
+
+    /** 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：{@code Config} 是静态注册表，一份实例就够，真取值时才现读。 */
+    private static SimSettings settings;
+
+    /** 注入根目录配置端口实现；{@code WorldBoxMod} 在 mod 初始化时调一次。 */
+    public static void setSettings(SimSettings impl) {
+        settings = impl;
     }
 
     private SimHost() {
@@ -214,9 +221,9 @@ public final class SimHost {
         // 仍然是同一个对象，不会悄悄变成新实例 —— 第一批的 GameTest 就是这么抓着引用读状态的。
         if (existing != null && existing.size() == size && existing.seed() == deriveSeed(level)) {
             existing.resetToEmpty();
-            existing.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
-            existing.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
-            existing.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+            existing.setSettleMinDistance(settings.settleMinDistance());
+            existing.setTechFoodThreshold(settings.techFoodThreshold());
+            existing.setMarchSpeed(settings.marchSpeed());
             return existing;
         }
         SandboxSim sim = shell(level);
@@ -231,9 +238,9 @@ public final class SimHost {
         int size = env.size();
         int seaLevel = env.seaLevel();
         SandboxSim sim = new SandboxSim(deriveSeed(level), size, buildTerrain(level, size, seaLevel));
-        sim.setSettleMinDistance(Config.SIM_SETTLE_MIN_DISTANCE.getAsInt());
-        sim.setTechFoodThreshold(Config.SIM_TECH_FOOD_THRESHOLD.getAsInt());
-        sim.setMarchSpeed(Config.SIM_MARCH_SPEED.getAsInt());
+        sim.setSettleMinDistance(settings.settleMinDistance());
+        sim.setTechFoodThreshold(settings.techFoodThreshold());
+        sim.setMarchSpeed(settings.marchSpeed());
         sim.setSpeed(0);
         // 结盟读数（a / b / via / day）走 LOGGER：判据从服务端日志抓这一行分辨联盟是怎么成的。
         sim.setAllianceLog(line -> LOGGER.info("{}", line));
@@ -251,12 +258,12 @@ public final class SimHost {
         boolean gameTest = level != null
                 && level.getServer() instanceof net.minecraft.gametest.framework.GameTestServer;
         sim.creatures().configure(
-                Config.SIM_CREATURE_ROSTER_CAP.getAsInt(),
-                Config.SIM_CREATURE_AI_PERIOD_TICKS.getAsInt(),
-                gameTest ? 0 : Config.SIM_CREATURE_RESPAWN_PER_DAY.getAsInt(),
-                !gameTest && Config.SIM_BANDIT_RAID_ENABLED.get(),
-                Config.SIM_BANDIT_RAID_MIN_DAY.getAsInt(),
-                Config.SIM_BANDIT_RAID_INTERVAL_DAYS.getAsInt());
+                settings.creatureRosterCap(),
+                settings.creatureAiPeriodTicks(),
+                gameTest ? 0 : settings.creatureRespawnPerDay(),
+                !gameTest && settings.banditRaidEnabled(),
+                settings.banditRaidMinDay(),
+                settings.banditRaidIntervalDays());
         if (gameTest) {
             LOGGER.info("[worldbox] GameTest 环境：野兽层自动补种与自动袭城关闭（避免扰动别的用例的精确读数）");
         }
@@ -530,9 +537,9 @@ public final class SimHost {
         long seed = deriveSeed(level);
         int size = environmentFactory.apply(level).size();
 
-        int settleDistance = Config.SIM_SETTLE_MIN_DISTANCE.getAsInt();
-        int aiPolities = Config.SIM_AI_POLITIES.getAsInt();
-        int startPopulation = Config.SIM_START_POPULATION.getAsInt();
+        int settleDistance = settings.settleMinDistance();
+        int aiPolities = settings.aiPolities();
+        int startPopulation = settings.startPopulation();
 
         SandboxSim sim = shell(level);
         sim.setSettleMinDistance(settleDistance);

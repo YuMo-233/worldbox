@@ -137,6 +137,8 @@ public class WorldBoxMod {
         SimHost.setStoreFactory(SandboxSimStore::new);
         // 日结算事件端口（ADR 0027 第 2 节 advisor 行）：带条件待办的执行与通知归 advisor，sim 只回调
         SimHost.setEventSinkFactory(AdvisorEventSink::new);
+        // 根目录配置端口（ADR 0027 第 2 节根目录 Config 行）：只存实例不取值，Config 是静态注册表，真用到时才现读
+        SimHost.setSettings(new ConfigSimSettings());
         // 对局状态机：ServerTickEvent.Pre 里压暂停 / 检查时长上限与王国存活
         NeoForge.EVENT_BUS.register(GameService.class);
         // 城市建造器（M3）：同一 tick 里读模拟数字 → 分帧铺方块；注册在 SimHost 之后，读到的是本 tick 已推进的状态
