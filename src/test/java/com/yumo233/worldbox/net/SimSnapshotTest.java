@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.net;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -415,5 +416,88 @@ class SimSnapshotTest {
     void emptyResidentsRoundTrip() {
         SimSnapshot decoded = SimSnapshot.decode(withResidents(List.of()).encode());
         assertTrue(decoded.residents().isEmpty(), "没有玩家在沙盘里时活跃集为空，不该退回全图全量");
+    }
+    /**
+     * v11 旧实现（手写 encode）在 day=3 / speed=2 / size=1024 / nextTick=300 / 没选中 / 全开关关 /
+     * marchSpeed=7、九块数据全空时吐出的字节，逐位抄成字面量钉住线上格式。
+     *
+     * <p>这 24 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
+     * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
+     */
+    @Test
+    void roundTripV11LegacyBytes() {
+        byte[] v11 = {
+                0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
+                0x0B,                         // VERSION = 11
+                0x03,                         // day = 3
+                0x02,                         // speed = 2
+                (byte) 0x80, 0x08,            // size = 1024
+                (byte) 0xAC, 0x02,            // nextTickInMillis = 300
+                0x00,                         // selectedKind = SELECT_NONE
+                0x00,                         // selectedId = 0
+                0x00,                         // flags：所有开关关、phase=0、没上帝工具
+                0x07,                         // marchSpeed = 7
+                0x00,                         // polities
+                0x00,                         // cities
+                0x00,                         // armies
+                0x00,                         // events
+                0x00,                         // stances
+                0x00,                         // wars
+                0x00,                         // alliances
+                0x00,                         // residents
+                0x00                          // godRecents
+        };
+
+        SimSnapshot decoded = SimSnapshot.decode(v11);
+
+        assertEquals(3L, decoded.day());
+        assertEquals(2, decoded.speed());
+        assertEquals(1024, decoded.size());
+        assertEquals(300L, decoded.nextTickInMillis());
+        assertEquals(SimSnapshot.SELECT_NONE, decoded.selectedKind());
+        assertEquals(7, decoded.marchSpeed());
+        assertFalse(decoded.hud());
+        assertTrue(decoded.polities().isEmpty());
+        assertArrayEquals(v11, decoded.encode(), "v11 旧字节解出来再编回去必须逐字节相同");
+    }
+
+    /**
+     * 同上，但带一个王国（UTF-8 名字 / 定长颜色 / 空盟友集）和一条快捷栏，
+     * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
+     */
+    @Test
+    void roundTripV11LegacyBytesWithPolity() {
+        byte[] v11 = {
+                0x57, 0x42, 0x53, 0x31, 0x0B,
+                0x03, 0x02,
+                (byte) 0x80, 0x08,
+                (byte) 0xAC, 0x02,
+                0x00, 0x00, 0x00,
+                0x07,
+                0x01,                               // polities = 1
+                0x01,                               // id = 1
+                0x03, (byte) 0xE5, (byte) 0xB2, (byte) 0xA9, // name = "岩"（3 字节 UTF-8）
+                (byte) 0xFF, 0x11, 0x22, 0x33,      // colorArgb = 0xFF112233（定长 int）
+                0x02,                               // capitalCityId = 2
+                0x03,                               // cityCount = 3
+                0x04,                               // totalTroops = 4
+                0x00,                               // race = ""
+                0x00,                               // playerUuid = ""
+                0x00,                               // allyPolityIds 为空
+                0x00,                               // allianceLevel = 0
+                0x00,                               // vassalOf = 0
+                0x00,                               // allianceId = 0
+                0x00, 0x00, 0x00, 0x00,             // cities / armies / events / stances
+                0x00, 0x00, 0x00,                   // wars / alliances / residents
+                0x01, 0x01, 0x78                    // godRecents = ["x"]
+        };
+
+        SimSnapshot decoded = SimSnapshot.decode(v11);
+
+        assertEquals(1, decoded.polities().size());
+        assertEquals("岩", decoded.polities().get(0).name());
+        assertEquals(0xFF112233, decoded.polities().get(0).colorArgb());
+        assertEquals(List.of("x"), decoded.godRecents());
+        assertArrayEquals(v11, decoded.encode(), "带王国与快捷栏的 v11 字节同样必须原样编回去");
     }
 }

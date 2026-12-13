@@ -2,7 +2,9 @@ package com.yumo233.worldbox.net;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInput;
 import java.io.DataInputStream;
+import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -953,131 +955,7 @@ public final class SimSnapshot {
     public byte[] encode() {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream(256 + cities.size() * 40);
         try (DataOutputStream out = new DataOutputStream(bytes)) {
-            out.writeInt(MAGIC);
-            writeVarInt(out, VERSION);
-            writeVarInt(out, Math.toIntExact(day > Integer.MAX_VALUE ? Integer.MAX_VALUE : day));
-            writeVarInt(out, speed);
-            writeVarInt(out, size);
-            // 暂停时 nextTickInMillis 是 Long.MAX_VALUE，varint 塞不下：用 -1 当哨兵
-            writeVarInt(out, nextTickInMillis == Long.MAX_VALUE ? -1
-                    : (int) Math.min(Integer.MAX_VALUE, nextTickInMillis));
-            writeVarInt(out, selectedKind);
-            writeVarInt(out, selectedId);
-            writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
-                    | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
-                    | (panel ? 64 : 0) | (log ? 128 : 0)
-                    | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0));
-            writeVarInt(out, marchSpeed);
-
-            writeVarInt(out, polities.size());
-            for (PolityInfo p : polities) {
-                writeVarInt(out, p.id());
-                writeString(out, p.name());
-                out.writeInt(p.colorArgb());
-                writeVarInt(out, p.capitalCityId());
-                writeVarInt(out, p.cityCount());
-                writeVarInt(out, p.totalTroops());
-                // v3：名牌要的三个字段
-                writeString(out, p.race());
-                writeString(out, p.playerUuid());
-                writeVarInt(out, p.allyPolityIds().size());
-                for (int ally : p.allyPolityIds()) {
-                    writeVarInt(out, ally);
-                }
-                // v4：同盟等级
-                writeVarInt(out, p.allianceLevel());
-                // item188 v4：宗主 id（0 = 不是附庸），名牌把「自己的附庸」画成带边条的纹章格
-                writeVarInt(out, p.vassalOf());
-                // v10：服务端分配的联盟 id（0 = 没入盟），客户端拿它查真色
-                writeVarInt(out, p.allianceId());
-            }
-
-            writeVarInt(out, cities.size());
-            for (CityInfo c : cities) {
-                writeVarInt(out, c.id());
-                writeVarInt(out, c.polityId());
-                writeString(out, c.name());
-                writeVarInt(out, c.x());
-                writeVarInt(out, c.z());
-                writeVarInt(out, c.population());
-                writeVarInt(out, c.food());
-                writeVarInt(out, c.troops());
-                writeVarInt(out, c.happiness());
-                writeVarInt(out, c.tech());
-                writeVarInt(out, c.tier());
-                writeVarInt(out, c.walls());
-                writeVarInt(out, c.territoryRadius());
-                writeString(out, c.policy());
-            }
-
-            writeVarInt(out, armies.size());
-            for (ArmyInfo a : armies) {
-                writeVarInt(out, a.id());
-                writeVarInt(out, a.polityId());
-                writeVarInt(out, a.homeCityId());
-                writeVarInt(out, a.x());
-                writeVarInt(out, a.z());
-                writeVarInt(out, a.strength());
-                writeVarInt(out, a.targetCityId());
-                out.writeBoolean(a.marching());
-            }
-
-            // v4：最近事件（正序，最多 MAX_EVENTS_IN_SNAPSHOT 条）
-            writeVarInt(out, events.size());
-            for (EventInfo e : events) {
-                writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.seq()));
-                writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.day()));
-                writeVarInt(out, e.kind());
-                writeVarInt(out, e.polityId());
-                writeVarInt(out, e.otherPolityId());
-                writeVarInt(out, e.x() == SimEvent.NO_POS ? -1 : e.x());
-                writeVarInt(out, e.z() == SimEvent.NO_POS ? -1 : e.z());
-                writeString(out, e.messageKey());
-                writeVarInt(out, e.params().size());
-                for (String param : e.params()) {
-                    writeString(out, param);
-                }
-            }
-
-            // v6：非和平的两国关系
-            writeVarInt(out, stances.size());
-            for (StanceInfo s : stances) {
-                writeVarInt(out, s.polityA());
-                writeVarInt(out, s.polityB());
-                writeVarInt(out, s.stance());
-                writeVarInt(out, s.daysLeft());
-            }
-
-            // v7：交战对（polityA < polityB，升序去重）
-            writeVarInt(out, wars.size());
-            for (WarInfo war : wars) {
-                writeVarInt(out, war.polityA());
-                writeVarInt(out, war.polityB());
-            }
-
-            // v10：联盟取色表（allianceId 升序）
-            writeVarInt(out, alliances.size());
-            for (AllianceInfo alliance : alliances) {
-                writeVarInt(out, alliance.allianceId());
-                writeString(out, alliance.name());
-                out.writeInt(alliance.colorArgb());
-            }
-
-            // v7：居民活跃集（放最后，老客户端/老服务端交界时也不影响前面的块）
-            writeVarInt(out, residents.size());
-            for (ResidentInfo r : residents) {
-                writeVarInt(out, r.id());
-                writeVarInt(out, r.cityId());
-                out.writeByte(r.duty());
-                out.writeFloat(r.x());
-                out.writeFloat(r.z());
-            }
-
-            // v9：3D 快捷栏的「最近用过」顺序（整世界一份，最多 9 条）
-            writeVarInt(out, godRecents.size());
-            for (String id : godRecents) {
-                writeString(out, id);
-            }
+            writeTo(out);
         } catch (IOException e) {
             throw new IllegalStateException("worldbox 快照编码失败", e);
         }
@@ -1088,6 +966,141 @@ public final class SimSnapshot {
         return data;
     }
 
+    /**
+     * 格式核心（唯一一份）：按 v11 的顺序把全部字段写到任意 {@link DataOutput}。
+     *
+     * <p>{@link #encode()} 与 net 包里的 ByteBuf 适配器共用这一份 —— 线上字节只有一个实现，
+     * 不存在「手写一份、适配器再抄一份」的分叉。</p>
+     */
+    void writeTo(DataOutput out) throws IOException {
+        out.writeInt(MAGIC);
+        writeVarInt(out, VERSION);
+        writeVarInt(out, Math.toIntExact(day > Integer.MAX_VALUE ? Integer.MAX_VALUE : day));
+        writeVarInt(out, speed);
+        writeVarInt(out, size);
+        // 暂停时 nextTickInMillis 是 Long.MAX_VALUE，varint 塞不下：用 -1 当哨兵
+        writeVarInt(out, nextTickInMillis == Long.MAX_VALUE ? -1
+                : (int) Math.min(Integer.MAX_VALUE, nextTickInMillis));
+        writeVarInt(out, selectedKind);
+        writeVarInt(out, selectedId);
+        writeVarInt(out, (hud ? 1 : 0) | (labels ? 2 : 0) | (territory ? 4 : 0) | (armiesOn ? 8 : 0)
+                | (territoryOutline ? 16 : 0) | (territoryBeam ? 32 : 0)
+                | (panel ? 64 : 0) | (log ? 128 : 0)
+                | (phase << 8) | (godAllowed ? FLAG_GOD_ALLOWED : 0));
+        writeVarInt(out, marchSpeed);
+
+        writeVarInt(out, polities.size());
+        for (PolityInfo p : polities) {
+            writeVarInt(out, p.id());
+            writeString(out, p.name());
+            out.writeInt(p.colorArgb());
+            writeVarInt(out, p.capitalCityId());
+            writeVarInt(out, p.cityCount());
+            writeVarInt(out, p.totalTroops());
+            // v3：名牌要的三个字段
+            writeString(out, p.race());
+            writeString(out, p.playerUuid());
+            writeVarInt(out, p.allyPolityIds().size());
+            for (int ally : p.allyPolityIds()) {
+                writeVarInt(out, ally);
+            }
+            // v4：同盟等级
+            writeVarInt(out, p.allianceLevel());
+            // item188 v4：宗主 id（0 = 不是附庸），名牌把「自己的附庸」画成带边条的纹章格
+            writeVarInt(out, p.vassalOf());
+            // v10：服务端分配的联盟 id（0 = 没入盟），客户端拿它查真色
+            writeVarInt(out, p.allianceId());
+        }
+
+        writeVarInt(out, cities.size());
+        for (CityInfo c : cities) {
+            writeVarInt(out, c.id());
+            writeVarInt(out, c.polityId());
+            writeString(out, c.name());
+            writeVarInt(out, c.x());
+            writeVarInt(out, c.z());
+            writeVarInt(out, c.population());
+            writeVarInt(out, c.food());
+            writeVarInt(out, c.troops());
+            writeVarInt(out, c.happiness());
+            writeVarInt(out, c.tech());
+            writeVarInt(out, c.tier());
+            writeVarInt(out, c.walls());
+            writeVarInt(out, c.territoryRadius());
+            writeString(out, c.policy());
+        }
+
+        writeVarInt(out, armies.size());
+        for (ArmyInfo a : armies) {
+            writeVarInt(out, a.id());
+            writeVarInt(out, a.polityId());
+            writeVarInt(out, a.homeCityId());
+            writeVarInt(out, a.x());
+            writeVarInt(out, a.z());
+            writeVarInt(out, a.strength());
+            writeVarInt(out, a.targetCityId());
+            out.writeBoolean(a.marching());
+        }
+
+        // v4：最近事件（正序，最多 MAX_EVENTS_IN_SNAPSHOT 条）
+        writeVarInt(out, events.size());
+        for (EventInfo e : events) {
+            writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.seq()));
+            writeVarInt(out, (int) Math.min(Integer.MAX_VALUE, e.day()));
+            writeVarInt(out, e.kind());
+            writeVarInt(out, e.polityId());
+            writeVarInt(out, e.otherPolityId());
+            writeVarInt(out, e.x() == SimEvent.NO_POS ? -1 : e.x());
+            writeVarInt(out, e.z() == SimEvent.NO_POS ? -1 : e.z());
+            writeString(out, e.messageKey());
+            writeVarInt(out, e.params().size());
+            for (String param : e.params()) {
+                writeString(out, param);
+            }
+        }
+
+        // v6：非和平的两国关系
+        writeVarInt(out, stances.size());
+        for (StanceInfo s : stances) {
+            writeVarInt(out, s.polityA());
+            writeVarInt(out, s.polityB());
+            writeVarInt(out, s.stance());
+            writeVarInt(out, s.daysLeft());
+        }
+
+        // v7：交战对（polityA < polityB，升序去重）
+        writeVarInt(out, wars.size());
+        for (WarInfo war : wars) {
+            writeVarInt(out, war.polityA());
+            writeVarInt(out, war.polityB());
+        }
+
+        // v10：联盟取色表（allianceId 升序）
+        writeVarInt(out, alliances.size());
+        for (AllianceInfo alliance : alliances) {
+            writeVarInt(out, alliance.allianceId());
+            writeString(out, alliance.name());
+            out.writeInt(alliance.colorArgb());
+        }
+
+        // v7：居民活跃集（放最后，老客户端/老服务端交界时也不影响前面的块）
+        writeVarInt(out, residents.size());
+        for (ResidentInfo r : residents) {
+            writeVarInt(out, r.id());
+            writeVarInt(out, r.cityId());
+            out.writeByte(r.duty());
+            out.writeFloat(r.x());
+            out.writeFloat(r.z());
+        }
+
+        // v9：3D 快捷栏的「最近用过」顺序（整世界一份，最多 9 条）
+        writeVarInt(out, godRecents.size());
+        for (String id : godRecents) {
+            writeString(out, id);
+        }
+    }
+
+
     /** 从字节解回来；结构不对就抛 {@link IllegalArgumentException}。 */
     public static SimSnapshot decode(byte[] data) {
         if (data == null || data.length == 0) {
@@ -1097,182 +1110,7 @@ public final class SimSnapshot {
             throw new IllegalArgumentException("worldbox 快照过大: " + data.length + " 字节");
         }
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-            int magic = in.readInt();
-            if (magic != MAGIC) {
-                throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
-            }
-            int version = readVarInt(in);
-            // v10：版本严格相等。快照是逐帧重发的瞬态包，不做旧版本兼容 ——
-            // 版本不对就明确报错，绝不允许「按别的布局强行读完、联盟 id 读成 0」。（验收：unit 用例钉死）
-            if (version != VERSION) {
-                throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
-            }
-            long day = readVarInt(in) & 0xFFFFFFFFL;
-            int speed = readVarInt(in);
-            int size = readVarInt(in);
-            int nextTickRaw = readVarInt(in);
-            long nextTick = nextTickRaw == -1 ? Long.MAX_VALUE : (nextTickRaw & 0xFFFFFFFFL);
-            int selectedKind = readVarInt(in);
-            int selectedId = readVarInt(in);
-            int flags = readVarInt(in);
-            int phase = (flags >> 8) & 3;
-            int marchSpeed = readVarInt(in);
-
-            int polityCount = readVarInt(in);
-            if (polityCount < 0 || polityCount > MAX_POLITIES) {
-                throw new IllegalArgumentException("worldbox 快照王国数越界: " + polityCount);
-            }
-            List<PolityInfo> polities = new ArrayList<>(polityCount);
-            for (int i = 0; i < polityCount; i++) {
-                int id = readVarInt(in);
-                String name = readString(in);
-                int color = in.readInt();
-                int capital = readVarInt(in);
-                int cityCount = readVarInt(in);
-                int troops = readVarInt(in);
-                String race = readString(in);
-                String playerUuid = readString(in);
-                int allyCount = readVarInt(in);
-                if (allyCount < 0 || allyCount > MAX_POLITIES) {
-                    throw new IllegalArgumentException("worldbox 快照盟友数越界: " + allyCount);
-                }
-                List<Integer> allies = new ArrayList<>(allyCount);
-                for (int a = 0; a < allyCount; a++) {
-                    allies.add(readVarInt(in));
-                }
-                int allianceLevel = readVarInt(in);
-                int vassalOf = readVarInt(in);
-                // v10：服务端分配的联盟 id（0 = 没入盟）
-                int allianceId = readVarInt(in);
-                polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
-                        race, playerUuid, allies, allianceLevel, vassalOf, allianceId));
-            }
-
-            int cityCount = readVarInt(in);
-            if (cityCount < 0 || cityCount > MAX_CITIES) {
-                throw new IllegalArgumentException("worldbox 快照城数越界: " + cityCount);
-            }
-            List<CityInfo> cities = new ArrayList<>(cityCount);
-            for (int i = 0; i < cityCount; i++) {
-                int id = readVarInt(in);
-                int polityId = readVarInt(in);
-                String name = readString(in);
-                int x = readVarInt(in);
-                int z = readVarInt(in);
-                int population = readVarInt(in);
-                int food = readVarInt(in);
-                int troops = readVarInt(in);
-                int happiness = readVarInt(in);
-                int tech = readVarInt(in);
-                int tier = readVarInt(in);
-                int walls = readVarInt(in);
-                int radius = readVarInt(in);
-                String policy = readString(in);
-                cities.add(new CityInfo(id, polityId, name, x, z, population, food, troops,
-                        happiness, tech, tier, walls, radius, policy));
-            }
-
-            int armyCount = readVarInt(in);
-            if (armyCount < 0 || armyCount > MAX_ARMIES) {
-                throw new IllegalArgumentException("worldbox 快照军队数越界: " + armyCount);
-            }
-            List<ArmyInfo> armies = new ArrayList<>(armyCount);
-            for (int i = 0; i < armyCount; i++) {
-                int id = readVarInt(in);
-                int polityId = readVarInt(in);
-                int homeCityId = readVarInt(in);
-                int x = readVarInt(in);
-                int z = readVarInt(in);
-                int strength = readVarInt(in);
-                int targetCityId = readVarInt(in);
-                boolean marching = in.readBoolean();
-                armies.add(new ArmyInfo(id, polityId, homeCityId, x, z, strength, targetCityId, marching));
-            }
-
-            int eventCount = readVarInt(in);
-            if (eventCount < 0 || eventCount > MAX_EVENTS_IN_SNAPSHOT) {
-                throw new IllegalArgumentException("worldbox 快照事件数越界: " + eventCount);
-            }
-            List<EventInfo> events = new ArrayList<>(eventCount);
-            for (int i = 0; i < eventCount; i++) {
-                long seq = readVarInt(in) & 0xFFFFFFFFL;
-                long eventDay = readVarInt(in) & 0xFFFFFFFFL;
-                int kind = readVarInt(in);
-                int polityId = readVarInt(in);
-                int otherPolityId = readVarInt(in);
-                int x = readVarInt(in);
-                int z = readVarInt(in);
-                String key = readString(in);
-                int paramCount = readVarInt(in);
-                if (paramCount < 0 || paramCount > MAX_PARAMS_PER_EVENT) {
-                    throw new IllegalArgumentException("worldbox 快照事件参数越界: " + paramCount);
-                }
-                List<String> params = new ArrayList<>(paramCount);
-                for (int p = 0; p < paramCount; p++) {
-                    params.add(readString(in));
-                }
-                events.add(new EventInfo(seq, eventDay, kind, polityId, otherPolityId,
-                        x == -1 ? SimEvent.NO_POS : x, z == -1 ? SimEvent.NO_POS : z, key, params));
-            }
-
-            int stanceCount = readVarInt(in);
-            if (stanceCount < 0 || stanceCount > MAX_POLITIES) {
-                throw new IllegalArgumentException("worldbox 快照关系数越界: " + stanceCount);
-            }
-            List<StanceInfo> stances = new ArrayList<>(stanceCount);
-            for (int i = 0; i < stanceCount; i++) {
-                stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
-            }
-
-            int warCount = readVarInt(in);
-            if (warCount < 0 || warCount > MAX_WARS) {
-                throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
-            }
-            List<WarInfo> wars = new ArrayList<>(warCount);
-            for (int i = 0; i < warCount; i++) {
-                wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
-            }
-
-            int allianceCount = readVarInt(in);
-            if (allianceCount < 0 || allianceCount > MAX_ALLIANCES) {
-                throw new IllegalArgumentException("worldbox 快照联盟取色数越界: " + allianceCount);
-            }
-            List<AllianceInfo> alliances = new ArrayList<>(allianceCount);
-            for (int i = 0; i < allianceCount; i++) {
-                alliances.add(new AllianceInfo(readVarInt(in), readString(in), in.readInt()));
-            }
-
-            // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
-            // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
-            int residentCount = readVarInt(in);
-            if (residentCount < 0) {
-                throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
-            }
-            int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
-            List<ResidentInfo> residents = new ArrayList<>(residentKeep);
-            for (int i = 0; i < residentKeep; i++) {
-                int id = readVarInt(in);
-                int cityId = readVarInt(in);
-                byte duty = in.readByte();
-                float rx = in.readFloat();
-                float rz = in.readFloat();
-                residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
-            }
-
-            int recentCount = readVarInt(in);
-            if (recentCount < 0 || recentCount > MAX_GOD_RECENTS) {
-                throw new IllegalArgumentException("worldbox 快照快捷栏格数越界: " + recentCount);
-            }
-            List<String> recents = new ArrayList<>(recentCount);
-            for (int i = 0; i < recentCount; i++) {
-                recents.add(readString(in));
-            }
-
-            return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
-                    (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
-                    (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
-                    marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
-                    (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances);
+            return readFrom(in);
         } catch (EOFException e) {
             throw new IllegalArgumentException("worldbox 快照被截断", e);
         } catch (IOException e) {
@@ -1280,8 +1118,191 @@ public final class SimSnapshot {
         }
     }
 
+    /**
+     * 格式核心（唯一一份）：按 v11 的顺序从任意 {@link DataInput} 解回快照。
+     *
+     * <p>{@link #decode(byte[])} 与 net 包里的 ByteBuf 适配器共用这一份。</p>
+     */
+    static SimSnapshot readFrom(DataInput in) throws IOException {
+        int magic = in.readInt();
+        if (magic != MAGIC) {
+            throw new IllegalArgumentException("worldbox 快照魔数不对: 0x" + Integer.toHexString(magic));
+        }
+        int version = readVarInt(in);
+        // v10：版本严格相等。快照是逐帧重发的瞬态包，不做旧版本兼容 ——
+        // 版本不对就明确报错，绝不允许「按别的布局强行读完、联盟 id 读成 0」。（验收：unit 用例钉死）
+        if (version != VERSION) {
+            throw new IllegalArgumentException("worldbox 快照版本不支持: " + version);
+        }
+        long day = readVarInt(in) & 0xFFFFFFFFL;
+        int speed = readVarInt(in);
+        int size = readVarInt(in);
+        int nextTickRaw = readVarInt(in);
+        long nextTick = nextTickRaw == -1 ? Long.MAX_VALUE : (nextTickRaw & 0xFFFFFFFFL);
+        int selectedKind = readVarInt(in);
+        int selectedId = readVarInt(in);
+        int flags = readVarInt(in);
+        int phase = (flags >> 8) & 3;
+        int marchSpeed = readVarInt(in);
+
+        int polityCount = readVarInt(in);
+        if (polityCount < 0 || polityCount > MAX_POLITIES) {
+            throw new IllegalArgumentException("worldbox 快照王国数越界: " + polityCount);
+        }
+        List<PolityInfo> polities = new ArrayList<>(polityCount);
+        for (int i = 0; i < polityCount; i++) {
+            int id = readVarInt(in);
+            String name = readString(in);
+            int color = in.readInt();
+            int capital = readVarInt(in);
+            int cityCount = readVarInt(in);
+            int troops = readVarInt(in);
+            String race = readString(in);
+            String playerUuid = readString(in);
+            int allyCount = readVarInt(in);
+            if (allyCount < 0 || allyCount > MAX_POLITIES) {
+                throw new IllegalArgumentException("worldbox 快照盟友数越界: " + allyCount);
+            }
+            List<Integer> allies = new ArrayList<>(allyCount);
+            for (int a = 0; a < allyCount; a++) {
+                allies.add(readVarInt(in));
+            }
+            int allianceLevel = readVarInt(in);
+            int vassalOf = readVarInt(in);
+            // v10：服务端分配的联盟 id（0 = 没入盟）
+            int allianceId = readVarInt(in);
+            polities.add(new PolityInfo(id, name, color, capital, cityCount, troops,
+                    race, playerUuid, allies, allianceLevel, vassalOf, allianceId));
+        }
+
+        int cityCount = readVarInt(in);
+        if (cityCount < 0 || cityCount > MAX_CITIES) {
+            throw new IllegalArgumentException("worldbox 快照城数越界: " + cityCount);
+        }
+        List<CityInfo> cities = new ArrayList<>(cityCount);
+        for (int i = 0; i < cityCount; i++) {
+            int id = readVarInt(in);
+            int polityId = readVarInt(in);
+            String name = readString(in);
+            int x = readVarInt(in);
+            int z = readVarInt(in);
+            int population = readVarInt(in);
+            int food = readVarInt(in);
+            int troops = readVarInt(in);
+            int happiness = readVarInt(in);
+            int tech = readVarInt(in);
+            int tier = readVarInt(in);
+            int walls = readVarInt(in);
+            int radius = readVarInt(in);
+            String policy = readString(in);
+            cities.add(new CityInfo(id, polityId, name, x, z, population, food, troops,
+                    happiness, tech, tier, walls, radius, policy));
+        }
+
+        int armyCount = readVarInt(in);
+        if (armyCount < 0 || armyCount > MAX_ARMIES) {
+            throw new IllegalArgumentException("worldbox 快照军队数越界: " + armyCount);
+        }
+        List<ArmyInfo> armies = new ArrayList<>(armyCount);
+        for (int i = 0; i < armyCount; i++) {
+            int id = readVarInt(in);
+            int polityId = readVarInt(in);
+            int homeCityId = readVarInt(in);
+            int x = readVarInt(in);
+            int z = readVarInt(in);
+            int strength = readVarInt(in);
+            int targetCityId = readVarInt(in);
+            boolean marching = in.readBoolean();
+            armies.add(new ArmyInfo(id, polityId, homeCityId, x, z, strength, targetCityId, marching));
+        }
+
+        int eventCount = readVarInt(in);
+        if (eventCount < 0 || eventCount > MAX_EVENTS_IN_SNAPSHOT) {
+            throw new IllegalArgumentException("worldbox 快照事件数越界: " + eventCount);
+        }
+        List<EventInfo> events = new ArrayList<>(eventCount);
+        for (int i = 0; i < eventCount; i++) {
+            long seq = readVarInt(in) & 0xFFFFFFFFL;
+            long eventDay = readVarInt(in) & 0xFFFFFFFFL;
+            int kind = readVarInt(in);
+            int polityId = readVarInt(in);
+            int otherPolityId = readVarInt(in);
+            int x = readVarInt(in);
+            int z = readVarInt(in);
+            String key = readString(in);
+            int paramCount = readVarInt(in);
+            if (paramCount < 0 || paramCount > MAX_PARAMS_PER_EVENT) {
+                throw new IllegalArgumentException("worldbox 快照事件参数越界: " + paramCount);
+            }
+            List<String> params = new ArrayList<>(paramCount);
+            for (int p = 0; p < paramCount; p++) {
+                params.add(readString(in));
+            }
+            events.add(new EventInfo(seq, eventDay, kind, polityId, otherPolityId,
+                    x == -1 ? SimEvent.NO_POS : x, z == -1 ? SimEvent.NO_POS : z, key, params));
+        }
+
+        int stanceCount = readVarInt(in);
+        if (stanceCount < 0 || stanceCount > MAX_POLITIES) {
+            throw new IllegalArgumentException("worldbox 快照关系数越界: " + stanceCount);
+        }
+        List<StanceInfo> stances = new ArrayList<>(stanceCount);
+        for (int i = 0; i < stanceCount; i++) {
+            stances.add(new StanceInfo(readVarInt(in), readVarInt(in), readVarInt(in), readVarInt(in)));
+        }
+
+        int warCount = readVarInt(in);
+        if (warCount < 0 || warCount > MAX_WARS) {
+            throw new IllegalArgumentException("worldbox 快照交战对数越界: " + warCount);
+        }
+        List<WarInfo> wars = new ArrayList<>(warCount);
+        for (int i = 0; i < warCount; i++) {
+            wars.add(new WarInfo(readVarInt(in), readVarInt(in)));
+        }
+
+        int allianceCount = readVarInt(in);
+        if (allianceCount < 0 || allianceCount > MAX_ALLIANCES) {
+            throw new IllegalArgumentException("worldbox 快照联盟取色数越界: " + allianceCount);
+        }
+        List<AllianceInfo> alliances = new ArrayList<>(allianceCount);
+        for (int i = 0; i < allianceCount; i++) {
+            alliances.add(new AllianceInfo(readVarInt(in), readString(in), in.readInt()));
+        }
+
+        // 居民活跃集在块末尾：人数超过硬上限时只读前 MAX 个（剩下的不再消费），
+        // 截断不报错 —— 客户端少画几个人无所谓，整包拒收才是事故。
+        int residentCount = readVarInt(in);
+        if (residentCount < 0) {
+            throw new IllegalArgumentException("worldbox 快照居民数越界: " + residentCount);
+        }
+        int residentKeep = Math.min(residentCount, MAX_RESIDENTS_IN_SNAPSHOT);
+        List<ResidentInfo> residents = new ArrayList<>(residentKeep);
+        for (int i = 0; i < residentKeep; i++) {
+            int id = readVarInt(in);
+            int cityId = readVarInt(in);
+            byte duty = in.readByte();
+            float rx = in.readFloat();
+            float rz = in.readFloat();
+            residents.add(new ResidentInfo(id, cityId, duty, rx, rz));
+        }
+
+        int recentCount = readVarInt(in);
+        if (recentCount < 0 || recentCount > MAX_GOD_RECENTS) {
+            throw new IllegalArgumentException("worldbox 快照快捷栏格数越界: " + recentCount);
+        }
+        List<String> recents = new ArrayList<>(recentCount);
+        for (int i = 0; i < recentCount; i++) {
+            recents.add(readString(in));
+        }
+
+        return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
+                (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
+                (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
+                marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
+                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances);
+    }
     /** 无符号 varint（和 Minecraft 的 VarInt 同构，但这里不依赖 MC）。 */
-    private static void writeVarInt(DataOutputStream out, int value) throws IOException {
+    private static void writeVarInt(DataOutput out, int value) throws IOException {
         int v = value;
         while ((v & ~0x7F) != 0) {
             out.writeByte((v & 0x7F) | 0x80);
@@ -1290,7 +1311,7 @@ public final class SimSnapshot {
         out.writeByte(v);
     }
 
-    private static int readVarInt(DataInputStream in) throws IOException {
+    private static int readVarInt(DataInput in) throws IOException {
         int value = 0;
         int position = 0;
         while (true) {
@@ -1306,7 +1327,7 @@ public final class SimSnapshot {
         }
     }
 
-    private static void writeString(DataOutputStream out, String text) throws IOException {
+    private static void writeString(DataOutput out, String text) throws IOException {
         byte[] raw = (text == null ? "" : text).getBytes(StandardCharsets.UTF_8);
         if (raw.length > MAX_NAME_BYTES) {
             // 按字符截，别把 UTF-8 的多字节序列砍成半个
@@ -1329,7 +1350,7 @@ public final class SimSnapshot {
         out.write(raw);
     }
 
-    private static String readString(DataInputStream in) throws IOException {
+    private static String readString(DataInput in) throws IOException {
         int len = readVarInt(in);
         if (len < 0 || len > MAX_NAME_BYTES) {
             throw new IllegalArgumentException("worldbox 快照字符串过长: " + len);
