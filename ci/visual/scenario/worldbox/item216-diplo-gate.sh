@@ -405,11 +405,23 @@ else:
                 first = "%s 把「乙国」劈成两行（折开看：%s）" % (
                     record["id"], " / ".join(line.strip() for line in record["lines"])[:80])
     if checked == 0:
-        emit("丙 乙国同在一行", "note", "没有一条读数含「乙国」，跳过")
+        # 判空比判错更危险：场景里政体名是写死的汉字，一条都摸不到就说明判据空了（场景换了 /
+        # 名字被翻译了），这时候说「通过」是假的，宁可判红。
+        emit("丙 乙国同在一行", "fail",
+             "没有一条读数含「乙国」，本条无从判定（联盟行原文见下面的「附 入参原文」）")
     elif bad_count:
         emit("丙 乙国同在一行", "fail", "%d/%d 条含「乙国」的读数里两个字不在同一行，例如 %s" % (bad_count, checked, first))
     else:
         emit("丙 乙国同在一行", "ok", "%d 条含「乙国」的读数里两个字都同在一行" % checked)
+
+    # 附：每条联盟读数画的第一帧原文 —— 甲/丙 这两条是语义断言，光说「通过」不算数。
+    # 贴出原文才能一眼看出「乙国」这两个汉字真在文本里（en_us 下政体名仍是汉字，不走翻译键），
+    # 也能看出判据摸到的是哪一条。
+    shown = OrderedDict()
+    for record in alliance:
+        shown.setdefault(record["id"], record)
+    for name, head in shown.items():
+        emit("附 入参原文 %s" % name, "note", head["text"].replace("\n", " ⏎ "))
 
     # 丁：联盟行最多 4 行
     limit = 4
@@ -429,7 +441,7 @@ else:
     for record in records:
         by_id.setdefault(record["id"], []).append(record)
     fold_seen, fold_missing, fold_varying = 0, 0, []
-    worst_drops, worst_id, worst_seq = 0, "", ""
+    worst_drops, worst_id, worst_pairs = 0, "", ""
     for name, group in by_id.items():
         folds = [r["fold"] for r in group if r["fold"]]
         if not folds:
@@ -444,23 +456,28 @@ else:
                 fold_varying.append("%s: %s" % (name, " -> ".join(runs[:8])))
         boxes = [float(r["box"]) for r in group if r["box"]]
         drops = 0
+        pairs = []
         for before, after in zip(boxes, boxes[1:]):
             if after < before - 0.05:
                 drops += 1
+                pairs.append("%.1f→%.1f" % (before, after))
         if drops > worst_drops:
-            worst_drops, worst_id = drops, name
-            worst_seq = " -> ".join("%.1f" % v for v in boxes[:8])
+            worst_drops, worst_id, worst_pairs = drops, name, "、".join(pairs[:6])
     if fold_seen == 0:
         emit("戊-1 折宽恒等", "note", "%d 行的读数都没有「折宽」字段（旧产物），本条跳过、不计红" % fold_missing)
     elif fold_varying:
         emit("戊-1 折宽恒等", "fail", "%d 行的折宽跨 tick 在变，例如 %s" % (len(fold_varying), fold_varying[0]))
     else:
         emit("戊-1 折宽恒等", "ok", "%d 行的折宽在所有 tick 上都一样" % fold_seen)
-    if worst_drops > 2:
+    # 阈值取 > 1：修好之后首 tick 最多落一次（pre-wrap 宽 → 折后宽，浏览器与 Java 折法一致时
+    # 一次都不落），连落两次就说明环还在。写死「恰好 1 次」会假红，所以只堵「> 1」。
+    if worst_drops > 1:
         emit("戊-2 允许宽不逐 tick 收缩", "fail",
-             "%s 的「允许宽」跨 tick 收缩了 %d 次（%s …），这就是正反馈环" % (worst_id, worst_drops, worst_seq))
+             "%s 的「允许宽」跨 tick 收缩了 %d 次（%s），这就是正反馈环" % (worst_id, worst_drops, worst_pairs))
     else:
-        emit("戊-2 允许宽不逐 tick 收缩", "ok", "最多收缩 %d 次（%s）" % (worst_drops, worst_id or "无"))
+        emit("戊-2 允许宽不逐 tick 收缩", "ok",
+             "最多收缩 %d 次（%s）%s" % (worst_drops, worst_id or "无",
+                                        "：" + worst_pairs if worst_pairs else ""))
 
     # 附：行底 / 面板底（只诊断，不判红）
     geo = [r for r in records if r["kind"] == "alliance" and r["bottom"] and r["pbottom"]]

@@ -105,7 +105,8 @@ dump_section() { # <报告> <用例名>
   local file="$1" name="$2" l
   note "  ---- $name 的「一·五·三」读数原文 ----"
   grep -a -e '重建读数' -e '甲 非末行' -e '乙 无孤立分隔符' -e '丙 乙国同在一行' \
-    -e '丁 联盟行' -e '戊-1 折宽恒等' -e '戊-2 允许宽不逐 tick 收缩' "$file" 2>/dev/null \
+    -e '丁 联盟行' -e '戊-1 折宽恒等' -e '戊-2 允许宽不逐 tick 收缩' \
+    -e '附 入参原文' "$file" 2>/dev/null \
     | while IFS= read -r l; do note "    $l"; done
 }
 
