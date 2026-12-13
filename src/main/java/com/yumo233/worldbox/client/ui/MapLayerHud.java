@@ -32,8 +32,8 @@ public final class MapLayerHud {
     /** AUI 页面路径（和 {@code HudResources} 的解压目录对齐）。 */
     public static final String PATH = "worldbox/hud/maplayer.html";
 
-    private static final String LINE_ID = "maplayer-line";
-    private static final String LEGEND_ID = "layer-legend";
+    private static final String LINE_ID = "wb-maplayer-line";
+    private static final String LEGEND_ID = "wb-layer-legend";
     private static final String ROW_CLASS = "wb-legend-row";
     private static final String SWATCH_CLASS = "wb-legend-swatch";
     private static final String NAME_CLASS = "wb-legend-name";

@@ -687,7 +687,7 @@ public final class AuiHud {
             // Item 200：上帝面板的根与回话行（门禁要断「有权限时面板在、没权限时不在」）。
             case GodPanel.PATH -> List.of("god", "god-msg");
             // Item 242：图层行根元素、当前图层那一行、图例根（门禁读它们的位置与尺寸）
-            case MapLayerHud.PATH -> List.of("maplayer", "maplayer-line", "layer-legend");
+            case MapLayerHud.PATH -> List.of("maplayer", "wb-maplayer-line", "wb-layer-legend");
             default -> List.of();
         };
     }
