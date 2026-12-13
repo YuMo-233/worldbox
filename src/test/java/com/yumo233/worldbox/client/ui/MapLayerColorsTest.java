@@ -10,6 +10,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.AlliancePalette;
 import com.yumo233.worldbox.sim.PolityPalette;
 import com.yumo233.worldbox.sim.Stance;
 
@@ -21,15 +22,15 @@ import com.yumo233.worldbox.sim.Stance;
  *
  * <ol>
  *   <li>联盟图层：同联盟同色（A=B）、异盟异色（A≠C、A≠D），落单政体仍是自己的王国色；</li>
- *   <li>联盟色<b>照抄服务端给的</b>：图上出现的就是 {@code Alliance.colorArgb} 那个值，客户端不自己编；
- *       服务端给 4 个盟 4 种色时，第 4 个盟不会回绕成第 1 个盟的颜色（改前按 {@code g % 3} 轮色板会回绕）；</li>
+ *   <li>联盟色<b>按联盟编号从独立色板取</b>（{@code AlliancePalette}），不抄快照里那条
+ *       {@code AllianceInfo.colorArgb}、更不借成员国的王国色；4 个不同编号的盟必定 4 种色，不来回绕；</li>
  *   <li>战争图层：交战两方各自一种战争色（C≠D），且战争色不落在联盟色上（两套图层不互相污染）；</li>
  *   <li>默认（王国色）图层：逐政体读数与 {@code snapshot.polityColor} 一致；</li>
  *   <li>默认档的<b>疆域宣称图逐格一致</b>：带王国色图层的 {@code TerritoryClaim} 与改前的
  *       老口径（不传图层）逐格同色 —— 这是「不改变现在的默认观感」的可执行证据。</li>
  * </ol>
  *
- * <p>色板间距单独一条：客户端现在只剩战争色这一张表（联盟色是服务端数据），
+ * <p>色板间距分两处钉：联盟色在 {@code AlliancePaletteTest}，这张表只管战争色 ——
  * 它不得与王国色 {@link PolityPalette#COLORS} 或彼此撞色，否则图上「敌国」会认错。</p>
  */
 class MapLayerColorsTest {
@@ -39,9 +40,14 @@ class MapLayerColorsTest {
     private static final int C = 3;
     private static final int D = 4;
 
-    /** 服务端给「甲 - 乙」这个盟定的编号与颜色（颜色就是 {@code Alliance.colorArgb} 的值）。 */
+    /** 7 号盟：色板第 1 槽（{@link AlliancePalette#colorOf(int)}）刚好就是宝蓝。 */
     private static final int ALLY_ID = 7;
     private static final int ALLY_COLOR = 0xFF2A6BFF;
+    /**
+     * 快照里故意写一个“错误”的盟色，用来钉“图上到底听色板的还是听快照字段的”（Item 248）——
+     * 图上应该只看色板，这个值一律不许上屏。
+     */
+    private static final int WRONG_SNAPSHOT_COLOR = 0xFF101010;
     /** 服务端给这个盟起的名字（v11 快照带过来的真名）。 */
     private static final String ALLY_NAME = "甲乙同盟";
 
@@ -90,10 +96,11 @@ class MapLayerColorsTest {
     }
 
     /**
-     * 1) 联盟图层：A 与 B 同色（= 服务端给的颜色），与 C、D 都不同色。
+    /**
+     * 1) 联盟图层：A 与 B 同色（= 色板按 7 号盟给的颜色），与 C、D 都不同色。
      *
-     * <p>「不是客户端自己编的」这条要单独钉：{@link #ALLY_COLOR} 只存在于上面的
-     * {@link #staged()} 造的快照里（{@code AllianceInfo} 那条），客户端的常量表已经删掉了。</p>
+     * <p>「不是客户端自己编的」这条靠色板与快照两边同源钉住：{@link #ALLY_ID} = 7，
+     * 色板第 1 槽正好是 {@link #ALLY_COLOR}，所以两条路算出来的值必须一致。</p>
      */
     @Test
     void allianceLayerPaintsAlliesTheSameAndStrangersApart() {
@@ -113,19 +120,20 @@ class MapLayerColorsTest {
     }
 
     /**
-     * 服务端给 4 个盟 4 种颜色，图上也必须是 4 种 —— 第 4 个盟不再和第 1 个同色。
+     * 4 个盟图上是 4 种颜色（Item 248）：颜色只跟联盟编号走，不再吸附到成员国的王国色上。
      *
-     * <p>改前客户端按 {@code ALLIANCE_COLORS[g % 3]} 轮色板，第 4 个盟会回绕到第 1 个盟的宝蓝，
-     * 于是图上「第 1 个盟」和「第 4 个盟」变成同一片颜色。现在颜色只跟服务端的联盟走，回绕不可能发生。</p>
+     * <p>快照里那几个 {@code colorArgb} 故意全写成“错”的黑，就是要把「图上到底听谁的」执行死：
+     * 客户端按编号从 {@link com.yumo233.worldbox.sim.AlliancePalette} 取色，不照抄快照那个字段。
+     * 新档里两个值本来就一致（服务端用同一张表），对不上只可能是老档里那个抄来的王国色。</p>
      */
     @Test
-    void fourthAllianceDoesNotReuseTheFirstAllianceColor() {
-        int[] serverColors = {ALLY_COLOR, 0xFF9CFF00, 0xFF00FFC8, 0xFFFF7BD5};
+    void fourAlliancesDoNotShareColors() {
+        int[] ids = {11, 12, 13, 14};
         List<SimSnapshot.PolityInfo> polities = new ArrayList<>();
         List<SimSnapshot.AllianceInfo> allianceTable = new ArrayList<>();
-        for (int alliance = 0; alliance < serverColors.length; alliance++) {
-            int allianceId = 11 + alliance;
-            int first = alliance * 2 + 1;
+        for (int i = 0; i < ids.length; i++) {
+            int allianceId = ids[i];
+            int first = i * 2 + 1;
             int second = first + 1;
             polities.add(polity(first, "国" + first,
                     PolityPalette.COLORS[(first - 1) % PolityPalette.COLORS.length],
@@ -133,23 +141,26 @@ class MapLayerColorsTest {
             polities.add(polity(second, "国" + second,
                     PolityPalette.COLORS[(second - 1) % PolityPalette.COLORS.length],
                     List.of(first), allianceId));
-            allianceTable.add(new SimSnapshot.AllianceInfo(allianceId, "盟" + allianceId,
-                    serverColors[alliance]));
+            allianceTable.add(new SimSnapshot.AllianceInfo(allianceId, "盟" + allianceId, WRONG_SNAPSHOT_COLOR));
         }
         SimSnapshot snapshot = snapshot(polities, List.of(), List.of(), List.of(), allianceTable);
 
         MapLayerColors layered = MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE);
 
-        assertEquals(4, layered.groups().size(), "4 个盟该分成 4 块");
-        for (int i = 0; i < serverColors.length; i++) {
+        assertEquals(ids.length, layered.groups().size(), "4 个盟该分成 4 块");
+        for (int i = 0; i < ids.length; i++) {
             int first = i * 2 + 1;
-            assertEquals(serverColors[i], layered.colorOf(first),
-                    "第 " + (i + 1) + " 个盟该用服务端给的颜色");
+            assertEquals(AlliancePalette.colorOf(ids[i]), layered.colorOf(first),
+                    "第 " + (i + 1) + " 个盟该用色板按编号给的颜色");
             assertEquals(layered.colorOf(first), layered.colorOf(first + 1),
                     "第 " + (i + 1) + " 个盟的两个成员必须同色");
-            for (int j = i + 1; j < serverColors.length; j++) {
+            assertNotEquals(WRONG_SNAPSHOT_COLOR, layered.colorOf(first),
+                    "图上不能照抄快照里那个旧盟色值");
+            for (int j = i + 1; j < ids.length; j++) {
                 assertNotEquals(layered.colorOf(first), layered.colorOf(j * 2 + 1),
                         "第 " + (i + 1) + " 个盟与第 " + (j + 1) + " 个盟不许同色");
+                assertNotEquals(AlliancePalette.colorOf(ids[i]), AlliancePalette.colorOf(ids[j]),
+                        ids[i] + " 号盟与 " + ids[j] + " 号盟取到了同一个色板槽");
             }
         }
     }
