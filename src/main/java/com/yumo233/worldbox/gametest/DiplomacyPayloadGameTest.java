@@ -83,7 +83,7 @@ public class DiplomacyPayloadGameTest {
         check(sendBack.mailType() == MailType.DECLARE_WAR, "往返后类型还得是宣战");
 
         DiplomacyActionPayload counter = DiplomacyActionPayload.ofRespond(11L,
-                DiplomacyActionPayload.OPTION_COUNTER, MailType.PEACE);
+                DiplomacyActionPayload.OPTION_COUNTER, MailType.PEACE, "反提附言");
         DiplomacyActionPayload counterBack = roundTripAction(counter);
         check(counter.equals(counterBack), "答复包往返要一致，实际：" + counterBack);
         check(counterBack.counterType() == MailType.PEACE, "往返后反提类型还得是求和");
