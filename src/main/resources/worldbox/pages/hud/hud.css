@@ -1170,3 +1170,44 @@ body.form-hidden #selpanel {
     white-space: nowrap;
 }
 
+/* ==================== #selpanel 装不下的行折成「+N」（小视口档） ==================== */
+/* 预算把小视口档的 #selpanel 压到 63 高（标题 19 + 4×11，见 OverlayBudget 的行推导），
+   7 条城行画不下 —— 多出来的会顶到框外并压住别的浮层。这里只留前 4 行，其余折成标题行
+   右端的一个「+N」角标：63 高里一行余量都没有，所以角标绝对定位（.wb-sel 是 fixed，
+   就是它的包含块），不占行。阈值跟下面「紧凑档」同一个 400px：GUI 视口 ≤400px 高时
+   预算只会给 rail-compact(73) / rail-small(63) 两档，都只装得下 4 行。
+   N 是这一档被折掉的行数：城行 3（城墙 / 粮食 / 联盟）、军行 1（行军速度）；
+   城 / 军哪一组在显示由 SelectionPanel 挂的 wb-hidden 决定（角标带同一组类名）。 */
+.wb-sel-more {
+    display: none;
+    position: absolute;
+    right: 5px;
+    top: 3px;
+    padding: 0 3px;
+    font-size: 9px;
+    line-height: 1.22;
+    background: rgba(255, 210, 74, 0.18);
+    color: #ffd24a;
+    white-space: nowrap;
+}
+
+@media (max-height: 400px) {
+    .wb-sel-more {
+        display: block;
+    }
+
+    #sel-row-walls,
+    #sel-row-food,
+    #sel-row-alliance,
+    #sel-row-march {
+        display: none;
+    }
+}
+
+/* 角标自己带 wb-selcity / wb-selarmy，SelectionPanel 按选中类型挂 wb-hidden；
+   .wb-hidden（0,1,0）挡不住上面同特指度的 display，这里补一条更高的。 */
+.wb-sel-more.wb-hidden {
+    display: none;
+}
+
+
