@@ -306,20 +306,36 @@ public class CityPlateGameTest {
     }
 
     /**
-     * G46-4 的粗保护上限（毫秒）：单次处理跑到这个数就说明切片失控了，不是「机器慢」。
+     * G46-4 的粗保护上限（毫秒）：单次处理**真烧了多少 CPU** 超过这个数就说明切片失控了。
+     *
+     * <p>量线程 CPU 时间而不是墙钟：{@code refreshColumns} 是同步的（测试里 {@code setAsync(false)}），
+     * 算多少列就烧多少 CPU，跟「这台机器此刻有多忙」无关；墙钟读数会把让出时间片、GC 停顿、
+     * 同机别的测试进程抢核一起算进来。云端 run 49174448583 的 1024 档就是墙钟 59 ms：同一个 run 里
+     * 512 档 170×170 只要 6 ms、整图重算 12~16 ms，而 1024 那个 job 整体跑了 9.643 min（512 档 3.355 min，
+     * 慢 2.87 倍），按矩形列数 3.11 倍推算单次应约 54 ms——是机器慢 + 矩形更大，不是代码跑飞。</p>
+     *
+     * <p>读数取 {@link CityPlateRefresher#lastStepCpuMillis()}：产品自己在 {@code refreshColumns} 前后
+     * 夹的线程 CPU 时间，量的正是「单次处理」这个预算单位本身。{@link CityPlateRefresher#tick} 除了重算，
+     * 还顺带做整图准备与广播（run 49197362693 在 512 档这一步墙钟 107 ms，而产品自报重算只有 2 ms），
+     * 那不是 10 ms 预算管的活儿，只由下面那条墙钟兜底看着。</p>
+     *
+     * <p>墙钟只留一条兜底 {@link #STEP_WALL_CEILING_MILLIS}：CPU 时间抓不住「卡在按列读世界上」那类
+     * 跑飞（线程等区块加载时几乎不烧 CPU），历史事故 run 48922145121 的 669 ms 正是这种。</p>
      *
      * <p>为什么不拿 {@link CityPlateRefresher#stepBudgetNanos()}（10 ms）本身当断言：那是
      * <b>切片目标</b>，不是物理上界——{@code refreshColumns} 每啃完一行才看一次 deadline，
-     * 所以单次天然会超预算「一行的耗时」。而且墙钟读数在冷 JVM / 机器忙时会飘：
-     * 2026-12-09 前记录到的实际超标是 13 ms（{@code docs/reports/nameplate-hd.md}），
-     * 冷 JVM 首刷 26 ms；本轮空载复跑本机读数见 {@code docs/reports/flaky-wallclock-gates.md}。
-     * 取 40 ms = 预算的 4 倍，落在实测抖动上界之外，仍能抓住「整图像素级重算」这种跑飞
-     * （那种是几百毫秒到秒级）。</p>
+     * 所以单次天然会超预算「一行的耗时」。取 40 ms = 预算的 4 倍，落在本机实测抖动上界之外
+     * （读数见 {@code docs/reports/flaky-wallclock-gates.md}、{@code docs/reports/nameplate-hd.md}），
+     * 仍能抓住「整图像素级重算」这种跑飞（那种是几百毫秒到秒级）。</p>
      *
      * <p>真性能判据不在这里：单次预算的语义由 {@code CityPlateRefresher} 的切片实现 +
      * {@code SandboxSimTest.perf()} 的相对基线门禁负责，本用例只管正确性 + 防跑飞。</p>
      */
     private static final long STEP_CEILING_MILLIS = 40L;
+
+    /** 兜底：整整一次 {@code tick}（重算 + 整图准备 + 广播）的墙钟上限（毫秒）。CPU 很低而墙钟卡在这里，
+     * 说明是阻塞等待，不是算得多。 */
+    private static final long STEP_WALL_CEILING_MILLIS = 600L;
 
     /**
      * G46-4：单次处理不许跑飞（≤ {@link #STEP_CEILING_MILLIS}）；只重算变化过的列（整图 300×300 的地坪要分次啃完）。
@@ -352,30 +368,52 @@ public class CityPlateGameTest {
             int dx = (deltaLen - 1) / 2;
             // 刷新前先记下这一列的生成器高度，刷新后必须是「原值 + 1 + 抬 2」。
             int baseBefore = SandboxHeightmapSender.map(sandbox).topSolidAt(x + dx, z + dx);
+            // 同 batch 里别的用例可能刚给同一块地打过脏标（GameTest 共用一套静态状态）：那条脏标
+            // 连同它的矩形是上一轮留下的，先清掉，下面量的「第 1 次处理」才只可能是本用例登记的这一块。
+            CityPlateOverlay.takeChanges();
             CityPlateOverlay.put(9201, x, z, new CityLayout.Platform(80, delta));
             CityPlateRefresher.markDirty();
 
             int steps = 0;
-            long worst = 0L;
+            long worstCpu = 0L;
+            long worstWall = 0L;
+            long worstColumnWall = 0L;
             while (CityPlateRefresher.dirty() && steps < 400) {
+                long wallBefore = System.nanoTime();
                 CityPlateRefresher.tick(sandbox);
-                long step = CityPlateRefresher.lastStepMillis();
-                worst = Math.max(worst, step);
+                long wallMillis = (System.nanoTime() - wallBefore) / 1_000_000L;
+                long cpuMillis = CityPlateRefresher.lastStepCpuMillis();
+                long columnWallMillis = CityPlateRefresher.lastStepMillis();
+                worstCpu = Math.max(worstCpu, cpuMillis);
+                worstWall = Math.max(worstWall, wallMillis);
+                worstColumnWall = Math.max(worstColumnWall, columnWallMillis);
                 steps++;
-                helper.assertTrue(step <= STEP_CEILING_MILLIS,
-                        "第 " + steps + " 次处理花了 " + step + " ms，超过防跑飞上限 " + STEP_CEILING_MILLIS
-                                + " ms（10 ms 是切片目标，不是墙钟断言，见该常量注释）");
+                helper.assertTrue(cpuMillis >= 0L,
+                        "这台 JVM 拿不到线程 CPU 时间，G46-4 没法按预算量");
+                helper.assertTrue(cpuMillis <= STEP_CEILING_MILLIS,
+                        "第 " + steps + " 次处理烧了 " + cpuMillis + " ms CPU，超过防跑飞上限 "
+                                + STEP_CEILING_MILLIS + " ms（同一次 tick 墙钟 " + wallMillis
+                                + " ms，含整图准备与广播；10 ms 是切片目标，不是断言，见该常量注释）");
+                helper.assertTrue(wallMillis <= STEP_WALL_CEILING_MILLIS,
+                        "第 " + steps + " 次处理墙钟 " + wallMillis + " ms，超过兜底上限 "
+                                + STEP_WALL_CEILING_MILLIS + " ms（这次重算 CPU " + cpuMillis
+                                + " ms）：像是卡在世界读写/发送上，不是算得多");
                 // 让时钟往前走，免得被 5 秒节流挡住续算（脏标还在，但广播间隔卡住重算入口）。
                 clock.addAndGet(5_000_000_000L);
             }
             SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
             int after = map.topSolidAt(x + dx, z + dx);
             helper.assertTrue(!CityPlateRefresher.dirty(), "地坪刷新 " + steps + " 次了脏标还挂着");
-            LOGGER.info("[worldbox-gametest] 地坪增量刷新：{}×{}，{} 次处理，最慢 {} ms（防跑飞上限 {} ms），城心 topSolid {} → {}",
-                    deltaLen, deltaLen, steps, worst, STEP_CEILING_MILLIS, baseBefore, after);
+            LOGGER.info("[worldbox-gametest] 地坪增量刷新：{}×{}，{} 次处理，最慢 {} ms CPU / {} ms 墙钟"
+                            + "（防跑飞上限 {} ms CPU / {} ms 墙钟），其中刷新列自报最慢 {} ms 墙钟，"
+                            + "城心 topSolid {} → {}",
+                    deltaLen, deltaLen, steps, worstCpu, worstWall,
+                    STEP_CEILING_MILLIS, STEP_WALL_CEILING_MILLIS, worstColumnWall, baseBefore, after);
             helper.assertTrue(steps >= 1, "一次都没处理");
-            helper.assertTrue(worst <= STEP_CEILING_MILLIS,
-                    "最慢一次 " + worst + " ms，超过防跑飞上限 " + STEP_CEILING_MILLIS + " ms");
+            helper.assertTrue(worstCpu <= STEP_CEILING_MILLIS,
+                    "最慢一次烧了 " + worstCpu + " ms CPU，超过防跑飞上限 " + STEP_CEILING_MILLIS + " ms");
+            helper.assertTrue(worstWall <= STEP_WALL_CEILING_MILLIS,
+                    "最慢一次墙钟 " + worstWall + " ms，超过兜底上限 " + STEP_WALL_CEILING_MILLIS + " ms");
             helper.assertTrue(after == baseBefore + 3,
                     "增量刷新没落到图上：城心 topSolid=" + after + "，期望 " + (baseBefore + 3)
                             + "（原值 " + baseBefore + " + 1 + 抬 2）");

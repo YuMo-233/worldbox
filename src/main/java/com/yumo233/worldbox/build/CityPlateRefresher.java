@@ -5,6 +5,9 @@ import com.yumo233.worldbox.far.SandboxHeightmapSender;
 
 import net.minecraft.server.level.ServerLevel;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadMXBean;
+
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,6 +51,10 @@ public final class CityPlateRefresher {
     private static long lastStepNanos;
     private static long lastGapNanos = -1L;
     private static long totalStepNanos;
+    private static long lastStepCpuNanos = -1L;
+
+    private static final ThreadMXBean THREAD_MX = ManagementFactory.getThreadMXBean();
+    private static final boolean CPU_TIME_SUPPORTED = THREAD_MX.isThreadCpuTimeSupported();
 
     private CityPlateRefresher() {
     }
@@ -73,6 +80,15 @@ public final class CityPlateRefresher {
     /** 最近一次服务端线程重算花了多少毫秒（G46 的「单次 ≤10 ms」看这个）。 */
     public static long lastStepMillis() {
         return lastStepNanos / 1_000_000L;
+    }
+    /**
+     * 最近一次重算烧的 CPU 时间（毫秒）——比 {@link #lastStepMillis()} 少掉让出时间片 / GC 停顿的噪声。
+     *
+     * <p>量的范围与 {@link #lastStepMillis()} 相同：只有 {@code refreshColumns}，不含整图准备与广播。
+     * 这台 JVM 量不到线程 CPU 时间时返回 -1。</p>
+     */
+    public static long lastStepCpuMillis() {
+        return lastStepCpuNanos < 0L ? -1L : lastStepCpuNanos / 1_000_000L;
     }
 
     public static long maxStepNanos() {
@@ -108,10 +124,12 @@ public final class CityPlateRefresher {
         if (IN_FLIGHT.get()) {
             return;
         }
+        long cpuStart = CPU_TIME_SUPPORTED ? THREAD_MX.getCurrentThreadCpuTime() : -1L;
         long start = System.nanoTime();
         List<int[]> rects = CityPlateOverlay.pendingRects();
         boolean done = SandboxHeightmapSender.refreshColumns(sandbox, rects, start + STEP_BUDGET_NANOS);
         lastStepNanos = System.nanoTime() - start;
+        lastStepCpuNanos = cpuStart < 0L ? -1L : THREAD_MX.getCurrentThreadCpuTime() - cpuStart;
         totalStepNanos = Math.max(totalStepNanos, lastStepNanos);
         if (!done) {
             // 这一版没啃完，下一 tick 接着啃；脏标留着。
@@ -176,6 +194,7 @@ public final class CityPlateRefresher {
         lastBroadcastAt = 0L;
         lastGapNanos = -1L;
         lastStepNanos = 0L;
+        lastStepCpuNanos = -1L;
         totalStepNanos = 0L;
         broadcasts = 0;
         CityPlateOverlay.clearAll();
