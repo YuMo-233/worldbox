@@ -68,8 +68,8 @@ public final class EventLogPanel {
 
     /** 日志顶边与左上信息面板之间的空隙（px）：日志顶边 = 面板底 + 4（hud.css 的档位锚点）。 */
     private static final double PANEL_GAP = 4.0;
-    /** 空间再挤也至少画这么多行。 */
-    private static final int MIN_ROWS = 3;
+    /** 标题行右边 "+N" 角标的元素 id（hud.css 的 {@code .wb-log-more}）。 */
+    private static final String MORE_ID = "log-more";
     /** {@code .wb-log} 的上内边距默认值，和 hud.css 保持一致。 */
     private static final double DEFAULT_PADDING_TOP = 3.0;
     /** 9px 字号、1.22 行高时一行文字的大致高度，只用来给上内边距封顶。 */
@@ -81,6 +81,14 @@ public final class EventLogPanel {
     /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
     private static double appliedPaddingTop = Double.NaN;
     private static int appliedRowCount = -1;
+
+    /** 上一次写进 DOM 的 "+N" 角标条数（-1 = 还没写过），只在变化时写 DOM。 */
+    private static int appliedHiddenCount = -1;
+    /**
+     * 本 tick 的候选事件总条数，含 {@code /worldbox log clear} 水位线以下的旧事件；
+     * {@link #update} 每 tick 填，{@link #fitToPanel} 拿它算角标里的 N。
+     */
+    private static int candidateCount;
     /**
      * 每行的实测高度（px）。正文会换行，行高不一样，不能按固定 11px 算。
      * 内容重画时标 {@link #rowHeightsDirty}，下一 tick 量一遍再收行。
@@ -232,6 +240,7 @@ public final class EventLogPanel {
         long now = System.currentTimeMillis();
 
         List<SimSnapshot.EventInfo> all = snapshot.events();
+        candidateCount = all.size();
         long newest = newestSeq(snapshot);
         if (newest > highestSeenSeq) {
             for (SimSnapshot.EventInfo event : all) {
@@ -271,7 +280,7 @@ public final class EventLogPanel {
         }
         if (!key.toString().equals(lastKey)) {
             lastKey = key.toString();
-            setText(doc, "log-title", tr("worldbox.log.title"));
+            setText(doc, "log-title-text", tr("worldbox.log.title"));
             for (int i = 0; i < ROWS; i++) {
                 SimSnapshot.EventInfo event = i < shown.size() ? shown.get(i) : null;
                 shownRows[i] = event;
@@ -358,8 +367,9 @@ public final class EventLogPanel {
      * <p>锚点在 hud.css 里按预算档位定死（{@code left:6px; top:calc(30px + --wb-ov-h)}，
      * 主档 176×106 / 紧凑 176×73 / 窄档 140×44），这里一行都不动位置，只按
      * {@code logRect.height} 从上往下放行；装不下的旧事件直接 {@code display:none}
-     * （不是省略号），最少留 3 行（窄档 44px 装不下标题 + 3 行，最后一行由
-     * {@code overflow-y:hidden} 裁在框内）。</p>
+     * （不是省略号），一行都不画；藏起来的条数写进标题行右边的 "+N" 角标，
+     * 可见行数只认 {@link EventLogRows#visible(double[], int, double)} 一个真源，
+     * 本类不再兜「最少 N 行」——窄档 44px 装不下 3 行就只画 2 行，剩下的由角标报数。
      *
      * <p>{@code padding-top} 那段是**兜底**：面板内容撑得比档位高还高时才把日志内容下推到
      * 「面板底 + 4px」；正常情况下 {@code panelBottom < logTop}，padding 保持默认值。</p>
@@ -382,7 +392,7 @@ public final class EventLogPanel {
         if (panelBottom > logTop) {
             // 面板底 + 4px 与日志顶之间的距离就是要空出来的高度。
             double maxPadding = Math.max(DEFAULT_PADDING_TOP,
-                    logHeight - Math.max(titleRect.height, MIN_ROW_HEIGHT) - MIN_ROWS * MIN_ROW_HEIGHT - 6.0);
+                    logHeight - Math.max(titleRect.height, MIN_ROW_HEIGHT) - 6.0);
             padding = Math.min(maxPadding, Math.max(DEFAULT_PADDING_TOP, panelBottom + PANEL_GAP - logTop));
         }
         if (Math.abs(padding - appliedPaddingTop) > 0.5) {
@@ -441,22 +451,13 @@ public final class EventLogPanel {
         if (available < 0) {
             available = 0;
         }
-        int visible = 0;
-        double used = 0;
-        for (int i = 0; i < ROWS; i++) {
-            if (shownRows[i] == null) {
-                continue;
-            }
-            double height = rowHeights[i] > 0.5 ? rowHeights[i] : MIN_ROW_HEIGHT;
-            if (visible < MIN_ROWS || used + height <= available + 0.5) {
-                used += height;
-                visible++;
-            } else {
-                // 行是从新到旧排的，放不下就停：不能跳过这一行去数后面更短的行，
-                // 那样显示出来的会是断开的（toggleRow 按序号收尾）。
-                break;
-            }
+        // 可见行数只认 EventLogRows 一个真源：行高是实测的，装不下的旧事件整行不画，
+        // 不再「再挤也留 3 行」——窄档 44px 就只装得下 2 行，藏掉的交给角标报数。
+        int filled = 0;
+        while (filled < ROWS && shownRows[filled] != null) {
+            filled++;
         }
+        int visible = EventLogRows.visible(rowHeights, filled, available);
         if (visible != appliedRowCount) {
             appliedRowCount = visible;
             int seen = 0;
@@ -467,6 +468,21 @@ public final class EventLogPanel {
                 }
                 seen++;
                 toggleRow(document, "row-" + i, seen <= visible);
+            }
+        }
+        // "+N" 角标：藏起来的条数（含水位线以下的旧事件）。一行都不画不等于丢掉，
+        // 把数量报出来，玩家才知道日志框外面还压着多少条。
+        int hidden = EventLogRows.hidden(candidateCount, visible);
+        if (hidden != appliedHiddenCount) {
+            appliedHiddenCount = hidden;
+            setTextRaw(document, MORE_ID, hidden > 0 ? "+" + hidden : "");
+            Element more = document.getElementById(MORE_ID);
+            if (more != null) {
+                if (hidden > 0) {
+                    more.getClassList().add("wb-log-more");
+                } else {
+                    more.getClassList().remove("wb-log-more");
+                }
             }
         }
     }

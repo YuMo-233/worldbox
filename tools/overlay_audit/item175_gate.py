@@ -21,8 +21,8 @@
 所有差分断言都只在这个矩形里量，并且要求强差像素**集中**在牌面矩形内。
 
 判据：
-  1. `#eventlog` 矩形仍是 x≈6、宽高取本档位（item 160 后 g1 rail-narrow 140×44 /
-     g2 rail-compact 176×73）；调机位结论里的面板矩形与当轮 RECT 一致；
+  1. `#eventlog` 矩形仍是 x≈6、宽高取本档位（档位由 OverlayBudget 的形态表按视口选：
+     g1 现在落 rail-small 152×63，g2 落 rail-compact 176×73）；调机位结论里的面板矩形与当轮 RECT 一致；
   2. 面板关那一帧的诊断里，有一块牌**整块**落在面板矩形内（否则下面的差分是空转）；
      五张图是同一机位（面板开/关两条诊断的位置与 yaw/pitch 必须一致）；
   3. **牌真的在**：C vs D（只差 labels）在牌面矩形内最大通道差 ≥ 200、强差覆盖 ≥50% 面积；
@@ -234,8 +234,8 @@ def main() -> int:
           f"guiScale={block.gui_scale}  #eventlog x={panel[0]} y={panel[1]} w={panel[2]} h={panel[3]}")
     if abs(panel[0] - eventlog_gate.LOG_LEFT) > eventlog_gate.LOG_LEFT_DELTA:
         problems.append(f"#eventlog x={panel[0]}，应贴左 {eventlog_gate.LOG_LEFT}")
-    # 日志宽高自 item 160 起按档位走 OverlayBudget（g1 rail-narrow 140×44 / g2 rail-compact
-    # 176×73），老的固定 LOG_WIDTH/LOG_HEIGHT 已不存在；这里按当轮 RECT 的窗口尺寸反查档位。
+    # 日志宽高按档位走 OverlayBudget，档名与宽高由 eventlog_gate.TIERS 从 Java 形态表算出，
+    # 这里只按当轮 RECT 的窗口尺寸反查是哪一组。
     tier = next((t for t in eventlog_gate.TIERS.values()
                  if (t["window"][0], t["window"][1]) == (block.window_w, block.window_h)), None)
     if tier is None:

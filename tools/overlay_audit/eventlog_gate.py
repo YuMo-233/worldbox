@@ -6,17 +6,17 @@
 26 + 档位高 + 4；日志宽高重新走 OverlayBudget 的 RAIL 形态，所以两组窗口的尺寸
 **不再相同**（旧的「两组 x/宽/高一致」断言在本条之后会假红，已按档位改写）：
 
-  g1 854×480@gui2 → GUI 视口 427×240（小视口）→ rail-narrow 140×44，顶边 74
+  g1 854×480@gui2 → GUI 视口 427×240（小视口）→ rail-small 152×63，顶边 93
   g2 1536×864@gui3 → GUI 视口 512×288（小视口）→ rail-compact 176×73，顶边 103
 
 判据（两组各按自己的档位查）：
   1. 窗口真是这一组的窗口 → fml.toml 的 earlyWindowWidth/Height 生效了。
   2. `#eventlog` 左锚点 x = 6（±2）、宽高 = 本组档位（±2）、顶边 = 26 + 高 + 4（±2）。
   3. RECT-BEGIN 的 `lang=` 等于本轮的 options.txt → 证明这一轮真的跑在目标语言。
-  4. 行数按档位：窄档（44px）至少 2 行、紧凑档（73px）至少 3 行 —— 框高吃预算以后，
-     44px 里「标题 13 + 内边距 7」之后只够 2 行 11px，拿 ≥3 去套会假红。
-  5. 长句换行：紧凑档至少一行包围盒高 ≥ 13（两行文字）；窄档正文宽只剩 130px，折不折行
-     取决于本局文案，只要求最高行 ≥ 11（单行行高），不拿它判红。
+  4. 行数按档位：任何一档都至少排出 3 个行盒（档位本身要能画满 MIN_PANEL_ROWS 行，
+     这条由真值模块在选档时先判一遍；这里只查布局真的排出来了）。
+  5. 长句换行：大屏档至少一行包围盒高 ≥ 13（两行文字）；县城档正文宽只剩一百多像素，
+     折不折行取决于本局文案，只要求最高行 ≥ 11（单行行高），不拿它判红。
   6. 行不许画到框外：每行都从框内开始（y ≥ 框顶−1）；超出框底的行按档位设上限（2 行）——
      那是 Java 保底 3 行被 overflow-y:hidden 裁住的正常形态（窄档 44px 里每行 23.4px，
      保底 3 行必然有 2 行溢出布局盒，但一个像素都没画到框外，见 G-WBOV-07 的框下带）。
@@ -38,6 +38,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "ci" / "visual"))
 
 import png_stats  # noqa: E402  （复用 PNG 解码器，云端不装第三方包）
+import budget_forms  # noqa: E402  （OverlayBudget.java 的形态表真值，判据不写死档位）
 
 BEGIN_RE = re.compile(
     r"RECT-BEGIN guiScale=(\d+) window=(\d+)x(\d+) gui=(\d+)x(\d+)(?: lang=(\S+))?"
@@ -60,19 +61,35 @@ GOLD = (255, 210, 74)
 GOLD_DELTA = 30
 GOLD_MIN_PIXELS = 8
 
-# 两组窗口 → 本组预算落点（OverlayBudget.Kind.RAIL 的小视口形态表）。
-# min_rows：布局盒里应出现的行数下限（Java 的 EventLogPanel 有 MIN_ROWS=3 保底，
-#           所以窄档 44px 里也是 3 个布局盒 —— 但每个盒 23.4px，只有第 1 个整行可见）；
-# min_row_h：最高一行的高度下限（主档/紧凑档要求长句折成两行 ≥13px；
-#            窄档正文宽只剩 130px，折不折行取决于本局日志文案，只要求单行高度）；
-# max_below：允许几行的布局盒超出框底（保底行由 overflow-y:hidden 裁在框内，
-#            像素判据在 G-WBOV-07 / G-EA 的「框下带」里，));
-TIERS = {
-    "g1": {"window": (854, 480), "gui": (427, 240), "form": "rail-narrow", "w": 140.0, "h": 44.0,
-           "min_rows": 3, "min_row_h": 11.0, "max_below": 2},
-    "g2": {"window": (1536, 864), "gui": (512, 288), "form": "rail-compact", "w": 176.0, "h": 73.0,
-           "min_rows": 3, "min_row_h": 13.0, "max_below": 2},
-}
+# 两组窗口 → 本组预算落点。档名与宽高**不写死**：由 budget_forms 按视口从
+# OverlayBudget.java 的形态表里选出来（与客户端同一个算法），表一改这里跟着变。
+# min_rows：布局盒里应出现的行数下限（取 MIN_PANEL_ROWS，即 4 行）；
+# min_row_h：最高一行的高度下限（大档要求长句折成两行 ≥13px；窄档正文变窄，
+#            折不折行取决于本局日志文案，只要求单行高度）；
+# max_below：允许几行的布局盒超出框底（超出部分由 overflow-y:hidden 裁在框内，
+#            像素判据在 G-WBOV-07 / G-EA 的「框下带」里）。
+_TRUTH = budget_forms.load("RAIL")
+TIERS = {}
+for _key, _window, _gui, _min_row_h in (
+    ("g1", (854, 480), (427, 240), 11.0),
+    ("g2", (1536, 864), (512, 288), 13.0),
+):
+    _landing = _TRUTH.derive(_gui[0], _gui[1])
+    TIERS[_key] = {
+        "window": _window,
+        "gui": _gui,
+        "form": _landing["form"],
+        "w": float(_landing["width"]),
+        "h": float(_landing["height"]),
+        "rows": _landing["rows"],
+        # 断言下限固定 3 行：档位现在能画满 4 行（rail-small 63px），但一局里
+        # 有多少条日志是场景决定的，判据只要求「框里至少排出 3 个行盒」。
+        "min_rows": 3,
+        "min_row_h": _min_row_h,
+        "max_below": 2,
+    }
+    if _landing["problems"]:
+        raise SystemExit("档位真值不成立：%s" % "；".join(_landing["problems"]))
 
 
 class Block:
