@@ -17,6 +17,7 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.Stance;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -181,14 +182,57 @@ public final class DiplomacyService {
     /** 写信区那几行：所有别的王国（不超过 {@link DiplomacyViewPayload#TARGET_LIMIT}）。 */
     private static List<DiplomacyViewPayload.TargetView> targets(SandboxSim sim, int polityId) {
         List<DiplomacyViewPayload.TargetView> out = new ArrayList<>();
+        Polity self = sim.polity(polityId);
+        long day = sim.day();
         for (Polity polity : sim.polities()) {
             if (polity.id == polityId || out.size() >= DiplomacyViewPayload.TARGET_LIMIT) {
                 continue;
             }
+            // 「已经是别人的附庸」：我自己那份附庸关系由 stance 说（my_vassal），
+            // 这里只带第三方宗主（戊→己 这种），否则界面上分不清「我的附庸」和「别人的附庸」。
+            int suzerainId = polity.vassalOf == polityId ? 0 : Math.max(0, polity.vassalOf);
             out.add(new DiplomacyViewPayload.TargetView(polity.id, shortName(sim, polity.id) + "（"
-                    + polity.id + " 号）"));
+                    + polity.id + " 号）", stanceOf(sim, self, polity, day),
+                    polity.totalTroops(), polity.cityIds.size(), suzerainId,
+                    suzerainId > 0 ? shortName(sim, suzerainId) : ""));
         }
         return out;
+    }
+
+    /**
+     * 目标这一行的立场，按<b>我这一侧的一句话</b>归一，取第一个成立的：
+     * 我的附庸 → 我的宗主 → 交战 → 停战 → 盟友 → 中立。
+     *
+     * <p><b>停战为什么排在联盟前面</b>：{@code startTruce} 只记停战到期日、不动 {@code Stance}
+     * （见 {@link DiplomacyOffice#startTruce}），所以「同盟 + 停战期」同时成立的两国
+     * 在最外层读到的是 {@code ALLIANCE}；而玩家关心的是「现在打着没」。先把停战期说清楚，
+     * 免得界面上写着盟友、城下还在冷却。
+     *
+     * <p>{@code TENSION} 并到「宣战」：它是开战前的紧张态，界面上没有单独一个词，
+     * 也不许落到「中立」去（那是假话）。</p>
+     */
+    private static DiplomacyViewPayload.StanceView stanceOf(SandboxSim sim, Polity self, Polity other,
+                                                            long day) {
+        if (self == null) {
+            return DiplomacyViewPayload.StanceView.NEUTRAL;
+        }
+        if (other.vassalOf == self.id) {
+            return DiplomacyViewPayload.StanceView.MY_VASSAL;
+        }
+        if (self.vassalOf == other.id) {
+            return DiplomacyViewPayload.StanceView.MY_SUZERAIN;
+        }
+        Stance stance = sim.stance(self.id, other.id);
+        if (stance == Stance.WAR || stance == Stance.TENSION) {
+            return DiplomacyViewPayload.StanceView.WAR;
+        }
+        if (sim.diplomacy().inTruce(self.id, other.id, day)) {
+            return DiplomacyViewPayload.StanceView.TRUCE;
+        }
+        if (stance == Stance.ALLIANCE) {
+            return DiplomacyViewPayload.StanceView.ALLIANCE;
+        }
+        return DiplomacyViewPayload.StanceView.NEUTRAL;
     }
 
     private static List<DiplomacyViewPayload.MailView> mails(SandboxSim sim, List<DiplomacyMail> source,
