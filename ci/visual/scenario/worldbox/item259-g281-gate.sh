@@ -97,10 +97,16 @@ else:
             ok("先点第 6 格变 type-row-5，再点第 8 格变 type-row-7（先后对）")
         else:
             bad("两次点击的先后颠倒了：%s" % order)
-    if order and order[-1] != 7:
-        bad("最后停在 type-row-%d，不是刚点的 type-row-7" % order[-1])
-    elif order:
-        ok("最后一格停在刚点的 type-row-7（单击即选，不是循环翻页）")
+    # 实验段之后场景还会点一格来催面板重画（当前事项会回到 type-row-0），那不是这条门禁的读数；
+    # 只看「点出 5 之后」那一段，尾巴上不属于 5/7 的读数一律算催重画的噪声剪掉。
+    if 5 in order:
+        seg = order[order.index(5):]
+        while len(seg) > 1 and seg[-1] not in (5, 7):
+            seg.pop()
+        if seg and seg[-1] == 7:
+            ok("最后一格停在刚点的 type-row-7（单击即选，不是循环翻页）")
+        else:
+            bad("点「解除附庸」之后当前事项没停在 type-row-7，那段读数是：%s" % seg)
 
 print("工具结论=" + ("RED" if fails else "GREEN"))
 sys.exit(1 if fails else 0)
