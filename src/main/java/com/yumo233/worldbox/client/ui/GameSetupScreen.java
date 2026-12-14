@@ -61,7 +61,7 @@ public class GameSetupScreen extends ApricityScreen {
     /** 「高级设置」是否展开。默认折叠；不跨界面保存。 */
     private boolean advancedOpen;
 
-    /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
+    /** mcadb 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     @Nullable
     private Object bridge;
 
@@ -205,7 +205,7 @@ public class GameSetupScreen extends ApricityScreen {
     /**
      * 真机上 AUI 自己的 click 分发点不中按钮（{@code mcadb tap} 走 screen-event 层返回 false，
      * 鼠标手点也一样），所以界面自己拿 DOM 包围盒判命中。真人鼠标走
-     * {@link #mouseClicked}，脚本走 aiscaffold 的注入钩子，两条都落到 {@link #handleClick}——
+     * {@link #mouseClicked}，脚本走 mcadb 的注入钩子，两条都落到 {@link #handleClick}——
      * 同一个判定，不会出现「脚本点得动、手点不动」。
      */
     @Override
@@ -327,7 +327,7 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     /**
-     * 装有 aiscaffold（只是 run/mods 里的调试 mod）时挂一条点击桥，脚本的 tap 直接进
+     * 装有 mcadb（只是 run/mods 里的调试 mod）时挂一条点击桥，脚本的 tap 直接进
      * {@link #handleClick}；没装、或者版本对不上，就只打一条日志——界面照常能用。
      */
     private void registerBridge() {

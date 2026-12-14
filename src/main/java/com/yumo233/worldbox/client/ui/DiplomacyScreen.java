@@ -166,7 +166,7 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 我自己的宗主 id（0 = 我不是附庸），点「请求解除」用。 */
     private int overlordId;
 
-    /** aiscaffold 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
+    /** mcadb 输入桥的注册句柄；没装那个调试 mod 时一直是 null。 */
     private Object bridge;
 
     /** 上一次打进日志的命中区快照，指纹没变就不重复打。 */
@@ -463,7 +463,7 @@ public class DiplomacyScreen extends ApricityScreen {
     }
 
     /**
-     * 装有 aiscaffold（只是 run/mods 里的调试 mod）时挂一条点击桥，脚本的 tap 直接进
+     * 装有 mcadb（只是 run/mods 里的调试 mod）时挂一条点击桥，脚本的 tap 直接进
      * {@link #handleClick}；没装、或者版本对不上，就只打一条日志——界面照常能用。
      */
     private void registerBridge() {
@@ -1530,11 +1530,11 @@ public class DiplomacyScreen extends ApricityScreen {
      * 推完当场读 {@code scrollTop} 还是 0，必须等几帧才看得出真滚了。</p>
      *
      * <p><b>只在装了调试脚手架的锅里跑</b>：玩家开面板不该看到面板自己抖一下；
-     * 云端拍图那套脚手架（aiscaffold）在，所以判据照样读得到这条读数。</p>
+     * 云端拍图那套脚手架（mcadb）在，所以判据照样读得到这条读数。</p>
      */
     private void probeAllianceScroll() {
         if (document == null || document.isDisposed() || scrollProbeStage >= 2
-                || !ModList.get().isLoaded("aiscaffold")) {
+                || !ModList.get().isLoaded("mcadb")) {
             return;
         }
         Element box = document.getElementById("diplomacy");

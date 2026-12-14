@@ -14,7 +14,7 @@
 # 把证据留下（截图落盘，不读像素；看图归人）。
 #
 # 环境变量（云端由 reusable workflow 注入）：
-#   VB_LIB_DIR   mc-ai-scaffold 的 .github/visual 目录
+#   VB_LIB_DIR   mc-adb 的 .github/visual 目录
 #   VB_OUT_DIR   产物目录（scene.txt / 读数 / 桩日志都在这）
 #   VB_RUN_LOG   客户端 stdout 落盘位置
 #   VB_RUN_DIR   gradle 的 run 目录
@@ -23,7 +23,7 @@ set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 AUI_PY="$HERE/../../aui_dom.py"
-: "${VB_LIB_DIR:?VB_LIB_DIR 未设置：云端由 reusable workflow 注入，本地跑请指向 mc-ai-scaffold 的 .github/visual 目录}"
+: "${VB_LIB_DIR:?VB_LIB_DIR 未设置：云端由 reusable workflow 注入，本地跑请指向 mc-adb 的 .github/visual 目录}"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 # visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn），不能当输出目录；本场景只记不用。

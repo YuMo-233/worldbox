@@ -15,7 +15,7 @@ import javax.imageio.ImageIO;
 /**
  * 离线软件光栅器：把远景网格直接画成 PNG，用来出 G13/G14/G15 的截图证据。
  *
- * <p>为什么不用真机截图？调试用的 aiscaffold 截图通道（{@code GET /api/screen/shot}）
+ * <p>为什么不用真机截图？调试用的 mcadb 截图通道（{@code GET /api/screen/shot}）
  * 在 {@code docs/debug_md/common_debug.md} 里还标着「施工中，尚未合入」，所以自动门禁这一侧
  * 只能离线渲染同一份顶点/颜色数组来留证；真机观感仍然要人眼过一遍（GATES.md 的「人工」小节）。</p>
  *

@@ -22,7 +22,7 @@ mkdir -p "$RUN_DIR/mods" run-client2/mods run-server/mods
 sed -i 's/^skipMultiplayerWarning:.*/skipMultiplayerWarning:true/' "$RUN_DIR/options.txt"
 cp -f "$RUN_DIR/options.txt" run-client2/options.txt
 
-# 3) 工具层 jar（aiscaffold）是外部 mod：A 端目录里那份由 reusable workflow 拷进来，
+# 3) 工具层 jar（mcadb）是外部 mod：A 端目录里那份由 reusable workflow 拷进来，
 #    第二台客户端与专用服务端都各要一份（否则连不上、也没有控制台指令通道）。
 for d in run-client2 run-server; do
     for j in "$RUN_DIR"/mods/*.jar; do

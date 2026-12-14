@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# 通用层：mc-ai-scaffold HTTP 客户端 + 分段计时。
+# 通用层：mc-adb HTTP 客户端 + 分段计时。
 #
 # 这一层**不含任何本项目专属的东西**——没有 worldbox / 世界种子 / 门禁断言，
 # 也不认具体哪个仓库。所有可变项走环境变量（VB_PORT / VB_BASE / 超时）。
-# 将来整块搬到 mc-ai-scaffold（做成 reusable workflow 的动作脚本）时，
+# 将来整块搬到 mc-adb（做成 reusable workflow 的动作脚本）时，
 # 本文件可以原样带走。
 #
 # 用法：在别的脚本里 `. "$(dirname "$0")/lib.sh"`，调用者自己负责 set -euo pipefail。

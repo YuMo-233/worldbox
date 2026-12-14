@@ -2,7 +2,7 @@
 # worldbox 专属层：固定场景 + 拍照序列。
 #
 # 这一段**不通用**——世界种子、模组指令、机位坐标、门禁要求的画面全是本项目的。
-# 搬到 mc-ai-scaffold 时这一段要原地留下（将来由 worldbox 的薄调用方 workflow
+# 搬到 mc-adb 时这一段要原地留下（将来由 worldbox 的薄调用方 workflow
 # 传一个场景脚本路径给通用 workflow）。
 #
 # 场景来源：GATES.md G168（透视 / 正交各一张，只存盘不 Read 回看）。

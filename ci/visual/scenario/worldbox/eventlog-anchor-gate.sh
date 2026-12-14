@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # G-EA 事件日志锚点判据（云端）。
-# 被 .github/workflows/visual.yml 的薄壳通过 mc-ai-scaffold 的 reusable workflow
+# 被 .github/workflows/visual.yml 的薄壳通过 mc-adb 的 reusable workflow
 # （gate_script 输入）调用；环境由通用层备好：VB_SHOT_DIR / VB_OUT_DIR / VB_LIB_DIR。
 #
 # 两层判据（细节见 eventlog_anchor_gate.py 的文档串）：

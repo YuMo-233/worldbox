@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Item 122 云端场景：一台专用服务端 + 两个真客户端（不同用户名 / 不同 aiscaffold 端口 / 不同运行目录），
+# Item 122 云端场景：一台专用服务端 + 两个真客户端（不同用户名 / 不同 mcadb 端口 / 不同运行目录），
 # 两个玩家各自用自己的界面开一局：J 开设置页 → 点开始 → 点地面选点 → 点确定。
 #
 # 谁在哪：
-#   A 端 = reusable workflow 用 runClient 起的那台（用户名 Dev，aiscaffold HTTP 25599，目录 run/）
+#   A 端 = reusable workflow 用 runClient 起的那台（用户名 Dev，mcadb HTTP 25599，目录 run/）
 #   B 端 = 本脚本起（runClient2，用户名 Alex，HTTP 25600，目录 run-client2/）
 #   服务端 = 本脚本起（serverMp，控制台指令走 HTTP 25601，目录 run-server/）
 #
