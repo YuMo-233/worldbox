@@ -691,6 +691,7 @@ public class DiplomacyGameTest {
         sim.foundCityForce(a, quarter, quarter, 20, "甲城");
         sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
 
+        sim.setStance(a, b, Stance.WAR);
         DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
         check(sent.ok(), "求和信发不出去：" + sent.message());
         DiplomacyMail parent = sent.mail();
