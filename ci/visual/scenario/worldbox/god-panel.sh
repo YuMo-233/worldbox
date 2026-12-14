@@ -56,7 +56,6 @@ B_LOG="$LOGDIR/client-b.log"
 SERVER_LEVEL_LOG="$REPO/run-server/logs/latest.log"
 STATS_PY="$HERE/../../png_stats.py"
 CROP_PY="$HERE/../../crop_png.py"
-DIFF_PY="$HERE/../../frame_diff.py"
 GRADLE_EXTRA=(--console=plain --no-daemon -Dorg.gradle.jvmargs=-Xmx1024m)
 mkdir -p "$OUT" "$ROOT" "$LOGDIR"
 : >"$RESULT"
@@ -874,9 +873,15 @@ far_idle() { # <超时秒>：打一次 far status，等到 pending=0 busy=false
   done
   return 1
 }
-diff_mean() { # <a.png> <b.png> → 打印 mean_abs_diff，算不出来打空
-  python3 "$DIFF_PY" "$1" "$2" --json 2>/dev/null \
-    | python3 -c 'import sys,json;print(json.load(sys.stdin)["mean_abs_diff"])' 2>/dev/null
+diff_mean() { # <a.png> <b.png> → 打印 mean_abs_diff；算不出来打 ERR:<原因>，不吞错
+  # 走 png_stats.py 的 --diff（纯标准库）。别用 frame_diff.py：它依赖 numpy，
+  # 云端 runner 的 Python 没装 numpy，ImportError 被 2>/dev/null 吃掉后读数就永远是「测不出」。
+  local out
+  if ! out=$(python3 "$STATS_PY" --diff "$1" "$2" 2>&1); then
+    printf 'ERR:%s' "$(printf '%s' "$out" | head -1)"
+    return 0
+  fi
+  printf '%s' "$out" | sed -n 's/^mean_abs_diff=\([^ ]*\).*/\1/p'
 }
 overview_ready() { # 等客户端真的切到俯瞰段，并等切完的 300 ms 渐变落定
   # 别用「视角段=OVERVIEW」等：那行是面板读数被打印时才落盘的，命令生效后不一定再打。

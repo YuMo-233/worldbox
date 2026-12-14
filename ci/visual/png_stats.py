@@ -150,6 +150,47 @@ def band_diff(path: str, x: float, y: float, w: float, h: float,
     }
 
 
+def frame_diff(a: str, b: str) -> dict:
+    """两帧差多少：只给数字。mean_abs_diff 口径与 ci/visual/frame_diff.py 一致。
+
+    纯标准库实现：云端 runner 的 Python 只装了标准库（没装 numpy），
+    依赖 numpy 的 frame_diff.py 在那儿必然 ImportError，读数就永远「测不出」。
+    """
+    wa, ha, pa = _decode_png(a)
+    wb, hb, pb = _decode_png(b)
+    if (wa, ha) != (wb, hb):
+        raise ValueError(f"尺寸不同：{a} {wa}x{ha} vs {b} {wb}x{hb}")
+    total = wa * ha
+    if total == 0:
+        raise ValueError(f"{a}: 空图")
+    sum_abs = 0
+    gt12 = gt30 = 0
+    sum_la = sum_lb = 0.0
+    for (r1, g1, b1), (r2, g2, b2) in zip(pa, pb):
+        d1 = abs(r1 - r2)
+        d2 = abs(g1 - g2)
+        d3 = abs(b1 - b2)
+        sum_abs += d1 + d2 + d3
+        m = max(d1, d2, d3)
+        if m > 12:
+            gt12 += 1
+        if m > 30:
+            gt30 += 1
+        sum_la += 0.2126 * r1 + 0.7152 * g1 + 0.0722 * b1
+        sum_lb += 0.2126 * r2 + 0.7152 * g2 + 0.0722 * b2
+    return {
+        "a": a,
+        "b": b,
+        "width": wa,
+        "height": ha,
+        "pixels": total,
+        "mean_abs_diff": round(sum_abs / (total * 3), 6),
+        "frac_gt_12": round(gt12 / total, 6),
+        "frac_gt_30": round(gt30 / total, 6),
+        "mean_a": round(sum_la / total, 3),
+        "mean_b": round(sum_lb / total, 3),
+    }
+
 def stats(path: str) -> dict:
     width, height, pixels = _decode_png(path)
     total = width * height
@@ -196,6 +237,7 @@ def _triple(value: str) -> tuple[int, int, int]:
 
 def main(argv: list[str]) -> int:
     as_json = False
+    diff_mode = False
     band = None
     bg = (14, 16, 19)
     delta = 40
@@ -221,13 +263,36 @@ def main(argv: list[str]) -> int:
             delta = int(args[i])
         elif a.startswith("--delta="):
             delta = int(a.split("=", 1)[1])
+        elif a == "--diff":
+            diff_mode = True
         else:
             files.append(a)
         i += 1
     if not files:
         print(__doc__.strip())
         return 2
+    if diff_mode:
+        if len(files) != 2:
+            print(f"--diff 正好要两张图，实得 {len(files)} 张", file=sys.stderr)
+            return 2
+        try:
+            d = frame_diff(files[0], files[1])
+        except Exception as exc:
+            # 读不了 / 尺寸不同 → 把原因打出来，别让调用方只看到「测不出」
+            print(f"差分失败：{exc}", file=sys.stderr)
+            return 2
+        if as_json:
+            print(json.dumps(d, ensure_ascii=False, indent=2))
+            return 0
+        print(
+            f"mean_abs_diff={d['mean_abs_diff']}  frac_gt_12={d['frac_gt_12']}  "
+            f"frac_gt_30={d['frac_gt_30']}  mean_a={d['mean_a']}  mean_b={d['mean_b']}  "
+            f"{d['width']}x{d['height']}"
+        )
+        return 0
+
     if band is not None:
+
         results = [band_diff(f, band[0], band[1], band[2], band[3], bg=bg, delta=delta) for f in files]
         if as_json:
             print(json.dumps(results, ensure_ascii=False, indent=2))
