@@ -150,6 +150,16 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
+
+/* 选中信息面板（.wb-sel，右）里那行新手引导要折行：框只有 176px，
+   基类的 nowrap + ellipsis 会把「左键点城/军队，Tab 切城」后半截吃掉。 */
+.wb-sel .wb-hint {
+    white-space: normal;
+    line-height: 12px;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
 /* 外交面板里的提示/联盟行必须在框内折行，不能靠省略号把字吃掉。
    基类 .wb-hint 是 nowrap + ellipsis（hud.css:144），一行装不下就截断 —— 联盟行成员一多
    就变成「名称 Lv3 成员…」，提示语也会顶出面板右缘。

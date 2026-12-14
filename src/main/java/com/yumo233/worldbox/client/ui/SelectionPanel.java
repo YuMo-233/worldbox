@@ -21,7 +21,8 @@ import com.yumo233.worldbox.sim.SimRules;
  *
  * <p>选城显示：城市名 / 所属政体 / 人口·容量 / 驻军 / 城墙 / 粮食 / 联盟等级；
  * 选军队显示：所属政体 / 兵力 / 来源城 / 目标城（没有目标显示「驻扎」）/ 每步行进格数。
- * 没选中就不画。{@code /worldbox ui panel off} 可以整个关掉。</p>
+ * 没选中就不画，只留一次例外：本次进沙盘还没选过东西时，标题下面露一行上手引导。
+ * {@code /worldbox ui panel off} 可以整个关掉。</p>
  */
 public final class SelectionPanel {
 
@@ -34,6 +35,9 @@ public final class SelectionPanel {
     private static int retryCooldown;
     private static boolean warned;
     private static int lastKind = Integer.MIN_VALUE;
+
+    /** 引导行当前显隐；{@code null} = 这张文档还没写过。 */
+    private static Boolean hintVisible;
 
     private SelectionPanel() {}
 
@@ -52,13 +56,20 @@ public final class SelectionPanel {
         }
         int kind = SimClientState.selectedKind();
         int id = SimClientState.selectedId();
-        if (kind != SimSnapshot.SELECT_CITY && kind != SimSnapshot.SELECT_ARMY) {
-            detach(); // 没选中：不画
+        boolean hasSelection = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
+        if (hasSelection) {
+            SelectionHintState.markSelected();
+        }
+        boolean hint = SelectionHintState.shouldShow(hasSelection);
+        // 没选中、引导也给过了：整块不画，跟 item 98 原来的行为一致。
+        if (!hasSelection && !hint) {
+            detach();
             return;
         }
         if (!ensureDocument()) {
             return;
         }
+        showHint(hint);
         update(snapshot, kind, id);
     }
 
@@ -77,6 +88,7 @@ public final class SelectionPanel {
         lastLabelsKey = "";
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
+        hintVisible = null;
     }
 
     private static boolean ensureDocument() {
@@ -101,6 +113,7 @@ public final class SelectionPanel {
         lastLabelsKey = "";
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
+        hintVisible = null;
         return true;
     }
 
@@ -111,8 +124,14 @@ public final class SelectionPanel {
             lastKey = "";
             lastLabelsKey = "";
             lastKind = Integer.MIN_VALUE;
+            hintVisible = null;
         }
         applyLabels();
+        if (kind != SimSnapshot.SELECT_CITY && kind != SimSnapshot.SELECT_ARMY) {
+            showRows(kind); // 没选中：两组明细行都藏掉，面板只留标题和那行上手引导
+            lastKind = kind;
+            return;
+        }
 
         boolean geometryChanged = kind != lastKind;
         StringBuilder key = new StringBuilder().append(kind).append(':').append(id);
@@ -169,6 +188,20 @@ public final class SelectionPanel {
     private static void showRows(int kind) {
         toggleClass(doc, "wb-selcity", kind == SimSnapshot.SELECT_CITY);
         toggleClass(doc, "wb-selarmy", kind == SimSnapshot.SELECT_ARMY);
+    }
+
+    /**
+     * 引导行的显隐，跟数值一样只在状态真变了的时候写一次 DOM。
+     *
+     * <p>{@code null} = 这张文档还没写过：文档刚建出来、或资源重载换了新 DOM 时
+     * 缓存是空的，必须重新写一遍。</p>
+     */
+    private static void showHint(boolean visible) {
+        if (hintVisible != null && hintVisible == visible) {
+            return;
+        }
+        hintVisible = visible;
+        toggleClass(doc, "wb-selhint", visible);
     }
 
     private static void applyValues(SimSnapshot snapshot, int kind, int id) {
