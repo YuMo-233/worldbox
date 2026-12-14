@@ -152,22 +152,60 @@ wait_any() { # pattern timeout秒
 god_info() {
   cli '/worldbox godpanel' >/dev/null
   sleep 0.8
-  client_log | grep -a "上帝面板 来源=" | tail -1 | sed 's/^.*\[worldbox\] //'
+  GOD_LATEST=$(client_log | grep -a "上帝面板 来源=" | tail -1 | sed 's/^.*\[worldbox\] //')
+  printf '%s\n' "$GOD_LATEST"
 }
-god_hitbox() { # id -> "cx cy"
-  local line cx cy
-  line=$(client_log | grep -a "god-hitbox $1 " | tail -1)
-  [ -z "$line" ] && return 1
-  cx=$(echo "$line" | grep -oE 'cx=[0-9.-]+' | cut -d= -f2)
-  cy=$(echo "$line" | grep -oE 'cy=[0-9.-]+' | cut -d= -f2)
-  [ -z "$cx" ] && return 1
-  [ -z "$cy" ] && return 1
-  awk -v x="$cx" -v y="$cy" 'BEGIN { printf "%d %d\n", int(x + 0.5), int(y + 0.5) }'
+# 面板自报就绪才取数（n=9 slots=9 且 ids 非空）：不等就取，读到的是还没填的 0 格，后面全判红。
+wait_panel_ready() { # <段名>，上限 60 秒；超时打最后一次读数，判据那边自然判红
+  local lbl="$1" out i
+  for i in $(seq 1 60); do
+    out=$(god_info)
+    if printf '%s' "$out" | grep -qE '快捷栏格=n=9 slots=9 ids=[^ ]' \
+       && ! printf '%s' "$out" | grep -qE 'ids=-$'; then
+      note "  [$lbl] 面板就绪：$(printf '%s' "$out" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
+      return 0
+    fi
+    sleep 1
+  done
+  note "  【失败】[$lbl] 等面板自报 9 格就绪超时（最后一次读数：${out:-空}）"
+  return 1
+}
+# RECT 探针里某类元素的屏幕矩形个数（真屏幕坐标；god-hitbox 那套是网页内部排版坐标，不能当屏幕点）
+rect_count() { # <el 前缀>
+  client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' \
+    | grep -aoE "el=$1[^ ]*" | sort -u | wc -l | tr -d ' '
+}
+# 坐标一律取**屏幕**中心：分类 tab / 能力格走 RECT 探针，快捷栏格按面板自报的 9 格矩形切分。
+god_hitbox() { # id -> "cx cy"（屏幕坐标）
+  case "$1" in
+    god-slot-*)
+      local idx=${1#god-slot-} bar x y w h cw
+      [ "${idx:-0}" -ge 1 ] 2>/dev/null && [ "$idx" -le 9 ] 2>/dev/null || return 1
+      bar=$(printf '%s' "${GOD_LATEST:-}" | grep -oE '快捷栏=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | tail -1 | tr -dc '0-9.,')
+      [ -n "$bar" ] || return 1
+      IFS=, read -r x y w h <<<"${bar}"
+      cw=$(awk -v w="$w" 'BEGIN { printf "%.3f", w/9 }')
+      awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" -v i="$idx" -v cw="$cw" \
+        'BEGIN { printf "%d %d\n", int(x + (i-0.5)*cw + 0.5), int(y + h/2 + 0.5) }'
+      ;;
+    cat-*|god-cell-*)
+      local pre r
+      case "$1" in
+        cat-*) pre="wb-god-cat:$1" ;;
+        *) pre="wb-god-cell:$1" ;;
+      esac
+      r=$(rect_of "$pre") || return 1
+      set -- $r
+      awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" \
+        'BEGIN { printf "%d %d\n", int(x + w/2 + 0.5), int(y + h/2 + 0.5) }'
+      ;;
+    *) return 1 ;;
+  esac
 }
 tap_at() { # x y label
   local resp
   if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
-    note "  【失败】tap $3 没有坐标（god-hitbox 日志里找不到）"; return 1
+    note "  【失败】tap $3 没有坐标（面板自报矩形 / RECT 探针里读不到）"; return 1
   fi
   resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$1,\"y\":$2}")
   note "  [B] tap $3 @($1,$2) 返回=$resp"
@@ -423,10 +461,8 @@ srv '/worldbox game rule godToolsEnabled false'
 sleep 1
 srv '/op Alex'
 sleep 1
-for i in $(seq 1 20); do
-  client_log | grep -aq "god-hitbox cat-" && break
-  sleep 1
-done
+wait_panel_ready A
+RECT_MARK=$(client_log | wc -l)
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
 note "  语言参数=$LANG_CODE"
@@ -434,14 +470,14 @@ note "  语言参数=$LANG_CODE"
 # 近景段的根矩形是快捷栏那条（9 格 200×28），两者不是一块东西，分开记，别混用。
 A_RECT_FULL=$(printf '%s' "$GOD_A" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
 note "  A 段完整面板根矩形：$A_RECT_FULL"
-CATN=$(client_log | grep -aoE 'god-hitbox cat-[a-z]+ ' | sort -u | wc -l | tr -d ' ')
-CELLN=$(client_log | grep -ac 'god-hitbox god-cell-')
-note "  A 段命中框：不同分类 tab $CATN 个、能力按钮 $CELLN 条"
 
 # ── 落位 / 语言取证（G514 中文可读、G515 快捷栏位置且不压 LLM 面板）──
 # 两条都要**原文读数**：面板根矩形、视口、快捷栏带、yumoai 聊天 HUD 面板矩形、两者相交判定。
 echo "== A 段取证：RECT 探针（面板 + yumoai 聊天 HUD 面板） =="
 probe_rects
+CATN=$(rect_count 'wb-god-cat:')
+CELLN=$(rect_count 'wb-god-cell:')
+note "  A 段屏幕矩形：分类 tab $CATN 个、能力按钮 $CELLN 条"
 RECT_BEGIN=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT-BEGIN' | tail -1)
 note "  客户端 RECT-BEGIN：$RECT_BEGIN"
 LLM_RECT=$(rect_of '#ya-hud-panel' || true)
@@ -528,11 +564,13 @@ for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
 done
+wait_panel_ready C
 GOD_C=$(god_info)
 note "  C 段面板读数：$GOD_C"
 tap_elem "cat-disaster" "灾害 tab"
 sleep 1
-note "  C 段灾害分类下的能力命中框：$(client_log | grep -a 'god-hitbox god-cell-disaster-fire ' | tail -1)"
+probe_rects
+note "  C 段放火格屏幕矩形：$(rect_of wb-god-cell:god-cell-disaster-fire 2>/dev/null || echo '（读不到）')"
 tap_elem "god-cell-disaster-fire" "放火按钮"
 wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到面板放火的回执行（下面直接读回执，读到就算）"
 FIRE_LINE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
@@ -559,6 +597,8 @@ for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=NEAR' && break
   sleep 1
 done
+wait_panel_ready D
+probe_rects
 GOD_D=$(god_info)
 note "  D 段面板读数：$GOD_D"
 note "  D 段视角段：$(printf '%s' "$GOD_D" | grep -oE '视角段=[A-Z]+' | head -1)"
@@ -577,12 +617,10 @@ if [ -n "${PREV_MARK:-}" ] && [ -n "${LAST_MARK:-}" ]; then
 else
   BOX_TAIL=$(client_log | grep -a 'god-hitbox ')
 fi
-NEW_CAT=$(printf '%s' "$BOX_TAIL" | grep -ac 'god-hitbox cat-')
-NEW_CELL=$(printf '%s' "$BOX_TAIL" | grep -ac 'god-hitbox god-cell-')
-NEW_SLOT=$(printf '%s' "$BOX_TAIL" | grep -aoE 'god-hitbox god-slot-[0-9]+ ' | sort -u | wc -l | tr -d ' ')
+NEW_CAT=$(rect_count 'wb-god-cat:')
+NEW_CELL=$(rect_count 'wb-god-cell:')
+NEW_SLOT=$(printf '%s' "$GOD_D" | grep -oE 'slots=[0-9]+' | head -1 | cut -d= -f2)
 note "  D 段命中框（日志最后一组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
-note "  D 段快捷栏命中框原文：$(printf '%s' "$BOX_TAIL" | grep -a 'god-hitbox god-slot-' | tail -1)"
-# 找「放火」排在第几格（C 段刚用过，按 LRU 它应该在第一位）
 RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n '^disaster\.fire$' | head -1 | cut -d: -f1)
 note "  D 段 LRU 顺序：$RECENTS（放火在第 ${FIRE_SLOT:-?} 格）"
@@ -801,6 +839,7 @@ fi
 # 详情面板里点一格：跟俯瞰段同一套命中框（id 还是 god-slot-/god-cell- 那一套，没另起一套坐标）
 G_FIRE_BEFORE=$(any_log | grep -ac 'god panel disaster.fire')
 note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
+probe_rects
 tap_elem "god-cell-disaster-fire" "详情面板里的放火格"
 wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到详情面板放火的回执（下面直接数条数）"
 sleep 1

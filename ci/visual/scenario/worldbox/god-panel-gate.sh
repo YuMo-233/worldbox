@@ -256,11 +256,13 @@ if [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; 
 else
   bad "G516c 近景段还画着分类 / 按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0）"
 fi
-D_SLOTS_BOX=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE '格 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
-if [ "${D_SLOTS_BOX:-0}" -eq 9 ] 2>/dev/null; then
-  ok "G516d 近景段 9 个快捷栏格都有命中框（$D_SLOTS_BOX 个）"
+# G516d 改读面板自报的 9 格与 id 顺序：快捷栏格没有独立命中框日志，等它出现只会永远等不到。
+D_IDS=$(printf '%s' "$D_RECENTS" | grep -oE 'ids=[^ ]*' | head -1 | cut -d= -f2)
+D_ID_N=$(printf '%s' "${D_IDS:-}" | tr ',' '\n' | grep -c . )
+if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null && [ "${D_ID_N:-0}" -eq 9 ] 2>/dev/null; then
+  ok "G516d 近景段自报 9 格快捷栏（n=$D_N slots=$D_SLOTS ids=$D_IDS）"
 else
-  bad "G516d 快捷栏格命中框不对（实得 ${D_SLOTS_BOX:-空}，期望 9）"
+  bad "G516d 快捷栏格自报不对（实得 n=${D_N:-空} slots=${D_SLOTS:-空} ids=${D_ID_N:-空} 个）"
 fi
 
 echo "== G517 数字键只选中，不执行 ==" | tee -a "$GATE_RESULT"
@@ -282,10 +284,10 @@ else
   bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
 fi
 HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
-if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null; then
-  ok "G518b 快捷栏真的点着了 $HOT_N 格（> 0）"
+if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && printf '%s' "${D_IDS:-}" | grep -q 'disaster\.fire'; then
+  ok "G518b 快捷栏真的点着了 $HOT_N 格（放火格在自报顺序里）"
 else
-  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}）"
+  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，自报顺序=${D_IDS:-空}）"
 fi
 
 echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
