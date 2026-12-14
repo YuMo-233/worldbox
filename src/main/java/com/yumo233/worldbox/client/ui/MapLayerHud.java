@@ -190,6 +190,8 @@ public final class MapLayerHud {
         for (Element node : doc.getElementsByClassName(SWATCH_CLASS)) {
             if (node != null) {
                 if (node.getAttribute("style") != null && node.getAttribute("style").contains("background:")) {
+                    swatches++;
+                }
             }
         }
         // 行数与色块数对不上本身就说明 DOM 没照名册建：「只写了名字没画色块」会在这里露出来。

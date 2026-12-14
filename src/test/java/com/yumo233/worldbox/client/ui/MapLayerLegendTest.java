@@ -156,7 +156,6 @@ class MapLayerLegendTest {
             assertNotEquals(0, row.colorArgbB(), "战争行必须有两个色块");
         }
     }
-    }
 
     /** 空输入不出岔子，也不凭空造行。 */
     @Test
