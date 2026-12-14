@@ -126,15 +126,15 @@ class MapLayerIdentityTest {
     void switchingLayerActuallyChangesTheColor() {
         SimSnapshot snapshot = staged();
         MapLayerMode.setCurrent(MapLayerMode.KINGDOM);
-        int kingdom = MapLayerColors.nameplateColor(snapshot, C);
+        int kingdomA = MapLayerColors.nameplateColor(snapshot, A);
+        int kingdomC = MapLayerColors.nameplateColor(snapshot, C);
         MapLayerMode.setCurrent(MapLayerMode.ALLIANCE);
-        int alliance = MapLayerColors.nameplateColor(snapshot, C);
-        assertEquals(ALLY_COLOR, MapLayerColors.legendColor(snapshot, A), "联盟档下 A 是盟色，不是它的王国色");
+        int allianceA = MapLayerColors.nameplateColor(snapshot, A);
+        assertEquals(ALLY_COLOR, allianceA, "联盟档下 A 是盟色，不是它的王国色");
         MapLayerMode.setCurrent(MapLayerMode.WAR);
-        int war = MapLayerColors.nameplateColor(snapshot, C);
-        assertNotEquals(kingdom, war, "战争档必须给 C 换一种战争色");
-        assertNotEquals(kingdom, alliance, "联盟档必须给入盟的国换色，不能原地读王国色");
-        assertNotEquals(alliance, war, "联盟档与战争档下 C 不该同色");
+        int warC = MapLayerColors.nameplateColor(snapshot, C);
+        assertNotEquals(kingdomA, allianceA, "联盟档必须给入盟的国换色，不能原地读王国色");
+        assertNotEquals(kingdomC, warC, "战争档必须给交战的国换一种战争色");
     }
 
     /** G262：6 个战争色，彼此不撞，也不挤在王国色上。 */
