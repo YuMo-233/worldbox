@@ -271,36 +271,43 @@ else
   # 先挑最容易发出去的一种打头（同国不能互发、交战中不能再求和，所以挨个试到成功为止）。
   SENT_TYPE=""
   for kind in THREAT ALLIANCE PEACE VASSAL; do
-    rep=$(srv "/execute as @a at @s run worldbox diplo send $kind $AI_POLITY")
-    printf "%s\n" "$rep" >>"$RESULT"
-    case "$rep" in *失败*) note "    发 $kind 被拒，换一种再试" ;; *) SENT_TYPE="$kind"; break ;; esac
+    rep=$(vb_server_cmd "/execute as @a at @s run worldbox diplo send $kind $AI_POLITY")
+    note "  玩家发 $kind → $rep"
+    case "$rep" in *失败*|*\"ok\":false*) continue ;; *) SENT_TYPE="$kind"; break ;; esac
   done
-  m=$(srv "/worldbox diplo inbox $AI_POLITY" | newest_mail)
+  note "  G283 首封发出去的类型=$SENT_TYPE（反提它做成威胁信）"
+  listing=$(vb_server_cmd "/worldbox diplo inbox $AI_POLITY")
+  note "  AI 侧收件箱 → $listing"
+  m=$(printf "%s" "$listing" | newest_mail)
   note "  玩家 → #$AI_POLITY 最新一封信 id=$m"
-  if [ "${m:-0}" -gt 0 ] 2>/dev/null; then
-    srv "/worldbox diplo respond $m counter THREAT $AI_POLITY" >>"$RESULT"
-    rep=$(srv "/execute as @a at @s run worldbox diplo send PEACE $AI_POLITY")
-    printf "%s\n" "$rep" >>"$RESULT"
-    case "$rep" in
-      *失败*)
-        rep=$(srv "/execute as @a at @s run worldbox diplo send ALLIANCE $AI_POLITY")
-        printf "%s\n" "$rep" >>"$RESULT"
-        ;;
-    esac
-    m2=$(srv "/worldbox diplo inbox $AI_POLITY" | newest_mail)
-    note "  第二封 id=$m2（阳性对照用）"
-    if [ "${m2:-0}" -gt 0 ] 2>/dev/null; then
-      srv "/worldbox diplo respond $m2 counter PEACE $AI_POLITY" >>"$RESULT"
-    fi
+  if [ -n "$m" ]; then
+    rep=$(vb_server_cmd "/worldbox diplo respond $m counter THREAT $AI_POLITY")
+    note "  反提 #$m → THREAT（阴性样本）→ $rep"
+  else
+    note "  【红】AI 侧收件箱里读不到刚发的那封信，反提做不了"
   fi
-  # 面板每帧按快照重画；关掉再开一次，保证读到刚到的信。
+  # 第二封：拿来做阳性对照（这封反提成一封「本来能答复」的普通信）。
+  SECOND_TYPE=""
+  for kind in ALLIANCE PEACE VASSAL; do
+    rep=$(vb_server_cmd "/execute as @a at @s run worldbox diplo send $kind $AI_POLITY")
+    note "  玩家发 $kind（阳性对照用）→ $rep"
+    case "$rep" in *失败*|*\"ok\":false*) continue ;; *) SECOND_TYPE="$kind"; break ;; esac
+  done
+  listing2=$(vb_server_cmd "/worldbox diplo inbox $AI_POLITY")
+  m2=$(printf "%s" "$listing2" | newest_mail)
+  note "  第二封 id=$m2（类型=$SECOND_TYPE，阳性对照用）"
+  if [ -n "$m2" ] && [ "$m2" != "$m" ]; then
+    rep=$(vb_server_cmd "/worldbox diplo respond $m2 counter PEACE $AI_POLITY")
+    note "  反提 #$m2 → PEACE（阳性对照）→ $rep"
+  else
+    note "  【红】第二封没种出来（id=$m2），阳性对照缺失"
+  fi
+  # 面板每帧按快照重画：等一会儿，再点一下事项格硬催一次重画，保证读到刚到的信。
   sleep 2
-  key Escape
-  sleep 1
-  key B
-  sleep 3
+  tap_diplo type-row-0 "事项格第一格（催一次重画）" || note "  【警告】催重画的点击没打上"
+  sleep 2
   note "  G283 收件箱按键读数："
-  log_text | grep -aF "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -10 >>"$RESULT"
+  log_text | grep -aF "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -20 | tee -a "$RESULT"
 fi
 
 crop_vassals || true
