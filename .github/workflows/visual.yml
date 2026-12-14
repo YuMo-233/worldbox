@@ -48,7 +48,7 @@ on:
 
 jobs:
   shot:
-    uses: YuMo-233/mc-ai-scaffold/.github/workflows/visual-shot.yml@visual-v4
+    uses: YuMo-233/mc-adb/.github/workflows/visual-shot.yml@visual-v4
     with:
       scene: ${{ inputs.scene || 'worldbox/three-cities' }}
       scenario: ci/visual/scenario/${{ inputs.scene || 'worldbox/three-cities' }}.sh
