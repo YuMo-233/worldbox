@@ -241,37 +241,39 @@ tap_diplo() { # <命中框 id> <说明>
 
 echo "== item 259 G280：点对象行，读拾到的编号 =="
 note "  G280 对象行读数："
-log_text | grep -a "[diplo-target]" | sed "s/^.*\[diplo-target\]/[diplo-target]/" | tail -8 >>"$RESULT"
+log_text | grep -aF "[diplo-target]" | sed "s/^.*\[diplo-target\]/[diplo-target]/" | tail -8 >>"$RESULT"
 tap_diplo target-line-1 "对象行第 2 行" || true
 tap_diplo target-line-0 "对象行第 1 行" || true
 sleep 1
 note "  G280 点选读数："
-log_text | grep -a "[diplo-pick]" | sed "s/^.*\[diplo-pick\]/[diplo-pick]/" | tail -6 >>"$RESULT"
+log_text | grep -aF "[diplo-pick]" | sed "s/^.*\[diplo-pick\]/[diplo-pick]/" | tail -6 >>"$RESULT"
 
 echo "== item 259 G281：点事项格，读当前事项 =="
 note "  G281 事项格读数（点之前）："
-log_text | grep -a "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -10 >>"$RESULT"
+log_text | grep -aF "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -10 >>"$RESULT"
 tap_diplo type-row-5 "事项格「附庸」" || true
 sleep 1
 tap_diplo type-row-7 "事项格「解除附庸」" || true
 sleep 1
 note "  G281 事项格读数（点之后）："
-log_text | grep -a "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -14 >>"$RESULT"
+log_text | grep -aF "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -14 >>"$RESULT"
 
 echo "== item 259 G283：播种收件箱，验证威胁信不给接受 / 拒绝 =="
 # 判据要同时看到「威胁信」和「收件箱里本来能答复的信」（阳性对照）。
 # 只用现成指令：玩家用自己的国给某个 AI 王国寄一封，再由 op 用 respond 的可选政体参数
 # 替那个王国反提 —— 反提会新造一封方向相反、待答复的信，正好落进玩家收件箱。不给产品加东西。
 newest_mail() { grep -oE "#[0-9]+" | tr -d "#" | sort -n | tail -1; }
-AI_POLITY=$(log_text | grep -a "[diplo-target]" | head -1 | grep -oE "编号=[0-9]+" | head -1 | cut -d= -f2)
+AI_POLITY=$(log_text | grep -aF "[diplo-pick]" | tail -1 | grep -oE "编号=[0-9]+" | head -1 | cut -d= -f2)
 if [ -z "$AI_POLITY" ]; then
   note "  【红】日志里读不到任何目标王国编号，收件箱样本种不出来"
 else
   note "  G283 用 AI 王国 #$AI_POLITY 播种"
-  for kind in THREAT PEACE ALLIANCE VASSAL; do
+  # 先挑最容易发出去的一种打头（同国不能互发、交战中不能再求和，所以挨个试到成功为止）。
+  SENT_TYPE=""
+  for kind in THREAT ALLIANCE PEACE VASSAL; do
     rep=$(srv "/execute as @a at @s run worldbox diplo send $kind $AI_POLITY")
     printf "%s\n" "$rep" >>"$RESULT"
-    case "$rep" in *失败*) note "  发 $kind 被拒，换一种再试" ;; *) break ;; esac
+    case "$rep" in *失败*) note "    发 $kind 被拒，换一种再试" ;; *) SENT_TYPE="$kind"; break ;; esac
   done
   m=$(srv "/worldbox diplo inbox $AI_POLITY" | newest_mail)
   note "  玩家 → #$AI_POLITY 最新一封信 id=$m"
@@ -298,7 +300,7 @@ else
   key B
   sleep 3
   note "  G283 收件箱按键读数："
-  log_text | grep -a "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -10 >>"$RESULT"
+  log_text | grep -aF "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -10 >>"$RESULT"
 fi
 
 crop_vassals || true
