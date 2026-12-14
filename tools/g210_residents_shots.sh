@@ -20,7 +20,7 @@ SERIAL=${1:-${SERIAL:-Dev}}
 if [ -f .tmp-mcadb-serial ]; then
     SERIAL=$(cat .tmp-mcadb-serial)
 fi
-ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd"
+ADB="D:/app/mc-adb/bin/mcadb.cmd"
 SHOTS=docs/debug_shots/residents
 LOG=run/logs/latest.log
 PLAYER=Dev

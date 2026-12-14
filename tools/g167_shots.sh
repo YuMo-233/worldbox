@@ -4,7 +4,7 @@
 set -u
 cd "C:/Users/Administrator/orca/workspaces/小游戏mod/kokanee" || exit 1
 
-M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
+M="/d/app/mc-adb/bin/mcadb.cmd"
 S="${MCADB_SERIAL:-Dev}"
 OUT="docs/debug_shots/nameplate-shape"
 mkdir -p "$OUT"

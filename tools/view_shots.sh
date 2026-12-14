@@ -2,15 +2,15 @@
 # 视角状态机门禁 G42/G43/G44/G45/G47/G48 的一键取证脚本。
 #
 # 前提：客户端已经用 ./gradlew runClient 起好、mcadb 能连上。
-# 用法：ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev" tools/view_shots.sh [overview|near|transition|seam|city|redcircle|g42|g44|g48|all]
+# 用法：ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev" tools/view_shots.sh [overview|near|transition|seam|city|redcircle|g42|g44|g48|all]
 # 截图一律落在 docs/debug_shots/（已 gitignore），脚本只打印路径与日志读数，不打开图。
 set -u
 
-ADB=${ADB:-"D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev"}
+ADB=${ADB:-"D:/app/mc-adb/bin/mcadb.cmd -s Dev"}
 
 # adbc 一定要写成函数：把 "mb -s Dev" 整个字符串再加引号调用，
 # 会被当成一个程序名，静默失败。
-adbc() { D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev "$@"; }
+adbc() { D:/app/mc-adb/bin/mcadb.cmd -s Dev "$@"; }
 SHOTS=docs/debug_shots
 LOG=run/logs/latest.log
 PLAYER=${PLAYER:-Dev}

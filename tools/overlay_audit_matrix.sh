@@ -18,8 +18,8 @@ H=${WINDOW#*x}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
-ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev"
-MCADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd"
+ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev"
+MCADB="D:/app/mc-adb/bin/mcadb.cmd"
 GATE="C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd"
 HOLDER=wb-overlay-audit
 LOG=run/logs/latest.log

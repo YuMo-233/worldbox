@@ -7,7 +7,7 @@ PORT=25605
 WORLD="C:/Users/Administrator/orca/workspaces/小游戏mod/WorldBox-Ink-像素风"
 SHOTS="$WORLD/docs/debug_shots"
 LOG="$WORLD/run/logs/latest.log"
-ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd -s $PORT"
+ADB="D:/app/mc-adb/bin/mcadb.cmd -s $PORT"
 
 cmd() {  # cmd "/worldbox pixel off"
   $ADB call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1
