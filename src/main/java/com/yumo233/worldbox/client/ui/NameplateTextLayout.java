@@ -525,9 +525,6 @@ public final class NameplateTextLayout {
     }
 
     /**
-     * 飘带宽度：左边的小装饰 + 文字 + 空档 + 右端尖角，按文字长度自适应，牌面像素。
-     *
-    /**
      * 牌面右端那段数字的<b>文字口径</b>（Item 256）：城牌画人口，军牌画兵力。
      *
      * <p>牌子上的数字只此一处，量宽与画字吃同一个函数，不会出现「按 4 位数留了位置、
@@ -537,7 +534,9 @@ public final class NameplateTextLayout {
         return kind == NameplateRenderer.KIND_CITY ? Integer.toString(population) : Integer.toString(troops);
     }
 
-
+    /**
+     * 飘带宽度：左边的小装饰 + 文字 + 空档 + 右端尖角，按文字长度自适应，牌面像素。
+     *
      * <p>城牌 = {@code 头像/纹章 + 城名 + 人口}，军牌 = {@code 头像 + 军旗 + 军名 + (箭头 + 目的地)}。
      * 军牌因为左边多一个军旗，文字左边沿比城牌靠右
      * （{@link NameplateLayout#ARMY_TEXT_START_PIXELS}）。宽度下限

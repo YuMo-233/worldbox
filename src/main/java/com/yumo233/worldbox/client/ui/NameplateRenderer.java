@@ -1638,7 +1638,6 @@ public final class NameplateRenderer {
     }
 
     /**
-    /**
      * 左端头像积木块：皮肤格走贴图四边形（{@link #texturedType}，最近邻），
      * 纹章格走纯色四边形 + 深色描边，附庸格再压一条白边条。
      *
