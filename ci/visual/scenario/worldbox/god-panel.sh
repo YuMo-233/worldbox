@@ -191,7 +191,8 @@ god_hitbox() { # id -> "cx cy"（屏幕坐标）
     god-cell-*|god-cat-*|god-slot-*)
       local pre r
       case "$1" in
-        cat-*) pre="wb-god-cat:god-$1" ;;
+        god-cat-*) pre="wb-god-cat:$1" ;;
+        cat-*) pre="wb-god-cat:$1" ;;
         *) pre="wb-god-cell:$1" ;;
       esac
       r=$(rect_of "$pre") || return 1
@@ -208,6 +209,14 @@ tap_at() { # x y label
     note "  【失败】tap $3 没有坐标（面板自报矩形 / RECT 探针里读不到）"; return 1
   fi
   resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$1,\"y\":$2}")
+  case "$resp" in
+    *'"ok":false'*)
+      note "  【重试】tap $3 回执不是 ok=true（$resp）：解冻 tick 后重试一次"
+      srv '/tick unfreeze' >/dev/null 2>&1
+      sleep 1
+      resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$1,\"y\":$2}")
+      ;;
+  esac
   note "  [B] tap $3 @($1,$2) 返回=$resp"
 }
 # AUI 自绘界面点的正路是进程内 DOM.click（docs/reports/photo-pin.md）：
@@ -278,13 +287,17 @@ dbg_rect_dump() { # tag mark
 }
 tap_elem() { # id label
   local cx cy
+  # 云端 AUI 调试服只挂 devtools/toast.html 一个 active 文档，god 面板文档不在 Target.list 里，
+  # DOM.click 在云端永远 rc=2。上帝面板本来就留了坐标口（PlacementInjectHook → GodPanel.tap），
+  # 所以先读命中框坐标打 /api/input/tap，读不到才退回 DOM。
+  if read -r cx cy <<<"$(god_hitbox "$1")"; then
+    tap_at "$cx" "$cy" "$2"
+    return 0
+  fi
   case "$1" in
     god-cell-*|god-cat-*|god-slot-*) aui_click "#$1" "$2" && return 0 ;;
   esac
-  if ! read -r cx cy <<<"$(god_hitbox "$1")"; then
-    note "  【失败】日志里读不到 $1 的命中框（$2）"; return 1
-  fi
-  tap_at "$cx" "$cy" "$2"
+  note "  【失败】日志里读不到 $1 的命中框（$2）"; return 1
 }
 gui_scale() {
   h_get "$B_PORT" /api/screen/state 2>/dev/null | grep -oE '"scale":[0-9.]+' | head -1 | cut -d: -f2
