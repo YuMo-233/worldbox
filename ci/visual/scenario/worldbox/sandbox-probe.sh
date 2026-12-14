@@ -65,7 +65,7 @@ sp_count() { sp_since "$1" | grep -acE -- "$2" || true; }
 
 # ---------------------------------------------------------------- 状态读数
 # /api/state 是脚手架自带的客户端状态，比抠日志稳：player 坐标、screen 名、
-# screen.mouseGrabbed 都在里面（见 mc-ai-scaffold client/ClientState.java）。
+# screen.mouseGrabbed 都在里面（见 mc-adb client/ClientState.java）。
 sp_state() {
     local json kv
     json=$(vb_get /api/state) || {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # worldbox 专属准备脚本：把 yumoai（下游依赖）发布到 mavenLocal，并把 options 基线放进运行目录。
-# 被 .github/workflows/visual.yml 薄壳通过 mc-ai-scaffold reusable workflow 的 prep_script 调用。
-# 工具层（aiscaffold jar）由 reusable workflow 自己构建并放进 $VB_RUN_DIR/mods。
+# 被 .github/workflows/visual.yml 薄壳通过 mc-adb reusable workflow 的 prep_script 调用。
+# 工具层（mcadb jar）由 reusable workflow 自己构建并放进 $VB_RUN_DIR/mods。
 #
 # 【防回归】本脚本的 yumoai 版本从 build.gradle 抠，**不要在这里写死**。
 #   曾经这里硬写 1.1.2，build.gradle 升到 1.1.4 之后云端视觉每轮都挂在

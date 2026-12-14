@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # worldbox 专属判据入口：G211-3 居民真实体外观（云端拍图门禁，Item 110）。
-# 由 .github/workflows/visual.yml 的薄壳经 mc-ai-scaffold reusable workflow 的
+# 由 .github/workflows/visual.yml 的薄壳经 mc-adb reusable workflow 的
 # gate_script 输入调用。环境：VB_SHOT_DIR / VB_OUT_DIR / VB_LIB_DIR 由通用层备好。
 #
 # 与 g167-gate.sh 不同：本门禁**要判红绿**——结构断言或主组外观任一不成立就 exit 1

@@ -121,7 +121,7 @@ neoForge {
         // 用户名：MDG 2.0.149 的 RunModel 没有 username 属性（反编译确认），
         // 只能当程序参数传给 FML —— fml 的 CommonDevLaunchHandler.preLaunch()
         // 读 args.get("username")，没有就兜底 "Dev"。所以 client2 传 --username 换人。
-        // 端口：aiscaffold 的 HTTP 端口优先级是 -Daiscaffold.port > 配置 http.port(25599)，
+        // 端口：mcadb 的 HTTP 端口优先级是 -Dmcadb.port > 配置 http.port(25599)，
         // 所以每个进程给一个独立端口；ApricityUI 的调试端口 25321 是写死的（上游常量），
         // 第二台会绑不上、只打一行日志，不影响游戏本身（第二台没有 AUI 的 DOM 通道）。
         // 运行目录：各用各的 gameDirectory，日志与存档不打架。
@@ -134,7 +134,7 @@ neoForge {
             // 进服走原版 quickPlay（1.21.1 的 Main 认这个参数，直接
             // ServerAddress.parseString 连上去），不靠手点多人游戏界面。
             programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
-            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25600']
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Dmcadb.port=25600']
         }
 
         serverMp {
@@ -142,7 +142,7 @@ neoForge {
             programArgument '--nogui'
             systemProperty 'neoforge.enabledGameTestNamespaces', project.mod_id
             gameDirectory = project.file('run-server')
-            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25601']
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Dmcadb.port=25601']
         }
 
         // ---------------------------------------------------------------
@@ -153,7 +153,7 @@ neoForge {
         // 两个小号只负责「落子 + 结盟」，画面一张都不进证据图，所以窗口 480x270、视距 2
         // （prep-item188-ally.sh 在 run-client3/4 的 options.txt 里钉死），CPU 占用按最低给。
         //
-        // 端口：aiscaffold 的 HTTP 端口各占一个（25602 / 25603），游戏本体都连 25565。
+        // 端口：mcadb 的 HTTP 端口各占一个（25602 / 25603），游戏本体都连 25565。
         // 运行目录：run-client3 / run-client4 各一份（存档与日志不打架）。
         // ---------------------------------------------------------------
         client3 {
@@ -162,7 +162,7 @@ neoForge {
             gameDirectory = project.file('run-client3')
             programArguments.addAll '--username', 'Bo'
             programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
-            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25602']
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Dmcadb.port=25602']
         }
 
         client4 {
@@ -171,7 +171,7 @@ neoForge {
             gameDirectory = project.file('run-client4')
             programArguments.addAll '--username', 'Cy'
             programArguments.addAll '--quickPlayMultiplayer', '127.0.0.1:25565'
-            jvmArguments = ['-Xmx2G', '-Xms512M', '-Daiscaffold.port=25603']
+            jvmArguments = ['-Xmx2G', '-Xms512M', '-Dmcadb.port=25603']
         }
 
         // This run config launches GameTestServer and runs all registered gametests, then exits.
