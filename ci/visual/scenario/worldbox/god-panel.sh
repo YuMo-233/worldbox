@@ -214,17 +214,34 @@ tap_at() { # x y label
 # /api/input/tap 走的是真光标那条道，云端注入的坐标到不了 AUI 的监听器上（回 ok 但状态不变）。
 AUI_DOM_PY="$REPO/ci/visual/aui_dom.py"
 aui_click() { # selector label
-  local out rc
+  local out rc cand cands id n last_out
   if [ ! -f "$AUI_DOM_PY" ]; then
     note "  【失败】DOM.click $1（$2）：找不到 $AUI_DOM_PY"; return 1
   fi
-  out=$(python3 "$AUI_DOM_PY" click "$1" 2>&1); rc=$?
-  if [ "$rc" -ne 0 ]; then
-    note "  【失败】DOM.click $1（$2）没点成（rc=$rc）：$(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
-    return 1
-  fi
-  note "  [DOM] click $1（$2）→ $(printf '%s' "$out" | tail -1)"
-  return 0
+  # 同一个元素允许几种写法：AUI 的 DOM.query 对 #id / [id=] / .class:nth-of-type 支持不一定一致，
+  # 一种写法找不到就换下一种，别把选择器写法问题判成「产品没反应」。
+  id=$(printf '%s' "$1" | cut -c2-)
+  case "$id" in
+    god-slot-[0-9]*)
+      n=$(printf '%s' "$id" | sed 's/.*-//')
+      cands="$1 [id='$id'] .wb-god-slot:nth-of-type($((n + 1)))"
+      ;;
+    *)
+      cands="$1 [id='$id']"
+      ;;
+  esac
+  last_out=""
+  for cand in $cands; do
+    out=$(python3 "$AUI_DOM_PY" click "$cand" 2>&1); rc=$?
+    if [ "$rc" -eq 0 ]; then
+      note "  [DOM] click $cand（$2）→ $(printf '%s' "$out" | tail -1)"
+      return 0
+    fi
+    last_out="$out"
+  done
+  note "  【失败】DOM.click $1（$2）没点成（rc=$rc，试过：$cands）：$(printf '%s' "$last_out" | tail -2 | tr '\n' ' ')"
+  note "  【失败】DOM.click 当时活着的文档：$(python3 "$AUI_DOM_PY" targets 2>&1 | tr '\n' ' ' | cut -c1-200)"
+  return 1
 }
 # 冻天气 + 冻世界时间 + 冻 tick：云和水都吃 tick，不冻住两帧永远不一样。
 freeze_world() {
@@ -623,12 +640,13 @@ note "  C 段面板读数：$GOD_C"
 note "  C 段分类（点 tab 前）：$(printf '%s' "$GOD_C" | grep -oE '分类=[^ ]+' | head -1)"
 C_MARK=$(client_log | wc -l)
 dbg_rect_dump "C-前" "$C_MARK"
-tap_elem "cat-disaster" "灾害 tab"
+tap_elem "god-cat-disaster" "灾害 tab"
 sleep 1
 probe_rects
 dbg_rect_dump "C-后" "$C_MARK"
 GOD_C2=$(god_info)
 note "  C 段分类（点 tab 后）：$(printf '%s' "$GOD_C2" | grep -oE '分类=[^ ]+' | head -1)"
+note "  C 段切换后 DOM 里的灾害格：$(python3 "$AUI_DOM_PY" docdump 2>/dev/null | grep -o 'god-cell-disaster-[a-z]*' | sort -u | tr '\n' ' ' | cut -c1-200)"
 # 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
@@ -946,6 +964,10 @@ fi
 G_FIRE_BEFORE=$(any_log | grep -ac 'god panel disaster.fire')
 note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
 probe_rects
+tap_elem "god-cat-disaster" "详情面板里的灾害 tab"
+sleep 1
+probe_rects
+note "  G 段切换后 DOM 里的灾害格：$(python3 "$AUI_DOM_PY" docdump 2>/dev/null | grep -o 'god-cell-disaster-[a-z]*' | sort -u | tr '\n' ' ' | cut -c1-200)"
 tap_elem "god-cell-disaster-fire" "详情面板里的放火格"
 wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到详情面板放火的回执（下面直接数条数）"
 sleep 1
