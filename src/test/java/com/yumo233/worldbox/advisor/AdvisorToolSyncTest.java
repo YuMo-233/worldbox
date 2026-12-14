@@ -20,7 +20,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
 import com.yumo233.worldbox.net.SimSnapshot.PolityInfo;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.api.ApiTool;
 
 /**
  * 「手上有快照就挂工具」的接线测试（工单 Item 190 改动 1，G447 / G450）。
@@ -118,7 +118,7 @@ class AdvisorToolSyncTest {
         AdvisorToolSync sync = new AdvisorToolSync();
         AdvisorToolSync.ToolSink sink = new AdvisorToolSync.ToolSink() {
             @Override
-            public void register(AiTool tool) {
+            public void register(ApiTool tool) {
                 calls.add("+" + tool.name());
             }
 

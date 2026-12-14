@@ -5,8 +5,8 @@ import java.util.List;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
  * 参谋的工具（工单 §3、§5）。
@@ -124,7 +124,7 @@ public final class AdvisorTools {
     private AdvisorTools() {}
 
     /** 八个工具，注册顺序就是模型看到的顺序。 */
-    public static List<AiTool> all(Backend backend) {
+    public static List<ApiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
                         "查数字。scope=self（缺省）：自己王国的完整情况——天数、城数、每座城的人口/粮/兵/城策/墙，"
@@ -242,11 +242,11 @@ public final class AdvisorTools {
     /** 工具执行体：已经解析好的参数 + 回执口。 */
     @FunctionalInterface
     public interface Body {
-        void run(JsonObject args, ToolReply reply);
+        void run(JsonObject args, ApiToolReply reply);
     }
 
     /** 一个只带中文描述和 JSON schema 的简单工具。 */
-    public static final class SimpleTool implements AiTool {
+    public static final class SimpleTool implements ApiTool {
 
         private final String name;
         private final String label;
@@ -285,7 +285,7 @@ public final class AdvisorTools {
         }
 
         @Override
-        public void execute(String inputJson, ToolReply reply) {
+        public void execute(String inputJson, ApiToolReply reply) {
             JsonObject args;
             try {
                 args = AdvisorToolArgs.object(inputJson);
@@ -299,7 +299,7 @@ public final class AdvisorTools {
     }
 
     /** 把 {@link Result} 变成工具回执。 */
-    static void relay(ToolReply reply, Result result) {
+    static void relay(ApiToolReply reply, Result result) {
         if (result == null) {
             reply.fail("没有拿到结果");
             return;

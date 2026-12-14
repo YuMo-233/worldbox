@@ -11,8 +11,8 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.yumoai.tool.AiTool;
-import com.yumo233.yumoai.tool.ToolReply;
+import com.yumo233.yumoai.api.ApiTool;
+import com.yumo233.yumoai.api.ApiToolReply;
 
 /**
  * 八个工具的注册面与参数校验（工单 §3、§5，G322）。
@@ -24,9 +24,9 @@ class AdvisorToolsTest {
 
     @Test
     void eightToolsWithChineseDescriptionsAndValidSchema() {
-        List<AiTool> tools = AdvisorTools.all(new FakeBackend());
+        List<ApiTool> tools = AdvisorTools.all(new FakeBackend());
         List<String> names = new ArrayList<>();
-        for (AiTool tool : tools) {
+        for (ApiTool tool : tools) {
             names.add(tool.name());
             assertTrue(tool.name().matches("[a-z][a-z_]*"), "工具名必须全小写英文：" + tool.name());
             assertFalse(tool.description().isBlank(), tool.name() + " 缺描述");
@@ -44,7 +44,7 @@ class AdvisorToolsTest {
                 AdvisorTools.READ_MAIL, AdvisorTools.DRAFT_MAIL, AdvisorTools.LIST_ALLIANCES), names);
 
         // query_world 的 scope 要出现在 schema 与描述里，否则模型不知道能查世界
-        AiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
+        ApiTool world = tool(new FakeBackend(), AdvisorTools.QUERY_WORLD);
         assertTrue(world.inputSchemaJson().contains("\"scope\"")
                         && world.inputSchemaJson().contains("\"world\""),
                 "query_world 的 schema 要有 scope 枚举：" + world.inputSchemaJson());
@@ -52,11 +52,11 @@ class AdvisorToolsTest {
                 "query_world 描述要教模型用 scope=world 查世界：" + world.description());
 
         // 宣战的「要玩家确认」必须写在描述里，否则模型会当成已经打完了
-        AiTool mail = tool(new FakeBackend(), AdvisorTools.SEND_MAIL);
+        ApiTool mail = tool(new FakeBackend(), AdvisorTools.SEND_MAIL);
         assertTrue(mail.description().contains("玩家确认"), "send_mail 描述要写明宣战/背叛要玩家确认：" + mail.description());
 
         // 回信只起草、不发送：这句必须写在 draft_mail 描述里
-        AiTool draft = tool(new FakeBackend(), AdvisorTools.DRAFT_MAIL);
+        ApiTool draft = tool(new FakeBackend(), AdvisorTools.DRAFT_MAIL);
         assertTrue(draft.description().contains("只起草") && draft.description().contains("submit_plan"),
                 "draft_mail 描述要写明只起草、要交计划：" + draft.description());
     }
@@ -81,7 +81,7 @@ class AdvisorToolsTest {
     @Test
     void draftMailValidatesMailIdOptionAndText() {
         FakeBackend backend = new FakeBackend();
-        AiTool tool = tool(backend, AdvisorTools.DRAFT_MAIL);
+        ApiTool tool = tool(backend, AdvisorTools.DRAFT_MAIL);
 
         Recorder noId = new Recorder();
         tool.execute("{\"option\":\"accept\",\"text\":\"行\"}", noId);
@@ -123,7 +123,7 @@ class AdvisorToolsTest {
     @Test
     void invalidPolicyIsRejected() {
         FakeBackend backend = new FakeBackend();
-        AiTool tool = tool(backend, AdvisorTools.SET_CITY_POLICY);
+        ApiTool tool = tool(backend, AdvisorTools.SET_CITY_POLICY);
         Recorder reply = new Recorder();
 
         tool.execute("{\"cityIds\":[1,2],\"policy\":\"attack\"}", reply);
@@ -136,7 +136,7 @@ class AdvisorToolsTest {
     @Test
     void tooManyCityIdsIsRejected() {
         FakeBackend backend = new FakeBackend();
-        AiTool tool = tool(backend, AdvisorTools.SET_CITY_POLICY);
+        ApiTool tool = tool(backend, AdvisorTools.SET_CITY_POLICY);
         Recorder reply = new Recorder();
 
         StringBuilder json = new StringBuilder("{\"cityIds\":[");
@@ -159,7 +159,7 @@ class AdvisorToolsTest {
     @Test
     void missingArmyIdIsRejectedAndMissingTargetMeansHold() {
         FakeBackend backend = new FakeBackend();
-        AiTool tool = tool(backend, AdvisorTools.ORDER_ARMY);
+        ApiTool tool = tool(backend, AdvisorTools.ORDER_ARMY);
 
         Recorder missing = new Recorder();
         tool.execute("{}", missing);
@@ -212,7 +212,7 @@ class AdvisorToolsTest {
     @Test
     void conditionIsDeclaredInBothToolSchemas() {
         for (String name : List.of(AdvisorTools.ORDER_ARMY, AdvisorTools.SET_CITY_POLICY)) {
-            AiTool tool = tool(new FakeBackend(), name);
+            ApiTool tool = tool(new FakeBackend(), name);
             String schema = tool.inputSchemaJson();
             assertTrue(schema.contains("when_day"), name + " 的 schema 要声明 when_day：" + schema);
             assertTrue(schema.contains("when_troops"), name + " 的 schema 要声明 when_troops：" + schema);
@@ -225,7 +225,7 @@ class AdvisorToolsTest {
     @Test
     void sendMailPassesKindAndTrimsText() {
         FakeBackend backend = new FakeBackend();
-        AiTool tool = tool(backend, AdvisorTools.SEND_MAIL);
+        ApiTool tool = tool(backend, AdvisorTools.SEND_MAIL);
         Recorder reply = new Recorder();
 
         String longText = "  " + "宣".repeat(260) + "  ";
@@ -247,7 +247,7 @@ class AdvisorToolsTest {
     void queryWorldScopeDefaultsToSelfAndKeepsOldReply() {
         FakeBackend backend = new FakeBackend();
         backend.world = "城".repeat(900);
-        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
 
         // 不带参数 / 显式 self：走老路，回执与改 scope 之前逐字一致（截到 200 字）
         String expected = AdvisorToolArgs.shorten(backend.world, AdvisorTools.MAX_REPLY_CHARS);
@@ -273,7 +273,7 @@ class AdvisorToolsTest {
     void queryWorldScopeWorldUsesBulkLimit() {
         FakeBackend backend = new FakeBackend();
         backend.overview = "世界总览：共 18 座城、1027 人" + "国".repeat(400);
-        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
 
         Recorder reply = new Recorder();
         query.execute("{\"scope\":\"world\"}", reply);
@@ -290,7 +290,7 @@ class AdvisorToolsTest {
     @Test
     void invalidQueryWorldScopeIsRejectedInPlainChinese() {
         FakeBackend backend = new FakeBackend();
-        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
 
         Recorder reply = new Recorder();
         query.execute("{\"scope\":\"all\"}", reply);
@@ -304,7 +304,7 @@ class AdvisorToolsTest {
     void replyIsShortenedAndBrokenJsonIsRejected() {
         FakeBackend backend = new FakeBackend();
         backend.world = "城".repeat(900);
-        AiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
+        ApiTool query = tool(backend, AdvisorTools.QUERY_WORLD);
 
         Recorder reply = new Recorder();
         query.execute("", reply);
@@ -320,7 +320,7 @@ class AdvisorToolsTest {
 
     // ---------------------------------------------------------------- 脚手架
 
-    private static AiTool tool(AdvisorTools.Backend backend, String name) {
+    private static ApiTool tool(AdvisorTools.Backend backend, String name) {
         return AdvisorTools.all(backend).stream()
                 .filter(t -> t.name().equals(name))
                 .findFirst()
@@ -414,7 +414,7 @@ class AdvisorToolsTest {
     }
 
     /** 收一条回执。 */
-    private static final class Recorder implements ToolReply {
+    private static final class Recorder implements ApiToolReply {
         boolean failed;
         String message = "";
 
