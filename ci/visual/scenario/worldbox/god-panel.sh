@@ -191,7 +191,7 @@ god_hitbox() { # id -> "cx cy"（屏幕坐标）
     cat-*|god-cell-*)
       local pre r
       case "$1" in
-        cat-*) pre="wb-god-cat:$1" ;;
+        cat-*) pre="wb-god-cat:god-$1" ;;
         *) pre="wb-god-cell:$1" ;;
       esac
       r=$(rect_of "$pre") || return 1
@@ -477,7 +477,11 @@ echo "== A 段取证：RECT 探针（面板 + yumoai 聊天 HUD 面板） =="
 probe_rects
 CATN=$(rect_count 'wb-god-cat:')
 CELLN=$(rect_count 'wb-god-cell:')
-note "  A 段屏幕矩形：分类 tab $CATN 个、能力按钮 $CELLN 条"
+note "  A 段命中框：分类 tab $CATN 个、能力按钮 $CELLN 条"
+note "  【DBG-RECT】本轮探针 RECT doc= 共 $(client_log | tail -n +$((RECT_MARK + 1)) | grep -ac 'RECT doc=') 条，前 15 条原文："
+client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | head -15 | while IFS= read -r dbgl; do
+  note "  【DBG-RECT】$(printf '%s' "$dbgl" | sed 's/^.*\[worldbox\] RECT/RECT/')"
+done
 RECT_BEGIN=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT-BEGIN' | tail -1)
 note "  客户端 RECT-BEGIN：$RECT_BEGIN"
 LLM_RECT=$(rect_of '#ya-hud-panel' || true)
@@ -638,7 +642,7 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   GOD_D2=$(god_info)
   note "  D 段敲数字键 $FIRE_SLOT 之后的面板读数：$GOD_D2"
   note "  D 段选中格（敲键后）：$(printf '%s' "$GOD_D2" | grep -oE '选中格=[0-9]+' | head -1)"
-  note "  D 段选中日志：$(client_log | grep -a '快捷栏选中第' | tail -1 | sed 's/^.*\[worldbox\] //')"
+  note "  D 段选中日志：$(client_log | grep -a '\[god-toast\] slot=' | tail -1 | sed 's/^.*\[worldbox\] //')"
   # 左键点这一格 → 真的再放一次火
   FIRE_MARK=$(client_log | wc -l)
   tap_elem "god-slot-$((FIRE_SLOT - 1))" "快捷栏第 $FIRE_SLOT 格（放火）"

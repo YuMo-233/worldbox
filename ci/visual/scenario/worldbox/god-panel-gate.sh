@@ -444,6 +444,7 @@ fi
   echo '```'
 } | tee "$OUT/god-panel-summary.md"
 [ -f "$OUT/god-panel-summary.md" ] && cat "$OUT/god-panel-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "verdict=PASS $PASS FAIL $FAIL SKIP $SKIP"
 echo "结论：PASS $PASS 条、FAIL $FAIL 条、SKIP $SKIP 条（实得/期望都在断言行里）"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi
 exit 0
