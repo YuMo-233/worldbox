@@ -15,7 +15,7 @@ import com.yumo233.worldbox.sim.MailType;
 final class FakeMailbox implements MailboxView {
 
     record FakeMail(long id, String fromName, String toName, long createdDay, int typeOrdinal,
-                    int statusOrdinal, int daysLeft) implements MailboxView.Mail {}
+                    int statusOrdinal, int daysLeft, String note) implements MailboxView.Mail {}
 
     record FakeAlliance(String name, int level, List<String> members) implements MailboxView.Alliance {}
 
@@ -48,8 +48,13 @@ final class FakeMailbox implements MailboxView {
 
     static FakeMail mail(long id, String fromName, int fromPolityId, MailType type, MailStatus status,
                          long createdDay, int daysLeft) {
+        return mail(id, fromName, fromPolityId, type, status, createdDay, daysLeft, "");
+    }
+
+    static FakeMail mail(long id, String fromName, int fromPolityId, MailType type, MailStatus status,
+                         long createdDay, int daysLeft, String note) {
         return new FakeMail(id, fromName, "我的国（10 号）", createdDay, type.ordinal(),
-                status.ordinal(), daysLeft);
+                status.ordinal(), daysLeft, note);
     }
 
     @Override

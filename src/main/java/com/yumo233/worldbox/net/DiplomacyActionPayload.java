@@ -81,9 +81,10 @@ public record DiplomacyActionPayload(
                 type == null ? -1 : type.ordinal(), note, 0L, "", -1);
     }
 
-    public static DiplomacyActionPayload ofRespond(long mailId, String option, MailType counterType) {
-        return new DiplomacyActionPayload(ACTION_RESPOND, 0, -1, "", mailId, option,
+    public static DiplomacyActionPayload ofRespond(long mailId, String option, MailType counterType, String note) {
+        return new DiplomacyActionPayload(ACTION_RESPOND, 0, -1, note, mailId, option,
                 counterType == null ? -1 : counterType.ordinal());
+    }
     }
 
     /** send 要用的信件类型；ordinal 越界返回 {@code null}（服务端按「不认识」拒）。 */

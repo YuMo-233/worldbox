@@ -228,7 +228,10 @@
   "worldbox.diplomacy.headline": "%s %s, reply within %s days",
   "worldbox.diplomacy.digest.header": "Mailbox: %s waiting for your reply",
   "worldbox.diplomacy.row.received": "Day %s · %s %s · %s",
+  "worldbox.diplomacy.target_name_id": "%s (#%s)",
   "worldbox.diplomacy.row.sent": "Day %s · you wrote to %s · %s · %s",
+
+  "worldbox.diplomacy.row.note": " (note: %s)",
   "worldbox.diplomacy.full.header": "Your mailbox (%s waiting for your reply)",
   "worldbox.diplomacy.full.inbox": "received",
   "worldbox.diplomacy.full.outbox": "sent",

@@ -38,6 +38,12 @@ public final class MailDigest {
     public static final String KEY_ROW_RECEIVED = "worldbox.diplomacy.row.received";
     /** 寄件行：「第 3 天 · 你寄给「甲国（2 号）」 · 威胁 · 等对方答复」。 */
     public static final String KEY_ROW_SENT = "worldbox.diplomacy.row.sent";
+
+    /** 行尾的附言：「（附言：CTR-NOTE-7139）」。 */
+    public static final String KEY_ROW_NOTE = "worldbox.diplomacy.row.note";
+
+    /** 行尾附言最多留这么多个字，再长就带省略号（整段附言另有全文字段兜底）。 */
+    private static final int NOTE_SUFFIX_MAX = 40;
     /** 全文抬头：「你的信箱（3 封待答复）」。 */
     public static final String KEY_FULL_HEADER = "worldbox.diplomacy.full.header";
     /** 全文里收件那段的标题。 */
@@ -158,8 +164,8 @@ public final class MailDigest {
                 ? labels.phrase(KEY_DAYS_LEFT, Math.max(0, mail.daysLeft()))
                 : labels.status(mail.statusOrdinal());
         return labels.phrase(KEY_ROW_RECEIVED, mail.createdDay(), mail.fromName(),
-                verb(mail.typeOrdinal(), labels), tail);
-    }
+        return labels.phrase(KEY_ROW_RECEIVED, mail.createdDay(), mail.fromName(),
+                verb(mail.typeOrdinal(), labels), tail) + noteSuffix(mail.note(), labels);
 
     /**
      * 「寄出去的」那一侧的行：「第 3 天 · 你寄给「甲国（2 号）」 · 威胁 · 等对方答复」。
@@ -170,8 +176,8 @@ public final class MailDigest {
         boolean pending = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
         String tail = pending ? labels.phrase(KEY_AWAIT_REPLY) : labels.status(mail.statusOrdinal());
         return labels.phrase(KEY_ROW_SENT, mail.createdDay(), mail.toName(),
-                labels.kind(mail.typeOrdinal()), tail);
-    }
+        return labels.phrase(KEY_ROW_SENT, mail.createdDay(), mail.toName(),
+                labels.kind(mail.typeOrdinal()), tail) + noteSuffix(mail.note(), labels);
 
     /** 值得进简报的信：还没答复的，或者近 3 天新到的。 */
     public static boolean relevant(MailboxView.Mail mail, long day) {
@@ -186,6 +192,19 @@ public final class MailDigest {
             return labels.phrase(KEY_VERB_PREFIX + "unknown");
         }
         return labels.phrase(KEY_VERB_PREFIX + all[typeOrdinal].name().toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /**
+     * 行尾的附言那一截；没写附言返回空字串（行就跟以前一模一样）。
+     *
+     * <p>为什么单开一截、不塞进 {@link #KEY_ROW_RECEIVED} / {@link #KEY_ROW_SENT}：那两条文案
+     * 已经是固定的 4 占位符格式，动格式会连带动到所有按旧格式读的行。</p>
+     */
+    private static String noteSuffix(String note, MailLabeler labels) {
+        if (note == null || note.isBlank()) {
+            return "";
+        }
+        return labels.phrase(KEY_ROW_NOTE, cut(note, NOTE_SUFFIX_MAX));
     }
 
     private static String cut(String text, int max) {
