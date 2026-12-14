@@ -84,9 +84,18 @@ setup_viewport() { # <tag>
 }
 # 物理窗口尺寸 + 缩放档：只认产品自己打的 RECT-BEGIN 行
 window_line() { # <tag>
+window_line() { # <tag>
   local line
   line=$(log_text | grep -a 'RECT-BEGIN' | tail -1 | sed 's/.*RECT-BEGIN //')
-  note "  $1 窗口 ${line:-（日志里没有 RECT-BEGIN）}"
+  if [ -z "$line" ]; then
+    note "  $1 窗口 （日志里没有 RECT-BEGIN）"
+    return 0
+  fi
+  # 产品打的是 guiScale=2 window=1280x720 gui=640x360 lang=zh_cn；
+  # 判据整行只认 window=… gui=…，缩放和语言各自另起一行，这里先把这两段剥掉。
+  note "  $1 缩放 $(printf '%s' "$line" | grep -oE 'guiScale=[0-9]+' | head -1)"
+  line=$(printf '%s' "$line" | sed -E 's/^guiScale=[0-9]+ +//; s/ +lang=[A-Za-z_]+$//')
+  note "  $1 窗口 $line"
 }
 
 enter_sandbox() { # <世界名>
