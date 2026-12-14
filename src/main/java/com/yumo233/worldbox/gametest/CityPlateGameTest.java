@@ -377,13 +377,16 @@ public class CityPlateGameTest {
             int steps = 0;
             long worstCpu = 0L;
             long worstWall = 0L;
+            long worstColumnWall = 0L;
             while (CityPlateRefresher.dirty() && steps < 400) {
                 long wallBefore = System.nanoTime();
                 CityPlateRefresher.tick(sandbox);
                 long wallMillis = (System.nanoTime() - wallBefore) / 1_000_000L;
                 long cpuMillis = CityPlateRefresher.lastStepCpuMillis();
+                long columnWallMillis = CityPlateRefresher.lastStepMillis();
                 worstCpu = Math.max(worstCpu, cpuMillis);
                 worstWall = Math.max(worstWall, wallMillis);
+                worstColumnWall = Math.max(worstColumnWall, columnWallMillis);
                 steps++;
                 helper.assertTrue(cpuMillis >= 0L,
                         "这台 JVM 拿不到线程 CPU 时间，G46-4 没法按预算量");
@@ -402,9 +405,10 @@ public class CityPlateGameTest {
             int after = map.topSolidAt(x + dx, z + dx);
             helper.assertTrue(!CityPlateRefresher.dirty(), "地坪刷新 " + steps + " 次了脏标还挂着");
             LOGGER.info("[worldbox-gametest] 地坪增量刷新：{}×{}，{} 次处理，最慢 {} ms CPU / {} ms 墙钟"
-                            + "（防跑飞上限 {} ms CPU / {} ms 墙钟），城心 topSolid {} → {}",
+                            + "（防跑飞上限 {} ms CPU / {} ms 墙钟），其中刷新列自报最慢 {} ms 墙钟，"
+                            + "城心 topSolid {} → {}",
                     deltaLen, deltaLen, steps, worstCpu, worstWall,
-                    STEP_CEILING_MILLIS, STEP_WALL_CEILING_MILLIS, baseBefore, after);
+                    STEP_CEILING_MILLIS, STEP_WALL_CEILING_MILLIS, worstColumnWall, baseBefore, after);
             helper.assertTrue(steps >= 1, "一次都没处理");
             helper.assertTrue(worstCpu <= STEP_CEILING_MILLIS,
                     "最慢一次烧了 " + worstCpu + " ms CPU，超过防跑飞上限 " + STEP_CEILING_MILLIS + " ms");
