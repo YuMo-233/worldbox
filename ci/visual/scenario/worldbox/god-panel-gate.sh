@@ -410,8 +410,10 @@ else
 fi
 
 echo "== G529 C2 灾窗排净后两帧像素差 0（重算窗口内不算数） ==" | tee -a "$GATE_RESULT"
-C2_D=$(line_of "C2 两帧像素差 mean_abs_diff=")
 C2_T=$(line_of "C2 时间证据：refreshes")
+# 场景侧的读数在「C2 时间证据：refreshes …；两帧像素差 mean_abs_diff=…」这一行里，
+# 没有单独的「C2 两帧像素差」行；按旧的串去找永远是空，C2 明明量出了数也只会判 SKIP。
+C2_D=$(printf '%s' "$C2_T" | sed -n 's/.*mean_abs_diff=\([0-9.]*\).*/\1/p')
 if [ -z "$C2_D" ]; then
   skip "G529 两帧像素差读不到（mean_abs_diff 没算出来），记测不出"
 elif [ -n "$(line_of "NOTE C2 两帧跨了")" ]; then
