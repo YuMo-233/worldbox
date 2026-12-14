@@ -2,7 +2,7 @@ package com.yumo233.worldbox.client.ui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 
 import com.yumo233.worldbox.net.CommandReceiptPayload;
 

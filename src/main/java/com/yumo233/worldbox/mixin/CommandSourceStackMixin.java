@@ -32,14 +32,14 @@ import net.neoforged.neoforge.network.PacketDistributor;
 @Mixin(CommandSourceStack.class)
 public abstract class CommandSourceStackMixin {
 
-    @Inject(method = "sendSuccess", at = @At("HEAD"))
+    @Inject(method = "sendSuccess(Ljava/util/function/Supplier;Z)V", at = @At("HEAD"))
     private void worldbox$forwardSuccess(Supplier<Component> message, boolean allowLogging, CallbackInfo ci) {
         if (message != null) {
             worldbox$forward(message.get(), true);
         }
     }
 
-    @Inject(method = "sendFailure", at = @At("HEAD"))
+    @Inject(method = "sendFailure(Lnet/minecraft/network/chat/Component;)V", at = @At("HEAD"))
     private void worldbox$forwardFailure(Component message, CallbackInfo ci) {
         worldbox$forward(message, false);
     }
