@@ -49,7 +49,10 @@ class DiplomacyPageTest {
             assertTrue(html.contains("id=\"" + id + "\""), "diplomacy.html 缺元素 id=" + id);
         }
         // 固定行池：每边 8 行、联盟/停战各 8 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
-            for (String prefix : new String[] {"type-row-", "inbox-row-", "inbox-line-", "inbox-accept-",
+        for (int i = 0; i < 8; i++) {
+            for (String prefix : new String[] {"inbox-row-", "inbox-line-", "inbox-accept-",
+                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-",
+                    "type-row-"}) {
                 assertTrue(html.contains("id=\"" + prefix + i + "\""), "缺行池元素 id=" + prefix + i);
             }
         }

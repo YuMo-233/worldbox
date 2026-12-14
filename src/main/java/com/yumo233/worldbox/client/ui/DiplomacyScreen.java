@@ -338,7 +338,6 @@ public class DiplomacyScreen extends ApricityScreen {
                 return "type-row-" + i;
             }
         }
-        }
         if (target.closest("#ui-send") != null) {
             return "ui-send";
         }
@@ -374,6 +373,7 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         if (id.startsWith("inbox-counter-")) {
             // 反提 = 用「当前选的事项 + 当前写的附言」回一封信给对方（item 259：以前跟着收到的那封走）。
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_COUNTER,
                     selectedType(), noteText());
             return true;
         }

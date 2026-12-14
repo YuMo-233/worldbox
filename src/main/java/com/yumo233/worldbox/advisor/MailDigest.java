@@ -164,8 +164,8 @@ public final class MailDigest {
                 ? labels.phrase(KEY_DAYS_LEFT, Math.max(0, mail.daysLeft()))
                 : labels.status(mail.statusOrdinal());
         return labels.phrase(KEY_ROW_RECEIVED, mail.createdDay(), mail.fromName(),
-        return labels.phrase(KEY_ROW_RECEIVED, mail.createdDay(), mail.fromName(),
                 verb(mail.typeOrdinal(), labels), tail) + noteSuffix(mail.note(), labels);
+    }
 
     /**
      * 「寄出去的」那一侧的行：「第 3 天 · 你寄给「甲国（2 号）」 · 威胁 · 等对方答复」。
@@ -176,8 +176,8 @@ public final class MailDigest {
         boolean pending = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
         String tail = pending ? labels.phrase(KEY_AWAIT_REPLY) : labels.status(mail.statusOrdinal());
         return labels.phrase(KEY_ROW_SENT, mail.createdDay(), mail.toName(),
-        return labels.phrase(KEY_ROW_SENT, mail.createdDay(), mail.toName(),
                 labels.kind(mail.typeOrdinal()), tail) + noteSuffix(mail.note(), labels);
+    }
 
     /** 值得进简报的信：还没答复的，或者近 3 天新到的。 */
     public static boolean relevant(MailboxView.Mail mail, long day) {
