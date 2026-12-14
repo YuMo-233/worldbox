@@ -1,4 +1,3 @@
-# item 262 · 界面小毛病打包（50 条里的前 10 条）
 
 范围：HUD 状态条 / 选择面板 / 图层 HUD / 放置确认框 / 快捷键入口这几处的可读性与可点性。
 所有验证走云端（本机不起 JVM）：构建、GameTest、视觉场景三条。
@@ -73,11 +72,61 @@
 ```
 ./gradlew build --console=plain
 ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain
-gh workflow run visual.yml --ref YuMo-233/item262-ui-nits -f scene=worldbox/item262-ui -f gate_script=ci/visual/scenario/worldbox/item262-gate.sh -f prep_script=worldbox/prep-item262.sh -f scenario_args=zh_cn
+gh workflow run visual.yml --ref YuMo-233/item262-ui-nits -f scene=worldbox/item262-ui -f gate_script=ci/visual/scenario/worldbox/item262-gate.sh -f prep_script=ci/visual/scenario/worldbox/prep-item262-zh.sh -f lang=zh_cn
+gh workflow run visual.yml --ref YuMo-233/item262-ui-nits -f scene=worldbox/item262-ui -f gate_script=ci/visual/scenario/worldbox/item262-gate.sh -f prep_script=ci/visual/scenario/worldbox/prep-item262-en.sh -f lang=en_us
 ```
+
+`prep_script` 只接一个路径、不吃 `$1`，所以中英两套各写一份薄壳（`prep-item262-zh.sh` / `prep-item262-en.sh`），里面都链 `prep-yumoai.sh` 并把 `options.txt` 的 `lang:` 换成对应语言；语言用 `-f lang=zh_cn|en_us` 传。
 
 判据脚本 `ci/visual/scenario/worldbox/item262-gate.sh` 每次运行必打一行 `verdict=`；阈值常量写在该文件顶部（改判据只改那里）。
 
+
+本次两次云端运行：49341606842（zh_cn）、49341637747（en_us），工作流层都 `completed: success`，但判据都是红的（读数见下节）。判据脚本本身有确定的缺陷，见 §3 末尾的核对。
+
 ## 3. 读数
 
-见 PR 里贴的 CI 运行输出（`gh run view` 原文）。
+两次运行的判据输出逐字一致（只有时间戳不同），下面是 zh 那次的原文（run 49341606842，日志第 3478–3493 行）。
+
+```
+grep: Invalid range end
+ci/visual/scenario/worldbox/item262-gate.sh: line 41: printf: Broken pipe
+ci/visual/scenario/worldbox/item262-gate.sh: line 41: printf: write error: Broken pipe
+FAIL item1 没有 [map-layer] hud= 日志（场景没把图层 HUD 跑起来）
+FAIL item2 没有 [worldbox] 状态条 日志
+FAIL item3 没有 [worldbox] Tab 切城 日志（TAB 没送到客户端，或按键路径没生效）
+FAIL item4 没有 [worldbox] 倍速芯片点击 日志（点没命中）
+FAIL item5 ui hud off 之后没有提示日志
+FAIL item6 界面开着按 TAB 依然静默
+FAIL item7 RECT 里没有 #chip-speed
+FAIL item8 RECT 里没有 #place（场景没把放置框点出来）
+  File "<stdin>", line 5
+    m = re.search(r'(?m)^' + re.escape(sel) + r'[ ]*{
+                                               ^
+SyntaxError: unterminated string literal (detected at line 5)
+FAIL item9/CSS 静态检查没过（见上一行的 key/place/media/setup 布尔）
+
+PASS=0 FAIL=9 SKIP=0
+verdict=FAIL fail=9
+```
+
+en_us 那次（run 49341637747，日志第 3482–3497 行）逐字一致，只有时间戳不同。
+
+### 逐条读数（一共十条，一条不漏）
+
+| # | 判据原文 | 本次结果 | 人工核对 |
+|---|---|---|---|
+| item1 | 没有 `[map-layer] hud=` 日志 | FAIL | **判据脚本写错**：`grep -aq '[map-layer] hud='` 里 `[map-layer]` 被当成字符类，`grep` 报 `Invalid range end`。按字面 `grep -F` 在 client.log 里命中 2 行（zh/en 各 2），原文是 `[map-layer] hud=王国色（默认）`。产品输出正常，是判据的写法假红。 |
+| item2 | 没有 `[worldbox] 状态条` 日志 | FAIL | **判据脚本写错**：同样 `[worldbox]` 被当字符类，正则命中 0、字面命中 14（zh）。client.log 里 14 行 `[worldbox] 状态条 速度=… 倒计时=… 阶段=…` 真实存在，暂停样本 `速度=已暂停 倒计时=-- 阶段=等待`，非暂停样本 `倒计时=1 秒换天 / 倒计时=0 秒换天`，无小数。产品行为符合 item2 判据，是判据的写法假红。 |
+| item3 | 没有 `[worldbox] Tab 切城` 日志 | FAIL | **判据脚本写错**：正则命中 0、字面命中 2（zh/en 各 2）。原文 `[worldbox] Tab 切城 镜头跟到 #1(480,768) 玩家=(481,769)` 与 `#2(1000,24) 玩家=(1001,25)`，城与玩家坐标相等，item3 的镜头跟随实际生效。判据的写法假红。 |
+| item4 | 没有 `[worldbox] 倍速芯片点击` 日志 | FAIL | **场景脚本没点中**：场景里 `tap_rect '#chip-speed'`，但 `#chip-speed` 在 RECT 里叫 `el=wb-chip:chip-speed`，查不到 → 场景自己打了「【跳过】#chip-speed 没有 RECT 读数，点不了」。产品侧该日志键存在（`AuiHud.java:738`），只是这次没被点到，**非产品缺陷，待下一轮改场景的定位后重跑**。 |
+| item5 | ui hud off 之后没有提示日志 | FAIL | **判据脚本写错**：`grep -aq '[worldbox] HUD 关掉'` 的 `[worldbox]` 被当字符类，正则命中 0、字面命中 1。client.log 原文 `[worldbox] HUD 关掉 → 已提示怎么开回来` + 聊天框 `HUD 已隐藏：输入 /worldbox ui hud on 可以开回来`。产品行为符合，判据的写法假红。 |
+| item6 | 界面开着按 TAB 依然静默 | FAIL | **场景脚本没送键**：场景用 `vb_post /api/input/key '{"key":"TAB"}'`，但云端接口不吃这个，client.log 里 `[worldbox] 界面开着 键=` 正则/字面都 0 命中，连 `界面开着` 都是 0。产品侧日志键存在（`SandboxInputHandler.java:511`），只是这次键没送进客户端，**待下一轮改场景的送键方式后重跑**。 |
+| item7 | RECT 里没有 `#chip-speed` | FAIL | **判据脚本写错**：`grep -aF 'el=#chip-speed '` 查的是裸 id，实际 RECT 行是 `el=wb-chip:chip-speed x=373.0 y=2.1 w=48.4 h=19.9`（带 `wb-chip:` 限定前缀，8 行）。48.4×19.9 已过下限 40×16，item7 实际达标，判据的 id 写法假红。 |
+| item8 | RECT 里没有 `#place` | FAIL | **场景脚本命令超时**：`worldbox view place aui on/click/info/cancel` 四条全部 `command timed out after 10s`，放置框没打开，RECT 里没有 `place.html`。产品侧 `worldbox view place` 是否可用待下一轮查，**本轮不碰产品代码，仅记录现象**。 |
+| item9 | CSS 静态检查没过 | FAIL | **判据脚本写坏**：内嵌 Python 的 heredoc 里，`r'(?m)^'` 的换行与 `\s` 转义被写坏，直接 `SyntaxError: unterminated string literal`，CSS 检查根本没跑。本轮不改判据，待下一轮重写该块后重跑。 |
+| item10 | 不许默默跳过 | **无判据行** | 判据脚本只输出 item1–item9 九条，**没有 item10 这一行**。item10 是「不许默默跳过」的执行要求，不是云端判据；本轮不编造读数，如实标注它没有判据行，九条读数已逐条列出，item10 的落地状态以代码改动与本表为准。 |
+
+### 结论
+
+两次云端运行的 `verdict=FAIL fail=9` 里，**8 条是判据脚本与场景脚本的缺陷导致的假红**（item1/2/3/5/7 的 grep 字符类写法、item4 的场景定位、item6 的送键方式、item9 的内嵌 Python 转义），**1 条（item8）是场景命令超时、产品行为待查**，**item10 没有判据行**。本轮按约定不碰产品代码，只记录读数与已确认的脚本缺陷，下一轮先修判据脚本与场景脚本再重跑。
+
