@@ -260,14 +260,32 @@ log_text | grep -aF "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | t
 
 echo "== item 259 G283：播种收件箱，验证威胁信不给接受 / 拒绝 =="
 # 判据要同时看到「威胁信」和「收件箱里本来能答复的信」（阳性对照）。
-# 只用现成指令：玩家用自己的国给某个 AI 王国寄一封，再由 op 用 respond 的可选政体参数
-# 替那个王国反提 —— 反提会新造一封方向相反、待答复的信，正好落进玩家收件箱。不给产品加东西。
-newest_mail() { grep -oE "#[0-9]+" | tr -d "#" | sort -n | tail -1; }
+# mc.runCommand 只回 {"ok":true,"count":N}，不含命令正文，所以收件箱列表里抠不出 #编号；
+# 编号改从产品自己吐的面板探针读：玩家发出去的信落在发件箱，探针行带 编号=。
+# 面板每帧按快照重画，读不到就点一个事项格硬催一次重画（不用 key B，已证实会回 client tick did not run）。
+outbox_latest_id() {
+  log_text | grep -aF "[diplo-outbox]" | sed "s/^.*\[diplo-outbox\]/[diplo-outbox]/" \
+    | grep -oE "编号=[0-9]+" | tail -1 | cut -d= -f2
+}
+
+pick_outbox_id() { # <说明> → 打印编号；读不到先催一次重画再读，仍读不到返回空
+  local id
+  id=$(outbox_latest_id)
+  if [ -z "$id" ]; then
+    tap_diplo type-row-0 "催重画（$1）" >/dev/null 2>&1 || true
+    sleep 2
+    id=$(outbox_latest_id)
+  fi
+  printf "%s" "$id"
+}
+
 AI_POLITY=$(log_text | grep -aF "[diplo-pick]" | tail -1 | grep -oE "编号=[0-9]+" | head -1 | cut -d= -f2)
 if [ -z "$AI_POLITY" ]; then
   note "  【红】日志里读不到任何目标王国编号，收件箱样本种不出来"
 else
   note "  G283 用 AI 王国 #$AI_POLITY 播种"
+  G283_SEED=1
+
   # 先挑最容易发出去的一种打头（同国不能互发、交战中不能再求和，所以挨个试到成功为止）。
   SENT_TYPE=""
   for kind in THREAT ALLIANCE PEACE VASSAL; do
@@ -276,16 +294,16 @@ else
     case "$rep" in *失败*|*\"ok\":false*) continue ;; *) SENT_TYPE="$kind"; break ;; esac
   done
   note "  G283 首封发出去的类型=$SENT_TYPE（反提它做成威胁信）"
-  listing=$(vb_server_cmd "/worldbox diplo inbox $AI_POLITY")
-  note "  AI 侧收件箱 → $listing"
-  m=$(printf "%s" "$listing" | newest_mail)
-  note "  玩家 → #$AI_POLITY 最新一封信 id=$m"
+  m=$(pick_outbox_id "首封")
+  note "  玩家 → 发件箱读到首封 id=$m（类型=$SENT_TYPE）"
   if [ -n "$m" ]; then
     rep=$(vb_server_cmd "/worldbox diplo respond $m counter THREAT $AI_POLITY")
     note "  反提 #$m → THREAT（阴性样本）→ $rep"
   else
-    note "  【红】AI 侧收件箱里读不到刚发的那封信，反提做不了"
+    note "  【红】面板读不到玩家刚发那封的编号，反提做不了"
+    G283_SEED=0
   fi
+
   # 第二封：拿来做阳性对照（这封反提成一封「本来能答复」的普通信）。
   SECOND_TYPE=""
   for kind in ALLIANCE PEACE VASSAL; do
@@ -293,23 +311,26 @@ else
     note "  玩家发 $kind（阳性对照用）→ $rep"
     case "$rep" in *失败*|*\"ok\":false*) continue ;; *) SECOND_TYPE="$kind"; break ;; esac
   done
-  listing2=$(vb_server_cmd "/worldbox diplo inbox $AI_POLITY")
-  m2=$(printf "%s" "$listing2" | newest_mail)
-  note "  第二封 id=$m2（类型=$SECOND_TYPE，阳性对照用）"
-  if [ -n "$m2" ] && [ "$m2" != "$m" ]; then
+  note "  G283 第二封发出去的类型=$SECOND_TYPE（阳性对照）"
+  m2=$(pick_outbox_id "第二封")
+  note "  玩家 → 发件箱读到第二封 id=$m2（类型=$SECOND_TYPE）"
+  if [ -n "$m2" ] && [ "$m2" != "$m" ] && [ "$G283_SEED" = 1 ]; then
     rep=$(vb_server_cmd "/worldbox diplo respond $m2 counter PEACE $AI_POLITY")
     note "  反提 #$m2 → PEACE（阳性对照）→ $rep"
   else
-    note "  【红】第二封没种出来（id=$m2），阳性对照缺失"
+    note "  【红】第二封没种出来或编号与首封相同（id=$m2，首封 id=$m），阳性对照缺失"
+    G283_SEED=0
   fi
+
   # 面板每帧按快照重画：等一会儿，再点一下事项格硬催一次重画，保证读到刚到的信。
   sleep 2
   tap_diplo type-row-0 "事项格第一格（催一次重画）" || note "  【警告】催重画的点击没打上"
   sleep 2
   note "  G283 收件箱按键读数："
   log_text | grep -aF "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -20 | tee -a "$RESULT"
+  note "  G283 发件箱读数："
+  log_text | grep -aF "[diplo-outbox]" | sed "s/^.*\[diplo-outbox\]/[diplo-outbox]/" | tail -20 | tee -a "$RESULT"
 fi
-
 crop_vassals || true
 
 echo "== 场景结束，产物 =="

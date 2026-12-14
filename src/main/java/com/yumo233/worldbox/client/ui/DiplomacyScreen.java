@@ -157,6 +157,7 @@ public class DiplomacyScreen extends ApricityScreen {
     private String kindDump = "";
 
     private String inboxKeyDump = "";
+    private String outboxKeyDump = "";
 
     /**
      * 「联盟栏够得着」自测的阶段：0 = 还没开始，1 = 已下发滚动、等缓动走，2 = 测完不再跑。
@@ -235,6 +236,7 @@ public class DiplomacyScreen extends ApricityScreen {
         logTargetRows();
         logKindPick();
         logInboxKeys();
+        logOutboxKeys();
         probeAllianceScroll();
         dumpHitBoxes();
     }
@@ -1619,6 +1621,7 @@ public class DiplomacyScreen extends ApricityScreen {
                     .append(" 接受键=").append(isClickable("inbox-accept-" + i))
                     .append(" 拒绝键=").append(isClickable("inbox-reject-" + i))
                     .append(" 反提键=").append(isClickable("inbox-counter-" + i))
+                    .append(" 编号=").append(inboxIds[i])
                     .append('\n');
         }
         String text = out.toString().stripTrailing();
@@ -1626,6 +1629,29 @@ public class DiplomacyScreen extends ApricityScreen {
             return;
         }
         inboxKeyDump = text;
+        for (String line : text.split("\n")) {
+            probeLog(line);
+        }
+    }
+    /** 发件箱每行的读数：场景靠它拿到玩家刚发出去那封信的编号。 */
+    private void logOutboxKeys() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < ROWS; i++) {
+            if (outboxIds[i] <= 0) {
+                continue;
+            }
+            out.append("[diplo-outbox] 行=").append(i + 1)
+                    .append(" 编号=").append(outboxIds[i])
+                    .append('\n');
+        }
+        String text = out.toString().stripTrailing();
+        if (text.isEmpty() || text.equals(outboxKeyDump)) {
+            return;
+        }
+        outboxKeyDump = text;
         for (String line : text.split("\n")) {
             probeLog(line);
         }
