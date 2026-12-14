@@ -27,13 +27,13 @@ package com.yumo233.worldbox.sim;
  */
 public final class PolityPalette {
 
-    /** 16 色：橙红 / 青绿 / 紫 / 黄 / 青 / 玫红 / 灰 + 亮绿 / 薄荷 / 深绿 / 米白 / 橄榄 / 靛蓝 / 荧光绿 / 洋红 / 深品红。 */
+    /** 16 色：橙红 / 青绿 / 紫 / 黄 / 青 / 玫红 / 灰 + 亮绿 / 薄荷 / 深绿 / 米白 / 柠黄 / 靛蓝 / 天蓝 / 洋红 / 淡柠。 */
     public static final int[] COLORS = {
             0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF, 0xFFFFC94A,
             0xFF4AD9E0, 0xFFE04A8F, 0xFFB0B0B0,
             0xFF33FF00, 0xFF7DF368, 0xFF006600, 0xFFE3F2EA,
-            0xFF788820, 0xFF0D47A1, 0xFF00F858, 0xFFF906E0,
-            0xFF700070
+            0xFFC8FF41, 0xFF0D47A1, 0xFFA0BEFF, 0xFFF906E0,
+            0xFFCDFF91
     };
 
     private PolityPalette() {
