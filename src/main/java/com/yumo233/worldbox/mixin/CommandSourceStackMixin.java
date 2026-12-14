@@ -15,6 +15,7 @@ import com.yumo233.worldbox.net.CommandReceiptPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /**
  * 把命令的成功 / 失败回话转成 HUD 回执（Item 255）。
@@ -28,6 +29,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *
  * <p><b>多行拆条</b>：进沙盘那条是「标题\n操作提示」，这里按 {@code \n} 拆开发，
  * HUD 上标题和提示各占一行，提示那行还能单独淡出。</p>
+ *
+ * <p><b>为什么要先问通道</b>：{@code PacketDistributor.sendToPlayer} 发包前会走
+ * {@code NetworkRegistry.checkPacket}，它只认<b>连接上协商过</b>的通道；没协商过就直接抛
+ * {@code UnsupportedOperationException}，把整条命令打断。真客户端一定协商过（本 payload 不是 optional），
+ * 线上照发；GameTest 里的假玩家是裸 {@code Connection} 套 {@code EmbeddedChannel}，从没协商过通道，必须跳过。</p>
  */
 @Mixin(CommandSourceStack.class)
 public abstract class CommandSourceStackMixin {
@@ -50,6 +56,9 @@ public abstract class CommandSourceStackMixin {
         }
         ServerPlayer player = ((CommandSourceStack) (Object) this).getPlayer();
         if (player == null || !SandboxDimension.isSandbox(player.level())) {
+            return;
+        }
+        if (!NetworkRegistry.hasChannel(player.connection, CommandReceiptPayload.TYPE.id())) {
             return;
         }
         String text = message.getString();
