@@ -570,7 +570,7 @@ body.wb-body {
 
 /* 窄逻辑宽保护：面板按一半宽度居中，宽度档装不下就退到更窄的档，
    否则左右会探出逻辑视口。 */
-@media (min-height: 300px) and (max-width: 635px) {
+@media (min-height: 300px) and (max-width: 655px) {
     .wb-setup {
         width: 460px;
         margin-left: -230px;

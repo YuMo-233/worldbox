@@ -155,7 +155,7 @@ change_cards() { # <视图号前缀>
   sleep 2
   dom_click "$tag 野外部落=6" '#preset-wildAiPolities-6' || note "  【警告】点不动 wildAiPolities=6"
   sleep 2
-  dom_click "$tag 上帝工具=开" '#preset-godToolsEnabled-true' || note "  【警告】点不动 godToolsEnabled=true"
+  dom_click "$tag 上帝工具=关" '#preset-godToolsEnabled-false' || note "  【警告】点不动 godToolsEnabled=false"
 }
 open_setup() { # <说明>
   key J

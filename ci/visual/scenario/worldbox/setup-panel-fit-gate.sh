@@ -116,6 +116,19 @@ for CASE in "${CASES[@]}"; do
     bad "$VIEW 面板没居中" "实得左边界 $gotpx 期望 $wanpx"
   fi
   assert_eq "$VIEW 面板宽度命中档位" "$pw" "$WANTW"
+  # 面板 max-height 裁内容时这里会露出来：默认收起的高级档按钮必须是面板里最后一个可见元素
+  adv=$(box_line "$VIEW" '#ui-advanced-toggle')
+  if [ -z "$adv" ]; then
+    bad "$VIEW 高级档按钮" "读数里没有 #ui-advanced-toggle 的框（设置页没画全）"
+  else
+    ok "$VIEW 高级档按钮读数" "$adv"
+    abh=$(echo "$adv" | cut -d' ' -f4)
+    if awk -v y="$py" -v h="$abh" -v ph="$ph" -v vh="$VH" 'BEGIN { exit !(y + h <= ph + 0.5 && y + h <= vh + 0.5) }'; then
+      ok "$VIEW 面板没裁掉内容" "按钮底 $(awk -v a="$py" -v b="$abh" 'BEGIN { printf "%.1f", a + b }') 面板高 $ph 视口高 $VH"
+    else
+      bad "$VIEW 面板/视口裁掉内容" "按钮底 $(awk -v a="$py" -v b="$abh" 'BEGIN { printf "%.1f", a + b }') 超过面板底 $(awk -v a="$py" -v b="$ph" 'BEGIN { printf "%.1f", a + b }') 或视口高 $VH"
+    fi
+  fi
   echo "  $VIEW 面板 $px $py $pw $ph（视口 ${VW}×${VH}，命中档宽 $WANTW）" | tee -a "$GATE_RESULT"
 done
 

@@ -186,10 +186,14 @@ run_segment() { # <tag> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H> <
   restart_for_window "$tag" "$opts" "$phw" "$phh" "$gw" "$gh"
   enter_sandbox "$world"
   if open_setup "$tag"; then
+    vb_cmd '/worldbox ui rects' >/dev/null 2>&1 || true
+    vb_cmd '/worldbox ui rects' >/dev/null 2>&1 || true
+    lang_line "$tag"
     setup_viewport "$tag"
     window_line "$tag"
     dom_box "$tag" '#setup'
-    dom_box "$tag"c '#ui-cards'
+    dom_box "$tag" '#ui-cards'
+    dom_box "$tag" '#ui-advanced-toggle'
     shot "$OUT/$png"
   else
     note "  【失败】$tag 设置页没打开，$png 没拍"
