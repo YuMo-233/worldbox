@@ -1014,6 +1014,8 @@ public final class NameplateRenderer {
                 // 文字与纹章图案交给 GUI 层按整数设备像素画（G240）：这里只把这一帧的屏幕矩形搬过去。
                 // 文字颜色跟着当前图层走（Item 256）：唯一出口 MapLayerColors.nameplateColor，
                 // 与底板 / 顶栏 / 圆盘同一个出口，名牌文字和名牌底色不再各说各话。
+                // 这块牌在屏幕上的竖向错位（设备像素，避让重叠用）：master 同一份口径，别按牌面像素算。
+                double screenOffsetY = offsetByKey.getOrDefault(plateKey, 0.0);
                 overlay.add(new NameplateTextLayout.Entry(plate.kind(), plate.name(), plate.population(),
                         plate.troops(), hasTarget(plate) ? plate.targetName() : "", plate.capital(),
                         MapLayerColors.nameplateColor(snapshot, plate.polityId()), plate.plateWidth(),
