@@ -41,7 +41,7 @@ viewport_line() { # <view>：`  01 设置页视口 vw=854 vh=480`
 lang_of() { # <view>：`  01 语言 lang:zh_cn`
   grep -aE "^[[:space:]]*$1 语言 " "$RESULT" 2>/dev/null | tail -1 | sed -E 's/.*语言 //' | tr -d '\r'
 }
-window_line_of() { # <view>：`  01 窗口 window=854x480 gui=854x480 lang=zh_cn`
+window_line_of() { # <view>：`  01 窗口 window=854x480 gui=854x480`（场景侧已剥掉 guiScale= 前缀与 lang= 后缀）
   grep -aE "^[[:space:]]*$1 窗口 " "$RESULT" 2>/dev/null | tail -1 | sed -E 's/.*窗口 //' | tr -d '\r'
 }
 
@@ -129,7 +129,6 @@ for CASE in "${CASES[@]}"; do
       ok "$VIEW 面板没裁掉内容" "按钮底 $abot 面板底 $pbot 视口高 $VH"
     else
       bad "$VIEW 面板/视口裁掉内容" "按钮底 $abot 超过面板底 $pbot 或视口高 $VH"
-    fi
     fi
   fi
   echo "  $VIEW 面板 $px $py $pw $ph（视口 ${VW}×${VH}，命中档宽 $WANTW）" | tee -a "$GATE_RESULT"

@@ -84,7 +84,6 @@ setup_viewport() { # <tag>
 }
 # 物理窗口尺寸 + 缩放档：只认产品自己打的 RECT-BEGIN 行
 window_line() { # <tag>
-window_line() { # <tag>
   local line
   line=$(log_text | grep -a 'RECT-BEGIN' | tail -1 | sed 's/.*RECT-BEGIN //')
   if [ -z "$line" ]; then

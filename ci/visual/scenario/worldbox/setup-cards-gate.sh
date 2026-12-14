@@ -237,8 +237,8 @@ for VIEW in 01 02 03 04; do
   done
 done
 echo "== ③ 改动档点的是哪一档，明细就变成哪一档（跟值实时变） ==" | tee -a "$GATE_RESULT"
-# 场景点的是四张非地图锁卡：开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 开。
 # 场景点的是四张非地图锁卡：开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 关（默认档本来是开）。
+# worldSize / worldSeed 是地图锁字段（开局后服务端拒改），场景不点、这里也不断言。
 for VIEW in 02 04; do
   case "$VIEW" in 02) SUFFIX=427x240 ;; *) SUFFIX=1536x864 ;; esac
   assert_oneof "$VIEW $SUFFIX startPopulation=10 明细" "$(text_line "${VIEW}d" '#detail-startPopulation')" "$(expect_detail startPopulation 10)"
@@ -468,6 +468,7 @@ for VIEW in 02 04; do
   msg=$(text_line "${VIEW}m" '#ui-msg')
   assert_nonempty "$VIEW 状态行文本" "$msg"
   assert_re "$VIEW 状态行写的是上帝工具" "$msg" '已改：上帝工具 = 关'
+  if printf '%s' "$msg" | grep -qE '[a-z][A-Z]'; then
     bad "$VIEW 状态行漏了驼峰字段名" "$msg（匹配 [a-z][A-Z]）"
   else
     ok "$VIEW 状态行没有驼峰字段名" "$msg"
@@ -477,8 +478,9 @@ for VIEW in 02 04; do
   else
     ok "$VIEW 状态行没有 true/false" "$msg"
   fi
+  done
 done
-
+echo "== 汇总 ==" | tee -a "$GATE_RESULT"
 {
   echo '```'
   cat "$GATE_RESULT"
