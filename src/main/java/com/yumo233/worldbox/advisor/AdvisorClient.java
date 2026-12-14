@@ -33,7 +33,7 @@ import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.yumoai.ChatTurn;
 import com.yumo233.yumoai.ContextSource;
 import com.yumo233.yumoai.YumoAi;
-import com.yumo233.yumoai.tool.ToolObserver;
+import com.yumo233.yumoai.api.ApiToolObserver;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
@@ -58,7 +58,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *       带着确认额度重走一遍工具；参谋正忙就明说「这次什么都没执行」，不许假装已经生效。</li>
  * </ol>
  *
- * <p>为什么不在确认回调里解析计划文本：{@code AiPlan} 只有 summary / steps / risk 三个自由文本字段，
+ * <p>为什么不在确认回调里解析计划文本：{@code ApiPlan} 只有 summary / steps / risk 三个自由文本字段，
  * 解析中文步骤等于猜。改成「工具先记住要干什么，确认后原样执行」—— 简单、确定，
  * 代价是一次对话只能挂一个待确认动作（同时宣战两国得分两次问）。</p>
  */
@@ -131,7 +131,7 @@ public final class AdvisorClient {
         // submit_plan 只有在 planListener 非空时才进模型工具表；卡片 UI 由 yumoai 自己弹
         YumoAi.setPlanListener(plan -> LOGGER.info("[worldbox] 参谋交了一份计划：{}", plan.summary));
         YumoAi.setPlanConfirmHandler(AdvisorClient::onPlanConfirmed);
-        YumoAi.setToolObserver(new ToolObserver() {
+        YumoAi.setToolObserver(new ApiToolObserver() {
             @Override
             public void onToolStart(String name, String label) {
                 LOGGER.info("[worldbox] 参谋调用工具 {}（{}）", name, label);
@@ -264,7 +264,7 @@ public final class AdvisorClient {
      * 有暂存的动作 → 原样发出去（带 confirmed）；没有 → 让参谋带着确认额度重走一遍工具；
      * 参谋正忙 → 什么都不做，并且明说这次没执行。
      */
-    static void onPlanConfirmed(com.yumo233.yumoai.plan.AiPlan plan) {
+    static void onPlanConfirmed(com.yumo233.yumoai.api.ApiPlan plan) {
         PlanConfirm.Stashed stashed = PENDING_PLAN.getAndSet(null);
         PlanConfirm.Outcome outcome = PlanConfirm.decide(stashed, plan, YumoAi.isBusy());
         switch (outcome.step()) {

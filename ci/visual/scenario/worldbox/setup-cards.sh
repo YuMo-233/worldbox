@@ -3,7 +3,7 @@
 #
 #   第一段 854×480（guiScale 自动 → 逻辑 427×240，9px 小档）
 #       01 setup-cards-427x240-default.png   六卡默认值
-#       02 setup-cards-427x240-changed.png   点掉 开局人口=10 / 这局打多久=0 / 野外部落=6 / 上帝工具=开
+#       02 setup-cards-427x240-changed.png   点掉 开局人口=10 / 这局打多久=0 / 野外部落=6 / 上帝工具=关
 #   第二段 1536×864 + guiScale 2（逻辑 768×432，13px 大档；重启客户端）
 #       03 setup-cards-1536x864-default.png
 #       04 setup-cards-1536x864-changed.png
@@ -155,7 +155,7 @@ change_cards() { # <视图号前缀>
   sleep 2
   dom_click "$tag 野外部落=6" '#preset-wildAiPolities-6' || note "  【警告】点不动 wildAiPolities=6"
   sleep 2
-  dom_click "$tag 上帝工具=开" '#preset-godToolsEnabled-true' || note "  【警告】点不动 godToolsEnabled=true"
+  dom_click "$tag 上帝工具=关" '#preset-godToolsEnabled-false' || note "  【警告】点不动 godToolsEnabled=false"
 }
 open_setup() { # <说明>
   key J
@@ -254,7 +254,7 @@ if open_setup 01; then
   dump_cards 01
   shot "$OUT/01-setup-cards-427x240-default.png"
   # 改动档：点四张**非地图锁**卡（地图两项 worldSize/worldSeed 开局后由服务端拒改，
-  # 点了也不会变，只会把判据弄假）→ 开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 开。
+  # 点了也不会变，只会把判据弄假）→ 开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 关（默认本来就是开）。
   # 点完立刻重读，证明明细跟值走。
   change_cards 01
   sleep 3
@@ -264,8 +264,8 @@ if open_setup 01; then
   dom_box 02 '#setup'
   dom_box 02c '#ui-cards'
   dump_cards 02
-  # 状态行：最后一次点的是「上帝工具=开」，消息要写成人话（`已改：上帝工具 = 开`），
-  # 不许把 godToolsEnabled / true 这种机器写法糊给玩家看。
+  # 状态行：最后一次点的是「上帝工具=关」，消息要写成人话（`已改：上帝工具 = 关`），
+  # 不许把 godToolsEnabled / false 这种机器写法糊给玩家看。
   dom_text 02m '#ui-msg'
   shot "$OUT/02-setup-cards-427x240-changed.png"
   key ESC

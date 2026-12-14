@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # worldbox 专属判据入口：G211-7/8/9 居民实体层（皮肤 / 盔甲槽 / 上限与回收）。
-# 由 .github/workflows/visual.yml 的薄壳经 mc-ai-scaffold reusable workflow 的
+# 由 .github/workflows/visual.yml 的薄壳经 mc-adb reusable workflow 的
 # gate_script 输入调用。环境：VB_SHOT_DIR / VB_OUT_DIR / VB_LIB_DIR 由通用层备好。
 #
 # 与 g167-gate.sh 不同：本门禁**要判红绿**——结构断言或外观断言任一不成立就 exit 1

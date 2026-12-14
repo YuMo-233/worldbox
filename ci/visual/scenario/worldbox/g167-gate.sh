@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # worldbox 专属：G167 像素门禁 + 画面稳定性 + 牌面像素统计。
-# 被 .github/workflows/visual.yml 的薄壳通过 mc-ai-scaffold 的 reusable workflow
+# 被 .github/workflows/visual.yml 的薄壳通过 mc-adb 的 reusable workflow
 # （gate_script 输入）调用；环境由通用层备好：VB_SHOT_DIR / VB_OUT_DIR / VB_LIB_DIR。
 # 只出数字、不判红绿（spike 期就是靠 exit 0 避免门禁码打断整步）。
 # 云端判据口径见 GATES.md G258 与 docs/reports/visual-spike-cloud-runner.md。

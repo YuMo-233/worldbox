@@ -150,6 +150,16 @@ body.wb-body {
     flex: 0 0 auto;
 }
 
+
+/* 选中信息面板（.wb-sel，右）里那行新手引导要折行：框只有 176px，
+   基类的 nowrap + ellipsis 会把「左键点城/军队，Tab 切城」后半截吃掉。 */
+.wb-sel .wb-hint {
+    white-space: normal;
+    line-height: 12px;
+    overflow: hidden;
+    text-overflow: clip;
+}
+
 /* 外交面板里的提示/联盟行必须在框内折行，不能靠省略号把字吃掉。
    基类 .wb-hint 是 nowrap + ellipsis（hud.css:144），一行装不下就截断 —— 联盟行成员一多
    就变成「名称 Lv3 成员…」，提示语也会顶出面板右缘。
@@ -207,8 +217,9 @@ body.wb-body {
 /* 位置：左上城市信息 #panel 的**下面** —— left:6 / top:calc(30px + --wb-ov-h)，
    即「面板顶 26 + 档位高 + 4」：主档 136 / 紧凑 103 / 窄档 74（三档同一算法）。
    宽高吃覆盖层预算（--wb-ov-w / --wb-ov-h，由 AuiHud.applyOverlayBudget 每 tick 按
-   RAIL 形态写进本文档根元素：176×106 / 176×73 / 140×44），高度不随内容变，底部才不会飘。
-   行高不写死，长句整条换行；装不下的旧事件由 Java 按剩余空间隐藏，不加省略号。 */
+   RAIL 形态写进本文档根元素：176×106 / 176×73 / 152×63 / 140×44），高度不随内容变，底部才不会飘。
+   行高不写死，长句整条换行；装不下的旧事件由 Java 按剩余空间整行隐藏，不加省略号，
+   藏起来的条数由标题行右边的 "+N" 角标报出来（EventLogRows 算，Java 每 tick 写）。 */
 
 .wb-log {
     position: fixed;
@@ -230,6 +241,8 @@ body.wb-body {
 }
 
 .wb-log-title {
+    display: flex;
+    flex-direction: row;
     font-size: 9px;
     line-height: 1.22;
     font-weight: bold;
@@ -238,8 +251,30 @@ body.wb-body {
     flex: 0 0 auto;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
 }
+
+/* 标题正文单独一个 span：超长时只截它自己（ellipsis），把右边的 "+N" 角标顶出框外。
+   min-width:0 是 flex 子项能收缩到比内容更窄的开关，不设就按内容宽顶住、角标被挤出视野。 */
+.wb-log-title-text {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* "+N" 角标：日志框装不下的旧事件条数（EventLogRows 算、EventLogPanel 每 tick 写文本）。
+   flex-shrink:0 保证标题被截它自己也整块显示；没有藏起来的事件时 Java 会摘掉这个类。 */
+.wb-log-more {
+    flex: 0 0 auto;
+    flex-shrink: 0;
+    margin-left: 4px;
+    padding: 0 3px;
+    background: rgba(255, 210, 74, 0.18);
+    color: #ffd24a;
+    white-space: nowrap;
+}
+
 
 /* 一行 = 一段普通块级流：[第 N 天] 与正文都是行内元素，整行按 160px 宽自然折行。
    不用 flex：AUI 1.3.2 里行内元素按父块的行宽折行（NormalFlow.layoutTextRun），
@@ -544,6 +579,53 @@ body.wb-body {
     }
 }
 
+/* ---------- 档内细分：面板必须装进**逻辑视口**，高宽都要留得下 ----------
+   面板用 left:50% + 负 margin 居中，所以每一档的宽高都得对齐「逻辑视口」的尺寸：
+   逻辑高 = 窗口高 / GUI 缩放，缩放 1 的 854×480 就是 854×480，缩放 2 的 1536×864 是 768×432。
+   上面那一档写的是高 ≥ 460（缩放 1 的 854×480、1536×864 满屏），下面按逻辑高再切三档，
+   每档的 max-height 都算上 top 4px，保证「顶边 + 高」不越过逻辑高。
+   坑：max-height / max-width 只认裸长度，这里全部写裸 px。 */
+@media (min-height: 300px) and (max-height: 411px) {
+    /* 逻辑高 300~411：1280×720@2 → 640×360、1024×768@2 → 512×384、800×600@2 → 400×300 */
+    .wb-setup {
+        width: 460px;
+        margin-left: -230px;
+        max-height: 320px;
+    }
+}
+
+@media (min-height: 300px) and (max-height: 459px) {
+    /* 逻辑高 412~459：1536×864@2 → 768×432 */
+    .wb-setup {
+        width: 620px;
+        margin-left: -310px;
+        max-height: 404px;
+    }
+}
+
+/* 窄逻辑宽保护：面板按一半宽度居中，宽度档装不下就退到更窄的档，
+   否则左右会探出逻辑视口。 */
+@media (min-height: 300px) and (max-width: 655px) {
+    .wb-setup {
+        width: 460px;
+        margin-left: -230px;
+    }
+}
+
+@media (min-height: 300px) and (max-width: 475px) {
+    .wb-setup {
+        width: 400px;
+        margin-left: -200px;
+    }
+}
+
+@media (min-height: 460px) and (max-width: 735px) {
+    .wb-setup {
+        width: 620px;
+        margin-left: -310px;
+    }
+}
+
 /* ---------- 简单档：六张预设卡 + 高级设置折叠 ---------- */
 .wb-setup-head {
     display: flex;
@@ -774,14 +856,15 @@ body.form-hidden #selpanel {
 }
 
 /* 日志行数不在这里用 nth-child 卡死：行高随换行变化，能装几行要按实际高度算，
-   由 EventLogPanel 每帧按信息面板下方剩余空间隐藏旧行（最少 3 行，见 hud.css 文件头）。
-   矮屏也只有这一套锚点（top 仍 = 26 + 档位高 + 4，只是 fallback 换成紧凑档的 73），
+   由 EventLogPanel 每帧按信息面板下方剩余空间收行，行数只认 EventLogRows 一个真源
+   （不再有「最少 N 行」的绕过；窄档 44px 装不下 3 行就只画 2 行，藏掉的条数写进标题行右边的 "+N" 角标）。
+   矮屏也只有这一套锚点（top 仍 = 26 + 档位高 + 4，只是 fallback 换成窄档的 63），
    不再切第二套布局。 */
 /* 矮档（视口高 ≤ 400）的日志首帧兜底：面板不在场时顶边按紧凑档 73 算 → 103。
    只兜第一帧：预算 tick 一到，top 就改吃同一份 --wb-ov-h（紧凑 73 / 窄档 44 → 103 / 74）。 */
 @media (max-height: 400px) {
     .wb-log {
-        top: calc(30px + var(--wb-ov-h, 73px));
+        top: calc(30px + var(--wb-ov-h, 63px));
     }
 }
 
@@ -1223,3 +1306,44 @@ body.form-hidden #selpanel {
     flex-wrap: wrap;
     max-width: 172px;
 }
+/* ==================== #selpanel 装不下的行折成「+N」（小视口档） ==================== */
+/* 预算把小视口档的 #selpanel 压到 63 高（标题 19 + 4×11，见 OverlayBudget 的行推导），
+   7 条城行画不下 —— 多出来的会顶到框外并压住别的浮层。这里只留前 4 行，其余折成标题行
+   右端的一个「+N」角标：63 高里一行余量都没有，所以角标绝对定位（.wb-sel 是 fixed，
+   就是它的包含块），不占行。阈值跟下面「紧凑档」同一个 400px：GUI 视口 ≤400px 高时
+   预算只会给 rail-compact(73) / rail-small(63) 两档，都只装得下 4 行。
+   N 是这一档被折掉的行数：城行 3（城墙 / 粮食 / 联盟）、军行 1（行军速度）；
+   城 / 军哪一组在显示由 SelectionPanel 挂的 wb-hidden 决定（角标带同一组类名）。 */
+.wb-sel-more {
+    display: none;
+    position: absolute;
+    right: 5px;
+    top: 3px;
+    padding: 0 3px;
+    font-size: 9px;
+    line-height: 1.22;
+    background: rgba(255, 210, 74, 0.18);
+    color: #ffd24a;
+    white-space: nowrap;
+}
+
+@media (max-height: 400px) {
+    .wb-sel-more {
+        display: block;
+    }
+
+    #sel-row-walls,
+    #sel-row-food,
+    #sel-row-alliance,
+    #sel-row-march {
+        display: none;
+    }
+}
+
+/* 角标自己带 wb-selcity / wb-selarmy，SelectionPanel 按选中类型挂 wb-hidden；
+   .wb-hidden（0,1,0）挡不住上面同特指度的 display，这里补一条更高的。 */
+.wb-sel-more.wb-hidden {
+    display: none;
+}
+
+

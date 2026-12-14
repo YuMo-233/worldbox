@@ -68,7 +68,7 @@ public final class MapLayerHud {
             writtenKey = "";
         }
         MapLayerMode mode = MapLayerMode.current();
-        MapLayerColors colors = MapLayerColors.of(snapshot, mode);
+        MapLayerColors colors = MapLayerColors.current(snapshot);
         List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
         String label = mode.label();
         String wanted = generation + "|" + label + "|" + rows;
@@ -153,6 +153,13 @@ public final class MapLayerHud {
             swatch = item.appendChild(swatch);
             swatch.getClassList().add(SWATCH_CLASS);
             swatch.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgb()) + ";");
+            if (row.colorArgbB() != 0) {
+                // 战争行：第二个色块是交战另一方，DOM 上紧挨着主色块，所以图例上「一对色块」照抄即可。
+                Element second = doc.createElement("span");
+                second = item.appendChild(second);
+                second.getClassList().add(SWATCH_CLASS);
+                second.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgbB()) + ";");
+            }
             Element name = doc.createElement("span");
             name = item.appendChild(name);
             name.getClassList().add(NAME_CLASS);
@@ -169,6 +176,9 @@ public final class MapLayerHud {
                 summary.append(',');
             }
             summary.append(row.name()).append(':').append(MapLayerLegend.hex(row.colorArgb()));
+            if (row.colorArgbB() != 0) {
+                summary.append('/').append(MapLayerLegend.hex(row.colorArgbB()));
+            }
         }
         WorldBoxMod.LOGGER.info("[map-layer] legend={}", summary);
 
@@ -179,7 +189,9 @@ public final class MapLayerHud {
         int swatches = 0;
         for (Element node : doc.getElementsByClassName(SWATCH_CLASS)) {
             if (node != null) {
-                swatches++;
+                if (node.getAttribute("style") != null && node.getAttribute("style").contains("background:")) {
+                    swatches++;
+                }
             }
         }
         // 行数与色块数对不上本身就说明 DOM 没照名册建：「只写了名字没画色块」会在这里露出来。
@@ -188,9 +200,9 @@ public final class MapLayerHud {
             MapLayerLegend.Row row = i < rows.size() ? rows.get(i) : null;
             WorldBoxMod.LOGGER.info("[map-layer] legend name={} id={} color={} swatch={}",
                     i < names.size() ? names.get(i) : "",
-                    row == null ? -1 : row.allianceId(),
+                    row == null ? -1 : row.id(),
                     row == null ? "" : MapLayerLegend.hex(row.colorArgb()),
-                    // 名字与色块都是按名册顺序追加的，同一下标就是同一行
+                    // 名字与色块都按名册顺序追加；单色块行只算一个色块，同一下标就是同一行
                     i < swatches ? "yes" : "no");
         }
     }

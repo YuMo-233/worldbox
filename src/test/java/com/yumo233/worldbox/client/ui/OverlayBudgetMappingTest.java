@@ -59,19 +59,21 @@ class OverlayBudgetMappingTest {
     }
 
     @Test
-    @DisplayName("427×241@2（854×480 档二，主人报「左半屏被糊住」那一档）：侧栏 rail-narrow 140×44")
-    void smallViewportByWidthUsesRailNarrow() {
+    @DisplayName("427×241@2（854×480 档二，主人报「左半屏被糊住」那一档）：侧栏 rail-small 152×63（标题 19 + 4 行）")
+    void smallViewportByWidthUsesRailSmall() {
         OverlayBudget.Budget rail = OverlayBudget.budget(OverlayBudget.Kind.RAIL, 427, 241);
-        assertEquals("rail-narrow", rail.form());
-        assertEquals(140, rail.width());
-        assertEquals(44, rail.height());
+        assertEquals("rail-small", rail.form());
+        assertEquals(152, rail.width());
+        assertEquals(OverlayBudget.panelHeight(OverlayBudget.MIN_PANEL_ROWS), rail.height());
         assertTrue(rail.smallViewport());
         assertTrue(rail.fits());
         assertEquals(0.38d, rail.capWidth(), 1.0e-9);
         assertEquals(0.30d, rail.capHeight(), 1.0e-9);
-        // 427×0.38 = 162.3 ≥ 140 且 241×0.30 = 72.3 ≥ 44 —— 上一档 rail-compact 176 宽装不下。
-        assertTrue(140 <= 0.38d * 427);
-        assertTrue(44 <= 0.30d * 241);
+        assertEquals(OverlayBudget.MIN_PANEL_ROWS, OverlayBudget.panelRows(rail.height()),
+                "城市面板在小视口下至少要露 " + OverlayBudget.MIN_PANEL_ROWS + " 整行");
+        // 427×0.38 = 162.3 ≥ 152 且 241×0.30 = 72.3 ≥ 63 —— 上一档 rail-compact 的 176 宽装不下。
+        assertTrue(152 <= 0.38d * 427);
+        assertTrue(rail.height() <= 0.30d * 241);
         assertFalse(176 <= 0.38d * 427, "176 宽在 427 视口下本来就装不下小视口上限");
     }
 
@@ -114,9 +116,9 @@ class OverlayBudgetMappingTest {
         assertTrue(hidden.hidden());
 
         AuiHudScale.OverlaySlot shown = AuiHudScale.overlaySlot(AuiHudScale.OverlayPage.PANEL, 427, 241, true);
-        assertEquals("rail-narrow", shown.form());
-        assertEquals(140, shown.width());
-        assertEquals(44, shown.height());
+        assertEquals("rail-small", shown.form());
+        assertEquals(OverlayBudget.budget(OverlayBudget.Kind.RAIL, 427, 241).width(), shown.width());
+        assertEquals(OverlayBudget.budget(OverlayBudget.Kind.RAIL, 427, 241).height(), shown.height());
         assertFalse(shown.hidden());
     }
 
@@ -174,7 +176,7 @@ class OverlayBudgetMappingTest {
         assertEquals(0.50d, tiny.capWidth(), 1.0e-9);
         assertEquals(0.55d, tiny.capHeight(), 1.0e-9);
 
-        assertEquals(java.util.List.of("rail-full", "rail-compact", "rail-narrow"),
+        assertEquals(java.util.List.of("rail-full", "rail-compact", "rail-small", "rail-narrow"),
                 OverlayBudget.forms(OverlayBudget.Kind.RAIL).stream().map(OverlayBudget.Form::name).toList());
         assertEquals(java.util.List.of("persistent-full", "persistent-compact", "persistent-micro"),
                 OverlayBudget.forms(OverlayBudget.Kind.PERSISTENT).stream().map(OverlayBudget.Form::name).toList());
@@ -197,6 +199,7 @@ class OverlayBudgetMappingTest {
                 "Form.fixed(\"rail-full\", 176, 106, 0.45d, 0.45d)",
                 "Form.fixed(\"rail-compact\", 176, 73, 0.55d, 0.40d)",
                 "Form.fixed(\"rail-narrow\", 140, 44, 0.75d, 0.45d)",
+                "Form.fixed(\"rail-small\", 152, PANEL_CHROME + MIN_PANEL_ROWS * ROW_HEIGHT, 0.38d, 0.30d)",
                 "public static final int MIN_GUI_VIEWPORT_WIDTH = 320",
                 "public static final int MIN_GUI_VIEWPORT_HEIGHT = 240" }) {
             assertTrue(text.contains(literal), "yumoai 原文里的这一句被改掉了：" + literal);

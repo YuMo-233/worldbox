@@ -72,7 +72,6 @@ import com.yumo233.worldbox.sim.SimRules;
 public final class WorldBoxCommands {
     /** 玩家持久化数据里存放「进沙盘之前在哪」的键。 */
     private static final String TAG_RETURN = "worldbox_return";
-    private static final String GOD_HINT = "WASD 移动 · 空格上升 · Shift 下降 · 滚轮调速";
 
     private WorldBoxCommands() {}
 
@@ -580,8 +579,9 @@ public final class WorldBoxCommands {
                     report.size(), report.size(), report.rawBytes(), report.compressedBytes(), report.partCount())), false);
         }
 
-        source.sendSuccess(() -> Component.literal(
-                "已进入世界盒子沙盘 " + params.size() + "×" + params.size() + "（上帝视角）\n" + GOD_HINT), false);
+        source.sendSuccess(() -> Component.literal("已进入世界盒子沙盘 " + params.size() + "×" + params.size() + "（上帝视角）"), false);
+        source.sendSuccess(() -> Component.literal(SandboxHints.GOD_KEYBINDINGS), false);
+        source.sendSuccess(() -> Component.literal(SandboxHints.GOD_SPEED_HINT), false);
         return 1;
     }
 
@@ -676,7 +676,9 @@ public final class WorldBoxCommands {
 
         if (on) {
             player.setGameMode(GameType.SPECTATOR);
-            source.sendSuccess(() -> Component.literal("上帝视角：开（旁观者模式）\n" + GOD_HINT), false);
+            source.sendSuccess(() -> Component.literal("上帝视角：开（旁观者模式）"), false);
+            source.sendSuccess(() -> Component.literal(SandboxHints.GOD_KEYBINDINGS), false);
+            source.sendSuccess(() -> Component.literal(SandboxHints.GOD_SPEED_HINT), false);
             return 1;
         }
 

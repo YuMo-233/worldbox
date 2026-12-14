@@ -12,8 +12,9 @@ import java.util.List;
  * 一个弹窗盖掉半个屏幕（实测见 {@code docs/reports/aui-overlay-budget.md}）。
  *
  * <p>规则：每类覆盖层给若干「形态」，每个形态有<b>标称尺寸</b>（GUI px）与<b>占屏比上限</b>；
- * 预算取「能装下的最大形态」，装不下就报 {@code fits=false}，<b>不压缩</b> ——
- * 压缩会把「已经超预算」这件事藏起来。
+ * 预算取「能装下的最大形态」，装不下就报 {@code fits=false} ——
+ * 形态的<b>高</b>一律写成「面板固定开销 + 行数 × 行高」（{@link #panelHeight}），
+ * 不写随手拍的整数：高矮是行数问题，写死一个 44 就会出现「框在屏里、只画得下 2 行」。
  *
  * <p>小视口（{@link #isSmallViewport}）另有一套更紧的上限（{@link #smallCapWidth} /
  * {@link #smallCapHeight}），忽略形态自带 cap：小窗口下同一块面板的固定 GUI 像素会占掉半屏，
@@ -199,6 +200,13 @@ public final class OverlayBudget {
     /** 判相交时的外扩缝。 */
     public static final int AUI_GAP = 4;
 
+    /** 信息面板里一行的固定高（hud.css {@code .wb-row} 的 11px）。 */
+    public static final int ROW_HEIGHT = 11;
+    /** 面板框里除行以外的固定开销：标题 11 + 上下内边距 3+3 + 上下边框 1+1。 */
+    public static final int PANEL_CHROME = 19;
+    /** 城市/事件这些信息面板在小视口下至少要露出的整行数。 */
+    public static final int MIN_PANEL_ROWS = 4;
+
     /** 各类覆盖层的形态，从大到小；最后一个就是「最小可用」形态。 */
     private static final List<Form> PERSISTENT_FORMS = List.of(
             Form.fixed("persistent-full", 320, 104, 0.45d, 0.25d),
@@ -214,9 +222,18 @@ public final class OverlayBudget {
             Form.fixed("modal-tiny", 200, 128, 0.50d, 0.55d),
             Form.fill("modal-sheet", 16, 16, 0.98d, 0.92d));
 
+    // 不满足 {@link #MIN_PANEL_ROWS} 行的档位只配给小视口之外根本轮不到的兜底：
+    // 427×240 上 176×73 两边都超 0.38/0.30 上限，140×44 只画得出 2 行，
+    // 所以两者之间必须插一档 152×63（= panelHeight(4)），见 rail-small。
+
     private static final List<Form> RAIL_FORMS = List.of(
             Form.fixed("rail-full", 176, 106, 0.45d, 0.45d),
             Form.fixed("rail-compact", 176, 73, 0.55d, 0.40d),
+            // rail-small：854×480 + GUI 档位 2（427×240）的落点。176 宽在小视口表 0.38 上限下装不下
+            // （0.38×427 = 162.26），而 rail-narrow 140×44 只画得出 2 行城市信息（(44-19)/11）。
+            // 精确按「标题 + 4 行」定高：19 + 4×11 = 63，占屏 63/240 = 26%，低于 0.30 上限。
+            // 自带 cap 填小视口表，非小视口下永远轮不到它（见 ROW_HEIGHT 上方说明）。
+            Form.fixed("rail-small", 152, PANEL_CHROME + MIN_PANEL_ROWS * ROW_HEIGHT, 0.38d, 0.30d),
             Form.fixed("rail-narrow", 140, 44, 0.75d, 0.45d));
 
     /** 该类覆盖层的全部形态（从大到小）。 */
@@ -226,6 +243,19 @@ public final class OverlayBudget {
             case MODAL -> MODAL_FORMS;
             case RAIL -> RAIL_FORMS;
         };
+    }
+
+    /**
+     * 面板高 → 里面能画出的整行数（不够一行的零头不算，免得画出半行）。
+     * 形态高一律由 {@link #panelHeight} 反算，两者互为逆运算。
+     */
+    public static int panelRows(int panelHeight) {
+        return Math.max(0, (panelHeight - PANEL_CHROME) / ROW_HEIGHT);
+    }
+
+    /** {@code rows} 行信息面板需要的高：固定开销 + 行 × 行高。 */
+    public static int panelHeight(int rows) {
+        return PANEL_CHROME + Math.max(0, rows) * ROW_HEIGHT;
     }
 
     /** 该类覆盖层的最小可用形态（退化形态），用来判「有没有可用下限」。 */
@@ -268,7 +298,13 @@ public final class OverlayBudget {
     }
 
     /**
-     * 算覆盖层尺寸：取能装下的最大形态。
+     * 算覆盖层尺寸：按「一整行」给形态定高，再取视口里装得下的最大形态。
+     *
+     * <p>「装得下」只看几何：{@link Form#resolveWidth} / {@link Form#resolveHeight} 与生效上限的比较，
+     * 本方法不数行、不看内容。行只决定形态<b>定多大</b>（{@code PANEL_CHROME + n × ROW_HEIGHT}），
+     * 定好之后就是一个固定尺寸的矩形参与挑选；所以预算结果与日志/信息面板里实际画了几行无关，
+     * 收行那件事由各自的 Panel 按实测行高自己算（日志见 {@code EventLogRows}）。</p>
+     *
      *
      * <p>上限来源：小视口用 {@link #smallCapWidth} / {@link #smallCapHeight}，
      * 否则用形态自带的 {@link Form#capWidth()} / {@link Form#capHeight()}。

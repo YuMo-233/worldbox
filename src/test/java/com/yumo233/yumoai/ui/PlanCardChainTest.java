@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -39,7 +39,7 @@ class PlanCardChainTest {
 
     @Test
     void chainHtmlListsStepsInOrderWithArrows() {
-        AiPlan plan = AiPlan.parse(PLAN_JSON);
+        ApiPlan plan = ApiPlan.parse(PLAN_JSON);
         String html = PlanCard.chainHtml(plan);
 
         int first = html.indexOf(">先</span>");
@@ -62,7 +62,7 @@ class PlanCardChainTest {
 
     @Test
     void previewChainCollapsesExtraStepsWithAHint() {
-        String html = PlanCard.previewChainHtml(AiPlan.parse(PLAN_JSON));
+        String html = PlanCard.previewChainHtml(ApiPlan.parse(PLAN_JSON));
 
         assertEquals(2, count(html, "class=\"ya-plan-node\""), "卡片里只预览前两步：" + html);
         assertTrue(html.contains("还有 2 步，点开看全的"), "剩下的步数要点明：" + html);

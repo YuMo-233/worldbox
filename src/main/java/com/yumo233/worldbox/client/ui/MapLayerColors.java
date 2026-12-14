@@ -23,7 +23,8 @@ import com.yumo233.worldbox.sim.AlliancePalette;
  *       没入盟（{@code allianceId == 0}）或快照里没有这条盟时保留自己的王国色 ——
  *       两个没入盟的国因此也彼此不同色。</li>
  *   <li>{@link MapLayerMode#WAR}：交战对里的一侧取 {@link #WAR_COLORS} 的一个槽位（同一场战争的
- *       两侧取相邻两个槽位，红 / 紫），所以「A 与 B 在打」在图上就是两种战争色贴在一起；
+ *       两侧取相邻两个槽位，第 n 场 = {@code (2n)%6} 与 {@code (2n+1)%6}），所以「A 与 B 在打」
+ *       在图上就是两种战争色贴在一起，且相邻两场的四色互不重合；
  *       没在打的政体保留王国色。</li>
  * </ul>
  *
@@ -39,27 +40,39 @@ public final class MapLayerColors {
     /**
      * 战争图层配色：战红 / 战紫，按「一场战争两侧」成对取用。
      *
-     * <p>选这两色的理由和联盟色一样：既远离全部王国色，也远离联盟色 —— 战争图层不许把
-     * 联盟的蓝/绿当成「敌人」，联盟图层也不许把战争的红/紫当成「盟友」。</p>
+     * <p>6 槽 = 3 场战争的两侧：第 n 场用 {@code (2n) % 6}（红侧）与 {@code (2n+1) % 6}（紫侧），
+     * 相邻两场共用槽位，任意两场战争的四个颜色因此互不重合 —— 图上不会把两场不同的仗
+     * 涂成同一对颜色。槽 0 / 1 是战红 {@code #FF2000} / 战紫 {@code #7000FF}（第 1 场，也是
+     * {@code MapLayerColorsTest} 与诊断行钉的两色），后 4 槽仍属战红 / 战紫家族。</p>
+     *
+     * <p>选色理由和联盟色一样：既远离全部 16 个王国色，也远离联盟色 —— 战争图层不许把
+     * 联盟的蓝 / 绿当成「敌人」，联盟图层也不许把战争的红 / 紫当成「盟友」。</p>
      */
     public static final int[] WAR_COLORS = {
-            0xFFFF2000, 0xFF7000FF
+            0xFFFF2000, 0xFF7000FF,
+            0xFF450C1B, 0xFFCC0058,
+            0xFFAD4E1F, 0xFFFF85BA
     };
 
     /**
      * 图层配色与王国色之间的最小距离（RGB 逐通道绝对差之和）。
      *
      * <p>这个数不是拍脑袋的：疆域填充 alpha 只有 0.55（{@link TerritoryClaim#ART_ALPHA}），
-     * 混过地形之后色差按 0.55 缩水，阈值定低了「异色」在画面上就看不出来。联盟色的间距在
-     * {@code AlliancePaletteTest} 里另钉；这里管 {@link #WAR_COLORS}：战红 {@code #FF2000} / 战紫
-     * {@code #7000FF} 与王国 7 色、以及彼此之间的最小间距是 149（战红 vs 王国 {@code #FF6B4A}），
-     * 所以下限钉在 120：
+     * 混过地形之后色差按 0.55 缩水，阈值定低了「异色」在画面上就看不出来。联盟色现在是服务端
+     * 给的（不进这张表），所以这条只管 {@link #WAR_COLORS}：6 个战争色与 16 个王国色的最小间距是
+     * 132（战粉 {@code #FF85BA} vs 王国灰 {@code #FFB0B0B0}），战争色两两最小间距是 159，
+     * 战红 vs 战紫是 430，所以下限钉在 120：
      * 以后再改色板，撞色会在单测里当场报出来，而不是等云端看图才发现。</p>
      */
     public static final int MIN_PALETTE_DISTANCE = 120;
 
     /** 快照里查不到的颜色（未知政体）。中性灰，和 {@code SimSnapshot.polityColor} 的兜底一致。 */
     public static final int UNKNOWN = 0xFF9E9E9E;
+
+    /** 当前帧缓存的取色表（{@link #current} 与三个取色出口共用，同帧不重复算）。 */
+    private static MapLayerColors cached;
+    private static SimSnapshot cachedSnapshot;
+    private static MapLayerMode cachedMode;
 
     private final MapLayerMode mode;
     private final int[] polityIds;
@@ -78,6 +91,61 @@ public final class MapLayerColors {
         this.wars = wars;
     }
 
+    /**
+     * 当前图层的取色表（按 {@link MapLayerMode#current()}），帧内缓存：
+     * 同一快照同一图层只算一次（算 TableMap 要遍历快照里全部政体，名牌一帧画几百块，
+     * 不能每块都重算）。快照是每帧新建的不可变记录，所以直接用身份判等即可。
+     *
+     * @param snapshot 客户端那份世界快照；{@code null} 给一张空表
+     */
+    public static MapLayerColors current(SimSnapshot snapshot) {
+        MapLayerMode mode = MapLayerMode.current();
+        if (cached != null && snapshot == cachedSnapshot && mode == cachedMode) {
+            return cached;
+        }
+        cached = of(snapshot, mode);
+        cachedSnapshot = snapshot;
+        cachedMode = mode;
+        return cached;
+    }
+
+    /**
+     * 名牌用色出口（名牌底板 / 顶栏 / 徽标、名牌文字层都走这，Item 256）。
+     * 以前名牌直接读 {@code snapshot.polityColor}，图层换色时名牌不动；现在与图例、地面色
+     * 共用同一个实现，三个图层口径再怎么变都不会产生漂移。
+     */
+    public static int nameplateColor(SimSnapshot snapshot, int polityId) {
+        return colorUnderCurrentLayer(snapshot, polityId);
+    }
+
+    /**
+     * 图例用色出口（{@code MapLayerLegend} 的每一行色块都走这）。
+     *
+     * <p>已有取色表的调用点（图例、疆域填充）直接给表：表本身就是「按哪个档算的」，
+     * 不再去读一遍全局档位，免得表与档位在切档那一帧错开。</p>
+     */
+    public static int legendColor(SimSnapshot snapshot, int polityId) {
+        return colorUnderCurrentLayer(snapshot, polityId);
+    }
+
+    /** 图例用色出口：给已经算好的取色表用。 */
+    public static int legendColor(MapLayerColors colors, int polityId) {
+        return colors == null ? UNKNOWN : colors.colorOf(polityId);
+    }
+
+    /** 地面色出口（疆域填充 {@code TerritoryClaim} 的格子色走这）。 */
+    public static int groundColor(MapLayerColors colors, int polityId) {
+        return colors == null ? UNKNOWN : colors.colorOf(polityId);
+    }
+
+    /** 地面色出口：只有快照的调用点用。 */
+    public static int groundColor(SimSnapshot snapshot, int polityId) {
+        return colorUnderCurrentLayer(snapshot, polityId);
+    }
+    /** 三个出口的唯一实现：按当前图层取这个政体的颜色。 */
+    private static int colorUnderCurrentLayer(SimSnapshot snapshot, int polityId) {
+        return current(snapshot).colorOf(polityId);
+    }
     /**
      * 按图层口径算一张取色表。
      * <p>联盟色不从外交面板那个包拿：它只在玩家发起外交动作时下发，而图层是常驻渲染，
@@ -198,15 +266,28 @@ public final class MapLayerColors {
         return List.copyOf(groups);
     }
 
+    /**
+     * 第 {@code i} 场战争的某个侧的颜色：甲侧取槽 {@code 2i}、乙侧取槽 {@code 2i + 1}。
+     *
+     * <p>这是「战争 n 用哪两个槽」的<b>唯一出处</b>：{@link #warColor} 按场序取，
+     * 门禁（G262）也直接调它来核对两场战争不撞色，两边不可能各算一套。</p>
+     *
+     * @param warIndex   战争序号（0 起）
+     * @param secondSide {@code true} 取乙侧
+     */
+    public static int warColorFor(int warIndex, boolean secondSide) {
+        return WAR_COLORS[(2 * warIndex + (secondSide ? 1 : 0)) % WAR_COLORS.length];
+    }
+
     /** 战争图层下某个政体的颜色：第一场牵涉它的战争里，a 侧取槽 2i、b 侧取槽 2i+1。 */
     private static int warColor(List<int[]> warPairs, int polityId, int kingdomColor) {
         for (int i = 0; i < warPairs.size(); i++) {
             int[] war = warPairs.get(i);
             if (war[0] == polityId) {
-                return WAR_COLORS[(2 * i) % WAR_COLORS.length];
+                return warColorFor(i, false);
             }
             if (war[1] == polityId) {
-                return WAR_COLORS[(2 * i + 1) % WAR_COLORS.length];
+                return warColorFor(i, true);
             }
         }
         return kingdomColor;

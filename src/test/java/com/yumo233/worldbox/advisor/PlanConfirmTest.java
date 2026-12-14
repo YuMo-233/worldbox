@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,7 +26,7 @@ class PlanConfirmTest {
     @Test
     void stashedActionIsReplayedWithTheSameArguments() {
         PlanConfirm.SendMail stashed = new PlanConfirm.SendMail(2, AdvisorMailKind.DECLARE_WAR, "别逼我动手");
-        AiPlan plan = plan("向赤岩王国（#2）宣战");
+        ApiPlan plan = plan("向赤岩王国（#2）宣战");
 
         // 参谋忙不忙都不影响：有暂存就照暂存执行，不看模型复述了什么
         PlanConfirm.Outcome busy = PlanConfirm.decide(stashed, plan, true);
@@ -92,13 +92,13 @@ class PlanConfirmTest {
         assertTrue(outcome.label().contains("什么都没执行"), "必须明说没执行，否则玩家以为宣战了：" + outcome.label());
     }
 
-    private static AiPlan plan(String summary) {
-        AiPlan plan = new AiPlan();
+    private static ApiPlan plan(String summary) {
+        ApiPlan plan = new ApiPlan();
         plan.summary = summary;
         plan.steps = java.util.List.of(
-                new AiPlan.Step("记下目标", "赤岩王国 #2"),
-                new AiPlan.Step("递战书", "发一封宣战信"),
-                new AiPlan.Step("等备战", "备战期过后自动开打"));
+                new ApiPlan.Step("记下目标", "赤岩王国 #2"),
+                new ApiPlan.Step("递战书", "发一封宣战信"),
+                new ApiPlan.Step("等备战", "备战期过后自动开打"));
         plan.risk = "声望掉一些，对方可能拉盟友";
         return plan;
     }

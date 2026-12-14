@@ -25,6 +25,10 @@ import re
 import struct
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import budget_forms  # noqa: E402 —— 同目录：把 OverlayBudget.java 的形态表搬成真值
+
 # 单块占宽上限：规格 L80 的「合计占宽 ≤ 视口 50%」，按审计口径落成单块占宽（见报告）。
 BLOCK_SHARE_LIMIT = 0.50
 # 取整余量：AUI 的 getBoundingClientRect 给一位小数，视口/窗口尺寸是整数。
@@ -43,15 +47,22 @@ RECT_RE = re.compile(r"RECT doc=(\S+) el=(\S+) x=(-?[\d.]+) y=(-?[\d.]+) w=(-?[\
 # AuiHud.applyOverlayBudget 的接线行（ASCII 字段部分，日志正文是中文，这里只认 ASCII）
 BUDGET_RE = re.compile(r"page=(\w+) vw=(\d+) vh=(\d+) form=(form-[\w-]+) size=(\d+)x(\d+)")
 
-# 两组窗口与它们对应的预算落点（OverlayBudget.Kind.RAIL 的形态表 + 小视口上限）：
-#   g1 854×480@2 → 视口 427×240，小视口（423<512 / 240<300）→ rail-narrow 140×44
-#   g2 1536×864@3 → 视口 512×288，小视口（288<300）→ rail-compact 176×73
+# 形态表与行高常量的唯一真源在 OverlayBudget.java，这里只负责「按视口选档」。
+# Python 侧不写死任何一档：g1 现在落 rail-small 152×63，以后表一改就跟着变。
+_TRUTH = budget_forms.load("RAIL")
+RAIL_FORMS = {form.name: form for form in _TRUTH.forms}
 GROUPS = [
-    {"key": "g1", "label": "854x480@gui2", "window": (854, 480), "gui": (427, 240),
-     "form": "rail-narrow", "w": 140, "h": 44},
-    {"key": "g2", "label": "1536x864@gui3", "window": (1536, 864), "gui": (512, 288),
-     "form": "rail-compact", "w": 176, "h": 73},
+    {"key": "g1", "label": "854x480@gui2", "window": (854, 480), "gui": (427, 240)},
+    {"key": "g2", "label": "1536x864@gui3", "window": (1536, 864), "gui": (512, 288)},
 ]
+for _group in GROUPS:
+    _landing = _TRUTH.derive(_group["gui"][0], _group["gui"][1])
+    _group["form"] = _landing["form"]
+    _group["w"] = _landing["width"]
+    _group["h"] = _landing["height"]
+    _group["rows"] = _landing["rows"]
+    _group["row_derived"] = _landing["row_derived"]
+    _group["landing"] = _landing
 STATES = [
     ("a", "事件日志开 + 有选中"),
     ("b", "事件日志开 + 无选中"),
@@ -107,6 +118,7 @@ class Sample:
                         "vh": int(match.group(3)),
                         "form": match.group(4),
                         "size": (int(match.group(5)), int(match.group(6))),
+                        "window": (int(match.group(2)), int(match.group(3))),
                     })
         if begin < 0 or end < begin:
             self.rects = {}
@@ -217,6 +229,10 @@ def check_state(group, state, sample):
 
     # 预算形态是否真的下发了（只在有文档的态里查）
     if state in ("a", "b"):
+        # 落点本身得成立：档位要装得进视口、要定得出 MIN_PANEL_ROWS 行、
+        # 按行定形的档还要满足「高 = 19 + 行数×11」。这几条由真值模块算，不写死。
+        for problem in group["landing"]["problems"]:
+            failures.append("%s：%s" % (tag, problem))
         want_size = (group["w"], group["h"])
         want_form = "form-" + group["form"]
         forms = {(b["form"], b["size"]) for b in sample.budgets}
@@ -226,6 +242,31 @@ def check_state(group, state, sample):
                                sorted(forms) if forms else "无"))
         else:
             notes.append("%s：预算接线行 %s size=%dx%d" % (tag, want_form, want_size[0], want_size[1]))
+        # 接线行上的两个数字还要对得上：档名必须是形态表里的合法档，尺寸必须等于
+        # 表里的标称尺寸（rail-small 的高度就是 19 + 4×11），且这个档位本身要定得出
+        # MIN_PANEL_ROWS 行 —— 只比形态名挡不住「尺寸还写着旧值」。
+        for budget in sample.budgets:
+            name = budget["form"][len("form-"):] if budget["form"].startswith("form-") else budget["form"]
+            if name not in RAIL_FORMS:
+                failures.append("%s：接线行 %s 不在形态表里（表里只有 %s）"
+                                % (tag, budget["form"],
+                                   ", ".join(form.name for form in _TRUTH.forms)))
+                continue
+            form = RAIL_FORMS[name]
+            if budget["size"] != (form.width, form.height):
+                failures.append("%s：%s 下发 size=%dx%d，形态表应 %dx%d（%s）"
+                                % (tag, budget["form"], budget["size"][0], budget["size"][1],
+                                   form.width, form.height, form.height_source))
+            rows = _TRUTH.panel_rows(form.height)
+            if rows < _TRUTH.min_panel_rows:
+                failures.append("%s：%s 只定得出 %d 行（应 ≥ %d 行）"
+                                % (tag, budget["form"], rows, _TRUTH.min_panel_rows))
+            if budget["page"] != "PANEL":
+                failures.append("%s：接线行 page=%s，本判据只认 PANEL 那条" % (tag, budget["page"]))
+            if (budget["vw"], budget["vh"]) != tuple(sample.gui):
+                failures.append("%s：接线行视口 %dx%d ≠ 本条日志的 GUI 视口 %dx%d"
+                                % (tag, budget["vw"], budget["vh"],
+                                   sample.gui[0], sample.gui[1]))
 
     # 几何四条：每块 ≤50%、左列并集 ≤50%、两两不相交、不出屏
     for name, rect in visible:

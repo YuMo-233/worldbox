@@ -8,7 +8,7 @@
 # 直接复用 prep-yumoai.sh，保证「yumoai 版本从 build.gradle 抠、ref 从 build.yml 取」
 # 这条防回归口径只有一处实现（见 prep-yumoai.sh 头注释）。
 #
-# 环境变量（由 mc-ai-scaffold reusable workflow 传入）：VB_RUN_DIR / VB_OUT_DIR / VB_SHOT_DIR。
+# 环境变量（由 mc-adb reusable workflow 传入）：VB_RUN_DIR / VB_OUT_DIR / VB_SHOT_DIR。
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
