@@ -2,6 +2,7 @@ package com.yumo233.worldbox.client.ui;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -10,6 +11,7 @@ import com.mojang.logging.LogUtils;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.event.Event;
+import com.sighs.apricityui.event.KeyEvent;
 import com.sighs.apricityui.layout.Size;
 import com.sighs.apricityui.screen.ApricityScreen;
 import com.yumo233.worldbox.client.setup.PlacementInjectHook;
@@ -112,6 +114,8 @@ public class GameSetupScreen extends ApricityScreen {
             return;
         }
         doc.body.addEventListener("click", this::onClick);
+        // 回车提交：焦点在哪个输入框就提交哪个，效果与点那一行的「改」完全一样（同一条服务端校验）。
+        doc.body.addEventListener("keydown", this::onKeyDown);
     }
 
     // ------------------------------------------------------------------ 点击 → 动作包
@@ -130,6 +134,30 @@ public class GameSetupScreen extends ApricityScreen {
                 return;
             }
         }
+    }
+
+    /**
+     * 回车 = 点当前输入框那一行的「改」。只认焦点所在的那一行：十行输入挨在一起，猜错一行
+     * 就会把人的数字写进另一条规则，所以焦点认不出来（按钮、body、页面）就不提交。
+     *
+     * <p>数值合不合法照旧交给服务端 {@code GameSetupService} 判，回执走 {@code #ui-msg} 那行；
+     * 客户端不自己校验，免得两边口径不一致。</p>
+     */
+    private void onKeyDown(Event event) {
+        if (document == null || event == null || !"keydown".equals(event.type) || !(event instanceof KeyEvent key)) {
+            return;
+        }
+        if (!SetupEnter.isEnter(key.key) || !(event.target instanceof Element target)) {
+            return;
+        }
+        Optional<SetupEnter.Submission> submission = SetupEnter.submitFor(target.id, this::ruleValue);
+        if (submission.isEmpty()) {
+            return;
+        }
+        // 吃掉这次回车：原版会把回车当成「按下当前聚焦的按钮」，不拦就是一次回车发两遍动作包。
+        key.preventDefault();
+        SetupEnter.Submission sent = submission.get();
+        send(GameSetupActionPayload.ofRule(sent.fieldKey(), sent.value()));
     }
 
     /**
@@ -367,7 +395,7 @@ public class GameSetupScreen extends ApricityScreen {
         setHintText("ui-msg", messageText(state));
 
         paintCards(state);
-        paintRuleLines(state.ruleLines());
+        paintRuleLines(state);
         paintInputs(state, state.canControl(), mapLocked(state));
         paintButtons(state);
         paintAdvanced();
@@ -414,6 +442,7 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
+
     /**
      * 卡头字号档：与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛，
      * 小视口 9px、大视口 13px——量宽要跟实际画出来的字号对齐。
@@ -425,7 +454,10 @@ public class GameSetupScreen extends ApricityScreen {
                 ? SetupPresets.LARGE_FONT_PX : SetupPresets.SMALL_FONT_PX;
     }
 
-    private void paintRuleLines(List<String> lines) {
+    private void paintRuleLines(GameUiStatePayload state) {
+        // 十行文案在客户端拼：标签、注释、连接符全走语言文件。服务端 describeLines() 那十句写死中文，
+        // 英文客户端展开高级档就是一整块中文。行序与页面 #rule-line-0..9 一致，恒定十行。
+        List<String> lines = SetupRuleLines.render(state.fields(), HudText::tr);
         for (int i = 0; i < 10; i++) {
             setText("rule-line-" + i, i < lines.size() ? lines.get(i) : "");
         }
@@ -502,7 +534,9 @@ public class GameSetupScreen extends ApricityScreen {
                 cards.getClassList().remove("wb-hidden");
             }
         }
-        setText(SetupButtons.ADVANCED_TOGGLE, advancedOpen ? "收起高级 ▴" : "高级设置 ▾");
+        // 折叠按钮的两句话都在语言文件里：这里不许再写中文（工单 260 要修的就是「英文客户端高级档整块中文」）。
+        setText(SetupButtons.ADVANCED_TOGGLE,
+                HudText.tr(advancedOpen ? "worldbox.hud.setup.advanced_collapse" : "worldbox.hud.setup.advanced"));
     }
 
     // ------------------------------------------------------------------ DOM 小工具

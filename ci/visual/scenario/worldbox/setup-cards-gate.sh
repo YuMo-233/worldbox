@@ -20,7 +20,7 @@
 #      省略号截断、明细单行；两档的视口口径分别是 427×240 / 768×432
 #   ⑦ 卡头排版：明细**底边**与标题底边对齐（差 ≤ 1 逻辑 px）、明细字高**严格小于**标题、
 #      明细是灰色注解（文字像素饱和度低、不是黄色）——取图上的像素判，不认 CSS 声明
-#   ⑧ 状态行写人话：`已改：上帝工具 = 开`，不许出现驼峰字段名（正则 [a-z][A-Z] 命中即红）
+#   ⑧ 状态行写人话：`已改：上帝工具 = 关`（默认档是开，所以改动档点成关），不许出现驼峰字段名（正则 [a-z][A-Z] 命中即红）
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OUT="${VB_OUT_DIR:-build}"
@@ -237,14 +237,14 @@ for VIEW in 01 02 03 04; do
   done
 done
 echo "== ③ 改动档点的是哪一档，明细就变成哪一档（跟值实时变） ==" | tee -a "$GATE_RESULT"
-# 场景点的是四张非地图锁卡：开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 开。
+# 场景点的是四张非地图锁卡：开局人口 10、这局打多久 0（不限时）、野外部落 6、上帝工具 关（默认档本来是开）。
 # worldSize / worldSeed 是地图锁字段（开局后服务端拒改），场景不点、这里也不断言。
 for VIEW in 02 04; do
   case "$VIEW" in 02) SUFFIX=427x240 ;; *) SUFFIX=1536x864 ;; esac
   assert_oneof "$VIEW $SUFFIX startPopulation=10 明细" "$(text_line "${VIEW}d" '#detail-startPopulation')" "$(expect_detail startPopulation 10)"
   assert_oneof "$VIEW $SUFFIX maxGameMinutes=0 明细" "$(text_line "${VIEW}d" '#detail-maxGameMinutes')" "$(expect_detail maxGameMinutes 0)"
   assert_oneof "$VIEW $SUFFIX wildAiPolities=6 明细" "$(text_line "${VIEW}d" '#detail-wildAiPolities')" "$(expect_detail wildAiPolities 6)"
-  assert_oneof "$VIEW $SUFFIX godToolsEnabled=true 明细" "$(text_line "${VIEW}d" '#detail-godToolsEnabled')" "$(expect_detail godToolsEnabled true)"
+  assert_oneof "$VIEW $SUFFIX godToolsEnabled=false 明细" "$(text_line "${VIEW}d" '#detail-godToolsEnabled')" "$(expect_detail godToolsEnabled false)"
 done
 echo "== ③ 默认档与改动档不同（四条点过的） ==" | tee -a "$GATE_RESULT"
 for PAIR in "01 02 427x240" "03 04 1536x864"; do
@@ -461,15 +461,13 @@ for VIEW in 01 02 03 04; do
   echo "== ⑦ 视图 $VIEW 明细是灰色注解（取图上的像素判） ==" | tee -a "$GATE_RESULT"
   case "$VIEW" in 01|02) S=427x240 ;; *) S=1536x864 ;; esac
   assert_details_grey "$VIEW" "$S"
-done
-
 # ---------------------------------------------------------------- ⑧ 状态行
 echo "== ⑧ 状态行写人话，不许漏机器写法 ==" | tee -a "$GATE_RESULT"
-# 场景每次改动最后点的是「上帝工具=开」，所以这条消息应当正好是这个样子。
+# 场景每次改动最后点的是「上帝工具=关」（默认档本来就是开，关了改动档两档才不相等），所以这条消息应当正好是这个样子。
 for VIEW in 02 04; do
   msg=$(text_line "${VIEW}m" '#ui-msg')
   assert_nonempty "$VIEW 状态行文本" "$msg"
-  assert_re "$VIEW 状态行写的是上帝工具" "$msg" '已改：上帝工具 = 开'
+  assert_re "$VIEW 状态行写的是上帝工具" "$msg" '已改：上帝工具 = 关'
   if printf '%s' "$msg" | grep -qE '[a-z][A-Z]'; then
     bad "$VIEW 状态行漏了驼峰字段名" "$msg（匹配 [a-z][A-Z]）"
   else
@@ -480,8 +478,9 @@ for VIEW in 02 04; do
   else
     ok "$VIEW 状态行没有 true/false" "$msg"
   fi
+  done
 done
-
+echo "== 汇总 ==" | tee -a "$GATE_RESULT"
 {
   echo '```'
   cat "$GATE_RESULT"
