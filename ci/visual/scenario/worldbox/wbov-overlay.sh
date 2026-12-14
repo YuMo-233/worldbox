@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # G-WBOV-07 取证场景：三组窗口、每组三+一态，取几何（RECT 块 + 预算接线行）并给每态拍一张。
 #
-#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-narrow 140×44
+#   组 g1：默认窗口 854×480 + guiScale 自动(=2) → GUI 视口 427×240 → 预算 rail-small 152×63
 #   组 g2：options 改成 1536×864 + guiScale 3      → GUI 视口 512×288 → 预算 rail-compact 176×73
 #   组 g3：options 改成 1536×864 + guiScale 2      → GUI 视口 768×432 → 预算 rail-full 176×106
 #          （g3 是「事件日志锚点」那条工单加的主档实测：主档宽高走 rail-full 176×106，
-#            日志顶边 136 = 26 + 106 + 4；矮档靠同一算法换成 103 / 74，三档都要实测）
+#            日志顶边 = 26 + 本档高 + 4，所以主档 136、紧凑档 103、小视口档 93，三档都要实测）
 #
 # 每组拍 PNG（$VB_SHOT_DIR/wbov-<组>-<态>.png），文件名与判据态一一对应：
 #   wbov-g1-a.png / wbov-g1-b.png / wbov-g2-a.png / wbov-g2-b.png  ← G-WBOV-07 要的两组实拍

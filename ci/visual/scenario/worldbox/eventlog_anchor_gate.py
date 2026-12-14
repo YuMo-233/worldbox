@@ -3,7 +3,7 @@
 
 **2026-12-09 改版**（主人看图拍板，覆盖 item 175 阶段二的「左侧正中 + 固定 176×106」）：
 城市信息 `#panel` 贴左上（top 统一 26），事件日志顺延到它**下面**，顶边 =
-26 + 本档位高 + 4（主档 136 / 紧凑 103 / 窄档 74），宽高重新走 OverlayBudget 的 RAIL 形态。
+26 + 本档位高 + 4（主档 136 / 紧凑 103 / 小视口档 93），宽高重新走 OverlayBudget 的 RAIL 形态。
 
 本判据只读场景脚本 `ci/visual/scenario/worldbox/wbov-overlay.sh` 落盘的日志切片
 （`$VB_OUT_DIR/wbov/<组>-<态>.txt`）与实拍 PNG，不读图内容以外的任何东西。
@@ -15,8 +15,9 @@
   2. **锚点判据**（本文件独有）：
        * `#eventlog` 左边缘 ∈ [0, 16]（贴左边，不居中）
        * `#eventlog` 宽高 = 本档位预算（rail-full 176×106 / rail-compact 176×73 /
-         rail-narrow 140×44）—— 日志重新吃预算后这里必须跟着档位走，写死 176×106 会假红
-       * `#eventlog` 顶边 = 26 + 本档位高 + 4（主档 136 / 紧凑 103 / 窄档 74，±1.5）
+         rail-small 152×63）—— 档位由 OverlayBudget 的形态表按视口算出来，这里跟着档位走，
+         写死某一个档的尺寸会假红
+       * `#eventlog` 顶边 = 26 + 本档位高 + 4（主档 136 / 紧凑 103 / 小视口档 93，±1.5）
        * `#eventlog` 底边 ≤ vh − 100（给底部 LLM 面板留预算，item 117）
        * `#eventlog` 与 `#selpanel` 不相交
        * `#panel` 顶边 = 26（所有档位统一）
@@ -47,18 +48,28 @@ PANEL_GAP = 4.0
 
 EPS = 1.5
 
-# 三组窗口与它们对应的预算落点（OverlayBudget.Kind.RAIL 的形态表 + 小视口上限）：
-#   g1 854×480@2 → 视口 427×240，小视口 → rail-narrow 140×44
+# 三组窗口与它们对应的预算落点（OverlayBudget.Kind.RAIL 的形态表 + 小视口上限）。
+# 档名与宽高不写死：由 budget_forms 按视口从 Java 形态表算出来（与客户端同一个算法）。
+#   g1 854×480@2 → 视口 427×240，小视口 → 本表选出的档（现在是 rail-small 152×63）
 #   g2 1536×864@3 → 视口 512×288，小视口 → rail-compact 176×73
 #   g3 1536×864@2 → 视口 768×432，非小视口 → rail-full 176×106（主档，vh ≥ 401）
+_HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.abspath(os.path.join(_HERE, "..", "..", "..", "..", "tools", "overlay_audit")))
+import budget_forms  # noqa: E402  （形态表真值：档名/宽高都从 OverlayBudget.java 算，不写死）
+
+_TRUTH = budget_forms.load("RAIL")
 GROUPS = [
-    {"key": "g1", "label": "854x480@gui2", "window": (854, 480), "gui": (427, 240),
-     "form": "rail-narrow", "w": 140, "h": 44},
-    {"key": "g2", "label": "1536x864@gui3", "window": (1536, 864), "gui": (512, 288),
-     "form": "rail-compact", "w": 176, "h": 73},
-    {"key": "g3", "label": "1536x864@gui2", "window": (1536, 864), "gui": (768, 432),
-     "form": "rail-full", "w": 176, "h": 106},
+    {"key": "g1", "label": "854x480@gui2", "window": (854, 480), "gui": (427, 240)},
+    {"key": "g2", "label": "1536x864@gui3", "window": (1536, 864), "gui": (512, 288)},
+    {"key": "g3", "label": "1536x864@gui2", "window": (1536, 864), "gui": (768, 432)},
 ]
+for _group in GROUPS:
+    _landing = _TRUTH.derive(_group["gui"][0], _group["gui"][1])
+    _group["form"] = _landing["form"]
+    _group["w"] = _landing["width"]
+    _group["h"] = _landing["height"]
+    if _landing["problems"]:
+        raise SystemExit("%s 档位真值不成立：%s" % (_group["key"], "；".join(_landing["problems"])))
 
 
 def _repo_root():
