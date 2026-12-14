@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.advisor.AdvisorTools.Result;
 import com.yumo233.yumoai.core.YumoAiTools;
-import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.api.ApiTool;
 
 /**
  * 工具表与 yumoai 全局注册表的关系（工单 §3，G322）。
@@ -44,17 +44,17 @@ class ToolRegistryTest {
     @Test
     void allEightToolsRoundTripThroughTheGlobalRegistry() {
         YumoAiTools.clear();
-        List<AiTool> tools = AdvisorTools.all(new QuietBackend());
-        for (AiTool tool : tools) {
+        List<ApiTool> tools = AdvisorTools.all(new QuietBackend());
+        for (ApiTool tool : tools) {
             YumoAiTools.register(tool);
         }
         assertEquals(8, YumoAiTools.snapshot().size(), "八个工具都要进快照");
-        for (AiTool tool : tools) {
+        for (ApiTool tool : tools) {
             assertNotNull(YumoAiTools.find(tool.name()), "注册后要能按名字找回：" + tool.name());
         }
 
         List<String> names = new ArrayList<>();
-        for (AiTool tool : tools) {
+        for (ApiTool tool : tools) {
             names.add(tool.name());
             YumoAiTools.unregister(tool.name());
         }

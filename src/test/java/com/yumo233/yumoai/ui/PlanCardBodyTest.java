@@ -3,7 +3,7 @@ package com.yumo233.yumoai.ui;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
  * <p>1.1.3 只洗工具名和字段名，模型把 {@code toPolityId=2}、{@code {"kind":"declare_war"}}
  * 这类东西写进步骤正文时，玩家在卡片上会直接看到机器码。1.1.4 的 {@code PlanText} 补了参数级清洗，
  * 这个测试钉住的是「玩家眼睛看到的正文」：把带这些脏东西的计划 JSON 走一遍
- * {@code AiPlan.parse} → {@link PlanCard} 的三段渲染，剥掉标签之后正文里不该再有
+ * {@code ApiPlan.parse} → {@link PlanCard} 的三段渲染，剥掉标签之后正文里不该再有
  * {@code =}、{@code &#123;}、{@code &#125;}、{@code ";} 和反引号，同时纯人话要原样保留。</p>
  *
  * <p>为什么测试放在 yumoai 的包里：{@code PlanCard} 是包私有的 Ui 类，worldbox 侧调不到
@@ -35,12 +35,12 @@ class PlanCardBodyTest {
 
     @Test
     void planCardBodyDropsParametersJsonAndBackticks() {
-        AiPlan plan = AiPlan.parse(BAD_PLAN_JSON);
+        ApiPlan plan = ApiPlan.parse(BAD_PLAN_JSON);
 
         // 数据层：卡片渲染的就是这些字符串，先钉住它们本身是干净的。
         assertClean(plan.summary, "summary");
         assertClean(plan.risk, "risk");
-        for (AiPlan.Step step : plan.steps) {
+        for (ApiPlan.Step step : plan.steps) {
             assertClean(step.title, "步骤标题");
             assertClean(step.detail, "步骤正文");
         }

@@ -4,14 +4,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 import com.yumo233.yumoai.plan.PlanText;
 import org.junit.jupiter.api.Test;
 
 /**
  * 计划卡上给玩家看的是人话，不是工具名。
  *
- * <p>清洗在 yumoai 侧完成：模型交上来的计划经 {@link AiPlan#parse(String)} 落地时，
+ * <p>清洗在 yumoai 侧完成：模型交上来的计划经 {@link ApiPlan#parse(String)} 落地时，
  * summary / 每一步的标题与说明 / risk 都会过一遍 {@link PlanText#clean(String)}。
  * 这里钉住 1.1.3 的这个行为——升级回来要是漏出 {@code send_mail}、{@code declare_war}，
  * 玩家看到的就是一串英文标识符。</p>
@@ -43,14 +43,14 @@ class PlanHumanTextTest {
 
     @Test
     void parsedPlanKeepsHumanWordsAndDropsToolNames() {
-        AiPlan plan = AiPlan.parse(TOOL_CALL_PLAN);
+        ApiPlan plan = ApiPlan.parse(TOOL_CALL_PLAN);
 
         assertEquals(4, plan.steps.size(), "四步都要在");
         assertTrue(plan.summary.contains("宣战"), "摘要要留着人话：" + plan.summary);
         assertTrue(plan.risk.contains("不可逆"), "风险要留着人话：" + plan.risk);
 
         StringBuilder plain = new StringBuilder(plan.summary).append('\n').append(plan.risk);
-        for (AiPlan.Step step : plan.steps) {
+        for (ApiPlan.Step step : plan.steps) {
             plain.append('\n').append(step.title).append(' ').append(step.detail);
         }
         String text = plain.toString();

@@ -2,7 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.concurrent.atomic.AtomicLong;
 
-import com.yumo233.yumoai.plan.AiPlan;
+import com.yumo233.yumoai.api.ApiPlan;
 
 /**
  * 计划卡点「就这么干」之后到底走哪条路（工单 §5 方案 B + 协调者定案）。
@@ -74,7 +74,7 @@ public final class PlanConfirm {
      * @param plan    计划卡里的计划（可能 null）
      * @param busy    参谋是不是还在上一轮里
      */
-    public static Outcome decide(Stashed pending, AiPlan plan, boolean busy) {
+    public static Outcome decide(Stashed pending, ApiPlan plan, boolean busy) {
         if (pending != null) {
             return new Outcome(Step.EXECUTE, pending, pending.label(), "");
         }
