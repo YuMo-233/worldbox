@@ -33,14 +33,25 @@ kinds = []
 cur = []
 for line in raw.splitlines():
     if "[diplo-kind] 序号=" in line:
-        m = re.search(r"序号=(\d+) 行=type-row-(\d+) 名字=(\S*)", line)
+        m = re.search(r"序号=(\d+) 行=type-row-(\d+) 名字=(.*)$", line)
         if m:
             kinds.append((int(m.group(1)), int(m.group(2)), m.group(3)))
     if "[diplo-kind] 当前=" in line:
-        m = re.search(r"\[diplo-kind\] 当前=(\S*) 当前行=type-row-(-?\d+)", line)
+        m = re.search(r"\[diplo-kind\] 当前=(.+?) 当前行=type-row-(-?\d+)", line)
         if m:
             cur.append((int(m.group(2)), m.group(1)))
 
+# 面板每帧重画，同一份读数会重复很多遍：按序号去重，保留最后一次；
+# 当前事项把连续重复的合成一条，只看「变了几次、变成什么」。
+by_seq = {}
+for seq, idx, name in kinds:
+    by_seq[seq] = (seq, idx, name)
+kinds = [by_seq[s] for s in sorted(by_seq)]
+merged = []
+for item in cur:
+    if not merged or merged[-1] != item:
+        merged.append(item)
+cur = merged
 fails = []
 
 def ok(msg):
