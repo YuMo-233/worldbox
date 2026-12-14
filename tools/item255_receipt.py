@@ -67,13 +67,15 @@ ROWS_RATIO = 1.8
 # （r-g = 111），成功色是 0xFFFFFFFF（r-g = 0），两者一测就分开。
 RED_DOMINANT = 40
 RED_FLOOR = 100
-# 失败帧的红色增量下限，以及它必须是成功帧红色增量的这么多倍。
-RED_GAIN_MIN = 0.0004
-RED_GAIN_RATIO = 3.0
-# 成功帧红色增量的上限：白字不该被算成红字。
-RED_OK_MAX = 0.0008
-# 比红色时给「成功帧」留的安全垫：两边都贴 0 时不让相对判据失去意义。
-RED_SAFETY = 0.0001
+# 「红墨」= 回执带里既偏红、又相对基线变了的像素占比。世界背景的红棕色地形一概不算，
+# 只数真被画上去的红字：成功帧白字记 0.000000，失败帧 0xFFFF9090 记 0.045525（云端实测）。
+# 整个回执带的红色占比不能用来判别：底色是黄绿色地形，底衬一压反而变少。
+RED_INK_MIN = 0.0040
+RED_INK_RATIO = 10.0
+# 成功帧红墨的上限：白字不该被算成红字。
+RED_INK_OK_MAX = 0.0010
+# 比红墨时给「成功帧」留的安全垫：两边都贴 0 时不让相对判据失去意义。
+RED_INK_SAFETY = 0.0001
 
 GROUPS = ("01-baseline-*.png", "02-success-*.png", "04-fail-*.png")
 SINGLES = ("03-expired.png", "05-expired-fail.png")
@@ -111,7 +113,7 @@ def metrics(frame, base):
     return {
         "diff_ratio": float(mask.mean()),
         "text_rows": int((mask.sum(axis=1) >= ROW_MIN_PIXELS).sum()),
-        "red_ratio": float(red_mask(fb).mean()),
+        "red_ink": float((red_mask(fb) & mask).mean()),
         "nonblack": nonblack(frame),
     }
 
@@ -166,11 +168,11 @@ def main(argv):
         noise = max(noise, metrics(arrays[path], base)["diff_ratio"])
     floor = max(noise, NOISE_FLOOR)
 
-    base_red = metrics(base, base)["red_ratio"]
+    base_ink = metrics(base, base)["red_ink"]
     print("== 取样窗口：横向 0~%.0f%%，纵向 %.0f%%~100%%（回执带） ==" % (BAND_X * 100, BAND_Y0 * 100))
     print("   基线参照 %s（非黑 %.4f）" % (os.path.basename(base_path), nonblack(base)))
     print("   同状态噪声：最大差分 %.6f（噪声地板 %.6f）" % (noise, floor))
-    print("   基线红色占比 %.6f" % base_red)
+    print("   基线红墨 %.6f" % base_ink)
     print()
 
     def pick(label):
@@ -179,10 +181,9 @@ def main(argv):
         for path in frames[label]:
             m = metrics(arrays[path], base)
             m["path"] = path
-            m["red_gain"] = m["red_ratio"] - base_red
-            print("   %-26s 非黑 %.4f  变化 %.6f  文本行 %3d  红色 %.6f"
+            print("   %-26s 非黑 %.4f  变化 %.6f  文本行 %3d  红墨 %.6f"
                   % (os.path.basename(path), m["nonblack"], m["diff_ratio"],
-                     m["text_rows"], m["red_ratio"]))
+                     m["text_rows"], m["red_ink"]))
             if m["nonblack"] < NONBLACK_MIN:
                 print("      ↑ 黑带帧，不参与判定")
                 continue
@@ -202,10 +203,9 @@ def main(argv):
         path = frames[name][0]
         m = metrics(arrays[path], base)
         m["path"] = path
-        m["red_gain"] = m["red_ratio"] - base_red
         expired[label] = m
-        print("   %-26s 非黑 %.4f  变化 %.6f  文本行 %3d  红色 %.6f"
-              % (name, m["nonblack"], m["diff_ratio"], m["text_rows"], m["red_ratio"]))
+        print("   %-26s 非黑 %.4f  变化 %.6f  文本行 %3d  红墨 %.6f"
+              % (name, m["nonblack"], m["diff_ratio"], m["text_rows"], m["red_ink"]))
     print()
 
     for label, m in (("02-success", success), ("04-fail", fail)):
@@ -229,8 +229,8 @@ def main(argv):
 
     # 判据 2：成功回执不是红字（白字 0xFFFFFFFF）。
     check("成功回执不是红字",
-          success["red_gain"] <= RED_OK_MAX,
-          "红色增量 %.6f <= %.6f" % (success["red_gain"], RED_OK_MAX))
+          success["red_ink"] <= RED_INK_OK_MAX,
+          "红墨 %.6f <= %.6f（白字记 0）" % (success["red_ink"], RED_INK_OK_MAX))
 
     # 判据 3：失败回执也画出来了（一行）。
     bar_fail = max(MIN_VISIBLE_ONE, NOISE_SLACK * floor)
@@ -240,11 +240,11 @@ def main(argv):
           % (fail["diff_ratio"], bar_fail, MIN_VISIBLE_ONE))
 
     # 判据 4：失败那条明显更红——成功 / 失败肉眼可分。
-    red_bar = max(RED_GAIN_MIN, RED_GAIN_RATIO * max(success["red_gain"], RED_SAFETY))
-    check("失败回执更红（成功 / 失败可分）",
-          fail["red_gain"] >= red_bar,
-          "失败红色增量 %.6f >= %.6f（下限 %.6f，须为成功的 %.1f 倍）"
-          % (fail["red_gain"], red_bar, RED_GAIN_MIN, RED_GAIN_RATIO))
+    red_bar = max(RED_INK_MIN, RED_INK_RATIO * max(success["red_ink"], RED_INK_SAFETY))
+    check("失败回执是红字（成功 / 失败可分）",
+          fail["red_ink"] >= red_bar,
+          "失败红墨 %.6f >= %.6f（下限 %.6f，须为成功的 %.1f 倍）"
+          % (fail["red_ink"], red_bar, RED_INK_MIN, RED_INK_RATIO))
 
     # 判据 5：多行堆叠——三行的行数明显多于一行，说明不是「只画最后一条」。
     rows_bar = ROWS_RATIO * max(fail["text_rows"], 1)
@@ -268,7 +268,7 @@ def main(argv):
         "verdict": verdict,
         "band": {"x": BAND_X, "y0": BAND_Y0},
         "baseline": {"path": os.path.basename(base_path), "nonblack": nonblack(base),
-                     "red_ratio": base_red},
+                     "red_ink": base_ink},
         "noise": {"max_diff": noise, "floor": floor},
         "success": {k: v for k, v in success.items() if k != "path"},
         "fail": {k: v for k, v in fail.items() if k != "path"},
