@@ -10,7 +10,7 @@
 set -u
 
 MCGATE="${MCGATE:-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd}"
-MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
+MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 if [ $# -lt 1 ]; then
     sed -n '2,10p' "$0"

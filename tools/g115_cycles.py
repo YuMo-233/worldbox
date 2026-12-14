@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """G115-8：反复进出沙盘 20 轮，核对贴图创建/释放配对、GL 报错、结束状态。
 
-走 aiscaffold 的 HTTP 端点，比 mcadb.cmd 快一个数量级：
+走 mcadb 的 HTTP 端点，比 mcadb.cmd 快一个数量级：
   - 服务端指令（/worldbox enter|leave）只能灌聊天栏：/api/input/text + /api/input/key
   - 查询玩家维度：/api/state
 

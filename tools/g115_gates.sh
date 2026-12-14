@@ -14,7 +14,7 @@ set -u
 # 指令就发不出去了（客户端只会回 unknown_command）。必须关掉 MSYS 的路径转换。
 export MSYS_NO_PATHCONV=1
 
-MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
+MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 OUTDIR="${OUTDIR:-docs/debug_shots/fade}"
 LOGFILE="${LOGFILE:-run/logs/latest.log}"
 
@@ -32,7 +32,7 @@ now_ms() { date +%s%3N 2>/dev/null || echo "$(($(date +%s) * 1000))"; }
 
 LAST_TOOK=0
 # 截图直接打 HTTP：mcadb.cmd 每张要 0.7 秒（PowerShell 启动开销），120ms 的连拍节奏根本跟不上；
-# curl 打 /api/screen/shot 只要 ~95ms，一帧一张够用。端口默认 25641（本工区 aiscaffold 配置）。
+# curl 打 /api/screen/shot 只要 ~95ms，一帧一张够用。端口默认 25641（本工区 mcadb 配置）。
 PORT="${PORT:-25641}"
 shot() {
     local path="$1" label="$2" t0 t1 size
@@ -135,7 +135,7 @@ idle)
     ;;
 phase)
     # G115-6：视角段切换连拍 5 张。
-    # 工单写的是「俯瞰滚轮降到近景」，但 aiscaffold 没有滚轮注入端点。滚轮在这个模组里唯一的作用
+    # 工单写的是「俯瞰滚轮降到近景」，但 mcadb 没有滚轮注入端点。滚轮在这个模组里唯一的作用
     # 就是改相机高度、让 ViewState 按高度换 phase，所以这里有两种等价触发手段：
     #   tp    —— 首选：/tp 把相机挪到高/低两档，走完整的 dwell 400ms → beginFade 自动通路
     #   force —— 备选：/worldbox view force 走同一条 beginFade → transitionGeneration++ 通路

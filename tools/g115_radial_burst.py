@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """G115 并行连拍：等日志出现 fade start 后，同时发 N 个截图请求。
 
-为什么并行：aiscaffold 的 ScreenshotCapture 每帧只从队列里取一个请求
+为什么并行：mcadb 的 ScreenshotCapture 每帧只从队列里取一个请求
 （`onRenderFrame` 里 `PENDING.poll()`），所以同时挂 N 个请求，服务端会把它
 们摊到接下来 N 帧上拍 —— 相当于拿到了连续 N 帧，而不是「每张等上一张回来」。
 600ms 的过渡里单线程串行只能拍到 2~3 帧，容易正好跨过中间态。
@@ -114,7 +114,7 @@ def main() -> int:
     parser.add_argument("--prefix", required=True)
     parser.add_argument("--count", type=int, default=8)
     parser.add_argument("--inflight", type=int, default=4,
-                        help="同时在途的截图请求数；aiscaffold 的待处理上限就是 4，超了会回 busy")
+                        help="同时在途的截图请求数；mcadb 的待处理上限就是 4，超了会回 busy")
     parser.add_argument("--command", default=None)
     parser.add_argument("--wait-log", default="fade start", help="等这个日志子串出现再开拍；空串=立即开拍")
     parser.add_argument("--wait-timeout", type=float, default=20.0)

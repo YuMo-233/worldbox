@@ -2,14 +2,14 @@
 # -*- coding: utf-8 -*-
 """M6 实跑门禁驱动：M6-7（截图）/ M6-8（真存档）/ M6-9（十分钟自跑）。
 
-用法（客户端已经在跑、aiscaffold 端口已开）：
+用法（客户端已经在跑、mcadb 端口已开）：
 
     python tools/m6_visual.py --phase 7 --board 1024
     python tools/m6_visual.py --phase 8
     python tools/m6_visual.py --phase 9 --minutes 10
 
-客户端由 `./gradlew runClient` 起，aiscaffold 端口见 `run/config/aiscaffold.toml`（本仓库用 25613）。
-脚本只通过 aiscaffold 的 HTTP 接口操作（截图 / 直通指令 / 进出世界），不碰游戏源码。
+客户端由 `./gradlew runClient` 起，mcadb 端口见 `run/config/mcadb.toml`（本仓库用 25613）。
+脚本只通过 mcadb 的 HTTP 接口操作（截图 / 直通指令 / 进出世界），不碰游戏源码。
 判定尽量用 `run/logs/latest.log`：WorldBox 会把指令回执、三国落点、存档摘要都打进去
 （`[worldbox] setup status：…`、`[worldbox] save info：…`、`[worldbox] setup three：…`），
 截图只作人看。
@@ -76,10 +76,10 @@ class Client:
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.health() is not None:
-                print("[m6] aiscaffold 上线：%s" % self.base)
+                print("[m6] mcadb 上线：%s" % self.base)
                 return True
             time.sleep(3)
-        print("[m6] 等 aiscaffold 超时（%d 秒）" % timeout)
+        print("[m6] 等 mcadb 超时（%d 秒）" % timeout)
         return False
 
     def in_world(self):

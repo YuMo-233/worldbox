@@ -22,8 +22,8 @@ READY_BEFORE_JOIN=${READY_BEFORE_JOIN:-1}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
-ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev"
-MCADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd"
+ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev"
+MCADB="D:/app/mc-adb/bin/mcadb.cmd"
 GATE="C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd"
 LOG=run/logs/latest.log
 SHOTS=docs/debug_shots/ui-scale
