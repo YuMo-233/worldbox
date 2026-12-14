@@ -406,7 +406,6 @@ public class DiplomacyScreen extends ApricityScreen {
                 }
                 return true;
             }
-                return true;
             case "ui-send":
                 onSendClicked();
                 return true;
