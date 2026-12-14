@@ -200,7 +200,7 @@ public final class TerritoryClaim {
             if (polityId == UNCLAIMED) {
                 continue;
             }
-            // 图层取色（Item 218）：null = 王国色，与加图层之前的读数逐格一致。
+            // 图层取色（Item 256）：这张表来自 MapLayerColors.groundColor 的同一出口，null = 王国色，与加图层之前的读数逐格一致。
             int argb = colors == null ? snapshot.polityColor(polityId) : colors.colorOf(polityId);
             owners[idx] = polityId;
             baseColors[idx] = argb;
