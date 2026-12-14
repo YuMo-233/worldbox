@@ -512,11 +512,14 @@ public class DiplomacyScreen extends ApricityScreen {
     private void fillTarget(int polityId) {
         pickedTargetId = polityId;
         Element input = document == null ? null : document.getElementById("input-target");
-        if (input == null) {
-            return;
+        if (input != null) {
+            input.setValue(String.valueOf(polityId));
+            flash(text("worldbox.diplomacy.target_picked", polityId));
         }
-        input.setValue(String.valueOf(polityId));
-        flash(text("worldbox.diplomacy.target_picked", polityId));
+        // 点选读数（item 259 G280）：判据要断言「点第 N 行 → 真正会寄出去的编号就是第 N 行的编号」，
+        // 所以当场把「刚点到的编号」和「targetPolity() 现在返回的」成对报一次，两个数相同才算点中。
+        probeLog("[diplo-pick] 编号=" + polityId + " 当前=" + targetPolity()
+                + " 输入=" + blankAsDash(textOf("input-target")));
     }
 
 
