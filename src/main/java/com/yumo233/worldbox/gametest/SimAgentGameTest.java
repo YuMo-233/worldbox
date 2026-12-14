@@ -79,6 +79,11 @@ public class SimAgentGameTest {
      * <p>动作序列：放到地面 → 目标设到 7 格开外（小于 SNAP_DISTANCE 8，一步一步走）→
      * 走 5 tick 读摆动相位 → 再走 1 tick 读摆动相位 → 走 40 tick 到位站住读朝向 →
      * 再站 20 tick 读朝向（不许变）→ 目标换到反方向走 20 tick 读朝向（必须掉头）。</p>
+
+     * <p>基准朝向在本方法里被 <b>显式钉死</b> 到 -90（朝 +X，与 arrival 目标 x+7 同向）：
+     * 世界随机演化会让 creature 站定时停在 +99.68 一侧（≡ -260.32），那一侧本身已经朝着
+     * 掉头方向，掉头目标与当前朝向只差 9.68°，"转 >90°" 按构造不可能成立。所以进入
+     * "站着不许乱动" 之前先把它转到 -90 并断言收敛，掉头才有 -180° 可转。</p>
      */
     private static void probe(GameTestHelper helper, String kind, SimAgentEntity agent) {
         ServerLevel level = helper.getLevel();
@@ -113,6 +118,17 @@ public class SimAgentGameTest {
         for (int i = 0; i < 40; i++) {
             agent.tick();
         }
+        // 基准朝向显式钉死，理由见方法注释。目标收到脚下（dist=0 → 每 tick 只转朝向、不位移），
+        // desired 因此固定为 yawToward(0,0) = -90，一路 tick 到真正收敛；收敛有断言，不靠 sleep 猜。
+        agent.setSimTarget(agent.getX(), agent.getZ());
+        for (int i = 0; i < 20 && Math.abs(Mth.wrapDegrees(agent.getYRot() + 90.0f)) > 0.01f; i++) {
+            agent.tick();
+        }
+        float yawPinned = agent.getYRot();
+        check(Math.abs(Mth.wrapDegrees(yawPinned + 90.0f)) < 0.01f,
+                kind + "：基准朝向没钉到 -90（实际 " + yawPinned + "）—— 掉头断言的前提不成立");
+        logLine(kind + "_legs", String.format(Locale.ROOT, "钉基准朝向：yRot=%.2f（目标 -90）", yawPinned));
+
         float yawStand1 = agent.getYRot();
         double standX = agent.getX();
         for (int i = 0; i < 20; i++) {
