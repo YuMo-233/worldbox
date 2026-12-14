@@ -33,7 +33,7 @@ class TerritoryPaletteTest {
             assertFalse(color == RETIRED_GREEN_B, "重复的黄绿 #8FD34A 已删（草地 dE76 11.0）");
         }
         assertEquals(TEAL, PolityPalette.COLORS[1], "第 2 槽必须是青绿 #00A693（SetupService 三国场景引用）");
-        assertEquals(7, PolityPalette.COLORS.length, "8 色降 7 色：删掉一个糊在草地上的绿");
+        assertEquals(16, PolityPalette.COLORS.length, "Item 256 扩到 16 槽：第 8 个国家不用回头抢别人的色");
     }
 
     /** 玩家新建王国按调色板顺序取色，不跳槽、不重排（存档与三国场景按位置认色）。 */

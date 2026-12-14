@@ -129,10 +129,11 @@ class MapLayerIdentityTest {
         int kingdom = MapLayerColors.nameplateColor(snapshot, C);
         MapLayerMode.setCurrent(MapLayerMode.ALLIANCE);
         int alliance = MapLayerColors.nameplateColor(snapshot, C);
+        assertEquals(ALLY_COLOR, MapLayerColors.legendColor(snapshot, A), "联盟档下 A 是盟色，不是它的王国色");
         MapLayerMode.setCurrent(MapLayerMode.WAR);
         int war = MapLayerColors.nameplateColor(snapshot, C);
         assertNotEquals(kingdom, war, "战争档必须给 C 换一种战争色");
-        assertEquals(ALLY_COLOR, MapLayerColors.legendColor(snapshot, A) , "联盟档下 A 仍是盟色");
+        assertNotEquals(kingdom, alliance, "联盟档必须给入盟的国换色，不能原地读王国色");
         assertNotEquals(alliance, war, "联盟档与战争档下 C 不该同色");
     }
 

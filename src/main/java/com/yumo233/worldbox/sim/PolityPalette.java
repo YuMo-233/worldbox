@@ -18,6 +18,11 @@ package com.yumo233.worldbox.sim;
  * 新增 9 色与原 7 色（灰槽无色相，不参与）色相间隔 ≥ 25°，且与客户端战争色表
  * {@code com.yumo233.worldbox.client.ui.MapLayerColors#WAR_COLORS} 的任意一对
  * RGB 欧氏距离 ≥ 60：这两条由纯 JUnit 的
+ * {@code com.yumo233.worldbox.sim.PolityPaletteTest} 钉住，改色必红。另有一条不在这份测试里、
+ * 但同样不能破的：任一新增色与联盟色板 {@code AlliancePalette#COLORS} 的 RGB L1 距离 ≥ 120
+ * （{@code AlliancePaletteTest#paletteAvoidsKingdomAndWarColors} 钉住）—— 蓝色一班就撞宝蓝，
+ * 换色时务必一并核。
+ * RGB 欧氏距离 ≥ 60：这两条由纯 JUnit 的
  * {@code com.yumo233.worldbox.sim.PolityPaletteTest} 钉住，改色必红。</p>
  */
 public final class PolityPalette {
@@ -27,7 +32,7 @@ public final class PolityPalette {
             0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF, 0xFFFFC94A,
             0xFF4AD9E0, 0xFFE04A8F, 0xFFB0B0B0,
             0xFF33FF00, 0xFF7DF368, 0xFF006600, 0xFFE3F2EA,
-            0xFF56962C, 0xFF0051FF, 0xFF535FAC, 0xFFF906E0,
+            0xFF56962C, 0xFF0D47A1, 0xFF535FAC, 0xFFF906E0,
             0xFF7E257B
     };
 
