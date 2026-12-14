@@ -96,3 +96,24 @@ cityplaterefreshstepstayswithinbudget failed at -7774184, -60, 1107477! 第 1 �
 本意是给 `GATES.md` 追加一条（最大号 +1，按当时清单应为 G179）。**实际没能登记**：仓库里没有可追加的
 `GATES.md`——`git ls-files` 里没有它，磁盘上只有主检出的 `build/GATES.md.bak`，而那份文件里 `### G` 条目数为 0，
 不是门禁清单本体。这条读数与判据因此只落在本报告 + 两个源文件的常量注释里；等门禁清单回到仓库后再补登记。
+
+## 7. 云端验收（连续多次双档绿）
+
+订正后连续 3 次 `build.yml` 跑，两个档都绿，原始行照抄（512 / 1024 各自的 `===== sandbox.size=` 段都在）：
+
+| run | 提交 | 512 档 | 1024 档 | 判定 |
+|---|---|---|---|---|
+| 49207240355 | 0390c3ef | `170×170,1 次,5 ms CPU / 57 ms 墙钟` | `300×300,1 次,3 ms CPU / 154 ms 墙钟` | success |
+| 49209587938 | 0390c3ef | `170×170,1 次,4 ms CPU / 50 ms 墙钟` | `300×300,1 次,2 ms CPU / 114 ms 墙钟` | success |
+| 49212963075 | 6a46bf7e | `170×170,1 次,6 ms CPU / 35 ms 墙钟`（刷新列自报 6 ms） | `300×300,1 次,2 ms CPU / 98 ms 墙钟`（刷新列自报 2 ms） | success |
+
+每次的两个档都出现：
+
+```
+All 136 required tests passed :)
+GAME TESTS COMPLETE
+```
+
+第三次的日志里多打了「刷新列自报最慢 N ms 墙钟」这一项，正好把口径钉死：512 档 tick 墙钟 35 ms、其中真正
+`refreshColumns` 只占 6 ms；1024 档 tick 98 ms、`refreshColumns` 只占 2 ms。**tick 墙钟的大头从来不是重算。**
+
