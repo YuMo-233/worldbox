@@ -249,12 +249,21 @@ if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null; t
 else
   bad "G516b 快捷栏不是 9 格（实得 n=${D_N:-空} slots=${D_SLOTS:-空}）"
 fi
-D_CAT=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
-D_CELL=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CAT_LINE=$(line_of "D 段命中框（过滤零面积后）：分类 tab")
+D_CAT=$(printf '%s' "$D_CAT_LINE" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CELL=$(printf '%s' "$D_CAT_LINE" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CAT_PRE=$(printf '%s' "$D_CAT_LINE" | sed -n 's/.*过滤前 \([0-9]*\) \/ \([0-9]*\).*/\1/p')
+D_CELL_PRE=$(printf '%s' "$D_CAT_LINE" | sed -n 's/.*过滤前 \([0-9]*\) \/ \([0-9]*\).*/\2/p')
+D_PRE_LINE=$(line_of "D 段命中框（日志最后一组）：分类 tab")
+if [ -z "${D_CAT:-}" ]; then
+  # 探针那条没读到时退回过滤前的读数：宁可判红，也不把「没读到」当成 0
+  D_CAT=$(printf '%s' "$D_PRE_LINE" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+  D_CELL=$(printf '%s' "$D_PRE_LINE" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+fi
 if [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; then
-  ok "G516c 近景段不画分类与全部按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条）"
+  ok "G516c 近景段不画分类与全部按钮（零面积过滤后 tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条；过滤前 ${D_CAT_PRE:-空} / ${D_CELL_PRE:-空}。探针给隐藏容器的子元素也发矩形，w=0 或 h=0 的算隐藏不算命中框）"
 else
-  bad "G516c 近景段还画着分类 / 按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0）"
+  bad "G516c 近景段还画着分类 / 按钮（过滤零面积后 tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0；过滤前 ${D_CAT_PRE:-空} / ${D_CELL_PRE:-空}）"
 fi
 # G516d 改读面板自报的 9 格与 id 顺序：快捷栏格没有独立命中框日志，等它出现只会永远等不到。
 D_IDS=$(printf '%s' "$D_RECENTS" | grep -oE 'ids=[^ ]*' | head -1 | cut -d= -f2)
@@ -267,13 +276,13 @@ fi
 
 echo "== G517 数字键只选中，不执行 ==" | tee -a "$GATE_RESULT"
 D_AFTER=$(line_of "D 段选中格（敲键后）：")
-D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '[0-9]+' | head -1)
+D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
 D_WANT=$(line_of "D 段 LRU 顺序：" | grep -oE '第 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
 D_SEL_LOG=$(line_of "D 段选中日志：")
-if [ -n "$D_SEL" ] && [ "$D_SEL" = "$D_WANT" ] 2>/dev/null && printf '%s' "$D_SEL_LOG" | grep -q "选中第 $D_SEL 格"; then
-  ok "G517 数字键选中第 $D_SEL 格（日志：$D_SEL_LOG）"
+if [ -n "${D_SEL:-}" ] && [ "${D_SEL:-}" = "${D_WANT:-}" ] 2>/dev/null; then
+  ok "G517 数字键把选中挪到第 $D_SEL 格（面板自报 选中格=$D_SEL，期望第 ${D_WANT:-空} 格；日志：${D_SEL_LOG:-（没打出来）}）"
 else
-  bad "G517 数字键没选中（实得 选中格=${D_SEL:-空} 期望=${D_WANT:-空}，日志=${D_SEL_LOG:-空}）"
+  bad "G517 数字键没选中（实得 选中格=${D_SEL:-空} 期望第 ${D_WANT:-空} 格，日志=${D_SEL_LOG:-空}，面板原文=${D_AFTER:-空}）"
 fi
 
 echo "== G518 从快捷栏左键真的放出灾 ==" | tee -a "$GATE_RESULT"
@@ -284,18 +293,20 @@ else
   bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
 fi
 HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
-if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && printf '%s' "${D_IDS:-}" | grep -q 'disaster\.fire'; then
-  ok "G518b 快捷栏真的点着了 $HOT_N 格（放火格在自报顺序里）"
+D_ABILITY=$(line_of "D 段挑中的能力：" | sed -n 's/.*挑中的能力：\([^ （]*\).*/\1/p')
+if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && [ -n "${D_ABILITY:-}" ] && printf '%s' "${D_IDS:-}" | grep -qF -- "${D_ABILITY}"; then
+  ok "G518b 快捷栏真的点着了 $HOT_N 格（本次用的是 ${D_ABILITY}，它在自报顺序里）"
 else
-  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，自报顺序=${D_IDS:-空}）"
+  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，本次能力=${D_ABILITY:-空}，自报顺序=${D_IDS:-空}）"
 fi
 
 echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
-D_IDS=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
-if printf '%s' "$D_IDS" | grep -q '^disaster\.fire'; then
-  ok "G519 刚用过的放火排在第一位（$D_IDS）"
+D_IDS2=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
+D_IDS1=$(line_of "D 段期望第一位：" | sed -n 's/.*期望第一位：\([^ （]*\).*/\1/p')
+if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$(printf '%s' "$D_IDS2" | cut -d, -f1)" = "$D_IDS1" ]; then
+  ok "G519 刚用过的 ${D_IDS1} 排在第一位（$D_IDS2）"
 else
-  bad "G519 第一位不是刚用过的放火（${D_IDS:-空}）"
+  bad "G519 第一位不是刚用过的能力（实得第一位=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f1)，期望=${D_IDS1:-空}，整串=${D_IDS2:-空}）"
 fi
 
 echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"

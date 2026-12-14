@@ -188,7 +188,7 @@ god_hitbox() { # id -> "cx cy"（屏幕坐标）
       awk -v x="$x" -v y="$y" -v w="$w" -v h="$h" -v i="$idx" -v cw="$cw" \
         'BEGIN { printf "%d %d\n", int(x + (i-0.5)*cw + 0.5), int(y + h/2 + 0.5) }'
       ;;
-    cat-*|god-cell-*)
+    god-cell-*|god-cat-*|god-slot-*)
       local pre r
       case "$1" in
         cat-*) pre="wb-god-cat:god-$1" ;;
@@ -210,8 +210,60 @@ tap_at() { # x y label
   resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$1,\"y\":$2}")
   note "  [B] tap $3 @($1,$2) 返回=$resp"
 }
+# AUI 自绘界面点的正路是进程内 DOM.click（docs/reports/photo-pin.md）：
+# /api/input/tap 走的是真光标那条道，云端注入的坐标到不了 AUI 的监听器上（回 ok 但状态不变）。
+AUI_DOM_PY="$REPO/ci/visual/aui_dom.py"
+aui_click() { # selector label
+  local out rc
+  if [ ! -f "$AUI_DOM_PY" ]; then
+    note "  【失败】DOM.click $1（$2）：找不到 $AUI_DOM_PY"; return 1
+  fi
+  out=$(python3 "$AUI_DOM_PY" click "$1" 2>&1); rc=$?
+  if [ "$rc" -ne 0 ]; then
+    note "  【失败】DOM.click $1（$2）没点成（rc=$rc）：$(printf '%s' "$out" | tail -2 | tr '\n' ' ')"
+    return 1
+  fi
+  note "  [DOM] click $1（$2）→ $(printf '%s' "$out" | tail -1)"
+  return 0
+}
+# 冻天气 + 冻世界时间 + 冻 tick：云和水都吃 tick，不冻住两帧永远不一样。
+freeze_world() {
+  srv '/worldbox speed 0' >/dev/null 2>&1
+  srv '/gamerule doDaylightCycle false' >/dev/null 2>&1
+  srv '/gamerule doWeatherCycle false' >/dev/null 2>&1
+  srv '/weather clear' >/dev/null 2>&1
+  srv '/time set 6000' >/dev/null 2>&1
+  srv '/tick freeze' >/dev/null 2>&1
+  sleep 2
+  C_FREEZE_TXT="天气=clear(doWeatherCycle=false) 时间=6000(doDaylightCycle=false) tick=frozen"
+  note "  冻结世界：${C_FREEZE_TXT}"
+}
+thaw_world() {
+  srv '/tick unfreeze' >/dev/null 2>&1
+  sleep 1
+  note "  解冻世界：tick=unfrozen"
+}
+dbg_rect_dump() { # tag mark
+  local tot hit
+  tot=$(client_log | tail -n +$(( ${2:-0} + 1 )) | grep -ac 'RECT doc=' || true)
+  hit=$(client_log | tail -n +$(( ${2:-0} + 1 )) | grep -a 'RECT doc=' | grep -ac 'el=wb-god' || true)
+  note "  【DBG-RECT-DISASTER】$1 原始 RECT doc= 共 ${tot:-0} 条，其中 el=wb-god ${hit:-0} 条"
+  if [ "${hit:-0}" -gt 0 ] 2>/dev/null; then
+    client_log | tail -n +$(( ${2:-0} + 1 )) | grep -a 'RECT doc=' | grep -a 'el=wb-god' | head -20 | while IFS= read -r dl; do
+      note "  【DBG-RECT-DISASTER】$1 $(printf '%s' "$dl" | sed 's/^.*\[worldbox\] RECT/RECT/')"
+    done
+  else
+    client_log | tail -n +$(( ${2:-0} + 1 )) | grep -a 'RECT doc=' | head -20 | while IFS= read -r dl; do
+      note "  【DBG-RECT-DISASTER】$1 原样 $(printf '%s' "$dl" | sed 's/^.*\[worldbox\] RECT/RECT/')"
+    done
+  fi
+  note "  【DBG-RECT-DISASTER】$1 快捷栏格原文=$(god_info | grep -oE '快捷栏格=[^ ]+ slots=[0-9]+ ids=[^ ]*' | head -1)"
+}
 tap_elem() { # id label
   local cx cy
+  case "$1" in
+    god-cell-*|god-cat-*|god-slot-*) aui_click "#$1" "$2" && return 0 ;;
+  esac
   if ! read -r cx cy <<<"$(god_hitbox "$1")"; then
     note "  【失败】日志里读不到 $1 的命中框（$2）"; return 1
   fi
@@ -478,10 +530,7 @@ probe_rects
 CATN=$(rect_count 'wb-god-cat:')
 CELLN=$(rect_count 'wb-god-cell:')
 note "  A 段命中框：分类 tab $CATN 个、能力按钮 $CELLN 条"
-note "  【DBG-RECT】本轮探针 RECT doc= 共 $(client_log | tail -n +$((RECT_MARK + 1)) | grep -ac 'RECT doc=') 条，前 15 条原文："
-client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | head -15 | while IFS= read -r dbgl; do
-  note "  【DBG-RECT】$(printf '%s' "$dbgl" | sed 's/^.*\[worldbox\] RECT/RECT/')"
-done
+dbg_rect_dump "A" "$RECT_MARK"
 RECT_BEGIN=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT-BEGIN' | tail -1)
 note "  客户端 RECT-BEGIN：$RECT_BEGIN"
 LLM_RECT=$(rect_of '#ya-hud-panel' || true)
@@ -571,13 +620,28 @@ done
 wait_panel_ready C
 GOD_C=$(god_info)
 note "  C 段面板读数：$GOD_C"
+note "  C 段分类（点 tab 前）：$(printf '%s' "$GOD_C" | grep -oE '分类=[^ ]+' | head -1)"
+C_MARK=$(client_log | wc -l)
+dbg_rect_dump "C-前" "$C_MARK"
 tap_elem "cat-disaster" "灾害 tab"
 sleep 1
 probe_rects
-note "  C 段放火格屏幕矩形：$(rect_of wb-god-cell:god-cell-disaster-fire 2>/dev/null || echo '（读不到）')"
-tap_elem "god-cell-disaster-fire" "放火按钮"
-wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到面板放火的回执行（下面直接读回执，读到就算）"
-FIRE_LINE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
+dbg_rect_dump "C-后" "$C_MARK"
+GOD_C2=$(god_info)
+note "  C 段分类（点 tab 后）：$(printf '%s' "$GOD_C2" | grep -oE '分类=[^ ]+' | head -1)"
+# 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
+C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
+C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
+C_CELL=$(printf '%s' "${C_ABILITY}" | tr '.' '-')
+note "  C 段用到的灾害能力：${C_ABILITY:-（快捷栏里没有 disaster.* 项）}（栏内 ids=$C_IDS）"
+if [ -n "${C_ABILITY:-}" ]; then
+  note "  C 段灾害格屏幕矩形（探针 el=wb-god-cell:${C_CELL}）：$(rect_of "wb-god-cell:${C_CELL}" 2>/dev/null || echo '（读不到）')"
+  tap_elem "${C_CELL}" "灾害按钮 ${C_ABILITY}"
+else
+  note "  【失败】快捷栏里读不到任何 disaster.* 能力，C 段无从点"
+fi
+wait_any "god panel ${C_ABILITY}" 60 || note "  【提示】60 秒内没等到面板灾害回执（下面直接读回执，读到就算）"
+FIRE_LINE=$(any_log | grep -a "god panel ${C_ABILITY}" | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  面板放火回执：$FIRE_LINE"
 note "  服务端放火日志：$(server_log | grep -a 'disaster fire:' | tail -1 | sed 's/^.*\[worldbox\] //')"
 FIRE_N=$(echo "$FIRE_LINE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
@@ -625,17 +689,54 @@ NEW_CAT=$(rect_count 'wb-god-cat:')
 NEW_CELL=$(rect_count 'wb-god-cell:')
 NEW_SLOT=$(printf '%s' "$GOD_D" | grep -oE 'slots=[0-9]+' | head -1 | cut -d= -f2)
 note "  D 段命中框（日志最后一组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
+D_RECTS=$(client_log | tail -n +$(( ${LAST_MARK:-1} + 1 )) | grep -a 'RECT doc=')
+D_CAT_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cat:' || true)
+D_CELL_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cell:' || true)
+D_CAT_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cat:' | grep -avE 'w=0 |h=0 ' | wc -l | tr -d ' ')
+D_CELL_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0 |h=0 ' | wc -l | tr -d ' ')
+note "  D 段命中框（过滤零面积后）：分类 tab ${D_CAT_NZ:-0} 条、能力按钮 ${D_CELL_NZ:-0} 条（过滤前 ${D_CAT_PRE:-0} / ${D_CELL_PRE:-0}）"
+printf '%s\n' "$D_RECTS" | grep -a 'el=wb-god-' | grep -avE 'w=0 |h=0 ' | head -8 | while IFS= read -r dr; do
+  note "  D 段零面积过滤后原文：$(printf '%s' "$dr" | sed 's/^.*\[worldbox\] RECT/RECT/')"
+done
 RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
-FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n '^disaster\.fire$' | head -1 | cut -d: -f1)
-note "  D 段 LRU 顺序：$RECENTS（放火在第 ${FIRE_SLOT:-?} 格）"
+# 挑哪一格去点：从用过的能力里挑一个**当前分类下真有命中框**的；快捷栏会跨分类，
+# 盲挑第一个 disaster.* 可能压根不在当前分类里，命不中就成了假红。
+D_ABILITY=""
+for _cand in $(printf '%s' "$RECENTS" | tr ',' '\n' | grep '^disaster\.'); do
+  if [ -n "$(rect_of "wb-god-cell:$_cand" 2>/dev/null)" ]; then D_ABILITY="$_cand"; break; fi
+done
+if [ -z "$D_ABILITY" ]; then
+  D_CELLS_NOW=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0 |h=0 ' | sed -n 's/.*el=wb-god-cell:\([^ ]*\).*/\1/p' | head -12 | tr '\n' ' ')
+  note "  D 段当前分类有命中框的能力格：${D_CELLS_NOW:-（一个都没有）}"
+  for _cand in $D_CELLS_NOW; do
+    if printf '%s' "$RECENTS" | tr ',' '\n' | grep -qxF -- "$_cand"; then D_ABILITY="$_cand"; break; fi
+  done
+fi
+if [ -z "$D_ABILITY" ]; then
+  D_ABILITY=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -m1 '^disaster\.')
+fi
+note "  D 段挑中的能力：${D_ABILITY:-（挑不到）}（格名 god-cell-$(printf '%s' "$D_ABILITY" | tr '.' '-')）"
+FIRE_SLOT=$(printf '%s' "$RECENTS" | tr ',' '\n' | grep -n "^${D_ABILITY}$" | head -1 | cut -d: -f1)
+note "  D 段 LRU 顺序：$RECENTS（用过的灾害 ${D_ABILITY:-（没有）} 在第 ${FIRE_SLOT:-?} 格）"
 if [ -n "${FIRE_SLOT:-}" ]; then
   key_press() { note "  [B] key $1 返回=$(h_post "$B_PORT" /api/input/key "{\"key\":\"$1\"}")"; }
   # 先敲一个**别的**格子，把选中挪开：放火可能本来就在第 1 格、默认选中也是 1，直接敲 1 不会产生变化，
   # 也就没有「选中第 N 格」那行日志可读（上一跑就是这么红的）。
-  if [ "$FIRE_SLOT" = "1" ] && [ "${D_N:-9}" -ge 2 ] 2>/dev/null; then
-    key_press 2
-    sleep 1
-    note "  D 段先敲 2 之后的选中格：$(god_info | grep -oE '选中格=[0-9]+' | head -1)"
+  CUR_SLOT=$(god_info | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
+  note "  D 段敲键前当前选中格：${CUR_SLOT:-空}（准备敲 $FIRE_SLOT）"
+  if [ "${CUR_SLOT:-}" = "$FIRE_SLOT" ]; then
+    ALT_SLOT=""
+    for _s in $(seq 1 9); do
+      [ "$_s" = "$CUR_SLOT" ] && continue
+      _id=$(printf '%s' "$RECENTS" | tr ',' '\n' | sed -n "${_s}p")
+      if [ -n "$_id" ] && [ "$_id" != "-" ]; then ALT_SLOT=$_s; break; fi
+    done
+    note "  D 段要敲的正是已选中的第 $FIRE_SLOT 格（同格不产生选中变化），先改敲第 ${ALT_SLOT:-（找不到别的格）} 格"
+    if [ -n "${ALT_SLOT:-}" ]; then
+      key_press "$ALT_SLOT"
+      sleep 1
+      note "  D 段先敲 $ALT_SLOT 之后的选中格：$(god_info | grep -oE '选中格=[0-9]+' | head -1)"
+    fi
   fi
   key_press "$FIRE_SLOT"
   sleep 1
@@ -645,9 +746,9 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   note "  D 段选中日志：$(client_log | grep -a '\[god-toast\] slot=' | tail -1 | sed 's/^.*\[worldbox\] //')"
   # 左键点这一格 → 真的再放一次火
   FIRE_MARK=$(client_log | wc -l)
-  tap_elem "god-slot-$((FIRE_SLOT - 1))" "快捷栏第 $FIRE_SLOT 格（放火）"
-  wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到快捷栏放火的回执（下面直接读回执）"
-  HOT_FIRE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
+  tap_elem "god-slot-$((FIRE_SLOT - 1))" "快捷栏第 $FIRE_SLOT 格（${D_ABILITY}）"
+  wait_any "god panel ${D_ABILITY}" 60 || note "  【提示】60 秒内没等到快捷栏灾害回执（下面直接读回执）"
+  HOT_FIRE=$(any_log | grep -a "god panel ${D_ABILITY}" | tail -1 | sed 's/^.*\[worldbox\] //')
   note "  快捷栏放火回执：$HOT_FIRE"
   HOT_N=$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
   note "  快捷栏放火条数：$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | head -1)"
@@ -657,8 +758,9 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   GOD_D3=$(god_info)
   HOT_RECENTS=$(printf '%s' "$GOD_D3" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
   note "  D 段放火后 LRU 顺序：$HOT_RECENTS"
+  note "  D 段期望第一位：${D_ABILITY:-空}（实得第一位：$(printf '%s' "$HOT_RECENTS" | cut -d, -f1)）"
 else
-  note "  【失败】快捷栏里找不到 disaster.fire，后面的「数字键 + 左键」无从验"
+  note "  【失败】快捷栏里找不到任何 disaster.* 能力，后面的「数字键 + 左键」无从验"
   HOT_FIRE=""
   HOT_N=""
 fi
@@ -733,7 +835,7 @@ F_INFO=$(god_info)
 F_CUR=$(printf '%s' "$F_INFO" | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
 F_IDS=$(printf '%s' "$F_INFO" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 # 挑一个「有东西、又不是当前选中」的格子：同格不会产生选中变化，也就没有名字条
-F_SLOT=$(printf '%s' "$F_IDS" | tr ',' '\n' | awk -v cur="${F_CUR:-0}" 'NR != cur + 1 && $0 != "" && $0 != "-" { print NR; exit }')
+F_SLOT=$(printf '%s' "$F_IDS" | tr ',' '\n' | awk -v cur="${F_CUR:-0}" 'NR != cur && $0 != "" && $0 != "-" { print NR; exit }')
 [ -z "${F_SLOT:-}" ] && F_SLOT=1
 note "  F 段当前选中第 ${F_CUR:-?} 格，改敲 $F_SLOT（快捷栏 ids=$F_IDS）"
 F_MARK=$(client_log | wc -l)
@@ -956,18 +1058,21 @@ if overview_ready; then
   C1_FAR_A=$(far_status_line)
   note "  C1 时间证据① far status：${C1_FAR_A:-（没有 far status 行）}"
   if far_idle 150; then
+    freeze_world
     shot "c1-frame-a"
     sleep 3
     shot "c1-frame-b"
     C1_FAR_B=$(far_status_line)
     note "  C1 时间证据② far status：${C1_FAR_B:-（没有 far status 行）}"
     C1_DIFF=$(diff_mean "$OUT/c1-frame-a.png" "$OUT/c1-frame-b.png")
+    thaw_world
+  note "  C1 冻结证据：${C_FREEZE_TXT:-没冻上}"
     note "  C1 两帧像素差 mean_abs_diff=${C1_DIFF:-测不出}"
     if [ -n "$C1_FAR_A" ] && [ -n "$C1_FAR_B" ] && [ -n "$C1_DIFF" ] \
        && awk -v d="$C1_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
-      note "PASS C1 两帧像素差 0（时间证据=两读 far status；diff=$C1_DIFF）"
+      note "PASS C1 冻住天气/时间后两帧像素差 0（冻结=${C_FREEZE_TXT:-没冻上}；diff=$C1_DIFF）"
     else
-      note "FAIL C1 两帧像素差或时间证据不成立（diff=${C1_DIFF:-测不出}；farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}）"
+      note "FAIL C1 冻结后两帧像素差不成立（diff=${C1_DIFF:-测不出}；冻结=${C_FREEZE_TXT:-没冻上}；farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}）"
     fi
   else
     note "FAIL C1 等不到 far status 空闲（pending=0 busy=false，超 150 秒）"
@@ -989,14 +1094,17 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   if far_idle 150; then
     srv '/worldbox far status' >/dev/null 2>&1
     C2_REF_A=$(far_status_field refreshes)
+    freeze_world
     shot "c2-frame-a"
     sleep 3
     shot "c2-frame-b"
     C2_REF_B=$(far_status_field refreshes)
     C2_DIFF=$(diff_mean "$OUT/c2-frame-a.png" "$OUT/c2-frame-b.png")
+    thaw_world
+    note "  C2 冻结证据：${C_FREEZE_TXT:-没冻上}"
     note "  C2 时间证据：refreshes $C2_REF_A→$C2_REF_B；两帧像素差 mean_abs_diff=${C2_DIFF:-测不出}"
     if [ -n "$C2_DIFF" ] && awk -v d="$C2_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
-      note "PASS C2 灾窗排净后两帧像素差 0（diff=$C2_DIFF；refreshes=$C2_REF_B）"
+      note "PASS C2 灾窗排净并冻住后两帧像素差 0（diff=$C2_DIFF；refreshes=$C2_REF_B）"
     elif [ "${C2_REF_A:-x}" != "${C2_REF_B:-y}" ]; then
       note "NOTE C2 两帧跨了装饰层重算窗口（refreshes $C2_REF_A→$C2_REF_B，diff=${C2_DIFF:-测不出}），按约定不判失败、记测不出"
     else
