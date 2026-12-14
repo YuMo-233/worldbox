@@ -143,6 +143,54 @@ PASS 01-setup-cards-427x240-default.png 与 02-setup-cards-427x240-changed.png �
 PASS 03-setup-cards-1536x864-default.png 与 04-setup-cards-1536x864-changed.png 画面有差异（明细变了）（356503/1327104 像素不同 ratio=0.2686）
 ```
 
+### 现行头复核（commit `54459602`）
+
+三条缺陷的判据在新头上重跑，两单全绿：
+
+- `setup-panel-fit`：run [49246849850](https://github.com/YuMo-233/worldbox/actions/runs/49246849850) `success`，`PASS=37 FAIL=0 SKIP=0`；
+- `setup-cards`：run [49247477898](https://github.com/YuMo-233/worldbox/actions/runs/49247477898) `success`，`结论：PASS 333 条、FAIL 0 条、SKIP 0 条`；
+- `build` / `game-test`：run [49214806079](https://github.com/YuMo-233/worldbox/actions/runs/49214806079) 两个 job 均 `success`（`build` 04:49:20Z、`game-test` 04:58:31Z 结束），日志末尾 `BUILD SUCCESSFUL in 6m 5s`。
+
+摘原文：
+
+```
+PASS 02 面板框（90 4 460 319）
+PASS 02 面板没裁掉内容（按钮底 314.0 面板底 323.0 视口高 360）
+PASS 02 面板宽度命中档位（460）
+PASS 03 面板宽度命中档位（620）
+PASS 427x240 godToolsEnabled 明细 默认档(01) vs 改动档(02)（（开） ≠ （关））
+PASS 1536x864 godToolsEnabled 明细 默认档(03) vs 改动档(04)（（开） ≠ （关））
+PASS 01 worldSize 明细来自语言文件（（1024 × 1024）（档位值 1024））
+PASS 427x240 worldSize 明细两档一致（（1024 × 1024））
+```
+
+`worldSize` 四张视图都是 `1024 × 1024` 是对的：它是地图锁字段，开局后服务端拒改，场景不点它，判据要求的正是两档一致（`assert_eq`）；跟着值变的是点过的另外四条卡。
+
+### master 基线对照（这些红是既有缺陷，不是本分支引入）
+
+master 上没有 `setup-panel-fit.*`（本分支新增），所以面板贴合用「master 产品代码 + 本分支场景与判据」的对照分支 `probe/item260-master-panel-fit`（从 `origin/master` 起，只放 4 个视觉文件）跑：
+
+run [49246856866](https://github.com/YuMo-233/worldbox/actions/runs/49246856866) `failure`，`PASS=32 FAIL=5 SKIP=0`，FAIL 原文
+
+```
+FAIL 02 面板出视口 -40 4 720 319 viewport=640x360
+FAIL 02 面板没居中 实得左边界 -40.00 期望 90.00
+FAIL 02 面板宽度命中档位 实得=[720] 期望=[460]
+FAIL 03 面板没居中 实得左边界 24.00 期望 74.00
+FAIL 03 面板宽度命中档位 实得=[720] 期望=[620]
+```
+
+即 master 的面板恒 720 宽，在 640x360 逻辑视口里左边界被挤到 -40、右边出屏 —— 正是本单第 3 条要修的东西；同一份判据在本分支上跑出 `PASS=37 FAIL=0`。
+
+`setup-cards` 在 `master` 上直接跑（`--ref master`，场景与判据都是 master 自己的）：run [49252926886](https://github.com/YuMo-233/worldbox/actions/runs/49252926886) `failure`，`结论：PASS 307 条、FAIL 2 条、SKIP 0 条`，FAIL 原文（日志里同样两行出现两遍，来自两段录制）：
+
+```
+FAIL 427x240 godToolsEnabled 明细 默认档(01) vs 改动档(02) 两档都是 [（开）]，明细没跟着值变
+FAIL 1536x864 godToolsEnabled 明细 默认档(03) vs 改动档(04) 两档都是 [（开）]，明细没跟着值变
+```
+
+根因在**场景脚本**：master 点的是 `#preset-godToolsEnabled-true`，而上帝工具默认就是「开」，点一个已经选中的档等于没改，两档读数于是都是 `（开）`，`assert_ne` 判红。产品代码没问题——把本分支的场景与判据放到 master 产品上跑（run [49251093358](https://github.com/YuMo-233/worldbox/actions/runs/49251093358)）就是 `结论：PASS 333 条、FAIL 0 条、SKIP 0 条`，其中有 `PASS 02 godToolsEnabled 明细来自语言文件（（关）（档位值 false））`。本分支把场景改成点 `#preset-godToolsEnabled-false`（默认开 → 点关才会真变），产品侧一行不用改。
+
 ## 判据为什么这么写
 
 - `setup-panel-fit.sh` 只认产品自己打的 `RECT-BEGIN` 行取物理窗口与缩放档，先把 `guiScale=` 前缀和 `lang=` 后缀剥掉，再整行比 `window=… gui=…`；
