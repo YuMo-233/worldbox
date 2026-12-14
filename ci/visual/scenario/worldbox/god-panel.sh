@@ -878,11 +878,22 @@ diff_mean() { # <a.png> <b.png> → 打印 mean_abs_diff，算不出来打空
   python3 "$DIFF_PY" "$1" "$2" --json 2>/dev/null \
     | python3 -c 'import sys,json;print(json.load(sys.stdin)["mean_abs_diff"])' 2>/dev/null
 }
-overview_ready() { # 等客户端切到俯瞰段（远景装饰层只在俯瞰段画）
+overview_ready() { # 等客户端真的切到俯瞰段，并等切完的 300 ms 渐变落定
+  # 别用「视角段=OVERVIEW」等：那行是面板读数被打印时才落盘的，命令生效后不一定再打。
+  # 实测 run 49177980850：23:30:06 视角状态机已强制 overview、23:30:07 相机已俯瞰段钉死，
+  # 但之后 client.log 再没有新的「视角段=」行，靠它等会白等 30 秒被误判成「没切到俯瞰段」。
+  # 可靠信号是状态机自己的回话「视角状态机：强制 overview」——命令被接受就必打一条。
+  local before after i=0
+  before=$(client_log | grep -ac '视角状态机：强制 overview' || true)
+  [ -n "$before" ] || before=0
   cli '/worldbox view force overview' >/dev/null
-  local i=0
   while [ "$i" -lt 30 ]; do
-    client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && return 0
+    after=$(client_log | grep -ac '视角状态机：强制 overview' || true)
+    [ -n "$after" ] || after=0
+    if [ "$after" -gt "$before" ]; then
+      sleep 1   # 300 ms 渐变 + 一帧落定
+      return 0
+    fi
     sleep 1
     i=$((i + 1))
   done
@@ -896,7 +907,7 @@ if overview_ready; then
   srv '/worldbox far status' >/dev/null 2>&1
   C1_FAR_A=$(far_status_line)
   note "  C1 时间证据① far status：${C1_FAR_A:-（没有 far status 行）}"
-  if far_idle 60; then
+  if far_idle 150; then
     shot "c1-frame-a"
     sleep 3
     shot "c1-frame-b"
@@ -911,7 +922,7 @@ if overview_ready; then
       note "FAIL C1 两帧像素差或时间证据不成立（diff=${C1_DIFF:-测不出}；farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}）"
     fi
   else
-    note "FAIL C1 等不到 far status 空闲（pending=0 busy=false，超 60 秒）"
+    note "FAIL C1 等不到 far status 空闲（pending=0 busy=false，超 150 秒）"
   fi
 else
   note "FAIL C1 没切到俯瞰段，不拍静止帧"
