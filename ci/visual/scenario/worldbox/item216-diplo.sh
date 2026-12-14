@@ -212,6 +212,95 @@ PY
     return 1
   fi
 }
+# ---------- item 259：G280 目标点选 / G281 事项格 / G283 威胁行不给答复键 ----------
+# 三条都得「真点一下，再读游戏自己报出来的读数」。坐标一律从产品日志的 [diplo-hitbox] 行推
+# （那行带着 x/y/w/h/cx/cy），绝不写死像素；读不到框就报红，不拿猜的坐标去撞。
+diplo_center() { # <命中框 id> → "cx cy"（整数，GUI 坐标）
+  local line cx cy
+  line=$(log_text | grep -a -F "diplo-hitbox $1 " | tail -1)
+  [ -z "$line" ] && return 1
+  cx=$(echo "$line" | grep -oE " cx=[0-9.-]+" | tail -1 | cut -d= -f2)
+  cy=$(echo "$line" | grep -oE " cy=[0-9.-]+" | tail -1 | cut -d= -f2)
+  [ -n "$cx" ] && [ -n "$cy" ] || return 1
+  awk -v x="$cx" -v y="$cy" "BEGIN { printf \"%d %d\\n\", int(x + 0.5), int(y + 0.5) }"
+}
+
+tap_diplo() { # <命中框 id> <说明>
+  local pt x y rep
+  if ! pt=$(diplo_center "$1"); then
+    note "  【红】日志里没有 [diplo-hitbox] $1 这一行，点不了"
+    return 1
+  fi
+  x=${pt% *}
+  y=${pt#* }
+  rep=$(vb_post /api/input/tap "{\"x\":$x,\"y\":$y}")
+  note "  点 $2 → $1 @($x,$y) 回包 $(printf "%s" "$rep" | tr -d "\n" | cut -c1-100)"
+  sleep 1
+  return 0
+}
+
+echo "== item 259 G280：点对象行，读拾到的编号 =="
+note "  G280 对象行读数："
+log_text | grep -a "[diplo-target]" | sed "s/^.*\[diplo-target\]/[diplo-target]/" | tail -8 >>"$RESULT"
+tap_diplo target-line-1 "对象行第 2 行" || true
+tap_diplo target-line-0 "对象行第 1 行" || true
+sleep 1
+note "  G280 点选读数："
+log_text | grep -a "[diplo-pick]" | sed "s/^.*\[diplo-pick\]/[diplo-pick]/" | tail -6 >>"$RESULT"
+
+echo "== item 259 G281：点事项格，读当前事项 =="
+note "  G281 事项格读数（点之前）："
+log_text | grep -a "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -10 >>"$RESULT"
+tap_diplo type-row-5 "事项格「附庸」" || true
+sleep 1
+tap_diplo type-row-7 "事项格「解除附庸」" || true
+sleep 1
+note "  G281 事项格读数（点之后）："
+log_text | grep -a "[diplo-kind]" | sed "s/^.*\[diplo-kind\]/[diplo-kind]/" | tail -14 >>"$RESULT"
+
+echo "== item 259 G283：播种收件箱，验证威胁信不给接受 / 拒绝 =="
+# 判据要同时看到「威胁信」和「收件箱里本来能答复的信」（阳性对照）。
+# 只用现成指令：玩家用自己的国给某个 AI 王国寄一封，再由 op 用 respond 的可选政体参数
+# 替那个王国反提 —— 反提会新造一封方向相反、待答复的信，正好落进玩家收件箱。不给产品加东西。
+newest_mail() { grep -oE "#[0-9]+" | tr -d "#" | sort -n | tail -1; }
+AI_POLITY=$(log_text | grep -a "[diplo-target]" | head -1 | grep -oE "编号=[0-9]+" | head -1 | cut -d= -f2)
+if [ -z "$AI_POLITY" ]; then
+  note "  【红】日志里读不到任何目标王国编号，收件箱样本种不出来"
+else
+  note "  G283 用 AI 王国 #$AI_POLITY 播种"
+  for kind in THREAT PEACE ALLIANCE VASSAL; do
+    rep=$(srv "/execute as @a at @s run worldbox diplo send $kind $AI_POLITY")
+    printf "%s\n" "$rep" >>"$RESULT"
+    case "$rep" in *失败*) note "  发 $kind 被拒，换一种再试" ;; *) break ;; esac
+  done
+  m=$(srv "/worldbox diplo inbox $AI_POLITY" | newest_mail)
+  note "  玩家 → #$AI_POLITY 最新一封信 id=$m"
+  if [ "${m:-0}" -gt 0 ] 2>/dev/null; then
+    srv "/worldbox diplo respond $m counter THREAT $AI_POLITY" >>"$RESULT"
+    rep=$(srv "/execute as @a at @s run worldbox diplo send PEACE $AI_POLITY")
+    printf "%s\n" "$rep" >>"$RESULT"
+    case "$rep" in
+      *失败*)
+        rep=$(srv "/execute as @a at @s run worldbox diplo send ALLIANCE $AI_POLITY")
+        printf "%s\n" "$rep" >>"$RESULT"
+        ;;
+    esac
+    m2=$(srv "/worldbox diplo inbox $AI_POLITY" | newest_mail)
+    note "  第二封 id=$m2（阳性对照用）"
+    if [ "${m2:-0}" -gt 0 ] 2>/dev/null; then
+      srv "/worldbox diplo respond $m2 counter PEACE $AI_POLITY" >>"$RESULT"
+    fi
+  fi
+  # 面板每帧按快照重画；关掉再开一次，保证读到刚到的信。
+  sleep 2
+  key Escape
+  sleep 1
+  key B
+  sleep 3
+  note "  G283 收件箱按键读数："
+  log_text | grep -a "[diplo-inbox]" | sed "s/^.*\[diplo-inbox\]/[diplo-inbox]/" | tail -10 >>"$RESULT"
+fi
+
 crop_vassals || true
 
 echo "== 场景结束，产物 =="
