@@ -2,7 +2,7 @@ package com.yumo233.worldbox.sandbox;
 
 import net.minecraft.server.MinecraftServer;
 
-import com.yumo233.worldbox.net.SimStateRecord;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.SimStore;
 
 /**

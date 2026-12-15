@@ -1,7 +1,7 @@
 package com.yumo233.worldbox.sandbox;
 
 import com.yumo233.worldbox.WorldBoxMod;
-import com.yumo233.worldbox.net.SimStateRecord;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;

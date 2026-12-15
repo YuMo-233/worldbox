@@ -79,10 +79,10 @@ public interface SimControl {
      * 这样恢复后再 {@link #foundCity} 得到的新 id 不会撞车。
      *
      * <p>{@code state} 里的 {@code dataVersion} 必须是模拟核心认得的版本（模拟核心只认
-     * {@link com.yumo233.worldbox.net.SimStateRecord#DATA_VERSION}），不认就整份丢弃（调用方负责）。
+     * {@link SimStateRecord#DATA_VERSION}），不认就整份丢弃（调用方负责）。
      * 必须在服务端主线程调用。{@code null} 当空局处理。
      */
-    void restoreState(com.yumo233.worldbox.net.SimStateRecord state);
+    void restoreState(SimStateRecord state);
 
     /**
      * 把当前模拟核心清成「空局」：一个王国都没有、一座城都没有，day 归零，速度归零，
@@ -96,5 +96,5 @@ public interface SimControl {
      * 导出的对象是<b>当前值</b>（不是构造时的参数）：day/speed/人口/城墙都会跟着跑到现在。
      * 必须在服务端主线程调用。
      */
-    com.yumo233.worldbox.net.SimStateRecord currentState();
+    SimStateRecord currentState();
 }

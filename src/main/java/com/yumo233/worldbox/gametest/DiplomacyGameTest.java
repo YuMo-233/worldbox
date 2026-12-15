@@ -10,7 +10,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
 
-import com.yumo233.worldbox.net.SimStateRecord;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
