@@ -8,13 +8,14 @@
   * 近景真画出来没有   = DIST-B 同行的可见锚点「窗口=WxH 锚点=N: x,y …」+ 近景 off/on 差分
                           在锚点 ±14px 小窗内扣掉 on/on2 的动画背景后仍 ≥3 个变化像素，且命中的锚点要严格过半
   * 全盘俯瞰居民批量     = C 段 RES-C 的「纸片=N」、DIST-C 的「居民分布 城=N 各城=a/b/c 点=M」
-  * 全盘俯瞰居民点分布   = C 段 board on/off 差分按 32px 粗格降采样后的「彼此分开的簇」数
+  * 全盘俯瞰居民点分布   = C 段 board on/off 差分扣掉 on/on2 同状态动画背景（云/水面）后，
+                          按 32px 粗格降采样数「彼此分开的簇」数
                           （A 段机位视野只有 ±100 格、看不到城，只负责量人的像素尺寸）
 断言：跳过=0、正交纸片成批（≥20）且跨城分布、正交纸片尺寸每个样本都在 ±4px 内、人不比房子大、近景 30 格以外还有成批纸片人、
       且这些纸片人的屏幕锚点上真有像素变化（档位计数只当诊断，不单独当「画出来了」的证据）。
 """
 import argparse, os, re, sys
-from PIL import Image
+from PIL import Image, ImageChops, ImageFilter
 
 DIFF_CH = 10
 # 正交段「居民点成批」的下限。名册上千人、俯瞰一屏覆盖整张盘，画面里只出现 1~2 个点是取数口径的
@@ -24,6 +25,7 @@ ORTHO_MIN_CITIES = 3       # DIST-C「居民分布 城=N」：整盘绘制清单
 ORTHO_MIN_PER_CITY = 8     # DIST-C「各城=a/b/c」：至少 3 座城各自达到这么多个点
 ORTHO_MIN_CLUSTERS = 2     # 全盘机位 board on/off 差分里彼此分开的居民点簇（32px 粗格）至少几处
                             # （机位摆在南边两城中间，城 (24,24) 与城 (1000,24) 都在画面里 → 两簇）
+ORTHO_BG_DILATE = 4        # 动画背景掩码外扩像素：云/水面两拍之间有位移，扩一圈才不会留下边的残差
 # 近景锚点小窗：半径（图像像素）与「窗内非背景变化像素」下限。
 ANCHOR_R = 14
 ANCHOR_SIG = 3
@@ -88,6 +90,32 @@ def blobs(mask):
                         stack.append((nx, ny))
             out.append({"x": minx, "y": miny, "w": maxx - minx + 1, "h": maxy - miny + 1, "area": area})
     return out
+
+
+def diff_mask_img(a, b, thr=None):
+    """和 diff_mask 同义，但走 Pillow：返回 255/0 的 L 图，任意像素通道差 > thr 记为变化。"""
+    thr = DIFF_CH if thr is None else thr
+    r, g, b_ = ImageChops.difference(a, b).split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b_).point(lambda v: 255 if v > thr else 0)
+
+
+def dilate(img, radius):
+    """把掩码向外扩 radius 像素。云/水面在两拍之间会小位移，扩一圈才不会留一圈「边」冒充居民点。"""
+    return img.filter(ImageFilter.MaxFilter(2 * radius + 1)) if radius > 0 else img
+
+
+def coarse_components_img(img, cell=32, min_px=6):
+    """coarse_components 的 Pillow 版：按 cell 格统计命中像素数，再数彼此分开的簇。"""
+    w, h = img.size
+    cols, rows = (w + cell - 1) // cell, (h + cell - 1) // cell
+    grid = [[False] * cols for _ in range(rows)]
+    for cy in range(rows):
+        y0, y1 = cy * cell, min(h, (cy + 1) * cell)
+        for cx in range(cols):
+            box = (cx * cell, y0, min(w, (cx + 1) * cell), y1)
+            if img.crop(box).histogram()[255] >= min_px:
+                grid[cy][cx] = True
+    return len([b for b in blobs(grid) if b["area"] >= 1])
 
 
 def coarse_components(mask, cell=32, min_px=6):
@@ -274,15 +302,27 @@ def main():
     for bname, bimg in (("board-off.png", b_off), ("board-on.png", b_on), ("board-on2.png", b_on2)):
         check("G " + bname + " 非黑", non_black(bimg) > 0.05,
               "亮点比例 %.3f 尺寸 %s" % (non_black(bimg), bimg.size))
-    bmask, bratio = diff_mask(b_off, b_on)
-    _, bratio2 = diff_mask(b_on, b_on2)
-    clusters = coarse_components(bmask)
-    info["board_clusters"] = clusters
+    bmask_img = diff_mask_img(b_off, b_on)
+    bg_img = diff_mask_img(b_on, b_on2)
+    bw, bh = b_off.size
+    total_px = float(bw * bh)
+    bratio = bmask_img.histogram()[255] / total_px
+    bratio2 = bg_img.histogram()[255] / total_px
     info["board_changed"] = round(bratio, 5)
     check("N3 全盘俯瞰阴性对照（同状态两拍）", bratio2 < 0.005, "变化像素比例 %.5f" % bratio2)
-    check("O6 全盘俯瞰居民点分散在多处（粗格簇≥%d）" % ORTHO_MIN_CLUSTERS,
-          clusters >= ORTHO_MIN_CLUSTERS and bratio > 0.0,
-          "粗格簇 %d 处，变化像素比例 %.5f（要求 簇≥%d）" % (clusters, bratio, ORTHO_MIN_CLUSTERS))
+    # 扣掉动画背景（照近景段 B6 的办法）：board-on vs board-on2 是同状态两拍，它们的差分就是
+    # 云 / 水面这类自己会动的东西；从 off/on 差分里扣掉这些像素（再外扩一圈盖住小位移），
+    # 剩下的才是「开居民开关才出现」的变化。不扣的话，云在两处相隔 32px 的粗格里变了色就能让 O6 假过。
+    bg_dil = dilate(bg_img, ORTHO_BG_DILATE)
+    residual_img = ImageChops.subtract(bmask_img, bg_dil)
+    residual_ratio = residual_img.histogram()[255] / total_px
+    clusters = coarse_components_img(residual_img)
+    info["board_clusters"] = clusters
+    info["board_residual"] = round(residual_ratio, 5)
+    check("O6 全盘俯瞰居民点分散在多处（扣掉动画背景后粗格簇≥%d）" % ORTHO_MIN_CLUSTERS,
+          clusters >= ORTHO_MIN_CLUSTERS and residual_ratio > 0.0,
+          "粗格簇 %d 处，扣背景后变化像素比例 %.5f（原差分 %.5f，要求 簇≥%d）"
+          % (clusters, residual_ratio, bratio, ORTHO_MIN_CLUSTERS))
 
     # 近景「远处还有人」用渲染器逐人档位计数，不用像素差分：
     # 透视段纸片是贴地四边形，低俯角下几乎成一条线，差分连通域只会数到会动的云/水面（旧版 60 块就是这么来的）。
