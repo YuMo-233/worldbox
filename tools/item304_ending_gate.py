@@ -23,17 +23,25 @@ QUEUE_RE = re.compile(r"队列=\[(.*?)\]")
 FIELD_RE = re.compile(r"胜者=\[(.*?)\] 对手=\[(.*?)\] 天数=\[(.*?)\]")
 MSG_RE = re.compile(r"文案=\[(.*?)\]\s+成就=")
 KIND_RE = re.compile(r"结算数据=\{(.*?)\}")
-# 布局探针（四块 + 快捷栏的真矩形）：门禁自己再算一遍相交，不只信 Java 报的 交叠=[]
+# 布局探针（在场各块 + 快捷栏的真矩形）：门禁自己再算一遍相交，不只信 Java 报的 交叠=[]。
+# 少读一块就等于把「成就被建城放置框压住」这种事故漏过去 —— 640×360 那张截图就是这么红起来的。
 LAYOUT_RE = re.compile(r"布局 .*?结算=(\([^)]*\)|\(无\)) 日志=(\([^)]*\)|\(无\)) "
                        r"成就=(\([^)]*\)|\(无\)) 提示=(\([^)]*\)|\(无\)) "
+                       r"放置=(\([^)]*\)|\(无\)) 选中=(\([^)]*\)|\(无\)) "
                        r"快捷栏=(\([^)]*\)|\(无\))")
 BOX_RE = re.compile(r"\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)")
 PLACEHOLDER_RE = re.compile(r"占位可见=(\S+)")
 DEMO_RE = re.compile(r"演示标=\[(.*?)\]")
 LAST_BOTTOM_RE = re.compile(r"末行底=([-\d.]+)")
-BLOCKS = ("结算", "日志", "成就", "提示")
-PAIRS = (("结算", "日志"), ("结算", "成就"), ("结算", "提示"),
-         ("日志", "成就"), ("日志", "提示"), ("成就", "提示"))
+# 年表逐行读数（天数/事件/政体）：事件名必须是真的译名，不能是短横或 city_founded 这种标识符
+CHRON_RE = re.compile(r"年表=\[(.*?)\]")
+BLOCKS = ("结算", "日志", "成就", "提示", "放置", "选中")
+# 两两全组合，不手写：加一块自动进组合，避免「加了新块忘了加对」这种假绿”。
+PAIRS = tuple((BLOCKS[i], BLOCKS[j])
+              for i in range(len(BLOCKS))
+              for j in range(i + 1, len(BLOCKS)))
+# 各态都得出图：没有「这一态不截图」的例外（以前 expired 传 None 就漏了检查）。
+EXPECTED_STATES = ("clear", "last", "time", "empty", "ach", "toast", "expired")
 
 
 class Check:
@@ -110,7 +118,7 @@ def fit_check(check, name, line, vw=None, vh=None):
 
 
 def boxes_of(line):
-    """把布局探针那五个矩形拆出来；缺的直接置 None。"""
+    """把布局探针那几块矩形拆出来（结算/日志/成就/提示/放置/选中 + 快捷栏）；缺的直接置 None。"""
     m = LAYOUT_RE.search(line)
     if not m:
         return None
@@ -129,14 +137,14 @@ def overlap(a, b, slack=0.5):
 
 
 def layout_checks(check, tag, state, block, vw, vh):
-    """四块互不压 + 不压快捷栏 + 不出视口 + 子块末行没被自身下沿裁掉。"""
+    """在场各块两两不压 + 不压快捷栏 + 不出视口 + 子块末行没被自身下沿裁掉。"""
     line = grab(block, "布局 ")
     if not line:
-        check.bad("%s/%s：读不到布局探针（四块矩形没打出来）" % (tag, state))
+        check.bad("%s/%s：读不到布局探针（各块矩形没打出来）" % (tag, state))
         return
     if "来源=无" in line:
         if state == "clear":
-            check.ok("%s/clear：四块一条都没画（没有空盒子占位）" % tag)
+            check.ok("%s/clear：各块一条都没画（没有空盒子占位）" % tag)
         else:
             check.bad("%s/%s：布局探针没打出来（%s）" % (tag, state, line[:50]))
         return
@@ -146,26 +154,25 @@ def layout_checks(check, tag, state, block, vw, vh):
         return
     if state == "clear":
         if all(boxes[n] is None for n in BLOCKS):
-            check.ok("%s/clear：四块一块都没画（没有空盒子占位）" % tag)
+            check.ok("%s/clear：各块一块都没画（没有空盒子占位）" % tag)
         else:
             check.bad("%s/clear：没数据却画了块（%s）" % (tag, {n: boxes[n] for n in BLOCKS if boxes[n]}))
         return
     if all(boxes[n] is None for n in BLOCKS):
-        check.bad("%s/%s：四块一块都没画（空态之外不该这样）" % (tag, state))
+        check.bad("%s/%s：各块一块都没画（空态之外不该这样）" % (tag, state))
         return
     clashes = ["%s-%s" % pair for pair in PAIRS if overlap(boxes[pair[0]], boxes[pair[1]])]
+    shown = {n: boxes[n] for n in BLOCKS if boxes[n] is not None}
     if clashes:
-        check.bad("%s/%s：四块互相压（%s） 结算=%s 日志=%s 成就=%s 提示=%s"
-                  % (tag, state, "、".join(clashes), boxes["结算"], boxes["日志"],
-                     boxes["成就"], boxes["提示"]))
+        check.bad("%s/%s：块互相压（%s） %s"
+                  % (tag, state, "、".join(clashes), shown))
     else:
-        check.ok("%s/%s：四块两两不压（结算%s 日志%s 成就%s 提示%s）"
-                 % (tag, state, boxes["结算"], boxes["日志"], boxes["成就"], boxes["提示"]))
+        check.ok("%s/%s：在场各块两两不压（%s）" % (tag, state, shown))
     onbar = [n for n in BLOCKS if overlap(boxes[n], boxes["快捷栏"])]
     if onbar:
         check.bad("%s/%s：压到快捷栏了（%s，快捷栏 %s）" % (tag, state, "、".join(onbar), boxes["快捷栏"]))
     else:
-        check.ok("%s/%s：四块都给快捷栏让开了一条带子（快捷栏 %s）" % (tag, state, boxes["快捷栏"]))
+        check.ok("%s/%s：各块都给快捷栏让开了一条带子（快捷栏 %s）" % (tag, state, boxes["快捷栏"]))
     out = []
     for name in BLOCKS:
         b = boxes[name]
@@ -176,7 +183,7 @@ def layout_checks(check, tag, state, block, vw, vh):
     if out:
         check.bad("%s/%s：出视口了（%s，视口 %dx%d）" % (tag, state, "、".join(out), vw, vh))
     else:
-        check.ok("%s/%s：四块都在 %dx%d 里" % (tag, state, vw, vh))
+        check.ok("%s/%s：在场各块都在 %dx%d 里" % (tag, state, vw, vh))
 
     # 子块末行别被自己下沿裁掉：最后一行底 <= 容器底
     for name, prefix in (("成就", "成就列表 "), ("提示", "成就提示 ")):
@@ -249,20 +256,77 @@ def toast_checks(check, tag, state, block):
     if dup:
         check.bad("%s/%s：同一个成就弹了多条（重复=%s）" % (tag, state, "、".join(dup)))
         return
+    if queue is not None:
+        stray = [x for x in drawn if x not in queue]
+        if stray:
+            check.bad("%s/%s：屏幕上的提示不在队列里（%s）" % (tag, state, "、".join(stray)))
+        else:
+            check.ok("%s/%s：画出来的 %d 条都在队列里" % (tag, state, len(drawn)))
+    # 提示固定贴底居中，建城放置框也贴右下摆着 —— 撞上了就得横向让开，不许叠着画
+    lay = grab(block, "布局 ")
+    boxes = boxes_of(lay) if lay else None
+    rect = rect_of(line)
+    if boxes and boxes.get("放置") and rect:
+        if overlap(rect, boxes["放置"]):
+            check.bad("%s/%s：提示压在建城放置框上（提示 (%.1f,%.1f,%.1f,%.1f)，放置框 %s）"
+                      % (tag, state, rect[0], rect[1], rect[2], rect[3], boxes["放置"]))
+            return
+        check.ok("%s/%s：提示与建城放置框错开了（提示 x=%.1f..%.1f，放置框 x=%.1f..%.1f）"
+                 % (tag, state, rect[0], rect[0] + rect[2],
+                    boxes["放置"][0], boxes["放置"][0] + boxes["放置"][2]))
     check.ok("%s/%s：提示 %d 条，条数=不同成就数（无重复）" % (tag, state, count))
+
+
+PLACEHOLDERS = ("", "-", "—")
+
+
+def chronicle_checks(check, tag, state, block):
+    """年表每行都得读得出「天数/事件/政体」三段，事件名走翻译键（不是短横、不是原始标识符）。"""
+    line = grab(block, "终局结算 ")
+    if not line:
+        return
+    m = CHRON_RE.search(line)
+    if not m:
+        check.bad("%s/%s：终局结算读数里没有 年表=[...] 字段" % (tag, state))
+        return
+    raw = m.group(1).strip()
+    rows = [r for r in raw.split("|") if r.strip()]
+    if not rows:
+        check.bad("%s/%s：年表读数是空的（画了行却没记下来）" % (tag, state))
+        return
+    bad_rows = []
+    for row in rows:
+        parts = row.split("/")
+        if len(parts) != 3:
+            bad_rows.append("%s（不是三段）" % row)
+            continue
+        day, label, name = (p.strip() for p in parts)
+        if not day.isdigit():
+            bad_rows.append("%s（天数不是数字）" % row)
+        elif label in PLACEHOLDERS:
+            bad_rows.append("%s（事件名是空/短横：翻译键没接上）" % row)
+        elif "_" in label:
+            bad_rows.append("%s（事件名是原始标识符）" % row)
+        elif name in PLACEHOLDERS:
+            bad_rows.append("%s（政体名是空/短横）" % row)
+    if bad_rows:
+        check.bad("%s/%s：年表行读不通（%s）" % (tag, state, "；".join(bad_rows)))
+    else:
+        check.ok("%s/%s：年表 %d 行都是「天数/事件/政体」三段可读（%s）"
+                 % (tag, state, len(rows), rows[0]))
 
 
 def check_segment(check, tag, block, vw, vh, shots):
     expect_vp = "%dx%d" % (vw, vh)
-    for state, png in (("clear", "clear.png"), ("last", "last.png"), ("time", "time.png"),
-                       ("empty", "empty.png"), ("ach", "ach.png"), ("toast", "toast.png"),
-                       ("expired", None)):
+    for state in EXPECTED_STATES:
         if state not in block:
             check.bad("%s：缺 %s 态的读数" % (tag, state))
     for state in sorted(block):
         layout_checks(check, tag, state, block[state], vw, vh)
         text_checks(check, tag, state, block[state])
         toast_checks(check, tag, state, block[state])
+        if state in ("last", "time"):
+            chronicle_checks(check, tag, state, block[state])
     if block:
         vp = None
         for state in ("last", "time", "empty", "ach"):
@@ -275,8 +339,9 @@ def check_segment(check, tag, block, vw, vh, shots):
             check.bad("%s：逻辑视口不是 %s（读到 %s）" % (tag, expect_vp, vp.group(0) if vp else "无"))
 
     def png_exists(state):
-        if png is None:
-            return True
+        # 以前这里读的是外层 for 的 png 变量（循环结束恒为 None / 漏一态），等于永远不打这个检查。
+        # 现在按 state 自己拼文件名，七个态一张都跑不掉。
+        png = "%s.png" % state
         path = os.path.join(shots, "%s-%s" % (tag, png))
         if not os.path.exists(path):
             check.bad("%s：缺图 %s" % (tag, path))

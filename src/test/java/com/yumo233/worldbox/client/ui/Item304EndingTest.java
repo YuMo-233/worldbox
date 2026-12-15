@@ -20,24 +20,40 @@ class Item304EndingTest {
     // ---------------------------------------------------------------- 落位算式
 
     @Test
-    @DisplayName("成就提示条数按视口高切：854×480 三条、640×360 一条、再矮一条都不挂")
+    @DisplayName("成就提示条数按视口高切：两档都挂得满三条，再矮就往下减")
     void toastRowsFitViewport() {
-        int top = EndingPanel.PANEL_TOP;
-        int maxH = EndingPanel.PANEL_MAX_HEIGHT;
-        assertEquals(CommandReceiptLines.MAX_VISIBLE, EndingToastBand.rows(480, top, maxH),
+        assertEquals(CommandReceiptLines.MAX_VISIBLE,
+                EndingToastBand.rows(480, EndingPanel.PANEL_TOP, EndingToastBand.panelMaxHeight(480)),
                 "854×480 那条带子够挂满三条");
-        assertEquals(1, EndingToastBand.rows(360, top, maxH), "640×360 只够一条，硬画两条会压快捷栏");
-        assertEquals(0, EndingToastBand.rows(320, top, maxH), "再矮就一条都挂不下，宁可不画");
+        assertEquals(CommandReceiptLines.MAX_VISIBLE,
+                EndingToastBand.rows(360, EndingPanel.PANEL_TOP, EndingToastBand.panelMaxHeight(360)),
+                "640×360 面板收矮（maxHeight=215）之后也挂得满三条");
+        // 老口径留个对照：面板还按 256 摆的时候，640 档只剩 22px，一条都画不顺
+        assertEquals(1, EndingToastBand.rows(360, EndingPanel.PANEL_TOP, EndingPanel.PANEL_MAX_HEIGHT),
+                "面板不随视口收的时候，640×360 只够一条 —— 这就是要收的理由");
+        // 面板有 MIN_PANEL_HEIGHT 兜底，再矮也不会继续缩 —— 那一档靠「一条都挂不下」收场
+        assertEquals(0, EndingToastBand.rows(210, EndingPanel.PANEL_TOP, EndingToastBand.panelMaxHeight(210)),
+                "视口矮到面板缩到底了，提示一条都挂不下，宁可不画");
     }
 
     @Test
-    @DisplayName("结算面板下沿给快捷栏留出带子：48+256 落在 480-22 以上")
+    @DisplayName("结算面板下沿给快捷栏留出带子：两档都停在快捷栏上沿之上，小视口还得留出三条提示")
     void panelLeavesBandForHotbar() {
-        int panelBottom = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT;
-        assertTrue(panelBottom < 480 - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
-                "854×480 下结算面板必须停在快捷栏上沿之上");
-        assertTrue(panelBottom < 360 - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
-                "640×360 下同样要留在快捷栏上沿之上");
+        for (int vh : new int[] {480, 360}) {
+            int panelBottom = EndingPanel.PANEL_TOP + EndingToastBand.panelMaxHeight(vh);
+            assertTrue(panelBottom < vh - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
+                    vh + " 档：结算面板必须停在快捷栏上沿之上");
+            assertTrue(panelBottom + EndingToastBand.TOP_SAFE
+                            + CommandReceiptLines.MAX_VISIBLE * EndingToastBand.ROW_PITCH
+                    <= vh - OverlayBudget.VANILLA_HOTBAR_HEIGHT - EndingToastBand.BOTTOM_SAFE,
+                    vh + " 档：面板下沿到快捷栏之间要放得下三条提示（不留就得少挂提示）");
+        }
+        assertEquals(EndingPanel.PANEL_MAX_HEIGHT, EndingToastBand.panelMaxHeight(480),
+                "大视口不能缩：上限就是 CSS 里那 256");
+        assertTrue(EndingToastBand.panelMaxHeight(360) < EndingPanel.PANEL_MAX_HEIGHT,
+                "640×360 必须比 256 矮，否则三条提示挤不进那条带子");
+        assertEquals(EndingPanel.MIN_PANEL_HEIGHT, EndingToastBand.panelMaxHeight(200),
+                "再矮也不缩到连标题都放不下，靠少挂提示过日子");
     }
 
     // ---------------------------------------------------------------- EndingRows

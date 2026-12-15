@@ -103,7 +103,10 @@ public final class EndingCommands {
 
     private static int clear(CommandSourceStack source) {
         EndingClientState.clearPreview();
-        AchievementToast.forgetToasts();
+        // reset() 而不是 forgetToasts()：只清「已弹过」的话，屏幕上的旧提示和队列还挂着，
+        // 重新上屏时先看到上一份夹具的一行（等于两段夹具糊在一起）。这一个口子把队列、
+        // 去重表、文档一起清。
+        AchievementToast.reset();
         EndingClientState.accept(null, null);
         source.sendSuccess(() -> Component.literal("终局结算已清空，回到空态"), false);
         return 1;
@@ -112,7 +115,10 @@ public final class EndingCommands {
     /** 夹具：把假数据塞进同一条渲染路径。*/
     private static int preview(CommandSourceStack source, String kind) {
         EndingData data = "time_up".equals(kind) ? EndingFixture.timeUp() : EndingFixture.lastPolity();
-        AchievementToast.forgetToasts();
+        // reset() 而不是 forgetToasts()：只清「已弹过」的话，屏幕上的旧提示和队列还挂着，
+        // 重新上屏时先看到上一份夹具的一行（等于两段夹具糊在一起）。这一个口子把队列、
+        // 去重表、文档一起清。
+        AchievementToast.reset();
         EndingClientState.applyPreview(data, EndingFixture.achievements());
         source.sendSuccess(() -> Component.literal("终局结算夹具 = " + kind + "（面板上有「预览」角标）"), false);
         return 1;
@@ -120,7 +126,10 @@ public final class EndingCommands {
 
     /** 空态夹具：preview=true 但数据为 null → 面板走「为什么是空的」那一支。 */
     private static int previewEmpty(CommandSourceStack source) {
-        AchievementToast.forgetToasts();
+        // reset() 而不是 forgetToasts()：只清「已弹过」的话，屏幕上的旧提示和队列还挂着，
+        // 重新上屏时先看到上一份夹具的一行（等于两段夹具糊在一起）。这一个口子把队列、
+        // 去重表、文档一起清。
+        AchievementToast.reset();
         EndingClientState.applyPreview(null, null);
         source.sendSuccess(() -> Component.literal("终局结算空态夹具已上屏（面板上有「预览」角标）"), false);
         return 1;
@@ -147,7 +156,10 @@ public final class EndingCommands {
         if (current == null) {
             current = EndingFixture.timeUp();
         }
-        AchievementToast.forgetToasts();
+        // reset() 而不是 forgetToasts()：只清「已弹过」的话，屏幕上的旧提示和队列还挂着，
+        // 重新上屏时先看到上一份夹具的一行（等于两段夹具糊在一起）。这一个口子把队列、
+        // 去重表、文档一起清。
+        AchievementToast.reset();
         EndingClientState.applyPreview(current, EndingFixture.achievements());
         source.sendSuccess(() -> Component.literal("成就夹具已上屏（2 项达成，其余置灰）"), false);
         return 1;

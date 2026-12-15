@@ -21,6 +21,11 @@ public final class EndingToastBand {
     /** 底下离快捷栏上沿留的缝。 */
     public static final int BOTTOM_SAFE = 6;
 
+    /** 结算面板在 CSS 里的上沿 / 高度上限 / 最小高度（与 {@code ending.css} 的 top、max-height 对齐）。 */
+    public static final int PANEL_TOP = 48;
+    public static final int PANEL_CEILING = 256;
+    public static final int PANEL_FLOOR = 120;
+
     private EndingToastBand() {
     }
 
@@ -31,6 +36,20 @@ public final class EndingToastBand {
      * @param panelTop       结算面板上沿
      * @param panelMaxHeight 结算面板最大高
      */
+    /**
+     * 结算面板在这一档视口下最多能有多高。
+     *
+     * <p>面板下沿到快捷栏上沿之间是提示的地盘：按 256 摆完，640×360 只剩 22 px，三条提示只
+     * 挂得下一条（硬画就压快捷栏）。所以小视口把面板收矮一点，反过来给提示留满三条的位置。
+     * 854×480 算出来 335 > 256，老口径不变。算在这里而不是 {@code EndingPanel} 上，是因为那边
+     * 一碰 Minecraft 类型就没法用普通 JUnit 测。</p>
+     */
+    public static int panelMaxHeight(int viewportHeight) {
+        int reserved = PANEL_TOP + OverlayBudget.VANILLA_HOTBAR_HEIGHT + TOP_SAFE + BOTTOM_SAFE
+                + CommandReceiptLines.MAX_VISIBLE * ROW_PITCH;
+        return Math.max(PANEL_FLOOR, Math.min(PANEL_CEILING, viewportHeight - reserved));
+    }
+
     public static int rows(int viewportHeight, int panelTop, int panelMaxHeight) {
         int bandTop = panelTop + panelMaxHeight + TOP_SAFE;
         int bandBottom = viewportHeight - OverlayBudget.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
