@@ -47,7 +47,7 @@ public final class EndingCommands {
                         .then(Commands.literal("empty")
                                 .executes(context -> previewEmpty(context.getSource())))
                         .then(Commands.literal("clear")
-                                .executes(context -> clear(context.getSource())))));
+                                .executes(context -> clear(context.getSource()))));
 
         LiteralArgumentBuilder<CommandSourceStack> achievements = Commands.literal("achievements")
                 .executes(context -> achStatus(context.getSource()))
@@ -67,7 +67,7 @@ public final class EndingCommands {
                 .then(Commands.literal("toast")
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(context -> achToast(context.getSource(),
-                                        StringArgumentType.getString(context, "id"))));
+                                        StringArgumentType.getString(context, "id")))));
 
         CommandNode<CommandSourceStack> worldbox = event.getDispatcher().getRoot().getChild("worldbox");
         if (worldbox == null) {
