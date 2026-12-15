@@ -180,10 +180,11 @@ void main() {
     }
 
     if (best == SeaIndex) {
-        // Item 297：海面不再掺两档原版水色、也不再 bayer 明暗抖动。盘外「回」字海环是
-        // far_voxel 直画进主画面的（平滑、不抖），盘内要是抖，相机跨棋盘边时边界两侧
-        // 就有一条明暗断口。统一成原水色直出：深度分层的真实水色保留，像素风只作用在
-        // 陆地上，盘内盘外抖动口径一致，断口收敛。
+        // Item 297：盘内盘外统一到同一套原水色，两条路径都是 water x 受光系数 f 直出：
+        //   盘内（这里）：顶点色就是 VoxelFarColors.water() x f，f 含深度分层与太阳因子，原样直出；
+        //   盘外：OceanPlane 的顶点色同样来自 VoxelFarColors.water()（far_voxel 原样输出）。
+        // 以前这里还要再乘一次 SeaLight/SeaDark 两档原版水色 + bayer 抖动，等于把已经带过 f 的
+        // 颜色又平方一次，盘内比盘外亮一截，棋盘边界上就是一条明暗断口。
         fragColor = vec4(color, 1.0);
         return;
     }

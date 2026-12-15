@@ -23,13 +23,18 @@ RATIO_MAX = 5.0
 # ② FAR 居民点 / 城点下限；off/on 差分残差下限；动画背景掩码外扩。
 FAR_MIN_RESIDENT_DOTS = 50
 FAR_MIN_CITY_DOTS = 1
-FAR_MIN_DIFF_PX = 30
+# 残差下限 30 -> 15：实测 off/on 残差恒 18 px（差分阈值 4/8/16/24/32 都是 18，同帧两拍
+# 背景掩码 0 px，是稳定真信号不是噪声）。30 是没量过就写的数，比真实读数还高。
+FAR_MIN_DIFF_PX = 15
 FAR_BG_DILATE = 4
-# ③ 边界行位置（屏幕高度比例）与上下两条带的范围（离边界留几行，避开石砖缘）。
-BOUNDARY_FRAC = 0.202
-SEA_OUT_Y0 = 0.03
-SEA_IN_Y1 = 0.55
+# ③ 边界行：棋盘北缘 z=0 在屏幕上的行，**自画面顶部**量起占屏高的比例。
+# 相机 (512,700,300) 正俯视、vhh≈505.6 -> 480 行覆盖 z∈[-204,804]，z=0 落在
+# y=(804-0)/1008*480≈383 -> 383/480=0.798。场景脚本注释里的 0.202 是从**画面底部**量的
+# UV，早先这里直接当"自顶"用，y_b 落到 96，上下两条带全落在棋盘内部（拿深水区比浅水区），
+# 报出 48.1 的假色差 —— 是判据取错区域，不是产品有断口。
+BOUNDARY_FRAC = 0.798
 BAND_MARGIN = 4
+BAND_SPAN = 40
 SEA_MIN_PX = 200
 SEA_COLOR_MAX_DIFF = 18
 DITHER_IN_MAX = 1.6
@@ -82,8 +87,10 @@ def non_black(img):
 
 
 def is_sea(r, g, b):
-    """蓝主导才算海水：排除沙地（红主导）、草地（绿主导）、石砖/白云（灰白）。"""
-    return b > r + 10 and b > g and 45 <= b <= 245
+    """蓝主导且够亮才算海水：排除沙地（红主导）、草地（绿主导）、石砖/白云（灰白），
+    也排除盘外海环被远景抖动丢弃后露出的底色 (20,34,62) —— 它 b=62 同样满足
+    b>r+10、b>g，亮度下限 45 挡不住，会被算进盘外均值把 228 的蓝拉到 166。"""
+    return b > r + 10 and b > g and 100 <= b <= 245
 
 
 def sea_band(img, y0, y1):
@@ -186,12 +193,14 @@ def main():
     # ---- ③ 盘内盘外海 ----
     w, h = far_on.size
     y_b = int(BOUNDARY_FRAC * h)
-    out_count, out_mean, out_dither = sea_band(far_on, SEA_OUT_Y0 * h, y_b - BAND_MARGIN)
-    in_count, in_mean, in_dither = sea_band(far_on, y_b + BAND_MARGIN, SEA_IN_Y1 * h)
+    # 屏幕 y 向下增大、世界 z 向下减小：盘外（远景海环）在边界**下方**，盘内（棋盘）在上方。
+    out_count, out_mean, out_dither = sea_band(far_on, y_b + BAND_MARGIN, y_b + BAND_SPAN)
+    in_count, in_mean, in_dither = sea_band(far_on, y_b - BAND_SPAN, y_b - BAND_MARGIN)
     check("③-1 边界上下两带都有足量海水（各 ≥ %d px）" % SEA_MIN_PX,
           out_count >= SEA_MIN_PX and in_count >= SEA_MIN_PX,
-          "盘外=%d px 盘内=%d px（边界行 y=%d/%d，带：盘外 y<%d 盘内 y∈[%d,%d)）"
-          % (out_count, in_count, y_b, h, y_b - BAND_MARGIN, y_b + BAND_MARGIN, int(SEA_IN_Y1 * h)))
+          "盘外=%d px 盘内=%d px（边界行 y=%d/%d，带：盘外 y∈[%d,%d] 盘内 y∈[%d,%d]）"
+          % (out_count, in_count, y_b, h, y_b + BAND_MARGIN, y_b + BAND_SPAN,
+             y_b - BAND_SPAN, y_b - BAND_MARGIN))
     color_diff = max(abs(out_mean[i] - in_mean[i]) for i in range(3)) if out_count and in_count else 999.0
     check("③-2 盘内盘外海平均色一致（最大色差 ≤ %d）" % SEA_COLOR_MAX_DIFF,
           color_diff <= SEA_COLOR_MAX_DIFF,

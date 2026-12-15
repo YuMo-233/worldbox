@@ -368,7 +368,7 @@ public final class SandboxPixelRenderer {
                 RenderSystem.setShaderFogStart(1.0E7F);
                 RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection);
+                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection, pixelsPerCell);
                 logPixelFar(band, dots, artWidth, artHeight, pixelsPerCell);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
@@ -743,9 +743,9 @@ public final class SandboxPixelRenderer {
             return;
         }
         lastPixelFarLogMillis = now;
-        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={}",
+        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格",
                 band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
-                String.format(Locale.ROOT, "%.2f", pixelsPerCell));
+                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint());
     }
 
     /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */

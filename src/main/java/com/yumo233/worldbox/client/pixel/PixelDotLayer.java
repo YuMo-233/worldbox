@@ -36,12 +36,14 @@ public final class PixelDotLayer {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final VanillaMeshUploader UPLOADER = new VanillaMeshUploader();
 
-    /** 居民点上限：名册可能爆量，顶点不受控会拖垮帧率。 */
-    private static final int MAX_RESIDENT_DOTS = 4000;
+    /** 一个 1x1 格点（0.475 屏幕像素）盖不满一个屏幕像素时，按这个半径补一圈，让点站得住。 */
+    private static final int DOT_FOOTPRINT_PX = 1;
+    /** 补出来的点总数上限：名册可能爆量（云端一轮名册 1427 人），顶点不受控会拖垮帧率。 */
+    private static final int MAX_DOTS = 20000;
 
-    /** 这一帧画了多少点（诊断行用）。 */
-    public record Result(int residentDots, int cityDots) {
-        public static final Result EMPTY = new Result(0, 0);
+    /** 这一帧画了多少点（诊断行用）：居民点数、城点数、一个点盖住几格。 */
+    public record Result(int residentDots, int cityDots, int footprint) {
+        public static final Result EMPTY = new Result(0, 0, 1);
     }
 
     private PixelDotLayer() {}
@@ -49,7 +51,7 @@ public final class PixelDotLayer {
     /**
      * 把居民点和城市点画进当前绑定的缓冲（精灵画布）。必须在渲染线程、有 GL 上下文时调用。
      */
-    public static Result render(Matrix4f modelView, Matrix4f projection) {
+    public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell) {
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return Result.EMPTY;
@@ -57,46 +59,76 @@ public final class PixelDotLayer {
         List<SimSnapshot.ResidentInfo> residents = snapshot.residents();
         List<SimSnapshot.CityInfo> cities = snapshot.cities();
         // 居民开关（/worldbox view residents off）照旧生效：关掉时只画城点，
-        // 同机位 off/on 两拍的差分就只剩居民点，和以前纸片层的取证口径一致。
-        int residentQuads = ResidentRenderer.enabled()
-                ? Math.min(residents.size(), MAX_RESIDENT_DOTS) : 0;
-        int cityQuads = cities.size();
-        int quads = residentQuads + cityQuads;
-        if (quads == 0) {
+        // 同机位 off/on 两拍的差分就只剩居民点，和以前纸片层的取证口径一样。
+        int shown = ResidentRenderer.enabled() ? residents.size() : 0;
+        // 一个画布像素在屏幕上占多大：最远段一格只有 0.47 屏幕像素，1x1 格的居民点连一个
+        // 屏幕像素都盖不满，拉远了就「看不见人」。按 footprint 归整成覆盖块再画。
+        int footprint = dotFootprint(pixelsPerCell);
+        float size = footprint * 0.5F;
+        float offset = ((footprint & 1) == 0) ? -0.5F : 0.0F;
+        // 按这一帧实际要画的块数开数组：名册 1427 人时几十 KB，别每帧摆 20000 份。
+        int residentCap = Math.min(shown, MAX_DOTS);
+        int cityCap = Math.min(cities.size(), MAX_DOTS - residentCap);
+        int cap = residentCap + cityCap;
+        if (cap == 0) {
             return Result.EMPTY;
         }
-        float[] positions = new float[quads * 12];
-        int[] colors = new int[quads * 4];
-        int[] quadVerts = new int[quads * 4];
+        float[] positions = new float[cap * 12];
+        int[] colors = new int[cap * 4];
+        int[] quadVerts = new int[cap * 4];
         int q = 0;
-        // 居民点：1x1 格、亮灰白、抬半格高，免得被地形挡住。
-        for (int i = 0; i < residentQuads; i++) {
+        // 居民点：亮灰白；盖成一整块，免得一个人画出几个点。
+        for (int i = 0; i < residentCap; i++) {
             SimSnapshot.ResidentInfo r = residents.get(i);
             int groundY = FarTerrainClient.surfaceYAt((int) r.x(), (int) r.z());
             if (groundY < 0) {
                 groundY = TerritoryClaim.FALLBACK_Y;
             }
             q = addQuad(positions, colors, quadVerts, q,
-                    r.x() + 0.5F, groundY + 0.5F, r.z() + 0.5F, 0.5F, 0xFFFCFCF8);
+                    r.x() + 0.5F + offset, groundY + 0.5F, r.z() + 0.5F + offset,
+                    size, 0xFFFCFCF8);
         }
-        // 城点：2x2 格、政体色、抬得比居民点高一点（城的位置标记要更醒目）。
-        for (SimSnapshot.CityInfo city : cities) {
+        int residentsDrawn = q;
+        // 城点：政体色，块比居民点大一圈（城的标记要更醒目，至少 2 格）。
+        for (int i = 0; i < cityCap; i++) {
+            SimSnapshot.CityInfo city = cities.get(i);
             int groundY = FarTerrainClient.surfaceYAt(city.x(), city.z());
             if (groundY < 0) {
                 groundY = TerritoryClaim.FALLBACK_Y;
             }
             q = addQuad(positions, colors, quadVerts, q,
-                    city.x() + 0.5F, groundY + 0.6F, city.z() + 0.5F, 1.0F,
-                    snapshot.polityColor(city.polityId()));
+                    city.x() + 0.5F, groundY + 0.6F, city.z() + 0.5F,
+                    size * 2.0F, snapshot.polityColor(city.polityId()));
         }
-        FarGeometry geometry = new FarGeometry(positions, colors, quadVerts);
+        if (q == 0) {
+            return Result.EMPTY;
+        }
+        int quads = q;
+        FarGeometry geometry = new FarGeometry(
+                java.util.Arrays.copyOf(positions, quads * 12),
+                java.util.Arrays.copyOf(colors, quads * 4),
+                java.util.Arrays.copyOf(quadVerts, quads * 4));
         MeshUploader.MeshHandle handle = UPLOADER.upload(geometry, false);
         try {
             draw(handle, modelView, projection);
         } finally {
             UPLOADER.close(handle);
         }
-        return new Result(residentQuads, cityQuads);
+        return new Result(residentsDrawn, quads - residentsDrawn, footprint);
+    }
+
+    /**
+     * 一个居民点该盖多大：让它在屏幕上至少占 {@link #DOT_FOOTPRINT_PX} 个物理像素。
+     *
+     * @param pixelsPerCell 一格的屏幕投影（文案「一格投影」那个数）
+     * @return 边长（格），奇数（1/3/5…）；相机折回 2 避免忽大忽小
+     */
+    static int dotFootprint(double pixelsPerCell) {
+        if (!(pixelsPerCell > 1.0E-4)) {
+            return DOT_FOOTPRINT_PX;
+        }
+        int raw = (int) Math.ceil(DOT_FOOTPRINT_PX / pixelsPerCell);
+        return Math.max(DOT_FOOTPRINT_PX, raw | 1);
     }
 
     /** 写一个水平四边形（俯视逆时针 v00,v10,v11,v01），返回下一个写入位置。 */
