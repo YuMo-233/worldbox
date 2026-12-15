@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.state.BlockState;
@@ -72,6 +73,10 @@ public class FarMeshGameTest {
 
     @GameTest(template = "empty", timeoutTicks = 1800)
     public static void far_mesh_height_matches_terrain(GameTestHelper helper) {
+        // 前置：沙盘按刚生成的样子起算。前面用例的雕塑只清了覆盖表、真方块还留在板子上，
+        // 不重建的话，「高度图按地形噪声算」会跟被改造过的真方块天然对不上。
+        MinecraftServer server = helper.getLevel().getServer();
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         // 世界是跨用例共用的：前面的用例（造城/跳天）会把城市方块留在棋盘上，
         // 高度图只按地形噪声算，不清就会把别人的城墙当成地形对不上。

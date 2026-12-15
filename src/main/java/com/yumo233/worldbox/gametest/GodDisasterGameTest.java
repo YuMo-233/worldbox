@@ -77,6 +77,9 @@ public class GodDisasterGameTest {
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "g498")
     public static void godFireIgnitesAndBurnsOut(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 前置：沙盘从刚生成的状态起算。上一条用例留在板子上的平地，会让这里的
+        // 「造平地」找不到干净的地形（SculptService.reset 只清覆盖表，不动真方块）。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         SandboxSim sim = SimHost.startEmpty(server);
@@ -122,6 +125,8 @@ public class GodDisasterGameTest {
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "g499")
     public static void godFirePersistsAndStaysOut(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 前置：同上，先把沙盘恢复成刚生成的样子。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         SandboxSim sim = SimHost.startEmpty(server);

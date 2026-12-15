@@ -32,6 +32,7 @@ import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
@@ -82,6 +83,20 @@ public final class SandboxLevelFixture {
         }
         sandboxLevel = created;
         return created;
+    }
+
+    /**
+     * 前置：把沙盘恢复成「刚生成」的干净状态。
+     *
+     * <p>必须排在拿 {@code ServerLevel} 之前调用：重建会关掉旧层，之后还拿旧引用写方块，
+     * 等于往已经死掉的层里写。</p>
+     *
+     * <p>为什么不能只清服务状态就当作干净：{@code SculptService.reset} 只清内存里的按列覆盖表，
+     * 真实方块已经在板子里了。不重建就会出现「高度图按原始噪声算、真方块是上一条用例捏过的」，
+     * 之后所有「高度图 vs 真方块」的判据都会天然对不上。</p>
+     */
+    public static void resetTerrain(MinecraftServer server) {
+        SandboxLevels.rebuild(server, SandboxLevels.builtSeed(server));
     }
 
     private static ServerLevel create(MinecraftServer server) {
