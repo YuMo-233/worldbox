@@ -656,8 +656,11 @@ if printf '%s' "$GOD_B" | grep -q "来源=无"; then
 else
   note "FAIL B 没权限时面板还在（读数为 $GOD_B）"
 fi
-NEWBOX=$(client_log | tail -n +"$A_MARK" | grep -ac 'god-hitbox ')
-note "  B 段新打出的命中框条数 = $NEWBOX（应为 0）"
+# 产品不打 god-hitbox 行（实测 0 条），拿它数命中框永远是 0 —— 假绿。改成真探一次 RECT，
+# 数 el=wb-god 的条数：面板拆掉了，探针就不该再打出任何上帝面板元素。
+probe_rects
+NEWBOX=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -ac 'el=wb-god' || true)
+note "  B 段新打出的命中框条数 = ${NEWBOX:-0}（应为 0）"
 DETACH=$(client_log | tail -n +"$A_MARK" | grep -ac '上帝面板已拆下')
 note "  B 段「已拆下」日志条数 = $DETACH"
 shot "god-panel-denied"
@@ -687,7 +690,9 @@ probe_rects
 dbg_rect_dump "C-后" "$C_MARK"
 GOD_C2=$(god_info)
 note "  C 段分类（点 tab 后）：$(printf '%s' "$GOD_C2" | grep -oE '分类=[^ ]+' | head -1)"
-note "  C 段切换后 DOM 里的灾害格：$(python3 "$AUI_DOM_PY" docdump 2>/dev/null | grep -o 'god-cell-disaster-[a-z]*' | sort -u | tr '\n' ' ' | cut -c1-200)"
+# 云端 docdump 恒空（AUI 调试服只挂 toast 文档），改成读点 tab 后那一轮 RECT 探针里的灾害格。
+C_RECTS=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -aoE 'el=wb-god-cell:god-cell-disaster-[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++' | tr '\n' ' ')
+note "  C 段切换后探针里的灾害格：${C_RECTS:-（一个都没有）}"
 # 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
@@ -736,21 +741,14 @@ note "  D 段快捷栏格：$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=\(
 note "  D 段服务端快捷栏初填：$(server_log | grep -a '3D 快捷栏初填' | tail -1 | sed 's/^.*\[worldbox\] //')"
 note "  D 段服务端顺序更新：$(server_log | grep -a '快捷栏顺序更新' | tail -1 | sed 's/^.*\[worldbox\] //')"
 note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | head -1)"
-# 近景段当前的命中框：命中框日志是「变了才重打」的去抖，**最后一组就是当前状态**。
-# 取法：按 `上帝面板 可见=` 这道分界取最后一组（上一条分界之后、最后一条分界之前的所有 god-hitbox 行），
-# 这样窗口里不会混进上一段（俯瞰段）那组 4 tab + N 按钮。
-LAST_MARK=$(client_log | grep -an '上帝面板 可见=' | tail -1 | cut -d: -f1)
-PREV_MARK=$(client_log | grep -an '上帝面板 可见=' | tail -2 | head -1 | cut -d: -f1)
-if [ -n "${PREV_MARK:-}" ] && [ -n "${LAST_MARK:-}" ]; then
-  BOX_TAIL=$(client_log | sed -n "$((PREV_MARK + 1)),$((LAST_MARK))p")
-else
-  BOX_TAIL=$(client_log | grep -a 'god-hitbox ')
-fi
-NEW_CAT=$(rect_count 'wb-god-cat:')
-NEW_CELL=$(rect_count 'wb-god-cell:')
+# 近景段当前的命中框：取本段 probe_rects 那轮（RECT_MARK 起点）之后的 RECT 行。产品并不打
+# `上帝面板 可见=` 那行，用它当分界会把 LAST_MARK 算空、D_RECTS 退化成整份日志，把 A/C 段的 RECT
+# 行也算进来（上一跑「过滤零面积后 8/8」就是这么来的：A 段 4 tab + 4 能力格混进了近景段）。
+D_RECTS=$(client_log | tail -n +$(( RECT_MARK + 1 )) | grep -a 'RECT doc=')
+NEW_CAT=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cat:' || true)
+NEW_CELL=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cell:' || true)
 NEW_SLOT=$(printf '%s' "$GOD_D" | grep -oE 'slots=[0-9]+' | head -1 | cut -d= -f2)
 note "  D 段命中框（日志最后一组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
-D_RECTS=$(client_log | tail -n +$(( ${LAST_MARK:-1} + 1 )) | grep -a 'RECT doc=')
 D_CAT_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cat:' || true)
 D_CELL_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cell:' || true)
 D_CAT_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cat:' | grep -avE 'w=0 |h=0 ' | wc -l | tr -d ' ')
@@ -983,10 +981,9 @@ note "  G 段开面板日志：${G_OPEN:-（没打出来）}"
 note "  G 段鼠标日志：${G_MOUSE:-（没打出来）}"
 # 详情面板的格子是另一套位置（面板居中）：等它把新一组命中框打出来，**并且**重新探一次 RECT，
 # 否则 rect_of 读的仍是上一段（俯瞰段）那套旧行，tap 就落到空处。
-for i in $(seq 1 20); do
-  client_log | tail -n +$((G_MARK + 1)) | grep -aq 'god-hitbox god-cell-' && break
-  sleep 0.5
-done
+# 别等 `god-hitbox god-cell-` 那种行：产品根本不打 god-hitbox（实测 0 条），白等 10 秒。
+# probe_rects 自己会等到 RECT-END，拿到的一定是详情面板这一刻的几何。
+sleep 1
 probe_rects
 if printf '%s' "$G_OPEN" | grep -q 'source=hotbar' && printf '%s' "$G_OPEN" | grep -q 'screen=true'; then
   note "PASS G E 键开出了详情面板，而且 AUI 真在画（screen=true：MC 没开任何界面，AUI 才画得出来）"
@@ -1029,13 +1026,18 @@ fi
 # 这里**不再先点「灾害 tab」**：详情面板把 12 个格子全露出来（GodPanel.cacheBoxes 详情分支
 # 不再按当前分类过滤），根本没有 tab 可点。上一跑就是照俯瞰段的习惯点了 tab —— 近景详情面板里
 # 那个元素不存在，坐标读不到，落到 (0,0) 还回 ok，后面整段全红。
-G_CELL_ID=$(printf '%s' "$AUI_DOM_PY")
-note "  G 段详情面板里的能力格：$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-[a-z-]*' | sort -u | tr '\n' ' ' | cut -c1-300)"
+# 详情面板里有哪些格：**只认 RECT 探针这一轮的读数**。云端 AUI 调试服只挂 devtools/toast 一个 active 文档，
+# god 面板文档不在 Target.list 里，docdump 云端恒空（上一跑「C 段切换后 DOM 里的灾害格：」就是空的那种）。
+# 详情面板把 12 格全露出来，探针这一轮就必然打出 12 条 el=wb-god-cell:* —— 拿到列表再挑。
+probe_rects
+G_CELLS_RECT=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a "RECT doc=" \
+  | grep -aoE "el=wb-god-cell:[a-zA-Z0-9_-]+ " | sed "s/^el=wb-god-cell://;s/ $//" | awk "!seen[$0]++")
+note "  G 段详情面板里的能力格：$(printf "%s" "$G_CELLS_RECT" | tr "\n" " " | cut -c1-300)"
 # 放哪个格：优先放火（判据 G525 认的就是 disaster.fire 的回执）；面板里没有放火格才退到任何一格。
 G_FIRE_ID="god-cell-disaster-fire"
-if [ -z "$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-disaster-fire' | head -1)" ]; then
-  G_FIRE_ID=$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-[a-z-]*' | sort -u | head -1)
-  note "  【提示】详情面板里没找到放火格，改用第一个能力格：${G_FIRE_ID:-（一个都没有）}"
+if ! printf "%s\n" "$G_CELLS_RECT" | grep -qxF -- "$G_FIRE_ID"; then
+  G_FIRE_ID=$(printf "%s\n" "$G_CELLS_RECT" | grep -m1 . || true)
+  note "  【提示】探针里没找到放火格，改用第一个能力格：${G_FIRE_ID:-（一个都没有）}"
 fi
 G_FIRE_BEFORE=$(any_log | grep -ac 'god panel ')
 note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
