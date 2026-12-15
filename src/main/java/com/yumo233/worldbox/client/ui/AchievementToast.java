@@ -41,10 +41,7 @@ public final class AchievementToast {
     private static final CommandReceiptLines LINES = new CommandReceiptLines();
 
     /** 一条提示占的高度（含行距，读自 854×480 实测 19 + 2）。 */
-    private static final int ROW_PITCH = 21;
-    /** 与结算面板下沿 / 快捷栏上沿各留的缝。 */
-    private static final int TOP_SAFE = 6;
-    private static final int BOTTOM_SAFE = 6;
+    private static final int ROW_PITCH = EndingToastBand.ROW_PITCH;
 
     private static Document doc;
     private static String writtenKey = "";
@@ -175,20 +172,8 @@ public final class AchievementToast {
         if (doc == null || !doc.isActive()) {
             return CommandReceiptLines.MAX_VISIBLE;
         }
-        return rowsFit((int) Math.round(doc.getViewportSize().height()));
-    }
-
-    /**
-     * 纯算术版：给定视口高，问「结算面板下沿到快捷栏上沿」那条带子塞得下几条提示。
-     *
-     * <p>抽出来是为了能被普通 JUnit 直接测（{@code Item304EndingTest}）—— 这条算式错了，
-     * 小视口下提示就会压快捷栏，而那只有拍图才看得出来。</p>
-     */
-    public static int rowsFit(int viewportHeight) {
-        int bandTop = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT + TOP_SAFE;
-        int bandBottom = viewportHeight - OverlayBudget.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
-        int band = Math.max(0, bandBottom - bandTop);
-        return Math.max(0, Math.min(CommandReceiptLines.MAX_VISIBLE, band / ROW_PITCH));
+        return EndingToastBand.rows((int) Math.round(doc.getViewportSize().height()),
+                EndingPanel.PANEL_TOP, EndingPanel.PANEL_MAX_HEIGHT);
     }
 
     /** 探针用：提示根矩形（不在场返回 {@code null}）。 */

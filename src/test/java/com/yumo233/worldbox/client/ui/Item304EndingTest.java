@@ -22,10 +22,12 @@ class Item304EndingTest {
     @Test
     @DisplayName("成就提示条数按视口高切：854×480 三条、640×360 一条、再矮一条都不挂")
     void toastRowsFitViewport() {
-        assertEquals(CommandReceiptLines.MAX_VISIBLE, AchievementToast.rowsFit(480),
+        int top = EndingPanel.PANEL_TOP;
+        int maxH = EndingPanel.PANEL_MAX_HEIGHT;
+        assertEquals(CommandReceiptLines.MAX_VISIBLE, EndingToastBand.rows(480, top, maxH),
                 "854×480 那条带子够挂满三条");
-        assertEquals(1, AchievementToast.rowsFit(360), "640×360 只够一条，硬画两条会压快捷栏");
-        assertEquals(0, AchievementToast.rowsFit(320), "再矮就一条都挂不下，宁可不画");
+        assertEquals(1, EndingToastBand.rows(360, top, maxH), "640×360 只够一条，硬画两条会压快捷栏");
+        assertEquals(0, EndingToastBand.rows(320, top, maxH), "再矮就一条都挂不下，宁可不画");
     }
 
     @Test
