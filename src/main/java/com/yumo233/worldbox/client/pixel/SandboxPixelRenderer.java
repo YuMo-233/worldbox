@@ -368,7 +368,8 @@ public final class SandboxPixelRenderer {
                 RenderSystem.setShaderFogStart(1.0E7F);
                 RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection, pixelsPerCell);
+                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection,
+                        pixelsPerCell, artWidth, artHeight);
                 logPixelFar(band, dots, artWidth, artHeight, pixelsPerCell);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);

@@ -57,6 +57,12 @@ public final class PixelDotLayer {
      * 把居民点和城市点画进当前绑定的缓冲（精灵画布）。必须在渲染线程、有 GL 上下文时调用。
      */
     public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell) {
+        return render(modelView, projection, pixelsPerCell, 0, 0);
+    }
+
+    /** 同上，但把当前绑定的画布尺寸带上，好让诊断探针知道要读多大一块（0 表示不探测）。 */
+    public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell,
+                                int canvasWidth, int canvasHeight) {
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return Result.EMPTY;
@@ -156,10 +162,54 @@ public final class PixelDotLayer {
         MeshUploader.MeshHandle handle = UPLOADER.upload(geometry, false);
         try {
             draw(handle, modelView, projection);
+            probe(positions, quads, modelView, projection, canvasWidth, canvasHeight);
         } finally {
             UPLOADER.close(handle);
         }
         return new Result(residentsDrawn, quads - residentsDrawn, footprint);
+    }
+
+    /** 诊断探针已跑过几帧。 */
+    private static int probeFrames;
+
+    /**
+     * 临时诊断：把精灵缓冲读回来数非透明像素，并打印前几个点的 NDC。
+     * 排查完就删 —— 只在头两帧跑，免得每帧读 4 MB。
+     */
+    private static void probe(float[] positions, int quads, Matrix4f modelView, Matrix4f projection,
+                              int canvasWidth, int canvasHeight) {
+        if (probeFrames >= 2) {
+            return;
+        }
+        probeFrames++;
+        if (canvasWidth > 0 && canvasHeight > 0) {
+            java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(canvasWidth * canvasHeight * 4);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, canvasWidth, canvasHeight,
+                    org.lwjgl.opengl.GL11.GL_RGBA, org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+            int opaque = 0;
+            int bright = 0;
+            for (int i = 0; i < canvasWidth * canvasHeight; i++) {
+                int a = buf.get(i * 4 + 3) & 0xFF;
+                if (a > 0) {
+                    opaque++;
+                    if ((buf.get(i * 4) & 0xFF) >= 240 && (buf.get(i * 4 + 1) & 0xFF) >= 240
+                            && (buf.get(i * 4 + 2) & 0xFF) >= 240) {
+                        bright++;
+                    }
+                }
+            }
+            LOGGER.info("[worldbox] [dot-probe] 精灵缓冲 {}x{} 非透明={} 亮白={} 四边形={}",
+                    canvasWidth, canvasHeight, opaque, bright, quads);
+        }
+        Matrix4f mvp = new Matrix4f(projection).mul(modelView);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(3, quads); i++) {
+            org.joml.Vector4f out = new org.joml.Vector4f(positions[i * 12], positions[i * 12 + 1],
+                    positions[i * 12 + 2], 1.0F).mul(mvp);
+            sb.append(' ').append('(').append(out.x).append(',').append(out.y).append(',').append(out.z)
+                    .append('|').append('w').append('=').append(out.w).append(')');
+        }
+        LOGGER.info("[worldbox] [dot-probe] 前三点 NDC={}", sb);
     }
 
     /**
