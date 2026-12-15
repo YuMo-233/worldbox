@@ -65,6 +65,17 @@ public final class SculptService {
 
     static {
         // 高度图补丁：捏过的列覆盖生成器高度，/worldbox enter 和重发都读得到。
+        installHeightmapOverride();
+    }
+
+    /**
+     * 把高度图补丁链接回本服务。
+     *
+     * <p>注册是全局单例：谁把它换成别的实现（例如某些用例只测取图、换成一个恒 -1 的空回调），
+     * 之后再没人接回来，雕塑改过的地形就在高度图上读不到。这里给一个可重复调用、幂等的入口，
+     * 静态初始化与测试前置都走它。</p>
+     */
+    public static void installHeightmapOverride() {
         SandboxHeightmapSender.setColumnOverride(SculptService::overrideAt);
     }
 

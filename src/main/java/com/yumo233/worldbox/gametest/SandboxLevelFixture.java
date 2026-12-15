@@ -107,6 +107,9 @@ public final class SandboxLevelFixture {
         // 造平地/建城/高度图判据随轮次漂。世界种子才是「刚生成的状态」。
         SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
         SculptService.reset(server);
+        // 前置：注册是全局单例，别的用例把雕塑覆盖换成空实现后不会自己还原
+        // （EnterHeightmapGameTest 就换过），这里把它接回去，免得雕塑改过的地形在高度图上读不到。
+        SculptService.installHeightmapOverride();
         CityPlateOverlay.clearAll();
     }
 
