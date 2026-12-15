@@ -85,12 +85,19 @@ public final class SimRules {
     /**
      * 人口增长率：每天涨 {@code ceil(pop * rate * happiness / 100 * 剩余承载比例)}。
      *
-     * <p>取 0.001 是按单局 7200 天重定的：改前 0.01 时一座城 60 人长到承载只要三百来天，
-     * 全图第 575 天就长满，后面 92% 的局是垃圾时间。降一个数量级后单城从 60 人长到 1200
-     * 约 1140 天（{@code ceil} 兜底决定了低人口段恒为 +1 人/天），加上分城把新城摊开，
-     * 全图长到承载落在第 5000 天上下 —— 成长铺满整局。</p>
+     * <p>日增量是 {@code pop * rate * happiness / 100 * 剩余承载比例 * 城策系数}：满幸福、
+     * 承载还剩一半的城，每天涨 {@code pop * rate * 0.5} 人。取 0.004 是按单局 7200 天重定的：
+     * 一座 192 人的都城长到承载（约 1380）落在第 1150 天前后，加上分城把新城摊开，全图长到承载
+     * 落在第 5000 天上下 —— 成长铺满整局。</p>
+     *
+     * <p><b>为什么不能每天向上取整</b>：{@code ceil} 对任何正数都得 1，于是所有城在人口 &lt; 1000 的
+     * 整段里都是「每天一样涨 1 人」，开局的 3 倍兵力差被线性追平（第 152 天只剩 1.38 倍，满载只剩
+     * 承载之比），三国永远够不到 {@code AI_TENSION_TROOP_RATIO}。现在把不足 1 人的零头攒进
+     * {@code City#growthResidue}，攒够一天才 +1，比例就守住了。人口低于
+     * {@link #EXPAND_MIN_POPULATION} 的新城例外：那是拓荒期，见
+     * {@code SandboxSim#updateCityDaily}。</p>
      */
-    public static final double GROWTH_RATE = 0.001d;
+    public static final double GROWTH_RATE = 0.004d;
 
     /** 饥荒时每天减 {@code max(1, pop / FAMINE_DIVISOR)}，但不会低于 1。 */
     public static final int FAMINE_DIVISOR = 50;
@@ -204,16 +211,17 @@ public final class SimRules {
      * <p>单局拉到 7200 天后，分城冷却不能停在旧的 20 天（那会让全图第 575 天就塞满），
      * 但也不能按同一比例一路放大：三国开局里，两国的疆域要铺到相接才可能进入 TENSION，
      * 而兵力差大只在成长早段成立（满载后三城承载只差 1.22 倍，永远够不到 1.4 倍门槛）。
-     * 200 天时首次接壤拖到第 190 天，兵力已被拉平，三国再不互攻；缩到 120 天后接触落在
-     * 第 100~150 天、兵力差还够，同时建城日期仍按城各自铺开，不挤在开局。</p>
+     * 保持 200 天：兵力比靠 {@link #GROWTH_RATE} 的连续增长守住（现在接触时还有 2 倍以上），
+     * 不用再靠「把世界铺得更快」去赶在人口被拉平之前接壤 —— 那条路代价大收益小，还会让全图
+     * 早早铺满。</p>
      */
-    public static final int EXPAND_COOLDOWN_DAYS = 90;
+    public static final int EXPAND_COOLDOWN_DAYS = 200;
 
     /**
      * 自动分城每几天检查一次：{@code (day + cityId) % EXPAND_CHECK_PERIOD == 0}。
      * 打散检查日 + 受 {@link #EXPAND_COOLDOWN_DAYS} 限制，避免同一天全世界的城一起爆新城。
      */
-    public static final int EXPAND_CHECK_PERIOD = 15;
+    public static final int EXPAND_CHECK_PERIOD = 50;
 
     /** 新城选址搜索的射线数（每圈 16 个方向）。 */
     public static final int EXPAND_DIRECTIONS = 16;

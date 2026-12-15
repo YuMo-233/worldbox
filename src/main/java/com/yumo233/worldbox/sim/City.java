@@ -58,6 +58,18 @@ public final class City {
      */
     public int tributeDelta = 0;
 
+    /**
+     * 人口增长的小数余量（0 &le; 余量 &lt; 1），存盘。
+     *
+     * <p>日增量是 {@code pop × GROWTH_RATE × 幸福/100 × 余量} 这种连续量，大多数城一天算出来不足 1 人。
+     * 以前每天向上取整，等于「不管城多大、每天至少 +1 人」，把本来该有的「人多长得快」抹平成一条直线，
+     * 开局的 3 倍兵力差因此被线性追平、三国再也不可能拉开到开战门槛。改成把不足 1 人的零头攒在这里，
+     * 攒够一天才 +1，曲线的形状就回来了。</p>
+     *
+     * <p>余量必须跟着城一起存盘：读档后长势要和存档前接得上，不然读一次档人口曲线就断一截。</p>
+     */
+    public double growthResidue = 0.0d;
+
     /** 模拟核心内部构造用。 */
     City(int id, int polityId, int x, int z, String name, int population,
          int food, int happiness, int tech, long foundedDay) {
@@ -94,6 +106,7 @@ public final class City {
         this.foundedDay = other.foundedDay;
         this.policy = other.policy;
         this.tributeDelta = other.tributeDelta;
+        this.growthResidue = other.growthResidue;
     }
 
     /** 疆域半径（格），由等级决定。M3 画领土范围也用它。 */
