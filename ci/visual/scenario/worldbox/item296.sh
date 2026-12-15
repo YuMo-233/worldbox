@@ -94,11 +94,20 @@ note "== 1. 野兽色点：先放羊放狼，再读远景画了几个点 =="
 # 野兽先落进沙盘的野兽表，镜头附近的才实体化出真身；所以 as @a at @s 把坐标钉在玩家脚下
 srv '/execute as @a at @s run worldbox sim creatures spawn sheep 8'
 srv '/execute as @a at @s run worldbox sim creatures spawn wolf 5'
-sleep 3
+sleep 2
+# 野兽落在执行者脚下（spawn 不带坐标就用 @s 的位置），镜头当时就压在它们正上方：
+# 相机在脚底上约 13 格、俯视 30°，这些点的高度差约 13 格而水平差不足 2 格，
+# 仰角约 -80° —— 全落在视锥下方被裁掉，CreaturePixelLayer.build() 一个都不收，
+# 读数于是 sheep=0 wolf=0（失败 run 49649789511 的 G4 就是这一条，快照里有 13 头活物）。
+# 退后 40 格平视它们，把色点真框进画面；读完再挪回原机位，后面几步的机位不动。
+srv '/execute as @a at @s run tp @s ~ ~ ~-40 0 0'
+sleep 5
 probe '/worldbox probe296 creatures' 'CREATURE-DOT'
 sleep 2
 probe_now '/worldbox probe296 creatures' 'CREATURE-DOT' 'G4 野兽色点'
 shot "$OUT/02-creatures.png"
+srv '/execute as @a at @s run tp @s ~ ~ ~40 0 30'
+sleep 3
 
 note "== 2. 面板折算：选第一座城，读那三行 =="
 probe '/worldbox probe296 select 0' 'SELECT'
