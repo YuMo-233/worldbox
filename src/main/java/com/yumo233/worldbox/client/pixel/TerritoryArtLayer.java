@@ -24,6 +24,7 @@ import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
+import com.yumo233.worldbox.client.ui.ColorBlindAid;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.MapLayerColors;
