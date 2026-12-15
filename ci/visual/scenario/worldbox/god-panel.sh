@@ -1605,11 +1605,14 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   # （SandboxHeightmapSender.invalidateSurfaceOverrides + cachedOverrideId）。重进走
   # mapWithoutWorldReads 只抄缓存，所以**必须等缓存补完再冻结**：冻结会停 tick，
   # 补缓存的重发就再也不会发生，重进后那一片焦黑直接变回草地（run 49481149526 实测）。
-  # 重发最小间隔 1s，这里给 5s 让作废后的那几轮重发跑完，再等 far 空闲。
-  sleep 5
+  # 重发最小间隔 1s，这里给 10s 让作废后的那几轮重发跑完（run 49493966860 只给 5s 时
+  # kept/absent 是 0.46，贴近判据 0.5 的边；缓存补得越完整这个比值越小），再等 far 空闲。
+  C3_SETTLE_T0=""
+  if far_sample 10; then C3_SETTLE_T0=$(far_row_field refreshes); fi
+  sleep 10
   far_idle 150 || { note "  【失败】C3 烧后 far 一直没空闲：远景还在重算，这张图不算数"; C3_SHOT=0; }
   if far_sample 10; then
-    note "  C3 烧后覆盖色缓存已补（far refreshes=$(far_row_field refreshes) pending=$(far_row_field pending) busy=$(far_row_field busy)）"
+    note "  C3 烧后覆盖色缓存已补（far refreshes=${C3_SETTLE_T0:-?}→$(far_row_field refreshes) pending=$(far_row_field pending) busy=$(far_row_field busy)）"
   else
     note "  【失败】C3 烧后 far status 没等到新行，覆盖色缓存补没补测不出"
   fi
