@@ -26,12 +26,14 @@ STRUCT="${VB_OUT_DIR:-build}/item294-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
 : > "$STRUCT"
 
-CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
+# 正交机位压在城市群出生点 (512,512) 上方：名册居民（256 人）就在这一带，
+# 俯视 ±100 格能直接数到人，不必完全依赖会偶尔被实体层回收的悬空实体。
+CAM_X=512; CAM_Y=190; CAM_Z=512; CAM_YAW=0; CAM_PITCH=90
 # 城群在出生点 (512, 512) 一带：近景机位站在 z=812 往 -Z 看，城离相机约 300 格（远过 231）。
 NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=0; NEAR_PITCH=5
 # 悬空实体高度取 150：离正交相机约 42 格，离实体层 68 格回收线留足余量（y=130 时实测被回收）。
 STAGE_Y=150
-PAPER_Z=807
+PAPER_Z=512
 TAG=item294
 CITIZENS=40
 
@@ -130,7 +132,7 @@ cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
 cli_read STATE-A '视角状态' '/worldbox view info'
 # 正交视野只有 ±100 格，名册居民多在出生点一带；按纸片门禁的办法在机位下方摆三只悬空
 # 隐身实体（y=130，离相机约 62 格，逃过 68 格回收），差分出来正好量人的像素尺寸。
-for spec in 'human 787 12001' 'zombie 799 12002' 'skeleton 811 12003'; do
+for spec in 'human 500 12001' 'zombie 512 12002' 'skeleton 524 12003'; do
     set -- $spec
     srv "/execute in worldbox:sandbox run summon worldbox:$1_resident $2 $STAGE_Y $PAPER_Z {Tags:[\"$TAG\"],residentId:$3,cityId:7,duty:\"CITIZEN\",raceKey:\"$1\",NoGravity:1b,Invisible:1b}"
     srv "/execute in worldbox:sandbox run tp @e[type=worldbox:$1_resident,tag=$TAG] $2 $STAGE_Y $PAPER_Z 0 0"
