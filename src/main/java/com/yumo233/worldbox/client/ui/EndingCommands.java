@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.client.ui;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 
@@ -30,7 +31,7 @@ public final class EndingCommands {
     private EndingCommands() {}
 
     @SubscribeEvent
-    public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
+    public static void onRegisterClientCommands(RegisterClientCommandsEvent event) throws CommandSyntaxException {
         LiteralArgumentBuilder<CommandSourceStack> ending = Commands.literal("ending")
                 .executes(context -> status(context.getSource()))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
@@ -64,6 +65,8 @@ public final class EndingCommands {
                         .executes(context -> achDemo(context.getSource()))
                         .then(Commands.literal("off").executes(context -> clear(context.getSource()))))
                 // 强制弹一条提示（验寿命 / 淡出，不用等解锁）
+                // 客户端命令不跑 Brigadier 的权限判定：名字写错不会报错，只会静默不出提示，
+                // 所以名册外的 id 在这里当场拒掉（不然调试时会被「怎么没反应」骗很久）
                 .then(Commands.literal("toast")
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(context -> achToast(context.getSource(),
