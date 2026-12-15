@@ -64,13 +64,33 @@ srv '/worldbox setup start'
 srv "/worldbox setup three $SEED"
 srv '/worldbox setup go'
 srv '/execute as @a at @s run tp @s ~ ~10 ~ 0 30'
-sleep 3
+sleep 8
 shot "$OUT/10-hud.png"
 
-note "== 1. 选第 1 座城，把城市面板逼出来 =="
-CITY_ID="${VB_CITY_ID:-1}"
-srv "/worldbox ui select city:$CITY_ID"
-sleep 3
+note "== 1. 切到城市，把面板逼出来 =="
+# 为什么用 TAB 而不是 /worldbox ui select：后者是服务端指令，走 console 执行时回执是
+# 「command timed out after 10s」，选中的城市快照没送到面板，四行全是占位「-」、行盒 0×0。
+# TAB 走客户端 SimClientState.select（纯本地切换，下一帧面板就刷新），item262 也用它。
+vb_post /api/input/key '{"key":"TAB"}' >/dev/null 2>&1 || note "  【注意】TAB 注入失败"
+sleep 2
+vb_post /api/input/key '{"key":"TAB"}' >/dev/null 2>&1 || true
+sleep 2
+# 等面板真拿到城市数据：sel-row 行盒宽度 > 0 才算选中（否则是空面板 0×0）。
+ready=0
+for ((i = 0; i < 20; i++)); do
+  cli '/worldbox ui rects' >/dev/null 2>&1 || true
+  if log_text | grep -aE 'el=wb-row:sel-row-happiness .* w=[1-9]' >/dev/null; then
+    ready=1
+    break
+  fi
+  # 没就位就再 TAB 一下换下一座城（最多补两次，别乱跳太远）
+  if [ "$i" -eq 4 ] || [ "$i" -eq 9 ]; then
+    vb_post /api/input/key '{"key":"TAB"}' >/dev/null 2>&1 || true
+  fi
+  sleep 1
+done
+note "  面板就绪=$ready（1=sel-row 有尺寸）"
+sleep 1
 shot "$OUT/20-panel-top.png"
 
 note "== 2. 面板滚到底（四行决策指标在折线以下），产品打 PANEL-* 读数 =="
