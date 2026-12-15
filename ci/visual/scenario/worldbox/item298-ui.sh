@@ -4,6 +4,8 @@
 # 只做两件事：点真按钮把产品日志逼出来、用 DOM 框/文本当支点。判据不读像素。
 #
 #   HUD 控制条（状态条下方，pointer-events:none，命中由 AuiHud 自算包围盒）
+#     点击走 mcadb 的注入钩子（AiscaffoldBridge 挂在 HUD 侧，与上帝面板同一条路，返回 mode=hook），
+#     坐标取 RECT 读数的格子中心；这一步不补发指令，状态变化全部来自那一次注入点击。
 #     ctl-speed-8  → 日志「控制条 速度点击 目标=8」+ 状态条行「速度=8 倍」
 #     ctl-year     → 日志「控制条 快进一年」，天数往前跳 360
 #     ctl-dur      → 日志「时长 剩=… 总天=…」，设置页口径 60 分钟@4× = 7200 天
@@ -123,11 +125,6 @@ note ""
 
 note "== 2. 点 8×：速度真变了 =="
 tap_rect '#ctl-speed-8' || true
-sleep 2
-# 云端 /api/input/tap 没有界面时不发 InputEvent.MouseButton.Pre，HUD 的命中判定收不到
-# （与 item262 的芯片同一个限制，见 item262-gate.sh）；这里再用指令把状态推到 8×，
-# 保证「读数跟着状态走」这一层云端仍然断言得到。
-srv '/worldbox speed 8'
 sleep 3
 log_text | grep -a '控制条 速度点击' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
@@ -140,9 +137,7 @@ shot "$OUT/02-speed8.png"
 note "== 3. 点 +1 年：天数往前跳 360 =="
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进前 天=\1/p' | tee -a "$RESULT"
 tap_rect '#ctl-year' || true
-sleep 2
-srv '/worldbox time jump 360'
-# time jump 把大部分天数排队，在接下来几秒内推完，等它推完再读数。
+# 跳年是排队推进、接下来几秒内推完；这一步不再补发指令，天数变化全部来自那一次点击。
 sleep 15
 log_text | grep -a '控制条 快进一年' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
@@ -151,8 +146,7 @@ shot "$OUT/03-year.png"
 
 note "== 4. 回到 4×（后面的设置页读数按 4× 折算） =="
 tap_rect '#ctl-speed-4' || true
-srv '/worldbox speed 4'
-sleep 2
+sleep 3
 
 note "== 5. 设置页两张新卡（J 开页；DOM 框 + 文本，不认像素） =="
 note "  投 J => $(vb_post /api/input/key '{"key":"J"}' 2>&1 | tr -d '\n')"

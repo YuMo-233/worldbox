@@ -68,13 +68,23 @@ if eight:
         fails += say(False, "只有 8× 的读数，找不到另一档来比总天数")
 else:
     fails += say(False, "日志里读不到「[worldbox] 时长 … 当前天=… 总天=… 速度=×」探针行（拿到 %d 条）" % len(readings))
-# 点 8× 那一下：云端 /api/input/tap 没有界面时不发 InputEvent.MouseButton.Pre（与 item262 同一条约束），
-# 命中判定只能本机手点验；云端只断言「状态变了，读数跟着变」。
-tap_line = [l for l in text if "控制条 速度点击" in l]
-if tap_line and "8" in tap_line[-1]:
-    print("PASS 点 8× 那一下被产品收下：" + tap_line[-1].strip())
+# 点 8× 那一下：注入点击经 mcadb 的注入钩子送到 HUD 的命中判定，返回 mode=hook（吃掉了），
+# 并且产品日志里出现「控制条 速度点击 目标=8」。两条都在才算这一下是真点中的。
+tap8 = [l for l in text if "tap #ctl-speed-8@" in l]
+if not tap8:
+    print("FAIL 场景里没有点 8× 那一下的读数行")
+    fails += 1
+elif chr(34) + "mode" + chr(34) + ":" + chr(34) + "hook" not in tap8[-1]:
+    print("FAIL 点 8× 没被 HUD 吃掉（tap 返回：" + tap8[-1].strip() + "）")
+    fails += 1
 else:
-    print("SKIP 点 8× 的命中判定送不到（云端无界面 tap 不发 MouseButton.Pre，同 item262）；读数改由 /worldbox speed 8 驱动验证")
+    print("PASS 点 8× 走注入钩子被 HUD 吃掉：" + tap8[-1].strip())
+click_line = [l for l in text if "控制条 速度点击 目标=8" in l]
+if click_line:
+    print("PASS 点 8× 那一下产品收到了：" + click_line[-1].strip())
+else:
+    print("FAIL 点 8× 没有产品日志「控制条 速度点击 目标=8」（命中判定的落点没走通）")
+    fails += 1
 sys.exit(1 if fails else 0)
 PY
 [ $? -eq 0 ] || FAILS=$((FAILS + 1))
@@ -105,10 +115,16 @@ case "$jump" in
      if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
      elif [ "$delta" -ge 350 ] && [ "$delta" -le 450 ]; then pass "+1 年跳了 ${delta} 天（360 里还排着队 + 这几秒自然走的零头）";
      else fail "+1 年只跳了 ${delta} 天（应 360 天）"; fi
+     year_tap=$(grep -aF 'tap #ctl-year@' "$RESULT" | tail -1)
      if [ "$hit" = hit ]; then
        pass "点 +1 年那一下产品打了「控制条 快进一年」"
      else
-       echo "SKIP 点 +1 年的命中判定送不到（云端无界面 tap 不发 MouseButton.Pre，同 item262）；跳年改由 /worldbox time jump 360 驱动验证"
+       fail "点 +1 年没有产品日志「控制条 快进一年」（命中判定的落点没走通）"
+     fi
+     if echo "$year_tap" | grep -q '"mode":"hook"'; then
+       pass "点 +1 年走注入钩子被 HUD 吃掉：$year_tap"
+     else
+       fail "点 +1 年没被 HUD 吃掉（tap 返回：${year_tap:-空}）"
      fi ;;
 esac
 

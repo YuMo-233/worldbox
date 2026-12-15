@@ -191,6 +191,8 @@ public final class AuiHud {
     private static final java.util.List<SetupHitTest.Box> CONTROL_BOXES = new java.util.ArrayList<>();
     /** 上一次写进 {@code #ctl-hint} 的悬停说明，只在变的时候写 DOM。 */
     private static String lastHintText = "";
+    /** HUD 的 mcadb 注入桥句柄：装过一次就不重装（单例槽，重复注册会顶掉别人）。 */
+    private static Object controlBarBridge;
     /** 上一次打时长探针日志的整行文案，只在变的时候打。 */
     private static String lastDurationText = "";
     /** 上一次打探针日志的速度 / 倒计时文案，只在变的时候打。 */
@@ -221,6 +223,7 @@ public final class AuiHud {
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
         // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
         refreshControlBoxes();
+        ensureInputBridge();
         // 速度档点亮、剩余时长、悬停说明：三样都每帧对账，量不到就空着，不编数字。
         paintControlButtons(snapshot);
         String duration = durationText(snapshot);
@@ -738,6 +741,27 @@ public final class AuiHud {
      * （见类头那条注释）。所以跟上帝面板一样自己算包围盒、自己在 {@code InputEvent.MouseButton.Pre} 里判命中，
      * 云端脚本点坐标与真人点鼠标走的是同一份判定。</p>
      */
+    /**
+     * HUD 控制条要接云端注入的 tap（{@code AiscaffoldBridge}，Item 298）。
+     *
+     * <p>没有界面开着的时候 {@code /api/input/tap} 直落世界点击，
+     * {@code InputEvent.MouseButton.Pre} 根本不会发（脚手架的 HumanPathInjector 那条路只在没有
+     * 原版界面时、且注册过回调时才走），控制条的命中判定就收不到任何注入坐标；
+     * 挂上这条桥之后，注入坐标与真人鼠标走的是同一份 {@link #controlTapped}。
+     * 桥上接不住的点（上帝面板那些 AUI 格子）交给装桥之前那份处理器（AUI 自己注册的）。</p>
+     */
+    private static void ensureInputBridge() {
+        if (controlBarBridge != null) {
+            return;
+        }
+        controlBarBridge = AiscaffoldBridge.install("HUD 控制条", (guiX, guiY, button) -> {
+            if (button != 0) {
+                return false;
+            }
+            return controlTapped(guiX, guiY);
+        });
+    }
+
     private static void refreshControlBoxes() {
         CONTROL_BOXES.clear();
         if (statusDoc == null) {
@@ -773,7 +797,7 @@ public final class AuiHud {
             if (element == null) {
                 continue;
             }
-            boolean on = controlSpeedOf(id) == speed;
+            boolean on = ControlBar.speedOf(id) == speed;
             boolean marked = element.getClassList().contains("wb-ctl-on");
             if (on && !marked) {
                 element.getClassList().add("wb-ctl-on");
@@ -783,17 +807,7 @@ public final class AuiHud {
         }
     }
 
-    /** {@code ctl-speed-4} → {@code 4}；不是速度档返回 {@code -1}。 */
-    private static int controlSpeedOf(String id) {
-        if (id == null || !id.startsWith("ctl-speed-")) {
-            return -1;
-        }
-        try {
-            return Integer.parseInt(id.substring("ctl-speed-".length()));
-        } catch (NumberFormatException exception) {
-            return -1;
-        }
-    }
+
 
     /** 剩余时长那一格（Item 298）：{@code 剩 3600 天（约 30 分钟）}。 */
     private static String durationText(SimSnapshot snapshot) {
@@ -900,27 +914,13 @@ public final class AuiHud {
             notifyPlayer("worldbox.hud.speed.host_only");
             return true;
         }
-        if ("chip-speed".equals(id)) {
-            int current = snapshot.speed();
-            int next = current <= 0 ? 1 : current >= 8 ? 1 : current * 2;
-            minecraft.player.connection.sendCommand("worldbox speed " + next);
-            WorldBoxMod.LOGGER.info("[worldbox] 倍速芯片点击 当前={} 目标={}", current, next);
+        String command = ControlBar.command(id, snapshot.speed());
+        if (command == null) {
+            // 命中区里有映射不认识的格子：照旧吃掉，别把 HUD 上的点击漏进世界。
             return true;
         }
-        if ("ctl-year".equals(id)) {
-            // 界面口径 1 年 = 360 天（与设置页时长卡同一个常量，见 GameDuration）：这里发天数而不是 "1y"，
-            // 免得同一个「一年」在屏幕上出现 360 / 365 两种含义。
-            minecraft.player.connection.sendCommand("worldbox time jump " + GameDuration.DAYS_PER_YEAR);
-            WorldBoxMod.LOGGER.info("[worldbox] 控制条 快进一年 天={} 当前天={}",
-                    GameDuration.DAYS_PER_YEAR, snapshot.day());
-            return true;
-        }
-        int speed = controlSpeedOf(id);
-        if (speed < 0) {
-            return true;
-        }
-        minecraft.player.connection.sendCommand("worldbox speed " + speed);
-        WorldBoxMod.LOGGER.info("[worldbox] 控制条 速度点击 目标={} 当前={}", speed, snapshot.speed());
+        minecraft.player.connection.sendCommand(command);
+        WorldBoxMod.LOGGER.info("[worldbox] {} 当前天={}", ControlBar.logName(id, snapshot.speed()), snapshot.day());
         return true;
     }
 
