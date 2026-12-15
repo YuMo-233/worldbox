@@ -7,13 +7,23 @@
   * 近景远处人数       = 渲染器逐人档位计数（DIST-B「居民距离 纸片=N 远段=M 最近=a 最远=b」）
   * 近景真画出来没有   = DIST-B 同行的可见锚点「窗口=WxH 锚点=N: x,y …」+ 近景 off/on 差分
                           在锚点 ±14px 小窗内扣掉 on/on2 的动画背景后仍 ≥3 个变化像素，且命中的锚点要严格过半
-断言：跳过=0、正交纸片尺寸每个样本都在 ±4px 内、人不比房子大、近景 30 格以外还有成批纸片人、
+  * 全盘俯瞰居民批量     = C 段 RES-C 的「纸片=N」、DIST-C 的「居民分布 城=N 各城=a/b/c 点=M」
+  * 全盘俯瞰居民点分布   = C 段 board on/off 差分按 32px 粗格降采样后的「彼此分开的簇」数
+                          （A 段机位视野只有 ±100 格、看不到城，只负责量人的像素尺寸）
+断言：跳过=0、正交纸片成批（≥20）且跨城分布、正交纸片尺寸每个样本都在 ±4px 内、人不比房子大、近景 30 格以外还有成批纸片人、
       且这些纸片人的屏幕锚点上真有像素变化（档位计数只当诊断，不单独当「画出来了」的证据）。
 """
 import argparse, os, re, sys
 from PIL import Image
 
 DIFF_CH = 10
+# 正交段「居民点成批」的下限。名册上千人、俯瞰一屏覆盖整张盘，画面里只出现 1~2 个点是取数口径的
+# bug（旧版只要求 纸片≥2，云端 run 49548298049 就是这么假过的），不是「这批人没画出来」。
+ORTHO_MIN_PAPERS = 20      # RES-C「居民 活跃=… 纸片=N」：全盘俯瞰段画出来的纸片人数
+ORTHO_MIN_CITIES = 3       # DIST-C「居民分布 城=N」：整盘绘制清单分属几座城
+ORTHO_MIN_PER_CITY = 8     # DIST-C「各城=a/b/c」：至少 3 座城各自达到这么多个点
+ORTHO_MIN_CLUSTERS = 2     # 全盘机位 board on/off 差分里彼此分开的居民点簇（32px 粗格）至少几处
+                            # （机位摆在南边两城中间，城 (24,24) 与城 (1000,24) 都在画面里 → 两簇）
 # 近景锚点小窗：半径（图像像素）与「窗内非背景变化像素」下限。
 ANCHOR_R = 14
 ANCHOR_SIG = 3
@@ -80,6 +90,27 @@ def blobs(mask):
     return out
 
 
+def coarse_components(mask, cell=32, min_px=6):
+    """按 32px 粗格把差分掩码降采样，再数「彼此分开」的簇有几处。
+
+    俯瞰段每座城的居民挤在城中心 12 格内，逐个连通域会连成一大块或碎成几百点，都不好当判据；
+    粗格降采样后，一座城 = 一处簇，正好回答「居民点是不是散在多处」。
+    """
+    h, w = len(mask), len(mask[0])
+    cols, rows = (w + cell - 1) // cell, (h + cell - 1) // cell
+    grid = [[False] * cols for _ in range(rows)]
+    for cy in range(rows):
+        for cx in range(cols):
+            hit = 0
+            for y in range(cy * cell, min(h, (cy + 1) * cell)):
+                row = mask[y]
+                for x in range(cx * cell, min(w, (cx + 1) * cell)):
+                    if row[x]:
+                        hit += 1
+            grid[cy][cx] = hit >= min_px
+    return len([b for b in blobs(grid) if b["area"] >= 1])
+
+
 def non_black(img):
     w, h = img.size
     px = img.load()
@@ -120,8 +151,45 @@ def main():
     check("S2 正交统计行", bool(ma), last_reading(st.get("RES-A", "")))
     if ma:
         info["ortho"] = [int(v) for v in ma.groups()]
-        check("S3 正交：跳过=0 且有纸片", ma.group(4) == "0" and int(ma.group(3)) > 0,
+        check("S3 正交量尺寸机位：跳过=0 且有纸片", ma.group(4) == "0" and int(ma.group(3)) > 0,
               "活跃=%s 近景=%s 纸片=%s 跳过=%s" % ma.groups())
+    # 全盘俯瞰段（C 段）：只判「成批 + 跨城」，尺寸仍由 A 段量。
+    # 档位计数（纸片=N）说不出「是不是只有中央那一两个人」——旧版纸片≥2 就过，云端就是这样假过的；
+    # 这里同时读「居民分布 城=N 各城=a/b/c 点=M」（渲染器按城分组的真实绘制清单）与像素差分簇数。
+    band_c = last_reading(st.get("BAND-C", ""))
+    check("S5c 全盘俯瞰段是「中远档 + 精灵照画」（不是近段也不是最远档）",
+          "中远" in band_c and "精灵=画" in band_c and "世界锁死=是" in band_c, "读数=%r" % band_c)
+    mc = stat_re.search(st.get("RES-C", ""))
+    check("S6 全盘俯瞰统计行（RES-C）", bool(mc), last_reading(st.get("RES-C", "")))
+    if mc:
+        active, near_n, paper_n, skipped = (int(v) for v in mc.groups())
+        info["board_papers"] = paper_n
+        check("S7 全盘俯瞰纸片成批（≥%d）" % ORTHO_MIN_PAPERS,
+              skipped == 0 and paper_n >= ORTHO_MIN_PAPERS,
+              "活跃=%d 近景=%d 纸片=%d（要求 ≥%d）跳过=%d"
+              % (active, near_n, paper_n, ORTHO_MIN_PAPERS, skipped))
+        check("S7b 三档对账（活跃=近景+纸片+跳过）", active == near_n + paper_n + skipped,
+              "活跃=%d 近景=%d 纸片=%d 跳过=%d" % (active, near_n, paper_n, skipped))
+    dist_c = last_reading(st.get("DIST-C", ""))
+    mdist = re.search(r"居民分布 城=(\d+) 各城=([0-9/]+) 点=(\d+)", dist_c)
+    check("S8 全盘俯瞰居民分布可解析（DIST-C）", bool(mdist), "读数=%r" % dist_c)
+    if mdist:
+        cities_n = int(mdist.group(1))
+        per_city = [int(v) for v in mdist.group(2).split("/")]
+        dots = int(mdist.group(3))
+        info["board_cities"] = cities_n
+        info["board_per_city"] = mdist.group(2)
+        info["board_dots"] = dots
+        # 「每城≥8 个点」按「至少 ORTHO_MIN_CITIES 座城达到」算，不要求最小的一座也够：
+        # 场景里另有三只悬空隐身实体（量尺寸用的）不属于任何城，会出现「64/64/66/3」这种分布，
+        # 那不是居民点不够，是取样口里混进了三只测试实体。
+        big_cities = [n for n in per_city if n >= ORTHO_MIN_PER_CITY]
+        check("S9 居民点跨多座城（至少 %d 座城各有 ≥%d 个点）" % (ORTHO_MIN_CITIES, ORTHO_MIN_PER_CITY),
+              cities_n >= ORTHO_MIN_CITIES and len(big_cities) >= ORTHO_MIN_CITIES
+              and dots >= ORTHO_MIN_PAPERS,
+              "城=%d 各城=%s 点=%d（要求 至少 %d 座城各有 ≥%d 个点、点≥%d）"
+              % (cities_n, mdist.group(2), dots, ORTHO_MIN_CITIES, ORTHO_MIN_PER_CITY,
+                 ORTHO_MIN_PAPERS))
     mb = stat_re.search(st.get("RES-B", ""))
     check("S4 近景统计行", bool(mb), last_reading(st.get("RES-B", "")))
     if mb:
@@ -144,7 +212,10 @@ def main():
     heights = sorted(b["h"] for b in found)
     person_px = heights[len(heights) // 2] if heights else 0
     # 门槛取 ≥2：距相机 62 格的悬空实体离实体层 68 格回收线很近，偶尔只活下来两只；量尺寸 ≥2 个样本够用。
-    check("O1 正交段看得见人（纸片数≥2）", len(found) >= 2, "连通域 %d 块，高度样本 %s" % (len(found), heights[:10]))
+    # 这一条只管「量尺寸的样本够不够」，不负责证明「成批」——「成批」由 S3 / S7 的渲染器读数与
+    # 下面 O1b 的像素簇数一起盯着。
+    check("O1 正交段看得见人（量尺寸样本≥2）", len(found) >= 2, "连通域 %d 块，高度样本 %s" % (len(found), heights[:10]))
+
     if heights:
         # 逐个样本都必须在 ±4 px 内 —— 不许用百分比阈值放走一个超大样本（[16,16,16,64] 必须判红）。
         worst = max(abs(h - person_px) for h in heights)
@@ -176,6 +247,25 @@ def main():
           "房子下限 24 设备像素（SpriteMath.MIN_HOUSE_SCREEN_PX；精灵诊断每格 %s px 仅参考）" % ppb)
     if scale > 0:
         check("O5 人不比房子大", person_px < house_px, "人 %d px < 房子下限 %.0f px" % (person_px, house_px))
+
+    # 全盘俯瞰段（C）：正交 on/off 的像素差分必须散在好几处。
+    # 一座城的居民挤在城中心 12 格内 = 一簇，三座城 = 三处分开的簇；只数连通域看不出
+    # 「是不是全挤在画面中央那一小块」，所以按 32px 粗格降采样后再数簇。
+    b_off, _ = open_shot(args.dir, "board-off.png")
+    b_on, _ = open_shot(args.dir, "board-on.png")
+    b_on2, _ = open_shot(args.dir, "board-on2.png")
+    for bname, bimg in (("board-off.png", b_off), ("board-on.png", b_on), ("board-on2.png", b_on2)):
+        check("G " + bname + " 非黑", non_black(bimg) > 0.05,
+              "亮点比例 %.3f 尺寸 %s" % (non_black(bimg), bimg.size))
+    bmask, bratio = diff_mask(b_off, b_on)
+    _, bratio2 = diff_mask(b_on, b_on2)
+    clusters = coarse_components(bmask)
+    info["board_clusters"] = clusters
+    info["board_changed"] = round(bratio, 5)
+    check("N3 全盘俯瞰阴性对照（同状态两拍）", bratio2 < 0.005, "变化像素比例 %.5f" % bratio2)
+    check("O6 全盘俯瞰居民点分散在多处（粗格簇≥%d）" % ORTHO_MIN_CLUSTERS,
+          clusters >= ORTHO_MIN_CLUSTERS and bratio > 0.0,
+          "粗格簇 %d 处，变化像素比例 %.5f（要求 簇≥%d）" % (clusters, bratio, ORTHO_MIN_CLUSTERS))
 
     # 近景「远处还有人」用渲染器逐人档位计数，不用像素差分：
     # 透视段纸片是贴地四边形，低俯角下几乎成一条线，差分连通域只会数到会动的云/水面（旧版 60 块就是这么来的）。
@@ -240,6 +330,9 @@ def main():
         "# Item 294 读数",
         "- 正交段人的像素尺寸：%s 设备像素 = %s 艺术像素（连通域 %s 块，像素档 %s）" % (info.get("person_px"), info.get("person_art"), info.get("blobs_ortho"), info.get("scale")),
         "- 房子像素尺寸：%s 设备像素（SpriteMath.MIN_HOUSE_SCREEN_PX；每格 %s px 仅参考）" % (info.get("house_px"), info.get("ppb")),
+        "- 全盘俯瞰纸片人数（RES-C 纸片）：%s；居民分布 城=%s 各城=%s 点=%s；差分粗格簇 %s 处（变化像素 %.5f）"
+        % (info.get("board_papers"), info.get("board_cities"), info.get("board_per_city"),
+           info.get("board_dots"), info.get("board_clusters"), info.get("board_changed") or 0.0),
         "- 近景 30 格以外纸片人数（DIST-B 远段）：%s" % info.get("far_people"),
         "- 近景可见纸片锚点（DIST-B 锚点）：共 %s 个，像素差分命中 %s 个" % (info.get("anchor_total"), info.get("anchor_hits")),
         "- 名册居民数：%s" % info.get("roster"),

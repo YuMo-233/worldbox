@@ -5,6 +5,9 @@
 #   A 正交俯瞰 (512,190,512) pitch 90 —— 读「人在屏幕上的像素尺寸」「房子像素」「贴地光圈」。
 #     三座城在 (480,768)/(1000,24)/(24,24)，正交视野只有 ±100 格，都框不进来，所以人的尺寸
 #     靠机位下方摆三只悬空隐身实体来量（见 A 段）。
+#   C 全盘俯瞰 (512,620,395) pitch 90 —— 正交半高 ≈390 格（中远档：世界锁死画布 + 精灵照画），
+#     视野 z∈[≈0,≈790]、x∈[≈-180,≈1200]，三座城全在画面里：读「居民点成批（纸片≥20）」
+#     「跨多座城」与像素差分里彼此分开的簇数。
 #   B 近景 (512,110,812) yaw 180（面 -Z）pitch 40 —— 前方 54 格就是城1「银杉堡4」(480,768)，
 #     它的名册居民离相机约 43–67 格：正好落在旧 6px 阈值（约 26 格）之外、2px 阈值内，
 #     读「近景远处还有人」。纸片在低俯角下是贴地四边形，像素差分会混进云/水面，故用渲染器
@@ -34,6 +37,12 @@ mkdir -p "$(dirname "$STRUCT")"
 CAM_X=512; CAM_Y=190; CAM_Z=512; CAM_YAW=0; CAM_PITCH=90
 # 近景机位站在 z=812 面 -Z（yaw 180）俯 40°，正对城1 (480,768)，居民约 43–67 格。
 NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=180; NEAR_PITCH=40
+# 全盘俯瞰机位：正交半高 = (相机 y − 海平面 66) × tan(fov/2)，实测 fov=77（tan≈0.795），
+# (470−66)×0.795 ≈ 321 → 中远档（240 < vhh ≤ 400，世界锁死画布 + 精灵照画），离档位切点留足余量。
+# 相机摆在南边两座城的中间 (x=512, z=24)：视野 x∈[≈−60,≈1084]、z∈[≈−297,≈345]，
+# 城 (24,24) 与城 (1000,24) 都在画面里（各留 35 格以上余量）。城1 (480,768) 在视口外，
+# 由「整盘绘制清单」（DIST-C）覆盖。
+BOARD_X=512; BOARD_Y=470; BOARD_Z=24; BOARD_YAW=0; BOARD_PITCH=90
 # 悬空实体高度取 150：离正交相机约 42 格，离实体层 68 格回收线留足余量（y=130 时实测被回收）。
 STAGE_Y=150
 PAPER_Z=512
@@ -151,6 +160,30 @@ shot_valid 'ortho-on.png'
 sleep 2
 shot_valid 'ortho-on2.png'
 log_tail SPRITE-A '每格' 3
+
+echo "== C 全盘俯瞰：居民点成批 + 跨多座城 =="
+# A 段机位视野只有 ±100 格、看不到城（那是为了量人的像素尺寸）；这一段把镜头拉到中远档，
+# 三座城全在画面里，才谈得上「成批居民点」。数据侧是快照里补的全盘抽样（SimSyncService），
+# 像素侧是 board on/off 差分里彼此分开的簇。
+cli '/worldbox view residents off'
+sleep 2
+tp "$BOARD_X" "$BOARD_Y" "$BOARD_Z" "$BOARD_YAW" "$BOARD_PITCH"
+sleep 18
+cli '/worldbox view force overview'
+sleep 3
+srv_read CAMERA-C 'has the following entity data' '/data get entity @a[limit=1] Pos'
+cli_read PROJ-C '投影 ORTHO' '/worldbox view info'
+cli_read STATE-C '视角状态' '/worldbox view info'
+cli_read BAND-C '像素档位' '/worldbox view info'
+sleep 2
+shot_valid 'board-off.png'
+cli '/worldbox view residents on'
+sleep 4
+cli_read RES-C '居民 活跃=' '/worldbox view residents'
+cli_read DIST-C '居民分布' '/worldbox view residents'
+shot_valid 'board-on.png'
+sleep 2
+shot_valid 'board-on2.png'
 
 echo "== 收尾：恢复浮层 =="
 srv '/worldbox ui labels on'

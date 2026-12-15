@@ -1223,6 +1223,48 @@ public final class SandboxSim implements SimView, SimControl {
         return List.copyOf(out);
     }
 
+    /**
+     * 全盘居民抽样：按城 id 升序，每座城取名册里 id 最小的 {@code perCity} 个人，总数不超过 {@code limit}。
+     *
+     * <p>给俯瞰段用。{@link #activeResidentSpots} 只认玩家周围 {@code ACTIVE_RADIUS} 格，镜头拉到正交俯瞰
+     * 时画面覆盖整张盘、活跃集那圈外空无一人，读出来就是「整张地图只有中央一两个人」——
+     * 那不是名册空了，是取数口径只取了身边。这里不做距离筛选：名册本身就是全量的，
+     * 每座城抽一批人出来，俯瞰画面里才看得到一簇一簇的居民点。</p>
+     *
+     * <p>取 id 最小的前 N 个（不是随机）：同一局里两次抽出来的是同一批人，快照指纹稳定，不会每帧抖。
+     * 位置仍走 {@link ResidentPlacement}，跟活跃集同源。</p>
+     */
+    public List<ResidentSpot> boardResidentSpots(int perCity, int limit) {
+        if (perCity <= 0 || limit <= 0 || cities.isEmpty()) {
+            return List.of();
+        }
+        List<Integer> cityIds = new ArrayList<>(cities.keySet());
+        cityIds.sort(java.util.Comparator.naturalOrder());
+        List<ResidentSpot> out = new ArrayList<>(Math.min(limit, cityIds.size() * perCity));
+        for (int cityId : cityIds) {
+            if (out.size() >= limit) {
+                break;
+            }
+            City city = cities.get(cityId);
+            List<Resident> roster = residentsByCity.get(cityId);
+            if (city == null || roster == null || roster.isEmpty()) {
+                continue;
+            }
+            int territory = city.territoryRadius();
+            int take = 0;
+            for (Resident resident : roster) {
+                if (take >= perCity || out.size() >= limit) {
+                    break;
+                }
+                out.add(new ResidentSpot(resident,
+                        ResidentPlacement.x(cityId, resident.id, city.x, territory),
+                        ResidentPlacement.z(cityId, resident.id, city.z, territory)));
+                take++;
+            }
+        }
+        return List.copyOf(out);
+    }
+
     private static boolean anyWithin(java.util.Collection<Spot> centers, double x, double z, double distanceSq) {
         for (Spot spot : centers) {
             double dx = spot.x() - x;

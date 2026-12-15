@@ -593,6 +593,9 @@ public final class ViewCommands {
         // 远段纸片读数只进日志（不塞聊天）：近景「远处还有人」的门禁读这一行。
         LOGGER.info("[worldbox] {}",
                 com.yumo233.worldbox.client.render.ResidentRenderer.midDistanceLine());
+        // 俯瞰段「分属几座城 / 每城多少人」：门禁靠它证明居民点是成批跨城的（不只是中央一两个人）。
+        LOGGER.info("[worldbox] {}",
+                com.yumo233.worldbox.client.render.ResidentRenderer.overviewDistributionLine());
         return 1;
     }
 

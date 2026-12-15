@@ -2,8 +2,10 @@ package com.yumo233.worldbox.net;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 
@@ -271,6 +273,7 @@ public final class SimSyncService {
         }
         List<SandboxSim.ResidentSpot> spots = sim.activeResidentSpots(centers,
                 SandboxSim.ACTIVE_RADIUS, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT);
+        spots = withBoardSample(sim, spots);
         if (spots.isEmpty()) {
             return List.of();
         }
@@ -281,6 +284,42 @@ public final class SimSyncService {
                     (byte) resident.duty.ordinal(), (float) spot.x(), (float) spot.z()));
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * 活跃集占不满名额时，用全盘抽样补满（{@link SimSnapshot#BOARD_SAMPLE_PER_CITY}）。
+     *
+     * <p>为什么需要：活跃集 = 玩家周围 {@code ACTIVE_RADIUS} 格，正交俯瞰时镜头覆盖整张盘，
+     * 那圈外一个人都不发，画面读出来就是「整张地图只有中央一两个人」，而名册里其实有几百上千人。
+     * 补齐只在<b>名额还有剩</b>时发生：近景段活跃集本来就占满 {@link SimSnapshot#MAX_RESIDENTS_IN_SNAPSHOT}，
+     * 这段一个都不加，近景口径（活跃 / 近景 / 纸片 / 跳过）与之前逐字一致。</p>
+     */
+    private static List<SandboxSim.ResidentSpot> withBoardSample(SandboxSim sim,
+                                                                 List<SandboxSim.ResidentSpot> spots) {
+        int budget = SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT - spots.size();
+        if (budget <= 0) {
+            return spots;
+        }
+        Set<Integer> known = new HashSet<>(spots.size() * 2);
+        for (SandboxSim.ResidentSpot spot : spots) {
+            known.add(spot.resident().id);
+        }
+        List<SandboxSim.ResidentSpot> sample =
+                sim.boardResidentSpots(SimSnapshot.BOARD_SAMPLE_PER_CITY, budget + known.size());
+        if (sample.isEmpty()) {
+            return spots;
+        }
+        List<SandboxSim.ResidentSpot> merged = new ArrayList<>(spots.size() + budget);
+        merged.addAll(spots);
+        for (SandboxSim.ResidentSpot spot : sample) {
+            if (merged.size() >= SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT) {
+                break;
+            }
+            if (known.add(spot.resident().id)) {
+                merged.add(spot);
+            }
+        }
+        return List.copyOf(merged);
     }
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人各发一份他们自己的快照（改开关 / 改选中后用）。 */

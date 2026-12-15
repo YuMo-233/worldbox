@@ -259,6 +259,34 @@ public final class ResidentRenderer {
     }
 
     /**
+     * 俯瞰段「居民点分布」读数：这批纸片分属几座城、每座城各多少人、一共多少点。
+     *
+     * <p>门禁用它证明俯瞰画面里的居民点<b>成批且跨城</b>。档位计数（{@code 纸片=N}）只能说明有多少人被
+     * 分了档，说不出「是不是只有中央那一两个」—— 上一轮云端就是这么假过的：{@code 纸片=2} 也算过。
+     * 每城人数是本帧真实画出来的 {@link View} 分组结果，不是估算。</p>
+     */
+    public static String overviewDistributionLine() {
+        if (!lastFrameValid || !lastFrameOverview || lastViews == null || lastViews.length == 0) {
+            return "居民分布 城=0 各城=- 点=0";
+        }
+        java.util.TreeMap<Integer, Integer> byCity = new java.util.TreeMap<>();
+        for (View view : lastViews) {
+            byCity.merge(view.cityId, 1, Integer::sum);
+        }
+        StringBuilder per = new StringBuilder();
+        for (Integer count : byCity.values()) {
+            if (per.length() > 0) {
+                per.append('/');
+            }
+            per.append(count);
+        }
+        if (per.length() == 0) {
+            per.append('-');
+        }
+        return "居民分布 城=" + byCity.size() + " 各城=" + per + " 点=" + lastViews.length;
+    }
+
+    /**
      * 上一帧「真会被着色器画出来、且落在视锥内」的纸片锚点（它们在世界里的投影点，设备像素）。
      *
      * <p>档位计数只说明有多少人被分了档，不说明他们在相机前面 / 屏幕上有没有像素；
