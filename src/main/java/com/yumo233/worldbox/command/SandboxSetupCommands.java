@@ -144,7 +144,7 @@ public final class SandboxSetupCommands {
     private static int saveNow(CommandSourceStack source) {
         int cities = SimHost.saveNow(source.getServer());
         if (cities < 0) {
-            source.sendSuccess(() -> Component.literal("模拟核心没起来，存档没写成（看服务端日志）"), false);
+            source.sendSuccess(() -> Component.literal("模拟核心没起来，存档没写成（服务端还没准备好，稍后重试）"), false);
             return 0;
         }
         WorldBoxMod.LOGGER.info("[worldbox] save now：{} 座城", cities);

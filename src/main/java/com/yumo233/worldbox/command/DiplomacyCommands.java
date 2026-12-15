@@ -332,7 +332,7 @@ public final class DiplomacyCommands {
     private static SandboxSim sim(CommandSourceStack source) {
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
-            source.sendFailure(Component.literal("沙盘维度没起来（看服务端日志）"));
+            source.sendFailure(Component.literal("沙盘维度没起来（服务端还没准备好，稍后重试）"));
             return null;
         }
         return sim;

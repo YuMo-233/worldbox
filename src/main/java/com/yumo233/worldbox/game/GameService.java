@@ -266,7 +266,7 @@ public final class GameService {
             return Outcome.fail("已经在局中（" + phase.describe() + "）");
         }
         if (SandboxLevels.level(server) == null) {
-            return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，看服务端日志");
+            return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
         }
 
         // 1) 本局地形种子：规则里指定了就用它（跟场上这层对不上就先重建），
@@ -339,7 +339,7 @@ public final class GameService {
             return Outcome.fail("只有已结束的对局才能开下一局（当前 " + phase.describe() + "）");
         }
         if (SandboxLevels.level(server) == null) {
-            return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，看服务端日志");
+            return Outcome.fail("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试");
         }
 
         long seed = resolveRoundSeed(server, state, true);

@@ -548,7 +548,7 @@ public final class WorldBoxCommands {
 
         ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            source.sendFailure(Component.literal("沙盘维度 worldbox:sandbox 没加载出来，看服务端日志"));
+            source.sendFailure(Component.literal("沙盘维度 worldbox:sandbox 没加载出来，服务端还没准备好，稍后重试"));
             return 0;
         }
 
@@ -650,7 +650,7 @@ public final class WorldBoxCommands {
         player.fallDistance = 0.0F;
 
         String where = targetLevel.dimension().location().toString();
-        source.sendSuccess(() -> Component.literal("已离开沙盘，回到 " + where), false);
+        source.sendSuccess(() -> Component.literal("已离开沙盘，回到 " + where + "（对局还在后台跑，/worldbox enter 可以回去）"), false);
         return 1;
     }
 
@@ -722,7 +722,7 @@ public final class WorldBoxCommands {
     private static SandboxSim sim(CommandSourceStack source) {
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
-            source.sendFailure(Component.literal("沙盘维度没加载，模拟核心起不来（看服务端日志）"));
+            source.sendFailure(Component.literal("沙盘维度没加载，模拟核心起不来（服务端还没准备好，稍后重试）"));
         }
         return sim;
     }
