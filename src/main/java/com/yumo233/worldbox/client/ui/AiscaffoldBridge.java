@@ -6,7 +6,6 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 
-import net.neoforged.fml.ModList;
 
 /**
  * mcadb（只装在 run/mods 里的调试 mod）的输入注入桥。
@@ -24,8 +23,9 @@ final class AiscaffoldBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final String HOOKS = "com.yumo233.mcadb.client.InjectionHooks";
-    private static final String HANDLER = "com.yumo233.mcadb.client.InjectionHooks$Handler";
+    /** 运行时的类名：脚手架的 modid 是 {@code aiscaffold}（命令行工具叫 mcadb），包名跟着 modid 走。 */
+    private static final String HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
+    private static final String HANDLER = HOOKS + "$Handler";
 
     /** 界面侧接点击的入口：返回 {@code true} = 这次点击被吃掉。 */
     @FunctionalInterface
@@ -46,9 +46,6 @@ final class AiscaffoldBridge {
     }
 
     static Object install(String who, ClickSink sink) {
-        if (!ModList.get().isLoaded("mcadb")) {
-            return null;
-        }
         try {
             Class<?> hooks = Class.forName(HOOKS);
             Class<?> handlerType = Class.forName(HANDLER);

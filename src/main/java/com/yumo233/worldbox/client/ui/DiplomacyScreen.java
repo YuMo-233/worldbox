@@ -1712,7 +1712,7 @@ public class DiplomacyScreen extends ApricityScreen {
      */
     private void probeAllianceScroll() {
         if (document == null || document.isDisposed() || scrollProbeStage >= 2
-                || !ModList.get().isLoaded("mcadb")) {
+                || !ModList.get().isLoaded("aiscaffold")) {
             return;
         }
         Element box = document.getElementById("diplomacy");
