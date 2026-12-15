@@ -146,9 +146,12 @@ class SandboxSimTest  {
         assertTrue(growth.stream().anyMatch(g -> g.tierChanged()),
                 "tier 变了必须发 CityGrowth 事件，实际事件：" + growth);
 
-        // 科技：幸福 50+ 时 tech += happiness/20，一天 2~5 点，50 天必然过 100
-        assertTrue(sim.city(cityId).tech >= sim.techFoodThreshold(),
-                "50 天后科技应该摸到粮食 +10% 的阈值，实际 " + sim.city(cityId).tech);
+        // 科技：改按天攒整数点（满幸福 20 天 1 点、阈值 100 = 2000 天到顶，见 GamePaceProbeTest），
+        // 50 天只够攒个位数，绝不可能摸到阈值：这里 50 天是短测，整局的到顶天数在探针里钉。
+        int techAfter50 = sim.city(cityId).tech;
+        assertTrue(techAfter50 >= 1, "50 天科技应该攒到至少 1 点，实际 " + techAfter50);
+        assertTrue(techAfter50 < sim.techFoodThreshold(),
+                "50 天科技不该到顶（满幸福要 2000 天），实际 " + techAfter50);
     }
 
     // ---------------------------------------------------------------- famine

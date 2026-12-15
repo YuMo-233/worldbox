@@ -1987,8 +1987,13 @@ public final class SandboxSim implements SimView, SimControl {
 
         // --- 科技：攒到「粮食 +10%」的阈值就封顶（阈值可配，默认 100），不再无限上涨。
         //     封顶值 = 阈值，科技正好停在解锁 +10% 粮产那一点上：从此有用途，也不再是纯累加的读数。
+        //     增量按天攒整数点（满幸福每 TECH_DAYS_PER_POINT 天 1 点、幸福不满格按比例放慢），
+        //     阈值 100 就是满幸福 2000 天到顶：单局 7200 天里科技线占三成，不再是开局的零头。
         int techCap = Math.max(0, techFoodThreshold);
-        city.tech = Math.min(techCap, city.tech + city.happiness / SimRules.TECH_PER_HAPPINESS);
+        long cityAge = day - city.foundedDay;
+        if (cityAge > 0L && cityAge % SimRules.techDaysPerPoint(city.happiness) == 0L) {
+            city.tech = Math.min(techCap, city.tech + 1);
+        }
 
         // --- 等级 / 城墙
         city.tier = SimRules.tierForPopulation(city.population);

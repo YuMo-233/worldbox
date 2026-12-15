@@ -65,7 +65,13 @@ class PopulationCapTest {
 
     // ---------------------------------------------------------------- G-POP-3
 
-    /** G-POP-3：新开一局 60 人长到 800（tier4）要 150~600 天，tier3→tier4 至少 100 天。 */
+    /**
+     * G-POP-3：新开一局 60 人长到 800（tier4）要 700~800 天，tier3→tier4 至少 500 天。
+     *
+     * <p>判据随单局口径一起放大：{@code GROWTH_RATE} 从 0.01 降到 0.001（单局 7200 天后成长要
+     * 铺满整局），改前 60 → 800 是 305 天，改后按同一模型落在第 740 天上下 —— 见
+     * {@code GamePaceProbeTest} 里同一套地形的整局曲线。</p>
+     */
     @Test
     void sixtyGrowsToTier4InReasonableTime() {
         SandboxSim sim = new SandboxSim(20261205L, SIZE, ONE_CELL);
@@ -75,7 +81,7 @@ class PopulationCapTest {
 
         int dayAt200 = -1;
         int dayAt800 = -1;
-        for (int day = 1; day <= 1000; day++) {
+        for (int day = 1; day <= 1200; day++) {
             sim.tick();
             int pop = sim.city(cityId).population;
             if (dayAt200 < 0 && pop >= SimRules.TIER3_POPULATION) {
@@ -88,10 +94,10 @@ class PopulationCapTest {
         }
         System.out.printf("[pop-cap] 60 → 200：%d 天；60 → 800：%d 天（tier3→tier4 %d 天）%n",
                 dayAt200, dayAt800, dayAt800 - dayAt200);
-        assertTrue(dayAt800 >= 150, "60 → 800 不能快于 150 天，实际 " + dayAt800);
-        assertTrue(dayAt800 <= 600, "60 → 800 不能慢于 600 天，实际 " + dayAt800);
-        assertTrue(dayAt800 - dayAt200 >= 100,
-                "tier3→tier4 至少 100 天，实际 " + (dayAt800 - dayAt200));
+        assertTrue(dayAt800 >= 700, "60 → 800 不能快于 700 天，实际 " + dayAt800);
+        assertTrue(dayAt800 <= 800, "60 → 800 不能慢于 800 天，实际 " + dayAt800);
+        assertTrue(dayAt800 - dayAt200 >= 500,
+                "tier3→tier4 至少 500 天，实际 " + (dayAt800 - dayAt200));
     }
 
     // ---------------------------------------------------------------- G-POP-4
