@@ -428,7 +428,10 @@ public final class PlacementConfirmHud {
         if (root == null || root.getClassList().contains("wb-hidden")) {
             return null;
         }
-        return root.getBoundingClientRect();
+        Element.DOMRect box = root.getBoundingClientRect();
+        // 文档建出来了但还没布过局、或被 CSS 藏着时根矩形是 (0,0,0,0) —— 当作「不在屏上」；
+        // 否则让位算式会把零尺寸的「弹窗」当真占位，白白把旁边的块挤走。
+        return box == null || box.width <= 0.5 || box.height <= 0.5 ? null : box;
     }
 
     /** 强制兜底时把面板根元素藏起（{@code wb-hidden}），不是卸载文档；没有文档就什么都不做。 */

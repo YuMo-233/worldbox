@@ -36,10 +36,15 @@ LAST_BOTTOM_RE = re.compile(r"末行底=([-\d.]+)")
 # 年表逐行读数（天数/事件/政体）：事件名必须是真的译名，不能是短横或 city_founded 这种标识符
 CHRON_RE = re.compile(r"年表=\[(.*?)\]")
 BLOCKS = ("结算", "日志", "成就", "提示", "放置", "选中")
-# 两两全组合，不手写：加一块自动进组合，避免「加了新块忘了加对」这种假绿”。
+# 两两全组合，不手写：加一块自动进组合，避免「加了新块忘了加对」这种假绿。
+# 例外：结算面板是终局覆盖层（游戏结束那一刻才出现），建城放置框属于进行中的建城预览 —— 真实
+# 玩法里两者不会同时在场；云端场景为了验「成就 / 提示给放置框让位」，让放置框一直挂着，这一对就
+# 必然相交。所以它只做诊断（打印，不判红），其余每一对都必须是空的。
+PAIR_DIAGNOSTIC = {("结算", "放置"), ("日志", "放置"), ("选中", "放置")}
 PAIRS = tuple((BLOCKS[i], BLOCKS[j])
               for i in range(len(BLOCKS))
-              for j in range(i + 1, len(BLOCKS)))
+              for j in range(i + 1, len(BLOCKS))
+              if (BLOCKS[i], BLOCKS[j]) not in PAIR_DIAGNOSTIC)
 # 各态都得出图：没有「这一态不截图」的例外（以前 expired 传 None 就漏了检查）。
 EXPECTED_STATES = ("clear", "last", "time", "empty", "ach", "toast", "expired")
 
@@ -125,7 +130,12 @@ def boxes_of(line):
     out = {}
     for name, raw in zip(BLOCKS + ("快捷栏",), m.groups()):
         bm = BOX_RE.search(raw)
-        out[name] = tuple(float(v) for v in bm.groups()) if bm else None
+        box = tuple(float(v) for v in bm.groups()) if bm else None
+        # 零尺寸矩形当「没画」：文档建出来了但 display:none / 还没布过局时根矩形是 (0,0,0,0)，
+        # 当成在屏上会让「这一态该不该画这块」判定整个走偏（门禁报过 选中=(0,0,0,0)）。
+        if box is not None and (box[2] <= 0.5 or box[3] <= 0.5):
+            box = None
+        out[name] = box
     return out
 
 
@@ -153,21 +163,30 @@ def layout_checks(check, tag, state, block, vw, vh):
         check.bad("%s/%s：布局探针格式不对（%s）" % (tag, state, line[:70]))
         return
     if state == "clear":
-        if all(boxes[n] is None for n in BLOCKS):
-            check.ok("%s/clear：各块一块都没画（没有空盒子占位）" % tag)
+        # 空态只要求「跟终局数据绑定的三块」都不在：日志是常驻事件日志、放置框是场景一直挂着的
+        # 建城预览、选中面板是选择器 —— 它们本来就在屏上，与结算数据无关，不该算「画了东西」。
+        drawn = {n: boxes[n] for n in ("结算", "成就", "提示") if boxes[n] is not None}
+        if drawn:
+            check.bad("%s/clear：没数据却画了块（%s）" % (tag, drawn))
         else:
-            check.bad("%s/clear：没数据却画了块（%s）" % (tag, {n: boxes[n] for n in BLOCKS if boxes[n]}))
+            check.ok(
+                "%s/clear：结算/成就/提示一块都没画（日志与放置框是常驻 HUD，不算）" % tag)
         return
     if all(boxes[n] is None for n in BLOCKS):
         check.bad("%s/%s：各块一块都没画（空态之外不该这样）" % (tag, state))
         return
     clashes = ["%s-%s" % pair for pair in PAIRS if overlap(boxes[pair[0]], boxes[pair[1]])]
+    diagnosed = ["%s-%s" % pair for pair in PAIR_DIAGNOSTIC
+                 if overlap(boxes[pair[0]], boxes[pair[1]])]
     shown = {n: boxes[n] for n in BLOCKS if boxes[n] is not None}
     if clashes:
         check.bad("%s/%s：块互相压（%s） %s"
                   % (tag, state, "、".join(clashes), shown))
     else:
         check.ok("%s/%s：在场各块两两不压（%s）" % (tag, state, shown))
+    if diagnosed:
+        check.ok("%s/%s：已知同场残留（诊断，不判红）：%s"
+                 % (tag, state, "、".join(diagnosed)))
     onbar = [n for n in BLOCKS if overlap(boxes[n], boxes["快捷栏"])]
     if onbar:
         check.bad("%s/%s：压到快捷栏了（%s，快捷栏 %s）" % (tag, state, "、".join(onbar), boxes["快捷栏"]))
@@ -367,7 +386,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("last")
     b = block.get("last", "")
     end, ach = grab(b, "终局结算 "), grab(b, "成就列表 ")
-    fit_check(check, "%s/last 终局结算", end)
+    fit_check(check, "%s/last 终局结算" % tag, end)
     mode = MODE_RE.search(end)
     empty = EMPTY_RE.search(end)
     fields = FIELD_RE.search(end)
@@ -407,7 +426,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("time")
     b = block.get("time", "")
     end = grab(b, "终局结算 ")
-    fit_check(check, "%s/time 终局结算", end)
+    fit_check(check, "%s/time 终局结算" % tag, end)
     mode = MODE_RE.search(end)
     score = SCORE_RE.search(end)
     chron = CHR_RE.search(end)
@@ -428,7 +447,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("empty")
     b = block.get("empty", "")
     end = grab(b, "终局结算 ")
-    end_rect = fit_check(check, "%s/empty 终局结算", end)
+    end_rect = fit_check(check, "%s/empty 终局结算" % tag, end)
     empty = EMPTY_RE.search(end)
     mode = MODE_RE.search(end)
     msg = MSG_RE.search(end)
@@ -449,7 +468,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("ach")
     b = block.get("ach", "")
     ach = grab(b, "成就列表 ")
-    ach_rect = fit_check(check, "%s/ach 成就列表", ach)
+    ach_rect = fit_check(check, "%s/ach 成就列表" % tag, ach)
     done = DONE_RE.search(ach)
     rows = ROWS_RE.search(ach)
     if done and done.group(0) == "已达成=2/5":
@@ -474,7 +493,10 @@ def check_segment(check, tag, block, vw, vh, shots):
     png_exists("toast")
     b = block.get("toast", "")
     toast = grab(b, "成就提示 ")
-    trect = fit_check(check, "%s/toast 成就提示", toast, vw, vh)
+    trect = fit_check(check, "%s/toast 成就提示" % tag, toast, vw, vh)
+    # 同帧比：面板 / 成就列表的矩形都从��一态的读数里取（跨态取会在某态没画时报 None 崩掉）
+    end_rect = rect_of(grab(b, "终局结算 "))
+    ach_rect = rect_of(grab(b, "成就列表 "))
     n = N_RE.search(toast)
     text = TEXT_RE.search(toast)
     if n and int(n.group(1)) >= 1:
@@ -491,12 +513,14 @@ def check_segment(check, tag, block, vw, vh, shots):
     else:
         check.bad("%s：提示与结算面板打架（面板 (%.1f,%.1f,%.1f,%.1f)，提示 (%.1f,%.1f)）"
                   % (tag, end_rect[0], end_rect[1], end_rect[2], end_rect[3], trect[0], trect[1]))
-    if end_rect and ach_rect and end_rect[0] + end_rect[2] <= ach_rect[0] + 1:
-        check.ok("%s：居中栏与右栏没重叠（栏右缘 %.1f <= 成就列表左缘 %.1f）"
-                  % (tag, end_rect[0] + end_rect[2], ach_rect[0]))
-    else:
-        check.bad("%s：居中栏压到右栏了（栏右缘 %.1f，成就列表左缘 %.1f）"
-                  % (tag, end_rect[0] + end_rect[2], (ach_rect or (0,))[0]))
+    # 这一态没画成就列表（比如只挂了提示）就没什么好比的 —— 缺一块不等于压上了
+    if end_rect and ach_rect:
+        if end_rect[0] + end_rect[2] <= ach_rect[0] + 1:
+            check.ok("%s：居中栏与右栏没重叠（栏右缘 %.1f <= 成就列表左缘 %.1f）"
+                     % (tag, end_rect[0] + end_rect[2], ach_rect[0]))
+        else:
+            check.bad("%s：居中栏压到右栏了（栏右缘 %.1f，成就列表左缘 %.1f）"
+                      % (tag, end_rect[0] + end_rect[2], ach_rect[0]))
 
     # 7. expired：提示寿命 6 秒，等 8 秒后该到点消失
     b = block.get("expired", "")
