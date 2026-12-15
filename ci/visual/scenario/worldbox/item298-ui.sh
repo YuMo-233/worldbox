@@ -74,13 +74,14 @@ ctl_line() { # 一行：el=x y w h；命中失败也写一行，门禁算 FAIL
 }
 
 tap_rect() { # el
-  local r
-  r=$(rect_of "$1") || { note "  【跳过】$1 没有 RECT 读数，点不了"; return 1; }
+  local el="$1" r
+  # 记住选择器：下面 set -- $r 会把 $1 换成矩形的第一个数，日志里就认不出点的是哪一格了。
+  r=$(rect_of "$el") || { note "  【跳过】$el 没有 RECT 读数，点不了"; return 1; }
   set -- $r
   local cx cy
   cx=$(python3 -c "print(round($1 + $3 / 2))")
   cy=$(python3 -c "print(round($2 + $4 / 2))")
-  note "  tap $1@($cx,$cy)（rect=$r）=> $(vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}" 2>&1 | tr -d '\n')"
+  note "  tap $el@($cx,$cy)（rect=$r）=> $(vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}" 2>&1 | tr -d '\n')"
 }
 
 dom_box() { # <tag> <选择器>
@@ -137,8 +138,9 @@ shot "$OUT/02-speed8.png"
 note "== 3. 点 +1 年：天数往前跳 360 =="
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进前 天=\1/p' | tee -a "$RESULT"
 tap_rect '#ctl-year' || true
-# 跳年是排队推进、接下来几秒内推完；这一步不再补发指令，天数变化全部来自那一次点击。
-sleep 15
+# 跳年那 360 天是排队按 8× 速率推的（实测 15 秒只走完约 150 天），等它推完再读数；
+# 这一步不补发指令，天数变化全部来自那一次点击。
+sleep 40
 log_text | grep -a '控制条 快进一年' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进后 天=\1/p' | tee -a "$RESULT"

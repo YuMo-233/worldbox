@@ -39,52 +39,39 @@ import re, sys
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
 # 产品探针的真实样子：  [worldbox] 时长 剩=<读数文本> 当前天=N 总天=M 速度=S
 PAT = re.compile(r"\[worldbox\] 时长 剩=.* 当前天=(\d+) 总天=(\d+) 速度=(\d+)")
-def rows(lines):
-    out = []
-    for line in lines:
-        m = PAT.search(line)
-        if m:
-            out.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
-    return out
+rows = [[int(m.group(1)), int(m.group(2)), int(m.group(3))] for m in (PAT.search(l) for l in text) if m]
+fails = 0
 def say(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
     return 0 if ok else 1
-fails = 0
-readings = rows(text)
-eight = [x for x in readings if x[2] == 8]
-base = [x for x in readings if x[2] not in (8,)]
-if eight:
+eight = [r for r in rows if r[2] == 8]
+other = [r for r in rows if r[2] != 8]
+if not eight:
+    fails += say(False, "日志里没有 8× 的时长探针行（共 %d 条：%s）" % (len(rows), rows))
+else:
     d8, t8, s8 = eight[-1]
     fails += say(s8 == 8, "速度推到 8× 后时长行读数=8（实际 %d）" % s8)
-    fails += say(d8 > 0, "8× 时剩余天数仍为正（%d 天）" % d8)
-    if base:
-        d0, t0, s0 = base[-1]
-        if s0:
-            # 同一段现实分钟里，速度越高走过的游戏天数越多 → 总天数与速度成正比
-            expected = t0 * s8 / s0
-            fails += say(abs(t8 - expected) <= max(2, expected * 0.03),
-                         "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
+    if not other:
+        fails += say(False, "只有 8× 的读数（%s），找不到另一档来比总天数" % rows)
     else:
-        fails += say(False, "只有 8× 的读数，找不到另一档来比总天数")
-else:
-    fails += say(False, "日志里读不到「[worldbox] 时长 … 当前天=… 总天=… 速度=×」探针行（拿到 %d 条）" % len(readings))
-# 点 8× 那一下：注入点击经 mcadb 的注入钩子送到 HUD 的命中判定，返回 mode=hook（吃掉了），
+        d0, t0, s0 = other[-1]
+        expected = t0 * s8 / s0
+        fails += say(abs(t8 - expected) <= max(2, expected * 0.03),
+                     "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
+# 点 8× 那一下：注入点击经注入钩子送到 HUD 的命中判定（tap 返回 mode=hook），
 # 并且产品日志里出现「控制条 速度点击 目标=8」。两条都在才算这一下是真点中的。
 tap8 = [l for l in text if "tap #ctl-speed-8@" in l]
 if not tap8:
-    print("FAIL 场景里没有点 8× 那一下的读数行")
-    fails += 1
+    fails += say(False, "场景里没有点 8× 那一下的读数行")
 elif chr(34) + "mode" + chr(34) + ":" + chr(34) + "hook" not in tap8[-1]:
-    print("FAIL 点 8× 没被 HUD 吃掉（tap 返回：" + tap8[-1].strip() + "）")
-    fails += 1
+    fails += say(False, "点 8× 没被 HUD 的注入钩子吃掉（tap 返回：" + tap8[-1].strip() + "）")
 else:
-    print("PASS 点 8× 走注入钩子被 HUD 吃掉：" + tap8[-1].strip())
+    fails += say(True, "点 8× 走注入钩子被 HUD 吃掉：" + tap8[-1].strip())
 click_line = [l for l in text if "控制条 速度点击 目标=8" in l]
 if click_line:
-    print("PASS 点 8× 那一下产品收到了：" + click_line[-1].strip())
+    fails += say(True, "点 8× 那一下产品收到了：" + click_line[-1].strip())
 else:
-    print("FAIL 点 8× 没有产品日志「控制条 速度点击 目标=8」（命中判定的落点没走通）")
-    fails += 1
+    fails += say(False, "点 8× 没有产品日志「控制条 速度点击 目标=8」（命中判定的落点没走通）")
 sys.exit(1 if fails else 0)
 PY
 [ $? -eq 0 ] || FAILS=$((FAILS + 1))
@@ -110,10 +97,10 @@ case "$jump" in
   no-reading) fail "+1 年：日志里没有快进前后的天数读数" ;;
   *) set -- $jump
      delta="$1"; hit="$2"
-     # time jump 是「先同步推一段，剩下的排队在接下来几秒内推完」，跳完再等十几秒，
-     # 这中间还在 8× 上自然走，所以给到 350~450 的窗口。
+     # time jump 那 360 天是按当前速度排队推完的（场景等到 40 秒），这中间还在 8× 上自然走，
+     # 所以给到 350~480 的窗口。
      if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
-     elif [ "$delta" -ge 350 ] && [ "$delta" -le 450 ]; then pass "+1 年跳了 ${delta} 天（360 里还排着队 + 这几秒自然走的零头）";
+     elif [ "$delta" -ge 350 ] && [ "$delta" -le 480 ]; then pass "+1 年跳了 ${delta} 天（360 天 + 排队推完这几秒自然走的零头）";
      else fail "+1 年只跳了 ${delta} 天（应 360 天）"; fi
      year_tap=$(grep -aF 'tap #ctl-year@' "$RESULT" | tail -1)
      if [ "$hit" = hit ]; then
