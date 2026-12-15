@@ -80,8 +80,11 @@ class GameSetupPageTest {
                 "card-aiWar", "title-aiWar", "detail-aiWar"}) {
             assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
         }
-        assertTrue(!SetupButtons.clickableIds().contains("preset-aiWar-true"), "AI 宣战还没接线，不能进可点清单");
-        assertTrue(!SetupButtons.clickableIds().contains("preset-aiWar-false"), "AI 宣战还没接线，不能进可点清单");
+        assertTrue(html.contains("id=\"aiWar-on\"") && html.contains("id=\"aiWar-off\""), "AI 宣战的两个档位节点要在页面上");
+        // id 不许用 preset- 前缀：那个前缀是「真预设档位」的合同（SetupSimpleModeTest 会拿它和 SetupPresets 对表），
+        // 这张卡还没接线，用了就会把合同弄假。
+        assertTrue(!SetupButtons.clickableIds().contains("aiWar-on"), "AI 宣战还没接线，不能进可点清单");
+        assertTrue(!SetupButtons.clickableIds().contains("aiWar-off"), "AI 宣战还没接线，不能进可点清单");
     }
 
     /** 状态条的控制条（Item 298）：档位直选、快进一年、剩余时长三样都得有节点。 */
