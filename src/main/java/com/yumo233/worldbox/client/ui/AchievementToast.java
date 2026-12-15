@@ -40,6 +40,12 @@ public final class AchievementToast {
     /** 复用命令回执的队列 / 寿命 / 淡出（同一份规则，不另造一套）。 */
     private static final CommandReceiptLines LINES = new CommandReceiptLines();
 
+    /** 一条提示占的高度（含行距，读自 854×480 实测 19 + 2）。 */
+    private static final int ROW_PITCH = 21;
+    /** 与结算面板下沿 / 快捷栏上沿各留的缝。 */
+    private static final int TOP_SAFE = 6;
+    private static final int BOTTOM_SAFE = 6;
+
     private static Document doc;
     private static String writtenKey = "";
     private static long generation = -1L;
@@ -145,6 +151,55 @@ public final class AchievementToast {
         return key.toString();
     }
 
+    /** 这一行是藏着的吗：类表 + 内联 display 两处都算（类表单独读会骗人）。 */
+    private static boolean rowHidden(Element row) {
+        if (row == null) {
+            return true;
+        }
+        if (row.getClassList().contains(HIDDEN)) {
+            return true;
+        }
+        String style = row.getAttribute("style");
+        return style != null && style.replace(" ", "").toLowerCase(Locale.ROOT).contains("display:none");
+    }
+
+    /**
+     * 这一档视口最多能画几条。
+     *
+     * <p>提示落在「结算面板下沿 → 快捷栏上沿」那条带子里（{@code ending.css} 里 bottom:28px
+     * 贴的是同一条带的下沿）。带子高度随视口变：854×480 有 142 px 够 3 条，640×360 只剩
+     * 22 px 只够 1 条 —— 愣画 2 条就会压到快捷栏上沿（二审就是这么穿帮的）。
+     * 所以条数按带子高度切，宁少不多。</p>
+     */
+    private static int rowsFit() {
+        if (doc == null || !doc.isActive()) {
+            return CommandReceiptLines.MAX_VISIBLE;
+        }
+        return rowsFit((int) Math.round(doc.getViewportSize().height()));
+    }
+
+    /**
+     * 纯算术版：给定视口高，问「结算面板下沿到快捷栏上沿」那条带子塞得下几条提示。
+     *
+     * <p>抽出来是为了能被普通 JUnit 直接测（{@code Item304EndingTest}）—— 这条算式错了，
+     * 小视口下提示就会压快捷栏，而那只有拍图才看得出来。</p>
+     */
+    public static int rowsFit(int viewportHeight) {
+        int bandTop = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT + TOP_SAFE;
+        int bandBottom = viewportHeight - GodPanelLayout.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
+        int band = Math.max(0, bandBottom - bandTop);
+        return Math.max(0, Math.min(CommandReceiptLines.MAX_VISIBLE, band / ROW_PITCH));
+    }
+
+    /** 探针用：提示根矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("ach-toast");
+        return root == null ? null : root.getBoundingClientRect();
+    }
+
     private static void write(List<CommandReceiptLines.Line> lines, long now) {
         Element root = doc.getElementById("ach-toast");
         if (root == null) {
@@ -152,13 +207,14 @@ public final class AchievementToast {
             return;
         }
         root.getClassList().remove(HIDDEN);
+        int maxRows = rowsFit();
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);
             if (row == null || text == null) {
                 continue;
             }
-            if (i >= lines.size()) {
+            if (i >= lines.size() || i >= maxRows) {
                 // 空行用内联 display:none 收掉：类表那条 .wb-hidden 和 .wb-ach-toast-row 的
                 // display:flex 同特异性、谁在后面谁赢，靠样式表排顺序太脆（实测空行还占着高度，
                 // 提示框凭空高出两三行，640×360 档就压到结算面板上了）。
@@ -177,8 +233,8 @@ public final class AchievementToast {
                     + ";border-color:" + EndingToastStyle.borderColor(alpha) + ";");
             text.setAttribute("style", "color:" + EndingToastStyle.textColor(alpha) + ";");
         }
-        WorldBoxMod.LOGGER.info("[worldbox] 成就提示 显示={} 首行=[{}] 透明度={}",
-                lines.size(), lines.get(0).text(),
+        WorldBoxMod.LOGGER.info("[worldbox] 成就提示 显示={} 上限={} 首行=[{}] 透明度={}",
+                Math.min(lines.size(), maxRows), maxRows, lines.get(0).text(),
                 CommandReceiptLines.alpha(now, lines.get(0).bornMillis()));
     }
 
@@ -193,21 +249,28 @@ public final class AchievementToast {
         }
         Element.DOMRect rect = root.getBoundingClientRect();
         StringBuilder texts = new StringBuilder();
+        double lastBottom = 0.0;
+        int visible = 0;
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);
-            if (row == null || text == null || row.getClassList().contains(HIDDEN)) {
+            if (row == null || text == null || rowHidden(row)) {
                 continue;
             }
+            Element.DOMRect rowRect = row.getBoundingClientRect();
+            if (rowRect != null) {
+                lastBottom = Math.max(lastBottom, rowRect.y + rowRect.height);
+            }
+            visible++;
             if (texts.length() > 0) {
                 texts.append('|');
             }
             texts.append(text.getTextContent());
         }
         return String.format(Locale.ROOT,
-                "成就提示 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 条数=%d 文字=[%s]",
+                "成就提示 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 条数=%d 可见=%d 末行底=%.1f 文字=[%s]",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
-                visibleCount(), texts);
+                visibleCount(), visible, lastBottom, texts);
     }
 }

@@ -45,6 +45,12 @@ public final class EndingPanel {
 
     private static final String HIDDEN = "wb-hidden";
 
+    /** 结算面板在 CSS 里的落点 / 高度上限（GUI 坐标，与 {@code ending.css} 的 left/right/top/max-height 对齐）。
+     * <p>成就提示要靠这两个数算「结算面板下面还剩多少条能塞进一条提示」，所以对外公开。
+     * 改了 CSS 这里必须跟着改，否则提示会压到面板或压到快捷栏。</p> */
+    public static final int PANEL_TOP = 48;
+    public static final int PANEL_MAX_HEIGHT = 256;
+
     private static Document doc;
     private static String writtenKey = "";
     private static long generation = -1L;
@@ -158,6 +164,11 @@ public final class EndingPanel {
             // 空态：说清楚「为什么是空的」，别让人以为界面坏了
             setText("ending-empty-main", HudText.tr("worldbox.ending.empty"));
             setText("ending-empty-hint", HudText.tr("worldbox.ending.empty_hint"));
+        } else {
+            // 有数据就把占位句清干净：只靠 show() 藏还不够（类表藏不住时句子会跟数据同框，
+            // 二审截图里就是这么穿帮的），文字本身也抹掉，任何一条路径都画不出「待接入」。
+            setText("ending-empty-main", "");
+            setText("ending-empty-hint", "");
         }
         if (lastPolity) {
             setText("ending-victor", HudText.tr("worldbox.ending.victor", nameOr(data.victorName())));
@@ -262,7 +273,7 @@ public final class EndingPanel {
         int viewportHeight = (int) Math.round(size.height());
         EndingData data = EndingClientState.ending();
         return String.format(Locale.ROOT,
-                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s]",
+                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s]",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
                 viewportWidth, viewportHeight,
@@ -274,7 +285,9 @@ public final class EndingPanel {
                 countByClass("wb-end-sdata"),
                 countByClass("wb-end-crow"),
                 readText("ending-empty-main", ""),
-                EndingClientState.describeCatalog());
+                EndingClientState.describeCatalog(),
+                isShown("ending-empty") ? "是" : "否",
+                readText("ending-preview", ""));
     }
 
     // ---------------------------------------------------------------- 小工具
@@ -299,6 +312,14 @@ public final class EndingPanel {
         return text == null ? fallback : text;
     }
 
+    /**
+     * 显 / 隐一个子块。
+     *
+     * <p><b>为什么除类表还要写内联 style</b>：AUI 1.3.2 的层叠对「同特异性按先后」不守住 ——
+     * {@code .wb-end-empty{display:flex}} 会把 {@code .wb-hidden{display:none}} 顶回去
+     * （类表说「藏了」，屏幕照画）。内联样式不参与层叠，与 {@link AchievementToast} 收空行同一招。
+     * 显示时把内联 style 清空，回到样式表里的 display。</p>
+     */
     private static void show(String id, boolean visible) {
         Element el = doc.getElementById(id);
         if (el == null) {
@@ -306,10 +327,29 @@ public final class EndingPanel {
         }
         if (visible) {
             el.getClassList().remove(HIDDEN);
+            String natural = NATURAL_DISPLAY.get(id);
+            el.setAttribute("style", natural == null ? "" : "display:" + natural);
         } else {
             el.getClassList().add(HIDDEN);
+            el.setAttribute("style", "display:none;");
         }
     }
+
+    /**
+     * 各块「该显示成什么」—— 写内联样式时用，值抄自 {@code ending.css}。
+     *
+     * <p>为什么不靠「把 style 清空」恢复：AUI 1.3.2 里删掉内联 display 后不保证回到类表那条，
+     * 藏过一次再显示就可能一直是 none。干脆每次都写全，看得见 / 看不见都是一条确定的声明。</p>
+     */
+    private static final java.util.Map<String, String> NATURAL_DISPLAY = java.util.Map.of(
+            "ending", "flex",
+            "ending-preview", "inline",
+            "ending-empty", "flex",
+            "ending-last", "block",
+            "ending-time", "flex",
+            "ending-score-more", "block",
+            "ending-chronicle", "flex",
+            "ending-chronicle-empty", "block");
 
     /** 数一类节点的个数（{@code getElementsByClassName} 只保证可遍历，不保证是 List）。 */
     private static int countByClass(String className) {
@@ -320,8 +360,34 @@ public final class EndingPanel {
         return count;
     }
 
+    /** 真的画在屏幕上吗：类表 + 内联 display 两处都要看（类表单独读会骗人，见 {@link #show}）。 */
     private static boolean isShown(String id) {
         Element el = doc.getElementById(id);
-        return el != null && !el.getClassList().contains(HIDDEN);
+        if (el == null) {
+            return false;
+        }
+        String style = el.getAttribute("style");
+        if (style != null && style.replace(" ", "").toLowerCase(Locale.ROOT).contains("display:none")) {
+            return false;
+        }
+        return !el.getClassList().contains(HIDDEN);
+    }
+
+    /** 探针用：结算面板根矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("ending");
+        return root == null ? null : root.getBoundingClientRect();
+    }
+
+    /** 探针用：本页面视口（宽, 高），拿不到返回 {@code null}。 */
+    public static double[] viewport() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Size size = doc.getViewportSize();
+        return new double[] {size.width(), size.height()};
     }
 }

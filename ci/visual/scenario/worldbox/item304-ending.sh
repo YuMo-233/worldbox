@@ -2,7 +2,7 @@
 # Item 304 云端场景：终局结算 / 成就 UI（两档逻辑视口各拍五态，四态 + 过期）。
 #
 # 判据不读像素，只读产品自己打的两路读数：
-#   1. `/worldbox ending probe` 写进客户端日志的那 5 行（[worldbox] 终局结算探针 + 终局结算 / 成就列表 / 成就提示 / 结算数据）；
+#   1. `/worldbox ending probe` 写进客户端日志的那 6 行（[worldbox] 终局结算探针 + 终局结算 / 成就列表 / 成就提示 / 结算数据 / 布局）；
 #   2. 每帧一张整帧 PNG（只存盘，门禁按「文件在」核，不看图）。
 #
 # 为什么要两档：hud.css 之外的这份 ending.css 也走**逻辑**视口。
@@ -126,12 +126,13 @@ enter_sandbox() { # <世界名>
   srv '/worldbox sim speed 0'
 }
 
-# 打一次探针：客户端日志里 5 行（标记 + 三块读数 + 结算数据）落到读数文件。
+# 打一次探针：客户端日志里 6 行（标记 + 三块读数 + 结算数据 + 布局）落到读数文件。
+# 布局那行是四块（结算 / 日志 / 成就 / 提示）加快捷栏的真矩形，门禁拿它自己算相交。
 probe() { # <标签> <态>
   local tag="$1" state="$2" text
   vb_cmd '/worldbox ending probe' >/dev/null 2>&1 || true
   sleep 2
-  text=$(log_text | grep -a '终局结算探针' -A4 | tail -5)
+  text=$(log_text | grep -a '终局结算探针' -A5 | tail -6)
   { echo "### $tag $state"; printf '%s\n' "$text"; } >>"$READINGS"
   echo "  [$tag/$state] $(printf '%s' "$text" | sed -n 2p | cut -c1-150)"
 }

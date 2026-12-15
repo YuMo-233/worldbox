@@ -22,6 +22,17 @@ TEXT_RE = re.compile(r"文字=\[(.*)\]\s*$")
 FIELD_RE = re.compile(r"胜者=\[(.*?)\] 对手=\[(.*?)\] 天数=\[(.*?)\]")
 MSG_RE = re.compile(r"文案=\[(.*?)\]\s+成就=")
 KIND_RE = re.compile(r"结算数据=\{(.*?)\}")
+# 布局探针（四块 + 快捷栏的真矩形）：门禁自己再算一遍相交，不只信 Java 报的 交叠=[]
+LAYOUT_RE = re.compile(r"布局 .*?结算=(\([^)]*\)|\(无\)) 日志=(\([^)]*\)|\(无\)) "
+                       r"成就=(\([^)]*\)|\(无\)) 提示=(\([^)]*\)|\(无\)) "
+                       r"快捷栏=(\([^)]*\)|\(无\))")
+BOX_RE = re.compile(r"\(([-\d.]+),([-\d.]+),([-\d.]+),([-\d.]+)\)")
+PLACEHOLDER_RE = re.compile(r"占位可见=(\S+)")
+DEMO_RE = re.compile(r"演示标=\[(.*?)\]")
+LAST_BOTTOM_RE = re.compile(r"末行底=([-\d.]+)")
+BLOCKS = ("结算", "日志", "成就", "提示")
+PAIRS = (("结算", "日志"), ("结算", "成就"), ("结算", "提示"),
+         ("日志", "成就"), ("日志", "提示"), ("成就", "提示"))
 
 
 class Check:
@@ -97,6 +108,123 @@ def fit_check(check, name, line, vw=None, vh=None):
     return rect
 
 
+def boxes_of(line):
+    """把布局探针那五个矩形拆出来；缺的直接置 None。"""
+    m = LAYOUT_RE.search(line)
+    if not m:
+        return None
+    out = {}
+    for name, raw in zip(BLOCKS + ("快捷栏",), m.groups()):
+        bm = BOX_RE.search(raw)
+        out[name] = tuple(float(v) for v in bm.groups()) if bm else None
+    return out
+
+
+def overlap(a, b, slack=0.5):
+    if a is None or b is None:
+        return False
+    return (a[0] < b[0] + b[2] - slack and a[0] + a[2] > b[0] + slack
+            and a[1] < b[1] + b[3] - slack and a[1] + a[3] > b[1] + slack)
+
+
+def layout_checks(check, tag, state, block, vw, vh):
+    """四块互不压 + 不压快捷栏 + 不出视口 + 子块末行没被自身下沿裁掉。"""
+    line = grab(block, "布局 ")
+    if not line:
+        check.bad("%s/%s：读不到布局探针（四块矩形没打出来）" % (tag, state))
+        return
+    if "来源=无" in line:
+        if state == "clear":
+            check.ok("%s/clear：四块一条都没画（没有空盒子占位）" % tag)
+        else:
+            check.bad("%s/%s：布局探针没打出来（%s）" % (tag, state, line[:50]))
+        return
+    boxes = boxes_of(line)
+    if boxes is None:
+        check.bad("%s/%s：布局探针格式不对（%s）" % (tag, state, line[:70]))
+        return
+    if state == "clear":
+        if all(boxes[n] is None for n in BLOCKS):
+            check.ok("%s/clear：四块一块都没画（没有空盒子占位）" % tag)
+        else:
+            check.bad("%s/clear：没数据却画了块（%s）" % (tag, {n: boxes[n] for n in BLOCKS if boxes[n]}))
+        return
+    if all(boxes[n] is None for n in BLOCKS):
+        check.bad("%s/%s：四块一块都没画（空态之外不该这样）" % (tag, state))
+        return
+    clashes = ["%s-%s" % pair for pair in PAIRS if overlap(boxes[pair[0]], boxes[pair[1]])]
+    if clashes:
+        check.bad("%s/%s：四块互相压（%s） 结算=%s 日志=%s 成就=%s 提示=%s"
+                  % (tag, state, "、".join(clashes), boxes["结算"], boxes["日志"],
+                     boxes["成就"], boxes["提示"]))
+    else:
+        check.ok("%s/%s：四块两两不压（结算%s 日志%s 成就%s 提示%s）"
+                 % (tag, state, boxes["结算"], boxes["日志"], boxes["成就"], boxes["提示"]))
+    onbar = [n for n in BLOCKS if overlap(boxes[n], boxes["快捷栏"])]
+    if onbar:
+        check.bad("%s/%s：压到快捷栏了（%s，快捷栏 %s）" % (tag, state, "、".join(onbar), boxes["快捷栏"]))
+    else:
+        check.ok("%s/%s：四块都给快捷栏让开了一条带子（快捷栏 %s）" % (tag, state, boxes["快捷栏"]))
+    out = []
+    for name in BLOCKS:
+        b = boxes[name]
+        if b is None:
+            continue
+        if b[0] < -0.5 or b[1] < -0.5 or b[0] + b[2] > vw + 0.5 or b[1] + b[3] > vh + 0.5:
+            out.append(name)
+    if out:
+        check.bad("%s/%s：出视口了（%s，视口 %dx%d）" % (tag, state, "、".join(out), vw, vh))
+    else:
+        check.ok("%s/%s：四块都在 %dx%d 里" % (tag, state, vw, vh))
+
+    # 子块末行别被自己下沿裁掉：最后一行底 <= 容器底
+    for name, prefix in (("成就", "成就列表 "), ("提示", "成就提示 ")):
+        sub = grab(block, prefix)
+        if not sub or "来源=AUI" not in sub:
+            continue
+        rect = rect_of(sub)
+        last = LAST_BOTTOM_RE.search(sub)
+        if rect is None or last is None:
+            continue
+        bottom = float(last.group(1))
+        if bottom <= rect[1] + rect[3] + 0.5:
+            check.ok("%s/%s：%s末行底 %.1f 在容器底 %.1f 之内（没裁）"
+                     % (tag, state, name, bottom, rect[1] + rect[3]))
+        else:
+            check.bad("%s/%s：%s末行底 %.1f 越出容器底 %.1f（被裁了）"
+                      % (tag, state, name, bottom, rect[1] + rect[3]))
+
+
+def text_checks(check, tag, state, block):
+    """占位句只在没数据时出现；夹具数据必须挂「演示数据」角标。"""
+    line = grab(block, "终局结算 ")
+    if not line or "来源=AUI" not in line:
+        return
+    ph = PLACEHOLDER_RE.search(line)
+    msg = MSG_RE.search(line)
+    demo = DEMO_RE.search(line)
+    preview = PREVIEW_RE.search(line)
+    text = msg.group(1).strip() if msg else ""
+    if state == "empty":
+        if ph and ph.group(1) == "是" and text:
+            check.ok("%s/empty：没数据时空态句在场（占位可见=是 文案=[%s]）" % (tag, text))
+        else:
+            check.bad("%s/empty：空态句没画出来（占位可见=%s 文案=[%s]）"
+                      % (tag, ph.group(1) if ph else "无", text))
+    else:
+        if ph and ph.group(1) == "否" and not text:
+            check.ok("%s/%s：有数据时没有占位句（占位可见=否、文案=[]）" % (tag, state))
+        else:
+            check.bad("%s/%s：占位句与数据同框（占位可见=%s 文案=[%s]）"
+                      % (tag, state, ph.group(1) if ph else "无", text))
+    if preview and preview.group(1) == "是":
+        if demo and "演示" in demo.group(1):
+            check.ok("%s/%s：夹具数据挂了「%s」角标" % (tag, state, demo.group(1)))
+        else:
+            check.bad("%s/%s：夹具数据没挂演示角标（演示标=[%s]）"
+                      % (tag, state, demo.group(1) if demo else "无"))
+
+
 def check_segment(check, tag, block, vw, vh, shots):
     expect_vp = "%dx%d" % (vw, vh)
     for state, png in (("clear", "clear.png"), ("last", "last.png"), ("time", "time.png"),
@@ -104,6 +232,9 @@ def check_segment(check, tag, block, vw, vh, shots):
                        ("expired", None)):
         if state not in block:
             check.bad("%s：缺 %s 态的读数" % (tag, state))
+    for state in sorted(block):
+        layout_checks(check, tag, state, block[state], vw, vh)
+        text_checks(check, tag, state, block[state])
     if block:
         vp = None
         for state in ("last", "time", "empty", "ach"):

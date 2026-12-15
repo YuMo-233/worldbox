@@ -224,14 +224,26 @@ public final class AchievementListPanel {
                     + "/" + (state == null ? "" : state.getTextContent())
                     + (locked ? "/置灰" : ""));
         }
+        Element lastRow = doc.getElementById("ach-row-" + (AchievementCatalog.size() - 1));
+        Element.DOMRect lastRect = lastRow == null ? null : lastRow.getBoundingClientRect();
         return String.format(Locale.ROOT,
-                "成就列表 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 已达成=%d/%d 行=[%s]",
+                "成就列表 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 已达成=%d/%d 末行底=%.1f 行=[%s]",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
                 (int) Math.round(size.width()), (int) Math.round(size.height()),
                 mode.name(), EndingClientState.isPreview() ? "是" : "否",
                 EndingClientState.unlockedCount(), AchievementCatalog.size(),
+                lastRect == null ? 0.0 : lastRect.y + lastRect.height,
                 String.join("|", rows));
+    }
+
+    /** 探针用：成就面板根矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("achievements");
+        return root == null ? null : root.getBoundingClientRect();
     }
 
     private static void setText(String id, String text) {

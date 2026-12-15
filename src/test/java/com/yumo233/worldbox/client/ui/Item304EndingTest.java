@@ -17,6 +17,27 @@ import org.junit.jupiter.api.Test;
  */
 class Item304EndingTest {
 
+    // ---------------------------------------------------------------- 落位算式
+
+    @Test
+    @DisplayName("成就提示条数按视口高切：854×480 三条、640×360 一条、再矮一条都不挂")
+    void toastRowsFitViewport() {
+        assertEquals(CommandReceiptLines.MAX_VISIBLE, AchievementToast.rowsFit(480),
+                "854×480 那条带子够挂满三条");
+        assertEquals(1, AchievementToast.rowsFit(360), "640×360 只够一条，硬画两条会压快捷栏");
+        assertEquals(0, AchievementToast.rowsFit(320), "再矮就一条都挂不下，宁可不画");
+    }
+
+    @Test
+    @DisplayName("结算面板下沿给快捷栏留出带子：48+256 落在 480-22 以上")
+    void panelLeavesBandForHotbar() {
+        int panelBottom = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT;
+        assertTrue(panelBottom < 480 - GodPanelLayout.VANILLA_HOTBAR_HEIGHT,
+                "854×480 下结算面板必须停在快捷栏上沿之上");
+        assertTrue(panelBottom < 360 - GodPanelLayout.VANILLA_HOTBAR_HEIGHT,
+                "640×360 下同样要留在快捷栏上沿之上");
+    }
+
     // ---------------------------------------------------------------- EndingRows
 
     @Test

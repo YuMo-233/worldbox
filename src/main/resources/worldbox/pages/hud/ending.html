@@ -8,9 +8,11 @@
     <link rel="stylesheet" href="ending.css">
     <title>worldbox.ending.title</title>
 </head>
-<!-- 终局结算界面（Item 304）：对局阶段到「结束」时出现（或夹具在跑时），三种形态由 EndingPanel 挂
-     wb-hidden 切换：空态 / 末国结算 / 时限结算。年表两种结算都在下方。
-     落点走 CSS：居中一栏（left/right 各留 186px 让开左右两块侧栏），top 48px，max-height 300px。
+<!-- 终局结算界面（Item 304）：对局阶段到「结束」时出现（或夹具在跑时），三种形态由 EndingPanel 切换：
+     空态 / 末国结算 / 时限结算。年表两种结算都在下方。
+     落点走 CSS：居中一栏（left/right 各留 190px 让开左右两块侧栏），top 48px，max-height 256px。
+     显隐两处都写：类表 wb-hidden + 内联 display（AUI 1.3.2 的层叠对同特异性不可靠）。
+     head 里那个角标只在夹具路径显示，文案是「演示数据」—— 夹具数据上屏必须自报家门。
      页面里没有一个写死的中文：静态字是 <translation>，动态字由 Java 用语言键填。 -->
 <body class="wb-end-body">
     <div id="ending" class="wb-end wb-hidden">

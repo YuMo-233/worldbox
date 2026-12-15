@@ -334,7 +334,7 @@
   "worldbox.log.raid_ended": "%s 的袭城结束了：\u00a76%s\u00a7r",
   "worldbox.log.creature_spawned": "%s 出现在野外：\u00a76%s\u00a7r 头",
   "worldbox.ending.title": "终局结算",
-  "worldbox.ending.preview": "预览",
+  "worldbox.ending.preview": "演示数据",
   "worldbox.ending.kind.LAST_POLITY": "末国结算",
   "worldbox.ending.kind.TIME_UP": "时限结算",
   "worldbox.ending.empty": "结算数据待接入",

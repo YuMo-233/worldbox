@@ -329,7 +329,7 @@
   "worldbox.log.raid_ended": "The raid on %s is over: \u00a76%s\u00a7r",
   "worldbox.log.creature_spawned": "%s appeared in the wild: \u00a76%s\u00a7r",
   "worldbox.ending.title": "Final tally",
-  "worldbox.ending.preview": "Preview",
+  "worldbox.ending.preview": "DEMO DATA",
   "worldbox.ending.kind.LAST_POLITY": "Last polity",
   "worldbox.ending.kind.TIME_UP": "Time is up",
   "worldbox.ending.empty": "No ending data yet",
