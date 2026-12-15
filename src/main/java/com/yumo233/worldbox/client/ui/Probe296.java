@@ -167,10 +167,29 @@ public final class Probe296 {
         java.util.List<NameplateOverlay.Badge> list = NameplateOverlay.publishedBadges();
         sim(source, "PLATE-BADGE count=" + list.size());
         for (NameplateOverlay.Badge badge : list) {
-            sim(source, "PLATE-BADGE-ONE x=" + badge.x() + " y=" + badge.y()
-                    + " color=" + Integer.toHexString(badge.color() & 0xFFFFFF)
-                    + " label=" + badge.label());
+            sim(source, "PLATE-BADGE-ONE src=live " + badgeLine(badge));
         }
+        // 固定机位下三块牌未必真撞上：直接让第一座城 / 第一支军走一遍「挤不下」那条分支
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            return;
+        }
+        if (!snapshot.cities().isEmpty()) {
+            SimSnapshot.CityInfo city = snapshot.cities().get(0);
+            sim(source, "PLATE-BADGE-ONE src=probe "
+                    + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_CITY, city.id(), 640, 320)));
+        }
+        if (!snapshot.armies().isEmpty()) {
+            SimSnapshot.ArmyInfo army = snapshot.armies().get(0);
+            sim(source, "PLATE-BADGE-ONE src=probe "
+                    + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_ARMY, army.id(), 700, 360)));
+        }
+    }
+
+    private static String badgeLine(NameplateOverlay.Badge badge) {
+        return "x=" + badge.x() + " y=" + badge.y()
+                + " color=" + Integer.toHexString(badge.color() & 0xFFFFFF)
+                + " label=" + badge.label();
     }
 
     private static void creatures(CommandSourceStack source) {

@@ -2149,26 +2149,38 @@ public final class NameplateRenderer {
      * 王国色（和牌面同色），军牌取「军」字。画在 GUI 层（飘带画不出来、也不能占世界几何）。</p>
      */
     private static NameplateOverlay.Badge badgeOf(NameplateLayout.ScreenBox box) {
+        return badgeAt(box.kind(), box.id(), box.centerX(), box.centerY());
+    }
+
+    /**
+     * 探针入口（item 296）：给定牌面种类/编号/屏幕中心，直接走一遍「挤不下」那条分支，
+     * 看退化出来的纹章点长啥样。门禁靠它取读数 —— 固定机位下三块牌未必真撞上。
+     */
+    public static NameplateOverlay.Badge probeBadge(int kind, int id, double centerX, double centerY) {
+        return badgeAt(kind, id, centerX, centerY);
+    }
+
+    private static NameplateOverlay.Badge badgeAt(int kind, int id, double centerX, double centerY) {
         com.yumo233.worldbox.net.SimSnapshot snapshot = SimClientState.snapshot();
         int color = 0xFFFFFF;
         String label = "?";
         if (snapshot != null) {
-            if (box.kind() == KIND_CITY) {
-                com.yumo233.worldbox.net.SimSnapshot.CityInfo city = snapshot.city(box.id());
+            if (kind == KIND_CITY) {
+                com.yumo233.worldbox.net.SimSnapshot.CityInfo city = snapshot.city(id);
                 if (city != null) {
                     color = snapshot.polityColor(city.polityId());
                     label = firstChar(city.name());
                 }
             } else {
-                com.yumo233.worldbox.net.SimSnapshot.ArmyInfo army = snapshot.army(box.id());
+                com.yumo233.worldbox.net.SimSnapshot.ArmyInfo army = snapshot.army(id);
                 if (army != null) {
                     color = snapshot.polityColor(army.polityId());
                     label = "军";
                 }
             }
         }
-        return new NameplateOverlay.Badge((int) Math.round(box.centerX()),
-                (int) Math.round(box.centerY()), color, label);
+        return new NameplateOverlay.Badge((int) Math.round(centerX),
+                (int) Math.round(centerY), color, label);
     }
 
     private static String firstChar(String name) {

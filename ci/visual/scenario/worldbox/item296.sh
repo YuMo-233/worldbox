@@ -54,8 +54,9 @@ srv '/worldbox game status'
 shot "$OUT/01-overview.png"
 
 note "== 1. 野兽色点：先放羊放狼，再读远景画了几个点 =="
-srv '/worldbox sim creatures spawn sheep 8'
-srv '/worldbox sim creatures spawn wolf 5'
+# 野兽先落进沙盘的野兽表，镜头附近的才实体化出真身；所以 as @a at @s 把坐标钉在玩家脚下
+srv '/execute as @a at @s run worldbox sim creatures spawn sheep 8'
+srv '/execute as @a at @s run worldbox sim creatures spawn wolf 5'
 sleep 3
 probe '/worldbox probe296 creatures' 'CREATURE-DOT'
 sleep 2

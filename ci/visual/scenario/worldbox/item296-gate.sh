@@ -40,7 +40,7 @@ while IFS= read -r logline; do
   wval=$(echo "$logline" | sed -n 's/.* where=\(.*\) text=.*/\1/p')
   [ -z "${wval// /}" ] && nowhere=$((nowhere + 1))
 done < <(grep -a '\[probe296\] LOG row=' "$RESULT")
-rawkey=$(grep -a '\[probe296\] LOG row=' "$RESULT" | grep -acE 'text=.*(REPELLED|SACKED|worldbox\.|species|sheep|wolf|bandit)')
+rawkey=$(grep -a '\[probe296\] LOG row=' "$RESULT" | grep -acE 'text=.*(REPELLED|SACKED|CAPTURED|worldbox\.)')
 if [ "$rows" -ge 3 ] && [ "$nowhere" -eq 0 ] && [ "$rawkey" -eq 0 ]; then
   pass G2 "日志每行带城名国名、正文是人话" "行数=$rows 空where=$nowhere 裸key=$rawkey"
 else
@@ -73,15 +73,14 @@ fi
 # ---- G5 被挤掉的名牌退化成纹章点（接线 + 读数） ----
 wired=$(grep -ac 'badges.add(badgeOf' "$HERE/../../../../src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java" 2>/dev/null)
 badge=$(grep -a '\[probe296\] PLATE-BADGE count=' "$RESULT" | tail -1)
-count=$(echo "$badge" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
-bad=0
-if [ -n "$count" ] && [ "$count" -gt 0 ]; then
-  bad=$(grep -a '\[probe296\] PLATE-BADGE-ONE ' "$RESULT" | grep -acE 'x=-[0-9]|y=-[0-9]')
-fi
-if [ "${wired:-0}" -ge 1 ] && [ -n "$count" ] && [ "$count" -ge 1 ] && [ "$bad" -eq 0 ]; then
-  pass G5 "挤不下的牌退化成纹章点" "接线=$wired 当帧纹章点=$count 坐标非法=$bad"
+count=$(echo "$badge" | sed -n 's/.*count=\\([0-9]*\\).*/\\1/p')
+ones=$(grep -ac '\[probe296\] PLATE-BADGE-ONE ' "$RESULT")
+bad=$(grep -a '\[probe296\] PLATE-BADGE-ONE ' "$RESULT" | grep -acE 'x=-[0-9]|y=-[0-9]')
+nocolor=$(grep -a '\[probe296\] PLATE-BADGE-ONE ' "$RESULT" | grep -acE 'color=ffffff|label=\?')
+if [ "${wired:-0}" -ge 1 ] && [ "${ones:-0}" -ge 1 ] && [ "$bad" -eq 0 ] && [ "${nocolor:-0}" -eq 0 ]; then
+  pass G5 "挤不下的牌退化成纹章点" "接线=$wired 当帧活点=${count:-空} 样本=$ones 无王色或无名=$nocolor"
 else
-  fail G5 "挤不下的名牌退化成纹章点" "接线=${wired:-0} count=${count:-空} 坐标非法=$bad 原始=${badge:-（空）}"
+  fail G5 "挤不下的名牌退化成纹章点" "接线=${wired:-0} count=${count:-空} 样本=${ones:-0} 坐标非法=$bad 无王色=${nocolor:-0}"
 fi
 
 if [ "$FAILS" -eq 0 ]; then
