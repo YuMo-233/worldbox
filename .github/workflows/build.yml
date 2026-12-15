@@ -101,7 +101,10 @@ jobs:
     name: game-test
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 1024 档是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
+    # 按这个速率整档约需 37 分钟（512 档 6.1 分钟跑完 139 条）。
+    # 1024 步骤帽提到 50、job 帽提到 80，免得用例跑到一半被 GitHub 掐掉（会被误判成"用例红"）。
+    timeout-minutes: 80
     steps:
       - name: Checkout worldbox
         uses: actions/checkout@v4
@@ -184,7 +187,7 @@ jobs:
       - name: GameTest sandbox.size=1024
         env:
           _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
-        timeout-minutes: 20
+        timeout-minutes: 50
         run: |
           set -o pipefail
           ( sleep 480

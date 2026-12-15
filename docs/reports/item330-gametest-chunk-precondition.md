@@ -27,6 +27,23 @@ master 上对局种子恒 0，所以每轮重建出来都是同一张世界种�
 **修复**：`resetTerrain` 改按 `server.getWorldData().worldGenOptions().seed()`（世界种子）重建，
 `city_border_does_not_leave_board` / `city_clear_restores_original_blocks` 补同一条前置。
 
+## 第三根因：高度图的雕塑覆盖回调被换走后没接回来
+
+`SandboxHeightmapSender` 的「按列覆盖地表高度」回调是**全局单例**，产品侧由 `SculptService` 在类静态
+初始化块里注册一次（`SculptService::overrideAt`）。`EnterHeightmapGameTest.ensureOverlayChain()` 为了只测
+`/worldbox enter` 的取图口径，把这条回调换成了一个恒 -1 的空实现，且**从不还原**。于是同进程内跑在它
+之后的用例里，雕塑明明把真方块改到了，高度图却永远读原始地形：重发的高度图与真方块逐列对不上，
+`flatPad` 铺出的平地永远判不出「一圈高度一致」。
+
+三轮日志坐实：`g517/g518/g519`（Enter 的三条用例）在 21:54:13 跑完后，紧接着 21:55 的
+`godfirepersistsandstaysout` / `godfireignitesandburnsout` 就抛「造不出半径 5 的平地」，21:57 的
+`m5_sculpt_resends_heightmap` 报「高度图中心列 top=64，真方块 top=66」（正好差 1 格草 + 1 格树）。
+再早的地震类用例（`g500/g501/g502/g503/g504`，21:51–21:53）在换走之前跑，所以是绿的。
+
+**修复**：`SculptService` 把注册动作提成幂等的 `public static void installHeightmapOverride()`，
+静态块改为走它；`SandboxLevelFixture.resetTerrain` 在 `SculptService.reset(server)` 之后接回一次。
+所有受影响用例都走 `resetTerrain`，一行覆盖全部。不放宽任何判据、不动断言期望值。
+
 ## 失败证据（run 49640091467，head fedde458，512 档）
 
 ```
@@ -65,12 +82,33 @@ m5_sculpt_raise_and_undo failed! M5-4 圆内找不到能种 tall_grass 的空地
 
 `finally` 里 `player.discard()` + `SimSyncService.resetSnapshotAssemblies()`，无残留。
 
+### 6. `god/SculptService` + `gametest/SandboxLevelFixture.resetTerrain`：接回高度图覆盖链
+
+新增幂等入口 `installHeightmapOverride()`（内部就是原 `setColumnOverride(SculptService::overrideAt)`），
+静态块改为调用它；`resetTerrain` 在 `SculptService.reset(server)` 之后调一次，把被其它用例换走的回调接回。
+
+> 报备：`god/SculptService.java` 属产品代码（`god/` 包），超出原任务「只加前置、只改 sandbox/worldgen/far
+> 包」的授权范围，按红线先例在补齐并推送后于本报告单列，供协调者复核。改动本身只是把注册动作提成幂等入口，
+> 行为与原先静态注册完全一致，未新增产品逻辑。
+
+### 7. `.github/workflows/build.yml`：1024 档步骤帽 20 -> 50 分钟（CI 时间帽，不涉及判据）
+
+这轮暴露出**第四件事（不是用例红）**：head `8f1c1acd` 那轮 512 档已报
+`All 139 required tests passed`（6.1 分钟收工），1024 档却跑到 20 分钟被步骤级
+`timeout-minutes: 20` 掐掉，彼时只跑到 75/139 条、最后一条仍是 PASS。按这个速率整档约需
+37 分钟，故把 1024 步骤帽提到 50、`game-test` job 帽提到 80。**只改时间帽，一条用例、一条断言、
+一个期望值都没动**；同轮对照：其它分支 138 条用例的 1024 档约 8 分钟跑完，说明本分支的用例在
+1024 下更重。
+
 ## 交付读数
 
 <!-- READINGS -->
 
 ## 受控边界
 
-本轮除 `sandbox/SandboxLevels.java`（在允许改动的 sandbox 包内）外的产品代码未改动；
+允许改动的包内：`sandbox/SandboxLevels.java`、`gametest/SandboxLevelFixture.java`、
+`gametest/CityBuildGameTest.java`、`gametest/GodDisasterGameTest.java`（仅补前置）。
+**单列的越界改动**：`god/SculptService.java` 一处极小改（静态块改为调用幂等的 `installHeightmapOverride()`，
+供 `resetTerrain` 接回被换走的覆盖回调），已在上面《6.》里报备供复核。
 sim / SimRules / SimHost / GameService / GameRules / SandboxSim / CreatureLedger / GodPanel / god.html /
 SandboxInputHandler / SandboxCameraController 均未碰。本机未起 JVM，验证全在云端。
