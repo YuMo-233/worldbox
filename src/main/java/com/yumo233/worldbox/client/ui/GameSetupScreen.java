@@ -448,47 +448,47 @@ public class GameSetupScreen extends ApricityScreen {
 
 
     /**
-     * 「本局时长」读数卡（Item 298）：整局能跑多少天 + 现在还剩多少。
+     * 「本局时长」读数卡（Item 298 / 300）：整局能跑多少天 + 现在还剩多少。
      *
-     * <p>服务端没有「总天数」这个字段（规则里只有 {@code maxGameMinutes} 现实分钟），
-     * 所以天数由 {@link GameDuration} 在客户端折算，速度改了这一行跟着变；一天都没走时
-     * 「剩余」就等于总天数，跟上一行的年数对得上。0 分钟表示不限时，直接写「不限时长」。</p>
+     * <p>服务端的规则字段就是天数（{@code maxGameDays}），速度只影响「换算成几分钟」，
+     * 不影响天数本身；所以改速度时这一行的天数不动、旁注的现实分钟跟着变。一天都没走时
+     * 「剩余」就等于总天数，跟上一行的年数对得上。0 天表示不限时，直接写「不限时长」。</p>
      */
     private String lastDurationTotal = "";
     private String lastDurationNow = "";
 
     private void paintDurationCard(GameUiStatePayload state) {
-        int minutes = GameDuration.NO_LIMIT_MINUTES;
-        String raw = fieldValue(state.fields(), "maxGameMinutes");
+        int days = GameDuration.NO_LIMIT_DAYS;
+        String raw = fieldValue(state.fields(), "maxGameDays");
         if (raw != null && !raw.isBlank()) {
             try {
-                minutes = Integer.parseInt(raw.trim());
+                days = Integer.parseInt(raw.trim());
             } catch (NumberFormatException exception) {
-                minutes = GameDuration.NO_LIMIT_MINUTES;
+                days = GameDuration.NO_LIMIT_DAYS;
             }
         }
         int speed = state.speed();
         String total;
-        if (!GameDuration.limited(minutes)) {
+        if (!GameDuration.limited(days)) {
             total = HudText.tr("worldbox.hud.setup.duration.unlimited");
         } else if (speed <= 0) {
             total = HudText.tr("worldbox.hud.setup.duration.paused");
         } else {
-            long days = GameDuration.totalDays(minutes, speed);
             total = HudText.tr("worldbox.hud.setup.duration.total",
                     Long.toString(GameDuration.years(days)), Long.toString(days),
-                    Integer.toString(speed), Integer.toString(minutes));
+                    Integer.toString(speed),
+                    Long.toString(GameDuration.totalMinutes(days, speed)));
         }
-        // 不限时（maxGameMinutes=0）没有「还剩多少」这回事：按天反算只会得到 0，写成「不限时」。
+        // 不限时（maxGameDays=0）没有「还剩多少」这回事：按天反算只会得到 0，写成「不限时」。
         String now;
-        if (!GameDuration.limited(minutes)) {
+        if (!GameDuration.limited(days)) {
             now = HudText.tr("worldbox.hud.setup.duration.unlimited");
         } else if (speed <= 0) {
             now = HudText.tr("worldbox.hud.setup.duration.paused");
         } else {
             now = HudText.tr("worldbox.hud.duration.left",
-                    Long.toString(GameDuration.remainingDays(state.day(), minutes, speed)),
-                    Long.toString(GameDuration.remainingMinutes(state.day(), minutes, speed)));
+                    Long.toString(GameDuration.remainingDays(state.day(), days)),
+                    Long.toString(GameDuration.remainingMinutes(state.day(), days, speed)));
         }
         setText("detail-duration", total);
         setText("duration-now", now);

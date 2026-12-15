@@ -142,7 +142,7 @@ PY
   fi
 }
 
-FIELDS="worldSize startPopulation maxGameMinutes globalSpeed wildAiPolities godToolsEnabled"
+FIELDS="worldSize startPopulation maxGameDays globalSpeed wildAiPolities godToolsEnabled"
 
 echo "== 读数文件 ==" | tee -a "$GATE_RESULT"
 if [ -s "$RESULT" ]; then ok "读数文件在（$(grep -c . "$RESULT") 行）"; else bad "读数文件" "缺或空：$RESULT"; fi
@@ -190,7 +190,7 @@ echo "== ③ 四张视图的明细都来自语言文件（文案不是 Java 写�
 # 初始规则归 GameRules 管，默认值以后改了不该让这里变红；只断言页面上出现的明细一定
 # 是某个档位的、来自语言文件的文案（中英任一语言）。默认档实际显示了哪个档位由读数的
 # 「档位值」字段记下来，写报告时引用。
-VALUES="worldSize:256:512:1024 startPopulation:10:20:40 maxGameMinutes:15:30:60:0 globalSpeed:1:2:4:8 wildAiPolities:0:3:6 godToolsEnabled:false:true"
+VALUES="worldSize:256:512:1024 startPopulation:10:20:40 maxGameDays:3600:7200:14400:0 globalSpeed:1:2:4:8 wildAiPolities:0:3:6 godToolsEnabled:false:true"
 field_values() { # <fieldKey> → 该字段各档（空格分隔）
   # VALUES 是「空格分隔的字段组、组内用冒号连档位」，所以先按空格拆成行再按字段取：
   # 直接在整行上用 awk -F: 的话，$1 只是整行第一个冒号前那一段，只有第一个字段能命中，
@@ -242,7 +242,7 @@ echo "== ③ 改动档点的是哪一档，明细就变成哪一档（跟值实�
 for VIEW in 02 04; do
   case "$VIEW" in 02) SUFFIX=427x240 ;; *) SUFFIX=1536x864 ;; esac
   assert_oneof "$VIEW $SUFFIX startPopulation=10 明细" "$(text_line "${VIEW}d" '#detail-startPopulation')" "$(expect_detail startPopulation 10)"
-  assert_oneof "$VIEW $SUFFIX maxGameMinutes=0 明细" "$(text_line "${VIEW}d" '#detail-maxGameMinutes')" "$(expect_detail maxGameMinutes 0)"
+  assert_oneof "$VIEW $SUFFIX maxGameDays=0 明细" "$(text_line "${VIEW}d" '#detail-maxGameDays')" "$(expect_detail maxGameDays 0)"
   assert_oneof "$VIEW $SUFFIX wildAiPolities=6 明细" "$(text_line "${VIEW}d" '#detail-wildAiPolities')" "$(expect_detail wildAiPolities 6)"
   assert_oneof "$VIEW $SUFFIX godToolsEnabled=false 明细" "$(text_line "${VIEW}d" '#detail-godToolsEnabled')" "$(expect_detail godToolsEnabled false)"
 done
@@ -250,7 +250,7 @@ echo "== ③ 默认档与改动档不同（四条点过的） ==" | tee -a "$GAT
 for PAIR in "01 02 427x240" "03 04 1536x864"; do
   set -- $PAIR
   A=$1; B=$2; S=$3
-  for f in startPopulation maxGameMinutes wildAiPolities godToolsEnabled; do
+  for f in startPopulation maxGameDays wildAiPolities godToolsEnabled; do
     assert_ne "$S $f 明细 默认档($A) vs 改动档($B)" "$(text_line "${A}d" "#detail-$f")" "$(text_line "${B}d" "#detail-$f")"
   done
 done

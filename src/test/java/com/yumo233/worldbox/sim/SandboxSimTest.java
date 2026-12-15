@@ -202,11 +202,13 @@ class SandboxSimTest  {
         assertEquals(SandboxSim.DEFAULT_SETTLE_MIN_DISTANCE, minDist, "默认间距应是 100 格");
 
         int citiesAfter = 1;
-        for (int day = 1; day <= 20 && citiesAfter < 2; day++) {
+        // 自动分城每 EXPAND_CHECK_PERIOD(50) 天检查一次（(day + cityId) % 50 == 0），第一次分城最晚
+        // 落在第 50 天，20 天等不到。
+        for (int day = 1; day <= 60 && citiesAfter < 2; day++) {
             sim.tick();
             citiesAfter = sim.cities().size();
         }
-        assertTrue(citiesAfter >= 2, "人口 200、有空地，20 天内该自动分出一座新城");
+        assertTrue(citiesAfter >= 2, "人口 200、有空地，60 天内该自动分出一座新城");
         assertTrue(citiesAfter <= sim.maxCities(), "城数不该越过上限 " + sim.maxCities());
 
         City mother = sim.city(motherId);

@@ -25,12 +25,12 @@ public final class SetupRuleLines {
     /** 十项规则的语言键后缀，与 {@link SetupButtons#RULES} 一一对应。 */
     private static final List<String> SUFFIXES = List.of(
             "world_size", "world_seed", "start_population", "settle_min_distance", "march_speed",
-            "wild_ai_polities", "max_game_minutes", "global_speed", "god_tools", "war_prep_days");
+            "wild_ai_polities", "max_game_days", "global_speed", "god_tools", "war_prep_days");
 
     /** 带单位的值走这条语言键（{@code %s} 填数字），没列进来的就原样显示。 */
     private static final Map<String, String> UNIT_KEY = Map.of(
             "startPopulation", "worldbox.hud.setup.value.people",
-            "maxGameMinutes", "worldbox.hud.setup.value.minutes",
+            "maxGameDays", "worldbox.hud.setup.value.days",
             "globalSpeed", "worldbox.hud.setup.value.speed",
             "wildAiPolities", "worldbox.hud.setup.value.polities");
 

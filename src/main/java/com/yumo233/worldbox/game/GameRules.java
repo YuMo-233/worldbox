@@ -3,6 +3,8 @@ package com.yumo233.worldbox.game;
 import java.util.List;
 import java.util.Locale;
 
+import com.yumo233.worldbox.sim.SimRules;
+
 import net.minecraft.nbt.CompoundTag;
 
 /**
@@ -35,9 +37,16 @@ public final class GameRules {
     public static final int WILD_AI_POLITIES_MIN = 0;
     public static final int WILD_AI_POLITIES_MAX = 8;
 
-    public static final int MAX_GAME_MINUTES_DEFAULT = 60;
-    public static final int MAX_GAME_MINUTES_MIN = 0;
-    public static final int MAX_GAME_MINUTES_MAX = 600;
+    /**
+     * 单局时长：<b>按天算</b>，{@code 0} 表示不限。
+     *
+     * <p>默认 20 年 = 7200 天（{@link SimRules#GAME_DAYS_DEFAULT}）。天数与速度无关：同样一局
+     * 7200 天，1× 要 240 现实分钟、4× 只要 60 分钟，所以速度不进这个字段（换算见
+     * {@link SimRules#minutesForDays}）。上限 100 年，够长又不至于溢出。</p>
+     */
+    public static final int MAX_GAME_DAYS_DEFAULT = SimRules.GAME_DAYS_DEFAULT;
+    public static final int MAX_GAME_DAYS_MIN = SimRules.GAME_DAYS_UNLIMITED;
+    public static final int MAX_GAME_DAYS_MAX = 36000;
 
     public static final int GLOBAL_SPEED_DEFAULT = 4;
 
@@ -69,7 +78,7 @@ public final class GameRules {
             Field.SETTLE_MIN_DISTANCE,
             Field.MARCH_SPEED_BLOCKS_PER_DAY,
             Field.WILD_AI_POLITIES,
-            Field.MAX_GAME_MINUTES,
+            Field.MAX_GAME_DAYS,
             Field.GLOBAL_SPEED,
             Field.GOD_TOOLS_ENABLED,
             Field.WAR_PREP_DAYS);
@@ -88,7 +97,7 @@ public final class GameRules {
         SETTLE_MIN_DISTANCE("settleMinDistance", false, "最短建城距离"),
         MARCH_SPEED_BLOCKS_PER_DAY("marchSpeedBlocksPerDay", false, "行军速度"),
         WILD_AI_POLITIES("wildAiPolities", false, "野外部落"),
-        MAX_GAME_MINUTES("maxGameMinutes", false, "这局打多久"),
+        MAX_GAME_DAYS("maxGameDays", false, "这局打多久"),
         GLOBAL_SPEED("globalSpeed", false, "游戏速度"),
         GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
         WAR_PREP_DAYS("warPrepDays", false, "备战天数");
@@ -144,7 +153,7 @@ public final class GameRules {
     private int settleMinDistance = SETTLE_MIN_DISTANCE_DEFAULT;
     private int marchSpeedBlocksPerDay = MARCH_SPEED_DEFAULT;
     private int wildAiPolities = WILD_AI_POLITIES_DEFAULT;
-    private int maxGameMinutes = MAX_GAME_MINUTES_DEFAULT;
+    private int maxGameDays = MAX_GAME_DAYS_DEFAULT;
     private int globalSpeed = GLOBAL_SPEED_DEFAULT;
     private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
     private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
@@ -173,8 +182,9 @@ public final class GameRules {
         return wildAiPolities;
     }
 
-    public int maxGameMinutes() {
-        return maxGameMinutes;
+    /** 单局天数（0 = 不限）。速度不进这里：一局多长只由天决定。 */
+    public int maxGameDays() {
+        return maxGameDays;
     }
 
     public int globalSpeed() {
@@ -239,12 +249,12 @@ public final class GameRules {
                     }
                     wildAiPolities = value;
                 }
-                case MAX_GAME_MINUTES -> {
+                case MAX_GAME_DAYS -> {
                     int value = Integer.parseInt(text);
-                    if (value < MAX_GAME_MINUTES_MIN || value > MAX_GAME_MINUTES_MAX) {
-                        return rangeFail(field.key, MAX_GAME_MINUTES_MIN, MAX_GAME_MINUTES_MAX, text);
+                    if (value < MAX_GAME_DAYS_MIN || value > MAX_GAME_DAYS_MAX) {
+                        return rangeFail(field.key, MAX_GAME_DAYS_MIN, MAX_GAME_DAYS_MAX, text);
                     }
-                    maxGameMinutes = value;
+                    maxGameDays = value;
                 }
                 case GLOBAL_SPEED -> {
                     int value = Integer.parseInt(text);
@@ -295,7 +305,7 @@ public final class GameRules {
             case SETTLE_MIN_DISTANCE -> Integer.toString(settleMinDistance);
             case MARCH_SPEED_BLOCKS_PER_DAY -> Integer.toString(marchSpeedBlocksPerDay);
             case WILD_AI_POLITIES -> Integer.toString(wildAiPolities);
-            case MAX_GAME_MINUTES -> Integer.toString(maxGameMinutes);
+            case MAX_GAME_DAYS -> Integer.toString(maxGameDays);
             case GLOBAL_SPEED -> Integer.toString(globalSpeed);
             case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
             case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
@@ -306,10 +316,10 @@ public final class GameRules {
     public String summary() {
         return String.format(Locale.ROOT,
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
-                        + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameMinutes=%d "
+                        + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameDays=%d "
                         + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
-                marchSpeedBlocksPerDay, wildAiPolities, maxGameMinutes,
+                marchSpeedBlocksPerDay, wildAiPolities, maxGameDays,
                 globalSpeed, godToolsEnabled, warPrepDays);
     }
 
@@ -334,8 +344,8 @@ public final class GameRules {
                 MARCH_SPEED_MIN + "~" + MARCH_SPEED_MAX + " 格/天");
         appendLine(builder, "野外部落", wildAiPolities,
                 WILD_AI_POLITIES_MIN + "~" + WILD_AI_POLITIES_MAX + " 个");
-        appendLine(builder, "单局时长", maxGameMinutes,
-                MAX_GAME_MINUTES_MIN + "~" + MAX_GAME_MINUTES_MAX + " 分钟，0 为不限");
+        appendLine(builder, "单局时长", maxGameDays,
+                MAX_GAME_DAYS_MIN + "~" + MAX_GAME_DAYS_MAX + " 天，0 为不限");
         appendLine(builder, "全局速度", globalSpeed, "可 1 / 2 / 4 / 8 倍");
         appendLine(builder, "上帝工具", godToolsEnabled ? "开" : "关", "房主可随时切");
         appendLine(builder, "备战天数", warPrepDays,
@@ -350,7 +360,7 @@ public final class GameRules {
         tag.putInt("settleMinDistance", settleMinDistance);
         tag.putInt("marchSpeedBlocksPerDay", marchSpeedBlocksPerDay);
         tag.putInt("wildAiPolities", wildAiPolities);
-        tag.putInt("maxGameMinutes", maxGameMinutes);
+        tag.putInt("maxGameDays", maxGameDays);
         tag.putInt("globalSpeed", globalSpeed);
         tag.putBoolean("godToolsEnabled", godToolsEnabled);
         tag.putInt("warPrepDays", warPrepDays);
@@ -368,7 +378,7 @@ public final class GameRules {
         loadField(tag, Field.SETTLE_MIN_DISTANCE, Integer.toString(tag.getInt("settleMinDistance")));
         loadField(tag, Field.MARCH_SPEED_BLOCKS_PER_DAY, Integer.toString(tag.getInt("marchSpeedBlocksPerDay")));
         loadField(tag, Field.WILD_AI_POLITIES, Integer.toString(tag.getInt("wildAiPolities")));
-        loadField(tag, Field.MAX_GAME_MINUTES, Integer.toString(tag.getInt("maxGameMinutes")));
+        loadField(tag, Field.MAX_GAME_DAYS, Integer.toString(tag.getInt("maxGameDays")));
         loadField(tag, Field.GLOBAL_SPEED, Integer.toString(tag.getInt("globalSpeed")));
         loadField(tag, Field.GOD_TOOLS_ENABLED, Boolean.toString(tag.getBoolean("godToolsEnabled")));
         loadField(tag, Field.WAR_PREP_DAYS, Integer.toString(tag.getInt("warPrepDays")));

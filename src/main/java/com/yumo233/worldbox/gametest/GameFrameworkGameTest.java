@@ -191,7 +191,7 @@ public class GameFrameworkGameTest {
         GameService.setRule(server, "settleMinDistance", "128");
         GameService.setRule(server, "marchSpeedBlocksPerDay", "7");
         GameService.setRule(server, "wildAiPolities", "3");
-        GameService.setRule(server, "maxGameMinutes", "30");
+        GameService.setRule(server, "maxGameDays", "14400");
         GameService.setRule(server, "globalSpeed", "4");
         GameService.setRule(server, "godToolsEnabled", "true");
 
@@ -313,10 +313,17 @@ public class GameFrameworkGameTest {
         long[] now = {1_000L};
         GameService.setClockForTesting(() -> now[0]);
         run(server, op, "worldbox game start");
-        GameService.setRule(server, "maxGameMinutes", "1");
+        GameService.setRule(server, "maxGameDays", "2");
         GameService.beginRunning(server);
+        sim.setSpeed(1);
 
-        now[0] += 61L * 60_000L;
+        // 上限按游戏内天数判：走到第 1 天还不该暂停
+        advanceToDay(sim, 1L);
+        GameService.tick(server);
+        check(GameService.timeLimitPauseCount(server) == 0,
+                "没走满 2 天不该触发时长上限，实际次数：" + GameService.timeLimitPauseCount(server));
+
+        advanceToDay(sim, 2L);
         GameService.tick(server);
         GameService.tick(server);
 
@@ -333,6 +340,17 @@ public class GameFrameworkGameTest {
     }
 
     // ------------------------------------------------------------ 工具
+
+    /** 把模拟推演到第 {@code target} 天；推不动就直接失败，别让循环空转到超时。 */
+    private static void advanceToDay(SandboxSim sim, long target) {
+        for (int guard = 0; guard < 200_000 && sim.day() < target; guard++) {
+            if (sim.pollAdvance()) {
+                sim.tick();
+            }
+        }
+        check(sim.day() >= target, "推进不到第 " + target + " 天，卡在第 " + sim.day() + " 天");
+    }
+
 
     /** 清空沙盘、重置对局状态，并让 CityBuilder 的测试模式就位。 */
     private static SandboxSim freshGame(MinecraftServer server) {

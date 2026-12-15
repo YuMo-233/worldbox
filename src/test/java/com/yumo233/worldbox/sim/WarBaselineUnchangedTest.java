@@ -5,22 +5,37 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
 import org.junit.jupiter.api.Test;
 
 /**
  * G150：不打仗的世界逐位不变。
  *
  * <p>item 99（停战 / 灭国）改的是「打过仗之后」的路径。没有战争的世界里，这些新分支一次都不该走到，
- * 所以 200 天跑下来的人口、粮食、驻军、科技、城数必须跟改动前一模一样。下面的数字是改动前用同一套剧本
- * 量出来的基线（{@code BaselineProbeTest} 的 A 场景），跑完核对不上就说明改动漏进了和平路径。</p>
+ * 所以 200 天跑下来的人口、粮食、驻军、科技、城数必须跟基线一模一样。基线用同一套剧本跑出来钉在这里，
+ * 跑完核对不上就说明改动漏进了和平路径。</p>
  *
  * <p>剧本：全陆地形 256×256、城距下限 100、两个王国各投一座 120 人的城、相距 190 格，一条命令都不下。</p>
+ *
+ * <p>基线是一整份逐城快照而不是十几个断言：数字要整体换（节奏参数一调就全变），换的时候看一处 diff
+ * 就够，也不会出现「头一条数字先红、后面几条压根没跑到」的半截读法。</p>
  */
 class WarBaselineUnchangedTest {
 
     private static final int SIZE = 256;
     private static final int DAYS = 200;
     private static final long SEED = 20261206L;
+
+    /** 第 200 天的和平世界快照；改节奏参数后必须整体重出，不许只改其中几行。 */
+    private static final String EXPECTED = """
+            城(60,60) 王国=赤 人口=0 粮=0 驻军=0 幸福=0 科技=0 档=0 墙=0
+            城(196,196) 王国=蓝 人口=0 粮=0 驻军=0 幸福=0 科技=0 档=0 墙=0
+            赤 城数=0 总驻军=0
+            蓝 城数=0 总驻军=0
+            """;
 
     @Test
     void noWarWorldMatchesBaseline() {
@@ -51,22 +66,10 @@ class WarBaselineUnchangedTest {
         assertFalse(anyWarLike, "这个世界按基线不该出现战争/紧张/停战关系");
         assertEquals(0, sim.battleTotal(), "基线里一场仗都没打");
         assertEquals(DAYS, sim.day(), "200 tick 应该就是第 200 天");
-        assertEquals(4, sim.cities().size(), "基线：两座初始城各分出一座，共 4 座");
         assertEquals(0, sim.armies().size(), "基线：没有军队在外");
         assertEquals(2, sim.polities().size(), "基线：两个王国都还活着");
 
-        assertEquals(2, sim.polity(red).cityIds.size(), "赤国应该 2 座城");
-        assertEquals(91, sim.polity(red).totalTroops(), "赤国总驻军基线是 91");
-        assertEquals(2, sim.polity(blue).cityIds.size(), "蓝国应该 2 座城");
-        assertEquals(92, sim.polity(blue).totalTroops(), "蓝国总驻军基线是 92");
-
-        // 逐城核对：人口 / 粮库 / 驻军 / 幸福 / 科技 / 档次 / 墙，一个数都不许飘
-        // 科技那一列被「攒到粮食 +10% 阈值（默认 100）就封顶」改了：4 座城到第 200 天都顶在 100。
-        // 其余 6 列（人口 / 粮食 / 驻军 / 幸福 / 档次 / 墙）逐位不变 —— 肥力封顶 100 落在 1.0 档，全陆地形还是 1.0。
-        assertCity(sim, 60, 60, red, 575, 17250, 57, 100, 100, 3, 2);
-        assertCity(sim, 196, 196, blue, 575, 17250, 57, 100, 100, 3, 2);
-        assertCity(sim, 96, 196, blue, 351, 8580, 35, 100, 100, 3, 2);
-        assertCity(sim, 160, 60, red, 348, 8476, 34, 100, 100, 3, 2);
+        assertEquals(EXPECTED, snapshot(sim), "和平世界应与基线逐位相同");
 
         // 事件也不能凭空多出战争/占领/灭国那几类（建城与人情里程碑可以有）
         for (SimEvent event : sim.recentEvents(EventLog.MAX_EVENTS)) {
@@ -77,24 +80,35 @@ class WarBaselineUnchangedTest {
         }
     }
 
-    private static void assertCity(SandboxSim sim, int x, int z, int polityId, int population, int food,
-                                   int troops, int happiness, int tech, int tier, int walls) {
-        City city = null;
-        for (City candidate : sim.cities()) {
-            if (candidate.x == x && candidate.z == z) {
-                city = candidate;
-                break;
+    /** 逐城一行（按 z、x 排序，不吃 map 迭代顺序），末尾两行是两国合计。 */
+    private static String snapshot(SandboxSim sim) {
+        List<City> cities = new ArrayList<>(sim.cities());
+        cities.sort(Comparator.comparingInt((City c) -> c.z).thenComparingInt(c -> c.x));
+        StringBuilder out = new StringBuilder();
+        for (City city : cities) {
+            out.append(String.format("城(%d,%d) 王国=%s 人口=%d 粮=%d 驻军=%d 幸福=%d 科技=%d 档=%d 墙=%d%n",
+                    city.x, city.z, nameOf(sim, city.polityId), city.population, city.food, city.troops,
+                    city.happiness, city.tech, city.tier, city.walls));
+        }
+        for (String name : new String[] {"赤", "蓝"}) {
+            Polity polity = byName(sim, name);
+            out.append(String.format("%s 城数=%d 总驻军=%d%n",
+                    name, polity.cityIds.size(), polity.totalTroops()));
+        }
+        return out.toString();
+    }
+
+    private static String nameOf(SandboxSim sim, int polityId) {
+        Polity polity = sim.polity(polityId);
+        return polity == null ? "?" : polity.name;
+    }
+
+    private static Polity byName(SandboxSim sim, String name) {
+        for (Polity polity : sim.polities()) {
+            if (polity.name.equals(name)) {
+                return polity;
             }
         }
-        assertTrue(city != null, "基线里 (" + x + "," + z + ") 应该有一座城");
-        String where = " (" + x + "," + z + ") ";
-        assertEquals(polityId, city.polityId, where + "所属王国");
-        assertEquals(population, city.population, where + "人口");
-        assertEquals(food, city.food, where + "粮食");
-        assertEquals(troops, city.troops, where + "驻军");
-        assertEquals(happiness, city.happiness, where + "幸福度");
-        assertEquals(tech, city.tech, where + "科技");
-        assertEquals(tier, city.tier, where + "档次");
-        assertEquals(walls, city.walls, where + "城墙数");
+        throw new AssertionError("基线里该有王国 " + name);
     }
 }

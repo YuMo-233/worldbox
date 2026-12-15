@@ -27,7 +27,13 @@ class WarIgnitionTest {
     /** 工单钉死的种子。 */
     private static final long SEED = 12345L;
     private static final int SIZE = 512;
-    private static final int MAX_DAYS = 300;
+    /**
+     * 观察窗口：一整局「短局」（10 年 = 3600 天）以内必须打起来。
+     *
+     * <p>改前是 300 天，那时靠 {@code GROWTH_RATE = 0.01} + 20 天分城冷却，两个王国的疆域三两天就接上；
+     * 节奏按 7200 天重排后单城 200 天才分一次城，疆域接触的时间点整体后移，300 天已经量不到这件事。</p>
+     */
+    private static final int MAX_DAYS = 3600;
     private static final int SETTLE_MIN_DISTANCE = 100;
     private static final int MARGIN = 18;
     /** 与 SandboxParams.SEA_LEVEL 一致：地面抬到它上面就是全陆。 */

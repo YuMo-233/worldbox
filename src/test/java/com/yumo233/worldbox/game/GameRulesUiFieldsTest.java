@@ -27,7 +27,7 @@ class GameRulesUiFieldsTest {
             keys.add(field.key);
         }
         assertEquals(List.of("worldSize", "worldSeed", "startPopulation", "settleMinDistance",
-                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameDays", "globalSpeed",
                 "godToolsEnabled", "warPrepDays"), keys,
                 "高级设置要能改全部十条规则，顺序也要和页面一致");
     }
@@ -86,7 +86,7 @@ class GameRulesUiFieldsTest {
         String text = rules.describeLines();
         assertFalse(text.contains(" = "), "面向玩家的规则文本不许出现等号：" + text);
         for (String camel : List.of("worldSize", "worldSeed", "startPopulation", "settleMinDistance",
-                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameDays", "globalSpeed",
                 "godToolsEnabled", "warPrepDays")) {
             assertFalse(text.contains(camel), "规则文本不许出现驼峰字段名 " + camel + "：" + text);
         }

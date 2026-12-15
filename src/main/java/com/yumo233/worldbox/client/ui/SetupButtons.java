@@ -29,7 +29,7 @@ public final class SetupButtons {
             new RuleButton("apply-settleMinDistance", "settleMinDistance"),
             new RuleButton("apply-marchSpeedBlocksPerDay", "marchSpeedBlocksPerDay"),
             new RuleButton("apply-wildAiPolities", "wildAiPolities"),
-            new RuleButton("apply-maxGameMinutes", "maxGameMinutes"),
+            new RuleButton("apply-maxGameDays", "maxGameDays"),
             new RuleButton("apply-globalSpeed", "globalSpeed"),
             new RuleButton("apply-godToolsEnabled", "godToolsEnabled"),
             new RuleButton("apply-warPrepDays", "warPrepDays"));

@@ -24,6 +24,7 @@ import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.network.chat.Component;
@@ -719,12 +720,13 @@ public final class GameService {
         if (state.timeLimitPauseApplied()) {
             return;
         }
-        int minutes = state.rules().maxGameMinutes();
-        if (minutes <= 0) {
+        int days = state.rules().maxGameDays();
+        if (days <= 0) {
             return;
         }
-        long elapsed = clock.getAsLong() - state.runStartedAtMillis();
-        if (elapsed < minutes * 60_000L) {
+        // 按「游戏内天数」判，不按墙钟：暂停（speed = 0）时 day() 不涨，暂停期间这局就不推进。
+        // 改前是按 runStartedAtMillis 算现实毫秒，暂停着也照走，玩家一暂停就等于白烧时长。
+        if (sim.day() < days) {
             return;
         }
         state.setTimeLimitPauseApplied(true);
@@ -732,9 +734,10 @@ public final class GameService {
         sim.setSpeed(0);
         TIME_LIMIT_PAUSES.merge(server, 1, Integer::sum);
         TIME_LIMIT_ANNOUNCEMENTS.merge(server, 1, Integer::sum);
-        broadcast(server, "对局时长上限（" + minutes + " 分钟）已到，时间暂停；房主或上帝可以手动恢复。");
+        broadcast(server, "对局时长上限（" + days + " 天 / " + SimRules.yearsForDays(days)
+                + " 年）已到，时间暂停；房主或上帝可以手动恢复。");
         persist(server, state);
-        LOGGER.info("[worldbox] 对局时长上限触发：{} 分钟，时间已暂停", minutes);
+        LOGGER.info("[worldbox] 对局时长上限触发：{} 天，时间已暂停", days);
     }
 
     /**

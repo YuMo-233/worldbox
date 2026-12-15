@@ -63,9 +63,9 @@ public final class GameRuleSet implements SimRuleSet {
     }
 
     @Override
-    public int maxGameMinutes() {
+    public int maxGameDays() {
         GameRules rules = current();
-        return rules == null ? GameRules.MAX_GAME_MINUTES_DEFAULT : rules.maxGameMinutes();
+        return rules == null ? GameRules.MAX_GAME_DAYS_DEFAULT : rules.maxGameDays();
     }
 
     @Override
