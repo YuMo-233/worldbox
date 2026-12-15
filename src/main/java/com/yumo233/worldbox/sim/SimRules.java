@@ -207,13 +207,13 @@ public final class SimRules {
      * 200 天时首次接壤拖到第 190 天，兵力已被拉平，三国再不互攻；缩到 120 天后接触落在
      * 第 100~150 天、兵力差还够，同时建城日期仍按城各自铺开，不挤在开局。</p>
      */
-    public static final int EXPAND_COOLDOWN_DAYS = 120;
+    public static final int EXPAND_COOLDOWN_DAYS = 90;
 
     /**
      * 自动分城每几天检查一次：{@code (day + cityId) % EXPAND_CHECK_PERIOD == 0}。
      * 打散检查日 + 受 {@link #EXPAND_COOLDOWN_DAYS} 限制，避免同一天全世界的城一起爆新城。
      */
-    public static final int EXPAND_CHECK_PERIOD = 25;
+    public static final int EXPAND_CHECK_PERIOD = 15;
 
     /** 新城选址搜索的射线数（每圈 16 个方向）。 */
     public static final int EXPAND_DIRECTIONS = 16;
