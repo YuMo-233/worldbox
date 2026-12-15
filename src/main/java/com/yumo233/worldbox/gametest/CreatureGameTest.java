@@ -115,10 +115,14 @@ public class CreatureGameTest {
     /**
      * 验收第 2 条：狼与居民同处，跑若干天，人口少了一份、名册仍等于人口、事件日志里有咬死记录。
      *
-     * <p><b>为什么用对照局比「少几个人」而不是直接断言人口变小</b>：城的 logistic 生长是每天算的，
-     * 40 人的城跑 200 天自己就会涨到八九百人 —— 拿「人口比以前小」当判据，等于要求狼杀得比长得快，
-     * 那不是这条验收要证明的事。所以跑<b>两个同种子的局</b>：一个放狼、一个不放，其余一模一样，
-     * 两局人口的差就是狼造成的净损失。这是因果对照，不是放宽阈值。</p>
+     * <p><b>为什么用对照局而不是直接断言人口变小</b>：城的人口是每天自己长的，40 人的城跑 200 天
+     * 会涨到八十多人 —— 拿「人口比以前小」当判据，等于要求狼杀得比长得快，那不是这条验收要证明的事。
+     * 所以跑<b>两个同种子的局</b>：一个放狼、一个不放，其余一模一样，两局人口的差就是狼造成的净损失。</p>
+     *
+     * <p><b>为什么比「逐日最大差额」而不是比最后一天</b>：人口增长是「攒够一整人才 +1、余数留到明天」，
+     * 被咬掉的那一两个人只会让放狼局晚几天长，跑到第 200 天两局可能又落在同一个整数上
+     * （差额只剩零点几个人，被取整吃掉）—— 那时整数相等并不代表没人被咬。所以逐日记录
+     * 「对照局减放狼局」的差额，取全程最大值；再直接数两局的咬死事件（放狼局要有、对照局一条都不许有）。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void wolf_kills_resident(GameTestHelper helper) {
@@ -136,34 +140,49 @@ public class CreatureGameTest {
         check(wolf != null, "狼没放进去");
 
         final int days = 200;
+        int maxDeficit = 0;
+        int deficitDay = -1;
         for (int day = 0; day < days; day++) {
             control.tick();
             withWolf.tick();
             check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
                     "第 " + day + " 天：人口 " + wolfCity.population
                             + " 与名册 " + withWolf.residentsOf(wolfCity.id).size() + " 不相等");
+            int deficit = control.city(1).population - wolfCity.population;
+            if (deficit > maxDeficit) {
+                maxDeficit = deficit;
+                deficitDay = day;
+            }
         }
 
         int controlPop = control.city(1).population;
         int wolfPop = wolfCity.population;
-        String line = days + " 天：对照局人口 " + controlPop + " · 放狼局人口 " + wolfPop
-                + " · 净损失 " + (controlPop - wolfPop)
-                + " · 狼" + (withWolf.creatures().byId(wolf.id) == null ? "已消失" : "还在");
-        logLine("wolf_kills_resident", line);
-        check(wolfPop < controlPop,
-                "放了狼的那局人口应少于对照局（" + wolfPop + " vs " + controlPop + "）—— 狼没咬到人");
-        check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
-                "人口与名册长度必须相等：" + wolfCity.population
-                        + " vs " + withWolf.residentsOf(wolfCity.id).size());
-
-        boolean killed = false;
+        int kills = 0;
         for (SimEvent event : withWolf.recentEvents(200)) {
             if (event.kind() == SimEventKind.CREATURE_KILLED_RESIDENT) {
-                killed = true;
+                kills++;
                 logLine("wolf_kills_resident event", event.toString());
             }
         }
-        check(killed, "事件日志里没有 CREATURE_KILLED_RESIDENT（狼咬死居民）");
+        int controlKills = 0;
+        for (SimEvent event : control.recentEvents(200)) {
+            if (event.kind() == SimEventKind.CREATURE_KILLED_RESIDENT) {
+                controlKills++;
+            }
+        }
+        String line = days + " 天：对照局人口 " + controlPop + " · 放狼局人口 " + wolfPop
+                + " · 第 200 天差 " + (controlPop - wolfPop)
+                + " · 逐日最大差额 " + maxDeficit + "（第 " + deficitDay + " 天）"
+                + " · 咬死记录 放狼局 " + kills + " / 对照局 " + controlKills
+                + " · 狼" + (withWolf.creatures().byId(wolf.id) == null ? "已消失" : "还在");
+        logLine("wolf_kills_resident", line);
+        check(maxDeficit > 0,
+                "放了狼的那局每天都不比对照局少人（逐日最大差额 " + maxDeficit + "）—— 狼没咬到人");
+        check(wolfCity.population == withWolf.residentsOf(wolfCity.id).size(),
+                "人口与名册长度必须相等：" + wolfCity.population
+                        + " vs " + withWolf.residentsOf(wolfCity.id).size());
+        check(kills > 0, "事件日志里没有 CREATURE_KILLED_RESIDENT（狼咬死居民）");
+        check(controlKills == 0, "对照局没人放狼，不该出现咬死记录：实际 " + controlKills + " 条");
         helper.succeed();
     }
 
