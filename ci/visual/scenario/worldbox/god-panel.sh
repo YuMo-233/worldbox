@@ -395,7 +395,7 @@ probe_rects() {
   cli '/worldbox ui rects' >/dev/null
   for i in $(seq 1 15); do
     sleep 1
-    if client_log | tail -n +$((RECT_MARK + 1)) | grep -aq 'RECT-END'; then
+    if client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT-END' >/dev/null; then
       found=1
       break
     fi
@@ -1019,7 +1019,7 @@ else
   note "NOTE F 脚本侧墙钟 ${F_WALL}ms 落在窗口外（含 HTTP 与轮询开销，判据以产品自报的 after= 为准）"
 fi
 # 淡完之后名字条必须真的收掉了（看不见了才叫「淡出」，不是一直挂着）
-if client_log | tail -n +$((F_MARK + 1)) | grep -aq '\[god-toast\] gone'; then
+if [ -n "${F_GONE:-}" ]; then
   note "PASS F 淡完打了 [god-toast] gone（收干净了）"
 else
   note "FAIL F 名字条一直没淡完（没有 gone 行）"
