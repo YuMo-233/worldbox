@@ -123,10 +123,13 @@ void main() {
     int baseSlot = 0;
     int best = 0;
     float shade = 0.0;
+    bool darkVoid = false;
     if (len < 0.02) {
-        // 虚空面 / 棋盘外的纯黑：直接压到最暗一档
+        // 虚空面 / 棋盘外的纯黑：直接压到最暗一档，且最终色保持近黑本身
+        // （best 恒为 0，不能套上 TerrainColors[0] 那块最亮基色）
         baseSlot = 0;
         shade = 0.0;
+        darkVoid = true;
     } else {
         // 1) 归类到最像的地形基色（只看颜色方向，不看亮度）
         vec3 dir = color / len;
@@ -211,7 +214,8 @@ void main() {
     // 不经过 tone（否则过渡到一半会先染上中间槽的绿色再褪回去）。
     vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
     float dithered = slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0);
-    vec3 base = mix(color, avg * dithered, q);
+    // 近黑像素（darkVoid）在这里也保持原色：俯瞰段不换成地形平均色，后面的领土叠加照旧
+    vec3 base = darkVoid ? color : mix(color, avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
     // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
     // 领土层和地形共用同一套采样坐标：近段画布铺满屏幕，直接采 vUv；世界锁死时采世界映射后的 uv

@@ -103,6 +103,10 @@ public final class FarTerrainClient {
     private static volatile int requestedZ0 = Integer.MIN_VALUE;
     /** 最后一次重建请求发起时的调色板代数：对不上说明资源包换了色，顶点色烘在缓冲里得整盘重烘。 */
     private static volatile int requestedPaletteGeneration = -1;
+    /** 建到一半调色板换代被丢弃的那次请求参数，等主线程按当前世代重排一次（首块网格时 ready 还是 null，updateLod 会早退）。 */
+    private static volatile PaletteRetry pendingPaletteRetry;
+
+    private record PaletteRetry(SandboxHeightmap map, int lod, double cameraX, double cameraZ, long decodeNanos) {}
 
     /** 上一次剔除时的相机区块，没动就不用重算。 */
     private static int lastCameraChunkX = Integer.MIN_VALUE;
@@ -158,8 +162,14 @@ public final class FarTerrainClient {
             }
             try {
                 FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
-                // 建到一半调色板换了一代：这盘颜色半旧半新，整盘作废，下一帧按新代数重建
-                if (request != buildRequest || paletteGeneration != VoxelFarColors.generation()) {
+                if (request != buildRequest) {
+                    return;
+                }
+                if (paletteGeneration != VoxelFarColors.generation()) {
+                    // 建到一半调色板换了一代：这盘颜色半旧半新，整盘作废，把这次请求交给主线程按新世代重排一次。
+                    // 首块网格时 ready 还是 null，updateLod 会在 ready==null 处早退，不能指望它来重提；
+                    // 重排只针对被拒的这一次，不会每帧重提。
+                    pendingPaletteRetry = new PaletteRetry(map, lod, cameraX, cameraZ, decodeNanos);
                     return;
                 }
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
@@ -208,6 +218,12 @@ public final class FarTerrainClient {
                 LOGGER.info("[worldbox] 不在沙盘里，远景网格已释放");
             }
             return;
+        }
+        // 被调色板换代作废的那次构建：主线程按当前世代补排一次（requestBuild 只从主线程调）
+        PaletteRetry retry = pendingPaletteRetry;
+        if (retry != null) {
+            pendingPaletteRetry = null;
+            requestBuild(retry.map(), retry.lod(), retry.cameraX(), retry.cameraZ(), retry.decodeNanos());
         }
         updateLod(minecraft);
         probeSeamStability(minecraft);
@@ -644,6 +660,7 @@ public final class FarTerrainClient {
         requestedX0 = Integer.MIN_VALUE;
         requestedZ0 = Integer.MIN_VALUE;
         requestedPaletteGeneration = -1;
+        pendingPaletteRetry = null;
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.lod = -1;
