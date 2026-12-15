@@ -127,7 +127,7 @@ class PlayerViewSettingsTest {
         b.setTerritoryMode("off");
         assertTrue(a.territory());
         assertEquals(SimSnapshot.TERRITORY_FILL, a.territoryMode);
-        assertEquals("city:none", console.selectedText());
+        assertEquals("none", console.selectedText());
         assertEquals("army:9", a.selectedText());
         assertEquals("none", b.selectedText());
     }
