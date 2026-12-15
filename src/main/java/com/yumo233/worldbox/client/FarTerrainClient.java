@@ -26,6 +26,7 @@ import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.far.SeamStability;
+import com.yumo233.worldbox.far.VoxelFarColors;
 import com.yumo233.worldbox.far.VoxelFarPlane;
 import com.yumo233.worldbox.far.VoxelLod;
 import com.yumo233.worldbox.far.VoxelSurface;
@@ -100,6 +101,8 @@ public final class FarTerrainClient {
     private static volatile int requestedLod = -1;
     private static volatile int requestedX0 = Integer.MIN_VALUE;
     private static volatile int requestedZ0 = Integer.MIN_VALUE;
+    /** 最后一次重建请求发起时的调色板代数：对不上说明资源包换了色，顶点色烘在缓冲里得整盘重烘。 */
+    private static volatile int requestedPaletteGeneration = -1;
 
     /** 上一次剔除时的相机区块，没动就不用重算。 */
     private static int lastCameraChunkX = Integer.MIN_VALUE;
@@ -147,13 +150,16 @@ public final class FarTerrainClient {
         requestedLod = lod;
         requestedX0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraX);
         requestedZ0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraZ);
+        int paletteGeneration = VoxelFarColors.generation();
+        requestedPaletteGeneration = paletteGeneration;
         WORKER.execute(() -> {
             if (request != buildRequest) {
                 return;
             }
             try {
                 FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
-                if (request != buildRequest) {
+                // 建到一半调色板换了一代：这盘颜色半旧半新，整盘作废，下一帧按新代数重建
+                if (request != buildRequest || paletteGeneration != VoxelFarColors.generation()) {
                     return;
                 }
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
@@ -275,13 +281,15 @@ public final class FarTerrainClient {
         int lod = LOD.current();
         // 注意：窗口漂移重建时**不能** reset 滞回计数器，否则目标格宽永远攒不满 10 帧。
         boolean drifted = windowDrifted(map.size(), lod, pos.x, pos.z);
-        if (!lodChanged && !drifted) {
+        // 资源重载换了贴图平均色（没有格宽/窗口变化也要重建）：顶点色烘在 GPU 缓冲里，光换 uniform 追不回来
+        boolean paletteChanged = requestedPaletteGeneration != VoxelFarColors.generation();
+        if (!lodChanged && !drifted && !paletteChanged) {
             return;
         }
         FarDebugStats.rebuildCount++;
+        String reason = lodChanged ? "格宽变了" : (drifted ? "细层窗口漂移" : "调色板换了");
         LOGGER.info("[worldbox] 远景 LOD 重建：V={}（目标 {}，相机高度 {}，progress {}，原因 {}）",
-                lod, target, String.format("%.1f", pos.y), String.format("%.2f", view.progress()),
-                lodChanged ? "格宽变了" : "细层窗口漂移");
+                lod, target, String.format("%.1f", pos.y), String.format("%.2f", view.progress()), reason);
         requestBuild(source, lod, pos.x, pos.z, 0L);
     }
 
@@ -635,6 +643,7 @@ public final class FarTerrainClient {
         requestedLod = -1;
         requestedX0 = Integer.MIN_VALUE;
         requestedZ0 = Integer.MIN_VALUE;
+        requestedPaletteGeneration = -1;
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.lod = -1;

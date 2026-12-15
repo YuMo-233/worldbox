@@ -28,11 +28,11 @@ uniform vec2 CameraXZ;        // 相机世界 (x, z)
 uniform vec2 YawCS;           // (cos yaw, sin yaw)，yaw 是相机水平朝向（度）
 uniform float HalfHeight;     // 正交视野半高（世界格）
 uniform float Aspect;         // 屏幕宽 / 高
-uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 = 7）
-uniform float TerrainColors[21];  // 7 个基色，RGB 归一化：地形 6 + 海面
-uniform float TerrainSlots[7];    // 每个基色对应的调色板槽位
-uniform float TerrainSlotLo[7];   // 每个基色抖动能到的最暗槽位
-uniform float TerrainSlotHi[7];   // 每个基色抖动能到的最亮槽位
+uniform int TerrainCount;     // 分类基色数量（地形 6 + 海面 1 + 覆盖色 2 = 9）
+uniform float TerrainColors[27];  // 9 个基色，RGB 归一化：地形 6 + 海面 + 焦黑/病斑
+uniform float TerrainSlots[9];    // 每个基色对应的调色板槽位
+uniform float TerrainSlotLo[9];   // 每个基色抖动能到的最暗槽位
+uniform float TerrainSlotHi[9];   // 每个基色抖动能到的最亮槽位
 uniform int RampMax;          // 阶梯能爬到的最亮槽位（Moss 前 5 个槽，后 3 个是红色点缀，不许碰）
 uniform float ShadeMin;       // 受光系数归一化窗口下限（0.62）
 uniform float ShadeMax;       // 上限（1.61，标定过的，不是 shadeNodes 的 1.10）
@@ -199,12 +199,19 @@ void main() {
     }
 
     vec3 tone = vec3(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2]);
-    // 俯瞰段（q=1）最终落在<b>方块贴图平均色</b>上（TerrainColors 就是平均色 × tint），
-    // 抖动只在这个基色上做一点明暗（0.86 / 1.0 / 1.12），不再把地形映射到写死的调色板槽；
-    // 近景段（q=0）直出艺术缓冲原色。中间值按量化强度线性过渡。
+    if (DebugMode == 5) {
+        // 排查用：当前槽位在调色板里的颜色（顺带保住 ToneColors uniform 不被编译器裁掉）
+        fragColor = vec4(tone, 1.0);
+        return;
+    }
+    // 俯瞰段（q=1）最终落在<b>方块贴图平均色</b>上（TerrainColors 就是平均色 × tint；
+    // 焦黑/病斑是表里单独两档，avg 就是覆盖色本身），抖动只在这个基色上做一点明暗
+    // （0.86 / 1.0 / 1.12），不再把地形映射到写死的调色板槽；
+    // 近景段（q=0）直出艺术缓冲原色。中间值从原色直接线性过渡到最终平均色，
+    // 不经过 tone（否则过渡到一半会先染上中间槽的绿色再褪回去）。
     vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
     float dithered = slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0);
-    vec3 base = mix(mix(color, tone, q), avg * dithered, q);
+    vec3 base = mix(color, avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
     // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
     // 领土层和地形共用同一套采样坐标：近段画布铺满屏幕，直接采 vUv；世界锁死时采世界映射后的 uv

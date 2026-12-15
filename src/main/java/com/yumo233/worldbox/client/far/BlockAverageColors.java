@@ -74,8 +74,9 @@ public final class BlockAverageColors {
     /** 最近一次重建的逐条明细，供 {@code [far-color]} 诊断日志用。 */
     private static volatile List<String> lastLog = List.of();
 
-    /** 资源重载（F3+T / 重载资源包）时调用：标记脏，下次 ensure 重算。 */
+    /** 资源重载（F3+T / 重载资源包）时调用：标记脏并重置失败预算，下次 ensure 重算。 */
     public static void invalidate() {
+        failures = 0;
         dirty = true;
     }
 
@@ -94,7 +95,9 @@ public final class BlockAverageColors {
      * 必须由客户端主线程调用。
      */
     public static void ensure() {
-        if (!dirty && ready) {
+        // dirty=false 有两种结局：建成功（ready=true）或 5 次都失败已退回默认色表（ready=false）。
+        // 两种都不该再试，否则每帧都重算 + 重复打失败日志；只有 invalidate() 把 dirty 置真才重新开始。
+        if (!dirty) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -250,8 +253,9 @@ public final class BlockAverageColors {
      */
     private static int applyTint(double[] avg, int tint) {
         double meanLuma = (avg[0] + avg[1] + avg[2]) / 3.0;
-        // tint=0 只可能是原版色图（grass.png）还没加载完的空表，当无 tint 处理，别把草刷成黑的。
-        if (tint <= 0 || meanLuma < 1.0) {
+        // 无 tint 的哨兵只有 -1（见 tintOf）；tint=0 是合法颜色，资源包给纯黑 colormap 就该得到黑草/黑叶，
+        // 不能当成「没染」跳过。meanLuma 保底防止全黑贴图除零。
+        if (tint < 0 || meanLuma < 1.0) {
             return clampRgb((int) Math.round(avg[0]), (int) Math.round(avg[1]), (int) Math.round(avg[2]));
         }
         int tr = (tint >> 16) & 0xFF;

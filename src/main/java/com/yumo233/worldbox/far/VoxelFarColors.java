@@ -12,16 +12,27 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
  * <p>读端（网格构建、着色器 uniform）一律走这里，不直接引用 {@link VoxelBaseColors}，
  * 这样客户端的贴图色能照常生效；服务端（GameTest、单元测试）拿不到客户端色，就用默认值。</p>
  *
- * <p>包内换色是原子的：读到的是某一个完整快照，不会出现半旧半新的一帧。</p>
+ * <p>地形六色与水面一起装在一个不可变 {@link Palette} 里换：读到的是某一个完整快照，
+ * 不会出现半旧半新的一帧。每次换色 {@link #generation()} 加一，网格构建 / 着色器 uniform
+ * 以此判断自己手里的色是不是旧代（旧代的结果直接丢掉重建，见 {@code FarTerrainClient}）。</p>
  */
 public final class VoxelFarColors {
     private VoxelFarColors() {}
 
-    /** 六类地形基色（0xRRGGBB），下标与 {@link VoxelBaseColors} 的分类一致。 */
-    private static volatile int[] terrain = defaultTerrain();
+    /** 一代完整调色板：地形六色（0xRRGGBB）+ 水面基色（0xRRGGBB），一经发布不再改。 */
+    private static final class Palette {
+        final int[] terrain;
+        final int water;
 
-    /** 水面基色（0xRRGGBB）。 */
-    private static volatile int water = VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+        Palette(int[] terrain, int water) {
+            this.terrain = terrain;
+            this.water = water;
+        }
+    }
+
+    private static Palette defaultPalette() {
+        return new Palette(defaultTerrain(), VoxelBaseColors.rgb(VoxelBaseColors.WATER));
+    }
 
     private static int[] defaultTerrain() {
         return new int[] {
@@ -34,15 +45,20 @@ public final class VoxelFarColors {
         };
     }
 
+    private static volatile Palette active = defaultPalette();
+
+    /** 换色代数：install / reset 成功一次加一。 */
+    private static volatile int generation = 0;
+
     /** 第 {@code index} 类地形的基色（0xRRGGBB），越界返回 0。 */
     public static int terrain(int index) {
-        int[] current = terrain;
+        int[] current = active.terrain;
         return index >= 0 && index < current.length ? current[index] : 0;
     }
 
     /** 水面基色（0xRRGGBB）。 */
     public static int water() {
-        return water;
+        return active.water;
     }
 
     /** 用贴图平均色替换活动调色板；值必须是 0xRRGGBB。 */
@@ -54,19 +70,24 @@ public final class VoxelFarColors {
         for (int i = 0; i < TerrainPalette.COUNT; i++) {
             next[i] = terrainColors[i] & 0x00FFFFFF;
         }
-        terrain = next;
-        water = waterColor & 0x00FFFFFF;
+        active = new Palette(next, waterColor & 0x00FFFFFF);
+        generation++;
     }
 
     /** 恢复默认色表（换资源包、重置时用）。 */
     public static void reset() {
-        terrain = defaultTerrain();
-        water = VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+        active = defaultPalette();
+        generation++;
+    }
+
+    /** 当前活动调色板的代数：每次 install / reset 加一。 */
+    public static int generation() {
+        return generation;
     }
 
     /** 一套调色板的拷贝，日志/调试用。 */
     public static int[] snapshot() {
-        int[] current = terrain;
+        int[] current = active.terrain;
         int[] copy = new int[current.length];
         System.arraycopy(current, 0, copy, 0, current.length);
         return copy;

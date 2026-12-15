@@ -25,6 +25,8 @@ public final class SandboxPixelShaders {
     private static final ResourceLocation SHADER = ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "sandbox_post");
 
     private static volatile ShaderInstance shader;
+    /** 这次注册时读出来的调色板数据，供每帧补灌 uniform 用。 */
+    private static volatile SandboxPaletteData currentData;
 
     private SandboxPixelShaders() {
     }
@@ -46,6 +48,7 @@ public final class SandboxPixelShaders {
             WorldBoxMod.LOGGER.error("[worldbox] 沙盘调色板读不出来，远景层不用像素风", e);
             return;
         }
+        currentData = data;
         try {
             ShaderInstance instance = new ShaderInstance(provider, SHADER, DefaultVertexFormat.POSITION);
             event.registerShader(instance, loaded -> {
@@ -56,6 +59,17 @@ public final class SandboxPixelShaders {
             });
         } catch (Exception e) {
             WorldBoxMod.LOGGER.error("[worldbox] 沙盘像素风着色器编译失败（远景层退回原样直画）：" + SHADER, e);
+        }
+    }
+
+    /**
+     * 每帧画远景前调：着色器 uniform 里的地形/海面色比活动调色板旧（注册时 ensure 失败、后来补上，
+     * 或资源重载换了贴图平均色）就重灌一次。
+     */
+    public static void syncUniforms(ShaderInstance loaded) {
+        SandboxPaletteData palette = currentData;
+        if (palette != null && SandboxPixelLook.uniformsStale()) {
+            SandboxPixelLook.applyUniforms(loaded, palette);
         }
     }
 

@@ -11,6 +11,8 @@
   三、无染色方块：沙/石/粘土/冰的最终色 == 贴图平均色（差 ≤ 2，即没被 tint 改色）。
   四、贴图平均色：草顶 ≈(147,147,147)、叶 ≈(144,144,144)、水 ≈(177,177,177)，每通道容差 6。
   五、新链路生效：草最终色必须 ≠ 旧手写色表 VoxelBaseColors.GRASS=(48,153,109)（欧氏距离 > 20）。
+  六、没退回默认色表：日志里出现 [far-color] 的「退回默认色表」警告即判 FAIL——
+      那种情况下 rows 里留着的是上一次成功的旧读数，不能拿它冒充贴图平均色。
 """
 import re
 import sys
@@ -43,8 +45,11 @@ LINE = re.compile(
 
 def load(path):
     rows = {}
+    fell_back = False
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         for line in f:
+            if "[far-color]" in line and "退回默认色表" in line:
+                fell_back = True
             m = LINE.search(line)
             if not m:
                 continue
@@ -52,7 +57,7 @@ def load(path):
             avg = tuple(int(m.group(i)) for i in (2, 3, 4))
             final = tuple(int(m.group(i)) for i in (6, 7, 8))
             rows[name] = {"avg": avg, "tint": m.group(5), "final": final}
-    return rows
+    return rows, fell_back
 
 
 def dist(a, b):
@@ -65,8 +70,10 @@ def near(a, b, tol):
 
 def main():
     path = sys.argv[1] if len(sys.argv) > 1 else "far-color.txt"
-    rows = load(path)
+    rows, fell_back = load(path)
     problems = []
+    if fell_back:
+        problems.append("日志出现 [far-color] 退回默认色表：贴图平均色链路失败，上面的读数可能是上一次成功的旧值")
     for name in list(VANILLA_FINAL.keys()) + UNTINTED:
         r = rows.get(name)
         if r is None:
