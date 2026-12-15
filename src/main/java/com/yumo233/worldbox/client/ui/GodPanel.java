@@ -10,16 +10,22 @@ import com.mojang.logging.LogUtils;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.element.Img;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Size;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 import net.neoforged.neoforge.network.PacketDistributor;
 
+import org.lwjgl.glfw.GLFW;
+
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodRecents;
@@ -69,8 +75,25 @@ public final class GodPanel {
 
     /** 这一 tick 缓存的命中框（GUI 坐标）：按钮 + tab。 */
     private static final List<SetupHitTest.Box> BOXES = new ArrayList<>();
+
+    /**
+     * 这一帧面板<b>该落</b>的位置（{@link GodPanelLayout#place} 算出来的左上角）。
+     *
+     * <p>为什么要单独记：{@code update()} 跑在渲染钩子里，此时 {@code getBoundingClientRect()}
+     * 拿到的还是「没落位」的几何（根 rect 是 (0,0,面板自然宽,自然高)，一行一行竖着堆）。
+     * 命令线程（{@code /worldbox ui rects}）才读得到落位后的真矩形 —— 两者差一个
+     * {@code (placed.x - rect.x, placed.y - rect.y)} 的平移。命中框必须按「画出来的位置」算，
+     * 否则面板明明在屏幕中间，{@link #tap} 却在左上角那片虚空里找格子，真人和脚本都点不中。
+     */
+    private static Box lastPlaced;
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
+    /** 上一次打日志的「12 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
+    private static String cellsDump = "";
+    /** 当前悬停在哪一个能力格上（空串 = 没悬停）；只在变的时候打一行 {@code [god-hover]}。 */
+    private static String hoverId = "";
+    /** 名字条上一帧是不是画着的（用来在它淡到 0 时打一次性 {@code [god-toast] gone}）。 */
+    private static boolean nameBarShown;
     /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
     private static String placementKey = "";
 
@@ -79,6 +102,19 @@ public final class GodPanel {
 
     /** 这一帧快捷栏 9 格上各是哪一种能力（协议值；空串 = 空格）。由快照的 LRU 列表填。 */
     private static List<String> slotIds = List.of();
+
+    /** 3D（近景）段的 2 秒淡出名字条（Item 245）：按数字键换能力时在快捷栏上方闪一下。 */
+    private static final GodNameBar NAME_BAR = new GodNameBar();
+
+    /** 3D（近景）段按 E 开的能力详情面板开关（Item 245）：不建 Screen，只换成完整版画法。 */
+    private static final GodDetailMode DETAIL = new GodDetailMode();
+
+    /** 悬停坐标注入（云端 Xvfb 里真鼠标坐标不可靠，跟 NameplateHover 同一个道理）。 */
+    private static double probeX = Double.NaN;
+    private static double probeY = Double.NaN;
+    private static int probeTicks;
+    /** 注入的悬停坐标活多少 tick（60 tick = 3 秒，压完图再拍下一张也够）。 */
+    private static final int PROBE_TTL = 60;
 
     private static Document doc;
     /**
@@ -103,13 +139,23 @@ public final class GodPanel {
      */
     public static void tick() {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
-            detach();
-            return;
-        }
-        SimSnapshot snapshot = SimClientState.snapshot();
+        SimSnapshot snapshot = minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)
+                ? null : SimClientState.snapshot();
         // ── 主人定的口径：有上帝权限就常驻显示，没权限就不显示（不画占位空面板）──
-        if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
+        boolean allowed = snapshot != null && snapshot.hud() && snapshot.godAllowed();
+        // 详情面板（Item 245）先复查前提：丢了上帝权限 / 开了别的界面 / 离开沙盘都得强制关，
+        // 否则会留下「鼠标被放出来、面板却没画」的死状态（那阵玩家连别的界面都点不了）。
+        // 「现在还能不能开着」= 还有权限 + 没开真界面 + **不在俯瞰段**。最后一条是
+        // GodDetailMode.dismiss 的约定（切回俯瞰段算前提没了）：漏掉它的话，近景开了详情面板
+        // 再进俯瞰段，DETAIL 仍开着，refreshVisibility 就把俯瞰段的分类 tab 藏起来，
+        // 回近景还留着一整块面板 + 自由光标，只能等玩家再按一次 E。
+        boolean detailStillValid = allowed && minecraft.screen == null && !ViewPhase.overview(minecraft);
+        applyDetailChange(DETAIL.dismiss(detailStillValid), minecraft);
+        if (!allowed) {
+            NAME_BAR.clear();
+            probeTicks = 0;
+            // detach 自己负责「详情面板开着就把鼠标交还原版」：DETAIL 有可能是被 AuiHud 那条
+            // 拆文档的路先静默 close 掉的，所以这件事必须在 detach 里面算，不能在它之前问。
             detach();
             return;
         }
@@ -136,14 +182,25 @@ public final class GodPanel {
      *        点在面板外面返回 {@code false}
      */
     public static boolean tap(double guiX, double guiY) {
-        if (!attached || doc == null || !doc.isActive() || BOXES.isEmpty()) {
+        if (!attached || doc == null || !doc.isActive()) {
+            LOGGER.info("[worldbox] [god-tap] x={} y={} 面板不在（attached={} doc={}）",
+                    fmt(guiX), fmt(guiY), attached, doc != null);
             return false;
         }
+        // 现算一遍命中框再判：注入的 tap 可能落在两帧之间、或落位还没生效的当拍到达；
+        // 用上一帧的缓存会「面板明明在眼前却点不中」。真鼠标点也走这里，同样受益。
+        boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
+        boolean full = !near || DETAIL.open();
+        cacheBoxes(full);
         String id = SetupHitTest.hit(BOXES, guiX, guiY);
+        LOGGER.info("[worldbox] [god-tap] x={} y={} full={} boxes={} hit={}",
+                fmt(guiX), fmt(guiY), full, BOXES.size(), id == null ? "-" : id);
         if (id == null) {
             return false;
         }
         if (id.startsWith("god-slot-")) {
+            // 快捷栏这一格只有一个编号：协议口（0 起）与 DOM id 用的是同一个号，
+            // god_hitbox / DOM 回退 / activate 三处都按这一个号走（见 slotDomId）。
             int index = slotIndexOf(id);
             if (index == slotSelected) {
                 activate(id);
@@ -154,6 +211,11 @@ public final class GodPanel {
         }
         activate(id);
         return true;
+    }
+
+    /** 日志里的小数格式：坐标一律一位小数，云端脚本好 grep。 */
+    private static String fmt(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /** {@code god-slot-N} → N；认不出来的返回 -1。 */
@@ -185,7 +247,11 @@ public final class GodPanel {
             return false;
         }
         slotSelected = index;
-        WorldBoxMod.LOGGER.info("[worldbox] 上帝面板快捷栏选中第 {} 格：{}", index + 1, slotIds.get(index));
+        String id = slotIds.get(index);
+        String name = HudText.tr("worldbox.god.action." + kindKey(id));
+        // 主人定的口径：按数字键换能力时在快捷栏上方把能力名显示出来，2 秒内淡出
+        NAME_BAR.show(name, Util.getMillis());
+        WorldBoxMod.LOGGER.info("[worldbox] [god-toast] slot={} name={}", index + 1, name);
         return true;
     }
 
@@ -234,12 +300,13 @@ public final class GodPanel {
         Box shared = llm == null ? null : Box.intersection(self, llm);
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
         return String.format(Locale.ROOT,
-                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 语言=%s 视角段=%s 快捷栏格=%s 选中格=%d 文案=[%s]",
+                "上帝面板 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 分类=%s 回话=%s 视口=%dx%d 快捷栏=%s LLM面板=%s 相交=%d 语言=%s 视角段=%s 快捷栏格=%s 选中格=%d 详情面板=%s 悬停=%s 文案=[%s]",
                 rect.x, rect.y, rect.width, rect.height, activeGroup.name(),
                 message.isEmpty() ? "-" : message,
                 viewportWidth, viewportHeight, boxText(band, 'd'), boxText(llm, 'd'),
                 shared == null ? 0 : 1, HudText.language(), near ? "NEAR" : "OVERVIEW",
-                GodRecents.describe(slotIds), slotSelected + 1, labelTexts());
+                GodRecents.describe(slotIds), slotSelected + 1, DETAIL.stateLabel(), hoverLabel(),
+                labelTexts());
     }
 
     private static String boxText(Box box, char digits) {
@@ -271,12 +338,24 @@ public final class GodPanel {
             if (kind.group() != activeGroup) {
                 continue;
             }
-            appendLabel(out, doc.getElementById(kind.htmlId()));
+            appendKindLabel(out, kind);
         }
         if (out.length() == mark) {
             out.append('-');
         }
         return out.toString();
+    }
+
+    /**
+     * 一个能力格打成 {@code 键=译文}（Item 245 之后格子内容是一张 {@code <img>}，DOM 里已经没有文本，
+     * 键由 {@link GodActionKind#id()} 推出来，跟页面渲的是同一串 —— 云端口禁据此判「真的出中文」）。
+     */
+    private static void appendKindLabel(StringBuilder out, GodActionKind kind) {
+        if (out.length() > 0 && out.charAt(out.length() - 1) != ' ') {
+            out.append('/');
+        }
+        String key = "worldbox.god.action." + kindKey(kind.id());
+        out.append(key).append('=').append(HudText.tr(key));
     }
 
     /** 一个标签打成 {@code 键=译文}；元素缺了就记 {@code -}。 */
@@ -342,12 +421,28 @@ public final class GodPanel {
         int viewportHeight = (int) Math.round(size.height());
         Box llm = llmPanelBox();
         Box placed = GodPanelLayout.place(viewportWidth, viewportHeight, rect.width, rect.height, llm);
-        String key = viewportWidth + "x" + viewportHeight + "|" + rect.width + "x" + rect.height + "|"
-                + boxText(llm, 'f');
-        if (key.equals(placementKey)) {
+        if (DETAIL.open()) {
+            // 详情面板是「浮起来」的一层，不再贴快捷栏底带：居中放，四周留同样的边
+            placed = new Box(
+                    Math.max(GodHover.EDGE, (viewportWidth - rect.width) / 2.0),
+                    Math.max(GodHover.EDGE, (viewportHeight - rect.height) / 2.0),
+                    rect.width, rect.height);
+        }
+        // 先记下落点：命中框（cacheBoxes）与悬停都要按这个位置平移，不能等 inline 样式生效
+        lastPlaced = placed;
+        String key = (DETAIL.open() ? "d" : "n") + viewportWidth + "x" + viewportHeight
+                + "|" + rect.width + "x" + rect.height + "|" + boxText(llm, 'f');
+        // 落点本身也要进 key：视口和聊天面板没变、面板却因为别的原因换了个位置（比如详情开关
+        // 让高度变了）时，光比「视口+尺寸」会认为「没变」而跳过写样式，面板就留在旧位置。
+        String fullKey = key + "|" + boxText(placed, 'f');
+        if (fullKey.equals(placementKey)) {
             return;
         }
-        placementKey = key;
+        placementKey = fullKey;
+        // 位置一变，上一帧的命中框就全过期了：把去抖指纹清零，让 cacheBoxes 重新打一组，
+        // 云端脚本读到的才不是平移前那套坐标（不然点了就落空）。
+        boxesDump = "";
+        hoverId = "";
         setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
         setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", viewportHeight - placed.bottom()));
     }
@@ -368,6 +463,11 @@ public final class GodPanel {
             // 这一行也是门禁的「面板确实被拆掉」证据（有权限→没权限时日志里必须出现它）。
             WorldBoxMod.LOGGER.info("[worldbox] 上帝面板已拆下（不在沙盘 / hud 关着 / 这个玩家没有上帝权限）");
         }
+        // 详情面板（Item 245）开着时鼠标是从原版手里放出来的；面板这一拆，就没有谁来接它了，
+        // 得在这里交还 —— 否则「关 HUD / 丢权限 / 离开沙盘」之后留下一个能动的光标和不能动的视角。
+        // 走的是跟按 E 关面板同一条判定（有世界、没别的界面、不是俯瞰段、此刻没抓着），
+        // 所以俯瞰段 / 有真界面时不会被多抓一次。
+        boolean regrabBeforeDetach = DETAIL.open();
         if (doc != null) {
             ApricityUI.removeDocument(PATH);
         }
@@ -377,6 +477,15 @@ public final class GodPanel {
         BOXES.clear();
         boxesDump = "";
         placementKey = "";
+        cellsDump = "";
+        hoverId = "";
+        // 面板没了就没「详情面板」这个状态：静默关掉（不动鼠标，鼠标交还是下一次进入才该考虑的事）
+        DETAIL.close();
+        NAME_BAR.clear();
+        probeTicks = 0;
+        if (regrabBeforeDetach) {
+            regrabAfterDetail();
+        }
         // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
     }
 
@@ -419,6 +528,9 @@ public final class GodPanel {
             boxesDump = "";
             // 内联样式也在新 DOM 上：键必须重算，否则这一帧会跳过写入、面板停在 CSS 默认落点
             placementKey = "";
+            // 详情面板的根类名也长在旧 DOM 上：新的一张白纸没有 wb-god-detail，
+            // 不在这里补一次，.wb-god-detail .wb-god-grid 那套换行与 172px 上限就整段失效。
+            setDetailClass(detailOpen());
         }
         Element root = doc.getElementById("god");
         if (root != null) {
@@ -428,36 +540,47 @@ public final class GodPanel {
         // ── 视角段决定画什么（主人定的口径）──
         // 3D（近景）段：只画 9 格快捷栏；沙盒俯瞰段：画完整面板（分类 tab + 全部按钮 + 回话）。
         // 以前没有这道门控，3D 下面板看得见却点不到（输入层只认俯瞰段），是个真陷阱。
+        // Item 245：3D 下按 E 打开详情面板后，这条规则让位 —— 面板变成俯瞰那块的翻版。
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
-        refreshMode(near);
+        boolean full = !near || DETAIL.open();
+        refreshMode(full);
         if (near) {
+            // 快捷栏永远要刷（它同时维护 slotIds / 选中夹紧），就算这阵被详情面板遮着
             refreshHotbar(snapshot);
-        } else {
-            refreshVisibility(citySelected);
+        }
+        if (full) {
+            refreshVisibility(citySelected, DETAIL.open());
             refreshMessage();
         }
         // 先挪落点再缓存命中框：面板高度是内容撑出来的，left/bottom 一写下一帧才生效，
         // 所以命中框跟着落点滞后一 tick —— 云端场景等它稳定（cacheBoxes 只在几何变了才重打日志，
         // 最后一条就是新落点的框）。
         applyPlacement(root);
-        cacheBoxes(near);
+        cacheBoxes(full);
+        // 图标是否真加载每 tick 复查（不放在 cacheBoxes 里）：详情面板刚开的那一帧 12 张图可能还没解出来，
+        // 只在命中框变了那一次打，会把 icons 读数钉死在 0，门禁就再没有变绿的机会。
+        if (DETAIL.open()) {
+            logCellIcons();
+        }
+        // 悬停名与名字条都排在最后：它们要读刚算好的命中框与落点
+        refreshHover(full);
+        refreshNameBar(near);
     }
 
     /**
-     * 按视角段切换画法：近景段只留 9 格快捷栏，俯瞰段只留分类 + 按钮 + 回话，两段互斥。
+     * 按「画完整版 / 只画快捷栏」切换两组元素的显隐：
+     * 3D（近景）段只留 9 格快捷栏；俯瞰段（或 3D 下按 E 打开的详情面板）只留分类 + 能力格 + 回话。
      *
      * <p>直接把整条文档的可见性交给这两组类名，不删节点（跟「按钮行池不动态建 DOM」同一口径），
      * 这样切来切去不需要重建文档、也没有「旧 DOM 没清理」的问题。</p>
+     *
+     * @param full 画完整版（分类 + 能力格 + 回话）而不是只画快捷栏
      */
-    private static void refreshMode(boolean near) {
-        Element bar = doc.getElementById("god-bar");
-        Element cats = doc.getElementById("god-cats");
-        Element grid = doc.getElementById("god-grid");
-        Element msg = doc.getElementById("god-msg");
-        setHidden(bar, !near);
-        setHidden(cats, near);
-        setHidden(grid, near);
-        setHidden(msg, near);
+    private static void refreshMode(boolean full) {
+        setHidden(doc.getElementById("god-bar"), full);
+        setHidden(doc.getElementById("god-cats"), !full);
+        setHidden(doc.getElementById("god-grid"), !full);
+        setHidden(doc.getElementById("god-msg"), !full);
     }
 
     /** 挂 / 摘 {@code wb-hidden}（DOMTokenList 只有 add/remove/contains，没有带条件的 toggle）。 */
@@ -504,7 +627,32 @@ public final class GodPanel {
             } else {
                 slot.getClassList().remove("wb-god-slot-empty");
             }
-            setText(slot, id.isEmpty() ? "-" : HudText.tr("worldbox.god.action." + kindKey(id)));
+            setSlotIcon(i, id.isEmpty() ? null : GodActionKind.fromId(id));
+        }
+    }
+
+    /**
+     * 把某一格快捷栏的图标换成这种能力的高清 Twemoji（Item 245）。
+     *
+     * <p>不改文本：格子内容从「中文短名」换成了 {@code <img>}，名字只在按数字键时上屏
+     * （{@link GodNameBar}）。空格 / 认不出的协议值不动图标，保留页面的占位图 —— 不写空 {@code src}，
+     * 否则 {@code Img} 会回到没图可画的空态。</p>
+     */
+    private static void setSlotIcon(int index, GodActionKind kind) {
+        if (kind == null) {
+            return;
+        }
+        Element icon = doc.getElementById("god-slot-ico-" + index);
+        if (icon == null) {
+            return;
+        }
+        setAttr(icon, "src", "/worldbox/icons/" + kind.iconName() + ".png");
+    }
+
+    /** 只在值真的变了才写属性：{@code Img} 每 tick 比一次 src，反复写是会重复排队加载的。 */
+    private static void setAttr(Element element, String name, String value) {
+        if (!value.equals(element.getAttribute(name))) {
+            element.setAttribute(name, value);
         }
     }
 
@@ -520,8 +668,18 @@ public final class GodPanel {
         }
     }
 
-    /** 俯瞰段：tab 高亮 + 当前分类的按钮露出、其余隐藏；需要城的两枚在没选中时置灰（仍可见）。 */
-    private static void refreshVisibility(boolean citySelected) {
+    /**
+     * 完整版：tab 高亮 + 能力格露出；需要城的两枚在没选中时置灰（仍可见）。
+     *
+     * <p>Item 245 加了一条：详情面板（3D 按 E）里 <b>12 个格全露</b>、分类 tab 收起 ——
+     * 既然鼠标已经自由了，就没有「先切分类再点」的必要，一次把本事全摆出来也刚好让
+     * 「12 张图标都真加载了」可测（云端门禁的 {@code [god-cells] count=12 icons=12}）。</p>
+     *
+     * @param citySelected 当前是不是选中了某座城（决定两枚需城能力是否置灰）
+     * @param detail       是不是 E 打开的详情面板
+     */
+    private static void refreshVisibility(boolean citySelected, boolean detail) {
+        setHidden(doc.getElementById("god-cats"), detail);
         for (GodActionKind.Group group : GodActionKind.Group.values()) {
             Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
             if (cat == null) {
@@ -538,7 +696,7 @@ public final class GodPanel {
             if (cell == null) {
                 continue;
             }
-            if (kind.group() == activeGroup) {
+            if (detail || kind.group() == activeGroup) {
                 cell.getClassList().remove("wb-hidden");
             } else {
                 cell.getClassList().add("wb-hidden");
@@ -581,24 +739,35 @@ public final class GodPanel {
      * <p>只在变了的时候重打日志：云端场景脚本要拿 {@code cx= / cy=} 喂 {@code /api/input/tap}，
      * 每 tick 一行会把日志刷爆。指纹 = 可见按钮 id + 各自矩形。</p>
      */
-    private static void cacheBoxes(boolean near) {
+    private static void cacheBoxes(boolean full) {
         BOXES.clear();
-        if (near) {
+        // 命中框一律换成「画出来的位置」：渲染钩子里读到的 rect 还是未落位的自然几何，
+        // 拿 lastPlaced 与它的差做平移（两者相等时平移为 0，落位前后都对）。
+        Element root = doc.getElementById("god");
+        Element.DOMRect rootRect = root == null ? null : root.getBoundingClientRect();
+        double dx = 0.0;
+        double dy = 0.0;
+        if (lastPlaced != null && rootRect != null) {
+            dx = lastPlaced.x() - rootRect.x;
+            dy = lastPlaced.y() - rootRect.y;
+        }
+        if (!full) {
             for (int i = 0; i < slotIds.size() && i < GodRecents.SLOTS; i++) {
-                addBox("god-slot-" + i, doc.getElementById("god-slot-" + i));
+                addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
             }
         } else {
             for (GodActionKind.Group group : GodActionKind.Group.values()) {
                 Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
-                addBox("cat-" + group.htmlSuffix(), cat);
+                addBox("cat-" + group.htmlSuffix(), cat, dx, dy);
             }
             for (GodActionKind kind : GodActionKind.values()) {
-                if (kind.group() != activeGroup) {
+                // 详情面板里 12 个格全露，所以命中框也要全存（不然点得到、却查不到矩形）
+                if (!DETAIL.open() && kind.group() != activeGroup) {
                     continue;
                 }
                 Element cell = doc.getElementById(kind.htmlId());
                 // 命中框用页面 id：跟 DOM 同一串，云端脚本 grep 一眼对得上，不用背协议值
-                addBox(kind.htmlId(), cell);
+                addBox(kind.htmlId(), cell, dx, dy);
             }
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
@@ -615,7 +784,287 @@ public final class GodPanel {
                 rectDebug());
     }
 
-    private static void addBox(String id, Element element) {
+    // ---------------------------------------------------------------- 悬停名 / 名字条 / 详情面板
+
+    /**
+     * 悬停名：指针压在某个能力格上时，把它的中文名贴到格子上方。
+     *
+     * <p>只在「完整版」时生效：3D 快捷栏那段鼠标被原版抓走、且不画面板。名字从
+     * {@link GodActionKind} + {@link HudText#tr} 推出来，不再从 DOM 读字 —— 格子内容已经换成
+     * 一张 {@code <img>}，DOM 里没有文本了。</p>
+     */
+    private static void refreshHover(boolean full) {
+        Element tip = doc.getElementById("god-tip");
+        if (tip == null) {
+            return;
+        }
+        if (probeTicks > 0) {
+            probeTicks--;
+        }
+        String id = full ? hoveredCellId() : null;
+        GodActionKind kind = id == null ? null : GodActionKind.fromHtmlId(id);
+        Box cell = kind == null ? null : boxById(id);
+        Size viewport = doc.getViewportSize();
+        if (cell == null || viewport == null) {
+            setHidden(tip, true);
+            hoverId = "";
+            return;
+        }
+        String name = HudText.tr("worldbox.god.action." + kindKey(kind.id()));
+        setText(tip, name);
+        setHidden(tip, false);
+        Element.DOMRect own = tip.getBoundingClientRect();
+        Box spot = GodHover.tipBox(cell,
+                own == null ? 0.0 : own.width, own == null ? 0.0 : own.height,
+                viewport.width(), viewport.height());
+        if (spot == null) {
+            setHidden(tip, true);
+            return;
+        }
+        setStyle(tip, "left", String.format(Locale.ROOT, "%.1fpx", spot.x()));
+        setStyle(tip, "top", String.format(Locale.ROOT, "%.1fpx", spot.y()));
+        if (!id.equals(hoverId)) {
+            hoverId = id;
+            LOGGER.info("[worldbox] [god-hover] id={} name={}", id, name);
+        }
+    }
+
+    /** 指针现在压在哪个能力格上（命中框里查；不在格子上返回 {@code null}）。 */
+    private static String hoveredCellId() {
+        if (BOXES.isEmpty()) {
+            return null;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        double guiX = pointerGuiX(minecraft);
+        double guiY = pointerGuiY(minecraft);
+        if (Double.isNaN(guiX) || Double.isNaN(guiY)) {
+            return null;
+        }
+        String id = SetupHitTest.hit(BOXES, guiX, guiY);
+        return id != null && id.startsWith("god-cell-") ? id : null;
+    }
+
+    /**
+     * 指针的 GUI 横坐标：注入口优先，其次真鼠标（跟 {@code SandboxInputHandler} 同一套换算）。
+     *
+     * <p>云端 Xvfb 里真鼠标是“冻”着的，靠它永远得不到悬停；注入的坐标跑的是同一条
+     * {@link SetupHitTest#hit}，不是另建一套判定。</p>
+     */
+    private static double pointerGuiX(Minecraft minecraft) {
+        if (probeTicks > 0) {
+            return probeX;
+        }
+        return CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+    }
+
+    /** 指针的 GUI 纵坐标（同 {@link #pointerGuiX}）。 */
+    private static double pointerGuiY(Minecraft minecraft) {
+        if (probeTicks > 0) {
+            return probeY;
+        }
+        return CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+    }
+
+    /** 命中框里按 id 取矩形（悬停名要格子的位置）。 */
+    private static Box boxById(String id) {
+        if (id == null) {
+            return null;
+        }
+        for (SetupHitTest.Box box : BOXES) {
+            if (box.id().equals(id)) {
+                return new Box(box.x(), box.y(), box.width(), box.height());
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 名字条：3D 段按数字键换能力后，在快捷栏正上方显示能力名，2 秒内淡出。
+     *
+     * <p>淡出只用内联 {@code opacity}（AUI 1.3.2 没有 {@code text-shadow}，但 opacity 是支持的），
+     * 所以不需要逐帧重排，也不会跟 AUI 的布局算帐。"已经淡完"那一刻打一次
+     * {@code [god-toast] gone after=<毫秒>}：{@code after=} 是计时器自己量的存活时长，
+     * 云端门禁靠它与 2 秒对账（日志时间戳只到秒，拿它算 1.5~2.6 秒的窗口会很噪）。</p>
+     *
+     * @param near 是不是 3D 段（只有这一段才画）
+     */
+    private static void refreshNameBar(boolean near) {
+        Element bar = doc.getElementById("god-name");
+        if (bar == null) {
+            return;
+        }
+        long now = Util.getMillis();
+        boolean show = near && !DETAIL.open() && NAME_BAR.visible(now);
+        if (!show) {
+            setHidden(bar, true);
+            if (nameBarShown) {
+                nameBarShown = false;
+                LOGGER.info("[worldbox] [god-toast] gone after={}ms", NAME_BAR.elapsed(now));
+            }
+            return;
+        }
+        setText(bar, NAME_BAR.text());
+        setStyle(bar, "opacity", String.format(Locale.ROOT, "%.3f", NAME_BAR.alpha(now)));
+        setHidden(bar, false);
+        nameBarShown = true;
+    }
+
+    /**
+     * 12 个能力格的高清图标是否真的加载出来了（{@code [god-cells] count=12 icons=12}）。
+     *
+     * <p>判据是 {@code Img#getNaturalWidth() > 0}：只有文件真的解出纹理、宽度才不是 0。
+     * 图标没打进 jar / {@code HudResources} 名字表没同步 / 页面路径写错，都会在这里变成
+     * {@code icons<12}，而不是默默画一片空白。</p>
+     */
+    private static void logCellIcons() {
+        int count = 0;
+        int icons = 0;
+        for (GodActionKind kind : GodActionKind.values()) {
+            count++;
+            Element img = doc.getElementById(kind.htmlId() + "-ico");
+            if (img instanceof Img image && image.getNaturalWidth() > 0) {
+                icons++;
+            }
+        }
+        String line = "count=" + count + " icons=" + icons;
+        if (line.equals(cellsDump)) {
+            return;
+        }
+        cellsDump = line;
+        LOGGER.info("[worldbox] [god-cells] {}", line);
+    }
+
+    /**
+     * 把 {@link GodDetailMode} 的状态变化落到游戏上。
+     *
+     * <p>开：把鼠标从原版手里放出来 —— {@code screen} 始终是 null，所以 AUI 照画、游戏不暂停；
+     * 关：交还原版，但只在「还在世界里 + 没有别的界面 + 不在俯瞰段」时才抓回去，俯瞰段的鼠标
+     * 本来就该是自由的，那时候抓回去会跟相机拖拽打架。</p>
+     */
+    private static void applyDetailChange(GodDetailMode.Change change, Minecraft minecraft) {
+        switch (change) {
+            case OPENED -> {
+                if (minecraft.mouseHandler.isMouseGrabbed()) {
+                    minecraft.mouseHandler.releaseMouse();
+                }
+                setDetailClass(true);
+                placementKey = "";
+                boxesDump = "";
+                boolean drawing = doc != null && doc.isActive() && minecraft.screen == null;
+                LOGGER.info("[worldbox] [god-panel] open source=hotbar screen={} paused={}",
+                        drawing, minecraft.isPaused());
+                LOGGER.info("[worldbox] [god-panel] mouse=graboff grabbed={}",
+                        minecraft.mouseHandler.isMouseGrabbed());
+            }
+            case CLOSED -> {
+                regrabAfterDetail();
+                setDetailClass(false);
+                placementKey = "";
+                boxesDump = "";
+                hoverId = "";
+                LOGGER.info("[worldbox] [god-panel] close");
+                LOGGER.info("[worldbox] [god-panel] mouse=regrab grabbed={}",
+                        minecraft.mouseHandler.isMouseGrabbed());
+            }
+            case NONE -> {
+            }
+        }
+    }
+
+    /**
+     * 详情面板关掉之后把鼠标交还原版（按 E 关、前提没了强制关、面板被整份拆下，三条路共用这一处）。
+     *
+     * <p>守卫一条不改：有世界、没开别的界面、不在俯瞰段、此刻没抓着 —— 少一条就会在
+     * 「开着背包 / 在俯瞰段拖着地图」时凭空抓走光标。</p>
+     */
+    private static void regrabAfterDetail() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != null && minecraft.screen == null
+                && !ViewPhase.overview(minecraft) && !minecraft.mouseHandler.isMouseGrabbed()) {
+            minecraft.mouseHandler.grabMouse();
+        }
+    }
+
+    /** 详情面板的根类名（只负责外观；落点仍由版式算，不写死像素）。 */
+    private static void setDetailClass(boolean on) {
+        Element root = doc == null ? null : doc.getElementById("god");
+        if (root == null) {
+            return;
+        }
+        if (on) {
+            root.getClassList().add("wb-god-detail");
+        } else {
+            root.getClassList().remove("wb-god-detail");
+        }
+    }
+
+    /** 详情面板是不是开着（输入层 / 键盘钩子问这一句）。 */
+    public static boolean detailOpen() {
+        return DETAIL.open();
+    }
+
+    /**
+     * 沙盘里按键先问这里（由 {@code KeyboardHandlerMixin} 在 {@code keyPress} 入口调）。
+     *
+     * <p>现在只管 E（原版 {@code key.inventory}）：3D 段按一下开 / 关详情面板并吃掉这次按键，
+     * 不然原版背包会同时弹出来（那会暂停，并把 AUI 整块 HUD 盖掉）。俯瞰段不接管，
+     * E 还是原版背包 —— 那时候面板本来就常驻，没有必要再开一层。</p>
+     *
+     * @return 这次按键被吃掉了返回 {@code true}
+     */
+    public static boolean onKeyPress(int key) {
+        if (key != GLFW.GLFW_KEY_E) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || minecraft.screen != null
+                || !SandboxDimension.isSandbox(minecraft.level) || ViewTransition.active()) {
+            return false;
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
+            return false;
+        }
+        if (!DETAIL.open() && ViewState.get().phase() != ViewState.Phase.NEAR) {
+            return false;
+        }
+        applyDetailChange(DETAIL.toggle(true), minecraft);
+        return true;
+    }
+
+    /**
+     * 悬停坐标注入口：喂的是 GUI 坐标，跟命中框 / 版式同一套单位。
+     *
+     * @return 面板文档活着返回 {@code true}（没活着注入了也没人读）
+     */
+    public static boolean probeHover(double guiX, double guiY) {
+        probeX = guiX;
+        probeY = guiY;
+        probeTicks = PROBE_TTL;
+        return attached;
+    }
+
+    /** 收掉注入的坐标（回到真鼠标）。 */
+    public static void clearHoverProbe() {
+        probeTicks = 0;
+        probeX = Double.NaN;
+        probeY = Double.NaN;
+        hoverId = "";
+    }
+
+    /** 悬停读数（给 {@code rectDebug} 用）：{@code id=… name=…}，没悬停就是 {@code -}。 */
+    private static String hoverLabel() {
+        if (hoverId.isEmpty()) {
+            return "-";
+        }
+        GodActionKind kind = GodActionKind.fromHtmlId(hoverId);
+        return hoverId + " name="
+                + (kind == null ? "-" : HudText.tr("worldbox.god.action." + kindKey(kind.id())));
+    }
+
+    private static void addBox(String id, Element element, double dx, double dy) {
         if (element == null || element.getClassList().contains("wb-hidden")) {
             return;
         }
@@ -623,7 +1072,7 @@ public final class GodPanel {
         if (rect == null) {
             return;
         }
-        BOXES.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+        BOXES.add(new SetupHitTest.Box(id, rect.x + dx, rect.y + dy, rect.width, rect.height));
     }
 
     // ---------------------------------------------------------------- 点一下 → 动作包

@@ -113,6 +113,16 @@ public final class ViewCommands {
                         .then(Commands.literal("off").executes(context -> probeOff(context.getSource())))
                         // 把鼠标挪开（不落回冻住的真鼠标位置）：折叠帧 / 关闭帧靠它
                         .then(Commands.literal("park").executes(context -> probePark(context.getSource()))))
+                // Item 245：上帝面板的悬停名也需要一个真投递的入口（云端鼠标是冻的）。
+                // 坐标是 GUI 逻辑像素 —— 跟面板命中框、版式同一套单位，不是设备像素。
+                .then(Commands.literal("godhover")
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .executes(context -> godHover(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "y")))))
+                        .then(Commands.literal("off")
+                                .executes(context -> godHoverOff(context.getSource()))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -264,6 +274,30 @@ public final class ViewCommands {
         com.yumo233.worldbox.client.ui.NameplateHover.clearProbe();
         String line = "名牌悬停靶子 已收掉 来源="
                 + com.yumo233.worldbox.client.ui.NameplateHover.source();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox view godhover <x> <y>}：把「指针在 GUI (x,y)」投给上帝面板的悬停判定。
+     *
+     * <p>坐标是 <b>GUI 逻辑像素</b>（面板缓存的命中框、版式同一套单位），喂的是
+     * {@link com.yumo233.worldbox.client.ui.GodPanel#probeHover}，走的仍然是
+     * {@code SetupHitTest.hit} 那条真路径，不是另建一套判定。</p>
+     */
+    private static int godHover(CommandSourceStack source, int x, int y) {
+        boolean attached = com.yumo233.worldbox.client.ui.GodPanel.probeHover(x, y);
+        String line = "上帝悬停靶子 点=" + x + "," + y + " 面板=" + (attached ? "在" : "不在");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godhover off}：收掉靶子（回到真鼠标）。 */
+    private static int godHoverOff(CommandSourceStack source) {
+        com.yumo233.worldbox.client.ui.GodPanel.clearHoverProbe();
+        String line = "上帝悬停靶子 已收掉";
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

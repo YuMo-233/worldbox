@@ -17,9 +17,23 @@
 #   G518 左键点同一格才执行：回执 ok=true + 点着 N > 0
 #   G519 最近使用顺序：刚用过的「放火」排在第一位（LRU 新用挤旧）
 #   G520 快捷栏那张证据图在且不是黑帧
+#   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
+#   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
+#   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
+#   G524 E 键开出详情面板：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open/screen/paused/mouse）
+#   G525 详情面板里点一下真的执行、面板不关（放火回执条数增加 + 详情面板=开）
+#   G526 再按 E 关掉详情面板、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
+#   G527 四张 Item 245 证据图在且不是黑帧（悬停名 / 名字条 / 详情面板 / 关闭后）
 #
 # 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
-# 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）。
+# 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）；G521~G527 是同一 PR 追加
+# 「能力格换 Twemoji 图标 / 悬停名 / 3D 名字条 / E 详情面板」时的编号（G520 是那时的最大号）；
+# G528~G530 是同一 PR 追加「同会话重进覆盖色」时的编号（G527 是那时的最大号）。
+#
+# 判据只在「火真改过的像素」上比（C3 火痕定向差分）：整图 mean_abs_diff 判不了覆盖色，
+# 像素风着色器（调色板 + bayer 抖动 + 量化）会把小色差吸到不同档，重进一次远景网格重建
+# 后整图多出 4~5% 的杂乱差，把火那点信号盖掉。所以先拿「烧前 vs 烧后」的差选出像素，再比
+# 「烧后 vs 重进」和「烧前 vs 重进」——覆盖色抄回来时前者明显小于后者；覆盖色丢了两者一样大。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/god-panel}"
@@ -133,8 +147,12 @@ for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png god-pa
     bad "G512 图文件缺（$shot）"
     continue
   fi
-  unique=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
-  nonblack=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  # 按**文件名精确**取那一行：统计文件里同时有原图和特写（closeup-god-panel-allowed.png 里也含
+  # god-panel-allowed.png 这串字），按子串抓会抓到特写那一行（unique 小得多），把原图误判成黑帧。
+  # 格式是「== 文件名」一行 + 紧跟一行数据，取下一行即可。
+  row=$(awk -v n="$shot" '$0 == "== " n { getline; print; exit }' "$OUT/png-stats.txt" 2>/dev/null)
+  unique=$(printf '%s' "$row" | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(printf '%s' "$row" | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
   if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
     ok "G512 图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
   else
@@ -241,29 +259,50 @@ if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null; t
 else
   bad "G516b 快捷栏不是 9 格（实得 n=${D_N:-空} slots=${D_SLOTS:-空}）"
 fi
-D_CAT=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
-D_CELL=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
-if [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; then
-  ok "G516c 近景段不画分类与全部按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条）"
-else
-  bad "G516c 近景段还画着分类 / 按钮（tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0）"
+D_CAT_LINE=$(line_of "D 段命中框（过滤零面积后）：分类 tab")
+D_CAT=$(printf '%s' "$D_CAT_LINE" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CELL=$(printf '%s' "$D_CAT_LINE" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+D_CAT_PRE=$(printf '%s' "$D_CAT_LINE" | sed -n 's/.*过滤前 \([0-9]*\) \/ \([0-9]*\).*/\1/p')
+D_CELL_PRE=$(printf '%s' "$D_CAT_LINE" | sed -n 's/.*过滤前 \([0-9]*\) \/ \([0-9]*\).*/\2/p')
+D_PRE_LINE=$(line_of "D 段命中框（日志最后一组）：分类 tab")
+if [ -z "${D_CAT:-}" ]; then
+  # 探针那条没读到时退回过滤前的读数：宁可判红，也不把「没读到」当成 0
+  D_CAT=$(printf '%s' "$D_PRE_LINE" | grep -oE 'tab [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
+  D_CELL=$(printf '%s' "$D_PRE_LINE" | grep -oE '按钮 [0-9]+ 条' | grep -oE '[0-9]+' | head -1)
 fi
-D_SLOTS_BOX=$(line_of "D 段命中框（日志最后一组）：分类 tab" | grep -oE '格 [0-9]+ 个' | grep -oE '[0-9]+' | head -1)
-if [ "${D_SLOTS_BOX:-0}" -eq 9 ] 2>/dev/null; then
-  ok "G516d 近景段 9 个快捷栏格都有命中框（$D_SLOTS_BOX 个）"
+# 探针超时/没探过时场景不打计数行：D_CAT/D_CELL 会是空，旧写法用 ${X:-0} 当 0 → 判成「不画分类」的假绿。
+if [ -z "${D_CAT:-}" ] || [ -z "${D_CELL:-}" ]; then
+  bad "G516c 近景段命中框读数缺（tab=${D_CAT:-空} 按钮=${D_CELL:-空}）：探针没探到，测不出（不是 0）"
+elif [ "${D_CAT:-0}" -eq 0 ] 2>/dev/null && [ "${D_CELL:-0}" -eq 0 ] 2>/dev/null; then
+  ok "G516c 近景段不画分类与全部按钮（零面积过滤后 tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条；过滤前 ${D_CAT_PRE:-空} / ${D_CELL_PRE:-空}。探针给隐藏容器的子元素也发矩形，w=0 或 h=0 的算隐藏不算命中框）"
 else
-  bad "G516d 快捷栏格命中框不对（实得 ${D_SLOTS_BOX:-空}，期望 9）"
+  bad "G516c 近景段还画着分类 / 按钮（过滤零面积后 tab ${D_CAT:-空} 条、按钮 ${D_CELL:-空} 条，期望都 0；过滤前 ${D_CAT_PRE:-空} / ${D_CELL_PRE:-空}）"
+fi
+# G516d 改读面板自报的 9 格与 id 顺序：快捷栏格没有独立命中框日志，等它出现只会永远等不到。
+D_IDS=$(printf '%s' "$D_RECENTS" | grep -oE 'ids=[^ ]*' | head -1 | cut -d= -f2)
+D_ID_N=$(printf '%s' "${D_IDS:-}" | tr ',' '\n' | grep -c . )
+if [ "${D_N:-0}" -eq 9 ] 2>/dev/null && [ "${D_SLOTS:-0}" -eq 9 ] 2>/dev/null && [ "${D_ID_N:-0}" -eq 9 ] 2>/dev/null; then
+  ok "G516d 近景段自报 9 格快捷栏（n=$D_N slots=$D_SLOTS ids=$D_IDS）"
+else
+  bad "G516d 快捷栏格自报不对（实得 n=${D_N:-空} slots=${D_SLOTS:-空} ids=${D_ID_N:-空} 个）"
 fi
 
 echo "== G517 数字键只选中，不执行 ==" | tee -a "$GATE_RESULT"
 D_AFTER=$(line_of "D 段选中格（敲键后）：")
-D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '[0-9]+' | head -1)
+D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
 D_WANT=$(line_of "D 段 LRU 顺序：" | grep -oE '第 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
 D_SEL_LOG=$(line_of "D 段选中日志：")
-if [ -n "$D_SEL" ] && [ "$D_SEL" = "$D_WANT" ] 2>/dev/null && printf '%s' "$D_SEL_LOG" | grep -q "选中第 $D_SEL 格"; then
-  ok "G517 数字键选中第 $D_SEL 格（日志：$D_SEL_LOG）"
+# 只看「敲完是不是期望那一格」不够：万一这一格本来就选中着，敲不敲都是它，这条就成了摆设。
+# 所以要三个证据一起：敲目标键**前一刻**的选中格确实不是它（证明是这一下挪过去的）、
+# 敲完的选中格是它、敲完**没有**新落的能力回执（数字键只选中、不执行）。
+D_PRE=$(line_of "D 段敲目标键前一刻选中格：" | sed -n 's/.*前一刻选中格：\([0-9]*\).*/\1/p')
+D_RCPT=$(line_of "D 段敲数字键之后新落的回执条数：" | sed -n 's/.*条数：\([0-9]*\).*/\1/p')
+if [ -n "${D_SEL:-}" ] && [ "${D_SEL:-}" = "${D_WANT:-}" ] \
+   && [ -n "${D_PRE:-}" ] && [ "${D_PRE:-}" != "${D_SEL:-}" ] \
+   && [ "${D_RCPT:-x}" = "0" ]; then
+  ok "G517 数字键只选中不执行（敲前第 ${D_PRE} 格 → 敲 $D_SEL 格（期望 ${D_WANT:-空}），敲后新回执 ${D_RCPT} 条；日志：${D_SEL_LOG:-（没打出来）}）"
 else
-  bad "G517 数字键没选中（实得 选中格=${D_SEL:-空} 期望=${D_WANT:-空}，日志=${D_SEL_LOG:-空}）"
+  bad "G517 数字键「只选中不执行」没证实（敲前选中=${D_PRE:-空} 敲后=${D_SEL:-空} 期望第 ${D_WANT:-空} 格；敲后新回执=${D_RCPT:-测不出} 条，应为 0；日志=${D_SEL_LOG:-空}，面板原文=${D_AFTER:-空}）"
 fi
 
 echo "== G518 从快捷栏左键真的放出灾 ==" | tee -a "$GATE_RESULT"
@@ -274,18 +313,20 @@ else
   bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
 fi
 HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
-if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null; then
-  ok "G518b 快捷栏真的点着了 $HOT_N 格（> 0）"
+D_ABILITY=$(line_of "D 段挑中的能力：" | sed -n 's/.*挑中的能力：\([^ （]*\).*/\1/p')
+if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && [ -n "${D_ABILITY:-}" ] && printf '%s' "${D_IDS:-}" | grep -qF -- "${D_ABILITY}"; then
+  ok "G518b 快捷栏真的点着了 $HOT_N 格（本次用的是 ${D_ABILITY}，它在自报顺序里）"
 else
-  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}）"
+  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，本次能力=${D_ABILITY:-空}，自报顺序=${D_IDS:-空}）"
 fi
 
 echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
-D_IDS=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
-if printf '%s' "$D_IDS" | grep -q '^disaster\.fire'; then
-  ok "G519 刚用过的放火排在第一位（$D_IDS）"
+D_IDS2=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
+D_IDS1=$(line_of "D 段期望第一位：" | sed -n 's/.*期望第一位：\([^ （]*\).*/\1/p')
+if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$(printf '%s' "$D_IDS2" | cut -d, -f1)" = "$D_IDS1" ]; then
+  ok "G519 刚用过的 ${D_IDS1} 排在第一位（$D_IDS2）"
 else
-  bad "G519 第一位不是刚用过的放火（${D_IDS:-空}）"
+  bad "G519 第一位不是刚用过的能力（实得第一位=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f1)，期望=${D_IDS1:-空}，整串=${D_IDS2:-空}）"
 fi
 
 echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"
@@ -300,6 +341,185 @@ if [ -f "$SHOT_DIR/god-panel-hotbar.png" ]; then
 else
   bad "G520 缺图 $SHOT_DIR/god-panel-hotbar.png"
 fi
+echo "== G521 能力格全部换成 Twemoji 图标且都真加载了 ==" | tee -a "$GATE_RESULT"
+CELLS_LINE=$(line_of "G 段图标加载读数：" | sed 's/.*图标加载读数：//')
+CELLS_COUNT=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
+CELLS_ICONS=$(printf '%s' "$CELLS_LINE" | sed -n 's/.*icons=\([0-9]*\).*/\1/p')
+if [ "${CELLS_COUNT:-0}" -eq 12 ] 2>/dev/null && [ "${CELLS_ICONS:-0}" -eq 12 ] 2>/dev/null; then
+  ok "G521 12 个能力格全是图标且都加载了（读数：$CELLS_LINE）"
+else
+  bad "G521 图标没全加载（实得 ${CELLS_LINE:-空}，期望 count=12 icons=12）"
+fi
+
+echo "== G522 俯瞰段悬停能力格报出本地化名字（不是回落到 id） ==" | tee -a "$GATE_RESULT"
+HOVER_LINE=$(line_of "E 段悬停日志：" | sed 's/.*E 段悬停日志：//')
+HOVER_ID=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=\([^ ]*\) name=.*/\1/p')
+HOVER_NAME=$(printf '%s' "$HOVER_LINE" | sed -n 's/^id=[^ ]* name=\(.*\)$/\1/p')
+HOVER_TARGET=$(line_of "E 段悬停目标：")
+HOVER_EXPECT=$(printf '%s' "$HOVER_TARGET" | sed -n 's/.*悬停目标：\([^ ]*\).*/\1/p')
+# 期望译文来自语言文件（场景侧用 lang_name 查的），不是「名字里没有英文字母」：
+# en_us 下 Fire / Raise 本来就全是字母，旧规则会把英文跑判红、把回落到 id 判绿（review #0）。
+HOVER_WANT=$(printf '%s' "$HOVER_TARGET" | sed -n 's/.*期望名=\(.*\)$/\1/p')
+if [ -n "${HOVER_ID:-}" ] && [ "$HOVER_ID" = "${HOVER_EXPECT:-}" ] \
+   && [ -n "${HOVER_NAME:-}" ] && [ -n "${HOVER_WANT:-}" ] && [ "$HOVER_NAME" = "$HOVER_WANT" ]; then
+  ok "G522 悬停命中 $HOVER_ID 且报的名字就是语言文件里的译文（name=$HOVER_NAME = 期望 $HOVER_WANT）"
+else
+  bad "G522 悬停名不对（id=${HOVER_ID:-空} 期望格=${HOVER_EXPECT:-空}，name=${HOVER_NAME:-空}，期望名=${HOVER_WANT:-空}，日志=${HOVER_LINE:-空}）"
+fi
+
+echo "== G523 3D 段数字键改名条：报出能力名 + 2 秒档淡出 ==" | tee -a "$GATE_RESULT"
+TOAST_LINE=$(line_of "F 段名字条日志：" | sed 's/.*F 段名字条日志：//')
+TOAST_SLOT=$(printf '%s' "$TOAST_LINE" | sed -n 's/.*slot=\([0-9]*\).*/\1/p')
+TOAST_NAME=$(printf '%s' "$TOAST_LINE" | sed -n 's/.*slot=[0-9]* name=\(.*\)$/\1/p')
+TOAST_WANT=$(line_of "F 段当前选中第" | sed -n 's/.*当前选中第 \([0-9]*\) 格.*/\1/p')
+# 期望名同样取自语言文件（场景侧 lang_name 按该格能力 id 查的），不按「有没有英文字母」判。
+TOAST_EXPECT=$(line_of "F 段名字条期望名：" | sed 's/.*F 段名字条期望名：//; s/（.*//')
+GONE_LINE=$(line_of "F 段淡出日志：" | sed 's/.*F 段淡出日志：//')
+GONE_AFTER=$(printf '%s' "$GONE_LINE" | sed -n 's/.*gone after=\([0-9]*\).*/\1/p')
+if [ -n "${TOAST_SLOT:-}" ] && [ "$TOAST_SLOT" = "${TOAST_WANT:-}" ] \
+   && [ -n "${TOAST_NAME:-}" ] && [ -n "${TOAST_EXPECT:-}" ] && [ "$TOAST_NAME" = "$TOAST_EXPECT" ] \
+   && [ -n "${GONE_AFTER:-}" ] && awk -v a="$GONE_AFTER" 'BEGIN { exit !(a + 0 >= 1500 && a + 0 <= 2600) }'; then
+  ok "G523 数字键报出能力名且 2 秒档淡出（slot=$TOAST_SLOT name=$TOAST_NAME = 期望 $TOAST_EXPECT，gone after=${GONE_AFTER}ms）"
+else
+  bad "G523 名字条没对（slot=${TOAST_SLOT:-空} 期望=${TOAST_WANT:-空}，name=${TOAST_NAME:-空}，after=${GONE_AFTER:-空} 窗口 1500~2600，日志=${TOAST_LINE:-空} / ${GONE_LINE:-空}）"
+fi
+
+echo "== G524 E 键开出详情面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
+G_OPEN=$(line_of "G 段开面板日志：" | sed 's/.*G 段开面板日志：//')
+G_MOUSE=$(line_of "G 段鼠标日志：" | sed 's/.*G 段鼠标日志：//')
+if printf '%s' "$G_OPEN" | grep -q 'open source=hotbar' \
+   && printf '%s' "$G_OPEN" | grep -q 'screen=true' \
+   && printf '%s' "$G_OPEN" | grep -q 'paused=false' \
+   && printf '%s' "$G_MOUSE" | grep -q 'mouse=graboff grabbed=false'; then
+  ok "G524 E 键开面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
+else
+  bad "G524 详情面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=hotbar screen=true paused=false + mouse=graboff grabbed=false）"
+fi
+
+echo "== G525 详情面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
+# 只认「这次点选之后新落的那一行回执」，并且必须 ok=true：ok=false 是「点了没执行」的证据，
+# 上一跑按「条数变多」判过，上一段的回执行 ok=false 也让它变多（review #5）。
+# 回执「ok=true」只是一半：场景那边还要核对回执对上的是**点的那个能力**（点了放火格却回了个别的
+# 能力的回执，场景会判 FAIL）。这里直接认场景那一条结论，别绕过它自己重新解释一遍回执。
+F_TAP=$(line_of "G 段点选回执")
+F_STILL=$(line_of "点选之后面板还开着")
+F_CHECK=$(line_of "详情面板里点一下真的执行了")
+if printf '%s' "$F_CHECK" | grep -q '^PASS' && printf '%s' "$F_STILL" | grep -q '^PASS'; then
+  ok "G525 详情面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
+else
+  bad "G525 详情面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
+fi
+
+echo "== G526 再按 E 关掉详情面板、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
+G_CLOSE_RAW=$(line_of "G 段关面板日志：" | sed 's/.*G 段关面板日志：//')
+G_CLOSE=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/^\([^ /]*\).*/\1/p')
+G_REGRAB=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/.*mouse=regrab grabbed=\([a-z]*\).*/\1/p')
+G_CLOSED=$(line_of "面板读数里详情面板=关")
+if [ "${G_CLOSE:-}" = "close" ] && [ "${G_REGRAB:-}" = "true" ] \
+   && printf '%s' "$G_CLOSED" | grep -q '^PASS'; then
+  ok "G526 再按 E 关掉详情面板并抓回鼠标（close + grabbed=$G_REGRAB，读数=关）"
+else
+  bad "G526 关闭没对（关面板日志=$G_CLOSE_RAW，期望 close + mouse=regrab grabbed=true；面板读数=${G_CLOSED:-空}）"
+fi
+
+echo "== G527 四张 Item 245 证据图在且不是黑帧 ==" | tee -a "$GATE_RESULT"
+for shot in god-hover-name.png god-toast-name.png god-detail-panel.png god-detail-closed.png; do
+  f="$SHOT_DIR/$shot"
+  if [ ! -f "$f" ]; then
+    bad "G527 图文件缺（$shot）"
+    continue
+  fi
+  # 按**文件名精确**取那一行：统计文件里同时有原图和特写（closeup-god-panel-allowed.png 里也含
+  # god-panel-allowed.png 这串字），按子串抓会抓到特写那一行（unique 小得多），把原图误判成黑帧。
+  # 格式是「== 文件名」一行 + 紧跟一行数据，取下一行即可。
+  row=$(awk -v n="$shot" '$0 == "== " n { getline; print; exit }' "$OUT/png-stats.txt" 2>/dev/null)
+  unique=$(printf '%s' "$row" | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(printf '%s' "$row" | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
+    ok "G527 图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
+  else
+    bad "G527 像黑帧（$shot，unique=${unique:-空} nonblack=${nonblack:-空}）"
+  fi
+done
+echo "== G528 C1 进世界后两帧像素差 0（含瞬时时间证据） ==" | tee -a "$GATE_RESULT"
+C1_T1=$(line_of "C1 时间证据①")
+C1_T2=$(line_of "C1 时间证据②")
+C1_D=$(line_of "C1 两帧像素差 mean_abs_diff=")
+# 场景自己打了 FAIL 就是失败：以前 FAIL 落在「读数缺一条 → skip」的分支里被吃掉，红变灰（review #1）。
+C1_FAIL=$(line_of "FAIL C1")
+C1_PASS=$(line_of "PASS C1")
+if [ -n "$C1_FAIL" ]; then
+  bad "G528 两帧像素差不成立（$(printf '%s' "$C1_FAIL" | sed 's/^ *//')）"
+elif [ -n "$C1_PASS" ]; then
+  ok "G528 两帧像素差 0 且时间证据齐（$(printf '%s' "$C1_D" | sed 's/.*mean_abs_diff=//')）"
+elif [ -z "$C1_T1" ] || [ -z "$C1_T2" ]; then
+  skip "G528 瞬时时间证据读不到（far status 两次读数缺一），按约定记测不出，不判过"
+elif [ -z "$C1_D" ]; then
+  skip "G528 两帧像素差读不到（mean_abs_diff 没算出来），记测不出"
+else
+  bad "G528 场景既没打 PASS C1 也没打 FAIL C1（读数：${C1_D}）"
+fi
+
+echo "== G529 C2 灾窗排净后两帧像素差 0（重算窗口内不算数） ==" | tee -a "$GATE_RESULT"
+C2_T=$(line_of "C2 时间证据：refreshes")
+# 场景侧的读数在「C2 时间证据：refreshes …；两帧像素差 mean_abs_diff=…」这一行里，
+# 没有单独的「C2 两帧像素差」行；按旧的串去找永远是空，C2 明明量出了数也只会判 SKIP。
+C2_D=$(printf '%s' "$C2_T" | sed -n 's/.*mean_abs_diff=\([0-9.]*\).*/\1/p')
+C2_FAIL=$(line_of "FAIL C2")
+C2_PASS=$(line_of "PASS C2")
+if [ -n "$C2_FAIL" ]; then
+  bad "G529 灾窗排净后两帧不重合（$(printf '%s' "$C2_FAIL" | sed 's/^ *//')）"
+elif [ -n "$C2_PASS" ]; then
+  ok "G529 灾窗排净后两帧像素差 0（$C2_T）"
+elif [ -z "$C2_D" ]; then
+  skip "G529 两帧像素差读不到（mean_abs_diff 没算出来），记测不出"
+elif [ -n "$(line_of "NOTE C2 两帧跨了")" ]; then
+  skip "G529 两帧跨了装饰层重算窗口（refreshes 变了），按约定不判失败、记测不出"
+else
+  bad "G529 场景既没打 PASS C2 也没打 FAIL C2（读数：${C2_T:-空}）"
+fi
+
+echo "== G530 C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） ==" | tee -a "$GATE_RESULT"
+C3_A=$(line_of "C3 烧前 vs 重进首帧 mean_abs_diff=")
+C3_K=$(line_of "C3 烧后 vs 重进首帧 mean_abs_diff=")
+C3_MPX=$(line_of "C3 火痕像素数=")
+C3_MSIG=$(line_of "C3 火痕像素上 烧前 vs 烧后 mean_abs_diff=")
+C3_MK=$(line_of "C3 火痕像素上 烧后 vs 重进 mean_abs_diff=")
+C3_MA=$(line_of "C3 火痕像素上 烧前 vs 重进 mean_abs_diff=")
+C3_FAIL=$(line_of "FAIL C3")
+C3_PASS=$(line_of "PASS C3")
+if [ -n "$C3_FAIL" ]; then
+  bad "G530 重进首帧没看到烧痕覆盖色（$(printf '%s' "$C3_FAIL" | sed 's/^ *//')）"
+elif [ -n "$C3_PASS" ]; then
+  ok "G530 同会话重进首帧仍带烧痕覆盖色（$(printf '%s' "$C3_MPX" | sed 's/.*火痕像素数=//')；$(printf '%s' "$C3_MK" | sed 's/.*mean_abs_diff=//') 远小于 $(printf '%s' "$C3_MA" | sed 's/.*mean_abs_diff=//')；整图 $(printf '%s' "$C3_K" | sed 's/.*mean_abs_diff=//')）"
+elif [ -z "$C3_A" ] && [ -z "$C3_MPX" ]; then
+  skip "G530 重进首帧差分读不到（mean_abs_diff 与火痕像素数都没算出来），记测不出"
+else
+  bad "G530 场景既没打 PASS C3 也没打 FAIL C3（读数：${C3_A:-空} ${C3_MPX:-空}）"
+fi
+
+echo "== G531 C3 火痕定向差分：覆盖色抄回来（fire_mask_diff） ==" | tee -a "$GATE_RESULT"
+C3_FAIL=$(line_of "FAIL C3")
+C3_MPX=$(line_of "C3 火痕像素数=")
+C3_MSIG=$(line_of "C3 火痕像素上 烧前 vs 烧后 mean_abs_diff=")
+C3_MK=$(line_of "C3 火痕像素上 烧后 vs 重进 mean_abs_diff=")
+C3_MA=$(line_of "C3 火痕像素上 烧前 vs 重进 mean_abs_diff=")
+C3_N=$(printf '%s' "$C3_MPX" | sed 's/.*火痕像素数=//')
+C3_S=$(printf '%s' "$C3_MSIG" | sed 's/.*mean_abs_diff=//')
+C3_KK=$(printf '%s' "$C3_MK" | sed 's/.*mean_abs_diff=//')
+C3_AA=$(printf '%s' "$C3_MA" | sed 's/.*mean_abs_diff=//')
+if [ -n "$C3_FAIL" ]; then
+  bad "G531 重进首帧没看到烧痕覆盖色（$(printf '%s' "$C3_FAIL" | sed 's/^ *//')）"
+elif [ -z "$C3_MPX" ]; then
+  bad "G531 火痕定向差分没算出数（C3 火痕像素数 没读到）"
+elif awk -v n="$C3_N" 'BEGIN{exit !(n+0 >= 500)}' \
+     && awk -v s="$C3_S" 'BEGIN{exit !(s+0 >= 30)}' \
+     && awk -v k="$C3_KK" -v a="$C3_AA" 'BEGIN{exit !(a+0 > 5 && k+0 <= a*0.5)}'; then
+  ok "G531 火痕定向差分成立：火改了 $C3_N 个像素（火信号 $C3_S），烧后vs重进 $C3_KK <= 烧前vs重进 $C3_AA 的一半"
+else
+  bad "G531 火痕定向差分不成立（像素=$C3_N 火信号=$C3_S 烧后vs重进=$C3_KK 烧前vs重进=$C3_AA）"
+fi
+
 
 {
   echo '```'
@@ -307,6 +527,7 @@ fi
   echo '```'
 } | tee "$OUT/god-panel-summary.md"
 [ -f "$OUT/god-panel-summary.md" ] && cat "$OUT/god-panel-summary.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+echo "verdict=PASS $PASS FAIL $FAIL SKIP $SKIP"
 echo "结论：PASS $PASS 条、FAIL $FAIL 条、SKIP $SKIP 条（实得/期望都在断言行里）"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi
 exit 0

@@ -1250,6 +1250,85 @@ body.form-hidden #selpanel {
     white-space: nowrap;
 }
 
+
+/* ==================== 上帝面板图标 / 悬停名 / 名字条（Item 245） ==================== */
+/* 能力格与快捷栏格画的是高清 Twemoji 图标（图源 72×72，见 docs/reports/nameplate-hd.md）。
+   尺寸取整数像素：能力格 14×14（格 40×18）、快捷栏格 16×16（格 20×20）—— 跟原版
+   控件的整数像素密度一致，不做小数缩放（小数字宽会让 emoji 边缘发糊）。
+   绝不能开 image-rendering: pixelated（同 .wb-ico 那条）：高清图会被当 16×16 块放大。 */
+
+.wb-god-ico {
+    width: 14px;
+    height: 14px;
+    flex: 0 0 auto;
+}
+
+.wb-god-slot .wb-god-ico {
+    width: 16px;
+    height: 16px;
+}
+
+/* 置灰时图标也跟着淡，跟原来的灰底语义一致（服务端仍会再拒一次） */
+.wb-god-cell-off .wb-god-ico {
+    opacity: 0.35;
+}
+
+/* 悬停名：贴在鼠标所在能力格的上方，面板 / 快捷栏同一套底色与边。
+   坐标由 GodPanel 每 tick 写内联 left/top（fixed = 视口坐标，不跟 #god 的偏移叠加）。 */
+.wb-god-tip {
+    position: fixed;
+    left: 0;
+    top: 0;
+    box-sizing: border-box;
+    padding: 1px 4px;
+    font-size: 9px;
+    line-height: 12px;
+    color: #eef3fa;
+    background: rgba(9, 12, 20, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.wb-god-tip.wb-hidden {
+    display: none;
+}
+
+/* 名字条：3D 段换能力时在快捷栏正上方出现（#god 是纵向 flex，它排在 #god-bar 前一格），
+   宽度跟着快捷栏（188px）撑满并居中 —— 英文标签比中文宽，限制宽度会被切掉。
+   淡出靠 Java 每 tick 写的 opacity（1 → 0，2 秒），到 0 直接挂 wb-hidden 省掉排版。 */
+.wb-god-name {
+    box-sizing: border-box;
+    width: 188px;
+    height: 12px;
+    font-size: 9px;
+    line-height: 12px;
+    color: #ffffff;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.wb-god-name.wb-hidden {
+    display: none;
+}
+
+/* 详情面板（3D 段按 E）：跟俯瞰段是同一份 DOM、同一套控件，只多一个根类名。
+   外观只做“浮起来”这一件事（底色更实、外阴影），落点仍由 GodPanel 算（居中 + 边缘钳制），
+   这里写位置就会和 Java 抢同一件事。 */
+.wb-god-detail {
+    background: rgba(9, 12, 20, 0.94);
+    border-color: rgba(255, 255, 255, 0.28);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
+   改成一行 4 格（4×40 + 3×4 = 172），跟分类 tab 那一行同宽，面板就不横到屏幕中间。 */
+.wb-god-detail .wb-god-grid {
+    flex-wrap: wrap;
+    max-width: 172px;
+}
 /* ==================== #selpanel 装不下的行折成「+N」（小视口档） ==================== */
 /* 预算把小视口档的 #selpanel 压到 63 高（标题 19 + 4×11，见 OverlayBudget 的行推导），
    7 条城行画不下 —— 多出来的会顶到框外并压住别的浮层。这里只留前 4 行，其余折成标题行

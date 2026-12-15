@@ -467,6 +467,7 @@ public final class WorldBoxCommands {
                 OverlayRefreshQueue.refreshes(), OverlayRefreshQueue.maxStepMillis(),
                 OverlayRefreshQueue.lastStepMillis());
         source.sendSuccess(() -> Component.literal(json), false);
+        WorldBoxMod.LOGGER.info("[worldbox] far status: {}", json);
         return 1;
     }
 

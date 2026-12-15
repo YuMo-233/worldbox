@@ -29,9 +29,14 @@ final class AiscaffoldBridge {
      */
     private static boolean failed;
 
-    /** 运行时的类名：脚手架的 modid 是 {@code aiscaffold}（命令行工具叫 mcadb），包名跟着 modid 走。 */
-    private static final String HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
-    private static final String HANDLER = HOOKS + "$Handler";
+    /** 候选脚手架（modid + 注入钩子入口）：云端 @visual-v4 起叫 aiscaffold，本地老调试 mod 叫 mcadb。 */
+    private static final String[][] SCAFFOLDS = {
+            {"aiscaffold", "com.yumo233.aiscaffold.client.InjectionHooks"},
+            {"mcadb", "com.yumo233.mcadb.client.InjectionHooks"},
+    };
+
+    /** 这次挂上的是哪一个（卸载、判槽都用同一份）。 */
+    private static volatile String chosen;
 
     /** 界面侧接点击的入口：返回 {@code true} = 这次点击被吃掉。 */
     @FunctionalInterface
@@ -55,35 +60,39 @@ final class AiscaffoldBridge {
         if (failed) {
             return null;
         }
-        try {
-            Class<?> hooks = Class.forName(HOOKS);
-            Class<?> handlerType = Class.forName(HANDLER);
-            // AUI 自己会在客户端初始化时注册一份（上帝面板就靠它吃注入点击）：记下来链在后面，
-            // 我们没吃到的时候原样交给它，别把别人的输入路径顶掉。
-            Object previous = hooks.getMethod("handler").invoke(null);
-            Object proxy = Proxy.newProxyInstance(handlerType.getClassLoader(),
-                    new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
-                        if ("click".equals(method.getName()) && args != null && args.length == 3) {
-                            if (sink.click(((Number) args[0]).doubleValue(),
-                                    ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue())) {
-                                return true;
+        for (String[] scaffold : SCAFFOLDS) {
+            String hooksName = scaffold[1];
+            try {
+                Class<?> hooks = Class.forName(hooksName);
+                Class<?> handlerType = Class.forName(hooksName + "$Handler");
+                // AUI 自己会在客户端初始化时注册一份（上帝面板就靠它吃注入点击）：记下来链在后面，
+                // 我们没吃到的时候原样交给它，别把别人的输入路径顶掉。
+                Object previous = hooks.getMethod("handler").invoke(null);
+                Object proxy = Proxy.newProxyInstance(handlerType.getClassLoader(),
+                        new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
+                            if ("click".equals(method.getName()) && args != null && args.length == 3) {
+                                if (sink.click(((Number) args[0]).doubleValue(),
+                                        ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue())) {
+                                    return true;
+                                }
+                                return delegate(handlerType, previous, "click", args);
                             }
-                            return delegate(handlerType, previous, "click", args);
-                        }
-                        // text() 不接管：原样交给装之前那份处理器，没有就交回 AUI 让输入框自己吃。
-                        if ("text".equals(method.getName()) && args != null && args.length == 1) {
-                            return delegate(handlerType, previous, "text", args);
-                        }
-                        return method.getDefaultValue();
-                    });
-            hooks.getMethod("register", handlerType).invoke(null, proxy);
-            return new Bridge(proxy, previous);
-        } catch (Throwable throwable) {
-            failed = true;
-            LOGGER.warn("[worldbox] {} 的 mcadb 输入桥没挂上（点击仍走界面自己算的命中判定）", who,
-                    throwable);
-            return null;
+                            // text() 不接管：原样交给装之前那份处理器，没有就交回 AUI 让输入框自己吃。
+                            if ("text".equals(method.getName()) && args != null && args.length == 1) {
+                                return delegate(handlerType, previous, "text", args);
+                            }
+                            return method.getDefaultValue();
+                        });
+                hooks.getMethod("register", handlerType).invoke(null, proxy);
+                chosen = hooksName;
+                return new Bridge(proxy, previous);
+            } catch (Throwable throwable) {
+                LOGGER.warn("[worldbox] {} 的 {} 输入桥没挂上（点击仍走界面自己算的命中判定）", who, hooksName,
+                        throwable);
+            }
         }
+        failed = true;
+        return null;
     }
 
     /** 槽里现在还是不是这一份桥（界面开开关关会把槽让出去，HUD 靠它判断要不要重装）。 */
@@ -93,7 +102,7 @@ final class AiscaffoldBridge {
         }
         Object proxy = handle instanceof Bridge bridge ? bridge.proxy() : handle;
         try {
-            Class<?> hooks = Class.forName(HOOKS);
+            Class<?> hooks = Class.forName(chosen);
             return hooks.getMethod("handler").invoke(null) == proxy;
         } catch (Throwable throwable) {
             return false;
@@ -127,8 +136,8 @@ final class AiscaffoldBridge {
         Object proxy = handle instanceof Bridge bridge ? bridge.proxy() : handle;
         Object previous = handle instanceof Bridge bridge ? bridge.previous() : null;
         try {
-            Class<?> hooks = Class.forName(HOOKS);
-            Class<?> handlerType = Class.forName(HANDLER);
+            Class<?> hooks = Class.forName(chosen);
+            Class<?> handlerType = Class.forName(chosen + "$Handler");
             // 只有槽里还是自己那份才退：界面关得比开的乱时别把别人的处理器抹了。
             if (hooks.getMethod("handler").invoke(null) != proxy) {
                 return;

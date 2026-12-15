@@ -33,19 +33,19 @@ public abstract class MouseHandlerMixin {
     }
 
     /**
-     * 俯瞰段不抓鼠标（ADR 0016 §3）。
+     * 俯瞰段 / 详情面板不抓鼠标（ADR 0016 §3）。
      *
      * <p>原版关掉界面 / 进世界时会调 {@code MouseHandler.grabMouse()} 把鼠标锁进窗口；沙盘俯瞰段
      * 要的是「鼠标能动、能拖能点」，所以这里拦掉。判定只问 {@link ViewPhase#overview}（状态机的
      * phase），不在这里另写高度阈值。</p>
      *
-     * <p>近景段放行：鼠标被抓回去，原版视角操作照旧。沙盘相机在 NEAR→OVERVIEW 那一帧
-     * 自己放一次 {@code releaseMouse()}（{@code MouseHandoff}），两条路是同一个结果，不冲突。</p>
+     * <p>近景段放行：鼠标被抓回去，原版视角操作照旧。例外是 3D 下按 E 开的详情面板
+     * （{@link com.yumo233.worldbox.client.ui.GodPanel#detailOpen()}）—— 那一层要能点，而且不能暂停，所以鼠标必须继续自由。</p>
      */
     @Inject(method = "grabMouse", at = @At("HEAD"), cancellable = true)
     private void worldbox$skipGrabInOverview(CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (ViewPhase.overview(minecraft)) {
+        if (ViewPhase.overview(minecraft) || com.yumo233.worldbox.client.ui.GodPanel.detailOpen()) {
             ci.cancel();
         }
     }
