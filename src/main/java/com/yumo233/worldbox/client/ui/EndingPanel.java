@@ -151,6 +151,11 @@ public final class EndingPanel {
 
         show("ending", true);
         show("ending-preview", EndingClientState.isPreview());
+        // 角标文案由 Java 填，html 里那个 <translation> 只是兜底：探针读 element 文字时，
+        // 没被 Java 写过的 <translation> 读出来是语言键本身（worldbox.ending.preview），
+        // 那样「屏幕上写的是不是演示数据」就验不了。
+        setText("ending-preview", EndingClientState.isPreview()
+                ? HudText.tr("worldbox.ending.preview") : "");
         show("ending-empty", empty || !known);
         show("ending-last", lastPolity);
         show("ending-time", timeUp);
