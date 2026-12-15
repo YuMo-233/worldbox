@@ -325,6 +325,8 @@ public final class WorldBoxCommands {
                 .then(gated(SandboxUiCommands.node()))
                 // ---- 事件日志（item 97）：log on|off、log latest [n]、log clear ----
                 .then(gated(EventLogCommands.node()))
+                // ---- 真实树表（Item 332）：取样区 / 服务端真实树读数 ----
+                .then(gated(TreeCommands.node()))
                 .then(gated(SandboxTravelCommands.node())));
     }
 

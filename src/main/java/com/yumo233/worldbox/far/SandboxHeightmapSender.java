@@ -4,6 +4,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.HeightmapOverlay;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 import net.minecraft.server.level.ServerLevel;
@@ -224,6 +225,8 @@ public final class SandboxHeightmapSender {
                     player.getGameProfile().getName(), map.size(), map.size(), rawBytes, compressed.length,
                     rawBytes == 0 ? "0.0" : String.format(Locale.ROOT, "%.1f",
                             compressed.length * 100.0d / rawBytes), partCount, transferId);
+            // Item 332：高度图之后紧跟着整张真实树位置表；客户端收到把精灵层对齐到同一批坐标。
+            SandboxTreeIndex.sendAll(player);
         }
         return new SendReport(map.size(), map.seaLevel(), rawBytes, compressed.length, partCount,
                 transferId, players.size(), 0L, encodeNanos);

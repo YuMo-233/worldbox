@@ -4,7 +4,9 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.render.TreeSiteStore;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -131,6 +133,23 @@ public final class ViewCommands {
                                 .executes(context -> warFreeze(context.getSource(), null))
                                 .then(Commands.literal("on").executes(context -> warFreeze(context.getSource(), true)))
                                 .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))))
+                // Item 332：远景树精灵层的读数口 —— 数的是客户端手里那张真实树位置表
+                .then(Commands.literal("trees")
+                        .executes(context -> treesAll(context.getSource()))
+                        .then(Commands.literal("count")
+                                .then(Commands.argument("tag",
+                                                com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .then(Commands.argument("x0", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z0", IntegerArgumentType.integer())
+                                                        .then(Commands.argument("x1", IntegerArgumentType.integer())
+                                                                .then(Commands.argument("z1", IntegerArgumentType.integer())
+                                                                        .executes(context -> trees(context.getSource(),
+                                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(
+                                                                                        context, "tag"),
+                                                                                IntegerArgumentType.getInteger(context, "x0"),
+                                                                                IntegerArgumentType.getInteger(context, "z0"),
+                                                                                IntegerArgumentType.getInteger(context, "x1"),
+                                                                                IntegerArgumentType.getInteger(context, "z1"))))))))))
                 // Item 218 地图图层：王国色（默认）/ 联盟 / 战争。客户端状态，切完下一帧重建疆域几何。
                 .then(Commands.literal("maplayer")
                         .executes(context -> mapLayer(context.getSource(), null))
@@ -648,6 +667,35 @@ public final class ViewCommands {
         ViewState.get().force(phase);
         source.sendSuccess(() -> Component.literal("视角状态机：强制 " + phase.name().toLowerCase(java.util.Locale.ROOT)
                 + "（下一次渲染帧开始 300 ms 渐变）"), false);
+        return 1;
+    }
+
+    /** 整盘读数：边界取<b>收到的</b>棋盘尺寸（高度图到了就是高度图的 size），别拿客户端默认 1024 猜。 */
+    private static int treesAll(CommandSourceStack source) {
+        int size = FarTerrainClient.boardSize();
+        if (size <= 0) {
+            size = SandboxParams.get().size();
+        }
+        return trees(source, "all", 0, 0, size - 1, size - 1);
+    }
+
+    /**
+     * Item 332：矩形内<b>真正摆进树网格</b>的树干数 + 表总条数 + 网格就绪 + 版本，日志一行供门禁 grep。
+     *
+     * <p>sprites 不用 TreeSiteStore.countIn —— 那只是收到的表；精灵层关掉或网格没建时
+     * 表里有条数也没画出来。这里取渲染器实际摆进网格的那份（矩形内），
+     * 另打 mesh_ready 让门禁能识破「没画树但表里有数」的假绿。</p>
+     */
+    private static int trees(CommandSourceStack source, String tag, int x0, int z0, int x1, int z1) {
+        TreeSiteStore.poll();
+        int sprites = FarSpriteRenderer.builtTreeCountIn(x0, z0, x1, z1);
+        boolean meshReady = FarSpriteRenderer.treeMeshReady();
+        String line = String.format(java.util.Locale.ROOT,
+                "[worldbox] [trees-sprite] tag=%s x0=%d z0=%d x1=%d z1=%d sprites=%d sites=%d mesh_ready=%d version=%d",
+                tag, Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1),
+                sprites, TreeSiteStore.count(), meshReady ? 1 : 0, TreeSiteStore.version());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info(line);
         return 1;
     }
 }

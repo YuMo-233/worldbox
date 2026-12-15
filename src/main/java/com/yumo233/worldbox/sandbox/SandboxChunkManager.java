@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -46,6 +47,8 @@ public final class SandboxChunkManager {
 
     /** 等主线程落笔的镶边区块（{@link ChunkPos#toLong()}）。 */
     private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
+    /** 树方块变动过的区块（{@link ChunkPos#toLong()}），主线程 tick 里连同四邻排队重扫。 */
+    private static final Set<Long> dirtyTreeChunks = new LinkedHashSet<>();
     /** 已经铺完的镶边区块数，铺完时打一行日志。 */
     private static int rimPlacedChunks;
     /** 排队时见到的沙盘层；按需加载下第一次有沙盘区块加载就是它。 */
@@ -90,6 +93,7 @@ public final class SandboxChunkManager {
         sandboxLevel = null;
         pendingRimChunks.clear();
         rimPlacedChunks = 0;
+        SandboxTreeIndex.reset();
     }
 
     /** 读配置项 {@code sandbox.size}；读不到就退回默认值，别让世界起不来。 */
@@ -123,14 +127,80 @@ public final class SandboxChunkManager {
         }
         ChunkPos pos = event.getChunk().getPos();
         SandboxParams params = SandboxParams.get();
-        if (!params.containsChunk(pos.x, pos.z) || !isEdgeChunk(params, pos.x, pos.z)) {
+        if (!params.containsChunk(pos.x, pos.z)) {
             return;
         }
         sandboxLevel = level;
+        // Item 332：所有棋盘内区块都登记扫真实树；边缘区块另外排镶边。
+        SandboxTreeIndex.queueChunk(level, pos, true);
+        if (!isEdgeChunk(params, pos.x, pos.z)) {
+            return;
+        }
         // 这个区块可能已经排过队了（集合自动去重），升到 FULL 后由 tick 落笔。
         pendingRimChunks.add(pos.toLong());
     }
 
+    /**
+     * 玩家或实体拆掉木头/树叶时，让所在区块马上重扫：不重扫的话客户端会一直画着已经没了的树。
+     *
+     * <p>只登记区块，真正的重扫留给主线程 tick —— 这个事件发在方块真正消失之前，
+     * 此刻扫到的还是旧样子。</p>
+     */
+    @SubscribeEvent
+    public static void onBlockBreak(BlockEvent.BreakEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel serverLevel) || !SandboxDimension.isSandbox(serverLevel)) {
+            return;
+        }
+        BlockState state = event.getState();
+        if (!state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES)) {
+            return;
+        }
+        BlockPos pos = event.getPos();
+        markTreesDirty(new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4));
+    }
+
+    /**
+     * 树方块被改（砍树 / 火焰烧掉 / 建造拆木构件）时让该区块的树索引失效。
+     *
+     * <p>只登记区块，重扫留给主线程 tick：事件里方块可能还没落定，那时扫到的还是旧样子。</p>
+     */
+    public static void markTreesDirty(ChunkPos pos) {
+        if (pos == null) {
+            return;
+        }
+        dirtyTreeChunks.add(pos.toLong());
+    }
+
+    /** 把攒下的脏区块连同四邻排进重扫队列。主线程 tick 里调。 */
+    private static void flushDirtyTreeChunks() {
+        if (dirtyTreeChunks.isEmpty() || sandboxLevel == null) {
+            return;
+        }
+        List<Long> chunks = new ArrayList<>(dirtyTreeChunks);
+        dirtyTreeChunks.clear();
+        SandboxParams params = SandboxParams.get();
+        // 树干列往上 ±2 格找树叶，树叶可以长在邻区块里（x/z 各搜 ±2，对角也算）：
+        // 只扫自己那一块会漏掉跨界的树，只排上下左右会漏掉对角那一批。
+        // 只排已加载的区块：未加载的邻区块不该为了刷新一次树表被 getChunk 硬拉进内存。
+        int[][] deltas = {
+                {0, 0},
+                {-1, -1}, {0, -1}, {1, -1},
+                {-1, 0}, {1, 0},
+                {-1, 1}, {0, 1}, {1, 1}};
+        for (long packed : chunks) {
+            int cx = ChunkPos.getX(packed);
+            int cz = ChunkPos.getZ(packed);
+            for (int[] d : deltas) {
+                if (!params.containsChunk(cx + d[0], cz + d[1])) {
+                    continue;
+                }
+                if (!sandboxLevel.hasChunk(cx + d[0], cz + d[1])) {
+                    continue;
+                }
+                SandboxTreeIndex.queueChunk(sandboxLevel, new ChunkPos(cx + d[0], cz + d[1]));
+            }
+        }
+    }
     private static boolean isEdgeChunk(SandboxParams params, int chunkX, int chunkZ) {
         int last = params.chunksPerSide() - 1;
         return chunkX == 0 || chunkX == last || chunkZ == 0 || chunkZ == last;
@@ -138,7 +208,12 @@ public final class SandboxChunkManager {
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        if (pendingRimChunks.isEmpty() || sandboxLevel == null) {
+        if (sandboxLevel == null) {
+            return;
+        }
+        flushDirtyTreeChunks();
+        SandboxTreeIndex.processPending();
+        if (pendingRimChunks.isEmpty()) {
             return;
         }
         // 整批处理：镶边不只是「好看」，它还是把棋盘封成盒子的墙 —— 边缘那一列里的水/岩浆
