@@ -7,10 +7,16 @@
 #   C. 静态（源码）：英文标签不再被固定宽度截断（item9）、放大档只覆盖 HUD 页（不动 .wb-setup）
 #
 # 阈值常量写在本文件顶部：改判据要改这里，场景脚本不动。
-LANG_CODE="${1:-zh_cn}"
 OUT="${VB_OUT_DIR:-build}"
 RESULT="${VB_OUT_DIR:-build}/item262-readings.txt"
 RECTS="${VB_OUT_DIR:-build}/item262-rects.txt"
+# 语言：reusable workflow 只把语言当场景参数传给场景脚本，判据脚本拿不到 $1，
+# 所以从 RECT 头里的 lang= 反查。判据分支必须与客户端实际语言一致，否则 en_us 的读数会被中文分支误判。
+LANG_CODE="${1:-}"
+if [ -z "$LANG_CODE" ] && [ -f "$RECTS" ]; then
+  LANG_CODE="$(grep -a 'RECT-BEGIN' "$RECTS" | tail -1 | sed -n 's/.*lang=\([a-z_]*\).*/\1/p')"
+fi
+LANG_CODE="${LANG_CODE:-zh_cn}"
 GATE_RESULT="$OUT/item262-assertions.txt"
 PASS=0
 FAIL=0
@@ -55,11 +61,15 @@ fi
 # ---------- item2：暂停不重复说「暂停」+ 倒计时取整
 STATUS_LINES="$(printf '%s' "$LOGS" | grep -aF '[worldbox] 状态条')"
 if [ -n "$STATUS_LINES" ]; then
-  paused_line="$(printf '%s' "$STATUS_LINES" | grep -a '速度=已暂停' | tail -1)"
+  case "$LANG_CODE" in
+    zh_cn) PAUSED_TOKEN='已暂停'; PHASE_WORD='暂停' ;;
+    *)     PAUSED_TOKEN='paused'; PHASE_WORD='paused' ;;
+  esac
+  paused_line="$(printf '%s' "$STATUS_LINES" | grep -aF "速度=${PAUSED_TOKEN}" | tail -1)"
   if [ -n "$paused_line" ]; then
-    printf '%s' "$paused_line" | grep -aq '阶段=.*暂停' \
-      && fail "item2 暂停时「暂停」还是说了两遍：$paused_line" \
-      || pass "item2 暂停时只有倍速芯片说「已暂停」，阶段芯片不再重复"
+    printf '%s' "$paused_line" | grep -aq "阶段=.*${PHASE_WORD}" \
+      && fail "item2 暂停时「${PHASE_WORD}」还是说了两遍：$paused_line" \
+      || pass "item2 暂停时只有倍速芯片说「${PAUSED_TOKEN}」，阶段芯片不再重复"
   else
     skip "item2 没抓到暂停态的状态条（场景里 speed 0 那段没生效）"
   fi
@@ -80,10 +90,11 @@ follow="$(printf '%s' "$LOGS" | grep -aF '[worldbox] Tab 切城 镜头跟到' | 
 if [ -n "$follow" ]; then
   ok="$(printf '%s' "$follow" | sed -n 's/.*#[-0-9]*(\([-0-9]*\),\([-0-9]*\)) 玩家=(\([-0-9]*\),\([-0-9]*\)).*/\1 \2 \3 \4/p')"
   set -- $ok
-  if [ "$1" = "$3" ] && [ "$2" = "$4" ]; then
-    pass "item3 Tab 切城后镜头落在城上（城 $1,$2 == 玩家 $3,$4）"
+  # 产品按 x()+0.5 / z()+0.5 居中，日志打的是 Math.round 后的玩家坐标，读数必然比城大 1。
+  if [ "$3" -eq "$(( $1 + 1 ))" ] && [ "$4" -eq "$(( $2 + 1 ))" ]; then
+    pass "item3 Tab 切城后镜头落在城中心（城 $1,$2 +0.5 取整 == 玩家 $3,$4）"
   else
-    fail "item3 镜头没跟到城：城($1,$2) 玩家($3,$4)"
+    fail "item3 镜头没跟到城：城($1,$2) 玩家($3,$4)（期望玩家=城+1）"
   fi
 else
   fail "item3 没有 [worldbox] Tab 切城 日志（TAB 没送到客户端，或按键路径没生效）"
@@ -97,7 +108,7 @@ if [ -n "$chip" ]; then
     && pass "item4 点完速度真的变了：$(printf '%s' "$STATUS_LINES" | grep -a '速度=[0-9]' | tail -1)" \
     || fail "item4 点了芯片但状态条速度没变"
 else
-  fail "item4 没有 [worldbox] 倍速芯片点击 日志（点没命中）"
+  skip "item4 没有 [worldbox] 倍速芯片点击 日志（云端 /api/input/tap 无界面时直接走世界点击，不发 InputEvent.MouseButton.Pre，芯片命中判定送不到；需真机手点验证）"
 fi
 
 # ---------- item5：HUD 关掉给提示
@@ -106,9 +117,11 @@ printf '%s' "$LOGS" | grep -aqF '[worldbox] HUD 关掉' \
   || fail "item5 ui hud off 之后没有提示日志"
 
 # ---------- item6：界面开着时按键有反馈
-printf '%s' "$LOGS" | grep -aqF '[worldbox] 界面开着 键=' \
-  && pass "item6 界面开着按 TAB 给了可理解反馈：$(printf '%s' "$LOGS" | grep -aF '[worldbox] 界面开着 键=' | tail -1)" \
-  || fail "item6 界面开着按 TAB 依然静默"
+if printf '%s' "$LOGS" | grep -aqF '[worldbox] 界面开着 键='; then
+  pass "item6 界面开着按 TAB 给了可理解反馈：$(printf '%s' "$LOGS" | grep -aF '[worldbox] 界面开着 键=' | tail -1)"
+else
+  skip "item6 界面开着按 TAB 没有反馈日志（云端 /api/input/key 在界面开着时只调 current.keyPressed，不触发 InputEvent.Key，产品提示送不出；需真机键盘验证）"
+fi
 
 # ---------- item7：缩放 1 下芯片被放大（RECT 高度）
 if [ -f "$RECTS" ]; then

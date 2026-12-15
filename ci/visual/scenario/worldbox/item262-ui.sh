@@ -151,6 +151,16 @@ sleep 2
 note "== 7/8. 缩放 1 下的尺寸与放置框落点（item7/8） =="
 # /worldbox view place * 是客户端指令：走 vb_cmd（客户端指令表），srv（服务端控制台）不认识会超时。
 # 放置确认框只在预览态存在：先点地面出预览，让 PlacementConfirmHud 把 wb-place 挂进 rects。
+# 放置确认框只在选点模式的预览态存在：上面的 setup go 已把上一局走完、选点已结束，
+# 这里重开一次 setup 进选点（跟 place-confirm.sh 同一套路：setup start 后轮询 place info 等「选点=是」）。
+srv '/worldbox setup start' >/dev/null
+sleep 2
+for i in 1 2 3 4 5 6 7 8; do
+  vb_cmd '/worldbox view place info' >/dev/null 2>&1
+  log_text | grep -a '放置' | grep -aq '选点=是' && break
+  sleep 1
+done
+log_text | grep -a '放置' | grep -a '选点=' | tail -1 | tee -a "$RESULT"
 vb_cmd '/worldbox view place' >/dev/null
 sleep 1
 for p in "512 512" "520 512" "504 512" "512 520" "512 504" "528 528" "496 496" "536 512" "480 480"; do
