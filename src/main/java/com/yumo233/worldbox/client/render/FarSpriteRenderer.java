@@ -954,7 +954,7 @@ public final class FarSpriteRenderer {
                 dotShader.safeGetUniform("DebugMode").set(probe);
                 dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
                 // 野兽色点（item 296）：远景也要有活物，尺寸与树点同级
-                CreaturePixelLayer.renderFar(modelView, projection, dotShader);
+                CreaturePixelLayer.renderFar(modelView, projection);
                 TREE_DOTS.draw(modelView, projection, dotShader);
                 // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
                 dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);
