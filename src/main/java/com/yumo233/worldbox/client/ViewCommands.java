@@ -149,7 +149,7 @@ public final class ViewCommands {
                                                                                 IntegerArgumentType.getInteger(context, "x0"),
                                                                                 IntegerArgumentType.getInteger(context, "z0"),
                                                                                 IntegerArgumentType.getInteger(context, "x1"),
-                                                                                IntegerArgumentType.getInteger(context, "z1")))))))))
+                                                                                IntegerArgumentType.getInteger(context, "z1"))))))))))
                 // Item 218 地图图层：王国色（默认）/ 联盟 / 战争。客户端状态，切完下一帧重建疆域几何。
                 .then(Commands.literal("maplayer")
                         .executes(context -> mapLayer(context.getSource(), null))
