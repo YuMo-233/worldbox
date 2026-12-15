@@ -69,13 +69,14 @@ class ColorBlindAidTest {
     @Test
     void aidLayerDrawsLuminousLinesOnBorders() {
         SimSnapshot snapshot = staged();
-        TerritoryClaim claim = TerritoryClaim.build(snapshot, (x, z) -> 100, 128, 66);
-        assertTrue(claim.claimedCells() > 0, "得有疆域才谈得上边界线型");
-
+        // 线型是 build 那一刻按开关写进每格的，所以关 / 开各要重新 build 一张，再出几何。
         ColorBlindAid.setEnabled(false);
-        FarGeometry aidOff = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+        TerritoryClaim claimOff = TerritoryClaim.build(snapshot, (x, z) -> 100, 128, 66);
+        FarGeometry aidOff = claimOff.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
         ColorBlindAid.setEnabled(true);
-        FarGeometry aidOn = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+        TerritoryClaim claimOn = TerritoryClaim.build(snapshot, (x, z) -> 100, 128, 66);
+        assertTrue(claimOn.claimedCells() > 0, "得有疆域才谈得上边界线型");
+        FarGeometry aidOn = claimOn.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
 
         assertTrue(aidOn.quadCount() > aidOff.quadCount(),
                 "开着必须多出线型几何：关 " + aidOff.quadCount() + " 片，开 " + aidOn.quadCount() + " 片");
