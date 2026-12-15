@@ -139,8 +139,13 @@ note "== 3. 点 +1 年：天数往前跳 360 =="
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进前 天=\1/p' | tee -a "$RESULT"
 tap_rect '#ctl-year' || true
 # 跳年那 360 天是排队按 8× 速率推的（实测 15 秒只走完约 150 天），等它推完再读数；
-# 这一步不补发指令，天数变化全部来自那一次点击。
+# 这一步不补发跳年指令，天数变化全部来自那一次点击。
+# 等完立刻点暂停：读数从此冻住，判据看到的差值不会因为读日志那一刻还在跑而多算。
 sleep 40
+tap_rect '#ctl-speed-0' || true
+sleep 3
+log_text | grep -a '控制条 速度点击' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
+note ""
 log_text | grep -a '控制条 快进一年' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进后 天=\1/p' | tee -a "$RESULT"

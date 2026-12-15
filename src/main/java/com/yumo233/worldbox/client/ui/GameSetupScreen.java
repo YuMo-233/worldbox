@@ -479,11 +479,17 @@ public class GameSetupScreen extends ApricityScreen {
                     Long.toString(GameDuration.years(days)), Long.toString(days),
                     Integer.toString(speed), Integer.toString(minutes));
         }
-        String now = speed <= 0
-                ? HudText.tr("worldbox.hud.setup.duration.paused")
-                : HudText.tr("worldbox.hud.duration.left",
-                        Long.toString(GameDuration.remainingDays(state.day(), minutes, speed)),
-                        Long.toString(GameDuration.remainingMinutes(state.day(), minutes, speed)));
+        // 不限时（maxGameMinutes=0）没有「还剩多少」这回事：按天反算只会得到 0，写成「不限时」。
+        String now;
+        if (!GameDuration.limited(minutes)) {
+            now = HudText.tr("worldbox.hud.setup.duration.unlimited");
+        } else if (speed <= 0) {
+            now = HudText.tr("worldbox.hud.setup.duration.paused");
+        } else {
+            now = HudText.tr("worldbox.hud.duration.left",
+                    Long.toString(GameDuration.remainingDays(state.day(), minutes, speed)),
+                    Long.toString(GameDuration.remainingMinutes(state.day(), minutes, speed)));
+        }
         setText("detail-duration", total);
         setText("duration-now", now);
         // AI 宣战卡的占位句同样由客户端填：AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，

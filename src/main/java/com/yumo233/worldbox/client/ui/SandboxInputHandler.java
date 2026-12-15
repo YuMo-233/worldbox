@@ -87,7 +87,9 @@ public final class SandboxInputHandler {
                 return;
             }
             // item 262 + Item 298：状态条控制条上的档位/跳年/倍速芯片都能点（只命中才吞，没命中照旧交给世界选城）。
-            if (AuiHud.controlTapped(
+            // 只认左键：右键是相机平移，压在「+1 年」上不该被当成跳年（Item 298 复核）。
+            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
+                    && AuiHud.controlTapped(
                     CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
                     CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),

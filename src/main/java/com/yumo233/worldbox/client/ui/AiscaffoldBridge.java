@@ -23,6 +23,12 @@ final class AiscaffoldBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
+    /**
+     * 挂不上一次就记住：运行中不会突然多出这个 mod，之后直接返回 {@code null}，
+     * 既不反射也不刷栈（HUD 每帧都会来问一次，不记住就是每帧一条警告）。
+     */
+    private static boolean failed;
+
     /** 运行时的类名：脚手架的 modid 是 {@code aiscaffold}（命令行工具叫 mcadb），包名跟着 modid 走。 */
     private static final String HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
     private static final String HANDLER = HOOKS + "$Handler";
@@ -46,6 +52,9 @@ final class AiscaffoldBridge {
     }
 
     static Object install(String who, ClickSink sink) {
+        if (failed) {
+            return null;
+        }
         try {
             Class<?> hooks = Class.forName(HOOKS);
             Class<?> handlerType = Class.forName(HANDLER);
@@ -70,6 +79,7 @@ final class AiscaffoldBridge {
             hooks.getMethod("register", handlerType).invoke(null, proxy);
             return new Bridge(proxy, previous);
         } catch (Throwable throwable) {
+            failed = true;
             LOGGER.warn("[worldbox] {} 的 mcadb 输入桥没挂上（点击仍走界面自己算的命中判定）", who,
                     throwable);
             return null;

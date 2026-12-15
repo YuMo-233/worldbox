@@ -30,8 +30,11 @@ if [ "$boxes" -ge 9 ] && [ "$missing" -eq 0 ]; then
 else
   fail "控制条缺框：命中读数 ${boxes} 条、缺失 ${missing} 条（要求 9 条且无缺失）"
 fi
-zero=$(grep -E '^  ctl #.* = [0-9.-]+ [0-9.-]+ 0(\.0)? 0(\.0)?$' "$RESULT" | wc -l | tr -d ' ')
-if [ "$zero" -eq 0 ]; then pass "没有零宽零高的格子（都能点到）"; else fail "有 ${zero} 个格子宽高为 0"; fi
+# 宽或高只要有一个不是正数，这一格就点不着（旧判据只拒「宽高同时为 0」，10×20 里的 0 高会漏）。
+bad=$(grep -E '^  ctl #.* = [-0-9.]+ [-0-9.]+ [-0-9.]+ [-0-9.]+$' "$RESULT" \
+  | sed -n 's/^  ctl #[^ ]* = *[-0-9.]* *[-0-9.]* *\([-0-9.]*\) *\([-0-9.]*\)$/\1 \2/p' \
+  | awk '$1 <= 0 || $2 <= 0 { n++ } END { print n + 0 }')
+if [ "$bad" -eq 0 ]; then pass "没有零宽或零高的格子（都能点到）"; else fail "有 ${bad} 个格子宽或高不是正数"; fi
 
 # 旧版格子只有 21×12：脚本算坐标点得中，真人拿鼠标瞄 12px 高的条很难。够不够人点，这里量。
 # 只量能点的 7 格（chip 那枚不在场景清单里）：#ctl 是容器、#ctl-dur / #ctl-hint 是只读文字，允许小。
@@ -112,10 +115,11 @@ case "$jump" in
   no-reading) fail "+1 年：日志里没有快进前后的天数读数" ;;
   *) set -- $jump
      delta="$1"; hit="$2"
-     # time jump 那 360 天是按当前速度排队推完的（场景等到 40 秒），这中间还在 8× 上自然走，
-     # 所以给到 350~480 的窗口。
+     # time jump 那 360 天按当前速度排队推完（场景等 40 秒，等完立刻点暂停把读数钉死）。
+     # 差值 = 360 + 排队那 40 秒里 8× 自然走的天数：20 TPS 下最多 160 天，留 40 天余量 → 上限 560。
+     # 下限 350 是「跳年确实发生了」，跟 TPS 无关。
      if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
-     elif [ "$delta" -ge 350 ] && [ "$delta" -le 480 ]; then pass "+1 年跳了 ${delta} 天（360 天 + 排队推完这几秒自然走的零头）";
+     elif [ "$delta" -ge 350 ] && [ "$delta" -le 560 ]; then pass "+1 年跳了 ${delta} 天（360 天 + 排队推完这段自然走的零头 ≤ 160）";
      else fail "+1 年只跳了 ${delta} 天（应 360 天）"; fi
      year_tap=$(grep -aF 'tap #ctl-year@' "$RESULT" | tail -1)
      if [ "$hit" = hit ]; then
@@ -158,8 +162,12 @@ else
 fi
 if echo "$dur_now" | grep -q "剩"; then pass "时长卡剩余读数在：$dur_now"; else fail "时长卡剩余读数读不到（拿到：${dur_now:-空}）"; fi
 if [ -n "$dur_log" ]; then pass "产品探针行在：$(echo "$dur_log" | sed 's/^ *//')"; else fail "日志里没有「[worldbox] 时长卡」探针行"; fi
+# 探针本身失败（选择器没取到）不能当成「读到了空字」，那样空手也能过：先看探针状态。
+ai_war_line=$(grep -E "^  01p 文本 #detail-aiWar " "$RESULT" | tail -1)
 ai_war=$(txt 01p detail-aiWar)
-if [ -n "$ai_war" ] && ! echo "$ai_war" | grep -q "^worldbox\."; then
+if echo "$ai_war_line" | grep -q '没读到'; then
+  fail "AI 宣战卡的文本探针失败（#detail-aiWar 没取到）：${ai_war_line:-空}"
+elif [ -n "$ai_war" ] && ! echo "$ai_war" | grep -q "^worldbox\."; then
   pass "AI 宣战卡的占位句由客户端填成译文了：$ai_war"
 else
   fail "AI 宣战卡没有译文（DOM 拿到的是键名，setText 没生效？）：${ai_war:-空}"

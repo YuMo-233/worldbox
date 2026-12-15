@@ -121,6 +121,11 @@ public final class AuiHud {
 
         // Item 242：地图图层行与图例的文档同样跟 HUD 绑死，关 HUD / 离开沙盘时一起拆
         MapLayerHud.detach();
+        // 命中框与注入桥都跟文档走：文档拆了就别把旧矩形留着，否则关掉 HUD 之后原位还能吃世界点击。
+        CONTROL_BOXES.clear();
+        AiscaffoldBridge.uninstall(controlBarBridge);
+        controlBarBridge = null;
+        lastHintText = "";
         if (statusDoc == null && selectionDoc == null) {
             return;
         }
@@ -219,6 +224,8 @@ public final class AuiHud {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
             statusGeneration = generation;
             statusKey = "";
+            // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
+            lastHintText = "";
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
         // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
@@ -763,6 +770,10 @@ public final class AuiHud {
             if (button != 0) {
                 return false;
             }
+            // 有界面开着时注入槽该归那个界面：控制条不能抛开面板偷偷发指令（面板自己会挂桥）。
+            if (Minecraft.getInstance().screen != null) {
+                return false;
+            }
             return controlTapped(guiX, guiY);
         });
     }
@@ -906,6 +917,10 @@ public final class AuiHud {
      * 非房主会被服务端挡下并回执，玩家看到的是「只有房主能改」，不是点了没反应。</p>
      */
     public static boolean controlTapped(double guiX, double guiY) {
+        if (statusDoc == null) {
+            // 文档不在（HUD 关掉 / 还没建）：屏幕上没有控制条，别把这一下算成命中。
+            return false;
+        }
         String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
         if (id == null) {
             return false;
