@@ -590,6 +590,9 @@ public final class ViewCommands {
         String line = com.yumo233.worldbox.client.render.ResidentRenderer.statsLine();
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
+        // 远段纸片读数只进日志（不塞聊天）：近景「远处还有人」的门禁读这一行。
+        LOGGER.info("[worldbox] {}",
+                com.yumo233.worldbox.client.render.ResidentRenderer.midDistanceLine());
         return 1;
     }
 

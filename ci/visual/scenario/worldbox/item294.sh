@@ -2,10 +2,13 @@
 # Item 294 场景：正交段贴地光圈 / 居民固定尺寸 / 近景远处还有人。
 #
 # 两个机位一次跑完（一轮云端 7 分钟，能省就省）：
-#   A 正交俯瞰：799 190 807，pitch 90 —— 读「人在屏幕上的像素尺寸」「房子像素」「贴地光圈」；
-#   B 近景：799 100 1107，pitch 5，城在 z=807 —— 城离相机 300 格，读「231 格以外还有人」。
-# 人从名册来（/worldbox residents spawn），不是悬空实体：名册居民没有 68 格回收限制，
-# 正好用来看「远处那批人还画不画」。
+#   A 正交俯瞰 (512,190,512) pitch 90 —— 读「人在屏幕上的像素尺寸」「房子像素」「贴地光圈」。
+#     三座城在 (480,768)/(1000,24)/(24,24)，正交视野只有 ±100 格，都框不进来，所以人的尺寸
+#     靠机位下方摆三只悬空隐身实体来量（见 A 段）。
+#   B 近景 (512,110,812) yaw 180（面 -Z）pitch 40 —— 前方 54 格就是城1「银杉堡4」(480,768)，
+#     它的名册居民离相机约 43–67 格：正好落在旧 6px 阈值（约 26 格）之外、2px 阈值内，
+#     读「近景远处还有人」。纸片在低俯角下是贴地四边形，像素差分会混进云/水面，故用渲染器
+#     逐人档位计数（DIST-B）证明，而不是差分连通域。
 #
 # 判据：ci/visual/scenario/worldbox/item294-gate.sh -> item294_gate.py
 set -uo pipefail
@@ -26,11 +29,11 @@ STRUCT="${VB_OUT_DIR:-build}/item294-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
 : > "$STRUCT"
 
-# 正交机位压在城市群出生点 (512,512) 上方：名册居民（256 人）就在这一带，
-# 俯视 ±100 格能直接数到人，不必完全依赖会偶尔被实体层回收的悬空实体。
+# 正交机位压在地图中点 (512,512)：视野 ±100 格内没有城（三城都在 256 格外），
+# 人的像素尺寸靠下方三只悬空隐身实体（12001/2/3）量，不依赖会偶发被回收的名册居民。
 CAM_X=512; CAM_Y=190; CAM_Z=512; CAM_YAW=0; CAM_PITCH=90
-# 城群在出生点 (512, 512) 一带：近景机位站在 z=812 往 -Z 看，城离相机约 300 格（远过 231）。
-NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=0; NEAR_PITCH=5
+# 近景机位站在 z=812 面 -Z（yaw 180）俯 40°，正对城1 (480,768)，居民约 43–67 格。
+NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=180; NEAR_PITCH=40
 # 悬空实体高度取 150：离正交相机约 42 格，离实体层 68 格回收线留足余量（y=130 时实测被回收）。
 STAGE_Y=150
 PAPER_Z=512
@@ -95,13 +98,14 @@ srv '/worldbox ui panel off'
 sleep 2
 
 echo "== 名册居民（40 人）=="
-srv '/worldbox residents spawn $CITIZENS'
+# 单引号会把 $CITIZENS 原样发出去（整数参数直接报错），必须双引号；且 residentsSpawn 要玩家上下文。
+srv "/execute as @a at @s run worldbox residents spawn $CITIZENS"
 srv '/worldbox sim tick 20'
 sleep 6
-srv_read ROSTER '名册总数' '/worldbox residents count'
+srv_read ROSTER '名册 ' '/worldbox residents count'
 
-echo "== B 近景 300 格：231 格以外还有人 =="
-# 先拍近景：名册要等模拟铺开（上一轮直接拍正交时 活跃=0，拍完近景才 256）。
+echo "== B 近景：远处那批人还画不画 =="
+# 先拍近景：名册要等模拟铺开（上一轮直接拍正交时 活跃=0）。
 cli '/worldbox view residents off'
 sleep 2
 tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" "$NEAR_YAW" "$NEAR_PITCH"
@@ -115,6 +119,7 @@ shot_valid 'near-off.png'
 cli '/worldbox view residents on'
 sleep 4
 cli_read RES-B '居民 活跃=' '/worldbox view residents'
+cli_read DIST-B '居民距离' '/worldbox view residents'
 shot_valid 'near-on.png'
 sleep 2
 shot_valid 'near-on2.png'
@@ -130,8 +135,8 @@ sleep 3
 srv_read CAMERA-A 'has the following entity data' '/data get entity @a[limit=1] Pos'
 cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
 cli_read STATE-A '视角状态' '/worldbox view info'
-# 正交视野只有 ±100 格，名册居民多在出生点一带；按纸片门禁的办法在机位下方摆三只悬空
-# 隐身实体（y=130，离相机约 62 格，逃过 68 格回收），差分出来正好量人的像素尺寸。
+# 正交视野只有 ±100 格，视野内没有城（三城都在 256 格外）；按纸片门禁的办法在机位下方摆三只
+# 悬空隐身实体（y=150，离相机约 40 格，逃过 68 格回收线），差分出来正好量人的像素尺寸。
 for spec in 'human 500 12001' 'zombie 512 12002' 'skeleton 524 12003'; do
     set -- $spec
     srv "/execute in worldbox:sandbox run summon worldbox:$1_resident $2 $STAGE_Y $PAPER_Z {Tags:[\"$TAG\"],residentId:$3,cityId:7,duty:\"CITIZEN\",raceKey:\"$1\",NoGravity:1b,Invisible:1b}"

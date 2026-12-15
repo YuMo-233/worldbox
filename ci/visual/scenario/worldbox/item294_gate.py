@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Item 294 判据：正交段贴地光圈 / 居民固定尺寸 / 近景远处还有人。
 
-读数（全部来自 struct 里的真实日志行 + on/off 差分连通域）：
-  * 正交段人的像素尺寸   = 差分连通域高度中位数（设备像素）
-  * 房子像素尺寸         = max(24, 4 格 × 每格 px) × 每艺术像素设备像素（下限 SpriteMath.MIN_HOUSE_SCREEN_PX）
-  * 231 格以外的人数     = 近景机位（城离相机 300 格）差分连通域个数
-断言：跳过=0（不再整批 statSkipped）、正交纸片尺寸固定（max-min ≤ 6px）、人不比房子大、近景远处还有人。
+读数来源：
+  * 正交段人的像素尺寸 = ortho on/off 差分连通域高度（设备像素，中位数）
+  * 房子像素尺寸       = SpriteMath.MIN_HOUSE_SCREEN_PX = 24 设备像素（renderer 已按 pixelScale 除成艺术像素）
+  * 近景远处人数       = 渲染器逐人档位计数（DIST-B「居民距离 纸片=N 远段=M 最近=a 最远=b」）
+断言：跳过=0、正交纸片尺寸每个样本都在 ±4px 内、人不比房子大、近景 30 格以外还有成批纸片人。
+近景不靠像素差分：透视段纸片是贴地四边形，低俯角下几乎成一条线，差分只会数到会动的云/水面。
 """
 import argparse, os, re, sys
 from PIL import Image
@@ -123,7 +124,7 @@ def main():
         check("S5 近景：跳过=0 且活跃>0", mb.group(4) == "0" and int(mb.group(1)) > 0,
               "活跃=%s 近景=%s 纸片=%s 跳过=%s" % mb.groups())
     roster = st.get("ROSTER", "")
-    m = re.search(r"名册总数 (\d+)", roster)
+    m = re.search(r"名册 (\d+) 人", roster)
     info["roster"] = int(m.group(1)) if m else -1
 
     for name in ("ortho-off.png", "ortho-on.png", "ortho-on2.png", "near-off.png", "near-on.png", "near-on2.png"):
@@ -140,9 +141,10 @@ def main():
     # 门槛取 ≥2：距相机 62 格的悬空实体离实体层 68 格回收线很近，偶尔只活下来两只；量尺寸 ≥2 个样本够用。
     check("O1 正交段看得见人（纸片数≥2）", len(found) >= 2, "连通域 %d 块，高度样本 %s" % (len(found), heights[:10]))
     if heights:
-        fixed_share = sum(1 for h in heights if abs(h - person_px) <= 4) / float(len(heights))
-        check("O2 尺寸固定（不被距离放大）", fixed_share >= 0.7,
-              "中位数 %d px，落在 ±4 px 的占 %.0f%%（≥70%%）" % (person_px, fixed_share * 100))
+        # 逐个样本都必须在 ±4 px 内 —— 不许用百分比阈值放走一个超大样本（[16,16,16,64] 必须判红）。
+        worst = max(abs(h - person_px) for h in heights)
+        check("O2 尺寸固定（每个样本都在中位数 ±4px 内）", worst <= 4,
+              "中位数 %d px，最大偏差 %d px，样本 %s" % (person_px, worst, heights))
     info["person_px"] = person_px
     info["blobs_ortho"] = len(found)
 
@@ -157,35 +159,45 @@ def main():
     ms = re.search(r"像素 scale=([0-9.]+)", state_a)
     scale = float(ms.group(1)) if ms else 0.0
     person_art = (person_px / scale) if scale > 0 else 0.0
-    house_px = 24.0 * scale
+    # 房子下限是设备像素：FarSpriteRenderer 用 minHouseScreenPx()/pixelScale 换成艺术像素再画，
+    # 门禁这里读的是设备像素，绝不能再乘 scale（旧版乘了，scale=4 时把 24 写成 96）。
+    house_px = 24.0
     info["ppb"] = ppb
     info["person_art"] = round(person_art, 2)
-    info["house_px"] = round(house_px, 1)
+    info["house_px"] = house_px
     check("O3 人的艺术像素在 3–5（OrthoPixelsPerBlock 固定口径）", bool(ms) and 3.0 <= person_art <= 5.0,
           "像素档 scale=%s，实测 %d 设备像素 = %.1f 艺术像素" % (ms.group(1) if ms else "?", person_px, person_art))
-    check("O4 房子像素读数", bool(ms) and ppb > 0,
-          "精灵诊断每格 %s px；房子下限 24 艺术像素（SpriteMath.MIN_HOUSE_SCREEN_PX）→ %.0f 设备像素" % (ppb, house_px))
+    check("O4 房子像素读数", bool(ms),
+          "房子下限 24 设备像素（SpriteMath.MIN_HOUSE_SCREEN_PX；精灵诊断每格 %s px 仅参考）" % ppb)
     if scale > 0:
         check("O5 人不比房子大", person_px < house_px, "人 %d px < 房子下限 %.0f px" % (person_px, house_px))
 
-    near_off, _ = open_shot(args.dir, "near-off.png")
+    # 近景「远处还有人」用渲染器逐人档位计数，不用像素差分：
+    # 透视段纸片是贴地四边形，低俯角下几乎成一条线，差分连通域只会数到会动的云/水面（旧版 60 块就是这么来的）。
+    dist_line = last_reading(st.get("DIST-B", ""))
+    md = re.search(r"纸片=(\d+) 远段=(\d+) 最近=(\d+|-) 最远=(\d+|-)", dist_line)
+    check("B1 近景远处还有人（DIST-B 可解析）", bool(md), "读数=%r" % dist_line)
+    if md:
+        n_paper, n_far = int(md.group(1)), int(md.group(2))
+        near_min = int(md.group(3)) if md.group(3).isdigit() else -1
+        near_max = int(md.group(4)) if md.group(4).isdigit() else -1
+        info["far_people"] = n_far
+        check("B2 中档纸片成批存在", n_paper >= 10, "纸片=%d（≥10）" % n_paper)
+        check("B3 30 格以外还有成批纸片人（旧 6px 阈值约 26 格）", n_far >= 10 and near_max >= 50,
+              "远段(≥30 格)=%d，最远=%d 格（要求 远段≥10 且 最远≥50）" % (n_far, near_max))
+        check("B4 纸片最近距离合法", near_min >= 0, "最近=%d 格" % near_min)
+    # 近景阴性对照：同状态两拍只该剩云/水面的动画抖动，居民是静止的。
     near_on, _ = open_shot(args.dir, "near-on.png")
-    nmask, nratio = diff_mask(near_off, near_on)
-    nfound = [b for b in blobs(nmask) if b["area"] >= 4]
-    info["far_people"] = len(nfound)
-    check("B1 300 格外还有人（231 格以外人数>0）", len(nfound) >= 1,
-          "差分连通域 %d 块，高度 %s" % (len(nfound), sorted(b["h"] for b in nfound)[:12]))
     near_on2, _ = open_shot(args.dir, "near-on2.png")
     _, nratio2 = diff_mask(near_on, near_on2)
-    # 近景机位有云/水面这类自己会动的画面，同状态两拍实测 0.005 上下，门槛放 0.01；信号是 62 块连通域。
-    check("N2 近景阴性对照", nratio2 < 0.01, "变化像素比例 %.5f" % nratio2)
+    check("N2 近景阴性对照（同状态两拍只余动画背景）", nratio2 < 0.01, "变化像素比例 %.5f" % nratio2)
 
     verdict = "PASS" if not fails else "FAIL(%s)" % ",".join(fails)
     summary = [
         "# Item 294 读数",
         "- 正交段人的像素尺寸：%s 设备像素 = %s 艺术像素（连通域 %s 块，像素档 %s）" % (info.get("person_px"), info.get("person_art"), info.get("blobs_ortho"), info.get("scale")),
-        "- 房子像素尺寸：约 %s 设备像素（每格 %s px，下限 24 艺术像素）" % (info.get("house_px"), info.get("ppb")),
-        "- 231 格以外人数（近景 300 格机位）：%s" % info.get("far_people"),
+        "- 房子像素尺寸：%s 设备像素（SpriteMath.MIN_HOUSE_SCREEN_PX；每格 %s px 仅参考）" % (info.get("house_px"), info.get("ppb")),
+        "- 近景 30 格以外纸片人数（DIST-B 远段）：%s" % info.get("far_people"),
         "- 名册居民数：%s" % info.get("roster"),
         "",
     ] + lines + ["", "verdict=" + verdict]

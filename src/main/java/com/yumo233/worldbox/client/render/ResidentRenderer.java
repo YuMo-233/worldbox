@@ -130,6 +130,12 @@ public final class ResidentRenderer {
     /** 人物的世界高度（格）：判屏幕大小、给纸片当过尺寸用（和玩家碰撞箱一样高）。 */
     public static final float PERSON_HEIGHT = 1.8f;
 
+    /**
+     * 「远处纸片」的距离下限（格）。854×480、像素档 4 的机位下，旧 6 像素阈值约只画到 26 格，
+     * 压到 2 像素后可见距离被活跃半径（96 格）封顶；≥30 格起算「近景远处」的人。
+     */
+    public static final float MID_FAR_MIN_DIST = 30.0f;
+
     private static final float LIFT = 0.03f;
     private static final int SKIN_SIZE = 64;
 
@@ -150,6 +156,10 @@ public final class ResidentRenderer {
     private static int statSkipped;
     private static int statPlayerSkin;
     private static int statDefaultSkin;
+    /** 中档纸片里距离 ≥ {@link #MID_FAR_MIN_DIST} 的人数，以及这批纸片到相机的最近 / 最远距离。 */
+    private static int statMidFar;
+    private static float statMidNearest = Float.MAX_VALUE;
+    private static float statMidFarthest;
 
     /** 画不画人（{@code /worldbox view residents off}）。关掉时三档统计照算，只是不落笔 —— 取证时
      * 同一机位拍「有人的」和「没人的」两张，差出来的就是居民像素，也顺手当性能对照。 */
@@ -205,6 +215,25 @@ public final class ResidentRenderer {
                 statActive, statNear, statMid, statSkipped, statPlayerSkin, statDefaultSkin);
     }
 
+    /**
+     * 中档纸片的距离读数：纸片总数、其中 ≥{@link #MID_FAR_MIN_DIST} 格的人数、这批纸片到相机的最近 / 最远距离。
+     *
+     * <p>近景（透视）段的纸片是贴地四边形，低俯角下几乎看成一条线，靠像素差分会把云 / 水面这类
+     * 自己会动的背景当成「人」。这条读数直接来自渲染器逐人的档位判定 —— 报出来的人就是这一帧
+     * 真地交给纸片档画的人，动画背景造不出这个数，故门禁用它证明「近景远处还有人」。</p>
+     */
+    public static String midDistanceLine() {
+        if (statMid <= 0) {
+            return "居民距离 纸片=0 远段=0 最近=- 最远=-";
+        }
+        // 俯瞰段 statMid 有值但没有逐人距离（未走近景分支），距离位输出 "-"，别打出 Float.MAX_VALUE。
+        String nearest = statMidNearest == Float.MAX_VALUE ? "-" : String.format(java.util.Locale.ROOT, "%.0f", statMidNearest);
+        String farthest = statMidFarthest > 0.0f ? String.format(java.util.Locale.ROOT, "%.0f", statMidFarthest) : "-";
+        return String.format(java.util.Locale.ROOT,
+                "居民距离 纸片=%d 远段=%d 最近=%s 最远=%s",
+                statMid, statMidFar, nearest, farthest);
+    }
+
     // ---------------------------------------------------------------- 模型（懒烘焙）
 
     private static EntityModelSet bakedFrom;
@@ -247,9 +276,12 @@ public final class ResidentRenderer {
      *
      * @param viewWidth  / {@code viewHeight} 这一遍渲染的画布尺寸（像素管线开着时是艺术分辨率）
      * @param pixelScale 一个艺术像素等于几个屏幕像素（直画路径传 1）
+     * @param lockedCanvasDensity 世界锁死画布的密度（一格几个画布像素，棋盘投影恒为 1）；
+     *        &gt;0 时正交纸片口径直接用它，不再从 {@code viewHeight / 2×视野半高} 反算 —— 锁死画布是
+     *        1 画布像素 = 1 格，按相机半高反算会多出 {@code boardSize/(2×视野半高)} 倍。透视 / 非锁死传 0。
      */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
-                             int viewWidth, int viewHeight, float pixelScale) {
+                             int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
         NEAR.clear();
         resetStats();
 
@@ -278,7 +310,9 @@ public final class ResidentRenderer {
         // 正交段「一格投多少艺术像素」= 画布高 / (2 × 正交视野半高)。透视段传 0，让着色器走原公式。
         // 这两个数一起把俯瞰纸片钉成固定屏幕尺寸（3–5 设备像素），不再随距离放大。
         float orthoPixelsPerBlock = 0.0f;
-        if (FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO) {
+        if (lockedCanvasDensity > 0.0f) {
+            orthoPixelsPerBlock = lockedCanvasDensity;
+        } else if (FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO) {
             double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
             if (viewHalfHeight > 0.0) {
                 orthoPixelsPerBlock = (float) (viewHeight / (2.0 * viewHalfHeight));
@@ -310,6 +344,15 @@ public final class ResidentRenderer {
                 } else {
                     // Item 294：比 2 像素还小的人不再整批丢掉，交给纸片档（MinSpritePixels 抬到 2 像素）继续画。
                     statMid++;
+                    if (dist >= MID_FAR_MIN_DIST) {
+                        statMidFar++;
+                    }
+                    if (dist < statMidNearest) {
+                        statMidNearest = dist;
+                    }
+                    if (dist > statMidFarthest) {
+                        statMidFarthest = dist;
+                    }
                 }
             }
         } else {
@@ -673,6 +716,9 @@ public final class ResidentRenderer {
         statSkipped = 0;
         statPlayerSkin = 0;
         statDefaultSkin = 0;
+        statMidFar = 0;
+        statMidNearest = Float.MAX_VALUE;
+        statMidFarthest = 0.0f;
     }
 
     /** 换世界 / 重进时把批和缓存扔掉（下一次 frame 重建）。 */
