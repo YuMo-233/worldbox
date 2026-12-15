@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.level.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -46,10 +47,8 @@ public final class SandboxChunkManager {
 
     /** 等主线程落笔的镶边区块（{@link ChunkPos#toLong()}）。 */
     private static final Set<Long> pendingRimChunks = new LinkedHashSet<>();
-    /** 树方块变动过的列（打包成 x + z * COLUMN_SPREAD），主线程 tick 里统一转成区块重扫。 */
-    private static final Set<Long> dirtyChunkColumns = new LinkedHashSet<>();
-    private static final long COLUMN_SPREAD = 1L << 21;
-    private static final long OFFSET = 1L << 20;
+    /** 树方块变动过的区块（{@link ChunkPos#toLong()}），主线程 tick 里连同四邻排队重扫。 */
+    private static final Set<Long> dirtyTreeChunks = new LinkedHashSet<>();
     /** 已经铺完的镶边区块数，铺完时打一行日志。 */
     private static int rimPlacedChunks;
     /** 排队时见到的沙盘层；按需加载下第一次有沙盘区块加载就是它。 */
@@ -141,50 +140,50 @@ public final class SandboxChunkManager {
         pendingRimChunks.add(pos.toLong());
     }
 
-    /** 记一个变脏的列（沙盘外直接丢）。 */
-    private static void markColumnDirty(ServerLevel level, BlockPos pos) {
-        SandboxParams params = SandboxParams.get();
-        int cx = pos.getX() >> 4;
-        int cz = pos.getZ() >> 4;
-        if (!params.containsChunk(cx, cz)) {
+    /**
+     * 玩家或实体拆掉木头/树叶时，让所在区块马上重扫：不重扫的话客户端会一直画着已经没了的树。
+     *
+     * <p>只登记区块，真正的重扫留给主线程 tick —— 这个事件发在方块真正消失之前，
+     * 此刻扫到的还是旧样子。</p>
+     */
+    @SubscribeEvent
+    public static void onBlockBreak(BlockEvent.BreakEvent event) {
+        if (!(event.getLevel() instanceof ServerLevel serverLevel) || !SandboxDimension.isSandbox(serverLevel)) {
             return;
         }
-        dirtyChunkColumns.add(((long) pos.getX() + OFFSET) * COLUMN_SPREAD * COLUMN_SPREAD
-                + ((long) pos.getZ() + OFFSET));
+        BlockState state = event.getState();
+        if (!state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES)) {
+            return;
+        }
+        BlockPos pos = event.getPos();
+        markTreesDirty(new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4));
     }
 
     /**
-     * 树方块被改（砍树 / 火焰烧掉 / 建造拆木构件）时让已索引的区块失效。
+     * 树方块被改（砍树 / 火焰烧掉 / 建造拆木构件）时让该区块的树索引失效。
      *
-     * <p>扫描只扫<b>树干列往上 ±2 格找树叶</b>，所以一棵树在不在取决于它自己和四个邻区块里的
-     * 树叶，任一方块变动都可能让这一列多出或丢掉一棵树。这里先按列记「谁变脏了」，
-     * 到主线程 tick 里统一转成区块重扫——方块改动落地后再扫，避免读到改到一半的状态。</p>
+     * <p>只登记区块，重扫留给主线程 tick：事件里方块可能还没落定，那时扫到的还是旧样子。</p>
      */
     public static void markTreesDirty(ChunkPos pos) {
-        if (sandboxLevel == null || pos == null) {
+        if (pos == null) {
             return;
         }
-        // 记区块的两个对角列就够：重扫粒度是区块，flush 时两侧都会转成同一批区块
-        markColumnDirty(sandboxLevel, new BlockPos(pos.getMinBlockX(), sandboxLevel.getMinBuildHeight(),
-                pos.getMinBlockZ()));
-        markColumnDirty(sandboxLevel, new BlockPos(pos.getMaxBlockX(), sandboxLevel.getMinBuildHeight(),
-                pos.getMaxBlockZ()));
+        dirtyTreeChunks.add(pos.toLong());
     }
 
-    /** 把攒下的脏列转成区块重扫（含四邻）。主线程 tick 里调。 */
-    private static void flushDirtyColumns() {
-        if (dirtyChunkColumns.isEmpty() || sandboxLevel == null) {
+    /** 把攒下的脏区块连同四邻排进重扫队列。主线程 tick 里调。 */
+    private static void flushDirtyTreeChunks() {
+        if (dirtyTreeChunks.isEmpty() || sandboxLevel == null) {
             return;
         }
-        List<Long> columns = new ArrayList<>(dirtyChunkColumns);
-        dirtyChunkColumns.clear();
+        List<Long> chunks = new ArrayList<>(dirtyTreeChunks);
+        dirtyTreeChunks.clear();
         SandboxParams params = SandboxParams.get();
-        for (long column : columns) {
-            int x = (int) (column / (COLUMN_SPREAD * COLUMN_SPREAD) - OFFSET);
-            int z = (int) (column % (COLUMN_SPREAD * COLUMN_SPREAD) - OFFSET);
-            int cx = x >> 4;
-            int cz = z >> 4;
-            int[][] deltas = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        // 树干列往上 ±2 格找树叶，树叶可以长在邻区块里：只扫自己那一块会漏掉跨界的树
+        int[][] deltas = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (long packed : chunks) {
+            int cx = ChunkPos.getX(packed);
+            int cz = ChunkPos.getZ(packed);
             for (int[] d : deltas) {
                 if (params.containsChunk(cx + d[0], cz + d[1])) {
                     SandboxTreeIndex.queueChunk(sandboxLevel, new ChunkPos(cx + d[0], cz + d[1]));
@@ -192,7 +191,6 @@ public final class SandboxChunkManager {
             }
         }
     }
-
     private static boolean isEdgeChunk(SandboxParams params, int chunkX, int chunkZ) {
         int last = params.chunksPerSide() - 1;
         return chunkX == 0 || chunkX == last || chunkZ == 0 || chunkZ == last;
@@ -203,7 +201,7 @@ public final class SandboxChunkManager {
         if (sandboxLevel == null) {
             return;
         }
-        flushDirtyColumns();
+        flushDirtyTreeChunks();
         SandboxTreeIndex.processPending();
         if (pendingRimChunks.isEmpty()) {
             return;

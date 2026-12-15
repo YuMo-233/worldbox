@@ -72,6 +72,12 @@ public final class SandboxTreeIndex {
                 continue;
             }
             ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
+            // 只扫已经在内存里的区块：getChunk 会同步生成+加载，方块变动时顺手排上四邻，
+            // 一用 getChunk 就会把整片没加载的邻区块硬拉进来，主线程直接卡住。
+            // 没加载的区块本来也没人看得见，等它真加载时会自己再排一次。
+            if (!level.hasChunk(pos.x, pos.z)) {
+                continue;
+            }
             LevelChunk chunk = level.getChunk(pos.x, pos.z);
             if (chunk == null
                     || chunk.getPersistedStatus() != net.minecraft.world.level.chunk.status.ChunkStatus.FULL) {
@@ -79,15 +85,8 @@ public final class SandboxTreeIndex {
                 continue;
             }
             long[] sites = scanChunk(level, chunk, pos);
-            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点。
-            // 但方块必须先改落地：现在扫到的是「还没改」的样子，扫完立刻发出会让客户端把旧树
-            // 又刷一遍、版本号还前进一格，紧接着的改动就被当成重复跳过了。
-            boolean changed = !java.util.Arrays.equals(BY_CHUNK.get(packed), sites);
+            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
             BY_CHUNK.put(packed, sites);
-            if (changed) {
-                // 主线程 tick 里再补扫一次（那时方块已落地）；不等这一 tick，避免和下面的发送抢时序
-                SandboxChunkManager.markTreesDirty(pos);
-            }
             sendChunk(pos, sites);
             done++;
         }
