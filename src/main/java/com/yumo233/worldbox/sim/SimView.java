@@ -160,4 +160,22 @@ public interface SimView {
     default List<AllianceColor> alliances() {
         return List.of();
     }
+
+    /**
+     * 这一局的终局（item 302）：还没打完返回 {@code null}。
+     *
+     * <p>默认 {@code null}：终局只属于 {@link SandboxSim}，别的实现（测试桩、快照）不背它。</p>
+     */
+    default SimEnding ending() {
+        return null;
+    }
+
+    /**
+     * 5 条成就的解锁状态（item 302），顺序固定见 {@link SimAchievement#IDS}。
+     *
+     * <p>默认空表：只有 {@link SandboxSim} 记解锁日；快照会把结果固化下来。</p>
+     */
+    default List<SimAchievement> achievements() {
+        return List.of();
+    }
 }
