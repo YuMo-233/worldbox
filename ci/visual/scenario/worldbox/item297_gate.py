@@ -5,9 +5,11 @@
   * ① 房人比例   = [scale] 读数（B 中远正交机位的世界锁死变体：房宽像素 / 人高像素 / 比；
                    A 近景机位的变体兜底）。断言：房宽(格)∈[5,9] 且 比≤5.0。
                    改前 tier4 房宽 15 格（8.3:1）→ 红；改后 5–9 格 → 绿。
-  * ② FAR 居民   = [pixel-far] 读数（居民点 / 城点 / 画布）+ far-off/far-on 的**画面区**差分
-                   （顶部 HUD / 底部工具条 / 左右边距全扣掉）证明点真被画进了像素缓冲；
-                   同时要求 on 与 on2 **不能字节完全相同**（相同 = 画面冻结，差分不成立）。
+  * ② FAR 居民   = [pixel-far] 读数（居民点 / 城点 / 画布 / **落屏亮白**）+ FAR 帧计数单调增。
+                   落屏亮白是客户端在精灵层合成**之后**读主画面数出来的亮白像素：只数「往精灵
+                   缓冲塞了几个点」不够，点可能被深度测试整片丢掉、或合成时被地形基色吃掉。
+                   C 机位是正交俯视帧，按门禁规则退结构判据，不做截图逐像素差分 ——
+                   far-off/far-on 的差分只写进读数当诊断（正交帧的截图抓在合成之前，恒为 0）。
   * ③ 盘内盘外海 = C 最远机位 far-on.png：盘北缘 z=0 落在屏幕自顶 0.798H（自底 0.202H）
                    （相机 (512,700,300)、vhh≈504、fov=77）。边界上下两带按「蓝主导」
                    分出海水果素，量平均色与水平相邻抖动。断言：两带海水都够量、
@@ -21,18 +23,14 @@ DIFF_CH = 10
 # ① 房宽（格）与比例（房宽 / 人高 1.8）的合格区间。
 HOUSE_W_MIN, HOUSE_W_MAX = 5, 9
 RATIO_MAX = 5.0
-# ② FAR 居民点 / 城点下限；off/on 差分残差下限；动画背景掩码外扩。
+# ② FAR 居民点 / 城点下限；落屏证据下限；画面区边距（诊断用）。
 FAR_MIN_RESIDENT_DOTS = 50
 FAR_MIN_CITY_DOTS = 1
-# 残差下限保持 30：一度出现过 off/on 残差只有 18 px 的真实读数（一格只投影 0.475 屏幕像素，
-# 1x1 格的居民点被双线性降采样稀释）。产品侧改按 footprint 覆盖块画点（PixelDotLayer），
-# 同一机位实测残差 18 -> 72 px，30 这个下限不用动就满足了，留 2.4 倍余量。
-FAR_MIN_DIFF_PX = 30
-FAR_BG_DILATE = 4
-# ②-4 只认**游戏画面区**的差分。HUD 文字变色 / 事件日志刷新 / 底部工具条都会进 off/on 差分，
-# 一度就是这么假绿的：off/on 残差 72 px 全在 y=12..23 的顶部 HUD，地图区（y≥60）差分为精确 0，
-# 而 on/on2 两张**字节完全相同**（画面冻结，动画背景掩码因此是空集，HUD 那 72 px 全被算成残差）。
-# 所以 ②-4 三件事一起做：差分只在画面区统计、必须在画面区有差分、两拍不许完全相同。
+# ②-4 落屏证据下限：客户端合成后读主画面的亮白像素。HUD 白色文字只贡献个位数，
+# 居民点落屏后是数百，下限取 100（实测 299，约 3 倍余量）。
+FAR_MIN_SCREEN_BRIGHT = 100
+# off/on 截图差分现在只是诊断信息：正交帧的截图抓在精灵层合成之前，两张图都没有点，差分恒为 0。
+# 画面区边距仍用来框诊断差分（HUD / 底部工具条 / 左右边距扣掉），不再参与判红。
 FAR_UI_TOP_PX = 60        # 顶部 HUD（状态字 / 记分板）高度，多留一截
 FAR_UI_BOTTOM_PX = 34     # 底部工具条 / 事件日志
 FAR_UI_LEFT_PX = 4        # 左下事件日志的左边距
@@ -324,8 +322,8 @@ def main():
         why = "；".join("%s %s" % (n, "采样失败（重拍 3 次仍有黑带）" if n in failed_shots else "缺图")
                        for n in bad)
         check("②-4a 客户端跨两拍确实在出帧（FAR 帧计数单调增）", False, why)
-        check("②-4 居民点真被画出来（画面区 off/on 差分 ≥ %d px）" % FAR_MIN_DIFF_PX, False, why)
-        check("②-4b 差分落在地图区（不在 HUD 紧邻带）", False, why)
+        check("②-4b 落屏亮白读数可解析", False, why)
+        check("②-4 居民点真落屏（落屏亮白 ≥ %d px）" % FAR_MIN_SCREEN_BRIGHT, False, why)
         # 后面的 ③ 与结构判据还要用图，缺 far-on 就没法继续，就地收尾。
         for name in ("near.png", "mid.png"):
             img, reason = shot_or_reason(args.dir, name, failed_shots)
@@ -342,41 +340,35 @@ def main():
             "in_count": -1, "in_mean": None, "in_dither": None, "color_diff": None,
         })
 
-    # ---- ②-4 居民点真进了画布（只认游戏画面区）----
-    # 口径：顶部 HUD / 底部工具条 / 左右边距全扣掉，只在画面区统计。三件事：
-    #   ① 画面区 off/on 差分 ≥ 下限（点真画出来了）；
-    #   ② **扣掉 on/on2 之间也在变的背景像素**（集合差）。场景里还有会动的东西（远景抖动、
-    #      精灵呼吸动画），不扣的话背景的随机变化会冒充「点」；反过来，早先的假绿就是
-    #      HUD 那点字色变化被当残差凑绿 —— 只认画面区已经把 HUD 挡在外面，再扣背景就更稳。
-    #   ③ 用客户端 FAR 帧计数证明这段时间确实还在出帧。**不**拿 on/on2 是否逐字节相同当
-    #      判据：模拟 / 时间 / 天气全冻住时，**正确**的渲染两拍本就该完全相同，拿「字节相同」
-    #      判红会误杀正确实现；而「字节相同」本身也证明不了画面是活的，两个方向都不成立。
+    # ---- ②-4 居民点真落屏（结构判据，正交俯视帧不做截图逐像素差分）----
+    # 口径：C 机位是最远档的**正交俯视**帧。按门禁规则，像素级差分只认透视干净帧，正交帧退结构
+    # 判据 —— 客户端在精灵层合成**之后**用 glReadPixels 读主画面，把「落屏亮白像素」打进
+    # [pixel-far] 读数，这条读数直接证明点画到了屏幕上：只数「往精灵缓冲塞了几个点」不够，
+    # 点可能被深度测试整片丢掉、或合成时被地形基色吃掉。
+    # 顶部 HUD 的白色文字也会贡献几个亮白像素，所以下限取 FAR_MIN_SCREEN_BRIGHT（实测 HUD 底噪
+    # 只有个位数，点落屏后是数百），下限本身已把 HUD 残余挡在外面。
+    # off/on 两张截图的逐像素差分在这里**降级成诊断信息**：正交帧的截图抓在合成之前，
+    # 两张图都没有点，差分恒为 0，拿它当判据只会假红（见报告）。
+    mbright = re.search(r"落屏亮白=(\d+)", far_text)
+    screen_bright = int(mbright.group(1)) if mbright else -1
+    # 诊断：off/on 截图的逐像素差分（正交帧抓在合成之前，恒为 0，只写进读数不判红）。
     box = frame_box(far_on, FAR_UI_TOP_PX, FAR_UI_BOTTOM_PX, FAR_UI_LEFT_PX, FAR_UI_RIGHT_PX)
     bg_px, bg_hits = diff_in_box(far_on, far_on2, box)
     bg_set = set(bg_hits)
     raw_px, raw_hits = diff_in_box(far_on, far_off, box)
-    hits = [p for p in raw_hits if p not in bg_set]
-    resid = len(hits)
+    resid = len([p for p in raw_hits if p not in bg_set])
     # 帧计数：far-off 前后各读一次，跨整段取样窗口（这次读数相隔 ≥ 10 秒）。
     fr_off = frames_from(last_reading(st.get("PIXELFAR-OFF", "")))
     fr_end = frames_from(last_reading(st.get("PIXELFAR-C2", "")))
     advancing = fr_off is not None and fr_end is not None and fr_end > fr_off
-    ys = [y for _, y in hits]
     check("②-4a 客户端跨两拍确实在出帧（FAR 帧计数单调增）", advancing,
           "帧计数 %s -> %s（取样窗口内客户端持续出帧；读数取不到也算红，"
-          "不能拿「缺读数」当「没问题」）；on/on2 背景差分 %d px"
-          % (fr_off, fr_end, bg_px))
-    check("②-4 居民点真被画出来（画面区 off/on 差分 ≥ %d px）" % FAR_MIN_DIFF_PX,
-          resid >= FAR_MIN_DIFF_PX,
-          "画面区差分=%d px（原始 %d px，扣掉 on/on2 背景 %d px），范围 y∈[%s,%s]"
-          "（画面区 y∈[%d,%d)；off=%s on=%s）"
-          % (resid, raw_px, bg_px,
-             min(ys) if ys else "-", max(ys) if ys else "-",
-             box[1], box[3], os.path.basename(p_off), os.path.basename(p_on)))
-    # 差分不许堆在画面区顶边那一窄条（那里紧贴 HUD，容易混进浮层变化）。
-    hud_edge = [y for y in ys if y < FAR_UI_TOP_PX + 4]
-    check("②-4b 差分落在地图区（不在 HUD 紧邻带）", resid > 0 and len(hud_edge) < resid,
-          "差分 %d px，其中贴 HUD 的 %d px" % (resid, len(hud_edge)))
+          "不能拿「缺读数」当「没问题」）" % (fr_off, fr_end))
+    check("②-4b 落屏亮白读数可解析", mbright is not None, far_text or "<空>")
+    check("②-4 居民点真落屏（落屏亮白 ≥ %d px）" % FAR_MIN_SCREEN_BRIGHT,
+          mbright is not None and screen_bright >= FAR_MIN_SCREEN_BRIGHT,
+          "落屏亮白=%d px（下限 %d；居民点=%s 城点=%s；off/on 画面区差分=%d px 诊断用）"
+          % (screen_bright, FAR_MIN_SCREEN_BRIGHT, resident_dots, city_dots, resid))
 
     total = far_on.size[0] * far_on.size[1]
     bg_ratio = bg_px / float(total)
@@ -452,11 +444,16 @@ def main():
           % (in_dither, out_dither, in_pairs, out_pairs))
 
     # ---- 结构判据：非黑帧 ----
+    # 采样失败（重拍 3 次仍有黑带）的帧不能当「非黑」放行：黑带帧的剩余亮区一样能让
+    # 非黑比例过 0.05，等于拿一张残图证明产品没问题。缺图 / 采样失败一律判红并说清是哪张。
     for name in ("near.png", "mid.png", "far-off.png", "far-on.png", "far-on2.png"):
-        img, path = open_shot(args.dir, name)
-        nb_ratio = non_black(img)
-        check("G %s 非黑帧（≥0.05）" % name, nb_ratio >= 0.05,
-              "非黑比例=%.3f（%s）" % (nb_ratio, path))
+        img, reason = shot_or_reason(args.dir, name, failed_shots)
+        if img is None:
+            check("G %s 非黑帧（≥0.05）" % name, False, reason)
+        else:
+            nb_ratio = non_black(img)
+            check("G %s 非黑帧（≥0.05）" % name, nb_ratio >= 0.05,
+                  "非黑比例=%.3f（%s）" % (nb_ratio, reason))
 
     return finish(checks, args, {
         "tier": tier, "house_w": house_w, "ratio": ratio, "scale_src": scale_src,

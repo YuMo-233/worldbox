@@ -10,8 +10,8 @@
   fakegreen  旧假绿形态：只有顶部 HUD 在变、画面区差分为 0。期望 FAIL（②-4）。
   frozen_ok  改后形态但两拍**逐字节相同**（模拟/时间/天气冻住时正确的渲染就该这样）。
              期望 PASS —— 专门守住「不许拿字节相同当冻结凭据」这条。
-  bgonly     画面区只有**背景动画**在变（off/on 与 on/on2 动的是同一批像素、没有点）。
-             期望 FAIL —— 专门守住「残差要先扣掉背景」这条：不扣就会把这批背景算成点。
+  bgonly     只有**背景动画**在变、点没落屏（落屏亮白不足）。
+             期望 FAIL（②-4）—— 守住「画面区在动不等于点落了屏」这条。
 """
 import argparse, os, random
 from PIL import Image
@@ -33,9 +33,14 @@ SCALE_B_NEW = "[worldbox] [scale] band=MID 城=#1 tier=4 房宽=9格 一格像�
 BAND_B = "像素档位 中远段(MID) vhh=321.3 画布=1024x1024 一格投影=1.120px 平滑采样=关 精灵=画 世界锁死=是"
 BAND_C = "像素档位 最远段(FAR) vhh=503.8 画布=1024x1024 一格投影=0.714px 平滑采样=开 精灵=不画 世界锁死=是"
 PIXELFAR_OLD = "<MISSING>"
-# 真实日志行；末尾 帧= 是客户端 FAR 像素层的累计帧数（跨两拍单调增 = 一直在出帧）。
+# 真实日志行；末尾 帧= 是客户端 FAR 像素层的累计帧数（跨两拍单调增 = 一直在出帧），
+# 落屏亮白= 是精灵层合成后读主画面的亮白像素（点真画到屏幕上的结构证据）。
 PIXELFAR_NEW = ("[worldbox] [pixel-far] band=FAR 通道=像素缓冲 居民点=380 城点=3 "
-                "画布=1024x1024 一格像素=0.71 点边长=3格 帧=%d")
+                "画布=1024x1024 一格像素=0.71 点边长=3格 落屏亮白=%d 帧=%d")
+# 点确实落屏（亮白像素达标，用于 green / frozen_ok）。
+PIXELFAR_LANDED = 620
+# 读数在，但落屏亮白不足（点没落到屏幕，用于 ②-4 判红）。
+PIXELFAR_NOLAND = 4
 # 背景动画的像素网格：全在画面区内（y < 边界行），不受 UI 边距影响。
 ANIM_YS = list(range(YB + 6, YB + 30, 7))
 ANIM_XS = list(range(3, W - 3, 11))
@@ -94,8 +99,10 @@ def with_anim(img, delta):
 
 
 def write_set(out_root, name, scale_a, scale_b, pixelfar, dither, dots,
-              hud_change=False, anim=None):
-    """anim=None 表示两拍完全相同；否则 anim=(on 的 delta, on2 的 delta)。"""
+              hud_change=False, anim=None, bright=None):
+    """anim=None 表示两拍完全相同；否则 anim=(on 的 delta, on2 的 delta)。
+
+    bright=None 表示读数里不带落屏亮白（视为没打这行），否则填进读数。"""
     d = os.path.join(out_root, name)
     os.makedirs(d, exist_ok=True)
     base = base_image(dither)
@@ -118,9 +125,9 @@ def write_set(out_root, name, scale_a, scale_b, pixelfar, dither, dots,
         ("SCALE-B", scale_b),
         ("BAND-B", BAND_B),
         ("BAND-C", BAND_C),
-        ("PIXELFAR-C", pixelfar % 132 if "%d" in pixelfar else pixelfar),
-        ("PIXELFAR-OFF", pixelfar % 120 if "%d" in pixelfar else pixelfar),
-        ("PIXELFAR-C2", pixelfar % 145 if "%d" in pixelfar else pixelfar),
+        ("PIXELFAR-C", pixelfar % (bright or 132, 132) if "%d" in pixelfar else pixelfar),
+        ("PIXELFAR-OFF", pixelfar % (bright or 120, 120) if "%d" in pixelfar else pixelfar),
+        ("PIXELFAR-C2", pixelfar % (bright or 145, 145) if "%d" in pixelfar else pixelfar),
         ("ROSTER", "名册 373"),
         ("CAMERA-A", "位置 x=512.0, y=110.0, z=812.0"),
         ("CAMERA-B", "位置 x=480.0, y=470.0, z=768.0"),
@@ -145,18 +152,20 @@ def main():
     args = ap.parse_args()
     # 改前：没有 [pixel-far] 读数、盘内 Bayer 抖动、一个点都没画。
     write_set(args.out, "red", SCALE_A_OLD, SCALE_B_OLD, PIXELFAR_OLD, True, False)
-    # 改后：点画进画面区、海平滑、两拍之间背景动画（同一批像素、不同亮度）。
+    # 改后：点落屏（落屏亮白达标）、海平滑、两拍之间背景动画（同一批像素、不同亮度）。
     write_set(args.out, "green", SCALE_A_NEW, SCALE_B_NEW, PIXELFAR_NEW, False, True,
-              anim=(14, 30))
-    # 旧假绿：只有顶部 HUD 变，画面区差分为 0。
-    # 比例读数用改后值，让这条夹具**只**在 ②-4 上红 —— 否则分不清是比例红了还是假绿被抓到。
+              anim=(14, 30), bright=PIXELFAR_LANDED)
+    # 旧假绿：只有顶部 HUD 变、画面区一个像素都没变。比例读数用改后值，
+    # 让这条夹具**只**在 ②-4 上红 —— 否则分不清是比例红了还是落屏判据抓到假绿。
     write_set(args.out, "fakegreen", SCALE_A_NEW, SCALE_B_NEW, PIXELFAR_NEW, False, False,
-              hud_change=True)
+              hud_change=True, bright=PIXELFAR_NOLAND)
     # 改后但两拍逐字节相同：判据必须仍然 PASS（不许拿字节相同当冻结凭据）。
-    write_set(args.out, "frozen_ok", SCALE_A_NEW, SCALE_B_NEW, PIXELFAR_NEW, False, True)
-    # 画面区只有背景动画在变（无点）：残差不扣背景就会把这批像素当成点 -> 假绿。
+    write_set(args.out, "frozen_ok", SCALE_A_NEW, SCALE_B_NEW, PIXELFAR_NEW, False, True,
+              bright=PIXELFAR_LANDED)
+    # 只有背景动画在变、点没落屏（落屏亮白不足）：判据必须在 ②-4 上判红，
+    # 不能拿画面区在动（背景）当「点画出来了」。
     write_set(args.out, "bgonly", SCALE_A_NEW, SCALE_B_NEW, PIXELFAR_NEW, False, False,
-              anim=(14, 30))
+              anim=(14, 30), bright=PIXELFAR_NOLAND)
 
 
 if __name__ == "__main__":

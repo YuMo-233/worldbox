@@ -320,6 +320,7 @@ public final class SandboxPixelRenderer {
         // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
         // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
         RenderTarget spriteTarget = null;
+        PixelDotLayer.Result farDots = null;
         if (sprites) {
             spriteTarget = ensureSpriteTarget(artWidth, artHeight);
             try {
@@ -368,9 +369,7 @@ public final class SandboxPixelRenderer {
                 RenderSystem.setShaderFogStart(1.0E7F);
                 RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
                 RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection,
-                        pixelsPerCell, artWidth, artHeight);
-                logPixelFar(band, dots, artWidth, artHeight, pixelsPerCell);
+                farDots = PixelDotLayer.render(canvasView, canvasProjection, pixelsPerCell);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
                 RenderSystem.setShaderFogEnd(fogEnd);
@@ -394,25 +393,26 @@ public final class SandboxPixelRenderer {
         }
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
-        boolean dotProbe = spriteTarget != null && !sprites && screenProbeFrames < 2;
-        int count0 = dotProbe ? countBrightScreen(minecraft) : -1;
         composite(shader, target, artWidth, artHeight, quantize(), true, locked);
-        int count1 = dotProbe ? countBrightScreen(minecraft) : -1;
         if (spriteTarget != null) {
             // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
             // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
             composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
-            if (dotProbe) {
-                screenProbeFrames++;
-                int count2 = countBrightScreen(minecraft);
-                LOGGER.info("[worldbox] [screen-probe] 亮白像素 地形前={} 地形后={} 精灵后={} 深度测试={} 深度函数={}",
-                        count0, count1, count2, GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
-                        GL11.glGetInteger(GL11.GL_DEPTH_FUNC));
-            }
+        }
+        if (farDots != null) {
+            // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」
+            // 的结构读数 —— 正交俯视帧不做截图逐像素差分（像素级门禁只认透视干净帧）。
+            logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, countBrightScreen(minecraft));
         }
     }
 
-    /** 主画面亮白像素计数（临时诊断用）。 */
+    /**
+     * 主画面亮白像素计数：精灵层合成之后读一次默认帧缓冲，数 RGB 都 ≥240 的像素。
+     *
+     * <p>用来证明最远段的居民 / 城点<b>真的画到了屏幕上</b>——只数「往精灵缓冲里塞了几个点」不够，
+     * 点可能被深度测试整片丢掉、或合成时被地形基色吃掉。正交俯视帧不做截图逐像素差分
+     * （像素级门禁只认透视干净帧），就拿这行结构读数当落屏证据。调用点已按 5 秒节流。</p>
+     */
     private static int countBrightScreen(Minecraft minecraft) {
         int w = minecraft.getMainRenderTarget().width;
         int h = minecraft.getMainRenderTarget().height;
@@ -597,9 +597,6 @@ public final class SandboxPixelRenderer {
     }
 
     /** 上一次打 {@code [far-view]} 诊断的墙钟毫秒（节流用）。 */
-    /** 主画面探针已跑几帧（临时诊断用）。 */
-    private static int screenProbeFrames;
-
     private static long lastFarViewLogMillis;
 
     /**
@@ -794,16 +791,18 @@ public final class SandboxPixelRenderer {
     private static long pixelFarFrames;
 
    private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
-                                   int artWidth, int artHeight, double pixelsPerCell) {
+                                   int artWidth, int artHeight, double pixelsPerCell,
+                                   int screenBright) {
         pixelFarFrames++;
         long now = System.currentTimeMillis();
         if (now - lastPixelFarLogMillis < 5000L) {
             return;
         }
         lastPixelFarLogMillis = now;
-        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 帧={}",
+        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 落屏亮白={} 帧={}",
                 band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
-                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), pixelFarFrames);
+                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), screenBright,
+                pixelFarFrames);
     }
 
     /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */
