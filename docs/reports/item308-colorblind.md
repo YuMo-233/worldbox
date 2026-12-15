@@ -1,0 +1,94 @@
+# Item 308 色盲辅助线型
+
+## 结论
+
+疆域在现有绘制路径上多叠一层**不依赖色相**的线型，用线型而不是颜色回答「这两块是谁的」：
+
+- 入盟政体按联盟序号取 **实线 / 虚线 / 点线** 三选一（同联盟同线型、异联盟异线型）；
+- 不入盟的独立王国一律 **双线**；
+- 线型用近白（`AID_LIGHT` 240）与近黑（`AID_DARK` 16）两种亮度画，**灰度化、protan / deutan / tritan
+  模拟下都还在**——这是它和「只改色相」的根本区别，也是判据能判红的地方。
+
+开关：`/worldbox view colorblind [on|off]`（不带参数只报当前状态），默认开。
+
+## 落点
+
+| 位置 | 作用 |
+| --- | --- |
+| `src/main/java/com/yumo233/worldbox/client/ui/ColorBlindAid.java:20` | `LineStyle` 枚举（`NONE/SOLID/DASHED/DOTTED/DOUBLE`，带 id / 中文名 / 字形） |
+| `.../ColorBlindAid.java:52` | `ALLIANCE_STYLES`（实线 / 虚线 / 点线）、`INDEPENDENT_STYLE`（双线） |
+| `.../ColorBlindAid.java:70` | `styleOf(polityId, snapshot)`：关掉一律 `NONE`，否则按联盟分派 |
+| `.../ColorBlindAid.java:123` | `probeLine(snapshot)`：`[colorblind] enabled=… polity=… alliance=… line=… label=…` 诊断行 |
+| `.../TerritoryClaim.java:179` | 每格线型数组（`int[] lineStyles`），`build` 里按 `polityId` 填 |
+| `.../TerritoryClaim.java:719` | 边界几何之后叠 `emitAidPatterns`（唯一接入点，填充 / 边界逻辑一字未动） |
+| `.../TerritoryClaim.java:1020` | `emitAidSide`：四邻判边界，逐段决定「画多厚、画在哪」 |
+| `.../MapLayerLegend.java:38` | 图例行多带一个 `lineStyle` 字段 |
+| `.../MapLayerHud.java:171` | 图例行尾加线型样本 span（`data-line` + 字形），`...:222` 逐行打 `legend-line` 读数 |
+| `src/main/resources/worldbox/pages/hud/hud.css:1255` | 图例线型样本样式 |
+| `.../ViewCommands.java:148` | `/worldbox view colorblind [on|off]` |
+| `.../pixel/TerritoryArtLayer.java:258`、`.../ui/TerritoryOverlayRenderer.java:248` | 重建时打探针；`...:291` / `...:202` 把开关并进重建签名 |
+
+为什么叠在几何层而不是做后处理：疆域填充色由联盟 / 王国色决定，色盲玩家看不出差别；边界几何本来就是
+逐格四邻判出来的，线型顺着同一条边界画即可，不用第二套遮挡 / 采样逻辑，也不会被地形穿插。
+
+## 判据（`ci/visual/scenario/worldbox/item308-gate.sh` → `tools/item308_colorblind.py`）
+
+阈值写死在工具里（`MIN_PATTERN_PX=300`、`EXTREME_FRACTION=0.15`、`OFF_RATIO=1.5`、`DIFF_TAU=12`），
+门禁脚本不放宽。五条：
+
+1. **相邻疆域灰度上仍有图案差异**：同机位开 / 关两张差分圈出图案像素，灰度上近白（≥200）与近黑（≤60）
+   各占 ≥15%，且开时的极端像素 ≥ 关时的 1.5 倍（证明图案来自辅助线型，不是世界本身）。
+2. **线型分配规则**：同联盟线型一致、不同联盟线型不撞车、独立王国 = 双线（读 `[colorblind]` 探针）。
+3. **图例带线型**：每行有名字、有中文线型名、预览块真的画了，且线型与探针里该联盟逐字一致——
+   图例和地图不许各说各话。
+4. **关掉回到「无」**：最后一条 `enabled=off` 探针全 `line=none`，图例也出现 `line=none`。
+5. **色盲模拟**：protan / deutan / tritan 三套矩阵 + 全色盲（灰度）下判据 1 仍成立。
+
+场景（`ci/visual/scenario/worldbox/item308.sh`）造 5 个政体：盟 A={#1,#2}、盟 B={#3,#4}、#5 独立；
+北对取 #1(盟 A) 与 #3(盟 B)、南对取 #2(盟 A) 与 #5(独立)，两对各拍开 / 关同机位帧。
+世界冻结（`sim speed 0` + 关昼夜 / 天气），两帧之间只有色盲辅助开关在变。
+
+## 判红对照（关键）
+
+工具出厂自检 `python tools/item308_colorblind.py --selftest`，用合成数据跑**同一套判据函数**：
+
+```
+== 自测（合成数据，判据函数与线上同一套） ==
+PASS 带线型纹理应通过 — 图案 1600 px，近白 800 / 近黑 800，关时极端 0
+PASS 只改色相不加纹理必须判红 — 图案判据 -> FAIL（图案像素 0 < 300）
+PASS 只改色相的两块在灰度上几乎同亮 — 左 76.2 / 右 76.3
+PASS 只改色相但加了线型应通过 — 图案 1600 px，近白 800 / 近黑 800，关时极端 0
+PASS 日志样例（全绿）应通过 — 判据 2/3/4 全 PASS
+PASS 坏日志样例必须判红 — FAIL 2 同联盟同线型 / 异联盟异线型 / 独立 = 双线 — 盟 7 的成员线型不一致 ['dashed', 'solid']；探针里没有独立王国（无法判「独立 = 双线」）; FAIL 3 图例每行带线型字段与名字 — 甲乙同盟 的预览块没画出来（preview=no）；甲乙同盟 图例线型 solid 与地图探针 dashed 不一致; FAIL 4 关掉后线型回到「无」 — 探针线型 ['solid']，图例 line=none 行 0 条（图例没有跟着回到「无」）
+
+selftest=PASS
+```
+
+端到端（脏数据喂给完整的门禁）：北对用「只改色相、不加纹理」的红 / 绿两块（同亮度，灰色化后几乎同亮），
+南对用同一组色相但加了线型：
+
+```
+FAIL 1 [north] 相邻疆域灰度上仍有图案差异 — 图案像素 0 < 300
+FAIL 5 [north] protan 下仍可分辨 — 图案像素 0 < 300
+FAIL 5 [north] deutan 下仍可分辨 — 图案像素 0 < 300
+FAIL 5 [north] tritan 下仍可分辨 — 图案像素 0 < 300
+FAIL 5 [north] achromat 下仍可分辨 — 图案像素 0 < 300
+PASS 1 [south] 相邻疆域灰度上仍有图案差异 — 图案 1600 px，近白 800 / 近黑 800，关时极端 0
+PASS 5 [south] protan / deutan / tritan / achromat 下仍可分辨 — 图案 1600 px，近白 800 / 近黑 800
+verdict=FAIL
+```
+
+把北对也换成带线型的帧，同一份日志下 `verdict=PASS`——所以这条判据既不恒红也不恒绿。
+
+## 单位测试
+
+`src/test/java/com/yumo233/worldbox/client/ui/ColorBlindAidTest.java`：同联盟同线型、异联盟异线型、
+独立 = 双线、关掉全 `NONE`（含图例 `Row`）、图例行带线型且名字 / 中文名非空、`probeLine` 内容、
+`null` 快照不炸。
+
+## 没验的
+
+- 云端一次真跑（本机不跑 gradle / JVM，只走 CI；分支 `item308-colorblind` 的 run 结果见 PR 检查）。
+- 人眼观感（线型粗细 / 亮度在软件渲染与真机上是否一致）：只承诺判据读数，不承诺好看。
+- 本检出里没有 `GATES.md`（`git ls-files` 无此文件），所以没往里追加条目；门禁命令就是上面那条
+  `item308-gate.sh`，读数落在 `$VB_OUT_DIR/item308-gate.txt`。

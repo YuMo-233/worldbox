@@ -1250,6 +1250,15 @@ body.form-hidden #selpanel {
     white-space: nowrap;
 }
 
+/* Item 308：图例行的线型样本（实线 / 虚线 / 点线 / 双线）。占位宽 + 等宽字，
+   字形与名字之间不挤；颜色比名字暗一档，免得抢色块和名字的注意力。 */
+.wb-legend-line-preview {
+    color: #9fb0c8;
+    font-family: ui-monospace, monospace;
+    letter-spacing: 1px;
+    white-space: nowrap;
+}
+
 
 /* ==================== 上帝面板图标 / 悬停名 / 名字条（Item 245） ==================== */
 /* 能力格与快捷栏格画的是高清 Twemoji 图标（图源 72×72，见 docs/reports/nameplate-hd.md）。

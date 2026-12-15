@@ -70,6 +70,12 @@ public final class TerritoryClaim {
     public static final float BORDER_WIDTH = 1.4F;
     /** 边界默认画几层：2 = 内外双层（沙盘 / 俯瞰）；近景 3D 世界按原版只画 1 层。 */
     public static final int BORDER_LAYERS = 2;
+    /** 色盲辅助线型层抬高端（比边界窄条再高一点，防 z-fighting）。 */
+    private static final float AID_LIFT = BORDER_LIFT + 0.06F;
+    /** 线型亮色（近白，灰度下与任何色块都拉开）；格式 0xAABBGGRR。 */
+    private static final int AID_LIGHT = (235 << 24) | (240 << 16) | (240 << 8) | 240;
+    /** 线型暗色（近黑，双线用）；格式 0xAABBGGRR。 */
+    private static final int AID_DARK = (235 << 24) | (16 << 16) | (16 << 8) | 16;
     /** 内层（提亮）边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
     public static final float BORDER_WHITE_MIX = 0.55F;
     /** 内层混白之后再乘的提亮系数。 */
@@ -126,6 +132,8 @@ public final class TerritoryClaim {
     private final int[] owners;
     private final int[] fills;
     private final int[] baseColors;
+    /** 每格的不依赖色相的线型（{@link ColorBlindAid.LineStyle#ordinal()}），0 = 无。 */
+    private final int[] lineStyles;
     private final int claimedCells;
     private final Height height;
 
@@ -134,13 +142,14 @@ public final class TerritoryClaim {
     private FarGeometry outlineGeometry;
 
     private TerritoryClaim(int gridWidth, int gridHeight, int size, int[] owners, int[] fills,
-                           int[] baseColors, int claimedCells, Height height) {
+                           int[] baseColors, int[] lineStyles, int claimedCells, Height height) {
         this.gridWidth = gridWidth;
         this.gridHeight = gridHeight;
         this.size = size;
         this.owners = owners;
         this.fills = fills;
         this.baseColors = baseColors;
+        this.lineStyles = lineStyles;
         this.claimedCells = claimedCells;
         this.height = height;
     }
@@ -167,8 +176,9 @@ public final class TerritoryClaim {
         int[] owners = new int[grid * grid];
         int[] fills = new int[grid * grid];
         int[] baseColors = new int[grid * grid];
+        int[] lineStyles = new int[grid * grid];
         if (snapshot == null || height == null || grid <= 0) {
-            return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, 0, height);
+            return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, lineStyles, 0, height);
         }
 
         List<SimSnapshot.CityInfo> cities = snapshot.cities();
@@ -205,9 +215,10 @@ public final class TerritoryClaim {
             owners[idx] = polityId;
             baseColors[idx] = argb;
             fills[idx] = fillColor(argb, ALPHA);
+            lineStyles[idx] = ColorBlindAid.styleOf(polityId, snapshot).ordinal();
             claimed++;
         }
-        return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, claimed, height);
+        return new TerritoryClaim(grid, grid, size, owners, fills, baseColors, lineStyles, claimed, height);
     }
 
     /**
@@ -704,6 +715,8 @@ public final class TerritoryClaim {
             // 水平段和竖直段只铺自己那一行 / 一列，斜线在转角处两段只差一个点接触，
             // 拐角那一格见方是空的（斜线看着断断续续，Item 166）。每个拐点补一片角片。
             emitCornerPatches(out, corners, cornerSide, borderLayers, borderAlpha, borderWidth);
+            // Item 308：在现有疆域绘制路径里叠一层不依赖色相的线型（实线 / 虚线 / 点线 / 双线）。
+            emitAidPatterns(out, corners, cornerSide);
         }
         return out.toGeometry();
     }
@@ -944,7 +957,7 @@ public final class TerritoryClaim {
 
     /** 角片四边形：四顶点高度按对角格四角高双线性插值（与填充面同源）。 */
     private static void emitPatchQuad(Builder out, float x0, float x1, float z0, float z1, int color,
-                                      float cellX, float cellZ, int c00, int c10, int c01, int c11) {
+                                     float cellX, float cellZ, int c00, int c10, int c01, int c11) {
         int y00 = cornerHeight(x0, z0, cellX, cellZ, c00, c10, c01, c11);
         int y10 = cornerHeight(x1, z0, cellX, cellZ, c00, c10, c01, c11);
         int y11 = cornerHeight(x1, z1, cellX, cellZ, c00, c10, c01, c11);
@@ -954,6 +967,139 @@ public final class TerritoryClaim {
                 out.vertex(x1, y10 + BORDER_LIFT, z0, color),
                 out.vertex(x1, y11 + BORDER_LIFT, z1, color),
                 out.vertex(x0, y01 + BORDER_LIFT, z1, color));
+    }
+
+    /**
+     * Item 308 线型层：逐格判四个方向的邻居归属，是边界格就沿那条边叠本政体的线型图案。
+     * 完全落在现有 {@link #buildGeometry} 的同一份 {@link FarGeometry} 里，不新开渲染层。
+     */
+    private void emitAidPatterns(Builder out, int[] corners, int cornerSide) {
+        if (this.lineStyles == null) {
+            return;
+        }
+        int grid = this.gridWidth;
+        for (int gz = 0; gz < grid; gz++) {
+            for (int gx = 0; gx < grid; gx++) {
+                int idx = gz * grid + gx;
+                int owner = this.owners[idx];
+                if (owner == UNCLAIMED) {
+                    continue;
+                }
+                int styleOrdinal = this.lineStyles[idx];
+                if (styleOrdinal <= ColorBlindAid.LineStyle.NONE.ordinal()) {
+                    continue;
+                }
+                ColorBlindAid.LineStyle style = ColorBlindAid.LineStyle.values()[styleOrdinal];
+                int c00 = corners[gz * cornerSide + gx];
+                int c10 = corners[gz * cornerSide + gx + 1];
+                int c01 = corners[(gz + 1) * cornerSide + gx];
+                int c11 = corners[(gz + 1) * cornerSide + gx + 1];
+                float cellX = gx * (float) CELL;
+                float cellZ = gz * (float) CELL;
+                float x1 = Math.min(this.size, cellX + CELL);
+                float z1 = Math.min(this.size, cellZ + CELL);
+                if (neighborOwner(gx, gz - 1) != owner) {
+                    emitAidSide(out, style, 0, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                }
+                if (neighborOwner(gx, gz + 1) != owner) {
+                    emitAidSide(out, style, 1, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                }
+                if (neighborOwner(gx - 1, gz) != owner) {
+                    emitAidSide(out, style, 2, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                }
+                if (neighborOwner(gx + 1, gz) != owner) {
+                    emitAidSide(out, style, 3, gx, gz, cellX, cellZ, x1, z1, c00, c10, c01, c11);
+                }
+            }
+        }
+    }
+
+    /**
+     * 一条边界格边上的线型图案。side：0 北边（z 小）、1 南边（z 大）、2 西边（x 小）、3 东边（x 大）。
+     */
+    private void emitAidSide(Builder out, ColorBlindAid.LineStyle style, int side, int gx, int gz,
+                             float cellX, float cellZ, float x1, float z1,
+                             int c00, int c10, int c01, int c11) {
+        boolean horizontal = side == 0 || side == 1;
+        boolean nearLow = side == 0 || side == 2;
+        int index = horizontal ? gx : gz;
+        float[] offsets;
+        float thickness;
+        int color;
+        float alongLo = horizontal ? cellX : cellZ;
+        float alongHi = horizontal ? x1 : z1;
+        switch (style) {
+            case SOLID -> {
+                offsets = new float[] {0F};
+                thickness = 0.7F;
+                color = AID_LIGHT;
+            }
+            case DASHED -> {
+                if (index % 4 >= 2) {
+                    return;
+                }
+                offsets = new float[] {0F};
+                thickness = 0.7F;
+                color = AID_LIGHT;
+            }
+            case DOTTED -> {
+                if (index % 3 != 1) {
+                    return;
+                }
+                offsets = new float[] {0F};
+                thickness = 0.9F;
+                color = AID_LIGHT;
+                float mid = (alongLo + alongHi) / 2F;
+                alongLo = mid - 0.5F;
+                alongHi = mid + 0.5F;
+            }
+            case DOUBLE -> {
+                offsets = new float[] {0.25F, 1.15F};
+                thickness = 0.35F;
+                color = AID_DARK;
+            }
+            default -> {
+                return;
+            }
+        }
+        for (float offset : offsets) {
+            float perpLo;
+            float perpHi;
+            if (horizontal) {
+                if (nearLow) {
+                    perpLo = cellZ + offset;
+                    perpHi = cellZ + offset + thickness;
+                } else {
+                    perpLo = z1 - offset - thickness;
+                    perpHi = z1 - offset;
+                }
+                emitAidRect(out, alongLo, alongHi, perpLo, perpHi, color,
+                        cellX, cellZ, c00, c10, c01, c11);
+            } else {
+                if (nearLow) {
+                    perpLo = cellX + offset;
+                    perpHi = cellX + offset + thickness;
+                } else {
+                    perpLo = x1 - offset - thickness;
+                    perpHi = x1 - offset;
+                }
+                emitAidRect(out, perpLo, perpHi, alongLo, alongHi, color,
+                        cellX, cellZ, c00, c10, c01, c11);
+            }
+        }
+    }
+
+    private static void emitAidRect(Builder out, float xa, float xb, float za, float zb, int color,
+                                    float cellX, float cellZ, int c00, int c10, int c01, int c11) {
+        int y00 = cornerHeight(xa, za, cellX, cellZ, c00, c10, c01, c11);
+        int y10 = cornerHeight(xb, za, cellX, cellZ, c00, c10, c01, c11);
+        int y11 = cornerHeight(xb, zb, cellX, cellZ, c00, c10, c01, c11);
+        int y01 = cornerHeight(xa, zb, cellX, cellZ, c00, c10, c01, c11);
+        out.quad(
+                out.vertex(xa, y00 + AID_LIFT, za, color),
+                out.vertex(xb, y10 + AID_LIFT, za, color),
+                out.vertex(xb, y11 + AID_LIFT, zb, color),
+                out.vertex(xa, y01 + AID_LIFT, zb, color));
     }
 
     /** 单格内双线性取高（越界按 0 / 1 夹住，角片宽度不会超出本格）。 */

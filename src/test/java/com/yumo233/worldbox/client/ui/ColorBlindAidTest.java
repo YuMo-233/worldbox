@@ -1,0 +1,138 @@
+package com.yumo233.worldbox.client.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.PolityPalette;
+
+/**
+ * Item 308 色盲辅助的线型规则：不靠色相，只靠线型就能把邻接疆域分开。
+ *
+ * <p>钉四件事：①独立王国 = 双线；②同联盟成员共用同一种线型；③不同联盟线型不同；
+ * ④开关关掉后全部回到「无」（纯色块），且图例也跟着回到「无」。</p>
+ */
+class ColorBlindAidTest {
+
+    private static final int ALLY_A = 7;
+    private static final int ALLY_B = 9;
+
+    @AfterEach
+    void resetSwitch() {
+        ColorBlindAid.setEnabled(true);
+    }
+
+    /** 造局：#1#2 在 7 号盟、#3#4 在 9 号盟、#5 独立。 */
+    private static SimSnapshot staged() {
+        List<SimSnapshot.PolityInfo> polities = List.of(
+                polity(1, "甲国", 0, ALLY_A),
+                polity(2, "乙国", 0, ALLY_A),
+                polity(3, "丙国", 0, ALLY_B),
+                polity(4, "丁国", 0, ALLY_B),
+                polity(5, "戊国", 0, 0));
+        List<SimSnapshot.CityInfo> cities = List.of(
+                city(1, 1, 32, 32), city(2, 2, 96, 32), city(3, 3, 32, 96),
+                city(4, 4, 96, 96), city(5, 5, 160, 160));
+        List<SimSnapshot.AllianceInfo> alliances = List.of(
+                new SimSnapshot.AllianceInfo(ALLY_A, "甲乙同盟", 0xFF2A6BFF),
+                new SimSnapshot.AllianceInfo(ALLY_B, "丙丁同盟", 0xFF2ABF6B));
+        return new SimSnapshot(8L, 1, 128, 0L,
+                SimSnapshot.SELECT_NONE, 0,
+                false, false, true, false, true, false, false, false,
+                5, polities, cities, List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
+                List.of(), List.of(), List.of(), true, alliances);
+    }
+
+    private static SimSnapshot.PolityInfo polity(int id, String name, int color, int allianceId) {
+        return new SimSnapshot.PolityInfo(id, name, color, id, 1, 10, "human", "",
+                List.of(), allianceId > 0 ? 1 : 0, 0, allianceId);
+    }
+
+    private static SimSnapshot.CityInfo city(int id, int polityId, int x, int z) {
+        return new SimSnapshot.CityInfo(id, polityId, "城" + id, x, z, 100, 50, 10, 60, 0,
+                2, 0, 60);
+    }
+
+    /** 同联盟共用一种线型，不同联盟不同，独立王国固定双线。 */
+    @Test
+    void sameAllianceSharesOneStyleAndDifferentAlliancesDiffer() {
+        SimSnapshot snapshot = staged();
+
+        assertEquals(ColorBlindAid.styleOf(1, snapshot), ColorBlindAid.styleOf(2, snapshot),
+                "同联盟两个成员必须共用一种线型");
+        assertEquals(ColorBlindAid.styleOf(3, snapshot), ColorBlindAid.styleOf(4, snapshot),
+                "同联盟两个成员必须共用一种线型");
+        assertNotEquals(ColorBlindAid.styleOf(1, snapshot), ColorBlindAid.styleOf(3, snapshot),
+                "两个不同联盟的线型必须能分开");
+        assertEquals(ColorBlindAid.INDEPENDENT_STYLE, ColorBlindAid.styleOf(5, snapshot),
+                "独立王国固定用双线");
+        for (int id = 1; id <= 5; id++) {
+            assertNotEquals(ColorBlindAid.LineStyle.NONE, ColorBlindAid.styleOf(id, snapshot),
+                    "默认开着时每个政体都要有线型");
+        }
+    }
+
+    /** 关掉开关 = 全部回到「无」，图例也跟着回到「无」。 */
+    @Test
+    void disablingFallsBackToPlainColorBlocks() {
+        SimSnapshot snapshot = staged();
+        ColorBlindAid.setEnabled(false);
+
+        for (int id = 1; id <= 5; id++) {
+            assertEquals(ColorBlindAid.LineStyle.NONE, ColorBlindAid.styleOf(id, snapshot),
+                    "开关关掉后不该再有线型");
+        }
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE);
+        List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
+        assertEquals(2, rows.size(), "两个联盟各一行");
+        for (MapLayerLegend.Row row : rows) {
+            assertEquals(ColorBlindAid.LineStyle.NONE, row.lineStyle(), "图例行也要跟着回到「无」");
+        }
+    }
+
+    /** 图例每行带该联盟的线型；读数字段（id / label）都不是空。 */
+    @Test
+    void legendRowsCarryTheAllianceLineStyle() {
+        SimSnapshot snapshot = staged();
+        MapLayerColors colors = MapLayerColors.of(snapshot, MapLayerMode.ALLIANCE);
+
+        List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
+        assertEquals(2, rows.size());
+        for (MapLayerLegend.Row row : rows) {
+            assertNotEquals(ColorBlindAid.LineStyle.NONE, row.lineStyle(), "联盟行必须带线型");
+            assertTrue(row.lineStyle().id() != null && !row.lineStyle().id().isEmpty(),
+                    "线型要有可读的 id");
+            assertTrue(row.lineStyle().label() != null && !row.lineStyle().label().isEmpty(),
+                    "线型要有可读的中文名");
+        }
+    }
+
+    /** 探针行把开关与每个政体的线型都写出来（门禁读这一行，不靠看图）。 */
+    @Test
+    void probeLineListsEveryPolityAndTheSwitch() {
+        SimSnapshot snapshot = staged();
+        String on = ColorBlindAid.probeLine(snapshot);
+        assertTrue(on.startsWith("enabled=on"), "默认开着：" + on);
+        assertTrue(on.contains("polity=1 alliance=" + ALLY_A + " line="
+                + ColorBlindAid.styleOf(1, snapshot).id()), "探针要写出每个政体的线型：" + on);
+        assertTrue(on.contains("polity=5 alliance=0 line=double"), "独立王国 = 双线：" + on);
+
+        ColorBlindAid.setEnabled(false);
+        String off = ColorBlindAid.probeLine(snapshot);
+        assertTrue(off.startsWith("enabled=off"), "关掉后探针也要如实报：" + off);
+        assertTrue(off.contains("line=none"), "关掉后每个政体的线型都是「无」：" + off);
+    }
+
+    /** 空快照不许炸（服务端刚连上、快照还没到的情况）。 */
+    @Test
+    void nullSnapshotIsSafe() {
+        assertEquals(ColorBlindAid.INDEPENDENT_STYLE, ColorBlindAid.styleFor(1, null));
+        assertTrue(ColorBlindAid.probeLine(null).startsWith("enabled="));
+    }
+}
