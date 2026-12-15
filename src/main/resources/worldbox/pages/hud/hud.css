@@ -5,9 +5,10 @@
    档位由 MC 自己放大物理像素，本表不写死任何分辨率/档位。
 
    纵向锚点（2026-12-09 主人看图拍板，**覆盖** item 175 阶段二的左中锚点）：
-       状态条 [0,22) → 左上城市信息 #panel 从 26 起（left:6 / top:26，**所有档位统一**）
-       → 事件日志顺延到它下面：顶边 = 面板底 + 4 = 26 + 档位高 + 4
-       主档 136（= 26+106+4）/ 紧凑 103（= 26+73+4）/ 窄档 74（= 26+44+4），同一算法。
+       状态条 [0,22) → 控制条 .wb-ctl [24,44)（left:6，只占左边 20px 高，**所有档位统一**）
+       → 左上城市信息 #panel 从 50 起（left:6 / top:50，避开控制条那条带）
+       → 事件日志顺延到它下面：顶边 = 面板底 + 4 = 50 + 档位高 + 4
+       主档 160（= 50+106+4）/ 紧凑 127（= 50+73+4）/ 窄档 98（= 50+44+4），同一算法。
        右侧 #selpanel 不动，仍在 [26, ...)。横幅带 [34,46] 在矮档与日志重叠，无解
        （forced 调试态提示、AUI 层级在上），探针判据对 vh<400 豁免。
    日志与 #panel 都吃覆盖层预算，日志顶边直接按同一份 --wb-ov-h 算：所以 #panel 不在场
@@ -118,8 +119,11 @@ body.wb-body {
     overflow-y: auto;
 }
 
+/* 顶边比右面板低一档：控制条（.wb-ctl，left:6 / top:24 / 高 20）就在这条左边的窄带里，
+   左面板从 50 起，两块竖向永不重叠（Item 298 复核；矮屏档控制条同样在 24，所以这里不跟着变）。 */
 .wb-panel {
     left: 6px;
+    top: 50px;
     width: 176px;
     max-height: 40vh;
 }
@@ -217,8 +221,8 @@ body.wb-body {
 }
 
 /* ==================== 事件日志（eventlog.html，item 97；item 175 文案/换行；2026-12-09 换到城市信息下面） ==================== */
-/* 位置：左上城市信息 #panel 的**下面** —— left:6 / top:calc(30px + --wb-ov-h)，
-   即「面板顶 26 + 档位高 + 4」：主档 136 / 紧凑 103 / 窄档 74（三档同一算法）。
+/* 位置：左上城市信息 #panel 的**下面** —— left:6 / top:calc(54px + --wb-ov-h)，
+   即「面板顶 50 + 档位高 + 4」：主档 160 / 紧凑 127 / 窄档 98（三档同一算法）。
    宽高吃覆盖层预算（--wb-ov-w / --wb-ov-h，由 AuiHud.applyOverlayBudget 每 tick 按
    RAIL 形态写进本文档根元素：176×106 / 176×73 / 152×63 / 140×44），高度不随内容变，底部才不会飘。
    行高不写死，长句整条换行；装不下的旧事件由 Java 按剩余空间整行隐藏，不加省略号，
@@ -227,7 +231,7 @@ body.wb-body {
 .wb-log {
     position: fixed;
     left: 6px;
-    top: calc(30px + var(--wb-ov-h, 106px));
+    top: calc(54px + var(--wb-ov-h, 106px));
     margin-top: 0;
     box-sizing: border-box;
     width: 176px;
@@ -867,7 +871,7 @@ body.form-hidden #selpanel {
    只兜第一帧：预算 tick 一到，top 就改吃同一份 --wb-ov-h（紧凑 73 / 窄档 44 → 103 / 74）。 */
 @media (max-height: 400px) {
     .wb-log {
-        top: calc(30px + var(--wb-ov-h, 63px));
+        top: calc(54px + var(--wb-ov-h, 63px));
     }
 }
 
@@ -1252,7 +1256,7 @@ body.form-hidden #selpanel {
    右端的一个「+N」角标：63 高里一行余量都没有，所以角标绝对定位（.wb-sel 是 fixed，
    就是它的包含块），不占行。阈值跟下面「紧凑档」同一个 400px：GUI 视口 ≤400px 高时
    预算只会给 rail-compact(73) / rail-small(63) 两档，都只装得下 4 行。
-   N 是这一档被折掉的行数：城行 3（城墙 / 粮食 / 联盟）、军行 1（行军速度）；
+   N 是这一档被折掉的行数：城行 7（城墙 / 粮食 / 联盟 + 幸福 / 科技 / 等级 / 疆域）、军行 1（行军速度）；
    城 / 军哪一组在显示由 SelectionPanel 挂的 wb-hidden 决定（角标带同一组类名）。 */
 .wb-sel-more {
     display: none;
@@ -1275,6 +1279,10 @@ body.form-hidden #selpanel {
     #sel-row-walls,
     #sel-row-food,
     #sel-row-alliance,
+    #sel-row-happiness,
+    #sel-row-tech,
+    #sel-row-tier,
+    #sel-row-territory,
     #sel-row-march {
         display: none;
     }
@@ -1366,4 +1374,103 @@ body.form-hidden #selpanel {
         width: 12px;
         height: 12px;
     }
+}
+
+/* ==================== 状态条下方的控制条（Item 298） ====================
+   速度原来只有一个循环倍速芯片：想直接到 8× 得连点三次，想暂停只能敲 /worldbox speed 0；
+   跳年更是纯指令。这条把两件事摆到界面上，右边常驻一行剩余时长。
+   坑：HUD 页面不能加 aui-mouse-events（会把世界里的左键点击一起吃掉，选城就废了），
+   所以这里只画、pointer-events: none，命中由 AuiHud 自己算包围盒。 */
+.wb-ctl {
+    position: fixed;
+    left: 6px;
+    top: 24px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    pointer-events: none;
+}
+
+.wb-ctl-btn {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* 真人的鼠标要瞄得住：格子 30×20（旧版 21×12，注入坐标能打中、手点很难）。 */
+    min-width: 30px;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+    color: #dfe7ef;
+    background: rgba(9, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+}
+
+/* 当前速度那一档点亮，跟「这局按的是哪一档」对得上 */
+.wb-ctl-on {
+    background: rgba(0, 140, 60, 0.90);
+    border-color: rgba(150, 255, 190, 0.85);
+    color: #ffffff;
+}
+
+/* 跳年跟改速度不是一类操作，用暖色边区分一下 */
+.wb-ctl-year {
+    border-color: rgba(255, 210, 130, 0.55);
+    color: #ffd98a;
+}
+
+/* 只读文字也垫一层底：沙盘地表是亮绿色，11px 灰字直接压上去读不出来。 */
+.wb-ctl-dur {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+    color: #cfdae6;
+    background: rgba(9, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    margin-left: 6px;
+    white-space: nowrap;
+}
+
+/* 悬停说明那一行：高度写死，免得文字长短不一让控制条抖 */
+.wb-ctl-hint {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
+    color: #9fb0c4;
+    background: rgba(9, 12, 20, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    margin-left: 6px;
+    white-space: nowrap;
+}
+
+/* 矮屏（逻辑高 < 300）字号已经够小，只把控制条往上提一档，别压到日志区 */
+@media (max-height: 299px) {
+    .wb-ctl {
+        top: 24px;
+        gap: 3px;
+    }
+}
+
+/* ---------- 读数卡（Item 298）：本局时长 / 未接线的 AI 宣战 ----------
+   这两张卡只摆结果或占位，没有可点档位，所以不用 .wb-preset 的选中态；
+   .wb-readout 是那行主读数，字号跟预设按钮对齐，一眼能读。 */
+.wb-readout {
+    font-size: 9px;
+    line-height: 14px;
+    color: #e7eef6;
+    white-space: nowrap;
+}
+
+/* 还没接线的档位：灰掉，不许有 hover 高亮（点了没反应的东西不该看着能点） */
+.wb-preset-disabled {
+    color: #6b7787;
+    border-color: rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
 }

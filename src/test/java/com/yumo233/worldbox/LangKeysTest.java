@@ -221,6 +221,27 @@ class LangKeysTest {
     }
 
     /**
+     * 两个语言文件必须是合法 JSON：少一个逗号，Minecraft 会整份丢掉，屏幕上所有文字原样印成键名，
+     * 而按键逐行取值的测试照样能过（它只认行形状，不认整份结构）。
+     */
+    @Test
+    void language_files_are_valid_json() throws IOException {
+        for (String language : LANGUAGES) {
+            String resource = "assets/worldbox/lang/" + language + ".json";
+            try (InputStream in = LangKeysTest.class.getClassLoader().getResourceAsStream(resource)) {
+                assertNotNull(in, "classpath 里没有 " + resource);
+                String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+                try {
+                    assertTrue(com.google.gson.JsonParser.parseString(text).isJsonObject(),
+                            resource + " 顶层不是 JSON 对象");
+                } catch (RuntimeException e) {
+                    fail(resource + " 不是合法 JSON（缺逗号会让整个文件失效、文字全印成键名）：" + e.getMessage());
+                }
+            }
+        }
+    }
+
+    /**
      * 读 {@code assets/worldbox/lang/<language>.json} 的键值表（只给带 § 的模板用）。
      *
      * <p>值里的 {@code §}（JSON 转义）在这里还原成 {@code §}，不然测出来的模板和

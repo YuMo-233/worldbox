@@ -51,7 +51,7 @@ public final class HudResources {
      * {@code ach-toast.html} 三页与独立样式 {@code ending.css}（不并进 hud.css，避免与同批改
      * hud.css 的人撞车）。
      */
-    public static final String UI_VERSION = "22";
+    public static final String UI_VERSION = "24";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

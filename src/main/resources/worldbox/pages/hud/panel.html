@@ -11,8 +11,8 @@
         <div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div>
         <!-- 小视口档（GUI 视口高度 ≤400px）的 #selpanel 只有 63 高 = 标题 19 + 4×11，
              7 条城行画不下：第 5 行起折成标题行右端这个「+N」角标，角标不额外占行。
-             N 是被折掉的行数：城行 3（城墙 / 粮食 / 联盟）、军行 1（行军速度）。 -->
-        <div class="wb-sel-more wb-selcity" id="sel-more-city">+3</div>
+             N 是被折掉的行数：城行 7（城墙 / 粮食 / 联盟 + 幸福 / 科技 / 等级 / 疆域）、军行 1（行军速度）。 -->
+        <div class="wb-sel-more wb-selcity" id="sel-more-city">+7</div>
         <div class="wb-sel-more wb-selarmy" id="sel-more-army">+1</div>
         <div class="wb-hint wb-selhint wb-hidden" id="sel-hint"><translation>worldbox.hud.selection.hint</translation></div>
 
@@ -45,6 +45,30 @@
             <img class="wb-ico" src="/worldbox/icons/ally.png" alt="">
             <span class="wb-key" id="lb-alliance"><translation>worldbox.panel.alliance</translation></span>
             <span class="wb-val" id="sel-alliance">-</span>
+        </div>
+
+        <!-- 四行决策指标（item 258）：数值只从服务端快照来，行首图标复用左面板那 4 张 PNG。
+             接在城行末尾（既有行顺序不动）；预算给的面板高度只装得下 4 条行（缩放 1 放大档
+             20px/行），这四行在折线以下，靠 #selpanel 自己的滚动（滚轮 / 调试探针）翻出来。 -->
+        <div class="wb-row wb-selcity" id="sel-row-happiness">
+            <img class="wb-ico" src="/worldbox/icons/happiness.png" alt="">
+            <span class="wb-key" id="lb-happiness"><translation>worldbox.panel.happiness</translation></span>
+            <span class="wb-val" id="sel-happiness">-</span>
+        </div>
+        <div class="wb-row wb-selcity" id="sel-row-tech">
+            <img class="wb-ico" src="/worldbox/icons/tech.png" alt="">
+            <span class="wb-key" id="lb-tech"><translation>worldbox.panel.tech</translation></span>
+            <span class="wb-val" id="sel-tech">-</span>
+        </div>
+        <div class="wb-row wb-selcity" id="sel-row-tier">
+            <img class="wb-ico" src="/worldbox/icons/tier.png" alt="">
+            <span class="wb-key" id="lb-tier"><translation>worldbox.panel.tier</translation></span>
+            <span class="wb-val" id="sel-tier">-</span>
+        </div>
+        <div class="wb-row wb-selcity" id="sel-row-territory">
+            <img class="wb-ico" src="/worldbox/icons/territory.png" alt="">
+            <span class="wb-key" id="lb-territory"><translation>worldbox.panel.territory</translation></span>
+            <span class="wb-val" id="sel-territory">-</span>
         </div>
 
         <div class="wb-row wb-selarmy" id="sel-row-apolity">

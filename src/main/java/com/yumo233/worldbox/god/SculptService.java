@@ -90,11 +90,11 @@ public final class SculptService {
         MinecraftServer server = source.getServer();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，动不了地形（看服务端日志）");
+            return fail("沙盘维度没加载，动不了地形（服务端还没准备好，稍后重试）");
         }
         SandboxSim sim = SimHost.get(server);
         if (sim == null) {
-            return fail("模拟核心没起来，动不了地形（看服务端日志）");
+            return fail("模拟核心没起来，动不了地形（服务端还没准备好，稍后重试）");
         }
         int size = SandboxParams.get().size();
         if (centerX < 0 || centerZ < 0 || centerX >= size || centerZ >= size) {
@@ -145,7 +145,7 @@ public final class SculptService {
         MinecraftServer server = source.getServer();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，动不了地形（看服务端日志）");
+            return fail("沙盘维度没加载，动不了地形（服务端还没准备好，稍后重试）");
         }
         State state = state(server);
         if (!state.queue.isEmpty()) {

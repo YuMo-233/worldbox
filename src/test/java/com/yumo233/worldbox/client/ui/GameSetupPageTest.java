@@ -67,6 +67,36 @@ class GameSetupPageTest {
         assertTrue(!html.contains("按 J"), "键位提示不能硬编码在这个页面里");
     }
 
+    /**
+     * Item 298 的两张新卡：本局时长（读数）与 AI 宣战（占位骨架）。
+     *
+     * <p>AI 宣战卡没有服务端字段，所以它的两个选项**不许**进可点清单 ——
+     * 一旦进了，玩家点它会发一个服务端不认识的规则名，回执是报错。</p>
+     */
+    @Test
+    void duration_and_ai_war_cards_exist_without_clickable_ai_war() throws IOException {
+        String html = resource("worldbox/pages/hud/setup.html");
+        for (String id : new String[]{"card-duration", "title-duration", "detail-duration", "duration-now",
+                "card-aiWar", "title-aiWar", "detail-aiWar"}) {
+            assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
+        }
+        assertTrue(html.contains("id=\"aiWar-on\"") && html.contains("id=\"aiWar-off\""), "AI 宣战的两个档位节点要在页面上");
+        // id 不许用 preset- 前缀：那个前缀是「真预设档位」的合同（SetupSimpleModeTest 会拿它和 SetupPresets 对表），
+        // 这张卡还没接线，用了就会把合同弄假。
+        assertTrue(!SetupButtons.clickableIds().contains("aiWar-on"), "AI 宣战还没接线，不能进可点清单");
+        assertTrue(!SetupButtons.clickableIds().contains("aiWar-off"), "AI 宣战还没接线，不能进可点清单");
+    }
+
+    /** 状态条的控制条（Item 298）：档位直选、快进一年、剩余时长三样都得有节点。 */
+    @Test
+    void status_bar_grows_a_control_row() throws IOException {
+        String html = resource("worldbox/pages/hud/status.html");
+        for (String id : new String[]{"ctl", "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4",
+                "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint"}) {
+            assertTrue(html.contains("id=\"" + id + "\""), "status.html 缺元素 id=" + id);
+        }
+    }
+
     @Test
     void status_bar_grows_a_phase_chip() throws IOException {
         String html = resource("worldbox/pages/hud/status.html");

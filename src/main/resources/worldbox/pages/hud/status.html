@@ -33,5 +33,18 @@
             <span class="wb-txt" id="countdown">0.0s</span>
         </div>
     </div>
+    <!-- Item 298：控制条。速度档一排 0/1/2/4/8 + 快进一年 + 剩余时长。
+         文案（含剩余时长）全部由 AuiHud 每 tick 写；静态标签走语言键，切语言整块跟着变。
+         pointer-events: none —— HUD 不许吃世界里的点击，命中判定由 AuiHud 自己算包围盒。 -->
+    <div id="ctl" class="wb-ctl">
+        <div class="wb-ctl-btn" id="ctl-speed-0"><translation>worldbox.hud.ctl.speed0</translation></div>
+        <div class="wb-ctl-btn" id="ctl-speed-1"><translation>worldbox.hud.ctl.speed1</translation></div>
+        <div class="wb-ctl-btn" id="ctl-speed-2"><translation>worldbox.hud.ctl.speed2</translation></div>
+        <div class="wb-ctl-btn" id="ctl-speed-4"><translation>worldbox.hud.ctl.speed4</translation></div>
+        <div class="wb-ctl-btn" id="ctl-speed-8"><translation>worldbox.hud.ctl.speed8</translation></div>
+        <div class="wb-ctl-btn wb-ctl-year" id="ctl-year"><translation>worldbox.hud.ctl.year</translation></div>
+        <div class="wb-ctl-dur" id="ctl-dur"><translation>worldbox.hud.dash</translation></div>
+        <div class="wb-ctl-hint" id="ctl-hint"></div>
+    </div>
 </body>
 </html>

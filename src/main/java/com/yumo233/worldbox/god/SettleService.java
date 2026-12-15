@@ -55,11 +55,11 @@ public final class SettleService {
         MinecraftServer server = source.getServer();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，放不了移民（看服务端日志）");
+            return fail("沙盘维度没加载，放不了移民（服务端还没准备好，稍后重试）");
         }
         SandboxSim sim = SimHost.get(server);
         if (sim == null) {
-            return fail("模拟核心没起来，放不了移民（看服务端日志）");
+            return fail("模拟核心没起来，放不了移民（服务端还没准备好，稍后重试）");
         }
         String cityName = name == null ? "" : name.trim();
         if (cityName.isEmpty()) {

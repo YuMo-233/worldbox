@@ -49,9 +49,9 @@ public final class SetupPresets {
                     preset("wildAiPolities", "0", "无"),
                     preset("wildAiPolities", "3", "少量"),
                     preset("wildAiPolities", "6", "一些"))),
-            new Card("godToolsEnabled", "上帝工具", "给自己开上帝按钮，房主专属", List.of(
-                    preset("godToolsEnabled", "false", "关"),
-                    preset("godToolsEnabled", "true", "开"))));
+            new Card("godToolsEnabled", "上帝工具", "开＝只有房主有上帝按钮；关＝所有 OP 都能用", List.of(
+                    preset("godToolsEnabled", "false", "所有 OP"),
+                    preset("godToolsEnabled", "true", "仅房主"))));
 
     /** 扁平化后的全部预设，顺序与页面一致。 */
     public static final List<Preset> PRESETS;

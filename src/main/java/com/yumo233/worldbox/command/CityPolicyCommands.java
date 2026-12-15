@@ -77,7 +77,7 @@ public final class CityPolicyCommands {
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
-            return fail("模拟核心没起来，改不了城策（看服务端日志）", cityId);
+            return fail("模拟核心没起来，改不了城策（服务端还没准备好，稍后重试）", cityId);
         }
         City city = sim.city(cityId);
         if (city == null) {

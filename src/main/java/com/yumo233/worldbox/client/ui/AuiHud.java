@@ -121,6 +121,11 @@ public final class AuiHud {
 
         // Item 242：地图图层行与图例的文档同样跟 HUD 绑死，关 HUD / 离开沙盘时一起拆
         MapLayerHud.detach();
+        // 命中框与注入桥都跟文档走：文档拆了就别把旧矩形留着，否则关掉 HUD 之后原位还能吃世界点击。
+        CONTROL_BOXES.clear();
+        AiscaffoldBridge.uninstall(controlBarBridge);
+        controlBarBridge = null;
+        lastHintText = "";
         if (statusDoc == null && selectionDoc == null) {
             return;
         }
@@ -178,8 +183,23 @@ public final class AuiHud {
         return true;
     }
 
-    /** 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshSpeedBox()}。 */
-    private static final java.util.List<SetupHitTest.Box> SPEED_BOXES = new java.util.ArrayList<>();
+    /**
+     * 控制条上可点的元素 id，顺序与页面一致（Item 298）。
+     *
+     * <p>{@code chip-speed} 也吃进来：它是老的循环倍速芯片，点它照样轮下一档，
+     * 跟控制条上的直选档并存，谁也没挡谁。</p>
+     */
+    private static final List<String> CONTROL_IDS = List.of(
+            "chip-speed", "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year");
+
+    /** 控制条 / 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshControlBoxes()}。 */
+    private static final java.util.List<SetupHitTest.Box> CONTROL_BOXES = new java.util.ArrayList<>();
+    /** 上一次写进 {@code #ctl-hint} 的悬停说明，只在变的时候写 DOM。 */
+    private static String lastHintText = "";
+    /** HUD 的 mcadb 注入桥句柄：装过一次就不重装（单例槽，重复注册会顶掉别人）。 */
+    private static Object controlBarBridge;
+    /** 上一次打时长探针日志的整行文案，只在变的时候打。 */
+    private static String lastDurationText = "";
     /** 上一次打探针日志的速度 / 倒计时文案，只在变的时候打。 */
     private static String lastSpeedText = "";
     private static String lastCountdownText = "";
@@ -204,14 +224,21 @@ public final class AuiHud {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
             statusGeneration = generation;
             statusKey = "";
+            // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
+            lastHintText = "";
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
-        // 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
-        refreshSpeedBox();
+        // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
+        refreshControlBoxes();
+        ensureInputBridge();
+        // 速度档点亮、剩余时长、悬停说明：三样都每帧对账，量不到就空着，不编数字。
+        paintControlButtons(snapshot);
+        String duration = durationText(snapshot);
+        updateControlHint();
         hudOffNotice = false;
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
-                + countdown + "|" + phase;
+                + countdown + "|" + phase + "|" + duration;
         if (key.equals(statusKey)) {
             return;
         }
@@ -222,6 +249,14 @@ public final class AuiHud {
         setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
         setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
         setText(statusDoc, "countdown", countdown);
+        setText(statusDoc, "ctl-dur", duration);
+        // 探针：云端判据读这一行的「剩=/约=/总=」三个数，不靠看图数（Item 298）。
+        if (!duration.equals(lastDurationText)) {
+            lastDurationText = duration;
+            WorldBoxMod.LOGGER.info("[worldbox] 时长 剩={} 当前天={} 总天={} 速度={}",
+                    duration, snapshot.day(), GameDuration.totalDays(maxGameMinutes(), snapshot.speed()),
+                    snapshot.speed());
+        }
         // 探针：状态条这两格是 item 262 的判据来源（云端 grep 这两行就够，不靠看图）。
         if (!speed.equals(lastSpeedText) || !countdown.equals(lastCountdownText)) {
             lastSpeedText = speed;
@@ -593,6 +628,9 @@ public final class AuiHud {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> rects = Commands.literal("rects")
                 .executes(context -> printRects(context.getSource()));
+        // item 258：把选中面板滚到底并打印四行决策指标（标签 / 数值 / 行首图标加载结果）。
+        LiteralArgumentBuilder<CommandSourceStack> panelscroll = Commands.literal("panelscroll")
+                .executes(context -> printPanelScroll(context.getSource()));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -603,15 +641,20 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).build());
-        } else if (ui.getChild("rects") == null) {
-            ui.addChild(rects.build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).build());
+        } else {
+            if (ui.getChild("rects") == null) {
+                ui.addChild(rects.build());
+            }
+            if (ui.getChild("panelscroll") == null) {
+                ui.addChild(panelscroll.build());
+            }
         }
         if (worldbox.getChild("godpanel") == null) {
             worldbox.addChild(godPanel.build());
@@ -623,6 +666,14 @@ public final class AuiHud {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> WorldBoxMod.LOGGER.info("[worldbox] {}", GodPanel.rectDebug()));
         source.sendSuccess(() -> Component.literal("上帝面板读数已写进日志（搜「上帝面板 来源=」）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui panelscroll}：把选中面板滚到底并打印四行决策指标的读数（item 258）。 */
+    private static int printPanelScroll(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(SelectionPanel::scrollToEndDebug);
+        source.sendSuccess(() -> Component.literal("面板滚动读数已写进日志（搜 PANEL-）"), false);
         return 1;
     }
 
@@ -691,36 +742,187 @@ public final class AuiHud {
     }
 
     /**
-     * 量倍速芯片（{@code #chip-speed}）的可点区域（item 262）。
+     * 量控制条与倍速芯片的可点区域（Item 298）。
      *
      * <p>为什么不直接给页面加 {@code aui-mouse-events}：加了 AUI 就会把世界里的左键点击也吃掉，选城就废了
      * （见类头那条注释）。所以跟上帝面板一样自己算包围盒、自己在 {@code InputEvent.MouseButton.Pre} 里判命中，
      * 云端脚本点坐标与真人点鼠标走的是同一份判定。</p>
      */
-    private static void refreshSpeedBox() {
-        SPEED_BOXES.clear();
-        Element chip = statusDoc == null ? null : statusDoc.getElementById("chip-speed");
-        if (chip == null || chip.getClassList().contains("wb-hidden")) {
+    /**
+     * HUD 控制条要接云端注入的 tap（{@code AiscaffoldBridge}，Item 298）。
+     *
+     * <p>没有界面开着的时候 {@code /api/input/tap} 直落世界点击，
+     * {@code InputEvent.MouseButton.Pre} 根本不会发（脚手架的 HumanPathInjector 那条路只在没有
+     * 原版界面时、且注册过回调时才走），控制条的命中判定就收不到任何注入坐标；
+     * 挂上这条桥之后，注入坐标与真人鼠标走的是同一份 {@link #controlTapped}。
+     * 桥上接不住的点（上帝面板那些 AUI 格子）交给装桥之前那份处理器（AUI 自己注册的）。</p>
+     */
+    private static void ensureInputBridge() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            // 有界面开着时注入槽归那个界面（设置页 / 外交面板自己会挂），别抢。
             return;
         }
-        if ("none".equals(chip.getComputedStyle().display)) {
+        if (AiscaffoldBridge.isCurrent(controlBarBridge)) {
             return;
         }
-        Element.DOMRect rect = chip.getBoundingClientRect();
-        if (rect == null || rect.width <= 0 || rect.height <= 0) {
+        controlBarBridge = AiscaffoldBridge.install("HUD 控制条", (guiX, guiY, button) -> {
+            if (button != 0) {
+                return false;
+            }
+            // 有界面开着时注入槽该归那个界面：控制条不能抛开面板偷偷发指令（面板自己会挂桥）。
+            if (Minecraft.getInstance().screen != null) {
+                return false;
+            }
+            return controlTapped(guiX, guiY);
+        });
+    }
+
+    private static void refreshControlBoxes() {
+        CONTROL_BOXES.clear();
+        if (statusDoc == null) {
             return;
         }
-        SPEED_BOXES.add(new SetupHitTest.Box("hud-speed", rect.x, rect.y, rect.width, rect.height));
+        for (String id : CONTROL_IDS) {
+            Element element = statusDoc.getElementById(id);
+            if (element == null || element.getClassList().contains("wb-hidden")) {
+                continue;
+            }
+            if ("none".equals(element.getComputedStyle().display)) {
+                continue;
+            }
+            Element.DOMRect rect = element.getBoundingClientRect();
+            if (rect == null || rect.width <= 0 || rect.height <= 0) {
+                continue;
+            }
+            CONTROL_BOXES.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+        }
+    }
+
+    /** 控制条上当前速度那一档点亮，其余归零（每帧按快照对账，不在客户端另记一份状态）。 */
+    private static void paintControlButtons(SimSnapshot snapshot) {
+        if (statusDoc == null) {
+            return;
+        }
+        int speed = snapshot.speed();
+        for (String id : CONTROL_IDS) {
+            if (!id.startsWith("ctl-speed-")) {
+                continue;
+            }
+            Element element = statusDoc.getElementById(id);
+            if (element == null) {
+                continue;
+            }
+            boolean on = ControlBar.speedOf(id) == speed;
+            boolean marked = element.getClassList().contains("wb-ctl-on");
+            if (on && !marked) {
+                element.getClassList().add("wb-ctl-on");
+            } else if (!on && marked) {
+                element.getClassList().remove("wb-ctl-on");
+            }
+        }
+    }
+
+
+
+    /** 剩余时长那一格（Item 298）：{@code 剩 3600 天（约 30 分钟）}。 */
+    private static String durationText(SimSnapshot snapshot) {
+        int minutes = maxGameMinutes();
+        if (snapshot.speed() <= 0) {
+            return HudText.tr("worldbox.hud.duration.paused");
+        }
+        if (!GameDuration.limited(minutes)) {
+            return HudText.tr("worldbox.hud.duration.unlimited");
+        }
+        return HudText.tr("worldbox.hud.duration.left",
+                Long.toString(GameDuration.remainingDays(snapshot.day(), minutes, snapshot.speed())),
+                Long.toString(GameDuration.remainingMinutes(snapshot.day(), minutes, snapshot.speed())));
     }
 
     /**
-     * 这一击落在倍速芯片上吗？落在就切一档并返回 {@code true}（调用方要 {@code setCanceled}，别让世界也吃到）。
+     * 规则里的单局时长（现实分钟，0 = 不限）。
      *
-     * <p>速度是房主权限，所以走服务端指令 {@code /worldbox speed <n>}：非房主会被服务端挡下并回执，
-     * 玩家看到的是「只有房主能改速度」，不是点了没反应。</p>
+     * <p>没收到对局状态就按「不限」算：宁可写「不限时长」，也不自己编一个默认值 ——
+     * 屏幕上这个数必须是服务端真在跑的那个。</p>
      */
-    public static boolean speedTapped(double guiX, double guiY) {
-        if (SetupHitTest.hit(SPEED_BOXES, guiX, guiY) == null) {
+    private static int maxGameMinutes() {
+        GameUiStatePayload state = GameUiClientState.snapshot();
+        if (state == null || state.fields() == null) {
+            return GameDuration.NO_LIMIT_MINUTES;
+        }
+        for (String entry : state.fields()) {
+            if (entry == null) {
+                continue;
+            }
+            int split = entry.indexOf('|');
+            if (split <= 0 || !"maxGameMinutes".equals(entry.substring(0, split))) {
+                continue;
+            }
+            try {
+                return Integer.parseInt(entry.substring(split + 1).trim());
+            } catch (NumberFormatException exception) {
+                return GameDuration.NO_LIMIT_MINUTES;
+            }
+        }
+        return GameDuration.NO_LIMIT_MINUTES;
+    }
+
+    /**
+     * 悬停说明（Item 298）：鼠标压在哪一格上，就往 {@code #ctl-hint} 写一句这格是干什么的。
+     *
+     * <p>对着一排 {@code 1×/2×/4×/8×}，玩家猜不出「这一档一天走几秒」，更猜不出「+1 年」会推进多少；
+     * 悬停给一句话就够，不弹窗、不占版面。指针不在任何一格上就写回默认那一行。</p>
+     */
+    private static void updateControlHint() {
+        if (statusDoc == null) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        String key = "worldbox.hud.ctl.hint.idle";
+        if (minecraft != null && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
+            double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+            double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                    minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+            String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
+            if (id != null) {
+                key = controlHintKey(id);
+            }
+        }
+        String text = HudText.tr(key);
+        if (text.equals(lastHintText)) {
+            return;
+        }
+        lastHintText = text;
+        setText(statusDoc, "ctl-hint", text);
+    }
+
+    private static String controlHintKey(String id) {
+        return switch (id) {
+            case "chip-speed" -> "worldbox.hud.ctl.hint.chip";
+            case "ctl-speed-0" -> "worldbox.hud.ctl.hint.speed0";
+            case "ctl-speed-1" -> "worldbox.hud.ctl.hint.speed1";
+            case "ctl-speed-2" -> "worldbox.hud.ctl.hint.speed2";
+            case "ctl-speed-4" -> "worldbox.hud.ctl.hint.speed4";
+            case "ctl-speed-8" -> "worldbox.hud.ctl.hint.speed8";
+            case "ctl-year" -> "worldbox.hud.ctl.hint.year";
+            default -> "worldbox.hud.ctl.hint.idle";
+        };
+    }
+
+    /**
+     * 这一击落在控制条 / 倍速芯片上吗？落在就执行并返回 {@code true}（调用方要 {@code setCanceled}，别让世界也吃到）。
+     *
+     * <p>速度与跳年都是房主权限，所以走服务端指令（{@code /worldbox speed <n>}、{@code /worldbox time jump <n>}）：
+     * 非房主会被服务端挡下并回执，玩家看到的是「只有房主能改」，不是点了没反应。</p>
+     */
+    public static boolean controlTapped(double guiX, double guiY) {
+        if (statusDoc == null) {
+            // 文档不在（HUD 关掉 / 还没建）：屏幕上没有控制条，别把这一下算成命中。
+            return false;
+        }
+        String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
+        if (id == null) {
             return false;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -728,14 +930,17 @@ public final class AuiHud {
         if (minecraft == null || snapshot == null) {
             return true;
         }
-        int current = snapshot.speed();
-        int next = current <= 0 ? 1 : current >= 8 ? 1 : current * 2;
         if (minecraft.player == null || minecraft.player.connection == null) {
             notifyPlayer("worldbox.hud.speed.host_only");
             return true;
         }
-        minecraft.player.connection.sendCommand("worldbox speed " + next);
-        WorldBoxMod.LOGGER.info("[worldbox] 倍速芯片点击 当前={} 目标={}", current, next);
+        String command = ControlBar.command(id, snapshot.speed());
+        if (command == null) {
+            // 命中区里有映射不认识的格子：照旧吃掉，别把 HUD 上的点击漏进世界。
+            return true;
+        }
+        minecraft.player.connection.sendCommand(command);
+        WorldBoxMod.LOGGER.info("[worldbox] {} 当前天={}", ControlBar.logName(id, snapshot.speed()), snapshot.day());
         return true;
     }
 
@@ -755,7 +960,9 @@ public final class AuiHud {
     /** 每个页面里各浮层的根元素 id（探针只认这几个，别的 id 不打印）。 */
     private static List<String> rootIds(String path) {
         return switch (path) {
-            case STATUS_PATH -> List.of("status");
+            // Item 298：控制条那一排也要在 RECT- 日志里读得到（判据点它的中心，得先知道矩形）。
+            case STATUS_PATH -> List.of("status", "ctl", "ctl-speed-0", "ctl-speed-1", "ctl-speed-2",
+                    "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint");
             case SELECTION_PATH -> List.of("panel");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
@@ -776,7 +983,7 @@ public final class AuiHud {
     /** 每个页面里代表「一行」的 class（探针按它遍历，日志里带行 id 方便对号）。 */
     private static List<String> rowClasses(String path) {
         return switch (path) {
-            case STATUS_PATH -> List.of("wb-chip");
+            case STATUS_PATH -> List.of("wb-chip", "wb-ctl-btn");
             case EVENTLOG_PATH -> List.of("wb-log-row");
             case SELECTION_PATH, PANEL_PATH -> List.of("wb-row");
             // Item 200：上帝面板的按钮 / tab 也是「行」，探针按它遍历
