@@ -205,9 +205,14 @@ rect_count() { # <el 前缀>
 god_hitbox() { # id -> "cx cy"（屏幕坐标）
   case "$1" in
     god-slot-*)
-      local idx=${1#god-slot-} bar x y w h cw
+      local idx=${1#god-slot-} bar x y w h cw src
       [ "${idx:-0}" -ge 1 ] 2>/dev/null && [ "$idx" -le 9 ] 2>/dev/null || return 1
-      bar=$(printf '%s' "${GOD_LATEST:-}" | grep -oE '快捷栏=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | tail -1 | tr -dc '0-9.,')
+      # GOD_LATEST 只在不套 $( ) 地调 god_info 时才留在主 shell 里；`GOD_D=$(god_info)` 这类写法
+      # 把赋值关进了子 shell，父 shell 里 GOD_LATEST 是空的 —— 快捷栏格就永远算不出坐标。
+      # 这里空了自己再问一次（函数本身就跑在命令替换的子 shell 里，问到的值当场用得上）。
+      src="${GOD_LATEST:-}"
+      [ -n "$src" ] || src=$(god_info)
+      bar=$(printf '%s' "$src" | grep -oE '快捷栏=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | tail -1 | tr -dc '0-9.,')
       [ -n "$bar" ] || return 1
       IFS=, read -r x y w h <<<"${bar}"
       cw=$(awk -v w="$w" 'BEGIN { printf "%.3f", w/9 }')
@@ -335,6 +340,7 @@ tap_elem() { # id label
   case "$1" in
     god-cell-*|god-cat-*|god-slot-*) aui_click "#$1" "$2" && return 0 ;;
   esac
+  note "  [诊断] 命中框读不到 $1：快照=${RECT_SNAP:-（未设）} 文件=$([ -f "${RECT_SNAP:-/nonexistent}" ] && echo 在 || echo 缺) 行数=$(rect_lines | grep -c . || true) 含该 id 的行=$(rect_lines | grep -acF "el=$1 " || true) 面板自报=$([ -n "${GOD_LATEST:-}" ] && echo 有 || echo 空)"
   note "  【失败】日志里读不到 $1 的命中框（$2）"; return 1
 }
 gui_scale() {
@@ -1072,7 +1078,7 @@ fi
 # 详情面板把 12 格全露出来，探针这一轮就必然打出 12 条 el=wb-god-cell:* —— 拿到列表再挑。
 probe_rects
 G_CELLS_RECT=$(rect_lines \
-  | grep -aoE "el=wb-god-cell:[a-zA-Z0-9_-]+ " | sed "s/^el=wb-god-cell://;s/ $//" | awk "!seen[$0]++")
+  | grep -aoE "el=wb-god-cell:[a-zA-Z0-9_-]+ " | sed "s/^el=wb-god-cell://;s/ $//" | awk '!seen[$0]++')
 note "  G 段详情面板里的能力格：$(printf "%s" "$G_CELLS_RECT" | tr "\n" " " | cut -c1-300)"
 # 放哪个格：优先放火（判据 G525 认的就是 disaster.fire 的回执）；面板里没有放火格才退到任何一格。
 G_FIRE_ID="god-cell-disaster-fire"
