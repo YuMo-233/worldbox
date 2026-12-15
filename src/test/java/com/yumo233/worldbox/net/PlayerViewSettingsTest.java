@@ -99,6 +99,23 @@ class PlayerViewSettingsTest {
         assertEquals(aAfter.events(), bAfter.events());
         assertEquals(2, bAfter.cities().size());
         assertEquals(1, bAfter.armies().size());
+
+        System.out.println("[item329] A: selected=" + a.selectedText()
+                + " hud=" + (a.hud ? "on" : "off")
+                + " labels=" + (a.labels ? "on" : "off")
+                + " armies=" + (a.armiesOn ? "on" : "off")
+                + " panel=" + (a.panel ? "on" : "off")
+                + " log=" + (a.log ? "on" : "off")
+                + " territory=" + a.territoryModeText()
+                + " signature=" + aAfter.signature());
+        System.out.println("[item329] B: selected=" + b.selectedText()
+                + " hud=" + (b.hud ? "on" : "off")
+                + " labels=" + (b.labels ? "on" : "off")
+                + " armies=" + (b.armiesOn ? "on" : "off")
+                + " panel=" + (b.panel ? "on" : "off")
+                + " log=" + (b.log ? "on" : "off")
+                + " territory=" + b.territoryModeText()
+                + " signature=" + bAfter.signature());
     }
 
     @Test
