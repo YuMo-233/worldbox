@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.pixel;
 
+import java.util.Locale;
+
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -25,10 +27,13 @@ import org.lwjgl.opengl.GL11;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
+import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
@@ -242,6 +247,8 @@ public final class SandboxPixelRenderer {
         // 每 5 秒最多打一条，形如 [far-view] mode=ortho dist=<相机离海平面高度> band=<档> vhh=<正交视野半高>。
         logFarView(minecraft, band, viewHalfHeight);
 
+        // Item 297：比例读数 —— 判据 ① 读它量「房宽 vs 人高」的像素比。
+        logScale(minecraft, band, worldLocked, pixelsPerCell);
         // Item 225：把灾害圆盘投影成屏幕矩形打一行 [disaster-region]（判据读它当采样区）。
         // 用这一帧真正的相机 / 投影矩阵（和画远景同一套），所以采样区是程序算的、不是写死的。
         {
@@ -347,7 +354,30 @@ public final class SandboxPixelRenderer {
                 RenderSystem.setShaderFogEnd(fogEnd);
                 main.bindWrite(true);
             }
+        } else if (worldLocked) {
+            // Item 297：最远段也走像素管线 —— 居民与城市画成 1x1 / 2x2 画布像素的点，
+            // 画进同一张精灵缓冲（合成时 Quantize=0，原色直出），不再直画主画面。
+            // 以前这里直画居民纸片：位置错位、不进像素管线，而且最远段没有城市点，
+            // 就成了「有人没房」。
+            spriteTarget = ensureSpriteTarget(artWidth, artHeight);
+            try {
+                spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+                spriteTarget.clear(Minecraft.ON_OSX);
+                spriteTarget.copyDepthFrom(target);
+                spriteTarget.bindWrite(true);
+                RenderSystem.setShaderFogStart(1.0E7F);
+                RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                PixelDotLayer.Result dots = PixelDotLayer.render(canvasView, canvasProjection);
+                logPixelFar(band, dots, artWidth, artHeight, pixelsPerCell);
+            } finally {
+                RenderSystem.setShaderFogStart(fogStart);
+                RenderSystem.setShaderFogEnd(fogEnd);
+                main.bindWrite(true);
+            }
+            ResidentRenderer.clearStats();
         } else {
+            // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
             // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
             // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
@@ -649,6 +679,73 @@ public final class SandboxPixelRenderer {
         loggedBoardSize = boardSize;
         LOGGER.info("[worldbox] sandbox art {}x{} from {}x{} scale {} band {} worldLocked {}",
                 artWidth, artHeight, screenWidth, screenHeight, scale, band.id(), worldLocked);
+    }
+
+    /**
+     * Item 297 比例读数：最近一座城的房宽（格）对比人高（格），以及世界锁死画布下
+     * 两者各占多少画布像素。判据 ① 读它量「房人比例」（目标约 2.4-3:1，或房宽收到 5-9 格）。
+     * 每 5 秒最多一条。
+     */
+    private static long lastScaleLogMillis;
+
+    private static void logScale(Minecraft minecraft, PixelBand.Band band, boolean worldLocked,
+                                 double pixelsPerCell) {
+        long now = System.currentTimeMillis();
+        if (now - lastScaleLogMillis < 5000L) {
+            return;
+        }
+        lastScaleLogMillis = now;
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null || snapshot.cities().isEmpty()) {
+            LOGGER.info("[worldbox] [scale] band={} 城=0 没有城可定标", band.id());
+            return;
+        }
+        Vec3 cam = minecraft.gameRenderer.getMainCamera().getPosition();
+        // 取 tier 最高的城（同级取离相机最近的）：房宽按 tier 查表，报最高的那座才量得出上限。
+        SimSnapshot.CityInfo nearest = null;
+        int nearestTier = -1;
+        double nearestDist = Double.MAX_VALUE;
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            double dx = city.x() + 0.5 - cam.x;
+            double dz = city.z() + 0.5 - cam.z;
+            double dist = dx * dx + dz * dz;
+            if (city.tier() > nearestTier || (city.tier() == nearestTier && dist < nearestDist)) {
+                nearestTier = city.tier();
+                nearestDist = dist;
+                nearest = city;
+            }
+        }
+        int tier = CityPlots.clampTier(nearest.tier());
+        int houseWidth = CityPlots.HOUSE_MAX[tier];
+        float personHeight = ResidentRenderer.PERSON_HEIGHT;
+        String ratioText = String.format(Locale.ROOT, "%.2f", houseWidth / personHeight);
+        if (worldLocked) {
+            LOGGER.info("[worldbox] [scale] band={} 城=#{} tier={} 房宽={}格 一格像素={} 房宽像素={} 人高像素={} 比={} 口径=房宽格/人高格",
+                    band.id(), nearest.id(), tier, houseWidth,
+                    String.format(Locale.ROOT, "%.2f", pixelsPerCell),
+                    String.format(Locale.ROOT, "%.1f", houseWidth * pixelsPerCell),
+                    String.format(Locale.ROOT, "%.2f", personHeight * pixelsPerCell),
+                    ratioText);
+        } else {
+            // 近段透视：像素宽度随距离变，比例只跟格数有关，与距离无关。
+            LOGGER.info("[worldbox] [scale] band={} 城=#{} tier={} 房宽={}格 比={} 口径=房宽格/人高格（近段透视，像素随距离变）",
+                    band.id(), nearest.id(), tier, houseWidth, ratioText);
+        }
+    }
+
+    /** Item 297 最远段像素点层读数：居民点 / 城点数量与画布尺寸。每 5 秒最多一条。 */
+    private static long lastPixelFarLogMillis;
+
+    private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
+                                    int artWidth, int artHeight, double pixelsPerCell) {
+        long now = System.currentTimeMillis();
+        if (now - lastPixelFarLogMillis < 5000L) {
+            return;
+        }
+        lastPixelFarLogMillis = now;
+        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={}",
+                band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
+                String.format(Locale.ROOT, "%.2f", pixelsPerCell));
     }
 
     /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */

@@ -180,11 +180,11 @@ void main() {
     }
 
     if (best == SeaIndex) {
-        // 海面：底色保留网格里按深度分层的真实水色（color），只用两档原版水色掺一点、
-        // 加一套 bayer 明暗抖动（不再用固定的两档蓝把深度盖平）。
-        vec3 sea = share >= threshold ? SeaLight : SeaDark;
-        vec3 seaOut = mix(sea, color, 0.9) * (share >= threshold ? 1.03 : 0.97);
-        fragColor = vec4(mix(color, seaOut, q), 1.0);
+        // Item 297：海面不再掺两档原版水色、也不再 bayer 明暗抖动。盘外「回」字海环是
+        // far_voxel 直画进主画面的（平滑、不抖），盘内要是抖，相机跨棋盘边时边界两侧
+        // 就有一条明暗断口。统一成原水色直出：深度分层的真实水色保留，像素风只作用在
+        // 陆地上，盘内盘外抖动口径一致，断口收敛。
+        fragColor = vec4(color, 1.0);
         return;
     }
 

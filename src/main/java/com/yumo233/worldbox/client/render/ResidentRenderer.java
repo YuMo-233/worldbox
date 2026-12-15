@@ -843,6 +843,13 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 生命周期 / 统计
 
+    /** Item 297：最远段不再画居民纸片（改画像素点层，见 PixelDotLayer），把统计清掉，
+     * 别让上一帧的读数留在 /worldbox sprite info 里。 */
+    public static void clearStats() {
+        resetStats();
+        lastFrameValid = false;
+    }
+
     private static void resetStats() {
         statActive = 0;
         statNear = 0;
