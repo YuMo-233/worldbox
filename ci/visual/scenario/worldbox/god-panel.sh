@@ -930,10 +930,16 @@ if [ -n "$HOVER_BOX" ] && read -r HX HY <<<"$HOVER_BOX" && [ -n "${HX:-}" ] && [
   cli "/worldbox view godhover $HX $HY" >/dev/null
   sleep 0.4
   shot "god-hover-name"
-  read -r EX EY EW EH <<<"$(awk -v x="$HX" -v y="$HY" 'BEGIN {
-    cx = x - 70; if (cx < 0) cx = 0; cy = y - 30; if (cy < 0) cy = 0;
-    printf "%d %d %d %d", cx, cy, 140, 54 }')"
-  crop_closeup god-hover-name "$OUT/god-hover-name.png" "$(gui_scale)" "$EX" "$EY" "$EW" "$EH"
+  # 特写按**面板根矩形**裁（跟名字条那张同一套）：悬停名是贴在格子上方的一行小字，
+  # 只框 140x54 的小窗里几乎全是平涂底色，判据会把它当黑帧（unique 570 < 800）。
+  E_RECT=$(client_log | grep -a "上帝面板 来源=AUI" | tail -1 | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+  if [ -n "${E_RECT:-}" ]; then
+    read -r FX FY FW FH <<<"$(printf '%s' "$E_RECT" | tr ',' ' ')"
+    read -r EX EY EW EH <<<"$(awk -v x="$FX" -v y="$FY" -v w="$FW" -v h="$FH" 'BEGIN {
+      cx = x - 20; if (cx < 0) cx = 0; cy = y - 26; if (cy < 0) cy = 0;
+      printf "%d %d %d %d", cx, cy, w + 40, h + 34 }')"
+    crop_closeup god-hover-name "$OUT/god-hover-name.png" "$(gui_scale)" "$EX" "$EY" "$EW" "$EH"
+  fi
   cli '/worldbox view godhover off' >/dev/null
 else
   note "  【失败】读不到能力格的命中框，悬停这一段无从验（先看上面的命中框日志）"

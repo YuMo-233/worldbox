@@ -75,6 +75,17 @@ public final class GodPanel {
 
     /** 这一 tick 缓存的命中框（GUI 坐标）：按钮 + tab。 */
     private static final List<SetupHitTest.Box> BOXES = new ArrayList<>();
+
+    /**
+     * 这一帧面板<b>该落</b>的位置（{@link GodPanelLayout#place} 算出来的左上角）。
+     *
+     * <p>为什么要单独记：{@code update()} 跑在渲染钩子里，此时 {@code getBoundingClientRect()}
+     * 拿到的还是「没落位」的几何（根 rect 是 (0,0,面板自然宽,自然高)，一行一行竖着堆）。
+     * 命令线程（{@code /worldbox ui rects}）才读得到落位后的真矩形 —— 两者差一个
+     * {@code (placed.x - rect.x, placed.y - rect.y)} 的平移。命中框必须按「画出来的位置」算，
+     * 否则面板明明在屏幕中间，{@link #tap} 却在左上角那片虚空里找格子，真人和脚本都点不中。
+     */
+    private static Box lastPlaced;
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
     /** 上一次打日志的「12 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
@@ -164,10 +175,19 @@ public final class GodPanel {
      *        点在面板外面返回 {@code false}
      */
     public static boolean tap(double guiX, double guiY) {
-        if (!attached || doc == null || !doc.isActive() || BOXES.isEmpty()) {
+        if (!attached || doc == null || !doc.isActive()) {
+            LOGGER.info("[worldbox] [god-tap] x={} y={} 面板不在（attached={} doc={}）",
+                    fmt(guiX), fmt(guiY), attached, doc != null);
             return false;
         }
+        // 现算一遍命中框再判：注入的 tap 可能落在两帧之间、或落位还没生效的当拍到达；
+        // 用上一帧的缓存会「面板明明在眼前却点不中」。真鼠标点也走这里，同样受益。
+        boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
+        boolean full = !near || DETAIL.open();
+        cacheBoxes(full);
         String id = SetupHitTest.hit(BOXES, guiX, guiY);
+        LOGGER.info("[worldbox] [god-tap] x={} y={} full={} boxes={} hit={}",
+                fmt(guiX), fmt(guiY), full, BOXES.size(), id == null ? "-" : id);
         if (id == null) {
             return false;
         }
@@ -182,6 +202,11 @@ public final class GodPanel {
         }
         activate(id);
         return true;
+    }
+
+    /** 日志里的小数格式：坐标一律一位小数，云端脚本好 grep。 */
+    private static String fmt(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
     }
 
     /** {@code god-slot-N} → N；认不出来的返回 -1。 */
@@ -394,6 +419,8 @@ public final class GodPanel {
                     Math.max(GodHover.EDGE, (viewportHeight - rect.height) / 2.0),
                     rect.width, rect.height);
         }
+        // 先记下落点：命中框（cacheBoxes）与悬停都要按这个位置平移，不能等 inline 样式生效
+        lastPlaced = placed;
         String key = (DETAIL.open() ? "d" : "n") + viewportWidth + "x" + viewportHeight
                 + "|" + rect.width + "x" + rect.height + "|" + boxText(llm, 'f');
         if (key.equals(placementKey)) {
@@ -687,14 +714,24 @@ public final class GodPanel {
      */
     private static void cacheBoxes(boolean full) {
         BOXES.clear();
+        // 命中框一律换成「画出来的位置」：渲染钩子里读到的 rect 还是未落位的自然几何，
+        // 拿 lastPlaced 与它的差做平移（两者相等时平移为 0，落位前后都对）。
+        Element root = doc.getElementById("god");
+        Element.DOMRect rootRect = root == null ? null : root.getBoundingClientRect();
+        double dx = 0.0;
+        double dy = 0.0;
+        if (lastPlaced != null && rootRect != null) {
+            dx = lastPlaced.x() - rootRect.x;
+            dy = lastPlaced.y() - rootRect.y;
+        }
         if (!full) {
             for (int i = 0; i < slotIds.size() && i < GodRecents.SLOTS; i++) {
-                addBox("god-slot-" + i, doc.getElementById("god-slot-" + i));
+                addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
             }
         } else {
             for (GodActionKind.Group group : GodActionKind.Group.values()) {
                 Element cat = doc.getElementById("god-cat-" + group.htmlSuffix());
-                addBox("cat-" + group.htmlSuffix(), cat);
+                addBox("cat-" + group.htmlSuffix(), cat, dx, dy);
             }
             for (GodActionKind kind : GodActionKind.values()) {
                 // 详情面板里 12 个格全露，所以命中框也要全存（不然点得到、却查不到矩形）
@@ -703,7 +740,7 @@ public final class GodPanel {
                 }
                 Element cell = doc.getElementById(kind.htmlId());
                 // 命中框用页面 id：跟 DOM 同一串，云端脚本 grep 一眼对得上，不用背协议值
-                addBox(kind.htmlId(), cell);
+                addBox(kind.htmlId(), cell, dx, dy);
             }
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
@@ -989,7 +1026,7 @@ public final class GodPanel {
                 + (kind == null ? "-" : HudText.tr("worldbox.god.action." + kindKey(kind.id())));
     }
 
-    private static void addBox(String id, Element element) {
+    private static void addBox(String id, Element element, double dx, double dy) {
         if (element == null || element.getClassList().contains("wb-hidden")) {
             return;
         }
@@ -997,7 +1034,7 @@ public final class GodPanel {
         if (rect == null) {
             return;
         }
-        BOXES.add(new SetupHitTest.Box(id, rect.x, rect.y, rect.width, rect.height));
+        BOXES.add(new SetupHitTest.Box(id, rect.x + dx, rect.y + dy, rect.width, rect.height));
     }
 
     // ---------------------------------------------------------------- 点一下 → 动作包
