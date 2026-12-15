@@ -114,9 +114,20 @@ verdict=FAIL
 白占约 70%、黑占约 30%，亮地形 / 暗地形上都留得住一边。单测新增 `everyLineStyleCarriesBothBrightAndDarkInk`：
 四种线型各单独出几何，必须同时见 `AID_LIGHT` 与 `AID_DARK`。
 
+修完再跑云端（run 49581594184，head `da965a62`）全部判据 PASS：
+
+- `PASS 1 [north] … 图案 1113 px，近白 789 / 近黑 324，关时极端 50`（判据 5 北对四条同量级：近白约 789、近黑 324）；
+- `PASS 1 [south] … 图案 1115 px，近白 532 / 近黑 583，关时极端 108`（判据 5 南对同量级）；
+- 判据 2 / 3 / 4 仍按预期 PASS（探针两个联盟 + 独立国双线、图例 4 行带线型、关掉全 `line=none`）；
+- `verdict=PASS`，工具退出码 0。
+
 ## 没验的
 
-- 修完这一版的云端真跑：本机不跑 gradle / JVM，只走 CI；分支 `item308-colorblind` 的 run 结果见 PR 检查。
+## 没验的
+
+- 云端判据已验（见上一节 run 49581594184）；PR #150 的 build / game-test 连跑中，game-test 命中过两次与本单无关的
+  仿真侧偶发用例（`resident_walks_and_turns`、`g211_tick_budget_with_64_entities`，都是时序/个体数抖动），重跑通过即可，
+  不动本单的代码。
 - 人眼观感（线型粗细 / 亮度在软件渲染与真机上是否一致）：只承诺判据读数，不承诺好看。
 - 本检出里没有 `GATES.md`（`git ls-files` 无此文件），所以没往里追加条目；门禁命令就是上面那条
   `item308-gate.sh`，读数落在 `$VB_OUT_DIR/item308-gate.txt`。
