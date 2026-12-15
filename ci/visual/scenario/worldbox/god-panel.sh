@@ -739,9 +739,10 @@ note "  C 段分类（点 tab 后）：$(printf '%s' "$GOD_C2" | grep -oE '分�
 # 云端 docdump 恒空（AUI 调试服只挂 toast 文档），改成读点 tab 后那一轮 RECT 探针里的灾害格。
 C_RECTS=$(rect_lines | grep -aoE 'el=wb-god-cell:god-cell-disaster-[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++' | tr '\n' ' ')
 note "  C 段切换后探针里的灾害格：${C_RECTS:-（一个都没有）}"
-# 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
-C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
+# 灾害能力 id 从面板自报的快捷栏里挑；优先 fire —— G511b 要「点着 N 格」，别的灾害回执里没这个数。
+C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.fire$')
+[ -z "${C_ABILITY:-}" ] && C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
 # 能力格的 DOM id 带 god-cell- 前缀（god-hitbox / RECT 探针都按这套 id 认），探针 el = wb-god-cell:<该 id>。
 # 旧写法只把 disaster.fire 换成 disaster-fire，探针去找 wb-god-cell:disaster-fire，永远读不到（上一跑就红在这）。
 C_CELL="god-cell-$(printf '%s' "${C_ABILITY}" | tr '.' '-')"
@@ -807,7 +808,7 @@ RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* 
 # 挑哪一格去点：从用过的能力里挑一个**当前分类下真有命中框**的；快捷栏会跨分类，
 # 盲挑第一个 disaster.* 可能压根不在当前分类里，命不中就成了假红。
 D_ABILITY=""
-for _cand in $(printf '%s' "$RECENTS" | tr ',' '\n' | grep '^disaster\.'); do
+for _cand in $(printf '%s' "$RECENTS" | tr ',' '\n' | grep '^disaster\.' | awk '$0=="disaster.fire"{print;next}{rest[++n]=$0}END{for(i=1;i<=n;i++)print rest[i]}'); do
   if [ -n "$(rect_of "wb-god-cell:$_cand" 2>/dev/null)" ]; then D_ABILITY="$_cand"; break; fi
 done
 if [ -z "$D_ABILITY" ]; then
