@@ -176,7 +176,7 @@ def render(mode):
         lines.append(f"[worldbox] [trees-real] tag={kind} x0={x0} z0={z0} x1={x1} z1={z1} "
                      f"trunks={real} logs={real * 4} leaves={real * 20}")
         lines.append(f"[worldbox] [trees-sprite] tag={kind} x0={x0} z0={z0} x1={x1} z1={z1} "
-                     f"sprites={sprites} sites={sprites} version=1")
+                     f"sprites={sprites} sites={sprites} mesh_ready=1 version=1")
     return "\n".join(lines) + "\n"
 
 

@@ -18,6 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
 import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.block.BlockEvent;
 import net.neoforged.neoforge.event.level.ChunkEvent;
 import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerAboutToStartEvent;
@@ -135,6 +136,32 @@ public final class SandboxChunkManager {
         }
         // 这个区块可能已经排过队了（集合自动去重），升到 FULL 后由 tick 落笔。
         pendingRimChunks.add(pos.toLong());
+    }
+
+    /**
+     * 树方块被改（砍树 / 火烧 / 建造拆木构件）时，把所在区块 + 四邻重新排队扫：
+     * 树叶判定跨区块（±2 格），只重扫自己那一列会漏掉邻区块伸过来的叶子。
+     * 扫描在 server tick 里做（那时方块改动已落地），事件里只排队不读方块。
+     */
+    @SubscribeEvent
+    public static void onBlockPre(BlockEvent.Pre event) {
+        if (!(event.getLevel() instanceof ServerLevel level) || !SandboxDimension.isSandbox(level)) {
+            return;
+        }
+        BlockPos pos = event.getPosition();
+        BlockState state = level.getBlockState(pos);
+        if (!state.is(BlockTags.LOGS) && !state.is(BlockTags.LEAVES)) {
+            return;
+        }
+        SandboxParams params = SandboxParams.get();
+        int cx = pos.getX() >> 4;
+        int cz = pos.getZ() >> 4;
+        int[][] deltas = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] d : deltas) {
+            if (params.containsChunk(cx + d[0], cz + d[1])) {
+                SandboxTreeIndex.queueChunk(level, new ChunkPos(cx + d[0], cz + d[1]));
+            }
+        }
     }
 
     private static boolean isEdgeChunk(SandboxParams params, int chunkX, int chunkZ) {

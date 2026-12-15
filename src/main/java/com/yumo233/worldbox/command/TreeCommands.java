@@ -80,16 +80,36 @@ public final class TreeCommands {
         return 1;
     }
 
+    /** 单次 count 最多扫的列数：256×256。门禁取样窗 160×160 在内；更大的读数要跨 tick 分批，别在服务器线程上一把梭。 */
+    private static final long MAX_SCAN_COLUMNS = 65536L;
+
     private static int count(CommandSourceStack source, String tag, int x0, int z0, int x1, int z1) {
         ServerLevel sandbox = source.getServer().getLevel(SandboxDimension.KEY);
         if (sandbox == null || !SandboxDimension.isSandbox(sandbox)) {
             source.sendFailure(Component.literal("这条指令要在沙盘维度里执行"));
             return 0;
         }
-        SandboxTreeIndex.Counts counts = SandboxTreeIndex.countIn(sandbox, x0, z0, x1, z1);
+        // 先限界再扫：矩形越出沙盘、或面积超上限，直接拒掉，别拿未限界的矩形去扫服务器线程
+        int minX = Math.min(x0, x1);
+        int maxX = Math.max(x0, x1);
+        int minZ = Math.min(z0, z1);
+        int maxZ = Math.max(z0, z1);
+        int size = com.yumo233.worldbox.sandbox.SandboxParams.get().size();
+        if (minX < 0 || minZ < 0 || maxX >= size || maxZ >= size) {
+            source.sendFailure(Component.literal("扫描矩形越出沙盘（0.." + (size - 1) + "）："
+                    + minX + "," + minZ + ".." + maxX + "," + maxZ));
+            return 0;
+        }
+        long columns = (long) (maxX - minX + 1) * (maxZ - minZ + 1);
+        if (columns > MAX_SCAN_COLUMNS) {
+            source.sendFailure(Component.literal("扫描范围过大：" + columns + " 列 > 上限 " + MAX_SCAN_COLUMNS
+                    + " 列（" + Math.sqrt(MAX_SCAN_COLUMNS) + "×" + Math.sqrt(MAX_SCAN_COLUMNS) + "），请分块数"));
+            return 0;
+        }
+        SandboxTreeIndex.Counts counts = SandboxTreeIndex.countIn(sandbox, minX, minZ, maxX, maxZ);
         String line = String.format(Locale.ROOT,
                 "[worldbox] [trees-real] tag=%s x0=%d z0=%d x1=%d z1=%d trunks=%d logs=%d leaves=%d",
-                tag, Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1),
+                tag, minX, minZ, maxX, maxZ,
                 counts.trunks(), counts.logs(), counts.leaves());
         WorldBoxMod.LOGGER.info(line);
         source.sendSuccess(() -> Component.literal(line), false);

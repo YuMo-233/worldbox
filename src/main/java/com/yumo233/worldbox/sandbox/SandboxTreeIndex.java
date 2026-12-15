@@ -65,7 +65,6 @@ public final class SandboxTreeIndex {
         // 先摘队列再处理：getChunk 可能触发加载事件，ChunkEvent.Load 又会往 PENDING 里加。
         List<Long> batch = new ArrayList<>(PENDING);
         PENDING.clear();
-        List<Long> fresh = new ArrayList<>();
         int done = 0;
         for (long packed : batch) {
             if (done >= SCAN_PER_TICK) {
@@ -81,13 +80,9 @@ public final class SandboxTreeIndex {
             }
             long[] sites = scanChunk(level, chunk, pos);
             BY_CHUNK.put(packed, sites);
-            for (long site : sites) {
-                fresh.add(site);
-            }
+            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
+            sendChunk(pos, sites);
             done++;
-        }
-        if (!fresh.isEmpty()) {
-            send(false, toArray(fresh), List.copyOf(level.players()));
         }
         return done;
     }
@@ -103,7 +98,7 @@ public final class SandboxTreeIndex {
                 all.add(site);
             }
         }
-        send(true, toArray(all), List.of(player));
+        send(true, 0, 0, toArray(all), List.of(player));
         WorldBoxMod.LOGGER.info("[worldbox] 树位置表发给 {}：{} 棵（已加载 {} 个区块）",
                 player.getGameProfile().getName(), all.size(), BY_CHUNK.size());
     }
@@ -120,11 +115,15 @@ public final class SandboxTreeIndex {
         return BY_CHUNK.size();
     }
 
-    private static void send(boolean reset, long[] sites, List<ServerPlayer> players) {
+    private static void sendChunk(ChunkPos pos, long[] sites) {
+        send(false, pos.x, pos.z, sites, List.copyOf(level.players()));
+    }
+
+    private static void send(boolean reset, int chunkX, int chunkZ, long[] sites, List<ServerPlayer> players) {
         if (players.isEmpty()) {
             return;
         }
-        TreeSitesPayload payload = new TreeSitesPayload(reset, sites);
+        TreeSitesPayload payload = new TreeSitesPayload(reset, chunkX, chunkZ, sites);
         for (ServerPlayer player : players) {
             PacketDistributor.sendToPlayer(player, payload);
         }
@@ -151,7 +150,7 @@ public final class SandboxTreeIndex {
             for (int dz = 0; dz < 16; dz++) {
                 int x = minX + dx;
                 int z = minZ + dz;
-                if (columnHasTree(chunk, x, z, minY, maxY, cursor)) {
+                if (columnHasTree(level, chunk, pos.x, pos.z, x, z, minY, maxY, cursor)) {
                     found.add(pack(x, z));
                 }
             }
@@ -160,13 +159,13 @@ public final class SandboxTreeIndex {
     }
 
     /** 一列是不是树：最高的一段原木，且原木附近有树叶（把城里的木构件排除掉）。 */
-    private static boolean columnHasTree(LevelChunk chunk, int x, int z, int minY, int maxY,
-                                         BlockPos.MutableBlockPos cursor) {
+    private static boolean columnHasTree(ServerLevel level, LevelChunk chunk, int selfChunkX, int selfChunkZ,
+                                         int x, int z, int minY, int maxY, BlockPos.MutableBlockPos cursor) {
         int top = chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15);
         int floor = Math.max(minY, top - SCAN_DEPTH);
         int logY = Integer.MIN_VALUE;
         for (int y = Math.min(top, maxY - 1); y >= floor; y--) {
-            BlockState state = chunk.getBlockState(cursor.set(x, y, z));
+            BlockState state = chunk.getBlockState(cursor.set(x & 15, y, z & 15));
             if (state.is(BlockTags.LOGS)) {
                 logY = y;
                 break;
@@ -175,10 +174,11 @@ public final class SandboxTreeIndex {
         if (logY == Integer.MIN_VALUE) {
             return false;
         }
-        return leavesNear(chunk, x, logY, z, minY, maxY, cursor);
+        return leavesNear(level, chunk, selfChunkX, selfChunkZ, x, logY, z, minY, maxY, cursor);
     }
 
-    private static boolean leavesNear(LevelChunk chunk, int x, int y, int z, int minY, int maxY,
+    private static boolean leavesNear(ServerLevel level, LevelChunk chunk, int selfChunkX, int selfChunkZ,
+                                      int x, int y, int z, int minY, int maxY,
                                       BlockPos.MutableBlockPos cursor) {
         for (int dy = -2; dy <= 5; dy++) {
             int wy = y + dy;
@@ -187,13 +187,35 @@ public final class SandboxTreeIndex {
             }
             for (int dx = -2; dx <= 2; dx++) {
                 for (int dz = -2; dz <= 2; dz++) {
-                    if (chunk.getBlockState(cursor.set(x + dx, wy, z + dz)).is(BlockTags.LEAVES)) {
+                    if (isLeafAt(level, chunk, selfChunkX, selfChunkZ, x + dx, wy, z + dz, cursor)) {
                         return true;
                     }
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * 读某世界坐标是不是树叶：先定位到<b>拥有它</b>的区块，再按局部坐标读。
+     *
+     * <p>LevelChunk.getBlockState 会把越界坐标绕回本区块，跨区块的叶子会读错；
+     * 所以这里先按 x&gt;&gt;4 / z&gt;&gt;4 找区块。邻区块没加载时算「没有树叶」：
+     * 宁可漏判一棵贴边的真树，也不拿未加载区块瞎猜、更不触发同步生成。</p>
+     */
+    private static boolean isLeafAt(ServerLevel level, LevelChunk self, int selfChunkX, int selfChunkZ,
+                                    int x, int y, int z, BlockPos.MutableBlockPos cursor) {
+        int cx = x >> 4;
+        int cz = z >> 4;
+        LevelChunk chunk;
+        if (cx == selfChunkX && cz == selfChunkZ) {
+            chunk = self;
+        } else if (level.hasChunk(cx, cz)) {
+            chunk = level.getChunk(cx, cz);
+        } else {
+            return false;
+        }
+        return chunk.getBlockState(cursor.set(x & 15, y, z & 15)).is(BlockTags.LEAVES);
     }
 
     /** 真实树读数：树干列（一棵树一个）/ 原木方块 / 树叶方块。命令和门禁共用。 */
@@ -214,18 +236,21 @@ public final class SandboxTreeIndex {
             for (int z = minZ; z <= maxZ; z++) {
                 int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
                 int floor = Math.max(minY, top - SCAN_DEPTH);
-                int logY = Integer.MIN_VALUE;
+                int topLog = Integer.MIN_VALUE;
                 for (int y = Math.min(top, maxY - 1); y >= floor; y--) {
                     BlockState state = level.getBlockState(cursor.set(x, y, z));
                     if (state.is(BlockTags.LOGS)) {
                         logs++;
-                        logY = y;
+                        // 自上往下扫，第一根原木就是最高树干；索引那边用的也是最高树干，两处锚点必须一致
+                        if (topLog == Integer.MIN_VALUE) {
+                            topLog = y;
+                        }
                     } else if (state.is(BlockTags.LEAVES)) {
                         leaves++;
                     }
                 }
-                if (logY != Integer.MIN_VALUE
-                        && leavesNearAt(level, x, logY, z, minY, maxY, cursor)) {
+                if (topLog != Integer.MIN_VALUE
+                        && leavesNearAt(level, x, topLog, z, minY, maxY, cursor)) {
                     trunks++;
                 }
             }

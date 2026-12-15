@@ -143,6 +143,8 @@ public final class FarSpriteRenderer {
     private static long dotStamp = Long.MIN_VALUE;
 
     private static int lastTreeQuads;
+    /** 上一次树网格重建真正摆进去的树干站点（越界的已剔除）；门禁用它数「画出来的树」。 */
+    private static long[] builtTreeSites = new long[0];
     private static int lastPileQuads;
     private static int lastPileCities;
     private static int lastHouseQuads;
@@ -293,6 +295,7 @@ public final class FarSpriteRenderer {
         lastLift = Float.NaN;
         lastDotStride = Integer.MIN_VALUE;
         lastTreeQuads = 0;
+        builtTreeSites = new long[0];
         lastPileQuads = 0;
         lastPileCities = 0;
         lastHouseQuads = 0;
@@ -595,6 +598,8 @@ public final class FarSpriteRenderer {
         Set<Long> dotCells = new HashSet<>();
         // Item 332：只画服务端登记的真实树干列，不再按调色板 + 哈希撒树。
         long[] sites = TreeSiteStore.snapshot();
+        long[] kept = new long[sites.length];
+        int keptN = 0;
         for (long site : sites) {
                 int x = (int) (site >> 32);
                 int z = (int) site;
@@ -602,6 +607,7 @@ public final class FarSpriteRenderer {
                     outOfBoard++;
                     continue;
                 }
+                kept[keptN++] = site;
                 float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
                 float wx = x + 0.5f;
                 float wz = z + 0.5f;
@@ -626,6 +632,7 @@ public final class FarSpriteRenderer {
         int quads = builder.quads;
         TREES.upload(builder);
         TREE_DOTS.upload(dots);
+        builtTreeSites = java.util.Arrays.copyOf(kept, keptN);
         lastTreeQuads = quads;
         lastTreeDots = dots.count;
         FarDebugStats.spriteRebuilds++;
@@ -634,6 +641,31 @@ public final class FarSpriteRenderer {
                         + "按远景顶面抬平 {} 棵（最多 {} 格）；树点 {} 颗（{}×{} 格最多一颗）；越界 {}",
                 stamp, sites.length, views.size(), quads, FarDebugStats.spriteBuildMillis,
                 buriedTrees, buriedMax, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT, outOfBoard);
+    }
+
+    /** 门禁用：真正摆进树网格的树干数（矩形内）；精灵层关掉时返回 0，挡住「表里有数但没画」的假绿。 */
+    public static int builtTreeCountIn(int x0, int z0, int x1, int z1) {
+        if (disabled()) {
+            return 0;
+        }
+        int minX = Math.min(x0, x1);
+        int maxX = Math.max(x0, x1);
+        int minZ = Math.min(z0, z1);
+        int maxZ = Math.max(z0, z1);
+        int n = 0;
+        for (long site : builtTreeSites) {
+            int x = (int) (site >> 32);
+            int z = (int) site;
+            if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 门禁用：上一帧树网格是否真的画出来了（精灵层关掉 / 没网格时为 false）。 */
+    public static boolean treeMeshReady() {
+        return !disabled() && lastTreeQuads > 0;
     }
 
     /** 点格去重用的 key。 */

@@ -34,10 +34,22 @@ public final class TreeRegions {
             return new Region(kind, 0, 0, size - 1, size - 1);
         }
         if ("city".equals(kind) && !cities.isEmpty()) {
+            // 城东侧放不下就换西 / 南 / 北侧；每个候选先钳进棋盘再用 nearCity 复核，
+            // 不许靠钳制把窗压进城圈里凑数（那样「城边」读数就含城了）。
             int[] city = cities.get(0);
-            int x0 = clamp(city[0] + city[2] + 12, MARGIN, size - MARGIN - win);
-            int z0 = clamp(city[1] - win / 2, MARGIN, size - MARGIN - win);
-            return new Region(kind, x0, z0, x0 + win - 1, z0 + win - 1);
+            int reach = city[2];
+            int[] xs = {city[0] + reach + 12, city[0] - reach - 12 - win + 1,
+                    city[0] - win / 2, city[0] - win / 2};
+            int[] zs = {city[1] - win / 2, city[1] - win / 2,
+                    city[1] + reach + 12, city[1] - reach - 12 - win + 1};
+            for (int i = 0; i < xs.length; i++) {
+                int x0 = clamp(xs[i], MARGIN, size - MARGIN - win);
+                int z0 = clamp(zs[i], MARGIN, size - MARGIN - win);
+                if (!nearCity(cities, x0, z0, x0 + win - 1, z0 + win - 1)) {
+                    return new Region(kind, x0, z0, x0 + win - 1, z0 + win - 1);
+                }
+            }
+            // 四个方向都压进城圈（棋盘太小塞不下）：落到下面避开城圈的通用扫描
         }
 
         Region best = null;

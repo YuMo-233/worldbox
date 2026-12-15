@@ -4,13 +4,14 @@
 输入是 item332.sh 从日志里 grep 出来的三行读数（每种取样区各一行）：
   [worldbox] [trees-region] kind=forest x0=.. z0=.. x1=.. z1=.. window=160
   [worldbox] [trees-real]   tag=forest x0=.. z0=.. x1=.. z1=.. trunks=N logs=N leaves=N
-  [worldbox] [trees-sprite] tag=forest x0=.. z0=.. x1=.. z1=.. sprites=N sites=N version=N
+  [worldbox] [trees-sprite] tag=forest x0=.. z0=.. x1=.. z1=.. sprites=N sites=N mesh_ready=0|1 version=N
 
 判据（不放宽）：
   1) forest / open / city 三个区都有读数，且读数矩形与 region 行一致；
   2) 每个区 abs(sprites - trunks) / max(1, trunks) <= 0.10；
   3) 空地区的 sprites <= max(5, 0.5 * 森林区 sprites)（空地明显比森林稀，挡住旧版均匀撒树）；
-  4) 缺行 / 解析失败判红。
+  4) 精灵行 mesh_ready 必须为 1（网格没建 / 精灵层关掉时判红，挡住「表里有数但没画」的假绿）；
+  5) 缺行 / 缺字段 / 解析失败判红（count 缺失不当 0）。
 末行打印 verdict=PASS|FAIL；失败退出码 1。
 """
 
@@ -25,6 +26,22 @@ KINDS = ("forest", "open", "city")
 KV = re.compile(r"(\w+)=(-?\d+)")
 
 
+REGION_KEYS = ("x0", "z0", "x1", "z1", "window")
+REAL_KEYS = ("x0", "z0", "x1", "z1", "trunks", "logs", "leaves")
+SPRITE_KEYS = ("x0", "z0", "x1", "z1", "sprites", "sites", "version", "mesh_ready")
+
+
+def _ints(line, keys):
+    """整数字段全要齐才算一行；缺任何一个返回 None（缺字段不当 0）。"""
+    got = dict(KV.findall(line))
+    out = {}
+    for k in keys:
+        if k not in got:
+            return None
+        out[k] = int(got[k])
+    return out
+
+
 def parse(text):
     regions = {}
     real = {}
@@ -32,16 +49,19 @@ def parse(text):
     for line in text.splitlines():
         if "[trees-region]" in line:
             m = re.search(r"kind=(\w+)", line)
-            if m:
-                regions[m.group(1)] = {k: int(v) for k, v in KV.findall(line)}
+            rec = _ints(line, REGION_KEYS)
+            if m and rec:
+                regions[m.group(1)] = rec
         elif "[trees-real]" in line:
             m = re.search(r"tag=(\w+)", line)
-            if m:
-                real[m.group(1)] = {k: int(v) for k, v in KV.findall(line)}
+            rec = _ints(line, REAL_KEYS)
+            if m and rec:
+                real[m.group(1)] = rec
         elif "[trees-sprite]" in line:
             m = re.search(r"tag=(\w+)", line)
-            if m:
-                sprites[m.group(1)] = {k: int(v) for k, v in KV.findall(line)}
+            rec = _ints(line, SPRITE_KEYS)
+            if m and rec:
+                sprites[m.group(1)] = rec
     return regions, real, sprites
 
 
@@ -60,7 +80,7 @@ def evaluate(text):
             check(False, f"region {kind}: 缺 [trees-region] 行")
             continue
         reg = regions[kind]
-        if reg.get("x1", 0) - reg.get("x0", 0) + 1 != 160 or reg.get("z1", 0) - reg.get("z0", 0) + 1 != 160:
+        if reg["x1"] - reg["x0"] + 1 != 160 or reg["z1"] - reg["z0"] + 1 != 160:
             check(False, f"region {kind}: 取样窗不是 160×160：{reg}")
         if kind not in real:
             check(False, f"real {kind}: 缺 [trees-real] 行")
@@ -70,18 +90,20 @@ def evaluate(text):
             continue
         r = real[kind]
         s = sprites[kind]
-        coords_ok = all(reg.get(k) == r.get(k) == s.get(k) for k in ("x0", "z0", "x1", "z1"))
+        coords_ok = all(reg[k] == r[k] == s[k] for k in ("x0", "z0", "x1", "z1"))
         check(coords_ok, f"{kind}: 三个读数矩形一致 x0/z0/x1/z1"
               + ("" if coords_ok else f" region={reg} real={r} sprite={s}"))
-        trunks = r.get("trunks", 0)
-        sp = s.get("sprites", 0)
+        if s["mesh_ready"] != 1:
+            check(False, f"{kind}: 树网格未就绪 mesh_ready={s['mesh_ready']}（没画树，别拿表里的数凑）")
+        trunks = r["trunks"]
+        sp = s["sprites"]
         err = abs(sp - trunks) / max(1, trunks)
         check(err <= TOLERANCE,
               f"{kind}: sprites={sp} trunks={trunks} 相对误差={err:.4f}（要求 <= {TOLERANCE:.2f}）")
 
     if "forest" in sprites and "open" in sprites:
-        forest_sp = sprites["forest"].get("sprites", 0)
-        open_sp = sprites["open"].get("sprites", 0)
+        forest_sp = sprites["forest"]["sprites"]
+        open_sp = sprites["open"]["sprites"]
         limit = max(OPEN_FLOOR, int(OPEN_RATIO * forest_sp))
         check(open_sp <= limit,
               f"open 稀疏：sprites={open_sp} <= {limit}（森林区 {forest_sp} 的 {OPEN_RATIO:.0%}，至少 {OPEN_FLOOR}）")
