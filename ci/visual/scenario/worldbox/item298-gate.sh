@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# Item 298 判据：只读 item298-ui.sh 落的读数，不读像素、不碰产品代码。
+#
+# 判什么：
+#   1. HUD 控制条 9 个格子都有非零包围盒（能点得到）；
+#   2. 点 8× 之后状态条里的速度真变成 8，且「总天数」跟着速度等比变（折算公式没写反）；
+#   3. 点 +1 年，天数往前跳 360（与设置页「1 年 = 360 天」同一把尺）；
+#   4. 设置页两张新卡有框、有字：#detail-duration 写了年数/天数/分钟，#duration-now 写了「剩 … 天」，
+#      #detail-aiWar 明说还没接上。
+#
+# 退出码：0 全过；1 有 FAIL。
+set -uo pipefail
+RESULT="${VB_OUT_DIR:-build}/item298-readings.txt"
+FAILS=0
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; FAILS=$((FAILS + 1)); }
+
+if [ ! -s "$RESULT" ]; then
+  echo "FAIL 读数文件不在：$RESULT"
+  echo "verdict=FAIL（没有读数，什么都没判）"
+  exit 1
+fi
+
+# ---- 1. 控制条 9 个格子都拍到非零框 ----
+missing=$(grep -c 'ctl #.*缺失' "$RESULT" || true)
+boxes=$(grep -c '^  ctl #.* = [0-9.-]* [0-9.-]* [0-9.-]* [0-9.-]*$' "$RESULT" || true)
+if [ "$boxes" -ge 9 ] && [ "$missing" -eq 0 ]; then
+  pass "控制条 9 格都有包围盒（实际 ${boxes} 条）"
+else
+  fail "控制条缺框：命中读数 ${boxes} 条、缺失 ${missing} 条（要求 9 条且无缺失）"
+fi
+zero=$(grep -E '^  ctl #.* = [0-9.-]+ [0-9.-]+ 0(\.0)? 0(\.0)?$' "$RESULT" | wc -l | tr -d ' ')
+if [ "$zero" -eq 0 ]; then pass "没有零宽零高的格子（都能点到）"; else fail "有 ${zero} 个格子宽高为 0"; fi
+
+# ---- 2. 8× 生效 + 折算公式等比 ----
+python3 - "$RESULT" <<'PY'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+def speeds(lines):
+    out = []
+    for line in lines:
+        m = re.search(r"时长\S*\s*\[worldbox\] 时长 剩=(\d+) 天 总天=(\d+) 速度=(\d+)", line)
+        if m:
+            out.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+    return out
+def status_speed():
+    best = None
+    for line in text:
+        if "状态条" not in line:
+            continue
+        m = re.search(r"速度=(\d+)", line)
+        if m:
+            best = int(m.group(1))
+    return best
+def say(ok, msg):
+    print(("PASS " if ok else "FAIL ") + msg)
+    return 0 if ok else 1
+fails = 0
+readings = speeds(text)
+eight = [x for x in readings if x[2] == 8]
+base = [x for x in readings if x[2] != 8]
+if len(readings) >= 2 and eight and base:
+    r0, t0, s0 = base[0]
+    r8, t8, s8 = eight[-1]
+    fails += say(s8 == 8, "点 8× 后速度读数=8（实际 %d）" % s8)
+    if s0 and s8:
+        expected = t0 * s8 / s0
+        fails += say(abs(t8 - expected) <= max(2, expected * 0.02),
+                     "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
+    fails += say(r8 > 0, "8× 时剩余天数仍为正（%d 天）" % r8)
+else:
+    fails += say(False, "日志里读不到可配对的「[worldbox] 时长 …」探针行（拿到 %d 条）" % len(readings))
+fails += say(status_speed() is not None, "状态条行带速度读数（实际 %s）" % status_speed())
+tap_line = [l for l in text if "控制条 速度点击" in l]
+fails += say(bool(tap_line) and "8" in tap_line[-1], "点 8× 那一下被产品收下：%s" % (tap_line[-1].strip() if tap_line else "日志里没有"))
+sys.exit(1 if fails else 0)
+PY
+[ $? -eq 0 ] || FAILS=$((FAILS + 1))
+
+# ---- 3. +1 年跳 360 天 ----
+jump=$(python3 - "$RESULT" <<'PY'
+import re, sys
+lines = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
+before = after = None
+for line in lines:
+    m = re.search(r"快进前 天=(\d+)", line)
+    if m: before = int(m.group(1))
+    m = re.search(r"快进后 天=(\d+)", line)
+    if m: after = int(m.group(1))
+tap = [l for l in lines if "控制条 快进一年" in l]
+if before is None or after is None:
+    print("no-reading")
+else:
+    print("%d %s %d" % (after - before, "hit" if tap else "miss", before))
+PY
+)
+case "$jump" in
+  no-reading) fail "+1 年：日志里没有快进前后的天数读数" ;;
+  *) set -- $jump
+     delta="$1"; hit="$2"
+     if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
+     elif [ "$delta" -ge 350 ] && [ "$delta" -le 400 ]; then pass "+1 年跳了 ${delta} 天（≈360，允许运行中的零头）";
+     else fail "+1 年只跳了 ${delta} 天（应 360）"; fi
+     [ "$hit" = hit ] || fail "点 +1 年那一下产品没打「控制条 快进一年」" ;;
+esac
+
+# ---- 4. 设置页两张新卡 ----
+card_line() { grep -E "^  $1 框 #$2 " "$RESULT" | tail -1; }
+for pair in "01d card-duration" "01a card-aiWar"; do
+  set -- $pair
+  line=$(grep -E "^  $1 框 #$2 " "$RESULT" | tail -1)
+  if [ -z "$line" ]; then fail "设置页 $2 没有框读数（DOM 没抓到）"; continue; fi
+  nums=$(echo "$line" | sed -n 's/.*#\S* \([-0-9.]*\) \([-0-9.]*\) \([-0-9.]*\) \([-0-9.]*\)$/\1 \2 \3 \4/p')
+  if [ -z "$nums" ]; then fail "设置页 $2 框读数没解析出来：$line"; continue; fi
+  set -- $nums
+  if python3 -c "import sys; sys.exit(0 if float('$3')>0 and float('$4')>0 else 1)"; then
+    pass "设置页 $2 有非零框（w=$3 h=$4）"
+  else
+    fail "设置页 $2 框是零尺寸（w=$3 h=$4）"
+  fi
+done
+
+txt() { grep -E "^  $1 文本 #$2 " "$RESULT" | tail -1 | sed "s/^  $1 文本 #$2 //"; }
+dur_detail=$(txt 01v detail-duration)
+dur_now=$(txt 01n duration-now)
+dur_log=$(grep -a '[worldbox] 时长卡' "$RESULT" | tail -1)
+
+if echo "$dur_detail" | grep -q "年" && echo "$dur_detail" | grep -q "天"; then
+  pass "时长卡总时长写了年数和天数：$dur_detail"
+else
+  fail "时长卡总时长读不到年/天（拿到：${dur_detail:-空}）"
+fi
+if echo "$dur_now" | grep -q "剩"; then pass "时长卡剩余读数在：$dur_now"; else fail "时长卡剩余读数读不到（拿到：${dur_now:-空}）"; fi
+if [ -n "$dur_log" ]; then pass "产品探针行在：$(echo "$dur_log" | sed 's/^ *//')"; else fail "日志里没有「[worldbox] 时长卡」探针行"; fi
+ai_war=$(txt 01p detail-aiWar)
+if echo "$ai_war" | grep -q "暂未开放\|not wired up"; then
+  pass "AI 宣战卡明说还没接上：$ai_war"
+else
+  fail "AI 宣战卡没写「暂未开放」（拿到：${ai_war:-空}）"
+fi
+
+echo "----"
+if [ "$FAILS" -eq 0 ]; then echo "verdict=PASS"; exit 0; fi
+echo "verdict=FAIL（${FAILS} 项没过）"
+exit 1

@@ -1371,3 +1371,87 @@ body.form-hidden #selpanel {
         height: 12px;
     }
 }
+
+/* ==================== 状态条下方的控制条（Item 298） ====================
+   速度原来只有一个循环倍速芯片：想直接到 8× 得连点三次，想暂停只能敲 /worldbox speed 0；
+   跳年更是纯指令。这条把两件事摆到界面上，右边常驻一行剩余时长。
+   坑：HUD 页面不能加 aui-mouse-events（会把世界里的左键点击一起吃掉，选城就废了），
+   所以这里只画、pointer-events: none，命中由 AuiHud 自己算包围盒。 */
+.wb-ctl {
+    position: fixed;
+    left: 6px;
+    top: 24px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    pointer-events: none;
+}
+
+.wb-ctl-btn {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 12px;
+    padding: 0 3px;
+    font-size: 9px;
+    color: #dfe7ef;
+    background: rgba(9, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.20);
+}
+
+/* 当前速度那一档点亮，跟「这局按的是哪一档」对得上 */
+.wb-ctl-on {
+    background: rgba(0, 140, 60, 0.90);
+    border-color: rgba(150, 255, 190, 0.85);
+    color: #ffffff;
+}
+
+/* 跳年跟改速度不是一类操作，用暖色边区分一下 */
+.wb-ctl-year {
+    border-color: rgba(255, 210, 130, 0.55);
+    color: #ffd98a;
+}
+
+.wb-ctl-dur {
+    font-size: 9px;
+    color: #9fb0c4;
+    margin-left: 4px;
+    white-space: nowrap;
+}
+
+/* 悬停说明那一行：高度写死，免得文字长短不一让控制条抖 */
+.wb-ctl-hint {
+    font-size: 9px;
+    color: #8b9bb0;
+    margin-left: 4px;
+    height: 12px;
+    white-space: nowrap;
+}
+
+/* 矮屏（逻辑高 < 300）字号已经够小，只把控制条往上提一档，别压到日志区 */
+@media (max-height: 299px) {
+    .wb-ctl {
+        top: 22px;
+        gap: 2px;
+    }
+}
+
+/* ---------- 读数卡（Item 298）：本局时长 / 未接线的 AI 宣战 ----------
+   这两张卡只摆结果或占位，没有可点档位，所以不用 .wb-preset 的选中态；
+   .wb-readout 是那行主读数，字号跟预设按钮对齐，一眼能读。 */
+.wb-readout {
+    font-size: 9px;
+    line-height: 14px;
+    color: #e7eef6;
+    white-space: nowrap;
+}
+
+/* 还没接线的档位：灰掉，不许有 hover 高亮（点了没反应的东西不该看着能点） */
+.wb-preset-disabled {
+    color: #6b7787;
+    border-color: rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+}

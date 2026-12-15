@@ -91,6 +91,31 @@
             </div>
             <div class="wb-card-note"><translation>worldbox.hud.setup.note.god_tools</translation></div>
         </div>
+        <!-- Item 298：本局时长（只读读数）。天数是「这局打多久 × 速度」折算出来的，
+             服务端没有「总天数」这个字段，所以只画不填，值由 GameSetupScreen 每帧算。 -->
+        <div class="wb-card wb-card-readout" id="card-duration">
+            <div class="wb-card-head">
+                <span class="wb-card-name" id="title-duration"><translation>worldbox.hud.setup.card.duration</translation></span>
+                <span class="wb-card-detail" id="detail-duration"></span>
+            </div>
+            <div class="wb-card-opts">
+                <span class="wb-readout" id="duration-now">-</span>
+            </div>
+            <div class="wb-card-note"><translation>worldbox.hud.setup.note.duration</translation></div>
+        </div>
+        <!-- Item 298：「AI 宣战」开关的骨架。服务端还没有这个规则字段（机制侧另开一项），
+             所以这里只摆位置与文案、按钮置灰不可点，等字段到了再接上。 -->
+        <div class="wb-card wb-card-readout" id="card-aiWar">
+            <div class="wb-card-head">
+                <span class="wb-card-name" id="title-aiWar"><translation>worldbox.hud.setup.card.ai_war</translation></span>
+                <span class="wb-card-detail" id="detail-aiWar"><translation>worldbox.hud.setup.ai_war.pending</translation></span>
+            </div>
+            <div class="wb-card-opts">
+                <div class="wb-btn wb-preset wb-preset-disabled" id="preset-aiWar-false"><translation>worldbox.hud.setup.ai_war.off</translation></div>
+                <div class="wb-btn wb-preset wb-preset-disabled" id="preset-aiWar-true"><translation>worldbox.hud.setup.ai_war.on</translation></div>
+            </div>
+            <div class="wb-card-note"><translation>worldbox.hud.setup.note.ai_war</translation></div>
+        </div>
     </div>
 
     <div class="wb-btn wb-adv-toggle" id="ui-advanced-toggle"><translation>worldbox.hud.setup.advanced</translation></div>

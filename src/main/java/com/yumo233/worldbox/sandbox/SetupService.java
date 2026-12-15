@@ -70,11 +70,11 @@ public final class SetupService {
     public static Outcome start(MinecraftServer server) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+            return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
         SandboxSim sim = SimHost.startEmpty(server);
         if (sim == null) {
-            return fail("模拟核心没起来，开不了局（看服务端日志）");
+            return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
         CityBuilder.clearAll(server);
         sim.setSpeed(0);
@@ -91,19 +91,19 @@ public final class SetupService {
     public static Outcome three(MinecraftServer server, Long seedArg) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+            return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
         long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
         SandboxSim sim = SimHost.startEmpty(server);
         if (sim == null) {
-            return fail("模拟核心没起来，开不了局（看服务端日志）");
+            return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
         CityBuilder.clearAll(server);
         sim.setSpeed(0);
 
         SetupSites.Grid grid = gridOf(server, sim);
         if (grid == null) {
-            return fail("高度图没就绪，算不出落点（看服务端日志）");
+            return fail("高度图没就绪，算不出落点（服务端还没准备好，稍后重试）");
         }
         // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
         int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
@@ -162,18 +162,18 @@ public final class SetupService {
     public static Outcome diplo(MinecraftServer server, ServerPlayer player, Long seedArg) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
-            return fail("沙盘维度没加载，开不了局（看服务端日志）");
+            return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
         long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
         SandboxSim sim = SimHost.startEmpty(server);
         if (sim == null) {
-            return fail("模拟核心没起来，开不了局（看服务端日志）");
+            return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
         sim.setSpeed(0);
 
         SetupSites.Grid grid = gridOf(server, sim);
         if (grid == null) {
-            return fail("高度图没就绪，算不出落点（看服务端日志）");
+            return fail("高度图没就绪，算不出落点（服务端还没准备好，稍后重试）");
         }
         // 城是 33×33 见方：落点离棋盘边至少「建成半径 + 2」，不然城会被棋盘边切掉
         int margin = com.yumo233.worldbox.build.CityPlots.buildRadius(2) + 2;
@@ -245,7 +245,7 @@ public final class SetupService {
     public static Outcome go(MinecraftServer server) {
         SandboxSim sim = SimHost.get(server);
         if (sim == null) {
-            return fail("模拟核心没起来（看服务端日志）");
+            return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
         }
         try {
             sim.setSpeed(1);
@@ -299,7 +299,7 @@ public final class SetupService {
         }
         SandboxSim sim = SimHost.get(server);
         if (sim == null) {
-            return fail("模拟核心没起来（看服务端日志）");
+            return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
         }
 
         SetupSites.Grid grid = gridOf(server, sim);
