@@ -81,10 +81,18 @@ public final class SimSyncService {
             return this.fallback;
         }
 
-        /** 某位玩家自己的那份；第一次取时按默认值建。 */
-        public Settings forPlayer(UUID playerId) {
-            return playerId == null ? this.fallback
-                    : this.players.computeIfAbsent(playerId, key -> new Settings());
+       /** 某位玩家自己的那份；第一次取时按默认值建。 */
+       public Settings forPlayer(UUID playerId) {
+           return playerId == null ? this.fallback
+                   : this.players.computeIfAbsent(playerId, key -> new Settings());
+       }
+
+        /** 按当前世界把所有人（含离线玩家与控制台）的旧选中清掉。 */
+        void normalizeAll(SimView view) {
+            normalizeSelection(view, this.fallback);
+            for (Settings st : this.players.values()) {
+                normalizeSelection(view, st);
+            }
         }
     }
 
@@ -287,18 +295,23 @@ public final class SimSyncService {
         if (players.isEmpty()) {
             return;
         }
+        state.store.normalizeAll(view);
         SandboxSim live = SimHost.get(server);
         List<SimSnapshot.ResidentInfo> residents = live == null
                 ? List.of()
                 : activeResidentInfos(live, players);
         SimSnapshot world = baseWorld(server, view, residents);
-        for (ServerPlayer player : players) {
-            Settings st = settings(server, player);
-            normalizeSelection(view, st);
-            SimSnapshot mine = personalize(world, st)
-                    .withGodAllowed(GodPermissions.allowed(server, player));
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
-            state.lastSentSignature.put(player.getUUID(), mine.signature());
+       for (ServerPlayer player : players) {
+           Settings st = settings(server, player);
+           SimSnapshot mine = personalize(world, st)
+                   .withGodAllowed(GodPermissions.allowed(server, player));
+            long sig = mine.signature();
+            Long last = state.lastSentSignature.get(player.getUUID());
+            if (last != null && last == sig) {
+                continue;
+            }
+           PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            state.lastSentSignature.put(player.getUUID(), sig);
         }
     }
 
@@ -368,15 +381,15 @@ public final class SimSyncService {
         }
         List<ServerPlayer> players = sandboxPlayers(server);
         state.lastBuildMillis = now;
+        SimView view = sim.snapshot();
+        state.store.normalizeAll(view);
         if (players.isEmpty()) {
             return;
         }
-        SimView view = sim.snapshot();
         SimSnapshot world = baseWorld(server, view, activeResidentInfos(sim, players));
         int sent = 0;
         for (ServerPlayer player : players) {
             Settings st = settings(server, player);
-            normalizeSelection(view, st);
             SimSnapshot mine = personalize(world, st)
                     .withGodAllowed(GodPermissions.allowed(server, player));
             long sig = mine.signature();
