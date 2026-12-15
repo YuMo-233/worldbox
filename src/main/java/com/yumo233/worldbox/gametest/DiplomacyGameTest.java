@@ -2,9 +2,14 @@ package com.yumo233.worldbox.gametest;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.tree.CommandNode;
+import com.yumo233.worldbox.advisor.MailDigest;
+import com.yumo233.worldbox.advisor.MailLabeler;
+
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.net.DiplomacyViewPayload;
+
 import com.yumo233.worldbox.net.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Alliance;
@@ -669,6 +674,71 @@ public class DiplomacyGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_na_bonus_display");
     }
 
+    /**
+     * G282：反提带附言——类型和附言都是玩家当场选的，不是跟着收到的那封走。
+     *
+     * <p>钉三件事：新信的类型 = 传进来的类型（且不等于原来那封）；新信的附言 = 传进来的字符串；
+     * 信箱摘要行里真能看见这行附言（不是只存在字段里）。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g282")
+    public static void diplomacy_counter_carries_note(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SandboxSim sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        int quarter = sim.size() / 4;
+        int threeQuarters = sim.size() * 3 / 4;
+        sim.foundCityForce(a, quarter, quarter, 20, "甲城");
+        sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
+
+        sim.setStance(a, b, Stance.WAR);
+        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
+        check(sent.ok(), "求和信发不出去：" + sent.message());
+        DiplomacyMail parent = sent.mail();
+        check(parent != null, "发信没带回信对象");
+
+        String note = "CTR-NOTE-7139";
+        check(MailType.VASSAL != MailType.PEACE, "反提类型得跟原来那封不一样");
+        DiplomacyOffice.Result countered =
+                sim.diplomacy().respond(sim, parent.id, b, MailStatus.COUNTERED, MailType.VASSAL, note);
+        check(countered.ok(), "反提被拒：" + countered.message());
+        DiplomacyMail fresh = countered.mail();
+        check(fresh != null, "反提没带回新信对象");
+        check(fresh.type == MailType.VASSAL, "反提类型没跟着传进来的走：" + fresh.type);
+        check(fresh.type != parent.type, "反提类型跟原来那封一样了：" + fresh.type);
+        check(note.equals(fresh.note), "附言丢了：" + fresh.note);
+        check(fresh.fromPolityId == b && fresh.toPolityId == a, "反提的收发方反了");
+
+        MailLabeler labels = new MailLabeler() {
+            @Override
+            public String kind(int typeOrdinal) {
+                return "事项" + typeOrdinal;
+            }
+
+            @Override
+            public String status(int statusOrdinal) {
+                return "状态" + statusOrdinal;
+            }
+
+            @Override
+            public String phrase(String key, Object... args) {
+                return key + java.util.Arrays.toString(args);
+            }
+        };
+        DiplomacyViewPayload.MailView view = new DiplomacyViewPayload.MailView(
+                fresh.id, fresh.fromPolityId, "乙国（2 号）", fresh.toPolityId, "甲国（1 号）",
+                fresh.createdDay, fresh.type.ordinal(), fresh.status.ordinal(), 3, fresh.note);
+        String line = MailDigest.line(view, labels);
+        String outline = MailDigest.outline(view, labels);
+        check(line.contains(note), "收件箱行里没有附言：" + line);
+        check(outline.contains(note), "发件箱行里没有附言：" + outline);
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplomacy_counter_carries_note");
+    }
+
+
     // ------------------------------------------------------------ 工具
 
     /** 走完「要求附庸 → 对方接受」。 */
@@ -686,7 +756,8 @@ public class DiplomacyGameTest {
         check(alliance.has(a) && alliance.has(b), "结盟没成功");
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {        GameService.resetForTesting(server);
+    private static SandboxSim freshGame(MinecraftServer server) {
+        GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
         CityBuilder.setPersistenceEnabled(false);

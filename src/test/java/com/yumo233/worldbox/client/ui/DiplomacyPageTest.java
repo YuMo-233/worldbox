@@ -40,7 +40,8 @@ class DiplomacyPageTest {
                 // 空栏占位（item 216 打回：空栏必须写「暂无」）
                 "inbox-empty", "outbox-empty", "alliance-empty", "truce-empty", "targets-empty",
                 // 写信 / 答复
-                "ui-type", "type-prev", "ui-send", "input-target", "input-note",
+                // 八种事项各占一格（item 259：点一下就选中，不再循环切换）
+                "ui-type", "type-row-0", "ui-send", "input-target", "input-note",
                 // 附庸区块（item 208；item 216 原来那份顶部两栏已让位，ui-suzerain 没了）
                 "vassal-self", "vassal-request", "vassal-row-0", "vassal-line-0", "vassal-free-0",
         };
@@ -50,7 +51,8 @@ class DiplomacyPageTest {
         // 固定行池：每边 8 行、联盟/停战各 8 行 —— 数量必须跟 DiplomacyScreen 的常量对齐
         for (int i = 0; i < 8; i++) {
             for (String prefix : new String[] {"inbox-row-", "inbox-line-", "inbox-accept-",
-                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-"}) {
+                    "inbox-reject-", "inbox-counter-", "outbox-row-", "outbox-line-", "target-line-",
+                    "type-row-"}) {
                 assertTrue(html.contains("id=\"" + prefix + i + "\""), "缺行池元素 id=" + prefix + i);
             }
         }

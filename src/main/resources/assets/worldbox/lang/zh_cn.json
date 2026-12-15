@@ -246,7 +246,10 @@
   "worldbox.diplomacy.headline": "%s%s，%s 天内回复",
   "worldbox.diplomacy.digest.header": "信箱：%s 封等你答复",
   "worldbox.diplomacy.row.received": "第 %s 天 · %s%s · %s",
+  "worldbox.diplomacy.target_name_id": "%s（%s 号）",
   "worldbox.diplomacy.row.sent": "第 %s 天 · 你寄给「%s」 · %s · %s",
+
+  "worldbox.diplomacy.row.note": "（附言：%s）",
   "worldbox.diplomacy.full.header": "你的信箱（%s 封待答复）",
   "worldbox.diplomacy.full.inbox": "收到",
   "worldbox.diplomacy.full.outbox": "寄出",

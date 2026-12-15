@@ -128,7 +128,7 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 已经下发给 DOM 的标签列宽（按 id 记），没变就不再写内联样式。 */
     private final Map<String, Integer> labelWidths = new HashMap<>();
 
-    /** 写信区当前选的事项（在 {@link MailType} 里循环）。 */
+    /** 写信区当前选的事项（列表里点中的那一格，下标进 {@link MailType}）。 */
     private int typeIndex = 0;
 
     /** 宣战 / 背叛第一次点下时的时间戳；没在等确认是 {@code Long.MIN_VALUE}。 */
@@ -140,12 +140,24 @@ public class DiplomacyScreen extends ApricityScreen {
     /** 写信对象那几行对应的王国 id（点一下填进输入框）。 */
     private final int[] targetIds = new int[ROWS];
 
+
+    /** 玩家在目标列表里点中的那一个（0 = 还没选）；写信只认它，不认手打的数字。 */
+    private int pickedTargetId = 0;
+
     /** 这一帧真的画上去的写信对象（诊断逐行报字段用；比重新取一次视图可靠）。 */
     private final DiplomacyViewPayload.TargetView[] targetRows =
             new DiplomacyViewPayload.TargetView[ROWS];
 
     /** 上一次吐出去的写信对象读数，避免每 tick 刷屏。 */
     private String targetDump = "";
+
+    /** 上一次吐出去的目标可选行读数，避免每 tick 刷屏。 */
+    private String targetPickDump = "";
+    /** 上一次吐出去的事项选信读数，避免每 tick 刷屏。 */
+    private String kindDump = "";
+
+    private String inboxKeyDump = "";
+    private String outboxKeyDump = "";
 
     /**
      * 「联盟栏够得着」自测的阶段：0 = 还没开始，1 = 已下发滚动、等缓动走，2 = 测完不再跑。
@@ -222,6 +234,9 @@ public class DiplomacyScreen extends ApricityScreen {
         logHintFit();
         logEmptyColumns();
         logTargetRows();
+        logKindPick();
+        logInboxKeys();
+        logOutboxKeys();
         probeAllianceScroll();
         dumpHitBoxes();
     }
@@ -320,8 +335,10 @@ public class DiplomacyScreen extends ApricityScreen {
                 return "target-line-" + i;
             }
         }
-        if (target.closest("#type-prev") != null) {
-            return "type-prev";
+        for (int i = 0; i < MailType.values().length; i++) {
+            if (target.closest("#type-row-" + i) != null) {
+                return "type-row-" + i;
+            }
         }
         if (target.closest("#ui-send") != null) {
             return "ui-send";
@@ -349,17 +366,17 @@ public class DiplomacyScreen extends ApricityScreen {
         }
         int row = rowOf(id);
         if (id.startsWith("inbox-accept-")) {
-            respond(inboxIds[row], DiplomacyActionPayload.OPTION_ACCEPT, null);
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_ACCEPT, null, "");
             return true;
         }
         if (id.startsWith("inbox-reject-")) {
-            respond(inboxIds[row], DiplomacyActionPayload.OPTION_REJECT, null);
+            respond(inboxIds[row], DiplomacyActionPayload.OPTION_REJECT, null, "");
             return true;
         }
         if (id.startsWith("inbox-counter-")) {
-            // 反提 = 回一封同类型的信给对方（事项沿用收到的那封）。
+            // 反提 = 用「当前选的事项 + 当前写的附言」回一封信给对方（item 259：以前跟着收到的那封走）。
             respond(inboxIds[row], DiplomacyActionPayload.OPTION_COUNTER,
-                    DiplomacyActionPayload.typeAt(typeIndexOfRow(row)));
+                    selectedType(), noteText());
             return true;
         }
         if (id.startsWith("target-line-")) {
@@ -374,11 +391,23 @@ public class DiplomacyScreen extends ApricityScreen {
             case "vassal-request":
                 onVassalClicked(overlordId);
                 return true;
-            case "type-prev":
-                typeIndex = (typeIndex + 1) % MailType.values().length;
-                confirmSince = Long.MIN_VALUE;
-                painted = "";
+            case "type-row-0":
+            case "type-row-1":
+            case "type-row-2":
+            case "type-row-3":
+            case "type-row-4":
+            case "type-row-5":
+            case "type-row-6":
+            case "type-row-7": {
+                int picked = Integer.parseInt(id.substring("type-row-".length()));
+                if (picked >= 0 && picked < MailType.values().length) {
+                    typeIndex = picked;
+                    confirmSince = Long.MIN_VALUE;
+                    painted = "";
+                    logKindPick();
+                }
                 return true;
+            }
             case "ui-send":
                 onSendClicked();
                 return true;
@@ -409,7 +438,9 @@ public class DiplomacyScreen extends ApricityScreen {
             return boxes;
         }
         addBox(boxes, "ui-send");
-        addBox(boxes, "type-prev");
+        for (int i = 0; i < MailType.values().length; i++) {
+            addBox(boxes, "type-row-" + i);
+        }
         addBox(boxes, "vassal-request");
         for (int i = 0; i < VASSAL_ROWS; i++) {
             addBox(boxes, "vassal-free-" + i);
@@ -478,30 +509,28 @@ public class DiplomacyScreen extends ApricityScreen {
         bridge = null;
     }
 
-    /** 点一下对象行就把编号填进输入框：玩家不用背数字。 */
+    /** 点一下对象行就把选中编号记下来（输入框只负责把编号显示出来，不再让人手打）。 */
     private void fillTarget(int polityId) {
+        pickedTargetId = polityId;
         Element input = document == null ? null : document.getElementById("input-target");
-        if (input == null) {
-            return;
+        if (input != null) {
+            input.setValue(String.valueOf(polityId));
+            flash(text("worldbox.diplomacy.target_picked", polityId));
         }
-        input.setValue(String.valueOf(polityId));
-        flash(text("worldbox.diplomacy.target_picked", polityId));
+        // 点选读数（item 259 G280）：判据要断言「点第 N 行 → 真正会寄出去的编号就是第 N 行的编号」，
+        // 所以当场把「刚点到的编号」和「targetPolity() 现在返回的」成对报一次，两个数相同才算点中。
+        probeLog("[diplo-pick] 编号=" + polityId + " 当前=" + targetPolity()
+                + " 输入=" + blankAsDash(textOf("input-target")));
     }
 
-    private int typeIndexOfRow(int row) {
-        DiplomacyViewPayload view = DiplomacyClientState.snapshot();
-        if (view == null) {
-            return -1;
-        }
-        List<DiplomacyViewPayload.MailView> inbox = view.inbox();
-        if (row < 0 || row >= inbox.size()) {
-            return -1;
-        }
-        return inbox.get(row).typeOrdinal();
-    }
 
-    private void respond(long mailId, String option, MailType counterType) {
-        send(DiplomacyActionPayload.ofRespond(mailId, option, counterType));
+    /**
+     * 反提：把「这条附言 + 玩家选的事务类型」回一封信给对方。
+     *
+     * <p>附言跟信走（不是记在面板里），所以附言从 {@link #noteText()} 现取。</p>
+     */
+    private void respond(long mailId, String option, MailType counterType, String note) {
+        send(DiplomacyActionPayload.ofRespond(mailId, option, counterType, note));
     }
 
     /**
@@ -581,6 +610,9 @@ public class DiplomacyScreen extends ApricityScreen {
         Arrays.fill(targetRows, null);
         boolean[] inboxButtons = new boolean[ROWS];
 
+        /** 收件箱这一行要不要摆「接受 / 拒绝」：威胁类不摆。 */
+        boolean[] inboxReplies = new boolean[ROWS];
+
         String dayText;
         String pendingText;
         String roleText;
@@ -616,6 +648,10 @@ public class DiplomacyScreen extends ApricityScreen {
                 inboxIds[i] = mail.id();
                 inboxLines[i] = MailDigest.line(mail, labels);
                 inboxButtons[i] = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
+                // 威胁 = 对方拿条件来压你：摆出「接受」等于替玩家认了对方的条件，
+                // 所以只留反提（用玩家自己选的事项回一封信）。
+                inboxReplies[i] = inboxButtons[i]
+                        && mail.typeOrdinal() != MailType.THREAT.ordinal();
             }
             List<DiplomacyViewPayload.MailView> outbox = view.outbox();
             for (int i = 0; i < Math.min(outbox.size(), ROWS); i++) {
@@ -688,8 +724,8 @@ public class DiplomacyScreen extends ApricityScreen {
             boolean inboxRow = inboxLines[i] != null && !inboxLines[i].isEmpty();
             setRow("inbox-row-" + i, inboxRow);
             setText("inbox-line-" + i, inboxLines[i]);
-            setButton("inbox-accept-" + i, inboxButtons[i]);
-            setButton("inbox-reject-" + i, inboxButtons[i]);
+            setButton("inbox-accept-" + i, inboxReplies[i]);
+            setButton("inbox-reject-" + i, inboxReplies[i]);
             setButton("inbox-counter-" + i, inboxButtons[i]);
 
             boolean outboxRow = !outboxLines[i].isEmpty();
@@ -715,6 +751,14 @@ public class DiplomacyScreen extends ApricityScreen {
         for (int i = 0; i < ROWS; i++) {
             setText("target-line-" + i, targetLines[i]);
             setRow("target-line-" + i, !targetLines[i].isEmpty(), "block");
+        }
+
+        MailType[] kinds = MailType.values();
+        MailType current = selectedType();
+        for (int i = 0; i < kinds.length; i++) {
+            // 选中态靠 baseClass 传进去：setButtonClass 是拿整串类名比对的，事后追加不生效。
+            setButtonClass("type-row-" + i, DiplomacyText.kind(kinds[i]),
+                    kinds[i] == current ? "wb-btn wb-btn-mini wb-btn-on" : "wb-btn wb-btn-mini", true);
         }
 
         // 各栏行数：空栏占位与诊断行共用（item 216 打回：空栏不许留一片空白）。
@@ -1452,7 +1496,9 @@ public class DiplomacyScreen extends ApricityScreen {
      * {@code en_us} 下同一条断言都认。</p>
      */
     private static String targetLine(DiplomacyViewPayload.TargetView target) {
-        String line = text("worldbox.diplomacy.target_row", target.name(),
+        // 行里必须带编号：目标只能从列表点选，玩家得看得出点的是几号。
+        String label = text("worldbox.diplomacy.target_name_id", target.name(), target.polityId());
+        String line = text("worldbox.diplomacy.target_row", label,
                 text(target.stance().langKey()), target.troops(), target.cities());
         return line + suzerainSuffix(target);
     }
@@ -1480,6 +1526,7 @@ public class DiplomacyScreen extends ApricityScreen {
             return;
         }
         StringBuilder out = new StringBuilder();
+        StringBuilder picks = new StringBuilder();
         for (int i = 0; i < ROWS; i++) {
             DiplomacyViewPayload.TargetView target = targetRows[i];
             if (target == null) {
@@ -1488,6 +1535,7 @@ public class DiplomacyScreen extends ApricityScreen {
             out.append("[diplo-target] 第=").append(i + 1)
                     .append(" 行=target-line-").append(i)
                     .append(" 编号=").append(target.polityId())
+                    .append(" 名字=").append(blankAsDash(target.name()))
                     .append(" 立场=").append(target.stance().key)
                     .append(" 兵力=").append(target.troops())
                     .append(" 城=").append(target.cities())
@@ -1497,7 +1545,14 @@ public class DiplomacyScreen extends ApricityScreen {
                     .append(" 藩属文本=").append(blankAsDash(suzerainSuffix(target)))
                     .append(" 文本=").append(blankAsDash(textOf("target-line-" + i)))
                     .append('\n');
+            // 可点目标行一条一行：判据要「点第 N 条 → 寄给第 N 条的编号」，所以序号和编号成对出现。
+            picks.append("[target-pick] 序号=").append(i + 1)
+                    .append(" 编号=").append(target.polityId())
+                    .append(" 名字=").append(blankAsDash(target.name()))
+                    .append('\n');
         }
+
+        logPicks(picks.toString());
         String dump = out.toString().stripTrailing();
         if (dump.isEmpty() || dump.equals(targetDump)) {
             return;
@@ -1506,6 +1561,129 @@ public class DiplomacyScreen extends ApricityScreen {
         for (String line : dump.split("\n")) {
             LOGGER.info(line);
         }
+    }
+
+
+    /** 目标列表逐行读数（点选判据用，第一次画出来就吐一次）。 */
+    private void logPicks(String dump) {
+        String text = dump.stripTrailing();
+        if (text.isEmpty() || text.equals(targetPickDump)) {
+            return;
+        }
+        targetPickDump = text;
+        for (String line : text.split("\n")) {
+            probeLog(line);
+        }
+    }
+
+    /** 事项选信逐行读数：八种都在、每行带编号，外加「现在选的是哪一个」。 */
+    private void logKindPick() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        MailType[] all = MailType.values();
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < all.length; i++) {
+            out.append("[diplo-kind] 序号=").append(i + 1)
+                    .append(" 行=type-row-").append(i)
+                    .append(" 名字=").append(DiplomacyText.kind(all[i]))
+                    .append('\n');
+        }
+        out.append("[diplo-kind] 当前=").append(selectedType() == null ? "-" : DiplomacyText.kind(selectedType()))
+                .append(" 当前行=type-row-").append(typeIndex)
+                .append('\n');
+        logKindText(out.toString());
+    }
+
+    private void logKindText(String dump) {
+        String text = dump.stripTrailing();
+        if (text.isEmpty() || text.equals(kindDump)) {
+            return;
+        }
+        kindDump = text;
+        for (String line : text.split("\n")) {
+            probeLog(line);
+        }
+    }
+
+    /** 收件箱每行的按键读数：判据靠它区分「威胁那封不摆接受/拒绝」和「普通那封摆着」。 */
+    private void logInboxKeys() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < ROWS; i++) {
+            if (inboxIds[i] <= 0) {
+                continue;
+            }
+            out.append("[diplo-inbox] 行=").append(i + 1)
+                    .append(" 事项=").append(inboxKindKey(i))
+                    .append(" 接受键=").append(isClickable("inbox-accept-" + i))
+                    .append(" 拒绝键=").append(isClickable("inbox-reject-" + i))
+                    .append(" 反提键=").append(isClickable("inbox-counter-" + i))
+                    .append(" 编号=").append(inboxIds[i])
+                    .append('\n');
+        }
+        String text = out.toString().stripTrailing();
+        if (text.isEmpty() || text.equals(inboxKeyDump)) {
+            return;
+        }
+        inboxKeyDump = text;
+        for (String line : text.split("\n")) {
+            probeLog(line);
+        }
+    }
+    /** 发件箱每行的读数：场景靠它拿到玩家刚发出去那封信的编号。 */
+    private void logOutboxKeys() {
+        if (document == null || document.isDisposed()) {
+            return;
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < ROWS; i++) {
+            if (outboxIds[i] <= 0) {
+                continue;
+            }
+            out.append("[diplo-outbox] 行=").append(i + 1)
+                    .append(" 编号=").append(outboxIds[i])
+                    .append('\n');
+        }
+        String text = out.toString().stripTrailing();
+        if (text.isEmpty() || text.equals(outboxKeyDump)) {
+            return;
+        }
+        outboxKeyDump = text;
+        for (String line : text.split("\n")) {
+            probeLog(line);
+        }
+    }
+
+    /** 这一行那封信的事项键名（跨语言可断言，不带中文）。 */
+    private String inboxKindKey(int row) {
+        DiplomacyViewPayload view = DiplomacyClientState.snapshot();
+        if (view == null) {
+            return "-";
+        }
+        List<DiplomacyViewPayload.MailView> inbox = view.inbox();
+        if (row < 0 || row >= inbox.size()) {
+            return "-";
+        }
+        int ordinal = inbox.get(row).typeOrdinal();
+        MailType[] all = MailType.values();
+        return ordinal >= 0 && ordinal < all.length ? all[ordinal].name().toLowerCase(Locale.ROOT) : "-";
+    }
+
+    /** 这个 id 的按键此刻是不是真的可点（在命中盒里 = 有框、且没被置灰）。 */
+    private boolean isClickable(String id) {
+        for (SetupHitTest.Box box : hitBoxes()) {
+            if (box.id().equals(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void probeLog(String line) {
+        LOGGER.info(line);
     }
 
     /**
@@ -1735,20 +1913,15 @@ public class DiplomacyScreen extends ApricityScreen {
         }
     }
 
+    /**
+     * 写信目标：只能是列表里点中的那一行。
+     *
+     * <p>item 259：以前这里是「读输入框里手打的数字」——玩家手边没有编号表，打错一个数字
+     * 就把宣战信寄给了别人。现在编号一律来自点选（{@link #fillTarget}），
+     * {@code #input-target} 只把选中的编号显示出来。</p>
+     */
     private int targetPolity() {
-        Element input = document == null ? null : document.getElementById("input-target");
-        if (input == null) {
-            return 0;
-        }
-        String value = input.getValue();
-        if (value == null || value.isBlank()) {
-            return 0;
-        }
-        try {
-            return Integer.parseInt(value.trim());
-        } catch (NumberFormatException exception) {
-            return 0;
-        }
+        return pickedTargetId;
     }
 
     private String noteText() {

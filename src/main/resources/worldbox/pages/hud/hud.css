@@ -955,14 +955,30 @@ body.form-hidden #selpanel {
     color: #c9d6e6;
 }
 
-/* 写信区「换事项」按钮：标签是多词（en「Next subject」），靠 .wb-btn-mini 的 width:auto
-   自己撑开；它是 .wb-row 里最后一个，前面的 #ui-type（.wb-val，flex:1 1 auto）会先让出
-   宽度，所以撑开不会把行挤出面板。 */
 .wb-diplo-targets {
     display: flex;
     flex-direction: column;
     gap: 1px;
     flex: 0 0 auto;
+}
+
+
+/* 写信区的事项选信器：八种事项各占一格，点一下就选中（item 259 之前是「换事项」
+   按钮循环切换，玩家点三下未必停在自己要的那一格，点错就得再绕一圈）。 */
+.wb-diplo-kinds {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+
+/* 选中的那一格：蓝底，和「开/关」按钮同一套观感 */
+.wb-diplo-kinds .wb-btn-on {
+    background: rgba(60, 130, 210, 0.92);
+    border-color: rgba(140, 200, 255, 0.75);
+    color: #ffffff;
 }
 
 /* 宣战 / 背叛这类二次确认的按钮：第一次点下变红，5 秒内再点才真发 */

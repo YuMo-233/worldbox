@@ -324,7 +324,7 @@ public final class DiplomacyCommands {
                 return failure(source, "反提要写个类型（DECLARE_WAR / PEACE / ALLIANCE / VASSAL / THREAT…）");
             }
         }
-        return reply(source, sim.diplomacy().respond(sim, mailId, self, decision, counterType));
+        return reply(source, sim.diplomacy().respond(sim, mailId, self, decision, counterType, ""));
     }
 
     // ---------------------------------------------------------------- 工具
