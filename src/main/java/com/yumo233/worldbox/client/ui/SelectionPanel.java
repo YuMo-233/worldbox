@@ -365,7 +365,9 @@ public final class SelectionPanel {
         if (guiX < rect.x || guiX > rect.x + rect.width || guiY < rect.y || guiY > rect.y + rect.height) {
             return false;
         }
-        panel.setScrollTop(clampScroll(panel, panel.getTargetScrollTop() + delta * rowStep()));
+        // delta < 0 = 滚轮往下拨（方向约定见 SandboxCameraController#onMouseScrolling）；
+        // 往下拨要露出下面的行 = scrollTop 变大，所以减。
+        panel.setScrollTop(clampScroll(panel, panel.getTargetScrollTop() - delta * rowStep()));
         return true;
     }
 

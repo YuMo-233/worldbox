@@ -13,6 +13,7 @@ RESULT="${VB_OUT_DIR:-build}/item258-readings.txt"
 RECTS="${VB_OUT_DIR:-build}/item258-rects.txt"
 LOGS_FILE="$OUT/item258-logs.txt"
 GATE_RESULT="$OUT/item258-assertions.txt"
+mkdir -p "$OUT"
 # 语言：reusable workflow 只把语言当场景参数传给场景脚本，判据脚本拿不到，所以从 RECT 头里的 lang= 反查。
 LANG_CODE="${1:-}"
 if [ -z "$LANG_CODE" ] && [ -f "$RECTS" ]; then
@@ -43,6 +44,7 @@ if [ -z "$PY" ]; then
     exit 1
 fi
 
+rm -f "$GATE_RESULT"
 "$PY" - "$LOGS_FILE" "$RECTS" "$LANG_CODE" "$GATE_RESULT" <<'PY'
 import io, os, re, sys
 logs_path, rects_path, lang, out_path = sys.argv[1:5]
@@ -89,12 +91,21 @@ def say(s):
 def pass_(s): say('PASS ' + s)
 def fail(s): say('FAIL ' + s)
 
-# ---------- A. 面板滚到底
-if re.search(r'PANEL-SCROLL available=yes', text):
-    m = re.search(r'PANEL-SCROLL available=yes .*scrollTop=(\S+)', text)
-    pass_('A 面板滚到底成功（scrollTop=%s）' % (m.group(1) if m else '?'))
-else:
+# ---------- A. 面板滚到底（必须真的滚到 limit，光 available=yes 不算）
+if not re.search(r'PANEL-SCROLL available=yes', text):
     fail('A 面板滚不动：日志里没有 PANEL-SCROLL available=yes（探针没跑 / 面板没开）')
+else:
+    m = re.search(r'PANEL-SCROLL available=yes .*limit=(\S+) scrollTop=(\S+)', text)
+    if m is None:
+        fail('A PANEL-SCROLL 没带全 limit/scrollTop 读数，判不了滚没滚到底')
+    else:
+        limit, top = float(m.group(1)), float(m.group(2))
+        if limit <= 0.0:
+            fail('A 面板没有可滚内容（limit=0.0）：四行不在折线以下 / 面板是空的')
+        elif abs(top - limit) <= 0.5:
+            pass_('A 面板滚到底成功（scrollTop=%.1f limit=%.1f）' % (top, limit))
+        else:
+            fail('A 面板没滚到底（scrollTop=%.1f limit=%.1f）' % (top, limit))
 
 # ---------- B/C. 四行 + 图标
 for el_id, icon_name in ROWS:
@@ -170,6 +181,14 @@ body = '\n'.join(lines)
 io.open(out_path, 'w', encoding='utf-8').write(body + '\n')
 sys.stdout.write(body + '\n')
 PY
+py_rc=$?
 
-# 末行 verdict 也要能单独 grep 到（python 已经打了最后一行 verdict=），这里再确认一次退出码
-grep -a "verdict=FAIL" "$GATE_RESULT" >/dev/null 2>&1 && exit 1 || exit 0
+# 只有「解析器正常跑完」且「刚写出的结果里有明确 verdict=PASS」才算过：
+# 解析器崩了 / 结果文件没生成 / 还是旧的 FAIL，一律判红（以前 grep 不到 FAIL 就 exit 0，会假绿）。
+if [ "$py_rc" -ne 0 ] || ! grep -aq '^verdict=' "$GATE_RESULT" 2>/dev/null; then
+    echo "FAIL 判据解析没跑出 verdict（python 退出码 $py_rc，结果文件 $GATE_RESULT）" | tee "$GATE_RESULT"
+    echo "verdict=FAIL fail=1"
+    exit 1
+fi
+grep -aq '^verdict=PASS$' "$GATE_RESULT" || exit 1
+exit 0
