@@ -669,6 +669,14 @@ public final class FarSpriteRenderer {
         return n;
     }
 
+    /**
+     * 调用方这一帧没走 {@link #frame}（比如最远段整层不画精灵）时调用：
+     * 清掉「上一帧画过树」的标志，免得 mesh_ready 继续报树在屏幕上。
+     */
+    public static void markTreeFrameSkipped() {
+        lastFrameDrewTrees = false;
+    }
+
     /** 门禁用：这一帧树到底画没画出来。 */
     public static boolean treeMeshReady() {
         // 只看 lastTreeQuads 会撒谎：着色器编译失败时 frame() 直接返回不画，

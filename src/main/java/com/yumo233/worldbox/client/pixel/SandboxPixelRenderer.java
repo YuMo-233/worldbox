@@ -348,6 +348,9 @@ public final class SandboxPixelRenderer {
             }
         } else {
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
+            // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
+            // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
+            FarSpriteRenderer.markTreeFrameSkipped();
             ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
                     artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale);
         }

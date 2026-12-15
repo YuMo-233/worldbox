@@ -132,7 +132,7 @@ public final class SandboxChunkManager {
         }
         sandboxLevel = level;
         // Item 332：所有棋盘内区块都登记扫真实树；边缘区块另外排镶边。
-        SandboxTreeIndex.queueChunk(level, pos);
+        SandboxTreeIndex.queueChunk(level, pos, true);
         if (!isEdgeChunk(params, pos.x, pos.z)) {
             return;
         }

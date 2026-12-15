@@ -38,22 +38,41 @@ public final class SandboxTreeIndex {
 
     private static final Map<Long, long[]> BY_CHUNK = new LinkedHashMap<>();
     private static final Set<Long> PENDING = new LinkedHashSet<>();
+    /**
+     * 这批排队里哪些是「区块刚加载」触发的（区别于砍树等方块变动触发的）。
+     *
+     * <p>区块卸载时 {@link #BY_CHUNK} 的条目是留着的（重进视野不用重扫），
+     * 所以重新加载时 {@code firstIndex} 是 false，光靠它判断会漏掉「重载」这种情形：
+     * 邻区块当初扫描时这个区块不在内存里，它那片叶子没算上，邻居的树就被漏掉了。
+     * 加载触发的扫描要单独记下来，扫完照样刷新已索引的邻区块。</p>
+     */
+    private static final Set<Long> LOAD_QUEUED = new LinkedHashSet<>();
     private static ServerLevel level;
 
     private SandboxTreeIndex() {}
 
     /** 区块加载时登记；真正扫描等区块 FULL 后的 server tick。 */
     public static void queueChunk(ServerLevel sandbox, ChunkPos pos) {
+        queueChunk(sandbox, pos, false);
+    }
+
+    /** {@code fromLoad} 为 true 表示这次排队是区块加载触发的，扫完要刷新已索引的邻区块。 */
+    public static void queueChunk(ServerLevel sandbox, ChunkPos pos, boolean fromLoad) {
         if (pos == null) {
             return;
         }
         level = sandbox;
-        PENDING.add(pos.toLong());
+        long packed = pos.toLong();
+        PENDING.add(packed);
+        if (fromLoad) {
+            LOAD_QUEUED.add(packed);
+        }
     }
 
     public static void reset() {
         BY_CHUNK.clear();
         PENDING.clear();
+        LOAD_QUEUED.clear();
         level = null;
     }
 
@@ -79,6 +98,8 @@ public final class SandboxTreeIndex {
             // 一用 getChunk 就会把整片没加载的邻区块硬拉进来，主线程直接卡住。
             // 没加载的区块本来也没人看得见，等它真加载时会自己再排一次。
             if (!level.hasChunk(pos.x, pos.z)) {
+                // 这次没扫成：加载标记也一并丢掉，等它真加载时会重新排（并重新打标记）
+                LOAD_QUEUED.remove(packed);
                 continue;
             }
             LevelChunk chunk = level.getChunk(pos.x, pos.z);
@@ -87,15 +108,18 @@ public final class SandboxTreeIndex {
                 PENDING.add(packed);
                 continue;
             }
-            boolean firstIndex = !BY_CHUNK.containsKey(packed);
+            // 首次进表，或这次扫描是区块重新加载触发的：都要回头刷新已索引的邻区块
+            boolean refreshNeighbors = !BY_CHUNK.containsKey(packed) || LOAD_QUEUED.contains(packed);
+            LOAD_QUEUED.remove(packed);
             long[] sites = scanChunk(level, chunk, pos);
             // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
             BY_CHUNK.put(packed, sites);
             sendChunk(pos, sites);
-            if (firstIndex) {
-                // 这个区块刚进表：它的叶子可能会补上邻区块树干缺的判定，
+            if (refreshNeighbors) {
+                // 这个区块刚进表 / 刚重新加载：它的叶子可能会补上邻区块树干缺的判定，
                 // 所以把「已加载且已在表里」的邻区块重扫一遍。
                 // 只碰这两个条件：碰未加载的会把它们硬拉进来，碰未索引的会让索引一圈圈往外扩。
+                // 普通方块变动触发的重扫不走这里，避免刷新链回环。
                 refreshIndexedNeighbors(pos);
             }
         }
@@ -124,6 +148,8 @@ public final class SandboxTreeIndex {
             if (!BY_CHUNK.containsKey(packed)) {
                 continue;
             }
+            // 邻区块这次重扫是「被刷新」，不是「刚加载」，所以不往 LOAD_QUEUED 里加：
+            // 加了就会一路传下去，刷新沿着链子跑遍全盘。
             PENDING.add(packed);
         }
     }
