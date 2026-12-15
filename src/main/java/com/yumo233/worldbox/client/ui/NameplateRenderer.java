@@ -875,6 +875,7 @@ public final class NameplateRenderer {
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
             lastCulled = 0;
+            NameplateOverlay.publishBadges(java.util.List.of());
             NameplateOverlay.publish(java.util.List.of(), 0);
             return;
         }
@@ -938,6 +939,7 @@ public final class NameplateRenderer {
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
             lastCulled = lastPlates;
+            NameplateOverlay.publishBadges(java.util.List.of());
             NameplateOverlay.publish(java.util.List.of(), lastPlates);
             return;
         }
@@ -972,6 +974,8 @@ public final class NameplateRenderer {
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
+        // 挤不下的牌退化成纹章点（item 296 §5），这一帧要画的点全在这
+        List<NameplateOverlay.Badge> badges = new ArrayList<>();
         // 与 overlay 下标一一对齐：每块牌的名单数据（展开时才填进 Entry，见 expandAllyListIfHovered）。
         // 名单只此一份，折叠帧 Entry 里是空的 —— 面板「画不画」由这里的数据决定，不是常驻。
         List<NameplateAllyList.ListData> allyData = new ArrayList<>(chosen.size());
@@ -987,7 +991,10 @@ public final class NameplateRenderer {
             int plateKey = key(plate);
             NameplateLayout.ScreenBox box = boxByKey.get(plateKey);
             if (box != null && !offsetByKey.containsKey(plateKey)) {
-                // 所有候选位置都压着别的牌：这块不画，绝不留叠字
+                // 所有候选位置都压着别的牌：整块牌不画（绝不留叠字），但退化成一个纹章点
+                // —— 王国色小方块 + 名字首字。玩家看到的是「这儿有座城被牌挤没了」，
+                // 而不是「这儿什么都没有」（item 296 §5）。
+                badges.add(badgeOf(box));
                 continue;
             }
             double distance = distances.getOrDefault(plateKey, candidate.distance());
@@ -1046,6 +1053,7 @@ public final class NameplateRenderer {
         announceAllyList(overlay, shown);
         int culled = Math.max(0, lastPlates - lastDrawn);
         lastCulled = culled;
+        NameplateOverlay.publishBadges(badges);
         NameplateOverlay.publish(shown, culled);
         if (jobs.isEmpty()) {
             return;
@@ -2131,6 +2139,43 @@ public final class NameplateRenderer {
 
     private static int key(Plate plate) {
         return key(plate.kind(), plate.id());
+    }
+
+
+    /**
+     * 挤不下时退化的纹章点（item 296 §5）：王国色 + 名字首字。
+     *
+     * <p>位置就是这块牌本该待着的屏幕中心，不挪 —— 挪开就跟城对不上了。颜色取所属王国的
+     * 王国色（和牌面同色），军牌取「军」字。画在 GUI 层（飘带画不出来、也不能占世界几何）。</p>
+     */
+    private static NameplateOverlay.Badge badgeOf(NameplateLayout.ScreenBox box) {
+        com.yumo233.worldbox.net.SimSnapshot snapshot = SimClientState.snapshot();
+        int color = 0xFFFFFF;
+        String label = "?";
+        if (snapshot != null) {
+            if (box.kind() == KIND_CITY) {
+                com.yumo233.worldbox.net.SimSnapshot.CityInfo city = snapshot.city(box.id());
+                if (city != null) {
+                    color = snapshot.polityColor(city.polityId());
+                    label = firstChar(city.name());
+                }
+            } else {
+                com.yumo233.worldbox.net.SimSnapshot.ArmyInfo army = snapshot.army(box.id());
+                if (army != null) {
+                    color = snapshot.polityColor(army.polityId());
+                    label = "军";
+                }
+            }
+        }
+        return new NameplateOverlay.Badge((int) Math.round(box.centerX()),
+                (int) Math.round(box.centerY()), color, label);
+    }
+
+    private static String firstChar(String name) {
+        if (name == null || name.isEmpty()) {
+            return "?";
+        }
+        return name.substring(0, 1);
     }
 
     private static int key(int kind, int id) {

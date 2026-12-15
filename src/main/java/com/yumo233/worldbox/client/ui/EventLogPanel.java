@@ -16,6 +16,7 @@ import net.minecraft.network.chat.Component;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.LogClearPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -89,6 +90,12 @@ public final class EventLogPanel {
      * {@link #update} 每 tick 填，{@link #fitToPanel} 拿它算角标里的 N。
      */
     private static int candidateCount;
+    /** 「战争」过滤（Item 296）：只留打仗 / 被抢这类事件。 */
+    private static boolean filterWar;
+    /** 「我的国」过滤（Item 296）：只留牵到自己国家的事件。 */
+    private static boolean filterMine;
+    /** 每行左侧那句「在哪 / 谁跟谁」上次写进 DOM 的样子，没变就不重写。 */
+    private static final String[] rowWhere = new String[ROWS];
     /**
      * 每行的实测高度（px）。正文会换行，行高不一样，不能按固定 11px 算。
      * 内容重画时标 {@link #rowHeightsDirty}，下一 tick 量一遍再收行。
@@ -274,6 +281,9 @@ public final class EventLogPanel {
             if (event.seq() <= clearedSeq) {
                 continue;
             }
+            if (!passesFilter(snapshot, event)) {
+                continue;
+            }
             shown.add(event);
         }
 
@@ -283,13 +293,15 @@ public final class EventLogPanel {
             lastKey = "";
         }
         // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
-        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq).append('|');
+        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq)
+                .append('|').append(filterWar).append('/').append(filterMine).append('|');
         for (SimSnapshot.EventInfo event : shown) {
             key.append(event.seq()).append(':').append(event.kind()).append('|');
         }
         if (!key.toString().equals(lastKey)) {
             lastKey = key.toString();
             setText(doc, "log-title-text", tr("worldbox.log.title"));
+            syncChips();
             for (int i = 0; i < ROWS; i++) {
                 SimSnapshot.EventInfo event = i < shown.size() ? shown.get(i) : null;
                 shownRows[i] = event;
@@ -297,12 +309,19 @@ public final class EventLogPanel {
                     setTextRaw(doc, "day-" + i, "");
                     setRichText(doc, "text-" + i, "");
                     rowTexts[i] = "";
+                    rowWhere[i] = "";
+                    setTextRaw(doc, "where-" + i, "");
                     toggleRow(doc, "row-" + i, false);
                 } else {
                     String body = line(event);
                     setTextRaw(doc, "day-" + i, "[" + tr("worldbox.log.day_prefix", event.day()) + "]");
                     setRichText(doc, "text-" + i, body);
                     rowTexts[i] = body;
+                    String where = whereText(snapshot, event);
+                    if (!where.equals(rowWhere[i])) {
+                        rowWhere[i] = where;
+                        setTextRaw(doc, "where-" + i, where);
+                    }
                     toggleRow(doc, "row-" + i, true);
                 }
             }
@@ -322,7 +341,16 @@ public final class EventLogPanel {
 
     /** 一条事件的正文：语言文件里的模板 + 参数。 */
     private static String line(SimSnapshot.EventInfo event) {
-        return Component.translatable(event.messageKey(), event.params().toArray()).getString();
+        // 参数里带 worldbox. 前缀的是「语言键」而不是人话（item 296：野兽种类 / 袭城结果 /
+        // 空城都改成传键），先各自翻一遍再塞进模板；老日志里的中文/数字参数原样透传。
+        List<String> raw = event.params();
+        Object[] params = new Object[raw.size()];
+        for (int i = 0; i < params.length; i++) {
+            String param = raw.get(i);
+            params[i] = param != null && param.startsWith("worldbox.")
+                    ? Component.translatable(param) : param;
+        }
+        return Component.translatable(event.messageKey(), params).getString();
     }
 
     /**
@@ -537,6 +565,212 @@ public final class EventLogPanel {
                 row.getClassList().remove("wb-log-new");
             }
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 过滤 / 城名国名 / 点击行飞镜头（item 296）
+    // ------------------------------------------------------------------
+
+    /** 「战争」过滤开着没。 */
+    public static boolean filterWar() {
+        return filterWar;
+    }
+
+    /** 「我的国」过滤开着没。 */
+    public static boolean filterMine() {
+        return filterMine;
+    }
+
+    /** 拨开关：调试命令与面板 chip 点击走同一条路。 */
+    public static void setFilter(boolean war, boolean on) {
+        if (war) {
+            filterWar = on;
+        } else {
+            filterMine = on;
+        }
+        lastKey = "";
+        syncChips();
+    }
+
+    /** chip 的文字与亮灭（只在有文档时写）。 */
+    private static void syncChips() {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        setTextRaw(doc, "chip-war", tr("worldbox.log.filter_war"));
+        setTextRaw(doc, "chip-mine", tr("worldbox.log.filter_mine"));
+        toggleChip(doc, "chip-war", filterWar);
+        toggleChip(doc, "chip-mine", filterMine);
+    }
+
+    private static void toggleChip(Document document, String id, boolean on) {
+        Element chip = document.getElementById(id);
+        if (chip == null) {
+            return;
+        }
+        boolean lit = chip.getClassList().contains("wb-on");
+        if (on && !lit) {
+            chip.getClassList().add("wb-on");
+        } else if (!on && lit) {
+            chip.getClassList().remove("wb-on");
+        }
+    }
+
+    /** 当前两个过滤放不放这条事件过去。 */
+    private static boolean passesFilter(SimSnapshot snapshot, SimSnapshot.EventInfo event) {
+        if (filterWar && !isWarEvent(event)) {
+            return false;
+        }
+        if (filterMine) {
+            int mine = myPolityId();
+            if (mine <= 0 || (event.polityId() != mine && event.otherPolityId() != mine)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 打仗 / 被抢这一家：战斗、破城、袭城、居民被咬都算。 */
+    private static boolean isWarEvent(SimSnapshot.EventInfo event) {
+        String key = event.messageKey() == null ? "" : event.messageKey();
+        return key.contains("battle") || key.contains("captur") || key.contains("raid")
+                || key.contains("creature_killed") || key.contains("war");
+    }
+
+    /** 本地玩家自己的王国 id（找不到就是 0）。 */
+    public static int myPolityId() {
+        Minecraft minecraft = Minecraft.getInstance();
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (minecraft.player == null || snapshot == null) {
+            return 0;
+        }
+        String uuid = minecraft.player.getUUID().toString();
+        for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
+            if (uuid.equalsIgnoreCase(polity.playerUuid())) {
+                return polity.id();
+            }
+        }
+        return 0;
+    }
+
+    /** 一行左边那句「在哪 / 谁跟谁」：{@code 城名 · 国A vs 国B}。 */
+    private static String whereText(SimSnapshot snapshot, SimSnapshot.EventInfo event) {
+        String city = "—";
+        if (event.x() != SimEvent.NO_POS && event.z() != SimEvent.NO_POS) {
+            SimSnapshot.CityInfo hit = cityAt(snapshot, event.x(), event.z());
+            city = hit == null ? tr("worldbox.log.wild") : hit.name();
+        }
+        String a = polityNameAt(snapshot, event.polityId());
+        String b = polityNameAt(snapshot, event.otherPolityId());
+        if (b != null) {
+            return tr("worldbox.log.where_vs", city, a == null ? city : a, b);
+        }
+        if (a != null) {
+            return tr("worldbox.log.where_one", city, a);
+        }
+        return city;
+    }
+
+    private static SimSnapshot.CityInfo cityAt(SimSnapshot snapshot, int x, int z) {
+        if (snapshot == null) {
+            return null;
+        }
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            if (city.x() == x && city.z() == z) {
+                return city;
+            }
+        }
+        return null;
+    }
+
+    private static String polityNameAt(SimSnapshot snapshot, int polityId) {
+        if (snapshot == null || polityId <= 0) {
+            return null;
+        }
+        SimSnapshot.PolityInfo polity = snapshot.polity(polityId);
+        return polity == null ? null : polity.name();
+    }
+
+    /** 探针：第 {@code row} 行画的是哪条事件（没有返回 {@code null}）。 */
+    public static SimSnapshot.EventInfo rowEvent(int row) {
+        return row < 0 || row >= ROWS ? null : shownRows[row];
+    }
+
+    /** 探针：第 {@code row} 行的正文。 */
+    public static String rowText(int row) {
+        return row < 0 || row >= ROWS || rowTexts[row] == null ? "" : rowTexts[row];
+    }
+
+    /** 探针：第 {@code row} 行左边的城名国名。 */
+    public static String rowWhereText(int row) {
+        return row < 0 || row >= ROWS || rowWhere[row] == null ? "" : rowWhere[row];
+    }
+
+    /** 探针：第 {@code row} 行的矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rowBox(int row) {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element element = doc.getElementById("row-" + row);
+        return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /** 探针：chip 的矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect chipBox(boolean war) {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element element = doc.getElementById(war ? "chip-war" : "chip-mine");
+        return element == null ? null : element.getBoundingClientRect();
+    }
+
+    /**
+     * 点一下（GUI 坐标）：先认两个 chip，再认 12 行。
+     *
+     * <p>行点了就飞镜头到那条事件的城：复用 {@code SandboxInputHandler#focusCity}，
+     * 相机就是本地玩家，不另写一套移动逻辑。返回 {@code true} 表示这一下被日志面板吃掉。</p>
+     */
+    public static boolean handleClick(double guiX, double guiY) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        if (inside(chipBox(true), guiX, guiY)) {
+            setFilter(true, !filterWar);
+            return true;
+        }
+        if (inside(chipBox(false), guiX, guiY)) {
+            setFilter(false, !filterMine);
+            return true;
+        }
+        for (int i = 0; i < ROWS; i++) {
+            if (!inside(rowBox(i), guiX, guiY)) {
+                continue;
+            }
+            clickRow(i);
+            return true;
+        }
+        return false;
+    }
+
+    /** 点第 {@code row} 行：飞到那条事件的城。返回有没有飞成。 */
+    public static boolean clickRow(int row) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        SimSnapshot.EventInfo event = rowEvent(row);
+        if (snapshot == null || event == null) {
+            return false;
+        }
+        SimSnapshot.CityInfo city = cityAt(snapshot, event.x(), event.z());
+        if (city == null) {
+            return false;
+        }
+        SandboxInputHandler.focusCity(city);
+        return true;
+    }
+
+    private static boolean inside(Element.DOMRect rect, double guiX, double guiY) {
+        return rect != null && rect.width > 0 && rect.height > 0
+                && guiX >= rect.x && guiX <= rect.x + rect.width
+                && guiY >= rect.y && guiY <= rect.y + rect.height;
     }
 
     private static void toggleRow(Document document, String id, boolean visible) {

@@ -100,6 +100,27 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         culled = 0;
     }
 
+    /**
+     * 挤不下时退化的纹章点（item 296 §5）：屏幕坐标（设备像素）+ 王国色 + 一个字。
+     *
+     * <p>为什么不画成飘带：牌都摆不开了，再加一块飘带只会更糊；一个方块 + 首字足够说明
+     * 「这儿有个东西」，而且不吃世界几何。</p>
+     */
+    public record Badge(int x, int y, int color, String label) {}
+
+    /** 这一帧要画的纹章点（{@link NameplateRenderer} 每帧全量换一次）。 */
+    private static List<Badge> badges = List.of();
+
+    /** 世界层把这一帧的纹章点交过来（空表 = 这一帧没有挤不下的牌）。 */
+    public static void publishBadges(List<Badge> next) {
+        badges = next == null ? List.of() : List.copyOf(next);
+    }
+
+    /** 探针读这一帧的纹章点。 */
+    public static List<Badge> publishedBadges() {
+        return badges;
+    }
+
     public static List<Entry> published() {
         return entries;
     }
@@ -119,6 +140,10 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         Font font = minecraft.font;
         for (Entry entry : entries) {
             draw(graphics, font, entry, guiScale, guiWidth, guiHeight);
+        }
+        // 被挤掉的牌：一个王国色小方块 + 名字首字（item 296 §5）
+        for (Badge badge : badges) {
+            drawBadge(graphics, font, badge, guiScale);
         }
 
         drawCullCount(graphics, font, guiScale, guiHeight);
@@ -140,6 +165,22 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
      * 保留 alpha），不受 shader 色影响。所以顺序必须是「先 setColor 画图标 → flush → 复位成白 →
      * 再画文字」，否则文字会被再乘一次 alpha（0.25² = 0.06，等于看不见）。</p>
      */
+
+    /** 一个纹章点：5×5 的王国色方块，右边一个首字。坐标按设备像素给，这里换成 GUI 像素。 */
+    private static void drawBadge(GuiGraphics graphics, Font font, Badge badge, int guiScale) {
+        int scale = Math.max(1, guiScale);
+        int x = badge.x() / scale;
+        int y = badge.y() / scale;
+        int size = 5 * scale;
+        int half = size / 2;
+        graphics.fill(x - half, y - half, x - half + size, y - half + size,
+                0xFF000000 | (badge.color() & 0xFFFFFF));
+        String label = badge.label();
+        if (label != null && !label.isEmpty()) {
+            graphics.drawString(font, label, x + half + 1, y - half, 0xFFFFFFFF, true);
+        }
+    }
+
     private static void draw(GuiGraphics graphics, Font font, Entry entry, int guiScale,
             int guiWidth, int guiHeight) {
         // 四个字段量的都是「几个字体像素宽」，与渲染器算飘带宽度时喂的同一套数字

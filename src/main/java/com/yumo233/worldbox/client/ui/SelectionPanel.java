@@ -184,6 +184,7 @@ public final class SelectionPanel {
         if (geometryChanged || !key.toString().equals(lastKey)) {
             lastKey = key.toString();
             applyValues(snapshot, kind, id);
+            applyBattle(snapshot, kind, id);
         }
     }
 
@@ -211,6 +212,9 @@ public final class SelectionPanel {
         setText(doc, "lb-home", tr("worldbox.panel.home"));
         setText(doc, "lb-target", tr("worldbox.panel.target"));
         setText(doc, "lb-march", tr("worldbox.panel.march"));
+        setText(doc, "lb-attack", tr("worldbox.panel.fold"));
+        setText(doc, "lb-factors", tr("worldbox.panel.factors"));
+        setText(doc, "lb-report", tr("worldbox.panel.report"));
     }
 
     /** 选城只留城那几行，选军队只留军队那几行。 */
@@ -331,6 +335,90 @@ public final class SelectionPanel {
                 element.getClassList().add("wb-hidden");
             }
         }
+    }
+
+    /**
+     * 攻 / 防折算、倍率明细、人话战报（item 296）。
+     *
+     * <p>算式与 {@code SandboxSim#resolveBattle} 一模一样，只是不掷 jitter，所以给的是区间：
+     * 面板上写的是「按这套乘数能打出多少」，而不是假装知道这一场掷出了几。
+     * 选城时若真有一支军队指着它，就两侧都给；选军队时若定了目标城，也给两侧。</p>
+     */
+    private static void applyBattle(SimSnapshot snapshot, int kind, int id) {
+        BattleFolding.Fold attack = null;
+        BattleFolding.Fold defense = null;
+        if (kind == SimSnapshot.SELECT_CITY) {
+            SimSnapshot.CityInfo city = snapshot.city(id);
+            if (city != null) {
+                defense = BattleFolding.defense(city, allianceLevelOf(snapshot, city.polityId()));
+                SimSnapshot.ArmyInfo incoming = incomingArmy(snapshot, city.id());
+                if (incoming != null) {
+                    attack = BattleFolding.attack(incoming, armyLabel(snapshot, incoming),
+                            allianceLevelOf(snapshot, incoming.polityId()));
+                }
+            }
+        } else if (kind == SimSnapshot.SELECT_ARMY) {
+            SimSnapshot.ArmyInfo army = snapshot.army(id);
+            if (army != null) {
+                attack = BattleFolding.attack(army, armyLabel(snapshot, army),
+                        allianceLevelOf(snapshot, army.polityId()));
+                SimSnapshot.CityInfo target = army.targetCityId() > 0
+                        ? snapshot.city(army.targetCityId()) : null;
+                if (target != null) {
+                    defense = BattleFolding.defense(target,
+                            allianceLevelOf(snapshot, target.polityId()));
+                }
+            }
+        }
+        setText(doc, "sel-attack", foldText(attack, defense));
+        setText(doc, "sel-factors", attack != null ? BattleFolding.factors(attack)
+                : defense == null ? "-" : BattleFolding.factors(defense));
+        setText(doc, "sel-report", BattleFolding.report(attack, defense));
+    }
+
+    private static String foldText(BattleFolding.Fold attack, BattleFolding.Fold defense) {
+        if (attack != null && defense != null) {
+            return BattleFolding.brief("worldbox.panel.side_attack", attack) + " / "
+                    + BattleFolding.brief("worldbox.panel.side_defense", defense);
+        }
+        if (attack != null) {
+            return BattleFolding.brief("worldbox.panel.side_attack", attack);
+        }
+        if (defense != null) {
+            return BattleFolding.brief("worldbox.panel.side_defense", defense);
+        }
+        return "-";
+    }
+
+    private static int allianceLevelOf(SimSnapshot snapshot, int polityId) {
+        SimSnapshot.PolityInfo polity = snapshot.polity(polityId);
+        return polity == null ? 0 : polity.allianceLevel();
+    }
+
+    private static SimSnapshot.ArmyInfo incomingArmy(SimSnapshot snapshot, int cityId) {
+        for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
+            if (army.targetCityId() == cityId) {
+                return army;
+            }
+        }
+        return null;
+    }
+
+    private static String armyLabel(SimSnapshot snapshot, SimSnapshot.ArmyInfo army) {
+        SimSnapshot.CityInfo home = army.homeCityId() > 0 ? snapshot.city(army.homeCityId()) : null;
+        SimSnapshot.PolityInfo polity = snapshot.polity(army.polityId());
+        String owner = polity == null ? tr("worldbox.panel.none") : polity.name();
+        return home == null ? owner : owner + "·" + home.name();
+    }
+
+    /** 探针：那三行折算现在写着什么（{@code 折算|明细|战报}）。 */
+    public static String probeBattle() {
+        return readText("sel-attack") + "|" + readText("sel-factors") + "|" + readText("sel-report");
+    }
+
+    private static String readText(String id) {
+        Element element = doc == null ? null : doc.getElementById(id);
+        return element == null ? "" : element.getTextContent();
     }
 
     private static void setText(Document document, String id, String value) {

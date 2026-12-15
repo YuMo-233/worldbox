@@ -1528,13 +1528,13 @@ public final class SandboxSim implements SimView, SimControl {
     /** 补种：一天、一个物种一条，别每头一条刷屏。 */
     public void emitCreatureSpawned(CreatureSpecies species, int count) {
         emit(SimEventKind.CREATURE_SPAWNED, 0, 0, SimEvent.NO_POS, SimEvent.NO_POS,
-                SimEvent.KEY_CREATURE_SPAWNED, species.key(), count);
+                SimEvent.KEY_CREATURE_SPAWNED, speciesKey(species), count);
     }
 
     /** 野兽死亡（被士兵 / 被同类吃掉）。坐标用世界格（浮点），写进事件时取整。 */
     public void emitCreatureKilled(Creature creature, String cause, double x, double z) {
         emit(SimEventKind.CREATURE_KILLED, 0, 0, floor(x), floor(z),
-                SimEvent.KEY_CREATURE_KILLED, creature.species.key(), cause);
+                SimEvent.KEY_CREATURE_KILLED, speciesKey(creature.species), cause);
     }
 
     /** 世界格坐标取整成事件里的格坐标。 */
@@ -1546,8 +1546,18 @@ public final class SandboxSim implements SimView, SimControl {
     public void emitCreatureKilledResident(Creature creature, Resident victim) {
         emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0,
                 cityX(victim.cityId), cityZ(victim.cityId),
-                SimEvent.KEY_CREATURE_KILLED_RESIDENT, creature.species.key(), victim.name,
+                SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(creature.species), victim.name,
                 cityName(victim.cityId));
+    }
+
+    /** 野兽种类的语言键（item 296：日志参数传键，客户端翻成人话）。 */
+    public static String speciesKey(CreatureSpecies species) {
+        return "worldbox.species." + species.key();
+    }
+
+    /** 袭城结果的语言键（击退 / 被抢 / 没打起来）。 */
+    public static String raidOutcomeKey(CreatureRaid.RaidOutcome outcome) {
+        return "worldbox.raid.outcome." + outcome.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     /** 强盗袭城开始。 */
@@ -1561,13 +1571,14 @@ public final class SandboxSim implements SimView, SimControl {
         emit(SimEventKind.RAID_ENDED, 0, 0,
                 city == null ? SimEvent.NO_POS : city.x,
                 city == null ? SimEvent.NO_POS : city.z,
-                SimEvent.KEY_RAID_ENDED, city == null ? "空城" : city.name, raid.outcome.name());
+                SimEvent.KEY_RAID_ENDED, city == null ? "worldbox.log.no_city" : city.name,
+                raidOutcomeKey(raid.outcome));
     }
 
     /** 强盗在袭城里打死居民：仍走「野兽咬死居民」这一条记账。 */
     public void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) {
         emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0, city.x, city.z,
-                SimEvent.KEY_CREATURE_KILLED_RESIDENT, CreatureSpecies.BANDIT.key(), victim.name,
+                SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(CreatureSpecies.BANDIT), victim.name,
                 city.name);
     }
 

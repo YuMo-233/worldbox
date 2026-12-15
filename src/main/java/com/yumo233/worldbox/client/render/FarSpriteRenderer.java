@@ -38,6 +38,7 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.pixel.CreaturePixelLayer;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.sprite.SpriteMath.CityLod;
@@ -952,6 +953,8 @@ public final class FarSpriteRenderer {
                 dotShader.safeGetUniform("ArtSize").set((float) viewWidth, (float) viewHeight);
                 dotShader.safeGetUniform("DebugMode").set(probe);
                 dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
+                // 野兽色点（item 296）：远景也要有活物，尺寸与树点同级
+                CreaturePixelLayer.renderFar(modelView, projection, dotShader);
                 TREE_DOTS.draw(modelView, projection, dotShader);
                 // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
                 dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);

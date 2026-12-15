@@ -191,7 +191,8 @@ public final class ViewCommands {
             }
             return;
         }
-        event.getDispatcher().register(Commands.literal("worldbox").then(view).then(debug));
+        event.getDispatcher().register(Commands.literal("worldbox").then(view).then(debug)
+                .then(com.yumo233.worldbox.client.ui.Probe296.build()));
     }
 
     /**
