@@ -159,7 +159,11 @@ public final class AchievementToast {
                 continue;
             }
             if (i >= lines.size()) {
+                // 空行用内联 display:none 收掉：类表那条 .wb-hidden 和 .wb-ach-toast-row 的
+                // display:flex 同特异性、谁在后面谁赢，靠样式表排顺序太脆（实测空行还占着高度，
+                // 提示框凭空高出两三行，640×360 档就压到结算面板上了）。
                 row.getClassList().add(HIDDEN);
+                row.setAttribute("style", "display:none;");
                 continue;
             }
             CommandReceiptLines.Line line = lines.get(i);
