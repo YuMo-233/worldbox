@@ -742,6 +742,11 @@ note "  C 段切换后探针里的灾害格：${C_RECTS:-（一个都没有）}"
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 # 灾害能力 id 从面板自报的快捷栏里挑；优先 fire —— G511b 要「点着 N 格」，别的灾害回执里没这个数。
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.fire$')
+# 快捷栏里没有 fire 时（LRU 只有 9 格，轮几轮就把它挤掉了），直接点灾害分类里的放火格：
+# 分类切到 DISASTER 后 12 个能力格全在 DOM 里，fire 一定有一格，不必等它排队进快捷栏。
+if [ -z "${C_ABILITY:-}" ] && [ -n "$(rect_of "wb-god-cell:god-cell-disaster-fire" 2>/dev/null)" ]; then
+  C_ABILITY="disaster.fire"
+fi
 [ -z "${C_ABILITY:-}" ] && C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
 # 能力格的 DOM id 带 god-cell- 前缀（god-hitbox / RECT 探针都按这套 id 认），探针 el = wb-god-cell:<该 id>。
 # 旧写法只把 disaster.fire 换成 disaster-fire，探针去找 wb-god-cell:disaster-fire，永远读不到（上一跑就红在这）。
@@ -1230,6 +1235,14 @@ if overview_ready; then
   srv '/worldbox far status' >/dev/null 2>&1
   C1_FAR_A=$(far_status_line)
   note "  C1 时间证据① far status：${C1_FAR_A:-（没有 far status 行）}"
+  # G 段（E 详情面板）刚点过一把火：火焰是**客户端动画贴图**，/tick freeze 冻不住它，
+  # 两帧差就是 0.68 而不是 0。跟 C2 同一口径：先等 fire=0、烟雾散完再冻。
+  if fire_idle 150; then
+    note "  C1 火已烧尽（fire=0），可以冻帧"
+  else
+    note "  NOTE C1 火 150 秒内没烧完（fire=$(disaster_field fire)），差值可能被火焰算进去"
+  fi
+  sleep 2
   if far_idle 150; then
     freeze_world
     shot "c1-frame-a"
