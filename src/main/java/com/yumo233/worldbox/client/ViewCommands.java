@@ -143,7 +143,7 @@ public final class ViewCommands {
                         .then(Commands.literal("war")
                                 .executes(context -> mapLayer(context.getSource(),
                                         com.yumo233.worldbox.client.ui.MapLayerMode.WAR)))
-                        .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))));
+                        .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))))
                 // Item 308 色盲辅助：不靠色相、只靠线型分辨疆域。不带参数只报当前状态。
                 .then(Commands.literal("colorblind")
                         .executes(context -> colorBlindAid(context.getSource(), null))
