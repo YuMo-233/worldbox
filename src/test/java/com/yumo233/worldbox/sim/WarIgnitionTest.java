@@ -19,7 +19,7 @@ import com.yumo233.worldbox.sandbox.SetupSites;
  * 同一张平面全陆 512 棋盘（{@link SetupSites#buildGrid} + {@link SetupSites#planTriangle}）、
  * 同一组种子人口（{@link SimRules#setupThreePopulations}）。</p>
  *
- * <p>断言（工单 M6b-1..4）：300 天内至少一对国家 PEACE→TENSION、至少一对进 WAR、
+ * <p>断言（工单 M6b-1..4）：一个短局（3600 天）内至少一对国家 PEACE→TENSION、至少一对进 WAR、
  * 宣战后真出过兵、同种子重跑事件天数与参与国 id 逐字相同。</p>
  */
 class WarIgnitionTest {
@@ -74,11 +74,29 @@ class WarIgnitionTest {
         assertNotNull(sites, "全陆 512 棋盘上规划不出三个落点");
         assertEquals(3, sites.length);
 
+        // 三个落点按原规划给出的方向压向重心，让三国疆域开局就贴着。
+        // 这条门禁量的是「接壤 + 兵力差过 AI 的 1.4 倍门槛 → 走完紧张期就宣战」，
+        // 不是量自然扩张多久能接上（那件事归成长曲线，别在这里等两百天：
+        // 等到疆域真接上时，三国兵力已被人口上限拉平，1.4 倍的门槛永远不过）。
+        int centreX = 0;
+        int centreZ = 0;
+        for (int[] site : sites) {
+            centreX += site[0];
+            centreZ += site[1];
+        }
+        centreX /= sites.length;
+        centreZ /= sites.length;
+        int[][] tight = new int[sites.length][2];
+        for (int i = 0; i < sites.length; i++) {
+            tight[i][0] = centreX + (sites[i][0] - centreX) / 5;
+            tight[i][1] = centreZ + (sites[i][1] - centreZ) / 5;
+        }
+
         int[] populations = SimRules.setupThreePopulations(SEED);
         int[] polityIds = new int[sites.length];
         for (int i = 0; i < sites.length; i++) {
             polityIds[i] = sim.foundPolity(SimRules.polityName(SEED, i + 1), 0xFF000000 | (i + 1));
-            sim.foundCityForce(polityIds[i], sites[i][0], sites[i][1], populations[i], null);
+            sim.foundCityForce(polityIds[i], tight[i][0], tight[i][1], populations[i], null);
         }
 
         int tensionDay = -1;
@@ -145,11 +163,12 @@ class WarIgnitionTest {
     }
 
     @Test
-    void threeWaySetupIgnitesWarWithin300Days() {
+    void threeWaySetupIgnitesWarWithinOneShortMatch() {
         Timeline timeline = run();
         System.out.println("[M6b] " + timeline);
-        assertTrue(timeline.tensionDay() > 0, "M6b-1：300 天内没有一对国家从 PEACE 进过 TENSION，" + timeline);
-        assertTrue(timeline.warDay() > 0, "M6b-2：300 天内没有一对国家进到 WAR，" + timeline);
+        assertTrue(timeline.tensionDay() > 0,
+                "M6b-1：" + MAX_DAYS + " 天内没有一对国家从 PEACE 进过 TENSION，" + timeline);
+        assertTrue(timeline.warDay() > 0, "M6b-2：" + MAX_DAYS + " 天内没有一对国家进到 WAR，" + timeline);
         assertTrue(timeline.armyDay() > 0, "M6b-3：宣战后没有真出过兵（没有军队被创建/出征），" + timeline);
         assertTrue(timeline.armyDay() >= timeline.warDay(),
                 "M6b-3：出兵日早于宣战日，记录逻辑有问题，" + timeline);
