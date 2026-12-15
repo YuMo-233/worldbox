@@ -174,7 +174,8 @@ sleep 3
 srv_read CAMERA-C 'has the following entity data' '/data get entity @a[limit=1] Pos'
 cli_read PROJ-C '投影 ORTHO' '/worldbox view info'
 cli_read STATE-C '视角状态' '/worldbox view info'
-cli_read BAND-C '像素档位' '/worldbox view info'
+# 档位读数出自 /worldbox view pixel（/worldbox view info 不打这一行 —— 上一轮就是命令名写错，BAND-C 读成 <MISSING>）。
+cli_read BAND-C '像素档位' '/worldbox view pixel'
 sleep 2
 shot_valid 'board-off.png'
 cli '/worldbox view residents on'

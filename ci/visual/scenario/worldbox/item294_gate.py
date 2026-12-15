@@ -157,8 +157,25 @@ def main():
     # 档位计数（纸片=N）说不出「是不是只有中央那一两个人」——旧版纸片≥2 就过，云端就是这样假过的；
     # 这里同时读「居民分布 城=N 各城=a/b/c 点=M」（渲染器按城分组的真实绘制清单）与像素差分簇数。
     band_c = last_reading(st.get("BAND-C", ""))
-    check("S5c 全盘俯瞰段是「中远档 + 精灵照画」（不是近段也不是最远档）",
-          "中远" in band_c and "精灵=画" in band_c and "世界锁死=是" in band_c, "读数=%r" % band_c)
+    mband = re.search(r"像素档位 (\S+)\((\w+)\) vhh=([0-9.]+) .*?一格投影=[0-9.]+px "
+                      r"平滑采样=\S+ 精灵=(\S+) 世界锁死=(\S+)", band_c)
+    check("S5c 全盘俯瞰段档位读数可解析（BAND-C，/worldbox view pixel）", bool(mband),
+          "读数=%r" % band_c)
+    if mband:
+        band_cn, band_id, vhh, sprites, locked = mband.groups()
+        vhh_val = float(vhh)
+        # 240 / 400 是 PixelBand 的默认切点（sandbox.pixelBandNearMax / MidMax）。
+        check("S5d 全盘俯瞰段是「中远档 + 精灵照画 + 世界锁死」",
+              band_id == "MID" and "中远" in band_cn and sprites == "画" and locked == "是"
+              and 240.0 < vhh_val <= 400.0,
+              "档位=%s(%s) vhh=%.2f 精灵=%s 世界锁死=%s（要求 中远档(MID)、240<vhh≤400、精灵=画、世界锁死=是）"
+              % (band_cn, band_id, vhh_val, sprites, locked))
+        # 和同一次跑的 PROJ-C halfHeight 对一下：两行必须描述同一帧，别拿别处的读数顶数。
+        proj_c = last_reading(st.get("PROJ-C", ""))
+        mhh = re.search(r"halfHeight=([0-9.]+)", proj_c)
+        check("S5e 档位 vhh 与 PROJ-C halfHeight 一致（同一帧）",
+              bool(mhh) and abs(float(mhh.group(1)) - vhh_val) <= 2.0,
+              "PROJ-C halfHeight=%s，BAND-C vhh=%.2f" % (mhh.group(1) if mhh else "<MISSING>", vhh_val))
     mc = stat_re.search(st.get("RES-C", ""))
     check("S6 全盘俯瞰统计行（RES-C）", bool(mc), last_reading(st.get("RES-C", "")))
     if mc:
