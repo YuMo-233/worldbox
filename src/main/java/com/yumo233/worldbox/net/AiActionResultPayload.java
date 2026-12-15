@@ -11,7 +11,7 @@ import net.minecraft.resources.ResourceLocation;
  * 服务端 → 客户端：AI 参谋动作的回执（工单 §4）。
  *
  * <p>成功 / 失败都发，{@link #message()} 直接给模型看（≤ {@value #MAX_MESSAGE_CHARS} 字）：
- * 工具那边把它原样塞进 {@code ToolReply}，玩家和模型看到的是同一句人话。</p>
+ * 工具那边把它原样塞进 {@code ApiToolReply}，玩家和模型看到的是同一句人话。</p>
  */
 public record AiActionResultPayload(int actionId, boolean ok, String message) implements CustomPacketPayload {
 

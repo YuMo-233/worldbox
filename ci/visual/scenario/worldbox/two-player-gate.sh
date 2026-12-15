@@ -84,9 +84,9 @@ else
 fi
 assert_has "G466 服务端日志有 Dev 加入" "$SRV_LOG" "Dev joined the game"
 assert_has "G466 服务端日志有 Alex 加入" "$SRV_LOG" "Alex joined the game"
-case "$(reading a.health.raw)" in *'"port":25599'*) ok "G466 A 端 aiscaffold 端口 25599";; *) bad "G466 A 端端口不是 25599（$(reading a.health.raw)）";; esac
-case "$(reading b.health.raw)" in *'"port":25600'*) ok "G466 B 端 aiscaffold 端口 25600";; *) bad "G466 B 端端口不是 25600（$(reading b.health.raw)）";; esac
-case "$(reading server.health.raw)" in *'"port":25601'*) ok "G466 服务端 aiscaffold 端口 25601";; *) bad "G466 服务端端口不是 25601（$(reading server.health.raw)）";; esac
+case "$(reading a.health.raw)" in *'"port":25599'*) ok "G466 A 端 mcadb 端口 25599";; *) bad "G466 A 端端口不是 25599（$(reading a.health.raw)）";; esac
+case "$(reading b.health.raw)" in *'"port":25600'*) ok "G466 B 端 mcadb 端口 25600";; *) bad "G466 B 端端口不是 25600（$(reading b.health.raw)）";; esac
+case "$(reading server.health.raw)" in *'"port":25601'*) ok "G466 服务端 mcadb 端口 25601";; *) bad "G466 服务端端口不是 25601（$(reading server.health.raw)）";; esac
 
 # ── G467 A 端点开始 → IDLE 变 PLACING ───────────────────────────────────────
 say

@@ -7,7 +7,7 @@
 set -u
 
 MCGATE="${MCGATE:-C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd}"
-MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
+MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 PROJECT="$1"
 PORT="${2:-25641}"

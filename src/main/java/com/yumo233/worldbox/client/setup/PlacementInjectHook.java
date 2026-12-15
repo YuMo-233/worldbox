@@ -18,17 +18,17 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 
 /**
- * 把脚手架（mc-ai-scaffold，modid {@code aiscaffold}）的 {@code /api/input/tap} 注入回调
+ * 把脚手架（mc-adb，modid {@code mcadb}）的 {@code /api/input/tap} 注入回调
  * 接到放置确认的判定口（{@link PlacementInput#handleClick}）。
  *
  * <p><b>为什么要有这个</b>：脚手架在世界里（没有 Screen）的 tap 直接走 gameMode，
  * <b>不经过</b> NeoForge 的 {@code InputEvent.MouseButton.Pre}，所以真人能点到的
  * 「确定 / 取消」按钮，脚本点击 {@link PlacementInput} 根本收不到。脚手架留了
- * {@code com.yumo233.aiscaffold.client.InjectionHooks.register(Handler)} 这个口子：
+ * {@code com.yumo233.mcadb.client.InjectionHooks.register(Handler)} 这个口子：
  * 回调在渲染线程、坐标是 GUI 缩放坐标、button 用 GLFW 编号，返回 true = 吃掉这一击、
  * 脚手架不再走默认点击。</p>
  *
- * <p><b>不许编译期依赖</b>：worldbox 对 aiscaffold 只有反射接触 —— mod 没装就静默跳过，
+ * <p><b>不许编译期依赖</b>：worldbox 对 mcadb 只有反射接触 —— mod 没装就静默跳过，
  * 装了但类/接口对不上只打一条 warn，整段 catch Throwable，绝不影响启动。
  * {@code Handler} 用 {@link Proxy} 造：{@code click} 接（只吃左键，走
  * {@link PlacementInput#handleClick} 这一口），{@code text} 与其他默认方法一律不接
@@ -40,8 +40,8 @@ public final class PlacementInjectHook {
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /** 脚手架的 modid 与钩子入口（反射前先探 mod 在不在）。 */
-    private static final String SCAFFOLD_MODID = "aiscaffold";
-    private static final String HOOKS_CLASS = "com.yumo233.aiscaffold.client.InjectionHooks";
+    private static final String SCAFFOLD_MODID = "mcadb";
+    private static final String HOOKS_CLASS = "com.yumo233.mcadb.client.InjectionHooks";
     private static final String HANDLER_CLASS = HOOKS_CLASS + "$Handler";
 
     private PlacementInjectHook() {}

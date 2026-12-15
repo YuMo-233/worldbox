@@ -34,7 +34,7 @@
 # 用法：bash tools/g240_shots.sh [serial]，输出 docs/debug_shots/nameplate-hd/
 set -eu
 ROOT="C:/Users/Administrator/orca/workspaces/小游戏mod/geoduck"
-M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
+M="/d/app/mc-adb/bin/mcadb.cmd"
 S="${1:-${MCADB_SERIAL:-Dev}}"
 OUT="$ROOT/docs/debug_shots/nameplate-hd"
 TMP="$ROOT/.tmp-hd"

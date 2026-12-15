@@ -114,7 +114,7 @@ public final class AiActionService {
     /**
      * 同上，带玩家身份：带条件的命令要记在玩家名下，日结时才知道该通知谁、该查谁的城。
      *
-     * <p>条件走参数尾巴（{@link PendingOrders#CONDITION_PREFIX}），不改 {@code AiPlan} 也不加动作种类。</p>
+     * <p>条件走参数尾巴（{@link PendingOrders#CONDITION_PREFIX}），不改 {@code ApiPlan} 也不加动作种类。</p>
      */
     public static AiActionResultPayload apply(SandboxSim sim, int selfPolityId, UUID playerId,
             AiActionPayload payload) {

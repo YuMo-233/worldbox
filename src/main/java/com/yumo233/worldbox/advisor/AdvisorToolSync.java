@@ -5,7 +5,7 @@ import java.util.function.Supplier;
 
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.yumoai.YumoAi;
-import com.yumo233.yumoai.tool.AiTool;
+import com.yumo233.yumoai.api.ApiTool;
 
 /**
  * 「什么时候把参谋工具挂到模型手上」（工单 Item 190）。
@@ -38,7 +38,7 @@ public final class AdvisorToolSync {
 
     /** 真正落到注册表上的动作；生产走 {@link #yumoAiSink()}，单测可以塞自己的。 */
     public interface ToolSink {
-        void register(AiTool tool);
+        void register(ApiTool tool);
 
         void unregister(String name);
     }
@@ -54,7 +54,7 @@ public final class AdvisorToolSync {
     public static ToolSink yumoAiSink() {
         return new ToolSink() {
             @Override
-            public void register(AiTool tool) {
+            public void register(ApiTool tool) {
                 YumoAi.registerTool(tool);
             }
 
@@ -75,18 +75,18 @@ public final class AdvisorToolSync {
      * @param hasSnapshot 手上有没有世界快照（由 {@link #shouldMount} 算，或直接给）
      * @param tools       要挂的工具表；只在真需要挂的时候才取，避免每 tick 白造 8 个工具
      */
-    public Change sync(boolean hasSnapshot, Supplier<List<AiTool>> tools, ToolSink sink) {
+    public Change sync(boolean hasSnapshot, Supplier<List<ApiTool>> tools, ToolSink sink) {
         if (hasSnapshot == mounted) {
             return Change.NONE;
         }
         if (hasSnapshot) {
-            for (AiTool tool : tools.get()) {
+            for (ApiTool tool : tools.get()) {
                 sink.register(tool);
             }
             mounted = true;
             return Change.MOUNTED;
         }
-        for (AiTool tool : tools.get()) {
+        for (ApiTool tool : tools.get()) {
             sink.unregister(tool.name());
         }
         mounted = false;

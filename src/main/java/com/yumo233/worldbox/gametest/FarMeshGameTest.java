@@ -51,7 +51,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
  * </ol>
  *
  * <p>真机截图（游戏里飞近飞远的那两张）不能用自动门禁出：{@code docs/debug_md/common_debug.md} 里的
- * aiscaffold 截图通道还标着「施工中，尚未合入」。所以 G13/G14 的自动版是离线渲染，真机观感列在
+ * mcadb 截图通道还标着「施工中，尚未合入」。所以 G13/G14 的自动版是离线渲染，真机观感列在
  * GATES.md 的「人工」小节。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)

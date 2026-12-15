@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # worldbox 专属：A3 居民行为层判据（ADR 0023 验收口径第 1 条）。
-# 被 visual.yml 的薄壳通过 mc-ai-scaffold reusable workflow（gate_script 输入）调用；
+# 被 visual.yml 的薄壳通过 mc-adb reusable workflow（gate_script 输入）调用；
 # 环境由通用层备好：VB_SHOT_DIR / VB_OUT_DIR / VB_LIB_DIR。
 # 只出数字与结论，不判红绿（spike 期靠 exit 0 避免门禁码打断整步）。
 mkdir -p "${VB_OUT_DIR}"

@@ -9,7 +9,7 @@
 #   - 最后一轮 `/worldbox view fade` 的读数（状态应回到 IDLE、贴图 0x0）
 set -u
 
-MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
+MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 if [ $# -lt 1 ]; then
     sed -n '2,9p' "$0"

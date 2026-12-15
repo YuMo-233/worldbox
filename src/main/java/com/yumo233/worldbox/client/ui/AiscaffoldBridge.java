@@ -9,7 +9,7 @@ import com.mojang.logging.LogUtils;
 import net.neoforged.fml.ModList;
 
 /**
- * aiscaffold（只装在 run/mods 里的调试 mod）的输入注入桥。
+ * mcadb（只装在 run/mods 里的调试 mod）的输入注入桥。
  *
  * <p>云端拍图脚本的 {@code /api/input/tap} 走 {@code InjectionHooks.handleClick}，
  * 而 AUI 的点击只认真实 GLFW 光标，脚本注入的坐标到不了；所以界面自己挂一个 Handler，
@@ -18,14 +18,14 @@ import net.neoforged.fml.ModList;
  * <p><b>槽位是单例</b>：后注册的覆盖先注册的，{@code unregister} 只撤自己那一份。
  * 抢槽的界面（设置页 / 外交面板）打开时另修，关掉时卸载，yumoai 的聊天面板桥会自己抢回来。</p>
  *
- * <p>没装 aiscaffold、或版本对不上（反射拿不到类）：一律静默降级成「没桥」，界面照常能用。</p>
+ * <p>没装 mcadb、或版本对不上（反射拿不到类）：一律静默降级成「没桥」，界面照常能用。</p>
  */
 final class AiscaffoldBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final String HOOKS = "com.yumo233.aiscaffold.client.InjectionHooks";
-    private static final String HANDLER = "com.yumo233.aiscaffold.client.InjectionHooks$Handler";
+    private static final String HOOKS = "com.yumo233.mcadb.client.InjectionHooks";
+    private static final String HANDLER = "com.yumo233.mcadb.client.InjectionHooks$Handler";
 
     /** 界面侧接点击的入口：返回 {@code true} = 这次点击被吃掉。 */
     @FunctionalInterface
@@ -42,7 +42,7 @@ final class AiscaffoldBridge {
      * @param who 日志里用来认人的名字（{@code setup} / {@code diplomacy}）
      */
     static Object install(String who, ClickSink sink) {
-        if (!ModList.get().isLoaded("aiscaffold")) {
+        if (!ModList.get().isLoaded("mcadb")) {
             return null;
         }
         try {
@@ -60,7 +60,7 @@ final class AiscaffoldBridge {
             hooks.getMethod("register", handlerType).invoke(null, proxy);
             return proxy;
         } catch (Throwable throwable) {
-            LOGGER.warn("[worldbox] {} 的 aiscaffold 输入桥没挂上（点击仍走界面自己算的命中判定）", who,
+            LOGGER.warn("[worldbox] {} 的 mcadb 输入桥没挂上（点击仍走界面自己算的命中判定）", who,
                     throwable);
             return null;
         }
@@ -76,7 +76,7 @@ final class AiscaffoldBridge {
             Class<?> handlerType = Class.forName(HANDLER);
             hooks.getMethod("unregister", handlerType).invoke(null, handle);
         } catch (Throwable throwable) {
-            LOGGER.debug("[worldbox] aiscaffold 输入桥卸载失败", throwable);
+            LOGGER.debug("[worldbox] mcadb 输入桥卸载失败", throwable);
         }
     }
 }

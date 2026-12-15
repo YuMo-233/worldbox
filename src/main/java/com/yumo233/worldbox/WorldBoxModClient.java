@@ -72,7 +72,7 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.advisor.AdvisorClient.class);
         // 世界读数上下文来源（天数 / 速度 / 视角 / 光标世界点 / 取景坐标），每轮请求现读一次
         com.yumo233.worldbox.client.chat.WorldInfoSource.install();
-        // 脚手架 /api/input/tap 的注入回调接到放置确认判定口（反射接 aiscaffold，没装就静默跳过）
+        // 脚手架 /api/input/tap 的注入回调接到放置确认判定口（反射接 mcadb，没装就静默跳过）
         com.yumo233.worldbox.client.setup.PlacementInjectHook.install();
     }
 }
