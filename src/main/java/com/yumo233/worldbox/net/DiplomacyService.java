@@ -105,7 +105,7 @@ public final class DiplomacyService {
                     yield GameService.Outcome.fail("反提要说明用什么类型的信");
                 }
                 yield translate(sim.diplomacy().respond(sim, payload.mailId(), selfPolityId, decision,
-                        payload.counterType()));
+                        payload.counterType(), payload.note()));
             }
             default -> GameService.Outcome.fail("不认识的外交动作：" + payload.action());
         };

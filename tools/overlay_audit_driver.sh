@@ -14,7 +14,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT" || exit 1
 GATE="C:/Users/Administrator/.orca/bots/bot/bin/mcgate.cmd"
-MCADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd"
+MCADB="D:/app/mc-adb/bin/mcadb.cmd"
 HOLDER=wb-overlay-audit
 MIN_RAM_GB=${MIN_RAM_GB:-2.6}
 SLOT_WAIT_MIN=${SLOT_WAIT_MIN:-40}

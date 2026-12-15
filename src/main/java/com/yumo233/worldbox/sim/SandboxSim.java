@@ -716,16 +716,16 @@ public final class SandboxSim implements SimView, SimControl {
      * 王国的 {@code cityIds} 从城的归属重新拼。
      */
     @Override
-    public void restoreState(com.yumo233.worldbox.net.SimStateRecord state) {
+    public void restoreState(SimStateRecord state) {
         if (state == null) {
             resetToEmpty();
             return;
         }
         // v2（外交第一批）存档照样能灌：城策字段缺了按 expand 补，见 CityRecord.policyId()。
         if (state.dataVersion < 2
-                || state.dataVersion > com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION) {
+                || state.dataVersion > SimStateRecord.DATA_VERSION) {
             throw new IllegalArgumentException("存档版本 " + state.dataVersion + " 不认识（当前 "
-                    + com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION + "）");
+                    + SimStateRecord.DATA_VERSION + "）");
         }
         resetToEmpty();
 
@@ -738,14 +738,14 @@ public final class SandboxSim implements SimView, SimControl {
         this.techFoodThreshold = Math.max(1, state.techFoodThreshold);
         this.playerPolityId = state.playerPolityId;
 
-        for (com.yumo233.worldbox.net.SimStateRecord.PolityRecord record : state.polities) {
+        for (SimStateRecord.PolityRecord record : state.polities) {
             Polity polity = new Polity(record.id(), record.name(), record.colorArgb(), record.capitalCityId());
             polity.renown = Math.max(0, Math.min(SimRules.RENOWN_MAX, record.renown()));
             polity.vassalOf = Math.max(0, record.vassalOf());
             polities.put(polity.id, polity);
         }
 
-        for (com.yumo233.worldbox.net.SimStateRecord.CityRecord record : state.cities) {
+        for (SimStateRecord.CityRecord record : state.cities) {
             int x = clamp(record.x(), 0, size - 1);
             int z = clamp(record.z(), 0, size - 1);
             City city = new City(record.id(), record.polityId(), x, z, record.name(),
@@ -768,7 +768,7 @@ public final class SandboxSim implements SimView, SimControl {
             }
         }
 
-        for (com.yumo233.worldbox.net.SimStateRecord.ArmyRecord record : state.armies) {
+        for (SimStateRecord.ArmyRecord record : state.armies) {
             Army army = new Army(record.id(), record.polityId(), record.homeCityId(),
                     record.x(), record.z(), record.strength(), record.targetCityId());
             army.marching = record.marching();
@@ -791,7 +791,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 把存档里的落点灌回来。老档（v4 及以前）没有这一段，读出来 {@code colonyPolityId <= 0}，
      * 按「没有落点」处理 = 维持原来的自动选点。
      */
-    private void restoreColonyTarget(com.yumo233.worldbox.net.SimStateRecord state) {
+    private void restoreColonyTarget(SimStateRecord state) {
         if (state.colonyPolityId <= 0) {
             colonyTarget = null;
             return;
@@ -802,12 +802,12 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 把存档里的外交切片灌回 {@link #diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
-    private void restoreDiplomacy(com.yumo233.worldbox.net.SimStateRecord state) {
+    private void restoreDiplomacy(SimStateRecord state) {
         List<DiplomacyMail> mails = new ArrayList<>();
         if (state.mails != null) {
             MailType[] types = MailType.values();
             MailStatus[] statuses = MailStatus.values();
-            for (com.yumo233.worldbox.net.SimStateRecord.MailRecord record : state.mails) {
+            for (SimStateRecord.MailRecord record : state.mails) {
                 if (record.typeOrdinal() < 0 || record.typeOrdinal() >= types.length) {
                     continue;
                 }
@@ -821,7 +821,7 @@ public final class SandboxSim implements SimView, SimControl {
         }
         List<Alliance> alliances = new ArrayList<>();
         if (state.alliances != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.AllianceRecord record : state.alliances) {
+            for (SimStateRecord.AllianceRecord record : state.alliances) {
                 Alliance alliance = new Alliance(record.id(), record.name(), record.colorArgb(), record.foundedDay());
                 if (record.memberPolityIds() != null) {
                     for (Integer member : record.memberPolityIds()) {
@@ -837,7 +837,7 @@ public final class SandboxSim implements SimView, SimControl {
         Map<Long, Long> warStart = new LinkedHashMap<>();
         Map<Long, Long> cooldown = new LinkedHashMap<>();
         if (state.diploTimers != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord record : state.diploTimers) {
+            for (SimStateRecord.DiploTimerRecord record : state.diploTimers) {
                 if (record.warStartDay() >= 0L) {
                     warStart.put(record.stanceKey(), record.warStartDay());
                 }
@@ -848,7 +848,7 @@ public final class SandboxSim implements SimView, SimControl {
         }
         Map<Integer, Long> tributes = new LinkedHashMap<>();
         if (state.tributes != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord record : state.tributes) {
+            for (SimStateRecord.VassalTributeRecord record : state.tributes) {
                 tributes.put(record.vassalPolityId(), record.lastTributeDay());
             }
         }
@@ -858,37 +858,37 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 导出当前状态。导的是「现在」，不是开局参数。 */
     @Override
-    public com.yumo233.worldbox.net.SimStateRecord currentState() {
-        List<com.yumo233.worldbox.net.SimStateRecord.PolityRecord> polityRecords = new ArrayList<>(polities.size());
+    public SimStateRecord currentState() {
+        List<SimStateRecord.PolityRecord> polityRecords = new ArrayList<>(polities.size());
         for (Polity polity : polities.values()) {
-            polityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.PolityRecord(
+            polityRecords.add(new SimStateRecord.PolityRecord(
                     polity.id, polity.name, polity.colorArgb, polity.capitalCityId,
                     polity.renown, polity.vassalOf));
         }
-        List<com.yumo233.worldbox.net.SimStateRecord.CityRecord> cityRecords = new ArrayList<>(cities.size());
+        List<SimStateRecord.CityRecord> cityRecords = new ArrayList<>(cities.size());
         for (City city : cities.values()) {
-            cityRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CityRecord(
+            cityRecords.add(new SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
                     city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
                     CityPolicy.orDefault(city.policy).id(), city.tributeDelta));
         }
-        List<com.yumo233.worldbox.net.SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
+        List<SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
         for (Army army : armies.values()) {
-            armyRecords.add(new com.yumo233.worldbox.net.SimStateRecord.ArmyRecord(
+            armyRecords.add(new SimStateRecord.ArmyRecord(
                     army.id, army.polityId, army.homeCityId, army.x, army.z, army.strength,
                     army.targetCityId, army.marching));
         }
-        List<com.yumo233.worldbox.net.SimStateRecord.ResidentRecord> residentRecords =
+        List<SimStateRecord.ResidentRecord> residentRecords =
                 new ArrayList<>(residentCount());
         for (List<Resident> roster : residentsByCity.values()) {
             for (Resident resident : roster) {
-                residentRecords.add(new com.yumo233.worldbox.net.SimStateRecord.ResidentRecord(
+                residentRecords.add(new SimStateRecord.ResidentRecord(
                         resident.id, resident.cityId, resident.name, resident.duty.ordinal(),
                         resident.bornDay));
             }
         }
-        com.yumo233.worldbox.net.SimStateRecord state = new com.yumo233.worldbox.net.SimStateRecord(
-                com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION,
+        SimStateRecord state = new SimStateRecord(
+                SimStateRecord.DATA_VERSION,
                 seed, day, speed, settleMinDistance, marchSpeed, techFoodThreshold, playerPolityId,
                 nextCityId, nextArmyId, nextPolityId, polityRecords, cityRecords, armyRecords);
         exportDiplomacy(state);
@@ -900,7 +900,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 把落点摊平进存档；没有落点写 0，读档那边按「没有落点」处理。 */
-    private void exportColonyTarget(com.yumo233.worldbox.net.SimStateRecord state) {
+    private void exportColonyTarget(SimStateRecord state) {
         ColonyTarget target = colonyTarget;
         state.colonyPolityId = target == null ? 0 : target.polityId();
         state.colonyX = target == null ? 0 : target.x();
@@ -909,21 +909,21 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 把野兽表与袭城表摊平进存档（v7 块，放最后）。 */
-    private void exportCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
-        List<com.yumo233.worldbox.net.SimStateRecord.CreatureRecord> creaturesRecords =
+    private void exportCreatures(SimStateRecord state) {
+        List<SimStateRecord.CreatureRecord> creaturesRecords =
                 new ArrayList<>(creatures.count());
         for (Creature creature : creatures.all()) {
-            creaturesRecords.add(new com.yumo233.worldbox.net.SimStateRecord.CreatureRecord(
+            creaturesRecords.add(new SimStateRecord.CreatureRecord(
                     creature.id, creature.species.key(), creature.x, creature.z, creature.health,
                     creature.state.ordinal(), creature.targetCreatureId, creature.targetCityId,
                     creature.bornDay));
         }
         state.creatures = creaturesRecords;
 
-        List<com.yumo233.worldbox.net.SimStateRecord.RaidRecord> raidRecords =
+        List<SimStateRecord.RaidRecord> raidRecords =
                 new ArrayList<>(creatures.raids().size());
         for (CreatureRaid raid : creatures.raids()) {
-            raidRecords.add(new com.yumo233.worldbox.net.SimStateRecord.RaidRecord(
+            raidRecords.add(new SimStateRecord.RaidRecord(
                     raid.id, raid.targetCityId, raid.startDay, raid.remaining,
                     raid.stage.ordinal(), raid.outcome.ordinal()));
         }
@@ -936,12 +936,12 @@ public final class SandboxSim implements SimView, SimControl {
      * 灌野兽表与袭城表（v7）。v5 及更早的存档没有这两块，读进来就是「世界里还没有野兽」，
      * 不抛异常 —— 老档照常能玩。
      */
-    private void restoreCreatures(com.yumo233.worldbox.net.SimStateRecord state) {
-        if (state.dataVersion < com.yumo233.worldbox.net.SimStateRecord.CREATURE_VERSION) {
+    private void restoreCreatures(SimStateRecord state) {
+        if (state.dataVersion < SimStateRecord.CREATURE_VERSION) {
             return;
         }
         if (state.creatures != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.CreatureRecord record : state.creatures) {
+            for (SimStateRecord.CreatureRecord record : state.creatures) {
                 creatures.restoreCreature(record.id(),
                         CreatureSpecies.byKey(record.speciesKey()),
                         record.x(), record.z(), record.health(),
@@ -950,7 +950,7 @@ public final class SandboxSim implements SimView, SimControl {
             }
         }
         if (state.raids != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.RaidRecord record : state.raids) {
+            for (SimStateRecord.RaidRecord record : state.raids) {
                 creatures.restoreRaid(record.id(), record.targetCityId(), record.startDay(),
                         record.remaining(),
                         CreatureRaid.RaidStage.fromOrdinal(record.stageOrdinal()),
@@ -962,22 +962,22 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 把 {@link #diplomacy} 的账本摊平进存档。 */
-    private void exportDiplomacy(com.yumo233.worldbox.net.SimStateRecord state) {
+    private void exportDiplomacy(SimStateRecord state) {
         state.nextMailId = diplomacy.nextMailId();
         state.nextAllianceId = diplomacy.nextAllianceId();
         state.warPrepDays = diplomacy.warPrepDays();
 
-        List<com.yumo233.worldbox.net.SimStateRecord.MailRecord> mails = new ArrayList<>();
+        List<SimStateRecord.MailRecord> mails = new ArrayList<>();
         for (DiplomacyMail mail : diplomacy.mailList()) {
-            mails.add(new com.yumo233.worldbox.net.SimStateRecord.MailRecord(mail.id, mail.fromPolityId,
+            mails.add(new SimStateRecord.MailRecord(mail.id, mail.fromPolityId,
                     mail.toPolityId, mail.type.ordinal(), mail.createdDay, mail.status.ordinal(),
                     mail.counterId, mail.note));
         }
         state.mails = mails;
 
-        List<com.yumo233.worldbox.net.SimStateRecord.AllianceRecord> alliances = new ArrayList<>();
+        List<SimStateRecord.AllianceRecord> alliances = new ArrayList<>();
         for (Alliance alliance : diplomacy.allianceList()) {
-            alliances.add(new com.yumo233.worldbox.net.SimStateRecord.AllianceRecord(alliance.id,
+            alliances.add(new SimStateRecord.AllianceRecord(alliance.id,
                     alliance.name, alliance.colorArgb, alliance.foundedDay, alliance.level,
                     new ArrayList<>(alliance.memberPolityIds)));
         }
@@ -988,16 +988,16 @@ public final class SandboxSim implements SimView, SimControl {
         Map<Long, Long> cooldown = diplomacy.peaceCooldownView();
         java.util.Set<Long> keys = new java.util.LinkedHashSet<>(warStart.keySet());
         keys.addAll(cooldown.keySet());
-        List<com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord> timers = new ArrayList<>(keys.size());
+        List<SimStateRecord.DiploTimerRecord> timers = new ArrayList<>(keys.size());
         for (Long key : keys) {
-            timers.add(new com.yumo233.worldbox.net.SimStateRecord.DiploTimerRecord(key,
+            timers.add(new SimStateRecord.DiploTimerRecord(key,
                     warStart.getOrDefault(key, -1L), cooldown.getOrDefault(key, -1L)));
         }
         state.diploTimers = timers;
 
-        List<com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord> tributes = new ArrayList<>();
+        List<SimStateRecord.VassalTributeRecord> tributes = new ArrayList<>();
         for (Map.Entry<Integer, Long> entry : diplomacy.lastTributeDayView().entrySet()) {
-            tributes.add(new com.yumo233.worldbox.net.SimStateRecord.VassalTributeRecord(entry.getKey(), entry.getValue()));
+            tributes.add(new SimStateRecord.VassalTributeRecord(entry.getKey(), entry.getValue()));
         }
         state.tributes = tributes;
     }
@@ -1235,10 +1235,10 @@ public final class SandboxSim implements SimView, SimControl {
      *
      * <p>补齐之后 {@link #nextResidentId} 定在「已用最大编号 + 1」，重进后出生的人不会和老人撞号。</p>
      */
-    private void restoreResidents(com.yumo233.worldbox.net.SimStateRecord state) {
-        boolean hasBlock = state.dataVersion >= com.yumo233.worldbox.net.SimStateRecord.RESIDENT_VERSION;
+    private void restoreResidents(SimStateRecord state) {
+        boolean hasBlock = state.dataVersion >= SimStateRecord.RESIDENT_VERSION;
         if (hasBlock && state.residents != null) {
-            for (com.yumo233.worldbox.net.SimStateRecord.ResidentRecord record : state.residents) {
+            for (SimStateRecord.ResidentRecord record : state.residents) {
                 if (!cities.containsKey(record.cityId())) {
                     continue; // 城没了的孤儿记录：名册里挂一个没人认领的城没有意义
                 }

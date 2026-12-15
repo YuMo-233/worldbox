@@ -86,6 +86,15 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
+            // item 262：状态条上的倍速芯片也能点（只命中才吞，没命中照旧交给世界选城）。
+            if (AuiHud.speedTapped(
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))) {
+                event.setCanceled(true);
+                return;
+            }
             if (!gestureAllowed(minecraft)) {
                 // 近景段 / 离开沙盘：整段交还原版，手上的手势就地作废
                 reset();
@@ -136,6 +145,14 @@ public final class SandboxInputHandler {
         if (event.getAction() != InputConstants.PRESS) {
             return;
         }
+        // 界面开着时 Tab / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
+        // 这里给一行能看懂的提示（item 262），带 2 秒冷却免得连按刷屏。
+        Minecraft screenMinecraft = Minecraft.getInstance();
+        if (screenMinecraft.screen != null
+                && (event.getKey() == GLFW.GLFW_KEY_TAB || hotbarSlot(event.getKey()) >= 0)) {
+            screenKeyHint(event.getKey());
+            return;
+        }
         // 3D 快捷栏：数字键 1~9 只负责「选中第几格」，执行交给左键（主人定的口径）
         if (godHotbarKey(event.getKey())) {
             return;
@@ -165,7 +182,10 @@ public final class SandboxInputHandler {
                 break;
             }
         }
-        select(SimSnapshot.SELECT_CITY, cities.get(nextIndex).id());
+        SimSnapshot.CityInfo nextCity = cities.get(nextIndex);
+        select(SimSnapshot.SELECT_CITY, nextCity.id());
+        // item 262：切完城镜头留在原地等于没切，直接把镜头挪到新城。
+        focusCity(nextCity);
     }
 
     /**
@@ -453,5 +473,41 @@ public final class SandboxInputHandler {
     public static boolean debugClickAt(double windowX, double windowY) {
         reset();
         return pickAt(Minecraft.getInstance(), windowX, windowY);
+    }
+
+    /**
+     * Tab 切城之后把镜头挪到那座城（item 262）。
+     *
+     * <p>沙盘相机就是本地玩家：{@code SandboxCameraController} 的平移最后一步也是 {@code player.setPos}，
+     * 所以挪人就是挪镜头，不用另起一套相机状态。y 不动——高度由控制器按海平面夹好。</p>
+     */
+    private static void focusCity(SimSnapshot.CityInfo city) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.player == null) {
+            return;
+        }
+        minecraft.player.setPos(city.x() + 0.5d, minecraft.player.getY(), city.z() + 0.5d);
+        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] Tab 切城 镜头跟到 #{}({},{}) 玩家=({},{})",
+                city.id(), city.x(), city.z(), Math.round(minecraft.player.getX()),
+                Math.round(minecraft.player.getZ()));
+    }
+
+    /** 数字键 1~9 对应的上帝面板槽位下标，不在范围返回 -1（跟 {@link #godHotbarKey(int)} 同一套算法）。 */
+    private static int hotbarSlot(int key) {
+        int index = key - GLFW.GLFW_KEY_1;
+        return index >= 0 && index < com.yumo233.worldbox.god.GodRecents.SLOTS ? index : -1;
+    }
+
+    private static long screenKeyHintAt;
+
+    /** 界面开着时按键不生效 → 给玩家一行提示（2 秒冷却），再打一条日志给云端判据读。 */
+    private static void screenKeyHint(int key) {
+        long now = System.currentTimeMillis();
+        if (now - screenKeyHintAt < 2000L) {
+            return;
+        }
+        screenKeyHintAt = now;
+        AuiHud.notifyPlayer("worldbox.hud.screen.key");
+        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] 界面开着 键={} 不响应（已提示玩家）", key);
     }
 }

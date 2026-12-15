@@ -129,7 +129,7 @@ public final class SandboxSetupCommands {
 
     private static int saveInfo(CommandSourceStack source) {
         MinecraftServer server = source.getServer();
-        com.yumo233.worldbox.net.SimStateRecord state = SimHost.savedState(server);
+        com.yumo233.worldbox.sim.SimStateRecord state = SimHost.savedState(server);
         if (state == null) {
             String text = "还没有模拟存档（跑过一天或 /worldbox save now 就有了）";
             WorldBoxMod.LOGGER.info("[worldbox] save info：{}", text);

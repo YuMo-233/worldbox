@@ -642,8 +642,17 @@ public final class DiplomacyOffice {
      *
      * @param decision    {@link MailStatus#ACCEPTED} / {@link MailStatus#REJECTED} / {@link MailStatus#COUNTERED}
      * @param counterType 反提时新信的类型，其它情况传 null
+     * @param note        这条答复上带的附言；反提时随新信带给对方
      */
-    public Result respond(SandboxSim sim, long mailId, int responderPolityId, MailStatus decision, MailType counterType) {
+    /** 不带附言的答复（AI 与命令行走这条）。 */
+    public Result respond(SandboxSim sim, long mailId, int responderPolityId, MailStatus decision,
+                          MailType counterType) {
+        return respond(sim, mailId, responderPolityId, decision, counterType, "");
+    }
+
+
+    public Result respond(SandboxSim sim, long mailId, int responderPolityId, MailStatus decision,
+                          MailType counterType, String note) {
         DiplomacyMail mail = mail(mailId);
         if (mail == null) {
             return Result.fail("没有这封信：#" + mailId);
@@ -663,17 +672,17 @@ public final class DiplomacyOffice {
                 mail.status = MailStatus.REJECTED;
                 yield Result.ok("已拒绝 #" + mail.id + "（" + mail.type.label() + "）");
             }
-            case COUNTERED -> counter(sim, mail, counterType);
+            case COUNTERED -> counter(sim, mail, counterType, note);
             default -> Result.fail("答复只能是 accept / reject / counter");
         };
     }
 
-    private Result counter(SandboxSim sim, DiplomacyMail mail, MailType counterType) {
+    private Result counter(SandboxSim sim, DiplomacyMail mail, MailType counterType, String note) {
         if (counterType == null) {
             return Result.fail("反提要说明用什么类型");
         }
         mail.status = MailStatus.COUNTERED;
-        DiplomacyMail fresh = createMailAt(sim, mail.toPolityId, mail.fromPolityId, counterType, MailStatus.PENDING, "");
+        DiplomacyMail fresh = createMailAt(sim, mail.toPolityId, mail.fromPolityId, counterType, MailStatus.PENDING, note);
         mail.counterId = fresh.id;
         return Result.ok("已反提 #" + fresh.id + "（" + counterType.label() + "）", fresh);
     }

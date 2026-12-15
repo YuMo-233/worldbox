@@ -199,7 +199,7 @@ public final class SandboxHud implements LayeredDraw.Layer {
         text.append(" · 在外军队 ").append(snapshot.armies().size()).append(" 支");
         if (snapshot.speed() != 0) {
             double seconds = SimClientState.countdownMillis() / 1000.0;
-            text.append(" · 下次推进 ").append(String.format("%.1fs", seconds));
+            text.append(" · 下次推进 ").append(Math.max(0L, Math.round(seconds))).append("s");
         }
         String line = text.toString();
         int width = minecraft.font.width(line);

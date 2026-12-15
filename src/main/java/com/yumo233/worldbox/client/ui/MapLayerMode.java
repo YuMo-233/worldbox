@@ -72,9 +72,9 @@ public enum MapLayerMode {
     /** 中文说明（回执文案）。 */
     public String label() {
         return switch (this) {
-            case KINGDOM -> "王国色（默认）";
-            case ALLIANCE -> "联盟";
-            case WAR -> "战争";
+            case KINGDOM -> HudText.tr("worldbox.layer.kingdom");
+            case ALLIANCE -> HudText.tr("worldbox.layer.alliance");
+            case WAR -> HudText.tr("worldbox.layer.war");
         };
     }
 }

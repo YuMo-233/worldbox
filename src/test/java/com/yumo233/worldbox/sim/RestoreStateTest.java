@@ -9,7 +9,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.worldbox.net.SimStateRecord;
 
 /**
  * 存档恢复（M6-3 / M6-6 的纯数据半场）：{@code currentState()} → {@code restoreState()} 后状态一致，

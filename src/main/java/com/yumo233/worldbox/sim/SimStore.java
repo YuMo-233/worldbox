@@ -5,7 +5,7 @@ package com.yumo233.worldbox.sim;
  *
  * <p>模拟核心需要读写盘上的模拟状态，原先直接用 {@code sandbox.SimSavedData} 的
  * {@code state()} / {@code hasState()} / {@code setState(...)} / {@code clear()}，并且要认得
- * {@code net.SimStateRecord}。按 ADR，sim 只认「一份字节」，不认存档的数据结构；
+ * {@code SimStateRecord}。按 ADR，sim 只认「一份字节」，不认存档的数据结构；
  * 编解码由 sandbox 侧在阶段 2 自己调，sim 不再 import 这两个外部类。</p>
  */
 public interface SimStore {

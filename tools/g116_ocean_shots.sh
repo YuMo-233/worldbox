@@ -1,8 +1,8 @@
 #!/bin/bash
 # G116 取证：盘外海回字形三张机位。只落盘，不 Read 图。
 set -u
-ADB="D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev-30976"
-adbc() { D:/app/mc-ai-scaffold/bin/mcadb.cmd -s Dev-30976 "$@"; }
+ADB="D:/app/mc-adb/bin/mcadb.cmd -s Dev-30976"
+adbc() { D:/app/mc-adb/bin/mcadb.cmd -s Dev-30976 "$@"; }
 SHOTS=docs/debug_shots/ocean
 mkdir -p "$SHOTS"
 LOG=run/logs/latest.log

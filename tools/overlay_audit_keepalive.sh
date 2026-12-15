@@ -14,7 +14,7 @@ while :; do
     if [ $((now - start)) -ge "$DUR" ]; then
         break
     fi
-    touch "$ROOT/run/aiscaffold-activity.txt"
+    touch "$ROOT/run/mcadb-activity.txt"
     "$GATE" renew --holder "$HOLDER" --hold 30 >/dev/null 2>&1
     sleep 60
 done

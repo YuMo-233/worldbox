@@ -1,8 +1,10 @@
 package com.yumo233.worldbox.client.ui;
 
 import java.util.List;
+import java.util.Locale;
 
 import com.sighs.apricityui.ApricityUI;
+import com.sighs.apricityui.element.Img;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 
@@ -19,7 +21,7 @@ import com.yumo233.worldbox.sim.SimRules;
  * 数字全部来自服务端快照 —— 不为这块面板去改模拟逻辑（缺的东西都在快照里补过了：
  * 同盟等级 v4、行军速度 v4）。
  *
- * <p>选城显示：城市名 / 所属政体 / 人口·容量 / 驻军 / 城墙 / 粮食 / 联盟等级；
+ * <p>选城显示：城市名 / 所属政体 / 人口·容量 / 驻军 / 城墙 / 粮食 / 联盟等级 / 幸福 / 科技 / 等级 / 疆域；
  * 选军队显示：所属政体 / 兵力 / 来源城 / 目标城（没有目标显示「驻扎」）/ 每步行进格数。
  * 没选中就不画，只留一次例外：本次进沙盘还没选过东西时，标题下面露一行上手引导。
  * {@code /worldbox ui panel off} 可以整个关掉。</p>
@@ -141,7 +143,10 @@ public final class SelectionPanel {
                     .append('|').append(city == null ? -1 : city.food())
                     .append('|').append(city == null ? -1 : city.troops())
                     .append('|').append(city == null ? -1 : city.walls())
-                    .append('|').append(city == null ? -1 : city.tier());
+                    .append('|').append(city == null ? -1 : city.tier())
+                    .append('|').append(city == null ? -1 : city.happiness())
+                    .append('|').append(city == null ? -1 : city.tech())
+                    .append('|').append(city == null ? -1 : city.territoryRadius());
             key.append('|').append(polityLevel(snapshot, city == null ? 0 : city.polityId()));
         } else {
             SimSnapshot.ArmyInfo army = snapshot.army(id);
@@ -177,6 +182,10 @@ public final class SelectionPanel {
         setText(doc, "lb-walls", tr("worldbox.panel.walls"));
         setText(doc, "lb-food", tr("worldbox.panel.food"));
         setText(doc, "lb-alliance", tr("worldbox.panel.alliance"));
+        setText(doc, "lb-happiness", tr("worldbox.panel.happiness"));
+        setText(doc, "lb-tech", tr("worldbox.panel.tech"));
+        setText(doc, "lb-tier", tr("worldbox.panel.tier"));
+        setText(doc, "lb-territory", tr("worldbox.panel.territory"));
         setText(doc, "lb-apolity", tr("worldbox.panel.polity"));
         setText(doc, "lb-astrength", tr("worldbox.panel.strength"));
         setText(doc, "lb-home", tr("worldbox.panel.home"));
@@ -219,6 +228,10 @@ public final class SelectionPanel {
             setText(doc, "sel-walls", Integer.toString(city.walls()));
             setText(doc, "sel-food", Integer.toString(city.food()));
             setText(doc, "sel-alliance", allianceText(snapshot, city.polityId()));
+            setText(doc, "sel-happiness", Integer.toString(city.happiness()));
+            setText(doc, "sel-tech", Integer.toString(city.tech()));
+            setText(doc, "sel-tier", Integer.toString(city.tier()));
+            setText(doc, "sel-territory", Integer.toString(city.territoryRadius()));
             clearArmyValues();
         } else {
             SimSnapshot.ArmyInfo army = snapshot.army(id);
@@ -247,6 +260,10 @@ public final class SelectionPanel {
         setText(doc, "sel-walls", "-");
         setText(doc, "sel-food", "-");
         setText(doc, "sel-alliance", "-");
+        setText(doc, "sel-happiness", "-");
+        setText(doc, "sel-tech", "-");
+        setText(doc, "sel-tier", "-");
+        setText(doc, "sel-territory", "-");
     }
 
     private static void clearArmyValues() {
@@ -305,6 +322,135 @@ public final class SelectionPanel {
         if (!text.equals(element.getTextContent())) {
             element.setTextContent(text);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 面板滚动（item 258：四行决策指标落在折线以下，只能滚出来）
+    // ------------------------------------------------------------------
+
+    /** 四行决策指标的行 id，顺序跟面板里的行序一致。 */
+    private static final String[] DECISION_ROWS = {
+            "sel-row-happiness", "sel-row-tech", "sel-row-tier", "sel-row-territory"};
+
+    /** 一行高（滚轮翻一行的步长）：量第一条城行，基础档 11、缩放 1 放大档 20。 */
+    private static double rowStep() {
+        Element row = doc == null ? null : doc.getElementById("sel-row-city");
+        Element.DOMRect rect = row == null ? null : row.getBoundingClientRect();
+        return rect == null || rect.height <= 0 ? 11.0d : rect.height;
+    }
+
+    /** 滚动值夹到 [0, scrollHeight - clientHeight]，跟 AUI 自己夹的口径一致。 */
+    private static double clampScroll(Element panel, double value) {
+        double limit = Math.max(0.0d, panel.scrollHeight - panel.getClientHeight());
+        return Math.max(0.0d, Math.min(limit, value));
+    }
+
+    /**
+     * 滚轮翻面板：光标落在 {@code #selpanel} 上才翻，返回 {@code true} 让调用方吃掉这一下。
+     *
+     * <p>为什么要有：预算给的面板高（{@code --wb-ov-h}）只装得下 4 条行（缩放 1 放大档 20px/行），
+     * 城行却有 11 条，加在末尾的四行决策指标在折线以下。HUD 平面文档刻意不写
+     * {@code aui-mouse-events}（见 {@link AuiHud} 类头：写了世界里的左键点选就废了），
+     * AUI 自己不会给这张页面派滚轮，所以滚轮只能由这里接管。</p>
+     */
+    public static boolean scrollWheel(double guiX, double guiY, double delta) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element panel = doc.getElementById("selpanel");
+        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || rect.height <= 0) {
+            return false;
+        }
+        if (guiX < rect.x || guiX > rect.x + rect.width || guiY < rect.y || guiY > rect.y + rect.height) {
+            return false;
+        }
+        // delta < 0 = 滚轮往下拨（方向约定见 SandboxCameraController#onMouseScrolling）；
+        // 往下拨要露出下面的行 = scrollTop 变大，所以减。
+        panel.setScrollTop(clampScroll(panel, panel.getTargetScrollTop() - delta * rowStep()));
+        return true;
+    }
+
+    /**
+     * {@code /worldbox ui panelscroll}：调试探针（云端拍图 / 判据用）。
+     *
+     * <p>把 {@code #selpanel} 滚到底，把面板包围盒、滚动量、四行决策指标（标签 / 数值 / 行首图标 /
+     * 加载结果）一行一个打成 {@code PANEL-*} 日志。滚的走的是页面自己的滚动容器，
+     * 立即通路与拖滚动条到底同一条（{@code commitImmediateScroll}）。</p>
+     */
+    public static void scrollToEndDebug() {
+        if (doc == null || !doc.isActive()) {
+            WorldBoxMod.LOGGER.info("[worldbox] PANEL-SCROLL available=no");
+            return;
+        }
+        Element panel = doc.getElementById("selpanel");
+        if (panel == null) {
+            WorldBoxMod.LOGGER.info("[worldbox] PANEL-SCROLL available=no panel=null");
+            return;
+        }
+        double limit = clampScroll(panel, Double.MAX_VALUE);
+        double before = panel.getScrollTop();
+        panel.setScrollTop(limit);
+        panel.scrollTop = limit;
+        panel.targetScrollTop = limit;
+        doc.commitImmediateScroll(panel, 0, limit - before);
+        Element.DOMRect box = panel.getBoundingClientRect();
+        WorldBoxMod.LOGGER.info("[worldbox] PANEL-SCROLL available=yes x={} y={} w={} h={} rowStep={}"
+                + " contentH={} clientH={} limit={} scrollTop={}",
+                num(box.x), num(box.y), num(box.width), num(box.height), num(rowStep()),
+                num(panel.scrollHeight), num(panel.getClientHeight()), num(limit), num(panel.getScrollTop()));
+        for (String id : DECISION_ROWS) {
+            String suffix = id.substring("sel-row-".length());
+            Element row = doc.getElementById(id);
+            Element label = doc.getElementById("lb-" + suffix);
+            Element value = doc.getElementById("sel-" + suffix);
+            Element.DOMRect r = row == null ? null : row.getBoundingClientRect();
+            String text = value == null ? "" : value.getTextContent();
+            WorldBoxMod.LOGGER.info("[worldbox] PANEL-ROW id={} label={} value={} x={} y={} w={} h={} inside={}",
+                    id,
+                    label == null ? "-" : label.getTextContent(),
+                    blankAsDash(text),
+                    r == null ? "-" : num(r.x), r == null ? "-" : num(r.y),
+                    r == null ? "-" : num(r.width), r == null ? "-" : num(r.height),
+                    inside(r, box) ? "yes" : "no");
+            Element icon = null;
+            if (row != null) {
+                for (Element child : row.getElementsByTagName("img")) {
+                    icon = child;
+                    break;
+                }
+            }
+            Element.DOMRect ir = icon == null ? null : icon.getBoundingClientRect();
+            Img img = icon instanceof Img ? (Img) icon : null;
+            boolean loaded = img != null && img.getNaturalWidth() > 0 && img.getNaturalHeight() > 0;
+            WorldBoxMod.LOGGER.info("[worldbox] PANEL-ICON row={} src={} loaded={} natural={}x{} x={} y={} w={} h={} inside={}",
+                    id,
+                    icon == null ? "-" : String.valueOf(icon.getAttribute("src")),
+                    loaded ? "yes" : "no",
+                    img == null ? 0 : img.getNaturalWidth(), img == null ? 0 : img.getNaturalHeight(),
+                    ir == null ? "-" : num(ir.x), ir == null ? "-" : num(ir.y),
+                    ir == null ? "-" : num(ir.width), ir == null ? "-" : num(ir.height),
+                    inside(ir, box) ? "yes" : "no");
+        }
+    }
+
+    /** 这个矩形整个落在面板包围盒里（折线以下画不出来的行 inside=no）。 */
+    private static boolean inside(Element.DOMRect rect, Element.DOMRect box) {
+        return rect != null && rect.width > 0 && rect.height > 0
+                && rect.x >= box.x - 0.5d && rect.x + rect.width <= box.x + box.width + 0.5d
+                && rect.y >= box.y - 0.5d && rect.y + rect.height <= box.y + box.height + 0.5d;
+    }
+
+    private static String num(double value) {
+        return String.format(Locale.ROOT, "%.1f", value);
+    }
+
+    private static String blankAsDash(String text) {
+        if (text == null) {
+            return "-";
+        }
+        String trimmed = text.trim();
+        return trimmed.isEmpty() ? "-" : trimmed;
     }
 
     private static String tr(String key, Object... args) {

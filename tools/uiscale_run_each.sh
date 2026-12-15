@@ -7,12 +7,12 @@
 #
 # 2026-12-07 加的护栏（第一次跑全组时 6 组全废的教训）：
 #   - 每组启动前 `uiscale_ensure_slot.sh` 确认视觉槽还在我手上，不在就重新 acquire；
-#   - 全程后台跑 `uiscale_keepalive.sh` 刷 `run/aiscaffold-activity.txt`，
-#     否则冷启动那几分钟没有 aiscaffold 请求，mcgate 会按 4 分钟空闲把槽回收给别人；
+#   - 全程后台跑 `uiscale_keepalive.sh` 刷 `run/mcadb-activity.txt`，
+#     否则冷启动那几分钟没有 mcadb 请求，mcgate 会按 4 分钟空闲把槽回收给别人；
 #   - 起客户端前等 `mc clients running: 0`，免得撞上别人没退干净的进程。
 set -u
 cd "$(dirname "$0")/.." || exit 1
-GATE="D:/app/mc-ai-scaffold/bin/mcgate.cmd"
+GATE="D:/app/mc-adb/bin/mcgate.cmd"
 # GROUPS 是 bash 的保留变量（用户组 ID 数组），拿它当变量名在 set -u 下会直接炸，所以叫 SPECS。
 # 可以用 SPECS_OVERRIDE 只跑其中几组，例如：
 #   SPECS_OVERRIDE="2 854x480|3 1536x864" bash tools/uiscale_run_each.sh
@@ -51,7 +51,7 @@ for spec in "${SPECS[@]}"; do
     wait_no_client || echo "----- 仍有客户端在跑，照样试一次"
     bash tools/uiscale_matrix.sh "$1" "$2" || echo "===== 组 s$1-$2 失败（退出码 $?）"
     $GATE renew --holder aui-scale-wb --hold 90 >/dev/null 2>&1
-    printf '%s' "$(date +%s%3N)" > run/aiscaffold-activity.txt 2>/dev/null
+    printf '%s' "$(date +%s%3N)" > run/mcadb-activity.txt 2>/dev/null
 done
 
 echo "===== 6 组跑完 $(date +%H:%M:%S)"

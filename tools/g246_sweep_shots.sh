@@ -20,7 +20,7 @@
 # 输出：docs/debug_shots/nameplate-hd/sweep/<d>-on.png、<d>-off.png
 set -eu
 ROOT="C:/Users/Administrator/orca/workspaces/小游戏mod/geoduck"
-M="/d/app/mc-ai-scaffold/bin/mcadb.cmd"
+M="/d/app/mc-adb/bin/mcadb.cmd"
 S="${1:-${MCADB_SERIAL:-Dev}}"
 OUT="$ROOT/docs/debug_shots/nameplate-hd/sweep"
 TMP="$ROOT/.tmp-hd/sweep"

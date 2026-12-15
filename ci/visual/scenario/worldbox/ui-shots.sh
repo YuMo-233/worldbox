@@ -376,9 +376,9 @@ sleep 3
 note "  10 视图 $(state_json)"
 shot "$OUT/10-diplomacy-panel.png"
 panel_box 10 '#diplomacy'
-# 写信区「换事项」按钮：item 177 里 22px 的小框装不下 en「Next subject」，标签折成四行
-# 画到框外面去了（Nex / t / subj / ect）。判据要它的宽度 = 按内容撑开，且不撑出面板。
-dom_box 10t '#type-prev'
+# 写信区事项选信器第一格（item 259 起八种事项各占一格，点一下就选中，不再循环切换）。
+# item 177 的教训仍在：.wb-btn-mini 里多词标签不许折行、不许撑出面板。
+dom_box 10t '#type-row-0'
 
 # 11 二次确认：点一个对象行把编号填进输入框，再点「发信」——默认事项是宣战，第一下只变红
 diplo_center 'target-line-' '对象行'

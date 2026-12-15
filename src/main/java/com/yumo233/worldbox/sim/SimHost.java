@@ -179,8 +179,8 @@ public final class SimHost {
         try {
             SimStore store = storeFactory.apply(server);
             if (store.hasState()) {
-                com.yumo233.worldbox.net.SimStateRecord state =
-                        com.yumo233.worldbox.net.SimStateRecord.decode(store.load());
+                SimStateRecord state =
+                        SimStateRecord.decode(store.load());
                 if (state.cities.isEmpty() && state.polities.isEmpty()) {
                     LOGGER.info("[worldbox] 存档是空局（没王国没城），改走自动开局");
                 } else {
@@ -323,9 +323,9 @@ public final class SimHost {
     }
 
     /** 当前的存档快照（内存里的那份，不落盘）；没有存档返回 null。 */
-    public static com.yumo233.worldbox.net.SimStateRecord savedState(MinecraftServer server) {
+    public static SimStateRecord savedState(MinecraftServer server) {
         byte[] data = server == null ? null : storeFactory.apply(server).load();
-        return data == null ? null : com.yumo233.worldbox.net.SimStateRecord.decode(data);
+        return data == null ? null : SimStateRecord.decode(data);
     }
 
     /** 丢掉存档（{@code setup reset} 用）。 */

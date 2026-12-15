@@ -154,7 +154,7 @@ class LogTail:
 
 # ---------------------------------------------------------------- HTTP 桥
 class Bridge:
-    """直连 aiscaffold 的调试 HTTP（与 docs/debug_shots/war/capture.py 同一套接口）。"""
+    """直连 mcadb 的调试 HTTP（与 docs/debug_shots/war/capture.py 同一套接口）。"""
 
     #: mcgate 会把「连续 240 秒没有 HTTP 活动」的槽位连客户端一起强杀（Clear-Expired），
     #: 而脚本跑长阶段（快进 60 天、等血迹 13 秒淡出）时自己是不发请求的 —— 所以自带心跳。

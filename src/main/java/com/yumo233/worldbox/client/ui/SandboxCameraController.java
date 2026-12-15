@@ -132,6 +132,15 @@ public final class SandboxCameraController {
         if (delta == 0.0D) {
             return;
         }
+        // item 258：光标压在选中面板上时滚轮翻面板（面板装不下的行只能滚出来），不动相机高度。
+        double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+        double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+        if (SelectionPanel.scrollWheel(guiX, guiY, delta)) {
+            event.setCanceled(true);
+            return;
+        }
         // 拦掉整个滚轮事件：近景段不让它去切物品栏，俯瞰段本来也不该切
         event.setCanceled(true);
         scrollStep(delta > 0.0D ? -1.0D : 1.0D);

@@ -16,7 +16,7 @@ import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.net.DiplomacyService;
 import com.yumo233.worldbox.net.DiplomacyViewPayload;
-import com.yumo233.worldbox.net.SimStateRecord;
+import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.DiplomacyMail;
 import com.yumo233.worldbox.sim.DiplomacyOffice;

@@ -89,6 +89,12 @@ public final class AuiHud {
         GameUiClientState.frame();
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud()) {
+            if (snapshot != null && !hudOffNotice) {
+                // 光把界面收掉，玩家只会以为 HUD 坏了；给一行「怎么开回来」（item 262）。每次关掉只提示一次。
+                hudOffNotice = true;
+                WorldBoxMod.LOGGER.info("[worldbox] HUD 关掉 → 已提示怎么开回来");
+                notifyPlayer("worldbox.hud.off.hint");
+            }
             remove(snapshot == null ? "还没收到快照" : "HUD 被关掉了");
             return;
         }
@@ -172,6 +178,14 @@ public final class AuiHud {
         return true;
     }
 
+    /** 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshSpeedBox()}。 */
+    private static final java.util.List<SetupHitTest.Box> SPEED_BOXES = new java.util.ArrayList<>();
+    /** 上一次打探针日志的速度 / 倒计时文案，只在变的时候打。 */
+    private static String lastSpeedText = "";
+    private static String lastCountdownText = "";
+    /** HUD 被关掉时只提示一次；HUD 回来（updateStatus 跑起来）就复位。 */
+    private static boolean hudOffNotice;
+
     private static void updateStatus(SimSnapshot snapshot) {
         int cities = snapshot.cities().size();
         int armies = snapshot.armies().size();
@@ -184,7 +198,7 @@ public final class AuiHud {
         // 倒计时芯片加单位，说明白是「还有多久换天」，不是速度。小数位由代码定（{@code %.1f}），模板只放 %s。
         String countdown = paused ? "--"
                 : HudText.tr("worldbox.hud.status.countdown",
-                        oneDecimal(SimClientState.countdownMillis() / 1000.0));
+                        Long.toString(Math.max(0L, Math.round(SimClientState.countdownMillis() / 1000.0))));
         long generation = statusDoc.getRefreshGeneration();
         if (generation != statusGeneration) {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
@@ -192,6 +206,9 @@ public final class AuiHud {
             statusKey = "";
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
+        // 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
+        refreshSpeedBox();
+        hudOffNotice = false;
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
                 + countdown + "|" + phase;
@@ -205,6 +222,12 @@ public final class AuiHud {
         setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
         setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
         setText(statusDoc, "countdown", countdown);
+        // 探针：状态条这两格是 item 262 的判据来源（云端 grep 这两行就够，不靠看图）。
+        if (!speed.equals(lastSpeedText) || !countdown.equals(lastCountdownText)) {
+            lastSpeedText = speed;
+            lastCountdownText = countdown;
+            WorldBoxMod.LOGGER.info("[worldbox] 状态条 速度={} 倒计时={} 阶段={}", speed, countdown, phase);
+        }
     }
 
     /**
@@ -570,6 +593,9 @@ public final class AuiHud {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> rects = Commands.literal("rects")
                 .executes(context -> printRects(context.getSource()));
+        // item 258：把选中面板滚到底并打印四行决策指标（标签 / 数值 / 行首图标加载结果）。
+        LiteralArgumentBuilder<CommandSourceStack> panelscroll = Commands.literal("panelscroll")
+                .executes(context -> printPanelScroll(context.getSource()));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -580,15 +606,20 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).build());
-        } else if (ui.getChild("rects") == null) {
-            ui.addChild(rects.build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).build());
+        } else {
+            if (ui.getChild("rects") == null) {
+                ui.addChild(rects.build());
+            }
+            if (ui.getChild("panelscroll") == null) {
+                ui.addChild(panelscroll.build());
+            }
         }
         if (worldbox.getChild("godpanel") == null) {
             worldbox.addChild(godPanel.build());
@@ -600,6 +631,14 @@ public final class AuiHud {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> WorldBoxMod.LOGGER.info("[worldbox] {}", GodPanel.rectDebug()));
         source.sendSuccess(() -> Component.literal("上帝面板读数已写进日志（搜「上帝面板 来源=」）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui panelscroll}：把选中面板滚到底并打印四行决策指标的读数（item 258）。 */
+    private static int printPanelScroll(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(SelectionPanel::scrollToEndDebug);
+        source.sendSuccess(() -> Component.literal("面板滚动读数已写进日志（搜 PANEL-）"), false);
         return 1;
     }
 
@@ -665,6 +704,64 @@ public final class AuiHud {
         Element.DOMRect rect = element.getBoundingClientRect();
         WorldBoxMod.LOGGER.info("[worldbox] RECT doc={} el={} x={} y={} w={} h={}", path, label, oneDecimal(rect.x),
                 oneDecimal(rect.y), oneDecimal(rect.width), oneDecimal(rect.height));
+    }
+
+    /**
+     * 量倍速芯片（{@code #chip-speed}）的可点区域（item 262）。
+     *
+     * <p>为什么不直接给页面加 {@code aui-mouse-events}：加了 AUI 就会把世界里的左键点击也吃掉，选城就废了
+     * （见类头那条注释）。所以跟上帝面板一样自己算包围盒、自己在 {@code InputEvent.MouseButton.Pre} 里判命中，
+     * 云端脚本点坐标与真人点鼠标走的是同一份判定。</p>
+     */
+    private static void refreshSpeedBox() {
+        SPEED_BOXES.clear();
+        Element chip = statusDoc == null ? null : statusDoc.getElementById("chip-speed");
+        if (chip == null || chip.getClassList().contains("wb-hidden")) {
+            return;
+        }
+        if ("none".equals(chip.getComputedStyle().display)) {
+            return;
+        }
+        Element.DOMRect rect = chip.getBoundingClientRect();
+        if (rect == null || rect.width <= 0 || rect.height <= 0) {
+            return;
+        }
+        SPEED_BOXES.add(new SetupHitTest.Box("hud-speed", rect.x, rect.y, rect.width, rect.height));
+    }
+
+    /**
+     * 这一击落在倍速芯片上吗？落在就切一档并返回 {@code true}（调用方要 {@code setCanceled}，别让世界也吃到）。
+     *
+     * <p>速度是房主权限，所以走服务端指令 {@code /worldbox speed <n>}：非房主会被服务端挡下并回执，
+     * 玩家看到的是「只有房主能改速度」，不是点了没反应。</p>
+     */
+    public static boolean speedTapped(double guiX, double guiY) {
+        if (SetupHitTest.hit(SPEED_BOXES, guiX, guiY) == null) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (minecraft == null || snapshot == null) {
+            return true;
+        }
+        int current = snapshot.speed();
+        int next = current <= 0 ? 1 : current >= 8 ? 1 : current * 2;
+        if (minecraft.player == null || minecraft.player.connection == null) {
+            notifyPlayer("worldbox.hud.speed.host_only");
+            return true;
+        }
+        minecraft.player.connection.sendCommand("worldbox speed " + next);
+        WorldBoxMod.LOGGER.info("[worldbox] 倍速芯片点击 当前={} 目标={}", current, next);
+        return true;
+    }
+
+    /** 屏幕上一行玩家提示：走原版聊天栏，零依赖，不占 AUI 的地盘。 */
+    static void notifyPlayer(String key) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.gui == null) {
+            return;
+        }
+        minecraft.gui.getChat().addMessage(net.minecraft.network.chat.Component.translatable(key));
     }
 
     private static String oneDecimal(double value) {

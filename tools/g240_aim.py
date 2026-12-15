@@ -20,7 +20,7 @@ try:
 except Exception:
     pass
 
-MCADB = "D:/app/mc-ai-scaffold/bin/mcadb.cmd"
+MCADB = "D:/app/mc-adb/bin/mcadb.cmd"
 
 
 def angles(cx, cy, cz, tx, ty, tz):

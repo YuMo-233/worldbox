@@ -10,7 +10,7 @@
 set -u
 
 GATE_ROOT="${GATE_ROOT:-C:/Users/Administrator/.orca/bots/bot/bin}"
-MCADB="${MCADB:-D:/app/mc-ai-scaffold/bin/mcadb.cmd}"
+MCADB="${MCADB:-D:/app/mc-adb/bin/mcadb.cmd}"
 
 if [ $# -lt 4 ]; then
     sed -n '2,12p' "$0"

@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.worldbox.net.SimStateRecord;
 
 /**
  * 城策（G140 批）的纯数据测试：枚举词表、系数表、三处生效点、存档兼容。

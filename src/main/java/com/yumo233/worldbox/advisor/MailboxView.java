@@ -51,6 +51,9 @@ public interface MailboxView {
         int statusOrdinal();
 
         int daysLeft();
+
+        /** 玩家写信时填的附言；没写就是空字串（列表行与摘要都要能读回来）。 */
+        String note();
     }
 
     /** 一个联盟；{@code members} 是「名字（3 号）」这种人话。 */

@@ -1,6 +1,6 @@
 #!/bin/bash
 # G65：同一机位、四个 yaw 各拍一张（俯瞰强制档，pitch=90），存 docs/debug_shots/<prefix>-<yaw>.png。
-# 用法: tools/g65_sprites_shoot.sh <x> <y> <z> <outname-prefix> [aiscaffold-port]
+# 用法: tools/g65_sprites_shoot.sh <x> <y> <z> <outname-prefix> [mcadb-port]
 set -u
 PORT="${5:-25620}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
