@@ -27,7 +27,13 @@
 #
 # 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
 # 同一 PR 追加「3D 快捷栏」时的编号（G515 是那时的最大号）；G521~G527 是同一 PR 追加
-# 「能力格换 Twemoji 图标 / 悬停名 / 3D 名字条 / E 详情面板」时的编号（G520 是那时的最大号）。
+# 「能力格换 Twemoji 图标 / 悬停名 / 3D 名字条 / E 详情面板」时的编号（G520 是那时的最大号）；
+# G528~G530 是同一 PR 追加「同会话重进覆盖色」时的编号（G527 是那时的最大号）。
+#
+# 判据只在「火真改过的像素」上比（C3 火痕定向差分）：整图 mean_abs_diff 判不了覆盖色，
+# 像素风着色器（调色板 + bayer 抖动 + 量化）会把小色差吸到不同档，重进一次远景网格重建
+# 后整图多出 4~5% 的杂乱差，把火那点信号盖掉。所以先拿「烧前 vs 烧后」的差选出像素，再比
+# 「烧后 vs 重进」和「烧前 vs 重进」——覆盖色抄回来时前者明显小于后者；覆盖色丢了两者一样大。
 set -uo pipefail
 OUT="${VB_OUT_DIR:-build}"
 SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/god-panel}"
@@ -458,16 +464,42 @@ fi
 echo "== G530 C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） ==" | tee -a "$GATE_RESULT"
 C3_A=$(line_of "C3 烧前 vs 重进首帧 mean_abs_diff=")
 C3_K=$(line_of "C3 烧后 vs 重进首帧 mean_abs_diff=")
+C3_MPX=$(line_of "C3 火痕像素数=")
+C3_MSIG=$(line_of "C3 火痕像素上 烧前 vs 烧后 mean_abs_diff=")
+C3_MK=$(line_of "C3 火痕像素上 烧后 vs 重进 mean_abs_diff=")
+C3_MA=$(line_of "C3 火痕像素上 烧前 vs 重进 mean_abs_diff=")
 C3_FAIL=$(line_of "FAIL C3")
 C3_PASS=$(line_of "PASS C3")
 if [ -n "$C3_FAIL" ]; then
   bad "G530 重进首帧没看到烧痕覆盖色（$(printf '%s' "$C3_FAIL" | sed 's/^ *//')）"
 elif [ -n "$C3_PASS" ]; then
-  ok "G530 同会话重进首帧仍带烧痕覆盖色（$(printf '%s' "$C3_A" | sed 's/.*mean_abs_diff=//')；$C3_K）"
-elif [ -z "$C3_A" ]; then
-  skip "G530 重进首帧差分读不到（mean_abs_diff 没算出来），记测不出"
+  ok "G530 同会话重进首帧仍带烧痕覆盖色（$(printf '%s' "$C3_MPX" | sed 's/.*火痕像素数=//')；$(printf '%s' "$C3_MK" | sed 's/.*mean_abs_diff=//') 远小于 $(printf '%s' "$C3_MA" | sed 's/.*mean_abs_diff=//')；整图 $(printf '%s' "$C3_K" | sed 's/.*mean_abs_diff=//')）"
+elif [ -z "$C3_A" ] && [ -z "$C3_MPX" ]; then
+  skip "G530 重进首帧差分读不到（mean_abs_diff 与火痕像素数都没算出来），记测不出"
 else
-  bad "G530 场景既没打 PASS C3 也没打 FAIL C3（读数：${C3_A:-空}）"
+  bad "G530 场景既没打 PASS C3 也没打 FAIL C3（读数：${C3_A:-空} ${C3_MPX:-空}）"
+fi
+
+echo "== G531 C3 火痕定向差分：覆盖色抄回来（fire_mask_diff） ==" | tee -a "$GATE_RESULT"
+C3_FAIL=$(line_of "FAIL C3")
+C3_MPX=$(line_of "C3 火痕像素数=")
+C3_MSIG=$(line_of "C3 火痕像素上 烧前 vs 烧后 mean_abs_diff=")
+C3_MK=$(line_of "C3 火痕像素上 烧后 vs 重进 mean_abs_diff=")
+C3_MA=$(line_of "C3 火痕像素上 烧前 vs 重进 mean_abs_diff=")
+C3_N=$(printf '%s' "$C3_MPX" | sed 's/.*火痕像素数=//')
+C3_S=$(printf '%s' "$C3_MSIG" | sed 's/.*mean_abs_diff=//')
+C3_KK=$(printf '%s' "$C3_MK" | sed 's/.*mean_abs_diff=//')
+C3_AA=$(printf '%s' "$C3_MA" | sed 's/.*mean_abs_diff=//')
+if [ -n "$C3_FAIL" ]; then
+  bad "G531 重进首帧没看到烧痕覆盖色（$(printf '%s' "$C3_FAIL" | sed 's/^ *//')）"
+elif [ -z "$C3_MPX" ]; then
+  bad "G531 火痕定向差分没算出数（C3 火痕像素数 没读到）"
+elif awk -v n="$C3_N" 'BEGIN{exit !(n+0 >= 500)}' \
+     && awk -v s="$C3_S" 'BEGIN{exit !(s+0 >= 30)}' \
+     && awk -v k="$C3_KK" -v a="$C3_AA" 'BEGIN{exit !(a+0 > 5 && k+0 <= a*0.5)}'; then
+  ok "G531 火痕定向差分成立：火改了 $C3_N 个像素（火信号 $C3_S），烧后vs重进 $C3_KK <= 烧前vs重进 $C3_AA 的一半"
+else
+  bad "G531 火痕定向差分不成立（像素=$C3_N 火信号=$C3_S 烧后vs重进=$C3_KK 烧前vs重进=$C3_AA）"
 fi
 
 

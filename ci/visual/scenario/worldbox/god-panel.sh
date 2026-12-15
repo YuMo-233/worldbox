@@ -1580,25 +1580,42 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
     thaw_world
   fi
   C3_BURN_CHANGED=""; C3_DIFF_ABSENT=""; C3_DIFF_KEPT=""
+  C3_MASK_PX=""; C3_MASK_SIGNAL=""; C3_MASK_KEPT=""; C3_MASK_ABSENT=""
   if [ "$C3_SHOT" -eq 1 ]; then
     diff_into C3_BURN_CHANGED "$OUT/c3-before.png" "$OUT/c3-burned.png" || true
     diff_into C3_DIFF_ABSENT "$OUT/c3-before.png" "$OUT/c3-reenter-first.png" || true
     diff_into C3_DIFF_KEPT "$OUT/c3-burned.png" "$OUT/c3-reenter-first.png" || true
+    # 整图差分判不了「覆盖色抄没抄回来」：像素风着色器（调色板 + bayer 抖动 + 量化）会把
+    # 很小的色差吸到不同档上，重进一次远景网格重建后整图就多出 4~5% 的杂乱差（事件日志面板、
+    # 名牌、树梢），把火那点信号（整图 2%）盖掉。所以再算一份「只在火改过的像素上」的差分。
+    C3_MASK_OUT=$(python3 "$HERE/fire_mask_diff.py" "$OUT/c3-before.png" "$OUT/c3-burned.png" "$OUT/c3-reenter-first.png" 2>&1) || C3_MASK_OUT=""
+    C3_MASK_PX=$(printf '%s' "$C3_MASK_OUT" | sed -n 's/^mask_px=//p')
+    C3_MASK_SIGNAL=$(printf '%s' "$C3_MASK_OUT" | sed -n 's/^on_mask_before_burned=//p')
+    C3_MASK_KEPT=$(printf '%s' "$C3_MASK_OUT" | sed -n 's/^on_mask_burned_reenter=//p')
+    C3_MASK_ABSENT=$(printf '%s' "$C3_MASK_OUT" | sed -n 's/^on_mask_before_reenter=//p')
   fi
   note "  C3 烧前 vs 烧后 mean_abs_diff=${C3_BURN_CHANGED:-测不出}（>0 表示这把火真改了画面）"
-  note "  C3 烧前 vs 重进首帧 mean_abs_diff=${C3_DIFF_ABSENT:-测不出}（>0 表示重进首帧不是烧前那张）"
-  note "  C3 烧后 vs 重进首帧 mean_abs_diff=${C3_DIFF_KEPT:-测不出}（≈0 表示覆盖色原样抄回来）"
-  # 判过要三条同时成立（review #9）：烧真改了画面、重进首帧不是烧前那张、重进首帧≈烧后那张。
+  note "  C3 烧前 vs 重进首帧 mean_abs_diff=${C3_DIFF_ABSENT:-测不出}（整图，只作参考：含抖动噪声）"
+  note "  C3 烧后 vs 重进首帧 mean_abs_diff=${C3_DIFF_KEPT:-测不出}（整图，只作参考：含抖动噪声）"
+  note "  C3 火痕像素数=${C3_MASK_PX:-测不出}（火改过的像素，阈值 20；判据要求 >=500 才说明火真落下印子）"
+  note "  C3 火痕像素上 烧前 vs 烧后 mean_abs_diff=${C3_MASK_SIGNAL:-测不出}（火信号，越大越说明这一点真被火改了）"
+  note "  C3 火痕像素上 烧后 vs 重进 mean_abs_diff=${C3_MASK_KEPT:-测不出}（覆盖色抄回来 → 应远小于下一行）"
+  note "  C3 火痕像素上 烧前 vs 重进 mean_abs_diff=${C3_MASK_ABSENT:-测不出}（覆盖色丢了 → 会和上一行一样大）"
+  # 判过要四条同时成立（review #9 的「三条」+ 只在火改过的像素上比，见 fire_mask_diff.py）。
+  #   ① 火痕像素足够多，说明这把火真的在画面上落了印子，不是在测噪声；
+  #   ② 火痕像素上的火信号够大，说明选出来的这批像素确实是被火改的；
+  #   ③ 烧后 vs 重进 远小于 烧前 vs 重进 —— 覆盖色被抄回来了，而不是重进后跟烧前一模一样。
+  # 不用再兜整图那条：三张图如果长得一样，火痕像素数会≈0，① 直接判不过，掩不住。
   # 只比「烧前 vs 重进」>0.01 的话，任何渲染抖动都能冒充「覆盖色保住了」。
-  if [ -n "${C3_BURN_CHANGED:-}" ] && [ -n "${C3_DIFF_ABSENT:-}" ] && [ -n "${C3_DIFF_KEPT:-}" ] \
-     && awk -v c="$C3_BURN_CHANGED" 'BEGIN{exit !(c+0 > 0.01)}' \
-     && awk -v a="$C3_DIFF_ABSENT" 'BEGIN{exit !(a+0 > 0.01)}' \
-     && awk -v k="$C3_DIFF_KEPT" -v a="$C3_DIFF_ABSENT" 'BEGIN{exit !(k+0 <= 0.01 || k+0 <= a*0.25)}' \
+  if [ -n "${C3_MASK_PX:-}" ] && [ -n "${C3_MASK_SIGNAL:-}" ] && [ -n "${C3_MASK_KEPT:-}" ] && [ -n "${C3_MASK_ABSENT:-}" ] \
+     && awk -v n="$C3_MASK_PX" 'BEGIN{exit !(n+0 >= 500)}' \
+     && awk -v s="$C3_MASK_SIGNAL" 'BEGIN{exit !(s+0 >= 30)}' \
+     && awk -v k="$C3_MASK_KEPT" -v a="$C3_MASK_ABSENT" 'BEGIN{exit !(a+0 > 5 && k+0 <= a*0.5)}' \
      && [ "$C3_LEAVED" -eq 1 ] && [ "$C3_ENTERED" -eq 1 ] && [ "$C3_GRID_NEW" -eq 1 ] \
      && [ "${C3_CAM1:-}" = "yaw=20.0" ] && [ "${C3_CAM2:-}" = "yaw=20.0" ]; then
-    note "PASS C3 同会话重进首帧仍带烧痕覆盖色（burn-changed=$C3_BURN_CHANGED；kept-diff=$C3_DIFF_KEPT；absent-diff=$C3_DIFF_ABSENT；烧前锁=${C3_CAM1}；重进锁=${C3_CAM2}）"
+    note "PASS C3 同会话重进首帧仍带烧痕覆盖色（火痕像素=$C3_MASK_PX；火信号=$C3_MASK_SIGNAL；火痕上 烧后vs重进=$C3_MASK_KEPT 远小于 烧前vs重进=$C3_MASK_ABSENT；整图 kept-diff=$C3_DIFF_KEPT absent-diff=$C3_DIFF_ABSENT；烧前锁=${C3_CAM1}；重进锁=${C3_CAM2}）"
   else
-    note "FAIL C3 重进覆盖色判定不成立（burn-changed=${C3_BURN_CHANGED:-测不出}；absent-diff=${C3_DIFF_ABSENT:-测不出}；kept-diff=${C3_DIFF_KEPT:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}；烧前锁=${C3_CAM1:-没读到}；重进锁=${C3_CAM2:-没读到}）"
+    note "FAIL C3 重进覆盖色判定不成立（火痕像素=${C3_MASK_PX:-测不出}；火信号=${C3_MASK_SIGNAL:-测不出}；火痕上 烧后vs重进=${C3_MASK_KEPT:-测不出} 烧前vs重进=${C3_MASK_ABSENT:-测不出}；整图 kept-diff=${C3_DIFF_KEPT:-测不出} absent-diff=${C3_DIFF_ABSENT:-测不出}；burn-changed=${C3_BURN_CHANGED:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}；烧前锁=${C3_CAM1:-没读到}；重进锁=${C3_CAM2:-没读到}）"
   fi
 else
   note "FAIL C3 没切到俯瞰段或没城市坐标，跳过重进覆盖色判定"
