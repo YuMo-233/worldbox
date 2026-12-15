@@ -133,7 +133,7 @@ public final class WorldBoxNetwork {
     private static void handleSelect(SimSelectPayload payload, IPayloadContext context) {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
-                SimSyncService.select(player.getServer(), payload.kind(), payload.id());
+                SimSyncService.select(player.getServer(), player, payload.kind(), payload.id());
             }
         });
     }

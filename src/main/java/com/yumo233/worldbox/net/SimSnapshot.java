@@ -455,6 +455,27 @@ public final class SimSnapshot {
                 alliances);
     }
 
+    /**
+     * 复制一份、只换「收包玩家自己的视图设置」：选中态、HUD / 名牌 / 疆域 / 军队 / 光束 /
+     * 信息面板 / 事件日志开关。世界内容（城 / 国 / 军 / 事件 / 战争 / 联盟）原样共用。
+     *
+     * <p>这些开关按玩家分开存，同一 tick 里每个收包人拿到的都是按他自己的设置填的那份。</p>
+     */
+    public SimSnapshot withView(int selectedKind, int selectedId,
+                                boolean hud, boolean labels, boolean territory, boolean territoryOutline,
+                                boolean armiesOn, boolean territoryBeam, boolean panel, boolean log) {
+        if (this.selectedKind == selectedKind && this.selectedId == selectedId
+                && this.hud == hud && this.labels == labels && this.territory == territory
+                && this.territoryOutline == territoryOutline && this.armiesOn == armiesOn
+                && this.territoryBeam == territoryBeam && this.panel == panel && this.log == log) {
+            return this;
+        }
+        return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
+                alliances);
+    }
+
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
                         int selectedKind, int selectedId,
                         boolean hud, boolean labels, boolean territory, boolean territoryOutline,
