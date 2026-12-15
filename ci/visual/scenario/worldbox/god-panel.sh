@@ -951,8 +951,16 @@ if [ -n "${FIRE_SLOT:-}" ]; then
       note "  D 段先敲 $ALT_SLOT 之后的选中格：$(god_info | grep -oE '选中格=[0-9]+' | head -1)"
     fi
   fi
+  # G517 要的三个证据：敲目标键**前一刻**的选中格（必须不是目标格，证明是这一下挪过去的）、
+  # 敲完的选中格（要等于目标格）、敲完**没有**新落的能力回执（数字键只选中、不执行）。
+  D_SEL_PRE=$(god_info | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
+  note "  D 段敲目标键前一刻选中格：${D_SEL_PRE:-空}（目标第 $FIRE_SLOT 格）"
+  D_KEY_SRV=$(server_log | wc -l)
+  D_KEY_CLI=$(client_log | wc -l)
   key_press "$FIRE_SLOT"
   sleep 1
+  D_KEY_RCPT=$({ server_log | tail -n +$((D_KEY_SRV + 1)); client_log | tail -n +$((D_KEY_CLI + 1)); } | grep -ac 'god panel ' || true)
+  note "  D 段敲数字键之后新落的回执条数：${D_KEY_RCPT:-0}（数字键只选中、不执行，应为 0）"
   GOD_D2=$(god_info)
   note "  D 段敲数字键 $FIRE_SLOT 之后的面板读数：$GOD_D2"
   note "  D 段选中格（敲键后）：$(printf '%s' "$GOD_D2" | grep -oE '选中格=[0-9]+' | head -1)"
