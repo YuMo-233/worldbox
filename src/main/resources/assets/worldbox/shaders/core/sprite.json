@@ -11,6 +11,7 @@
     { "name": "CameraPos", "type": "float", "count": 3, "values": [0.0, 0.0, 0.0] },
     { "name": "YawCS", "type": "float", "count": 2, "values": [-1.0, 0.0] },
     { "name": "PixelsPerBlock", "type": "float", "count": 1, "values": [256.0] },
+    { "name": "OrthoPixelsPerBlock", "type": "float", "count": 1, "values": [0.0] },
     { "name": "MinPixels", "type": "float", "count": 1, "values": [2.0] },
     { "name": "NearCullRadius", "type": "float", "count": 1, "values": [-1.0] },
     { "name": "MinSpritePixels", "type": "float", "count": 1, "values": [0.0] },

@@ -40,6 +40,24 @@ public final class TerritoryBeam {
     /** 城数超过它就整体关光束（防 OOM；和 fill 的 32 是两回事，光束本来就给远景用）。 */
     public static final int MAX_CITIES = 64;
 
+    /** 贴地光圈的环带段数：俯瞰下一座城也就十来个艺术像素，20 段已经看不出棱角。 */
+    public static final int GLOW_SEGMENTS = 20;
+    /**
+     * 贴地光圈的三段环带：{内半径比例, 外半径比例, alpha 系数}。
+     *
+     * <p>由内向外逐段掉 alpha，落在 BLEND 里就是一圈软光晕，不是一圈硬边甜甜圈；
+     * 正俯视时竖直光束退化成看不见的细线，这圈贴地光是「一眼数出有几座城」的替代手段。</p>
+     */
+    public static final float[][] GLOW_BANDS = {
+            {0.80F, 1.02F, 1.00F},
+            {1.02F, 1.16F, 0.52F},
+            {1.16F, 1.30F, 0.22F},
+    };
+    /** 光圈整体 alpha 系数：和领土填充叠在一起也不糊成一片色块。 */
+    public static final float GLOW_ALPHA = 0.62F;
+    /** 光圈离地高度（格）：比领土填充再抬高一点点，免得和地面共面打架。 */
+    public static final float GLOW_LIFT = 0.02F;
+
     private TerritoryBeam() {
     }
 
@@ -97,7 +115,19 @@ public final class TerritoryBeam {
      * @param rightZ       相机右矢量在水平面上的 z 分量
      */
     public static FarGeometry build(List<CityBeam> cities, boolean orthographic, double rightX, double rightZ) {
-        if (orthographic || cities.isEmpty() || disabledByCityCount(cities.size())) {
+        return build(cities, orthographic, rightX, rightZ, 1.0F);
+    }
+
+    /**
+     * 出几何（带整体 alpha 系数）。
+     *
+     * <p>{@code alphaScale} 给「投影切换那几帧」做交叉淡出用：1 = 原样，0 = 整层不画。
+     * 俯仰渐变（BLEND）期间光束按 {@code 1 - 正交权重} 变淡、贴地光圈按 {@code 正交权重} 变亮，
+     * 所以切换不会「啪」地闪一下（Item 294 要求不要 hard off）。</p>
+     */
+    public static FarGeometry build(List<CityBeam> cities, boolean orthographic,
+                                    double rightX, double rightZ, float alphaScale) {
+        if (orthographic || cities.isEmpty() || disabledByCityCount(cities.size()) || !(alphaScale > 0.0F)) {
             return empty();
         }
         double rx = rightX;
@@ -119,7 +149,7 @@ public final class TerritoryBeam {
         int[] quadVerts = new int[capacity * 4];
         int quads = 0;
         for (CityBeam city : cities) {
-            int alpha = fadeAlpha(city.screenWidthPx());
+            int alpha = Math.round(fadeAlpha(city.screenWidthPx()) * alphaScale);
             if (alpha <= 0) {
                 continue;
             }
@@ -161,6 +191,76 @@ public final class TerritoryBeam {
     /** 默认右矢量 {@code (+1, 0)}：单测 / 正对视角用。 */
     public static FarGeometry build(List<CityBeam> cities, boolean orthographic) {
         return build(cities, orthographic, 1.0, 0.0);
+    }
+
+    /**
+     * 贴地光圈：正俯视下替代竖直光束的「一眼数出有几座城」。
+     *
+     * <p>每座城是一圈躺在城地面上的环带，半径取城的视觉半径（城墙半径），三段由内向外掉 alpha，
+     * 走 BLEND 混合，所以是软光晕而不是硬边甜甜圈。竖直光束在正俯视下退化成一条看不见的细线，
+     * 光圈则正好在正俯视时最清楚 —— 两个手段互补，切换（BLEND）时按正交权重交叉淡出。</p>
+     *
+     * @param cities     各城输入（半径由 {@code screenWidthPx × worldPerScreenPixel / 2} 反解）
+     * @param alphaScale 整体 alpha 系数（正交权重）；≤0 直接返回空几何
+     */
+    public static FarGeometry buildGroundGlow(List<CityBeam> cities, float alphaScale) {
+        if (cities.isEmpty() || disabledByCityCount(cities.size()) || !(alphaScale > 0.0F)) {
+            return empty();
+        }
+        int quadsPerCity = GLOW_SEGMENTS * GLOW_BANDS.length;
+        int capacity = cities.size() * quadsPerCity;
+        float[] positions = new float[capacity * 12];
+        int[] colors = new int[capacity * 4];
+        int[] quadVerts = new int[capacity * 4];
+        int quads = 0;
+        for (CityBeam city : cities) {
+            int baseAlpha = fadeAlpha(city.screenWidthPx());
+            if (baseAlpha <= 0) {
+                continue;
+            }
+            // 城墙半径：cityBeam 里 screenWidthPx = 2R / perPixel，反解回来就是 R。
+            double radius = Math.max(city.screenWidthPx() * city.worldPerScreenPixel() * 0.5, 1.0E-3);
+            float y = (float) city.groundY() + TerritoryClaim.LIFT + GLOW_LIFT;
+            int tint = beamColor(city.colorArgb());
+            for (float[] band : GLOW_BANDS) {
+                int alpha = Math.round(baseAlpha * GLOW_ALPHA * band[2] * alphaScale);
+                if (alpha <= 0) {
+                    continue;
+                }
+                int color = TerritoryClaim.packColor(tint, alpha);
+                double inner = radius * band[0];
+                double outer = radius * band[1];
+                for (int i = 0; i < GLOW_SEGMENTS; i++) {
+                    double a0 = Math.PI * 2.0 * i / GLOW_SEGMENTS;
+                    double a1 = Math.PI * 2.0 * (i + 1) / GLOW_SEGMENTS;
+                    float cx0 = (float) Math.cos(a0);
+                    float sz0 = (float) Math.sin(a0);
+                    float cx1 = (float) Math.cos(a1);
+                    float sz1 = (float) Math.sin(a1);
+                    int base = quads * 4;
+                    putVertex(positions, base, (float) (city.x() + cx0 * inner), y, (float) (city.z() + sz0 * inner));
+                    putVertex(positions, base + 1, (float) (city.x() + cx1 * inner), y, (float) (city.z() + sz1 * inner));
+                    putVertex(positions, base + 2, (float) (city.x() + cx1 * outer), y, (float) (city.z() + sz1 * outer));
+                    putVertex(positions, base + 3, (float) (city.x() + cx0 * outer), y, (float) (city.z() + sz0 * outer));
+                    colors[base] = color;
+                    colors[base + 1] = color;
+                    colors[base + 2] = color;
+                    colors[base + 3] = color;
+                    quadVerts[base] = base;
+                    quadVerts[base + 1] = base + 1;
+                    quadVerts[base + 2] = base + 2;
+                    quadVerts[base + 3] = base + 3;
+                    quads++;
+                }
+            }
+        }
+        if (quads == 0) {
+            return empty();
+        }
+        int vertexCount = quads * 4;
+        return new FarGeometry(Arrays.copyOf(positions, vertexCount * 3),
+                Arrays.copyOf(colors, vertexCount),
+                Arrays.copyOf(quadVerts, vertexCount));
     }
 
     /**

@@ -65,9 +65,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  *   <li><b>近景</b>：相机到人 ≤ 96 格，<b>并且</b>人（1.8 格高）在艺术缓冲上有 ≥ 24 像素 ——
  *       画原版生物外形（玩家王国用玩家皮肤 + {@link PlayerModel}，AI 城用 {@link VillagerModel}，
  *       士兵外面套一层铁盔甲）。画在主画面原生分辨率上。</li>
- *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 6 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
+ *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 2 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
  *       纸片走 {@code SandboxPixelRenderer} 的艺术分辨率缓冲，和精灵层同一遍，不许直接画主画面。</li>
- *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 6 像素的普通居民不画；<b>正交俯瞰段整盘都画成皮肤纸片</b>
+ *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 2 像素的一律交给纸片档（着色器抬到 2 艺术像素），
+ *       不再整批跳过 —— 近景里 231 格以外也有邻居在走；<b>正交俯瞰段整盘都画成皮肤纸片</b>
  *       （Item 110「俯瞰段同一批人显示成用皮肤渲染的纸片」）—— 人只有一两个艺术像素，所以
  *       {@code sprite.vsh} 按锚点把纸片放大到 {@link #OVERVIEW_MIN_PIXELS}，剔除也整段关掉。
  *       数据是「快照名册 ∪ 相机附近的居民实体」：快照里还没有的人（指令召的、刚实体化的）
@@ -95,20 +96,31 @@ public final class ResidentRenderer {
     public static final float NEAR_RADIUS = 96.0f;
     /** 近景最低屏幕高度（艺术缓冲像素）。 */
     public static final float NEAR_MIN_PIXELS = 24.0f;
-    /** 中档最低屏幕高度（艺术缓冲像素），再小就不画。 */
-    public static final float MID_MIN_PIXELS = 6.0f;
+    /**
+     * 中档最低屏幕高度（艺术缓冲像素）：纸片最小画到这么大。
+     *
+     * <p>Item 294 从 6 压到 2：6 像素时 1.8 格高的人在 771 像素/格（1080p 透视口径）下只能看到
+     * 231 格，再远整批 {@code statSkipped}，近景远处就「有房无人」。压到 2 之后可见距离约三倍，
+     * 剩下比 2 像素还小的由 {@code MinSpritePixels} 抬到这个数继续画，不再跳过。</p>
+     */
+    public static final float MID_MIN_PIXELS = 2.0f;
     /**
      * 俯瞰档纸片的最低投影尺寸（艺术缓冲像素，口径同 {@code sprite.vsh} 的 {@code px}）。
      *
      * <p>俯瞰相机离地 120+ 格时，一个人只有一两个艺术像素；直接按真实尺寸画就是脏点。
      * 俯瞰段把 {@code MinSpritePixels} 设成这个数，顶点着色器按锚点（脚底）等比放大，
-     * 画面上读作「一张皮肤纸片」。因为 {@code PixelsPerBlock} 是透视口径而投影是正交，
-     * 实际落盘高度 ≈ MinSpritePixels × dist / (眼高 − 海平面)：相机 y=190、人站在地面（y≈63）时
-     * 约 8 个艺术像素（≈32 屏幕像素）高；门禁场景里人悬空 y=130、离相机约 62 格时约 4 个艺术像素
-     * （≈16 屏幕像素）高。门禁按这些数各自算期望值，谁把这段放大改没了，纸片会缩回一两个艺术像素，
-     * 差分连通域和高度断言一起红。</p>
+     * 画面上读作「一张皮肤纸片」。正交段 {@code px} 由 {@code OrthoPixelsPerBlock} 算（不含
+     * {@code / dist}），放大后的高度就恒等于这个数，<b>不再随距离变化</b>（Item 294）。
+     * 854×480、像素档 4 的门禁机位下正好 16 屏幕像素，和旧口径的期望值一致。</p>
      */
-    public static final float OVERVIEW_MIN_PIXELS = 8.0f;
+    public static final float OVERVIEW_MIN_PIXELS = 4.0f;
+    /**
+     * 俯瞰档纸片的目标屏幕尺寸（设备像素）：正交段按 {@code pixelScale} 反算艺术像素，
+     * 结果钉在 3–5 屏幕像素之间（{@link #OVERVIEW_MIN_PIXELS} 是下限，{@link #OVERVIEW_MAX_PIXELS} 是上限）。
+     */
+    public static final float OVERVIEW_TARGET_DEVICE_PX = 4.0f;
+    /** 俯瞰档纸片的尺寸上限（艺术像素）：缩到最远也不许比这更大，纸片永远比同屏房子小一大圈。 */
+    public static final float OVERVIEW_MAX_PIXELS = 8.0f;
     /** 俯瞰档扫实体居民的半径（格）：和快照活跃半径同一个数，更远的本来也不在快照里。 */
     private static final double ENTITY_SCAN_RADIUS = 96.0d;
     /** 实体居民位置的变化检测量化（格）：小于这个的抖动不重建纸片批。 */
@@ -263,6 +275,19 @@ public final class ResidentRenderer {
         }
 
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
+        // 正交段「一格投多少艺术像素」= 画布高 / (2 × 正交视野半高)。透视段传 0，让着色器走原公式。
+        // 这两个数一起把俯瞰纸片钉成固定屏幕尺寸（3–5 设备像素），不再随距离放大。
+        float orthoPixelsPerBlock = 0.0f;
+        if (FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO) {
+            double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
+            if (viewHalfHeight > 0.0) {
+                orthoPixelsPerBlock = (float) (viewHeight / (2.0 * viewHalfHeight));
+            }
+        }
+        float overviewMinPixels = Math.max(OVERVIEW_MIN_PIXELS,
+                OVERVIEW_TARGET_DEVICE_PX / Math.max(pixelScale, 0.05f));
+        overviewMinPixels = Math.min(overviewMinPixels, Math.max(OVERVIEW_MIN_PIXELS, OVERVIEW_MAX_PIXELS));
+        float spriteMinPixels = overview ? overviewMinPixels : MID_MIN_PIXELS;
         // 近景半径：人缩到 NEAR_MIN_PIXELS 以下的距离。屏幕越高这个半径越大，所以和 96 格取小 ——
         // 「近景」两个条件（≤96 格 且 ≥24 px）等价于「距相机 ≤ 这个半径」。
         float nearRadius = Math.min(NEAR_RADIUS,
@@ -282,10 +307,9 @@ public final class ResidentRenderer {
                     if (enabled) {
                         NEAR.add(resident.near());
                     }
-                } else if (px >= MID_MIN_PIXELS) {
-                    statMid++;
                 } else {
-                    statSkipped++;
+                    // Item 294：比 2 像素还小的人不再整批丢掉，交给纸片档（MinSpritePixels 抬到 2 像素）继续画。
+                    statMid++;
                 }
             }
         } else {
@@ -297,13 +321,15 @@ public final class ResidentRenderer {
         }
 
         if (enabled) {
-            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview);
+            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
+                    orthoPixelsPerBlock, spriteMinPixels);
         }
     }
 
     /** 纸片绘制：批已经按贴图分好，这里只设 uniform + 逐批画。 */
     private static void drawBillboards(Camera camera, Matrix4f modelView, Matrix4f projection,
-                                       float pixelsPerBlock, float nearRadius, boolean overview) {
+                                       float pixelsPerBlock, float nearRadius, boolean overview,
+                                       float orthoPixelsPerBlock, float spriteMinPixels) {
         if (statMid == 0 || batches.isEmpty()) {
             return;
         }
@@ -328,11 +354,13 @@ public final class ResidentRenderer {
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
             shader.safeGetUniform("YawCS").set(yawCos, yawSin);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
-            // 着色器剔除：近于 nearRadius 的交给近景模型，小于 6 像素的交给「不画」。
-            // 俯瞰段这两个条件都不成立（整盘都是纸片，人只有一两个像素），所以关掉剔除、开最小尺寸放大。
+            // 着色器剔除只看近景半径（近于 nearRadius 的交给真模型）；像素阈值不再是丢弃条件，
+            // 一律由 MinSpritePixels 抬到可读尺寸继续画（Item 294）。
             shader.safeGetUniform("NearCullRadius").set(overview ? -1.0f : nearRadius);
-            shader.safeGetUniform("MinPixels").set(overview ? 0.0f : MID_MIN_PIXELS);
-            shader.safeGetUniform("MinSpritePixels").set(overview ? OVERVIEW_MIN_PIXELS : 0.0f);
+            shader.safeGetUniform("MinPixels").set(0.0f);
+            shader.safeGetUniform("MinSpritePixels").set(spriteMinPixels);
+            // 正交段按「一格投多少艺术像素」算，透视段留 0（着色器退回 /dist 公式）。
+            shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoPixelsPerBlock);
             shader.safeGetUniform("DebugMode").set(0.0f);
             for (Batch batch : batches) {
                 batch.draw(minecraft, modelView, projection, shader);

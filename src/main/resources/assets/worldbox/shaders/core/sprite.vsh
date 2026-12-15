@@ -19,6 +19,7 @@ uniform mat4 ProjMat;
 uniform vec3 CameraPos;
 uniform vec2 YawCS;   // (cos(yaw), sin(yaw))，yaw 是相机水平朝向（度）
 uniform float PixelsPerBlock;  // 屏幕高度 / (2 tan(fovY/2))
+uniform float OrthoPixelsPerBlock; // >0：正交投影下一格投多少艺术像素（画布高 / (2×正交视野半高)）；0=透视
 uniform float MinPixels;       // 屏幕投影小于这么多像素就不画
 uniform float NearCullRadius;  // >0：水平距离在这个圈内的精灵让给真方块 / 真建筑；<0 表示不剔
 uniform float MinSpritePixels; // >0：投影比这还小的精灵按锚点等比放大到这么大（俯瞰档居民纸片用）；0=不放大
@@ -46,7 +47,12 @@ void main() {
 
     // 整张精灵一个结论（4 个顶点共用同一个 Anchor）；探针 1/2 关掉剔除，看几何到底在不在屏幕上
     float dist = max(length(Anchor.xyz - CameraPos), 1.0);
-    float px = Anchor.w * PixelsPerBlock / dist;
+    // 正交投影里「一格投多少像素」由视野半高定死，跟距离无关：再按透视公式除 dist，远处的人会被
+    // 越拉越大（item 294 的「正交段人比房子大 1.3–1.7 倍」就是这么来的）。OrthoPixelsPerBlock > 0
+    // 时直接乘，锚点高度 × 每格像素 = 固定屏幕尺寸。
+    float px = OrthoPixelsPerBlock > 0.0
+            ? Anchor.w * OrthoPixelsPerBlock
+            : Anchor.w * PixelsPerBlock / dist;
     float dxz = length(Anchor.xz - CameraPos.xz);
     if (DebugMode < 0.5 && (px < MinPixels || (NearCullRadius > 0.0 && dxz < NearCullRadius))) {
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);

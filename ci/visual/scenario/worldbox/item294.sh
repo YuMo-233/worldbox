@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Item 294 场景：正交段贴地光圈 / 居民固定尺寸 / 近景远处还有人。
+#
+# 两个机位一次跑完（一轮云端 7 分钟，能省就省）：
+#   A 正交俯瞰：799 190 807，pitch 90 —— 读「人在屏幕上的像素尺寸」「房子像素」「贴地光圈」；
+#   B 近景：799 100 1107，pitch 5，城在 z=807 —— 城离相机 300 格，读「231 格以外还有人」。
+# 人从名册来（/worldbox residents spawn），不是悬空实体：名册居民没有 68 格回收限制，
+# 正好用来看「远处那批人还画不画」。
+#
+# 判据：ci/visual/scenario/worldbox/item294-gate.sh -> item294_gate.py
+set -uo pipefail
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+export VB_SCENE_LIB_ONLY=1
+. "$HERE/three-cities.sh"
+
+OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/item294}}"
+mkdir -p "$OUT"
+STRUCT="${VB_OUT_DIR:-build}/item294-struct.txt"
+mkdir -p "$(dirname "$STRUCT")"
+: > "$STRUCT"
+
+CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
+NEAR_X=799; NEAR_Y=100; NEAR_Z=1107; NEAR_YAW=0; NEAR_PITCH=5
+CITIZENS=40
+
+read_after() {  # read_after <label> <pat> <runner> <cmd>
+    local label="$1" pat="$2" runner="$3" cmd="$4"
+    local log="${VB_RUN_LOG:-build/visual-client.log}" before=0 hits=''
+    [ -f "$log" ] && before=$(wc -l < "$log" 2>/dev/null || echo 0)
+    "$runner" "$cmd"; sleep 2
+    if [ -f "$log" ]; then
+        hits=$(tail -n "+$((before + 1))" "$log" 2>/dev/null | grep -a -- "$pat" \
+            | tr '\n' '\036' | sed 's/\x1e$//' | sed 's/\x1e/ \xe2\x80\x96 /g')
+    fi
+    printf '%s\t%s\n' "$label" "${hits:-<MISSING>}" >> "$STRUCT"
+    echo "  读数 ${label}: ${hits:-<MISSING>}"
+}
+
+srv_read() { read_after "$1" "$2" srv "$3"; }
+cli_read() { read_after "$1" "$2" cli "$3"; }
+
+log_tail() {  # log_tail <label> <pat> <n>：只读日志尾巴（精灵诊断由渲染器自己打，不会再打一次）
+    local label="$1" pat="$2" n="${3:-3}" hits=''
+    local log="${VB_RUN_LOG:-build/visual-client.log}"
+    [ -f "$log" ] && hits=$(grep -a -- "$pat" "$log" | tail -n "$n" | tr '\n' '\036' \
+        | sed 's/\x1e$//' | sed 's/\x1e/ \xe2\x80\x96 /g')
+    printf '%s\t%s\n' "$label" "${hits:-<MISSING>}" >> "$STRUCT"
+    echo "  读数 ${label}: ${hits:-<MISSING>}"
+}
+
+echo "== 世界创建 =="
+VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+    "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+sleep 3
+echo "== 进入沙盘 =="
+srv '/execute as @a run worldbox enter'
+sleep 5
+wait_in_sandbox || true
+check_in_sandbox
+
+echo "== 冻时间天气（门禁前置）=="
+srv '/worldbox sim speed 0'
+srv '/gamemode spectator Dev'
+srv '/gamerule doDaylightCycle false'
+srv '/gamerule fallDamage false'
+srv '/gamerule randomTickSpeed 0'
+srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+srv '/execute in worldbox:sandbox run gamerule fallDamage false'
+srv '/execute in worldbox:sandbox run gamerule doMobSpawning false'
+srv '/execute in worldbox:sandbox run gamerule randomTickSpeed 0'
+srv '/execute in worldbox:sandbox run time set 6000'
+srv '/execute in worldbox:sandbox run weather clear'
+srv '/worldbox ui labels off'
+srv '/worldbox ui hud off'
+srv '/worldbox ui panel off'
+sleep 2
+
+echo "== 名册居民（40 人）=="
+srv '/worldbox residents spawn $CITIZENS'
+sleep 2
+srv_read ROSTER '名册总数' '/worldbox residents count'
+
+echo "== A 正交俯瞰：贴地光圈 + 固定尺寸 =="
+tp "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH"
+sleep 20
+cli '/worldbox view force overview'
+sleep 3
+srv_read CAMERA-A 'has the following entity data' '/data get entity @a[limit=1] Pos'
+cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
+cli '/worldbox view residents off'
+sleep 3
+shot_valid 'ortho-off.png'
+cli '/worldbox view residents on'
+sleep 4
+cli_read RES-A '居民 活跃=' '/worldbox view residents'
+shot_valid 'ortho-on.png'
+sleep 2
+shot_valid 'ortho-on2.png'
+log_tail SPRITE-A '每格' 3
+
+echo "== B 近景 300 格：远处还有人 =="
+cli '/worldbox view residents off'
+sleep 2
+tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" "$NEAR_YAW" "$NEAR_PITCH"
+sleep 20
+cli '/worldbox view force near'
+sleep 3
+srv_read CAMERA-B 'has the following entity data' '/data get entity @a[limit=1] Pos'
+cli_read PROJ-B '视角状态' '/worldbox view info'
+sleep 2
+shot_valid 'near-off.png'
+cli '/worldbox view residents on'
+sleep 4
+cli_read RES-B '居民 活跃=' '/worldbox view residents'
+shot_valid 'near-on.png'
+sleep 2
+shot_valid 'near-on2.png'
+log_tail SPRITE-B '每格' 3
+
+echo "== 收尾：恢复浮层 =="
+srv '/worldbox ui labels on'
+srv '/worldbox ui hud on'
+srv '/worldbox ui panel on'
+echo "== 完成：图片 $OUT，读数 $STRUCT =="
