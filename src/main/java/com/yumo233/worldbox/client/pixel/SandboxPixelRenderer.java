@@ -395,11 +395,37 @@ public final class SandboxPixelRenderer {
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
         composite(shader, target, artWidth, artHeight, quantize(), true, locked);
+        int probeBefore = -1;
         if (spriteTarget != null) {
+            if (screenProbeFrames < 2) {
+                probeBefore = countBrightScreen(minecraft);
+            }
             // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
             // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
             composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
+            if (probeBefore >= 0) {
+                screenProbeFrames++;
+                int after = countBrightScreen(minecraft);
+                LOGGER.info("[worldbox] [screen-probe] 亮白像素 合成前={} 合成后={}", probeBefore, after);
+            }
         }
+    }
+
+    /** 主画面亮白像素计数（临时诊断用）。 */
+    private static int countBrightScreen(Minecraft minecraft) {
+        int w = minecraft.getMainRenderTarget().width;
+        int h = minecraft.getMainRenderTarget().height;
+        java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+        org.lwjgl.opengl.GL11.glReadPixels(0, 0, w, h, org.lwjgl.opengl.GL11.GL_RGBA,
+                org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+        int n = 0;
+        for (int i = 0; i < w * h; i++) {
+            if ((buf.get(i * 4) & 0xFF) >= 240 && (buf.get(i * 4 + 1) & 0xFF) >= 240
+                    && (buf.get(i * 4 + 2) & 0xFF) >= 240) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
@@ -570,6 +596,9 @@ public final class SandboxPixelRenderer {
     }
 
     /** 上一次打 {@code [far-view]} 诊断的墙钟毫秒（节流用）。 */
+    /** 主画面探针已跑几帧（临时诊断用）。 */
+    private static int screenProbeFrames;
+
     private static long lastFarViewLogMillis;
 
     /**
