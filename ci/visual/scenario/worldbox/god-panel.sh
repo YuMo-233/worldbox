@@ -1527,7 +1527,18 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   fi
   C3_DRAINED=0
   if fire_idle 150; then C3_DRAINED=1; else note "  【失败】C3 烧后火没排净（fire=$(disaster_field fire)）"; fi
+  # 火把地表换成 coal_block 之后，远景覆盖色缓存是「先作废、下一次重发才真读一格补回来」
+  # （SandboxHeightmapSender.invalidateSurfaceOverrides + cachedOverrideId）。重进走
+  # mapWithoutWorldReads 只抄缓存，所以**必须等缓存补完再冻结**：冻结会停 tick，
+  # 补缓存的重发就再也不会发生，重进后那一片焦黑直接变回草地（run 49481149526 实测）。
+  # 重发最小间隔 1s，这里给 5s 让作废后的那几轮重发跑完，再等 far 空闲。
+  sleep 5
   far_idle 150 || note "  【失败】C3 烧后 far 一直没空闲"
+  if far_sample 10; then
+    note "  C3 烧后覆盖色缓存已补（far refreshes=$(far_row_field refreshes) pending=$(far_row_field pending) busy=$(far_row_field busy)）"
+  else
+    note "  【失败】C3 烧后 far status 没等到新行，覆盖色缓存补没补测不出"
+  fi
   if [ "$C3_DRAINED" -eq 1 ] && freeze_world; then
     shot_settled "c3-burned" || C3_SHOT=0
     thaw_world

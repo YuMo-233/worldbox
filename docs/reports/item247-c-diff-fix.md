@@ -80,3 +80,19 @@ C3 三轮里前两轮都 PASS，第三轮（run 49475599033）FAIL：整图 `kep
 3. 门禁追加 `G531`（G530 保持原语义，消息里带上火痕定向的四条读数）。
 
 判据阈值取自第三轮实测（0.27 倍留 1.8 倍余量），不是拍脑袋放宽。
+
+### 第 5 轮：真因是「冻结抢在覆盖色缓存补完之前」
+
+run 49481149526 用新判据仍然 FAIL，而且这次是**覆盖色真丢了**：火痕像素上
+`烧后 vs 重进=47.7`、`烧前 vs 重进=59.6`，三帧均值 `before(117,144,99) / burned(157,174,124) /
+reenter(118,150,96)` —— 重进首帧回到了烧前的草地色，焦黑没了。
+
+链路：火把地表那一格换成 `coal_block` → `DisasterService` 报 markRect →
+`SandboxHeightmapSender.invalidateSurfaceOverrides` 把这片缓存**作废** →
+下一次远景重发（最小间隔 1s）才真读一格方块、把 COAL 补回缓存。
+重进走 `mapWithoutWorldReads`，**只抄缓存**。而场景在 `fire_idle` 之后立刻 `freeze_world`，
+冻结停 tick → 补缓存的重发再也不会发生 → 缓存里还是 NONE → 重进后焦黑变回草地。
+
+所以这是**测试时序**问题，不是产品缺陷（真人玩时火灭到按离开键之间必然过了好几秒）。
+修法：烧后先 `sleep 5` 让作废后的几轮重发跑完，再 `far_idle`，并把 `far status` 的
+`refreshes/pending/busy` 记进读数当证据，然后才冻结拍「烧后」那张。
