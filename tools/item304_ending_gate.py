@@ -19,6 +19,7 @@ DONE_RE = re.compile(r"已达成=(\d+)/(\d+)")
 ROWS_RE = re.compile(r"行=\[(.*)\]\s*$")
 N_RE = re.compile(r"条数=(\d+)")
 TEXT_RE = re.compile(r"文字=\[(.*)\]\s*$")
+QUEUE_RE = re.compile(r"队列=\[(.*?)\]")
 FIELD_RE = re.compile(r"胜者=\[(.*?)\] 对手=\[(.*?)\] 天数=\[(.*?)\]")
 MSG_RE = re.compile(r"文案=\[(.*?)\]\s+成就=")
 KIND_RE = re.compile(r"结算数据=\{(.*?)\}")
@@ -225,6 +226,32 @@ def text_checks(check, tag, state, block):
                       % (tag, state, demo.group(1) if demo else "无"))
 
 
+def toast_checks(check, tag, state, block):
+    """成就提示不许重复：条数必须 = 不同成就个数（同一成就弹两遍是玩家直接看得见的 bug）。"""
+    line = grab(block, "成就提示 ")
+    if not line or "来源=无" in line:
+        return
+    n = N_RE.search(line)
+    text = TEXT_RE.search(line)
+    if not n or not text:
+        return
+    q = QUEUE_RE.search(line)
+    queue = [p for p in q.group(1).split("|") if p.strip()] if q else None
+    drawn = [p for p in text.group(1).split("|") if p.strip()]
+    count = int(n.group(1))
+    items = queue if queue is not None else drawn
+    if count != len(items):
+        check.bad("%s/%s：提示条数=%d 但队列里有 %d 项（读数自相矛盾）"
+                  % (tag, state, count, len(items)))
+        return
+    dup = sorted(set(x for x in items if items.count(x) > 1))
+    dup += sorted(set(x for x in drawn if drawn.count(x) > 1 and x not in dup))
+    if dup:
+        check.bad("%s/%s：同一个成就弹了多条（重复=%s）" % (tag, state, "、".join(dup)))
+        return
+    check.ok("%s/%s：提示 %d 条，条数=不同成就数（无重复）" % (tag, state, count))
+
+
 def check_segment(check, tag, block, vw, vh, shots):
     expect_vp = "%dx%d" % (vw, vh)
     for state, png in (("clear", "clear.png"), ("last", "last.png"), ("time", "time.png"),
@@ -235,6 +262,7 @@ def check_segment(check, tag, block, vw, vh, shots):
     for state in sorted(block):
         layout_checks(check, tag, state, block[state], vw, vh)
         text_checks(check, tag, state, block[state])
+        toast_checks(check, tag, state, block[state])
     if block:
         vp = None
         for state in ("last", "time", "empty", "ach"):

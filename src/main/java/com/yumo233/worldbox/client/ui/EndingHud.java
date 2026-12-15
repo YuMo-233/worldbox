@@ -62,7 +62,8 @@ public final class EndingHud {
         }
         for (AchievementCatalog.Entry entry : AchievementCatalog.entries()) {
             if (now.contains(entry.id()) && !seen.contains(entry.id())) {
-                AchievementToast.push(HudText.tr("worldbox.ach.toast", HudText.tr(entry.nameKey())));
+                AchievementToast.pushOnce(entry.id(),
+                        HudText.tr("worldbox.ach.toast", HudText.tr(entry.nameKey())));
             }
         }
         seen = now;

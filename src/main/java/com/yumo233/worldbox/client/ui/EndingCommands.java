@@ -103,6 +103,7 @@ public final class EndingCommands {
 
     private static int clear(CommandSourceStack source) {
         EndingClientState.clearPreview();
+        AchievementToast.forgetToasts();
         EndingClientState.accept(null, null);
         source.sendSuccess(() -> Component.literal("终局结算已清空，回到空态"), false);
         return 1;
@@ -111,6 +112,7 @@ public final class EndingCommands {
     /** 夹具：把假数据塞进同一条渲染路径。*/
     private static int preview(CommandSourceStack source, String kind) {
         EndingData data = "time_up".equals(kind) ? EndingFixture.timeUp() : EndingFixture.lastPolity();
+        AchievementToast.forgetToasts();
         EndingClientState.applyPreview(data, EndingFixture.achievements());
         source.sendSuccess(() -> Component.literal("终局结算夹具 = " + kind + "（面板上有「预览」角标）"), false);
         return 1;
@@ -118,6 +120,7 @@ public final class EndingCommands {
 
     /** 空态夹具：preview=true 但数据为 null → 面板走「为什么是空的」那一支。 */
     private static int previewEmpty(CommandSourceStack source) {
+        AchievementToast.forgetToasts();
         EndingClientState.applyPreview(null, null);
         source.sendSuccess(() -> Component.literal("终局结算空态夹具已上屏（面板上有「预览」角标）"), false);
         return 1;
@@ -144,6 +147,7 @@ public final class EndingCommands {
         if (current == null) {
             current = EndingFixture.timeUp();
         }
+        AchievementToast.forgetToasts();
         EndingClientState.applyPreview(current, EndingFixture.achievements());
         source.sendSuccess(() -> Component.literal("成就夹具已上屏（2 项达成，其余置灰）"), false);
         return 1;
@@ -155,7 +159,12 @@ public final class EndingCommands {
             source.sendFailure(Component.literal("名册里没有这条成就：" + id));
             return 0;
         }
-        AchievementToast.push(HudText.tr("worldbox.ach.toast", HudText.tr(nameKey)));
+        boolean pushed = AchievementToast.pushOnce(id,
+                HudText.tr("worldbox.ach.toast", HudText.tr(nameKey)));
+        if (!pushed) {
+            source.sendFailure(Component.literal("这条成就本次会话已经弹过，去重挡下了：" + id));
+            return 0;
+        }
         source.sendSuccess(() -> Component.literal("已弹一条成就提示：" + id), false);
         return 1;
     }

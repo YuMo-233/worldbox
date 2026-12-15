@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
@@ -49,15 +51,37 @@ public final class AchievementToast {
     private static int retryCooldown;
     private static boolean warned;
 
+    /** 本会话已弹过的成就 id：同一个成就只弹一次（否则同一个解锁会连弹两遍）。 */
+    private static final Set<String> TOASTED = new LinkedHashSet<>();
+
     private AchievementToast() {}
 
-    /** 押一条成就提示（文案已翻译好）。 */
-    public static void push(String text) {
-        if (text == null || text.isBlank()) {
-            return;
+    /**
+     * 押一条成就提示；同一成就 id 本会话只弹一次。
+     *
+     * <p>去重必须按 id、不能按文案：文案是翻译过的展示串，同一个成就换个语言 / 换个前缀就认不出来。
+     * 夹具（{@code /worldbox achievements demo}）、真解锁（{@link EndingHud#diffUnlocks()}）、手动
+     * {@code /worldbox achievements toast} 三条路都走这里，所以三条路之间也互相去重。</p>
+     *
+     * @return 真的弹了才 true；已弹过 / id 或文案为空返回 false
+     */
+    public static boolean pushOnce(String id, String text) {
+        if (id == null || id.isBlank() || text == null || text.isBlank()) {
+            return false;
+        }
+        if (!TOASTED.add(id)) {
+            WorldBoxMod.LOGGER.info("[worldbox] 成就提示 去重跳过 id={}（本会话已弹过 {} 个）", id, TOASTED.size());
+            return false;
         }
         LINES.push(text, true, Util.getMillis());
-        WorldBoxMod.LOGGER.info("[worldbox] 成就提示 押入=[{}] 队列={}", text, LINES.visible(Util.getMillis()).size());
+        WorldBoxMod.LOGGER.info("[worldbox] 成就提示 押入=[{}] id={} 队列={} 已弹={}", text, id,
+                LINES.visible(Util.getMillis()).size(), TOASTED.size());
+        return true;
+    }
+
+    /** 忘掉「已弹过」记录（夹具重新上屏 / 清空时用，等于开一段新会话）。 */
+    public static void forgetToasts() {
+        TOASTED.clear();
     }
 
     /** 每客户端 tick 调一次（由 {@link EndingHud#tick()} 驱动）。 */
@@ -103,6 +127,7 @@ public final class AchievementToast {
     /** 断开连接 / 换存档：队列也清掉（残留的成就提示跨局显示是错的）。 */
     public static void reset() {
         LINES.clear();
+        TOASTED.clear();
         detach();
     }
 
@@ -233,6 +258,13 @@ public final class AchievementToast {
             return "成就提示 来源=AUI 根rect=(无)";
         }
         Element.DOMRect rect = root.getBoundingClientRect();
+        StringBuilder queue = new StringBuilder();
+        for (CommandReceiptLines.Line line : LINES.visible(Util.getMillis())) {
+            if (queue.length() > 0) {
+                queue.append('|');
+            }
+            queue.append(line.text());
+        }
         StringBuilder texts = new StringBuilder();
         double lastBottom = 0.0;
         int visible = 0;
@@ -253,9 +285,10 @@ public final class AchievementToast {
             texts.append(text.getTextContent());
         }
         return String.format(Locale.ROOT,
-                "成就提示 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 条数=%d 可见=%d 末行底=%.1f 文字=[%s]",
+                "成就提示 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 条数=%d 可见=%d 末行底=%.1f "
+                        + "队列=[%s] 文字=[%s]",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
-                visibleCount(), visible, lastBottom, texts);
+                visibleCount(), visible, lastBottom, queue, texts);
     }
 }

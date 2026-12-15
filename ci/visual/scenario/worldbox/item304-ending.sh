@@ -175,7 +175,8 @@ run_segment() { # <标签> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H
   sleep 2
   snap "$tag" ach
 
-  note "== $tag 06 toast：弹一条成就提示 =="
+  note "== $tag 06 toast：弹一条没弹过的成就 + 拿弹过的再试一次（该被去重挡下）=="
+  cli '/worldbox achievements toast war_victor' || true
   cli '/worldbox achievements toast great_city' || true
   sleep 1
   snap "$tag" toast
