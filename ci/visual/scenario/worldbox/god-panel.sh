@@ -208,6 +208,12 @@ tap_at() { # x y label
   if [ -z "${1:-}" ] || [ -z "${2:-}" ]; then
     note "  【失败】tap $3 没有坐标（面板自报矩形 / RECT 探针里读不到）"; return 1
   fi
+  # 上一跑（run 49425288435）的假绿：读不到坐标时 god_hitbox 的 `read -r` 把空串落成 0 0，
+  # tap 于是点到屏幕左上角还回 ok=true，判据却以为「面板被点了」。罕有元素真在 (0,0)，
+  # 一律当「没有坐标」直接失败，让判据红在真原因上。
+  case "${1}:${2}" in
+    0:0) note "  【失败】tap $3 读到的是 (0,0)，当没有坐标处理（不复用上一段的旧矩形）"; return 1 ;;
+  esac
   resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$1,\"y\":$2}")
   case "$resp" in
     *'"ok":false'*)
@@ -290,7 +296,11 @@ tap_elem() { # id label
   # 云端 AUI 调试服只挂 devtools/toast.html 一个 active 文档，god 面板文档不在 Target.list 里，
   # DOM.click 在云端永远 rc=2。上帝面板本来就留了坐标口（PlacementInjectHook → GodPanel.tap），
   # 所以先读命中框坐标打 /api/input/tap，读不到才退回 DOM。
-  if read -r cx cy <<<"$(god_hitbox "$1")"; then
+  # `read` 对空输入会把变量落成空串、但**返回非零**；这里显式再判一次非空，
+  # 别让 read 的返回码被当成「读到了」（旧写法就是这么点到 (0,0) 的）。
+  local box
+  box=$(god_hitbox "$1")
+  if [ -n "${box:-}" ] && (read -r cx cy <<<"$box") && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
     tap_at "$cx" "$cy" "$2"
     return 0
   fi
@@ -335,6 +345,9 @@ shot() { # 名字
 # `/worldbox ui rects` 一次打一整套 RECT 行：本仓 6 页 + yumoai 的聊天 HUD（只在探针白名单里，
 # 不改它的样式）。判据要的是 `el=#ya-hud-panel` 那一行 —— 面板落位「不压 LLM 面板」靠它算。
 RECT_MARK=0
+# RECT 探针是「一次命令打一整套」的快照，只对**当时那一刻**的 DOM 成立。
+# 上一跑的坑：C 段切回俯瞰段后没重新探，rect_of 读到的是 A 段那套旧行 —— 灾害格直接读不到，
+# 而 tab 那一下点到的是旧坐标（回执 ok 但状态没变，假绿）。所以每次要坐标前都重新探。
 probe_rects() {
   local i found=0
   RECT_MARK=$(client_log | wc -l)
@@ -346,7 +359,13 @@ probe_rects() {
       break
     fi
   done
+  if [ "$found" -ne 1 ]; then
+    note "  【失败】RECT 探针 15 秒内没等到 RECT-END（这一段坐标读不到，不许复用上一段的旧行）"
+    RECT_MARK=$(client_log | wc -l)
+    return 1
+  fi
   note "  RECT 探针：新增行 $(client_log | tail -n +$((RECT_MARK + 1)) | wc -l) 条，RECT-END=$found"
+  return 0
 }
 # 取一块元素的矩形（GUI 坐标）→ "x y w h"，取不到返回非零
 rect_of() { # <el 标签（含 #）>
@@ -661,6 +680,7 @@ note "  C 段面板读数：$GOD_C"
 note "  C 段分类（点 tab 前）：$(printf '%s' "$GOD_C" | grep -oE '分类=[^ ]+' | head -1)"
 C_MARK=$(client_log | wc -l)
 dbg_rect_dump "C-前" "$C_MARK"
+probe_rects
 tap_elem "god-cat-disaster" "灾害 tab"
 sleep 1
 probe_rects
@@ -671,7 +691,9 @@ note "  C 段切换后 DOM 里的灾害格：$(python3 "$AUI_DOM_PY" docdump 2>/
 # 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
 C_ABILITY=$(printf '%s' "$C_IDS" | tr ',' '\n' | grep -m1 '^disaster\.')
-C_CELL=$(printf '%s' "${C_ABILITY}" | tr '.' '-')
+# 能力格的 DOM id 带 god-cell- 前缀（god-hitbox / RECT 探针都按这套 id 认），探针 el = wb-god-cell:<该 id>。
+# 旧写法只把 disaster.fire 换成 disaster-fire，探针去找 wb-god-cell:disaster-fire，永远读不到（上一跑就红在这）。
+C_CELL="god-cell-$(printf '%s' "${C_ABILITY}" | tr '.' '-')"
 note "  C 段用到的灾害能力：${C_ABILITY:-（快捷栏里没有 disaster.* 项）}（栏内 ids=$C_IDS）"
 if [ -n "${C_ABILITY:-}" ]; then
   note "  C 段灾害格屏幕矩形（探针 el=wb-god-cell:${C_CELL}）：$(rect_of "wb-god-cell:${C_CELL}" 2>/dev/null || echo '（读不到）')"
@@ -783,9 +805,12 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   note "  D 段敲数字键 $FIRE_SLOT 之后的面板读数：$GOD_D2"
   note "  D 段选中格（敲键后）：$(printf '%s' "$GOD_D2" | grep -oE '选中格=[0-9]+' | head -1)"
   note "  D 段选中日志：$(client_log | grep -a '\[god-toast\] slot=' | tail -1 | sed 's/^.*\[worldbox\] //')"
-  # 左键点这一格 → 真的再放一次火
-  FIRE_MARK=$(client_log | wc -l)
-  tap_elem "god-slot-$((FIRE_SLOT - 1))" "快捷栏第 $FIRE_SLOT 格（${D_ABILITY}）"
+ # 左键点这一格 → 真的再放一次火
+ FIRE_MARK=$(client_log | wc -l)
+  # FIRE_SLOT 是 LRU 顺序里的 1 基位置；god_hitbox 的 god-slot-* 分支吃的也正是 1 基列号
+  # （按 x+(i-0.5)*cw 算第 i 列中心）。这里直接用它，不再减 1 —— 上一跑写 FIRE_SLOT-1
+  # 让第 1 格变成 god-slot-0 → 命中框读空 → 整段快捷栏回验红。
+  tap_elem "god-slot-$FIRE_SLOT" "快捷栏第 $FIRE_SLOT 格（${D_ABILITY}）"
   wait_any "god panel ${D_ABILITY}" 60 || note "  【提示】60 秒内没等到快捷栏灾害回执（下面直接读回执）"
   HOT_FIRE=$(any_log | grep -a "god panel ${D_ABILITY}" | tail -1 | sed 's/^.*\[worldbox\] //')
   note "  快捷栏放火回执：$HOT_FIRE"
@@ -818,8 +843,11 @@ for i in $(seq 1 20); do
   sleep 1
 done
 sleep 1
-E_GROUP=$(client_log | grep -an '上帝面板 可见=' | tail -1 | cut -d: -f1)
-E_CELLS=$(client_log | tail -n +"${E_GROUP:-1}" | grep -aoE 'god-hitbox god-cell-[a-z-]+ ' | awk '{print $2}' | awk '!seen[$0]++')
+# 当前分类下的能力格：读 **RECT 探针**这一轮的读数（产品并不打 god-hitbox 行，上一跑按
+# 「上帝面板 可见=」分界 + god-hitbox 取格，两条都取不到，整段悬停全空）。
+probe_rects
+E_CELLS=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' \
+  | grep -aoE 'el=wb-god-cell:[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++')
 E_N=$(printf '%s\n' "$E_CELLS" | grep -c . || true)
 note "  E 段当前分类下的能力格：$E_N 个，悬停取第 3 个"
 HOVER_ID=$(printf '%s\n' "$E_CELLS" | sed -n '3p')
@@ -827,7 +855,11 @@ if [ -z "${HOVER_ID:-}" ]; then
   HOVER_ID=$(printf '%s\n' "$E_CELLS" | sed -n '1p')
   note "  【提示】当前分类不足 3 格，退而取第 1 格（$HOVER_ID）"
 fi
-if read -r HX HY <<<"$(god_hitbox "$HOVER_ID")"; then
+# read 对空输入会把两个变量落成空串却仍返回非零 —— 必须显式判空，否则 (,) / (0,0) 也能"读到了"。
+HOVER_BOX=""
+[ -n "${HOVER_ID:-}" ] && HOVER_BOX=$(god_hitbox "$HOVER_ID")
+HX=""; HY=""
+if [ -n "$HOVER_BOX" ] && (read -r HX HY <<<"$HOVER_BOX") && [ -n "${HX:-}" ] && [ -n "${HY:-}" ]; then
   note "  E 段悬停目标：$HOVER_ID @($HX,$HY)"
   E_MARK=$(client_log | wc -l)
   cli "/worldbox view godhover $HX $HY" >/dev/null
@@ -876,10 +908,16 @@ F_IDS=$(printf '%s' "$F_INFO" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* i
 # 挑一个「有东西、又不是当前选中」的格子：同格不会产生选中变化，也就没有名字条
 F_SLOT=$(printf '%s' "$F_IDS" | tr ',' '\n' | awk -v cur="${F_CUR:-0}" 'NR != cur && $0 != "" && $0 != "-" { print NR; exit }')
 [ -z "${F_SLOT:-}" ] && F_SLOT=1
-note "  F 段当前选中第 ${F_CUR:-?} 格，改敲 $F_SLOT（快捷栏 ids=$F_IDS）"
+note "  F 段要敲第 $F_SLOT 格（敲前选中第 ${F_CUR:-?} 格，快捷栏 ids=$F_IDS）"
 F_MARK=$(client_log | wc -l)
-F_T0=$(date +%s%N)
 note "  [B] key $F_SLOT 返回=$(h_post "$B_PORT" /api/input/key "{\"key\":\"$F_SLOT\"}")"
+# 名字条的计时基准是产品自己按下的那一刻。脚本侧墙钟只能从**看到 [god-toast] slot= 那行**起算
+# （HTTP 往返 + 轮询粒度都在前面），否则量出来比产品自报的 after= 多出近 1 秒，读数根本对不上。
+for i in $(seq 1 30); do
+  client_log | tail -n +$((F_MARK + 1)) | grep -aq '\[god-toast\] slot=' && break
+  sleep 0.05
+done
+F_T0=$(date +%s%N)
 # 名字条全不透明窗口是 1500ms，拍图必须挤在里面
 sleep 0.25
 shot "god-toast-name"
@@ -904,6 +942,10 @@ note "  F 段名字条日志：${F_TOAST:-（没打出来）}"
 note "  F 段淡出日志：${F_GONE:-（没打出来）}（脚本侧墙钟测到 ${F_WALL}ms）"
 F_TOAST_SLOT=$(printf '%s' "$F_TOAST" | sed -n 's/^slot=\([0-9]*\) name=.*/\1/p')
 F_TOAST_NAME=$(printf '%s' "$F_TOAST" | sed -n 's/^slot=[0-9]* name=\(.*\)$/\1/p')
+# 判据 G523 拿「F 段当前选中第 N 格」里的 N 去比名字条报的 slot —— 两者都必须是**敲完之后**的选中格。
+# 所以这一行在敲键之后打（敲前那行前缀故意用「F 段要敲第…」，不跟这行的前缀撞车）。
+F_SEL_AFTER=$(god_info | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
+note "  F 段当前选中第 ${F_SEL_AFTER:-$F_SLOT} 格（敲第 $F_SLOT 格之后）"
 if [ "${F_TOAST_SLOT:-}" = "$F_SLOT" ] && [ -n "${F_TOAST_NAME:-}" ] && ! printf '%s' "$F_TOAST_NAME" | grep -qE '[A-Za-z]'; then
   note "PASS F 敲第 $F_SLOT 格报出了能力名（name=$F_TOAST_NAME）"
 else
@@ -939,12 +981,13 @@ G_OPEN=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] open' | 
 G_MOUSE=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] mouse=graboff' | tail -1 | sed 's/^.*\[god-panel\] //')
 note "  G 段开面板日志：${G_OPEN:-（没打出来）}"
 note "  G 段鼠标日志：${G_MOUSE:-（没打出来）}"
-# 详情面板的格子是另一套位置（面板居中），等它把新一组命中框打出来再去 tap，
-# 否则 god_hitbox 会拿到俯瞰段那套旧坐标，tap 就落到空处。
+# 详情面板的格子是另一套位置（面板居中）：等它把新一组命中框打出来，**并且**重新探一次 RECT，
+# 否则 rect_of 读的仍是上一段（俯瞰段）那套旧行，tap 就落到空处。
 for i in $(seq 1 20); do
   client_log | tail -n +$((G_MARK + 1)) | grep -aq 'god-hitbox god-cell-' && break
   sleep 0.5
 done
+probe_rects
 if printf '%s' "$G_OPEN" | grep -q 'source=hotbar' && printf '%s' "$G_OPEN" | grep -q 'screen=true'; then
   note "PASS G E 键开出了详情面板，而且 AUI 真在画（screen=true：MC 没开任何界面，AUI 才画得出来）"
 else
@@ -982,18 +1025,31 @@ if [ -n "${G_RECT:-}" ]; then
   crop_closeup god-detail-panel "$OUT/god-detail-panel.png" "$(gui_scale)" "$GX" "$GY" "$GW" "$GH"
 fi
 # 详情面板里点一格：跟俯瞰段同一套命中框（id 还是 god-slot-/god-cell- 那一套，没另起一套坐标）
-G_FIRE_BEFORE=$(any_log | grep -ac 'god panel disaster.fire')
+#
+# 这里**不再先点「灾害 tab」**：详情面板把 12 个格子全露出来（GodPanel.cacheBoxes 详情分支
+# 不再按当前分类过滤），根本没有 tab 可点。上一跑就是照俯瞰段的习惯点了 tab —— 近景详情面板里
+# 那个元素不存在，坐标读不到，落到 (0,0) 还回 ok，后面整段全红。
+G_CELL_ID=$(printf '%s' "$AUI_DOM_PY")
+note "  G 段详情面板里的能力格：$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-[a-z-]*' | sort -u | tr '\n' ' ' | cut -c1-300)"
+# 放哪个格：优先放火（判据 G525 认的就是 disaster.fire 的回执）；面板里没有放火格才退到任何一格。
+G_FIRE_ID="god-cell-disaster-fire"
+if [ -z "$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-disaster-fire' | head -1)" ]; then
+  G_FIRE_ID=$(python3 "$G_CELL_ID" docdump 2>/dev/null | grep -o 'god-cell-[a-z-]*' | sort -u | head -1)
+  note "  【提示】详情面板里没找到放火格，改用第一个能力格：${G_FIRE_ID:-（一个都没有）}"
+fi
+G_FIRE_BEFORE=$(any_log | grep -ac 'god panel ')
 note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
-probe_rects
-tap_elem "god-cat-disaster" "详情面板里的灾害 tab"
+if [ -n "${G_FIRE_ID:-}" ]; then
+  probe_rects
+  note "  G 段放火格屏幕矩形（探针 el=wb-god-cell:$G_FIRE_ID）：$(rect_of "wb-god-cell:$G_FIRE_ID" 2>/dev/null || echo '（读不到）')"
+  tap_elem "$G_FIRE_ID" "详情面板里的能力格 ${G_FIRE_ID#god-cell-}"
+else
+  note "  【失败】详情面板里一个能力格都没读到，点不了"
+fi
+wait_any 'god panel ' 60 || note "  【提示】60 秒内没等到详情面板动作的回执（下面直接数条数）"
 sleep 1
-probe_rects
-note "  G 段切换后 DOM 里的灾害格：$(python3 "$AUI_DOM_PY" docdump 2>/dev/null | grep -o 'god-cell-disaster-[a-z]*' | sort -u | tr '\n' ' ' | cut -c1-200)"
-tap_elem "god-cell-disaster-fire" "详情面板里的放火格"
-wait_any 'god panel disaster.fire' 60 || note "  【提示】60 秒内没等到详情面板放火的回执（下面直接数条数）"
-sleep 1
-G_FIRE_AFTER=$(any_log | grep -ac 'god panel disaster.fire')
-G_FIRE_LINE=$(any_log | grep -a 'god panel disaster.fire' | tail -1 | sed 's/^.*\[worldbox\] //')
+G_FIRE_AFTER=$(any_log | grep -ac 'god panel ')
+G_FIRE_LINE=$(any_log | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  G 段点选后放火回执条数：$G_FIRE_AFTER（最新一条：$G_FIRE_LINE）"
 if [ "$G_FIRE_AFTER" -gt "$G_FIRE_BEFORE" ] 2>/dev/null; then
   note "PASS G 详情面板里点一下真的执行了（回执多出 $((G_FIRE_AFTER - G_FIRE_BEFORE)) 条）"
