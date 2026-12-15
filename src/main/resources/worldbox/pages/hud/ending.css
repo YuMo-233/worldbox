@@ -33,7 +33,8 @@ body.wb-end-body {
 /* ==================== 终局结算（ending.html） ==================== */
 /* 居中一栏：左右各让 186px 给状态条下面的两块侧栏（176 + 6 贴边 + 4 缝），
    正好落在两者中间，不压任何一边。top 48 让开状态条(0~22) 与横幅带(34~46)。
-   max-height 300：640×360 档下 48+300=348 < 360，装得下且不杵到底边。 */
+   max-height 256：给底部留出「热键条 + 一行成就提示」的带子（48+256=304，
+   提示带 315~334，两条互不压）；超出的行在栏内滚动，别的一律不动。 */
 .wb-end {
     position: fixed;
     left: 186px;
@@ -44,7 +45,7 @@ body.wb-end-body {
     flex-direction: column;
     gap: 3px;
     padding: 5px 7px;
-    max-height: 300px;
+    max-height: 256px;
     background: rgba(9, 12, 20, 0.86);
     border: 1px solid rgba(255, 210, 74, 0.45);
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
@@ -329,12 +330,13 @@ body.wb-end-body {
 }
 
 /* ==================== 成就提示（ach-toast.html） ==================== */
-/* 屏幕中线偏下：状态条(0~22)、横幅(34~46)、左右两块侧栏、热键条底部都避开了。
-   居中用 left:50% + margin-left 负半宽（hud.css 里同一套写法，AUI 能算）。 */
+/* 屏幕中线偏下：状态条(0~22)、横幅(34~46)、左右两块侧栏都避开了；
+   bottom 26 是热键条(底部约 24)上面紧贴的一条带子 —— 与 .wb-end 的 max-height 配成对，
+   提示永远落在结算面板下方，不压面板。居中用 left:50% + margin-left 负半宽（AUI 能算）。 */
 .wb-ach-toast {
     position: fixed;
     left: 50%;
-    bottom: 60px;
+    bottom: 26px;
     width: 220px;
     margin-left: -110px;
     box-sizing: border-box;
@@ -360,4 +362,11 @@ body.wb-end-body {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+/* 级联兜底：本文件里 .wb-ach-toast / .wb-ach-toast-row / .wb-end 都写了 display，
+   与上面那条 .wb-hidden 同特异性且写在后面，会把该隐藏的节点顶回 display:flex ——
+   隐藏行就还占着高度（提示会莫名多出两三个空框，854×480 下根高 60.9px = 3 行）。
+   放文件末尾，顺序上压过它们。 */
+.wb-hidden {
+    display: none;
 }
