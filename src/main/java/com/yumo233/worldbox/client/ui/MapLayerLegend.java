@@ -33,12 +33,18 @@ public final class MapLayerLegend {
      * @param name      显示名（联盟真名 / {@code 战争 n：甲 vs 乙}）
      * @param colorArgb 主色块（联盟色 / 战争的甲侧）
      * @param colorArgbB 副色块（只有战争档用：乙侧）；{@code 0} = 这一行只有一个色块
+     * @param lineStyle 这一行在图上的线型（Item 308 色盲辅助）；{@code NONE} = 只有色块、没有线型
      */
-    public record Row(int id, String name, int colorArgb, int colorArgbB) {
+    public record Row(int id, String name, int colorArgb, int colorArgbB, ColorBlindAid.LineStyle lineStyle) {
+
+        /** 没有线型字段的老构造：线型一律 {@code NONE}。 */
+        public Row(int id, String name, int colorArgb, int colorArgbB) {
+            this(id, name, colorArgb, colorArgbB, ColorBlindAid.LineStyle.NONE);
+        }
 
         /** 单色块行（联盟档）：{@code colorArgbB = 0}，DOM 层据此只画一个色块。 */
         public Row(int id, String name, int colorArgb) {
-            this(id, name, colorArgb, 0);
+            this(id, name, colorArgb, 0, ColorBlindAid.LineStyle.NONE);
         }
     }
 
@@ -85,7 +91,8 @@ public final class MapLayerLegend {
         List<Row> rows = new ArrayList<>(firstMember.size());
         for (Map.Entry<Integer, Integer> entry : firstMember.entrySet()) {
             rows.add(new Row(entry.getKey(), names.get(entry.getKey()),
-                    MapLayerColors.legendColor(colors, entry.getValue())));
+                    MapLayerColors.legendColor(colors, entry.getValue()), 0,
+                    ColorBlindAid.styleOf(entry.getValue(), snapshot)));
         }
         return rows;
     }
@@ -108,7 +115,8 @@ public final class MapLayerLegend {
             rows.add(new Row(n, "战争 " + n + "：" + names.getOrDefault(pair[0], "#" + pair[0])
                             + " vs " + names.getOrDefault(pair[1], "#" + pair[1]),
                     MapLayerColors.legendColor(colors, pair[0]),
-                    MapLayerColors.legendColor(colors, pair[1])));
+                    MapLayerColors.legendColor(colors, pair[1]),
+                    ColorBlindAid.LineStyle.NONE));
             n++;
         }
         return rows;

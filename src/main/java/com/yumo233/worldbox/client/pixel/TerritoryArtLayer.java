@@ -24,6 +24,7 @@ import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
+import com.yumo233.worldbox.client.ui.ColorBlindAid;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.MapLayerColors;
@@ -264,6 +265,8 @@ public final class TerritoryArtLayer {
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel(), colors);
+        // Item 308：色盲辅助的线型读数（开关一拨就跟着重建，所以这一行就是开关的读数留档）。
+        LOGGER.info("[colorblind] {}", ColorBlindAid.probeLine(snapshot));
         // 城数之外的兜底：真正吃内存的是采样格数（每格 4 顶点 × 28 字节）。格数超预算就降轮廓，
         // 这样把城数上限从 32 提到 64 也不会在超大棋盘上 OOM。
         boolean mode = outline || TerritoryClaim.fillBudgetExceeded(claim.claimedCells());
@@ -295,6 +298,8 @@ public final class TerritoryArtLayer {
         h = mix(h, outline ? 1 : 0);
         // Item 218：图层也进签名。切图层不改世界、只改取色，不混这一位就会一直画旧色。
         h = mix(h, colors == null ? 0 : colors.mode().ordinal());
+        // Item 308：色盲辅助开关也进签名 —— 拨开关不改世界、只改线型，不混这一位就会一直画旧图。
+        h = mix(h, ColorBlindAid.enabled() ? 1 : 2);
         // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
         h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
@@ -309,8 +314,15 @@ public final class TerritoryArtLayer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
+            // Item 308 评审：入盟状态也进签名 —— 政体入盟 / 退盟时图层色与边界线型一起变，
+            // 不混这一位就会一直画旧图。
+            h = mix(h, polity.allianceId());
             // 图层色的而不是王国色：联盟 / 战争图层下换的是这张表里的颜色。
             h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
+        }
+        // 联盟成员表也进签名：联盟 id 变化（新增 / 解散）同样要触发重建。
+        for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
+            h = mix(h, alliance.allianceId());
         }
         return h;
     }

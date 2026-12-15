@@ -198,6 +198,8 @@ public final class TerritoryOverlayRenderer {
         h = mix(h, snapshot.size());
         // Item 218：图层位进签名，切图层立刻重建（世界没变、只是取色变了）。
         h = mix(h, colors == null ? 0 : colors.mode().ordinal());
+        // Item 308：色盲辅助开关也进签名 —— 拨开关不改世界、只改线型，不混这一位就会一直画旧图。
+        h = mix(h, ColorBlindAid.enabled() ? 1 : 2);
         // 高度口径（surfaceYAt / renderedTopYAt）算进签名：A/B 换源时立刻重建，不用等世界改动。
         h = mix(h, "surfaceYAt".equals(TerritoryGround.name()) ? 1 : 2);
         h = mix(h, snapshot.polities().size());
@@ -212,7 +214,13 @@ public final class TerritoryOverlayRenderer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
+            // Item 308 评审：入盟状态也进签名，入盟 / 退盟时立刻重建。
+            h = mix(h, polity.allianceId());
             h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
+        }
+        // 联盟成员表也进签名：联盟 id 变化同样要触发重建。
+        for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
+            h = mix(h, alliance.allianceId());
         }
         return h;
     }
@@ -242,6 +250,8 @@ public final class TerritoryOverlayRenderer {
         long start = System.nanoTime();
         TerritoryClaim claim = TerritoryClaim.build(snapshot, TerritoryGround.height(),
                 snapshot.size(), FarTerrainClient.seaLevel(), colors);
+        // Item 308：色盲辅助的线型读数（开关一拨就跟着重建，所以这一行就是开关的读数留档）。
+        WorldBoxMod.LOGGER.info("[colorblind] {}", ColorBlindAid.probeLine(snapshot));
         // 近景 3D：只画一层、1 格宽、闭合的王国界线，顶点 alpha 拉满 255，
         // 实际浓度交给每帧的 setShaderColor(…, opacity)（见 lineOpacity）。
         var geometry = claim.buildGeometry(TerritoryClaim.Mode.OUTLINE, TerritoryClaim.ALPHA, 1, 255, 1.0F);

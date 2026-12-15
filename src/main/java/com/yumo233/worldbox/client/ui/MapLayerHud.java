@@ -37,6 +37,7 @@ public final class MapLayerHud {
     private static final String ROW_CLASS = "wb-legend-row";
     private static final String SWATCH_CLASS = "wb-legend-swatch";
     private static final String NAME_CLASS = "wb-legend-name";
+    private static final String LINE_PREVIEW_CLASS = "wb-legend-line-preview";
     private static final String HIDDEN = "wb-hidden";
 
     private static Document doc;
@@ -164,6 +165,16 @@ public final class MapLayerHud {
             name = item.appendChild(name);
             name.getClassList().add(NAME_CLASS);
             name.setTextContent(row.name());
+            // Item 308：线型小样本（色盲辅助的图例侧读数，DOM 上能回读文字）。
+            Element preview = doc.createElement("span");
+            preview = item.appendChild(preview);
+            preview.getClassList().add(LINE_PREVIEW_CLASS);
+            preview.setAttribute("data-line", row.lineStyle().id());
+            // Item 308 评审：图形字符后面跟中文名，图例回读才有可读文本；「无」的图形字符
+            // 本来就是空串，保持原样。
+            ColorBlindAid.LineStyle style = row.lineStyle();
+            preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
+                    : style.glyph() + " " + style.label());
         }
         logLegend(rows);
     }
@@ -194,6 +205,11 @@ public final class MapLayerHud {
                 }
             }
         }
+        // 线型预览块：有图案的行必须真的画出来（数量对不上 = DOM 没照名册建）。
+        List<String> previews = new ArrayList<>();
+        for (Element node : doc.getElementsByClassName(LINE_PREVIEW_CLASS)) {
+            previews.add(node == null ? "" : node.getAttribute("data-line"));
+        }
         // 行数与色块数对不上本身就说明 DOM 没照名册建：「只写了名字没画色块」会在这里露出来。
         int lines = Math.max(names.size(), swatches);
         for (int i = 0; i < lines; i++) {
@@ -204,6 +220,15 @@ public final class MapLayerHud {
                     row == null ? "" : MapLayerLegend.hex(row.colorArgb()),
                     // 名字与色块都按名册顺序追加；单色块行只算一个色块，同一下标就是同一行
                     i < swatches ? "yes" : "no");
+            // Item 308：线型字段追加在行尾（前缀与原格式一字不差，老解析器的正则照样命中）。
+            MapLayerLegend.Row styleRow = row;
+            String previewLine = i < previews.size() ? previews.get(i) : "";
+            WorldBoxMod.LOGGER.info("[map-layer] legend-line name={} line={} lineLabel={} preview={}",
+                    i < names.size() ? names.get(i) : "",
+                    styleRow == null ? ColorBlindAid.LineStyle.NONE.id() : styleRow.lineStyle().id(),
+                    styleRow == null ? ColorBlindAid.LineStyle.NONE.label() : styleRow.lineStyle().label(),
+                    styleRow != null && styleRow.lineStyle() != ColorBlindAid.LineStyle.NONE
+                            && styleRow.lineStyle().id().equals(previewLine) ? "yes" : "no");
         }
     }
 }

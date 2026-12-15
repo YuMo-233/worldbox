@@ -143,7 +143,14 @@ public final class ViewCommands {
                         .then(Commands.literal("war")
                                 .executes(context -> mapLayer(context.getSource(),
                                         com.yumo233.worldbox.client.ui.MapLayerMode.WAR)))
-                        .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))));
+                        .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))))
+                // Item 308 色盲辅助：不靠色相、只靠线型分辨疆域。不带参数只报当前状态。
+                .then(Commands.literal("colorblind")
+                        .executes(context -> colorBlindAid(context.getSource(), null))
+                        .then(Commands.literal("on")
+                                .executes(context -> colorBlindAid(context.getSource(), true)))
+                        .then(Commands.literal("off")
+                                .executes(context -> colorBlindAid(context.getSource(), false))));
         // G211-7：居民实体皮肤来源（只有在渲染线程那侧才拿得到 SkinManager，所以是客户端命令）
         LiteralArgumentBuilder<CommandSourceStack> debug = Commands.literal("debug")
                 .then(Commands.literal("skin")
@@ -549,6 +556,24 @@ public final class ViewCommands {
     /** {@code /worldbox view maplayer cycle}：王国色 → 联盟 → 战争 → 王国色。 */
     private static int mapLayerCycle(CommandSourceStack source) {
         return mapLayer(source, com.yumo233.worldbox.client.ui.MapLayerMode.cycle());
+    }
+
+    /**
+     * {@code /worldbox view colorblind [on|off]}（Item 308）：色盲辅助开关（不带参数只报当前状态）。
+     *
+     * <p>开 = 疆域边界上再叠一层不依赖色相的线型（同联盟共用一种线型、独立王国一种），
+     * 灰度或色盲模拟下也能分清邻接疆域；关 = 只剩纯色块。开关是<b>客户端</b>状态，
+     * 拨完立刻打一行读数（回执 + 日志），下一帧重建疆域几何换上线型。</p>
+     */
+    private static int colorBlindAid(CommandSourceStack source, Boolean on) {
+        if (on != null) {
+            com.yumo233.worldbox.client.ui.ColorBlindAid.setEnabled(on);
+        }
+        boolean now = com.yumo233.worldbox.client.ui.ColorBlindAid.enabled();
+        String line = String.format(java.util.Locale.ROOT, "色盲辅助线型 %s", now ? "on" : "off");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] colorBlindAid={}", now ? "on" : "off");
+        return 1;
     }
 
     /**
