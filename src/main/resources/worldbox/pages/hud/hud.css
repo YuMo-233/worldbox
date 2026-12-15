@@ -206,7 +206,10 @@ body.wb-body {
 }
 
 .wb-sel .wb-key {
-    width: 44px;
+    /* 英文标签（Population / Territory）在 44px 里被截成省略号（item 262）：给下限不给上限，
+       让标签按内容长，值那一列自己缩。 */
+    min-width: 44px;
+    width: auto;
 }
 
 .wb-hidden {
@@ -319,11 +322,11 @@ body.wb-body {
 
 .wb-place {
     position: fixed;
-    left: 50%;
-    bottom: 52px;
+    right: 6px;
+    bottom: 96px;
     box-sizing: border-box;
     width: 220px;
-    margin-left: -110px; /* 宽 220 的一半：不依赖 transform 的居中 */
+    /* 贴右边缘而不是居中：屏幕中下那块正是玩家瞄落点的地方，框压在那儿看不清落点（item 262） */
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1283,4 +1286,84 @@ body.form-hidden #selpanel {
     display: none;
 }
 
+/* ---------------- 缩放 1 放大档（item 262）----------------
+   缩放 1 的逻辑屏高 ≥ 300（854×480 或 1536×864 都是这一档），缩放 2 只有 240。
+   这一档里 HUD 的 9px 字只有屏高的 1/50，按钮 44×14 也不好点；跟 .wb-setup 那套放大档一样，
+   把 HUD 页的读数字、按钮、行高一起放大。只覆盖 HUD 页的选择器，.wb-setup 的档位一个字没动。 */
+@media (min-height: 300px) {
+    .wb-chip,
+    .wb-txt,
+    .wb-val,
+    .wb-key,
+    .wb-log-text,
+    .wb-legend-name,
+    .wb-god-msg,
+    .wb-hint,
+    .wb-title {
+        font-size: 13px;
+    }
 
+    .wb-title {
+        font-size: 15px;
+    }
+
+    /* 倍速芯片只有一枚小图标加 "1x" 时会被内容撑到 39 宽，比中文的 48 窄，手指点起来偏挤；
+       给最小宽度兜住，留 4px 余量，不再按语言分尺寸。 */
+    #chip-speed {
+        min-width: 44px;
+    }
+
+    .wb-row {
+        height: 20px;
+        gap: 6px;
+    }
+
+    .wb-sel {
+        width: 240px;
+    }
+
+    .wb-sel .wb-key {
+        min-width: 64px;
+    }
+
+    .wb-log {
+        width: 240px;
+    }
+
+    .wb-btn {
+        width: 64px;
+        height: 22px;
+        font-size: 13px;
+    }
+
+    .wb-btn-mini {
+        min-width: 32px;
+        height: 20px;
+        font-size: 12px;
+    }
+
+    .wb-place {
+        width: 330px;
+        bottom: 120px;
+        gap: 4px;
+        padding: 5px 8px;
+    }
+
+    .wb-place .wb-hint {
+        max-width: 314px;
+    }
+
+    .wb-place-actions {
+        gap: 16px;
+    }
+
+    .wb-maplayer-line,
+    .wb-layer-legend {
+        font-size: 13px;
+    }
+
+    .wb-legend-swatch {
+        width: 12px;
+        height: 12px;
+    }
+}
