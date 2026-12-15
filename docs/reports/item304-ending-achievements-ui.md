@@ -64,15 +64,15 @@
 - 单测：`Item304EndingTest`（排序截断、名册、淡出配色端点值、状态存取、preview 不吞真数据）。本机不跑 JVM，走 `./gradlew test`。
 - 云端：`gh workflow run visual.yml -f scene=worldbox/item304-ending -f gate_script=ci/visual/scenario/worldbox/item304-ending-gate.sh`（prep_script 用默认 `prep-yumoai.sh`）。两档各拍 7 帧（clear / last / time / empty / ach / toast / expired），`expired` 只校验读数不存图。
 
-### 云端实测（run 49491161473，commit 725f06d4 = PR 头）
+### 云端实测（run 49493033952，commit e7b1f058 = PR 头）
 
 ```
 结论：142 条通过、0 条失败（verdict=GREEN）
 verdict=GREEN
 ```
 
-报读数前先核过 `gh run view 49491161473 --json headSha` == `gh pr view 145 --json headRefOid`（都是 725f06d4），
-这条视觉验的就是 PR 头。两档逻辑视口：01 档 854×480（物理同尺寸，guiScale 1），
+报读数前先核过 `gh run view 49493033952 --json headSha` == `gh pr view 145 --json headRefOid`（都是 e7b1f058），
+这条视觉验的就是 PR 头。这一轮之后只再动过本报告（md），代码未变。两档逻辑视口：01 档 854×480（物理同尺寸，guiScale 1），
 02 档 1280×720 物理 + guiScale 2 → 逻辑 640×360。读数原文节选（`…` 处省掉成就名册那一串）：
 
 ```
