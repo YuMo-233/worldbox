@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <meta name="aui-hyphen-break" content="none">
+    <link rel="stylesheet" href="ending.css">
+    <title>worldbox.ach.title</title>
+</head>
+<!-- 成就提示（Item 304）：顶部居中一叠，最多 3 条（跟命令回执同一份 CommandReceiptLines）。
+     淡出靠 Java 每 tick 重写内联颜色（AUI 1.3.2 没有 transition），见 EndingToastStyle。 -->
+<body class="wb-end-body">
+    <div id="ach-toast" class="wb-ach-toast wb-hidden">
+        <div id="ach-toast-0" class="wb-ach-toast-row wb-hidden"><span id="ach-toast-text-0" class="wb-ach-toast-text"></span></div>
+        <div id="ach-toast-1" class="wb-ach-toast-row wb-hidden"><span id="ach-toast-text-1" class="wb-ach-toast-text"></span></div>
+        <div id="ach-toast-2" class="wb-ach-toast-row wb-hidden"><span id="ach-toast-text-2" class="wb-ach-toast-text"></span></div>
+    </div>
+</body>
+</html>

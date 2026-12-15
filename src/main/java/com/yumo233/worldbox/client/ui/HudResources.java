@@ -52,8 +52,11 @@ public final class HudResources {
      * 一一对应），hud.css 加图标 / 悬停名 / 快捷栏名条 / 近景详情面板的样式。
      * v23 = item 245 收回订正：4 张图标的码点改回主人指定的那四个（抹平 {@code 1f3d5}、
      * 扩地 {@code 1f310}、地震 {@code 1f30b}、关门 {@code 1f6aa}），老安装要重解包。
+     * v24 = 终局结算 / 成就（Item 304）：新增 {@code ending.html} / {@code achievements.html} /
+     * {@code ach-toast.html} 三页与独立样式 {@code ending.css}（不并进 hud.css，避免与同批改
+     * hud.css 的人撞车）。
      */
-    public static final String UI_VERSION = "23";
+    public static final String UI_VERSION = "25";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -72,6 +75,11 @@ public final class HudResources {
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）
             "maplayer.html",
+            // Item 304：终局结算 / 成就（三页 + 独立样式，不并进 hud.css）
+            "ending.html",
+            "achievements.html",
+            "ach-toast.html",
+            "ending.css",
             "hud.css",
             VERSION_FILE);
 
