@@ -20,7 +20,7 @@ import java.util.TreeMap;
  *   <li><b>编号空间独立</b>：{@link #nextId} 与居民的 {@code nextResidentId} 互不相干，
  *       免得将来做「谁杀了谁」的历史记录时把两套 id 撞成同一个。</li>
  *   <li><b>回收 ≠ 死亡</b>：走出活跃半径只是实体层 {@code discard()}，本表一条都不删（照 ADR 0018 的语义）。</li>
- *   <li><b>补种有节奏</b>：羊与狼每天最多补 {@link #respawnPerDay} 头，到表上限即停，不做繁殖链。</li>
+ *   <li><b>补种有节奏</b>：羊与狼每天最多补 {@link #respawnPerDay} 头，各物种到各自上限（{@link #speciesCap}）即停，不做繁殖链。</li>
  *   <li><b>强盗不算野兽</b>：它同表，但不补种、不吃羊、不算进常驻种群（见 {@link CreatureSpecies#residentBeast()}）。</li>
  * </ul>
  */
@@ -42,6 +42,17 @@ public final class CreatureLedger {
     private static final int PURPOSE_WANDER = 2;
     /** 抽签用途：补种撒点。 */
     private static final int PURPOSE_SPAWN = 3;
+
+    /*
+     * 常驻物种在名册总上限（{@code rosterCap}）里各自占的份额，分母都是 8。
+     *
+     * 为什么按份额而不是每物种一个固定数：名册总上限是配置项（{@code sim.creatureRosterCap}），
+     * 固定数会跟配置脱节。为什么羊狼不各拿一半：总上限还要留给袭城强盗（{@code add()} 按总上限拒绝），
+     * 羊 5/8 + 狼 2/8 留出 1/8（默认 128 → 16 个名额）给强盗。默认 128 时羊 80、狼 32。
+     */
+    private static final int SPECIES_SHARE_DENOMINATOR = 8;
+    private static final int SHEEP_SHARE_NUMERATOR = 5;
+    private static final int WOLF_SHARE_NUMERATOR = 2;
 
     /** 一个活跃野兽连同它的世界坐标（格）。 */
     public record CreatureSpot(Creature creature, double x, double z) {}
@@ -95,6 +106,21 @@ public final class CreatureLedger {
 
     public int respawnPerDay() {
         return respawnPerDay;
+    }
+
+    /** 某物种在名册总上限里自己的上限；强盗等非补种物种返回 0。 */
+    public int speciesCap(CreatureSpecies species) {
+        return speciesCap(species, rosterCap);
+    }
+
+    private static int speciesCap(CreatureSpecies species, int rosterCap) {
+        if (species == CreatureSpecies.SHEEP) {
+            return rosterCap * SHEEP_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR;
+        }
+        if (species == CreatureSpecies.WOLF) {
+            return rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR;
+        }
+        return 0;
     }
 
     public boolean raidEnabled() {
@@ -305,10 +331,11 @@ public final class CreatureLedger {
     // ---------------------------------------------------------------- 补种
 
     /**
-     * 羊与狼的每日补种：每个常驻物种最多补 {@code perDay} 头，到 {@code cap} 即停。
+     * 羊与狼的每日补种：每个常驻物种最多补 {@code perDay} 头，<b>各物种到各自上限即停</b>，
+     * 物种之间不共用名额（上限见 {@link #speciesCap(CreatureSpecies)}，按名册总上限 {@code cap} 拆份额）。
+     * 名册总上限（{@code count() >= cap}）仍是兜底，强盗不补种——它只由袭城生成。
      *
-     * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。
-     * 强盗不补种——它只由袭城生成。</p>
+     * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。</p>
      */
     public void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
         if (perDay <= 0 || sim == null) {
@@ -318,9 +345,10 @@ public final class CreatureLedger {
             if (!species.residentBeast()) {
                 continue;
             }
+            int capForSpecies = speciesCap(species, cap);
             int born = 0;
             for (int i = 0; i < perDay; i++) {
-                if (count() >= cap) {
+                if (countOf(species.key()) >= capForSpecies || count() >= cap) {
                     break;
                 }
                 double[] spot = spawnPoint(sim, species, day * 31L + i);

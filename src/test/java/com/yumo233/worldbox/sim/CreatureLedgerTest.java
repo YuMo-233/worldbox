@@ -127,15 +127,118 @@ class CreatureLedgerTest {
         zero.dailyRespawn(sim, 0, 128, 1L);
         assertEquals(0, zero.count(), "perDay=0 时一头都不加");
 
+        // 名册总上限 32 时，写死的期望值：羊上限 20、狼上限 8（份额 5/8 与 2/8）。
         CreatureLedger capped = ledger();
-        capped.configure(3, 8, 2, true, 30, 60);
-        capped.dailyRespawn(sim, 2, 3, 1L);
-        assertTrue(capped.count() <= 3, "补种到上限就停，实际 " + capped.count());
-        assertEquals(3, capped.count(), "羊 2 头之后轮到狼，补到 3 头顶满");
+        capped.configure(32, 8, 2, true, 30, 60);
+        capped.dailyRespawn(sim, 2, 32, 1L);
+        assertEquals(2, capped.countOf("sheep"), "第 1 天羊应补 2 头");
+        assertEquals(2, capped.countOf("wolf"), "第 1 天狼也应补 2 头（不共用名额）");
 
-        // 再补一天也加不进（表还是满的）。
-        capped.dailyRespawn(sim, 2, 3, 2L);
-        assertEquals(3, capped.count(), "到上限之后补种无效");
+        for (long day = 2; day <= 20; day++) {
+            capped.dailyRespawn(sim, 2, 32, day);
+        }
+        assertEquals(20, capped.countOf("sheep"), "羊到自己的上限 20 就停");
+        assertEquals(8, capped.countOf("wolf"), "狼到自己的上限 8 就停");
+        assertEquals(28, capped.count(), "总数 20 + 8 = 28，不是共享一张 32 的名额表");
+
+        // 再到量之后也加不进。
+        capped.dailyRespawn(sim, 2, 32, 21L);
+        assertEquals(20, capped.countOf("sheep"), "羊到量后再补无效");
+        assertEquals(8, capped.countOf("wolf"), "狼到量后再补无效");
+    }
+
+    // ---------------------------------------------------------------- 5b. 分物种上限（Item 320）
+
+    @Test
+    void sheep_at_cap_does_not_steal_wolf_slots() {
+        SandboxSim sim = fresh();
+        sim.foundPolity("测试王国", 0xFF00FF00);
+        sim.foundCityForce(1, 100, 100, 40, "测试城");
+
+        CreatureLedger ledger = ledger();
+        ledger.configure(32, 8, 2, false, 30, 60);
+        // 先把羊塞到写死的上限 20 头，模拟老问题里「羊占满名额」的局面。
+        for (int i = 0; i < 20; i++) {
+            assertNotNull(ledger.add(CreatureSpecies.SHEEP, 10.0d + i, 10.0d), "预置第 " + (i + 1) + " 头羊");
+        }
+        assertEquals(20, ledger.countOf("sheep"), "预置后应有 20 头羊");
+
+        for (long day = 1; day <= 5; day++) {
+            ledger.dailyRespawn(sim, 2, 32, day);
+        }
+        assertEquals(20, ledger.countOf("sheep"), "羊已到上限 20，不该再占新名额");
+        assertEquals(8, ledger.countOf("wolf"), "羊满额不影响狼补到自己的上限 8");
+        assertEquals(28, ledger.count(), "总数应为 20 羊 + 8 狼");
+    }
+
+    @Test
+    void wolves_still_replenish_after_days_of_simulation() {
+        SandboxSim sim = fresh();
+        int polity = sim.foundPolity("测试王国", 0xFF00FF00);
+        sim.foundCityForce(polity, 100, 100, 40, "测试城");
+        sim.setPlayerPolity(polity);
+        // 名册总上限 32：写死的各物种上限 = 羊 20、狼 8，每天各补 2 头；关掉袭城只看补种。
+        sim.creatures().configure(32, 8, 2, false, 30, 60);
+
+        for (int day = 0; day < 60; day++) {
+            sim.tick();
+        }
+        int sheepAfter60 = sim.creatures().countOf("sheep");
+        int wolfAfter60 = sim.creatures().countOf("wolf");
+        assertTrue(sheepAfter60 > 0, "60 天后羊不该是 0，实际 " + sheepAfter60);
+        assertTrue(sheepAfter60 <= 20, "60 天后羊不该超过自己的上限 20，实际 " + sheepAfter60);
+        assertTrue(wolfAfter60 > 0, "60 天后狼不该是 0（能补回来），实际 " + wolfAfter60);
+        assertTrue(wolfAfter60 <= 8, "60 天后狼不该超过自己的上限 8，实际 " + wolfAfter60);
+
+        // 把狼全清空（相当于被驻军打光），再跑 10 天必须补回来。
+        for (Creature creature : List.copyOf(sim.creatures().all())) {
+            if (creature.species == CreatureSpecies.WOLF) {
+                sim.creatures().remove(creature.id, "测试清空");
+            }
+        }
+        assertEquals(0, sim.creatures().countOf("wolf"), "清空后狼数为 0");
+        for (int day = 0; day < 10; day++) {
+            sim.tick();
+        }
+        int wolfAfterRefill = sim.creatures().countOf("wolf");
+        assertTrue(wolfAfterRefill > 0, "清空后 10 天内狼应补回来，实际 " + wolfAfterRefill);
+        assertTrue(wolfAfterRefill <= 8, "补回来的狼不超过自己的上限 8，实际 " + wolfAfterRefill);
+    }
+
+    @Test
+    void item320_measure_same_seed() {
+        // 名册总上限 64：写死的各物种上限 = 羊 40、狼 16。
+        SandboxSim sim = fresh();
+        sim.foundPolity("测试王国", 0xFF00FF00);
+        sim.foundCityForce(1, 100, 100, 40, "测试城");
+        CreatureLedger ledger = ledger();
+        ledger.configure(64, 8, 2, false, 30, 60);
+        for (long day = 1; day <= 60; day++) {
+            ledger.dailyRespawn(sim, 2, 64, day);
+        }
+        int respawnSheep = ledger.countOf("sheep");
+        int respawnWolf = ledger.countOf("wolf");
+        System.out.println("[item320][respawn] seed=" + SEED + " days=60 cap=64 perDay=2 sheep="
+                + respawnSheep + " wolf=" + respawnWolf + " total=" + ledger.count());
+        assertEquals(40, respawnSheep, "纯补种 60 天后羊应恰为上限 40");
+        assertEquals(16, respawnWolf, "纯补种 60 天后狼应恰为上限 16");
+
+        for (int days : new int[]{30, 60, 120, 200}) {
+            SandboxSim world = fresh();
+            world.foundPolity("测试王国", 0xFF00FF00);
+            world.foundCityForce(1, 100, 100, 40, "测试城");
+            world.creatures().configure(64, 8, 2, false, 30, 60);
+            for (int d = 0; d < days; d++) {
+                world.tick();
+            }
+            int sheep = world.creatures().countOf("sheep");
+            int wolf = world.creatures().countOf("wolf");
+            System.out.println("[item320][tick] seed=" + SEED + " days=" + days + " cap=64 perDay=2 sheep="
+                    + sheep + " wolf=" + wolf + " total=" + world.creatures().count());
+            assertTrue(wolf > 0, days + " 天后狼不该是 0，实际 " + wolf);
+            assertTrue(wolf <= 16, days + " 天后狼不该超过自己的上限 16，实际 " + wolf);
+            assertTrue(sheep <= 40, days + " 天后羊不该超过自己的上限 40，实际 " + sheep);
+        }
     }
 
     // ---------------------------------------------------------------- 6. 确定性随机
