@@ -782,7 +782,12 @@ public final class AuiHud {
             // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel / #panel 交叠。
             case AuiPaths.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
             // Item 200：上帝面板的根与回话行（门禁要断「有权限时面板在、没权限时不在」）。
-            case GodPanel.PATH -> List.of("god", "god-msg");
+            // 近景 9 格快捷栏的每一格也在这里出（门禁点格要真屏幕矩形，不能拿快捷栏带除以 9 ——
+            // 面板避让聊天 HUD 挪位置后那条带子跟面板落点不是一回事）。格子没画时 display:none，
+            // logRect 会跳过，不会白出 9 行零面积。
+            case GodPanel.PATH -> List.of("god", "god-msg",
+                    "god-slot-0", "god-slot-1", "god-slot-2", "god-slot-3", "god-slot-4",
+                    "god-slot-5", "god-slot-6", "god-slot-7", "god-slot-8");
             // Item 242：图层行根元素、当前图层那一行、图例根（门禁读它们的位置与尺寸）
             case MapLayerHud.PATH -> List.of("maplayer", "wb-maplayer-line", "wb-layer-legend");
             default -> List.of();

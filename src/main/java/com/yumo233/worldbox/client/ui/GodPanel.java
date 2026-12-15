@@ -149,6 +149,8 @@ public final class GodPanel {
         if (!allowed) {
             NAME_BAR.clear();
             probeTicks = 0;
+            // detach 自己负责「详情面板开着就把鼠标交还原版」：DETAIL 有可能是被 AuiHud 那条
+            // 拆文档的路先静默 close 掉的，所以这件事必须在 detach 里面算，不能在它之前问。
             detach();
             return;
         }
@@ -192,6 +194,8 @@ public final class GodPanel {
             return false;
         }
         if (id.startsWith("god-slot-")) {
+            // 快捷栏这一格只有一个编号：协议口（0 起）与 DOM id 用的是同一个号，
+            // god_hitbox / DOM 回退 / activate 三处都按这一个号走（见 slotDomId）。
             int index = slotIndexOf(id);
             if (index == slotSelected) {
                 activate(id);
@@ -423,10 +427,17 @@ public final class GodPanel {
         lastPlaced = placed;
         String key = (DETAIL.open() ? "d" : "n") + viewportWidth + "x" + viewportHeight
                 + "|" + rect.width + "x" + rect.height + "|" + boxText(llm, 'f');
-        if (key.equals(placementKey)) {
+        // 落点本身也要进 key：视口和聊天面板没变、面板却因为别的原因换了个位置（比如详情开关
+        // 让高度变了）时，光比「视口+尺寸」会认为「没变」而跳过写样式，面板就留在旧位置。
+        String fullKey = key + "|" + boxText(placed, 'f');
+        if (fullKey.equals(placementKey)) {
             return;
         }
-        placementKey = key;
+        placementKey = fullKey;
+        // 位置一变，上一帧的命中框就全过期了：把去抖指纹清零，让 cacheBoxes 重新打一组，
+        // 云端脚本读到的才不是平移前那套坐标（不然点了就落空）。
+        boxesDump = "";
+        hoverId = "";
         setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
         setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", viewportHeight - placed.bottom()));
     }
@@ -447,6 +458,11 @@ public final class GodPanel {
             // 这一行也是门禁的「面板确实被拆掉」证据（有权限→没权限时日志里必须出现它）。
             WorldBoxMod.LOGGER.info("[worldbox] 上帝面板已拆下（不在沙盘 / hud 关着 / 这个玩家没有上帝权限）");
         }
+        // 详情面板（Item 245）开着时鼠标是从原版手里放出来的；面板这一拆，就没有谁来接它了，
+        // 得在这里交还 —— 否则「关 HUD / 丢权限 / 离开沙盘」之后留下一个能动的光标和不能动的视角。
+        // 走的是跟按 E 关面板同一条判定（有世界、没别的界面、不是俯瞰段、此刻没抓着），
+        // 所以俯瞰段 / 有真界面时不会被多抓一次。
+        boolean regrabBeforeDetach = DETAIL.open();
         if (doc != null) {
             ApricityUI.removeDocument(PATH);
         }
@@ -462,6 +478,9 @@ public final class GodPanel {
         DETAIL.close();
         NAME_BAR.clear();
         probeTicks = 0;
+        if (regrabBeforeDetach) {
+            regrabAfterDetail();
+        }
         // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
     }
 
@@ -932,10 +951,7 @@ public final class GodPanel {
                         minecraft.mouseHandler.isMouseGrabbed());
             }
             case CLOSED -> {
-                if (minecraft.level != null && minecraft.screen == null
-                        && !ViewPhase.overview(minecraft) && !minecraft.mouseHandler.isMouseGrabbed()) {
-                    minecraft.mouseHandler.grabMouse();
-                }
+                regrabAfterDetail();
                 setDetailClass(false);
                 placementKey = "";
                 boxesDump = "";
@@ -946,6 +962,20 @@ public final class GodPanel {
             }
             case NONE -> {
             }
+        }
+    }
+
+    /**
+     * 详情面板关掉之后把鼠标交还原版（按 E 关、前提没了强制关、面板被整份拆下，三条路共用这一处）。
+     *
+     * <p>守卫一条不改：有世界、没开别的界面、不在俯瞰段、此刻没抓着 —— 少一条就会在
+     * 「开着背包 / 在俯瞰段拖着地图」时凭空抓走光标。</p>
+     */
+    private static void regrabAfterDetail() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level != null && minecraft.screen == null
+                && !ViewPhase.overview(minecraft) && !minecraft.mouseHandler.isMouseGrabbed()) {
+            minecraft.mouseHandler.grabMouse();
         }
     }
 

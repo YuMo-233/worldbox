@@ -61,7 +61,11 @@ final class AiscaffoldBridge {
                                         ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue());
                             }
                             // text() 之类不接：交回 AUI 让输入框自己吃。
-                            return method.getDefaultValue();
+                            // 返回值必须按**方法返回类型**兜底：Method#getDefaultValue() 只认注解成员的
+                            // 默认值，对接口方法一律返回 null，而 boolean 返回 null 会让代理抛
+                            // NullPointerException（Java 21 的 Proxy 就是这么定的）——那样文本输入
+                            // 这一下就炸在桥上，而不是「交给 AUI 自己吃」。
+                            return unhandledValue(method.getReturnType());
                         });
                 hooksClass.getMethod("register", handlerType).invoke(null, proxy);
                 return proxy;
@@ -88,5 +92,28 @@ final class AiscaffoldBridge {
                 LOGGER.debug("[worldbox] {} 输入桥卸载失败", scaffold[1], throwable);
             }
         }
+    }
+
+    /** 桥不接的方法交回去的默认值：按返回类型给零值，接口 / {@code void} 给 {@code null}。 */
+    private static Object unhandledValue(Class<?> type) {
+        if (type == boolean.class) {
+            return Boolean.FALSE;
+        }
+        if (type == int.class || type == short.class || type == byte.class) {
+            return 0;
+        }
+        if (type == long.class) {
+            return 0L;
+        }
+        if (type == double.class) {
+            return 0.0d;
+        }
+        if (type == float.class) {
+            return 0.0f;
+        }
+        if (type == char.class) {
+            return '\0';
+        }
+        return null;
     }
 }
