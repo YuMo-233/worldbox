@@ -58,9 +58,7 @@
 `/worldbox time jump 360` 后当前天数推进了 412 天（跳年余下的排队推完 + 这几秒自然走的零头）；
 时长卡「20 年（7200 天）· 4× 约 60 分钟」/「剩 6780 天（约 57 分钟）」；AI 宣战卡占位句「还没接上，先摆在这儿」。
 
-两条 SKIP（云端验不到，只能本机手点）：点 HUD 档位与「+1 年」的**命中判定**——`/api/input/tap` 在没有界面时
-不发 `InputEvent.MouseButton.Pre`，HUD 的命中判定收不到（与 item262 的倍速芯片同一条约束）。
-云端改由 `/worldbox speed 8`、`/worldbox time jump 360` 推状态，断言「状态变了读数跟着变」。
+
 
 ## 几条会绊人的事实（文档里别重复，代码注释里已写）
 
@@ -68,3 +66,36 @@
 - 语言 JSON 掉一个逗号整份失效，屏幕上所有文字原样印成键名，而按键逐行读的测试照样绿：`LangKeysTest` 现在多一条严格 JSON 解析。
 - `/worldbox time jump` 是「先同步推一段、余下排队在接下来几秒推完」，读数要等它推完。
 - 设置页 8 张卡在 854×480（13px 档）排 4 行，第 4 行落在折叠线以下，要滚一格（与高级设置一样）。
+## 云端为什么点不到 HUD：注入的三条路
+
+脚手架 `InputInjector.tapInternal` 按优先级三选一：
+
+1. `InjectionHooks.handleClick(x, y, button)` 返回 true → `mode=hook`（有人注册了 Handler 并吃掉这一击）；
+2. 没有界面（`screen == null`）→ 直接走 `gameMode` 的世界点击，`mode=world`
+   —— **这条完全不碰 `HumanPathInjector`**，不发 `InputEvent.MouseButton.Pre`；
+3. 有界面且 `mouseClicked` 返回 false → 才走 `HumanPathInjector`（`mode=screen-event`）。
+
+沙盘里 HUD 就是「没有界面」的情形，所以云端 tap 永远走第 2 条，`SandboxInputHandler.onMouseButton` 收不到注入坐标。
+要让 HUD 也吃注入点击，只能走第 1 条：HUD 自己注册 `InjectionHooks.Handler`（`AuiHud#ensureInputBridge`，
+左键时把坐标交给 `controlTapped`）。**槽位是单例**：装的时候把槽里原有那份存下来链在后面，自己没吃到的点原样交给它
+（上帝面板、AUI 面板照旧能点），卸载时只在槽里还是自己那份时才还回去。
+
+顺带查出一个真错：仓库里对脚手架的反射类名一直写 `com.yumo233.mcadb.client.InjectionHooks`，运行时**不存在**——
+脚手架 modid 是 `aiscaffold`、包名同 modid（`com.yumo233.aiscaffold.client`）。所以放置注入钩子、设置页/外交面板的输入桥、
+外交滚动探针一直是死代码（此前 `mode=hook` 是 AUI 自己注册的那份在吃）。改成真类名后这些才真装上。
+
+## 新云端判据（visual.yml run 49477085408）
+
+`verdict=PASS`。控制条改成**真点**：读 RECT 中心 → `/api/input/tap` → 断言返回 `"mode":"hook"` 且产品打了点击日志；
+场景不再补发 `/worldbox speed`、`/worldbox time jump`（状态变化全部来自那一次注入点击）：
+
+- `tap #ctl-speed-8@(118,30) => mode=hook`，日志 `控制条 速度点击 目标=8 当前=1`，时长行 `总天=14400 速度=8`（1× 时 1800）；
+- `tap #ctl-year@(149,30) => mode=hook`，日志 `控制条 快进一年 天=360`，当前天 1 → 420（360 天排队推完 + 8× 自然走的零头）；
+- `tap #ctl-speed-4@(94,30) => mode=hook`。
+
+命中判定本身另在单测里钉死（`ControlBarTest`）：9 格中心各命中自己、8× 右沿落在格子缝里不命中、再右 3px 才是「+1 年」、
+行外返回 null；`ControlBar.command` 覆盖 0/1/2/4/8 与芯片循环、跳年发 360 天而不是老指令的 365。
+
+**回归**：`ui-shots` 场景里 `03 点「开始对局」` 仍 `mode=hook` 且进入选点，聊天面板输入/发送也都 `mode=hook`
+—— 设置页桥这次才真装上（链式转发没把 AUI 的点顶掉）。`god-panel` 场景本身要用专用服务端 + 第二台客户端，
+不在 `visual.yml` 单客户端流程里，别拿它当回归。
