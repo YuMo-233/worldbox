@@ -10,6 +10,8 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
 import com.yumo233.worldbox.far.VoxelBaseColors;
+import com.yumo233.worldbox.far.VoxelFarColors;
+import com.yumo233.worldbox.far.VoxelSurfaceOverride;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
@@ -94,6 +96,10 @@ public final class SandboxPixelLook {
     public static final int MAX_TERRAIN = 7;
     /** 着色器里调色板色数组的定长。 */
     public static final int MAX_TONE = 8;
+    /** 附着在基色表末尾的覆盖色档数（焦黑 / 病斑，见 {@link VoxelSurfaceOverride}）。 */
+    private static final int OVERRIDE_BASES = 2;
+    /** 着色器分类基色总数 = 地形 6 + 海面 1 + 覆盖色 2。 */
+    public static final int BASE_COUNT = MAX_TERRAIN + OVERRIDE_BASES;
 
     private SandboxPixelLook() {
     }
@@ -173,6 +179,8 @@ public final class SandboxPixelLook {
 
     /** 把调色板、色阶、槽位表灌进着色器的 uniform。数组长度必须**恰好**等于 JSON 里的 count。 */
     public static void applyUniforms(ShaderInstance shader, SandboxPaletteData data) {
+        // 资源重载后着色器会重注册，这里顺手把贴图平均色重算一次（脏了才真算）。
+        com.yumo233.worldbox.client.far.BlockAverageColors.ensure();
         SandboxPaletteData.Palette palette = selected != null ? selected : data.palette(PALETTE_NAME);
 
         float[] toneColors = new float[MAX_TONE * 3];
@@ -195,29 +203,44 @@ public final class SandboxPixelLook {
         shader.safeGetUniform("ShadeMin").set(SHADE_MIN);
         shader.safeGetUniform("ShadeMax").set(SHADE_MAX);
 
-        float[] terrainColors = new float[MAX_TERRAIN * 3];
-        float[] terrainSlots = new float[MAX_TERRAIN];
+        float[] terrainColors = new float[BASE_COUNT * 3];
+        float[] terrainSlots = new float[BASE_COUNT];
+        float[] slotLo = new float[BASE_COUNT];
+        float[] slotHi = new float[BASE_COUNT];
         for (int i = 0; i < MAX_TERRAIN; i++) {
             int rgb = pixelRgb(i);
             terrainColors[i * 3] = ((rgb >> 16) & 0xFF) / 255.0f;
             terrainColors[i * 3 + 1] = ((rgb >> 8) & 0xFF) / 255.0f;
             terrainColors[i * 3 + 2] = (rgb & 0xFF) / 255.0f;
             terrainSlots[i] = TERRAIN_SLOTS[i];
-        }
-        shader.safeGetUniform("TerrainColors").set(terrainColors);
-        shader.safeGetUniform("TerrainSlots").set(terrainSlots);
-        shader.safeGetUniform("TerrainCount").set(MAX_TERRAIN);
-
-        // 抖动窗口：每类地形能抖到哪几格，见 TERRAIN_SLOT_LO/HI
-        float[] slotLo = new float[MAX_TERRAIN];
-        float[] slotHi = new float[MAX_TERRAIN];
-        for (int i = 0; i < MAX_TERRAIN; i++) {
             slotLo[i] = TERRAIN_SLOT_LO[i];
             slotHi[i] = TERRAIN_SLOT_HI[i];
         }
+        // 覆盖色（焦黑 / 病斑）各自单独一档基色：按方向归类时落回自己，俯瞰段的最终色就是覆盖色本身，
+        // 不会被最近的地形平均色顶掉，灾害区在俯瞰图里照样一眼认得出。
+        // 槽位窗口钉死在 0（lo=hi=0），抖动只能是 1.0，不往调色板槽上抖。
+        int[] overrideRgb = {
+                VoxelBaseColors.rgb(VoxelSurfaceOverride.COAL_COLOR),
+                VoxelBaseColors.rgb(VoxelSurfaceOverride.BLIGHT_COLOR),
+        };
+        for (int k = 0; k < OVERRIDE_BASES; k++) {
+            int i = MAX_TERRAIN + k;
+            int rgb = overrideRgb[k];
+            terrainColors[i * 3] = ((rgb >> 16) & 0xFF) / 255.0f;
+            terrainColors[i * 3 + 1] = ((rgb >> 8) & 0xFF) / 255.0f;
+            terrainColors[i * 3 + 2] = (rgb & 0xFF) / 255.0f;
+            terrainSlots[i] = 0;
+            slotLo[i] = 0;
+            slotHi[i] = 0;
+        }
+        shader.safeGetUniform("TerrainColors").set(terrainColors);
+        shader.safeGetUniform("TerrainSlots").set(terrainSlots);
+        shader.safeGetUniform("TerrainCount").set(BASE_COUNT);
+
+        // 抖动窗口：每类地形能抖到哪几格，见 TERRAIN_SLOT_LO/HI
         // 海面不落调色板（Moss 没蓝），单独灌两档蓝
         shader.safeGetUniform("SeaIndex").set(TerrainPalette.COUNT);
-        int sea = VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+        int sea = VoxelFarColors.water();
         float sr = ((sea >> 16) & 0xFF) / 255.0f;
         float sg = ((sea >> 8) & 0xFF) / 255.0f;
         float sb = (sea & 0xFF) / 255.0f;
@@ -225,6 +248,8 @@ public final class SandboxPixelLook {
         shader.safeGetUniform("SeaDark").set(sr * 0.62f, sg * 0.62f, sb * 0.62f);
         shader.safeGetUniform("TerrainSlotLo").set(slotLo);
         shader.safeGetUniform("TerrainSlotHi").set(slotHi);
+        // 记下灌进 GPU 的是哪一代调色板：晚于着色器就绪的换色由每帧的 {@link #uniformsStale()} 补灌
+        uploadedGeneration = VoxelFarColors.generation();
 
         // 灌进去的值打到日志：G21/G22 排查时先确认 GPU 真拿到了这些数
         StringBuilder fed = new StringBuilder();
@@ -284,7 +309,7 @@ public final class SandboxPixelLook {
 
     /** 地形色号的 {@code 0xRRGGBB}。 */
     public static int terrainRgb(int index) {
-        return VoxelBaseColors.rgb(VoxelBaseColors.color(index));
+        return VoxelFarColors.terrain(index);
     }
 
     /**
@@ -297,7 +322,15 @@ public final class SandboxPixelLook {
      */
     public static int pixelRgb(int index) {
         return index < TerrainPalette.COUNT ? terrainRgb(index)
-                : VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+                : VoxelFarColors.water();
+    }
+
+    /** GPU 里的地形/海面 uniform 是哪一代调色板：和 {@link VoxelFarColors#generation()} 对不上就要重灌。 */
+    private static volatile int uploadedGeneration = -1;
+
+    /** 着色器 uniform 是不是拿了旧代调色板（首次 ensure 失败、资源重载换色时）。 */
+    public static boolean uniformsStale() {
+        return uploadedGeneration != VoxelFarColors.generation();
     }
 
     /** 一套调色板到地形六色的配色距离和，越小越贴。 */

@@ -42,7 +42,7 @@ class TerritoryPipelineTest {
     @Test
     void postShaderCompositesTerritoryAfterQuantize() throws IOException {
         String fsh = resource("assets/worldbox/shaders/core/sandbox_post.fsh");
-        int quantize = fsh.indexOf("mix(color, tone, q)");
+        int quantize = fsh.indexOf("mix(color, avg * dithered, q)");
         int territory = fsh.indexOf("texture(TerritoryColor, vUv)");
         assertTrue(quantize > 0, "后处理里找不到量化那一行");
         assertTrue(territory > quantize, "领土层必须在量化之后叠加，否则半透明王国色会被调色板吃掉");

@@ -2,6 +2,7 @@ package com.yumo233.worldbox.far;
 
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
+import com.yumo233.worldbox.far.VoxelFarColors;
 
 /**
  * 体素远景：把沙盘高度图折成一格一格的平顶方块，只画看得见的面。
@@ -139,6 +140,8 @@ public final class VoxelTerrainMap {
         int x1 = fine ? surface.fineX1() : size;
         int z1 = fine ? surface.fineZ1() : size;
         float waterY = seaLevel - WATER_DROP;
+        // 水面基色走运行时活动调色板（客户端可换成贴图平均色 + 原版水色）。
+        int waterBase = VoxelFarColors.packed(VoxelFarColors.water());
 
         for (int z = z0; z < z1; z += cell) {
             int d = Math.min(cell, z1 - z);
@@ -173,7 +176,11 @@ public final class VoxelTerrainMap {
                 counters.tops++;
 
                 if (h < seaLevel) {
-                    int water = VoxelStyle.color(WATER_COLOR, VoxelStyle.TOP * sun);
+                    // 水按深度分层：越深越暗，不再是单一水蓝（浅 ~TOP，深 ~0.66）。
+                    int depth = seaLevel - h;
+                    float depthT = Math.min(1.0f, depth / 8.0f);
+                    float waterTone = VoxelStyle.TOP * sun * (1.0f - 0.34f * depthT);
+                    int water = VoxelStyle.color(waterBase, waterTone);
                     builder.quad(x, z, topFace(x, waterY, z, fx1, fz1), water, water, water, water,
                             centerX, centerZ, hash);
                     counters.water++;

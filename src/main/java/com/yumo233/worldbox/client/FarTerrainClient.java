@@ -18,6 +18,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
+import com.yumo233.worldbox.client.far.BlockAverageColors;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
@@ -25,6 +26,7 @@ import com.yumo233.worldbox.far.FarTerrainMap;
 import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.far.SeamStability;
+import com.yumo233.worldbox.far.VoxelFarColors;
 import com.yumo233.worldbox.far.VoxelFarPlane;
 import com.yumo233.worldbox.far.VoxelLod;
 import com.yumo233.worldbox.far.VoxelSurface;
@@ -99,6 +101,19 @@ public final class FarTerrainClient {
     private static volatile int requestedLod = -1;
     private static volatile int requestedX0 = Integer.MIN_VALUE;
     private static volatile int requestedZ0 = Integer.MIN_VALUE;
+    /** 最后一次重建请求发起时的调色板代数：对不上说明资源包换了色，顶点色烘在缓冲里得整盘重烘。 */
+    private static volatile int requestedPaletteGeneration = -1;
+    /**
+     * 建到一半调色板换代被丢弃的那次请求参数，等主线程按当前世代重排一次（首块网格时 ready 还是 null，updateLod 会早退）。
+     *
+     * <p>带着发起时的 {@code mapStamp}：补排前要核对它还是不是最新那张高度图。
+     * <b>反证</b>：不做核对时，被拒的旧请求（图 A）排进这里，若期间新高度图 B 已到并换了
+     * {@link #heightmap}、发了新构建，主线程的补排会把 B 的请求作废、把旧图 A 的网格请回来——
+     * 画面退回上一张地形甚至一直卡在旧图。核过 stamp 后旧补排直接丢弃，B 的构建不受影响。</p>
+     */
+    private static volatile PaletteRetry pendingPaletteRetry;
+
+    private record PaletteRetry(SandboxHeightmap map, long mapStamp, int lod, double cameraX, double cameraZ, long decodeNanos) {}
 
     /** 上一次剔除时的相机区块，没动就不用重算。 */
     private static int lastCameraChunkX = Integer.MIN_VALUE;
@@ -146,6 +161,9 @@ public final class FarTerrainClient {
         requestedLod = lod;
         requestedX0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraX);
         requestedZ0 = span >= map.size() ? 0 : VoxelSurface.windowOrigin(map.size(), span, cameraZ);
+        int paletteGeneration = VoxelFarColors.generation();
+        requestedPaletteGeneration = paletteGeneration;
+        long mapStamp = heightmapStamp;
         WORKER.execute(() -> {
             if (request != buildRequest) {
                 return;
@@ -153,6 +171,13 @@ public final class FarTerrainClient {
             try {
                 FarTerrainMap built = FarTerrainMap.build(map, lod, cameraX, cameraZ);
                 if (request != buildRequest) {
+                    return;
+                }
+                if (paletteGeneration != VoxelFarColors.generation()) {
+                    // 建到一半调色板换了一代：这盘颜色半旧半新，整盘作废，把这次请求交给主线程按新世代重排一次。
+                    // 首块网格时 ready 还是 null，updateLod 会在 ready==null 处早退，不能指望它来重提；
+                    // 重排只针对被拒的这一次，不会每帧重提。
+                    pendingPaletteRetry = new PaletteRetry(map, mapStamp, lod, cameraX, cameraZ, decodeNanos);
                     return;
                 }
                 LOGGER.info("[worldbox] 远景网格建好：{}×{}，V={}，区域 {} 块，四边形 {}（平顶 {} / 侧壁 {} / 水面 {}），"
@@ -185,6 +210,8 @@ public final class FarTerrainClient {
 
     /** 每帧渲染前调：收新图、上传待上传的几何、按 LOD 决定要不要重建、按区块更新剔除。 */
     public static void frame(Minecraft minecraft) {
+        // 远景基色 = 方块贴图平均色 × tint：先把活动调色板备好再去建网格（只在脏时真算）。
+        BlockAverageColors.ensure();
         byte[] freshlyReceived = FarTerrainInbox.poll();
         if (freshlyReceived != null) {
             acceptCompressedHeightmap(freshlyReceived);
@@ -199,6 +226,18 @@ public final class FarTerrainClient {
                 LOGGER.info("[worldbox] 不在沙盘里，远景网格已释放");
             }
             return;
+        }
+        // 被调色板换代作废的那次构建：主线程按当前世代补排一次（requestBuild 只从主线程调）。
+        // 只补它还代表最新高度图的那次；期间已换新图的请求由新图自己的构建负责，补排旧图会把新请求顶掉。
+        PaletteRetry retry = pendingPaletteRetry;
+        if (retry != null) {
+            pendingPaletteRetry = null;
+            if (retry.mapStamp() == heightmapStamp && retry.map() == heightmap) {
+                requestBuild(retry.map(), retry.lod(), retry.cameraX(), retry.cameraZ(), retry.decodeNanos());
+            } else {
+                LOGGER.info("[worldbox] 远景补排作废：高度图已换新（stamp {} → {}），以新图的构建为准",
+                        retry.mapStamp(), heightmapStamp);
+            }
         }
         updateLod(minecraft);
         probeSeamStability(minecraft);
@@ -272,13 +311,15 @@ public final class FarTerrainClient {
         int lod = LOD.current();
         // 注意：窗口漂移重建时**不能** reset 滞回计数器，否则目标格宽永远攒不满 10 帧。
         boolean drifted = windowDrifted(map.size(), lod, pos.x, pos.z);
-        if (!lodChanged && !drifted) {
+        // 资源重载换了贴图平均色（没有格宽/窗口变化也要重建）：顶点色烘在 GPU 缓冲里，光换 uniform 追不回来
+        boolean paletteChanged = requestedPaletteGeneration != VoxelFarColors.generation();
+        if (!lodChanged && !drifted && !paletteChanged) {
             return;
         }
         FarDebugStats.rebuildCount++;
+        String reason = lodChanged ? "格宽变了" : (drifted ? "细层窗口漂移" : "调色板换了");
         LOGGER.info("[worldbox] 远景 LOD 重建：V={}（目标 {}，相机高度 {}，progress {}，原因 {}）",
-                lod, target, String.format("%.1f", pos.y), String.format("%.2f", view.progress()),
-                lodChanged ? "格宽变了" : "细层窗口漂移");
+                lod, target, String.format("%.1f", pos.y), String.format("%.2f", view.progress()), reason);
         requestBuild(source, lod, pos.x, pos.z, 0L);
     }
 
@@ -632,6 +673,8 @@ public final class FarTerrainClient {
         requestedLod = -1;
         requestedX0 = Integer.MIN_VALUE;
         requestedZ0 = Integer.MIN_VALUE;
+        requestedPaletteGeneration = -1;
+        pendingPaletteRetry = null;
         lastCameraChunkX = Integer.MIN_VALUE;
         lastCameraChunkZ = Integer.MIN_VALUE;
         FarDebugStats.lod = -1;

@@ -209,6 +209,8 @@ public final class SandboxPixelRenderer {
             return;
         }
 
+        SandboxPixelShaders.syncUniforms(shader);
+
         // ---- 像素档位（纯函数 + 迟滞，见 PixelBand）：按正交视野半高切近 / 中远 / 最远 ----
         double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
         PixelBand.Band band = BAND.update(viewHalfHeight,
