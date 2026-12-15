@@ -473,9 +473,6 @@ public class GodDisasterGameTest {
                 if (!solidDry(sandbox, x, z, base)) {
                     continue;
                 }
-                // 沙盘不强制加载区块：捏地形前先把落点区块顶上来，否则 SculptService.set
-                // 的 setBlock 静默落空（读用 getBlockState 会顺带加载，但写不一定在已加载的区块上）。
-                GameTestSupport.preheatChunks(sandbox, x, z, radius + 2);
                 SculptService.Submission submission = SculptService.submit(server.createCommandSourceStack(),
                         x, z, radius + 2, SculptPlan.Mode.FLATTEN, 0);
                 if (!submission.ok()) {

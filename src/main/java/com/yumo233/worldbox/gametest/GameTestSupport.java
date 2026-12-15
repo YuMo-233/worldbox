@@ -14,7 +14,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 
@@ -30,35 +29,6 @@ public final class GameTestSupport {
     private static final Logger LOGGER = LoggerFactory.getLogger("worldbox-gametest");
 
     private GameTestSupport() {}
-
-    /**
-     * 预热以 (x,z) 为中心、半径 {@code radius} 覆盖到的所有区块：强制加载 + 泵到 FULL。
-     *
-     * <p>沙盘维度不保证常驻已加载区块：{@code getBlockState} 会强制加载（读得到），
-     * 但 {@code ServerLevel.setBlock} 只在区块 {@code isLoaded} 时才写（写不进就静默返回 false）。
-     * sculpt / 灾害改地形前必须先经这条把落点区块顶上来，否则 setBlock 全落空、
-     * flatten 铺不平、高度图 override 与真方块对不上 —— 批次顺序一变就翻。</p>
-     */
-    public static void preheatChunks(ServerLevel level, int x, int z, int radius) {
-        int cx = x >> 4;
-        int cz = z >> 4;
-        int cr = Math.max(1, (radius + 15) >> 4);
-        for (int dx = -cr; dx <= cr; dx++) {
-            for (int dz = -cr; dz <= cr; dz++) {
-                level.getChunk(cx + dx, cz + dz);
-            }
-        }
-        pumpChunks(level);
-    }
-
-    /** 排空区块管线：让刚 getChunk 顶上来的区块 tick 到 FULL（跟 ViewStateGameTest / CityBuildGameTest 一个口径）。 */
-    public static void pumpChunks(ServerLevel level) {
-        level.getChunkSource().tick(() -> true, true);
-        int guard = 0;
-        while (level.getChunkSource().pollTask() && guard++ < 100_000) {
-            // 排空主线程排队任务
-        }
-    }
 
     /** 一个能跑命令、又能收输出的假命令源。 */
     public record FakeSource(CommandSourceStack stack, Recorder recorder) {
