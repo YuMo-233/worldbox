@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <!-- 断词关掉：标题 / 列头都是短词，AUI 1.3.2 会把 '-' 当断点，不关会在连字符上折行 -->
+    <meta name="aui-hyphen-break" content="none">
+    <link rel="stylesheet" href="ending.css">
+    <title>worldbox.ending.title</title>
+</head>
+<!-- 终局结算界面（Item 304）：对局阶段到「结束」时出现（或夹具在跑时），三种形态由 EndingPanel 挂
+     wb-hidden 切换：空态 / 末国结算 / 时限结算。年表两种结算都在下方。
+     落点走 CSS：居中一栏（left/right 各留 186px 让开左右两块侧栏），top 48px，max-height 300px。
+     页面里没有一个写死的中文：静态字是 <translation>，动态字由 Java 用语言键填。 -->
+<body class="wb-end-body">
+    <div id="ending" class="wb-end wb-hidden">
+        <div class="wb-end-head">
+            <span class="wb-end-title"><translation>worldbox.ending.title</translation></span>
+            <span id="ending-kind" class="wb-end-kind"></span>
+            <span id="ending-preview" class="wb-end-preview wb-hidden"><translation>worldbox.ending.preview</translation></span>
+        </div>
+
+        <!-- 空态：结算字段还没接进来（Item 302 之前，这就是真实形态） -->
+        <div id="ending-empty" class="wb-end-empty wb-hidden">
+            <div id="ending-empty-main" class="wb-end-empty-main"></div>
+            <div id="ending-empty-hint" class="wb-end-empty-hint"></div>
+        </div>
+
+        <!-- 末国结算：胜者 / 最后对手 / 天数 -->
+        <div id="ending-last" class="wb-end-last wb-hidden">
+            <div id="ending-victor" class="wb-end-row wb-end-victor"></div>
+            <div id="ending-rival" class="wb-end-row"></div>
+            <div id="ending-last-day" class="wb-end-row"></div>
+        </div>
+
+        <!-- 时限结算：榜首分 + 积分榜 -->
+        <div id="ending-time" class="wb-end-time wb-hidden">
+            <div id="ending-top" class="wb-end-row wb-end-top"></div>
+            <div class="wb-end-srow wb-end-shead">
+                <span class="wb-end-crank"><translation>worldbox.ending.col.rank</translation></span>
+                <span class="wb-end-cname"><translation>worldbox.ending.col.name</translation></span>
+                <span class="wb-end-cscore"><translation>worldbox.ending.col.score</translation></span>
+                <span class="wb-end-cpop"><translation>worldbox.ending.col.population</translation></span>
+                <span class="wb-end-ccity"><translation>worldbox.ending.col.cities</translation></span>
+            </div>
+            <div id="ending-score-rows" class="wb-end-score-rows"></div>
+            <div id="ending-score-more" class="wb-end-more wb-hidden"></div>
+        </div>
+
+        <!-- 年表：两种结算都画 -->
+        <div id="ending-chronicle" class="wb-end-chronicle wb-hidden">
+            <div id="ending-chronicle-title" class="wb-end-sub"></div>
+            <div id="ending-chronicle-rows" class="wb-end-chronicle-rows"></div>
+            <div id="ending-chronicle-empty" class="wb-end-more wb-hidden"><translation>worldbox.ending.chronicle.empty</translation></div>
+        </div>
+    </div>
+</body>
+</html>

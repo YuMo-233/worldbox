@@ -1,0 +1,363 @@
+/* 终局结算 / 成就 三块界面（Item 304）的样式。
+
+   这三块各自是独立 AUI 文档（ending.html / achievements.html / ach-toast.html），都不 link
+   hud.css —— 那份文件别人正在改，互相 import 会一改就崩一片。所以这里自带 html/body 归零、
+   字体、.wb-hidden 三条底座，自成一套。
+
+   能用和不能用的 CSS（AUI 1.3.2 实测，跟 hud.css 的注释同一批结论）：
+     ✔ position:fixed / left / right / top / bottom / width / max-height(裸长度)
+     ✔ display:flex + flex-direction / align-items / justify-content / gap / flex 简写 / min-width:0
+     ✔ calc() 只用在 left/right/margin/top 这类位置量上；max-height / max-width 只认裸长度。
+     ✘ transition / animation / transform（没有动画系统，淡出靠 Java 每 tick 改内联颜色）
+     ✘ text-overflow 之外的文字裁剪技巧都别指望，宁可 white-space:nowrap + 省略号。 */
+
+html,
+body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+}
+
+body.wb-end-body {
+    color: #e8eef7;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+    font-size: 9px;
+    line-height: 1.22;
+}
+
+/* 隐藏开关：三块共用。面板每 tick 只加/删这个类，不重建 DOM。 */
+.wb-hidden {
+    display: none;
+}
+
+/* ==================== 终局结算（ending.html） ==================== */
+/* 居中一栏：左右各让 186px 给状态条下面的两块侧栏（176 + 6 贴边 + 4 缝），
+   正好落在两者中间，不压任何一边。top 48 让开状态条(0~22) 与横幅带(34~46)。
+   max-height 300：640×360 档下 48+300=348 < 360，装得下且不杵到底边。 */
+.wb-end {
+    position: fixed;
+    left: 186px;
+    right: 186px;
+    top: 48px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 5px 7px;
+    max-height: 300px;
+    background: rgba(9, 12, 20, 0.86);
+    border: 1px solid rgba(255, 210, 74, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.wb-end-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+
+.wb-end-title {
+    font-size: 11px;
+    font-weight: bold;
+    color: #ffd24a;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+.wb-end-kind {
+    font-size: 9px;
+    color: #9fb0c4;
+    white-space: nowrap;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* 「预览」角标：夹具数据上屏时挂出来，看图的人一眼知道不是真读数。 */
+.wb-end-preview {
+    flex: 0 0 auto;
+    font-size: 9px;
+    color: #0a0f18;
+    background: #ffd24a;
+    padding: 0 3px;
+    white-space: nowrap;
+}
+
+.wb-end-row {
+    font-size: 9px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wb-end-victor {
+    font-size: 10px;
+    font-weight: bold;
+    color: #ffd24a;
+}
+
+.wb-end-top {
+    font-weight: bold;
+    color: #ffd24a;
+}
+
+/* 空态：字段还没接进来时显示。刻意用居中的两行说明「为什么空」，不是报错。 */
+.wb-end-empty {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 10px 4px;
+}
+
+.wb-end-empty-main {
+    font-size: 10px;
+    color: #e8eef7;
+    text-align: center;
+    white-space: normal;
+}
+
+.wb-end-empty-hint {
+    font-size: 9px;
+    color: #9fb0c4;
+    text-align: center;
+    white-space: normal;
+}
+
+.wb-end-last,
+.wb-end-time {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+/* 积分榜：列头与数据行共用这一套宽度，才会上下对齐。名字列吃掉剩下的宽度，
+   并靠 min-width:0 允许它被挤窄（不设就按内容顶住，把后面几列推出视野）。 */
+.wb-end-srow {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    font-size: 9px;
+    white-space: nowrap;
+}
+
+.wb-end-shead {
+    color: #9fb0c4;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+    padding-bottom: 1px;
+}
+
+.wb-end-score-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.wb-end-crank {
+    flex: 0 0 auto;
+    width: 16px;
+    color: #ffd24a;
+}
+
+.wb-end-cname {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.wb-end-cscore {
+    flex: 0 0 auto;
+    width: 34px;
+    text-align: right;
+}
+
+.wb-end-cpop {
+    flex: 0 0 auto;
+    width: 34px;
+    text-align: right;
+    color: #9fb0c4;
+}
+
+.wb-end-ccity {
+    flex: 0 0 auto;
+    width: 26px;
+    text-align: right;
+    color: #9fb0c4;
+}
+
+.wb-end-more {
+    font-size: 9px;
+    color: #9fb0c4;
+    white-space: nowrap;
+}
+
+/* 年表：上边一条细分隔，下面按天升序一行一条，超出的靠容器滚动（不裁数据，也不撑破面板）。 */
+.wb-end-chronicle {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 3px;
+    padding-top: 3px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.wb-end-sub {
+    font-size: 9px;
+    font-weight: bold;
+    color: #ffd24a;
+}
+
+.wb-end-chronicle-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 96px;
+    overflow-y: auto;
+}
+
+.wb-end-crow {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    font-size: 9px;
+    white-space: nowrap;
+}
+
+.wb-end-cday {
+    flex: 0 0 auto;
+    width: 44px;
+    color: #9fb0c4;
+}
+
+.wb-end-ctext {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* ==================== 成就列表（achievements.html） ==================== */
+/* 落右栏，接在 #selpanel 下面：top = 26 + 40vh + 6。用裸 40vh 而不是 --wb-ov-h，
+   因为这份文档没 link hud.css，变量拿不到；40vh 是 #selpanel 的上限，
+   真实面板比它矮时只会多一条缝，绝不会压上去。 */
+.wb-ach {
+    position: fixed;
+    right: 6px;
+    top: calc(26px + 40vh + 6px);
+    box-sizing: border-box;
+    width: 176px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 3px 5px;
+    background: rgba(9, 12, 20, 0.80);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+}
+
+.wb-ach-head {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 1px;
+}
+
+.wb-ach-title {
+    font-size: 9px;
+    font-weight: bold;
+    color: #ffd24a;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
+.wb-ach-preview {
+    flex: 0 0 auto;
+    font-size: 9px;
+    color: #0a0f18;
+    background: #ffd24a;
+    padding: 0 2px;
+    white-space: nowrap;
+}
+
+.wb-ach-count {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 9px;
+    color: #9fb0c4;
+    text-align: right;
+    white-space: nowrap;
+}
+
+.wb-ach-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    font-size: 9px;
+    white-space: nowrap;
+}
+
+/* 未达成：整行压暗（文字色与状态色都换掉），但保留可读性 —— 不能淡到看不见，
+   否则截图里像是「这行没渲染出来」。 */
+.wb-ach-locked .wb-ach-name {
+    color: #6b7785;
+}
+
+.wb-ach-locked .wb-ach-state {
+    color: #6b7785;
+}
+
+.wb-ach-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: #e8eef7;
+}
+
+.wb-ach-state {
+    flex: 0 0 auto;
+    color: #ffd24a;
+    white-space: nowrap;
+}
+
+/* ==================== 成就提示（ach-toast.html） ==================== */
+/* 屏幕中线偏下：状态条(0~22)、横幅(34~46)、左右两块侧栏、热键条底部都避开了。
+   居中用 left:50% + margin-left 负半宽（hud.css 里同一套写法，AUI 能算）。 */
+.wb-ach-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 60px;
+    width: 220px;
+    margin-left: -110px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wb-ach-toast-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    background: rgba(9, 12, 20, 0.86);
+    border: 1px solid rgba(255, 210, 74, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+}
+
+.wb-ach-toast-text {
+    font-size: 9px;
+    color: #e8eef7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

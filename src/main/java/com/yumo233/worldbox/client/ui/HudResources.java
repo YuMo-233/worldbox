@@ -47,8 +47,11 @@ public final class HudResources {
      * 选城面板的联盟行行首也加同一个图标（item 188）。
      * v21 = 地图图层常驻行（Item 242）：新增 {@code maplayer.html} 与 hud.css 的 {@code .wb-maplayer*}
      * / {@code .wb-legend*} 段（底部缩放补偿的页也一起补上）。
+     * v22 = 终局结算 / 成就（Item 304）：新增 {@code ending.html} / {@code achievements.html} /
+     * {@code ach-toast.html} 三页与独立样式 {@code ending.css}（不并进 hud.css，避免与同批改
+     * hud.css 的人撞车）。
      */
-    public static final String UI_VERSION = "21";
+    public static final String UI_VERSION = "22";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -67,6 +70,11 @@ public final class HudResources {
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）
             "maplayer.html",
+            // Item 304：终局结算 / 成就（三页 + 独立样式，不并进 hud.css）
+            "ending.html",
+            "achievements.html",
+            "ach-toast.html",
+            "ending.css",
             "hud.css",
             VERSION_FILE);
 
