@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.yumo233.worldbox.WorldBoxMod;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 
@@ -99,6 +100,8 @@ public final class DisasterCommands {
         CommandSourceStack source = context.getSource();
         MinecraftServer server = source.getServer();
         String text = DisasterService.status(server);
+        // 与 far status 同口径：把状态打一行服务端日志，场景脚本才能轮询「火是否烧完」。
+        WorldBoxMod.LOGGER.info("[worldbox] disaster status: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
     }

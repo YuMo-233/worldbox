@@ -156,18 +156,44 @@ god_info() {
   printf '%s\n' "$GOD_LATEST"
 }
 # 面板自报就绪才取数（n=9 slots=9 且 ids 非空）：不等就取，读到的是还没填的 0 格，后面全判红。
-wait_panel_ready() { # <段名>，上限 60 秒；超时打最后一次读数，判据那边自然判红
-  local lbl="$1" out i
+wait_panel_ready() { # <段名> [strict|lenient]，上限 60 秒；超时打最后一次读数，判据那边自然判红
+  # strict（默认）：等面板自报 9 格快捷栏就绪（n=9 slots=9 ids 非空）。C/D 段用它，探针要读整套命中框。
+  # lenient：只等面板真的在场且自报完整（来源=AUI + slots=9 + 分类非空）。A 段是刚起客户端的首次渲染，
+  #   那一刻面板自报 `快捷栏格=n=0 slots=9 ids=-`——9 格的 id 列表要等面板被（重）挂载后才填，
+  #   strict 会把一个正常状态判成「等就绪超时」，而判据根本不用这条读数（G509 读的是面板在场与几何）。
+  local lbl="$1" mode="${2:-strict}" out i
   for i in $(seq 1 60); do
     out=$(god_info)
-    if printf '%s' "$out" | grep -qE '快捷栏格=n=9 slots=9 ids=[^ ]' \
-       && ! printf '%s' "$out" | grep -qE 'ids=-$'; then
-      note "  [$lbl] 面板就绪：$(printf '%s' "$out" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
+    if [ "$mode" = "lenient" ]; then
+      if printf '%s' "$out" | grep -qE '来源=AUI.*slots=9.*分类=[A-Z]'; then
+        note "  [$lbl] 面板在场（lenient）：$(printf '%s' "$out" | grep -oE '快捷栏格=[^ ]+ slots=[0-9]+ ids=[^ ]+' | head -1)"
+        return 0
+      fi
+    else
+      if printf '%s' "$out" | grep -qE '快捷栏格=n=9 slots=9 ids=[^ ]' \
+         && ! printf '%s' "$out" | grep -qE 'ids=-$'; then
+        note "  [$lbl] 面板就绪：$(printf '%s' "$out" | sed -n 's/.*快捷栏格=\([^ ]* [^ ]* [^ ]*\).*/\1/p')"
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  note "  【失败】[$lbl] 等面板自报 9 格就绪超时（mode=$mode，最后一次读数：${out:-空}）"
+  return 1
+}
+# 点完分类 tab 只回 ok 不算数：产品那一下可能没落到 tab 上，面板分类会一直停在旧分类，
+# 灾害格压根不渲染（RECT 探针当然读不到）。等面板自报的分类真的切过去，再往下取格。
+wait_god_category() { # <目标分类> [秒上限]
+  local want="$1" lim="${2:-12}" out i
+  for i in $(seq 1 "$lim"); do
+    out=$(god_info)
+    if printf '%s' "$out" | grep -q "分类=${want}"; then
+      note "  分类已切到 ${want}（第 ${i} 次轮询）"
       return 0
     fi
     sleep 1
   done
-  note "  【失败】[$lbl] 等面板自报 9 格就绪超时（最后一次读数：${out:-空}）"
+  note "  【失败】${lim} 秒后分类仍是 $(printf '%s' "$out" | grep -oE '分类=[^ ]+' | head -1 | cut -d= -f2)，没切到 ${want}"
   return 1
 }
 # RECT 探针里某类元素的屏幕矩形个数（真屏幕坐标；god-hitbox 那套是网页内部排版坐标，不能当屏幕点）
@@ -300,7 +326,9 @@ tap_elem() { # id label
   # 别让 read 的返回码被当成「读到了」（旧写法就是这么点到 (0,0) 的）。
   local box
   box=$(god_hitbox "$1")
-  if [ -n "${box:-}" ] && (read -r cx cy <<<"$box") && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
+  # 注意：read 不能放进 ( ) 子 shell —— 子 shell 里赋的值回不到父 shell，
+  # cx/cy 恒为空，这段就永远退到 DOM.click（云端恒失败）。
+  if [ -n "${box:-}" ] && read -r cx cy <<<"$box" && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
     tap_at "$cx" "$cy" "$2"
     return 0
   fi
@@ -581,7 +609,7 @@ srv '/worldbox game rule godToolsEnabled false'
 sleep 1
 srv '/op Alex'
 sleep 1
-wait_panel_ready A
+wait_panel_ready A lenient
 RECT_MARK=$(client_log | wc -l)
 GOD_A=$(god_info)
 note "  A 段面板读数：$GOD_A"
@@ -696,7 +724,8 @@ C_MARK=$(client_log | wc -l)
 dbg_rect_dump "C-前" "$C_MARK"
 probe_rects
 tap_elem "god-cat-disaster" "灾害 tab"
-sleep 1
+# 点完只回 ok 不算数：等面板自报的分类真切到 DISASTER，否则灾害格根本不渲染、探针读空。
+wait_god_category DISASTER 12 || true
 probe_rects
 dbg_rect_dump "C-后" "$C_MARK"
 GOD_C2=$(god_info)
@@ -762,10 +791,10 @@ NEW_SLOT=$(printf '%s' "$GOD_D" | grep -oE 'slots=[0-9]+' | head -1 | cut -d= -f
 note "  D 段命中框（日志最后一组）：分类 tab $NEW_CAT 条、能力按钮 $NEW_CELL 条、快捷栏格 $NEW_SLOT 个"
 D_CAT_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cat:' || true)
 D_CELL_PRE=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cell:' || true)
-D_CAT_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cat:' | grep -avE 'w=0 |h=0 ' | wc -l | tr -d ' ')
-D_CELL_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0 |h=0 ' | wc -l | tr -d ' ')
+D_CAT_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cat:' | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | wc -l | tr -d ' ')
+D_CELL_NZ=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | wc -l | tr -d ' ')
 note "  D 段命中框（过滤零面积后）：分类 tab ${D_CAT_NZ:-0} 条、能力按钮 ${D_CELL_NZ:-0} 条（过滤前 ${D_CAT_PRE:-0} / ${D_CELL_PRE:-0}）"
-printf '%s\n' "$D_RECTS" | grep -a 'el=wb-god-' | grep -avE 'w=0 |h=0 ' | head -8 | while IFS= read -r dr; do
+printf '%s\n' "$D_RECTS" | grep -a 'el=wb-god-' | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | head -8 | while IFS= read -r dr; do
   note "  D 段零面积过滤后原文：$(printf '%s' "$dr" | sed 's/^.*\[worldbox\] RECT/RECT/')"
 done
 RECENTS=$(printf '%s' "$GOD_D" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
@@ -776,7 +805,7 @@ for _cand in $(printf '%s' "$RECENTS" | tr ',' '\n' | grep '^disaster\.'); do
   if [ -n "$(rect_of "wb-god-cell:$_cand" 2>/dev/null)" ]; then D_ABILITY="$_cand"; break; fi
 done
 if [ -z "$D_ABILITY" ]; then
-  D_CELLS_NOW=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0 |h=0 ' | sed -n 's/.*el=wb-god-cell:\([^ ]*\).*/\1/p' | head -12 | tr '\n' ' ')
+  D_CELLS_NOW=$(printf '%s' "$D_RECTS" | grep -a 'el=wb-god-cell:' | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | sed -n 's/.*el=wb-god-cell:\([^ ]*\).*/\1/p' | head -12 | tr '\n' ' ')
   note "  D 段当前分类有命中框的能力格：${D_CELLS_NOW:-（一个都没有）}"
   for _cand in $D_CELLS_NOW; do
     if printf '%s' "$RECENTS" | tr ',' '\n' | grep -qxF -- "$_cand"; then D_ABILITY="$_cand"; break; fi
@@ -868,7 +897,8 @@ fi
 HOVER_BOX=""
 [ -n "${HOVER_ID:-}" ] && HOVER_BOX=$(god_hitbox "$HOVER_ID")
 HX=""; HY=""
-if [ -n "$HOVER_BOX" ] && (read -r HX HY <<<"$HOVER_BOX") && [ -n "${HX:-}" ] && [ -n "${HY:-}" ]; then
+# 同 tap_elem：read 不能套 ( ) 子 shell，否则 HX/HY 回不到父 shell，悬停坐标恒空、注入全落空。
+if [ -n "$HOVER_BOX" ] && read -r HX HY <<<"$HOVER_BOX" && [ -n "${HX:-}" ] && [ -n "${HY:-}" ]; then
   note "  E 段悬停目标：$HOVER_ID @($HX,$HY)"
   E_MARK=$(client_log | wc -l)
   cli "/worldbox view godhover $HX $HY" >/dev/null
@@ -1130,6 +1160,24 @@ far_idle() { # <超时秒>：打一次 far status，等到 pending=0 busy=false
   done
   return 1
 }
+# 灾窗排净还差一步：火没烧完时，客户端火焰/烟雾粒子在冻结 tick 后仍会自己飘，
+# 两张「应当一样」的帧会因此差出几个百分点。必须等 fire=0（火格清空、粒子散尽）再冻结拍帧。
+# 火格数靠 /worldbox disaster status 打的服务端日志读，不猜。
+disaster_field() { # <key> —— 读最近一行 [worldbox] disaster status: fire=… plague=…
+  server_log | grep -a '\[worldbox\] disaster status: ' | tail -1     | grep -o "$1=[^ ]*" | head -1 | cut -d= -f2
+}
+fire_idle() { # <超时秒>：轮询 disaster status，等到 fire=0
+  local i=0
+  while [ "$i" -lt "$1" ]; do
+    srv '/worldbox disaster status' >/dev/null 2>&1
+    sleep 1
+    if [ "$(disaster_field fire)" = "0" ]; then
+      return 0
+    fi
+    i=$((i + 1))
+  done
+  return 1
+}
 diff_mean() { # <a.png> <b.png> → 打印 mean_abs_diff；算不出来打 ERR:<原因>，不吞错
   # 走 png_stats.py 的 --diff（纯标准库）。别用 frame_diff.py：它依赖 numpy，
   # 云端 runner 的 Python 没装 numpy，ImportError 被 2>/dev/null 吃掉后读数就永远是「测不出」。
@@ -1201,6 +1249,15 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   else
     note "  NOTE C2 没读到放火回执（继续按 far status 排净判）"
   fi
+  # 等火烧完：火没灭就冻结，火焰/烟雾粒子在冻结 tick 后仍会自己飘，两帧必不一致。
+  # 冻死 tick 前必须 fire=0，否则 C2 永远差着那几个百分点。
+  if fire_idle 150; then
+    note "  C2 火已烧尽（fire=0），灾窗排净"
+  else
+    note "  NOTE C2 火 150 秒内没烧完（fire=$(disaster_field fire)），继续按 far status 排净判"
+  fi
+  # 火格清空后烟雾粒子还会飘一两秒，多等一下再冻结，别让残余粒子算进两帧差。
+  sleep 2
   # 灾窗内装饰层在重算，MIN_FLUSH_GAP_NANOS=1s 是最小重发间隔；
   # 必须等到 pending=0 busy=false 再拍「应当一样」的两帧，窗口内的差值一律不算数。
   if far_idle 150; then
