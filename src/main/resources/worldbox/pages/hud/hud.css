@@ -1416,19 +1416,33 @@ body.form-hidden #selpanel {
     color: #ffd98a;
 }
 
+/* 只读文字也垫一层底：沙盘地表是亮绿色，11px 灰字直接压上去读不出来。 */
 .wb-ctl-dur {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
     font-size: 11px;
-    color: #9fb0c4;
+    color: #cfdae6;
+    background: rgba(9, 12, 20, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.12);
     margin-left: 6px;
     white-space: nowrap;
 }
 
 /* 悬停说明那一行：高度写死，免得文字长短不一让控制条抖 */
 .wb-ctl-hint {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
     font-size: 11px;
-    color: #8b9bb0;
+    color: #9fb0c4;
+    background: rgba(9, 12, 20, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     margin-left: 6px;
-    height: 14px;
     white-space: nowrap;
 }
 

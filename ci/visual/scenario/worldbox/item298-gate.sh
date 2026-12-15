@@ -34,7 +34,8 @@ zero=$(grep -E '^  ctl #.* = [0-9.-]+ [0-9.-]+ 0(\.0)? 0(\.0)?$' "$RESULT" | wc 
 if [ "$zero" -eq 0 ]; then pass "没有零宽零高的格子（都能点到）"; else fail "有 ${zero} 个格子宽高为 0"; fi
 
 # 旧版格子只有 21×12：脚本算坐标点得中，真人拿鼠标瞄 12px 高的条很难。够不够人点，这里量。
-sizes=$(grep -E '^  ctl #.* = ' "$RESULT" \
+# 只量能点的 7 格（chip 那枚不在场景清单里）：#ctl 是容器、#ctl-dur / #ctl-hint 是只读文字，允许小。
+sizes=$(grep -E '^  ctl #ctl-(speed-[01248]|year) = ' "$RESULT" \
   | sed -n 's/^  ctl #[^ ]* = *[-0-9.]* *[-0-9.]* *\([-0-9.]*\) *\([-0-9.]*\)$/\1 \2/p' \
   | awk 'NR == 1 { mw = $1; mh = $2 } { if ($1 < mw) mw = $1; if ($2 < mh) mh = $2 } END { print mw, mh }')
 minw=${sizes%% *}
