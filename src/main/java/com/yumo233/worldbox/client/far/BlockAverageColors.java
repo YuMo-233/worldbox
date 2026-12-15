@@ -217,7 +217,8 @@ public final class BlockAverageColors {
         if (color == -1) {
             color = fallbackTint(block);
         }
-        return color & 0x00FFFFFF;
+        // 注意：-1 是「无 tint」的哨兵值，不能直接 & 0x00FFFFFF（会变成 #FFFFFF 白，把贴图整体提亮）。
+        return color < 0 ? -1 : (color & 0x00FFFFFF);
     }
 
     /** 注册色缺失或 level 为 null 时的兜底：草地/树叶给原版默认色，其余给 -1（保留贴图本色）。 */
