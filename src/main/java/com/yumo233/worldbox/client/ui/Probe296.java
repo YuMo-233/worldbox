@@ -133,6 +133,7 @@ public final class Probe296 {
                     + " w=" + oneDecimal(rect == null ? -1 : rect.width)
                     + " h=" + oneDecimal(rect == null ? -1 : rect.height)
                     + " day=" + event.day()
+                    + " city=" + (EventLogPanel.rowHasCity(i) ? 1 : 0)
                     + " where=" + EventLogPanel.rowWhereText(i)
                     + " text=" + EventLogPanel.rowText(i));
         }
@@ -150,12 +151,15 @@ public final class Probe296 {
                 + " mine=" + (EventLogPanel.filterMine() ? 1 : 0));
     }
 
-    /** 点第一行「真带城坐标」的日志：日志里第一条城事未必排在第 0 行。 */
+    /**
+     * 点第一行「点得出城」的日志：旷野事件（狼吃羊 / 野兽出现）也带坐标，但那些坐标
+     * 上没有城，点了也飞不动 —— 所以先按坐标能不能对上城挑一行，日志里没城事就退回第 0 行
+     * （门禁照样判红，不掩盖）。
+     */
     private static void clickCity(CommandSourceStack source) {
         int row = 0;
-        for (int i = 0; i < 32; i++) {
-            SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
-            if (event != null && event.x() != Integer.MIN_VALUE) {
+        for (int i = 0; i < EventLogPanel.ROWS; i++) {
+            if (EventLogPanel.rowHasCity(i)) {
                 row = i;
                 break;
             }

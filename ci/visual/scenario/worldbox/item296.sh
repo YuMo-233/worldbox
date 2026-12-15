@@ -39,6 +39,22 @@ probe() {
   log_text | grep -a "\[probe296\] $2" | tail -n 40 | sed 's/^/  /' | tee -a "$RESULT" >/dev/null
   note "  读数[$2] $(log_text | grep -ac "\[probe296\] $2") 行"
 }
+# probe_until <命令> <行前缀> <判定正则> <次数> <间隔秒>：反复读数直到判定正则命中。
+# 命中返回 0；一直没中就返回 1（让门禁照样判红，不掩盖）。
+probe_until() {
+  local cmd="$1" prefix="$2" pattern="$3" tries="${4:-5}" gap="${5:-2}" k=0
+  while [ "$k" -lt "$tries" ]; do
+    k=$((k + 1))
+    probe "$cmd" "$prefix" >/dev/null 2>&1 || true
+    if log_text | grep -a "\[probe296\] $prefix" | tail -n 40 | grep -aqE "$pattern"; then
+      note "  等到[$prefix] 第 $k/$tries 次命中 /$pattern/"
+      return 0
+    fi
+    note "  等待[$prefix] 第 $k/$tries 次未命中 /$pattern/"
+    sleep "$gap"
+  done
+  return 1
+}
 
 note "== 0. 开一局三人沙盘（缩放 1，语言 = ${1:-默认}） =="
 vb_wait_client 120 >/dev/null 2>&1 || note "  【警告】等客户端超时"
@@ -70,12 +86,28 @@ sleep 2
 probe '/worldbox probe296 panel' 'PANEL'
 shot "$OUT/03-panel.png"
 
+note "== 2b. 造一条城事：定住时间，让第一座城挨一场袭城（事件带真城坐标） =="
+# 日志只留最近 12 条：不定住时间，城事会被后面的 tick 挤出去；袭城是同步发 RAID_STARTED 的，
+# 事件坐标就是城中心，日志里这才有一条「点得动」的城事。
+srv '/worldbox sim speed 0'
+srv '/worldbox sim creatures raid 1'
+sleep 2
+probe_until '/worldbox probe296 log' 'LOG' ' city=1 ' 5 2 \
+  || note "  【警告】没等到袭城的日志行（城事可能没进前 12 条）"
+
 note "== 3. 日志：每行带城名国名 + 人话（认不出就整行英文枚举） =="
 probe '/worldbox probe296 log' 'LOG'
 probe '/worldbox probe296 log' 'LOG-CHIP'
 
-note "== 4. 点第一行：镜头该飞到那座城 =="
+note "== 4. 点行：镜头该飞到那座城 =="
 probe '/worldbox probe296 camera' 'CAMERA'
+# 先逐行点一遍做诊断：旷野事件（狼吃羊 / 野兽出现）也带坐标，但那些坐标上没有城，点了本来就不动。
+for r in 0 1 2 3 4 5; do
+  probe "/worldbox probe296 click $r" 'LOG-CLICK'
+done
+# 决定性的一条放最后：先飞回棋盘中心（那里没有城），再点「点得出城」的那一行。
+srv '/execute as @a at @s run tp @s 512.5 ~ 512.5 0 30'
+sleep 1
 probe '/worldbox probe296 clickcity' 'LOG-CLICK'
 probe '/worldbox probe296 camera' 'CAMERA'
 sleep 2
@@ -90,6 +122,10 @@ note "== 6. 名牌挤压：抬高镜头把牌叠在一起，读纹章点 =="
 srv '/execute as @a at @s run tp @s ~ ~34 ~ 0 90'
 sleep 4
 # 前缀取 PLATE- 一次抓全：门禁要 PLATE-CROWD 的 dropped 和 PLATE-BADGE 的 count，两条都出自这条命令
+# 镜头压在城上才会有真屏幕框（real>=1），有框才挤得掉牌；等它出现，等不到就让门禁判红。
+if ! probe_until '/worldbox probe296 badges' 'PLATE-CROWD' 'real=[1-9]' 6 8; then
+  note "  【警告】没等到 real>=1 的名牌框（镜头可能不在城上）"
+fi
 probe '/worldbox probe296 badges' 'PLATE-'
 shot "$OUT/05-nameplates.png"
 

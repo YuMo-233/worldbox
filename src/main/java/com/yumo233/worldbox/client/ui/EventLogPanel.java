@@ -680,6 +680,18 @@ public final class EventLogPanel {
         return null;
     }
 
+    /**
+     * 第 {@code row} 行事件的坐标上是不是真有一座城。
+
+     * <p>旷野事件（狼吃羊 / 野兽出现）也带坐标，但那些坐标上没有城，点了也飞不动 ——
+     * 门禁要的正是「点一行真飞到那座城」，所以点行前先用这个把带城坐标的行挑出来。
+     */
+    public static boolean rowHasCity(int row) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        SimSnapshot.EventInfo event = rowEvent(row);
+        return snapshot != null && event != null && cityAt(snapshot, event.x(), event.z()) != null;
+    }
+
     private static String polityNameAt(SimSnapshot snapshot, int polityId) {
         if (snapshot == null || polityId <= 0) {
             return null;
