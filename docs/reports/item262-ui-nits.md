@@ -121,16 +121,16 @@ PASS=6 FAIL=2 SKIP=2
 verdict=FAIL fail=2
 ```
 
-### 用同一份产物对修好的判据复判
+### 修好判据后的云端复跑
 
-item8 的 FAIL 是判据查错了元素：放置确认框不是 RECT doc 元素，产品用 `放置按钮 来源=AUI 确定rect=(…) 取消rect=(…)` 暴露几何。产物 client.log 里已有该行（zh `确定rect=(666.0,400.0,64.0,22.0) 取消rect=(746.0,400.0,64.0,22.0)`，en 同值），场景其实把预览点出来了（`放置单击 x=512 z=512 被接管=true`）。判据改为读这一行后，用同一份产物离线复判：
+item8 的 FAIL 是判据查错了元素：放置确认框不是 RECT doc 元素，产品用 `放置按钮 来源=AUI 确定rect=(…) 取消rect=(…)` 暴露几何。改判据后重新派发云端（zh run 49436127737、en run 49436133782），两次判据原文如下：
 
 ```
 zh: PASS=8 FAIL=0 SKIP=2    verdict=PASS
 en: PASS=7 FAIL=1 SKIP=2    verdict=FAIL fail=1
 ```
 
-即除 en 的 item7 外全部收敛。该次复判只是拿产物重算读数，云端工作流尚未用新判据再跑一遍。
+即 zh 全绿（item4/item6 为带理由的 SKIP），en 只剩 item7 一条红。
 
 ### 逐条读数（一共十条，一条不漏）
 
@@ -149,7 +149,7 @@ en: PASS=7 FAIL=1 SKIP=2    verdict=FAIL fail=1
 
 ### 结论
 
-云端两次运行分别是 `verdict=FAIL fail=1`（zh）与 `verdict=FAIL fail=2`（en）。用同一份产物对修好的判据离线复判后，zh 变为 `verdict=PASS`，en 只剩 item7 一条红。
+判据脚本在本轮修了三处（item1/2 的语言分支、item3 的取整口径、item8 的元素来源）后重新派发，最终云端结果是：zh `verdict=PASS`（8 过 2 跳过），en `verdict=FAIL fail=1`（7 过 1 红 2 跳过）。
 
 - **zh 的两条 SKIP**（item4 倍速芯片点击、item6 界面按键提示）是云端脚手架送不进真实输入事件：`tap` 无界面走世界点击、`key` 在界面开着时只调 `keyPressed`，产品那两条日志云端本就不出。判据如实记 SKIP 并写明需真机验证，没有改判据凑绿。
 - **en 的 item7**：倍速芯片 `39.0x19.9`，宽度比下限 40 少 1px，原因是英文文案比中文短；高度 19.9 已过下限。判据阈值未下调，这条保持红，等产品侧或文案侧处理。
