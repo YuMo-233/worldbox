@@ -459,8 +459,16 @@ note "  服务端 /api/health：$(h_get "$SRV_PORT" /api/health | head -c 200)"
 if [ "$SRV_OK" -ne 1 ]; then
   {
     echo "god-panel: 【失败】$SRV_PORT 的 /api/health 在 90×2 秒内没等到 \"world\":true，服务端 HTTP 通道没起来（不做空读数、不继续往下跑）。"
-    echo "---- $SRV_LOG 尾部（最后 120 行）----"
-    tail -n 120 "$SRV_LOG" 2>/dev/null
+    # 诊断（只加观测，不放宽判据）：主线程疑似卡在「世界初始化完成 → 正式就绪」之间。
+    # 对服务端 JVM 发 kill -3，让 JVM 把全线程栈打到 stdout（已重定向进 $SRV_LOG）。
+    # gradle 启动器（$SRV_GRADLE）与被 fork 的 server JVM 都打，避免只拿到启动器。
+    echo "---- kill -3 线程 dump（服务端 JVM）----"
+    for p in "$SRV_GRADLE" $(pgrep -f 'run-server|neoforge|devlaunch' 2>/dev/null); do
+      [ -n "$p" ] && { kill -3 "$p" 2>/dev/null || true; echo "  kill -3 -> $p"; }
+    done
+    sleep 5
+    echo "---- $SRV_LOG 尾部（最后 400 行，含线程 dump）----"
+    tail -n 400 "$SRV_LOG" 2>/dev/null
     echo "---- $SERVER_RUN_DIR/mods/ 清单 ----"
     ls -l "$SERVER_RUN_DIR/mods/" 2>&1
     echo "---- 下一步 ----"
