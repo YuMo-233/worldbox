@@ -170,7 +170,11 @@ public final class MapLayerHud {
             preview = item.appendChild(preview);
             preview.getClassList().add(LINE_PREVIEW_CLASS);
             preview.setAttribute("data-line", row.lineStyle().id());
-            preview.setTextContent(row.lineStyle().glyph());
+            // Item 308 评审：图形字符后面跟中文名，图例回读才有可读文本；「无」的图形字符
+            // 本来就是空串，保持原样。
+            ColorBlindAid.LineStyle style = row.lineStyle();
+            preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
+                    : style.glyph() + " " + style.label());
         }
         logLegend(rows);
     }

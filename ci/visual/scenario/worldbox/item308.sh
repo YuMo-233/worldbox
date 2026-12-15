@@ -25,7 +25,7 @@ VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-colorblind}"
-OUT="${VB_SHOT_DIR:-docs/debug_shots/cloud-item308}"
+OUT="${VB_SHOT_DIR:-${2:-docs/debug_shots/cloud-item308}}"
 mkdir -p "$OUT"
 W="${VB_WINDOW_WIDTH:-854}"
 H="${VB_WINDOW_HEIGHT:-480}"
@@ -43,9 +43,12 @@ log_lines() {
 }
 
 city_rows() {
-    local from="${1:-0}"
+    # 只认最后一次 `sim city list`：累计日志每次列表都会把已有城全部再打一遍，
+    # 只数行数的话，建城失败后下一次列表同样 after > before，会假判成功。
     [ -f "$CITY_LOG" ] || return 0
-    tail -n "+$((from + 1))" "$CITY_LOG" 2>/dev/null | grep -a 'sim city: #' | awk '
+    local last_header
+    last_header=$(grep -an 'sim city list ·' "$CITY_LOG" | tail -1 | cut -d: -f1)
+    tail -n "+$(( ${last_header:-0} + 1 ))" "$CITY_LOG" 2>/dev/null | grep -a 'sim city: #' | awk '
         {
             polity = 0; tier = 0; pos = "";
             for (i = 1; i <= NF; i++) {
@@ -121,16 +124,17 @@ echo "== 建 4 座 3 级城：北对 #1($NX1,$NZ1) / #3($NX2,$NZ2)；南对 #2($
 MISSING=0
 found_for() {
     local label="$1" polity="$2"; shift 2
-    local cand fx fz before after
+    local cand fx fz
     for cand in "$@"; do
         fx="${cand%%,*}"; fz="${cand#*,}"
-        before=$(city_rows | wc -l)
         srv "/worldbox sim city found $fx $fz $polity 200"
         sleep 2
         srv '/worldbox sim city list'
         sleep 2
-        after=$(city_rows | wc -l)
-        if [ "$after" -gt "$before" ]; then
+        # 验证新城真的在请求坐标、请求政体名下：只数城数的话，
+        # 「城已存在但不在这里」会被假判成功。
+        if city_rows | awk -v fx="$fx" -v fz="$fz" -v p="$polity" \
+                '$1 == fx && $2 == fz && $3 == p { ok = 1 } END { exit !ok }'; then
             echo "  $label：国$polity 城 ($fx,$fz) ✓"
             return 0
         fi

@@ -304,8 +304,15 @@ public final class TerritoryArtLayer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
+            // Item 308 评审：入盟状态也进签名 —— 政体入盟 / 退盟时图层色与边界线型一起变，
+            // 不混这一位就会一直画旧图。
+            h = mix(h, polity.allianceId());
             // 图层色的而不是王国色：联盟 / 战争图层下换的是这张表里的颜色。
             h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
+        }
+        // 联盟成员表也进签名：联盟 id 变化（新增 / 解散）同样要触发重建。
+        for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
+            h = mix(h, alliance.allianceId());
         }
         return h;
     }

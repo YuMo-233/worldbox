@@ -1102,15 +1102,14 @@ public final class TerritoryClaim {
 
     private static void emitAidRect(Builder out, float xa, float xb, float za, float zb, int color,
                                     float cellX, float cellZ, int c00, int c10, int c01, int c11) {
-        int y00 = cornerHeight(xa, za, cellX, cellZ, c00, c10, c01, c11);
-        int y10 = cornerHeight(xb, za, cellX, cellZ, c00, c10, c01, c11);
-        int y11 = cornerHeight(xb, zb, cellX, cellZ, c00, c10, c01, c11);
-        int y01 = cornerHeight(xa, zb, cellX, cellZ, c00, c10, c01, c11);
+        // Item 308 评审：整条取本格四角最高 —— 逐角双线性会让线型带跟着坡面走，
+        // 下坡格里嵌进地形；四顶点同高才能保证越过高点、整条悬在格子之上。
+        int y = Math.max(Math.max(c00, c10), Math.max(c01, c11));
         out.quad(
-                out.vertex(xa, y00 + AID_LIFT, za, color),
-                out.vertex(xb, y10 + AID_LIFT, za, color),
-                out.vertex(xb, y11 + AID_LIFT, zb, color),
-                out.vertex(xa, y01 + AID_LIFT, zb, color));
+                out.vertex(xa, y + AID_LIFT, za, color),
+                out.vertex(xb, y + AID_LIFT, za, color),
+                out.vertex(xb, y + AID_LIFT, zb, color),
+                out.vertex(xa, y + AID_LIFT, zb, color));
     }
 
     /** 单格内双线性取高（越界按 0 / 1 夹住，角片宽度不会超出本格）。 */

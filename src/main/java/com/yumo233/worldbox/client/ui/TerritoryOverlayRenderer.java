@@ -214,7 +214,13 @@ public final class TerritoryOverlayRenderer {
         }
         for (SimSnapshot.PolityInfo polity : snapshot.polities()) {
             h = mix(h, polity.id());
+            // Item 308 评审：入盟状态也进签名，入盟 / 退盟时立刻重建。
+            h = mix(h, polity.allianceId());
             h = mix(h, colors == null ? polity.colorArgb() : colors.colorOf(polity.id()));
+        }
+        // 联盟成员表也进签名：联盟 id 变化同样要触发重建。
+        for (SimSnapshot.AllianceInfo alliance : snapshot.alliances()) {
+            h = mix(h, alliance.allianceId());
         }
         return h;
     }

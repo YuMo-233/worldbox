@@ -103,6 +103,36 @@ class ColorBlindAidTest {
         }
     }
 
+    /**
+     * Item 308 评审：跨坡格的线型带整条取四角最高 —— 必须越过高侧，不能跟着坡面
+     * 逐角插值沉进下坡的地形里。
+     */
+    @Test
+    void aidStripClearsDownhillSteps() {
+        SimSnapshot snapshot = staged();
+        ColorBlindAid.setEnabled(true);
+        // x<70 一侧高 100、另一侧 96：跨 x=70 这条坡的格子，线型带必须整条站在 100 上。
+        TerritoryClaim claim = TerritoryClaim.build(snapshot, (x, z) -> x < 70 ? 100 : 96, 128, 66);
+        FarGeometry geometry = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+        int cell = TerritoryClaim.CELL;
+        int straddling = 0;
+        for (int i = 0; i < geometry.vertexCount(); i++) {
+            int color = geometry.colors[i];
+            if (color != TerritoryClaim.AID_LIGHT && color != TerritoryClaim.AID_DARK) {
+                continue;
+            }
+            float x = geometry.positions[i * 3];
+            float y = geometry.positions[i * 3 + 1];
+            int cellX = (int) Math.floor(x / cell) * cell;
+            if (cellX < 70 && 70 < cellX + cell) {
+                straddling++;
+                assertTrue(y >= 100.0F + TerritoryClaim.AID_LIFT - 0.02F,
+                        "跨坡格必须取最高角，否则线型带沉进下坡侧，实测 y=" + y);
+            }
+        }
+        assertTrue(straddling > 0, "需要存在跨坡格，否则这条测试没有意义");
+    }
+
     /** 同联盟共用一种线型，不同联盟不同，独立王国固定双线。 */
     @Test
     void sameAllianceSharesOneStyleAndDifferentAlliancesDiffer() {
