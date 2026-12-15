@@ -1060,7 +1060,7 @@ public final class SimSnapshot {
     }
 
     /**
-     * 格式核心（唯一一份）：按 v11 的顺序把全部字段写到任意 {@link DataOutput}。
+     * 格式核心（唯一一份）：按当前版本的顺序把全部字段写到任意 {@link DataOutput}。
      *
      * <p>{@link #encode()} 与 net 包里的 ByteBuf 适配器共用这一份 —— 线上字节只有一个实现，
      * 不存在「手写一份、适配器再抄一份」的分叉。</p>
@@ -1220,7 +1220,7 @@ public final class SimSnapshot {
     }
 
     /**
-     * 格式核心（唯一一份）：按 v11 的顺序从任意 {@link DataInput} 解回快照。
+     * 格式核心（唯一一份）：按当前版本的顺序从任意 {@link DataInput} 解回快照。
      *
      * <p>{@link #decode(byte[])} 与 net 包里的 ByteBuf 适配器共用这一份。</p>
      */
