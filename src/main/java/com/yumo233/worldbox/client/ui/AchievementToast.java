@@ -173,6 +173,9 @@ public final class AchievementToast {
      *
      * <p>视口必须进键：能挂几行是按视口高算的，改窗口大小以后行数与横向位置都会变，
      * 只比文字的话写完就再也不重排了（撑大窗口后仍只画一行）。</p>
+     *
+     * <p>横向槽位也要进键：同屏弹窗（建城放置框 / 选中面板 / 成就列表）一进一出，
+     * 算出来的左沿会在左右两侧之间跳，行数却可能不变 —— 只比行数就会误复用上一帧的 left。</p>
      */
     private static String contentKey(List<CommandReceiptLines.Line> lines, long now) {
         StringBuilder key = new StringBuilder();
@@ -181,7 +184,8 @@ public final class AchievementToast {
         double[] slot = slot(size);
         key.append((int) Math.round(size.width())).append('x')
                 .append((int) Math.round(size.height())).append('|')
-                .append(slot == null ? "none" : String.valueOf((int) slot[1])).append('|');
+                .append(slot == null ? "none"
+                        : ((int) slot[0]) + "," + ((int) slot[1])).append('|');
         for (CommandReceiptLines.Line line : lines) {
             key.append(line.text()).append(':')
                     .append(CommandReceiptLines.alpha(now, line) / 16).append(';');
@@ -193,7 +197,7 @@ public final class AchievementToast {
     private static double[] slot(Size size) {
         int vh = (int) Math.round(size.height());
         return EndingHudSlot.toastSlot((int) Math.round(size.width()), vh,
-                EndingPanel.PANEL_TOP, EndingPanel.maxHeight(vh), EndingHud.blockers());
+                EndingPanel.PANEL_TOP, EndingPanel.maxHeight(vh), EndingHud.toastBlockers());
     }
 
     /** 这一行是藏着的吗：类表 + 内联 display 两处都算（类表单独读会骗人）。 */
@@ -289,6 +293,9 @@ public final class AchievementToast {
             return "成就提示 来源=AUI 根rect=(无)";
         }
         Element.DOMRect rect = root.getBoundingClientRect();
+        // 整块收起时 root 挂 display:none，子行自己没挂 —— 不先判断 root，子行会被当成「可见」
+        // 报出来（读数说挂了 N 条，屏幕上一条没有）。
+        boolean rootHidden = rowHidden(root);
         StringBuilder queue = new StringBuilder();
         for (CommandReceiptLines.Line line : LINES.visible(Util.getMillis())) {
             if (queue.length() > 0) {
@@ -302,7 +309,7 @@ public final class AchievementToast {
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);
-            if (row == null || text == null || rowHidden(row)) {
+            if (rootHidden || row == null || text == null || rowHidden(row)) {
                 continue;
             }
             Element.DOMRect rowRect = row.getBoundingClientRect();

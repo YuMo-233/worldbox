@@ -238,6 +238,22 @@ public final class EndingHud {
         return out;
     }
 
+    /**
+     * 提示条专用的遮挡集：在通用遮挡之外再算上成就列表本身。
+     *
+     * <p>列表与提示都是我们自己画的，两边各让各的会互相推着跑：列表按 {@link #blockers()}
+     * 让位（里面没有提示），提示则必须避开列表 —— 512×288 那种小档上列表正挂在右栏，
+     * 提示不看它就会直接压上去。只有单向依赖，不会成环。</p>
+     */
+    public static List<GodPanelLayout.Box> toastBlockers() {
+        List<GodPanelLayout.Box> out = new ArrayList<>(blockers());
+        GodPanelLayout.Box list = toBox(AchievementListPanel.rootBox());
+        if (list != null) {
+            out.add(list);
+        }
+        return out;
+    }
+
     /** 断开连接 / 换存档：三块全清。 */
     public static void reset() {
         EndingPanel.detach();

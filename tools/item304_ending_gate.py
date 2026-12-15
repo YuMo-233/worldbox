@@ -37,10 +37,11 @@ LAST_BOTTOM_RE = re.compile(r"末行底=([-\d.]+)")
 CHRON_RE = re.compile(r"年表=\[(.*?)\]")
 BLOCKS = ("结算", "日志", "成就", "提示", "放置", "选中")
 # 两两全组合，不手写：加一块自动进组合，避免「加了新块忘了加对」这种假绿。
-# 例外：结算面板是终局覆盖层（游戏结束那一刻才出现），建城放置框属于进行中的建城预览 —— 真实
-# 玩法里两者不会同时在场；云端场景为了验「成就 / 提示给放置框让位」，让放置框一直挂着，这一对就
-# 必然相交。所以它只做诊断（打印，不判红），其余每一对都必须是空的。
-PAIR_DIAGNOSTIC = {("结算", "放置"), ("日志", "放置"), ("选中", "放置")}
+# 例外只有一对：结算面板是终局覆盖层（游戏结束那一刻才出现），建城放置框属于进行中的建城预览 ——
+# 真实玩法里两者不会同时在场；云端场景为了验「成就 / 提示给放置框让位」，让放置框一直挂着，这一对
+# 就必然相交，所以只做诊断（打印，不判红）。其余每一对都必须为空：日志与选中面板是常驻 HUD，
+# 跟放置框撞上就是布局 bug，不许再当例外糊过去。
+PAIR_DIAGNOSTIC = {("结算", "放置")}
 PAIRS = tuple((BLOCKS[i], BLOCKS[j])
               for i in range(len(BLOCKS))
               for j in range(i + 1, len(BLOCKS))
@@ -359,7 +360,8 @@ def check_segment(check, tag, block, vw, vh, shots):
 
     def png_exists(state):
         # 以前这里读的是外层 for 的 png 变量（循环结束恒为 None / 漏一态），等于永远不打这个检查。
-        # 现在按 state 自己拼文件名，七个态一张都跑不掉。
+        # 现在按 state 自己拼文件名。注意只有六个态出图（expired 只留读数、场景不存 PNG），
+        # 所以下面每个有图的态各调一次，别写成「遍历 EXPECTED_STATES」。
         png = "%s.png" % state
         path = os.path.join(shots, "%s-%s" % (tag, png))
         if not os.path.exists(path):
