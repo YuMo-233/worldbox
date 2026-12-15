@@ -202,11 +202,15 @@ class SandboxSimTest  {
         assertEquals(SandboxSim.DEFAULT_SETTLE_MIN_DISTANCE, minDist, "默认间距应是 100 格");
 
         int citiesAfter = 1;
+        int motherPopBeforeSplit = sim.city(motherId).population;
+        int splitDay = -1;
         // 自动分城每 EXPAND_CHECK_PERIOD(50) 天检查一次（(day + cityId) % 50 == 0），第一次分城最晚
         // 落在第 50 天，20 天等不到。
         for (int day = 1; day <= 60 && citiesAfter < 2; day++) {
+            motherPopBeforeSplit = sim.city(motherId).population;
             sim.tick();
             citiesAfter = sim.cities().size();
+            splitDay = day;
         }
         assertTrue(citiesAfter >= 2, "人口 200、有空地，60 天内该自动分出一座新城");
         assertTrue(citiesAfter <= sim.maxCities(), "城数不该越过上限 " + sim.maxCities());
@@ -226,7 +230,10 @@ class SandboxSimTest  {
                 "新城离母城 " + String.format("%.1f", distance) + " 格，必须 ≥ " + minDist);
         assertEquals(polity, child.polityId, "新城归母城的王国");
         assertTrue(child.population > 0, "新城人口应该是迁过去的那批，实际 " + child.population);
-        assertTrue(mother.population < 200, "迁走的人要从母城扣，母城现在 " + mother.population);
+        // 母城每天还在自己长人口，所以不能拿开局的 200 当基准，要看「分城那一天的隔夜掉落」。
+        assertTrue(mother.population < motherPopBeforeSplit,
+                "迁走的人要从母城扣：分城前一天 " + motherPopBeforeSplit + "，分城后第 " + splitDay
+                        + " 天 " + mother.population);
     }
 
     // ---------------------------------------------------------------- warAndBattle
