@@ -102,7 +102,10 @@ public final class SandboxLevelFixture {
      * 地形读数上，高度图就会报旧地形、真方块是新地形，两侧口径各说各话。</p>
      */
     public static void resetTerrain(MinecraftServer server) {
-        SandboxLevels.rebuild(server, SandboxLevels.builtSeed(server));
+        // 前置：按世界种子重建，别沿用 builtSeed。自动开局那几轮会把对局种子换成随机值，
+        // builtSeed 于是成了「上一轮的随机地形」，后面每个用例拿到的「干净地形」各不相同，
+        // 造平地/建城/高度图判据随轮次漂。世界种子才是「刚生成的状态」。
+        SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
         SculptService.reset(server);
         CityPlateOverlay.clearAll();
     }

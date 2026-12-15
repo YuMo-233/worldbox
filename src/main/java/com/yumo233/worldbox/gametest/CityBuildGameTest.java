@@ -540,10 +540,13 @@ public class CityBuildGameTest {
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_border_does_not_leave_board(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        ServerLevel sandbox = sandboxLevel(helper);
-        SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);
         CityBuilder.resetTracking(server);
+        // 前置：换成世界种子刚生成的地形再量。棋盘外那圈该是虚空，上一轮随机地形
+        // 留下的方块会被算成「城写到棋盘外」。
+        SandboxLevelFixture.resetTerrain(server);
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
         CityBuilder.forceActive(server, true);
 
         int size = params.size();
@@ -616,12 +619,15 @@ public class CityBuildGameTest {
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_clear_restores_original_blocks(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        ServerLevel sandbox = sandboxLevel(helper);
-        SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);
         // 先把前面用例留在棋盘上的城还原掉，否则本用例账本里记的「原始方块」会是别人的城墙。
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
+        // 前置：换成世界种子刚生成的地形再量。自动开局那几轮把对局种子换成了随机值，
+        // 不能让上一轮的随机地形漏进来（原来就因为这个查出了「蘑菇没还原」的假红）。
+        SandboxLevelFixture.resetTerrain(server);
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
         CityBuilder.forceActive(server, true);
 
         int x = params.centerBlockX() - cityOffset(params);

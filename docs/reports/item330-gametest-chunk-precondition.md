@@ -18,6 +18,15 @@ PR #151 把对局种子钉成随机非 0 后翻出来。
 **修复**：让沙盘这一层自己 `getSeed()` 就返回对局种子（`SandboxLevels.SandboxServerLevel`），
 `ChunkMap.randomState` 随之按对局种子建，生成/地表/装饰/结构全部对齐；生成器上的 `setGameSeed` 保留。
 
+## 第二根因：`resetTerrain` 把上一轮的随机地形漏给了下一个用例
+
+`SandboxLevelFixture.resetTerrain` 原先按 `SandboxLevels.builtSeed(server)` 重建 —— 也就是「上一轮**对局种子**」。
+master 上对局种子恒 0，所以每轮重建出来都是同一张世界种子地形，用例从没察觉；PR #151 把对局种子改成每局随机后，
+这个「干净地形」就一轮一个样：造平地找不到干净地面、建城量到的原始方块里多出蘑菇、棋盘外多出上一轮留下的方块。
+
+**修复**：`resetTerrain` 改按 `server.getWorldData().worldGenOptions().seed()`（世界种子）重建，
+`city_border_does_not_leave_board` / `city_clear_restores_original_blocks` 补同一条前置。
+
 ## 失败证据（run 49640091467，head fedde458，512 档）
 
 ```
@@ -47,7 +56,12 @@ m5_sculpt_raise_and_undo failed! M5-4 圆内找不到能种 tall_grass 的空地
 
 重建后清 `SculptService` 按列覆盖与 `CityPlateOverlay`，避免旧读数盖在新地形上。
 
-### 4. `gametest/SimSyncTickGateGameTest`：teleport 玩家清理（自查已满足）
+### 4. `gametest/SandboxLevelFixture.resetTerrain`：按世界种子重建（第二个根因的修复）
+
+不再沿用 `builtSeed`，见上。`CityBuildGameTest` 的两条建城用例补同一条前置（先 `clearAll` 清旧城、
+再重建、最后取新层的 `sandbox` 引用）。
+
+### 5. `gametest/SimSyncTickGateGameTest`：teleport 玩家清理（自查已满足）
 
 `finally` 里 `player.discard()` + `SimSyncService.resetSnapshotAssemblies()`，无残留。
 
