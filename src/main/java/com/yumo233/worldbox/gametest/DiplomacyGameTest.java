@@ -275,7 +275,9 @@ public class DiplomacyGameTest {
         int quarter = sim.size() / 4;
         int threeQuarters = sim.size() * 3 / 4;
         int overlordCity = sim.foundCityForce(overlord, quarter, quarter, 400, "甲城");
-        int vassalCity = sim.foundCityForce(vassal, quarter, threeQuarters, 400, "乙城");
+        int[] vassalCell = fertileCell(sim, quarter, threeQuarters);
+        check(vassalCell != null, "棋盘上找不到肥力 1.15（承载 1380）的缓坡格，附庸城前置不成立");
+        int vassalCity = sim.foundCityForce(vassal, vassalCell[0], vassalCell[1], 400, "乙城");
         sim.foundCityForce(third, threeQuarters, quarter, 1200, "丙城");
 
         // 跑一天把 Polity.troops 按城内驻军汇总出来（400 人口 → 40 兵）
@@ -472,7 +474,9 @@ public class DiplomacyGameTest {
         int quarter = sim.size() / 4;
         int threeQuarters = sim.size() * 3 / 4;
         int overlordCity = sim.foundCityForce(overlord, quarter, quarter, 400, "甲城");
-        int vassalCity = sim.foundCityForce(vassal, quarter, threeQuarters, 400, "乙城");
+        int[] vassalCell = fertileCell(sim, quarter, threeQuarters);
+        check(vassalCell != null, "棋盘上找不到肥力 1.15（承载 1380）的缓坡格，附庸城前置不成立");
+        int vassalCity = sim.foundCityForce(vassal, vassalCell[0], vassalCell[1], 400, "乙城");
         sim.tick();
 
         // 削到 20 人口（2 兵），压到宗主的 50% 以下才有资格要求附庸
@@ -566,7 +570,9 @@ public class DiplomacyGameTest {
         int quarter = sim.size() / 4;
         int threeQuarters = sim.size() * 3 / 4;
         sim.foundCityForce(overlord, quarter, quarter, 400, "甲城");
-        int vassalCity = sim.foundCityForce(vassal, quarter, threeQuarters, 400, "乙城");
+        int[] vassalCell = fertileCell(sim, quarter, threeQuarters);
+        check(vassalCell != null, "棋盘上找不到肥力 1.15（承载 1380）的缓坡格，附庸城前置不成立");
+        int vassalCity = sim.foundCityForce(vassal, vassalCell[0], vassalCell[1], 400, "乙城");
         sim.tick();
         sim.city(vassalCity).population = 20;
         sim.tick();
@@ -788,6 +794,33 @@ public class DiplomacyGameTest {
         Alliance alliance = sim.diplomacy().formAlliance(a, b, sim.day(), "临时同盟", 0xFF00FF00);
         sim.setStance(a, b, Stance.ALLIANCE);
         check(alliance.has(a) && alliance.has(b), "结盟没成功");
+    }
+
+    /**
+     * 附庸城所在格的承载判据写死为 1380（肥力 1.15 = 高出海平面 4~12 格的「缓坡」档）。
+     * 棋盘按对局种子生成，同一个相对坐标在 512 / 1024 或不同种子下会落到别的高度档，
+     * 所以按实测肥力在棋盘里挑一个承载恰为 1380 的格（优先靠近原定的对角点，保持用例几何不变）。
+     * 找不到返回 null，由调用方报「前置不成立」，不退让判据。
+     */
+    private static int[] fertileCell(SandboxSim sim, int nearX, int nearZ) {
+        int n = sim.size();
+        int[] best = null;
+        long bestD = Long.MAX_VALUE;
+        for (int x = 0; x < n; x++) {
+            for (int z = 0; z < n; z++) {
+                if (SimRules.capacityFor(sim.foodYieldAt(x, z)) != 1380) {
+                    continue;
+                }
+                long dx = x - nearX;
+                long dz = z - nearZ;
+                long d = dx * dx + dz * dz;
+                if (d < bestD) {
+                    bestD = d;
+                    best = new int[]{x, z};
+                }
+            }
+        }
+        return best;
     }
 
     private static SandboxSim freshGame(MinecraftServer server) {
