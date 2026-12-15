@@ -29,7 +29,8 @@ mkdir -p "$(dirname "$STRUCT")"
 CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
 # 城群在出生点 (512, 512) 一带：近景机位站在 z=812 往 -Z 看，城离相机约 300 格（远过 231）。
 NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=0; NEAR_PITCH=5
-STAGE_Y=130             # 悬空实体高度：离正交相机约 62 格，逃过 68 格回收
+# 悬空实体高度取 150：离正交相机约 42 格，离实体层 68 格回收线留足余量（y=130 时实测被回收）。
+STAGE_Y=150
 PAPER_Z=807
 TAG=item294
 CITIZENS=40
