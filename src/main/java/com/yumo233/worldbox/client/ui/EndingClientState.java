@@ -57,7 +57,11 @@ public final class EndingClientState {
         return null;
     }
 
+    /** 名册外 / 没收到的 id 一律算没达成（跟 {@link #unlockedIds()} 同一把尺子）。 */
     public static boolean unlocked(String id) {
+        if (!AchievementCatalog.known(id)) {
+            return false;
+        }
         AchievementInfo info = find(id);
         return info != null && info.unlocked();
     }
