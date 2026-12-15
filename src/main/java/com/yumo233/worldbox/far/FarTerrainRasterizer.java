@@ -92,9 +92,9 @@ public final class FarTerrainRasterizer {
     public static Map<String, Integer> countColorFamilies(int[] pixels, double minShare) {
         Map<String, double[]> families = new LinkedHashMap<>();
         for (int i = 0; i < TerrainPalette.COUNT; i++) {
-            families.put(paletteName(i), direction(toArgb(VoxelBaseColors.color(i))));
+            families.put(paletteName(i), direction(toArgb(VoxelFarColors.packed(VoxelFarColors.terrain(i)))));
         }
-        families.put("WATER", direction(toArgb(FarRegionMesh.WATER_COLOR)));
+        families.put("WATER", direction(toArgb(VoxelFarColors.packed(VoxelFarColors.water()))));
 
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (String name : families.keySet()) {

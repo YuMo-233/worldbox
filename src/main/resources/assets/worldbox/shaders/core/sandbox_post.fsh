@@ -177,9 +177,11 @@ void main() {
     }
 
     if (best == SeaIndex) {
-        // 海面：不走调色板，两档蓝按同一套 bayer 阈值混
+        // 海面：底色保留网格里按深度分层的真实水色（color），只用两档原版水色掺一点、
+        // 加一套 bayer 明暗抖动（不再用固定的两档蓝把深度盖平）。
         vec3 sea = share >= threshold ? SeaLight : SeaDark;
-        fragColor = vec4(mix(color, sea, q), 1.0);
+        vec3 seaOut = mix(sea, color, 0.9) * (share >= threshold ? 1.03 : 0.97);
+        fragColor = vec4(mix(color, seaOut, q), 1.0);
         return;
     }
 
@@ -197,8 +199,12 @@ void main() {
     }
 
     vec3 tone = vec3(ToneColors[slot * 3], ToneColors[slot * 3 + 1], ToneColors[slot * 3 + 2]);
-    // 端点：q=1 就是原地板色（俯瞰段观感不许变），q=0 直出艺术缓冲原色（近景段）
-    vec3 base = mix(color, tone, q);
+    // 俯瞰段（q=1）最终落在<b>方块贴图平均色</b>上（TerrainColors 就是平均色 × tint），
+    // 抖动只在这个基色上做一点明暗（0.86 / 1.0 / 1.12），不再把地形映射到写死的调色板槽；
+    // 近景段（q=0）直出艺术缓冲原色。中间值按量化强度线性过渡。
+    vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
+    float dithered = slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0);
+    vec3 base = mix(mix(color, tone, q), avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
     // 领土层是预乘 alpha（画进透明缓冲时颜色已乘过覆盖度），合成用 src + dst*(1-a)。
     // 领土层和地形共用同一套采样坐标：近段画布铺满屏幕，直接采 vUv；世界锁死时采世界映射后的 uv

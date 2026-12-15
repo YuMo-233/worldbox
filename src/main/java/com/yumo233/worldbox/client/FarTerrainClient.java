@@ -18,6 +18,7 @@ import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
+import com.yumo233.worldbox.client.far.BlockAverageColors;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.FarTerrainInbox;
@@ -185,6 +186,8 @@ public final class FarTerrainClient {
 
     /** 每帧渲染前调：收新图、上传待上传的几何、按 LOD 决定要不要重建、按区块更新剔除。 */
     public static void frame(Minecraft minecraft) {
+        // 远景基色 = 方块贴图平均色 × tint：先把活动调色板备好再去建网格（只在脏时真算）。
+        BlockAverageColors.ensure();
         byte[] freshlyReceived = FarTerrainInbox.poll();
         if (freshlyReceived != null) {
             acceptCompressedHeightmap(freshlyReceived);

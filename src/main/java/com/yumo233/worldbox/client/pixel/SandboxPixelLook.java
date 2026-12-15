@@ -10,6 +10,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
 
 import com.yumo233.worldbox.far.VoxelBaseColors;
+import com.yumo233.worldbox.far.VoxelFarColors;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
@@ -173,6 +174,8 @@ public final class SandboxPixelLook {
 
     /** 把调色板、色阶、槽位表灌进着色器的 uniform。数组长度必须**恰好**等于 JSON 里的 count。 */
     public static void applyUniforms(ShaderInstance shader, SandboxPaletteData data) {
+        // 资源重载后着色器会重注册，这里顺手把贴图平均色重算一次（脏了才真算）。
+        com.yumo233.worldbox.client.far.BlockAverageColors.ensure();
         SandboxPaletteData.Palette palette = selected != null ? selected : data.palette(PALETTE_NAME);
 
         float[] toneColors = new float[MAX_TONE * 3];
@@ -217,7 +220,7 @@ public final class SandboxPixelLook {
         }
         // 海面不落调色板（Moss 没蓝），单独灌两档蓝
         shader.safeGetUniform("SeaIndex").set(TerrainPalette.COUNT);
-        int sea = VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+        int sea = VoxelFarColors.water();
         float sr = ((sea >> 16) & 0xFF) / 255.0f;
         float sg = ((sea >> 8) & 0xFF) / 255.0f;
         float sb = (sea & 0xFF) / 255.0f;
@@ -284,7 +287,7 @@ public final class SandboxPixelLook {
 
     /** 地形色号的 {@code 0xRRGGBB}。 */
     public static int terrainRgb(int index) {
-        return VoxelBaseColors.rgb(VoxelBaseColors.color(index));
+        return VoxelFarColors.terrain(index);
     }
 
     /**
@@ -297,7 +300,7 @@ public final class SandboxPixelLook {
      */
     public static int pixelRgb(int index) {
         return index < TerrainPalette.COUNT ? terrainRgb(index)
-                : VoxelBaseColors.rgb(VoxelBaseColors.WATER);
+                : VoxelFarColors.water();
     }
 
     /** 一套调色板到地形六色的配色距离和，越小越贴。 */

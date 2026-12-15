@@ -58,7 +58,7 @@ public final class OceanPlane {
         int[] quadVerts = new int[QUAD_COUNT * 4];
         float[] cellCenters = new float[QUAD_COUNT * 8];
         float[] cellHashes = new float[QUAD_COUNT * 4];
-        int color = VoxelBaseColors.WATER;
+        int color = VoxelFarColors.packed(VoxelFarColors.water());
         for (int q = 0; q < QUAD_COUNT; q++) {
             float[] face = faces[q];
             System.arraycopy(VoxelTerrainMap.topFace(face[0], y, face[1], face[2], face[3]),

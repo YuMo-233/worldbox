@@ -111,9 +111,9 @@ public final class VoxelStyle {
         return Math.sqrt((double) r * r + (double) g * g + (double) b * b);
     }
 
-    /** 顶点色按地形分类号取基色再乘 f。 */
+    /** 顶点色按地形分类号取基色再乘 f（基色走运行时活动调色板，客户端可换成贴图平均色）。 */
     public static int of(int baseIndex, float factor) {
-        return color(VoxelBaseColors.color(baseIndex), factor);
+        return color(VoxelFarColors.packed(VoxelFarColors.terrain(baseIndex)), factor);
     }
 
     /**

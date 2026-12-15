@@ -31,10 +31,12 @@ import com.yumo233.worldbox.far.FarTerrainRasterizer;
 import com.yumo233.worldbox.far.OceanPlane;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.VoxelBaseColors;
+import com.yumo233.worldbox.far.VoxelFarColors;
 import com.yumo233.worldbox.far.VoxelTerrainMap;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.sandbox.TerrainPalette;
 
 /**
  * 远景地形网格的自动门禁（G11–G16，编号见 GATES.md）。
@@ -336,6 +338,63 @@ public class FarMeshGameTest {
                 "剔除过程中网格顶点变了（四边形 " + terrain.quadCount() + " / 顶点 " + terrain.vertexCount() + "）");
 
         LOGGER.info("[worldbox-gametest] PASS {}", "far_mesh_build_count_stable");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G37: 颜色跟着运行时活动调色板走
+
+    /**
+     * 远景网格的顶点色、以及俯视图的颜色族识别，都必须读 {@link VoxelFarColors} 这份运行时活动调色板，
+     * 不能写死 {@link VoxelBaseColors} 的默认值 —— 客户端会把调色板换成方块贴图平均色（Item 291）。
+     *
+     * <p>做法：先换成一组和默认色板差得很远的颜色再建网格、再出俯视图。俯视图的族识别器也读同一份
+     * 活动调色板，两边一旦不同源（例如网格还写死默认色），族就对不上、命中率会塌到接近 0。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 600)
+    public static void far_colors_follow_runtime_palette(GameTestHelper helper) {
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        int size = params.size();
+        // 六个互相远离、也都远离背景色的方向（0xRRGGBB，和 VoxelBaseColors.rgb 同格式）。
+        int[] custom = {0x1010E0, 0xE02010, 0x10E010, 0xF0F010, 0x10E0E0, 0xE010E0};
+        int customWater = 0x6070FF;
+        try {
+            VoxelFarColors.install(custom, customWater);
+            SandboxHeightmap heightmap = SandboxHeightmapFactory.build(sandbox, size, params.seaLevel());
+            FarTerrainMap terrain = FarTerrainMap.build(heightmap);
+            int center = size / 2;
+            int[] top = FarTerrainRasterizer.render(terrain,
+                    FarTerrainRasterizer.View.orthographic(center, 400f, center, center, 0f, center, size * 0.53f),
+                    512, 512);
+            Map<String, Integer> families = FarTerrainRasterizer.countColorFamilies(top, 0.001);
+            LOGGER.info("[worldbox-gametest] 自定义色板下的俯视图颜色族：{}", families);
+
+            int considered = 0;
+            for (int pixel : top) {
+                if (pixel != FarTerrainRasterizer.BACKGROUND && (pixel & 0x00FFFFFF) != 0) {
+                    considered++;
+                }
+            }
+            int matched = families.values().stream().mapToInt(Integer::intValue).sum();
+            double matchedRatio = considered == 0 ? 0.0 : (double) matched / (double) considered;
+            LOGGER.info("[worldbox-gametest] 自定义色板命中率：{} / {} = {}（族 {} 个）",
+                    matched, considered, String.format(Locale.ROOT, "%.4f", matchedRatio), families.size());
+
+            helper.assertTrue(considered > 0, "俯视图里没有地形像素");
+            helper.assertTrue(families.size() >= 4,
+                    "自定义色板下俯视图只认得出 " + families.size() + " 个颜色族（" + families + "），至少要 4 个");
+            helper.assertTrue(matchedRatio >= 0.90,
+                    "自定义色板下俯视图命中率只有 " + String.format(Locale.ROOT, "%.4f", matchedRatio)
+                            + "，说明网格顶点色没跟着活动调色板走（" + families + "）");
+            helper.assertTrue(families.containsKey("WATER"), "自定义色板下俯视图里看不到海面（没有 WATER 颜色族）：" + families);
+        } finally {
+            VoxelFarColors.reset();
+        }
+        // reset 后默认色板必须原样回来，别把测试的临时色漏到别的用例。
+        helper.assertTrue(VoxelFarColors.terrain(TerrainPalette.GRASS) == VoxelBaseColors.rgb(VoxelBaseColors.GRASS),
+                "VoxelFarColors.reset() 后草色没回到默认色板");
+
+        LOGGER.info("[worldbox-gametest] PASS {}", "far_colors_follow_runtime_palette");
         helper.succeed();
     }
 
