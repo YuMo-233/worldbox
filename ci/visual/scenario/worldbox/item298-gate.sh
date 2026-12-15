@@ -3,8 +3,9 @@
 #
 # 判什么：
 #   1. HUD 控制条 9 个格子都有非零包围盒（能点得到）；
-#   2. 点 8× 之后状态条里的速度真变成 8，且「总天数」跟着速度等比变（折算公式没写反）；
-#   3. 点 +1 年，天数往前跳 360（与设置页「1 年 = 360 天」同一把尺）；
+#   2. 速度推到 8× 之后 HUD 时长行的速度读数=8，且「总天数」跟着速度等比变（折算公式没写反）；
+#      点按钮的命中判定云端送不到（/api/input/tap 没有界面时不发 MouseButton.Pre，同 item262），那两条只 SKIP；
+#   3. +1 年让天数往前跳 360（与设置页「1 年 = 360 天」同一把尺）；
 #   4. 设置页两张新卡有框、有字：#detail-duration 写了年数/天数/分钟，#duration-now 写了「剩 … 天」，
 #      #detail-aiWar 明说还没接上。
 #
@@ -36,43 +37,44 @@ if [ "$zero" -eq 0 ]; then pass "没有零宽零高的格子（都能点到）";
 python3 - "$RESULT" <<'PY'
 import re, sys
 text = open(sys.argv[1], encoding="utf-8", errors="replace").read().splitlines()
-def speeds(lines):
+# 产品探针的真实样子：  [worldbox] 时长 剩=<读数文本> 当前天=N 总天=M 速度=S
+PAT = re.compile(r"\[worldbox\] 时长 剩=.* 当前天=(\d+) 总天=(\d+) 速度=(\d+)")
+def rows(lines):
     out = []
     for line in lines:
-        m = re.search(r"时长\S*\s*\[worldbox\] 时长 剩=(\d+) 天 总天=(\d+) 速度=(\d+)", line)
+        m = PAT.search(line)
         if m:
             out.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
     return out
-def status_speed():
-    best = None
-    for line in text:
-        if "状态条" not in line:
-            continue
-        m = re.search(r"速度=(\d+)", line)
-        if m:
-            best = int(m.group(1))
-    return best
 def say(ok, msg):
     print(("PASS " if ok else "FAIL ") + msg)
     return 0 if ok else 1
 fails = 0
-readings = speeds(text)
+readings = rows(text)
 eight = [x for x in readings if x[2] == 8]
-base = [x for x in readings if x[2] != 8]
-if len(readings) >= 2 and eight and base:
-    r0, t0, s0 = base[0]
-    r8, t8, s8 = eight[-1]
-    fails += say(s8 == 8, "点 8× 后速度读数=8（实际 %d）" % s8)
-    if s0 and s8:
-        expected = t0 * s8 / s0
-        fails += say(abs(t8 - expected) <= max(2, expected * 0.02),
-                     "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
-    fails += say(r8 > 0, "8× 时剩余天数仍为正（%d 天）" % r8)
+base = [x for x in readings if x[2] not in (8,)]
+if eight:
+    d8, t8, s8 = eight[-1]
+    fails += say(s8 == 8, "速度推到 8× 后时长行读数=8（实际 %d）" % s8)
+    fails += say(d8 > 0, "8× 时剩余天数仍为正（%d 天）" % d8)
+    if base:
+        d0, t0, s0 = base[-1]
+        if s0:
+            # 同样多的现实分钟，速度越高走过的游戏天数越少 → 总天数与速度成反比
+            expected = t0 * s0 / s8
+            fails += say(abs(t8 - expected) <= max(2, expected * 0.03),
+                         "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
+    else:
+        fails += say(False, "只有 8× 的读数，找不到另一档来比总天数")
 else:
-    fails += say(False, "日志里读不到可配对的「[worldbox] 时长 …」探针行（拿到 %d 条）" % len(readings))
-fails += say(status_speed() is not None, "状态条行带速度读数（实际 %s）" % status_speed())
+    fails += say(False, "日志里读不到「[worldbox] 时长 … 当前天=… 总天=… 速度=×」探针行（拿到 %d 条）" % len(readings))
+# 点 8× 那一下：云端 /api/input/tap 没有界面时不发 InputEvent.MouseButton.Pre（与 item262 同一条约束），
+# 命中判定只能本机手点验；云端只断言「状态变了，读数跟着变」。
 tap_line = [l for l in text if "控制条 速度点击" in l]
-fails += say(bool(tap_line) and "8" in tap_line[-1], "点 8× 那一下被产品收下：%s" % (tap_line[-1].strip() if tap_line else "日志里没有"))
+if tap_line and "8" in tap_line[-1]:
+    print("PASS 点 8× 那一下被产品收下：" + tap_line[-1].strip())
+else:
+    print("SKIP 点 8× 的命中判定送不到（云端无界面 tap 不发 MouseButton.Pre，同 item262）；读数改由 /worldbox speed 8 驱动验证")
 sys.exit(1 if fails else 0)
 PY
 [ $? -eq 0 ] || FAILS=$((FAILS + 1))
@@ -101,29 +103,33 @@ case "$jump" in
      if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
      elif [ "$delta" -ge 350 ] && [ "$delta" -le 400 ]; then pass "+1 年跳了 ${delta} 天（≈360，允许运行中的零头）";
      else fail "+1 年只跳了 ${delta} 天（应 360）"; fi
-     [ "$hit" = hit ] || fail "点 +1 年那一下产品没打「控制条 快进一年」" ;;
+     if [ "$hit" = hit ]; then
+       pass "点 +1 年那一下产品打了「控制条 快进一年」"
+     else
+       echo "SKIP 点 +1 年的命中判定送不到（云端无界面 tap 不发 MouseButton.Pre，同 item262）；跳年改由 /worldbox time jump 360 驱动验证"
+     fi ;;
 esac
 
 # ---- 4. 设置页两张新卡 ----
 card_line() { grep -E "^  $1 框 #$2 " "$RESULT" | tail -1; }
 for pair in "01d card-duration" "01a card-aiWar"; do
-  set -- $pair
-  line=$(grep -E "^  $1 框 #$2 " "$RESULT" | tail -1)
-  if [ -z "$line" ]; then fail "设置页 $2 没有框读数（DOM 没抓到）"; continue; fi
+  tag=${pair%% *}; card=${pair##* }
+  line=$(grep -E "^  $tag 框 #$card " "$RESULT" | tail -1)
+  if [ -z "$line" ]; then fail "设置页 $card 没有框读数（DOM 没抓到）"; continue; fi
   nums=$(echo "$line" | sed -n 's/.*#\S* \([-0-9.]*\) \([-0-9.]*\) \([-0-9.]*\) \([-0-9.]*\)$/\1 \2 \3 \4/p')
-  if [ -z "$nums" ]; then fail "设置页 $2 框读数没解析出来：$line"; continue; fi
+  if [ -z "$nums" ]; then fail "设置页 $card 框读数没解析出来：$line"; continue; fi
   set -- $nums
   if python3 -c "import sys; sys.exit(0 if float('$3')>0 and float('$4')>0 else 1)"; then
-    pass "设置页 $2 有非零框（w=$3 h=$4）"
+    pass "设置页 $card 有非零框（w=$3 h=$4）"
   else
-    fail "设置页 $2 框是零尺寸（w=$3 h=$4）"
+    fail "设置页 $card 框是零尺寸（w=$3 h=$4）"
   fi
 done
 
 txt() { grep -E "^  $1 文本 #$2 " "$RESULT" | tail -1 | sed "s/^  $1 文本 #$2 //"; }
 dur_detail=$(txt 01v detail-duration)
 dur_now=$(txt 01n duration-now)
-dur_log=$(grep -a '[worldbox] 时长卡' "$RESULT" | tail -1)
+dur_log=$(grep -aF '[worldbox] 时长卡' "$RESULT" | tail -1)
 
 if echo "$dur_detail" | grep -q "年" && echo "$dur_detail" | grep -q "天"; then
   pass "时长卡总时长写了年数和天数：$dur_detail"

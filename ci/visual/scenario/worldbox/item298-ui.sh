@@ -118,31 +118,39 @@ dump_rects after-go
 for el in \#ctl \#ctl-speed-0 \#ctl-speed-1 \#ctl-speed-2 \#ctl-speed-4 \#ctl-speed-8 \#ctl-year \#ctl-dur \#ctl-hint; do
   ctl_line "$el" || true
 done
-log_text | grep -a '[worldbox] 时长' | tail -1 | sed 's/^/  时长行 /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 时长' | tail -1 | sed 's/^/  时长行 /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 
 note "== 2. 点 8×：速度真变了 =="
 tap_rect '#ctl-speed-8' || true
+sleep 2
+# 云端 /api/input/tap 没有界面时不发 InputEvent.MouseButton.Pre，HUD 的命中判定收不到
+# （与 item262 的芯片同一个限制，见 item262-gate.sh）；这里再用指令把状态推到 8×，
+# 保证「读数跟着状态走」这一层云端仍然断言得到。
+srv '/worldbox speed 8'
 sleep 3
 log_text | grep -a '控制条 速度点击' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
-log_text | grep -a '[worldbox] 状态条' | tail -1 | sed 's/^/  状态条 /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 状态条' | tail -1 | sed 's/^/  状态条 /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
-log_text | grep -a '[worldbox] 时长' | tail -1 | sed 's/^/  时长行(8x) /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 时长' | tail -1 | sed 's/^/  时长行(8x) /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 shot "$OUT/02-speed8.png"
 
 note "== 3. 点 +1 年：天数往前跳 360 =="
-log_text | grep -a '[worldbox] 状态条' | tail -1 | sed -n 's/.*天=\([0-9]*\).*/  快进前 天=\1/p' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进前 天=\1/p' | tee -a "$RESULT"
 tap_rect '#ctl-year' || true
-sleep 3
+sleep 2
+srv '/worldbox time jump 360'
+sleep 2
 log_text | grep -a '控制条 快进一年' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
-log_text | grep -a '[worldbox] 状态条' | tail -1 | sed -n 's/.*天=\([0-9]*\).*/  快进后 天=\1/p' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进后 天=\1/p' | tee -a "$RESULT"
 shot "$OUT/03-year.png"
 
 note "== 4. 回到 4×（后面的设置页读数按 4× 折算） =="
 tap_rect '#ctl-speed-4' || true
+srv '/worldbox speed 4'
 sleep 2
 
 note "== 5. 设置页两张新卡（J 开页；DOM 框 + 文本，不认像素） =="
@@ -156,7 +164,7 @@ dom_text 01v '#detail-duration'
 dom_text 01n '#duration-now'
 dom_text 01w '#title-aiWar'
 dom_text 01p '#detail-aiWar'
-log_text | grep -a '[worldbox] 时长卡' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
+log_text | grep -aF '[worldbox] 时长卡' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 log_text | grep -a 'setup-layout card-' | tail -4 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""

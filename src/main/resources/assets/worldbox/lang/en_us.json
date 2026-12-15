@@ -70,7 +70,7 @@
   "worldbox.hud.ctl.hint.year": "Skip ahead one year (360 days)",
   "worldbox.hud.duration.left": "%s days left (~%s min)",
   "worldbox.hud.duration.unlimited": "No time limit",
-  "worldbox.hud.duration.paused": "Paused"
+  "worldbox.hud.duration.paused": "Paused",
   "worldbox.hud.day.prefix": "Day",
   "worldbox.hud.day.suffix": "",
   "worldbox.hud.phase.waiting": "waiting",
@@ -221,7 +221,7 @@
   "worldbox.hud.setup.duration.paused": "Paused",
   "worldbox.hud.setup.ai_war.on": "On",
   "worldbox.hud.setup.ai_war.off": "Off",
-  "worldbox.hud.setup.ai_war.pending": "Not connected yet"
+  "worldbox.hud.setup.ai_war.pending": "Not connected yet",
   "worldbox.hud.setup.rule.settle_min_distance": "Border distance",
   "worldbox.hud.setup.rule.march_speed": "March speed",
   "worldbox.hud.setup.rule.wild_ai_polities": "Wild tribes",

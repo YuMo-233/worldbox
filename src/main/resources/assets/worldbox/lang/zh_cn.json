@@ -71,7 +71,7 @@
   "worldbox.hud.ctl.hint.year": "往前推进 1 年（360 天），不用干等",
   "worldbox.hud.duration.left": "剩 %s 天（约 %s 分钟）",
   "worldbox.hud.duration.unlimited": "不限时长",
-  "worldbox.hud.duration.paused": "已暂停"
+  "worldbox.hud.duration.paused": "已暂停",
   "worldbox.hud.day.prefix": "第",
   "worldbox.hud.day.suffix": "天",
   "worldbox.hud.phase.waiting": "等待",
@@ -226,7 +226,7 @@
   "worldbox.hud.setup.duration.paused": "暂停中",
   "worldbox.hud.setup.ai_war.on": "开",
   "worldbox.hud.setup.ai_war.off": "关",
-  "worldbox.hud.setup.ai_war.pending": "还没接上，先摆在这儿"
+  "worldbox.hud.setup.ai_war.pending": "还没接上，先摆在这儿",
   "worldbox.hud.setup.rule.settle_min_distance": "边境距离",
   "worldbox.hud.setup.rule.march_speed": "行军速度",
   "worldbox.hud.setup.rule.wild_ai_polities": "野外部落",
