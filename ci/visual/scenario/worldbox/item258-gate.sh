@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# item 258 的判据：只读产品日志与 RECT 几何读数，不读像素。
+#
+# 判据：
+#   A. 面板滚到底成功（PANEL-SCROLL available=yes，scrollTop 到 limit）
+#   B. 四行决策指标都在：label 走语言键、value 不是占位「-」、行盒在面板盒内
+#   C. 每行行首是 <img> PNG 图标：src 指到 /worldbox/icons/<name>.png 且 loaded=yes、在面板内
+#   D. RECT 里四条 wb-row:sel-row-* 的宽高 > 0（几何支点，交叉验证）
+#
+# 阈值常量写在本文件顶部：改判据要改这里，场景脚本不动。
+OUT="${VB_OUT_DIR:-build}"
+RESULT="${VB_OUT_DIR:-build}/item258-readings.txt"
+RECTS="${VB_OUT_DIR:-build}/item258-rects.txt"
+LOGS_FILE="$OUT/item258-logs.txt"
+GATE_RESULT="$OUT/item258-assertions.txt"
+# 语言：reusable workflow 只把语言当场景参数传给场景脚本，判据脚本拿不到，所以从 RECT 头里的 lang= 反查。
+LANG_CODE="${1:-}"
+if [ -z "$LANG_CODE" ] && [ -f "$RECTS" ]; then
+  LANG_CODE="$(grep -a "RECT-BEGIN" "$RECTS" | tail -1 | sed -n "s/.*lang=\([a-z_]*\).*/\1/p")"
+fi
+LANG_CODE="${LANG_CODE:-zh_cn}"
+
+log_text() {
+  if [ -f "${VB_RUN_LOG:-}" ]; then
+    if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then cat "$VB_RUN_LOG"
+    else iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"; fi
+  fi
+}
+log_text > "$LOGS_FILE" 2>/dev/null || : > "$LOGS_FILE"
+
+# 解释器：云端 runner 有 python3；本机自测时 WindowsApps 下的 python3 只是个商店占位桩，
+# 跑起来直接失败，所以按「能不能真的执行」探一次。
+PY=""
+for cand in python3 python; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import sys" >/dev/null 2>&1; then
+        PY="$cand"
+        break
+    fi
+done
+if [ -z "$PY" ]; then
+    echo "FAIL 找不到可用的 python 解释器（判据靠 python 解析日志）" | tee "$GATE_RESULT"
+    echo "verdict=FAIL fail=1"
+    exit 1
+fi
+
+"$PY" - "$LOGS_FILE" "$RECTS" "$LANG_CODE" "$GATE_RESULT" <<'PY'
+import io, os, re, sys
+logs_path, rects_path, lang, out_path = sys.argv[1:5]
+text = io.open(logs_path, encoding='utf-8', errors='replace').read()
+
+ROWS = [('sel-row-happiness', 'happiness'),
+        ('sel-row-tech', 'tech'),
+        ('sel-row-tier', 'tier'),
+        ('sel-row-territory', 'territory')]
+LABELS = {'zh_cn': {'happiness': '幸福', 'tech': '科技', 'tier': '等级', 'territory': '疆域'},
+          'en_us': {'happiness': 'Happiness', 'tech': 'Tech', 'tier': 'Tier', 'territory': 'Territory'}}
+labels = LABELS.get(lang, LABELS['zh_cn'])
+
+row_re = re.compile(r'PANEL-ROW id=(\S+) label=(\S*) value=(\S*) x=(\S+) y=(\S+) w=(\S+) h=(\S+) inside=(\S+)')
+icon_re = re.compile(r'PANEL-ICON row=(\S+) src=(\S+) loaded=(\S*) natural=(\S+)x(\S+) x=(\S+) y=(\S+) w=(\S+) h=(\S+) inside=(\S+)')
+rows, icons = {}, {}
+for line in text.splitlines():
+    m = row_re.search(line)
+    if m:
+        rows[m.group(1)] = m.groups()[1:]
+    m = icon_re.search(line)
+    if m:
+        icons[m.group(1)] = m.groups()[1:]
+
+lines = []
+def say(s):
+    lines.append(s)
+def pass_(s): say('PASS ' + s)
+def fail(s): say('FAIL ' + s)
+
+# ---------- A. 面板滚到底
+if re.search(r'PANEL-SCROLL available=yes', text):
+    m = re.search(r'PANEL-SCROLL available=yes .*scrollTop=(\S+)', text)
+    pass_('A 面板滚到底成功（scrollTop=%s）' % (m.group(1) if m else '?'))
+else:
+    fail('A 面板滚不动：日志里没有 PANEL-SCROLL available=yes（探针没跑 / 面板没开）')
+
+# ---------- B/C. 四行 + 图标
+for el_id, icon_name in ROWS:
+    want_label = labels[icon_name]
+    r = rows.get(el_id)
+    if r is None:
+        fail('B %s 没有 PANEL-ROW 读数（这一行没渲染出来）' % el_id)
+    else:
+        label, value, x, y, w, h, inside = r
+        ok = True
+        if label != want_label:
+            fail('B %s 标签是「%s」，应为「%s」（语言 %s）' % (el_id, label, want_label, lang)); ok = False
+        if value in ('-', ''):
+            fail('B %s 数值还是占位「%s」（没从快照取到数）' % (el_id, value)); ok = False
+        try:
+            if float(w) <= 0 or float(h) <= 0:
+                fail('B %s 行盒 %sx%s 没有尺寸' % (el_id, w, h)); ok = False
+        except ValueError:
+            fail('B %s 行盒读数坏了：w=%s h=%s' % (el_id, w, h)); ok = False
+        if inside != 'yes':
+            fail('B %s 行盒不在面板可视区内（inside=%s，滚动没把它带进来）' % (el_id, inside)); ok = False
+        if ok:
+            pass_('B %s 标签=%s 值=%s 盒=%s,%s,%sx%s 在面板内' % (el_id, label, value, x, y, w, h))
+    ic = icons.get(el_id)
+    if ic is None:
+        fail('C %s 没有 PANEL-ICON 读数（行首没挂图标）' % el_id)
+    else:
+        src, loaded, nw, nh, x, y, w, h, inside = ic
+        want_src = '/worldbox/icons/%s.png' % icon_name
+        ok = True
+        if not src.endswith(want_src):
+            fail('C %s 图标 src=%s，应为 ...%s' % (el_id, src, want_src)); ok = False
+        if loaded != 'yes':
+            fail('C %s 图标加载失败（%s）' % (el_id, want_src)); ok = False
+        try:
+            if float(nw) <= 0 or float(nh) <= 0:
+                fail('C %s 图标自然尺寸 %sx%s 为 0，实际没解出图' % (el_id, nw, nh)); ok = False
+        except ValueError:
+            fail('C %s 图标自然尺寸读数坏了：%sx%s' % (el_id, nw, nh)); ok = False
+        if inside != 'yes':
+            fail('C %s 图标不在面板可视区内（inside=%s）' % (el_id, inside)); ok = False
+        if ok:
+            pass_('C %s 行首图标 %s 加载成功 自然尺寸 %sx%s（PNG 名 %s.png）' % (el_id, src, nw, nh, icon_name))
+
+# ---------- D. RECT 交叉验证（几何支点）
+rect_rows = {}
+if os.path.isfile(rects_path):
+    rt = io.open(rects_path, encoding='utf-8', errors='replace').read()
+    for m in re.finditer(r'RECT doc=\S+ el=wb-row:(sel-row-\w+) x=(\S+) y=(\S+) w=(\S+) h=(\S+)', rt):
+        rect_rows[m.group(1)] = m.groups()[1:]
+for el_id, _icon in ROWS:
+    rr = rect_rows.get(el_id)
+    if rr is None:
+        fail('D RECT 里没有 %s（rects 探针没覆盖这一行）' % el_id)
+    else:
+        x, y, w, h = rr
+        try:
+            ok = float(w) > 0 and float(h) > 0
+        except ValueError:
+            ok = False
+        (pass_ if ok else fail)('D RECT %s 盒=%s,%s,%sx%s' % (el_id, x, y, w, h))
+
+p = sum(1 for l in lines if l.startswith('PASS'))
+f = sum(1 for l in lines if l.startswith('FAIL'))
+lines.append('')
+lines.append('PASS=%d FAIL=%d' % (p, f))
+lines.append('verdict=PASS' if f == 0 else 'verdict=FAIL fail=%d' % f)
+body = '\n'.join(lines)
+io.open(out_path, 'w', encoding='utf-8').write(body + '\n')
+sys.stdout.write(body + '\n')
+PY
+
+# 末行 verdict 也要能单独 grep 到（python 已经打了最后一行 verdict=），这里再确认一次退出码
+grep -a "verdict=FAIL" "$GATE_RESULT" >/dev/null 2>&1 && exit 1 || exit 0

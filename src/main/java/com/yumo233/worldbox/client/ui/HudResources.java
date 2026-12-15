@@ -48,7 +48,7 @@ public final class HudResources {
      * v21 = 地图图层常驻行（Item 242）：新增 {@code maplayer.html} 与 hud.css 的 {@code .wb-maplayer*}
      * / {@code .wb-legend*} 段（底部缩放补偿的页也一起补上）。
      */
-    public static final String UI_VERSION = "21";
+    public static final String UI_VERSION = "22";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
