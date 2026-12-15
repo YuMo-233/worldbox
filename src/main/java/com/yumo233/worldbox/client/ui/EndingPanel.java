@@ -1,0 +1,398 @@
+package com.yumo233.worldbox.client.ui;
+
+import java.util.List;
+import java.util.Locale;
+
+import com.sighs.apricityui.ApricityUI;
+import com.sighs.apricityui.init.Document;
+import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
+
+import net.minecraft.client.Minecraft;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.api.distmarker.OnlyIn;
+
+import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.ui.EndingData.ChronicleRow;
+import com.yumo233.worldbox.client.ui.EndingData.ScoreRow;
+import com.yumo233.worldbox.net.GameUiStatePayload;
+import com.yumo233.worldbox.sandbox.SandboxDimension;
+
+/**
+ * 终局结算界面（Item 304）：AUI 页 {@code worldbox/hud/ending.html}。
+ *
+ * <p><b>什么时候显示</b>：对局阶段到 {@link GameUiStatePayload#PHASE_ENDED}，或者夹具在跑
+ * （{@link EndingClientState#isPreview()}）。两者都不是就整份文档拆掉 —— 结算界面不该在
+ * 中途一直杵着。</p>
+ *
+ * <p><b>三种形态</b>，由 {@link #write()} 按数据挑一种挂出来，另外两种挂 {@code wb-hidden}：</p>
+ * <ol>
+ *   <li>空态（{@link EndingClientState#ending()} 为 {@code null}）——「结算数据待接入」。
+ *       这是本 Item 的真实交付形态：字段归 Item 302，界面先把壳和空态做出来。</li>
+ *   <li>末国结算（{@code kind=LAST_POLITY}）—— 胜者 / 最后对手 / 天数。</li>
+ *   <li>时限结算（{@code kind=TIME_UP}）—— 榜首分 + 积分榜（{@link EndingRows#scoreboard} 排）。</li>
+ * </ol>
+ * <p>年表两种结算都画（下方一块，空则「年表待接入」）。</p>
+ *
+ * <p><b>读数</b>：写完 DOM 之后<b>从 DOM 回读</b>再打日志（不拿手里变量打，否则等于自证）。
+ * 探针命令见 {@link EndingCommands}。</p>
+ */
+@OnlyIn(Dist.CLIENT)
+public final class EndingPanel {
+
+    /** AUI 页面路径（和 {@code HudResources} 的解压目录对齐）。 */
+    public static final String PATH = "worldbox/hud/ending.html";
+
+    private static final String HIDDEN = "wb-hidden";
+
+    /** 结算面板在 CSS 里的落点 / 高度上限（GUI 坐标，与 {@code ending.css} 的 left/right/top/max-height 对齐）。
+     * <p>成就提示要靠这两个数算「结算面板下面还剩多少条能塞进一条提示」，所以对外公开。
+     * 改了 CSS 这里必须跟着改，否则提示会压到面板或压到快捷栏。</p> */
+    public static final int PANEL_TOP = 48;
+    public static final int PANEL_MAX_HEIGHT = 256;
+
+    private static Document doc;
+    private static String writtenKey = "";
+    private static long generation = -1L;
+    private static int retryCooldown;
+    private static boolean warned;
+
+    private EndingPanel() {}
+
+    /** 每客户端 tick 调一次（由 {@link EndingHud#tick()} 驱动）。 */
+    public static void tick() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            detach();
+            return;
+        }
+        GameUiStatePayload ui = GameUiClientState.snapshot();
+        boolean ended = ui != null && ui.phase() == GameUiStatePayload.PHASE_ENDED;
+        if (!ended && !EndingClientState.isPreview()) {
+            detach();
+            return;
+        }
+        if (!ensureDocument()) {
+            return;
+        }
+        long refresh = doc.getRefreshGeneration();
+        if (refresh != generation) {
+            // 资源重载 / 换语言：DOM 是新的一张白纸，上一轮写的都没了
+            generation = refresh;
+            writtenKey = "";
+        }
+        String wanted = contentKey();
+        if (wanted.equals(writtenKey)) {
+            return;
+        }
+        writtenKey = wanted;
+        write();
+    }
+
+    /** 拆掉文档（离开沙盘 / 结算被清 / HUD 换页时调）。 */
+    public static void detach() {
+        if (doc != null) {
+            ApricityUI.removeDocument(PATH);
+        }
+        doc = null;
+        writtenKey = "";
+        generation = -1L;
+        retryCooldown = 0;
+        warned = false;
+    }
+
+    /** 结算界面这会儿画着没（调试 / 截图脚本读）。 */
+    public static boolean available() {
+        return doc != null && doc.isActive();
+    }
+
+    /** 内容去抖键：数据 + 语言 + 夹具态，任一变就重写一次 DOM。 */
+    private static String contentKey() {
+        EndingData data = EndingClientState.ending();
+        return generation + "|" + HudText.language() + "|" + EndingClientState.isPreview() + "|"
+                + (data == null ? "null"
+                        : data.kind() + "," + data.day() + "," + data.victorPolityId() + ","
+                                + data.victorName() + "," + data.lastRivalPolityId() + ","
+                                + data.lastRivalName() + "," + data.topScore() + ","
+                                + data.scoreboard().size() + "," + data.scoreboard() + ","
+                                + data.chronicle());
+    }
+
+    private static boolean ensureDocument() {
+        if (doc != null && doc.isActive()) {
+            return true;
+        }
+        if (retryCooldown > 0) {
+            retryCooldown--;
+            return false;
+        }
+        doc = Document.create(PATH);
+        if (doc == null) {
+            doc = null;
+            retryCooldown = 100;
+            if (!warned) {
+                warned = true;
+                WorldBoxMod.LOGGER.warn("worldbox 终局结算页面没建出来（{}），先不显示", PATH);
+            }
+            return false;
+        }
+        generation = -1L;
+        return true;
+    }
+
+    // ---------------------------------------------------------------- 写 DOM
+
+    private static void write() {
+        EndingData data = EndingClientState.ending();
+        boolean empty = data == null;
+        boolean lastPolity = data != null && data.lastPolity();
+        boolean timeUp = data != null && data.timeUp();
+        boolean known = empty || lastPolity || timeUp;
+
+        show("ending", true);
+        show("ending-preview", EndingClientState.isPreview());
+        // 角标文案由 Java 填，html 里那个 <translation> 只是兜底：探针读 element 文字时，
+        // 没被 Java 写过的 <translation> 读出来是语言键本身（worldbox.ending.preview），
+        // 那样「屏幕上写的是不是演示数据」就验不了。
+        setText("ending-preview", EndingClientState.isPreview()
+                ? HudText.tr("worldbox.ending.preview") : "");
+        show("ending-empty", empty || !known);
+        show("ending-last", lastPolity);
+        show("ending-time", timeUp);
+        show("ending-chronicle", !empty && known);
+
+        // 标题右边挂「末国结算 / 时限到」（不认识的数据不写死，留空）
+        setText("ending-kind", lastPolity ? HudText.tr("worldbox.ending.kind.LAST_POLITY")
+                : timeUp ? HudText.tr("worldbox.ending.kind.TIME_UP") : "");
+
+        if (empty || !known) {
+            // 空态：说清楚「为什么是空的」，别让人以为界面坏了
+            setText("ending-empty-main", HudText.tr("worldbox.ending.empty"));
+            setText("ending-empty-hint", HudText.tr("worldbox.ending.empty_hint"));
+        } else {
+            // 有数据就把占位句清干净：只靠 show() 藏还不够（类表藏不住时句子会跟数据同框，
+            // 二审截图里就是这么穿帮的），文字本身也抹掉，任何一条路径都画不出「待接入」。
+            setText("ending-empty-main", "");
+            setText("ending-empty-hint", "");
+        }
+        if (lastPolity) {
+            setText("ending-victor", HudText.tr("worldbox.ending.victor", nameOr(data.victorName())));
+            setText("ending-rival", HudText.tr("worldbox.ending.rival", nameOr(data.lastRivalName())));
+            setText("ending-last-day", HudText.tr("worldbox.ending.day", data.day()));
+        }
+        if (timeUp) {
+            setText("ending-top", HudText.tr("worldbox.ending.top_score", data.topScore()));
+            writeScoreRows(EndingRows.scoreboard(data.scoreboard()));
+            int hidden = EndingRows.scoreboardHidden(data.scoreboard());
+            show("ending-score-more", hidden > 0);
+            setText("ending-score-more", hidden > 0
+                    ? HudText.tr("worldbox.ending.score_more", hidden) : "");
+        }
+        if (!empty && known) {
+            writeChronicle(data.chronicle());
+        }
+
+        logReadings(empty, lastPolity, timeUp);
+    }
+
+    private static void writeScoreRows(List<ScoreRow> rows) {
+        Element box = doc.getElementById("ending-score-rows");
+        if (box == null) {
+            return;
+        }
+        box.setTextContent("");
+        for (ScoreRow row : rows) {
+            Element line = doc.createElement("div");
+            line = box.appendChild(line);
+            // 两套类名：wb-end-srow 管样式（列头也用它），wb-end-sdata 只给数据行，
+            // 读数按 sdata 数，才不会把列头也算成一行数据
+            line.getClassList().add("wb-end-srow");
+            line.getClassList().add("wb-end-sdata");
+            appendCell(line, "wb-end-crank", String.valueOf(row.rank()));
+            appendCell(line, "wb-end-cname", nameOr(row.name()));
+            appendCell(line, "wb-end-cscore", String.valueOf(row.score()));
+            appendCell(line, "wb-end-cpop", String.valueOf(row.population()));
+            appendCell(line, "wb-end-ccity", String.valueOf(row.cityCount()));
+        }
+    }
+
+    private static void writeChronicle(List<ChronicleRow> rows) {
+        List<ChronicleRow> kept = EndingRows.chronicle(rows);
+        setText("ending-chronicle-title", HudText.tr("worldbox.ending.chronicle",
+                EndingRows.chronicleTotal(rows)));
+        Element box = doc.getElementById("ending-chronicle-rows");
+        if (box == null) {
+            return;
+        }
+        box.setTextContent("");
+        for (ChronicleRow row : kept) {
+            Element line = doc.createElement("div");
+            line = box.appendChild(line);
+            line.getClassList().add("wb-end-crow");
+            // 天数只是数字，不走翻译键（语言无关），也省得「第 137 天」撑爆 44px 的日期列
+            appendCell(line, "wb-end-cday", String.valueOf(row.day()));
+            appendCell(line, "wb-end-ctext", nameOr(row.name()));
+        }
+        show("ending-chronicle-empty", kept.isEmpty());
+    }
+
+    private static void appendCell(Element parent, String className, String text) {
+        Element cell = doc.createElement("span");
+        cell = parent.appendChild(cell);
+        cell.getClassList().add(className);
+        cell.setTextContent(text);
+    }
+
+    // ---------------------------------------------------------------- 读数（从 DOM 回读）
+
+    /** 写完 DOM 之后回读关键节点，打一行门禁读数。 */
+    private static void logReadings(boolean empty, boolean lastPolity, boolean timeUp) {
+        String mode = lastPolity ? EndingData.KIND_LAST_POLITY
+                : timeUp ? EndingData.KIND_TIME_UP : "-";
+        String emptyShown = isShown("ending-empty") ? "是" : "否";
+        int scoreRows = countByClass("wb-end-sdata");
+        int chronicleRows = countByClass("wb-end-crow");
+        WorldBoxMod.LOGGER.info("[worldbox] 终局结算 显示=是 模式={} 预览={} 空态={} 胜者={} 对手={} 天数={} 积分行={} 年表行={} 文案=[{}]",
+                mode, EndingClientState.isPreview() ? "是" : "否", emptyShown,
+                readText("ending-victor", ""), readText("ending-rival", ""),
+                readText("ending-last-day", ""), scoreRows, chronicleRows,
+                empty ? readText("ending-empty-main", "") : readText("ending-victor", ""));
+    }
+
+    /**
+     * 探针：整份结算界面的读数（{@code /worldbox ending status} 打这一行）。
+     *
+     * <p>根矩形 + 文字都从 DOM 回读，跟 {@code GodPanel#rectDebug} 同一口径。</p>
+     */
+    public static String rectDebug() {
+        if (doc == null || !doc.isActive()) {
+            return "终局结算 来源=无 根rect=(无)";
+        }
+        Element root = doc.getElementById("ending");
+        if (root == null) {
+            return "终局结算 来源=AUI 根rect=(无)";
+        }
+        Element.DOMRect rect = root.getBoundingClientRect();
+        Size size = doc.getViewportSize();
+        int viewportWidth = (int) Math.round(size.width());
+        int viewportHeight = (int) Math.round(size.height());
+        EndingData data = EndingClientState.ending();
+        return String.format(Locale.ROOT,
+                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s]",
+                rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
+                rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
+                viewportWidth, viewportHeight,
+                data == null ? "-" : String.valueOf(data.kind()),
+                EndingClientState.isPreview() ? "是" : "否",
+                isShown("ending-empty") ? "是" : "否",
+                readText("ending-victor", ""), readText("ending-rival", ""),
+                readText("ending-last-day", ""),
+                countByClass("wb-end-sdata"),
+                countByClass("wb-end-crow"),
+                readText("ending-empty-main", ""),
+                EndingClientState.describeCatalog(),
+                isShown("ending-empty") ? "是" : "否",
+                readText("ending-preview", ""));
+    }
+
+    // ---------------------------------------------------------------- 小工具
+
+    private static String nameOr(String name) {
+        return name == null || name.isBlank() ? HudText.dash() : name;
+    }
+
+    private static void setText(String id, String text) {
+        Element el = doc.getElementById(id);
+        if (el != null && !text.equals(el.getTextContent())) {
+            el.setTextContent(text);
+        }
+    }
+
+    private static String readText(String id, String fallback) {
+        Element el = doc.getElementById(id);
+        if (el == null) {
+            return fallback;
+        }
+        String text = el.getTextContent();
+        return text == null ? fallback : text;
+    }
+
+    /**
+     * 显 / 隐一个子块。
+     *
+     * <p><b>为什么除类表还要写内联 style</b>：AUI 1.3.2 的层叠对「同特异性按先后」不守住 ——
+     * {@code .wb-end-empty{display:flex}} 会把 {@code .wb-hidden{display:none}} 顶回去
+     * （类表说「藏了」，屏幕照画）。内联样式不参与层叠，与 {@link AchievementToast} 收空行同一招。
+     * 显示时把内联 style 清空，回到样式表里的 display。</p>
+     */
+    private static void show(String id, boolean visible) {
+        Element el = doc.getElementById(id);
+        if (el == null) {
+            return;
+        }
+        if (visible) {
+            el.getClassList().remove(HIDDEN);
+            String natural = NATURAL_DISPLAY.get(id);
+            el.setAttribute("style", natural == null ? "" : "display:" + natural);
+        } else {
+            el.getClassList().add(HIDDEN);
+            el.setAttribute("style", "display:none;");
+        }
+    }
+
+    /**
+     * 各块「该显示成什么」—— 写内联样式时用，值抄自 {@code ending.css}。
+     *
+     * <p>为什么不靠「把 style 清空」恢复：AUI 1.3.2 里删掉内联 display 后不保证回到类表那条，
+     * 藏过一次再显示就可能一直是 none。干脆每次都写全，看得见 / 看不见都是一条确定的声明。</p>
+     */
+    private static final java.util.Map<String, String> NATURAL_DISPLAY = java.util.Map.of(
+            "ending", "flex",
+            "ending-preview", "inline",
+            "ending-empty", "flex",
+            "ending-last", "block",
+            "ending-time", "flex",
+            "ending-score-more", "block",
+            "ending-chronicle", "flex",
+            "ending-chronicle-empty", "block");
+
+    /** 数一类节点的个数（{@code getElementsByClassName} 只保证可遍历，不保证是 List）。 */
+    private static int countByClass(String className) {
+        int count = 0;
+        for (Element ignored : doc.getElementsByClassName(className)) {
+            count++;
+        }
+        return count;
+    }
+
+    /** 真的画在屏幕上吗：类表 + 内联 display 两处都要看（类表单独读会骗人，见 {@link #show}）。 */
+    private static boolean isShown(String id) {
+        Element el = doc.getElementById(id);
+        if (el == null) {
+            return false;
+        }
+        String style = el.getAttribute("style");
+        if (style != null && style.replace(" ", "").toLowerCase(Locale.ROOT).contains("display:none")) {
+            return false;
+        }
+        return !el.getClassList().contains(HIDDEN);
+    }
+
+    /** 探针用：结算面板根矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("ending");
+        return root == null ? null : root.getBoundingClientRect();
+    }
+
+    /** 探针用：本页面视口（宽, 高），拿不到返回 {@code null}。 */
+    public static double[] viewport() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Size size = doc.getViewportSize();
+        return new double[] {size.width(), size.height()};
+    }
+}

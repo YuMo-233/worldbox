@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <meta name="aui-hyphen-break" content="none">
+    <link rel="stylesheet" href="ending.css">
+    <title>worldbox.ach.title</title>
+</head>
+<!-- 成就列表（Item 304）：固定 5 行，名册见 AchievementCatalog。没解锁的行挂 wb-ach-locked 置灰。
+     落在右栏（右侧选中面板下面）：top = 26px + 40vh + 6px，跟 #selpanel 的上限高度错开。
+     5 行静态写死，不按数据动态建 DOM，跨版本截图能一行一行对。 -->
+<body class="wb-end-body">
+    <div id="achievements" class="wb-ach wb-hidden">
+        <div class="wb-ach-head">
+            <span class="wb-ach-title"><translation>worldbox.ach.title</translation></span>
+            <span id="ach-preview" class="wb-ach-preview"></span>
+            <span id="ach-count" class="wb-ach-count"></span>
+        </div>
+        <div id="ach-row-0" class="wb-ach-row">
+            <span id="ach-name-0" class="wb-ach-name"></span>
+            <span id="ach-state-0" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-1" class="wb-ach-row">
+            <span id="ach-name-1" class="wb-ach-name"></span>
+            <span id="ach-state-1" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-2" class="wb-ach-row">
+            <span id="ach-name-2" class="wb-ach-name"></span>
+            <span id="ach-state-2" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-3" class="wb-ach-row">
+            <span id="ach-name-3" class="wb-ach-name"></span>
+            <span id="ach-state-3" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-4" class="wb-ach-row">
+            <span id="ach-name-4" class="wb-ach-name"></span>
+            <span id="ach-state-4" class="wb-ach-state"></span>
+        </div>
+    </div>
+</body>
+</html>

@@ -155,6 +155,15 @@ public final class EventLogPanel {
         return doc != null && doc.isActive();
     }
 
+    /** 探针用：日志面板根矩形（不在场返回 {@code null}）。 */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("eventlog");
+        return root == null ? null : root.getBoundingClientRect();
+    }
+
     /** 只清本地面板：水位线推到见过的最大序号，服务端日志不动。 */
     public static void clearLocal() {
         clearedSeq = highestSeenSeq;
