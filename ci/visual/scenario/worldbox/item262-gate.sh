@@ -141,28 +141,36 @@ if [ -f "$RECTS" ]; then
   fi
 
   # ---------- item8：放置确认框不压住屏幕中心（落点）
-  place_rect="$(grep -a 'RECT doc=' "$RECTS" | grep -aF 'el=#place ' | tail -1)"
-  if [ -n "$place_rect" ] && [ -n "$gh" ]; then
+  # 放置确认框不是 RECT doc 元素；产品用「放置按钮 来源=AUI 确定rect=... 取消rect=...」暴露几何。
+  # 取最后一条带具体数字的读数（(无) 的丢弃），两个按钮并集必须落在右半屏下半个、且都不压屏幕中心。
+  place_line="$(printf '%s' "$LOGS" | grep -a '放置按钮 来源=AUI 确定rect=(' | grep -av '确定rect=(无)' | tail -1)"
+  if [ -n "$place_line" ] && [ -n "$gh" ]; then
     set -- $gh
     W="$1"; H="$2"
-    px="$(sed -n 's/.*x=\([-0-9.]*\).*/\1/p' <<<"$place_rect")"
-    py="$(sed -n 's/.*y=\([-0-9.]*\).*/\1/p' <<<"$place_rect")"
-    pw="$(sed -n 's/.*w=\([-0-9.]*\).*/\1/p' <<<"$place_rect")"
-    ph="$(sed -n 's/.*h=\([-0-9.]*\).*/\1/p' <<<"$place_rect")"
-    if python3 - "$W" "$H" "$px" "$py" "$pw" "$ph" <<'PY'
+    br="$(printf '%s' "$place_line" | sed -n 's/.*确定rect=(\([-0-9.,]*\)).*/\1/p')"
+    br2="$(printf '%s' "$place_line" | sed -n 's/.*取消rect=(\([-0-9.,]*\)).*/\1/p')"
+    if python3 - "$W" "$H" "$br" "$br2" <<'PY'
 import sys
-W, H, x, y, w, h = (float(v) for v in sys.argv[1:7])
+W, H = float(sys.argv[1]), float(sys.argv[2])
+rects = [tuple(float(v) for v in sys.argv[3].split(",")),
+         tuple(float(v) for v in sys.argv[4].split(","))]
 cx, cy = W / 2, H / 2
-inside = x <= cx <= x + w and y <= cy <= y + h
-sys.exit(1 if inside else 0)
+for x, y, w, h in rects:
+    if x <= cx <= x + w and y <= cy <= y + h:
+        sys.exit(1)
+minx = min(r[0] for r in rects)
+miny = min(r[1] for r in rects)
+if minx < W * 0.5 or miny < H * 0.5:
+    sys.exit(1)
+sys.exit(0)
 PY
     then
-      pass "item8 放置框 (${px},${py} ${pw}x${ph}) 没盖住屏幕中心 ${W}x${H} 的中心点"
+      pass "item8 放置按钮 ${br} / ${br2} 都在右下、没盖住屏幕中心 ${W}x${H} 的中心点"
     else
-      fail "item8 放置框 (${px},${py} ${pw}x${ph}) 还压着屏幕中心"
+      fail "item8 放置按钮 ${br} / ${br2} 还压着屏幕中心或不在右下"
     fi
   else
-    fail "item8 RECT 里没有 #place（场景没把放置框点出来）"
+    fail "item8 没有 放置按钮 来源=AUI 的按钮矩形读数（场景没把放置预览点出来）"
   fi
 else
   fail "item7/8 没有 RECT 读数文件 $RECTS"

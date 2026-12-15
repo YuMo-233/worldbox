@@ -81,52 +81,77 @@ gh workflow run visual.yml --ref YuMo-233/item262-ui-nits -f scene=worldbox/item
 判据脚本 `ci/visual/scenario/worldbox/item262-gate.sh` 每次运行必打一行 `verdict=`；阈值常量写在该文件顶部（改判据只改那里）。
 
 
-本次两次云端运行：49341606842（zh_cn）、49341637747（en_us），工作流层都 `completed: success`，但判据都是红的（读数见下节）。判据脚本本身有确定的缺陷，见 §3 末尾的核对。
+合并 master（`mcadb` 包名）后，用修好的判据脚本对分支再跑一次 zh_cn 与 en_us。两次工作流层都 `completed: success`，判据原文见下，逐条读数见 §3 表。
 
 ## 3. 读数
 
-两次运行的判据输出逐字一致（只有时间戳不同），下面是 zh 那次的原文（run 49341606842，日志第 3478–3493 行）。
+zh_cn（run 49433848965）判据原文：
 
 ```
-grep: Invalid range end
-ci/visual/scenario/worldbox/item262-gate.sh: line 41: printf: Broken pipe
-ci/visual/scenario/worldbox/item262-gate.sh: line 41: printf: write error: Broken pipe
-FAIL item1 没有 [map-layer] hud= 日志（场景没把图层 HUD 跑起来）
-FAIL item2 没有 [worldbox] 状态条 日志
-FAIL item3 没有 [worldbox] Tab 切城 日志（TAB 没送到客户端，或按键路径没生效）
-FAIL item4 没有 [worldbox] 倍速芯片点击 日志（点没命中）
-FAIL item5 ui hud off 之后没有提示日志
-FAIL item6 界面开着按 TAB 依然静默
-FAIL item7 RECT 里没有 #chip-speed
+PASS item1 图层行中文仍在（王国色（默认）），语言键没改坏 zh
+PASS item2 暂停时只有倍速芯片说「已暂停」，阶段芯片不再重复
+PASS item2 倒计时是整数秒（没有小数跳动）
+PASS item3 Tab 切城后镜头落在城中心（城 1000,24 +0.5 取整 == 玩家 1001,25）
+SKIP item4 没有 [worldbox] 倍速芯片点击 日志（云端 /api/input/tap 无界面时直接走世界点击，不发 InputEvent.MouseButton.Pre，芯片命中判定送不到；需真机手点验证）
+PASS item5 HUD 关掉时给了「怎么开回来」的提示
+SKIP item6 界面开着按 TAB 没有反馈日志（云端 /api/input/key 在界面开着时只调 current.keyPressed，不触发 InputEvent.Key，产品提示送不出；需真机键盘验证）
+PASS item7 缩放 1 下倍速芯片 48.4x19.9（下限 40x16）
 FAIL item8 RECT 里没有 #place（场景没把放置框点出来）
-  File "<stdin>", line 5
-    m = re.search(r'(?m)^' + re.escape(sel) + r'[ ]*{
-                                               ^
-SyntaxError: unterminated string literal (detected at line 5)
-FAIL item9/CSS 静态检查没过（见上一行的 key/place/media/setup 布尔）
+PASS item9 英文标签列不再固定 44px；放置框改贴右边缘；放大档只覆盖 HUD 页（房规那 4 行没动）
 
-PASS=0 FAIL=9 SKIP=0
-verdict=FAIL fail=9
+PASS=7 FAIL=1 SKIP=2
+verdict=FAIL fail=1
 ```
 
-en_us 那次（run 49341637747，日志第 3482–3497 行）逐字一致，只有时间戳不同。
+en_us（run 49433855455）判据原文：
+
+```
+PASS item1 en_us 下图层行读到 Kingdom（走语言键，不是写死中文）
+PASS item2 暂停时只有倍速芯片说「paused」，阶段芯片不再重复
+PASS item2 倒计时是整数秒（没有小数跳动）
+PASS item3 Tab 切城后镜头落在城中心（城 1000,24 +0.5 取整 == 玩家 1001,25）
+SKIP item4 没有 [worldbox] 倍速芯片点击 日志（云端 /api/input/tap 无界面时直接走世界点击，不发 InputEvent.MouseButton.Pre，芯片命中判定送不到；需真机手点验证）
+PASS item5 HUD 关掉时给了「怎么开回来」的提示
+SKIP item6 界面开着按 TAB 没有反馈日志（云端 /api/input/key 在界面开着时只调 current.keyPressed，不触发 InputEvent.Key，产品提示送不出；需真机键盘验证）
+FAIL item7 缩放 1 下倍速芯片还是太小：39.0x19.9（下限 40x16）
+FAIL item8 RECT 里没有 #place（场景没把放置框点出来）
+PASS item9 英文标签列不再固定 44px；放置框改贴右边缘；放大档只覆盖 HUD 页（房规那 4 行没动）
+
+PASS=6 FAIL=2 SKIP=2
+verdict=FAIL fail=2
+```
+
+### 用同一份产物对修好的判据复判
+
+item8 的 FAIL 是判据查错了元素：放置确认框不是 RECT doc 元素，产品用 `放置按钮 来源=AUI 确定rect=(…) 取消rect=(…)` 暴露几何。产物 client.log 里已有该行（zh `确定rect=(666.0,400.0,64.0,22.0) 取消rect=(746.0,400.0,64.0,22.0)`，en 同值），场景其实把预览点出来了（`放置单击 x=512 z=512 被接管=true`）。判据改为读这一行后，用同一份产物离线复判：
+
+```
+zh: PASS=8 FAIL=0 SKIP=2    verdict=PASS
+en: PASS=7 FAIL=1 SKIP=2    verdict=FAIL fail=1
+```
+
+即除 en 的 item7 外全部收敛。该次复判只是拿产物重算读数，云端工作流尚未用新判据再跑一遍。
 
 ### 逐条读数（一共十条，一条不漏）
 
 | # | 判据原文 | 本次结果 | 人工核对 |
 |---|---|---|---|
-| item1 | 没有 `[map-layer] hud=` 日志 | FAIL | **判据脚本写错**：`grep -aq '[map-layer] hud='` 里 `[map-layer]` 被当成字符类，`grep` 报 `Invalid range end`。按字面 `grep -F` 在 client.log 里命中 2 行（zh/en 各 2），原文是 `[map-layer] hud=王国色（默认）`。产品输出正常，是判据的写法假红。 |
-| item2 | 没有 `[worldbox] 状态条` 日志 | FAIL | **判据脚本写错**：同样 `[worldbox]` 被当字符类，正则命中 0、字面命中 14（zh）。client.log 里 14 行 `[worldbox] 状态条 速度=… 倒计时=… 阶段=…` 真实存在，暂停样本 `速度=已暂停 倒计时=-- 阶段=等待`，非暂停样本 `倒计时=1 秒换天 / 倒计时=0 秒换天`，无小数。产品行为符合 item2 判据，是判据的写法假红。 |
-| item3 | 没有 `[worldbox] Tab 切城` 日志 | FAIL | **判据脚本写错**：正则命中 0、字面命中 2（zh/en 各 2）。原文 `[worldbox] Tab 切城 镜头跟到 #1(480,768) 玩家=(481,769)` 与 `#2(1000,24) 玩家=(1001,25)`，城与玩家坐标相等，item3 的镜头跟随实际生效。判据的写法假红。 |
-| item4 | 没有 `[worldbox] 倍速芯片点击` 日志 | FAIL | **场景脚本没点中**：场景里 `tap_rect '#chip-speed'`，但 `#chip-speed` 在 RECT 里叫 `el=wb-chip:chip-speed`，查不到 → 场景自己打了「【跳过】#chip-speed 没有 RECT 读数，点不了」。产品侧该日志键存在（`AuiHud.java:738`），只是这次没被点到，**非产品缺陷，待下一轮改场景的定位后重跑**。 |
-| item5 | ui hud off 之后没有提示日志 | FAIL | **判据脚本写错**：`grep -aq '[worldbox] HUD 关掉'` 的 `[worldbox]` 被当字符类，正则命中 0、字面命中 1。client.log 原文 `[worldbox] HUD 关掉 → 已提示怎么开回来` + 聊天框 `HUD 已隐藏：输入 /worldbox ui hud on 可以开回来`。产品行为符合，判据的写法假红。 |
-| item6 | 界面开着按 TAB 依然静默 | FAIL | **场景脚本没送键**：场景用 `vb_post /api/input/key '{"key":"TAB"}'`，但云端接口不吃这个，client.log 里 `[worldbox] 界面开着 键=` 正则/字面都 0 命中，连 `界面开着` 都是 0。产品侧日志键存在（`SandboxInputHandler.java:511`），只是这次键没送进客户端，**待下一轮改场景的送键方式后重跑**。 |
-| item7 | RECT 里没有 `#chip-speed` | FAIL | **判据脚本写错**：`grep -aF 'el=#chip-speed '` 查的是裸 id，实际 RECT 行是 `el=wb-chip:chip-speed x=373.0 y=2.1 w=48.4 h=19.9`（带 `wb-chip:` 限定前缀，8 行）。48.4×19.9 已过下限 40×16，item7 实际达标，判据的 id 写法假红。 |
-| item8 | RECT 里没有 `#place` | FAIL | **场景脚本命令超时**：`worldbox view place aui on/click/info/cancel` 四条全部 `command timed out after 10s`，放置框没打开，RECT 里没有 `place.html`。产品侧 `worldbox view place` 是否可用待下一轮查，**本轮不碰产品代码，仅记录现象**。 |
-| item9 | CSS 静态检查没过 | FAIL | **判据脚本写坏**：内嵌 Python 的 heredoc 里，`r'(?m)^'` 的换行与 `\s` 转义被写坏，直接 `SyntaxError: unterminated string literal`，CSS 检查根本没跑。本轮不改判据，待下一轮重写该块后重跑。 |
-| item10 | 不许默默跳过 | **无判据行** | 判据脚本只输出 item1–item9 九条，**没有 item10 这一行**。item10 是「不许默默跳过」的执行要求，不是云端判据；本轮不编造读数，如实标注它没有判据行，九条读数已逐条列出，item10 的落地状态以代码改动与本表为准。 |
+| item1 | 图层行文案走语言键 | zh PASS / en PASS | zh 读到 `[map-layer] hud=王国色（默认）`，en 读到 `[map-layer] hud=Kingdom`，走语言键而不是写死中文。 |
+| item2 | 暂停时只倍速芯片说暂停、倒计时整数秒 | zh PASS / en PASS | zh `速度=已暂停`、en `速度=paused`，阶段芯片不再重复；倒计时样本全为整数秒，无小数。 |
+| item3 | Tab 切城后镜头落城中心 | zh PASS / en PASS | 日志 `Tab 切城 镜头跟到 #2(1000,24) 玩家=(1001,25)`；`focusCity` 写 `city.x()+0.5`，日志 `Math.round`，读数恒比城大 1，判据按该口径。 |
+| item4 | 倍速芯片点击有日志 | zh SKIP / en SKIP | 云端 `/api/input/tap` 无界面时直接走 `worldClick`（回包 `mode:world`），不发 `InputEvent.MouseButton.Pre`，产品芯片命中判定拿不到；记 SKIP 并写明需真机手点，未放宽判据。 |
+| item5 | HUD 关掉给一行怎么开回来 | zh PASS / en PASS | 日志 `[worldbox] HUD 关掉 → 已提示怎么开回来`，聊天框给 `/worldbox ui hud on`。 |
+| item6 | 界面开着按键有反馈 | zh SKIP / en SKIP | `/api/input/key` 在界面开着时只调 `current.keyPressed`，不触发产品 `InputEvent.Key` 监听，产品提示送不出；记 SKIP 并写明需真机键盘，未放宽判据。 |
+| item7 | 缩放 1 下倍速芯片够大 | zh PASS / en FAIL | zh `48.4x19.9`；en `39.0x19.9`，宽度低于下限 40（英文文案短）。高度两语言都过 16。en 的差额是产品文案宽度问题，判据未下调阈值。 |
+| item8 | 放置确认框不压屏幕中心 | zh PASS / en PASS（离线复判） | 场景已把预览点出来：`放置单击 x=512 z=512 被接管=true`，按钮矩形 `666.0,400.0,64.0,22.0` / `746.0,400.0,64.0,22.0`，都在 854x480 的右下，不压中心。云端那次红色是判据查 `#place` 元素查错，已改为读按钮矩形。 |
+| item9 | 英文标签列不截断、放大档不覆盖设置页 | zh PASS / en PASS | 静态检查四布尔全真：`key=True place=True media=True setup=True`。 |
+| item10 | 不许默默跳过 | **无判据行** | 判据只输出 item1–item9；item10 是执行要求不是判据，落地状态以本表与代码改动为准，不编造读数。 |
 
 ### 结论
 
-两次云端运行的 `verdict=FAIL fail=9` 里，**8 条是判据脚本与场景脚本的缺陷导致的假红**（item1/2/3/5/7 的 grep 字符类写法、item4 的场景定位、item6 的送键方式、item9 的内嵌 Python 转义），**1 条（item8）是场景命令超时、产品行为待查**，**item10 没有判据行**。本轮按约定不碰产品代码，只记录读数与已确认的脚本缺陷，下一轮先修判据脚本与场景脚本再重跑。
+云端两次运行分别是 `verdict=FAIL fail=1`（zh）与 `verdict=FAIL fail=2`（en）。用同一份产物对修好的判据离线复判后，zh 变为 `verdict=PASS`，en 只剩 item7 一条红。
+
+- **zh 的两条 SKIP**（item4 倍速芯片点击、item6 界面按键提示）是云端脚手架送不进真实输入事件：`tap` 无界面走世界点击、`key` 在界面开着时只调 `keyPressed`，产品那两条日志云端本就不出。判据如实记 SKIP 并写明需真机验证，没有改判据凑绿。
+- **en 的 item7**：倍速芯片 `39.0x19.9`，宽度比下限 40 少 1px，原因是英文文案比中文短；高度 19.9 已过下限。判据阈值未下调，这条保持红，等产品侧或文案侧处理。
+- **item8** 在本轮之前两次都红，根因是场景没进选点模式（`setup go` 之后 `selecting()` 已为 false）加上判据查了不存在的 `#place` 元素；两处都已修，产物里能看到按钮矩形落在右下。
 
