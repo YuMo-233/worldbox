@@ -9,7 +9,7 @@
 #   probe296 click 0    → LOG-CLICK hit=1 before=… after=…（镜头真挪了没）
 #   probe296 filter war 1 → LOG-FILTER（过滤 chip 的开关）
 #   probe296 creatures  → CREATURE-DOT sheep=… wolf=…
-#   probe296 badges     → PLATE-BADGE count=…（挤不下的牌退化成纹章点）
+#   probe296 badges     → PLATE-CROWD dropped=… + PLATE-BADGE count=…（挤不下的牌退化成纹章点）
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
@@ -89,7 +89,8 @@ probe '/worldbox probe296 filter war 0' 'LOG-FILTER'
 note "== 6. 名牌挤压：抬高镜头把牌叠在一起，读纹章点 =="
 srv '/execute as @a at @s run tp @s ~ ~34 ~ 0 90'
 sleep 4
-probe '/worldbox probe296 badges' 'PLATE-BADGE'
+# 前缀取 PLATE- 一次抓全：门禁要 PLATE-CROWD 的 dropped 和 PLATE-BADGE 的 count，两条都出自这条命令
+probe '/worldbox probe296 badges' 'PLATE-'
 shot "$OUT/05-nameplates.png"
 
 note "读数落 $RESULT"
