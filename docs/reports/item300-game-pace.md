@@ -63,6 +63,8 @@
 
   **为什么不能图省事换成全陆地地形**：兵力差是开战门槛，而兵力差来自地形肥力（`SimRules.terrainFoodYield`）。实测全平地让三国扩张得一模一样，300 天里兵力始终贴着 1.0 倍，谁都够不到门槛，跑出 24 城仍在和平。所以独立沙盘走 `SimHost.detachedSandbox`——真高度图、真行军速度、真备战期、真野兽层，只有边长是本用例钉的。
 
+  自钉确实生效的实证：同一次 run 里 512 档与 1024 档各跑一遍这条用例，两档读数**逐位相同**（落点 `[[376,288],[32,32],[24,488]]`、人口 `[192,62,127]`、TENSION 190 / WAR 200 / 出兵 230），不再随 run 配置的沙盘尺寸飘。
+
 ## 五、判据改动（写死实测，不是放宽）
 
 | 用例 | 改动 | 性质 |
@@ -90,7 +92,7 @@
 | 项 | 结果 |
 |---|---|
 | `build`（997 个单测） | 通过 |
-| `game-test`（138 条，含 `m6b` required，512 与 1024 两档各跑一遍） | 通过 |
+| `game-test`（138 条，含 `m6b` required，512 与 1024 两档各跑一遍） | 通过（run `49601520114`，两档都是 `All 138 required tests passed`） |
 | `python -X utf8 tools/sim_surface_report.py --repo-root .` | `reverse_edge_count: 0`、`fqn_reference_count: 1` |
 
 测量轮：run `49575331970`（单测读数）、run `49576325895`（首轮 game-test，唯一红是 `wolf_kills_resident`，即上文的判据问题）。终轮：run `49578865666`（HEAD `2d57991e`）。
