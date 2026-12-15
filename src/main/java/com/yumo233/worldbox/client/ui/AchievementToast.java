@@ -186,7 +186,7 @@ public final class AchievementToast {
      */
     public static int rowsFit(int viewportHeight) {
         int bandTop = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT + TOP_SAFE;
-        int bandBottom = viewportHeight - GodPanelLayout.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
+        int bandBottom = viewportHeight - OverlayBudget.VANILLA_HOTBAR_HEIGHT - BOTTOM_SAFE;
         int band = Math.max(0, bandBottom - bandTop);
         return Math.max(0, Math.min(CommandReceiptLines.MAX_VISIBLE, band / ROW_PITCH));
     }
