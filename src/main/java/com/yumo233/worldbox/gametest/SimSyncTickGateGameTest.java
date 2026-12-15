@@ -64,52 +64,62 @@ public class SimSyncTickGateGameTest {
                 "没有沙盘玩家在线时跑 " + EMPTY_TICKS + " 个 tick，快照组装次数应为 0，实际 " + assemblies);
 
         // 有一个沙盘玩家在线：照常组装一次，读数与模拟一致
-        ServerPlayer player = detachedPlayer(server, sandbox, "item330-player");
-        SandboxParams params = SandboxParams.get();
-        player.teleportTo(sandbox, params.centerX(), 200.0d, params.centerZ(), 0.0F, 0.0F);
-        if (!SimSyncService.isSandboxPlayer(player)) {
-            helper.fail("测试玩家不在沙盘维度：" + player.level().dimension().location());
-            return;
-        }
-
-        SimSyncService.resetSnapshotAssemblies();
-        long onePlayerNow = now + EMPTY_TICKS * 1_000L + 10_000L;
-        SimSnapshot built = SimSyncService.tickWithPlayers(server, onePlayerNow, List.of(player));
-        if (built == null) {
-            helper.fail("有一个沙盘玩家在线时没有组装快照");
-            return;
-        }
-        long assembliesWithPlayer = SimSyncService.snapshotAssemblies();
-        helper.assertTrue(assembliesWithPlayer == 1L,
-                "有一个沙盘玩家在线时跑 1 个 tick，快照组装次数应为 1，实际 " + assembliesWithPlayer);
-
-        SimView view = SimHost.view(server);
-        if (view == null) {
-            helper.fail("SimHost.view(server) 是 null");
-            return;
-        }
-        helper.assertTrue(built.day() == view.day(),
-                "天数不一致：快照 " + built.day() + " / 模拟 " + view.day());
-        helper.assertTrue(built.speed() == view.speed(),
-                "速度不一致：快照 " + built.speed() + " / 模拟 " + view.speed());
-        helper.assertTrue(built.size() == view.size(),
-                "边长不一致：快照 " + built.size() + " / 模拟 " + view.size());
-        helper.assertTrue(built.cities().size() == view.cities().size(),
-                "城数不一致：快照 " + built.cities().size() + " / 模拟 " + view.cities().size());
-        helper.assertTrue(built.armies().size() == view.armies().size(),
-                "军队数不一致：快照 " + built.armies().size() + " / 模拟 " + view.armies().size());
-        helper.assertTrue(built.polities().size() == view.polities().size(),
-                "王国数不一致：快照 " + built.polities().size() + " / 模拟 " + view.polities().size());
-        for (var city : view.cities()) {
-            SimSnapshot.CityInfo copy = built.city(city.id);
-            if (copy == null) {
-                helper.fail("快照里缺城 #" + city.id);
+        ServerPlayer player = null;
+        try {
+            player = detachedPlayer(server, sandbox, "item330-player");
+            SandboxParams params = SandboxParams.get();
+            player.teleportTo(sandbox, params.centerX(), 200.0d, params.centerZ(), 0.0F, 0.0F);
+            if (!SimSyncService.isSandboxPlayer(player)) {
+                helper.fail("测试玩家不在沙盘维度：" + player.level().dimension().location());
                 return;
             }
-            helper.assertTrue(copy.population() == city.population,
-                    "城 #" + city.id + " 人口不一致：" + copy.population() + " / " + city.population);
-        }
 
+            SimSyncService.resetSnapshotAssemblies();
+            long onePlayerNow = now + EMPTY_TICKS * 1_000L + 10_000L;
+            SimSnapshot built = SimSyncService.tickWithPlayers(server, onePlayerNow, List.of(player));
+            if (built == null) {
+                helper.fail("有一个沙盘玩家在线时没有组装快照");
+                return;
+            }
+            long assembliesWithPlayer = SimSyncService.snapshotAssemblies();
+            helper.assertTrue(assembliesWithPlayer == 1L,
+                    "有一个沙盘玩家在线时跑 1 个 tick，快照组装次数应为 1，实际 " + assembliesWithPlayer);
+
+            SimView view = SimHost.view(server);
+            if (view == null) {
+                helper.fail("SimHost.view(server) 是 null");
+                return;
+            }
+            helper.assertTrue(built.day() == view.day(),
+                    "天数不一致：快照 " + built.day() + " / 模拟 " + view.day());
+            helper.assertTrue(built.speed() == view.speed(),
+                    "速度不一致：快照 " + built.speed() + " / 模拟 " + view.speed());
+            helper.assertTrue(built.size() == view.size(),
+                    "边长不一致：快照 " + built.size() + " / 模拟 " + view.size());
+            helper.assertTrue(built.cities().size() == view.cities().size(),
+                    "城数不一致：快照 " + built.cities().size() + " / 模拟 " + view.cities().size());
+            helper.assertTrue(built.armies().size() == view.armies().size(),
+                    "军队数不一致：快照 " + built.armies().size() + " / 模拟 " + view.armies().size());
+            helper.assertTrue(built.polities().size() == view.polities().size(),
+                    "王国数不一致：快照 " + built.polities().size() + " / 模拟 " + view.polities().size());
+            for (var city : view.cities()) {
+                SimSnapshot.CityInfo copy = built.city(city.id);
+                if (copy == null) {
+                    helper.fail("快照里缺城 #" + city.id);
+                    return;
+                }
+                helper.assertTrue(copy.population() == city.population,
+                        "城 #" + city.id + " 人口不一致：" + copy.population() + " / " + city.population);
+            }
+
+        } finally {
+            // teleport 进来的这玩家必须清干净：留着它以后每个 tick 都会
+            // 让 SimSyncService 把沙盘玩家当成在线，快照装配判据就再也回不到 0。
+            if (player != null) {
+                player.discard();
+            }
+            SimSyncService.resetSnapshotAssemblies();
+        }
         helper.succeed();
     }
 

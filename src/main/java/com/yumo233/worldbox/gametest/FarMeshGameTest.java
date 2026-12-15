@@ -86,6 +86,17 @@ public class FarMeshGameTest {
         int checked = 0;
         int worstDiff = 0;
         StringBuilder detail = new StringBuilder();
+        // 沙盘不强制加载区块：比对前先把每个采样点的区块顶上来泵到 FULL。
+        // 不泵的话 getChunk 可能拿回一个还没 tick 完的区块，真方块读到的是半成品高度，
+        // 和生成器算出来的高度图对不上（批次顺序一变就翻，见 Item 330）。
+        for (double[] ratio : HEIGHT_SAMPLES) {
+            int sx = (int) (params.size() * ratio[0]);
+            int sz = (int) (params.size() * ratio[1]);
+            if (!params.containsBlock(sx, sz) || params.isBorderBlock(sx, sz)) {
+                continue;
+            }
+            GameTestSupport.preheatChunks(sandbox, sx, sz, 1);
+        }
         for (double[] ratio : HEIGHT_SAMPLES) {
             int x = (int) (params.size() * ratio[0]);
             int z = (int) (params.size() * ratio[1]);

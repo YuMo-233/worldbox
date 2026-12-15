@@ -502,6 +502,10 @@ public class M5GameTest {
                 break;
             }
             if (circleIsClean(sandbox, map, spot[0], spot[1], radius, minTop, maxTop)) {
+                // 沙盘不强制加载区块：落点定了就先把这块（含四邻）顶上来泵到 FULL，
+                // 否则 SculptService.set 的 setBlock 会静默落空 —— 读得到真方块、写不进去，
+                // flatten 铺不平、高度图 override 和真方块对不上（见 Item 330）。
+                GameTestSupport.preheatChunks(sandbox, spot[0], spot[1], radius);
                 return new int[]{spot[0], spot[1]};
             }
         }
@@ -510,6 +514,7 @@ public class M5GameTest {
                     + " 棋盘上找不到离所有城都够远的捏地形空地（cities=" + describeCities(sim) + "）");
         }
         int[] fallback = ranked.get(0);
+        GameTestSupport.preheatChunks(sandbox, fallback[0], fallback[1], radius);
         LOGGER.warn("[worldbox-gametest] 没有完全干净的地形落点，退让到离城最远的 ({},{})（cities={}）",
                 fallback[0], fallback[1], describeCities(sim));
         return new int[]{fallback[0], fallback[1]};
