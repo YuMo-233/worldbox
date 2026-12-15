@@ -439,6 +439,8 @@ public class GameSetupScreen extends ApricityScreen {
             String raw = fieldValue(state.fields(), card.fieldKey());
             setText("detail-" + card.fieldKey(),
                     SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr));
+            setDetailFont(card.fieldKey(),
+                    SetupPresets.effectiveDetailFontPx(card.fieldKey(), raw, fontPx, HudText::tr));
             boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(card.fieldKey()));
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
@@ -609,6 +611,21 @@ public class GameSetupScreen extends ApricityScreen {
         String next = text == null ? "" : text;
         if (!next.equals(element.getTextContent())) {
             element.setTextContent(next);
+        }
+    }
+
+    /** 明细的行内字号：量宽用的档必须等于画出来的字号，否则宽窄口径对不上。 */
+    private void setDetailFont(String fieldKey, int detailPx) {
+        setStyle("detail-" + fieldKey, "font-size", detailPx + "px");
+    }
+
+    private void setStyle(String id, String property, String value) {
+        Element element = document == null ? null : document.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        if (!value.equals(element.getInlineStylePropertyValue(property))) {
+            element.setInlineStyleProperty(property, value);
         }
     }
 
