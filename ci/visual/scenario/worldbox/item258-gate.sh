@@ -178,7 +178,9 @@ lines.append('')
 lines.append('PASS=%d FAIL=%d' % (p, f))
 lines.append('verdict=PASS' if f == 0 else 'verdict=FAIL fail=%d' % f)
 body = '\n'.join(lines)
-io.open(out_path, 'w', encoding='utf-8').write(body + '\n')
+# newline='\n'：本机 Windows 的 python 默认写 CRLF，Git for Windows 的 grep 是二进制模式，
+# 末尾 ^verdict=PASS$ 匹配不到，会把正常 PASS 判成退出码 1。
+io.open(out_path, 'w', encoding='utf-8', newline='\n').write(body + '\n')
 sys.stdout.write(body + '\n')
 PY
 py_rc=$?
