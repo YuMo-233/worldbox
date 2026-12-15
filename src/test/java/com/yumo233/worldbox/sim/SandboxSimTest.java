@@ -146,9 +146,12 @@ class SandboxSimTest  {
         assertTrue(growth.stream().anyMatch(g -> g.tierChanged()),
                 "tier 变了必须发 CityGrowth 事件，实际事件：" + growth);
 
-        // 科技：幸福 50+ 时 tech += happiness/20，一天 2~5 点，50 天必然过 100
-        assertTrue(sim.city(cityId).tech >= sim.techFoodThreshold(),
-                "50 天后科技应该摸到粮食 +10% 的阈值，实际 " + sim.city(cityId).tech);
+        // 科技：改按天攒整数点（满幸福 20 天 1 点、阈值 100 = 2000 天到顶，见 GamePaceProbeTest），
+        // 50 天只够攒个位数，绝不可能摸到阈值：这里 50 天是短测，整局的到顶天数在探针里钉。
+        int techAfter50 = sim.city(cityId).tech;
+        assertTrue(techAfter50 >= 1, "50 天科技应该攒到至少 1 点，实际 " + techAfter50);
+        assertTrue(techAfter50 < sim.techFoodThreshold(),
+                "50 天科技不该到顶（满幸福要 2000 天），实际 " + techAfter50);
     }
 
     // ---------------------------------------------------------------- famine
@@ -199,11 +202,17 @@ class SandboxSimTest  {
         assertEquals(SandboxSim.DEFAULT_SETTLE_MIN_DISTANCE, minDist, "默认间距应是 100 格");
 
         int citiesAfter = 1;
-        for (int day = 1; day <= 20 && citiesAfter < 2; day++) {
+        int motherPopBeforeSplit = sim.city(motherId).population;
+        int splitDay = -1;
+        // 自动分城每 EXPAND_CHECK_PERIOD(50) 天检查一次（(day + cityId) % 50 == 0），第一次分城最晚
+        // 落在第 50 天，20 天等不到。
+        for (int day = 1; day <= 60 && citiesAfter < 2; day++) {
+            motherPopBeforeSplit = sim.city(motherId).population;
             sim.tick();
             citiesAfter = sim.cities().size();
+            splitDay = day;
         }
-        assertTrue(citiesAfter >= 2, "人口 200、有空地，20 天内该自动分出一座新城");
+        assertTrue(citiesAfter >= 2, "人口 200、有空地，60 天内该自动分出一座新城");
         assertTrue(citiesAfter <= sim.maxCities(), "城数不该越过上限 " + sim.maxCities());
 
         City mother = sim.city(motherId);
@@ -221,7 +230,10 @@ class SandboxSimTest  {
                 "新城离母城 " + String.format("%.1f", distance) + " 格，必须 ≥ " + minDist);
         assertEquals(polity, child.polityId, "新城归母城的王国");
         assertTrue(child.population > 0, "新城人口应该是迁过去的那批，实际 " + child.population);
-        assertTrue(mother.population < 200, "迁走的人要从母城扣，母城现在 " + mother.population);
+        // 母城每天还在自己长人口，所以不能拿开局的 200 当基准，要看「分城那一天的隔夜掉落」。
+        assertTrue(mother.population < motherPopBeforeSplit,
+                "迁走的人要从母城扣：分城前一天 " + motherPopBeforeSplit + "，分城后第 " + splitDay
+                        + " 天 " + mother.population);
     }
 
     // ---------------------------------------------------------------- warAndBattle

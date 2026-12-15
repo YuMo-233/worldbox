@@ -254,7 +254,7 @@ public final class AuiHud {
         if (!duration.equals(lastDurationText)) {
             lastDurationText = duration;
             WorldBoxMod.LOGGER.info("[worldbox] 时长 剩={} 当前天={} 总天={} 速度={}",
-                    duration, snapshot.day(), GameDuration.totalDays(maxGameMinutes(), snapshot.speed()),
+                    duration, snapshot.day(), GameDuration.totalDays(maxGameDays()),
                     snapshot.speed());
         }
         // 探针：状态条这两格是 item 262 的判据来源（云端 grep 这两行就够，不靠看图）。
@@ -825,46 +825,46 @@ public final class AuiHud {
 
 
 
-    /** 剩余时长那一格（Item 298）：{@code 剩 3600 天（约 30 分钟）}。 */
+    /** 剩余时长那一格（Item 298 / 300）：{@code 剩 3600 天（约 30 分钟）}。 */
     private static String durationText(SimSnapshot snapshot) {
-        int minutes = maxGameMinutes();
+        int days = maxGameDays();
         if (snapshot.speed() <= 0) {
             return HudText.tr("worldbox.hud.duration.paused");
         }
-        if (!GameDuration.limited(minutes)) {
+        if (!GameDuration.limited(days)) {
             return HudText.tr("worldbox.hud.duration.unlimited");
         }
         return HudText.tr("worldbox.hud.duration.left",
-                Long.toString(GameDuration.remainingDays(snapshot.day(), minutes, snapshot.speed())),
-                Long.toString(GameDuration.remainingMinutes(snapshot.day(), minutes, snapshot.speed())));
+                Long.toString(GameDuration.remainingDays(snapshot.day(), days)),
+                Long.toString(GameDuration.remainingMinutes(snapshot.day(), days, snapshot.speed())));
     }
 
     /**
-     * 规则里的单局时长（现实分钟，0 = 不限）。
+     * 规则里的单局时长（天，0 = 不限）。
      *
      * <p>没收到对局状态就按「不限」算：宁可写「不限时长」，也不自己编一个默认值 ——
-     * 屏幕上这个数必须是服务端真在跑的那个。</p>
+     * 屏幕上这个数必须是服务端真在跑的那个。天数与速度无关，所以这里不看 {@code snapshot.speed()}。</p>
      */
-    private static int maxGameMinutes() {
+    private static int maxGameDays() {
         GameUiStatePayload state = GameUiClientState.snapshot();
         if (state == null || state.fields() == null) {
-            return GameDuration.NO_LIMIT_MINUTES;
+            return GameDuration.NO_LIMIT_DAYS;
         }
         for (String entry : state.fields()) {
             if (entry == null) {
                 continue;
             }
             int split = entry.indexOf('|');
-            if (split <= 0 || !"maxGameMinutes".equals(entry.substring(0, split))) {
+            if (split <= 0 || !"maxGameDays".equals(entry.substring(0, split))) {
                 continue;
             }
             try {
                 return Integer.parseInt(entry.substring(split + 1).trim());
             } catch (NumberFormatException exception) {
-                return GameDuration.NO_LIMIT_MINUTES;
+                return GameDuration.NO_LIMIT_DAYS;
             }
         }
-        return GameDuration.NO_LIMIT_MINUTES;
+        return GameDuration.NO_LIMIT_DAYS;
     }
 
     /**

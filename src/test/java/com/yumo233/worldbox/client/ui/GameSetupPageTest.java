@@ -35,7 +35,7 @@ class GameSetupPageTest {
                 // 简单档卡片区 + 每张卡的标题与括号明细（明细由 Java 按当前值写；
                 // 游戏速度卡的按钮本身就是 1x/2x/4x/8x，不挂明细）
                 "ui-cards", "title-worldSize", "detail-worldSize", "title-startPopulation",
-                "detail-startPopulation", "title-maxGameMinutes", "detail-maxGameMinutes",
+                "detail-startPopulation", "title-maxGameDays", "detail-maxGameDays",
                 "title-globalSpeed", "title-wildAiPolities", "detail-wildAiPolities",
                 "title-godToolsEnabled", "detail-godToolsEnabled",
                 // 高级设置折叠
@@ -47,14 +47,14 @@ class GameSetupPageTest {
             assertTrue(html.contains("id=\"" + id + "\""), "setup.html 缺元素 id=" + id);
         }
         for (String field : new String[] {
-                "worldSize", "startPopulation", "maxGameMinutes", "wildAiPolities", "godToolsEnabled"}) {
+                "worldSize", "startPopulation", "maxGameDays", "wildAiPolities", "godToolsEnabled"}) {
             assertTrue(html.contains("id=\"detail-" + field + "\""),
                     "setup.html 缺 " + field + " 的明细节点");
         }
         assertFalse(html.contains("id=\"detail-globalSpeed\""),
                 "游戏速度卡不挂明细，setup.html 不该有 detail-globalSpeed");
         String[] fields = {"worldSize", "worldSeed", "startPopulation", "settleMinDistance",
-                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameMinutes", "globalSpeed",
+                "marchSpeedBlocksPerDay", "wildAiPolities", "maxGameDays", "globalSpeed",
                 "godToolsEnabled", "warPrepDays"};
         for (String field : fields) {
             assertTrue(html.contains("id=\"apply-" + field + "\""), "高级区缺 apply-" + field);

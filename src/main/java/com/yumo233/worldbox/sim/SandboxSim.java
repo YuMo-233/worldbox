@@ -763,6 +763,8 @@ public final class SandboxSim implements SimView, SimControl {
             city.policy = CityPolicy.fromIdOrDefault(record.policyId());
             // v5 之前没有上缴扣减，record 侧已补 0。
             city.tributeDelta = record.tributeDelta();
+            // v8 之前没有增长余量，record 侧已补 0；坏档也不能让余量超过一天的量。
+            city.growthResidue = Math.max(0.0d, Math.min(0.999d, record.growthResidue()));
             cities.put(city.id, city);
             Polity owner = polities.get(city.polityId);
             if (owner != null) {
@@ -875,7 +877,7 @@ public final class SandboxSim implements SimView, SimControl {
             cityRecords.add(new SimStateRecord.CityRecord(
                     city.id, city.polityId, city.x, city.z, city.name, city.population, city.food,
                     city.troops, city.happiness, city.tech, city.tier, city.walls, city.foundedDay,
-                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta));
+                    CityPolicy.orDefault(city.policy).id(), city.tributeDelta, city.growthResidue));
         }
         List<SimStateRecord.ArmyRecord> armyRecords = new ArrayList<>(armies.size());
         for (Army army : armies.values()) {
@@ -1945,10 +1947,25 @@ public final class SandboxSim implements SimView, SimControl {
             int gain;
             if (room <= 0.0d) {
                 gain = 0;
+                city.growthResidue = 0.0d;
             } else {
-                gain = (int) Math.ceil(city.population * SimRules.GROWTH_RATE
+                double perDay = city.population * SimRules.GROWTH_RATE
                         * city.happiness / 100.0d * room
-                        * SimRules.growthMultiplier(city.policy));
+                        * SimRules.growthMultiplier(city.policy);
+                if (city.population < SimRules.EXPAND_MIN_POPULATION) {
+                    // 拓荒期：人口还没到分城门槛的新城，保留「每天至少 1 人」的起步条款。
+                    // 只按比例涨的话，十来人的殖民地一天连 0.1 人都不到，永远长不到 50 人，
+                    // 分城链就断在第一代、全图铺不开。零头清零，免得拓荒期攒下的余量在越线
+                    // 那天额外跳一人。
+                    gain = Math.max(1, (int) Math.ceil(perDay));
+                    city.growthResidue = 0.0d;
+                } else {
+                    // 成年城：按连续速率攒零头（见 City#growthResidue）。人口越多涨得越快这条
+                    // 关系必须留住，否则开局的兵力差会被「人人每天 +1」拉平。
+                    city.growthResidue += perDay;
+                    gain = (int) Math.floor(city.growthResidue);
+                    city.growthResidue -= gain;
+                }
             }
             addResidents(city.id, Math.max(0, gain));
         } else {
@@ -1987,8 +2004,13 @@ public final class SandboxSim implements SimView, SimControl {
 
         // --- 科技：攒到「粮食 +10%」的阈值就封顶（阈值可配，默认 100），不再无限上涨。
         //     封顶值 = 阈值，科技正好停在解锁 +10% 粮产那一点上：从此有用途，也不再是纯累加的读数。
+        //     增量按天攒整数点（满幸福每 TECH_DAYS_PER_POINT 天 1 点、幸福不满格按比例放慢），
+        //     阈值 100 就是满幸福 2000 天到顶：单局 7200 天里科技线占三成，不再是开局的零头。
         int techCap = Math.max(0, techFoodThreshold);
-        city.tech = Math.min(techCap, city.tech + city.happiness / SimRules.TECH_PER_HAPPINESS);
+        long cityAge = day - city.foundedDay;
+        if (cityAge > 0L && cityAge % SimRules.techDaysPerPoint(city.happiness) == 0L) {
+            city.tech = Math.min(techCap, city.tech + 1);
+        }
 
         // --- 等级 / 城墙
         city.tier = SimRules.tierForPopulation(city.population);

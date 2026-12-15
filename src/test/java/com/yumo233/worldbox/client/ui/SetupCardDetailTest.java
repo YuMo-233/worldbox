@@ -117,7 +117,7 @@ class SetupCardDetailTest {
             String[][] cases = {
                     {"worldSize", "512"},
                     {"startPopulation", "20"},
-                    {"maxGameMinutes", "60"},
+                    {"maxGameDays", "7200"},
                     {"wildAiPolities", "3"},
             };
             for (String[] item : cases) {
@@ -134,8 +134,8 @@ class SetupCardDetailTest {
 
     @Test
     void zero_minutes_reads_as_unlimited_not_as_zero_minutes() throws IOException {
-        String zh = SetupPresets.cardDetail("maxGameMinutes", "0", phrase("zh_cn"));
-        String en = SetupPresets.cardDetail("maxGameMinutes", "0", phrase("en_us"));
+        String zh = SetupPresets.cardDetail("maxGameDays", "0", phrase("zh_cn"));
+        String en = SetupPresets.cardDetail("maxGameDays", "0", phrase("en_us"));
         assertTrue(zh.contains("不限"), "中文 0 档要说「不限」，实际：" + zh);
         assertFalse(zh.contains("0"), "中文 0 档不许出现数字 0：" + zh);
         assertTrue(en.toLowerCase(Locale.ROOT).contains("no limit")
@@ -156,7 +156,7 @@ class SetupCardDetailTest {
 
         // 完全查不到键（模拟语言文件缺键）时也不能抛：既不能抛异常，也不能把键名糊上画面
         SetupPresets.Phrase empty = (key, args) -> key;
-        String raw = SetupPresets.cardDetail("maxGameMinutes", "7", empty);
+        String raw = SetupPresets.cardDetail("maxGameDays", "7", empty);
         assertFalse(raw.contains("worldbox."), "没有任何翻译兜底时不许把键名糊上画面：" + raw);
         assertTrue(raw.contains("7"), "没有任何翻译兜底时至少要留下原值，实际：" + raw);
         assertTrue(raw.startsWith("(") && raw.endsWith(")"), "没有任何翻译兜底时也要有半角括号，实际：" + raw);
@@ -282,7 +282,7 @@ class SetupCardDetailTest {
      */
     @Test
     void time_limit_note_says_pause_not_settle_in_both_languages() throws IOException {
-        String key = "worldbox.hud.setup.note.max_game_minutes";
+        String key = "worldbox.hud.setup.note.max_game_days";
         String zh = langValues("zh_cn").get(key);
         String en = langValues("en_us").get(key);
         assertNotNull(zh, "中文缺 " + key);
@@ -294,9 +294,9 @@ class SetupCardDetailTest {
         assertFalse(en.contains("Settles") || en.contains("settles"), "英文说明不能再出现 Settles，实际：" + en);
 
         String javaNote = SetupPresets.CARDS.stream()
-                .filter(card -> "maxGameMinutes".equals(card.fieldKey()))
+                .filter(card -> "maxGameDays".equals(card.fieldKey()))
                 .findFirst()
-                .orElseThrow(() -> new AssertionError("CARDS 里没有 maxGameMinutes"))
+                .orElseThrow(() -> new AssertionError("CARDS 里没有 maxGameDays"))
                 .note();
         assertEquals(zh, javaNote, "SetupPresets 里的兜底说明应与中文语言文件一致");
     }

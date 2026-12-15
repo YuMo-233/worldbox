@@ -35,11 +35,11 @@ public final class SetupPresets {
                     preset("startPopulation", "10", "少"),
                     preset("startPopulation", "20", "标准"),
                     preset("startPopulation", "40", "多"))),
-            new Card("maxGameMinutes", "这局打多久", "到点自动暂停，不限可以慢慢打", List.of(
-                    preset("maxGameMinutes", "15", "短局"),
-                    preset("maxGameMinutes", "30", "标准"),
-                    preset("maxGameMinutes", "60", "长局"),
-                    preset("maxGameMinutes", "0", "不限"))),
+            new Card("maxGameDays", "这局打多久", "到点自动暂停，不限可以慢慢打", List.of(
+                    preset("maxGameDays", "3600", "短局"),
+                    preset("maxGameDays", "7200", "标准"),
+                    preset("maxGameDays", "14400", "长局"),
+                    preset("maxGameDays", "0", "不限"))),
             new Card("globalSpeed", "游戏速度", "时间走多快，开局后也能改", List.of(
                     preset("globalSpeed", "1", "1x"),
                     preset("globalSpeed", "2", "2x"),
@@ -81,7 +81,7 @@ public final class SetupPresets {
     private static final Map<String, String> LANG_FIELD = Map.of(
             "worldSize", "world_size",
             "startPopulation", "start_population",
-            "maxGameMinutes", "max_game_minutes",
+            "maxGameDays", "max_game_days",
             "globalSpeed", "global_speed",
             "wildAiPolities", "wild_ai_polities",
             "godToolsEnabled", "god_tools");
@@ -299,7 +299,7 @@ public final class SetupPresets {
         }
         return switch (fieldKey) {
             case "startPopulation" -> phrase.tr("worldbox.hud.setup.value.people", value);
-            case "maxGameMinutes" -> phrase.tr("worldbox.hud.setup.value.minutes", value);
+            case "maxGameDays" -> phrase.tr("worldbox.hud.setup.value.days", value);
             case "globalSpeed" -> phrase.tr("worldbox.hud.setup.value.speed", value);
             case "wildAiPolities" -> phrase.tr("worldbox.hud.setup.value.polities", value);
             default -> value;

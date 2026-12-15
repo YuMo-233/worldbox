@@ -29,13 +29,13 @@ class SetupRuleLinesTest {
         map.put("worldbox.hud.setup.rule.settle_min_distance", "边境距离");
         map.put("worldbox.hud.setup.rule.march_speed", "行军速度");
         map.put("worldbox.hud.setup.rule.wild_ai_polities", "野 AI 政体");
-        map.put("worldbox.hud.setup.rule.max_game_minutes", "本局时长");
+        map.put("worldbox.hud.setup.rule.max_game_days", "本局时长");
         map.put("worldbox.hud.setup.rule.global_speed", "全局倍速");
         map.put("worldbox.hud.setup.rule.god_tools", "上帝工具");
         map.put("worldbox.hud.setup.rule.war_prep_days", "备战天数");
         map.put("worldbox.hud.setup.line_note.world_size", "整张地图");
         map.put("worldbox.hud.setup.value.people", "%s 人");
-        map.put("worldbox.hud.setup.value.minutes", "%s 分钟");
+        map.put("worldbox.hud.setup.value.days", "%s 天");
         map.put("worldbox.hud.setup.value.speed", "%s 倍");
         map.put("worldbox.hud.setup.value.polities", "%s 个");
         map.put("worldbox.hud.setup.opt.godToolsEnabled.true", "开");
@@ -59,7 +59,7 @@ class SetupRuleLinesTest {
         List<String> lines = SetupRuleLines.render(fields(
                 "worldSize|256", "worldSeed|2026", "startPopulation|20",
                 "settleMinDistance|48", "marchSpeed|10", "wildAiPolities|3",
-                "maxGameMinutes|30", "globalSpeed|1", "godToolsEnabled|true", "warPrepDays|2"),
+                "maxGameDays|7200", "globalSpeed|1", "godToolsEnabled|true", "warPrepDays|2"),
                 phrase(dict()));
 
         assertEquals(10, lines.size());
@@ -100,11 +100,11 @@ class SetupRuleLinesTest {
     @Test
     void unitKeysAreApplied() {
         List<String> lines = SetupRuleLines.render(fields(
-                "startPopulation|20", "maxGameMinutes|30", "globalSpeed|2", "wildAiPolities|3"),
+                "startPopulation|20", "maxGameDays|7200", "globalSpeed|2", "wildAiPolities|3"),
                 phrase(dict()));
 
         assertTrue(lines.get(2).contains("20 人"));
-        assertTrue(lines.get(6).contains("30 分钟"));
+        assertTrue(lines.get(6).contains("7200 天"));
         assertTrue(lines.get(7).contains("2 倍"));
         assertTrue(lines.get(5).contains("3 个"));
     }

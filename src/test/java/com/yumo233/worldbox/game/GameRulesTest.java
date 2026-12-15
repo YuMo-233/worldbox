@@ -17,8 +17,29 @@ class GameRulesTest {
         assertEquals(20, rules.startPopulation());
         assertEquals(100, rules.settleMinDistance());
         assertEquals(4, rules.marchSpeedBlocksPerDay());
-        assertEquals(60, rules.maxGameMinutes());
+        assertEquals(7200, rules.maxGameDays(), "默认 20 年 = 7200 天");
         assertEquals(4, rules.globalSpeed());
+    }
+
+    @Test
+    void match_length_is_counted_in_days_not_minutes() {
+        GameRules rules = new GameRules();
+        assertEquals(7200, rules.maxGameDays());
+
+        assertTrue(rules.set(GameRules.Field.MAX_GAME_DAYS, "14400").ok(), "40 年 = 14400 天要能改");
+        assertEquals(14400, rules.maxGameDays());
+
+        assertTrue(rules.set(GameRules.Field.MAX_GAME_DAYS, "0").ok(), "0 = 不限，必须收");
+        assertEquals(0, rules.maxGameDays());
+
+        assertFalse(rules.set(GameRules.Field.MAX_GAME_DAYS, "-1").ok(), "负数不收");
+        assertEquals(0, rules.maxGameDays(), "不合法值不能改掉旧值");
+
+        assertFalse(rules.set(GameRules.Field.MAX_GAME_DAYS, "36001").ok(), "超过上限 100 年不收");
+        assertEquals(0, rules.maxGameDays());
+
+        assertTrue(rules.set(GameRules.Field.MAX_GAME_DAYS, "36000").ok(), "100 年这一档要收");
+        assertEquals(36000, rules.maxGameDays());
     }
 
     @Test
@@ -83,8 +104,8 @@ class GameRulesTest {
         GameRules off = new GameRules();
         assertEquals("已改：上帝工具 = 关", off.set(GameRules.Field.GOD_TOOLS_ENABLED, "false").message());
 
-        GameRules minutes = new GameRules();
-        String message = minutes.set(GameRules.Field.MAX_GAME_MINUTES, "0").message();
+        GameRules days = new GameRules();
+        String message = days.set(GameRules.Field.MAX_GAME_DAYS, "0").message();
         assertTrue(message.startsWith("已改：这局打多久 = "), "状态行要用卡名，实际：" + message);
         assertFalse(message.matches(".*[a-z][A-Z].*"), "状态行不许出现驼峰字段名：" + message);
 

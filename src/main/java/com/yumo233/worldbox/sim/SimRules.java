@@ -14,6 +14,61 @@ public final class SimRules {
     private SimRules() {
     }
 
+    // ---------------------------------------------------------------- 单局时长 / 天数口径
+
+    /**
+     * 一局多长按<b>天</b>算，不按现实分钟算：{@code 1 年 = 360 天}。
+     *
+     * <p>界面和机制共用这一把尺（{@code /worldbox time jump 1y} 走的是另一条既有指令口径
+     * {@code TimeJump.DAYS_PER_YEAR = 365}，那条带自己的单测，不在这里统一）。</p>
+     */
+    public static final int DAYS_PER_YEAR = 360;
+
+    /**
+     * 1 天在 1× 速度下走多久（秒）：{@code SandboxSim.TICKS_PER_DAY_AT_1X = 40} 个 tick，
+     * 每 tick 50 ms，合 2000 ms。这条是下面所有换算的唯一出处，改它等于改整局的真实长度。
+     */
+    public static final int SECONDS_PER_DAY_AT_1X = 2;
+
+    /** 默认单局多少年 / 多少天：20 年 = 7200 天（1× 下 240 现实分钟，4× 下 60 分钟）。 */
+    public static final int GAME_YEARS_DEFAULT = 20;
+    public static final int GAME_DAYS_DEFAULT = GAME_YEARS_DEFAULT * DAYS_PER_YEAR;
+
+    /** 单局天数取这个值表示「不限时」。 */
+    public static final int GAME_DAYS_UNLIMITED = 0;
+
+    /**
+     * 这局能跑多少天，换成跑完它要花的现实分钟：{@code 现实分钟 = 天数 × 2 ÷ 速度倍率 ÷ 60}。
+     *
+     * <p>速度是「一单位游戏时间换多少现实时间」，所以越快一局耗的现实时间越短，天数不变。
+     * 不限时（{@code days <= 0}）或速度不在有效档（0 = 暂停）时返回 0：那不是「0 分钟」，
+     * 是「换算不出来」，调用方按 {@link #GAME_DAYS_UNLIMITED} 与速度自己挑文案。</p>
+     */
+    public static long minutesForDays(long days, int speed) {
+        if (days <= 0L || speed <= 0) {
+            return 0L;
+        }
+        return Math.round((double) days * SECONDS_PER_DAY_AT_1X / speed / 60.0d);
+    }
+
+    /** 反算：{@code 天数 = 现实分钟 × 60 × 速度倍率 ÷ 2}（与 {@link #minutesForDays} 互逆）。 */
+    public static long daysForMinutes(long minutes, int speed) {
+        if (minutes <= 0L || speed <= 0) {
+            return 0L;
+        }
+        return minutes * 60L * speed / SECONDS_PER_DAY_AT_1X;
+    }
+
+    /** 天数折整年（余数由调用方按天显示）。 */
+    public static long yearsForDays(long days) {
+        return Math.max(0L, days) / DAYS_PER_YEAR;
+    }
+
+    /** 整年折天数。 */
+    public static long daysForYears(long years) {
+        return Math.max(0L, years) * DAYS_PER_YEAR;
+    }
+
     // ---------------------------------------------------------------- 粮食
 
     /** 每人每天产多少粮（土地肥力 1.0 时）。 */
@@ -27,8 +82,22 @@ public final class SimRules {
 
     // ---------------------------------------------------------------- 人口 / 幸福 / 科技
 
-    /** 人口增长率：每天涨 {@code ceil(pop * 0.01 * happiness / 100)}。 */
-    public static final double GROWTH_RATE = 0.01d;
+    /**
+     * 人口增长率：每天涨 {@code ceil(pop * rate * happiness / 100 * 剩余承载比例)}。
+     *
+     * <p>日增量是 {@code pop * rate * happiness / 100 * 剩余承载比例 * 城策系数}：满幸福、
+     * 承载还剩一半的城，每天涨 {@code pop * rate * 0.5} 人。取 0.004 是按单局 7200 天重定的：
+     * 一座 192 人的都城长到承载（约 1380）落在第 1150 天前后，加上分城把新城摊开，全图长到承载
+     * 落在第 5000 天上下 —— 成长铺满整局。</p>
+     *
+     * <p><b>为什么不能每天向上取整</b>：{@code ceil} 对任何正数都得 1，于是所有城在人口 &lt; 1000 的
+     * 整段里都是「每天一样涨 1 人」，开局的 3 倍兵力差被线性追平（第 152 天只剩 1.38 倍，满载只剩
+     * 承载之比），三国永远够不到 {@code AI_TENSION_TROOP_RATIO}。现在把不足 1 人的零头攒进
+     * {@code City#growthResidue}，攒够一天才 +1，比例就守住了。人口低于
+     * {@link #EXPAND_MIN_POPULATION} 的新城例外：那是拓荒期，见
+     * {@code SandboxSim#updateCityDaily}。</p>
+     */
+    public static final double GROWTH_RATE = 0.004d;
 
     /** 饥荒时每天减 {@code max(1, pop / FAMINE_DIVISOR)}，但不会低于 1。 */
     public static final int FAMINE_DIVISOR = 50;
@@ -81,8 +150,22 @@ public final class SimRules {
     public static final int HAPPINESS_MIN = 0;
     public static final int HAPPINESS_MAX = 100;
 
-    /** 科技每天涨 {@code happiness / 20}（整数除法）。 */
-    public static final int TECH_PER_HAPPINESS = 20;
+    /**
+     * 科技每多少天涨 1 点（幸福满格时；不满格按比例放慢，见 {@link #techDaysPerPoint(int)}）。
+     *
+     * <p>改前是「每天涨 {@code happiness / 20} 点」，幸福 100 时一天 5 点，
+     * {@link #TECH_FOOD_THRESHOLD} 20 天就摸到 —— 单局 7200 天里只占 0.3%。改成按天攒整数点后，
+     * 满幸福 20 天 1 点、100 点共 2000 天到顶（约一局的三成），科技线才铺得开。
+     * 仍然攒整数点是因为 {@code City.tech} 存盘是 int（见 {@link SimStateRecord}），
+     * 按 0.05 点/天累加就得动存档格式。</p>
+     */
+    public static final int TECH_DAYS_PER_POINT = 20;
+
+    /** 幸福不满格时科技慢多少：满格 20 天 1 点，幸福一半就是 40 天 1 点。 */
+    public static int techDaysPerPoint(int happiness) {
+        int h = Math.max(1, Math.min(HAPPINESS_MAX, happiness));
+        return Math.max(1, TECH_DAYS_PER_POINT * HAPPINESS_MAX / h);
+    }
 
     /** 科技达到这个值以后粮食产出 +10%。v0 只做一处体现。 */
     public static final int TECH_FOOD_THRESHOLD = 100;
@@ -122,14 +205,23 @@ public final class SimRules {
     /** 新城拿走母城人口的百分之多少（15%）。 */
     public static final int EXPAND_SHARE_PERCENT = 15;
 
-    /** 同一座城分城后的冷却天数。 */
-    public static final int EXPAND_COOLDOWN_DAYS = 20;
+    /**
+     * 同一座城分城后的冷却天数。
+     *
+     * <p>单局拉到 7200 天后，分城冷却不能停在旧的 20 天（那会让全图第 575 天就塞满），
+     * 但也不能按同一比例一路放大：三国开局里，两国的疆域要铺到相接才可能进入 TENSION，
+     * 而兵力差大只在成长早段成立（满载后三城承载只差 1.22 倍，永远够不到 1.4 倍门槛）。
+     * 保持 200 天：兵力比靠 {@link #GROWTH_RATE} 的连续增长守住（现在接触时还有 2 倍以上），
+     * 不用再靠「把世界铺得更快」去赶在人口被拉平之前接壤 —— 那条路代价大收益小，还会让全图
+     * 早早铺满。</p>
+     */
+    public static final int EXPAND_COOLDOWN_DAYS = 200;
 
     /**
      * 自动分城每几天检查一次：{@code (day + cityId) % EXPAND_CHECK_PERIOD == 0}。
      * 打散检查日 + 受 {@link #EXPAND_COOLDOWN_DAYS} 限制，避免同一天全世界的城一起爆新城。
      */
-    public static final int EXPAND_CHECK_PERIOD = 5;
+    public static final int EXPAND_CHECK_PERIOD = 50;
 
     /** 新城选址搜索的射线数（每圈 16 个方向）。 */
     public static final int EXPAND_DIRECTIONS = 16;
@@ -273,8 +365,12 @@ public final class SimRules {
     public static final int RENOWN_MAX = 100;
 
     /**
-     * 联盟每存在多少天升一级。原版没写数值（它按在线时长给的），这里取 20 天：
-     * 5 级封顶就是 100 天，一局中档时长（maxGameMinutes=60 ≈ 60 天）大概能爬到 3 级。
+     * 联盟每存在多少天升一级。原版没写数值（它按在线时长给的），这里取 20 天，5 级封顶 100 天。
+     *
+     * <p>口径：一局是 {@link #GAME_DAYS_DEFAULT} 天（20 年），不是「60 分钟」——改前这里写
+     * 「maxGameMinutes=60 ≈ 60 天」是把现实分钟当成了天数，按 1 天 = 2 秒的折算，60 分钟
+     * 在 1× 下是 1800 天、4× 下是 7200 天，没有一档是 60 天。天数常量本轮不按它重定
+     * （联盟升级、停战、备战、上缴这些外交窗口归外交那一条线），只把算错的标定改对。</p>
      */
     public static final int ALLIANCE_LEVEL_UP_DAYS = 20;
 

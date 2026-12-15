@@ -41,13 +41,16 @@ public final class SimStateRecord {
      *       一律补 0，也就是「还没缴过」。</li>
      *   <li>v7：野兽层 —— 末尾追加「野兽块」与「袭城块」（ADR 0024）。
      *       <b>v2~v6 老档仍然能读</b>，野兽表与袭城表留空（世界里就是还没有野兽）。</li>
+     *   <li>v8：人口增长余量 —— 城块在 {@code tributeDelta} 之后多一个 {@code growthResidue}
+     *       （{@link com.yumo233.worldbox.sim.City#growthResidue}，不足 1 人的零头）。
+     *       <b>v2~v7 老档仍然能读</b>，一律补 0（＝那天刚好没有零头）。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 7;
+    public static final int DATA_VERSION = 8;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
@@ -63,6 +66,9 @@ public final class SimStateRecord {
 
     /** 从这一版起，城块末尾带上附庸上缴扣减。v2 ~ v5 老档没有这一段。 */
     public static final int CITY_TRIBUTE_VERSION = 6;
+
+    /** 从这一版起，城块末尾带上人口增长的小数余量。v2 ~ v7 老档没有这一段（补 0）。 */
+    public static final int CITY_GROWTH_VERSION = 8;
 
     /** 老档 / 读不出来时的城策词（与 {@code sim.CityPolicy.EXPAND.id()} 同字）。 */
     public static final String DEFAULT_CITY_POLICY = "expand";
@@ -195,23 +201,34 @@ public final class SimStateRecord {
      *
      * <p>{@code tributeDelta} 是 v6 加的附庸上缴扣减（见 {@code City.tributeDelta}），
      * 老构造补 0。</p>
+     *
+     * <p>{@code growthResidue} 是 v8 加的人口增长余量（见 {@code City.growthResidue}），
+     * 老构造补 0。它必须真的存下来：读档后第一天的日增量和存档前必须接得上。</p>
      */
     public record CityRecord(int id, int polityId, int x, int z, String name, int population,
                              int food, int troops, int happiness, int tech, int tier, int walls,
-                             long foundedDay, String policy, int tributeDelta) {
+                             long foundedDay, String policy, int tributeDelta,
+                             double growthResidue) {
+
+        public CityRecord(int id, int polityId, int x, int z, String name, int population,
+                          int food, int troops, int happiness, int tech, int tier, int walls,
+                          long foundedDay, String policy, int tributeDelta) {
+            this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
+                    foundedDay, policy, tributeDelta, 0.0d);
+        }
 
         public CityRecord(int id, int polityId, int x, int z, String name, int population,
                           int food, int troops, int happiness, int tech, int tier, int walls,
                           long foundedDay, String policy) {
             this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
-                    foundedDay, policy, 0);
+                    foundedDay, policy, 0, 0.0d);
         }
 
         public CityRecord(int id, int polityId, int x, int z, String name, int population,
                           int food, int troops, int happiness, int tech, int tier, int walls,
                           long foundedDay) {
             this(id, polityId, x, z, name, population, food, troops, happiness, tech, tier, walls,
-                    foundedDay, DEFAULT_CITY_POLICY, 0);
+                    foundedDay, DEFAULT_CITY_POLICY, 0, 0.0d);
         }
 
         /** 存档用的政策词；{@code null} / 空串一律当默认档。 */
@@ -336,6 +353,9 @@ public final class SimStateRecord {
                 }
                 if (dataVersion >= CITY_TRIBUTE_VERSION) {
                     out.writeInt(city.tributeDelta());
+                }
+                if (dataVersion >= CITY_GROWTH_VERSION) {
+                    out.writeDouble(city.growthResidue());
                 }
             }
             out.writeInt(armies.size());
@@ -496,8 +516,11 @@ public final class SimStateRecord {
                 String policy = dataVersion >= CITY_POLICY_VERSION ? readString(in) : DEFAULT_CITY_POLICY;
                 // v6 之前没有上缴扣减：补 0（＝还没缴过）。
                 int tributeDelta = dataVersion >= CITY_TRIBUTE_VERSION ? in.readInt() : 0;
+                // v8 之前没有增长余量：补 0（＝那天刚好没零头）。
+                double growthResidue = dataVersion >= CITY_GROWTH_VERSION ? in.readDouble() : 0.0d;
                 cities.add(new CityRecord(id, polityId, x, z, name, population, food, troops,
-                        happiness, tech, tier, walls, foundedDay, policy, tributeDelta));
+                        happiness, tech, tier, walls, foundedDay, policy, tributeDelta,
+                        growthResidue));
             }
             int armyCount = readCount(in, MAX_ARMIES, "军队");
             List<ArmyRecord> armies = new ArrayList<>(armyCount);

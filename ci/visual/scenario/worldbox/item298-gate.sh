@@ -3,7 +3,7 @@
 #
 # 判什么：
 #   1. HUD 控制条 9 个格子都有非零包围盒（能点得到）；
-#   2. 速度推到 8× 之后 HUD 时长行的速度读数=8，且「总天数」跟着速度等比变（折算公式没写反）；
+#   2. 速度推到 8× 之后 HUD 时长行的速度读数=8，且「总天数」不随速度变（天数固定，速度只折现实分钟）；
 #      点按钮的命中判定云端送不到（/api/input/tap 没有界面时不发 MouseButton.Pre，同 item262），那两条只 SKIP；
 #   3. +1 年让天数往前跳 360（与设置页「1 年 = 360 天」同一把尺）；
 #   4. 设置页两张新卡有框、有字：#detail-duration 写了年数/天数/分钟，#duration-now 写了「剩 … 天」，
@@ -73,9 +73,8 @@ else:
         fails += say(False, "只有 8× 的读数（%s），找不到另一档来比总天数" % rows)
     else:
         d0, t0, s0 = other[-1]
-        expected = t0 * s8 / s0
-        fails += say(abs(t8 - expected) <= max(2, expected * 0.03),
-                     "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
+        fails += say(t8 == t0,
+                     "总天数不随速度变：%d×→%d 天，%d×→%d 天（一局长短只由天数决定）" % (s0, t0, s8, t8))
 # 点 8× 那一下：注入点击经注入钩子送到 HUD 的命中判定（tap 返回 mode=hook），
 # 并且产品日志里出现「控制条 速度点击 目标=8」。两条都在才算这一下是真点中的。
 tap8 = [l for l in text if "tap #ctl-speed-8@" in l]

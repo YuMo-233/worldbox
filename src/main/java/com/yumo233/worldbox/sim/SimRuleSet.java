@@ -26,8 +26,8 @@ public interface SimRuleSet {
     /** 开局额外放置的野生 AI 王国数量。 */
     int wildAiPolities();
 
-    /** 本局时长（分钟）。 */
-    int maxGameMinutes();
+    /** 本局天数（0 = 不限）。一局多长只由天决定，换算成现实分钟见 {@link SimRules#minutesForDays}。 */
+    int maxGameDays();
 
     /** 全局游戏速度。 */
     int globalSpeed();

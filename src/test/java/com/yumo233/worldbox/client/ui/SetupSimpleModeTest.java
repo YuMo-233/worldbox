@@ -107,7 +107,7 @@ class SetupSimpleModeTest {
                         "预设按钮文字不许带数字范围（速度的 1x 除外）：" + preset.label());
             }
         }
-        assertEquals(List.of("worldSize", "startPopulation", "maxGameMinutes", "globalSpeed",
+        assertEquals(List.of("worldSize", "startPopulation", "maxGameDays", "globalSpeed",
                 "wildAiPolities", "godToolsEnabled"), fields,
                 "简单档只露六张卡：世界大小/开局人口/这局打多久/游戏速度/野外部落/上帝工具");
     }

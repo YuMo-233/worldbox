@@ -121,7 +121,7 @@ window_line() { # <tag>
 # 六张卡的卡头读数：标题文本、明细文本、卡头框、明细框
 dump_cards() { # <视图号前缀>
   local tag="$1" f
-  for f in worldSize startPopulation maxGameMinutes globalSpeed wildAiPolities godToolsEnabled; do
+for f in worldSize startPopulation maxGameDays globalSpeed wildAiPolities godToolsEnabled; do
     dom_text "${tag}t" "#title-$f"
     dom_text "${tag}d" "#detail-$f"
     dom_box "${tag}h-$f" "#title-$f"
@@ -151,7 +151,7 @@ change_cards() { # <视图号前缀>
   local tag="$1"
   dom_click "$tag 开局人口=10" '#preset-startPopulation-10' || note "  【警告】点不动 startPopulation=10"
   sleep 2
-  dom_click "$tag 这局打多久=0（不限时）" '#preset-maxGameMinutes-0' || note "  【警告】点不动 maxGameMinutes=0"
+dom_click "$tag 这局打多久=0（不限时）" '#preset-maxGameDays-0' || note "  【警告】点不动 maxGameDays=0"
   sleep 2
   dom_click "$tag 野外部落=6" '#preset-wildAiPolities-6' || note "  【警告】点不动 wildAiPolities=6"
   sleep 2

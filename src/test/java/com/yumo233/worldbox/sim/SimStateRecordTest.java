@@ -24,7 +24,8 @@ class SimStateRecordTest {
         polities.add(new SimStateRecord.PolityRecord(1, "玩家部落", 0xFF4FA3FF, 1));
         polities.add(new SimStateRecord.PolityRecord(2, "曹", 0xFFFF6B4A, 2));
         List<SimStateRecord.CityRecord> cities = new ArrayList<>();
-        cities.add(new SimStateRecord.CityRecord(1, 1, 512, 512, "云起城", 60, 300, 6, 50, 0, 2, 1, 0L));
+        cities.add(new SimStateRecord.CityRecord(1, 1, 512, 512, "云起城", 60, 300, 6, 50, 0, 2, 1, 0L,
+                "expand", 0, 0.375d));
         List<SimStateRecord.ArmyRecord> armies = new ArrayList<>();
         armies.add(new SimStateRecord.ArmyRecord(1, 2, 2, 600, 500, 30, 3, true));
         return new SimStateRecord(SimStateRecord.DATA_VERSION, 12345L, 1200L, 1, 100, 4, 100, 1, 2, 2, 3, polities, cities, armies);
@@ -69,6 +70,7 @@ class SimStateRecordTest {
         assertEquals(2, city.tier());
         assertEquals(1, city.walls());
         assertEquals(0L, city.foundedDay());
+        assertEquals(0.375d, city.growthResidue(), "人口增长零头要原样读回来");
 
         SimStateRecord.ArmyRecord army = back.armies.get(0);
         assertEquals(1, army.id());

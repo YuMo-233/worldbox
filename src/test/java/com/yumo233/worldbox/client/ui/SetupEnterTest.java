@@ -37,7 +37,7 @@ class SetupEnterTest {
         assertEquals("settleMinDistance", SetupEnter.fieldKeyForInput("input-settleMinDistance"));
         assertEquals("marchSpeedBlocksPerDay", SetupEnter.fieldKeyForInput("input-marchSpeedBlocksPerDay"));
         assertEquals("wildAiPolities", SetupEnter.fieldKeyForInput("input-wildAiPolities"));
-        assertEquals("maxGameMinutes", SetupEnter.fieldKeyForInput("input-maxGameMinutes"));
+        assertEquals("maxGameDays", SetupEnter.fieldKeyForInput("input-maxGameDays"));
         assertEquals("globalSpeed", SetupEnter.fieldKeyForInput("input-globalSpeed"));
         assertEquals("godToolsEnabled", SetupEnter.fieldKeyForInput("input-godToolsEnabled"));
         assertEquals("warPrepDays", SetupEnter.fieldKeyForInput("input-warPrepDays"));
