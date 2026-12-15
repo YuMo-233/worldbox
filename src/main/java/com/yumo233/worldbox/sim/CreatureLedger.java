@@ -114,11 +114,16 @@ public final class CreatureLedger {
     }
 
     private static int speciesCap(CreatureSpecies species, int rosterCap) {
+        if (rosterCap <= 0) {
+            return 0;
+        }
+        // 份额按整除会向下取整：名册很小（如 3）时狼的份额算出来是 0，这里保底 1 个名额，
+        // 免得小配置下狼永远补不到；总上限仍由 add() 兜底。
         if (species == CreatureSpecies.SHEEP) {
-            return rosterCap * SHEEP_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR;
+            return Math.max(1, rosterCap * SHEEP_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
         }
         if (species == CreatureSpecies.WOLF) {
-            return rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR;
+            return Math.max(1, rosterCap * WOLF_SHARE_NUMERATOR / SPECIES_SHARE_DENOMINATOR);
         }
         return 0;
     }

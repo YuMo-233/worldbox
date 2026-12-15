@@ -172,6 +172,33 @@ class CreatureLedgerTest {
     }
 
     @Test
+    void small_roster_cap_still_leaves_wolf_a_slot() {
+        SandboxSim sim = fresh();
+        sim.foundPolity("测试王国", 0xFF00FF00);
+        sim.foundCityForce(1, 100, 100, 40, "测试城");
+
+        // 写死的期望值：名册上限 3 时份额向下取整本是羊 1 / 狼 0，保底后为羊 1 / 狼 1。
+        CreatureLedger tiny = ledger();
+        tiny.configure(3, 8, 2, false, 30, 60);
+        for (long day = 1; day <= 10; day++) {
+            tiny.dailyRespawn(sim, 2, 3, day);
+        }
+        assertEquals(1, tiny.countOf("sheep"), "名册上限 3 时羊 1 头");
+        assertEquals(1, tiny.countOf("wolf"), "名册上限 3 时狼也应保底 1 头");
+        assertEquals(2, tiny.count(), "总数 1 + 1 = 2，不超总上限 3");
+
+        // 写死的期望值：名册上限 4 时羊 2、狼 1。
+        CreatureLedger four = ledger();
+        four.configure(4, 8, 2, false, 30, 60);
+        for (long day = 1; day <= 10; day++) {
+            four.dailyRespawn(sim, 2, 4, day);
+        }
+        assertEquals(2, four.countOf("sheep"), "名册上限 4 时羊 2 头");
+        assertEquals(1, four.countOf("wolf"), "名册上限 4 时狼 1 头");
+        assertEquals(3, four.count(), "总数 2 + 1 = 3");
+    }
+
+    @Test
     void wolves_still_replenish_after_days_of_simulation() {
         SandboxSim sim = fresh();
         int polity = sim.foundPolity("测试王国", 0xFF00FF00);
