@@ -183,9 +183,14 @@ public final class TerritoryArtLayer {
         }
         loggedBeamDisabled = false;
 
-        boolean orthographic = FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO;
-        if (orthographic) {
-            // 正俯视下光束退化成一条竖直细线，什么都看不出，直接不画（填充和边界照画）
+        // Item 294：正俯视下光束退化成一条看不见的细线，改成画「贴地光圈」；两者按正交权重交叉
+        // 淡入淡出 —— 俯瞰切换的那几帧（BLEND）里光束变淡、光圈变亮，不做 hard off。
+        FarTerrainClient.ProjectionMode mode = FarTerrainClient.currentProjectionMode();
+        float orthoWeight = mode == FarTerrainClient.ProjectionMode.ORTHO ? 1.0F
+                : mode == FarTerrainClient.ProjectionMode.BLEND ? ViewState.get().orthoWeight() : 0.0F;
+        float beamScale = 1.0F - orthoWeight;
+        float glowScale = orthoWeight;
+        if (!(beamScale > 0.0F) && !(glowScale > 0.0F)) {
             return;
         }
 
@@ -207,15 +212,20 @@ public final class TerritoryArtLayer {
                 beams.add(beam);
             }
         }
-        FarGeometry geometry = TerritoryBeam.build(beams, orthographic, rightX, rightZ);
+        drawBeamGeometry(TerritoryBeam.build(beams, false, rightX, rightZ, beamScale), modelView, projection);
+        drawBeamGeometry(TerritoryBeam.buildGroundGlow(beams, glowScale), modelView, projection);
+    }
+
+    /** 上传 + 画 + 立刻回收：光束 / 光圈每帧重建，顶点极少（一城一个四边形 / 一城几十个）。 */
+    private static void drawBeamGeometry(FarGeometry geometry, Matrix4f modelView, Matrix4f projection) {
         if (geometry.quadCount() == 0) {
             return;
         }
-        MeshUploader.MeshHandle beamHandle = UPLOADER.upload(geometry, false);
+        MeshUploader.MeshHandle handle = UPLOADER.upload(geometry, false);
         try {
-            drawGeometry(beamHandle, modelView, projection);
+            drawGeometry(handle, modelView, projection);
         } finally {
-            UPLOADER.close(beamHandle);
+            UPLOADER.close(handle);
         }
     }
 

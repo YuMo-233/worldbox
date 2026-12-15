@@ -42,6 +42,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
@@ -65,9 +66,10 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  *   <li><b>近景</b>：相机到人 ≤ 96 格，<b>并且</b>人（1.8 格高）在艺术缓冲上有 ≥ 24 像素 ——
  *       画原版生物外形（玩家王国用玩家皮肤 + {@link PlayerModel}，AI 城用 {@link VillagerModel}，
  *       士兵外面套一层铁盔甲）。画在主画面原生分辨率上。</li>
- *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 6 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
+ *   <li><b>中档</b>：不够近景，但屏幕高度 ≥ 2 像素 —— 画皮肤正面纸片（billboard，始终面向相机）。
  *       纸片走 {@code SandboxPixelRenderer} 的艺术分辨率缓冲，和精灵层同一遍，不许直接画主画面。</li>
- *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 6 像素的普通居民不画；<b>正交俯瞰段整盘都画成皮肤纸片</b>
+ *   <li><b>远处 / 俯瞰</b>：屏幕高度 &lt; 2 像素的一律交给纸片档（着色器抬到 2 艺术像素），
+ *       不再整批跳过 —— 近景里 231 格以外也有邻居在走；<b>正交俯瞰段整盘都画成皮肤纸片</b>
  *       （Item 110「俯瞰段同一批人显示成用皮肤渲染的纸片」）—— 人只有一两个艺术像素，所以
  *       {@code sprite.vsh} 按锚点把纸片放大到 {@link #OVERVIEW_MIN_PIXELS}，剔除也整段关掉。
  *       数据是「快照名册 ∪ 相机附近的居民实体」：快照里还没有的人（指令召的、刚实体化的）
@@ -95,20 +97,31 @@ public final class ResidentRenderer {
     public static final float NEAR_RADIUS = 96.0f;
     /** 近景最低屏幕高度（艺术缓冲像素）。 */
     public static final float NEAR_MIN_PIXELS = 24.0f;
-    /** 中档最低屏幕高度（艺术缓冲像素），再小就不画。 */
-    public static final float MID_MIN_PIXELS = 6.0f;
+    /**
+     * 中档最低屏幕高度（艺术缓冲像素）：纸片最小画到这么大。
+     *
+     * <p>Item 294 从 6 压到 2：6 像素时 1.8 格高的人在 771 像素/格（1080p 透视口径）下只能看到
+     * 231 格，再远整批 {@code statSkipped}，近景远处就「有房无人」。压到 2 之后可见距离约三倍，
+     * 剩下比 2 像素还小的由 {@code MinSpritePixels} 抬到这个数继续画，不再跳过。</p>
+     */
+    public static final float MID_MIN_PIXELS = 2.0f;
     /**
      * 俯瞰档纸片的最低投影尺寸（艺术缓冲像素，口径同 {@code sprite.vsh} 的 {@code px}）。
      *
      * <p>俯瞰相机离地 120+ 格时，一个人只有一两个艺术像素；直接按真实尺寸画就是脏点。
      * 俯瞰段把 {@code MinSpritePixels} 设成这个数，顶点着色器按锚点（脚底）等比放大，
-     * 画面上读作「一张皮肤纸片」。因为 {@code PixelsPerBlock} 是透视口径而投影是正交，
-     * 实际落盘高度 ≈ MinSpritePixels × dist / (眼高 − 海平面)：相机 y=190、人站在地面（y≈63）时
-     * 约 8 个艺术像素（≈32 屏幕像素）高；门禁场景里人悬空 y=130、离相机约 62 格时约 4 个艺术像素
-     * （≈16 屏幕像素）高。门禁按这些数各自算期望值，谁把这段放大改没了，纸片会缩回一两个艺术像素，
-     * 差分连通域和高度断言一起红。</p>
+     * 画面上读作「一张皮肤纸片」。正交段 {@code px} 由 {@code OrthoPixelsPerBlock} 算（不含
+     * {@code / dist}），放大后的高度就恒等于这个数，<b>不再随距离变化</b>（Item 294）。
+     * 854×480、像素档 4 的门禁机位下正好 16 屏幕像素，和旧口径的期望值一致。</p>
      */
-    public static final float OVERVIEW_MIN_PIXELS = 8.0f;
+    public static final float OVERVIEW_MIN_PIXELS = 4.0f;
+    /**
+     * 俯瞰档纸片的目标屏幕尺寸（设备像素）：正交段按 {@code pixelScale} 反算艺术像素，
+     * 结果钉在 3–5 屏幕像素之间（{@link #OVERVIEW_MIN_PIXELS} 是下限，{@link #OVERVIEW_MAX_PIXELS} 是上限）。
+     */
+    public static final float OVERVIEW_TARGET_DEVICE_PX = 4.0f;
+    /** 俯瞰档纸片的尺寸上限（艺术像素）：缩到最远也不许比这更大，纸片永远比同屏房子小一大圈。 */
+    public static final float OVERVIEW_MAX_PIXELS = 8.0f;
     /** 俯瞰档扫实体居民的半径（格）：和快照活跃半径同一个数，更远的本来也不在快照里。 */
     private static final double ENTITY_SCAN_RADIUS = 96.0d;
     /** 实体居民位置的变化检测量化（格）：小于这个的抖动不重建纸片批。 */
@@ -117,6 +130,12 @@ public final class ResidentRenderer {
     private static final long ENTITY_SCAN_MILLIS = 250L;
     /** 人物的世界高度（格）：判屏幕大小、给纸片当过尺寸用（和玩家碰撞箱一样高）。 */
     public static final float PERSON_HEIGHT = 1.8f;
+
+    /**
+     * 「远处纸片」的距离下限（格）。854×480、像素档 4 的机位下，旧 6 像素阈值约只画到 26 格，
+     * 压到 2 像素后可见距离被活跃半径（96 格）封顶；≥30 格起算「近景远处」的人。
+     */
+    public static final float MID_FAR_MIN_DIST = 30.0f;
 
     private static final float LIFT = 0.03f;
     private static final int SKIN_SIZE = 64;
@@ -138,6 +157,30 @@ public final class ResidentRenderer {
     private static int statSkipped;
     private static int statPlayerSkin;
     private static int statDefaultSkin;
+    /** 中档纸片里距离 ≥ {@link #MID_FAR_MIN_DIST} 的人数，以及这批纸片到相机的最近 / 最远距离。 */
+    private static int statMidFar;
+    private static float statMidNearest = Float.MAX_VALUE;
+    private static float statMidFarthest;
+
+    // 最近一帧的相机 / 视口数据：只给 {@link #midDistanceLine()} 的可见锚点现算用，不改绘制。
+    private static final Matrix4f LAST_MODEL_VIEW = new Matrix4f();
+    private static final Matrix4f LAST_PROJECTION = new Matrix4f();
+    private static final Vector4f ANCHOR_PROBE = new Vector4f();
+    private static boolean lastFrameValid;
+    private static boolean lastFrameOverview = true;
+    private static View[] lastViews;
+    private static double lastCamX;
+    private static double lastCamY;
+    private static double lastCamZ;
+    private static float lastYawDeg;
+    private static float lastPixelsPerBlock;
+    private static float lastNearRadius;
+    private static int lastWindowW;
+    private static int lastWindowH;
+    /** 末帧画布是不是世界锁死（画布坐标 = 棋盘坐标，屏幕位置还要过合成里的相机平移 / yaw / 缩放）。 */
+    private static boolean lastFrameLockedCanvas;
+    /** 锚点读数里最多列几个坐标（够门禁抽检用，别把日志撑爆）。 */
+    private static final int MAX_ANCHORS = 24;
 
     /** 画不画人（{@code /worldbox view residents off}）。关掉时三档统计照算，只是不落笔 —— 取证时
      * 同一机位拍「有人的」和「没人的」两张，差出来的就是居民像素，也顺手当性能对照。 */
@@ -193,6 +236,115 @@ public final class ResidentRenderer {
                 statActive, statNear, statMid, statSkipped, statPlayerSkin, statDefaultSkin);
     }
 
+    /**
+     * 中档纸片的距离读数：纸片总数、其中 ≥{@link #MID_FAR_MIN_DIST} 格的人数、这批纸片到相机的最近 / 最远距离。
+     *
+     * <p>近景（透视）段的纸片是贴地四边形，低俯角下几乎看成一条线，靠像素差分会把云 / 水面这类
+     * 自己会动的背景当成「人」。这条读数直接来自渲染器逐人的档位判定 —— 报出来的人就是这一帧
+     * 真地交给纸片档画的人，动画背景造不出这个数，故门禁用它证明「近景远处还有人」。</p>
+     */
+    public static String midDistanceLine() {
+        String head;
+        if (statMid <= 0) {
+            head = "居民距离 纸片=0 远段=0 最近=- 最远=-";
+        } else {
+            // 俯瞰段 statMid 有值但没有逐人距离（未走近景分支），距离位输出 "-"，别打出 Float.MAX_VALUE。
+            String nearest = statMidNearest == Float.MAX_VALUE ? "-" : String.format(java.util.Locale.ROOT, "%.0f", statMidNearest);
+            String farthest = statMidFarthest > 0.0f ? String.format(java.util.Locale.ROOT, "%.0f", statMidFarthest) : "-";
+            head = String.format(java.util.Locale.ROOT,
+                    "居民距离 纸片=%d 远段=%d 最近=%s 最远=%s",
+                    statMid, statMidFar, nearest, farthest);
+        }
+        return head + " " + anchorLine();
+    }
+
+    /**
+     * 俯瞰段「居民点分布」读数：这批纸片分属几座城、每座城各多少人、一共多少点。
+     *
+     * <p>门禁用它证明俯瞰画面里的居民点<b>成批且跨城</b>。档位计数（{@code 纸片=N}）只能说明有多少人被
+     * 分了档，说不出「是不是只有中央那一两个」—— 上一轮云端就是这么假过的：{@code 纸片=2} 也算过。
+     * 每城人数是本帧真实画出来的 {@link View} 分组结果，不是估算。</p>
+     */
+    public static String overviewDistributionLine() {
+        if (!lastFrameValid || !lastFrameOverview || lastViews == null || lastViews.length == 0) {
+            return "居民分布 城=0 各城=- 点=0";
+        }
+        java.util.TreeMap<Integer, Integer> byCity = new java.util.TreeMap<>();
+        for (View view : lastViews) {
+            byCity.merge(view.cityId, 1, Integer::sum);
+        }
+        StringBuilder per = new StringBuilder();
+        for (Integer count : byCity.values()) {
+            if (per.length() > 0) {
+                per.append('/');
+            }
+            per.append(count);
+        }
+        if (per.length() == 0) {
+            per.append('-');
+        }
+        return "居民分布 城=" + byCity.size() + " 各城=" + per + " 点=" + lastViews.length;
+    }
+
+    /**
+     * 上一帧「真会被着色器画出来、且落在视锥内」的纸片锚点（它们在世界里的投影点，设备像素）。
+     *
+     * <p>档位计数只说明有多少人被分了档，不说明他们在相机前面 / 屏幕上有没有像素；
+     * 这条读数把每个纸片人的锚点投到屏幕坐标，门禁再拿「居民 off / on」两张图在这些锚点小窗里
+     * 做差分 —— 有变化才叫画出来了。判定照抄 {@code sprite.vsh}：近景模型不算纸片，
+     * 水平距离 {@code dxz < NearCullRadius} 的人着色器直接丢，不算。</p>
+     */
+    private static String anchorLine() {
+        if (!lastFrameValid || lastFrameOverview || lastViews == null || lastWindowW <= 0 || lastWindowH <= 0) {
+            return "窗口=0x0 锚点=0:";
+        }
+        if (lastFrameLockedCanvas) {
+            // 世界锁死画布投出来的是棋盘像素，屏幕上还要经 sandbox_post.fsh 的相机平移 / yaw / 缩放合成
+            // （见 SandboxPixelRenderer.LockedUv）。这里不复刻那套映射，宁可报「没有锚点」也不报错的窗口坐标；
+            // 取证机位都在近景段（画布 = 屏幕 / 像素档，直接映射成立），不受影响。
+            return "窗口=0x0 锚点=0:";
+        }
+        float[] basis = new float[4];
+        SpriteMath.uprightBasis(lastYawDeg, basis);
+        // 纸片贴地沿屏幕「上」方向铺 1.85 格（sprite.vsh：world.y = Anchor.y），锚点取纸片中间。
+        final float mid = 0.925f;
+        StringBuilder coords = new StringBuilder();
+        int total = 0;
+        int listed = 0;
+        for (View v : lastViews) {
+            float dx = (float) (v.x - lastCamX);
+            float dz = (float) (v.z - lastCamZ);
+            float dy = (float) (v.feetY - lastCamY);
+            float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            float px = lastPixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
+            if (dist <= lastNearRadius && px >= NEAR_MIN_PIXELS) {
+                continue;
+            }
+            if (Math.sqrt(dx * dx + dz * dz) < lastNearRadius) {
+                continue;
+            }
+            ANCHOR_PROBE.set(v.x + mid * basis[2], v.feetY, v.z + mid * basis[3], 1.0f);
+            ANCHOR_PROBE.mul(LAST_MODEL_VIEW).mul(LAST_PROJECTION);
+            float w = ANCHOR_PROBE.w;
+            if (w <= 1.0e-4f) {
+                continue;
+            }
+            float nx = ANCHOR_PROBE.x / w;
+            float ny = ANCHOR_PROBE.y / w;
+            float nz = ANCHOR_PROBE.z / w;
+            if (nx < -1.0f || nx > 1.0f || ny < -1.0f || ny > 1.0f || nz < -1.0f || nz > 1.0f) {
+                continue;
+            }
+            total++;
+            if (listed < MAX_ANCHORS) {
+                coords.append(' ').append(Math.round((nx * 0.5f + 0.5f) * lastWindowW))
+                        .append(',').append(Math.round((1.0f - (ny * 0.5f + 0.5f)) * lastWindowH));
+                listed++;
+            }
+        }
+        return "窗口=" + lastWindowW + "x" + lastWindowH + " 锚点=" + total + ":" + coords;
+    }
+
     // ---------------------------------------------------------------- 模型（懒烘焙）
 
     private static EntityModelSet bakedFrom;
@@ -235,14 +387,18 @@ public final class ResidentRenderer {
      *
      * @param viewWidth  / {@code viewHeight} 这一遍渲染的画布尺寸（像素管线开着时是艺术分辨率）
      * @param pixelScale 一个艺术像素等于几个屏幕像素（直画路径传 1）
+     * @param lockedCanvasDensity 世界锁死画布的密度（一格几个画布像素，棋盘投影恒为 1）；
+     *        &gt;0 时正交纸片口径直接用它，不再从 {@code viewHeight / 2×视野半高} 反算 —— 锁死画布是
+     *        1 画布像素 = 1 格，按相机半高反算会多出 {@code boardSize/(2×视野半高)} 倍。透视 / 非锁死传 0。
      */
     public static void frame(Camera camera, Matrix4f modelView, Matrix4f projection,
-                             int viewWidth, int viewHeight, float pixelScale) {
+                             int viewWidth, int viewHeight, float pixelScale, float lockedCanvasDensity) {
         NEAR.clear();
         resetStats();
 
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
+        lastFrameValid = false;
         if (snapshot == null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             releaseBatches();
             return;
@@ -258,11 +414,27 @@ public final class ResidentRenderer {
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
         if (views.length == 0) {
+            lastFrameValid = false;
             releaseBatches();
             return;
         }
 
         float pixelsPerBlock = SpriteMath.pixelsPerBlock(Math.max(1, viewHeight), FarTerrainClient.fovY(minecraft));
+        // 正交段「一格投多少艺术像素」= 画布高 / (2 × 正交视野半高)。透视段传 0，让着色器走原公式。
+        // 这两个数一起把俯瞰纸片钉成固定屏幕尺寸（3–5 设备像素），不再随距离放大。
+        float orthoPixelsPerBlock = 0.0f;
+        if (lockedCanvasDensity > 0.0f) {
+            orthoPixelsPerBlock = lockedCanvasDensity;
+        } else if (FarTerrainClient.currentProjectionMode() == FarTerrainClient.ProjectionMode.ORTHO) {
+            double viewHalfHeight = FarTerrainClient.viewHalfHeight(minecraft);
+            if (viewHalfHeight > 0.0) {
+                orthoPixelsPerBlock = (float) (viewHeight / (2.0 * viewHalfHeight));
+            }
+        }
+        float overviewMinPixels = Math.max(OVERVIEW_MIN_PIXELS,
+                OVERVIEW_TARGET_DEVICE_PX / Math.max(pixelScale, 0.05f));
+        overviewMinPixels = Math.min(overviewMinPixels, Math.max(OVERVIEW_MIN_PIXELS, OVERVIEW_MAX_PIXELS));
+        float spriteMinPixels = overview ? overviewMinPixels : MID_MIN_PIXELS;
         // 近景半径：人缩到 NEAR_MIN_PIXELS 以下的距离。屏幕越高这个半径越大，所以和 96 格取小 ——
         // 「近景」两个条件（≤96 格 且 ≥24 px）等价于「距相机 ≤ 这个半径」。
         float nearRadius = Math.min(NEAR_RADIUS,
@@ -277,15 +449,28 @@ public final class ResidentRenderer {
                 float distSq = dx * dx + dy * dy + dz * dz;
                 float dist = (float) Math.sqrt(distSq);
                 float px = pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
+                float dxz = (float) Math.sqrt(dx * dx + dz * dz);
                 if (dist <= nearRadius && px >= NEAR_MIN_PIXELS) {
                     statNear++;
                     if (enabled) {
                         NEAR.add(resident.near());
                     }
-                } else if (px >= MID_MIN_PIXELS) {
-                    statMid++;
-                } else {
+                } else if (dxz < nearRadius) {
+                    // 照着色器口径算：sprite.vsh 对水平距离 < NearCullRadius 的纸片直接丢顶点（不出像素）。
+                    // 三维距离看着远（头顶上下方的）、水平却还在近景圈里的这种人，记跳过而不是纸片。
                     statSkipped++;
+                } else {
+                    // Item 294：比 2 像素还小的人不再整批丢掉，交给纸片档（MinSpritePixels 抬到 2 像素）继续画。
+                    statMid++;
+                    if (dist >= MID_FAR_MIN_DIST) {
+                        statMidFar++;
+                    }
+                    if (dist < statMidNearest) {
+                        statMidNearest = dist;
+                    }
+                    if (dist > statMidFarthest) {
+                        statMidFarthest = dist;
+                    }
                 }
             }
         } else {
@@ -296,14 +481,32 @@ public final class ResidentRenderer {
             statSkipped = 0;
         }
 
+        // 记下本帧的相机 / 视口，给 midDistanceLine() 现算可见锚点（只读快照值，不参与绘制）。
+        LAST_MODEL_VIEW.set(modelView);
+        LAST_PROJECTION.set(projection);
+        lastViews = views;
+        lastCamX = cameraPos.x;
+        lastCamY = cameraPos.y;
+        lastCamZ = cameraPos.z;
+        lastYawDeg = camera.getYRot();
+        lastPixelsPerBlock = pixelsPerBlock;
+        lastNearRadius = nearRadius;
+        lastWindowW = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getWidth();
+        lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
+        lastFrameOverview = overview;
+        lastFrameLockedCanvas = lockedCanvasDensity > 0.0f;
+        lastFrameValid = true;
+
         if (enabled) {
-            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview);
+            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
+                    orthoPixelsPerBlock, spriteMinPixels);
         }
     }
 
     /** 纸片绘制：批已经按贴图分好，这里只设 uniform + 逐批画。 */
     private static void drawBillboards(Camera camera, Matrix4f modelView, Matrix4f projection,
-                                       float pixelsPerBlock, float nearRadius, boolean overview) {
+                                       float pixelsPerBlock, float nearRadius, boolean overview,
+                                       float orthoPixelsPerBlock, float spriteMinPixels) {
         if (statMid == 0 || batches.isEmpty()) {
             return;
         }
@@ -328,11 +531,13 @@ public final class ResidentRenderer {
             shader.safeGetUniform("CameraPos").set((float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
             shader.safeGetUniform("YawCS").set(yawCos, yawSin);
             shader.safeGetUniform("PixelsPerBlock").set(pixelsPerBlock);
-            // 着色器剔除：近于 nearRadius 的交给近景模型，小于 6 像素的交给「不画」。
-            // 俯瞰段这两个条件都不成立（整盘都是纸片，人只有一两个像素），所以关掉剔除、开最小尺寸放大。
+            // 着色器剔除只看近景半径（近于 nearRadius 的交给真模型）；像素阈值不再是丢弃条件，
+            // 一律由 MinSpritePixels 抬到可读尺寸继续画（Item 294）。
             shader.safeGetUniform("NearCullRadius").set(overview ? -1.0f : nearRadius);
-            shader.safeGetUniform("MinPixels").set(overview ? 0.0f : MID_MIN_PIXELS);
-            shader.safeGetUniform("MinSpritePixels").set(overview ? OVERVIEW_MIN_PIXELS : 0.0f);
+            shader.safeGetUniform("MinPixels").set(0.0f);
+            shader.safeGetUniform("MinSpritePixels").set(spriteMinPixels);
+            // 正交段按「一格投多少艺术像素」算，透视段留 0（着色器退回 /dist 公式）。
+            shader.safeGetUniform("OrthoPixelsPerBlock").set(orthoPixelsPerBlock);
             shader.safeGetUniform("DebugMode").set(0.0f);
             for (Batch batch : batches) {
                 batch.draw(minecraft, modelView, projection, shader);
@@ -645,6 +850,9 @@ public final class ResidentRenderer {
         statSkipped = 0;
         statPlayerSkin = 0;
         statDefaultSkin = 0;
+        statMidFar = 0;
+        statMidNearest = Float.MAX_VALUE;
+        statMidFarthest = 0.0f;
     }
 
     /** 换世界 / 重进时把批和缓存扔掉（下一次 frame 重建）。 */

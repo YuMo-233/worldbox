@@ -95,6 +95,16 @@ public final class SimSnapshot {
      */
     public static final int MAX_RESIDENTS_IN_SNAPSHOT = 256;
 
+    /**
+     * 俯瞰段每座城抽多少居民补进快照（{@code SandboxSim#boardResidentSpots}）。
+     *
+     * <p>活跃集只覆盖玩家周围 {@code ACTIVE_RADIUS} 格；镜头拉到正交俯瞰时整张盘都在画面里，
+     * 那个圈外一个人都不发，画面就只剩中央 1~2 个点。所以活跃集占不满名额时，用每城
+     * {@value} 人的抽样把剩下的名额补满 —— 名额上限仍是 {@link #MAX_RESIDENTS_IN_SNAPSHOT}，
+     * 包体不变大。近景段活跃集本来就占满名额，这段一个都不加，口径与之前完全一致。</p>
+     */
+    public static final int BOARD_SAMPLE_PER_CITY = 64;
+
     /** 选中的是什么：没有 / 城 / 军队。 */
     public static final int SELECT_NONE = 0;
     public static final int SELECT_CITY = 1;

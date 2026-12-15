@@ -205,7 +205,7 @@ public final class SandboxPixelRenderer {
             // 近景模型的清单也在这里算好，等 AFTER_ENTITIES 的 LOWEST 阶段画主画面
             ResidentRenderer.frame(event.getCamera(), modelView,
                     FarTerrainClient.wideProjection(event.getProjectionMatrix()),
-                    screenWidth, screenHeight, 1.0f);
+                    screenWidth, screenHeight, 1.0f, 0.0f);
             return;
         }
 
@@ -340,7 +340,8 @@ public final class SandboxPixelRenderer {
                 }
                 // 居民纸片：和精灵层同一个艺术分辨率缓冲（ADR 0012 / 0015），不许直接画主画面
                 ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
-                        artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale);
+                        artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
+                        worldLocked ? 1.0f : 0.0f);
             } finally {
                 RenderSystem.setShaderFogStart(fogStart);
                 RenderSystem.setShaderFogEnd(fogEnd);
@@ -349,7 +350,8 @@ public final class SandboxPixelRenderer {
         } else {
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
             ResidentRenderer.frame(event.getCamera(), canvasView, residentProjection,
-                    artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale);
+                    artWidth, artHeight, worldLocked ? (float) pixelsPerCell : artScale,
+                    worldLocked ? 1.0f : 0.0f);
         }
 
         // ---- 海面：世界锁死画布装不下棋盘外的「回」字海环，直接画进主画面 ----
