@@ -67,7 +67,7 @@ public final class EndingCommands {
                 .then(Commands.literal("toast")
                         .then(Commands.argument("id", StringArgumentType.word())
                                 .executes(context -> achToast(context.getSource(),
-                                        StringArgumentType.getString(context, "id"))))));
+                                        StringArgumentType.getString(context, "id"))));
 
         CommandNode<CommandSourceStack> worldbox = event.getDispatcher().getRoot().getChild("worldbox");
         if (worldbox == null) {
