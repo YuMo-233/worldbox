@@ -251,6 +251,35 @@ class CreatureLedgerTest {
         assertEquals(40, restored.city(1).population, "城的人口也要照常恢复");
     }
 
+    // ---------------------------------------------------------------- 附：Item 320 改前/改后对照测量
+
+    @Test
+    void item320_measure_same_seed() {
+        SandboxSim sim = fresh();
+        sim.foundPolity("测试王国", 0xFF00FF00);
+        sim.foundCityForce(1, 100, 100, 40, "测试城");
+        CreatureLedger ledger = ledger();
+        ledger.configure(64, 8, 2, false, 30, 60);
+        for (long day = 1; day <= 60; day++) {
+            ledger.dailyRespawn(sim, 2, 64, day);
+        }
+        System.out.println("[item320][respawn] seed=" + SEED + " days=60 cap=64 perDay=2 sheep="
+                + ledger.countOf("sheep") + " wolf=" + ledger.countOf("wolf") + " total=" + ledger.count());
+
+        for (int days : new int[]{30, 60, 120, 200}) {
+            SandboxSim world = fresh();
+            world.foundPolity("测试王国", 0xFF00FF00);
+            world.foundCityForce(1, 100, 100, 40, "测试城");
+            world.creatures().configure(64, 8, 2, false, 30, 60);
+            for (int d = 0; d < days; d++) {
+                world.tick();
+            }
+            System.out.println("[item320][tick] seed=" + SEED + " days=" + days + " cap=64 perDay=2 sheep="
+                    + world.creatures().countOf("sheep") + " wolf=" + world.creatures().countOf("wolf")
+                    + " total=" + world.creatures().count());
+        }
+    }
+
     // ---------------------------------------------------------------- 附：袭城不改旗
 
     @Test
