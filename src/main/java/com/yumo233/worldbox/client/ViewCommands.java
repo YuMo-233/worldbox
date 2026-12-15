@@ -135,7 +135,7 @@ public final class ViewCommands {
                                 .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))))
                 // Item 332：远景树精灵层的读数口 —— 数的是客户端手里那张真实树位置表
                 .then(Commands.literal("trees")
-                        .executes(context -> treesAll(context.getSource())))
+                        .executes(context -> treesAll(context.getSource()))
                         .then(Commands.literal("count")
                                 .then(Commands.argument("tag",
                                                 com.mojang.brigadier.arguments.StringArgumentType.word())
