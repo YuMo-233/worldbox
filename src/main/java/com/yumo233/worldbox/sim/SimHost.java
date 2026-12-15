@@ -235,9 +235,12 @@ public final class SimHost {
     /** 空壳：地形 + 配置就位，但一个王国都没有。{@link #create} 与 {@link #startEmpty} 共用。 */
     private static SandboxSim shell(ServerLevel level) {
         SimEnvironment env = environmentFactory.apply(level);
-        int size = env.size();
-        int seaLevel = env.seaLevel();
-        SandboxSim sim = new SandboxSim(deriveSeed(level), size, buildTerrain(level, size, seaLevel));
+        return shellOf(level, deriveSeed(level), env.size(), env.seaLevel());
+    }
+
+    /** {@link #shell} 的本体：种子与边长由调用方给，其余照样板配置。 */
+    private static SandboxSim shellOf(ServerLevel level, long seed, int size, int seaLevel) {
+        SandboxSim sim = new SandboxSim(seed, size, buildTerrain(level, size, seaLevel));
         sim.setSettleMinDistance(settings.settleMinDistance());
         sim.setTechFoodThreshold(settings.techFoodThreshold());
         sim.setMarchSpeed(settings.marchSpeed());
@@ -638,6 +641,17 @@ public final class SimHost {
     public static long seedOf(MinecraftServer server) {
         ServerLevel level = server == null ? null : server.getLevel(sandboxDimension);
         return level == null ? 0L : deriveSeed(level);
+    }
+
+    /**
+     * 按指定边长造一台<b>不挂进 {@link #SIMS}</b>的模拟核心，配置与 {@link #shell} 完全一致。
+     *
+     * <p>给「自己钉世界尺寸」的用例用：沙盘边长可配（{@code sandbox.size}），而靠最远点采样撒落点
+     * 的用例在换尺寸后会假红，钉死边长才可复现。地形、行军速度、备战期、野兽层都走同一套实际配置，
+     * 否则量到的节奏不是玩家真正会遇到的那个。</p>
+     */
+    public static SandboxSim detachedSandbox(ServerLevel level, long seed, int size, int seaLevel) {
+        return shellOf(level, seed, size, seaLevel);
     }
 
     /**

@@ -30,13 +30,13 @@ import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
+import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
-import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
@@ -435,16 +435,24 @@ public class M6GameTest {
      * 开战判据按 512 盘标定，所以这里固定 512 铺一遍，读数是可复现的。</p>
      *
      * <p>铺砖路径与 {@link SetupService#three} 相同（同一套 {@link SetupSites} 选点、同一条
-     * {@link SandboxSim#foundCityForce} 建城），只是不经过 server 世界生成器，改用全陆地地形，
-     * 于是不受 run 配置的沙盘尺寸摆布。真实 server 铺城那条路由 m6a 覆盖。</p>
+     * {@link SandboxSim#foundCityForce} 建城），地形与各项配置走 {@link SimHost#detachedSandbox}，
+     * 跟真沙盘同一套（真高度图 / 行军速度 / 备战期 / 野兽层），只有边长是本用例钉的。
+     * 真实 server 铺城那条路由 m6a 覆盖。</p>
+     *
+     * <p><b>为什么不能图省事用「全陆地」地形</b>：兵力差是战争的门槛，而兵力差来自地形肥力
+     * （{@link SimRules#terrainFoodYield}）。全平地让三国扩张得一模一样，300 天里兵力始终贴着
+     * 1.0 倍，谁都够不到开战门槛——量出来的是「地形太公平」，不是外交逻辑。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6d")
     public static void m6b_war_breaks_out_in_real_world(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(THREE_SEED, PINNED_BOARD, SimTerrain.allLand());
-        int seaLevel = 63;
+        ServerLevel sandbox = sandboxLevel(helper);
+        int seaLevel = SandboxParams.SEA_LEVEL;
+        SandboxSim sim = SimHost.detachedSandbox(sandbox, SimHost.deriveSeed(sandbox),
+                PINNED_BOARD, seaLevel);
         int margin = CityPlots.buildRadius(2) + 2;
+        SandboxHeightmap map = SandboxHeightmapFactory.build(sandbox, PINNED_BOARD, seaLevel);
         SetupSites.Grid grid = SetupSites.buildGrid(PINNED_BOARD, seaLevel,
-                sim.settleMinDistance(), (x, z) -> seaLevel + 20, new int[0]);
+                sim.settleMinDistance(), map::topSolidAt, new int[0]);
         int[][] sites = SetupSites.planTriangle(THREE_SEED, grid, THREE_COUNT,
                 sim.settleMinDistance(), margin);
         if (sites == null || sites.length != THREE_COUNT) {
@@ -457,8 +465,6 @@ public class M6GameTest {
             sim.foundCityForce(polityId, sites[id - 1][0], sites[id - 1][1],
                     populations[id - 1], null);
         }
-        sim.creatures().configure(SimRules.CREATURE_ROSTER_CAP, SimRules.CREATURE_AI_PERIOD_TICKS,
-                0, false, 30, 60);
         int[] actualPopulations = new int[sim.cities().size()];
         int at = 0;
         for (City city : sim.cities()) {
