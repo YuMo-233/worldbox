@@ -16,7 +16,6 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import com.yumo233.worldbox.net.SimStateRecord;
 
 /**
  * 居民名册（ADR 0018 / Item 110 分期 A1）的账本不变量。

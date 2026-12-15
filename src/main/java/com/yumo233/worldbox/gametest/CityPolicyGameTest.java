@@ -150,14 +150,14 @@ public class CityPolicyGameTest {
         int city = sim.foundCityForce(polity, 100, 100, 120, "甲城");
         sim.setCityPolicy(city, CityPolicy.MUSTER);
 
-        com.yumo233.worldbox.net.SimStateRecord state = sim.currentState();
-        check(state.dataVersion == com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION,
-                "存档版本应是 " + com.yumo233.worldbox.net.SimStateRecord.DATA_VERSION + "，实际 " + state.dataVersion);
+        com.yumo233.worldbox.sim.SimStateRecord state = sim.currentState();
+        check(state.dataVersion == com.yumo233.worldbox.sim.SimStateRecord.DATA_VERSION,
+                "存档版本应是 " + com.yumo233.worldbox.sim.SimStateRecord.DATA_VERSION + "，实际 " + state.dataVersion);
         check("muster".equals(state.cities.get(0).policyId()),
                 "存出去的政策词应是 muster，实际 " + state.cities.get(0).policyId());
 
         SandboxSim revived = new SandboxSim(SEED, SIZE);
-        revived.restoreState(com.yumo233.worldbox.net.SimStateRecord.decode(state.encode()));
+        revived.restoreState(com.yumo233.worldbox.sim.SimStateRecord.decode(state.encode()));
         check(revived.city(city) != null && revived.city(city).policy == CityPolicy.MUSTER,
                 "读回来政策必须原样（征兵）");
         check(revived.city(city).troops == 18, "读回来的驻军也该是征兵档的数（120 人 → 12 × 1.5），实际 "
@@ -168,10 +168,10 @@ public class CityPolicyGameTest {
         int oldPolity = oldSim.foundPolity("测", 0xFFFF0000);
         int oldCity = oldSim.foundCityForce(oldPolity, 100, 100, 120, "甲城");
         oldSim.setCityPolicy(oldCity, CityPolicy.DEFEND);
-        com.yumo233.worldbox.net.SimStateRecord v2 = oldSim.currentState();
+        com.yumo233.worldbox.sim.SimStateRecord v2 = oldSim.currentState();
         v2.dataVersion = 2; // 伪装成外交第一批的老档
-        com.yumo233.worldbox.net.SimStateRecord back =
-                com.yumo233.worldbox.net.SimStateRecord.decode(v2.encode());
+        com.yumo233.worldbox.sim.SimStateRecord back =
+                com.yumo233.worldbox.sim.SimStateRecord.decode(v2.encode());
         check(back.dataVersion == 2, "v2 存档必须还能读，实际版本 " + back.dataVersion);
         check("expand".equals(back.cities.get(0).policyId()), "v2 老档没有政策字段，一律补 expand，实际 "
                 + back.cities.get(0).policyId());

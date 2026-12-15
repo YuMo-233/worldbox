@@ -204,7 +204,7 @@ class CreatureLedgerTest {
         wolf.state = CreatureState.HUNT;
         wolf.targetCreatureId = sheep.id;
 
-        com.yumo233.worldbox.net.SimStateRecord state = sim.currentState();
+        SimStateRecord state = sim.currentState();
         assertNotNull(state.creatures, "存档里应带野兽块");
         assertEquals(2, state.creatures.size(), "野兽块应有两条");
 
@@ -236,12 +236,12 @@ class CreatureLedgerTest {
         sim.foundPolity("测试王国", 0xFF00FF00);
         sim.foundCityForce(1, 100, 100, 40, "测试城");
 
-        com.yumo233.worldbox.net.SimStateRecord state = sim.currentState();
+        SimStateRecord state = sim.currentState();
         // 手工降版到 v4（还没有野兽块）：编码出来就是一份老档。
         state.dataVersion = 4;
         byte[] bytes = state.encode();
-        com.yumo233.worldbox.net.SimStateRecord decoded =
-                com.yumo233.worldbox.net.SimStateRecord.decode(bytes);
+        SimStateRecord decoded =
+                SimStateRecord.decode(bytes);
         assertEquals(4, decoded.dataVersion, "老档版本号要读回来");
 
         SandboxSim restored = fresh();
