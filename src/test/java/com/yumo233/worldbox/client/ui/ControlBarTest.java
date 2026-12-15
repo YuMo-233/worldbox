@@ -44,10 +44,12 @@ class ControlBarTest {
             assertEquals(box.id(), SetupHitTest.hit(boxes, box.x() + box.width() / 2.0d,
                     box.y() + box.height() / 2.0d), "点 " + box.id() + " 的中心却命中了别的格子");
         }
-        // 8× 的右边缘外一像素属于「+1 年」，不属于 8×：格子边界是左闭右开。
+        // 格子边界左闭右开：8× 的右边沿那一像素已经不算 8×（落在格子缝里 → 不命中，交还原版），
+        // 再往右一格才是「+1 年」。点错格这种事就是这么发生的（差一个格子宽）。
         double eightRight = centerX(boxes, "ctl-speed-8") + 12;
         assertNotEquals("ctl-speed-8", SetupHitTest.hit(boxes, eightRight, 49));
-        assertEquals(ControlBar.YEAR, SetupHitTest.hit(boxes, eightRight, 49));
+        assertNull(SetupHitTest.hit(boxes, eightRight, 49));
+        assertEquals(ControlBar.YEAR, SetupHitTest.hit(boxes, eightRight + 3, 49));
     }
 
     @Test

@@ -751,7 +751,12 @@ public final class AuiHud {
      * 桥上接不住的点（上帝面板那些 AUI 格子）交给装桥之前那份处理器（AUI 自己注册的）。</p>
      */
     private static void ensureInputBridge() {
-        if (controlBarBridge != null) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            // 有界面开着时注入槽归那个界面（设置页 / 外交面板自己会挂），别抢。
+            return;
+        }
+        if (AiscaffoldBridge.isCurrent(controlBarBridge)) {
             return;
         }
         controlBarBridge = AiscaffoldBridge.install("HUD 控制条", (guiX, guiY, button) -> {

@@ -79,6 +79,20 @@ final class AiscaffoldBridge {
         }
     }
 
+    /** 槽里现在还是不是这一份桥（界面开开关关会把槽让出去，HUD 靠它判断要不要重装）。 */
+    static boolean isCurrent(Object handle) {
+        if (handle == null) {
+            return false;
+        }
+        Object proxy = handle instanceof Bridge bridge ? bridge.proxy() : handle;
+        try {
+            Class<?> hooks = Class.forName(HOOKS);
+            return hooks.getMethod("handler").invoke(null) == proxy;
+        } catch (Throwable throwable) {
+            return false;
+        }
+    }
+
     /** 把调用转给装之前那份处理器；它没有或抛异常，就当没接管。 */
     private static Object delegate(Class<?> handlerType, Object target, String name, Object[] args) {
         if (target == null) {
