@@ -35,6 +35,13 @@ NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=180; NEAR_PITCH=40
 # B 中远正交：城1 正上方，vhh≈321 → 中远档（世界锁死画布 + 精灵照画）。
 MID_X=480; MID_Y=470; MID_Z=768; MID_YAW=0; MID_PITCH=90
 # C 最远正交：盘北缘入画，vhh≈504 → 最远档（精灵不画、平滑采样）。
+#
+# 方向映射（和 sandbox_post.fsh 的 WorldLocked 分支同一套，别在判据里另猜）：
+#   屏幕上方向 = dirUp = (-sin yaw, cos yaw)，yaw=0 → 屏幕上 = 世界 +Z（南）。
+#   相机在 z=300 俯视、vhh≈505.6 → 覆盖 z∈[-204,804]；北缘 z=0 落在
+#   屏幕自顶 (300.5+505.6)/(2*505.6) ≈ 0.798H 处（盘外海环在边界**下方**）。
+#   所以判据的 BOUNDARY_FRAC=0.798 是「自顶」口径；换成 yaw=180 会翻到 0.202H。
+#   判据另有 ③-0 从实测 CAMERA-C + BAND-C 反推边界行做对账，两者对不上就判红。
 FAR_X=512; FAR_Y=700; FAR_Z=300; FAR_YAW=0; FAR_PITCH=90
 
 read_after() {  # read_after <label> <pat> <runner> <cmd>
@@ -127,6 +134,9 @@ sleep 18
 cli '/worldbox view force overview'
 sleep 3
 srv_read CAMERA-C 'has the following entity data' '/data get entity @a[limit=1] Pos'
+# 判据要靠相机**实际 yaw** 决定海带方向（yaw=0 屏幕上 = +Z，北缘在自顶 0.798H；
+# yaw=180 屏幕上 = -Z，北缘在自顶 0.202H）。这里把朝向一并读出来，别让判据猜。
+srv_read ROT-C 'has the following entity data' '/data get entity @a[limit=1] Rotation'
 cli_read BAND-C '像素档位' '/worldbox view pixel'
 cli '/worldbox view residents off'
 sleep 4

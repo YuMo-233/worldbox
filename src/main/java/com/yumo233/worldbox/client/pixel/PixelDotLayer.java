@@ -40,6 +40,8 @@ public final class PixelDotLayer {
     private static final int DOT_FOOTPRINT_PX = 1;
     /** 补出来的点总数上限：名册可能爆量（云端一轮名册 1427 人），顶点不受控会拖垮帧率。 */
     private static final int MAX_DOTS = 20000;
+    /** 居民点颜色：亮灰白，已按 {@link FarGeometry} 的顶点格式 {@code 0xAABBGGRR} 打包（R=G=B 所以看不出序）。 */
+    private static final int RESIDENT_DOT_COLOR = 0xFFFCFCF8;
 
     /** 这一帧画了多少点（诊断行用）：居民点数、城点数、一个点盖住几格。 */
     public record Result(int residentDots, int cityDots, int footprint) {
@@ -80,25 +82,34 @@ public final class PixelDotLayer {
         // 居民点：亮灰白；盖成一整块，免得一个人画出几个点。
         for (int i = 0; i < residentCap; i++) {
             SimSnapshot.ResidentInfo r = residents.get(i);
-            int groundY = FarTerrainClient.surfaceYAt((int) r.x(), (int) r.z());
+            // 落点高度必须用**地形画出来的顶面**（renderedTopYAt），不能用高度图的 surfaceYAt：
+            // 细层只在格原点采一次高度、整格铺平顶，粗层取整格最高——用 surfaceYAt 算出来的
+            // 点会落在格内凸起的地皮下面，正交俯视下被地形整片挡掉，一个像素都出不来
+            // （Item 69 实机零像素就是这么来的，见 VoxelSurface#renderedTopY 的注释）。
+            int groundY = FarTerrainClient.renderedTopYAt(
+                    (int) Math.floor(r.x()), (int) Math.floor(r.z()));
             if (groundY < 0) {
                 groundY = TerritoryClaim.FALLBACK_Y;
             }
+            // 居民坐标已经是连续世界坐标（SimSnapshot.ResidentInfo#x/z 是浮点格位置），
+            // 画布 1 格 = 1 像素，直接用它定位；再加 0.5 会整体偏半格。
             q = addQuad(positions, colors, quadVerts, q,
-                    r.x() + 0.5F + offset, groundY + 0.5F, r.z() + 0.5F + offset,
-                    size, 0xFFFCFCF8);
+                    r.x() + offset, groundY + 0.5F, r.z() + offset,
+                    size, RESIDENT_DOT_COLOR);
         }
         int residentsDrawn = q;
         // 城点：政体色，块比居民点大一圈（城的标记要更醒目，至少 2 格）。
         for (int i = 0; i < cityCap; i++) {
             SimSnapshot.CityInfo city = cities.get(i);
-            int groundY = FarTerrainClient.surfaceYAt(city.x(), city.z());
+            // 城点同理：用渲染顶面，别用高度图（见居民点那段注释）。
+            int groundY = FarTerrainClient.renderedTopYAt(city.x(), city.z());
             if (groundY < 0) {
                 groundY = TerritoryClaim.FALLBACK_Y;
             }
             q = addQuad(positions, colors, quadVerts, q,
+                    // 城的 x/z 是整格索引（CityInfo），补 +0.5 落到格心才对。
                     city.x() + 0.5F, groundY + 0.6F, city.z() + 0.5F,
-                    size * 2.0F, snapshot.polityColor(city.polityId()));
+                    size * 2.0F, TerritoryClaim.packColor(snapshot.polityColor(city.polityId()), 255));
         }
         if (q == 0) {
             return Result.EMPTY;
@@ -158,6 +169,10 @@ public final class PixelDotLayer {
         ShaderInstance shader = GameRenderer.getPositionColorShader();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+        // 深度测试要**显式**钉住，不能靠上一个阶段留下什么状态：这条管线的前一处若刚好关了
+        // 深度测试（精灵层就关），点会盖到地形前面；若开着而落点又在渲染顶面之下，点会被整片
+        // 挡掉。落点高度已经改成 renderedTopYAt（和地形同一个顶面），这里开着测深度就是稳的。
+        RenderSystem.enableDepthTest();
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(SourceFactor.SRC_ALPHA, DestFactor.ONE_MINUS_SRC_ALPHA,
                 SourceFactor.ONE, DestFactor.ONE_MINUS_SRC_ALPHA);
