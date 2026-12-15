@@ -285,6 +285,14 @@ public final class SimSyncService {
 
     /** 跳过 50ms 节流，立刻给沙盘里的所有人各发一份他们自己的快照（改开关 / 改选中后用）。 */
     public static void pushNow(MinecraftServer server) {
+        pushNow(server, null);
+    }
+
+    /**
+     * 同上；{@code requester} 触发这次推送时<b>不管签名变没变都发给他</b>
+     * （重复点同一个选中也要有回执），其余人只在签名变了才发。
+     */
+    public static void pushNow(MinecraftServer server, ServerPlayer requester) {
         SimView view = SimHost.view(server);
         if (view == null) {
             return;
@@ -306,8 +314,8 @@ public final class SimSyncService {
            SimSnapshot mine = personalize(world, st)
                    .withGodAllowed(GodPermissions.allowed(server, player));
             long sig = mine.signature();
-            Long last = state.lastSentSignature.get(player.getUUID());
-            if (last != null && last == sig) {
+           Long last = state.lastSentSignature.get(player.getUUID());
+            if (player != requester && last != null && last == sig) {
                 continue;
             }
            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
@@ -361,7 +369,7 @@ public final class SimSyncService {
             st.selectedKind = SimSnapshot.SELECT_NONE;
             st.selectedId = 0;
         }
-        pushNow(server);
+        pushNow(server, player);
     }
 
     // ---------------------------------------------------------------- 事件
