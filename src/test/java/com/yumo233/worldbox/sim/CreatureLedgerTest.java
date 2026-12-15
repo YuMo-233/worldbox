@@ -223,7 +223,7 @@ class CreatureLedgerTest {
         assertEquals(40, respawnSheep, "纯补种 60 天后羊应恰为上限 40");
         assertEquals(16, respawnWolf, "纯补种 60 天后狼应恰为上限 16");
 
-        for (int days : new int[]{30, 60, 120, 200}) {
+        for (int days : new int[]{30, 60, 120, 200, 400, 600}) {
             SandboxSim world = fresh();
             world.foundPolity("测试王国", 0xFF00FF00);
             world.foundCityForce(1, 100, 100, 40, "测试城");
