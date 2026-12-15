@@ -1291,6 +1291,12 @@ body.form-hidden #selpanel {
         font-size: 15px;
     }
 
+    /* 倍速芯片只有一枚小图标加 "1x" 时会被内容撑到 39 宽，比中文的 48 窄，手指点起来偏挤；
+       给最小宽度兜住，留 4px 余量，不再按语言分尺寸。 */
+    #chip-speed {
+        min-width: 44px;
+    }
+
     .wb-row {
         height: 20px;
         gap: 6px;
