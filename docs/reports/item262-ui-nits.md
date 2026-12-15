@@ -132,6 +132,17 @@ en: PASS=7 FAIL=1 SKIP=2    verdict=FAIL fail=1
 
 即 zh 全绿（item4/item6 为带理由的 SKIP），en 只剩 item7 一条红。
 
+### item7 补最小宽度后的最终复跑
+
+en 那条红的根因是产品侧缺最小宽度：英文文案只有图标加 `1x`，芯片被内容撑到 39 宽，比中文的 48 窄。在放大档里给 `#chip-speed` 加 `min-width: 44px`（留 4px 余量，不按语言分尺寸、不下调判据阈值）后，zh 与 en 各复跑一次（en run 49438152510、zh run 49438157655），两次工作流日志开头的 `scene:` 行都是 `worldbox/item262-ui`，判据原文如下：
+
+```
+en: PASS=8 FAIL=0 SKIP=2    verdict=PASS
+zh: PASS=8 FAIL=0 SKIP=2    verdict=PASS
+```
+
+两次全绿，item7 读数为 en `44.0x19.9`、zh `48.4x19.9`，item4/item6 仍是带理由的 SKIP。
+
 ### 逐条读数（一共十条，一条不漏）
 
 | # | 判据原文 | 本次结果 | 人工核对 |
@@ -142,16 +153,16 @@ en: PASS=7 FAIL=1 SKIP=2    verdict=FAIL fail=1
 | item4 | 倍速芯片点击有日志 | zh SKIP / en SKIP | 云端 `/api/input/tap` 无界面时直接走 `worldClick`（回包 `mode:world`），不发 `InputEvent.MouseButton.Pre`，产品芯片命中判定拿不到；记 SKIP 并写明需真机手点，未放宽判据。 |
 | item5 | HUD 关掉给一行怎么开回来 | zh PASS / en PASS | 日志 `[worldbox] HUD 关掉 → 已提示怎么开回来`，聊天框给 `/worldbox ui hud on`。 |
 | item6 | 界面开着按键有反馈 | zh SKIP / en SKIP | `/api/input/key` 在界面开着时只调 `current.keyPressed`，不触发产品 `InputEvent.Key` 监听，产品提示送不出；记 SKIP 并写明需真机键盘，未放宽判据。 |
-| item7 | 缩放 1 下倍速芯片够大 | zh PASS / en FAIL | zh `48.4x19.9`；en `39.0x19.9`，宽度低于下限 40（英文文案短）。高度两语言都过 16。en 的差额是产品文案宽度问题，判据未下调阈值。 |
+| item7 | 缩放 1 下倍速芯片够大 | zh PASS / en PASS | zh `48.4x19.9`；en 加最小宽度后 `44.0x19.9`，宽度过下限 40 且留了余量。高度两语言都过 16。 |
 | item8 | 放置确认框不压屏幕中心 | zh PASS / en PASS（离线复判） | 场景已把预览点出来：`放置单击 x=512 z=512 被接管=true`，按钮矩形 `666.0,400.0,64.0,22.0` / `746.0,400.0,64.0,22.0`，都在 854x480 的右下，不压中心。云端那次红色是判据查 `#place` 元素查错，已改为读按钮矩形。 |
 | item9 | 英文标签列不截断、放大档不覆盖设置页 | zh PASS / en PASS | 静态检查四布尔全真：`key=True place=True media=True setup=True`。 |
 | item10 | 不许默默跳过 | **无判据行** | 判据只输出 item1–item9；item10 是执行要求不是判据，落地状态以本表与代码改动为准，不编造读数。 |
 
 ### 结论
 
-判据脚本在本轮修了三处（item1/2 的语言分支、item3 的取整口径、item8 的元素来源）后重新派发，最终云端结果是：zh `verdict=PASS`（8 过 2 跳过），en `verdict=FAIL fail=1`（7 过 1 红 2 跳过）。
+最终云端结果两次都是全绿：zh `verdict=PASS`（8 过 2 跳过）、en `verdict=PASS`（8 过 2 跳过）。
 
-- **zh 的两条 SKIP**（item4 倍速芯片点击、item6 界面按键提示）是云端脚手架送不进真实输入事件：`tap` 无界面走世界点击、`key` 在界面开着时只调 `keyPressed`，产品那两条日志云端本就不出。判据如实记 SKIP 并写明需真机验证，没有改判据凑绿。
-- **en 的 item7**：倍速芯片 `39.0x19.9`，宽度比下限 40 少 1px，原因是英文文案比中文短；高度 19.9 已过下限。判据阈值未下调，这条保持红，等产品侧或文案侧处理。
-- **item8** 在本轮之前两次都红，根因是场景没进选点模式（`setup go` 之后 `selecting()` 已为 false）加上判据查了不存在的 `#place` 元素；两处都已修，产物里能看到按钮矩形落在右下。
+- **两条 SKIP**（item4 倍速芯片点击、item6 界面按键提示）是云端脚手架送不进真实输入事件：`tap` 无界面走世界点击、`key` 在界面开着时只调 `keyPressed`，产品那两条日志云端本就不出。判据如实记 SKIP 并写明需真机验证，没有改判据凑绿。
+- **item7**：zh 芯片 `48.4x19.9`；en 原本 `39.0x19.9` 低于下限 40，根因是英文文案短、产品侧没有最小宽度兜住，改在放大档给 `#chip-speed` 设 `min-width: 44px` 后为 `44.0x19.9`，两次复跑都过。阈值未下调、未按语言分阈值。
+- **item8**：根因是场景没进选点模式（`setup go` 之后 `selecting()` 已为 false）加上判据查了不存在的 `#place` 元素；场景补了选点前置、判据改为读产品实际暴露的按钮矩形，两次复跑都过。
 
