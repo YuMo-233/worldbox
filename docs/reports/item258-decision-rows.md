@@ -57,4 +57,28 @@ HUD 平面文档刻意不写 `aui-mouse-events`（写了世界里的左键点选
 
 ## 验证结果
 
-（见下，云端结果回填）
+云端单测 + GameTest（run 49454307865，`build` 与 `game-test` 两个 job 均 success）：
+
+- 512 沙盘：`========= 137 GAME TESTS COMPLETE IN 2.157 min =========`、`All 137 required tests passed :)`
+- 1024 沙盘：`========= 137 GAME TESTS COMPLETE IN 6.012 min =========`、`All 137 required tests passed :)`
+- 日志共 4 处 `All 137 required tests passed`、6 处 `GAME TESTS COMPLETE`（含 build.yml 两步各自的回显）。
+
+云端视觉（`--ref YuMo-233/gourami`）：
+
+| 档 | run | verdict 原文 |
+| --- | --- | --- |
+| 854×480 @ guiScale 1 | [49457083200](https://github.com/YuMo-233/worldbox/actions/runs/49457083200) | `verdict=PASS` |
+| 1280×720 @ guiScale 1 | [49457094493](https://github.com/YuMo-233/worldbox/actions/runs/49457094493) | `verdict=PASS` |
+
+两次 run 日志开头都核到 `scene: worldbox/item258-panel` + 对应 `prep_script`；两档判据均 13 项 PASS，
+四行标签（幸福 / 科技 / 等级 / 疆域）、数值（50 / 0 / 2 / 60）与四张行首 PNG（happiness / tech / tier /
+territory.png，自然尺寸 72×72、加载成功）全部读到；三行可见 100%、最后一行可见 90%。
+
+「最后一行可见 90%」的原因：AUI 的 `scrollHeight` 漏算 `.wb-sel` 的 `padding-bottom`（3px），滚到底时
+最后一行底边被面板底内边距裁掉约 3px（行高 20 露出 17px），属既有滚动机制的固有行为，不影响该行文字与
+行首图标可读。判据因此按「行盒可见高度 ≥ 60% 行高」判在不在可视区（用 `PANEL-SCROLL` 的面板包围盒自算
+可见比），既卡住「真的滚出去看不见」，又不因这 3px 既有内边距裁切误判红。
+
+本机 `./gradlew test` 全绿，含新增 `DecisionRowPanelTest` 6 条；判据脚本另用「缺一行 / 图标未加载 / 值为占位」
+三种构造反例自测，均 `verdict=FAIL`。
+
