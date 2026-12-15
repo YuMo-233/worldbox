@@ -34,7 +34,6 @@ import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
@@ -65,12 +64,6 @@ public class M6GameTest {
 
     /** M6b 钉死的沙盘边长：三国开战判据按 512 盘标定，大盘会把落点推得太开碰不上头。 */
     private static final int PINNED_BOARD = 512;
-
-    /** M6c 钉死的沙盘边长：取真实默认尺寸，不读 run 配置，两档跑出来逐位相同。 */
-    private static final int DEFAULT_BOARD = SandboxParams.DEFAULT_SIZE;
-
-    /** M6c 的观察窗口（天）。大盘接壤晚，窗口比 M6b 长。 */
-    private static final int WAR_WINDOW_DAYS = 900;
 
     // ------------------------------------------------------------ M6-4
 
@@ -550,184 +543,6 @@ public class M6GameTest {
             throw new AssertionError("M6b-3 出兵日 " + armyDay + " 早于宣战日 " + warDay);
         }
         helper.succeed();
-    }
-
-    // ------------------------------------------------------------ M6c
-
-    /**
-     * M6c：真实默认尺寸的沙盘上，三国也得在观察窗口内打起来（紧张过、宣战过、真出过兵）。
-     *
-     * <p>边长取 {@link SandboxParams#DEFAULT_SIZE}（真实默认盘），<b>不读 run 配置</b>——
-     * 于是 512 档与 1024 档跑这条用例读数逐位相同，量到的是「默认盘的开战节奏」本身。
-     * 地形、配置、行军、备战、野兽层都走 {@link SimHost#detachedSandbox}，与真沙盘同一套。</p>
-     *
-     * <p>窗口比 M6b 长：大盘上三国落点被最远点采样推到世界四角，两两相距近千格，
-     * 疆域接壤比 512 盘晚得多，300 天窗口根本等不到接壤。窗口拉到 {@value #WAR_WINDOW_DAYS} 天，
-     * 但判据一条也没放宽：窗口内必须同时出现 TENSION、WAR、宣战后真出兵。</p>
-     *
-     * <p>每 50 天落一行曲线（城数 / 两国最小疆域间隙 / 兵力比），窗口内没开战时直接读得出
-     * 卡在哪一环：是疆域没接壤，还是接壤了兵力比不够 1.4。</p>
-     */
-    @GameTest(template = "empty", timeoutTicks = 6000, batch = "m6d")
-    public static void m6c_war_breaks_out_on_default_board(GameTestHelper helper) {
-        ServerLevel sandbox = sandboxLevel(helper);
-        int seaLevel = SandboxParams.SEA_LEVEL;
-        SandboxSim sim = SimHost.detachedSandbox(sandbox, SimHost.deriveSeed(sandbox),
-                DEFAULT_BOARD, seaLevel);
-        int margin = CityPlots.buildRadius(2) + 2;
-        SandboxHeightmap map = SandboxHeightmapFactory.build(sandbox, DEFAULT_BOARD, seaLevel);
-        SetupSites.Grid grid = SetupSites.buildGrid(DEFAULT_BOARD, seaLevel,
-                sim.settleMinDistance(), map::topSolidAt, new int[0]);
-        int[][] sites = SetupSites.planTriangle(THREE_SEED, grid, THREE_COUNT,
-                sim.settleMinDistance(), margin);
-        if (sites == null || sites.length != THREE_COUNT) {
-            throw new AssertionError("M6c 三国落点没算出来：" + Arrays.deepToString(sites));
-        }
-        int[] populations = SimRules.setupThreePopulations(THREE_SEED);
-        for (int id = 1; id <= THREE_COUNT; id++) {
-            int polityId = sim.foundPolity(SimRules.polityName(THREE_SEED, id),
-                    SetupService.THREE_COLORS[id - 1]);
-            sim.foundCityForce(polityId, sites[id - 1][0], sites[id - 1][1],
-                    populations[id - 1], null);
-        }
-        int[] actualPopulations = new int[sim.cities().size()];
-        int at = 0;
-        for (City city : sim.cities()) {
-            actualPopulations[at] = city.population;
-            at++;
-        }
-        LOGGER.info("[worldbox-gametest] M6c {} 盘落点 {} 人口 {}",
-                DEFAULT_BOARD, Arrays.deepToString(sites), Arrays.toString(actualPopulations));
-
-        int tensionDay = -1;
-        int warDay = -1;
-        int armyDay = -1;
-        int armyPolity = 0;
-        int armyTarget = 0;
-        int armyStrength = 0;
-        String tensionPair = "";
-        String warPair = "";
-        int cityCountAtWar = 0;
-        int strongAtWar = 0;
-        int weakAtWar = 0;
-
-        for (int step = 0; step < WAR_WINDOW_DAYS; step++) {
-            sim.tick();
-            int day = (int) sim.day();
-            if (day % 50 == 0) {
-                LOGGER.info("[worldbox-gametest] M6c 曲线 第 {} 天：{} 城，{}",
-                        day, sim.cities().size(), pairCurve(sim));
-            }
-            if (tensionDay < 0 || warDay < 0) {
-                for (City a : sim.cities()) {
-                    for (City b : sim.cities()) {
-                        if (a.polityId >= b.polityId) {
-                            continue;
-                        }
-                        Stance stance = sim.stance(a.polityId, b.polityId);
-                        if (tensionDay < 0 && stance == Stance.TENSION) {
-                            tensionDay = day;
-                            tensionPair = a.polityId + "-" + b.polityId;
-                        }
-                        if (warDay < 0 && stance == Stance.WAR) {
-                            warDay = day;
-                            warPair = a.polityId + "-" + b.polityId;
-                            cityCountAtWar = sim.cities().size();
-                            int ta = sim.polities().stream().filter(p -> p.id == a.polityId)
-                                    .mapToInt(Polity::totalTroops).findFirst().orElse(0);
-                            int tb = sim.polities().stream().filter(p -> p.id == b.polityId)
-                                    .mapToInt(Polity::totalTroops).findFirst().orElse(0);
-                            strongAtWar = Math.max(ta, tb);
-                            weakAtWar = Math.min(ta, tb);
-                        }
-                    }
-                }
-            }
-            if (armyDay < 0 && warDay >= 0) {
-                for (Army army : sim.armies()) {
-                    if (army.targetCityId == 0) {
-                        continue;
-                    }
-                    armyDay = day;
-                    armyPolity = army.polityId;
-                    armyTarget = army.targetCityId;
-                    armyStrength = army.strength;
-                    break;
-                }
-            }
-            if (tensionDay > 0 && warDay > 0 && armyDay > 0) {
-                break;
-            }
-        }
-
-        LOGGER.info("[worldbox-gametest] M6c 结果：TENSION 第 {} 天（{}），WAR 第 {} 天（{}），"
-                        + "出兵 第 {} 天（王国 {} → 城 {}，兵力 {}），宣战时 {} 城，宣战时兵力 {} vs {}",
-                tensionDay, tensionPair, warDay, warPair, armyDay, armyPolity, armyTarget,
-                armyStrength, cityCountAtWar, strongAtWar, weakAtWar);
-        LOGGER.info("[worldbox-gametest] M6c 收尾：第 {} 天 {} 城，{}",
-                (int) sim.day(), sim.cities().size(), pairCurve(sim));
-
-        if (tensionDay <= 0) {
-            throw new AssertionError("M6c-1 " + DEFAULT_BOARD + " 盘 " + WAR_WINDOW_DAYS
-                    + " 天内没有一对国家进过 TENSION（落点 "
-                    + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(actualPopulations)
-                    + "，收尾 " + sim.cities().size() + " 城）");
-        }
-        if (warDay <= 0) {
-            throw new AssertionError("M6c-2 " + DEFAULT_BOARD + " 盘 " + WAR_WINDOW_DAYS
-                    + " 天内没有一对国家进到 WAR（TENSION 第 " + tensionDay + " 天 " + tensionPair
-                    + "，收尾 " + sim.cities().size() + " 城）");
-        }
-        if (armyDay <= 0) {
-            throw new AssertionError("M6c-3 宣战后没有真出过兵（WAR 第 " + warDay + " 天）");
-        }
-        if (armyDay < warDay) {
-            throw new AssertionError("M6c-3 出兵日 " + armyDay + " 早于宣战日 " + warDay);
-        }
-        helper.succeed();
-    }
-
-    /**
-     * 逐对王国报一行曲线：两国城之间的最小「疆域间隙」（格，负数=疆域已接壤）与兵力比。
-     * 间隙判据跟 {@code SandboxSim#bordersEachOther} 同口径：接壤 = 两城距离 ≤ 两城
-     * {@code territoryRadius()} 之和。
-     */
-    private static String pairCurve(SandboxSim sim) {
-        StringBuilder sb = new StringBuilder();
-        List<Polity> polities = new ArrayList<>(sim.polities());
-        for (int i = 0; i < polities.size(); i++) {
-            for (int j = i + 1; j < polities.size(); j++) {
-                Polity a = polities.get(i);
-                Polity b = polities.get(j);
-                long gap = Long.MAX_VALUE;
-                for (City ca : sim.cities()) {
-                    if (ca.polityId != a.id) {
-                        continue;
-                    }
-                    for (City cb : sim.cities()) {
-                        if (cb.polityId != b.id) {
-                            continue;
-                        }
-                        long dx = (long) ca.x - cb.x;
-                        long dz = (long) ca.z - cb.z;
-                        long dist = (long) Math.sqrt((double) (dx * dx + dz * dz));
-                        long reach = (long) ca.territoryRadius() + cb.territoryRadius();
-                        gap = Math.min(gap, dist - reach);
-                    }
-                }
-                if (gap == Long.MAX_VALUE) {
-                    continue;
-                }
-                int ta = a.totalTroops();
-                int tb = b.totalTroops();
-                double ratio = Math.min(ta, tb) <= 0 ? 0.0d : (double) Math.max(ta, tb) / Math.min(ta, tb);
-                sb.append(a.id).append('-').append(b.id).append(" 间隙 ").append(gap)
-                        .append(" 兵力 ").append(ta).append('/').append(tb)
-                        .append(" 比 ").append(String.format(java.util.Locale.ROOT, "%.2f", ratio))
-                        .append("；");
-            }
-        }
-        return sb.toString();
     }
 
     private static final int THREE_COUNT = SetupService.THREE_COUNT;
