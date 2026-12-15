@@ -143,6 +143,8 @@ public final class FarSpriteRenderer {
     private static long dotStamp = Long.MIN_VALUE;
 
     private static int lastTreeQuads;
+    /** 上一帧 frame() 真的把树画上屏了（画之前返回的路径一律清掉）。 */
+    private static boolean lastFrameDrewTrees;
     /** 上一次树网格重建真正摆进去的树干站点（越界的已剔除）；门禁用它数「画出来的树」。 */
     private static long[] builtTreeSites = new long[0];
     private static int lastPileQuads;
@@ -371,6 +373,7 @@ public final class FarSpriteRenderer {
                 && map != null
                 && FarTerrainClient.hasMesh();
         if (!ready) {
+            lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
             logNotReady(minecraft, shader, map);
@@ -406,6 +409,7 @@ public final class FarSpriteRenderer {
         updateCityDots(views);
 
         if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0) {
+            lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
             return false;
@@ -414,6 +418,8 @@ public final class FarSpriteRenderer {
         draw(modelView, projection, shader, cameraPos, pixelsPerBlock, nearCull,
                 yawCos, yawSin, minHouseArtPx, viewWidth, viewHeight);
 
+        // 树可能是四边形，也可能退成点（DOT 档），两种都算画上屏了
+        lastFrameDrewTrees = TREES.quads > 0 || TREE_DOTS.count > 0;
         long micros = (System.nanoTime() - startNanos) / 1000L;
         FarDebugStats.spriteDrawMicros = micros;
         FarDebugStats.spriteHasMesh = true;
@@ -663,9 +669,15 @@ public final class FarSpriteRenderer {
         return n;
     }
 
-    /** 门禁用：上一帧树网格是否真的画出来了（精灵层关掉 / 没网格时为 false）。 */
+    /** 门禁用：这一帧树到底画没画出来。 */
     public static boolean treeMeshReady() {
-        return !disabled() && lastTreeQuads > 0;
+        // 只看 lastTreeQuads 会撒谎：着色器编译失败时 frame() 直接返回不画，
+        // 上一帧留下的 quad 数还是正的，门禁就会在「树压根没上屏」时判绿。
+        // 所以连当前绘制前提（着色器）和上一帧的落笔结果一起看。
+        return !disabled()
+                && SpriteShaders.shader() != null
+                && lastTreeQuads > 0
+                && lastFrameDrewTrees;
     }
 
     /** 点格去重用的 key。 */

@@ -67,10 +67,13 @@ public final class SandboxTreeIndex {
         PENDING.clear();
         int done = 0;
         for (long packed : batch) {
+            // 配额按「本 tick 处理过的区块数」算，跳过的和重新排队的也要占：
+            // 只让扫成功的占配额的话，一堆还没升到 FULL 的区块会被每 tick 反复 getChunk。
             if (done >= SCAN_PER_TICK) {
                 PENDING.add(packed);
                 continue;
             }
+            done++;
             ChunkPos pos = new ChunkPos(ChunkPos.getX(packed), ChunkPos.getZ(packed));
             // 只扫已经在内存里的区块：getChunk 会同步生成+加载，方块变动时顺手排上四邻，
             // 一用 getChunk 就会把整片没加载的邻区块硬拉进来，主线程直接卡住。
@@ -84,13 +87,45 @@ public final class SandboxTreeIndex {
                 PENDING.add(packed);
                 continue;
             }
+            boolean firstIndex = !BY_CHUNK.containsKey(packed);
             long[] sites = scanChunk(level, chunk, pos);
             // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
             BY_CHUNK.put(packed, sites);
             sendChunk(pos, sites);
-            done++;
+            if (firstIndex) {
+                // 这个区块刚进表：它的叶子可能会补上邻区块树干缺的判定，
+                // 所以把「已加载且已在表里」的邻区块重扫一遍。
+                // 只碰这两个条件：碰未加载的会把它们硬拉进来，碰未索引的会让索引一圈圈往外扩。
+                refreshIndexedNeighbors(pos);
+            }
         }
         return done;
+    }
+
+    /**
+     * 把已加载且已在索引表里的四邻排进重扫队列。
+     *
+     * <p>两个条件缺一不可：未加载的邻区块不能碰（{@code getChunk} 会把它同步生成加载，
+     * 一次铺城就能把主线程卡死）；未索引的邻区块也不能碰（它自己刚进表时又会回头刷新它的邻，
+     * 索引就一圈圈往外扩，每圈都拖着一次区块加载）。</p>
+     */
+    private static void refreshIndexedNeighbors(ChunkPos pos) {
+        if (level == null) {
+            return;
+        }
+        int[][] deltas = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        for (int[] d : deltas) {
+            int nx = pos.x + d[0];
+            int nz = pos.z + d[1];
+            if (!level.hasChunk(nx, nz)) {
+                continue;
+            }
+            long packed = ChunkPos.asLong(nx, nz);
+            if (!BY_CHUNK.containsKey(packed)) {
+                continue;
+            }
+            PENDING.add(packed);
+        }
     }
 
     /** 首次进沙盘 / 重发高度图时发整表（reset=true 让客户端先清掉旧世界的树）。 */
