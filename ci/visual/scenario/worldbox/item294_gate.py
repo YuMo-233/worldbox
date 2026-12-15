@@ -6,7 +6,7 @@
   * 房子像素尺寸       = SpriteMath.MIN_HOUSE_SCREEN_PX = 24 设备像素（renderer 已按 pixelScale 除成艺术像素）
   * 近景远处人数       = 渲染器逐人档位计数（DIST-B「居民距离 纸片=N 远段=M 最近=a 最远=b」）
   * 近景真画出来没有   = DIST-B 同行的可见锚点「窗口=WxH 锚点=N: x,y …」+ 近景 off/on 差分
-                          在锚点 ±14px 小窗内扣掉 on/on2 的动画背景后仍 ≥3 个变化像素
+                          在锚点 ±14px 小窗内扣掉 on/on2 的动画背景后仍 ≥3 个变化像素，且命中的锚点要严格过半
 断言：跳过=0、正交纸片尺寸每个样本都在 ±4px 内、人不比房子大、近景 30 格以外还有成批纸片人、
       且这些纸片人的屏幕锚点上真有像素变化（档位计数只当诊断，不单独当「画出来了」的证据）。
 """
@@ -227,7 +227,8 @@ def main():
             if sig >= ANCHOR_SIG:
                 hits += 1
             detail.append("%d,%d:%d" % (cx, cy, sig))
-        need = max(3, (len(anchors) + 1) // 2)
+        # 严格过半（12/24 判红、13/24 放行）：一半命中就过会把「只有一半人真画出来」也算成功。
+        need = max(3, len(anchors) // 2 + 1)
         info["anchor_total"] = n_total
         info["anchor_hits"] = hits
         check("B6 锚点小窗里真有居民像素（扣掉动画背景）", hits >= need,

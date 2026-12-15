@@ -177,6 +177,8 @@ public final class ResidentRenderer {
     private static float lastNearRadius;
     private static int lastWindowW;
     private static int lastWindowH;
+    /** 末帧画布是不是世界锁死（画布坐标 = 棋盘坐标，屏幕位置还要过合成里的相机平移 / yaw / 缩放）。 */
+    private static boolean lastFrameLockedCanvas;
     /** 锚点读数里最多列几个坐标（够门禁抽检用，别把日志撑爆）。 */
     private static final int MAX_ANCHORS = 24;
 
@@ -266,6 +268,12 @@ public final class ResidentRenderer {
      */
     private static String anchorLine() {
         if (!lastFrameValid || lastFrameOverview || lastViews == null || lastWindowW <= 0 || lastWindowH <= 0) {
+            return "窗口=0x0 锚点=0:";
+        }
+        if (lastFrameLockedCanvas) {
+            // 世界锁死画布投出来的是棋盘像素，屏幕上还要经 sandbox_post.fsh 的相机平移 / yaw / 缩放合成
+            // （见 SandboxPixelRenderer.LockedUv）。这里不复刻那套映射，宁可报「没有锚点」也不报错的窗口坐标；
+            // 取证机位都在近景段（画布 = 屏幕 / 像素档，直接映射成立），不受影响。
             return "窗口=0x0 锚点=0:";
         }
         float[] basis = new float[4];
@@ -458,6 +466,7 @@ public final class ResidentRenderer {
         lastWindowW = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getWidth();
         lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
         lastFrameOverview = overview;
+        lastFrameLockedCanvas = lockedCanvasDensity > 0.0f;
         lastFrameValid = true;
 
         if (enabled) {
