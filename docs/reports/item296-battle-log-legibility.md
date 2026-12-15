@@ -12,18 +12,21 @@
 
 - 场景 `ci/visual/scenario/worldbox/item296.sh`，判据 `item296-gate.sh`（5 行 + `verdict=`），读数来源 `/worldbox probe296 panel|select|log|filter|click|camera|creatures|badges` 打的 `[probe296]` 行。
 - 本地合成读数自测（`build/item296-selftest/{pre,post}.txt`，不入库）：改前行为 `verdict=FAIL fails=5`，改后行为 `verdict=PASS`。
-- 云端（run 49565380286，分支 `item296-legible`）：
+- 云端（run 49657376423，分支 `item296-legible`，head `e703daec`）：
 
 ```
-PASS G1 面板给了折算过程和倍率 — 折算=def 22 (18~27) ｜ 明细=walls x1.30 - policy x1.00 - alliance x1.00 - jitter +-20% ｜ 战报=银杉堡4 defends with 22 ...
-PASS G2 日志每行带城名国名、正文是人话 — 行数=12 空where=0 裸key=0
-PASS G3 点日志行相机飞到点名的城 — hit=1 before=512.5,512.5 after=580.5,768.5
+PASS G0 每条决定性命令都打出了自己的读数 — MISSING=0
+PASS G1 面板给了折算过程和倍率 — 折算=def 22 (18~27) ｜ 明细=walls x1.30 - policy x1.00 - alliance x1.00 - jitter +-20%
+PASS G2 日志每行带城名国名、正文是人话 — 行数=24 空where=0 裸key=0
+PASS G3 点日志行相机飞到点名的城 — hit=1 before=512.5,512.5 after=480.5,768.5
 PASS G4 羊/狼在远景有各自的色点 — sheep=8 wolf=5
-PASS G5 挤不下的牌退化成纹章点 — 接线=5 当帧活点=3 挤掉=3 无王色或无名=0
+PASS G5 挤不下的牌退化成纹章点 — 接线=7 当帧活点=3 挤掉=3 无王色或无名=0
 verdict=PASS
 ```
 
 ## 已知
+
+- 色点读数只算「这一帧真发出去画、且没被 NDC 裁掉」的点：`CreaturePixelLayer.build()` 跳过 `clip.w<=0.05` 与画布外的四边形，`lastSheepDots/lastWolfDots` 只在 draw 之后置位。调用链每帧都走、不按档位门：`SandboxPixelRenderer.render:301` → `drawTerritory:395` → `CreaturePixelLayer.render:411`（`Probe296:246` 打 `CREATURE-DOT`）。所以探针机位必须把羊/狼框进画面：开局 `tp @s ~ ~12 ~ 0 30` 时野兽落在脚下正下方，仰角约 -80°，读数必然 `sheep=0 wolf=0`（run 49649789511 的 G4 红即此，快照里 13 头活物齐全）。场景现在先 `tp @s ~ ~ ~-40 0 0` 退后平视再读数，读完挪回原机位。
 
 - 云端一次跑的语言是英语（客户端 options 决定），所以判据里的「裸 key」只认 `worldbox.` 前缀与大写枚举，不认 `sheep`/`wolf` 这种同时在英文文案里出现的词。
 - 固定机位下三块城牌不自撞是常态；G5 判的是「`badgesForDropped` 真接线 + 真的挤掉了（`PLATE-CROWD dropped>=1`）+ 挤出来的点有王色和首字」。`PLATE-BADGE-SAMPLE` 只是样本，不计入活点。
