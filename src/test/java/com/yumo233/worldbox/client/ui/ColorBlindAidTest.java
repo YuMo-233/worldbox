@@ -41,7 +41,7 @@ class ColorBlindAidTest {
                 polity(5, "戊国", 0, 0));
         List<SimSnapshot.CityInfo> cities = List.of(
                 city(1, 1, 32, 32), city(2, 2, 96, 32), city(3, 3, 32, 96),
-                city(4, 4, 96, 96), city(5, 5, 160, 160));
+                city(4, 4, 96, 96), city(5, 5, 64, 64));
         List<SimSnapshot.AllianceInfo> alliances = List.of(
                 new SimSnapshot.AllianceInfo(ALLY_A, "甲乙同盟", 0xFF2A6BFF),
                 new SimSnapshot.AllianceInfo(ALLY_B, "丙丁同盟", 0xFF2ABF6B));
