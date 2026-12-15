@@ -99,3 +99,17 @@
 **回归**：`ui-shots` 场景里 `03 点「开始对局」` 仍 `mode=hook` 且进入选点，聊天面板输入/发送也都 `mode=hook`
 —— 设置页桥这次才真装上（链式转发没把 AUI 的点顶掉）。`god-panel` 场景本身要用专用服务端 + 第二台客户端，
 不在 `visual.yml` 单客户端流程里，别拿它当回归。
+
+## 格子尺寸（合并前返工：要真人瞄得住）
+
+旧版 `min-width: 16px; height: 12px`（云端实测 21.3×12.0）：脚本算好坐标点得中，真人拿鼠标瞄 12px 高的条很难。
+现在 `min-width: 30px; height: 20px; padding: 0 6px; font-size: 11px`；矮屏媒体查询的 `top` 从 22 提到 24
+（状态条 22px 高，别压上去）。右侧「剩余时长」与悬停说明也垫了跟按钮同款半透明底——无底的 11px 灰字压在
+亮绿地表上读不出来。`HudResources.UI_VERSION` 22 → 23：样式变了，页面得重载。
+
+判据多一条硬断言：可点的 7 格（`ctl-speed-0/1/2/4/8`、`ctl-year`；`chip-speed` 不在场景清单里）里最小的也必须 ≥ 28×20；
+`#ctl`（容器）、`#ctl-dur`、`#ctl-hint`（只读文字）不参与这条。`ControlBarTest` 的行几何同步换成 30 宽 / 间隔 4 / 行高 20。
+
+新读数（visual.yml run 49482893216，`verdict=PASS`）：`ctl-speed-0 = 36.0×20.0`、`ctl-speed-1/2/4/8 = 30.2×20.0`、
+`ctl-year = 44.7×20.0`；三下 tap 仍 `mode=hook`，跳年 +422 天。图：`docs/debug_shots/01-hud.png`（8× 高亮、剩 1800 天）、
+`docs/debug_shots/05-full.png`（4× 高亮、剩 6765 天）。
