@@ -107,9 +107,9 @@ public final class SandboxTravelCommands {
         return best;
     }
 
-    /** HUD 当前选中的城 id，没选城就 -1。 */
-    private static int hudSelectedCityId(MinecraftServer server) {
-        SimSyncService.Settings settings = SimSyncService.settings(server);
+    /** 这位玩家 HUD 当前选中的城 id，没选城就 -1。 */
+    private static int hudSelectedCityId(ServerPlayer player) {
+        SimSyncService.Settings settings = SimSyncService.settings(player.getServer(), player);
         return settings.selectedKind == SimSnapshot.SELECT_CITY ? settings.selectedId : -1;
     }
 
@@ -179,7 +179,7 @@ public final class SandboxTravelCommands {
         // 脚下有城就以脚下为准；不然拿 HUD 选中当锚点；再不然就从最小/最大的 id 起跳。
         int current = standingCityId(cities, player.getX(), player.getZ());
         if (current < 0) {
-            current = hudSelectedCityId(source.getServer());
+            current = hudSelectedCityId(player);
         }
         List<Integer> ids = TravelTargets.sortedIds(cities);
         int targetId = forward ? TravelTargets.next(ids, current) : TravelTargets.prev(ids, current);
@@ -203,7 +203,7 @@ public final class SandboxTravelCommands {
         if (player == null) {
             return 0;
         }
-        int selectedId = hudSelectedCityId(source.getServer());
+        int selectedId = hudSelectedCityId(player);
         if (selectedId < 0) {
             source.sendFailure(Component.literal("HUD 里没选中城（先点一座城，或者 /worldbox ui select city:<号>）"));
             return 0;

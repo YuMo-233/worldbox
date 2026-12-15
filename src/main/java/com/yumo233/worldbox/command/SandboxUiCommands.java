@@ -80,7 +80,7 @@ public final class SandboxUiCommands {
     /** {@code /worldbox ui territory mode fill|outline|off}。 */
     private static int territoryMode(CommandContext<CommandSourceStack> context, String mode) {
         CommandSourceStack source = context.getSource();
-        SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
+        SimSyncService.Settings settings = SimSyncService.settings(source.getServer(), source.getPlayer());
         settings.setTerritoryMode(mode);
         SimSyncService.pushNow(source.getServer());
         String text = "疆域画法：" + settings.territoryModeText();
@@ -92,7 +92,7 @@ public final class SandboxUiCommands {
     /** {@code /worldbox ui territory beam on|off}。 */
     private static int beam(CommandContext<CommandSourceStack> context, boolean on) {
         CommandSourceStack source = context.getSource();
-        SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
+        SimSyncService.Settings settings = SimSyncService.settings(source.getServer(), source.getPlayer());
         settings.setTerritoryBeam(on);
         SimSyncService.pushNow(source.getServer());
         String text = "城市光束：" + settings.beamText();
@@ -103,7 +103,7 @@ public final class SandboxUiCommands {
 
     private static int toggle(CommandContext<CommandSourceStack> context, String flag, boolean on) {
         CommandSourceStack source = context.getSource();
-        SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
+        SimSyncService.Settings settings = SimSyncService.settings(source.getServer(), source.getPlayer());
         settings.setFlag(flag, on);
         SimSyncService.pushNow(source.getServer());
         String text = String.format(Locale.ROOT, "界面 %s：%s", flag, on ? "开" : "关");
@@ -163,20 +163,20 @@ public final class SandboxUiCommands {
             source.sendFailure(Component.literal("没有这支军队：#" + id));
             return 0;
         }
-        SimSyncService.select(server, kind, id);
-        String text = "选中：" + SimSyncService.settings(server).selectedText();
+        SimSyncService.select(server, source.getPlayer(), kind, id);
+        String text = "选中：" + SimSyncService.settings(server, source.getPlayer()).selectedText();
         source.sendSuccess(() -> Component.literal(text), false);
-        WorldBoxMod.LOGGER.info("[worldbox] ui select {}", SimSyncService.settings(server).selectedText());
+        WorldBoxMod.LOGGER.info("[worldbox] ui select {}", SimSyncService.settings(server, source.getPlayer()).selectedText());
         return 1;
     }
 
     private static int status(CommandSourceStack source) {
-        SimSnapshot snapshot = SimSyncService.buildSnapshot(source.getServer());
+        SimSnapshot snapshot = SimSyncService.buildSnapshot(source.getServer(), source.getPlayer());
         if (snapshot == null) {
             source.sendFailure(Component.literal("还没有沙盘（先 /worldbox enter）"));
             return 0;
         }
-        SimSyncService.Settings settings = SimSyncService.settings(source.getServer());
+        SimSyncService.Settings settings = SimSyncService.settings(source.getServer(), source.getPlayer());
         String text = String.format(Locale.ROOT,
                 "day=%d speed=%d cities=%d armies=%d selected=%s hud=%s labels=%s territory=%s beam=%s armiesOn=%s panel=%s log=%s events=%d",
                 snapshot.day(), snapshot.speed(), snapshot.cities().size(), snapshot.armies().size(),

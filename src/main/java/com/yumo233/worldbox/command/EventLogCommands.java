@@ -52,7 +52,7 @@ public final class EventLogCommands {
 
     private static int toggle(CommandSourceStack source, boolean on) {
         MinecraftServer server = source.getServer();
-        SimSyncService.Settings settings = SimSyncService.settings(server);
+        SimSyncService.Settings settings = SimSyncService.settings(server, source.getPlayer());
         settings.setFlag("log", on);
         SimSyncService.pushNow(server);
         String text = "事件日志面板：" + (on ? "开" : "关");

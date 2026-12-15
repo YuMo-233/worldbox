@@ -38,6 +38,11 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *   <li>指令 / 点选改了选中或开关时用 {@link #pushNow(MinecraftServer)} 跳过节流立刻发。</li>
  * </ol>
  *
+ * <p>世界内容（城 / 国 / 军 / 事件 / 战争 / 联盟）全服一份；选中态、HUD / 名牌 / 疆域 /
+ * 军队旗帜 / 城市光束 / 信息面板 / 事件日志开关是<b>玩家个人的</b>——按玩家 UUID 分开存，
+ * 快照按收包人各自组装（见 {@link #personalize(SimSnapshot, Settings)}），一个人点面板 /
+ * 切图层 / 关 HUD 不会动到别人的那份。</p>
+ *
  * <p>组装快照统一走 {@link SimHost#view(MinecraftServer)}（深拷贝），所以这里读数据不碰
  * 模拟主线程正在改的集合，也不会影响 tick 时长。</p>
  *
@@ -51,12 +56,47 @@ public final class SimSyncService {
     /** 两次主动发包之间至少隔多少毫秒（20 tick/s = 50ms，正好一 tick 最多一包）。 */
     public static final long MIN_INTERVAL_MILLIS = 50L;
 
-    /** 每台服务器一份界面设置 + 发包记录。 */
-    private static final Map<MinecraftServer, Settings> SETTINGS = new IdentityHashMap<>();
+    /** 每台服务器一份：按玩家分开的界面设置 + 发包记录。 */
+    private static final Map<MinecraftServer, ServerState> STATES = new IdentityHashMap<>();
 
     private SimSyncService() {}
 
-    /** 一台服务器上的界面开关与当前选中（全部只在服务端主线程读写）。 */
+    /** 一台服务器的个人设置表与发包记录（全部只在服务端主线程读写）。 */
+    static final class ServerState {
+        final PlayerSettingsStore store = new PlayerSettingsStore();
+        long lastBuildMillis;
+        final Map<UUID, Long> lastSentSignature = new HashMap<>();
+    }
+
+    /**
+     * 按玩家身份（UUID）分开存的界面设置：选中态、面板 / 日志 / HUD / 图层开关都是个人的。
+     * 没有玩家身份的来源（控制台 / 无玩家执行者）落在 {@link #fallback()} 那一份上。
+     */
+    public static final class PlayerSettingsStore {
+        private final Settings fallback = new Settings();
+        private final Map<UUID, Settings> players = new HashMap<>();
+
+        /** 控制台 / 无玩家身份时读的那份。 */
+        public Settings fallback() {
+            return this.fallback;
+        }
+
+       /** 某位玩家自己的那份；第一次取时按默认值建。 */
+       public Settings forPlayer(UUID playerId) {
+           return playerId == null ? this.fallback
+                   : this.players.computeIfAbsent(playerId, key -> new Settings());
+       }
+
+        /** 按当前世界把所有人（含离线玩家与控制台）的旧选中清掉。 */
+        void normalizeAll(SimView view) {
+            normalizeSelection(view, this.fallback);
+            for (Settings st : this.players.values()) {
+                normalizeSelection(view, st);
+            }
+        }
+    }
+
+    /** 一位玩家的界面开关与当前选中（全部只在服务端主线程读写）。 */
     public static final class Settings {
         public boolean hud = true;
         public boolean labels = true;
@@ -71,8 +111,6 @@ public final class SimSyncService {
         public boolean log = true;
         public int selectedKind = SimSnapshot.SELECT_NONE;
         public int selectedId = 0;
-        long lastBuildMillis;
-        final Map<UUID, Long> lastSentSignature = new HashMap<>();
 
         /** 疆域开着没（fill 或 outline 都算开）。 */
         public boolean territory() {
@@ -143,38 +181,74 @@ public final class SimSyncService {
             };
         }
 
-        /** {@code selected=city:3} / {@code army:2} / {@code none}。 */
-        public String selectedText() {
-            return selectedKind == SimSnapshot.SELECT_CITY ? "city:" + selectedId
-                    : selectedKind == SimSnapshot.SELECT_ARMY ? "army:" + selectedId
-                    : "none";
+       /** {@code selected=city:3} / {@code army:2} / {@code none}。 */
+       public String selectedText() {
+           return selectedKind == SimSnapshot.SELECT_CITY ? "city:" + selectedId
+                   : selectedKind == SimSnapshot.SELECT_ARMY ? "army:" + selectedId
+                   : "none";
+       }
+
+        /** 把这份个人设置套到一份共用的世界快照上，得到这个人自己看的那份。 */
+        public SimSnapshot applyTo(SimSnapshot world) {
+            return world.withView(selectedKind, selectedId, hud, labels, territory(),
+                    territoryOutline(), armiesOn, territoryBeam(), panel, log);
         }
     }
 
+    private static ServerState state(MinecraftServer server) {
+        return STATES.computeIfAbsent(server, s -> new ServerState());
+    }
+
+    /** 控制台 / 无玩家身份时的设置（从前的「全服一份」，现在只在没有具体玩家时用）。 */
     public static Settings settings(MinecraftServer server) {
-        return SETTINGS.computeIfAbsent(server, s -> new Settings());
+        return state(server).store.fallback();
+    }
+
+    /** 这位玩家自己的界面设置（选中 / HUD / 面板 / 图层开关）。 */
+    public static Settings settings(MinecraftServer server, ServerPlayer player) {
+        return state(server).store.forPlayer(player == null ? null : player.getUUID());
     }
 
     // ---------------------------------------------------------------- 组装 / 发包
 
     /**
-     * 现在这一刻的完整快照。没有沙盘返回 {@code null}。
+     * 现在这一刻的完整快照（控制台设置）。没有沙盘返回 {@code null}。
      * GameTest 门禁 M4-4 直接调它。
      */
     public static SimSnapshot buildSnapshot(MinecraftServer server) {
+        return buildSnapshot(server, (ServerPlayer) null);
+    }
+
+    /**
+     * 这位玩家自己的那份快照：世界内容全服共用，选中 / HUD / 面板 / 图层开关按他自己的设置填。
+     * 没有沙盘返回 {@code null}。
+     */
+    public static SimSnapshot buildSnapshot(MinecraftServer server, ServerPlayer player) {
         SimView view = SimHost.view(server);
         if (view == null) {
             return null;
         }
-        Settings st = settings(server);
+        Settings st = settings(server, player);
         normalizeSelection(view, st);
         SandboxSim live = SimHost.get(server);
         List<SimSnapshot.ResidentInfo> residents = live == null
                 ? List.of()
                 : activeResidentInfos(live, sandboxPlayers(server));
-        return SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(), residents)
+        SimSnapshot world = baseWorld(server, view, residents);
+        return personalize(world, st).withGodAllowed(player != null && GodPermissions.allowed(server, player));
+    }
+
+   /** 同一份世界内容，换成这位玩家自己的视图设置（选中 / HUD / 面板 / 图层开关）。 */
+   public static SimSnapshot personalize(SimSnapshot world, Settings st) {
+        return st.applyTo(world);
+   }
+
+    /** 世界内容那份「模板」快照：个人视图字段先占默认值，随后按收包人 {@link #personalize}。 */
+    private static SimSnapshot baseWorld(MinecraftServer server, SimView view,
+                                         List<SimSnapshot.ResidentInfo> residents) {
+        return SimSnapshot.from(view, SimSnapshot.SELECT_NONE, 0,
+                true, true, true, false, true, true, true, true,
+                GameService.state(server).phase().ordinal(), residents)
                 // v9：3D 快捷栏顺序（整世界一份，读档后照旧；老档第一次取时按世界种子确定性初填）
                 .withGodRecents(GameSavedData.get(server)
                         .ensureGodRecents(server.overworld().getSeed()));
@@ -209,40 +283,43 @@ public final class SimSyncService {
         return List.copyOf(out);
     }
 
-    /** 跳过 50ms 节流，立刻给沙盘里的所有人发一份（改开关 / 改选中后用）。 */
+    /** 跳过 50ms 节流，立刻给沙盘里的所有人各发一份他们自己的快照（改开关 / 改选中后用）。 */
     public static void pushNow(MinecraftServer server) {
-        SimSnapshot snapshot = buildSnapshot(server);
-        if (snapshot == null) {
-            return;
-        }
-        Settings st = settings(server);
-        st.lastBuildMillis = System.currentTimeMillis();
-        // 上帝工具权限是按人算的（规则卡 + 房主），所以同一 tick 里要按收包人各拷一份：
-        // 只有那一位布尔不同，其余世界内容共用同一份组装结果。
-        ByteArrayCache cache = new ByteArrayCache();
-        for (ServerPlayer player : sandboxPlayers(server)) {
-            SimSnapshot mine = forPlayer(snapshot, server, player);
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(cache.encode(mine)));
-            st.lastSentSignature.put(player.getUUID(), mine.signature());
-        }
+        pushNow(server, null);
     }
 
-    /** 同一 tick 里按 godAllowed 分两份缓存字节，别为每个人重编一遍整个世界。 */
-    static final class ByteArrayCache {
-        private byte[] whenAllowed;
-        private byte[] whenDenied;
-
-        byte[] encode(SimSnapshot snapshot) {
-            if (snapshot.godAllowed()) {
-                if (whenAllowed == null) {
-                    whenAllowed = SimSnapshotStreamCodec.toBytes(snapshot);
-                }
-                return whenAllowed;
+    /**
+     * 同上；{@code requester} 触发这次推送时<b>不管签名变没变都发给他</b>
+     * （重复点同一个选中也要有回执），其余人只在签名变了才发。
+     */
+    public static void pushNow(MinecraftServer server, ServerPlayer requester) {
+        SimView view = SimHost.view(server);
+        if (view == null) {
+            return;
+        }
+        ServerState state = state(server);
+        state.lastBuildMillis = System.currentTimeMillis();
+        List<ServerPlayer> players = sandboxPlayers(server);
+        if (players.isEmpty()) {
+            return;
+        }
+        state.store.normalizeAll(view);
+        SandboxSim live = SimHost.get(server);
+        List<SimSnapshot.ResidentInfo> residents = live == null
+                ? List.of()
+                : activeResidentInfos(live, players);
+        SimSnapshot world = baseWorld(server, view, residents);
+       for (ServerPlayer player : players) {
+           Settings st = settings(server, player);
+           SimSnapshot mine = personalize(world, st)
+                   .withGodAllowed(GodPermissions.allowed(server, player));
+            long sig = mine.signature();
+           Long last = state.lastSentSignature.get(player.getUUID());
+            if (player != requester && last != null && last == sig) {
+                continue;
             }
-            if (whenDenied == null) {
-                whenDenied = SimSnapshotStreamCodec.toBytes(snapshot);
-            }
-            return whenDenied;
+           PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            state.lastSentSignature.put(player.getUUID(), sig);
         }
     }
 
@@ -279,9 +356,12 @@ public final class SimSyncService {
 
     // ---------------------------------------------------------------- 选中
 
-    /** 点选 / Tab 循环 / 指令统一走这里。{@code kind=SELECT_NONE} 表示取消选中。 */
-    public static void select(MinecraftServer server, int kind, int id) {
-        Settings st = settings(server);
+    /**
+     * 点选 / Tab 循环 / 指令统一走这里；改的是 {@code player} 自己的选中态
+     * （{@code player == null} 表示控制台那份）。{@code kind=SELECT_NONE} 表示取消选中。
+     */
+    public static void select(MinecraftServer server, ServerPlayer player, int kind, int id) {
+        Settings st = settings(server, player);
         if (kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY) {
             st.selectedKind = kind;
             st.selectedId = id;
@@ -289,12 +369,12 @@ public final class SimSyncService {
             st.selectedKind = SimSnapshot.SELECT_NONE;
             st.selectedId = 0;
         }
-        pushNow(server);
+        pushNow(server, player);
     }
 
     // ---------------------------------------------------------------- 事件
 
-    /** 服务端主线程，每 tick：有变化且过了节流就发。 */
+    /** 服务端主线程，每 tick：有变化且过了节流就按玩家各自的设置发。 */
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
         MinecraftServer server = event.getServer();
@@ -302,47 +382,42 @@ public final class SimSyncService {
         if (sim == null) {
             return;
         }
-        Settings st = settings(server);
+        ServerState state = state(server);
         long now = System.currentTimeMillis();
-        if (now - st.lastBuildMillis < MIN_INTERVAL_MILLIS) {
+        if (now - state.lastBuildMillis < MIN_INTERVAL_MILLIS) {
             return;
         }
         List<ServerPlayer> players = sandboxPlayers(server);
+        state.lastBuildMillis = now;
         SimView view = sim.snapshot();
-        normalizeSelection(view, st);
-        SimSnapshot snapshot = SimSnapshot.from(view, st.selectedKind, st.selectedId,
-                st.hud, st.labels, st.territory(), st.territoryOutline(), st.armiesOn,
-                st.territoryBeam(), st.panel, st.log, GameService.state(server).phase().ordinal(),
-                activeResidentInfos(sim, players))
-                // v9：3D 快捷栏顺序（同 buildSnapshot，整世界一份）
-                .withGodRecents(GameSavedData.get(server)
-                        .ensureGodRecents(server.overworld().getSeed()));
-        st.lastBuildMillis = now;
+        state.store.normalizeAll(view);
         if (players.isEmpty()) {
             return;
         }
-        ByteArrayCache cache = new ByteArrayCache();
+        SimSnapshot world = baseWorld(server, view, activeResidentInfos(sim, players));
         int sent = 0;
         for (ServerPlayer player : players) {
-            SimSnapshot mine = forPlayer(snapshot, server, player);
+            Settings st = settings(server, player);
+            SimSnapshot mine = personalize(world, st)
+                    .withGodAllowed(GodPermissions.allowed(server, player));
             long sig = mine.signature();
-            Long last = st.lastSentSignature.get(player.getUUID());
+            Long last = state.lastSentSignature.get(player.getUUID());
             if (last != null && last == sig) {
                 continue;
             }
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(cache.encode(mine)));
-            st.lastSentSignature.put(player.getUUID(), sig);
+            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            state.lastSentSignature.put(player.getUUID(), sig);
             sent++;
         }
         if (sent > 0) {
             LOGGER.debug("[worldbox] 快照发给了 {} 人（第 {} 天，城 {} 座，军 {} 支）",
-                    sent, snapshot.day(), snapshot.cities().size(), snapshot.armies().size());
+                    sent, world.day(), world.cities().size(), world.armies().size());
         }
     }
 
     /** 服务器停了就把设置和发包记录扔掉，下次开档是干净的。 */
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
-        SETTINGS.remove(event.getServer());
+        STATES.remove(event.getServer());
     }
 }

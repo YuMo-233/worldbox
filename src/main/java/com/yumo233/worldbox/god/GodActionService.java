@@ -212,7 +212,7 @@ public final class GodActionService {
         if (server == null) {
             return 0;
         }
-        SimSyncService.Settings settings = SimSyncService.settings(server);
+        SimSyncService.Settings settings = SimSyncService.settings(server, player);
         return settings.selectedKind == SimSnapshot.SELECT_CITY ? settings.selectedId : 0;
     }
 
