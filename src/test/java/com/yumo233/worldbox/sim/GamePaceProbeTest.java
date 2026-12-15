@@ -3,6 +3,9 @@ package com.yumo233.worldbox.sim;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 /**
@@ -50,8 +53,16 @@ class GamePaceProbeTest {
 
         long techFullDay = -1L;
         long popAt5000 = 0L;
+
+        // 关系时间线（Item 300 补测）：只记录、只打印，不改任何断言、不改任何常量、不改窗口。
+        Timeline line = new Timeline();
         for (int day = 1; day <= SimRules.GAME_DAYS_DEFAULT; day++) {
             sim.tick();
+            line.observe(sim, day);
+            if (day % 500 == 0) {
+                System.out.printf("[pace] 第 %5d 天兵力比：%s（三国总驻军 %s）%n",
+                        day, troopRatio(sim), troopTriplet(sim));
+            }
             long pop = totalPopulation(sim);
             if (techFullDay < 0L && techAtCap(sim)) {
                 techFullDay = day;
@@ -65,6 +76,10 @@ class GamePaceProbeTest {
                 }
             }
         }
+        System.out.printf("[pace] 关系时间线：首次接壤 第 %d 天（%s），首次 TENSION 第 %d 天（%s），"
+                + "首次 WAR 第 %d 天（%s），首次出兵 第 %d 天（王国 %d，%d 城收尾）%n",
+                line.borderDay, line.borderPair, line.tensionDay, line.tensionPair,
+                line.warDay, line.warPair, line.armyDay, line.armyPolity, sim.cities().size());
         long finalPop = totalPopulation(sim);
         System.out.printf("[pace] 科技到顶（首城 tech >= %d）第 %d 天；第 5000 天总人口 %d；第 %d 天总人口 %d%n",
                 sim.techFoodThreshold(), techFullDay, popAt5000, SimRules.GAME_DAYS_DEFAULT, finalPop);
@@ -138,5 +153,117 @@ class GamePaceProbeTest {
             }
         }
         return false;
+    }
+
+    /**
+     * 关系时间线记录器（Item 300 补测）：只在 {@link #observe} 里读状态，不碰模拟、不改口径。
+     *
+     * <p>接壤判定与 {@code SandboxSim#bordersEachOther} 同一口径：两城距离 <= 两城领地半径之和
+     * （{@code AI_BORDER_MARGIN} 现为 0），命中即记首次接壤的王国对。</p>
+     */
+    private static final class Timeline {
+        long borderDay = -1L;
+        String borderPair = "";
+        long tensionDay = -1L;
+        String tensionPair = "";
+        long warDay = -1L;
+        String warPair = "";
+        long armyDay = -1L;
+        int armyPolity = 0;
+
+        void observe(SandboxSim sim, long day) {
+            for (Polity pa : sim.polities()) {
+                for (Polity pb : sim.polities()) {
+                    if (pa.id >= pb.id) {
+                        continue;
+                    }
+                    Stance stance = sim.stance(pa.id, pb.id);
+                    if (tensionDay < 0L && stance == Stance.TENSION) {
+                        tensionDay = day;
+                        tensionPair = pa.id + "-" + pb.id;
+                    }
+                    if (warDay < 0L && stance == Stance.WAR) {
+                        warDay = day;
+                        warPair = pa.id + "-" + pb.id;
+                    }
+                    if (borderDay < 0L && borders(sim, pa, pb)) {
+                        borderDay = day;
+                        borderPair = pa.id + "-" + pb.id;
+                    }
+                }
+            }
+            if (armyDay < 0L) {
+                for (Army army : sim.armies()) {
+                    if (army.targetCityId == 0) {
+                        continue;
+                    }
+                    armyDay = day;
+                    armyPolity = army.polityId;
+                    break;
+                }
+            }
+        }
+    }
+
+    /** 与 {@code SandboxSim#bordersEachOther} 同口径：任一城对距离 <= 两城领地半径之和。 */
+    private static boolean borders(SandboxSim sim, Polity a, Polity b) {
+        Map<Integer, City> byId = new HashMap<>();
+        for (City city : sim.cities()) {
+            byId.put(city.id, city);
+        }
+        for (int cityA : a.cityIds) {
+            for (int cityB : b.cityIds) {
+                City ca = byId.get(cityA);
+                City cb = byId.get(cityB);
+                if (ca == null || cb == null) {
+                    continue;
+                }
+                long reach = (long) ca.territoryRadius() + cb.territoryRadius();
+                long dx = (long) ca.x - cb.x;
+                long dz = (long) ca.z - cb.z;
+                if (dx * dx + dz * dz <= reach * reach) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 三国总驻军里 max/min 的比（分母为 0 时记 ∞）。 */
+    private static String troopRatio(SandboxSim sim) {
+        int max = Integer.MIN_VALUE;
+        int min = Integer.MAX_VALUE;
+        for (Polity polity : sim.polities()) {
+            int troops = polity.totalTroops();
+            max = Math.max(max, troops);
+            min = Math.min(min, troops);
+        }
+        if (max == Integer.MIN_VALUE || min == Integer.MAX_VALUE) {
+            return "-";
+        }
+        if (min <= 0) {
+            return String.format("%.2f(∞)", (double) max);
+        }
+        return String.format("%.2f", (double) max / min);
+    }
+
+    /** 三国总驻军三元组，按 polity id 顺序，便于直接看出谁强谁弱。 */
+    private static String troopTriplet(SandboxSim sim) {
+        int[] troops = new int[8];
+        int n = 0;
+        for (Polity polity : sim.polities()) {
+            if (polity.id >= 0 && polity.id < troops.length) {
+                troops[polity.id] = polity.totalTroops();
+            }
+            n = Math.max(n, polity.id + 1);
+        }
+        StringBuilder out = new StringBuilder("[");
+        for (int i = 1; i < n; i++) {
+            if (i > 1) {
+                out.append(", ");
+            }
+            out.append(troops[i]);
+        }
+        return out.append(']').toString();
     }
 }
