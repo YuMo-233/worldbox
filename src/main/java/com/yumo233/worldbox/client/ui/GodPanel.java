@@ -145,7 +145,12 @@ public final class GodPanel {
         boolean allowed = snapshot != null && snapshot.hud() && snapshot.godAllowed();
         // 详情面板（Item 245）先复查前提：丢了上帝权限 / 开了别的界面 / 离开沙盘都得强制关，
         // 否则会留下「鼠标被放出来、面板却没画」的死状态（那阵玩家连别的界面都点不了）。
-        applyDetailChange(DETAIL.dismiss(allowed && minecraft.screen == null), minecraft);
+        // 「现在还能不能开着」= 还有权限 + 没开真界面 + **不在俯瞰段**。最后一条是
+        // GodDetailMode.dismiss 的约定（切回俯瞰段算前提没了）：漏掉它的话，近景开了详情面板
+        // 再进俯瞰段，DETAIL 仍开着，refreshVisibility 就把俯瞰段的分类 tab 藏起来，
+        // 回近景还留着一整块面板 + 自由光标，只能等玩家再按一次 E。
+        boolean detailStillValid = allowed && minecraft.screen == null && !ViewPhase.overview(minecraft);
+        applyDetailChange(DETAIL.dismiss(detailStillValid), minecraft);
         if (!allowed) {
             NAME_BAR.clear();
             probeTicks = 0;
@@ -523,6 +528,9 @@ public final class GodPanel {
             boxesDump = "";
             // 内联样式也在新 DOM 上：键必须重算，否则这一帧会跳过写入、面板停在 CSS 默认落点
             placementKey = "";
+            // 详情面板的根类名也长在旧 DOM 上：新的一张白纸没有 wb-god-detail，
+            // 不在这里补一次，.wb-god-detail .wb-god-grid 那套换行与 172px 上限就整段失效。
+            setDetailClass(detailOpen());
         }
         Element root = doc.getElementById("god");
         if (root != null) {

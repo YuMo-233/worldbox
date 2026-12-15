@@ -147,8 +147,12 @@ for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png god-pa
     bad "G512 图文件缺（$shot）"
     continue
   fi
-  unique=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
-  nonblack=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  # 按**文件名精确**取那一行：统计文件里同时有原图和特写（closeup-god-panel-allowed.png 里也含
+  # god-panel-allowed.png 这串字），按子串抓会抓到特写那一行（unique 小得多），把原图误判成黑帧。
+  # 格式是「== 文件名」一行 + 紧跟一行数据，取下一行即可。
+  row=$(awk -v n="$shot" '$0 == "== " n { getline; print; exit }' "$OUT/png-stats.txt" 2>/dev/null)
+  unique=$(printf '%s' "$row" | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(printf '%s' "$row" | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
   if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
     ok "G512 图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
   else
@@ -288,10 +292,17 @@ D_AFTER=$(line_of "D 段选中格（敲键后）：")
 D_SEL=$(printf '%s' "$D_AFTER" | grep -oE '选中格=[0-9]+' | head -1 | cut -d= -f2)
 D_WANT=$(line_of "D 段 LRU 顺序：" | grep -oE '第 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
 D_SEL_LOG=$(line_of "D 段选中日志：")
-if [ -n "${D_SEL:-}" ] && [ "${D_SEL:-}" = "${D_WANT:-}" ] 2>/dev/null; then
-  ok "G517 数字键把选中挪到第 $D_SEL 格（面板自报 选中格=$D_SEL，期望第 ${D_WANT:-空} 格；日志：${D_SEL_LOG:-（没打出来）}）"
+# 只看「敲完是不是期望那一格」不够：万一这一格本来就选中着，敲不敲都是它，这条就成了摆设。
+# 所以要三个证据一起：敲目标键**前一刻**的选中格确实不是它（证明是这一下挪过去的）、
+# 敲完的选中格是它、敲完**没有**新落的能力回执（数字键只选中、不执行）。
+D_PRE=$(line_of "D 段敲目标键前一刻选中格：" | sed -n 's/.*前一刻选中格：\([0-9]*\).*/\1/p')
+D_RCPT=$(line_of "D 段敲数字键之后新落的回执条数：" | sed -n 's/.*条数：\([0-9]*\).*/\1/p')
+if [ -n "${D_SEL:-}" ] && [ "${D_SEL:-}" = "${D_WANT:-}" ] \
+   && [ -n "${D_PRE:-}" ] && [ "${D_PRE:-}" != "${D_SEL:-}" ] \
+   && [ "${D_RCPT:-x}" = "0" ]; then
+  ok "G517 数字键只选中不执行（敲前第 ${D_PRE} 格 → 敲 $D_SEL 格（期望 ${D_WANT:-空}），敲后新回执 ${D_RCPT} 条；日志：${D_SEL_LOG:-（没打出来）}）"
 else
-  bad "G517 数字键没选中（实得 选中格=${D_SEL:-空} 期望第 ${D_WANT:-空} 格，日志=${D_SEL_LOG:-空}，面板原文=${D_AFTER:-空}）"
+  bad "G517 数字键「只选中不执行」没证实（敲前选中=${D_PRE:-空} 敲后=${D_SEL:-空} 期望第 ${D_WANT:-空} 格；敲后新回执=${D_RCPT:-测不出} 条，应为 0；日志=${D_SEL_LOG:-空}，面板原文=${D_AFTER:-空}）"
 fi
 
 echo "== G518 从快捷栏左键真的放出灾 ==" | tee -a "$GATE_RESULT"
@@ -388,12 +399,15 @@ fi
 echo "== G525 详情面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
 # 只认「这次点选之后新落的那一行回执」，并且必须 ok=true：ok=false 是「点了没执行」的证据，
 # 上一跑按「条数变多」判过，上一段的回执行 ok=false 也让它变多（review #5）。
+# 回执「ok=true」只是一半：场景那边还要核对回执对上的是**点的那个能力**（点了放火格却回了个别的
+# 能力的回执，场景会判 FAIL）。这里直接认场景那一条结论，别绕过它自己重新解释一遍回执。
 F_TAP=$(line_of "G 段点选回执")
 F_STILL=$(line_of "点选之后面板还开着")
-if printf '%s' "$F_TAP" | grep -q 'ok=true' && printf '%s' "$F_STILL" | grep -q '^PASS'; then
-  ok "G525 详情面板点一下真执行了（$F_TAP），面板仍开着"
+F_CHECK=$(line_of "详情面板里点一下真的执行了")
+if printf '%s' "$F_CHECK" | grep -q '^PASS' && printf '%s' "$F_STILL" | grep -q '^PASS'; then
+  ok "G525 详情面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
 else
-  bad "G525 详情面板点击没产生 ok=true 的新回执，或面板被关掉（回执=${F_TAP:-空}，面板状态=${F_STILL:-空}）"
+  bad "G525 详情面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
 fi
 
 echo "== G526 再按 E 关掉详情面板、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
@@ -415,8 +429,12 @@ for shot in god-hover-name.png god-toast-name.png god-detail-panel.png god-detai
     bad "G527 图文件缺（$shot）"
     continue
   fi
-  unique=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
-  nonblack=$(grep -a "$shot" "$OUT/png-stats.txt" 2>/dev/null | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
+  # 按**文件名精确**取那一行：统计文件里同时有原图和特写（closeup-god-panel-allowed.png 里也含
+  # god-panel-allowed.png 这串字），按子串抓会抓到特写那一行（unique 小得多），把原图误判成黑帧。
+  # 格式是「== 文件名」一行 + 紧跟一行数据，取下一行即可。
+  row=$(awk -v n="$shot" '$0 == "== " n { getline; print; exit }' "$OUT/png-stats.txt" 2>/dev/null)
+  unique=$(printf '%s' "$row" | grep -aoE 'unique=[0-9]+' | head -1 | cut -d= -f2)
+  nonblack=$(printf '%s' "$row" | grep -aoE 'nonblack=[0-9.]+' | head -1 | cut -d= -f2)
   if awk -v u="${unique:-0}" 'BEGIN { exit !(u + 0 >= 800) }'; then
     ok "G527 图在且不是黑帧（$shot，$(wc -c <"$f") 字节，unique=$unique nonblack=$nonblack）"
   else

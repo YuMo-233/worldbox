@@ -187,7 +187,12 @@ wait_panel_ready() { # <段名> [strict|lenient]，上限 60 秒；超时打最�
   for i in $(seq 1 60); do
     out=$(god_info)
     if [ "$mode" = "lenient" ]; then
-      if printf '%s' "$out" | grep -qE '来源=AUI.*slots=9.*分类=[A-Z]'; then
+      # 三个字段**各自**判，别赌它们在一条读数里的先后顺序：面板先打「快捷栏格=n=0 slots=9 ids=-」
+      # 再打分类，粘成一条正则的话，字段顺序一变（或中间多一截）就永远匹配不上，
+      # 一个正常状态会被当成「等就绪超时」白等 60 秒。
+      if printf '%s' "$out" | grep -q '来源=AUI' \
+         && printf '%s' "$out" | grep -q 'slots=9' \
+         && printf '%s' "$out" | grep -qE '分类=[A-Z]'; then
         note "  [$lbl] 面板在场（lenient）：$(printf '%s' "$out" | grep -oE '快捷栏格=[^ ]+ slots=[0-9]+ ids=[^ ]+' | head -1)"
         return 0
       fi
@@ -275,6 +280,11 @@ tap_at() { # x y label
       ;;
   esac
   note "  [B] tap $3 @($1,$2) 返回=$resp"
+  # 两次都没回 ok=true 就是点空了：note 永远返回 0，别让它把失败洗成成功。
+  case "$resp" in
+    *'"ok":true'*) return 0 ;;
+    *) note "  【失败】tap $3 @($1,$2) 两次都没回 ok=true，按点击失败算"; return 1 ;;
+  esac
 }
 # AUI 自绘界面点的正路是进程内 DOM.click（docs/reports/photo-pin.md）：
 # /api/input/tap 走的是真光标那条道，云端注入的坐标到不了 AUI 的监听器上（回 ok 但状态不变）。
@@ -333,10 +343,22 @@ freeze_world() { # 成功返回 0；每一条都确认回包 ok，别把「指�
   note "  【失败】世界冻结没确认（上面几条里有没回 ok 的），这一段不许判过"
   return 1
 }
-thaw_world() {
-  srv '/tick unfreeze' >/dev/null 2>&1
-  sleep 1
-  note "  解冻世界：tick=unfrozen"
+thaw_world() { # 解冻并**确认**真解冻：/tick unfreeze 回 ok=true 才算，没回就重试三次
+  local i=0
+  while [ "$i" -lt 3 ]; do
+    if srv_ok '/tick unfreeze'; then
+      sleep 1
+      note "  解冻世界：tick=unfrozen"
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 1
+  done
+  # 解冻没确认 = 世界可能还冻着：后面那些「重进后要 tick 才发生」的检查全部不成立。
+  # 记 THAW_BAD，C1/C2/C3 的判过条件都带上它，别让「世界冻着」冒充产品结论。
+  THAW_BAD=1
+  note "  【失败】解冻世界没确认（/tick unfreeze 三次都没回 ok）：世界可能还冻着"
+  return 1
 }
 dbg_rect_dump() { # tag mark
   local tot hit
@@ -366,7 +388,7 @@ tap_elem() { # id label
   # 注意：read 不能放进 ( ) 子 shell —— 子 shell 里赋的值回不到父 shell，
   # cx/cy 恒为空，这段就永远退到 DOM.click（云端恒失败）。
   if [ -n "${box:-}" ] && read -r cx cy <<<"$box" && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
-    tap_at "$cx" "$cy" "$2"
+    tap_at "$cx" "$cy" "$2" || return 1
     return 0
   fi
   case "$1" in
@@ -773,7 +795,9 @@ fi
 # 产品不打 god-hitbox 行（实测 0 条），拿它数命中框永远是 0 —— 假绿。改成真探一次 RECT，
 # 数 el=wb-god 的条数：面板拆掉了，探针就不该再打出任何上帝面板元素。
 if probe_rects; then
-  NEWBOX=$(rect_lines | grep -ac 'el=wb-god' || true)
+  # 命中框的元素名两套：面板本体是 el=wb-god*，快捷栏格是 el=god-slot-N。
+  # 只数 wb-god 会把格子漏掉，面板真被拆了也可能因为「条数 0」碰巧对。
+  NEWBOX=$(rect_lines | grep -acE 'el=(wb-god|god-slot-)' || true)
   note "  B 段新打出的命中框条数 = ${NEWBOX:-0}（应为 0）"
 else
   note "  【失败】B 段 RECT 探针超时：命中框条数测不出（不是 0）"
@@ -1237,8 +1261,13 @@ fi
 # 再按一次 E：关掉，鼠标回到原版手里
 G_CLOSE_MARK=$(client_log | wc -l)
 note "  [B] key E（第二次）返回=$(h_post "$B_PORT" /api/input/key '{"key":"E"}')"
+# 产品先打 close、下一条才打 mouse=regrab：只等 close 就会在 regrab 还没落盘时去读，
+# 读到空串变成「鼠标没抓回来」的假红。两行都等到（或超时）再一起读。
 for i in $(seq 1 40); do
-  client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] close' && break
+  if client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] close' \
+     && client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] mouse=regrab'; then
+    break
+  fi
   sleep 0.5
 done
 G_CLOSE=$(client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -a '\[god-panel\] close' | tail -1 | sed 's/^.*\[god-panel\] //')
@@ -1277,30 +1306,33 @@ far_status_field() { # <key>
 }
 # 每轮**重新请求一次 status** 再取数：只读「最后一条匹配行」会让旧一轮的 fire=0 / idle 行冒充
 # 这一轮。这里先记日志行号，只允许取请求之后新落的那一行（FAR_ROW）。
+# 超时一律用**一个截止时刻**，不是「每轮重新给满额」：否则外层循环每转一圈都把内层的完整
+# 超时再领一遍，整体等待时间 = 轮数 × 超时（判据以为 150 秒，实际能磨到几十分钟）。
+far_deadline() { echo $(( $(date +%s) + $1 )); }
 far_sample() { # <超时秒>：取一条「本轮新产生」的 far status；成功返回 0，内容进 FAR_ROW
-  local i=0 before
-  while [ "$i" -lt "$1" ]; do
+  local deadline before
+  deadline=$(far_deadline "$1")
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     before=$(server_log | wc -l)
     srv '/worldbox far status' >/dev/null 2>&1
     sleep 1
     FAR_ROW=$(server_log | tail -n +$((before + 1)) | grep -a '\[worldbox\] far status: ' | tail -1)
     [ -n "${FAR_ROW:-}" ] && return 0
-    i=$((i + 1))
   done
   return 1
 }
 far_row_field() { # <key> —— 从本轮那一条 far status 里抠字段
   printf '%s' "${FAR_ROW:-}" | grep -o "\"$1\":[^,}]*" | head -1 | cut -d: -f2- | tr -d ' "'
 }
-far_idle() { # <超时秒>：等 far status 里 pending=0 busy=false（每次请求都取新行）
-  local i=0
-  while [ "$i" -lt "$1" ]; do
-    if far_sample "$1"; then
+far_idle() { # <超时秒>：等 far status 里 pending=0 busy=false（总预算 $1 秒，内层不再各给一遍）
+  local deadline
+  deadline=$(far_deadline "$1")
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if far_sample 10; then
       if [ "$(far_row_field pending)" = "0" ] && [ "$(far_row_field busy)" = "false" ]; then
         return 0
       fi
     fi
-    i=$((i + 1))
   done
   return 1
 }
@@ -1312,29 +1344,44 @@ disaster_field() { # <key> —— 读最近一行 [worldbox] disaster status: fi
 }
 # 同上：只读最后一条 disaster status 会让旧一轮的 fire=0 冒充这一轮，所以取请求之后的新行。
 disaster_sample() { # <超时秒>：取一条本轮新产生的 disaster status；内容进 DIS_ROW
-  local i=0 before
-  while [ "$i" -lt "$1" ]; do
+  local deadline before
+  deadline=$(far_deadline "$1")
+  while [ "$(date +%s)" -lt "$deadline" ]; do
     before=$(server_log | wc -l)
     srv '/worldbox disaster status' >/dev/null 2>&1
     sleep 1
     DIS_ROW=$(server_log | tail -n +$((before + 1)) | grep -a '\[worldbox\] disaster status: ' | tail -1)
     [ -n "${DIS_ROW:-}" ] && return 0
-    i=$((i + 1))
   done
   return 1
 }
 disaster_row_field() { # <key> —— 从本轮那一条 disaster status 里抠字段
   printf '%s' "${DIS_ROW:-}" | grep -o "$1=[^ ]*" | head -1 | cut -d= -f2
 }
-fire_idle() { # <超时秒>：轮询 disaster status，等到 fire=0（每次请求都取新行）
-  local i=0
-  while [ "$i" -lt "$1" ]; do
-    if disaster_sample "$1"; then
+fire_idle() { # <超时秒>：轮询 disaster status，等到 fire=0（总预算 $1 秒）
+  local deadline
+  deadline=$(far_deadline "$1")
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if disaster_sample 10; then
       if [ "$(disaster_row_field fire)" = "0" ]; then
         return 0
       fi
     fi
-    i=$((i + 1))
+  done
+  return 1
+}
+# 放火并确认**这一次命令之后新落的**放火回执：只等地一条 disaster fire: 行，上一轮的回执
+# 会冒充这一轮（火其实没点着，后面照样能测出「排净」）。先记行号，只认之后新落的那一行。
+ignite_fire() { # <x> <z> <半径> <超时秒>
+  local mark deadline
+  mark=$(server_log | wc -l)
+  srv "/worldbox disaster at $1 $2 fire $3" >/dev/null 2>&1
+  deadline=$(far_deadline "$4")
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if server_log | tail -n +$((mark + 1)) | grep -aq '\[worldbox\] disaster fire:'; then
+      return 0
+    fi
+    sleep 1
   done
   return 1
 }
@@ -1413,8 +1460,13 @@ if overview_ready; then
       note "  C1 时间证据② far status：${C1_FAR_B:-（没有新 far status 行）}"
       note "  C1 冻结证据：${C_FREEZE_TXT:-没冻上}"
       note "  C1 两帧像素差 mean_abs_diff=${C1_DIFF:-测不出}"
-      if [ -n "${C1_DIFF:-}" ] && awk -v d="$C1_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
-        note "PASS C1 冻住天气/时间后两帧像素差 0（冻结=${C_FREEZE_TXT:-没冻上}；diff=$C1_DIFF）"
+      # 时间证据两条都得在：只有 diff=0 而 refreshes 读不到，就没法排除「世界一直冻着没动」。
+      if [ -z "${C1_FAR_A:-}" ] || [ -z "${C1_FAR_B:-}" ]; then
+        note "FAIL C1 时间证据不全（farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}），diff=${C1_DIFF:-测不出} 不能判过"
+      elif [ -n "${C1_DIFF:-}" ] && [ "${THAW_BAD:-0}" -eq 0 ] && awk -v d="$C1_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
+        note "PASS C1 冻住天气/时间后两帧像素差 0（冻结=${C_FREEZE_TXT:-没冻上}；diff=$C1_DIFF；farB refresh 已取到）"
+      elif [ "${THAW_BAD:-0}" -ne 0 ]; then
+        note "FAIL C1 解冻没确认（世界可能还冻着），diff=${C1_DIFF:-测不出} 不能判过"
       else
         note "FAIL C1 冻结后两帧像素差不成立（diff=${C1_DIFF:-测不出}；冻结=${C_FREEZE_TXT:-没冻上}；farA=${C1_FAR_A:-空}；farB=${C1_FAR_B:-空}）"
       fi
@@ -1431,11 +1483,12 @@ fi
 
 echo "== C2 灾窗后排净、两帧像素差 0 =="
 if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
-  srv "/worldbox disaster at $CITY_X $CITY_Z fire 30" >/dev/null 2>&1
-  if wait_log '\[worldbox\] disaster fire:' 90 "$SERVER_LEVEL_LOG"; then
-    note "  C2 放火回执已到（[worldbox] disaster fire:）"
+  C2_IGNITED=1
+  if ignite_fire "$CITY_X" "$CITY_Z" 30 90; then
+    note "  C2 放火回执已到（这次命令之后新落的那一行 [worldbox] disaster fire:）"
   else
-    note "  NOTE C2 没读到放火回执（继续按 far status 排净判）"
+    C2_IGNITED=0
+    note "  【失败】C2 放火没拿到这次的回执（90 秒内没有新落 disaster fire: 行）：火可能根本没点着"
   fi
   # 等火烧完：火没灭就冻结，火焰/烟雾粒子在冻结 tick 后仍会自己飘，两帧必不一致。
   # 冻死 tick 前必须 fire=0，否则 C2 永远差着那几个百分点。排净没确认就不取帧、不判过。
@@ -1465,10 +1518,16 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
       note "  C2 时间证据：refreshes ${C2_REF_A:-测不出}→${C2_REF_B:-测不出}；两帧像素差 mean_abs_diff=${C2_DIFF:-测不出}"
       if [ -z "${C2_DIFF:-}" ]; then
         note "FAIL C2 两帧像素差测不出（拍图或差分失败），不判过"
-      elif awk -v d="$C2_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
-        note "PASS C2 灾窗排净并冻住后两帧像素差 0（diff=$C2_DIFF；refreshes=${C2_REF_B:-测不出}）"
-      elif [ -n "${C2_REF_A:-}" ] && [ -n "${C2_REF_B:-}" ] && [ "$C2_REF_A" != "$C2_REF_B" ]; then
+      elif [ "${C2_IGNITED:-0}" -ne 1 ]; then
+        note "FAIL C2 放火回执没确认（火可能没点着），两帧差 diff=$C2_DIFF 不能当「灾窗排净」的证据"
+      elif [ -z "${C2_REF_A:-}" ] || [ -z "${C2_REF_B:-}" ]; then
+        note "FAIL C2 时间证据不全（refreshes ${C2_REF_A:-测不出}→${C2_REF_B:-测不出}），diff=$C2_DIFF 不能判过"
+      elif [ "$C2_REF_A" != "$C2_REF_B" ]; then
         note "NOTE C2 两帧跨了装饰层重算窗口（refreshes $C2_REF_A→$C2_REF_B，diff=$C2_DIFF），按约定不判失败、记测不出"
+      elif [ "${THAW_BAD:-0}" -ne 0 ]; then
+        note "FAIL C2 解冻没确认（世界可能还冻着），diff=$C2_DIFF 不能判过"
+      elif awk -v d="$C2_DIFF" 'BEGIN{exit !(d+0 < 0.01)}'; then
+        note "PASS C2 灾窗排净并冻住后两帧像素差 0（diff=$C2_DIFF；refreshes=$C2_REF_A→$C2_REF_B）"
       else
         note "FAIL C2 灾窗排净后两帧仍不重合（refreshes ${C2_REF_A:-?}→${C2_REF_B:-?} 未变而 diff=$C2_DIFF）"
       fi
@@ -1490,25 +1549,32 @@ fi
 c3_cam_yaw() { # 读最近一次俯瞰锁定的 yaw（形如 yaw=20.0），读不到打空
   client_log | grep -a '沙盒相机锁定 yaw=' | tail -1 | sed -n 's/.*沙盒相机锁定 \(yaw=[0-9.-]*\).*/\1/p'
 }
-c3_pin_camera() {
+c3_pin_camera() { # 钉机位：进近景 → tp 带朝向 → 强制俯瞰。俯瞰没切回来就返回 1：机位不一样，三张图不可比。
   cli '/worldbox view force near' >/dev/null
   sleep 3
   srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
   sleep 2
-  overview_ready || note "  NOTE C3 没切到俯瞰段"
+  if overview_ready; then
+    return 0
+  fi
+  note "  【失败】C3 机位没钉住：强制俯瞰没生效（这一帧不是俯瞰画面，跟别的不一样，不能比）"
+  return 1
 }
 
 echo "== C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） =="
 if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   # 烧点机位：相机摆在城市上方，保证烧痕落在画面里（同 A 段机位口径）
   C3_CAM1=""; C3_CAM2=""
-  overview_ready || note "  NOTE C3 烧前没切到俯瞰段"
-  c3_pin_camera
+  # 机位/段没钉住就整段作废：不能「记一条 note 照样拍」，那样拍出来的可能是近景画面，
+  # 而 c3_cam_yaw 读的是**最近一条**锁朝向行，钉失败了也会读到上一次的 yaw=20.0 → 假绿。
+  C3_SHOT=1
+  C3_IGNITED=1
+  overview_ready || { note "  【失败】C3 烧前没切到俯瞰段"; C3_SHOT=0; }
+  c3_pin_camera || C3_SHOT=0
   C3_CAM1=$(c3_cam_yaw || true)
   note "  C3 烧前机位朝向锁定：${C3_CAM1:-（没读到锁朝向那行）}"
   # 三张图必须同机位、同世界时间才可比：每张都在「冻住 tick + 固定时间/天气」下拍，
   # 拍完立刻解冻（重进要 tick 才能重建远景网格）。
-  C3_SHOT=1
   C3_DRAINED=0
   if fire_idle 150; then C3_DRAINED=1; else note "  【失败】C3 烧前火没排净（fire=$(disaster_field fire)）"; fi
   if [ "$C3_DRAINED" -eq 1 ] && freeze_world; then
@@ -1519,11 +1585,11 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
     note "  【失败】C3 烧前冻结没确认，三张图不可比"
     thaw_world
   fi
-  srv "/worldbox disaster at $CITY_X $CITY_Z fire 30" >/dev/null 2>&1
-  if wait_log '\[worldbox\] disaster fire:' 90 "$SERVER_LEVEL_LOG"; then
-    note "  C3 放火回执已到（烧痕覆盖色已进缓存）"
+  if ignite_fire "$CITY_X" "$CITY_Z" 30 90; then
+    note "  C3 放火回执已到（这次命令之后新落的那一行；烧痕覆盖色已进缓存）"
   else
-    note "  【失败】C3 没读到放火回执"
+    C3_IGNITED=0
+    note "  【失败】C3 放火没拿到这次的回执（90 秒内没有新落 disaster fire: 行）：火可能根本没点着"
   fi
   C3_DRAINED=0
   if fire_idle 150; then C3_DRAINED=1; else note "  【失败】C3 烧后火没排净（fire=$(disaster_field fire)）"; fi
@@ -1533,7 +1599,7 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   # 补缓存的重发就再也不会发生，重进后那一片焦黑直接变回草地（run 49481149526 实测）。
   # 重发最小间隔 1s，这里给 5s 让作废后的那几轮重发跑完，再等 far 空闲。
   sleep 5
-  far_idle 150 || note "  【失败】C3 烧后 far 一直没空闲"
+  far_idle 150 || { note "  【失败】C3 烧后 far 一直没空闲：远景还在重算，这张图不算数"; C3_SHOT=0; }
   if far_sample 10; then
     note "  C3 烧后覆盖色缓存已补（far refreshes=$(far_row_field refreshes) pending=$(far_row_field pending) busy=$(far_row_field busy)）"
   else
@@ -1578,8 +1644,8 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   else
     note "  【失败】C3 重进后没等到新的「远景网格建好」行（历史旧行不算）"
   fi
-  far_idle 150 || note "  【失败】C3 重进后 far 一直没空闲"
-  c3_pin_camera
+  far_idle 150 || { note "  【失败】C3 重进后 far 一直没空闲：远景还在重算，这张图不算数"; C3_SHOT=0; }
+  c3_pin_camera || C3_SHOT=0
   C3_CAM2=$(c3_cam_yaw || true)
   note "  C3 重进后机位朝向锁定：${C3_CAM2:-（没读到锁朝向那行）}"
   if freeze_world; then
@@ -1623,10 +1689,11 @@ if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
      && awk -v s="$C3_MASK_SIGNAL" 'BEGIN{exit !(s+0 >= 30)}' \
      && awk -v k="$C3_MASK_KEPT" -v a="$C3_MASK_ABSENT" 'BEGIN{exit !(a+0 > 5 && k+0 <= a*0.5)}' \
      && [ "$C3_LEAVED" -eq 1 ] && [ "$C3_ENTERED" -eq 1 ] && [ "$C3_GRID_NEW" -eq 1 ] \
-     && [ "${C3_CAM1:-}" = "yaw=20.0" ] && [ "${C3_CAM2:-}" = "yaw=20.0" ]; then
+     && [ "${C3_CAM1:-}" = "yaw=20.0" ] && [ "${C3_CAM2:-}" = "yaw=20.0" ] \
+     && [ "${C3_IGNITED:-0}" -eq 1 ] && [ "${THAW_BAD:-0}" -eq 0 ]; then
     note "PASS C3 同会话重进首帧仍带烧痕覆盖色（火痕像素=$C3_MASK_PX；火信号=$C3_MASK_SIGNAL；火痕上 烧后vs重进=$C3_MASK_KEPT 远小于 烧前vs重进=$C3_MASK_ABSENT；整图 kept-diff=$C3_DIFF_KEPT absent-diff=$C3_DIFF_ABSENT；烧前锁=${C3_CAM1}；重进锁=${C3_CAM2}）"
   else
-    note "FAIL C3 重进覆盖色判定不成立（火痕像素=${C3_MASK_PX:-测不出}；火信号=${C3_MASK_SIGNAL:-测不出}；火痕上 烧后vs重进=${C3_MASK_KEPT:-测不出} 烧前vs重进=${C3_MASK_ABSENT:-测不出}；整图 kept-diff=${C3_DIFF_KEPT:-测不出} absent-diff=${C3_DIFF_ABSENT:-测不出}；burn-changed=${C3_BURN_CHANGED:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}；烧前锁=${C3_CAM1:-没读到}；重进锁=${C3_CAM2:-没读到}）"
+    note "FAIL C3 重进覆盖色判定不成立（火痕像素=${C3_MASK_PX:-测不出}；火信号=${C3_MASK_SIGNAL:-测不出}；火痕上 烧后vs重进=${C3_MASK_KEPT:-测不出} 烧前vs重进=${C3_MASK_ABSENT:-测不出}；整图 kept-diff=${C3_DIFF_KEPT:-测不出} absent-diff=${C3_DIFF_ABSENT:-测不出}；burn-changed=${C3_BURN_CHANGED:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}；烧前锁=${C3_CAM1:-没读到}；重进锁=${C3_CAM2:-没读到}；放火回执=${C3_IGNITED:-0}；解冻异常=${THAW_BAD:-0}）"
   fi
 else
   note "FAIL C3 没切到俯瞰段或没城市坐标，跳过重进覆盖色判定"
