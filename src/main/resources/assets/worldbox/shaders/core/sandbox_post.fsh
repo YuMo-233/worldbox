@@ -50,6 +50,12 @@ uniform int DebugMode;        // 调试输出：0 正常，1 原样输出艺术�
 // 量化强度 0..1（由视角状态机的 progress 给）：0 = 完全不量化、直出艺术缓冲原色（近景段）；
 // 1 = 完整调色板量化 + 抖动（俯瞰段，与交付 A 逐像素一致）；中间值线性收窄抖动阈值并把结果和原色混回去。
 uniform float Quantize;
+// 本遍是不是精灵层（居民点 / 城市点 / 纸片）。精灵层是<b>标记</b>不是地形：它的颜色要原样出，
+// 不能被下面的地形分类 + 调色板映射接走。以前只靠 Quantize=0 区分，可 q=0 那条路算的是
+// mix(color, avg*dithered, 0) = color —— 看着一样，其实是巧合：地形基色表里没有的颜色
+// （居民点是亮灰白，表里最接近的是米白）照样会被类到某个基色上，明明是原色直出，
+// 只要哪天基色表或抖动系数一变，白点就变成和地形同色的格子，差分和内眼都认不出。
+uniform int SpritePass;       // 1 = 精灵层（原色直出，只叠领土），0 = 地形层
 
 // 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
 // 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
@@ -119,6 +125,14 @@ void main() {
     }
 
     float q = clamp(Quantize, 0.0, 1.0);
+    if (SpritePass == 1) {
+        // 精灵层：颜色原样贴上去（像素点就是标记，不走地形的分类 / 抖动），末尾照旧叠领土。
+        vec4 spriteTerritory = WorldLocked > 0.5
+                ? texture(TerritoryColor, uv)
+                : texture(TerritoryColor, vUv);
+        fragColor = vec4(spriteTerritory.rgb + color * (1.0 - spriteTerritory.a), 1.0);
+        return;
+    }
 
     int baseSlot = 0;
     int best = 0;

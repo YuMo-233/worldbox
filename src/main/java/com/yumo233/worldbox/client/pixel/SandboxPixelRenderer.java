@@ -395,7 +395,9 @@ public final class SandboxPixelRenderer {
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
         composite(shader, target, artWidth, artHeight, quantize(), true, locked);
         if (spriteTarget != null) {
-            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked);
+            // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
+            // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
+            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
         }
     }
 
@@ -478,6 +480,18 @@ public final class SandboxPixelRenderer {
      */
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
                                   float quantizeAmount, boolean withTerritory, LockedUv locked) {
+        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, false);
+    }
+
+    /**
+     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv)}，多一个
+     * 「这一遍是不是精灵层」的开关。
+     *
+     * @param spritePass true = 精灵层：颜色原样贴上去，不进地形基色分类与调色板量化
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
+                                  boolean spritePass) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
@@ -488,6 +502,8 @@ public final class SandboxPixelRenderer {
         shader.safeGetUniform("DebugMode").set(debugMode());
         // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
         shader.safeGetUniform("Quantize").set(quantizeAmount);
+        // 精灵层原色直出：居民点 / 城市点是标记，不是地形，不能被基色分类接走（见 sandbox_post.fsh）
+        shader.safeGetUniform("SpritePass").set(spritePass ? 1 : 0);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
         // 画布跟世界锁死时，屏幕像素要按相机 yaw / 位置换算回地图 uv（近段 WorldLocked = 0，退化成 vUv）
