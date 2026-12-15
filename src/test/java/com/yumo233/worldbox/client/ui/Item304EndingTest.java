@@ -32,9 +32,9 @@ class Item304EndingTest {
     @DisplayName("结算面板下沿给快捷栏留出带子：48+256 落在 480-22 以上")
     void panelLeavesBandForHotbar() {
         int panelBottom = EndingPanel.PANEL_TOP + EndingPanel.PANEL_MAX_HEIGHT;
-        assertTrue(panelBottom < 480 - GodPanelLayout.VANILLA_HOTBAR_HEIGHT,
+        assertTrue(panelBottom < 480 - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
                 "854×480 下结算面板必须停在快捷栏上沿之上");
-        assertTrue(panelBottom < 360 - GodPanelLayout.VANILLA_HOTBAR_HEIGHT,
+        assertTrue(panelBottom < 360 - OverlayBudget.VANILLA_HOTBAR_HEIGHT,
                 "640×360 下同样要留在快捷栏上沿之上");
     }
 
