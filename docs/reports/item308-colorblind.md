@@ -6,8 +6,9 @@
 
 - 入盟政体按联盟序号取 **实线 / 虚线 / 点线** 三选一（同联盟同线型、异联盟异线型）；
 - 不入盟的独立王国一律 **双线**；
-- 线型用近白（`AID_LIGHT` 240）与近黑（`AID_DARK` 16）两种亮度画，**灰度化、protan / deutan / tritan
-  模拟下都还在**——这是它和「只改色相」的根本区别，也是判据能判红的地方。
+- 每种线型都**自带近白（`AID_LIGHT` 240）与近黑（`AID_DARK` 16）两种亮度**（亮主线 + 贴内侧近黑衬线；
+  双线则是两条近黑中间补一条近白芯），不是只有亮线：亮地形上纯白线会糊掉，两种亮度叠着才在
+  **灰度化、protan / deutan / tritan 模拟下都还在**——这是它和「只改色相」的根本区别，也是判据能判红的地方。
 
 开关：`/worldbox view colorblind [on|off]`（不带参数只报当前状态），默认开。
 
@@ -22,6 +23,7 @@
 | `.../TerritoryClaim.java:179` | 每格线型数组（`int[] lineStyles`），`build` 里按 `polityId` 填 |
 | `.../TerritoryClaim.java:719` | 边界几何之后叠 `emitAidPatterns`（唯一接入点，填充 / 边界逻辑一字未动） |
 | `.../TerritoryClaim.java:1020` | `emitAidSide`：四邻判边界，逐段决定「画多厚、画在哪」 |
+| `.../TerritoryClaim.java:1071` | `emitAidBars`：按「离边界多少、多厚、什么亮度」铺平行条 |
 | `.../MapLayerLegend.java:38` | 图例行多带一个 `lineStyle` 字段 |
 | `.../MapLayerHud.java:171` | 图例行尾加线型样本 span（`data-line` + 字形），`...:222` 逐行打 `legend-line` 读数 |
 | `src/main/resources/worldbox/pages/hud/hud.css:1255` | 图例线型样本样式 |
@@ -92,9 +94,29 @@ verdict=FAIL
 的契约（顶点数、层级正好两层、贴地高度），辅助线型是叠在上面的另一层几何（更高抬升 + 自己的线色），
 它自己的契约在那条新用例里，不靠把旧等式放宽。
 
+## 云端读数与修法（run 49574048976）
+
+真实判据输出（`$VB_OUT_DIR/item308-gate.txt`）：
+
+- `FAIL 1 [north] … — 近黑只占 0%（要 >= 15%）`，`FAIL 5 [north] …` 同因（protan / deutan / tritan / achromat）；
+- `PASS 1 [south] … — 图案 648 px，近白 316 / 近黑 332，关时极端 85`（判据 5 南对四条同读数）；
+- `PASS 2 … 盟→线型 {1: 'solid', 2: 'dashed'}，独立 = ['double']`；
+- `PASS 3 … 4 行联盟图例都带线型、名字与探针一致`；
+- `PASS 4 … 探针线型 ['none']，图例 line=none 行 4 条`。
+
+即场景造局、探针、图例与关 / 开切换全部按预期落盘，唯一真失败是**北对（盟 A 实线 / 盟 B 虚线）没有近黑像素**：
+当时只有独立国双线用 `AID_DARK`，三个联盟线型全用 `AID_LIGHT`，北对两个政体都是联盟成员，近黑自然 0%。
+（日志里 `FAIL 2/3/4 … 盟 7 … 甲乙同盟` 那几行是 `--selftest` 的合成坏样例明细，不是线上读数；现在这些行带
+`[自检合成]` 前缀，免得再被当成真读数。）
+
+修法（阈值一字未改）：`emitAidSide` 改成每种线型都同时铺近白与近黑——
+实线 / 虚线 = 近白 0.7 + 贴内侧近黑 0.3；点线 = 近白 0.9 + 近黑 0.35 方点；双线 = 两条近黑 0.35 之间补近白 0.5 芯。
+白占约 70%、黑占约 30%，亮地形 / 暗地形上都留得住一边。单测新增 `everyLineStyleCarriesBothBrightAndDarkInk`：
+四种线型各单独出几何，必须同时见 `AID_LIGHT` 与 `AID_DARK`。
+
 ## 没验的
 
-- 云端一次真跑（本机不跑 gradle / JVM，只走 CI；分支 `item308-colorblind` 的 run 结果见 PR 检查）。
+- 修完这一版的云端真跑：本机不跑 gradle / JVM，只走 CI；分支 `item308-colorblind` 的 run 结果见 PR 检查。
 - 人眼观感（线型粗细 / 亮度在软件渲染与真机上是否一致）：只承诺判据读数，不承诺好看。
 - 本检出里没有 `GATES.md`（`git ls-files` 无此文件），所以没往里追加条目；门禁命令就是上面那条
   `item308-gate.sh`，读数落在 `$VB_OUT_DIR/item308-gate.txt`。

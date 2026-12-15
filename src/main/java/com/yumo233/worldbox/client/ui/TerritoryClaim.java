@@ -1023,45 +1023,56 @@ public final class TerritoryClaim {
         boolean horizontal = side == 0 || side == 1;
         boolean nearLow = side == 0 || side == 2;
         int index = horizontal ? gx : gz;
-        float[] offsets;
-        float thickness;
-        int color;
         float alongLo = horizontal ? cellX : cellZ;
         float alongHi = horizontal ? x1 : z1;
+        // 每种线型都必须同时带近白与近黑两种亮度：主线用近白，贴内侧再压一条近黑衬线。
+        // 原先只有独立国的双线用近黑，三个联盟线型（实线 / 虚线 / 点线）全用近白，亮地形上就糊没了
+        // （云端北对实测近黑占 0%）。双线中间补一条近白芯，同样两种亮度都有。
         switch (style) {
             case SOLID -> {
-                offsets = new float[] {0F};
-                thickness = 0.7F;
-                color = AID_LIGHT;
+                emitAidBars(out, new float[] {0F}, 0.7F, AID_LIGHT, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                emitAidBars(out, new float[] {0.7F}, 0.3F, AID_DARK, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
             }
             case DASHED -> {
                 if (index % 4 >= 2) {
                     return;
                 }
-                offsets = new float[] {0F};
-                thickness = 0.7F;
-                color = AID_LIGHT;
+                emitAidBars(out, new float[] {0F}, 0.7F, AID_LIGHT, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                emitAidBars(out, new float[] {0.7F}, 0.3F, AID_DARK, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
             }
             case DOTTED -> {
                 if (index % 3 != 1) {
                     return;
                 }
-                offsets = new float[] {0F};
-                thickness = 0.9F;
-                color = AID_LIGHT;
                 float mid = (alongLo + alongHi) / 2F;
                 alongLo = mid - 0.5F;
                 alongHi = mid + 0.5F;
+                emitAidBars(out, new float[] {0F}, 0.9F, AID_LIGHT, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                emitAidBars(out, new float[] {0.9F}, 0.35F, AID_DARK, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
             }
             case DOUBLE -> {
-                offsets = new float[] {0.25F, 1.15F};
-                thickness = 0.35F;
-                color = AID_DARK;
+                emitAidBars(out, new float[] {0.25F, 1.15F}, 0.35F, AID_DARK, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
+                emitAidBars(out, new float[] {0.62F}, 0.5F, AID_LIGHT, horizontal, nearLow,
+                        cellX, cellZ, x1, z1, alongLo, alongHi, c00, c10, c01, c11);
             }
             default -> {
-                return;
             }
         }
+    }
+
+    /** 按「离边界多少、多厚、什么亮度」铺平行条，方向由 horizontal / nearLow 定。 */
+    private void emitAidBars(Builder out, float[] offsets, float thickness, int color,
+                             boolean horizontal, boolean nearLow,
+                             float cellX, float cellZ, float x1, float z1,
+                             float alongLo, float alongHi,
+                             int c00, int c10, int c01, int c11) {
         for (float offset : offsets) {
             float perpLo;
             float perpHi;

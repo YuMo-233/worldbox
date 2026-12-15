@@ -368,8 +368,9 @@ def selftest():
         print(line)
     print()
     print('== 自测里的日志判据明细（坏样例） ==')
+    print('== 自测里的日志判据明细（坏样例；合成数据，带 [自检合成] 前缀，不是线上读数） ==')
     for line in bad_report.lines:
-        print(line)
+        print('[自检合成] ' + line)
     print()
     if failures:
         print('selftest=FAIL（%d 条不符预期：%s）' % (len(failures), ', '.join(failures)))

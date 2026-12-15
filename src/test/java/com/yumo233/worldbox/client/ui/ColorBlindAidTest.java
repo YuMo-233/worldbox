@@ -179,4 +179,49 @@ class ColorBlindAidTest {
         assertEquals(ColorBlindAid.INDEPENDENT_STYLE, ColorBlindAid.styleFor(1, null));
         assertTrue(ColorBlindAid.probeLine(null).startsWith("enabled="));
     }
+
+    /** 每一种线型（含第三号联盟的点线）都得自带近白 + 近黑两种亮度，不能只有亮线。 */
+    @Test
+    void everyLineStyleCarriesBothBrightAndDarkInk() {
+        List<SimSnapshot.AllianceInfo> alliances = List.of(
+                new SimSnapshot.AllianceInfo(7, "甲乙同盟", 0xFF2A6BFF),
+                new SimSnapshot.AllianceInfo(9, "丙丁同盟", 0xFF2ABF6B),
+                new SimSnapshot.AllianceInfo(11, "戊己同盟", 0xFF2ABF2A));
+        List<SimSnapshot.PolityInfo> polities = List.of(
+                polity(1, "甲国", 0, 7), polity(2, "乙国", 0, 7),
+                polity(3, "丙国", 0, 9), polity(4, "丁国", 0, 9),
+                polity(5, "戊国", 0, 11), polity(6, "己国", 0, 11),
+                polity(7, "庚国", 0, 0));
+        SimSnapshot whole = new SimSnapshot(8L, 1, 128, 0L,
+                SimSnapshot.SELECT_NONE, 0,
+                false, false, true, false, true, false, false, false,
+                7, polities, List.of(), List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
+                List.of(), List.of(), List.of(), true, alliances);
+
+        assertEquals(ColorBlindAid.LineStyle.SOLID, ColorBlindAid.styleOf(1, whole));
+        assertEquals(ColorBlindAid.LineStyle.DASHED, ColorBlindAid.styleOf(3, whole));
+        assertEquals(ColorBlindAid.LineStyle.DOTTED, ColorBlindAid.styleOf(5, whole));
+        assertEquals(ColorBlindAid.LineStyle.DOUBLE, ColorBlindAid.styleOf(7, whole));
+
+        // 逐种线型单独出几何：场上只有它自己在画，两种亮度都在才算它自带。
+        for (int polityId : new int[] {1, 3, 5, 7}) {
+            SimSnapshot solo = new SimSnapshot(8L, 1, 128, 0L,
+                    SimSnapshot.SELECT_NONE, 0,
+                    false, false, true, false, true, false, false, false,
+                    7, polities, List.of(city(1, polityId, 32, 32)),
+                    List.of(), List.of(), SimSnapshot.PHASE_RUNNING,
+                    List.of(), List.of(), List.of(), true, alliances);
+            TerritoryClaim claim = TerritoryClaim.build(solo, (cx, cz) -> 100, 128, 66);
+            FarGeometry geometry = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+            Set<Integer> colors = new HashSet<>();
+            for (int i = 0; i < geometry.vertexCount(); i++) {
+                if (geometry.colors[i] == TerritoryClaim.AID_LIGHT
+                        || geometry.colors[i] == TerritoryClaim.AID_DARK) {
+                    colors.add(geometry.colors[i]);
+                }
+            }
+            assertEquals(2, colors.size(),
+                    "线型 " + ColorBlindAid.styleOf(polityId, whole).id() + " 要同时有近白与近黑：" + colors);
+        }
+    }
 }
