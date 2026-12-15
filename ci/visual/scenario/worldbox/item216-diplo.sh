@@ -265,7 +265,9 @@ echo "== item 259 G283：播种收件箱，验证威胁信不给接受 / 拒绝 
 # 时序：面板每帧按快照重画，探针行可能比 respond 晚才出现，所以读编号前先等行出现，
 # 读不到就点一个事项格硬催一次重画（不用 key B，已证实会回 client tick did not run）。
 outbox_latest_id() {
-  log_text | grep -aF "[diplo-outbox]" | grep -oE "编号=[0-9]+" | tail -1 | cut -d= -f2
+  # 发件箱里最新那封编号最大（产品按编号递增分配）：多行时日志最后一行是旧那封，
+  # 所以要取最大值，不能取日志末行。
+  log_text | grep -aF "[diplo-outbox]" | grep -oE "编号=[0-9]+" | cut -d= -f2 | sort -n | tail -1
 }
 wait_outbox_id() { # <超时秒> → 等到带编号的发件箱行出现，把编号打到 stdout；超时返回 1
   local id i=0 limit=$(( ${1:-30} * 2 ))
@@ -273,6 +275,15 @@ wait_outbox_id() { # <超时秒> → 等到带编号的发件箱行出现，把�
     id=$(outbox_latest_id)
     [ -n "$id" ] && { printf "%s" "$id"; return 0; }
     sleep 0.5; i=$((i + 1))
+  done
+  return 1
+}
+wait_outbox_id_diff() { # <排除的旧编号> <超时秒> → 等到发件箱里出现「与旧编号不同」的最大编号，打到 stdout；超时返回 1
+  local id i=0 limit=$(( ${2:-30} * 2 ))
+  while [ "$i" -lt "$limit" ]; do
+    id=$(outbox_latest_id)
+    if [ -n "$id" ] && [ "$id" != "$1" ]; then printf "%s" "$id"; return 0; fi
+    sleep 0.5; i=$(( i + 1 ))
   done
   return 1
 }
@@ -327,7 +338,12 @@ else
   fi
   if [ "$G283_SEED" = 1 ]; then
     note "  G283 第二封发出去的类型=THREAT（阳性对照，政体=#$SECOND_POLITY）"
-    m2=$(pick_outbox_id "第二封")
+    # 第二封的编号必须比首封大（产品按编号递增分配）：等它出现且 != 首封编号，
+    # 避免读件箱还没重画时的旧那封。
+    if ! m2=$(wait_outbox_id_diff "$m" 30); then
+      tap_diplo type-row-0 "催重画（第二封）" >/dev/null 2>&1 || true
+      m2=$(wait_outbox_id_diff "$m" 20) || m2=""
+    fi
     note "  玩家 → 发件箱读到第二封 id=$m2（类型=THREAT）"
     if [ -n "$m2" ] && [ "$m2" != "$m" ]; then
       rep=$(vb_server_cmd "/worldbox diplo respond $m2 counter PEACE $SECOND_POLITY")
