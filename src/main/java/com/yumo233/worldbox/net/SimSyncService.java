@@ -173,11 +173,17 @@ public final class SimSyncService {
             };
         }
 
-        /** {@code selected=city:3} / {@code army:2} / {@code none}。 */
-        public String selectedText() {
-            return selectedKind == SimSnapshot.SELECT_CITY ? "city:" + selectedId
-                    : selectedKind == SimSnapshot.SELECT_ARMY ? "army:" + selectedId
-                    : "none";
+       /** {@code selected=city:3} / {@code army:2} / {@code none}。 */
+       public String selectedText() {
+           return selectedKind == SimSnapshot.SELECT_CITY ? "city:" + selectedId
+                   : selectedKind == SimSnapshot.SELECT_ARMY ? "army:" + selectedId
+                   : "none";
+       }
+
+        /** 把这份个人设置套到一份共用的世界快照上，得到这个人自己看的那份。 */
+        public SimSnapshot applyTo(SimSnapshot world) {
+            return world.withView(selectedKind, selectedId, hud, labels, territory(),
+                    territoryOutline(), armiesOn, territoryBeam(), panel, log);
         }
     }
 
@@ -224,11 +230,10 @@ public final class SimSyncService {
         return personalize(world, st).withGodAllowed(player != null && GodPermissions.allowed(server, player));
     }
 
-    /** 同一份世界内容，换成这位玩家自己的视图设置（选中 / HUD / 面板 / 图层开关）。 */
-    public static SimSnapshot personalize(SimSnapshot world, Settings st) {
-        return world.withView(st.selectedKind, st.selectedId, st.hud, st.labels, st.territory(),
-                st.territoryOutline(), st.armiesOn, st.territoryBeam(), st.panel, st.log);
-    }
+   /** 同一份世界内容，换成这位玩家自己的视图设置（选中 / HUD / 面板 / 图层开关）。 */
+   public static SimSnapshot personalize(SimSnapshot world, Settings st) {
+        return st.applyTo(world);
+   }
 
     /** 世界内容那份「模板」快照：个人视图字段先占默认值，随后按收包人 {@link #personalize}。 */
     private static SimSnapshot baseWorld(MinecraftServer server, SimView view,

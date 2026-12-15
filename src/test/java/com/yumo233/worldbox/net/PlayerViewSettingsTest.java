@@ -45,7 +45,7 @@ class PlayerViewSettingsTest {
         SimSyncService.Settings b = store.forPlayer(B);
         SimSnapshot world = world();
 
-        SimSnapshot bBefore = SimSyncService.personalize(world, b);
+        SimSnapshot bBefore = b.applyTo(world);
         long sigBefore = bBefore.signature();
 
         // A：选中自己的城 #3、关 HUD / 名牌 / 军队 / 信息面板 / 日志，疆域改只画轮廓
@@ -58,8 +58,8 @@ class PlayerViewSettingsTest {
         a.setFlag("log", false);
         a.setTerritoryMode("outline");
 
-        SimSnapshot aAfter = SimSyncService.personalize(world, a);
-        SimSnapshot bAfter = SimSyncService.personalize(world, b);
+        SimSnapshot aAfter = a.applyTo(world);
+        SimSnapshot bAfter = b.applyTo(world);
 
         // A 自己的快照读得到他刚改的一切
         assertEquals(SimSnapshot.SELECT_CITY, aAfter.selectedKind());
