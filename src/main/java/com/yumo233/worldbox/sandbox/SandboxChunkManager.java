@@ -90,6 +90,7 @@ public final class SandboxChunkManager {
         sandboxLevel = null;
         pendingRimChunks.clear();
         rimPlacedChunks = 0;
+        SandboxTreeIndex.reset();
     }
 
     /** 读配置项 {@code sandbox.size}；读不到就退回默认值，别让世界起不来。 */
@@ -123,10 +124,15 @@ public final class SandboxChunkManager {
         }
         ChunkPos pos = event.getChunk().getPos();
         SandboxParams params = SandboxParams.get();
-        if (!params.containsChunk(pos.x, pos.z) || !isEdgeChunk(params, pos.x, pos.z)) {
+        if (!params.containsChunk(pos.x, pos.z)) {
             return;
         }
         sandboxLevel = level;
+        // Item 332：所有棋盘内区块都登记扫真实树；边缘区块另外排镶边。
+        SandboxTreeIndex.queueChunk(level, pos);
+        if (!isEdgeChunk(params, pos.x, pos.z)) {
+            return;
+        }
         // 这个区块可能已经排过队了（集合自动去重），升到 FULL 后由 tick 落笔。
         pendingRimChunks.add(pos.toLong());
     }
@@ -138,7 +144,11 @@ public final class SandboxChunkManager {
 
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        if (pendingRimChunks.isEmpty() || sandboxLevel == null) {
+        if (sandboxLevel == null) {
+            return;
+        }
+        SandboxTreeIndex.processPending();
+        if (pendingRimChunks.isEmpty()) {
             return;
         }
         // 整批处理：镶边不只是「好看」，它还是把棋盘封成盒子的墙 —— 边缘那一列里的水/岩浆

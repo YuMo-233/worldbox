@@ -46,6 +46,7 @@ import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 
@@ -273,6 +274,8 @@ public final class FarSpriteRenderer {
     @SubscribeEvent
     public static void onLevelUnload(LevelEvent.Unload event) {
         if (event.getLevel().isClientSide()) {
+            TreeSiteStore.clear();
+            TreeSitesInbox.clear();
             reset();
         }
     }
@@ -339,6 +342,8 @@ public final class FarSpriteRenderer {
                                 int viewWidth, int viewHeight, float pixelScale,
                                 float yawDegrees, float pixelsPerBlockOverride) {
         long startNanos = System.nanoTime();
+        // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
+        TreeSiteStore.poll();
         // 抬升一变（/worldbox sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
         if (liftNow != lastLift) {
@@ -561,20 +566,16 @@ public final class FarSpriteRenderer {
     private static String lastLodNote = "";
 
     /**
-     * 树：只在「高度图换版 / 城列表（id + 疆域半径 + 房子兜底档位）变过」时重建。
+     * 树：只在「高度图换版 / 真实树位置表换版」时重建（Item 332）。
      *
-     * <p>逐格扫高度图（1024² = 104 万格，扫一遍十几毫秒），只对 {@code FOREST} 色号且 hash < 1/6 的格出树；
-     * 落在城禁区（见 {@link #cityZones}）里的格直接跳过 —— 城地坪是按地形调色板重算的，城心本来就可能
-     * 是 FOREST 绿，不挡的话树会长进城、压住房子。</p>
+     * <p>树点来自服务端扫描真实方块得到的表（{@link TreeSiteStore}），一格一棵；不再扫高度图
+     * 按调色板 + 哈希撒树，也不再用城圈砍树 —— 世界里有没有树，表里就有没有。</p>
      *
      * <p>同一趟顺便把 DOT 档的<b>树点</b>也建了：每 8×8 格最多留一棵（{@link SpriteMath#dotCellKeeps} +
-     * 去重）。俯瞰时一个艺术像素约十格，正好一像素一颗，森林是一层绿噪点而不是一坨实心绿。</p>
-     *
-     * <p>摄像机怎么动都不重建 —— 剔除条件（档位、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
+     * 去重）。摄像机怎么动都不重建 —— 剔除条件（档位、近景段）全是逐帧的相机状态，放在顶点着色器里算。</p>
      */
     private static void updateTrees(SandboxHeightmap map, List<CityView> views) {
-        List<CityZone> zones = cityZones(views);
-        long stamp = treeStampOf(zones);
+        long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + TreeSiteStore.version());
         if (stamp == treeStamp) {
             return;
         }
@@ -586,30 +587,24 @@ public final class FarSpriteRenderer {
         int size = map.size();
         float lift = lift();
         firstTreeAnchor = null;
-        int zoneTrees = 0;
         // 抬地计数：有多少棵如果按高度图那一列贴地会被凸出来的地皮盖住（诊断用，不进 G 门禁口径）
         int buriedTrees = 0;
         int buriedMax = 0;
+        int outOfBoard = 0;
         int cellMod = dotStride();
         Set<Long> dotCells = new HashSet<>();
-        for (int z = 0; z < size; z++) {
-            for (int x = 0; x < size; x++) {
-                int color = map.colorAt(x, z);
-                // 城禁区先挡：城里一格树都不长（平方距离比较，不开平方）。
-                // 计数只数「本来真会长出来的树」—— 先过 treeAt 再计，不然这儿数出来的是禁区格子数，
-                // 日志里会写成「砍掉 39220 棵」（实际砍掉 2751 棵，差一个数量级）。
-                if (insideAnyZone(zones, x, z)) {
-                    if (SpriteMath.treeAt(SpriteMath.TREE_SALT, x, z, color)) {
-                        zoneTrees++;
-                    }
-                    continue;
-                }
-                if (!SpriteMath.treeAt(SpriteMath.TREE_SALT, x, z, color)) {
+        // Item 332：只画服务端登记的真实树干列，不再按调色板 + 哈希撒树。
+        long[] sites = TreeSiteStore.snapshot();
+        for (long site : sites) {
+                int x = (int) (site >> 32);
+                int z = (int) site;
+                if (x < 0 || z < 0 || x >= size || z >= size) {
+                    outOfBoard++;
                     continue;
                 }
                 float blocks = SpriteMath.treeBlocks(SpriteMath.TREE_SALT, x, z);
-                float wx = x + 0.5f + SpriteMath.jitter(SpriteMath.TREE_SALT, x, z, 1);
-                float wz = z + 0.5f + SpriteMath.jitter(SpriteMath.TREE_SALT, x, z, 2);
+                float wx = x + 0.5f;
+                float wz = z + 0.5f;
                 // 贴的是「远景地形画出来的那张顶面」，不是高度图这一列 —— 粗格取 8×8 最高、
                 // 细格取格原点那列，用 map.surfaceY 会让精灵埋在凸出来的地皮里（实机零像素的根因）。
                 int renderedTop = FarTerrainClient.renderedTopYAt(x, z);
@@ -627,7 +622,6 @@ public final class FarSpriteRenderer {
                 if (SpriteMath.dotCellKeeps(cellX, cellZ, cellMod) && dotCells.add(cellKey(cellX, cellZ))) {
                     dots.point(wx, wy, wz, blocks);
                 }
-            }
         }
         int quads = builder.quads;
         TREES.upload(builder);
@@ -636,14 +630,10 @@ public final class FarSpriteRenderer {
         lastTreeDots = dots.count;
         FarDebugStats.spriteRebuilds++;
         FarDebugStats.spriteBuildMillis = (System.nanoTime() - start) / 1_000_000L;
-        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 城 {} 座）{} 棵 / {} ms；"
-                        + "城禁区里砍掉 {} 棵（坑半径 {}~{} 格，约 {} 万格）；其中 {} 棵按高度图贴地会被地皮盖住（最多矮 {} 格），已按远景顶面抬平；"
-                        + "树点 {} 颗（{}×{} 格最多一颗）",
-                stamp, views.size(), quads, FarDebugStats.spriteBuildMillis,
-                zoneTrees, String.format(Locale.ROOT, "%.1f", minZoneRadius(zones)),
-                String.format(Locale.ROOT, "%.1f", maxZoneRadius(zones)),
-                String.format(Locale.ROOT, "%.1f", zoneAreaBlocks(zones) / 10000.0),
-                buriedTrees, buriedMax, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT);
+        LOGGER.info("[worldbox] 像素精灵：树网格重建（高度图第 {} 版 / 真实树点 {} 棵 / 城 {} 座）{} 棵 / {} ms；"
+                        + "按远景顶面抬平 {} 棵（最多 {} 格）；树点 {} 颗（{}×{} 格最多一颗）；越界 {}",
+                stamp, sites.length, views.size(), quads, FarDebugStats.spriteBuildMillis,
+                buriedTrees, buriedMax, dots.count, 1 << DOT_CELL_SHIFT, 1 << DOT_CELL_SHIFT, outOfBoard);
     }
 
     /** 点格去重用的 key。 */

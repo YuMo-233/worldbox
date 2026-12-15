@@ -5,6 +5,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
 import com.yumo233.worldbox.client.render.ViewTransition;
+import com.yumo233.worldbox.client.render.TreeSiteStore;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.SeamMask;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -131,6 +132,24 @@ public final class ViewCommands {
                                 .executes(context -> warFreeze(context.getSource(), null))
                                 .then(Commands.literal("on").executes(context -> warFreeze(context.getSource(), true)))
                                 .then(Commands.literal("off").executes(context -> warFreeze(context.getSource(), false)))))
+                // Item 332：远景树精灵层的读数口 —— 数的是客户端手里那张真实树位置表
+                .then(Commands.literal("trees")
+                        .executes(context -> trees(context.getSource(), "all",
+                                0, 0, SandboxParams.get().size() - 1, SandboxParams.get().size() - 1))
+                        .then(Commands.literal("count")
+                                .then(Commands.argument("tag",
+                                                com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .then(Commands.argument("x0", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z0", IntegerArgumentType.integer())
+                                                        .then(Commands.argument("x1", IntegerArgumentType.integer())
+                                                                .then(Commands.argument("z1", IntegerArgumentType.integer())
+                                                                        .executes(context -> trees(context.getSource(),
+                                                                                com.mojang.brigadier.arguments.StringArgumentType.getString(
+                                                                                        context, "tag"),
+                                                                                IntegerArgumentType.getInteger(context, "x0"),
+                                                                                IntegerArgumentType.getInteger(context, "z0"),
+                                                                                IntegerArgumentType.getInteger(context, "x1"),
+                                                                                IntegerArgumentType.getInteger(context, "z1")))))))))
                 // Item 218 地图图层：王国色（默认）/ 联盟 / 战争。客户端状态，切完下一帧重建疆域几何。
                 .then(Commands.literal("maplayer")
                         .executes(context -> mapLayer(context.getSource(), null))
@@ -617,6 +636,19 @@ public final class ViewCommands {
         ViewState.get().force(phase);
         source.sendSuccess(() -> Component.literal("视角状态机：强制 " + phase.name().toLowerCase(java.util.Locale.ROOT)
                 + "（下一次渲染帧开始 300 ms 渐变）"), false);
+        return 1;
+    }
+
+    /** Item 332：矩形内的精灵树点数（真实树表条数）+ 表总条数 + 版本，日志一行供门禁 grep。 */
+    private static int trees(CommandSourceStack source, String tag, int x0, int z0, int x1, int z1) {
+        TreeSiteStore.poll();
+        int sprites = TreeSiteStore.countIn(x0, z0, x1, z1);
+        String line = String.format(java.util.Locale.ROOT,
+                "[worldbox] [trees-sprite] tag=%s x0=%d z0=%d x1=%d z1=%d sprites=%d sites=%d version=%d",
+                tag, Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1),
+                sprites, TreeSiteStore.count(), TreeSiteStore.version());
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info(line);
         return 1;
     }
 }
