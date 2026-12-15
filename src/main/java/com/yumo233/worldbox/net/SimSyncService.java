@@ -372,9 +372,17 @@ public final class SimSyncService {
             if (player != requester && last != null && last == sig) {
                 continue;
             }
-           PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            sendSnapshot(player, mine);
             state.lastSentSignature.put(player.getUUID(), sig);
         }
+    }
+
+    /** 发一份快照给某个玩家；连接没协商过本 payload（GameTest 的假连接）就跳过，别把整条链路打断。 */
+    private static void sendSnapshot(ServerPlayer player, SimSnapshot snapshot) {
+        if (player.connection == null || !player.connection.hasChannel(SimSnapshotPayload.TYPE)) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(snapshot)));
     }
 
     /** 这份世界快照对这个玩家来说「能不能用上帝工具」。 */
@@ -487,7 +495,7 @@ public final class SimSyncService {
             if (last != null && last == sig) {
                 continue;
             }
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            sendSnapshot(player, mine);
             state.lastSentSignature.put(player.getUUID(), sig);
             sent++;
         }
