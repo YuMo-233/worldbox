@@ -29,7 +29,7 @@ class PopulationResidueTest {
     }
 
     private static int firstCityId(SandboxSim sim) {
-        return sim.cities().get(0).id;
+        return sim.cities().iterator().next().id;
     }
 
     @Test
