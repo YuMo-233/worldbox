@@ -29,6 +29,9 @@ mkdir -p "$(dirname "$STRUCT")"
 CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
 # 城群在出生点 (512, 512) 一带：近景机位站在 z=812 往 -Z 看，城离相机约 300 格（远过 231）。
 NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=0; NEAR_PITCH=5
+STAGE_Y=130             # 悬空实体高度：离正交相机约 62 格，逃过 68 格回收
+PAPER_Z=807
+TAG=item294
 CITIZENS=40
 
 read_after() {  # read_after <label> <pat> <runner> <cmd>
@@ -90,29 +93,12 @@ sleep 2
 
 echo "== 名册居民（40 人）=="
 srv '/worldbox residents spawn $CITIZENS'
-sleep 2
+srv '/worldbox sim tick 20'
+sleep 6
 srv_read ROSTER '名册总数' '/worldbox residents count'
 
-echo "== A 正交俯瞰：贴地光圈 + 固定尺寸 =="
-tp "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH"
-sleep 20
-cli '/worldbox view force overview'
-sleep 3
-srv_read CAMERA-A 'has the following entity data' '/data get entity @a[limit=1] Pos'
-cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
-cli_read STATE-A '视角状态' '/worldbox view info'
-cli '/worldbox view residents off'
-sleep 3
-shot_valid 'ortho-off.png'
-cli '/worldbox view residents on'
-sleep 4
-cli_read RES-A '居民 活跃=' '/worldbox view residents'
-shot_valid 'ortho-on.png'
-sleep 2
-shot_valid 'ortho-on2.png'
-log_tail SPRITE-A '每格' 3
-
-echo "== B 近景 300 格：远处还有人 =="
+echo "== B 近景 300 格：231 格以外还有人 =="
+# 先拍近景：名册要等模拟铺开（上一轮直接拍正交时 活跃=0，拍完近景才 256）。
 cli '/worldbox view residents off'
 sleep 2
 tp "$NEAR_X" "$NEAR_Y" "$NEAR_Z" "$NEAR_YAW" "$NEAR_PITCH"
@@ -130,6 +116,34 @@ shot_valid 'near-on.png'
 sleep 2
 shot_valid 'near-on2.png'
 log_tail SPRITE-B '每格' 3
+
+echo "== A 正交俯瞰：贴地光圈 + 固定尺寸 =="
+cli '/worldbox view residents off'
+sleep 2
+tp "$CAM_X" "$CAM_Y" "$CAM_Z" "$CAM_YAW" "$CAM_PITCH"
+sleep 18
+cli '/worldbox view force overview'
+sleep 3
+srv_read CAMERA-A 'has the following entity data' '/data get entity @a[limit=1] Pos'
+cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
+cli_read STATE-A '视角状态' '/worldbox view info'
+# 正交视野只有 ±100 格，名册居民多在出生点一带；按纸片门禁的办法在机位下方摆三只悬空
+# 隐身实体（y=130，离相机约 62 格，逃过 68 格回收），差分出来正好量人的像素尺寸。
+for spec in 'human 787 12001' 'zombie 799 12002' 'skeleton 811 12003'; do
+    set -- $spec
+    srv "/execute in worldbox:sandbox run summon worldbox:$1_resident $2 $STAGE_Y $PAPER_Z {Tags:[\"$TAG\"],residentId:$3,cityId:7,duty:\"CITIZEN\",raceKey:\"$1\",NoGravity:1b,Invisible:1b}"
+    srv "/execute in worldbox:sandbox run tp @e[type=worldbox:$1_resident,tag=$TAG] $2 $STAGE_Y $PAPER_Z 0 0"
+sleep 1
+done
+sleep 3
+shot_valid 'ortho-off.png'
+cli '/worldbox view residents on'
+sleep 4
+cli_read RES-A '居民 活跃=' '/worldbox view residents'
+shot_valid 'ortho-on.png'
+sleep 2
+shot_valid 'ortho-on2.png'
+log_tail SPRITE-A '每格' 3
 
 echo "== 收尾：恢复浮层 =="
 srv '/worldbox ui labels on'
