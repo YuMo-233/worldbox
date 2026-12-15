@@ -1384,7 +1384,7 @@ body.form-hidden #selpanel {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     pointer-events: none;
 }
 
@@ -1393,10 +1393,11 @@ body.form-hidden #selpanel {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 16px;
-    height: 12px;
-    padding: 0 3px;
-    font-size: 9px;
+    /* 真人的鼠标要瞄得住：格子 30×20（旧版 21×12，注入坐标能打中、手点很难）。 */
+    min-width: 30px;
+    height: 20px;
+    padding: 0 6px;
+    font-size: 11px;
     color: #dfe7ef;
     background: rgba(9, 12, 20, 0.62);
     border: 1px solid rgba(255, 255, 255, 0.20);
@@ -1416,26 +1417,26 @@ body.form-hidden #selpanel {
 }
 
 .wb-ctl-dur {
-    font-size: 9px;
+    font-size: 11px;
     color: #9fb0c4;
-    margin-left: 4px;
+    margin-left: 6px;
     white-space: nowrap;
 }
 
 /* 悬停说明那一行：高度写死，免得文字长短不一让控制条抖 */
 .wb-ctl-hint {
-    font-size: 9px;
+    font-size: 11px;
     color: #8b9bb0;
-    margin-left: 4px;
-    height: 12px;
+    margin-left: 6px;
+    height: 14px;
     white-space: nowrap;
 }
 
 /* 矮屏（逻辑高 < 300）字号已经够小，只把控制条往上提一档，别压到日志区 */
 @media (max-height: 299px) {
     .wb-ctl {
-        top: 22px;
-        gap: 2px;
+        top: 24px;
+        gap: 3px;
     }
 }
 

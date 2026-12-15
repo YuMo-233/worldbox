@@ -33,6 +33,20 @@ fi
 zero=$(grep -E '^  ctl #.* = [0-9.-]+ [0-9.-]+ 0(\.0)? 0(\.0)?$' "$RESULT" | wc -l | tr -d ' ')
 if [ "$zero" -eq 0 ]; then pass "没有零宽零高的格子（都能点到）"; else fail "有 ${zero} 个格子宽高为 0"; fi
 
+# 旧版格子只有 21×12：脚本算坐标点得中，真人拿鼠标瞄 12px 高的条很难。够不够人点，这里量。
+sizes=$(grep -E '^  ctl #.* = ' "$RESULT" \
+  | sed -n 's/^  ctl #[^ ]* = *[-0-9.]* *[-0-9.]* *\([-0-9.]*\) *\([-0-9.]*\)$/\1 \2/p' \
+  | awk 'NR == 1 { mw = $1; mh = $2 } { if ($1 < mw) mw = $1; if ($2 < mh) mh = $2 } END { print mw, mh }')
+minw=${sizes%% *}
+minh=${sizes##* }
+if [ -z "$minw" ] || [ -z "$minh" ]; then
+  fail "量不出格子尺寸（读数行格式变了？）：${sizes:-空}"
+elif awk -v w="$minw" -v h="$minh" 'BEGIN { exit !(w >= 28 && h >= 20) }'; then
+  pass "格子最小 ${minw}×${minh}（≥28×20，真人鼠标瞄得住）"
+else
+  fail "格子最小 ${minw}×${minh}，小于 28×20（手点会点歪）"
+fi
+
 # ---- 2. 8× 生效 + 折算公式等比 ----
 python3 - "$RESULT" <<'PY'
 import re, sys

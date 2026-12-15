@@ -17,13 +17,13 @@ import org.junit.jupiter.api.Test;
  */
 class ControlBarTest {
 
-    /** 云端实测的格子排法：一格 24 宽、间隔 3、行高 18（量自 RECT 读数的真实布局）。 */
+    /** 云端实测的格子排法：一格 30 宽、间隔 4、行高 20（量自 RECT 读数的真实布局，够真人瞄）。 */
     private static List<SetupHitTest.Box> row() {
         List<String> ids = List.of(ControlBar.CHIP_SPEED, "ctl-speed-0", "ctl-speed-1", "ctl-speed-2",
                 "ctl-speed-4", "ctl-speed-8", ControlBar.YEAR, "ctl-dur");
         List<SetupHitTest.Box> boxes = new ArrayList<>();
         for (int i = 0; i < ids.size(); i++) {
-            boxes.add(new SetupHitTest.Box(ids.get(i), 8 + i * 27, 40, 24, 18));
+            boxes.add(new SetupHitTest.Box(ids.get(i), 8 + i * 34, 40, 30, 20));
         }
         return boxes;
     }
@@ -46,10 +46,10 @@ class ControlBarTest {
         }
         // 格子边界左闭右开：8× 的右边沿那一像素已经不算 8×（落在格子缝里 → 不命中，交还原版），
         // 再往右一格才是「+1 年」。点错格这种事就是这么发生的（差一个格子宽）。
-        double eightRight = centerX(boxes, "ctl-speed-8") + 12;
-        assertNotEquals("ctl-speed-8", SetupHitTest.hit(boxes, eightRight, 49));
-        assertNull(SetupHitTest.hit(boxes, eightRight, 49));
-        assertEquals(ControlBar.YEAR, SetupHitTest.hit(boxes, eightRight + 3, 49));
+        double eightRight = centerX(boxes, "ctl-speed-8") + 15;
+        assertNotEquals("ctl-speed-8", SetupHitTest.hit(boxes, eightRight, 50));
+        assertNull(SetupHitTest.hit(boxes, eightRight, 50));
+        assertEquals(ControlBar.YEAR, SetupHitTest.hit(boxes, eightRight + 5, 50));
     }
 
     @Test
@@ -57,8 +57,8 @@ class ControlBarTest {
         List<SetupHitTest.Box> boxes = row();
         // 控制条上方是世界：那儿的点击必须交还原版（选城/放置），不能被 HUD 吃掉。
         assertNull(SetupHitTest.hit(boxes, centerX(boxes, "ctl-speed-8"), 39));
-        assertNull(SetupHitTest.hit(boxes, centerX(boxes, "ctl-speed-8"), 58));
-        assertNull(SetupHitTest.hit(boxes, 2, 49));
+        assertNull(SetupHitTest.hit(boxes, centerX(boxes, "ctl-speed-8"), 61));
+        assertNull(SetupHitTest.hit(boxes, 2, 50));
     }
 
     @Test
