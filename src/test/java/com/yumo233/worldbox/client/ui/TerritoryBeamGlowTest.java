@@ -67,7 +67,8 @@ class TerritoryBeamGlowTest {
         int quadsPerBand = TerritoryBeam.GLOW_SEGMENTS;
         int previous = Integer.MAX_VALUE;
         for (int band = 0; band < TerritoryBeam.GLOW_BANDS.length; band++) {
-            int alpha = (geometry.colors[geometry.quadVerts[band * quadsPerBand]] >>> 24) & 0xFF;
+            // quadVerts 是「每顶点一条」的，一个四边形占 4 条，所以第 band 段的首顶点在 band × 段数 × 4。
+            int alpha = (geometry.colors[band * quadsPerBand * 4] >>> 24) & 0xFF;
             assertTrue(alpha > 0, "每一段环带都要看得见，第 " + band + " 段 alpha=" + alpha);
             assertTrue(alpha < previous, "由内向外逐段掉 alpha（软光晕，不是硬边）：第 " + band + " 段 " + alpha);
             previous = alpha;
