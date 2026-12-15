@@ -24,8 +24,11 @@ final class AiscaffoldBridge {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    private static final String HOOKS = "com.yumo233.mcadb.client.InjectionHooks";
-    private static final String HANDLER = "com.yumo233.mcadb.client.InjectionHooks$Handler";
+    /** 候选脚手架（modid + 注入钩子入口）：云端 @visual-v4 起叫 aiscaffold，本地老调试 mod 叫 mcadb。 */
+    private static final String[][] SCAFFOLDS = {
+            {"aiscaffold", "com.yumo233.aiscaffold.client.InjectionHooks"},
+            {"mcadb", "com.yumo233.mcadb.client.InjectionHooks"},
+    };
 
     /** 界面侧接点击的入口：返回 {@code true} = 这次点击被吃掉。 */
     @FunctionalInterface
@@ -42,28 +45,32 @@ final class AiscaffoldBridge {
      * @param who 日志里用来认人的名字（{@code setup} / {@code diplomacy}）
      */
     static Object install(String who, ClickSink sink) {
-        if (!ModList.get().isLoaded("mcadb")) {
-            return null;
+        for (String[] scaffold : SCAFFOLDS) {
+            String modid = scaffold[0];
+            String hooks = scaffold[1];
+            try {
+                if (!ModList.get().isLoaded(modid)) {
+                    continue;
+                }
+                Class<?> hooksClass = Class.forName(hooks);
+                Class<?> handlerType = Class.forName(hooks + "$Handler");
+                Object proxy = Proxy.newProxyInstance(handlerType.getClassLoader(),
+                        new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
+                            if ("click".equals(method.getName()) && args != null && args.length == 3) {
+                                return sink.click(((Number) args[0]).doubleValue(),
+                                        ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue());
+                            }
+                            // text() 之类不接：交回 AUI 让输入框自己吃。
+                            return method.getDefaultValue();
+                        });
+                hooksClass.getMethod("register", handlerType).invoke(null, proxy);
+                return proxy;
+            } catch (Throwable throwable) {
+                LOGGER.warn("[worldbox] {} 的 {} 输入桥没挂上（点击仍走界面自己算的命中判定）", who, hooks,
+                        throwable);
+            }
         }
-        try {
-            Class<?> hooks = Class.forName(HOOKS);
-            Class<?> handlerType = Class.forName(HANDLER);
-            Object proxy = Proxy.newProxyInstance(handlerType.getClassLoader(),
-                    new Class<?>[] {handlerType}, (proxyObject, method, args) -> {
-                        if ("click".equals(method.getName()) && args != null && args.length == 3) {
-                            return sink.click(((Number) args[0]).doubleValue(),
-                                    ((Number) args[1]).doubleValue(), ((Number) args[2]).intValue());
-                        }
-                        // text() 之类不接：交回 AUI 让输入框自己吃。
-                        return method.getDefaultValue();
-                    });
-            hooks.getMethod("register", handlerType).invoke(null, proxy);
-            return proxy;
-        } catch (Throwable throwable) {
-            LOGGER.warn("[worldbox] {} 的 mcadb 输入桥没挂上（点击仍走界面自己算的命中判定）", who,
-                    throwable);
-            return null;
-        }
+        return null;
     }
 
     /** 卸载；{@code handle} 为 {@code null} 时什么也不做。 */
@@ -71,12 +78,15 @@ final class AiscaffoldBridge {
         if (handle == null) {
             return;
         }
-        try {
-            Class<?> hooks = Class.forName(HOOKS);
-            Class<?> handlerType = Class.forName(HANDLER);
-            hooks.getMethod("unregister", handlerType).invoke(null, handle);
-        } catch (Throwable throwable) {
-            LOGGER.debug("[worldbox] mcadb 输入桥卸载失败", throwable);
+        for (String[] scaffold : SCAFFOLDS) {
+            try {
+                Class<?> hooks = Class.forName(scaffold[1]);
+                Class<?> handlerType = Class.forName(scaffold[1] + "$Handler");
+                hooks.getMethod("unregister", handlerType).invoke(null, handle);
+                return;
+            } catch (Throwable throwable) {
+                LOGGER.debug("[worldbox] {} 输入桥卸载失败", scaffold[1], throwable);
+            }
         }
     }
 }

@@ -685,9 +685,9 @@ public final class GodPanel {
      * <p>只在变了的时候重打日志：云端场景脚本要拿 {@code cx= / cy=} 喂 {@code /api/input/tap}，
      * 每 tick 一行会把日志刷爆。指纹 = 可见按钮 id + 各自矩形。</p>
      */
-    private static void cacheBoxes(boolean near) {
+    private static void cacheBoxes(boolean full) {
         BOXES.clear();
-        if (near) {
+        if (!full) {
             for (int i = 0; i < slotIds.size() && i < GodRecents.SLOTS; i++) {
                 addBox("god-slot-" + i, doc.getElementById("god-slot-" + i));
             }

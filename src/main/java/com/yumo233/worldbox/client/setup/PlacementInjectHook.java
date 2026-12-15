@@ -39,27 +39,36 @@ public final class PlacementInjectHook {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 脚手架的 modid 与钩子入口（反射前先探 mod 在不在）。 */
-    private static final String SCAFFOLD_MODID = "mcadb";
-    private static final String HOOKS_CLASS = "com.yumo233.mcadb.client.InjectionHooks";
-    private static final String HANDLER_CLASS = HOOKS_CLASS + "$Handler";
+    /**
+     * 候选脚手架（modid + 注入钩子入口）：云端 @visual-v4 起改叫 aiscaffold（包 com.yumo233.aiscaffold），
+     * 本地老调试 mod 仍叫 mcadb。反射前先探 mod 在不在，都没有就静默跳过。
+     */
+    private static final String[][] SCAFFOLDS = {
+            {"aiscaffold", "com.yumo233.aiscaffold.client.InjectionHooks"},
+            {"mcadb", "com.yumo233.mcadb.client.InjectionHooks"},
+    };
 
     private PlacementInjectHook() {}
 
     /** 客户端初始化时调一次；失败只记日志，不抛。 */
     public static void install() {
-        try {
-            if (!ModList.get().isLoaded(SCAFFOLD_MODID)) {
+        for (String[] scaffold : SCAFFOLDS) {
+            String modid = scaffold[0];
+            String hooksClass = scaffold[1];
+            try {
+                if (!ModList.get().isLoaded(modid)) {
+                    continue;
+                }
+                Class<?> hooks = Class.forName(hooksClass);
+                Class<?> handlerClass = Class.forName(hooksClass + "$Handler");
+                Object handler = Proxy.newProxyInstance(PlacementInjectHook.class.getClassLoader(),
+                        new Class<?>[] {handlerClass}, PlacementInjectHook::dispatch);
+                hooks.getMethod("register", handlerClass).invoke(null, handler);
+                LOGGER.info("[worldbox] 已接入脚手架点击钩子（{}），tap 走放置确认同一判定口", hooksClass);
                 return;
+            } catch (Throwable t) {
+                LOGGER.warn("[worldbox] 接入脚手架点击钩子失败（modid={}，试下一个）：{}", modid, t.toString());
             }
-            Class<?> hooksClass = Class.forName(HOOKS_CLASS);
-            Class<?> handlerClass = Class.forName(HANDLER_CLASS);
-            Object handler = Proxy.newProxyInstance(PlacementInjectHook.class.getClassLoader(),
-                    new Class<?>[] {handlerClass}, PlacementInjectHook::dispatch);
-            hooksClass.getMethod("register", handlerClass).invoke(null, handler);
-            LOGGER.info("[worldbox] 已接入脚手架点击钩子（{}），tap 走放置确认同一判定口", HOOKS_CLASS);
-        } catch (Throwable t) {
-            LOGGER.warn("[worldbox] 接入脚手架点击钩子失败（继续跑，脚本点击退回默认路径）：{}", t.toString());
         }
     }
 
