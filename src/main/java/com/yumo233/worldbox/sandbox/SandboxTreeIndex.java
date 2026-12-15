@@ -79,8 +79,15 @@ public final class SandboxTreeIndex {
                 continue;
             }
             long[] sites = scanChunk(level, chunk, pos);
+            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点。
+            // 但方块必须先改落地：现在扫到的是「还没改」的样子，扫完立刻发出会让客户端把旧树
+            // 又刷一遍、版本号还前进一格，紧接着的改动就被当成重复跳过了。
+            boolean changed = !java.util.Arrays.equals(BY_CHUNK.get(packed), sites);
             BY_CHUNK.put(packed, sites);
-            // 区块整替：扫完就发该区块的完整结果（空结果也发），树被砍掉时客户端能同步删掉旧站点
+            if (changed) {
+                // 主线程 tick 里再补扫一次（那时方块已落地）；不等这一 tick，避免和下面的发送抢时序
+                SandboxChunkManager.markTreesDirty(pos);
+            }
             sendChunk(pos, sites);
             done++;
         }
