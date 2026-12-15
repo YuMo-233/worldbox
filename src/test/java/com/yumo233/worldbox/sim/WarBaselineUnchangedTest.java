@@ -61,10 +61,12 @@ class WarBaselineUnchangedTest {
         assertEquals(92, sim.polity(blue).totalTroops(), "蓝国总驻军基线是 92");
 
         // 逐城核对：人口 / 粮库 / 驻军 / 幸福 / 科技 / 档次 / 墙，一个数都不许飘
-        assertCity(sim, 60, 60, red, 575, 17250, 57, 100, 913, 3, 2);
-        assertCity(sim, 196, 196, blue, 575, 17250, 57, 100, 913, 3, 2);
-        assertCity(sim, 96, 196, blue, 351, 8580, 35, 100, 898, 3, 2);
-        assertCity(sim, 160, 60, red, 348, 8476, 34, 100, 893, 3, 2);
+        // 科技那一列被「攒到粮食 +10% 阈值（默认 100）就封顶」改了：4 座城到第 200 天都顶在 100。
+        // 其余 6 列（人口 / 粮食 / 驻军 / 幸福 / 档次 / 墙）逐位不变 —— 肥力封顶 100 落在 1.0 档，全陆地形还是 1.0。
+        assertCity(sim, 60, 60, red, 575, 17250, 57, 100, 100, 3, 2);
+        assertCity(sim, 196, 196, blue, 575, 17250, 57, 100, 100, 3, 2);
+        assertCity(sim, 96, 196, blue, 351, 8580, 35, 100, 100, 3, 2);
+        assertCity(sim, 160, 60, red, 348, 8476, 34, 100, 100, 3, 2);
 
         // 事件也不能凭空多出战争/占领/灭国那几类（建城与人情里程碑可以有）
         for (SimEvent event : sim.recentEvents(EventLog.MAX_EVENTS)) {

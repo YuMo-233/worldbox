@@ -316,26 +316,45 @@ public class DiplomacyGameTest {
         check(!vassalWar.ok(), "附庸居然能宣战");
         check(vassalWar.message().contains("附庸"), "拒绝原因里没有「附庸」：" + vassalWar.message());
 
-        // --- 上缴：把附庸城钉在人口 1200（= 承载上限，不再涨）、粮食 36000（= 粮库上限，不再变）
-        //     这样缴纳日必然是 20% 粮 = 7200、10% 兵 = 120 / 10 = 12，能精确断言。
+        // --- 上缴：把附庸城钉在「承载上限」上（人口正好等于承载，不再涨）、粮食钉在粮库上限。
+        //     地形肥力分档后承载不再恒 1200（按所在格肥力算），所以先按实测算出 cap 再断言比例。
         City vc = sim.city(vassalCity);
-        vc.population = 1200;
-        vc.food = 1200 * SimRules.FOOD_STORE_MAX_DAYS;
+        int cap = SimRules.capacityFor(sim.foodYieldAt(vc.x, vc.z));
+        // 这一格的肥力档位（1.15）与承载写死在判据里：生产公式改错，这里 1380 对不上就红。
+        check(cap == 1380, "附庸城所在格承载应为 1380（1.15 档），实际 " + cap
+                + "，肥力 " + sim.foodYieldAt(vc.x, vc.z));
+        // 上缴量用字面 20% 粮 / 10% 兵换算，不引用 VASSAL_TRIBUTE_*_PERCENT 常量：常量改错这里会红。
+        int stock = 1380 * 30;
+        int baseGarrison = 138;
+        check(SimRules.garrisonForPopulation(cap) == baseGarrison,
+                "满编驻军应为 138，实际 " + SimRules.garrisonForPopulation(cap));
+        int tributeFood = stock * 20 / 100;
+        int tributeTroops = baseGarrison * 10 / 100;
+        check(tributeFood == 8280, "粮库上限 41400 的 20% 应为 8280，实际 " + tributeFood);
+        check(tributeTroops == 13, "满编 138 的 10% 应为 13，实际 " + tributeTroops);
+        vc.population = cap;
+        vc.food = stock;
         long acceptDay = sim.day();
         int capitalFoodBefore = sim.city(overlordCity).food;
         long guard = 0L;
         while (sim.day() < acceptDay + SimRules.VASSAL_TRIBUTE_DAYS && guard++ < 200L) {
+            // 每天先钉住：人口=承载（room=0 不涨），粮食给个爆仓值，让「最多存 30 天口粮」把它压回
+            // pop*30 天 —— 当天的净产出被上限吃掉，缴纳日读数只由 cap 决定，不吃地形肥力波动。
+            vc.population = cap;
+            vc.food = Integer.MAX_VALUE / 4;
             sim.tick();
         }
         check(sim.day() == acceptDay + SimRules.VASSAL_TRIBUTE_DAYS,
                 "没跑到缴纳日：第 " + sim.day() + " 天");
-        check(vc.food == 1200 * SimRules.FOOD_STORE_MAX_DAYS - 7200,
-                "缴纳后附庸粮不对：" + vc.food);
-        check(vc.troops == 120 - 12, "缴纳后附庸兵不对：" + vc.troops);
-        check(sim.diplomacy().countAnnouncementsContaining("上缴粮 7200、兵 12") == 1L,
+        check(vc.food == stock - tributeFood,
+                "缴纳后附庸粮不对：" + vc.food + "（cap=" + cap + " stock=" + stock + "）");
+        check(vc.troops == baseGarrison - tributeTroops,
+                "缴纳后附庸兵不对：" + vc.troops + "（base=" + baseGarrison + "）");
+        check(sim.diplomacy().countAnnouncementsContaining(
+                        "上缴粮 " + tributeFood + "、兵 " + tributeTroops) == 1L,
                 "上缴公告不对：" + sim.diplomacy().announcements());
         int capitalFoodAfter = sim.city(overlordCity).food;
-        check(capitalFoodAfter - capitalFoodBefore >= 7200,
+        check(capitalFoodAfter - capitalFoodBefore >= tributeFood,
                 "宗主都城没收到粮：前 " + capitalFoodBefore + " 后 " + capitalFoodAfter);
 
         // --- 宗主开战，附庸自动跟进
@@ -439,8 +458,8 @@ public class DiplomacyGameTest {
 
     /**
      * G514（item 208）：上缴的兵是真扣的 —— 缴纳日少 12 兵，之后几天**不回满**；
-     * 宗主都城那边收到的 12 兵同样留着。附庸城钉在人口 1200（承载上限）、粮满，
-     * 所以 10% 兵 = 12、20% 粮 = 7200 都是可精确断言的数。
+     * 宗主都城那边收到的 13 兵同样留着。附庸城所在格肥力 1.15 → 承载 1380、粮库上限 41400，
+     * 所以 10% 兵 = 13、20% 粮 = 8280 都是写死的、与生产常量无关的可断言数。
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g514a")
     public static void diplo_vassal_tribute_persists(GameTestHelper helper) {
@@ -465,20 +484,33 @@ public class DiplomacyGameTest {
                 "接受附庸失败");
 
         City vc = sim.city(vassalCity);
-        vc.population = 1200;
-        vc.food = 1200 * SimRules.FOOD_STORE_MAX_DAYS;
+        int cap = SimRules.capacityFor(sim.foodYieldAt(vc.x, vc.z));
+        check(cap == 1380, "附庸城所在格承载应为 1380（1.15 档），实际 " + cap
+                + "，肥力 " + sim.foodYieldAt(vc.x, vc.z));
+        int baseGarrison = 138;
+        check(SimRules.garrisonForPopulation(cap) == baseGarrison,
+                "满编驻军应为 138，实际 " + SimRules.garrisonForPopulation(cap));
+        // 字面 10%（不引用 VASSAL_TRIBUTE_TROOPS_PERCENT 常量）：常量改错这里会红。
+        int tributeTroops = baseGarrison * 10 / 100;
+        check(tributeTroops == 13, "满编 138 的 10% 应为 13，实际 " + tributeTroops);
+        vc.population = cap;
+        vc.food = cap * SimRules.FOOD_STORE_MAX_DAYS;
         long acceptDay = sim.day();
         long guard = 0L;
         while (sim.day() < acceptDay + SimRules.VASSAL_TRIBUTE_DAYS && guard++ < 200L) {
+            // 人口钉在承载上限（room=0 不涨）、粮食给爆仓值让上限压回 pop*30，缴纳日读数只由 cap 定。
+            vc.population = cap;
+            vc.food = Integer.MAX_VALUE / 4;
             sim.tick();
         }
         check(sim.day() == acceptDay + SimRules.VASSAL_TRIBUTE_DAYS,
                 "没跑到缴纳日：第 " + sim.day() + " 天");
         int tributeDayTroops = vc.troops;
-        check(tributeDayTroops == 120 - 12, "缴纳日附庸驻军不对：" + tributeDayTroops);
-        check(sim.diplomacy().tributeDeltaOf(sim, vassal) == -12,
+        check(tributeDayTroops == 138 - 13,
+                "缴纳日附庸驻军应为 138-13=125，实际 " + tributeDayTroops);
+        check(sim.diplomacy().tributeDeltaOf(sim, vassal) == -13,
                 "上缴扣减没记账：" + sim.diplomacy().tributeDeltaOf(sim, vassal));
-        check(sim.diplomacy().tributeDeltaOf(sim, overlord) == 12,
+        check(sim.diplomacy().tributeDeltaOf(sim, overlord) == 13,
                 "宗主那边没记收到：" + sim.diplomacy().tributeDeltaOf(sim, overlord));
         LOGGER.info("[worldbox-gametest] 上缴日读数：附庸城兵={}（基准 120） 扣减={} 宗主扣减={}",
                 tributeDayTroops, sim.diplomacy().tributeDeltaOf(sim, vassal),
@@ -486,10 +518,12 @@ public class DiplomacyGameTest {
 
         // 之后三天：兵必须还是 108（修之前第二天就按人口长回 120）
         for (int i = 0; i < 3; i++) {
+            vc.population = cap;
+            vc.food = Integer.MAX_VALUE / 4;
             sim.tick();
-            check(vc.troops == 120 - 12,
-                    "第 " + (i + 1) + " 天后附庸驻军回满了：" + vc.troops + "（应是 108）");
-            check(sim.city(overlordCity).troops >= 40 + 12,
+            check(vc.troops == 125,
+                    "第 " + (i + 1) + " 天后附庸驻军回满了：" + vc.troops + "（应是 125）");
+            check(sim.city(overlordCity).troops >= 40 + 13,
                     "宗主都城的兵第 " + (i + 1) + " 天就没了：" + sim.city(overlordCity).troops);
         }
         LOGGER.info("[worldbox-gametest] 缴纳后连跑 3 天：附庸城兵恒 {}，宗主都城兵 {}",
@@ -502,7 +536,7 @@ public class DiplomacyGameTest {
         com.yumo233.worldbox.net.DiplomacyViewPayload.VassalView vv = overlordView.vassals().get(0);
         LOGGER.info("[worldbox-gametest] 宗主面板附庸行：name={} troops={} cities={} 距下次上缴={}天 已上缴兵={}",
                 vv.name(), vv.troops(), vv.cities(), vv.daysUntilTribute(), vv.tributeTroops());
-        check(vv.tributeTroops() == 12, "面板上缴读数不对：" + vv.tributeTroops());
+        check(vv.tributeTroops() == 13, "面板上缴读数不对：" + vv.tributeTroops());
 
         com.yumo233.worldbox.net.DiplomacyViewPayload vassalView =
                 com.yumo233.worldbox.net.DiplomacyService.view(sim, vassal, false, "");

@@ -246,6 +246,11 @@ public final class SandboxSim implements SimView, SimControl {
         this.playerPolityId = 0;
     }
 
+    /** 某格的地形肥力（{@link SimTerrain#foodYield} 的只读视图）：承载上限与 HUD 都按它换算。 */
+    public double foodYieldAt(int x, int z) {
+        return terrain.foodYield(x, z);
+    }
+
     // ---------------------------------------------------------------- SimView
 
     @Override
@@ -1935,10 +1940,13 @@ public final class SandboxSim implements SimView, SimControl {
         if (atWar) {
             happiness += SimRules.HAPPINESS_WAR_LOSS;
         }
-        city.happiness = SimRules.clampHappiness(happiness);
+        // 幸福上限跟肥力走：地产越好封顶越高，贫瘠地 60~80、缺粮再往下掉到 0。
+        city.happiness = Math.min(SimRules.happinessCapFor(yield), SimRules.clampHappiness(happiness));
 
-        // --- 科技
-        city.tech += city.happiness / SimRules.TECH_PER_HAPPINESS;
+        // --- 科技：攒到「粮食 +10%」的阈值就封顶（阈值可配，默认 100），不再无限上涨。
+        //     封顶值 = 阈值，科技正好停在解锁 +10% 粮产那一点上：从此有用途，也不再是纯累加的读数。
+        int techCap = Math.max(0, techFoodThreshold);
+        city.tech = Math.min(techCap, city.tech + city.happiness / SimRules.TECH_PER_HAPPINESS);
 
         // --- 等级 / 城墙
         city.tier = SimRules.tierForPopulation(city.population);

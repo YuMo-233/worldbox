@@ -76,7 +76,8 @@ public class PopulationCapGameTest {
     private static void assertBounded(SandboxSim sim, int day, long capTotal) {
         long total = 0L;
         for (City city : sim.cities()) {
-            int capacity = SimRules.capacityFor(1.0d);
+            // 按每座城自己那一格的肥力算承载（肥力 0.6 的城按 720 卡，超了照样红）。
+            int capacity = SimRules.capacityFor(sim.foodYieldAt(city.x, city.z));
             if (city.population > capacity) {
                 throw new AssertionError("G-POP-2 第 " + day + " 天城 #" + city.id + " 人口 "
                         + city.population + " 超承载 " + capacity);
