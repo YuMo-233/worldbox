@@ -16,6 +16,14 @@ fail() { echo "FAIL $1 $2 — $3" | tee -a "$OUT"; FAILS=$((FAILS + 1)); }
 note() { echo "$*" | tee -a "$OUT"; }
 note "读数来源 $RESULT（$(wc -l <"$RESULT" 2>/dev/null || echo 0) 行）"
 
+# ---- G0 读数新鲜度：每条决定性命令都得打出自己这一次的读数（不许拿上一条冒充） ----
+missing=$(grep -ac '\[probe296\] MISSING ' "$RESULT")
+if [ "${missing:-0}" -eq 0 ]; then
+  pass G0 "每条决定性命令都打出了自己的读数" "MISSING=0"
+else
+  fail G0 "每条决定性命令都打出了自己的读数" "MISSING=$missing（$(grep -a '\[probe296\] MISSING ' "$RESULT" | tr '\n' ' ')）"
+fi
+
 # ---- G1 面板：攻/防折算 + 倍率明细 + 战报，三样都得有数字 ----
 panel=$(grep -a '\[probe296\] PANEL ' "$RESULT" | tail -1)
 battle="${panel#*battle=}"

@@ -650,22 +650,88 @@ public final class EventLogPanel {
         return 0;
     }
 
-    /** 一行左边那句「在哪 / 谁跟谁」：{@code 城名 · 国A vs 国B}。 */
+    /** 一行左边那句「在哪 / 谁跟谁」：{@code 城名 · 国A 与 国B}（真交手的写「打」）。 */
     private static String whereText(SimSnapshot snapshot, SimSnapshot.EventInfo event) {
         String city = "—";
         if (event.x() != SimEvent.NO_POS && event.z() != SimEvent.NO_POS) {
             SimSnapshot.CityInfo hit = cityAt(snapshot, event.x(), event.z());
             city = hit == null ? tr("worldbox.log.wild") : hit.name();
         }
-        String a = polityNameAt(snapshot, event.polityId());
-        String b = polityNameAt(snapshot, event.otherPolityId());
-        if (b != null) {
-            return tr("worldbox.log.where_vs", city, a == null ? city : a, b);
+        String a = participantName(snapshot, event, false);
+        String b = participantName(snapshot, event, true);
+        if (a != null && b != null) {
+            // 结盟 / 停战 / 宣战这些「两家一起出现但没交手」的事，别写成「A 打 B」
+            return tr(isFightEvent(event) ? "worldbox.log.where_vs" : "worldbox.log.where_pair", city, a, b);
         }
         if (a != null) {
             return tr("worldbox.log.where_one", city, a);
         }
+        if (b != null) {
+            return tr("worldbox.log.where_one", city, b);
+        }
         return city;
+    }
+
+    /**
+     * 参战方叫什么：快照里有（还没亡）就用快照，亡了就用事件当时记下的名字。
+     *
+     * <p>国被消灭后 {@code snapshot.polity(id)} 查不到，以前这里回 {@code null}，调用点又拿城名
+     * 顶上 —— 日志于是变成「城名 · 城名 打 国B」。现在按事件种类从参数里取「事件当时」那份名字
+     * （{@code SandboxSim} 发射时就把名字塞进 params），实在都没有就报编号：
+     * <b>绝不拿城名顶替国名</b>。</p>
+     */
+    private static String participantName(SimSnapshot snapshot, SimSnapshot.EventInfo event, boolean other) {
+        int id = other ? event.otherPolityId() : event.polityId();
+        if (id <= 0) {
+            return null;
+        }
+        String live = polityNameAt(snapshot, id);
+        if (live != null) {
+            return live;
+        }
+        String kept = keptPolityName(event, other);
+        if (kept != null) {
+            return kept;
+        }
+        return tr("worldbox.log.polity_unknown", Integer.toString(id));
+    }
+
+    /** 事件参数里那份「事件当时」的国名；下标对齐 {@code SandboxSim} 各处的 emit。 */
+    private static String keptPolityName(SimSnapshot.EventInfo event, boolean other) {
+        List<String> params = event.params();
+        String key = event.messageKey() == null ? "" : event.messageKey();
+        int index;
+        if (SimEvent.KEY_CITY_CAPTURED.equals(key)) {
+            index = other ? 2 : 1;              // 城名, 攻方, 守方
+        } else if (SimEvent.KEY_POLITY_DESTROYED.equals(key)) {
+            index = other ? 1 : 0;              // 亡国, 拿下它的
+        } else if (SimEvent.KEY_WAR_DECLARED.equals(key) || SimEvent.KEY_WAR_ENDED.equals(key)
+                || SimEvent.KEY_ALLIANCE_FORMED.equals(key)) {
+            index = other ? 1 : 0;              // 甲方, 乙方
+        } else if (SimEvent.KEY_CITY_FOUNDED.equals(key)) {
+            index = other ? -1 : 1;             // 城名, 所属国
+        } else if (SimEvent.KEY_ALLIANCE_LEVEL_UP.equals(key)) {
+            index = other ? -1 : 0;             // 国名, 等级
+        } else {
+            index = -1;                         // 战报这类只带数字，交给编号兜底
+        }
+        if (index < 0 || index >= params.size()) {
+            return null;
+        }
+        String name = params.get(index);
+        return name == null || name.isEmpty() ? null : name;
+    }
+
+    /**
+     * 哪些事件的「A 与 B」是真交过手：宣战、破城、战报。
+     *
+     * <p>停战、结盟、建城这类「两家一起出现但没打」的事走中性的 {@code where_pair}，
+     * 否则停战日志写着「A 打 B」，读起来像刚打完一仗。</p>
+     */
+    private static boolean isFightEvent(SimSnapshot.EventInfo event) {
+        String key = event.messageKey() == null ? "" : event.messageKey();
+        return SimEvent.KEY_WAR_DECLARED.equals(key) || SimEvent.KEY_CITY_CAPTURED.equals(key)
+                || SimEvent.KEY_BATTLE.equals(key);
     }
 
     private static SimSnapshot.CityInfo cityAt(SimSnapshot snapshot, int x, int z) {
@@ -741,6 +807,12 @@ public final class EventLogPanel {
      */
     public static boolean handleClick(double guiX, double guiY) {
         if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        // 别的界面（背包 / 聊天 / 暂停）开着时，这一一下属于那个界面，日志不许顺手吃掉：
+        // 否则点开物品栏再点一下，日志行照样跳一下，像是自己响应了。
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
             return false;
         }
         if (inside(chipBox(true), guiX, guiY)) {

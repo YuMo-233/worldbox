@@ -1304,12 +1304,25 @@ public final class FarSpriteRenderer {
                     vertexCount, count * 6, VertexFormat.Mode.QUADS, VertexFormat.IndexType.INT);
             MeshData mesh = new MeshData(vertexResult, drawState);
             VertexBuffer created = new VertexBuffer(VertexBuffer.Usage.STATIC);
-            created.bind();
-            created.upload(mesh);
-            created.uploadIndexBuffer(indexResult);
-            VertexBuffer.unbind();
-            mesh.close();
-            indexResult.close();
+            boolean uploaded = false;
+            try {
+                created.bind();
+                created.upload(mesh);
+                created.uploadIndexBuffer(indexResult);
+                uploaded = true;
+            } finally {
+                VertexBuffer.unbind();
+                mesh.close();
+                indexResult.close();
+                // Result.close() 只把结果还回批次（计数递减），builder 自己那块原生内存得
+                // builder.close() 才 free。这两个 builder 每帧新开一份（兽点逐帧重建），
+                // 只关 result 就是每帧漏 4 KiB —— 原生内存，GC 管不着。
+                vertexBuilder.close();
+                indexBuilder.close();
+                if (!uploaded) {
+                    created.close();
+                }
+            }
             buffer = created;
         }
 

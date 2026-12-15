@@ -32,12 +32,33 @@ log_text() {
   else iconv -f GBK -t UTF-8 "$VB_RUN_LOG" 2>/dev/null || cat "$VB_RUN_LOG"; fi
 }
 
-# probe <命令> <要抓的行前缀>
+# probe <命令> <要抓的行前缀>：只收这条命令之后新打出来的读数。
+# 老写法抓整份日志：命令没出读数时会把上一条同名读数再抄一遍，门禁于是拿着旧读数照样绿。
+# 现在先记日志行号当游标，命令发出去，再只看游标之后的那些行。
+PROBE_NEW=""
+PROBE_HITS=0
 probe() {
+  local mark
+  mark=$(log_text | wc -l)
   cli "$1" >/dev/null 2>&1 || true
   sleep 2
-  log_text | grep -a "\[probe296\] $2" | tail -n 40 | sed 's/^/  /' | tee -a "$RESULT" >/dev/null
-  note "  读数[$2] $(log_text | grep -ac "\[probe296\] $2") 行"
+  PROBE_NEW=$(log_text | tail -n "+$((mark + 1))" | grep -a "\[probe296\] $2" | tail -n 40)
+  if [ -n "$PROBE_NEW" ]; then
+    printf '%s\n' "$PROBE_NEW" | sed 's/^/  /' | tee -a "$RESULT" >/dev/null
+    PROBE_HITS=$(printf '%s\n' "$PROBE_NEW" | grep -ac "\[probe296\] $2")
+  else
+    PROBE_HITS=0
+  fi
+  note "  读数[$2] $PROBE_HITS 行（本次命令之后新出的）"
+}
+
+# probe_now <命令> <前缀> <用途>：决定性读数。这条命令没打出新读数就记一条 MISSING，
+# 门禁见 MISSING 直接判红 —— 不许上一条读数冒充这一条。
+probe_now() {
+  probe "$1" "$2"
+  if [ "$PROBE_HITS" -eq 0 ]; then
+    note "[probe296] MISSING $2（$3：这条命令没打出新读数）"
+  fi
 }
 # probe_until <命令> <行前缀> <判定正则> <次数> <间隔秒>：反复读数直到判定正则命中。
 # 命中返回 0；一直没中就返回 1（让门禁照样判红，不掩盖）。
@@ -45,8 +66,8 @@ probe_until() {
   local cmd="$1" prefix="$2" pattern="$3" tries="${4:-5}" gap="${5:-2}" k=0
   while [ "$k" -lt "$tries" ]; do
     k=$((k + 1))
-    probe "$cmd" "$prefix" >/dev/null 2>&1 || true
-    if log_text | grep -a "\[probe296\] $prefix" | tail -n 40 | grep -aqE "$pattern"; then
+    probe "$cmd" "$prefix"
+    if printf '%s\n' "$PROBE_NEW" | grep -aqE "$pattern"; then
       note "  等到[$prefix] 第 $k/$tries 次命中 /$pattern/"
       return 0
     fi
@@ -76,14 +97,14 @@ srv '/execute as @a at @s run worldbox sim creatures spawn wolf 5'
 sleep 3
 probe '/worldbox probe296 creatures' 'CREATURE-DOT'
 sleep 2
-probe '/worldbox probe296 creatures' 'CREATURE-DOT'
+probe_now '/worldbox probe296 creatures' 'CREATURE-DOT' 'G4 野兽色点'
 shot "$OUT/02-creatures.png"
 
 note "== 2. 面板折算：选第一座城，读那三行 =="
 probe '/worldbox probe296 select 0' 'SELECT'
 probe '/worldbox probe296 panel' 'PANEL'
 sleep 2
-probe '/worldbox probe296 panel' 'PANEL'
+probe_now '/worldbox probe296 panel' 'PANEL' 'G1 面板折算'
 shot "$OUT/03-panel.png"
 
 note "== 2b. 造一条城事：定住时间，让第一座城挨一场袭城（事件带真城坐标） =="
@@ -96,7 +117,7 @@ probe_until '/worldbox probe296 log' 'LOG' ' city=1 ' 5 2 \
   || note "  【警告】没等到袭城的日志行（城事可能没进前 12 条）"
 
 note "== 3. 日志：每行带城名国名 + 人话（认不出就整行英文枚举） =="
-probe '/worldbox probe296 log' 'LOG'
+probe_now '/worldbox probe296 log' 'LOG' 'G2 日志行'
 probe '/worldbox probe296 log' 'LOG-CHIP'
 
 note "== 4. 点行：镜头该飞到那座城 =="
@@ -108,7 +129,7 @@ done
 # 决定性的一条放最后：先飞回棋盘中心（那里没有城），再点「点得出城」的那一行。
 srv '/execute as @a at @s run tp @s 512.5 ~ 512.5 0 30'
 sleep 1
-probe '/worldbox probe296 clickcity' 'LOG-CLICK'
+probe_now '/worldbox probe296 clickcity' 'LOG-CLICK' 'G3 点行飞镜头'
 probe '/worldbox probe296 camera' 'CAMERA'
 sleep 2
 shot "$OUT/04-log-click.png"
@@ -126,7 +147,10 @@ sleep 4
 if ! probe_until '/worldbox probe296 badges' 'PLATE-CROWD' 'real=[1-9]' 6 8; then
   note "  【警告】没等到 real>=1 的名牌框（镜头可能不在城上）"
 fi
-probe '/worldbox probe296 badges' 'PLATE-'
+# 注入拥挤：让渲染路径自己挤掉牌、自己 publishBadges —— 探针不合成纹章点、也不发点
+probe '/worldbox probe296 crowd 10' 'PLATE-CROWD'
+sleep 2
+probe_now '/worldbox probe296 badges' 'PLATE-' 'G5 纹章点'
 shot "$OUT/05-nameplates.png"
 
 note "读数落 $RESULT"

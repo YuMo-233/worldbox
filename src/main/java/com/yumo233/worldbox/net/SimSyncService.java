@@ -276,9 +276,12 @@ public final class SimSyncService {
         if (sim == null) {
             return List.of();
         }
+        // 快照只给客户端画羊和狼：先筛物种，再让名额生效（强盗是袭城生成的，不算常驻种群）
         List<CreatureLedger.CreatureSpot> spots = sim.creatures().activeSpots(
                 List.of(new SandboxSim.Spot(0.0d, 0.0d)), Double.MAX_VALUE,
-                SimSnapshot.MAX_CREATURES_IN_SNAPSHOT);
+                SimSnapshot.MAX_CREATURES_IN_SNAPSHOT,
+                creature -> creature.species == CreatureSpecies.SHEEP
+                        || creature.species == CreatureSpecies.WOLF);
         if (spots.isEmpty()) {
             return List.of();
         }

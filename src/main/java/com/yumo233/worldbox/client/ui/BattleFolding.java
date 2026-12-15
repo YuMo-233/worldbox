@@ -108,6 +108,22 @@ public final class BattleFolding {
                 verdict).getString();
     }
 
+    /**
+     * 同上，但把「有没有点目标城」单独传进来（item 296 复核）。
+     *
+     * <p>只给攻方一侧时，以前一律写「还没挑目标城」—— 可军队明明点了城，只是那座城现在归
+     * 自己（{@link SelectionPanel} 对自家城不给守方折算），文案于是成了假话。两种「没有守方」
+     * 必须分开说：真没点目标 vs 点了但是自己的城。</p>
+     */
+    public static String report(Fold attack, Fold defense, boolean targetPicked) {
+        if (attack != null && defense == null && targetPicked) {
+            return Component.translatable("worldbox.panel.report_attack_friendly",
+                    attack.label(), Integer.toString(attack.base()),
+                    factors(attack), Integer.toString((int) Math.round(attack.value()))).getString();
+        }
+        return report(attack, defense);
+    }
+
     private static String fixed(double value) {
         return String.format(Locale.ROOT, "%.2f", value);
     }

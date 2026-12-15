@@ -69,6 +69,14 @@ public final class Probe296 {
                     badges(context.getSource());
                     return 1;
                 }))
+                // 让生产路径真挤起来：只注入份数，纹章点由渲染路径自己发布
+                .then(Commands.literal("crowd")
+                        .then(Commands.argument("copies", IntegerArgumentType.integer(1))
+                                .executes(context -> {
+                                    crowd(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "copies"));
+                                    return 1;
+                                })))
                 .then(Commands.literal("camera").executes(context -> {
                     camera(context.getSource());
                     return 1;
@@ -184,18 +192,26 @@ public final class Probe296 {
                 + " z=" + oneDecimal(cameraZ()));
     }
 
+    /**
+     * 门禁读数：纹章点只读<b>生产发布</b>出来的那一份。
+     *
+     * <p>挤掉牌这件事由渲染路径自己算（先 {@code probe296 crowd N} 注入份数，渲染路径下一帧
+     * 走 avoidOverlaps → badgesForDropped → publishBadges）；探针这里一个点都不往
+     * {@link NameplateOverlay} 里塞，所以 {@code PLATE-BADGE-ONE src=live} 只可能是生产线的输出，
+     * 合成样本单独走 {@code src=probe}（见下面 SAMPLE 那两行）。</p>
+     */
     private static void badges(CommandSourceStack source) {
-        // 先拿本帧真屏幕框叠 10 份跑一遍避让：被挤掉的牌子会走 badgesForDropped 真的发下来，
-        // 门禁读的就是这条真实路径（不是自己造样本）。
         int real = NameplateRenderer.lastScreenBoxCount();
-        int dropped = NameplateRenderer.probeCrowdBadges(10);
-        sim(source, "PLATE-CROWD real=" + real + " forced=10 placed=" + (10 - dropped)
-                + " dropped=" + dropped);
+        int injected = NameplateRenderer.probeCrowdCopies();
         java.util.List<NameplateOverlay.Badge> list = NameplateOverlay.publishedBadges();
+        sim(source, "PLATE-CROWD real=" + real + " injected=" + injected
+                + " dropped=" + list.size());
         sim(source, "PLATE-BADGE count=" + list.size());
         for (NameplateOverlay.Badge badge : list) {
             sim(source, "PLATE-BADGE-ONE src=live " + badgeLine(badge));
         }
+        // 读完把注入撤掉，画面别一直挂着叠起来的牌
+        NameplateRenderer.probeClearCrowd();
         // 固定机位下三块牌未必真撞上：直接让第一座城 / 第一支军走一遍「挤不下」那条分支
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
@@ -211,6 +227,12 @@ public final class Probe296 {
             sim(source, "PLATE-BADGE-SAMPLE src=probe "
                     + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_ARMY, army.id(), 700, 360)));
         }
+    }
+
+    private static void crowd(CommandSourceStack source, int copies) {
+        NameplateRenderer.probeInjectCrowd(copies);
+        sim(source, "PLATE-CROWD-INJECT copies=" + NameplateRenderer.probeCrowdCopies()
+                + " real=" + NameplateRenderer.lastScreenBoxCount());
     }
 
     private static String badgeLine(NameplateOverlay.Badge badge) {

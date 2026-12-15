@@ -88,7 +88,10 @@ public final class SandboxInputHandler {
             }
             // item 296：事件日志的行 / 过滤 chip 也能点（点行飞镜头、点 chip 过滤）。
             // 和上帝面板同一个口径：只命中才吞，没命中照旧交给世界选城。
-            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
+            // 还有一层：日志是常驻 HUD，但别的界面（物品栏、聊天以外的任何 screen）盖在上面时
+            // 这一下属于那个界面，不能顺手把日志行也点了。
+            if (minecraft.screen == null
+                    && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
                     && EventLogPanel.handleClick(
                     CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),

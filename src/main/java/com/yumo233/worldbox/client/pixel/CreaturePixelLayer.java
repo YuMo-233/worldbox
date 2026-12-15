@@ -70,7 +70,8 @@ public final class CreaturePixelLayer {
         }
         int width = Math.max(1, canvasW);
         int height = Math.max(1, canvasH);
-        FarGeometry geometry = build(dots, modelView, projection, width, height);
+        Built built = build(dots, modelView, projection, width, height);
+        FarGeometry geometry = built.geometry();
         if (geometry.quadCount() == 0) {
             lastSheepDots = 0;
             lastWolfDots = 0;
@@ -84,22 +85,23 @@ public final class CreaturePixelLayer {
         } finally {
             uploader.close(handle);
         }
-        int sheep = 0;
-        int wolf = 0;
-        for (CreatureDotSource.Dot dot : dots) {
-            if (dot.wolf()) {
-                wolf++;
-            } else {
-                sheep++;
-            }
-        }
-        lastSheepDots = sheep;
-        lastWolfDots = wolf;
+        // 只数这一帧真发出去画的那些：build 跳掉（相机背后 / 画布外）的不算画出来的
+        lastSheepDots = built.sheep();
+        lastWolfDots = built.wolf();
     }
 
-    /** 每头野兽一个画布像素大的四边形（在 NDC 里量出来）。 */
-    private static FarGeometry build(List<CreatureDotSource.Dot> dots, Matrix4f modelView, Matrix4f projection,
-                                     int canvasW, int canvasH) {
+    /** 这一帧真发出去画的四边形，以及其中各有几个羊 / 狼点（计数只认这个）。 */
+    record Built(FarGeometry geometry, int sheep, int wolf) {}
+
+    /**
+     * 每头野兽一个画布像素大的四边形（在 NDC 里量出来）。
+     *
+     * <p>只把<b>这次真能画出来</b>的点放进几何：相机背后（{@code clip.w} 太小）和画布外的点
+     * 直接跳过，返回的数组也已经裁到「接受的那几个」——{@code quadCount()} 因此就是画出来的
+     * 标记数，不再是「收集到几头野兽」。羊 / 狼计数也在这里数，跟几何同一口径。</p>
+     */
+    static Built build(List<CreatureDotSource.Dot> dots, Matrix4f modelView, Matrix4f projection,
+                               int canvasW, int canvasH) {
         int count = dots.size();
         float[] positions = new float[count * 4 * 3];
         int[] colors = new int[count * 4];
@@ -107,6 +109,8 @@ public final class CreaturePixelLayer {
         float halfX = 1.0f / (float) canvasW;
         float halfY = 1.0f / (float) canvasH;
         int quads = 0;
+        int sheep = 0;
+        int wolf = 0;
         for (CreatureDotSource.Dot dot : dots) {
             Vector4f clip = new Vector4f(dot.x(), dot.y(), dot.z(), 1.0f);
             modelView.transform(clip);
@@ -116,6 +120,10 @@ public final class CreaturePixelLayer {
             }
             float ndcX = clip.x / clip.w;
             float ndcY = clip.y / clip.w;
+            if (ndcX < -1.0f || ndcX > 1.0f || ndcY < -1.0f || ndcY > 1.0f) {
+                // 画布外：GPU 直接裁掉，不是一个「画出来的标记」
+                continue;
+            }
             int base = quads * 4;
             put(positions, base, ndcX - halfX, ndcY - halfY, 0.0f);
             put(positions, base + 1, ndcX + halfX, ndcY - halfY, 0.0f);
@@ -126,8 +134,19 @@ public final class CreaturePixelLayer {
                 quadVerts[base + i] = base + i;
             }
             quads++;
+            if (dot.wolf()) {
+                wolf++;
+            } else {
+                sheep++;
+            }
         }
-        return new FarGeometry(positions, colors, quadVerts);
+        if (quads == 0) {
+            return new Built(new FarGeometry(new float[0], new int[0], new int[0]), 0, 0);
+        }
+        // 数组按接受的数量裁一刀：FarGeometry 的 quadCount() 与索引都只认这一段
+        return new Built(new FarGeometry(java.util.Arrays.copyOf(positions, quads * 4 * 3),
+                java.util.Arrays.copyOf(colors, quads * 4),
+                java.util.Arrays.copyOf(quadVerts, quads * 4)), sheep, wolf);
     }
 
     private static void put(float[] positions, int vertex, float x, float y, float z) {
@@ -150,9 +169,14 @@ public final class CreaturePixelLayer {
                     GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA,
                     GlStateManager.SourceFactor.ONE, GlStateManager.DestFactor.ONE_MINUS_SRC_ALPHA);
             RenderSystem.depthMask(false);
+            // 像素点叠层不参与深度测试（类注释里那句「不参与深度测试」得真做）：
+            // debugQuads() 的 setupRenderState 会把 LEQUAL 打开，depthMask(false) 只停
+            // 写深度、不停测试，地被判在前面时点就整片消失。
+            RenderSystem.disableDepthTest();
             RenderSystem.disableCull();
             uploader.draw(mesh, modelView, projection, shader);
         } finally {
+            RenderSystem.enableDepthTest();
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);
             RenderSystem.disableBlend();

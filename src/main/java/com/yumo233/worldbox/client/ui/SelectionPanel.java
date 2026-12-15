@@ -362,6 +362,8 @@ public final class SelectionPanel {
     private static void applyBattle(SimSnapshot snapshot, int kind, int id) {
         BattleFolding.Fold attack = null;
         BattleFolding.Fold defense = null;
+        // 这支军队到底点没点目标城：只给攻方一侧时靠它区分「还没挑城」和「挑了自家城」
+        boolean targetPicked = false;
         if (kind == SimSnapshot.SELECT_CITY) {
             SimSnapshot.CityInfo city = snapshot.city(id);
             if (city != null) {
@@ -379,6 +381,7 @@ public final class SelectionPanel {
                         allianceLevelOf(snapshot, army.polityId()));
                 SimSnapshot.CityInfo target = army.targetCityId() > 0
                         ? snapshot.city(army.targetCityId()) : null;
+                targetPicked = target != null;
                 // 打自己人（同王国）不算攻防对战，不给守方折算
                 if (target != null && target.polityId() != army.polityId()) {
                     defense = BattleFolding.defense(target,
@@ -389,7 +392,7 @@ public final class SelectionPanel {
         setText(doc, "sel-attack", foldText(attack, defense));
         setText(doc, "sel-factors", attack != null ? BattleFolding.factors(attack)
                 : defense == null ? "-" : BattleFolding.factors(defense));
-        setText(doc, "sel-report", BattleFolding.report(attack, defense));
+        setText(doc, "sel-report", BattleFolding.report(attack, defense, targetPicked));
     }
 
     private static String foldText(BattleFolding.Fold attack, BattleFolding.Fold defense) {
