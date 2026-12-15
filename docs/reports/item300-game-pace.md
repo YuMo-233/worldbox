@@ -121,9 +121,9 @@
 | 项 | 结果 |
 |---|---|
 | `build`（997 个单测） | 通过 |
-| `game-test`（138 条，含 `m6b` required，512 与 1024 两档各跑一遍） | 通过（run `49601520114`，两档都是 `All 138 required tests passed`） |
+| `game-test`（138 条，含 `m6b` required，512 与 1024 两档各跑一遍） | 通过（终轮 run `49631385289`，HEAD `2f46116e`，512 档 4m8s、1024 档 10m17s，两档都是 `All 138 required tests passed`，日志中无真 `] FAIL` 行） |
 | `python -X utf8 tools/sim_surface_report.py --repo-root .` | `reverse_edge_count: 0`、`fqn_reference_count: 1` |
 
-测量轮：run `49575331970`（单测读数）、run `49576325895`（首轮 game-test，唯一红是 `wolf_kills_resident`，即上文的判据问题）。终轮：run `49578865666`（HEAD `2d57991e`）。
+测量轮：run `49575331970`（单测读数）、run `49576325895`（首轮 game-test，唯一红是 `wolf_kills_resident`，即上文的判据问题）。终轮：run `49631385289`（HEAD `2f46116e`，m6c 已撤出、本报告定稿，两档 game-test 全绿）。
 
 探针已清场：临时诊断 `WarPaceProbeTest`、`M6GameTest#m6b_fertility_probe` 已删，读数留在本报告。
