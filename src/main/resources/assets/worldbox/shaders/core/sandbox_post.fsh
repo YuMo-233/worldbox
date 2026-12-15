@@ -127,9 +127,8 @@ void main() {
     float q = clamp(Quantize, 0.0, 1.0);
     if (SpritePass == 1) {
         // 精灵层：颜色原样贴上去（像素点就是标记，不走地形的分类 / 抖动），末尾照旧叠领土。
-        vec4 spriteTerritory = WorldLocked > 0.5
-                ? texture(TerritoryColor, uv)
-                : texture(TerritoryColor, vUv);
+        vec2 spriteUv = WorldLocked > 0.5 ? uv : vUv;
+        vec4 spriteTerritory = texture(TerritoryColor, spriteUv);
         fragColor = vec4(spriteTerritory.rgb + color * (1.0 - spriteTerritory.a), 1.0);
         return;
     }
