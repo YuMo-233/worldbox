@@ -13,14 +13,22 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export VB_SCENE_LIB_ONLY=1
 . "$HERE/three-cities.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/item294}}"
+# visual.yml 把 lang 当 $1 传进来：它不能当输出目录（否则图落到 <repo>/zh_cn/，判据按
+# VB_SHOT_DIR 找不到图）。照 three-cities.sh 的约定分开处理。
+case "${1:-}" in
+    "") ;;
+    en_us|zh_cn) LANG_CODE="$1" ;;
+    *) OUT_ARG="$1" ;;
+esac
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/item294}}"
 mkdir -p "$OUT"
 STRUCT="${VB_OUT_DIR:-build}/item294-struct.txt"
 mkdir -p "$(dirname "$STRUCT")"
 : > "$STRUCT"
 
 CAM_X=799; CAM_Y=190; CAM_Z=807; CAM_YAW=0; CAM_PITCH=90
-NEAR_X=799; NEAR_Y=100; NEAR_Z=1107; NEAR_YAW=0; NEAR_PITCH=5
+# 城群在出生点 (512, 512) 一带：近景机位站在 z=812 往 -Z 看，城离相机约 300 格（远过 231）。
+NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=0; NEAR_PITCH=5
 CITIZENS=40
 
 read_after() {  # read_after <label> <pat> <runner> <cmd>
@@ -58,6 +66,10 @@ sleep 5
 wait_in_sandbox || true
 check_in_sandbox
 
+echo "== 铺场景：三城（18 城 + 名册居民）=="
+srv "/worldbox setup three $SEED"
+srv '/worldbox sim tick 40'
+
 echo "== 冻时间天气（门禁前置）=="
 srv '/worldbox sim speed 0'
 srv '/gamemode spectator Dev'
@@ -88,6 +100,7 @@ cli '/worldbox view force overview'
 sleep 3
 srv_read CAMERA-A 'has the following entity data' '/data get entity @a[limit=1] Pos'
 cli_read PROJ-A '投影 ORTHO' '/worldbox view info'
+cli_read STATE-A '视角状态' '/worldbox view info'
 cli '/worldbox view residents off'
 sleep 3
 shot_valid 'ortho-off.png'

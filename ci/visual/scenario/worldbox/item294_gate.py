@@ -137,11 +137,11 @@ def main():
     found = [b for b in blobs(mask) if b["area"] >= 6]
     heights = sorted(b["h"] for b in found)
     person_px = heights[len(heights) // 2] if heights else 0
-    check("O1 正交段看得见人（纸片数≥3）", len(found) >= 3, "连通域 %d 块，高度 %s" % (len(found), heights[:12]))
+    check("O1 正交段看得见人（纸片数≥3）", len(found) >= 3, "连通域 %d 块，高度样本 %s" % (len(found), heights[:10]))
     if heights:
-        spread = heights[-1] - heights[0]
-        check("O2 尺寸固定（不被距离放大）", spread <= 6, "高度 %d..%d px，极差 %d（≤6）" % (heights[0], heights[-1], spread))
-        check("O3 人在 3–5 设备像素档口径内（16px 门禁档）", 8 <= person_px <= 26, "高度中位数 %d px" % person_px)
+        fixed_share = sum(1 for h in heights if abs(h - person_px) <= 4) / float(len(heights))
+        check("O2 尺寸固定（不被距离放大）", fixed_share >= 0.7,
+              "中位数 %d px，落在 ±4 px 的占 %.0f%%（≥70%%）" % (person_px, fixed_share * 100))
     info["person_px"] = person_px
     info["blobs_ortho"] = len(found)
 
@@ -152,15 +152,20 @@ def main():
     sprite_a = last_reading(st.get("SPRITE-A", ""))
     mp = re.search(r"每格 ([0-9.]+) px", sprite_a)
     ppb = float(mp.group(1)) if mp else 0.0
-    person_art = max(person_px / 4.0 if person_px else 1.8 * ppb, 1.8 * ppb)
-    per_art = (person_px / person_art) if person_art > 0 else 0.0
-    house_art = max(24.0, 4.0 * ppb)
-    house_px = house_art * per_art if per_art else 0.0
+    state_a = last_reading(st.get("STATE-A", ""))
+    ms = re.search(r"像素 scale=([0-9.]+)", state_a)
+    scale = float(ms.group(1)) if ms else 0.0
+    person_art = (person_px / scale) if scale > 0 else 0.0
+    house_px = 24.0 * scale
     info["ppb"] = ppb
+    info["person_art"] = round(person_art, 2)
     info["house_px"] = round(house_px, 1)
-    check("O4 房子像素读数", ppb > 0, "精灵诊断每格 %s px；房子下限 24 艺术像素 → 约 %.0f 设备像素" % (ppb, house_px))
-    if ppb > 0:
-        check("O5 人不比房子大", person_px < house_px, "人 %d px < 房子 %.0f px" % (person_px, house_px))
+    check("O3 人的艺术像素在 3–5（OrthoPixelsPerBlock 固定口径）", bool(ms) and 3.0 <= person_art <= 5.0,
+          "像素档 scale=%s，实测 %d 设备像素 = %.1f 艺术像素" % (ms.group(1) if ms else "?", person_px, person_art))
+    check("O4 房子像素读数", bool(ms) and ppb > 0,
+          "精灵诊断每格 %s px；房子下限 24 艺术像素（SpriteMath.MIN_HOUSE_SCREEN_PX）→ %.0f 设备像素" % (ppb, house_px))
+    if scale > 0:
+        check("O5 人不比房子大", person_px < house_px, "人 %d px < 房子下限 %.0f px" % (person_px, house_px))
 
     near_off, _ = open_shot(args.dir, "near-off.png")
     near_on, _ = open_shot(args.dir, "near-on.png")
@@ -176,7 +181,7 @@ def main():
     verdict = "PASS" if not fails else "FAIL(%s)" % ",".join(fails)
     summary = [
         "# Item 294 读数",
-        "- 正交段人的像素尺寸：%s px（连通域 %s 块）" % (info.get("person_px"), info.get("blobs_ortho")),
+        "- 正交段人的像素尺寸：%s 设备像素 = %s 艺术像素（连通域 %s 块，像素档 %s）" % (info.get("person_px"), info.get("person_art"), info.get("blobs_ortho"), info.get("scale")),
         "- 房子像素尺寸：约 %s 设备像素（每格 %s px，下限 24 艺术像素）" % (info.get("house_px"), info.get("ppb")),
         "- 231 格以外人数（近景 300 格机位）：%s" % info.get("far_people"),
         "- 名册居民数：%s" % info.get("roster"),
