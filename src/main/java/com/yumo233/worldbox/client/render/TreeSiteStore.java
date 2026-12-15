@@ -31,7 +31,7 @@ public final class TreeSiteStore {
                 // 区块整替：先删掉该区块的旧站点（树被砍掉 / 重扫变空时同步删），再写入新结果
                 int cx = payload.chunkX();
                 int cz = payload.chunkZ();
-                SITES.removeIf(site -> ((int) (site >> 32)) >> 4 == cx && ((int) site) >> 4 == cz);
+                SITES.removeIf(site -> (int) (site >> 32) >> 4 == cx && (int) (long) site >> 4 == cz);
             }
             for (long site : payload.sites()) {
                 SITES.add(site);
