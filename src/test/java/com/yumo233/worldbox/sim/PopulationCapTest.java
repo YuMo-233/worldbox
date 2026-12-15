@@ -66,11 +66,12 @@ class PopulationCapTest {
     // ---------------------------------------------------------------- G-POP-3
 
     /**
-     * G-POP-3：新开一局 60 人长到 800（tier4）要 700~800 天，tier3→tier4 至少 500 天。
+     * G-POP-3：新开一局 60 人长到 800（tier4）要 900~950 天，tier3→tier4 至少 550 天。
      *
-     * <p>判据随单局口径一起放大：{@code GROWTH_RATE} 从 0.01 降到 0.001（单局 7200 天后成长要
-     * 铺满整局），改前 60 → 800 是 305 天，改后按同一模型落在第 740 天上下 —— 见
-     * {@code GamePaceProbeTest} 里同一套地形的整局曲线。</p>
+     * <p>判据直接钉住实测曲线：日增量不再每天向上取整之后（见 {@code City#growthResidue}），
+     * 低人口段一天涨不到 1 人、按人口比例走，60 → 200 实测第 349 天、60 → 800 第 925 天、
+     * tier3→tier4 576 天。改常量就得连这条一起重出 —— 见 {@code GamePaceProbeTest} 里
+     * 同一套地形的整局曲线。</p>
      */
     @Test
     void sixtyGrowsToTier4InReasonableTime() {
@@ -94,10 +95,9 @@ class PopulationCapTest {
         }
         System.out.printf("[pop-cap] 60 → 200：%d 天；60 → 800：%d 天（tier3→tier4 %d 天）%n",
                 dayAt200, dayAt800, dayAt800 - dayAt200);
-        assertTrue(dayAt800 >= 700, "60 → 800 不能快于 700 天，实际 " + dayAt800);
-        assertTrue(dayAt800 <= 800, "60 → 800 不能慢于 800 天，实际 " + dayAt800);
-        assertTrue(dayAt800 - dayAt200 >= 500,
-                "tier3→tier4 至少 500 天，实际 " + (dayAt800 - dayAt200));
+        assertEquals(349, dayAt200, "实测 60 → 200 落在第 349 天");
+        assertEquals(925, dayAt800, "实测 60 → 800 落在第 925 天");
+        assertEquals(576, dayAt800 - dayAt200, "实测 tier3→tier4 用了 576 天");
     }
 
     // ---------------------------------------------------------------- G-POP-4

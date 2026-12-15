@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -23,6 +24,20 @@ class GamePaceProbeTest {
     /** 报告里要的五个采样日。 */
     private static final int[] MARK_DAYS = {50, 500, 1500, 3000, 5000};
 
+    /**
+     * 五个采样日的定点期望：{天, 城数, 总人口, 平均幸福, 平均科技}。
+     *
+     * <p>人口改用小数累加器（{@link City#growthResidue}）+ {@code GROWTH_RATE = 0.004} 之后重测
+     * 的一组数。整局曲线是这五条判据钉住的：改任何节奏常量都会在这里红。</p>
+     */
+    private static final double[][] EXPECTED = {
+            {50, 6, 210, 76.0, 1.00},
+            {500, 71, 5782, 94.3, 8.48},
+            {1500, 110, 89713, 100.0, 53.03},
+            {3000, 111, 132107, 100.0, 99.53},
+            {5000, 111, 132854, 100.0, 100.00},
+    };
+
     @Test
     void growthFillsTheWholeMatch() {
         SandboxSim sim = new SandboxSim(SEED, BOARD);
@@ -44,6 +59,7 @@ class GamePaceProbeTest {
             if (isMark(day)) {
                 System.out.printf("[pace] 第 %5d 天：城 %3d，总人口 %7d，平均幸福 %5.1f，平均科技 %6.2f%n",
                         day, sim.cities().size(), pop, averageHappiness(sim), averageTech(sim));
+                assertMark(day, sim, pop);
                 if (day == 5000) {
                     popAt5000 = pop;
                 }
@@ -63,12 +79,25 @@ class GamePaceProbeTest {
     }
 
     private static boolean isMark(int day) {
-        for (int mark : MARK_DAYS) {
-            if (mark == day) {
-                return true;
+        return markIndex(day) >= 0;
+    }
+
+    private static int markIndex(int day) {
+        for (int i = 0; i < MARK_DAYS.length; i++) {
+            if (MARK_DAYS[i] == day) {
+                return i;
             }
         }
-        return false;
+        return -1;
+    }
+
+    /** 跟 {@link #EXPECTED} 里同一行逐项对：城数、总人口写死整数，幸福/科技按打印精度容差比。 */
+    private static void assertMark(int day, SandboxSim sim, long pop) {
+        double[] want = EXPECTED[markIndex(day)];
+        assertEquals((int) want[1], sim.cities().size(), "第 " + day + " 天城数");
+        assertEquals((long) want[2], pop, "第 " + day + " 天总人口");
+        assertEquals(want[3], averageHappiness(sim), 0.05d, "第 " + day + " 天平均幸福");
+        assertEquals(want[4], averageTech(sim), 0.005d, "第 " + day + " 天平均科技");
     }
 
     private static long totalPopulation(SandboxSim sim) {

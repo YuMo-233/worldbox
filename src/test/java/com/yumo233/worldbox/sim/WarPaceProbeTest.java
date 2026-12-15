@@ -79,6 +79,9 @@ class WarPaceProbeTest {
                 }
                 System.out.println(line);
             }
+            if (isMarkDay(step)) {
+                System.out.println(markLine(sim, palaces, step));
+            }
         }
         System.out.println("[warprobe] 结束：第 " + sim.day() + " 天，接触日 " + contactDay);
         StringBuilder founded = new StringBuilder("[warprobe] 建城日分布：");
@@ -93,6 +96,41 @@ class WarPaceProbeTest {
     }
 
     /** 所有不同王国的城对里，最小 (距离 - 疆域半径之和)；小于等于 0 就是接上了。 */
+    private static boolean isMarkDay(int day) {
+        return day == 50 || day == 152 || day == 200 || day == 500 || day == 1500;
+    }
+
+    /** 采样日：三国各自的人口、兵力、城数，以及最大/最小兵力比。 */
+    private static String markLine(SandboxSim sim, int[] palaces, int day) {
+        StringBuilder sb = new StringBuilder("[warprobe] 曲线 第 " + day + " 天：");
+        long[] pops = new long[palaces.length];
+        long[] troops = new long[palaces.length];
+        for (int i = 0; i < palaces.length; i++) {
+            Polity p = sim.polity(palaces[i]);
+            long pop = 0L;
+            for (int cityId : p.cityIds) {
+                pop += sim.city(cityId).population;
+            }
+            pops[i] = pop;
+            troops[i] = p.totalTroops();
+            sb.append(i == 0 ? "" : "，").append("国").append(i)
+                    .append(" 城").append(p.cityIds.size())
+                    .append(" 人口").append(pop).append(" 兵").append(p.totalTroops());
+        }
+        sb.append(" | 兵力比 ").append(ratio(troops)).append(" 人口比 ").append(ratio(pops));
+        return sb.toString();
+    }
+
+    private static String ratio(long[] values) {
+        long min = Long.MAX_VALUE;
+        long max = 0L;
+        for (long v : values) {
+            min = Math.min(min, v);
+            max = Math.max(max, v);
+        }
+        return String.format("%.2f", min <= 0 ? 0.0d : (double) max / min);
+    }
+
     private static long closestGap(SandboxSim sim) {
         long best = Long.MAX_VALUE;
         for (City a : sim.cities()) {
