@@ -38,10 +38,33 @@
 ## 验证
 
 - 单测：`Item304EndingTest`（排序截断、名册、淡出配色端点值、状态存取、preview 不吞真数据）。本机不跑 JVM，走 `./gradlew test`。
-- 云端：`gh workflow run visual.yml -f scene=worldbox/item304-ending -f gate_script=ci/visual/scenario/worldbox/item304-ending-gate.sh`（prep_script 用默认 `prep-yumoai.sh`）。两档各拍 7 帧（clear / last / time / empty / ach / toast / expired）。
+- 云端：`gh workflow run visual.yml -f scene=worldbox/item304-ending -f gate_script=ci/visual/scenario/worldbox/item304-ending-gate.sh`（prep_script 用默认 `prep-yumoai.sh`）。两档各拍 7 帧（clear / last / time / empty / ach / toast / expired），`expired` 只校验读数不存图。
+
+### 云端实测（run 49471203897，commit 010cdbf2）
+
+```
+结论：56 条通过、0 条失败（verdict=GREEN）
+verdict=GREEN
+```
+
+两档逻辑视口全绿：01 档 854×480（物理同尺寸，guiScale 1），02 档 1280×720 物理 + guiScale 2 → 逻辑 640×360。读数原文节选：
+
+```
+[有] 01：提示没压在结算面板上（提示 y=435.0 >= 面板底 304.0）
+[有] 02：提示没压在结算面板上（提示 y=315.0 >= 面板底 304.0）
+成就提示 来源=AUI 根rect=(210.0,315.0,220.0,19.0) 条数=1 文字=[成就达成：大城]
+```
+
+截图落在云端 artifact 里（`ci-visual-out/worldbox/item304-ending/shots/`，12 张：`01-|02-` × `clear/last/time/empty/ach/toast`）。
+
+修门禁前有两处真缺陷，记在这里省得下次重犯：
+
+- **空行占高度**：`.wb-hidden` 和 `.wb-ach-toast-row` 的 `display:flex` 同特异性，谁在后面谁赢，靠样式表排序不可靠（把 `.wb-hidden` 挪到文件末尾也没用）。正解是 Java 给空行写内联 `display:none`——AUI 的内联样式优先级稳定。症状：提示框凭空高出 2~3 行（854×480 下根高 60.9px）。
+- **底部没给提示留带子**：`.wb-end` 的 `max-height` 收到 256（`48+256=304`）、`.wb-ach-toast` 的 `bottom` 收到 26，提示（一行 19px）落在面板下方、热键条上方，640×360 档不再压面板。
 
 ## 已知缺口
 
 - 结算字段未接入：真实数据要等 Item 302 从服务端推，注入缝是 `EndingClientState.accept(EndingData, List<AchievementInfo>)`。接入后删 `EndingFixture` 与 `preview` / `demo` / `toast` 三个调试子命令。
 - `GATES.md` 在本仓库不存在（项目 CLAUDE.md 的「GATES.md 为准」一条过时）；本 Item 的门禁以场景脚本 + `tools/item304_ending_gate.py` 为准，未登记新编号。
 - `ending.css` 的字体栈与字号按 AUI 1.3.2 可用项写的，本机观感（居中 / 配色 / 字号）未过目，只有云端结构判据。
+- 提示叠到 2~3 条时（`CommandReceiptLines.MAX_VISIBLE = 3`）只剩 20px 余量：640×360 档 3 条 57px 会同结算面板重叠。门禁只验单条，属已知小屏限制。
