@@ -394,19 +394,20 @@ public final class SandboxPixelRenderer {
         }
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
+        boolean dotProbe = spriteTarget != null && !sprites && screenProbeFrames < 2;
+        int count0 = dotProbe ? countBrightScreen(minecraft) : -1;
         composite(shader, target, artWidth, artHeight, quantize(), true, locked);
-        int probeBefore = -1;
+        int count1 = dotProbe ? countBrightScreen(minecraft) : -1;
         if (spriteTarget != null) {
-            if (screenProbeFrames < 2) {
-                probeBefore = countBrightScreen(minecraft);
-            }
             // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
             // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
             composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
-            if (probeBefore >= 0) {
+            if (dotProbe) {
                 screenProbeFrames++;
-                int after = countBrightScreen(minecraft);
-                LOGGER.info("[worldbox] [screen-probe] 亮白像素 合成前={} 合成后={}", probeBefore, after);
+                int count2 = countBrightScreen(minecraft);
+                LOGGER.info("[worldbox] [screen-probe] 亮白像素 地形前={} 地形后={} 精灵后={} 深度测试={} 深度函数={}",
+                        count0, count1, count2, GL11.glIsEnabled(GL11.GL_DEPTH_TEST),
+                        GL11.glGetInteger(GL11.GL_DEPTH_FUNC));
             }
         }
     }

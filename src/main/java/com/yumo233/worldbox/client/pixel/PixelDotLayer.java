@@ -201,6 +201,23 @@ public final class PixelDotLayer {
             LOGGER.info("[worldbox] [dot-probe] 精灵缓冲 {}x{} 非透明={} 亮白={} 四边形={}",
                     canvasWidth, canvasHeight, opaque, bright, quads);
         }
+        if (canvasWidth > 0 && canvasHeight > 0) {
+            java.nio.FloatBuffer dbuf = org.lwjgl.BufferUtils.createFloatBuffer(canvasWidth * canvasHeight);
+            org.lwjgl.opengl.GL11.glReadPixels(0, 0, canvasWidth, canvasHeight,
+                    org.lwjgl.opengl.GL11.GL_DEPTH_COMPONENT, org.lwjgl.opengl.GL11.GL_FLOAT, dbuf);
+            float minD = 1.0F;
+            float maxD = 0.0F;
+            for (int i = 0; i < canvasWidth * canvasHeight; i++) {
+                float d = dbuf.get(i);
+                if (d < minD) {
+                    minD = d;
+                }
+                if (d > maxD) {
+                    maxD = d;
+                }
+            }
+            LOGGER.info("[worldbox] [dot-probe] 精灵缓冲深度 min={} max={} 四边形={}", minD, maxD, quads);
+        }
         Matrix4f mvp = new Matrix4f(projection).mul(modelView);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < Math.min(3, quads); i++) {
