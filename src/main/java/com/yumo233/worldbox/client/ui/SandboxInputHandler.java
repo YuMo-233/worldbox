@@ -86,6 +86,20 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
+            // item 296：事件日志的行 / 过滤 chip 也能点（点行飞镜头、点 chip 过滤）。
+            // 和上帝面板同一个口径：只命中才吞，没命中照旧交给世界选城。
+            // 还有一层：日志是常驻 HUD，但别的界面（物品栏、聊天以外的任何 screen）盖在上面时
+            // 这一下属于那个界面，不能顺手把日志行也点了。
+            if (minecraft.screen == null
+                    && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
+                    && EventLogPanel.handleClick(
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))) {
+                event.setCanceled(true);
+                return;
+            }
             // item 262 + Item 298：状态条控制条上的档位/跳年/倍速芯片都能点（只命中才吞，没命中照旧交给世界选城）。
             // 只认左键：右键是相机平移，压在「+1 年」上不该被当成跳年（Item 298 复核）。
             if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
@@ -483,7 +497,7 @@ public final class SandboxInputHandler {
      * <p>沙盘相机就是本地玩家：{@code SandboxCameraController} 的平移最后一步也是 {@code player.setPos}，
      * 所以挪人就是挪镜头，不用另起一套相机状态。y 不动——高度由控制器按海平面夹好。</p>
      */
-    private static void focusCity(SimSnapshot.CityInfo city) {
+    public static void focusCity(SimSnapshot.CityInfo city) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.player == null) {
             return;

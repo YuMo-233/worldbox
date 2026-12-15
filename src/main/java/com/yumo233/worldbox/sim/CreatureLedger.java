@@ -262,12 +262,26 @@ public final class CreatureLedger {
      * <b>没有圆心 → 空表</b>（沙盘里没人看的时候一份都不发）。
      */
     public List<CreatureSpot> activeSpots(Collection<SandboxSim.Spot> centers, double radius, int limit) {
+        return activeSpots(centers, radius, limit, null);
+    }
+
+    /**
+     * 同上，但只收 {@code accept} 认的活物（{@code null} = 全收）。
+     *
+     * <p>筛选必须发生在<b>名额截断之前</b>：发给客户端的快照只画羊和狼，而袭城事件会往同一张
+     * 名册里塞强盗。名额先被强盗吃掉再筛，画面上就会少羊少狼（读数看着像「野兽没了」）。</p>
+     */
+    public List<CreatureSpot> activeSpots(Collection<SandboxSim.Spot> centers, double radius, int limit,
+                                          java.util.function.Predicate<Creature> accept) {
         if (centers == null || centers.isEmpty() || limit <= 0) {
             return List.of();
         }
         double radiusSq = Math.max(0.0d, radius) * Math.max(0.0d, radius);
         TreeMap<Integer, CreatureSpot> hit = new TreeMap<>();
         for (Creature creature : byId.values()) {
+            if (accept != null && !accept.test(creature)) {
+                continue;
+            }
             for (SandboxSim.Spot spot : centers) {
                 double dx = spot.x() - creature.x;
                 double dz = spot.z() - creature.z;

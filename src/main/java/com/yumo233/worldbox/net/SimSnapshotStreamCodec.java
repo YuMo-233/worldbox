@@ -9,7 +9,7 @@ import io.netty.buffer.Unpooled;
 import net.minecraft.network.codec.StreamCodec;
 
 /**
- * v11 快照的 {@link StreamCodec} 适配层：把 {@link ByteBuf} 接到 {@link SimSnapshot} 里那份
+ * 快照的 {@link StreamCodec} 适配层：把 {@link ByteBuf} 接到 {@link SimSnapshot} 里那份
  * 唯一的格式核心（{@code writeTo} / {@code readFrom}）上。
  *
  * <p>为什么单开一个类、不写进 {@link SimSnapshot}：单测源集只看得见 JUnit，看不见

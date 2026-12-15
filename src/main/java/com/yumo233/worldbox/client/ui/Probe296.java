@@ -1,0 +1,285 @@
+package com.yumo233.worldbox.client.ui;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.sighs.apricityui.init.Element;
+
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+
+import com.yumo233.worldbox.client.pixel.CreaturePixelLayer;
+import com.yumo233.worldbox.net.SimSnapshot;
+
+/**
+ * item 296 的读数探针：{@code /worldbox probe296 <panel|select|log|filter|click|camera>}。
+ *
+ * <p>画面门禁不许看图猜，只能读数：面板上那三行折算有没有字、日志每行带没带城名国名、
+ * 点一行镜头动没动、野兽色点画了几个 —— 全在这里打成一行行 {@code [probe296] ...}，
+ * 场景脚本 grep 这些行，门禁脚本判读数。命中华东照抄既有探针的写法：
+ * 一行一个键值，键名写死，值不做二次加工。</p>
+ */
+public final class Probe296 {
+
+    private Probe296() {}
+
+    /** {@code /worldbox probe296 ...} 这一支。 */
+    public static LiteralArgumentBuilder<CommandSourceStack> build() {
+        return Commands.literal("probe296")
+                .then(Commands.literal("panel").executes(context -> {
+                    panel(context.getSource());
+                    return 1;
+                }))
+                // 只认 id：选城 / 选军由快照自己认（不把 SELECT_* 的数值写进场景脚本）
+                .then(Commands.literal("select")
+                        .then(Commands.argument("id", IntegerArgumentType.integer())
+                                .executes(context -> {
+                                    select(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "id"));
+                                    return 1;
+                                })))
+                .then(Commands.literal("log").executes(context -> {
+                    log(context.getSource());
+                    return 1;
+                }))
+                .then(Commands.literal("filter")
+                        .then(Commands.argument("which", StringArgumentType.word())
+                                .then(Commands.argument("on", IntegerArgumentType.integer())
+                                        .executes(context -> {
+                                            filter(context.getSource(),
+                                                    StringArgumentType.getString(context, "which"),
+                                                    IntegerArgumentType.getInteger(context, "on") != 0);
+                                            return 1;
+                                        }))))
+                .then(Commands.literal("click")
+                        .then(Commands.argument("row", IntegerArgumentType.integer())
+                                .executes(context -> {
+                                    click(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "row"));
+                                    return 1;
+                                })))
+                .then(Commands.literal("clickcity").executes(context -> {
+                    clickCity(context.getSource());
+                    return 1;
+                }))
+                .then(Commands.literal("badges").executes(context -> {
+                    badges(context.getSource());
+                    return 1;
+                }))
+                // 让生产路径真挤起来：只注入份数，纹章点由渲染路径自己发布
+                .then(Commands.literal("crowd")
+                        .then(Commands.argument("copies", IntegerArgumentType.integer(1))
+                                .executes(context -> {
+                                    crowd(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "copies"));
+                                    return 1;
+                                })))
+                .then(Commands.literal("camera").executes(context -> {
+                    camera(context.getSource());
+                    return 1;
+                }))
+                .then(Commands.literal("creatures").executes(context -> {
+                    creatures(context.getSource());
+                    return 1;
+                }));
+    }
+
+    private static void panel(CommandSourceStack source) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        int kind = SimClientState.selectedKind();
+        int id = SimClientState.selectedId();
+        sim(source, "PANEL kind=" + kind + " id=" + id
+                + " city=" + (snapshot == null ? "-" : cityName(snapshot, kind, id))
+                + " battle=" + SelectionPanel.probeBattle());
+    }
+
+    /**
+     * 选中一座城 / 一支军队。{@code id<=0} 时自动挑快照里第一座城。
+     *
+     * <p>为什么不让调用方传 kind：{@code SELECT_CITY / SELECT_ARMY} 的数值是内部约定，
+     * 场景脚本里写死数字，改一次枚举就整条门禁假红。</p>
+     */
+    private static void select(CommandSourceStack source, int id) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            sim(source, "SELECT ok=0 reason=nosnapshot");
+            return;
+        }
+        int kind;
+        int target = id;
+        if (target > 0 && snapshot.city(target) != null) {
+            kind = SimSnapshot.SELECT_CITY;
+        } else if (target > 0 && snapshot.army(target) != null) {
+            kind = SimSnapshot.SELECT_ARMY;
+        } else if (!snapshot.cities().isEmpty()) {
+            kind = SimSnapshot.SELECT_CITY;
+            target = snapshot.cities().get(0).id();
+        } else {
+            sim(source, "SELECT ok=0 reason=nocity");
+            return;
+        }
+        SimClientState.setLocalSelection(kind, target);
+        sim(source, "SELECT ok=1 kind=" + kind + " id=" + target);
+    }
+
+    private static void log(CommandSourceStack source) {
+        sim(source, "LOG-FILTER war=" + (EventLogPanel.filterWar() ? 1 : 0)
+                + " mine=" + (EventLogPanel.filterMine() ? 1 : 0)
+                + " rows=" + EventLogPanel.ROWS);
+        for (int i = 0; i < EventLogPanel.ROWS; i++) {
+            SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
+            if (event == null) {
+                continue;
+            }
+            Element.DOMRect rect = EventLogPanel.rowBox(i);
+            sim(source, "LOG row=" + i
+                    + " x=" + oneDecimal(rect == null ? -1 : rect.x)
+                    + " y=" + oneDecimal(rect == null ? -1 : rect.y)
+                    + " w=" + oneDecimal(rect == null ? -1 : rect.width)
+                    + " h=" + oneDecimal(rect == null ? -1 : rect.height)
+                    + " day=" + event.day()
+                    + " city=" + (EventLogPanel.rowHasCity(i) ? 1 : 0)
+                    + " where=" + EventLogPanel.rowWhereText(i)
+                    + " text=" + EventLogPanel.rowText(i));
+        }
+        Element.DOMRect war = EventLogPanel.chipBox(true);
+        Element.DOMRect mine = EventLogPanel.chipBox(false);
+        sim(source, "LOG-CHIP war_x=" + oneDecimal(war == null ? -1 : war.x)
+                + " war_y=" + oneDecimal(war == null ? -1 : war.y)
+                + " mine_x=" + oneDecimal(mine == null ? -1 : mine.x)
+                + " mine_y=" + oneDecimal(mine == null ? -1 : mine.y));
+    }
+
+    private static void filter(CommandSourceStack source, String which, boolean on) {
+        EventLogPanel.setFilter(!"mine".equalsIgnoreCase(which), on);
+        sim(source, "LOG-FILTER war=" + (EventLogPanel.filterWar() ? 1 : 0)
+                + " mine=" + (EventLogPanel.filterMine() ? 1 : 0));
+    }
+
+    /**
+     * 点第一行「点得出城」的日志：旷野事件（狼吃羊 / 野兽出现）也带坐标，但那些坐标
+     * 上没有城，点了也飞不动 —— 所以先按坐标能不能对上城挑一行，日志里没城事就退回第 0 行
+     * （门禁照样判红，不掩盖）。
+     */
+    private static void clickCity(CommandSourceStack source) {
+        int row = 0;
+        for (int i = 0; i < EventLogPanel.ROWS; i++) {
+            if (EventLogPanel.rowHasCity(i)) {
+                row = i;
+                break;
+            }
+        }
+        click(source, row);
+    }
+
+    private static void click(CommandSourceStack source, int row) {
+        double beforeX = cameraX();
+        double beforeZ = cameraZ();
+        boolean hit = EventLogPanel.clickRow(row);
+        SimSnapshot.EventInfo event = EventLogPanel.rowEvent(row);
+        sim(source, "LOG-CLICK row=" + row + " hit=" + (hit ? 1 : 0)
+                + " event_x=" + (event == null ? Integer.MIN_VALUE : event.x())
+                + " event_z=" + (event == null ? Integer.MIN_VALUE : event.z())
+                + " before=" + oneDecimal(beforeX) + "," + oneDecimal(beforeZ)
+                + " after=" + oneDecimal(cameraX()) + "," + oneDecimal(cameraZ()));
+    }
+
+    private static void camera(CommandSourceStack source) {
+        sim(source, "CAMERA x=" + oneDecimal(cameraX()) + " y=" + oneDecimal(cameraY())
+                + " z=" + oneDecimal(cameraZ()));
+    }
+
+    /**
+     * 门禁读数：纹章点只读<b>生产发布</b>出来的那一份。
+     *
+     * <p>挤掉牌这件事由渲染路径自己算（先 {@code probe296 crowd N} 注入份数，渲染路径下一帧
+     * 走 avoidOverlaps → badgesForDropped → publishBadges）；探针这里一个点都不往
+     * {@link NameplateOverlay} 里塞，所以 {@code PLATE-BADGE-ONE src=live} 只可能是生产线的输出，
+     * 合成样本单独走 {@code src=probe}（见下面 SAMPLE 那两行）。</p>
+     */
+    private static void badges(CommandSourceStack source) {
+        int real = NameplateRenderer.lastScreenBoxCount();
+        int injected = NameplateRenderer.probeCrowdCopies();
+        java.util.List<NameplateOverlay.Badge> list = NameplateOverlay.publishedBadges();
+        sim(source, "PLATE-CROWD real=" + real + " injected=" + injected
+                + " dropped=" + list.size());
+        sim(source, "PLATE-BADGE count=" + list.size());
+        for (NameplateOverlay.Badge badge : list) {
+            sim(source, "PLATE-BADGE-ONE src=live " + badgeLine(badge));
+        }
+        // 读完把注入撤掉，画面别一直挂着叠起来的牌
+        NameplateRenderer.probeClearCrowd();
+        // 固定机位下三块牌未必真撞上：直接让第一座城 / 第一支军走一遍「挤不下」那条分支
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            return;
+        }
+        if (!snapshot.cities().isEmpty()) {
+            SimSnapshot.CityInfo city = snapshot.cities().get(0);
+            sim(source, "PLATE-BADGE-SAMPLE src=probe "
+                    + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_CITY, city.id(), 640, 320)));
+        }
+        if (!snapshot.armies().isEmpty()) {
+            SimSnapshot.ArmyInfo army = snapshot.armies().get(0);
+            sim(source, "PLATE-BADGE-SAMPLE src=probe "
+                    + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_ARMY, army.id(), 700, 360)));
+        }
+    }
+
+    private static void crowd(CommandSourceStack source, int copies) {
+        NameplateRenderer.probeInjectCrowd(copies);
+        sim(source, "PLATE-CROWD-INJECT copies=" + NameplateRenderer.probeCrowdCopies()
+                + " real=" + NameplateRenderer.lastScreenBoxCount());
+    }
+
+    private static String badgeLine(NameplateOverlay.Badge badge) {
+        return "x=" + badge.x() + " y=" + badge.y()
+                + " color=" + Integer.toHexString(badge.color() & 0xFFFFFF)
+                + " label=" + badge.label();
+    }
+
+    private static void creatures(CommandSourceStack source) {
+        SimSnapshot snapshot = SimClientState.snapshot();
+        sim(source, "CREATURE-DOT sheep=" + CreaturePixelLayer.sheepDots()
+                + " wolf=" + CreaturePixelLayer.wolfDots()
+                + " snapshot_ok=" + (snapshot == null ? 0 : 1));
+    }
+
+    private static String cityName(SimSnapshot snapshot, int kind, int id) {
+        if (kind == SimSnapshot.SELECT_CITY) {
+            SimSnapshot.CityInfo city = snapshot.city(id);
+            return city == null ? "-" : city.name();
+        }
+        if (kind == SimSnapshot.SELECT_ARMY) {
+            SimSnapshot.ArmyInfo army = snapshot.army(id);
+            return army == null ? "-" : "army" + army.id();
+        }
+        return "-";
+    }
+
+    private static double cameraX() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        return player == null ? -1 : player.getX();
+    }
+
+    private static double cameraY() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        return player == null ? -1 : player.getY();
+    }
+
+    private static double cameraZ() {
+        LocalPlayer player = Minecraft.getInstance().player;
+        return player == null ? -1 : player.getZ();
+    }
+
+    private static String oneDecimal(double value) {
+        return String.format(java.util.Locale.ROOT, "%.1f", value);
+    }
+
+    private static void sim(CommandSourceStack source, String line) {
+        source.sendSuccess(() -> Component.literal("[probe296] " + line), false);
+    }
+}

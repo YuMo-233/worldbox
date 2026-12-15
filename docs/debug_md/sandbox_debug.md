@@ -170,6 +170,7 @@
 - 顶部状态条是 AUI 浮层，**只在没有界面挡着时才画**；屏幕还开着截图，拍到的是界面而不是状态条。
 - 「下一局」按钮在设置页的高级折叠区里，默认收着，要先展开。
 - 阶段读数以 `/worldbox game status` 那一行为准（同一行也会写进日志）。
+- 视觉探针的「画了几个点 / 几块牌」读数只算这一帧真画出去、没被 NDC 裁掉的那些：机位没框住目标就是 0，不是没画。野兽色点的探针要先把镜头退后平视（`tp @s ~ ~ ~-40 0 0`），贴脸俯视会全被裁掉。详见 `docs/reports/item296-battle-log-legibility.md` §已知。
 
 云端取证：场景与判据在 `ci/visual/scenario/worldbox/ui-shots.sh` / `ui-gate.sh`（设置页 → 结束态共 13 张）；
 为什么这么拍、实测读数见 `docs/reports/game-setup-ui.md` §8。

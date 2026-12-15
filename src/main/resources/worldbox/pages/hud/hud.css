@@ -1562,3 +1562,28 @@ body.form-hidden #selpanel {
     border-color: rgba(255, 255, 255, 0.10);
     background: rgba(255, 255, 255, 0.03);
 }
+
+/* ---------------- item 296：日志可读性 ---------------- */
+/* 每行左边的「在哪 / 谁跟谁」：字号同级、颜色压低，正文仍是主角 */
+.wb-log-where {
+    color: #8fa3b8;
+    margin-right: 3px;
+    white-space: nowrap;
+}
+/* 标题行的过滤 chip：暗底描边，亮着时是暖黄底黑字 */
+.wb-log-chip {
+    margin-left: 4px;
+    padding: 0 3px;
+    color: #8fa3b8;
+    border: 1px solid #43506180;
+    cursor: pointer;
+}
+.wb-log-chip.wb-on {
+    color: #101419;
+    background: #d9b45a;
+    border-color: #d9b45a;
+}
+/* 战报那行给足宽度，别被面板右边裁掉 */
+.wb-report .wb-val {
+    white-space: normal;
+}

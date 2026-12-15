@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Optional;
 
 import com.mojang.blaze3d.platform.NativeImage;
@@ -145,6 +146,10 @@ public final class NameplateRenderer {
     private static int lastPlates;
     /** 本帧实际没画出来的牌数（收集 − 画出）：屏外 / 超视距 / 叠到避不开，全算在里头。 */
     private static int lastCulled;
+    /** 本帧参与避让的屏幕框（探针用真数据跑，不再自己造样本；{@code probe296} 只读）。 */
+    private static List<NameplateLayout.ScreenBox> lastScreenBoxes = List.of();
+    private static int lastScreenW;
+    private static int lastScreenH;
     private static int lastCandidates;
     private static String lastReason = "还没到渲染阶段";
     private static String lastDetail = "";
@@ -868,6 +873,9 @@ public final class NameplateRenderer {
 
         List<Plate> plates = collect(snapshot);
         lastPlates = plates.size();
+        // 空帧也得把上一帧的屏幕框清掉：探针的 real= 读的是「这一帧有几块框」，
+        // 留着上一帧的数会让 real=[1-9] 的等待把空画面当成有牌。
+        lastScreenBoxes = List.of();
         if (plates.isEmpty()) {
             reason("快照里没有城也没有军队");
             lastDrawn = 0;
@@ -875,6 +883,7 @@ public final class NameplateRenderer {
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
             lastCulled = 0;
+            NameplateOverlay.publishBadges(java.util.List.of());
             NameplateOverlay.publish(java.util.List.of(), 0);
             return;
         }
@@ -938,6 +947,8 @@ public final class NameplateRenderer {
             lastAvoidMoved = 0;
             lastAvoidDropped = 0;
             lastCulled = lastPlates;
+            lastScreenBoxes = List.of();
+            NameplateOverlay.publishBadges(java.util.List.of());
             NameplateOverlay.publish(java.util.List.of(), lastPlates);
             return;
         }
@@ -956,22 +967,67 @@ public final class NameplateRenderer {
                 screenBoxes.add(box);
             }
         }
-        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(screenBoxes,
-                projectionCamera.screenWidth(), projectionCamera.screenHeight());
+        // 探针注入的「同点叠 N 份」：真框的摆放必须先单独算一遍，复制框不许参与——
+        // 复制框和真框同 rank，会被 avoidOverlaps 排到前面、占掉真框要用的偏移，
+        // 让真牌凭空挪位或被丢弃。复制框走自己一遍避让，被挤掉的照样由
+        // badgesForDropped 发布（共用那条下发路径），探针不自己发一个点，见 probeInjectCrowd。
+        List<NameplateLayout.ScreenBox> realBoxes = List.copyOf(screenBoxes);
+        List<NameplateLayout.Placement> placements = NameplateLayout.avoidOverlaps(realBoxes,
+                screenWidth, screenHeight);
         Map<Integer, Double> offsetByKey = new HashMap<>();
+        // 谁被摆下了按<b>对象身份</b>认，不按 key：复制框和真框同一个 id，key 一样，
+        // 按 key 判会把被挤掉的复制框也算成「摆下了」。
+        java.util.Set<NameplateLayout.ScreenBox> placedBoxes =
+                java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
         int moved = 0;
         for (NameplateLayout.Placement placement : placements) {
             NameplateLayout.ScreenBox box = placement.box();
+            placedBoxes.add(box);
             offsetByKey.put(key(box.kind(), box.id()), placement.offsetY());
             if (placement.offsetY() != 0.0) {
                 moved++;
             }
         }
         lastAvoidMoved = moved;
-        lastAvoidDropped = screenBoxes.size() - placements.size();
+        lastAvoidDropped = realBoxes.size() - placements.size();
+        // 只记真框：探针的 real= 读数与下一轮注入都以这一份为准，别把注入的份数越叠越多
+        lastScreenBoxes = realBoxes;
+        lastScreenW = screenWidth;
+        lastScreenH = screenHeight;
+
+        // 复制框单独摆一遍（同点叠 N 份）：只用来逼出纹章点，这一帧不画它们
+        List<NameplateLayout.ScreenBox> probeBoxes = new ArrayList<>();
+        int crowdCopies = probeCrowdCopies;
+        if (crowdCopies > 0 && !realBoxes.isEmpty()) {
+            NameplateLayout.ScreenBox seed = null;
+            for (NameplateLayout.ScreenBox box : realBoxes) {
+                if (!box.selected()) {
+                    seed = box;
+                    break;
+                }
+            }
+            if (seed == null) {
+                seed = realBoxes.get(0);
+            }
+            for (int i = 0; i < crowdCopies; i++) {
+                probeBoxes.add(new NameplateLayout.ScreenBox(seed.kind(), seed.id(), seed.centerX(),
+                        seed.centerY(), seed.width(), seed.height(), seed.rank(), false));
+            }
+            for (NameplateLayout.Placement placement : NameplateLayout.avoidOverlaps(probeBoxes,
+                    screenWidth, screenHeight)) {
+                placedBoxes.add(placement.box());
+            }
+        }
 
         List<Job> jobs = new ArrayList<>(chosen.size());
         List<NameplateTextLayout.Entry> overlay = new ArrayList<>(chosen.size());
+        // 挤不下的牌退化成纹章点（item 296 §5），这一帧要画的点全在这
+        List<NameplateOverlay.Badge> badges = badgesForDropped(realBoxes,
+                box -> !placedBoxes.contains(box));
+        if (!probeBoxes.isEmpty()) {
+            // 探针复制框被挤掉的点，同样走 badgesForDropped 下发
+            badges.addAll(badgesForDropped(probeBoxes, box -> !placedBoxes.contains(box)));
+        }
         // 与 overlay 下标一一对齐：每块牌的名单数据（展开时才填进 Entry，见 expandAllyListIfHovered）。
         // 名单只此一份，折叠帧 Entry 里是空的 —— 面板「画不画」由这里的数据决定，不是常驻。
         List<NameplateAllyList.ListData> allyData = new ArrayList<>(chosen.size());
@@ -987,7 +1043,8 @@ public final class NameplateRenderer {
             int plateKey = key(plate);
             NameplateLayout.ScreenBox box = boxByKey.get(plateKey);
             if (box != null && !offsetByKey.containsKey(plateKey)) {
-                // 所有候选位置都压着别的牌：这块不画，绝不留叠字
+                // 所有候选位置都压着别的牌：整块牌不画（绝不留叠字）。纹章点已由
+                // badgesForDropped 按同一份屏幕框统一下发（item 296 §5）。
                 continue;
             }
             double distance = distances.getOrDefault(plateKey, candidate.distance());
@@ -1046,6 +1103,7 @@ public final class NameplateRenderer {
         announceAllyList(overlay, shown);
         int culled = Math.max(0, lastPlates - lastDrawn);
         lastCulled = culled;
+        NameplateOverlay.publishBadges(badges);
         NameplateOverlay.publish(shown, culled);
         if (jobs.isEmpty()) {
             return;
@@ -2133,6 +2191,99 @@ public final class NameplateRenderer {
         return key(plate.kind(), plate.id());
     }
 
+
+    /**
+     * 挤不下时退化的纹章点（item 296 §5）：王国色 + 名字首字。
+     *
+     * <p>位置就是这块牌本该待着的屏幕中心，不挪 —— 挪开就跟城对不上了。颜色取所属王国的
+     * 王国色（和牌面同色），军牌取「军」字。画在 GUI 层（飘带画不出来、也不能占世界几何）。</p>
+     */
+    private static NameplateOverlay.Badge badgeOf(NameplateLayout.ScreenBox box) {
+        return badgeAt(box.kind(), box.id(), box.centerX(), box.centerY());
+    }
+
+    /**
+     * 探针入口（item 296）：给定牌面种类/编号/屏幕中心，直接走一遍「挤不下」那条分支，
+     * 看退化出来的纹章点长啥样。门禁靠它取读数 —— 固定机位下三块牌未必真撞上。
+     */
+    public static NameplateOverlay.Badge probeBadge(int kind, int id, double centerX, double centerY) {
+        return badgeAt(kind, id, centerX, centerY);
+    }
+
+    /** 本帧参与避让的屏幕框数量（探针报数用）。 */
+    public static int lastScreenBoxCount() {
+        return lastScreenBoxes.size();
+    }
+
+    /** 被挤掉的牌 → 纹章点；渲染与探针共用这一条路，门禁读的就是真路径。 */
+    private static List<NameplateOverlay.Badge> badgesForDropped(List<NameplateLayout.ScreenBox> boxes,
+                                                                 java.util.function.Predicate<NameplateLayout.ScreenBox> dropped) {
+        List<NameplateOverlay.Badge> out = new ArrayList<>();
+        for (NameplateLayout.ScreenBox box : boxes) {
+            if (dropped.test(box)) {
+                out.add(badgeOf(box));
+            }
+        }
+        return out;
+    }
+
+    /** 探针注入的拥挤份数（0 = 没注入）。渲染路径每帧读它，探针命令置它 / 清它。 */
+    private static int probeCrowdCopies;
+
+    /**
+     * 探针：让<b>生产路径</b>下一帧起真的挤起来（item 296 §5 门禁用）。
+     *
+     * <p>探针自己不发纹章点：它只把份数塞进渲染路径，由渲染路径自己算避让、走
+     * {@link #badgesForDropped}、再 {@link NameplateOverlay#publishBadges} 发出去。门禁读到的
+     * 「当帧活点」只可能来自生产发布这条线 —— 谁把发布掐了，读数立刻变 0（不许拿探针合成
+     * 的结果冒充存活证据）。</p>
+     *
+     * <p>份数留到下一次 {@code probe296 badges} 读完，由 {@link #probeClearCrowd()} 撤掉。</p>
+     */
+    public static void probeInjectCrowd(int copies) {
+        probeCrowdCopies = Math.max(0, Math.min(64, copies));
+    }
+
+    /** 当前注入的份数（探针报数用）。 */
+    public static int probeCrowdCopies() {
+        return probeCrowdCopies;
+    }
+
+    /** 读完就撤掉注入，免得后面几帧画面上还挂着叠起来的牌。 */
+    public static void probeClearCrowd() {
+        probeCrowdCopies = 0;
+    }
+
+    private static NameplateOverlay.Badge badgeAt(int kind, int id, double centerX, double centerY) {
+        com.yumo233.worldbox.net.SimSnapshot snapshot = SimClientState.snapshot();
+        int color = 0xFFFFFF;
+        String label = "?";
+        if (snapshot != null) {
+            if (kind == KIND_CITY) {
+                com.yumo233.worldbox.net.SimSnapshot.CityInfo city = snapshot.city(id);
+                if (city != null) {
+                    color = snapshot.polityColor(city.polityId());
+                    label = firstChar(city.name());
+                }
+            } else {
+                com.yumo233.worldbox.net.SimSnapshot.ArmyInfo army = snapshot.army(id);
+                if (army != null) {
+                    color = snapshot.polityColor(army.polityId());
+                    label = "军";
+                }
+            }
+        }
+        return new NameplateOverlay.Badge((int) Math.round(centerX),
+                (int) Math.round(centerY), color, label);
+    }
+
+    private static String firstChar(String name) {
+        if (name == null || name.isEmpty()) {
+            return "?";
+        }
+        return name.substring(0, name.offsetByCodePoints(0, 1));
+    }
+
     private static int key(int kind, int id) {
         return (kind << 24) | (id & 0xFFFFFF);
     }
@@ -2176,6 +2327,7 @@ public final class NameplateRenderer {
         lastPlates = 0;
         lastCulled = 0;
         lastCandidates = 0;
+        lastScreenBoxes = List.of();
         lastRects = "";
         lastCapitals = "";
         lastAllyBlocks = "";

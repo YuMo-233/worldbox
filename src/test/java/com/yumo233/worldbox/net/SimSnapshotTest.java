@@ -255,21 +255,21 @@ class SimSnapshotTest {
     }
 
     /**
-     * v11 的版本号要认得出来、旧版本要拒收。
+     * v12 的版本号要认得出来、旧版本要拒收。
      *
-     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 10 就该被明确拒绝 ——
-     * 宁可拒包，也不能按 v11 的布局去读 v10 的数据、把联盟名读成乱码。</p>
+     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 11 就该被明确拒绝 ——
+     * 宁可拒包，也不能按 v12 的布局去读 v11 的数据、把野兽表读错位。</p>
      */
     @Test
-    void versionElevenIsAcceptedAndTenIsRejected() {
+    void versionTwelveIsAcceptedAndElevenIsRejected() {
         byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
-        assertEquals(11, SimSnapshot.VERSION, "联盟名进快照就是 v11");
-        assertEquals(11, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
-        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v11 自己写得出来也读得回去");
+        assertEquals(12, SimSnapshot.VERSION, "野兽位置进快照就是 v12");
+        assertEquals(12, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
+        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v12 自己写得出来也读得回去");
 
-        encoded[4] = 10;
+        encoded[4] = 11;
         assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded),
-                "v10 的包必须被明确拒绝，不许强行按 v11 读");
+                "v11 的包必须被明确拒绝，不许强行按 v12 读");
     }
 
     private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {
@@ -312,6 +312,24 @@ class SimSnapshotTest {
                 "多带一位不影响别的字段");
         assertNotEquals(base.signature(), withGod.signature(),
                 "权限位变了必须换签名，否则面板开关不重发");
+    }
+
+    @Test
+    void creaturePositionsRoundTripAndChangeSignature() {
+        SimSnapshot base = new SimSnapshot(5L, 1, 512, 10L,
+                SimSnapshot.SELECT_NONE, 0, true, true, true, true,
+                List.of(), List.of(), List.of());
+        assertTrue(base.creatures().isEmpty(), "没显式挂野兽时就是空表");
+
+        SimSnapshot withCreatures = base.withCreatures(List.of(
+                new SimSnapshot.CreatureInfo(true, 12.5f, -3.25f),
+                new SimSnapshot.CreatureInfo(false, 0.0f, 7.0f)));
+        assertEquals(2, withCreatures.creatures().size());
+
+        SimSnapshot decoded = SimSnapshot.decode(withCreatures.encode());
+        assertEquals(withCreatures.creatures(), decoded.creatures(), "野兽位置要原样过线");
+        assertNotEquals(base.signature(), withCreatures.signature(),
+                "野兽表变了必须换签名，否则客户端拿着旧位置一直画");
     }
 
     /** 测试用 varint 读取（和小工具一样：低 7 位 + 续位）。 */
@@ -418,17 +436,17 @@ class SimSnapshotTest {
         assertTrue(decoded.residents().isEmpty(), "没有玩家在沙盘里时活跃集为空，不该退回全图全量");
     }
     /**
-     * v11 旧实现（手写 encode）在 day=3 / speed=2 / size=1024 / nextTick=300 / 没选中 / 全开关关 /
-     * marchSpeed=7、九块数据全空时吐出的字节，逐位抄成字面量钉住线上格式。
+     * 手写 encode 在 day=3 / speed=2 / size=1024 / nextTick=300 / 没选中 / 全开关关 /
+     * marchSpeed=7、十块数据全空时吐出的字节，逐位抄成字面量钉住线上格式。
      *
-     * <p>这 24 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
+     * <p>这 25 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
      * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
      */
     @Test
-    void roundTripV11LegacyBytes() {
-        byte[] v11 = {
+    void roundTripV12Bytes() {
+        byte[] v12 = {
                 0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
-                0x0B,                         // VERSION = 11
+                0x0C,                         // VERSION = 12
                 0x03,                         // day = 3
                 0x02,                         // speed = 2
                 (byte) 0x80, 0x08,            // size = 1024
@@ -445,10 +463,11 @@ class SimSnapshotTest {
                 0x00,                         // wars
                 0x00,                         // alliances
                 0x00,                         // residents
-                0x00                          // godRecents
+                0x00,                         // godRecents
+                0x00                          // creatures（v12：野兽位置表，空表）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v11);
+        SimSnapshot decoded = SimSnapshot.decode(v12);
 
         assertEquals(3L, decoded.day());
         assertEquals(2, decoded.speed());
@@ -458,7 +477,8 @@ class SimSnapshotTest {
         assertEquals(7, decoded.marchSpeed());
         assertFalse(decoded.hud());
         assertTrue(decoded.polities().isEmpty());
-        assertArrayEquals(v11, decoded.encode(), "v11 旧字节解出来再编回去必须逐字节相同");
+        assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
+        assertArrayEquals(v12, decoded.encode(), "v12 字节解出来再编回去必须逐字节相同");
     }
 
     /**
@@ -466,9 +486,9 @@ class SimSnapshotTest {
      * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
      */
     @Test
-    void roundTripV11LegacyBytesWithPolity() {
-        byte[] v11 = {
-                0x57, 0x42, 0x53, 0x31, 0x0B,
+    void roundTripV12BytesWithPolity() {
+        byte[] v12 = {
+                0x57, 0x42, 0x53, 0x31, 0x0C,
                 0x03, 0x02,
                 (byte) 0x80, 0x08,
                 (byte) 0xAC, 0x02,
@@ -489,15 +509,17 @@ class SimSnapshotTest {
                 0x00,                               // allianceId = 0
                 0x00, 0x00, 0x00, 0x00,             // cities / armies / events / stances
                 0x00, 0x00, 0x00,                   // wars / alliances / residents
-                0x01, 0x01, 0x78                    // godRecents = ["x"]
+                0x01, 0x01, 0x78,                   // godRecents = ["x"]
+                0x00                                // creatures（v12：野兽位置表，空表）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v11);
+        SimSnapshot decoded = SimSnapshot.decode(v12);
 
         assertEquals(1, decoded.polities().size());
         assertEquals("岩", decoded.polities().get(0).name());
         assertEquals(0xFF112233, decoded.polities().get(0).colorArgb());
         assertEquals(List.of("x"), decoded.godRecents());
-        assertArrayEquals(v11, decoded.encode(), "带王国与快捷栏的 v11 字节同样必须原样编回去");
+        assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
+        assertArrayEquals(v12, decoded.encode(), "带王国与快捷栏的 v12 字节同样必须原样编回去");
     }
 }

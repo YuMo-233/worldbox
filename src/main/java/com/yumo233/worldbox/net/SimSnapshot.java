@@ -1,4 +1,4 @@
-package com.yumo233.worldbox.net;
+package com.yumo233.worldbox.net;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -64,9 +64,12 @@ public final class SimSnapshot {
      * v10：政体块追加联盟 id（{@link PolityInfo#allianceId()}，0 = 没入盟），客户端拿它查服务端分配的真色；
      *       **v10 只认 v10**，旧版本一律在 decode 里明确拒绝（不再按老格式补空）；
      * v11：联盟名册每条加真名（{@link AllianceInfo#name()}，图例用，改名后靠它更新），
-     *       **v11 只认 v11**，旧版本同样明确拒绝。</p>
+     *       **v11 只认 v11**，旧版本同样明确拒绝；
+     * v12：末尾追加整张棋盘的野兽位置表（{@link CreatureInfo}）。野兽实体只在玩家
+     *       {@code ACTIVE_RADIUS} 格内实体化，俯瞰时客户端看不到远处的活物 —— 这一块由
+     *       服务端直接按野兽表出点。**v12 只认 v12**。</p>
      */
-    public static final int VERSION = 11;
+    public static final int VERSION = 12;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
@@ -94,6 +97,26 @@ public final class SimSnapshot {
      * {@code ACTIVE_RADIUS} 格的并集），再多客户端也没必要画：三档渲染的判定距离摆在那。
      */
     public static final int MAX_RESIDENTS_IN_SNAPSHOT = 256;
+    /**
+     * 一份快照最多带多少头野兽的位置（v12）。野兽表自己有上限（{@code sim.creatureRosterCap}），
+     * 这里再兜一道：一头 9 字节，512 头也就 4.5KB。
+     */
+    public static final int MAX_CREATURES_IN_SNAPSHOT = 512;
+
+    /**
+     * 一头野兽的位置（v12，{@link #creatures()}）。
+     *
+     * <p>为什么位置要进快照：野兽在客户端是<b>真实体</b>，而实体只在玩家 {@code ACTIVE_RADIUS}
+     * 格内实体化；俯瞰整张棋盘时远处的活物在客户端根本不存在，远景就只剩空世界。这一块由服务端
+     * 直接按野兽表出点，与实体化范围无关。</p>
+     *
+     * <p>只存平面坐标：模拟层本来就只有 x / z，y 由客户端按地形补。</p>
+     *
+     * @param wolf 是不是狼（客户端配色用：羊 {@code #EDEDED}、狼 {@code #6E6E6E}）
+     * @param x    世界 X（格）
+     * @param z    世界 Z（格）
+     */
+    public record CreatureInfo(boolean wolf, float x, float z) {}
 
     /**
      * 俯瞰段每座城抽多少居民补进快照（{@code SandboxSim#boardResidentSpots}）。
@@ -349,6 +372,12 @@ public final class SimSnapshot {
      */
     private final List<String> godRecents;
 
+    /**
+     * 野兽位置（v12）。<b>非 final</b>：一批既有构造不带这个字段，只由 {@link #withCreatures}
+     * 与 {@code decode} 在构造后补上；其余字段仍是 final。
+     */
+    private List<CreatureInfo> creatures = List.of();
+
     /** 这份快照的主人能不能用上帝工具（客户端据此决定面显不显示）。 */
     public boolean godAllowed() {
         return godAllowed;
@@ -357,6 +386,11 @@ public final class SimSnapshot {
     /** 3D 快捷栏的「最近用过」顺序（v9，第 0 位最新，最多 9 条；可能是空表）。 */
     public List<String> godRecents() {
         return godRecents;
+    }
+
+    /** 整张棋盘的野兽位置（v12）；空表 = 一头都没有。 */
+    public List<CreatureInfo> creatures() {
+        return creatures;
     }
 
     /** M4 老构造（14 个参数）：没有轮廓开关、没有面板开关、没带事件。 */
@@ -442,10 +476,13 @@ public final class SimSnapshot {
         if (allowed == godAllowed) {
             return this;
         }
-        return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+        SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, allowed, godRecents,
                 alliances);
+        // v12：按人复制时把野兽表带上（它不是按人算的，但复制会走同一个构造）
+        copy.creatures = creatures;
+        return copy;
     }
 
     /**
@@ -484,6 +521,25 @@ public final class SimSnapshot {
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
                 alliances);
+    }
+
+    /**
+     * 复制一份、只换野兽位置（v12）；值没变就返回自己。
+     *
+     * <p>和 {@link #withGodRecents} 同一个用法：{@code from(...)} 之后再挂，字节缓存那两个槽仍然有效。</p>
+     */
+    public SimSnapshot withCreatures(List<CreatureInfo> next) {
+        List<CreatureInfo> clean = next == null ? List.of() : List.copyOf(next);
+        if (clean.equals(creatures)) {
+            return this;
+        }
+        SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
+                hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
+                polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
+                alliances);
+        copy.creatures = clean.size() > MAX_CREATURES_IN_SNAPSHOT
+                ? clean.subList(0, MAX_CREATURES_IN_SNAPSHOT) : clean;
+        return copy;
     }
 
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -955,6 +1011,12 @@ public final class SimSnapshot {
         for (String id : godRecents) {
             h = mix(h, id.hashCode());
         }
+        // v12：野兽点数与 64 格粗坐标进指纹 —— 多了少了、窜出 64 格要重发；精确坐标不进：
+        // 野兽每 tick 都在动，进指纹等于整包按 tick 全量重发。
+        h = mix(h, creatures.size());
+        for (CreatureInfo c : creatures) {
+            h = mix(h, (long) (c.x() / 64.0f) * 31L + (long) (c.z() / 64.0f) * 17L + (c.wolf() ? 1L : 0L));
+        }
         return h;
     }
 
@@ -998,7 +1060,7 @@ public final class SimSnapshot {
     }
 
     /**
-     * 格式核心（唯一一份）：按 v11 的顺序把全部字段写到任意 {@link DataOutput}。
+     * 格式核心（唯一一份）：按当前版本的顺序把全部字段写到任意 {@link DataOutput}。
      *
      * <p>{@link #encode()} 与 net 包里的 ByteBuf 适配器共用这一份 —— 线上字节只有一个实现，
      * 不存在「手写一份、适配器再抄一份」的分叉。</p>
@@ -1129,6 +1191,14 @@ public final class SimSnapshot {
         for (String id : godRecents) {
             writeString(out, id);
         }
+
+        // v12：野兽位置（整张棋盘一份，和实体化范围无关）
+        writeVarInt(out, creatures.size());
+        for (CreatureInfo c : creatures) {
+            out.writeBoolean(c.wolf());
+            out.writeFloat(c.x());
+            out.writeFloat(c.z());
+        }
     }
 
 
@@ -1150,7 +1220,7 @@ public final class SimSnapshot {
     }
 
     /**
-     * 格式核心（唯一一份）：按 v11 的顺序从任意 {@link DataInput} 解回快照。
+     * 格式核心（唯一一份）：按当前版本的顺序从任意 {@link DataInput} 解回快照。
      *
      * <p>{@link #decode(byte[])} 与 net 包里的 ByteBuf 适配器共用这一份。</p>
      */
@@ -1326,11 +1396,22 @@ public final class SimSnapshot {
             recents.add(readString(in));
         }
 
-        return new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
+        int creatureCount = readVarInt(in);
+        if (creatureCount < 0 || creatureCount > MAX_CREATURES_IN_SNAPSHOT) {
+            throw new IllegalArgumentException("worldbox 快照野兽数越界: " + creatureCount);
+        }
+        List<CreatureInfo> creatures = new ArrayList<>(creatureCount);
+        for (int i = 0; i < creatureCount; i++) {
+            boolean wolf = in.readBoolean();
+            creatures.add(new CreatureInfo(wolf, in.readFloat(), in.readFloat()));
+        }
+        SimSnapshot decoded = new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                 (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                 (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                 marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
                 (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances);
+        decoded.creatures = List.copyOf(creatures);
+        return decoded;
     }
     /** 无符号 varint（和 Minecraft 的 VarInt 同构，但这里不依赖 MC）。 */
     private static void writeVarInt(DataOutput out, int value) throws IOException {
