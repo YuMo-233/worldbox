@@ -10,8 +10,13 @@ import com.sighs.apricityui.init.Element;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.setup.PlacementConfirmHud;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -25,6 +30,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
  * 全部**一次性糊一屏。</p>
  */
 @OnlyIn(Dist.CLIENT)
+@EventBusSubscriber(modid = WorldBoxMod.MODID, value = Dist.CLIENT)
 public final class EndingHud {
 
     /** 上一 tick 观察到的已解锁集合（只认名册里的 id）。 */
@@ -44,6 +50,16 @@ public final class EndingHud {
             AchievementToast.detach();
             seen = Set.of();
             baseline = false;
+            return;
+        }
+        // HUD 整个关掉时（F1 / 设置里关 HUD）三块都得拆：它们是各自独立的 AUI 文档，
+        // 不在 AuiHud 的层里，AuiHud.tick() 拆不到它们（事件日志 item 144 就是栽在这儿）。
+        // 这里只拆文档、不动数据 —— HUD 再打开时还是原来那份结算。
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot != null && !snapshot.hud()) {
+            EndingPanel.detach();
+            AchievementListPanel.detach();
+            AchievementToast.detach();
             return;
         }
         EndingPanel.tick();
@@ -81,49 +97,89 @@ public final class EndingHud {
                 + layoutDebug();
     }
 
+    /** 布局诊断里出现的块（顺序就是读数里的字段顺序，也与 {@link #BLOCKS} 一致）。 */
+    private static final List<String> BLOCK_NAMES = List.of("结算", "日志", "成就", "提示", "放置", "选中");
+
     /**
-     * 探针：四块（结算 / 事件日志 / 成就 / 成就提示）+ 快捷栏那条底带，全部读真矩形，
-     * 再把「两两有没有一块像素共用」算出来。
+     * 探针：<b>所有在场面板</b>（结算 / 事件日志 / 成就 / 成就提示 / 建城放置框 / 选中面板）
+     * 加快捷栏那条底带，全部读真矩形，再把「两两有没有一块像素共用」算出来。
      *
      * <p><b>为什么不在 CSS 里算</b>：左右两块侧栏的宽高是 {@code OverlayBudget} 按视口分的，
-     * 文档之间又读不到彼此的 DOM，只有在运行时把四份矩形摆到一起才判得准。
-     * 门禁认 {@code 交叠=[]} 与 {@code 越界=[]} 两个字段。</p>
+     * 文档之间又读不到彼此的 DOM，只有在运行时把几份矩形摆到一起才判得准。
+     * 门禁认 {@code 交叠=[]} 与 {@code 越界=[]} 两个字段 —— 少算一块（比如放置框）就等于
+     * 把「成就被框压住」这种事故漏过去，所以这里按<b>全组合</b>两两比，不再手写 10 对。</p>
+     *
+     * <p>视口不从结算文档取：结算没开时也要能报出布局（同屏可能只有成就 / 提示）。</p>
      */
     public static String layoutDebug() {
-        double[] viewport = EndingPanel.viewport();
-        if (viewport == null) {
-            return "布局 来源=无";
-        }
-        int vw = (int) Math.round(viewport[0]);
-        int vh = (int) Math.round(viewport[1]);
-        GodPanelLayout.Box panel = toBox(EndingPanel.rootBox());
-        GodPanelLayout.Box log = toBox(EventLogPanel.rootBox());
-        GodPanelLayout.Box ach = toBox(AchievementListPanel.rootBox());
-        GodPanelLayout.Box toast = toBox(AchievementToast.rootBox());
+        int vw = viewportWidth();
+        int vh = viewportHeight();
+        List<GodPanelLayout.Box> boxes = new ArrayList<>();
+        boxes.add(toBox(EndingPanel.rootBox()));
+        boxes.add(toBox(EventLogPanel.rootBox()));
+        boxes.add(toBox(AchievementListPanel.rootBox()));
+        boxes.add(toBox(AchievementToast.rootBox()));
+        boxes.add(toBox(PlacementConfirmHud.rootBox()));
+        boxes.add(toBox(SelectionPanel.rootBox()));
         GodPanelLayout.Box hotbar = GodPanelLayout.hotbar(vw, vh);
+        boolean any = false;
+        for (GodPanelLayout.Box box : boxes) {
+            any |= box != null;
+        }
+        if (!any) {
+            // 一块都没挂（空态 / HUD 关着）：还是把视口报出来 —— 门禁靠「来源=无」认这一档，
+            // 顺手带上视口，省得再猜这一帧是按多大视口算的。
+            return String.format(Locale.ROOT, "布局 来源=无 视口=%dx%d", vw, vh);
+        }
 
         List<String> clashes = new ArrayList<>();
-        clash(clashes, "结算-日志", panel, log);
-        clash(clashes, "结算-成就", panel, ach);
-        clash(clashes, "结算-提示", panel, toast);
-        clash(clashes, "日志-成就", log, ach);
-        clash(clashes, "日志-提示", log, toast);
-        clash(clashes, "成就-提示", ach, toast);
-        clash(clashes, "结算-快捷栏", panel, hotbar);
-        clash(clashes, "日志-快捷栏", log, hotbar);
-        clash(clashes, "成就-快捷栏", ach, hotbar);
-        clash(clashes, "提示-快捷栏", toast, hotbar);
+        for (int i = 0; i < boxes.size(); i++) {
+            for (int j = i + 1; j < boxes.size(); j++) {
+                clash(clashes, BLOCK_NAMES.get(i) + "-" + BLOCK_NAMES.get(j),
+                        boxes.get(i), boxes.get(j));
+            }
+            clash(clashes, BLOCK_NAMES.get(i) + "-快捷栏", boxes.get(i), hotbar);
+        }
 
         List<String> outside = new ArrayList<>();
-        outside(outside, "结算", panel, vw, vh);
-        outside(outside, "日志", log, vw, vh);
-        outside(outside, "成就", ach, vw, vh);
-        outside(outside, "提示", toast, vw, vh);
+        for (int i = 0; i < boxes.size(); i++) {
+            outside(outside, BLOCK_NAMES.get(i), boxes.get(i), vw, vh);
+        }
 
-        return String.format(Locale.ROOT,
-                "布局 来源=AUI 视口=%dx%d 结算=%s 日志=%s 成就=%s 提示=%s 快捷栏=%s 交叠=[%s] 越界=[%s]",
-                vw, vh, text(panel), text(log), text(ach), text(toast), text(hotbar),
-                String.join(",", clashes), String.join(",", outside));
+        StringBuilder out = new StringBuilder();
+        out.append(String.format(Locale.ROOT, "布局 来源=AUI 视口=%dx%d", vw, vh));
+        for (int i = 0; i < boxes.size(); i++) {
+            out.append(' ').append(BLOCK_NAMES.get(i)).append('=').append(text(boxes.get(i)));
+        }
+        out.append(" 快捷栏=").append(text(hotbar));
+        out.append(" 交叠=[").append(String.join(",", clashes)).append(']');
+        out.append(" 越界=[").append(String.join(",", outside)).append(']');
+        return out.toString();
+    }
+
+    /** 布局诊断用的视口宽：先问在场的页面，都没有再退回窗口的逻辑尺寸。 */
+    private static int viewportWidth() {
+        double[] size = viewport();
+        return size == null ? Minecraft.getInstance().getWindow().getGuiScaledWidth()
+                : (int) Math.round(size[0]);
+    }
+
+    private static int viewportHeight() {
+        double[] size = viewport();
+        return size == null ? Minecraft.getInstance().getWindow().getGuiScaledHeight()
+                : (int) Math.round(size[1]);
+    }
+
+    /** 在场的任意一个页面的视口（三块都拆了才返回 {@code null}）。 */
+    private static double[] viewport() {
+        double[] size = EndingPanel.viewport();
+        if (size == null) {
+            size = AchievementListPanel.viewport();
+        }
+        if (size == null) {
+            size = AchievementToast.viewport();
+        }
+        return size;
     }
 
     private static GodPanelLayout.Box toBox(Element.DOMRect rect) {
@@ -150,6 +206,52 @@ public final class EndingHud {
                 || box.right() > vw + 0.5 || box.bottom() > vh + 0.5)) {
             out.add(name);
         }
+    }
+
+    /**
+     * 断开连接 / 换存档：整份状态清一次。
+     *
+     * <p>为什么挂在登出事件上而不是靠 tick 判空：{@code tick()} 只在「在沙盘世界里」那一支被
+     * {@code SandboxHud} 调到，退回主菜单以后就没人跑了 —— 上一局的结算数据会一直躺在静态字段里，
+     * 进下一个存档时先显示上一局的胜者。{@link #reset()} 写了却没人调，等于没写。</p>
+     */
+    @SubscribeEvent
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        reset();
+    }
+
+    /**
+     * 同屏会压住终局界面的弹窗矩形（建城放置确认框、选中信息面板）。
+     *
+     * <p>成就列表与成就提示据此让位：这两块都在右侧那一竖列上，CSS 算不出别人占了多少。</p>
+     */
+    public static List<GodPanelLayout.Box> blockers() {
+        List<GodPanelLayout.Box> out = new ArrayList<>(2);
+        GodPanelLayout.Box place = toBox(PlacementConfirmHud.rootBox());
+        if (place != null) {
+            out.add(place);
+        }
+        GodPanelLayout.Box selected = toBox(SelectionPanel.rootBox());
+        if (selected != null) {
+            out.add(selected);
+        }
+        return out;
+    }
+
+    /**
+     * 提示条专用的遮挡集：在通用遮挡之外再算上成就列表本身。
+     *
+     * <p>列表与提示都是我们自己画的，两边各让各的会互相推着跑：列表按 {@link #blockers()}
+     * 让位（里面没有提示），提示则必须避开列表 —— 512×288 那种小档上列表正挂在右栏，
+     * 提示不看它就会直接压上去。只有单向依赖，不会成环。</p>
+     */
+    public static List<GodPanelLayout.Box> toastBlockers() {
+        List<GodPanelLayout.Box> out = new ArrayList<>(blockers());
+        GodPanelLayout.Box list = toBox(AchievementListPanel.rootBox());
+        if (list != null) {
+            out.add(list);
+        }
+        return out;
     }
 
     /** 断开连接 / 换存档：三块全清。 */

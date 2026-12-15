@@ -35,6 +35,12 @@ public final class AchievementListPanel {
     private static final String HIDDEN = "wb-hidden";
     private static final String LOCKED = "wb-ach-locked";
 
+    /** 面板宽度，对齐 {@code ending.css} 的 {@code .wb-ach}（让位算式要按它算右缘）。 */
+    private static final double WIDTH = 176.0;
+
+    /** 还没量到高度时的估值：6 行（含内边距）大约这么高。 */
+    private static final double ESTIMATED_HEIGHT = 80.0;
+
     /** 显示模式：默认自动，命令行可强制。 */
     public enum Mode {
         /** 有数据（或夹具）才显示。 */
@@ -88,11 +94,65 @@ public final class AchievementListPanel {
             writtenKey = "";
         }
         String wanted = contentKey();
-        if (wanted.equals(writtenKey)) {
+        if (!wanted.equals(writtenKey)) {
+            writtenKey = wanted;
+            write();
+        }
+        // 位置每 tick 摆一次：视口会变，同一条竖列上的弹窗（建城放置框 / 选中面板）也会来去，
+        // 只在内容变的时候摆，弹窗一出来成就就又会被压住。
+        applyLayout();
+    }
+
+    /**
+     * 把面板摆进右栏，并<b>避开同一条竖列上的弹窗</b>。
+     *
+     * <p>CSS 那句 {@code top: calc(26px + 40vh + 6px)} 只按「选中面板最多占 40vh」算出来的，
+     * 640×360 下建城放置框（右贴边、220 宽、下沿 305）顶着成就列表的下半截：成就 176~256、
+     * 放置框 235~305，横向 414~634 又和成就右缘 634 重叠 —— 那张截图里最后三行成就是被框
+     * 盖住的。这里每 tick 拿一次遮挡弹窗的真矩形，把上沿让到框上面；实在没地方就整块收起，
+     * 绝不叠着画。</p>
+     */
+    private static void applyLayout() {
+        Element root = doc.getElementById("achievements");
+        if (root == null) {
             return;
         }
-        writtenKey = wanted;
-        write();
+        Size size = doc.getViewportSize();
+        double top = EndingHudSlot.achTop(size.width(), size.height(), WIDTH,
+                measuredHeight(root), EndingHud.blockers());
+        if (Double.isNaN(top)) {
+            root.getClassList().add(HIDDEN);
+            setInline(root, "top", "0px");
+            setInline(root, "display", "none");
+            return;
+        }
+        root.getClassList().remove(HIDDEN);
+        // display 显式写回 flex：AUI 1.3.2 里清掉内联 display 不保证回到类表那条（同 EndingPanel）。
+        setInline(root, "display", "flex");
+        setInline(root, "top", Math.round(top) + "px");
+    }
+
+    /** 上一帧实测的高度；首帧 / 收起来量到 0 时按 6 行估一个（只影响让位挑哪一侧，不影响画面）。 */
+    private static double measuredHeight(Element root) {
+        Element.DOMRect rect = root.getBoundingClientRect();
+        return rect == null || rect.height <= 0.0 ? ESTIMATED_HEIGHT : rect.height;
+    }
+
+    /** 内联样式按值写：每 tick 都写会作废样式缓存、白重排一遍。 */
+    private static void setInline(Element root, String property, String value) {
+        String now = root.getInlineStylePropertyValue(property);
+        if (!value.equals(now)) {
+            root.setInlineStyleProperty(property, value);
+        }
+    }
+
+    /** 探针 / 让位算式用的视口（面板不在场返回 {@code null}）。 */
+    public static double[] viewport() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Size size = doc.getViewportSize();
+        return new double[] {size.width(), size.height()};
     }
 
     /** AUTO 下的显隐判据。 */
@@ -143,9 +203,10 @@ public final class AchievementListPanel {
         return true;
     }
 
+    /** 去抖键：预览角标也在里面（切进 / 切出预览要重写那一格，不然角标一直挂着）。 */
     private static String contentKey() {
         return generation + "|" + HudText.language() + "|" + EndingClientState.describeCatalog()
-                + "|" + unlockedDays();
+                + "|" + unlockedDays() + "|" + EndingClientState.isPreview();
     }
 
     /** 解锁天数也参与去抖键：同一条成就的天数变了也要重写（不然停在旧数字）。 */
@@ -237,13 +298,16 @@ public final class AchievementListPanel {
                 String.join("|", rows));
     }
 
-    /** 探针用：成就面板根矩形（不在场返回 {@code null}）。 */
+    /** 探针 / 让位用：成就面板根矩形（不在场、或被让位收起时返回 {@code null}）。 */
     public static Element.DOMRect rootBox() {
         if (doc == null || !doc.isActive()) {
             return null;
         }
         Element root = doc.getElementById("achievements");
-        return root == null ? null : root.getBoundingClientRect();
+        if (root == null || root.getClassList().contains(HIDDEN)) {
+            return null;
+        }
+        return root.getBoundingClientRect();
     }
 
     private static void setText(String id, String text) {

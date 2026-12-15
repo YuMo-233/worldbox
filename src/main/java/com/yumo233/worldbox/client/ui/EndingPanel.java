@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -48,14 +49,25 @@ public final class EndingPanel {
     /** 结算面板在 CSS 里的落点 / 高度上限（GUI 坐标，与 {@code ending.css} 的 left/right/top/max-height 对齐）。
      * <p>成就提示要靠这两个数算「结算面板下面还剩多少条能塞进一条提示」，所以对外公开。
      * 改了 CSS 这里必须跟着改，否则提示会压到面板或压到快捷栏。</p> */
-    public static final int PANEL_TOP = 48;
-    public static final int PANEL_MAX_HEIGHT = 256;
+    public static final int PANEL_TOP = EndingToastBand.PANEL_TOP;
+    public static final int PANEL_MAX_HEIGHT = EndingToastBand.PANEL_CEILING;
+
+    /** 再怎么挤也不缩到这么矮（再矮连标题都放不下，不如让提示少挂一条）。 */
+    public static final int MIN_PANEL_HEIGHT = EndingToastBand.PANEL_FLOOR;
+
+    /** 这一档视口下面板最多能有多高：算式在 {@link EndingToastBand#panelMaxHeight(int)}（那边可单测）。 */
+    public static int maxHeight(int viewportHeight) {
+        return EndingToastBand.panelMaxHeight(viewportHeight);
+    }
 
     private static Document doc;
     private static String writtenKey = "";
     private static long generation = -1L;
     private static int retryCooldown;
     private static boolean warned;
+
+    /** 上一次写进年表的行（{@code 天数/事件/政体} 用竖线连）；年表行是动态建的节点，探针只能这么读。 */
+    private static String chronicleReading = "";
 
     private EndingPanel() {}
 
@@ -82,11 +94,30 @@ public final class EndingPanel {
             writtenKey = "";
         }
         String wanted = contentKey();
-        if (wanted.equals(writtenKey)) {
+        if (!wanted.equals(writtenKey)) {
+            writtenKey = wanted;
+            write();
+        }
+        applyLayout();
+    }
+
+    /**
+     * 每 tick 按视口摆一次高度上限。
+     *
+     * <p>为什么要动高度而不是只动提示：面板下沿到快捷栏上沿之间是提示的地盘，小视口按 256
+     * 摆完只剩 22 px —— 三条提示挤不进去。这里把上限收到 {@link #maxHeight(int)}，让面板自己
+     * 收一点身子，提示就能整条挂在它下面。写内联值不变就跳过（每 tick 写会白重排一遍）。</p>
+     */
+    private static void applyLayout() {
+        Element root = doc.getElementById("ending");
+        if (root == null) {
             return;
         }
-        writtenKey = wanted;
-        write();
+        Size size = doc.getViewportSize();
+        String value = maxHeight((int) Math.round(size.height())) + "px";
+        if (!value.equals(root.getInlineStylePropertyValue("max-height"))) {
+            root.setInlineStyleProperty("max-height", value);
+        }
     }
 
     /** 拆掉文档（离开沙盘 / 结算被清 / HUD 换页时调）。 */
@@ -187,9 +218,18 @@ public final class EndingPanel {
             show("ending-score-more", hidden > 0);
             setText("ending-score-more", hidden > 0
                     ? HudText.tr("worldbox.ending.score_more", hidden) : "");
+        } else {
+            // 不是时限到：积分块整块藏着，行也得清掉 —— 藏起来的 DOM 还留着上一次的 5 行，
+            // 探针按 wb-end-sdata 数行数，残留就会报出「时限到」才有的一摞行（读数骗人）。
+            clearRows("ending-score-rows");
+            show("ending-score-more", false);
+            setText("ending-top", "");
         }
         if (!empty && known) {
             writeChronicle(data.chronicle());
+        } else {
+            clearRows("ending-chronicle-rows");
+            chronicleReading = "";
         }
 
         logReadings(empty, lastPolity, timeUp);
@@ -221,19 +261,47 @@ public final class EndingPanel {
         setText("ending-chronicle-title", HudText.tr("worldbox.ending.chronicle",
                 EndingRows.chronicleTotal(rows)));
         Element box = doc.getElementById("ending-chronicle-rows");
-        if (box == null) {
-            return;
+        List<String> reading = new ArrayList<>();
+        if (box != null) {
+            box.setTextContent("");
+            for (ChronicleRow row : kept) {
+                Element line = doc.createElement("div");
+                line = box.appendChild(line);
+                line.getClassList().add("wb-end-crow");
+                // 天数只是数字，不走翻译键（语言无关），也省得「第 137 天」撑爆 44px 的日期列
+                appendCell(line, "wb-end-cday", String.valueOf(row.day()));
+                // 只写天数 + 政体名的话，读屏的人看不出那行到底发生了什么（建城？被灭？）
+                String label = kindLabel(row.kind());
+                appendCell(line, "wb-end-ckind", label);
+                appendCell(line, "wb-end-ctext", nameOr(row.name()));
+                reading.add(row.day() + "/" + label + "/" + nameOr(row.name()));
+            }
         }
-        box.setTextContent("");
-        for (ChronicleRow row : kept) {
-            Element line = doc.createElement("div");
-            line = box.appendChild(line);
-            line.getClassList().add("wb-end-crow");
-            // 天数只是数字，不走翻译键（语言无关），也省得「第 137 天」撑爆 44px 的日期列
-            appendCell(line, "wb-end-cday", String.valueOf(row.day()));
-            appendCell(line, "wb-end-ctext", nameOr(row.name()));
-        }
+        chronicleReading = String.join("|", reading);
         show("ending-chronicle-empty", kept.isEmpty());
+    }
+
+    /**
+     * 年表事件名：按数据里的 kind 走翻译键（{@code worldbox.ending.event.<kind>}）。
+     *
+     * <p>认不出的 kind 画一个短横，<b>不写原始标识符</b> —— 屏幕上出现 {@code city_founded}
+     * 这种下划线串既不像人话，也等于把内部常量漏给玩家。</p>
+     */
+    private static String kindLabel(String kind) {
+        if (kind == null || kind.isBlank()) {
+            return HudText.dash();
+        }
+        String key = "worldbox.ending.event." + kind;
+        String text = HudText.tr(key);
+        return text == null || text.isBlank() || text.equals(key) ? HudText.dash() : text;
+    }
+
+    /** 整块清空（藏起来的容器里别留着上一次的行，读数按行数判）。 */
+    private static void clearRows(String id) {
+        Element box = doc.getElementById(id);
+        if (box != null) {
+            box.setTextContent("");
+        }
     }
 
     private static void appendCell(Element parent, String className, String text) {
@@ -278,7 +346,7 @@ public final class EndingPanel {
         int viewportHeight = (int) Math.round(size.height());
         EndingData data = EndingClientState.ending();
         return String.format(Locale.ROOT,
-                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s]",
+                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s] 年表=[%s]",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
                 viewportWidth, viewportHeight,
@@ -292,7 +360,8 @@ public final class EndingPanel {
                 readText("ending-empty-main", ""),
                 EndingClientState.describeCatalog(),
                 isShown("ending-empty") ? "是" : "否",
-                readText("ending-preview", ""));
+                readText("ending-preview", ""),
+                chronicleReading);
     }
 
     // ---------------------------------------------------------------- 小工具

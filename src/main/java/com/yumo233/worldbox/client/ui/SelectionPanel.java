@@ -80,6 +80,26 @@ public final class SelectionPanel {
         return doc != null && doc.isActive();
     }
 
+    /**
+     * 探针 / 让位用：选中面板根矩形（不在场时返回 {@code null}）。
+     *
+     * <p>成就列表接在它下面摆，小视口下它一高就会把成就往下挤（甚至挤出屏），
+     * 所以让位算式要把它的真矩形算进去（见 {@code EndingHudSlot}）。</p>
+     */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("selpanel");
+        if (root == null || root.getClassList().contains("wb-hidden")) {
+            return null;
+        }
+        Element.DOMRect box = root.getBoundingClientRect();
+        // 文档建出来了但还没布过局、或被 CSS 藏着时根矩形是 (0,0,0,0) —— 当作「不在屏上」；
+        // 否则让位算式会把零尺寸的「弹窗」当真占位，白白把旁边的块挤走。
+        return box == null || box.width <= 0.5 || box.height <= 0.5 ? null : box;
+    }
+
     /** 拆掉文档。{@link AuiHud#remove(String)} 也会调它。 */
     public static void detach() {
         if (doc != null) {

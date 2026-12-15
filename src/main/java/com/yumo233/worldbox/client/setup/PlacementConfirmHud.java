@@ -414,6 +414,26 @@ public final class PlacementConfirmHud {
         return Minecraft.getInstance().getWindow().getGuiScaledHeight();
     }
 
+    /**
+     * 探针 / 让位用：放置确认框根矩形（不在场、或被兜底藏起来时返回 {@code null}）。
+     *
+     * <p>成就列表 / 成就提示都在右栏那一竖列上，这块框贴右下摆着，小视口会压住它们 ——
+     * 让位算式要靠这个矩形知道框到底占了哪儿（见 {@code EndingHudSlot}）。</p>
+     */
+    public static Element.DOMRect rootBox() {
+        if (doc == null || !doc.isActive()) {
+            return null;
+        }
+        Element root = doc.getElementById("place");
+        if (root == null || root.getClassList().contains("wb-hidden")) {
+            return null;
+        }
+        Element.DOMRect box = root.getBoundingClientRect();
+        // 文档建出来了但还没布过局、或被 CSS 藏着时根矩形是 (0,0,0,0) —— 当作「不在屏上」；
+        // 否则让位算式会把零尺寸的「弹窗」当真占位，白白把旁边的块挤走。
+        return box == null || box.width <= 0.5 || box.height <= 0.5 ? null : box;
+    }
+
     /** 强制兜底时把面板根元素藏起（{@code wb-hidden}），不是卸载文档；没有文档就什么都不做。 */
     private static void setRootHidden(boolean hidden) {
         if (doc == null || !doc.isActive()) {

@@ -8,6 +8,7 @@ import java.util.Set;
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.layout.Size;
 
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
@@ -39,8 +40,13 @@ public final class AchievementToast {
 
     private static final String HIDDEN = "wb-hidden";
 
-    /** 复用命令回执的队列 / 寿命 / 淡出（同一份规则，不另造一套）。 */
-    private static final CommandReceiptLines LINES = new CommandReceiptLines();
+    /**
+     * 复用命令回执的队列 / 寿命 / 淡出（同一份规则，不另造一套）。
+     *
+     * <p>跟左下角回执的唯一差别是<b>寿命从露脸起算</b>：小视口只塞得下一行时，第二条得在队里
+     * 等着，等的时候不烧寿命 —— 否则它一露脸就该过期了，等于整条提示被吞掉。</p>
+     */
+    private static final CommandReceiptLines LINES = new CommandReceiptLines(true);
 
     /** 一条提示占的高度（含行距，读自 854×480 实测 19 + 2）。 */
     private static final int ROW_PITCH = EndingToastBand.ROW_PITCH;
@@ -162,15 +168,36 @@ public final class AchievementToast {
         return true;
     }
 
-    /** 去抖键：文本 + 透明度档位（16 级）+ 语言 + 代数。 */
+    /**
+     * 去抖键：文本 + 透明度档位（16 级）+ 语言 + 代数 + <b>视口与槽位</b>。
+     *
+     * <p>视口必须进键：能挂几行是按视口高算的，改窗口大小以后行数与横向位置都会变，
+     * 只比文字的话写完就再也不重排了（撑大窗口后仍只画一行）。</p>
+     *
+     * <p>横向槽位也要进键：同屏弹窗（建城放置框 / 选中面板 / 成就列表）一进一出，
+     * 算出来的左沿会在左右两侧之间跳，行数却可能不变 —— 只比行数就会误复用上一帧的 left。</p>
+     */
     private static String contentKey(List<CommandReceiptLines.Line> lines, long now) {
         StringBuilder key = new StringBuilder();
         key.append(generation).append('|').append(HudText.language()).append('|');
+        Size size = doc.getViewportSize();
+        double[] slot = slot(size);
+        key.append((int) Math.round(size.width())).append('x')
+                .append((int) Math.round(size.height())).append('|')
+                .append(slot == null ? "none"
+                        : ((int) slot[0]) + "," + ((int) slot[1])).append('|');
         for (CommandReceiptLines.Line line : lines) {
             key.append(line.text()).append(':')
-                    .append(CommandReceiptLines.alpha(now, line.bornMillis()) / 16).append(';');
+                    .append(CommandReceiptLines.alpha(now, line) / 16).append(';');
         }
         return key.toString();
+    }
+
+    /** 这一帧的提示槽位（左沿 + 行数）；一处都放不下返回 {@code null}。 */
+    private static double[] slot(Size size) {
+        int vh = (int) Math.round(size.height());
+        return EndingHudSlot.toastSlot((int) Math.round(size.width()), vh,
+                EndingPanel.PANEL_TOP, EndingPanel.maxHeight(vh), EndingHud.toastBlockers());
     }
 
     /** 这一行是藏着的吗：类表 + 内联 display 两处都算（类表单独读会骗人）。 */
@@ -185,29 +212,25 @@ public final class AchievementToast {
         return style != null && style.replace(" ", "").toLowerCase(Locale.ROOT).contains("display:none");
     }
 
-    /**
-     * 这一档视口最多能画几条。
-     *
-     * <p>提示落在「结算面板下沿 → 快捷栏上沿」那条带子里（{@code ending.css} 里 bottom:28px
-     * 贴的是同一条带的下沿）。带子高度随视口变：854×480 有 142 px 够 3 条，640×360 只剩
-     * 22 px 只够 1 条 —— 愣画 2 条就会压到快捷栏上沿（二审就是这么穿帮的）。
-     * 所以条数按带子高度切，宁少不多。</p>
-     */
-    private static int rowsFit() {
+    /** 探针 / 让位算式用的视口（提示页不在场返回 {@code null}）。 */
+    public static double[] viewport() {
         if (doc == null || !doc.isActive()) {
-            return CommandReceiptLines.MAX_VISIBLE;
+            return null;
         }
-        return EndingToastBand.rows((int) Math.round(doc.getViewportSize().height()),
-                EndingPanel.PANEL_TOP, EndingPanel.PANEL_MAX_HEIGHT);
+        Size size = doc.getViewportSize();
+        return new double[] {size.width(), size.height()};
     }
 
-    /** 探针用：提示根矩形（不在场返回 {@code null}）。 */
+    /** 探针 / 让位用：提示根矩形（不在场、或槽位放不下整块收起时返回 {@code null}）。 */
     public static Element.DOMRect rootBox() {
         if (doc == null || !doc.isActive()) {
             return null;
         }
         Element root = doc.getElementById("ach-toast");
-        return root == null ? null : root.getBoundingClientRect();
+        if (root == null || root.getClassList().contains(HIDDEN)) {
+            return null;
+        }
+        return root.getBoundingClientRect();
     }
 
     private static void write(List<CommandReceiptLines.Line> lines, long now) {
@@ -216,8 +239,18 @@ public final class AchievementToast {
             WorldBoxMod.LOGGER.warn("worldbox 成就提示页面缺 #ach-toast（{}）", PATH);
             return;
         }
+        double[] slot = slot(doc.getViewportSize());
+        if (slot == null) {
+            // 同屏弹窗把这条带子整块占了（640×360 + 建城放置框就是这一档）：宁可不画也不叠着画。
+            root.getClassList().add(HIDDEN);
+            root.setAttribute("style", "display:none;");
+            WorldBoxMod.LOGGER.info("[worldbox] 成就提示 槽位=无处可放，整块收起（队列={}）", lines.size());
+            return;
+        }
+        int maxRows = (int) slot[1];
         root.getClassList().remove(HIDDEN);
-        int maxRows = rowsFit();
+        // 横向位置每帧写一次：CSS 只有居中，撞上同屏弹窗时要顺移（单写 left 盖掉 50% + 负边距）。
+        root.setAttribute("style", "left:" + Math.round(slot[0]) + "px;margin-left:0px;display:flex;");
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);
@@ -233,7 +266,9 @@ public final class AchievementToast {
                 continue;
             }
             CommandReceiptLines.Line line = lines.get(i);
-            int alpha = CommandReceiptLines.alpha(now, line.bornMillis());
+            // 真的画到屏幕上了：从这一刻起算寿命（排队那段时间不算，见 CommandReceiptLines(boolean)）。
+            line.markShown(now);
+            int alpha = CommandReceiptLines.alpha(now, line);
             row.getClassList().remove(HIDDEN);
             if (!line.text().equals(text.getTextContent())) {
                 text.setTextContent(line.text());
@@ -245,7 +280,7 @@ public final class AchievementToast {
         }
         WorldBoxMod.LOGGER.info("[worldbox] 成就提示 显示={} 上限={} 首行=[{}] 透明度={}",
                 Math.min(lines.size(), maxRows), maxRows, lines.get(0).text(),
-                CommandReceiptLines.alpha(now, lines.get(0).bornMillis()));
+                CommandReceiptLines.alpha(now, lines.get(0)));
     }
 
     /** 探针：根矩形 + 每条提示的实际文字（{@code /worldbox achievements status} 打这一行）。 */
@@ -258,6 +293,9 @@ public final class AchievementToast {
             return "成就提示 来源=AUI 根rect=(无)";
         }
         Element.DOMRect rect = root.getBoundingClientRect();
+        // 整块收起时 root 挂 display:none，子行自己没挂 —— 不先判断 root，子行会被当成「可见」
+        // 报出来（读数说挂了 N 条，屏幕上一条没有）。
+        boolean rootHidden = rowHidden(root);
         StringBuilder queue = new StringBuilder();
         for (CommandReceiptLines.Line line : LINES.visible(Util.getMillis())) {
             if (queue.length() > 0) {
@@ -271,7 +309,7 @@ public final class AchievementToast {
         for (int i = 0; i < CommandReceiptLines.MAX_VISIBLE; i++) {
             Element row = doc.getElementById("ach-toast-" + i);
             Element text = doc.getElementById("ach-toast-text-" + i);
-            if (row == null || text == null || rowHidden(row)) {
+            if (rootHidden || row == null || text == null || rowHidden(row)) {
                 continue;
             }
             Element.DOMRect rowRect = row.getBoundingClientRect();
