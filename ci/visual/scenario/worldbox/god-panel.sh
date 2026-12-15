@@ -172,7 +172,7 @@ wait_panel_ready() { # <段名>，上限 60 秒；超时打最后一次读数，
 }
 # RECT 探针里某类元素的屏幕矩形个数（真屏幕坐标；god-hitbox 那套是网页内部排版坐标，不能当屏幕点）
 rect_count() { # <el 前缀>
-  client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' \
+  rect_lines \
     | grep -aoE "el=$1[^ ]*" | sort -u | wc -l | tr -d ' '
 }
 # 坐标一律取**屏幕**中心：分类 tab / 能力格走 RECT 探针，快捷栏格按面板自报的 9 格矩形切分。
@@ -348,9 +348,16 @@ RECT_MARK=0
 # RECT 探针是「一次命令打一整套」的快照，只对**当时那一刻**的 DOM 成立。
 # 上一跑的坑：C 段切回俯瞰段后没重新探，rect_of 读到的是 A 段那套旧行 —— 灾害格直接读不到，
 # 而 tab 那一下点到的是旧坐标（回执 ok 但状态没变，假绿）。所以每次要坐标前都重新探。
+RECT_SNAP=""
+# RECT 探针每跑一次就把这一批 RECT 行**落到快照文件**里，后面所有读坐标的地方（rect_of / 各段取格列表）
+# 一律读这份快照，不再拿「日志行号差」去 cut 日志：差一行的算术/并发写日志都会让某一段静默读空，
+# 读空又会被 tap 当成「没有坐标」，最后红成「产品没反应」，把探针的错算到产品头上。
 probe_rects() {
   local i found=0
   RECT_MARK=$(client_log | wc -l)
+  RECT_SNAP="${OUT}/rect-snap.txt"
+  mkdir -p "$(dirname "$RECT_SNAP")" 2>/dev/null
+  : > "$RECT_SNAP"
   cli '/worldbox ui rects' >/dev/null
   for i in $(seq 1 15); do
     sleep 1
@@ -361,16 +368,20 @@ probe_rects() {
   done
   if [ "$found" -ne 1 ]; then
     note "  【失败】RECT 探针 15 秒内没等到 RECT-END（这一段坐标读不到，不许复用上一段的旧行）"
+    : > "$RECT_SNAP"
     RECT_MARK=$(client_log | wc -l)
     return 1
   fi
-  note "  RECT 探针：新增行 $(client_log | tail -n +$((RECT_MARK + 1)) | wc -l) 条，RECT-END=$found"
+  client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' > "$RECT_SNAP"
+  note "  RECT 探针：快照 $(wc -l < "$RECT_SNAP" | tr -d ' ') 行（起始行 $RECT_MARK，RECT-END=$found）"
   return 0
 }
+# 当前这批 RECT 行（快照）；没探过就返回空
+rect_lines() { [ -s "${RECT_SNAP:-}" ] && cat "$RECT_SNAP" || true; }
 # 取一块元素的矩形（GUI 坐标）→ "x y w h"，取不到返回非零
 rect_of() { # <el 标签（含 #）>
   local line x y w h
-  line=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -aF "el=$1 " | tail -1)
+  line=$(rect_lines | grep -aF "el=$1 " | tail -1)
   [ -z "$line" ] && return 1
   x=$(printf '%s' "$line" | grep -oE ' x=[0-9.-]+' | head -1 | cut -d= -f2)
   y=$(printf '%s' "$line" | grep -oE ' y=[0-9.-]+' | head -1 | cut -d= -f2)
@@ -659,7 +670,7 @@ fi
 # 产品不打 god-hitbox 行（实测 0 条），拿它数命中框永远是 0 —— 假绿。改成真探一次 RECT，
 # 数 el=wb-god 的条数：面板拆掉了，探针就不该再打出任何上帝面板元素。
 probe_rects
-NEWBOX=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -ac 'el=wb-god' || true)
+NEWBOX=$(rect_lines | grep -ac 'el=wb-god' || true)
 note "  B 段新打出的命中框条数 = ${NEWBOX:-0}（应为 0）"
 DETACH=$(client_log | tail -n +"$A_MARK" | grep -ac '上帝面板已拆下')
 note "  B 段「已拆下」日志条数 = $DETACH"
@@ -691,7 +702,7 @@ dbg_rect_dump "C-后" "$C_MARK"
 GOD_C2=$(god_info)
 note "  C 段分类（点 tab 后）：$(printf '%s' "$GOD_C2" | grep -oE '分类=[^ ]+' | head -1)"
 # 云端 docdump 恒空（AUI 调试服只挂 toast 文档），改成读点 tab 后那一轮 RECT 探针里的灾害格。
-C_RECTS=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' | grep -aoE 'el=wb-god-cell:god-cell-disaster-[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++' | tr '\n' ' ')
+C_RECTS=$(rect_lines | grep -aoE 'el=wb-god-cell:god-cell-disaster-[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++' | tr '\n' ' ')
 note "  C 段切换后探针里的灾害格：${C_RECTS:-（一个都没有）}"
 # 灾害能力 id 一律从面板自报的快捷栏里挑，绝不写死 disaster.fire：栏里每轮都可能没有 fire。
 C_IDS=$(printf '%s' "$GOD_C2" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
@@ -744,7 +755,7 @@ note "  D 段选中格：$(printf '%s' "$GOD_D" | grep -oE '选中格=[0-9]+' | 
 # 近景段当前的命中框：取本段 probe_rects 那轮（RECT_MARK 起点）之后的 RECT 行。产品并不打
 # `上帝面板 可见=` 那行，用它当分界会把 LAST_MARK 算空、D_RECTS 退化成整份日志，把 A/C 段的 RECT
 # 行也算进来（上一跑「过滤零面积后 8/8」就是这么来的：A 段 4 tab + 4 能力格混进了近景段）。
-D_RECTS=$(client_log | tail -n +$(( RECT_MARK + 1 )) | grep -a 'RECT doc=')
+D_RECTS=$(rect_lines)
 NEW_CAT=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cat:' || true)
 NEW_CELL=$(printf '%s' "$D_RECTS" | grep -ac 'el=wb-god-cell:' || true)
 NEW_SLOT=$(printf '%s' "$GOD_D" | grep -oE 'slots=[0-9]+' | head -1 | cut -d= -f2)
@@ -844,7 +855,7 @@ sleep 1
 # 当前分类下的能力格：读 **RECT 探针**这一轮的读数（产品并不打 god-hitbox 行，上一跑按
 # 「上帝面板 可见=」分界 + god-hitbox 取格，两条都取不到，整段悬停全空）。
 probe_rects
-E_CELLS=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a 'RECT doc=' \
+E_CELLS=$(rect_lines \
   | grep -aoE 'el=wb-god-cell:[a-zA-Z0-9_-]+ ' | sed 's/^el=wb-god-cell://;s/ $//' | awk '!seen[$0]++')
 E_N=$(printf '%s\n' "$E_CELLS" | grep -c . || true)
 note "  E 段当前分类下的能力格：$E_N 个，悬停取第 3 个"
@@ -1030,7 +1041,7 @@ fi
 # god 面板文档不在 Target.list 里，docdump 云端恒空（上一跑「C 段切换后 DOM 里的灾害格：」就是空的那种）。
 # 详情面板把 12 格全露出来，探针这一轮就必然打出 12 条 el=wb-god-cell:* —— 拿到列表再挑。
 probe_rects
-G_CELLS_RECT=$(client_log | tail -n +$((RECT_MARK + 1)) | grep -a "RECT doc=" \
+G_CELLS_RECT=$(rect_lines \
   | grep -aoE "el=wb-god-cell:[a-zA-Z0-9_-]+ " | sed "s/^el=wb-god-cell://;s/ $//" | awk "!seen[$0]++")
 note "  G 段详情面板里的能力格：$(printf "%s" "$G_CELLS_RECT" | tr "\n" " " | cut -c1-300)"
 # 放哪个格：优先放火（判据 G525 认的就是 disaster.fire 的回执）；面板里没有放火格才退到任何一格。
