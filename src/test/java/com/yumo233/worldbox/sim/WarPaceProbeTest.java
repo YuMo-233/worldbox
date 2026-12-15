@@ -31,12 +31,35 @@ class WarPaceProbeTest {
                     + ") 人口 " + populations[i] + " 兵 " + SimRules.garrisonForPopulation(populations[i]));
         }
         int contactDay = -1;
+        String lastStance = "";
         for (int step = 1; step <= MAX_DAYS; step++) {
             sim.tick();
             long day = sim.day();
             if (contactDay < 0 && closestGap(sim) <= 0) {
                 contactDay = (int) day;
                 System.out.println("[warprobe] 第 " + day + " 天首次疆域接触");
+                for (int i = 0; i < palaces.length; i++) {
+                    Polity p = sim.polity(palaces[i]);
+                    System.out.println("[warprobe]   国" + i + " 城" + p.cityIds.size()
+                            + " 兵" + p.totalTroops());
+                }
+            }
+            StringBuilder stances = new StringBuilder();
+            for (int i = 0; i < palaces.length; i++) {
+                for (int j = i + 1; j < palaces.length; j++) {
+                    stances.append(i).append("-").append(j).append("=")
+                            .append(sim.stance(palaces[i], palaces[j])).append(" ");
+                }
+            }
+            if (!stances.toString().equals(lastStance)) {
+                lastStance = stances.toString();
+                StringBuilder who = new StringBuilder();
+                for (int i = 0; i < palaces.length; i++) {
+                    Polity p = sim.polity(palaces[i]);
+                    who.append(" | 国").append(i).append(" 城").append(p.cityIds.size())
+                            .append(" 兵").append(p.totalTroops());
+                }
+                System.out.println("[warprobe] 第 " + day + " 天 关系 " + lastStance.trim() + who);
             }
             if (step % 200 == 0) {
                 StringBuilder line = new StringBuilder("[warprobe] 第 " + day + " 天");
@@ -58,6 +81,15 @@ class WarPaceProbeTest {
             }
         }
         System.out.println("[warprobe] 结束：第 " + sim.day() + " 天，接触日 " + contactDay);
+        StringBuilder founded = new StringBuilder("[warprobe] 建城日分布：");
+        int shown = 0;
+        for (City c : sim.cities()) {
+            if (shown++ >= 24) {
+                break;
+            }
+            founded.append("城").append(c.id).append("@第").append(c.foundedDay).append("天").append(" ");
+        }
+        System.out.println(founded + "（共 " + sim.cities().size() + " 城）");
     }
 
     /** 所有不同王国的城对里，最小 (距离 - 疆域半径之和)；小于等于 0 就是接上了。 */

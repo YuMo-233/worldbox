@@ -201,16 +201,19 @@ public final class SimRules {
     /**
      * 同一座城分城后的冷却天数。
      *
-     * <p>改前 20 天，配合 {@code GROWTH_RATE = 0.01} 让全图第 575 天就塞满；单局拉到 7200 天后
-     * 按同一比例放大到 200 天，分城节奏才跟得上人口曲线（长大的城每 200 天生一座新城）。</p>
+     * <p>单局拉到 7200 天后，分城冷却不能停在旧的 20 天（那会让全图第 575 天就塞满），
+     * 但也不能按同一比例一路放大：三国开局里，两国的疆域要铺到相接才可能进入 TENSION，
+     * 而兵力差大只在成长早段成立（满载后三城承载只差 1.22 倍，永远够不到 1.4 倍门槛）。
+     * 200 天时首次接壤拖到第 190 天，兵力已被拉平，三国再不互攻；缩到 120 天后接触落在
+     * 第 100~150 天、兵力差还够，同时建城日期仍按城各自铺开，不挤在开局。</p>
      */
-    public static final int EXPAND_COOLDOWN_DAYS = 200;
+    public static final int EXPAND_COOLDOWN_DAYS = 120;
 
     /**
      * 自动分城每几天检查一次：{@code (day + cityId) % EXPAND_CHECK_PERIOD == 0}。
      * 打散检查日 + 受 {@link #EXPAND_COOLDOWN_DAYS} 限制，避免同一天全世界的城一起爆新城。
      */
-    public static final int EXPAND_CHECK_PERIOD = 50;
+    public static final int EXPAND_CHECK_PERIOD = 25;
 
     /** 新城选址搜索的射线数（每圈 16 个方向）。 */
     public static final int EXPAND_DIRECTIONS = 16;
