@@ -413,6 +413,31 @@ shot() { # 名字；成功返回 0（真 PNG 且能解出统计），失败返�
   return 0
 }
 
+shot_settled() { # 名字；连拍两张，两帧差 <=0.01 才算画面落定，落定那张存成 <名字>.png
+  # 世界冻住只冻服务端 tick，挡不住客户端自己这一路（远景网格重建 / 网格上传 / 视角渐变）。
+  # 重进后的第一帧就是在网格收尾途中拍的：海面块少约 9600 像素、陆地整片对不上，
+  # 逐像素差 30%，看着像「覆盖色没抄回来」，其实只是还没画完。判据只认落定帧。
+  local i=0 d
+  shot "$1-try0" >/dev/null || return 1
+  while [ "$i" -lt 20 ]; do
+    sleep 1
+    shot "$1-try1" >/dev/null || return 1
+    if d=$(diff_mean "$OUT/$1-try0.png" "$OUT/$1-try1.png" 2>/dev/null) && \
+       awk -v x="$d" 'BEGIN{exit !(x+0 <= 0.01)}'; then
+      mv -f "$OUT/$1-try1.png" "$OUT/$1.png"
+      rm -f "$OUT/$1-try0.png"
+      note "  落定 $1（连拍差 $d，第 $((i + 1)) 轮）"
+      return 0
+    fi
+    mv -f "$OUT/$1-try1.png" "$OUT/$1-try0.png"
+    i=$((i + 1))
+  done
+  # 20 轮都稳不下来 = 这段画面本来就不可比（网格一直在重建 / 视角一直在动），别拿这种帧判过。
+  note "  【失败】$1 连拍 20 轮都没落定（最后一轮差 ${d:-测不出}），画面不可比"
+  rm -f "$OUT/$1-try0.png" "$OUT/$1-try1.png"
+  return 1
+}
+
 # ───────────────────────────── RECT 探针（读 yumoai 聊天 HUD 面板的真矩形）
 # `/worldbox ui rects` 一次打一整套 RECT 行：本仓 6 页 + yumoai 的聊天 HUD（只在探针白名单里，
 # 不改它的样式）。判据要的是 `el=#ya-hud-panel` 那一行 —— 面板落位「不压 LLM 面板」靠它算。
@@ -1171,7 +1196,11 @@ note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
 # 只认**点选之后新落的那一行**回执：上一跑（run 49425288435）用「条数变多」判过，
 # 上一段的回执行 ok=false 也算数，等回执时还会等到上一段的。现在打标记行号，
 # 只看标记之后新出现的行，而且必须 ok=true（ok=false 是「点了没执行」的证据，不算）。
-G_FIRE_MARK=$(any_log | wc -l)
+# any_log 是把 server 和 client 两份日志拼成一份再数行数：两份日志各自在长，
+# 拼接后「第 N 行」这个标记会跟着 server 的新行往里推，标记之后 tail 会把 client 段整个跳过。
+# 所以两份各记各的行数，取回执时两份都取「标记之后」再拼起来。
+G_FIRE_SRV=$(server_log | wc -l)
+G_FIRE_CLI=$(client_log | wc -l)
 if [ -n "${G_FIRE_ID:-}" ]; then
   if probe_rects; then
     note "  G 段放火格屏幕矩形（探针 el=wb-god-cell:$G_FIRE_ID）：$(rect_of "wb-god-cell:$G_FIRE_ID" 2>/dev/null || echo '（读不到）')"
@@ -1184,7 +1213,7 @@ else
 fi
 wait_any 'god panel ' 60 || true
 sleep 1
-G_FIRE_LINE=$(any_log | tail -n +$((G_FIRE_MARK + 1)) | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
+G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  G 段点选回执（本次点选之后新落的那一行）：${G_FIRE_LINE:-（没有新回执）}"
 G_FIRE_OK=$(printf '%s' "$G_FIRE_LINE" | grep -c 'ok=true' || true)
 # 回执里写的是协议 id（disaster.fire），页面格是 god-cell-disaster-fire：点了放火格就要求回执对上它。
@@ -1454,19 +1483,36 @@ else
   note "FAIL C2 没切到俯瞰段或没城市坐标，跳过灾窗静止判定"
 fi
 
-echo "== C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） =="
-if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
-  # 烧点机位：相机摆在城市上方，保证烧痕落在画面里（同 A 段机位口径）
-  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
+# 俯瞰相机的朝向锁在「进俯瞰那一刻玩家的 yaw」上（SandboxCameraController.enterOverview）。
+# 一拍前不钉死这个 yaw，三张图就用不同的朝向：run 49469977208 里烧前/烧后是 yaw=0（前面某段锁的），
+# 重进后玩家被 tp 设成 yaw=20 → 整块地形转了一点，逐像素差 30%（跟烧痕无关，kept-diff 被判红）。
+# 所以每次拍之前都「先进近景 → tp 带朝向 → 再强制俯瞰」，让锁下来的 yaw 恒等于 20。
+c3_cam_yaw() { # 读最近一次俯瞰锁定的 yaw（形如 yaw=20.0），读不到打空
+  client_log | grep -a '沙盒相机锁定 yaw=' | tail -1 | sed -n 's/.*沙盒相机锁定 \(yaw=[0-9.-]*\).*/\1/p'
+}
+c3_pin_camera() {
+  cli '/worldbox view force near' >/dev/null
   sleep 3
+  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
+  sleep 2
+  overview_ready || note "  NOTE C3 没切到俯瞰段"
+}
+
+echo "== C3 同会话重进首帧仍带烧痕覆盖色（reenterKeepsOverlay） =="
+if [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
+  # 烧点机位：相机摆在城市上方，保证烧痕落在画面里（同 A 段机位口径）
+  C3_CAM1=""; C3_CAM2=""
   overview_ready || note "  NOTE C3 烧前没切到俯瞰段"
+  c3_pin_camera
+  C3_CAM1=$(c3_cam_yaw || true)
+  note "  C3 烧前机位朝向锁定：${C3_CAM1:-（没读到锁朝向那行）}"
   # 三张图必须同机位、同世界时间才可比：每张都在「冻住 tick + 固定时间/天气」下拍，
   # 拍完立刻解冻（重进要 tick 才能重建远景网格）。
   C3_SHOT=1
   C3_DRAINED=0
   if fire_idle 150; then C3_DRAINED=1; else note "  【失败】C3 烧前火没排净（fire=$(disaster_field fire)）"; fi
   if [ "$C3_DRAINED" -eq 1 ] && freeze_world; then
-    shot "c3-before" || C3_SHOT=0
+    shot_settled "c3-before" || C3_SHOT=0
     thaw_world
   else
     C3_SHOT=0
@@ -1483,7 +1529,7 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
   if fire_idle 150; then C3_DRAINED=1; else note "  【失败】C3 烧后火没排净（fire=$(disaster_field fire)）"; fi
   far_idle 150 || note "  【失败】C3 烧后 far 一直没空闲"
   if [ "$C3_DRAINED" -eq 1 ] && freeze_world; then
-    shot "c3-burned" || C3_SHOT=0
+    shot_settled "c3-burned" || C3_SHOT=0
     thaw_world
   else
     C3_SHOT=0
@@ -1522,11 +1568,11 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
     note "  【失败】C3 重进后没等到新的「远景网格建好」行（历史旧行不算）"
   fi
   far_idle 150 || note "  【失败】C3 重进后 far 一直没空闲"
-  srv "/execute as @a at @s run tp @s $CITY_X 130 $CITY_Z 20 55" >/dev/null 2>&1
-  sleep 3
-  overview_ready || note "  NOTE C3 重进后没切到俯瞰段"
+  c3_pin_camera
+  C3_CAM2=$(c3_cam_yaw || true)
+  note "  C3 重进后机位朝向锁定：${C3_CAM2:-（没读到锁朝向那行）}"
   if freeze_world; then
-    shot "c3-reenter-first" || C3_SHOT=0
+    shot_settled "c3-reenter-first" || C3_SHOT=0
     thaw_world
   else
     C3_SHOT=0
@@ -1548,10 +1594,11 @@ if overview_ready && [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ]; then
      && awk -v c="$C3_BURN_CHANGED" 'BEGIN{exit !(c+0 > 0.01)}' \
      && awk -v a="$C3_DIFF_ABSENT" 'BEGIN{exit !(a+0 > 0.01)}' \
      && awk -v k="$C3_DIFF_KEPT" -v a="$C3_DIFF_ABSENT" 'BEGIN{exit !(k+0 <= 0.01 || k+0 <= a*0.25)}' \
-     && [ "$C3_LEAVED" -eq 1 ] && [ "$C3_ENTERED" -eq 1 ] && [ "$C3_GRID_NEW" -eq 1 ]; then
-    note "PASS C3 同会话重进首帧仍带烧痕覆盖色（burn-changed=$C3_BURN_CHANGED；kept-diff=$C3_DIFF_KEPT；absent-diff=$C3_DIFF_ABSENT）"
+     && [ "$C3_LEAVED" -eq 1 ] && [ "$C3_ENTERED" -eq 1 ] && [ "$C3_GRID_NEW" -eq 1 ] \
+     && [ "${C3_CAM1:-}" = "yaw=20.0" ] && [ "${C3_CAM2:-}" = "yaw=20.0" ]; then
+    note "PASS C3 同会话重进首帧仍带烧痕覆盖色（burn-changed=$C3_BURN_CHANGED；kept-diff=$C3_DIFF_KEPT；absent-diff=$C3_DIFF_ABSENT；烧前锁=${C3_CAM1}；重进锁=${C3_CAM2}）"
   else
-    note "FAIL C3 重进覆盖色判定不成立（burn-changed=${C3_BURN_CHANGED:-测不出}；absent-diff=${C3_DIFF_ABSENT:-测不出}；kept-diff=${C3_DIFF_KEPT:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}）"
+    note "FAIL C3 重进覆盖色判定不成立（burn-changed=${C3_BURN_CHANGED:-测不出}；absent-diff=${C3_DIFF_ABSENT:-测不出}；kept-diff=${C3_DIFF_KEPT:-测不出}；离开=${C3_LEAVED:-0}；进入=${C3_ENTERED:-0}；新网格=${C3_GRID_NEW:-0}；烧前锁=${C3_CAM1:-没读到}；重进锁=${C3_CAM2:-没读到}）"
   fi
 else
   note "FAIL C3 没切到俯瞰段或没城市坐标，跳过重进覆盖色判定"
