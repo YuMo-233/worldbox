@@ -733,19 +733,30 @@ public final class SandboxPixelRenderer {
         }
     }
 
-    /** Item 297 最远段像素点层读数：居民点 / 城点数量与画布尺寸。每 5 秒最多一条。 */
-    private static long lastPixelFarLogMillis;
+   /** Item 297 最远段像素点层读数：居民点 / 城点数量与画布尺寸。每 5 秒最多一条。 */
+   private static long lastPixelFarLogMillis;
 
-    private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
-                                    int artWidth, int artHeight, double pixelsPerCell) {
+    /**
+     * FAR 像素层画过的帧数（只增不减，进程内累计）。
+     *
+     * <p>门禁要靠它证明「客户端在这段时间里确实还在出帧」。场景把模拟/时间/天气全冻住了，
+     * 此时**正确**的渲染两拍本就该逐字节相同，用「两拍字节不同」当更新凭据会误杀正确实现；
+     * 反过来，「两拍字节相同」也说明不了画面是活的。所以更新凭据用这个计数器：跨两拍读数
+     * 单调增大 = 渲染循环一直在跑，两拍相同就可以解释成「场景稳定」而不是「客户端卡死」。</p>
+     */
+    private static long pixelFarFrames;
+
+   private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
+                                   int artWidth, int artHeight, double pixelsPerCell) {
+        pixelFarFrames++;
         long now = System.currentTimeMillis();
         if (now - lastPixelFarLogMillis < 5000L) {
             return;
         }
         lastPixelFarLogMillis = now;
-        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格",
+        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 帧={}",
                 band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
-                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint());
+                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), pixelFarFrames);
     }
 
     /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */

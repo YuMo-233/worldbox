@@ -141,6 +141,10 @@ cli_read BAND-C '像素档位' '/worldbox view pixel'
 cli '/worldbox view residents off'
 sleep 4
 shot_valid 'far-off.png'
+# 帧计数取证：far-off 前后各读一次 [pixel-far]，用「计数单调增」证明这段时间客户端一直在出帧。
+# 判据**不**拿 far-on/far-on2 是否逐字节相同当更新凭据：模拟 / 时间 / 天气全冻住时，
+# 正确的渲染两拍本就该完全相同，字节相同既证明不了画面是活的，也不该被判红。
+log_tail PIXELFAR-OFF '\[pixel-far\]' 1
 cli '/worldbox view residents on'
 sleep 6
 log_tail PIXELFAR-C '\[pixel-far\]' 2
@@ -148,6 +152,7 @@ log_tail SCALE-C '\[scale\]' 2
 shot_valid 'far-on.png'
 sleep 2
 shot_valid 'far-on2.png'
+log_tail PIXELFAR-C2 '\[pixel-far\]' 1
 
 echo "== 收尾：恢复浮层 =="
 srv '/worldbox ui labels on'

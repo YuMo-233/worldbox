@@ -1,6 +1,8 @@
 package com.yumo233.worldbox.client.pixel;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import com.mojang.blaze3d.platform.GlStateManager.DestFactor;
 import com.mojang.blaze3d.platform.GlStateManager.SourceFactor;
@@ -20,6 +22,7 @@ import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.client.ui.TerritoryClaim;
+import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
 
@@ -62,14 +65,31 @@ public final class PixelDotLayer {
         List<SimSnapshot.CityInfo> cities = snapshot.cities();
         // 居民开关（/worldbox view residents off）照旧生效：关掉时只画城点，
         // 同机位 off/on 两拍的差分就只剩居民点，和以前纸片层的取证口径一样。
-        int shown = ResidentRenderer.enabled() ? residents.size() : 0;
+        boolean showResidents = ResidentRenderer.enabled();
+        int rosterCount = showResidents ? residents.size() : 0;
+        // 实体型居民：相机附近已经实体化、但快照名册里还没列上的人（例如指令召出来的）。
+        // 未锁画布的纸片路径会把这一路并进纸片列表（见 ResidentRenderer#ensureViews），
+        // FAR 档改画点之后如果只认 residents()，这批人在最远段就彻底消失了
+        // —— 实体本身被原版的 64 格剔除规则掐掉，点又不认识他们。
+        List<AbstractResident> scanned = showResidents ? ResidentRenderer.farEntityResidents() : List.of();
+        Set<Integer> known = new HashSet<>();
+        for (int i = 0; i < rosterCount; i++) {
+            known.add(residents.get(i).id());
+        }
+        int extraCount = 0;
+        for (AbstractResident resident : scanned) {
+            if (!known.contains(resident.getResidentId())) {
+                extraCount++;
+            }
+        }
         // 一个画布像素在屏幕上占多大：最远段一格只有 0.47 屏幕像素，1x1 格的居民点连一个
         // 屏幕像素都盖不满，拉远了就「看不见人」。按 footprint 归整成覆盖块再画。
         int footprint = dotFootprint(pixelsPerCell);
         float size = footprint * 0.5F;
         float offset = ((footprint & 1) == 0) ? -0.5F : 0.0F;
-        // 按这一帧实际要画的块数开数组：名册 1427 人时几十 KB，别每帧摆 20000 份。
-        int residentCap = Math.min(shown, MAX_DOTS);
+        // 上限算的是「名册 + 实体型」的合并总数：两路都要受同一个顶点上限约束，
+        // 不然名册爆量时实体那一路会把顶点数顶穿。
+        int residentCap = Math.min(rosterCount + extraCount, MAX_DOTS);
         int cityCap = Math.min(cities.size(), MAX_DOTS - residentCap);
         int cap = residentCap + cityCap;
         if (cap == 0) {
@@ -80,7 +100,7 @@ public final class PixelDotLayer {
         int[] quadVerts = new int[cap * 4];
         int q = 0;
         // 居民点：亮灰白；盖成一整块，免得一个人画出几个点。
-        for (int i = 0; i < residentCap; i++) {
+        for (int i = 0; i < Math.min(rosterCount, residentCap); i++) {
             SimSnapshot.ResidentInfo r = residents.get(i);
             // 落点高度必须用**地形画出来的顶面**（renderedTopYAt），不能用高度图的 surfaceYAt：
             // 细层只在格原点采一次高度、整格铺平顶，粗层取整格最高——用 surfaceYAt 算出来的
@@ -98,6 +118,20 @@ public final class PixelDotLayer {
                     size, RESIDENT_DOT_COLOR);
         }
         int residentsDrawn = q;
+        // 实体型居民补齐：名册没列到的人（指令召出来的等）也要有点，位置用它自己的实体坐标。
+        for (AbstractResident resident : scanned) {
+            if (q >= residentCap) {
+                break;
+            }
+            if (known.contains(resident.getResidentId())) {
+                continue;
+            }
+            q = addQuad(positions, colors, quadVerts, q,
+                    (float) resident.getX() + offset, (float) resident.getY() + 0.05F,
+                    (float) resident.getZ() + offset,
+                    size, RESIDENT_DOT_COLOR);
+        }
+        residentsDrawn = q;
         // 城点：政体色，块比居民点大一圈（城的标记要更醒目，至少 2 格）。
         for (int i = 0; i < cityCap; i++) {
             SimSnapshot.CityInfo city = cities.get(i);
@@ -162,17 +196,26 @@ public final class PixelDotLayer {
         return q + 1;
     }
 
-    /** 画一份点几何：状态和领土层那遍一致（position_color、分离 alpha 混合、不写深度）。 */
+    /**
+     * 画一份点几何：状态和领土层那遍一致（position_color、分离 alpha 混合、不写深度）。
+     *
+     * <p><b>必须关深度测试</b>，理由和精灵点批（{@code FarSpriteRenderer} 的 {@code TREE_DOTS}
+     * 那一段）完全一样，而且这里是双重理由：</p>
+     * <ul>
+     *   <li>点代表的就是这一格地皮，盖在自己的地形上才是对的；</li>
+     *   <li>正交俯视的深度方向和直觉相反：{@code boardView} 把世界 Y 映射到观察空间的 Z
+     *       （{@code view.z = world.y - eyeY}），相机看 -Z，所以世界 Y **越大越远**。点在
+     *       {@code groundY + 0.5} 比地形顶面更远，开着 {@code GL_LEQUAL} 就会被整片丢掉，
+     *       画多少点都是零像素。</li>
+     * </ul>
+     */
     private static void draw(MeshUploader.MeshHandle mesh, Matrix4f modelView, Matrix4f projection) {
         RenderType renderType = RenderType.debugQuads();
         renderType.setupRenderState();
         ShaderInstance shader = GameRenderer.getPositionColorShader();
         RenderSystem.setShader(GameRenderer::getPositionColorShader);
         RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
-        // 深度测试要**显式**钉住，不能靠上一个阶段留下什么状态：这条管线的前一处若刚好关了
-        // 深度测试（精灵层就关），点会盖到地形前面；若开着而落点又在渲染顶面之下，点会被整片
-        // 挡掉。落点高度已经改成 renderedTopYAt（和地形同一个顶面），这里开着测深度就是稳的。
-        RenderSystem.enableDepthTest();
+        RenderSystem.disableDepthTest();
         RenderSystem.enableBlend();
         RenderSystem.blendFuncSeparate(SourceFactor.SRC_ALPHA, DestFactor.ONE_MINUS_SRC_ALPHA,
                 SourceFactor.ONE, DestFactor.ONE_MINUS_SRC_ALPHA);
@@ -181,6 +224,7 @@ public final class PixelDotLayer {
         try {
             UPLOADER.draw(mesh, modelView, projection, shader);
         } finally {
+            RenderSystem.enableDepthTest();
             RenderSystem.enableCull();
             RenderSystem.depthMask(true);
             RenderSystem.disableBlend();
@@ -188,4 +232,3 @@ public final class PixelDotLayer {
         }
     }
 }
-

@@ -113,6 +113,26 @@ def last_reading(text):
     return text.split(" \u2016 ")[-1].strip()
 
 
+def frames_from(text):
+    """从 [pixel-far] 读数里取客户端 FAR 帧计数；取不到返回 None。"""
+    m = re.search(r"帧=(\d+)", text)
+    return int(m.group(1)) if m else None
+
+
+def shot_or_reason(directory, name, failed_shots):
+    """打开一张截图并给出「能不能当判据依据」：缺图 / 采样失败都不许喂给像素统计。
+
+    早先这里直接non_black(img)，img 为 None 时抛 AttributeError，把一次缺图变成
+    整个门禁半路崩掉 —— 崩了既看不出别的判据过没过，也容易被当成基础设施抖动混过去。
+    现在缺图/采样失败一律判红并说清是哪张。"""
+    img, path = open_shot(directory, name)
+    if img is None:
+        return None, "%s 缺图" % os.path.basename(path)
+    if name in failed_shots:
+        return None, "%s 采样失败（重拍 3 次仍有黑带）" % name
+    return img, "%s 可用" % os.path.basename(path)
+
+
 def diff_mask_img(a, b, thr=None):
     thr = DIFF_CH if thr is None else thr
     r, g, b_ = ImageChops.difference(a, b).split()
@@ -303,17 +323,18 @@ def main():
         # 帧缺失或被 shot_valid 标成采样失败：②-4 不能拿黑带图/缺图凑数，直接判红并说清原因。
         why = "；".join("%s %s" % (n, "采样失败（重拍 3 次仍有黑带）" if n in failed_shots else "缺图")
                        for n in bad)
-        check("②-4a 两拍不许画面冻结（on 与 on2 不能字节相同）", False, why)
+        check("②-4a 客户端跨两拍确实在出帧（FAR 帧计数单调增）", False, why)
         check("②-4 居民点真被画出来（画面区 off/on 差分 ≥ %d px）" % FAR_MIN_DIFF_PX, False, why)
         check("②-4b 差分落在地图区（不在 HUD 紧邻带）", False, why)
         # 后面的 ③ 与结构判据还要用图，缺 far-on 就没法继续，就地收尾。
         for name in ("near.png", "mid.png"):
-            img, path = open_shot(args.dir, name)
-            if img is None or name in failed_shots:
-                check("G %s 非黑帧（≥0.05）" % name, False, "%s 不可用" % name)
+            img, reason = shot_or_reason(args.dir, name, failed_shots)
+            if img is None:
+                check("G %s 非黑帧（≥0.05）" % name, False, reason)
             else:
-                check("G %s 非黑帧（≥0.05）" % name, non_black(img) >= 0.05,
-                      "非黑比例=%.3f（%s）" % (non_black(img), path))
+                nb = non_black(img)
+                check("G %s 非黑帧（≥0.05）" % name, nb >= 0.05,
+                      "非黑比例=%.3f（%s）" % (nb, reason))
         return finish(checks, args, {
             "tier": tier, "house_w": house_w, "ratio": ratio, "scale_src": scale_src,
             "resident_dots": resident_dots, "city_dots": city_dots, "resid": -1,
@@ -322,20 +343,35 @@ def main():
         })
 
     # ---- ②-4 居民点真进了画布（只认游戏画面区）----
-    # 口径：顶部 HUD / 底部工具条 / 左右边距全扣掉，只在画面区统计；并要求
-    #   ① 画面区 off/on 差分 > 0（点真画出来了），
-    #   ② on 与 on2 **不能字节完全相同**（相同 = 画面冻结，差分就没意义，
-    #      HUD 上那点字色变化会被当成残差凑绿 —— 上一轮的假绿就是这么来的）。
+    # 口径：顶部 HUD / 底部工具条 / 左右边距全扣掉，只在画面区统计。三件事：
+    #   ① 画面区 off/on 差分 ≥ 下限（点真画出来了）；
+    #   ② **扣掉 on/on2 之间也在变的背景像素**（集合差）。场景里还有会动的东西（远景抖动、
+    #      精灵呼吸动画），不扣的话背景的随机变化会冒充「点」；反过来，早先的假绿就是
+    #      HUD 那点字色变化被当残差凑绿 —— 只认画面区已经把 HUD 挡在外面，再扣背景就更稳。
+    #   ③ 用客户端 FAR 帧计数证明这段时间确实还在出帧。**不**拿 on/on2 是否逐字节相同当
+    #      判据：模拟 / 时间 / 天气全冻住时，**正确**的渲染两拍本就该完全相同，拿「字节相同」
+    #      判红会误杀正确实现；而「字节相同」本身也证明不了画面是活的，两个方向都不成立。
     box = frame_box(far_on, FAR_UI_TOP_PX, FAR_UI_BOTTOM_PX, FAR_UI_LEFT_PX, FAR_UI_RIGHT_PX)
-    resid, hits = diff_in_box(far_on, far_off, box)
-    frozen = ImageChops.difference(far_on, far_on2).getbbox() is None
+    bg_px, bg_hits = diff_in_box(far_on, far_on2, box)
+    bg_set = set(bg_hits)
+    raw_px, raw_hits = diff_in_box(far_on, far_off, box)
+    hits = [p for p in raw_hits if p not in bg_set]
+    resid = len(hits)
+    # 帧计数：far-off 前后各读一次，跨整段取样窗口（这次读数相隔 ≥ 10 秒）。
+    fr_off = frames_from(last_reading(st.get("PIXELFAR-OFF", "")))
+    fr_end = frames_from(last_reading(st.get("PIXELFAR-C2", "")))
+    advancing = fr_off is not None and fr_end is not None and fr_end > fr_off
     ys = [y for _, y in hits]
-    check("②-4a 两拍不许画面冻结（on 与 on2 不能字节相同）", not frozen,
-          "on/on2 %s" % ("字节完全相同 = 画面冻结" if frozen else "有差异"))
+    check("②-4a 客户端跨两拍确实在出帧（FAR 帧计数单调增）", advancing,
+          "帧计数 %s -> %s（取样窗口内客户端持续出帧；读数取不到也算红，"
+          "不能拿「缺读数」当「没问题」）；on/on2 背景差分 %d px"
+          % (fr_off, fr_end, bg_px))
     check("②-4 居民点真被画出来（画面区 off/on 差分 ≥ %d px）" % FAR_MIN_DIFF_PX,
           resid >= FAR_MIN_DIFF_PX,
-          "画面区差分=%d px，范围 y∈[%s,%s]（画面区 y∈[%d,%d)；off=%s on=%s）"
-          % (resid, min(ys) if ys else "-", max(ys) if ys else "-",
+          "画面区差分=%d px（原始 %d px，扣掉 on/on2 背景 %d px），范围 y∈[%s,%s]"
+          "（画面区 y∈[%d,%d)；off=%s on=%s）"
+          % (resid, raw_px, bg_px,
+             min(ys) if ys else "-", max(ys) if ys else "-",
              box[1], box[3], os.path.basename(p_off), os.path.basename(p_on)))
     # 差分不许堆在画面区顶边那一窄条（那里紧贴 HUD，容易混进浮层变化）。
     hud_edge = [y for y in ys if y < FAR_UI_TOP_PX + 4]
@@ -343,8 +379,7 @@ def main():
           "差分 %d px，其中贴 HUD 的 %d px" % (resid, len(hud_edge)))
 
     total = far_on.size[0] * far_on.size[1]
-    bg_hits, _ = diff_in_box(far_on, far_on2, box)
-    bg_ratio = bg_hits / float(total)
+    bg_ratio = bg_px / float(total)
     check("N1 负对照：同状态两拍差分比例 < %.3f" % NEG_RATIO_MAX,
           bg_ratio < NEG_RATIO_MAX, "on/on2 画面区差分比例=%.5f" % bg_ratio)
 
@@ -370,19 +405,23 @@ def main():
         #   yaw=180 -> 屏幕上 = -Z，北缘 z=0 在**自底** (camZ+vhh)/(2vhh) 处 → 自顶 0.202H
         # 所以这里必须按机位实际 yaw 选公式；写死 0.202 就是早先那条假红的来源。
         yaw = None
-        # 服务端 /data get entity Rotation 打的是 [yawf, pitchf]，yaw 是**度**。
+        # 服务端 /data get entity Rotation 打的是 [yawf, pitchf]（**不带 Rotation: 前缀**），
+        # 同一个命令族的解析见 ci/visual/scenario/worldbox/creatures-bodies.sh:84。
+        # 早先这里的正则期望 "Rotation: [...]"，永远匹配不上 -> yaw 恒为 None -> 恒走 +Z 分支；
+        # 机位 yaw 翻到 ±45° 以外时边界行会从另一端量，算出来的行仍可能等于常量而判绿。
+        # 所以：读不到 yaw 直接判红，不拿 +Z 当默认值凑绿。
         rot = last_reading(st.get("ROT-C", ""))
-        myaw = re.search(r"Rotation:\s*\[\s*([-\d.]+)f", rot)
+        myaw = re.search(r"entity data: \[\s*([-\d.]+)f", rot)
         if myaw:
             yaw = float(myaw.group(1)) % 360.0
-        up_is_pos_z = True if yaw is None else (abs(yaw) < 45.0 or abs(yaw - 360.0) < 45.0)
+        up_is_pos_z = yaw is not None and (abs(yaw) < 45.0 or abs(yaw - 360.0) < 45.0)
         frac_top = (cam_z + vhh) / (2.0 * vhh) if up_is_pos_z else (vhh - cam_z) / (2.0 * vhh)
         y_b = int(round(frac_top * h))
-        ok_anchor = abs(y_b - y_b_const) <= BOUNDARY_TOL_PX
+        ok_anchor = yaw is not None and abs(y_b - y_b_const) <= BOUNDARY_TOL_PX
         detail = ("反推 y_b=%d（camZ=%.1f vhh=%.1f yaw=%s 屏幕上->%sZ）常量 y_b=%d 差=%d px ≤ %d"
-                  % (y_b, cam_z, vhh, "未知" if yaw is None else "%.0f" % yaw,
-                     "+" if up_is_pos_z else "-", y_b_const,
-                     abs(y_b - y_b_const), BOUNDARY_TOL_PX))
+                  % (y_b, cam_z, vhh, "未知（ROT-C 读不到 -> 判红）" if yaw is None else "%.0f" % yaw,
+                    "+" if up_is_pos_z else "-", y_b_const,
+                    abs(y_b - y_b_const), BOUNDARY_TOL_PX))
     else:
         ok_anchor = False
         detail = "读数缺失（CAMERA-C/BAND-C），无法反推边界行：%s / %s" % (cam_c or "<空>", band_c or "<空>")
