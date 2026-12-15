@@ -84,7 +84,13 @@ verdict=FAIL
 
 `src/test/java/com/yumo233/worldbox/client/ui/ColorBlindAidTest.java`：同联盟同线型、异联盟异线型、
 独立 = 双线、关掉全 `NONE`（含图例 `Row`）、图例行带线型且名字 / 中文名非空、`probeLine` 内容、
-`null` 快照不炸。
+`null` 快照不炸；以及几何侧 `aidLayerDrawsLuminousLinesOnBorders` —— 关 / 开各 build 一张再出几何
+（线型在 `build` 那一刻按开关写进每格），开关时四边形更多、线型顶点抬 `AID_LIFT`、只用近白与近黑两种
+线色、关掉后一个线型顶点都不剩。
+
+`TerritoryClaimTest` 与 `TerritoryBorderColorTest` 的每个用例前后关 / 开辅助层：它们钉的是「填充 + 旧边界」
+的契约（顶点数、层级正好两层、贴地高度），辅助线型是叠在上面的另一层几何（更高抬升 + 自己的线色），
+它自己的契约在那条新用例里，不靠把旧等式放宽。
 
 ## 没验的
 
