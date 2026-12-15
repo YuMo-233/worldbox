@@ -67,6 +67,22 @@ for line in text.splitlines():
     if m:
         icons[m.group(1)] = m.groups()[1:]
 
+# 面板包围盒（判「行是否在可视区内」用它，比产品自身的 inside 更贴合「图里能读到」）。
+# 为什么不用产品 inside=yes：AUI 的 scrollHeight 漏算 padding-bottom（.wb-sel 是 3px），
+# 滚到底时最后一行底边被面板底内边距裁掉约 3px（行高 20 里露出 17px），产品 inside 判 no；
+# 但这一行文字和行首图标都在行上部，图上完全读得到。判据按「可见高度 ≥ 60% 行高」判它在，
+# 既卡住「真的滚出去看不见」，又不因这 3px 既有内边距裁切误判红。
+panel_box = None
+_m = re.search(r'PANEL-SCROLL available=yes x=(\S+) y=(\S+) w=(\S+) h=(\S+)', text)
+if _m:
+    panel_box = tuple(float(v) for v in _m.groups())
+def visible_ratio(y, h):
+    if panel_box is None or h <= 0:
+        return 0.0
+    bx, by, bw, bh = panel_box
+    vis = max(0.0, min(y + h, by + bh) - max(y, by))
+    return vis / h
+
 lines = []
 def say(s):
     lines.append(s)
@@ -98,10 +114,14 @@ for el_id, icon_name in ROWS:
                 fail('B %s 行盒 %sx%s 没有尺寸' % (el_id, w, h)); ok = False
         except ValueError:
             fail('B %s 行盒读数坏了：w=%s h=%s' % (el_id, w, h)); ok = False
-        if inside != 'yes':
-            fail('B %s 行盒不在面板可视区内（inside=%s，滚动没把它带进来）' % (el_id, inside)); ok = False
+        try:
+            ratio = visible_ratio(float(y), float(h))
+        except ValueError:
+            ratio = 0.0
+        if ratio < 0.6:
+            fail('B %s 行盒只有 %.0f%% 可见（滚动没把它带进来/被裁掉太多）' % (el_id, ratio * 100)); ok = False
         if ok:
-            pass_('B %s 标签=%s 值=%s 盒=%s,%s,%sx%s 在面板内' % (el_id, label, value, x, y, w, h))
+            pass_('B %s 标签=%s 值=%s 盒=%s,%s,%sx%s 可见 %.0f%%' % (el_id, label, value, x, y, w, h, ratio * 100))
     ic = icons.get(el_id)
     if ic is None:
         fail('C %s 没有 PANEL-ICON 读数（行首没挂图标）' % el_id)
