@@ -38,22 +38,22 @@ skip() { SKIP=$((SKIP + 1)); say "SKIP $*"; }
 LOGS="$(log_text)"
 
 # ---------- item1：图层行文案走语言键
-if printf '%s' "$LOGS" | grep -aq '[map-layer] hud='; then
+if printf '%s' "$LOGS" | grep -aqF '[map-layer] hud='; then
   if [ "$LANG_CODE" = "zh_cn" ]; then
-    printf '%s' "$LOGS" | grep -aq '[map-layer] hud=王国色（默认）' \
+    printf '%s' "$LOGS" | grep -aqF '[map-layer] hud=王国色（默认）' \
       && pass "item1 图层行中文仍在（王国色（默认）），语言键没改坏 zh" \
-      || fail "item1 zh 图层行文案变了：$(printf '%s' "$LOGS" | grep -a '[map-layer] hud=' | head -2 | tr '\n' ' ')"
+      || fail "item1 zh 图层行文案变了：$(printf '%s' "$LOGS" | grep -aF '[map-layer] hud=' | head -2 | tr '\n' ' ')"
   else
-    printf '%s' "$LOGS" | grep -aq '[map-layer] hud=Kingdom' \
+    printf '%s' "$LOGS" | grep -aqF '[map-layer] hud=Kingdom' \
       && pass "item1 en_us 下图层行读到 Kingdom（走语言键，不是写死中文）" \
-      || fail "item1 en_us 图层行不是 Kingdom：$(printf '%s' "$LOGS" | grep -a '[map-layer] hud=' | head -2 | tr '\n' ' ')"
+      || fail "item1 en_us 图层行不是 Kingdom：$(printf '%s' "$LOGS" | grep -aF '[map-layer] hud=' | head -2 | tr '\n' ' ')"
   fi
 else
   fail "item1 没有 [map-layer] hud= 日志（场景没把图层 HUD 跑起来）"
 fi
 
 # ---------- item2：暂停不重复说「暂停」+ 倒计时取整
-STATUS_LINES="$(printf '%s' "$LOGS" | grep -a '[worldbox] 状态条')"
+STATUS_LINES="$(printf '%s' "$LOGS" | grep -aF '[worldbox] 状态条')"
 if [ -n "$STATUS_LINES" ]; then
   paused_line="$(printf '%s' "$STATUS_LINES" | grep -a '速度=已暂停' | tail -1)"
   if [ -n "$paused_line" ]; then
@@ -76,7 +76,7 @@ else
 fi
 
 # ---------- item3：Tab 切城镜头跟过去（玩家坐标 == 城坐标）
-follow="$(printf '%s' "$LOGS" | grep -a '[worldbox] Tab 切城 镜头跟到' | tail -1)"
+follow="$(printf '%s' "$LOGS" | grep -aF '[worldbox] Tab 切城 镜头跟到' | tail -1)"
 if [ -n "$follow" ]; then
   ok="$(printf '%s' "$follow" | sed -n 's/.*#[-0-9]*(\([-0-9]*\),\([-0-9]*\)) 玩家=(\([-0-9]*\),\([-0-9]*\)).*/\1 \2 \3 \4/p')"
   set -- $ok
@@ -90,7 +90,7 @@ else
 fi
 
 # ---------- item4：倍速芯片可点
-chip="$(printf '%s' "$LOGS" | grep -a '[worldbox] 倍速芯片点击' | tail -1)"
+chip="$(printf '%s' "$LOGS" | grep -aF '[worldbox] 倍速芯片点击' | tail -1)"
 if [ -n "$chip" ]; then
   pass "item4 倍速芯片点得中：$chip"
   printf '%s' "$STATUS_LINES" | grep -aq '速度=[0-9]' \
@@ -101,20 +101,20 @@ else
 fi
 
 # ---------- item5：HUD 关掉给提示
-printf '%s' "$LOGS" | grep -aq '[worldbox] HUD 关掉' \
+printf '%s' "$LOGS" | grep -aqF '[worldbox] HUD 关掉' \
   && pass "item5 HUD 关掉时给了「怎么开回来」的提示" \
   || fail "item5 ui hud off 之后没有提示日志"
 
 # ---------- item6：界面开着时按键有反馈
-printf '%s' "$LOGS" | grep -aq '[worldbox] 界面开着 键=' \
-  && pass "item6 界面开着按 TAB 给了可理解反馈：$(printf '%s' "$LOGS" | grep -a '[worldbox] 界面开着 键=' | tail -1)" \
+printf '%s' "$LOGS" | grep -aqF '[worldbox] 界面开着 键=' \
+  && pass "item6 界面开着按 TAB 给了可理解反馈：$(printf '%s' "$LOGS" | grep -aF '[worldbox] 界面开着 键=' | tail -1)" \
   || fail "item6 界面开着按 TAB 依然静默"
 
 # ---------- item7：缩放 1 下芯片被放大（RECT 高度）
 if [ -f "$RECTS" ]; then
   begin="$(grep -a 'RECT-BEGIN' "$RECTS" | tail -1)"
   gh="$(sed -n 's/.*gui=\([0-9]*\)x\([0-9]*\).*/\1 \2/p' <<<"$begin")"
-  chip_rect="$(grep -a 'RECT doc=' "$RECTS" | grep -aF 'el=#chip-speed ' | tail -1)"
+  chip_rect="$(grep -a 'RECT doc=' "$RECTS" | grep -aF 'el=wb-chip:chip-speed ' | tail -1)"
   if [ -n "$chip_rect" ]; then
     ch="$(sed -n 's/.*h=\([-0-9.]*\).*/\1/p' <<<"$chip_rect")"
     cw="$(sed -n 's/.*w=\([-0-9.]*\).*/\1/p' <<<"$chip_rect")"
@@ -162,15 +162,12 @@ import io, re, sys
 p = sys.argv[1]
 t = io.open(p, encoding="utf-8").read()
 def block(sel):
-    m = re.search(r'(?m)^' + re.escape(sel) + r'[ ]*{
-', t)
+    m = re.search(r'(?m)^' + re.escape(sel) + r'[ ]*\{', t)
     if not m:
         return ""
-    return t[m.start():t.index("
-}
-", m.start()) + 3]
+    return t[m.start():t.index("\n}", m.start()) + 3]
 sel_key = block(".wb-sel .wb-key")
-ok_key = "min-width" in sel_key and re.search(r'(?m)^s*width:s*auto;', sel_key) and not re.search(r'(?m)^s*width:s*44px;', sel_key)
+ok_key = "min-width" in sel_key and re.search(r'(?m)^\s*width:\s*auto;', sel_key) and not re.search(r'(?m)^\s*width:\s*44px;', sel_key)
 place = block(".wb-place")
 ok_place = "right:" in place and "bottom: 52px" not in place and "left: 50%" not in place
 ok_media = "@media (min-height: 300px)" in t

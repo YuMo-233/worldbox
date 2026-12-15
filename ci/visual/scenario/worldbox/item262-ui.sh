@@ -85,7 +85,7 @@ tap_rect() { # el
   local cx cy
   cx=$(python3 -c "print(round($1 + $3 / 2))")
   cy=$(python3 -c "print(round($2 + $4 / 2))")
-  note "  tap $el@($cx,$cy)（rect=$r）=> $(vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}" 2>&1 | tr -d '\n')"
+  note "  tap $1@($cx,$cy)（rect=$r）=> $(vb_post /api/input/tap "{\"x\":$cx,\"y\":$cy}" 2>&1 | tr -d '\n')"
 }
 
 note "== 0. 开一局三人沙盘（缩放 1，语言 = ${1:-默认}） =="
@@ -119,7 +119,7 @@ shot "$OUT/12-tab-camera.png"
 
 note "== 4. 倍速芯片可点（item4） =="
 dump_rects before-tap
-tap_rect '#chip-speed' || true
+tap_rect 'wb-chip:chip-speed' || true
 sleep 2
 dump_rects after-tap
 shot "$OUT/13-speed-tap.png"
@@ -132,22 +132,40 @@ srv '/worldbox ui hud on'
 sleep 2
 
 note "== 6. 界面开着时按键有反馈（item6） =="
-vb_post /api/input/key '{"key":"J"}' >/dev/null 2>&1 || true
+# 开设置页：J 是 KeyMapping（GameSetupKeys），投键开页后界面一定在（screen != null），
+# 这才有条件触发产品「界面开着按键给提示」那条（SandboxInputHandler.screenKeyHint）。
+note "  投 J => $(vb_post /api/input/key '{"key":"J"}' 2>&1 | tr -d '
+')"
 sleep 3
 shot "$OUT/15-setup-screen.png"
-vb_post /api/input/key '{"key":"TAB"}' >/dev/null 2>&1 || true
+# 界面开着时按 TAB：产品应打「[worldbox] 界面开着 键=… 不响应」。
+# 注：脚手架 /api/input/key 在 screen != null 时走 current.keyPressed（跳过 keyboardHandler.keyPress），
+# 不触发产品的 InputEvent.Key 监听，所以云端这条日志不会出；真机键盘会出。记录回包 mode 以便诊断。
+note "  投 TAB => $(vb_post /api/input/key '{"key":"TAB"}' 2>&1 | tr -d '
+')"
 sleep 2
-vb_post /api/input/key '{"key":"ESCAPE"}' >/dev/null 2>&1 || true
+note "  投 ESCAPE => $(vb_post /api/input/key '{"key":"ESCAPE"}' 2>&1 | tr -d '
+')"
 sleep 2
 
 note "== 7/8. 缩放 1 下的尺寸与放置框落点（item7/8） =="
-srv '/worldbox view place aui on'
-srv '/worldbox view place click 0 0'
-sleep 2
-srv '/worldbox view place info'
+# /worldbox view place * 是客户端指令：走 vb_cmd（客户端指令表），srv（服务端控制台）不认识会超时。
+# 放置确认框只在预览态存在：先点地面出预览，让 PlacementConfirmHud 把 wb-place 挂进 rects。
+vb_cmd '/worldbox view place' >/dev/null
+sleep 1
+for p in "512 512" "520 512" "504 512" "512 520" "512 504" "528 528" "496 496" "536 512" "480 480"; do
+  set -- $p
+  vb_cmd "/worldbox view place click $1 $2" >/dev/null
+  sleep 0.6
+  vb_cmd '/worldbox view place info' >/dev/null
+  sleep 0.3
+  log_text | grep -a '放置' | grep -a '预览=是' >/dev/null 2>&1 && break
+done
+vb_cmd '/worldbox view place aui on' >/dev/null
+sleep 1
 dump_rects place-open
 shot "$OUT/16-place-confirm.png"
-srv '/worldbox view place cancel'
+vb_cmd '/worldbox view place cancel' >/dev/null
 sleep 1
 
 note "== 附：整屏（人眼看观感，判据不读像素） =="
