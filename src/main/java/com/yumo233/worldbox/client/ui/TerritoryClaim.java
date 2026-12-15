@@ -71,11 +71,11 @@ public final class TerritoryClaim {
     /** 边界默认画几层：2 = 内外双层（沙盘 / 俯瞰）；近景 3D 世界按原版只画 1 层。 */
     public static final int BORDER_LAYERS = 2;
     /** 色盲辅助线型层抬高端（比边界窄条再高一点，防 z-fighting）。 */
-    private static final float AID_LIFT = BORDER_LIFT + 0.06F;
+    static final float AID_LIFT = BORDER_LIFT + 0.06F;
     /** 线型亮色（近白，灰度下与任何色块都拉开）；格式 0xAABBGGRR。 */
-    private static final int AID_LIGHT = (235 << 24) | (240 << 16) | (240 << 8) | 240;
+    static final int AID_LIGHT = (235 << 24) | (240 << 16) | (240 << 8) | 240;
     /** 线型暗色（近黑，双线用）；格式 0xAABBGGRR。 */
-    private static final int AID_DARK = (235 << 24) | (16 << 16) | (16 << 8) | 16;
+    static final int AID_DARK = (235 << 24) | (16 << 16) | (16 << 8) | 16;
     /** 内层（提亮）边界色与白混合的比例（报告 §7 P1-1：原版边界是浅色窄带，不是纯白细线）。 */
     public static final float BORDER_WHITE_MIX = 0.55F;
     /** 内层混白之后再乘的提亮系数。 */

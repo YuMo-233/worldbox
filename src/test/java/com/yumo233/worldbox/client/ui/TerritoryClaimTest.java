@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -24,6 +26,20 @@ import com.yumo233.worldbox.net.SimSnapshot;
  * 该判据反转为「同一王国内填充色只有 1 级」，见 {@link #gateM45bSingleColorAndVoronoi()}。</p>
  */
 class TerritoryClaimTest {
+
+    // 本类钉的是「填充 + 旧边界」的几何契约（顶点数、层级、贴地高度）。Item 308 的色盲辅助线型
+    // 是叠在边界之上的另一层几何（更高的 AID_LIFT、近白近黑的线色），它有自己的一份测试
+    // （{@link ColorBlindAidTest#aidLayerDrawsLuminousLinesOnBorders()}）。这里显式关掉，
+    // 免得两套契约互相把对方的读数搅浑。
+    @BeforeEach
+    void aidOff() {
+        ColorBlindAid.setEnabled(false);
+    }
+
+    @AfterEach
+    void aidOn() {
+        ColorBlindAid.setEnabled(true);
+    }
 
     private static final int SIZE = 1024;
     private static final int SEA = 66;

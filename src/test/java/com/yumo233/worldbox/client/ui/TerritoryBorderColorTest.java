@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 
 import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -31,6 +33,18 @@ import com.yumo233.worldbox.sandbox.TerrainPalette;
  * </ul>
  */
 class TerritoryBorderColorTest {
+
+    // 同 TerritoryClaimTest：本类只量边界线的层数与取色，色盲辅助线型自带一种线色 / 一个层高，
+    // 混进来会把「两层正好是两层」这类等式打乱。它由 ColorBlindAidTest 单独盯。
+    @BeforeEach
+    void aidOff() {
+        ColorBlindAid.setEnabled(false);
+    }
+
+    @AfterEach
+    void aidOn() {
+        ColorBlindAid.setEnabled(true);
+    }
 
     /** 报告门槛（docs/reports/item166-territory-display-style.md 定量口径）。 */
     private static final double MIN_DE76 = 25.0;

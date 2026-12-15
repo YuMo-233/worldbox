@@ -5,11 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.far.FarGeometry;
 import com.yumo233.worldbox.sim.PolityPalette;
 
 /**
@@ -57,6 +60,46 @@ class ColorBlindAidTest {
     private static SimSnapshot.CityInfo city(int id, int polityId, int x, int z) {
         return new SimSnapshot.CityInfo(id, polityId, "城" + id, x, z, 100, 50, 10, 60, 0,
                 2, 0, 60);
+    }
+
+    /**
+     * 几何侧：开着必须多出一层线型几何——近白 / 近黑两种线色，抬在边界之上；关掉这两种颜色就没了。
+     * 这是「不靠色相」在几何上的硬证据：色相怎么变，这两种线色的亮度不变。
+     */
+    @Test
+    void aidLayerDrawsLuminousLinesOnBorders() {
+        SimSnapshot snapshot = staged();
+        TerritoryClaim claim = TerritoryClaim.build(snapshot, (x, z) -> 100, 128, 66);
+        assertTrue(claim.claimedCells() > 0, "得有疆域才谈得上边界线型");
+
+        ColorBlindAid.setEnabled(false);
+        FarGeometry aidOff = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+        ColorBlindAid.setEnabled(true);
+        FarGeometry aidOn = claim.buildGeometry(TerritoryClaim.Mode.FILL, TerritoryClaim.ALPHA);
+
+        assertTrue(aidOn.quadCount() > aidOff.quadCount(),
+                "开着必须多出线型几何：关 " + aidOff.quadCount() + " 片，开 " + aidOn.quadCount() + " 片");
+
+        Set<Integer> aidColors = new HashSet<>();
+        int aidVertices = 0;
+        for (int i = 0; i < aidOn.vertexCount(); i++) {
+            int color = aidOn.colors[i];
+            if (color != TerritoryClaim.AID_LIGHT && color != TerritoryClaim.AID_DARK) {
+                continue;
+            }
+            aidColors.add(color);
+            aidVertices++;
+            float y = aidOn.positions[i * 3 + 1];
+            assertTrue(Math.abs(y - (100.0F + TerritoryClaim.AID_LIFT)) < 0.02F,
+                    "线型必须贴在边界之上再抬 AID_LIFT，实测 y=" + y);
+        }
+        assertEquals(2, aidColors.size(), "线型只许用近白与近黑两种亮度：" + aidColors);
+        assertTrue(aidVertices >= 8, "线型顶点太少，等于没画：" + aidVertices);
+
+        for (int i = 0; i < aidOff.vertexCount(); i++) {
+            assertNotEquals(TerritoryClaim.AID_LIGHT, aidOff.colors[i], "关掉后不许还有近白线型顶点");
+            assertNotEquals(TerritoryClaim.AID_DARK, aidOff.colors[i], "关掉后不许还有近黑线型顶点");
+        }
     }
 
     /** 同联盟共用一种线型，不同联盟不同，独立王国固定双线。 */
