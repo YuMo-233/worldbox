@@ -127,17 +127,23 @@ public final class SandboxTreeIndex {
     }
 
     /**
-     * 把已加载且已在索引表里的四邻排进重扫队列。
+     * 把已加载且已在索引表里的八邻排进重扫队列。
      *
      * <p>两个条件缺一不可：未加载的邻区块不能碰（{@code getChunk} 会把它同步生成加载，
      * 一次铺城就能把主线程卡死）；未索引的邻区块也不能碰（它自己刚进表时又会回头刷新它的邻，
      * 索引就一圈圈往外扩，每圈都拖着一次区块加载）。</p>
+     *
+     * <p>八个方向都要排：找叶子是在 x/z 上各搜 ±2 格，对角区块里的叶子同样能决定
+     * 本区块某列算不算树，只排上下左右会漏掉对角那一批。</p>
      */
     private static void refreshIndexedNeighbors(ChunkPos pos) {
         if (level == null) {
             return;
         }
-        int[][] deltas = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        int[][] deltas = {
+                {-1, -1}, {0, -1}, {1, -1},
+                {-1, 0}, {1, 0},
+                {-1, 1}, {0, 1}, {1, 1}};
         for (int[] d : deltas) {
             int nx = pos.x + d[0];
             int nz = pos.z + d[1];

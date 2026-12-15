@@ -179,9 +179,14 @@ public final class SandboxChunkManager {
         List<Long> chunks = new ArrayList<>(dirtyTreeChunks);
         dirtyTreeChunks.clear();
         SandboxParams params = SandboxParams.get();
-        // 树干列往上 ±2 格找树叶，树叶可以长在邻区块里：只扫自己那一块会漏掉跨界的树。
+        // 树干列往上 ±2 格找树叶，树叶可以长在邻区块里（x/z 各搜 ±2，对角也算）：
+        // 只扫自己那一块会漏掉跨界的树，只排上下左右会漏掉对角那一批。
         // 只排已加载的区块：未加载的邻区块不该为了刷新一次树表被 getChunk 硬拉进内存。
-        int[][] deltas = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        int[][] deltas = {
+                {0, 0},
+                {-1, -1}, {0, -1}, {1, -1},
+                {-1, 0}, {1, 0},
+                {-1, 1}, {0, 1}, {1, 1}};
         for (long packed : chunks) {
             int cx = ChunkPos.getX(packed);
             int cz = ChunkPos.getZ(packed);
