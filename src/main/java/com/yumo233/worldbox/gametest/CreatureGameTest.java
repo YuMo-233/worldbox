@@ -186,20 +186,31 @@ public class CreatureGameTest {
         int wolfId = wolf.id;
 
         final int days = 200;
-        for (int day = 0; day < days; day++) {
+        // 只在狼死的当天比驻军：两局人口都在涨，跑到第 200 天时两边可能又长回同一个数；
+        // 死兵那一 tick 的差额才是「少了一个兵」这件事本身。
+        int deadDay = -1;
+        int troopsAtDeath = -1;
+        int controlTroopsAtDeath = -1;
+        for (int day = 1; day <= days; day++) {
             control.tick();
             withWolf.tick();
+            if (deadDay < 0 && withWolf.creatures().byId(wolfId) == null) {
+                deadDay = day;
+                troopsAtDeath = wolfCity.troops;
+                controlTroopsAtDeath = control.city(1).troops;
+                break;
+            }
         }
 
-        String line = days + " 天：狼#" + wolfId + " 还在表里吗 "
+        String line = "狼死在 " + deadDay + " 天：狼#" + wolfId + " 还在表里吗 "
                 + (withWolf.creatures().byId(wolfId) != null)
-                + " · 对照局驻军 " + control.city(1).troops
-                + " · 放狼局驻军 " + wolfCity.troops;
+                + " · 当天对照局驻军 " + controlTroopsAtDeath
+                + " · 当天放狼局驻军 " + troopsAtDeath;
         logLine("soldier_kills_wolf", line);
-        check(withWolf.creatures().byId(wolfId) == null, "狼应被驻军打死并从野兽表消失");
-        check(wolfCity.troops < control.city(1).troops,
-                "放狼那局的驻军应比对照局少（" + wolfCity.troops + " vs "
-                        + control.city(1).troops + "）—— 没死兵");
+        check(deadDay > 0, days + " 天内狼没被驻军打死（狼#" + wolfId + " 还在野兽表里）");
+        check(troopsAtDeath < controlTroopsAtDeath,
+                "狼死当天放狼局驻军应比对照局少（" + troopsAtDeath + " vs "
+                        + controlTroopsAtDeath + "）—— 没死兵");
 
         boolean killed = false;
         for (SimEvent event : withWolf.recentEvents(200)) {
@@ -336,4 +347,3 @@ public class CreatureGameTest {
     }
 
 }
-

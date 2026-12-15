@@ -418,6 +418,45 @@ public class M6GameTest {
         helper.succeed();
     }
 
+    /**
+     * 临时诊断（Item 300）：真实地形三国开局的肥力与承载读数。
+     *
+     * <p>只打日志、必过，不参与门禁；用来回答「三城肥力不同 → 承载不同 → 兵力差是否本就够 1.4」。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6d")
+    public static void m6b_fertility_probe(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SetupService.Outcome started = SetupService.three(server, THREE_SEED);
+        if (!started.ok()) {
+            throw new AssertionError("诊断局 setup three 失败：" + started.message());
+        }
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            throw new AssertionError("诊断局模拟核心没起来");
+        }
+        for (City city : sim.cities()) {
+            double yield = sim.foodYieldAt(city.x, city.z);
+            LOGGER.info("[fertility] 城#{} 王国{} @{},{} 人口{} tier{} 兵{} 肥力{} 承载{}",
+                    city.id, city.polityId, city.x, city.z, city.population, city.tier, city.troops,
+                    String.format(java.util.Locale.ROOT, "%.2f", yield),
+                    SimRules.capacityFor(yield));
+        }
+        List<City> cities = new ArrayList<>(sim.cities());
+        for (int i = 0; i < cities.size(); i++) {
+            for (int j = i + 1; j < cities.size(); j++) {
+                City a = cities.get(i);
+                City b = cities.get(j);
+                double dist = Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.z - b.z, 2));
+                LOGGER.info("[fertility] 城#{} vs 城#{} 距离{} 疆域和{} 接壤{} 兵{} vs {} 兵力比{}",
+                        a.id, b.id, Math.round(dist), a.territoryRadius() + b.territoryRadius(),
+                        dist <= a.territoryRadius() + b.territoryRadius(), a.troops, b.troops,
+                        String.format(java.util.Locale.ROOT, "%.2f",
+                                (double) Math.max(a.troops, b.troops) / Math.max(1, Math.min(a.troops, b.troops))));
+            }
+        }
+        helper.succeed();
+    }
+
     // ------------------------------------------------------------ 工具
 
     // ------------------------------------------------------------ M6b
