@@ -24,7 +24,7 @@ import java.lang.reflect.Proxy;
  * <p><b>为什么要有这个</b>：脚手架在世界里（没有 Screen）的 tap 直接走 gameMode，
  * <b>不经过</b> NeoForge 的 {@code InputEvent.MouseButton.Pre}，所以真人能点到的
  * 「确定 / 取消」按钮，脚本点击 {@link PlacementInput} 根本收不到。脚手架留了
- * {@code com.yumo233.mcadb.client.InjectionHooks.register(Handler)} 这个口子：
+ * {@code com.yumo233.aiscaffold.client.InjectionHooks.register(Handler)} 这个口子（modid {@code aiscaffold}）：
  * 回调在渲染线程、坐标是 GUI 缩放坐标、button 用 GLFW 编号，返回 true = 吃掉这一击、
  * 脚手架不再走默认点击。</p>
  *

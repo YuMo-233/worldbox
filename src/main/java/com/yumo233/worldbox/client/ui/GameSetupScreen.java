@@ -299,6 +299,9 @@ public class GameSetupScreen extends ApricityScreen {
                 .append(" vh=").append(Math.round(viewport.height()));
         appendLayoutLine(builder, "panel", "setup", viewport);
         appendLayoutLine(builder, "cards", "ui-cards", viewport);
+        // Item 298：两张读数卡单独记一行，云端判据读它们的框判「在不在面板里」。
+        appendLayoutLine(builder, "card-duration", "card-duration", viewport);
+        appendLayoutLine(builder, "card-aiwar", "card-aiWar", viewport);
         return builder.toString();
     }
 
@@ -395,6 +398,7 @@ public class GameSetupScreen extends ApricityScreen {
         setHintText("ui-msg", messageText(state));
 
         paintCards(state);
+        paintDurationCard(state);
         paintRuleLines(state);
         paintInputs(state, state.canControl(), mapLocked(state));
         paintButtons(state);
@@ -442,6 +446,62 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
+
+    /**
+     * 「本局时长」读数卡（Item 298）：整局能跑多少天 + 现在还剩多少。
+     *
+     * <p>服务端没有「总天数」这个字段（规则里只有 {@code maxGameMinutes} 现实分钟），
+     * 所以天数由 {@link GameDuration} 在客户端折算，速度改了这一行跟着变；一天都没走时
+     * 「剩余」就等于总天数，跟上一行的年数对得上。0 分钟表示不限时，直接写「不限时长」。</p>
+     */
+    private String lastDurationTotal = "";
+    private String lastDurationNow = "";
+
+    private void paintDurationCard(GameUiStatePayload state) {
+        int minutes = GameDuration.NO_LIMIT_MINUTES;
+        String raw = fieldValue(state.fields(), "maxGameMinutes");
+        if (raw != null && !raw.isBlank()) {
+            try {
+                minutes = Integer.parseInt(raw.trim());
+            } catch (NumberFormatException exception) {
+                minutes = GameDuration.NO_LIMIT_MINUTES;
+            }
+        }
+        int speed = state.speed();
+        String total;
+        if (!GameDuration.limited(minutes)) {
+            total = HudText.tr("worldbox.hud.setup.duration.unlimited");
+        } else if (speed <= 0) {
+            total = HudText.tr("worldbox.hud.setup.duration.paused");
+        } else {
+            long days = GameDuration.totalDays(minutes, speed);
+            total = HudText.tr("worldbox.hud.setup.duration.total",
+                    Long.toString(GameDuration.years(days)), Long.toString(days),
+                    Integer.toString(speed), Integer.toString(minutes));
+        }
+        // 不限时（maxGameMinutes=0）没有「还剩多少」这回事：按天反算只会得到 0，写成「不限时」。
+        String now;
+        if (!GameDuration.limited(minutes)) {
+            now = HudText.tr("worldbox.hud.setup.duration.unlimited");
+        } else if (speed <= 0) {
+            now = HudText.tr("worldbox.hud.setup.duration.paused");
+        } else {
+            now = HudText.tr("worldbox.hud.duration.left",
+                    Long.toString(GameDuration.remainingDays(state.day(), minutes, speed)),
+                    Long.toString(GameDuration.remainingMinutes(state.day(), minutes, speed)));
+        }
+        setText("detail-duration", total);
+        setText("duration-now", now);
+        // AI 宣战卡的占位句同样由客户端填：AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，
+        // 判据要靠这一段读到可断言的中文，所以走 setText。
+        setText("detail-aiWar", HudText.tr("worldbox.hud.setup.ai_war.pending"));
+        // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
+        if (!total.equals(lastDurationTotal) || !now.equals(lastDurationNow)) {
+            lastDurationTotal = total;
+            lastDurationNow = now;
+            LOGGER.info("[worldbox] 时长卡 总={} 剩={}", total, now);
+        }
+    }
 
     /**
      * 卡头字号档：与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛，

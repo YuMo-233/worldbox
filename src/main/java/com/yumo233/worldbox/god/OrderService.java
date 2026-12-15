@@ -35,7 +35,7 @@ public final class OrderService {
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
-            return fail("模拟核心没起来，下不了令（看服务端日志）");
+            return fail("模拟核心没起来，下不了令（服务端还没准备好，稍后重试）");
         }
         City city = sim.city(cityId);
         if (city == null) {
@@ -60,7 +60,7 @@ public final class OrderService {
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
-            return fail("模拟核心没起来，下不了令（看服务端日志）");
+            return fail("模拟核心没起来，下不了令（服务端还没准备好，稍后重试）");
         }
         City city = sim.city(cityId);
         if (city == null) {
