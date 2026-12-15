@@ -1252,7 +1252,7 @@ body.form-hidden #selpanel {
    右端的一个「+N」角标：63 高里一行余量都没有，所以角标绝对定位（.wb-sel 是 fixed，
    就是它的包含块），不占行。阈值跟下面「紧凑档」同一个 400px：GUI 视口 ≤400px 高时
    预算只会给 rail-compact(73) / rail-small(63) 两档，都只装得下 4 行。
-   N 是这一档被折掉的行数：城行 3（城墙 / 粮食 / 联盟）、军行 1（行军速度）；
+   N 是这一档被折掉的行数：城行 7（城墙 / 粮食 / 联盟 + 幸福 / 科技 / 等级 / 疆域）、军行 1（行军速度）；
    城 / 军哪一组在显示由 SelectionPanel 挂的 wb-hidden 决定（角标带同一组类名）。 */
 .wb-sel-more {
     display: none;
@@ -1275,6 +1275,10 @@ body.form-hidden #selpanel {
     #sel-row-walls,
     #sel-row-food,
     #sel-row-alliance,
+    #sel-row-happiness,
+    #sel-row-tech,
+    #sel-row-tier,
+    #sel-row-territory,
     #sel-row-march {
         display: none;
     }

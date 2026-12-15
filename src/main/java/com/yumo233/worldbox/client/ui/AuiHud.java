@@ -593,6 +593,9 @@ public final class AuiHud {
     public static void onRegisterClientCommands(RegisterClientCommandsEvent event) {
         LiteralArgumentBuilder<CommandSourceStack> rects = Commands.literal("rects")
                 .executes(context -> printRects(context.getSource()));
+        // item 258：把选中面板滚到底并打印四行决策指标（标签 / 数值 / 行首图标加载结果）。
+        LiteralArgumentBuilder<CommandSourceStack> panelscroll = Commands.literal("panelscroll")
+                .executes(context -> printPanelScroll(context.getSource()));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -603,15 +606,20 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).build());
-        } else if (ui.getChild("rects") == null) {
-            ui.addChild(rects.build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).build());
+        } else {
+            if (ui.getChild("rects") == null) {
+                ui.addChild(rects.build());
+            }
+            if (ui.getChild("panelscroll") == null) {
+                ui.addChild(panelscroll.build());
+            }
         }
         if (worldbox.getChild("godpanel") == null) {
             worldbox.addChild(godPanel.build());
@@ -623,6 +631,14 @@ public final class AuiHud {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(() -> WorldBoxMod.LOGGER.info("[worldbox] {}", GodPanel.rectDebug()));
         source.sendSuccess(() -> Component.literal("上帝面板读数已写进日志（搜「上帝面板 来源=」）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui panelscroll}：把选中面板滚到底并打印四行决策指标的读数（item 258）。 */
+    private static int printPanelScroll(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(SelectionPanel::scrollToEndDebug);
+        source.sendSuccess(() -> Component.literal("面板滚动读数已写进日志（搜 PANEL-）"), false);
         return 1;
     }
 
