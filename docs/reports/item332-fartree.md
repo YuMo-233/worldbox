@@ -2,8 +2,8 @@
 
 - 分支：`YuMo-233/item332-fartree`
 - PR：https://github.com/YuMo-233/worldbox/pull/152
-- head：`59cd6227b7146daad942f4bc47329922a0fa4730`（首提交 `72cb4dbf`，补括号修复 `59cd6227`）
-- 构建 / GameTest：`gh run view 49579288715` → build success，game-test success（512 / 1024 两档均通过）
+- head：`49bea3d6`（首提交 `72cb4dbf`；审查整改 `23961b6e` → 编译修 `b614bf14` → `7507d072` → `49bea3d6`）
+- 构建 / GameTest：`gh run view 49604992742` → build success，game-test success（512 / 1024 两档均通过）
 - 云端视觉：`gh run view 49581281010` → success，`verdict=PASS`，`gate_exit=0`
 
 ## 根因
@@ -20,13 +20,31 @@
 服务端登记真实树干列，客户端只画表里的树点；不自建种树、不改 biome、不覆盖原版树。
 
 - `src/main/java/com/yumo233/worldbox/sandbox/SandboxTreeIndex.java:33-189`：区块加载后排队（`:46`），tick 中每轮最多 64 区块等 `ChunkStatus.FULL` 扫描（`:61`）；`columnHasTree` `:163` 从 `WORLD_SURFACE` 向下 24 格找 `BlockTags.LOGS` 并核 ±2 / dy -2..5 的 `BlockTags.LEAVES`；扫完增量广播 `send` `:123`，新玩家进服 `sendAll` `:96` 发整表。
-- `src/main/java/com/yumo233/worldbox/net/TreeSitesPayload.java`、`net/TreeSitesInbox.java`、`far/WorldBoxNetwork.java:35,51,85-87`：新增 `worldbox:tree_sites` 包（协议版本 `"5"`），主线程交给入站队列。
-- `src/main/java/com/yumo233/worldbox/sandbox/SandboxChunkManager.java:121-151`：棋盘内区块全部登记扫树，不限于边缘镶边；`reset()` 同步清树表。
+- `src/main/java/com/yumo233/worldbox/net/TreeSitesPayload.java`、`net/TreeSitesInbox.java`、`far/WorldBoxNetwork.java:35,51,85-87`：新增 `worldbox:tree_sites` 包（协议版本 `"6"`），载荷是`(reset, chunkX, chunkZ, sites)`的**区块整替**——扫完一个区块就把该区块的完整结果发出去，空结果也发；客户端收到 `reset=false` 时先删该区块旧站点再写入，砍树因此能同步消失。
+- `src/main/java/com/yumo233/worldbox/sandbox/SandboxChunkManager.java:120-193`：棋盘内区块全部登记扫树，不限于边缘镶边；`reset()` 同步清树表。方块被拆（`BlockEvent.BreakEvent`，木头/树叶）只登记脏区块，主线程 tick 里连同四邻排队重扫。
+- `src/main/java/com/yumo233/worldbox/sandbox/SandboxTreeIndex.java:75-82`：扫之前先 `hasChunk` 判在不在内存里，没加载的跳过（`getChunk` 会同步生成加载，拆城时会把上千个邻区块硬拉进来卡死主线程）。
 - `src/main/java/com/yumo233/worldbox/client/render/TreeSiteStore.java`：客户端按 `reset` 重建位置表并递增 `version`。
 - `src/main/java/com/yumo233/worldbox/client/render/FarSpriteRenderer.java:346,577-639`：`frame` 开头 `TreeSiteStore.poll()`，`updateTrees` 按版本重建，遍历真实树点坐标出四边形 / DOT 树点；不再按调色板哈希撒树。
 - `src/main/java/com/yumo233/worldbox/sandbox/TreeRegions.java:11-97`：按高度图色号选 forest / open / city 三个 160×160 取样窗。
 - `src/main/java/com/yumo233/worldbox/command/TreeCommands.java:60,83,100`：`/worldbox trees region|count|total`；`client/ViewCommands.java:135-152`：`/worldbox view trees count`。读数分别落日志 `[trees-region]`、`[trees-real]`、`[trees-index]`、`[trees-sprite]`。
 - 门禁与场景：`tools/item332_gate.py`、`tools/item332_fixture.py`、`ci/visual/scenario/worldbox/item332.sh`、`ci/visual/scenario/worldbox/item332-gate.sh`。
+
+## 审查整改（PR #152 九条线程）
+
+九条 review 线程都落在同一批缺口上，改动按「同一事实一处定义」收敛：
+
+- **树变更失效**：原来只在区块加载时排队，树在区块常驻期间被砍/烧/拆掉，站点留在索引里，`sendAll` 还会再发一遍旧站点。现在监听 `BlockEvent.BreakEvent`（木头/树叶）登记脏区块，主线程 tick 连同四邻重扫。
+- **删除传播**：载荷从「只发新增的坐标」改成「区块整替」，空结果也发；`TreeSiteStore` 收到 `reset=false` 先删该区块旧站点。协议版本随之升到 `"6"`（旧客户端会被 NeoForge 的版本校验挡在门外，不会半通半不通）。
+- **跨区块叶子判定**：`isLeafAt` 按 `x>>4` / `z>>4` 找到拥有该叶子的区块再读，未加载算无叶；`countIn` 用 `topLog` 取锚点，和索引扫描同一套锚点。
+- **扫描矩形限界**：`TreeCommands.count` 加 `MAX_SCAN_COLUMNS = 65536`，归一化后越界 `sendFailure` 返回 0。
+- **城市排除**：`TreeRegions` 改成东/西/南/北四个候选，每个先 clamp 进棋盘再 `nearCity` 复核。
+- **sprites 读数口径**：`ViewCommands.trees()` 改用 `FarSpriteRenderer.builtTreeCountIn(...)` —— 表里有几个站点不等于屏幕上真画出来几个，网格没重建完/被视锥裁掉时两者会分叉；日志新增 `mesh_ready`。
+- **棋盘尺寸**：`treesAll` 取 `FarTerrainClient.boardSize()`，≤0 时回退 `SandboxParams.get().size()`，不写死 1024。
+- **门禁严格解析**：`tools/item332_gate.py` 用 `_ints()` 强解，缺任一字段该行按缺失判红；新增 `mesh_ready != 1` 判红（避免「树没画出来但读数碰巧对得上」）。
+
+**一次走错的弯路（已回退）**：先用「扫描结果和旧索引不同就补扫一次」推断失效，结果 `BY_CHUNK` 首扫为空，任何区块第一次扫都判成「变了」，等于全盘扫两遍；同时脏区块的四邻里有大量未加载区块，`getChunk` 会把它们同步生成加载，拆一座城瞬间拉进上千区块，1024 盘 GameTest 被 20 分钟上限掐掉（run 49595762573，线程栈卡在 `ServerChunkCache.getChunk`）。改成只听真实事件 + `hasChunk` 预判后正常（run 49604992742）。
+
+门禁自测（`python tools/item332_gate.py --selftest`，退出码 0）：legacy 判红、fixed 判绿，与上方读数一致。
 
 ## 判据与本地自测
 
