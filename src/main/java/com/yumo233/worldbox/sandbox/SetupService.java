@@ -49,8 +49,8 @@ public final class SetupService {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 三国的旗色，与 AI 王国同一套（青绿：#59C36A 在草地上 dE76 只有 10.9，看不清，见 SimHost.AI_COLORS 注释）。 */
-    private static final int[] THREE_COLORS = {
+    /** 三国的旗色，与 AI 王国同一套（青绿：#59C36A 在草地上 dE76 只有 10.9，看不清，见 SimHost.AI_COLORS 注释）。M6b 独立沙盘引用它，故放开为 public。 */
+    public static final int[] THREE_COLORS = {
             0xFFFF6B4A, 0xFF00A693, 0xFFB06BFF
     };
 

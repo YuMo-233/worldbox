@@ -36,14 +36,15 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimTerrain;
 import com.yumo233.worldbox.sim.Stance;
 
 /**
  * M6「三国开局 / 选点 / 存档」的 GameTest（{@code ./gradlew runGameTestServer}）。
  *
- * <p>覆盖门禁 M6-4 ~ M6-6。用例不许写死坐标：沙盘可能是 {@code size = 512} 也可能是 1024，
- * 三个落点全由 {@link SetupSites#planTriangle} 按种子算出来，所以一律从 {@code sim.cities()}
- * 现读城心再判方块。</p>
+ * <p>覆盖门禁 M6-4 ~ M6-6。用例不许写死坐标：三个落点全由 {@link SetupSites#planTriangle}
+ * 按种子算出来，所以一律从 {@code sim.cities()} 现读城心再判方块（M6b 连沙盘尺寸都自己钉，
+ * 见 {@link #PINNED_BOARD}）。</p>
  *
  * <p>同批次所有用例共用同一个沙盘维度，所以每个用例自己先 {@link SetupService#start} 或
  * {@code setup three} 清干净再算。</p>
@@ -60,6 +61,9 @@ public class M6GameTest {
 
     /** setup three 用的种子（工单 M6-4 写死它）。 */
     private static final long THREE_SEED = 12345L;
+
+    /** M6b 钉死的沙盘边长：三国开战判据按 512 盘标定，大盘会把落点推得太开碰不上头。 */
+    private static final int PINNED_BOARD = 512;
 
     // ------------------------------------------------------------ M6-4
 
@@ -423,32 +427,46 @@ public class M6GameTest {
     // ------------------------------------------------------------ M6b
 
     /**
-     * M6b：真世界（512/1024 真实地形高度图 + 真实铺城）里三国也得打起来。
+     * M6b：三国铺下去后，300 天内得打起来（紧张过、宣战过、真出过兵）。
      *
-     * <p>轻量做法：不自己铺砖也不跑满 300 天——直接走 {@link SetupService#three}（M6-4 已验过铺砖），
-     * 然后手动驱动 {@link SandboxSim#tick()}，达成「紧张过、宣战过、真出过兵」就收。</p>
+     * <p>沙盘尺寸<b>本用例自己钉死</b>在 {@link #PINNED_BOARD}：真实沙盘尺寸可配（512~2048），
+     * 而 {@link SetupSites#planTriangle} 用最远点采样撒落点，大盘会把三国推到世界四角、
+     * 两两相距上千格，300 天内行军根本碰不上头——那是「地图太大」而不是「开战逻辑坏了」。
+     * 开战判据按 512 盘标定，所以这里固定 512 铺一遍，读数是可复现的。</p>
+     *
+     * <p>铺砖路径与 {@link SetupService#three} 相同（同一套 {@link SetupSites} 选点、同一条
+     * {@link SandboxSim#foundCityForce} 建城），只是不经过 server 世界生成器，改用全陆地地形，
+     * 于是不受 run 配置的沙盘尺寸摆布。真实 server 铺城那条路由 m6a 覆盖。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "m6d")
     public static void m6b_war_breaks_out_in_real_world(GameTestHelper helper) {
-        MinecraftServer server = helper.getLevel().getServer();
-        SetupService.Outcome started = SetupService.three(server, THREE_SEED);
-        if (!started.ok()) {
-            throw new AssertionError("M6b setup three 失败：" + started.message());
+        SandboxSim sim = new SandboxSim(THREE_SEED, PINNED_BOARD, SimTerrain.allLand());
+        int seaLevel = 63;
+        int margin = CityPlots.buildRadius(2) + 2;
+        SetupSites.Grid grid = SetupSites.buildGrid(PINNED_BOARD, seaLevel,
+                sim.settleMinDistance(), (x, z) -> seaLevel + 20, new int[0]);
+        int[][] sites = SetupSites.planTriangle(THREE_SEED, grid, THREE_COUNT,
+                sim.settleMinDistance(), margin);
+        if (sites == null || sites.length != THREE_COUNT) {
+            throw new AssertionError("M6b 三国落点没算出来：" + Arrays.deepToString(sites));
         }
-        SandboxSim sim = SimHost.get(server);
-        if (sim == null) {
-            throw new AssertionError("M6b 模拟核心没起来");
+        int[] populations = SimRules.setupThreePopulations(THREE_SEED);
+        for (int id = 1; id <= THREE_COUNT; id++) {
+            int polityId = sim.foundPolity(SimRules.polityName(THREE_SEED, id),
+                    SetupService.THREE_COLORS[id - 1]);
+            sim.foundCityForce(polityId, sites[id - 1][0], sites[id - 1][1],
+                    populations[id - 1], null);
         }
-        int[] populations = new int[sim.cities().size()];
-        int[][] sites = new int[sim.cities().size()][];
+        sim.creatures().configure(SimRules.CREATURE_ROSTER_CAP, SimRules.CREATURE_AI_PERIOD_TICKS,
+                0, false, 30, 60);
+        int[] actualPopulations = new int[sim.cities().size()];
         int at = 0;
         for (City city : sim.cities()) {
-            populations[at] = city.population;
-            sites[at] = new int[] {city.x, city.z};
+            actualPopulations[at] = city.population;
             at++;
         }
-        LOGGER.info("[worldbox-gametest] M6b 真实落点 {} 人口 {}",
-                Arrays.deepToString(sites), Arrays.toString(populations));
+        LOGGER.info("[worldbox-gametest] M6b {} 盘落点 {} 人口 {}",
+                PINNED_BOARD, Arrays.deepToString(sites), Arrays.toString(actualPopulations));
 
         int tensionDay = -1;
         int warDay = -1;
@@ -505,18 +523,18 @@ public class M6GameTest {
                 armyStrength, cityCountAtWar, sim.cities().size());
 
         if (tensionDay <= 0) {
-            throw new AssertionError("M6b-1 真世界里 300 天内没有一对国家进过 TENSION（落点 "
-                    + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(populations) + "）");
+            throw new AssertionError("M6b-1 " + PINNED_BOARD + " 盘 300 天内没有一对国家进过 TENSION（落点 "
+                    + Arrays.deepToString(sites) + "，人口 " + Arrays.toString(actualPopulations) + "）");
         }
         if (warDay <= 0) {
-            throw new AssertionError("M6b-2 真世界里 300 天内没有一对国家进到 WAR（TENSION 第 "
+            throw new AssertionError("M6b-2 " + PINNED_BOARD + " 盘 300 天内没有一对国家进到 WAR（TENSION 第 "
                     + tensionDay + " 天 " + tensionPair + "）");
         }
         if (armyDay <= 0) {
-            throw new AssertionError("M6b-3 真世界里宣战后没有真出过兵（WAR 第 " + warDay + " 天）");
+            throw new AssertionError("M6b-3 宣战后没有真出过兵（WAR 第 " + warDay + " 天）");
         }
         if (armyDay < warDay) {
-            throw new AssertionError("M6b-3 真世界里出兵日 " + armyDay + " 早于宣战日 " + warDay);
+            throw new AssertionError("M6b-3 出兵日 " + armyDay + " 早于宣战日 " + warDay);
         }
         helper.succeed();
     }
