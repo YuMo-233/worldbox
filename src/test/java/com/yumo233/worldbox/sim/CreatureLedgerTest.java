@@ -266,7 +266,7 @@ class CreatureLedgerTest {
         System.out.println("[item320][respawn] seed=" + SEED + " days=60 cap=64 perDay=2 sheep="
                 + ledger.countOf("sheep") + " wolf=" + ledger.countOf("wolf") + " total=" + ledger.count());
 
-        for (int days : new int[]{30, 60, 120, 200}) {
+        for (int days : new int[]{30, 60, 120, 200, 400, 600}) {
             SandboxSim world = fresh();
             world.foundPolity("测试王国", 0xFF00FF00);
             world.foundCityForce(1, 100, 100, 40, "测试城");
