@@ -392,6 +392,63 @@ public final class SimRules {
         return (int) Math.min(scaled, max);
     }
 
+    /** 肥力档数（5 档）：低地 / 缓坡 / 平原 / 高地 / 高山。 */
+    public static final int FOOD_YIELD_TIERS = 5;
+
+    /**
+     * 地形肥力：只读「城市所在格高出海平面几格」（{@code topSolidAt - seaLevel}，高度图里现成
+     * 可复算的量，不新造噪声），按高度分档，全部落在 {@code 0.6 ~ 1.4}。
+     *
+     * <ul>
+     *   <li>0~3 格：低洼近水 → 1.4（最肥）</li>
+     *   <li>4~12 格：缓坡 → 1.15</li>
+     *   <li>13~24 格：基准平原 → 1.0</li>
+     *   <li>25~40 格：高地 → 0.8</li>
+     *   <li>&gt; 40 格：高山 → 0.6（贫瘠）</li>
+     * </ul>
+     *
+     * <p>水列（{@code heightAboveSea < 0}）按基准 1.0：正常建城要陆地，走不到这里；只有强制建城
+     * 才可能落在水列，沿用 v0 的 1.0，避免旧存档与测试凭空闹饥荒。</p>
+     */
+    public static double terrainFoodYield(int heightAboveSea) {
+        if (heightAboveSea < 0) {
+            return 1.0d;
+        }
+        if (heightAboveSea <= 3) {
+            return 1.4d;
+        }
+        if (heightAboveSea <= 12) {
+            return 1.15d;
+        }
+        if (heightAboveSea <= 24) {
+            return 1.0d;
+        }
+        if (heightAboveSea <= 40) {
+            return 0.8d;
+        }
+        return 0.6d;
+    }
+
+    /**
+     * 幸福度上限跟肥力走：{@code clamp(round(100 * yield), 55, 100)}。
+     *
+     * <p>肥力 1.0 及以上的地封顶 100（和改动前一致）；0.8 → 80、0.6 → 60，贫瘠地再叠缺粮往下掉，
+     * 到 0。同一张图上不同城的幸福读数因此不同：地产好就顶到 100，地产差就压着。</p>
+     */
+    public static int happinessCapFor(double yield) {
+        if (!(yield > 0.0d)) {
+            return HAPPINESS_MIN;
+        }
+        int cap = (int) Math.round(100.0d * yield);
+        if (cap < HAPPINESS_MIN) {
+            return HAPPINESS_MIN;
+        }
+        if (cap > HAPPINESS_MAX) {
+            return HAPPINESS_MAX;
+        }
+        return cap;
+    }
+
     /** 人口 → 城市等级。单调，边界值照工单。 */
     public static int tierForPopulation(int population) {
         if (population < TIER2_POPULATION) {

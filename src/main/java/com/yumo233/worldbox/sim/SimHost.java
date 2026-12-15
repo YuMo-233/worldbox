@@ -745,8 +745,13 @@ public final class SimHost {
 
         @Override
         public double foodYield(int x, int z) {
-            // v0：陆地肥力固定 1.0（水上不会有城，也不会来问）
-            return 1.0d;
+            // 肥力只由「这一格高出海平面几格」决定（地形量，不新造噪声），按 SimRules 的分档算。
+            // 盘外取不到高度，沿用基准 1.0（正常不会有城落在盘外）。
+            int size = map.size();
+            if (x < 0 || z < 0 || x >= size || z >= size) {
+                return 1.0d;
+            }
+            return SimRules.terrainFoodYield(map.topSolidAt(x, z) - map.seaLevel());
         }
     }
 }
