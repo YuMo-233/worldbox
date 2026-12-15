@@ -168,6 +168,11 @@ public final class SelectionPanel {
                     .append('|').append(city == null ? -1 : city.tech())
                     .append('|').append(city == null ? -1 : city.territoryRadius());
             key.append('|').append(polityLevel(snapshot, city == null ? 0 : city.polityId()));
+            // 来袭军也进 key：换了一支军队来打 / 它涨了兵 / 换了盟级，战报都得重算
+            SimSnapshot.ArmyInfo incoming = city == null ? null : incomingArmy(snapshot, city);
+            key.append('|').append(incoming == null ? -1 : incoming.id())
+                    .append('|').append(incoming == null ? -1 : incoming.strength())
+                    .append('|').append(incoming == null ? -1 : polityLevel(snapshot, incoming.polityId()));
         } else {
             SimSnapshot.ArmyInfo army = snapshot.army(id);
             key.append('|').append(army == null ? -1 : army.strength())
@@ -175,7 +180,17 @@ public final class SelectionPanel {
                     .append('|').append(army == null ? -1 : army.x())
                     .append('|').append(army == null ? -1 : army.z())
                     .append('|').append(army == null ? 0 : army.targetCityId())
-                    .append('|').append(snapshot.marchSpeed());
+                    .append('|').append(snapshot.marchSpeed())
+                    .append('|').append(polityLevel(snapshot, army == null ? 0 : army.polityId()));
+            // 目标城的守方数值也进 key：城补了墙 / 换了城策 / 换了盟级，折算跟着变
+            SimSnapshot.CityInfo target = army == null || army.targetCityId() <= 0
+                    ? null : snapshot.city(army.targetCityId());
+            key.append('|').append(target == null ? -1 : target.id())
+                    .append('|').append(target == null ? -1 : target.troops())
+                    .append('|').append(target == null ? -1 : target.walls())
+                    .append('|').append(target == null ? -1 : target.policy())
+                    .append('|').append(target == null ? -1 : target.tier())
+                    .append('|').append(target == null ? -1 : polityLevel(snapshot, target.polityId()));
         }
         if (geometryChanged) {
             lastKind = kind;
@@ -351,7 +366,7 @@ public final class SelectionPanel {
             SimSnapshot.CityInfo city = snapshot.city(id);
             if (city != null) {
                 defense = BattleFolding.defense(city, allianceLevelOf(snapshot, city.polityId()));
-                SimSnapshot.ArmyInfo incoming = incomingArmy(snapshot, city.id());
+                SimSnapshot.ArmyInfo incoming = incomingArmy(snapshot, city);
                 if (incoming != null) {
                     attack = BattleFolding.attack(incoming, armyLabel(snapshot, incoming),
                             allianceLevelOf(snapshot, incoming.polityId()));
@@ -364,7 +379,8 @@ public final class SelectionPanel {
                         allianceLevelOf(snapshot, army.polityId()));
                 SimSnapshot.CityInfo target = army.targetCityId() > 0
                         ? snapshot.city(army.targetCityId()) : null;
-                if (target != null) {
+                // 打自己人（同王国）不算攻防对战，不给守方折算
+                if (target != null && target.polityId() != army.polityId()) {
                     defense = BattleFolding.defense(target,
                             allianceLevelOf(snapshot, target.polityId()));
                 }
@@ -395,9 +411,13 @@ public final class SelectionPanel {
         return polity == null ? 0 : polity.allianceLevel();
     }
 
-    private static SimSnapshot.ArmyInfo incomingArmy(SimSnapshot snapshot, int cityId) {
+    /** 指着这座城的<b>敌军</b>（同王国的增援不算来袭）。 */
+    private static SimSnapshot.ArmyInfo incomingArmy(SimSnapshot snapshot, SimSnapshot.CityInfo city) {
+        if (city == null) {
+            return null;
+        }
         for (SimSnapshot.ArmyInfo army : snapshot.armies()) {
-            if (army.targetCityId() == cityId) {
+            if (army.targetCityId() == city.id() && army.polityId() != city.polityId()) {
                 return army;
             }
         }

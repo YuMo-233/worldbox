@@ -422,10 +422,11 @@
   "worldbox.panel.factors_value": "城墙 ×%s · 城策 ×%s · 联盟 ×%s · 扰动 ±%s%%",
   "worldbox.panel.side_attack": "攻 %s（%s~%s）",
   "worldbox.panel.side_defense": "防 %s（%s~%s）",
-  "worldbox.panel.report_both": "%s 攻 %s（乘 %s）= %s，%s 防 %s → %s",
+  "worldbox.panel.report_both": "%s 攻 %s（乘 %s）= %s，%s 防 %s（乘 %s）= %s → %s",
   "worldbox.panel.report_defense": "%s 防 %s（乘 %s）= %s，眼下没人来打",
-  "worldbox.panel.report_attack": "%s 攻 %s，还没挑目标城",
+  "worldbox.panel.report_attack": "%s 攻 %s（乘 %s）= %s，还没挑目标城",
   "worldbox.panel.report_none": "选一座城或一支军队，这里就给出折算过程",
   "worldbox.panel.verdict_attack": "攻方赢",
-  "worldbox.panel.verdict_defense": "守方赢"
+  "worldbox.panel.verdict_defense": "守方赢",
+  "worldbox.panel.verdict_uncertain": "胜负难料"
 }

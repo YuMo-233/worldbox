@@ -3,11 +3,11 @@ package com.yumo233.worldbox.client.pixel;
 import java.util.List;
 
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
-import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.render.CreatureDotSource;
 import com.yumo233.worldbox.far.FarGeometry;
@@ -20,10 +20,13 @@ import net.minecraft.client.renderer.ShaderInstance;
 /**
  * 野兽色点 —— <b>像素层</b>（Item 296）。
  *
- * <p>画在艺术像素画布那一趟（{@code SandboxPixelRenderer#render} 第 1 步之后、领土层同侧），
- * 每个色点是一个「一格艺术像素」大的四边形，颜色写死（羊 {@code #EDEDED}、狼 {@code #6E6E6E}），
- * 与远景树点同级。不参与深度测试：野兽站在树底下也该看得见，这是「有没有活物」的读数点，
- * 不是遮挡关系演示。</p>
+ * <p>画在艺术像素画布那一趟（{@code SandboxPixelRenderer#drawTerritory}），每个色点是一个
+ * <b>画布像素</b>大的四边形，颜色写死（羊 {@code #EDEDED}、狼 {@code #6E6E6E}）。</p>
+
+ * <p>点大小按<b>真实画布</b>算：把世界坐标经 projection × modelView 投到裁剪空间，四角在 NDC 上
+ * 各扩 {@code 1/画布宽}、{@code 1/画布高}，再用单位矩阵画。这样「一格画布像素」是拿画布尺寸量
+ * 出来的，与投影视锥、画布长宽比都无关（早先按世界格估像素、再除画布高度，投影一变尺寸就跑）。
+ * 不参与深度测试：野兽站在树底下也该看得见，这是「有没有活物」的读数点，不是遮挡关系演示。</p>
  *
  * <p>逐帧重建（野兽一直在动），顶点极少（一头上限一个四边形），走的是领土层同一套
  * {@link FarGeometry} + {@link VanillaMeshUploader} 路径，没有新写渲染管线。</p>
@@ -49,19 +52,12 @@ public final class CreaturePixelLayer {
     /**
      * 画这一帧的野兽色点。
      *
-     * @param modelView      已平移到相机原点的视图矩阵
-     * @param baseProjection 事件给的基础投影（内部换成远景宽投影，和领土层一致）
+     * @param modelView  已平移到相机原点的视图矩阵
+     * @param projection 与画布像素网格对齐的投影（领土层同一个）
+     * @param canvasW    画布宽（像素）
+     * @param canvasH    画布高（像素）
      */
-    public static void render(Matrix4f modelView, Matrix4f baseProjection) {
-        render(modelView, baseProjection, true);
-    }
-
-    /** 远景精灵层用：投影已经是远景宽投影，别再套一层（item 296）。 */
-    public static void renderFar(Matrix4f modelView, Matrix4f projection) {
-        render(modelView, projection, false);
-    }
-
-    private static void render(Matrix4f modelView, Matrix4f baseProjection, boolean widen) {
+    public static void render(Matrix4f modelView, Matrix4f projection, int canvasW, int canvasH) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft == null) {
             return;
@@ -72,19 +68,19 @@ public final class CreaturePixelLayer {
             lastWolfDots = 0;
             return;
         }
-        int artHeight = Math.max(1, SandboxPixelRenderer.artHeight(minecraft));
-        int boardSize = FarTerrainClient.boardSize();
-        // 一格艺术像素等于几个世界单位：画布高度吃整个棋盘，所以是除法
-        float pixelBlocks = boardSize <= 0 ? 1.0f : Math.max(1.0f, (float) boardSize / (float) artHeight);
-        FarGeometry geometry = build(dots, pixelBlocks);
+        int width = Math.max(1, canvasW);
+        int height = Math.max(1, canvasH);
+        FarGeometry geometry = build(dots, modelView, projection, width, height);
         if (geometry.quadCount() == 0) {
+            lastSheepDots = 0;
+            lastWolfDots = 0;
             return;
         }
         VanillaMeshUploader uploader = new VanillaMeshUploader();
         com.yumo233.worldbox.client.MeshUploader.MeshHandle handle = uploader.upload(geometry);
         try {
-            drawGeometry(uploader, handle, modelView,
-                    widen ? FarTerrainClient.wideProjection(baseProjection) : baseProjection);
+            // 顶点已经在 NDC 里，用单位矩阵画
+            drawGeometry(uploader, handle, new Matrix4f(), new Matrix4f());
         } finally {
             uploader.close(handle);
         }
@@ -101,23 +97,30 @@ public final class CreaturePixelLayer {
         lastWolfDots = wolf;
     }
 
-    /** 每头野兽一个贴地四边形（艺术像素大小）。 */
-    private static FarGeometry build(List<CreatureDotSource.Dot> dots, float size) {
+    /** 每头野兽一个画布像素大的四边形（在 NDC 里量出来）。 */
+    private static FarGeometry build(List<CreatureDotSource.Dot> dots, Matrix4f modelView, Matrix4f projection,
+                                     int canvasW, int canvasH) {
         int count = dots.size();
         float[] positions = new float[count * 4 * 3];
         int[] colors = new int[count * 4];
         int[] quadVerts = new int[count * 4];
-        float half = size * 0.5f;
+        float halfX = 1.0f / (float) canvasW;
+        float halfY = 1.0f / (float) canvasH;
         int quads = 0;
         for (CreatureDotSource.Dot dot : dots) {
+            Vector4f clip = new Vector4f(dot.x(), dot.y(), dot.z(), 1.0f);
+            modelView.transform(clip);
+            projection.transform(clip);
+            if (clip.w <= 0.05f) {
+                continue;
+            }
+            float ndcX = clip.x / clip.w;
+            float ndcY = clip.y / clip.w;
             int base = quads * 4;
-            float x = dot.x();
-            float y = dot.y();
-            float z = dot.z();
-            put(positions, base, x - half, y, z - half);
-            put(positions, base + 1, x + half, y, z - half);
-            put(positions, base + 2, x + half, y, z + half);
-            put(positions, base + 3, x - half, y, z + half);
+            put(positions, base, ndcX - halfX, ndcY - halfY, 0.0f);
+            put(positions, base + 1, ndcX + halfX, ndcY - halfY, 0.0f);
+            put(positions, base + 2, ndcX + halfX, ndcY + halfY, 0.0f);
+            put(positions, base + 3, ndcX - halfX, ndcY + halfY, 0.0f);
             for (int i = 0; i < 4; i++) {
                 colors[base + i] = dot.color();
                 quadVerts[base + i] = base + i;

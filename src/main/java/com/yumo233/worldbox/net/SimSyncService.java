@@ -16,6 +16,9 @@ import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureLedger;
+import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.ResidentPlacement;
 import com.yumo233.worldbox.sim.SandboxSim;
@@ -253,7 +256,9 @@ public final class SimSyncService {
                 GameService.state(server).phase().ordinal(), residents)
                 // v9：3D 快捷栏顺序（整世界一份，读档后照旧；老档第一次取时按世界种子确定性初填）
                 .withGodRecents(GameSavedData.get(server)
-                        .ensureGodRecents(server.overworld().getSeed()));
+                        .ensureGodRecents(server.overworld().getSeed()))
+                // v12：野兽位置（整张棋盘一份）
+                .withCreatures(activeCreatureInfos(SimHost.get(server)));
     }
 
     /**
@@ -263,6 +268,29 @@ public final class SimSyncService {
      * <p>坐标用 {@link ResidentPlacement} 从城中心撒出来的固定点，同一天读几次都一样，
      * 快照因此不会每帧抖动。</p>
      */
+    /**
+     * 野兽位置（v12）：<b>整张棋盘一份</b>，与玩家距离无关 —— 实体只在玩家周围实体化，
+     * 远处活物客户端看不到。用一个足够大的圆把整张表收进来，上限 {@link SimSnapshot#MAX_CREATURES_IN_SNAPSHOT}。
+     */
+    private static List<SimSnapshot.CreatureInfo> activeCreatureInfos(SandboxSim sim) {
+        if (sim == null) {
+            return List.of();
+        }
+        List<CreatureLedger.CreatureSpot> spots = sim.creatures().activeSpots(
+                List.of(new SandboxSim.Spot(0.0d, 0.0d)), Double.MAX_VALUE,
+                SimSnapshot.MAX_CREATURES_IN_SNAPSHOT);
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<SimSnapshot.CreatureInfo> out = new ArrayList<>(spots.size());
+        for (CreatureLedger.CreatureSpot spot : spots) {
+            Creature creature = spot.creature();
+            out.add(new SimSnapshot.CreatureInfo(creature.species == CreatureSpecies.WOLF,
+                    (float) spot.x(), (float) spot.z()));
+        }
+        return List.copyOf(out);
+    }
+
     private static List<SimSnapshot.ResidentInfo> activeResidentInfos(SandboxSim sim, List<ServerPlayer> players) {
         if (players.isEmpty()) {
             return List.of();

@@ -38,7 +38,7 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
-import com.yumo233.worldbox.client.pixel.CreaturePixelLayer;
+import com.yumo233.worldbox.client.render.CreatureDotSource;
 import com.yumo233.worldbox.client.sprite.SpriteAssets;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.sprite.SpriteMath.CityLod;
@@ -124,6 +124,9 @@ public final class FarSpriteRenderer {
      */
     private static final DotBatch TREE_DOTS = new DotBatch("树点");
     private static final DotBatch CITY_DOTS = new DotBatch("城点");
+    // 野兽点（item 296）：颜色是批次级的，羊 / 狼必须两批。远景这一档精灵画不出来，只能出点。
+    private static final DotBatch SHEEP_DOTS = new DotBatch("羊点");
+    private static final DotBatch WOLF_DOTS = new DotBatch("狼点");
 
     /** 树点颜色：树冠绿 (92,145,59)，按 ABGR 存（顶点色在内存里是小端 R,G,B,A）。 */
     private static final int TREE_DOT_COLOR = 0xFF3B915C;
@@ -291,6 +294,8 @@ public final class FarSpriteRenderer {
         TREES.release();
         TREE_DOTS.release();
         CITY_DOTS.release();
+        SHEEP_DOTS.release();
+        WOLF_DOTS.release();
         LOD_BY_CITY.clear();
         treeStamp = Long.MIN_VALUE;
         cityStamp = Long.MIN_VALUE;
@@ -408,8 +413,10 @@ public final class FarSpriteRenderer {
         updateTrees(map, views);
         updateCities(views);
         updateCityDots(views);
+        updateCreatureDots();
 
-        if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0) {
+        if (HOUSES.quads == 0 && TREES.quads == 0 && TREE_DOTS.count == 0 && CITY_DOTS.count == 0
+                && SHEEP_DOTS.count == 0 && WOLF_DOTS.count == 0) {
             lastFrameDrewTrees = false;
             FarDebugStats.spriteHasMesh = false;
             FarDebugStats.spriteDrawMicros = (System.nanoTime() - startNanos) / 1000L;
@@ -874,6 +881,21 @@ public final class FarSpriteRenderer {
      * —— 档位已经由带滞回的 {@link SpriteMath#cityLod} 定过了，着色器再按尺寸判一次会在滞回带里
      * 出现「房子没了、点也不画」的空窗。</p>
      */
+    /** 野兽点（item 296）：远景精灵画不出羊 / 狼，按 1 艺术像素出点。 */
+    private static void updateCreatureDots() {
+        DotBuilder sheep = new DotBuilder(CreatureDotSource.SHEEP_COLOR);
+        DotBuilder wolf = new DotBuilder(CreatureDotSource.WOLF_COLOR);
+        for (CreatureDotSource.Dot dot : CreatureDotSource.collect(Minecraft.getInstance())) {
+            if (dot.wolf()) {
+                wolf.point(dot.x(), dot.y(), dot.z(), 1.0f);
+            } else {
+                sheep.point(dot.x(), dot.y(), dot.z(), 1.0f);
+            }
+        }
+        SHEEP_DOTS.upload(sheep);
+        WOLF_DOTS.upload(wolf);
+    }
+
     private static void updateCityDots(List<CityView> views) {
         long stamp = SpriteMath.mix64(FarTerrainClient.heightmapStamp() * 31L + 7L);
         DotBuilder dots = new DotBuilder(CITY_DOT_COLOR);
@@ -954,11 +976,14 @@ public final class FarSpriteRenderer {
                 dotShader.safeGetUniform("DebugMode").set(probe);
                 dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
                 // 野兽色点（item 296）：远景也要有活物，尺寸与树点同级
-                CreaturePixelLayer.renderFar(modelView, projection);
                 TREE_DOTS.draw(modelView, projection, dotShader);
                 // 城点：档位已由 CPU 侧带滞回定好，这里不再按尺寸判一次
                 dotShader.safeGetUniform("DotMaxPixels").set(Float.MAX_VALUE);
                 CITY_DOTS.draw(modelView, projection, dotShader);
+                // 野兽点：ArtSize 已是画布像素（viewWidth,viewHeight），阈值退回树点同级 = 一点一像素
+                dotShader.safeGetUniform("DotMaxPixels").set((float) SpriteMath.DOT_THRESHOLD_PX);
+                SHEEP_DOTS.draw(modelView, projection, dotShader);
+                WOLF_DOTS.draw(modelView, projection, dotShader);
             }
 
             // 2) 图标批：树小于 12 艺术像素就只剩点，交给上面那批。图标要测深度（山能挡住它）。

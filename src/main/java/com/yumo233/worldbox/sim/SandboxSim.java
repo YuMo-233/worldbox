@@ -1544,7 +1544,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 野兽咬死了居民：带城与被咬者名字。 */
     public void emitCreatureKilledResident(Creature creature, Resident victim) {
-        emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0,
+        emit(SimEventKind.CREATURE_KILLED_RESIDENT, cityPolity(victim.cityId), 0,
                 cityX(victim.cityId), cityZ(victim.cityId),
                 SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(creature.species), victim.name,
                 cityName(victim.cityId));
@@ -1562,13 +1562,13 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 强盗袭城开始。 */
     public void emitRaidStarted(CreatureRaid raid, City city) {
-        emit(SimEventKind.RAID_STARTED, 0, 0, city.x, city.z,
+        emit(SimEventKind.RAID_STARTED, cityPolity(city.id), 0, city.x, city.z,
                 SimEvent.KEY_RAID_STARTED, city.name, raid.remaining);
     }
 
     /** 强盗袭城结束（结果：击退 / 被抢）。城已不在时坐标记成不适用。 */
     public void emitRaidEnded(CreatureRaid raid, City city) {
-        emit(SimEventKind.RAID_ENDED, 0, 0,
+        emit(SimEventKind.RAID_ENDED, city == null ? 0 : cityPolity(city.id), 0,
                 city == null ? SimEvent.NO_POS : city.x,
                 city == null ? SimEvent.NO_POS : city.z,
                 SimEvent.KEY_RAID_ENDED, city == null ? "worldbox.log.no_city" : city.name,
@@ -1577,9 +1577,15 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 强盗在袭城里打死居民：仍走「野兽咬死居民」这一条记账。 */
     public void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) {
-        emit(SimEventKind.CREATURE_KILLED_RESIDENT, victim.cityId, 0, city.x, city.z,
+        emit(SimEventKind.CREATURE_KILLED_RESIDENT, cityPolity(victim.cityId), 0, city.x, city.z,
                 SimEvent.KEY_CREATURE_KILLED_RESIDENT, speciesKey(CreatureSpecies.BANDIT), victim.name,
                 city.name);
+    }
+
+    /** 城所属王国的编号（城不在了给 0）：事件的 polityId 一栏要填它，别把城号当王国号。 */
+    private int cityPolity(int cityId) {
+        City city = cities.get(cityId);
+        return city == null ? 0 : city.polityId;
     }
 
     /** 城坐标（城不在了给 0，事件里至少不会是坏数）。 */

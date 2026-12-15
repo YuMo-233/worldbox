@@ -233,7 +233,8 @@ public final class AdvisorClient {
     /** 事件文案：走语言文件，跟左侧日志面板同一套模板。 */
     private static String eventText(EventInfo event) {
         try {
-            return Component.translatable(event.messageKey(), event.params().toArray()).getString();
+            return Component.translatable(event.messageKey(),
+                    com.yumo233.worldbox.net.EventText.params(event.params())).getString();
         } catch (RuntimeException e) {
             return event.messageKey();
         }

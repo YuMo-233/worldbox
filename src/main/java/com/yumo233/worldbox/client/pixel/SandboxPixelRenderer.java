@@ -408,7 +408,7 @@ public final class SandboxPixelRenderer {
             // 战争层（ADR 0015）：战线 / 血迹 / 行军虚线，同一张领土缓冲、量化之后叠加
             WarArtLayer.render(modelView, baseProjection);
             // 野兽色点（item 296）：羊 #EDEDED / 狼 #6E6E6E，一格艺术像素
-            CreaturePixelLayer.render(modelView, baseProjection);
+            CreaturePixelLayer.render(modelView, baseProjection, artTarget.width, artTarget.height);
         } finally {
             artTarget.bindWrite(true);
         }

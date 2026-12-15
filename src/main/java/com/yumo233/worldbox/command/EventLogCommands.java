@@ -84,7 +84,7 @@ public final class EventLogCommands {
     /** 一条事件的聊天栏样子：{@code [第 12 天] <本地化文案>}。 */
     private static Component line(SimEvent event) {
         return Component.literal("[" + event.day() + "天] ")
-                .append(Component.translatable(event.messageKey(), event.params()));
+                .append(com.yumo233.worldbox.net.EventText.component(event));
     }
 
     /** 只清客户端列表：发个无数据的包，服务端日志一条不动。 */

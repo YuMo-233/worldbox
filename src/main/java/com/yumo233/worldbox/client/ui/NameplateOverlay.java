@@ -97,6 +97,7 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
 
     public static void clear() {
         entries = List.of();
+        badges = List.of();
         culled = 0;
     }
 
@@ -131,7 +132,7 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
         if (minecraft.screen != null || !SandboxDimension.isSandbox(minecraft.level)) {
             return;
         }
-        if (entries.isEmpty() && culled == 0) {
+        if (entries.isEmpty() && badges.isEmpty() && culled == 0) {
             return;
         }
         int guiScale = Math.max(1, (int) Math.round(minecraft.getWindow().getGuiScale()));
@@ -166,12 +167,11 @@ public final class NameplateOverlay implements LayeredDraw.Layer {
      * 再画文字」，否则文字会被再乘一次 alpha（0.25² = 0.06，等于看不见）。</p>
      */
 
-    /** 一个纹章点：5×5 的王国色方块，右边一个首字。坐标按设备像素给，这里换成 GUI 像素。 */
+    /** 一个纹章点：5×5 的王国色方块，右边一个首字。坐标与尺寸都是 GUI 像素（见 {@code ScreenBox} 注释）。 */
     private static void drawBadge(GuiGraphics graphics, Font font, Badge badge, int guiScale) {
-        int scale = Math.max(1, guiScale);
-        int x = badge.x() / scale;
-        int y = badge.y() / scale;
-        int size = 5 * scale;
+        int x = badge.x();
+        int y = badge.y();
+        int size = 5;
         int half = size / 2;
         graphics.fill(x - half, y - half, x - half + size, y - half + size,
                 0xFF000000 | (badge.color() & 0xFFFFFF));

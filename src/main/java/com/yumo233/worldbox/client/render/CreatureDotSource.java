@@ -7,7 +7,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
 
+import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.entity.CreatureEntity;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 
 /**
@@ -42,34 +45,59 @@ public final class CreatureDotSource {
 
     private CreatureDotSource() {}
 
-    /** 取当前客户端可见的羊 / 狼位置；不在客户端世界时返回空表。 */
+    /** 取当前要画的羊 / 狼位置；不在客户端世界且没有快照时返回空表。 */
     public static List<Dot> collect(Minecraft minecraft) {
-        if (minecraft == null || !(minecraft.level instanceof ClientLevel level)) {
-            return List.of();
-        }
         List<Dot> dots = new ArrayList<>();
-        for (Entity entity : level.entitiesForRendering()) {
-            if (!(entity instanceof CreatureEntity creature)) {
-                continue;
+        // v12：先按服务端快照的野兽表出点 —— 实体只在玩家 ACTIVE_RADIUS 格内实体化，
+        // 俯瞰整张棋盘时远处的活物在客户端根本不存在，只能靠这一份。
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot != null) {
+            for (SimSnapshot.CreatureInfo info : snapshot.creatures()) {
+                if (dots.size() >= MAX_DOTS) {
+                    break;
+                }
+                int y = FarTerrainClient.surfaceYAt((int) Math.floor(info.x()), (int) Math.floor(info.z()));
+                dots.add(new Dot(info.x(), y + 0.5f, info.z(),
+                        info.wolf() ? WOLF_COLOR : SHEEP_COLOR, info.wolf()));
             }
-            CreatureSpecies species = creature.getSpecies();
-            boolean wolf;
-            if (species == CreatureSpecies.WOLF) {
-                wolf = true;
-            } else if (species == CreatureSpecies.SHEEP) {
-                wolf = false;
-            } else {
-                continue;
-            }
-            if (creature.isRemoved()) {
-                continue;
-            }
-            dots.add(new Dot((float) creature.getX(), (float) creature.getY() + 0.5f,
-                    (float) creature.getZ(), wolf ? WOLF_COLOR : SHEEP_COLOR, wolf));
-            if (dots.size() >= MAX_DOTS) {
-                break;
+        }
+        // 再补实体这一路：近景实体更准（y 跟着实体走），与快照点重合的跳过，免得一个活物俩点。
+        if (minecraft != null && minecraft.level instanceof ClientLevel level) {
+            for (Entity entity : level.entitiesForRendering()) {
+                if (dots.size() >= MAX_DOTS) {
+                    break;
+                }
+                if (!(entity instanceof CreatureEntity creature) || creature.isRemoved()) {
+                    continue;
+                }
+                CreatureSpecies species = creature.getSpecies();
+                boolean wolf;
+                if (species == CreatureSpecies.WOLF) {
+                    wolf = true;
+                } else if (species == CreatureSpecies.SHEEP) {
+                    wolf = false;
+                } else {
+                    continue;
+                }
+                if (nearAny(dots, creature.getX(), creature.getZ())) {
+                    continue;
+                }
+                dots.add(new Dot((float) creature.getX(), (float) creature.getY() + 0.5f,
+                        (float) creature.getZ(), wolf ? WOLF_COLOR : SHEEP_COLOR, wolf));
             }
         }
         return dots;
+    }
+
+    /** 已有某点离 (x,z) 很近（同一头活物的快照点 + 实体点）。 */
+    private static boolean nearAny(List<Dot> dots, double x, double z) {
+        for (Dot dot : dots) {
+            double dx = dot.x() - x;
+            double dz = dot.z() - z;
+            if (dx * dx + dz * dz < 4.0d) {
+                return true;
+            }
+        }
+        return false;
     }
 }

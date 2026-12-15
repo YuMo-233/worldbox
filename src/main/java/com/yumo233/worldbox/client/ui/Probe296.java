@@ -61,6 +61,10 @@ public final class Probe296 {
                                             IntegerArgumentType.getInteger(context, "row"));
                                     return 1;
                                 })))
+                .then(Commands.literal("clickcity").executes(context -> {
+                    clickCity(context.getSource());
+                    return 1;
+                }))
                 .then(Commands.literal("badges").executes(context -> {
                     badges(context.getSource());
                     return 1;
@@ -146,6 +150,19 @@ public final class Probe296 {
                 + " mine=" + (EventLogPanel.filterMine() ? 1 : 0));
     }
 
+    /** 点第一行「真带城坐标」的日志：日志里第一条城事未必排在第 0 行。 */
+    private static void clickCity(CommandSourceStack source) {
+        int row = 0;
+        for (int i = 0; i < 32; i++) {
+            SimSnapshot.EventInfo event = EventLogPanel.rowEvent(i);
+            if (event != null && event.x() != Integer.MIN_VALUE) {
+                row = i;
+                break;
+            }
+        }
+        click(source, row);
+    }
+
     private static void click(CommandSourceStack source, int row) {
         double beforeX = cameraX();
         double beforeZ = cameraZ();
@@ -164,6 +181,12 @@ public final class Probe296 {
     }
 
     private static void badges(CommandSourceStack source) {
+        // 先拿本帧真屏幕框叠 10 份跑一遍避让：被挤掉的牌子会走 badgesForDropped 真的发下来，
+        // 门禁读的就是这条真实路径（不是自己造样本）。
+        int real = NameplateRenderer.lastScreenBoxCount();
+        int dropped = NameplateRenderer.probeCrowdBadges(10);
+        sim(source, "PLATE-CROWD real=" + real + " forced=10 placed=" + (10 - dropped)
+                + " dropped=" + dropped);
         java.util.List<NameplateOverlay.Badge> list = NameplateOverlay.publishedBadges();
         sim(source, "PLATE-BADGE count=" + list.size());
         for (NameplateOverlay.Badge badge : list) {
@@ -176,12 +199,12 @@ public final class Probe296 {
         }
         if (!snapshot.cities().isEmpty()) {
             SimSnapshot.CityInfo city = snapshot.cities().get(0);
-            sim(source, "PLATE-BADGE-ONE src=probe "
+            sim(source, "PLATE-BADGE-SAMPLE src=probe "
                     + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_CITY, city.id(), 640, 320)));
         }
         if (!snapshot.armies().isEmpty()) {
             SimSnapshot.ArmyInfo army = snapshot.armies().get(0);
-            sim(source, "PLATE-BADGE-ONE src=probe "
+            sim(source, "PLATE-BADGE-SAMPLE src=probe "
                     + badgeLine(NameplateRenderer.probeBadge(SimSnapshot.SELECT_ARMY, army.id(), 700, 360)));
         }
     }

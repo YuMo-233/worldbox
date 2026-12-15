@@ -201,6 +201,7 @@ public final class EventLogPanel {
             rowLit[i] = false;
         }
         highlightUntil.clear();
+        java.util.Arrays.fill(rowWhere, null);
         resetRowFit();
     }
 
@@ -237,6 +238,7 @@ public final class EventLogPanel {
         }
         lastKey = "";
         generation = -1L;
+        java.util.Arrays.fill(rowWhere, null);
         resetRowFit();
         attached = true;
         WorldBoxMod.LOGGER.info("worldbox 事件日志面板已挂载（{}），本 tick 不再写 body/CSS（item144）", PATH);
@@ -291,6 +293,8 @@ public final class EventLogPanel {
         if (refresh != generation) {
             generation = refresh; // 资源重载后 DOM 是新的一张白纸
             lastKey = "";
+            // DOM 重载 = 新白纸，缓存的「这行是哪座城」也必须作废，否则同文案不再重写
+            java.util.Arrays.fill(rowWhere, null);
         }
         // 语言码掺进去抖键：换语言时事件序号没变，不加重画条件就会停在上一语言（item 175）。
         StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(clearedSeq)
@@ -341,16 +345,9 @@ public final class EventLogPanel {
 
     /** 一条事件的正文：语言文件里的模板 + 参数。 */
     private static String line(SimSnapshot.EventInfo event) {
-        // 参数里带 worldbox. 前缀的是「语言键」而不是人话（item 296：野兽种类 / 袭城结果 /
-        // 空城都改成传键），先各自翻一遍再塞进模板；老日志里的中文/数字参数原样透传。
-        List<String> raw = event.params();
-        Object[] params = new Object[raw.size()];
-        for (int i = 0; i < params.length; i++) {
-            String param = raw.get(i);
-            params[i] = param != null && param.startsWith("worldbox.")
-                    ? Component.translatable(param) : param;
-        }
-        return Component.translatable(event.messageKey(), params).getString();
+        // 语言键参数的翻法三处共用（见 {@link com.yumo233.worldbox.net.EventText}）
+        return Component.translatable(event.messageKey(), com.yumo233.worldbox.net.EventText.params(event.params()))
+                .getString();
     }
 
     /**

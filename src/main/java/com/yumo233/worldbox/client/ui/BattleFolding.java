@@ -87,19 +87,24 @@ public final class BattleFolding {
         }
         if (attack == null) {
             return Component.translatable("worldbox.panel.report_defense",
-                    defense.label(), Integer.toString((int) Math.round(defense.value())),
+                    defense.label(), Integer.toString(defense.base()),
                     factors(defense), Integer.toString((int) Math.round(defense.value()))).getString();
         }
         if (defense == null) {
             return Component.translatable("worldbox.panel.report_attack",
-                    attack.label(), Integer.toString((int) Math.round(attack.value()))).getString();
+                    attack.label(), Integer.toString(attack.base()),
+                    factors(attack), Integer.toString((int) Math.round(attack.value()))).getString();
         }
-        String verdict = Component.translatable(attack.value() >= defense.value()
+        // jitter 区间一重叠，胜负就不该说死（±20% 的抖动能把结论翻过来）
+        boolean overlap = attack.low() <= defense.high() && defense.low() <= attack.high();
+        String verdict = Component.translatable(overlap ? "worldbox.panel.verdict_uncertain"
+                : attack.value() >= defense.value()
                 ? "worldbox.panel.verdict_attack" : "worldbox.panel.verdict_defense").getString();
         return Component.translatable("worldbox.panel.report_both",
-                attack.label(), Integer.toString((int) Math.round(attack.value())),
+                attack.label(), Integer.toString(attack.base()),
                 factors(attack), Integer.toString((int) Math.round(attack.value())),
-                defense.label(), Integer.toString((int) Math.round(defense.value())),
+                defense.label(), Integer.toString(defense.base()),
+                factors(defense), Integer.toString((int) Math.round(defense.value())),
                 verdict).getString();
     }
 

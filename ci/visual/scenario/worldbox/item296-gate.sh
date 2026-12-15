@@ -71,20 +71,24 @@ else
 fi
 
 # ---- G5 被挤掉的名牌退化成纹章点（接线 + 读数） ----
-wired=$(grep -ac 'badges.add(badgeOf' "$HERE/../../../../src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java" 2>/dev/null)
+# 真接线 = badgesForDropped 既有定义（1）又有渲染处调用（1）
+wired=$(grep -ac 'badgesForDropped' "$HERE/../../../../src/main/java/com/yumo233/worldbox/client/ui/NameplateRenderer.java" 2>/dev/null)
 badge=$(grep -a '\[probe296\] PLATE-BADGE count=' "$RESULT" | tail -1)
-count=$(echo "$badge" | sed -n 's/.*count=\\([0-9]*\\).*/\\1/p')
-ones=$(grep -ac '\[probe296\] PLATE-BADGE-ONE ' "$RESULT")
+count=$(echo "$badge" | sed -n 's/.*count=\([0-9]*\).*/\1/p')
+crowd=$(grep -a '\[probe296\] PLATE-CROWD ' "$RESULT" | tail -1)
+dropped=$(echo "$crowd" | sed -n 's/.*dropped=\([0-9-]*\).*/\1/p')
+ones=$(grep -ac '\[probe296\] PLATE-BADGE-ONE src=live ' "$RESULT")
 bad=$(grep -a '\[probe296\] PLATE-BADGE-ONE ' "$RESULT" | grep -acE 'x=-[0-9]|y=-[0-9]')
 nocolor=$(grep -a '\[probe296\] PLATE-BADGE-ONE ' "$RESULT" | grep -acE 'color=ffffff|label=\?')
-if [ "${wired:-0}" -ge 1 ] && [ "${ones:-0}" -ge 1 ] && [ "$bad" -eq 0 ] && [ "${nocolor:-0}" -eq 0 ]; then
-  pass G5 "挤不下的牌退化成纹章点" "接线=$wired 当帧活点=${count:-空} 样本=$ones 无王色或无名=$nocolor"
+if [ "${wired:-0}" -ge 1 ] && [ "${count:-0}" -ge 1 ] && [ "${dropped:-0}" -ge 1 ] && [ "$bad" -eq 0 ] && [ "${nocolor:-0}" -eq 0 ]; then
+  pass G5 "挤不下的牌退化成纹章点" "接线=$wired 当帧活点=${count:-空} 挤掉=${dropped} 无王色或无名=$nocolor"
 else
-  fail G5 "挤不下的名牌退化成纹章点" "接线=${wired:-0} count=${count:-空} 样本=${ones:-0} 坐标非法=$bad 无王色=${nocolor:-0}"
+  fail G5 "挤不下的名牌退化成纹章点" "接线=${wired:-0} count=${count:-空} 挤掉=${dropped:-空} 活点=$ones 坐标非法=$bad 无王色=${nocolor:-0} 原始=${crowd:-（空）}"
 fi
 
 if [ "$FAILS" -eq 0 ]; then
   echo "verdict=PASS" | tee -a "$OUT"
 else
   echo "verdict=FAIL fails=$FAILS" | tee -a "$OUT"
+  exit 1
 fi

@@ -76,7 +76,7 @@ probe '/worldbox probe296 log' 'LOG-CHIP'
 
 note "== 4. 点第一行：镜头该飞到那座城 =="
 probe '/worldbox probe296 camera' 'CAMERA'
-probe '/worldbox probe296 click 0' 'LOG-CLICK'
+probe '/worldbox probe296 clickcity' 'LOG-CLICK'
 probe '/worldbox probe296 camera' 'CAMERA'
 sleep 2
 shot "$OUT/04-log-click.png"

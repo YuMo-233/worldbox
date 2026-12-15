@@ -417,10 +417,11 @@
   "worldbox.panel.factors_value": "walls x%s - policy x%s - alliance x%s - jitter +-%s%%",
   "worldbox.panel.side_attack": "atk %s (%s~%s)",
   "worldbox.panel.side_defense": "def %s (%s~%s)",
-  "worldbox.panel.report_both": "%s attacks with %s (x %s) = %s, %s defends with %s -> %s",
+  "worldbox.panel.report_both": "%s attacks with %s (x %s) = %s, %s defends with %s (x %s) = %s -> %s",
   "worldbox.panel.report_defense": "%s defends with %s (x %s) = %s, nobody is coming yet",
-  "worldbox.panel.report_attack": "%s attacks with %s, no target city picked yet",
+  "worldbox.panel.report_attack": "%s attacks with %s (x %s) = %s, no target city picked yet",
   "worldbox.panel.report_none": "pick a city or an army to see the maths",
   "worldbox.panel.verdict_attack": "attacker wins",
-  "worldbox.panel.verdict_defense": "defender wins"
+  "worldbox.panel.verdict_defense": "defender wins",
+  "worldbox.panel.verdict_uncertain": "too close to call"
 }
