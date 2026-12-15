@@ -49,3 +49,22 @@
   页面与代码契约见 `GameSetupPageTest`（新卡 id、AI 宣战不进可点清单、控制条节点齐全）。
 - 云端判据：`ci/visual/scenario/worldbox/item298-ui.sh` + `item298-gate.sh`，
   只认产品日志与 DOM 文本（不读像素），运行时准备复用 `prep-item262-zh.sh`（它自己会先跑 prep-yumoai）。
+
+## 云端判据结果（visual.yml run 49464450041）
+
+`verdict=PASS`。命令：`gh workflow run visual.yml --ref <分支> -f scene=worldbox/item298-ui -f prep_script=ci/visual/scenario/worldbox/prep-item262-zh.sh -f gate_script=ci/visual/scenario/worldbox/item298-gate.sh -f lang=zh_cn -f timeout_minutes=60`。
+
+读到的数：控制条 9 格都有非零框；`1× → 总 1800 天`、`8× → 总 14400 天`（总天数与速度成正比）；
+`/worldbox time jump 360` 后当前天数推进了 412 天（跳年余下的排队推完 + 这几秒自然走的零头）；
+时长卡「20 年（7200 天）· 4× 约 60 分钟」/「剩 6780 天（约 57 分钟）」；AI 宣战卡占位句「还没接上，先摆在这儿」。
+
+两条 SKIP（云端验不到，只能本机手点）：点 HUD 档位与「+1 年」的**命中判定**——`/api/input/tap` 在没有界面时
+不发 `InputEvent.MouseButton.Pre`，HUD 的命中判定收不到（与 item262 的倍速芯片同一条约束）。
+云端改由 `/worldbox speed 8`、`/worldbox time jump 360` 推状态，断言「状态变了读数跟着变」。
+
+## 几条会绊人的事实（文档里别重复，代码注释里已写）
+
+- AUI 的 `<translation>` 节点取 DOM 文本拿到的是**键名**而不是译文：判据要读可断言的中文，得让客户端 `setText`（`detail-aiWar` 就是）。
+- 语言 JSON 掉一个逗号整份失效，屏幕上所有文字原样印成键名，而按键逐行读的测试照样绿：`LangKeysTest` 现在多一条严格 JSON 解析。
+- `/worldbox time jump` 是「先同步推一段、余下排队在接下来几秒推完」，读数要等它推完。
+- 设置页 8 张卡在 854×480（13px 档）排 4 行，第 4 行落在折叠线以下，要滚一格（与高级设置一样）。
