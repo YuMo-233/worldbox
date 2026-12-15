@@ -1,0 +1,11 @@
+钉住沙盘层种子
+
+区块生成和高度图用了两份噪波种子：高度图用生成器 setGameSeed 钉的对局种子，
+真方块用 ChunkMap 的 randomState（= level.getSeed() = 主世界世界种子）。生成器在
+fillFromNoise/buildSurface/getBaseHeight/getBaseColumn 上替换 RandomState 的做法被
+C2ME 重写的区块系统绕开，没生效。对局种子为 0 时两侧恰好一致所以以前一直绿，PR #151
+把对局种子钉成随机非 0 后翻出 (32,32) 高度图随种子变、真方块恒 67 的错位。
+
+修：SandboxLevels 改用 SandboxServerLevel，覆写 getSeed() 返回对局种子（构造期用
+ThreadLocal 递种子，因 ChunkMap 在 super() 里就调 getSeed），使 ChunkMap.randomState
+也按对局种子建，生成/地表/装饰/结构全部对齐；setGameSeed 与 invalidateCache 保留。
