@@ -38,7 +38,6 @@ NEAR_X=512; NEAR_Y=110; NEAR_Z=812; NEAR_YAW=180; NEAR_PITCH=40
 STAGE_Y=150
 PAPER_Z=512
 TAG=item294
-CITIZENS=40
 
 read_after() {  # read_after <label> <pat> <runner> <cmd>
     local label="$1" pat="$2" runner="$3" cmd="$4"
@@ -97,9 +96,9 @@ srv '/worldbox ui hud off'
 srv '/worldbox ui panel off'
 sleep 2
 
-echo "== 名册居民（40 人）=="
-# 单引号会把 $CITIZENS 原样发出去（整数参数直接报错），必须双引号；且 residentsSpawn 要玩家上下文。
-srv "/execute as @a at @s run worldbox residents spawn $CITIZENS"
+echo "== 名册居民（setup three 三城自带，不另刷）=="
+# setup three 只建 AI 王国、不把玩家绑进任何王国，residents spawn 会被拒（你还没有王国）；
+# 近景机位正对的城1 名册 191 人，够当「远处还有人」的样本，所以不从指令刷人。
 srv '/worldbox sim tick 20'
 sleep 6
 srv_read ROSTER '名册 ' '/worldbox residents count'

@@ -42,6 +42,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.system.MemoryUtil;
 
@@ -161,6 +162,24 @@ public final class ResidentRenderer {
     private static float statMidNearest = Float.MAX_VALUE;
     private static float statMidFarthest;
 
+    // 最近一帧的相机 / 视口数据：只给 {@link #midDistanceLine()} 的可见锚点现算用，不改绘制。
+    private static final Matrix4f LAST_MODEL_VIEW = new Matrix4f();
+    private static final Matrix4f LAST_PROJECTION = new Matrix4f();
+    private static final Vector4f ANCHOR_PROBE = new Vector4f();
+    private static boolean lastFrameValid;
+    private static boolean lastFrameOverview = true;
+    private static View[] lastViews;
+    private static double lastCamX;
+    private static double lastCamY;
+    private static double lastCamZ;
+    private static float lastYawDeg;
+    private static float lastPixelsPerBlock;
+    private static float lastNearRadius;
+    private static int lastWindowW;
+    private static int lastWindowH;
+    /** 锚点读数里最多列几个坐标（够门禁抽检用，别把日志撑爆）。 */
+    private static final int MAX_ANCHORS = 24;
+
     /** 画不画人（{@code /worldbox view residents off}）。关掉时三档统计照算，只是不落笔 —— 取证时
      * 同一机位拍「有人的」和「没人的」两张，差出来的就是居民像素，也顺手当性能对照。 */
     private static boolean enabled = true;
@@ -223,15 +242,71 @@ public final class ResidentRenderer {
      * 真地交给纸片档画的人，动画背景造不出这个数，故门禁用它证明「近景远处还有人」。</p>
      */
     public static String midDistanceLine() {
+        String head;
         if (statMid <= 0) {
-            return "居民距离 纸片=0 远段=0 最近=- 最远=-";
+            head = "居民距离 纸片=0 远段=0 最近=- 最远=-";
+        } else {
+            // 俯瞰段 statMid 有值但没有逐人距离（未走近景分支），距离位输出 "-"，别打出 Float.MAX_VALUE。
+            String nearest = statMidNearest == Float.MAX_VALUE ? "-" : String.format(java.util.Locale.ROOT, "%.0f", statMidNearest);
+            String farthest = statMidFarthest > 0.0f ? String.format(java.util.Locale.ROOT, "%.0f", statMidFarthest) : "-";
+            head = String.format(java.util.Locale.ROOT,
+                    "居民距离 纸片=%d 远段=%d 最近=%s 最远=%s",
+                    statMid, statMidFar, nearest, farthest);
         }
-        // 俯瞰段 statMid 有值但没有逐人距离（未走近景分支），距离位输出 "-"，别打出 Float.MAX_VALUE。
-        String nearest = statMidNearest == Float.MAX_VALUE ? "-" : String.format(java.util.Locale.ROOT, "%.0f", statMidNearest);
-        String farthest = statMidFarthest > 0.0f ? String.format(java.util.Locale.ROOT, "%.0f", statMidFarthest) : "-";
-        return String.format(java.util.Locale.ROOT,
-                "居民距离 纸片=%d 远段=%d 最近=%s 最远=%s",
-                statMid, statMidFar, nearest, farthest);
+        return head + " " + anchorLine();
+    }
+
+    /**
+     * 上一帧「真会被着色器画出来、且落在视锥内」的纸片锚点（它们在世界里的投影点，设备像素）。
+     *
+     * <p>档位计数只说明有多少人被分了档，不说明他们在相机前面 / 屏幕上有没有像素；
+     * 这条读数把每个纸片人的锚点投到屏幕坐标，门禁再拿「居民 off / on」两张图在这些锚点小窗里
+     * 做差分 —— 有变化才叫画出来了。判定照抄 {@code sprite.vsh}：近景模型不算纸片，
+     * 水平距离 {@code dxz < NearCullRadius} 的人着色器直接丢，不算。</p>
+     */
+    private static String anchorLine() {
+        if (!lastFrameValid || lastFrameOverview || lastViews == null || lastWindowW <= 0 || lastWindowH <= 0) {
+            return "窗口=0x0 锚点=0:";
+        }
+        float[] basis = new float[4];
+        SpriteMath.uprightBasis(lastYawDeg, basis);
+        // 纸片贴地沿屏幕「上」方向铺 1.85 格（sprite.vsh：world.y = Anchor.y），锚点取纸片中间。
+        final float mid = 0.925f;
+        StringBuilder coords = new StringBuilder();
+        int total = 0;
+        int listed = 0;
+        for (View v : lastViews) {
+            float dx = (float) (v.x - lastCamX);
+            float dz = (float) (v.z - lastCamZ);
+            float dy = (float) (v.feetY - lastCamY);
+            float dist = (float) Math.sqrt(dx * dx + dy * dy + dz * dz);
+            float px = lastPixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
+            if (dist <= lastNearRadius && px >= NEAR_MIN_PIXELS) {
+                continue;
+            }
+            if (Math.sqrt(dx * dx + dz * dz) < lastNearRadius) {
+                continue;
+            }
+            ANCHOR_PROBE.set(v.x + mid * basis[2], v.feetY, v.z + mid * basis[3], 1.0f);
+            ANCHOR_PROBE.mul(LAST_MODEL_VIEW).mul(LAST_PROJECTION);
+            float w = ANCHOR_PROBE.w;
+            if (w <= 1.0e-4f) {
+                continue;
+            }
+            float nx = ANCHOR_PROBE.x / w;
+            float ny = ANCHOR_PROBE.y / w;
+            float nz = ANCHOR_PROBE.z / w;
+            if (nx < -1.0f || nx > 1.0f || ny < -1.0f || ny > 1.0f || nz < -1.0f || nz > 1.0f) {
+                continue;
+            }
+            total++;
+            if (listed < MAX_ANCHORS) {
+                coords.append(' ').append(Math.round((nx * 0.5f + 0.5f) * lastWindowW))
+                        .append(',').append(Math.round((1.0f - (ny * 0.5f + 0.5f)) * lastWindowH));
+                listed++;
+            }
+        }
+        return "窗口=" + lastWindowW + "x" + lastWindowH + " 锚点=" + total + ":" + coords;
     }
 
     // ---------------------------------------------------------------- 模型（懒烘焙）
@@ -287,6 +362,7 @@ public final class ResidentRenderer {
 
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
+        lastFrameValid = false;
         if (snapshot == null || minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)) {
             releaseBatches();
             return;
@@ -302,6 +378,7 @@ public final class ResidentRenderer {
         statPlayerSkin = skinTotalPlayer;
         statDefaultSkin = skinTotalDefault;
         if (views.length == 0) {
+            lastFrameValid = false;
             releaseBatches();
             return;
         }
@@ -336,11 +413,16 @@ public final class ResidentRenderer {
                 float distSq = dx * dx + dy * dy + dz * dz;
                 float dist = (float) Math.sqrt(distSq);
                 float px = pixelsPerBlock * PERSON_HEIGHT / Math.max(1.0f, dist);
+                float dxz = (float) Math.sqrt(dx * dx + dz * dz);
                 if (dist <= nearRadius && px >= NEAR_MIN_PIXELS) {
                     statNear++;
                     if (enabled) {
                         NEAR.add(resident.near());
                     }
+                } else if (dxz < nearRadius) {
+                    // 照着色器口径算：sprite.vsh 对水平距离 < NearCullRadius 的纸片直接丢顶点（不出像素）。
+                    // 三维距离看着远（头顶上下方的）、水平却还在近景圈里的这种人，记跳过而不是纸片。
+                    statSkipped++;
                 } else {
                     // Item 294：比 2 像素还小的人不再整批丢掉，交给纸片档（MinSpritePixels 抬到 2 像素）继续画。
                     statMid++;
@@ -362,6 +444,21 @@ public final class ResidentRenderer {
             statMid = views.length;
             statSkipped = 0;
         }
+
+        // 记下本帧的相机 / 视口，给 midDistanceLine() 现算可见锚点（只读快照值，不参与绘制）。
+        LAST_MODEL_VIEW.set(modelView);
+        LAST_PROJECTION.set(projection);
+        lastViews = views;
+        lastCamX = cameraPos.x;
+        lastCamY = cameraPos.y;
+        lastCamZ = cameraPos.z;
+        lastYawDeg = camera.getYRot();
+        lastPixelsPerBlock = pixelsPerBlock;
+        lastNearRadius = nearRadius;
+        lastWindowW = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getWidth();
+        lastWindowH = minecraft.getWindow() == null ? 0 : minecraft.getWindow().getHeight();
+        lastFrameOverview = overview;
+        lastFrameValid = true;
 
         if (enabled) {
             drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
