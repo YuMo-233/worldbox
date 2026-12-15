@@ -142,7 +142,8 @@ log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9
 tap_rect '#ctl-year' || true
 sleep 2
 srv '/worldbox time jump 360'
-sleep 2
+# time jump 把大部分天数排队，在接下来几秒内推完，等它推完再读数。
+sleep 15
 log_text | grep -a '控制条 快进一年' | tail -1 | sed 's/^/  /;s/$/\n/' | tr -d '\n' | tee -a "$RESULT"
 note ""
 log_text | grep -aF '[worldbox] 时长' | tail -1 | sed -n 's/.*当前天=\([0-9]*\).*/  快进后 天=\1/p' | tee -a "$RESULT"

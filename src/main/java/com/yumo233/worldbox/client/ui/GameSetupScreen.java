@@ -486,6 +486,9 @@ public class GameSetupScreen extends ApricityScreen {
                         Long.toString(GameDuration.remainingMinutes(state.day(), minutes, speed)));
         setText("detail-duration", total);
         setText("duration-now", now);
+        // AI 宣战卡的占位句同样由客户端填：AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，
+        // 判据要靠这一段读到可断言的中文，所以走 setText。
+        setText("detail-aiWar", HudText.tr("worldbox.hud.setup.ai_war.pending"));
         // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
         if (!total.equals(lastDurationTotal) || !now.equals(lastDurationNow)) {
             lastDurationTotal = total;

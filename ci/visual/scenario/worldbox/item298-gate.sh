@@ -60,8 +60,8 @@ if eight:
     if base:
         d0, t0, s0 = base[-1]
         if s0:
-            # 同样多的现实分钟，速度越高走过的游戏天数越少 → 总天数与速度成反比
-            expected = t0 * s0 / s8
+            # 同一段现实分钟里，速度越高走过的游戏天数越多 → 总天数与速度成正比
+            expected = t0 * s8 / s0
             fails += say(abs(t8 - expected) <= max(2, expected * 0.03),
                          "总天数随速度等比变：%d×→%d 天，%d×→%d 天（应约 %d）" % (s0, t0, s8, t8, round(expected)))
     else:
@@ -100,9 +100,11 @@ case "$jump" in
   no-reading) fail "+1 年：日志里没有快进前后的天数读数" ;;
   *) set -- $jump
      delta="$1"; hit="$2"
+     # time jump 是「先同步推一段，剩下的排队在接下来几秒内推完」，跳完再等十几秒，
+     # 这中间还在 8× 上自然走，所以给到 350~450 的窗口。
      if [ "$delta" -eq 360 ]; then pass "+1 年跳了 360 天（有一年 = 360 天口径）";
-     elif [ "$delta" -ge 350 ] && [ "$delta" -le 400 ]; then pass "+1 年跳了 ${delta} 天（≈360，允许运行中的零头）";
-     else fail "+1 年只跳了 ${delta} 天（应 360）"; fi
+     elif [ "$delta" -ge 350 ] && [ "$delta" -le 450 ]; then pass "+1 年跳了 ${delta} 天（360 里还排着队 + 这几秒自然走的零头）";
+     else fail "+1 年只跳了 ${delta} 天（应 360 天）"; fi
      if [ "$hit" = hit ]; then
        pass "点 +1 年那一下产品打了「控制条 快进一年」"
      else
@@ -139,10 +141,10 @@ fi
 if echo "$dur_now" | grep -q "剩"; then pass "时长卡剩余读数在：$dur_now"; else fail "时长卡剩余读数读不到（拿到：${dur_now:-空}）"; fi
 if [ -n "$dur_log" ]; then pass "产品探针行在：$(echo "$dur_log" | sed 's/^ *//')"; else fail "日志里没有「[worldbox] 时长卡」探针行"; fi
 ai_war=$(txt 01p detail-aiWar)
-if echo "$ai_war" | grep -q "暂未开放\|not wired up"; then
-  pass "AI 宣战卡明说还没接上：$ai_war"
+if [ -n "$ai_war" ] && ! echo "$ai_war" | grep -q "^worldbox\."; then
+  pass "AI 宣战卡的占位句由客户端填成译文了：$ai_war"
 else
-  fail "AI 宣战卡没写「暂未开放」（拿到：${ai_war:-空}）"
+  fail "AI 宣战卡没有译文（DOM 拿到的是键名，setText 没生效？）：${ai_war:-空}"
 fi
 
 echo "----"
