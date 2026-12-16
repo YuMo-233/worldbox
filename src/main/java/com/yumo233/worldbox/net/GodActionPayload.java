@@ -8,17 +8,19 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * 上帝面板按钮（客户端 → 服务端）：只带一个「按了哪个」的协议值（{@link com.yumo233.worldbox.god.GodActionKind#id()}）。
+ * 上帝能力（客户端 → 服务端）：带「按了哪个」的协议值（{@link com.yumo233.worldbox.god.GodActionKind#id()}），
+ * 以及可选的光标落点（Item 299 瞄准态）。
  *
- * <p><b>包里没有任何坐标 / 目标 / 数量</b>：落点由服务端按玩家视线取，城由服务端按「当前选中」
- * 取，半径 / 强度走各服务自己的默认值。这样面板点一下和敲一条 {@code /worldbox} 指令走的是
- * 同一条服务端路径，客户端就算乱发也改不了口径（跟外交面板「包里没有以谁的名义」同一个理由）。</p>
+ * <p><b>落点只是输入，不是决定</b>：瞄准态里左键点的位置由客户端按光标射线算出来带上来，
+ * 服务端在 {@link com.yumo233.worldbox.god.GodActionService} 里仍按同样的口径复核、夹住
+ * （越界 / 太远 / 没权限都不生效），客户端乱发坐标改不了任何口径。不需要落点的能力
+ * （撤销 / 扩张 / 进攻 / 旁观开关）带 {@code hasPoint=false}，服务端忽略坐标。</p>
  *
  * <p><b>权限不在包里判</b>：{@link com.yumo233.worldbox.god.GodActionService} 拿到玩家后仍走
  * {@code GodPermissions}（{@code GodAccess} 那一条规则）。面板能不能显示是另一件事
  * （客户端读快照的 {@code godAllowed}），显示与否都不能当作许可。</p>
  */
-public record GodActionPayload(String action) implements CustomPacketPayload {
+public record GodActionPayload(String action, boolean hasPoint, int x, int z) implements CustomPacketPayload {
 
     public static final CustomPacketPayload.Type<GodActionPayload> TYPE =
             new CustomPacketPayload.Type<>(ResourceLocation.fromNamespaceAndPath(WorldBoxMod.MODID, "god_action"));
@@ -35,12 +37,27 @@ public record GodActionPayload(String action) implements CustomPacketPayload {
         }
     }
 
+    /** 不带落点的动作包（点-less 能力 / 旧口径）。 */
+    public GodActionPayload(String action) {
+        this(action, false, 0, 0);
+    }
+
     private static void write(RegistryFriendlyByteBuf buf, GodActionPayload payload) {
         buf.writeUtf(payload.action, MAX_ACTION_BYTES);
+        buf.writeBoolean(payload.hasPoint);
+        if (payload.hasPoint) {
+            buf.writeVarInt(payload.x);
+            buf.writeVarInt(payload.z);
+        }
     }
 
     private static GodActionPayload read(RegistryFriendlyByteBuf buf) {
-        return new GodActionPayload(buf.readUtf(MAX_ACTION_BYTES));
+        String action = buf.readUtf(MAX_ACTION_BYTES);
+        boolean hasPoint = buf.readBoolean();
+        if (!hasPoint) {
+            return new GodActionPayload(action);
+        }
+        return new GodActionPayload(action, true, buf.readVarInt(), buf.readVarInt());
     }
 
     @Override

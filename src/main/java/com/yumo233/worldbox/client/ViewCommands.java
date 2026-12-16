@@ -125,6 +125,30 @@ public final class ViewCommands {
                                                 IntegerArgumentType.getInteger(context, "y")))))
                         .then(Commands.literal("off")
                                 .executes(context -> godHoverOff(context.getSource()))))
+                // Item 299：上帝能力瞄准态的取数 / 投递口。落点必须是光标射线算出来的，
+                // 云端 Xvfb 没有真鼠标，需要一个真投递的入口（点 = GUI 逻辑像素）。
+                .then(Commands.literal("aim")
+                        .then(Commands.literal("status")
+                                .executes(context -> aimStatus(context.getSource())))
+                        .then(Commands.literal("cursor")
+                                .then(Commands.argument("x", IntegerArgumentType.integer())
+                                        .then(Commands.argument("y", IntegerArgumentType.integer())
+                                                .executes(context -> aimCursor(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                        IntegerArgumentType.getInteger(context, "y")))))
+                                .then(Commands.literal("off")
+                                        .executes(context -> aimCursorOff(context.getSource()))))
+                        // 按 GLFW 键号投一次短按（走真手势状态机）：云端只有左键入口，右键取消用它
+                        .then(Commands.literal("tap")
+                                .then(Commands.argument("button", IntegerArgumentType.integer())
+                                        .executes(context -> aimTap(context.getSource(),
+                                            IntegerArgumentType.getInteger(context, "button"), -1, -1))
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                                        .executes(context -> aimTap(context.getSource(),
+                                                                IntegerArgumentType.getInteger(context, "button"),
+                                                                IntegerArgumentType.getInteger(context, "x"),
+                                                                IntegerArgumentType.getInteger(context, "y"))))))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -330,6 +354,52 @@ public final class ViewCommands {
         return 1;
     }
 
+    /** {@code /worldbox view aim status}：瞄准态读数（判据读这一条，别去读画面）。 */
+    private static int aimStatus(CommandSourceStack source) {
+        String line = "瞄准态 " + com.yumo233.worldbox.client.ui.GodAim.status();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view aim cursor <x> <y>}：把瞄准态的光标钉在 GUI (x,y)（云端没有真鼠标）。 */
+    private static int aimCursor(CommandSourceStack source, int x, int y) {
+        com.yumo233.worldbox.client.ui.GodAim.setPointer(x, y);
+        String line = "瞄准态 光标 钉在=" + x + "," + y;
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view aim cursor off}：收掉注入的光标（回到真鼠标）。 */
+    private static int aimCursorOff(CommandSourceStack source) {
+        com.yumo233.worldbox.client.ui.GodAim.clearPointer();
+        String line = "瞄准态 光标 已收掉（回到真鼠标）";
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox view aim tap <button> [<x> <y>]}：只给 button 时点取屏幕中心（云端脚本常用），
+     * 落点仍由光标射线算，服务端照常复核。
+     *
+     * <p>{@code button} 是 GLFW 键号（左 0 / 右 1）。云端脚手架的 {@code /api/input/tap} 只有左键，
+     * 瞄准态的「右键取消」在脚本那头按不出来，所以用这个口子——它进的是和真人右键<b>同一个</b>
+     * {@code finishGesture} → {@code GodAim#tap} 分支。</p>
+     */
+    private static int aimTap(CommandSourceStack source, int button, int x, int y) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (x < 0 || y < 0) {
+            x = minecraft.getWindow().getGuiScaledWidth() / 2;
+            y = minecraft.getWindow().getGuiScaledHeight() / 2;
+        }
+        boolean taken = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugTapButton(button, x, y);
+        String line = "瞄准态 短按 button=" + button + " 点=" + x + "," + y + " 被接管=" + taken;
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
     /**
      * 右键/左键拖拽取证口（ADR 0021 之前是 G114-6/-7，语义已反过来）：模拟一次
      * 「按下 → 拖动 → 松开」，走的是真实手势同一条路径。

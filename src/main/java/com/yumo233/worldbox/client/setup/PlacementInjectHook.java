@@ -5,6 +5,7 @@ import com.mojang.logging.LogUtils;
 import net.minecraft.client.Minecraft;
 
 import com.yumo233.worldbox.client.ui.GodPanel;
+import com.yumo233.worldbox.client.ui.GodAim;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -102,17 +103,22 @@ public final class PlacementInjectHook {
      * 两个界面都靠这一个槽收脚本点击，所以必须在这里串起来，不能各挂各的。</p>
      */
     private static boolean click(double guiX, double guiY, int button) {
-        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
-            return false;
-        }
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.screen != null) {
             return false;
         }
+        if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+            // Item 299：瞄准态里右键 = 取消瞄准（别的右键仍交回脚手架默认路径）
+            return GodAim.tap(minecraft, guiX, guiY, button);
+        }
         if (PlacementInput.placementActive(minecraft) && PlacementInput.handleClick(guiX, guiY, button)) {
             return true;
         }
-        return GodPanel.tap(guiX, guiY);
+        if (GodPanel.tap(guiX, guiY)) {
+            return true;
+        }
+        // Item 299：面板没吃掉的那一击再看瞄准态（左键 = 按光标射线落点）
+        return GodAim.tap(minecraft, guiX, guiY, button);
     }
 
     private static Object defaultValue(Class<?> returnType) {

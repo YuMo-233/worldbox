@@ -108,8 +108,24 @@ public final class SandboxInputHandler {
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
                     CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                             minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))) {
-                event.setCanceled(true);
-                return;
+                    event.setCanceled(true);
+                    return;
+            }
+            // Item 299：瞄准态里左右键都归瞄准态（左键落点 / 右键取消）。
+            // 这一句必须放在面板 / 日志 / 控制条判定**之后**、相位门**之前**：面板上的点先给面板，
+            // 世界里的点才归瞄准态；近景段手势状态机整段不接管，不在这一拦就永远轮不到瞄准态。
+            if (event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
+                    || event.getButton() == InputConstants.MOUSE_BUTTON_RIGHT) {
+                double aimGuiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+                double aimGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+                if (GodAim.tap(minecraft, aimGuiX, aimGuiY,
+                        event.getButton() == InputConstants.MOUSE_BUTTON_LEFT ? 0 : 1)) {
+                    // 这一下被瞄准态吃掉：别顺手再去点城 / 取消放置预览
+                    event.setCanceled(true);
+                    return;
+                }
             }
             if (!gestureAllowed(minecraft)) {
                 // 近景段 / 离开沙盘：整段交还原版，手上的手势就地作废
@@ -322,12 +338,32 @@ public final class SandboxInputHandler {
         if (wasDragging) {
             return;
         }
+        Minecraft aimMinecraft = Minecraft.getInstance();
         if (SandboxDragButtons.clickSelectButton(pressed)) {
-            pickAt(Minecraft.getInstance(), x, y);
+            // Item 299：瞄准态里左键 = 按光标射线落点（不走点选城）
+            if (GodAim.tap(aimMinecraft, guiX(aimMinecraft, x), guiY(aimMinecraft, y), pressed)) {
+                return;
+            }
+            pickAt(aimMinecraft, x, y);
             return;
         }
-        // 右键短按：只取消放置预览（不点选、不平移）；右键长拖是平移，走不到这儿
+        // 右键短按：瞄准态里先取消瞄准（Item 299）；否则取消放置预览（不点选、不平移）
+        if (GodAim.tap(aimMinecraft, guiX(aimMinecraft, x), guiY(aimMinecraft, y), pressed)) {
+            return;
+        }
         com.yumo233.worldbox.client.setup.PlacementInput.cancelPreview();
+    }
+
+    /** 窗口像素 → GUI 逻辑像素（横）。 */
+    private static double guiX(Minecraft minecraft, double windowX) {
+        return CameraDragMath.windowToGui(windowX,
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+    }
+
+    /** 窗口像素 → GUI 逻辑像素（纵）。 */
+    private static double guiY(Minecraft minecraft, double windowY) {
+        return CameraDragMath.windowToGui(windowY,
+                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
     }
 
     /** 清手势状态（切段 / 关界面 / 离开沙盘都走这儿）。 */
@@ -482,6 +518,34 @@ public final class SandboxInputHandler {
         LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
                 "拖拽手势 button=%d 位移=(%.1f,%.1f) 已接管（右键平移，松手不点选）",
                 pressed, dxPixels, dyPixels));
+        return true;
+    }
+
+    /**
+     * 模拟一次短按（GUI 逻辑像素 + GLFW 键号），走真手势状态机（按下 → 松开 → {@link #finishGesture}）。
+     *
+     * <p>云端脚手架的 {@code /api/input/tap} 只会发左键，瞄准态的「右键取消」没法从脚本那头按出来，
+     * 所以给 {@code /worldbox view aim} 留了这一个口子：它进的是和真人右键<b>同一个</b>
+     * {@code finishGesture} → {@link GodAim#tap} 分支，不是绕过产品逻辑直接改状态。</p>
+     */
+    public static boolean debugTapButton(int button, double guiX, double guiY) {
+        Minecraft minecraft = Minecraft.getInstance();
+        double wx = guiX * minecraft.getWindow().getScreenWidth()
+                / (double) minecraft.getWindow().getGuiScaledWidth();
+        double wy = guiY * minecraft.getWindow().getScreenHeight()
+                / (double) minecraft.getWindow().getGuiScaledHeight();
+        reset();
+        if (!gestureAllowed(minecraft)) {
+            LOGGER.info("[worldbox] 短按注入 button={} 未接管（{}）", button, ViewPhase.describe(minecraft));
+            return false;
+        }
+        beginGesture(button, wx, wy);
+        if (pressedButton == null) {
+            reset();
+            LOGGER.info("[worldbox] 短按注入 button={} 未接管（不是左右键，交还原版）", button);
+            return false;
+        }
+        finishGesture(button, wx, wy);
         return true;
     }
 

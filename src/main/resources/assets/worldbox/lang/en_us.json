@@ -357,6 +357,7 @@
   "worldbox.god.action.view_god_on": "Spectate",
   "worldbox.god.action.view_god_off": "Land",
   "worldbox.god.msg.sent": "Sent: %s",
+  "worldbox.god.msg.aim": "Aiming: left-click to place / right-click to cancel (%s)",
   "worldbox.log.creature_killed": "%s was \u00a76killed\u00a7r (%s)",
   "worldbox.log.creature_killed_resident": "%s \u00a76killed\u00a7r %s of %s",
   "worldbox.log.raid_started": "Bandits are marching on %s: \u00a76%s\u00a7r of them",

@@ -385,6 +385,46 @@ dbg_rect_dump() { # tag mark
   fi
   note "  【DBG-RECT-DISASTER】$1 快捷栏格原文=$(god_info | grep -oE '快捷栏格=[^ ]+ slots=[0-9]+ ids=[^ ]*' | head -1)"
 }
+# Item 299：选中即进入瞄准态，点能力格不再立刻执行，要再在世界里左键落点。
+# 旧断言一个字不放宽：点完能力格后补一次「瞄准 → 左键落点」，收据照旧拿到。
+aim_land_if_armed() { # <id> <mark 之前的日志行数>（必须在 tap_at 之后调：arm 是那一下点出来的）
+  local line i st state gw gh wx wy resp landed ty
+  for i in $(seq 1 20); do
+    line=$(client_log | tail -n +$(( $2 + 1 )) | grep -a '瞄准 进入' | tail -1)
+    [ -n "${line:-}" ] && break
+    sleep 0.05
+  done
+  [ -z "${line:-}" ] && return 0
+  note "  [B] 选中即瞄准：$(printf '%s' "$line" | sed 's/^.*\[worldbox\] //')"
+  # 选中只是进了瞄准态，还要在世界里左键落点才执行（Item 299）。落点取光标射线，所以这一点既要
+  # 避开贴底的上帝面板，又得让射线真打到地面：俯瞰段是正交，屏幕上哪一点都打得到地，取上 1/6；
+  # 近景段是透视，屏幕上方看出去可能打到天上（ScreenRay.pick 返回 null → 未发），改取屏幕正中。
+  st=$(client_log | grep -a '操控 视角段=' | tail -1)
+  case "$st" in
+    *NEAR*) ty="center" ;;
+    *) ty="top" ;;
+  esac
+  state=$(h_get "$B_PORT" /api/screen/state 2>/dev/null | grep -oE '"(width|height)":[0-9]+' | tr '\n' ' ')
+  gw=$(printf '%s' "$state" | sed -n 's/.*"width":\([0-9]*\).*/\1/p')
+  gh=$(printf '%s' "$state" | sed -n 's/.*"height":\([0-9]*\).*/\1/p')
+  gw=${gw:-427}
+  gh=${gh:-240}
+  wx=$(( gw / 2 ))
+  if [ "$ty" = "center" ]; then wy=$(( gh / 2 )); else wy=$(( gh / 6 )); fi
+  resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$wx,\"y\":$wy}")
+  landed=""
+  for i in $(seq 1 30); do
+    landed=$(client_log | tail -n +$(( $2 + 1 )) | grep -a '瞄准 落点=.*已发' | tail -1)
+    [ -n "${landed:-}" ] && break
+    sleep 0.1
+  done
+  if [ -n "${landed:-}" ]; then
+    note "  [B] 左键落点：$(printf '%s' "$landed" | sed 's/^.*\[worldbox\] //')"
+  else
+    note "  【失败】瞄准态左键未发出（点 ($wx,$wy) 档=$ty 回包=$resp 视角=$st）"
+  fi
+  return 0
+}
 tap_elem() { # id label
   local cx cy
   # 云端 AUI 调试服只挂 devtools/toast.html 一个 active 文档，god 面板文档不在 Target.list 里，
@@ -393,11 +433,14 @@ tap_elem() { # id label
   # `read` 对空输入会把变量落成空串、但**返回非零**；这里显式再判一次非空，
   # 别让 read 的返回码被当成「读到了」（旧写法就是这么点到 (0,0) 的）。
   local box
+  local aim_mark
   box=$(god_hitbox "$1")
+  aim_mark=$(client_log | wc -l)
   # 注意：read 不能放进 ( ) 子 shell —— 子 shell 里赋的值回不到父 shell，
   # cx/cy 恒为空，这段就永远退到 DOM.click（云端恒失败）。
   if [ -n "${box:-}" ] && read -r cx cy <<<"$box" && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
     tap_at "$cx" "$cy" "$2" || return 1
+    aim_land_if_armed "$1" "$aim_mark" || true
     return 0
   fi
   case "$1" in

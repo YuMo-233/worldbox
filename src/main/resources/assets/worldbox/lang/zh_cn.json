@@ -361,6 +361,7 @@
   "worldbox.god.action.view_god_on": "旁观",
   "worldbox.god.action.view_god_off": "落地",
   "worldbox.god.msg.sent": "已发出：%s",
+  "worldbox.god.msg.aim": "瞄准：左键落点 / 右键取消（%s）",
   "worldbox.log.creature_killed": "%s \u00a76没了\u00a7r（%s）",
   "worldbox.log.creature_killed_resident": "%s \u00a76咬死了\u00a7r %s（%s）",
   "worldbox.log.raid_started": "\u00a76强盗\u00a7r朝 %s 来了：一共 %s 个",
