@@ -100,9 +100,50 @@ public final class SetupPresets {
 
     public static final int LARGE_DETAIL_FONT_PX = 12;
 
+    /**
+     * 明细字号下限：卡头塞不下时明细逐档降，降到这档就停，再长的文案交给 CSS 省略号。
+     * 低于 6px 注解就失去可读性，所以只降这一档，不无限缩。
+     */
+    public static final int MIN_DETAIL_FONT_PX = 6;
+
     /** 明细字号：跟着卡头的标题档走，永远比标题小一档。 */
     public static int detailFontPx(int titleFontPx) {
         return titleFontPx >= LARGE_FONT_PX ? LARGE_DETAIL_FONT_PX : SMALL_DETAIL_FONT_PX;
+    }
+
+    /**
+     * 卡头真会画出来的明细字号：先按 {@link #detailFontPx} 那档，标题 + 4px + 明细塞不下就逐档降到
+     * {@link #MIN_DETAIL_FONT_PX}，返回第一个放得下的档。
+     *
+     * <p>单测按它量宽、{@link GameSetupScreen} 按它设行内字号，保证「量出来的宽」与「画出来的宽」是同一把尺子。</p>
+     */
+    public static int effectiveDetailFontPx(String fieldKey, String value, int fontPx, Phrase phrase) {
+        String detail = cardDetail(fieldKey, value, phrase);
+        double titleWidth = textWidth(cardTitle(fieldKey, phrase), fontPx) + HEAD_GAP;
+        double limit = cardHeadWidthLimit(fontPx);
+        for (int px = detailFontPx(fontPx); px >= MIN_DETAIL_FONT_PX; px--) {
+            if (titleWidth + textWidth(detail, px) <= limit) {
+                return px;
+            }
+        }
+        return MIN_DETAIL_FONT_PX;
+    }
+
+    /**
+     * 任意一段明细文字能用的最大字号：从名义档逐档降到 {@link #MIN_DETAIL_FONT_PX}，都不行就返回下限。
+     *
+     * <p>量宽用的明细与画出来的明细必须是**同一条**译文，所以「本局时长」「AI 宣战」这两张只读卡的
+     * 明细（正文由 {@link GameSetupScreen} 按运行值拼）也要走这里，不能直接用 {@link #detailFontPx}。</p>
+     */
+    public static int detailFontPxFor(String title, String detail, int fontPx) {
+        double titleWidth = textWidth(title, fontPx) + HEAD_GAP;
+        double limit = cardHeadWidthLimit(fontPx);
+        for (int px = detailFontPx(fontPx); px >= MIN_DETAIL_FONT_PX; px--) {
+            if (titleWidth + textWidth(detail, px) <= limit) {
+                return px;
+            }
+        }
+        return MIN_DETAIL_FONT_PX;
     }
 
     /** 两档的分界视口高，与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛。 */
@@ -210,7 +251,7 @@ public final class SetupPresets {
     public static double cardHeadWidth(String fieldKey, String value, int fontPx, Phrase phrase) {
         return textWidth(cardTitle(fieldKey, phrase), fontPx)
                 + HEAD_GAP
-                + textWidth(cardDetail(fieldKey, value, phrase), detailFontPx(fontPx));
+                + textWidth(cardDetail(fieldKey, value, phrase), effectiveDetailFontPx(fieldKey, value, fontPx, phrase));
     }
 
     /** 该字号档下的卡头可用宽。 */
@@ -219,12 +260,19 @@ public final class SetupPresets {
     }
 
     /**
-     * 放不下时按工单的顺序退让：先去掉「×」两侧空格，再把全角括号换半角。
+     * 放不下时先给明细降一档字号（{@link #effectiveDetailFontPx}）；还放不下才按工单的顺序退让：
+     * 先去掉「×」两侧空格，再把全角括号换半角。
      *
      * <p>两档都还放不下（正常数据不会：最宽的英文卡头 13px 下 173px，余量 149px）就用最紧凑那版，
      * 由 CSS 的省略号收尾，并在报告里点名——不留悄悄溢出的路径。</p>
      */
     public static String cardDetailFitted(String fieldKey, String value, int fontPx, Phrase phrase) {
+        int fitPx = effectiveDetailFontPx(fieldKey, value, fontPx, phrase);
+        String detail = cardDetail(fieldKey, value, phrase);
+        if (textWidth(cardTitle(fieldKey, phrase), fontPx) + HEAD_GAP + textWidth(detail, fitPx)
+                <= cardHeadWidthLimit(fontPx)) {
+            return detail;
+        }
         return cardDetailFitted(fieldKey, value, fontPx, cardHeadWidthLimit(fontPx), phrase);
     }
 
