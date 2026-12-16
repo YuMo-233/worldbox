@@ -20,9 +20,10 @@ public final class CityPlots {
     public static final int MIN_Y = 1;
     public static final int MAX_Y = 250;
 
-    /** 房子边长下限/上限（按 tier）。 */
-    public static final int[] HOUSE_MIN = {0, 3, 5, 9, 11};
-    public static final int[] HOUSE_MAX = {0, 5, 7, 13, 15};
+    /** 房子边长下限/上限（按 tier）。Item 297：按人高 1.8 格定标，tier4 收到 5-9 格
+     * （中位 7 约 3.9:1，最宽 9 格 = 5:1），不再是 11-15 格的巨房蚂蚁人（8.3:1）。 */
+    public static final int[] HOUSE_MIN = {0, 3, 4, 5, 5};
+    public static final int[] HOUSE_MAX = {0, 5, 6, 7, 9};
     /** 每座城的宅基地槽位总数（按 tier）。 */
     public static final int[] HOUSE_CAP = {0, 6, 8, 20, 32};
     /** 建成区半径。 */

@@ -102,7 +102,9 @@ shot_valid() {
         if [ "$attempt" -gt 3 ]; then
             printf '%s\t采样失败\t%s\n' "$name" "$ratio" >> "$RESAMPLE_FILE"
             echo "  【采样失败】$name 重拍 3 次仍有黑带（非黑比例 $ratio），本帧不进门禁判定"
-            return 0
+            # 必须返回非零：返回 0 等于「拍到了」，黑带帧会一路绿灯走进判据
+            # （判据那边再按 resample.tsv 的「采样失败」行把这一帧剔掉）。
+            return 1
         fi
         echo "  黑带帧：$name 非黑比例 $ratio，等 3 秒重拍（第 $attempt 次）"
         sleep 3

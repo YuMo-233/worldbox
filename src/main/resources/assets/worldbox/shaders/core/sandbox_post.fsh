@@ -50,6 +50,16 @@ uniform int DebugMode;        // 调试输出：0 正常，1 原样输出艺术�
 // 量化强度 0..1（由视角状态机的 progress 给）：0 = 完全不量化、直出艺术缓冲原色（近景段）；
 // 1 = 完整调色板量化 + 抖动（俯瞰段，与交付 A 逐像素一致）；中间值线性收窄抖动阈值并把结果和原色混回去。
 uniform float Quantize;
+// 本遍是不是精灵层（居民点 / 城市点 / 纸片）。精灵层是<b>标记</b>不是地形：它的颜色要原样出，
+// 不能被下面的地形分类 + 调色板映射接走。以前只靠 Quantize=0 区分，可 q=0 那条路算的是
+// mix(color, avg*dithered, 0) = color —— 看着一样，其实是巧合：地形基色表里没有的颜色
+// （居民点是亮灰白，表里最接近的是米白）照样会被类到某个基色上，明明是原色直出，
+// 只要哪天基色表或抖动系数一变，白点就变成和地形同色的格子，差分和内眼都认不出。
+uniform int SpritePass;       // 1 = 精灵层（原色直出，只叠领土），0 = 地形层
+// Item 297 ③-3：最远段（一格不足 1 像素，已改平滑采样）关掉拜耳明暗抖动。
+// 4x4 抖动图案在屏幕上已缩到亚像素，只剩噪点；关掉后盘内地形落在基色平均色上，
+// 与盘外那片不抖的平色海一致，③-3 的相邻像素抖动才能收敛。
+uniform int DitherOff;        // 1 = 关抖动（最远段亚像素档），0 = 正常抖动
 
 // 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
 // 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
@@ -119,6 +129,13 @@ void main() {
     }
 
     float q = clamp(Quantize, 0.0, 1.0);
+    if (SpritePass == 1) {
+        // 精灵层：颜色原样贴上去（像素点就是标记，不走地形的分类 / 抖动），末尾照旧叠领土。
+        vec2 spriteUv = WorldLocked > 0.5 ? uv : vUv;
+        vec4 spriteTerritory = texture(TerritoryColor, spriteUv);
+        fragColor = vec4(spriteTerritory.rgb + color * (1.0 - spriteTerritory.a), 1.0);
+        return;
+    }
 
     int baseSlot = 0;
     int best = 0;
@@ -180,11 +197,12 @@ void main() {
     }
 
     if (best == SeaIndex) {
-        // 海面：底色保留网格里按深度分层的真实水色（color），只用两档原版水色掺一点、
-        // 加一套 bayer 明暗抖动（不再用固定的两档蓝把深度盖平）。
-        vec3 sea = share >= threshold ? SeaLight : SeaDark;
-        vec3 seaOut = mix(sea, color, 0.9) * (share >= threshold ? 1.03 : 0.97);
-        fragColor = vec4(mix(color, seaOut, q), 1.0);
+        // Item 297：盘内盘外统一到同一套原水色，两条路径都是 water x 受光系数 f 直出：
+        //   盘内（这里）：顶点色就是 VoxelFarColors.water() x f，f 含深度分层与太阳因子，原样直出；
+        //   盘外：OceanPlane 的顶点色同样来自 VoxelFarColors.water()（far_voxel 原样输出）。
+        // 以前这里还要再乘一次 SeaLight/SeaDark 两档原版水色 + bayer 抖动，等于把已经带过 f 的
+        // 颜色又平方一次，盘内比盘外亮一截，棋盘边界上就是一条明暗断口。
+        fragColor = vec4(color, 1.0);
         return;
     }
 
@@ -213,7 +231,8 @@ void main() {
     // 近景段（q=0）直出艺术缓冲原色。中间值从原色直接线性过渡到最终平均色，
     // 不经过 tone（否则过渡到一半会先染上中间槽的绿色再褪回去）。
     vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
-    float dithered = slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0);
+    float dithered = DitherOff == 1 ? 1.0
+            : (slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0));
     // 近黑像素（darkVoid）在这里也保持原色：俯瞰段不换成地形平均色，后面的领土叠加照旧
     vec3 base = darkVoid ? color : mix(color, avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。

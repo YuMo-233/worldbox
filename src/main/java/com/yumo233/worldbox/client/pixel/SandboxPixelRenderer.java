@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.pixel;
 
+import java.util.Locale;
+
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -25,10 +27,13 @@ import org.lwjgl.opengl.GL11;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
+import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
+import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 
@@ -242,6 +247,8 @@ public final class SandboxPixelRenderer {
         // 每 5 秒最多打一条，形如 [far-view] mode=ortho dist=<相机离海平面高度> band=<档> vhh=<正交视野半高>。
         logFarView(minecraft, band, viewHalfHeight);
 
+        // Item 297：比例读数 —— 判据 ① 读它量「房宽 vs 人高」的像素比。
+        logScale(minecraft, band, worldLocked, pixelsPerCell);
         // Item 225：把灾害圆盘投影成屏幕矩形打一行 [disaster-region]（判据读它当采样区）。
         // 用这一帧真正的相机 / 投影矩阵（和画远景同一套），所以采样区是程序算的、不是写死的。
         {
@@ -313,6 +320,7 @@ public final class SandboxPixelRenderer {
         // ---- 第 1.5 步：精灵层画进第二张同尺寸缓冲（不量化，合成时原色叠上去）----
         // 最远段整层不画（工单 §3）：一格还不到一个屏幕像素，精灵除了脏点什么都留不下
         RenderTarget spriteTarget = null;
+        PixelDotLayer.Result farDots = null;
         if (sprites) {
             spriteTarget = ensureSpriteTarget(artWidth, artHeight);
             try {
@@ -347,7 +355,29 @@ public final class SandboxPixelRenderer {
                 RenderSystem.setShaderFogEnd(fogEnd);
                 main.bindWrite(true);
             }
+        } else if (worldLocked) {
+            // Item 297：最远段也走像素管线 —— 居民与城市画成 1x1 / 2x2 画布像素的点，
+            // 画进同一张精灵缓冲（合成时 Quantize=0，原色直出），不再直画主画面。
+            // 以前这里直画居民纸片：位置错位、不进像素管线，而且最远段没有城市点，
+            // 就成了「有人没房」。
+            spriteTarget = ensureSpriteTarget(artWidth, artHeight);
+            try {
+                spriteTarget.setClearColor(0.0F, 0.0F, 0.0F, 0.0F);
+                spriteTarget.clear(Minecraft.ON_OSX);
+                spriteTarget.copyDepthFrom(target);
+                spriteTarget.bindWrite(true);
+                RenderSystem.setShaderFogStart(1.0E7F);
+                RenderSystem.setShaderFogEnd(1.0E7F + 1.0F);
+                RenderSystem.setShaderColor(1.0F, 1.0F, 1.0F, 1.0F);
+                farDots = PixelDotLayer.render(canvasView, canvasProjection, pixelsPerCell);
+            } finally {
+                RenderSystem.setShaderFogStart(fogStart);
+                RenderSystem.setShaderFogEnd(fogEnd);
+                main.bindWrite(true);
+            }
+            ResidentRenderer.clearStats();
         } else {
+            // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
             // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
             // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
             // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
@@ -363,10 +393,42 @@ public final class SandboxPixelRenderer {
         }
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
-        composite(shader, target, artWidth, artHeight, quantize(), true, locked);
+        // Item 297 ③-3：最远段（一格不足 1 像素，已改平滑采样）关掉拜耳明暗抖动，
+        // 否则 4x4 抖动图案缩到亚像素后只剩噪点，盘内地形抖动卡不住 6.0 倍。
+        composite(shader, target, artWidth, artHeight, quantize(), true, locked, false, smooth);
         if (spriteTarget != null) {
-            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked);
+            // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
+            // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
+            composite(shader, spriteTarget, artWidth, artHeight, 0.0F, false, locked, true);
         }
+        if (farDots != null) {
+            // 落屏证据：精灵层合成完再读主画面亮白像素（居民点是亮灰白）。这是「点真画到屏幕上」
+            // 的结构读数 —— 正交俯视帧不做截图逐像素差分（像素级门禁只认透视干净帧）。
+            logPixelFar(band, farDots, artWidth, artHeight, pixelsPerCell, countBrightScreen(minecraft));
+        }
+    }
+
+    /**
+     * 主画面亮白像素计数：精灵层合成之后读一次默认帧缓冲，数 RGB 都 ≥240 的像素。
+     *
+     * <p>用来证明最远段的居民 / 城点<b>真的画到了屏幕上</b>——只数「往精灵缓冲里塞了几个点」不够，
+     * 点可能被深度测试整片丢掉、或合成时被地形基色吃掉。正交俯视帧不做截图逐像素差分
+     * （像素级门禁只认透视干净帧），就拿这行结构读数当落屏证据。调用点已按 5 秒节流。</p>
+     */
+    private static int countBrightScreen(Minecraft minecraft) {
+        int w = minecraft.getMainRenderTarget().width;
+        int h = minecraft.getMainRenderTarget().height;
+        java.nio.ByteBuffer buf = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
+        org.lwjgl.opengl.GL11.glReadPixels(0, 0, w, h, org.lwjgl.opengl.GL11.GL_RGBA,
+                org.lwjgl.opengl.GL11.GL_UNSIGNED_BYTE, buf);
+        int n = 0;
+        for (int i = 0; i < w * h; i++) {
+            if ((buf.get(i * 4) & 0xFF) >= 240 && (buf.get(i * 4 + 1) & 0xFF) >= 240
+                    && (buf.get(i * 4 + 2) & 0xFF) >= 240) {
+                n++;
+            }
+        }
+        return n;
     }
 
     /**
@@ -448,6 +510,31 @@ public final class SandboxPixelRenderer {
      */
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
                                   float quantizeAmount, boolean withTerritory, LockedUv locked) {
+        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, false, false);
+    }
+
+    /**
+     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv)}，多一个
+     * 「这一遍是不是精灵层」的开关。
+     *
+     * @param spritePass true = 精灵层：颜色原样贴上去，不进地形基色分类与调色板量化
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
+                                  boolean spritePass) {
+        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, spritePass, false);
+    }
+
+    /**
+     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv, boolean)}，多一个
+     * 「这一遍关不关拜耳明暗抖动」的开关。
+     *
+     * @param ditherOff true = 关抖动（最远段一格不足 1 像素、已改平滑采样的帧）：4x4 抖动图案缩到亚像素后
+     *                  只剩噪点，关掉后地形落在基色平均色上，与盘外不抖的平色海一致（Item 297 ③-3）
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
+                                  boolean spritePass, boolean ditherOff) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
@@ -458,6 +545,10 @@ public final class SandboxPixelRenderer {
         shader.safeGetUniform("DebugMode").set(debugMode());
         // 0 = 不量化直出原色（近景 / 精灵层），1 = 完整调色板量化 + 抖动（俯瞰的地形）。端点与交付 A 一致。
         shader.safeGetUniform("Quantize").set(quantizeAmount);
+        // 精灵层原色直出：居民点 / 城市点是标记，不是地形，不能被基色分类接走（见 sandbox_post.fsh）
+        shader.safeGetUniform("SpritePass").set(spritePass ? 1 : 0);
+        // Item 297 ③-3：最远段亚像素档关掉拜耳明暗抖动（0.86 / 1.12 两档），否则盘内地形抖动收敛不了
+        shader.safeGetUniform("DitherOff").set(ditherOff ? 1 : 0);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
         // 画布跟世界锁死时，屏幕像素要按相机 yaw / 位置换算回地图 uv（近段 WorldLocked = 0，退化成 vUv）
@@ -649,6 +740,86 @@ public final class SandboxPixelRenderer {
         loggedBoardSize = boardSize;
         LOGGER.info("[worldbox] sandbox art {}x{} from {}x{} scale {} band {} worldLocked {}",
                 artWidth, artHeight, screenWidth, screenHeight, scale, band.id(), worldLocked);
+    }
+
+    /**
+     * Item 297 比例读数：最近一座城的房宽（格）对比人高（格），以及世界锁死画布下
+     * 两者各占多少画布像素。判据 ① 读它量「房人比例」（目标约 2.4-3:1，或房宽收到 5-9 格）。
+     * 每 5 秒最多一条。
+     */
+    private static long lastScaleLogMillis;
+
+    private static void logScale(Minecraft minecraft, PixelBand.Band band, boolean worldLocked,
+                                 double pixelsPerCell) {
+        long now = System.currentTimeMillis();
+        if (now - lastScaleLogMillis < 5000L) {
+            return;
+        }
+        lastScaleLogMillis = now;
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null || snapshot.cities().isEmpty()) {
+            LOGGER.info("[worldbox] [scale] band={} 城=0 没有城可定标", band.id());
+            return;
+        }
+        Vec3 cam = minecraft.gameRenderer.getMainCamera().getPosition();
+        // 取 tier 最高的城（同级取离相机最近的）：房宽按 tier 查表，报最高的那座才量得出上限。
+        SimSnapshot.CityInfo nearest = null;
+        int nearestTier = -1;
+        double nearestDist = Double.MAX_VALUE;
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            double dx = city.x() + 0.5 - cam.x;
+            double dz = city.z() + 0.5 - cam.z;
+            double dist = dx * dx + dz * dz;
+            if (city.tier() > nearestTier || (city.tier() == nearestTier && dist < nearestDist)) {
+                nearestTier = city.tier();
+                nearestDist = dist;
+                nearest = city;
+            }
+        }
+        int tier = CityPlots.clampTier(nearest.tier());
+        int houseWidth = CityPlots.HOUSE_MAX[tier];
+        float personHeight = ResidentRenderer.PERSON_HEIGHT;
+        String ratioText = String.format(Locale.ROOT, "%.2f", houseWidth / personHeight);
+        if (worldLocked) {
+            LOGGER.info("[worldbox] [scale] band={} 城=#{} tier={} 房宽={}格 一格像素={} 房宽像素={} 人高像素={} 比={} 口径=房宽格/人高格",
+                    band.id(), nearest.id(), tier, houseWidth,
+                    String.format(Locale.ROOT, "%.2f", pixelsPerCell),
+                    String.format(Locale.ROOT, "%.1f", houseWidth * pixelsPerCell),
+                    String.format(Locale.ROOT, "%.2f", personHeight * pixelsPerCell),
+                    ratioText);
+        } else {
+            // 近段透视：像素宽度随距离变，比例只跟格数有关，与距离无关。
+            LOGGER.info("[worldbox] [scale] band={} 城=#{} tier={} 房宽={}格 比={} 口径=房宽格/人高格（近段透视，像素随距离变）",
+                    band.id(), nearest.id(), tier, houseWidth, ratioText);
+        }
+    }
+
+   /** Item 297 最远段像素点层读数：居民点 / 城点数量与画布尺寸。每 5 秒最多一条。 */
+   private static long lastPixelFarLogMillis;
+
+    /**
+     * FAR 像素层画过的帧数（只增不减，进程内累计）。
+     *
+     * <p>门禁要靠它证明「客户端在这段时间里确实还在出帧」。场景把模拟/时间/天气全冻住了，
+     * 此时**正确**的渲染两拍本就该逐字节相同，用「两拍字节不同」当更新凭据会误杀正确实现；
+     * 反过来，「两拍字节相同」也说明不了画面是活的。所以更新凭据用这个计数器：跨两拍读数
+     * 单调增大 = 渲染循环一直在跑，两拍相同就可以解释成「场景稳定」而不是「客户端卡死」。</p>
+     */
+    private static long pixelFarFrames;
+
+   private static void logPixelFar(PixelBand.Band band, PixelDotLayer.Result dots,
+                                   int artWidth, int artHeight, double pixelsPerCell,
+                                   int screenBright) {
+        pixelFarFrames++;
+        long now = System.currentTimeMillis();
+        if (now - lastPixelFarLogMillis < 5000L) {
+            return;
+        }
+        lastPixelFarLogMillis = now;
+        LOGGER.info("[worldbox] [pixel-far] band={} 通道=像素缓冲 居民点={} 城点={} 画布={}x{} 一格像素={} 点边长={}格 落屏亮白={} 帧={}",
+                band.id(), dots.residentDots(), dots.cityDots(), artWidth, artHeight,
+                String.format(Locale.ROOT, "%.2f", pixelsPerCell), dots.footprint(), screenBright,
+                pixelFarFrames);
     }
 
     /** 上一次设过的过滤模式 + 设在哪张纹理上（纹理重建会重置，所以连纹理 id 一起记）。 */

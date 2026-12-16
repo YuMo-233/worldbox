@@ -843,6 +843,35 @@ public final class ResidentRenderer {
 
     // ---------------------------------------------------------------- 生命周期 / 统计
 
+    /** Item 297：最远段不再画居民纸片（改画像素点层，见 PixelDotLayer），把统计清掉，
+     * 别让上一帧的读数留在 /worldbox sprite info 里。
+     *
+     * <p>同时清掉 {@link #NEAR}：FAR 档这一帧不会再走 {@link #frame} 去重建它，
+     * 上一帧 NEAR 档留下的清单会一直躺在那里，被 {@code onRenderLevelStage} 当成
+     * 「这一帧要画的近景模型」画进 FAR 的画面上。</p> */
+   public static void clearStats() {
+       resetStats();
+       NEAR.clear();
+       lastFrameValid = false;
+   }
+
+    /**
+     * FAR 档像素点层用：相机附近扫到的实体型居民（名册里还没有的那些人，例如指令召出来的）。
+     *
+     * <p>FAR 档不走 {@link #frame}，所以 {@link #ensureViews} 不会替我们刷新实体扫描缓存；
+     * 这里按主相机自己刷一次，走的是同一个 {@link #refreshEntityScan}（同样 250 ms 限频）。
+     * 返回的清单由调用方按名册 id 去重，并受同一个顶点上限约束。</p>
+     */
+    public static List<AbstractResident> farEntityResidents() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.level == null) {
+            return List.of();
+        }
+        Vec3 cameraPos = minecraft.gameRenderer.getMainCamera().getPosition();
+        refreshEntityScan(minecraft.level, cameraPos, Util.getMillis());
+        return scannedResidents;
+    }
+
     private static void resetStats() {
         statActive = 0;
         statNear = 0;
