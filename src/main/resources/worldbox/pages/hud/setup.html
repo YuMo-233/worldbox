@@ -18,6 +18,17 @@
     </div>
     <div class="wb-hint wb-hidden" id="ui-msg"></div>
 
+    <!-- Item 322：开局实验预设。一个按钮 = 整组开局参数（地形＝棋盘大小 + 种子、部落数、其余规则），
+         点了就逐条下发规则包，下面六张卡会立刻跟着变。想自己调就用六张卡与高级设置，那就是「自定义」入口。
+         id 不挂 preset- 前缀：它不是单条规则的档位，页面契约按 scene- 单独认。 -->
+    <div id="ui-start-presets" class="wb-start-presets">
+        <span class="wb-start-presets-label" id="ui-start-presets-label"><translation>worldbox.hud.setup.start_preset.title</translation></span>
+        <div class="wb-btn wb-preset" id="scene-empty"><translation>worldbox.hud.setup.start_preset.empty</translation></div>
+        <div class="wb-btn wb-preset" id="scene-duel"><translation>worldbox.hud.setup.start_preset.duel</translation></div>
+        <div class="wb-btn wb-preset" id="scene-triple"><translation>worldbox.hud.setup.start_preset.triple</translation></div>
+        <div class="wb-btn wb-preset" id="scene-chaos"><translation>worldbox.hud.setup.start_preset.chaos</translation></div>
+    </div>
+
     <div id="ui-cards" class="wb-cards">
         <div class="wb-card">
             <div class="wb-card-head">

@@ -756,6 +756,25 @@ body.wb-body {
     white-space: normal;
 }
 
+/* ---------- 开局实验预设（Item 322）：一排按钮，点一下套用整组开局参数 ---------- */
+/* 一行放下：标签 + 四个组合。点完下面的六张卡会立刻显示新值，所以这里不再另挂明细行，
+   省下来的高度留给卡片区（面板 max-height 230，卡片区本来就已经贴着底）。 */
+.wb-start-presets {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 3px;
+    flex: 0 0 auto;
+}
+
+.wb-start-presets-label {
+    font-size: 9px;
+    color: #9fb0c4;
+    white-space: nowrap;
+    flex: 0 0 auto;
+}
+
 .wb-setup .wb-adv-toggle {
     width: auto;
     align-self: flex-start;
@@ -814,6 +833,14 @@ body.wb-body {
     .wb-card-note {
         font-size: 12px;
         line-height: 16px;
+    }
+
+    .wb-start-presets {
+        gap: 6px;
+    }
+
+    .wb-start-presets-label {
+        font-size: 13px;
     }
 
     .wb-setup .wb-adv-toggle {

@@ -204,6 +204,13 @@ public class GameSetupScreen extends ApricityScreen {
         if (SetupButtons.RESET.equals(id)) {
             return clickReset();
         }
+        // 开局实验预设（Item 322）：一个按钮 = 一整组开局参数，逐条下发同一种规则包。
+        SetupStartPresets.Scene scene = SetupStartPresets.byId(id);
+        if (scene != null) {
+            resetConfirm.cancel();
+            applyScene(scene);
+            return true;
+        }
         SetupPresets.Preset preset = SetupPresets.byId(id);
         if (preset != null) {
             resetConfirm.cancel();
@@ -240,6 +247,20 @@ public class GameSetupScreen extends ApricityScreen {
             }
         }
         return false;
+    }
+
+    /**
+     * 套用一组开局参数（Item 322）：几条规则就发几个包，服务端逐条校验、逐条热生效。
+     *
+     * <p>为什么不合成一个「整组」包：每条规则的回执本来是独立的一句话，合成新协议要动
+     * {@code GameSetupService} 与网络层，而工单把范围钉在「只改设置页 UI + 配置数据」。
+     * 每条规则走的仍是高级档输入框那条路径，房主 / 阶段 / 区间校验一条都不会漏。</p>
+     */
+    private void applyScene(SetupStartPresets.Scene scene) {
+        for (SetupStartPresets.Rule rule : scene.rules()) {
+            send(GameSetupActionPayload.ofRule(rule.fieldKey(), rule.value()));
+        }
+        LOGGER.info("[worldbox] 开局实验预设 {} 已下发 {} 条规则", scene.id(), scene.rules().size());
     }
 
     // ------------------------------------------------------------------ 点击输入桥（真机安全网）
@@ -340,6 +361,8 @@ public class GameSetupScreen extends ApricityScreen {
         builder.append("setup-viewport vw=").append(Math.round(viewport.width()))
                 .append(" vh=").append(Math.round(viewport.height()));
         appendLayoutLine(builder, "panel", "setup", viewport);
+        // Item 322：开局实验预设那一排（云端判「有没有出屏」直接读这一行）
+        appendLayoutLine(builder, "start-presets", "ui-start-presets", viewport);
         appendLayoutLine(builder, "cards", "ui-cards", viewport);
         // Item 298：两张读数卡单独记一行，云端判据读它们的框判「在不在面板里」。
         appendLayoutLine(builder, "card-duration", "card-duration", viewport);
@@ -444,6 +467,7 @@ public class GameSetupScreen extends ApricityScreen {
         paintCards(state);
         paintDurationCard(state);
         paintRuleLines(state);
+        paintStartPresets(state);
         paintInputs(state, state.canControl(), mapLocked(state));
         paintButtons(state);
         paintAdvanced();
@@ -487,6 +511,22 @@ public class GameSetupScreen extends ApricityScreen {
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
             }
+        }
+    }
+
+    /**
+     * 开局实验预设那一排（Item 322）：当前规则正好等于某组参数时它高亮，说明「现在就是这套」。
+     *
+     * <p>可点性照地图项来：这组里带 {@code worldSize} / {@code worldSeed}（开局后锁死），
+     * 所以开完局整组都点不动——服务端会逐条拒，不如提前置灰，别让人点了只收到一串失败回执。</p>
+     */
+    private void paintStartPresets(GameUiStatePayload state) {
+        boolean can = state.canControl();
+        boolean lockMap = mapLocked(state);
+        for (SetupStartPresets.Scene scene : SetupStartPresets.SCENES) {
+            boolean allowed = can && !(lockMap && SetupStartPresets.hasMapLocked(scene, MAP_LOCKED_FIELDS));
+            boolean selected = SetupStartPresets.matches(scene, key -> fieldValue(state.fields(), key));
+            setPresetStyle(scene.id(), allowed, selected);
         }
     }
 
