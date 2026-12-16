@@ -1,5 +1,7 @@
 # 报告：setup「清空重来」二次确认（Item 328）
 
+PR：<https://github.com/YuMo-233/worldbox/pull/161>（分支 `YuMo-233/item328-setup-reset-confirm`）
+
 ## 结论
 
 - setup 界面新增「清空重来」按钮 `ui-reset`，点一次只把按钮变红并挂出提示行，5 秒窗口内再点一次才真的清空；窗口过期或点了别的按钮都回到待确认，绝不误清。
@@ -33,7 +35,10 @@
 ## 验证
 
 - 本机未跑 JVM（环境约束）；静态核对：新 id 双向落在 `SetupButtons.CLICKABLE_IDS` 与 `setup.html`，语言键两份齐备，`UI_VERSION` 升版，既有 `GameSetupPageTest` / `SetupSimpleModeTest` / `LangKeysTest` 的断言口径均不受影响。
-- 云端 build + GameTest（W2）：随 PR 自动触发 `build.yml`，读数见下（实跑后回填）。
+- 云端 build + GameTest（W2）：PR #161，run `49864996644`，`build=success`、`game-test=success`。
+  - W1 单测（build job，Gradle 真实输出）：`SetupResetConfirmTest > expiredWindowDoesNotConfirmButRearms() PASSED`、`cancelDropsPendingConfirm() PASSED`、`serverSideTokenIsTheOneTheScreenSends() PASSED`、`firstClickOnlyArmsAndLeavesConfigUntouched() PASSED`、`secondClickInsideWindowClearsExactlyOnce() PASSED`、`BUILD SUCCESSFUL in 33s`。
+  - W2 GameTest（game-test job，两档各跑一遍）：`========= 140 GAME TESTS COMPLETE IN 7.376 min ======================` / `All 140 required tests passed :)`（512 档）、`========= 140 GAME TESTS COMPLETE IN 31.57 min ======================` / `All 140 required tests passed :)`（1024 档）。新增 G296 两档都实跑：`Running test batch 'g296:0' (1 tests)...`。
+- 第一次跑（attempt 1）1024 档红了 1 条：`cityplaterefreshstepstayswithinbudget`，失败原文「这台 JVM 拿不到线程 CPU 时间，G46-4 没法按预算量」。这是 G46-4 读线程 CPU 时间的**runner 计时故障**（同 run 的 512 档同一用例绿；master 同期 7 个 run 全绿；本次改动不碰 `CityPlateRefresher`/`CityBuilder`/任何计时代码）。`gh run rerun --failed` 换 runner 后两档全绿，上面读数取自 attempt 2。
 
 ## 未验证 / 边界
 
