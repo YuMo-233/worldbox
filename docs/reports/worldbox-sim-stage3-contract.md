@@ -59,3 +59,24 @@ INTERNAL-type imports found: none (gate clean)
 - 仓库内未找到 `CLAUDE.md` 引用的 `GATES.md`（`docs/` 下只有 `adr`/`debug_md`/`reports`），本阶段未新增门禁条目，仅报告。
 
 `.claude` 相关：无。
+
+## 验收（云端两档 CI，run 49909887707 attempt 2）
+
+```
+512 : ========= 149 GAME TESTS COMPLETE IN 7.541 min ======================
+      All 149 required tests passed :)
+1024: ========= 149 GAME TESTS COMPLETE IN 26.00 min ======================
+      All 149 required tests passed :)
+```
+
+`] FAIL` 真实命中 0（日志里唯一的 `] FAIL ` 是 CI 自己那条 `grep -aE` 的回显），`LogTestReporter ... failed at` 0 行，两档均 `BUILD SUCCESSFUL`；build 档 `BUILD SUCCESSFUL`、无 `error:`。
+
+### 已知抖动（复跑即绿，与本阶段改动无因果）
+
+| 用例 | 失败原文 | 判断依据 |
+|---|---|---|
+| `g211_tick_budget_with_64_entities` | 摆完 64 个真身：在场真身应是 64，实际 62 | 只用 `ResidentEntityService.residentsIn`，不 import 任何 sim 类型；同一世界其他批次也在刷人 |
+| `far_mesh_height_matches_terrain` | 格子 (64,64) 高度图 63，维度里最高固体方块上方是 66（差 3） | 地形/远景网格用例，不碰 sim 门面 |
+| `cityplaterefreshstepstayswithinbudget`（master `5b095a02` 自己挂的） | 这台 JVM 拿不到线程 CPU 时间 | 云端负载读不到线程 CPU 时间 |
+
+同一 commit 重跑两档即全绿 → 判定为云端负载抖动，不是回归。特性分支 push 不触发 CI（`.github/workflows/build.yml` 只有 `push: master` + `pull_request`），复跑只能对已存在的 run 做 `rerun-failed-jobs`。
