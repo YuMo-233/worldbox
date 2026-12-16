@@ -85,7 +85,7 @@
   "worldbox.hud.off.hint": "HUD 已隐藏：输入 /worldbox ui hud on 可以开回来",
   "worldbox.hud.screen.key": "界面开着时按键不响应：先按 Esc 关掉界面",
   "worldbox.hud.speed.host_only": "只有房主能改速度",
-  "worldbox.hud.selection.hint": "左键点城/军队，Tab 切城，数字键 1~9 选上帝工具",
+  "worldbox.hud.selection.hint": "左键点城/军队，G 切城，数字键 1~9 选上帝工具",
   "worldbox.hud.selection.none": "未选中",
   "worldbox.hud.selection.city_named": "城市 #%s %s",
   "worldbox.hud.selection.city_gone": "城市 #%s（已不存在）",
