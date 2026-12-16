@@ -5,6 +5,14 @@ name: GC Diag (GameTest 1024 @ 4G)
 # 只诊断，不改任何产品代码/用例/断言/期望值，不参与 PR #151。
 on:
   workflow_dispatch:
+  # 默认分支是 master，gh workflow run 只认默认分支上的 workflow，无法在诊断分支上派发。
+  # 改用 push 触发：GitHub Actions 会读被推分支上的 workflow 文件，直接在该分支跑，
+  # 无需碰 master。paths 限定只在本 workflow 文件自身变化时触发，避免与后续报告提交互相触发。
+  push:
+    branches:
+      - item330-gc-diag
+    paths:
+      - .github/workflows/gc-diag.yml
 
 env:
   # 与 build.yml 的 game-test 一致：yumoai 靠 mavenLocal() 解析，CI 上先 publishToMavenLocal。
