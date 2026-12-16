@@ -10,9 +10,13 @@ import java.util.Locale;
  * <p><b>纯 Java</b>：不 import 任何 {@code net.minecraft}，服务端（{@code GameSavedData} 存档）、
  * 客户端（画快捷栏）与 JUnit 共用这一份口径。</p>
  *
- * <p><b>顺序口径</b>：列表<b>第 0 位是最新用过的</b>，往后越旧；长度上限 {@link #SLOTS}。
- * 新用一个能力就把它挪到最前面，同 id 只留一份；第 10 个把最旧那个（末尾）挤掉。
- * 这样快捷栏第 1 格永远是「上一次用的」，符合「最近用过」的直觉。</p>
+ * <p><b>顺序口径（Item 261 改）</b>：<b>槽位位置固定</b>——列表下标就是快捷栏格子号，
+ * 能力首次填充之后<b>不再移动</b>。用完一个能力只记「它已经在这一排里」，不动别人。
+ * 这样数字键 1~9 的位置整局不变，连续用三个能力也不会把格子洗一遍（原来的 LRU 会让
+ * 第 0 位永远是最新用过的，按过的键下一秒就换位置）。</p>
+ *
+ * <p><b>空档怎么补</b>：排里还没有这个能力、且有空格时，追加到末尾（第一个空档）；
+ * 排满 {@link #SLOTS} 格之后什么都不变（不再挤掉最旧的）。</p>
  *
  * <p><b>初填为什么不能用 {@code Math.random()} / {@code Collections.shuffle}（无种）</b>：
  * 同一份存档重放必须得到同一排按钮，否则「读档后栏位全变」比空着还难用。所以初填是
@@ -39,30 +43,50 @@ public final class GodRecents {
     }
 
     /**
-     * 记一次使用：挪到最前面、去重、截到 {@link #SLOTS}。
+     * 记一次使用：<b>槽位位置固定</b>，只在有空档时补到末尾，已在这一排里的原样不动。
      *
-     * @param current 现有顺序（第 0 位最新）；可以传 {@code null}
+     * <p>Item 261 之前这里是 LRU（挪到最前、挤掉最旧），导致数字键 1~9 的映射每按一下就漂；
+     * 现在「按过 = 记一笔」，格子归谁就是谁，直到存档被重排（{@link #sanitize} 只在读档时清洗）。</p>
+     *
+     * @param current 现有排布（下标 = 格子号）；可以传 {@code null}
      * @param id      刚用过的协议值；{@code null} / 不认识的值原样返回不改
-     * @return 新列表（不可变）
+     * @return 新列表（不可变）；位置与 {@code current} 逐位一致
      */
     public static List<String> touch(List<String> current, String id) {
+        List<String> clean = sanitize(current);
         if (id == null || GodActionKind.fromId(id) == null) {
-            return copy(current);
+            return clean;
         }
-        List<String> next = new ArrayList<>(SLOTS);
+        // 已经在排里：位置不动（这就是「不再平移」）
+        if (clean.contains(id)) {
+            return clean;
+        }
+        // 排满了：什么都不变，别挤掉别人（挤掉就等于把某格换了个能力）
+        if (clean.size() >= SLOTS) {
+            return clean;
+        }
+        List<String> next = new ArrayList<>(clean);
         next.add(id);
-        for (String existing : copy(current)) {
-            if (next.size() >= SLOTS) {
-                break;
-            }
-            // 旧列表里可能有这一版已经删掉的能力 / 空串：顺手清掉，别让它占着一格
-            if (existing == null || existing.isEmpty() || existing.equals(id)
-                    || GodActionKind.fromId(existing) == null) {
-                continue;
-            }
-            next.add(existing);
-        }
         return List.copyOf(next);
+    }
+
+    /**
+     * 槽位映射的一行读数：{@code 1=sculpt.raise,2=sculpt.lower,…}（格子号 1 起）。
+     * 门禁判「用过三个能力之后每格位置没变」读的就是这一行。
+     */
+    public static String slots(List<String> recents) {
+        List<String> clean = sanitize(recents);
+        if (clean.isEmpty()) {
+            return "-";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < clean.size(); i++) {
+            if (out.length() > 0) {
+                out.append(',');
+            }
+            out.append(i + 1).append('=').append(clean.get(i));
+        }
+        return out.toString();
     }
 
     /**

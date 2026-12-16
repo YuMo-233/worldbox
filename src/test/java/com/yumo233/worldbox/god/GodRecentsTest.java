@@ -22,32 +22,40 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GodRecentsTest {
 
     @Test
-    @DisplayName("新用的挪到最前面，旧的顺序不变")
-    void touchMovesToFront() {
-        List<String> list = GodRecents.touch(List.of(), "sculpt.raise");
-        list = GodRecents.touch(list, "sculpt.lower");
-        assertEquals(List.of("sculpt.lower", "sculpt.raise"), list);
+    @DisplayName("槽位位置固定：连用三个不同能力后，9 格里每一格与初始逐位一致（Item 261）")
+    void touchKeepsSlotsFixed() {
+        List<String> initial = GodRecents.initialFill(20261206L);
+        assertEquals(GodRecents.SLOTS, initial.size());
+        List<String> after = initial;
+        // 取三个「初始就在排里」的能力连续用（挑前三个，保证它们一定在）
+        for (int i = 0; i < 3; i++) {
+            after = GodRecents.touch(after, initial.get(i));
+        }
+        assertEquals(initial, after, "用过之后整排不许动：数字键 1~9 的映射整局不变");
+        for (int slot = 0; slot < GodRecents.SLOTS; slot++) {
+            assertEquals(initial.get(slot), after.get(slot), "第 " + (slot + 1) + " 格换人了");
+        }
     }
 
     @Test
-    @DisplayName("同一种能力重复用只留一份，不会占两格")
+    @DisplayName("同一种能力重复用只留一份、位置不动")
     void touchDeduplicates() {
-        List<String> list = GodRecents.touch(List.of("a", "sculpt.raise", "sculpt.lower"), "sculpt.raise");
-        assertEquals(List.of("sculpt.raise", "sculpt.lower"), list, "重复用同一个只挪到最前，不多占格");
+        List<String> list = GodRecents.touch(List.of("sculpt.raise", "sculpt.lower"), "sculpt.raise");
+        assertEquals(List.of("sculpt.raise", "sculpt.lower"), list, "已经在排里就原地不动，不挪到最前");
     }
 
     @Test
-    @DisplayName("第 10 个把最旧的挤掉，长度恒为 9")
-    void touchEvictsOldest() {
+    @DisplayName("有空档时补到末尾；排满 9 格之后什么都不变（不再挤掉最旧的）")
+    void touchAppendsUntilFull() {
         List<String> list = List.of();
         List<String> ids = GodRecents.allIds();
         assertTrue(ids.size() > GodRecents.SLOTS, "能力总数要多于 9 格，这条才有意义");
         for (String id : ids) {
             list = GodRecents.touch(list, id);
         }
-        assertEquals(GodRecents.SLOTS, list.size(), "栏位就是 9 格，超了必须挤掉最旧的");
-        assertEquals(ids.get(ids.size() - 1), list.get(0), "最新的在最前");
-        assertFalse(list.contains(ids.get(0)), "最早用的那个应当被挤掉");
+        assertEquals(GodRecents.SLOTS, list.size(), "栏位就是 9 格");
+        // 前 9 个按使用顺序落到 1~9 格，之后不再变（固定槽位 = 谁先来谁占位）
+        assertEquals(ids.subList(0, GodRecents.SLOTS), list, "按首次使用的先后占位，之后不再重排");
     }
 
     @Test
@@ -105,6 +113,14 @@ class GodRecentsTest {
         longList.add("sculpt.raise");
         assertEquals(GodRecents.SLOTS, GodRecents.sanitize(longList).size());
         assertTrue(GodRecents.sanitize(List.of()).isEmpty());
+    }
+
+    @Test
+    @DisplayName("槽位映射一行：1=… ,2=…（门禁判「位置没变」读它）")
+    void slotsLine() {
+        assertEquals("-", GodRecents.slots(List.of()));
+        assertEquals("1=sculpt.raise,2=sculpt.lower",
+                GodRecents.slots(List.of("sculpt.raise", "sculpt.lower")));
     }
 
     @Test

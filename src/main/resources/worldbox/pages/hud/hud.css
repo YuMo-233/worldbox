@@ -1146,6 +1146,19 @@ body.form-hidden #selpanel {
     gap: 4px;
 }
 
+/* Item 261：「撤销」与「铲平」之间的空档 —— 原来两格只隔 4px（.wb-god-grid 的 gap），
+   误点一次「铲平」旁边的格子就把地形撤销了，方向正好相反。改成一道分隔线 + 44px 外边距：
+   实测两键水平净距 4+44+8 = 56px（>= 40px 的门禁口径），截图里一眼能看出它不属于前三个。 */
+.wb-god-sep {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    margin-left: 44px;
+    padding-left: 8px;
+    border-left: 1px solid rgba(255, 255, 255, 0.30);
+}
+
 .wb-god-cell {
     box-sizing: border-box;
     width: 40px;
@@ -1416,6 +1429,14 @@ body.form-hidden #selpanel {
 .wb-god-detail .wb-god-grid {
     flex-wrap: wrap;
     max-width: 172px;
+}
+
+/* 详情面板是 4 列换行网格（172px），分隔线 + 44px 缩进在这里会把「撤销」顶到下一行还缩一截；
+   这个网格本来就把「撤销」隔到下一行首位，缩进与竖线在这个版面上没有意义。 */
+.wb-god-detail .wb-god-sep {
+    margin-left: 0;
+    padding-left: 0;
+    border-left: 0;
 }
 /* ==================== #selpanel 装不下的行折成「+N」（小视口档） ==================== */
 /* 预算把小视口档的 #selpanel 压到 63 高（标题 19 + 4×11，见 OverlayBudget 的行推导），

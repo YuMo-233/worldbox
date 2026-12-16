@@ -28,6 +28,9 @@ public abstract class GuiMixin {
     private void worldbox$hideCrosshairInOverview(GuiGraphics guiGraphics, DeltaTracker deltaTracker, CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getInstance();
         if (ViewPhase.overview(minecraft)) {
+            // Item 261：准星没了，改用「落点指示」——把 pick() 会落到的那一格按世界坐标投影画出来。
+            // 位置就在 cancel 之前这一行：面板 / HUD 尚未画，指示压在世界画面上，不会盖住按钮。
+            com.yumo233.worldbox.client.ui.GodLanding.render(guiGraphics, minecraft);
             ci.cancel();
         }
     }

@@ -764,13 +764,17 @@ public class GodDisasterGameTest {
         GameTestSupport.check(filled.equals(GodRecents.initialFill(worldSeed)),
                 "初填必须只由世界种子决定（同种子同一排），实得：" + GodRecents.describe(filled));
 
-        // ⑥b 真实存档实例：刚才房主点「放火」成功，它该被记到第一位
+        // ⑥b 真实存档实例（Item 261 起位置固定）：用过的能力要是已在排里就原地不动，
+        //    排没满才追加到末尾，绝不把排重排（数字键 1~9 的映射不许漂）
         GameSavedData saved = GameSavedData.get(server);
         List<String> recents = saved.godRecents();
         GameTestSupport.logLine("快捷栏顺序", GodRecents.describe(recents));
-        GameTestSupport.check(!recents.isEmpty() && recents.get(0).equals(GodActionKind.DISASTER_FIRE.id()),
-                "刚点过的放火该排在快捷栏第一位，实得：" + GodRecents.describe(recents));
         GameTestSupport.check(recents.size() <= GodRecents.SLOTS, "快捷栏恒 ≤ 9 格");
+        GameTestSupport.check(recents.contains(GodActionKind.DISASTER_FIRE.id()) || recents.size() == GodRecents.SLOTS,
+                "刚点过的放火要么已在排里，要么排满了不挤人，实得：" + GodRecents.describe(recents));
+        List<String> afterMore = GodRecents.touch(recents, GodActionKind.DISASTER_PLAGUE.id());
+        GameTestSupport.check(afterMore.subList(0, recents.size()).equals(recents),
+                "再记一个能力不改已有格位，实得：" + GodRecents.describe(afterMore));
 
         // ⑥c 存档往返：编成 tag 再解回来，顺序必须一字不差（这就是「进存档」的实证）
         CompoundTag lruTag = saved.save(new CompoundTag(), server.registryAccess());

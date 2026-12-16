@@ -55,6 +55,11 @@ public final class GodActionService {
     /** 视线落点最远看多少格（跟 {@link SandboxGodCommands} 的 {@code REACH} 同值）。 */
     private static final double REACH = 256.0d;
 
+    /** 视线落点最远看多少格（客户端的落点指示也要读它，两边不能各写一个数）。 */
+    public static double reach() {
+        return REACH;
+    }
+
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private GodActionService() {}
@@ -144,9 +149,12 @@ public final class GodActionService {
         if (server == null || kind == null) {
             return;
         }
-        if (GameSavedData.get(server).touchGodRecent(kind.id())) {
-            LOGGER.info("[worldbox] god panel 快捷栏顺序更新：{}", GodRecents.describe(GameSavedData.get(server).godRecents()));
-        }
+        boolean changed = GameSavedData.get(server).touchGodRecent(kind.id());
+        // Item 261：槽位位置固定之后，这里每次都用「格子号=能力」把当前映射打全 ——
+        // 门禁要证明「连用三个能力后每格位置没变」，读的就是这行，不能只在变化时打。
+        LOGGER.info("[worldbox] god panel 快捷栏槽位 变化={} {} 槽位映射={}",
+                changed, GodRecents.describe(GameSavedData.get(server).godRecents()),
+                GodRecents.slots(GameSavedData.get(server).godRecents()));
     }
 
     // ---------------------------------------------------------------- 各类动作
@@ -251,9 +259,26 @@ public final class GodActionService {
         return new Target(new BlockPos(clampedX, sight.getY(), clampedZ), clamped ? "光标(夹紧)" : "光标");
     }
 
+    /**
+     * 玩家视线的原始命中（含「没打到方块」这个结果）。
+     *
+     * <p>Item 261 起客户端俯瞰段的落点指示也要用同一口径，所以这里是 {@code public}：
+     * 画面里画的格 = 服务端会用的格，只有一条实现。{@code MISS} 表示看到的是空气
+     * （够不到 / 指空），调用方据此「不画指示」。</p>
+     */
+    public static HitResult pickResult(net.minecraft.world.entity.Entity viewer) {
+        if (viewer == null) {
+            return null;
+        }
+        return viewer.pick(REACH, 0.0f, false);
+    }
+
     /** 玩家视线的落点；看不出去就用玩家脚下（跟 {@code SandboxGodCommands.pick} 同一口径）。 */
-    private static BlockPos pick(ServerPlayer player) {
-        HitResult hit = player.pick(REACH, 0.0f, false);
+    public static BlockPos pick(net.minecraft.world.entity.Entity viewer) {
+        HitResult hit = pickResult(viewer);
+        if (hit == null) {
+            return BlockPos.containing(0.0D, 0.0D, 0.0D);
+        }
         return BlockPos.containing(hit.getLocation());
     }
 
