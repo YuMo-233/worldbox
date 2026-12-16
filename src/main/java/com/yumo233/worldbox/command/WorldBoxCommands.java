@@ -599,7 +599,7 @@ public final class WorldBoxCommands {
      *
      * <p>只改速度，不动取图口径（不碰 Item 252/339 那条「主线程不读世界高度图」的链路）。</p>
      */
-    private static void appendEnterSpeed(CommandSourceStack source, String base) {
+    public static void appendEnterSpeed(CommandSourceStack source, String base) {
         MinecraftServer server = source.getServer();
         // peek 而不是 get：这里在主线程跑指令，不顺手把模拟核心建出来（建核要读地形）。
         // 服务端每个 tick 都会调 SimHost.get，所以真进得去沙盘时核一般已经在。
