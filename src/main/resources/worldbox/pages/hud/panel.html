@@ -9,11 +9,12 @@
 <body class="wb-body">
     <div id="selpanel" class="wb-sel">
         <div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div>
-        <!-- 小视口档（GUI 视口高度 ≤400px）的 #selpanel 只有 63 高 = 标题 19 + 4×11，
-             7 条城行画不下：第 5 行起折成标题行右端这个「+N」角标，角标不额外占行。
-             N 是被折掉的行数：城行 7（城墙 / 粮食 / 联盟 + 幸福 / 科技 / 等级 / 疆域）、军行 1（行军速度）。 -->
-        <div class="wb-sel-more wb-selcity" id="sel-more-city">+7</div>
-        <div class="wb-sel-more wb-selarmy" id="sel-more-army">+1</div>
+        <!-- 小视口档（GUI 视口高度 ≤ OverlayBudget.SMALL_VIEWPORT_HEIGHT）的 #selpanel 装不下全部城/军行：
+             AuiHud 按真实高度档算出能保留几行，把多出来的行挂 wb-folded（CSS display:none），
+             标题行右端这个「+N」角标写出被折掉的行数，角标不额外占行。
+             保留行数：城行 FOLD_KEEP_CITY=4、军行 FOLD_KEEP_ARMY=3；初始值 +0 由 JS 写真实值。 -->
+        <div class="wb-sel-more wb-selcity" id="sel-more-city">+0</div>
+        <div class="wb-sel-more wb-selarmy" id="sel-more-army">+0</div>
         <div class="wb-hint wb-selhint wb-hidden" id="sel-hint"><translation>worldbox.hud.selection.hint</translation></div>
 
         <div class="wb-row wb-selcity" id="sel-row-city">

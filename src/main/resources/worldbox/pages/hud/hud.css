@@ -45,7 +45,9 @@ body {
 body.wb-body {
     color: #e8eef7;
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-    font-size: 9px;
+    /* Item 295：HUD 字号独立成档（--wb-hud-font 由 AuiHud 每 tick 按真实 GUI 视口下发：
+       高 ≥300 给 13px、小视口给 12px，绝不回到 9px）。9px 固定值在缩放 1 下中文糊成一团。 */
+    font-size: var(--wb-hud-font, 12px);
     line-height: 1.22;
 }
 
@@ -76,6 +78,9 @@ body.wb-body {
     gap: 3px;
     padding: 2px 4px 0 4px;
     pointer-events: none;
+    /* Item 295：状态条现在是 6 个 chip（Item 298 起），一行放不下时宁可各自收窄，
+       也不许整排挤出视口左右边界。 */
+    overflow: hidden;
 }
 
 .wb-chip {
@@ -87,11 +92,17 @@ body.wb-body {
     padding: 1px 4px;
     background: rgba(9, 12, 20, 0.72);
     border: 1px solid rgba(255, 255, 255, 0.14);
+    /* Item 295：6 个 chip 同排时可以收窄，不收窄就会顶出右边界 */
+    min-width: 0;
+    flex: 0 1 auto;
 }
 
 .wb-txt {
-    font-size: 9px;
+    font-size: var(--wb-hud-font, 12px);
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .wb-num {
@@ -1188,18 +1199,36 @@ body.form-hidden #selpanel {
    这是面板唯一回执通道） */
 .wb-god-msg {
     box-sizing: border-box;
-    width: 172px;
-    font-size: 9px;
+    /* Item 295：回话是面板唯一的回执通道，整句必须看得见 —— 172px + nowrap + 省略号
+       会把「点失败为什么失败」截成半句。改成按内容折行、有上限宽度。 */
+    min-width: 172px;
+    max-width: 240px;
+    font-size: var(--wb-hud-font, 12px);
     line-height: 1.22;
     color: #9fb0c4;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* 失败提醒（Java 挂 wb-bad，复用本文件里那条 !important 的红色） */
 .wb-god-msg.wb-bad {
     color: #ff7777;
+}
+
+/* Item 295：点失败的那一格闪红（Java 挂 20 tick 后摘掉）。回话行说「哪错了」，
+   这一格说「是它」—— 近景 9 格里只靠一行字认不出点的是哪一格。 */
+.wb-god-cell.wb-god-fail,
+.wb-god-slot.wb-god-fail {
+    background: rgba(150, 24, 24, 0.92);
+    border-color: #ff7777;
+}
+
+/* Item 295：折叠态（点 #god-collapse）。小屏四块挤一起时先收起分类 + 能力格 + 图例，
+   只留设置栏与回话行；再点一下展开。 */
+.wb-god.wb-god-collapsed .wb-god-cats,
+.wb-god.wb-god-collapsed .wb-god-grid,
+.wb-god.wb-god-collapsed .wb-god-legend {
+    display: none;
 }
 
 /* ==================== 3D（近景）段的快捷栏（#god-bar） ==================== */
@@ -1409,21 +1438,28 @@ body.form-hidden #selpanel {
     white-space: nowrap;
 }
 
-@media (max-height: 400px) {
-    .wb-sel-more {
-        display: block;
-    }
+/* Item 295：折行判定不再写死 400px。阈值来自真实下发的 GUI 视口高与
+   OverlayBudget.SMALL_VIEWPORT_HEIGHT（300），由 AuiHud.applyViewportTier 每 tick 判一次
+   并挂 body.wb-small-view；+N 角标的数字也由它按真实折掉的行数写进去。
+   640×360（高 360 ≥ 300）不是小视口，一条行都不藏；427×240 才是。 */
+body.wb-small-view .wb-sel-more {
+    display: block;
+}
 
-    #sel-row-walls,
-    #sel-row-food,
-    #sel-row-alliance,
-    #sel-row-happiness,
-    #sel-row-tech,
-    #sel-row-tier,
-    #sel-row-territory,
-    #sel-row-march {
-        display: none;
-    }
+/* 折哪几行由 AuiHud.markFolded 按「真实行数 − 保留数（城 4 / 军 3）」挂 wb-folded 决定，
+   这里只认这一类，不再写死行 id（写死就会跟 +N 角标的数字对不上）。 */
+body.wb-small-view .wb-folded {
+    display: none;
+}
+
+/* Item 295：小视口里上帝面板四块不再挤在一起 —— 图例先收，间距收紧；
+   要更彻底就点 #god-collapse 把能力格也收起来。 */
+body.wb-small-view .wb-god {
+    gap: 2px;
+}
+
+body.wb-small-view .wb-god-legend {
+    display: none;
 }
 
 /* 角标自己带 wb-selcity / wb-selarmy，SelectionPanel 按选中类型挂 wb-hidden；
