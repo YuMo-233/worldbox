@@ -103,8 +103,9 @@ jobs:
     runs-on: ubuntu-latest
     # 1024 档是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
     # 按这个速率整档约需 37 分钟（512 档 6.1 分钟跑完 139 条）。
-    # 1024 步骤帽提到 50、job 帽提到 80，免得用例跑到一半被 GitHub 掐掉（会被误判成"用例红"）。
-    timeout-minutes: 80
+    # 1024 步骤帽 60、job 帽 90：堆抬到 10 GB 后 GC 抖动消失，整档约 37~45 分钟，60 分钟留足余量；
+    # 不抬的话用例跑到一半会被 GitHub 掐掉（会被误判成"用例红"）。只调堆与时间帽，不动任何用例。
+    timeout-minutes: 90
     steps:
       - name: Checkout worldbox
         uses: actions/checkout@v4
@@ -186,8 +187,13 @@ jobs:
 
       - name: GameTest sandbox.size=1024
         env:
-          _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
-        timeout-minutes: 50
+          # 1024 档（棋盘 1024×1024，是 512 档的 4 倍）在 4 GB 堆下跑到第 73 条左右
+          # 就抛 OutOfMemoryError: Java heap space（512 档同样 139 条用例 6.1 分钟跑完，
+          # 说明不是用例红，是 1024 档工作集超过 4 GB）。这里单独给游戏 JVM 抬到 10 GB，
+          # 并给 Netty/IO 的堆外直接内存封顶 2 GB（默认会跟着 -Xmx 走，不封的话 RSS 可能顶到 12 GB+）。
+          # 512 档仍用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。不改任何用例、判据、期望值，只调堆。
+          _JAVA_OPTIONS: -Xmx10g -XX:MaxDirectMemorySize=2g
+        timeout-minutes: 60
         run: |
           set -o pipefail
           ( sleep 480
