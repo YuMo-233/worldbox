@@ -31,7 +31,7 @@
 **云端**
 
 - 视觉 `visual.yml` run **655**（head `a5fd8491`）→ `conclusion=success`。产物 `client.log` 实测：`选点开关：放置 选点=否 … 城数=3 部落数=3`；`世界点 GUI=(213,52) 设备=(426,104)`；步骤 1 `瞄准 进入 能力=sculpt.raise`，选中前后回执条数均为 0；步骤 3 `瞄准 落点=(512,530) 已发 能力=sculpt.raise 光标=(213.0,52.0)`；步骤 4 `瞄准 取消 能力=sculpt.raise`，取消前后回执条数均为 1。跳年日志 0 条，点击命中空白带 `hit=-`。门禁 `god-aim-gate-assertions.txt`：**12 条断言全 PASS、FAIL 0**（G540；G541a/b；G542a/b/c；G543a/b/c/d；G544a/b，共 12 条）。
-- build+game-test `build.yml` run **1107**（`workflow_dispatch`，head `a5fd8491`）：`build` job **success**（Linux 侧无 CRLF 假红，单测通过）；`game-test` job 按 512 / 1024 两档跑 `runGameTestServer`，1024 档为最重一档（workflow 注释：整档约 37–45 分钟），结论以运行终态为准。
+- build+game-test `build.yml` run **1107**（`workflow_dispatch`，head `a5fd8491`）→ `conclusion=success`。`build` job success（Linux 侧单测通过，无 CRLF 假红）；`game-test` job 两档全绿：`sandbox.size=512` → `139 GAME TESTS COMPLETE IN 8.592 min` / `All 139 required tests passed`；`sandbox.size=1024` → `139 GAME TESTS COMPLETE IN 33.80 min` / `All 139 required tests passed`，`BUILD SUCCESSFUL in 34m 8s`。
 
 ## 未验证 / 边界
 
