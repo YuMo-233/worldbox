@@ -1446,14 +1446,9 @@ body.wb-small-view .wb-sel-more {
     display: block;
 }
 
-body.wb-small-view #sel-row-walls,
-body.wb-small-view #sel-row-food,
-body.wb-small-view #sel-row-alliance,
-body.wb-small-view #sel-row-happiness,
-body.wb-small-view #sel-row-tech,
-body.wb-small-view #sel-row-tier,
-body.wb-small-view #sel-row-territory,
-body.wb-small-view #sel-row-march {
+/* 折哪几行由 AuiHud.markFolded 按「真实行数 − 保留数（城 4 / 军 3）」挂 wb-folded 决定，
+   这里只认这一类，不再写死行 id（写死就会跟 +N 角标的数字对不上）。 */
+body.wb-small-view .wb-folded {
     display: none;
 }
 

@@ -547,6 +547,7 @@ public final class AuiHud {
                 appliedIterator.remove();
             }
         }
+        tierAppliedKey.keySet().removeIf(stale -> stale == null || stale.isDisposed());
         for (Document document : Document.getAll()) {
             if (document == null || document.isDisposed()) {
                 continue;
@@ -618,8 +619,12 @@ public final class AuiHud {
                 path, page, viewportWidth, viewportHeight, form, slot.width(), slot.height());
     }
 
-    /** 每个页面上次下发的「视口 + 字号档」指纹（没变就不写内联样式、不打日志）。 */
-    private static final Map<String, String> tierAppliedKey = new HashMap<>();
+    /**
+     * 每份文档上次下发的「视口 + 字号档」指纹（没变就不写内联样式、不打日志）。
+     * 按文档实例键，不按路径：拆了文档又新建一份时内联样式是空的，按路径去抖会跳过（同
+     * {@link #overlayAppliedKey}）。
+     */
+    private static final Map<Document, String> tierAppliedKey = new java.util.IdentityHashMap<>();
 
     /** HUD 字号档（Item 295）：不跟 MC 的 GUI 档位走，只看真实 GUI 视口高。 */
     private static final int HUD_FONT_NORMAL = 13;
@@ -643,10 +648,10 @@ public final class AuiHud {
         boolean small = OverlayBudget.isSmallViewport(viewportWidth, viewportHeight);
         int font = small ? HUD_FONT_SMALL : HUD_FONT_NORMAL;
         String key = viewportWidth + "x" + viewportHeight + "|" + font;
-        if (key.equals(tierAppliedKey.get(path))) {
+        if (key.equals(tierAppliedKey.get(document))) {
             return;
         }
-        tierAppliedKey.put(path, key);
+        tierAppliedKey.put(document, key);
         Element root = document.documentElement;
         if (root != null) {
             root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
@@ -667,6 +672,9 @@ public final class AuiHud {
         int foldedCity = counted ? foldHidden(rowsCity, FOLD_KEEP_CITY, small) : 0;
         int foldedArmy = counted ? foldHidden(rowsArmy, FOLD_KEEP_ARMY, small) : 0;
         if (counted) {
+            // 折哪些行由「总数 − 保留数」推出来（CSS 只认 Java 挂的 wb-folded），不再写死行 id
+            markFolded(document, "wb-selcity", FOLD_KEEP_CITY, small);
+            markFolded(document, "wb-selarmy", FOLD_KEEP_ARMY, small);
             setBadgeText(document, "sel-more-city", "+" + foldedCity);
             setBadgeText(document, "sel-more-army", "+" + foldedArmy);
         }
@@ -689,6 +697,22 @@ public final class AuiHud {
             total++;
         }
         return total;
+    }
+
+    /** 小视口按「保留前 keep 行」把其余行挂上 wb-folded；正常视口全摘掉。 */
+    private static void markFolded(Document document, String className, int keep, boolean small) {
+        int index = 0;
+        for (Element element : document.getElementsByClassName(className)) {
+            if (element.getClassList().contains("wb-sel-more")) {
+                continue;
+            }
+            if (small && index >= keep) {
+                element.getClassList().add("wb-folded");
+            } else {
+                element.getClassList().remove("wb-folded");
+            }
+            index++;
+        }
     }
 
     /** 折掉的行数 = 总数 − 保留数（不是小视口就是 0，一条都不折）。 */

@@ -140,39 +140,42 @@ class DecisionRowPanelTest {
     }
 
     @Test
-    void smallViewportFoldsTheFourRowsIntoBadge() throws IOException {
+    void smallViewportFoldsRowsBeyondTheKeepBudget() throws IOException {
         String css = resource("worldbox/pages/hud/hud.css");
-        // 折叠段在文件里不止一处（日志框也有一档 400 高），所以把每个 @media (max-height: 400px)
-        // 整块抠出来（按花括号配平），四行 id 只要出现在其中一块里就算折到了。
-        StringBuilder folded = new StringBuilder();
-        int media = css.indexOf("@media (max-height: 400px)");
-        assertTrue(media >= 0, "hud.css 里找不到小视口折叠段");
-        while (media >= 0) {
-            int open = css.indexOf('{', media);
-            int depth = 0;
-            int at = open;
-            for (; at < css.length(); at++) {
-                char ch = css.charAt(at);
-                if (ch == '{') {
-                    depth++;
-                } else if (ch == '}') {
-                    depth--;
-                    if (depth == 0) {
-                        break;
-                    }
-                }
-            }
-            folded.append(css, media, Math.min(at + 1, css.length())).append('\n');
-            media = css.indexOf("@media (max-height: 400px)", at + 1);
-        }
-        String block = folded.toString();
-        for (String[] row : ROWS) {
-            assertTrue(block.contains("#" + row[0]),
-                    "小视口折叠段没把 #" + row[0] + " 折掉：预算只装得下 4 行，多出来的会顶到框外");
-        }
         String html = resource("worldbox/pages/hud/panel.html");
-        assertTrue(html.contains("id=\"sel-more-city\">+7</div>"),
-                "小视口城行的折叠角标要写 +7（城墙/粮食/联盟 + 四行决策指标）");
+        String hud = mainSource("java/com/yumo233/worldbox/client/ui/AuiHud.java");
+
+        // 折哪几行不再由 CSS 写死：只剩「挂了 wb-folded 就藏」这一条，挂谁来由 Java 按真实行数算。
+        int rule = css.indexOf("body.wb-small-view .wb-folded");
+        assertTrue(rule >= 0,
+                "hud.css 要有 body.wb-small-view .wb-folded —— 折哪几行改成 AuiHud 按真实行数挂类了");
+        int open = css.indexOf('{', rule);
+        int close = css.indexOf('}', open);
+        assertTrue(open > 0 && close > open, "body.wb-small-view .wb-folded 规则没有正常闭合");
+        assertTrue(css.substring(open + 1, close).contains("display: none"),
+                "body.wb-small-view .wb-folded 里要 display: none");
+
+        // 保留数是常量、阈值来自 OverlayBudget：想改口径只改一处，不许再写 400。
+        assertTrue(hud.contains("FOLD_KEEP_CITY = 4"), "城行保留数要是常量 4（AuiHud.FOLD_KEEP_CITY）");
+        assertTrue(hud.contains("FOLD_KEEP_ARMY = 3"), "军行保留数要是常量 3（AuiHud.FOLD_KEEP_ARMY）");
+        assertTrue(hud.contains("OverlayBudget.SMALL_VIEWPORT_HEIGHT"),
+                "小视口档阈值只能取 OverlayBudget，不许再写死 400");
+        assertTrue(hud.contains("markFolded(document, \"wb-selcity\", FOLD_KEEP_CITY, small)")
+                        && hud.contains("markFolded(document, \"wb-selarmy\", FOLD_KEEP_ARMY, small)"),
+                "多出来的城/军行要由 AuiHud.markFolded 挂 wb-folded，不能靠 CSS 写死行 id");
+        assertTrue(hud.contains("setBadgeText(document, \"sel-more-city\"")
+                        && hud.contains("setBadgeText(document, \"sel-more-army\""),
+                "角标数字要由 AuiHud 按真实被折行数写，不能留 HTML 里的静态数");
+
+        // 四行决策指标仍在面板里，且都带 wb-selcity —— 计数和折行都按这个类走。
+        for (String[] row : ROWS) {
+            assertTrue(rowHtml(html, row[0]).contains("wb-selcity"),
+                    "#" + row[0] + " 要带 wb-selcity，不带类 AuiHud 数不到，也就折不到");
+        }
+        for (String id : new String[] {"sel-more-city", "sel-more-army"}) {
+            assertTrue(rowHtml(html, id).contains("wb-sel-more"),
+                    "#" + id + " 要带 wb-sel-more（计数时跳过角标自己）");
+        }
     }
 
     @Test
