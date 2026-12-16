@@ -506,6 +506,15 @@ probe_rects() {
 }
 # 当前这批 RECT 行（快照）；没探过就返回空
 rect_lines() { [ -s "${RECT_SNAP:-}" ] && cat "$RECT_SNAP" || true; }
+# 命中框计数口径（与 D 段一致，见 G516c）：探针会给 CSS 隐藏（wb-hidden）的子元素也发矩形，
+# 那些 w=0 / h=0，不能算命中框。count_rects_nz 返回零面积过滤后的条数，count_rects_pre 返回过滤前的条数
+# （判据里两个都写出来，免得「隐藏了」和「根本没排」看起来一样）。
+count_rects_nz() { # <grep 正则>
+  printf '%s\n' "$(rect_lines)" | grep -aE "$1" | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | wc -l | tr -d ' '
+}
+count_rects_pre() { # <grep 正则>
+  printf '%s\n' "$(rect_lines)" | grep -acE "$1" || true
+}
 # 取一块元素的矩形（GUI 坐标）→ "x y w h"，取不到返回非零
 rect_of() { # <el 标签（含 #）>
   local line x y w h
@@ -814,16 +823,19 @@ fi
 # 探针一次数命中框：上帝段（分类 tab / 能力格 / 快捷栏格）应一条都没有，
 # 显示设置栏（图层三选一 + 两个开关）应五条都在。两套元素名不同，分开数才不会互相顶替。
 if probe_rects; then
-  GODB=$(rect_lines | grep -acE 'el=(wb-god-cell|wb-god-cat|#god-slot-)' || true)
-  SETB=$(rect_lines | grep -acE 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)' || true)
-  note "  B 段上帝段命中框条数 = ${GODB:-0}（应为 0）"
+  GODB_PRE=$(count_rects_pre 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  GODB=$(count_rects_nz 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  SETB=$(count_rects_nz 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)')
+  note "  B 段上帝段命中框条数 = ${GODB:-0}（应为 0；过滤前 ${GODB_PRE:-0} 条都是 w=0/h=0 的隐藏元素，不算命中框）"
   note "  B 段显示设置栏命中框条数 = ${SETB:-0}（应为 5）"
 else
   GODB=""
   SETB=""
   note "  【失败】B 段 RECT 探针超时：命中框条数测不出（不是 0）"
 fi
-DISP_MODE=$(client_log | tail -n +"$A_MARK" | grep -aF '[worldbox] [godpanel] mode=display' | tail -1)
+# mode=display 这行是**按指纹去重**的（档位/图层/开关没变就不重打）：deop 前后档位一致，B 段不会再打一行。
+# 所以搜全量客户端日志取最后一条，而不是限在 A_MARK 之后的窗口（那会把这条更早的真实读数排掉）。
+DISP_MODE=$(client_log | grep -aF '[worldbox] [godpanel] mode=display' | tail -1)
 note "  B 段显示设置读数：$DISP_MODE"
 shot "god-panel-settings-only"
 
@@ -833,17 +845,18 @@ echo "== 断言 E：非 god 玩家在暂停菜单里照样看得到设置栏并�
 PAUSE_MARK=$(client_log | wc -l)
 note "  投 ESCAPE 开暂停菜单 => $(h_post "$B_PORT" /api/input/key '{"key":"ESCAPE"}' 2>&1 | tr -d '\n')"
 sleep 2
-if client_log | tail -n +"$PAUSE_MARK" | grep -aq '[worldbox] [godpanel] pause=shown'; then
+if client_log | tail -n +"$PAUSE_MARK" | grep -aqF '[worldbox] [godpanel] pause=shown'; then
   note "PASS E 暂停菜单里面板被补画出来（[godpanel] pause=shown 日志）"
 else
   note "FAIL E 暂停菜单里没看到面板补画（[godpanel] pause=shown 日志缺失）"
 fi
 shot "god-panel-pause"
 if probe_rects; then
-  PAUSE_SET=$(rect_lines | grep -acE 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)' || true)
-  PAUSE_GOD=$(rect_lines | grep -acE 'el=(wb-god-cell|wb-god-cat|#god-slot-)' || true)
+  PAUSE_SET=$(count_rects_nz 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)')
+  PAUSE_GOD_PRE=$(count_rects_pre 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  PAUSE_GOD=$(count_rects_nz 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
   note "  E 段暂停里设置栏命中框条数 = ${PAUSE_SET:-0}（应为 5）"
-  note "  E 段暂停里上帝段命中框条数 = ${PAUSE_GOD:-0}（应为 0）"
+  note "  E 段暂停里上帝段命中框条数 = ${PAUSE_GOD:-0}（应为 0；过滤前 ${PAUSE_GOD_PRE:-0} 条都是 w=0/h=0 的隐藏元素，不算命中框）"
 else
   PAUSE_SET=""
   PAUSE_GOD=""

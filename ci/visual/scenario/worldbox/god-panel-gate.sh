@@ -122,7 +122,7 @@ else
 fi
 B_DISP=$(line_of "B 段显示设置读数：")
 if printf '%s' "$B_DISP" | grep -q 'mode=display'; then
-  ok "G510d （面板自报显示设置读数（$(printf '%s' "$B_DISP" | grep 'mode=display' | tail -1)）"
+  ok "G510d 面板自报显示设置读数（$(printf '%s' "$B_DISP" | grep 'mode=display' | tail -1)）"
 else
   bad "G510d 没有 mode=display 读数（实得 ${B_DISP:-空}）"
 fi
@@ -148,8 +148,10 @@ else
   skip "G511c 服务端放火日志没读到（不影响判定，只是少一条旁证）"
 fi
 
+# B 段（deop 后、上帝段全藏）那张图在场景里叫 god-panel-settings-only.png —— 它才是「没权限」的证据图；
+# 早先判据按 god-panel-denied.png 去找，场景从没拍过这个名，于是永远判缺。
 echo "== G512 证据图：在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
-for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png god-panel-hotbar.png; do
+for shot in god-panel-allowed.png god-panel-settings-only.png god-panel-fire.png god-panel-hotbar.png; do
   f="$SHOT_DIR/$shot"
   if [ ! -f "$f" ]; then
     bad "G512 图文件缺（$shot）"
