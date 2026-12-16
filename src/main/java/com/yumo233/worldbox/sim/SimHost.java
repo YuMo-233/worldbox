@@ -196,7 +196,9 @@ public final class SimHost {
                 }
             }
         } catch (RuntimeException e) {
-            LOGGER.warn("[worldbox] 模拟存档恢复失败，改走自动开局", e);
+            // hasState() 为 false 时根本走不到这里（坏档在 SimSavedData.load 就被丢弃并备份了）；
+            // 能到这儿说明是「档读出来了但套不回去」，同样按空存档开局，但日志要写明是退回自动开局。
+            LOGGER.warn("[worldbox] 模拟存档恢复失败，本次退回自动开局（新建世界），盘上的旧档见 data/worldbox_sim.dat", e);
         }
         return create(server, level);
     }
