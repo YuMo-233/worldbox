@@ -50,7 +50,7 @@ public final class SettleService {
      */
     public static Outcome settle(CommandSourceStack source, int x, int z, String name, Integer polityId) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         MinecraftServer server = source.getServer();
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);

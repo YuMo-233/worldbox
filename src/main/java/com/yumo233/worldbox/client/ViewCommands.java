@@ -195,28 +195,43 @@ public final class ViewCommands {
                         .then(Commands.literal("off")
                                 .executes(context -> colorBlindAid(context.getSource(), false))));
         // G211-7：居民实体皮肤来源（只有在渲染线程那侧才拿得到 SkinManager，所以是客户端命令）
-        LiteralArgumentBuilder<CommandSourceStack> debug = Commands.literal("debug")
-                .then(Commands.literal("skin")
-                        .then(Commands.argument("residentId",
-                                        com.mojang.brigadier.arguments.IntegerArgumentType.integer(0))
-                                .executes(context -> skin(context.getSource(),
-                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(
-                                                context, "residentId")))));
         var root = event.getDispatcher().getRoot();
         CommandNode<CommandSourceStack> server = root.getChild("worldbox");
         if (server != null) {
-            // 客户端命令树里已经有服务端那棵 /worldbox：只往上挂 view 子节点，
+            // 客户端命令树里已经有服务端那棵 /worldbox：只往上挂 view / debug 子节点，
             // 别整棵 register（同名根会把服务端的 enter/sim/build 全顶掉）。
             if (server.getChild("view") == null) {
                 server.addChild(view.build());
             }
-            if (server.getChild("debug") == null) {
-                server.addChild(debug.build());
+            CommandNode<CommandSourceStack> debugNode = server.getChild("debug");
+            if (debugNode == null) {
+                server.addChild(Commands.literal("debug").then(skinNode()).build());
+            } else if (debugNode.getChild("skin") == null) {
+                // 服务端已经注册了 /worldbox debug（item 324 把 pixel / sprite 收进去之后），
+                // 这时只能往上补挂 skin，否则同名 addChild 会把服务端那棵 debug 顶掉。
+                debugNode.addChild(skinNode().build());
             }
             return;
         }
-        event.getDispatcher().register(Commands.literal("worldbox").then(view).then(debug)
+        event.getDispatcher().register(Commands.literal("worldbox").then(view)
+                .then(Commands.literal("debug").then(skinNode()))
                 .then(com.yumo233.worldbox.client.ui.Probe296.build()));
+        return;
+    }
+
+    /**
+     * {@code /worldbox debug skin <residentId>} 的字面量子树。
+     *
+     * <p>单独抽成 builder，是为了上面那处「服务端已有 debug 节点、客户端补挂 skin」能复用同一份定义，
+     * 不写两份。</p>
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> skinNode() {
+        return Commands.literal("skin")
+                .then(Commands.argument("residentId",
+                                com.mojang.brigadier.arguments.IntegerArgumentType.integer(0))
+                        .executes(context -> skin(context.getSource(),
+                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(
+                                        context, "residentId"))));
     }
 
     /**

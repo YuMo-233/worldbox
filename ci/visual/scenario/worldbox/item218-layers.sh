@@ -230,7 +230,7 @@ consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
 echo "== 落机位（两个机位各拍两帧）：像素风开，疆域走艺术填充路径 =="
-srv '/worldbox pixel on'
+srv '/worldbox debug pixel on'
 sleep 4
 
 # 为什么分两个机位：像素艺术层把世界画到屏幕上时比相机投影整体偏一截（云端实测约 120 像素），

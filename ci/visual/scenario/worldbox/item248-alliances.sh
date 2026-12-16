@@ -206,7 +206,7 @@ consts "WINDOW $W $H"
 consts "MISSING_CITIES $MISSING"
 
 echo "== 落机位（像素风开，疆域走艺术填充路径） =="
-srv '/worldbox pixel on'
+srv '/worldbox debug pixel on'
 sleep 4
 tp "$CAM_X" 420 "$CAM_Z" 0 90
 sleep 10

@@ -100,7 +100,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 public final class FarSpriteRenderer {
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 应急总开关：{@code -Dworldbox.sprites.off=true}，或运行期 {@code /worldbox sprite off}（拍对照图用）。 */
+    /** 应急总开关：{@code -Dworldbox.sprites.off=true}，或运行期 {@code /worldbox debug sprite off}（拍对照图用）。 */
     public static final String PROP_OFF = "worldbox.sprites.off";
 
     /** 精灵贴地的抬升（格）：压着远景体素顶面又低于真方块顶面，防止 z-fighting。 */
@@ -170,7 +170,7 @@ public final class FarSpriteRenderer {
     /** 「这一帧没画」的日志节流。 */
     private static long lastNotReadyLogMillis;
 
-    // ---- 排查用的运行期旋钮（只在实机定位渲染问题时由 /worldbox sprite ... 打开，正常玩都是默认值）----
+    // ---- 排查用的运行期旋钮（只在实机定位渲染问题时由 /worldbox debug sprite ... 打开，正常玩都是默认值）----
 
     /** 渲染探针：0 正常，1 = 不剔除 + 洋红，2 = 不剔除但走贴图，3 = 无视顶点数据铺半屏洋红。 */
     public static final String PROP_DEBUG = "worldbox.sprites.debug";
@@ -192,7 +192,7 @@ public final class FarSpriteRenderer {
     /** 上一次建树点用的稀疏化模数（改了就重建）。 */
     private static int lastDotStride = Integer.MIN_VALUE;
 
-    /** 上一次建网格用的抬升：抬升一变就重建（{@code /worldbox sprite lift}）。 */
+    /** 上一次建网格用的抬升：抬升一变就重建（{@code /worldbox debug sprite lift}）。 */
     private static float lastLift = Float.NaN;
     /** 诊断打过的签名（旋钮组合），同一组只打一行。 */
     private static String lastDiagnosticsSignature;
@@ -355,7 +355,7 @@ public final class FarSpriteRenderer {
         long startNanos = System.nanoTime();
         // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
         TreeSiteStore.poll();
-        // 抬升一变（/worldbox sprite lift）：重建网格，顶点里的世界高度才会跟着变
+        // 抬升一变（/worldbox debug sprite lift）：重建网格，顶点里的世界高度才会跟着变
         float liftNow = lift();
         if (liftNow != lastLift) {
             lastLift = liftNow;

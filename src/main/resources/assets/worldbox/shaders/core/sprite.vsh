@@ -23,7 +23,7 @@ uniform float OrthoPixelsPerBlock; // >0：正交投影下一格投多少艺术�
 uniform float MinPixels;       // 屏幕投影小于这么多像素就不画
 uniform float NearCullRadius;  // >0：水平距离在这个圈内的精灵让给真方块 / 真建筑；<0 表示不剔
 uniform float MinSpritePixels; // >0：投影比这还小的精灵按锚点等比放大到这么大（俯瞰档居民纸片用）；0=不放大
-uniform float DebugMode;       // 0=正常走路；>0 是渲染探针，只在排查时由 /worldbox sprite debug 打开
+uniform float DebugMode;       // 0=正常走路；>0 是渲染探针，只在排查时由 /worldbox debug sprite debug 打开
 
 out vec2 vUv;
 

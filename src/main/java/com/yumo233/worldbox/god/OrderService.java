@@ -31,7 +31,7 @@ public final class OrderService {
     /** {@code /worldbox order expand <cityId>}。 */
     public static Outcome expand(CommandSourceStack source, int cityId) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
@@ -56,7 +56,7 @@ public final class OrderService {
     /** {@code /worldbox order attack <cityId> <targetCityId>}。 */
     public static Outcome attack(CommandSourceStack source, int cityId, int targetCityId) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {

@@ -92,7 +92,7 @@ public final class FarDebugStats {
     private FarDebugStats() {
     }
 
-    /** 一句话精灵层报告（/worldbox sprite info）。 */
+    /** 一句话精灵层报告（/worldbox debug sprite info）。 */
     public static String spriteReport() {
         if (!spriteHasMesh && spriteQuads == 0) {
             return "像素精灵：这一帧没画（没有高度图 / 精灵层关着 / 不在沙盘）。";

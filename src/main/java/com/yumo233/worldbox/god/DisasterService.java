@@ -151,7 +151,7 @@ public final class DisasterService {
     public static Result start(CommandSourceStack source, DisasterKind kind,
                                int centerX, int centerZ, int radius, int strength) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         if (source == null) {
             return fail("指令来源丢了");

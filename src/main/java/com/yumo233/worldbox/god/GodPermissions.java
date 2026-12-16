@@ -47,6 +47,25 @@ public final class GodPermissions {
         return GodAccess.allowed(cardOn(server), isHost(server, player), op);
     }
 
+    /**
+     * 被拒时该回哪句话，直接给指令 / 服务拿去 {@code sendFailure} / {@code Outcome.fail}。
+     *
+     * <p>文案按 {@link GodAccess#denyMessage(boolean, boolean)} 的纯规则出：卡开着却说
+     * 「裁判」会把责任指错人，得改说「房主」。控制台 / 命令方块没有玩家实体，无法谈房主，
+     * 一律回老文案。</p>
+     */
+    public static String denyMessage(CommandSourceStack source) {
+        if (source == null) {
+            return GodTools.DENY_MESSAGE;
+        }
+        ServerPlayer player = source.getPlayer();
+        MinecraftServer server = source.getServer();
+        if (player == null || server == null) {
+            return GodTools.DENY_MESSAGE;
+        }
+        return GodAccess.denyMessage(cardOn(server), isHost(server, player));
+    }
+
     /** 规则卡 {@code godToolsEnabled} 现在的值（读不到就当关）。 */
     public static boolean cardOn(MinecraftServer server) {
         return server != null && GameService.state(server).rules().godToolsEnabled();

@@ -32,4 +32,14 @@ public final class GodAccess {
     public static boolean allowed(boolean godToolsEnabled, boolean host, boolean op) {
         return godToolsEnabled ? host : op;
     }
+
+    /**
+     * 被拒时回哪句话（纯函数，单测直接断言文本）。
+     *
+     * <p>卡开着还不让动，原因只可能是「不是房主」—— 这时候必须说清楚是谁说了算，
+     * 而不是丢一句含糊的「只有裁判能动」。卡关着就还是老的 op 口径，老文案不动。</p>
+     */
+    public static String denyMessage(boolean godToolsEnabled, boolean host) {
+        return godToolsEnabled && !host ? GodTools.HOST_ONLY_MESSAGE : GodTools.DENY_MESSAGE;
+    }
 }

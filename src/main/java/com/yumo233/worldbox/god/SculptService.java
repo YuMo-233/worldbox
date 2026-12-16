@@ -93,7 +93,7 @@ public final class SculptService {
     public static Submission submit(CommandSourceStack source, int centerX, int centerZ,
                                     int radius, SculptPlan.Mode mode, int amount) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         if (source == null) {
             return fail("指令来源丢了");
@@ -148,7 +148,7 @@ public final class SculptService {
      */
     public static Submission undo(CommandSourceStack source) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         if (source == null) {
             return fail("指令来源丢了");

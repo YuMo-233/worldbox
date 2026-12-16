@@ -4,6 +4,9 @@ import java.util.List;
 import java.util.UUID;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.CommandSyntaxException;
+import com.mojang.brigadier.ParseResults;
 
 import io.netty.channel.embedded.EmbeddedChannel;
 
@@ -417,6 +420,82 @@ public class GodDisasterGameTest {
         helper.succeed();
     }
 
+    /**
+     * 工单 314：非房主敲上帝指令，先得**解析得到指令**，再被挡成一句人话。
+     *
+     * <p>旧写法在解析层挂门槛，够不着门槛的玩家（含没 op 的路人）只看到 Brigadier 的
+     * 「未知命令」，玩家以为命令名打错了。这里对路人玩家验证三点：解析层不挡、
+     * 服务层回执是「只有房主能动这个世界」、玩家可读的 {@code help} 与调试前缀仍能解析。</p>
+     *
+     * <p>只追加本用例，不改 {@link #godCardGatesTheHostOnly} 的判据。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g510")
+    public static void godSubtreeParsesForGuestAndRefusesWithHostOnlyMessage(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        GameService.resetForTesting(server);
+        SandboxSim sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            throw new AssertionError("沙盘模拟核心没起来");
+        }
+        sim.setSpeed(0);
+
+        ServerPlayer host = detachedPlayer(server, sandbox, "parse-host");
+        ServerPlayer guest = detachedPlayer(server, sandbox, "parse-guest");
+        GameService.setRule(server, "godToolsEnabled", "true");
+        GameService.state(server).setHostUuid(host.getUUID().toString());
+        GameTestSupport.check(GodPermissions.allowed(server, host), "开了卡，房主应当能用上帝工具");
+        GameTestSupport.check(!GodPermissions.allowed(server, guest), "开了卡，路人没 op 不该能用上帝工具");
+
+        CommandSourceStack guestSource = guest.createCommandSourceStack().withSuppressedOutput();
+        CommandDispatcher<CommandSourceStack> dispatcher = server.getCommands().getDispatcher();
+
+        // ① 解析层：上帝那一支与 help 对路人玩家不设门槛，必须解析得到（不是「未知命令」）。
+        // 这里只 parse 不 execute，parse 本身没有副作用，不会真去动世界或改渲染开关。
+        assertParses(dispatcher, guestSource, "worldbox disaster at 6 6 fire 3 1");
+        assertParses(dispatcher, guestSource, "worldbox god on");
+        assertParses(dispatcher, guestSource, "worldbox sculpt lower 3 1");
+        assertParses(dispatcher, guestSource, "worldbox help");
+        // debug 前缀本身人人可见（客户端要往里补挂 debug skin），门槛只沉在 pixel / sprite 上，
+        // 所以给 op 之后这两支照旧解析得到 —— 跟收进 debug 之前的 /worldbox pixel 一个口径。
+        grantOp(server, guest);
+        assertParses(dispatcher, guestSource, "worldbox debug pixel on");
+        assertParses(dispatcher, guestSource, "worldbox debug sprite minpx 2.0");
+        revokeOp(server, guest);
+
+        // ② 执行层：同一路人玩家，服务层回执必须是「只有房主能动这个世界」（指令 executor 回的同一句）。
+        DisasterService.Result refused =
+                DisasterService.start(guestSource, DisasterKind.FIRE, 6, 6, 3, 1);
+        GameTestSupport.logLine("权限-路人回执", refused.message()
+                + " · 期望 " + GodTools.HOST_ONLY_MESSAGE);
+        GameTestSupport.check(!refused.ok(), "开了卡，路人不该放得起火");
+        GameTestSupport.check(GodTools.HOST_ONLY_MESSAGE.equals(refused.message()),
+                "路人的回执该是「只有房主能动这个世界」，实际是：" + refused.message());
+        GameTestSupport.check(DisasterService.fireCells(server) == 0, "路人被拒后不该起火");
+
+        cleanup(server);
+        helper.succeed();
+    }
+
+    /**
+     * 断言一条指令**能被解析**：不抛语法异常，且整串消费干净。
+     *
+     * <p>解析层挂门槛时 Brigadier 会直接抛「未知命令」，这里就是要抓住这种假失败。</p>
+     */
+    private static void assertParses(CommandDispatcher<CommandSourceStack> dispatcher,
+                                    CommandSourceStack source, String command) {
+        try {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            GameTestSupport.check(!parsed.getReader().canRead(),
+                    "指令「" + command + "」应被完整解析，解析器却还剩没消费的内容");
+            GameTestSupport.logLine("权限-解析", "「" + command + "」→ " + parsed.getCommand());
+        } catch (CommandSyntaxException ex) {
+            throw new AssertionError("指令「" + command + "」没解析出来，玩家只会看到「未知命令」："
+                    + ex.getMessage(), ex);
+        }
+    }
+
     // ---------------------------------------------------------------- 脚手架
 
     private static void prepare(MinecraftServer server) {
@@ -637,7 +716,7 @@ public class GodDisasterGameTest {
         GameTestSupport.check(fire.ok(), "房主点「放火」该放得起火，服务层回了：" + fire.message());
         GameTestSupport.check(DisasterService.fireCells(server) > 0, "面板放火后火格应为正（跟指令是同一条路）");
 
-        // ② 非房主点同一个按钮：什么都不发生，回执是「只有裁判能动这个世界」
+        // ② 非房主点同一个按钮：什么都不发生，回执是「只有房主能动这个世界」（卡开着时不再回老文案）
         DisasterService.reset(server);
         GodActionService.Result refused = GodActionService.apply(guest, GodActionKind.DISASTER_FIRE);
         GameTestSupport.logLine("路人点面板", refused.message());

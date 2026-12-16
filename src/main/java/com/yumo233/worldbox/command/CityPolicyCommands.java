@@ -11,7 +11,6 @@ import net.minecraft.network.chat.Component;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.god.GodPermissions;
-import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SandboxSim;
@@ -30,7 +29,9 @@ import java.util.Locale;
  *
  * <p>权限跟 {@code /worldbox order}、{@code /worldbox sculpt} 那一套一模一样：节点上挂
  * {@code opOrGod} 门槛，执行器里再用 {@link GodPermissions#allowed(CommandSourceStack)} 显式过一遍，
- * 所以「带 god 标签但没 op」的玩家会拿到 {@link GodTools#DENY_MESSAGE}，而不是被 Brigadier 直接吞掉。</p>
+ * 所以「带 god 标签但没 op」的玩家会拿到一句拒绝回执，而不是被 Brigadier 直接吞成「未知命令」。
+ * 回执文案走 {@link GodPermissions#denyMessage(CommandSourceStack)}：规则卡开着回「只有房主能动这个世界」，
+ * 卡关着维持老的 op 口径文案。</p>
  *
  * <p>为什么这个类在 {@code command/} 而不是 {@code god/}：城策这一批的改动范围只许落在
  * {@code sim/}、{@code command/}、{@code net/SimStateRecord.java} 和测试里（见 GATES.md 的 G149），
@@ -73,7 +74,7 @@ public final class CityPolicyCommands {
      */
     public static Outcome apply(CommandSourceStack source, int cityId, String rawPolicy) {
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE, cityId);
+            return fail(GodPermissions.denyMessage(source), cityId);
         }
         SandboxSim sim = SimHost.get(source.getServer());
         if (sim == null) {
