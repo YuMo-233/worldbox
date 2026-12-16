@@ -38,6 +38,11 @@ public final class GameTestSupport {
     public static final class Recorder implements CommandSource {
         private final List<String> messages = new ArrayList<>();
 
+        /** 只读视图：给别的测试类读回执，字段本身保持 private。 */
+        public List<String> messages() {
+            return messages;
+        }
+
         @Override
         public void sendSystemMessage(Component component) {
             messages.add(component.getString());

@@ -44,6 +44,9 @@ import com.yumo233.worldbox.entity.AbstractResident;
 import com.yumo233.worldbox.entity.CreatureEntityService;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.entity.ResidentEntityService;
+import com.yumo233.worldbox.game.GameRules;
+import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.game.GameState;
 import com.yumo233.worldbox.far.FarDebugStats;
 import com.yumo233.worldbox.far.OverlayRefreshQueue;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
@@ -511,7 +514,7 @@ public final class WorldBoxCommands {
                         "远景网格高度图：%d×%d，原始 %d 字节 → 压缩 %d 字节（%d 片）",
                         again.size(), again.size(), again.rawBytes(), again.compressedBytes(), again.partCount())), false);
             }
-            source.sendSuccess(() -> Component.literal("你已经在沙盘里了，回原来世界用 /worldbox leave"), false);
+            appendEnterSpeed(source, "你已经在沙盘里了，回原来世界用 /worldbox leave");
             return 1;
         }
 
@@ -547,10 +550,36 @@ public final class WorldBoxCommands {
                     report.size(), report.size(), report.rawBytes(), report.compressedBytes(), report.partCount())), false);
         }
 
-        source.sendSuccess(() -> Component.literal("已进入世界盒子沙盘 " + params.size() + "×" + params.size() + "（上帝视角）"), false);
+        appendEnterSpeed(source, "已进入世界盒子沙盘 " + params.size() + "×" + params.size() + "（上帝视角）");
         source.sendSuccess(() -> Component.literal(SandboxHints.GOD_KEYBINDINGS), false);
         source.sendSuccess(() -> Component.literal(SandboxHints.GOD_SPEED_HINT), false);
         return 1;
+    }
+
+    /**
+     * 进沙盘时把模拟核心的速度定下来（Item 323），并把当前速度追加到回执上。
+     *
+     * <p>进沙盘这步本来不碰速度：模拟核心默认从暂停起步，进来就是张不动的地图。这里按
+     * {@link EnterSpeedPolicy} 落一个确定值：已有非零速度不覆盖；对局在选点中 / 已结束
+     * （GameService 每节拍压回 0）时听对局的；其余给默认档。</p>
+     *
+     * <p>只改速度，不动取图口径（不碰 Item 252/339 那条「主线程不读世界高度图」的链路）。</p>
+     */
+    public static void appendEnterSpeed(CommandSourceStack source, String base) {
+        MinecraftServer server = source.getServer();
+        // peek 而不是 get：这里在主线程跑指令，不顺手把模拟核心建出来（建核要读地形）。
+        // 服务端每个 tick 都会调 SimHost.get，所以真进得去沙盘时核一般已经在。
+        SandboxSim sim = SimHost.peek(server);
+        if (sim == null) {
+            source.sendSuccess(() -> Component.literal(base), false);
+            return;
+        }
+        boolean pausedByGame = GameService.state(server).phase().pausesTime();
+        int speed = EnterSpeedPolicy.resolveSpeed(sim.speed(), pausedByGame, GameRules.GLOBAL_SPEED_DEFAULT);
+        if (sim.speed() != speed) {
+            sim.setSpeed(speed);
+        }
+        source.sendSuccess(() -> Component.literal(base + " · " + EnterSpeedPolicy.describe(speed)), false);
     }
 
     private static void saveReturnPoint(ServerPlayer player) {
