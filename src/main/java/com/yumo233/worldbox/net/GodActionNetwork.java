@@ -17,8 +17,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
  */
 public final class GodActionNetwork {
 
-    /** 这个 registrar 的协议版本；包结构变了就 +1。 */
-    private static final String VERSION = "1";
+    /** 这个 registrar 的协议版本；包结构变了就 +1（Item 299 加了光标落点 → 2）。 */
+    private static final String VERSION = "2";
 
     private GodActionNetwork() {}
 
@@ -42,7 +42,9 @@ public final class GodActionNetwork {
             if (!(context.player() instanceof ServerPlayer player)) {
                 return;
             }
-            GodActionService.Result result = GodActionService.apply(player, payload.action());
+            GodActionService.Result result = payload.hasPoint()
+                    ? GodActionService.apply(player, payload.action(), payload.x(), payload.z())
+                    : GodActionService.apply(player, payload.action());
             PacketDistributor.sendToPlayer(player, new GodActionResultPayload(result.message(), result.ok()));
         });
     }

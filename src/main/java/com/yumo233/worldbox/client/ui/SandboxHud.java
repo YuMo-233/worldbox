@@ -123,6 +123,10 @@ public final class SandboxHud implements LayeredDraw.Layer {
             WorldBoxMod.LOGGER.info("worldbox: 进沙盘维度，清掉原版提示弹窗（toast）");
         }
             SelectionHintState.reset();
+        if (!sandbox) {
+            // 离开沙盘：瞄准态不该留着（回来也不该还拿着上一次的能力）
+            GodAim.clear();
+        }
         wasSandbox = sandbox;
         AuiHud.tick();
         CommandReceipts.tick(minecraft);
@@ -155,6 +159,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
             return;
         }
         renderForcedBanner(graphics, minecraft);
+        // Item 299：上帝能力的瞄准态（光标处落点指示 + 落点读数日志）
+        GodAim.render(graphics, minecraft);
         CommandReceipts.render(graphics, minecraft);
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud() || AuiHud.available()) {

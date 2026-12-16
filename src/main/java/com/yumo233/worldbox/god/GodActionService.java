@@ -15,6 +15,7 @@ import net.minecraft.world.phys.HitResult;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
@@ -32,8 +33,10 @@ import com.yumo233.worldbox.net.SimSyncService;
  *   <li><b>权限不在这里另判一套</b>：先过 {@link GodPermissions#allowed(CommandSourceStack)}
  *       挡一道（早失败、少干活），但每个被调用的服务<b>自己也会再判一次</b>——那道才是权威。
  *       所以就算这里被绕过，也动不了世界。</li>
- *   <li><b>参数由服务端自己定</b>：落点取玩家视线（跟指令同一个 {@code pick} 口径），
- *       城取「当前选中」，半径 / 强度取各服务的默认值。包里不带坐标，客户端改不了。</li>
+ *   <li><b>参数由服务端自己定</b>：落点默认取玩家视线（跟指令同一个 {@code pick} 口径）；
+ *       Item 299 的瞄准态会带一个光标落点上来（{@code (x,z)}），服务端复核距离 / 边界后才用，
+ *       越界就夹回世界里、太远就回退视线落点——客户端改不了口径。城取「当前选中」，
+ *       半径 / 强度取各服务的默认值。</li>
  * </ul>
  *
  * <p>返回值一定是一句人话：沙盘里原版聊天层是关的，这行会经
@@ -64,11 +67,20 @@ public final class GodActionService {
      * 认不出来的值不抛异常，回一行「不认识的动作」—— 客户端版本对不上时不至于把连接打崩。
      */
     public static Result apply(ServerPlayer player, String actionId) {
+        return apply(player, actionId, null);
+    }
+
+    /** 瞄准态：带一个光标落点（{@code blockX/blockZ}）的入口；落点由服务端复核后才用。 */
+    public static Result apply(ServerPlayer player, String actionId, int blockX, int blockZ) {
+        return apply(player, actionId, new BlockPos(blockX, 0, blockZ));
+    }
+
+    private static Result apply(ServerPlayer player, String actionId, BlockPos point) {
         GodActionKind kind = GodActionKind.fromId(actionId);
         if (kind == null) {
             return fail("不认识的上帝动作：" + actionId);
         }
-        return apply(player, kind);
+        return apply(player, kind, point);
     }
 
     /**
@@ -78,6 +90,14 @@ public final class GodActionService {
      * 建城还要拿玩家名当王国名。</p>
      */
     public static Result apply(ServerPlayer player, GodActionKind kind) {
+        return apply(player, kind, null);
+    }
+
+    /**
+     * 真正分派：{@code point == null} 时落点取玩家视线（旧口径），否则用瞄准态带上来的光标落点，
+     * 并先过 {@link #target} 的复核（夹进世界边界 + 距离不得超过 {@link #REACH}）。
+     */
+    public static Result apply(ServerPlayer player, GodActionKind kind, BlockPos point) {
         if (player == null) {
             return fail("这条动作要玩家来点");
         }
@@ -89,17 +109,18 @@ public final class GodActionService {
         if (!GodPermissions.allowed(source)) {
             return fail(GodTools.DENY_MESSAGE);
         }
+        Target target = target(player, point);
         Result result = switch (kind) {
-            case SCULPT_RAISE -> sculpt(source, player, SculptPlan.Mode.RAISE);
-            case SCULPT_LOWER -> sculpt(source, player, SculptPlan.Mode.LOWER);
-            case SCULPT_FLATTEN -> sculpt(source, player, SculptPlan.Mode.FLATTEN);
+            case SCULPT_RAISE -> sculpt(source, target, SculptPlan.Mode.RAISE);
+            case SCULPT_LOWER -> sculpt(source, target, SculptPlan.Mode.LOWER);
+            case SCULPT_FLATTEN -> sculpt(source, target, SculptPlan.Mode.FLATTEN);
             case SCULPT_UNDO -> undo(source);
-            case SETTLE -> settle(source, player);
+            case SETTLE -> settle(source, target);
             case ORDER_EXPAND -> expand(source, player);
             case ORDER_ATTACK -> attack(source, player);
-            case DISASTER_FIRE -> disaster(source, player, DisasterKind.FIRE);
-            case DISASTER_PLAGUE -> disaster(source, player, DisasterKind.PLAGUE);
-            case DISASTER_QUAKE -> disaster(source, player, DisasterKind.QUAKE);
+            case DISASTER_FIRE -> disaster(source, player, DisasterKind.FIRE, target);
+            case DISASTER_PLAGUE -> disaster(source, player, DisasterKind.PLAGUE, target);
+            case DISASTER_QUAKE -> disaster(source, player, DisasterKind.QUAKE, target);
             case VIEW_GOD_ON -> view(source, true);
             case VIEW_GOD_OFF -> view(source, false);
         };
@@ -109,6 +130,11 @@ public final class GodActionService {
             remember(player, kind);
         }
         LOGGER.info("[worldbox] god panel {} → ok={} {}", kind.id(), result.ok(), result.message());
+        if (point != null) {
+            // 判据读这一行：带落点的动作最后实际用了哪个格、是从哪来的（光标 / 视线回退）
+            LOGGER.info("[worldbox] god panel {} 落点=({},{}) 来源={}",
+                    kind.id(), target.pos().getX(), target.pos().getZ(), target.source());
+        }
         return result;
     }
 
@@ -125,8 +151,8 @@ public final class GodActionService {
 
     // ---------------------------------------------------------------- 各类动作
 
-    private static Result sculpt(CommandSourceStack source, ServerPlayer player, SculptPlan.Mode mode) {
-        BlockPos pos = pick(player);
+    private static Result sculpt(CommandSourceStack source, Target target, SculptPlan.Mode mode) {
+        BlockPos pos = target.pos();
         SculptService.Submission submission = SculptService.submit(source, pos.getX(), pos.getZ(),
                 SCULPT_RADIUS, mode, SCULPT_AMOUNT);
         return new Result(submission.ok(), submission.message());
@@ -138,8 +164,8 @@ public final class GodActionService {
     }
 
     /** 建城：落点取视线，城名留空让 {@link SettleService} 用它自己的默认名（不做面板专有命名规则）。 */
-    private static Result settle(CommandSourceStack source, ServerPlayer player) {
-        BlockPos pos = pick(player);
+    private static Result settle(CommandSourceStack source, Target target) {
+        BlockPos pos = target.pos();
         SettleService.Outcome outcome = SettleService.settle(source, pos.getX(), pos.getZ(), "", null);
         return new Result(outcome.ok(), outcome.message());
     }
@@ -178,8 +204,9 @@ public final class GodActionService {
         return new Result(outcome.ok(), outcome.message());
     }
 
-    private static Result disaster(CommandSourceStack source, ServerPlayer player, DisasterKind kind) {
-        BlockPos pos = pick(player);
+    private static Result disaster(CommandSourceStack source, ServerPlayer player, DisasterKind kind,
+            Target target) {
+        BlockPos pos = target.pos();
         DisasterService.Result result = DisasterService.start(source, kind, pos.getX(), pos.getZ(),
                 DisasterService.defaultRadius(kind), DisasterService.defaultStrength(kind));
         return new Result(result.ok(), result.message());
@@ -194,6 +221,35 @@ public final class GodActionService {
     }
 
     // ---------------------------------------------------------------- 取数
+
+    /** 复核后的落点：坐标 + 它的来源（{@code 光标} / {@code 光标(夹紧)} / {@code 视线}），日志判据读它。 */
+    private record Target(BlockPos pos, String source) {}
+
+    /**
+     * 落点复核（Item 299）：没带坐标就用视线；带了坐标也<b>不照单全收</b>——
+     * 先夹进沙盘世界里（{@link SandboxParams#size()}），再看距离有没有超过 {@link #REACH}，
+     * 超了回退视线落点。所以客户端发什么坐标都改不了「能打到多远、能打到哪」这两条。
+     */
+    private static Target target(ServerPlayer player, BlockPos point) {
+        BlockPos sight = pick(player);
+        if (point == null) {
+            return new Target(sight, "视线");
+        }
+        int size = SandboxParams.get().size();
+        int clampedX = Math.max(0, Math.min(size - 1, point.getX()));
+        int clampedZ = Math.max(0, Math.min(size - 1, point.getZ()));
+        boolean clamped = clampedX != point.getX() || clampedZ != point.getZ();
+        double dx = (clampedX + 0.5D) - player.getX();
+        double dz = (clampedZ + 0.5D) - player.getZ();
+        double distance = Math.sqrt(dx * dx + dz * dz);
+        if (distance > REACH) {
+            LOGGER.info("[worldbox] god panel 光标落点=({},{}) 距离={} 超 {}，回退视线落点",
+                    point.getX(), point.getZ(), String.format(Locale.ROOT, "%.1f", distance),
+                    String.format(Locale.ROOT, "%.0f", REACH));
+            return new Target(sight, "视线");
+        }
+        return new Target(new BlockPos(clampedX, sight.getY(), clampedZ), clamped ? "光标(夹紧)" : "光标");
+    }
 
     /** 玩家视线的落点；看不出去就用玩家脚下（跟 {@code SandboxGodCommands.pick} 同一口径）。 */
     private static BlockPos pick(ServerPlayer player) {

@@ -29,7 +29,6 @@ import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodRecents;
-import com.yumo233.worldbox.net.GodActionPayload;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimUiFlagPayload;
@@ -262,6 +261,11 @@ public final class GodPanel {
         }
         slotSelected = index;
         String id = slotIds.get(index);
+        // Item 299：选中能力只是「拿起来」，不立刻执行——进入瞄准态，等左键落点（右键取消）。
+        GodActionKind selected = GodActionKind.fromId(id);
+        if (selected != null) {
+            GodAim.arm(selected);
+        }
         String name = HudText.tr("worldbox.god.action." + kindKey(id));
         // 主人定的口径：按数字键换能力时在快捷栏上方把能力名显示出来，2 秒内淡出
         NAME_BAR.show(name, Util.getMillis());
@@ -1244,9 +1248,9 @@ public final class GodPanel {
         if (kind == null) {
             return;
         }
-        // 本地先给一句回话：服务端回执还在路上（聊天层是关的，等不到就永远没反馈）
-        message = HudText.tr("worldbox.god.msg.sent", kind.id());
+        // Item 299：选中能力进入瞄准态，左键才落点（右键取消）——不再一按就执行。
+        GodAim.arm(kind);
+        message = HudText.tr("worldbox.god.msg.aim", HudText.tr("worldbox.god.action." + kindKey(kind.id())));
         messageOk = true;
-        PacketDistributor.sendToServer(new GodActionPayload(kind.id()));
     }
 }
