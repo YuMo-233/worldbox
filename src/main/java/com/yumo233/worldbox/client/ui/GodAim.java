@@ -364,9 +364,13 @@ public final class GodAim {
         if (kind == null) {
             return;
         }
-        PacketDistributor.sendToServer(new GodActionPayload(kind.id(), true, x, z));
-        LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 光标=({},{})",
-                x, z, kind.id(), fmt(guiX), fmt(guiY));
+        // Item 313：面板选中的笔刷档跟着包一起走（0 / 负数 = 这两档「没指定」，服务端回落到它那边的
+        // 自定义档）。这里发的是**请求**不是授权：服务端仍然自己夹上限，客户端改不了世界边界。
+        int radius = GodPanel.brushRadius();
+        int amount = GodPanel.brushAmount();
+        PacketDistributor.sendToServer(new GodActionPayload(kind.id(), true, x, z, radius, amount));
+        LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 笔刷=r{} a{} 光标=({},{})",
+                x, z, kind.id(), radius, amount, fmt(guiX), fmt(guiY));
     }
 
     /** 右键：取消瞄准态，不产生任何落点动作。 */
