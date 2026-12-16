@@ -163,14 +163,50 @@ GUIH=$(printf '%s' "$ST" | grep -oE '"height":[0-9]+' | head -1 | cut -d: -f2)
 SCALE=${SCALE:-2}
 GUIW=${GUIW:-427}
 GUIH=${GUIH:-240}
-# 世界点取 GUI 视口上 1/6：上帝面板锚在屏幕底部（GodPanel 每 tick 写 root 的 bottom），
-# 点在面板带里会被 GodPanel.tap 先吃掉，世界落点那一下就轮不到瞄准态。
+# 世界点必须落在「任何常驻 HUD 都没盖住」的空白带上，否则这一击会被那层 HUD 先吃掉：
+# 压在状态条（status.html #status y0~22）或控制带（#ctl y24~44，含 +1 年芯片）上会被当成点芯片，
+# 压在上帝面板（god.html #god y149~238）上会被当成点能力格，压在事件日志（x6~158 y117~180）上会被当成点日志行。
+# 这里直接读客户端日志里的 HUD 元素矩形（RECT- 转储，el= 行），在候选格里挑第一个离所有矩形都有余量的点。
 # tap 吃 GUI 坐标，move 吃设备像素，两套口径已在 context-source.sh 里踩实（device = gui * scale）。
-TX=$(( GUIW / 2 ))
-TY=$(( GUIH / 6 ))
-MVX=$(awk -v w="$GUIW" -v s="$SCALE" 'BEGIN { printf "%d", w * s / 2 }')
-MVY=$(awk -v h="$GUIH" -v s="$SCALE" 'BEGIN { printf "%d", h * s / 6 }')
-note "  世界点 GUI=($TX,$TY) 设备=($MVX,$MVY)（视口 ${GUIW}x${GUIH} scale=$SCALE）"
+pick_clear_world_point() { # <gui 宽> <gui 高> -> "x y"
+    client_log | awk -v gw="$1" -v gh="$2" '
+        /RECT-BEGIN/ { n = 0 }
+        $1 == "RECT" && / el=/ {
+            split($4, a, "="); split($5, b, "="); split($6, c, "="); split($7, d, "=");
+            x = a[2] + 0; y = b[2] + 0; bw = c[2] + 0; bh = d[2] + 0;
+            if (bw <= 0 || bh <= 0) next;
+            n++; bx[n] = x; by[n] = y; bw_[n] = bw; bh_[n] = bh;
+        }
+        END {
+            split("52 62 72 82 92 102 112", ys, " ");
+            split("3 2 4 1 5", xs, " ");
+            margin = 6;
+            for (iy = 1; iy <= 7; iy++) {
+                for (ix = 1; ix <= 5; ix++) {
+                    px = gw * xs[ix] / 6 + 0;
+                    py = ys[iy] + 0;
+                    ok = 1;
+                    for (i = 1; i <= n; i++) {
+                        if (px >= bx[i] - margin && px <= bx[i] + bw_[i] + margin &&
+                            py >= by[i] - margin && py <= by[i] + bh_[i] + margin) { ok = 0; break; }
+                    }
+                    if (ok) { printf "%d %d\n", px, py; exit; }
+                }
+            }
+        }
+    '
+}
+PICK=$(pick_clear_world_point "$GUIW" "$GUIH")
+TX=${PICK%% *}
+TY=${PICK##* }
+if [ -z "${TX:-}" ] || [ -z "${TY:-}" ]; then
+    TX=$(( GUIW / 2 ))
+    TY=$(( GUIH / 2 ))
+    note "  【警告】没从 HUD 矩形里找到空白带，退回屏幕正中 ($TX,$TY)"
+fi
+MVX=$(awk -v t="$TX" -v s="$SCALE" 'BEGIN { printf "%d", t * s }')
+MVY=$(awk -v t="$TY" -v s="$SCALE" 'BEGIN { printf "%d", t * s }')
+note "  世界点 GUI=($TX,$TY) 设备=($MVX,$MVY)（视口 ${GUIW}x${GUIH} scale=$SCALE，已按 HUD 矩形避让）"
 M2=$(client_log_lines)
 vb_post /api/input/move "{\"x\":$MVX,\"y\":$MVY}" >/dev/null
 for _ in $(seq 1 40); do
@@ -184,13 +220,19 @@ dump_since "$M2" "$CLI_EVI"
 echo "== 3) 同一点左键 → 真执行，落点=光标落点 ==" | tee -a "$EVI"
 M3=$(client_log_lines)
 SRV_MARK=$(client_log_lines)
-vb_post /api/input/tap "{\"x\":$TX,\"y\":$TY}" >/dev/null
+TAP_RESP=$(vb_post /api/input/tap "{\"x\":$TX,\"y\":$TY}" 2>/dev/null || true)
+note "  世界点点击回包：${TAP_RESP:-空（接口无输出）}"
 for _ in $(seq 1 60); do
     client_log | tail -n +$(( M3 + 1 )) | grep -aq '已发' && break
     sleep 0.1
 done
 FIRE_LINE=$(client_log | tail -n +$(( M3 + 1 )) | grep -a '已发' | tail -1)
+GOD_TAP=$(client_log | tail -n +$(( M3 + 1 )) | grep -a '\[god-tap\]' | tail -1)
 note "  发出去：$(printf '%s' "${FIRE_LINE:-没读到}" | sed 's/^.*\[worldbox\] //')"
+if [ -z "${FIRE_LINE:-}" ]; then
+    note "  【判据 FAIL 前因】瞄准态没接到这一击；同段 god-tap=$(printf '%s' "${GOD_TAP:-没出现}" | sed 's/^.*\[worldbox\] //')"
+    note "  （god-tap 出现说明点击被上帝面板吃掉；不出现且回包为 hook，则查这个点上方叠了哪个 HUD 文档）"
+fi
 dump_since "$M3" "$CLI_EVI"
 sleep 2
 dump_since "$SRV_MARK" "$SRV_EVI"
