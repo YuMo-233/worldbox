@@ -33,6 +33,8 @@ import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.entity.EntityPersistentStorage;
+import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.LevelStorageSource;
@@ -82,6 +84,14 @@ public final class SandboxLevels {
     /** 反射找 {@code MinecraftServer.storageSource} 用的缓存：找不到就一直是 null，只探一次。 */
     private static Field storageSourceField;
     private static boolean storageSourceProbed;
+
+    /** 反射找 {@code ServerLevel.entityManager} 用的缓存（按类型找，字段名换映射也不失效）。 */
+    private static Field entityManagerField;
+    private static boolean entityManagerProbed;
+
+    /** 反射找 {@code PersistentEntitySectionManager.permanentStorage} 用的缓存（同上，按类型找）。 */
+    private static Field entityStorageField;
+    private static boolean entityStorageProbed;
 
     /**
      * 关旧层最多等多久（毫秒）；超时就认定这条关层卡死了，记一笔继续重建。
@@ -294,9 +304,17 @@ public final class SandboxLevels {
     }
 
     /**
-     * 在带超时的支线线程上关旧层；卡住了就记一笔、打线程栈，然后返回 false 让调用方继续重建。
+     * 关掉旧沙盘层：先在服务器线程上停区块系统，再在支线线程上关实体存储。
      *
-     * <p>为什么不能直接在主线程 {@code old.close()}：关层的最后一步必然走到
+     * <p><b>顺序不能反</b>：{@code ServerChunkCache.close()} 的第一步就是
+     * {@code runDistanceManagerUpdates()}，C2ME 的 {@code MixinServerChunkManager} 要求它跑在
+     * 服务器线程上，否则抛 {@code ConcurrentModificationException: Async update chunks}；
+     * 一抛，后面的 {@code saveAllChunks} / {@code lightEngine.close()} / {@code chunkMap.close()}
+     * 全都不执行，旧层的区块系统（含 C2ME 的存储线程）就漏在堆里，跨局累积。
+     * {@link #discard(ServerLevel)} 已经把区块标干净、{@code noSave=true}，所以这一步不落盘，
+     * 只是停系统、放结构，毫秒级。</p>
+     *
+     * <p>为什么实体存储不能直接在主线程关：关它的最后一步必然走到
      * {@code PersistentEntitySectionManager.saveAll() → EntityStorage.flush() →
      * SimpleRegionStorage.synchronize() → C2ME 的 C2MEStorageThread.flush0() →
      * RegionFileStorage.flush() → RegionFile.flush() → FileChannel.force(true)}。
@@ -312,19 +330,27 @@ public final class SandboxLevels {
      * 零点几毫秒，所以不是盘的问题，是这个句柄上的那次 force 回不来）。</p>
      *
      * <p>沙盘这一层马上连目录一起删掉、实体数据本来也不打算落盘，所以这里不值得陪它耗：
-     * 关层丢到守护线程上，最多等 {@link #CLOSE_BUDGET_MS}。超时就把卡住的线程栈打进日志
+     * 实体存储丢到守护线程上，最多等 {@link #CLOSE_BUDGET_MS}。超时就把卡住的线程栈打进日志
      * （CI 上只能看日志，这一条很关键），然后继续重建 —— 新层用的是全新的 round-N 目录，
      * 不依赖旧层是否关干净；旧层已经从世界表里摘掉，也没人再引用它。真卡死的那条守护线程
-     * 不会挡住服务器退出。</p>
+     * 不会挡住服务器退出。区块系统上面已经在服务器线程关干净，所以即使实体那条卡住，
+     * 旧层的大头也已经释放。</p>
      *
      * @return 是否在预算内关完（关层抛异常也算关完，异常只记日志）
      */
     private static boolean closeQuietly(ServerLevel level) {
+        // 1) 停异步区块更新：必须在调用 rebuild 的服务器线程上做，不能放进下面的支线线程。
+        try {
+            level.getChunkSource().close();
+        } catch (Throwable t) {
+            LOGGER.warn("[worldbox] 关闭旧沙盘区块系统时出错（继续关实体存储）", t);
+        }
+
         java.util.concurrent.atomic.AtomicReference<Throwable> failure =
                 new java.util.concurrent.atomic.AtomicReference<>();
         Thread closer = new Thread(() -> {
             try {
-                level.close();
+                closeEntityStorage(level);
             } catch (Throwable t) {
                 failure.compareAndSet(null, t);
             }
@@ -346,6 +372,92 @@ public final class SandboxLevels {
             LOGGER.warn("[worldbox] 关闭旧沙盘层时出错（继续重建）", error);
         }
         return true;
+    }
+
+    /**
+     * 只关实体存储（{@code ServerLevel.entityManager}）。
+     *
+     * <p>不能调 {@code level.close()}：它会再关一次区块系统，而区块系统已经在
+     * {@link #closeQuietly(ServerLevel)} 里、在服务器线程上关过了，支线线程再关会再撞 C2ME 的
+     * “Async update chunks”。实体管理器是 {@code ServerLevel} 的私有字段、原版没有公开访问器，
+     * 这里按类型反射拿（同 {@link #sharedAccess(MinecraftServer)} 的取法，字段名换映射也不失效）。</p>
+     *
+     * <p><b>也不能调 {@code manager.close()}</b>：它的第一步是 {@code saveAll()}，而 {@code saveAll()}
+     * 会先 {@code processPendingLoads()}，把待加载实体走 {@code ChunkMap.addEntity} 挂进追踪表；
+     * C2ME 的 {@code preventAsyncEntityLoad} 同样要求跑在服务器线程上，支线线程一调就抛
+     * {@code ConcurrentModificationException: Async entity load}，后面的
+     * {@code permanentStorage.close()} 也就没执行，实体存储（含它的 IOWorker 线程与区域文件句柄）
+     * 仍旧漏在堆里。沙盘这一层马上连目录一起删掉，实体数据本来就不需要落盘，所以这里跳过
+     * {@code saveAll()}，直接反射取 {@code permanentStorage} 关掉它（{@code EntityStorage.close()}
+     * → {@code SimpleRegionStorage.close()} → {@code IOWorker.close()}，会停掉它自己的写线程）。</p>
+     */
+    private static void closeEntityStorage(ServerLevel level) throws IOException {
+        PersistentEntitySectionManager<?> manager = entityManager(level);
+        if (manager == null) {
+            LOGGER.warn("[worldbox] 拿不到旧沙盘层的实体管理器，实体存储交给进程退出回收");
+            return;
+        }
+        EntityPersistentStorage<?> storage = entityStorage(manager);
+        if (storage == null) {
+            LOGGER.warn("[worldbox] 拿不到旧沙盘层的实体存储，实体存储交给进程退出回收");
+            return;
+        }
+        storage.close();
+    }
+
+    /**
+     * 反射拿 {@code PersistentEntitySectionManager.permanentStorage}。
+     *
+     * <p>同 {@link #entityManager(ServerLevel)}：字段名换映射也不失效，按类型找。找不到就返回 null。</p>
+     */
+    private static EntityPersistentStorage<?> entityStorage(PersistentEntitySectionManager<?> manager) {
+        if (!entityStorageProbed) {
+            entityStorageProbed = true;
+            for (Field field : PersistentEntitySectionManager.class.getDeclaredFields()) {
+                if (field.getType() == EntityPersistentStorage.class) {
+                    try {
+                        field.setAccessible(true);
+                        entityStorageField = field;
+                    } catch (Throwable t) {
+                        LOGGER.warn("[worldbox] 拿不到实体管理器的存储字段（{}）", t.toString());
+                    }
+                    break;
+                }
+            }
+        }
+        if (entityStorageField == null) {
+            return null;
+        }
+        try {
+            return (EntityPersistentStorage<?>) entityStorageField.get(manager);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static PersistentEntitySectionManager<?> entityManager(ServerLevel level) {
+        if (!entityManagerProbed) {
+            entityManagerProbed = true;
+            for (Field field : ServerLevel.class.getDeclaredFields()) {
+                if (field.getType() == PersistentEntitySectionManager.class) {
+                    try {
+                        field.setAccessible(true);
+                        entityManagerField = field;
+                    } catch (Throwable t) {
+                        LOGGER.warn("[worldbox] 拿不到 ServerLevel 的实体管理器字段（{}）", t.toString());
+                    }
+                    break;
+                }
+            }
+        }
+        if (entityManagerField == null) {
+            return null;
+        }
+        try {
+            return (PersistentEntitySectionManager<?>) entityManagerField.get(level);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
