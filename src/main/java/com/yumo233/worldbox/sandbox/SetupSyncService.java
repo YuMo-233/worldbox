@@ -110,6 +110,9 @@ public final class SetupSyncService {
     public static void onPlayerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) {
             pushGridTo(player);
+            // 读档时读到坏档的那句提示（备份到哪、这次新建了世界）在启动阶段没人可发，
+            // 攒到第一个人进来时说一遍；没有坏档时这里是空操作。
+            SimSavedData.flushPendingNotice(player.getServer());
         }
     }
 
