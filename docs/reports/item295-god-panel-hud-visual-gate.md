@@ -1,9 +1,9 @@
 # Item 295 视觉门禁 V1 修复报告（合并 299 后变红）
 
-分支 `item295-god-panel-hud`，head `38a99dde556a196db5c3bbf5b024e558334a4f70`。云端两轮验收：
+分支 `item295-god-panel-hud`，验证 head `b1af9d62e65cc8f8c35348776e7eaf6043b586e6`。云端两轮验收（同一 head）：
 
-- **Build & GameTest**：run [49853898670](https://github.com/YuMo-233/worldbox/actions/runs/49853898670)，`status=completed` `conclusion=success`；job `build` **153620338143**、`game-test` **153621303771**。
-- **Visual（云端拍图）**：run [49864032627](https://github.com/YuMo-233/worldbox/actions/runs/49864032627)，`status=completed` `conclusion=success`；job `shot / visual-shot` **153656263181**。
+- **Build & GameTest**：run [49868575215](https://github.com/YuMo-233/worldbox/actions/runs/49868575215)，`conclusion=success`；job `build` **153672572225**、`game-test` **153673555753**，均 success。
+- **Visual（云端拍图）**：run [49869078852](https://github.com/YuMo-233/worldbox/actions/runs/49869078852)，`conclusion=success`；job `shot / visual-shot` **153674121453**。
 
 ## 结论
 
@@ -15,7 +15,7 @@
 gh workflow run build.yml --ref item295-god-panel-hud
 gh workflow run visual.yml --ref item295-god-panel-hud -f scene=worldbox/item295 \
   -f seed=20261206 -f lang=zh_cn -f gate_script=ci/visual/scenario/worldbox/item295-gate.sh
-gh run download 49864032627 --dir build/item295-new
+gh run download 49869078852 --dir build/item295-new
 python tools/item295_gate.py \
   --readings build/item295-new/visual-worldbox-657/worldbox/item295/item295-readings.txt \
   --shots build/item295-new/visual-worldbox-657/worldbox/item295/shots
@@ -24,11 +24,11 @@ python tools/item295_gate.py \
 Build & GameTest 读数（两个 job 各自通过）：
 
 ```
-[17:12:19] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
-[17:12:19] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 6.723 min ======================
-[17:36:39] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
-[17:36:39] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 23.99 min ======================
-BUILD SUCCESSFUL
+[18:19:14] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
+[18:19:14] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 5.242 min ======================
+[18:40:20] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
+[18:40:20] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 20.74 min ======================
+BUILD SUCCESSFUL in 5m 37s / BUILD SUCCESSFUL in 20m 59s
 ```
 
 `] FAIL ` 只匹配到场景里 `grep` 命令自身被 echo 出来的那一行，**不是测试失败输出**；两次 GameTest 结论均为 success，**FAIL 计数 = 0**。
