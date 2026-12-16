@@ -22,7 +22,7 @@ public enum CreatureState {
     MARCH;
 
     /** 越界的序号落回 {@link #IDLE}，手改档不该炸整份存档。 */
-    public static CreatureState fromOrdinal(int ordinal) {
+    static CreatureState fromOrdinal(int ordinal) {
         CreatureState[] values = values();
         return ordinal < 0 || ordinal >= values.length ? IDLE : values[ordinal];
     }

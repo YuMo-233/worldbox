@@ -61,7 +61,7 @@ public final class Alliance {
      * 按「存在天数」把 {@link #level} 推到该有的值。只升不降（成员退光了也不掉级，
      * 联盟本身由 {@link DiplomacyOffice} 负责删）。
      */
-    public void refreshLevel(long day) {
+    void refreshLevel(long day) {
         int wanted = levelForAge(Math.max(0L, day - foundedDay));
         if (wanted > level) {
             level = wanted;
@@ -72,7 +72,7 @@ public final class Alliance {
      * 存在 {@code ageDays} 天时应该是几级。第 0 天 1 级，每满
      * {@link SimRules#ALLIANCE_LEVEL_UP_DAYS} 天 +1，封顶 5 级。
      */
-    public static int levelForAge(long ageDays) {
+    static int levelForAge(long ageDays) {
         int steps = (int) Math.max(0L, ageDays) / SimRules.ALLIANCE_LEVEL_UP_DAYS;
         return Math.min(SimRules.ALLIANCE_MAX_LEVEL, 1 + steps);
     }

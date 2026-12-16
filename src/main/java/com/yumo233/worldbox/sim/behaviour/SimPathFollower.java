@@ -78,7 +78,7 @@ public final class SimPathFollower {
     }
 
     /** 走过的距离（诊断用）。 */
-    public double travelled() {
+    double travelled() {
         double total = 0.0d;
         for (int i = 1; i < Math.min(this.index, this.path.size()); i++) {
             SimPathGrid.Point a = this.path.get(i - 1);
@@ -94,7 +94,7 @@ public final class SimPathFollower {
     }
 
     /** 两点直线路径（IDLE 微动用：不寻路，走直线，碰墙滑）。 */
-    public static List<SimPathGrid.Point> straightLine(double fromX, double fromZ,
+    static List<SimPathGrid.Point> straightLine(double fromX, double fromZ,
                                                        double toX, double toZ) {
         return List.of(new SimPathGrid.Point(fromX, fromZ), new SimPathGrid.Point(toX, toZ));
     }

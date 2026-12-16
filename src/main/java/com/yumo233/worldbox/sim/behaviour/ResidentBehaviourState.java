@@ -40,7 +40,7 @@ public record ResidentBehaviourState(
         boolean shocked) {
 
     /** 一个「什么都不能触发」的空状态（测试 / 兜底用）。 */
-    public static ResidentBehaviourState idle() {
+    static ResidentBehaviourState idle() {
         return new ResidentBehaviourState(false, false, false, false, false, false,
                 false, false, false, false);
     }

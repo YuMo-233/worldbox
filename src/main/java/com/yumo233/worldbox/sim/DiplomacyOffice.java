@@ -178,7 +178,7 @@ public final class DiplomacyOffice {
      * 把 {@code polityId} 所在联盟升一级，满级或不在联盟返回 {@code false}。
      * 只给调试 / 事件演示用；正常升级由 {@link #tickAlliances} 按存在天数推。
      */
-    public boolean raiseAllianceLevel(int polityId) {
+    boolean raiseAllianceLevel(int polityId) {
         Alliance alliance = allianceOf(polityId);
         if (alliance == null || alliance.level >= MAX_ALLIANCE_LEVEL) {
             return false;
@@ -240,7 +240,7 @@ public final class DiplomacyOffice {
      * 清掉今天已经过期的停战冷却，返回被清的 key（逗号分隔的高低 id 打包）。
      * {@code SandboxSim} 拿它把还在 TRUCE 的关系改回 PEACE。
      */
-    public List<Long> takeExpiredTruces(long day) {
+    List<Long> takeExpiredTruces(long day) {
         List<Long> expired = new ArrayList<>();
         for (Map.Entry<Long, Long> entry : peaceCooldownUntil.entrySet()) {
             if (entry.getValue() < day) {
@@ -254,7 +254,7 @@ public final class DiplomacyOffice {
     }
 
     /** 灭国时清掉跟它有关的停战记录。 */
-    public void clearTrucesFor(int polityId) {
+    void clearTrucesFor(int polityId) {
         for (Long key : new ArrayList<>(peaceCooldownUntil.keySet())) {
             if (lowIdOf(key) == polityId || highIdOf(key) == polityId) {
                 peaceCooldownUntil.remove(key);
@@ -271,7 +271,7 @@ public final class DiplomacyOffice {
      * 灭国后的外交台账清理：从所有联盟的成员表里摘掉它，联盟不足两人就解散；
      * 附庸记录、停战记录一并清。不留悬挂引用。
      */
-    public void removePolity(int polityId) {
+    void removePolity(int polityId) {
         for (Alliance alliance : new ArrayList<>(alliances.values())) {
             alliance.memberPolityIds.remove(polityId);
             if (alliance.memberPolityIds.size() < 2) {
@@ -283,12 +283,12 @@ public final class DiplomacyOffice {
     }
 
     /** stanceKey 里的低 id。 */
-    public static int lowIdOf(long stanceKey) {
+    static int lowIdOf(long stanceKey) {
         return (int) (stanceKey >>> 32);
     }
 
     /** stanceKey 里的高 id。 */
-    public static int highIdOf(long stanceKey) {
+    static int highIdOf(long stanceKey) {
         return (int) stanceKey;
     }
 
@@ -314,7 +314,7 @@ public final class DiplomacyOffice {
     }
 
     /** 上次上缴是哪天；没有记录（刚称臣 / 已经解除）返回 -1。 */
-    public long lastTributeDayOf(int vassalPolityId) {
+    long lastTributeDayOf(int vassalPolityId) {
         Long last = lastTributeDay.get(vassalPolityId);
         return last == null ? -1L : last;
     }
@@ -417,12 +417,12 @@ public final class DiplomacyOffice {
         return warPrepDays;
     }
 
-    public void setWarPrepDays(int days) {
+    void setWarPrepDays(int days) {
         this.warPrepDays = Math.max(SimRules.WAR_PREP_DAYS_MIN, Math.min(SimRules.WAR_PREP_DAYS_MAX, days));
     }
 
     /** 从开天辟地到现在的公告总条数（含已经被广播过的）。 */
-    public long announcementTotal() {
+    long announcementTotal() {
         return announcements.size();
     }
 
@@ -443,7 +443,7 @@ public final class DiplomacyOffice {
     }
 
     /** 取走还没广播的公告（推进游标）。{@code SimHost} 每次 tick 调一次。 */
-    public List<String> drainAnnouncements() {
+    List<String> drainAnnouncements() {
         if (announcedCursor >= announcements.size()) {
             return List.of();
         }
@@ -606,7 +606,7 @@ public final class DiplomacyOffice {
      *
      * <p>两种情形走同一条路：盟友背叛（退出联盟）、附庸造反（解除附庸）。</p>
      */
-    public Result betray(SandboxSim sim, int from, int to) {
+    Result betray(SandboxSim sim, int from, int to) {
         Polity traitor = sim.polity(from);
         Polity victim = sim.polity(to);
         if (traitor == null || victim == null) {
@@ -852,7 +852,7 @@ public final class DiplomacyOffice {
      *   <li>过期信件作废 + 声望自然增长。</li>
      * </ol>
      */
-    public void dailyTick(SandboxSim sim) {
+    void dailyTick(SandboxSim sim) {
         long day = sim.day();
         expireMails(day);
         tickWarCountdowns(sim, day);

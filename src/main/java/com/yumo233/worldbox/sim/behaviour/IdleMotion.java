@@ -101,7 +101,7 @@ public final class IdleMotion {
     }
 
     /** 有没有一个还没消费掉的位移目标。 */
-    public boolean hasPendingMove() {
+    boolean hasPendingMove() {
         return this.hasPendingMove;
     }
 
@@ -111,12 +111,12 @@ public final class IdleMotion {
     }
 
     /** 下一次位移的 tick（诊断 / 测试用）。 */
-    public long nextMoveTick() {
+    long nextMoveTick() {
         return this.nextMoveTick;
     }
 
     /** 下一次转身的 tick（诊断 / 测试用）。 */
-    public long nextTurnTick() {
+    long nextTurnTick() {
         return this.nextTurnTick;
     }
 }

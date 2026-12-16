@@ -32,7 +32,7 @@ public enum BehaviourLayer {
     }
 
     /** 层序，越大越优先。 */
-    public int priority() {
+    int priority() {
         return this.priority;
     }
 }

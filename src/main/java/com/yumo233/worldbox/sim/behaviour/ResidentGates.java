@@ -27,7 +27,7 @@ public final class ResidentGates {
      *
      * @return true = 被挡住，不进候选集
      */
-    public static boolean blocked(ResidentBehaviour behaviour, ResidentBehaviourState state) {
+    static boolean blocked(ResidentBehaviour behaviour, ResidentBehaviourState state) {
         // 睡觉 / 震惊：除逃命外全挡。
         if (state.sleeping() || state.shocked()) {
             return behaviour != ResidentBehaviour.FLEE;

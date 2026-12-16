@@ -21,7 +21,7 @@ public final class CreatureRaid {
         /** 结束（击退或被抢）。 */
         OVER;
 
-        public static RaidStage fromOrdinal(int ordinal) {
+        static RaidStage fromOrdinal(int ordinal) {
             RaidStage[] values = values();
             return ordinal < 0 || ordinal >= values.length ? APPROACH : values[ordinal];
         }
@@ -36,7 +36,7 @@ public final class CreatureRaid {
         /** 强盗得手：城里被抢，但<b>不换旗</b>。 */
         SACKED;
 
-        public static RaidOutcome fromOrdinal(int ordinal) {
+        static RaidOutcome fromOrdinal(int ordinal) {
             RaidOutcome[] values = values();
             return ordinal < 0 || ordinal >= values.length ? NONE : values[ordinal];
         }

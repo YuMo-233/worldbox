@@ -100,16 +100,16 @@ public final class CreatureLedger {
         return rosterCap;
     }
 
-    public int aiPeriodTicks() {
+    int aiPeriodTicks() {
         return aiPeriodTicks;
     }
 
-    public int respawnPerDay() {
+    int respawnPerDay() {
         return respawnPerDay;
     }
 
     /** 某物种在名册总上限里自己的上限；强盗等非补种物种返回 0。 */
-    public int speciesCap(CreatureSpecies species) {
+    int speciesCap(CreatureSpecies species) {
         return speciesCap(species, rosterCap);
     }
 
@@ -128,7 +128,7 @@ public final class CreatureLedger {
         return 0;
     }
 
-    public boolean raidEnabled() {
+    boolean raidEnabled() {
         return raidEnabled;
     }
 
@@ -138,7 +138,7 @@ public final class CreatureLedger {
     }
 
     /** 下一场袭城的编号。 */
-    public int nextRaidId() {
+    int nextRaidId() {
         return nextRaidId;
     }
 
@@ -171,7 +171,7 @@ public final class CreatureLedger {
     }
 
     /** 常驻野兽（羊 + 狼，不含袭城强盗）有几头。 */
-    public int residentBeastCount() {
+    int residentBeastCount() {
         int total = 0;
         for (Creature creature : byId.values()) {
             if (creature.species.residentBeast()) {
@@ -225,7 +225,7 @@ public final class CreatureLedger {
      *
      * <p>读档专用：{@link #add} 会把编号重排，而存档里的编号是权威值（居民 / 野兽两套 id 空间都不许撞）。</p>
      */
-    public void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
+    void restoreCreature(int id, CreatureSpecies species, double x, double z, float health,
                                 CreatureState state, int targetCreatureId, int targetCityId,
                                 long bornDay) {
         Creature creature = new Creature(id, species, x, z, bornDay);
@@ -237,12 +237,12 @@ public final class CreatureLedger {
     }
 
     /** 读档后把发号器抬到「不小于存档里的下一个号」，防止新旧编号撞车。 */
-    public void ensureNextId(int next) {
+    void ensureNextId(int next) {
         this.nextId = Math.max(this.nextId, next);
     }
 
     /** 按存档字段原样建一条袭城记录（不重发编号）。 */
-    public void restoreRaid(int id, int targetCityId, long startDay, int remaining,
+    void restoreRaid(int id, int targetCityId, long startDay, int remaining,
                             CreatureRaid.RaidStage stage, CreatureRaid.RaidOutcome outcome) {
         CreatureRaid raid = new CreatureRaid(id, targetCityId, startDay, remaining);
         raid.stage = stage == null ? CreatureRaid.RaidStage.APPROACH : stage;
@@ -253,7 +253,7 @@ public final class CreatureLedger {
     }
 
     /** 读档后把袭城发号器抬到「不小于存档里的下一个号」。 */
-    public void ensureNextRaidId(int next) {
+    void ensureNextRaidId(int next) {
         this.nextRaidId = Math.max(this.nextRaidId, next);
     }
 
@@ -356,7 +356,7 @@ public final class CreatureLedger {
      *
      * <p>同一天重复调用只生效一次（按 {@code day} 去重），所以一天里补几头是可预期的。</p>
      */
-    public void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
+    void dailyRespawn(SandboxSim sim, int perDay, int cap, long day) {
         if (perDay <= 0 || sim == null) {
             return;
         }

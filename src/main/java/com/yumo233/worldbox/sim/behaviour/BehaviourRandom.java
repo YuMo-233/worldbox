@@ -55,7 +55,7 @@ public final class BehaviourRandom {
     }
 
     /** [min, max] 闭区间内的 int；min &gt; max 时返回 min。 */
-    public int nextIntBetween(int min, int max) {
+    int nextIntBetween(int min, int max) {
         if (max <= min) {
             return min;
         }
