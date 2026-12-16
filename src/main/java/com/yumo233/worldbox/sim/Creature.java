@@ -57,7 +57,7 @@ public final class Creature {
     }
 
     /** 血到 0 就算死。判定只有这一条，别处不许另写一套。 */
-    public boolean isDead() {
+    boolean isDead() {
         return health <= 0.0F;
     }
 

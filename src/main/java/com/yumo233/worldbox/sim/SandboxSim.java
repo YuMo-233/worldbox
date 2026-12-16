@@ -1372,7 +1372,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 下一个居民编号（编号只增不复用）。测试与诊断用。 */
-    public int nextResidentId() {
+    int nextResidentId() {
         return nextResidentId;
     }
 
@@ -1437,7 +1437,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>名册平时就是 id 升序（出生追加、尾部删除），但读档 / 迁移后不保证，这里先判有序、
      * 无序才拷一份排序：日常路径不分配。</p>
      */
-    public void syncResidentDuties() {
+    void syncResidentDuties() {
         for (City city : cities.values()) {
             syncDuties(city);
         }
@@ -1484,7 +1484,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 「玩家到城中心 ≤ radius + 12」筛城，再逐个居民算精确距离 —— 城多的时候省掉大部分算术。
      * <b>没有玩家 → 空集</b>：沙盘里没人看的时候一份居民都不发，不退化成全图全量。</p>
      */
-    public List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) {
+    List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) {
         List<ResidentSpot> spots = activeResidentSpots(centers, radius, limit);
         if (spots.isEmpty()) {
             return List.of();
@@ -1860,12 +1860,12 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 野兽种类的语言键（item 296：日志参数传键，客户端翻成人话）。 */
-    public static String speciesKey(CreatureSpecies species) {
+    static String speciesKey(CreatureSpecies species) {
         return "worldbox.species." + species.key();
     }
 
     /** 袭城结果的语言键（击退 / 被抢 / 没打起来）。 */
-    public static String raidOutcomeKey(CreatureRaid.RaidOutcome outcome) {
+    static String raidOutcomeKey(CreatureRaid.RaidOutcome outcome) {
         return "worldbox.raid.outcome." + outcome.name().toLowerCase(java.util.Locale.ROOT);
     }
 
@@ -1924,7 +1924,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 最近 {@link #BATTLE_HISTORY_LIMIT} 场战斗，最早的在前。**只读副本，取走不清空**，
      * 给调试指令抄日志用；需要「消费一次」的语义请用 {@link #drainBattles()}。
      */
-    public List<Battle> battleHistory() {
+    List<Battle> battleHistory() {
         return List.copyOf(battleHistory);
     }
 
@@ -2061,7 +2061,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 粮食 +10% 的科技阈值。{@code SimHost} 从 {@code Config.SIM_TECH_FOOD_THRESHOLD} 读来覆盖默认值；
      * 测试不碰它就用 {@link SimRules#TECH_FOOD_THRESHOLD}。
      */
-    public void setTechFoodThreshold(int threshold) {
+    void setTechFoodThreshold(int threshold) {
         if (threshold < 1) {
             throw new IllegalArgumentException("科技阈值必须 &gt;= 1，收到 " + threshold);
         }
@@ -2125,7 +2125,7 @@ public final class SandboxSim implements SimView, SimControl {
      *
      * <p>{@code daysForTicks(8, n) == 8 * daysForTicks(1, n)}（n 是 40 的整数倍时严格成立）。</p>
      */
-    public static int daysForTicks(int speed, long ticks) {
+    static int daysForTicks(int speed, long ticks) {
         if (speed <= 0 || ticks <= 0L) {
             return 0;
         }
@@ -2138,7 +2138,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 往跳跃队列里追加天数（只加，不立刻推）。 */
-    public void enqueueJumpDays(int days) {
+    void enqueueJumpDays(int days) {
         if (days <= 0) {
             return;
         }
@@ -2150,7 +2150,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 从跳跃队列里取走最多 {@code maxDays} 天，返回实际取走的数量；调用方负责真的推进这些天。
      * 先取后推：推到一半抛异常也不会把同一批天数再推一次。
      */
-    public int takeJumpDays(int maxDays) {
+    int takeJumpDays(int maxDays) {
         int take = Math.min(Math.max(0, maxDays), pendingJumpDays);
         pendingJumpDays -= take;
         return take;
@@ -3084,7 +3084,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 同盟升一级，满级（{@link DiplomacyOffice#MAX_ALLIANCE_LEVEL}）或没入盟返回 {@code false}。
      * 升成功记一条 {@code ALLIANCE_LEVEL_UP}。
      */
-    public boolean raiseAllianceLevel(int polityId) {
+    boolean raiseAllianceLevel(int polityId) {
         if (!diplomacy.raiseAllianceLevel(polityId)) {
             return false;
         }

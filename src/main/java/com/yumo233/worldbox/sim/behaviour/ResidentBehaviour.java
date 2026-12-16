@@ -38,12 +38,12 @@ public enum ResidentBehaviour {
     }
 
     /** 基础权重（同层内比大小用）。 */
-    public double baseWeight() {
+    double baseWeight() {
         return this.baseWeight;
     }
 
     /** 抽中后多少 tick 内不再进候选集。 */
-    public int cooldownTicks() {
+    int cooldownTicks() {
         return this.cooldownTicks;
     }
 }

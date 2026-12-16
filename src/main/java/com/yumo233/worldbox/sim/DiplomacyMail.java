@@ -54,12 +54,12 @@ public final class DiplomacyMail {
     }
 
     /** 这封信是不是 {@code polityId} 发的。 */
-    public boolean sentBy(int polityId) {
+    boolean sentBy(int polityId) {
         return fromPolityId == polityId;
     }
 
     /** 这封信是不是寄给 {@code polityId} 的。 */
-    public boolean addressedTo(int polityId) {
+    boolean addressedTo(int polityId) {
         return toPolityId == polityId;
     }
 

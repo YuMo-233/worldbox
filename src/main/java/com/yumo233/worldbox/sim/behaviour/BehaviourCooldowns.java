@@ -15,7 +15,7 @@ public final class BehaviourCooldowns {
     private final Map<ResidentBehaviour, Long> readyAt = new EnumMap<>(ResidentBehaviour.class);
 
     /** 这个行为现在能不能抽（不在冷却中）。 */
-    public boolean isReady(ResidentBehaviour behaviour, long nowTick) {
+    boolean isReady(ResidentBehaviour behaviour, long nowTick) {
         Long at = this.readyAt.get(behaviour);
         return at == null || nowTick >= at;
     }
@@ -26,7 +26,7 @@ public final class BehaviourCooldowns {
     }
 
     /** 手动设冷却（测试用）。 */
-    public void setReadyAt(ResidentBehaviour behaviour, long tick) {
+    void setReadyAt(ResidentBehaviour behaviour, long tick) {
         this.readyAt.put(behaviour, tick);
     }
 

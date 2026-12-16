@@ -59,7 +59,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     }
 
     /** 每种事件的默认语言 key。 */
-    public static String defaultKey(SimEventKind kind) {
+    static String defaultKey(SimEventKind kind) {
         return switch (kind) {
             case CITY_FOUNDED -> KEY_CITY_FOUNDED;
             case CITY_CAPTURED -> KEY_CITY_CAPTURED;
@@ -86,7 +86,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     }
 
     /** 参数按 {@code |} 拼成一串，给「两条事件是否逐字相同」比对用。 */
-    public String paramsText() {
+    String paramsText() {
         if (params.length == 0) {
             return "";
         }
@@ -104,7 +104,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
      * 事件的稳定指纹：同一天 + 同种类 + 同两个王国 + 同坐标 + 同 key + 同参数 → 同一个串。
      * record 自带的 {@code equals} 对 {@code Object[]} 是引用比较，比不了，所以用这个。
      */
-    public String stableKey() {
+    String stableKey() {
         return day + ":" + kind.ordinal() + ":" + polityId + ":" + otherPolityId + ":"
                 + x + ":" + z + ":" + messageKey + ":" + paramsText();
     }

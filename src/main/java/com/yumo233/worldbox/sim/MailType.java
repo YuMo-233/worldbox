@@ -31,7 +31,7 @@ public enum MailType {
     RELEASE_VASSAL;
 
     /** 是否「发出去立刻生效」而不需要对方点同意。 */
-    public boolean selfExecuting() {
+    boolean selfExecuting() {
         return this == DECLARE_WAR || this == BETRAY;
     }
 

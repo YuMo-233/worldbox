@@ -215,7 +215,7 @@ public final class SimStateRecord {
      * <p>{@code renown} / {@code vassalOf} 是 v2（外交第一批）加的。老的 4 参构造保留，
      * 当成「声望 0、不是附庸」，免得所有既有调用点都得改。</p>
      */
-    public record PolityRecord(int id, String name, int colorArgb, int capitalCityId, int renown, int vassalOf) {
+    record PolityRecord(int id, String name, int colorArgb, int capitalCityId, int renown, int vassalOf) {
 
         public PolityRecord(int id, String name, int colorArgb, int capitalCityId) {
             this(id, name, colorArgb, capitalCityId, 0, 0);
@@ -267,7 +267,7 @@ public final class SimStateRecord {
     }
 
     /** 军队。 */
-    public record ArmyRecord(int id, int polityId, int homeCityId, int x, int z, int strength,
+    record ArmyRecord(int id, int polityId, int homeCityId, int x, int z, int strength,
                              int targetCityId, boolean marching) {
     }
 
@@ -277,7 +277,7 @@ public final class SimStateRecord {
     }
 
     /** 一个联盟。成员表按入盟顺序存。 */
-    public record AllianceRecord(int id, String name, int colorArgb, long foundedDay, int level,
+    record AllianceRecord(int id, String name, int colorArgb, long foundedDay, int level,
                                  List<Integer> memberPolityIds) {
     }
 
@@ -285,11 +285,11 @@ public final class SimStateRecord {
      * 一对国家的两个外交计时器，合成一条存：{@code warStartDay}（备战到期日）和
      * {@code peaceCooldownUntil}（停战冷却结束日）。没有的都写 -1。
      */
-    public record DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil) {
+    record DiploTimerRecord(long stanceKey, long warStartDay, long peaceCooldownUntil) {
     }
 
     /** 附庸的上缴账本：上次上缴是哪天。 */
-    public record VassalTributeRecord(int vassalPolityId, long lastTributeDay) {
+    record VassalTributeRecord(int vassalPolityId, long lastTributeDay) {
     }
 
     /**
@@ -298,7 +298,7 @@ public final class SimStateRecord {
      * <p>{@code dutyOrdinal} 存 {@code ResidentDuty} 的 ordinal；读取时越界落回 {@code CITIZEN}，
      * 不让手改档炸掉整份存档。</p>
      */
-    public record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
+    record ResidentRecord(int id, int cityId, String name, int dutyOrdinal, long bornDay) {
     }
 
     /**
@@ -310,27 +310,27 @@ public final class SimStateRecord {
      * <p>{@code stateOrdinal} 存 {@code CreatureState} 的 ordinal，{@code speciesKey} 是物种表键；
      * 两者越界 / 不认识时由读档侧落回默认值，不让手改档炸掉整份存档。</p>
      */
-    public record CreatureRecord(int id, String speciesKey, double x, double z, float health,
+    record CreatureRecord(int id, String speciesKey, double x, double z, float health,
                                  int stateOrdinal, int targetCreatureId, int targetCityId,
                                  long bornDay) {
     }
 
     /** 一场袭城（v5）。阶段与结果都存 ordinal。 */
-    public record RaidRecord(int id, int targetCityId, long startDay, int remaining,
+    record RaidRecord(int id, int targetCityId, long startDay, int remaining,
                              int stageOrdinal, int outcomeOrdinal) {
     }
 
     /** 终局排行榜的一行（v9，item 302）。 */
-    public record ScoreRowRecord(int rank, int polityId, String name, int score,
+    record ScoreRowRecord(int rank, int polityId, String name, int score,
                                  int population, int cityCount) {
     }
 
     /** 终局编年史的一行（v9，item 302）；{@code kind} 是 {@code SimEventKind} 的 ordinal。 */
-    public record ChronicleRowRecord(long day, int kind, int polityId, String name) {
+    record ChronicleRowRecord(long day, int kind, int polityId, String name) {
     }
 
     /** 一条成就的解锁状态（v9，item 302）。 */
-    public record AchievementRecord(String id, boolean unlocked, long unlockedDay) {
+    record AchievementRecord(String id, boolean unlocked, long unlockedDay) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -344,7 +344,7 @@ public final class SimStateRecord {
         return cities.size();
     }
 
-    public int armyCount() {
+    int armyCount() {
         return armies.size();
     }
 
