@@ -5,7 +5,7 @@ import java.util.UUID;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.ParseResults;
 
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -489,7 +489,7 @@ public class GodDisasterGameTest {
             ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
             GameTestSupport.check(!parsed.getReader().canRead(),
                     "指令「" + command + "」应被完整解析，解析器却还剩没消费的内容");
-            GameTestSupport.logLine("权限-解析", "「" + command + "」→ " + parsed.getCommand());
+            GameTestSupport.logLine("权限-解析", "「" + command + "」解析通过，玩家看到的是真命令而不是「未知命令」");
         } catch (CommandSyntaxException ex) {
             throw new AssertionError("指令「" + command + "」没解析出来，玩家只会看到「未知命令」："
                     + ex.getMessage(), ex);
