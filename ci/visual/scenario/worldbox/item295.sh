@@ -232,10 +232,69 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
   rects
   shot_valid "v1-$tag-before.png"
   snap "$tag-near-before"
-  note "  近景：点快捷栏第 $SLOT_IDX 格 order.attack（本局城 #1 驻军只有 2，少于出兵下限 5 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
+  # Item 299 起，点快捷栏格只「进瞄准态」（GodPanel.tap → GodAim.arm），不执行动作；
+  # 第二下再点同一格也只是重新 arm，等不到 [god-fail]。所以这里走 299 的真实开火路径：
+  #   近景点一下 → [god-tap] full=0 且 armed → 切回俯瞰（debugTapButton 的手势门只在俯瞰放行）
+  #   → 把注入光标钉到空白世界点 → /worldbox view aim tap 0 → GodAim.fire 按光标射线发包
+  # 失败与落点无关：服务端 order.attack 按选中的城 #1（驻军 2 < 出兵下限 5）判，坐标只决定射线落点。
+  note "  近景：点快捷栏第 $SLOT_IDX 格 order.attack 一下进瞄准态（本局城 #1 驻军只有 2，少于出兵下限 5 → 必然失败），再切俯瞰按世界点开火"
   godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
-  sleep 1.5
-  godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
+  sleep 1.2
+  cli '/worldbox view force overview' >/dev/null 2>&1 || true
+  sleep 3
+  # 落点候选：先按 HUD 矩形避开取一个空白点（同 god-aim.sh 的取法），再加几个固定候选兜底。
+  rects
+  PICK=$(rect_block | awk -v gw="$gw" -v gh="$gh" '
+      / el=/ {
+          x = -1; y = -1; bw = 0; bh = 0;
+          for (i = 1; i <= NF; i++) {
+              if ($i ~ /^x=/) x = substr($i, 3) + 0;
+              else if ($i ~ /^y=/) y = substr($i, 3) + 0;
+              else if ($i ~ /^w=/) bw = substr($i, 3) + 0;
+              else if ($i ~ /^h=/) bh = substr($i, 3) + 0;
+          }
+          if (x < 0 || y < 0 || bw <= 0 || bh <= 0) next;
+          n++; bx[n] = x; by[n] = y; bw_[n] = bw; bh_[n] = bh;
+      }
+      END {
+          split("52 62 72 82 92 102 112", ys, " ");
+          split("3 2 4 1 5", xs, " ");
+          margin = 6;
+          for (iy = 1; iy <= 7; iy++) {
+              for (ix = 1; ix <= 5; ix++) {
+                  px = gw * xs[ix] / 6 + 0;
+                  py = ys[iy] + 0;
+                  ok = 1;
+                  for (i = 1; i <= n; i++) {
+                      if (px >= bx[i] - margin && px <= bx[i] + bw_[i] + margin &&
+                          py >= by[i] - margin && py <= by[i] + bh_[i] + margin) { ok = 0; break; }
+                  }
+                  if (ok) { printf "%d %d\n", px, py; exit; }
+              }
+          }
+      }')
+  CANDS=()
+  [ -n "${PICK:-}" ] && CANDS+=("$PICK")
+  CANDS+=("$((gw / 2)) $((gh / 2))" "$((gw / 2)) $((gh * 3 / 5))" "$((gw * 2 / 5)) $((gh / 2))" "$((gw * 3 / 5)) $((gh / 2))" "$((gw / 2)) $((gh * 2 / 5))")
+  FIRE_BEFORE=$(log_text | grep -ac '瞄准 落点=.* 已发' || true)
+  FIRED=0
+  for P in "${CANDS[@]}"; do
+    PX=${P%% *}
+    PY=${P##* }
+    cli "/worldbox view aim cursor $PX $PY" >/dev/null 2>&1 || true
+    sleep 0.6
+    cli "/worldbox view aim tap 0 $PX $PY" >/dev/null 2>&1 || true
+    sleep 0.8
+    FIRE_NOW=$(log_text | grep -ac '瞄准 落点=.* 已发' || true)
+    if [ "${FIRE_NOW:-0}" -gt "${FIRE_BEFORE:-0}" ]; then
+      FIRED=1
+      note "  开火落点 GUI=($PX,$PY) 已发（aim tap 走 GodAim.fire 那条射线）"
+      break
+    fi
+    note "  候选 ($PX,$PY) 射线没打到地面，换下一个"
+  done
+  [ "$FIRED" = "1" ] || note "  【失败】所有候选落点都没发出动作包（射线没打到地面）"
+  cli '/worldbox view aim cursor off' >/dev/null 2>&1 || true
   sleep 0.4
   shot "v1-$tag-after.png"
   for i in $(seq 1 20); do

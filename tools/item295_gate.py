@@ -50,6 +50,12 @@ def rect_of(lines, doc_suffix, element):
     return {k: field(got[-1], k) for k in ("x", "y", "w", "h")}
 
 
+# 负对照（撤掉任何一半就会判红，读数是产品自己打的，不靠场景补）：
+#   · 撤掉失败回话 → after 段最后一条 [god-msg] 的 bad 不再是 1 / text 空 → bad 或 text 断言红；
+#     回话行高度 h 也是 295 的 #god-msg 才有 → has_h 红。
+#   · 撤掉闪红 → [god-fail] id=<hid> ticks=50 found=true 与 ticks=0 两行都不会出现 → fail 红。
+#   · 现成对照：prev_fail 要求 before 段（点之前）没有同格 [god-fail]，防止拿旧的残留读数充数；
+#     near 要求这条 [god-tap] 是近景打的（full=false），防止拿俯瞰的点击冒充。
 def check_v1(sections, shots):
     rows = []
     ok = True
