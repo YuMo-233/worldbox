@@ -393,7 +393,9 @@ public final class SandboxPixelRenderer {
         }
 
         // ---- 第 2 步：最近邻放大 + 量化 + 抖动，贴回主画面；精灵层不量化 ----
-        composite(shader, target, artWidth, artHeight, quantize(), true, locked);
+        // Item 297 ③-3：最远段（一格不足 1 像素，已改平滑采样）关掉拜耳明暗抖动，
+        // 否则 4x4 抖动图案缩到亚像素后只剩噪点，盘内地形抖动卡不住 6.0 倍。
+        composite(shader, target, artWidth, artHeight, quantize(), true, locked, false, smooth);
         if (spriteTarget != null) {
             // 精灵层（含最远段的居民点 / 城市点）走原色直出分支：像素点是标记，不能交给地形的
             // 基色分类和调色板映射 —— 白点会被归到最近的地形基色上，出来和地形同色，等于没画。
@@ -508,7 +510,7 @@ public final class SandboxPixelRenderer {
      */
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
                                   float quantizeAmount, boolean withTerritory, LockedUv locked) {
-        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, false);
+        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, false, false);
     }
 
     /**
@@ -520,6 +522,19 @@ public final class SandboxPixelRenderer {
     private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
                                   float quantizeAmount, boolean withTerritory, LockedUv locked,
                                   boolean spritePass) {
+        composite(shader, target, artWidth, artHeight, quantizeAmount, withTerritory, locked, spritePass, false);
+    }
+
+    /**
+     * 同 {@link #composite(ShaderInstance, RenderTarget, int, int, float, boolean, LockedUv, boolean)}，多一个
+     * 「这一遍关不关拜耳明暗抖动」的开关。
+     *
+     * @param ditherOff true = 关抖动（最远段一格不足 1 像素、已改平滑采样的帧）：4x4 抖动图案缩到亚像素后
+     *                  只剩噪点，关掉后地形落在基色平均色上，与盘外不抖的平色海一致（Item 297 ③-3）
+     */
+    private static void composite(ShaderInstance shader, RenderTarget target, int artWidth, int artHeight,
+                                  float quantizeAmount, boolean withTerritory, LockedUv locked,
+                                  boolean spritePass, boolean ditherOff) {
         shader.setSampler("ArtColor", target.getColorTextureId());
         shader.setSampler("ArtDepth", target.getDepthTextureId());
         // 领土层（没建过就绑纹理 0 会采到白，等于给全屏刷白，所以必须有就用、没有就绑空纹理；
@@ -532,6 +547,8 @@ public final class SandboxPixelRenderer {
         shader.safeGetUniform("Quantize").set(quantizeAmount);
         // 精灵层原色直出：居民点 / 城市点是标记，不是地形，不能被基色分类接走（见 sandbox_post.fsh）
         shader.safeGetUniform("SpritePass").set(spritePass ? 1 : 0);
+        // Item 297 ③-3：最远段亚像素档关掉拜耳明暗抖动（0.86 / 1.12 两档），否则盘内地形抖动收敛不了
+        shader.safeGetUniform("DitherOff").set(ditherOff ? 1 : 0);
         shader.safeGetUniform("ShadeMin").set(shadeMin());
         shader.safeGetUniform("ShadeMax").set(shadeMax());
         // 画布跟世界锁死时，屏幕像素要按相机 yaw / 位置换算回地图 uv（近段 WorldLocked = 0，退化成 vUv）

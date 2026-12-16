@@ -56,6 +56,10 @@ uniform float Quantize;
 // （居民点是亮灰白，表里最接近的是米白）照样会被类到某个基色上，明明是原色直出，
 // 只要哪天基色表或抖动系数一变，白点就变成和地形同色的格子，差分和内眼都认不出。
 uniform int SpritePass;       // 1 = 精灵层（原色直出，只叠领土），0 = 地形层
+// Item 297 ③-3：最远段（一格不足 1 像素，已改平滑采样）关掉拜耳明暗抖动。
+// 4x4 抖动图案在屏幕上已缩到亚像素，只剩噪点；关掉后盘内地形落在基色平均色上，
+// 与盘外那片不抖的平色海一致，③-3 的相邻像素抖动才能收敛。
+uniform int DitherOff;        // 1 = 关抖动（最远段亚像素档），0 = 正常抖动
 
 // 海面单独一条色带：Moss 调色板整块是绿+红，没有蓝；海量化进去要么变米白（被分到雪/沙）、
 // 要么压成近黑（槽 0），都不像海。所以水不进调色板，直接用原版地图水色的两档蓝，
@@ -227,7 +231,8 @@ void main() {
     // 近景段（q=0）直出艺术缓冲原色。中间值从原色直接线性过渡到最终平均色，
     // 不经过 tone（否则过渡到一半会先染上中间槽的绿色再褪回去）。
     vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
-    float dithered = slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0);
+    float dithered = DitherOff == 1 ? 1.0
+            : (slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0));
     // 近黑像素（darkVoid）在这里也保持原色：俯瞰段不换成地形平均色，后面的领土叠加照旧
     vec3 base = darkVoid ? color : mix(color, avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。
