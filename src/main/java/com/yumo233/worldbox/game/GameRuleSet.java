@@ -85,4 +85,11 @@ public final class GameRuleSet implements SimRuleSet {
         GameRules rules = current();
         return rules == null ? GameRules.WAR_PREP_DAYS_DEFAULT : rules.warPrepDays();
     }
+
+    @Override
+    public boolean aiCanDeclareWarOnPlayer() {
+        GameRules rules = current();
+        return rules == null ? GameRules.AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT
+                : rules.aiCanDeclareWarOnPlayer();
+    }
 }

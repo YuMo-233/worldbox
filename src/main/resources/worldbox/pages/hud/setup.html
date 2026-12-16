@@ -103,18 +103,18 @@
             </div>
             <div class="wb-card-note"><translation>worldbox.hud.setup.note.duration</translation></div>
         </div>
-        <!-- Item 298：「AI 宣战」开关的骨架。服务端还没有这个规则字段（机制侧另开一项），
-             所以这里只摆位置与文案、按钮置灰不可点，等字段到了再接上。 -->
+        <!-- Item 303：「AI 宣战」开关（规则字段 aiCanDeclareWarOnPlayer，热项）。默认开；
+             关掉后 AI 只递结盟信、不向玩家王国宣战。按钮由 GameSetupScreen 按当前值高亮。 -->
         <div class="wb-card wb-card-readout" id="card-aiWar">
             <div class="wb-card-head">
                 <span class="wb-card-name" id="title-aiWar"><translation>worldbox.hud.setup.card.ai_war</translation></span>
-                <span class="wb-card-detail" id="detail-aiWar"><translation>worldbox.hud.setup.ai_war.pending</translation></span>
+                <span class="wb-card-detail" id="detail-aiWar"><translation>worldbox.hud.setup.ai_war.state.on</translation></span>
             </div>
             <div class="wb-card-opts">
-                <!-- id 不挂 preset- 前缀：那个前缀代表「真预设档位」，要进 SetupPresets/可点清单，
-                     这张卡还没接线，故意不进。 -->
-                <div class="wb-btn wb-preset wb-preset-disabled" id="aiWar-off"><translation>worldbox.hud.setup.ai_war.off</translation></div>
-                <div class="wb-btn wb-preset wb-preset-disabled" id="aiWar-on"><translation>worldbox.hud.setup.ai_war.on</translation></div>
+                <!-- id 不挂 preset- 前缀：这张卡是独立的开关，不进 SetupPresets 的常规卡清单；
+                     可点性由 SetupButtons.AI_WAR_IDS 单独挂上。 -->
+                <div class="wb-btn wb-preset" id="aiWar-off"><translation>worldbox.hud.setup.ai_war.off</translation></div>
+                <div class="wb-btn wb-preset" id="aiWar-on"><translation>worldbox.hud.setup.ai_war.on</translation></div>
             </div>
             <div class="wb-card-note"><translation>worldbox.hud.setup.note.ai_war</translation></div>
         </div>

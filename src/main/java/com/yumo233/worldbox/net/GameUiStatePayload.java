@@ -25,6 +25,7 @@ import net.minecraft.resources.ResourceLocation;
  * @param survivors    还剩几个王国（还有城的才算活着）
  * @param paused       时间是不是按停的
  * @param canControl   发包的人（以及界面上的操作者）能不能改：房主或上帝
+ * @param aiCanDeclareWarOnPlayer  AI 能否主动向玩家王国宣战（item 303 开关；false = ADR 0020 v1 硬关）
  * @param fields       界面可编辑的规则，每项 {@code key|value}（value 是当前值，按规则原文存）
  * @param ruleLines    完整规则文本（{@code GameRules.describeLines()}），给界面「当前规则」那一段
  * @param message      最近一次动作的回执文案（成功/失败），给发起人看；没有就是空串
@@ -39,6 +40,7 @@ public record GameUiStatePayload(
         int survivors,
         boolean paused,
         boolean canControl,
+        boolean aiCanDeclareWarOnPlayer,
         List<String> fields,
         List<String> ruleLines,
         String message) implements CustomPacketPayload {
@@ -68,6 +70,7 @@ public record GameUiStatePayload(
             int survivors,
             boolean paused,
             boolean canControl,
+            boolean aiCanDeclareWarOnPlayer,
             List<String> fields,
             List<String> ruleLines,
             String message) {
@@ -80,6 +83,7 @@ public record GameUiStatePayload(
         this.survivors = survivors;
         this.paused = paused;
         this.canControl = canControl;
+        this.aiCanDeclareWarOnPlayer = aiCanDeclareWarOnPlayer;
         this.fields = fields == null ? List.of() : List.copyOf(fields);
         this.ruleLines = ruleLines == null ? List.of() : List.copyOf(ruleLines);
         this.message = message == null ? "" : message;
@@ -102,6 +106,7 @@ public record GameUiStatePayload(
         buf.writeVarInt(payload.survivors());
         buf.writeBoolean(payload.paused());
         buf.writeBoolean(payload.canControl());
+        buf.writeBoolean(payload.aiCanDeclareWarOnPlayer());
         writeStringList(buf, payload.fields(), TEXT_LIMIT);
         writeStringList(buf, payload.ruleLines(), LINE_LIMIT);
         buf.writeUtf(payload.message, TEXT_LIMIT);
@@ -121,11 +126,12 @@ public record GameUiStatePayload(
         int survivors = buf.readVarInt();
         boolean paused = buf.readBoolean();
         boolean canControl = buf.readBoolean();
+        boolean aiCanDeclareWarOnPlayer = buf.readBoolean();
         List<String> fields = readStringList(buf, TEXT_LIMIT);
         List<String> ruleLines = readStringList(buf, LINE_LIMIT);
         String message = buf.readUtf(TEXT_LIMIT);
         return new GameUiStatePayload(phase, round, day, speed, participants, placed, survivors,
-                paused, canControl, fields, ruleLines, message);
+                paused, canControl, aiCanDeclareWarOnPlayer, fields, ruleLines, message);
     }
 
     private static void writeStringList(FriendlyByteBuf buf, List<String> values, int limit) {

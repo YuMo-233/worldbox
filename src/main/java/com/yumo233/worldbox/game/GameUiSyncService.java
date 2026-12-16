@@ -124,6 +124,7 @@ public final class GameUiSyncService {
                 GameService.survivors(server),
                 speed == 0,
                 HostCheck.isHostOrGod(player),
+                state.rules().aiCanDeclareWarOnPlayer(),
                 GameUiStatePayload.uiFields(state.rules()),
                 ruleLines,
                 message);

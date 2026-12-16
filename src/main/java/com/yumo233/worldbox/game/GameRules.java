@@ -53,6 +53,13 @@ public final class GameRules {
     public static final boolean GOD_TOOLS_ENABLED_DEFAULT = true;
 
     /**
+     * AI 能否主动向玩家王国宣战（item 303）。默认 {@code true}：玩家王国也按
+     * 「接壤 + 兵力差」的门槛走，和 AI 之间没有另一套规则。{@code false} = ADR 0020 v1 的
+     * 硬关：AI 只给玩家递结盟信，不会把玩家拖进战争。热项，改完立即对下一次外交判定生效。
+     */
+    public static final boolean AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT = true;
+
+    /**
      * 宣战后的备战天数（第十项规则）。默认 5 天，范围 3~7。
      *
      * <p>原版 WorldBox 没有固定准备期（它靠不公开的 war plot 进度 + 军队凑满编来拖时间），
@@ -100,7 +107,8 @@ public final class GameRules {
         MAX_GAME_DAYS("maxGameDays", false, "这局打多久"),
         GLOBAL_SPEED("globalSpeed", false, "游戏速度"),
         GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
-        WAR_PREP_DAYS("warPrepDays", false, "备战天数");
+        WAR_PREP_DAYS("warPrepDays", false, "备战天数"),
+        AI_CAN_DECLARE_WAR_ON_PLAYER("aiCanDeclareWarOnPlayer", false, "AI 宣战");
 
         public final String key;
         public final boolean mapLocked;
@@ -157,6 +165,7 @@ public final class GameRules {
     private int globalSpeed = GLOBAL_SPEED_DEFAULT;
     private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
     private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
+    private boolean aiCanDeclareWarOnPlayer = AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT;
 
     public int worldSize() {
         return worldSize;
@@ -198,6 +207,11 @@ public final class GameRules {
     /** 宣战后的备战天数（3~7）。热项，改了对下一次宣战立即生效。 */
     public int warPrepDays() {
         return warPrepDays;
+    }
+
+    /** AI 能否主动向玩家王国宣战（item 303）。默认 true，热项。 */
+    public boolean aiCanDeclareWarOnPlayer() {
+        return aiCanDeclareWarOnPlayer;
     }
 
     /**
@@ -277,6 +291,13 @@ public final class GameRules {
                     }
                     warPrepDays = value;
                 }
+                case AI_CAN_DECLARE_WAR_ON_PLAYER -> {
+                    Boolean value = parseBoolean(text);
+                    if (value == null) {
+                        return Result.fail("aiCanDeclareWarOnPlayer 只能是 true / false，收到 " + text);
+                    }
+                    aiCanDeclareWarOnPlayer = value;
+                }
             }
         } catch (NumberFormatException e) {
             return Result.fail(field.key + " 需要整数，收到「" + text + "」");
@@ -294,6 +315,9 @@ public final class GameRules {
         if (field == Field.GOD_TOOLS_ENABLED) {
             return godToolsEnabled ? "开" : "关";
         }
+        if (field == Field.AI_CAN_DECLARE_WAR_ON_PLAYER) {
+            return aiCanDeclareWarOnPlayer ? "开" : "关";
+        }
         return display(field);
     }
 
@@ -309,6 +333,7 @@ public final class GameRules {
             case GLOBAL_SPEED -> Integer.toString(globalSpeed);
             case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
             case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
+            case AI_CAN_DECLARE_WAR_ON_PLAYER -> Boolean.toString(aiCanDeclareWarOnPlayer);
         };
     }
 
@@ -317,10 +342,10 @@ public final class GameRules {
         return String.format(Locale.ROOT,
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
                         + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameDays=%d "
-                        + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d",
+                        + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d aiCanDeclareWarOnPlayer=%s",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
                 marchSpeedBlocksPerDay, wildAiPolities, maxGameDays,
-                globalSpeed, godToolsEnabled, warPrepDays);
+                globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer);
     }
 
     /**
@@ -364,6 +389,7 @@ public final class GameRules {
         tag.putInt("globalSpeed", globalSpeed);
         tag.putBoolean("godToolsEnabled", godToolsEnabled);
         tag.putInt("warPrepDays", warPrepDays);
+        tag.putBoolean("aiCanDeclareWarOnPlayer", aiCanDeclareWarOnPlayer);
         return tag;
     }
 
@@ -382,6 +408,8 @@ public final class GameRules {
         loadField(tag, Field.GLOBAL_SPEED, Integer.toString(tag.getInt("globalSpeed")));
         loadField(tag, Field.GOD_TOOLS_ENABLED, Boolean.toString(tag.getBoolean("godToolsEnabled")));
         loadField(tag, Field.WAR_PREP_DAYS, Integer.toString(tag.getInt("warPrepDays")));
+        loadField(tag, Field.AI_CAN_DECLARE_WAR_ON_PLAYER,
+                Boolean.toString(tag.getBoolean("aiCanDeclareWarOnPlayer")));
     }
 
     private void loadField(CompoundTag tag, Field field, String raw) {

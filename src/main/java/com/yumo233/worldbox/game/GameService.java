@@ -680,6 +680,12 @@ public final class GameService {
                         sim.setSpeed(rules.globalSpeed());
                     }
                 }
+                case AI_CAN_DECLARE_WAR_ON_PLAYER -> {
+                    // 开关是热项：界面点完立刻下发给模拟核心，不必等下一次 tick。
+                    sim.setAiCanDeclareWarOnPlayer(rules.aiCanDeclareWarOnPlayer());
+                    LOGGER.info("[worldbox] AI 向玩家宣战开关：{}",
+                            rules.aiCanDeclareWarOnPlayer() ? "开" : "关");
+                }
                 default -> {
                     // startPopulation / wildAiPolities 等留给各自批次接线。
                 }

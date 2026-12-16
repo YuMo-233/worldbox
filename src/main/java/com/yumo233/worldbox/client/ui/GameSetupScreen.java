@@ -179,6 +179,15 @@ public class GameSetupScreen extends ApricityScreen {
             send(GameSetupActionPayload.ofRule(preset.fieldKey(), preset.value()));
             return true;
         }
+        // AI 宣战卡（item 303）：两个开关按钮直接下发同一条规则字段。
+        if ("aiWar-on".equals(id)) {
+            send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "true"));
+            return true;
+        }
+        if ("aiWar-off".equals(id)) {
+            send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "false"));
+            return true;
+        }
         for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
                 send(new GameSetupActionPayload(switch (action) {
@@ -389,6 +398,7 @@ public class GameSetupScreen extends ApricityScreen {
                 + "|" + state.speed()
                 + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
+                + "|" + state.aiCanDeclareWarOnPlayer()
                 + "|" + String.join(",", state.fields()) + "|" + advancedOpen;
         if (signature.equals(painted)) {
             return;
@@ -500,9 +510,15 @@ public class GameSetupScreen extends ApricityScreen {
         }
         setDetailText("duration", total, cardFontPx());
         setText("duration-now", now);
-        // AI 宣战卡的占位句同样由客户端填：AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，
-        // 判据要靠这一段读到可断言的中文，所以走 setDetailText（正文与字号一起下发）。
-        setDetailText("aiWar", HudText.tr("worldbox.hud.setup.ai_war.pending"), cardFontPx());
+        // AI 宣战卡（item 303）：明细显示当前开关，两个按钮按当前值高亮；可点性与别的卡一样看 canControl。
+        // AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，所以正文一律由客户端下发。
+        boolean aiWarOn = state.aiCanDeclareWarOnPlayer();
+        setDetailText("aiWar", HudText.tr(
+                aiWarOn ? "worldbox.hud.setup.ai_war.state.on" : "worldbox.hud.setup.ai_war.state.off"),
+                cardFontPx());
+        boolean can = state.canControl();
+        setPresetStyle("aiWar-on", can, aiWarOn);
+        setPresetStyle("aiWar-off", can, !aiWarOn);
         // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
         if (!total.equals(lastDurationTotal) || !now.equals(lastDurationNow)) {
             lastDurationTotal = total;

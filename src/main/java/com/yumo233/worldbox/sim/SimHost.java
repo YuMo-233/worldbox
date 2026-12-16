@@ -249,6 +249,8 @@ public final class SimHost {
         sim.setAllianceLog(line -> LOGGER.info("{}", line));
         // 备战期天数来自对局规则（GameRules.warPrepDays），模拟核心是纯 Java 读不到，从这里灌进去。
         sim.diplomacy().setWarPrepDays(prepDays(level));
+        // AI 能否向玩家王国宣战（item 303）也来自对局规则：默认 true，关掉后 AI 只递结盟信。
+        sim.setAiCanDeclareWarOnPlayer(aiWarAllowed(level));
         // 野兽层（ADR 0024）：表上限 / 决策间隔 / 补种节奏 / 袭城节奏都来自配置，sim 层自己读不到。
         //
         // GameTest 里把「自动补种」与「自动袭城」关掉（表上限与决策间隔照配置）。
@@ -282,6 +284,16 @@ public final class SimHost {
         return ruleSetFactory.apply(server).warPrepDays();
     }
 
+    /** 对局规则里的「AI 能否向玩家王国宣战」；没有服务器时退回模拟层默认值（默认 true）。 */
+    private static boolean aiWarAllowed(ServerLevel level) {
+        MinecraftServer server = level == null ? null : level.getServer();
+        if (server == null) {
+            // 没有服务器（detached sandbox / GameTest）时用模拟层默认值，与 SimHost 构造时一致。
+            return true;
+        }
+        return ruleSetFactory.apply(server).aiCanDeclareWarOnPlayer();
+    }
+
     /**
      * 把 {@code warPrepDays} 的热改动同步进模拟核心。规则是热项（{@code mapLocked=false}），
      * 界面改完就生效，没有「应用」这一步，所以在每次推进前经端口现读一次。
@@ -290,6 +302,11 @@ public final class SimHost {
         int wanted = ruleSetFactory.apply(server).warPrepDays();
         if (sim.diplomacy().warPrepDays() != wanted) {
             sim.diplomacy().setWarPrepDays(wanted);
+        }
+        // AI 宣战开关同为热项：每次推进前现读，关掉立即回到 ADR 0020 v1 的硬关。
+        boolean allowed = ruleSetFactory.apply(server).aiCanDeclareWarOnPlayer();
+        if (sim.aiCanDeclareWarOnPlayer() != allowed) {
+            sim.setAiCanDeclareWarOnPlayer(allowed);
         }
     }
 

@@ -37,4 +37,7 @@ public interface SimRuleSet {
 
     /** 宣战后的备战天数。 */
     int warPrepDays();
+
+    /** AI 能否主动向玩家王国宣战（item 303）。默认 true，false = ADR 0020 v1 的硬关。 */
+    boolean aiCanDeclareWarOnPlayer();
 }
