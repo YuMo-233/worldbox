@@ -35,10 +35,11 @@ PR：<https://github.com/YuMo-233/worldbox/pull/161>（分支 `YuMo-233/item328-
 ## 验证
 
 - 本机未跑 JVM（环境约束）；静态核对：新 id 双向落在 `SetupButtons.CLICKABLE_IDS` 与 `setup.html`，语言键两份齐备，`UI_VERSION` 升版，既有 `GameSetupPageTest` / `SetupSimpleModeTest` / `LangKeysTest` 的断言口径均不受影响。
-- 云端 build + GameTest（W2）：PR #161，run `49864996644`，`build=success`、`game-test=success`。
-  - W1 单测（build job，Gradle 真实输出）：`SetupResetConfirmTest > expiredWindowDoesNotConfirmButRearms() PASSED`、`cancelDropsPendingConfirm() PASSED`、`serverSideTokenIsTheOneTheScreenSends() PASSED`、`firstClickOnlyArmsAndLeavesConfigUntouched() PASSED`、`secondClickInsideWindowClearsExactlyOnce() PASSED`、`BUILD SUCCESSFUL in 33s`。
-  - W2 GameTest（game-test job，两档各跑一遍）：`========= 140 GAME TESTS COMPLETE IN 7.376 min ======================` / `All 140 required tests passed :)`（512 档）、`========= 140 GAME TESTS COMPLETE IN 31.57 min ======================` / `All 140 required tests passed :)`（1024 档）。新增 G296 两档都实跑：`Running test batch 'g296:0' (1 tests)...`。
-- 第一次跑（attempt 1）1024 档红了 1 条：`cityplaterefreshstepstayswithinbudget`，失败原文「这台 JVM 拿不到线程 CPU 时间，G46-4 没法按预算量」。这是 G46-4 读线程 CPU 时间的**runner 计时故障**（同 run 的 512 档同一用例绿；master 同期 7 个 run 全绿；本次改动不碰 `CityPlateRefresher`/`CityBuilder`/任何计时代码）。`gh run rerun --failed` 换 runner 后两档全绿，上面读数取自 attempt 2。
+- 云端 build + GameTest（W2）：PR #161，rebase 后最终 run `49881146243`（head `b2f75b6a`），`build=success`、`game-test=success`、`mergeable=MERGEABLE`。
+  - W1 单测（build job，Gradle 真实输出）：`SetupResetConfirmTest > expiredWindowDoesNotConfirmButRearms() PASSED`、`cancelDropsPendingConfirm() PASSED`、`serverSideTokenIsTheOneTheScreenSends() PASSED`、`firstClickOnlyArmsAndLeavesConfigUntouched() PASSED`、`secondClickInsideWindowClearsExactlyOnce() PASSED`。
+  - W2 GameTest（game-test job，两档各跑一遍）：`All 140 required tests passed :)`（512 档）、`All 140 required tests passed :)`（1024 档）。新增 G296 两档都实跑：`Running test batch 'g296:0' (1 tests)...`。
+- **rebase 解冲突**：PR 期间 master 被 303（AI 宣战开关，commit `574dc2a5`）等推进，`SetupButtons.java` / `GameSetupScreen.java` 出现冲突。两边语义不同——303 加 `AI_WAR_IDS` + `aiCanDeclareWarOnPlayer` 规则字段 + `GameUiStatePayload.canControl`，328 加 `ui-reset` 按钮 + `SetupResetConfirm` 二次确认。按「两边都保留」合并（`resetConfirm.cancel()` 放在预设块之后、AI 宣战块之前，覆盖所有非 reset 点击；重绘签名里 `aiCanDeclareWarOnPlayer` 与 armed 态两个字段都在）。303/242 改动一行未删。
+- 第一次跑（run `49864996644` attempt 1）1024 档红过 1 条：`cityplaterefreshstepstayswithinbudget`，失败原文「这台 JVM 拿不到线程 CPU 时间，G46-4 没法按预算量」。这是 G46-4 读线程 CPU 时间的**runner 计时故障**（同 run 的 512 档同一用例绿；master 同期 7 个 run 全绿；本次改动不碰 `CityPlateRefresher`/`CityBuilder`/任何计时代码）。`gh run rerun --failed` 换 runner 后两档全绿，与本次改动无关。
 
 ## 未验证 / 边界
 
