@@ -1,0 +1,82 @@
+name: GC Diag (GameTest 1024 @ 4G)
+
+# 诊断专用 workflow（工单 Item 330）：只为拿 1024 档在 4 GB 堆下跑到 OOM 的 GC 日志，
+# 判「4G 不够」是本分支用例更重，还是旧沙盘层跨用例累积/疑似泄漏。
+# 只诊断，不改任何产品代码/用例/断言/期望值，不参与 PR #151。
+on:
+  workflow_dispatch:
+
+env:
+  # 与 build.yml 的 game-test 一致：yumoai 靠 mavenLocal() 解析，CI 上先 publishToMavenLocal。
+  YUMOAI_REPO: YuMo-233/yumoai
+  YUMOAI_REF: 31a09dc7340834706679cc9b142212dcae5782ab
+  # 同一 _JAVA_OPTIONS 放在 job 级：yumoai 构建会先起一个 gradle daemon，本 job 的 worldbox 构建
+  # 大概率复用它，而复用的 daemon 环境里没有 step 级变量，fork 出的游戏 JVM 就拿不到该变量。
+  # job 级保证无论复用还是新建 daemon，fork 出的游戏 JVM 都拿到 4G 堆与 GC 日志参数。
+  _JAVA_OPTIONS: "-Xmx4g -XX:MaxDirectMemorySize=2g -Xlog:gc*:file=${{ github.workspace }}/gc-1024.log:utctime,uptime,level,tags"
+
+jobs:
+  gc-diag:
+    name: gc-diag
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout worldbox
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 修 gradlew 执行位
+        run: chmod +x gradlew
+
+      - name: 去掉本机专用的 org.gradle.java.home
+        run: sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+
+      - name: 检出 yumoai 源码
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.YUMOAI_REPO }}
+          ref: ${{ env.YUMOAI_REF }}
+          path: yumoai-src
+
+      - name: 构建 yumoai 并发布到本地 Maven 仓库
+        working-directory: yumoai-src
+        run: |
+          chmod +x gradlew
+          sed -i '/^org\.gradle\.java\.home=/d' gradle.properties
+          ./gradlew publishToMavenLocal --console=plain
+
+      - name: 确认 yumoai 制品就位
+        run: |
+          V=$(grep -m1 -oE 'com\.yumo233:yumoai:[0-9]+\.[0-9]+\.[0-9]+' build.gradle | cut -d: -f3)
+          echo "build.gradle 要的 yumoai 版本：$V"
+          ls -l ~/.m2/repository/com/yumo233/yumoai/"$V"/
+
+      # 唯一的诊断跑：1024 档、4 GB 堆、GC 日志落盘到 workspace。1024/4G 预计 OOM，属预期。
+      # 注意：_JAVA_OPTIONS 里的路径必须用 ${{ github.workspace }}（Actions 表达式）展开，
+      # 写成 $GITHUB_WORKSPACE 会被原样传给 JVM（env 值不做 shell 变量展开），日志文件打不开。
+      - name: GameTest 1024 -Xmx4g + GC 日志
+        env:
+          _JAVA_OPTIONS: "-Xmx4g -XX:MaxDirectMemorySize=2g -Xlog:gc*:file=${{ github.workspace }}/gc-1024.log:utctime,uptime,level,tags"
+        timeout-minutes: 50
+        run: |
+          ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain | tee "$GITHUB_WORKSPACE/gt-1024.log"
+
+      # OOM 会让上一步失败；GC 日志必须照传，所以 if: always() 是硬要求。
+      - name: 上传 GC 日志
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gc-1024
+          path: ${{ github.workspace }}/gc-1024.log
+          if-no-files-found: ignore
