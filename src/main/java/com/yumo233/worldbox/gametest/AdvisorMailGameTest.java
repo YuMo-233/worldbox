@@ -19,16 +19,16 @@ import com.yumo233.worldbox.net.DiplomacyViewPayload;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.DiplomacyMail;
-import com.yumo233.worldbox.sim.DiplomacyOffice;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 
 /**
  * 外交信箱与参谋汇报在真服务端进程里的行为（工单 §1 / §3，G318 ~ G320）。
  *
  * <p>跟 {@link AdvisorActionGameTest} 一样不碰 {@code SimHost}：直接 new 一台定死 seed 的
- * {@link SandboxSim}，测的是「网络包进来之后那一半」。信箱视图走
+ * {@link SimControl}，测的是「网络包进来之后那一半」。信箱视图走
  * {@link DiplomacyService#view}（面板和参谋读的是同一个产地），汇报节流走 {@link MailWatch}。</p>
  *
  * <p>每个用例独占一个 batch：{@code GameService} 的阶段是全局的，并发会互相拧走。</p>
@@ -45,11 +45,11 @@ public class AdvisorMailGameTest {
     /** G318：只有收信人自己能答复；第三方（哪怕客户端说自己就是收信人也不行）被拒且信还是待答复。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g318")
     public static void only_receiver_can_answer_mail(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int c = sim.foundPolity("丙国", 0xFF00FF00);
-        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.THREAT, "把城南那块地让出来");
+        var sent = sim.diplomacy().send(sim, a, b, MailType.THREAT, "把城南那块地让出来");
         check(sent.ok() && sent.mail() != null, "用例前提：威胁信应发得出去，实际：" + sent.message());
         long mailId = sent.mail().id;
 
@@ -73,7 +73,7 @@ public class AdvisorMailGameTest {
     /** G319：参谋只在「待答复封数变多」时说一句；同一份视图不重复说，冷却期内压住。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g319")
     public static void advisor_reports_new_mail_once(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int me = sim.foundPolity("我国", 0xFFFF0000);
         int a = sim.foundPolity("甲国", 0xFF0000FF);
         int b = sim.foundPolity("乙国", 0xFF00FF00);
@@ -111,7 +111,7 @@ public class AdvisorMailGameTest {
     /** G320：参谋改完城策，导出的 SimStateRecord（存档 / 客户端读的那份）里真变了。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g320")
     public static void sim_state_sees_ai_city_policy(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int me = sim.foundPolity("我国", 0xFFFF0000);
         int city = sim.foundCityForce(me, 60, 60, 100, "我的城");
 
@@ -163,7 +163,7 @@ public class AdvisorMailGameTest {
                 List.of(Long.toString(mailId), option));
     }
 
-    private static SimStateRecord.CityRecord cityOf(SandboxSim sim, int cityId) {
+    private static SimStateRecord.CityRecord cityOf(SimControl sim, int cityId) {
         for (SimStateRecord.CityRecord record : sim.currentState().cities) {
             if (record.id() == cityId) {
                 return record;

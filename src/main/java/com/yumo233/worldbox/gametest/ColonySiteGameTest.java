@@ -5,10 +5,9 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
-import com.yumo233.worldbox.sim.SimTerrain;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.gametest.framework.GameTest;
@@ -56,7 +55,7 @@ public class ColonySiteGameTest {
     /** G514：玩家指定一个合法落点，下一座新城就长在那个点上（自动分城的触发条件一个没动）。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g514")
     public static void colony_target_founds_city_there(GameTestHelper helper) {
-        SandboxSim sim = oneCityWorld();
+        SimControl sim = oneCityWorld();
         int polity = sim.polities().iterator().next().id;
         int home = sim.cities().iterator().next().id;
         sim.orderExpand(home);
@@ -69,7 +68,7 @@ public class ColonySiteGameTest {
         City founded = cityAt(sim, SITE_X, SITE_Z);
         check(founded != null, "新城必须正好长在落点 (" + SITE_X + "," + SITE_Z + ") 上，实际城：" + describeAll(sim));
         check(founded.polityId == polity, "新城归属母城所在王国");
-        check(sim.lastExpansionChoice() == SandboxSim.ColonyChoice.COLONY,
+        check(sim.lastExpansionChoice() .name().equals("COLONY"),
                 "上次分城的来源应记为「按落点」，实际 " + sim.lastExpansionChoice());
         check(sim.lastColonyReject().isEmpty(), "合法落点不该留拒绝原因，实际：" + sim.lastColonyReject());
         check(sim.colonyTarget() == null, "落点是一次性的，用掉后必须清空");
@@ -83,7 +82,7 @@ public class ColonySiteGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g515")
     public static void colony_illegal_target_falls_back_to_auto(GameTestHelper helper) {
         // (a) 离已有城太近：距母城 10 格 < 间距 60
-        SandboxSim tooClose = oneCityWorld();
+        SimControl tooClose = oneCityWorld();
         int polity = tooClose.polities().iterator().next().id;
         int home = tooClose.cities().iterator().next().id;
         tooClose.orderExpand(home);
@@ -94,14 +93,14 @@ public class ColonySiteGameTest {
         check(tooClose.cities().size() == 2,
                 "落点非法也不许卡住分城，自动选点该照样分出一座，实际 " + tooClose.cities().size() + " 座");
         check(cityAt(tooClose, badX, HOME_Z) == null, "城不该建在被拒绝的落点上");
-        check(tooClose.lastExpansionChoice() == SandboxSim.ColonyChoice.AUTO,
+        check(tooClose.lastExpansionChoice() .name().equals("AUTO"),
                 "退回自动选点时来源应记为「自动」，实际 " + tooClose.lastExpansionChoice());
         check(tooClose.lastColonyReject().contains("太近"),
                 "拒绝原因应写清「太近」，实际：" + tooClose.lastColonyReject());
         check(tooClose.colonyTarget() != null, "被拒的落点不算用掉，仍留着等下次机会");
 
         // (b) 地形不可建：整个盘只有落点那一格是水
-        SandboxSim onWater = oneCityWorld((x, z) -> !(x == SITE_X && z == SITE_Z));
+        SimControl onWater = oneCityWorld(SimHost.detachedSandbox(SEED, SIZE, (x, z) -> !(x == SITE_X && z == SITE_Z)));
         int polity2 = onWater.polities().iterator().next().id;
         int home2 = onWater.cities().iterator().next().id;
         onWater.orderExpand(home2);
@@ -123,7 +122,7 @@ public class ColonySiteGameTest {
     public static void colony_command_roundtrip(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int polity = sim.foundPolity("测", 0xFFFF0000);
         int home = sim.foundCityForce(polity, HOME_X, HOME_Z, 200, "母城");
         sim.setSettleMinDistance(MIN_DISTANCE);
@@ -175,19 +174,18 @@ public class ColonySiteGameTest {
 
     // ------------------------------------------------------------ 工具
 
-    private static SandboxSim oneCityWorld() {
-        return oneCityWorld(SimTerrain.allLand());
+    private static SimControl oneCityWorld() {
+        return oneCityWorld(SimHost.detachedSandbox(SEED, SIZE));
     }
 
-    private static SandboxSim oneCityWorld(SimTerrain terrain) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE, terrain);
+    private static SimControl oneCityWorld(SimControl sim) {
         int polity = sim.foundPolity("测", 0xFF00FF00);
         sim.foundCityForce(polity, HOME_X, HOME_Z, 200, "母城");
         sim.setSettleMinDistance(MIN_DISTANCE);
         return sim;
     }
 
-    private static City cityAt(SandboxSim sim, int x, int z) {
+    private static City cityAt(SimControl sim, int x, int z) {
         for (City city : sim.cities()) {
             if (city.x == x && city.z == z) {
                 return city;
@@ -196,7 +194,7 @@ public class ColonySiteGameTest {
         return null;
     }
 
-    private static String describeAll(SandboxSim sim) {
+    private static String describeAll(SimControl sim) {
         StringBuilder text = new StringBuilder();
         for (City city : sim.cities()) {
             text.append('[').append(city.describe()).append(']');
@@ -209,11 +207,11 @@ public class ColonySiteGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", name);
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -226,7 +224,7 @@ public class ColonySiteGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

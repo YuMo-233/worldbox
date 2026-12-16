@@ -1,14 +1,20 @@
 package com.yumo233.worldbox.sim;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
- * 对模拟核心下指令。契约 §「SimControl」定稿。
+ * 对模拟核心下指令，并读取只有活的模拟核心才有的运行时状态。契约 §「SimControl」定稿。
  *
  * <p>所有方法都必须在服务端主线程调用（指令、{@code ServerTickEvent.Post}）。
  * 参数不合法时抛 {@link IllegalArgumentException}，调用方（指令层）负责翻成人话。</p>
+ *
+ * <p>本接口 {@code extends SimView}：拿到 {@code SimControl} 就同时能读天/城/军/王国/事件。
+ * 这里额外补的读方法（居民名册、地形产量、殖民落点、外交院与生物账本门面等）都是
+ * <b>活体模拟核心专有</b>的状态，快照对象（{@link SandboxSim.Snap}）不背、也不该背——
+ * 客户端要这些数据时走的是活的模拟核心（{@code SimSyncService}），不是快照。</p>
  */
-public interface SimControl {
+public interface SimControl extends SimView {
 
     /**
      * 建一个王国。
@@ -97,4 +103,140 @@ public interface SimControl {
      * 必须在服务端主线程调用。
      */
     SimStateRecord currentState();
+
+    // ================================================================
+    // 公开面收口（阶段 3）：把 GameTest / 指令层原先直接打 {@link SandboxSim} 的方法
+    // 提到接口上。这些方法在 {@link SandboxSim} 里早就有、行为不变，这里只是让它们
+    // 能通过公开面走到。分两类：活体运行时读数、写/事件口子（含老测试后门）。
+    // ================================================================
+
+    // ---------------------------------------------------------------- 活体运行时读数
+
+    /** (x,z) 处每回合的地形食物产量。地形在，随时可算。 */
+    double foodYieldAt(int x, int z);
+
+    /** 新城之间的最小间距（格）。 */
+    int settleMinDistance();
+
+    /** 世界种子（重建地形 / 复现随机序列用）。 */
+    long seed();
+
+    /** 玩家所属王国 id；玩家还没建国返回 0。 */
+    int playerPolityId();
+
+    /** 指定玩家 UUID 所属王国 id；没有返回 0。 */
+    int playerPolityId(String playerUuid);
+
+    /** 离 (x,z) 最近、且在 {@code radius} 内的城，没有返回 {@code null}。 */
+    City nearestCity(double x, double z, double radius);
+
+    /** 距离下一次「跳天后自动结算」还剩几天；不在跳天中返回 0。 */
+    int pendingJumpDays();
+
+    /** 全局累计战斗场数（诊断读数）。 */
+    int battleTotal();
+
+    /** 当前规则下最多能有多少座城（人口/间距推导）。 */
+    int maxCities();
+
+    /** (x,z) 是否可合法落城（陆地、棋盘内、不与已有城过近）。 */
+    boolean isSettleable(int x, int z);
+
+    /** 已发出过的最大居民 id；一个都没有返回 0。 */
+    int maxResidentId();
+
+    /** 全场活着的居民总数。 */
+    int residentCount();
+
+    /** 玩家给某王国指定的殖民落点；没指定返回 {@code null}。 */
+    SandboxSim.ColonyTarget colonyTarget();
+
+    /** 上一次分城用的是哪种落点（诊断读数）。 */
+    SandboxSim.ColonyChoice lastExpansionChoice();
+
+    /** 上一次分城被拒的原因；没被拒返回空串。 */
+    String lastColonyReject();
+
+    /** 上一次分城被拒发生在第几天。 */
+    long lastColonyRejectDay();
+
+    /** 让 {@code cityId} 里的一名居民挨 {@code damage} 点伤害，返回受伤的居民（名册空了返回 null）。 */
+    Resident biteResident(int cityId, float damage);
+
+    /** 从 {@code cityId} 抽一名士兵（驻军）杀死，返回被杀者（没兵返回 null）。 */
+    Resident killSoldier(int cityId);
+
+    /** 按 id 找居民，没有返回 {@code null}。 */
+    Resident resident(int residentId);
+
+    /** 某城当前活着的居民，按出生顺序，返回只读副本。 */
+    List<Resident> residentsOf(int cityId);
+
+    /** 离 (x,z) 最近、在 {@code radius} 内的活居民连同坐标，没有返回 {@code null}。 */
+    SandboxSim.ResidentSpot nearestResident(double x, double z, double radius);
+
+    /** 围绕若干中心点挑出限量的活跃居民（连带坐标），按距离由近到远。 */
+    List<SandboxSim.ResidentSpot> activeResidentSpots(Collection<SandboxSim.Spot> centers, double radius, int limit);
+
+    /** 两王国此刻能否宣战（不在停战、不是同盟、关系不为同盟）。 */
+    boolean canDeclareWar(int polityA, int polityB);
+
+    /** 两王国是否在停战期。 */
+    boolean isInTruce(int polityA, int polityB);
+
+    /** 外交院门面（邮件/同盟/附庸台账）。活的模拟核心专有。 */
+    DiplomacyOffice diplomacy();
+
+    /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
+    CreatureLedger creatures();
+
+    // ---------------------------------------------------------------- 写 / 事件口子
+
+    /** 手动推进 1 天（等价于一次自动结算）。测试用后门，生产走 {@code advance}。 */
+    void tick();
+
+    /** 直接设两王国关系（不校验合法性，调用方负责）。 */
+    void setStance(int polityA, int polityB, Stance stance);
+
+    /** 把玩家绑定到某王国（{@code /worldbox} 指令用）。 */
+    void setPlayerPolity(int polityId);
+
+    /** 把指定 UUID 的玩家绑定到某王国。 */
+    void bindPlayerPolity(String playerUuid, int polityId);
+
+    /** 给某王国指定殖民落点（玩家手动点选）。 */
+    void setColonyTarget(int polityId, int x, int z);
+
+    /** 直接宣战（不校验停战期），返回是否真的改变。 */
+    boolean declareWar(int polityA, int polityB);
+
+    /** 直接结盟，返回联盟 id（失败 0）。 */
+    int formAlliance(int polityA, int polityB);
+
+    /** 让一支军队转向去攻打目标城。 */
+    void orderArmy(int armyId, int targetCityId);
+
+    /** 不校验地形/间距，强行在 (x,z) 建城（{@code /worldbox setup} 开第一座城用）。返回新城 id。 */
+    int foundCityForce(int polityId, int x, int z, int population, String name);
+
+    /** 记一笔「同盟成立」台账（外交院内部用，公开供 {@link DiplomacyOffice} 调）。 */
+    void recordAllianceFormed(String a, String b, String via);
+
+    /** 记一笔「刷出野兽」事件。 */
+    void emitCreatureSpawned(CreatureSpecies species, int count);
+
+    /** 记一笔「野兽被杀」事件。 */
+    void emitCreatureKilled(Creature creature, String cause, double x, double z);
+
+    /** 记一笔「居民被野兽杀」事件。 */
+    void emitCreatureKilledResident(Creature creature, Resident victim);
+
+    /** 记一笔「突袭开始」事件。 */
+    void emitRaidStarted(CreatureRaid raid, City city);
+
+    /** 记一笔「突袭结束」事件。 */
+    void emitRaidEnded(CreatureRaid raid, City city);
+
+    /** 记一笔「突袭中居民被杀」事件。 */
+    void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city);
 }

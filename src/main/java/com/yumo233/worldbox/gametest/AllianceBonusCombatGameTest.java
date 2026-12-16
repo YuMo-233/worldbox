@@ -7,10 +7,9 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.Battle;
-import com.yumo233.worldbox.sim.DiplomacyOffice;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -38,7 +37,7 @@ import java.util.List;
  *
  * <p>六个用例一一对应工单 G132~G137，另加一条 describe 回执。每个用例独占一个 batch。</p>
  *
- * <p>战斗本身是纯 sim 逻辑，这里直接 {@code new SandboxSim} 造一场定死的仗，不必依赖世界状态，
+ * <p>战斗本身是纯 sim 逻辑，这里直接 {@code SimHost.detachedSandbox} 造一场定死的仗，不必依赖世界状态，
  * 但沿用本包 {@code freshGame} / {@code cleanup} 保持与兄弟用例一致的纪律。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -170,7 +169,7 @@ public class AllianceBonusCombatGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g137")
     public static void alliance_bonus_without_alliance_is_none(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        SandboxSim sim = new SandboxSim(SEED, 256);
+        SimControl sim = SimHost.detachedSandbox(SEED, 256);
         sim.setSettleMinDistance(16);
         int defender = sim.foundPolity("守方", 0xFFFF0000);
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
@@ -196,14 +195,14 @@ public class AllianceBonusCombatGameTest {
     public static void alliance_bonus_describe_in_alliance_list(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         sim.polity(a).renown = SimRules.ALLIANCE_RENOWN_MIN;
         sim.polity(b).renown = SimRules.ALLIANCE_RENOWN_MIN;
-        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
+        var sent = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
         check(sent.ok(), "联盟请求没发出去：" + sent.message());
-        DiplomacyOffice.Result accepted = sim.diplomacy().respond(
+        var accepted = sim.diplomacy().respond(
                 sim, sent.mail().id, b, MailStatus.ACCEPTED, null);
         check(accepted.ok(), "联盟请求没接受：" + accepted.message());
         Alliance alliance = sim.diplomacy().allianceOf(a);
@@ -232,7 +231,7 @@ public class AllianceBonusCombatGameTest {
     }
 
     private static Battle fight(long seed, int defLevel, int atkLevel, int pop, int strength) {
-        SandboxSim sim = new SandboxSim(seed, 256);
+        SimControl sim = SimHost.detachedSandbox(seed, 256);
         sim.setSettleMinDistance(16);
         int defender = sim.foundPolity("守方", 0xFFFF0000);
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
@@ -261,12 +260,12 @@ public class AllianceBonusCombatGameTest {
     }
 
     /** 让 polity 通过正规外交流程加入一个新联盟，然后把联盟等级直接调到目标值。 */
-    private static void joinAlliance(SandboxSim sim, int polityId, String allyName, int allyColor, int level) {
+    private static void joinAlliance(SimControl sim, int polityId, String allyName, int allyColor, int level) {
         int ally = sim.foundPolity(allyName, allyColor);
         sim.polity(ally).renown = SimRules.ALLIANCE_RENOWN_MIN;
-        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, ally, polityId, MailType.ALLIANCE, "");
+        var sent = sim.diplomacy().send(sim, ally, polityId, MailType.ALLIANCE, "");
         check(sent.ok(), "联盟请求应发出成功：" + sent.message());
-        DiplomacyOffice.Result accepted = sim.diplomacy().respond(
+        var accepted = sim.diplomacy().respond(
                 sim, sent.mail().id, polityId, MailStatus.ACCEPTED, null);
         check(accepted.ok(), "联盟请求应接受成功：" + accepted.message());
         Alliance alliance = sim.diplomacy().allianceOf(polityId);
@@ -278,7 +277,7 @@ public class AllianceBonusCombatGameTest {
 
     /**
      * 纯 sim 用例收尾：不碰世界，也就不做 server 级 cleanup。
-     * 这些用例只 new 了独立 {@link SandboxSim}，没往沙盘世界铺任何东西；
+     * 这些用例只 new 了独立 {@link SimControl}，没往沙盘世界铺任何东西；
      * 再调 {@code SimHost.reset + get} 会额外重建一份 1024 盘模拟，白白增加内存与关层风险。
      */
     private static void done(GameTestHelper helper, String name) {
@@ -286,11 +285,11 @@ public class AllianceBonusCombatGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", name);
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -303,7 +302,7 @@ public class AllianceBonusCombatGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

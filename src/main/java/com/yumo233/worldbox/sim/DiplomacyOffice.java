@@ -293,7 +293,8 @@ public final class DiplomacyOffice {
     }
 
     /** {@code polityId} 的附庸们（按 id 升序）。 */
-    public List<Polity> vassalsOf(SandboxSim sim, int overlordPolityId) {
+    public List<Polity> vassalsOf(SimControl ctl, int overlordPolityId) {
+        SandboxSim sim = (SandboxSim) ctl;
         List<Polity> out = new ArrayList<>();
         for (Polity polity : sim.polities()) {
             if (polity.vassalOf == overlordPolityId) {
@@ -338,7 +339,8 @@ public final class DiplomacyOffice {
      * 这个王国名下各城累计被上缴扣掉的兵（正数＝少了多少兵；宗主一侧是收到的）。
      * 面板 / 指令的「上缴读数」直接读它，读的就是 {@link City#tributeDelta} 的真值。
      */
-    public int tributeDeltaOf(SandboxSim sim, int polityId) {
+    public int tributeDeltaOf(SimControl ctl, int polityId) {
+        SandboxSim sim = (SandboxSim) ctl;
         Polity polity = sim.polity(polityId);
         if (polity == null) {
             return 0;
@@ -386,7 +388,8 @@ public final class DiplomacyOffice {
      *
      * <p>胜负判定以后要按这个算：附庸算宗主一方，所以「还剩几国」只数 root。</p>
      */
-    public int rootPolityOf(SandboxSim sim, int polityId) {
+    public int rootPolityOf(SimControl ctl, int polityId) {
+        SandboxSim sim = (SandboxSim) ctl;
         int current = polityId;
         for (int guard = 0; guard < 64; guard++) {
             Polity polity = sim.polity(current);
@@ -455,7 +458,8 @@ public final class DiplomacyOffice {
      * 发一封信。{@link MailType#DECLARE_WAR} 和 {@link MailType#BETRAY} 是通牒，
      * 发出去立刻执行（见 {@link #declareWar} / {@link #betray}）；其余类型躺在对方收件箱等答复。
      */
-    public Result send(SandboxSim sim, int fromPolityId, int toPolityId, MailType type, String note) {
+    public Result send(SimControl ctl, int fromPolityId, int toPolityId, MailType type, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
         if (type == null) {
             return Result.fail("没有这种外交类型");
         }
@@ -546,7 +550,8 @@ public final class DiplomacyOffice {
      *
      * <p>宗主宣战时，它的所有附庸一起进入对同一目标的 TENSION，共用同一个开战日。</p>
      */
-    public Result declareWar(SandboxSim sim, int from, int to) {
+    public Result declareWar(SimControl ctl, int from, int to) {
+        SandboxSim sim = (SandboxSim) ctl;
         Polity attacker = sim.polity(from);
         Polity defender = sim.polity(to);
         if (attacker == null || defender == null) {
@@ -645,14 +650,16 @@ public final class DiplomacyOffice {
      * @param note        这条答复上带的附言；反提时随新信带给对方
      */
     /** 不带附言的答复（AI 与命令行走这条）。 */
-    public Result respond(SandboxSim sim, long mailId, int responderPolityId, MailStatus decision,
+    public Result respond(SimControl ctl, long mailId, int responderPolityId, MailStatus decision,
                           MailType counterType) {
+        SandboxSim sim = (SandboxSim) ctl;
         return respond(sim, mailId, responderPolityId, decision, counterType, "");
     }
 
 
-    public Result respond(SandboxSim sim, long mailId, int responderPolityId, MailStatus decision,
+    public Result respond(SimControl ctl, long mailId, int responderPolityId, MailStatus decision,
                           MailType counterType, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
         DiplomacyMail mail = mail(mailId);
         if (mail == null) {
             return Result.fail("没有这封信：#" + mailId);
@@ -802,7 +809,8 @@ public final class DiplomacyOffice {
      * 要求对方当附庸。硬条件：对方总兵力 ≤ 自己总兵力的
      * {@link SimRules#VASSAL_STRENGTH_RATIO}（50%），也就是「打赢了才有资格提」。
      */
-    public Result requestVassal(SandboxSim sim, int overlordId, int targetId, String note) {
+    public Result requestVassal(SimControl ctl, int overlordId, int targetId, String note) {
+        SandboxSim sim = (SandboxSim) ctl;
         Polity overlord = sim.polity(overlordId);
         Polity target = sim.polity(targetId);
         if (overlord == null || target == null) {

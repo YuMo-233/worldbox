@@ -22,15 +22,13 @@ import com.yumo233.worldbox.entity.CreatureEntity;
 import com.yumo233.worldbox.entity.CreatureEntityService;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
-import com.yumo233.worldbox.sim.CreatureLedger;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
-import com.yumo233.worldbox.sim.SimTerrain;
 
 import static com.yumo233.worldbox.gametest.GameTestSupport.check;
 import static com.yumo233.worldbox.gametest.GameTestSupport.fakeSource;
@@ -41,7 +39,7 @@ import static com.yumo233.worldbox.gametest.GameTestSupport.run;
 /**
  * ADR 0024 验收第 1 ~ 5 条的判定（野兽层 C1）。
  *
- * <p>前四条跑的是<b>纯模拟层</b>（自己 new 一个 {@link SandboxSim} 定死 512 盘，直接推 day），
+ * <p>前四条跑的是<b>纯模拟层</b>（自己 new 一个 {@link SimControl} 定死 512 盘，直接推 day），
  * 因为要验的是「野兽会走动 / 会咬人 / 会被军队打死 / 袭城跑完整条链」这些<b>模拟事实</b>，
  * 跟世界尺寸、区块加载、有没有玩家都无关；把它们挂在真实世界上只会引入无关的干扰。
  * 第五条验的是实体层的「回收 ≠ 死亡」，那条必须真有实体，所以走 {@code /summon} + 沙盘维度。</p>
@@ -56,8 +54,8 @@ public class CreatureGameTest {
     private static final int BOARD = 512;
 
     /** 单城 + 单王的干净局面：没有第二个王国，就不会有 AI 宣战与攻城来搅读数。 */
-    private static SandboxSim singleCity(int population, int x, int z) {
-        SandboxSim sim = new SandboxSim(SEED, BOARD, SimTerrain.allLand());
+    private static SimControl singleCity(int population, int x, int z) {
+        SimControl sim = SimHost.detachedSandbox(SEED, BOARD);
         int polity = sim.foundPolity("测试王国", 0xFF4FA3FF);
         sim.setPlayerPolity(polity);
         sim.foundCityForce(polity, x, z, population, "测试城");
@@ -75,8 +73,8 @@ public class CreatureGameTest {
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void creature_wanders(GameTestHelper helper) {
-        SandboxSim sim = singleCity(40, 100, 100);
-        CreatureLedger ledger = sim.creatures();
+        SimControl sim = singleCity(40, 100, 100);
+        var ledger = sim.creatures();
         List<int[]> startPos = new ArrayList<>();
         for (int i = 0; i < 8; i++) {
             double x = 200.0d + i * 6.0d;
@@ -126,14 +124,14 @@ public class CreatureGameTest {
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void wolf_kills_resident(GameTestHelper helper) {
-        SandboxSim control = singleCity(40, 100, 100);
-        SandboxSim withWolf = singleCity(40, 100, 100);
+        SimControl control = singleCity(40, 100, 100);
+        SimControl withWolf = singleCity(40, 100, 100);
         City wolfCity = withWolf.city(1);
         check(withWolf.residentsOf(wolfCity.id).size() == 40, "开局名册应 40 人");
 
         // 狼直接放在最近的那个居民身上：城门口的驻军会砍它，放在半路上它就可能在咬到人之前先死，
         // 那样这条用例验的就不是「咬死居民」而是「驻军反应快」了。
-        SandboxSim.ResidentSpot nearest = withWolf.nearestResident(wolfCity.x, wolfCity.z, 24.0d);
+        var nearest = withWolf.nearestResident(wolfCity.x, wolfCity.z, 24.0d);
         check(nearest != null, "城周围找不到居民，用例前提不成立");
         logLine("wolf_kills_resident", "目标居民 @" + nearest.x() + "," + nearest.z());
         Creature wolf = withWolf.creatures().add(CreatureSpecies.WOLF, nearest.x(), nearest.z(), 0L);
@@ -194,8 +192,8 @@ public class CreatureGameTest {
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void soldier_kills_wolf(GameTestHelper helper) {
-        SandboxSim control = singleCity(60, 100, 100);
-        SandboxSim withWolf = singleCity(60, 100, 100);
+        SimControl control = singleCity(60, 100, 100);
+        SimControl withWolf = singleCity(60, 100, 100);
         City wolfCity = withWolf.city(1);
         final int troopsAtStart = wolfCity.troops;
         check(troopsAtStart > 0, "这座城开局应有驻军，实际 " + troopsAtStart);
@@ -247,7 +245,7 @@ public class CreatureGameTest {
      */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
     public static void bandit_raid_full_chain(GameTestHelper helper) {
-        SandboxSim sim = singleCity(60, 100, 100);
+        SimControl sim = singleCity(60, 100, 100);
         City city = sim.city(1);
         int polityBefore = city.polityId;
         int battlesBefore = sim.battleTotal();
@@ -302,7 +300,7 @@ public class CreatureGameTest {
         // 真身放在测试自己的世界里（和居民那条上限用例同一条路）：不依赖沙盘维度的区块加载状态，
         // 也不用管有没有玩家 —— 这条验的是「压上限时先丢谁」和「回收不动野兽表」。
         ServerLevel level = helper.getLevel();
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         check(sim != null, "模拟核心没起来");
         for (CreatureEntity existing : CreatureEntityService.creaturesIn(level)) {
             existing.discard();

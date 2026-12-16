@@ -2,7 +2,7 @@ package com.yumo233.worldbox.gametest;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.Battle;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimRules;
@@ -15,11 +15,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import com.yumo233.worldbox.sim.SimHost;
 
 /**
  * 「能玩」第一批（item 97/99）的 GameTest：G145~G149。
  *
- * <p>全部是纯 sim 用例：直接 {@code new SandboxSim}，不碰沙盘世界。
+ * <p>全部是纯 sim 用例：直接 {@code SimHost.detachedSandbox}，不碰沙盘世界。
  * 每场仗的攻守双方、坐标、兵力都写死，保证确定性。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -42,7 +43,7 @@ public class PlayabilityBatch1GameTest {
     /** G145：触发一次宣战 + 攻城，日志里能找到 WAR_DECLARED 与 CITY_CAPTURED。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g145")
     public static void event_log_records_war_and_capture(GameTestHelper helper) {
-        SandboxSim sim = warScene();
+        SimControl sim = warScene();
         sim.tick();
         List<Battle> battles = sim.drainBattles();
         check(battles.size() == 1, "这一 tick 只该发生一场战斗，实际 " + battles.size());
@@ -74,7 +75,7 @@ public class PlayabilityBatch1GameTest {
     /** G146：攻城后双方进入 TRUCE，期间再宣战被拒、出兵也被拒。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g146")
     public static void war_truce_blocks_redeclare(GameTestHelper helper) {
-        SandboxSim sim = warScene();
+        SimControl sim = warScene();
         sim.tick();
         List<Battle> battles = sim.drainBattles();
         check(battles.size() == 1, "这一 tick 只该发生一场战斗，实际 " + battles.size());
@@ -105,7 +106,7 @@ public class PlayabilityBatch1GameTest {
     /** G147：跳 10 天以上后 TRUCE 回 PEACE，且可以再宣战。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g147")
     public static void war_truce_expires_to_peace(GameTestHelper helper) {
-        SandboxSim sim = warScene();
+        SimControl sim = warScene();
         sim.tick();
         List<Battle> battles = sim.drainBattles();
         check(battles.size() == 1, "这一 tick 只该发生一场战斗，实际 " + battles.size());
@@ -135,7 +136,7 @@ public class PlayabilityBatch1GameTest {
     /** G148：把某政体最后一座城占掉，政体消失、联盟里没有它、无 NPE。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g148")
     public static void polity_destroyed_removes_entity_and_alliance(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int attacker = sim.foundPolity("攻方", 0xFFFF0000);
         int victim = sim.foundPolity("亡国", 0xFF0000FF);
@@ -200,7 +201,7 @@ public class PlayabilityBatch1GameTest {
     /** G149：灭国后 nextPolityId / nextCityId 不回退。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g149")
     public static void polity_destroyed_keeps_id_monotonic(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int attacker = sim.foundPolity("攻方", 0xFFFF0000);
         int victim = sim.foundPolity("亡国", 0xFF0000FF);
@@ -253,8 +254,8 @@ public class PlayabilityBatch1GameTest {
      * <p>守方留第二座城，攻城后它才不会灭国 —— 灭国会清掉 TRUCE，
      * 那样 G146/G147 就看不到停战状态了。</p>
      */
-    private static SandboxSim warScene() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+    private static SimControl warScene() {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int attacker = sim.foundPolity("攻方", 0xFFFF0000);
         int defender = sim.foundPolity("守方", 0xFF0000FF);

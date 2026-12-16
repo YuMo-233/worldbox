@@ -26,7 +26,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -50,7 +50,7 @@ public class ResidentCommandsGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g200")
     public static void g200_resident_command_readings(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         check(sim != null, "沙盘模拟核心没起来，SimHost.get 返回 null");
         check(!sim.cities().isEmpty(), "自动开局应至少有一座城");
 

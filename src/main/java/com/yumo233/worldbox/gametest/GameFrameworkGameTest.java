@@ -27,7 +27,7 @@ import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.game.GameState;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -48,7 +48,7 @@ public class GameFrameworkGameTest {
     public static void g82_non_op_cannot_start_and_god_can(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
 
         FakeSource nonOp = fakeSource(server, sandbox, 0, false);
         String out = run(server, nonOp, "worldbox game start");
@@ -75,7 +75,7 @@ public class GameFrameworkGameTest {
     public static void g83_op_start_enters_placing_and_pauses(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
 
         String out = run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
         check(out.contains("进入选点阶段"), "op 的 game start 应成功，实际：" + out);
@@ -94,7 +94,7 @@ public class GameFrameworkGameTest {
     public static void g84_placing_does_not_advance_time(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
 
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
         long dayBefore = sim.day();
@@ -114,7 +114,7 @@ public class GameFrameworkGameTest {
     public static void g85_map_rule_locked_but_hot_rules_apply(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
         run(server, op, "worldbox game start");
@@ -220,7 +220,7 @@ public class GameFrameworkGameTest {
     public static void g88_phase_transitions_are_correct(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
         String out = run(server, op, "worldbox game end");
@@ -265,7 +265,7 @@ public class GameFrameworkGameTest {
     public static void g90_last_survivor_announced_once(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
         // 本条手工造「甲国 / 乙国」两国：野生部落显式关掉，否则默认档（2026-12-10 起 3）
@@ -307,7 +307,7 @@ public class GameFrameworkGameTest {
     public static void g91_time_limit_pauses_once(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
         long[] now = {1_000L};
@@ -342,7 +342,7 @@ public class GameFrameworkGameTest {
     // ------------------------------------------------------------ 工具
 
     /** 把模拟推演到第 {@code target} 天；推不动就直接失败，别让循环空转到超时。 */
-    private static void advanceToDay(SandboxSim sim, long target) {
+    private static void advanceToDay(SimControl sim, long target) {
         for (int guard = 0; guard < 200_000 && sim.day() < target; guard++) {
             if (sim.pollAdvance()) {
                 sim.tick();
@@ -353,7 +353,7 @@ public class GameFrameworkGameTest {
 
 
     /** 清空沙盘、重置对局状态，并让 CityBuilder 的测试模式就位。 */
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
@@ -361,7 +361,7 @@ public class GameFrameworkGameTest {
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -376,7 +376,7 @@ public class GameFrameworkGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

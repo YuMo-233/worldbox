@@ -14,7 +14,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -40,7 +40,7 @@ public class TimeControlGameTest {
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("时间加速测试：模拟核心没起来");
         }
@@ -151,7 +151,7 @@ public class TimeControlGameTest {
         CityBuilder.clearAll(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null || sim.cities().isEmpty()) {
             throw new IllegalStateException("时间加速测试收尾没把自动开局造回来");
         }

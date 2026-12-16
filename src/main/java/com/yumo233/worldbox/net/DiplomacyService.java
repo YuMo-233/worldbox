@@ -25,6 +25,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * 外交面板的服务端一半：动作分派 + 状态推送。
@@ -129,7 +130,8 @@ public final class DiplomacyService {
     }
 
     /** 视图唯一的产地：面板和 AI 参谋读的都是它。 */
-    public static DiplomacyViewPayload view(SandboxSim sim, int polityId, boolean canControl, String message) {
+    public static DiplomacyViewPayload view(SimControl ctl, int polityId, boolean canControl, String message) {
+        SandboxSim sim = (SandboxSim) ctl;
         if (sim == null || polityId <= 0) {
             return new DiplomacyViewPayload(Math.max(0, polityId), sim == null ? 0L : sim.day(),
                     canControl, message, List.of(), List.of(), List.of(), List.of(), List.of(), 0,

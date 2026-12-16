@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * 开局流程的服务端实现：清自动开局、摆三国、投部落、解除暂停。
@@ -378,7 +379,8 @@ public final class SetupService {
     // ---------------------------------------------------------------- 栅格
 
     /** 算一份当前世界的合法性栅格（每 8 格一格）。高度图没就绪返回 null。 */
-    public static SetupSites.Grid gridOf(MinecraftServer server, SandboxSim sim) {
+    public static SetupSites.Grid gridOf(MinecraftServer server, SimControl ctl) {
+        SandboxSim sim = (SandboxSim) ctl;
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return null;

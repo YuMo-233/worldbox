@@ -36,7 +36,7 @@ import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TravelTargets;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -335,7 +335,7 @@ public class TravelGameTest {
 
     private static List<TravelTargets.CityRef> refs(MinecraftServer server) {
         List<TravelTargets.CityRef> out = new ArrayList<>();
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             return out;
         }
@@ -362,7 +362,7 @@ public class TravelGameTest {
      * 位置全由边长算出来，换 512 / 1024 都对得上，绝不写死坐标。</p>
      */
     private static void ensureCities(MinecraftServer server, int need) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null || sim.cities().size() >= need) {
             return;
         }

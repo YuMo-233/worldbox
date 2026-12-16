@@ -17,11 +17,10 @@ import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.AlliancePalette;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.DiplomacyMail;
-import com.yumo233.worldbox.sim.DiplomacyOffice;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
@@ -65,7 +64,7 @@ public class DiplomacyGameTest {
     public static void diplo_mailbox_persists(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -76,7 +75,7 @@ public class DiplomacyGameTest {
         // 求和必须先有战争
         sim.setStance(a, b, Stance.WAR);
         long createdDay = sim.day();
-        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "请停战");
+        var sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "请停战");
         check(sent.ok(), "PEACE 信没发出去：" + sent.message());
         check(sent.mail() != null, "发信成功却没带回信对象");
         long mailId = sent.mail().id;
@@ -127,7 +126,7 @@ public class DiplomacyGameTest {
     public static void diplo_war_requires_renown(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -139,13 +138,13 @@ public class DiplomacyGameTest {
         check(attacker != null, "甲国没造出来");
 
         attacker.renown = 49;
-        DiplomacyOffice.Result denied = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var denied = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(!denied.ok(), "声望 49 居然宣战成功了");
         check(denied.message().contains("声望"), "拒绝原因里没有「声望」：" + denied.message());
         check(sim.stance(a, b) == Stance.PEACE, "被拒之后 stance 不该动：" + sim.stance(a, b));
 
         attacker.renown = 50;
-        DiplomacyOffice.Result allowed = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var allowed = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(allowed.ok(), "声望 50 宣战被拒了：" + allowed.message());
         check(sim.stance(a, b) == Stance.TENSION, "宣战后不是 TENSION：" + sim.stance(a, b));
         check(sim.diplomacy().warStartDay(a, b) == sim.day() + SimRules.WAR_PREP_DAYS_DEFAULT,
@@ -161,7 +160,7 @@ public class DiplomacyGameTest {
     public static void diplo_war_prep_countdown(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -170,7 +169,7 @@ public class DiplomacyGameTest {
         sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
         sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
 
-        DiplomacyOffice.Result declared = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var declared = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(declared.ok(), "宣战失败：" + declared.message());
         long startDay = sim.day() + SimRules.WAR_PREP_DAYS_DEFAULT;
         check(sim.stance(a, b) == Stance.TENSION, "宣战后应立刻 TENSION：" + sim.stance(a, b));
@@ -199,7 +198,7 @@ public class DiplomacyGameTest {
     public static void diplo_alliance_renown_and_level(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -208,16 +207,16 @@ public class DiplomacyGameTest {
         sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
 
         sim.polity(a).renown = SimRules.ALLIANCE_RENOWN_MIN - 1;
-        DiplomacyOffice.Result denied = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
+        var denied = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
         check(!denied.ok(), "声望 59 居然结盟成功了");
         check(denied.message().contains("声望"), "拒绝原因里没有「声望」：" + denied.message());
 
         sim.polity(a).renown = SimRules.ALLIANCE_RENOWN_MIN;
-        DiplomacyOffice.Result requested = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
+        var requested = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
         check(requested.ok(), "声望 60 结盟请求被拒：" + requested.message());
         check(requested.mail() != null, "结盟请求没带回信对象");
 
-        DiplomacyOffice.Result accepted = sim.diplomacy().respond(
+        var accepted = sim.diplomacy().respond(
                 sim, requested.mail().id, b, MailStatus.ACCEPTED, null);
         check(accepted.ok(), "乙国接受结盟失败：" + accepted.message());
         check(sim.stance(a, b) == Stance.ALLIANCE, "结盟后 stance 不是 ALLIANCE：" + sim.stance(a, b));
@@ -265,7 +264,7 @@ public class DiplomacyGameTest {
     public static void diplo_vassal_rules(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         // 512 的间距让「自动分城」永远找不到合法点，保证这一局的城数不会自己变
         sim.setSettleMinDistance(512);
 
@@ -288,7 +287,7 @@ public class DiplomacyGameTest {
                 "乙国兵力应为 40，实际 " + sim.polity(vassal).totalTroops());
 
         // --- 比值不达标：40 vs 40，对方必须压到 50% 以下才有资格
-        DiplomacyOffice.Result tooStrong = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+        var tooStrong = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
         check(!tooStrong.ok(), "兵力 1:1 居然要求附庸成功了");
         check(tooStrong.message().contains("打不服"), "拒绝原因里没有「打不服」：" + tooStrong.message());
 
@@ -298,11 +297,11 @@ public class DiplomacyGameTest {
         check(sim.polity(vassal).totalTroops() == 2,
                 "削完乙国应该 2 兵，实际 " + sim.polity(vassal).totalTroops());
 
-        DiplomacyOffice.Result request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+        var request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
         check(request.ok(), "比值达标后要求附庸还是被拒：" + request.message());
         check(request.mail() != null, "附庸请求没带回信对象");
 
-        DiplomacyOffice.Result accepted = sim.diplomacy().respond(
+        var accepted = sim.diplomacy().respond(
                 sim, request.mail().id, vassal, MailStatus.ACCEPTED, null);
         check(accepted.ok(), "乙国接受附庸失败：" + accepted.message());
         check(sim.polity(vassal).vassalOf == overlord,
@@ -314,7 +313,7 @@ public class DiplomacyGameTest {
         check(sim.diplomacy().vassalsOf(sim, overlord).size() == 1, "宗主名下应该正好 1 个附庸");
 
         // --- 附庸不能自己宣战
-        DiplomacyOffice.Result vassalWar = sim.diplomacy().send(sim, vassal, third, MailType.DECLARE_WAR, "");
+        var vassalWar = sim.diplomacy().send(sim, vassal, third, MailType.DECLARE_WAR, "");
         check(!vassalWar.ok(), "附庸居然能宣战");
         check(vassalWar.message().contains("附庸"), "拒绝原因里没有「附庸」：" + vassalWar.message());
 
@@ -361,7 +360,7 @@ public class DiplomacyGameTest {
 
         // --- 宗主开战，附庸自动跟进
         sim.polity(overlord).renown = SimRules.WAR_RENOWN_MIN;
-        DiplomacyOffice.Result overlordWar = sim.diplomacy().send(sim, overlord, third, MailType.DECLARE_WAR, "");
+        var overlordWar = sim.diplomacy().send(sim, overlord, third, MailType.DECLARE_WAR, "");
         check(overlordWar.ok(), "宗主宣战失败：" + overlordWar.message());
         check(sim.stance(overlord, third) == Stance.TENSION,
                 "宗主自己没进 TENSION：" + sim.stance(overlord, third));
@@ -380,7 +379,7 @@ public class DiplomacyGameTest {
     public static void diplo_peace_cooldown(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -389,16 +388,16 @@ public class DiplomacyGameTest {
         sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
         sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
 
-        DiplomacyOffice.Result declared = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var declared = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(declared.ok(), "宣战失败：" + declared.message());
         for (int i = 0; i < SimRules.WAR_PREP_DAYS_DEFAULT; i++) {
             sim.tick();
         }
         check(sim.stance(a, b) == Stance.WAR, "备战期结束没开战：" + sim.stance(a, b));
 
-        DiplomacyOffice.Result peace = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
+        var peace = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
         check(peace.ok(), "求和信发不出去：" + peace.message());
-        DiplomacyOffice.Result accepted = sim.diplomacy().respond(
+        var accepted = sim.diplomacy().respond(
                 sim, peace.mail().id, b, MailStatus.ACCEPTED, null);
         check(accepted.ok(), "接受求和失败：" + accepted.message());
         check(sim.stance(a, b) == Stance.PEACE, "求和后不是 PEACE：" + sim.stance(a, b));
@@ -407,7 +406,7 @@ public class DiplomacyGameTest {
                 "冷却截止日不对：" + cooldownUntil);
 
         sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
-        DiplomacyOffice.Result duringCooldown = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var duringCooldown = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(!duringCooldown.ok(), "冷却期内居然能宣战");
         check(duringCooldown.message().contains("冷却"), "拒绝原因里没有「冷却」：" + duringCooldown.message());
         check(sim.stance(a, b) == Stance.PEACE, "被拒后 stance 不该动：" + sim.stance(a, b));
@@ -418,7 +417,7 @@ public class DiplomacyGameTest {
         }
         check(sim.day() == cooldownUntil + 1, "冷却结束日算错了：第 " + sim.day() + " 天");
         sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
-        DiplomacyOffice.Result afterCooldown = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        var afterCooldown = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
         check(afterCooldown.ok(), "冷却过了还是宣战不了：" + afterCooldown.message());
         check(sim.stance(a, b) == Stance.TENSION, "冷却后宣战没进 TENSION：" + sim.stance(a, b));
 
@@ -432,7 +431,7 @@ public class DiplomacyGameTest {
     public static void diplo_commands_registered(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
 
         CommandDispatcher<CommandSourceStack> dispatcher = server.getCommands().getDispatcher();
         CommandNode<CommandSourceStack> worldbox = dispatcher.getRoot().getChild("worldbox");
@@ -447,7 +446,7 @@ public class DiplomacyGameTest {
         CommandNode<CommandSourceStack> vassal = diplo.getChild("vassal");
         check(vassal != null && vassal.getChild("list") != null, "/worldbox diplo vassal list 没挂上");
 
-        // 真跑一次裸指令，确认执行链通到 SandboxSim
+        // 真跑一次裸指令，确认执行链通到 SimControl
         FakeSource op = fakeSource(server, sandbox, 4, false);
         String out = run(server, op, "worldbox diplo");
         check(out.contains("外交办公室"), "裸 /worldbox diplo 没回简报，实际：" + out);
@@ -467,7 +466,7 @@ public class DiplomacyGameTest {
     public static void diplo_vassal_tribute_persists(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         sim.setSettleMinDistance(512);
         int overlord = sim.foundPolity("甲国", 0xFFFF0000);
         int vassal = sim.foundPolity("乙国", 0xFF0000FF);
@@ -482,7 +481,7 @@ public class DiplomacyGameTest {
         // 削到 20 人口（2 兵），压到宗主的 50% 以下才有资格要求附庸
         sim.city(vassalCity).population = 20;
         sim.tick();
-        DiplomacyOffice.Result request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+        var request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
         check(request.ok(), "要求附庸被拒：" + request.message());
         check(sim.diplomacy().respond(sim, request.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
                 "接受附庸失败");
@@ -563,7 +562,7 @@ public class DiplomacyGameTest {
     public static void diplo_vassal_release_peaceful(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         sim.setSettleMinDistance(512);
         int overlord = sim.foundPolity("甲国", 0xFFFF0000);
         int vassal = sim.foundPolity("乙国", 0xFF0000FF);
@@ -581,10 +580,10 @@ public class DiplomacyGameTest {
         makeVassal(sim, overlord, vassal);
         check(sim.stance(overlord, vassal) == Stance.VASSAL, "称臣后 stance 不是 VASSAL");
         int renownBefore = sim.polity(vassal).renown;
-        DiplomacyOffice.Result ask = sim.diplomacy().send(sim, vassal, overlord,
+        var ask = sim.diplomacy().send(sim, vassal, overlord,
                 MailType.RELEASE_VASSAL, "");
         check(ask.ok(), "附庸请求解除被拒：" + ask.message());
-        DiplomacyOffice.Result freed = sim.diplomacy().respond(
+        var freed = sim.diplomacy().respond(
                 sim, ask.mail().id, overlord, MailStatus.ACCEPTED, null);
         check(freed.ok(), "宗主接受解除失败：" + freed.message());
         check(sim.polity(vassal).vassalOf == 0, "解除后 vassalOf 不是 0：" + sim.polity(vassal).vassalOf);
@@ -600,7 +599,7 @@ public class DiplomacyGameTest {
         makeVassal(sim, overlord, vassal);
         check(sim.polity(vassal).vassalOf == overlord, "重新称臣失败");
         int renownBefore2 = sim.polity(vassal).renown;
-        DiplomacyOffice.Result free = sim.diplomacy().send(sim, overlord, vassal,
+        var free = sim.diplomacy().send(sim, overlord, vassal,
                 MailType.RELEASE_VASSAL, "");
         check(free.ok(), "宗主解放附庸被拒：" + free.message());
         check(sim.diplomacy().respond(sim, free.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
@@ -613,7 +612,7 @@ public class DiplomacyGameTest {
                 sim.polity(vassal).renown);
 
         // --- 没有附庸关系时这两条要被拒
-        DiplomacyOffice.Result nonsense = sim.diplomacy().send(sim, vassal, overlord,
+        var nonsense = sim.diplomacy().send(sim, vassal, overlord,
                 MailType.RELEASE_VASSAL, "");
         check(!nonsense.ok(), "没有附庸关系居然能发解除信");
         check(nonsense.message().contains("附庸"), "拒绝原因里没有「附庸」：" + nonsense.message());
@@ -631,7 +630,7 @@ public class DiplomacyGameTest {
     public static void diplo_alliance_rename(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         joinAlliance(sim, a, b);
@@ -663,9 +662,9 @@ public class DiplomacyGameTest {
                 "面板视图里还是旧名字：" + view.alliances().get(0).name());
 
         // 空名字 / 没联盟 要被拒（走模拟层，免得被 Brigadier 的空格解析干扰）
-        DiplomacyOffice.Result empty = sim.diplomacy().renameAlliance(a, "   ");
+        var empty = sim.diplomacy().renameAlliance(a, "   ");
         check(!empty.ok() && empty.message().contains("不能为空"), "空名字没被拒：" + empty.message());
-        DiplomacyOffice.Result noAlliance = sim.diplomacy().renameAlliance(999, "随便");
+        var noAlliance = sim.diplomacy().renameAlliance(999, "随便");
         check(!noAlliance.ok(), "不在联盟里居然改名成功了：" + noAlliance.message());
         LOGGER.info("[worldbox-gametest] 联盟改名：{} → {}，面板视图={}", before,
                 sim.diplomacy().allianceOf(a).name, view.alliances().get(0).name());
@@ -683,7 +682,7 @@ public class DiplomacyGameTest {
     public static void diplo_alliance_na_bonus_display(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         joinAlliance(sim, a, b);
@@ -723,7 +722,7 @@ public class DiplomacyGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g282")
     public static void diplomacy_counter_carries_note(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int a = sim.foundPolity("甲国", 0xFFFF0000);
         int b = sim.foundPolity("乙国", 0xFF0000FF);
         int quarter = sim.size() / 4;
@@ -732,14 +731,14 @@ public class DiplomacyGameTest {
         sim.foundCityForce(b, threeQuarters, threeQuarters, 20, "乙城");
 
         sim.setStance(a, b, Stance.WAR);
-        DiplomacyOffice.Result sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
+        var sent = sim.diplomacy().send(sim, a, b, MailType.PEACE, "");
         check(sent.ok(), "求和信发不出去：" + sent.message());
         DiplomacyMail parent = sent.mail();
         check(parent != null, "发信没带回信对象");
 
         String note = "CTR-NOTE-7139";
         check(MailType.VASSAL != MailType.PEACE, "反提类型得跟原来那封不一样");
-        DiplomacyOffice.Result countered =
+        var countered =
                 sim.diplomacy().respond(sim, parent.id, b, MailStatus.COUNTERED, MailType.VASSAL, note);
         check(countered.ok(), "反提被拒：" + countered.message());
         DiplomacyMail fresh = countered.mail();
@@ -782,15 +781,15 @@ public class DiplomacyGameTest {
     // ------------------------------------------------------------ 工具
 
     /** 走完「要求附庸 → 对方接受」。 */
-    private static void makeVassal(SandboxSim sim, int overlord, int vassal) {
-        DiplomacyOffice.Result request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
+    private static void makeVassal(SimControl sim, int overlord, int vassal) {
+        var request = sim.diplomacy().requestVassal(sim, overlord, vassal, "");
         check(request.ok(), "要求附庸被拒：" + request.message());
         check(sim.diplomacy().respond(sim, request.mail().id, vassal, MailStatus.ACCEPTED, null).ok(),
                 "接受附庸失败");
     }
 
     /** 直接结盟（不经过声望门槛）。 */
-    private static void joinAlliance(SandboxSim sim, int a, int b) {
+    private static void joinAlliance(SimControl sim, int a, int b) {
         Alliance alliance = sim.diplomacy().formAlliance(a, b, sim.day(), "临时同盟", 0xFF00FF00);
         sim.setStance(a, b, Stance.ALLIANCE);
         check(alliance.has(a) && alliance.has(b), "结盟没成功");
@@ -802,7 +801,7 @@ public class DiplomacyGameTest {
      * 所以按实测肥力在棋盘里挑一个承载恰为 1380 的格（优先靠近原定的对角点，保持用例几何不变）。
      * 找不到返回 null，由调用方报「前置不成立」，不退让判据。
      */
-    private static int[] fertileCell(SandboxSim sim, int nearX, int nearZ) {
+    private static int[] fertileCell(SimControl sim, int nearX, int nearZ) {
         int n = sim.size();
         int[] best = null;
         long bestD = Long.MAX_VALUE;
@@ -823,7 +822,7 @@ public class DiplomacyGameTest {
         return best;
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
@@ -831,7 +830,7 @@ public class DiplomacyGameTest {
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -845,7 +844,7 @@ public class DiplomacyGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

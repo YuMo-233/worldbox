@@ -20,6 +20,7 @@ import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * AI 参谋的动作执行口（服务端，工单 §4）。
@@ -78,8 +79,9 @@ public final class AiActionService {
      * 同上，但沙盘由调用方给 —— GameTest 用它拿一台不起服务器的 {@link MinecraftServer}
      * 验「对局没在跑就拒」，不用为了三行校验去把沙盘真起起来。
      */
-    public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, SandboxSim sim,
+    public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, SimControl ctl,
             AiActionPayload payload) {
+        SandboxSim sim = (SandboxSim) ctl;
         int actionId = payload.actionId();
         try {
             if (GameService.state(server).phase() != GamePhase.RUNNING) {
@@ -107,7 +109,8 @@ public final class AiActionService {
      * <p>单独拆出来是给 GameTest 用的：那边拿一个本地 {@code SandboxSim} 直接测越权 / 城策 / 宣战确认，
      * 不用为了测三行校验去起一台完整服务器。</p>
      */
-    public static AiActionResultPayload apply(SandboxSim sim, int selfPolityId, AiActionPayload payload) {
+    public static AiActionResultPayload apply(SimControl ctl, int selfPolityId, AiActionPayload payload) {
+        SandboxSim sim = (SandboxSim) ctl;
         return apply(sim, selfPolityId, null, payload);
     }
 
@@ -116,8 +119,9 @@ public final class AiActionService {
      *
      * <p>条件走参数尾巴（{@link PendingOrders#CONDITION_PREFIX}），不改 {@code ApiPlan} 也不加动作种类。</p>
      */
-    public static AiActionResultPayload apply(SandboxSim sim, int selfPolityId, UUID playerId,
+    public static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
             AiActionPayload payload) {
+        SandboxSim sim = (SandboxSim) ctl;
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args();

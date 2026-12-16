@@ -8,17 +8,18 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import com.yumo233.worldbox.sim.SimHost;
 
 /**
  * G-POP-2 长跑门禁：1024 沙盘开局 3 城，直接调 {@code tick()} 跑 1500 天，
  * 断言所有城人口不超承载、全图合计有界、粮库不超 30 天口粮。
  *
- * <p>纯 {@link SandboxSim}，不碰真实世界方块，所以放在自己的批次里跑、也不会影响别的用例的棋盘。
+ * <p>纯 {@link SimControl}，不碰真实世界方块，所以放在自己的批次里跑、也不会影响别的用例的棋盘。
  * 用 GameTest 框架是为了在真实服务端 JVM（默认堆）里验证长跑不 OOM、不抛异常。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
@@ -32,7 +33,7 @@ public class PopulationCapGameTest {
 
     @GameTest(template = "empty", timeoutTicks = 2400, batch = "popcap")
     public static void population_cap_long_run(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, BOARD_SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, BOARD_SIZE);
         int a = sim.foundPolity("甲国", 0xFFDD8844);
         int b = sim.foundPolity("乙国", 0xFF4488DD);
         int c = sim.foundPolity("丙国", 0xFF44DD88);
@@ -73,7 +74,7 @@ public class PopulationCapGameTest {
         helper.succeed();
     }
 
-    private static void assertBounded(SandboxSim sim, int day, long capTotal) {
+    private static void assertBounded(SimControl sim, int day, long capTotal) {
         long total = 0L;
         for (City city : sim.cities()) {
             // 按每座城自己那一格的肥力算承载（肥力 0.6 的城按 720 卡，超了照样红）。
