@@ -110,12 +110,13 @@ public final class GameSavedData extends SavedData {
         List<String> filled = GodRecents.initialFill(worldSeed);
         godRecents = filled;
         setDirty();
-        LOGGER.info("[worldbox] 3D 快捷栏初填（世界种子 {}）：{}", worldSeed, GodRecents.describe(filled));
+        LOGGER.info("[worldbox] 3D 快捷栏初填（世界种子 {}）：{} 槽位映射={}", worldSeed, GodRecents.describe(filled),
+                GodRecents.slots(filled));
         return godRecents;
     }
 
     /**
-     * 记一次使用：挪到最前、挤掉最旧的。
+     * 记一次使用：位置固定，已在排里就不动，排里还有空位才追加到末尾（Item 261）。
      *
      * @return 变没变（没变就不标脏，省一次落盘）
      */

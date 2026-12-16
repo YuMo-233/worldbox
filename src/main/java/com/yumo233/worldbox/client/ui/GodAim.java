@@ -14,6 +14,8 @@ import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.net.GodActionPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
+import net.minecraft.Util;
+
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
@@ -53,6 +55,11 @@ public final class GodAim {
     /** 落点最后一次变化时打的行，避免每帧刷屏（判据读的是这一条）。 */
     private static String lastLogKey = "";
 
+    /** Item 261：挂着的确认是哪一条能力（超时 / 取消的日志要报出它）。 */
+    private static String lastConfirmId = "";
+    /** 确认条的日志去抖指纹（每帧都画，只在变化时打一行）。 */
+    private static String confirmLogKey = "";
+
     /** 上次真正发出去的落点（判据对账用）。 */
     private static int firedX;
     private static int firedZ;
@@ -83,6 +90,8 @@ public final class GodAim {
         hasFired = false;
         firedX = 0;
         firedZ = 0;
+        // Item 261：换能力就把上一个没确认的作废，别让「上次那个能力」在 8 秒里还挂着
+        GodConfirm.cancel();
     }
 
     /** 退出瞄准态（离开沙盘 / 收调试口时调）。 */
@@ -145,8 +154,18 @@ public final class GodAim {
      * <p>在渲染线程调用：读相机必须跟渲染帧同拍，否则射线会跟屏幕上画的对不上。</p>
      */
     public static void render(GuiGraphics graphics, Minecraft minecraft) {
-        if (!active || minecraft.screen != null || minecraft.level == null
+        // Item 261：破坏类的确认条每帧都要判超时（8 秒不动就丢），不依赖有没有在瞄准
+        if (GodConfirm.tick(Util.getMillis())) {
+            LOGGER.info("[worldbox] 确认 超时 丢弃 能力={}", lastConfirmId);
+            lastConfirmId = "";
+            confirmLogKey = "";
+        }
+        if (minecraft.screen != null || minecraft.level == null
                 || !SandboxDimension.isSandbox(minecraft.level)) {
+            return;
+        }
+        drawConfirmBar(graphics, minecraft);
+        if (!active) {
             return;
         }
         ScreenProjector.Camera camera = SandboxInputHandler.camera(minecraft);
@@ -176,6 +195,54 @@ public final class GodAim {
         drawMarker(graphics, minecraft, gx, gy);
     }
 
+    /**
+     * 破坏类的<b>确认条</b>（Item 261）：贴屏幕上方空白带居中（版面见 {@link GodConfirm#layout}），一行说「确认对谁用什么」，
+     * 一行说还剩几秒，右「确认」左「取消」。点中判定与版面同源（{@link GodConfirm#layout}），
+     * 所以画在哪就能点在哪。
+     */
+    private static void drawConfirmBar(GuiGraphics graphics, Minecraft minecraft) {
+        if (!GodConfirm.pending()) {
+            return;
+        }
+        GodConfirm.Layout layout = GodConfirm.layout(
+                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight());
+        GodConfirm.Rect bar = layout.bar();
+        long left = GodConfirm.remainingMs(Util.getMillis()) / 1000L + 1L;
+        String title = HudText.tr("worldbox.god.confirm.title") + " " + nameOf(GodConfirm.actionId())
+                + " (" + GodConfirm.cellX() + "," + GodConfirm.cellZ() + ")";
+        String hint = HudText.tr("worldbox.god.confirm.hint", left);
+        // 条身：破坏类用暗红底 + 红边，一眼知道这一下不可逆
+        graphics.fill((int) bar.x(), (int) bar.y(), (int) (bar.x() + bar.w()), (int) (bar.y() + bar.h()),
+                0xE0281418);
+        graphics.fill((int) bar.x(), (int) bar.y(), (int) (bar.x() + bar.w()), (int) bar.y() + 1, 0xFFFF4040);
+        graphics.fill((int) bar.x(), (int) (bar.y() + bar.h()) - 1,
+                (int) (bar.x() + bar.w()), (int) (bar.y() + bar.h()), 0xFFFF4040);
+        graphics.drawString(minecraft.font, title, (int) bar.x() + 6, (int) bar.y() + 4, 0xFFFFE0E0, true);
+        graphics.drawString(minecraft.font, hint, (int) bar.x() + 6, (int) bar.y() + 14, 0xFFB0B8C4, true);
+        drawConfirmButton(graphics, minecraft, layout.cancel(), HudText.tr("worldbox.god.confirm.cancel"), 0xFF2A3444);
+        drawConfirmButton(graphics, minecraft, layout.ok(), HudText.tr("worldbox.god.confirm.ok"), 0xFFB02020);
+        // 每帧都画，但只在「第一次出现 / 版面变了」时打一行（8 秒 × 60 帧刷屏会淹掉别的读数）
+        String key = GodConfirm.actionId() + ":" + GodConfirm.cellX() + ":" + GodConfirm.cellZ()
+                + ":" + bar.text();
+        if (!key.equals(confirmLogKey)) {
+            confirmLogKey = key;
+            LOGGER.info("[worldbox] 确认 待确认 能力={} 落点=({},{}) 条rect={} 确认rect={} 取消rect={} 剩余={}s",
+                    GodConfirm.actionId(), GodConfirm.cellX(), GodConfirm.cellZ(),
+                    bar.text(), layout.ok().text(), layout.cancel().text(), left);
+        }
+    }
+
+    /** 一个确认键（底色 + 边 + 居中文本）。 */
+    private static void drawConfirmButton(GuiGraphics graphics, Minecraft minecraft,
+            GodConfirm.Rect rect, String text, int color) {
+        graphics.fill((int) rect.x(), (int) rect.y(), (int) (rect.x() + rect.w()), (int) (rect.y() + rect.h()), color);
+        graphics.fill((int) rect.x(), (int) rect.y(), (int) (rect.x() + rect.w()), (int) rect.y() + 1, 0xFFFFFFFF);
+        int width = minecraft.font.width(text);
+        graphics.drawString(minecraft.font, text,
+                (int) Math.round(rect.centerX() - width / 2.0D),
+                (int) Math.round(rect.centerY() - 4.0D), 0xFFFFFFFF, true);
+    }
+
     /** 画面落点指示：光标位置一个十字框 + 一行落点读数（不用弹窗，别挡世界视野）。 */
     private static void drawMarker(GuiGraphics graphics, Minecraft minecraft, double gx, double gy) {
         int x = (int) Math.round(gx);
@@ -202,6 +269,44 @@ public final class GodAim {
      * @return 这次点击被瞄准态吃掉返回 {@code true}（调用方不该再走别的判定）
      */
     public static boolean tap(Minecraft minecraft, double guiX, double guiY, int button) {
+        // Item 261：破坏类的确认条在瞄准态之外也要吃点击（点「确认」才执行、点「取消」丢掉）
+        if (!active && GodConfirm.pending()) {
+            if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                return false;
+            }
+            int hit = GodConfirm.hit(GodConfirm.layout(
+                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getGuiScaledHeight()), guiX, guiY);
+            if (hit == GodConfirm.HIT_OK) {
+                String fired = GodConfirm.confirm(Util.getMillis());
+                lastConfirmId = "";
+                // 同一条能力打同一格时日志指纹会跟前一次撞上，清掉才能再打一行
+                confirmLogKey = "";
+                if (fired == null) {
+                    LOGGER.info("[worldbox] 确认 执行 丢失（已过期）");
+                    return true;
+                }
+                GodActionKind kind = GodActionKind.fromId(fired);
+                LOGGER.info("[worldbox] 确认 执行 能力={} 落点=({},{})", fired, GodConfirm.cellX(), GodConfirm.cellZ());
+                send(kind, GodConfirm.cellX(), GodConfirm.cellZ(), guiX, guiY);
+                return true;
+            }
+            if (hit == GodConfirm.HIT_CANCEL) {
+                String cancelled = GodConfirm.actionId();
+                lastConfirmId = "";
+                confirmLogKey = "";
+                GodConfirm.cancel();
+                LOGGER.info("[worldbox] 确认 取消 能力={}", cancelled);
+                return true;
+            }
+            // 点条外：这一次作废（跟「取消」同效），并把这一击交回平常流程 ——
+            // 别把玩家的点击吞掉：他只是点到了别处，不是要点「确认」。
+            String dropped = GodConfirm.actionId();
+            lastConfirmId = "";
+            confirmLogKey = "";
+            GodConfirm.cancel();
+            LOGGER.info("[worldbox] 确认 取消 能力={} 原因=点条外", dropped);
+            return false;
+        }
         if (!active) {
             return false;
         }
@@ -236,12 +341,32 @@ public final class GodAim {
         firedX = x;
         firedZ = z;
         hasFired = true;
-        PacketDistributor.sendToServer(new GodActionPayload(actionId, true, x, z));
-        LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 光标=({},{})",
-                x, z, actionId, fmt(guiX), fmt(guiY));
+        // Item 261：破坏类第一次只挂确认条、不发包；捏地形 / 视角直接发（有撤销兜底）
+        GodActionKind kind = GodActionKind.fromId(actionId);
+        if (GodConfirm.needsConfirm(kind)) {
+            GodConfirm.request(kind, x, z, Util.getMillis());
+            lastConfirmId = actionId;
+            active = false;
+            actionId = "";
+            lastLogKey = "";
+            LOGGER.info("[worldbox] 确认 请求 能力={} 落点=({},{}) 窗口={}s 未发（要点「确认」才执行）",
+                    kind.id(), x, z, GodConfirm.TTL_MS / 1000L);
+            return;
+        }
+        send(kind, x, z, guiX, guiY);
         active = false;
         actionId = "";
         lastLogKey = "";
+    }
+
+    /** 真正把动作包发出去的那一步（瞄准与确认两条路共用，只有这一个出口）。 */
+    private static void send(GodActionKind kind, int x, int z, double guiX, double guiY) {
+        if (kind == null) {
+            return;
+        }
+        PacketDistributor.sendToServer(new GodActionPayload(kind.id(), true, x, z));
+        LOGGER.info("[worldbox] 瞄准 落点=({},{}) 已发 能力={} 光标=({},{})",
+                x, z, kind.id(), fmt(guiX), fmt(guiY));
     }
 
     /** 右键：取消瞄准态，不产生任何落点动作。 */
@@ -258,7 +383,8 @@ public final class GodAim {
     /** 落点读数（调试命令打印给判据看）。 */
     public static String status() {
         return String.format(Locale.ROOT,
-                "active=%s 能力=%s 落点=%s 光标=(%s,%s)",
+                "%s active=%s 能力=%s 落点=%s 光标=(%s,%s)",
+                GodConfirm.status(),
                 active ? "on" : "off",
                 active ? actionId : "-",
                 hasCell ? cellX + "," + cellZ : "-",
