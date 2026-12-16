@@ -93,20 +93,47 @@ $ grep -rn 'ai_war.pending' src/ docs/ specs/
 
 **为什么没有 GATES.md 条目**：`GATES.md` 已被 `79a23018`（2026-12-07）移出 git（`.gitignore` 第 73 行），本 worktree 与主检出 `D:/app/小游戏mod` 磁盘上都没有这份文件（`ls` 均报 No such file or directory）。所以门禁记录落在这份报告里，编号顺延为 **G179**（CLAUDE.md 记的当前最大号是 G178）。
 
-## 五、未验证项（本地禁 JVM，交给云端 CI）
+## 五、门禁 G179（云端实跑，本地禁 JVM）
 
-以下都是「静态核对过、但没真跑」的，报告不写「应该通过」：
+跑法：`gh workflow run build.yml --ref YuMo-233/scallop`（`.github/workflows/build.yml` 的 `on:` 是 `push: branches [master]` / `pull_request` / `workflow_dispatch`，推特性分支本身不触发）。PR #162 的 run [49865963790](https://github.com/YuMo-233/worldbox/actions/runs/49865963790)（head `574dc2a5`）两档全绿：
 
-| 项 | 静态核对 | 待验 |
-|---|---|---|
-| `AiWarOnPlayerTest` 四个用例 | 造场尺寸推演过：SIZE=256、城距 104（> `SETTLE_MIN_DISTANCE`=100）、两城都在 Tier-2（半径 60+60 ≥ 104 判接壤）、兵力 5 vs 19（比 3.8 ≥ 1.4）、40 天内不会自动分城（`EXPAND_CHECK_PERIOD`=50 且 `(day+cityId)%50` 打不中） | 实跑 |
-| `GameSetupUiGameTest` | `GameUiStatePayload` 的 `write`/`read` 顺序一致（`canControl` 之后、`fields` 之前），唯一构造点 `GameUiSyncService.buildPayload` 已传参 | 编解码往返 |
-| `GameSetupPageTest.duration_and_ai_war_cards_exist_and_ai_war_toggle_is_clickable` | 页面有 `card-aiWar`/`title-aiWar`/`detail-aiWar`/`aiWar-on`/`aiWar-off`；`SetupButtons.clickableIds()` 已 `addAll(AI_WAR_IDS)` | 实跑 |
-| `LangKeysTest` | `pending` 键引用已清零；新键两侧都在 | 实跑 |
-| 真机观感 | 按钮高亮走 `.wb-preset-on`（hud.css:729 有规则） | 本机人眼 |
+```
+$ gh run view 49865963790 --json status,conclusion
+completed / success
 
-跑法：`gh workflow run build.yml`（`.github/workflows/build.yml` 的 `on: push: branches [master] / pull_request / workflow_dispatch`，推分支本身不触发）。
+$ gh run view 49865963790 --log | grep -a 'required tests passed'
+[minecraft/GameTestServer]: All 139 required tests passed :)   # sandbox.size=512
+[minecraft/GameTestServer]: All 139 required tests passed :)   # sandbox.size=1024
+```
 
+139 条与 master 基线一致（master 最近绿 run 49788822922 同为 139），本次不新增 GameTest 用例。
+
+`build` job（1m4s）单测全绿，含新增 `AiWarOnPlayerTest` 四例：
+
+| 用例 | 断言 |
+|---|---|
+| `switch_defaults_to_open` | 新造沙盘默认允许 AI 向玩家宣战 |
+| `open_switch_lets_ai_drive_player_into_war` | 开着时 40 天内玩家被拖进 `Stance.WAR` |
+| `closed_switch_keeps_the_player_out_of_war` | 关掉后 40 天内从不进 TENSION / WAR |
+| `closed_switch_still_sends_the_alliance_offer` | 关掉后 AI 仍递结盟信，且递信不等于已结盟 |
+
+### 一次偶发红：不是回归，别照着修
+
+dispatch run [49864846885](https://github.com/YuMo-233/worldbox/actions/runs/49864846885) 的 `game-test` 在 `sandbox.size=512` 档 15 分钟超时。线程栈卡在等区块加载，调用链全在沙盘树木索引里，与 item 303 碰的外交规则 / UI / payload 没有交集：
+
+```
+"Server thread" ... TIMED_WAITING (parking)
+  at net.minecraft.server.level.ServerChunkCache.getChunk(...)
+  at com.yumo233.worldbox.sandbox.SandboxTreeIndex.isLeafAt(SandboxTreeIndex.java:287)
+  at com.yumo233.worldbox.sandbox.SandboxTreeIndex.processPending(SandboxTreeIndex.java:114)
+  at com.yumo233.worldbox.sandbox.SandboxChunkManager.onServerTick(SandboxChunkManager.java:215)
+```
+
+`build.yml` 的看门狗注释本来就写着「沙盘重建疑似卡死」。同一提交在 PR run 里 512 档过、1024 档也过，判定偶发。**遇到这条红先重跑，别改代码。**
+
+### 仍未验（要本机人眼）
+
+按钮高亮走 `.wb-preset-on`（`hud.css:729` 有规则），观感与手感只能本机起客户端看。
 ## 六、指针
 
 - 架构决策：`docs/adr/0020-war-ignition.md`（新增「玩家王国：从硬关到可调开关（item 303）」一节）
