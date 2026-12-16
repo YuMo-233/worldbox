@@ -27,7 +27,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 import java.util.concurrent.atomic.AtomicLong;
@@ -65,7 +65,7 @@ public class CityPlateGameTest {
     }
 
     /** 找一块离已有城足够远的空地（和 CityBuildGameTest 同款）。 */
-    private static int[] findFreeSpot(SandboxSim sim, int boardSize) {
+    private static int[] findFreeSpot(SimControl sim, int boardSize) {
         int gap = 180;
         int margin = 96;
         for (int z = margin; z <= boardSize - margin; z += 32) {
@@ -86,7 +86,7 @@ public class CityPlateGameTest {
     }
 
     private static int forceCity(MinecraftServer server, int x, int z, int population) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int polity = sim.playerPolityId();
         if (polity == 0 && !sim.polities().isEmpty()) {
             polity = sim.polities().iterator().next().id;
@@ -118,13 +118,13 @@ public class CityPlateGameTest {
             // 建城前的生成器高度：地坪的期望值就从它推出来。
             SandboxHeightmap before = SandboxHeightmapSender.map(sandbox);
 
-            int[] spot = findFreeSpot(SimHost.get(server), params.size());
+            int[] spot = findFreeSpot(SimHost.control(server), params.size());
             int cityId = forceCity(server, spot[0], spot[1], 900);
 
             CityLayout.Plan plan = null;
             for (int i = 0; i < 400 && plan == null; i++) {
                 pumpChunks(sandbox);
-                CityBuilder.tick(server, sandbox, SimHost.get(server));
+                CityBuilder.tick(server, sandbox, SimHost.control(server));
                 plan = CityBuilder.planOf(server, cityId);
             }
             helper.assertTrue(plan != null, "城#" + cityId + " 没规划出来");
@@ -149,7 +149,7 @@ public class CityPlateGameTest {
             int guard = 0;
             for (int i = 0; i < 4000; i++) {
                 pumpChunks(sandbox);
-                CityBuilder.tick(server, sandbox, SimHost.get(server));
+                CityBuilder.tick(server, sandbox, SimHost.control(server));
                 int placed = CityBuilder.placedOf(server, cityId);
                 if (placed + CityBuilder.overlappedOf(server, cityId) >= plan.blockCount()) {
                     break;

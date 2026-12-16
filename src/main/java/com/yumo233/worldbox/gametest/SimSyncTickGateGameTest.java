@@ -45,8 +45,8 @@ public class SimSyncTickGateGameTest {
             helper.fail("沙盘维度 worldbox:sandbox 没建出来");
             return;
         }
-        if (SimHost.get(server) == null) {
-            helper.fail("SimHost.get(server) 是 null");
+        if (SimHost.control(server) == null) {
+            helper.fail("SimHost.control(server) 是 null");
             return;
         }
 

@@ -689,6 +689,30 @@ public final class SimHost {
         return shellOf(level, seed, size, seaLevel);
     }
 
+    /** 纯模拟层沙盘（指定地形），供 GameTest 与工具直接构造，不依赖世界实例。 */
+    public static SimControl detachedSandbox(long seed, int size, SimTerrain terrain) {
+        return new SandboxSim(seed, size, terrain);
+    }
+
+    /**
+     * 造一个「自己钉世界尺寸」的独立模拟核心，走公开面 {@link SimControl}。
+     * 给 GameTest 用：不经 {@code SimHost.get}/注册表，用自造地形，方便在用例里钉死边长。
+     *
+     * @param seed 世界种子
+     * @param size 沙盘边长（格）
+     * @return 活的模拟核心句柄（只在调用线程用）
+     */
+    public static SimControl detachedSandbox(long seed, int size) {
+        return new SandboxSim(seed, size);
+    }
+
+    /**
+     * 造一个落城中心点值对象，走公开面，供 {@code SimControl.activeResidentSpots} 传点。
+     */
+    public static SandboxSim.Spot spot(double x, double z) {
+        return new SandboxSim.Spot(x, z);
+    }
+
     /**
      * 把高度图包成 {@link SimTerrain}。高度图生成失败（比如自定义生成器没密度函数）就退回到
      * 「到处都能建」，宁可粗糙也别让模拟核心起不来。

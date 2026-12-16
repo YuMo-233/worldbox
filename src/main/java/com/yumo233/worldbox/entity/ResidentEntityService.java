@@ -24,6 +24,7 @@ import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -162,8 +163,9 @@ public final class ResidentEntityService {
      * 下发走 {@link AbstractResident#setFallbackTargetIfIdle}：行为层握着目标时让路，
      * 模拟层只在它闲着时兜底。</p>
      */
-    public static void syncPresentFrom(ServerLevel level, SandboxSim sim,
+    public static void syncPresentFrom(ServerLevel level, SimControl ctl,
                                       List<SandboxSim.Spot> centers, double radius) {
+        SandboxSim sim = (SandboxSim) ctl;
         List<AbstractResident> present = residentsIn(level);
         if (present.isEmpty()) {
             return;

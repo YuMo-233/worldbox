@@ -49,7 +49,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -84,7 +84,7 @@ public class GodDisasterGameTest {
         SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -131,7 +131,7 @@ public class GodDisasterGameTest {
         SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -177,7 +177,7 @@ public class GodDisasterGameTest {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -211,7 +211,7 @@ public class GodDisasterGameTest {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -270,7 +270,7 @@ public class GodDisasterGameTest {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -307,7 +307,7 @@ public class GodDisasterGameTest {
         // 建造器关掉：它每 tick 会按新地形往城里补墙，中心列的高度就会被建筑块抢走，
         // 「中心抬几格」这个读数就不再是地形本身的事了。
         CityBuilder.forceActive(server, false);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -351,7 +351,7 @@ public class GodDisasterGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -434,7 +434,7 @@ public class GodDisasterGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }
@@ -529,7 +529,7 @@ public class GodDisasterGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {
@@ -692,7 +692,7 @@ public class GodDisasterGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }

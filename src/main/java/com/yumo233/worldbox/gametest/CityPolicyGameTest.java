@@ -8,7 +8,7 @@ import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -50,7 +50,7 @@ public class CityPolicyGameTest {
     /** G143：同人口下征兵城驻军 > 扩张城，且正好是驻军系数（±1）。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g143")
     public static void city_policy_muster_raises_garrison(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("测", 0xFFFF0000);
         int muster = sim.foundCityForce(polity, 60, 60, 100, "征兵城");
         int expand = sim.foundCityForce(polity, 140, 60, 100, "扩张城");
@@ -91,7 +91,7 @@ public class CityPolicyGameTest {
 
     /** 一座城的 AI 王国跟邻国开战，跑 3 天，数这座城派在外的军队。 */
     private static int aiArmiesSent(CityPolicy policy) {
-        SandboxSim sim = new SandboxSim(20261207L, SIZE);
+        SimControl sim = SimHost.detachedSandbox(20261207L, SIZE);
         int red = sim.foundPolity("赤", 0xFFFF0000);
         int blue = sim.foundPolity("蓝", 0xFF0000FF);
         int home = sim.foundCityForce(red, 60, 60, 300, "城");
@@ -117,7 +117,7 @@ public class CityPolicyGameTest {
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g145")
     public static void city_policy_expand_keeps_baseline(GameTestHelper helper) {
         check(CityPolicy.DEFAULT == CityPolicy.EXPAND, "默认城策必须还是扩张");
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("测", 0xFFFF0000);
         int city = sim.foundCityForce(polity, 60, 60, 100, "新城");
         check(sim.city(city).policy == CityPolicy.EXPAND, "新建城默认挂扩张");
@@ -145,7 +145,7 @@ public class CityPolicyGameTest {
     /** G146：改政策 → currentState → encode/decode → restoreState，政策原样；v2 老档每城补扩张。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g146")
     public static void city_policy_survives_save_load(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("测", 0xFFFF0000);
         int city = sim.foundCityForce(polity, 100, 100, 120, "甲城");
         sim.setCityPolicy(city, CityPolicy.MUSTER);
@@ -156,7 +156,7 @@ public class CityPolicyGameTest {
         check("muster".equals(state.cities.get(0).policyId()),
                 "存出去的政策词应是 muster，实际 " + state.cities.get(0).policyId());
 
-        SandboxSim revived = new SandboxSim(SEED, SIZE);
+        SimControl revived = SimHost.detachedSandbox(SEED, SIZE);
         revived.restoreState(com.yumo233.worldbox.sim.SimStateRecord.decode(state.encode()));
         check(revived.city(city) != null && revived.city(city).policy == CityPolicy.MUSTER,
                 "读回来政策必须原样（征兵）");
@@ -164,7 +164,7 @@ public class CityPolicyGameTest {
                 + revived.city(city).troops);
 
         // v2 老档：城块里没有政策字段，解出来一律 expand，且不报错
-        SandboxSim oldSim = new SandboxSim(SEED, SIZE);
+        SimControl oldSim = SimHost.detachedSandbox(SEED, SIZE);
         int oldPolity = oldSim.foundPolity("测", 0xFFFF0000);
         int oldCity = oldSim.foundCityForce(oldPolity, 100, 100, 120, "甲城");
         oldSim.setCityPolicy(oldCity, CityPolicy.DEFEND);
@@ -175,7 +175,7 @@ public class CityPolicyGameTest {
         check(back.dataVersion == 2, "v2 存档必须还能读，实际版本 " + back.dataVersion);
         check("expand".equals(back.cities.get(0).policyId()), "v2 老档没有政策字段，一律补 expand，实际 "
                 + back.cities.get(0).policyId());
-        SandboxSim restored = new SandboxSim(SEED, SIZE);
+        SimControl restored = SimHost.detachedSandbox(SEED, SIZE);
         restored.restoreState(back);
         check(restored.city(oldCity).policy == CityPolicy.EXPAND, "v2 老档灌回来每座城都是扩张");
 
@@ -189,7 +189,7 @@ public class CityPolicyGameTest {
     public static void city_policy_command_roundtrip(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         int polity = sim.foundPolity("测", 0xFFFF0000);
         int city = sim.foundCityForce(polity, 100, 100, 100, "甲城");
 
@@ -235,11 +235,11 @@ public class CityPolicyGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", name);
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.startEmpty(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -252,7 +252,7 @@ public class CityPolicyGameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

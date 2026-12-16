@@ -36,7 +36,7 @@ import com.yumo233.worldbox.net.GameUiStatePayload;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sandbox.SetupSession;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -134,7 +134,7 @@ public class GameSetupUiGameTest {
     public static void g292_one_of_two_placed_does_not_start(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         ServerPlayer host = godReferee(server, sandbox, "host");
         ServerPlayer guest = detachedPlayer(server, sandbox, "guest");
 
@@ -174,7 +174,7 @@ public class GameSetupUiGameTest {
     public static void g293_ui_rule_change_is_hot(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         ServerPlayer host = godReferee(server, sandbox, "host");
         ServerPlayer guest = detachedPlayer(server, sandbox, "guest");
 
@@ -387,7 +387,7 @@ public class GameSetupUiGameTest {
      *
      * @return 落子的 {x, z}
      */
-    private static int[] placeAnywhere(MinecraftServer server, SandboxSim sim, ServerPlayer player,
+    private static int[] placeAnywhere(MinecraftServer server, SimControl sim, ServerPlayer player,
             int avoidX, int avoidZ) {
         SetupSites.Grid grid = SetupService.gridOf(server, sim);
         if (grid == null) {
@@ -422,7 +422,7 @@ public class GameSetupUiGameTest {
         throw new AssertionError("找不到能落子的地方：" + lastMessage);
     }
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         GameService.clearParticipantsForTesting(server);
         GameUiSyncService.resetForTesting();
@@ -432,7 +432,7 @@ public class GameSetupUiGameTest {
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
@@ -447,7 +447,7 @@ public class GameSetupUiGameTest {
         GameUiSyncService.resetForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {

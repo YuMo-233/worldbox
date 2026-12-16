@@ -22,6 +22,7 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.core.BlockPos;
@@ -142,7 +143,8 @@ public final class CityBuilder {
     }
 
     /** 跑一帧对账 + 铺方块。测试直接调这个，不用等服务器 tick。 */
-    public static Stats tick(MinecraftServer server, ServerLevel sandbox, SandboxSim sim) {
+    public static Stats tick(MinecraftServer server, ServerLevel sandbox, SimControl ctl) {
+        SandboxSim sim = (SandboxSim) ctl;
         return tick(server, sandbox, sim, state(server));
     }
 

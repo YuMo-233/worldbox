@@ -19,7 +19,8 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.entity.HumanResident;
 import com.yumo233.worldbox.entity.ResidentEntityService;
 import com.yumo233.worldbox.entity.ResidentEntityTypes;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 
 /**
  * 位移目标归行为层：模拟层扫描时给行为层让路，但兜底不许丢。
@@ -47,15 +48,15 @@ public class ResidentTargetOwnershipGameTest {
     @GameTest(template = "empty", timeoutTicks = 100, batch = "a3own")
     public static void a3own_scan_keeps_behaviour_target(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("我", 0xFFFF0000);
         sim.foundCityForce(polity, CITY_X, CITY_Z, 100, "我的城");
 
         // 名册里挑一个真人：放置点就是这个人的「老家」，模拟层兜底要拽回去的地方。
-        List<SandboxSim.ResidentSpot> roster =
-                sim.activeResidentSpots(List.of(new SandboxSim.Spot(CITY_X, CITY_Z)), RADIUS, 1);
+        var roster =
+                sim.activeResidentSpots(List.of(SimHost.spot(CITY_X, CITY_Z)), RADIUS, 1);
         check(!roster.isEmpty(), "建城之后名册里应当有居民");
-        SandboxSim.ResidentSpot spot = roster.get(0);
+        var spot = roster.get(0);
         logLine("placement", String.format(Locale.ROOT, "%.3f,%.3f", spot.x(), spot.z()));
 
         // 场内真身，编号跟名册对齐（模拟层靠编号配对）。
@@ -68,7 +69,7 @@ public class ResidentTargetOwnershipGameTest {
         double destZ = homeZ + 4.0d;
         resident.setSimDestination(destX, destZ, List.of(), 1.0d);
         ResidentEntityService.syncPresentFrom(level, sim,
-                List.of(new SandboxSim.Spot(CITY_X, CITY_Z)), RADIUS);
+                List.of(SimHost.spot(CITY_X, CITY_Z)), RADIUS);
         logLine("after scan (behaviour driving)",
                 String.format(Locale.ROOT, "%.3f,%.3f", resident.simTargetX(), resident.simTargetZ()));
 
@@ -80,7 +81,7 @@ public class ResidentTargetOwnershipGameTest {
         // 行为层放手（这一轮没给点）：兜底必须接上，把人收回放置点。
         resident.clearSimDestination();
         ResidentEntityService.syncPresentFrom(level, sim,
-                List.of(new SandboxSim.Spot(CITY_X, CITY_Z)), RADIUS);
+                List.of(SimHost.spot(CITY_X, CITY_Z)), RADIUS);
         logLine("after scan (behaviour idle)",
                 String.format(Locale.ROOT, "%.3f,%.3f", resident.simTargetX(), resident.simTargetZ()));
 

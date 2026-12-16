@@ -38,7 +38,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -84,7 +84,7 @@ public class M5GameTest {
         CityBuilder.forceActive(server, true);
         SculptService.reset(server);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spot = findSculptSpot(sandbox, sim, params, SCULPT_RADIUS);
         int x = spot[0];
         int z = spot[1];
@@ -194,7 +194,7 @@ public class M5GameTest {
         CityBuilder.forceActive(server, true);
         SculptService.reset(server);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spot = findSculptSpot(sandbox, sim, params, 4);
         int x = spot[0];
         int z = spot[1];
@@ -254,7 +254,7 @@ public class M5GameTest {
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         List<int[]> candidates = findSettleSpots(sim, params, 3);
         if (candidates.size() < 3) {
             throw new AssertionError("M5-5 棋盘 " + params.size() + "×" + params.size()
@@ -359,7 +359,7 @@ public class M5GameTest {
         CityBuilder.resetTracking(server);
         SculptService.reset(server);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spot = findOpenSpot(sim, params);
         int playerPolity = sim.playerPolityId();
         if (playerPolity == 0) {
@@ -420,7 +420,7 @@ public class M5GameTest {
         CityBuilder.resetTracking(server);
         SculptService.reset(server);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spot = findOpenSpot(sim, params);
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         int topBefore = solidTop(sandbox, map, spot[0], spot[1]);
@@ -494,7 +494,7 @@ public class M5GameTest {
      * 从离城最远的地方开始验证，验证不合格就换下一个；一个合格的都没有时，退让到离城最远的那个点
      * （仍然是扫出来的，不是写死的坐标），并把退让原因打进日志。
      */
-    private static int[] findSculptSpot(ServerLevel sandbox, SandboxSim sim, SandboxParams params,
+    private static int[] findSculptSpot(ServerLevel sandbox, SimControl sim, SandboxParams params,
                                         int radius) {
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
         int minTop = GodTools.minSurfaceY();
@@ -523,7 +523,7 @@ public class M5GameTest {
      * 全盘扫描，按「离城的余量」从大到小排出候选落点。余量 = 到每座城的距离 - 城的禁入半径 - 圆半径，
      * 取所有城里最小的那个。没有城时所有点余量都一样，按扫描顺序。
      */
-    private static List<int[]> rankSpots(SandboxSim sim, SandboxParams params, int radius) {
+    private static List<int[]> rankSpots(SimControl sim, SandboxParams params, int radius) {
         int size = params.size();
         int margin = Math.max(radius + 1, Math.min(size / 2, radius + 8));
         List<int[]> ranked = new ArrayList<>();
@@ -541,7 +541,7 @@ public class M5GameTest {
     }
 
     /** 以 (x,z) 为圆心、半径 radius 画圆，离最近一座城的余量（已扣掉城的禁入半径和圆半径）。 */
-    private static int clearance(SandboxSim sim, int x, int z, int radius) {
+    private static int clearance(SimControl sim, int x, int z, int radius) {
         int best = Integer.MAX_VALUE / 2;
         for (City city : sim.cities()) {
             int keepOut = cityKeepOut(city) + radius;
@@ -574,11 +574,11 @@ public class M5GameTest {
     }
 
     /**
-     * 找一组新城候选位：每个位都必须地形可建（{@link SandboxSim#isSettleable}）、离每座城至少
+     * 找一组新城候选位：每个位都必须地形可建（{@link SimControl#isSettleable}）、离每座城至少
      * {@code max(settleMinDistance, 城的禁入半径)}，而且候选位互相隔 {@link #SETTLE_SPACING} 格以上。
      * 先按离城余量从大到小排，再贪心挑互距够的。
      */
-    private static List<int[]> findSettleSpots(SandboxSim sim, SandboxParams params, int wanted) {
+    private static List<int[]> findSettleSpots(SimControl sim, SandboxParams params, int wanted) {
         int size = params.size();
         int spacing = Math.max(SETTLE_SPACING, sim.settleMinDistance());
         List<int[]> open = new ArrayList<>();
@@ -611,7 +611,7 @@ public class M5GameTest {
     }
 
     /** 这个点能不能放新城：地形可建，并且离每座城都 ≥ {@code max(建城间距, 城的禁入半径)}。 */
-    private static boolean siteIsOpen(SandboxSim sim, int x, int z) {
+    private static boolean siteIsOpen(SimControl sim, int x, int z) {
         if (!sim.isSettleable(x, z)) {
             return false;
         }
@@ -629,7 +629,7 @@ public class M5GameTest {
      * 找一块「离所有城最远」的空地（只按距离算，全盘扫描后取余量最大的点，不写死坐标）。
      * 用来给测试自己建攻方城 / 试探点，保证不会撞上已有的城。
      */
-    private static int[] findOpenSpot(SandboxSim sim, SandboxParams params) {
+    private static int[] findOpenSpot(SimControl sim, SandboxParams params) {
         int size = params.size();
         int[] best = null;
         int bestRoom = Integer.MIN_VALUE;
@@ -649,7 +649,7 @@ public class M5GameTest {
     }
 
     /** 离 {@code from} 最近的、不算 {@code excludeCityId} 且不属于 {@code polityId} 的城；没有返回 null。 */
-    private static City nearestOtherCity(SandboxSim sim, int polityId, int excludeCityId, City from) {
+    private static City nearestOtherCity(SimControl sim, int polityId, int excludeCityId, City from) {
         City best = null;
         double bestDist = Double.MAX_VALUE;
         for (City city : sim.cities()) {
@@ -756,7 +756,7 @@ public class M5GameTest {
         return ((long) x << 32) ^ (z & 0xFFFFFFFFL);
     }
 
-    private static String describeCities(SandboxSim sim) {
+    private static String describeCities(SimControl sim) {
         StringBuilder sb = new StringBuilder("{");
         for (City city : sim.cities()) {
             if (sb.length() > 1) {

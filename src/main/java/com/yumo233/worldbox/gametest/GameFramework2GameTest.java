@@ -44,7 +44,7 @@ import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSites;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -81,7 +81,7 @@ public class GameFramework2GameTest {
         check(SandboxDimension.KEY.equals(b.level().dimension()), "玩家 B 应在沙盘，实际：" + b.level().dimension());
         check(a.getY() > 100.0 && b.getY() > 100.0,
                 "俯瞰位应该在高空，实际 A.y=" + a.getY() + " B.y=" + b.getY());
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         check(sim.speed() == 0, "PLACING 应把模拟速度压成 0，实际：" + sim.speed());
         check(GameService.participants(server).size() == 2,
                 "参与者应是两个人，实际：" + GameService.participants(server).size());
@@ -108,7 +108,7 @@ public class GameFramework2GameTest {
         GameService.setRule(server, "wildAiPolities", "0");
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
         GameService.Outcome first = GameService.placePlayer(a, spotA[0], spotA[1]);
@@ -147,7 +147,7 @@ public class GameFramework2GameTest {
         GameService.setParticipantsForTesting(server, List.of(a, b));
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         check(GameService.placePlayer(a, spotA[0], spotA[1]).ok(), "玩家 A 落子应成功");
 
@@ -183,7 +183,7 @@ public class GameFramework2GameTest {
         FakeSource op = fakeSource(server, sandbox, 4, false);
 
         run(server, op, "worldbox game start");
-        SandboxSim before = SimHost.get(server);
+        SimControl before = SimHost.control(server);
         check(before.polities().isEmpty(), "空局开局时不该有王国");
         long seedBefore = GameService.state(server).roundSeed();
         int[] heightsBefore = sampleHeights(sandbox, before.size());
@@ -195,7 +195,7 @@ public class GameFramework2GameTest {
         check(GameService.state(server).phase() == GamePhase.PLACING,
                 "next 后应在 PLACING，实际：" + GameService.state(server).phase());
 
-        SandboxSim after = SimHost.get(server);
+        SimControl after = SimHost.control(server);
         check(after.day() == 0, "新一局天数应归零，实际：" + after.day());
         check(after.polities().isEmpty(), "旧城应全没了，实际：" + after.polities().size());
         long seedAfter = GameService.state(server).roundSeed();
@@ -253,7 +253,7 @@ public class GameFramework2GameTest {
         GameService.setRule(server, "settleMinDistance", "16");
         GameService.setRule(server, "wildAiPolities", "2");
         run(server, op, "worldbox game start");
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         check(sim.polities().isEmpty(), "开局前不该有王国（空局）");
         GameService.beginRunning(server);
         check(sim.polities().size() == 2,
@@ -272,7 +272,7 @@ public class GameFramework2GameTest {
         GameService.setRule(server, "settleMinDistance", "16");
         GameService.setRule(server, "wildAiPolities", "0");
         run(server, op2, "worldbox game start");
-        SandboxSim sim2 = SimHost.get(server);
+        SimControl sim2 = SimHost.control(server);
         GameService.beginRunning(server);
         check(sim2.polities().isEmpty(),
                 "wildAiPolities=0 时一个野生王国都不该有，实际：" + sim2.polities().size());
@@ -310,7 +310,7 @@ public class GameFramework2GameTest {
         // 但换成小间距不会因为地形水多而漏放，测的仍然是「默认 3 个」这件事）。
         GameService.setRule(server, "settleMinDistance", "16");
         run(server, op, "worldbox game start");
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         GameService.beginRunning(server);
 
         check(sim.speed() == 4, "开跑后模拟速度应是 4×，实际：" + sim.speed());
@@ -336,7 +336,7 @@ public class GameFramework2GameTest {
         GameService.setParticipantsForTesting(server, List.of(a, b));
         run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
         int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
 
@@ -395,7 +395,7 @@ public class GameFramework2GameTest {
     public static void game_start_then_place_enters_running(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         ServerLevel sandbox = sandboxLevel(helper);
-        SandboxSim sim = freshGame(server);
+        SimControl sim = freshGame(server);
         ServerPlayer player = detachedPlayer(server, sandbox, "g257-player");
         GameService.setParticipantsForTesting(server, List.of(player));
         GameService.setRule(server, "settleMinDistance", "16");
@@ -431,16 +431,16 @@ public class GameFramework2GameTest {
 
     // ------------------------------------------------------------ 工具
 
-    private static SandboxSim freshGame(MinecraftServer server) {
+    private static SimControl freshGame(MinecraftServer server) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         CityBuilder.setPersistenceEnabled(false);
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
-        return SimHost.get(server);
+        return SimHost.control(server);
     }
 
     /** 把棋盘恢复成自动开局 + IDLE，避免影响同一服务器上后面的既有 GameTest。 */
@@ -454,7 +454,7 @@ public class GameFramework2GameTest {
         GameService.resetClockForTesting();
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SimHost.get(server);
+        SimHost.control(server);
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {
@@ -484,7 +484,7 @@ public class GameFramework2GameTest {
     }
 
     /** 生产侧判可建的同一份栅格：真实沙盘维度的高度图（{@link SetupService#gridOf}）。 */
-    private static SetupSites.Grid terrainGrid(MinecraftServer server, SandboxSim sim) {
+    private static SetupSites.Grid terrainGrid(MinecraftServer server, SimControl sim) {
         SetupSites.Grid grid = SetupService.gridOf(server, sim);
         if (grid == null) {
             throw new AssertionError("真实沙盘高度图不可用，算不出可建栅格");
@@ -500,7 +500,7 @@ public class GameFramework2GameTest {
      * （{@link SetupSites#classify} 只看格点那一列）。512 档两者会在同一片水边给出不同答案，
      * 测试选中的点会被生产侧以「不可建立：水里」拒掉。</p>
      */
-    private static int[] settleableSpot(MinecraftServer server, SandboxSim sim, int cx, int cz, int[] avoid) {
+    private static int[] settleableSpot(MinecraftServer server, SimControl sim, int cx, int cz, int[] avoid) {
         int size = sim.size();
         int minDistance = sim.settleMinDistance();
         SetupSites.Grid grid = terrainGrid(server, sim);
@@ -531,7 +531,7 @@ public class GameFramework2GameTest {
     }
 
     /** 找一个建不了城的格子（水 / 陡坡；实在没有就退而求其次找离城太近的）。 */
-    private static int[] unbuildableSpot(MinecraftServer server, SandboxSim sim) {
+    private static int[] unbuildableSpot(MinecraftServer server, SimControl sim) {
         int size = sim.size();
         SetupSites.Grid grid = terrainGrid(server, sim);
         for (int x = 4; x < size - 4; x += 8) {

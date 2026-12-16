@@ -2791,7 +2791,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 判据拿这一行分辨「联盟是世界模型结的」还是「场景脚本硬塞的」（硬塞走的是 {@link #setStance} 直调，
      * 不经过这两个入口）。
      */
-    void recordAllianceFormed(String a, String b, String via) {
+    public void recordAllianceFormed(String a, String b, String via) {
         allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, day));
     }
 

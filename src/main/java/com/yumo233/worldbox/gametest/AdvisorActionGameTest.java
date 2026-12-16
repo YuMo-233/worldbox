@@ -26,15 +26,16 @@ import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
+import com.yumo233.worldbox.sim.SimHost;
 
 /**
  * AI 参谋的服务端动作（工单 §4/§5，G253 ~ G255）。
  *
  * <p>这些用例<b>不碰 {@link com.yumo233.worldbox.sim.SimHost}</b>：直接 new 一台定死 seed 的
- * {@link SandboxSim}，把 {@link AiActionService#apply} / {@link AiActionService#handle} 当成
+ * {@link SimControl}，把 {@link AiActionService#apply} / {@link AiActionService#handle} 当成
  * 「网络包进来之后那一半」来测。这样既不用真起沙盘维度，也不会跟别的 GameTest 抢模拟核心。</p>
  *
  * <p>每个用例独占一个 batch：{@code GameService} 的阶段是全局的，两条并发会互相把对方
@@ -52,7 +53,7 @@ public class AdvisorActionGameTest {
     /** G253：改别人的城 → 整批拒绝，自己那座明明合法也不能被改。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g253")
     public static void cannot_change_other_polity_city(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int me = sim.foundPolity("我", 0xFFFF0000);
         int other = sim.foundPolity("他", 0xFF0000FF);
         int mine = sim.foundCityForce(me, 60, 60, 100, "我的城");
@@ -94,7 +95,7 @@ public class AdvisorActionGameTest {
         check(GameService.state(server).phase() == GamePhase.IDLE,
                 "用例前提：阶段应是 IDLE，实际 " + GameService.state(server).phase());
 
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int polity = sim.foundPolity("我", 0xFFFF0000);
         int city = sim.foundCityForce(polity, 60, 60, 100, "我的城");
         ServerLevel level = helper.getLevel();
@@ -118,7 +119,7 @@ public class AdvisorActionGameTest {
     /** G254：自己的城批量改策生效；自己的军队改目标生效、填 0 变驻守。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g254")
     public static void city_policy_and_army_order_take_effect(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int me = sim.foundPolity("我", 0xFFFF0000);
         int enemy = sim.foundPolity("敌", 0xFF0000FF);
         int a = sim.foundCityForce(me, 60, 60, 100, "城甲");
@@ -154,7 +155,7 @@ public class AdvisorActionGameTest {
     /** G255：宣战没带确认标记 → 不动；带上确认标记 → 真的开战。 */
     @GameTest(template = "empty", timeoutTicks = 400, batch = "g255")
     public static void war_needs_confirmation(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         int me = sim.foundPolity("我", 0xFFFF0000);
         int enemy = sim.foundPolity("敌", 0xFF0000FF);
         sim.foundCityForce(me, 60, 60, 100, "城甲");
@@ -176,7 +177,7 @@ public class AdvisorActionGameTest {
                 AiActionService.KIND_SEND_MAIL, Integer.toString(enemy), "declare_war", "看你不爽",
                 AiActionService.CONFIRMED));
         check(confirmed.ok(), "带确认标记的宣战应成功，实际：" + confirmed.message());
-        // 宣战不是立刻打起来：DiplomacyOffice.declareWar 先把双方置 TENSION，记下 warStartDay = 今天 +
+        // 宣战不是立刻打起来：sim.diplomacy().declareWar 先把双方置 TENSION，记下 warStartDay = 今天 +
         // warPrepDays（默认 5 天），到日子由 dailyTick 才转 WAR。所以确认后应该马上看到 TENSION。
         check(sim.stance(me, enemy) == Stance.TENSION,
                 "确认后两国应先进入备战（TENSION），实际 " + sim.stance(me, enemy));

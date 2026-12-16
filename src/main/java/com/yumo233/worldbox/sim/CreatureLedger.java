@@ -732,7 +732,8 @@ public final class CreatureLedger {
      *
      * @return 新建的袭城记录；城不存在或表满时返回 {@code null}
      */
-    public CreatureRaid startRaid(SandboxSim sim, int cityId, int size) {
+    public CreatureRaid startRaid(SimControl ctl, int cityId, int size) {
+        SandboxSim sim = (SandboxSim) ctl;
         City city = sim.city(cityId);
         if (city == null || size <= 0) {
             return null;

@@ -28,7 +28,7 @@ import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 
@@ -161,7 +161,7 @@ public class CityBuildGameTest {
 
     /** 在沙盘里放一座指定人口的城，返回它的 id（复用开局生成的王国，不额外起 AI）。 */
     private static int forceCity(MinecraftServer server, int x, int z, int population) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int polity = sim.playerPolityId();
         if (polity == 0 && !sim.polities().isEmpty()) {
             polity = sim.polities().iterator().next().id;
@@ -175,7 +175,7 @@ public class CityBuildGameTest {
      */
     private static CityLayout.Plan buildUntilPlanned(MinecraftServer server, ServerLevel sandbox, int cityId) {
         for (int i = 0; i < 40; i++) {
-            CityBuilder.tick(server, sandbox, SimHost.get(server));
+            CityBuilder.tick(server, sandbox, SimHost.control(server));
             CityLayout.Plan plan = CityBuilder.planOf(server, cityId);
             if (plan != null) {
                 return plan;
@@ -237,9 +237,9 @@ public class CityBuildGameTest {
         //
         // 收尾要还原两样东西，缺一不可：
         // 1. 方块：CityBuilder 的账本记着每座城改过的格子和建城前的原始方块，clearAll 逐格写回；
-        // 2. 模拟层：城还留在 SandboxSim 里的话，建造器下一 tick 会按老布局把方块重新铺回来，
+        // 2. 模拟层：城还留在 SimControl 里的话，建造器下一 tick 会按老布局把方块重新铺回来，
         //    清方块等于白清。这里在铺城之前把模拟局面抄一份，收尾时整份退回去。
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         SimStateRecord simBefore = sim.currentState();
         try {
             ServerLevel overworld = server.overworld();
@@ -256,7 +256,7 @@ public class CityBuildGameTest {
             int cityId = forceCity(server, params.centerBlockX() - cityOffset(params),
                     params.centerBlockZ() - cityOffset(params), 250);
             CityLayout.Plan plan = buildUntilPlanned(server, sandbox, cityId);
-            CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
+            CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.control(server));
             CityBuilder.flush(server, 4096);
 
             helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
@@ -290,7 +290,7 @@ public class CityBuildGameTest {
             helper.succeed();
         } finally {
             // 两件事一起做才算真还原：账本里的方块逐格写回建城前，再把模拟退回建城前。
-            // 少了后面这半步，城还留在 SandboxSim 里，建造器会在两次用例之间的空闲 tick
+            // 少了后面这半步，城还留在 SimControl 里，建造器会在两次用例之间的空闲 tick
             // 重新把它规划、铺出来，前面的清理等于白做。
             int toRestore = CityBuilder.trackedCities(server);
             CityBuilder.clearAll(server);
@@ -333,7 +333,7 @@ public class CityBuildGameTest {
             int settle = 0;
             for (int i = 0; i < 4000; i++) {
                 pumpChunks(sandbox);
-                CityBuilder.Stats s = CityBuilder.tick(server, sandbox, SimHost.get(server));
+                CityBuilder.Stats s = CityBuilder.tick(server, sandbox, SimHost.control(server));
                 settle = i;
                 if (i > 8 && s.queued() == 0) {
                     break;
@@ -343,10 +343,10 @@ public class CityBuildGameTest {
             // 2) 找一块空地造 tier4 大城。
             //    不能写死坐标：同一个测试世界里别的测试留下的城位置不固定，两座城的地皮一重叠，
             //    后规划的那座会把自己被抢先占掉的格子永远跳过，量出来的进度就不对了。
-            int[] spot = findFreeSpot(SimHost.get(server), params.size());
+            int[] spot = findFreeSpot(SimHost.control(server), params.size());
             int cityId = forceCity(server, spot[0], spot[1], 900);
             LOGGER.info("[worldbox-gametest] tier4 大城放在 ({}, {})，棋盘 {}²，已有城的中心：{}",
-                    spot[0], spot[1], params.size(), describeCities(SimHost.get(server)));
+                    spot[0], spot[1], params.size(), describeCities(SimHost.control(server)));
 
             // 3) 先等它规划出来，再把这套布局要用的区块全部预热好。
             //    预热是必须的：区块生成在后台线程跑，测试里手动帧循环泵不到它，不预热就会一直等区块，
@@ -354,7 +354,7 @@ public class CityBuildGameTest {
             CityLayout.Plan firstPlan = null;
             for (int i = 0; i < 400 && firstPlan == null; i++) {
                 pumpChunks(sandbox);
-                CityBuilder.tick(server, sandbox, SimHost.get(server));
+                CityBuilder.tick(server, sandbox, SimHost.control(server));
                 firstPlan = CityBuilder.planOf(server, cityId);
             }
             helper.assertTrue(firstPlan != null, "城#" + cityId + " 没规划出来");
@@ -407,7 +407,7 @@ public class CityBuildGameTest {
                 maxPumpNanos = Math.max(maxPumpNanos, pumpNanos);
 
                 long tickStart = System.nanoTime();
-                CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.get(server));
+                CityBuilder.Stats st = CityBuilder.tick(server, sandbox, SimHost.control(server));
                 long wallNanos = System.nanoTime() - tickStart;
                 totalWallNanos += wallNanos + pumpNanos;
 
@@ -489,7 +489,7 @@ public class CityBuildGameTest {
     }
 
     /** 找一块离所有已有城都足够远的空地，好让 tier4 大城的地皮不跟它们重叠。 */
-    private static int[] findFreeSpot(SandboxSim sim, int boardSize) {
+    private static int[] findFreeSpot(SimControl sim, int boardSize) {
         int gap = 180;                       // tier4 城半径 62 + 城墙 + 田地，留足余量
         int margin = 96;                     // 别贴着棋盘边，不然城会被截断
         int step = 32;
@@ -512,7 +512,7 @@ public class CityBuildGameTest {
     }
 
     /** 把已有城的中心拼成一段字符串，方便看日志时核对选址。 */
-    private static String describeCities(SandboxSim sim) {
+    private static String describeCities(SimControl sim) {
         StringBuilder sb = new StringBuilder("{");
         for (City c : sim.cities()) {
             if (sb.length() > 1) {
@@ -634,7 +634,7 @@ public class CityBuildGameTest {
         int z = params.centerBlockZ() + cityOffset(params);
         int cityId = forceCity(server, x, z, 250);
 
-        CityBuilder.tick(server, sandbox, SimHost.get(server));
+        CityBuilder.tick(server, sandbox, SimHost.control(server));
         if (CityBuilder.planOf(server, cityId) == null) {
             buildUntilPlanned(server, sandbox, cityId);
         }

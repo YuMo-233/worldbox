@@ -34,7 +34,7 @@ import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.Stance;
@@ -84,7 +84,7 @@ public class M6GameTest {
         if (map == null) {
             throw new AssertionError("M6-4 高度图没就绪");
         }
-        SandboxSim planner = SimHost.startEmpty(server);
+        SimControl planner = SimHost.startEmpty(server);
         SetupSites.Grid planGrid = SetupService.gridOf(server, planner);
         if (planGrid == null) {
             throw new AssertionError("M6-4 高度图没就绪，算不出落点");
@@ -108,7 +108,7 @@ public class M6GameTest {
             throw new AssertionError("M6-4 setup three 失败：" + outcome.message());
         }
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         int spacing = sim.settleMinDistance();
 
         // 高度图口径对照：离所有城 200 格以外的空地采 12 个点，看「高度图读数 vs 真实地表」差多少。
@@ -276,7 +276,7 @@ public class M6GameTest {
         if (!started.ok()) {
             throw new AssertionError("M6-5 setup start 失败：" + started.message());
         }
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("M6-5 setup start 之后模拟核心没了");
         }
@@ -326,7 +326,7 @@ public class M6GameTest {
         if (!started.ok()) {
             throw new AssertionError("M6-6 setup three 失败：" + started.message());
         }
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             throw new AssertionError("M6-6 模拟核心没起来");
         }
@@ -355,7 +355,7 @@ public class M6GameTest {
 
         // 丢掉内存里的核心：get() 必须走「读 SimSavedData → restoreState」这条路
         SimHost.reset(server);
-        SandboxSim restored = SimHost.get(server);
+        SimControl restored = SimHost.control(server);
         if (restored == null || restored == sim) {
             throw new AssertionError("M6-6 重新 get 没从存档恢复出核心");
         }
@@ -435,7 +435,7 @@ public class M6GameTest {
      * 开战判据按 512 盘标定，所以这里固定 512 铺一遍，读数是可复现的。</p>
      *
      * <p>铺砖路径与 {@link SetupService#three} 相同（同一套 {@link SetupSites} 选点、同一条
-     * {@link SandboxSim#foundCityForce} 建城），地形与各项配置走 {@link SimHost#detachedSandbox}，
+     * {@link SimControl#foundCityForce} 建城），地形与各项配置走 {@link SimHost#detachedSandbox}，
      * 跟真沙盘同一套（真高度图 / 行军速度 / 备战期 / 野兽层），只有边长是本用例钉的。
      * 真实 server 铺城那条路由 m6a 覆盖。</p>
      *
@@ -447,7 +447,7 @@ public class M6GameTest {
     public static void m6b_war_breaks_out_in_real_world(GameTestHelper helper) {
         ServerLevel sandbox = sandboxLevel(helper);
         int seaLevel = SandboxParams.SEA_LEVEL;
-        SandboxSim sim = SimHost.detachedSandbox(sandbox, SimHost.deriveSeed(sandbox),
+        SimControl sim = SimHost.detachedSandbox(sandbox, SimHost.deriveSeed(sandbox),
                 PINNED_BOARD, seaLevel);
         int margin = CityPlots.buildRadius(2) + 2;
         SandboxHeightmap map = SandboxHeightmapFactory.build(sandbox, PINNED_BOARD, seaLevel);
@@ -701,7 +701,7 @@ public class M6GameTest {
         CityBuilder.clearAll(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null || sim.cities().isEmpty()) {
             throw new IllegalStateException("M6 收尾没把自动开局造回来：" + describe(sim == null ? null : sim));
         }
@@ -710,7 +710,7 @@ public class M6GameTest {
         com.yumo233.worldbox.sandbox.SandboxHygiene.clearOutsideBand(server);
     }
 
-    private static String describe(SandboxSim sim) {
+    private static String describe(SimControl sim) {
         StringBuilder sb = new StringBuilder("{");
         for (City city : sim.cities()) {
             sb.append('#').append(city.id).append('@').append(city.x).append(',').append(city.z)
