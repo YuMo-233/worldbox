@@ -13,7 +13,7 @@ import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -41,7 +41,7 @@ public class EnterSpeedGameTest {
     public void enterFromPausedSpeedBecomesRunnable(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         GameTestSupport.check(sim != null, "模拟核心没建出来，无法断言速度");
         int savedSpeed = sim.speed();
         try {
@@ -67,7 +67,7 @@ public class EnterSpeedGameTest {
     public void enterKeepsExistingNonZeroSpeed(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         GameTestSupport.check(sim != null, "模拟核心没建出来，无法断言速度");
         int savedSpeed = sim.speed();
         try {
@@ -87,7 +87,7 @@ public class EnterSpeedGameTest {
     public void enterDuringGamePauseStaysPaused(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         GameTestSupport.check(sim != null, "模拟核心没建出来，无法断言速度");
         int savedSpeed = sim.speed();
         GamePhase savedPhase = GameService.state(server).phase();
