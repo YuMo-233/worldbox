@@ -131,6 +131,8 @@
   "worldbox.hud.setup.end": "结束",
   "worldbox.hud.setup.pause": "暂停",
   "worldbox.hud.setup.resume": "恢复",
+  "worldbox.hud.setup.reset": "清空重来",
+  "worldbox.hud.setup.reset_confirm": "再点一次确认清空（会丢掉存档和已投名单）",
   "worldbox.hud.setup.rules": "当前规则",
   "worldbox.hud.setup.rules_edit": "改规则（点「改」立刻生效）",
   "worldbox.hud.setup.change": "改",

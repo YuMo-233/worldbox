@@ -3,6 +3,8 @@ package com.yumo233.worldbox.game;
 import com.yumo233.worldbox.command.HostCheck;
 import com.yumo233.worldbox.command.HostGate;
 import com.yumo233.worldbox.game.GameRules.Field;
+import com.yumo233.worldbox.net.GameSetupActionPayload;
+import com.yumo233.worldbox.sandbox.SetupService;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,6 +29,7 @@ public final class GameSetupService {
     public static final String ACTION_END = "end";
     public static final String ACTION_PAUSE = "pause";
     public static final String ACTION_RESUME = "resume";
+    public static final String ACTION_RESET = "reset";
 
     private GameSetupService() {}
 
@@ -88,5 +91,25 @@ public final class GameSetupService {
             return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
         }
         return GameService.resume(player.getServer());
+    }
+
+    /**
+     * 点「清空重来」：把已投名单、沙盘和存档一起清掉（Item 328）。
+     *
+     * <p>这是设置界面唯一会<b>真的丢东西</b>的按钮，所以服务端自己再判一次确认串：
+     * 界面上「点两下」只是防手滑，拦不住手搓的包。{@code token} 不等于
+     * {@link GameSetupActionPayload#RESET_TOKEN} 时直接拒，任何状态都不动。</p>
+     */
+    public static GameService.Outcome reset(ServerPlayer player, String token) {
+        if (!HostCheck.isHostOrGod(player)) {
+            return GameService.Outcome.fail(HostGate.DENY_MESSAGE);
+        }
+        if (!GameSetupActionPayload.RESET_TOKEN.equals(token)) {
+            return GameService.Outcome.fail("清空需要二次确认，已取消");
+        }
+        SetupService.Outcome outcome = SetupService.reset(player.getServer());
+        return outcome.ok()
+                ? GameService.Outcome.ok(outcome.message())
+                : GameService.Outcome.fail(outcome.message());
     }
 }

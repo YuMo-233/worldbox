@@ -55,6 +55,15 @@ public class GameSetupScreen extends ApricityScreen {
     /** 上一次画到 DOM 上的状态指纹，避免每 tick 白写一遍 DOM。 */
     private String painted = "";
 
+    /**
+     * 「清空重来」的二次确认（Item 328）。
+     *
+     * <p>状态留在界面这一层，和 {@code DiplomacyScreen} 的宣战确认同一做法：点一次只把按钮变红，
+     * 第二次点击才发带确认串的包。真正的闸门在服务端（{@link com.yumo233.worldbox.game.GameSetupService#reset}），
+     * 这里只负责别让人手滑。</p>
+     */
+    private final SetupResetConfirm resetConfirm = new SetupResetConfirm();
+
     /** 上一次记到日志里的命中区指纹，布局没变就不重复刷屏。 */
     private String hitDump = "";
 
@@ -161,6 +170,24 @@ public class GameSetupScreen extends ApricityScreen {
     }
 
     /**
+     * 「清空重来」的一次点击（Item 328）。
+     *
+     * <p>第一次点：只把按钮切到「再点一次确认」，一个包都不发；第二次点在确认窗口内：
+     * 才发带 {@link GameSetupActionPayload#RESET_TOKEN} 的包。窗口过期后再点算重新开始确认。</p>
+     */
+    private boolean clickReset() {
+        boolean confirmed = resetConfirm.click(System.currentTimeMillis());
+        if (confirmed) {
+            resetConfirm.cancel();
+            send(new GameSetupActionPayload(GameSetupActionPayload.ACTION_RESET, "", GameSetupActionPayload.RESET_TOKEN));
+        }
+        // 确认态变了，按钮文案/配色跟着变，必须让 paint 重画（签名里带了确认态）。
+        painted = "";
+        paint();
+        return true;
+    }
+
+    /**
      * 按钮 id → 动作包。命中判定（DOM 事件 / 自算包围盒 / 脚本点击桥）都从这里出去，
      * 保证三条路发的是同一种包、走同一套服务端校验。
      */
@@ -174,11 +201,17 @@ public class GameSetupScreen extends ApricityScreen {
             paint();
             return true;
         }
+        if (SetupButtons.RESET.equals(id)) {
+            return clickReset();
+        }
         SetupPresets.Preset preset = SetupPresets.byId(id);
         if (preset != null) {
+            resetConfirm.cancel();
             send(GameSetupActionPayload.ofRule(preset.fieldKey(), preset.value()));
             return true;
         }
+        // 点了任何别的按钮都放弃待确认状态：不能让「刚才点过清空」一直挂着等下一次点击。
+        resetConfirm.cancel();
         // AI 宣战卡（item 303）：两个开关按钮直接下发同一条规则字段。
         if ("aiWar-on".equals(id)) {
             send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "true"));
@@ -399,7 +432,8 @@ public class GameSetupScreen extends ApricityScreen {
                 + "|" + state.participants() + "|" + state.placed() + "|" + state.survivors()
                 + "|" + state.paused() + "|" + state.canControl() + "|" + state.message()
                 + "|" + state.aiCanDeclareWarOnPlayer()
-                + "|" + String.join(",", state.fields()) + "|" + advancedOpen;
+                + "|" + String.join(",", state.fields()) + "|" + advancedOpen
+                + "|" + resetConfirm.armed(System.currentTimeMillis());
         if (signature.equals(painted)) {
             return;
         }
@@ -597,6 +631,30 @@ public class GameSetupScreen extends ApricityScreen {
         for (SetupButtons.RuleButton rule : SetupButtons.RULES) {
             boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(rule.fieldKey()));
             setEnabled(rule.id(), enabled, "wb-btn wb-btn-mini");
+        }
+        paintResetButton(can);
+    }
+
+    /**
+     * 「清空重来」：能控制设置的人就能点。
+     *
+     * <p>可点性照着服务端语义来：{@code SetupService.reset} 只是重建空局 + 丢存档，
+     * 没有相位前置条件，所以不按相位置灰——否则会出现「服务端明明能干、按钮却灰着」的错配。</p>
+     */
+    private void paintResetButton(boolean can) {
+        boolean allowed = can;
+        boolean armed = resetConfirm.armed(System.currentTimeMillis());
+        // 按钮文案不动（它由页面的 <translation> 渲染，setText 会盖掉子节点），确认态靠
+        // 「单独一行红字提示 + 按钮换成危险色」表达。确认态必须仍可点（还得点第二下），
+        // 只有服务端不接受的（非房主 / 上帝）才置灰。
+        setEnabled(SetupButtons.RESET, allowed, armed ? "wb-btn wb-btn-bad" : "wb-btn");
+        Element hint = document == null ? null : document.getElementById("ui-reset-confirm");
+        if (hint != null) {
+            if (armed) {
+                hint.getClassList().remove("wb-hidden");
+            } else {
+                hint.getClassList().add("wb-hidden");
+            }
         }
     }
 

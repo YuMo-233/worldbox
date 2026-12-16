@@ -55,8 +55,10 @@ public final class HudResources {
      * v24 = 终局结算 / 成就（Item 304）：新增 {@code ending.html} / {@code achievements.html} /
      * {@code ach-toast.html} 三页与独立样式 {@code ending.css}（不并进 hud.css，避免与同批改
      * hud.css 的人撞车）。
+     * v26 = 「清空重来」二次确认（Item 328）：setup.html 高级区新增 {@code ui-reset} 按钮与
+     * {@code ui-reset-confirm} 提示行，页面内容变了必须升版重解包。
      */
-    public static final String UI_VERSION = "25";
+    public static final String UI_VERSION = "26";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

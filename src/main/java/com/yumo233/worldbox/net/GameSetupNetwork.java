@@ -75,6 +75,7 @@ public final class GameSetupNetwork {
             case GameSetupActionPayload.ACTION_END -> GameSetupService.end(player);
             case GameSetupActionPayload.ACTION_PAUSE -> GameSetupService.pause(player);
             case GameSetupActionPayload.ACTION_RESUME -> GameSetupService.resume(player);
+            case GameSetupActionPayload.ACTION_RESET -> GameSetupService.reset(player, payload.value());
             default -> GameService.Outcome.fail("不认识的界面动作：" + payload.action());
         };
     }
