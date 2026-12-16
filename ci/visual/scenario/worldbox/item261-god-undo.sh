@@ -298,9 +298,11 @@ SCREENPART=$(printf '%s' "${LAND_LINE:-}" | grep -oE '屏幕=\([0-9,-]+\)' | hea
 LSX=$(printf '%s' "$SCREENPART" | cut -d, -f1)
 LSY=$(printf '%s' "$SCREENPART" | cut -d, -f2)
 LSX=${LSX:-$TX}; LSY=${LSY:-$TY}
-DSX=$(awk -v t="$LSX" -v s="$SCALE" 'BEGIN { printf "%d", t * s }')
-DSY=$(awk -v t="$LSY" -v s="$SCALE" 'BEGIN { printf "%d", t * s }')
-note "  指示屏幕=($LSX,$LSY) → picktest 设备=($DSX,$DSY)"
+# picktest 跟 GodAim / GodLanding 同一个口径：ScreenRay 收的是 GUI 坐标（缩放后），不是设备像素。
+# 之前乘了 SCALE 换算成设备像素，射线整条偏到画面右下，对账自然对不上（云端实测差 (102,57) 格）。
+DSX=$LSX
+DSY=$LSY
+note "  指示屏幕=($LSX,$LSY) → picktest GUI=($DSX,$DSY)"
 M_PICK=$(client_log_lines)
 cli "/worldbox view picktest $DSX $DSY" >/dev/null
 wait_for_log "$M_PICK" '点选测试' 10 || true
