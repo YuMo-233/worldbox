@@ -80,7 +80,14 @@ else
 fi
 
 echo "== G542 落点是光标射线算的 ==" | tee -a "$GATE_RESULT"
-CURSOR_LINE=$(cli_last '瞄准 光标=')
+# 光标读数只认「已发」之前的那一条：整份切片的最后一条光标读数会落在步骤4重新选中时（那时光标还停在能力格 147,210），
+# 拿它去比步骤3的落点必然对不上。取「已发」行之前的最后一条光标读数（即步骤2移动到世界点后的那条）。
+FIRE_N=$(grep -anF '已发' "$CLI" 2>/dev/null | tail -1 | cut -d: -f1)
+if [ -n "${FIRE_N:-}" ] && [ "$FIRE_N" -gt 1 ]; then
+  CURSOR_LINE=$(head -n $(( FIRE_N - 1 )) "$CLI" | grep -aF '瞄准 光标=' | tail -1)
+else
+  CURSOR_LINE=$(cli_last '瞄准 光标=')
+fi
 ABILITY_A=$(printf '%s' "$AIM_LINE"   | sed -n 's/.*能力=\([^ ]*\).*/\1/p')
 ABILITY_C=$(printf '%s' "$CURSOR_LINE" | sed -n 's/.*能力=\([^ ]*\).*/\1/p')
 # 光标读数里的落点只认 (x,z) 形式：打不到地面那条是 落点=-（射线没打到地面）", 格式就对不上
