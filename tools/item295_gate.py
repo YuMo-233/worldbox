@@ -62,21 +62,24 @@ def check_v1(sections, shots):
             continue
         tap = last(after, r"\[god-tap\]")
         msg = last(after, r"\[god-msg\]")
+        # 格号从这一下实际命中的地方取（近景点哪个格由场景按快捷栏顺序定，门禁不写死 0）。
+        h = re.search(r"hit=(god-slot-[0-9]+)", tap or "")
+        hid = h.group(1) if h else "-"
         # 闪红只在「挂上」与「摘掉」各打一行（ticks 先是 50，衰减到 0 才摘），[1-9] 永不出现。
         # Java 布尔打出来是 true/false，不是 1/0。
-        fail_set = [l for l in after if re.search(r"\[god-fail\] id=god-slot-0 ticks=50 found=true", l)]
-        fail_done = [l for l in after if re.search(r"\[god-fail\] id=god-slot-0 ticks=0", l)]
-        fail = fail_set and fail_done
-        prev_fail = any(re.search(r"\[god-fail\] id=god-slot-0 ", l) for l in before)
+        fail_set = [l for l in after if re.search(r"\[god-fail\] id=%s ticks=50 found=true" % hid, l)]
+        fail_done = [l for l in after if re.search(r"\[god-fail\] id=%s ticks=0" % hid, l)]
+        fail = bool(fail_set) and bool(fail_done)
+        prev_fail = any(re.search(r"\[god-fail\] id=%s " % hid, l) for l in before)
         msg_h = field(msg, "h")
-        near = (re.search(r"full=0", tap or "") is not None) and (re.search(r"hit=god-slot-0", tap or "") is not None)
+        near = (re.search(r"full=(0|false)", tap or "") is not None) and hid != "-"
         bad = field(msg, "bad") == "1"
         has_h = msg_h is not None and float(msg_h) > 0
         text = (field(msg, "text") or "").strip()
         imgs = all(os.path.isfile(os.path.join(shots, p)) for p in ("v1-%s-before.png" % tag, "v1-%s-after.png" % tag))
         if near and bad and has_h and fail and not prev_fail and imgs and text not in ("", "-"):
-            rows.append("  %s：近景点中 god-slot-0（full=0），失败回话行有字 h=%s，闪红挂上 ticks=50、%s 摘掉，点前无该失败，两图在 → GREEN"
-                % (tag, msg_h, fail_done[-1].split("ticks=")[1].split(" ")[0]))
+            rows.append("  %s：近景点中 %s（full=false），失败回话行有字 h=%s，闪红挂上 ticks=50、ticks=0 摘掉，点前无该失败，两图在 → GREEN"
+                % (tag, hid, msg_h))
         else:
             rows.append("  %s：RED 近景命中=%s 回话bad=%s h=%s 闪红=%s 点前已有失败=%s 出图=%s 文本=%r"
                 % (tag, near, bad, msg_h, bool(fail), prev_fail, imgs, text))
@@ -180,7 +183,16 @@ def gui_scale(sections, tag):
 
 
 def hud_font(sections, tag):
-    line = last(sections.get(tag + "-base", []), r"HUD-FONT")
+    # 每个页面每档都打一行 HUD-FONT，折行行数只在 panel.html 那块有意义
+    # （其它页面 rows_city/rows_army 恒 0）；取最后一行会拿到 place.html 的 0。
+    lines = sections.get(tag + "-base", [])
+    line = None
+    for cand in reversed(lines):
+        if "HUD-FONT" in cand and "doc=worldbox/hud/panel.html" in cand:
+            line = cand
+            break
+    if line is None:
+        line = last(lines, r"HUD-FONT")
     if line is None:
         return None
     keys = ("vw", "vh", "tier", "size", "small", "fold_threshold", "threshold_source",

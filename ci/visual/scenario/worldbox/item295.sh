@@ -204,7 +204,7 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
     return 0
   fi
 
-  note "== $tag V1：先抬一次地形、再撤一次（快捷栏第 0 格 = 撤销，撤销栈已空），再切近景点第 0 格 → 必然失败 =="
+  note "== $tag V1：先抬一次地形证明面板能发出，再切近景点快捷栏的「进攻」格 → 必然失败 =="
   srv '/worldbox sim city list' >/dev/null 2>&1 || true
   sleep 2
   CITY_LINE=$(log_text | grep -a "sim city: #" | tail -1)
@@ -229,33 +229,21 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
     note "  落点 $PX,$PZ 抬高没成，换点再试"
   done
   [ "$RAISE_OK" = "1" ] || note "  【失败】三个落点都没抬成，V1 会红"
-  UNDO_OK=0
-  for i in 1 2 3 4; do
-    sleep 2
-    rects
-    godtap 'wb-god-cell:god-cell-sculpt-undo' 'god.html' "undo$i" || true
-    sleep 2
-    if log_text | grep -a 'god panel sculpt.undo → ok=true' >/dev/null; then
-      UNDO_OK=1
-      break
-    fi
-  done
-  [ "$UNDO_OK" = "1" ] || note "  【失败】撤销没成，第 0 格未必是撤销，V1 会红"
   sleep 2
   cli '/worldbox view force near' >/dev/null 2>&1 || true
   sleep 4
   rects
   shot_valid "v1-$tag-before.png"
   snap "$tag-near-before"
-  note "  近景：点快捷栏第 0 格（撤销，栈已空）两下 —— 第一下选中、第二下执行 → 失败"
-  godtap '#god-slot-0' 'god.html' slot0 || true
+  note "  近景：点快捷栏第 6 格 order.attack（本局单国、无别国城可打 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
+  godtap '#god-slot-6' 'god.html' slot6 || true
   sleep 1.5
-  godtap '#god-slot-0' 'god.html' slot0 || true
+  godtap '#god-slot-6' 'god.html' slot6 || true
   sleep 0.4
   shot "v1-$tag-after.png"
   for i in $(seq 1 20); do
     sleep 1
-    log_text | grep -aq '\[god-fail\] id=god-slot-0 ticks=0' && break
+    log_text | grep -aq '\[god-fail\] id=god-slot-6 ticks=0' && break
   done
   snap "$tag-near-after"
 }

@@ -960,6 +960,8 @@ public final class GodPanel {
         addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
         addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
         addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
+        // Item 295：折叠开关在设置栏里，与上帝权限无关，但必须进命中框，否则点不中、收不起来。
+        addBox("god-collapse", doc.getElementById("god-collapse"), dx, dy);
         if (!godActions) {
             // 没上帝权限：上帝段的节点还挂在 DOM 上但全挂了 wb-hidden，addBox 自己会跳过；
             // 这里直接不收，免得白跑一遍 getBoundingClientRect。
