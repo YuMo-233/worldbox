@@ -129,6 +129,23 @@ public final class SetupPresets {
         return MIN_DETAIL_FONT_PX;
     }
 
+    /**
+     * 任意一段明细文字能用的最大字号：从名义档逐档降到 {@link #MIN_DETAIL_FONT_PX}，都不行就返回下限。
+     *
+     * <p>量宽用的明细与画出来的明细必须是**同一条**译文，所以「本局时长」「AI 宣战」这两张只读卡的
+     * 明细（正文由 {@link GameSetupScreen} 按运行值拼）也要走这里，不能直接用 {@link #detailFontPx}。</p>
+     */
+    public static int detailFontPxFor(String title, String detail, int fontPx) {
+        double titleWidth = textWidth(title, fontPx) + HEAD_GAP;
+        double limit = cardHeadWidthLimit(fontPx);
+        for (int px = detailFontPx(fontPx); px >= MIN_DETAIL_FONT_PX; px--) {
+            if (titleWidth + textWidth(detail, px) <= limit) {
+                return px;
+            }
+        }
+        return MIN_DETAIL_FONT_PX;
+    }
+
     /** 两档的分界视口高，与 {@code hud.css} 的 {@code @media (min-height:300px)} 同门槛。 */
     public static final int LARGE_TIER_MIN_HEIGHT = 300;
 

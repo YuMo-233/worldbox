@@ -437,10 +437,8 @@ public class GameSetupScreen extends ApricityScreen {
         int fontPx = cardFontPx();
         for (SetupPresets.Card card : SetupPresets.CARDS) {
             String raw = fieldValue(state.fields(), card.fieldKey());
-            setText("detail-" + card.fieldKey(),
-                    SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr));
-            setDetailFont(card.fieldKey(),
-                    SetupPresets.effectiveDetailFontPx(card.fieldKey(), raw, fontPx, HudText::tr));
+            setDetailText(card.fieldKey(),
+                    SetupPresets.cardDetailFitted(card.fieldKey(), raw, fontPx, HudText::tr), fontPx);
             boolean enabled = can && !(lockMap && MAP_LOCKED_FIELDS.contains(card.fieldKey()));
             for (SetupPresets.Preset preset : card.presets()) {
                 setPresetStyle(preset.id(), enabled, preset.value().equalsIgnoreCase(raw));
@@ -448,6 +446,14 @@ public class GameSetupScreen extends ApricityScreen {
         }
     }
 
+    /**
+     * 卡面那条明细的正文与字号：量宽与画出来必须是同一条译文、同一个字号，所以正文由调用方给、
+     * 字号一律按 {@link SetupPresets#detailFontPxFor} 从卡头可用宽反算。
+     */
+    private void setDetailText(String fieldKey, String detail, int fontPx) {
+        setText("detail-" + fieldKey, detail);
+        setDetailFont(fieldKey, SetupPresets.detailFontPxFor(SetupPresets.cardTitle(fieldKey), detail, fontPx));
+    }
 
     /**
      * 「本局时长」读数卡（Item 298 / 300）：整局能跑多少天 + 现在还剩多少。
@@ -492,11 +498,11 @@ public class GameSetupScreen extends ApricityScreen {
                     Long.toString(GameDuration.remainingDays(state.day(), days)),
                     Long.toString(GameDuration.remainingMinutes(state.day(), days, speed)));
         }
-        setText("detail-duration", total);
+        setDetailText("duration", total, cardFontPx());
         setText("duration-now", now);
         // AI 宣战卡的占位句同样由客户端填：AUI 的 translation 节点取 DOM 文本拿到的是键名而不是译文，
-        // 判据要靠这一段读到可断言的中文，所以走 setText。
-        setText("detail-aiWar", HudText.tr("worldbox.hud.setup.ai_war.pending"));
+        // 判据要靠这一段读到可断言的中文，所以走 setDetailText（正文与字号一起下发）。
+        setDetailText("aiWar", HudText.tr("worldbox.hud.setup.ai_war.pending"), cardFontPx());
         // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
         if (!total.equals(lastDurationTotal) || !now.equals(lastDurationNow)) {
             lastDurationTotal = total;
