@@ -99,8 +99,10 @@ def check_v5(sections):
             continue
         data = got[0]
         size, scale = data.get("size") or "", gui_scale(sections, tag)
-        sizes[tag], scales[tag] = size, scale
-        if size in ("13px", "12px"):
+        # Java 打的是 size=13 / size=12（数字），不带 px，统一去掉再判。
+        num = size.rstrip("px")
+        sizes[tag], scales[tag] = num, scale
+        if num in ("13", "12"):
             rows.append("  %s：HUD 字号 %s（guiScale=%s）" % (tag, size, scale))
         else:
             rows.append("  %s：HUD 字号 %s 不是独立档（不许是 9px）→ RED" % (tag, size))

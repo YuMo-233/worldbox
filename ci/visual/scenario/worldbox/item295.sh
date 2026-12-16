@@ -29,6 +29,11 @@ log_text() {
   if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then tail -1500 "$VB_RUN_LOG"
   else tail -1500 "$VB_RUN_LOG" | iconv -f GBK -t UTF-8 -c 2>/dev/null || tail -1500 "$VB_RUN_LOG"; fi
 }
+# 同 log_text，但窗口更宽：HUD-FONT 每档只打一行，落在窄窗口外就丢掉（小视口档尤其容易丢）。
+log_wide() {
+  if iconv -f UTF-8 -t UTF-8 "$VB_RUN_LOG" >/dev/null 2>&1; then tail -8000 "$VB_RUN_LOG"
+  else tail -8000 "$VB_RUN_LOG" | iconv -f GBK -t UTF-8 -c 2>/dev/null || tail -8000 "$VB_RUN_LOG"; fi
+}
 
 jget() {
   python3 - "$1" "$2" <<'PY' 2>/dev/null || true
@@ -156,7 +161,8 @@ snap() { # <段名>
   {
     echo ""
     echo "### $1"
-    log_text | grep -a -E 'HUD-FONT|\[god-msg\]|\[god-fail\]|\[god-collapse\]|\[god-tap\]|god panel ' | tail -40
+    log_text | grep -a -E '\[god-msg\]|\[god-fail\]|\[god-collapse\]|\[god-tap\]|god panel ' | tail -40
+    log_wide | grep -a 'HUD-FONT' | tail -40
     echo "--- rects"
     rect_block | grep -a -E 'RECT-BEGIN|RECT-VIEW doc=worldbox/hud/(status|god|panel)\.html|el=wb-chip:|el=#god |el=#god-msg|el=wb-god-btn:god-collapse|el=wb-god-cell:god-cell-sculpt-(raise|undo)|el=#god-cats|el=#god-grid|el=#god-settings|el=#god-slot-|el=wb-row:sel-row|el=wb-sel-more:'
   } >> "$READINGS"
@@ -209,41 +215,32 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
   sleep 2
   CITY_LINE=$(log_text | grep -a "sim city: #" | tail -1)
   note "  城行：${CITY_LINE:-（没有 sim city 行）}"
-  CITY_X=$(printf '%s' "$CITY_LINE" | grep -oE '@[0-9]+,[0-9]+' | head -1 | tr -d '@' | cut -d, -f1)
-  CITY_Z=$(printf '%s' "$CITY_LINE" | grep -oE '@[0-9]+,[0-9]+' | head -1 | tr -d '@' | cut -d, -f2)
-  [ -n "${CITY_X:-}" ] && [ -n "${CITY_Z:-}" ] || { CITY_X=512; CITY_Z=512; }
-  RAISE_OK=0
-  for SPOT in "$(( (CITY_X + 512) % 1024 )) $(( (CITY_Z + 512) % 1024 ))" "512 512" "$(( (CITY_X + 200) % 1024 )) $(( (CITY_Z + 200) % 1024 ))"; do
-    set -- $SPOT
-    PX=$1; PZ=$2
-    srv "/execute as @a at @s run tp @s $PX 130 $PZ 0 90"
-    sleep 2
-    rects
-    godtap 'wb-god-cell:god-cell-sculpt-raise' 'god.html' raise || true
-    sleep 3
-    if log_text | grep -a 'god panel sculpt.raise → ok=true' >/dev/null; then
-      note "  抬高成功（落点 $PX,$PZ）"
-      RAISE_OK=1
-      break
-    fi
-    note "  落点 $PX,$PZ 抬高没成，换点再试"
+  # 快捷栏顺序是「最近用过」动态排的，从面板 dump 的 ids= 里取 order.attack 的实际格号，别写死。
+  # 面板 dump 的 ids= 后面还跟着其它字段，只取 ids= 这一段，再按逗号拆成逐格。
+  SLOT_ORDER=$(log_wide | grep -a "上帝面板 " | tail -1 | grep -oE 'ids=[A-Za-z_.,]+' | tail -1 | sed 's/^ids=//')
+  SLOT_IDX=-1
+  i=0
+  for a in ${SLOT_ORDER//,/ }; do
+    if [ "$a" = "order.attack" ]; then SLOT_IDX=$i; break; fi
+    i=$((i+1))
   done
-  [ "$RAISE_OK" = "1" ] || note "  【失败】三个落点都没抬成，V1 会红"
+  if [ "$SLOT_IDX" -lt 0 ]; then SLOT_IDX=6; note "  【警告】面板 dump 里没找到 order.attack，退回第 6 格"; fi
+  note "  order.attack 在第 $SLOT_IDX 格（顺序：$SLOT_ORDER）"
   sleep 2
   cli '/worldbox view force near' >/dev/null 2>&1 || true
   sleep 4
   rects
   shot_valid "v1-$tag-before.png"
   snap "$tag-near-before"
-  note "  近景：点快捷栏第 6 格 order.attack（本局单国、无别国城可打 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
-  godtap '#god-slot-6' 'god.html' slot6 || true
+  note "  近景：点快捷栏第 $SLOT_IDX 格 order.attack（本局单国、无别国城可打 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
+  godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
   sleep 1.5
-  godtap '#god-slot-6' 'god.html' slot6 || true
+  godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
   sleep 0.4
   shot "v1-$tag-after.png"
   for i in $(seq 1 20); do
     sleep 1
-    log_text | grep -aq '\[god-fail\] id=god-slot-6 ticks=0' && break
+    log_text | grep -aq "\[god-fail\] id=god-slot-$SLOT_IDX ticks=0" && break
   done
   snap "$tag-near-after"
 }
