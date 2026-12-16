@@ -1051,6 +1051,56 @@ body.form-hidden #selpanel {
     pointer-events: none;
 }
 
+/* 显示设置栏（Item 249）：对所有人开，跟上帝权限无关。图层三选一是本地状态，
+   名牌 / HUD 开关是个人设置（点一下发服务端）。上帝段没权限时整体隐藏，这一条照常在。 */
+.wb-god-settings {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wb-god-settings-row {
+    display: flex;
+    flex-direction: row;
+    gap: 4px;
+}
+
+.wb-god-btn {
+    box-sizing: border-box;
+    min-width: 30px;
+    padding: 0 4px;
+    height: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 8px;
+    color: #9fb0c4;
+    background: rgba(24, 30, 42, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    white-space: nowrap;
+    overflow: hidden;
+}
+
+.wb-god-btn.wb-selected {
+    color: #ffd24a;
+    border-color: #ffd24a;
+}
+
+.wb-god-btn.wb-on {
+    color: #6fe08a;
+    border-color: #6fe08a;
+}
+
+/* 图例只出名字与色块，行结构跟沙盘 HUD 那条图层 HUD 完全同口径（.wb-legend-* 类）。 */
+.wb-god-legend {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 1px;
+}
+
 /* 分类一行：4 个 tab，当前那一个描边变金色 */
 .wb-god-cats {
     display: flex;

@@ -135,7 +135,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
             EventLogPanel.tick();
         }
         SelectionPanel.tick();
-        // 上帝面板（Item 200）：自己看「有没有上帝权限」决定显不显示，没权限就整份拆掉。
+        // 上帝面板（Item 200 / Item 249）：有 HUD 就常驻显示，上帝权限只决定能力段显不显
+        // （两档：显示设置栏对所有人开，能力段收 godAllowed）——口径在 GodPanel.tick()。
         GodPanel.tick();
         // 终局结算 / 成就（Item 304）：三个 AUI 页面（结算 / 成就列表 / 成就提示）在这一块总闸里排队。
         EndingHud.tick();

@@ -116,6 +116,8 @@ public class WorldBoxMod {
         modEventBus.addListener(com.yumo233.worldbox.net.DiplomacyNetwork::onRegisterPayloads);
         // 上帝面板（Item 200）：面板按钮（C→S）+ 执行回话（S→C），单开一个 registrar
         modEventBus.addListener(com.yumo233.worldbox.net.GodActionNetwork::onRegisterPayloads);
+        // Item 249：上帝面板显示设置栏的界面开关包（C→S），单开一个 registrar
+        modEventBus.addListener(com.yumo233.worldbox.net.SimUiFlagNetwork::onRegisterPayloads);
         modEventBus.addListener(com.yumo233.worldbox.net.CommandReceiptNetwork::onRegisterPayloads);
 
         // Register ourselves for server and other game events we are interested in.

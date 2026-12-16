@@ -342,6 +342,8 @@
   "worldbox.god.group.civ": "Civ",
   "worldbox.god.group.disaster": "Disaster",
   "worldbox.god.group.view": "View",
+  "worldbox.god.toggle.hud": "HUD",
+  "worldbox.god.toggle.labels": "Labels",
   "worldbox.god.action.sculpt_raise": "Raise",
   "worldbox.god.action.sculpt_lower": "Lower",
   "worldbox.god.action.sculpt_flatten": "Level",

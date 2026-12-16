@@ -41,6 +41,9 @@ public class WorldBoxModClient {
         NeoForge.EVENT_BUS.register(ViewCommands.class);
         // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
+        // Item 249：Esc 暂停菜单里的显示设置栏 —— AUI 平面文档只在无界面时自画，暂停菜单
+        // 里要手动补画同一份文档并接管面板上的左键（见 GodPanelPauseOverlay）。
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.GodPanelPauseOverlay.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
         // Item 110 B1：居民真实体渲染器（EntityRenderersEvent.RegisterRenderers，走 mod 总线）
