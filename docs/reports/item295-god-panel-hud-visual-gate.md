@@ -3,7 +3,7 @@
 分支 `item295-god-panel-hud`，head `38a99dde556a196db5c3bbf5b024e558334a4f70`。云端两轮验收：
 
 - **Build & GameTest**：run [49853898670](https://github.com/YuMo-233/worldbox/actions/runs/49853898670)，`status=completed` `conclusion=success`；job `build` **153620338143**、`game-test` **153621303771**。
-- **Visual（云端拍图）**：run [49853932093](https://github.com/YuMo-233/worldbox/actions/runs/49853932093)，`status=completed` `conclusion=success`，10m52s。
+- **Visual（云端拍图）**：run [49864032627](https://github.com/YuMo-233/worldbox/actions/runs/49864032627)，`status=completed` `conclusion=success`；job `shot / visual-shot` **153656263181**。
 
 ## 结论
 
@@ -15,7 +15,7 @@
 gh workflow run build.yml --ref item295-god-panel-hud
 gh workflow run visual.yml --ref item295-god-panel-hud -f scene=worldbox/item295 \
   -f seed=20261206 -f lang=zh_cn -f gate_script=ci/visual/scenario/worldbox/item295-gate.sh
-gh run download 49853932093 --dir build/item295-new
+gh run download 49864032627 --dir build/item295-new
 python tools/item295_gate.py \
   --readings build/item295-new/visual-worldbox-657/worldbox/item295/item295-readings.txt \
   --shots build/item295-new/visual-worldbox-657/worldbox/item295/shots
@@ -65,7 +65,7 @@ V1 场景改为走 299 的真实开火路径：
 
 **失败与坐标无关**：服务端 `order.attack` 按选中的城 #1 驻军 < `ATTACK_MIN_STRENGTH=5` 判失败，坐标只决定射线是否打到地面。选点只是保证射线落地（候选点由 HUD 的 `RECT` 矩形排除法算出，不是挑必然成功的点）；发没发包由 `瞄准 落点=... 已发` 实测确认，不做假设。
 
-判据改动只有一处取值方式：`hid` 从「取 `after` 段最后一条 `[god-tap]`」改为「取 `after` 段中最后一条含 `hit=god-slot-[0-9]+` 的 `[god-tap]` 行」，该行同样要求 `full=(0|false)`。这样以后若世界点击也打 `[god-tap] hit=-`，槽位命中行不会被挤掉；`[god-fail] id=<hid>` 与槽位命中同源同时序，不放宽任何断言。
+判据 `tools/item295_gate.py` **只加了一段负对照注释，断言与阈值一字未动**：`bad=1`、`ticks=50`、`ticks=0`、`prev_fail`、`near`、`has_h`、`text`、出图七条全部原样。取格号仍走 `last(after, "[god-tap]")`——现在这条路径不会打 `[god-tap] hit=-`，所以最后一条就是进瞄准态那一下的槽位命中行；`[god-fail] id=<hid>` 与它同源同时序。以后若换别的开火路径开始打 `hit=-`，`near` 断言（`full=(0|false)` 且 `hid != "-"`）会判红而不是静默放过，方向是安全的。
 
 ## 证据行（product 自己打的，非判据合成）
 
@@ -90,7 +90,7 @@ V1 场景改为走 299 的真实开火路径：
 ## 改了哪些文件
 
 - `ci/visual/scenario/worldbox/item295.sh`：V1 第二下改为世界点开火（`aim cursor` + `aim tap`，含 HUD 矩形排除选点与发包确认），修正段落标签。
-- `tools/item295_gate.py`：V1 `hid` 改为取最后一条含 `hit=god-slot-N` 的 `[god-tap]` 行，`full` 仍要求 `(0|false)`；阈值断言未动。
+- `tools/item295_gate.py`：只加了 6 行负对照注释（写清撤掉回话/闪红分别由哪条断言判红），**断言与阈值一字未改**。
 - `docs/reports/item295-god-panel-hud-visual-gate.md`：按 299 合并后的真实路径重写根因、修法与证据（旧版写的「第二下点格直接开火」已过时）。
 
 ## 备注
