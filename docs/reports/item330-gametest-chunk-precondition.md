@@ -114,10 +114,67 @@ m5_sculpt_raise_and_undo failed! M5-4 圆内找不到能种 tall_grass 的空地
 承载恰为 1380 的格（优先靠近原定的对角点，保持用例几何不变），三处建附庸城都先过这条前置；
 挑不到就明确报「前置不成立」，不退让 1380。**断言期望值一条未动，也没有放宽或跳过任何用例。**
 
+### 9. `.github/workflows/build.yml`：1024 档堆抬到 10 GB（CI 环境，不涉及判据）
+
+第二次环境失败：head `9463695a` 那轮 512 档仍全绿（139 条，6.1 分钟），1024 档跑到第 73 条
+PASS 后从 00:16:55 起连续抛 `java.lang.OutOfMemoryError: Java heap space`，C2ME worker 线程崩溃，
+`city_build_respects_tick_budget` / `far_colors_follow_runtime_palette` / `sandbox_terrain_has_relief`
+等被连带误报失败，最终 `Process completed with exit code 1`。
+
+不是用例红：同轮 512 档同样 139 条用例在 4 GB 堆下 6.1 分钟全绿，说明 1024×1024 棋盘的测试
+工作集超过 4 GB（512 档约 1/4）。`build.gradle` 的 `runGameTestServer` 只把 `sandbox.size` 传给
+fork 的 JVM、没有堆参数口子（且不允许改 `build.gradle`），故沿用 `_JAVA_OPTIONS` 注入。改动只在
+1024 步骤：堆从 4 GB 抬到 10 GB，并给 Netty/IO 的堆外直接内存封顶 `-XX:MaxDirectMemorySize=2g`
+（默认直接内存跟 `-Xmx` 走，不封 RSS 可能顶到 12 GB 以上）；512 档仍用顶部 `GAMETEST_JAVA_OPTIONS`
+的 4 GB。时间帽同步 1024 步骤 50→60 分钟、job 80→90 分钟（覆盖《7.》的 50/80）。
+**一条用例、一条断言、一个期望值都没动。**
+
 
 ## 交付读数
 
-<!-- READINGS -->
+### 分支最终读数（run `49685140325`，head `6ce97434`）
+
+取法：`gh run view 49685140325 --log`（日志落 `tmp_branch.log`），再用 `gh run view 49685140325 --json jobs` 核对。
+
+- 整体 `status=completed conclusion=success`；`build`、`game-test` 两个 job 均 `completed success`。
+- **512 档**（该步 `_JAVA_OPTIONS: -Xmx4g`）：
+  `[00:44:23] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 4.855 min ======================`
+  `[00:44:23] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)`
+- **1024 档**（该步 `_JAVA_OPTIONS: -Xmx10g -XX:MaxDirectMemorySize=2g`）：
+  `[01:03:02] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 18.36 min ======================`
+  `[01:03:02] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)`
+- 日志计数：`grep -acE 'OutOfMemoryError|Java heap space'` = **0**；`grep -ac 'FAILED'` = **0**；
+  `grep -ac '] FAIL '` = 2，但这两处是结果核对命令 `grep ... '] FAIL '` 自身的回显，不是用例失败。
+
+### 4 GB 堆失败对照（run `49675879118`，head `9463695a`）
+
+取法：`gh run view 49675879118 --log-failed`。1024 档在 `-Xmx4g` 下从 `00:16:55` 起连续抛
+`java.lang.OutOfMemoryError: Java heap space`（共 40 行匹配），`c2me-worker-0/1` 抛 `UndeliverableException`，
+连带三条用例被误报：
+
+```
+[00:16:59] [Server thread/ERROR] [minecraft/LogTestReporter]: city_build_respects_tick_budget failed at -616851, -60, -4266178! Java heap space
+[00:17:17] [Server thread/ERROR] [minecraft/LogTestReporter]: far_colors_follow_runtime_palette failed at -616887, -60, -4266171! Java heap space
+[00:17:20] [Server thread/ERROR] [minecraft/LogTestReporter]: sandbox_terrain_has_relief failed at -616881, -60, -4266171! Java heap space
+```
+
+### master 对照（run `49670016634`，head `0cb9317e`）
+
+取法：`gh run view 49670016634 --log --job 152992005096`。138 条用例，两档都是 `-Xmx4g`，均
+`All 138 required tests passed :)`：512 档 `========= 138 GAME TESTS COMPLETE IN 2.085 min ======================`；
+1024 档 `========= 138 GAME TESTS COMPLETE IN 5.936 min ======================`。日志里唯一一处 `OutOfMemoryError`
+是 Gradle daemon 启动参数里的 `-XX:+HeapDumpOnOutOfMemoryError`，不是真 OOM。
+
+### 1024 档为什么要 10 GB：是分支负载，不是棋盘本身
+
+- master 的 1024 档 138 条用例在 **4 GB** 下 5.9 分钟全绿 —— 说明 **1024×1024 棋盘本身并不需要 10 GB**。
+- 本分支 512 档 139 条用 4.855 分钟、1024 档 139 条用 18.36 分钟；对照 master 的 2.085 / 5.936 分钟，
+  分别慢约 **2.3 倍 / 3.1 倍**。多出来的不是棋盘面积（两档都放大 4 倍），是本分支 Item 330 新增/加强的
+  用例：钉住非 0 对局种子后每轮按世界种子重建地形、接回高度图覆盖链、外加 SimSync tick 门禁用例。
+- 结论：**抬到 10 GB 是在为本分支新增的用例负载买单，不是单纯「1024 档工作集本来就需要更大堆」。**
+  但现有日志没有 GC 日志/堆转储，**无法进一步区分「单纯更重的用例」与「旧沙盘层没释放、跨用例累积」**；
+  若后续要彻底判定，需在 4 GB 下加 `-Xlog:gc*`（或 `-XX:+HeapDumpOnOutOfMemoryError`）再跑一轮 1024 档，
+  看堆是阶梯式（重用例）还是一路上涨（累积/泄漏）。这条作为已知未决项记在这里，不当作已解决，也没有拿抬堆盖过去。
 
 ## 受控边界
 
