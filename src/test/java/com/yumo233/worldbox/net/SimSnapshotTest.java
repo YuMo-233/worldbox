@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,6 +14,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+
+import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimEnding;
 
 /**
  * {@link SimSnapshot} 的纯 Java 编解码测试（M4-3 门禁的一部分）。
@@ -255,21 +261,48 @@ class SimSnapshotTest {
     }
 
     /**
-     * v12 的版本号要认得出来、旧版本要拒收。
+     * v13 的版本号要认得出来、旧版本要拒收。
      *
-     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 11 就该被明确拒绝 ——
-     * 宁可拒包，也不能按 v12 的布局去读 v11 的数据、把野兽表读错位。</p>
+     * <p>版本字节紧跟在 4 字节魔数后面（都是单字节 varint），改回 12 就该被明确拒绝 ——
+     * 宁可拒包，也不能按 v13 的布局去读 v12 的数据、把野兽表读错位。</p>
      */
     @Test
-    void versionTwelveIsAcceptedAndElevenIsRejected() {
+    void versionThirteenIsAcceptedAndTwelveIsRejected() {
         byte[] encoded = withAlliances(List.of(new SimSnapshot.AllianceInfo(7, "甲盟", 0xFF2A6BFF))).encode();
-        assertEquals(12, SimSnapshot.VERSION, "野兽位置进快照就是 v12");
-        assertEquals(12, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
-        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v12 自己写得出来也读得回去");
+        assertEquals(13, SimSnapshot.VERSION, "终局与成就进快照就是 v13");
+        assertEquals(13, encoded[4], "版本字节紧跟 4 字节魔数：magic + version");
+        assertEquals("甲盟", SimSnapshot.decode(encoded).alliances().get(0).name(), "v13 自己写得出来也读得回去");
 
-        encoded[4] = 11;
+        encoded[4] = 12;
         assertThrows(IllegalArgumentException.class, () -> SimSnapshot.decode(encoded),
-                "v11 的包必须被明确拒绝，不许强行按 v12 读");
+                "v12 的包必须被明确拒绝，不许强行按 v13 读");
+    }
+
+    @Test
+    void endingAndAchievementsSurviveRoundTrip() {
+        SandboxSim sim = new SandboxSim(20261206L, 256);
+        sim.setSettleMinDistance(16);
+        sim.foundCityForce(sim.foundPolity("甲", 0xFFFF0000), 20, 20, 500, "甲城");
+        sim.foundCityForce(sim.foundPolity("乙", 0xFF0000FF), 180, 180, 300, "乙城");
+        sim.setMaxGameDays(2);
+        sim.setSpeed(1);
+        sim.tick();
+        sim.tick();
+        assertNotNull(sim.ending(), "前置条件不成立：该世界该走到天数上限了");
+
+        SimSnapshot snapshot = SimSnapshot.from(sim, SimSnapshot.SELECT_NONE, 0,
+                true, true, true, false, false, true, true, true);
+        assertEquals(SimEnding.Kind.TIME_UP, snapshot.ending().kind(), "from 要把终局读出来");
+        assertEquals(SimAchievement.COUNT, snapshot.achievements().size(), "成就 5 条都要带出来");
+        assertTrue(snapshot.achievements().get(SimAchievement.IDS.indexOf(SimAchievement.TIME_SURVIVOR)).unlocked(),
+                "熬满天数的成就应是解锁的");
+
+        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
+        assertEquals(snapshot.ending(), decoded.ending(), "终局过一遍编解码要逐项一致");
+        assertEquals(snapshot.achievements(), decoded.achievements(), "成就过一遍编解码要逐项一致");
+        assertEquals(snapshot.signature(), decoded.signature(), "签名不该被 v12 尾巴扰动");
+        assertEquals(snapshot.ending().scoreboard().size(), decoded.ending().scoreboard().size(),
+                "排行榜行数要一致");
     }
 
     private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {
@@ -437,16 +470,16 @@ class SimSnapshotTest {
     }
     /**
      * 手写 encode 在 day=3 / speed=2 / size=1024 / nextTick=300 / 没选中 / 全开关关 /
-     * marchSpeed=7、十块数据全空时吐出的字节，逐位抄成字面量钉住线上格式。
+     * marchSpeed=7、十一块数据全空（含野兽表、终局与成就）时吐出的字节，逐位抄成字面量钉住线上格式。
      *
-     * <p>这 25 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
+     * <p>这 26 个字节是格式的基准点：解出来再编回去必须一模一样，字段顺序、版本号、
      * 哪个字段用 varint 哪个用定长，全在这条用例里看着。</p>
      */
     @Test
-    void roundTripV12Bytes() {
-        byte[] v12 = {
+    void roundTripV13Bytes() {
+        byte[] v13 = {
                 0x57, 0x42, 0x53, 0x31,       // MAGIC = 0x57425331（"WBS1"）
-                0x0C,                         // VERSION = 12
+                0x0D,                         // VERSION = 13
                 0x03,                         // day = 3
                 0x02,                         // speed = 2
                 (byte) 0x80, 0x08,            // size = 1024
@@ -464,10 +497,12 @@ class SimSnapshotTest {
                 0x00,                         // alliances
                 0x00,                         // residents
                 0x00,                         // godRecents
-                0x00                          // creatures（v12：野兽位置表，空表）
+                0x00,                         // creatures（v12：野兽位置表，空表）
+                0x00,                         // 没有终局（hasEnding = false）
+                0x00                          // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v12);
+        SimSnapshot decoded = SimSnapshot.decode(v13);
 
         assertEquals(3L, decoded.day());
         assertEquals(2, decoded.speed());
@@ -477,8 +512,34 @@ class SimSnapshotTest {
         assertEquals(7, decoded.marchSpeed());
         assertFalse(decoded.hud());
         assertTrue(decoded.polities().isEmpty());
+        assertNull(decoded.ending());
+        assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v12, decoded.encode(), "v12 字节解出来再编回去必须逐字节相同");
+        assertArrayEquals(v13, decoded.encode(), "v13 旧字节解出来再编回去必须逐字节相同");
+    }
+
+    /**
+     * v11 及更早的旧包必须被明确拒绝：快照是逐帧重发的瞬态包，不做老版本兼容 —— 版本不对就报错，
+     * 绝不允许「按别的布局强行读、联盟 id / 终局读成 0」。（验收：unit 用例钉死）
+     */
+    @Test
+    void rejectsV11LegacyBytes() {
+        byte[] v11 = {
+                0x57, 0x42, 0x53, 0x31,
+                0x0B,
+                0x03, 0x02,
+                (byte) 0x80, 0x08,
+                (byte) 0xAC, 0x02,
+                0x00, 0x00, 0x00,
+                0x07,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x00, 0x00, 0x00
+        };
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> SimSnapshot.decode(v11));
+        assertTrue(e.getMessage().contains("版本不支持"), "应说明是版本不对：" + e.getMessage());
     }
 
     /**
@@ -486,9 +547,9 @@ class SimSnapshotTest {
      * 盖住「定长 int 与 varint 混排、字符串先写长度再写字节」这几条。
      */
     @Test
-    void roundTripV12BytesWithPolity() {
-        byte[] v12 = {
-                0x57, 0x42, 0x53, 0x31, 0x0C,
+    void roundTripV13BytesWithPolity() {
+        byte[] v13 = {
+                0x57, 0x42, 0x53, 0x31, 0x0D,
                 0x03, 0x02,
                 (byte) 0x80, 0x08,
                 (byte) 0xAC, 0x02,
@@ -510,16 +571,20 @@ class SimSnapshotTest {
                 0x00, 0x00, 0x00, 0x00,             // cities / armies / events / stances
                 0x00, 0x00, 0x00,                   // wars / alliances / residents
                 0x01, 0x01, 0x78,                   // godRecents = ["x"]
-                0x00                                // creatures（v12：野兽位置表，空表）
+                0x00,                               // creatures（v12：野兽位置表，空表）
+                0x00,                               // 没有终局（hasEnding = false）
+                0x00                                // 成就 0 条（还没打任何成就）
         };
 
-        SimSnapshot decoded = SimSnapshot.decode(v12);
+        SimSnapshot decoded = SimSnapshot.decode(v13);
 
         assertEquals(1, decoded.polities().size());
         assertEquals("岩", decoded.polities().get(0).name());
         assertEquals(0xFF112233, decoded.polities().get(0).colorArgb());
         assertEquals(List.of("x"), decoded.godRecents());
+        assertNull(decoded.ending());
+        assertTrue(decoded.achievements().isEmpty());
         assertTrue(decoded.creatures().isEmpty(), "没有野兽时野兽表为空");
-        assertArrayEquals(v12, decoded.encode(), "带王国与快捷栏的 v12 字节同样必须原样编回去");
+        assertArrayEquals(v13, decoded.encode(), "带王国与快捷栏的 v13 字节同样必须原样编回去");
     }
 }

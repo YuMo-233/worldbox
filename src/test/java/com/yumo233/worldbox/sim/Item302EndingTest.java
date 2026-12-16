@@ -1,0 +1,224 @@
+package com.yumo233.worldbox.sim;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Comparator;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+/**
+ * item 302：终局与成就的纯 sim 单测（与 {@code Item302EndingGameTest} 同一套场景，改一处两边一起改）。
+ *
+ * <p>钉死三件事：只剩一个王国 → {@code LAST_POLITY}；走满天数上限 → {@code TIME_UP} 且排行榜按
+ * 「分数降序 → 人口降序 → 王国 id 升序」排；终局与 5 条成就过一遍存档（v9），v8 老档按未打完 + 全未解锁补。</p>
+ */
+class Item302EndingTest {
+
+    private static final long SEED = 20261206L;
+    private static final int SIZE = 256;
+
+    @Test
+    void lastPolityEndingFreezesGame() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        sim.setSettleMinDistance(16);
+        int alpha = sim.foundPolity("甲", 0xFFFF0000);
+        int beta = sim.foundPolity("乙", 0xFF0000FF);
+        int gamma = sim.foundPolity("丙", 0xFF00FF00);
+        sim.foundCityForce(alpha, 20, 20, 1000, "甲城");
+        sim.foundCityForce(beta, 100, 100, 20, "乙城");
+        sim.foundCityForce(gamma, 180, 180, 20, "丙城");
+        sim.setSpeed(1);
+
+        assertNull(sim.ending(), "三个王国都活着不该有终局");
+        assertEquals(SimAchievement.COUNT, sim.achievements().size(), "成就应固定 5 条");
+        sim.tick();
+        assertNull(sim.ending(), "第 1 天不该有终局");
+        SimAchievement great = achievement(sim, SimAchievement.GREAT_CITY);
+        assertTrue(great.unlocked(), "甲城 1000 人应解锁大城成就");
+        assertEquals(sim.day(), great.unlockedDay(), "大城成就解锁日应是当天");
+        assertFalse(achievement(sim, SimAchievement.WAR_VICTOR).unlocked(), "还没打仗不该有战胜成就");
+
+        assault(sim, alpha, gamma, 180, 180);
+        sim.tick();
+        assertNull(sim.polity(gamma), "丙应该被灭了");
+        assertNull(sim.ending(), "还剩两个王国不该有终局");
+        SimAchievement victor = achievement(sim, SimAchievement.WAR_VICTOR);
+        assertTrue(victor.unlocked(), "灭国应解锁战胜成就");
+        assertEquals(sim.day(), victor.unlockedDay(), "战胜成就解锁日应是灭国当天");
+
+        assault(sim, alpha, beta, 100, 100);
+        sim.tick();
+        assertEquals(1, sim.polities().size(), "应该只剩一个王国");
+        SimEnding ending = sim.ending();
+        assertNotNull(ending, "只剩一个王国应产生终局");
+        assertEquals(SimEnding.Kind.LAST_POLITY, ending.kind(), "终局类型应是 LAST_POLITY");
+        assertEquals(sim.day(), ending.day(), "终局日应是当天");
+        assertEquals(alpha, ending.victorPolityId(), "胜者应是甲");
+        assertEquals("甲", ending.victorName(), "胜者名应是甲");
+        assertEquals(beta, ending.lastRivalPolityId(), "宿敌应是最后被灭的乙");
+        assertEquals("乙", ending.lastRivalName(), "宿敌名应是乙");
+        assertEquals(1, ending.scoreboard().size(), "只剩一个王国时排行榜只有一行");
+        SimEnding.ScoreRow top = ending.scoreboard().get(0);
+        assertEquals(1, top.rank(), "名次从 1 起");
+        assertEquals(alpha, top.polityId(), "排行榜头名应是甲");
+        assertEquals(top.population() + top.cityCount() * SandboxSim.SCORE_PER_CITY, top.score(),
+                "分数应是总人口 + 城数×100");
+        assertEquals(top.score(), ending.topScore(), "topScore 应等于头名分数");
+        assertFalse(ending.chronicle().isEmpty(), "编年史不该是空的");
+        assertEquals(0, sim.speed(), "终局后时间应该按停（速度 0）");
+        assertTrue(achievement(sim, SimAchievement.WORLD_UNITED).unlocked(), "应解锁统一世界成就");
+        assertEquals(ending.day(), achievement(sim, SimAchievement.WORLD_UNITED).unlockedDay(),
+                "统一世界成就解锁日应是终局当天");
+
+        sim.tick();
+        assertEquals(ending, sim.ending(), "终局产生后不该再变");
+        assertEquals(ending.day(), sim.ending().day(), "终局日不该被后面的 tick 改掉");
+    }
+
+    @Test
+    void timeUpEndingAndScoreboardOrder() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        sim.setSettleMinDistance(16);
+        int alpha = sim.foundPolity("甲", 0xFFFF0000);
+        int beta = sim.foundPolity("乙", 0xFF0000FF);
+        int gamma = sim.foundPolity("丙", 0xFF00FF00);
+        sim.foundCityForce(alpha, 20, 20, 500, "甲城");
+        sim.foundCityForce(beta, 100, 100, 300, "乙城");
+        sim.foundCityForce(gamma, 180, 180, 100, "丙城");
+        sim.setMaxGameDays(2);
+        sim.setSpeed(1);
+
+        assertEquals(2, sim.maxGameDays(), "天数上限应灌进去了");
+        sim.tick();
+        assertNull(sim.ending(), "还没到天数上限不该有终局");
+        sim.tick();
+        SimEnding ending = sim.ending();
+        assertNotNull(ending, "走满天数上限应产生终局");
+        assertEquals(SimEnding.Kind.TIME_UP, ending.kind(), "终局类型应是 TIME_UP");
+        assertEquals(2, ending.day(), "终局日应是上限那天");
+        List<SimEnding.ScoreRow> board = ending.scoreboard();
+        assertEquals(3, board.size(), "三个王国都在榜上");
+        for (int i = 0; i < board.size(); i++) {
+            SimEnding.ScoreRow row = board.get(i);
+            assertEquals(i + 1, row.rank(), "名次应从 1 起连续");
+            assertEquals(row.population() + row.cityCount() * SandboxSim.SCORE_PER_CITY, row.score(),
+                    "分数应是总人口 + 城数×100");
+            if (i > 0) {
+                SimEnding.ScoreRow prev = board.get(i - 1);
+                assertTrue(prev.score() >= row.score(), "排行榜应按分数降序");
+                if (prev.score() == row.score()) {
+                    assertTrue(prev.population() >= row.population(), "同分应按人口降序");
+                    if (prev.population() == row.population()) {
+                        assertTrue(prev.polityId() < row.polityId(), "再同就按王国 id 升序");
+                    }
+                }
+            }
+        }
+        assertEquals(board.get(0).polityId(), ending.victorPolityId(), "TIME_UP 的胜者应是榜首");
+        assertEquals(board.get(1).polityId(), ending.lastRivalPolityId(), "TIME_UP 的宿敌应是第二名");
+        assertEquals(board.get(0).score(), ending.topScore(), "topScore 应是榜首分数");
+        assertTrue(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "走满天数应解锁 time_survivor");
+        assertEquals(ending.day(), achievement(sim, SimAchievement.TIME_SURVIVOR).unlockedDay(),
+                "time_survivor 解锁日应是终局当天");
+        assertEquals(0, sim.speed(), "终局后时间应该按停（速度 0）");
+
+        SandboxSim open = new SandboxSim(SEED, SIZE);
+        open.setSettleMinDistance(16);
+        int o1 = open.foundPolity("甲", 0xFFFF0000);
+        int o2 = open.foundPolity("乙", 0xFF0000FF);
+        open.foundCityForce(o1, 20, 20, 200, "甲城");
+        open.foundCityForce(o2, 180, 180, 200, "乙城");
+        assertEquals(0, open.maxGameDays(), "默认应是不限天数");
+        open.setSpeed(1);
+        for (int i = 0; i < 5; i++) {
+            open.tick();
+        }
+        assertNull(open.ending(), "不限天数的世界不该 TIME_UP");
+    }
+
+    @Test
+    void endingAndAchievementsSurviveSaveLoad() {
+        SandboxSim sim = endingScene();
+        SimEnding ending = sim.ending();
+        assertNotNull(ending, "前置场景应已经有终局");
+        assertTrue(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "前置场景应有 time_survivor");
+
+        SimStateRecord record = sim.currentState();
+        assertEquals(SimStateRecord.DATA_VERSION, record.dataVersion, "存档版本应是当前版本");
+        SimStateRecord decoded = SimStateRecord.decode(record.encode());
+        assertEquals(ending.kind().ordinal(), decoded.endingKind, "终局类型没存下来");
+
+        SandboxSim reloaded = new SandboxSim(SEED, SIZE);
+        reloaded.restoreState(decoded);
+        assertEquals(ending, reloaded.ending(), "重载后的终局应与存档前一致");
+        assertEquals(sim.achievements(), reloaded.achievements(), "重载后的 5 条成就应与存档前一致");
+        assertEquals(SimAchievement.COUNT, reloaded.achievements().size(), "成就应固定 5 条");
+        for (int i = 0; i < SimAchievement.COUNT; i++) {
+            assertEquals(SimAchievement.IDS.get(i), reloaded.achievements().get(i).id(), "成就顺序应按固定表");
+        }
+
+        record.dataVersion = 8;
+        record.endingKind = -1;
+        SimStateRecord legacy = SimStateRecord.decode(record.encode());
+        assertEquals(8, legacy.dataVersion, "v8 老档版本应保留");
+        assertEquals(-1, legacy.endingKind, "v8 老档没有终局，应补 -1");
+        assertTrue(legacy.achievements.isEmpty(), "v8 老档没有成就块，应是空表");
+        SandboxSim legacySim = new SandboxSim(SEED, SIZE);
+        legacySim.restoreState(legacy);
+        assertNull(legacySim.ending(), "v8 老档读回来应按还没打完");
+        assertEquals(SimAchievement.COUNT, legacySim.achievements().size(), "老档也要有 5 条成就位");
+        for (SimAchievement a : legacySim.achievements()) {
+            assertFalse(a.unlocked(), "老档的成就应全部未解锁");
+            assertEquals(0L, a.unlockedDay(), "未解锁的成就日应是 0");
+        }
+    }
+
+    private static SandboxSim endingScene() {
+        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        sim.setSettleMinDistance(16);
+        int alpha = sim.foundPolity("甲", 0xFFFF0000);
+        int beta = sim.foundPolity("乙", 0xFF0000FF);
+        int gamma = sim.foundPolity("丙", 0xFF00FF00);
+        sim.foundCityForce(alpha, 20, 20, 1000, "甲城");
+        sim.foundCityForce(beta, 100, 100, 20, "乙城");
+        sim.foundCityForce(gamma, 180, 180, 20, "丙城");
+        sim.setMaxGameDays(3);
+        sim.setSpeed(1);
+        for (int i = 0; i < 3; i++) {
+            sim.tick();
+        }
+        return sim;
+    }
+
+    private static void assault(SandboxSim sim, int polityId, int targetPolityId, int x, int z) {
+        sim.setStance(polityId, targetPolityId, Stance.WAR);
+        City src = sim.cities().stream()
+                .filter(c -> c.polityId == polityId && c.troops > 0)
+                .max(Comparator.comparingInt(c -> c.troops))
+                .orElseThrow(() -> new AssertionError("王国 " + polityId + " 没有可出兵的城"));
+        int targetCityId = sim.cities().stream()
+                .filter(c -> c.polityId == targetPolityId)
+                .mapToInt(c -> c.id).findFirst().orElse(0);
+        assertTrue(targetCityId > 0, "目标王国 " + targetPolityId + " 没有城");
+        int armyId = sim.spawnArmy(src.id, src.troops);
+        Army army = sim.army(armyId);
+        army.x = x;
+        army.z = z;
+        army.targetCityId = targetCityId;
+        army.marching = true;
+    }
+
+    private static SimAchievement achievement(SandboxSim sim, String id) {
+        for (SimAchievement achievement : sim.achievements()) {
+            if (achievement.id().equals(id)) {
+                return achievement;
+            }
+        }
+        throw new AssertionError("找不到成就：" + id);
+    }
+}

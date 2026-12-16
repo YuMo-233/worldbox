@@ -44,13 +44,19 @@ public final class SimStateRecord {
      *   <li>v8：人口增长余量 —— 城块在 {@code tributeDelta} 之后多一个 {@code growthResidue}
      *       （{@link com.yumo233.worldbox.sim.City#growthResidue}，不足 1 人的零头）。
      *       <b>v2~v7 老档仍然能读</b>，一律补 0（＝那天刚好没有零头）。</li>
+     *   <li>v9：终局 + 成就（item 302）—— 末尾追加终局块（类型 / 日 / 胜者 / 宿敌 /
+     *       最高分 / 排行榜 / 编年史）与成就块（5 条：id / 是否解锁 / 解锁日）。
+     *       <b>v2~v8 老档仍然能读</b>，终局按「还没打完」、5 条成就全未解锁。</li>
      * </ul>
      *
      * <p><b>为什么野兽块取 v7 而不是 v5</b>：存档版本号是「谁先合谁占号」的资源 ——
      * v5 已被殖民落点占用、v6 已被附庸上缴扣减占用，野兽层让号取 v7，不插队。
      * 抢号会让别的分支的老档读成错位的块。</p>
      */
-    public static final int DATA_VERSION = 8;
+    public static final int DATA_VERSION = 9;
+
+    /** 从这一版起，末尾带终局块与成就块（item 302）。v2~v8 老档没有这一段。 */
+    public static final int ENDING_VERSION = 9;
 
     /** 从这一版起，末尾带居民块。v2 / v3 老档没有这一段。 */
     public static final int RESIDENT_VERSION = 4;
@@ -90,6 +96,10 @@ public final class SimStateRecord {
     public static final int MAX_CREATURES = 4096;
     /** 袭城记录条数上限。 */
     public static final int MAX_RAIDS = 256;
+    /** 终局编年史条数上限（v9）。 */
+    private static final int MAX_CHRONICLE = 512;
+    /** 成就条数上限（v9）：现在固定 5 条，留点余量给以后加的成就。 */
+    private static final int MAX_ACHIEVEMENTS = 64;
     /** 物种键长度上限（字节，UTF-8）。{@code bandit} 这类键最长 6 字节，32 留足余量。 */
     private static final int MAX_SPECIES_KEY_BYTES = 32;
 
@@ -151,6 +161,25 @@ public final class SimStateRecord {
 
     /** 下一场袭城的编号。 */
     public int nextRaidId = 1;
+
+    // ---- v9（终局 + 成就，item 302）追加 ----
+    /**
+     * 终局类型：{@code SimEnding.Kind} 的 ordinal；{@code -1} = 还没打完（v2~v8 老档一律如此）。
+     * 下面这一组字段只在 {@code endingKind >= 0} 时有意义。
+     */
+    public int endingKind = -1;
+    public long endingDay;
+    public int endingVictorPolityId;
+    public String endingVictorName = "";
+    public int endingLastRivalPolityId;
+    public String endingLastRivalName = "";
+    public int endingTopScore;
+    /** 终局排行榜（名次 / 王国 / 名 / 分 / 人口 / 城数），顺序就是名次顺序。 */
+    public List<ScoreRowRecord> scoreboard = new ArrayList<>();
+    /** 终局编年史（日 / 事件类型 ordinal / 王国 id / 王国名），时间正序。 */
+    public List<ChronicleRowRecord> chronicle = new ArrayList<>();
+    /** 5 条成就，顺序固定；老档 / 没打过是空表（读档侧一律按未解锁补）。 */
+    public List<AchievementRecord> achievements = new ArrayList<>();
 
     /** Gson 用。 */
     public SimStateRecord() {
@@ -289,6 +318,19 @@ public final class SimStateRecord {
     /** 一场袭城（v5）。阶段与结果都存 ordinal。 */
     public record RaidRecord(int id, int targetCityId, long startDay, int remaining,
                              int stageOrdinal, int outcomeOrdinal) {
+    }
+
+    /** 终局排行榜的一行（v9，item 302）。 */
+    public record ScoreRowRecord(int rank, int polityId, String name, int score,
+                                 int population, int cityCount) {
+    }
+
+    /** 终局编年史的一行（v9，item 302）；{@code kind} 是 {@code SimEventKind} 的 ordinal。 */
+    public record ChronicleRowRecord(long day, int kind, int polityId, String name) {
+    }
+
+    /** 一条成就的解锁状态（v9，item 302）。 */
+    public record AchievementRecord(String id, boolean unlocked, long unlockedDay) {
     }
 
     /** dataVersion 不是 {@link #DATA_VERSION}。调用方接住它、记日志、当没有存档。 */
@@ -460,6 +502,44 @@ public final class SimStateRecord {
                 out.writeInt(nextCreatureId);
                 out.writeInt(nextRaidId);
             }
+
+            // ---- v9：终局 + 成就（item 302；v8 老档写到这儿就结束了）----
+            if (dataVersion >= ENDING_VERSION) {
+                out.writeInt(endingKind);
+                if (endingKind >= 0) {
+                    writeVarLong(out, endingDay);
+                    out.writeInt(endingVictorPolityId);
+                    writeString(out, endingVictorName == null ? "" : endingVictorName);
+                    out.writeInt(endingLastRivalPolityId);
+                    writeString(out, endingLastRivalName == null ? "" : endingLastRivalName);
+                    out.writeInt(endingTopScore);
+                    List<ScoreRowRecord> rows = scoreboard == null ? List.of() : scoreboard;
+                    writeVarInt(out, rows.size());
+                    for (ScoreRowRecord row : rows) {
+                        writeVarInt(out, row.rank());
+                        out.writeInt(row.polityId());
+                        writeString(out, row.name() == null ? "" : row.name());
+                        writeVarInt(out, row.score());
+                        writeVarInt(out, row.population());
+                        writeVarInt(out, row.cityCount());
+                    }
+                    List<ChronicleRowRecord> lines = chronicle == null ? List.of() : chronicle;
+                    writeVarInt(out, lines.size());
+                    for (ChronicleRowRecord row : lines) {
+                        writeVarLong(out, row.day());
+                        out.writeInt(row.kind());
+                        out.writeInt(row.polityId());
+                        writeString(out, row.name() == null ? "" : row.name());
+                    }
+                }
+                List<AchievementRecord> achievementList = achievements == null ? List.of() : achievements;
+                writeVarInt(out, achievementList.size());
+                for (AchievementRecord achievement : achievementList) {
+                    writeString(out, achievement.id());
+                    out.writeBoolean(achievement.unlocked());
+                    writeVarLong(out, achievement.unlockedDay());
+                }
+            }
         } catch (IOException e) {
             throw new IllegalStateException("存档编码失败", e);
         }
@@ -537,6 +617,7 @@ public final class SimStateRecord {
             readColony(in, state);
             readCreatures(in, state);
             readRaids(in, state);
+            readEnding(in, state);
             return state;
         } catch (IOException e) {
             throw new IllegalArgumentException("存档解包失败：" + e.getMessage(), e);
@@ -694,6 +775,67 @@ public final class SimStateRecord {
         }
         state.nextCreatureId = in.readInt();
         state.nextRaidId = in.readInt();
+    }
+
+    /**
+     * 读 v9 才有的终局块与成就块（紧跟袭城块）。
+     * v8 及以前到此结束：终局按「还没打完」（{@code endingKind = -1）、成就空表。
+     */
+    private static void readEnding(DataInputStream in, SimStateRecord state) throws IOException {
+        if (state.dataVersion < ENDING_VERSION) {
+            state.endingKind = -1;
+            state.achievements = new ArrayList<>();
+            return;
+        }
+        state.endingKind = in.readInt();
+        if (state.endingKind >= 0) {
+            state.endingDay = readVarLong(in);
+            state.endingVictorPolityId = in.readInt();
+            state.endingVictorName = readString(in);
+            state.endingLastRivalPolityId = in.readInt();
+            state.endingLastRivalName = readString(in);
+            state.endingTopScore = in.readInt();
+            int rowCount = readVarInt(in);
+            if (rowCount < 0 || rowCount > MAX_POLITIES) {
+                throw new IllegalArgumentException("排行榜行数不合法：" + rowCount);
+            }
+            state.scoreboard = new ArrayList<>(rowCount);
+            for (int i = 0; i < rowCount; i++) {
+                int rank = readVarInt(in);
+                int polityId = in.readInt();
+                String name = readString(in);
+                int score = readVarInt(in);
+                int population = readVarInt(in);
+                int cityCount = readVarInt(in);
+                state.scoreboard.add(new ScoreRowRecord(rank, polityId, name, score, population, cityCount));
+            }
+            int lineCount = readVarInt(in);
+            if (lineCount < 0 || lineCount > MAX_CHRONICLE) {
+                throw new IllegalArgumentException("编年史行数不合法：" + lineCount);
+            }
+            state.chronicle = new ArrayList<>(lineCount);
+            for (int i = 0; i < lineCount; i++) {
+                long day = readVarLong(in);
+                int kind = in.readInt();
+                int polityId = in.readInt();
+                String name = readString(in);
+                state.chronicle.add(new ChronicleRowRecord(day, kind, polityId, name));
+            }
+        } else {
+            state.scoreboard = new ArrayList<>();
+            state.chronicle = new ArrayList<>();
+        }
+        int achievementCount = readVarInt(in);
+        if (achievementCount < 0 || achievementCount > MAX_ACHIEVEMENTS) {
+            throw new IllegalArgumentException("成就条数不合法：" + achievementCount);
+        }
+        state.achievements = new ArrayList<>(achievementCount);
+        for (int i = 0; i < achievementCount; i++) {
+            String id = readString(in, MAX_SPECIES_KEY_BYTES);
+            boolean unlocked = in.readBoolean();
+            long unlockedDay = readVarLong(in);
+            state.achievements.add(new AchievementRecord(id, unlocked, unlockedDay));
+        }
     }
 
     /**

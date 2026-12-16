@@ -96,6 +96,26 @@ public final class SandboxSim implements SimView, SimControl {
      */
     private final Map<Integer, int[]> pendingEliminations = new LinkedHashMap<>();
 
+    /**
+     * item 302：这一局的终局，{@code null} = 还没打完。产生后不再变（冻结），随存档落盘。
+     */
+    private SimEnding ending;
+
+    /**
+     * item 302：5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。
+     * 只记第一次解锁，之后条件不成立也不回退。
+     */
+    private final SimAchievement[] achievements = newAchievements();
+
+    /**
+     * 对局的天数上限（item 302 的 TIME_UP 判定）；{@code 0} = 不限。
+     *
+     * <p>这是<b>规则</b>不是状态，不进存档：{@code SimHost} 每次推进前从
+     * {@code SimRuleSet#maxGameDays()} 现读灌进来（和备战天数一个套路），
+     * 纯 Java 单测自己 {@link #setMaxGameDays(int)}。</p>
+     */
+    private int maxGameDays = SimRules.GAME_DAYS_UNLIMITED;
+
     /** 每座城上次分城是哪天，用来算冷却。 */
     private final Map<Integer, Long> lastExpandDay = new LinkedHashMap<>();
 
@@ -425,6 +445,30 @@ public final class SandboxSim implements SimView, SimControl {
         return diplomacy;
     }
 
+    // ---------------------------------------------------------------- item 302 终局与成就
+
+    /** 这一局的终局，{@code null} = 还没打完。产生后冻结，随存档落盘。 */
+    @Override
+    public SimEnding ending() {
+        return ending;
+    }
+
+    /** 5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。 */
+    @Override
+    public List<SimAchievement> achievements() {
+        return List.of(achievements);
+    }
+
+    /** 对局天数上限（{@code 0} = 不限）。规则层由 {@code SimHost} 灌进来，测试可以直接设。 */
+    public int maxGameDays() {
+        return maxGameDays;
+    }
+
+    /** 设对局天数上限。{@code <= 0} 一律按「不限」（{@link SimRules#GAME_DAYS_UNLIMITED}）。 */
+    public void setMaxGameDays(int maxGameDays) {
+        this.maxGameDays = Math.max(0, maxGameDays);
+    }
+
     // ---------------------------------------------------------------- SimControl
 
     @Override
@@ -699,6 +743,8 @@ public final class SandboxSim implements SimView, SimControl {
         events.clear();
         diplomacy.clear();
         pendingEliminations.clear();
+        ending = null;
+        System.arraycopy(newAchievements(), 0, achievements, 0, SimAchievement.COUNT);
         battleTotal = 0;
         nextCityId = 1;
         nextArmyId = 1;
@@ -793,9 +839,265 @@ public final class SandboxSim implements SimView, SimControl {
         restoreResidents(state);
         restoreColonyTarget(state);
         restoreCreatures(state);
+        restoreEnding(state);
         recomputePolityTroops();
         this.lastAdvanceMillis = System.currentTimeMillis();
     }
+    /** 每座城给排行榜加多少分（item 302：分数 = 总人口 + 城数 × 这个数）。 */
+    public static final int SCORE_PER_CITY = 100;
+
+    /** 大城成就的门槛：人口达到它算「大城」。 */
+    public static final int GREAT_CITY_POPULATION = 1000;
+
+    /** 编年史带多少条（item 302：取最近这段，和界面日志一个口径）。 */
+    private static final int CHRONICLE_ROWS = 60;
+
+    /** 初始化 5 条成就（全部未解锁）。 */
+    private static SimAchievement[] newAchievements() {
+        SimAchievement[] out = new SimAchievement[SimAchievement.COUNT];
+        for (int i = 0; i < out.length; i++) {
+            out[i] = new SimAchievement(SimAchievement.IDS.get(i), false, 0L);
+        }
+        return out;
+    }
+
+    /** 成就在固定顺序里的位置；不认识的 id 直接报出来，不静默吞掉。 */
+    private static int achievementIndex(String id) {
+        int index = SimAchievement.IDS.indexOf(id);
+        if (index < 0) {
+            throw new IllegalArgumentException("没有这条成就：" + id);
+        }
+        return index;
+    }
+
+    /** 记一次成就解锁（只记第一次；已经解锁的不改，包括解锁日）。 */
+    private void unlockAchievement(String id) {
+        int index = achievementIndex(id);
+        if (!achievements[index].unlocked()) {
+            achievements[index] = new SimAchievement(id, true, day);
+        }
+    }
+
+    /**
+     * 每天扫一次的成就（item 302）：人口大城、第一个联盟。
+     *
+     * <p>只扫未解锁的两条：已解锁的直接跳过，不再回头遍历城 / 联盟。</p>
+     */
+    private void updateAchievements() {
+        if (!achievements[achievementIndex(SimAchievement.GREAT_CITY)].unlocked()) {
+            for (City city : cities.values()) {
+                if (city.population >= GREAT_CITY_POPULATION) {
+                    unlockAchievement(SimAchievement.GREAT_CITY);
+                    break;
+                }
+            }
+        }
+        if (!achievements[achievementIndex(SimAchievement.FIRST_ALLIANCE)].unlocked()
+                && !diplomacy.alliances().isEmpty()) {
+            unlockAchievement(SimAchievement.FIRST_ALLIANCE);
+        }
+    }
+
+    /**
+     * 终局判定（item 302）：存活政体只剩 1 个 → {@link SimEnding.Kind#LAST_POLITY}；
+     * 走满天数上限 → {@link SimEnding.Kind#TIME_UP}。产生后冻结，并把时间按停（速度 0）。
+     *
+     * <p>两种条件同一天成立时按 LAST_POLITY 算：只剩一个王国是「打完了」，
+     * 比「时间到了」更贴近玩家看到的结果，也让 TIME_UP 的语义留在多人对局的倒计时上。</p>
+     */
+    private void evaluateEnding() {
+        if (ending != null) {
+            return;
+        }
+        List<SimEnding.ScoreRow> board = scoreboard();
+        if (polities.size() == 1) {
+            int survivorId = polities.keySet().iterator().next();
+            SimEvent lastKill = lastPolityDestroyed();
+            ending = new SimEnding(SimEnding.Kind.LAST_POLITY, day, survivorId,
+                    polityName(survivorId),
+                    lastKill == null ? 0 : lastKill.polityId(), killedName(lastKill),
+                    board.isEmpty() ? 0 : board.get(0).score(), board, chronicle());
+            unlockAchievement(SimAchievement.WORLD_UNITED);
+            setSpeed(0);
+        } else if (maxGameDays > 0 && day >= maxGameDays) {
+            int winnerId = board.isEmpty() ? 0 : board.get(0).polityId();
+            int rivalId = board.size() >= 2 ? board.get(1).polityId() : 0;
+            ending = new SimEnding(SimEnding.Kind.TIME_UP, day, winnerId, nameOrEmpty(winnerId),
+                    rivalId, nameOrEmpty(rivalId),
+                    board.isEmpty() ? 0 : board.get(0).score(), board, chronicle());
+            unlockAchievement(SimAchievement.TIME_SURVIVOR);
+            setSpeed(0);
+        }
+    }
+
+    /**
+     * 排行榜（item 302）：分数 = 总人口 + 城数 × {@link #SCORE_PER_CITY}。
+     *
+     * <p>排序定死：分数降序 → 人口降序 → 王国 id 升序；名次从 1 起。
+     * 同分不并列 —— 名次必须唯一，否则界面上两套口径。</p>
+     */
+    private List<SimEnding.ScoreRow> scoreboard() {
+        List<int[]> rows = new ArrayList<>(polities.size());
+        for (Polity polity : polities.values()) {
+            int population = 0;
+            for (int cityId : polity.cityIds) {
+                City city = cities.get(cityId);
+                if (city != null) {
+                    population += city.population;
+                }
+            }
+            rows.add(new int[]{polity.id, population, polity.cityIds.size()});
+        }
+        rows.sort((a, b) -> {
+            int scoreA = scoreOf(a[1], a[2]);
+            int scoreB = scoreOf(b[1], b[2]);
+            if (scoreA != scoreB) {
+                return Integer.compare(scoreB, scoreA);
+            }
+            if (a[1] != b[1]) {
+                return Integer.compare(b[1], a[1]);
+            }
+            return Integer.compare(a[0], b[0]);
+        });
+        List<SimEnding.ScoreRow> out = new ArrayList<>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            int[] row = rows.get(i);
+            out.add(new SimEnding.ScoreRow(i + 1, row[0], polityName(row[0]),
+                    scoreOf(row[1], row[2]), row[1], row[2]));
+        }
+        return out;
+    }
+
+    /** 一行的分数：总人口 + 城数 × {@link #SCORE_PER_CITY}。 */
+    private static int scoreOf(int population, int cityCount) {
+        return population + cityCount * SCORE_PER_CITY;
+    }
+
+    /**
+     * 编年史（item 302）：事件日志里最近 {@link #CHRONICLE_ROWS} 条，按时间正序。
+     *
+     * <p>{@code kind} 直接存 {@link SimEventKind} 的 ordinal，不新造类型；
+     * 王国名查不到（已经灭国）填 {@code "—"}，不编。</p>
+     */
+    private List<SimEnding.ChronicleRow> chronicle() {
+        List<SimEvent> recent = events.recent(CHRONICLE_ROWS);
+        List<SimEnding.ChronicleRow> out = new ArrayList<>(recent.size());
+        for (SimEvent event : recent) {
+            out.add(new SimEnding.ChronicleRow(event.day(), event.kind().ordinal(),
+                    event.polityId(), nameOrDash(event.polityId())));
+        }
+        return out;
+    }
+
+    /** 最近一条灭国事件（灭国一定在日志末尾，倒着扫一次就够）。 */
+    private SimEvent lastPolityDestroyed() {
+        List<SimEvent> recent = events.recent(EventLog.MAX_EVENTS);
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            if (recent.get(i).kind() == SimEventKind.POLITY_DESTROYED) {
+                return recent.get(i);
+            }
+        }
+        return null;
+    }
+
+    /** 灭国事件里被灭方的名字（{@code flushEliminations} 记的第 0 个参数）；读不到给空串。 */
+    private static String killedName(SimEvent event) {
+        if (event == null) {
+            return "";
+        }
+        Object[] params = event.params();
+        return params.length > 0 && params[0] != null ? String.valueOf(params[0]) : "";
+    }
+
+    /** 王国名，id 是 0（没这一项）时给空串。 */
+    private String nameOrEmpty(int polityId) {
+        return polityId <= 0 ? "" : polityName(polityId);
+    }
+
+    /** 王国名，查不到（已经灭国）给 {@code "—"}，不许编。 */
+    private String nameOrDash(int polityId) {
+        Polity polity = polities.get(polityId);
+        return polity == null ? "—" : polity.name;
+    }
+
+    /** 把终局与成就摊平进存档（v9 块，放最后）。 */
+    private void exportEnding(SimStateRecord state) {
+        if (ending == null) {
+            state.endingKind = -1;
+        } else {
+            state.endingKind = ending.kind().ordinal();
+            state.endingDay = ending.day();
+            state.endingVictorPolityId = ending.victorPolityId();
+            state.endingVictorName = ending.victorName();
+            state.endingLastRivalPolityId = ending.lastRivalPolityId();
+            state.endingLastRivalName = ending.lastRivalName();
+            state.endingTopScore = ending.topScore();
+            List<SimStateRecord.ScoreRowRecord> rows =
+                    new ArrayList<>(ending.scoreboard().size());
+            for (SimEnding.ScoreRow row : ending.scoreboard()) {
+                rows.add(new SimStateRecord.ScoreRowRecord(row.rank(), row.polityId(), row.name(),
+                        row.score(), row.population(), row.cityCount()));
+            }
+            state.scoreboard = rows;
+            List<SimStateRecord.ChronicleRowRecord> lines =
+                    new ArrayList<>(ending.chronicle().size());
+            for (SimEnding.ChronicleRow row : ending.chronicle()) {
+                lines.add(new SimStateRecord.ChronicleRowRecord(row.day(), row.kind(),
+                        row.polityId(), row.name()));
+            }
+            state.chronicle = lines;
+        }
+        state.achievements = new ArrayList<>(SimAchievement.COUNT);
+        for (SimAchievement achievement : achievements) {
+            state.achievements.add(new SimStateRecord.AchievementRecord(
+                    achievement.id(), achievement.unlocked(), achievement.unlockedDay()));
+        }
+    }
+
+    /**
+     * 灌回终局与成就（v9）。
+     *
+     * <p>v8 及以前的存档没有这一段：终局按「还没打完」处理，5 条成就全未解锁。
+     * 手改档写了不认识的成就 id / 越界的终局类型，按「这条不要」处理，不影响整份存档。</p>
+     */
+    private void restoreEnding(SimStateRecord state) {
+        if (state.dataVersion < SimStateRecord.ENDING_VERSION) {
+            ending = null;
+            return;
+        }
+        if (state.achievements != null) {
+            for (SimStateRecord.AchievementRecord record : state.achievements) {
+                int index = SimAchievement.IDS.indexOf(record.id());
+                if (index < 0) {
+                    continue;
+                }
+                achievements[index] = new SimAchievement(record.id(), record.unlocked(),
+                        record.unlockedDay());
+            }
+        }
+        SimEnding.Kind[] kinds = SimEnding.Kind.values();
+        if (state.endingKind < 0 || state.endingKind >= kinds.length) {
+            ending = null;
+            return;
+        }
+        List<SimEnding.ScoreRow> board = new ArrayList<>();
+        if (state.scoreboard != null) {
+            for (SimStateRecord.ScoreRowRecord row : state.scoreboard) {
+                board.add(new SimEnding.ScoreRow(row.rank(), row.polityId(), row.name(), row.score(),
+                        row.population(), row.cityCount()));
+            }
+        }
+        List<SimEnding.ChronicleRow> lines = new ArrayList<>();
+        if (state.chronicle != null) {
+            for (SimStateRecord.ChronicleRowRecord row : state.chronicle) {
+                lines.add(new SimEnding.ChronicleRow(row.day(), row.kind(), row.polityId(), row.name()));
+            }
+        }
+        ending = new SimEnding(kinds[state.endingKind], state.endingDay, state.endingVictorPolityId,
+                state.endingVictorName, state.endingLastRivalPolityId, state.endingLastRivalName,
+                state.endingTopScore, board, lines);
+    }
+
 
     /**
      * 把存档里的落点灌回来。老档（v4 及以前）没有这一段，读出来 {@code colonyPolityId <= 0}，
@@ -906,6 +1208,8 @@ public final class SandboxSim implements SimView, SimControl {
         // 顺序与 SimStateRecord#encode 一致：先 v5 的殖民落点，再 v7 的野兽表与袭城表。
         exportColonyTarget(state);
         exportCreatures(state);
+        // 顺序与 SimStateRecord#encode 一致：终局 + 成就是 v9 的最后一块。
+        exportEnding(state);
         return state;
     }
 
@@ -1925,6 +2229,11 @@ public final class SandboxSim implements SimView, SimControl {
         // 野兽的伤亡才改名册，同一天里两处不会互相覆盖。顺序固定是为了确定性，不许往前挪。
         creatureTicks++;
         creatures.tick(this, creatureTicks);
+
+        // ⑩ 成就与终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
+        // 同一天里不会判到半截状态。
+        updateAchievements();
+        evaluateEnding();
     }
 
     // ---------------------------------------------------------------- ① 城市日常
@@ -2951,6 +3260,11 @@ public final class SandboxSim implements SimView, SimControl {
             emit(SimEventKind.POLITY_DESTROYED, id, killerId, x, z,
                     SimEvent.KEY_POLITY_DESTROYED, polity.name,
                     killerId > 0 ? polityName(killerId) : "不明军队");
+
+            // item 302：亲手灭国的成就只记第一次（凶手 id > 0 才算「亲手」）
+            if (killerId > 0) {
+                unlockAchievement(SimAchievement.WAR_VICTOR);
+            }
         }
     }
 
@@ -3030,6 +3344,10 @@ public final class SandboxSim implements SimView, SimControl {
         private final List<SimView.AllianceColor> alliances;
         /** 军队每天走几格。 */
         private final int marchSpeed;
+        /** 这一局的终局（item 302）：{@code null} = 还没打完。 */
+        private final SimEnding ending;
+        /** 5 条成就的解锁状态，顺序固定见 {@link SimAchievement#IDS}。 */
+        private final List<SimAchievement> achievements;
 
         Snap(SandboxSim sim) {
             this.day = sim.day;
@@ -3053,6 +3371,9 @@ public final class SandboxSim implements SimView, SimControl {
             this.events = sim.events.recent(EventLog.MAX_EVENTS);
             this.eventsAdded = sim.events.addedCount();
             this.alliances = List.copyOf(sim.alliances());
+            // item 302：终局与成就也冻结一份（SimEnding 内部列表已不可变，直接引用不会串）
+            this.ending = sim.ending;
+            this.achievements = List.copyOf(sim.achievements());
         }
 
         @Override
@@ -3164,6 +3485,16 @@ public final class SandboxSim implements SimView, SimControl {
         @Override
         public int marchSpeed() {
             return marchSpeed;
+        }
+
+        @Override
+        public SimEnding ending() {
+            return ending;
+        }
+
+        @Override
+        public List<SimAchievement> achievements() {
+            return achievements;
         }
 
         /** 快照自己的新城间距，测试与调试面板用。 */

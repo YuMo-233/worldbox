@@ -1,4 +1,5 @@
-package com.yumo233.worldbox.net;
+
+package com.yumo233.worldbox.net;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -21,6 +22,8 @@ import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimEnding;
 import com.yumo233.worldbox.sim.SimRules;
 import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.sim.Stance;
@@ -67,9 +70,11 @@ public final class SimSnapshot {
      *       **v11 只认 v11**，旧版本同样明确拒绝；
      * v12：末尾追加整张棋盘的野兽位置表（{@link CreatureInfo}）。野兽实体只在玩家
      *       {@code ACTIVE_RADIUS} 格内实体化，俯瞰时客户端看不到远处的活物 —— 这一块由
-     *       服务端直接按野兽表出点。**v12 只认 v12**。</p>
-     */
-    public static final int VERSION = 12;
+     *       服务端直接按野兽表出点。**v12 只认 v12**。
+     * v13：末尾追加终局（{@link #ending()}，还没打完是 null）与 5 条成就
+     *       （{@link #achievements()}，顺序固定），item 302。**v13 只认 v13**，旧版本一律拒绝。</p>
+    */
+public static final int VERSION = 13;
 
     /** 上帝工具权限位（v8，flags bit10）；bit8-9 被对局阶段占了。 */
     public static final int FLAG_GOD_ALLOWED = 1 << 10;
@@ -91,6 +96,8 @@ public final class SimSnapshot {
     public static final int MAX_GOD_RECENTS = 9;
     /** 单条事件最多带几个文案参数。 */
     public static final int MAX_PARAMS_PER_EVENT = 8;
+    /** 一份快照最多带多少条成就（v13）：现在是 5 条，留点余量给以后加的成就。 */
+    public static final int MAX_ACHIEVEMENTS_IN_SNAPSHOT = 64;
 
     /**
      * 一份快照里最多带多少个居民（v6）。只放<b>活跃集</b>（沙盘里玩家周围
@@ -358,6 +365,12 @@ public final class SimSnapshot {
     /** 联盟取色表（v10）：allianceId 升序、去重，最多 {@link #MAX_ALLIANCES} 条。 */
     private final List<AllianceInfo> alliances;
 
+    /** 这一局的终局（v12，item 302）：{@code null} = 还没打完。 */
+    private final SimEnding ending;
+
+    /** 5 条成就的解锁状态（v12，item 302），顺序固定见 {@link SimAchievement#IDS}。 */
+    private final List<SimAchievement> achievements;
+
     /**
      * 收这份快照的玩家能不能用上帝工具（v8，只读）。按人算，同一个服务端同一 tick
      * 可能给不同玩家发不同值的快照（见 {@code SimSyncService}）。
@@ -451,7 +464,7 @@ public final class SimSnapshot {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, List.of(),
-                alliances);
+                alliances, null, List.of());
     }
 
     /** v7 老构造：没有上帝工具权限位（按 false）。 */
@@ -479,7 +492,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, allowed, godRecents,
-                alliances);
+                alliances, ending, achievements);
         // v12：按人复制时把野兽表带上（它不是按人算的，但复制会走同一个构造）
         copy.creatures = creatures;
         return copy;
@@ -499,7 +512,7 @@ public final class SimSnapshot {
         return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, clean,
-                alliances);
+                alliances, ending, achievements);
     }
 
     /**
@@ -520,7 +533,7 @@ public final class SimSnapshot {
         return new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances);
+                alliances, ending, achievements);
     }
 
     /**
@@ -536,7 +549,7 @@ public final class SimSnapshot {
         SimSnapshot copy = new SimSnapshot(day, speed, size, nextTickInMillis, selectedKind, selectedId,
                 hud, labels, territory, territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed,
                 polities, cities, armies, events, phase, stances, wars, residents, godAllowed, godRecents,
-                alliances);
+                alliances, ending, achievements);
         copy.creatures = clean.size() > MAX_CREATURES_IN_SNAPSHOT
                 ? clean.subList(0, MAX_CREATURES_IN_SNAPSHOT) : clean;
         return copy;
@@ -552,7 +565,8 @@ public final class SimSnapshot {
                         @SuppressWarnings("unused") boolean assign) {
         this(day, speed, size, nextTickInMillis, selectedKind, selectedId, hud, labels, territory,
                 territoryOutline, armiesOn, territoryBeam, panel, log, marchSpeed, polities, cities, armies,
-                events, phase, stances, wars, residents, godAllowed, List.of(), List.of());
+                events, phase, stances, wars, residents, godAllowed, List.of(), List.of(),
+                null, List.of());
     }
 
     private SimSnapshot(long day, int speed, int size, long nextTickInMillis,
@@ -562,7 +576,8 @@ public final class SimSnapshot {
                         List<PolityInfo> polities, List<CityInfo> cities, List<ArmyInfo> armies,
                         List<EventInfo> events, int phase, List<StanceInfo> stances,
                         List<WarInfo> wars, List<ResidentInfo> residents, boolean godAllowed,
-                        List<String> godRecents, List<AllianceInfo> alliances) {
+                        List<String> godRecents, List<AllianceInfo> alliances,
+                        SimEnding ending, List<SimAchievement> achievements) {
         this.day = day;
         this.speed = speed;
         this.size = size;
@@ -589,6 +604,9 @@ public final class SimSnapshot {
         this.residents = clipResidents(residents);
         this.godAllowed = godAllowed;
         this.godRecents = clipRecents(godRecents);
+        // item 302：终局与成就（v12）。成就顺序由服务端定死，客户端只按列表画。
+        this.ending = ending;
+        this.achievements = achievements == null ? List.of() : List.copyOf(achievements);
     }
 
     /** 快捷栏顺序只留前 {@link #MAX_GOD_RECENTS} 条，并丢掉空串 / 重复项。 */
@@ -739,7 +757,8 @@ public final class SimSnapshot {
         return new SimSnapshot(view.day(), view.speed(), view.size(), view.nextTickInMillis(),
                 selectedKind, selectedId, hud, labels, territory, territoryOutline, armiesOn,
                 territoryBeam, panel, log, view.marchSpeed(), pol, cts, arms, eventsOf(view),
-                ordinal, stancesOf(view), wars, residents, false, alk);
+                ordinal, stancesOf(view), wars, residents, false, List.of(), alk,
+                view.ending(), view.achievements());
     }
 
     /** v6：再带对局阶段和非和平关系（AI 参谋上下文用；居民活跃集给空表，服务端要居民走上面那个重载）。 */
@@ -857,6 +876,12 @@ public final class SimSnapshot {
 
     /** 联盟取色表（v10）：allianceId 升序、去重。 */
     public List<AllianceInfo> alliances() { return alliances; }
+
+    /** 这一局的终局（v12，item 302）；还没打完返回 {@code null}。 */
+    public SimEnding ending() { return ending; }
+
+    /** 5 条成就的解锁状态（v12，item 302），顺序固定见 {@link SimAchievement#IDS}。 */
+    public List<SimAchievement> achievements() { return achievements; }
 
     /** 这两国现在是不是交战状态（战场描红与战斗痕迹筛选用）。 */
     public boolean atWar(int polityA, int polityB) {
@@ -1199,6 +1224,41 @@ public final class SimSnapshot {
             out.writeFloat(c.x());
             out.writeFloat(c.z());
         }
+        // v13：终局 + 成就（item 302，放最后）
+        if (ending == null) {
+            out.writeBoolean(false);
+        } else {
+            out.writeBoolean(true);
+            writeVarInt(out, ending.kind().ordinal());
+            out.writeLong(ending.day());
+            writeVarInt(out, ending.victorPolityId());
+            writeString(out, ending.victorName() == null ? "" : ending.victorName());
+            writeVarInt(out, ending.lastRivalPolityId());
+            writeString(out, ending.lastRivalName() == null ? "" : ending.lastRivalName());
+            writeVarInt(out, ending.topScore());
+            writeVarInt(out, ending.scoreboard().size());
+            for (SimEnding.ScoreRow row : ending.scoreboard()) {
+                writeVarInt(out, row.rank());
+                writeVarInt(out, row.polityId());
+                writeString(out, row.name() == null ? "" : row.name());
+                writeVarInt(out, row.score());
+                writeVarInt(out, row.population());
+                writeVarInt(out, row.cityCount());
+            }
+            writeVarInt(out, ending.chronicle().size());
+            for (SimEnding.ChronicleRow row : ending.chronicle()) {
+                out.writeLong(row.day());
+                writeVarInt(out, row.kind());
+                writeVarInt(out, row.polityId());
+                writeString(out, row.name() == null ? "" : row.name());
+            }
+        }
+        writeVarInt(out, achievements.size());
+        for (SimAchievement achievement : achievements) {
+            writeString(out, achievement.id());
+            out.writeBoolean(achievement.unlocked());
+            out.writeLong(achievement.unlockedDay());
+        }
     }
 
 
@@ -1219,10 +1279,10 @@ public final class SimSnapshot {
         }
     }
 
-    /**
-     * 格式核心（唯一一份）：按当前版本的顺序从任意 {@link DataInput} 解回快照。
-     *
-     * <p>{@link #decode(byte[])} 与 net 包里的 ByteBuf 适配器共用这一份。</p>
+   /**
+    * 格式核心（唯一一份）：按当前版本的顺序从任意 {@link DataInput} 解回快照。
+    *
+    * <p>{@link #decode(byte[])} 与 net 包里的 ByteBuf 适配器共用这一份。</p>
      */
     static SimSnapshot readFrom(DataInput in) throws IOException {
         int magic = in.readInt();
@@ -1405,11 +1465,55 @@ public final class SimSnapshot {
             boolean wolf = in.readBoolean();
             creatures.add(new CreatureInfo(wolf, in.readFloat(), in.readFloat()));
         }
+        // v13：终局 + 成就（item 302，放最后）
+        SimEnding ending = null;
+        if (in.readBoolean()) {
+            int kindOrdinal = readVarInt(in);
+            long endingDay = in.readLong();
+            int victorPolityId = readVarInt(in);
+            String victorName = readString(in);
+            int lastRivalPolityId = readVarInt(in);
+            String lastRivalName = readString(in);
+            int topScore = readVarInt(in);
+            int rowCount = readVarInt(in);
+            if (rowCount < 0 || rowCount > MAX_POLITIES) {
+                throw new IllegalArgumentException("worldbox 快照排行榜行数越界: " + rowCount);
+            }
+            List<SimEnding.ScoreRow> scoreboard = new ArrayList<>(rowCount);
+            for (int i = 0; i < rowCount; i++) {
+                scoreboard.add(new SimEnding.ScoreRow(readVarInt(in), readVarInt(in), readString(in),
+                        readVarInt(in), readVarInt(in), readVarInt(in)));
+            }
+            int lineCount = readVarInt(in);
+            if (lineCount < 0 || lineCount > MAX_EVENTS_IN_SNAPSHOT) {
+                throw new IllegalArgumentException("worldbox 快照编年史行数越界: " + lineCount);
+            }
+            List<SimEnding.ChronicleRow> chronicle = new ArrayList<>(lineCount);
+            for (int i = 0; i < lineCount; i++) {
+                chronicle.add(new SimEnding.ChronicleRow(in.readLong(), readVarInt(in),
+                        readVarInt(in), readString(in)));
+            }
+            SimEnding.Kind[] kinds = SimEnding.Kind.values();
+            if (kindOrdinal < 0 || kindOrdinal >= kinds.length) {
+                throw new IllegalArgumentException("worldbox 快照终局类型越界: " + kindOrdinal);
+            }
+            ending = new SimEnding(kinds[kindOrdinal], endingDay, victorPolityId, victorName,
+                    lastRivalPolityId, lastRivalName, topScore, scoreboard, chronicle);
+        }
+        int achievementCount = readVarInt(in);
+        if (achievementCount < 0 || achievementCount > MAX_ACHIEVEMENTS_IN_SNAPSHOT) {
+            throw new IllegalArgumentException("worldbox 快照成就条数越界: " + achievementCount);
+        }
+        List<SimAchievement> achievements = new ArrayList<>(achievementCount);
+        for (int i = 0; i < achievementCount; i++) {
+            achievements.add(new SimAchievement(readString(in), in.readBoolean(), in.readLong()));
+        }
+
         SimSnapshot decoded = new SimSnapshot(day, speed, size, nextTick, selectedKind, selectedId,
                 (flags & 1) != 0, (flags & 2) != 0, (flags & 4) != 0, (flags & 16) != 0,
                 (flags & 8) != 0, (flags & 32) != 0, (flags & 64) != 0, (flags & 128) != 0,
                 marchSpeed, polities, cities, armies, events, phase, stances, wars, residents,
-                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances);
+                (flags & FLAG_GOD_ALLOWED) != 0, recents, alliances, ending, achievements);
         decoded.creatures = List.copyOf(creatures);
         return decoded;
     }
