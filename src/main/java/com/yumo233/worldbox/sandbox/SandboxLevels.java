@@ -33,6 +33,7 @@ import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.entity.EntityPersistentStorage;
 import net.minecraft.world.level.entity.PersistentEntitySectionManager;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.storage.DerivedLevelData;
@@ -87,6 +88,10 @@ public final class SandboxLevels {
     /** 反射找 {@code ServerLevel.entityManager} 用的缓存（按类型找，字段名换映射也不失效）。 */
     private static Field entityManagerField;
     private static boolean entityManagerProbed;
+
+    /** 反射找 {@code PersistentEntitySectionManager.permanentStorage} 用的缓存（同上，按类型找）。 */
+    private static Field entityStorageField;
+    private static boolean entityStorageProbed;
 
     /**
      * 关旧层最多等多久（毫秒）；超时就认定这条关层卡死了，记一笔继续重建。
@@ -376,6 +381,15 @@ public final class SandboxLevels {
      * {@link #closeQuietly(ServerLevel)} 里、在服务器线程上关过了，支线线程再关会再撞 C2ME 的
      * “Async update chunks”。实体管理器是 {@code ServerLevel} 的私有字段、原版没有公开访问器，
      * 这里按类型反射拿（同 {@link #sharedAccess(MinecraftServer)} 的取法，字段名换映射也不失效）。</p>
+     *
+     * <p><b>也不能调 {@code manager.close()}</b>：它的第一步是 {@code saveAll()}，而 {@code saveAll()}
+     * 会先 {@code processPendingLoads()}，把待加载实体走 {@code ChunkMap.addEntity} 挂进追踪表；
+     * C2ME 的 {@code preventAsyncEntityLoad} 同样要求跑在服务器线程上，支线线程一调就抛
+     * {@code ConcurrentModificationException: Async entity load}，后面的
+     * {@code permanentStorage.close()} 也就没执行，实体存储（含它的 IOWorker 线程与区域文件句柄）
+     * 仍旧漏在堆里。沙盘这一层马上连目录一起删掉，实体数据本来就不需要落盘，所以这里跳过
+     * {@code saveAll()}，直接反射取 {@code permanentStorage} 关掉它（{@code EntityStorage.close()}
+     * → {@code SimpleRegionStorage.close()} → {@code IOWorker.close()}，会停掉它自己的写线程）。</p>
      */
     private static void closeEntityStorage(ServerLevel level) throws IOException {
         PersistentEntitySectionManager<?> manager = entityManager(level);
@@ -383,7 +397,42 @@ public final class SandboxLevels {
             LOGGER.warn("[worldbox] 拿不到旧沙盘层的实体管理器，实体存储交给进程退出回收");
             return;
         }
-        manager.close();
+        EntityPersistentStorage<?> storage = entityStorage(manager);
+        if (storage == null) {
+            LOGGER.warn("[worldbox] 拿不到旧沙盘层的实体存储，实体存储交给进程退出回收");
+            return;
+        }
+        storage.close();
+    }
+
+    /**
+     * 反射拿 {@code PersistentEntitySectionManager.permanentStorage}。
+     *
+     * <p>同 {@link #entityManager(ServerLevel)}：字段名换映射也不失效，按类型找。找不到就返回 null。</p>
+     */
+    private static EntityPersistentStorage<?> entityStorage(PersistentEntitySectionManager<?> manager) {
+        if (!entityStorageProbed) {
+            entityStorageProbed = true;
+            for (Field field : PersistentEntitySectionManager.class.getDeclaredFields()) {
+                if (field.getType() == EntityPersistentStorage.class) {
+                    try {
+                        field.setAccessible(true);
+                        entityStorageField = field;
+                    } catch (Throwable t) {
+                        LOGGER.warn("[worldbox] 拿不到实体管理器的存储字段（{}）", t.toString());
+                    }
+                    break;
+                }
+            }
+        }
+        if (entityStorageField == null) {
+            return null;
+        }
+        try {
+            return (EntityPersistentStorage<?>) entityStorageField.get(manager);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private static PersistentEntitySectionManager<?> entityManager(ServerLevel level) {
