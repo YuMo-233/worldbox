@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Item 200 云端场景：上帝面板的「有权限常驻 / 没权限不显示 / 点一下真放出灾」。
+# Item 200 云端场景：上帝面板（Item 249 起拆两档——显示设置栏对所有人开，上帝段收权限）。
 #
 # 判据不读像素，只读游戏状态与日志（UI 交互逻辑档）：
 #   - 面板显隐读 `/worldbox godpanel` 的日志读数（来源=AUI / 无）与 god-hitbox 命中框日志；
@@ -240,6 +240,15 @@ god_hitbox() { # id -> "cx cy"（屏幕坐标）
       n=$(printf '%s' "$1" | sed 's/^god-slot-//')
       printf '%s' "$n" | grep -qE '^[0-9]+$' || return 1
       r=$(rect_of "#god-slot-$((n - 1))") || return 1
+      set -- $r
+      awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" \
+        'BEGIN { printf "%d %d\n", int(x + w/2 + 0.5), int(y + h/2 + 0.5) }'
+      ;;
+    god-layer-*|god-toggle-*)
+      # Item 249：显示设置栏按钮（图层三选一 / 名牌 / HUD 开关）也是面板里的普通元素，
+      # 探针白名单已把它们的 id 放进去，这里直接读真实屏幕矩形喂 tap。
+      local r
+      r=$(rect_of "#$1") || return 1
       set -- $r
       awk -v x="$1" -v y="$2" -v w="$3" -v h="$4" \
         'BEGIN { printf "%d %d\n", int(x + w/2 + 0.5), int(y + h/2 + 0.5) }'
@@ -497,6 +506,15 @@ probe_rects() {
 }
 # 当前这批 RECT 行（快照）；没探过就返回空
 rect_lines() { [ -s "${RECT_SNAP:-}" ] && cat "$RECT_SNAP" || true; }
+# 命中框计数口径（与 D 段一致，见 G516c）：探针会给 CSS 隐藏（wb-hidden）的子元素也发矩形，
+# 那些 w=0 / h=0，不能算命中框。count_rects_nz 返回零面积过滤后的条数，count_rects_pre 返回过滤前的条数
+# （判据里两个都写出来，免得「隐藏了」和「根本没排」看起来一样）。
+count_rects_nz() { # <grep 正则>
+  printf '%s\n' "$(rect_lines)" | grep -aE "$1" | grep -avE 'w=0(\.[0-9]+)? |h=0(\.[0-9]+)? ' | wc -l | tr -d ' '
+}
+count_rects_pre() { # <grep 正则>
+  printf '%s\n' "$(rect_lines)" | grep -acE "$1" || true
+}
 # 取一块元素的矩形（GUI 坐标）→ "x y w h"，取不到返回非零
 rect_of() { # <el 标签（含 #）>
   local line x y w h
@@ -690,13 +708,23 @@ echo "== 断言 A：有权限时面板常驻显示（分类 + 能力按钮都在
 # 面板画什么按视角段分（主人定的口径）：俯瞰段才画分类 tab + 全部按钮，近景（3D）段只画 9 格快捷栏。
 # 所以「完整面板」这一组必须先**强制回俯瞰段** —— 前面把玩家 tp 到城上方 130 高，那是近景段。
 # 口子是客户端的 `/worldbox view force overview`（`view overview` 那个简写不存在，走 clientcommand 会回 unknown_command）。
+# C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
 cli '/worldbox view force overview' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
 done
+
+echo "== 断言 C：从面板点一下真的放出了灾 =="
+# 放火要点在有料的地方：先站到城正上方垂直下看，pick 一定落在这座城上（城是干的实心方块）
 note "  A 段前视角段：$(god_info | grep -oE '视角段=[A-Z]+' | head -1)"
 srv '/worldbox game rule godToolsEnabled false'
+# C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
+cli '/worldbox view force overview' >/dev/null
+for i in $(seq 1 20); do
+  client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
+  sleep 1
+done
 sleep 1
 srv '/op Alex'
 sleep 1
@@ -781,43 +809,79 @@ if [ -n "$A_RECT" ]; then
   crop_closeup god-panel-allowed "$OUT/god-panel-allowed.png" "$(gui_scale)" "$RX" "$RY" "$RW" "$RH"
 fi
 
-echo "== 断言 B：没权限时整块不显示（同一机位对照） =="
+echo "== 断言 B：没权限时只留显示设置栏（面板不拆、上帝段全藏） =="
 A_MARK=$(client_log | wc -l)
 srv '/deop Alex'
 sleep 1
 GOD_B=$(god_info)
 note "  B 段面板读数：$GOD_B"
-if printf '%s' "$GOD_B" | grep -q "来源=无"; then
-  note "PASS B 没权限时面板读数是「来源=无」（文档被拆掉，不是画一块空的）"
+if printf '%s' "$GOD_B" | grep -q "来源=AUI"; then
+  note "PASS B 没权限时面板不拆（读数仍是来源=AUI，显示设置栏对所有人开）"
 else
-  note "FAIL B 没权限时面板还在（读数为 $GOD_B）"
+  note "FAIL B 没权限时面板被拆掉了（读数为 $GOD_B，期望来源=AUI）"
 fi
-# 产品不打 god-hitbox 行（实测 0 条），拿它数命中框永远是 0 —— 假绿。改成真探一次 RECT，
-# 数 el=wb-god 的条数：面板拆掉了，探针就不该再打出任何上帝面板元素。
+# 探针一次数命中框：上帝段（分类 tab / 能力格 / 快捷栏格）应一条都没有，
+# 显示设置栏（图层三选一 + 两个开关）应五条都在。两套元素名不同，分开数才不会互相顶替。
 if probe_rects; then
-  # 命中框的元素名两套：面板本体是 el=wb-god*，快捷栏格是 el=god-slot-N。
-  # 只数 wb-god 会把格子漏掉，面板真被拆了也可能因为「条数 0」碰巧对。
-  NEWBOX=$(rect_lines | grep -acE 'el=(wb-god|god-slot-)' || true)
-  note "  B 段新打出的命中框条数 = ${NEWBOX:-0}（应为 0）"
+  GODB_PRE=$(count_rects_pre 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  GODB=$(count_rects_nz 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  SETB=$(count_rects_nz 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)')
+  note "  B 段上帝段命中框条数 = ${GODB:-0}（应为 0；过滤前 ${GODB_PRE:-0} 条都是 w=0/h=0 的隐藏元素，不算命中框）"
+  note "  B 段显示设置栏命中框条数 = ${SETB:-0}（应为 5）"
 else
+  GODB=""
+  SETB=""
   note "  【失败】B 段 RECT 探针超时：命中框条数测不出（不是 0）"
 fi
-DETACH=$(client_log | tail -n +"$A_MARK" | grep -ac '上帝面板已拆下')
-note "  B 段「已拆下」日志条数 = $DETACH"
-shot "god-panel-denied"
+# mode=display 这行是**按指纹去重**的（档位/图层/开关没变就不重打）：deop 前后档位一致，B 段不会再打一行。
+# 所以搜全量客户端日志取最后一条，而不是限在 A_MARK 之后的窗口（那会把这条更早的真实读数排掉）。
+DISP_MODE=$(client_log | grep -aF '[worldbox] [godpanel] mode=display' | tail -1)
+note "  B 段显示设置读数：$DISP_MODE"
+shot "god-panel-settings-only"
 
-echo "== 断言 C：从面板点一下真的放出了灾 =="
-# 放火要点在有料的地方：先站到城正上方垂直下看，pick 一定落在这座城上（城是干的实心方块）
+echo "== 断言 E：非 god 玩家在暂停菜单里照样看得到设置栏并点得动 =="
+# 面板文档不是 persistent，AUI 只在「无界面」时自画；暂停时由 GodPanelPauseOverlay 在
+# ScreenEvent.Render.Post 里补画同一块文档，这条断言读的就是那一行 pause=shown。
+PAUSE_MARK=$(client_log | wc -l)
+note "  投 ESCAPE 开暂停菜单 => $(h_post "$B_PORT" /api/input/key '{"key":"ESCAPE"}' 2>&1 | tr -d '\n')"
+sleep 2
+if client_log | tail -n +"$PAUSE_MARK" | grep -aqF '[worldbox] [godpanel] pause=shown'; then
+  note "PASS E 暂停菜单里面板被补画出来（[godpanel] pause=shown 日志）"
+else
+  note "FAIL E 暂停菜单里没看到面板补画（[godpanel] pause=shown 日志缺失）"
+fi
+shot "god-panel-pause"
+if probe_rects; then
+  PAUSE_SET=$(count_rects_nz 'el=#god-layer-(kingdom|alliance|war)|el=#god-toggle-(hud|labels)')
+  PAUSE_GOD_PRE=$(count_rects_pre 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  PAUSE_GOD=$(count_rects_nz 'el=(wb-god-cell|wb-god-cat|#god-slot-)')
+  note "  E 段暂停里设置栏命中框条数 = ${PAUSE_SET:-0}（应为 5）"
+  note "  E 段暂停里上帝段命中框条数 = ${PAUSE_GOD:-0}（应为 0；过滤前 ${PAUSE_GOD_PRE:-0} 条都是 w=0/h=0 的隐藏元素，不算命中框）"
+else
+  PAUSE_SET=""
+  PAUSE_GOD=""
+  note "  【失败】E 段暂停时 RECT 探针超时：命中框条数测不出"
+fi
+LAYER_MARK=$(client_log | wc -l)
+tap_elem "god-layer-alliance" "图层 同盟" || note "  【提示】点图层按钮没回 ok，下面只按日志判断"
+sleep 1
+LAYER_LINE=$(client_log | tail -n +"$LAYER_MARK" | grep -aF '[worldbox] [maplayer] layer=' | tail -1)
+note "  E 段点「同盟」后的图层读数：$LAYER_LINE"
+note "  投 ESCAPE 关暂停菜单 => $(h_post "$B_PORT" /api/input/key '{"key":"ESCAPE"}' 2>&1 | tr -d '\n')"
+sleep 1
+
 srv "/execute as @a at @s run tp @s $CITY_X 120 $CITY_Z 0 90"
 sleep 2
 srv '/op Alex'
 sleep 1
-# C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
+
 cli '/worldbox view force overview' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
 done
+echo "== 断言 C：从面板点一下真的放出了灾 =="
+# 放火要点在有料的地方：先站到城正上方垂直下看，pick 一定落在这座城上（城是干的实心方块）
 wait_panel_ready C
 GOD_C=$(god_info)
 note "  C 段面板读数：$GOD_C"

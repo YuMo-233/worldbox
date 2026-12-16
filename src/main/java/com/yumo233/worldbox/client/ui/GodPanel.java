@@ -32,17 +32,20 @@ import com.yumo233.worldbox.god.GodRecents;
 import com.yumo233.worldbox.net.GodActionPayload;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
+import com.yumo233.worldbox.net.SimUiFlagPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.yumoai.api.AuiPaths;
 
 /**
  * 上帝面板（Item 200 第三块）：沙盘里常驻的一小块 HUD，把本仓已有的上帝能力摆到鼠标底下。
  *
- * <p><b>显隐判定只有一行</b>：{@link #tick()} 里
- * {@code if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) { detach(); return; }}
- * —— {@code SimSnapshot.godAllowed()} 是服务端按人推的「本局房主 / 规则卡口径」（见
- * {@code SimSyncService.forPlayer}）。没权限时整个文档被拆掉，<b>不画任何占位空面板</b>，
- * 这正是主人定的口径第二条。</p>
+ * <p><b>显隐判定分两档（Item 249）</b>：{@link #tick()} 里先算
+ * {@code visible = snapshot != null && snapshot.hud()}，再算
+ * {@code godActions = visible && snapshot.godAllowed()}。{@code SimSnapshot.godAllowed()} 是
+ * 服务端按人推的「本局房主 / 规则卡口径」（见 {@code SimSyncService.forPlayer}）：没权限的人
+ * <b>不再整块拆面板</b>，而是只留显示设置栏（图层三选一 / 图例 / 名牌 / HUD 开关），
+ * 上帝分类 tab、能力格、快捷栏、回话行全部挂 {@code wb-hidden}（不删节点，也不给它命中框）。
+ * HUD 关掉时才整份拆掉，<b>不画任何占位空面板</b>。</p>
  *
  * <p><b>按钮点击不靠 AUI 事件</b>：AUI 1.3.2 的平面文档只在 {@code screen == null} 时绘制，
  * 元素输入只挂界面事件层，游戏里的鼠标分发不到元素上（这条坑 {@code PlacementConfirmHud}
@@ -88,6 +91,14 @@ public final class GodPanel {
     private static Box lastPlaced;
     /** 上一次打日志的框快照指纹，变了才重打。 */
     private static String boxesDump = "";
+    /** Item 249：当前这一份快照上「上帝能力段」该不该出现（= 有 HUD 且有上帝权限）。
+     *  命中框与点一下都按它决定哪些框收进来。 */
+    private static boolean godActions;
+    /** 上一次 {@code refreshSettings} 读到的「名牌 / HUD」当前值（点一下开关时拿它取反）。 */
+    private static boolean currentHud;
+    private static boolean currentLabels;
+    /** 上一次打日志的「当前图层」指纹，变了才重打（面板点图层按钮时靠它出一行读数）。 */
+    private static String layerDump = "";
     /** 上一次打日志的「12 个格图标加载情况」快照（Item 245 的 {@code [god-cells]} 行）。 */
     private static String cellsDump = "";
     /** 当前悬停在哪一个能力格上（空串 = 没悬停）；只在变的时候打一行 {@code [god-hover]}。 */
@@ -134,24 +145,27 @@ public final class GodPanel {
      * 每客户端 tick 调一次（由 {@code SandboxHud#onClientTick} 驱动，跟
      * {@link EventLogPanel} / {@link SelectionPanel} 同一处）。
      *
-     * <p><b>显隐判据就在这里</b>：不在沙盘 / 快照没到 / HUD 总开关关着 / 这个玩家没上帝权限 ——
-     * 四种情况一律整份拆掉，绝不留一块空面板占屏。</p>
+     * <p><b>显隐判据就在这里（Item 249 起分两档）</b>：不在沙盘 / 快照没到 / HUD 总开关关着 ——
+     * 这三种情况整份拆掉，绝不留一块空面板占屏；只是没上帝权限的话<b>不拆</b>，只收起上帝段、
+     * 留下显示设置栏。</p>
      */
     public static void tick() {
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)
                 ? null : SimClientState.snapshot();
-        // ── 主人定的口径：有上帝权限就常驻显示，没权限就不显示（不画占位空面板）──
-        boolean allowed = snapshot != null && snapshot.hud() && snapshot.godAllowed();
+        // ── Item 249：面板分两档 —— 显示设置栏对所有「在沙盘 + HUD 开着」的人开，
+        // 上帝能力段（分类 tab / 能力格 / 快捷栏 / 回话）只给有上帝权限的人。
+        boolean visible = snapshot != null && snapshot.hud();
+        godActions = visible && snapshot.godAllowed();
         // 详情面板（Item 245）先复查前提：丢了上帝权限 / 开了别的界面 / 离开沙盘都得强制关，
         // 否则会留下「鼠标被放出来、面板却没画」的死状态（那阵玩家连别的界面都点不了）。
         // 「现在还能不能开着」= 还有权限 + 没开真界面 + **不在俯瞰段**。最后一条是
         // GodDetailMode.dismiss 的约定（切回俯瞰段算前提没了）：漏掉它的话，近景开了详情面板
         // 再进俯瞰段，DETAIL 仍开着，refreshVisibility 就把俯瞰段的分类 tab 藏起来，
         // 回近景还留着一整块面板 + 自由光标，只能等玩家再按一次 E。
-        boolean detailStillValid = allowed && minecraft.screen == null && !ViewPhase.overview(minecraft);
+        boolean detailStillValid = godActions && minecraft.screen == null && !ViewPhase.overview(minecraft);
         applyDetailChange(DETAIL.dismiss(detailStillValid), minecraft);
-        if (!allowed) {
+        if (!visible) {
             NAME_BAR.clear();
             probeTicks = 0;
             // detach 自己负责「详情面板开着就把鼠标交还原版」：DETAIL 有可能是被 AuiHud 那条
@@ -168,7 +182,7 @@ public final class GodPanel {
         if (!ensureDocument()) {
             return;
         }
-        update(snapshot);
+        update(snapshot, godActions);
     }
 
     /**
@@ -191,7 +205,7 @@ public final class GodPanel {
         // 用上一帧的缓存会「面板明明在眼前却点不中」。真鼠标点也走这里，同样受益。
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
         boolean full = !near || DETAIL.open();
-        cacheBoxes(full);
+        cacheBoxes(full, godActions);
         String id = SetupHitTest.hit(BOXES, guiX, guiY);
         LOGGER.info("[worldbox] [god-tap] x={} y={} full={} boxes={} hit={}",
                 fmt(guiX), fmt(guiY), full, BOXES.size(), id == null ? "-" : id);
@@ -258,6 +272,13 @@ public final class GodPanel {
     /** 面板文档活着没（调试 / 截图脚本读它）。 */
     public static boolean available() {
         return doc != null && doc.isActive();
+    }
+
+    /**
+     * 面板文档本身（活着才返回；暂停菜单的显示设置栏由它直接画，见 {@link GodPanelPauseOverlay}）。
+     */
+    public static Document document() {
+        return doc != null && doc.isActive() ? doc : null;
     }
 
     /** 面板根元素可见没（显隐判据的证据行，门禁读它）。 */
@@ -519,7 +540,7 @@ public final class GodPanel {
     }
 
     /** 按 activeGroup 把 tab 与按钮的可见类、置灰类刷一遍（文案由页面静态 <translation> 提供）。 */
-    private static void update(SimSnapshot snapshot) {
+    private static void update(SimSnapshot snapshot, boolean godActions) {
         long refresh = doc.getRefreshGeneration();
         if (refresh != generation) {
             // 资源重载 / 换语言：DOM 是新的一张白纸，上一轮的类名与命中框都不算数
@@ -543,28 +564,29 @@ public final class GodPanel {
         // Item 245：3D 下按 E 打开详情面板后，这条规则让位 —— 面板变成俯瞰那块的翻版。
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
         boolean full = !near || DETAIL.open();
-        refreshMode(full);
-        if (near) {
+        refreshMode(full, godActions);
+        if (godActions && near) {
             // 快捷栏永远要刷（它同时维护 slotIds / 选中夹紧），就算这阵被详情面板遮着
             refreshHotbar(snapshot);
         }
-        if (full) {
+        if (godActions && full) {
             refreshVisibility(citySelected, DETAIL.open());
             refreshMessage();
         }
         // 先挪落点再缓存命中框：面板高度是内容撑出来的，left/bottom 一写下一帧才生效，
         // 所以命中框跟着落点滞后一 tick —— 云端场景等它稳定（cacheBoxes 只在几何变了才重打日志，
         // 最后一条就是新落点的框）。
+        refreshSettings(snapshot);
         applyPlacement(root);
-        cacheBoxes(full);
+        cacheBoxes(full, godActions);
         // 图标是否真加载每 tick 复查（不放在 cacheBoxes 里）：详情面板刚开的那一帧 12 张图可能还没解出来，
         // 只在命中框变了那一次打，会把 icons 读数钉死在 0，门禁就再没有变绿的机会。
         if (DETAIL.open()) {
             logCellIcons();
         }
         // 悬停名与名字条都排在最后：它们要读刚算好的命中框与落点
-        refreshHover(full);
-        refreshNameBar(near);
+        refreshHover(full && godActions);
+        refreshNameBar(godActions && near);
     }
 
     /**
@@ -576,11 +598,92 @@ public final class GodPanel {
      *
      * @param full 画完整版（分类 + 能力格 + 回话）而不是只画快捷栏
      */
-    private static void refreshMode(boolean full) {
-        setHidden(doc.getElementById("god-bar"), full);
-        setHidden(doc.getElementById("god-cats"), !full);
-        setHidden(doc.getElementById("god-grid"), !full);
-        setHidden(doc.getElementById("god-msg"), !full);
+    private static void refreshMode(boolean full, boolean godActions) {
+        // 显示设置栏（god-settings）永远可见；上帝段（tab/格/回话/快捷栏）没权限就整组藏起来。
+        setHidden(doc.getElementById("god-settings"), false);
+        setHidden(doc.getElementById("god-bar"), !godActions || full);
+        setHidden(doc.getElementById("god-cats"), !godActions || !full);
+        setHidden(doc.getElementById("god-grid"), !godActions || !full);
+        setHidden(doc.getElementById("god-msg"), !godActions || !full);
+    }
+
+    /**
+     * 显示设置栏（Item 249）：对所有人开，跟 godActions 无关。三个子块：
+     * <ul>
+     *   <li>图层三选一（{@code god-layer-*}）：点一下把 {@link MapLayerMode} 切到王国 / 联盟 / 战争，纯客户端本地状态；</li>
+     *   <li>图例（{@code god-layer-legend}）：当前图层要画什么，行数与 {@link MapLayerHud#writeLegend} 同口径；</li>
+     *   <li>名牌 / HUD 开关（{@code god-toggle-*}）：发 {@link SimUiFlagPayload} 给服务端，改的是个人设置。</li>
+     * </ul>
+     */
+    private static void refreshSettings(SimSnapshot snapshot) {
+        // ── 图层三选一：高亮当前档位 ──
+        setLayerSelected("god-layer-kingdom", MapLayerMode.current() == MapLayerMode.KINGDOM);
+        setLayerSelected("god-layer-alliance", MapLayerMode.current() == MapLayerMode.ALLIANCE);
+        setLayerSelected("god-layer-war", MapLayerMode.current() == MapLayerMode.WAR);
+
+        // ── 图例：跟沙盘 HUD 那条图层 HUD 同一套名册（WAR 出战争行、ALLIANCE 出联盟行）──
+        Element legend = doc.getElementById("god-layer-legend");
+        int legendRows = 0;
+        if (legend != null) {
+            MapLayerColors colors = MapLayerColors.current(snapshot);
+            List<MapLayerLegend.Row> rows = MapLayerLegend.rows(snapshot, colors);
+            legendRows = rows.size();
+            legend.setTextContent("");
+            if (rows.isEmpty()) {
+                legend.getClassList().add("wb-hidden");
+            } else {
+                legend.getClassList().remove("wb-hidden");
+                MapLayerHud.appendRows(doc, legend, rows);
+            }
+        }
+
+        // ── 名牌 / HUD 开关高亮：快照自带个人设置，直接读（跟沙盘 HUD 同一份值）──
+        currentHud = snapshot.hud();
+        currentLabels = snapshot.labels();
+        setToggleOn("god-toggle-hud", currentHud);
+        setToggleOn("god-toggle-labels", currentLabels);
+
+        // ── 日志：只打「图层 / 图例行数 / 开关」一行，档位没变就不打（跟图例那套指纹同口径）──
+        String layer = MapLayerMode.current().id();
+        String toggles = (snapshot.hud() ? "hud=1" : "hud=0") + "labels=" + (snapshot.labels() ? "1" : "0");
+        String dump = layer + "|" + toggles;
+        if (!dump.equals(layerDump)) {
+            layerDump = dump;
+            WorldBoxMod.LOGGER.info("[worldbox] [godpanel] mode=display layer={} legendRows={} hud={} labels={}",
+                    layer, legendRows, snapshot.hud(), snapshot.labels());
+        }
+    }
+
+    /** 图层按钮按当前 {@link MapLayerMode} 加 / 去 {@code wb-selected}。 */
+    private static void setLayerSelected(String id, boolean on) {
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        if (on) {
+            element.getClassList().add("wb-selected");
+        } else {
+            element.getClassList().remove("wb-selected");
+        }
+    }
+
+    /** 开关按钮按当前值加 / 去 {@code wb-on}。 */
+    private static void setToggleOn(String id, boolean on) {
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return;
+        }
+        if (on) {
+            element.getClassList().add("wb-on");
+        } else {
+            element.getClassList().remove("wb-on");
+        }
+    }
+
+    /** 发一个界面开关到服务端（显示设置栏的按钮点一下走这里）；值以服务端下一份快照为准。 */
+    private static void sendFlag(String flag, boolean on) {
+        PacketDistributor.sendToServer(new SimUiFlagPayload(flag, on));
+        WorldBoxMod.LOGGER.info("[worldbox] [godpanel] toggle={}={}", flag, on ? "on" : "off");
     }
 
     /** 挂 / 摘 {@code wb-hidden}（DOMTokenList 只有 add/remove/contains，没有带条件的 toggle）。 */
@@ -739,7 +842,7 @@ public final class GodPanel {
      * <p>只在变了的时候重打日志：云端场景脚本要拿 {@code cx= / cy=} 喂 {@code /api/input/tap}，
      * 每 tick 一行会把日志刷爆。指纹 = 可见按钮 id + 各自矩形。</p>
      */
-    private static void cacheBoxes(boolean full) {
+    private static void cacheBoxes(boolean full, boolean godActions) {
         BOXES.clear();
         // 命中框一律换成「画出来的位置」：渲染钩子里读到的 rect 还是未落位的自然几何，
         // 拿 lastPlaced 与它的差做平移（两者相等时平移为 0，落位前后都对）。
@@ -751,7 +854,17 @@ public final class GodPanel {
             dx = lastPlaced.x() - rootRect.x;
             dy = lastPlaced.y() - rootRect.y;
         }
-        if (!full) {
+        // 显示设置栏（Item 249）：图层三选一 + 名牌 / HUD 开关，对所有人可点，
+        // 跟 godActions 无关；图例只是读数，不给命中框。
+        addBox("god-layer-kingdom", doc.getElementById("god-layer-kingdom"), dx, dy);
+        addBox("god-layer-alliance", doc.getElementById("god-layer-alliance"), dx, dy);
+        addBox("god-layer-war", doc.getElementById("god-layer-war"), dx, dy);
+        addBox("god-toggle-hud", doc.getElementById("god-toggle-hud"), dx, dy);
+        addBox("god-toggle-labels", doc.getElementById("god-toggle-labels"), dx, dy);
+        if (!godActions) {
+            // 没上帝权限：上帝段的节点还挂在 DOM 上但全挂了 wb-hidden，addBox 自己会跳过；
+            // 这里直接不收，免得白跑一遍 getBoundingClientRect。
+        } else if (!full) {
             for (int i = 0; i < slotIds.size() && i < GodRecents.SLOTS; i++) {
                 addBox("god-slot-" + i, doc.getElementById("god-slot-" + i), dx, dy);
             }
@@ -1080,6 +1193,31 @@ public final class GodPanel {
     /** id → 动作。人和脚本走同一条路（真鼠标经 {@link #tap}，注入的 tap 也进 {@link #tap}）。 */
     private static void activate(String id) {
         if (id == null) {
+            return;
+        }
+        // 显示设置栏（Item 249）：图层三选一 = 本地状态；名牌 / HUD 开关 = 发服务端个人设置。
+        if (id.startsWith("god-layer-")) {
+            MapLayerMode mode = MapLayerMode.parse(id.substring("god-layer-".length()));
+            if (mode != null && mode != MapLayerMode.current()) {
+                MapLayerMode.setCurrent(mode);
+                WorldBoxMod.LOGGER.info("[worldbox] [maplayer] layer={} （{}）from=god-panel",
+                        mode.id(), mode.label());
+            }
+            return;
+        }
+        if (id.startsWith("god-toggle-")) {
+            String flag;
+            boolean next;
+            if (id.equals("god-toggle-hud")) {
+                flag = "hud";
+                next = !currentHud;
+            } else if (id.equals("god-toggle-labels")) {
+                flag = "labels";
+                next = !currentLabels;
+            } else {
+                return;
+            }
+            sendFlag(flag, next);
             return;
         }
         if (id.startsWith("cat-")) {

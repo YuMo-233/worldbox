@@ -976,7 +976,11 @@ public final class AuiHud {
             // 近景 9 格快捷栏的每一格也在这里出（门禁点格要真屏幕矩形，不能拿快捷栏带除以 9 ——
             // 面板避让聊天 HUD 挪位置后那条带子跟面板落点不是一回事）。格子没画时 display:none，
             // logRect 会跳过，不会白出 9 行零面积。
+            // Item 249：显示设置栏（图层三选一 + 名牌 / HUD 开关 + 图例根）也要能在 RECT 里读到，
+            // 非 god 玩家的判据靠这五个 id 数命中框、读中心喂 /api/input/tap。
             case GodPanel.PATH -> List.of("god", "god-msg",
+                    "god-layer-kingdom", "god-layer-alliance", "god-layer-war", "god-layer-legend",
+                    "god-toggle-hud", "god-toggle-labels",
                     "god-slot-0", "god-slot-1", "god-slot-2", "god-slot-3", "god-slot-4",
                     "god-slot-5", "god-slot-6", "god-slot-7", "god-slot-8");
             // Item 242：图层行根元素、当前图层那一行、图例根（门禁读它们的位置与尺寸）
@@ -992,7 +996,9 @@ public final class AuiHud {
             case EVENTLOG_PATH -> List.of("wb-log-row");
             case SELECTION_PATH, PANEL_PATH -> List.of("wb-row");
             // Item 200：上帝面板的按钮 / tab 也是「行」，探针按它遍历
-            case GodPanel.PATH -> List.of("wb-god-cell", "wb-god-cat");
+            case GodPanel.PATH -> List.of("wb-god-cell", "wb-god-cat",
+                    // Item 249：显示设置栏的按钮（图层三选一 + 两个开关）也是「行」，探针按它遍历
+                    "wb-god-btn");
             // Item 242：图例的每一行（探针按它遍历，断言每行都有色块与名字）
             case MapLayerHud.PATH -> List.of("wb-legend-row");
             default -> List.of();

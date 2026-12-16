@@ -146,27 +146,38 @@ public final class MapLayerHud {
         }
         legend.getClassList().remove(HIDDEN);
         legend.setTextContent("");
+        appendRows(doc, legend, rows);
+        logLegend(rows);
+    }
+
+    /**
+     * 把图例名册逐行写进任意一个容器（上帝面板的显示设置栏复用同一套 DOM 口径，不重抄一遍）。
+     *
+     * <p>行结构与 {@link #logLegend} 的读数口径一致：一行 = 一个色块（战争档再加一个对侧色块）
+     * + 名字 + 线型小样本。调用方负责清空容器与显隐，这里只管逐行建。</p>
+     */
+    public static void appendRows(Document document, Element legend, List<MapLayerLegend.Row> rows) {
         for (MapLayerLegend.Row row : rows) {
-            Element item = doc.createElement("div");
+            Element item = document.createElement("div");
             item = legend.appendChild(item);
             item.getClassList().add(ROW_CLASS);
-            Element swatch = doc.createElement("span");
+            Element swatch = document.createElement("span");
             swatch = item.appendChild(swatch);
             swatch.getClassList().add(SWATCH_CLASS);
             swatch.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgb()) + ";");
             if (row.colorArgbB() != 0) {
                 // 战争行：第二个色块是交战另一方，DOM 上紧挨着主色块，所以图例上「一对色块」照抄即可。
-                Element second = doc.createElement("span");
+                Element second = document.createElement("span");
                 second = item.appendChild(second);
                 second.getClassList().add(SWATCH_CLASS);
                 second.setAttribute("style", "background:" + MapLayerLegend.hex(row.colorArgbB()) + ";");
             }
-            Element name = doc.createElement("span");
+            Element name = document.createElement("span");
             name = item.appendChild(name);
             name.getClassList().add(NAME_CLASS);
             name.setTextContent(row.name());
             // Item 308：线型小样本（色盲辅助的图例侧读数，DOM 上能回读文字）。
-            Element preview = doc.createElement("span");
+            Element preview = document.createElement("span");
             preview = item.appendChild(preview);
             preview.getClassList().add(LINE_PREVIEW_CLASS);
             preview.setAttribute("data-line", row.lineStyle().id());
@@ -176,7 +187,6 @@ public final class MapLayerHud {
             preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
                     : style.glyph() + " " + style.label());
         }
-        logLegend(rows);
     }
 
     /** 图例读数：先一行汇总（名字 + 色），再逐行从 DOM 回读（名字是页面上真渲染的那段字）。 */

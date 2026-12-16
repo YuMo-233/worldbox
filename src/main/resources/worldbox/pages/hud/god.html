@@ -27,6 +27,21 @@
      里虽然脱离流，但 AUI 的自排版是否同样处理没有依据；放外面就一定不会把面板撑高。 -->
 <body class="wb-body">
     <div id="god" class="wb-god wb-hidden">
+        <!-- 显示设置栏（Item 249）：对所有人开，跟上帝权限无关。
+             图层三选一是纯客户端本地状态（MapLayerMode），名牌 / HUD 开关是个人设置（发服务端）。
+             上帝段（分类 / 能力格 / 快捷栏 / 回话）没权限时整体隐藏，这一条照常在。 -->
+        <div id="god-settings" class="wb-god-settings">
+            <div id="god-settings-layers" class="wb-god-settings-row">
+                <div id="god-layer-kingdom" class="wb-god-btn"><translation>worldbox.layer.kingdom</translation></div>
+                <div id="god-layer-alliance" class="wb-god-btn"><translation>worldbox.layer.alliance</translation></div>
+                <div id="god-layer-war" class="wb-god-btn"><translation>worldbox.layer.war</translation></div>
+            </div>
+            <div id="god-layer-legend" class="wb-god-legend wb-hidden"></div>
+            <div id="god-settings-toggles" class="wb-god-settings-row">
+                <div id="god-toggle-hud" class="wb-god-btn"><translation>worldbox.god.toggle.hud</translation></div>
+                <div id="god-toggle-labels" class="wb-god-btn"><translation>worldbox.god.toggle.labels</translation></div>
+            </div>
+        </div>
         <div id="god-cats" class="wb-god-cats">
             <div id="god-cat-terrain" class="wb-god-cat"><translation>worldbox.god.group.terrain</translation></div>
             <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>

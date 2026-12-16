@@ -346,6 +346,8 @@
   "worldbox.god.group.civ": "文明",
   "worldbox.god.group.disaster": "灾害",
   "worldbox.god.group.view": "视角",
+  "worldbox.god.toggle.hud": "HUD",
+  "worldbox.god.toggle.labels": "名牌",
   "worldbox.god.action.sculpt_raise": "抬高",
   "worldbox.god.action.sculpt_lower": "降低",
   "worldbox.god.action.sculpt_flatten": "铲平",

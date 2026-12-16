@@ -3,7 +3,8 @@
 #
 #   G509 有权限时面板常驻显示：来源=AUI + 四个分类 tab 都有命中框 + 当前分类的能力按钮有命中框
 #        + 根矩形四个数都是正数（面板真的排出来了，不是空壳）
-#   G510 没权限时整块不显示：来源=无 + 「已拆下」日志出现 + 拆掉之后不再打出任何命中框
+#   G510 （Item 249 起改口径）没权限时只留显示设置栏：来源=AUI（面板不拆）+ 上帝段命中框 0 条
+#        + 显示设置栏 5 条命中框都在 + 面板自报 mode=display 的设置读数
 #        （同一机位对照：deop 不动相机，所以两张图机位一致）
 #   G511 从面板点一下真的放出灾：产品自己的回执行 ok=true + 消息里「点着 N 格」N>0
 #        （GameTest g509 走同一个 GodActionService.apply，两条路交叉验证）
@@ -100,25 +101,32 @@ else
   bad "G509e 面板宽度没收住（实得 ${RW:-空}，期望 0 < w ≤ 200）"
 fi
 
-echo "== G510 没权限时整块不显示（不画占位空面板） ==" | tee -a "$GATE_RESULT"
+echo "== G510 没权限时只留显示设置栏（面板不拆、上帝段全藏） ==" | tee -a "$GATE_RESULT"
 B_READ=$(line_of "B 段面板读数：")
-if printf '%s' "$B_READ" | grep -q "来源=无"; then
-  ok "G510a 没权限时面板读数是「来源=无」（文档被拆掉）"
+if printf '%s' "$B_READ" | grep -q "来源=AUI"; then
+  ok "G510a 没权限时面板不拆（读数仍是来源=AUI，设置栏对所有人开）"
 else
-  bad "G510a 没权限时面板还在（读数为 ${B_READ:-空}）"
+  bad "G510a 没权限时面板被拆掉了（读数为 ${B_READ:-空}，期望来源=AUI）"
 fi
-B_DETACH=$(line_of "B 段「已拆下」日志条数 =" | sed 's/.*= *//')
-if [ "${B_DETACH:-0}" -ge 1 ] 2>/dev/null; then
-  ok "G510b 日志里有「上帝面板已拆下」（$B_DETACH 条）"
+B_GOD=$(line_of "B 段上帝段命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
+if [ "${B_GOD:-1}" = "0" ]; then
+  ok "G510b 上帝段（分类/能力/快捷栏）一条命中框都没有（$B_GOD 条）"
 else
-  bad "G510b 没有「已拆下」日志（实得 ${B_DETACH:-空}，期望 ≥ 1）"
+  bad "G510b 没权限时上帝段还有命中框（实得 ${B_GOD:-空}，期望 0）"
 fi
-B_NEWBOX=$(line_of "B 段新打出的命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
-if [ "${B_NEWBOX:-1}" = "0" ]; then
-  ok "G510c 拆掉之后不再打出任何命中框（$B_NEWBOX 条）"
+B_SET=$(line_of "B 段显示设置栏命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
+if [ "${B_SET:-0}" = "5" ]; then
+  ok "G510c 显示设置栏 5 个命中框都在（图层三选一 + 名牌 + HUD）"
 else
-  bad "G510c 拆掉之后还有命中框日志（实得 ${B_NEWBOX:-空}，期望 0）"
+  bad "G510c 显示设置栏命中框数不对（实得 ${B_SET:-空}，期望 5）"
 fi
+B_DISP=$(line_of "B 段显示设置读数：")
+if printf '%s' "$B_DISP" | grep -q 'mode=display'; then
+  ok "G510d 面板自报显示设置读数（$(printf '%s' "$B_DISP" | grep 'mode=display' | tail -1)）"
+else
+  bad "G510d 没有 mode=display 读数（实得 ${B_DISP:-空}）"
+fi
+
 
 echo "== G511 从面板点一下真的放出了灾 ==" | tee -a "$GATE_RESULT"
 FIRE_LINE=$(line_of "面板放火回执：")
@@ -140,8 +148,10 @@ else
   skip "G511c 服务端放火日志没读到（不影响判定，只是少一条旁证）"
 fi
 
+# B 段（deop 后、上帝段全藏）那张图在场景里叫 god-panel-settings-only.png —— 它才是「没权限」的证据图；
+# 早先判据按 god-panel-denied.png 去找，场景从没拍过这个名，于是永远判缺。
 echo "== G512 证据图：在 + 不是黑帧（观感归人眼，不判） ==" | tee -a "$GATE_RESULT"
-for shot in god-panel-allowed.png god-panel-denied.png god-panel-fire.png god-panel-hotbar.png; do
+for shot in god-panel-allowed.png god-panel-settings-only.png god-panel-fire.png god-panel-hotbar.png; do
   f="$SHOT_DIR/$shot"
   if [ ! -f "$f" ]; then
     bad "G512 图文件缺（$shot）"
@@ -519,6 +529,32 @@ elif awk -v n="$C3_N" 'BEGIN{exit !(n+0 >= 500)}' \
 else
   bad "G531 火痕定向差分不成立（像素=$C3_N 火信号=$C3_S 烧后vs重进=$C3_KK 烧前vs重进=$C3_AA）"
 fi
+
+echo "== G532 非 god 玩家在暂停菜单里照样看得到设置栏 ==" | tee -a "$GATE_RESULT"
+E_PAUSE=$(line_of "PASS E 暂停菜单里面板被补画出来" || line_of "FAIL E 暂停菜单里没看到面板补画")
+if printf '%s' "$E_PAUSE" | grep -q '^PASS'; then
+  ok "G532a 暂停菜单里面板被补画出来（[godpanel] pause=shown）"
+elif [ -n "$E_PAUSE" ]; then
+  bad "G532a 暂停菜单里没看到面板补画（$(printf '%s' "$E_PAUSE" | sed 's/^ *//')）"
+else
+  bad "G532a 场景没打暂停补画的成败行（读不到）"
+fi
+E_SET=$(line_of "E 段暂停里设置栏命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
+E_GOD=$(line_of "E 段暂停里上帝段命中框条数 =" | sed 's/.*= *//' | grep -oE '^[0-9]+' | head -1)
+if [ "${E_SET:-0}" = "5" ] && [ "${E_GOD:-1}" = "0" ]; then
+  ok "G532b 暂停里只有设置栏（设置栏 $E_SET 条命中框、上帝段 $E_GOD 条）"
+else
+  bad "G532b 暂停里的命中框不对（设置栏 ${E_SET:-空} 期望 5，上帝段 ${E_GOD:-空} 期望 0）"
+fi
+
+echo "== G533 暂停里点设置栏按钮真的切了图层 ==" | tee -a "$GATE_RESULT"
+E_LAYER=$(line_of "E 段点「同盟」后的图层读数：")
+if printf '%s' "$E_LAYER" | grep -q 'layer=alliance'; then
+  ok "G533 点「同盟」后图层真切到 alliance（$(printf '%s' "$E_LAYER" | sed 's/^ *E 段点「同盟」后的图层读数： *//')）"
+else
+  bad "G533 点「同盟」后图层没切（读数：${E_LAYER:-空}）"
+fi
+
 
 
 {
