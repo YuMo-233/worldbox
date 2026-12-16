@@ -11,7 +11,7 @@ M6 合进 master 后 `/worldbox setup three` 三城永远和平。查下来三�
 
 1. `SandboxSim.updateAiDiplomacy()` 要两国**疆域接壤**（`bordersEachOther`：两城距离 ≤ 两城疆域半径之和）；
 2. 要 `strong >= weak * AI_TENSION_TROOP_RATIO`（原来是 2.0）；
-3. 要谁都不是玩家王国。
+3. 要谁都不是玩家王国（item 42 当时的硬关：玩家对局一律走 `proposeAllianceToPlayer`，**从不**宣战）。
 
 而三城一律 `SETUP_POPULATION = 60`，驻军 = `population / 10` → 三城都 6 兵，兵力比**恒为 1.0**。门槛不管降到多少都没用
 （要降到 1.0 才成立，那等于无条件互殴）。就算真宣了战，`AI_ATTACK_MIN_TROOPS = 10` 还卡一道：60 人的城只有 6 兵，
@@ -32,6 +32,22 @@ M6 合进 master 后 `/worldbox setup three` 三城永远和平。查下来三�
    - 驻军 = `pop / 10` 向下取整 → `5 / 12 / 19` 左右，最强/最弱 ≥ 1.5 倍（工单要求），实际约 ≥ 3（即最强 19 对最弱 5）。
    - 至少一国总兵力 ≥ `AI_ATTACK_MIN_TROOPS = 10`（19 兵够）。
    - `setup start / placeTribe / 玩家投落` 一行没动，仍用 `SETUP_POPULATION = 60`。
+
+## 玩家王国：从硬关到可调开关（item 303）
+
+上面第 3 条（谁都不是玩家王国）当时写死成硬关：玩家对局只递结盟信，AI 永远不宣战。
+item 303 把它改成**对局开关** `aiCanDeclareWarOnPlayer`：
+
+- **默认 true**：AI 对玩家走和 AI 互殴同一套判定（接壤 + 兵力比 1.4 + 备战期）；
+  结盟信照旧递，宣战照旧走 `TENSION → WAR`。
+- **false**：回到本条 ADR 最初的硬关——玩家对局只递结盟信，不进入张力、不宣战。
+
+为什么做成开关而不是直接放开：默认值决定「三国开局」这类 M6b 门禁与既有玩家对局手感，
+而「世界更平和」是玩家可选项，不该由维护者替他选。关掉是**行为回退**，不是删功能，
+所以两条路径都留着，且开关是热项（改完立刻生效，不用重开局）。
+
+涉及代码：`game/GameRules.java`（字段 + 存读）、`sim/SandboxSim.java`（`updateAiDiplomacy` 的玩家分支）、
+`sim/SimHost.java`（注入与热同步）、`client/ui/GameSetupScreen.java`（简单档 `card-aiWar`）。
 
 ## 为什么不选别的
 

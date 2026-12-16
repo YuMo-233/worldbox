@@ -81,6 +81,9 @@ public final class SandboxSim implements SimView, SimControl {
     /** 外交台账（item 99）：同盟 + 停战冷却。 */
     private final DiplomacyOffice diplomacy = new DiplomacyOffice();
 
+    /** 是否允许 AI 向玩家王国宣战（默认 true；false = ADR 0020 v1 的硬关）。 */
+    private boolean aiCanDeclareWarOnPlayer = true;
+
     /**
      * 结盟读数落日志的出口。默认空实现——纯 Java 单测里没人注入，一行都不打；
      * MC 侧的 {@code SimHost} 会把它接到 {@code LOGGER} 上。
@@ -2407,9 +2410,12 @@ public final class SandboxSim implements SimView, SimControl {
             for (int j = i + 1; j < all.size(); j++) {
                 Polity a = all.get(i);
                 Polity b = all.get(j);
-                if (isPlayerPolity(a.id) || isPlayerPolity(b.id)) {
+                boolean playerPair = isPlayerPolity(a.id) || isPlayerPolity(b.id);
+                if (playerPair) {
                     proposeAllianceToPlayer(a, b);
-                    continue; // 玩家王国 v1 不自动被宣
+                    if (!aiCanDeclareWarOnPlayer) {
+                        continue; // 开关关：恢复 ADR 0020 v1，AI 不向玩家宣战
+                    }
                 }
                 long key = SimRules.stanceKey(a.id, b.id);
                 Stance cur = stances.getOrDefault(key, Stance.PEACE);
@@ -2436,7 +2442,7 @@ public final class SandboxSim implements SimView, SimControl {
                 if (diplomacy.inTruce(a.id, b.id, day)) {
                     continue;
                 }
-                if (tryFormAlliance(a, b)) {
+                if (!playerPair && tryFormAlliance(a, b)) {
                     continue; // 关系够好就直接结盟，不再往紧张那条路上走
                 }
                 if (a.cityIds.isEmpty() || b.cityIds.isEmpty()) {
@@ -2776,6 +2782,20 @@ public final class SandboxSim implements SimView, SimControl {
         emit(SimEventKind.ALLIANCE_LEVEL_UP, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS,
                 SimEvent.KEY_ALLIANCE_LEVEL_UP, polityName(polityId), diplomacy.allianceLevel(polityId));
         return true;
+    }
+
+    /**
+     * AI 能不能主动向玩家王国宣战。
+     *
+     * <p>默认 {@code true}：玩家王国也按「接壤 + 兵力差」的门槛走，与 AI 之间没有另一套规则。
+     * 关掉后（{@code false}）恢复 ADR 0020 v1 的硬关：AI 只给玩家递结盟信，不会把玩家拖进战争。</p>
+     */
+    public boolean aiCanDeclareWarOnPlayer() {
+        return aiCanDeclareWarOnPlayer;
+    }
+
+    public void setAiCanDeclareWarOnPlayer(boolean allowed) {
+        this.aiCanDeclareWarOnPlayer = allowed;
     }
 
     /**

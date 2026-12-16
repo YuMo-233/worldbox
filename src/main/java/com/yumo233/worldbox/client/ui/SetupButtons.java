@@ -18,6 +18,9 @@ public final class SetupButtons {
     /** 直接开局的按钮 id。下一局/结束/暂停/恢复藏在高级区，先保留唯一入口。 */
     public static final List<String> ACTION_IDS = List.of("ui-start", "ui-next", "ui-end", "ui-pause", "ui-resume");
 
+    /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
+    public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
+
     /** 一条高级规则：应用按钮 id 与规则字段键（顺序与 {@code GameRules.UI_FIELDS} 一致）。 */
     public record RuleButton(String id, String fieldKey) {}
 
@@ -40,6 +43,7 @@ public final class SetupButtons {
         List<String> ids = new ArrayList<>(SetupPresets.ids());
         ids.add(ADVANCED_TOGGLE);
         ids.addAll(ACTION_IDS);
+        ids.addAll(AI_WAR_IDS);
         for (RuleButton rule : RULES) {
             ids.add(rule.id());
         }
