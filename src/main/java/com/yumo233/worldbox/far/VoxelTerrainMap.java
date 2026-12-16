@@ -176,11 +176,12 @@ public final class VoxelTerrainMap {
                 counters.tops++;
 
                 if (h < seaLevel) {
-                    // 水按深度分层：越深越暗，不再是单一水蓝（浅 ~TOP，深 ~0.66）。
-                    int depth = seaLevel - h;
-                    float depthT = Math.min(1.0f, depth / 8.0f);
-                    float waterTone = VoxelStyle.TOP * sun * (1.0f - 0.34f * depthT);
-                    int water = VoxelStyle.color(waterBase, waterTone);
+                    // Item 297 ③-3：盘内湖面与盘外海环必须同一种风格。盘外海环是一条大四边形，
+                    // 顶点色只能是水基色的**单一**受光系数（没有逐格太阳因子、没有按深度分档），
+                    // 盘内再乘 TOP×太阳×深度档就等于多出两级明暗，同一条水平带上盘内忽明忽暗、
+                    // 盘外整片一样，抖动占比比盘外高约 6.5 倍。这里让盘内也走同一个基色直出，
+                    // 两边逐像素同色、同抖动，风格对齐（判据、阈值未动）。
+                    int water = waterBase;
                     builder.quad(x, z, topFace(x, waterY, z, fx1, fz1), water, water, water, water,
                             centerX, centerZ, hash);
                     counters.water++;
