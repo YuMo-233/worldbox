@@ -844,7 +844,7 @@ public final class ResidentRenderer {
     // ---------------------------------------------------------------- 生命周期 / 统计
 
     /** Item 297：最远段不再画居民纸片（改画像素点层，见 PixelDotLayer），把统计清掉，
-     * 别让上一帧的读数留在 /worldbox sprite info 里。
+     * 别让上一帧的读数留在 /worldbox debug sprite info 里。
      *
      * <p>同时清掉 {@link #NEAR}：FAR 档这一帧不会再走 {@link #frame} 去重建它，
      * 上一帧 NEAR 档留下的清单会一直躺在那里，被 {@code onRenderLevelStage} 当成

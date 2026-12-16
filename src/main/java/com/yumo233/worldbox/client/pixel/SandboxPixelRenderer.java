@@ -65,7 +65,7 @@ public final class SandboxPixelRenderer {
      * 应急开关：{@code -Dworldbox.sandboxPixelLook.off=true} 时远景层退回改动前的直画路径。
      * 门禁 G23/G24 的「改动前」对照图就是靠它拍的，同一份构建里切换，避免比两个构建。
      *
-     * <p>每帧读一次系统属性而不是存成常量：单机里 {@code /worldbox pixel off} 能在不重启客户端的情况下
+     * <p>每帧读一次系统属性而不是存成常量：单机里 {@code /worldbox debug pixel off} 能在不重启客户端的情况下
      * 切回改动前的观感，拍对照图省一次启动。</p>
      */
     public static boolean disabled() {
@@ -80,7 +80,7 @@ public final class SandboxPixelRenderer {
     /**
      * 受光系数的映射窗口，默认是 {@link SandboxPixelLook} 里写死的常量。
      *
-     * <p>做成运行期可改（{@code /worldbox pixel shade <min> <max>}）是为了标定：远景网格的
+     * <p>做成运行期可改（{@code /worldbox debug pixel shade <min> <max>}）是为了标定：远景网格的
      * 顶点色是「基色 × 明暗」，到底乘出多少只有实测知道，每改一次常量就重启一次客户端太慢。</p>
      */
     public static float shadeMin() {
@@ -378,7 +378,7 @@ public final class SandboxPixelRenderer {
             ResidentRenderer.clearStats();
         } else {
             // 高度图还没到（boardSize=0，worldLocked=false）：过渡帧保持旧路径。
-            // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox sprite info 里
+            // 不画精灵也要把居民层的统计清掉，别让上一帧的读数留在 /worldbox debug sprite info 里
             // 顺带把精灵层的「上一帧画过树」也清掉：最远段整层不画精灵，
             // 上一帧留下的标志会让 mesh_ready 谎报树还在屏幕上。
             FarSpriteRenderer.markTreeFrameSkipped();

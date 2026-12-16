@@ -125,7 +125,7 @@ overview() {
     tp 512.5 300 512.5 0 90
     sleep 4
     ccmd "/worldbox view force overview"
-    scmd "/worldbox pixel on"
+    scmd "/worldbox debug pixel on"
     sleep 2
     info; sleep 1; info
     view_line | sed 's/^/  /'
@@ -149,7 +149,7 @@ near() {
     tp 512.5 92 470 0 0
     sleep 4
     ccmd "/worldbox view force near"
-    scmd "/worldbox pixel off"
+    scmd "/worldbox debug pixel off"
     sleep 2
     info; sleep 1; info
     view_line | sed 's/^/  /'
@@ -187,7 +187,7 @@ seam() {
     tp 512.5 92 470 0 0
     sleep 3
     ccmd "/worldbox view force near"
-    scmd "/worldbox pixel off"
+    scmd "/worldbox debug pixel off"
     sleep 2
     info
     view_line | sed 's/^/  /'
@@ -205,7 +205,7 @@ city() {
     tp 700.5 300 700.5 0 45
     sleep 3
     ccmd "/worldbox view force overview"
-    scmd "/worldbox pixel on"
+    scmd "/worldbox debug pixel on"
     sleep 2
     info
     view_line | sed 's/^/  /'
@@ -219,7 +219,7 @@ redcircle() {
     tp 512.5 240 512.5 0 55
     sleep 3
     ccmd "/worldbox view force overview"
-    scmd "/worldbox pixel on"
+    scmd "/worldbox debug pixel on"
     sleep 2
     ccmd "/worldbox view mixin off"
     sleep 2

@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -34,5 +35,17 @@ class GodAccessTest {
         boolean opButNotHost = false;
         assertTrue(GodAccess.allowed(false, opButNotHost, true), "关卡时这个 op 照旧有权限");
         assertFalse(GodAccess.allowed(true, opButNotHost, true), "开卡后同一个 op 立刻失权");
+    }
+
+    /**
+     * Item 314：被拒时回哪句话。开卡后被拒只能是因为「不是房主」，
+     * 必须说「只有房主能动这个世界」；关卡时维持老文案不动。
+     */
+    @Test
+    void denialNamesTheHostWhenTheCardIsOn() {
+        // 「含 op」不是参数：op 只在卡关着时才进判定，这里钉的就是「开卡后 op 不影响文案」。
+        assertEquals("只有房主能动这个世界", GodAccess.denyMessage(true, false), "开卡 + 非房主");
+        assertEquals(GodTools.DENY_MESSAGE, GodAccess.denyMessage(false, false), "关卡 + 没 op：老文案");
+        assertEquals(GodTools.DENY_MESSAGE, GodAccess.denyMessage(false, true), "关卡 + 房主没 op：老文案");
     }
 }

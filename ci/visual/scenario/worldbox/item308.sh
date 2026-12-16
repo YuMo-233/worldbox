@@ -159,7 +159,7 @@ srv '/worldbox sim tick 1'
 sleep 3
 
 echo "== 落机位（像素风开，疆域走艺术填充路径） =="
-srv '/worldbox pixel on'
+srv '/worldbox debug pixel on'
 sleep 4
 tp "$CAM_NORTH_X" 420 "$CAM_NORTH_Z" 0 90
 sleep 10

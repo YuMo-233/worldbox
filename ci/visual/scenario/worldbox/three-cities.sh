@@ -383,12 +383,12 @@ echo "== 画面 06：透视 + 关掉像素风合成（A/B 诊断） =="
 # 怀疑点：像素风合成 pass（SandboxPixelRenderer.composite）把 gl_FragDepth 写成
 # 深度贴图采样值，若 llvmpipe 上 DEPTH_COMPONENT32F 采样回 0，整屏深度变 0，
 # 之后所有带深度测试的绘制（= 透视牌，solidType(false) → LEQUAL）全被剔掉。
-# /worldbox pixel off 让合成 pass 整条跳过、远景直画，深度缓冲回到真实值：
+# /worldbox debug pixel off 让合成 pass 整条跳过、远景直画，深度缓冲回到真实值：
 # 牌重新出现 → 根因确认在合成 pass 的深度写入；牌仍然没有 → 怀疑点排除。
-srv '/worldbox pixel off'
+srv '/worldbox debug pixel off'
 sleep 5
 assert_scene 06-perspective-pixeloff "${PERSP[@]}"
-srv '/worldbox pixel on'
+srv '/worldbox debug pixel on'
 sleep 2
 
 echo "== 画面 07 / 08：透视沿同一视线拉近（距离判别） =="

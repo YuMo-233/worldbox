@@ -49,8 +49,8 @@ want() { [[ "${VB_SCENES:-all}" == "all" || " ${VB_SCENES} " == *" $1 "* ]]; }
 consts() { printf '%s=%s\n' "$1" "$2" >> "$OUT/scene-consts.txt"; }
 : > "$OUT/scene-consts.txt"
 # 像素层先切好再等一帧，否则拍到的是切换瞬间的残帧。
-pixel_on() { srv '/worldbox pixel on'; sleep 4; }
-pixel_off() { srv '/worldbox pixel off'; sleep 4; }
+pixel_on() { srv '/worldbox debug pixel on'; sleep 4; }
+pixel_off() { srv '/worldbox debug pixel off'; sleep 4; }
 
 # 沙盘边长（SandboxParams.DEFAULT_SIZE = 1024）。补城与机位都在这个范围里算。
 BOARD="${VB_BOARD_SIZE:-1024}"

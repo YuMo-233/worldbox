@@ -43,7 +43,7 @@
 - **按 J** 打开「对局设置」（键位可在「按键设置 → 世界盒子」里改）：世界大小、开局人口、这局打多久、游戏速度、野外部落、上帝工具六张卡，下面还有一行「本局时长」读数——按当前速度把这局折成「多少年（多少天）· 约多少分钟」，改速度它跟着变。
 - **状态条下方的控制条**：直接点 `暂停 / 1× / 2× / 4× / 8×` 改流速，不必再连点循环芯片；`+1 年` 一次推进 360 天（界面口径 1 年 = 360 天，与设置页时长卡同一把尺）；右边常驻「剩 X 天（约 Y 分钟）」。鼠标压在哪一格上，最后会出现一句这格的说明。
 
-所有指令以 `/worldbox` 开头，需要权限等级 2（单人开作弊 / 服务器 OP）。
+所有指令以 `/worldbox` 开头，需要权限等级 2（单人开作弊 / 服务器 OP）。进游戏敲 `/worldbox help` 就能看到下面这些玩法指令；画面调试那一支收在 `/worldbox debug` 下，不出现在帮助里。
 
 ### 进出沙盘
 
@@ -82,9 +82,14 @@
 
 | 指令 | 作用 |
 | --- | --- |
-| `/worldbox pixel on\|off` | 开关远景像素风着色 |
-| `/worldbox pixel debug <0–4>` | 远景调试输出（原色 / 分类 / 抖动 / 分辨率） |
-| `/worldbox pixel shade <min> <max>` | 标定受光系数映射窗口 |
+| `/worldbox debug pixel on\|off` | 开关远景像素风着色 |
+| `/worldbox debug pixel debug <0–4>` | 远景调试输出（原色 / 分类 / 抖动 / 分辨率） |
+| `/worldbox debug pixel shade <min> <max>` | 标定受光系数映射窗口 |
+| `/worldbox debug sprite on\|off\|info` | 开关像素精灵层，`info` 打逐帧耗时 |
+| `/worldbox debug sprite debug <0–3>` | 精灵层调试输出 |
+| `/worldbox debug sprite lift <格>` | 精灵离地高度（-1–4） |
+| `/worldbox debug sprite minpx <像素>` | 精灵最小屏幕尺寸（0–64） |
+| `/worldbox debug sprite nodepth on\|off` | 精灵是否忽略深度 |
 
 ## 配置
 

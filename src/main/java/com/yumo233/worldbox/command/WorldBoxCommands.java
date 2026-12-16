@@ -11,6 +11,7 @@ import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
 
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -81,7 +82,13 @@ public final class WorldBoxCommands {
         dispatcher.register(Commands.literal("worldbox")
                 .then(gated("enter").executes(context -> enter(context.getSource())))
                 .then(gated("leave").executes(context -> leave(context.getSource())))
-                .then(gated("god")
+                // ---- 玩法命令表（Item 324）：/worldbox help ----
+                // 故意不设门槛：玩家看得到有哪些命令，才不会去翻源码或猜「未知命令」是什么意思。
+                // 正文是纯数据（CommandHelp），不列 debug 那一支的调试旋钮。
+                .then(Commands.literal("help").executes(context -> help(context.getSource())))
+                // 上帝那一支（god / sculpt / settle / order / disaster）不加 requires：
+                // 非房主必须先解析得到命令，进 executor 才被挡成「只有房主能动这个世界」。
+                .then(Commands.literal("god")
                         .then(Commands.literal("on").executes(context -> god(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> god(context.getSource(), false))))
                 .then(gated("info").executes(context -> info(context.getSource())))
@@ -234,20 +241,14 @@ public final class WorldBoxCommands {
                                 .then(Commands.argument("count", IntegerArgumentType.integer(1, 512))
                                         .executes(context -> residentsSpawn(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "count"))))))
-                // 下面这条只管「画法」，不碰沙盘的任何数据，纯给拍对照图和排查用。
-                .then(gated("pixel")
-                        .then(Commands.literal("on").executes(context -> pixel(context.getSource(), false, null)))
-                        .then(Commands.literal("off").executes(context -> pixel(context.getSource(), true, null)))
-                        .then(Commands.literal("debug")
-                                .then(Commands.argument("mode", IntegerArgumentType.integer(0, 4))
-                                        .executes(context -> pixel(context.getSource(), null,
-                                                IntegerArgumentType.getInteger(context, "mode")))))
-                        .then(Commands.literal("shade")
-                                .then(Commands.argument("min", FloatArgumentType.floatArg(0.0F, 4.0F))
-                                        .then(Commands.argument("max", FloatArgumentType.floatArg(0.0F, 4.0F))
-                                                .executes(context -> shade(context.getSource(),
-                                                        FloatArgumentType.getFloat(context, "min"),
-                                                        FloatArgumentType.getFloat(context, "max")))))))
+                // ---- 画面调试开关（Item 324）：/worldbox debug pixel|sprite ----
+                // 这些旋钮原先平级挂在根下（pixel / sprite），玩家敲 /worldbox 让 Brigadier 补全时
+                // 第一屏候选里混着调试项，跟玩法命令分不清；现在统一收进 debug 前缀，根下只剩玩法命令。
+                // 树是纯 Brigadier 建的（DebugCommands 不碰 MC 类型，单测能直接解析），执行器在这里按叶子分发。
+                // 门槛沉到 debug 的 pixel / sprite 两个子树上，debug 这一层不挂 requires：
+                // 客户端 ViewCommands 要往这个节点里补挂 debug skin（G211-7 读数），挂了就把 skin 一起门控掉。
+                .then(DebugCommands.<CommandSourceStack>build(WorldBoxCommands::debugAction,
+                        WorldBoxCommands::opOrGod))
                 // ---- 体素远景（M4）：LOD 与资源报告 ----
                 .then(gated("far")
                         .then(Commands.literal("lod").executes(context -> farLod(context.getSource())))
@@ -263,28 +264,6 @@ public final class WorldBoxCommands {
                                                 List.of("raw", "rendered"), builder))
                                         .executes(context -> territoryHeight(context.getSource(),
                                                 StringArgumentType.getString(context, "mode"))))))
-                // ---- 像素精灵层（Item 69）：运行期开关与逐帧耗时 ----
-                .then(Commands.literal("sprite")
-                        .then(Commands.literal("on").executes(context -> sprite(context.getSource(), false)))
-                        .then(Commands.literal("off").executes(context -> sprite(context.getSource(), true)))
-                        .then(Commands.literal("info").executes(context -> spriteInfo(context.getSource())))
-                        .then(Commands.literal("debug")
-                                .then(Commands.argument("mode", IntegerArgumentType.integer(0, 3))
-                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_DEBUG,
-                                                Integer.toString(IntegerArgumentType.getInteger(context, "mode"))))))
-                        .then(Commands.literal("lift")
-                                .then(Commands.argument("blocks", FloatArgumentType.floatArg(-1.0F, 4.0F))
-                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_LIFT,
-                                                Float.toString(FloatArgumentType.getFloat(context, "blocks"))))))
-                        .then(Commands.literal("minpx")
-                                .then(Commands.argument("pixels", FloatArgumentType.floatArg(0.0F, 64.0F))
-                                        .executes(context -> spriteKnob(context.getSource(), PROP_SPRITE_MIN_PX,
-                                                Float.toString(FloatArgumentType.getFloat(context, "pixels"))))))
-                        .then(Commands.literal("nodepth")
-                                .then(Commands.literal("on").executes(context -> spriteKnob(context.getSource(),
-                                        PROP_SPRITE_NO_DEPTH, "true")))
-                                .then(Commands.literal("off").executes(context -> spriteKnob(context.getSource(),
-                                        PROP_SPRITE_NO_DEPTH, "false")))))
                 // ---- 城市建造器（M3）：把模拟数字变成方块 ----
                 .then(gated("build")
                         .then(Commands.literal("status").executes(context -> buildStatus(context.getSource())))
@@ -300,16 +279,16 @@ public final class WorldBoxCommands {
                         .then(Commands.literal("on").executes(context -> buildForce(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> buildForce(context.getSource(), false)))
                         .then(Commands.literal("clear").executes(context -> buildClear(context.getSource()))))
-                .then(godGated(SandboxGodCommands.node()))
-                .then(godGated(SandboxGodCommands.settleNode()))
-                .then(godGated(SandboxGodCommands.orderNode()))
-                .then(godGated(SandboxGodCommands.statusNode()))
+                .then(SandboxGodCommands.node())
+                .then(SandboxGodCommands.settleNode())
+                .then(SandboxGodCommands.orderNode())
+                .then(SandboxGodCommands.statusNode())
                 // ---- 三灾（工单 B）：/worldbox disaster fire|plague|quake [半径] [强度]、at <x> <z>、status ----
                 // 判定在 DisasterService 里过 GodPermissions（= GodAccess 那一条口径），
-                // 这里也用同一条口径挡在解析阶段，免得房主没 op 时连命令都碰不到。
-                .then(godGated(DisasterCommands.node()))
+                // 权限全在 DisasterService 里判（GodPermissions = GodAccess 那条口径），解析层不挡，非房主照单回「只有房主能动这个世界」。
+                .then(DisasterCommands.node())
                 // ---- 城策（G140 批）：/worldbox city policy <城号> <城策> ----
-                // 三选一：muster / expand / defend。挂在根链上的一行，跟 god 那支一样过 opOrGod 门槛。
+                // 三选一：muster / expand / defend。挂在根链上的一行，过 opOrGod 门槛（跟 far / build 那几支一样）。
                 .then(gated(CityPolicyCommands.node()))
                 // ---- 开局与存档（M6）：setup start|three|go|reset|status、save info|now ----
                 // setup 与 save 在 /worldbox 下是平级的两条（工单 §三 的指令表就是这么写的），
@@ -345,20 +324,7 @@ public final class WorldBoxCommands {
         return node.requires(WorldBoxCommands::opOrGod);
     }
 
-    /**
-     * 上帝那一支的门槛：跟 {@link GodPermissions#allowed}（{@link com.yumo233.worldbox.god.GodAccess}）
-     * 同一条口径 —— 规则卡开着时只认本局房主（哪怕没 op），关着时维持 op≥2。
-     *
-     * <p>为什么不能用 {@link #gated}：那条 requires 是「op 或带 god 标签」，房主开了卡但没 op、
-     * 也没 god 标签时会被挡在解析阶段外面，连 executor 都进不去。判定本身在各自的
-     * service 里还会再跑一遍，这里只是别让有权限的人看不见命令。</p>
-     */
-    private static LiteralArgumentBuilder<CommandSourceStack> godGated(
-            LiteralArgumentBuilder<CommandSourceStack> node) {
-        return node.requires(GodPermissions::allowed);
-    }
-
-    // ---------------------------------------------------------------- pixel
+    // -------------------------------------------------------- 调试开关（debug 下的实现）
 
     private static final String PROP_OFF = "worldbox.sandboxPixelLook.off";
     private static final String PROP_DEBUG = "worldbox.sandboxPixelLook.debug";
@@ -488,7 +454,7 @@ public final class WorldBoxCommands {
     /**
      * 像素精灵层的运行期开关（只影响渲染，不动任何几何/数据）。
      *
-     * <p>跟 {@code /worldbox pixel} 一个理由：渲染器只活在客户端，这些指令跑在（单机里同一个 JVM 的）
+     * <p>跟 {@code /worldbox debug pixel} 一个理由：渲染器只活在客户端，这些指令跑在（单机里同一个 JVM 的）
      * 服务端线程上，走系统属性就不用让公共代码去引用 {@code @OnlyIn(CLIENT)} 的类，专职服务器也不会出事。
      * 拍 {@code sprites-compare-1.png} 那张对照图就是把它关掉。</p>
      *
@@ -671,6 +637,12 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal("这条指令要玩家来执行"));
             return 0;
         }
+        // 上帝视角 = 旁观者模式，也是「上帝工具」的一部分：卡开着的非房主（哪怕有 op）不许切。
+        // 判定跟 sculpt / order / disaster 同一条口径（GodPermissions），文案也走同一处（GodAccess#denyMessage）。
+        if (!GodPermissions.allowed(source)) {
+            source.sendFailure(Component.literal(GodPermissions.denyMessage(source)));
+            return 0;
+        }
         if (!SandboxDimension.isSandbox(player.level())) {
             source.sendFailure(Component.literal("你现在不在沙盘里，/worldbox god 只在沙盘里好使"));
             return 0;
@@ -697,6 +669,53 @@ public final class WorldBoxCommands {
         player.onUpdateAbilities();
         source.sendSuccess(() -> Component.literal("上帝视角：关（创造模式，已落到地面上）"), false);
         return 1;
+    }
+
+    // ---------------------------------------------------------------- help
+
+    /**
+     * {@code /worldbox help}：把 {@link CommandHelp#LINES} 一行一条打给敲命令的人。
+     *
+     * <p>为什么加这条（Item 324）：以前没有 help，Brigadier 补全里混着 pixel/sprite/shade
+     * 这类画法旋钮，玩家第一屏看到的候选分不清哪些是玩法命令、哪些是排查用的。
+     * 现在帮助只列玩法命令，调试旋钮统一收在 {@code /worldbox debug} 前缀下
+     * （{@link DebugCommands}），帮助正文里不出现它们。</p>
+     */
+    private static int help(CommandSourceStack source) {
+        for (String line : CommandHelp.LINES) {
+            source.sendSuccess(() -> Component.literal(line), false);
+        }
+        return CommandHelp.LINES.size();
+    }
+
+    // ---------------------------------------------------------------- debug
+
+    /**
+     * {@code /worldbox debug ...} 那一支的执行器：按 {@link DebugCommands.Leaf} 分发到原来的方法。
+     *
+     * <p>分发本身是个 switch（不是每个叶子再写一个 lambda），是为了让「新加一个调试旋钮」
+     * 只改两处（DebugCommands 的树 + 这个 switch），不容易漏。</p>
+     */
+    private static int debugAction(CommandSourceStack source, DebugCommands.Leaf leaf, CommandContext<CommandSourceStack> context) {
+        return switch (leaf) {
+            case PIXEL_ON -> pixel(source, false, null);
+            case PIXEL_OFF -> pixel(source, true, null);
+            case PIXEL_DEBUG -> pixel(source, null, IntegerArgumentType.getInteger(context, "mode"));
+            case PIXEL_SHADE -> shade(source, FloatArgumentType.getFloat(context, "min"),
+                    FloatArgumentType.getFloat(context, "max"));
+            case SPRITE_ON -> sprite(source, false);
+            case SPRITE_OFF -> sprite(source, true);
+            case SPRITE_INFO -> spriteInfo(source);
+            case SPRITE_DEBUG -> spriteKnob(source, PROP_SPRITE_DEBUG,
+                    Integer.toString(IntegerArgumentType.getInteger(context, "mode")));
+            case SPRITE_LIFT -> spriteKnob(source, PROP_SPRITE_LIFT,
+                    Float.toString(FloatArgumentType.getFloat(context, "blocks")));
+            case SPRITE_MINPX -> spriteKnob(source, PROP_SPRITE_MIN_PX,
+                    Float.toString(FloatArgumentType.getFloat(context, "pixels")));
+            // nodepth 没参数，开关值直接由「敲的是 on 还是 off」定，不从 context 里取。
+            case SPRITE_NODEPTH_ON -> spriteKnob(source, PROP_SPRITE_NO_DEPTH, "true");
+            case SPRITE_NODEPTH_OFF -> spriteKnob(source, PROP_SPRITE_NO_DEPTH, "false");
+        };
     }
 
     // ---------------------------------------------------------------- info

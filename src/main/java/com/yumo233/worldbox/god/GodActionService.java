@@ -107,7 +107,7 @@ public final class GodActionService {
         // 游戏模式切换用的是真实游戏模式，不是权限：先把权限挡在前面。
         CommandSourceStack source = player.createCommandSourceStack();
         if (!GodPermissions.allowed(source)) {
-            return fail(GodTools.DENY_MESSAGE);
+            return fail(GodPermissions.denyMessage(source));
         }
         Target target = target(player, point);
         Result result = switch (kind) {

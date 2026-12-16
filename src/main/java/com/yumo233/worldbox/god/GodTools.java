@@ -22,6 +22,15 @@ public final class GodTools {
     /** 非管理员执行上帝工具时的统一回话。 */
     public static final String DENY_MESSAGE = "只有裁判能动这个世界";
 
+    /**
+     * 规则卡 {@code godToolsEnabled} 开着、且执行者不是本局房主时的回话。
+     *
+     * <p>跟 {@link #DENY_MESSAGE} 分开的理由是：关卡（卡关着）时拒绝文案要保持老口径不动，
+     * 别让老存档 / 自由模式里的玩家看到一句没听过的话。开卡后才用这条说明卡上写的是
+     * 「房主一个人说了算」。</p>
+     */
+    public static final String HOST_ONLY_MESSAGE = "只有房主能动这个世界";
+
     /** 玩家实体上的 god 标签：带这个标签的玩家算上帝，不要求 op。 */
     public static final String GOD_TAG = "god";
 

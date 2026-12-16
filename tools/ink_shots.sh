@@ -9,7 +9,7 @@ SHOTS="$WORLD/docs/debug_shots"
 LOG="$WORLD/run/logs/latest.log"
 ADB="D:/app/mc-adb/bin/mcadb.cmd -s $PORT"
 
-cmd() {  # cmd "/worldbox pixel off"
+cmd() {  # cmd "/worldbox debug pixel off"
   $ADB call client.command "{\"command\":\"$1\"}" >/dev/null 2>&1
   sleep 0.4
 }
@@ -37,10 +37,10 @@ grep -a "sandbox art" "$LOG" | tail -2
 
 echo "== 2. G21/G20/G22 俯视机位：开 / 关 各一张 =="
 tp 512.5 300 512.5 0 90
-cmd "/worldbox pixel off"
+cmd "/worldbox debug pixel off"
 sleep 1
 shot g21_before.png
-cmd "/worldbox pixel on"
+cmd "/worldbox debug pixel on"
 sleep 1
 shot g21_after.png
 
@@ -56,14 +56,14 @@ shot g24_f3.png
 
 echo "== 4. G23 第一人称：开 / 关 各一张 =="
 tp 512.5 90 512.5 0 0
-cmd "/worldbox pixel off"
+cmd "/worldbox debug pixel off"
 sleep 1
 shot g23_before.png
-cmd "/worldbox pixel on"
+cmd "/worldbox debug pixel on"
 sleep 1
 shot g23_after.png
 
 echo "== 5. 收尾：把像素风留在开 ==="
-cmd "/worldbox pixel on"
+cmd "/worldbox debug pixel on"
 grep -a "sandbox art" "$LOG" | tail -1
 echo "DONE"

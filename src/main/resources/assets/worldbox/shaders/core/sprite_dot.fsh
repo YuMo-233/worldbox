@@ -6,7 +6,7 @@
 in vec4 vColor;
 
 uniform vec4 ColorModulator;
-uniform float DebugMode;   // > 0.5 吐洋红，只在排查时由 /worldbox sprite debug 打开
+uniform float DebugMode;   // > 0.5 吐洋红，只在排查时由 /worldbox debug sprite debug 打开
 
 out vec4 fragColor;
 

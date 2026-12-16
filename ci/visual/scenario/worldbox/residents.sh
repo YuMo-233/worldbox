@@ -13,7 +13,7 @@
 #      NoGravity 钉死，血量装备一律不碰），先拍「三者同框」，再逐一拍单人特写
 #      （其余两个 tp 到画面外的空中，避免互相遮挡）；
 #   4. 全程同一机位：799 121 807 yaw180 pitch10（离人约 7 格、俯 10°，哥们儿都看得清）。
-#   5. 同一套图再拍一遍「关像素风」（/worldbox pixel off）——像素风合成 pass 在云端
+#   5. 同一套图再拍一遍「关像素风」（/worldbox debug pixel off）——像素风合成 pass 在云端
 #      llvmpipe 下写坏深度（G258 已记），实体走的是合成之前的老路径，这一组是
 #      「模型本体到底画没画出来」的诊断对照，不是第二个交付口径。
 #
@@ -220,10 +220,10 @@ srv_read 'COUNT' '#g211 has' '/scoreboard players get #g211 g211count'
 # 第二组：关像素风（诊断对照）。像素风合成 pass 在 llvmpipe 下写坏深度，
 # 这组用来区分「模型没画」和「画了又被合成 pass 盖掉」。
 # ---------------------------------------------------------------------------
-echo "== 第二组：/worldbox pixel off =="
+echo "== 第二组：/worldbox debug pixel off =="
 # 先把人都收走，重拍一张无实体参照帧（这组的背景是「真·沙盘透视画面」，不是像素风合成）
 for race in human zombie skeleton; do park_one "$race"; done
-srv '/worldbox pixel off'
+srv '/worldbox debug pixel off'
 sleep 3
 shot_valid 'g211-bg-pixoff.png'
 shot_single_pixoff() {
@@ -249,7 +249,7 @@ shot_valid 'g211-three-pixoff.png'
 shot_single_pixoff human "$HUMAN_X"
 shot_single_pixoff zombie "$ZOMBIE_X"
 shot_single_pixoff skeleton "$SKELETON_X"
-srv '/worldbox pixel on'
+srv '/worldbox debug pixel on'
 
 # 收尾：浮层开回去（客户端留给通用层停）
 srv '/worldbox ui labels on'
