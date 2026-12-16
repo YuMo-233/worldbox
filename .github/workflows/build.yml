@@ -5,7 +5,8 @@ name: Build & GameTest
 #
 # 两个 job：
 #   build      — 编译 + 单测 + 打包（原来的 build.yml 内容）
-#   game-test  — 两种沙盘尺寸各跑一遍 runGameTestServer，任一条红整个 workflow 红
+#   game-test  — 矩阵 job：沙盘尺寸 512 / 1024 各占一个并行 job，各跑一遍
+#                 runGameTestServer，任一条红整个 workflow 红
 
 on:
   push:
@@ -98,13 +99,29 @@ jobs:
         run: ./gradlew build --console=plain
 
   game-test:
-    name: game-test
+    name: game-test (sandbox=${{ matrix.sandbox }})
     needs: build
     runs-on: ubuntu-latest
-    # 1024 档是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
+    # 矩阵并行：512 / 1024 两档各占一个 job 同时跑，整轮墙钟只由最慢的一档决定，
+    # 不再是两档串行相加（串行版实测整轮 27~46 分钟，1024 档单独就占 37~45 分钟）。
+    # 1024 档仍是最重的一档：本分支（139 条用例）实测 1024 档跑满 20 分钟才跑到 75 条，
     # 按这个速率整档约需 37 分钟（512 档 6.1 分钟跑完 139 条）。
-    # 1024 步骤帽 60、job 帽 90：堆抬到 10 GB 后 GC 抖动消失，整档约 37~45 分钟，60 分钟留足余量；
+    # 每档的堆与步骤时间帽跟档位绑定（见 matrix.include）：1024 步骤帽 60、job 帽 90，
+    # 堆抬到 10 GB 后 GC 抖动消失，整档约 37~45 分钟，60 分钟留足余量；
     # 不抬的话用例跑到一半会被 GitHub 掐掉（会被误判成"用例红"）。只调堆与时间帽，不动任何用例。
+    # fail-fast: false：两档都跑完并各自出报告，不因一档红就掐掉另一档。
+    strategy:
+      fail-fast: false
+      matrix:
+        sandbox: [512, 1024]
+        include:
+          # 512 档沿用顶部 GAMETEST_JAVA_OPTIONS（-Xmx4g），步骤帽 15 分钟。
+          - sandbox: 512
+            step_timeout: 15
+          # 1024 档单独抬堆（说明见下方 step 的 env 注释），步骤帽 60 分钟。
+          - sandbox: 1024
+            java_opts: "-Xmx10g -XX:MaxDirectMemorySize=2g"
+            step_timeout: 60
     timeout-minutes: 90
     steps:
       - name: Checkout worldbox
@@ -160,40 +177,16 @@ jobs:
       # 死锁看门狗：沙盘重建一旦卡死，日志会静止在「拆沙盘：N 个区块…」那行，
       # 之前只能等人肉发现再取消，现场全靠猜。这里 8 分钟还没跑完就抓一次所有
       # JVM 的线程栈打进日志，配合 step 级 timeout-minutes 让卡住的 run 当场失败。
-      - name: GameTest sandbox.size=512
-        env:
-          _JAVA_OPTIONS: ${{ env.GAMETEST_JAVA_OPTIONS }}
-        timeout-minutes: 15
-        run: |
-          set -o pipefail
-          ( sleep 480
-            echo "===== 8 分钟还没结束，抓线程栈（沙盘重建疑似卡死）====="
-            for pid in $(jps -q); do
-              echo "----- jcmd $pid Thread.print -l -----"
-              jcmd "$pid" Thread.print -l || true
-            done
-          ) &
-          WATCHDOG=$!
-          trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
-          ./gradlew runGameTestServer -Dsandbox.size=512 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-512.log"
-
-      - name: GameTest 结果 512
-        if: always()
-        run: |
-          LOG="$GITHUB_WORKSPACE/gametest-512.log"
-          echo "===== sandbox.size=512 ====="
-          echo "PASS 行数：$(grep -ac '] PASS ' "$LOG" || true)"
-          grep -aE "GAME TESTS COMPLETE|required tests passed|] FAIL " "$LOG" | sed -E 's/^\[[^]]*\] //' || true
-
-      - name: GameTest sandbox.size=1024
+      - name: GameTest sandbox.size=${{ matrix.sandbox }}
         env:
           # 1024 档（棋盘 1024×1024，是 512 档的 4 倍）在 4 GB 堆下跑到第 73 条左右
           # 就抛 OutOfMemoryError: Java heap space（512 档同样 139 条用例 6.1 分钟跑完，
           # 说明不是用例红，是 1024 档工作集超过 4 GB）。这里单独给游戏 JVM 抬到 10 GB，
           # 并给 Netty/IO 的堆外直接内存封顶 2 GB（默认会跟着 -Xmx 走，不封的话 RSS 可能顶到 12 GB+）。
-          # 512 档仍用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。不改任何用例、判据、期望值，只调堆。
-          _JAVA_OPTIONS: -Xmx10g -XX:MaxDirectMemorySize=2g
-        timeout-minutes: 60
+          # 512 档没有 java_opts，沿用顶部 GAMETEST_JAVA_OPTIONS 的 4 GB。
+          # 不改任何用例、判据、期望值，只调堆。
+          _JAVA_OPTIONS: ${{ matrix.java_opts || env.GAMETEST_JAVA_OPTIONS }}
+        timeout-minutes: ${{ matrix.step_timeout }}
         run: |
           set -o pipefail
           ( sleep 480
@@ -205,12 +198,12 @@ jobs:
           ) &
           WATCHDOG=$!
           trap 'kill "$WATCHDOG" 2>/dev/null || true' EXIT
-          ./gradlew runGameTestServer -Dsandbox.size=1024 --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-1024.log"
+          ./gradlew runGameTestServer -Dsandbox.size=${{ matrix.sandbox }} --console=plain 2>&1 | tee "$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
 
-      - name: GameTest 结果 1024
+      - name: GameTest 结果 ${{ matrix.sandbox }}
         if: always()
         run: |
-          LOG="$GITHUB_WORKSPACE/gametest-1024.log"
-          echo "===== sandbox.size=1024 ====="
+          LOG="$GITHUB_WORKSPACE/gametest-${{ matrix.sandbox }}.log"
+          echo "===== sandbox.size=${{ matrix.sandbox }} ====="
           echo "PASS 行数：$(grep -ac '] PASS ' "$LOG" || true)"
           grep -aE "GAME TESTS COMPLETE|required tests passed|] FAIL " "$LOG" | sed -E 's/^\[[^]]*\] //' || true
