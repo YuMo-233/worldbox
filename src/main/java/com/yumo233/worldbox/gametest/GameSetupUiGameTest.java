@@ -35,6 +35,7 @@ import com.yumo233.worldbox.net.GameSetupNetwork;
 import com.yumo233.worldbox.net.GameUiStatePayload;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSites;
+import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -300,6 +301,74 @@ public class GameSetupUiGameTest {
         }
 
         cleanup(server);
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------ G296
+
+    /**
+     * G296：「清空重来」必须带确认串，且只有房主/上帝能点（Item 328）。
+     *
+     * <p>这道闸门是这单的核心：界面上「点两下」只是防手滑，拦不住手搓的包。所以判据落在
+     * 服务端——不带 {@link GameSetupActionPayload#RESET_TOKEN} 的 reset 一律拒，已投名单和
+     * 存档一点不动；带串的才真清；普通玩家带串也照样拒。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g296")
+    public static void g296_reset_needs_confirm_and_host(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+        ServerPlayer host = godReferee(server, sandbox, "host");
+        ServerPlayer guest = detachedPlayer(server, sandbox, "guest");
+
+        // 先造出「有东西可丢」的局面：改一条规则 + 开一局（会有已投名单与存档）。
+        check(dispatch(host, "rule", "startPopulation", "40").ok(), "改开局人口应成功");
+        check(dispatch(host, "start", "", "").ok(), "点「开始」应成功");
+        GameService.setParticipantsForTesting(server, List.of(host));
+        // 再给已投名单塞一个人，让「清空」有真实的东西可清、可对比。
+        check(SetupSession.get(server).markPlaced(host.getUUID()), "给已投名单塞一个人应成功");
+        GamePhase before = GameService.state(server).phase();
+        int popBefore = GameService.state(server).rules().startPopulation();
+        String busyStatus = SetupService.status(server);
+        check(busyStatus.contains("players=1"), "清空前已投名单应有 1 人，实际状态行：" + busyStatus);
+
+        // ① 不带确认串：必须被拒，且状态一动不动（这就是「误触不丢配置」）。
+        GameService.Outcome noToken = dispatch(host, GameSetupActionPayload.ACTION_RESET, "", "");
+        check(!noToken.ok(), "没带确认串的 reset 必须被拒，实际返回成功：" + noToken.message());
+        check(GameService.state(server).phase() == before,
+                "被拒之后阶段不该变，实际：" + GameService.state(server).phase() + "，原为 " + before);
+        check(GameService.state(server).rules().startPopulation() == popBefore,
+                "被拒之后规则不该变，实际：" + GameService.state(server).rules().startPopulation());
+        check(SetupService.status(server).contains("players=1"),
+                "没确认就不该清空已投名单，实际状态行：" + SetupService.status(server));
+
+        // ② 串不对（手滑/旧客户端）：同样必须被拒。
+        GameService.Outcome wrongToken =
+                dispatch(host, GameSetupActionPayload.ACTION_RESET, "", "not-the-token");
+        check(!wrongToken.ok(), "确认串不对也必须被拒，实际：" + wrongToken.message());
+        check(GameService.state(server).rules().startPopulation() == popBefore,
+                "串不对时规则不该变，实际：" + GameService.state(server).rules().startPopulation());
+        check(SetupService.status(server).contains("players=1"),
+                "串不对时不该清空已投名单，实际状态行：" + SetupService.status(server));
+
+        // ③ 普通玩家即使带对串也必须被拒（权限闸门在确认闸门之前）。
+        GameService.Outcome guestOut =
+                dispatch(guest, GameSetupActionPayload.ACTION_RESET, "", GameSetupActionPayload.RESET_TOKEN);
+        check(!guestOut.ok(), "普通玩家带确认串也必须被拒，实际：" + guestOut.message());
+        check(guestOut.message().contains(HostGate.DENY_MESSAGE),
+                "普通玩家被拒的文案应是「" + HostGate.DENY_MESSAGE + "」，实际：" + guestOut.message());
+
+        // ④ 房主带对串：这时才真的清空。
+        GameService.Outcome ok = dispatch(host, GameSetupActionPayload.ACTION_RESET, "",
+                GameSetupActionPayload.RESET_TOKEN);
+        check(ok.ok(), "房主带确认串的 reset 应成功，实际：" + ok.message());
+        // 清空的证据看沙盘状态行（人数/城市/天数都归零），而不是 GameService 的相位：
+        // 这条路径与 /worldbox setup reset 同一条，只清沙盘和存档，不碰对局相位。
+        String status = SetupService.status(server);
+        check(status.contains("players=0"), "清空后已投名单应归零，实际状态行：" + status);
+        check(status.contains("cities=0"), "清空后沙盘应归零，实际状态行：" + status);
+        check(GameService.state(server).phase() == before,
+                "清空不该顺手改对局相位，实际：" + GameService.state(server).phase() + "，原为 " + before);
         helper.succeed();
     }
 

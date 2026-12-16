@@ -21,6 +21,16 @@ public final class SetupButtons {
     /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
     public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
 
+    /**
+     * 「清空重来」按钮 id（Item 328）。
+     *
+     * <p>故意<b>不</b>放进 {@link #ACTION_IDS}：那份清单有两个消费者——{@code paintButtons} 的
+     * {@code switch default ->} 会把不认识的动作当成 resume，{@code activate} 也会照着发一个
+     * resume 包。这个按钮要走自己的二次确认闸门（{@link SetupResetConfirm}），所以单独一条常量，
+     * 只进 {@link #CLICKABLE_IDS} 保证能点得中。</p>
+     */
+    public static final String RESET = "ui-reset";
+
     /** 一条高级规则：应用按钮 id 与规则字段键（顺序与 {@code GameRules.UI_FIELDS} 一致）。 */
     public record RuleButton(String id, String fieldKey) {}
 
@@ -42,6 +52,7 @@ public final class SetupButtons {
     static {
         List<String> ids = new ArrayList<>(SetupPresets.ids());
         ids.add(ADVANCED_TOGGLE);
+        ids.add(RESET);
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
         for (RuleButton rule : RULES) {

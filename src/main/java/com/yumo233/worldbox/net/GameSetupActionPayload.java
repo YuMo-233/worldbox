@@ -37,6 +37,22 @@ public record GameSetupActionPayload(String action, String field, String value) 
     public static final String ACTION_PAUSE = "pause";
     public static final String ACTION_RESUME = "resume";
 
+    /**
+     * 清空重来（Item 328）。
+     *
+     * <p>value 必须等于 {@link #RESET_TOKEN} 才执行——界面上的「点两下」只是防手滑，
+     * 服务端这道才是真闸门：没有确认串的包一律拒，状态一点不动。</p>
+     */
+    public static final String ACTION_RESET = "reset";
+
+    /**
+     * 清空重来的确认串（协议层常量，客户端与服务端引用同一份，避免两边各写一个字符串而走偏）。
+     *
+     * <p>它<b>不是</b>凭据：客户端本来就能读到它。作用是让「一次点击」和「二次确认」在协议上
+     * 是两个不同的包，服务端据此拒掉没走确认流程的请求。</p>
+     */
+    public static final String RESET_TOKEN = "reset-confirm";
+
     public GameSetupActionPayload(String action, String field, String value) {
         this.action = action == null ? "" : action;
         this.field = field == null ? "" : field;

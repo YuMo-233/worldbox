@@ -130,6 +130,8 @@
   "worldbox.hud.setup.end": "End",
   "worldbox.hud.setup.pause": "Pause",
   "worldbox.hud.setup.resume": "Resume",
+  "worldbox.hud.setup.reset": "Clear all",
+  "worldbox.hud.setup.reset_confirm": "Click again to confirm (wipes the save and everyone placed)",
   "worldbox.hud.setup.rules": "Current rules",
   "worldbox.hud.setup.rules_edit": "Edit rules (click \"Set\" to apply at once)",
   "worldbox.hud.setup.change": "Set",
