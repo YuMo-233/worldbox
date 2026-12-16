@@ -8,21 +8,27 @@ import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import net.minecraft.Util;
+import net.minecraft.world.RandomSequences;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.progress.ChunkProgressListener;
 import net.minecraft.server.level.progress.LoggerChunkProgressListener;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeManager;
 import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.CustomSpawner;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.FixedBiomeSource;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.dimension.DimensionType;
@@ -32,6 +38,7 @@ import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 
+import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
 /**
@@ -39,9 +46,11 @@ import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
  *
  * <p>为什么要重建整个 {@code ServerLevel}，而不是换个种子接着用：区块的噪波状态
  * （{@code ChunkMap.randomState}）是 {@code final} 字段，且是拿 {@code level.getSeed()}
- * 建的；{@code getSeed()} 永远返回服务器世界种子，跟层没有关系。也就是说，
- * 「原地换种子」在原版里没有接口，唯一的干净做法是丢掉整层、按新种子重新 new 一层，
- * 顺便让所有已加载区块全部作废 —— 下一局的地形才不会和被缓存/落盘的旧区块混着用。</p>
+ * 建的；原版 {@code ServerLevel.getSeed()} 只往回主世界的世界种子，跟层没有关系。
+ * 要让它跟对局种子走，就得用 {@link SandboxServerLevel}（构造时把种子经线程局部量传进去、
+ * 覆写 {@code getSeed()}）——否则「原地换种子」在原版里没有接口。唯一干净的做法是丢掉整层、
+ * 按新种子重新 new 一层，顺便让所有已加载区块全部作废 —— 下一局的地形才不会和被缓存/
+ * 落盘的旧区块混着用。</p>
  *
  * <p>重建流程：把旧层从 {@code server.forgeGetWorldMap()} 里摘掉 → {@code close()} 放掉
  * 区块与区域文件句柄 → 删掉这一维度的存档目录 → 按新的 {@link LevelStem} 建层 → 让生成器
@@ -190,7 +199,10 @@ public final class SandboxLevels {
             }
             ServerLevelData worldData =
                     new DerivedLevelData(server.getWorldData(), server.getWorldData().overworldData());
-            ServerLevel level = new ServerLevel(
+            SandboxServerLevel.armSeed(seed);
+            SandboxServerLevel level;
+            try {
+                level = new SandboxServerLevel(
                     server,
                     // 必须是真正的线程池：MinecraftServer 自己是 BlockableEventLoop，
                     // 往它身上提交的区块任务只有主线程轮询才会跑，而主线程这时候正卡在
@@ -205,10 +217,14 @@ public final class SandboxLevels {
                     BiomeManager.obfuscateSeed(server.getWorldData().worldGenOptions().seed()),
                     List.of(),
                     false,
-                    null);
+                    null,
+                    seed);
+            } finally {
+                SandboxServerLevel.disarmSeed();
+            }
 
-            // 地形种子钉在生成器上：区块填充、地表、高度查询从此都按它算，
-            // 不再看 ChunkMap 用服务器世界种子建的那个 RandomState。
+            // 生成器上也钉一份：带 RandomState 参数的入口（区块填充、地表、高度查询）
+            // 统一换成这份，和上面层的种子指向同一个对局种子，走到哪边都一致。
             if (level.getChunkSource().getGenerator() instanceof SandboxChunkGenerator generator) {
                 generator.setGameSeed(seed, server.registryAccess());
             } else {
@@ -218,6 +234,10 @@ public final class SandboxLevels {
             server.forgeGetWorldMap().put(SandboxDimension.KEY, level);
             server.markWorldsDirty();
             BUILT.put(server, seed);
+            // 换了一层新地形：高度图缓存只按边长/海平面记，不认种子，不清就会把上一张图的
+            // 高度当成这一张（远景网格、模拟地形、建城点全跟着错）。缓存只在服务启动时清过，
+            // 重建这条路必须自己清。
+            SandboxHeightmapSender.invalidateCache();
             LOGGER.info("[worldbox] 沙盘已重建：种子 {}，目录 {}", seed, dir);
             wipeStale(server);
             return Result.ok("沙盘已重建（种子 " + seed + "）");
@@ -506,5 +526,52 @@ public final class SandboxLevels {
         }
         STALE.remove(server);
         ROUNDS.remove(server);
+    }
+
+    /**
+     * 沙盘层：把这一层的「世界种子」读成对局种子。
+     *
+     * <p>{@code ChunkMap} 的 {@code RandomState} 是层创建时拿 {@code level.getSeed()} 建的，
+     * 而原版 {@code ServerLevel.getSeed()} 只往回主世界的世界种子。C2ME 的区块系统会绕开
+     * 生成器上替换噪波状态的入口、仍按 {@code ChunkMap} 这份算，所以必须让层本身
+     * {@code getSeed()} 就返回对局种子。构造期间用线程局部量把种子递进去
+     * （{@code getSeed()} 在 {@code super()} 里就被调用了，字段这时还没赋上）。</p>
+     */
+    public static final class SandboxServerLevel extends ServerLevel {
+        private static final ThreadLocal<Long> PENDING_SEED = new ThreadLocal<>();
+        private long gameSeed;
+
+        SandboxServerLevel(
+                MinecraftServer server,
+                Executor dispatcher,
+                LevelStorageSource.LevelStorageAccess access,
+                ServerLevelData data,
+                ResourceKey<Level> dimension,
+                LevelStem stem,
+                ChunkProgressListener progressListener,
+                boolean isDebug,
+                long biomeZoomSeed,
+                List<CustomSpawner> customSpawners,
+                boolean tickTime,
+                RandomSequences randomSequences,
+                long gameSeed) {
+            super(server, dispatcher, access, data, dimension, stem, progressListener, isDebug,
+                    biomeZoomSeed, customSpawners, tickTime, randomSequences);
+            this.gameSeed = gameSeed;
+        }
+
+        static void armSeed(long seed) {
+            PENDING_SEED.set(seed);
+        }
+
+        static void disarmSeed() {
+            PENDING_SEED.remove();
+        }
+
+        @Override
+        public long getSeed() {
+            Long pending = PENDING_SEED.get();
+            return pending != null ? pending : this.gameSeed;
+        }
     }
 }

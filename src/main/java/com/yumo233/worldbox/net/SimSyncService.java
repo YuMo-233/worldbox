@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.slf4j.Logger;
 
@@ -37,7 +38,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *
  * <p>职责：</p>
  * <ol>
- *   <li>每 tick 看一眼模拟，<b>距上次发包 ≥ {@value #MIN_INTERVAL_MILLIS} 毫秒</b>且「有实质变化」
+ *   <li>每 tick 先看有没有沙盘玩家在线，<b>没人就直接跳过</b>（不做整份深拷贝、不组装快照）；
+ *       有人时再看<b>距上次发包 ≥ {@value #MIN_INTERVAL_MILLIS} 毫秒</b>且「有实质变化」
  *       （天数 / 速度 / 城数 / 军数 / 城池易主 / 选中 / 界面开关）才发；</li>
  *   <li>刚进沙盘的玩家（还没收到过当前签名）在同一 tick 立刻收到一份；</li>
  *   <li>指令 / 点选改了选中或开关时用 {@link #pushNow(MinecraftServer)} 跳过节流立刻发。</li>
@@ -64,7 +66,20 @@ public final class SimSyncService {
     /** 每台服务器一份：按玩家分开的界面设置 + 发包记录。 */
     private static final Map<MinecraftServer, ServerState> STATES = new IdentityHashMap<>();
 
+    /** 每 tick 同步里真正做了「整份深拷贝 + 组装快照」的次数（测试判据用）。 */
+    private static final AtomicLong SNAPSHOT_ASSEMBLIES = new AtomicLong();
+
     private SimSyncService() {}
+
+    /** 累计做过几次整份快照组装（每 tick 同步入口计数）。 */
+    public static long snapshotAssemblies() {
+        return SNAPSHOT_ASSEMBLIES.get();
+    }
+
+    /** 把组装计数归零（测试用）。 */
+    public static void resetSnapshotAssemblies() {
+        SNAPSHOT_ASSEMBLIES.set(0L);
+    }
 
     /** 一台服务器的个人设置表与发包记录（全部只在服务端主线程读写）。 */
     static final class ServerState {
@@ -388,9 +403,17 @@ public final class SimSyncService {
             if (player != requester && last != null && last == sig) {
                 continue;
             }
-           PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            sendSnapshot(player, mine);
             state.lastSentSignature.put(player.getUUID(), sig);
         }
+    }
+
+    /** 发一份快照给某个玩家；连接没协商过本 payload（GameTest 的假连接）就跳过，别把整条链路打断。 */
+    private static void sendSnapshot(ServerPlayer player, SimSnapshot snapshot) {
+        if (player.connection == null || !player.connection.hasChannel(SimSnapshotPayload.TYPE)) {
+            return;
+        }
+        PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(snapshot)));
     }
 
     /** 这份世界快照对这个玩家来说「能不能用上帝工具」。 */
@@ -444,26 +467,54 @@ public final class SimSyncService {
 
     // ---------------------------------------------------------------- 事件
 
-    /** 服务端主线程，每 tick：有变化且过了节流就按玩家各自的设置发。 */
+    /** 服务端主线程，每 tick：先判有没有沙盘玩家在线，有人且过了节流才组装快照按各自设置发。 */
     @SubscribeEvent
     public static void onServerTick(ServerTickEvent.Post event) {
-        MinecraftServer server = event.getServer();
+        tick(event.getServer(), System.currentTimeMillis());
+    }
+
+    /**
+     * 一次每 tick 同步（正式事件与测试共用）：先判有没有沙盘玩家在线，
+     * 没人直接返回 {@code null} —— 不深拷贝模拟视图、不组装快照；有人且过了节流才组装。
+     *
+     * @return 这次组装出来的世界快照；没组装返回 {@code null}
+     */
+    public static SimSnapshot tick(MinecraftServer server, long nowMillis) {
         SandboxSim sim = SimHost.get(server);
         if (sim == null) {
-            return;
+            return null;
+        }
+        return sync(server, sim, nowMillis, sandboxPlayers(server));
+    }
+
+    /**
+     * 同 {@link #tick(MinecraftServer, long)}，但直接给定这次「在线的沙盘玩家」名单（测试用）。
+     *
+     * @return 这次组装出来的世界快照；没组装返回 {@code null}
+     */
+    public static SimSnapshot tickWithPlayers(MinecraftServer server, long nowMillis,
+                                              List<ServerPlayer> players) {
+        SandboxSim sim = SimHost.get(server);
+        if (sim == null) {
+            return null;
+        }
+        return sync(server, sim, nowMillis, players);
+    }
+
+    private static SimSnapshot sync(MinecraftServer server, SandboxSim sim, long nowMillis,
+                                    List<ServerPlayer> players) {
+        // 先判有无沙盘玩家：没人在线就不碰快照组装（连深拷贝都不做）
+        if (players == null || players.isEmpty()) {
+            return null;
         }
         ServerState state = state(server);
-        long now = System.currentTimeMillis();
-        if (now - state.lastBuildMillis < MIN_INTERVAL_MILLIS) {
-            return;
+        if (nowMillis - state.lastBuildMillis < MIN_INTERVAL_MILLIS) {
+            return null;
         }
-        List<ServerPlayer> players = sandboxPlayers(server);
-        state.lastBuildMillis = now;
+        state.lastBuildMillis = nowMillis;
+        SNAPSHOT_ASSEMBLIES.incrementAndGet();
         SimView view = sim.snapshot();
         state.store.normalizeAll(view);
-        if (players.isEmpty()) {
-            return;
-        }
         SimSnapshot world = baseWorld(server, view, activeResidentInfos(sim, players));
         int sent = 0;
         for (ServerPlayer player : players) {
@@ -475,7 +526,7 @@ public final class SimSyncService {
             if (last != null && last == sig) {
                 continue;
             }
-            PacketDistributor.sendToPlayer(player, new SimSnapshotPayload(SimSnapshotStreamCodec.toBytes(mine)));
+            sendSnapshot(player, mine);
             state.lastSentSignature.put(player.getUUID(), sig);
             sent++;
         }
@@ -483,6 +534,7 @@ public final class SimSyncService {
             LOGGER.debug("[worldbox] 快照发给了 {} 人（第 {} 天，城 {} 座，军 {} 支）",
                     sent, world.day(), world.cities().size(), world.armies().size());
         }
+        return world;
     }
 
     /** 服务器停了就把设置和发包记录扔掉，下次开档是干净的。 */

@@ -75,6 +75,8 @@ public class M5GameTest {
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void m5_sculpt_raise_and_undo(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 前置：沙盘从刚生成的状态起算。上一条用例留在板子上的雕塑方块不重建就会越比越偏。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);
@@ -183,6 +185,8 @@ public class M5GameTest {
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void m5_sculpt_resends_heightmap(GameTestHelper helper) {
         MinecraftServer server = helper.getLevel().getServer();
+        // 前置：同上，先把沙盘恢复成刚生成的样子再捏地形。
+        SandboxLevelFixture.resetTerrain(server);
         ServerLevel sandbox = sandboxLevel(helper);
         SandboxParams params = SandboxParams.get();
         CityBuilder.setPersistenceEnabled(false);

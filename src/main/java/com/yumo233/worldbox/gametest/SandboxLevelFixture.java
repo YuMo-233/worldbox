@@ -31,7 +31,10 @@ import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.ServerLevelData;
 
+import com.yumo233.worldbox.build.CityPlateOverlay;
+import com.yumo233.worldbox.god.SculptService;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
+import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.worldgen.SandboxChunkGenerator;
 
@@ -82,6 +85,32 @@ public final class SandboxLevelFixture {
         }
         sandboxLevel = created;
         return created;
+    }
+
+    /**
+     * 前置：把沙盘恢复成「刚生成」的干净状态。
+     *
+     * <p>必须排在拿 {@code ServerLevel} 之前调用：重建会关掉旧层，之后还拿旧引用写方块，
+     * 等于往已经死掉的层里写。</p>
+     *
+     * <p>为什么不能只清服务状态就当作干净：{@code SculptService.reset} 只清内存里的按列覆盖表，
+     * 真实方块已经在板子里了。不重建就会出现「高度图按原始噪声算、真方块是上一条用例捏过的」，
+     * 之后所有「高度图 vs 真方块」的判据都会天然对不上。</p>
+     *
+     * <p>重建之后还必须把挂在高度图上的两类覆盖层一起清掉：按列雕塑覆盖与城市地坪。
+     * 这两层都只管「这一列该报多高」，不参与方块落位；上一条用例留下的旧值会盖在刚重建的
+     * 地形读数上，高度图就会报旧地形、真方块是新地形，两侧口径各说各话。</p>
+     */
+    public static void resetTerrain(MinecraftServer server) {
+        // 前置：按世界种子重建，别沿用 builtSeed。自动开局那几轮会把对局种子换成随机值，
+        // builtSeed 于是成了「上一轮的随机地形」，后面每个用例拿到的「干净地形」各不相同，
+        // 造平地/建城/高度图判据随轮次漂。世界种子才是「刚生成的状态」。
+        SandboxLevels.rebuild(server, server.getWorldData().worldGenOptions().seed());
+        SculptService.reset(server);
+        // 前置：注册是全局单例，别的用例把雕塑覆盖换成空实现后不会自己还原
+        // （EnterHeightmapGameTest 就换过），这里把它接回去，免得雕塑改过的地形在高度图上读不到。
+        SculptService.installHeightmapOverride();
+        CityPlateOverlay.clearAll();
     }
 
     private static ServerLevel create(MinecraftServer server) {
