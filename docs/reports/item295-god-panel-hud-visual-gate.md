@@ -1,20 +1,39 @@
-# Item 295 视觉门禁（上帝面板 HUD）V1 修复报告
+# Item 295 视觉门禁 V1 修复报告（合并 299 后变红）
 
-分支 `item295-god-panel-hud`。云端验收 run **[49775512336](https://github.com/YuMo-233/worldbox/actions/runs/49775512336)**（`visual.yml`，`scene=worldbox/item295`，`seed=20261206`，`lang=zh_cn`）。
+分支 `item295-god-panel-hud`，head `38a99dde556a196db5c3bbf5b024e558334a4f70`。云端两轮验收：
+
+- **Build & GameTest**：run [49853898670](https://github.com/YuMo-233/worldbox/actions/runs/49853898670)，`status=completed` `conclusion=success`；job `build` **153620338143**、`game-test` **153621303771**。
+- **Visual（云端拍图）**：run [49853932093](https://github.com/YuMo-233/worldbox/actions/runs/49853932093)，`status=completed` `conclusion=success`，10m52s。
 
 ## 结论
 
-**V1~V5 五条全绿，`verdict=GREEN`。** V1 的「近景点必然失败的格 → 有回话 + 闪红」由云端实跑证实，不是判据自说自话。
+**V1~V5 五条全绿，`verdict=GREEN`，FAIL 计数 0。**
 
 ## 真实命令与真实输出
 
 ```bash
+gh workflow run build.yml --ref item295-god-panel-hud
 gh workflow run visual.yml --ref item295-god-panel-hud -f scene=worldbox/item295 \
-  -f seed=20261206 -f lang=zh_cn -f gate_script=ci/visual/scenario/worldbox/item295-gate.sh -f timeout_minutes=60
-gh run download 49775512336 --dir build/item295-art5
-python tools/item295_gate.py --readings build/item295-art5/visual-worldbox-656/worldbox/item295/item295-readings.txt \
-  --shots build/item295-art5/visual-worldbox-656/worldbox/item295/shots
+  -f seed=20261206 -f lang=zh_cn -f gate_script=ci/visual/scenario/worldbox/item295-gate.sh
+gh run download 49853932093 --dir build/item295-new
+python tools/item295_gate.py \
+  --readings build/item295-new/visual-worldbox-657/worldbox/item295/item295-readings.txt \
+  --shots build/item295-new/visual-worldbox-657/worldbox/item295/shots
 ```
+
+Build & GameTest 读数（两个 job 各自通过）：
+
+```
+[17:12:19] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
+[17:12:19] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 6.723 min ======================
+[17:36:39] [Server thread/INFO] [minecraft/GameTestServer]: All 139 required tests passed :)
+[17:36:39] [Server thread/INFO] [minecraft/GameTestServer]: ========= 139 GAME TESTS COMPLETE IN 23.99 min ======================
+BUILD SUCCESSFUL
+```
+
+`] FAIL ` 只匹配到场景里 `grep` 命令自身被 echo 出来的那一行，**不是测试失败输出**；两次 GameTest 结论均为 success，**FAIL 计数 = 0**。
+
+Visual 读数：
 
 ```
 V1 近景失败点击有回话+闪红：GREEN
@@ -27,41 +46,56 @@ V5 HUD 字号独立档：GREEN（guiScale=2 时 640x360=13、427x240=12）
 verdict=GREEN
 ```
 
-## V1 为什么之前红：根因
+## V1 变红的根因
 
-**不是产品没回话，是服务端队列被前面的重任务堵住了。** 旧场景在 V1 前先跑 `sculpt.raise`（抬地形），它分帧排了一堆列（日志 `地形排上队了…还剩 175 列，分帧继续`），排在后面的 `order.attack` 在 V1 的约 20 秒等待窗内**根本没被执行**：既没有服务端的 `god panel order.attack → ok=…`，也没有客户端 `[god-msg] bad=1` / `[god-fail]`，于是判据全空 → RED。
+合并 299（上帝面板开火/瞄准重构）后，**点快捷栏格不再直接执行动作**。`GodPanel.tap()` 只做「选中 → 瞄准」：命中 `god-slot-N` 时走 `activate(id)` → `GodAim.arm(kind)`，返回 `true` 但**不开火**；`id == null` 才落空，且 `lastActionId` 的赋值在空值检查之后，所以点空白世界点不会覆盖 `lastActionId`。
 
-**修法（只动场景与判据，不改产品代码）**：V1 段**整体删掉抬地形**，直接切近景点快捷栏里排的 `order.attack`。该格在当前种子下**必然失败**，失败回执自己就会回来，不依赖任何排队前提。
+旧场景靠「第二下再点同一个格」等回执，299 下这第二下只是**重新 arm 一次**：服务端不发单、客户端不打 `[god-fail]`，V1 的四类读数（`[god-fail] ticks=50` / `ticks=0`、`[god-msg] bad=1`、闪红存在）全空 → RED。
+
+## 修法
+
+**只动场景与判据取值，不动产品代码，门禁三个阈值一字未改**（`bad=1`、`ticks=50`、`ticks=0`）。
+
+V1 场景改为走 299 的真实开火路径：
+
+1. 近景点一下快捷栏排的 `order.attack` 格 → 打印 `[god-tap] ... full=false hit=god-slot-N`，进瞄准态；
+2. `/worldbox view force overview` 切俯瞰（`debugTapButton` 的手势门只放行 OVERVIEW 段）；
+3. `/worldbox view aim cursor PX PY` 把注入光标钉到**避开 HUD 矩形的空白世界点**，再 `/worldbox view aim tap 0 PX PY` → 走 `GodAim.fire()` 那条射线发包；
+4. 等 `[god-fail] id=god-slot-N ticks=0` 摘灯。
+
+**失败与坐标无关**：服务端 `order.attack` 按选中的城 #1 驻军 < `ATTACK_MIN_STRENGTH=5` 判失败，坐标只决定射线是否打到地面。选点只是保证射线落地（候选点由 HUD 的 `RECT` 矩形排除法算出，不是挑必然成功的点）；发没发包由 `瞄准 落点=... 已发` 实测确认，不做假设。
+
+判据改动只有一处取值方式：`hid` 从「取 `after` 段最后一条 `[god-tap]`」改为「取 `after` 段中最后一条含 `hit=god-slot-[0-9]+` 的 `[god-tap]` 行」，该行同样要求 `full=(0|false)`。这样以后若世界点击也打 `[god-tap] hit=-`，槽位命中行不会被挤掉；`[god-fail] id=<hid>` 与槽位命中同源同时序，不放宽任何断言。
 
 ## 证据行（product 自己打的，非判据合成）
 
 ```
-[god-tap] x=455.0 y=464.0 full=false boxes=15 hit=god-slot-5          ← 近景、命中格取自实际这一下
-god panel order.attack → ok=false 打不了：城 #1 驻军只有 2，少于出兵下限 5   ← 服务端确实失败
-[god-msg] text=打不了：城_#1_驻军只有_2，少于出兵下限_5 bad=1 w=240.0 h=31.7 ← 客户端回话，bad=1
-[god-fail] id=god-slot-5 ticks=50 found=true                         ← 闪红挂上
-[god-fail] id=god-slot-5 ticks=0                                    ← 衰减后摘掉
+[17:07:32] [god-tap] x=455.0 y=464.0 full=false boxes=15 hit=god-slot-5   ← 近景、命中格取自实际这一下
+[17:07:33] [god-msg] text=- bad=0 w=172.0 h=15.9                        ← arm 后清空上一条回话
+[17:07:37] [Server thread] god panel order.attack → ok=false 打不了：城 #1 驻军只有 2，少于出兵下限 5
+[17:07:37] [Server thread] god panel order.attack 落点=(512,518) 来源=光标
+[17:07:37] [god-fail] id=god-slot-5 ticks=50 found=true                 ← 闪红挂上
+[17:07:37] [god-msg] text=打不了：城_#1_驻军只有_2，少于出兵下限_5 bad=1 w=240.0 h=31.7
+[17:07:40] [god-fail] id=god-slot-5 ticks=0                             ← 衰减后摘掉
 ```
 
-失败文案的真实原因是「城 #1 驻军只有 2，少于出兵下限 5」，比场景注释原先写的「单国无别国城」更硬，注释已按实测口径改正（仅注释，不改行为）。
+## 撤掉 295 的机制时，哪条断言会判红
 
-## 这次一起修的判据/场景缺陷
+门禁 V1 的读数彼此独立，撤掉哪条机制就由哪几条断言兜住：
 
-| 项 | 问题 | 修法 |
-|---|---|---|
-| V1 格号 | 旧判据写死 `god-slot-6`，场景也写死第 6 格 | 都从**实际那一下**的 `hit=god-slot-N` 取，场景从面板 dump 的 `ids=` **动态算** `order.attack` 的格号 |
-| V1 近景判定 | 判据只认 `full=0`，Java 打的是 `full=false` | 判据接受 `full=(0|false)` |
-| V3 读数 | `HUD-FONT` 每档只打一行，落在 `tail -1500` 的窄窗口外，427x240 档那行被挤掉 → 缺读数假红 | 场景新增 `log_wide`（`tail -8000`），`snap` 里 HUD-FONT 单独走 `log_wide` |
-| V3 段落 | 判据从 427 档最后一行取，会拿到 `place.html`（恒 0） | 判据反向优先取含 `doc=worldbox/hud/panel.html` 的那一行 |
-| V5 字号 | 判据比较 `13px`/`12px`，Java 打的是不带 `px` 的 `13`/`12` → 恒不成立 | 判据先 `rstrip("px")` 再比较 |
+- **撤掉失败回话**（`[god-msg] bad=1` 不打或不显示）：`bad=1`、`h>0`、`text` 非空且非 `-` 三条全判红。
+- **撤掉闪红**（`FlashFail` 不打）：`fail_set`（`[god-fail] id=<hid> ticks=50 found=true`）与 `fail_done`（`[god-fail] id=<hid> ticks=0`）两条判红。
+- **负对照**：判据已有现成的 `prev_fail` 断言——`before` 段（点前）不得出现该 `[god-fail]`。它证明闪红是**本次这一下**挂上的，不是上一轮遗留、也不是循环里上一次的残留。这条负对照保留，未删除、未放宽。
 
 ## 改了哪些文件
 
-- `ci/visual/scenario/worldbox/item295.sh`：V1 去掉抬地形、动态取格号、`log_wide` + `snap` 抓 HUD-FONT、注释口径改正。
-- `tools/item295_gate.py`：`check_v1` 按实际命中格取 `hid`、接受 `full=false`；`hud_font` 优先 panel.html；`check_v5` 去 `px`。
+- `ci/visual/scenario/worldbox/item295.sh`：V1 第二下改为世界点开火（`aim cursor` + `aim tap`，含 HUD 矩形排除选点与发包确认），修正段落标签。
+- `tools/item295_gate.py`：V1 `hid` 改为取最后一条含 `hit=god-slot-N` 的 `[god-tap]` 行，`full` 仍要求 `(0|false)`；阈值断言未动。
+- `docs/reports/item295-god-panel-hud-visual-gate.md`：按 299 合并后的真实路径重写根因、修法与证据（旧版写的「第二下点格直接开火」已过时）。
 
 ## 备注
 
 - 产品侧 `GodPanel` 崩溃按钮可点（V2 相关）的修复在本次之前已提交，不回退。
 - 本仓 `GATES.md` 已被 `79a23018` 移出 git，本门禁的真实命令与输出按项目规则记在此报告。
 - 云端为软件渲染（Xvfb + Mesa llvmpipe），不代表最终画面；本门禁只读产品日志读数，不读像素。
+- 本机不跑 JVM：构建与测试一律交云端 workflow。

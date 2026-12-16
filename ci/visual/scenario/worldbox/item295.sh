@@ -210,7 +210,7 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
     return 0
   fi
 
-  note "== $tag V1：先抬一次地形证明面板能发出，再切近景点快捷栏的「进攻」格 → 必然失败 =="
+  note "== $tag V1：近景点「进攻」格进瞄准态，再切俯瞰按世界点开火 → 必然失败 =="
   srv '/worldbox sim city list' >/dev/null 2>&1 || true
   sleep 2
   CITY_LINE=$(log_text | grep -a "sim city: #" | tail -1)
