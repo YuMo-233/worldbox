@@ -232,7 +232,7 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
   rects
   shot_valid "v1-$tag-before.png"
   snap "$tag-near-before"
-  note "  近景：点快捷栏第 $SLOT_IDX 格 order.attack（本局单国、无别国城可打 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
+  note "  近景：点快捷栏第 $SLOT_IDX 格 order.attack（本局城 #1 驻军只有 2，少于出兵下限 5 → 必然失败）两下 —— 第一下选中、第二下执行 → 失败"
   godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
   sleep 1.5
   godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
