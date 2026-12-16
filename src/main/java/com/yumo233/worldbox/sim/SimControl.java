@@ -195,6 +195,13 @@ public interface SimControl extends SimView {
     /** 手动推进 1 天（等价于一次自动结算）。测试用后门，生产走 {@code advance}。 */
     void tick();
 
+    /**
+     * 按 {@code speed} 累加推进并把日数交出去（服务端 tick 与测试推演都用它）。
+     *
+     * <p>它会改内部累加器，所以属于写面、不进 {@link SimView}。</p>
+     */
+    boolean pollAdvance();
+
     /** 直接设两王国关系（不校验合法性，调用方负责）。 */
     void setStance(int polityA, int polityB, Stance stance);
 
