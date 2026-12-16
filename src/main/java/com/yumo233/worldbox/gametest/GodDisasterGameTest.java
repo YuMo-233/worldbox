@@ -5,7 +5,6 @@ import java.util.UUID;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.ParseResults;
 
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -479,21 +478,20 @@ public class GodDisasterGameTest {
     }
 
     /**
-     * 断言一条指令**能被解析**：不抛语法异常，且整串消费干净。
+     * 断言一条指令**能被解析**：整串消费干净，没停在半路。
      *
-     * <p>解析层挂门槛时 Brigadier 会直接抛「未知命令」，这里就是要抓住这种假失败。</p>
+     * <p>Brigadier 的约定是「解析永不失败」：{@code parse} 不抛异常，失败只体现在 reader
+     * 没读完与 {@code getExceptions()} 里。够不着门槛的节点会被 {@code canUse} 直接跳过，
+     * 表现就是玩家看到「未知命令」——正是要抓住的假失败。</p>
      */
     private static void assertParses(CommandDispatcher<CommandSourceStack> dispatcher,
                                     CommandSourceStack source, String command) {
-        try {
-            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
-            GameTestSupport.check(!parsed.getReader().canRead(),
-                    "指令「" + command + "」应被完整解析，解析器却还剩没消费的内容");
-            GameTestSupport.logLine("权限-解析", "「" + command + "」解析通过，玩家看到的是真命令而不是「未知命令」");
-        } catch (CommandSyntaxException ex) {
-            throw new AssertionError("指令「" + command + "」没解析出来，玩家只会看到「未知命令」："
-                    + ex.getMessage(), ex);
-        }
+        ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+        GameTestSupport.check(!parsed.getReader().canRead(),
+                "指令「" + command + "」没解析出来，玩家只会看到「未知命令」；Brigadier 的解释："
+                        + parsed.getExceptions());
+        GameTestSupport.logLine("权限-解析",
+                "「" + command + "」解析通过，玩家看到的是真命令而不是「未知命令」");
     }
 
     // ---------------------------------------------------------------- 脚手架
