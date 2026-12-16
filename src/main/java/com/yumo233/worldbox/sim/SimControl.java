@@ -246,4 +246,19 @@ public interface SimControl extends SimView {
 
     /** 记一笔「突袭中居民被杀」事件。 */
     void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city);
+
+    /** 排行榜一行的分数 = 总人口 + 城数 × 这个系数。 */
+    int SCORE_PER_CITY = SandboxSim.SCORE_PER_CITY;
+
+    /** 终局快照；还没打完时返回 {@code null}。 */
+    SimEnding ending();
+
+    /** 全部成就位（固定条数）。 */
+    List<SimAchievement> achievements();
+
+    /** 天数上限；{@code 0} 表示不限时。 */
+    int maxGameDays();
+
+    /** 灌天数上限；{@code 0} 表示不限时。 */
+    void setMaxGameDays(int days);
 }

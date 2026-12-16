@@ -434,7 +434,7 @@ public class GodDisasterGameTest {
         ServerLevel sandbox = sandboxLevel(helper);
         prepare(server);
         GameService.resetForTesting(server);
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             throw new AssertionError("沙盘模拟核心没起来");
         }

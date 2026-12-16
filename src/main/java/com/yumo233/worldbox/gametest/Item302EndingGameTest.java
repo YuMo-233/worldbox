@@ -2,9 +2,10 @@ package com.yumo233.worldbox.gametest;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimAchievement;
 import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sim.Stance;
 import net.minecraft.gametest.framework.GameTest;
@@ -20,7 +21,7 @@ import java.util.List;
 /**
  * item 302「轻量终局 + 成就」的 GameTest。
  *
- * <p>纯 sim 用例：直接 {@code new SandboxSim} 推天，不碰沙盘世界。三条用例各钉一件事：</p>
+ * <p>纯 sim 用例：直接 {@code SimHost.detachedSandbox} 推天，不碰沙盘世界。三条用例各钉一件事：</p>
  * <ul>
  *   <li>G302a：三王国打到只剩一个 → {@code LAST_POLITY} 终局、排行榜、world_united / war_victor；</li>
  *   <li>G302b：走满天数上限 → {@code TIME_UP} 终局、排行榜排序口径、time_survivor；</li>
@@ -40,7 +41,7 @@ public class Item302EndingGameTest {
     /** G302a：只剩一个王国 → LAST_POLITY 终局冻结，world_united / war_victor 记解锁日。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g302a")
     public static void ending_last_polity_freezes_game(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int alpha = sim.foundPolity("甲", 0xFFFF0000);
         int beta = sim.foundPolity("乙", 0xFF0000FF);
@@ -84,7 +85,7 @@ public class Item302EndingGameTest {
         check(ending.scoreboard().size() == 1, "只剩一个王国时排行榜只有一行");
         SimEnding.ScoreRow top = ending.scoreboard().get(0);
         check(top.rank() == 1 && top.polityId() == alpha, "排行榜头名应是甲");
-        check(top.score() == top.population() + top.cityCount() * SandboxSim.SCORE_PER_CITY,
+        check(top.score() == top.population() + top.cityCount() * SimControl.SCORE_PER_CITY,
                 "分数应是总人口 + 城数×100：" + top);
         check(ending.topScore() == top.score(), "topScore 应等于头名分数：" + ending.topScore());
         check(ending.chronicle().size() > 0, "编年史不该是空的");
@@ -107,7 +108,7 @@ public class Item302EndingGameTest {
     /** G302b：走满天数上限 → TIME_UP 终局；排行榜按分数降序，规则写死。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g302b")
     public static void ending_time_up_scores_and_order(GameTestHelper helper) {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int alpha = sim.foundPolity("甲", 0xFFFF0000);
         int beta = sim.foundPolity("乙", 0xFF0000FF);
@@ -131,7 +132,7 @@ public class Item302EndingGameTest {
         for (int i = 0; i < board.size(); i++) {
             SimEnding.ScoreRow row = board.get(i);
             check(row.rank() == i + 1, "名次应从 1 起连续：" + row);
-            check(row.score() == row.population() + row.cityCount() * SandboxSim.SCORE_PER_CITY,
+            check(row.score() == row.population() + row.cityCount() * SimControl.SCORE_PER_CITY,
                     "分数应是总人口 + 城数×100：" + row);
             if (i > 0) {
                 SimEnding.ScoreRow prev = board.get(i - 1);
@@ -155,7 +156,7 @@ public class Item302EndingGameTest {
         check(sim.speed() == 0, "终局后时间应该按停（速度 0）");
 
         // 上限为 0（不限）时永远不该 TIME_UP
-        SandboxSim open = new SandboxSim(SEED, SIZE);
+        SimControl open = SimHost.detachedSandbox(SEED, SIZE);
         open.setSettleMinDistance(16);
         int o1 = open.foundPolity("甲", 0xFFFF0000);
         int o2 = open.foundPolity("乙", 0xFF0000FF);
@@ -176,7 +177,7 @@ public class Item302EndingGameTest {
     /** G302c：终局 + 5 条成就过一遍存档（v9），以及 v8 老档读回来按「还没打完 + 全未解锁」补。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g302c")
     public static void ending_and_achievements_survive_save_load(GameTestHelper helper) {
-        SandboxSim sim = endingScene();
+        SimControl sim = endingScene();
         SimEnding ending = sim.ending();
         check(ending != null, "前置场景应已经有终局");
         check(achievement(sim, SimAchievement.TIME_SURVIVOR).unlocked(), "前置场景应有 time_survivor");
@@ -187,7 +188,7 @@ public class Item302EndingGameTest {
         SimStateRecord decodedBytes = SimStateRecord.decode(bytes);
         check(decodedBytes.endingKind == ending.kind().ordinal(), "终局类型没存下来：" + decodedBytes.endingKind);
 
-        SandboxSim reloaded = new SandboxSim(SEED, SIZE);
+        SimControl reloaded = SimHost.detachedSandbox(SEED, SIZE);
         reloaded.restoreState(decodedBytes);
         check(ending.equals(reloaded.ending()), "重载后的终局应与存档前一致：" + reloaded.ending());
         check(reloaded.achievements().equals(sim.achievements()),
@@ -207,7 +208,7 @@ public class Item302EndingGameTest {
         check(legacy.dataVersion == 8, "v8 老档版本应保留：" + legacy.dataVersion);
         check(legacy.endingKind == -1, "v8 老档没有终局，应补 -1：" + legacy.endingKind);
         check(legacy.achievements.isEmpty(), "v8 老档没有成就块，应是空表：" + legacy.achievements.size());
-        SandboxSim legacySim = new SandboxSim(SEED, SIZE);
+        SimControl legacySim = SimHost.detachedSandbox(SEED, SIZE);
         legacySim.restoreState(legacy);
         check(legacySim.ending() == null, "v8 老档读回来应按「还没打完」：" + legacySim.ending());
         check(legacySim.achievements().size() == SimAchievement.COUNT, "老档也要有 5 条成就位");
@@ -221,8 +222,8 @@ public class Item302EndingGameTest {
     // ------------------------------------------------------------ 场景与助手
 
     /** 三王国场景：甲 1000 人（大城）、乙丙各 20 人，天数上限 3 —— 推满 3 天拿到 TIME_UP。 */
-    private static SandboxSim endingScene() {
-        SandboxSim sim = new SandboxSim(SEED, SIZE);
+    private static SimControl endingScene() {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
         sim.setSettleMinDistance(16);
         int alpha = sim.foundPolity("甲", 0xFFFF0000);
         int beta = sim.foundPolity("乙", 0xFF0000FF);
@@ -239,7 +240,7 @@ public class Item302EndingGameTest {
     }
 
     /** 拿某个王国驻军最多的那座城，全军压到 targetCityId 上（下一 tick 结算战斗）。 */
-    private static void assault(SandboxSim sim, int polityId, int targetPolityId, int x, int z) {
+    private static void assault(SimControl sim, int polityId, int targetPolityId, int x, int z) {
         sim.setStance(polityId, targetPolityId, Stance.WAR);
         City src = sim.cities().stream()
                 .filter(c -> c.polityId == polityId && c.troops > 0)
@@ -258,7 +259,7 @@ public class Item302EndingGameTest {
         army.marching = true;
     }
 
-    private static SimAchievement achievement(SandboxSim sim, String id) {
+    private static SimAchievement achievement(SimControl sim, String id) {
         for (SimAchievement achievement : sim.achievements()) {
             if (achievement.id().equals(id)) {
                 return achievement;
