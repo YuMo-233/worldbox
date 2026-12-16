@@ -113,6 +113,8 @@ BUILD SUCCESSFUL in 25m 37s    # GameTest 1024 -Xmx4g + GC 日志
 
 ## 结论读数
 
+PR：https://github.com/YuMo-233/worldbox/pull/158
+
 - G1：**0**（基线 38）
 - G2：末次 GC 后存活集 **1692M**，按用例起点 454 → 1692（基线 437 → 3523），曲线回落不再单调贴顶
 - G3：**All 139 required tests passed**，`BUILD SUCCESSFUL in 25m 37s`
