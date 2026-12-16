@@ -69,6 +69,25 @@ sleep 8
 wait_in_sandbox || true
 check_in_sandbox
 
+echo "== 三国开局并开跑（关掉手动选点，面板点击才轮到 GodPanel.tap）==" | tee -a "$EVI"
+# 进沙盘是新世界的手动选点态（SetupClientState.selecting()=true）：/api/input/tap 会先被
+# PlacementInput.handleClick 当成「挪放置预览」吃掉（日志里就是那行「放置预览 落点=…」），
+# GodPanel.tap 根本轮不到，第 1/3/4 步的点击全部失效。setup three 把模式切到 THREE（选点关），
+# setup go 解除暂停；客户端日志里 /worldbox view place info 打的「放置 选点=否」就是这步的开关读数。
+SEL_MARK=$(client_log_lines)
+srv "/worldbox setup three $SEED" >/dev/null
+sleep 3
+srv '/worldbox setup go' >/dev/null
+sleep 5
+SEL_OK=0
+for _ in $(seq 1 30); do
+    cli '/worldbox view place info' >/dev/null
+    if client_log | tail -n +$(( SEL_MARK + 1 )) | grep -aq "放置 选点=否"; then SEL_OK=1; break; fi
+    sleep 1
+done
+SEL_LINE=$(client_log | tail -n +$(( SEL_MARK + 1 )) | grep -a '放置 选点=' | tail -1 | sed 's/^.*\[worldbox\] //')
+note "  选点开关：${SEL_LINE:-没读到}（选点=否 才轮到 GodPanel.tap）"
+
 echo "== 落机位、冻结、HUD 全开 ==" | tee -a "$EVI"
 tp 512 136 562 180 55
 srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
@@ -197,6 +216,7 @@ done
 CANCEL_LINE=$(client_log | tail -n +$(( M5 + 1 )) | grep -a '瞄准 取消' | tail -1)
 note "  取消：$(printf '%s' "${CANCEL_LINE:-没读到}" | sed 's/^.*\[worldbox\] //')"
 dump_since "$M5" "$CLI_EVI"
+M6=$(client_log_lines)
 sleep 3
 dump_since "$SRV_MARK2" "$SRV_EVI"
 RECEIPT_CANCEL=$(server_log | grep -ac '→ ok=' || true)
@@ -205,7 +225,7 @@ note "  取消后回执条数：$RECEIPT_CANCEL（应与上一步相同）"
 echo "== 5) 收尾读数（给人看，判据不读）==" | tee -a "$EVI"
 cli 'worldbox view aim status' >/dev/null
 sleep 1
-dump_since "$M5" "$CLI_EVI"
+dump_since "$M6" "$CLI_EVI"
 shot_valid after.png
 
 echo "== 证据 ==" | tee -a "$EVI"
