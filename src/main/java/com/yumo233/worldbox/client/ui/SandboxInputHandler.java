@@ -222,12 +222,15 @@ public final class SandboxInputHandler {
     }
 
     /**
-     * 数字键 1~9 → 3D 快捷栏的第几格。
+     * 数字键 1~9 → 上帝快捷栏（{@code GodPanel} 的 9 格）的第几格。
      *
-     * <p>只在「沙盘 + 没开界面 + 俯瞰/近景都行」里接：近景段才是快捷栏的主场，但站在俯瞰视角
-     * 敲数字键也不该报错，所以两段都接（面板在俯瞰段画的是完整面板，选中态照记，切回近景就对上）。</p>
+     * <p><b>只在俯瞰段接</b>（Item 315，判据在 {@link ViewPhaseKeys#godHotbar}）：俯瞰段画的是完整
+     * 上帝面板，数字键选格才不会和原版快捷栏打架。近景段（3D 能走路那段）<b>整段交还原版</b> ——
+     * 以前这里不看视角段，近景段的数字键被上帝快捷栏无条件吃掉，原版「数字键选格换手持物」
+     * 就整条没了（原版 1~9 是 {@code key.hotbar} 那 9 个键位）。</p>
      *
-     * @return 这次按键被快捷栏吃掉了（调用方别再当 G / 其他键处理）
+     * @return 这次按键被上帝快捷栏吃掉了（调用方别再当 G / 其他键处理）；
+     *         {@code false} = 不接管，原版照常选格
      */
     private static boolean godHotbarKey(int key) {
         int index = key - GLFW.GLFW_KEY_1;
@@ -235,8 +238,8 @@ public final class SandboxInputHandler {
             return false;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || minecraft.level == null
-                || !SandboxDimension.isSandbox(minecraft.level)) {
+        if (!ViewPhaseKeys.godHotbar(ViewPhase.inSandbox(minecraft), minecraft.screen != null,
+                ViewPhase.overview(minecraft))) {
             return false;
         }
         // 消化掉这一下：点了没选中态变化也算「我处理了」，免得掉到原版那里去（原版 1~9 是快捷栏切物品）

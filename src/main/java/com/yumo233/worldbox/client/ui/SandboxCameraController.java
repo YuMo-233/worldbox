@@ -27,8 +27,10 @@ import org.slf4j.Logger;
  *
  * <p>分工：</p>
  * <ul>
- *   <li><b>滚轮</b>：两段都生效，只改相机高度、不动 fov。往上滚 = 降低（靠近放大），
- *       往下滚 = 抬高（拉远）。从近景升回俯瞰也只有这条路。</li>
+ *   <li><b>滚轮</b>：<b>只在俯瞰段</b>归相机，只改相机高度、不动 fov。往上滚 = 降低（靠近放大），
+ *       往下滚 = 抬高（拉远）。近景段整段交还原版（滚轮切手持物），回俯瞰靠飞高跨过段阈值
+ *       —— 这是 Item 315 对 ADR 0016 §1「近景段也用滚轮升降相机」的修订：
+ *       那样等于把原版换手持物的两个入口全吃掉。</li>
  *   <li><b>俯瞰段</b>：锁 yaw + 钉 90° 正俯（ADR 0011），脱离鼠标（不画准星、不抓鼠标）。</li>
  *   <li><b>近景段</b>：朝向、抓鼠标、左右键<em>完全交还原版</em>；这里只「放锁」，一个 grabMouse 都不发。</li>
  *   <li><b>光标交接</b>：只在段变 OVERVIEW 那一帧放一次光标（{@link MouseHandoff}），
@@ -117,15 +119,21 @@ public final class SandboxCameraController {
     }
 
     /**
-     * 滚轮：两段都生效（从近景升回俯瞰的唯一入口），只改高度不改 fov。
+     * 滚轮：<b>俯瞰段</b>才归相机，只改高度不改 fov；近景段整段交还原版（Item 315）。
      *
-     * <p>方向（ADR 0016 §1）：{@code delta > 0}（往上滚）= 相机降低（靠近放大）；
+     * <p>方向（ADR 0016 §1，Item 315 保留）：{@code delta > 0}（往上滚）= 相机降低（靠近放大）；
      * {@code delta < 0}（往下滚）= 抬高（拉远）。旧实现是反的，Item 114 拍板对调。</p>
+     *
+     * <p>视角段门在 {@link ViewPhaseKeys#cameraWheel}：近景段<b>不拦也不 cancel</b>，
+     * 滚轮留给原版 {@code Minecraft.handleKeybinds} 里那条快捷栏切格 —— 以前这里无条件 cancel
+     * 并把滚轮归给相机，近景段就再没有换手持物的入口了。</p>
      */
     @SubscribeEvent
     public static void onMouseScrolling(InputEvent.MouseScrollingEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (minecraft.screen != null || !ViewPhase.inSandbox(minecraft)) {
+        if (!ViewPhaseKeys.cameraWheel(ViewPhase.inSandbox(minecraft), minecraft.screen != null,
+                ViewPhase.overview(minecraft))) {
+            // 近景段 / 开界面 / 出了沙盘：滚轮整段交还原版（近景段滚轮 = 切手持物）
             return;
         }
         double delta = event.getScrollDeltaY();
@@ -141,7 +149,7 @@ public final class SandboxCameraController {
             event.setCanceled(true);
             return;
         }
-        // 拦掉整个滚轮事件：近景段不让它去切物品栏，俯瞰段本来也不该切
+        // 走到这儿一定是俯瞰段：吞掉滚轮，别让它顺手把快捷栏格子也切了
         event.setCanceled(true);
         scrollStep(delta > 0.0D ? -1.0D : 1.0D);
     }
