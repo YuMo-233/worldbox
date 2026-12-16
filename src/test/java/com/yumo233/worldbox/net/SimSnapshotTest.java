@@ -305,33 +305,6 @@ class SimSnapshotTest {
                 "排行榜行数要一致");
     }
 
-    @Test
-    void endingAndAchievementsSurviveRoundTrip() {
-        SandboxSim sim = new SandboxSim(20261206L, 256);
-        sim.setSettleMinDistance(16);
-        sim.foundCityForce(sim.foundPolity("甲", 0xFFFF0000), 20, 20, 500, "甲城");
-        sim.foundCityForce(sim.foundPolity("乙", 0xFF0000FF), 180, 180, 300, "乙城");
-        sim.setMaxGameDays(2);
-        sim.setSpeed(1);
-        sim.tick();
-        sim.tick();
-        assertNotNull(sim.ending(), "前置条件不成立：该世界该走到天数上限了");
-
-        SimSnapshot snapshot = SimSnapshot.from(sim, SimSnapshot.SELECT_NONE, 0,
-                true, true, true, false, false, true, true, true);
-        assertEquals(SimEnding.Kind.TIME_UP, snapshot.ending().kind(), "from 要把终局读出来");
-        assertEquals(SimAchievement.COUNT, snapshot.achievements().size(), "成就 5 条都要带出来");
-        assertTrue(snapshot.achievements().get(SimAchievement.IDS.indexOf(SimAchievement.TIME_SURVIVOR)).unlocked(),
-                "熬满天数的成就应是解锁的");
-
-        SimSnapshot decoded = SimSnapshot.decode(snapshot.encode());
-        assertEquals(snapshot.ending(), decoded.ending(), "终局过一遍编解码要逐项一致");
-        assertEquals(snapshot.achievements(), decoded.achievements(), "成就过一遍编解码要逐项一致");
-        assertEquals(snapshot.signature(), decoded.signature(), "签名不该被 v12 尾巴扰动");
-        assertEquals(snapshot.ending().scoreboard().size(), decoded.ending().scoreboard().size(),
-                "排行榜行数要一致");
-    }
-
     private static SimSnapshot withAlliances(List<SimSnapshot.AllianceInfo> alliances) {
         return new SimSnapshot(42L, 2, 1024, 1234L,
                 SimSnapshot.SELECT_NONE, 0,
