@@ -95,6 +95,7 @@ public class SimSaveRecoveryGameTest {
                 }
             }
         }
+        helper.succeed();
     }
 
     /** W2：解析失败就是「没有内存档」，且解垃圾字节不抛异常。 */
@@ -106,5 +107,6 @@ public class SimSaveRecoveryGameTest {
         if (SimSavedData.decodeOrNull(new byte[0]) != null) {
             throw new AssertionError("空字节同样当没有存档");
         }
+        helper.succeed();
     }
 }
