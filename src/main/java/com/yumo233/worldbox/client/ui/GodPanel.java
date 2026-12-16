@@ -75,6 +75,19 @@ public final class GodPanel {
     /** 上一条回话成没成（给 {@code #god-msg} 挂 wb-bad）。 */
     private static boolean messageOk = true;
 
+    /** Item 295：折叠态（点 {@code #god-collapse}）—— 小屏先把分类与能力格收起来。 */
+    private static boolean collapsed;
+    /** Item 295：上一次点下去的那个元素 id（结果回来是失败时给它闪红）。 */
+    private static String lastActionId = "";
+    /** Item 295：闪红还剩几 tick（0 = 没在闪）。 */
+    private static int failTicks;
+    /** Item 295：正在闪红的那一格 id（空 = 没在闪）。 */
+    private static String failId = "";
+    /** 闪红挂多久：50 tick ≈ 2.5 秒（够云端连拍拍到，也不会一直红着）。 */
+    private static final int FAIL_FLASH_TICKS = 50;
+    /** 回话行的读数指纹（文本 + 好坏 + 宽高），变了才打日志。 */
+    private static String msgDump = "";
+
     /** 这一 tick 缓存的命中框（GUI 坐标）：按钮 + tab。 */
     private static final List<SetupHitTest.Box> BOXES = new ArrayList<>();
 
@@ -177,6 +190,10 @@ public final class GodPanel {
         if (echoed != null && echoed.message() != null && !echoed.message().isEmpty()) {
             message = echoed.message();
             messageOk = echoed.ok();
+            // Item 295：点失败时把「刚才那一格」闪红 —— 只看回话行的话，眼睛不知道是哪一格不认。
+            if (!echoed.ok()) {
+                flashFail(lastActionId);
+            }
         }
         if (!ensureDocument()) {
             return;
@@ -211,6 +228,12 @@ public final class GodPanel {
         if (id == null) {
             return false;
         }
+        // Item 295：折叠开关（小屏四块挤一起时先把分类 + 能力格收起来，只留设置栏与回话）
+        if (id.equals("god-collapse")) {
+            toggleCollapsed();
+            return true;
+        }
+        lastActionId = id;
         if (id.startsWith("god-slot-")) {
             // 快捷栏这一格只有一个编号：协议口（0 起）与 DOM id 用的是同一个号，
             // god_hitbox / DOM 回退 / activate 三处都按这一个号走（见 slotDomId）。
@@ -575,7 +598,12 @@ public final class GodPanel {
         }
         if (godActions && full) {
             refreshVisibility(citySelected, DETAIL.open());
+        }
+        // Item 295：回话行不再只在完整面板里刷。近景（3D）段点失败也必须出一行字 ——
+        // 以前这一行藏在 {@code full} 后面，近景点失败屏幕上「一字不回」，玩家以为点空了。
+        if (godActions) {
             refreshMessage();
+            tickFailFlash();
         }
         // 先挪落点再缓存命中框：面板高度是内容撑出来的，left/bottom 一写下一帧才生效，
         // 所以命中框跟着落点滞后一 tick —— 云端场景等它稳定（cacheBoxes 只在几何变了才重打日志，
@@ -608,7 +636,8 @@ public final class GodPanel {
         setHidden(doc.getElementById("god-bar"), !godActions || full);
         setHidden(doc.getElementById("god-cats"), !godActions || !full);
         setHidden(doc.getElementById("god-grid"), !godActions || !full);
-        setHidden(doc.getElementById("god-msg"), !godActions || !full);
+        // Item 295：回话行只跟「有没有上帝权限」走，不跟「是不是完整面板」走（近景也要看得见）。
+        setHidden(doc.getElementById("god-msg"), !godActions);
     }
 
     /**
@@ -835,6 +864,72 @@ public final class GodPanel {
         } else {
             msg.getClassList().add("wb-bad");
         }
+        // Item 295：内容 / 好坏 / 真实宽高每变一次打一行读数 —— 云端门禁 V1 读这一行判
+        // 「失败后有一行字且没被截成一条」，不读像素（图只存盘）。
+        Element.DOMRect rect = msg.getBoundingClientRect();
+        double width = rect == null ? 0.0d : rect.width;
+        double height = rect == null ? 0.0d : rect.height;
+        String key = text + "|" + messageOk + "|" + width + "x" + height;
+        if (!key.equals(msgDump)) {
+            msgDump = key;
+            LOGGER.info("[worldbox] [god-msg] text={} bad={} w={} h={}", text.replace(' ', '_'),
+                    messageOk ? 0 : 1, fmt(width), fmt(height));
+        }
+    }
+
+    /**
+     * 把这一帧可点的包围盒存下来给 {@link #tap} 用（GUI 坐标，zoom 已补偿）。
+     */
+    /** Item 295：折叠开关。收起 / 展开分类 + 能力格，只留设置栏与回话行。 */
+    private static void toggleCollapsed() {
+        collapsed = !collapsed;
+        Element root = doc == null ? null : doc.getElementById("god");
+        if (root != null) {
+            if (collapsed) {
+                root.getClassList().add("wb-god-collapsed");
+            } else {
+                root.getClassList().remove("wb-god-collapsed");
+            }
+        }
+        // 面板高度是内容撑出来的：折叠一开一关高度就变，落位与命中框都得重算一遍。
+        placementKey = "";
+        boxesDump = "";
+        LOGGER.info("[worldbox] [god-collapse] on={}", collapsed ? 1 : 0);
+    }
+
+    /** Item 295：把刚点失败的那一格挂上 wb-god-fail（红边 + 红底），并留一行读数。 */
+    private static void flashFail(String id) {
+        if (doc == null || id == null || id.isEmpty()) {
+            return;
+        }
+        Element previous = failId.isEmpty() ? null : doc.getElementById(failId);
+        if (previous != null) {
+            previous.getClassList().remove("wb-god-fail");
+        }
+        failId = id;
+        failTicks = FAIL_FLASH_TICKS;
+        Element element = doc.getElementById(failId);
+        if (element != null) {
+            element.getClassList().add("wb-god-fail");
+        }
+        LOGGER.info("[worldbox] [god-fail] id={} ticks={} found={}", failId, failTicks, element != null);
+    }
+
+    /** Item 295：闪红计时；到点把类摘掉（不靠 CSS 动画，AUI 那边没有 animation 依据）。 */
+    private static void tickFailFlash() {
+        if (failTicks <= 0) {
+            return;
+        }
+        failTicks--;
+        if (failTicks > 0) {
+            return;
+        }
+        Element element = doc == null || failId.isEmpty() ? null : doc.getElementById(failId);
+        if (element != null) {
+            element.getClassList().remove("wb-god-fail");
+        }
+        LOGGER.info("[worldbox] [god-fail] id={} ticks=0", failId.isEmpty() ? "-" : failId);
+        failId = "";
     }
 
     /**

@@ -149,6 +149,14 @@ public final class ViewCommands {
                                                                 IntegerArgumentType.getInteger(context, "button"),
                                                                 IntegerArgumentType.getInteger(context, "x"),
                                                                 IntegerArgumentType.getInteger(context, "y"))))))))
+                // Item 295：把一次左键（GUI 坐标）投给上帝面板 —— 云端注入的坐标到不了 AUI 的监听器，
+                // 而门禁要验「近景点失败出不出回话」，只能走真人左键调的那个函数（GodPanel.tap）。
+                .then(Commands.literal("godtap")
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .executes(context -> godTap(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "y"))))))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -357,6 +365,15 @@ public final class ViewCommands {
     /** {@code /worldbox view aim status}：瞄准态读数（判据读这一条，别去读画面）。 */
     private static int aimStatus(CommandSourceStack source) {
         String line = "瞄准态 " + com.yumo233.worldbox.client.ui.GodAim.status();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godtap <x> <y>}：GUI 坐标的一次左键，走的就是真人左键那条命中与分派。 */
+    private static int godTap(CommandSourceStack source, int x, int y) {
+        boolean hit = com.yumo233.worldbox.client.ui.GodPanel.tap(x, y);
+        String line = "上帝点按 点=" + x + "," + y + " 命中=" + (hit ? 1 : 0);
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

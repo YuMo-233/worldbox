@@ -557,6 +557,7 @@ public final class AuiHud {
             }
             applyGuiScaleCompensation(document, path);
             applyOverlayBudget(document, path, viewportWidth, viewportHeight, hasSelection);
+            applyViewportTier(document, path, viewportWidth, viewportHeight);
         }
     }
 
@@ -615,6 +616,94 @@ public final class AuiHud {
         }
         WorldBoxMod.LOGGER.info("[worldbox] 覆盖层预算 doc={} page={} vw={} vh={} form={} size={}x{}",
                 path, page, viewportWidth, viewportHeight, form, slot.width(), slot.height());
+    }
+
+    /** 每个页面上次下发的「视口 + 字号档」指纹（没变就不写内联样式、不打日志）。 */
+    private static final Map<String, String> tierAppliedKey = new HashMap<>();
+
+    /** HUD 字号档（Item 295）：不跟 MC 的 GUI 档位走，只看真实 GUI 视口高。 */
+    private static final int HUD_FONT_NORMAL = 13;
+    private static final int HUD_FONT_SMALL = 12;
+    /** 小视口折行时保留的行数（城 4 行 / 军 3 行），其余折进 +N 角标。 */
+    private static final int FOLD_KEEP_CITY = 4;
+    private static final int FOLD_KEEP_ARMY = 3;
+
+    /**
+     * 把「真实下发的 GUI 视口」落到页面上（Item 295）：字号独立档 + 小视口折行。
+     *
+     * <p>为什么不在 CSS 里用 {@code @media (max-height: 400px)}：那条写死的 400 与
+     * {@link OverlayBudget#SMALL_VIEWPORT_HEIGHT}（300）不是同一个口径，640×360 明明不是小视口
+     * 却把 8 行藏了、+N 角标还照写 +7/+1。这里一律按预算模块的常量 + 真实视口高判，
+     * 并把 {@code --wb-hud-font} 与 {@code body.wb-small-view} 一起下发，CSS 只认这两个口子。</p>
+     */
+    private static void applyViewportTier(Document document, String path, int viewportWidth, int viewportHeight) {
+        if (document.isDisposed()) {
+            return;
+        }
+        boolean small = OverlayBudget.isSmallViewport(viewportWidth, viewportHeight);
+        int font = small ? HUD_FONT_SMALL : HUD_FONT_NORMAL;
+        String key = viewportWidth + "x" + viewportHeight + "|" + font;
+        if (key.equals(tierAppliedKey.get(path))) {
+            return;
+        }
+        tierAppliedKey.put(path, key);
+        Element root = document.documentElement;
+        if (root != null) {
+            root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
+            root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
+            root.getStyle().setProperty("--wb-hud-font", font + "px");
+        }
+        Element body = document.body;
+        if (body != null) {
+            if (small) {
+                body.getClassList().add("wb-small-view");
+            } else {
+                body.getClassList().remove("wb-small-view");
+            }
+        }
+        boolean counted = PANEL_PATH.equals(path);
+        int rowsCity = counted ? foldTotal(document, "wb-selcity") : 0;
+        int rowsArmy = counted ? foldTotal(document, "wb-selarmy") : 0;
+        int foldedCity = counted ? foldHidden(rowsCity, FOLD_KEEP_CITY, small) : 0;
+        int foldedArmy = counted ? foldHidden(rowsArmy, FOLD_KEEP_ARMY, small) : 0;
+        if (counted) {
+            setBadgeText(document, "sel-more-city", "+" + foldedCity);
+            setBadgeText(document, "sel-more-army", "+" + foldedArmy);
+        }
+        WorldBoxMod.LOGGER.info(
+                "[worldbox] HUD-FONT doc={} vw={} vh={} tier={} size={} small={} fold_threshold={} "
+                        + "threshold_source=OverlayBudget.SMALL_VIEWPORT_HEIGHT rows_city={} rows_army={} "
+                        + "folded_city={} folded_army={} hardcoded_400_would_fold={}",
+                path, viewportWidth, viewportHeight, small ? "small" : "normal", font, small ? 1 : 0,
+                OverlayBudget.SMALL_VIEWPORT_HEIGHT, rowsCity, rowsArmy, foldedCity, foldedArmy,
+                viewportHeight <= 400 ? 8 : 0);
+    }
+
+    /** 数某一类行有多少条（+N 角标自己带同类 class，要跳过）。 */
+    private static int foldTotal(Document document, String className) {
+        int total = 0;
+        for (Element element : document.getElementsByClassName(className)) {
+            if (element.getClassList().contains("wb-sel-more")) {
+                continue;
+            }
+            total++;
+        }
+        return total;
+    }
+
+    /** 折掉的行数 = 总数 − 保留数（不是小视口就是 0，一条都不折）。 */
+    private static int foldHidden(int total, int keep, boolean small) {
+        if (!small) {
+            return 0;
+        }
+        return Math.max(0, total - keep);
+    }
+
+    private static void setBadgeText(Document document, String id, String text) {
+        Element badge = document.getElementById(id);
+        if (badge != null && !text.equals(badge.getTextContent())) {
+            badge.setTextContent(text);
+        }
     }
 
     /**
