@@ -83,7 +83,7 @@ public final class DebugCommands {
                                 .then(RequiredArgumentBuilder.<S, Float>argument("max",
                                                 FloatArgumentType.floatArg(0.0F, 4.0F))
                                         .executes(context -> action.run(context.getSource(), Leaf.PIXEL_SHADE,
-                                                context))))));
+                                            context)))));
     }
 
     private static <S> LiteralArgumentBuilder<S> sprite(Action<S> action) {
@@ -107,7 +107,7 @@ public final class DebugCommands {
                         .then(LiteralArgumentBuilder.<S>literal("on")
                                 .executes(context -> action.run(context.getSource(), Leaf.SPRITE_NODEPTH_ON, context)))
                         .then(LiteralArgumentBuilder.<S>literal("off")
-                                .executes(context -> action.run(context.getSource(), Leaf.SPRITE_NODEPTH_OFF, context)))));
+                                .executes(context -> action.run(context.getSource(), Leaf.SPRITE_NODEPTH_OFF, context))));
     }
 
     private static <S> LiteralArgumentBuilder<S> leaf(Action<S> action, Leaf leaf, String name) {
