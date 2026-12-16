@@ -24,7 +24,7 @@ class SandboxHintsTest {
         assertTrue(line.contains("WASD 移动"), "走路是 WASD");
         assertTrue(line.contains("滚轮升降视角"), "滚轮在沙盘里改的是相机高度，必须写升降视角");
         assertTrue(line.contains("右键拖平移"), "右键拖才是平移");
-        assertTrue(line.contains("Tab 切城"), "Tab 循环切城");
+        assertTrue(line.contains("G 切城"), "G 循环切城");
         assertTrue(line.contains("B 外交"), "外交面板键位是 B");
         assertTrue(line.contains("J 开局设置"), "开局设置键位是 J");
         assertTrue(line.contains("X 图层"), "图层键位是 X");

@@ -249,7 +249,7 @@ public final class SandboxHud implements LayeredDraw.Layer {
                 lines.add("坐标: " + army.x() + ", " + army.z());
             }
         } else {
-            lines.add("未选中（左键点城/军队，Tab 切城）");
+            lines.add("未选中（左键点城/军队，G 切城）");
         }
 
         int width = 0;

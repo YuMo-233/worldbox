@@ -35,7 +35,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 /**
- * 沙盘鼠标手势 + Tab 循环切城。
+ * 沙盘鼠标手势 + G 循环切城。
  *
  * <p><b>俯瞰段</b>（{@link ViewPhase#overview}，ADR 0021）：
  * <b>右键</b>按下-拖动 = 平移相机；<b>左键</b>短按（没越过
@@ -46,7 +46,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
  * <p><b>近景段</b>（{@link ViewPhase#near}）：整段不接管左右键，原版挖/用/选照旧。从俯瞰降到
  * 近景的那一刻手势状态立刻作废，免得按着的手拖到地面后补一段位移。</p>
  *
- * <p>Tab：按 id 顺序循环切换城市。选中先本地生效（面板立刻变），同时发
+ * <p>G：按 id 顺序循环切换城市（Tab 还给原版玩家列表，本模组不再接）。选中先本地生效（面板立刻变），同时发
  * {@link SimSelectPayload} 给服务端，让 HUD 状态跟着走。</p>
  */
 @OnlyIn(Dist.CLIENT)
@@ -177,11 +177,11 @@ public final class SandboxInputHandler {
         if (event.getAction() != InputConstants.PRESS) {
             return;
         }
-        // 界面开着时 Tab / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
+        // 界面开着时 G / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
         // 这里给一行能看懂的提示（item 262），带 2 秒冷却免得连按刷屏。
         Minecraft screenMinecraft = Minecraft.getInstance();
         if (screenMinecraft.screen != null
-                && (event.getKey() == GLFW.GLFW_KEY_TAB || hotbarSlot(event.getKey()) >= 0)) {
+                && (event.getKey() == GLFW.GLFW_KEY_G || hotbarSlot(event.getKey()) >= 0)) {
             screenKeyHint(event.getKey());
             return;
         }
@@ -189,7 +189,8 @@ public final class SandboxInputHandler {
         if (godHotbarKey(event.getKey())) {
             return;
         }
-        if (event.getKey() != GLFW.GLFW_KEY_TAB) {
+        // 切换城市的键是 G：Tab 不接，原版玩家列表照常（item 316）。
+        if (event.getKey() != GLFW.GLFW_KEY_G) {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
@@ -226,7 +227,7 @@ public final class SandboxInputHandler {
      * <p>只在「沙盘 + 没开界面 + 俯瞰/近景都行」里接：近景段才是快捷栏的主场，但站在俯瞰视角
      * 敲数字键也不该报错，所以两段都接（面板在俯瞰段画的是完整面板，选中态照记，切回近景就对上）。</p>
      *
-     * @return 这次按键被快捷栏吃掉了（调用方别再当 Tab / 其他键处理）
+     * @return 这次按键被快捷栏吃掉了（调用方别再当 G / 其他键处理）
      */
     private static boolean godHotbarKey(int key) {
         int index = key - GLFW.GLFW_KEY_1;
@@ -556,7 +557,7 @@ public final class SandboxInputHandler {
     }
 
     /**
-     * Tab 切城之后把镜头挪到那座城（item 262）。
+     * G 切城之后把镜头挪到那座城（item 262）。
      *
      * <p>沙盘相机就是本地玩家：{@code SandboxCameraController} 的平移最后一步也是 {@code player.setPos}，
      * 所以挪人就是挪镜头，不用另起一套相机状态。y 不动——高度由控制器按海平面夹好。</p>
@@ -567,7 +568,7 @@ public final class SandboxInputHandler {
             return;
         }
         minecraft.player.setPos(city.x() + 0.5d, minecraft.player.getY(), city.z() + 0.5d);
-        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] Tab 切城 镜头跟到 #{}({},{}) 玩家=({},{})",
+        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] G 切城 镜头跟到 #{}({},{}) 玩家=({},{})",
                 city.id(), city.x(), city.z(), Math.round(minecraft.player.getX()),
                 Math.round(minecraft.player.getZ()));
     }
