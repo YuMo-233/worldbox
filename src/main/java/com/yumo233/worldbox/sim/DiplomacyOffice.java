@@ -364,7 +364,7 @@ public final class DiplomacyOffice {
      * 这种局面，没必要为了造数据去伪造四封信再逐封接受。建出来的联盟与信里建的完全同构，
      * 之后照样能被解盟 / 退盟 / 涨级路径处理。</p>
      */
-    public Alliance foundAlliance(SandboxSim sim, int polityA, int polityB, String name) {
+    public Alliance foundAlliance(SimControl sim, int polityA, int polityB, String name) {
         if (sim.polity(polityA) == null || sim.polity(polityB) == null) {
             throw new IllegalArgumentException("王国不存在：" + polityA + " / " + polityB);
         }

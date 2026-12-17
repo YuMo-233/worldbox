@@ -134,6 +134,16 @@ public interface SimView {
     }
 
     /**
+     * 新城之间的最小间距（格）。算建城合法性栅格（{@code SetupService.gridOf}）要读它。
+     *
+     * <p>默认 {@link SandboxSim#DEFAULT_SETTLE_MIN_DISTANCE}：快照对象不背这条规则值，
+     * 别的实现（测试桩）不用跟着改；活的模拟核心走 {@link SandboxSim#settleMinDistance()}。</p>
+     */
+    default int settleMinDistance() {
+        return SandboxSim.DEFAULT_SETTLE_MIN_DISTANCE;
+    }
+
+    /**
      * 一对交战王国（item 104）。{@code polityA < polityB}，列表按 (a,b) 升序、无重复。
      * 默认空表：快照对象不背外交表时，别处实现 SimView 不用跟着改。
      */

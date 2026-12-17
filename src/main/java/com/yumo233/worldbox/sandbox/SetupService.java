@@ -11,14 +11,14 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * 开局流程的服务端实现：清自动开局、摆三国、投部落、解除暂停。
@@ -78,7 +78,7 @@ public final class SetupService {
         if (sandbox == null) {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
@@ -100,7 +100,7 @@ public final class SetupService {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
         long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
@@ -171,7 +171,7 @@ public final class SetupService {
             return fail("沙盘维度没加载，开不了局（服务端还没准备好，稍后重试）");
         }
         long seed = seedArg == null ? SimHost.seedOf(server) : seedArg;
-        SandboxSim sim = SimHost.startEmpty(server);
+        SimControl sim = SimHost.startEmpty(server);
         if (sim == null) {
             return fail("模拟核心没起来，开不了局（服务端还没准备好，稍后重试）");
         }
@@ -238,7 +238,7 @@ public final class SetupService {
     }
 
     /** 立附庸：正式路径是「VASSAL 信被接受」，等价状态就是 {@code vassalOf} + {@code Stance.VASSAL}。 */
-    private static void vassal(SandboxSim sim, int overlordId, int vassalId) {
+    private static void vassal(SimControl sim, int overlordId, int vassalId) {
         sim.polity(vassalId).vassalOf = overlordId;
         // 登记上缴起点，否则「距下次上缴」会一直显示 -（正式路径在 VASSAL 信被接受时登记）。
         sim.diplomacy().beginTribute(vassalId, sim.day());
@@ -249,7 +249,7 @@ public final class SetupService {
 
     /** 解除暂停。权限判定在指令层。 */
     public static Outcome go(MinecraftServer server) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
         }
@@ -273,7 +273,7 @@ public final class SetupService {
     /** 一行状态：{@code phase=paused mode=manual players=0 cities=0 day=0}。 */
     public static String status(MinecraftServer server) {
         SetupSession session = SetupSession.get(server);
-        SandboxSim sim = SimHost.get(server);
+        SimView sim = SimHost.get(server);
         int cities = sim == null ? 0 : sim.cities().size();
         long day = sim == null ? 0L : sim.day();
         return session.describe(cities, day);
@@ -306,7 +306,7 @@ public final class SetupService {
         if (session.hasPlaced(player.getUUID())) {
             return fail("你已经投过部落了，想重来请房主 /worldbox setup reset");
         }
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
         }
@@ -367,7 +367,7 @@ public final class SetupService {
      *
      * @return 一共跑了几轮 tick（日志用）
      */
-    private static int buildUntilSettled(MinecraftServer server, ServerLevel sandbox, SandboxSim sim) {
+    private static int buildUntilSettled(MinecraftServer server, ServerLevel sandbox, SimView sim) {
         int rounds = 0;
         while (rounds < FIRST_BUILD_ROUNDS) {
             CityBuilder.tick(server, sandbox, sim);
@@ -387,8 +387,7 @@ public final class SetupService {
     // ---------------------------------------------------------------- 栅格
 
     /** 算一份当前世界的合法性栅格（每 8 格一格）。高度图没就绪返回 null。 */
-    public static SetupSites.Grid gridOf(MinecraftServer server, SimControl ctl) {
-        SandboxSim sim = (SandboxSim) ctl;
+    public static SetupSites.Grid gridOf(MinecraftServer server, SimView sim) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
         if (sandbox == null) {
             return null;
