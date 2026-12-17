@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.MeshUploader;
+import com.yumo233.worldbox.client.particle.BattleAtmosphere;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ui.SimClientState;
@@ -346,10 +347,12 @@ public final class WarArtLayer {
                 first.fromX(), first.fromZ(), first.toX(), first.toZ());
         return String.format(Locale.ROOT,
                 "wars=%d battles_live=%d stains=%d line=%d phase=%s"
-                        + " bloodq=%d nearq=%d flameq=%d marchq=%d captured=%d march0=%s freeze=%s",
+                        + " bloodq=%d nearq=%d flameq=%d marchq=%d captured=%d march0=%s freeze=%s"
+                        + " dust=%d sites=%d debris=%d",
                 wars, live, stains, line, overviewPhase() ? "OVERVIEW" : "NEAR",
                 lastBloodQuads, lastNearBloodQuads, flameQuadCount(), lastMarchQuads, captured, march0,
-                WarArtGeometry.clockFrozen() ? "on" : "off");
+                WarArtGeometry.clockFrozen() ? "on" : "off",
+                BattleAtmosphere.dustSpawned(), BattleAtmosphere.activeSites(), BattleAtmosphere.debrisSpawned());
     }
 
     /** 存活痕迹数（门禁 / 测试用）。 */

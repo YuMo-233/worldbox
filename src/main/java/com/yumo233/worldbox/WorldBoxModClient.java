@@ -50,6 +50,8 @@ public class WorldBoxModClient {
         com.yumo233.worldbox.client.render.ResidentEntityRenderers.register(container.getEventBus());
         // ADR 0024：野兽真实体渲染器（原版羊 / 狼 / 人形模型层，同样走 mod 总线）
         com.yumo233.worldbox.client.render.CreatureEntityRenderers.register(container.getEventBus());
+        // Item 372 P1：战斗氛围粒子（扬尘 / 飞沙走石）的客户端 Provider
+        com.yumo233.worldbox.client.particle.WorldBoxParticleProviders.register(container.getEventBus());
     }
 
     @SubscribeEvent
