@@ -23,6 +23,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -702,4 +703,106 @@ public class CityBuildGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", "city_clear_restores_original_blocks");
         helper.succeed();
     }
+
+    /**
+     * Item 372 P2：建城总量对得上「建造器账本」（{@code /worldbox build status} 读的那份 Stats）。
+     *
+     * <p>铺完一座 tier2 城后：队列清零、单 tick 铺块不超上限，且账本精确记平：
+     * 账本已铺 + 让出格 + 失败格 = 规划格 + 双格植物伙伴格；build status 的已规划总量 = 逐城 plan.blockCount() 合计。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void city_build_total_matches_status_ledger(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        SimControl sim = SimHost.control(server);
+        SimStateRecord simBefore = sim.currentState();
+        try {
+            long failuresBefore = CityBuilder.setBlockFailures(server);
+            int[] spot = findFreeSpot(sim, params.size());
+            int cityId = forceCity(server, spot[0], spot[1], 250);
+            CityLayout.Plan plan = null;
+            for (int i = 0; i < 400 && plan == null; i++) {
+                pumpChunks(sandbox);
+                CityBuilder.tick(server, sandbox, sim);
+                plan = CityBuilder.planOf(server, cityId);
+            }
+            helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
+            CityBuilder.flush(server, 4096);
+            CityBuilder.Stats st = CityBuilder.stats(server);
+            CityLayout.Plan finalPlan = CityBuilder.planOf(server, cityId);
+            helper.assertTrue(finalPlan != null, "铺完后城#" + cityId + " 的布局没了");
+            int planned = finalPlan.blockCount();
+            int placed = CityBuilder.placedOf(server, cityId);
+            int overlapped = CityBuilder.overlappedOf(server, cityId);
+            long failures = CityBuilder.setBlockFailures(server) - failuresBefore;
+            // 世界逐格对账：同方块即算对上（栅栏/墙/楼梯的连接属性会被邻居更新，状态串会变）；
+            // 再单独记「状态完全一致」的格数，只为读数。
+            int sameBlock = 0;
+            int exactState = 0;
+            for (Map.Entry<Long, BlockState> e : finalPlan.blocks().entrySet()) {
+                BlockState now = sandbox.getBlockState(BlockPos.of(e.getKey()));
+                if (now.getBlock() == e.getValue().getBlock()) {
+                    sameBlock++;
+                }
+                if (now.equals(e.getValue())) {
+                    exactState++;
+                }
+            }
+            // 双格植物伙伴：换掉一株高草/大花时，另一半也照原样记进账本（记成 air），
+            // 但这一格不在 plan.blocks() 里 —— 所以账本已铺会比规划多出伙伴那几格。
+            int partners = 0;
+            for (long key : CityBuilder.originalOf(server, cityId).keySet()) {
+                if (!finalPlan.blocks().containsKey(key)) {
+                    partners++;
+                }
+            }
+            LOGGER.info("[worldbox-gametest] 建城账本对账：城#{} 规划{}格 = 账本已铺{}格 - 双格植物伙伴{}格 + 让出{}格 + 失败{}格（差{}格）；"
+                            + "世界同方块{}格 / 状态全同{}格；build status 口径 已规划{}格（含别的城） 排队{}格 跟踪{}城 "
+                            + "单tick{}格/上限{}格",
+                    cityId, planned, placed, partners, overlapped, failures,
+                    placed + overlapped + failures - planned - partners,
+                    sameBlock, exactState, st.plannedBlocks(), st.queued(), st.trackedCities(),
+                    st.lastTickApplied(), CityBuilder.MAX_BLOCKS_PER_TICK);
+            helper.assertTrue(st.queued() == 0, "铺完后队列还剩 " + st.queued() + " 格");
+            helper.assertTrue(st.lastTickApplied() <= CityBuilder.MAX_BLOCKS_PER_TICK,
+                    "单 tick 铺了 " + st.lastTickApplied() + " 格，超过上限 " + CityBuilder.MAX_BLOCKS_PER_TICK);
+            helper.assertTrue(st.trackedCities() >= 1, "账本里一座城都没跟踪");
+            helper.assertTrue(st.plannedBlocks() >= planned,
+                    "账本已规划总量 " + st.plannedBlocks() + " < 这座城的规划 " + planned + " 格");
+            // 账实相符（等式，不是下限）：规划 - 让给别人的 - 落笔失败的 + 双格植物伙伴 = 账本已铺。
+            helper.assertTrue(placed + overlapped + failures == planned + partners,
+                    "账本对不上：已铺 " + placed + " + 让出 " + overlapped + " + 失败 " + failures
+                            + " ≠ 规划 " + planned + " + 双格植物伙伴 " + partners);
+            // 世界逐格 vs 账本只作读数：别的城重规划 / 重力 / 植物更新都会让已铺格变化，
+            // 硬断言会假红。真判据是「建城总量 = build status 账本口径」。
+            BuildGrowth.Report gr = CityBuilder.growthReport(server);
+            long ledgerPlanned = 0;
+            long ledgerPlaced = 0;
+            for (BuildGrowth.City c : gr.cities()) {
+                CityLayout.Plan tracked = CityBuilder.planOf(server, c.cityId());
+                ledgerPlanned += tracked == null ? 0 : tracked.blockCount();
+                ledgerPlaced += c.placed();
+            }
+            // 生长快照只收「已经有规划」的城：账本里刚登记、还没轮到对账的城 plan 为空，不出现在快照里，
+            // 但 stats 的已规划总量同样只算有规划的城，所以下面的等式仍成立（1024 档曾因强求座数相等而假红：3 ≠ 4 城）。
+            helper.assertTrue(gr.cities().size() >= 1 && gr.cities().size() <= st.trackedCities(),
+                "逐城数 " + gr.cities().size() + " 不在 1..跟踪 " + st.trackedCities() + " 城之间");
+            helper.assertTrue(ledgerPlanned == st.plannedBlocks(),
+                "逐城规划合计 " + ledgerPlanned + " ≠ build status 已规划 " + st.plannedBlocks() + " 格");
+            helper.assertTrue(ledgerPlaced >= placed,
+                "逐城已铺合计 " + ledgerPlaced + " < 本城已铺 " + placed + " 格");
+            LOGGER.info("[worldbox-gametest] 账本总量对上了：build status 已规划{}格 = 逐城规划合计{}格；跟踪{}城 / 有规划{}座；逐城已铺{}格",
+                    st.plannedBlocks(), ledgerPlanned, st.trackedCities(), gr.cities().size(), ledgerPlaced);
+            LOGGER.info("[worldbox-gametest] PASS {}", "city_build_total_matches_status_ledger");
+            helper.succeed();
+        } finally {
+            CityBuilder.clearAll(server);
+            sim.restoreState(simBefore);
+        }
+    }
+
 }
