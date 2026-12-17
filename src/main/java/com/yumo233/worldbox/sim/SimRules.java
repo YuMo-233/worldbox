@@ -308,11 +308,19 @@ public final class SimRules {
     public static final int AI_DIPLOMACY_PERIOD = 5;
 
     /**
-     * 兵力差到这个倍数（并且接壤）才会紧张。M6b 从 2.0 降到 1.4：三国开局人口 58/124/191，
-     * 三城驻军 5 / 12 / 19，2.0 倍只有最强对最弱够格（19 ≥ 5 × 2），1.4 倍让中等国
-     * 对最弱也够格（12 ≥ 5 × 1.4 = 7），三国之间才有更多组合能进 TENSION。
+     * 旧的开战门槛（两国总兵力比，1.4）。item 311 起 AI 宣战判定已改成
+     * {@link #AI_WAR_FORCE_RATIO}（「能派出去的兵 vs 目标城实际防御」），总兵力比不再参与
+     * TENSION / 宣战判定；常量保留是为旧文档与对局说明里引用到的 1.4 这个数。
      */
     public static final double AI_TENSION_TROOP_RATIO = 1.4d;
+
+    /**
+     * 开战门槛（item 311）：能派出去的兵（单城可出征兵力 × 攻方联盟伤害加成）要达到目标城
+     * 实际防御（驻军 × 城墙 × 城策 × 守方联盟护甲，与 resolveBattle 同一口径、不含随机扰动）
+     * 的多少倍，AI 才会把这一对王国推进 TENSION。取 1.0 = 打得过才开战；打不过就老实呆着，
+     * 不再只看「两国各自凑一凑谁总兵力多」的纸面账。
+     */
+    public static final double AI_WAR_FORCE_RATIO = 1.0d;
 
     /** 接壤判定半径 = 两城疆域半径之和 + 这个余量（格）。 */
     public static final int AI_BORDER_MARGIN = 0;

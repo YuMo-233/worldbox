@@ -2706,9 +2706,10 @@ public final class SandboxSim implements SimView, SimControl {
     /**
      * AI 外交：每 {@link SimRules#AI_DIPLOMACY_PERIOD} 天看一次世界局势，对每一对王国做两件事：
      * <ul>
-     *   <li>都不是玩家：疆域接壤 + 兵力差 &ge; {@link SimRules#AI_TENSION_TROOP_RATIO} 倍 → 进
-     *       TENSION，并抽一个 3..14 天的宣战倒计时，倒计时到了变 WAR；反过来「接壤 + 兵力拉不开
-     *       差距 + 双方声望都过 {@link SimRules#AI_ALLIANCE_RENOWN_MIN}」→ 直接结盟。</li>
+     *   <li>都不是玩家：疆域接壤 + {@link #canPressWar}（item 311：能派出去的兵打得过对方的
+     *       目标城实际防御）→ 进 TENSION，并抽一个 3..14 天的宣战倒计时；倒计时到点时按最新
+     *       城防再核一遍，还打得动才变 WAR；反过来「接壤 + 两边谁都打不动谁 + 双方声望都过
+     *       {@link SimRules#AI_ALLIANCE_RENOWN_MIN}」→ 直接结盟。</li>
      *   <li>有一方是玩家：AI 声望够就往玩家信箱里递一封结盟信（{@link MailType#ALLIANCE}），
      *       玩家答复「接受」才真的结盟。</li>
      * </ul>
@@ -2738,6 +2739,13 @@ public final class SandboxSim implements SimView, SimControl {
                     Long since = tensionSince.get(key);
                     int delay = warDelay.getOrDefault(key, SimRules.AI_WAR_DELAY_MIN);
                     if (since != null && day - since >= delay) {
+                        if (!canPressWar(a, b) && !canPressWar(b, a)) {
+                            // item 311：备战期间对方城防涨上来（升墙 / 改守城档）或自己派不出兵了 → 退回和平
+                            stances.remove(key);
+                            tensionSince.remove(key);
+                            warDelay.remove(key);
+                            continue;
+                        }
                         enterWar(a.id, b.id);
                         tensionSince.remove(key);
                         warDelay.remove(key);
@@ -2760,14 +2768,8 @@ public final class SandboxSim implements SimView, SimControl {
                 if (!bordersEachOther(a, b)) {
                     continue;
                 }
-                int ta = a.totalTroops();
-                int tb = b.totalTroops();
-                int strong = Math.max(ta, tb);
-                int weak = Math.min(ta, tb);
-                if (weak <= 0) {
-                    continue;
-                }
-                if (strong < (int) (weak * SimRules.AI_TENSION_TROOP_RATIO)) {
+                // item 311：不再拿两国总兵力比定紧张，改看「能派出去的兵 vs 目标城实际防御」
+                if (!canPressWar(a, b) && !canPressWar(b, a)) {
                     continue;
                 }
                 stances.put(key, Stance.TENSION);
@@ -2798,11 +2800,12 @@ public final class SandboxSim implements SimView, SimControl {
 
     /**
      * AI↔AI 结盟：两个非玩家王国、接壤、声望都过 {@link SimRules#AI_ALLIANCE_RENOWN_MIN}、
-     * 兵力又拉不开 {@link SimRules#AI_TENSION_TROOP_RATIO} 倍的差距时，直接进 {@link Stance#ALLIANCE}。
+     * 而且两边按 {@link #canPressWar}（item 311：能派出去的兵 vs 目标城实际防御）谁都打不动谁时，
+     * 直接进 {@link Stance#ALLIANCE}。
      *
-     * <p>拿「兵力拉不开差距」当「关系够好」的判据，是因为本模拟里两国的关系只有声望和兵力两个
+     * <p>拿「谁都打不动谁」当「关系够好」的判据，是因为本模拟里两国的关系只有声望和兵力两个
      * 可观测量（{@code Polity} 没有逐国好感度）。取 TENSION 的反面有两个好处：同一对王国不可能
-     * 又想打又结盟；以后调平衡只改 {@link SimRules#AI_TENSION_TROOP_RATIO} 一处，两边一起动。</p>
+     * 又想打又结盟；以后调平衡只改 {@link SimRules#AI_WAR_FORCE_RATIO} 一处，两边一起动。</p>
      *
      * <p>写入走 {@link #setStance}，所以 {@code DiplomacyOffice.formAlliance} 与
      * {@code SimEventKind.ALLIANCE_FORMED} 都是现成那条路，不另开一条。</p>
@@ -2820,12 +2823,10 @@ public final class SandboxSim implements SimView, SimControl {
         if (diplomacy.allianceOf(a.id) != null || diplomacy.allianceOf(b.id) != null) {
             return false;
         }
-        int ta = a.totalTroops();
-        int tb = b.totalTroops();
-        int weak = Math.min(ta, tb);
-        int strong = Math.max(ta, tb);
-        if (weak <= 0 || strong >= (int) (weak * SimRules.AI_TENSION_TROOP_RATIO)) {
-            return false; // 一方压得住另一方：那是紧张 / 宣战那条路的事
+        // item 311：取 TENSION 的反面 —— 任一方按「能派出去的兵 vs 目标城实际防御」打得动对面，
+        // 就是紧张 / 宣战那条路的事，不自动结盟
+        if (canPressWar(a, b) || canPressWar(b, a)) {
+            return false;
         }
         setStance(a.id, b.id, Stance.ALLIANCE);
         recordAllianceFormed(a.name, b.name, "ai");
@@ -2887,6 +2888,80 @@ public final class SandboxSim implements SimView, SimControl {
                 if (squaredDistance(ca.x, ca.z, cb.x, cb.z) <= reach * reach) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 这座城现在能派出去的最大兵力（item 311）。守城档不自动出兵、兵不到
+     * {@link SimRules#ATTACK_MIN_STRENGTH}、已经有军队在外占满 {@link SimRules#MAX_ARMIES_PER_CITY}
+     * 的城都算派不出人，返回 0。
+     */
+    private int dispatchableTroops(City city) {
+        if (city == null) {
+            return 0;
+        }
+        if (!SimRules.allowsAutoAttack(city.policy)) {
+            return 0;
+        }
+        if (city.troops < SimRules.ATTACK_MIN_STRENGTH) {
+            return 0;
+        }
+        if (countArmiesFrom(city.id) >= SimRules.MAX_ARMIES_PER_CITY) {
+            return 0;
+        }
+        return city.troops;
+    }
+
+    /**
+     * 目标城的实际防御（item 311）：驻军 × 城墙加成 × 城策系数 × 守方联盟护甲，口径与
+     * {@link #resolveBattle} 里 defense 那几项一致，只是不含 ±{@link SimRules#COMBAT_JITTER}
+     * 的随机扰动。0 兵城防御为 0。
+     */
+    private double cityDefense(City city) {
+        if (city == null || city.troops <= 0) {
+            return 0.0d;
+        }
+        return city.troops
+                * (1.0d + SimRules.WALL_DEFENSE_BONUS * city.walls)
+                * SimRules.defenseMultiplier(city.policy)
+                * allianceBonusesOf(city.polityId).defenseMultiplier();
+    }
+
+    /**
+     * item 311：这个王国按「能派出去的兵 vs 目标城实际防御」打不打得动对面。
+     *
+     * <p>能派出去的兵 = 全王国最强的一支可出征驻军（与 {@link #updateAiArmies} 同口径：守城档、
+     * 兵不足 {@link SimRules#ATTACK_MIN_STRENGTH}、已有军队在外的城跳过），再乘攻方联盟伤害加成。
+     * 目标城 = 对方任意一座城，实际防御见 {@link #cityDefense}。能压过
+     * {@link SimRules#AI_WAR_FORCE_RATIO} 倍就算打得动。</p>
+     *
+     * <p>另外要求王国总兵力过 {@link SimRules#AI_ATTACK_MIN_TROOPS}，不然宣了战也出不了兵
+     * （{@link #updateAiArmies} 第一道门就是它）。</p>
+     */
+    private boolean canPressWar(Polity attacker, Polity defender) {
+        if (attacker == null || defender == null) {
+            return false;
+        }
+        if (attacker.totalTroops() < SimRules.AI_ATTACK_MIN_TROOPS) {
+            return false;
+        }
+        int best = 0;
+        for (int id : attacker.cityIds) {
+            best = Math.max(best, dispatchableTroops(cities.get(id)));
+        }
+        if (best <= 0) {
+            return false;
+        }
+        double attack = best * allianceBonusesOf(attacker.id).attackMultiplier();
+        for (int id : defender.cityIds) {
+            City target = cities.get(id);
+            if (target == null) {
+                continue;
+            }
+            if (attack >= cityDefense(target) * SimRules.AI_WAR_FORCE_RATIO) {
+                return true;
             }
         }
         return false;
