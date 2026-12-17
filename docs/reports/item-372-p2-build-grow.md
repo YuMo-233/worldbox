@@ -32,9 +32,9 @@ gh workflow run visual.yml -f scene=worldbox/build-grow \
 gh workflow run visual.yml -f scene=worldbox/game-test-512 -f gate_script=... (云 game-test 两档)
 ```
 
-- 场景：`ci/visual/scenario/worldbox/build-grow.sh` → `tools/build_grow_scene.py`（新建世界 → setup three → `sim city found x z polity 150` → 近景机位连拍 14 s，图只落盘）。
+- 场景：`ci/visual/scenario/worldbox/build-grow.sh` → `tools/build_grow_scene.py`（新建世界 → setup three → `sim city found x z polity 150` → 近景机位连拍到生长完成：最多 30 s，读数出现「已铺=总量 且 显示房屋≥0.99」再补 1.5 s 收尾，图只落盘）。上限 30 s 是给重规划丢旧队列后等下一轮对账补铺留的时间（实测城#4 曾停在 1768/2984 约 9 秒才补齐）。
 - 判据：`build-grow-gate.py` 逐帧解析客户端读数，明确打印：网格起势/完整帧、中间帧、起势顺序（网格<道路<围墙<房屋）、各分项长满帧、生长完成帧（已铺=总量 且 房屋显示满），另附 `build status` 账本行。
-- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完后断言队列清零、单 tick 不超上限、`build status` 的已规划总量 = 逐城 `plan.blockCount()` 合计、跟踪城数 = 逐城座数、账本已铺 ≥ 本城规划。世界逐格对账只打读数不做断言（别的城重规划/重力/植物更新会让已铺格变化，硬断言会假红）。
+- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完后断言队列清零、单 tick 不超上限、`build status` 的已规划总量 = 逐城 `plan.blockCount()` 合计、跟踪城数 = 逐城座数、逐城份数把让出格算回去 = 规划总量、账本已铺 + 让出 + 失败 = 规划总量 + 双格植物伙伴格（`rememberPlantPartner` 往 `rec.placed` 记的伙伴格不在 `plan.blockCount()` 里，是 512 档首红差 40 格的根因）。世界逐格对账只打读数不做断言（别的城重规划/重力/植物更新会让已铺格变化，硬断言会假红）。
 
 ## 已知取舍
 
@@ -43,9 +43,10 @@ gh workflow run visual.yml -f scene=worldbox/game-test-512 -f gate_script=... (�
 - 推送节流：`pushGrowth` 忙时挂 `growthPending`，闲下来补推最后一帧「铺完」快照——不然 3 tick 节流会把末帧吃掉，客户端读数一直停在「已铺 1590/2984」。
 - 场景只认日志成功行（`sim city found: 建城成功：#N … @x,z`）：命令被拒只回玩家聊天，进不了日志。
 
-## 验收读数（云端 visual.yml run 49994461472）
+## 验收读数（云端 visual.yml run 50007664086，分支头 6c49dc75）
 
-- 新城：`建城成功：#4 苍岭镇6 国1 @751,296 人口150 等级2`（tier2，有围墙）。
-- 读数帧 96 / 拍图 96；`build status` 账本行：跟踪 4 座城 · 排队 0 格 · 已规划 11254 格。
-- 判据[1] 网格显形：帧 01（显示网格=0.124）→ 帧 19（显示网格=1.000）；判据[3] 起势顺序 网格→道路→围墙→房屋 = 帧 01 / 11 / 26 / 36。
-- 判据[8] 生长完成帧：帧 75（显示网格=1.000 道路=0.995 围墙=0.988 房屋=0.981 已铺=2984/2984）；判据[9] 末帧账实相符 已铺=2984/2984。
+- 新城：`建城成功：#4 苍岭镇6 国1 @751,296 人口150 等级2`（tier2，有围墙）；拍 104 帧。
+- 判据[1] 网格显形：帧 21（显示网格=0.139）→ 帧 33（显示网格=1.000）；判据[3] 起势顺序 网格→道路→围墙→房屋 = 帧 21 / 30 / 39 / 50。
+- 判据[5] 道路长满帧 98（0.982）；判据[6] 围墙长满帧 104（0.984）；判据[7] 房屋冒顶帧 95（0.983）；判据[8] 生长完成帧 95（已铺=2984/2984）；判据[9] 末帧 已铺=2984/2984；判据[10] 目标围墙=1.000。
+- 门禁结论：【通过】网格浮现→道路→围墙→房屋 顺序与完成帧全部可读。
+- 同一分支头的 `Build & GameTest`：build 过、game-test 512 过（8m52s）、game-test 1024 过（37m19s），run 49999526480（头 8a165c15，Java 与此头一致）。
