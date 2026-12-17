@@ -192,6 +192,15 @@ final class SimState {
     /** 玩家王国 id，0 表示还没定。AI 之间才会自动宣战，玩家王国默认不被打。 */
     int playerPolityId;
 
+    /** Item 373：当前急报点名的城 id，0 表示没有。 */
+    int alertCityId;
+
+    /** Item 373：急报生效到哪一天（含）；-1 表示从未生效。 */
+    long alertUntilDay = -1L;
+
+    /** Item 373：上次发急报是哪天；{@link Long#MIN_VALUE} 表示从未发过。 */
+    long lastAlertDay = Long.MIN_VALUE;
+
     /**
      * 每个玩家 UUID 名下的王国 id（Item 65 只加字段，不参与任何模拟决策）。
      * 名牌要按玩家 UUID 拉皮肤，多人时各自有各自的国，不能只有 {@link #playerPolityId} 一个。

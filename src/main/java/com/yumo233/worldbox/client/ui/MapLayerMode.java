@@ -3,7 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.Locale;
 
 /**
- * 地图图层：疆域按什么口径取色（Item 218）。
+ * 地图图层：疆域按什么口径取色（Item 218 / Item 373）。
  *
  * <ul>
  *   <li>{@link #KINGDOM} —— 王国色。默认值，画面与加图层之前逐像素一致。</li>
@@ -11,9 +11,11 @@ import java.util.Locale;
  *       没入盟的政体保留自己的王国色（所以两个没入盟的国仍然彼此不同色）。</li>
  *   <li>{@link #WAR} —— 战争图层：正在交战的两方各取一种战争配色，一眼能看出「A 与 B 在打」；
  *       其余政体保留王国色。</li>
+ *   <li>{@link #STRATEGIC} —— 战略图层（Item 373）：疆域仍按王国色（底子保持可读），
+ *       换掉的是图例 —— 一屏按战略价值列出最值得看的据点，服务端那条急报命中的城单独标金色。</li>
  * </ul>
  *
- * <p>为什么是<b>客户端</b>状态：图层只换疆域顶点的颜色，不碰模拟、不碰他人世界，
+ * <p>为什么是<b>客户端</b>状态：图层只换疆域顶点的颜色 / 图例的名册，不碰模拟、不碰他人世界，
  * 也不需要跟着存档走。切换入口是 {@code /worldbox view maplayer ...}（客户端命令树，
  * 和 {@code view ortho} / {@code view war} 同一套），这样云端场景脚本能直接敲。</p>
  *
@@ -24,7 +26,11 @@ public enum MapLayerMode {
 
     KINGDOM,
     ALLIANCE,
-    WAR;
+    WAR,
+    /**
+     * Item 373：战略图层。疆域色不动（王国色照旧），图例换成 {@link MapLayerOverlay} 的据点名册。
+     */
+    STRATEGIC;
 
     /** 进程内的当前图层。默认 {@link #KINGDOM}（= 改前的观感）。 */
     private static volatile MapLayerMode current = KINGDOM;
@@ -39,12 +45,16 @@ public enum MapLayerMode {
         current = mode == null ? KINGDOM : mode;
     }
 
-    /** 循环切换（键位 / 一次按键轮三档）：王国色 → 联盟 → 战争 → 王国色。 */
+    /**
+     * 循环切换（键位 / 一次按键轮四档）：
+     * 王国色 → 联盟 → 战争 → 战略 → 王国色。
+     */
     public static MapLayerMode cycle() {
         MapLayerMode next = switch (current) {
             case KINGDOM -> ALLIANCE;
             case ALLIANCE -> WAR;
-            case WAR -> KINGDOM;
+            case WAR -> STRATEGIC;
+            case STRATEGIC -> KINGDOM;
         };
         current = next;
         return next;
@@ -75,6 +85,7 @@ public enum MapLayerMode {
             case KINGDOM -> HudText.tr("worldbox.layer.kingdom");
             case ALLIANCE -> HudText.tr("worldbox.layer.alliance");
             case WAR -> HudText.tr("worldbox.layer.war");
+            case STRATEGIC -> HudText.tr("worldbox.layer.strategic");
         };
     }
 }

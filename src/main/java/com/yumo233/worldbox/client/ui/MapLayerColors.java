@@ -186,6 +186,7 @@ public final class MapLayerColors {
                     }
                 }
             }
+            case STRATEGIC -> { /* 战略档不换疆域色（王国色照旧）：换的是图例里的据点名册 */ }
             case WAR -> {
                 for (int i = 0; i < ids.length; i++) {
                     picked.put(ids[i], warColor(warPairs, ids[i], kingdom.get(ids[i])));

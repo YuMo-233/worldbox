@@ -49,6 +49,10 @@ final class DailySettlement {
         // 只重排职业、不动人口，幂等。
         this.sim.syncResidentDuties();
 
+        // ②-c 战略急报（Item 373）：用当天最新的驻军数扫弱城，排在 ③ 之前，
+        // 同一天发出的急报当天就能在战斗里生效。
+        this.sim.scanStrategicAlerts();
+
         // ③ 军队行军 / 战斗
         this.sim.updateArmies();
 

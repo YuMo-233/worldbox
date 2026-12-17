@@ -2088,6 +2088,17 @@ public final class SandboxSim implements SimView, SimControl {
         this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params));
     }
 
+    /** Item 373：战略急报扫描器，懒建（一个世界一个）。 */
+    private StrategicAlertScanner strategicAlerts;
+
+    /** Item 373：日结里的急报扫描（②-c）。 */
+    void scanStrategicAlerts() {
+        if (this.strategicAlerts == null) {
+            this.strategicAlerts = new StrategicAlertScanner(this);
+        }
+        this.strategicAlerts.tick();
+    }
+
     /** 王国名，找不到给个能认出来的占位。 */
     String polityName(int polityId) {
         Polity polity = this.state.polities.get(polityId);
