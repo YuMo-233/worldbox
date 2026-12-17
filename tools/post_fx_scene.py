@@ -3,7 +3,7 @@
 
 流程：等客户端 → 跑 g104 setup（造世界 + 两城 + 近景机位）→ 近景机位拍平静帧
 → 宣战（若未宣）→ 攻方出兵 → 逐天推进等到打仗 → 每场仗立刻连拍候选帧
-→ 按平均亮度挑最亮的一张当交战帧（交战冲击闪白只持续 300ms，多拍几张取最亮的）
+→ 按「四角亮度提升」挑最接近冲击峰值的一张当交战帧（白色暗角只动边缘，脉冲每 300ms 一记，多拍几张取四角提升最大的）
 → 两张图 + 读数交给 post_fx_gate.py 判三条数值。
 图只落盘不回看。
 """
@@ -21,7 +21,7 @@ BASE = 'http://127.0.0.1:%d' % PORT
 OUT = os.environ.get('VB_OUT_DIR', 'build/cloud-post-fx')
 SHOT_DIR = os.environ.get('VB_SHOT_DIR', os.path.join(OUT, 'shots'))
 LOG_PATH = os.environ.get('VB_RUN_LOG', 'run/client.log')
-MAX_CANDIDATES = int(os.environ.get('POST_FX_CANDIDATES', '14'))
+MAX_CANDIDATES = int(os.environ.get('POST_FX_CANDIDATES', '18'))
 
 os.makedirs(SHOT_DIR, exist_ok=True)
 os.environ['G104_SHOT_DIR'] = SHOT_DIR
@@ -151,20 +151,25 @@ def main():
         stats['after_ms'] = int((time.time() - t0) * 1000)
         stats['war'] = hit.get('raw', '')
         cands.append(stats)
-        log('候选 %d：均值=%.2f 亮像素=%d 均值差=%+.2f（%s）', len(cands) - 1, stats['mean_lum'],
-            stats['bright'], stats['mean_lum'] - calm_stats['mean_lum'], stats['war'])
+        stats['corner_delta'] = round(stats['corner_avg'] - calm_stats['corner_avg'], 2)
+        stats['center_delta'] = round(stats['center_avg'] - calm_stats['center_avg'], 2)
+        stats['mean_delta'] = round(stats['mean_lum'] - calm_stats['mean_lum'], 2)
+        log('候选 %d：均值差=%+.2f 四角差=%+.2f(%.1f%%) 中心差=%+.2f（%s）', len(cands) - 1,
+            stats['mean_delta'], stats['corner_delta'],
+            100.0 * stats['corner_delta'] / max(1e-6, calm_stats['corner_avg']),
+            stats['center_delta'], stats['war'])
         if hit.get('captured', 0) > 0 and len(cands) >= 3:
             break
 
     if not cands:
         raise SystemExit('推进 %d 天一场仗都没打起来' % steps)
-    best = max(cands, key=lambda s: (s['mean_lum'], s['bright']))
+    best = max(cands, key=lambda s: (s.get('corner_delta', 0.0), s['mean_lum']))
     battle_path = os.path.join(SHOT_DIR, 'postfx-battle.png')
     shutil.copyfile(best['path'], battle_path)
     best = dict(best)
     best['path'] = battle_path
-    log('交战帧选定：均值=%.2f 亮像素=%d（均值差 %+.2f）', best['mean_lum'], best['bright'],
-        best['mean_lum'] - calm_stats['mean_lum'])
+    log('交战帧选定：均值差 %+.2f 四角差 %+.2f 中心差 %+.2f',
+        best.get('mean_delta', 0.0), best.get('corner_delta', 0.0), best.get('center_delta', 0.0))
 
     readings = {
         'same_camera': True,

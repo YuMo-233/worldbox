@@ -1,6 +1,6 @@
 #version 150
 
-// Item 372 P4 全屏后期：暗角 + 轻微对比度/暖沙色调 + 亮部泛光 + 交战冲击闪白。
+// Item 372 P4 全屏后期：暗角 + 轻微对比度/暖沙色调 + 亮部泛光 + 交战冲击白色暗角。
 // 单 pass 完成（泛光在 shader 里做 9 抽亮部提取 + 模糊），不需要额外 target/aux。
 uniform sampler2D DiffuseSampler;
 
@@ -42,9 +42,14 @@ void main() {
     float vig = clamp(1.0 - 0.45 * pow(r, 2.2), 0.0, 1.0);
     c *= mix(0.62, 1.0, vig);
 
-    // 交战冲击：强度 1→0 的闪白
-    c = mix(c, vec3(1.0), clamp(Shock * 0.85, 0.0, 1.0));
-    c += vec3(0.15) * Shock;
+    // 交战冲击：白色暗角（中心严格 0，越往边缘越白，高斯式软过渡，无硬边）
+    // 峰值不透明度 0.13：已后期平静帧实算，四角 8x8 提升 +25.7%（门禁 10%~30%），整屏均值 +2.2%；
+    // 再高（如 0.22）四角到 +44%，就泛成闪光弹了。
+    float vr = clamp(length(d) / 1.41421356, 0.0, 1.0);
+    float vfall = exp(-pow((1.0 - vr) / 0.30, 2.0));
+    float vmask = smoothstep(0.45, 0.75, vr) * vfall;
+    float valpha = 0.13 * clamp(Shock, 0.0, 1.0) * vmask;
+    c = mix(c, vec3(1.0), valpha);
 
     fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

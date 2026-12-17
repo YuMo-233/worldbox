@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Item 372 P4 门禁：后期质感层三条数值判据，直接读 shots/ 里两张 PNG。
+"""Item 372 P4 门禁：后期质感层数值判据（白色暗角版），直接读 shots/ 里两张 PNG。
 
 判据（写死）：
-  1) 暗角：四角各 8×8 区域的平均亮度 ≤ 中心 40×40 区域平均亮度的 85%（平静帧）
-  2) 亮像素（亮度 ≥ 220）像素数：交战帧 > 平静帧
-  3) 平均亮度：交战帧 − 平静帧 ≥ +10
+  1) 暗角：四角各 8×8 区域平均亮度 ≤ 中心 40×40 区域平均亮度的 85%（平静帧）
+  2) 交战帧峰值时中心 40×40 平均亮度比平静帧提升 ≤ 5%（中心不许泛白）
+  3) 交战帧峰值时四角 8×8 平均亮度比平静帧提升在 10% ~ 30% 之间（白色暗角要看得见、不能像闪光弹）
+  4) 交战帧整屏平均亮度比平静帧提升 ≤ 12%
+  5) 平静帧无变化：readings.json 里平静帧拍摄时 wars=0 battles_live=0 stains=0（无交战冲击 → Shock=0）
 读取环境变量 VB_SHOT_DIR（默认 build/cloud-post-fx/shots）。
 """
 import json
@@ -157,14 +159,27 @@ def main():
         calm['corner_avg'], calm['center_avg'], calm['vignette_ratio'])
     if calm['vignette_ratio'] > 0.85:
         fails.append('暗角比值 %.4f > 0.85' % calm['vignette_ratio'])
-    log('post-fx 判据2 亮像素(≥220)：交战帧=%d 平静帧=%d（要 交战帧 > 平静帧）',
-        battle['bright'], calm['bright'])
-    if not battle['bright'] > calm['bright']:
-        fails.append('亮像素 交战帧 %d 不大于 平静帧 %d' % (battle['bright'], calm['bright']))
-    dmean = battle['mean_lum'] - calm['mean_lum']
-    log('post-fx 判据3 均值亮度差：交战帧 − 平静帧 = %+.2f（要 ≥ +10）', dmean)
-    if dmean < 10.0:
-        fails.append('均值亮度差 %+.2f < +10' % dmean)
+    c_up = 100.0 * (battle['center_avg'] - calm['center_avg']) / max(1e-6, calm['center_avg'])
+    log('post-fx 判据2 中心区提升：平静=%.2f 交战=%.2f 提升=%+.2f%%（要 ≤ +5%%）',
+        calm['center_avg'], battle['center_avg'], c_up)
+    if c_up > 5.0:
+        fails.append('中心区提升 %+.2f%% > +5%%' % c_up)
+    k_up = 100.0 * (battle['corner_avg'] - calm['corner_avg']) / max(1e-6, calm['corner_avg'])
+    log('post-fx 判据3 四角区提升：平静=%.2f 交战=%.2f 提升=%+.2f%%（要 10%%~30%%）',
+        calm['corner_avg'], battle['corner_avg'], k_up)
+    if k_up < 10.0 or k_up > 30.0:
+        fails.append('四角区提升 %+.2f%% 不在 10%%~30%%' % k_up)
+    m_up = 100.0 * (battle['mean_lum'] - calm['mean_lum']) / max(1e-6, calm['mean_lum'])
+    log('post-fx 判据4 整屏均值提升：平静=%.2f 交战=%.2f 提升=%+.2f%%（要 ≤ +12%%）',
+        calm['mean_lum'], battle['mean_lum'], m_up)
+    if m_up > 12.0:
+        fails.append('整屏均值提升 %+.2f%% > +12%%' % m_up)
+    calm_war = str((readings.get('calm') or {}).get('war', ''))
+    calm_idle = all(tok in calm_war for tok in ('wars=0', 'battles_live=0', 'stains=0'))
+    log('post-fx 判据5 平静帧无变化：平静帧 war=%s（要 wars=0 battles_live=0 stains=0 → Shock=0）',
+        calm_war or '(缺读数)')
+    if not calm_idle:
+        fails.append('平静帧不是无交战状态的依据（war=%s）' % (calm_war or '(缺读数)'))
     if not cam_ok:
         fails.append('两张图不是同机位')
     if fails:
