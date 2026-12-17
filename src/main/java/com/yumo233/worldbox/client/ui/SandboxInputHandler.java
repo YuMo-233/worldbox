@@ -91,14 +91,18 @@ public final class SandboxInputHandler {
             // 还有一层：日志是常驻 HUD，但别的界面（物品栏、聊天以外的任何 screen）盖在上面时
             // 这一下属于那个界面，不能顺手把日志行也点了。
             if (minecraft.screen == null
-                    && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT
-                    && EventLogPanel.handleClick(
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
-                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()))) {
-                event.setCanceled(true);
-                return;
+                    && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
+                double logGuiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+                double logGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+                // Item 372：拖动把手就在标题行上（chips 也在那一行）——先让 handleClick 认 chip / 行，
+                // 都没命中才轮到把手起拖。
+                if (EventLogPanel.handleClick(logGuiX, logGuiY)
+                        || EventLogPanel.beginDrag(logGuiX, logGuiY)) {
+                    event.setCanceled(true);
+                    return;
+                }
             }
             // item 262 + Item 298：状态条控制条上的档位/跳年/倍速芯片都能点（只命中才吞，没命中照旧交给世界选城）。
             // 只认左键：右键是相机平移，压在「+1 年」上不该被当成跳年（Item 298 复核）。
@@ -143,6 +147,17 @@ public final class SandboxInputHandler {
             return;
         }
         if (event.getAction() == InputConstants.RELEASE) {
+            // Item 372：日志拖动把手松手 —— 落到最后指针位置并落盘记住，不交给相机手势。
+            if (EventLogPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
+                EventLogPanel.moveDrag(
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                EventLogPanel.endDrag();
+                event.setCanceled(true);
+                return;
+            }
             if (pressedButton == null || pressedButton != event.getButton()) {
                 return;
             }
@@ -159,6 +174,14 @@ public final class SandboxInputHandler {
     @SubscribeEvent
     public static void onRenderFramePre(RenderFrameEvent.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
+        // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
+        if (EventLogPanel.isDragging()) {
+            EventLogPanel.moveDrag(
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+        }
         if (pressedButton == null) {
             return;
         }
@@ -372,6 +395,8 @@ public final class SandboxInputHandler {
         pressedButton = null;
         dragging = false;
         simulated = false;
+        // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
+        EventLogPanel.endDrag();
     }
 
     /** 现在有没有按着手势（调试打印用）。 */

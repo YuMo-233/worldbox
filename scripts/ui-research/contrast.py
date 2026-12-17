@@ -69,6 +69,11 @@ PALETTES = {
               "death": "#5A3A7A", "water": "#2C6A8A", "fire": "#B5541E"},
     "faction": {"crimson": "#A0342A", "azure": "#1F5C8A", "verdant": "#2F6B3A", "ochre": "#7A5A12",
                 "amethyst": "#5A3A7A", "teal": "#146B6B", "ember": "#8A4A1E", "rose": "#8A2A5A"},
+    # Item 372：马卡龙 6 色只当「面」（fill），承载信息的前景一律用同色相的 ink。
+    "macaron": {"mint": "#D7F0E0", "peach": "#FFE0C7", "sakura": "#FFD9E2",
+                "sky": "#D5E9FA", "lemon": "#FAF0BC", "lavender": "#E6DDF6"},
+    "macaronInk": {"mint": "#14523C", "peach": "#7A3A0F", "sakura": "#7A2348",
+                   "sky": "#17496F", "lemon": "#6B4E00", "lavender": "#4E3078"},
   },
   "B 夜巡墨蓝 NightwatchInk (dark)": {
     "tone": "深色墨蓝底 / 马卡龙发光点缀 / 夜间与沉浸模式",
@@ -123,6 +128,12 @@ def audit(name: str, p: dict):
     print("  阵营 8 色 vs bg.base（作旗带/标记，阈值 3.0 非文本）")
     for k, v in p["faction"].items():
         row(f"faction.{k} / bg.base", v, bgs["base"], NONTEXT_MIN, "非文本")
+    if p.get("macaron"):
+        print("  马卡龙 6 色（Item 372）：ink 落自家 pastel 面 / 落 bg.raised（都按正文阈值 4.5）")
+        for k, fill in p["macaron"].items():
+            ink = p["macaronInk"][k]
+            row(f"macaronInk.{k} / macaron.{k}", ink, fill, TEXT_MIN, "正文")
+            row(f"macaronInk.{k} / bg.raised", ink, bgs["raised"], TEXT_MIN, "正文")
     print("-" * 78)
     print("  结论：", "全部通过" if not fails else f"未通过 {len(fails)} 项 -> {fails}")
     return fails
@@ -130,8 +141,8 @@ def audit(name: str, p: dict):
 def tally(name: str, p: dict):
     counts = {"pastel": 0, "mid": 0, "ink": 0}
     total = 0
-    for cat in ("bg", "text", "accent", "god", "faction"):
-        for _, v in p[cat].items():
+    for cat in ("bg", "text", "accent", "god", "faction", "macaron", "macaronInk"):
+        for _, v in (p.get(cat) or {}).items():
             counts[classify(v)] += 1; total += 1
     print(f"[色值频次] {name}")
     print(f"  令牌总数 {total}  pastel(高明度低饱和)={counts['pastel']}  "

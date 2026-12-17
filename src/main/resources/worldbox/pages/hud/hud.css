@@ -79,6 +79,26 @@
     --wb-color-faction-ember: #8A4A1E;
     --wb-color-faction-rose: #8A2A5A;
 
+    /* Item 372：马卡龙色板（§2.7）—— 只用在「面 / 标签 / 按钮」的底色，不替代上面的语义色；
+       每一枚都配了同族墨色（-ink，在 bg.raised 上实测 ≥4.5，见 scripts/ui-research/contrast.py）。 */
+    --wb-color-accent-mint: #D7F0E0;
+    --wb-color-accent-peach: #FFE0C7;
+    --wb-color-accent-sakura: #FFD9E2;
+    --wb-color-accent-sky: #D5E9FA;
+    --wb-color-accent-lemon: #FAF0BC;
+    --wb-color-accent-lavender: #E6DDF6;
+    --wb-color-accent-mint-ink: #14523C;
+    --wb-color-accent-peach-ink: #7A3A0F;
+    --wb-color-accent-sakura-ink: #7A2348;
+    --wb-color-accent-sky-ink: #17496F;
+    --wb-color-accent-lemon-ink: #6B4E00;
+    --wb-color-accent-lavender-ink: #4E3078;
+
+    /* Item 372：羊皮纸纹与纸边层次。纸纹 = 2 条纯 CSS 渐变（竖向 sheen + 横向纤维），
+       不引任何外部资源；要回到平涂，把 --wb-paper-fiber 置 none 即可。 */
+    --wb-paper-fiber: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0px, rgba(255, 255, 255, 0.045) 2px, rgba(255, 255, 255, 0) 2px, rgba(255, 255, 255, 0) 5px), repeating-linear-gradient(90deg, rgba(120, 96, 60, 0.035) 0px, rgba(120, 96, 60, 0.035) 3px, rgba(120, 96, 60, 0) 3px, rgba(120, 96, 60, 0) 9px);
+    --wb-paper-rim: inset 0 1px 0 rgba(255, 255, 255, 0.60), inset 0 -1px 0 rgba(120, 96, 60, 0.12);
+
     /* 字号阶梯：11 非关键标签 / 12 hint / 13 正文下限 / 14 键值 / 16 面板标题
        / 18 分区标题 / 28 大标题（衬体允许）。 */
     --wb-font-xs: 11px;
@@ -1956,6 +1976,264 @@ body.wb-small-view .wb-god-legend {
     white-space: normal;
 }
 
+/* ============ Item 372：HUD 皮肤（晨光羊皮 + 马卡龙点缀） ====================
+   共用观感 = 纸纹渐变（--wb-paper-fiber）+ 描边 + 纸边内高光（--wb-paper-rim）+ 外投影；
+   色一律取 :root 的 --wb-color-*（马卡龙六色见 docs/ui/design-language.md §2.7）。
+   这一段只改外观（background / border / border-radius / box-shadow / color / cursor），
+   不动尺寸、定位、字号：item351-hud 的字号与框位读数、覆盖层预算 --wb-ov-* 都照旧。
+   纸纹是两条纯 CSS 渐变，不引任何外部资源；要回平涂把 --wb-paper-fiber 置 none 即可。 */
+
+/* ---- 卡片 / 浮层 / 面板：纸面 + 描边 + 纸边内高光 + 投影 ---- */
+.wb-panel,
+.wb-sel,
+.wb-place,
+.wb-god {
+    background-image: var(--wb-paper-fiber);
+    border-color: var(--wb-color-text-tertiary);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+
+.wb-setup,
+.wb-diplo {
+    background-color: var(--wb-color-bg-surface);
+    background-image: var(--wb-paper-fiber);
+    border-color: var(--wb-color-text-tertiary);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+
+.wb-card {
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    border-color: var(--wb-color-text-tertiary);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+
+/* 面板里的小块也垫一层纸纹，别像贴在纸上的一块塑料 */
+.wb-ctl-btn,
+.wb-ctl-dur,
+.wb-ctl-hint,
+.wb-god-btn,
+.wb-god-cat {
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim);
+}
+
+/* ---- 文字换深浅（原来压暗底用的浅灰，在亮纸上读不出来） ---- */
+body.wb-body {
+    color: var(--wb-color-text-primary);
+}
+.wb-hint,
+.wb-key {
+    color: var(--wb-color-text-secondary);
+}
+.wb-val,
+.wb-readout {
+    color: var(--wb-color-text-primary);
+}
+.wb-bad {
+    color: var(--wb-color-accent-danger) !important;
+}
+.wb-subtitle {
+    color: var(--wb-color-text-secondary);
+}
+.wb-diplo-text {
+    color: var(--wb-color-text-primary);
+}
+.wb-setup-stat {
+    color: var(--wb-color-text-secondary);
+}
+.wb-setup-divider {
+    background: var(--wb-color-text-tertiary);
+}
+.wb-card-detail {
+    color: var(--wb-color-text-secondary);
+}
+.wb-card-note {
+    color: var(--wb-color-text-secondary);
+}
+.wb-preset-disabled {
+    color: var(--wb-color-text-tertiary);
+    border-color: var(--wb-color-text-tertiary);
+    background-color: var(--wb-color-bg-surface);
+    background-image: none;
+}
+.wb-input {
+    color: var(--wb-color-text-primary);
+    background-color: var(--wb-color-bg-raised);
+    border-color: var(--wb-color-text-tertiary);
+}
+
+/* ---- 按钮：马卡龙薄荷为默认，确认绿 / 警示红 / 置灰 / 选中各归各色 ---- */
+.wb-btn {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+.wb-btn-ok {
+    color: var(--wb-color-bg-raised);
+    background-color: var(--wb-color-accent-success);
+    border-color: var(--wb-color-accent-success);
+    background-image: none;
+}
+.wb-btn-off {
+    color: var(--wb-color-text-tertiary);
+    background-color: var(--wb-color-bg-surface);
+    border-color: var(--wb-color-text-tertiary);
+    background-image: none;
+}
+.wb-btn-bad {
+    color: var(--wb-color-bg-raised);
+    background-color: var(--wb-color-accent-danger);
+    border-color: var(--wb-color-accent-danger);
+    background-image: none;
+}
+.wb-setup .wb-preset.wb-btn-off {
+    color: var(--wb-color-text-tertiary);
+    background-color: var(--wb-color-bg-surface);
+    border-color: var(--wb-color-text-tertiary);
+}
+.wb-preset-on {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
+    background-image: var(--wb-paper-fiber);
+}
+.wb-diplo-kinds .wb-btn-on {
+    color: var(--wb-color-accent-sky-ink);
+    background-color: var(--wb-color-accent-sky);
+    border-color: var(--wb-color-accent-sky-ink);
+    background-image: none;
+}
+
+/* ---- 标题：换装饰性衬线，不再是一块平涂色块 ---- */
+.wb-title,
+.wb-log-title-text {
+    font-family: Georgia, "Songti SC", "SimSun", serif;
+    letter-spacing: 0.3px;
+}
+
+/* ---- 状态条：羊皮纸底 + 每枚 chip 一枚马卡龙 ---- */
+.wb-status {
+    background-color: var(--wb-color-bg-surface);
+    background-image: var(--wb-paper-fiber);
+    border-color: var(--wb-color-text-tertiary);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+.wb-chip {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+.wb-chip .wb-num,
+.wb-chip .wb-txt {
+    color: var(--wb-color-accent-mint-ink);
+}
+#chip-phase {
+    background-color: var(--wb-color-accent-lavender);
+    border-color: var(--wb-color-accent-lavender-ink);
+}
+#chip-phase .wb-num,
+#chip-phase .wb-txt {
+    color: var(--wb-color-accent-lavender-ink);
+}
+#chip-speed {
+    background-color: var(--wb-color-accent-sky);
+    border-color: var(--wb-color-accent-sky-ink);
+}
+#chip-speed .wb-num,
+#chip-speed .wb-txt {
+    color: var(--wb-color-accent-sky-ink);
+}
+#chip-countdown {
+    background-color: var(--wb-color-accent-peach);
+    border-color: var(--wb-color-accent-peach-ink);
+}
+#chip-countdown .wb-num,
+#chip-countdown .wb-txt {
+    color: var(--wb-color-accent-peach-ink);
+}
+
+/* ---- 事件日志（Item 372 重做）：没有外框和底板，气泡浮在雾面上 ---- */
+/* 容器：透明 + 顶部/底部 mask 渐隐 + backdrop-filter 高斯模糊；mask 用白色停点，
+   这样 alpha 与 luminance 两种 mask 口径下都是「外围渐隐、中间保留」。 */
+.wb-log {
+    background-color: transparent;
+    background-image: none;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: blur(2px);
+    mask-image: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 1) 7%, rgba(255, 255, 255, 1) 78%, rgba(255, 255, 255, 0) 100%);
+}
+
+/* 顶端拖动把手：一条柠檬色圆角小条，≡ 是抓手 */
+.wb-log-handle {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 0 0 auto;
+    margin-bottom: 1px;
+    padding: 0 4px;
+    background-color: var(--wb-color-accent-lemon);
+    background-image: var(--wb-paper-fiber);
+    border-radius: 10px;
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    cursor: move;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.wb-log-grip {
+    color: var(--wb-color-accent-lemon-ink);
+    margin-right: 4px;
+}
+.wb-log-handle .wb-log-title {
+    flex: 1 1 auto;
+    margin-bottom: 0;
+    color: var(--wb-color-accent-lemon-ink);
+}
+
+/* 每条事件：一枚羊皮纸圆角气泡，无外框、无描边，悬浮靠投影 */
+.wb-log-row {
+    padding: 1px 5px;
+    border: none;
+    border-radius: 12px;
+    background-color: var(--wb-color-bg-raised);
+    background-image: var(--wb-paper-fiber);
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+
+/* 新事件那 1.5 秒：柠檬色气泡接管高亮（不再画左侧竖条） */
+.wb-log-new {
+    background-color: var(--wb-color-accent-lemon);
+    border: none;
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+}
+.wb-log-day {
+    color: var(--wb-color-accent-peach-ink);
+}
+.wb-log-where {
+    color: var(--wb-color-text-secondary);
+}
+.wb-log-text {
+    color: var(--wb-color-text-primary);
+}
+
+/* 标题行两个过滤 chip：天蓝=未点亮，薄荷=点亮 */
+.wb-log-chip {
+    border: 1px solid var(--wb-color-accent-sky-ink);
+    border-radius: 10px;
+    color: var(--wb-color-accent-sky-ink);
+    background-color: var(--wb-color-accent-sky);
+}
+.wb-log-chip.wb-on {
+    color: var(--wb-color-accent-mint-ink);
+    background-color: var(--wb-color-accent-mint);
+    border-color: var(--wb-color-accent-mint-ink);
+}
+=======
 /* ==================== 王座顶栏 + 加冕演出 + 战报演出（Item 373 Phase 2B） ==================== */
 /* 纯客户端只读快照：国号 / 年号 / 在位天数 / 兵·粮·民心（常驻数字只有这三个，不许再添别的读数）。
    位置：右锚 188px（给右侧 #selpanel 的 176px + 6px 贴边留位），顶边 26 与 #panel / #selpanel 同排；
