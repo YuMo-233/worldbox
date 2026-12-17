@@ -30,7 +30,7 @@
 
 存档格式没动：新状态只在内存 Map（`warStates` / `manpowerDebt`），读档即清空。
 
-## 判据逐条实测值（云端 CI run 49980933785，head 834825343d）
+## 判据逐条实测值（云端 CI run 49989746854，head 36f03584）
 
 | 判据 | 实测 |
 |---|---|
@@ -42,9 +42,9 @@
 
 ## 云端测试原文
 
-- build job：`1105 PASSED` / `0 FAILED`，`BUILD SUCCESSFUL`。
-- game-test (sandbox=512)：`All 158 required tests passed :)`
-- game-test (sandbox=1024)：`All 158 required tests passed :)`
+- build job：`1136 PASSED` / `0 FAILED`，`BUILD SUCCESSFUL`。
+- game-test (sandbox=512)：`All 159 required tests passed :)`
+- game-test (sandbox=1024)：`All 159 required tests passed :)`
 - `] FAIL` 计数：两档各 1 条，逐行核对都是 CI 自己的 grep 命令行回显（命令行里含 `] FAIL `），排除后真实失败 0。
 
 ## 节奏探针重定（`GamePaceProbeTest#growthFillsTheWholeMatch`）
