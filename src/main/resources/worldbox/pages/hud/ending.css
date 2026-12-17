@@ -1,15 +1,59 @@
-/* 终局结算 / 成就 三块界面（Item 304）的样式。
+/* 终局结算 / 成就 三块界面（Item 304，Item 351 阶段③-2 视觉重做）的样式。
 
    这三块各自是独立 AUI 文档（ending.html / achievements.html / ach-toast.html），都不 link
    hud.css —— 那份文件别人正在改，互相 import 会一改就崩一片。所以这里自带 html/body 归零、
-   字体、.wb-hidden 三条底座，自成一套。
+   字体、.wb-hidden 三条底座，自成一套；顶部再带一份自包含的 26 个 --wb-color-* token
+   （A 晨光羊皮 DawnParchment，HEX 原样抄自 docs/ui/design-language.md 第 2 节，一字不改），
+   三屏全部改走 token，正文再没有字面色值。
 
    能用和不能用的 CSS（AUI 1.3.2 实测，跟 hud.css 的注释同一批结论）：
      ✔ position:fixed / left / right / top / bottom / width / max-height(裸长度)
      ✔ display:flex + flex-direction / align-items / justify-content / gap / flex 简写 / min-width:0
+     ✔ 自定义属性 var(--x)（hud.css 全篇在用）与 border-radius
      ✔ calc() 只用在 left/right/margin/top 这类位置量上；max-height / max-width 只认裸长度。
      ✘ transition / animation / transform（没有动画系统，淡出靠 Java 每 tick 改内联颜色）
-     ✘ text-overflow 之外的文字裁剪技巧都别指望，宁可 white-space:nowrap + 省略号。 */
+     ✘ text-overflow 之外的文字裁剪技巧都别指望，宁可 white-space:nowrap + 省略号。
+
+   Item 351 阶段③-2 数值纪律：正文 ≥13px、关键数值 ≥14px、面板标题 16px；
+   行高：多行正文 1.5，单行行 / 键值 / 标题 1.3；圆角：面板 10、行内小块 6；A 套浅底用「1px 描边 + 微阴影」。 */
+
+/* ===== A 晨光羊皮 DawnParchment：26 个 --wb-color-* token（自包含，不依赖 hud.css） =====
+   HEX 与 design-language.md 第 2 节完全一致，一字不许改。本文件之外不再出现字面色值。 */
+:root {
+    /* 2.1 背景三层 */
+    --wb-color-bg-base: #EFE7D6;
+    --wb-color-bg-surface: #F7F1E3;
+    --wb-color-bg-raised: #FDFAF2;
+    /* 2.2 文字三级 */
+    --wb-color-text-primary: #2B2419;
+    --wb-color-text-secondary: #574B39;
+    --wb-color-text-tertiary: #8B7B63;
+    /* 2.3 语义六色 */
+    --wb-color-accent-primary: #8A3E14;
+    --wb-color-accent-secondary: #2F5D50;
+    --wb-color-accent-success: #2F6B3A;
+    --wb-color-accent-warning: #8A5A00;
+    --wb-color-accent-danger: #A02020;
+    --wb-color-accent-info: #2C5C8A;
+    /* 2.4 上帝能力六色（非文本，本族暂未用，落齐保持 A 套 26 令牌齐整） */
+    --wb-color-god-creation: #9A6A00;
+    --wb-color-god-destruction: #A83A18;
+    --wb-color-god-life: #2F7A45;
+    --wb-color-god-death: #5A3A7A;
+    --wb-color-god-water: #2C6A8A;
+    --wb-color-god-fire: #B5541E;
+    /* 2.5 阵营八色（非文本，本族暂未用） */
+    --wb-color-faction-crimson: #A0342A;
+    --wb-color-faction-azure: #1F5C8A;
+    --wb-color-faction-verdant: #2F6B3A;
+    --wb-color-faction-ochre: #7A5A12;
+    --wb-color-faction-amethyst: #5A3A7A;
+    --wb-color-faction-teal: #146B6B;
+    --wb-color-faction-ember: #8A4A1E;
+    --wb-color-faction-rose: #8A2A5A;
+    /* 浅底 A 套的「微阴影」（只允许在 token 定义处出现 rgba，别处一律走 var） */
+    --wb-shadow-raised: 0 1px 4px rgba(43, 36, 25, 0.18);
+}
 
 html,
 body {
@@ -19,10 +63,10 @@ body {
 }
 
 body.wb-end-body {
-    color: #e8eef7;
+    color: var(--wb-color-text-primary);
     font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
-    font-size: 9px;
-    line-height: 1.22;
+    font-size: 13px;
+    line-height: 1.5;
 }
 
 /* 隐藏开关：三块共用。面板每 tick 只加/删这个类，不重建 DOM。 */
@@ -45,12 +89,13 @@ body.wb-end-body {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 5px 7px;
+    gap: 4px;
+    padding: 8px 12px;
     max-height: 256px;
-    background: rgba(9, 12, 20, 0.86);
-    border: 1px solid rgba(255, 210, 74, 0.45);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 10px;
+    box-shadow: var(--wb-shadow-raised);
     overflow-x: hidden;
     overflow-y: auto;
 }
@@ -59,20 +104,22 @@ body.wb-end-body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 
 .wb-end-title {
-    font-size: 11px;
+    font-size: 16px;
+    line-height: 1.3;
     font-weight: bold;
-    color: #ffd24a;
+    color: var(--wb-color-text-primary);
     white-space: nowrap;
     flex: 0 0 auto;
 }
 
 .wb-end-kind {
-    font-size: 9px;
-    color: #9fb0c4;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-text-secondary);
     white-space: nowrap;
     flex: 1 1 auto;
     min-width: 0;
@@ -80,52 +127,62 @@ body.wb-end-body {
     text-overflow: ellipsis;
 }
 
-/* 「预览」角标：夹具数据上屏时挂出来，看图的人一眼知道不是真读数。 */
+/* 「演示数据」角标：夹具数据上屏时挂出来，看图的人一眼知道不是真读数。
+   承载必须读的信息（这不是真数据），所以按正文档 13px，用 warning 底 + raised 亮字。 */
 .wb-end-preview {
     flex: 0 0 auto;
-    font-size: 9px;
-    color: #0a0f18;
-    background: #ffd24a;
-    padding: 0 3px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-warning);
+    padding: 2px 6px;
+    border-radius: 6px;
     white-space: nowrap;
 }
 
 .wb-end-row {
-    font-size: 9px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-text-secondary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .wb-end-victor {
-    font-size: 10px;
+    font-size: 14px;
+    line-height: 1.3;
     font-weight: bold;
-    color: #ffd24a;
+    color: var(--wb-color-accent-primary);
 }
 
 .wb-end-top {
+    font-size: 14px;
+    line-height: 1.3;
     font-weight: bold;
-    color: #ffd24a;
+    color: var(--wb-color-accent-primary);
 }
 
 /* 空态：字段还没接进来时显示。刻意用居中的两行说明「为什么空」，不是报错。 */
 .wb-end-empty {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 10px 4px;
+    gap: 4px;
+    padding: 12px 8px;
 }
 
 .wb-end-empty-main {
-    font-size: 10px;
-    color: #e8eef7;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--wb-color-text-primary);
     text-align: center;
     white-space: normal;
 }
 
 .wb-end-empty-hint {
-    font-size: 9px;
-    color: #9fb0c4;
+    font-size: 13px;
+    line-height: 1.5;
+    color: var(--wb-color-text-secondary);
     text-align: center;
     white-space: normal;
 }
@@ -134,7 +191,7 @@ body.wb-end-body {
 .wb-end-time {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 
 /* 积分榜：列头与数据行共用这一套宽度，才会上下对齐。名字列吃掉剩下的宽度，
@@ -143,27 +200,28 @@ body.wb-end-body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 3px;
-    font-size: 9px;
+    gap: 4px;
+    font-size: 13px;
+    line-height: 1.3;
     white-space: nowrap;
 }
 
 .wb-end-shead {
-    color: #9fb0c4;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-    padding-bottom: 1px;
+    color: var(--wb-color-text-secondary);
+    border-bottom: 1px solid var(--wb-color-text-tertiary);
+    padding-bottom: 2px;
 }
 
 .wb-end-score-rows {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
 }
 
 .wb-end-crank {
     flex: 0 0 auto;
-    width: 16px;
-    color: #ffd24a;
+    width: 20px;
+    color: var(--wb-color-text-primary);
 }
 
 .wb-end-cname {
@@ -175,27 +233,30 @@ body.wb-end-body {
 
 .wb-end-cscore {
     flex: 0 0 auto;
-    width: 34px;
+    width: 48px;
     text-align: right;
+    font-size: 14px;
+    color: var(--wb-color-text-primary);
 }
 
 .wb-end-cpop {
     flex: 0 0 auto;
-    width: 34px;
+    width: 40px;
     text-align: right;
-    color: #9fb0c4;
+    color: var(--wb-color-text-secondary);
 }
 
 .wb-end-ccity {
     flex: 0 0 auto;
-    width: 26px;
+    width: 32px;
     text-align: right;
-    color: #9fb0c4;
+    color: var(--wb-color-text-secondary);
 }
 
 .wb-end-more {
-    font-size: 9px;
-    color: #9fb0c4;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-text-secondary);
     white-space: nowrap;
 }
 
@@ -203,22 +264,23 @@ body.wb-end-body {
 .wb-end-chronicle {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    margin-top: 3px;
-    padding-top: 3px;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    gap: 4px;
+    margin-top: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--wb-color-text-tertiary);
 }
 
 .wb-end-sub {
-    font-size: 9px;
+    font-size: 13px;
+    line-height: 1.3;
     font-weight: bold;
-    color: #ffd24a;
+    color: var(--wb-color-text-primary);
 }
 
 .wb-end-chronicle-rows {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
     max-height: 96px;
     overflow-y: auto;
 }
@@ -228,22 +290,23 @@ body.wb-end-body {
     flex-direction: row;
     align-items: center;
     gap: 4px;
-    font-size: 9px;
+    font-size: 13px;
+    line-height: 1.3;
     white-space: nowrap;
 }
 
 .wb-end-cday {
     flex: 0 0 auto;
-    width: 44px;
-    color: #9fb0c4;
+    width: 56px;
+    color: var(--wb-color-text-secondary);
 }
 
 /* 事件名（建城 / 宣战 / 城破…）：只有天数和政体名看不出那行发生了什么。 */
 .wb-end-ckind {
     flex: 0 0 auto;
-    width: 34px;
-    color: #ffd24a;
-    /* 英文事件名（Last polity standing）比 34px 长得多，不截就会盖到政体名格上。 */
+    width: 40px;
+    color: var(--wb-color-accent-primary);
+    /* 英文事件名（Last polity standing）比 40px 长得多，不截就会盖到政体名格上。 */
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -271,11 +334,12 @@ body.wb-end-body {
     width: 176px;
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    padding: 3px 5px;
-    background: rgba(9, 12, 20, 0.80);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    gap: 4px;
+    padding: 8px 10px;
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: 10px;
+    box-shadow: var(--wb-shadow-raised);
 }
 
 .wb-ach-head {
@@ -283,31 +347,36 @@ body.wb-end-body {
     flex-direction: row;
     align-items: center;
     gap: 4px;
-    padding-bottom: 1px;
+    padding-bottom: 4px;
+    border-bottom: 1px solid var(--wb-color-text-tertiary);
 }
 
 .wb-ach-title {
-    font-size: 9px;
+    font-size: 16px;
+    line-height: 1.3;
     font-weight: bold;
-    color: #ffd24a;
+    color: var(--wb-color-text-primary);
     white-space: nowrap;
     flex: 0 0 auto;
 }
 
 .wb-ach-preview {
     flex: 0 0 auto;
-    font-size: 9px;
-    color: #0a0f18;
-    background: #ffd24a;
-    padding: 0 2px;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-warning);
+    padding: 2px 4px;
+    border-radius: 6px;
     white-space: nowrap;
 }
 
 .wb-ach-count {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 9px;
-    color: #9fb0c4;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-text-secondary);
     text-align: right;
     white-space: nowrap;
 }
@@ -317,18 +386,19 @@ body.wb-end-body {
     flex-direction: row;
     align-items: center;
     gap: 4px;
-    font-size: 9px;
+    font-size: 13px;
+    line-height: 1.3;
     white-space: nowrap;
 }
 
 /* 未达成：整行压暗（文字色与状态色都换掉），但保留可读性 —— 不能淡到看不见，
-   否则截图里像是「这行没渲染出来」。 */
+   否则截图里像是「这行没渲染出来」。A 套用 text-tertiary（对 bg-surface 3.65:1，大字档）。 */
 .wb-ach-locked .wb-ach-name {
-    color: #6b7785;
+    color: var(--wb-color-text-tertiary);
 }
 
 .wb-ach-locked .wb-ach-state {
-    color: #6b7785;
+    color: var(--wb-color-text-tertiary);
 }
 
 .wb-ach-name {
@@ -336,12 +406,12 @@ body.wb-end-body {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #e8eef7;
+    color: var(--wb-color-text-primary);
 }
 
 .wb-ach-state {
     flex: 0 0 auto;
-    color: #ffd24a;
+    color: var(--wb-color-accent-warning);
     white-space: nowrap;
 }
 
@@ -350,7 +420,10 @@ body.wb-end-body {
    bottom 28：下沿比快捷栏上沿(视口高 - 22) 高 6px，提示不压热键条；
    上面那句 50% + 负半宽只是默认位置：Java 每帧按「结算面板下沿 → 快捷栏上沿」算行数、
    撞上建城放置框之类同屏弹窗还会横向顺移（见 EndingHudSlot），所以别指望这里是死值。
-   条数永远落在那条带子里，不压面板也不压快捷栏。 */
+   条数永远落在那条带子里，不压面板也不压快捷栏。
+   注意：提示条的 background / border-color / color 由 Java 每 tick 按淡出透明度写内联
+   （EndingToastStyle），运行时会盖过这里 —— 这里写的 token 是「满不透明时的期望值」，
+   与内联值保持一致，改主题时两处一起看。 */
 .wb-ach-toast {
     position: fixed;
     left: 50%;
@@ -360,7 +433,7 @@ body.wb-end-body {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
 }
 
 .wb-ach-toast-row {
@@ -368,19 +441,22 @@ body.wb-end-body {
     flex-direction: row;
     align-items: center;
     justify-content: center;
-    padding: 3px 6px;
-    background: rgba(9, 12, 20, 0.86);
-    border: 1px solid rgba(255, 210, 74, 0.45);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.5);
+    padding: 6px 10px;
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-accent-success);
+    border-radius: 10px;
+    box-shadow: var(--wb-shadow-raised);
 }
 
 .wb-ach-toast-text {
-    font-size: 9px;
-    color: #e8eef7;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--wb-color-text-primary);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
+
 /* 级联兜底：本文件里 .wb-ach-toast / .wb-ach-toast-row / .wb-end 都写了 display，
    与上面那条 .wb-hidden 同特异性且写在后面，会把该隐藏的节点顶回 display:flex ——
    隐藏行就还占着高度（提示会莫名多出两三个空框，854×480 下根高 60.9px = 3 行）。
