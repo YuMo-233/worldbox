@@ -26,6 +26,10 @@ TARGET_TOP = 70
 FLAT_RADIUS = 6
 PROBE_R = 4
 BIOME_R = 16
+# /fillbiome 单次改动上限 32768 格（1.21 FillBiomeCommand 的硬限）：只填取样那一层，
+# 不能像 /fill 那样铺 y 32..127（33x33x96=104544 格超限，命令报错不生效）。
+BIOME_Y0 = 64
+BIOME_Y1 = 79
 PROBE_CELLS = (2 * PROBE_R + 1) ** 2
 SEA_LEVEL = 66
 CAM_Y = 430.0
@@ -89,6 +93,25 @@ def http(path, body=None, raw=False, timeout=300):
 def pcmd(text):
     return http("/api/call", {"name": "mc.runCommand",
                               "args": {"command": "execute as Dev at Dev run " + text.strip()}}, timeout=600)
+
+
+def pcmd_note(text, what):
+    """发一条关键命令并打出回包：mc.runCommand 只在 sendSuccess 时回 ok，失败是静默的。"""
+    resp = pcmd(text)
+    ok = isinstance(resp, dict) and bool(resp.get("ok"))
+    log("%s 回包 ok=%s %s", what, ok, str(resp)[:200])
+    return resp, ok
+
+
+def biome_is(x, y, z, biome_id):
+    """原版 /execute if biome 回读：命中才真跑 run 后面的命令，不命中命令没有回执（ok=false）。"""
+    tag = "biome_" + biome_id.split(":")[-1]
+    resp = pcmd("execute in worldbox:sandbox run execute if biome %d %d %d %s"
+                " run worldbox far-tint probe %d %d 0 %s" % (x, y, z, biome_id, x, z, tag))
+    ok = isinstance(resp, dict) and bool(resp.get("ok"))
+    log("群系回读 %s @(%d,%d,%d)：%s %s", biome_id, x, y, z,
+        "命中" if ok else "未命中", str(resp)[:160])
+    return ok
 
 
 def tp(x, y, z, yaw=180.0, pitch=89.0):
@@ -368,6 +391,11 @@ def main():
     pcmd("worldbox enter")
     time.sleep(3)
     pcmd("worldbox sim speed 0")
+    # 选点网格（phase=paused + mode=manual）会把地表压暗 + 底部挂提示条，近景取样框直接变成 19/37/1：
+    # setup go 把 phase 推到 running 让网格撤掉，随即再把 sim speed 打回 0 冻住世界。
+    pcmd("worldbox setup go")
+    pcmd("worldbox sim speed 0")
+    pcmd_note("worldbox setup status", "开局状态")
     pcmd("gamemode spectator @s")
     pcmd("worldbox ui hud off")
     pcmd("worldbox ui panel off")
@@ -406,8 +434,21 @@ def main():
     x1 = bx + BIOME_R
     z0 = bz - BIOME_R
     z1 = bz + BIOME_R
-    pcmd("execute in worldbox:sandbox run fillbiome %d 32 %d %d 127 %d minecraft:swamp"
-         % (x0, z0, x1, z1))
+    volume = (x1 - x0 + 1) * (z1 - z0 + 1) * (BIOME_Y1 - BIOME_Y0 + 1)
+    if volume > 32768:
+        raise SystemExit("fillbiome 体积 %d 超原版上限 32768：缩 BIOME_R 或压 BIOME_Y0..BIOME_Y1" % volume)
+    fillbiome = ("execute in worldbox:sandbox run fillbiome %d %d %d %d %d %d minecraft:swamp"
+                 % (x0, BIOME_Y0, z0, x1, BIOME_Y1, z1))
+    pcmd_note(fillbiome, "fillbiome")
+    biome_ok = biome_is(bx, TARGET_TOP, bz, "minecraft:swamp")
+    if not biome_ok:
+        log("fillbiome 没落到方块上，先 forceload 再试一次")
+        pcmd("execute in worldbox:sandbox run forceload add %d %d %d %d" % (x0, z0, x1, z1))
+        time.sleep(8.0)
+        pcmd_note(fillbiome, "fillbiome 重试")
+        biome_ok = biome_is(bx, TARGET_TOP, bz, "minecraft:swamp")
+        pcmd("execute in worldbox:sandbox run forceload remove %d %d %d %d" % (x0, z0, x1, z1))
+    log("群系落位=%s（体积 %d 格）", biome_ok, volume)
     time.sleep(2.0)
     pos = log_pos()
     pcmd("worldbox far-tint reload")
@@ -451,6 +492,7 @@ def main():
 
     report = {
         "seed": SEED,
+        "biome_applied": biome_ok,
         "patches": patches,
         "probe_cells": PROBE_CELLS,
         "probes": probes,
