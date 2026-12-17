@@ -27,16 +27,18 @@ public class VoxelBiomeTintGameTest {
 
     @GameTest(template = TEMPLATE, timeoutTicks = 200)
     public void voxel_biome_tint_matches_vanilla(GameTestHelper helper) {
-        int vanillaGrass = GrassColor.getDefaultColor() & 0xFFFFFF;
-        int vanillaFoliage = FoliageColor.getDefaultColor() & 0xFFFFFF;
-        if (VoxelBiomeTint.DEFAULT_GRASS_TINT != vanillaGrass) {
+        // 写死的默认 tint 就是原版值；专用服务端 colormap 未加载时 GrassColor.getDefaultColor()
+        // 会返回 0，所以只在非零时才做活体比对，否则跳过该项继续测纯 Java 部分。
+        int liveGrass = GrassColor.getDefaultColor() & 0xFFFFFF;
+        int liveFoliage = FoliageColor.getDefaultColor() & 0xFFFFFF;
+        if (liveGrass != 0 && VoxelBiomeTint.DEFAULT_GRASS_TINT != liveGrass) {
             helper.fail(String.format("默认草 tint 对不上：写死 %06X，原版 %06X",
-                    VoxelBiomeTint.DEFAULT_GRASS_TINT, vanillaGrass));
+                    VoxelBiomeTint.DEFAULT_GRASS_TINT, liveGrass));
             return;
         }
-        if (VoxelBiomeTint.DEFAULT_FOLIAGE_TINT != vanillaFoliage) {
+        if (liveFoliage != 0 && VoxelBiomeTint.DEFAULT_FOLIAGE_TINT != liveFoliage) {
             helper.fail(String.format("默认叶 tint 对不上：写死 %06X，原版 %06X",
-                    VoxelBiomeTint.DEFAULT_FOLIAGE_TINT, vanillaFoliage));
+                    VoxelBiomeTint.DEFAULT_FOLIAGE_TINT, liveFoliage));
             return;
         }
         int grassRgb = VoxelBiomeTint.defaultRenderedGrass();
@@ -51,11 +53,11 @@ public class VoxelBiomeTintGameTest {
             helper.fail(String.format("默认叶渲染色对不上：%06X（期望 29660E）", foliageRgb));
             return;
         }
-        if (VoxelBiomeTint.shade(VoxelBiomeTint.GRASS_TEXTURE_AVG, vanillaGrass) != grassRgb) {
+        if (VoxelBiomeTint.shade(VoxelBiomeTint.GRASS_TEXTURE_AVG, VoxelBiomeTint.DEFAULT_GRASS_TINT) != grassRgb) {
             helper.fail("shade(草贴图均值, 默认 tint) 应等于默认草渲染色");
             return;
         }
-        if (VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, vanillaGrass, vanillaFoliage)
+        if (VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, VoxelBiomeTint.DEFAULT_GRASS_TINT, VoxelBiomeTint.DEFAULT_FOLIAGE_TINT)
                 != VoxelFarColors.terrain(TerrainPalette.GRASS)) {
             helper.fail("无贴图基色时群系分支不该改默认表基色");
             return;
@@ -67,18 +69,18 @@ public class VoxelBiomeTintGameTest {
             }
             VoxelFarColors.install(terrain, 0x3F76E4,
                     VoxelBiomeTint.GRASS_TEXTURE_AVG, VoxelBiomeTint.FOLIAGE_TEXTURE_AVG);
-            int plains = VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, 0x91BD59, vanillaFoliage);
+            int plains = VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, 0x91BD59, VoxelBiomeTint.DEFAULT_FOLIAGE_TINT);
             int expectPlains = VoxelBiomeTint.shade(VoxelBiomeTint.GRASS_TEXTURE_AVG, 0x91BD59);
             if (plains != expectPlains || plains == VoxelBiomeTint.defaultRenderedGrass()) {
                 helper.fail(String.format("plains 群系走乘法着色结果不对：%06X（期望 %06X）", plains, expectPlains));
                 return;
             }
-            int desert = VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, 0xBFB755, vanillaFoliage);
+            int desert = VoxelBiomeTint.resolveBase(TerrainPalette.GRASS, 0xBFB755, VoxelBiomeTint.DEFAULT_FOLIAGE_TINT);
             if (desert == plains) {
                 helper.fail("plains 与 desert 群系着色结果不应相同");
                 return;
             }
-            int forest = VoxelBiomeTint.resolveBase(TerrainPalette.FOREST, vanillaGrass, 0x48B518);
+            int forest = VoxelBiomeTint.resolveBase(TerrainPalette.FOREST, VoxelBiomeTint.DEFAULT_GRASS_TINT, 0x48B518);
             int expectForest = VoxelBiomeTint.shade(VoxelBiomeTint.FOLIAGE_TEXTURE_AVG, 0x48B518);
             if (forest != expectForest) {
                 helper.fail(String.format("森林档应按叶 tint 着色：%06X（期望 %06X）", forest, expectForest));

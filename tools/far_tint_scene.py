@@ -290,7 +290,7 @@ def find_patch(label, avoid=None):
             raw, d = probe("scan_%s_%d_%d" % (label, cx, cz), cx, cz)
             if d.get("grass") != PROBE_CELLS:
                 continue
-            if not (67 <= d.get("minTop", 0) and d.get("maxTop", 0) <= 74):
+            if not (65 <= d.get("minTop", 0) and d.get("maxTop", 0) <= 76):
                 continue
             log("找到候选 %s @%d,%d top=%s..%s", label, cx, cz, d.get("minTop"), d.get("maxTop"))
             return (cx, cz, d)
@@ -330,10 +330,12 @@ def sculpt_patch(tag, cx, cz, pre):
 def pave_grass(cx, cz):
     x0 = cx - PROBE_R
     x1 = cx + PROBE_R
-    pcmd("execute in worldbox:sandbox run fill %d %d %d %d %d minecraft:air"
-         % (x0, TARGET_TOP + 1, cz - PROBE_R, x1, TARGET_TOP + 1, cz + PROBE_R))
-    pcmd("execute in worldbox:sandbox run fill %d %d %d %d %d minecraft:grass_block"
-         % (x0, TARGET_TOP, cz - PROBE_R, x1, TARGET_TOP, cz + PROBE_R))
+    z0 = cz - PROBE_R
+    z1 = cz + PROBE_R
+    pcmd("execute in worldbox:sandbox run fill %d %d %d %d %d %d minecraft:air"
+         % (x0, TARGET_TOP + 1, z0, x1, TARGET_TOP + 1, z1))
+    pcmd("execute in worldbox:sandbox run fill %d %d %d %d %d %d minecraft:grass_block"
+         % (x0, TARGET_TOP, z0, x1, TARGET_TOP, z1))
     time.sleep(1.0)
 
 
