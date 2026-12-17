@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.sim;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 对模拟核心下指令，并读取只有活的模拟核心才有的运行时状态。契约 §「SimControl」定稿。
@@ -211,6 +213,52 @@ public interface SimControl extends SimView {
     /** 围绕若干中心点挑出限量的活跃居民（连带坐标），按距离由近到远。 */
     List<SandboxSim.ResidentSpot> activeResidentSpots(Collection<SandboxSim.Spot> centers, double radius, int limit);
 
+    /** 全盘居民抽样：每座城最多 {@code perCity} 个，总数不超过 {@code limit}。 */
+    List<SandboxSim.ResidentSpot> boardResidentSpots(int perCity, int limit);
+
+    /** 活跃居民判定半径（格）：网络快照只发玩家周围这一圈的居民。 */
+    double ACTIVE_RADIUS = SandboxSim.ACTIVE_RADIUS;
+
+    /** 棋盘坐标点（门面投影入参，不泄漏内部 {@code Spot}）。 */
+    record Point(double x, double z) {
+    }
+
+    /** 居民位置的只读投影：编号 / 所属城 / 职责 / 坐标。 */
+    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z) {
+    }
+
+    /**
+     * 活跃居民的位置投影：围绕 {@code centers}、半径 {@code radius} 格内，按距离由近到远，最多 {@code limit} 个。
+     * 内部走 {@link #activeResidentSpots}，只把快照需要的字段包成只读记录。
+     */
+    default List<ResidentPin> activeResidentPins(Collection<Point> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty()) {
+            return List.of();
+        }
+        List<SandboxSim.Spot> raw = new ArrayList<>(centers.size());
+        for (Point p : centers) {
+            raw.add(new SandboxSim.Spot(p.x(), p.z()));
+        }
+        return residentPins(activeResidentSpots(raw, radius, limit));
+    }
+
+    /** 全盘居民抽样的位置投影。内部走 {@link #boardResidentSpots}。 */
+    default List<ResidentPin> boardResidentPins(int perCity, int limit) {
+        return residentPins(boardResidentSpots(perCity, limit));
+    }
+
+    private static List<ResidentPin> residentPins(List<SandboxSim.ResidentSpot> spots) {
+        if (spots == null || spots.isEmpty()) {
+            return List.of();
+        }
+        List<ResidentPin> out = new ArrayList<>(spots.size());
+        for (SandboxSim.ResidentSpot spot : spots) {
+            Resident resident = spot.resident();
+            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z()));
+        }
+        return List.copyOf(out);
+    }
+
     /** 两王国此刻能否宣战（不在停战、不是同盟、关系不为同盟）。 */
     boolean canDeclareWar(int polityA, int polityB);
 
@@ -250,7 +298,14 @@ public interface SimControl extends SimView {
 
     /** 答复一封信（接受 / 拒绝 / 反提）。行为与 {@link DiplomacyOffice#respond} 一致。 */
     default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType) {
-        DiplomacyOffice.Result result = diplomacy().respond(this, mailId, responderPolityId, decision, counterType);
+        return respondMail(mailId, responderPolityId, decision, counterType, "");
+    }
+
+    /** 同上，{@code note} 是这条答复的附言（反提时随新信带给对方）。行为与 {@link DiplomacyOffice#respond} 一致。 */
+    default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType,
+                                   String note) {
+        DiplomacyOffice.Result result =
+                diplomacy().respond(this, mailId, responderPolityId, decision, counterType, note);
         return new MailResult(result.ok(), result.message());
     }
 
@@ -305,6 +360,16 @@ public interface SimControl extends SimView {
         return new MailResult(result.ok(), result.message());
     }
 
+    /** {@code polityId} 的宗主；不是附庸（或宗主已经没了）返回 {@code null}。行为与 {@link DiplomacyOffice#overlordOf} 一致。 */
+    default Polity overlordOf(int polityId) {
+        return diplomacy().overlordOf((SandboxSim) this, polityId);
+    }
+
+    /** 两王国停战结束日（含当天），没停战返回 -1。行为与 {@link DiplomacyOffice#truceUntilDay} 一致。 */
+    default long truceUntilDay(int polityA, int polityB) {
+        return diplomacy().truceUntilDay(polityA, polityB);
+    }
+
     /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
     CreatureLedger creatures();
 
@@ -351,6 +416,29 @@ public interface SimControl extends SimView {
     /** 对某城发起一次袭城。行为与 {@link CreatureLedger#startRaid} 一致。 */
     default CreatureRaid startCreatureRaid(int cityId, int size) {
         return creatures().startRaid(this, cityId, size);
+    }
+
+    /** 野兽位置的只读投影：物种 + 坐标。 */
+    record CreaturePin(CreatureSpecies species, double x, double z) {
+    }
+
+    /**
+     * 按物种筛出的野兽位置投影：以 ({@code centerX},{@code centerZ}) 为圆心、半径 {@code radius}、最多 {@code limit} 个。
+     * 筛选发生在名额截断之前；内部走 {@link CreatureLedger#activeSpots}，只把快照需要的字段包成只读记录。
+     */
+    default List<CreaturePin> creaturePins(Predicate<CreatureSpecies> speciesFilter,
+                                            double centerX, double centerZ, double radius, int limit) {
+        List<CreatureLedger.CreatureSpot> spots = creatures().activeSpots(
+                List.of(new SandboxSim.Spot(centerX, centerZ)), radius, limit,
+                creature -> speciesFilter.test(creature.species));
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<CreaturePin> out = new ArrayList<>(spots.size());
+        for (CreatureLedger.CreatureSpot spot : spots) {
+            out.add(new CreaturePin(spot.creature().species, spot.x(), spot.z()));
+        }
+        return List.copyOf(out);
     }
 
     // ---------------------------------------------------------------- 写 / 事件口子
