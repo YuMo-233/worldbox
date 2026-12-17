@@ -139,13 +139,15 @@ class Item304EndingTest {
     @Test
     @DisplayName("淡出配色：满不透明是正文字色，完全透明融进底衬；底色始终带 alpha")
     void toastStyleFades() {
-        assertEquals("#E8EEF7", EndingToastStyle.textColor(255), "满不透明就是正文色");
-        assertEquals("#0A0F18", EndingToastStyle.textColor(0), "完全透明要融进底衬，视觉上消失");
-        assertEquals("rgba(9, 12, 20, 0.86)", EndingToastStyle.background(255));
-        assertEquals("rgba(9, 12, 20, 0.00)", EndingToastStyle.background(0));
-        assertTrue(EndingToastStyle.borderColor(255).startsWith("rgba(255, 210, 74, 0.45)"));
-        assertEquals("#E8EEF7", EndingToastStyle.textColor(300), "超过 255 夹到 255");
-        assertEquals("#0A0F18", EndingToastStyle.textColor(-5), "负数夹到 0");
+        // 数值 = ending.css 的 --wb-color-text-primary / --wb-color-bg-raised / --wb-color-accent-success，
+        // 出处与同步规则见 EndingToastStyle 顶部常量块，两处一致性由 EndingToastStyleTest 钉住。
+        assertEquals("#2B2419", EndingToastStyle.textColor(255), "满不透明就是正文色");
+        assertEquals("#FDFAF2", EndingToastStyle.textColor(0), "完全透明要融进底衬，视觉上消失");
+        assertEquals("rgba(253, 250, 242, 0.86)", EndingToastStyle.background(255));
+        assertEquals("rgba(253, 250, 242, 0.00)", EndingToastStyle.background(0));
+        assertTrue(EndingToastStyle.borderColor(255).startsWith("rgba(47, 107, 58, 0.45)"));
+        assertEquals("#2B2419", EndingToastStyle.textColor(300), "超过 255 夹到 255");
+        assertEquals("#FDFAF2", EndingToastStyle.textColor(-5), "负数夹到 0");
     }
 
     @Test
