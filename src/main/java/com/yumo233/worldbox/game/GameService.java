@@ -19,11 +19,12 @@ import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.network.chat.Component;
@@ -76,7 +77,7 @@ public final class GameService {
     private static final Map<UUID, GameType> PREVIOUS_MODES = new HashMap<>();
 
     /**
-     * 灭国公告的水位线（item 99）：这个服务器已经播报到第几条事件（{@link SandboxSim#eventCount()}）。
+     * 灭国公告的水位线（item 99）：这个服务器已经播报到第几条事件（{@link SimView#eventCount()}）。
      * 灭国即胜只公告、不停局，所以这里只负责「每人看到一条全服日志」。
      */
     private static final Map<MinecraftServer, Long> DESTROYED_WATERMARK = new IdentityHashMap<>();
@@ -387,7 +388,7 @@ public final class GameService {
         state.setTimeLimitPauseApplied(false);
         state.setTimeLimitPausedAtMillis(0L);
 
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         int wild = 0;
         int wantedWild = state.rules().wildAiPolities();
         if (sim != null && wantedWild > 0) {
@@ -665,7 +666,7 @@ public final class GameService {
                     state.hostUuid().isBlank() ? "(没快照，按现场算)" : state.hostUuid());
             return;
         }
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sim == null) {
             return;
         }
@@ -700,7 +701,7 @@ public final class GameService {
     /** 服务端权威节拍：暂停阶段压速度，RUNNING 检查时长上限和王国存活。 */
     public static void tick(MinecraftServer server) {
         GameState state = state(server);
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim == null) {
             return;
         }
@@ -722,7 +723,7 @@ public final class GameService {
         tick(event.getServer());
     }
 
-    private static void checkTimeLimit(MinecraftServer server, GameState state, SandboxSim sim) {
+    private static void checkTimeLimit(MinecraftServer server, GameState state, SimControl sim) {
         if (state.timeLimitPauseApplied()) {
             return;
         }
@@ -755,7 +756,7 @@ public final class GameService {
         if (state.phase() != GamePhase.RUNNING || state.survivorAnnounced()) {
             return;
         }
-        SandboxSim sim = SimHost.peek(server);
+        SimView sim = SimHost.peek(server);
         if (sim == null) {
             return;
         }
@@ -784,7 +785,7 @@ public final class GameService {
      * <p>水位线用的是 {@code eventCount()}（累计产生条数）：新事件一定是最近那几条，
      * 所以拿 {@code total - seen} 当窗口，逐条过滤灭国事件即可，不用扫全量。</p>
      */
-    private static void announceDestructions(MinecraftServer server, SandboxSim sim) {
+    private static void announceDestructions(MinecraftServer server, SimView sim) {
         long total = sim.eventCount();
         long seen = DESTROYED_WATERMARK.getOrDefault(server, total);
         if (total < seen) {
@@ -835,7 +836,7 @@ public final class GameService {
         int total = participants(server).size();
         int done = placedCount(server);
         lines.add("选点进度：已选 " + done + "/" + total + "（还剩 " + Math.max(0, total - done) + " 人）");
-        SandboxSim sim = SimHost.peek(server);
+        SimView sim = SimHost.peek(server);
         if (sim == null) {
             lines.add("王国：模拟核心还没起来，0 个");
             lines.add("野生 AI 王国：0 个");
@@ -871,7 +872,7 @@ public final class GameService {
         if (state.phase() != GamePhase.RUNNING) {
             return Outcome.fail("只有进行中的对局才能暂停（当前 " + state.phase().describe() + "）");
         }
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sim == null) {
             return Outcome.fail("模拟核心还没起来，稍等一下再试");
         }
@@ -893,7 +894,7 @@ public final class GameService {
         if (state.phase() != GamePhase.RUNNING) {
             return Outcome.fail("只有进行中的对局才能恢复（当前 " + state.phase().describe() + "）");
         }
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sim == null) {
             return Outcome.fail("模拟核心还没起来，稍等一下再试");
         }
@@ -912,7 +913,7 @@ public final class GameService {
      * 还剩几个王国（还有城的才算活着）。没起模拟核心时按 0 算。
      */
     public static int survivors(MinecraftServer server) {
-        SandboxSim sim = SimHost.peek(server);
+        SimView sim = SimHost.peek(server);
         if (sim == null) {
             return 0;
         }
@@ -946,12 +947,12 @@ public final class GameService {
     }
 
     private static long dayOf(MinecraftServer server) {
-        SandboxSim sim = SimHost.peek(server);
+        SimView sim = SimHost.peek(server);
         return sim == null ? 0L : sim.day();
     }
 
     private static int speedOf(MinecraftServer server) {
-        SandboxSim sim = SimHost.peek(server);
+        SimView sim = SimHost.peek(server);
         return sim == null ? 0 : sim.speed();
     }
 
@@ -970,7 +971,7 @@ public final class GameService {
     // ---------------------------------------------------------------- 内部
 
     private static void pauseTime(MinecraftServer server) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim != null && sim.speed() != 0) {
             sim.setSpeed(0);
         }
