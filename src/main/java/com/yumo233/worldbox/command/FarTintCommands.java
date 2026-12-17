@@ -39,7 +39,7 @@ public final class FarTintCommands {
                                                                 IntegerArgumentType.getInteger(context, "z"),
                                                                 IntegerArgumentType.getInteger(context, "r"),
                                                                 StringArgumentType.getString(
-                                                                        context, "label")))))))));
+                                                                        context, "label"))))))));
     }
 
     private static int reload(CommandSourceStack source) {
