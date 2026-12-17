@@ -74,6 +74,16 @@ public final class ViewCommands {
                                                                 com.mojang.brigadier.arguments.StringArgumentType.getString(context, "side"),
                                                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dx"),
                                                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy"))))))))
+                .then(Commands.literal("logdrag")
+                        .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .then(Commands.argument("dx", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                .then(Commands.argument("dy", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                        .executes(context -> logDrag(context.getSource(),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dx"),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dy"))))))))
                 .then(Commands.literal("force")
                         .then(Commands.literal("overview").executes(context -> force(context.getSource(), ViewState.Phase.OVERVIEW)))
                         .then(Commands.literal("near").executes(context -> force(context.getSource(), ViewState.Phase.NEAR)))
@@ -462,6 +472,17 @@ public final class ViewCommands {
                 ViewPhase.describe(minecraft));
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * 事件日志拖动调试口（item372）：走产品同一条拖动状态机 —— 按下 (x,y) → 移到 (x+dx,y+dy) → 松手。
+     *
+     * <p>云端没有真鼠标，这条等价于一次真实的按住拖动；坐标是真实 GUI 像素。</p>
+     */
+    private static int logDrag(CommandSourceStack source, int x, int y, int dx, int dy) {
+        String line = com.yumo233.worldbox.client.ui.EventLogPanel.debugDrag(x, y, dx, dy);
+        source.sendSuccess(() -> Component.literal(line), false);
         return 1;
     }
 

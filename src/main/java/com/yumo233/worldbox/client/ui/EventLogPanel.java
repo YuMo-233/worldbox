@@ -1,9 +1,13 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import com.sighs.apricityui.ApricityUI;
@@ -12,6 +16,7 @@ import com.sighs.apricityui.init.Element;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.neoforged.fml.loading.FMLPaths;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.LogClearPayload;
@@ -194,6 +199,7 @@ public final class EventLogPanel {
         }
         doc = null;
         attached = false;
+        dragging = false;
         lastKey = "";
         generation = -1L;
         for (int i = 0; i < ROWS; i++) {
@@ -414,6 +420,7 @@ public final class EventLogPanel {
         if (log == null || title == null) {
             return;
         }
+        applySavedPosition();
         Element.DOMRect logRect = log.getBoundingClientRect();
         if (logRect.width <= 0.5 || logRect.height <= 0.5) {
             return;
@@ -423,7 +430,7 @@ public final class EventLogPanel {
         double logHeight = logRect.height;
         double panelBottom = selectionPanelBottom();
         double padding = DEFAULT_PADDING_TOP;
-        if (panelBottom > logTop) {
+        if (!hasCustomPosition() && panelBottom > logTop) {
             // 面板底 + 4px 与日志顶之间的距离就是要空出来的高度。
             double maxPadding = Math.max(DEFAULT_PADDING_TOP,
                     logHeight - Math.max(titleRect.height, MIN_ROW_HEIGHT) - 6.0);
@@ -846,6 +853,187 @@ public final class EventLogPanel {
         }
         SandboxInputHandler.focusCity(city);
         return true;
+    }
+
+    // ---------------------------------------------------------------- Item 372：拖动把手
+
+    /** 拖动把手元素 id（eventlog.html 的 {@code #log-handle}：日志顶端那一条）。 */
+    public static final String HANDLE_ID = "log-handle";
+
+    /** 拖过之后记住的位置（GUI 像素左上角）；{@code null} = 还没拖过，走 hud.css 的默认锚点。 */
+    private static double[] customPos;
+    private static boolean dragging;
+    private static double grabDx;
+    private static double grabDy;
+    private static boolean stateLoaded;
+    /** 上一次写进 inline style 的位置：值没变就不重复写，省得每 tick 触发重排。 */
+    private static double appliedPosX = Double.NaN;
+    private static double appliedPosY = Double.NaN;
+
+    /** 按住日志顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
+    public static boolean beginDrag(double guiX, double guiY) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            return false;
+        }
+        Element handle = doc.getElementById(HANDLE_ID);
+        Element.DOMRect head = handle == null ? null : handle.getBoundingClientRect();
+        if (!inside(head, guiX, guiY)) {
+            return false;
+        }
+        Element log = doc.getElementById("eventlog");
+        Element.DOMRect rect = log == null ? null : log.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        grabDx = guiX - rect.x;
+        grabDy = guiY - rect.y;
+        dragging = true;
+        return true;
+    }
+
+    /** 现在是不是正在拖（输入层每帧问它要不要跟手 / 要不要吞松手）。 */
+    public static boolean isDragging() {
+        return dragging;
+    }
+
+    /** 拖动中每帧调一次：日志左上角 = 指针 − 抓点偏移，按视口夹边。 */
+    public static boolean moveDrag(double guiX, double guiY) {
+        if (!dragging || doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element log = doc.getElementById("eventlog");
+        Element.DOMRect rect = log == null ? null : log.getBoundingClientRect();
+        if (log == null || rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        double[] view = viewport();
+        double[] next = EventLogDrag.follow(guiX, guiY, grabDx, grabDy, rect.width, rect.height, view[0], view[1]);
+        customPos = next;
+        applyPosition(log, next[0], next[1]);
+        return true;
+    }
+
+    /** 松手：结束拖动 + 落盘记住。返回之前是不是在拖（给输入层决定要不要吞这一下）。 */
+    public static boolean endDrag() {
+        if (!dragging) {
+            return false;
+        }
+        dragging = false;
+        savePosition();
+        return true;
+    }
+
+    /** 云端脚本 / 探针：走跟真鼠标同一条状态机（按下 → 4 步移动 → 松手落盘），返回一行读数。 */
+    public static String debugDrag(double guiX, double guiY, double dx, double dy) {
+        Element.DOMRect before = rootBox();
+        if (!beginDrag(guiX, guiY)) {
+            return String.format(Locale.ROOT, "logdrag miss 按下=(%.1f,%.1f) 框前=%s 存=%s",
+                    guiX, guiY, rectText(before), positionText());
+        }
+        int steps = 4;
+        for (int i = 1; i <= steps; i++) {
+            moveDrag(guiX + dx * i / steps, guiY + dy * i / steps);
+        }
+        endDrag();
+        Element.DOMRect after = rootBox();
+        return String.format(Locale.ROOT, "logdrag hit 按下=(%.1f,%.1f) 位移=(%.1f,%.1f) 框前=%s 框后=%s 存=%s",
+                guiX, guiY, dx, dy, rectText(before), rectText(after), positionText());
+    }
+
+    private static String rectText(Element.DOMRect rect) {
+        return rect == null ? "null"
+                : String.format(Locale.ROOT, "(%.1f,%.1f,%.1fx%.1f)", rect.x, rect.y, rect.width, rect.height);
+    }
+
+    private static String positionText() {
+        return customPos == null ? "none" : EventLogDrag.format(customPos[0], customPos[1]);
+    }
+
+    /** 视口 GUI 尺寸；拿不到窗口时给个不夹边的大数。 */
+    private static double[] viewport() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getWindow() == null) {
+            return new double[] {Double.MAX_VALUE, Double.MAX_VALUE};
+        }
+        return new double[] {
+                minecraft.getWindow().getGuiScaledWidth(),
+                minecraft.getWindow().getGuiScaledHeight()
+        };
+    }
+
+    /** 把记住的位置写进 inline style；每 tick 调一次，视口变了自动重新夹边。 */
+    private static void applySavedPosition() {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        if (!stateLoaded) {
+            stateLoaded = true;
+            customPos = loadPosition();
+        }
+        if (customPos == null) {
+            return;
+        }
+        Element log = doc.getElementById("eventlog");
+        if (log == null) {
+            return;
+        }
+        Element.DOMRect rect = log.getBoundingClientRect();
+        if (rect.width <= 0.5 || rect.height <= 0.5) {
+            return;
+        }
+        double[] view = viewport();
+        double x = EventLogDrag.clampX(customPos[0], rect.width, view[0]);
+        double y = EventLogDrag.clampY(customPos[1], rect.height, view[1]);
+        customPos = new double[] {x, y};
+        applyPosition(log, x, y);
+    }
+
+    private static void applyPosition(Element log, double x, double y) {
+        if (x == appliedPosX && y == appliedPosY) {
+            return;
+        }
+        appliedPosX = x;
+        appliedPosY = y;
+        log.getStyle().setProperty("left", EventLogDrag.css(x));
+        log.getStyle().setProperty("top", EventLogDrag.css(y));
+    }
+
+    /** 记住的位置还在不在（fitToPanel 用它决定要不要跑「面板顶下推」那段兜底）。 */
+    public static boolean hasCustomPosition() {
+        return customPos != null;
+    }
+
+    private static Path positionFile() {
+        return FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(EventLogDrag.FILE);
+    }
+
+    private static double[] loadPosition() {
+        try {
+            Path file = positionFile();
+            if (!Files.isRegularFile(file)) {
+                return null;
+            }
+            return EventLogDrag.parse(Files.readString(file));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void savePosition() {
+        if (customPos == null) {
+            return;
+        }
+        try {
+            Path file = positionFile();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, EventLogDrag.format(customPos[0], customPos[1]));
+        } catch (IOException | RuntimeException e) {
+            // 落盘失败不影响这一次拖动，下次重开回到默认锚点而已。
+        }
     }
 
     private static boolean inside(Element.DOMRect rect, double guiX, double guiY) {
