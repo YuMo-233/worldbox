@@ -22,6 +22,7 @@ import net.minecraft.server.level.ServerPlayer;
  * <p>跟 {@code setup}、{@code save} 平级挂在 {@code /worldbox} 根下。权限分工：</p>
  * <ul>
  *   <li>{@code start} / {@code end} / {@code next} / {@code rule}：房主或带 god 标签；</li>
+ *   <li>{@code place} / {@code withdraw}：每位玩家动自己的落点，不要房主权限；</li>
  *   <li>裸 {@code game} / {@code status} / {@code rules}：人人可看。</li>
  * </ul>
  *
@@ -48,6 +49,7 @@ public final class GameCommands {
                                         .executes(context -> place(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "x"),
                                                 IntegerArgumentType.getInteger(context, "z"))))))
+                .then(Commands.literal("withdraw").executes(context -> withdraw(context.getSource())))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("rules").executes(context -> rules(context.getSource())))
                 .then(Commands.literal("rule")
@@ -119,6 +121,15 @@ public final class GameCommands {
             return reply(source, GameService.Outcome.fail("这条指令要玩家来执行"));
         }
         return reply(source, GameService.placePlayer(player, x, z));
+    }
+
+    /** {@code /worldbox game withdraw}：撤回自己的落点（Item 325），只动自己的。 */
+    private static int withdraw(CommandSourceStack source) {
+        ServerPlayer player = source.getPlayer();
+        if (player == null) {
+            return reply(source, GameService.Outcome.fail("这条指令要玩家来执行"));
+        }
+        return reply(source, GameService.withdrawPlayer(player));
     }
 
     // ---------------------------------------------------------------- 只读

@@ -52,7 +52,7 @@ public final class CommandHelp {
             "/worldbox territory height [raw|rendered] — 疆域高度口径",
             "",
             "对局与存档：",
-            "/worldbox game <start|three|go|reset|status|rule ...> — 开局 / 阶段 / 规则卡",
+            "/worldbox game <start|three|go|reset|place|withdraw|next|status|rule ...> — 开局 / 落点 / 撤回 / 规则卡",
             "/worldbox diplo <子命令> — 外交",
             "/worldbox setup start|three|go|reset|status — 房间设置与开局",
             "/worldbox save info|now — 存档");

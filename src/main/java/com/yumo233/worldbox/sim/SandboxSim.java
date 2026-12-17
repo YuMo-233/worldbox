@@ -763,6 +763,62 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /**
+     * 撤回一个王国（Item 325）：和灭国结算 {@link #flushEliminations()} 清的东西一样
+     * （军队、关系、外交台账、玩家绑定、冷却），区别是不发 POLITY_DESTROYED、不解成就，
+     * 因为玩家只是撤回自己还没开跑的落点。
+     */
+    @Override
+    public boolean removePolity(int polityId) {
+        Polity polity = polities.get(polityId);
+        if (polity == null) {
+            return false;
+        }
+        List<Integer> goneCities = new ArrayList<>(polity.cityIds);
+        for (int cityId : goneCities) {
+            cities.remove(cityId);
+            residentsByCity.remove(cityId);
+            lastExpandDay.remove(cityId);
+            expandRequested.remove(cityId);
+        }
+        for (int otherId : new ArrayList<>(polities.keySet())) {
+            if (otherId != polityId) {
+                polities.get(otherId).cityIds.removeAll(goneCities);
+            }
+        }
+        growthQueue.removeIf(growth -> goneCities.contains(growth.cityId()));
+        for (Army army : new ArrayList<>(armies.values())) {
+            if (army.polityId == polityId) {
+                armies.remove(army.id);
+            }
+        }
+        for (long key : new ArrayList<>(stances.keySet())) {
+            int low = DiplomacyOffice.lowIdOf(key);
+            int high = DiplomacyOffice.highIdOf(key);
+            if (low == polityId || high == polityId) {
+                stances.remove(key);
+                tensionSince.remove(key);
+                warDelay.remove(key);
+            }
+        }
+        diplomacy.clearTrucesFor(polityId);
+        diplomacy.removePolity(polityId);
+        playerPolities.values().removeIf(bound -> bound == polityId);
+        if (playerPolityId == polityId) {
+            playerPolityId = 0;
+        }
+        lastAttackDay.remove(polityId);
+        pendingEliminations.remove(polityId);
+        if (colonyTarget != null && colonyTarget.polityId() == polityId) {
+            colonyTarget = null;
+        }
+        battleQueue.removeIf(battle -> battle.attackerPolityId() == polityId
+                || battle.defenderPolityId() == polityId);
+        polity.cityIds.clear();
+        polities.remove(polityId);
+        return true;
+    }
+
+    /**
      * 按快照整体恢复。先 {@link #resetToEmpty()}，再原样建回王国/城/军队。
      *
      * <p>城的 {@code tier} / {@code walls} / {@code troops} 在 {@link City} 的构造里是按人口重算的，
