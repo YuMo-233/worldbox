@@ -25,15 +25,15 @@ concurrency:
 env:
   # worldbox 的 build.gradle 有 implementation "com.yumo233:yumoai:1.2.0"，靠 mavenLocal() 解析，
   # 仓库里没有这个制品、也没有公开 Maven 源，所以 CI 上必须先检出 yumoai 源码 publishToMavenLocal。
-  # ref 钉死 commit：钉的是 yumoai main 的 head 31a09dc7340834706679cc9b142212dcae5782ab
-  #   （PR #43 合并点，对外契约改名到 api 包），gradle.properties mod_version=1.2.0。
+  # ref 钉死 commit：钉的是 yumoai main 的 head 7fbfbf90a9436682ee679dcddf1bda91998b8613
+  #   （PR #57 合并点，对外提供 YumoAiTheme 主题覆盖层 API），gradle.properties mod_version=1.2.0。
   #   升版时 ref 必须钉「发布该 mod_version 的那个提交」：release.yml 会断言源码 mod_version
   #   等于 build.gradle 坐标，对不上直接红。
   # （yumoai 再升版时，build.gradle 的依赖坐标和这里的 ref 要一起改。）
   # 检出的目录名不能以 '.' 开头：Gradle 拿目录名当 rootProject.name，'.yumoai' 会被直接拒
   # （"The project name '.yumoai' must not start or end with a '.'"），所以叫 yumoai-src。
   YUMOAI_REPO: YuMo-233/yumoai
-  YUMOAI_REF: 31a09dc7340834706679cc9b142212dcae5782ab
+  YUMOAI_REF: 7fbfbf90a9436682ee679dcddf1bda91998b8613
   # GameTest 进程的堆。Gradle 的 JavaExec 会 fork 一个新 JVM 跑游戏，build.gradle 的 runs 块
   # 只把 sandbox.size 这一条系统属性传进去（没有留给堆的参数口子，且不允许改 build.gradle），
   # 所以用 _JAVA_OPTIONS 注入 —— JVM 自己认这个环境变量，和 Gradle 的命令行拼装无关。

@@ -1,7 +1,11 @@
 package com.yumo233.worldbox;
 
 import com.yumo233.yumoai.YumoAi;
+import com.yumo233.yumoai.api.YumoAiTheme;
 import com.yumo233.worldbox.client.ViewCommands;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import com.yumo233.worldbox.client.ViewStateClient;
 import com.yumo233.worldbox.client.ui.NameplateOverlay;
 import com.yumo233.worldbox.client.ui.SandboxHud;
@@ -82,5 +86,24 @@ public class WorldBoxModClient {
         com.yumo233.worldbox.client.chat.WorldInfoSource.install();
         // 脚手架 /api/input/tap 的注入回调接到放置确认判定口（反射接 mcadb，没装就静默跳过）
         com.yumo233.worldbox.client.setup.PlacementInjectHook.install();
+        // Item 372：给 yumoai 的 LLM 面板（chat-hud / chat-screen / config / plan-detail）
+        // 套「清新马卡龙」主题：覆盖层 CSS 从 jar 资源读出来交给 YumoAiTheme，运行期写进
+        // <gameDir>/apricity/yumoai/ai/theme.css，页面在 chat.css / config.css 之后加载它。
+        // 只在客户端初始化调一次；YumoAiTheme 内部自己切客户端线程。
+        YumoAiTheme.setOverride(loadYumoAiThemeCss());
+    }
+
+    /** 读 jar 里的 LLM 面板主题覆盖层；资源缺失时兜底成空串（等于不改 yumoai 默认外观）。 */
+    private static String loadYumoAiThemeCss() {
+        try (InputStream in = WorldBoxModClient.class.getResourceAsStream("/worldbox/aui/yumoai-theme.css")) {
+            if (in == null) {
+                WorldBoxMod.LOGGER.warn("找不到 yumoai 主题覆盖层资源 worldbox/aui/yumoai-theme.css，保持默认外观");
+                return "";
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            WorldBoxMod.LOGGER.warn("读取 yumoai 主题覆盖层失败：{}", e.toString());
+            return "";
+        }
     }
 }
