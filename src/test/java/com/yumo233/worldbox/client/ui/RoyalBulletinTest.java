@@ -24,7 +24,7 @@ class RoyalBulletinTest {
         List<RoyalBulletin.Army> armies = List.of(
                 new RoyalBulletin.Army(7, SELF, 300, true),
                 new RoyalBulletin.Army(8, SELF, 120, false));
-        assertTrue(t.observe(armies, List.of()).isEmpty(), "还没打完不出战报");
+        assertTrue(t.observe(armies, List.of(), 0).isEmpty(), "还没打完不出战报");
         List<RoyalBulletin.Report> out = t.observe(armies, List.of(
                 new RoyalBulletin.Battle(501L, 10L, SELF, FOE, 80, 200, true)), 0);
         assertEquals(1, out.size());
