@@ -112,6 +112,8 @@ def main():
     pool = own or cities_now
     log('宣战国 pid=%s 的城：%s', anchor.get('pid'),
         ', '.join('#%d 兵%d' % (c['cid'], c.get('troops', 0)) for c in pool))
+    # 注意：view war 的 line 只在俯瞰段（OVERVIEW）才有读数，本场景在近景段，line 恒为 0，
+    # 不能拿它当出兵成功判据；只要命令回执 ok 就往下推进，等 poll_battle 抓到仗。
     attacker = None
     last_res = None
     for c in sorted(pool, key=lambda c: -c.get('troops', 0)):
@@ -120,10 +122,9 @@ def main():
         last_res = br.pcmd('worldbox sim attack %d %d' % (c['cid'], front['cid']))
         br.speed0()
         time.sleep(0.6)
-        _, rec = br.view_war()
-        log('城 #%d 人口%d 兵%d 出兵：line=%s 回执=%s', c['cid'], c.get('pop', 0),
-            c.get('troops', 0), rec.get('line'), json.dumps(last_res, ensure_ascii=False)[:200])
-        if rec.get('line', 0) >= 1:
+        log('城 #%d 人口%d 兵%d 出兵回执：%s', c['cid'], c.get('pop', 0),
+            c.get('troops', 0), json.dumps(last_res, ensure_ascii=False)[:200])
+        if isinstance(last_res, dict) and last_res.get('ok'):
             attacker = c
             break
     if attacker is None:
@@ -140,10 +141,8 @@ def main():
         steps += 1
         hit = g.poll_battle(br, 3.0)
         if hit is None:
-            _, rec = br.view_war()
-            if rec.get('line', 0) == 0 and rec.get('stains', 0) == 0:
-                log('第 %d 步：军队没了也没血迹，停', step)
-                break
+            if step % 5 == 0:
+                log('第 %d 步：还没打起来', step)
             continue
         t0 = time.time()
         p = os.path.join(SHOT_DIR, 'cand-%02d.png' % len(cands))
