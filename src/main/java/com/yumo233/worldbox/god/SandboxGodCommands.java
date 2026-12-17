@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.HitResult;
 
 import java.util.function.Function;
+import java.util.Locale;
 
 /**
  * 上帝工具（M5）的指令树：
@@ -30,6 +31,7 @@ import java.util.function.Function;
  * /worldbox order expand &lt;cityId&gt;
  * /worldbox order attack &lt;cityId&gt; &lt;targetCityId&gt;
  * /worldbox god status
+ * /worldbox god brush &lt;radius&gt; &lt;amount&gt;
  * </pre>
  *
  * <p>指令层只做解析和回话，真正的判定/执行在 {@link SculptService}、{@link SettleService}、
@@ -41,10 +43,10 @@ import java.util.function.Function;
  */
 public final class SandboxGodCommands {
 
-    /** 半径上限 256（工单 §2.1：1..256）。 */
-    private static final int RADIUS_MAX = 256;
-    /** 升降量上限 32（工单 §2.1：1..32）。 */
-    private static final int AMOUNT_MAX = 32;
+    /*
+     * 半径 / 升降量的上下界只有一份，正本在 {@link GodBrush}（面板档位与网络收口读同一份）：
+     * 指令这里只把它当参数界用，别再各抄一遍数字。
+     */
     /** 视线落点最远看多少格。 */
     private static final double REACH = 256.0d;
 
@@ -88,7 +90,13 @@ public final class SandboxGodCommands {
     /** 一行状态（{@code /worldbox god status}，和已有的 god on/off 合并）。 */
     public static LiteralArgumentBuilder<CommandSourceStack> statusNode() {
         return Commands.literal("god")
-                .then(Commands.literal("status").executes(SandboxGodCommands::status));
+                .then(Commands.literal("status").executes(SandboxGodCommands::status))
+                // Item 313：自定义笔刷档。面板给的是几档常用值，想要别的数就敲这一条 ——
+                // 它改的是服务端那份自定义档，面板的「自定义」按钮下一次点下去就用上。
+                .then(Commands.literal("brush")
+                        .then(Commands.argument("radius", IntegerArgumentType.integer())
+                                .then(Commands.argument("amount", IntegerArgumentType.integer())
+                                        .executes(SandboxGodCommands::brush))));
     }
 
     // ---------------------------------------------------------------- 实现
@@ -140,8 +148,10 @@ public final class SandboxGodCommands {
 
         private static <S> LiteralArgumentBuilder<S> modeBranch(SculptPlan.Mode mode, Command<S> exec) {
             return LiteralArgumentBuilder.<S>literal(mode.id())
-                    .then(RequiredArgumentBuilder.<S, Integer>argument("radius", IntegerArgumentType.integer(1, RADIUS_MAX))
-                            .then(RequiredArgumentBuilder.<S, Integer>argument("amount", IntegerArgumentType.integer(1, AMOUNT_MAX))
+                    .then(RequiredArgumentBuilder.<S, Integer>argument("radius",
+                                    IntegerArgumentType.integer(GodBrush.RADIUS_MIN, GodBrush.RADIUS_MAX))
+                            .then(RequiredArgumentBuilder.<S, Integer>argument("amount",
+                                            IntegerArgumentType.integer(GodBrush.AMOUNT_MIN, GodBrush.AMOUNT_MAX))
                                     .executes(exec)));
         }
     }
@@ -195,6 +205,25 @@ public final class SandboxGodCommands {
                 SculptService.lastPlan(server), SculptService.resendSeq(server));
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
+    }
+
+    /**
+     * 改面板「自定义」那一档笔刷：{@code /worldbox god brush <radius> <amount>}。
+     *
+     * <p>参数故意<b>不加范围限制</b>：范围限制只挡得住会打指令的人，挡不住改网络包的；
+     * 真正收口在 {@link GodBrush#setCustom(int, int)}（构造即夹）。回话里报的是<b>夹完之后</b>
+     * 的那一对，所以敲 {@code 99999 99999} 会看到 {@code 256 / 32}，而不是「参数无效」。</p>
+     */
+    private static int brush(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        if (!GodPermissions.allowed(source)) {
+            return reply(source, false, GodPermissions.denyMessage(source));
+        }
+        GodBrush brush = GodBrush.setCustom(IntegerArgumentType.getInteger(context, "radius"),
+                IntegerArgumentType.getInteger(context, "amount"));
+        return reply(source, true, String.format(Locale.ROOT,
+                "自定义笔刷：半径 %d（1..%d）· 强度 %d（1..%d），面板「自定义」档已跟上",
+                brush.radius(), GodBrush.RADIUS_MAX, brush.amount(), GodBrush.AMOUNT_MAX));
     }
 
     /** 玩家看视线的落点；不是玩家（控制台 / 测试）就用 source 自己的坐标。 */

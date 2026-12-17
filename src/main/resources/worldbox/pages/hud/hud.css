@@ -1166,6 +1166,36 @@ body.form-hidden #selpanel {
     border-color: #ffd24a;
 }
 
+/* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
+   （字号、前景色、选中色全跟它走，本段不新增任何字面颜色），这里只改宽度分配。 */
+.wb-god-brush {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.wb-god-brush-row {
+    display: flex;
+    flex-direction: row;
+    gap: 3px;
+}
+
+/* 标签（半径 / 强度）：借 .wb-god-btn 的字号与前景色，只把「钮」的样子去掉 —— 它不接收点击 */
+.wb-god-brush-label {
+    flex: 0 0 30px;
+    justify-content: flex-start;
+    background: transparent;
+    border-color: transparent;
+    padding: 0;
+}
+
+/* 档位按钮等分剩余宽度：.wb-god-btn 的 min-width 是 30px，五个档加标签就超了面板的 172px */
+.wb-god-brush-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 2px;
+}
+
 /* 能力一行：每个 40×18，一格一个短标签 */
 .wb-god-grid {
     display: flex;
@@ -1230,6 +1260,7 @@ body.form-hidden #selpanel {
    才会从 flex 流里彻底出去，gap 也不再留。 */
 .wb-god-cats.wb-hidden,
 .wb-god-grid.wb-hidden,
+.wb-god-brush.wb-hidden,
 .wb-god-msg.wb-hidden,
 .wb-god-bar.wb-hidden {
     display: none;
@@ -1267,6 +1298,7 @@ body.form-hidden #selpanel {
    只留设置栏与回话行；再点一下展开。 */
 .wb-god.wb-god-collapsed .wb-god-cats,
 .wb-god.wb-god-collapsed .wb-god-grid,
+.wb-god.wb-god-collapsed .wb-god-brush,
 .wb-god.wb-god-collapsed .wb-god-legend {
     display: none;
 }

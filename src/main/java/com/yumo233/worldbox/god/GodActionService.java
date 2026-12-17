@@ -33,11 +33,12 @@ import com.yumo233.worldbox.net.SimSyncService;
  *   <li><b>权限不在这里另判一套</b>：先过 {@link GodPermissions#allowed(CommandSourceStack)}
  *       挡一道（早失败、少干活），但每个被调用的服务<b>自己也会再判一次</b>——那道才是权威。
  *       所以就算这里被绕过，也动不了世界。</li>
- *   <li><b>参数由服务端自己定</b>：落点默认取玩家视线（跟指令同一个 {@code pick} 口径）；
- *       Item 299 的瞄准态会带一个光标落点上来（{@code (x,z)}），服务端复核距离 / 边界后才用，
- *       越界就夹回世界里、太远就回退视线落点——客户端改不了口径。城取「当前选中」，
- *       半径 / 强度取各服务的默认值。</li>
- * </ul>
+*   <li><b>参数由服务端自己定</b>：落点默认取玩家视线（跟指令同一个 {@code pick} 口径）；
+*       Item 299 的瞄准态会带一个光标落点上来（{@code (x,z)}），服务端复核距离 / 边界后才用，
+*       越界就夹回世界里、太远就回退视线落点——客户端改不了口径。城取「当前选中」，
+*       半径 / 强度取面板选的那一档（Item 313），没选就回落到 {@link GodBrush} 的自定义 / 默认档，
+*       越界值由 {@link GodBrush#requested(int, int)} 夹住 —— 跟落点一样不信客户端。</li>
+* </ul>
  *
  * <p>返回值一定是一句人话：沙盘里原版聊天层是关的，这行会经
  * {@link com.yumo233.worldbox.net.GodActionResultPayload} 回到面板的 {@code #god-msg}，
@@ -47,11 +48,13 @@ public final class GodActionService {
 
     /**
      * 面板捏地形的半径：报告 §4.2 说 WorldBox 的「抬高 / 降低」本体就是一把笔刷 + 一个量。
-     * 12 是「一眼能看出地形变了、又不用点十下」的档位（沙盘 512 格时约 2.3% 边宽）。
+     * 12 是「一眼能看出地形变了、又不用点十下」的档位（沙盘 512 格时约 2.3% 边宽）——
+     * 现在它只是 {@link GodBrush#RADIUS_DEFAULT} 的别名（单一事实源挪到 GodBrush），
+     * 面板每一格选过档之后就不读它。
      */
-    public static final int SCULPT_RADIUS = 12;
-    /** 面板捏地形的升降量：{@code SculptPlan} 允许 1..32，取 4 ≈ 一屏高的 1/6。 */
-    public static final int SCULPT_AMOUNT = 4;
+    public static final int SCULPT_RADIUS = GodBrush.RADIUS_DEFAULT;
+    /** 面板捏地形的升降量：{@code SculptPlan} 允许 1..32，取 4 ≈ 一屏高的 1/6（同上，别名）。 */
+    public static final int SCULPT_AMOUNT = GodBrush.AMOUNT_DEFAULT;
     /** 视线落点最远看多少格（跟 {@link SandboxGodCommands} 的 {@code REACH} 同值）。 */
     private static final double REACH = 256.0d;
 
@@ -72,20 +75,36 @@ public final class GodActionService {
      * 认不出来的值不抛异常，回一行「不认识的动作」—— 客户端版本对不上时不至于把连接打崩。
      */
     public static Result apply(ServerPlayer player, String actionId) {
-        return apply(player, actionId, null);
+        return apply(player, actionId, (BlockPos) null, GodBrush.requested(0, 0));
     }
 
     /** 瞄准态：带一个光标落点（{@code blockX/blockZ}）的入口；落点由服务端复核后才用。 */
     public static Result apply(ServerPlayer player, String actionId, int blockX, int blockZ) {
-        return apply(player, actionId, new BlockPos(blockX, 0, blockZ));
+        return apply(player, actionId, new BlockPos(blockX, 0, blockZ), GodBrush.requested(0, 0));
     }
 
-    private static Result apply(ServerPlayer player, String actionId, BlockPos point) {
+    /**
+     * 瞄准态 + 笔刷档的入口（{@link com.yumo233.worldbox.net.GodActionNetwork} 走这个）：
+     * 半径 / 强度是<b>客户端选的值</b>，{@code 0} 表示那一档没选。
+     */
+    public static Result apply(ServerPlayer player, String actionId, int blockX, int blockZ,
+                              int radius, int amount) {
+        return apply(player, actionId, new BlockPos(blockX, 0, blockZ),
+                GodBrush.requested(radius, amount));
+    }
+
+    /** 不带落点、只带笔刷档的入口（点-less 的能力；落点仍取视线）。 */
+    public static Result apply(ServerPlayer player, String actionId, BlockPos point,
+                              int radius, int amount) {
+        return apply(player, actionId, point, GodBrush.requested(radius, amount));
+    }
+
+    private static Result apply(ServerPlayer player, String actionId, BlockPos point, GodBrush brush) {
         GodActionKind kind = GodActionKind.fromId(actionId);
         if (kind == null) {
             return fail("不认识的上帝动作：" + actionId);
         }
-        return apply(player, kind, point);
+        return apply(player, kind, point, brush);
     }
 
     /**
@@ -95,7 +114,7 @@ public final class GodActionService {
      * 建城还要拿玩家名当王国名。</p>
      */
     public static Result apply(ServerPlayer player, GodActionKind kind) {
-        return apply(player, kind, null);
+        return apply(player, kind, (BlockPos) null, GodBrush.requested(0, 0));
     }
 
     /**
@@ -103,6 +122,13 @@ public final class GodActionService {
      * 并先过 {@link #target} 的复核（夹进世界边界 + 距离不得超过 {@link #REACH}）。
      */
     public static Result apply(ServerPlayer player, GodActionKind kind, BlockPos point) {
+        return apply(player, kind, point, GodBrush.requested(0, 0));
+    }
+
+    /**
+     * 带笔刷档的入口（GameTest / 单测直接调这个，不用编包）；{@code brush == null} 当默认档。
+     */
+    public static Result apply(ServerPlayer player, GodActionKind kind, BlockPos point, GodBrush brush) {
         if (player == null) {
             return fail("这条动作要玩家来点");
         }
@@ -116,9 +142,9 @@ public final class GodActionService {
         }
         Target target = target(player, point);
         Result result = switch (kind) {
-            case SCULPT_RAISE -> sculpt(source, target, SculptPlan.Mode.RAISE);
-            case SCULPT_LOWER -> sculpt(source, target, SculptPlan.Mode.LOWER);
-            case SCULPT_FLATTEN -> sculpt(source, target, SculptPlan.Mode.FLATTEN);
+            case SCULPT_RAISE -> sculpt(source, target, SculptPlan.Mode.RAISE, brush);
+            case SCULPT_LOWER -> sculpt(source, target, SculptPlan.Mode.LOWER, brush);
+            case SCULPT_FLATTEN -> sculpt(source, target, SculptPlan.Mode.FLATTEN, brush);
             case SCULPT_UNDO -> undo(source);
             case SETTLE -> settle(source, target);
             case ORDER_EXPAND -> expand(source, player);
@@ -159,10 +185,22 @@ public final class GodActionService {
 
     // ---------------------------------------------------------------- 各类动作
 
-    private static Result sculpt(CommandSourceStack source, Target target, SculptPlan.Mode mode) {
+    /**
+     * 捏地形：半径 / 强度取面板选的笔刷（{@code null} = 默认档）。
+     *
+     * <p>{@link GodBrush#requested(int, int)} 已经把越界值收口过了，所以这里拿到的
+     * {@code used} 一定在 {@code 1..256} / {@code 1..32} 里，再往下交给
+     * {@link SculptService}（它自己还会按世界边界复核一遍）。</p>
+     */
+    private static Result sculpt(CommandSourceStack source, Target target, SculptPlan.Mode mode,
+                                 GodBrush brush) {
         BlockPos pos = target.pos();
+        GodBrush used = brush == null ? GodBrush.DEFAULT : brush;
+        // 判据读这一行：这一笔到底用了哪一档（面板选的是否真的生效，一眼看得出来）
+        LOGGER.info("[worldbox] god panel 笔刷 {} 能力={} 落点=({},{})",
+                used.describe(), mode.id(), pos.getX(), pos.getZ());
         SculptService.Submission submission = SculptService.submit(source, pos.getX(), pos.getZ(),
-                SCULPT_RADIUS, mode, SCULPT_AMOUNT);
+                used.radius(), mode, used.amount());
         return new Result(submission.ok(), submission.message());
     }
 
@@ -299,8 +337,10 @@ public final class GodActionService {
 
     /** 一行给日志/门禁看的读数：面板这一轮各动作的常量。 */
     public static String constants() {
-        return String.format(Locale.ROOT, "sculptRadius=%d sculptAmount=%d reach=%.0f actions=%d",
-                SCULPT_RADIUS, SCULPT_AMOUNT, REACH, GodActionKind.values().length);
+        return String.format(Locale.ROOT,
+                "sculptRadius=%d sculptAmount=%d brush=%s custom=%s presets=%s reach=%.0f actions=%d",
+                SCULPT_RADIUS, SCULPT_AMOUNT, GodBrush.DEFAULT.describe(), GodBrush.custom().describe(),
+                GodBrush.presets(), REACH, GodActionKind.values().length);
     }
 
     private static Result ok(String message) {

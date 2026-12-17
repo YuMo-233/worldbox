@@ -40,6 +40,7 @@ import com.yumo233.worldbox.god.DisasterService;
 import com.yumo233.worldbox.god.DisasterState;
 import com.yumo233.worldbox.god.GodActionKind;
 import com.yumo233.worldbox.god.GodActionService;
+import com.yumo233.worldbox.god.GodBrush;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.GodRecents;
 import com.yumo233.worldbox.god.GodTools;
@@ -713,6 +714,24 @@ public class GodDisasterGameTest {
         // 面板捏地形的半径 / 量 / 默认灾半径，都必须是正数（面板没有参数口，全走这几个常量）
         GameTestSupport.check(GodActionService.SCULPT_RADIUS >= 1
                 && GodActionService.SCULPT_AMOUNT >= 1, "面板捏地形的半径 / 量得是正数");
+
+        // Item 313：面板笔刷档位。档位清单要都落在服务端区间里，越界输入必须被夹回来，
+        // 「没指定」要回落到默认档 —— 这三条就是「不信任客户端」的判据。
+        GameTestSupport.logLine("笔刷档位", GodBrush.presets());
+        for (int radius : GodBrush.RADIUS_PRESETS) {
+            GameTestSupport.check(GodBrush.clampRadius(radius) == radius, "半径档 " + radius + " 在服务端区间内");
+        }
+        for (int amount : GodBrush.AMOUNT_PRESETS) {
+            GameTestSupport.check(GodBrush.clampAmount(amount) == amount, "强度档 " + amount + " 在服务端区间内");
+        }
+        GameTestSupport.check(GodBrush.clampRadius(-5) == GodBrush.RADIUS_MIN
+                && GodBrush.clampRadius(9999) == GodBrush.RADIUS_MAX, "半径越界夹回 1..256");
+        GameTestSupport.check(GodBrush.clampAmount(0) == GodBrush.AMOUNT_MIN
+                && GodBrush.clampAmount(9999) == GodBrush.AMOUNT_MAX, "强度越界夹回 1..32");
+        GameTestSupport.check(GodBrush.DEFAULT.radius() == GodActionService.SCULPT_RADIUS
+                && GodBrush.DEFAULT.amount() == GodActionService.SCULPT_AMOUNT, "默认档与面板常量同源");
+        GameTestSupport.check(GodBrush.requested(0, 0).equals(GodBrush.custom()),
+                "包里的两个 0 回落到服务端自定义档");
 
         // ① 面板放火：房主按「放火」，服务端自己取落点（玩家视线正下方是木料），火该点得着
         int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 6);

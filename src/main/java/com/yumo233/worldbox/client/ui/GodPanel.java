@@ -28,6 +28,7 @@ import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.ui.GodPanelLayout.Box;
 import com.yumo233.worldbox.god.GodActionKind;
+import com.yumo233.worldbox.god.GodBrush;
 import com.yumo233.worldbox.god.GodRecents;
 import com.yumo233.worldbox.net.GodActionResultPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -74,6 +75,17 @@ public final class GodPanel {
     private static String message = "";
     /** 上一条回话成没成（给 {@code #god-msg} 挂 wb-bad）。 */
     private static boolean messageOk = true;
+
+    /**
+     * Item 313：面板选中的笔刷档（半径 / 强度），{@code 0} 表示这一档跟随服务端的自定义档。
+     *
+     * <p>纯客户端本地状态：选一下只改这两个数，真正生效要等下一次捏地形把这一对带进动作包，
+     * 服务端再用 {@link GodBrush#requested(int, int)} 收口 —— 面板里的数不改任何世界边界。</p>
+     */
+    private static int brushRadius = GodBrush.RADIUS_DEFAULT;
+    private static int brushAmount = GodBrush.AMOUNT_DEFAULT;
+    /** 上一次打「笔刷」读数用的指纹，变了才打（云端判据读 {@code [god-brush]} 那一行）。 */
+    private static String brushDump = "";
 
     /** Item 295：折叠态（点 {@code #god-collapse}）—— 小屏先把分类与能力格收起来。 */
     private static boolean collapsed;
@@ -599,6 +611,10 @@ public final class GodPanel {
         if (godActions && full) {
             refreshVisibility(citySelected, DETAIL.open());
         }
+        // Item 313：笔刷档位的选中色跟能力格一起刷（近景只画快捷栏时不刷，那时整行也藏着）。
+        if (godActions && full) {
+            refreshBrush();
+        }
         // Item 295：回话行不再只在完整面板里刷。近景（3D）段点失败也必须出一行字 ——
         // 以前这一行藏在 {@code full} 后面，近景点失败屏幕上「一字不回」，玩家以为点空了。
         if (godActions) {
@@ -636,6 +652,8 @@ public final class GodPanel {
         setHidden(doc.getElementById("god-bar"), !godActions || full);
         setHidden(doc.getElementById("god-cats"), !godActions || !full);
         setHidden(doc.getElementById("god-grid"), !godActions || !full);
+        // Item 313：笔刷三行跟能力格同进同出（近景只画快捷栏，俯瞰/详情才给选档）。
+        setHidden(doc.getElementById("god-brush"), !godActions || !full);
         // Item 295：回话行只跟「有没有上帝权限」走，不跟「是不是完整面板」走（近景也要看得见）。
         setHidden(doc.getElementById("god-msg"), !godActions);
     }
@@ -711,6 +729,83 @@ public final class GodPanel {
         } else {
             element.getClassList().remove("wb-on");
         }
+    }
+
+    // ---------------------------------------------------------------- Item 313 笔刷档位
+
+    /** 笔刷「自定义」按钮的页面 id（面板里唯一不带数字的那一格）。 */
+    private static final String BRUSH_CUSTOM_ID = "god-brush-custom";
+
+    /** 半径档按钮的页面 id：命中框 / 选中色 / 云端脚本三处共用这一处拼法，别各写一遍。 */
+    private static String brushRadiusId(int radius) {
+        return "god-brush-r-" + radius;
+    }
+
+    /** 强度档按钮的页面 id（同上）。 */
+    private static String brushAmountId(int amount) {
+        return "god-brush-a-" + amount;
+    }
+
+    /**
+     * 把选中的笔刷档落到按钮上（选中档描金，跟图层按钮同一个 {@code wb-selected} 口径），
+     * 变了才打一行读数 —— 云端判据读 {@code [god-brush]} 这一行，不去比像素。
+     */
+    private static void refreshBrush() {
+        for (int radius : GodBrush.RADIUS_PRESETS) {
+            setLayerSelected(brushRadiusId(radius), brushRadius == radius);
+        }
+        for (int amount : GodBrush.AMOUNT_PRESETS) {
+            setLayerSelected(brushAmountId(amount), brushAmount == amount);
+        }
+        setLayerSelected(BRUSH_CUSTOM_ID, brushRadius <= 0 && brushAmount <= 0);
+        String dump = brushRadius + "|" + brushAmount;
+        if (dump.equals(brushDump)) {
+            return;
+        }
+        brushDump = dump;
+        // 这一行同时回答两个问题：面板上亮的是哪一档、这一档真正会发出去的是多少
+        GodBrush sent = GodBrush.requested(brushRadius, brushAmount);
+        WorldBoxMod.LOGGER.info("[worldbox] [god-brush] radius={} amount={} custom={} 发送半径={} 发送强度={}",
+                brushRadius <= 0 ? "自定义" : String.valueOf(brushRadius),
+                brushAmount <= 0 ? "自定义" : String.valueOf(brushAmount),
+                brushRadius <= 0 && brushAmount <= 0 ? 1 : 0,
+                sent.radius(), sent.amount());
+    }
+
+    /**
+     * 选中一个笔刷档；{@code 0} = 这一档跟随服务端自定义档（{@link GodBrush#custom()}）。
+     *
+     * <p>回话行把<b>真正会生效的数</b>写出来（自定义档当下是多少也一并显示），
+     * 玩家选完不用再敲一条指令确认。</p>
+     */
+    private static void selectBrush(int radius, int amount) {
+        brushRadius = radius;
+        brushAmount = amount;
+        GodBrush custom = GodBrush.custom();
+        message = "笔刷：半径 "
+                + (radius > 0 ? Integer.toString(radius) : "自定义(" + custom.radius() + ")")
+                + " · 强度 "
+                + (amount > 0 ? Integer.toString(amount) : "自定义(" + custom.amount() + ")");
+        messageOk = true;
+    }
+
+    /** {@code god-brush-r-24} 尾巴上的数 → 24；认不出来给 0（当成没选，什么都不改）。 */
+    private static int brushValue(String text) {
+        try {
+            return Integer.parseInt(text);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /** 面板当前选的半径档（{@link GodAim} 发动作包时读它；{@code 0} = 跟随自定义档）。 */
+    public static int brushRadius() {
+        return brushRadius;
+    }
+
+    /** 面板当前选的强度档（同上）。 */
+    public static int brushAmount() {
+        return brushAmount;
     }
 
     /** 发一个界面开关到服务端（显示设置栏的按钮点一下走这里）；值以服务端下一份快照为准。 */
@@ -983,6 +1078,15 @@ public final class GodPanel {
                 // 命中框用页面 id：跟 DOM 同一串，云端脚本 grep 一眼对得上，不用背协议值
                 addBox(kind.htmlId(), cell, dx, dy);
             }
+            // Item 313：笔刷档位（半径一行 / 强度一行 / 自定义一行）。跟能力格一样按页面 id 收框，
+            // 云端脚本照 `[worldbox] [god-hitbox] god-brush-r-24 cx=…` 就能点。
+            for (int radius : GodBrush.RADIUS_PRESETS) {
+                addBox(brushRadiusId(radius), doc.getElementById(brushRadiusId(radius)), dx, dy);
+            }
+            for (int amount : GodBrush.AMOUNT_PRESETS) {
+                addBox(brushAmountId(amount), doc.getElementById(brushAmountId(amount)), dx, dy);
+            }
+            addBox(BRUSH_CUSTOM_ID, doc.getElementById(BRUSH_CUSTOM_ID), dx, dy);
         }
         String dump = SetupHitTest.describe("god-hitbox", BOXES);
         if (dump.equals(boxesDump)) {
@@ -1329,6 +1433,26 @@ public final class GodPanel {
                 message = "";
                 messageOk = true;
                 boxesDump = ""; // 可见按钮换了一整套，下一 tick 必须重打命中框
+            }
+            return;
+        }
+        // Item 313：笔刷档位。整行都是本地状态 —— 点一下只记住这一档，真正生效要等下一格捏地形
+        // 把这一对带进动作包，服务端再用 GodBrush 收口（面板里选什么都改不了世界边界）。
+        if (id.equals(BRUSH_CUSTOM_ID)) {
+            selectBrush(0, 0);
+            return;
+        }
+        if (id.startsWith("god-brush-r-")) {
+            int radius = brushValue(id.substring("god-brush-r-".length()));
+            if (radius > 0) {
+                selectBrush(radius, brushAmount);
+            }
+            return;
+        }
+        if (id.startsWith("god-brush-a-")) {
+            int amount = brushValue(id.substring("god-brush-a-".length()));
+            if (amount > 0) {
+                selectBrush(brushRadius, amount);
             }
             return;
         }

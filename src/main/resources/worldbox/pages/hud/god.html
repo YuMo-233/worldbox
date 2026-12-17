@@ -66,7 +66,31 @@
             <div id="god-cell-disaster-plague" class="wb-god-cell wb-hidden"><img id="god-cell-disaster-plague-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-plague.png" alt=""></div>
             <div id="god-cell-disaster-quake" class="wb-god-cell wb-hidden"><img id="god-cell-disaster-quake-ico" class="wb-god-ico" src="/worldbox/icons/god-disaster-quake.png" alt=""></div>
             <div id="god-cell-view-god-on" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-on-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-on.png" alt=""></div>
-            <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
+                <div id="god-cell-view-god-off" class="wb-god-cell wb-hidden"><img id="god-cell-view-god-off-ico" class="wb-god-ico" src="/worldbox/icons/god-view-god-off.png" alt=""></div>
+            </div>
+        <!-- Item 313：笔刷档位（半径 / 强度）。点一下记住这一档，之后每一格捏地形都带上去；
+             服务端拿到还会收口（越界夹回 1..256 / 1..32），所以这里选什么都改不了世界边界。
+             「自定义」那一档是服务端那份自定义值，用 /worldbox god brush 改它。 -->
+        <div id="god-brush" class="wb-god-brush wb-hidden">
+            <div id="god-brush-radius" class="wb-god-brush-row">
+                <div id="god-brush-label-radius" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.radius</translation></div>
+                <div id="god-brush-r-4" class="wb-god-btn wb-god-brush-btn">4</div>
+                <div id="god-brush-r-8" class="wb-god-btn wb-god-brush-btn">8</div>
+                <div id="god-brush-r-12" class="wb-god-btn wb-god-brush-btn">12</div>
+                <div id="god-brush-r-24" class="wb-god-btn wb-god-brush-btn">24</div>
+                <div id="god-brush-r-48" class="wb-god-btn wb-god-brush-btn">48</div>
+            </div>
+            <div id="god-brush-amount" class="wb-god-brush-row">
+                <div id="god-brush-label-amount" class="wb-god-btn wb-god-brush-label"><translation>worldbox.god.brush.amount</translation></div>
+                <div id="god-brush-a-1" class="wb-god-btn wb-god-brush-btn">1</div>
+                <div id="god-brush-a-2" class="wb-god-btn wb-god-brush-btn">2</div>
+                <div id="god-brush-a-4" class="wb-god-btn wb-god-brush-btn">4</div>
+                <div id="god-brush-a-8" class="wb-god-btn wb-god-brush-btn">8</div>
+                <div id="god-brush-a-16" class="wb-god-btn wb-god-brush-btn">16</div>
+            </div>
+            <div id="god-brush-custom-row" class="wb-god-brush-row">
+                <div id="god-brush-custom" class="wb-god-btn wb-god-brush-btn"><translation>worldbox.god.brush.custom</translation></div>
+            </div>
         </div>
         <div id="god-msg" class="wb-god-msg">-</div>
         <!-- 名字条：3D 段按数字键换能力时出现，贴在这条快捷栏正上方，2 秒内淡出。
