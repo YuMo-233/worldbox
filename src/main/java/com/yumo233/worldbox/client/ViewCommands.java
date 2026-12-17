@@ -94,6 +94,18 @@ public final class ViewCommands {
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"),
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dx"),
                                                                 com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dy"))))))))
+                .then(Commands.literal("logresize")
+                        .then(Commands.argument("rows", com.mojang.brigadier.arguments.IntegerArgumentType.integer(1))
+                                .executes(context -> logResize(context.getSource(),
+                                        com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "rows"))))
+                        .then(Commands.literal("drag")
+                                .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                .then(Commands.argument("dy", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                        .executes(context -> logResizeDrag(context.getSource(),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x"),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "y"),
+                                                                com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "dy"))))))))
                 .then(Commands.literal("force")
                         .then(Commands.literal("overview").executes(context -> force(context.getSource(), ViewState.Phase.OVERVIEW)))
                         .then(Commands.literal("near").executes(context -> force(context.getSource(), ViewState.Phase.NEAR)))
@@ -502,6 +514,26 @@ public final class ViewCommands {
      */
     private static int selDrag(CommandSourceStack source, int x, int y, int dx, int dy) {
         String line = com.yumo233.worldbox.client.ui.SelectionPanel.debugDrag(x, y, dx, dy);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return 1;
+    }
+
+    /**
+     * 事件日志高度调试口（Item 372 评论 e5002）：直接设行数，仍走产品同一条夹边与落盘。
+     * 行数为整数；实际落在 [3, 视口-60] 内。
+     */
+    private static int logResize(CommandSourceStack source, int rows) {
+        String line = com.yumo233.worldbox.client.ui.EventLogPanel.debugResize(rows);
+        source.sendSuccess(() -> Component.literal(line), false);
+        return 1;
+    }
+
+    /**
+     * 事件日志高度拖动调试口（Item 372 评论 e5002）：走产品同一条高度状态机 ——
+     * 按下底部热区 (x,y) → 移到 (x,y+dy) → 松手落盘。坐标是真实 GUI 像素。
+     */
+    private static int logResizeDrag(CommandSourceStack source, int x, int y, int dy) {
+        String line = com.yumo233.worldbox.client.ui.EventLogPanel.debugResizeDrag(x, y, dy);
         source.sendSuccess(() -> Component.literal(line), false);
         return 1;
     }

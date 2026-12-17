@@ -200,6 +200,8 @@ public final class EventLogPanel {
         doc = null;
         attached = false;
         dragging = false;
+        resizing = false;
+        appliedHeight = Double.NaN;
         lastKey = "";
         generation = -1L;
         for (int i = 0; i < ROWS; i++) {
@@ -870,6 +872,22 @@ public final class EventLogPanel {
     private static double appliedPosX = Double.NaN;
     private static double appliedPosY = Double.NaN;
 
+    // ------------------------------------------------------------ Item 372 评论 e5002：高度可拖
+
+    /** 底部拖动热区元素 id（eventlog.html 的 {@code #log-resize}）。 */
+    public static final String RESIZE_ID = "log-resize";
+
+    /** 自定义行数（>= 3）；{@code null} = 没调过，走 hud.css 的默认高度。 */
+    private static Integer customRows;
+    private static boolean resizing;
+    private static double resizeStartY;
+    private static double resizeStartHeight;
+    private static double resizeRowHeight = MIN_ROW_HEIGHT;
+    private static double resizeChrome = DEFAULT_PADDING_TOP + BOTTOM_INSET + MIN_ROW_HEIGHT;
+    private static double resizeAvail = Double.MAX_VALUE;
+    /** 上一次写进 inline style 的面板高度；值没变就不重复写。 */
+    private static double appliedHeight = Double.NaN;
+
     /** 按住日志顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
     public static boolean beginDrag(double guiX, double guiY) {
         if (doc == null || !doc.isActive()) {
@@ -950,7 +968,10 @@ public final class EventLogPanel {
     }
 
     private static String positionText() {
-        return customPos == null ? "none" : EventLogDrag.format(customPos[0], customPos[1]);
+        if (customPos == null) {
+            return customRows == null ? "none" : "rows=" + customRows;
+        }
+        return EventLogDrag.format(customPos[0], customPos[1], customRows == null ? 0 : customRows);
     }
 
     /** 视口 GUI 尺寸；拿不到窗口时给个不夹边的大数。 */
@@ -965,7 +986,7 @@ public final class EventLogPanel {
         };
     }
 
-    /** 把记住的位置写进 inline style；每 tick 调一次，视口变了自动重新夹边。 */
+    /** 把记住的位置与行数写进 inline style；每 tick 调一次，视口变了自动重新夹边。 */
     private static void applySavedPosition() {
         if (doc == null || !doc.isActive()) {
             return;
@@ -973,7 +994,9 @@ public final class EventLogPanel {
         if (!stateLoaded) {
             stateLoaded = true;
             customPos = loadPosition();
+            customRows = loadRows();
         }
+        applySavedHeight();
         if (customPos == null) {
             return;
         }
@@ -1007,6 +1030,193 @@ public final class EventLogPanel {
         log.getStyle().setProperty("top", EventLogDrag.css(y));
     }
 
+    // ------------------------------------------------------------- Item 372 评论 e5002：高度可拖
+
+    /** 底部 8px 热区的实测行高（正文换行后行高会变，按当前内容量一次）。 */
+    private static double measureRowHeight() {
+        Element row = doc.getElementById("row-0");
+        Element.DOMRect rect = row == null ? null : row.getBoundingClientRect();
+        return rect == null || rect.height <= 0.5 ? MIN_ROW_HEIGHT : rect.height;
+    }
+
+    /** 标题 + 内边距 + 底边的固定占位：日志内第一条可用高度的起点。 */
+    private static double measureChrome(Element.DOMRect logRect, double padding) {
+        Element title = doc.getElementById("log-title");
+        Element.DOMRect titleRect = title == null ? null : title.getBoundingClientRect();
+        double header = titleRect == null ? MIN_ROW_HEIGHT : Math.max(titleRect.height, 0);
+        Element first = doc.getElementById("row-0");
+        if (first != null) {
+            Element.DOMRect firstRect = first.getBoundingClientRect();
+            if (firstRect.height > 0.5 && firstRect.y > 0) {
+                header = Math.max(header, firstRect.y - logRect.y - padding);
+            }
+        }
+        return padding + BOTTOM_INSET + header;
+    }
+
+    private static double currentPadding() {
+        return Double.isNaN(appliedPaddingTop) ? DEFAULT_PADDING_TOP : appliedPaddingTop;
+    }
+
+    /** 按住底部 8px 热区（GUI 坐标）开始拖高度：命中就开始，行数取整、夹边。 */
+    public static boolean beginResize(double guiX, double guiY) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            return false;
+        }
+        Element handle = doc.getElementById(RESIZE_ID);
+        Element.DOMRect head = handle == null ? null : handle.getBoundingClientRect();
+        if (!inside(head, guiX, guiY)) {
+            return false;
+        }
+        Element log = doc.getElementById("eventlog");
+        Element.DOMRect rect = log == null ? null : log.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        resizeRowHeight = measureRowHeight();
+        resizeChrome = measureChrome(rect, currentPadding());
+        // 上限按「面板顶到视口底」算：底边留 60px，面板不会被拖出屏幕。
+        resizeAvail = viewport()[1] - rect.y;
+        resizeStartY = guiY;
+        resizeStartHeight = rect.height;
+        resizing = true;
+        return true;
+    }
+
+    /** 现在是不是正在拖高度（输入层每帧问它要不要吞跟手 / 松手）。 */
+    public static boolean isResizing() {
+        return resizing;
+    }
+
+    /** 拖动中每帧调一次：高度 = 起始高度 + 指针位移，吸附到整数行，夹到 [3 行, 视口-60]。 */
+    public static boolean moveResize(double guiY) {
+        if (!resizing || doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element log = doc.getElementById("eventlog");
+        Element.DOMRect rect = log == null ? null : log.getBoundingClientRect();
+        if (log == null || rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        double[] view = viewport();
+        if (view[0] <= 0 || view[1] <= 0) {
+            return false;
+        }
+        double target = resizeStartHeight + (guiY - resizeStartY);
+        int rows = EventLogDrag.rowsForHeight(target, resizeRowHeight, resizeChrome);
+        rows = Math.max(EventLogDrag.MIN_ROWS,
+                Math.min(rows, EventLogDrag.maxRows(resizeAvail, resizeRowHeight, resizeChrome)));
+        customRows = rows;
+        double height = EventLogDrag.heightForRows(rows, resizeRowHeight, resizeChrome);
+        applyHeight(log, height);
+        return true;
+    }
+
+    /** 松手：结束拖动 + 落盘（位置与行数一起）。返回之前是不是在拖。 */
+    public static boolean endResize() {
+        if (!resizing) {
+            return false;
+        }
+        resizing = false;
+        savePosition();
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 结束 行数={} 高度={}",
+                customRows, Double.isNaN(appliedHeight) ? "default" : Math.round(appliedHeight));
+        return true;
+    }
+
+    /** 把行数换算成高度写进 inline style；行数变化时让下一 tick 重新收行。 */
+    private static void applyHeight(Element log, double height) {
+        if (Math.abs(height - appliedHeight) < 0.5) {
+            return;
+        }
+        appliedHeight = height;
+        log.getStyle().setProperty("height", EventLogDrag.css(height));
+        // 行高是实测的，面板变高/变矮后必须重新量行、重新收行：复用现成的行布局流程。
+        rowFitPending = true;
+        rowHeightsDirty = true;
+        appliedRowCount = -1;
+    }
+
+    /** 把记住的行数写回 inline style（每 tick 调一次，视口变了重新夹边）。 */
+    private static void applySavedHeight() {
+        if (customRows == null) {
+            return;
+        }
+        Element log = doc.getElementById("eventlog");
+        if (log == null) {
+            return;
+        }
+        Element.DOMRect rect = log.getBoundingClientRect();
+        if (rect.width <= 0.5 || rect.height <= 0.5) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[0] <= 0 || view[1] <= 0) {
+            return;
+        }
+        double rowHeight = measureRowHeight();
+        double chrome = measureChrome(rect, currentPadding());
+        double height = EventLogDrag.snapHeight(EventLogDrag.heightForRows(customRows, rowHeight, chrome),
+                view[1] - rect.y, rowHeight, chrome);
+        customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
+        applyHeight(log, height);
+    }
+
+    /** 云端脚本 / 探针：按下底部热区 → 4 步移动 → 松手落盘，返回一行读数。 */
+    public static String debugResizeDrag(double guiX, double guiY, double dy) {
+        Element.DOMRect before = rootBox();
+        if (!beginResize(guiX, guiY)) {
+            return String.format(Locale.ROOT, "logresizedrag miss 按下=(%.1f,%.1f) 框前=%s 存=%s",
+                    guiX, guiY, rectText(before), positionText());
+        }
+        int steps = 4;
+        for (int i = 1; i <= steps; i++) {
+            moveResize(guiY + dy * i / steps);
+        }
+        endResize();
+        Element.DOMRect after = rootBox();
+        return String.format(Locale.ROOT, "logresizedrag hit 按下=(%.1f,%.1f) 位移=(0,%.1f) 框前=%s 框后=%s 存=%s",
+                guiX, guiY, dy, rectText(before), rectText(after), positionText());
+    }
+
+    /** 命令 {@code logresize <rows>}：直接设行数（仍走夹边与落盘），并打一行日志。 */
+    public static String debugResize(int rows) {
+        Element.DOMRect before = rootBox();
+        if (doc == null || !doc.isActive()) {
+            return String.format(Locale.ROOT, "logresize miss 行数=%d 框前=%s 存=%s",
+                    rows, rectText(before), positionText());
+        }
+        Element log = doc.getElementById("eventlog");
+        Element.DOMRect rect = log == null ? null : log.getBoundingClientRect();
+        if (log == null || rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return String.format(Locale.ROOT, "logresize miss 行数=%d 框前=%s 存=%s",
+                    rows, rectText(before), positionText());
+        }
+        double[] view = viewport();
+        if (view[0] <= 0 || view[1] <= 0) {
+            return String.format(Locale.ROOT, "logresize miss 行数=%d 框前=%s 存=%s",
+                    rows, rectText(before), positionText());
+        }
+        double rowHeight = measureRowHeight();
+        double chrome = measureChrome(rect, currentPadding());
+        int clamped = Math.max(EventLogDrag.MIN_ROWS,
+                Math.min(rows, EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome)));
+        customRows = clamped;
+        double height = EventLogDrag.snapHeight(EventLogDrag.heightForRows(clamped, rowHeight, chrome),
+                view[1] - rect.y, rowHeight, chrome);
+        customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
+        applyHeight(log, height);
+        savePosition();
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 行数={} 实际={} 高度={}", rows, customRows, height);
+        Element.DOMRect after = rootBox();
+        return String.format(Locale.ROOT, "logresize hit 行数=%d 框前=%s 框后=%s 存=%s",
+                customRows, rectText(before), rectText(after), positionText());
+    }
+
     /** 记住的位置还在不在（fitToPanel 用它决定要不要跑「面板顶下推」那段兜底）。 */
     public static boolean hasCustomPosition() {
         return customPos != null;
@@ -1016,26 +1226,49 @@ public final class EventLogPanel {
         return FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(EventLogDrag.FILE);
     }
 
-    private static double[] loadPosition() {
+    private static String readState() {
         try {
             Path file = positionFile();
             if (!Files.isRegularFile(file)) {
                 return null;
             }
-            return EventLogDrag.parse(Files.readString(file));
+            return Files.readString(file);
         } catch (IOException | RuntimeException e) {
             return null;
         }
     }
 
+    private static double[] loadPosition() {
+        String text = readState();
+        return text == null ? null : EventLogDrag.parsePosition(text);
+    }
+
+    private static Integer loadRows() {
+        String text = readState();
+        return text == null ? null : EventLogDrag.parseRows(text);
+    }
+
     private static void savePosition() {
-        if (customPos == null) {
+        if (customPos == null && customRows == null) {
             return;
+        }
+        double x;
+        double y;
+        if (customPos != null) {
+            x = customPos[0];
+            y = customPos[1];
+        } else {
+            Element.DOMRect rect = rootBox();
+            if (rect == null) {
+                return;
+            }
+            x = rect.x;
+            y = rect.y;
         }
         try {
             Path file = positionFile();
             Files.createDirectories(file.getParent());
-            Files.writeString(file, EventLogDrag.format(customPos[0], customPos[1]));
+            Files.writeString(file, EventLogDrag.format(x, y, customRows == null ? 0 : customRows));
         } catch (IOException | RuntimeException e) {
             // 落盘失败不影响这一次拖动，下次重开回到默认锚点而已。
         }
