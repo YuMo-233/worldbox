@@ -116,6 +116,15 @@ public interface SimControl extends SimView {
     void resetToEmpty();
 
     /**
+     * 撤回一个王国（Item 325，选点阶段用）：把它名下的城、居民名册、军队、外交关系、
+     * 玩家绑定一起清掉，<b>不记灭国事件、不解锁成就、不回退 id 计数器</b>。
+     * 和 {@link #resetToEmpty()} 不同，只动这一个王国，别的玩家不受影响。
+     *
+     * @return 是否真的删掉了一个存在的王国
+     */
+    boolean removePolity(int polityId);
+
+    /**
      * 把当前模拟核心导出成一份可落盘的快照。
      * 导出的对象是<b>当前值</b>（不是构造时的参数）：day/speed/人口/城墙都会跟着跑到现在。
      * 必须在服务端主线程调用。

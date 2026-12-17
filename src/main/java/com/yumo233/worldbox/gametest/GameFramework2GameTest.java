@@ -43,6 +43,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;
+import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSites;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
@@ -172,6 +173,94 @@ public class GameFramework2GameTest {
     }
 
     // ------------------------------------------------------------ G125
+
+    /**
+     * Item 325：落点阶段可以撤回自己的落点再选。
+     * 撤回后自己的王国/城/方块/名额都还原，别人不受影响，自己能重新落子并开跑；
+     * 开跑后不能撤回。
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "item325")
+    public static void game_withdraw_own_placement_then_replace(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+
+        ServerPlayer a = detachedPlayer(server, sandbox, "i325-a");
+        ServerPlayer b = detachedPlayer(server, sandbox, "i325-b");
+        GameService.setParticipantsForTesting(server, List.of(a, b));
+        GameService.setRule(server, "wildAiPolities", "0");
+        run(server, fakeSource(server, sandbox, 4, false), "worldbox game start");
+
+        SimControl sim = SimHost.control(server);
+        int[] spotA = settleableSpot(server, sim, sim.size() / 4, sim.size() / 4, null);
+        int[] spotB = settleableSpot(server, sim, sim.size() * 3 / 4, sim.size() * 3 / 4, spotA);
+
+        GameService.Outcome early = GameService.withdrawPlayer(b);
+        check(!early.ok(), "没落过点时撤回应被拒，实际：" + early.message());
+
+        GameService.Outcome first = GameService.placePlayer(a, spotA[0], spotA[1]);
+        check(first.ok(), "A 落子应成功，实际：" + first.message());
+        int oldPolityId = sim.playerPolityId(a.getUUID().toString());
+        check(oldPolityId > 0, "A 落子后应有王国");
+        int oldCityId = -1;
+        for (var city : sim.cities()) {
+            if (city.polityId == oldPolityId) {
+                oldCityId = city.id;
+            }
+        }
+        check(oldCityId > 0, "A 落子后应有城");
+        var origin = CityBuilder.originalOf(server, oldCityId);
+        int blocks = CityBuilder.placedOf(server, oldCityId);
+        check(!origin.isEmpty() && blocks > 0, "A 的城应铺出方块");
+
+        server.getCommands().performPrefixedCommand(a.createCommandSourceStack(), "worldbox game withdraw");
+
+        SetupSession session = SetupSession.get(server);
+        check(!session.hasPlaced(a.getUUID()), "撤回后 A 不应还算已投");
+        check(!session.hasPlaced(b.getUUID()), "撤回 A 不应把 B 算成已投");
+        check(GameService.placedCount(server) == 0,
+                "撤回后已选人数应回到 0，实际：" + GameService.placedCount(server));
+        check(GameService.state(server).phase() == GamePhase.PLACING, "撤回后应仍 PLACING");
+        check(sim.polities().isEmpty() && sim.cities().isEmpty(),
+                "撤回后模拟核心应无王国无城，实际王国 " + sim.polities().size() + " 城 " + sim.cities().size());
+        check(sim.polity(oldPolityId) == null && sim.city(oldCityId) == null, "旧王国/旧城应已清掉");
+        check(sim.playerPolityId(a.getUUID().toString()) == 0, "撤回后玩家绑定应清掉");
+        check(CityBuilder.placedOf(server, oldCityId) == 0,
+                "撤回后旧城方块记录应清掉，实际剩 " + CityBuilder.placedOf(server, oldCityId));
+
+        int mismatched = 0;
+        for (var entry : origin.entrySet()) {
+            var pos = net.minecraft.core.BlockPos.of(entry.getKey());
+            if (!sandbox.getBlockState(pos).equals(entry.getValue())) {
+                mismatched++;
+            }
+        }
+        check(mismatched == 0, "撤回后旧城方块应全部还原，未还原 " + mismatched + "/" + origin.size());
+        LOGGER.info("[worldbox-gametest] item325 撤回还原：城 #{} 铺了 {} 格，核对 {} 格，未还原 {}",
+                oldCityId, blocks, origin.size(), mismatched);
+
+        GameService.Outcome bPlaced = GameService.placePlayer(b, spotB[0], spotB[1]);
+        check(bPlaced.ok(), "B 落子应成功，实际：" + bPlaced.message());
+        check(session.hasPlaced(b.getUUID()), "B 落子后应算已投");
+        check(GameService.state(server).phase() == GamePhase.PLACING, "只有 B 落子时应仍 PLACING");
+
+        int[] spotA2 = settleableSpot(server, sim, spotA[0], spotA[1], spotB);
+        GameService.Outcome again = GameService.placePlayer(a, spotA2[0], spotA2[1]);
+        check(again.ok(), "A 撤回后重新落子应成功，实际：" + again.message());
+        check(session.hasPlaced(a.getUUID()), "重选后 A 应再次算已投");
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "两人都落定后应自动 RUNNING，实际：" + GameService.state(server).phase());
+        check(sim.polities().size() == 2 && sim.cities().size() == 2,
+                "重选后应正好两个王国两座城，实际 " + sim.polities().size() + "/" + sim.cities().size());
+
+        GameService.Outcome late = GameService.withdrawPlayer(a);
+        check(!late.ok(), "开跑后撤回应被拒，实际：" + late.message());
+        check(sim.polities().size() == 2 && sim.cities().size() == 2, "被拒后不应改动王国/城");
+
+        cleanup(server, false);
+        pass("game_withdraw_own_placement_then_replace");
+        helper.succeed();
+    }
 
     /** G125：end → next 后回到 PLACING、天数归零、旧城清空、地形与上一局不同、种子换了。 */
     @GameTest(template = "empty", timeoutTicks = 1200, batch = "g125")

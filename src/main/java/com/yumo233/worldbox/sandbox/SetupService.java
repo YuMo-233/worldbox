@@ -304,7 +304,7 @@ public final class SetupService {
             return fail("现在不是选点阶段");
         }
         if (session.hasPlaced(player.getUUID())) {
-            return fail("你已经投过部落了，想重来请房主 /worldbox setup reset");
+            return fail("你已经投过部落了，想换点请用 /worldbox game withdraw 撤回重选（或房主 /worldbox setup reset）");
         }
         SimControl sim = SimHost.get(server);
         if (sim == null) {
@@ -357,6 +357,69 @@ public final class SetupService {
                 cityId, city.name, city.x, city.z, city.population, blocks);
         LOGGER.info("[worldbox] 投部落成功：{} → 王国 #{}「{}」{}（已投 {} 人）",
                 player.getGameProfile().getName(), polityId, polityName, text, session.placedCount());
+        return ok(text);
+    }
+
+    /**
+     * 撤回自己的落点（Item 325）：只允许在选点阶段、自己已经落过点时。
+     *
+     * <p>做四件事：把自己的王国连同城从模拟核心删掉（不记灭国事件、不动别人）、
+     * 让 {@link CityBuilder} 把这座城铺过的方块还原、把自己从已投名单里拿掉、
+     * 重新下发栅格让客户端又能点。选点阶段模拟是暂停的，所以此时这个王国名下
+     * 只有这一座城。</p>
+     */
+    public static Outcome withdrawTribe(ServerPlayer player) {
+        if (player == null) {
+            return fail("这条指令要玩家来执行");
+        }
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return fail("服务端没就绪");
+        }
+        ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
+        if (sandbox == null) {
+            return fail("沙盘维度没加载");
+        }
+        SetupSession session = SetupSession.get(server);
+        if (!session.selecting()) {
+            return fail("现在不是选点阶段，不能撤回落点");
+        }
+        if (!session.hasPlaced(player.getUUID())) {
+            return fail("你还没选落点，不用撤回");
+        }
+        SimControl sim = SimHost.get(server);
+        if (sim == null) {
+            return fail("模拟核心没起来（服务端还没准备好，稍后重试）");
+        }
+
+        int polityId = sim.playerPolityId(player.getUUID().toString());
+        String old = "（王国已经不在了）";
+        int blocks = 0;
+        if (polityId > 0 && sim.polity(polityId) != null) {
+            City oldCity = null;
+            for (City city : sim.cities()) {
+                if (city.polityId == polityId) {
+                    oldCity = city;
+                    break;
+                }
+            }
+            if (oldCity != null) {
+                blocks = CityBuilder.placedOf(server, oldCity.id);
+                old = String.format(Locale.ROOT, "城 #%d「%s」@%d,%d",
+                        oldCity.id, oldCity.name, oldCity.x, oldCity.z);
+            }
+            sim.removePolity(polityId);
+            if (oldCity != null) {
+                CityBuilder.forceActive(server, true);
+                buildUntilSettled(server, sandbox, sim);
+            }
+        }
+        session.unmarkPlaced(player.getUUID());
+        // 栅格重新按当前城重算并下发给本人；别人的栅格不变，他们已落的城也没动。
+        SetupSyncService.pushGridTo(player);
+        String text = "已撤回你的落点（" + old + "，还原 " + blocks + " 格），可以重新点一格选落点了";
+        LOGGER.info("[worldbox] 撤回落点：{} → {}（已投 {} 人）",
+                player.getGameProfile().getName(), text, session.placedCount());
         return ok(text);
     }
 
