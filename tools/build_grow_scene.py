@@ -3,7 +3,7 @@
 
 流程：新建世界 → 进沙盘 → setup three（给一个王国）→ 在离锚城 100+ 格处找空位
 → `worldbox sim city found <x> <z> <polity> 150`（人口 150 = 有围墙的城）
-→ 把镜头摆到城中南侧近景机位 → 连拍约 14 秒，每帧把客户端日志里最新的
+→ 把镜头摆到城中南侧近景机位 → 连拍到生长完成（最多 30 秒，完成后补 1.5 秒），每帧把客户端日志里最新的
 `build-growth 判据` 读数一起记进 readings.json → 收尾补一条 `worldbox build status`。
 
 图只落盘不回看（read_image 禁用）；数值判据交给 build-grow-gate.py。
@@ -23,7 +23,7 @@ SHOT_DIR = os.environ.get("VB_SHOT_DIR", os.path.join(OUT, "shots"))
 LOG_PATH = os.environ.get("VB_RUN_LOG", "run/client.log")
 WORLD = os.environ.get("BUILD_GROW_WORLD", "build-grow")
 SEED = int(os.environ.get("BUILD_GROW_SEED", "20261217"))
-CAPTURE_SECONDS = float(os.environ.get("BUILD_GROW_CAPTURE", "14"))
+CAPTURE_SECONDS = float(os.environ.get("BUILD_GROW_CAPTURE", "30"))
 CITY_POP = int(os.environ.get("BUILD_GROW_POP", "150"))
 SEA_LEVEL = 66
 PITCH_DOWN = 90
@@ -245,9 +245,14 @@ def main():
     start = time.time()
     frames = []
     idx = 0
+    done_at = None
+    TAIL_AFTER_DONE = 1.5
     while True:
         elapsed = time.time() - start
         if elapsed >= CAPTURE_SECONDS:
+            break
+        if done_at is not None and time.time() - done_at >= TAIL_AFTER_DONE:
+            log("生长已显满，补拍 %.1fs 收尾", TAIL_AFTER_DONE)
             break
         idx += 1
         name = "build-grow-%02d.png" % idx
@@ -262,6 +267,11 @@ def main():
         frames.append({"frame": idx, "file": name, "at": round(at, 3), "bytes": size,
                        "reading": reading, "parsed": parse_reading(reading)})
         log("帧 %02d t=%.2fs %d 字节 %s", idx, at, size, reading or "（还没有读数）")
+        parsed = frames[-1]["parsed"]
+        if (done_at is None and parsed and parsed["total"] > 0 and parsed["placed"] == parsed["total"]
+                and parsed["house"] >= 0.99):
+            done_at = time.time()
+            log("判据：生长完成 已铺=%d/%d 显示房屋=%.3f（帧 %02d，t=%.2fs）", parsed["placed"], parsed["total"], parsed["house"], idx, at)
         if elapsed - at > 0:
             time.sleep(0.05)
 
