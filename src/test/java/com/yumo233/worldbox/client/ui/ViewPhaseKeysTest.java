@@ -53,6 +53,6 @@ class ViewPhaseKeysTest {
                 }
             }
         }
-        assertTrue(taken == 2, "4 种组合里只该有 2 种归模组，实际 " + taken);
+        assertTrue(taken == 1, "4 种组合里只该有 1 种归模组，实际 " + taken);
     }
 }
