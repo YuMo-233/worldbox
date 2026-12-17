@@ -42,8 +42,9 @@ class LogCauseI18nTest {
     void 物种名不许拼进玩家可见的死因文本() throws IOException {
         String ledger = read(Path.of("src/main/java/com/yumo233/worldbox/sim/CreatureLedger.java"));
         assertFalse(ledger.contains("\"被\" + creature.species.key()"), "物种键又拼进了中文死因");
-        assertFalse(ledger.contains("被士兵打死"), "还有硬编码中文死因");
-        assertFalse(ledger.contains("被守军打死"), "还有硬编码中文死因");
+        // 只看字符串字面量；注释里提到「被士兵打死」不算（注释不是玩家能看到的文本）
+        assertFalse(ledger.contains("\"被士兵打死\""), "还有硬编码中文死因");
+        assertFalse(ledger.contains("\"被守军打死\""), "还有硬编码中文死因");
         assertTrue(ledger.contains("worldbox.log.cause.eaten_by."), "捕食击杀没走语言键");
         assertTrue(ledger.contains("worldbox.log.cause.soldier"), "士兵击杀没走语言键");
         assertTrue(ledger.contains("worldbox.log.cause.garrison"), "守军击杀没走语言键");
