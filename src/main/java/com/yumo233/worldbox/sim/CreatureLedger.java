@@ -25,7 +25,7 @@ import java.util.TreeMap;
  *   <li><b>强盗不算野兽</b>：它同表，但不补种、不吃羊、不算进常驻种群（见 {@link CreatureSpecies#residentBeast()}）。</li>
  * </ul>
  */
-public final class CreatureLedger {
+public final class CreatureLedger implements SimControl.SpeciesCount {
 
     /*
      * 参数的默认值是「惰性」的：不补种、不自动袭城。

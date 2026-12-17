@@ -242,6 +242,25 @@ public interface SimControl extends SimView {
         return residentPins(activeResidentSpots(raw, radius, limit));
     }
 
+    /**
+     * 同 {@link #activeResidentPins}，但圆心集合兼容旧内部点（{@link SandboxSim.Spot}）与门面点。
+     * 供尚未迁完的测试调用点过渡，实体层一律走 {@link #activeResidentPins}。
+     */
+    default List<ResidentPin> activeResidentPinsAny(Collection<?> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty()) {
+            return List.of();
+        }
+        List<Point> pts = new ArrayList<>(centers.size());
+        for (Object center : centers) {
+            if (center instanceof Point p) {
+                pts.add(p);
+            } else if (center instanceof SandboxSim.Spot spot) {
+                pts.add(new Point(spot.x(), spot.z()));
+            }
+        }
+        return activeResidentPins(pts, radius, limit);
+    }
+
     /** 全盘居民抽样的位置投影。内部走 {@link #boardResidentSpots}。 */
     default List<ResidentPin> boardResidentPins(int perCity, int limit) {
         return residentPins(boardResidentSpots(perCity, limit));
@@ -439,6 +458,189 @@ public interface SimControl extends SimView {
             out.add(new CreaturePin(spot.creature().species, spot.x(), spot.z()));
         }
         return List.copyOf(out);
+    }
+
+    /** 野兽位置的只读投影：活体对象 + 坐标（实体层真身对账需要完整活体字段）。 */
+    record CreatureSpotView(Creature creature, double x, double z) {
+    }
+
+    /**
+     * 围绕若干中心点挑出限量活跃野兽，带完整活体与坐标。内部走 {@link CreatureLedger#activeSpots}。
+     */
+    default List<CreatureSpotView> activeCreatureSpots(Collection<Point> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty()) {
+            return List.of();
+        }
+        List<SandboxSim.Spot> raw = new ArrayList<>(centers.size());
+        for (Point p : centers) {
+            raw.add(new SandboxSim.Spot(p.x(), p.z()));
+        }
+        List<CreatureLedger.CreatureSpot> spots = creatures().activeSpots(raw, radius, limit);
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<CreatureSpotView> out = new ArrayList<>(spots.size());
+        for (CreatureLedger.CreatureSpot spot : spots) {
+            out.add(new CreatureSpotView(spot.creature(), spot.x(), spot.z()));
+        }
+        return List.copyOf(out);
+    }
+
+    /** 物种计数的只读视图（{@link CreatureLedger} 实现它；实体层读数不再直接依赖内部账本）。 */
+    interface SpeciesCount {
+        int countOf(String speciesKey);
+    }
+
+    // ---------------------------------------------------------------- 居民行为门面
+    // 实体层 ResidentBehaviourGoal 原先直接依赖 sim.behaviour.* 内部类型；
+    // 这里收成 sim 根包契约下的嵌套投影 + 默认委托，行为实现算法保持原样。
+
+    /** 居民行为种类（{@link com.yumo233.worldbox.sim.behaviour.ResidentBehaviour} 的门面投影）。 */
+    enum Behaviour {
+        WANDER, GO_HOME, SEEK_WORK, EAT, FLEE;
+
+        static Behaviour of(com.yumo233.worldbox.sim.behaviour.ResidentBehaviour behaviour) {
+            return behaviour == null ? null : Behaviour.valueOf(behaviour.name());
+        }
+
+        com.yumo233.worldbox.sim.behaviour.ResidentBehaviour internal() {
+            return com.yumo233.worldbox.sim.behaviour.ResidentBehaviour.valueOf(this.name());
+        }
+    }
+
+    /** 一次决策的状态快照（{@code ResidentBehaviourState} 的门面投影）。 */
+    record BehaviourState(boolean hasHome, boolean homeFar, boolean hasJob, boolean jobAvailable,
+                          boolean hungry, boolean threatNear, boolean inCombat,
+                          boolean hasUncancellableTask, boolean sleeping, boolean shocked) {
+
+        com.yumo233.worldbox.sim.behaviour.ResidentBehaviourState internal() {
+            return new com.yumo233.worldbox.sim.behaviour.ResidentBehaviourState(hasHome, homeFar, hasJob,
+                    jobAvailable, hungry, threatNear, inCombat, hasUncancellableTask, sleeping, shocked);
+        }
+    }
+
+    /** 一条行为计划（{@code BehaviourPlan} 的门面投影；路径点用根包 {@link Point}）。 */
+    record BehaviourPlan(Behaviour behaviour, double x, double z, List<Point> path, Float facingYaw) {
+
+        public BehaviourPlan {
+            path = List.copyOf(path);
+        }
+
+        /** 无解计划：调用方据此放弃本拍。 */
+        public static BehaviourPlan unroutable(Behaviour behaviour, double x, double z) {
+            return new BehaviourPlan(behaviour, x, z, List.of(), null);
+        }
+
+        /** 有没有算出一条可走的路径。 */
+        public boolean routable() {
+            return !this.path.isEmpty();
+        }
+    }
+
+    /** 行为确定性随机源（{@code BehaviourRandom} 的门面投影）。 */
+    final class BehaviourRandom {
+        private final com.yumo233.worldbox.sim.behaviour.BehaviourRandom delegate;
+
+        public BehaviourRandom(long worldSeed, int residentId, int decisionSeq) {
+            this.delegate = new com.yumo233.worldbox.sim.behaviour.BehaviourRandom(worldSeed, residentId, decisionSeq);
+        }
+
+        public BehaviourRandom(long rawSeed) {
+            this.delegate = new com.yumo233.worldbox.sim.behaviour.BehaviourRandom(rawSeed);
+        }
+
+        public double nextDouble() {
+            return delegate.nextDouble();
+        }
+
+        public int nextInt(int bound) {
+            return delegate.nextInt(bound);
+        }
+
+        com.yumo233.worldbox.sim.behaviour.BehaviourRandom internal() {
+            return delegate;
+        }
+    }
+
+    /** 居民行为的冷却 / 寻路网格 / IDLE 状态容器（实体侧目标执行器共用一份）。 */
+    final class ResidentBrain {
+        private final com.yumo233.worldbox.sim.behaviour.BehaviourCooldowns cooldowns =
+                new com.yumo233.worldbox.sim.behaviour.BehaviourCooldowns();
+        private final com.yumo233.worldbox.sim.behaviour.SimPathGrid pathGrid =
+                new com.yumo233.worldbox.sim.behaviour.SimPathGrid();
+        private final com.yumo233.worldbox.sim.behaviour.IdleMotion idle;
+
+        public ResidentBrain(int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
+                             int turnIntervalMin, int turnIntervalMax) {
+            this.idle = com.yumo233.worldbox.sim.behaviour.IdleMotion.fromConfig(
+                    moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
+        }
+
+        public Behaviour select(BehaviourState state, long nowTick, BehaviourRandom random) {
+            return Behaviour.of(com.yumo233.worldbox.sim.behaviour.ResidentBehaviourSelector.select(
+                    state.internal(), cooldowns, nowTick, random.internal()));
+        }
+
+        public void markUsed(Behaviour behaviour, long nowTick) {
+            cooldowns.markUsed(behaviour.internal(), nowTick);
+        }
+
+        public boolean shouldTurn(long nowTick, BehaviourRandom random) {
+            return idle.shouldTurn(nowTick, random.internal());
+        }
+
+        public boolean shouldStep(long nowTick, BehaviourRandom random) {
+            return idle.shouldStep(nowTick, random.internal());
+        }
+
+        public double pendingDx() {
+            return idle.pendingDx();
+        }
+
+        public double pendingDz() {
+            return idle.pendingDz();
+        }
+
+        public void consumeMove() {
+            idle.consumeMove();
+        }
+
+        public List<Point> findPath(double fromX, double fromZ, double toX, double toZ) {
+            List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> raw =
+                    pathGrid.find(fromX, fromZ, toX, toZ);
+            if (raw.isEmpty()) {
+                return List.of();
+            }
+            List<Point> out = new ArrayList<>(raw.size());
+            for (com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point p : raw) {
+                out.add(new Point(p.x(), p.z()));
+            }
+            return List.copyOf(out);
+        }
+    }
+
+    /** 居民家锚点的只读投影（算法同 {@code ResidentAnchors.home}）。 */
+    default Point residentHomeAnchor(City city, int residentId) {
+        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.home(
+                        seed(), city.id, residentId, city.x, city.z, city.territoryRadius());
+        return new Point(p.x(), p.z());
+    }
+
+    /** 工作点锚点的只读投影（算法同 {@code ResidentAnchors.work}）。 */
+    default Point workAnchor(City city) {
+        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.work(
+                        seed(), city.id, city.x, city.z, city.territoryRadius());
+        return new Point(p.x(), p.z());
+    }
+
+    /** 食物点锚点的只读投影（算法同 {@code ResidentAnchors.food}）。 */
+    default Point foodAnchor(City city) {
+        com.yumo233.worldbox.sim.behaviour.ResidentAnchors.Point p =
+                com.yumo233.worldbox.sim.behaviour.ResidentAnchors.food(
+                        seed(), city.id, city.x, city.z, city.territoryRadius());
+        return new Point(p.x(), p.z());
     }
 
     // ---------------------------------------------------------------- 写 / 事件口子

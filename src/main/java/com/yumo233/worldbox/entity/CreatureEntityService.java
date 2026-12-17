@@ -19,9 +19,8 @@ import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.Creature;
-import com.yumo233.worldbox.sim.CreatureLedger;
 import com.yumo233.worldbox.sim.CreatureSpecies;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -87,14 +86,13 @@ public final class CreatureEntityService {
         enforceCap(level, cap);
 
         // ③ 补生成 + ④ 摆位置
-        SandboxSim sim = SimHost.peek(level.getServer());
+        SimControl sim = SimHost.peek(level.getServer());
         if (sim == null) {
             return;
         }
-        CreatureLedger ledger = sim.creatures();
         // 先按模拟坐标把已经存在的真身摆正（野兽死了就回收真身：它已不在表里）
         for (CreatureEntity entity : creaturesIn(level)) {
-            Creature source = ledger.byId(entity.getCreatureId());
+            Creature source = sim.creatureById(entity.getCreatureId());
             if (source == null) {
                 // 表里没有了 = 真的死了（被咬死 / 被守军打死）。这里只回收真身，不记账。
                 recycle(entity, "gone");
@@ -112,13 +110,13 @@ public final class CreatureEntityService {
         if (budget <= 0) {
             return;
         }
-        List<SandboxSim.Spot> centers = new ArrayList<>(level.players().size());
+        List<SimControl.Point> centers = new ArrayList<>(level.players().size());
         for (ServerPlayer player : level.players()) {
-            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+            centers.add(new SimControl.Point(player.getX(), player.getZ()));
         }
-        List<CreatureLedger.CreatureSpot> targets = ledger.activeSpots(centers, radius, budget + present.size());
+        List<SimControl.CreatureSpotView> targets = sim.activeCreatureSpots(centers, radius, budget + present.size());
         int spawned = 0;
-        for (CreatureLedger.CreatureSpot spot : targets) {
+        for (SimControl.CreatureSpotView spot : targets) {
             if (spawned >= budget) {
                 break;
             }
@@ -176,7 +174,7 @@ public final class CreatureEntityService {
     }
 
     /** 生成一个野兽真身；位置来自模拟层算好的活跃集坐标。 */
-    private static boolean spawn(ServerLevel level, CreatureLedger.CreatureSpot spot) {
+    private static boolean spawn(ServerLevel level, SimControl.CreatureSpotView spot) {
         Creature source = spot.creature();
         int bx = Mth.floor(spot.x());
         int bz = Mth.floor(spot.z());
@@ -250,16 +248,16 @@ public final class CreatureEntityService {
     }
 
     /** 诊断用：当前实体数 / 野兽表总数 / 上限 / 半径，一行给 {@code /worldbox sim creatures}。 */
-    public static String describeCount(ServerLevel level, SandboxSim sim) {
+    public static String describeCount(ServerLevel level, SimControl sim) {
         int cap = Config.SIM_CREATURE_ENTITY_CAP.getAsInt();
         int radius = Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt();
         int entities = creaturesIn(level).size();
-        int roster = sim == null ? 0 : sim.creatures().count();
+        int roster = sim == null ? 0 : sim.creatureCount();
         return "真身 " + entities + " · 同屏上限 " + cap + " · 半径 " + radius + "格 · 野兽表 " + roster + " 头";
     }
 
     /** 物种计数一行（读数用）：{@code 羊 22 / 狼 14 / 强盗 1}。 */
-    public static String describeSpecies(CreatureLedger ledger) {
+    public static String describeSpecies(SimControl.SpeciesCount ledger) {
         StringBuilder sb = new StringBuilder();
         for (CreatureSpecies species : CreatureSpecies.ALL) {
             if (sb.length() > 0) {
