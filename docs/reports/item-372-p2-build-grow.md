@@ -3,7 +3,7 @@
 ## 结论
 
 - 三件都落在「纯视觉插值」层：服务端只读 `CityBuilder` 账本推一份小快照，客户端按时间演，**不改铺块节奏、不碰 `tickBudgetMillis`、不改 sim 逻辑**。
-- 旧模拟/建造数据直接读：`CityBuilder.growthReport(server)` 只读 `rec.plan` / `rec.placed`（`placed` 是已铺记录表，不是队列），编码成 `BuildGrowth.Report`，走 `worldbox:build_growth` 包（网络协议版本 6 → 7）。
+- 旧模拟/建造数据直接读：`CityBuilder.growthReport(server)` 只读 `rec.plan` / `rec.placed`（`placed` 是已铺记录表，不是队列），编码成 `BuildGrowth.Report`，走 `worldbox:build_growth` 包。
 - 画面：`BuildGrowthLayer` 在 `AFTER_LEVEL` 用 `FarGeometry + VanillaMeshUploader + RenderType.debugQuads()` 画覆盖层，顺序 网格 → 道路 → 围墙 → 房屋 → 旗。
 - 旗帜摆动是新的 core shader `worldbox:banner`（`BannerShaders` 照 `SpriteShaders` 范式注册）：`UV0.x` 当摆动权重，`GameTime` 驱动，旗杆端不动。
 
@@ -34,9 +34,18 @@ gh workflow run visual.yml -f scene=worldbox/game-test-512 -f gate_script=... (�
 
 - 场景：`ci/visual/scenario/worldbox/build-grow.sh` → `tools/build_grow_scene.py`（新建世界 → setup three → `sim city found x z polity 150` → 近景机位连拍 14 s，图只落盘）。
 - 判据：`build-grow-gate.py` 逐帧解析客户端读数，明确打印：网格起势/完整帧、中间帧、起势顺序（网格<道路<围墙<房屋）、各分项长满帧、生长完成帧（已铺=总量 且 房屋显示满），另附 `build status` 账本行。
-- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完后断言队列清零、单 tick ≤ 6000、世界里逐格与最终规划一致、账本规划总量 = 最终规划格数、账本已铺增量 = 世界对上格数。
+- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完后断言队列清零、单 tick 不超上限、`build status` 的已规划总量 = 逐城 `plan.blockCount()` 合计、跟踪城数 = 逐城座数、账本已铺 ≥ 本城规划。世界逐格对账只打读数不做断言（别的城重规划/重力/植物更新会让已铺格变化，硬断言会假红）。
 
 ## 已知取舍
 
 - 网格半径用 `CityLayout.buildRadius(tier)` 上限 160 格，步长 8 格；向外按切比雪夫半径显形，分界是方块条而非逐格。
 - 旗帜四角插在最外一圈围墙角上（无墙城插在城心外 7 格），高度 3.2 格、旗面 1.8×1.86 格。
+- 推送节流：`pushGrowth` 忙时挂 `growthPending`，闲下来补推最后一帧「铺完」快照——不然 3 tick 节流会把末帧吃掉，客户端读数一直停在「已铺 1590/2984」。
+- 场景只认日志成功行（`sim city found: 建城成功：#N … @x,z`）：命令被拒只回玩家聊天，进不了日志。
+
+## 验收读数（云端 visual.yml run 49994461472）
+
+- 新城：`建城成功：#4 苍岭镇6 国1 @751,296 人口150 等级2`（tier2，有围墙）。
+- 读数帧 96 / 拍图 96；`build status` 账本行：跟踪 4 座城 · 排队 0 格 · 已规划 11254 格。
+- 判据[1] 网格显形：帧 01（显示网格=0.124）→ 帧 19（显示网格=1.000）；判据[3] 起势顺序 网格→道路→围墙→房屋 = 帧 01 / 11 / 26 / 36。
+- 判据[8] 生长完成帧：帧 75（显示网格=1.000 道路=0.995 围墙=0.988 房屋=0.981 已铺=2984/2984）；判据[9] 末帧账实相符 已铺=2984/2984。
