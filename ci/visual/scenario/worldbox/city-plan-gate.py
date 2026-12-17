@@ -51,11 +51,13 @@ for tag in ('tier1', 'tier4'):
 shots = {s.get('file'): s for s in report.get('shots', [])}
 # Byte count is only a safety net for "black frame / blank frame" (the real criteria are non-black ratio, brightness, color buckets and shape comparison);
 # Software rendering compresses large areas of the same color very tightly, so the threshold is set low.
+# 字节下限只当「空帧/纯色帧」兜底：软件渲染把大片同色压得极狠，黑帧只有几百字节。
+# 一档图（俯瞰）本身色块少、压缩后 3~4 万字节是正常的，真判据仍是非黑比例、亮度、色彩桶与像素面积对照。
 expect = [
-    ('city-plan-tier1-overview.png', 0.50, 55.0, 60000),
-    ('city-plan-tier1-street.png', 0.35, 30.0, 80000),
-    ('city-plan-tier4-overview.png', 0.50, 55.0, 60000),
-    ('city-plan-tier4-street.png', 0.35, 30.0, 80000),
+    ('city-plan-tier1-overview.png', 0.50, 55.0, 30000),
+    ('city-plan-tier1-street.png', 0.35, 30.0, 60000),
+    ('city-plan-tier4-overview.png', 0.50, 55.0, 30000),
+    ('city-plan-tier4-street.png', 0.35, 30.0, 60000),
 ]
 for name, min_nonblack, min_lum, min_bytes in expect:
     s = shots.get(name) or {}

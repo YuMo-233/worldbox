@@ -303,8 +303,8 @@ def shape_stats(path, baseline=None):
     mask = bytearray(width * height)
     minx, miny, maxx, maxy = width, height, -1, -1
     count = 0
-    # 只统计帧中部带（顶 200 行是远景地平线带，野怪城会入镜；底 120 行是聊天字/HUD 带）。
-    for y in range(200, max(201, height - 120)):
+    # 俯视机位（pitch 90）画面全是地面，没有远景地平线带；只裁掉底部 85 行聊天字/提示行。
+    for y in range(24, max(25, height - 85)):
         line = rows[y]
         base = y * width
         brow = base_rows[y] if base_rows is not None else None
@@ -462,9 +462,13 @@ def main():
 
     def overview_cam_for(spot):
         # 机位用绝对高度，建城前后完全一致，才能拿建城前底图做像素差分
-        # 城心放在镜头前 ~100 格：俯角 58° 下正好落在帧中部，避开顶部远景与底部聊天字。
-        return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]) - 100.0,
-                'yaw': 0.0, 'pitch': 58.0}
+        # 机位钉在 y=190：云层在 y≈192，机位必须在云下，否则云块盖住城。
+        # 俯角 90°：镜头正对城心垂直向下，城心恒在帧中心，不依赖地面高度估算透视偏移。
+        # 高差 ~120 时半高 ≈ 120*tan(35°) ≈ 84 格：tier4（含农田半径 ~106）竖直略出帧，
+        # 城墙本体（半径 62）稳在帧内；tier1（半径 ~11）只有 ~70 px 宽，靠像素面积比区分。
+        # 画面全是地面、没有地平线与天空，野生城（候选点 ≥260 格外）不会入镜。
+        return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]),
+                'yaw': 0.0, 'pitch': 90.0}
 
     def take(name, cam, tries=3, baseline=None):
         stats = {'error': 'shot-failed'}
@@ -486,7 +490,7 @@ def main():
             stats['shape'] = shape_stats(path, baseline)
             log('%s 第 %d 次：%d 字节 stats=%s', name, attempt + 1, size, stats)
             shape_ok = baseline is None or stats.get('shape', {}).get('built', 0) >= 1200
-            if size >= 120000 and stats.get('non_black', 0) >= 0.35 and shape_ok:
+            if size >= 30000 and stats.get('non_black', 0) >= 0.35 and shape_ok:
                 stats['file'] = name
                 stats['camera'] = cam
                 stats['attempts'] = attempt + 1
