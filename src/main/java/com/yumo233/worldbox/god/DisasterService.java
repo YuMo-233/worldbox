@@ -42,7 +42,6 @@ import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
-import com.yumo233.worldbox.sim.SimView;
 
 /**
  * 上帝工具三灾（工单 B）的服务端权威实现：<b>火 / 瘟疫 / 地震</b>。
@@ -1062,7 +1061,7 @@ public final class DisasterService {
      * <p>按城 id 排序 —— 事件坐标、「第一个受灾城的王国」都取这份表的顺序，
      * 排序之后同 seed 的结算才逐条可复现。</p>
      */
-    private static List<City> citiesWithin(SimView sim, int centerX, int centerZ, int radius) {
+    private static List<City> citiesWithin(SimControl sim, int centerX, int centerZ, int radius) {
         List<City> hit = new ArrayList<>();
         for (City city : sim.cities()) {
             if (distance(city.x, city.z, centerX, centerZ) <= radius) {

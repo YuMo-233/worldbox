@@ -209,6 +209,25 @@ public interface SimControl extends SimView {
     /** 外交院门面（邮件/同盟/附庸台账）。活的模拟核心专有。 */
     DiplomacyOffice diplomacy();
 
+    /** 外交信件的回执：成没成 + 给玩家看的一句人话。 */
+    record MailResult(boolean ok, String message) {
+    }
+
+    /**
+     * 发一封外交信（威胁 / 谈判 / 求和 / 宣战 / 背叛）。行为与
+     * {@link DiplomacyOffice#send} 一致：通牒类立刻生效，其余落进对方信箱等答复。
+     */
+    default MailResult sendMail(int fromPolityId, int toPolityId, MailType type, String note) {
+        DiplomacyOffice.Result result = diplomacy().send(this, fromPolityId, toPolityId, type, note);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 答复一封信（接受 / 拒绝 / 反提）。行为与 {@link DiplomacyOffice#respond} 一致。 */
+    default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType) {
+        DiplomacyOffice.Result result = diplomacy().respond(this, mailId, responderPolityId, decision, counterType);
+        return new MailResult(result.ok(), result.message());
+    }
+
     /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
     CreatureLedger creatures();
 
@@ -272,6 +291,19 @@ public interface SimControl extends SimView {
     /** 记一笔「突袭中居民被杀」事件。 */
     void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city);
 
+    /** 天灾伤亡（Item 317）：从城里按名册摘走 {@code count} 个人，同步人口与驻军，返回真的死掉的那几个。 */
+    List<Resident> disasterDeaths(int cityId, int count);
+
+    /** 火灾记账（Item 317）：半径 {@code radius}、死 {@code deaths} 人、烧掉 {@code burnt} 格可燃方块。 */
+    void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt);
+
+    /** 地震记账（Item 317）：半径 / 强度 / 死亡人数 / 震毁的建筑格数。 */
+    void emitDisasterQuake(int polityId, int x, int z, int radius, int strength,
+            int deaths, int buildings);
+
+    /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
+    void emitDisasterPlague(int deaths, int sick);
+
     /** 排行榜一行的分数 = 总人口 + 城数 × 这个系数。 */
     int SCORE_PER_CITY = SandboxSim.SCORE_PER_CITY;
 
@@ -286,16 +318,4 @@ public interface SimControl extends SimView {
 
     /** 灌天数上限；{@code 0} 表示不限时。 */
     void setMaxGameDays(int days);
-
-    /** 火灾记账（Item 317）：半径 {@code radius}、死 {@code deaths} 人、烧掉 {@code burnt} 格可燃方块。 */
-    void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt);
-
-    /** 地震记账（Item 317）：半径 / 强度 / 死亡人数 / 震毁的建筑格数。 */
-    void emitDisasterQuake(int polityId, int x, int z, int radius, int strength, int deaths, int buildings);
-
-    /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
-    void emitDisasterPlague(int deaths, int sick);
-
-    /** 天灾死亡（Item 317）：从城名册尾部摘 {@code count} 人，返回真的死了的那几个（至少留 1 人）。 */
-    List<Resident> disasterDeaths(int cityId, int count);
 }
