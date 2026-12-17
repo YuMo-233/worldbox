@@ -226,10 +226,10 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
-    /** 分区与农田：农田数量严格 0/2/4/6，不压路、不压墙、不和房屋重叠；房屋数随 tier 增长。 */
+    /** 分区与农田：农田数量严格 1/2/4/6（tier1 为部落小农田，语汇规范 §7.1），不压路、不压墙、不和房屋重叠；房屋数随 tier 增长。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_plan_farms_follow_tier(GameTestHelper helper) {
-        int[] expected = {0, 2, 4, 6};
+        int[] expected = {1, 2, 4, 6};
         int prevHouses = -1;
         for (int tier = 1; tier <= 4; tier++) {
             CityPlan plan = plan(tier, 200);

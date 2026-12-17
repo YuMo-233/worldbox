@@ -529,9 +529,11 @@ public final class CityPlanner {
         // ------------------------------------------------------------ 城墙圈 + 地形读数
 
         private static final int WALL_SAMPLES = 48;
-        private static final int[] FARM_COUNT = {0, 0, 2, 4, 6};
-        private static final int[] FARM_W = {0, 0, 7, 9, 9};
-        private static final int[] FARM_D = {0, 0, 5, 5, 6};
+        // tier1 按建筑语汇规范 §7.1 给 1 块带围栏的小农田（围界外 2–3 格、靠寨门）；
+        // tier2..4 仍按 wall-plan 工单写死的 2/4/6，严格递增。
+        private static final int[] FARM_COUNT = {0, 1, 2, 4, 6};
+        private static final int[] FARM_W = {0, 5, 7, 9, 9};
+        private static final int[] FARM_D = {0, 4, 5, 5, 6};
 
         private void buildWallLoop() {
             int n = WALL_SAMPLES;

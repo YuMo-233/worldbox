@@ -1427,7 +1427,7 @@ public final class CityLayout {
                 buildFarmPaths();
                 return;
             }
-            // tier1 没有田；若规划里空着（老存档）退回固定槽位表
+            // 规划里没带农田区（老存档）时退回固定槽位表；tier1 按语汇规范 §7.1 也有 1 块部落小田
             if (zones.isEmpty() && CityPlots.FARM_SLOTS[clampTier(tier)] > 0) {
                 for (CityPlots.FarmSlot slot : CityPlots.farmSlots(tier, cx, cz)) {
                     buildFarm(slot.minX(), slot.minZ(), slot.width(), slot.depth());
