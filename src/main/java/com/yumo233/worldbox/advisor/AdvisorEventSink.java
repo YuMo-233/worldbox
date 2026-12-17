@@ -5,10 +5,10 @@ import java.util.List;
 
 import net.minecraft.server.MinecraftServer;
 
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimEventSink;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimNotice;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * {@link SimEventSink} 的 advisor 侧实现（ADR 0027 第 2 节 advisor 行）。
@@ -30,7 +30,7 @@ public final class AdvisorEventSink implements SimEventSink {
 
     @Override
     public List<SimNotice> onDayTick() {
-        SandboxSim sim = SimHost.peek(this.server);
+        SimControl sim = SimHost.peek(this.server);
         if (sim == null) {
             return List.of();
         }
