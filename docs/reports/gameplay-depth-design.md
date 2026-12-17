@@ -133,6 +133,37 @@
 4. **情报**：战略图层开关 + 各国实力模糊条（可花声望买精确，见 D）。
 5. **回话**：自然语言下旨入口（沿用 V 键聊天或内嵌）。
 
+### B.6 与 AI core mod 的低耦合边界（LLM 面板 = yumoai，也是我们的模组）
+
+**定位先说清**：聊天/LLM 面板就是 AI core mod —— `com.yumo233:yumoai`（本仓 `build.gradle` 依赖 1.2.0，自带 AUI 渲染），**是我们自己的模组**。它是「引擎 + 面板」，我们是「玩法」。两者必须靠**接口 / 事件 / 消息**咬合，**不把玩法塞进面板，也不让面板反向依赖 sim / gameplay 内部类型**。
+
+**① 依赖方向（单向，铁律）**
+- `worldbox` 依赖 `yumoai`（`implementation`），**反向零依赖**：yumoai 的编译产物里不出现任何 `com.yumo233.worldbox.*` 类型。它只对外暴露四个口子：`ApiTool`（模型可调的工具）、`ContextSource`（每轮拼进提示词）、`ApiPlan` / `PlanConfirmHandler`（计划确认）、`ApiToolObserver`（工具调用观测）。
+- 现有代码已经照这条走：`AdvisorTools` 只**声明** `ApiTool` 并转发给一个 `Backend` 接口；`AdvisorToolSync` 把「挂 / 摘工具」抽成 `ToolSink`（生产实现才 new 一个调 `YumoAi.registerTool`）；`AdvisorContext.build` 输入是纯 `SimSnapshot`、输出是纯文本。**新增的奏折 / 托管 / 国策不许打破这一点。**
+- 反过来：`sim/`、`god/` 包**一行都不许 import `com.yumo233.yumoai.*`**。玩法不认识 LLM 的存在；谁想调模型，只能经编排队列（见 ③）。
+
+**② 数据怎么流（两条环，不交叉）**
+- **上行（世界 → 模型）**：`SandboxSim` → `SimSnapshot` → `AdvisorContext.build()`（纯函数，产文本）→ `ContextSource` → yumoai 拼进系统提示词。
+- **下行（模型 → 世界）**：模型 → `ApiTool` 调用 → `Backend` 实现 → `AiActionPayload` 网络包 → 服务端 `AiActionService`（权限 / phase 校验）→ `SandboxSim`。
+- **面板侧（人 → 世界，另一条环）**：皇帝面板（gameplay 自己的 UI，**不是** yumoai 的聊天面板）→ 统一的 `EmperorCommand`（纯 Java record：`kind` + 参数）→ 编排队列 → 同一个 `Backend` / `AiActionService`。
+- 关键：**两条下行环在 `Backend` 这一层合流**，所以「人说」和「AI 说」走同一套执行与校验，绝不出现「面板一条后门、模型一条后门」。
+
+**③ 编排层是唯一交汇点（新增的只有这一层）**
+- 新增 `EmperorOrchestrator`（名字示意）：**只依赖纯数据和接口**——读 `SimSnapshot` / `SimEvent`，产出 `Dossier`（奏折，纯 record）与 `EmperorCommand`（命令，纯 record），由它去调 `Backend`。
+- 它**不 import** `com.yumo233.yumoai.*`；需要模型润色 / 自然语言拆解时，通过一个 `LlmPort` 接口（`polish(text)` / `parseOrder(text)`）反转依赖，生产实现才在 advisor 侧接 `YumoAi.chat`，单测塞假实现。
+- 奏折卡、国策页、战略图层是 **gameplay 侧自己的 UI**，只订阅 `Dossier` / 事件、只发 `EmperorCommand`；它们看不到 `YumoAi` 这个类名。
+
+**④ 失败降级（AI 不可用时，玩家照样能玩）**
+- **规则优先**：奏折的「事项 + 建议 + 准奏动作」全部由**规则模板**生成（读 snapshot 的城 / 兵 / 粮 / 关系阈值），LLM 只负责**把话说得像人话、把玩家一句话拆成命令**。模型离线 / 超时 / 额度用尽 → 关掉润色，奏折照出、准奏照生效、托管照跑。
+- **状态可见**：`YumoAi.isBusy()`、请求超时、无工具回执 都要变成面板上一行明确状态（「参谋暂时联系不上，已切规则托管」），**不许静默装作 AI 说了话**（沿用 `PlanConfirm` 那条「不骗人」原则）。
+- **纯人工兜底**：结构化微操面板（god actions + 外交 + 军令）与「快捷按钮」完全不经过 LLM，AI 挂了也能一条龙操作。
+- **降级分级**：`AI 在线` → 润色 + 自然语言下旨；`AI 慢 / 忙` → 只用规则奏折、自然语言入口提示忙；`AI 不可用` → 纯面板 + 规则托管，功能不缺，只是少「说人话」。
+
+**⑤ 守边界的验收（可加一条静态门禁）**
+- `grep -r "com.yumo233.yumoai" src/main/java/com/yumo233/worldbox/{sim,god}` 必须**零命中**（玩法不依赖 LLM）。
+- 新编排层单测**不加载 Minecraft / yumoai** 即可跑（纯 record + 假 `Backend` + 假 `LlmPort`），与 `AdvisorToolSync` / `PlanConfirm` 同一种「纯 Java 可单测」待遇。
+- 反向依赖由 yumoai 工程自身保证；本仓 PR 只需保证「不新增对外暴露 worldbox 类型给 yumoai」。
+
 ---
 
 ## C. 博弈与因地制宜设计
