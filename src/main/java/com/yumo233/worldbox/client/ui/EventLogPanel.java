@@ -986,9 +986,14 @@ public final class EventLogPanel {
             return;
         }
         double[] view = viewport();
+        // 刚重开时样式/布局还没落定，日志可能被量成一整屏宽（甚至视口都是 0），
+        // 这时候夹边会把记住的 x 夹成 0，所以布局没稳定前先不夹、也不回写。
+        if (view[0] <= 0 || view[1] <= 0 || rect.width > view[0] || rect.height > view[1]) {
+            return;
+        }
+        // 夹边只决定这一帧画在哪儿，别覆盖记住的位置：下次视口大了还能回到原位。
         double x = EventLogDrag.clampX(customPos[0], rect.width, view[0]);
         double y = EventLogDrag.clampY(customPos[1], rect.height, view[1]);
-        customPos = new double[] {x, y};
         applyPosition(log, x, y);
     }
 
