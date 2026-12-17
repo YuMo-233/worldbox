@@ -4,7 +4,8 @@
 # 场景：worldbox/item351-ending + scenario_args="--states=last,ach,toast --suffix=-369"。
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)
-READINGS="${1:-${VB_OUT_DIR:-$ROOT/build}/item369-ending-readings.txt}"
+# 读数文件名跟随场景脚本（同目录复用 item351-ending 场景，所以是 item351-ending-readings.txt）
+READINGS="${1:-${VB_OUT_DIR:-$ROOT/build}/item351-ending-readings.txt}"
 PY="${PYTHON:-python}"
 cd "$ROOT"
 $PY tools/item369_ending_gate.py --readings "$READINGS"
