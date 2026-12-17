@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="aui-viewport" content="mode=gui, user-scalable=false, min-zoom=0.1, max-zoom=4">
+    <link rel="stylesheet" href="hud.css">
+    <title>worldbox.royal.title</title>
+</head>
+<body class="wb-body">
+<!--
+  Item 373 Phase 2B：王座顶栏 + 加冕演出 + 战报演出（纯客户端，只读快照，不写模拟）。
+  所有给人看的字都由 RoyalHud 每 tick 写进 DOM（写后从 DOM 回读再打探针，不拿手里变量自证）：
+    [royal] throne nation=.. era=.. reign=.. troops=.. food=.. mood=..     ← 王座栏回读
+    [royal] coronation start/stage/end ...                                  ← 加冕演出（≤3s）
+    [royal] bulletin line=.. numbers=..                                    ← 战报演出
+-->
+<div id="wb-throne" class="wb-throne wb-hidden">
+    <div class="wb-throne-row">
+        <span class="wb-throne-title" id="throne-title"></span>
+        <span class="wb-throne-nation" id="throne-nation"></span>
+        <span class="wb-throne-era" id="throne-era"></span>
+    </div>
+    <div class="wb-throne-row">
+        <span class="wb-throne-reign" id="throne-reign"></span>
+    </div>
+    <div class="wb-throne-row">
+        <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-troops-label"></span><span class="wb-throne-num" id="throne-troops"></span></span>
+        <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-food-label"></span><span class="wb-throne-num" id="throne-food"></span></span>
+        <span class="wb-throne-stat"><span class="wb-throne-label" id="throne-mood-label"></span><span class="wb-throne-num" id="throne-mood"></span></span>
+    </div>
+</div>
+<div id="wb-coronation" class="wb-coronation wb-hidden">
+    <div id="coronation-seat" class="wb-coronation-seat"></div>
+    <img id="coronation-crown" class="wb-coronation-crown" src="/worldbox/icons/crown.png" alt="">
+    <div id="coronation-seal" class="wb-coronation-seal"></div>
+    <div id="coronation-line" class="wb-coronation-line"></div>
+</div>
+<div id="wb-bulletin" class="wb-bulletin wb-hidden">
+    <div id="bulletin-line" class="wb-bulletin-line"></div>
+    <div id="bulletin-numbers" class="wb-bulletin-numbers"></div>
+</div>
+</body>
+</html>
