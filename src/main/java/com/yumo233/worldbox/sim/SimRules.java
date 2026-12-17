@@ -894,4 +894,51 @@ public final class SimRules {
     static float applyHit(float hitPoints, float damage) {
         return Math.max(0.0F, hitPoints - Math.max(0.0F, damage));
     }
+
+    // ---------------------------------------------------------------- Item 310 战争的回合 / 投降 / 赔款
+
+    /**
+     * 攻方累计战损达到「开战兵力」的这个百分比，就判定攻方打不动了 —— 守方胜，攻方赔款。
+     *
+     * <p>这条是「攻方零代价」的对症药：攻方把 {@code 1.2} 倍开战兵力送光还没拿下城，就必须收兵；
+     * 以前打不掉就白打，现在打不掉要赔。</p>
+     */
+    public static final int WAR_ATTACKER_BREAK_PERCENT = 120;
+
+    /** 守方累计战损达到开战兵力的这个百分比，守方投降 —— 攻方胜，守方赔款。 */
+    public static final int WAR_SURRENDER_PERCENT = 150;
+
+    /** 一场战争最长天数；打满还没分出胜负就走僵持和谈（谁都不赔），免得两国永远挂着 WAR。 */
+    public static final int WAR_MAX_DAYS = 120;
+
+    /** 单场战争最多几仗；到上限同样按僵持和谈收场（AI 反复添油也不许无限打）。 */
+    public static final int WAR_MAX_BATTLES = 6;
+
+    /** 战败赔款：败方每座城把粮食的这个百分比交给胜方都城。 */
+    public static final int WAR_REPARATION_FOOD_PERCENT = 20;
+
+    /** 战败赔款：败方每座城按当前驻军的这个百分比记「动员枯竭」兵力欠账。 */
+    public static final int WAR_REPARATION_TROOP_PERCENT = 25;
+
+    /** 战败赔款：败方每座城扣多少幸福。 */
+    public static final int WAR_REPARATION_HAPPINESS_LOSS = 10;
+
+    /** 打赢一方每座城涨多少幸福。 */
+    public static final int WAR_VICTORY_HAPPINESS_GAIN = 5;
+
+    /**
+     * 战后兵力欠账每天补回「满编驻军」的百分之几（至少 1 人）。
+     *
+     * <p>以前是每天按人口重算直接回满，等于打仗不掉兵。现在阵亡变成欠账：一天只补 8%，
+     * 掉一半兵要一周左右才回来，败方尤其明显。</p>
+     */
+    public static final int MANPOWER_RECOVERY_PERCENT = 8;
+
+    /**
+     * 兵力欠账最多能压掉满编驻军的百分之几。
+     *
+     * <p>不设上限的话，一支军队全灭会让出发城直接掉到 1 个守兵、变成别人随手可摘的空城，
+     * 惩罚过头；压到一半既有实感（半个城的兵凭空没了、要慢慢长回来），又不至于把城送人。</p>
+     */
+    public static final int MANPOWER_DEBT_CAP_PERCENT = 50;
 }
