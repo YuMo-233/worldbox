@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.client.ui;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
@@ -10,6 +13,7 @@ import com.sighs.apricityui.init.Element;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.neoforged.fml.loading.FMLPaths;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -41,6 +45,19 @@ public final class SelectionPanel {
     /** 引导行当前显隐；{@code null} = 这张文档还没写过。 */
     private static Boolean hintVisible;
 
+    // ---- Item 372 评论 e4958：顶端把手拖动（状态机在下面，纯数学在 SelectionDrag） ----
+    /** 拖动把手元素 id（panel.html 的 {@code #sel-handle}：选中信息面板顶端那一条）。 */
+    public static final String HANDLE_ID = "sel-handle";
+    /** 拖过之后记住的位置（GUI 像素左上角）；{@code null} = 还没拖过，走 hud.css 的默认锚点。 */
+    private static double[] customPos;
+    private static boolean dragging;
+    private static double grabDx;
+    private static double grabDy;
+    private static boolean stateLoaded;
+    /** 上一次写进 inline style 的位置：值没变就不重复写，省得每 tick 触发重排。 */
+    private static double appliedPosX = Double.NaN;
+    private static double appliedPosY = Double.NaN;
+
     private SelectionPanel() {}
 
     /** 每客户端 tick 调一次（由 {@link SandboxHud#onClientTick} 驱动）。 */
@@ -71,6 +88,7 @@ public final class SelectionPanel {
         if (!ensureDocument()) {
             return;
         }
+        applySavedPosition();
         showHint(hint);
         update(snapshot, kind, id);
     }
@@ -111,6 +129,9 @@ public final class SelectionPanel {
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
         hintVisible = null;
+        dragging = false;
+        appliedPosX = Double.NaN;
+        appliedPosY = Double.NaN;
     }
 
     private static boolean ensureDocument() {
@@ -136,6 +157,8 @@ public final class SelectionPanel {
         lastKind = Integer.MIN_VALUE;
         generation = -1L;
         hintVisible = null;
+        appliedPosX = Double.NaN;
+        appliedPosY = Double.NaN;
         return true;
     }
 
@@ -582,6 +605,179 @@ public final class SelectionPanel {
         }
         String trimmed = text.trim();
         return trimmed.isEmpty() ? "-" : trimmed;
+    }
+
+    // ---------------------------------------------------------------- Item 372 评论 e4958：拖动把手
+
+    /** 按住选中面板顶端把手（GUI 坐标）：命中就开始拖。返回 {@code true} 表示这一下被把手吃掉。 */
+    public static boolean beginDrag(double guiX, double guiY) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            return false;
+        }
+        Element handle = doc.getElementById(HANDLE_ID);
+        Element.DOMRect head = handle == null ? null : handle.getBoundingClientRect();
+        if (!hit(head, guiX, guiY)) {
+            return false;
+        }
+        Element panel = doc.getElementById("selpanel");
+        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
+        if (rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        grabDx = guiX - rect.x;
+        grabDy = guiY - rect.y;
+        dragging = true;
+        return true;
+    }
+
+    /** 现在是不是正在拖（输入层每帧问它要不要跟手 / 要不要吞松手）。 */
+    public static boolean isDragging() {
+        return dragging;
+    }
+
+    /** 拖动中每帧调一次：面板左上角 = 指针 − 抓点偏移，按视口夹边。 */
+    public static boolean moveDrag(double guiX, double guiY) {
+        if (!dragging || doc == null || !doc.isActive()) {
+            return false;
+        }
+        Element panel = doc.getElementById("selpanel");
+        Element.DOMRect rect = panel == null ? null : panel.getBoundingClientRect();
+        if (panel == null || rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
+            return false;
+        }
+        double[] view = viewport();
+        double[] next = SelectionDrag.follow(guiX, guiY, grabDx, grabDy, rect.width, rect.height, view[0], view[1]);
+        customPos = next;
+        applyPosition(panel, next[0], next[1]);
+        return true;
+    }
+
+    /** 松手：结束拖动 + 落盘记住。返回之前是不是在拖（给输入层决定要不要吞这一下）。 */
+    public static boolean endDrag() {
+        if (!dragging) {
+            return false;
+        }
+        dragging = false;
+        savePosition();
+        return true;
+    }
+
+    /** 云端脚本 / 探针：走跟真鼠标同一条状态机（按下 → 4 步移动 → 松手落盘），返回一行读数。 */
+    public static String debugDrag(double guiX, double guiY, double dx, double dy) {
+        Element.DOMRect before = rootBox();
+        if (!beginDrag(guiX, guiY)) {
+            return String.format(Locale.ROOT, "seldrag miss 按下=(%.1f,%.1f) 框前=%s 存=%s",
+                    guiX, guiY, rectText(before), positionText());
+        }
+        int steps = 4;
+        for (int i = 1; i <= steps; i++) {
+            moveDrag(guiX + dx * i / steps, guiY + dy * i / steps);
+        }
+        endDrag();
+        Element.DOMRect after = rootBox();
+        return String.format(Locale.ROOT, "seldrag hit 按下=(%.1f,%.1f) 位移=(%.1f,%.1f) 框前=%s 框后=%s 存=%s",
+                guiX, guiY, dx, dy, rectText(before), rectText(after), positionText());
+    }
+
+    private static String rectText(Element.DOMRect rect) {
+        return rect == null ? "null"
+                : String.format(Locale.ROOT, "(%.1f,%.1f,%.1fx%.1f)", rect.x, rect.y, rect.width, rect.height);
+    }
+
+    private static String positionText() {
+        return customPos == null ? "none" : SelectionDrag.format(customPos[0], customPos[1]);
+    }
+
+    /** 视口 GUI 尺寸；拿不到窗口时给个不夹边的大数。 */
+    private static double[] viewport() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft == null || minecraft.getWindow() == null) {
+            return new double[] {Double.MAX_VALUE, Double.MAX_VALUE};
+        }
+        return new double[] {
+                minecraft.getWindow().getGuiScaledWidth(),
+                minecraft.getWindow().getGuiScaledHeight()
+        };
+    }
+
+    /** 把记住的位置写进 inline style；每 tick 调一次，视口变了自动重新夹边。 */
+    private static void applySavedPosition() {
+        if (doc == null || !doc.isActive()) {
+            return;
+        }
+        if (!stateLoaded) {
+            stateLoaded = true;
+            customPos = loadPosition();
+        }
+        if (customPos == null) {
+            return;
+        }
+        Element panel = doc.getElementById("selpanel");
+        if (panel == null) {
+            return;
+        }
+        Element.DOMRect rect = panel.getBoundingClientRect();
+        if (rect.width <= 0.5 || rect.height <= 0.5) {
+            return;
+        }
+        double[] view = viewport();
+        if (view[0] <= 0 || view[1] <= 0 || rect.width > view[0] || rect.height > view[1]) {
+            return;
+        }
+        // 夹边只决定这一帧画在哪儿，别覆盖记住的位置：下次视口大了还能回到原位。
+        double x = SelectionDrag.clampX(customPos[0], rect.width, view[0]);
+        double y = SelectionDrag.clampY(customPos[1], rect.height, view[1]);
+        applyPosition(panel, x, y);
+    }
+
+    private static void applyPosition(Element panel, double x, double y) {
+        if (x == appliedPosX && y == appliedPosY) {
+            return;
+        }
+        appliedPosX = x;
+        appliedPosY = y;
+        panel.getStyle().setProperty("left", SelectionDrag.css(x));
+        panel.getStyle().setProperty("top", SelectionDrag.css(y));
+        panel.getStyle().setProperty("right", "auto");
+    }
+
+    private static Path positionFile() {
+        return FMLPaths.GAMEDIR.get().resolve("apricity").resolve("worldbox").resolve(SelectionDrag.FILE);
+    }
+
+    private static double[] loadPosition() {
+        try {
+            Path file = positionFile();
+            if (!Files.isRegularFile(file)) {
+                return null;
+            }
+            return SelectionDrag.parse(Files.readString(file));
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void savePosition() {
+        if (customPos == null) {
+            return;
+        }
+        try {
+            Path file = positionFile();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, SelectionDrag.format(customPos[0], customPos[1]));
+        } catch (IOException | RuntimeException e) {
+            // 落盘失败不影响这一次拖动，下次重开回到默认锚点而已。
+        }
+    }
+
+    private static boolean hit(Element.DOMRect rect, double guiX, double guiY) {
+        return rect != null && rect.width > 0 && rect.height > 0
+                && guiX >= rect.x && guiX <= rect.x + rect.width
+                && guiY >= rect.y && guiY <= rect.y + rect.height;
     }
 
     private static String tr(String key, Object... args) {

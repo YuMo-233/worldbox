@@ -1993,6 +1993,24 @@ body.wb-small-view .wb-god-legend {
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
 }
 
+/* Item 372 评论 e4958：选中面板可读性。基类 .wb-panel/.wb-sel 的底板还是深黑蓝
+   rgba(9,12,20,0.80)，羊皮纸皮肤只叠了纸纹没换底色，深墨正文（text-primary/secondary）
+   压上去就是黑底黑字。这里只用现成 --wb-color-* token 换回浅色羊皮纸；不改 royal/god/eventlog：
+   text-primary(#2B2419) on bg-surface(#F7F1E3) = 13.62:1；
+   text-secondary(#574B39) on bg-surface(#F7F1E3) = 7.55:1。 */
+.wb-panel,
+.wb-sel {
+    background-color: var(--wb-color-bg-surface);
+}
+.wb-panel .wb-title,
+.wb-sel .wb-title {
+    color: var(--wb-color-text-primary);
+}
+.wb-sel-more {
+    background-color: var(--wb-color-accent-lemon);
+    color: var(--wb-color-accent-lemon-ink);
+}
+
 .wb-setup,
 .wb-diplo {
     background-color: var(--wb-color-bg-surface);
@@ -2195,6 +2213,32 @@ body.wb-body {
     color: var(--wb-color-accent-lemon-ink);
 }
 
+/* Item 372 评论 e4958：选中信息面板顶端把手（#sel-handle），外观照事件日志把手，
+   不动事件日志那套样式本身。 */
+.wb-sel-handle {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 0 0 auto;
+    padding: 0 4px;
+    background-color: var(--wb-color-accent-lemon);
+    background-image: var(--wb-paper-fiber);
+    border-radius: 10px;
+    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    cursor: move;
+    white-space: nowrap;
+    overflow: hidden;
+}
+.wb-sel-grip {
+    color: var(--wb-color-accent-lemon-ink);
+    margin-right: 4px;
+}
+.wb-sel-handle .wb-title {
+    flex: 1 1 auto;
+    margin-bottom: 0;
+    color: var(--wb-color-text-primary);
+}
+
 /* 每条事件：一枚羊皮纸圆角气泡，无外框、无描边，悬浮靠投影 */
 .wb-log-row {
     padding: 1px 5px;
@@ -2389,4 +2433,3 @@ body.wb-body {
 .wb-bulletin.wb-hidden {
     display: none;
 }
-

@@ -97,9 +97,10 @@ public final class SandboxInputHandler {
                 double logGuiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
                         minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
                 // Item 372：拖动把手就在标题行上（chips 也在那一行）——先让 handleClick 认 chip / 行，
-                // 都没命中才轮到把手起拖。
+                // 都没命中才轮到把手起拖。评论 e4958 起选中信息面板的把手也在这里起拖。
                 if (EventLogPanel.handleClick(logGuiX, logGuiY)
-                        || EventLogPanel.beginDrag(logGuiX, logGuiY)) {
+                        || EventLogPanel.beginDrag(logGuiX, logGuiY)
+                        || SelectionPanel.beginDrag(logGuiX, logGuiY)) {
                     event.setCanceled(true);
                     return;
                 }
@@ -158,6 +159,17 @@ public final class SandboxInputHandler {
                 event.setCanceled(true);
                 return;
             }
+            // Item 372 评论 e4958：选中面板把手松手。
+            if (SelectionPanel.isDragging() && event.getButton() == InputConstants.MOUSE_BUTTON_LEFT) {
+                SelectionPanel.moveDrag(
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                                minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                        CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                                minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+                SelectionPanel.endDrag();
+                event.setCanceled(true);
+                return;
+            }
             if (pressedButton == null || pressedButton != event.getButton()) {
                 return;
             }
@@ -177,6 +189,13 @@ public final class SandboxInputHandler {
         // Item 372：日志拖动把手跟手（跟相机手势是两条独立线，不共用 pressedButton）。
         if (EventLogPanel.isDragging()) {
             EventLogPanel.moveDrag(
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                            minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
+                    CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                            minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight()));
+        }
+        if (SelectionPanel.isDragging()) {
+            SelectionPanel.moveDrag(
                     CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                             minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth()),
                     CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
@@ -397,6 +416,7 @@ public final class SandboxInputHandler {
         simulated = false;
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
+        SelectionPanel.endDrag();
     }
 
     /** 现在有没有按着手势（调试打印用）。 */
