@@ -12,6 +12,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.host.HostCheck;
 
 import net.minecraft.server.level.ServerPlayer;
 

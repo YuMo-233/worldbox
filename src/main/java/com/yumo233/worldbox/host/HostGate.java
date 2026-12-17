@@ -1,4 +1,4 @@
-package com.yumo233.worldbox.command;
+package com.yumo233.worldbox.host;
 
 /**
  * 房主判定：纯逻辑，可以单独单测。

@@ -1,7 +1,7 @@
 package com.yumo233.worldbox.god;
 
-import com.yumo233.worldbox.command.HostCheck;
-import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.host.HostCheck;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GameService;
 
 import net.minecraft.commands.CommandSourceStack;

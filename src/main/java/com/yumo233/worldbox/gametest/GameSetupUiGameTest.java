@@ -24,7 +24,7 @@ import com.mojang.authlib.GameProfile;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
-import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
