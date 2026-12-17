@@ -77,3 +77,4 @@ final class DisasterService {
         this.sim.emit(SimEventKind.DISASTER_PLAGUE, 0, 0, SimEvent.NO_POS, SimEvent.NO_POS,
                 SimEvent.KEY_DISASTER_PLAGUE, deaths, sick);
     }
+}
