@@ -23,7 +23,7 @@ public interface SimView {
     /**
      * 世界种子（重建地形 / 复现随机序列用）。
      *
-     * <p>默认 0：快照对象（{@code SandboxSim.Snap}）不背种子，别的实现（测试桩）不用跟着改；
+     * <p>默认 0：快照对象（{@code SimSnapshot}）不背种子，别的实现（测试桩）不用跟着改；
      * 活的模拟核心走 {@link SandboxSim#seed()} 那份实现。</p>
      */
     default long seed() {
