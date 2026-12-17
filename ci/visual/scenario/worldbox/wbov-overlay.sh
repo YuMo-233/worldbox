@@ -41,6 +41,12 @@
 # （AuiHud.overlayAppliedKey 的注释），重建后必然重新下发一次，切片里才有 form/size 接线行；
 # 顺带把「重建后仍按预算落位」这条也验了。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_set_options_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # 复用 three-cities.sh 的 srv/cli/log_reply/wait_in_sandbox/check_in_sandbox（VB_SCENE_LIB_ONLY=1 只加载不跑主流程）
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
@@ -269,6 +275,7 @@ unset VB_XVFB_PID
 bash "$LIB/client.sh" stop || true
 sleep 2
 cp "$HERE/options-1536x864.txt" "$RUN_DIR/options.txt"
+vb_set_options_lang "$LANG_CODE" "$RUN_DIR"
 echo "  已写入 $RUN_DIR/options.txt："
 grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" | sed 's/^/    /'
 set_fml_window 1536 864
@@ -287,6 +294,7 @@ unset VB_XVFB_PID
 bash "$LIB/client.sh" stop || true
 sleep 2
 cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
+vb_set_options_lang "$LANG_CODE" "$RUN_DIR"
 echo "  已写入 $RUN_DIR/options.txt："
 grep -E '^(guiScale|overrideWidth|overrideHeight|fullscreen):' "$RUN_DIR/options.txt" | sed 's/^/    /'
 set_fml_window 1536 864

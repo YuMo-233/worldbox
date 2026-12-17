@@ -26,7 +26,7 @@ ROOT=$(cd "$HERE/../../../.." && pwd)
 . "$HERE/../../lib.sh"
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
 
-LANG_CODE="${1:-en_us}"
+LANG_CODE="${1:-zh_cn}"
 case "$LANG_CODE" in
     en_us | zh_cn) ;;
     *)

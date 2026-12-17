@@ -26,6 +26,12 @@
 #   等价于「改完再起」（客户端由本场景自己起，见下面起 B 那一段；不像 eventlog-i18n 那样
 #   客户端已经被 workflow 起好了、必须杀一次再起）。默认 zh_cn：主人看图要中文。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"

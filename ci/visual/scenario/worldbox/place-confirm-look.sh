@@ -18,6 +18,12 @@
 #
 # 断言全部读日志（RECT- 探针 + 放置读数），不读像素；图只落盘不回看。脚本不判红：结论交主控，只记实得值。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
@@ -204,6 +210,7 @@ if [ "$WIDE" = 1 ]; then
   echo "== 换窗口 1536×864 + guiScale 2（GUI 768×432），重启客户端 =="
   mkdir -p "$RUN_DIR"
   cp "$HERE/options-1536x864-scale2.txt" "$RUN_DIR/options.txt"
+  vb_set_options_lang "$LANG_CODE" "$RUN_DIR"
   grep -E '^(guiScale|overrideWidth|overrideHeight):' "$RUN_DIR/options.txt" | sed 's/^/  options.txt /'
   # 早窗口尺寸在 fml.toml 的 earlyWindow*，options 的 override* 只管运行期，两个都要写
   cfg="$RUN_DIR/config/fml.toml"; mkdir -p "$RUN_DIR/config"

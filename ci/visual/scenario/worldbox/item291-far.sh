@@ -8,6 +8,12 @@
 # 画的是远景体素网格、不是近景真方块。诊断行 [far-view] mode=ortho 是「这确实是远景帧」的证据。
 set -uo pipefail
 
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
+
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/../../lib.sh"
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"

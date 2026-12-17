@@ -12,6 +12,12 @@
 #   六、俯瞰段落点指示的读数（V3）与连用三个能力后的槽位映射（V4）
 set -uo pipefail
 
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
+
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 # 客户端日志口径与 three-cities 一致（云端由工作流注入 VB_RUN_LOG）；集成服务端在客户端进程里。

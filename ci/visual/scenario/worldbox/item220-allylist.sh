@@ -26,10 +26,16 @@
 # （设备像素口径与诊断行一致），所以验的还是真交互，只是投递入口换了一个。
 set -uo pipefail
 
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../../.." && pwd)"
 # shellcheck source=/dev/null
-VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "${1:-en_us}"
+VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "${1:-zh_cn}"
 cd "$REPO" || exit 1
 
 A_PORT="${VB_PORT:-25599}"

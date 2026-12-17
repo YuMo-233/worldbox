@@ -22,6 +22,12 @@
 #
 # 纪律：dom_click 点不中就照实记录（退回 tap 一次），两次都不行就是产品 bug，不许改判据凑绿。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_set_options_lang "$LANG_CODE"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"

@@ -37,6 +37,12 @@
 #
 # 用法：ci/visual/scenario/worldbox/pixel-bands.sh [输出目录]
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # 复用 three-cities.sh 的 helper（srv/cli/shot/shot_valid/tp/…），不跑它的主流程
 export VB_SCENE_LIB_ONLY=1

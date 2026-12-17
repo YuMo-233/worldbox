@@ -23,11 +23,17 @@
 # 图只存盘，不许 Read 回看。
 # 用法：ci/visual/scenario/worldbox/item224-ally-crest.sh [语言标记] [输出目录]
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # set -u 撞到未定义变量会静默结束脚本；挂 trap 把出错行打到 stderr，省一轮云端排查。
 trap 'echo "【场景中断】第 $LINENO 行：$BASH_COMMAND" >&2' ERR
 
-VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "${1:-en_us}"
+VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh" "${1:-zh_cn}"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 # 场景里的唯一玩家（云端脚手架起的客户端就是 Dev）。

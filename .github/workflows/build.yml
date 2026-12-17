@@ -66,6 +66,11 @@ jobs:
       - name: 修 gradlew 执行位
         run: chmod +x gradlew
 
+      # Item 372：语言表与 HUD 页面文案的静态守卫（键集合一致 / en_us 不混中文 /
+      # zh_cn HUD 键有中文 / HUD 页面无硬编码英文）。判红即停，不占 JVM。
+      - name: i18n 守卫
+        run: python3 tools/check_i18n.py
+
       # 仓库的 gradle.properties 里写死了本机路径 org.gradle.java.home=C:/Program Files/Java/jdk-21.0.11
       # （本地构建专用，禁止改），那路径在 runner 上不存在，Gradle 会直接报
       # "Java home supplied is invalid" 退出。CI 上删掉这一行，用 setup-java 给的 JDK 21。

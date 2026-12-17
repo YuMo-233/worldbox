@@ -19,6 +19,12 @@
 #
 # 用法：ci/visual/scenario/worldbox/item248-alliances.sh [语言标记] [输出目录]
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # set -u 撞到未定义变量会直接结束脚本，而 git-bash 下退出码看着跟正常结束一样：
 # 挂个 trap 把出错的函数/行号打到 stderr，省一轮 8 分钟的云端排查。

@@ -2,6 +2,12 @@
 # Item 372 P1 云端场景：复用 g104 的「两军交战」搭建与拍摄（setup + battle），
 # 新增的只是把「扬尘/血迹」读数一起拍进同机位帧，交给 battle-dust-gate 判。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
 . "$HERE/../../lib.sh"
