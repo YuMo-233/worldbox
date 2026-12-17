@@ -49,11 +49,13 @@ for tag in ('tier1', 'tier4'):
     check(blocks >= min_blocks, '%s 规划方块 %d ≥ %d' % (tag, blocks, min_blocks))
 
 shots = {s.get('file'): s for s in report.get('shots', [])}
+# Byte count is only a safety net for "black frame / blank frame" (the real criteria are non-black ratio, brightness, color buckets and shape comparison);
+# Software rendering compresses large areas of the same color very tightly, so the threshold is set low.
 expect = [
-    ('city-plan-tier1-overview.png', 0.50, 55.0, 150000),
-    ('city-plan-tier1-street.png', 0.35, 30.0, 100000),
-    ('city-plan-tier4-overview.png', 0.50, 55.0, 150000),
-    ('city-plan-tier4-street.png', 0.35, 30.0, 100000),
+    ('city-plan-tier1-overview.png', 0.50, 55.0, 60000),
+    ('city-plan-tier1-street.png', 0.35, 30.0, 80000),
+    ('city-plan-tier4-overview.png', 0.50, 55.0, 60000),
+    ('city-plan-tier4-street.png', 0.35, 30.0, 80000),
 ]
 for name, min_nonblack, min_lum, min_bytes in expect:
     s = shots.get(name) or {}

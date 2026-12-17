@@ -210,17 +210,17 @@ def png_stats(path):
 def spot_candidates(anchors):
     cx, cz = (anchors[0] if anchors else (512, 512))
     out = []
-    for radius in range(100, 121, 3):
-        for deg in range(0, 360, 8):
+    for radius in (230, 250, 270, 290):
+        for deg in range(0, 360, 15):
             rad = math.radians(deg)
             x = int(round(cx + radius * math.cos(rad)))
             z = int(round(cz + radius * math.sin(rad)))
             if x < BOUND_MIN or x > BOUND_MAX or z < BOUND_MIN or z > BOUND_MAX:
                 continue
-            if all(math.hypot(x - ax, z - az) >= 101.0 for ax, az in anchors):
+            if all(math.hypot(x - ax, z - az) >= 260.0 for ax, az in anchors):
                 out.append((x, z))
     if not out:
-        raise SystemExit('找不到离已有城 100 格以上的空位')
+        raise SystemExit('找不到离已有城 260 格以上的空位')
     return out
 
 
@@ -303,7 +303,8 @@ def shape_stats(path, baseline=None):
     mask = bytearray(width * height)
     minx, miny, maxx, maxy = width, height, -1, -1
     count = 0
-    for y in range(height):
+    # 只统计帧中部带（顶 200 行是远景地平线带，野怪城会入镜；底 120 行是聊天字/HUD 带）。
+    for y in range(200, max(201, height - 120)):
         line = rows[y]
         base = y * width
         brow = base_rows[y] if base_rows is not None else None
@@ -461,7 +462,8 @@ def main():
 
     def overview_cam_for(spot):
         # 机位用绝对高度，建城前后完全一致，才能拿建城前底图做像素差分
-        return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]) - 60.0,
+        # 城心放在镜头前 ~100 格：俯角 58° 下正好落在帧中部，避开顶部远景与底部聊天字。
+        return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]) - 100.0,
                 'yaw': 0.0, 'pitch': 58.0}
 
     def take(name, cam, tries=3, baseline=None):
@@ -483,7 +485,8 @@ def main():
             stats = png_stats(path)
             stats['shape'] = shape_stats(path, baseline)
             log('%s 第 %d 次：%d 字节 stats=%s', name, attempt + 1, size, stats)
-            if size >= 120000 and stats.get('non_black', 0) >= 0.35:
+            shape_ok = baseline is None or stats.get('shape', {}).get('built', 0) >= 1200
+            if size >= 120000 and stats.get('non_black', 0) >= 0.35 and shape_ok:
                 stats['file'] = name
                 stats['camera'] = cam
                 stats['attempts'] = attempt + 1

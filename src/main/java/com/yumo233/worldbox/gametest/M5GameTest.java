@@ -316,7 +316,7 @@ public class M5GameTest {
         }
 
         // 门禁口径：取 plan 的键位集合，数其中的非空气方块 ≥ 100，且这些方块都属于该城 tier 的材质族。
-        Set<Block> palette = paletteBlocks(CityMaterial.of(city.tier));
+        Set<Block> palette = paletteBlocks(CityMaterial.of(city.tier), city.tier);
         int nonAir = 0;
         int notPalette = 0;
         BlockState mismatch = null;
@@ -721,7 +721,7 @@ public class M5GameTest {
         return columns;
     }
 
-    private static Set<Block> paletteBlocks(CityMaterial.Palette palette) {
+    private static Set<Block> paletteBlocks(CityMaterial.Palette palette, int tier) {
         Set<Block> blocks = new HashSet<>();
         blocks.add(palette.foundation().getBlock());
         blocks.add(palette.floorA().getBlock());
@@ -749,6 +749,29 @@ public class M5GameTest {
         blocks.add(Blocks.RED_WOOL);
         blocks.add(Blocks.RED_CARPET);
         blocks.add(Blocks.RED_BED);
+        // Item 372 新增语汇（CityLayout 直接放，不在 CityMaterial 调色板里）：
+        // 部落篝火/图腾、集市摊位、粮仓、市政厅、农田围边与休耕。
+        blocks.add(Blocks.CAMPFIRE);
+        blocks.add(Blocks.DEAD_BUSH);
+        blocks.add(Blocks.COARSE_DIRT);
+        blocks.add(Blocks.DIRT_PATH);
+        if (tier == 1) {
+            blocks.add(Blocks.BONE_BLOCK);
+            blocks.add(Blocks.CARVED_PUMPKIN);
+        }
+        if (tier >= 2) {
+            blocks.add(Blocks.WHITE_WOOL);
+            blocks.add(Blocks.HAY_BLOCK);
+            blocks.add(Blocks.GLASS);
+            blocks.add(Blocks.LANTERN);
+            blocks.add(Blocks.OAK_PLANKS);
+            blocks.add(Blocks.OAK_LOG);
+            blocks.add(Blocks.OAK_FENCE);
+            blocks.add(Blocks.OAK_STAIRS);
+        }
+        if (tier >= 3) {
+            blocks.add(Blocks.COBBLESTONE);
+        }
         return blocks;
     }
 
