@@ -34,7 +34,7 @@ shot() {
     note "  shot $1 ${size} 字节"
 }
 crop() {
-    local src="$1" dst="$2" x="$3" y="$4" w="$5" h="$6" scale="$7"
+    local src="$1" dst="$2" x="$3" y="$4" w="$5" h="$6" scale="$7" resample="${8:-nearest}"
     [ "$w" -lt 8 ] && w=8
     [ "$h" -lt 8 ] && h=8
     [ "$x" -lt 0 ] && { w=$((w + x)); x=0; }
@@ -42,7 +42,7 @@ crop() {
     [ $((x + w)) -gt 854 ] && w=$((854 - x))
     [ $((y + h)) -gt 480 ] && h=$((480 - y))
     note "  特写 $dst 裁 $x,$y,$w,$h ×$scale"
-    python3 "$CROP_PY" --in "$OUT/$src" --out "$OUT/$dst" --rect "$x,$y,$w,$h" --scale "$scale" >>"$RESULT" 2>&1 || note "  【失败】裁 $dst"
+    python3 "$CROP_PY" --in "$OUT/$src" --out "$OUT/$dst" --rect "$x,$y,$w,$h" --scale "$scale" --filter "$resample" >>"$RESULT" 2>&1 || note "  【失败】裁 $dst"
 }
 
 dom_box() {
@@ -129,6 +129,10 @@ start_client
 # ---- 段 B：进沙盘 + 铺三城 + 选第一座城（#panel 出真值） ----
 note "---- 段 B：进沙盘 + 铺三城 + 选中城市 ----"
 enter_sandbox
+# yumoai 的聊天 HUD：引擎没启动时一直铺一块 320×104 的深色空板（压在左下角），
+# 不归本仓库画。得进游戏之后再关（不进世界回 not_in_game），照 pixel-bands.sh 先例。
+cli "/yumoai hud off"
+sleep 1
 srv "/worldbox setup three $SEED"
 sleep 8
 srv "/worldbox setup go"
@@ -150,13 +154,16 @@ dom_css 01 "background-color" "#chip-phase"
 dom_css 01 "background-color" "#chip-speed"
 dom_css 01 "border-radius" "#log-handle"
 dom_css 01 "font-family" "#log-title-text"
+dom_css 01 "font-size" "#log-title-text"
+dom_css 01 "font-size" "#day-0"
 dom_css 01 "mask-image" "#eventlog"
 dom_css 01 "backdrop-filter" "#eventlog"
 dom_css 01 "background-color" "#eventlog"
 dom_css 01 "border-radius" "#row-0"
 dom_css 01 "border" "#row-0"
 shot "01-hud-skin.png"
-crop "01-hud-skin.png" "01b-hud-skin-closeup.png" 0 0 240 170 4
+# 文字特写用双线性放大（最近邻会把 13px 汉字放大成 3×3 方块，看着像马赛克）
+crop "01-hud-skin.png" "01b-hud-skin-closeup.png" 0 0 240 170 3 smooth
 
 # ---- 段 D：事件日志气泡（拖动前基线） ----
 note "---- 段 D：事件日志气泡（拖动前） ----"
@@ -167,7 +174,7 @@ dom_css 02 "border-radius" "#row-0"
 LOG_BOX=$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null)
 read -r lx ly lw lh <<<"${LOG_BOX:-6 160 176 106}"
 shot "02-log-before-drag.png"
-crop "02-log-before-drag.png" "02b-log-closeup.png" "$((lx - 6))" "$((ly - 6))" "$((lw + 12))" "$((lh + 12))" 4
+crop "02-log-before-drag.png" "02b-log-closeup.png" "$((lx - 6))" "$((ly - 6))" "$((lw + 12))" "$((lh + 12))" 3 smooth
 
 # ---- 段 E：按住把手拖到右上（同场景对比） ----
 note "---- 段 E：拖动日志到右上 ----"
@@ -182,7 +189,7 @@ dom_box 03 "#log-handle"
 shot "03-log-after-drag.png"
 LOG3=$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null)
 read -r l3x l3y l3w l3h <<<"${LOG3:-0 0 1 1}"
-crop "03-log-after-drag.png" "03b-log-after-drag-closeup.png" "$((l3x - 6))" "$((l3y - 6))" "$((l3w + 12))" "$((l3h + 12))" 4
+crop "03-log-after-drag.png" "03b-log-after-drag-closeup.png" "$((l3x - 6))" "$((l3y - 6))" "$((l3w + 12))" "$((l3h + 12))" 3 smooth
 
 # ---- 段 F：重开客户端，位置仍在 ----
 note "---- 段 F：重开客户端验证位置记住 ----"
@@ -191,6 +198,8 @@ start_client
 # 重开后的世界换个名字，免得旧存档挡路；位置落在配置里，跟世界无关。
 WORLD="${WORLD}-r"
 enter_sandbox
+cli "/yumoai hud off"
+sleep 1
 srv "/worldbox setup three $SEED"
 sleep 8
 srv "/worldbox setup go"
@@ -203,7 +212,7 @@ dom_css 04 "border-radius" "#row-0"
 shot "04-log-after-restart.png"
 LOG4=$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null)
 read -r l4x l4y l4w l4h <<<"${LOG4:-0 0 1 1}"
-crop "04-log-after-restart.png" "04b-log-after-restart-closeup.png" "$((l4x - 6))" "$((l4y - 6))" "$((l4w + 12))" "$((l4h + 12))" 4
+crop "04-log-after-restart.png" "04b-log-after-restart-closeup.png" "$((l4x - 6))" "$((l4y - 6))" "$((l4w + 12))" "$((l4h + 12))" 3 smooth
 
 note "==== 场景结束 ===="
 vb_timing_summary 2>/dev/null | tee -a "$RESULT" || true

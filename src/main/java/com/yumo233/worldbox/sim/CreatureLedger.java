@@ -631,9 +631,11 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
             if (prey != null && withinReach(creature, prey.x, prey.z)) {
                 prey.health = SimRules.applyHit(prey.health, SimRules.CREATURE_HIT_DAMAGE);
                 if (prey.isDead()) {
-                    remove(prey.id, "被" + creature.species.key() + "吃掉");
-                    sim.emitCreatureKilled(prey, "被" + creature.species.key() + "吃掉",
-                            creature.x, creature.z);
+                    // 死因走语言键（item 372）：捕食物种名由 zh_cn / en_us 翻译，别把 species.key()
+                    // 直接拼进中文串（那样中文界面里会冒出「被wolf吃掉」这种中英混排）。
+                    String cause = "worldbox.log.cause.eaten_by." + creature.species.key();
+                    remove(prey.id, cause);
+                    sim.emitCreatureKilled(prey, cause, creature.x, creature.z);
                     creature.targetCreatureId = 0;
                 }
             }
@@ -662,9 +664,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         }
         creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
         if (creature.isDead()) {
-            sim.emitCreatureKilled(creature, "被士兵打死", city.x, city.z);
+            sim.emitCreatureKilled(creature, "worldbox.log.cause.soldier", city.x, city.z);
             sim.killSoldier(city.id);
-            remove(creature.id, "被士兵打死");
+            remove(creature.id, "worldbox.log.cause.soldier");
         }
     }
 
@@ -905,8 +907,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
                 creature.health = SimRules.applyHit(creature.health, SimRules.CREATURE_HIT_DAMAGE);
             }
             if (creature.isDead()) {
-                sim.emitCreatureKilled(creature, "被守军打死", city.x, city.z);
-                remove(creature.id, "被守军打死");
+                sim.emitCreatureKilled(creature, "worldbox.log.cause.garrison", city.x, city.z);
+                remove(creature.id, "worldbox.log.cause.garrison");
             }
         }
         // 人数刷新后再判一次结果。

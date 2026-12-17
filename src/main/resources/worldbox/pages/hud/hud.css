@@ -2110,7 +2110,7 @@ body.wb-body {
 /* ---- 标题：换装饰性衬线，不再是一块平涂色块 ---- */
 .wb-title,
 .wb-log-title-text {
-    font-family: Georgia, "Songti SC", "SimSun", serif;
+    font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
     letter-spacing: 0.3px;
 }
 
@@ -2221,6 +2221,13 @@ body.wb-body {
     color: var(--wb-color-text-primary);
 }
 
+/* Item 372 修：标题行与「第 N 天」徽标还停在 9px（item 117 遗留）。9px 汉字在放大特写里就是
+   一团方块，也低于设计语言 §3 的正文下限 13px；抬到正文档，字号仍取整数 px。 */
+.wb-log-title,
+.wb-log-day {
+    font-size: var(--wb-font-body);
+}
+
 /* 标题行两个过滤 chip：天蓝=未点亮，薄荷=点亮 */
 .wb-log-chip {
     border: 1px solid var(--wb-color-accent-sky-ink);
@@ -2233,7 +2240,7 @@ body.wb-body {
     background-color: var(--wb-color-accent-mint);
     border-color: var(--wb-color-accent-mint-ink);
 }
-=======
+
 /* ==================== 王座顶栏 + 加冕演出 + 战报演出（Item 373 Phase 2B） ==================== */
 /* 纯客户端只读快照：国号 / 年号 / 在位天数 / 兵·粮·民心（常驻数字只有这三个，不许再添别的读数）。
    位置：右锚 188px（给右侧 #selpanel 的 176px + 6px 贴边留位），顶边 26 与 #panel / #selpanel 同排；

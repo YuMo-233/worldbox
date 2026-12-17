@@ -951,8 +951,8 @@ public final class WorldBoxCommands {
             source.sendSuccess(() -> Component.literal("野兽表里没有 #" + id), false);
             return 1;
         }
-        sim.emitCreatureKilled(creature, "调试指令", creature.x, creature.z);
-        sim.removeCreature(id, "调试指令");
+        sim.emitCreatureKilled(creature, "worldbox.log.cause.debug", creature.x, creature.z);
+        sim.removeCreature(id, "worldbox.log.cause.debug");
         String text = "杀掉了 " + creature.describe() + " · 野兽表剩 " + sim.creatureCount() + " 头";
         WorldBoxMod.LOGGER.info("[worldbox] sim creatures kill: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
