@@ -279,6 +279,9 @@ public interface SimControl extends SimView {
     /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
     void emitDisasterPlague(int deaths, int sick);
 
+    /** 灾害伤亡（Item 317）：从这座城名册里摘 {@code count} 人，返回死者的只读表。 */
+    List<Resident> disasterDeaths(int cityId, int count);
+
     /** 全部成就位（固定条数）。 */
     List<SimAchievement> achievements();
 
