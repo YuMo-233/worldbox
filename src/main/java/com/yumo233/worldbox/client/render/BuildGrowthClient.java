@@ -32,6 +32,8 @@ public final class BuildGrowthClient {
     /** 网格在全部显形后再留这么久，然后淡出。 */
     public static final long GRID_HOLD_MS = 9500L;
     public static final long GRID_FADE_MS = 2500L;
+    /** 上一阶段显示到这个比例，下一阶段才起步。 */
+    private static final double STAGE_GATE = 0.85;
     private static final long LOG_INTERVAL_NANOS = 350_000_000L;
 
     private static BuildGrowth.Report report;
@@ -142,20 +144,22 @@ public final class BuildGrowthClient {
             if (age >= ROAD_START_MS) {
                 a.roadShown = chase(a.roadShown, c.roadRatio(), dtMs / 1200.0);
             }
-            if (age >= WALL_START_MS) {
-                a.wallShown = chase(a.wallShown, c.wallRatio(), dtMs / 1400.0);
-            }
-            if (age >= HOUSE_START_MS) {
-                a.houseShown = chase(a.houseShown, c.houseRatio(), dtMs / 1600.0);
+            // 后一步只在前一步显示到 0.85 后才起步：服务端铺块顺序不保证 道路→围墙→房屋，
+            // 这样画面顺序（网格→道路→围墙→房屋）只由本客户端决定。
+            if (stageOpen(a.roadShown, c.roadRatio(), age, WALL_START_MS)) {
+                a.wallShown = chase(a.wallShown, c.wallRatio(), dtMs / 1000.0);
             }
             List<BuildGrowth.House> houses = c.houses();
             if (a.houseFrac.length != houses.size()) {
                 a.houseFrac = Arrays.copyOf(a.houseFrac, houses.size());
             }
-            for (int i = 0; i < houses.size(); i++) {
-                BuildGrowth.House h = houses.get(i);
-                double target = h.total() <= 0 ? 1.0 : h.placed() / (double) h.total();
-                a.houseFrac[i] = chase(a.houseFrac[i], target, dtMs / 1600.0);
+            if (stageOpen(a.wallShown, c.wallRatio(), age, HOUSE_START_MS)) {
+                a.houseShown = chase(a.houseShown, c.houseRatio(), dtMs / 900.0);
+                for (int i = 0; i < houses.size(); i++) {
+                    BuildGrowth.House h = houses.get(i);
+                    double target = h.total() <= 0 ? 1.0 : h.placed() / (double) h.total();
+                    a.houseFrac[i] = chase(a.houseFrac[i], target, dtMs / 900.0);
+                }
             }
         }
         maybeLog(now);
@@ -180,6 +184,17 @@ public final class BuildGrowthClient {
                     a.gridReveal(now), a.roadShown(), a.wallShown(), a.houseShown(),
                     c.roadRatio(), c.wallRatio(), c.houseRatio()));
         }
+    }
+
+    /** 上一阶段显示够了才放行下一阶段；上一阶段本来就没这类块（目标 0）时隔 2.5 秒放行。 */
+    private static boolean stageOpen(double prevShown, double prevTarget, long age, long startMs) {
+        if (age < startMs) {
+            return false;
+        }
+        if (prevShown >= STAGE_GATE) {
+            return true;
+        }
+        return prevTarget <= 0.001 && age >= startMs + 2500L;
     }
 
     private static double chase(double current, double target, double step) {
