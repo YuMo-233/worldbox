@@ -603,11 +603,14 @@ public class M6GameTest {
      */
     private static int countWallBlocks(ServerLevel sandbox, SandboxHeightmap map, City city,
             CityMaterial.Palette palette) {
-        int radius = CityPlots.wallRadius(2);
+        // Item 372 起城墙是沿路网外缘的曲线环，不再贴着方框半径，改成扫内城之外的整圈环带
+        int inner = CityPlots.innerRadius(2) + 1;
+        int outer = CityPlots.wallRadius(2) + 8;
         int count = 0;
-        for (int dz = -radius; dz <= radius; dz++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+        for (int dz = -outer; dz <= outer; dz++) {
+            for (int dx = -outer; dx <= outer; dx++) {
+                int cheb = Math.max(Math.abs(dx), Math.abs(dz));
+                if (cheb < inner || cheb > outer) {
                     continue;
                 }
                 int x = city.x + dx;
@@ -619,7 +622,8 @@ public class M6GameTest {
                 boolean hit = false;
                 for (int y = sandbox.getMaxBuildHeight() - 1; y > sandbox.getMinBuildHeight() && !hit; y--) {
                     BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
-                    if (state.getBlock() == palette.wall().getBlock()
+                    if (state.getBlock() == palette.foundation().getBlock()
+                            || state.getBlock() == palette.wall().getBlock()
                             || state.getBlock() == palette.fence().getBlock()) {
                         hit = true;
                     }

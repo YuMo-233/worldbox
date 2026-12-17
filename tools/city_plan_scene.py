@@ -24,7 +24,8 @@ SHOT_DIR = os.environ.get('VB_SHOT_DIR', os.path.join(OUT, 'shots'))
 LOG_PATH = os.environ.get('VB_RUN_LOG', 'run/client.log')
 WORLD = os.environ.get('CITY_PLAN_WORLD', 'city-plan')
 SEED = int(os.environ.get('CITY_PLAN_SEED', '20261218'))
-CITY_POP = int(os.environ.get('CITY_PLAN_POP', '500'))
+CITY_POP_T1 = int(os.environ.get('CITY_PLAN_POP_T1', '40'))
+CITY_POP_T4 = int(os.environ.get('CITY_PLAN_POP_T4', '900'))
 WAIT_GROW = float(os.environ.get('CITY_PLAN_WAIT', '45'))
 SEA_LEVEL = 66
 BOUND_MIN = 24
@@ -220,6 +221,131 @@ def spot_candidates(anchors):
     return out
 
 
+def load_png(path):
+    data = open(path, 'rb').read()
+    pos = 8
+    idat = b''
+    width = height = bitdepth = colortype = 0
+    while pos < len(data):
+        ln = struct.unpack('>I', data[pos:pos + 4])[0]
+        typ = data[pos + 4:pos + 8]
+        chunk = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b'IHDR':
+            width, height, bitdepth, colortype = struct.unpack('>IIBB', chunk[:10])
+        elif typ == b'IDAT':
+            idat += chunk
+        elif typ == b'IEND':
+            break
+    bpp = 3 if colortype == 2 else 4
+    raw = zlib.decompress(idat)
+    stride = width * bpp
+    rows = []
+    prev = bytearray(stride)
+    off = 0
+    for _ in range(height):
+        ft = raw[off]
+        off += 1
+        line = bytearray(raw[off:off + stride])
+        off += stride
+        if ft == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 0xFF
+        elif ft == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 0xFF
+        elif ft == 3:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+        elif ft == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 0xFF
+        rows.append(line)
+        prev = line
+    return width, height, bpp, rows
+
+
+def built_pixel(r, g, b):
+    lum = (r * 299 + g * 587 + b * 114) // 1000
+    if lum < 22:
+        return False
+    if g > r + 12 and g > b + 18:
+        return False
+    if b > r + 15 and b > g + 5:
+        return False
+    return True
+
+
+def shape_stats(path):
+    """城外/城内人工方块（非草非天）的像素轮廓：面积、包围盒、填满率、四角占用。"""
+    try:
+        width, height, bpp, rows = load_png(path)
+    except Exception:
+        return {}
+    mask = bytearray(width * height)
+    minx, miny, maxx, maxy = width, height, -1, -1
+    count = 0
+    for y in range(height):
+        line = rows[y]
+        base = y * width
+        for x in range(0, width):
+            i = x * bpp
+            if not built_pixel(line[i], line[i + 1], line[i + 2]):
+                continue
+            mask[base + x] = 1
+            count += 1
+            if x < minx:
+                minx = x
+            if x > maxx:
+                maxx = x
+            if y < miny:
+                miny = y
+            if y > maxy:
+                maxy = y
+    if count < 50 or maxx < minx:
+        return {'built': count}
+    bw = maxx - minx + 1
+    bh = maxy - miny + 1
+    bbox_area = bw * bh
+    cw = max(4, int(bw * 0.18))
+    ch = max(4, int(bh * 0.18))
+    corners = [(minx, miny), (maxx - cw, miny), (minx, maxy - ch), (maxx - cw, maxy - ch)]
+    corner_sum = 0
+    for cx0, cy0 in corners:
+        c = 0
+        for y in range(cy0, min(cy0 + ch, height)):
+            base = y * width
+            for x in range(cx0, min(cx0 + cw, width)):
+                if mask[base + x]:
+                    c += 1
+        corner_sum += c / max(1, cw * ch)
+    cw2 = max(4, int(bw * 0.36))
+    ch2 = max(4, int(bh * 0.36))
+    cx0 = minx + (bw - cw2) // 2
+    cy0 = miny + (bh - ch2) // 2
+    center = 0
+    for y in range(cy0, min(cy0 + ch2, height)):
+        base = y * width
+        for x in range(cx0, min(cx0 + cw2, width)):
+            if mask[base + x]:
+                center += 1
+    center_density = center / max(1, cw2 * ch2)
+    return {
+        'built': count,
+        'bbox': [minx, miny, bw, bh],
+        'fill': round(count / max(1, bbox_area), 4),
+        'corner_mean': round(corner_sum / 4.0, 4),
+        'center_density': round(center_density, 4),
+    }
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(SHOT_DIR, exist_ok=True)
@@ -263,62 +389,68 @@ def main():
         if pt not in anchors:
             anchors.append(pt)
     log('已有城 %d 座，王国 #%d', len(anchors), polity)
-    found_line = None
-    spot = None
-    tried = 0
-    for cand in spot_candidates(anchors):
-        tried += 1
-        n0 = len(FOUND_OK.findall(read_tail()))
-        pcmd('worldbox sim city found %d %d %d %d' % (cand[0], cand[1], polity, CITY_POP))
-        deadline = time.time() + 1.8
-        line = None
+    def found_city(pop, anchors, tag):
+        for cand in spot_candidates(anchors):
+            n0 = len(FOUND_OK.findall(read_tail()))
+            pcmd('worldbox sim city found %d %d %d %d' % (cand[0], cand[1], polity, pop))
+            deadline = time.time() + 2.0
+            line = None
+            while time.time() < deadline:
+                fresh = [ln for ln in read_tail().splitlines()
+                         if 'sim city found: ' in ln and FOUND_OK.search(ln)]
+                if len(fresh) > n0:
+                    line = fresh[-1].strip()
+                    break
+                time.sleep(0.15)
+            if line:
+                cid = int(FOUND_OK.search(line).group(1))
+                at = re.search(r'@(-?\d+),(-?\d+)', line)
+                spot = (int(at.group(1)), int(at.group(2))) if at else cand
+                log('%s 落城成功：%s', tag, line)
+                anchors.append(spot)
+                return cid, spot, line
+        raise SystemExit('%s 落城失败（试遍候选点）' % tag)
+
+    def wait_growth(cid):
+        deadline = time.time() + WAIT_GROW
+        final = None
         while time.time() < deadline:
-            fresh = [ln for ln in read_tail().splitlines() if 'sim city found: ' in ln and FOUND_OK.search(ln)]
-            if len(fresh) > n0:
-                line = fresh[-1].strip()
+            parsed = parse_reading(latest_growth_line(cid))
+            if parsed and parsed['total'] > 0 and parsed['placed'] == parsed['total'] \
+                    and parsed['house'] >= 0.99 and parsed['road'] >= 0.99 and parsed['wall'] >= 0.99:
+                final = parsed
                 break
-            time.sleep(0.15)
-        if line:
-            spot = cand
-            found_line = line
-            break
-    if not found_line:
-        raise SystemExit('试了 %d 个候选点都落城失败' % tried)
-    log('落城成功（第 %d 个候选点 %s）：%s', tried, spot, found_line)
-    pcmd('worldbox sim speed 0')
-    cid_m = FOUND_OK.search(found_line)
-    city_id = int(cid_m.group(1)) if cid_m else 0
-    at_m = re.search(r'@(-?\d+),(-?\d+)', found_line)
-    if at_m:
-        spot = (int(at_m.group(1)), int(at_m.group(2)))
-    log('新城 #%d @%s', city_id, spot)
+            time.sleep(0.6)
+        if final is None:
+            final = parse_reading(latest_growth_line(cid)) or {}
+        pcmd('worldbox sim speed 0')
+        return final
 
-    # 等建造器把 CityLayout.Plan 铺满（CityPlan 的路网/城墙/临街房都在里面）
-    deadline = time.time() + WAIT_GROW
-    final = None
-    while time.time() < deadline:
-        parsed = parse_reading(latest_growth_line(city_id))
-        if parsed and parsed['total'] > 0 and parsed['placed'] == parsed['total'] \
-                and parsed['house'] >= 0.99 and parsed['road'] >= 0.99 and parsed['wall'] >= 0.99:
-            final = parsed
-            break
-        time.sleep(0.6)
-    if final is None:
-        final = parse_reading(latest_growth_line(city_id)) or {}
-    log('铺设读数：%s', final)
-
-    pcmd('worldbox build info %d' % city_id)
-    time.sleep(1.2)
-    info_line = None
-    for line in read_tail().splitlines():
-        if 'build info:' in line:
-            info_line = line.strip()
-    base_y = SEA_LEVEL
-    if info_line:
-        m = INFO_HOUSE_Y.search(info_line)
-        if m:
-            base_y = int(m.group(1))
-    log('机位基准地面 y=%d（build info: %s）', base_y, info_line)
+    cities = []
+    for tag, pop in (('tier1', CITY_POP_T1), ('tier4', CITY_POP_T4)):
+        cid, spot, line = found_city(pop, anchors, tag)
+        pcmd('worldbox sim speed 0')
+        final = wait_growth(cid)
+        log('%s 铺设读数：%s', tag, final)
+        pcmd('worldbox build info %d' % cid)
+        time.sleep(1.2)
+        info_line = None
+        for ln in read_tail().splitlines():
+            if 'build info:' in ln:
+                info_line = ln.strip()
+        base_y = SEA_LEVEL
+        if info_line:
+            m = INFO_HOUSE_Y.search(info_line)
+            if m:
+                base_y = int(m.group(1))
+        log('%s #%d @%s 机位基准 y=%d', tag, cid, spot, base_y)
+        cities.append({
+            'tag': tag, 'pop': pop, 'city_id': cid, 'spot': list(spot),
+            'found': line, 'base_y': base_y,
+            'growth_final': final,
+            'growth_final_line': latest_growth_line(cid),
+            'build_info_line': info_line,
+        })
 
     def take(name, cam, tries=3):
         stats = {'error': 'shot-failed'}
@@ -333,6 +465,7 @@ def main():
                 time.sleep(1.0)
                 continue
             stats = png_stats(path)
+            stats['shape'] = shape_stats(path)
             log('%s 第 %d 次：%d 字节 stats=%s', name, attempt + 1, size, stats)
             if size >= 120000 and stats.get('non_black', 0) >= 0.35:
                 stats['file'] = name
@@ -344,37 +477,38 @@ def main():
         stats['attempts'] = tries
         return stats
 
-    overview_cam = {'x': spot[0] + 18.0, 'y': base_y + 78.0, 'z': spot[1] - 104.0, 'yaw': 10.0, 'pitch': 44.0}
-    street_cam = {'x': spot[0] + 0.5, 'y': base_y + 5.0, 'z': spot[1] + 34.0, 'yaw': 180.0, 'pitch': 6.0}
     shots = []
-    shots.append(take('city-plan-overview.png', overview_cam))
-    shots.append(take('city-plan-street.png', street_cam))
+    for c in cities:
+        tag = c['tag']
+        cx0, cz0 = c['spot']
+        # 两座城用同一套机位偏移，像素大小可直接对比（同一比例尺）
+        overview_cam = {'x': cx0 + 18.0, 'y': c['base_y'] + 130.0, 'z': cz0 - 60.0,
+                        'yaw': 10.0, 'pitch': 64.0}
+        street_cam = {'x': cx0 + 0.5, 'y': c['base_y'] + 5.0, 'z': cz0 + 30.0,
+                      'yaw': 180.0, 'pitch': 6.0}
+        ov = take('city-plan-%s-overview.png' % tag, overview_cam)
+        st = take('city-plan-%s-street.png' % tag, street_cam)
+        shots.append(ov)
+        shots.append(st)
 
     pcmd('worldbox build status')
     time.sleep(1.2)
     ledger = None
-    for line in read_tail().splitlines():
-        if 'build status:' in line:
-            ledger = line.strip()
+    for ln in read_tail().splitlines():
+        if 'build status:' in ln:
+            ledger = ln.strip()
     report = {
         'scene': 'worldbox/city-plan',
         'world': WORLD,
         'seed': SEED,
-        'population': CITY_POP,
-        'found': found_line,
-        'city_id': city_id,
-        'spot': list(spot),
-        'base_y': base_y,
-        'growth_final': final,
-        'growth_final_line': latest_growth_line(city_id),
-        'build_info_line': info_line,
+        'cities': cities,
         'ledger_line': ledger,
         'shots': shots,
     }
     for target in (os.path.join(SHOT_DIR, 'readings.json'), os.path.join(OUT, 'readings.json')):
         with open(target, 'w', encoding='utf-8') as handle:
             json.dump(report, handle, ensure_ascii=False, indent=1)
-    log('两张图拍完，readings.json 已落档')
+    log('四张图拍完，readings.json 已落档')
     return 0
 
 

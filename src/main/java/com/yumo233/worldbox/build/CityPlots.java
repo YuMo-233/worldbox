@@ -31,7 +31,7 @@ public final class CityPlots {
     /** 广场半宽。 */
     public static final int[] PLAZA_HALF = {0, 3, 3, 7, 9};
     /** 农田固定槽位数（按 tier）：tier1 没有田。 */
-    public static final int[] FARM_SLOTS = {0, 0, 4, 6, 8};
+    public static final int[] FARM_SLOTS = {0, 0, 2, 4, 6};
 
     public static final int WALL_RING_GAP = 4;
     public static final int FARM_GAP = 6;
