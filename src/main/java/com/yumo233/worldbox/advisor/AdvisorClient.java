@@ -230,6 +230,14 @@ public final class AdvisorClient {
         return selfPolityId;
     }
 
+    /**
+     * 一句话下令（{@code order} 包的编排层）用的后端：跟参谋工具同一个 {@code SnapshotBackend}，
+     * 走同一条「客户端发包 → 服务端 {@code AiActionService} → 回执」通道，不另开一条。
+     */
+    public static AdvisorTools.Backend orderBackend() {
+        return new SnapshotBackend();
+    }
+
     /** 事件文案：走语言文件，跟左侧日志面板同一套模板。 */
     private static String eventText(EventInfo event) {
         try {

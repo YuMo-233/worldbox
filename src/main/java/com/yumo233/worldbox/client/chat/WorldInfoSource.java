@@ -126,6 +126,11 @@ public final class WorldInfoSource implements ContextSource {
         return aim;
     }
 
+    /** 最近一次拍照记下的取景坐标（没拍过是 {@code null}）；一句话下令拿它当「玩家拍的那张」。 */
+    public static PhotoAim lastAim() {
+        return lastAim;
+    }
+
     // ------------------------------------------------------------------ 客户端主线程
 
     /** 每 tick 刷新一次世界读数。 */
