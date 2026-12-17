@@ -91,13 +91,13 @@ public class Item310WarRoundsGameTest {
         sim.setSettleMinDistance(16);
         int defender = sim.foundPolity("守方", 0xFFFF0000);
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
-        int target = sim.foundCityForce(defender, 100, 100, 1000, "守城");
+        int target = sim.foundCityForce(defender, 100, 100, 100, "守城");
         int spare = sim.foundCityForce(defender, 300, 300, 500, "后城");
         int attackerCity = sim.foundCityForce(attacker, 20, 20, 1000, "攻方城");
         check(target > 0 && spare > 0 && attackerCity > 0, "三座城都要建起来");
 
         sim.setStance(attacker, defender, Stance.WAR);
-        int armyId = sim.spawnArmy(attackerCity, 1000);
+        int armyId = sim.spawnArmy(attackerCity, 100);
         Army army = sim.army(armyId);
         army.x = 100;
         army.z = 100;
@@ -107,7 +107,7 @@ public class Item310WarRoundsGameTest {
 
         List<Battle> battles = sim.drainBattles();
         check(battles.size() == 1, "这一 tick 只该发生一场战斗，实际 " + battles.size());
-        check(battles.get(0).cityCaptured(), "1000 兵打 100 兵的城应当破城");
+        check(battles.get(0).cityCaptured(), "100 兵打 10 兵的城应当破城");
 
         WarState war = sim.warState(attacker, defender);
         check(war != null, "战争进程账应在");
