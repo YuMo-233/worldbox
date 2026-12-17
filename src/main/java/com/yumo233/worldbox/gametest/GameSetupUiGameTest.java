@@ -267,8 +267,11 @@ public class GameSetupUiGameTest {
         GameUiStatePayload idle = GameUiSyncService.payloadFor(server, host, "");
         check(idle.phase() == GameUiStatePayload.PHASE_IDLE,
                 "没开局时阶段应是 idle，实际：" + idle.phase());
-        check(idle.fields().size() == 10,
-                "高级设置要能改全部十条规则，状态包应带十行，实际：" + idle.fields().size() + " 行：" + idle.fields());
+        check(idle.fields().size() == 11,
+                "高级设置十条规则 + 简单档默认游戏模式都要能从状态包读到，应带十一行，实际："
+                        + idle.fields().size() + " 行：" + idle.fields());
+        check("defaultGameMode|spectator".equals(idle.fields().get(10)),
+                "状态包最后一行应是默认游戏模式的当前值，缺省旁观者，实际：" + idle.fields());
         check(idle.ruleLines().size() == 10,
                 "「当前规则」区要显示全部十条规则，实际：" + idle.ruleLines().size() + " 行");
         check(idle.canControl(), "op 玩家应拿到 canControl=true");

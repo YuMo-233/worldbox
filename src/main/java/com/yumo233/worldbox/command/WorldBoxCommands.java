@@ -534,8 +534,10 @@ public final class WorldBoxCommands {
         int surface = sandbox.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
         double targetY = Math.min(surface + 40.0, sandbox.getMaxBuildHeight() - 2.0);
 
-        // 先切旁观者再传送：40 格高掉下去也不会摔（旁观者无碰撞、无摔伤）。
-        player.setGameMode(GameType.SPECTATOR);
+        // 进沙盘用开局页选的默认游戏模式（item 364：旁观者/创造，缺省旁观者），不再写死旁观者；
+        // 两种模式都不受摔伤，所以先切模式再传送仍然安全。游玩中玩家自己切模式不在这里管。
+        String defaultMode = GameService.state(source.getServer()).rules().defaultGameMode();
+        player.setGameMode("creative".equals(defaultMode) ? GameType.CREATIVE : GameType.SPECTATOR);
         player.teleportTo(sandbox, params.centerX(), targetY, params.centerZ(), player.getYRot(), player.getXRot());
 
         // 整块棋盘的地形高度图（zlib 压一次）发给这个玩家，客户端拿它建远景网格。
