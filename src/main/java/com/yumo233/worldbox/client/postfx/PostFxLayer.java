@@ -53,7 +53,7 @@ public final class PostFxLayer {
                 chain.resize(lastWidth, lastHeight);
             }
             chain.setUniform("Shock", PostFxState.shock());
-            chain.process(event.getPartialTick());
+            chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);
         } catch (Exception e) {
