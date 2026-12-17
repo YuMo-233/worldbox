@@ -80,6 +80,17 @@ final class ArmyService {
     }
 
     /**
+     * Item 373：急报窗口内、被点名的城城防打折；其余情况一律 1.0 ——
+     * 结果与没接急报时逐位一致（同 seed 同天同格可复现）。
+     */
+    private double strategicAlertFactor(City target) {
+        if (this.state.alertCityId == target.id && this.state.day <= this.state.alertUntilDay) {
+            return SimRules.STRATEGIC_ALERT_DEFENSE_FACTOR;
+        }
+        return 1.0d;
+    }
+
+    /**
      * 一场战斗的结算。攻方 = 军队，守方 = 城的驻军（城墙加成 30%/道）。
      * 扰动取自 {@code new Random(SimRules.mix(seed, day, x, z))}，同一天同一格结果固定。
      *
@@ -112,7 +123,8 @@ final class ArmyService {
         double attack = army.strength * attackJitter * attackerBonuses.attackMultiplier();
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
                 * defendJitter * defenderBonuses.defenseMultiplier()
-                * SimRules.defenseMultiplier(target.policy);
+                * SimRules.defenseMultiplier(target.policy)
+                * strategicAlertFactor(target);
 
         int attackerLosses;
         int defenderLosses;

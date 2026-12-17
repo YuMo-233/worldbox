@@ -293,6 +293,21 @@ public final class SimRules {
     /** 攻击力的随机扰动幅度（±20%），用 {@code new Random(seed ^ day ^ x ^ z)} 算。 */
     public static final double COMBAT_JITTER = 0.20d;
 
+    /** Item 373：两封急报之间至少隔这么多天，免得刷屏。 */
+    public static final long STRATEGIC_ALERT_COOLDOWN_DAYS = 7L;
+
+    /** Item 373：急报生效窗口天数（含当天），窗口内守城方城防打折。 */
+    public static final int STRATEGIC_ALERT_WINDOW_DAYS = 5;
+
+    /** Item 373：急报窗口内守城方城防系数（0.5 = 城防减半，攻方更容易破城）。 */
+    public static final double STRATEGIC_ALERT_DEFENSE_FACTOR = 0.5d;
+
+    /** Item 373：急报候选的最低价值，低于这个数不值得报。 */
+    public static final int STRATEGIC_ALERT_MIN_VALUE = 40;
+
+    /** Item 373：驻军低于这个数的城算「弱城」，值得报。 */
+    public static final int STRATEGIC_ALERT_WEAK_TROOPS = 20;
+
     /** 至少这么多兵才能下攻击令（不然派 1 个人出去是送死，也容易刷小军队）。 */
     public static final int ATTACK_MIN_STRENGTH = 5;
 

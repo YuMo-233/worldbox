@@ -79,6 +79,7 @@ public final class MapLayerHud {
         writtenKey = wanted;
         writeLine(label);
         writeLegend(rows);
+        logStrategicPoints(snapshot, mode);
     }
 
     /** 拆掉整份文档（HUD 关掉、退出沙盘、断开连接时调）。 */
@@ -186,6 +187,23 @@ public final class MapLayerHud {
             ColorBlindAid.LineStyle style = row.lineStyle();
             preview.setTextContent(style == ColorBlindAid.LineStyle.NONE ? style.glyph()
                     : style.glyph() + " " + style.label());
+        }
+    }
+
+    /**
+     * Item 373：战略档的逐点读数（门禁按 {@code point=} 行数点）。
+     *
+     * <p>点和图例同源（{@link MapLayerOverlay#points}），切档那一帧读一次就够。
+     */
+    private static void logStrategicPoints(SimSnapshot snapshot, MapLayerMode mode) {
+        if (mode != MapLayerMode.STRATEGIC) {
+            return;
+        }
+        List<MapLayerOverlay.Point> points = MapLayerOverlay.points(snapshot);
+        WorldBoxMod.LOGGER.info("[map-layer] mode=strategic points={}", points.size());
+        for (MapLayerOverlay.Point point : points) {
+            WorldBoxMod.LOGGER.info("[map-layer] point id={} kind={} name={} x={} z={} value={}",
+                    point.cityId(), point.kind().name(), point.name(), point.x(), point.z(), point.value());
         }
     }
 

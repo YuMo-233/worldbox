@@ -204,6 +204,9 @@ public final class ViewCommands {
                         .then(Commands.literal("war")
                                 .executes(context -> mapLayer(context.getSource(),
                                         com.yumo233.worldbox.client.ui.MapLayerMode.WAR)))
+                        .then(Commands.literal("strategic")
+                                .executes(context -> mapLayer(context.getSource(),
+                                        com.yumo233.worldbox.client.ui.MapLayerMode.STRATEGIC)))
                         .then(Commands.literal("cycle").executes(context -> mapLayerCycle(context.getSource()))))
                 // Item 308 色盲辅助：不靠色相、只靠线型分辨疆域。不带参数只报当前状态。
                 .then(Commands.literal("colorblind")
@@ -676,9 +679,12 @@ public final class ViewCommands {
     }
 
     /**
-     * {@code /worldbox view maplayer [kingdom|alliance|war]}（Item 218）：切疆域图层。
+     * {@code /worldbox view maplayer [kingdom|alliance|war|strategic]}（Item 218 / 373）：切图层。
      *
      * <p>不带参数只报当前档；切档是<b>客户端</b>状态，改完立刻打一行读数（回执 + 日志），
+     * 战略档列出「此刻值得看的城」（都城 / 前线 / 粮仓，急报命中的排最前）。
+     * <p>战略档的图例不是外交表而是据点名册（{@code MapLayerOverlay}），
+     * 所以这一档不换疆域色、只换图例。</p>
      * 下一帧重建疆域几何、换上新颜色。默认 {@code kingdom}，画面与加图层之前逐像素一致。</p>
      */
     private static int mapLayer(CommandSourceStack source, com.yumo233.worldbox.client.ui.MapLayerMode mode) {
@@ -696,7 +702,7 @@ public final class ViewCommands {
         return 1;
     }
 
-    /** {@code /worldbox view maplayer cycle}：王国色 → 联盟 → 战争 → 王国色。 */
+    /** {@code /worldbox view maplayer cycle}：王国色 → 联盟 → 战争 → 战略 → 王国色。 */
     private static int mapLayerCycle(CommandSourceStack source) {
         return mapLayer(source, com.yumo233.worldbox.client.ui.MapLayerMode.cycle());
     }

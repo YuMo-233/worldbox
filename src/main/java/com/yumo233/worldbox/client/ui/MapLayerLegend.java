@@ -11,7 +11,7 @@ import com.yumo233.worldbox.net.SimSnapshot;
 /**
  * 图层图例的名册（纯逻辑，不碰 DOM、不碰 AUI）。
  *
- * <p>两个档各有一行一种：</p>
+ * <p>每个档各有一套行：</p>
  * <ul>
  *   <li>{@link MapLayerMode#ALLIANCE}：一项 = 一条<b>快照里带真名、且有成员在场</b>的联盟。名字取
  *       {@code 快照.AllianceInfo.name()} 本体（服务端结盟时定下、可改名的那一个），
@@ -64,9 +64,13 @@ public final class MapLayerLegend {
         if (snapshot == null || colors == null) {
             return List.of();
         }
-        return colors.mode() == MapLayerMode.WAR
-                ? warRows(snapshot, colors)
-                : allianceRows(snapshot, colors);
+        if (colors.mode() == MapLayerMode.WAR) {
+            return warRows(snapshot, colors);
+        }
+        if (colors.mode() == MapLayerMode.STRATEGIC) {
+            return strategicRows(snapshot);
+        }
+        return allianceRows(snapshot, colors);
     }
 
     /** 联盟档：一条在场的联盟一行，色块是成员此刻在图上的颜色。 */
@@ -93,6 +97,24 @@ public final class MapLayerLegend {
             rows.add(new Row(entry.getKey(), names.get(entry.getKey()),
                     MapLayerColors.legendColor(colors, entry.getValue()), 0,
                     ColorBlindAid.styleOf(entry.getValue(), snapshot)));
+        }
+        return rows;
+    }
+
+    /**
+     * 战略档（Item 373）：一个据点一行，名字是「档位 + 城名 + 战略价值」，色块是这一档位的固定色。
+     *
+     * <p>名字不拿政体名顶替、价值不拿人口顶替 —— 和急报那条事件里的参数同源，
+     * 两边数值对不上会一眼看出来。</p>
+     */
+    private static List<Row> strategicRows(SimSnapshot snapshot) {
+        List<MapLayerOverlay.Point> points = MapLayerOverlay.points(snapshot);
+        List<Row> rows = new ArrayList<>(points.size());
+        int n = 1;
+        for (MapLayerOverlay.Point point : points) {
+            rows.add(new Row(n, point.label(), MapLayerOverlay.colorOf(point.kind()), 0,
+                    ColorBlindAid.LineStyle.NONE));
+            n++;
         }
         return rows;
     }

@@ -48,5 +48,7 @@ public enum SimEventKind {
     /** 天灾：一场地震（Item 317）。params 依次是半径、强度、死亡人数、震毁的建筑格数。 */
     DISASTER_QUAKE,
     /** 天灾：瘟疫当天结算（Item 317）。params 依次是当天死亡人数、还在病中的人数。 */
-    DISASTER_PLAGUE
+    DISASTER_PLAGUE,
+    /** Item 373：战略急报（客户端按 value 排序取点）。params 依次是城名、战略价值、剩余天数。 */
+    STRATEGIC_ALERT
 }

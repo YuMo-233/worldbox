@@ -22,6 +22,7 @@
   "worldbox.log.disaster_fire": "一场大火（半径 %s）：\u00a76死 %s 人\u00a7r，烧掉可燃方块 %s 格",
   "worldbox.log.disaster_quake": "一场地震（半径 %s，强度 %s）：\u00a76死 %s 人\u00a7r，震毁建筑 %s 格",
   "worldbox.log.disaster_plague": "瘟疫夺走 \u00a76%s 人\u00a7r 的命，还有 %s 人在病中",
+  "worldbox.log.strategic_alert": "急报：%s 守备空虚（价值 %s），%s 天内可攻",
 
   "worldbox.panel.title": "选中信息",
   "worldbox.panel.city": "城市",
@@ -85,6 +86,7 @@
   "worldbox.layer.kingdom": "王国色（默认）",
   "worldbox.layer.alliance": "联盟",
   "worldbox.layer.war": "战争",
+  "worldbox.layer.strategic": "战略据点",
   "worldbox.hud.off.hint": "HUD 已隐藏：输入 /worldbox ui hud on 可以开回来",
   "worldbox.hud.screen.key": "界面开着时按键不响应：先按 Esc 关掉界面",
   "worldbox.hud.speed.host_only": "只有房主能改速度",
