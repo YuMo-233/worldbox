@@ -22,6 +22,8 @@
   方法，以及 `interface` 里声明的方法（Java 接口方法隐式 public）。构造器、字段不计。
 - 方法被包外使用 = 该外部文件导入了这个方法所属的 sim 类型，且文件正文里出现
   `方法名(` 调用形态。属文本级判定，用作契约盘点，不替代编译期检查。
+- 口径 v2：`sim.internal.*` 与 `src/test` 下的 sim 类型不进「公开面」「候选可收口」两段。
+- 口径 v2：`record`/`enum`/`interface` 的声明行不算方法；`@SubscribeEvent` 标注的方法算框架驱动，不算候选。
 
 用法：
 
@@ -39,6 +41,9 @@ from collections import defaultdict
 SIM_PREFIX = "com.yumo233.worldbox.sim"
 ROOT_PKG = "com.yumo233.worldbox"
 GAMETEST_PKG = "com.yumo233.worldbox.gametest"
+
+# 内部实现包：sim 约定里 sim.internal.* 不属于对外表面（口径 v2）。
+INTERNAL_PREFIX = SIM_PREFIX + ".internal"
 
 IMPORT_RE = re.compile(r"^import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;", re.M)
 # 全限定名（FQN）引用：正文里直接写 com.yumo233.worldbox.<pkg>.X，不经 import。
@@ -114,11 +119,22 @@ def innermost_containing(types: list, pos: int):
     return best
 
 
+def is_annotated_subscribe(text: str, pos: int) -> bool:
+    """pos 处的声明是否带 @SubscribeEvent（注解与方法之间不得夹杂块/语句终结符）。"""
+    idx = text.rfind("@SubscribeEvent", 0, pos)
+    if idx == -1:
+        return False
+    between = text[idx + len("@SubscribeEvent"):pos]
+    return "{" not in between and "}" not in between and ";" not in between
+
+
 def parse_types(src: str, pkg: str, file_rel: str) -> list:
     text = strip_literals(src)
     types = []
+    type_decl_spans = []          # (类型简单名, 关键字起点, 声明名终点)，用于识别「声明行误算方法」
     for m in TYPE_RE.finditer(text):
         kind, name = m.group(1), m.group(2)
+        type_decl_spans.append((name, m.start(), m.end()))
         body_start = text.find("{", m.end())
         if body_start == -1:
             body_start = body_end = m.end()
@@ -138,25 +154,43 @@ def parse_types(src: str, pkg: str, file_rel: str) -> list:
             "body_start": body_start,
             "body_end": body_end,
             "methods": set(),
+            "subscribe_methods": set(),      # @SubscribeEvent 框架回调，不算候选
+            "declaration_members": set(),    # 实为嵌套类型声明、被误算成方法的条目
             "depth": (0 if enclosing is None else enclosing["depth"] + 1),
         })
+
+    def is_type_decl_at(name: str, start: int, end: int) -> bool:
+        # 该 (name, 位置) 是否正落在一条 record/enum/interface/class NAME 声明里。
+        return any(nm == name and start <= s < end for nm, s, _e in type_decl_spans)
+
     # 类/枚举/record：显式 public 方法归属最内层类型。
     for m in PUBLIC_METHOD_RE.finditer(text):
-        if m.group(1) in KEYWORDS:
+        name = m.group(1)
+        if name in KEYWORDS:
             continue
         owner = innermost_containing(types, m.start())
-        if owner is not None:
-            owner["methods"].add(m.group(1))
+        if owner is None:
+            continue
+        owner["methods"].add(name)
+        if is_type_decl_at(name, m.start(), m.end()):
+            owner["declaration_members"].add(name)
+        if is_annotated_subscribe(text, m.start()):
+            owner["subscribe_methods"].add(name)
     # 接口：接口体里声明的方法归属该接口。
     for t in types:
         if t["kind"] != "interface":
             continue
-        body = text[t["body_start"]:t["body_end"]]
+        base = t["body_start"]
+        body = text[base:t["body_end"]]
         for m in INTERFACE_METHOD_RE.finditer(body):
             name = m.group(1)
             if name in KEYWORDS:
                 continue
             t["methods"].add(name)
+            if is_type_decl_at(name, base + m.start(), base + m.end()):
+                t["declaration_members"].add(name)
+            if is_annotated_subscribe(text, base + m.start()):
+                t["subscribe_methods"].add(name)
     return types
 
 
@@ -194,6 +228,11 @@ def classify_package(pkg: str) -> str:
 
 def is_sim_pkg(pkg: str) -> bool:
     return pkg == SIM_PREFIX or pkg.startswith(SIM_PREFIX + ".")
+
+
+def is_internal_pkg(pkg: str) -> bool:
+    """sim.internal.* 内部实现包，不计入公开面与候选可收口。"""
+    return pkg == INTERNAL_PREFIX or pkg.startswith(INTERNAL_PREFIX + ".")
 
 
 def split_fqn_reference(text: str):
@@ -283,6 +322,7 @@ def main() -> int:
 
         if is_sim_pkg(pkg):
             for t in parse_types(src, pkg, file_rel):
+                t["is_test"] = is_test
                 sim_types[t["qualified"]] = t
                 sim_qualified_by_simple[t["simple"]].append(t["qualified"])
                 if not is_test:
@@ -415,7 +455,9 @@ def main() -> int:
 
     sim_public_type_count = sum(
         1 for info in sim_types.values()
-        if importer_pkgs_by_type.get(info["qualified"])
+        if not info["is_test"]
+        and not is_internal_pkg(info["package"])
+        and importer_pkgs_by_type.get(info["qualified"])
     )
 
     out = []
@@ -531,6 +573,8 @@ def main() -> int:
     out.append("type | kind | public_methods | imported_by_pkgs | importer_files | used_outside")
     for qualified in sorted(sim_types):
         info = sim_types[qualified]
+        if info["is_test"] or is_internal_pkg(info["package"]):
+            continue
         out.append(
             f"{qualified} | {info['kind']} | {len(info['methods'])} | "
             f"{', '.join(sorted(importer_pkgs_by_type.get(qualified, set()))) or '-'} | "
@@ -543,7 +587,12 @@ def main() -> int:
     out.append("type.method")
     for qualified in sorted(sim_types):
         info = sim_types[qualified]
+        if info["is_test"] or is_internal_pkg(info["package"]):
+            continue
+        skip = info["declaration_members"] | info["subscribe_methods"]
         for m in sorted(info["methods"] - used_methods_by_type.get(qualified, set())):
+            if m in skip:
+                continue
             out.append(f"{qualified}.{m}")
     out.append("")
 
