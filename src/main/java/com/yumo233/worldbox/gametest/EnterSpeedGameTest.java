@@ -9,6 +9,7 @@ import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.command.EnterSpeedPolicy;
 import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
@@ -54,7 +55,7 @@ public class EnterSpeedGameTest {
                     "enter 应落默认档 " + GameRules.GLOBAL_SPEED_DEFAULT + "，实际是 " + sim.speed());
             String receipt = String.join("\n", source.recorder().messages());
             GameTestSupport.check(receipt.contains("已进入世界盒子沙盘")
-                            && receipt.contains("速度") && receipt.contains("500 ms"),
+                            && receipt.contains("速度") && receipt.contains(EnterSpeedPolicy.describe(GameRules.GLOBAL_SPEED_DEFAULT)),
                     "enter 回执没说清当前速度，实际是：" + receipt);
             GameTestSupport.logLine("item323.enter_from_zero", "speed=" + sim.speed() + " receipt=" + receipt);
             helper.succeed();
