@@ -4,8 +4,8 @@ import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.net.SetupGridPayload;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -84,7 +84,7 @@ public final class SetupSyncService {
         if (!session.selecting()) {
             return SetupGridPayload.off();
         }
-        SandboxSim sim = SimHost.get(server);
+        SimView sim = SimHost.get(server);
         if (sim == null) {
             return SetupGridPayload.off();
         }
