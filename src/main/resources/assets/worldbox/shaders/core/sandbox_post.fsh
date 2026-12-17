@@ -230,9 +230,11 @@ void main() {
     // （0.86 / 1.0 / 1.12），不再把地形映射到写死的调色板槽；
     // 近景段（q=0）直出艺术缓冲原色。中间值从原色直接线性过渡到最终平均色，
     // 不经过 tone（否则过渡到一半会先染上中间槽的绿色再褪回去）。
-    vec3 avg = vec3(TerrainColors[best * 3], TerrainColors[best * 3 + 1], TerrainColors[best * 3 + 2]);
-    float dithered = DitherOff == 1 ? 1.0
-            : (slot < baseSlot ? 0.86 : (slot > baseSlot ? 1.12 : 1.0));
+    // Item 372：逐格群系 tint 已经烘焙进顶点色 color（草=贴图平均色×群系草色/255），
+    // 不能再拿固定的 TerrainColors[best] 把它盖掉，否则俯瞰段会把群系色差抹平。
+    // 取 avg = color，抖动系数固定 1.0，俯瞰段原样输出带群系 tint 的格子色。
+    vec3 avg = color;
+    float dithered = 1.0;
     // 近黑像素（darkVoid）在这里也保持原色：俯瞰段不换成地形平均色，后面的领土叠加照旧
     vec3 base = darkVoid ? color : mix(color, avg * dithered, q);
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。

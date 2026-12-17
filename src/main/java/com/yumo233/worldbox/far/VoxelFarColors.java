@@ -23,10 +23,17 @@ public final class VoxelFarColors {
     private static final class Palette {
         final int[] terrain;
         final int water;
+        /** GRASS/FOREST 档的贴图平均色（0xRRGGBB），其余档 -1；没有贴图色时整组为 null。 */
+        final int[] tintBase;
 
         Palette(int[] terrain, int water) {
+            this(terrain, water, null);
+        }
+
+        Palette(int[] terrain, int water, int[] tintBase) {
             this.terrain = terrain;
             this.water = water;
+            this.tintBase = tintBase;
         }
     }
 
@@ -61,8 +68,27 @@ public final class VoxelFarColors {
         return active.water;
     }
 
+    /**
+     * 第 {@code index} 类地形用来乘群系 tint 的贴图平均色（0xRRGGBB）；
+     * 非草地/森林档或还在默认色表时返回 -1。
+     */
+    public static int tintBase(int index) {
+        int[] bases = active.tintBase;
+        if (bases == null || index < 0 || index >= bases.length) {
+            return -1;
+        }
+        return bases[index];
+    }
+
     /** 用贴图平均色替换活动调色板；值必须是 0xRRGGBB。 */
     public static void install(int[] terrainColors, int waterColor) {
+        install(terrainColors, waterColor, -1, -1);
+    }
+
+    /**
+     * 同上，另外带上草地/森林的贴图平均色（0xRRGGBB，<0 表示这一档不走群系 tint）。
+     */
+    public static void install(int[] terrainColors, int waterColor, int grassTintBase, int forestTintBase) {
         if (terrainColors == null || terrainColors.length < TerrainPalette.COUNT) {
             return;
         }
@@ -70,7 +96,11 @@ public final class VoxelFarColors {
         for (int i = 0; i < TerrainPalette.COUNT; i++) {
             next[i] = terrainColors[i] & 0x00FFFFFF;
         }
-        active = new Palette(next, waterColor & 0x00FFFFFF);
+        int[] bases = new int[TerrainPalette.COUNT];
+        java.util.Arrays.fill(bases, -1);
+        bases[TerrainPalette.GRASS] = grassTintBase >= 0 ? grassTintBase & 0x00FFFFFF : -1;
+        bases[TerrainPalette.FOREST] = forestTintBase >= 0 ? forestTintBase & 0x00FFFFFF : -1;
+        active = new Palette(next, waterColor & 0x00FFFFFF, bases);
         generation++;
     }
 

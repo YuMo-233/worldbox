@@ -116,6 +116,11 @@ public final class VoxelStyle {
         return color(VoxelFarColors.packed(VoxelFarColors.terrain(baseIndex)), factor);
     }
 
+    /** 顶点色按显式 0xRRGGBB 基色乘 f（群系 tint 逐格算出来的基色走这条）。 */
+    public static int ofRgb(int baseRgb, float factor) {
+        return color(VoxelFarColors.packed(baseRgb), factor);
+    }
+
     /**
      * 覆盖色的顶点色：{@code 覆盖色 × f}，<b>不走</b> {@link #color} 的受光窗口夹紧。
      *

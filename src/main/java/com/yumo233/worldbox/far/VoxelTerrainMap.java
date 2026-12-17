@@ -156,6 +156,8 @@ public final class VoxelTerrainMap {
                 }
                 int h = fine ? surface.fineHeight(x, z) : surface.coarseHeight(x, z);
                 int base = surface.colorIndex(x, z);
+                // 群系 tint：草/森林档按这一列的群系草色/叶色乘贴图平均色还原实际渲染色。
+                int baseRgb = VoxelBiomeTint.resolveBase(base, map.biomeGrassAt(x, z), map.biomeFoliageAt(x, z));
                 float sun = VoxelStyle.sun(x, z);
                 float fx1 = x + w;
                 float fz1 = z + d;
@@ -169,7 +171,7 @@ public final class VoxelTerrainMap {
                 int override = surface.overrideIndex(x, z);
                 int topColor = VoxelSurfaceOverride.hasOverride(override)
                         ? VoxelStyle.raw(VoxelSurfaceOverride.color(override), VoxelStyle.TOP * sun)
-                        : VoxelStyle.of(base, VoxelStyle.TOP * sun);
+                        : VoxelStyle.ofRgb(baseRgb, VoxelStyle.TOP * sun);
                 builder.quad(x, z, topFace(x, h, z, fx1, fz1), topColor, topColor, topColor, topColor,
                         centerX, centerZ, hash);
                 counters.cells++;
@@ -203,7 +205,7 @@ public final class VoxelTerrainMap {
                         default -> hzNeg;
                     };
                     float tone = (s <= SIDE_X_NEG ? VoxelStyle.SIDE_X : VoxelStyle.SIDE_Z) * sun;
-                    int color = VoxelStyle.of(base, tone);
+                    int color = VoxelStyle.ofRgb(baseRgb, tone);
                     builder.quad(x, z, wallFace(s, x, z, fx1, fz1, h, neighbor), color, color, color, color,
                             centerX, centerZ, hash);
                     counters.walls++;

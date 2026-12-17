@@ -49,6 +49,10 @@ public final class SandboxHeightmapSender {
     private static short[] decoratedTops;
     private static byte[] decoratedColors;
     private static byte[] decoratedOverrides;
+    /** 装饰层沿用的群系 tint 工作数组（和生成器图同一份，重采时整组换掉）。 */
+    private static byte[] decoratedBiomeIndex;
+    private static int[] decoratedBiomeGrass;
+    private static int[] decoratedBiomeFoliage;
 
     /** 覆盖 id 缓存的边长（跟装饰层同一张图）。 */
     private static int overrideSize;
@@ -118,6 +122,9 @@ public final class SandboxHeightmapSender {
             decoratedTops = null;
             decoratedColors = null;
             decoratedOverrides = null;
+            decoratedBiomeIndex = null;
+            decoratedBiomeGrass = null;
+            decoratedBiomeFoliage = null;
         }
     }
 
@@ -162,6 +169,15 @@ public final class SandboxHeightmapSender {
         int seaLevel = SandboxParams.get().seaLevel();
         SandboxHeightmap base = cacheGet(size, seaLevel,
                 () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
+        if (!base.hasBiomeTint() && SandboxBiomeTints.canSample(sandbox)) {
+            SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(sandbox, base);
+            if (sample != null) {
+                base = base.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
+                synchronized (CACHE_LOCK) {
+                    cached = base;
+                }
+            }
+        }
         return decorate(sandbox, base);
     }
 
@@ -199,8 +215,51 @@ public final class SandboxHeightmapSender {
             decoratedTops = null;
             decoratedColors = null;
             decoratedOverrides = null;
+            decoratedBiomeIndex = null;
+            decoratedBiomeGrass = null;
+            decoratedBiomeFoliage = null;
             clearOverrideCache();
         }
+    }
+
+    /**
+     * 把生成器图与装饰层都换成新的群系 tint（用 {@code /fillbiome} 改过群系之后调用），
+     * 然后广播新高度图。只有服务端主线程能调；采样失败返回 {@code null} 且不改任何状态。
+     */
+    public static SendReport resampleBiomes(ServerLevel sandbox) {
+        if (sandbox == null || !SandboxBiomeTints.canSample(sandbox)) {
+            return null;
+        }
+        synchronized (CACHE_LOCK) {
+            int size = SandboxParams.get().size();
+            int seaLevel = SandboxParams.get().seaLevel();
+            SandboxHeightmap base = cacheGet(size, seaLevel,
+                    () -> SandboxHeightmapFactory.build(sandbox, size, seaLevel));
+            SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(sandbox, base);
+            if (sample == null) {
+                return null;
+            }
+            cached = base.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
+            decorated = null;
+            decoratedBase = null;
+            decoratedVersion = -1L;
+            decoratedTops = null;
+            decoratedColors = null;
+            decoratedOverrides = null;
+            decoratedBiomeIndex = sample.index();
+            decoratedBiomeGrass = sample.grass();
+            decoratedBiomeFoliage = sample.foliage();
+            StringBuilder log = new StringBuilder();
+            for (int i = 0; i < sample.grass().length && i < 8; i++) {
+                if (i > 0) {
+                    log.append(' ');
+                }
+                log.append(String.format("#%06X/#%06X", sample.grass()[i], sample.foliage()[i]));
+            }
+            WorldBoxMod.LOGGER.info("[worldbox] [far-tint] 群系 tint 已重采：调色板 {} 条：{}",
+                    sample.grass().length, log);
+        }
+        return broadcast(sandbox);
     }
 
     private static SendReport sendMap(ServerLevel sandbox, SandboxHeightmap map, List<ServerPlayer> players) {
@@ -253,6 +312,14 @@ public final class SandboxHeightmapSender {
      */
     private static SandboxHeightmap decorate(ServerLevel sandbox, SandboxHeightmap base) {
         return decorate(sandbox, base, mayReadWorld(sandbox));
+    }
+
+    /** 把生成器图上的群系 tint 段原样带到装饰层结果上。 */
+    private static SandboxHeightmap tinted(SandboxHeightmap base, SandboxHeightmap built) {
+        if (base == null || built == null || !base.hasBiomeTint()) {
+            return built;
+        }
+        return built.withBiomeTint(base.copyBiomeIndex(), base.copyBiomeGrass(), base.copyBiomeFoliage());
     }
 
     /**
@@ -331,7 +398,7 @@ public final class SandboxHeightmapSender {
             decoratedTops = topSolid;
             decoratedColors = colors;
             decoratedOverrides = overrides;
-            decorated = new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides);
+            decorated = tinted(base, new SandboxHeightmap(size, seaLevel, topSolid, colors, overrides));
             decoratedBase = base;
             decoratedVersion = version;
             return decorated;
@@ -499,13 +566,13 @@ public final class SandboxHeightmapSender {
                         }
                     }
                     if (System.nanoTime() > deadlineNanos) {
-                        decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
+                        decorated = tinted(base, new SandboxHeightmap(size, seaLevel, tops, colors, overrides));
                         return new Refresh(false, 0, 0, 0);
                     }
                 }
             }
             int[] counted = countOverrides(overrides, rects, size);
-            decorated = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
+            decorated = tinted(base, new SandboxHeightmap(size, seaLevel, tops, colors, overrides));
             return new Refresh(true, counted[0], counted[1], counted[2]);
         }
     }
@@ -522,6 +589,9 @@ public final class SandboxHeightmapSender {
         short[] tops;
         byte[] colors;
         byte[] overrides;
+        byte[] biomeIndex;
+        int[] biomeGrass;
+        int[] biomeFoliage;
         synchronized (CACHE_LOCK) {
             SandboxHeightmap map = map(sandbox);
             size = map.size();
@@ -529,6 +599,9 @@ public final class SandboxHeightmapSender {
             tops = decoratedTops != null ? decoratedTops.clone() : null;
             colors = decoratedColors != null ? decoratedColors.clone() : null;
             overrides = decoratedOverrides != null ? decoratedOverrides.clone() : null;
+            biomeIndex = map.copyBiomeIndex();
+            biomeGrass = map.copyBiomeGrass();
+            biomeFoliage = map.copyBiomeFoliage();
             if (tops == null || colors == null || overrides == null) {
                 // 没有任何补丁（decorate 直接返回生成器图）：照样复制一份再压。
                 tops = new short[map.cellCount()];
@@ -543,7 +616,8 @@ public final class SandboxHeightmapSender {
                 }
             }
         }
-        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors, overrides);
+        SandboxHeightmap snapshot = new SandboxHeightmap(size, seaLevel, tops, colors, overrides,
+                biomeIndex, biomeGrass, biomeFoliage);
         long encodeStart = System.nanoTime();
         byte[] compressed = snapshot.encode();
         long encodeNanos = System.nanoTime() - encodeStart;

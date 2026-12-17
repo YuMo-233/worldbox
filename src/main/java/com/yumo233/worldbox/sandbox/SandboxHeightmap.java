@@ -36,7 +36,9 @@ public final class SandboxHeightmap {
     /** 魔数 {@code 'WBM1'}。 */
     public static final int MAGIC = 0x57424D31;
     /** 当前格式版本（2 = 加了地表覆盖 id 段）。 */
-    public static final short VERSION = 2;
+    public static final short VERSION = 3;
+    /** 版本 2：高度 + 色号 + 地表覆盖 id，没有群系 tint 段。 */
+    public static final short VERSION_2 = 2;
     /** 版本 1：只有高度 + 色号，没有覆盖 id 段。 */
     public static final short VERSION_1 = 1;
     /** 压缩前头部字节数。 */
@@ -47,12 +49,21 @@ public final class SandboxHeightmap {
     private final short[] topSolid;
     private final byte[] colors;
     private final byte[] surfaceOverride;
+    /** 群系 tint 调色板（0xRRGGBB）：每格只存一个字节下标；旧图没有这两组。 */
+    private final int[] biomeGrass;
+    private final int[] biomeFoliage;
+    private final byte[] biomeIndex;
 
     public SandboxHeightmap(int size, int seaLevel, short[] topSolid, byte[] colors) {
         this(size, seaLevel, topSolid, colors, null);
     }
 
     public SandboxHeightmap(int size, int seaLevel, short[] topSolid, byte[] colors, byte[] surfaceOverride) {
+        this(size, seaLevel, topSolid, colors, surfaceOverride, null, null, null);
+    }
+
+    public SandboxHeightmap(int size, int seaLevel, short[] topSolid, byte[] colors, byte[] surfaceOverride,
+                            byte[] biomeIndex, int[] biomeGrass, int[] biomeFoliage) {
         if (size <= 0) {
             throw new IllegalArgumentException("size 必须为正：" + size);
         }
@@ -65,11 +76,31 @@ public final class SandboxHeightmap {
             throw new IllegalArgumentException("覆盖 id 数组长度不对：期望 " + cells
                     + "，实际 " + surfaceOverride.length);
         }
+        boolean hasTint = biomeIndex != null || biomeGrass != null || biomeFoliage != null;
+        if (hasTint) {
+            if (surfaceOverride == null) {
+                // 版本 3 的字节流固定带覆盖段：没设过就补一段全 0（NONE）。
+                surfaceOverride = new byte[cells];
+            }
+            if (biomeIndex == null || biomeGrass == null || biomeFoliage == null
+                    || biomeIndex.length != cells || biomeGrass.length == 0 || biomeGrass.length != biomeFoliage.length
+                    || biomeGrass.length > 256) {
+                throw new IllegalArgumentException("群系 tint 数组不合法");
+            }
+            for (int i = 0; i < cells; i++) {
+                if ((biomeIndex[i] & 0xFF) >= biomeGrass.length) {
+                    throw new IllegalArgumentException("群系下标越界：" + (biomeIndex[i] & 0xFF));
+                }
+            }
+        }
         this.size = size;
         this.seaLevel = seaLevel;
         this.topSolid = topSolid;
         this.colors = colors;
         this.surfaceOverride = surfaceOverride;
+        this.biomeIndex = biomeIndex;
+        this.biomeGrass = biomeGrass;
+        this.biomeFoliage = biomeFoliage;
     }
 
     public int size() {
@@ -116,10 +147,65 @@ public final class SandboxHeightmap {
         return this.surfaceOverride != null;
     }
 
+    /** 这份图带不带群系 tint 段（版本 3 起有）。 */
+    public boolean hasBiomeTint() {
+        return this.biomeIndex != null;
+    }
+
+    /** 这一列的群系调色板下标；没有 tint 段时返回 -1。 */
+    public int biomeIndexAt(int x, int z) {
+        if (this.biomeIndex == null) {
+            return -1;
+        }
+        return this.biomeIndex[z * this.size + x] & 0xFF;
+    }
+
+    /** 这一列所在群系的草色 tint（0xRRGGBB）；没有 tint 段时返回 0。 */
+    public int biomeGrassAt(int x, int z) {
+        int index = biomeIndexAt(x, z);
+        return index < 0 ? 0 : this.biomeGrass[index];
+    }
+
+    /** 这一列所在群系的叶色 tint（0xRRGGBB）；没有 tint 段时返回 0。 */
+    public int biomeFoliageAt(int x, int z) {
+        int index = biomeIndexAt(x, z);
+        return index < 0 ? 0 : this.biomeFoliage[index];
+    }
+
+    /** 群系 tint 调色板条目数；没有 tint 段时为 0。 */
+    public int biomePaletteSize() {
+        return this.biomeGrass == null ? 0 : this.biomeGrass.length;
+    }
+
+    /** 群系下标数组的拷贝；没有 tint 段时为 null。 */
+    public byte[] copyBiomeIndex() {
+        return this.biomeIndex == null ? null : this.biomeIndex.clone();
+    }
+
+    /** 群系草色调色板的拷贝；没有 tint 段时为 null。 */
+    public int[] copyBiomeGrass() {
+        return this.biomeGrass == null ? null : this.biomeGrass.clone();
+    }
+
+    /** 群系叶色调色板的拷贝；没有 tint 段时为 null。 */
+    public int[] copyBiomeFoliage() {
+        return this.biomeFoliage == null ? null : this.biomeFoliage.clone();
+    }
+
+    /** 换一份群系 tint（高度/色号/覆盖 id 原样共享）。 */
+    public SandboxHeightmap withBiomeTint(byte[] biomeIndex, int[] biomeGrass, int[] biomeFoliage) {
+        return new SandboxHeightmap(this.size, this.seaLevel, this.topSolid, this.colors, this.surfaceOverride,
+                biomeIndex, biomeGrass, biomeFoliage);
+    }
+
     /** 压缩前有多少字节（头部 + 每格 3 字节，版本 2 再加每格 1 字节覆盖 id）。G12 报数用。 */
     public int rawByteSize() {
         int perCell = this.surfaceOverride == null ? 3 : 4;
-        return HEADER_BYTES + this.cellCount() * perCell;
+        int bytes = HEADER_BYTES + this.cellCount() * perCell;
+        if (this.biomeIndex != null) {
+            bytes += 2 + this.biomeGrass.length * 6 + this.biomeIndex.length;
+        }
+        return bytes;
     }
 
     /** 整块压一次。返回的字节流可以直接塞进网络包或落盘。 */
@@ -127,8 +213,9 @@ public final class SandboxHeightmap {
         byte[] raw = new byte[this.rawByteSize()];
         ByteBuffer buffer = ByteBuffer.wrap(raw);
         buffer.putInt(MAGIC);
-        // 有覆盖段就写版本 2，没有就写版本 1（保持旧图字节流不变，旧客户端/旧测试照旧能读）。
-        buffer.putShort(this.surfaceOverride == null ? VERSION_1 : VERSION);
+        // 有群系 tint 写版本 3，有覆盖段写版本 2，都没有写版本 1（旧图字节流保持不变）。
+        buffer.putShort(this.biomeIndex != null ? VERSION
+                : this.surfaceOverride == null ? VERSION_1 : VERSION_2);
         buffer.putInt(this.size);
         buffer.putInt(this.seaLevel);
         int row = this.size;
@@ -141,6 +228,20 @@ public final class SandboxHeightmap {
         buffer.put(this.colors, 0, this.colors.length);
         if (this.surfaceOverride != null) {
             buffer.put(this.surfaceOverride, 0, this.surfaceOverride.length);
+        }
+        if (this.biomeIndex != null) {
+            buffer.putShort((short) this.biomeGrass.length);
+            for (int i = 0; i < this.biomeGrass.length; i++) {
+                int grass = this.biomeGrass[i];
+                int foliage = this.biomeFoliage[i];
+                buffer.put((byte) (grass >> 16));
+                buffer.put((byte) (grass >> 8));
+                buffer.put((byte) grass);
+                buffer.put((byte) (foliage >> 16));
+                buffer.put((byte) (foliage >> 8));
+                buffer.put((byte) foliage);
+            }
+            buffer.put(this.biomeIndex, 0, this.biomeIndex.length);
         }
 
         // 等级 6（默认）而不是 9：1024² 的盘压缩后本来就只有两百多 KB，离 1 MB 预算很远，
@@ -193,15 +294,21 @@ public final class SandboxHeightmap {
             throw new IllegalArgumentException("高度图魔数不对：" + Integer.toHexString(magic));
         }
         short version = buffer.getShort();
-        if (version != VERSION && version != VERSION_1) {
+        if (version != VERSION && version != VERSION_2 && version != VERSION_1) {
             throw new IllegalArgumentException("高度图版本不认识：" + version);
         }
         int size = buffer.getInt();
         int seaLevel = buffer.getInt();
         int cells = size * size;
-        boolean hasOverride = version >= VERSION;
-        int expected = HEADER_BYTES + cells * (hasOverride ? 4 : 3);
-        if (size <= 0 || raw.length != expected) {
+        boolean hasOverride = version >= VERSION_2;
+        boolean hasTint = version >= VERSION;
+        int baseBytes = HEADER_BYTES + cells * (hasOverride ? 4 : 3);
+        int paletteCount = 0;
+        if (size > 0 && hasTint && raw.length >= baseBytes + 2) {
+            paletteCount = ((raw[baseBytes] & 0xFF) << 8) | (raw[baseBytes + 1] & 0xFF);
+        }
+        int expected = baseBytes + (hasTint ? 2 + paletteCount * 6 + cells : 0);
+        if (size <= 0 || paletteCount < 1 || paletteCount > 256 || raw.length != expected) {
             throw new IllegalArgumentException("高度图长度对不上：size=" + size + "，长度 " + raw.length);
         }
 
@@ -217,6 +324,24 @@ public final class SandboxHeightmap {
             surfaceOverride = new byte[cells];
             buffer.get(surfaceOverride, 0, cells);
         }
-        return new SandboxHeightmap(size, seaLevel, topSolid, colors, surfaceOverride);
+        int[] biomeGrass = null;
+        int[] biomeFoliage = null;
+        byte[] biomeIndex = null;
+        if (hasTint) {
+            int count = buffer.getShort() & 0xFFFF;
+            if (count != paletteCount) {
+                throw new IllegalArgumentException("群系调色板条目数对不上：" + count);
+            }
+            biomeGrass = new int[count];
+            biomeFoliage = new int[count];
+            for (int i = 0; i < count; i++) {
+                biomeGrass[i] = ((buffer.get() & 0xFF) << 16) | ((buffer.get() & 0xFF) << 8) | (buffer.get() & 0xFF);
+                biomeFoliage[i] = ((buffer.get() & 0xFF) << 16) | ((buffer.get() & 0xFF) << 8) | (buffer.get() & 0xFF);
+            }
+            biomeIndex = new byte[cells];
+            buffer.get(biomeIndex, 0, cells);
+        }
+        return new SandboxHeightmap(size, seaLevel, topSolid, colors, surfaceOverride, biomeIndex,
+                biomeGrass, biomeFoliage);
     }
 }

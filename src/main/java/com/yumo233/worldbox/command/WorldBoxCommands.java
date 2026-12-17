@@ -311,6 +311,8 @@ public final class WorldBoxCommands {
                 .then(gated(EventLogCommands.node()))
                 // ---- 真实树表（Item 332）：取样区 / 服务端真实树读数 ----
                 .then(gated(TreeCommands.node()))
+                // ---- 远景群系染色取证（Item 372）：far-tint reload | probe x z r label ----
+                .then(gated(FarTintCommands.node()))
                 .then(gated(SandboxTravelCommands.node())));
     }
 
