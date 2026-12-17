@@ -9,6 +9,7 @@ import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameRules;
 import com.yumo233.worldbox.game.GameService;
 
@@ -78,8 +79,24 @@ public final class GameCommands {
         return reply(source, GameService.end(source.getServer()));
     }
 
+    /**
+     * {@code /worldbox game next}：要重开一局，先把当前这局结束掉。
+     *
+     * <p>阶段门槛本来在 {@link GameService#next} 里，但它给的是「只有已结束的对局才能开下一局」
+     * 这种只说不行、不说怎么办的话，玩家想重开只能绕去设置界面点「清空重来」——那会把存档
+     * 一起清掉。所以 RUNNING 这一档在这里单独拦：回一句能照做的提示（语言键
+     * {@code worldbox.game.next.running}，中英各一份），说明先 {@code game end} 再 {@code game next}。</p>
+     *
+     * <p>只给提示，不替玩家重开：阶段、沙盘、天数一律不动，重开那一步仍要玩家自己敲。
+     * 别的阶段（IDLE / PLACING / ENDED）照旧交给 {@link GameService#next}，文案不变。</p>
+     */
     private static int next(CommandSourceStack source) {
         if (!HostCheck.requireHostOrGod(source)) {
+            return 0;
+        }
+        if (GameService.phase(source.getServer()) == GamePhase.RUNNING) {
+            WorldBoxMod.LOGGER.info("[worldbox] game next 在 RUNNING 被挡：已回「先 game end 再重开」提示");
+            source.sendFailure(Component.translatable("worldbox.game.next.running"));
             return 0;
         }
         return reply(source, GameService.next(source.getServer()));

@@ -240,6 +240,43 @@ public class GameFramework2GameTest {
         helper.succeed();
     }
 
+    // ------------------------------------------------------------ Item 327
+
+    /**
+     * Item 327：RUNNING 下敲 {@code /worldbox game next} 必须当场给一句能照做的提示。
+     *
+     * <p>钉的是「不许静默无反应」：以前这条命令回的是「只有已结束的对局才能开下一局」，
+     * 只说不行、不说怎么办，玩家想重开只能绕去设置界面点「清空重来」（那会连存档一起清）。
+     * 提示走语言键 {@code worldbox.game.next.running}；服务端的语言表不一定加载到模组那份，
+     * 所以「翻出来的字」和「原样打出来的键名」两种都算有回执。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 900, batch = "item327")
+    public static void game_next_while_running_answers_with_hint(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        freshGame(server);
+        FakeSource op = fakeSource(server, sandbox, 4, false);
+
+        run(server, op, "worldbox game start");
+        GameService.beginRunning(server);
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "开跑后应在 RUNNING，实际：" + GameService.state(server).phase());
+        int roundBefore = GameService.state(server).round();
+
+        String out = run(server, op, "worldbox game next");
+        check(!out.isBlank(), "RUNNING 下 next 必须有回执，实际一个字都没有（静默无反应）");
+        check(out.contains("/worldbox game end") || out.contains("worldbox.game.next.running"),
+                "提示要说清楚先 game end 再 game next，实际：" + out);
+        check(GameService.state(server).phase() == GamePhase.RUNNING,
+                "被拒后阶段应仍是 RUNNING，实际：" + GameService.state(server).phase());
+        check(GameService.state(server).round() == roundBefore,
+                "被拒后局号不该变，前 " + roundBefore + " 后 " + GameService.state(server).round());
+
+        cleanup(server, false);
+        pass("game_next_while_running_answers_with_hint");
+        helper.succeed();
+    }
+
     // ------------------------------------------------------------ G127
 
     /** G127：wildAiPolities=2 开跑后多两个野生王国；=0 一个都不多。 */

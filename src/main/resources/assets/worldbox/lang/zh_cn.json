@@ -448,5 +448,6 @@
   "worldbox.panel.report_none": "选一座城或一支军队，这里就给出折算过程",
   "worldbox.panel.verdict_attack": "攻方赢",
   "worldbox.panel.verdict_defense": "守方赢",
-  "worldbox.panel.verdict_uncertain": "胜负难料"
+  "worldbox.panel.verdict_uncertain": "胜负难料",
+  "worldbox.game.next.running": "对局还在进行中，不能直接开下一局：先执行 /worldbox game end 结束本局（时间会暂停，玩家留在沙盘看结果），再执行 /worldbox game next 重开新的一局。"
 }
