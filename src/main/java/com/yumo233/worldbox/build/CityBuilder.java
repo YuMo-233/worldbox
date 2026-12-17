@@ -21,9 +21,8 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
-import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
@@ -107,7 +106,7 @@ public final class CityBuilder {
         }
         State state = state(server);
         boolean active = state.forcedActive || !sandbox.players().isEmpty();
-        SandboxSim sim = active ? SimHost.get(server) : null;
+        SimView sim = active ? SimHost.get(server) : null;
         tick(server, sandbox, sim, state);
     }
 
@@ -143,8 +142,7 @@ public final class CityBuilder {
     }
 
     /** 跑一帧对账 + 铺方块。测试直接调这个，不用等服务器 tick。 */
-    public static Stats tick(MinecraftServer server, ServerLevel sandbox, SimControl ctl) {
-        SandboxSim sim = (SandboxSim) ctl;
+    public static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim) {
         return tick(server, sandbox, sim, state(server));
     }
 
@@ -167,7 +165,7 @@ public final class CityBuilder {
         budgetOverrideMillis = millis;
     }
 
-    private static Stats tick(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, State state) {
+    private static Stats tick(MinecraftServer server, ServerLevel sandbox, SimView sim, State state) {
         ensurePlateHooked();
         Stats stats = tickCore(server, sandbox, sim, state);
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
@@ -184,7 +182,7 @@ public final class CityBuilder {
         }
     }
 
-    private static Stats tickCore(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, State state) {
+    private static Stats tickCore(MinecraftServer server, ServerLevel sandbox, SimView sim, State state) {
         long start = System.nanoTime();
         long deadline = start + tickBudgetMillis() * 1_000_000L;
         if (!state.loaded) {
@@ -380,7 +378,7 @@ public final class CityBuilder {
 
     // ---------------------------------------------------------------- 对账
 
-    private static void reconcile(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, State state,
+    private static void reconcile(MinecraftServer server, ServerLevel sandbox, SimView sim, State state,
                                   long deadlineNanos) {
         List<City> cities = new ArrayList<>(sim.cities());
         cities.sort(Comparator.comparingInt(c -> c.id));
@@ -454,7 +452,7 @@ public final class CityBuilder {
         if (state == null) {
             return true;
         }
-        SandboxSim sim = SimHost.get(server);
+        SimView sim = SimHost.get(server);
         if (sim != null && state.cities.size() != sim.cities().size()) {
             return false;
         }
@@ -466,7 +464,7 @@ public final class CityBuilder {
         return true;
     }
 
-    private static CityLayout.Plan planCity(ServerLevel level, SandboxSim sim, City city, CityRecord rec) {
+    private static CityLayout.Plan planCity(ServerLevel level, SimView sim, City city, CityRecord rec) {
         int half = CityLayout.wallRadius(city.tier) + 12;
         int seaLevel = SandboxParams.get().seaLevel();
         int size = sim.size();
@@ -489,7 +487,7 @@ public final class CityBuilder {
      * 一座城 151×151 的采样能把一帧拖到 1.3 秒（实测过）。高度图是纯生成器结果，
      * 也天然不受「上一版自己铺的方块」影响，确定性更好。</p>
      */
-    private static SandboxHeightmap heightmap(ServerLevel level, SandboxSim sim, int seaLevel) {
+    private static SandboxHeightmap heightmap(ServerLevel level, SimView sim, int seaLevel) {
         State state = state(level.getServer());
         if (state.heightmap != null) {
             return state.heightmap;
