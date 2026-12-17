@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * 带条件待办的求值规则（G428 ~ G430）。
@@ -202,7 +203,7 @@ class PendingOrdersTest {
     }
 
     /** 等价于 {@code AiActionService.executePending}：照参数调模拟核心并回一句。 */
-    private PendingOrders.Outcome execute(SandboxSim targetSim, PendingOrders.Order order) {
+    private PendingOrders.Outcome execute(SimControl targetSim, PendingOrders.Order order) {
         if (KIND_ORDER_ARMY.equals(order.kind())) {
             targetSim.orderArmy(Integer.parseInt(order.args().get(0)), Integer.parseInt(order.args().get(1)));
             return PendingOrders.Outcome.ok("军队 #" + order.args().get(0) + " 改去城 #" + order.args().get(1));

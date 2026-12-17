@@ -200,6 +200,25 @@ public interface SimControl extends SimView {
     /** 外交院门面（邮件/同盟/附庸台账）。活的模拟核心专有。 */
     DiplomacyOffice diplomacy();
 
+    /** 外交信件的回执：成没成 + 给玩家看的一句人话。 */
+    record MailResult(boolean ok, String message) {
+    }
+
+    /**
+     * 发一封外交信（威胁 / 谈判 / 求和 / 宣战 / 背叛）。行为与
+     * {@link DiplomacyOffice#send} 一致：通牒类立刻生效，其余落进对方信箱等答复。
+     */
+    default MailResult sendMail(int fromPolityId, int toPolityId, MailType type, String note) {
+        DiplomacyOffice.Result result = diplomacy().send(this, fromPolityId, toPolityId, type, note);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** 答复一封信（接受 / 拒绝 / 反提）。行为与 {@link DiplomacyOffice#respond} 一致。 */
+    default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType) {
+        DiplomacyOffice.Result result = diplomacy().respond(this, mailId, responderPolityId, decision, counterType);
+        return new MailResult(result.ok(), result.message());
+    }
+
     /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
     CreatureLedger creatures();
 
