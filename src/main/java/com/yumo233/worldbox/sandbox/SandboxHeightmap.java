@@ -308,7 +308,7 @@ public final class SandboxHeightmap {
             paletteCount = ((raw[baseBytes] & 0xFF) << 8) | (raw[baseBytes + 1] & 0xFF);
         }
         int expected = baseBytes + (hasTint ? 2 + paletteCount * 6 + cells : 0);
-        if (size <= 0 || paletteCount < 1 || paletteCount > 256 || raw.length != expected) {
+        if (size <= 0 || (hasTint && (paletteCount < 1 || paletteCount > 256)) || raw.length != expected) {
             throw new IllegalArgumentException("高度图长度对不上：size=" + size + "，长度 " + raw.length);
         }
 
