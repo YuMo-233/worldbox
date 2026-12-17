@@ -9,6 +9,8 @@ SHOT_DIR="${VB_SHOT_DIR:-$OUT/shots}"
 export VB_OUT_DIR="$OUT"
 export VB_SHOT_DIR="$SHOT_DIR"
 mkdir -p "$OUT" "$SHOT_DIR"
+python3 -m pip install --quiet --disable-pip-version-check numpy pillow
+python3 -c 'import numpy, PIL.Image; print("numpy %s / PIL %s" % (numpy.__version__, PIL.__version__))'
 echo "== 0) 客户端就位 + 平静帧 + 交战帧 =="
 START=$(date -u +%s)
 python3 tools/post_fx_scene.py --port "${VB_PORT:-25599}" 2>&1 | tee "$OUT/scene-run.txt"
