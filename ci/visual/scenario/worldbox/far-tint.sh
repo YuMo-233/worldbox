@@ -9,7 +9,7 @@ SHOT_DIR="${VB_SHOT_DIR:-$OUT/shots}"
 export VB_OUT_DIR="$OUT"
 export VB_SHOT_DIR="$SHOT_DIR"
 mkdir -p "$OUT" "$SHOT_DIR"
-echo "== 0) 客户端就位 + 两块纯草斑块 + 沙漠群系 + 三张图 =="
+echo "== 0) 客户端就位 + 两块纯草斑块 + 沼泽群系 + 三张图 =="
 START=$(date -u +%s)
 python3 tools/far_tint_scene.py 2>&1 | tee "$OUT/scene-run.txt"
 RC=${PIPESTATUS[0]}

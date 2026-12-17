@@ -2,7 +2,7 @@
 """Item 372 云端场景：远景草地群系染色。
 
 流程：新建世界 → 进沙盘 → 关 HUD/面板 → 扫描候选纯草斑块（patchNoise >= 0.43 且地表在草地高度带）
-→ 半径 6 捏平到 topSolid=70 → 铺 grass_block → 对 B 区 fillbiome desert → worldbox far-tint reload
+→ 半径 6 捏平到 topSolid=70 → 铺 grass_block → 对 B 区 fillbiome swamp → worldbox far-tint reload
 → 拍近景草地表面与两张远景俯瞰 → 计算区域平均 RGB 写 readings.json。
 图只落盘不回看；判据交给 far-tint-gate.py。
 """
@@ -25,6 +25,7 @@ SEED = int(os.environ.get("FAR_TINT_SEED", "20261218"))
 TARGET_TOP = 70
 FLAT_RADIUS = 6
 PROBE_R = 4
+BIOME_R = 16
 PROBE_CELLS = (2 * PROBE_R + 1) ** 2
 SEA_LEVEL = 66
 CAM_Y = 430.0
@@ -395,13 +396,17 @@ def main():
     probes_raw.append("B_flat %s" % probes["B_flat"])
     pave_grass(b[0], b[1])
 
-    log("对斑块 B 填沙漠群系…")
+    # 群系要盖得比取样框大得多：远景 2.1 px/格，只填 9 格宽的话取样框里混进邻居 plains 格，
+    # 实测把 26 的通道差压到 16。填到半径 16（33 格 ≈ 70 px）后中心 10x10 取样框全在沼泽内。
+    # 用 swamp 而不是 desert：swamp 草色 #6A7039 与 plains #91BD59 的 G 通道差约 45，
+    # desert #BFB755 只有约 26，远景稀释后沙漠压到 16 就过不了 >= 20 的门槛。
+    log("对斑块 B 填沼泽群系…")
     bx, bz = b[0], b[1]
-    x0 = bx - PROBE_R
-    x1 = bx + PROBE_R
-    z0 = bz - PROBE_R
-    z1 = bz + PROBE_R
-    pcmd("execute in worldbox:sandbox run fillbiome %d 32 %d %d 127 %d minecraft:desert"
+    x0 = bx - BIOME_R
+    x1 = bx + BIOME_R
+    z0 = bz - BIOME_R
+    z1 = bz + BIOME_R
+    pcmd("execute in worldbox:sandbox run fillbiome %d 32 %d %d 127 %d minecraft:swamp"
          % (x0, z0, x1, z1))
     time.sleep(2.0)
     pos = log_pos()
@@ -439,10 +444,10 @@ def main():
 
     tp(bx + 0.5, CAM_Y, bz + 0.5 + 6.27, 180.0, PITCH)
     time.sleep(10.0)
-    far_b_path = os.path.join(SHOT_DIR, "far-tint-far-desert.png")
+    far_b_path = os.path.join(SHOT_DIR, "far-tint-far-swamp.png")
     shot_to(far_b_path)
-    shot_names["far_desert"] = frame_stats(far_b_path)
-    regions["far_desert"] = region_stats(far_b_path, far_box)
+    shot_names["far_swamp"] = frame_stats(far_b_path)
+    regions["far_swamp"] = region_stats(far_b_path, far_box)
 
     report = {
         "seed": SEED,
