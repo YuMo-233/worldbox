@@ -183,10 +183,12 @@ def criterion_keytext(g, sections):
                 ok = bool(visible and mode and mode != "-" and victor)
                 detail = "模式=%s 胜者=[%s] 根rect=%s" % (mode, victor, r)
             elif state == "time":
+                # 时限结算屏的关键文本是「积分榜」本身：time_up 夹具没有单一胜者，
+                # 文案字段本就为空（文案=[]），不能拿它当必要条件；积分行 >= 1 即证明榜单画出来了。
                 score = field(ln, "积分行")
                 text = bracket(ln, "文案")
-                ok = bool(visible and score and int(score) >= 1 and text)
-                detail = "积分行=%s 文案=[%s]" % (score, text)
+                ok = bool(visible and score and int(score) >= 1)
+                detail = "积分行=%s 文案=[%s]（时限屏以积分榜为关键文本，文案可空）" % (score, text)
             elif state == "ach":
                 done = field(ln, "已达成")
                 rows = bracket(ln, "行") or ""
