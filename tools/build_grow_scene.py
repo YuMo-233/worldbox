@@ -30,7 +30,8 @@ PITCH_DOWN = 90
 CAM_UP = 30
 CAM_BACK = 55
 CAM_PITCH = 25
-BOUND = 232
+BOUND_MIN = 24
+BOUND_MAX = 1000
 
 GROW_LINE = re.compile(
     r"build-growth 判据 城#(\d+) 已铺=(\d+)/(\d+) 帧龄=(\d+)ms "
@@ -99,11 +100,14 @@ def wait_line(regex, timeout, desc, after=None):
     raise SystemExit("等待超时（%s）" % desc)
 
 
-def latest_growth_line():
+def latest_growth_line(city_id):
     tail = read_tail()
     best = None
     for line in tail.splitlines():
-        if "build-growth 判据 " in line and GROW_LINE.search(line):
+        if "build-growth 判据 " not in line:
+            continue
+        m = GROW_LINE.search(line)
+        if m and int(m.group(1)) == city_id:
             best = line.strip()
     return best
 
@@ -139,18 +143,22 @@ def parse_reading(line):
     }
 
 
-def pick_spot(anchors):
-    cx, cz = (anchors[0] if anchors else (0, 0))
-    for radius in (104, 112, 120, 96, 128):
-        for deg in range(0, 360, 10):
+def spot_candidates(anchors):
+    # 绕锚城 100~120 格的一圈候选点（>= 建城最小间距 100）
+    cx, cz = (anchors[0] if anchors else (512, 512))
+    out = []
+    for radius in range(100, 121, 3):
+        for deg in range(0, 360, 8):
             rad = math.radians(deg)
             x = int(round(cx + radius * math.cos(rad)))
             z = int(round(cz + radius * math.sin(rad)))
-            if abs(x) > BOUND or abs(z) > BOUND:
+            if x < BOUND_MIN or x > BOUND_MAX or z < BOUND_MIN or z > BOUND_MAX:
                 continue
-            if all(math.hypot(x - ax, z - az) >= 100.0 for ax, az in anchors):
-                return x, z
-    raise SystemExit("找不到离已有城 100 格以上的空位")
+            if all(math.hypot(x - ax, z - az) >= 101.0 for ax, az in anchors):
+                out.append((x, z))
+    if not out:
+        raise SystemExit("找不到离已有城 100 格以上的空位")
+    return out
 
 
 def main():
@@ -200,18 +208,37 @@ def main():
             anchors.append(pt)
     log("已有城 %d 座，王国 #%d", len(anchors), polity)
 
-    spot = pick_spot(anchors)
-    log("落城点 %s", spot)
-    tp(spot[0], 150, spot[1], 0.0, float(PITCH_DOWN))
-    time.sleep(0.5)
-    before = read_tail()
-    pcmd("worldbox sim city found %d %d %d %d" % (spot[0], spot[1], polity, CITY_POP))
-    found_m = wait_line(re.compile(r"sim city found: [^\n]+"), 20, "sim city found")
-    found_line = found_m.group(0)
-    log("落城成功：%s", found_line)
+    # 地形/间距不合会被拒（拒因只回玩家聊天、不进日志）→ 绕锚城逐个试候选点，靠成功日志认。
+    found_line = None
+    spot = None
+    tried = 0
+    for cand in spot_candidates(anchors):
+        tried += 1
+        n0 = len(FOUND_OK.findall(read_tail()))
+        pcmd("worldbox sim city found %d %d %d %d" % (cand[0], cand[1], polity, CITY_POP))
+        deadline = time.time() + 1.6
+        line = None
+        while time.time() < deadline:
+            fresh = [ln for ln in read_tail().splitlines()
+                     if "sim city found: " in ln and FOUND_OK.search(ln)]
+            if len(fresh) > n0:
+                line = fresh[-1].strip()
+                break
+            time.sleep(0.15)
+        if line:
+            spot = cand
+            found_line = line
+            break
+    if not found_line:
+        raise SystemExit("试了 %d 个候选点都落城失败" % tried)
+    log("落城成功（第 %d 个候选点 %s）：%s", tried, spot, found_line)
     pcmd("worldbox sim speed 0")
     cid_m = FOUND_OK.search(found_line)
     city_id = int(cid_m.group(1)) if cid_m else 0
+    at_m = re.search(r"@(-?\d+),(-?\d+)", found_line)
+    if at_m:
+        spot = (int(at_m.group(1)), int(at_m.group(2)))
+    log("新城 #%d @%s", city_id, spot)
 
     # 机位：城中南侧 CAM_BACK 格、离海平面 CAM_UP 格，低头 CAM_PITCH（近景相位的经验值）
     tp(spot[0], SEA_LEVEL + CAM_UP, spot[1] - CAM_BACK, 0.0, float(CAM_PITCH))
@@ -231,7 +258,7 @@ def main():
         except Exception as exc:  # noqa: BLE001
             log("帧 %02d 拍图失败：%s", idx, exc)
             size = 0
-        reading = latest_growth_line()
+        reading = latest_growth_line(city_id)
         frames.append({"frame": idx, "file": name, "at": round(at, 3), "bytes": size,
                        "reading": reading, "parsed": parse_reading(reading)})
         log("帧 %02d t=%.2fs %d 字节 %s", idx, at, size, reading or "（还没有读数）")
@@ -244,7 +271,7 @@ def main():
     for line in read_tail().splitlines():
         if "build status" in line or "建城账本" in line:
             ledger = line.strip()
-    final = latest_growth_line()
+    final = latest_growth_line(city_id)
     report = {
         "scene": "worldbox/build-grow",
         "world": WORLD,
