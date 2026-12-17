@@ -108,4 +108,48 @@ class GodPanelLayoutTest {
         assertNotNull(thin, "重叠 0.1 px 必须算相交");
         assertEquals(0.1, thin.w(), 0.0001);
     }
+
+    @Test
+    @DisplayName("Item 363：960×540 下背包面板贴在背包右侧，不压住背包格子")
+    void inventoryPanelSitsBesideInventory() {
+        int vw = 960;
+        int vh = 540;
+        Box inv = GodPanelLayout.inventory(vw, vh);
+        assertEquals(GodPanelLayout.INVENTORY_WIDTH, inv.w(), 0.001);
+        assertEquals(GodPanelLayout.INVENTORY_HEIGHT, inv.h(), 0.001);
+        Box placed = GodPanelLayout.placeBeside(vw, vh, PW, PH, inv);
+        assertNull(Box.intersection(placed, inv), "背包面板不能压住背包：" + placed + " vs " + inv);
+        assertEquals(inv.right() + GodPanelLayout.GAP, placed.x(), 0.001, "优先贴在背包右侧");
+        assertTrue(placed.right() <= vw - GodPanelLayout.EDGE, "右侧留白");
+    }
+
+    @Test
+    @DisplayName("Item 363：右侧放不下往左、再不行往下 / 往上，始终不压背包且不越界")
+    void inventoryPanelMovesAround() {
+        Box inv = new Box(200, 100, 176, 166);
+        // 右侧空间不够（视口宽 450）→ 落到左侧
+        Box left = GodPanelLayout.placeBeside(450, 400, 160, 80, inv);
+        assertNull(Box.intersection(left, inv));
+        assertEquals(inv.x() - GodPanelLayout.GAP, left.right(), 0.001, "左侧贴背包");
+        assertTrue(left.x() >= GodPanelLayout.EDGE);
+        // 左右都不够（视口宽 400，背包居中）→ 落到下方
+        Box inv2 = new Box(112, 60, 176, 166);
+        Box below = GodPanelLayout.placeBeside(400, 400, 160, 80, inv2);
+        assertNull(Box.intersection(below, inv2));
+        assertEquals(inv2.bottom() + GodPanelLayout.GAP, below.y(), 0.001);
+        // 下方也不够 → 落到上方
+        Box inv3 = new Box(112, 200, 176, 166);
+        Box above = GodPanelLayout.placeBeside(400, 400, 160, 80, inv3);
+        assertNull(Box.intersection(above, inv3));
+        assertEquals(inv3.y() - GodPanelLayout.GAP, above.bottom(), 0.001);
+    }
+
+    @Test
+    @DisplayName("Item 363：视口小到四面都放不下时回落到视口内居中，但不越界")
+    void inventoryPanelFallsBackInsideViewport() {
+        Box inv = GodPanelLayout.inventory(VW, VH);
+        Box placed = GodPanelLayout.placeBeside(VW, VH, PW, PH, inv);
+        assertTrue(placed.x() >= 0 && placed.right() <= VW, "横向越界 " + placed);
+        assertTrue(placed.y() >= 0 && placed.bottom() <= VH, "纵向越界 " + placed);
+    }
 }

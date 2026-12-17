@@ -15,15 +15,15 @@
 #        底边贴底、横向在视口内、与聊天面板严格几何相交为 0
 #   G516 3D（近景）段只画 9 格快捷栏：视角段=NEAR + 9 格 + 分类/按钮命中框 0 条 + 9 个格子有命中框
 #   G517 数字键 1~9 只负责选中（选中格 = 放火那一格，日志有「选中第 N 格」）
-#   G518 左键点同一格才执行：回执 ok=true + 点着 N > 0
-#   G519 最近使用顺序：刚用过的「放火」排在第一位（LRU 新用挤旧）
+#   G518 左键点同一格才执行：回执 ok=true，且回执里的能力就是该格自报的那一个
+#   G519 快捷栏槽位固定（Item 261）：用完之后整排顺序不变，用过的能力仍在原来那一格
 #   G520 快捷栏那张证据图在且不是黑帧
 #   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
 #   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
 #   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
-#   G524 E 键开出详情面板：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open/screen/paused/mouse）
-#   G525 详情面板里点一下真的执行、面板不关（放火回执条数增加 + 详情面板=开）
-#   G526 再按 E 关掉详情面板、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
+#   G524 E 键开出原版背包、详细面板挂在背包上：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open source=inventory/screen/paused/mouse）
+#   G525 背包面板里点一下真的执行、面板不关（放火回执条数增加 + 选中态同步 + 背包面板=开）
+#   G526 再按 E 关掉背包、详细面板跟着撤下、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
 #   G527 四张 Item 245 证据图在且不是黑帧（悬停名 / 名字条 / 详情面板 / 关闭后）
 #
 # 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
@@ -322,21 +322,23 @@ if printf '%s' "$HOT_FIRE" | grep -q 'ok=true'; then
 else
   bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
 fi
-HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
 D_ABILITY=$(line_of "D 段挑中的能力：" | sed -n 's/.*挑中的能力：\([^ （]*\).*/\1/p')
-if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && [ -n "${D_ABILITY:-}" ] && printf '%s' "${D_IDS:-}" | grep -qF -- "${D_ABILITY}"; then
-  ok "G518b 快捷栏真的点着了 $HOT_N 格（本次用的是 ${D_ABILITY}，它在自报顺序里）"
+HOT_SLOT=$(line_of "D 段 LRU 顺序：" | sed -n 's/.*在第 \([0-9]*\) 格.*/\1/p')
+if [ -n "${HOT_FIRE:-}" ] && [ -n "${D_ABILITY:-}" ] && printf '%s' "$HOT_FIRE" | grep -qF -- "${D_ABILITY}" \
+   && [ -n "${HOT_SLOT:-}" ] && [ "$(printf '%s' "${D_IDS:-}" | cut -d, -f"${HOT_SLOT}")" = "${D_ABILITY}" ]; then
+  ok "G518b 快捷栏点下去执行的就是第 ${HOT_SLOT} 格自报的能力（${D_ABILITY}，回执 ok=true）"
 else
-  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，本次能力=${D_ABILITY:-空}，自报顺序=${D_IDS:-空}）"
+  bad "G518b 快捷栏回执对不上该格能力（回执=${HOT_FIRE:-空}，本次能力=${D_ABILITY:-空}，格号=${HOT_SLOT:-空}，自报顺序=${D_IDS:-空}）"
 fi
 
-echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
+echo "== G519 快捷栏槽位固定：用完顺序不变、能力还在原格 ==" | tee -a "$GATE_RESULT"
 D_IDS2=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
-D_IDS1=$(line_of "D 段期望第一位：" | sed -n 's/.*期望第一位：\([^ （]*\).*/\1/p')
-if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$(printf '%s' "$D_IDS2" | cut -d, -f1)" = "$D_IDS1" ]; then
-  ok "G519 刚用过的 ${D_IDS1} 排在第一位（$D_IDS2）"
+D_IDS1=$(line_of "D 段期望顺序不变：" | sed -n 's/.*期望顺序不变：\([^ （]*\).*/\1/p')
+if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$D_IDS2" = "$D_IDS1" ] \
+   && [ "$(printf '%s' "$D_IDS2" | cut -d, -f"${HOT_SLOT:-1}")" = "${D_ABILITY:-}" ]; then
+  ok "G519 用完 ${D_ABILITY} 后快捷栏顺序原样不变，它仍在第 ${HOT_SLOT} 格（$D_IDS2）"
 else
-  bad "G519 第一位不是刚用过的能力（实得第一位=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f1)，期望=${D_IDS1:-空}，整串=${D_IDS2:-空}）"
+  bad "G519 用完顺序变了 / 能力没留在原格（期望=${D_IDS1:-空}，实得=${D_IDS2:-空}，第 ${HOT_SLOT:-?} 格=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f"${HOT_SLOT:-1}")）"
 fi
 
 echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"
@@ -394,40 +396,40 @@ else
   bad "G523 名字条没对（slot=${TOAST_SLOT:-空} 期望=${TOAST_WANT:-空}，name=${TOAST_NAME:-空}，after=${GONE_AFTER:-空} 窗口 1500~2600，日志=${TOAST_LINE:-空} / ${GONE_LINE:-空}）"
 fi
 
-echo "== G524 E 键开出详情面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
+echo "== G524 E 键开出原版背包并挂上详细面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
 G_OPEN=$(line_of "G 段开面板日志：" | sed 's/.*G 段开面板日志：//')
 G_MOUSE=$(line_of "G 段鼠标日志：" | sed 's/.*G 段鼠标日志：//')
-if printf '%s' "$G_OPEN" | grep -q 'open source=hotbar' \
+if printf '%s' "$G_OPEN" | grep -q 'open source=inventory' \
    && printf '%s' "$G_OPEN" | grep -q 'screen=true' \
    && printf '%s' "$G_OPEN" | grep -q 'paused=false' \
    && printf '%s' "$G_MOUSE" | grep -q 'mouse=graboff grabbed=false'; then
-  ok "G524 E 键开面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
+  ok "G524 E 键开原版背包并挂上详细面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
 else
-  bad "G524 详情面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=hotbar screen=true paused=false + mouse=graboff grabbed=false）"
+  bad "G524 背包上的详细面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=inventory screen=true paused=false + mouse=graboff grabbed=false）"
 fi
 
-echo "== G525 详情面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
+echo "== G525 背包面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
 # 只认「这次点选之后新落的那一行回执」，并且必须 ok=true：ok=false 是「点了没执行」的证据，
 # 上一跑按「条数变多」判过，上一段的回执行 ok=false 也让它变多（review #5）。
 # 回执「ok=true」只是一半：场景那边还要核对回执对上的是**点的那个能力**（点了放火格却回了个别的
 # 能力的回执，场景会判 FAIL）。这里直接认场景那一条结论，别绕过它自己重新解释一遍回执。
 F_TAP=$(line_of "G 段点选回执")
 F_STILL=$(line_of "点选之后面板还开着")
-F_CHECK=$(line_of "详情面板里点一下真的执行了")
+F_CHECK=$(line_of "背包面板里点一下真的执行了")
 if printf '%s' "$F_CHECK" | grep -q '^PASS' && printf '%s' "$F_STILL" | grep -q '^PASS'; then
-  ok "G525 详情面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
+  ok "G525 背包面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
 else
-  bad "G525 详情面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
+  bad "G525 背包面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
 fi
 
-echo "== G526 再按 E 关掉详情面板、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
+echo "== G526 再按 E 关掉背包、面板跟着撤下、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
 G_CLOSE_RAW=$(line_of "G 段关面板日志：" | sed 's/.*G 段关面板日志：//')
 G_CLOSE=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/^\([^ /]*\).*/\1/p')
 G_REGRAB=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/.*mouse=regrab grabbed=\([a-z]*\).*/\1/p')
-G_CLOSED=$(line_of "面板读数里详情面板=关")
+G_CLOSED=$(line_of "面板读数里背包面板=关")
 if [ "${G_CLOSE:-}" = "close" ] && [ "${G_REGRAB:-}" = "true" ] \
    && printf '%s' "$G_CLOSED" | grep -q '^PASS'; then
-  ok "G526 再按 E 关掉详情面板并抓回鼠标（close + grabbed=$G_REGRAB，读数=关）"
+  ok "G526 再按 E 关掉背包并抓回鼠标（close + grabbed=$G_REGRAB，面板读数=关）"
 else
   bad "G526 关闭没对（关面板日志=$G_CLOSE_RAW，期望 close + mouse=regrab grabbed=true；面板读数=${G_CLOSED:-空}）"
 fi

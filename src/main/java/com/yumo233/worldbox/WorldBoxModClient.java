@@ -44,6 +44,9 @@ public class WorldBoxModClient {
         // Item 249：Esc 暂停菜单里的显示设置栏 —— AUI 平面文档只在无界面时自画，暂停菜单
         // 里要手动补画同一份文档并接管面板上的左键（见 GodPanelPauseOverlay）。
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.GodPanelPauseOverlay.class);
+
+        // Item 363：原版背包（E 键）界面上的上帝详细面板 —— 同一套原因，补画文档并接管左键
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.GodPanelInventoryOverlay.class);
         // M6：选点模式的底部提示层（世界里的绿/红网格由 PlacementOverlay 的 RenderLevelStageEvent 画）
         com.yumo233.worldbox.client.setup.PlacementOverlay.register(container.getEventBus());
         // Item 110 B1：居民真实体渲染器（EntityRenderersEvent.RegisterRenderers，走 mod 总线）

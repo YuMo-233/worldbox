@@ -1387,6 +1387,14 @@ body.form-hidden #selpanel {
     border-left-color: var(--wb-color-god-fire);
 }
 
+/* Item 363：三处共用的选中态 —— 当前选中的能力格亮金边，跟快捷栏 .wb-god-slot-on 同一套语义，
+   颜色全部来自 token，不写死色值。 */
+.wb-god-cell.wb-god-cell-on {
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-primary);
+    border-color: var(--wb-color-accent-primary);
+}
+
 /* .wb-hidden 在文件里比 .wb-god-cell / .wb-god-cat 早、特指度相同（都是类选择器），
    而 .wb-god-cell 自己写了 display:flex，按后写的覆盖前写的，隐藏就失效 —— 12 个按钮会
    全部占位，面板从 184px 被撑到 536px（12×40 + 11×4，云端实测）。所以这里补一条更高
@@ -1632,9 +1640,38 @@ body.form-hidden #selpanel {
    外观只做“浮起来”这一件事（底色更实、外阴影），落点仍由 GodPanel 算（居中 + 边缘钳制），
    这里写位置就会和 Java 抢同一件事。 */
 .wb-god-detail {
+    /* Item 363：完整面板要收住宽度（门禁 G509e 读根矩形宽 ≤ 200，真机 427 宽的 4 列面板
+       会盖住世界中心，把落点点击全吃掉）。196 宽里 178 内容宽：4 个 40 宽分类 tab 与
+       172 宽的 4 列能力格都放得下，图层三钮收紧内边距后也挤回一行（高度 240 的视口里
+       面板不会被顶到屏幕外，G509d 才读得到正 y 的根矩形）。 */
+    width: 196px;
+    max-width: 196px;
     background: var(--wb-color-bg-raised);
     border-color: var(--wb-color-text-tertiary);
     box-shadow: var(--wb-shadow-panel);
+}
+
+/* 184 宽里放不下三个图层钮 + 两个开关钮时换行，别把行撑出面板外。 */
+.wb-god-detail .wb-god-settings-row {
+    flex-wrap: wrap;
+    gap: 2px;
+}
+
+/* 图层三钮（王国色 / 联盟 / 战争）原来各带 8px 左右内边距，加起来 205 宽；196 面板里会挤成
+   两行把面板高度顶出 240 视口。收紧内边距 + 间距后一行放得下。 */
+.wb-god-detail .wb-god-btn {
+    padding: 0 2px;
+}
+
+/* 分类 tab 的 44px 最小宽 × 4 + 间距 = 188，比 178 内容宽多 10px；降到 40px 正好 172。 */
+.wb-god-detail .wb-god-cat {
+    min-width: 40px;
+    padding: 0 2px;
+}
+
+/* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
+.wb-god-detail .wb-god-msg {
+    min-width: 0;
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
