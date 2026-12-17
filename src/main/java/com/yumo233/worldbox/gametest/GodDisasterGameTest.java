@@ -51,6 +51,8 @@ import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -811,5 +813,166 @@ public class GodDisasterGameTest {
         GameSavedData.get(server).markDisastersDirty();
         cleanup(server);
         helper.succeed();
+    }
+
+    // ================================================================ 天灾的账（Item 317，batch g511） ================================================================
+
+    /**
+     * <b>G511</b>：灾害要真的算进人与建筑，并且记进世界事件日志（Item 317）。
+     *
+     * <p>这条用例断的是<b>语义结果</b>，不是「没崩」：</p>
+     * <ul>
+     *   <li>火：受灾城人口按 {@link DisasterService#FIRE_DEATH_RATE} 掉人头（人口 × 0.15），
+     *       事件日志里多出一条 {@code DISASTER_FIRE}，参数里的死亡数就是真实掉的人数、
+     *       烧掉的可燃方块数大于 0，王国 / 坐标指向受灾的那座城。</li>
+     *   <li>地震：人口再按「强度 × 每级份额」掉一档，日志里多出一条
+     *       {@code DISASTER_QUAKE}，参数里的死亡数同样等于真实掉的人数。</li>
+     *   <li>人少了之后推一个模拟日，驻军按人口重算也必须跟着少（兵是人来的）。</li>
+     *   <li>瘟疫：哪天死了人，那天就必须有一条 {@code DISASTER_PLAGUE}，条上的死亡数 / 天数
+     *       与账本一致 —— 死人与记日志这两件事不能只发生一件。</li>
+     * </ul>
+     *
+     * <p>建造器关掉：它每 tick 会按地形往城里补墙，地震「震毁建筑」与人口读数的现场会被它改写。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 3600, batch = "g511")
+    public static void godDisastersTollAndEnterTheLog(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        SandboxLevelFixture.resetTerrain(server);
+        ServerLevel sandbox = sandboxLevel(helper);
+        prepare(server);
+        CityBuilder.forceActive(server, false);
+        SimControl sim = SimHost.startEmpty(server);
+        if (sim == null) {
+            throw new AssertionError("沙盘模拟核心没起来");
+        }
+        sim.setSpeed(0);
+
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 8);
+        SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
+        int top = topBlock(sandbox, map, spot[0], spot[1]);
+        int polity = sim.foundPolity("灾国", 0xFFFFAA00);
+        int cityId = sim.foundCityForce(polity, spot[0], spot[1], 120, "灾城");
+        // 先推一个模拟日：驻军由每日按人口重算出来，建城当场还没有兵（troops = 0），
+        // 不推这一天就断不了「人少了兵跟着少」。人口取推完之后的值，后面所有份额断言都按它算。
+        SimHost.advance(server, 1);
+        int popBefore = sim.city(cityId).population;
+        int troopsBefore = sim.city(cityId).troops;
+        GameTestSupport.check(troopsBefore > 0, "推了一个模拟日后驻军该是正数，实际 " + troopsBefore);
+        GameTestSupport.logLine("天灾-起点", "城 #" + cityId + " 人口 " + popBefore + " 驻军 " + troopsBefore);
+
+        // ---- ① 火：人口按份额掉，事件进日志 ----
+        int planks = layPlanks(sandbox, spot[0], spot[1], 3, top);
+        GameTestSupport.check(planks >= 8, "圆里铺得下木料太少，测不出放火：" + planks);
+        int fireDeaths = (int) Math.round(popBefore * DisasterService.FIRE_DEATH_RATE);
+        GameTestSupport.check(fireDeaths > 0, "这条用例的人口得够多才测得出死亡：" + fireDeaths);
+        long eventsBefore = sim.eventCount();
+
+        DisasterService.Result fire = DisasterService.start(server, DisasterKind.FIRE, spot[0], spot[1], 3, 1);
+        GameTestSupport.logLine("天灾-火", fire.message());
+        GameTestSupport.check(fire.ok(), "火该点着，回了：" + fire.message());
+        GameTestSupport.check(sim.eventCount() > eventsBefore, "火灾没有进事件日志（事件总数没变）");
+        int popAfterFire = sim.city(cityId).population;
+        GameTestSupport.check(popAfterFire == popBefore - fireDeaths,
+                "火灾该死 " + fireDeaths + " 人（人口 " + popBefore + " × " + DisasterService.FIRE_DEATH_RATE
+                        + "），实际人口 " + popAfterFire);
+        SimEvent fireEvent = latestEvent(sim, SimEventKind.DISASTER_FIRE);
+        GameTestSupport.check(fireEvent != null, "事件日志里没有 DISASTER_FIRE");
+        GameTestSupport.check(fireEvent.polityId() == polity
+                        && fireEvent.x() == spot[0] && fireEvent.z() == spot[1],
+                "火灾事件该指向受灾城：王国 " + fireEvent.polityId() + " 落点 "
+                        + fireEvent.x() + "," + fireEvent.z());
+        GameTestSupport.check(((Integer) fireEvent.params()[1]).intValue() == fireDeaths,
+                "火灾事件里的死亡数该等于真实掉的人数 " + fireDeaths + "，实际 " + fireEvent.params()[1]);
+        GameTestSupport.check(((Integer) fireEvent.params()[2]).intValue() > 0,
+                "火灾事件里的可燃方块数该大于 0（圆里刚铺过木料），实际 " + fireEvent.params()[2]);
+
+        // ---- ② 地震：人口再掉一档，事件进日志 ----
+        int quakeDeaths = (int) Math.round(popAfterFire * DisasterService.QUAKE_DEATH_RATE_PER_POWER * 4);
+        eventsBefore = sim.eventCount();
+        DisasterService.Result quake = DisasterService.start(server, DisasterKind.QUAKE, spot[0], spot[1], 8, 4);
+        GameTestSupport.logLine("天灾-地震", quake.message());
+        GameTestSupport.check(quake.ok(), "地震该震得动，回了：" + quake.message());
+        GameTestSupport.check(sim.eventCount() > eventsBefore, "地震没有进事件日志（事件总数没变）");
+        int popAfterQuake = sim.city(cityId).population;
+        GameTestSupport.check(popAfterQuake == popAfterFire - quakeDeaths,
+                "地震该死 " + quakeDeaths + " 人（人口 " + popAfterFire + " × 0.05 × 强度 4），实际人口 " + popAfterQuake);
+        SimEvent quakeEvent = latestEvent(sim, SimEventKind.DISASTER_QUAKE);
+        GameTestSupport.check(quakeEvent != null, "事件日志里没有 DISASTER_QUAKE");
+        GameTestSupport.check(((Integer) quakeEvent.params()[2]).intValue() == quakeDeaths,
+                "地震事件里的死亡数该等于真实掉的人数 " + quakeDeaths + "，实际 " + quakeEvent.params()[2]);
+        GameTestSupport.logLine("天灾-震毁", "地震事件参数 " + java.util.Arrays.toString(quakeEvent.params()));
+
+        // ---- ③ 人少了，驻军跟着少（推进一个模拟日，按人口重算） ----
+        SimHost.advance(server, 1);
+        int troopsAfter = sim.city(cityId).troops;
+        GameTestSupport.logLine("天灾-驻军", "人口 " + sim.city(cityId).population
+                + "，驻军 " + troopsBefore + " → " + troopsAfter);
+        GameTestSupport.check(troopsAfter < troopsBefore,
+                "死了 " + (popBefore - popAfterQuake) + " 人之后驻军该跟着掉，实际 "
+                        + troopsBefore + " → " + troopsAfter);
+
+        // ---- ④ 瘟疫：死人与日志必须成对出现 ----
+        int infected = 0;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            DisasterService.Result plague = DisasterService.start(
+                    server, DisasterKind.PLAGUE, spot[0], spot[1], 64, 1);
+            GameTestSupport.check(plague.ok(), "瘟疫该播得下去，回了：" + plague.message());
+            int now = DisasterService.infected(server);
+            if (now <= infected) {
+                break; // 城里挑不出更多没感染的人了
+            }
+            infected = now;
+        }
+        GameTestSupport.logLine("天灾-瘟疫播种", "感染 " + infected + " 人");
+        int seenPlagueDeaths = plagueDeaths(server);
+        int plagueDays = 0;
+        int plagueDied = 0;
+        for (int day = 0; day < 10; day++) {
+            SimHost.advance(server, 1);
+            DisasterService.tick(server);
+            int now = plagueDeaths(server);
+            int todayDied = now - seenPlagueDeaths;
+            seenPlagueDeaths = now;
+            if (todayDied <= 0) {
+                continue;
+            }
+            plagueDays++;
+            plagueDied += todayDied;
+            SimEvent plagueEvent = latestEvent(sim, SimEventKind.DISASTER_PLAGUE);
+            GameTestSupport.check(plagueEvent != null,
+                    "第 " + sim.day() + " 天瘟疫死了 " + todayDied + " 人，事件日志里却没有 DISASTER_PLAGUE");
+            GameTestSupport.check(plagueEvent.day() == sim.day()
+                            && ((Integer) plagueEvent.params()[0]).intValue() >= todayDied,
+                    "瘟疫事件该记在当天、死亡数不少于账本当天新增的 " + todayDied + " 人，实际记在第 "
+                            + plagueEvent.day() + " 天、" + plagueEvent.params()[0] + " 人");
+        }
+        GameTestSupport.logLine("天灾-瘟疫收人", "10 天里有 " + plagueDays + " 天在收人，共 " + plagueDied + " 人");
+        GameTestSupport.check(plagueDied > 0,
+                "瘟疫 10 天一个人都没死（感染 " + infected + " 人），测不出「死人 = 进日志」这条口径");
+
+        cleanup(server);
+        helper.succeed();
+    }
+
+    /** 最近一条指定种类的事件；日志里没有这种事件时返回 null。 */
+    private static SimEvent latestEvent(SimControl sim, SimEventKind kind) {
+        List<SimEvent> recent = sim.recentEvents(200);
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            if (recent.get(i).kind() == kind) {
+                return recent.get(i);
+            }
+        }
+        return null;
+    }
+
+    /** 死亡账本里死因是瘟疫的条数：把瘟疫死人跟饥饿 / 袭城那些死因分开算。 */
+    private static int plagueDeaths(MinecraftServer server) {
+        int count = 0;
+        for (ResidentDeaths.Death death : ResidentDeaths.get(server).all()) {
+            if ("plague".equals(death.cause())) {
+                count++;
+            }
+        }
+        return count;
     }
 }

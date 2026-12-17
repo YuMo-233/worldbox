@@ -38,5 +38,15 @@ public enum SimEventKind {
     /** 补种出新野兽（低频，同一天合并成一条，不刷屏）。 */
     CREATURE_SPAWNED,
     /** 强盗袭城预警：城被点了名，队伍还在路上（还没到城下）。 */
-    RAID_WARNED
+    RAID_WARNED,
+    /**
+     * 天灾：一场火（Item 317）。params 依次是半径、死亡人数、烧掉的可燃方块数。
+     *
+     * <p>三灾一律追加在末尾 —— 上面的「顺序不能改」对它们同样成立。</p>
+     */
+    DISASTER_FIRE,
+    /** 天灾：一场地震（Item 317）。params 依次是半径、强度、死亡人数、震毁的建筑格数。 */
+    DISASTER_QUAKE,
+    /** 天灾：瘟疫当天结算（Item 317）。params 依次是当天死亡人数、还在病中的人数。 */
+    DISASTER_PLAGUE
 }
