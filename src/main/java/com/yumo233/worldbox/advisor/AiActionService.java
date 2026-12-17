@@ -86,11 +86,11 @@ public final class AiActionService {
         try {
             if (GameService.state(server).phase() != GamePhase.RUNNING) {
                 return fail(actionId, "对局不在进行中（现在是 "
-                        + GameService.state(server).phase() + "），参谋不能动手");
+                        + GameService.state(server).phase() + "），臣不能动手");
             }
             int polityId = sim.playerPolityId(player.getUUID().toString());
             if (polityId <= 0 || sim.polity(polityId) == null) {
-                return fail(actionId, "你还没有王国，参谋没法替你下令");
+                return fail(actionId, "陛下还没有王国，臣没法替陛下下令");
             }
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");

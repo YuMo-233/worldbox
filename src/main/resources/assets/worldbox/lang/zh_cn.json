@@ -278,7 +278,7 @@
   "worldbox.diplomacy.change_kind": "换事项",
   "worldbox.diplomacy.note": "附言",
   "worldbox.diplomacy.send": "寄出",
-  "worldbox.diplomacy.report": "参谋提醒：%s",
+  "worldbox.diplomacy.report": "臣禀陛下：%s",
   "worldbox.diplomacy.accept": "接受",
   "worldbox.diplomacy.reject": "拒绝",
   "worldbox.diplomacy.counter": "反提",

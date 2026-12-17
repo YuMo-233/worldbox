@@ -81,9 +81,9 @@ public final class PlanConfirm {
         String summary = plan == null || plan.summary == null ? "" : plan.summary.trim();
         if (busy) {
             return new Outcome(Step.NOTHING, null,
-                    "计划已确认，但参谋还在上一轮里，这次什么都没执行；等它说完再问一次。", "");
+                    "计划已确认，但臣还在上一轮里，这次什么都没执行；等臣说完再问一次。", "");
         }
-        return new Outcome(Step.ASK_MODEL, null, "计划已确认，正让参谋照这份计划执行…", prompt(summary));
+        return new Outcome(Step.ASK_MODEL, null, "计划已确认，臣这就照这份计划去办…", prompt(summary));
     }
 
     /** 兜底那一轮发给模型的话：必须写清「玩家已确认、直接执行」。 */

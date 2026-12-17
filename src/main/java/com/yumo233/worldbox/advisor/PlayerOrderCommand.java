@@ -154,7 +154,7 @@ public final class PlayerOrderCommand {
 
     private static void show(CommandSourceStack source, String what, OrderOutcome outcome) {
         if (outcome == null) {
-            report(source, "参谋这边出了点岔子，这句没办成。");
+            report(source, "臣这边出了点岔子，这句没办成。");
             LOGGER.info("[worldbox] 一句话下令「{}」→ 出错", what);
             return;
         }
