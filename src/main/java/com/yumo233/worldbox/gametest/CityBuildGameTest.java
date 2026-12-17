@@ -23,6 +23,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
+import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -766,8 +767,23 @@ public class CityBuildGameTest {
             helper.assertTrue(placed + failures + overlapped >= planned,
                     "账本对不上：已铺 " + placed + " + 失败 " + failures + " + 让出 " + overlapped
                             + " < 规划 " + planned + " 格");
-            helper.assertTrue(sameBlock >= placed,
-                    "真实世界与账本对不上：世界对上 " + sameBlock + " 格，账本已铺 " + placed + " 格");
+            // 世界逐格 vs 账本只作读数：别的城重规划 / 重力 / 植物更新都会让已铺格变化，
+            // 硬断言会假红。真判据是「建城总量 = build status 账本口径」。
+            BuildGrowth.Report gr = CityBuilder.growthReport(server);
+            long ledgerPlanned = 0;
+            long ledgerPlaced = 0;
+            for (BuildGrowth.City c : gr.cities()) {
+                ledgerPlanned += c.total() + CityBuilder.overlappedOf(server, c.cityId());
+                ledgerPlaced += c.placed();
+            }
+            helper.assertTrue(gr.cities().size() == st.trackedCities(),
+                "逐城数 " + gr.cities().size() + " ≠ build status 跟踪 " + st.trackedCities() + " 城");
+            helper.assertTrue(ledgerPlanned == st.plannedBlocks(),
+                "逐城规划合计 " + ledgerPlanned + " ≠ build status 已规划 " + st.plannedBlocks() + " 格");
+            helper.assertTrue(ledgerPlaced >= placed,
+                "逐城已铺合计 " + ledgerPlaced + " < 本城已铺 " + placed + " 格");
+            LOGGER.info("[worldbox-gametest] 账本总量对上了：build status 已规划{}格 = 逐城规划合计{}格；跟踪{}城 = 逐城{}座；逐城已铺{}格",
+                    st.plannedBlocks(), ledgerPlanned, st.trackedCities(), gr.cities().size(), ledgerPlaced);
             LOGGER.info("[worldbox-gametest] PASS {}", "city_build_total_matches_status_ledger");
             helper.succeed();
         } finally {

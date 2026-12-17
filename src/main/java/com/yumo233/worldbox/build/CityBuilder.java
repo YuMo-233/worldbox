@@ -343,7 +343,11 @@ public final class CityBuilder {
             state.growthTimer--;
             return;
         }
-        if (applied <= 0 && state.queue.isEmpty() && !state.growthDirty) {
+        boolean busy = applied > 0 || !state.queue.isEmpty() || state.growthDirty;
+        if (busy) {
+            state.growthPending = true;
+        }
+        if (!state.growthPending) {
             return;
         }
         List<ServerPlayer> players = server.getPlayerList().getPlayers();
@@ -354,6 +358,7 @@ public final class CityBuilder {
         state.growthDirty = false;
         List<BuildGrowth.City> cities = growthReport(server).cities();
         if (state.growthLastCities != null && state.growthLastCities.equals(cities)) {
+            state.growthPending = busy;
             return;
         }
         state.growthLastCities = cities;
@@ -363,6 +368,8 @@ public final class CityBuilder {
         for (ServerPlayer player : players) {
             PacketDistributor.sendToPlayer(player, payload);
         }
+        // 最后一帧「铺完」快照不能被节流吃掉：忙时保持待推，闲下来的这一轮推完就清标。
+        state.growthPending = busy;
     }
 
     /** 建城生长的只读几何缓存：plan 不变就一直用，重规划换了 plan 就重建。 */
@@ -1248,6 +1255,7 @@ public final class CityBuilder {
         /** 建城生长快照：脏标记 / 节流计数 / 修订号 / 上次推送内容（只读账本用）。 */
         boolean growthDirty;
         int growthTimer;
+        boolean growthPending;
         long growthRevision;
         List<BuildGrowth.City> growthLastCities;
     }
