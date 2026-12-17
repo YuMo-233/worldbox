@@ -70,12 +70,19 @@ if printf "%s" "$FAM" | grep -qiE "serif"; then ok "日志标题换了衬线字�
 HANDLE_R=$(css_of 01 "border-radius" "#log-handle")
 if printf "%s" "$HANDLE_R" | grep -q "px"; then ok "把手是圆角条（border-radius=${HANDLE_R}）"; else bad "把手没有圆角（读到「${HANDLE_R:-空}」）"; fi
 CHIPBG=$(css_of 01 "background-color" "#chip-phase")
+# AUI 读回来的底色可能是 rgb(230,221,246) 也可能是 #E6DDF6，两种都认。
 CHIPSUM=$(printf "%s" "$CHIPBG" | tr -d " " | sed -n "s/rgb(\([0-9]*\),\([0-9]*\),\([0-9]*\)).*/\1+\2+\3/p")
+if [ -z "$CHIPSUM" ]; then
+    HEX=$(printf "%s" "$CHIPBG" | sed -n "s/^#\([0-9a-fA-F]\{6\}\).*/\1/p")
+    if [ -n "$HEX" ]; then
+        CHIPSUM=$((0x${HEX:0:2} + 0x${HEX:2:2} + 0x${HEX:4:2}))
+    fi
+fi
 if [ -n "$CHIPSUM" ]; then
     TOTAL=$((CHIPSUM))
     if [ "$TOTAL" -ge 600 ]; then ok "#chip-phase 底色 = $CHIPBG（三通道和 $TOTAL，马卡龙浅面）"; else bad "#chip-phase 还是暗底：$CHIPBG（三通道和 $TOTAL）"; fi
 else
-    skip "#chip-phase 底色格式不认识：${CHIPBG:-空}"
+    bad "#chip-phase 底色读不出来或格式不认识：${CHIPBG:-空}"
 fi
 
 echo "== G 拖动：位置真的动了，而且还在屏幕里 =="

@@ -160,6 +160,7 @@ crop "01-hud-skin.png" "01b-hud-skin-closeup.png" 0 0 240 170 4
 
 # ---- 段 D：事件日志气泡（拖动前基线） ----
 note "---- 段 D：事件日志气泡（拖动前） ----"
+dom_box 02 "#eventlog"
 dom_box 02 "#row-0"
 dom_box 02 "#row-1"
 dom_css 02 "border-radius" "#row-0"
