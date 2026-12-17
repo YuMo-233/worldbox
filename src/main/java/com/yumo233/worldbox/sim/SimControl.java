@@ -282,6 +282,19 @@ public interface SimControl extends SimView {
     /** 记一笔「突袭中居民被杀」事件。 */
     void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city);
 
+    /** 天灾伤亡（Item 317）：从城里按名册摘走 {@code count} 个人，同步人口与驻军，返回真的死掉的那几个。 */
+    List<Resident> disasterDeaths(int cityId, int count);
+
+    /** 火灾记账（Item 317）：半径 {@code radius}、死 {@code deaths} 人、烧掉 {@code burnt} 格可燃方块。 */
+    void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt);
+
+    /** 地震记账（Item 317）：半径 / 强度 / 死亡人数 / 震毁的建筑格数。 */
+    void emitDisasterQuake(int polityId, int x, int z, int radius, int strength,
+            int deaths, int buildings);
+
+    /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
+    void emitDisasterPlague(int deaths, int sick);
+
     /** 排行榜一行的分数 = 总人口 + 城数 × 这个系数。 */
     int SCORE_PER_CITY = SandboxSim.SCORE_PER_CITY;
 

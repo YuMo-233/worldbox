@@ -1061,7 +1061,7 @@ public final class DisasterService {
      * <p>按城 id 排序 —— 事件坐标、「第一个受灾城的王国」都取这份表的顺序，
      * 排序之后同 seed 的结算才逐条可复现。</p>
      */
-    private static List<City> citiesWithin(SandboxSim sim, int centerX, int centerZ, int radius) {
+    private static List<City> citiesWithin(SimControl sim, int centerX, int centerZ, int radius) {
         List<City> hit = new ArrayList<>();
         for (City city : sim.cities()) {
             if (distance(city.x, city.z, centerX, centerZ) <= radius) {
@@ -1081,7 +1081,7 @@ public final class DisasterService {
      * 把一次灾害的伤亡落进名册（Item 317）。
      *
      * <p>死亡数按<b>受灾城人口 × 份额</b>折算（向上取整靠 {@code Math.round}），一次灾害合计不超过
-     * {@value #MAX_DEATHS_PER_DISASTER} 人。人从 {@link SandboxSim#disasterDeaths} 走 ——
+     * {@value #MAX_DEATHS_PER_DISASTER} 人。人从 {@link SimControl#disasterDeaths} 走 ——
      * 那条路会同步城人口、扣士兵驻军、至少留一个人；每死一个再按既有的死亡账本口径记一条，
      * 死因写 {@code fire} / {@code quake}，跟瘟疫那条 {@code plague} 对齐。</p>
      *
@@ -1089,7 +1089,7 @@ public final class DisasterService {
      * @param cause 死亡账本里的死因
      * @return 真正的死亡总数（名册底线截断之后实际死掉的人数）
      */
-    private static int applyCasualties(MinecraftServer server, SandboxSim sim, List<City> hit,
+    private static int applyCasualties(MinecraftServer server, SimControl sim, List<City> hit,
                                        double rate, String cause) {
         if (hit.isEmpty() || rate <= 0.0d) {
             return 0;

@@ -455,7 +455,7 @@ public final class AiActionService {
     }
 
     /** 玩家所属王国（0 = 没有）。给测试和调试读。 */
-    public static int polityOf(SimView sim, ServerPlayer player) {
+    public static int polityOf(SimControl sim, ServerPlayer player) {
         int id = sim.playerPolityId(player.getUUID().toString());
         Polity polity = id > 0 ? sim.polity(id) : null;
         return polity == null ? 0 : id;
