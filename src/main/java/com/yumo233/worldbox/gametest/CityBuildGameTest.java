@@ -773,7 +773,8 @@ public class CityBuildGameTest {
             long ledgerPlanned = 0;
             long ledgerPlaced = 0;
             for (BuildGrowth.City c : gr.cities()) {
-                ledgerPlanned += c.total() + CityBuilder.overlappedOf(server, c.cityId());
+                CityLayout.Plan tracked = CityBuilder.planOf(server, c.cityId());
+                ledgerPlanned += tracked == null ? 0 : tracked.blockCount();
                 ledgerPlaced += c.placed();
             }
             helper.assertTrue(gr.cities().size() == st.trackedCities(),
