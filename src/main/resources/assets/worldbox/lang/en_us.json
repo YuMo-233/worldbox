@@ -274,7 +274,7 @@
   "worldbox.diplomacy.change_kind": "Next subject",
   "worldbox.diplomacy.note": "Note",
   "worldbox.diplomacy.send": "Send",
-  "worldbox.diplomacy.report": "Advisor: %s",
+  "worldbox.diplomacy.report": "Your servant reports to Your Majesty: %s",
   "worldbox.diplomacy.accept": "Accept",
   "worldbox.diplomacy.reject": "Reject",
   "worldbox.diplomacy.counter": "Counter",

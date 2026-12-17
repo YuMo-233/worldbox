@@ -79,7 +79,7 @@ public final class OrderInterpreter {
         }
         if (intent == null) {
             return say(new OrderOutcome(OrderOutcome.Status.UNPARSED,
-                    "参谋暂时接不上话，这句我按规则办不了。可以说：打某座城、让军队驻守、改城策（征兵/扩张/守城）、查家底、查某个国家，或者给别国发信。",
+                    "臣暂时接不上话，这句臣按规则办不了。可以说：打某座城、让军队驻守、改城策（征兵/扩张/守城）、查家底、查某个国家，或者给别国发信。",
                     null, List.of(), List.of(), List.of()));
         }
         if (intent.unclear()) {
