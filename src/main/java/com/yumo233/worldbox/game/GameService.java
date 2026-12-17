@@ -12,7 +12,7 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.SetupService;

@@ -12,7 +12,6 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.HitResult;
 
-import com.yumo233.worldbox.command.WorldBoxCommands;
 import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -28,7 +27,7 @@ import com.yumo233.worldbox.net.SimSyncService;
  * <ul>
  *   <li><b>不新增世界操作</b>：捏地形走 {@link SculptService}、建城走 {@link SettleService}、
  *       下令走 {@link OrderService}、三灾走 {@link DisasterService}、旁观走
- *       {@link WorldBoxCommands#god(CommandSourceStack, boolean)}。面板点一下和敲一条指令
+ *       {@link GodModeService#toggle(CommandSourceStack, boolean)}。面板点一下和敲一条指令
  *       落到<b>同一段代码</b>，不存在「面板有单独一套口径」。</li>
  *   <li><b>权限不在这里另判一套</b>：先过 {@link GodPermissions#allowed(CommandSourceStack)}
  *       挡一道（早失败、少干活），但每个被调用的服务<b>自己也会再判一次</b>——那道才是权威。
@@ -259,8 +258,9 @@ public final class GodActionService {
     }
 
     private static Result view(CommandSourceStack source, boolean on) {
-        int handled = WorldBoxCommands.god(source, on);
-        if (handled == 0) {
+        // 落点跟 /worldbox god on|off 是同一个（Item 235：业务从命令树搬到 GodModeService）。
+        GodModeService.Result toggled = GodModeService.toggle(source, on);
+        if (!toggled.ok()) {
             return fail("旁观视角切不了（这条只在沙盘里好使）");
         }
         return ok(on ? "旁观视角：开（WASD 飞 · 空格升 · Shift 降）" : "旁观视角：关（回到创造模式，已落地面）");

@@ -5,7 +5,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-import com.yumo233.worldbox.command.HostCheck;
+import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sim.Alliance;

@@ -53,6 +53,8 @@ import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.god.DisasterCommands;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.god.SandboxGodCommands;
+import com.yumo233.worldbox.god.GodModeService;
+import com.yumo233.worldbox.host.HostCheck;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -657,46 +659,22 @@ public final class WorldBoxCommands {
     /**
      * {@code /worldbox god on|off}：上帝视角 = 旁观者模式 / 创造模式。
      *
-     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换，
-     * 不让面板另抄一份（{@code GodActionService} 调这里）。行为、回话、判定一个字没改。</p>
+     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换。
+     * 那段业务现在在 {@code god.GodModeService#toggle}：命令层只解析 on/off、把回执和按键提示
+     * 打给来源，面板直接调同一个服务（Item 235 之后 {@code god} 不再 import 命令包）。</p>
      */
     public static int god(CommandSourceStack source, boolean on) {
-        ServerPlayer player = source.getPlayer();
-        if (player == null) {
-            source.sendFailure(Component.literal("这条指令要玩家来执行"));
+        // 业务在 GodModeService（面板那颗按钮调的是同一个方法），命令层只负责把回执打给来源。
+        GodModeService.Result result = GodModeService.toggle(source, on);
+        if (!result.ok()) {
+            source.sendFailure(Component.literal(result.message()));
             return 0;
         }
-        // 上帝视角 = 旁观者模式，也是「上帝工具」的一部分：卡开着的非房主（哪怕有 op）不许切。
-        // 判定跟 sculpt / order / disaster 同一条口径（GodPermissions），文案也走同一处（GodAccess#denyMessage）。
-        if (!GodPermissions.allowed(source)) {
-            source.sendFailure(Component.literal(GodPermissions.denyMessage(source)));
-            return 0;
-        }
-        if (!SandboxDimension.isSandbox(player.level())) {
-            source.sendFailure(Component.literal("你现在不在沙盘里，/worldbox god 只在沙盘里好使"));
-            return 0;
-        }
-
+        source.sendSuccess(() -> Component.literal(result.message()), false);
         if (on) {
-            player.setGameMode(GameType.SPECTATOR);
-            source.sendSuccess(() -> Component.literal("上帝视角：开（旁观者模式）"), false);
             source.sendSuccess(() -> Component.literal(SandboxHints.GOD_KEYBINDINGS), false);
             source.sendSuccess(() -> Component.literal(SandboxHints.GOD_SPEED_HINT), false);
-            return 1;
         }
-
-        ServerLevel level = (ServerLevel) player.level();
-        BlockPos pos = player.blockPosition();
-        int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
-        player.setGameMode(GameType.CREATIVE);
-        // 直接落到脚下这一列的地面上，不从高空自由落体，摔不着。
-        player.teleportTo(level, pos.getX() + 0.5, surface, pos.getZ() + 0.5, player.getYRot(), player.getXRot());
-        player.setDeltaMovement(Vec3.ZERO);
-        player.fallDistance = 0.0F;
-        player.getAbilities().mayfly = true;
-        player.getAbilities().flying = false;
-        player.onUpdateAbilities();
-        source.sendSuccess(() -> Component.literal("上帝视角：关（创造模式，已落到地面上）"), false);
         return 1;
     }
 

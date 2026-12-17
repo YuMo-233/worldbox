@@ -10,6 +10,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.host.HostCheck;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.sandbox.SetupService;
 import com.yumo233.worldbox.sandbox.SetupSession;
 import com.yumo233.worldbox.sandbox.SetupSyncService;

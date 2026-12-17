@@ -30,7 +30,7 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
-import com.yumo233.worldbox.command.HostGate;
+import com.yumo233.worldbox.host.HostGate;
 import com.yumo233.worldbox.entity.ResidentDeaths;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
 import com.yumo233.worldbox.game.GameSavedData;

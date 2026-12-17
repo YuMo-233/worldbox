@@ -115,7 +115,7 @@
 | 开局都干了什么 | `sandbox/SetupService.start / three / go / reset / placeTribe` |
 | 客户端高亮与提示 | `client/setup/PlacementOverlay`（贴地绿红格 + 33×33 预览框 + 底部文案） |
 | 鼠标点到哪一格 | `client/setup/ScreenRay.pick`（屏幕 → 地面反投影） |
-| 谁能改时间/重置 | `command/HostGate.isHost`（纯判定）+ `command/HostCheck`（MC 适配） |
+| 谁能改时间/重置 | `host/HostGate.isHost`（纯判定）+ `host/HostCheck`（MC 适配）；两个包都别往 `command` 里塞，业务层要判房主就得反向 import 命令树（Item 235） |
 | 存档写了什么 | `net/SimStateRecord`（`dataVersion = 1`，带 `nextCityId/nextArmyId/nextPolityId`） |
 | 存档存哪 | `sandbox/SimSavedData`（`worldbox_sim`，挂 overworld） |
 
