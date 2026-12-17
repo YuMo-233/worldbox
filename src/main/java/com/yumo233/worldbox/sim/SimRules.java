@@ -870,6 +870,23 @@ public final class SimRules {
     public static final double CREATURE_RAID_ENGAGE_RADIUS = 10.0d;
 
     /**
+     * 袭城预警提前量（天）：先报「强盗要来」，这么多天后队伍才从棋盘边缘出现。
+     *
+     * <p>没有这段提前量，玩家第一次知道有袭城就是强盗已经站在城下 —— 等于没预警。
+     * 预警期的袭城记录停在 {@code MUSTERING}，场上一个强盗都没有。</p>
+     */
+    public static final int CREATURE_RAID_WARN_DAYS = 8;
+
+    /**
+     * 「被抢」的门槛：强盗剩余人数比驻军多出这么多，城就守不住（守军被清空、城被抢，不换旗）。
+     *
+     * <p>旧判据是「人口 &le; 1 且驻军 = 0」，而驻军每天按人口重算、名册底线永远留 1 个人，
+     * 这个组合凑不到 —— 「被抢」结局因此永远不会发生。改成比人数：驻军 6 扛得住 6 个强盗，
+     * 驻军 5 扛不住。</p>
+     */
+    public static final int CREATURE_RAID_SACK_ADVANTAGE = 1;
+
+    /**
      * 同一条最小伤害路径：扣血，血 &le; 0 就是死。
      *
      * <p>野兽咬野兽、野兽咬居民、驻军砍野兽三处都走这一个方法，谁都不许另写一套减法。</p>

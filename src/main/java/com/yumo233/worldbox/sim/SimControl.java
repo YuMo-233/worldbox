@@ -251,6 +251,9 @@ public interface SimControl extends SimView {
     /** 记一笔「突袭开始」事件。 */
     void emitRaidStarted(CreatureRaid raid, City city);
 
+    /** 记一笔「突袭预警」事件（队伍还在路上，没到城下）。 */
+    void emitRaidWarned(CreatureRaid raid, City city);
+
     /** 记一笔「突袭结束」事件。 */
     void emitRaidEnded(CreatureRaid raid, City city);
 

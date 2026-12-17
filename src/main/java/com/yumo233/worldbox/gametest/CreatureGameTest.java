@@ -2,8 +2,10 @@ package com.yumo233.worldbox.gametest;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.core.BlockPos;
@@ -362,5 +364,139 @@ public class CreatureGameTest {
         }
         helper.succeed();
     }
+
+    /**
+     * 袭城的「轮换 / 预警 / 被抢」三条语义（Item 321）。<b>断言的是语义，不是坐标与不崩。</b>
+     *
+     * <ol>
+     *   <li><b>轮换</b>：连开三场袭城，目标必须是三座不同的城；且第一场<b>不是</b>人口最多的那座
+     *       —— 旧逻辑固定挑人口最多的城，这一条就是冲着它去的。</li>
+     *   <li><b>预警</b>：每场都得先在 {@code MUSTERING} 停满 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天，
+     *       这段时间场上一个强盗都没有；到点才切 {@code APPROACH} 上路。日志里也要有 {@code RAID_WARNED}。</li>
+     *   <li><b>被抢真能发生</b>：驻军扛不住的那座小城，最后结果必须真的是 {@code SACKED}（不是「永远击退」）。</li>
+     * </ol>
+     *
+     * <p>三座城都摆到棋盘角上：强盗从「穿过城心那条线打到边缘」的地方入场，角城离入场点最近，
+     * 行军只要两三天，用例才不至于在赶路上耗掉几百天（那会把人口养大、把小城的驻军养过阈值）。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "g211cre")
+    public static void raid_rotates_warns_and_sacks(GameTestHelper helper) {
+        SimControl sim = SimHost.detachedSandbox(SEED, BOARD);
+        int polity = sim.foundPolity("强盗测试王国", 0xFF884422);
+        sim.setPlayerPolity(polity);
+        // 小城人口最少（驻军 20/10=2，扛不住 6 个强盗）、编号最小（第一场就打它）；
+        // 另两座人口多、驻军厚，是「击退」那一侧。
+        int smallId = sim.foundCityForce(polity, 20, 20, 20, "小城");
+        sim.foundCityForce(polity, 492, 20, 120, "中城");
+        sim.foundCityForce(polity, 20, 492, 300, "大城");
+        // 袭城打开：第 1 天就可能来，一场打完隔一天排下一场。
+        sim.creatures().configure(SimRules.CREATURE_ROSTER_CAP, SimRules.CREATURE_AI_PERIOD_TICKS,
+                0, true, 1, 1);
+
+        int maxPopCityId = 0;
+        int maxPop = -1;
+        for (City city : sim.cities()) {
+            if (city.population > maxPop) {
+                maxPop = city.population;
+                maxPopCityId = city.id;
+            }
+        }
+        logLine("raid_rotate", "开局三城，人口最多的是 #" + maxPopCityId + "（" + maxPop + " 人）");
+
+        Map<Integer, Long> flippedDay = new LinkedHashMap<>();
+        Map<Integer, Integer> banditsWhileMustering = new LinkedHashMap<>();
+        List<Integer> targetOrder = new ArrayList<>();
+
+        int day = 0;
+        // 跑到前三场袭城都结束为止（后两场要走完，第三场才排得出来）。
+        while (day < 3000 && !(sim.creatures().raids().size() >= 3
+                && sim.creatures().raids().get(0).over()
+                && sim.creatures().raids().get(1).over()
+                && sim.creatures().raids().get(2).over())) {
+            sim.tick();
+            day++;
+            List<CreatureRaid> raidsNow = sim.creatures().raids();
+            // 按「第几场」逐个记目标城，重复也要记下来 —— 轮换就是拿这串顺序判的。
+            while (targetOrder.size() < raidsNow.size()) {
+                CreatureRaid fresh = raidsNow.get(targetOrder.size());
+                targetOrder.add(fresh.targetCityId);
+                logLine("raid_rotate", "第 " + day + " 天排上第 #" + fresh.id
+                        + " 场袭城，目标城 #" + fresh.targetCityId);
+            }
+            for (CreatureRaid raid : raidsNow) {
+                if (raid.mustering()) {
+                    int bandits = 0;
+                    for (Creature c : sim.creatures().all()) {
+                        if (c.species == CreatureSpecies.BANDIT && c.targetCityId == raid.targetCityId) {
+                            bandits++;
+                        }
+                    }
+                    Integer prevBandits = banditsWhileMustering.get(raid.id);
+                    if (prevBandits == null || bandits > prevBandits) {
+                        banditsWhileMustering.put(raid.id, bandits);
+                    }
+                } else if (!raid.over() && !flippedDay.containsKey(raid.id)
+                        && raid.stage == CreatureRaid.RaidStage.APPROACH) {
+                    flippedDay.put(raid.id, sim.day());
+                    logLine("raid_rotate", "第 " + sim.day() + " 天 #" + raid.id
+                            + " 预警结束、队伍上路：预警提前 " + (sim.day() - raid.startDay) + " 天");
+                }
+            }
+        }
+
+        // 1) 轮换：前三场目标互不相同，且第一场不是人口最多的那座。
+        check(targetOrder.size() >= 3, "3000 天内没排满 3 场袭城，实际 " + targetOrder.size()
+                + " 场：" + targetOrder);
+        List<Integer> firstThree = new ArrayList<>(targetOrder.subList(0, 3));
+        check(new HashSet<>(firstThree).size() == 3,
+                "前三场袭城的目标应互不相同（轮换），实际 " + firstThree);
+        check(firstThree.get(0) != maxPopCityId,
+                "第一场袭城不该再挑人口最多的城（目标 #" + firstThree.get(0)
+                        + "，人口最多的是 #" + maxPopCityId + "）");
+
+        // 2) 预警：三场都在 MUSTERING 停够了提前量、期间没有强盗，日志里各有 RAID_WARNED。
+        for (CreatureRaid raid : sim.creatures().raids().subList(0, 3)) {
+            Integer bandits = banditsWhileMustering.get(raid.id);
+            check(bandits != null, "第 #" + raid.id + " 场袭城没有预警期（没在 MUSTERING 待过）");
+            check(bandits == 0, "第 #" + raid.id + " 场预警期间场上不该有强盗，实际 " + bandits);
+            Long flip = flippedDay.get(raid.id);
+            check(flip != null, "第 #" + raid.id + " 场袭城没从预警切到上路");
+            long lead = flip - raid.startDay;
+            check(lead >= SimRules.CREATURE_RAID_WARN_DAYS,
+                    "第 #" + raid.id + " 场预警只提前了 " + lead + " 天，要求至少 "
+                            + SimRules.CREATURE_RAID_WARN_DAYS);
+        }
+        int warned = 0;
+        int started = 0;
+        for (SimEvent event : sim.recentEvents(600)) {
+            if (event.kind() == SimEventKind.RAID_WARNED) {
+                warned++;
+            }
+            if (event.kind() == SimEventKind.RAID_STARTED) {
+                started++;
+            }
+        }
+        // 事件环形缓冲只有 200 条，早期条目可能已被挤掉，所以这里只钉「预警事件确实发出来了」。
+        // 「提前了 8 天、期间没有强盗」这些硬语义由上面对每场袭城的 MUSTERING / lead 断言把住。
+        check(warned >= 1, "事件日志里一条 RAID_WARNED 都没有（预警没进事件流）");
+        check(started >= 1, "事件日志里一条 RAID_STARTED 都没有（队伍到场没进事件流）");
+
+        // 3) 被抢真能发生：那座只有 2 个兵的小城，结局必须是 SACKED。
+        CreatureRaid smallRaid = null;
+        for (CreatureRaid raid : sim.creatures().raids()) {
+            if (raid.targetCityId == smallId) {
+                smallRaid = raid;
+                break;
+            }
+        }
+        check(smallRaid != null, "小城 #" + smallId + " 从头到尾没挨过抢");
+        check(smallRaid.outcome == CreatureRaid.RaidOutcome.SACKED,
+                "驻军 2 的小城被 6 个强盗打，结果应是 SACKED（被抢），实际 " + smallRaid.outcome
+                        + " —— 被抢结局还是够不着");
+        logLine("raid_rotate", "小城 #" + smallId + " 结局：" + smallRaid.describe());
+
+        helper.succeed();
+    }
+
 
 }

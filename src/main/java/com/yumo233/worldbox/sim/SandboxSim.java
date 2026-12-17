@@ -1869,7 +1869,13 @@ public final class SandboxSim implements SimView, SimControl {
         return "worldbox.raid.outcome." + outcome.name().toLowerCase(java.util.Locale.ROOT);
     }
 
-    /** 强盗袭城开始。 */
+    /** 强盗袭城预警：城被点了名，队伍还没到（{@link SimRules#CREATURE_RAID_WARN_DAYS} 天后才上路）。 */
+    public void emitRaidWarned(CreatureRaid raid, City city) {
+        emit(SimEventKind.RAID_WARNED, cityPolity(city.id), 0, city.x, city.z,
+                SimEvent.KEY_RAID_WARNED, city.name, SimRules.CREATURE_RAID_WARN_DAYS);
+    }
+
+    /** 强盗袭城开始（队伍上路了）。 */
     public void emitRaidStarted(CreatureRaid raid, City city) {
         emit(SimEventKind.RAID_STARTED, cityPolity(city.id), 0, city.x, city.z,
                 SimEvent.KEY_RAID_STARTED, city.name, raid.remaining);
