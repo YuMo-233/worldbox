@@ -94,10 +94,20 @@
     --wb-color-accent-lemon-ink: #6B4E00;
     --wb-color-accent-lavender-ink: #4E3078;
 
-    /* Item 372：羊皮纸纹与纸边层次。纸纹 = 2 条纯 CSS 渐变（竖向 sheen + 横向纤维），
-       不引任何外部资源；要回到平涂，把 --wb-paper-fiber 置 none 即可。 */
+    /* Item 372：羊皮纸纹与纸边层次。纸纹 = 内联 SVG feTurbulence 噪声（base64 data-URI，
+       纯 CSS 加载、不引外部资源）叠在纸底上，再配顶/底径向受光做「纸面受光」；
+       要回到平涂，把 --wb-parchment-fiber 置 none 即可。--wb-paper-fiber 仍供面板 / 日志
+       等共用的竖向 + 横向纤维使用，顶栏走新的 --wb-parchment-* 一套。 */
     --wb-paper-fiber: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0px, rgba(255, 255, 255, 0.045) 2px, rgba(255, 255, 255, 0) 2px, rgba(255, 255, 255, 0) 5px), repeating-linear-gradient(90deg, rgba(120, 96, 60, 0.035) 0px, rgba(120, 96, 60, 0.035) 3px, rgba(120, 96, 60, 0) 3px, rgba(120, 96, 60, 0) 9px);
     --wb-paper-rim: inset 0 1px 0 rgba(255, 255, 255, 0.60), inset 0 -1px 0 rgba(120, 96, 60, 0.12);
+
+    /* Item 372：顶栏羊皮纸三件套（纸底 / 噪声 / 受光）+ 纸边。颜色一律取自上面的
+       --wb-color-* token，不新增字面色值；四文明阶段皮肤在 body.wb-era-N 上换 --wb-parchment-base。 */
+    --wb-parchment-base: var(--wb-color-bg-surface);
+    --wb-parchment-fiber: url("data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4Ij48ZmlsdGVyIGlkPSJuIiB4PSIwIiB5PSIwIiB3aWR0aD0iMTAwJSIgaGVpZ2h0PSIxMDAlIj48ZmVUdXJidWxlbmNlIHR5cGU9ImZyYWN0YWxOb2lzZSIgYmFzZUZyZXF1ZW5jeT0iMC44IiBudW1PY3RhdmVzPSIzIiBzdGl0Y2hUaWxlcz0ic3RpdGNoIi8+PGZlQ29sb3JNYXRyaXggdHlwZT0ic2F0dXJhdGUiIHZhbHVlcz0iMCIvPjwvZmlsdGVyPjxyZWN0IHdpZHRoPSIxMjgiIGhlaWdodD0iMTI4IiBmaWx0ZXI9InVybCgjbikiIG9wYWNpdHk9IjAuMDYiLz48L3N2Zz4=");
+    --wb-parchment-sheen: radial-gradient(120% 120% at 50% -12%, var(--wb-color-bg-raised), transparent 58%);
+    --wb-parchment-edge: radial-gradient(140% 160% at 50% 120%, var(--wb-color-bg-base), transparent 62%);
+    --wb-parchment-rim: var(--wb-paper-rim);
 
     /* 字号阶梯：11 非关键标签 / 12 hint / 13 正文下限 / 14 键值 / 16 面板标题
        / 18 分区标题 / 28 大标题（衬体允许）。 */
@@ -2134,11 +2144,19 @@ body.wb-body {
 
 /* ---- 状态条：羊皮纸底 + 每枚 chip 一枚马卡龙 ---- */
 .wb-status {
-    background-color: var(--wb-color-bg-surface);
-    background-image: var(--wb-paper-fiber);
+    background-color: var(--wb-parchment-base);
+    background-image: var(--wb-parchment-fiber), var(--wb-parchment-sheen), var(--wb-parchment-edge);
+    background-size: 128px 128px, 100% 100%, 100% 100%;
+    background-repeat: repeat, no-repeat, no-repeat;
     border-color: var(--wb-color-text-tertiary);
-    box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
+    box-shadow: var(--wb-parchment-rim), var(--wb-shadow-raised);
 }
+/* Item 372：四文明阶段顶栏皮肤。只换纸底色（取 §2 既有 token），噪声 / 受光 / 纸边不变；
+   阶段由 AuiHud 按「场上最高城 tier」挂在 body.wb-era-N 上（无城市按 1 兜底）。 */
+body.wb-era-1 { --wb-parchment-base: var(--wb-color-accent-warning); }
+body.wb-era-2 { --wb-parchment-base: var(--wb-color-bg-raised); }
+body.wb-era-3 { --wb-parchment-base: var(--wb-color-accent-lemon); }
+body.wb-era-4 { --wb-parchment-base: var(--wb-color-accent-secondary); }
 .wb-chip {
     color: var(--wb-color-accent-mint-ink);
     background-color: var(--wb-color-accent-mint);

@@ -52,6 +52,8 @@ public final class AuiHud {
     private static int lastKind = Integer.MIN_VALUE;
     private static boolean selectionPanelHidden;
     private static long statusGeneration = -1L;
+    /** Item 372：顶栏当前挂的文明阶段（1..4），-1 = 尚未下发。 */
+    private static int statusEra = -1;
     private static long selectionGeneration = -1L;
     private static int retryCooldown;
     private static boolean bootstrapped;
@@ -175,6 +177,7 @@ public final class AuiHud {
         selectionKey = "";
         statusGeneration = -1L;
         selectionGeneration = -1L;
+        statusEra = -1;
         lastKind = Integer.MIN_VALUE;
         // 先按当前 GUI 档位把 zoom 拨到位，下面的「视口 WxH」和第一帧排版才用得上补偿后的视口（item 117）
         applyGuiScaleCompensation(statusDoc, STATUS_PATH);
@@ -240,6 +243,9 @@ public final class AuiHud {
         String duration = durationText(snapshot);
         updateControlHint();
         hudOffNotice = false;
+        // Item 372：顶栏羊皮纸随文明阶段换色。阶段 = 场上最高城 tier，跟状态条文案无关，
+        // 所以单独对账、不并进文本抖键；只在阶段变化时增删 body.wb-era-N，不逐帧重挂。
+        applyStatusEra(snapshot);
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
                 + countdown + "|" + phase + "|" + duration;
@@ -267,6 +273,40 @@ public final class AuiHud {
             lastCountdownText = countdown;
             WorldBoxMod.LOGGER.info("[worldbox] 状态条 速度={} 倒计时={} 阶段={}", speed, countdown, phase);
         }
+    }
+
+    /**
+     * Item 372：顶栏羊皮纸的文明阶段皮肤。
+     *
+     * <p>阶段 = 当前快照所有城市 tier 的最大值（1..4），无城市按 1 兜底。只在阶段变化时给
+     * {@code statusDoc} 的 body 增删 {@code wb-era-N}，与状态条文本对账（{@link #updateStatus}）
+     * 解耦：阶段换了但文案没变时也要换肤，文案变了而阶段没变时不重挂类。</p>
+     */
+    private static void applyStatusEra(SimSnapshot snapshot) {
+        if (statusDoc == null || statusDoc.isDisposed()) {
+            return;
+        }
+        int era = 1;
+        for (SimSnapshot.CityInfo city : snapshot.cities()) {
+            if (city.tier() > era) {
+                era = city.tier();
+            }
+        }
+        if (era == statusEra) {
+            return;
+        }
+        statusEra = era;
+        Element body = statusDoc.body;
+        if (body != null) {
+            // DOMTokenList 没有遍历接口，逐个摘掉上一轮的 wb-era-* 再挂新阶段。
+            body.getClassList().remove("wb-era-1");
+            body.getClassList().remove("wb-era-2");
+            body.getClassList().remove("wb-era-3");
+            body.getClassList().remove("wb-era-4");
+            body.getClassList().add("wb-era-" + era);
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] 顶栏文明阶段 era={}（最高城 tier，cities={}）",
+                era, snapshot.cities().size());
     }
 
     /**
