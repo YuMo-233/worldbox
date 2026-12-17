@@ -3,6 +3,8 @@ package com.yumo233.worldbox.client.chat;
 import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AdvisorClient;
+import com.yumo233.worldbox.advisor.TargetLocator;
+import com.yumo233.worldbox.advisor.WhoAt;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewState;
@@ -174,7 +176,38 @@ public final class WorldInfoSource implements ContextSource {
                 describeCandidate(snapshot, candidate),
                 describeSelection(snapshot),
                 describeSelf(snapshot),
-                lastAim);
+                lastAim,
+                whoAtText(snapshot, point),
+                whoAtText(snapshot, lastAim));
+    }
+
+    /**
+     * 坐标是谁的（城 / 无主格 / 水面 / 山）。在主线程算好字符串塞进快照，
+     * 请求线程只读 {@link #captured}，不碰客户端状态。
+     */
+    static String whoAtText(SimSnapshot snapshot, PhotoAim aim) {
+        if (snapshot == null || aim == null || !aim.hasPoint()) {
+            return "";
+        }
+        return WhoAt.whoAt(snapshot, aim.x(), aim.z(),
+                FarTerrainClient::surfaceYAt, FarTerrainClient.seaLevel()).text();
+    }
+
+    /**
+     * 「当前选中 / 光标」这一路的定位目标（Item 373 定位三路的第二路）。
+     * 先在玩家点选里找，没有就退到光标指着的城 / 军（{@code ScreenProjector.pick}）。
+     * 必须在客户端主线程调用；编排层需要选中目标时从这里取。
+     */
+    public static TargetLocator.Target currentTarget(Minecraft minecraft) {
+        if (minecraft == null || !SandboxDimension.isSandbox(minecraft.level)) {
+            return TargetLocator.Target.none();
+        }
+        SimSnapshot snapshot = SimClientState.snapshot();
+        if (snapshot == null) {
+            return TargetLocator.Target.none();
+        }
+        return TargetLocator.current(snapshot, SimClientState.selectedKind(), SimClientState.selectedId(),
+                cursorCandidate(minecraft, snapshot));
     }
 
     /**

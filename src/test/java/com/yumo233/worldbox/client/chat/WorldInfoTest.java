@@ -67,6 +67,30 @@ class WorldInfoTest {
         assertFalse(text.contains("(0, 0"), "没有点就不许编 (0, 0)：" + text);
     }
 
+    /** 拍照轮补一句「取景处是谁」：城名 + 归属国 + cityId，模型不用猜图上那座城叫啥。 */
+    @Test
+    void photoTurnSaysWhoOwnsTheAimPoint() {
+        WorldInfo info = new WorldInfo(138L, 2, WorldView.SANDBOX, true, 130, 64, -22, false,
+                "无", "无", "#1「南国」", PhotoAim.block(130, 71, -22), "", "城「赤岸城」（北国，#10）");
+
+        String text = info.text(ChatTurn.photo(PhotoAim.block(130, 71, -22), ""));
+
+        assertTrue(text.contains("- 取景处：城「赤岸城」（北国，#10）"), text);
+        assertTrue(text.contains("- 取景：方块坐标 (130, 71, -22)"), text);
+    }
+
+    /** 拍完照追问时也带上 whoAt；没有文案就不写这行。 */
+    @Test
+    void chatTurnAfterAPhotoAlsoRemembersWhoWasThere() {
+        WorldInfo withWho = new WorldInfo(138L, 2, WorldView.SANDBOX, true, 5, 64, -7, false,
+                "无", "无", "#1「南国」", PhotoAim.flat(5, 64, -7), "", "水面");
+
+        String text = withWho.text(ChatTurn.chat("我在看哪"));
+        assertTrue(text.contains("- 最近一次拍照对准处：水面"), text);
+        assertFalse(info(PhotoAim.flat(5, 64, -7)).text(ChatTurn.chat("我在看哪"))
+                .contains("最近一次拍照对准处"), "没算到 whoAt 时不写空行");
+    }
+
     /** 拍完照再追问「我在看哪」：照片不进聊天历史，只有这一行能答上来。 */
     @Test
     void chatTurnAfterAPhotoRemembersTheLastAim() {
