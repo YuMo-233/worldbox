@@ -17,6 +17,7 @@ import com.mojang.logging.LogUtils;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.far.SandboxHeightmapFactory;
 import com.yumo233.worldbox.far.SandboxHeightmapSender;
+import com.yumo233.worldbox.net.BuildGrowthPayload;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -27,6 +28,8 @@ import com.yumo233.worldbox.sim.SimView;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.neoforge.network.PacketDistributor;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.BedBlock;
@@ -171,6 +174,7 @@ public final class CityBuilder {
         // 城市地坪改过就按节流把高度图重发一遍：重算只啃变化过的城占地（≤10 ms/次、
         // 两次广播 ≥5 秒），压缩在后台线程，见 CityPlateRefresher。
         CityPlateRefresher.tick(sandbox);
+        pushGrowth(server, state, stats.lastTickApplied());
         return stats;
     }
 
@@ -304,6 +308,289 @@ public final class CityBuilder {
     public static int placedOf(MinecraftServer server, int cityId) {
         CityRecord rec = state(server).cities.get(cityId);
         return rec == null ? 0 : rec.placed.size();
+    }
+
+    /**
+     * Item 372 P2：把建造器账本压成一份「建城生长」快照。只读 {@code rec.plan} / {@code rec.placed}，
+     * 不动队列、不动 tickBudgetMillis、不改铺块节奏。
+     */
+    public static BuildGrowth.Report growthReport(MinecraftServer server) {
+        State state = state(server);
+        List<BuildGrowth.City> cities = new ArrayList<>();
+        if (state != null && !state.cities.isEmpty()) {
+            List<Integer> ids = new ArrayList<>(state.cities.keySet());
+            ids.sort(Integer::compare);
+            for (int id : ids) {
+                CityRecord rec = state.cities.get(id);
+                CityLayout.Plan plan = rec.plan;
+                if (plan == null) {
+                    continue;
+                }
+                GrowthGeometry geometry = rec.growth;
+                if (geometry == null || geometry.plan != plan) {
+                    geometry = GrowthGeometry.build(rec, plan);
+                    rec.growth = geometry;
+                }
+                cities.add(geometry.snapshot(id, rec, plan));
+            }
+        }
+        return new BuildGrowth.Report(state == null ? 0L : state.growthRevision, System.currentTimeMillis(), cities);
+    }
+
+    /** 只在有活干（队列非空 / 这一 tick 铺过 / 计划变过）时按节流把生长快照推给在线玩家；内容没变不推。 */
+    private static void pushGrowth(MinecraftServer server, State state, int applied) {
+        if (state.growthTimer > 0) {
+            state.growthTimer--;
+            return;
+        }
+        if (applied <= 0 && state.queue.isEmpty() && !state.growthDirty) {
+            return;
+        }
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        if (players.isEmpty()) {
+            return;
+        }
+        state.growthTimer = 3;
+        state.growthDirty = false;
+        List<BuildGrowth.City> cities = growthReport(server).cities();
+        if (state.growthLastCities != null && state.growthLastCities.equals(cities)) {
+            return;
+        }
+        state.growthLastCities = cities;
+        state.growthRevision++;
+        byte[] encoded = BuildGrowth.encode(new BuildGrowth.Report(state.growthRevision, server.getTickCount() * 50L, cities));
+        BuildGrowthPayload payload = new BuildGrowthPayload(encoded);
+        for (ServerPlayer player : players) {
+            PacketDistributor.sendToPlayer(player, payload);
+        }
+    }
+
+    /** 建城生长的只读几何缓存：plan 不变就一直用，重规划换了 plan 就重建。 */
+    private static final class GrowthGeometry {
+        private static final int MAX_HOUSES = 48;
+        private static final int MAX_ROAD_CELLS = 360;
+
+        CityLayout.Plan plan;
+        int[] houseMinX;
+        int[] houseMinZ;
+        int[] houseSize;
+        int[] houseFloorY;
+        int[] houseHeight;
+        long[] housePos;
+        int[] houseStart;
+        int[] ringRadius;
+        int[] ringBaseY;
+        int[] ringHeight;
+        long[] ringPos;
+        int[] ringStart;
+        long[] roadPos;
+        int[] roadX;
+        int[] roadZ;
+        int[] roadY;
+
+        static GrowthGeometry build(CityRecord rec, CityLayout.Plan plan) {
+            GrowthGeometry g = new GrowthGeometry();
+            g.plan = plan;
+            int cx = rec.centerX;
+            int cz = rec.centerZ;
+            List<CityLayout.House> houses = plan.houses();
+            List<CityLayout.WallRing> rings = plan.rings();
+
+            int nh = houses.size();
+            g.houseMinX = new int[nh];
+            g.houseMinZ = new int[nh];
+            g.houseSize = new int[nh];
+            g.houseFloorY = new int[nh];
+            g.houseHeight = new int[nh];
+            for (int i = 0; i < nh; i++) {
+                CityLayout.House h = houses.get(i);
+                g.houseMinX[i] = h.minX();
+                g.houseMinZ[i] = h.minZ();
+                g.houseSize[i] = h.size();
+                g.houseFloorY[i] = h.floorY();
+                g.houseHeight[i] = 1;
+            }
+            @SuppressWarnings("unchecked")
+            List<Long>[] houseLists = new List[nh];
+            for (int i = 0; i < nh; i++) {
+                houseLists[i] = new ArrayList<>();
+            }
+
+            int nr = rings.size();
+            g.ringRadius = new int[nr];
+            g.ringBaseY = new int[nr];
+            g.ringHeight = new int[nr];
+            for (int i = 0; i < nr; i++) {
+                CityLayout.WallRing r = rings.get(i);
+                g.ringRadius[i] = r.radius();
+                g.ringBaseY[i] = r.baseY();
+                g.ringHeight[i] = Math.max(1, r.height());
+            }
+            @SuppressWarnings("unchecked")
+            List<Long>[] ringLists = new List[nr];
+            for (int i = 0; i < nr; i++) {
+                ringLists[i] = new ArrayList<>();
+            }
+
+            List<Long> roadBlocks = new ArrayList<>();
+            Map<Long, Long> roadBuckets = new LinkedHashMap<>();
+            for (Map.Entry<Long, BlockState> e : plan.blocks().entrySet()) {
+                long key = e.getKey();
+                int x = BlockPos.getX(key);
+                int y = BlockPos.getY(key);
+                int z = BlockPos.getZ(key);
+                int house = -1;
+                for (int i = 0; i < nh; i++) {
+                    if (x >= g.houseMinX[i] && x < g.houseMinX[i] + g.houseSize[i]
+                            && z >= g.houseMinZ[i] && z < g.houseMinZ[i] + g.houseSize[i]) {
+                        house = i;
+                        break;
+                    }
+                }
+                if (house >= 0) {
+                    houseLists[house].add(key);
+                    int h = y - g.houseFloorY[house] + 1;
+                    if (h > g.houseHeight[house]) {
+                        g.houseHeight[house] = h;
+                    }
+                    continue;
+                }
+                int cheb = Math.max(Math.abs(x - cx), Math.abs(z - cz));
+                int ring = -1;
+                for (int i = 0; i < nr; i++) {
+                    int d = Math.abs(cheb - g.ringRadius[i]);
+                    if (d <= 3 && (ring < 0 || d < Math.abs(cheb - g.ringRadius[ring]))) {
+                        ring = i;
+                    }
+                }
+                if (ring >= 0) {
+                    ringLists[ring].add(key);
+                    continue;
+                }
+                // 其余（道路、地坪、广场）按 2×2 格聚成一块显示，取该格最高的那块定高度
+                roadBlocks.add(key);
+                long bucket = (((long) (x >> 1)) << 32) ^ ((z >> 1) & 0xffffffffL);
+                Long prev = roadBuckets.get(bucket);
+                if (prev == null || y > BlockPos.getY(prev)) {
+                    roadBuckets.put(bucket, key);
+                }
+            }
+
+            g.houseStart = new int[nh + 1];
+            int houseTotal = 0;
+            for (int i = 0; i < nh; i++) {
+                g.houseStart[i] = houseTotal;
+                houseTotal += houseLists[i].size();
+            }
+            g.houseStart[nh] = houseTotal;
+            g.housePos = new long[houseTotal];
+            for (int i = 0; i < nh; i++) {
+                int at = g.houseStart[i];
+                for (long pos : houseLists[i]) {
+                    g.housePos[at++] = pos;
+                }
+            }
+
+            g.ringStart = new int[nr + 1];
+            int ringTotal = 0;
+            for (int i = 0; i < nr; i++) {
+                g.ringStart[i] = ringTotal;
+                ringTotal += ringLists[i].size();
+            }
+            g.ringStart[nr] = ringTotal;
+            g.ringPos = new long[ringTotal];
+            for (int i = 0; i < nr; i++) {
+                int at = g.ringStart[i];
+                for (long pos : ringLists[i]) {
+                    g.ringPos[at++] = pos;
+                }
+            }
+
+            g.roadPos = new long[roadBlocks.size()];
+            for (int i = 0; i < roadBlocks.size(); i++) {
+                g.roadPos[i] = roadBlocks.get(i);
+            }
+            List<Long> cells = new ArrayList<>(roadBuckets.values());
+            cells.sort(Comparator
+                    .<Long>comparingInt(p -> Math.max(Math.abs(BlockPos.getX(p) - cx), Math.abs(BlockPos.getZ(p) - cz)))
+                    .thenComparingInt(BlockPos::getX)
+                    .thenComparingInt(BlockPos::getZ));
+            int showCells = Math.min(cells.size(), MAX_ROAD_CELLS);
+            g.roadX = new int[showCells];
+            g.roadZ = new int[showCells];
+            g.roadY = new int[showCells];
+            for (int i = 0; i < showCells; i++) {
+                long pos = cells.get(i);
+                g.roadX[i] = BlockPos.getX(pos) & ~1;
+                g.roadZ[i] = BlockPos.getZ(pos) & ~1;
+                g.roadY[i] = BlockPos.getY(pos);
+            }
+            return g;
+        }
+
+        BuildGrowth.City snapshot(int cityId, CityRecord rec, CityLayout.Plan plan) {
+            int nh = houseStart.length - 1;
+            int nr = ringRadius.length;
+            int houseTotalAll = houseStart[nh];
+            int wallTotalAll = ringStart[nr];
+            int roadTotalAll = roadPos.length;
+            int[] housePlacedArr = new int[nh];
+            int housePlacedAll = 0;
+            for (int i = 0; i < nh; i++) {
+                int c = 0;
+                for (int k = houseStart[i]; k < houseStart[i + 1]; k++) {
+                    if (rec.placed.containsKey(housePos[k])) {
+                        c++;
+                    }
+                }
+                housePlacedArr[i] = c;
+                housePlacedAll += c;
+            }
+            int ringPlacedAll = 0;
+            int[] ringPlacedArr = new int[nr];
+            for (int i = 0; i < nr; i++) {
+                int c = 0;
+                for (int k = ringStart[i]; k < ringStart[i + 1]; k++) {
+                    if (rec.placed.containsKey(ringPos[k])) {
+                        c++;
+                    }
+                }
+                ringPlacedArr[i] = c;
+                ringPlacedAll += c;
+            }
+            int roadPlaced = 0;
+            for (long pos : roadPos) {
+                if (rec.placed.containsKey(pos)) {
+                    roadPlaced++;
+                }
+            }
+            int showHouses = Math.min(nh, MAX_HOUSES);
+            List<BuildGrowth.House> houseList = new ArrayList<>(showHouses);
+            for (int i = 0; i < showHouses; i++) {
+                houseList.add(new BuildGrowth.House(houseMinX[i], houseMinZ[i], houseSize[i], houseFloorY[i],
+                        Math.max(1, houseHeight[i]), houseStart[i + 1] - houseStart[i], housePlacedArr[i]));
+            }
+            List<BuildGrowth.Ring> ringList = new ArrayList<>(nr);
+            for (int i = 0; i < nr; i++) {
+                ringList.add(new BuildGrowth.Ring(ringRadius[i], ringBaseY[i], ringHeight[i],
+                        ringStart[i + 1] - ringStart[i], ringPlacedArr[i]));
+            }
+            List<BuildGrowth.RoadCell> roads = new ArrayList<>(roadX.length);
+            for (int i = 0; i < roadX.length; i++) {
+                roads.add(new BuildGrowth.RoadCell(roadX[i], roadZ[i], roadY[i]));
+            }
+            int placed = rec.placed.size();
+            int total = plan.blockCount() - Math.max(0, rec.overlapped);
+            if (total < placed) {
+                total = placed;
+            }
+            if (total < 1) {
+                total = 1;
+            }
+            return new BuildGrowth.City(cityId, rec.centerX, rec.centerZ, plan.tier(),
+                    CityLayout.buildRadius(plan.tier()), total, placed, roadTotalAll, roadPlaced,
+                    wallTotalAll, ringPlacedAll, houseTotalAll, housePlacedAll, houseList, ringList, roads);
+        }
     }
 
     /** 测试/调试用：某座城「建城前」这批格子的原始方块副本（清理后应逐格还原成它）。 */
@@ -506,6 +793,7 @@ public final class CityBuilder {
     private static void applyPlan(ServerLevel level, State state, CityRecord rec, CityLayout.Plan plan) {
         rec.plan = plan;
         rec.fingerprint = plan.fingerprint();
+        state.growthDirty = true;
         rec.version++;
         long version = rec.version;
         Map<Long, BlockState> target = plan.blocks();
@@ -957,6 +1245,11 @@ public final class CityBuilder {
         long slowest3;
         long maxReplanNanos;
         long totalApplied;
+        /** 建城生长快照：脏标记 / 节流计数 / 修订号 / 上次推送内容（只读账本用）。 */
+        boolean growthDirty;
+        int growthTimer;
+        long growthRevision;
+        List<BuildGrowth.City> growthLastCities;
     }
 
     private static final class CityRecord {
@@ -970,6 +1263,7 @@ public final class CityBuilder {
         long fingerprint = Long.MIN_VALUE;
         long version;
         int overlapped;
+        GrowthGeometry growth;
 
         CityRecord(int cityId) {
             this.cityId = cityId;

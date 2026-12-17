@@ -702,4 +702,71 @@ public class CityBuildGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", "city_clear_restores_original_blocks");
         helper.succeed();
     }
+
+    /**
+     * Item 372 P2：建城总量对得上「建造器账本」（{@code /worldbox build status} 读的那份 Stats）。
+     *
+     * <p>铺完一座 tier2 城后：队列清零、单 tick 铺块不超上限、世界里逐格与最终规划一致，
+     * 且「规划总量 = 账本已铺 + 让出格」「本用例铺进世界的格数 = 账本已铺增量」。</p>
+     */
+    @GameTest(template = "empty", timeoutTicks = 2400)
+    public static void city_build_total_matches_status_ledger(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        ServerLevel sandbox = sandboxLevel(helper);
+        SandboxParams params = SandboxParams.get();
+        CityBuilder.setPersistenceEnabled(false);
+        CityBuilder.resetTracking(server);
+        CityBuilder.forceActive(server, true);
+        SimControl sim = SimHost.control(server);
+        SimStateRecord simBefore = sim.currentState();
+        try {
+            CityBuilder.Stats before = CityBuilder.stats(server);
+            int[] spot = findFreeSpot(sim, params.size());
+            int cityId = forceCity(server, spot[0], spot[1], 250);
+            CityLayout.Plan plan = null;
+            for (int i = 0; i < 400 && plan == null; i++) {
+                pumpChunks(sandbox);
+                CityBuilder.tick(server, sandbox, sim);
+                plan = CityBuilder.planOf(server, cityId);
+            }
+            helper.assertTrue(plan != null, "城#" + cityId + " 没规划出布局");
+            CityBuilder.flush(server, 4096);
+            CityBuilder.Stats st = CityBuilder.stats(server);
+            CityLayout.Plan finalPlan = CityBuilder.planOf(server, cityId);
+            helper.assertTrue(finalPlan != null, "铺完后城#" + cityId + " 的布局没了");
+            int overlapped = CityBuilder.overlappedOf(server, cityId);
+            int expected = finalPlan.blockCount() - Math.max(0, overlapped);
+            int inWorld = 0;
+            int diff = 0;
+            for (Map.Entry<Long, BlockState> e : finalPlan.blocks().entrySet()) {
+                BlockState now = sandbox.getBlockState(BlockPos.of(e.getKey()));
+                if (now.equals(e.getValue())) {
+                    inWorld++;
+                } else {
+                    diff++;
+                }
+            }
+            int appliedDelta = st.totalApplied() - before.totalApplied();
+            LOGGER.info("[worldbox-gametest] 建城账本对账：城#{} 规划{}格(让出{}格) 世界对上{}格 对不上{}格 账本已铺增量{}格 队列{}格 跟踪{}城 单tick{}格/上限{}格 规划账本{}格",
+                    cityId, finalPlan.blockCount(), overlapped, inWorld, diff, appliedDelta,
+                    st.queued(), st.trackedCities(), st.lastTickApplied(), CityBuilder.MAX_BLOCKS_PER_TICK,
+                    st.plannedBlocks());
+            helper.assertTrue(st.queued() == 0, "铺完后队列还剩 " + st.queued() + " 格");
+            helper.assertTrue(st.lastTickApplied() <= CityBuilder.MAX_BLOCKS_PER_TICK,
+                    "单 tick 铺了 " + st.lastTickApplied() + " 格，超过上限 " + CityBuilder.MAX_BLOCKS_PER_TICK);
+            helper.assertTrue(st.trackedCities() == 1, "resetTracking 后应只跟踪这座新城的 1 座城，实际 " + st.trackedCities());
+            helper.assertTrue(st.plannedBlocks() == finalPlan.blockCount(),
+                    "账本规划总量 " + st.plannedBlocks() + " != 这座城的规划 " + finalPlan.blockCount() + " 格");
+            helper.assertTrue(inWorld == expected,
+                    "真实世界与账本对不上：世界对上 " + inWorld + " 格，账本口径 " + expected + " 格（差 " + diff + " 格）");
+            helper.assertTrue(appliedDelta == inWorld,
+                    "账本已铺 " + appliedDelta + " 格 != 世界对上 " + inWorld + " 格");
+            LOGGER.info("[worldbox-gametest] PASS {}", "city_build_total_matches_status_ledger");
+            helper.succeed();
+        } finally {
+            CityBuilder.clearAll(server);
+            sim.restoreState(simBefore);
+        }
+    }
+
 }
