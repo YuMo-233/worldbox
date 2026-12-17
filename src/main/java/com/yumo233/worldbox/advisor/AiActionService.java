@@ -11,16 +11,15 @@ import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.DiplomacyOffice;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * AI 参谋的动作执行口（服务端，工单 §4）。
@@ -29,9 +28,10 @@ import com.yumo233.worldbox.sim.SimControl;
  * 权限判定跟玩家指令一模一样：对局得在跑、发送者 UUID 得绑着一个王国、只能动自己的城和军队。
  * 越权整批拒绝，不部分执行 —— 模型拿到一句明确回话才知道该怎么改口。</p>
  *
- * <p>全部走 {@link SandboxSim} 已有的方法，没有新增后门：改城策走
- * {@link SandboxSim#setCityPolicy(int, CityPolicy)}、调兵走
- * {@link SandboxSim#orderArmy(int, int)}、发信走 {@link DiplomacyOffice#send}。</p>
+ * <p>全部走门面已有的方法，没有新增后门：改城策走
+ * {@link SimControl#setCityPolicy(int, CityPolicy)}、调兵走
+ * {@link SimControl#orderArmy(int, int)}、发信走
+ * {@link SimControl#sendMail(int, int, MailType, String)}。</p>
  *
  * <p><b>宣战 / 背叛</b>：即使客户端发过来也不执行，除非参数里带 {@value #CONFIRMED} 标记 ——
  * 那个标记只有计划卡片点了「就这么干」之后才由客户端补上。所以「确认前不生效」是服务端保证的，
@@ -63,7 +63,7 @@ public final class AiActionService {
     public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, AiActionPayload payload) {
         int actionId = payload.actionId();
         try {
-            SandboxSim sim = SimHost.peek(server);
+            SimControl sim = SimHost.peek(server);
             if (sim == null) {
                 return fail(actionId, "沙盘还没起来");
             }
@@ -81,7 +81,7 @@ public final class AiActionService {
      */
     public static AiActionResultPayload handle(MinecraftServer server, ServerPlayer player, SimControl ctl,
             AiActionPayload payload) {
-        SandboxSim sim = (SandboxSim) ctl;
+        SimControl sim = ctl;
         int actionId = payload.actionId();
         try {
             if (GameService.state(server).phase() != GamePhase.RUNNING) {
@@ -106,11 +106,11 @@ public final class AiActionService {
     /**
      * 已经确认「沙盘在、对局在跑、这个人有自己的王国」之后，真正按 kind 分发。
      *
-     * <p>单独拆出来是给 GameTest 用的：那边拿一个本地 {@code SandboxSim} 直接测越权 / 城策 / 宣战确认，
+     * <p>单独拆出来是给 GameTest 用的：那边拿一个本地模拟核心直接测越权 / 城策 / 宣战确认，
      * 不用为了测三行校验去起一台完整服务器。</p>
      */
     public static AiActionResultPayload apply(SimControl ctl, int selfPolityId, AiActionPayload payload) {
-        SandboxSim sim = (SandboxSim) ctl;
+        SimControl sim = ctl;
         return apply(sim, selfPolityId, null, payload);
     }
 
@@ -121,7 +121,7 @@ public final class AiActionService {
      */
     public static AiActionResultPayload apply(SimControl ctl, int selfPolityId, UUID playerId,
             AiActionPayload payload) {
-        SandboxSim sim = (SandboxSim) ctl;
+        SimControl sim = ctl;
         int actionId = payload.actionId();
         String kind = payload.kind() == null ? "" : payload.kind();
         List<String> args = payload.args();
@@ -164,7 +164,7 @@ public final class AiActionService {
      * 条件到了以后由 {@link PendingOrders#tickDay} 回调：身份和条件它已经核过，这里照普通动作再执行一遍
      * （参数还会再校验一次，多一道保险）。
      */
-    public static PendingOrders.Outcome executePending(SandboxSim sim, PendingOrders.Order order) {
+    public static PendingOrders.Outcome executePending(SimControl sim, PendingOrders.Order order) {
         AiActionResultPayload result = apply(sim, order.polityId(),
                 new AiActionPayload(0, order.kind(), order.args()));
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
@@ -172,7 +172,7 @@ public final class AiActionService {
 
     // ---------------------------------------------------------------- 条件命令
 
-    private static AiActionResultPayload scheduleCityPolicy(SandboxSim sim, int selfPolityId, UUID playerId,
+    private static AiActionResultPayload scheduleCityPolicy(SimControl sim, int selfPolityId, UUID playerId,
             int actionId, List<String> args, PendingOrders.Condition condition) {
         PolicyCommand command;
         try {
@@ -190,7 +190,7 @@ public final class AiActionService {
         }
     }
 
-    private static AiActionResultPayload scheduleOrderArmy(SandboxSim sim, int selfPolityId, UUID playerId,
+    private static AiActionResultPayload scheduleOrderArmy(SimControl sim, int selfPolityId, UUID playerId,
             int actionId, List<String> args, PendingOrders.Condition condition) {
         ArmyCommand command;
         try {
@@ -216,7 +216,7 @@ public final class AiActionService {
     private record ArmyCommand(int armyId, int targetCityId) {}
 
     /** 校验城策参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
-    private static PolicyCommand parsePolicyCommand(SandboxSim sim, int selfPolityId, List<String> args) {
+    private static PolicyCommand parsePolicyCommand(SimView sim, int selfPolityId, List<String> args) {
         if (args.isEmpty()) {
             throw new IllegalArgumentException("set_city_policy 至少要有 policy 和一座城");
         }
@@ -255,7 +255,7 @@ public final class AiActionService {
     }
 
     /** 校验调兵参数；不合规抛 {@link IllegalArgumentException}，条件命令和立即命令共用。 */
-    private static ArmyCommand parseArmyCommand(SandboxSim sim, int selfPolityId, List<String> args) {
+    private static ArmyCommand parseArmyCommand(SimView sim, int selfPolityId, List<String> args) {
         if (args.isEmpty()) {
             throw new IllegalArgumentException("order_army 缺少 armyId");
         }
@@ -284,7 +284,7 @@ public final class AiActionService {
         return new ArmyCommand(armyId, targetCityId);
     }
 
-    private static AiActionResultPayload setCityPolicy(SandboxSim sim, int selfPolityId, int actionId,
+    private static AiActionResultPayload setCityPolicy(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
         PolicyCommand command;
         try {
@@ -299,7 +299,7 @@ public final class AiActionService {
                 + "：" + idList(command.cityIds()));
     }
 
-    private static AiActionResultPayload orderArmy(SandboxSim sim, int selfPolityId, int actionId,
+    private static AiActionResultPayload orderArmy(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
         ArmyCommand command;
         try {
@@ -313,7 +313,7 @@ public final class AiActionService {
                 : "军队 #" + command.armyId() + " 改去城 #" + command.targetCityId());
     }
 
-    private static AiActionResultPayload sendMail(SandboxSim sim, int selfPolityId, int actionId,
+    private static AiActionResultPayload sendMail(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
         if (args.size() < 2) {
             return fail(actionId, "send_mail 缺少收信国家或信件类型");
@@ -338,7 +338,7 @@ public final class AiActionService {
         if (sim.polity(toPolityId) == null) {
             return fail(actionId, "王国 #" + toPolityId + " 不存在");
         }
-        DiplomacyOffice.Result result = sim.diplomacy().send(sim, selfPolityId, toPolityId, mailType(kind), text);
+        SimControl.MailResult result = sim.sendMail(selfPolityId, toPolityId, mailType(kind), text);
         return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
                 AiActionResultPayload.MAX_MESSAGE_CHARS));
     }
@@ -351,10 +351,10 @@ public final class AiActionService {
     /**
      * 回信：参数是 {@code [mailId, accept|reject|counter, counterKind?]}。
      *
-     * <p>「这封信是不是寄给我的」由 {@link DiplomacyOffice#respond} 判 —— 那里已经有
+     * <p>「这封信是不是寄给我的」由 {@link SimControl#respondMail} 判 —— 那里已经有
      * 「这封信不是寄给你的」的分支，服务端不信客户端说的任何身份。</p>
      */
-    private static AiActionResultPayload respondMail(SandboxSim sim, int selfPolityId, int actionId,
+    private static AiActionResultPayload respondMail(SimControl sim, int selfPolityId, int actionId,
             List<String> args) {
         if (args.size() < 2) {
             return fail(actionId, "respond_mail 缺信件编号或答复方式");
@@ -382,7 +382,7 @@ public final class AiActionService {
             }
             counterType = mailType(kind);
         }
-        DiplomacyOffice.Result result = sim.diplomacy().respond(sim, rawId, selfPolityId, decision, counterType);
+        SimControl.MailResult result = sim.respondMail(rawId, selfPolityId, decision, counterType);
         return new AiActionResultPayload(actionId, result.ok(), AdvisorToolArgs.shorten(result.message(),
                 AiActionResultPayload.MAX_MESSAGE_CHARS));
     }
@@ -455,7 +455,7 @@ public final class AiActionService {
     }
 
     /** 玩家所属王国（0 = 没有）。给测试和调试读。 */
-    public static int polityOf(SandboxSim sim, ServerPlayer player) {
+    public static int polityOf(SimControl sim, ServerPlayer player) {
         int id = sim.playerPolityId(player.getUUID().toString());
         Polity polity = id > 0 ? sim.polity(id) : null;
         return polity == null ? 0 : id;

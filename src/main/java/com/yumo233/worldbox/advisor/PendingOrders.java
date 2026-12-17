@@ -9,7 +9,8 @@ import java.util.UUID;
 
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimView;
 
 /**
  * 带条件的待办（Item 103 第 ⑥ 条）。
@@ -17,7 +18,7 @@ import com.yumo233.worldbox.sim.SandboxSim;
  * <p>玩家说「等第 30 天再出兵」「兵攒够 60 再打」时，工具把动作记在这里、不立刻执行；
  * 每个模拟日结之后由 {@link #tickDay} 检查一次条件，满足了才交给执行器。</p>
  *
- * <p><b>只在内存里</b>：按玩家 UUID 分组，不写存档。换了一个 {@link SandboxSim}（对局重建）时整队清空，
+ * <p><b>只在内存里</b>：按玩家 UUID 分组，不写存档。换了一个 {@link SimControl}（对局重建）时整队清空，
  * 不会把上一局的条件命令带进下一局；{@code SimHost} 在重置 / 停服时也会显式 {@link #clear()}。</p>
  *
  * <p>只认两种条件：不早于第 {@code whenDay} 天、城里的兵 ≥ {@code whenTroops}。两个都给就同时满足才动；
@@ -38,7 +39,7 @@ public final class PendingOrders {
     private static final Map<UUID, List<Order>> ORDERS = new LinkedHashMap<>();
 
     /** 当前这队命令属于哪个沙盘；换了对局就整队作废。 */
-    private static SandboxSim boundSim;
+    private static SimControl boundSim;
 
     private PendingOrders() {}
 
@@ -66,7 +67,7 @@ public final class PendingOrders {
     /** 到点命令的执行口；成功返回 {@link Outcome#ok}，失败返回原因。 */
     @FunctionalInterface
     public interface Executor {
-        Outcome execute(SandboxSim sim, Order order);
+        Outcome execute(SimControl sim, Order order);
     }
 
     /** 一条排上队的命令。参数里已经去掉条件尾巴，执行时照普通动作走。 */
@@ -183,7 +184,7 @@ public final class PendingOrders {
      *
      * @param everyCity 批量改城策时为 {@code true}，兵数条件要求每座城都达标
      */
-    public static String schedule(SandboxSim sim, UUID playerId, int polityId, String kind, List<String> args,
+    public static String schedule(SimControl sim, UUID playerId, int polityId, String kind, List<String> args,
             Condition condition, String label, boolean everyCity) {
         if (sim == null || playerId == null) {
             throw new IllegalArgumentException("带条件的命令得绑定玩家和对局");
@@ -209,7 +210,7 @@ public final class PendingOrders {
      * <p>顺序：核身份（城 / 军队还在不在、还是不是这个玩家的）→ 看日期 → 看兵力 → 过期。
      * 下单当天的日结不判（要求的是「从下一个日结起」），所以同一日重复调用也不会提前动手。</p>
      */
-    public static List<Notice> tickDay(SandboxSim sim, Executor executor) {
+    public static List<Notice> tickDay(SimControl sim, Executor executor) {
         if (sim == null) {
             return List.of();
         }
@@ -271,7 +272,7 @@ public final class PendingOrders {
     // ---------------------------------------------------------------- 身份与条件
 
     /** 命令指向的城 / 军队现在还对不对得上；返回问题描述，{@code null} 表示没问题。 */
-    private static String subjectProblem(SandboxSim sim, Order order) {
+    private static String subjectProblem(SimView sim, Order order) {
         if (AiActionService.KIND_ORDER_ARMY.equals(order.kind())) {
             return armyProblem(sim, order);
         }
@@ -281,7 +282,7 @@ public final class PendingOrders {
         return "不认识的动作：" + order.kind();
     }
 
-    private static String armyProblem(SandboxSim sim, Order order) {
+    private static String armyProblem(SimView sim, Order order) {
         Integer armyId = idAt(order.args(), 0);
         if (armyId == null) {
             return "军队参数坏了";
@@ -313,7 +314,7 @@ public final class PendingOrders {
         return null;
     }
 
-    private static String policyProblem(SandboxSim sim, Order order) {
+    private static String policyProblem(SimView sim, Order order) {
         for (int i = 1; i < order.args().size(); i++) {
             Integer cityId = idAt(order.args(), i);
             if (cityId == null) {
@@ -331,7 +332,7 @@ public final class PendingOrders {
     }
 
     /** 兵数条件看的数：调兵看老家城驻军，批量改城策看最少的那个。 */
-    private static int subjectTroops(SandboxSim sim, Order order) {
+    private static int subjectTroops(SimView sim, Order order) {
         if (AiActionService.KIND_ORDER_ARMY.equals(order.kind())) {
             Integer armyId = idAt(order.args(), 0);
             Army army = armyId == null ? null : sim.army(armyId);
@@ -396,7 +397,7 @@ public final class PendingOrders {
 
     // ---------------------------------------------------------------- 小工具
 
-    private static void bind(SandboxSim sim) {
+    private static void bind(SimControl sim) {
         if (boundSim != sim) {
             ORDERS.clear();
             boundSim = sim;
