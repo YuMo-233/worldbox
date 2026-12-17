@@ -63,6 +63,7 @@ class GamePaceProbeTest {
         sim.foundCity(b, 800, 200, 60, "乙城");
         sim.foundCity(c, 500, 800, 60, "丙城");
 
+        java.util.List<double[]> marks = new java.util.ArrayList<>();
         long techFullDay = -1L;
         long popAt5000 = 0L;
 
@@ -82,7 +83,7 @@ class GamePaceProbeTest {
             if (isMark(day)) {
                 System.out.printf("[pace] 第 %5d 天：城 %3d，总人口 %7d，平均幸福 %5.1f，平均科技 %6.2f%n",
                         day, sim.cities().size(), pop, averageHappiness(sim), averageTech(sim));
-                assertMark(day, sim, pop);
+                marks.add(new double[] {day, sim.cities().size(), pop, averageHappiness(sim), averageTech(sim)});
                 if (day == 5000) {
                     popAt5000 = pop;
                 }
@@ -95,6 +96,10 @@ class GamePaceProbeTest {
         long finalPop = totalPopulation(sim);
         System.out.printf("[pace] 科技到顶（首城 tech >= %d）第 %d 天；第 5000 天总人口 %d；第 %d 天总人口 %d%n",
                 sim.techFoodThreshold(), techFullDay, popAt5000, SimRules.GAME_DAYS_DEFAULT, finalPop);
+
+        for (double[] mark : marks) {
+            assertMarkRow(mark);
+        }
 
         // 口径①：科技到顶落在第 2000 天上下（一局 7200 天，科技线占三成左右）。
         assertTrue(techFullDay >= 1800L && techFullDay <= 2200L,
@@ -119,12 +124,13 @@ class GamePaceProbeTest {
     }
 
     /** 跟 {@link #EXPECTED} 里同一行逐项对：城数、总人口写死整数，幸福/科技按打印精度容差比。 */
-    private static void assertMark(int day, SandboxSim sim, long pop) {
+    private static void assertMarkRow(double[] mark) {
+        int day = (int) mark[0];
         double[] want = EXPECTED[markIndex(day)];
-        assertEquals((int) want[1], sim.cities().size(), "第 " + day + " 天城数");
-        assertEquals((long) want[2], pop, "第 " + day + " 天总人口");
-        assertEquals(want[3], averageHappiness(sim), 0.05d, "第 " + day + " 天平均幸福");
-        assertEquals(want[4], averageTech(sim), 0.005d, "第 " + day + " 天平均科技");
+        assertEquals((int) want[1], (int) mark[1], "第 " + day + " 天城数");
+        assertEquals((long) want[2], (long) mark[2], "第 " + day + " 天总人口");
+        assertEquals(want[3], mark[3], 0.05d, "第 " + day + " 天平均幸福");
+        assertEquals(want[4], mark[4], 0.005d, "第 " + day + " 天平均科技");
     }
 
     private static long totalPopulation(SandboxSim sim) {
