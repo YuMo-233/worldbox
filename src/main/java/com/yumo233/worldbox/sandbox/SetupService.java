@@ -28,7 +28,12 @@ import com.yumo233.worldbox.sim.SimControl;
  */
 public final class SetupService {
 
-    /** 初始城人口：60 → tier 2（{@code TIER2_POPULATION=50} ≤ 60 &lt; 200）。 */
+    /**
+     * 外交场景（{@link #diplo}）固定用的城人口：60 → tier 2（{@code TIER2_POPULATION=50} ≤ 60 &lt; 200）。
+     *
+     * <p>只给外交场景撑面板判据用，不是对局开局人口 —— 玩家投部落 / 野生 AI 王国的人口一律读
+     * 对局规则 {@code rules.startPopulation()}（Item 309 收口）。</p>
+     */
     public static final int SETUP_POPULATION = 60;
 
     /** 三国开局摆几座。 */
@@ -281,8 +286,11 @@ public final class SetupService {
      *
      * <p>每人只能投一次（{@link SetupSession#markPlaced} 挡住第二次），投过要重来走
      * {@code setup reset}。</p>
+     *
+     * @param startPopulation 开城人口，由调用方按对局规则 {@code rules.startPopulation()} 现读传入
+     *                        （ADR 0027：sandbox 侧不直接 import game，规则只认传入的值）
      */
-    public static Outcome placeTribe(ServerPlayer player, int x, int z, String name) {
+    public static Outcome placeTribe(ServerPlayer player, int x, int z, String name, int startPopulation) {
         MinecraftServer server = player.getServer();
         if (server == null) {
             return fail("服务端没就绪");
@@ -325,7 +333,7 @@ public final class SetupService {
         int polityId = sim.foundPolity(polityName, GodTools.nextPolityColor(sim));
         int cityId;
         try {
-            cityId = sim.foundCity(polityId, x, z, SETUP_POPULATION, cityName);
+            cityId = sim.foundCity(polityId, x, z, startPopulation, cityName);
         } catch (IllegalArgumentException e) {
             LOGGER.info("[worldbox] 投部落失败：{} @{},{} —— {}", player.getGameProfile().getName(), x, z,
                     e.getMessage());
