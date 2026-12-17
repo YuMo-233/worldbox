@@ -70,6 +70,16 @@ public interface SimControl extends SimView {
      */
     void setSettleMinDistance(int blocks);
 
+    /**
+     * 改军队每天走几格（规则卡热项；读回来走 {@link SimView#marchSpeed()}）。
+     *
+     * @throws IllegalArgumentException 超出 {@link SimRules} 允许范围
+     */
+    void setMarchSpeed(int blocksPerDay);
+
+    /** 允许 / 禁止野生 AI 王国主动向玩家宣战（规则卡热项）。 */
+    void setAiCanDeclareWarOnPlayer(boolean allowed);
+
     /** 取走积累的城市生长事件，取完即清。连调两次第二次必空。 */
     List<CityGrowth> drainGrowth();
 

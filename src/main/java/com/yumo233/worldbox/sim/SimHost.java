@@ -612,7 +612,7 @@ public final class SimHost {
      * @param startPopulation 新城人口
      * @return 实际放下的王国数（地方不够会小于 {@code count}）
      */
-    public static int spawnWildPolities(SandboxSim sim, long seed, int count, int startPopulation) {
+    public static int spawnWildPolities(SimControl sim, long seed, int count, int startPopulation) {
         if (sim == null || count <= 0) {
             return 0;
         }
@@ -739,7 +739,7 @@ public final class SimHost {
      * @param maxRadius    搜索半径上限
      * @return {@code {x, z}}，找不到返回 {@code null}
      */
-    private static int[] findSite(SandboxSim sim, int cx, int cz, int excludeX, int excludeZ,
+    private static int[] findSite(SimControl sim, int cx, int cz, int excludeX, int excludeZ,
                                   int minDistance, int maxRadius) {
         List<int[]> ring = new ArrayList<>();
         for (int r = 0; r <= maxRadius; r += Math.max(1, maxRadius / 24)) {
@@ -771,7 +771,7 @@ public final class SimHost {
         return null;
     }
 
-    private static boolean tooClose(SandboxSim sim, int x, int z, int minDistance) {
+    private static boolean tooClose(SimControl sim, int x, int z, int minDistance) {
         long minSq = (long) minDistance * minDistance;
         for (City city : sim.cities()) {
             long dx = city.x - x;
