@@ -2,10 +2,16 @@ package com.yumo233.worldbox.client.ui;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Function;
 
 import com.sighs.apricityui.loader.ClientLoader;
 
@@ -17,7 +23,7 @@ import com.yumo233.worldbox.WorldBoxMod;
  * 把 jar 里的 AUI 页面、图标、种族数据释放到 {@code <gameDir>/apricity/worldbox/}（工单 §2）。
  *
  * <p>抄的是 yumoai 的 {@code YumoAiRuntime#extractPages()}：先比 {@code version.txt}，
- * 版本变了或缺文件才重拷；每个文件先写 {@code .tmp} 再原子替换，不会留下半个文件。</p>
+ * 版本戳变了或缺文件才重拷；每个文件先写 {@code .tmp} 再原子替换，不会留下半个文件。</p>
  *
  * <p>图标只存一份：{@code assets/worldbox/textures/gui/icons/*.png} 既是 MC 纹理管理器给
  * 世界名牌加载的图，也在这里复制成 AUI 页面能 {@code <img src>} 的文件。图都是 72×72 的
@@ -59,6 +65,9 @@ public final class HudResources {
      * {@code ui-reset-confirm} 提示行，页面内容变了必须升版重解包。
      * v27 = 开局实验预设（Item 322）：setup.html 加一排 {@code scene-*} 按钮与
      * hud.css 的 {@code .wb-start-presets} 段，页面内容变了必须升版重解包。
+     * Item 366 起重解包不再只靠这个号：{@link #versionStamp()} 把 {@code UI_VERSION} 与
+     * {@link #UI_FILES} 的内容指纹拼成版本戳写进 {@code hud/version.txt}，页面/样式改一个字节
+     * 戳就变，存量安装下次启动自动重拷；这里只在要强制所有客户端重解包时手工 +1。
      */
     public static final String UI_VERSION = "27";
 
@@ -102,6 +111,9 @@ public final class HudResources {
 
     private static boolean extracted;
 
+    /** 页面/样式内容指纹缓存：同一进程里 classpath 不变，只算一次。 */
+    private static volatile String cachedFingerprint;
+
     private HudResources() {}
 
     public static Path root() {
@@ -132,18 +144,16 @@ public final class HudResources {
             Files.createDirectories(iconsDirectory());
             Files.createDirectories(racesDirectory());
             Path hudDirectory = root.resolve("hud");
-            String wanted = UI_VERSION;
-            String current = readString(root.resolve(VERSION_FILE));
-            boolean refresh = !wanted.equals(current);
-            if (!refresh) {
-                for (String file : UI_FILES) {
-                    if (!Files.isRegularFile(hudDirectory.resolve(file))) {
-                        refresh = true;
-                        break;
-                    }
+            String wanted = versionStamp();
+            String current = readString(hudDirectory.resolve(VERSION_FILE));
+            boolean missing = false;
+            for (String file : UI_FILES) {
+                if (!Files.isRegularFile(hudDirectory.resolve(file))) {
+                    missing = true;
+                    break;
                 }
             }
-            if (refresh) {
+            if (needsRefresh(current, wanted, missing)) {
                 for (String file : UI_FILES) {
                     if (VERSION_FILE.equals(file)) {
                         continue;
@@ -164,6 +174,70 @@ public final class HudResources {
             return false;
         }
         return changed;
+    }
+
+    /**
+     * 资源版本戳 = 手工版本号 + 页面/样式内容指纹（{@code UI_VERSION:sha256}）。
+     *
+     * <p>指纹按 {@link #UI_FILES}（不含 {@code version.txt} 本身，它就是装这个戳的）逐项取 jar 里的
+     * 字节算出：改了任一页面或样式，戳就变，客户端下次启动自动重解包。</p>
+     */
+    static String versionStamp() {
+        String fingerprint = cachedFingerprint;
+        if (fingerprint == null) {
+            fingerprint = computeUiFingerprint();
+            cachedFingerprint = fingerprint;
+        }
+        return UI_VERSION + ":" + fingerprint;
+    }
+
+    /** 对 jar 里当前的页面/样式算 SHA-256（小写十六进制）。 */
+    static String computeUiFingerprint() {
+        return fingerprint(HudResources::readClasspathBytes);
+    }
+
+    /**
+     * 指纹本体：按 {@link #UI_FILES} 顺序把「文件名 + 长度 + 字节」喂给 SHA-256；
+     * 读不到的项单独打缺文件标记（与空文件区分）。
+     */
+    static String fingerprint(Function<String, byte[]> reader) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String file : UI_FILES) {
+                if (VERSION_FILE.equals(file)) {
+                    continue;
+                }
+                byte[] bytes = reader.apply(JAR_UI_PREFIX + file);
+                digest.update(file.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+                if (bytes == null) {
+                    digest.update((byte) 0);
+                } else {
+                    digest.update((byte) 1);
+                    digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());
+                    digest.update(bytes);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("JVM 缺少 SHA-256", exception);
+        }
+    }
+
+    /** 戳不一致（含存量安装的纯数字版本号）或页面文件缺了，就要重解包。 */
+    static boolean needsRefresh(String recordedStamp, String wantedStamp, boolean anyUiFileMissing) {
+        if (anyUiFileMissing) {
+            return true;
+        }
+        return !wantedStamp.equals(recordedStamp == null ? "" : recordedStamp.trim());
+    }
+
+    private static byte[] readClasspathBytes(String resource) {
+        try (InputStream stream = HudResources.class.getClassLoader().getResourceAsStream(resource)) {
+            return stream == null ? null : stream.readAllBytes();
+        } catch (IOException exception) {
+            return null;
+        }
     }
 
     /** 从 jar（classpath）里读文本；读不到返回空串。 */
