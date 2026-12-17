@@ -1,7 +1,7 @@
 package com.yumo233.worldbox.god;
 
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimView;
 
 /**
  * 上帝面板「进攻」按钮的选目标逻辑（纯函数，不碰 Minecraft）。
@@ -27,7 +27,7 @@ public final class GodTarget {
      *
      * @return 没有符合条件的城时返回 {@code null}
      */
-    public static City nearestForeignCity(SandboxSim sim, City city) {
+    public static City nearestForeignCity(SimView sim, City city) {
         if (sim == null || city == null) {
             return null;
         }

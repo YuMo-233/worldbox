@@ -33,8 +33,8 @@ import com.yumo233.worldbox.sandbox.SandboxHeightmap;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sandbox.TerrainPalette;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 /**
  * 上帝工具「捏地形」的服务端执行器：规划 → 分帧落方块 → 重发高度图 → 记账进撤销栈。
@@ -103,7 +103,7 @@ public final class SculptService {
         if (sandbox == null) {
             return fail("沙盘维度没加载，动不了地形（服务端还没准备好，稍后重试）");
         }
-        SandboxSim sim = SimHost.get(server);
+        SimView sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来，动不了地形（服务端还没准备好，稍后重试）");
         }
@@ -438,7 +438,7 @@ public final class SculptService {
      * 「有城的列」判定：城的建筑足迹（{@link CityLayout#wallRadius} 再加 2 格余量）一律不动，
      * 免得把房子埋了或悬空。
      */
-    private static SculptPlan.Forbidden cityGuard(SandboxSim sim) {
+    private static SculptPlan.Forbidden cityGuard(SimView sim) {
         List<int[]> boxes = new ArrayList<>();
         for (City city : sim.cities()) {
             int radius = CityLayout.wallRadius(city.tier) + 2;

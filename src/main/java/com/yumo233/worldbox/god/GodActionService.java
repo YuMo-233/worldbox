@@ -16,8 +16,8 @@ import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 import com.yumo233.worldbox.net.SimSyncService;
 
 /**
@@ -236,7 +236,7 @@ public final class GodActionService {
         if (cityId <= 0) {
             return fail("先左键点选一座城，再点「进攻」");
         }
-        SandboxSim sim = SimHost.get(player.getServer());
+        SimView sim = SimHost.get(player.getServer());
         City city = sim == null ? null : sim.city(cityId);
         if (city == null) {
             return fail("没有 #" + cityId + " 这座城了，重新点选一座");

@@ -15,7 +15,7 @@ import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -57,7 +57,7 @@ public final class SettleService {
         if (sandbox == null) {
             return fail("沙盘维度没加载，放不了移民（服务端还没准备好，稍后重试）");
         }
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来，放不了移民（服务端还没准备好，稍后重试）");
         }
@@ -110,7 +110,7 @@ public final class SettleService {
     }
 
     /** 玩家自己的王国；没有就新开一个并记成玩家的。 */
-    private static int ensurePlayerPolity(SandboxSim sim, String playerName) {
+    private static int ensurePlayerPolity(SimControl sim, String playerName) {
         int existing = sim.playerPolityId();
         if (existing > 0 && sim.polity(existing) != null) {
             return existing;
