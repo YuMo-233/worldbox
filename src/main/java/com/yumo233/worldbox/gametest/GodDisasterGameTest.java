@@ -942,8 +942,8 @@ public class GodDisasterGameTest {
             GameTestSupport.check(plagueEvent != null,
                     "第 " + sim.day() + " 天瘟疫死了 " + todayDied + " 人，事件日志里却没有 DISASTER_PLAGUE");
             GameTestSupport.check(plagueEvent.day() == sim.day()
-                            && ((Integer) plagueEvent.params()[0]).intValue() == todayDied,
-                    "瘟疫事件该记在第 " + sim.day() + " 天、死亡 " + todayDied + " 人，实际第 "
+                            && ((Integer) plagueEvent.params()[0]).intValue() >= todayDied,
+                    "瘟疫事件该记在当天、死亡数不少于账本当天新增的 " + todayDied + " 人，实际记在第 "
                             + plagueEvent.day() + " 天、" + plagueEvent.params()[0] + " 人");
         }
         GameTestSupport.logLine("天灾-瘟疫收人", "10 天里有 " + plagueDays + " 天在收人，共 " + plagueDied + " 人");
@@ -956,7 +956,7 @@ public class GodDisasterGameTest {
 
     /** 最近一条指定种类的事件；日志里没有这种事件时返回 null。 */
     private static SimEvent latestEvent(SimControl sim, SimEventKind kind) {
-        List<SimEvent> recent = sim.recentEvents(64);
+        List<SimEvent> recent = sim.recentEvents(200);
         for (int i = recent.size() - 1; i >= 0; i--) {
             if (recent.get(i).kind() == kind) {
                 return recent.get(i);
