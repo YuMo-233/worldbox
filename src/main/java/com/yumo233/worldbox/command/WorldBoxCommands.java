@@ -61,14 +61,14 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Creature;
-import com.yumo233.worldbox.sim.CreatureLedger;
 import com.yumo233.worldbox.sim.CreatureRaid;
 import com.yumo233.worldbox.sim.CreatureSpecies;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.Stance;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimView;
 
 /**
  * {@code /worldbox} 指令：进沙盘、出沙盘、切上帝视角、看状态。
@@ -571,7 +571,7 @@ public final class WorldBoxCommands {
         MinecraftServer server = source.getServer();
         // peek 而不是 get：这里在主线程跑指令，不顺手把模拟核心建出来（建核要读地形）。
         // 服务端每个 tick 都会调 SimHost.get，所以真进得去沙盘时核一般已经在。
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sim == null) {
             source.sendSuccess(() -> Component.literal(base), false);
             return;
@@ -732,7 +732,7 @@ public final class WorldBoxCommands {
         Vec3 position = source.getPosition();
         // 沙盘是按需加载的（不整块强制加载），所以这里没有「已加载 n/total 区块」可报。
         // peek 不触发初始化：单纯看一眼进度，不该顺手把模拟核心拉起来。
-        SandboxSim sim = SimHost.peek(source.getServer());
+        SimView sim = SimHost.peek(source.getServer());
         String time = sim == null
                 ? " · 速度 —（沙盘还没开局）"
                 : String.format(Locale.ROOT, " · 第%d天 · 速度%d", sim.day(), sim.speed());
@@ -748,8 +748,8 @@ public final class WorldBoxCommands {
     /** {@code /worldbox sim tick} 一次最多推多少天。 */
     private static final int SIM_TICK_MAX = 1000;
 
-    private static SandboxSim sim(CommandSourceStack source) {
-        SandboxSim sim = SimHost.get(source.getServer());
+    private static SimControl sim(CommandSourceStack source) {
+        SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
             source.sendFailure(Component.literal("沙盘维度没加载，模拟核心起不来（服务端还没准备好，稍后重试）"));
         }
@@ -758,7 +758,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim info}：day / speed / 城数 / 军队数。 */
     private static int simInfo(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -772,7 +772,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim tick <n>}：立刻推进 n 天，暂停状态也能推。 */
     private static int simTick(CommandSourceStack source, int days) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -792,7 +792,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim city list}：所有城一行一座，同时抄一份进服务端日志。 */
     private static int simCityList(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -818,7 +818,7 @@ public final class WorldBoxCommands {
      * 带 {@code cityId} 时打该城人口和前 10 个居民。
      */
     private static int simResidents(CommandSourceStack source, int cityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -863,23 +863,22 @@ public final class WorldBoxCommands {
      * 与「正在打的袭城」，这样「狼咬死谁」「军队打死它」这两条验收的读数入口就是这一行。</p>
      */
     private static int simCreatures(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        CreatureLedger ledger = sim.creatures();
         ServerLevel level = source.getLevel();
         int entities = CreatureEntityService.creaturesIn(level).size();
         String text = String.format(Locale.ROOT,
                 "野兽 %d 头 · 上限 %d · 半径 %d格 · %s · id 1..%d · 真身 %d",
-                ledger.count(), ledger.rosterCap(),
+                sim.creatureCount(), sim.creatureRosterCap(),
                 Config.SIM_CREATURE_ENTITY_RADIUS.getAsInt(),
-                CreatureEntityService.describeSpecies(ledger),
-                Math.max(0, ledger.nextId() - 1), entities);
+                CreatureEntityService.describeSpecies(sim.creatures()),
+                Math.max(0, sim.creatureNextId() - 1), entities);
         WorldBoxMod.LOGGER.info("[worldbox] sim creatures: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
 
-        CreatureRaid raid = ledger.activeRaid();
+        CreatureRaid raid = sim.activeCreatureRaid();
         if (raid != null) {
             String raidLine = "袭城 #" + raid.id + " · 城#" + raid.targetCityId
                     + " · 第" + raid.startDay + "天开始 · 余 " + raid.remaining
@@ -888,7 +887,7 @@ public final class WorldBoxCommands {
             source.sendSuccess(() -> Component.literal(raidLine), false);
         }
         // 已结束的袭城也给一行，验收要「三条事件齐全」时能对着看。
-        for (CreatureRaid done : ledger.raids()) {
+        for (CreatureRaid done : sim.creatureRaids()) {
             if (!done.over()) {
                 continue;
             }
@@ -907,7 +906,7 @@ public final class WorldBoxCommands {
      */
     private static int simCreaturesSpawn(CommandSourceStack source, String speciesKey, int count,
                                          Double x, Double z) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -925,13 +924,13 @@ public final class WorldBoxCommands {
             double angle = (Math.PI * 2.0d * i) / Math.max(1, count);
             double cx = px + Math.cos(angle) * 2.0d;
             double cz = pz + Math.sin(angle) * 2.0d;
-            if (sim.creatures().add(species, cx, cz, sim.day()) != null) {
+            if (sim.addCreature(species, cx, cz) != null) {
                 spawned++;
             }
         }
         String text = String.format(Locale.ROOT, "放了 %s %d 头（要求 %d 头，野兽表现在 %d 头 / 上限 %d）",
                 CreatureEntityService.displayName(species), spawned, count,
-                sim.creatures().count(), sim.creatures().rosterCap());
+                sim.creatureCount(), sim.creatureRosterCap());
         WorldBoxMod.LOGGER.info("[worldbox] sim creatures spawn: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
@@ -939,18 +938,18 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim creatures kill <id>}：调试用，杀掉一头。 */
     private static int simCreaturesKill(CommandSourceStack source, int id) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        Creature creature = sim.creatures().byId(id);
+        Creature creature = sim.creatureById(id);
         if (creature == null) {
             source.sendSuccess(() -> Component.literal("野兽表里没有 #" + id), false);
             return 1;
         }
         sim.emitCreatureKilled(creature, "调试指令", creature.x, creature.z);
-        sim.creatures().remove(id, "调试指令");
-        String text = "杀掉了 " + creature.describe() + " · 野兽表剩 " + sim.creatures().count() + " 头";
+        sim.removeCreature(id, "调试指令");
+        String text = "杀掉了 " + creature.describe() + " · 野兽表剩 " + sim.creatureCount() + " 头";
         WorldBoxMod.LOGGER.info("[worldbox] sim creatures kill: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
@@ -958,7 +957,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim creatures raid <cityId>}：调试用，立刻对某城发起一次袭城。 */
     private static int simCreaturesRaid(CommandSourceStack source, int cityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -967,14 +966,14 @@ public final class WorldBoxCommands {
                     "没有城 #" + cityId + "，用 /worldbox sim city list 看现有城"), false);
             return 1;
         }
-        if (sim.creatures().activeRaid() != null) {
+        if (sim.activeCreatureRaid() != null) {
             source.sendSuccess(() -> Component.literal("已经有一场袭城在打了，等它结束"), false);
             return 1;
         }
-        CreatureRaid raid = sim.creatures().startRaid(sim, cityId, SimRules.CREATURE_RAID_SIZE);
+        CreatureRaid raid = sim.startCreatureRaid(cityId, SimRules.CREATURE_RAID_SIZE);
         if (raid == null) {
             source.sendSuccess(() -> Component.literal(
-                    "袭城没发起来（野兽表满了？现在 " + sim.creatures().count() + " 头）"), false);
+                    "袭城没发起来（野兽表满了？现在 " + sim.creatureCount() + " 头）"), false);
             return 1;
         }
         String text = "袭城 #" + raid.id + " 开始 · 目标城#" + cityId
@@ -1091,7 +1090,7 @@ public final class WorldBoxCommands {
      * 是这个设计的正常结果，不是漏刷。</p>
      */
     private static int residentsSpawn(CommandSourceStack source, int count) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1125,7 +1124,7 @@ public final class WorldBoxCommands {
     }
 
     /** 这个王国名下离 (x,z) 最近的一座城；名下一座城都没有返回 null。 */
-    private static City nearestCityOf(SandboxSim sim, int polityId, double x, double z) {
+    private static City nearestCityOf(SimView sim, int polityId, double x, double z) {
         City best = null;
         double bestSq = Double.MAX_VALUE;
         for (City city : sim.cities()) {
@@ -1189,7 +1188,7 @@ public final class WorldBoxCommands {
      */
     private static int simCityFound(CommandSourceStack source, int x, int z, int requestedPolity,
                                     int requestedPopulation) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1227,14 +1226,14 @@ public final class WorldBoxCommands {
      * <p><b>只给取证用</b>（god/op 的 {@code gated} 节点，正常玩家路径到不了）。理由：
      * 正规的结盟信要求「答复方是该政体自己的执行者」，AI 王国没有玩家、控制台又没有玩家身份，
      * 所以云端造不出「一个国有 ≥6 个盟友」的名牌，{@code +N} 就永远验不到（Item 224 的机制缺口）。
-     * 这一条只调 {@link SandboxSim#setStance(int, int, Stance)} 写 {@code ALLIANCE} ——
+     * 这一条只调 {@link SimControl#setStance(int, int, Stance)} 写 {@code ALLIANCE} ——
      * 那正是正规外交最终落下的同一个状态，不改任何外交规则。</p>
      *
      * @param ids 逗号分隔的王国 id（顺序即盟友表顺序，名牌与名单都按它列）；
      *            也接受 {@code new:<n>} —— 先新开 n 个 AI 王国（各一座城），再把它们全拉进来。
      */
     private static int simAlly(CommandSourceStack source, int polityId, String ids) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1317,7 +1316,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim attack <from> <to>}：下攻击指令。 */
     private static int simAttack(CommandSourceStack source, int from, int to) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1345,14 +1344,14 @@ public final class WorldBoxCommands {
      * {@code /worldbox sim stance <a> <b> <stance>}：直接把两国关系摆成指定值（Item 218 造局用）。
      *
      * <p>正路是 {@code /worldbox diplo send ...} 等对方答复，云端场景脚本没法分饰两角，
-     * 所以给一个薄包装落到 {@link SandboxSim#setStance(int, int, com.yumo233.worldbox.sim.Stance)}
+     * 所以给一个薄包装落到 {@link SimControl#setStance(int, int, com.yumo233.worldbox.sim.Stance)}
      * （该方法本来就是「调试指令 / 测试」用途，见其注释）。门槛与 {@code sim} 其余节点一致：op / god。</p>
      *
      * <p>{@code alliance} 会顺带建联盟实体（并记 ALLIANCE_FORMED 事件），{@code war} 记 WAR_DECLARED，
      * 和外交正路走的是同一段逻辑，不是另开一条。</p>
      */
     private static int simStance(CommandSourceStack source, int polityA, int polityB, String stanceRaw) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1388,7 +1387,7 @@ public final class WorldBoxCommands {
      * 疆域是按城宣称的，没城就没地。</p>
      */
     private static int simPolityNew(CommandSourceStack source, String name) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1407,10 +1406,10 @@ public final class WorldBoxCommands {
 
     /**
      * {@code /worldbox sim march [blocksPerDay]}：查 / 设军队每天走几格（格/天）。
-     * 不带参数只查；带参数走 {@link SandboxSim#setMarchSpeed(int)} 的校验。
+     * 不带参数只查；带参数走 {@link SimControl#setMarchSpeed(int)} 的校验。
      */
     private static int simMarch(CommandSourceStack source, int blocksPerDay) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1437,7 +1436,7 @@ public final class WorldBoxCommands {
      * <p>只读，不动任何状态；没有落点时也说清楚「维持自动选点」，免得玩家以为指过点了。</p>
      */
     private static int simColony(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1448,8 +1447,8 @@ public final class WorldBoxCommands {
     }
 
     /** 落点读数的一行字。抽出来给指令与测试共用，省得两处各写一套格式。 */
-    static String colonyDiagText(SandboxSim sim) {
-        SandboxSim.ColonyTarget target = sim.colonyTarget();
+    static String colonyDiagText(SimControl sim) {
+        var target = sim.colonyTarget();
         StringBuilder text = new StringBuilder();
         if (target == null) {
             text.append("落点：无（维持自动选点）");
@@ -1473,11 +1472,11 @@ public final class WorldBoxCommands {
      * {@code /worldbox sim colony set <x> <z> [polity]}：指定下一座新城的落点。
      *
      * <p>只校验棋盘范围与王国是否存在；地形 / 间距 / 分城半径留到真的分城那一步判 ——
-     * 判不过就退回自动选点，指令这一层不预先拦（见 {@code SandboxSim#chooseExpansionSite}）。
+     * 判不过就退回自动选点，指令这一层不预先拦（见模拟核心内部的 {@code chooseExpansionSite}）。
      * 不传王国号时按 {@code sim city found} 的老规矩：玩家王国优先，其次第一个王国。</p>
      */
     private static int simColonySet(CommandSourceStack source, int x, int z, int requestedPolity) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1510,7 +1509,7 @@ public final class WorldBoxCommands {
 
     /** {@code /worldbox sim colony clear}：取消落点，恢复纯自动选点。 */
     private static int simColonyClear(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1527,7 +1526,7 @@ public final class WorldBoxCommands {
         if (!HostCheck.requireHost(source)) {
             return 0;
         }
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -1539,8 +1538,8 @@ public final class WorldBoxCommands {
         }
         String text = speed == 0
                 ? "速度 0：时间暂停（用 /worldbox time jump <n>d 或 /worldbox sim tick <n> 手动推）"
-                : "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天（每 "
-                        + (SandboxSim.TICKS_PER_DAY_AT_1X / speed) + " tick 一天）";
+                : "速度 " + speed + "：每 " + SimControl.speedPeriodMillis(speed) + " ms 过一天（每 "
+                        + (SimControl.TICKS_PER_DAY_AT_1X / speed) + " tick 一天）";
         WorldBoxMod.LOGGER.info("[worldbox] speed: {}", text);
         source.sendSuccess(() -> Component.literal(text), false);
         return 1;
@@ -1563,7 +1562,7 @@ public final class WorldBoxCommands {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
         }
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }

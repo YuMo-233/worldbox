@@ -13,7 +13,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 import java.util.Locale;
@@ -76,7 +76,7 @@ public final class CityPolicyCommands {
         if (!GodPermissions.allowed(source)) {
             return fail(GodPermissions.denyMessage(source), cityId);
         }
-        SandboxSim sim = SimHost.get(source.getServer());
+        SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
             return fail("模拟核心没起来，改不了城策（服务端还没准备好，稍后重试）", cityId);
         }
