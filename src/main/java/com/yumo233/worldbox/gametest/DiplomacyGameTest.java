@@ -374,6 +374,89 @@ public class DiplomacyGameTest {
         LOGGER.info("[worldbox-gametest] PASS {}", "diplo_vassal_rules");
     }
 
+    /** Item 318：联盟等级 ≥ 门槛 ALLY_WAR_FOLLOW_MIN_LEVEL 时，一方宣战，同侧盟友一起对目标进入 TENSION、共用开战日。 */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "item318a")
+    public static void diplo_alliance_war_follow(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        SimControl sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        int c = sim.foundPolity("丙国", 0xFF00AA00);
+        int quarter = sim.size() / 4;
+        int mid = sim.size() / 2;
+        int threeQuarters = sim.size() * 3 / 4;
+        sim.foundCityForce(a, quarter, quarter, 20, "甲城");
+        sim.foundCityForce(b, threeQuarters, mid, 20, "乙城");
+        sim.foundCityForce(c, mid, threeQuarters, 20, "丙城");
+
+        // A、B、C 三国结成同一个联盟；等级直接推到门槛（level 是公开字段，refreshLevel 只升不降）
+        sim.diplomacy().formAlliance(a, b, sim.day(), "三国同盟", 0xFF00FF00);
+        sim.diplomacy().formAlliance(a, c, sim.day(), "三国同盟", 0xFF00FF00);
+        sim.setStance(a, b, Stance.ALLIANCE);
+        sim.setStance(a, c, Stance.ALLIANCE);
+        Alliance mine = sim.diplomacy().allianceOf(a);
+        check(mine != null && mine.has(b) && mine.has(c), "甲乙丙没结成同一个联盟");
+        mine.level = SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL;
+        check(mine.level >= SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL, "联盟等级没推到门槛");
+
+        sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
+        var declared = sim.diplomacy().send(sim, a, c, MailType.DECLARE_WAR, "");
+        check(declared.ok(), "甲对丙宣战被拒：" + declared.message());
+        check(sim.stance(a, c) == Stance.TENSION, "宣战后甲对丙不是 TENSION：" + sim.stance(a, c));
+        check(sim.stance(b, c) == Stance.TENSION,
+                "盟友乙未对丙跟进 TENSION：" + sim.stance(b, c));
+        check(sim.diplomacy().warStartDay(b, c) == sim.diplomacy().warStartDay(a, c),
+                "盟友乙和甲的开战日不一样：" + sim.diplomacy().warStartDay(b, c)
+                        + " vs " + sim.diplomacy().warStartDay(a, c));
+        check(sim.diplomacy().countAnnouncementsContaining("作为 甲国 的盟友（联盟 三国同盟）") == 1L,
+                "应有一条盟友备战公告：" + sim.diplomacy().announcements());
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_war_follow");
+    }
+
+    /** Item 318 对照：联盟等级 1（低于门槛）时盟友不跟进、不公告、也不报错。 */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "item318b")
+    public static void diplo_alliance_war_level1_no_follow(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        SimControl sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        int c = sim.foundPolity("丙国", 0xFF00AA00);
+        int quarter = sim.size() / 4;
+        int mid = sim.size() / 2;
+        int threeQuarters = sim.size() * 3 / 4;
+        sim.foundCityForce(a, quarter, quarter, 20, "甲城");
+        sim.foundCityForce(b, threeQuarters, mid, 20, "乙城");
+        sim.foundCityForce(c, mid, threeQuarters, 20, "丙城");
+
+        sim.diplomacy().formAlliance(a, b, sim.day(), "三国同盟", 0xFF00FF00);
+        sim.diplomacy().formAlliance(a, c, sim.day(), "三国同盟", 0xFF00FF00);
+        sim.setStance(a, b, Stance.ALLIANCE);
+        sim.setStance(a, c, Stance.ALLIANCE);
+        Alliance mine = sim.diplomacy().allianceOf(a);
+        check(mine != null && mine.has(b) && mine.has(c), "甲乙丙没结成同一个联盟");
+        check(mine.level == 1, "新联盟应是 1 级，实际 " + mine.level);
+
+        sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
+        var declared = sim.diplomacy().send(sim, a, c, MailType.DECLARE_WAR, "");
+        check(declared.ok(), "1 级联盟宣战被拒：" + declared.message());
+        check(sim.stance(a, c) == Stance.TENSION, "宣战后甲对丙不是 TENSION：" + sim.stance(a, c));
+        check(sim.stance(b, c) == Stance.PEACE,
+                "1 级联盟盟友乙不应对丙跟进，实际 " + sim.stance(b, c));
+        check(sim.diplomacy().warStartDay(b, c) == -1L,
+                "1 级联盟乙不该有开战日：" + sim.diplomacy().warStartDay(b, c));
+        check(sim.diplomacy().countAnnouncementsContaining("作为 甲国 的盟友") == 0L,
+                "1 级联盟不应发盟友公告：" + sim.diplomacy().announcements());
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_war_level1_no_follow");
+    }
+
     /** G97：接受求和后回 PEACE，冷却期内宣战被拒（含「冷却」），过了冷却期可以。 */
     @GameTest(template = "empty", timeoutTicks = 600, batch = "g97")
     public static void diplo_peace_cooldown(GameTestHelper helper) {

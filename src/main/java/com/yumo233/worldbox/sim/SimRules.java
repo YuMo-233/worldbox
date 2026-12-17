@@ -385,6 +385,9 @@ public final class SimRules {
     /** 联盟等级上限。 */
     public static final int ALLIANCE_MAX_LEVEL = 5;
 
+    /** 联盟共同参战门槛：一侧联盟等级 < 2 时盟友不自动跟进宣战（Item 318）。 */
+    public static final int ALLY_WAR_FOLLOW_MIN_LEVEL = 2;
+
     /** 1 级：兵上限 +5（原版 MAX_WARRIORS 上限 +5）。 */
     public static final int ALLIANCE_WARRIOR_BONUS_1 = 5;
 
