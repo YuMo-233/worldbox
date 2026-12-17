@@ -43,6 +43,9 @@ public final class SandboxSim implements SimView, SimControl {
     /** 本局全部可变状态（ADR 0028 S1：字段整体搬进 {@link SimState}，这里只留持有）。 */
     final SimState state = new SimState();
 
+    /** 名册（ADR 0028 S4：居民名册/落位/名牌相关方法整体搬进 {@link ResidentRoster}，这里只留持有）。 */
+    private final ResidentRoster roster;
+
     /**
      * 一次分城选址的结果：坐标 + 这一点是怎么选出来的。
      *
@@ -93,6 +96,7 @@ public final class SandboxSim implements SimView, SimControl {
             throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
         }
         this.config = new SimConfig(seed, size, terrain);
+        this.roster = new ResidentRoster(this.state, this.config);
         this.state.speed = 0;
         this.state.day = 0L;
         this.state.playerPolityId = 0;
@@ -1232,35 +1236,22 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 某城当前活着的居民，按出生顺序。返回只读副本 —— 调用方改不到内部名册。 */
     public List<Resident> residentsOf(int cityId) {
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        return roster == null ? List.of() : List.copyOf(roster);
+        return this.roster.residentsOf(cityId);
     }
 
     /** 全局居民总数 = 所有城名册长度之和。 */
     public int residentCount() {
-        int total = 0;
-        for (List<Resident> roster : this.state.residentsByCity.values()) {
-            total += roster.size();
-        }
-        return total;
+        return this.roster.residentCount();
     }
 
     /** 名册里最大的居民编号；一个居民都没有时返回 0。诊断命令用。 */
     public int maxResidentId() {
-        int max = 0;
-        for (List<Resident> roster : this.state.residentsByCity.values()) {
-            for (Resident resident : roster) {
-                if (resident.id > max) {
-                    max = resident.id;
-                }
-            }
-        }
-        return max;
+        return this.roster.maxResidentId();
     }
 
     /** 下一个居民编号（编号只增不复用）。测试与诊断用。 */
     int nextResidentId() {
-        return this.state.nextResidentId;
+        return this.roster.nextResidentId();
     }
 
     /**
@@ -1268,14 +1259,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 死亡记账（{@code LivingDeathEvent}）和 {@code /worldbox residents info} 都从这里查。
      */
     public Resident resident(int residentId) {
-        for (List<Resident> roster : this.state.residentsByCity.values()) {
-            for (Resident resident : roster) {
-                if (resident.id == residentId) {
-                    return resident;
-                }
-            }
-        }
-        return null;
+        return this.roster.resident(residentId);
     }
 
     /**
@@ -1286,17 +1270,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 名册的 id 顺序保持原样，不会把后面的居民顶上来。</p>
      */
     public Resident removeResident(int residentId) {
-        for (Map.Entry<Integer, List<Resident>> entry : this.state.residentsByCity.entrySet()) {
-            List<Resident> roster = entry.getValue();
-            for (int i = 0; i < roster.size(); i++) {
-                if (roster.get(i).id == residentId) {
-                    Resident removed = roster.remove(i);
-                    syncPopulation(entry.getKey());
-                    return removed;
-                }
-            }
-        }
-        return null;
+        return this.roster.removeResident(residentId);
     }
 
     /**
@@ -1306,12 +1280,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 编号从 {@link #nextResidentId} 发；实体层的真实体要等下一轮活跃集扫描才生成（1 秒内）。</p>
      */
     public int spawnResidents(int cityId, int count) {
-        if (count <= 0) {
-            return 0;
-        }
-        int before = rosterSize(cityId);
-        addResidents(cityId, count);
-        return Math.max(0, rosterSize(cityId) - before);
+        return this.roster.spawnResidents(cityId, count);
     }
 
     /**
@@ -1325,43 +1294,12 @@ public final class SandboxSim implements SimView, SimControl {
      * 无序才拷一份排序：日常路径不分配。</p>
      */
     void syncResidentDuties() {
-        for (City city : this.state.cities.values()) {
-            syncDuties(city);
-        }
+        this.roster.syncResidentDuties();
     }
 
     /** 单城版（{@code updateCityDaily} 里用，别在城循环里再套一层全城循环）。 */
     private void syncDuties(City city) {
-        List<Resident> roster = this.state.residentsByCity.get(city.id);
-        if (roster == null || roster.isEmpty()) {
-            return;
-        }
-        int soldiers = Math.max(0, Math.min(city.troops, roster.size()));
-        if (isSortedById(roster)) {
-            applyDuties(roster, soldiers);
-        } else {
-            List<Resident> sorted = new ArrayList<>(roster);
-            sorted.sort(java.util.Comparator.comparingInt(r -> r.id));
-            applyDuties(sorted, soldiers);
-        }
-    }
-
-    private static void applyDuties(List<Resident> roster, int soldiers) {
-        for (int i = 0; i < roster.size(); i++) {
-            ResidentDuty want = i < soldiers ? ResidentDuty.SOLDIER : ResidentDuty.CITIZEN;
-            if (roster.get(i).duty != want) {
-                roster.get(i).duty = want;
-            }
-        }
-    }
-
-    private static boolean isSortedById(List<Resident> roster) {
-        for (int i = 1; i < roster.size(); i++) {
-            if (roster.get(i).id < roster.get(i - 1).id) {
-                return false;
-            }
-        }
-        return true;
+        this.roster.syncDuties(city);
     }
 
     /**
@@ -1372,51 +1310,12 @@ public final class SandboxSim implements SimView, SimControl {
      * <b>没有玩家 → 空集</b>：沙盘里没人看的时候一份居民都不发，不退化成全图全量。</p>
      */
     List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) {
-        List<ResidentSpot> spots = activeResidentSpots(centers, radius, limit);
-        if (spots.isEmpty()) {
-            return List.of();
-        }
-        List<Resident> out = new ArrayList<>(spots.size());
-        for (ResidentSpot spot : spots) {
-            out.add(spot.resident());
-        }
-        return List.copyOf(out);
+        return this.roster.activeResidents(centers, radius, limit);
     }
 
     /** 活跃居民 + 世界坐标（格）。{@code activeResidents} 的带坐标版，下发快照用。 */
     public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) {
-        if (centers == null || centers.isEmpty() || limit <= 0) {
-            return List.of();
-        }
-        double reach = Math.max(0.0, radius) + ResidentPlacement.MAX_OFFSET;
-        double reachSq = reach * reach;
-        double radiusSq = Math.max(0.0, radius) * Math.max(0.0, radius);
-        java.util.TreeMap<Integer, ResidentSpot> hit = new java.util.TreeMap<>();
-        for (City city : this.state.cities.values()) {
-            if (!anyWithin(centers, city.x, city.z, reachSq)) {
-                continue;
-            }
-            List<Resident> roster = this.state.residentsByCity.get(city.id);
-            if (roster == null || roster.isEmpty()) {
-                continue;
-            }
-            int territory = city.territoryRadius();
-            for (Resident resident : roster) {
-                double rx = ResidentPlacement.x(city.id, resident.id, city.x, territory);
-                double rz = ResidentPlacement.z(city.id, resident.id, city.z, territory);
-                if (anyWithin(centers, rx, rz, radiusSq)) {
-                    hit.putIfAbsent(resident.id, new ResidentSpot(resident, rx, rz));
-                }
-            }
-        }
-        if (hit.isEmpty()) {
-            return List.of();
-        }
-        List<ResidentSpot> out = new ArrayList<>(hit.values());
-        if (out.size() > limit) {
-            out = out.subList(0, limit);
-        }
-        return List.copyOf(out);
+        return this.roster.activeResidentSpots(centers, radius, limit);
     }
 
     /**
@@ -1431,45 +1330,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 位置仍走 {@link ResidentPlacement}，跟活跃集同源。</p>
      */
     public List<ResidentSpot> boardResidentSpots(int perCity, int limit) {
-        if (perCity <= 0 || limit <= 0 || this.state.cities.isEmpty()) {
-            return List.of();
-        }
-        List<Integer> cityIds = new ArrayList<>(this.state.cities.keySet());
-        cityIds.sort(java.util.Comparator.naturalOrder());
-        List<ResidentSpot> out = new ArrayList<>(Math.min(limit, cityIds.size() * perCity));
-        for (int cityId : cityIds) {
-            if (out.size() >= limit) {
-                break;
-            }
-            City city = this.state.cities.get(cityId);
-            List<Resident> roster = this.state.residentsByCity.get(cityId);
-            if (city == null || roster == null || roster.isEmpty()) {
-                continue;
-            }
-            int territory = city.territoryRadius();
-            int take = 0;
-            for (Resident resident : roster) {
-                if (take >= perCity || out.size() >= limit) {
-                    break;
-                }
-                out.add(new ResidentSpot(resident,
-                        ResidentPlacement.x(cityId, resident.id, city.x, territory),
-                        ResidentPlacement.z(cityId, resident.id, city.z, territory)));
-                take++;
-            }
-        }
-        return List.copyOf(out);
-    }
-
-    private static boolean anyWithin(java.util.Collection<Spot> centers, double x, double z, double distanceSq) {
-        for (Spot spot : centers) {
-            double dx = spot.x() - x;
-            double dz = spot.z() - z;
-            if (dx * dx + dz * dz <= distanceSq) {
-                return true;
-            }
-        }
-        return false;
+        return this.roster.boardResidentSpots(perCity, limit);
     }
 
     /**
@@ -1479,43 +1340,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>补齐之后 {@link #nextResidentId} 定在「已用最大编号 + 1」，重进后出生的人不会和老人撞号。</p>
      */
     private void restoreResidents(SimStateRecord state) {
-        boolean hasBlock = state.dataVersion >= SimStateRecord.RESIDENT_VERSION;
-        if (hasBlock && state.residents != null) {
-            for (SimStateRecord.ResidentRecord record : state.residents) {
-                if (!this.state.cities.containsKey(record.cityId())) {
-                    continue; // 城没了的孤儿记录：名册里挂一个没人认领的城没有意义
-                }
-                this.state.residentsByCity.computeIfAbsent(record.cityId(), id -> new ArrayList<>())
-                        .add(new Resident(record.id(), record.cityId(), record.name(),
-                                ResidentDuty.fromOrdinal(record.dutyOrdinal()), record.bornDay()));
-            }
-            this.state.nextResidentId = Math.max(1, maxResidentId() + 1);
-        }
-        // v3 老档、以及「v4 但某城名册空着」（手改档 / 空局）都从人口补齐；
-        // 出生日取 day - (序号 % 20)，同一份档每次读出来的生日一样。
-        for (City city : this.state.cities.values()) {
-            int missing = Math.max(1, city.population) - rosterSize(city.id);
-            if (missing > 0) {
-                backfillResidents(city.id, missing);
-            }
-            syncPopulation(city.id);
-        }
-        this.state.nextResidentId = Math.max(this.state.nextResidentId, maxResidentId() + 1);
-    }
-
-    /** 按人数补齐一座城的空名册（旧档迁移用）。名字用 0 起的城内序号算，生日取 {@code day - (序号 % 20)}。 */
-    private void backfillResidents(int cityId, int count) {
-        if (count <= 0 || !this.state.cities.containsKey(cityId)) {
-            return;
-        }
-        List<Resident> roster = this.state.residentsByCity.computeIfAbsent(cityId, id -> new ArrayList<>());
-        for (int i = 0; i < count; i++) {
-            int serial = roster.size();
-            int id = this.state.nextResidentId++;
-            long born = Math.max(0L, this.state.day - (serial % 20));
-            roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, serial),
-                    ResidentDuty.CITIZEN, born));
-        }
+        this.roster.restoreResidents(state);
     }
 
     /**
@@ -1524,16 +1349,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>名字按 {@code (seed, cityId, 居民编号)} 现算；生日是今天。新居民一律 {@link ResidentDuty#CITIZEN}。</p>
      */
     private void addResidents(int cityId, int count) {
-        if (count <= 0 || !this.state.cities.containsKey(cityId)) {
-            return;
-        }
-        List<Resident> roster = this.state.residentsByCity.computeIfAbsent(cityId, id -> new ArrayList<>());
-        for (int i = 0; i < count; i++) {
-            int id = this.state.nextResidentId++;
-            roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, id),
-                    ResidentDuty.CITIZEN, this.state.day));
-        }
-        syncPopulation(cityId);
+        this.roster.addResidents(cityId, count);
     }
 
     /**
@@ -1543,16 +1359,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>{@code reason} 只用于可读性 / 调试 —— A1 不按死因记账，A3 做家族与战史时在这儿分账。</p>
      */
     private void removeResidents(int cityId, int count, String reason) {
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        if (roster == null || count <= 0) {
-            syncPopulation(cityId);
-            return;
-        }
-        int removable = Math.min(count, Math.max(0, roster.size() - 1));
-        for (int i = 0; i < removable; i++) {
-            roster.remove(roster.size() - 1);
-        }
-        syncPopulation(cityId);
+        this.roster.removeResidents(cityId, count, reason);
     }
 
     /**
@@ -1565,38 +1372,17 @@ public final class SandboxSim implements SimView, SimControl {
      * 难民潮时直接用。</p>
      */
     private void transferResidents(int fromCityId, int toCityId) {
-        if (fromCityId == toCityId || !this.state.cities.containsKey(toCityId)) {
-            return;
-        }
-        List<Resident> from = this.state.residentsByCity.get(fromCityId);
-        if (from == null || from.isEmpty()) {
-            syncPopulation(fromCityId);
-            syncPopulation(toCityId);
-            return;
-        }
-        List<Resident> to = this.state.residentsByCity.computeIfAbsent(toCityId, id -> new ArrayList<>());
-        for (Resident resident : from) {
-            to.add(new Resident(resident.id, toCityId, resident.name, resident.duty, resident.bornDay));
-        }
-        from.clear();
-        syncPopulation(fromCityId);
-        syncPopulation(toCityId);
+        this.roster.transferResidents(fromCityId, toCityId);
     }
 
     /** 人口只能由名册同步写：{@code population = max(1, 名册人数)}。 */
     private void syncPopulation(int cityId) {
-        City city = this.state.cities.get(cityId);
-        if (city == null) {
-            return;
-        }
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        city.population = Math.max(1, roster == null ? 0 : roster.size());
+        this.roster.syncPopulation(cityId);
     }
 
     /** 名册人数；没有名册返回 0。内部用，不拷贝。 */
     private int rosterSize(int cityId) {
-        List<Resident> roster = this.state.residentsByCity.get(cityId);
-        return roster == null ? 0 : roster.size();
+        return this.roster.rosterSize(cityId);
     }
 
     // ---------------------------------------------------------------- 野兽层（ADR 0024）
