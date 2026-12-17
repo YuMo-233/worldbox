@@ -8,7 +8,9 @@ import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
 import com.sighs.apricityui.layout.Size;
+import com.sighs.apricityui.style.Style;
 
+import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.api.distmarker.OnlyIn;
@@ -69,6 +71,27 @@ public final class EndingPanel {
     /** 上一次写进年表的行（{@code 天数/事件/政体} 用竖线连）；年表行是动态建的节点，探针只能这么读。 */
     private static String chronicleReading = "";
 
+    /** 胜者仪式块的「展开」时长上限（毫秒，Item 369）。
+     *  <p>只动纹章金线宽度 / 字距 / 印面透明度：<b>国名文字第一帧就写全</b>，所以「谁赢了」这条
+     *  信息从不被入场动画推迟（docs/ui/design-language.md §5「不得延迟信息出现」），
+     *  而 200ms 也正好压在规范给的动效上限上。</p> */
+    private static final long REVEAL_MS = 200L;
+
+    /** 这次展开对应的国名文本：换了胜者才重新展开一次，同一胜者重复 tick 不再闪。 */
+    private static String revealKey = "";
+
+    /** 展开起算时刻（{@link Util#getMillis()}）。 */
+    private static long revealStart;
+
+    /** 展开是否已经收尾（收尾后不再逐 tick 写内联样式）。 */
+    private static boolean revealSettled = true;
+
+    /** 展开次数：探针读数，证明仪式真的起了，不是静态摆着。 */
+    private static int revealRuns;
+
+    /** 「减少动效」开关（{@code /worldbox ending motion off}）：关掉后直接到终态。 */
+    private static boolean motion = true;
+
     private EndingPanel() {}
 
     /** 每客户端 tick 调一次（由 {@link EndingHud#tick()} 驱动）。 */
@@ -99,6 +122,7 @@ public final class EndingPanel {
             write();
         }
         applyLayout();
+        tickReveal();
     }
 
     /**
@@ -130,6 +154,9 @@ public final class EndingPanel {
         generation = -1L;
         retryCooldown = 0;
         warned = false;
+        revealKey = "";
+        revealStart = 0L;
+        revealSettled = true;
     }
 
     /** 结算界面这会儿画着没（调试 / 截图脚本读）。 */
@@ -346,7 +373,8 @@ public final class EndingPanel {
         int viewportHeight = (int) Math.round(size.height());
         EndingData data = EndingClientState.ending();
         return String.format(Locale.ROOT,
-                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s] 年表=[%s]",
+                "终局结算 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 视口=%dx%d 模式=%s 预览=%s 空态=%s 胜者=[%s] 对手=[%s] 天数=[%s] 积分行=%d 年表行=%d 文案=[%s] 成就=[%s] 占位可见=%s 演示标=[%s] 年表=[%s]"
+                        + " 纹章=%s 金线宽=%s 胜者字号=%s 胜者色=%s 胜者描边=%s 胜者字距=%s 卷面=%s 展开=%s 展开次数=%d 动效=%s",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
                 viewportWidth, viewportHeight,
@@ -361,7 +389,145 @@ public final class EndingPanel {
                 EndingClientState.describeCatalog(),
                 isShown("ending-empty") ? "是" : "否",
                 readText("ending-preview", ""),
-                chronicleReading);
+                chronicleReading,
+                crestVisible() ? "是" : "否",
+                inlineValue("ending-crest-rule-l", "width"),
+                computed("ending-victor", "font-size"),
+                computed("ending-victor", "color"),
+                computed("ending-victor", "text-stroke"),
+                computed("ending-victor", "letter-spacing"),
+                computed("ending-victor-card", "background-image"),
+                revealSettled ? "已收尾" : "展开中",
+                revealRuns,
+                motion ? "开" : "关");
+    }
+
+    // ---------------------------------------------------------------- 胜者仪式块（Item 369）
+
+    /** 减少动效开关（{@code /worldbox ending motion off}）：关掉后展开直接到终态，不逐 tick 走。 */
+    public static void setMotion(boolean enabled) {
+        motion = enabled;
+        if (!enabled) {
+            revealSettled = false;
+        }
+    }
+
+    /** 当前动效开关（命令回执 / 探针读）。 */
+    public static boolean motion() {
+        return motion;
+    }
+
+    /**
+     * 每 tick 推一格「展开」：金线由短到长、字距由宽收回、印面渐显。
+     *
+     * <p>为什么不用 CSS transition：AUI 1.3.2 没有动画系统（{@code ending.css} 顶部注释写死了），
+     * 进度只能由 Java 每 tick 写成内联样式；但这里<b>只写几何与透明度</b>，颜色一条都不写 ——
+     * 金字 / 金线 / 羊皮卷面全在 {@code ending.css} 的 token 里。</p>
+     *
+     * <p>「换胜者才重来」：{@link #revealKey} 存当前国名文本，同一胜者重复 tick 不重播，
+     * 面板常驻时不会闪。</p>
+     */
+    private static void tickReveal() {
+        EndingData data = EndingClientState.ending();
+        if (doc == null || data == null || !data.lastPolity()) {
+            revealKey = "";
+            revealSettled = true;
+            return;
+        }
+        String name = readText("ending-victor", "");
+        if (!name.equals(revealKey)) {
+            revealKey = name;
+            revealStart = Util.getMillis();
+            revealSettled = false;
+            revealRuns++;
+            paintReveal(0.0d);
+            return;
+        }
+        if (revealSettled) {
+            return;
+        }
+        long elapsed = Util.getMillis() - revealStart;
+        double progress = motion
+                ? Math.min(1.0d, Math.max(0.0d, elapsed / (double) REVEAL_MS))
+                : 1.0d;
+        paintReveal(progress);
+        if (progress >= 1.0d) {
+            revealSettled = true;
+        }
+    }
+
+    /** 把 {@code progress}（0~1）写成内联样式：金线宽 / 字距 / 印面 opacity。颜色不在这里。 */
+    private static void paintReveal(double progress) {
+        String rule = Math.round(progress * 64.0d) + "px";
+        setInline("ending-crest-rule-l", "width", rule);
+        setInline("ending-crest-rule-r", "width", rule);
+        setInline("ending-victor", "letter-spacing",
+                String.format(Locale.ROOT, "%.1fpx", 2.0d + (1.0d - progress) * 6.0d));
+        String seal = String.format(Locale.ROOT, "%.2f", 0.25d + 0.75d * progress);
+        setInline("ending-crest-seal", "opacity", seal);
+        setInline("ending-crest-inner", "opacity", seal);
+    }
+
+    /** 写一条内联样式；值没变就跳过（写一次会作废样式缓存并触发重排）。 */
+    private static void setInline(String id, String property, String value) {
+        Element element = doc.getElementById(id);
+        if (element != null && !value.equals(element.getInlineStylePropertyValue(property))) {
+            element.setInlineStyleProperty(property, value);
+        }
+    }
+
+    /** 探针：纹章那块真的占着像素没（宽度为 0 就是没画出来）。 */
+    private static boolean crestVisible() {
+        if (doc == null) {
+            return false;
+        }
+        Element crest = doc.getElementById("ending-crest");
+        if (crest == null) {
+            return false;
+        }
+        Element.DOMRect rect = crest.getBoundingClientRect();
+        return rect != null && rect.width > 0.0d && rect.height > 0.0d;
+    }
+
+    /** 探针：读一条内联样式的当前值（没写过返回 {@code -}）。 */
+    private static String inlineValue(String id, String property) {
+        if (doc == null) {
+            return "-";
+        }
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return "-";
+        }
+        String value = element.getInlineStylePropertyValue(property);
+        return value == null || value.isEmpty() ? "-" : value;
+    }
+
+    /**
+     * 探针：某节点 AUI 真正算出来的样式值 —— {@code var(--wb-color-*)} 已解析成 HEX。
+     *
+     * <p>这是「配色真的走 token」的运行时证据：门禁拿它跟 {@code ending.css :root} 的 token 值
+     * 逐位比，而不是读像素或相信 Java 手里的常量。</p>
+     */
+    private static String computed(String id, String property) {
+        if (doc == null) {
+            return "-";
+        }
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return "-";
+        }
+        Style style = element.getComputedStyle();
+        return switch (property) {
+            case "font-size" -> style.fontSize;
+            case "color" -> style.color;
+            case "text-stroke" -> style.textStroke;
+            case "letter-spacing" -> style.letterSpacing;
+            case "background-image" -> style.backgroundImage;
+            case "background-color" -> style.backgroundColor;
+            case "border-left" -> style.borderLeft;
+            case "opacity" -> style.opacity;
+            default -> "-";
+        };
     }
 
     // ---------------------------------------------------------------- 小工具

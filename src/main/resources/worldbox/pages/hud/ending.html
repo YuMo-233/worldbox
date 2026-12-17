@@ -29,9 +29,20 @@
             <div id="ending-empty-hint" class="wb-end-empty-hint"></div>
         </div>
 
-        <!-- 末国结算：胜者 / 最后对手 / 天数 -->
+        <!-- 末国结算：胜者（纹章 + 烫金大字）/ 最后对手 / 天数。
+             纹章那三块是纯 CSS 拼的（金线 + 方印），Java 每 tick 只写线宽 / 字距 / 印面 opacity；
+             国名文字第一帧写全，不被展开动画推迟（规范 §5）。 -->
         <div id="ending-last" class="wb-end-last wb-hidden">
-            <div id="ending-victor" class="wb-end-row wb-end-victor"></div>
+            <div id="ending-victor-card" class="wb-end-victor-card">
+                <div id="ending-crest" class="wb-end-crest">
+                    <span id="ending-crest-rule-l" class="wb-end-crest-rule"></span>
+                    <div id="ending-crest-seal" class="wb-end-crest-seal">
+                        <span id="ending-crest-inner" class="wb-end-crest-inner"></span>
+                    </div>
+                    <span id="ending-crest-rule-r" class="wb-end-crest-rule"></span>
+                </div>
+                <div id="ending-victor" class="wb-end-victor"></div>
+            </div>
             <div id="ending-rival" class="wb-end-row"></div>
             <div id="ending-last-day" class="wb-end-row"></div>
         </div>

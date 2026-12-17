@@ -36,6 +36,13 @@ public final class EndingCommands {
                 .executes(context -> status(context.getSource()))
                 .then(Commands.literal("status").executes(context -> status(context.getSource())))
                 .then(Commands.literal("probe").executes(context -> probe(context.getSource())))
+                // 减少动效开关（Item 369）：{@code motion} 不带参数就是切换
+                .then(Commands.literal("motion")
+                        .executes(context -> motion(context.getSource()))
+                        .then(Commands.literal("on")
+                                .executes(context -> motion(context.getSource(), true)))
+                        .then(Commands.literal("off")
+                                .executes(context -> motion(context.getSource(), false))))
                 // 空态：清掉数据，回到「字段还没接进来」的形态（Item 304 的真实交付态）
                 .then(Commands.literal("empty").executes(context -> clear(context.getSource())))
                 // 截图夹具（临时代码：302 接入后删）
@@ -99,6 +106,18 @@ public final class EndingCommands {
 
     private static int probe(CommandSourceStack source) {
         return status(source);
+    }
+
+    /** 减少动效：不带参数就切换（面板会不会逐 tick 展开）。 */
+    private static int motion(CommandSourceStack source) {
+        return motion(source, !EndingPanel.motion());
+    }
+
+    private static int motion(CommandSourceStack source, boolean enabled) {
+        EndingPanel.setMotion(enabled);
+        source.sendSuccess(() -> Component.literal("终局胜者块动效 " + (enabled ? "开" : "关")
+                + "（关掉后直接到终态，不再逐 tick 展开）"), false);
+        return 1;
     }
 
     private static int clear(CommandSourceStack source) {
