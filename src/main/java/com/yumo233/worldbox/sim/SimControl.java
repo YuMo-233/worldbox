@@ -301,19 +301,6 @@ public interface SimControl extends SimView {
     /** 终局快照；还没打完时返回 {@code null}。 */
     SimEnding ending();
 
-    /** 火灾记账（Item 317）：半径 {@code radius}、死 {@code deaths} 人、烧掉 {@code burnt} 格可燃方块。 */
-    void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt);
-
-    /** 地震记账（Item 317）：半径 / 强度 / 死亡人数 / 震毁的建筑格数。 */
-    void emitDisasterQuake(int polityId, int x, int z, int radius, int strength,
-                           int deaths, int buildings);
-
-    /** 瘟疫记账（Item 317）：这一天死 {@code deaths} 人、还有 {@code sick} 人在病中（跨城合计，不给坐标）。 */
-    void emitDisasterPlague(int deaths, int sick);
-
-    /** 灾害伤亡（Item 317）：从这座城名册里摘 {@code count} 人，返回死者的只读表。 */
-    List<Resident> disasterDeaths(int cityId, int count);
-
     /** 全部成就位（固定条数）。 */
     List<SimAchievement> achievements();
 
