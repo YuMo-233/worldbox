@@ -183,7 +183,7 @@ public class CityPlanGameTest {
     /** 建造器真的照 CityPlan 摆房；WFC 补位在临街位不够时能落下房。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_plan_builder_consumes_plan_and_wfc_fills(GameTestHelper helper) {
-        CityLayout.Plan built = CityLayout.plan(0x51EDL, 1, 500, 500, 2, 60, 240, 1024, 63, FLAT);
+        CityLayout.Plan built = CityLayout.plan(0x51EDL, 1, 500, 500, 2, 60, 240, 1024, 63, (x, z) -> 100);
         CityPlan plan = built.cityPlan();
         helper.assertTrue(plan != null, "CityLayout.Plan 没带上 CityPlan");
         int limit = Math.min(built.housesRequested(), plan.buildings().size());
