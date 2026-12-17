@@ -423,7 +423,9 @@ body.wb-end-body {
    条数永远落在那条带子里，不压面板也不压快捷栏。
    注意：提示条的 background / border-color / color 由 Java 每 tick 按淡出透明度写内联
    （EndingToastStyle），运行时会盖过这里 —— 这里写的 token 是「满不透明时的期望值」，
-   与内联值保持一致，改主题时两处一起看。 */
+   必须与 EndingToastStyle 顶部常量块逐位相等（EndingToastStyleTest 钉住）。
+   改配色 = 改这里的 token + 跟上那份常量，别再往第三处写颜色值；
+   字号只由下面这条规则决定，Java 不碰 font-size。 */
 .wb-ach-toast {
     position: fixed;
     left: 50%;
