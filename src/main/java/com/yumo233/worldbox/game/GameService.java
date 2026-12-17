@@ -298,14 +298,16 @@ public final class GameService {
         int teleported = sendToOverview(server);
         int total = participants(server).size();
         broadcast(server, "第 " + state.round() + " 局开始：世界暂停，进选点阶段。"
-                + (total == 0 ? "还没有玩家在线，等人进来再选。" : "每人点一格地图立国，投完自动开跑。"));
+                + (total == 0
+                        ? "还没有玩家在线，等人进来再选。"
+                        : "每人点一格地图立国，投完自动开跑；点错可 /worldbox game withdraw 撤回重选。"));
         SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
 
         LOGGER.info("[worldbox] 对局阶段 -> PLACING（第 {} 局，种子 {}，传送 {} 人）",
                 state.round(), seed, teleported);
         return Outcome.ok("第 " + state.round() + " 局开始（时间已暂停），进入选点阶段。已把 " + teleported
-                + " 名玩家送到沙盘俯瞰位，点地图选落点。");
+                + " 名玩家送到沙盘俯瞰位，点地图选落点；点错可用 /worldbox game withdraw 撤回重选。");
     }
 
     public static Outcome end(MinecraftServer server) {
@@ -367,7 +369,7 @@ public final class GameService {
 
         int teleported = sendToOverview(server);
         broadcast(server, "第 " + state.round() + " 局开始（种子 " + seed + "）：沙盘已重建，"
-                + "每人点一格地图立国，投完自动开跑。");
+                + "每人点一格地图立国，投完自动开跑；点错可 /worldbox game withdraw 撤回重选。");
         SetupSyncService.pushGrid(server);
         GameUiSyncService.pushNow(server);
         LOGGER.info("[worldbox] 对局阶段 -> PLACING（第 {} 局，重建沙盘种子 {}，请出 {} 人，传送 {} 人）",
@@ -436,7 +438,8 @@ public final class GameService {
         }
         SetupSession session = SetupSession.get(server);
         if (session.hasPlaced(player.getUUID())) {
-            return Outcome.fail("你已经选过落点了；想换点只能重开一局（/worldbox game next）");
+            return Outcome.fail("你已经选过落点了；想换点先用 /worldbox game withdraw 撤回再选"
+                    + "（房主也可以用 /worldbox game next 重开一局）");
         }
         SetupService.Outcome placed = SetupService.placeTribe(player, x, z,
                 player.getGameProfile().getName(), state.rules().startPopulation());
@@ -453,7 +456,40 @@ public final class GameService {
         }
         int remaining = Math.max(0, total - done);
         return Outcome.ok(placed.message() + "\n已落子 @" + x + "," + z + "（已选 " + done + "/" + total
-                + "，还剩 " + remaining + " 人）。全员落定后自动开跑。");
+                + "，还剩 " + remaining + " 人）。全员落定后自动开跑；点错可用 /worldbox game withdraw 撤回重选。");
+    }
+
+    /**
+     * 撤回自己选的落点（Item 325）：只在对局选点阶段（PLACING）允许。
+     *
+     * <p>撤回后自己的王国/城、铺出去的方块、连同一人一票的已投记录一起收回，
+     * 栅格重新下发，本人可以再点一次；别的玩家已落定的城不受影响。
+     * 全员到齐会自动开跑，所以开跑后（RUNNING / ENDED / IDLE）一律拒绝。</p>
+     */
+    public static Outcome withdrawPlayer(ServerPlayer player) {
+        if (player == null) {
+            return Outcome.fail("这条指令要玩家来执行");
+        }
+        MinecraftServer server = player.getServer();
+        if (server == null) {
+            return Outcome.fail("服务端没就绪");
+        }
+        GameState state = state(server);
+        if (state.phase() != GamePhase.PLACING) {
+            return Outcome.fail("对局已经开始（" + state.phase().describe()
+                    + "），不能撤回落点了；只有开跑前的选点阶段可以撤回");
+        }
+        SetupService.Outcome withdrawn = SetupService.withdrawTribe(player);
+        if (!withdrawn.ok()) {
+            return Outcome.fail(withdrawn.message());
+        }
+        int total = participants(server).size();
+        int done = placedCount(server);
+        GameUiSyncService.pushNow(server);
+        LOGGER.info("[worldbox] game withdraw：{} 撤回自己的落点（已选 {}/{}）",
+                player.getGameProfile().getName(), done, total);
+        return Outcome.ok(withdrawn.message() + "\n已选 " + done + "/" + total
+                + "，你可以重新选点了；全员落定后自动开跑。");
     }
 
     /**

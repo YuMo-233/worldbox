@@ -19,8 +19,8 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxTreeIndex;
 import com.yumo233.worldbox.sandbox.TreeRegions;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimView;
 
 /**
  * {@code /worldbox trees ...}（Item 332）：真实树表的取证口。
@@ -64,7 +64,7 @@ public final class TreeCommands {
             return 0;
         }
         List<int[]> cities = new ArrayList<>();
-        SandboxSim sim = SimHost.get(source.getServer());
+        SimView sim = SimHost.get(source.getServer());
         if (sim != null) {
             for (City city : sim.cities()) {
                 cities.add(new int[]{city.x, city.z, city.territoryRadius()});

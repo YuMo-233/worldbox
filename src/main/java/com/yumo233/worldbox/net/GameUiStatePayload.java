@@ -89,11 +89,17 @@ public record GameUiStatePayload(
         this.message = message == null ? "" : message;
     }
 
-    /** 界面里可编辑的十个字段，按界面行顺序（口径来自 {@link GameRules#UI_FIELDS}）。 */
+    /**
+     * 界面里可编辑的十个字段，按界面行顺序（口径来自 {@link GameRules#UI_FIELDS}），
+     * 末尾再带上简单档「默认游戏模式」卡的当前值（item 364，不进 UI_FIELDS 那十行）。
+     */
     public static List<String> uiFields(GameRules rules) {
-        return GameRules.UI_FIELDS.stream()
+        List<String> fields = new java.util.ArrayList<>(GameRules.UI_FIELDS.stream()
                 .map(field -> field.key + "|" + rules.display(field))
-                .toList();
+                .toList());
+        fields.add(GameRules.Field.DEFAULT_GAME_MODE.key + "|"
+                + rules.display(GameRules.Field.DEFAULT_GAME_MODE));
+        return List.copyOf(fields);
     }
 
     private static void write(FriendlyByteBuf buf, GameUiStatePayload payload) {

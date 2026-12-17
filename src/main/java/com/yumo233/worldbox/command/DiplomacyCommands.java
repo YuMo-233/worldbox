@@ -16,11 +16,10 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.Alliance;
 import com.yumo233.worldbox.sim.AllianceBonuses;
 import com.yumo233.worldbox.sim.DiplomacyMail;
-import com.yumo233.worldbox.sim.DiplomacyOffice;
 import com.yumo233.worldbox.sim.MailStatus;
 import com.yumo233.worldbox.sim.MailType;
 import com.yumo233.worldbox.sim.Polity;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -127,15 +126,15 @@ public final class DiplomacyCommands {
     // ---------------------------------------------------------------- 查询
 
     private static int brief(CommandSourceStack source) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
         int self = selfPolity(sim, source);
         String text = "外交办公室："
                 + (self > 0 ? "你的国 #" + self + describePolity(sim.polity(self)) : "你还没有国")
-                + "；信箱 " + sim.diplomacy().mails().size() + " 封，联盟 "
-                + sim.diplomacy().alliances().size() + " 个。"
+                + "；信箱 " + sim.mails().size() + " 封，联盟 "
+                + sim.diplomacyAlliances().size() + " 个。"
                 + "\n可用：/worldbox diplo inbox | send <类型> <目标> [附言] | respond <信id> accept|reject|counter <类型> [polityId]"
                 + " | alliance list | alliance rename <新名> | vassal list"
                 + "\n答复末尾可以带 <polityId>：op / 上帝能代某个 AI 王国作答（普通玩家带了也只按自己的国算）"
@@ -145,7 +144,7 @@ public final class DiplomacyCommands {
     }
 
     private static int inbox(CommandSourceStack source, Integer askedPolityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -156,9 +155,8 @@ public final class DiplomacyCommands {
         if (polityId == 0) {
             return failure(source, "你还没有国，先建一个城再说");
         }
-        DiplomacyOffice office = sim.diplomacy();
-        List<DiplomacyMail> received = office.inbox(polityId);
-        List<DiplomacyMail> sent = office.outbox(polityId);
+        List<DiplomacyMail> received = sim.inbox(polityId);
+        List<DiplomacyMail> sent = sim.outbox(polityId);
         StringBuilder text = new StringBuilder();
         text.append("#").append(polityId).append(" ").append(polityName(sim, polityId))
                 .append(" 的收件箱（").append(received.size()).append(" 封）：");
@@ -179,11 +177,10 @@ public final class DiplomacyCommands {
     }
 
     private static int allianceList(CommandSourceStack source, Integer askedPolityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
-        DiplomacyOffice office = sim.diplomacy();
         StringBuilder text = new StringBuilder();
         if (askedPolityId == null && !isOpOrGod(source)) {
             // 普通玩家只看自己那个联盟
@@ -191,22 +188,22 @@ public final class DiplomacyCommands {
             if (self <= 0) {
                 return failure(source, "你还没有国，也不在联盟里");
             }
-            Alliance mine = office.allianceOf(self);
+            Alliance mine = sim.allianceOf(self);
             text.append(mine == null ? "你不在任何联盟里" : describeAlliance(sim, mine));
             return success(source, text.toString());
         }
-        text.append("全服联盟（").append(office.alliances().size()).append(" 个）：");
-        if (office.alliances().isEmpty()) {
+        text.append("全服联盟（").append(sim.diplomacyAlliances().size()).append(" 个）：");
+        if (sim.diplomacyAlliances().isEmpty()) {
             text.append("\n（一个都没有）");
         }
-        for (Alliance alliance : office.alliances()) {
+        for (Alliance alliance : sim.diplomacyAlliances()) {
             text.append('\n').append(describeAlliance(sim, alliance));
         }
         return success(source, text.toString());
     }
 
     private static int vassalList(CommandSourceStack source, Integer askedPolityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -218,18 +215,17 @@ public final class DiplomacyCommands {
             return failure(source, "你还没有国，没有附庸可看");
         }
         Polity self = sim.polity(polityId);
-        DiplomacyOffice office = sim.diplomacy();
-        List<Polity> vassals = office.vassalsOf(sim, polityId);
+        List<Polity> vassals = sim.vassalsOf(polityId);
         StringBuilder text = new StringBuilder();
         text.append("#").append(polityId).append(" ").append(polityName(sim, polityId));
         if (self != null && self.vassalOf > 0) {
             text.append("（是 #").append(self.vassalOf).append(" ").append(polityName(sim, self.vassalOf))
                     .append(" 的附庸");
-            long until = office.daysUntilTribute(sim, polityId);
+            long until = sim.daysUntilTribute(polityId);
             if (until >= 0) {
                 text.append("，距下次上缴 ").append(until).append(" 天");
             }
-            int owed = -office.tributeDeltaOf(sim, polityId);
+            int owed = -sim.tributeDeltaOf(polityId);
             if (owed > 0) {
                 text.append("，已上缴兵 ").append(owed);
             }
@@ -240,8 +236,8 @@ public final class DiplomacyCommands {
             text.append("\n（没有）");
         }
         for (Polity vassal : vassals) {
-            int owed = -office.tributeDeltaOf(sim, vassal.id);
-            long until = office.daysUntilTribute(sim, vassal.id);
+            int owed = -sim.tributeDeltaOf(vassal.id);
+            long until = sim.daysUntilTribute(vassal.id);
             text.append('\n').append("#").append(vassal.id).append(' ').append(vassal.name)
                     .append(" 兵").append(vassal.totalTroops()).append(" 城").append(vassal.cityIds.size());
             if (owed > 0) {
@@ -261,7 +257,7 @@ public final class DiplomacyCommands {
      * 面板靠服务端每 20 tick 的状态包刷新，所以命令这边只推一次就够了。</p>
      */
     private static int allianceRename(CommandSourceStack source, String name) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -269,7 +265,7 @@ public final class DiplomacyCommands {
         if (self <= 0) {
             return failure(source, "你还没有国，没有联盟可改名");
         }
-        DiplomacyOffice.Result result = sim.diplomacy().renameAlliance(self, name);
+        SimControl.MailResult result = sim.renameAlliance(self, name);
         if (result.ok()) {
             // 面板靠服务端每 20 tick 的状态包刷新，改完立刻推一份，不用等人等下个周期
             com.yumo233.worldbox.net.DiplomacyService.pushNow(source.getServer());
@@ -280,7 +276,7 @@ public final class DiplomacyCommands {
     // ---------------------------------------------------------------- 动作
 
     private static int send(CommandSourceStack source, String typeRaw, int targetPolityId, String note) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -294,7 +290,7 @@ public final class DiplomacyCommands {
         if (from <= 0) {
             return failure(source, "你还没有国，发不了外交信");
         }
-        DiplomacyOffice.Result result = sim.diplomacy().send(sim, from, targetPolityId, type, note);
+        SimControl.MailResult result = sim.sendMail(from, targetPolityId, type, note);
         return reply(source, result);
     }
 
@@ -306,7 +302,7 @@ public final class DiplomacyCommands {
      */
     private static int respond(CommandSourceStack source, long mailId, MailStatus decision, String counterTypeRaw,
             Integer askedPolityId) {
-        SandboxSim sim = sim(source);
+        SimControl sim = sim(source);
         if (sim == null) {
             return 0;
         }
@@ -324,13 +320,13 @@ public final class DiplomacyCommands {
                 return failure(source, "反提要写个类型（DECLARE_WAR / PEACE / ALLIANCE / VASSAL / THREAT…）");
             }
         }
-        return reply(source, sim.diplomacy().respond(sim, mailId, self, decision, counterType, ""));
+        return reply(source, sim.respondMail(mailId, self, decision, counterType));
     }
 
     // ---------------------------------------------------------------- 工具
 
-    private static SandboxSim sim(CommandSourceStack source) {
-        SandboxSim sim = SimHost.get(source.getServer());
+    private static SimControl sim(CommandSourceStack source) {
+        SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
             source.sendFailure(Component.literal("沙盘维度没起来（服务端还没准备好，稍后重试）"));
             return null;
@@ -342,7 +338,7 @@ public final class DiplomacyCommands {
      * 调用者自己的王国。玩家 UUID 绑过就用绑的，没绑过退到「本局玩家王国」。
      * 控制台 / 命令方块没有玩家身份，返回 0。
      */
-    private static int selfPolity(SandboxSim sim, CommandSourceStack source) {
+    private static int selfPolity(SimControl sim, CommandSourceStack source) {
         ServerPlayer player = source.getPlayer();
         if (player != null) {
             int bound = sim.playerPolityId(player.getUUID().toString());
@@ -358,7 +354,7 @@ public final class DiplomacyCommands {
      *
      * <p>判定本身在 {@link DiplomacyActor}（不碰 {@code net.minecraft}，有单测钉）。</p>
      */
-    private static int resolvePolity(SandboxSim sim, CommandSourceStack source, Integer askedPolityId) {
+    private static int resolvePolity(SimControl sim, CommandSourceStack source, Integer askedPolityId) {
         boolean askedExists = askedPolityId != null && sim.polity(askedPolityId) != null;
         return DiplomacyActor.resolve(askedPolityId, isOpOrGod(source), selfPolity(sim, source), askedExists);
     }
@@ -367,7 +363,7 @@ public final class DiplomacyCommands {
         return source.hasPermission(2) || com.yumo233.worldbox.god.GodPermissions.isGod(source);
     }
 
-    private static String describeMail(SandboxSim sim, DiplomacyMail mail) {
+    private static String describeMail(SimControl sim, DiplomacyMail mail) {
         StringBuilder text = new StringBuilder();
         text.append('#').append(mail.id).append(' ').append(mail.type.label())
                 .append(' ').append(polityName(sim, mail.fromPolityId)).append(" → ")
@@ -382,7 +378,7 @@ public final class DiplomacyCommands {
         return text.toString();
     }
 
-    private static String describeAlliance(SandboxSim sim, Alliance alliance) {
+    private static String describeAlliance(SimControl sim, Alliance alliance) {
         AllianceBonuses bonuses = alliance.allianceBonuses();
         StringBuilder text = new StringBuilder();
         text.append("联盟 #").append(alliance.id).append(' ').append(alliance.name)
@@ -408,12 +404,12 @@ public final class DiplomacyCommands {
                 + " 声望" + polity.renown;
     }
 
-    private static String polityName(SandboxSim sim, int polityId) {
+    private static String polityName(SimControl sim, int polityId) {
         Polity polity = sim.polity(polityId);
         return polity == null ? "#" + polityId : polity.name;
     }
 
-    private static int reply(CommandSourceStack source, DiplomacyOffice.Result result) {
+    private static int reply(CommandSourceStack source, SimControl.MailResult result) {
         WorldBoxMod.LOGGER.info("[worldbox] diplo 回执（{}）：{}",
                 result.ok() ? "成功" : "失败", result.message().replace('\n', ' '));
         if (result.ok()) {

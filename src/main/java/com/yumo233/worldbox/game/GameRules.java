@@ -72,6 +72,14 @@ public final class GameRules {
     public static final int WAR_PREP_DAYS_MAX = 7;
 
     /**
+     * 进沙盘时的默认游戏模式（item 364）：只允许 {@code spectator}（旁观者，默认）与
+     * {@code creative}（创造）。只是入场那一下的默认值，玩家游玩中自己切模式不拦。
+     */
+    public static final String DEFAULT_GAME_MODE_DEFAULT = "spectator";
+    public static final String DEFAULT_GAME_MODE_SPECTATOR = "spectator";
+    public static final String DEFAULT_GAME_MODE_CREATIVE = "creative";
+
+    /**
      * 「对局设置」界面上让人改的规则字段，按界面行顺序（= 高级档十行的顺序）。
      *
      * <p>这是 UI 与规则层共用的唯一口径：界面按它排输入框、状态包按它填当前值。
@@ -108,7 +116,8 @@ public final class GameRules {
         GLOBAL_SPEED("globalSpeed", false, "游戏速度"),
         GOD_TOOLS_ENABLED("godToolsEnabled", false, "上帝工具"),
         WAR_PREP_DAYS("warPrepDays", false, "备战天数"),
-        AI_CAN_DECLARE_WAR_ON_PLAYER("aiCanDeclareWarOnPlayer", false, "AI 宣战");
+        AI_CAN_DECLARE_WAR_ON_PLAYER("aiCanDeclareWarOnPlayer", false, "AI 宣战"),
+        DEFAULT_GAME_MODE("defaultGameMode", false, "默认游戏模式");
 
         public final String key;
         public final boolean mapLocked;
@@ -166,6 +175,7 @@ public final class GameRules {
     private boolean godToolsEnabled = GOD_TOOLS_ENABLED_DEFAULT;
     private int warPrepDays = WAR_PREP_DAYS_DEFAULT;
     private boolean aiCanDeclareWarOnPlayer = AI_CAN_DECLARE_WAR_ON_PLAYER_DEFAULT;
+    private String defaultGameMode = DEFAULT_GAME_MODE_DEFAULT;
 
     public int worldSize() {
         return worldSize;
@@ -212,6 +222,16 @@ public final class GameRules {
     /** AI 能否主动向玩家王国宣战（item 303）。默认 true，热项。 */
     public boolean aiCanDeclareWarOnPlayer() {
         return aiCanDeclareWarOnPlayer;
+    }
+
+    /** 进沙盘时默认用的游戏模式（item 364）：spectator 或 creative。 */
+    public String defaultGameMode() {
+        return defaultGameMode;
+    }
+
+    /** 进沙盘是否用创造模式；除此之外（含旧存档缺字段）一律旁观者。 */
+    public boolean defaultGameModeCreative() {
+        return DEFAULT_GAME_MODE_CREATIVE.equalsIgnoreCase(defaultGameMode);
     }
 
     /**
@@ -298,6 +318,13 @@ public final class GameRules {
                     }
                     aiCanDeclareWarOnPlayer = value;
                 }
+                case DEFAULT_GAME_MODE -> {
+                    String value = text.toLowerCase(Locale.ROOT);
+                    if (!DEFAULT_GAME_MODE_SPECTATOR.equals(value) && !DEFAULT_GAME_MODE_CREATIVE.equals(value)) {
+                        return Result.fail("defaultGameMode 只能是 spectator / creative，收到 " + text);
+                    }
+                    defaultGameMode = value;
+                }
             }
         } catch (NumberFormatException e) {
             return Result.fail(field.key + " 需要整数，收到「" + text + "」");
@@ -318,6 +345,9 @@ public final class GameRules {
         if (field == Field.AI_CAN_DECLARE_WAR_ON_PLAYER) {
             return aiCanDeclareWarOnPlayer ? "开" : "关";
         }
+        if (field == Field.DEFAULT_GAME_MODE) {
+            return defaultGameModeCreative() ? "创造" : "旁观者";
+        }
         return display(field);
     }
 
@@ -334,6 +364,7 @@ public final class GameRules {
             case GOD_TOOLS_ENABLED -> Boolean.toString(godToolsEnabled);
             case WAR_PREP_DAYS -> Integer.toString(warPrepDays);
             case AI_CAN_DECLARE_WAR_ON_PLAYER -> Boolean.toString(aiCanDeclareWarOnPlayer);
+            case DEFAULT_GAME_MODE -> defaultGameMode;
         };
     }
 
@@ -342,10 +373,11 @@ public final class GameRules {
         return String.format(Locale.ROOT,
                 "worldSize=%d worldSeed=%d startPopulation=%d settleMinDistance=%d "
                         + "marchSpeedBlocksPerDay=%d wildAiPolities=%d maxGameDays=%d "
-                        + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d aiCanDeclareWarOnPlayer=%s",
+                        + "globalSpeed=%d godToolsEnabled=%s warPrepDays=%d aiCanDeclareWarOnPlayer=%s "
+                        + "defaultGameMode=%s",
                 worldSize, worldSeed, startPopulation, settleMinDistance,
                 marchSpeedBlocksPerDay, wildAiPolities, maxGameDays,
-                globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer);
+                globalSpeed, godToolsEnabled, warPrepDays, aiCanDeclareWarOnPlayer, defaultGameMode);
     }
 
     /**
@@ -390,6 +422,7 @@ public final class GameRules {
         tag.putBoolean("godToolsEnabled", godToolsEnabled);
         tag.putInt("warPrepDays", warPrepDays);
         tag.putBoolean("aiCanDeclareWarOnPlayer", aiCanDeclareWarOnPlayer);
+        tag.putString("defaultGameMode", defaultGameMode);
         return tag;
     }
 
@@ -410,6 +443,7 @@ public final class GameRules {
         loadField(tag, Field.WAR_PREP_DAYS, Integer.toString(tag.getInt("warPrepDays")));
         loadField(tag, Field.AI_CAN_DECLARE_WAR_ON_PLAYER,
                 Boolean.toString(tag.getBoolean("aiCanDeclareWarOnPlayer")));
+        loadField(tag, Field.DEFAULT_GAME_MODE, tag.getString("defaultGameMode"));
     }
 
     private void loadField(CompoundTag tag, Field field, String raw) {

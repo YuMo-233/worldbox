@@ -83,6 +83,14 @@ public final class SetupSession {
         return player != null && placed.add(player);
     }
 
+    /**
+     * 撤回一次投部落（Item 325）：只把人从已投名单里拿掉，模拟核心与方块由
+     * {@code SetupService#withdrawTribe} 负责。没投过返回 false。
+     */
+    public boolean unmarkPlaced(UUID player) {
+        return player != null && placed.remove(player);
+    }
+
     /** 重新开局时调用：清空已投名单、换 seed、回到「暂停 + 指定模式」。 */
     public void reset(Mode mode, long seed) {
         this.mode = mode;

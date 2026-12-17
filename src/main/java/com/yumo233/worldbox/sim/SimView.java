@@ -90,6 +90,9 @@ public interface SimView {
         return 0;
     }
 
+    /** 事件日志环形缓冲的容量上限（{@link EventLog#MAX_EVENTS} 的公开副本）。 */
+    int MAX_EVENTS = EventLog.MAX_EVENTS;
+
     /**
      * 最近 {@code n} 条事件（item 97），按时间正序。默认实现返回空表；
      * 快照只拷最近一段（{@link EventLog#MAX_EVENTS}），别的实现不用跟着改。

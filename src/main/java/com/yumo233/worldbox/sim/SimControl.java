@@ -1,7 +1,9 @@
 package com.yumo233.worldbox.sim;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * 对模拟核心下指令，并读取只有活的模拟核心才有的运行时状态。契约 §「SimControl」定稿。
@@ -63,6 +65,14 @@ public interface SimControl extends SimView {
      */
     void setSpeed(int speed);
 
+    /** 速度档位折算成「多少毫秒过一天」；非法档返回 -1。实现原样在 {@link SandboxSim#speedPeriodMillis(int)}。 */
+    static long speedPeriodMillis(int speed) {
+        return SandboxSim.speedPeriodMillis(speed);
+    }
+
+    /** 1× 速度下走一天要多少 tick（{@link SandboxSim#TICKS_PER_DAY_AT_1X} 的公开副本）。 */
+    int TICKS_PER_DAY_AT_1X = SandboxSim.TICKS_PER_DAY_AT_1X;
+
     /**
      * 改新城之间的最小间距（格）。契约默认 100，允许范围 20~500。
      *
@@ -106,6 +116,15 @@ public interface SimControl extends SimView {
      * 供 {@code /worldbox setup start} 清掉自动开局，和存档读档失败后的兜底。
      */
     void resetToEmpty();
+
+    /**
+     * 撤回一个王国（Item 325，选点阶段用）：把它名下的城、居民名册、军队、外交关系、
+     * 玩家绑定一起清掉，<b>不记灭国事件、不解锁成就、不回退 id 计数器</b>。
+     * 和 {@link #resetToEmpty()} 不同，只动这一个王国，别的玩家不受影响。
+     *
+     * @return 是否真的删掉了一个存在的王国
+     */
+    boolean removePolity(int polityId);
 
     /**
      * 把当前模拟核心导出成一份可落盘的快照。
@@ -185,17 +204,81 @@ public interface SimControl extends SimView {
     /** 某城当前活着的居民，按出生顺序，返回只读副本。 */
     List<Resident> residentsOf(int cityId);
 
+    /** 给 {@code cityId} 刷 {@code count} 个新居民，返回实际加了几个人（调试指令用）。 */
+    int spawnResidents(int cityId, int count);
+
     /** 离 (x,z) 最近、在 {@code radius} 内的活居民连同坐标，没有返回 {@code null}。 */
     SandboxSim.ResidentSpot nearestResident(double x, double z, double radius);
 
     /** 围绕若干中心点挑出限量的活跃居民（连带坐标），按距离由近到远。 */
     List<SandboxSim.ResidentSpot> activeResidentSpots(Collection<SandboxSim.Spot> centers, double radius, int limit);
 
+    /** 全盘居民抽样：每座城最多 {@code perCity} 个，总数不超过 {@code limit}。 */
+    List<SandboxSim.ResidentSpot> boardResidentSpots(int perCity, int limit);
+
+    /** 活跃居民判定半径（格）：网络快照只发玩家周围这一圈的居民。 */
+    double ACTIVE_RADIUS = SandboxSim.ACTIVE_RADIUS;
+
+    /** 棋盘坐标点（门面投影入参，不泄漏内部 {@code Spot}）。 */
+    record Point(double x, double z) {
+    }
+
+    /** 居民位置的只读投影：编号 / 所属城 / 职责 / 坐标。 */
+    record ResidentPin(int residentId, int cityId, ResidentDuty duty, double x, double z) {
+    }
+
+    /**
+     * 活跃居民的位置投影：围绕 {@code centers}、半径 {@code radius} 格内，按距离由近到远，最多 {@code limit} 个。
+     * 内部走 {@link #activeResidentSpots}，只把快照需要的字段包成只读记录。
+     */
+    default List<ResidentPin> activeResidentPins(Collection<Point> centers, double radius, int limit) {
+        if (centers == null || centers.isEmpty()) {
+            return List.of();
+        }
+        List<SandboxSim.Spot> raw = new ArrayList<>(centers.size());
+        for (Point p : centers) {
+            raw.add(new SandboxSim.Spot(p.x(), p.z()));
+        }
+        return residentPins(activeResidentSpots(raw, radius, limit));
+    }
+
+    /** 全盘居民抽样的位置投影。内部走 {@link #boardResidentSpots}。 */
+    default List<ResidentPin> boardResidentPins(int perCity, int limit) {
+        return residentPins(boardResidentSpots(perCity, limit));
+    }
+
+    private static List<ResidentPin> residentPins(List<SandboxSim.ResidentSpot> spots) {
+        if (spots == null || spots.isEmpty()) {
+            return List.of();
+        }
+        List<ResidentPin> out = new ArrayList<>(spots.size());
+        for (SandboxSim.ResidentSpot spot : spots) {
+            Resident resident = spot.resident();
+            out.add(new ResidentPin(resident.id, resident.cityId, resident.duty, spot.x(), spot.z()));
+        }
+        return List.copyOf(out);
+    }
+
     /** 两王国此刻能否宣战（不在停战、不是同盟、关系不为同盟）。 */
     boolean canDeclareWar(int polityA, int polityB);
 
-    /** 两王国是否在停战期。 */
-    boolean isInTruce(int polityA, int polityB);
+   /** 两王国是否在停战期。 */
+   boolean isInTruce(int polityA, int polityB);
+
+    /**
+     * 某场战争的进程账（Item 310）：仗数、累计战损、结局、赔款。
+     *
+     * <p>没打过 / 停战到期之后返回 {@code null}。有默认实现（返回 {@code null}），
+     * 免得别的实现类为了一个只读查询被迫补方法。</p>
+     */
+    default WarState warState(int polityA, int polityB) {
+        return null;
+    }
+
+    /** 某座城还没补回的兵力欠账（Item 310）；0 表示满编。默认实现返回 0。 */
+    default int manpowerDebtOf(int cityId) {
+        return 0;
+    }
 
     /** 外交院门面（邮件/同盟/附庸台账）。活的模拟核心专有。 */
     DiplomacyOffice diplomacy();
@@ -215,12 +298,148 @@ public interface SimControl extends SimView {
 
     /** 答复一封信（接受 / 拒绝 / 反提）。行为与 {@link DiplomacyOffice#respond} 一致。 */
     default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType) {
-        DiplomacyOffice.Result result = diplomacy().respond(this, mailId, responderPolityId, decision, counterType);
+        return respondMail(mailId, responderPolityId, decision, counterType, "");
+    }
+
+    /** 同上，{@code note} 是这条答复的附言（反提时随新信带给对方）。行为与 {@link DiplomacyOffice#respond} 一致。 */
+    default MailResult respondMail(long mailId, int responderPolityId, MailStatus decision, MailType counterType,
+                                   String note) {
+        DiplomacyOffice.Result result =
+                diplomacy().respond(this, mailId, responderPolityId, decision, counterType, note);
         return new MailResult(result.ok(), result.message());
+    }
+
+    /** 全部外交信件（插入序 = id 升序），只读副本。行为与 {@link DiplomacyOffice#mails()} 一致。 */
+    default List<DiplomacyMail> mails() {
+        return diplomacy().mails();
+    }
+
+    /** 寄给 {@code polityId} 的信（新的在前）。行为与 {@link DiplomacyOffice#inbox(int)} 一致。 */
+    default List<DiplomacyMail> inbox(int polityId) {
+        return diplomacy().inbox(polityId);
+    }
+
+    /** {@code polityId} 寄出的信（新的在前）。行为与 {@link DiplomacyOffice#outbox(int)} 一致。 */
+    default List<DiplomacyMail> outbox(int polityId) {
+        return diplomacy().outbox(polityId);
+    }
+
+    /** {@code polityId} 所在的联盟，没有返回 {@code null}。行为与 {@link DiplomacyOffice#allianceOf(int)} 一致。 */
+    default Alliance allianceOf(int polityId) {
+        return diplomacy().allianceOf(polityId);
+    }
+
+    /**
+     * 全服联盟台账（{@link Alliance} 本体，含等级与成员表）。行为与 {@link DiplomacyOffice#alliances()} 一致。
+     *
+     * <p>与 {@link SimView#alliances()} 的区别：那张是快照用的取色名册（{@link SimView.AllianceColor}），
+     * 这张是活体模拟核心里的整份联盟实体。</p>
+     */
+    default Collection<Alliance> diplomacyAlliances() {
+        return diplomacy().alliances();
+    }
+
+    /** {@code overlordPolityId} 的附庸（按 id 升序）。行为与 {@link DiplomacyOffice#vassalsOf} 一致。 */
+    default List<Polity> vassalsOf(int overlordPolityId) {
+        return diplomacy().vassalsOf(this, overlordPolityId);
+    }
+
+    /** 距下一次上缴还有几天；不是附庸返回 -1。行为与 {@link DiplomacyOffice#daysUntilTribute} 一致。 */
+    default long daysUntilTribute(int vassalPolityId) {
+        return diplomacy().daysUntilTribute((SandboxSim) this, vassalPolityId);
+    }
+
+    /** 这个王国名下各城累计被上缴扣掉的兵。行为与 {@link DiplomacyOffice#tributeDeltaOf} 一致。 */
+    default int tributeDeltaOf(int polityId) {
+        return diplomacy().tributeDeltaOf(this, polityId);
+    }
+
+    /** 给自己的联盟改名。行为与 {@link DiplomacyOffice#renameAlliance(int, String)} 一致。 */
+    default MailResult renameAlliance(int polityId, String rawName) {
+        DiplomacyOffice.Result result = diplomacy().renameAlliance(polityId, rawName);
+        return new MailResult(result.ok(), result.message());
+    }
+
+    /** {@code polityId} 的宗主；不是附庸（或宗主已经没了）返回 {@code null}。行为与 {@link DiplomacyOffice#overlordOf} 一致。 */
+    default Polity overlordOf(int polityId) {
+        return diplomacy().overlordOf((SandboxSim) this, polityId);
+    }
+
+    /** 两王国停战结束日（含当天），没停战返回 -1。行为与 {@link DiplomacyOffice#truceUntilDay} 一致。 */
+    default long truceUntilDay(int polityA, int polityB) {
+        return diplomacy().truceUntilDay(polityA, polityB);
     }
 
     /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
     CreatureLedger creatures();
+
+    /** 野兽台账当前的野兽数。行为与 {@link CreatureLedger#count()} 一致。 */
+    default int creatureCount() {
+        return creatures().count();
+    }
+
+    /** 野兽台账的容量上限。行为与 {@link CreatureLedger#rosterCap()} 一致。 */
+    default int creatureRosterCap() {
+        return creatures().rosterCap();
+    }
+
+    /** 下一头野兽会用的编号。行为与 {@link CreatureLedger#nextId()} 一致。 */
+    default int creatureNextId() {
+        return creatures().nextId();
+    }
+
+    /** 正在打的袭城，没有返回 {@code null}。行为与 {@link CreatureLedger#activeRaid()} 一致。 */
+    default CreatureRaid activeCreatureRaid() {
+        return creatures().activeRaid();
+    }
+
+    /** 全部袭城记录（含已结束的）。行为与 {@link CreatureLedger#raids()} 一致。 */
+    default List<CreatureRaid> creatureRaids() {
+        return creatures().raids();
+    }
+
+    /** 按 id 找一头野兽，没有返回 {@code null}。行为与 {@link CreatureLedger#byId(int)} 一致。 */
+    default Creature creatureById(int id) {
+        return creatures().byId(id);
+    }
+
+    /** 就地放一头野兽（记今天为 {@link #day()}）。行为与 {@link CreatureLedger#add(CreatureSpecies, double, double, long)} 一致。 */
+    default Creature addCreature(CreatureSpecies species, double x, double z) {
+        return creatures().add(species, x, z, day());
+    }
+
+    /** 从台账里摘掉一头野兽。行为与 {@link CreatureLedger#remove(int, String)} 一致。 */
+    default boolean removeCreature(int id, String reason) {
+        return creatures().remove(id, reason);
+    }
+
+    /** 对某城发起一次袭城。行为与 {@link CreatureLedger#startRaid} 一致。 */
+    default CreatureRaid startCreatureRaid(int cityId, int size) {
+        return creatures().startRaid(this, cityId, size);
+    }
+
+    /** 野兽位置的只读投影：物种 + 坐标。 */
+    record CreaturePin(CreatureSpecies species, double x, double z) {
+    }
+
+    /**
+     * 按物种筛出的野兽位置投影：以 ({@code centerX},{@code centerZ}) 为圆心、半径 {@code radius}、最多 {@code limit} 个。
+     * 筛选发生在名额截断之前；内部走 {@link CreatureLedger#activeSpots}，只把快照需要的字段包成只读记录。
+     */
+    default List<CreaturePin> creaturePins(Predicate<CreatureSpecies> speciesFilter,
+                                            double centerX, double centerZ, double radius, int limit) {
+        List<CreatureLedger.CreatureSpot> spots = creatures().activeSpots(
+                List.of(new SandboxSim.Spot(centerX, centerZ)), radius, limit,
+                creature -> speciesFilter.test(creature.species));
+        if (spots.isEmpty()) {
+            return List.of();
+        }
+        List<CreaturePin> out = new ArrayList<>(spots.size());
+        for (CreatureLedger.CreatureSpot spot : spots) {
+            out.add(new CreaturePin(spot.creature().species, spot.x(), spot.z()));
+        }
+        return List.copyOf(out);
+    }
 
     // ---------------------------------------------------------------- 写 / 事件口子
 
@@ -245,6 +464,9 @@ public interface SimControl extends SimView {
 
     /** 给某王国指定殖民落点（玩家手动点选）。 */
     void setColonyTarget(int polityId, int x, int z);
+
+    /** 取消玩家指定的殖民落点；本来就没有落点时是空操作。 */
+    void clearColonyTarget();
 
     /** 直接宣战（不校验停战期），返回是否真的改变。 */
     boolean declareWar(int polityA, int polityB);

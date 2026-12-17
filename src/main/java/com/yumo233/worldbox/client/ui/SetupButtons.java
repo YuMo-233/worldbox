@@ -21,6 +21,9 @@ public final class SetupButtons {
     /** AI 宣战开关的两个按钮 id（item 303，挂在简单档的 {@code card-aiWar} 上）。 */
     public static final List<String> AI_WAR_IDS = List.of("aiWar-off", "aiWar-on");
 
+    /** 默认游戏模式的两个按钮 id（item 364，挂在简单档 {@code card-gameMode} 上）：旁观者 / 创造。 */
+    public static final List<String> GAME_MODE_IDS = List.of("gameMode-spectator", "gameMode-creative");
+
     /**
      * 「清空重来」按钮 id（Item 328）。
      *
@@ -58,6 +61,7 @@ public final class SetupButtons {
         ids.add(RESET);
         ids.addAll(ACTION_IDS);
         ids.addAll(AI_WAR_IDS);
+        ids.addAll(GAME_MODE_IDS);
         for (RuleButton rule : RULES) {
             ids.add(rule.id());
         }

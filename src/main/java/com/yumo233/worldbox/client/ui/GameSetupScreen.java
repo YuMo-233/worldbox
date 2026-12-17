@@ -228,6 +228,15 @@ public class GameSetupScreen extends ApricityScreen {
             send(GameSetupActionPayload.ofRule("aiCanDeclareWarOnPlayer", "false"));
             return true;
         }
+        // 默认游戏模式卡（item 364）：两个按钮直接下发同一条规则字段；游玩中玩家自己切模式不拦。
+        if ("gameMode-spectator".equals(id)) {
+            send(GameSetupActionPayload.ofRule("defaultGameMode", "spectator"));
+            return true;
+        }
+        if ("gameMode-creative".equals(id)) {
+            send(GameSetupActionPayload.ofRule("defaultGameMode", "creative"));
+            return true;
+        }
         for (String action : SetupButtons.ACTION_IDS) {
             if (action.equals(id)) {
                 send(new GameSetupActionPayload(switch (action) {
@@ -367,6 +376,7 @@ public class GameSetupScreen extends ApricityScreen {
         // Item 298：两张读数卡单独记一行，云端判据读它们的框判「在不在面板里」。
         appendLayoutLine(builder, "card-duration", "card-duration", viewport);
         appendLayoutLine(builder, "card-aiwar", "card-aiWar", viewport);
+        appendLayoutLine(builder, "card-gamemode", "card-gameMode", viewport);
         return builder.toString();
     }
 
@@ -593,6 +603,13 @@ public class GameSetupScreen extends ApricityScreen {
         boolean can = state.canControl();
         setPresetStyle("aiWar-on", can, aiWarOn);
         setPresetStyle("aiWar-off", can, !aiWarOn);
+        // 默认游戏模式卡（item 364）：明细显示当前选择，两个按钮按当前值高亮；旧存档没有字段时按旁观者。
+        boolean creative = "creative".equalsIgnoreCase(fieldValue(state.fields(), "defaultGameMode"));
+        setDetailText("gameMode", HudText.tr(creative
+                ? "worldbox.hud.setup.game_mode.creative" : "worldbox.hud.setup.game_mode.spectator"),
+                cardFontPx());
+        setPresetStyle("gameMode-spectator", can, !creative);
+        setPresetStyle("gameMode-creative", can, creative);
         // 探针：云端判据读这一行（总时长 / 剩余），不靠 OCR 认图。
         if (!total.equals(lastDurationTotal) || !now.equals(lastDurationNow)) {
             lastDurationTotal = total;
