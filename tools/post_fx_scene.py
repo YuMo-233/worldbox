@@ -21,7 +21,7 @@ BASE = 'http://127.0.0.1:%d' % PORT
 OUT = os.environ.get('VB_OUT_DIR', 'build/cloud-post-fx')
 SHOT_DIR = os.environ.get('VB_SHOT_DIR', os.path.join(OUT, 'shots'))
 LOG_PATH = os.environ.get('VB_RUN_LOG', 'run/client.log')
-MAX_CANDIDATES = int(os.environ.get('POST_FX_CANDIDATES', '10'))
+MAX_CANDIDATES = int(os.environ.get('POST_FX_CANDIDATES', '14'))
 
 os.makedirs(SHOT_DIR, exist_ok=True)
 os.environ['G104_SHOT_DIR'] = SHOT_DIR

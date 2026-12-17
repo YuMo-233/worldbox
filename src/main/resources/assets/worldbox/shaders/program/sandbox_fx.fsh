@@ -43,8 +43,8 @@ void main() {
     c *= mix(0.62, 1.0, vig);
 
     // 交战冲击：强度 1→0 的闪白
-    c = mix(c, vec3(1.0), clamp(Shock * 0.6, 0.0, 1.0));
-    c += vec3(0.22) * Shock;
+    c = mix(c, vec3(1.0), clamp(Shock * 0.85, 0.0, 1.0));
+    c += vec3(0.15) * Shock;
 
     fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

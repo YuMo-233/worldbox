@@ -26,10 +26,13 @@ public final class PostFxState {
     /** 冲击从 1 衰减到 0 的时长（毫秒，写死 300ms）。 */
     public static final long SHOCK_MILLIS = 300L;
 
+    /** 最后一条 BATTLE 事件之后多久仍算「交战帧」（与战斗痕迹生存期一致，10 秒）。 */
+    public static final long BATTLE_HOLD_NANOS = 10_000_000_000L;
+
     private static long lastSeq = Long.MIN_VALUE;
     private static boolean seqInitialized;
     private static long shockStartNanos;
-    private static boolean shockActive;
+    private static long lastBattleNanos;
     private static long shockCount;
 
     private PostFxState() {
@@ -72,23 +75,42 @@ public final class PostFxState {
             }
             lastSeq = e.seq();
             shockStartNanos = nowNanos;
-            shockActive = true;
+            lastBattleNanos = nowNanos;
             shockCount++;
         }
     }
 
-    /** 当前冲击强度：1 → 0，300ms 线性衰减完。 */
+    /**
+     * 当前冲击强度：每记冲击 1 → 0，300ms 线性衰减完。
+     *
+     * <p>交战帧（最后一条 BATTLE 事件后 10 秒内，同痕迹生存期）里 300ms 到期会再打一记，
+     * 于是整段交战期里是「1→0 / 300ms」的脉冲串；过了交战期就只剩最后一记衰减到 0。</p>
+     */
     public static float shock() {
-        if (!shockActive) {
-            return 0.0F;
-        }
-        long elapsed = System.nanoTime() - shockStartNanos;
+        long now = System.nanoTime();
         long span = SHOCK_MILLIS * 1_000_000L;
+        if (battleHeld(now)) {
+            long elapsed = now - shockStartNanos;
+            long phase = elapsed % span;
+            if (elapsed >= span) {
+                shockStartNanos = now - phase;
+            }
+            return 1.0F - (float) phase / (float) span;
+        }
+        long elapsed = now - shockStartNanos;
         if (elapsed >= span) {
-            shockActive = false;
             return 0.0F;
         }
         return 1.0F - (float) elapsed / (float) span;
+    }
+
+    /** 现在是不是交战帧（最后一条 BATTLE 事件后 10 秒内）。 */
+    public static boolean battleFrame() {
+        return battleHeld(System.nanoTime());
+    }
+
+    private static boolean battleHeld(long now) {
+        return lastBattleNanos != 0L && now - lastBattleNanos < BATTLE_HOLD_NANOS;
     }
 
     /** 自上次载入以来触发的交战冲击次数（诊断用）。 */
