@@ -8,7 +8,9 @@
 </head>
 <body class="wb-body">
     <div id="selpanel" class="wb-sel">
-        <div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div>
+        <!-- Item 372 评论 e4958：顶端把手可以按住拖动整块面板（跟事件日志 #log-handle 同一套做法）。
+             标题元素仍是 #sel-title，SelectionPanel.applyLabels 写文字的口子不变。 -->
+        <div class="wb-sel-handle" id="sel-handle"><span class="wb-sel-grip">≡</span><div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div></div>
         <!-- 小视口档（GUI 视口高度 ≤ OverlayBudget.SMALL_VIEWPORT_HEIGHT）的 #selpanel 装不下全部城/军行：
              AuiHud 按真实高度档算出能保留几行，把多出来的行挂 wb-folded（CSS display:none），
              标题行右端这个「+N」角标写出被折掉的行数，角标不额外占行。
