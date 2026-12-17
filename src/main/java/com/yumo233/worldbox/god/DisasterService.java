@@ -108,6 +108,24 @@ public final class DisasterService {
     private static final int DEFAULT_QUAKE_RADIUS = 16;
     private static final int DEFAULT_QUAKE_STRENGTH = 3;
 
+    // ---------------------------------------------------------------- 伤亡折算（Item 317）
+
+    /**
+     * 火：受灾城当场死掉的人口份额。
+     *
+     * <p>为什么在点火那一刻一次结清，而不是等火一格一格烧过去：火是方块层的东西，
+     * 名册是模拟层的东西，两边没有一一对应（一格木头可能对应 0 个人，也可能对应半条街）。
+     * 一次结清既确定（同 seed 同数字）又不会让「火烧完了人还没死」。建筑损失另算，
+     * 由点火时真正被吃掉的可燃方块数给出。</p>
+     */
+    public static final double FIRE_DEATH_RATE = 0.15d;
+
+    /** 地震：每 1 级强度对应的人口死亡份额（强度 1..5 → 5%..25%）。 */
+    public static final double QUAKE_DEATH_RATE_PER_POWER = 0.05d;
+
+    /** 一次灾害最多死多少人：天灾是灾难，不是灭国按钮。 */
+    public static final int MAX_DEATHS_PER_DISASTER = 240;
+
     private static final Logger LOGGER = LogUtils.getLogger();
 
     /** 火烧完的地表料（Item 217）：暗到一眼看出「这片烧过」，又不是纯灰黑（纯灰会跟岩石糊在一起）。 */
@@ -275,11 +293,16 @@ public final class DisasterService {
             // 地表已经改了，序号当场记：队列要等节拍、送包又是异步的，序号不能跟着一起拖
             SculptService.noteFarViewRefresh(server);
         }
+        // Item 317：火灾要真的算进人与日志 —— 受灾城按人口份额落名册（人口 / 驻军 / 死亡账本），
+        // 再把这一场火记进事件日志（半径 / 死亡人数 / 烧掉的可燃方块数）。
+        List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
+        int deaths = applyCasualties(server, sim, hitCities, FIRE_DEATH_RATE, "fire");
+        sim.emitDisasterFire(polityOf(hitCities), centerX, centerZ, radius, deaths, fuel);
         String text = String.format(Locale.ROOT,
                 "火放起来了：圆心(%d,%d) 半径%d → 点着 %d 格（上限 %d，现有 %d 格在烧%s），"
-                        + "地表焦黑 %d 格（%s）",
+                        + "死 %d 人，烧掉可燃方块 %d 格，地表焦黑 %d 格（%s）",
                 centerX, centerZ, radius, ignited, MAX_FIRE_CELLS, state.fireCells().size(),
-                full > 0 ? "，到上限后剩下的点不着" : "", paint.burnt(), paint.text());
+                full > 0 ? "，到上限后剩下的点不着" : "", deaths, fuel, paint.burnt(), paint.text());
         LOGGER.info("[worldbox] disaster fire: {}", text);
         return new Result(true, text);
     }
@@ -699,6 +722,11 @@ public final class DisasterService {
             LOGGER.info("[worldbox] plague day {}: 新感染 {}，死亡 {}，康复 {}，在病 {}",
                     today, newInfections.size(), died, recovered, infected.size());
         }
+        // Item 317：这一天真的死了人，就记一条事件（跨城合计，没有坐标）——
+        // 事件日志里要能看见「瘟疫正在收人」，而不是只有服务端日志里那几个数字。
+        if (died > 0) {
+            sim.emitDisasterPlague(died, infected.size());
+        }
         // ③ 病人挂个喷嚏粒子当标记（客户端可见）
         plaguePuffs(sandbox, infected.keySet());
     }
@@ -805,11 +833,16 @@ public final class DisasterService {
         // 画面：受影响区域内的建筑方块直接移除（不是变废墟），地形升降照旧往下走（Item 217）
         DisasterVisuals.Result paint = paintQuake(sandbox, centerX, centerZ, radius);
         int applied = drainQuake(server, sandbox, queue);
+        // Item 317：地震同样要算进人与日志（强度越高死得越多），建筑损失用实际移除的方块数。
+        List<City> hitCities = citiesWithin(sim, centerX, centerZ, radius);
+        int deaths = applyCasualties(server, sim, hitCities,
+                QUAKE_DEATH_RATE_PER_POWER * power, "quake");
+        sim.emitDisasterQuake(polityOf(hitCities), centerX, centerZ, radius, power, deaths, paint.cleared());
         String text = String.format(Locale.ROOT,
                 "地震了：圆心(%d,%d) 半径%d 强度%d → 计划 %d 列，本 tick 改了 %d 列，还剩 %d 列分帧继续；"
-                        + "建筑移除 %d 格（扫过 %d 列）",
+                        + "死 %d 人，建筑移除 %d 格（扫过 %d 列）",
                 centerX, centerZ, radius, power, columns.size(), applied, queue.pending.size(),
-                paint.cleared(), paint.columns());
+                deaths, paint.cleared(), paint.columns());
         LOGGER.info("[worldbox] disaster quake: {}", text);
         return new Result(true, text);
     }
@@ -1020,6 +1053,65 @@ public final class DisasterService {
         double dx = ax - bx;
         double dz = az - bz;
         return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /**
+     * 灾害圆盘里有哪些城（Item 317）：城中心落进圆盘才算受灾。
+     *
+     * <p>按城 id 排序 —— 事件坐标、「第一个受灾城的王国」都取这份表的顺序，
+     * 排序之后同 seed 的结算才逐条可复现。</p>
+     */
+    private static List<City> citiesWithin(SandboxSim sim, int centerX, int centerZ, int radius) {
+        List<City> hit = new ArrayList<>();
+        for (City city : sim.cities()) {
+            if (distance(city.x, city.z, centerX, centerZ) <= radius) {
+                hit.add(city);
+            }
+        }
+        hit.sort(java.util.Comparator.comparingInt(c -> c.id));
+        return hit;
+    }
+
+    /** 事件里填哪个王国：第一个受灾城的归属；一座城都没受灾填 0（不适用）。 */
+    private static int polityOf(List<City> hit) {
+        return hit.isEmpty() ? 0 : hit.get(0).polityId;
+    }
+
+    /**
+     * 把一次灾害的伤亡落进名册（Item 317）。
+     *
+     * <p>死亡数按<b>受灾城人口 × 份额</b>折算（向上取整靠 {@code Math.round}），一次灾害合计不超过
+     * {@value #MAX_DEATHS_PER_DISASTER} 人。人从 {@link SandboxSim#disasterDeaths} 走 ——
+     * 那条路会同步城人口、扣士兵驻军、至少留一个人；每死一个再按既有的死亡账本口径记一条，
+     * 死因写 {@code fire} / {@code quake}，跟瘟疫那条 {@code plague} 对齐。</p>
+     *
+     * @param rate  每个受灾城的人口死亡份额（0..1）
+     * @param cause 死亡账本里的死因
+     * @return 真正的死亡总数（名册底线截断之后实际死掉的人数）
+     */
+    private static int applyCasualties(MinecraftServer server, SandboxSim sim, List<City> hit,
+                                       double rate, String cause) {
+        if (hit.isEmpty() || rate <= 0.0d) {
+            return 0;
+        }
+        int total = 0;
+        for (City city : hit) {
+            if (total >= MAX_DEATHS_PER_DISASTER) {
+                break;
+            }
+            int want = Math.min((int) Math.round(city.population * rate),
+                    MAX_DEATHS_PER_DISASTER - total);
+            if (want <= 0) {
+                continue;
+            }
+            String race = raceOf(sim, city.id);
+            for (Resident dead : sim.disasterDeaths(city.id, want)) {
+                ResidentDeaths.get(server).record(new ResidentDeaths.Death(
+                        dead.id, city.id, race, dead.duty.name(), sim.day(), cause, ""));
+                total++;
+            }
+        }
+        return total;
     }
 
     /** 确定性随机源：同一局同一件事，每次算出来的结果一样（好复现、好测试）。 */

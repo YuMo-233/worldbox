@@ -52,6 +52,13 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     /** ADR 0024：补种，params 依次是物种名、头数。 */
     public static final String KEY_CREATURE_SPAWNED = "worldbox.log.creature_spawned";
 
+    /** Item 317：火灾，params 依次是半径、死亡人数、烧掉的可燃方块数。 */
+    public static final String KEY_DISASTER_FIRE = "worldbox.log.disaster_fire";
+    /** Item 317：地震，params 依次是半径、强度、死亡人数、震毁的建筑格数。 */
+    public static final String KEY_DISASTER_QUAKE = "worldbox.log.disaster_quake";
+    /** Item 317：瘟疫当天结算，params 依次是当天死亡人数、还在病中的人数。 */
+    public static final String KEY_DISASTER_PLAGUE = "worldbox.log.disaster_plague";
+
     private static final Object[] NO_PARAMS = new Object[0];
 
     public SimEvent {
@@ -79,6 +86,9 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case RAID_ENDED -> KEY_RAID_ENDED;
             case RAID_WARNED -> KEY_RAID_WARNED;
             case CREATURE_SPAWNED -> KEY_CREATURE_SPAWNED;
+            case DISASTER_FIRE -> KEY_DISASTER_FIRE;
+            case DISASTER_QUAKE -> KEY_DISASTER_QUAKE;
+            case DISASTER_PLAGUE -> KEY_DISASTER_PLAGUE;
         };
     }
 

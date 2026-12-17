@@ -19,6 +19,9 @@
   "worldbox.log.polity_destroyed": "%s \u00a76亡国了\u00a7r，最后一城被 %s 拿下",
   "worldbox.log.population_milestone": "%s 人口\u00a76突破 %s\u00a7r",
   "worldbox.log.battle": "一场战斗：\u00a76攻方损失 %s，守方损失 %s\u00a7r",
+  "worldbox.log.disaster_fire": "一场大火（半径 %s）：\u00a76死 %s 人\u00a7r，烧掉可燃方块 %s 格",
+  "worldbox.log.disaster_quake": "一场地震（半径 %s，强度 %s）：\u00a76死 %s 人\u00a7r，震毁建筑 %s 格",
+  "worldbox.log.disaster_plague": "瘟疫夺走 \u00a76%s 人\u00a7r 的命，还有 %s 人在病中",
 
   "worldbox.panel.title": "选中信息",
   "worldbox.panel.city": "城市",
