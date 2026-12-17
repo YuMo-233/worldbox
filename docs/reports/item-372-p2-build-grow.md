@@ -34,7 +34,7 @@ gh workflow run visual.yml -f scene=worldbox/game-test-512 -f gate_script=... (�
 
 - 场景：`ci/visual/scenario/worldbox/build-grow.sh` → `tools/build_grow_scene.py`（新建世界 → setup three → `sim city found x z polity 150` → 近景机位连拍到生长完成：最多 30 s，读数出现「已铺=总量 且 显示房屋≥0.99」再补 1.5 s 收尾，图只落盘）。上限 30 s 是给重规划丢旧队列后等下一轮对账补铺留的时间（实测城#4 曾停在 1768/2984 约 9 秒才补齐）。
 - 判据：`build-grow-gate.py` 逐帧解析客户端读数，明确打印：网格起势/完整帧、中间帧、起势顺序（网格<道路<围墙<房屋）、各分项长满帧、生长完成帧（已铺=总量 且 房屋显示满），另附 `build status` 账本行。
-- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完后断言队列清零、单 tick 不超上限、`build status` 的已规划总量 = 逐城 `plan.blockCount()` 合计、跟踪城数 = 逐城座数、逐城份数把让出格算回去 = 规划总量、账本已铺 + 让出 + 失败 = 规划总量 + 双格植物伙伴格（`rememberPlantPartner` 往 `rec.placed` 记的伙伴格不在 `plan.blockCount()` 里，是 512 档首红差 40 格的根因）。世界逐格对账只打读数不做断言（别的城重规划/重力/植物更新会让已铺格变化，硬断言会假红）。
+- 新 GameTest：`CityBuildGameTest.city_build_total_matches_status_ledger`（cloud 512 / 1024 两档都跑）——铺完 tier2 城后断言：队列清零、单 tick ≤ 6000、已规划总量 ≥ 本城规划、本城等式 `已铺 + 让出 + 失败 == 规划 + 双格植物伙伴格`、生长快照逐城规划合计 == `build status` 已规划总量、快照座数 ∈ [1, 跟踪城数]、快照逐城已铺合计 ≥ 本城已铺。世界逐格对账只打读数不做断言（别的城重规划/重力/植物更新会让已铺格变化，硬断言会假红）。两个坑：① 双格植物（`rememberPlantPartner`）会往 `rec.placed` 多记一条伙伴格，这些格不在 `plan.blockCount()` 里（512 档曾差 40 格）；② 账本里刚登记、还没轮到对账的城 `plan` 为空，不进生长快照，所以座数只能断言 ≤ 跟踪城数（1024 档曾 3 ≠ 4 假红）。
 
 ## 已知取舍
 
