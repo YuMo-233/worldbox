@@ -18,7 +18,7 @@ class GameRulesTest {
         assertEquals(100, rules.settleMinDistance());
         assertEquals(4, rules.marchSpeedBlocksPerDay());
         assertEquals(7200, rules.maxGameDays(), "默认 20 年 = 7200 天");
-        assertEquals(4, rules.globalSpeed());
+        assertEquals(1, rules.globalSpeed());
     }
 
     @Test
@@ -87,7 +87,7 @@ class GameRulesTest {
 
         GameRules.Result speed = rules.set(GameRules.Field.GLOBAL_SPEED, "3");
         assertFalse(speed.ok());
-        assertEquals(4, rules.globalSpeed());
+        assertEquals(1, rules.globalSpeed());
     }
 
     /**
