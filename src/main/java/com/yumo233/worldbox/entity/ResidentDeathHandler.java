@@ -10,7 +10,7 @@ import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -53,7 +53,7 @@ public final class ResidentDeathHandler {
         String duty = resident.getDuty().name();
         long day = 0L;
 
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sim != null) {
             day = sim.day();
             Resident removed = sim.removeResident(resident.getResidentId());

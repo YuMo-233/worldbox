@@ -4,8 +4,7 @@ import org.jetbrains.annotations.Nullable;
 
 import com.yumo233.worldbox.sim.ResidentDuty;
 import com.yumo233.worldbox.sim.ResidentNameplate;
-import com.yumo233.worldbox.sim.behaviour.SimPathFollower;
-import com.yumo233.worldbox.sim.behaviour.SimPathGrid;
+import com.yumo233.worldbox.sim.SimControl;
 
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -264,7 +263,7 @@ public abstract class AbstractResident extends SimAgentEntity implements SimAgen
 
     @Override
     public void setSimDestination(double x, double z,
-                                  java.util.List<SimPathGrid.Point> path, double speed) {
+                                  java.util.List<SimControl.Point> path, double speed) {
         // 基类只吃单个目标点，自己按位移连续逼近；路径点序列（网格 A*）留在模拟层。
         this.behaviourDriving = true;
         this.setSimTarget(x, z);

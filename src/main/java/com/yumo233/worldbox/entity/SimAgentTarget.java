@@ -2,6 +2,8 @@ package com.yumo233.worldbox.entity;
 
 import java.util.List;
 
+import com.yumo233.worldbox.sim.SimControl;
+
 /**
  * 共用基类要暴露给行为层的目标 setter（ADR 0023 分工边界 / ADR 0025 决定第 1、2 条）。
  *
@@ -22,7 +24,7 @@ public interface SimAgentTarget {
      * @param path 模拟层网格 A* 算出的路径点序列（含起点与终点），空 = 无解
      * @param speed 行走速度系数（1.0 = 常速）
      */
-    void setSimDestination(double x, double z, List<com.yumo233.worldbox.sim.behaviour.SimPathGrid.Point> path, double speed);
+    void setSimDestination(double x, double z, List<SimControl.Point> path, double speed);
 
     /**
      * 设置想要的朝向（度）。

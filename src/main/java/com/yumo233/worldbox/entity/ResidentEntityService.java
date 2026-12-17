@@ -1,6 +1,7 @@
 package com.yumo233.worldbox.entity;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -23,7 +24,6 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
@@ -95,7 +95,7 @@ public final class ResidentEntityService {
         // ② 压上限（超了先丢最远的）
         enforceCap(level, cap);
 
-        SandboxSim sim = SimHost.peek(level.getServer());
+        SimControl sim = SimHost.peek(level.getServer());
         if (sim == null) {
             return;
         }
@@ -114,19 +114,19 @@ public final class ResidentEntityService {
         if (budget <= 0) {
             return;
         }
-        List<SandboxSim.Spot> centers = new ArrayList<>(level.players().size());
+        List<SimControl.Point> centers = new ArrayList<>(level.players().size());
         for (ServerPlayer player : level.players()) {
-            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+            centers.add(new SimControl.Point(player.getX(), player.getZ()));
         }
         // 已经在场的人会占掉返回列表的名额，所以多要 present.size() 个。
-        List<SandboxSim.ResidentSpot> targets =
-                sim.activeResidentSpots(centers, radius, budget + present.size());
+        List<SimControl.ResidentPin> targets =
+                sim.activeResidentPins(centers, radius, budget + present.size());
         int spawned = 0;
-        for (SandboxSim.ResidentSpot spot : targets) {
+        for (SimControl.ResidentPin spot : targets) {
             if (spawned >= budget) {
                 break;
             }
-            if (present.contains(spot.resident().id)) {
+            if (present.contains(spot.residentId())) {
                 continue;
             }
             if (spawn(level, sim, spot)) {
@@ -138,20 +138,20 @@ public final class ResidentEntityService {
     /**
      * 把已在场的居民真身朝模拟坐标推一步（每轮扫描一次）。
      *
-     * <p>模拟坐标仍由 {@link SandboxSim#activeResidentSpots} 算，这里只是「读出来、下发」，
+     * <p>模拟坐标仍由门面 {@link SimControl#activeResidentPins} 算，这里只是「读出来、下发」，
      * 一步都不改。真身拿到目标后由 {@link SimAgentEntity#aiStep()} 每 tick 连续逼近，
      * 于是腿会摆、朝向跟着走的方向。</p>
      *
      * <p>只同步「这一轮活跃集里还算得到」的人：算不到的（离玩家太远、城没了）保持上一次目标不动，
      * 等回收那一步把它丢掉，不会因为一次算不到就瞬移。</p>
      */
-    private static void syncPresent(ServerLevel level, SandboxSim sim, double radius) {
+    private static void syncPresent(ServerLevel level, SimControl sim, double radius) {
         if (level.players().isEmpty()) {
             return;
         }
-        List<SandboxSim.Spot> centers = new ArrayList<>(level.players().size());
+        List<SimControl.Point> centers = new ArrayList<>(level.players().size());
         for (ServerPlayer player : level.players()) {
-            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+            centers.add(new SimControl.Point(player.getX(), player.getZ()));
         }
         syncPresentFrom(level, sim, centers, radius);
     }
@@ -164,21 +164,20 @@ public final class ResidentEntityService {
      * 模拟层只在它闲着时兜底。</p>
      */
     public static void syncPresentFrom(ServerLevel level, SimControl ctl,
-                                      List<SandboxSim.Spot> centers, double radius) {
-        SandboxSim sim = (SandboxSim) ctl;
+                                       Collection<?> centers, double radius) {
         List<AbstractResident> present = residentsIn(level);
         if (present.isEmpty()) {
             return;
         }
         // 活跃集按「离玩家最近的若干人」算，这里要覆盖所有在场的人，所以 limit 给足。
-        List<SandboxSim.ResidentSpot> spots =
-                sim.activeResidentSpots(centers, radius, present.size());
-        java.util.Map<Integer, SandboxSim.ResidentSpot> byId = new java.util.HashMap<>(spots.size());
-        for (SandboxSim.ResidentSpot spot : spots) {
-            byId.put(spot.resident().id, spot);
+        List<SimControl.ResidentPin> spots =
+                ctl.activeResidentPinsAny(centers, radius, present.size());
+        java.util.Map<Integer, SimControl.ResidentPin> byId = new java.util.HashMap<>(spots.size());
+        for (SimControl.ResidentPin spot : spots) {
+            byId.put(spot.residentId(), spot);
         }
         for (AbstractResident resident : present) {
-            SandboxSim.ResidentSpot spot = byId.get(resident.getResidentId());
+            SimControl.ResidentPin spot = byId.get(resident.getResidentId());
             if (spot != null) {
                 resident.setFallbackTargetIfIdle(spot.x(), spot.z());
             }
@@ -231,8 +230,11 @@ public final class ResidentEntityService {
     }
 
     /** 生成一个居民真身；位置来自模拟层算好的活跃集坐标，种族 / 皮肤主人 / 名字都从王国表取。 */
-    private static boolean spawn(ServerLevel level, SandboxSim sim, SandboxSim.ResidentSpot spot) {
-        Resident resident = spot.resident();
+    private static boolean spawn(ServerLevel level, SimControl sim, SimControl.ResidentPin spot) {
+        Resident resident = sim.resident(spot.residentId());
+        if (resident == null) {
+            return false;
+        }
         int bx = Mth.floor(spot.x());
         int bz = Mth.floor(spot.z());
         if (!level.hasChunk(bx >> 4, bz >> 4)) {
@@ -300,7 +302,7 @@ public final class ResidentEntityService {
     }
 
     /** 诊断用：当前实体数 / 名册数 / 上限 / 半径，一行给 {@code /worldbox residents count}。 */
-    public static String describeCount(ServerLevel level, SandboxSim sim) {
+    public static String describeCount(ServerLevel level, SimControl sim) {
         int cap = Config.RESIDENT_ENTITY_CAP.get();
         int radius = Config.RESIDENT_ENTITY_RADIUS.get();
         int entities = residentsIn(level).size();
