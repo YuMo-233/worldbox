@@ -179,6 +179,9 @@ public interface SimControl extends SimView {
     /** 按 id 找居民，没有返回 {@code null}。 */
     Resident resident(int residentId);
 
+    /** 从名册里摘掉一名居民（死亡 / 灾害用），返回被摘掉的那位；没有这个人返回 {@code null}。 */
+    Resident removeResident(int residentId);
+
     /** 某城当前活着的居民，按出生顺序，返回只读副本。 */
     List<Resident> residentsOf(int cityId);
 

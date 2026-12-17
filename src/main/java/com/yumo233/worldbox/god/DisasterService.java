@@ -40,7 +40,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -177,7 +177,7 @@ public final class DisasterService {
         if (sandbox == null) {
             return fail("沙盘维度没加载，放不了灾（服务端还没准备好，稍后重试）");
         }
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.get(server);
         if (sim == null) {
             return fail("模拟核心没起来，放不了灾（服务端还没准备好，稍后重试）");
         }
@@ -222,7 +222,7 @@ public final class DisasterService {
      * <p>点着的每一格都进 {@link DisasterState#fireCells()}，之后由 {@link #tickFire} 按
      * {@value #FIRE_SPREAD_TICKS} tick 一圈向外扩散、{@value #FIRE_BURN_TICKS} tick 后烧尽变空气。</p>
      */
-    private static Result startFire(MinecraftServer server, ServerLevel sandbox, SandboxSim sim,
+    private static Result startFire(MinecraftServer server, ServerLevel sandbox, SimControl sim,
                                     int centerX, int centerZ, int radius) {
         DisasterState state = state(server);
         int ignited = 0;
@@ -567,7 +567,7 @@ public final class DisasterService {
     /**
      * 播种瘟疫：半径内的城各感染几个人，之后每天按密度传播（见 {@link #tickPlague}）。
      */
-    private static Result startPlague(MinecraftServer server, ServerLevel sandbox, SandboxSim sim,
+    private static Result startPlague(MinecraftServer server, ServerLevel sandbox, SimControl sim,
                                       int centerX, int centerZ, int radius) {
         DisasterState state = state(server);
         int seeded = 0;
@@ -601,7 +601,7 @@ public final class DisasterService {
     }
 
     /** 在一座城里随机挑 {@code count} 个还没感染的人。返回真正新增的感染数。 */
-    private static int infectCity(SandboxSim sim, DisasterState state, City city, int count) {
+    private static int infectCity(SimControl sim, DisasterState state, City city, int count) {
         List<Resident> residents = sim.residentsOf(city.id);
         if (residents.isEmpty() || count <= 0) {
             return 0;
@@ -622,12 +622,12 @@ public final class DisasterService {
     }
 
     /**
-     * 瘟疫每天结算一次（按 {@link SandboxSim#day()}）：传播 → 潜伏满转重病 → 重病满见分晓。
+     * 瘟疫每天结算一次（按 {@link SimControl#day()}）：传播 → 潜伏满转重病 → 重病满见分晓。
      *
      * <p>天数口径：{@code value} 是「感染了几天」。0 = 潜伏中，≥ {@value #INCUBATING_DAYS} = 重病，
      * ≥ {@value #INCUBATING_DAYS} + {@value #SICK_DAYS} = 掷骰子（死 / 康复）。</p>
      */
-    private static void tickPlague(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, DisasterState state) {
+    private static void tickPlague(MinecraftServer server, ServerLevel sandbox, SimControl sim, DisasterState state) {
         Map<Integer, Integer> infected = state.infected();
         if (infected.isEmpty()) {
             return;
@@ -729,7 +729,7 @@ public final class DisasterService {
      * 摘名册 + 记死亡账本）；没真身 → 做<b>同一件事</b>：名册摘人 + 账本记一条，死因写 {@code plague}。
      * 两条路最后落在同一本账上，别处读死亡记录的口径不变。</p>
      */
-    private static boolean killResident(MinecraftServer server, ServerLevel sandbox, SandboxSim sim, int residentId) {
+    private static boolean killResident(MinecraftServer server, ServerLevel sandbox, SimControl sim, int residentId) {
         for (AbstractResident resident : ResidentEntityService.residentsIn(sandbox)) {
             if (resident.getResidentId() == residentId) {
                 resident.hurt(sandbox.damageSources().generic(), Float.MAX_VALUE);
@@ -746,7 +746,7 @@ public final class DisasterService {
         return true;
     }
 
-    private static String raceOf(SandboxSim sim, int cityId) {
+    private static String raceOf(SimControl sim, int cityId) {
         City city = sim.city(cityId);
         if (city == null) {
             return "";
@@ -763,7 +763,7 @@ public final class DisasterService {
      * 建筑层下一 tick 按新地形重算（{@link CityBuilder#invalidateTerrain}）。抬起来的地面会吃掉
      * 压在下面的建筑块，落下去的地面会把上面的建筑块挖掉 —— 这就是「震落部分建筑方块」。
      */
-    private static Result startQuake(MinecraftServer server, ServerLevel sandbox, SandboxSim sim,
+    private static Result startQuake(MinecraftServer server, ServerLevel sandbox, SimControl sim,
                                      int centerX, int centerZ, int radius, int strength) {
         int power = Math.max(STRENGTH_MIN, Math.min(STRENGTH_MAX, strength));
         SandboxHeightmap map = SandboxHeightmapSender.map(sandbox);
@@ -894,7 +894,7 @@ public final class DisasterService {
      */
     public static void tick(MinecraftServer server) {
         ServerLevel sandbox = server.getLevel(SandboxDimension.KEY);
-        SandboxSim sim = SimHost.peek(server);
+        SimControl sim = SimHost.peek(server);
         if (sandbox == null || sim == null) {
             return;
         }
@@ -1023,7 +1023,7 @@ public final class DisasterService {
     }
 
     /** 确定性随机源：同一局同一件事，每次算出来的结果一样（好复现、好测试）。 */
-    private static Random rng(SandboxSim sim, int a, int b, int c) {
+    private static Random rng(SimControl sim, int a, int b, int c) {
         long seed = sim.seed() * 0x9E3779B97F4A7C15L;
         seed ^= (long) a * 0xBF58476D1CE4E5B9L;
         seed ^= (long) b * 0x94D049BB133111EBL;

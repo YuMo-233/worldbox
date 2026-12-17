@@ -11,7 +11,7 @@ import net.minecraft.server.MinecraftServer;
 
 import com.yumo233.worldbox.sim.Army;
 import com.yumo233.worldbox.sim.City;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
 /**
@@ -33,7 +33,7 @@ public final class OrderService {
         if (!GodPermissions.allowed(source)) {
             return fail(GodPermissions.denyMessage(source));
         }
-        SandboxSim sim = SimHost.get(source.getServer());
+        SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
             return fail("模拟核心没起来，下不了令（服务端还没准备好，稍后重试）");
         }
@@ -58,7 +58,7 @@ public final class OrderService {
         if (!GodPermissions.allowed(source)) {
             return fail(GodPermissions.denyMessage(source));
         }
-        SandboxSim sim = SimHost.get(source.getServer());
+        SimControl sim = SimHost.get(source.getServer());
         if (sim == null) {
             return fail("模拟核心没起来，下不了令（服务端还没准备好，稍后重试）");
         }
