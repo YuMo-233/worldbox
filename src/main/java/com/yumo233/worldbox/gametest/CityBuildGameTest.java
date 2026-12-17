@@ -746,7 +746,7 @@ public class CityBuildGameTest {
                     diff++;
                 }
             }
-            int appliedDelta = st.totalApplied() - before.totalApplied();
+            int appliedDelta = (int) (st.totalApplied() - before.totalApplied());
             LOGGER.info("[worldbox-gametest] 建城账本对账：城#{} 规划{}格(让出{}格) 世界对上{}格 对不上{}格 账本已铺增量{}格 队列{}格 跟踪{}城 单tick{}格/上限{}格 规划账本{}格",
                     cityId, finalPlan.blockCount(), overlapped, inWorld, diff, appliedDelta,
                     st.queued(), st.trackedCities(), st.lastTickApplied(), CityBuilder.MAX_BLOCKS_PER_TICK,
