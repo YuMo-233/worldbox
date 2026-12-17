@@ -659,8 +659,9 @@ public final class WorldBoxCommands {
     /**
      * {@code /worldbox god on|off}：上帝视角 = 旁观者模式 / 创造模式。
      *
-     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换，
-     * 不让面板另抄一份（{@code GodActionService} 调这里）。行为、回话、判定一个字没改。</p>
+     * <p>提成 {@code public} 只为一件事：上帝面板的「旁观」按钮走<b>同一段</b>游戏模式切换。
+     * 那段业务现在在 {@code god.GodModeService#toggle}：命令层只解析 on/off、把回执和按键提示
+     * 打给来源，面板直接调同一个服务（Item 235 之后 {@code god} 不再 import 命令包）。</p>
      */
     public static int god(CommandSourceStack source, boolean on) {
         // 业务在 GodModeService（面板那颗按钮调的是同一个方法），命令层只负责把回执打给来源。
