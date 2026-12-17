@@ -1,6 +1,6 @@
 package com.yumo233.worldbox.command;
 
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 
 /**
  * {@code /worldbox enter} 进沙盘时给模拟核心定速度的口径（Item 323）。
@@ -28,7 +28,7 @@ public final class EnterSpeedPolicy {
      * @param current      进沙盘前模拟核心的速度
      * @param pausedByGame 对局当前是否在暂停时间（GamePhase.pausesTime()）
      * @param defaultSpeed 没有任何前提时给的默认速度（非 0）
-     * @return 应当写回 {@code SandboxSim#setSpeed(int)} 的速度；调用方自己判断要不要真写
+     * @return 应当写回 {@link SimControl#setSpeed(int)} 的速度；调用方自己判断要不要真写
      */
     public static int resolveSpeed(int current, boolean pausedByGame, int defaultSpeed) {
         if (current > 0) {
@@ -50,7 +50,7 @@ public final class EnterSpeedPolicy {
         if (speed == 0) {
             return "速度 0：时间暂停（用 /worldbox time jump <n>d 或 /worldbox sim tick <n> 手动推）";
         }
-        return "速度 " + speed + "：每 " + SandboxSim.speedPeriodMillis(speed) + " ms 过一天（每 "
-                + (SandboxSim.TICKS_PER_DAY_AT_1X / speed) + " tick 一天）";
+        return "速度 " + speed + "：每 " + SimControl.speedPeriodMillis(speed) + " ms 过一天（每 "
+                + (SimControl.TICKS_PER_DAY_AT_1X / speed) + " tick 一天）";
     }
 }

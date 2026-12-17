@@ -63,6 +63,14 @@ public interface SimControl extends SimView {
      */
     void setSpeed(int speed);
 
+    /** 速度档位折算成「多少毫秒过一天」；非法档返回 -1。实现原样在 {@link SandboxSim#speedPeriodMillis(int)}。 */
+    static long speedPeriodMillis(int speed) {
+        return SandboxSim.speedPeriodMillis(speed);
+    }
+
+    /** 1× 速度下走一天要多少 tick（{@link SandboxSim#TICKS_PER_DAY_AT_1X} 的公开副本）。 */
+    int TICKS_PER_DAY_AT_1X = SandboxSim.TICKS_PER_DAY_AT_1X;
+
     /**
      * 改新城之间的最小间距（格）。契约默认 100，允许范围 20~500。
      *
@@ -185,6 +193,9 @@ public interface SimControl extends SimView {
     /** 某城当前活着的居民，按出生顺序，返回只读副本。 */
     List<Resident> residentsOf(int cityId);
 
+    /** 给 {@code cityId} 刷 {@code count} 个新居民，返回实际加了几个人（调试指令用）。 */
+    int spawnResidents(int cityId, int count);
+
     /** 离 (x,z) 最近、在 {@code radius} 内的活居民连同坐标，没有返回 {@code null}。 */
     SandboxSim.ResidentSpot nearestResident(double x, double z, double radius);
 
@@ -219,8 +230,104 @@ public interface SimControl extends SimView {
         return new MailResult(result.ok(), result.message());
     }
 
+    /** 全部外交信件（插入序 = id 升序），只读副本。行为与 {@link DiplomacyOffice#mails()} 一致。 */
+    default List<DiplomacyMail> mails() {
+        return diplomacy().mails();
+    }
+
+    /** 寄给 {@code polityId} 的信（新的在前）。行为与 {@link DiplomacyOffice#inbox(int)} 一致。 */
+    default List<DiplomacyMail> inbox(int polityId) {
+        return diplomacy().inbox(polityId);
+    }
+
+    /** {@code polityId} 寄出的信（新的在前）。行为与 {@link DiplomacyOffice#outbox(int)} 一致。 */
+    default List<DiplomacyMail> outbox(int polityId) {
+        return diplomacy().outbox(polityId);
+    }
+
+    /** {@code polityId} 所在的联盟，没有返回 {@code null}。行为与 {@link DiplomacyOffice#allianceOf(int)} 一致。 */
+    default Alliance allianceOf(int polityId) {
+        return diplomacy().allianceOf(polityId);
+    }
+
+    /**
+     * 全服联盟台账（{@link Alliance} 本体，含等级与成员表）。行为与 {@link DiplomacyOffice#alliances()} 一致。
+     *
+     * <p>与 {@link SimView#alliances()} 的区别：那张是快照用的取色名册（{@link SimView.AllianceColor}），
+     * 这张是活体模拟核心里的整份联盟实体。</p>
+     */
+    default Collection<Alliance> diplomacyAlliances() {
+        return diplomacy().alliances();
+    }
+
+    /** {@code overlordPolityId} 的附庸（按 id 升序）。行为与 {@link DiplomacyOffice#vassalsOf} 一致。 */
+    default List<Polity> vassalsOf(int overlordPolityId) {
+        return diplomacy().vassalsOf(this, overlordPolityId);
+    }
+
+    /** 距下一次上缴还有几天；不是附庸返回 -1。行为与 {@link DiplomacyOffice#daysUntilTribute} 一致。 */
+    default long daysUntilTribute(int vassalPolityId) {
+        return diplomacy().daysUntilTribute((SandboxSim) this, vassalPolityId);
+    }
+
+    /** 这个王国名下各城累计被上缴扣掉的兵。行为与 {@link DiplomacyOffice#tributeDeltaOf} 一致。 */
+    default int tributeDeltaOf(int polityId) {
+        return diplomacy().tributeDeltaOf(this, polityId);
+    }
+
+    /** 给自己的联盟改名。行为与 {@link DiplomacyOffice#renameAlliance(int, String)} 一致。 */
+    default MailResult renameAlliance(int polityId, String rawName) {
+        DiplomacyOffice.Result result = diplomacy().renameAlliance(polityId, rawName);
+        return new MailResult(result.ok(), result.message());
+    }
+
     /** 生物账本门面（野兽 / 突袭）。活的模拟核心专有。 */
     CreatureLedger creatures();
+
+    /** 野兽台账当前的野兽数。行为与 {@link CreatureLedger#count()} 一致。 */
+    default int creatureCount() {
+        return creatures().count();
+    }
+
+    /** 野兽台账的容量上限。行为与 {@link CreatureLedger#rosterCap()} 一致。 */
+    default int creatureRosterCap() {
+        return creatures().rosterCap();
+    }
+
+    /** 下一头野兽会用的编号。行为与 {@link CreatureLedger#nextId()} 一致。 */
+    default int creatureNextId() {
+        return creatures().nextId();
+    }
+
+    /** 正在打的袭城，没有返回 {@code null}。行为与 {@link CreatureLedger#activeRaid()} 一致。 */
+    default CreatureRaid activeCreatureRaid() {
+        return creatures().activeRaid();
+    }
+
+    /** 全部袭城记录（含已结束的）。行为与 {@link CreatureLedger#raids()} 一致。 */
+    default List<CreatureRaid> creatureRaids() {
+        return creatures().raids();
+    }
+
+    /** 按 id 找一头野兽，没有返回 {@code null}。行为与 {@link CreatureLedger#byId(int)} 一致。 */
+    default Creature creatureById(int id) {
+        return creatures().byId(id);
+    }
+
+    /** 就地放一头野兽（记今天为 {@link #day()}）。行为与 {@link CreatureLedger#add(CreatureSpecies, double, double, long)} 一致。 */
+    default Creature addCreature(CreatureSpecies species, double x, double z) {
+        return creatures().add(species, x, z, day());
+    }
+
+    /** 从台账里摘掉一头野兽。行为与 {@link CreatureLedger#remove(int, String)} 一致。 */
+    default boolean removeCreature(int id, String reason) {
+        return creatures().remove(id, reason);
+    }
+
+    /** 对某城发起一次袭城。行为与 {@link CreatureLedger#startRaid} 一致。 */
+    default CreatureRaid startCreatureRaid(int cityId, int size) {
+        return creatures().startRaid(this, cityId, size);
+    }
 
     // ---------------------------------------------------------------- 写 / 事件口子
 
@@ -245,6 +352,9 @@ public interface SimControl extends SimView {
 
     /** 给某王国指定殖民落点（玩家手动点选）。 */
     void setColonyTarget(int polityId, int x, int z);
+
+    /** 取消玩家指定的殖民落点；本来就没有落点时是空操作。 */
+    void clearColonyTarget();
 
     /** 直接宣战（不校验停战期），返回是否真的改变。 */
     boolean declareWar(int polityA, int polityB);

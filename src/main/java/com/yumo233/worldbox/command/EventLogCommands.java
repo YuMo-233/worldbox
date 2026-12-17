@@ -15,7 +15,6 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.net.LogClearPayload;
-import com.yumo233.worldbox.sim.EventLog;
 import com.yumo233.worldbox.sim.SimEvent;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.net.SimSyncService;
@@ -44,7 +43,7 @@ public final class EventLogCommands {
                 .then(Commands.literal("off").executes(context -> toggle(context.getSource(), false)))
                 .then(Commands.literal("latest")
                         .executes(context -> latest(context.getSource(), LATEST_DEFAULT))
-                        .then(Commands.argument("n", IntegerArgumentType.integer(1, EventLog.MAX_EVENTS))
+                        .then(Commands.argument("n", IntegerArgumentType.integer(1, SimView.MAX_EVENTS))
                                 .executes(context -> latest(context.getSource(),
                                         IntegerArgumentType.getInteger(context, "n")))))
                 .then(Commands.literal("clear").executes(context -> clear(context.getSource())));
