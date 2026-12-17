@@ -1,0 +1,6 @@
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:50.0409616Z FAILURE: Build failed with an exception.
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:50.0414504Z > Task :compileJava FAILED
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:50.0426073Z BUILD FAILED in 10s
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:52.0818024Z FAIL 找不到 readings.json：/home/runner/work/worldbox/worldbox/ci-visual-out/worldbox/city-plan/readings.json
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:53.0840400Z Uploaded bytes 692
+shot / visual-shot	UNKNOWN STEP	2026-12-17T16:36:53.6166007Z Artifact visual-worldbox-731 has been successfully uploaded! Final size is 692 bytes. Artifact ID is 17139852433
