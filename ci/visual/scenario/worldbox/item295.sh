@@ -10,6 +10,12 @@
 #   B 1280x720 窗口 guiScale 2 → 逻辑 640x360（窄档，验收要的第二档）
 #   C 854x480 窗口 guiScale 2 → 逻辑 427x240（真小视口：折行必须在这里开）
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_set_options_lang "$LANG_CODE"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"
 VB_SCENE_LIB_ONLY=1 . "$HERE/three-cities.sh"
@@ -89,7 +95,7 @@ restart_for_window() { # <标签> <选项文件绝对路径> <物理宽> <物理
   bash "$LIB/client.sh" stop || true
   sleep 2
   cp "$opts" "$RUN_DIR/options.txt"
-  set_options_lang zh_cn
+  set_options_lang "$LANG_CODE"
   note "  $tag options.txt $(grep -E '^(guiScale|overrideWidth|overrideHeight)' "$RUN_DIR/options.txt" | tr '\n' ' ')"
   set_fml_window "$phw" "$phh"
   note "  $tag fml.toml $(grep -E '^(earlyWindowWidth|earlyWindowHeight)' "$RUN_DIR/config/fml.toml" | tr '\n' ' ')"

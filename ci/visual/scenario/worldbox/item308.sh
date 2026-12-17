@@ -18,6 +18,12 @@
 #
 # 用法：ci/visual/scenario/worldbox/item308.sh [语言标记] [输出目录]
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 trap 'echo "【场景中断】第 $LINENO 行：$BASH_COMMAND" >&2' ERR
 

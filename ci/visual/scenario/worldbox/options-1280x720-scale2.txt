@@ -1,3 +1,4 @@
 guiScale:2
 overrideWidth:1280
 overrideHeight:720
+lang:zh_cn

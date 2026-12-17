@@ -23,6 +23,12 @@
 #   分组：wide teal border height near3d diag march（默认 all），也可用环境变量 VB_SCENES。
 #   改造前基线跑时只拍 "wide,teal,border,march"（高度口径开关与近景只画线在旧版不存在）。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # 只当库用：three-cities.sh 在 VB_SCENE_LIB_ONLY=1 时只定义 helper 与机位常量就返回。

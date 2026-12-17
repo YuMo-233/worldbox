@@ -10,6 +10,12 @@
 # 窗口与 GUI 档位由 prep-item258-*.sh 钉死：854×480@guiScale1 与 1280×720@guiScale1，
 # 两者逻辑高 480 / 720 都 ≥ 400，不会命中「小视口折叠档」（否则四行会被折进 +N 角标）。
 set -uo pipefail
+
+# [i18n] 场景语言：visual.yml 把 lang 当第一个场景参数传进来（en_us|zh_cn，缺省 zh_cn）。
+# 客户端启动前写进 options.txt 的 lang 行；已在跑且语言变了会重启（MC 只在启动时读 options.txt）。
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lang.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=../../lib.sh
 . "${VB_LIB_DIR:-$HERE/../../}/lib.sh"

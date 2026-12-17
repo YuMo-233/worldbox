@@ -18,15 +18,16 @@ set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=../../lib.sh
 . "$HERE/../../lib.sh"
+. "$HERE/lang.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-visual-spike}"
-LANG_CODE=""
+LANG_CODE="${LANG_CODE:-}"
 OUT_ARG=""
 case "${1:-}" in
-    "") ;;
+    "") [ -n "$LANG_CODE" ] || LANG_CODE="$(vb_lang_code)" ;;
     en_us|zh_cn) LANG_CODE="$1" ;;
-    *) OUT_ARG="$1" ;;
+    *) OUT_ARG="$1"; [ -n "$LANG_CODE" ] || LANG_CODE="$(vb_lang_code)" ;;
 esac
 OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/cloud-spike}}"
 mkdir -p "$OUT"
@@ -288,6 +289,9 @@ assert_scene() {
 # 只当库用（别的场景脚本 source 本文件复用 helper，见 terrain-occlusion.sh）：
 # 到这里就返回，不跑主流程。VB_SCENE_LIB_ONLY=1 时本文件只提供函数与机位常量。
 if [ "${VB_SCENE_LIB_ONLY:-0}" = "1" ]; then return 0 2>/dev/null || exit 0; fi
+
+# 语言落盘（默认 zh_cn）：起世界之前把 options.txt 的 lang 行写好；已在跑且语言变了会重启客户端。
+vb_apply_scene_lang "$LANG_CODE"
 
 echo "== 建世界（种子 $SEED，创造） =="
 # 建世界最长 180 s（scaffold 侧 CREATE_TIMEOUT_MS），HTTP 超时放宽到 300 s
