@@ -194,8 +194,23 @@ public interface SimControl extends SimView {
     /** 两王国此刻能否宣战（不在停战、不是同盟、关系不为同盟）。 */
     boolean canDeclareWar(int polityA, int polityB);
 
-    /** 两王国是否在停战期。 */
-    boolean isInTruce(int polityA, int polityB);
+   /** 两王国是否在停战期。 */
+   boolean isInTruce(int polityA, int polityB);
+
+    /**
+     * 某场战争的进程账（Item 310）：仗数、累计战损、结局、赔款。
+     *
+     * <p>没打过 / 停战到期之后返回 {@code null}。有默认实现（返回 {@code null}），
+     * 免得别的实现类为了一个只读查询被迫补方法。</p>
+     */
+    default WarState warState(int polityA, int polityB) {
+        return null;
+    }
+
+    /** 某座城还没补回的兵力欠账（Item 310）；0 表示满编。默认实现返回 0。 */
+    default int manpowerDebtOf(int cityId) {
+        return 0;
+    }
 
     /** 外交院门面（邮件/同盟/附庸台账）。活的模拟核心专有。 */
     DiplomacyOffice diplomacy();

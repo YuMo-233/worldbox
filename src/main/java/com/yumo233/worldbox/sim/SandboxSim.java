@@ -73,6 +73,22 @@ public final class SandboxSim implements SimView, SimControl {
     private final Map<Long, Integer> warDelay = new LinkedHashMap<>();
 
     /**
+     * 战后兵力欠账：城 id → 还没补回来的兵数（Item 310）。
+     *
+     * <p>阵亡不再是「第二天人口重算顺手补满」，而是记一笔欠账，每天只补回
+     * {@link SimRules#MANPOWER_RECOVERY_PERCENT}%。不存盘（本单不动存档格式）：读档按已恢复处理。</p>
+     */
+    private final Map<Integer, Integer> manpowerDebt = new LinkedHashMap<>();
+
+    /**
+     * 战争进程账：{@link SimRules#stanceKey} → {@link WarState}（Item 310）。
+     *
+     * <p>一场仗打完不再无条件停战，要看这账本有没有打到「征服 / 守方投降 / 攻方打不动 / 僵持」。
+     * 结束之后留着（停战期内可查结局），停战到期或灭国时清掉。不存盘。</p>
+     */
+    private final Map<Long, WarState> warStates = new LinkedHashMap<>();
+
+    /**
      * 事件日志（item 97）：最近 {@link EventLog#MAX_EVENTS} 条，同步给客户端看。
      * 只在主线程写；别的线程先 {@link #snapshot()}。
      */
@@ -742,8 +758,10 @@ public final class SandboxSim implements SimView, SimControl {
         battleHistory.clear();
         events.clear();
         diplomacy.clear();
-        pendingEliminations.clear();
-        ending = null;
+       pendingEliminations.clear();
+        manpowerDebt.clear();
+        warStates.clear();
+       ending = null;
         System.arraycopy(newAchievements(), 0, achievements, 0, SimAchievement.COUNT);
         battleTotal = 0;
         nextCityId = 1;
@@ -2032,10 +2050,11 @@ public final class SandboxSim implements SimView, SimControl {
             stances.put(key, stance);
         }
         // item 97：关系变化留一条事件（只有「真的变了」才记，反复设同一个值不会刷屏）
-        if (stance == Stance.WAR && before != Stance.WAR) {
-            emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
-                    SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
-        } else if (before == Stance.WAR && stance != Stance.WAR) {
+           if (stance == Stance.WAR && before != Stance.WAR) {
+               emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
+                       SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+                beginWarLedger(key);
+           } else if (before == Stance.WAR && stance != Stance.WAR) {
             emit(SimEventKind.WAR_ENDED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
                     SimEvent.KEY_WAR_ENDED, polityName(polityA), polityName(polityB));
         }
@@ -2237,6 +2256,8 @@ public final class SandboxSim implements SimView, SimControl {
 
         // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
         updateTruces();
+        // ⓪b 战争超时（item 310）：拖太久还没打出结果就按僵持和谈收场，别让两国永远挂在 WAR
+        expireWars();
 
         // ① 城市日常结算
         for (City city : cities.values()) {
@@ -2250,8 +2271,10 @@ public final class SandboxSim implements SimView, SimControl {
         }
         for (City city : cities.values()) {
             int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
-            city.troops = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
+            int full = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
                     outStrength.getOrDefault(city.id, 0));
+            // item 310：满编不再是「今天就有」——阵亡记的欠账一天只补一部分
+            city.troops = replenishTroops(city.id, full);
         }
 
         // ②-b 兵民分工：这次同步用的是当天最终的驻军数（① 里那次是拿昨天的数定的），
@@ -2538,6 +2561,11 @@ public final class SandboxSim implements SimView, SimControl {
         army.strength -= attackerLosses;
         target.troops -= defenderLosses;
 
+        // item 310：阵亡的兵不再「第二天按人口白捡回来」——记成欠账，每天只补一小部分。
+        // 攻方记在出发城，守方记在被攻的城；城池易主前记，跟着城一起走。
+        addManpowerDebt(army.homeCityId, attackerLosses);
+        addManpowerDebt(target.id, defenderLosses);
+
         // 守城兵是从百姓里抽的：阵亡的兵带走一批人口（契约 §6 要求「败方人口减少」）。
         // 人口掉了 tier/walls 要立刻跟着重算，不然不变量 4（tier 与人口映射恒定）会短暂破掉。
         if (defenderLosses > 0) {
@@ -2573,8 +2601,10 @@ public final class SandboxSim implements SimView, SimControl {
         }
         battleHistory.add(battle);
 
-        // item 99：一场攻城打完，无论占没占下，两国都进 10 天停战（TRUCE）
-        startTruceBetween(attackerPolity, defenderPolity);
+        // item 310：一场仗打完不自动停战 —— 战争按「征服 / 守方投降 / 攻方打不动 / 僵持」多回合推进
+        settleBattleWar(attackerPolity, defenderPolity, captured,
+                attackerLosses, defenderLosses,
+                army.strength + attackerLosses, target.troops + defenderLosses);
     }
 
     /**
@@ -3303,6 +3333,7 @@ public final class SandboxSim implements SimView, SimControl {
         stances.put(key, Stance.WAR);
         emit(SimEventKind.WAR_DECLARED, polityA, polityB, SimEvent.NO_POS, SimEvent.NO_POS,
                 SimEvent.KEY_WAR_DECLARED, polityName(polityA), polityName(polityB));
+        beginWarLedger(key);
     }
 
     /**
@@ -3331,7 +3362,231 @@ public final class SandboxSim implements SimView, SimControl {
             if (stances.getOrDefault(key, Stance.PEACE) == Stance.TRUCE) {
                 stances.remove(key);
             }
+            // item 310：停战到期 = 上一场战争的账作废，再打从零记账
+            warStates.remove(key);
         }
+    }
+
+    // ---------------------------------------------------------------- item 310 战争的回合与代价
+
+    /**
+     * 今天的实际驻军：从满编里扣掉「战后兵力欠账」，再把欠账按
+     * {@link SimRules#MANPOWER_RECOVERY_PERCENT}% 补掉一部分。
+     *
+     * <p>顺序是「先算今天的兵、再还一部分账」，所以掉兵之后绝不会次日回满：今天掉了 40 兵，
+     * 明天只多出满编的 8%（至少 1 人）。欠账最多压掉满编的一半
+     * （{@link SimRules#MANPOWER_DEBT_CAP_PERCENT}），免得全灭一支军队就把城的守兵清零。</p>
+     */
+    private int replenishTroops(int cityId, int full) {
+        int debt = manpowerDebt.getOrDefault(cityId, 0);
+        if (debt <= 0) {
+            return full;
+        }
+        int recovered = Math.max(1, full * SimRules.MANPOWER_RECOVERY_PERCENT / 100);
+        int left = Math.max(0, debt - recovered);
+        if (left == 0) {
+            manpowerDebt.remove(cityId);
+        } else {
+            manpowerDebt.put(cityId, left);
+        }
+        int applied = Math.min(debt, full * SimRules.MANPOWER_DEBT_CAP_PERCENT / 100);
+        int troops = full - applied;
+        // 有人驻扎的城至少留 1 个守兵：代价体现在「回不满」，不是「当场变空城」
+        return full > 0 ? Math.max(1, troops) : Math.max(0, troops);
+    }
+
+   /** 给某座城记一笔兵力欠账（实战阵亡、战败裁军都走这里）。 */
+    private void addManpowerDebt(int cityId, int amount) {
+        if (amount <= 0 || !cities.containsKey(cityId)) {
+            return;
+        }
+        manpowerDebt.merge(cityId, amount, Integer::sum);
+    }
+
+    /**
+     * 开战给这场战争开账（item 310）；已经开着就什么都不做。
+     *
+     * <p>宣战有三条路（AI 的 {@code enterWar}、外交院的 {@code setStance}、测试直接 {@code setStance}），
+     * 都落到这里，保证「战争从宣战那天开始算超时」而不是从第一仗才算。</p>
+     */
+    private void beginWarLedger(long key) {
+        if (stances.getOrDefault(key, Stance.PEACE) != Stance.WAR) {
+            return;
+        }
+        WarState existing = warStates.get(key);
+        if (existing == null || !existing.ongoing()) {
+            warStates.put(key, new WarState(day));
+        }
+    }
+
+    /**
+     * 一场仗打完，推进这场战争的进程账；打到结束条件才停战 + 赔款。
+     *
+     * <p>结束条件按优先级：</p>
+     * <ol>
+     *   <li>攻方拿下城 → {@link WarState.Outcome#CONQUEST}（征服目标达成，攻方胜）；</li>
+     *   <li>守方累计战损 ≥ 开战兵力 × {@link SimRules#WAR_SURRENDER_PERCENT}% → 守方投降，攻方胜；</li>
+     *   <li>攻方累计战损 ≥ 开战兵力 × {@link SimRules#WAR_ATTACKER_BREAK_PERCENT}% → 攻方打不动，守方胜；</li>
+     *   <li>打满 {@link SimRules#WAR_MAX_BATTLES} 仗 → 僵持和谈，谁都不赔。</li>
+     * </ol>
+     *
+     * @param attackerLosses 这一仗攻方的阵亡
+     * @param defenderLosses 这一仗守方的阵亡
+     * @param preAttack      这一仗开打前攻方的兵力（首仗拿它当「开战兵力」基准）
+     * @param preDefend      这一仗开打前守方的驻军（同上）
+     */
+    private void settleBattleWar(int attackerPolity, int defenderPolity, boolean captured,
+                                 int attackerLosses, int defenderLosses,
+                                 int preAttack, int preDefend) {
+        long key = SimRules.stanceKey(attackerPolity, defenderPolity);
+        if (stances.getOrDefault(key, Stance.PEACE) != Stance.WAR) {
+            return; // 战争已经了结（同一 tick 里先被别的仗收场 / 一方已灭国）：不再记账
+        }
+        WarState state = warStates.computeIfAbsent(key, ignored -> new WarState(day));
+        if (state.outcome != WarState.Outcome.ONGOING) {
+            return;
+        }
+        state.battles++;
+        if (state.battles == 1) {
+            state.attackerStrength = Math.max(1, preAttack);
+            state.defenderStrength = Math.max(1, preDefend);
+        }
+        state.attackerLosses += Math.max(0, attackerLosses);
+        state.defenderLosses += Math.max(0, defenderLosses);
+        if (captured) {
+            state.citiesTaken++;
+        }
+
+        if (captured) {
+            endWar(key, state, WarState.Outcome.CONQUEST, attackerPolity, defenderPolity);
+            return;
+        }
+        if ((long) state.defenderLosses * 100L
+                >= (long) state.defenderStrength * SimRules.WAR_SURRENDER_PERCENT) {
+            endWar(key, state, WarState.Outcome.SURRENDER, attackerPolity, defenderPolity);
+            return;
+        }
+        if ((long) state.attackerLosses * 100L
+                >= (long) state.attackerStrength * SimRules.WAR_ATTACKER_BREAK_PERCENT) {
+            endWar(key, state, WarState.Outcome.ATTACKER_BROKEN, defenderPolity, attackerPolity);
+            return;
+        }
+        if (state.battles >= SimRules.WAR_MAX_BATTLES) {
+            endWar(key, state, WarState.Outcome.STALEMATE, 0, 0);
+        }
+    }
+
+    /**
+     * 给这场战争收场：记结局、进停战（战争真的结束才开始算停战）、胜方拿赔款。
+     *
+     * @param winner 胜方王国 id；僵持和谈传 0
+     * @param loser  败方王国 id；僵持和谈传 0
+     */
+    private void endWar(long key, WarState state, WarState.Outcome outcome, int winner, int loser) {
+        state.outcome = outcome;
+        state.endDay = day;
+        state.winnerPolityId = winner;
+        if (winner > 0 && loser > 0) {
+            settleReparations(state, winner, loser);
+        }
+        startTruceBetween(DiplomacyOffice.lowIdOf(key), DiplomacyOffice.highIdOf(key));
+    }
+
+    /**
+     * 战败赔款（item 310）：败方每座城把 {@link SimRules#WAR_REPARATION_FOOD_PERCENT}% 的粮食
+     * 交给胜方都城，记一笔相当于当前驻军 {@link SimRules#WAR_REPARATION_TROOP_PERCENT}% 的兵力欠账，
+     * 并掉 {@link SimRules#WAR_REPARATION_HAPPINESS_LOSS} 点幸福；胜方各城涨
+     * {@link SimRules#WAR_VICTORY_HAPPINESS_GAIN} 点幸福。
+     */
+    private void settleReparations(WarState state, int winner, int loser) {
+        Polity winnerPolity = polities.get(winner);
+        Polity loserPolity = polities.get(loser);
+        if (winnerPolity == null || loserPolity == null || winnerPolity.cityIds.isEmpty()) {
+            return;
+        }
+        int totalFood = 0;
+        int totalDebt = 0;
+        for (int cityId : new ArrayList<>(loserPolity.cityIds)) {
+            City city = cities.get(cityId);
+            if (city == null) {
+                continue;
+            }
+            int paid = Math.max(0, city.food) * SimRules.WAR_REPARATION_FOOD_PERCENT / 100;
+            city.food -= paid;
+            totalFood += paid;
+            int debt = Math.max(0, city.troops) * SimRules.WAR_REPARATION_TROOP_PERCENT / 100;
+            addManpowerDebt(cityId, debt);
+            totalDebt += debt;
+            city.happiness = SimRules.clampHappiness(
+                    city.happiness - SimRules.WAR_REPARATION_HAPPINESS_LOSS);
+        }
+        if (totalFood > 0) {
+            int seatId = winnerPolity.capitalCityId != 0
+                    ? winnerPolity.capitalCityId : winnerPolity.cityIds.iterator().next();
+            City seat = cities.get(seatId);
+            if (seat != null) {
+                seat.food += totalFood;
+            }
+        }
+        for (int cityId : winnerPolity.cityIds) {
+            City city = cities.get(cityId);
+            if (city != null) {
+                city.happiness = SimRules.clampHappiness(
+                        city.happiness + SimRules.WAR_VICTORY_HAPPINESS_GAIN);
+            }
+        }
+        state.reparationsFood = totalFood;
+        state.reparationsTroops = totalDebt;
+    }
+
+    /**
+     * 战争超时（item 310）：拖过 {@link SimRules#WAR_MAX_DAYS} 天还没分出胜负 →
+     * 僵持和谈，两国进停战，谁都不赔。放在 tick ⓪，免得两国永远挂在 WAR 上不打不和。
+     */
+    private void expireWars() {
+        if (warStates.isEmpty()) {
+            return;
+        }
+        List<Long> stale = null;
+        for (Map.Entry<Long, WarState> entry : warStates.entrySet()) {
+            WarState state = entry.getValue();
+            if (!state.ongoing()) {
+                continue;
+            }
+            if (stances.getOrDefault(entry.getKey(), Stance.PEACE) != Stance.WAR) {
+                continue;
+            }
+            if (day - state.startDay >= SimRules.WAR_MAX_DAYS) {
+                if (stale == null) {
+                    stale = new ArrayList<>();
+                }
+                stale.add(entry.getKey());
+            }
+        }
+        if (stale == null) {
+            return;
+        }
+        for (long key : stale) {
+            WarState state = warStates.get(key);
+            if (state != null) {
+                endWar(key, state, WarState.Outcome.STALEMATE, 0, 0);
+            }
+        }
+    }
+
+    /** 某场战争的进程账（item 310）；没打过 / 停战已到期返回 {@code null}。 */
+    @Override
+    public WarState warState(int polityA, int polityB) {
+        if (polityA == polityB || polityA <= 0 || polityB <= 0) {
+            return null;
+        }
+        return warStates.get(SimRules.stanceKey(polityA, polityB));
+    }
+
+    /** 某城还没补回的兵力欠账（item 310）；0 表示满编。 */
+    @Override
+    public int manpowerDebtOf(int cityId) {
+        return manpowerDebt.getOrDefault(cityId, 0);
     }
 
     /**
@@ -3384,11 +3639,12 @@ public final class SandboxSim implements SimView, SimControl {
                     emit(SimEventKind.WAR_ENDED, other, id, SimEvent.NO_POS, SimEvent.NO_POS,
                             SimEvent.KEY_WAR_ENDED, polityName(other), polity.name);
                 }
-                stances.remove(key);
-                tensionSince.remove(key);
-                warDelay.remove(key);
-            }
-            // 3) 外交台账：停战记录 + 所有同盟里的位置
+               stances.remove(key);
+               tensionSince.remove(key);
+               warDelay.remove(key);
+                warStates.remove(key);
+           }
+           // 3) 外交台账：停战记录 + 所有同盟里的位置
             diplomacy.clearTrucesFor(id);
             diplomacy.removePolity(id);
             // 4) 玩家绑定与冷却
