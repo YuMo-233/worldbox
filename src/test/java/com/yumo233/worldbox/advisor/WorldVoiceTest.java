@@ -237,7 +237,8 @@ class WorldVoiceTest {
         WorldVoice voice = new WorldVoice();
         voice.onReading(frame(1, 50, 85));
         Reading heavy = new Reading(4, SELF,
-                List.of(new PolityRead(SELF, SELF_NAME, 60)), // 声望 +10
+                List.of(new PolityRead(SELF, SELF_NAME, 60), // 声望 +10
+                        new PolityRead(FOE, FOE_NAME, 10)),
                 List.of(new CityRead(11, SELF, CITY, 60)), // 85 → 60：民喜退
                 List.of(new EventRead(4, SimEventKind.CITY_CAPTURED, FOE, SELF,
                         List.of("望北城", FOE_NAME, SELF_NAME)))); // 城陷
