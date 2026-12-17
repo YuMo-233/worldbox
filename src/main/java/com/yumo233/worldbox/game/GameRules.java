@@ -48,7 +48,8 @@ public final class GameRules {
     public static final int MAX_GAME_DAYS_MIN = SimRules.GAME_DAYS_UNLIMITED;
     public static final int MAX_GAME_DAYS_MAX = 36000;
 
-    public static final int GLOBAL_SPEED_DEFAULT = 4;
+    // Item 312：默认 1×。回复窗口按玩家可见秒数定，默认档不能把游戏时间压到 4×。
+    public static final int GLOBAL_SPEED_DEFAULT = 1;
 
     public static final boolean GOD_TOOLS_ENABLED_DEFAULT = true;
 

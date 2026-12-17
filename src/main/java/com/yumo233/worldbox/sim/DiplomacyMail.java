@@ -25,6 +25,13 @@ public final class DiplomacyMail {
     /** 发送日（沙盘天数）。 */
     public final long createdDay;
 
+    /**
+     * 发送时的服务端 tick 账本值（{@link DiplomacyOffice#tickCount}）。回复窗口按它算
+     * （{@link SimRules#REPLY_WINDOW_TICKS}），与游戏速度无关。
+     * 不进存档：读档后按读档时刻重记，等于旧信重开一个窗口。
+     */
+    public final long createdTick;
+
     public MailStatus status = MailStatus.PENDING;
 
     /** 反提时指向新的那封信；0 表示没有反提。 */
@@ -33,17 +40,19 @@ public final class DiplomacyMail {
     /** 玩家 / AI 附的一句话，可以是空串。存盘上限 {@link SimRules#MAX_MAIL_NOTE_CHARS} 个字符。 */
     public String note = "";
 
-    public DiplomacyMail(long id, int fromPolityId, int toPolityId, MailType type, long createdDay) {
-        this(id, fromPolityId, toPolityId, type, createdDay, MailStatus.PENDING, 0L, "");
+    public DiplomacyMail(long id, int fromPolityId, int toPolityId, MailType type, long createdDay,
+                         long createdTick) {
+        this(id, fromPolityId, toPolityId, type, createdDay, createdTick, MailStatus.PENDING, 0L, "");
     }
 
     public DiplomacyMail(long id, int fromPolityId, int toPolityId, MailType type, long createdDay,
-                         MailStatus status, long counterId, String note) {
+                         long createdTick, MailStatus status, long counterId, String note) {
         this.id = id;
         this.fromPolityId = fromPolityId;
         this.toPolityId = toPolityId;
         this.type = type;
         this.createdDay = createdDay;
+        this.createdTick = createdTick;
         this.status = status == null ? MailStatus.PENDING : status;
         this.counterId = Math.max(0L, counterId);
         this.note = note == null ? "" : note;

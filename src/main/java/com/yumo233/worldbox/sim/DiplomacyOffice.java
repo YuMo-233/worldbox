@@ -49,6 +49,17 @@ public final class DiplomacyOffice {
 
     private long nextMailId = 1L;
 
+    /**
+     * 服务端 tick 账本：{@code SandboxSim.pollAdvance()} 每被调一次加 1（速度为 0 时不涨，
+     * 暂停中的回复窗口跟着停）。玩家可见的回复窗口（{@link SimRules#REPLY_WINDOW_TICKS}）
+     * 与界面「还剩 N 秒」都按它算，与游戏速度无关（Item 312）。
+     *
+     * <p>做成公开字段而不是公开方法：net 侧（{@code DiplomacyService}）要读它，
+     * 加公开方法会动 sim 公开面计数（tools/sim_surface_report.py），字段不计。
+     * 不进存档：读档后从 0 重数，旧信等于重开一个窗口（见 {@link DiplomacyMail#createdTick}）。</p>
+     */
+    public long tickCount = 0L;
+
     /** 联盟：key = 联盟 id。 */
     private final Map<Integer, Alliance> alliances = new LinkedHashMap<>();
 
@@ -513,7 +524,8 @@ public final class DiplomacyOffice {
     }
 
     private DiplomacyMail createMailAt(SandboxSim sim, int from, int to, MailType type, MailStatus status, String note) {
-        DiplomacyMail mail = new DiplomacyMail(nextMailId++, from, to, type, sim.day(), status, 0L, trimNote(note));
+        DiplomacyMail mail = new DiplomacyMail(nextMailId++, from, to, type, sim.day(), tickCount, status, 0L,
+                trimNote(note));
         mails.add(mail);
         return mail;
     }
@@ -886,16 +898,16 @@ public final class DiplomacyOffice {
      */
     void dailyTick(SandboxSim sim) {
         long day = sim.day();
-        expireMails(day);
+        expireMails();
         tickWarCountdowns(sim, day);
         tickAlliances(sim, day);
         tickTributes(sim, day);
         tickRenown(sim);
     }
 
-    private void expireMails(long day) {
+    private void expireMails() {
         for (DiplomacyMail mail : mails) {
-            if (mail.pending() && day - mail.createdDay >= SimRules.MAIL_EXPIRE_DAYS) {
+            if (mail.pending() && tickCount - mail.createdTick >= SimRules.REPLY_WINDOW_TICKS) {
                 mail.status = MailStatus.EXPIRED;
             }
         }
@@ -1047,6 +1059,7 @@ public final class DiplomacyOffice {
     public void clear() {
         mails.clear();
         nextMailId = 1L;
+        tickCount = 0L;
         alliances.clear();
         nextAllianceId = 1;
         warStartDay.clear();

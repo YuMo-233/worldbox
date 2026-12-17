@@ -1034,8 +1034,8 @@ public final class SandboxSim implements SimView, SimControl {
                     continue;
                 }
                 mails.add(new DiplomacyMail(record.id(), record.fromPolityId(), record.toPolityId(),
-                        types[record.typeOrdinal()], record.createdDay(), statuses[record.statusOrdinal()],
-                        record.counterId(), record.note()));
+                        types[record.typeOrdinal()], record.createdDay(), this.state.diplomacy.tickCount,
+                        statuses[record.statusOrdinal()], record.counterId(), record.note()));
             }
         }
         List<Alliance> alliances = new ArrayList<>();
@@ -1866,6 +1866,7 @@ public final class SandboxSim implements SimView, SimControl {
             this.state.advanceUnits = 0;
             return false;
         }
+        this.state.diplomacy.tickCount++;
         this.state.advanceUnits += this.state.speed;
         if (this.state.advanceUnits < TICKS_PER_DAY_AT_1X) {
             return false;

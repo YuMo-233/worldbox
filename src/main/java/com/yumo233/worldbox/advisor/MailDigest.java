@@ -30,8 +30,8 @@ public final class MailDigest {
 
     /** 简报头：「信箱：3 封等你答复」。 */
     public static final String KEY_DIGEST_HEADER = "worldbox.diplomacy.digest.header";
-    /** 「剩 2 天」。 */
-    public static final String KEY_DAYS_LEFT = "worldbox.diplomacy.days_left";
+    /** 「还剩 45 秒」。 */
+    public static final String KEY_SECONDS_LEFT = "worldbox.diplomacy.seconds_left";
     /** 「等对方答复」。 */
     public static final String KEY_AWAIT_REPLY = "worldbox.diplomacy.await_reply";
     /** 收件行：「第 3 天 · 甲国（2 号）要求你臣服 · 剩 2 天」。 */
@@ -141,7 +141,7 @@ public final class MailDigest {
     /**
      * 主动汇报那一句：挑最新一封还没答复的信。
      *
-     * <p>形如「甲国（2 号）要求你臣服，5 天内回复」。没有待答复的信返回 {@code null}。</p>
+     * <p>形如「甲国（2 号）要求你臣服，90 秒内回复」。没有待答复的信返回 {@code null}。</p>
      */
     public static String headline(MailboxView view, MailLabeler labels) {
         if (view == null) {
@@ -152,16 +152,16 @@ public final class MailDigest {
                 continue;
             }
             return labels.phrase(KEY_HEADLINE, mail.fromName(), verb(mail.typeOrdinal(), labels),
-                    Math.max(1, mail.daysLeft()));
+                    Math.max(1, mail.secondsLeft()));
         }
         return null;
     }
 
-    /** 「第 3 天 · 甲国（2 号）要求你臣服 · 剩 2 天」。 */
+    /** 「第 3 天 · 甲国（2 号）要求你臣服 · 还剩 45 秒」。 */
     public static String line(MailboxView.Mail mail, MailLabeler labels) {
         boolean pending = mail.statusOrdinal() == MailStatus.PENDING.ordinal();
         String tail = pending
-                ? labels.phrase(KEY_DAYS_LEFT, Math.max(0, mail.daysLeft()))
+                ? labels.phrase(KEY_SECONDS_LEFT, Math.max(0, mail.secondsLeft()))
                 : labels.status(mail.statusOrdinal());
         return labels.phrase(KEY_ROW_RECEIVED, mail.createdDay(), mail.fromName(),
                 verb(mail.typeOrdinal(), labels), tail) + noteSuffix(mail.note(), labels);

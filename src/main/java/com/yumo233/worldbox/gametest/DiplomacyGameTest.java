@@ -926,6 +926,64 @@ public class DiplomacyGameTest {
     }
 
 
+    /**
+     * Item 312：回复窗口按真实 tick 计——4× 与 1× 下都是 1800 tick（90 秒 @20tps）才作废。
+     * 判据用 tick 计数断言，不用天数自证。
+     */
+    @GameTest(template = "empty", timeoutTicks = 1200, batch = "g312")
+    public static void diplo_reply_window_counts_ticks(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+
+        // 4×：90 秒（1800 tick）才作废，不是旧口径的 15 秒（30 游戏日）。
+        long atFour = expireTicksAt(server, 4);
+        check(atFour == SimRules.REPLY_WINDOW_TICKS,
+                "4× 下应正好 " + SimRules.REPLY_WINDOW_TICKS + " tick 作废，实际：" + atFour);
+
+        cleanup(server);
+
+        // 1×：同样 1800 tick 作废——窗口与游戏速度无关。
+        long atOne = expireTicksAt(server, 1);
+        check(atOne == SimRules.REPLY_WINDOW_TICKS,
+                "1× 下应正好 " + SimRules.REPLY_WINDOW_TICKS + " tick 作废，实际：" + atOne);
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_reply_window_counts_ticks");
+    }
+
+    /**
+     * 给定速度开一局、递一封没人会自动答复的 THREAT 信，用 pollAdvance 逐 tick 数到作废。
+     * 返回作废那一刻的 tickCount。
+     */
+    private static long expireTicksAt(MinecraftServer server, int speed) {
+        SimControl sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        sim.foundCityForce(a, sim.size() / 4, sim.size() / 4, 20, "甲城");
+        sim.foundCityForce(b, sim.size() * 3 / 4, sim.size() * 3 / 4, 20, "乙城");
+        sim.setSpeed(speed);
+
+        var sent = sim.diplomacy().send(sim, a, b, MailType.THREAT, "窗口测试");
+        check(sent.ok(), "THREAT 信没发出去：" + sent.message());
+        DiplomacyMail mail = sent.mail();
+        check(mail != null && mail.pending(), "信应待答复");
+        check(mail.createdTick == sim.diplomacy().tickCount, "新信应记下创建时的 tick");
+
+        int limit = SimRules.REPLY_WINDOW_TICKS + 40;
+        int ticks = 0;
+        while (mail.pending() && ticks < limit) {
+            if (sim.pollAdvance()) {
+                sim.tick();
+            }
+            ticks++;
+        }
+        check(mail.status == MailStatus.EXPIRED,
+                speed + "× 下信应在窗口内作废，实际状态：" + mail.status);
+        return sim.diplomacy().tickCount;
+    }
+
+
     // ------------------------------------------------------------ 工具
 
     /** 走完「要求附庸 → 对方接受」。 */

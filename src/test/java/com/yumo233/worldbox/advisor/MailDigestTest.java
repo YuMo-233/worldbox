@@ -73,7 +73,7 @@ class MailDigestTest {
 
         String headline = MailDigest.headline(view, labels);
 
-        assertEquals("乙国（3 号）要求你臣服，1 天内回复", headline, "剩 0 天也要说 1 天内，见报就得回");
+        assertEquals("乙国（3 号）要求你臣服，1 秒内回复", headline, "剩 0 秒也要说 1 秒内，见报就得回");
         assertNull(MailDigest.headline(view(10L, List.of(), List.of()), labels));
         assertNull(MailDigest.headline(null, labels));
     }
@@ -137,8 +137,8 @@ class MailDigestTest {
 
     private static FakeMailbox.FakeMail mail(long id, String fromName, int fromPolityId,
                                              MailType type, MailStatus status, long createdDay,
-                                             int daysLeft) {
-        return FakeMailbox.mail(id, fromName, fromPolityId, type, status, createdDay, daysLeft);
+                                             int secondsLeft) {
+        return FakeMailbox.mail(id, fromName, fromPolityId, type, status, createdDay, secondsLeft);
     }
 
     /** 单测用的「语言文件」：键 → 中文句子，跟真语言文件的参数顺序一致。 */
@@ -160,7 +160,7 @@ class MailDigestTest {
         public String phrase(String key, Object... args) {
             return switch (key) {
                 case MailDigest.KEY_DIGEST_HEADER -> "信箱：" + args[0] + " 封等你答复";
-                case MailDigest.KEY_DAYS_LEFT -> "剩 " + args[0] + " 天";
+                case MailDigest.KEY_SECONDS_LEFT -> "还剩 " + args[0] + " 秒";
                 case MailDigest.KEY_AWAIT_REPLY -> "等对方答复";
                 case MailDigest.KEY_ROW_RECEIVED -> "第 " + args[0] + " 天 · " + args[1] + args[2] + " · " + args[3];
                 case MailDigest.KEY_ROW_SENT -> "第 " + args[0] + " 天 · 你寄给「" + args[1] + "」 · " + args[2] + " · " + args[3];
@@ -173,7 +173,7 @@ class MailDigestTest {
                 case MailDigest.KEY_ALLIANCE_TITLE -> "联盟与停战";
                 case MailDigest.KEY_ALLIANCE_NONE -> "既没联盟也没停战";
                 case MailDigest.KEY_ALLIANCE_ROW -> "「" + args[0] + "」" + args[1] + " 级，成员 " + args[2];
-                case MailDigest.KEY_HEADLINE -> "" + args[0] + args[1] + "，" + args[2] + " 天内回复";
+                case MailDigest.KEY_HEADLINE -> "" + args[0] + args[1] + "，" + args[2] + " 秒内回复";
                 case "worldbox.diplomacy.verb.declare_war" -> "向你宣战";
                 case "worldbox.diplomacy.verb.peace" -> "求和";
                 case "worldbox.diplomacy.verb.alliance" -> "想结盟";

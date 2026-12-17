@@ -50,7 +50,7 @@ public interface MailboxView {
 
         int statusOrdinal();
 
-        int daysLeft();
+        int secondsLeft();
 
         /** 玩家写信时填的附言；没写就是空字串（列表行与摘要都要能读回来）。 */
         String note();

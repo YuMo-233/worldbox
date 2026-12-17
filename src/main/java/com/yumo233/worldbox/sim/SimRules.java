@@ -460,6 +460,13 @@ public final class SimRules {
      */
     public static final int MAIL_EXPIRE_DAYS = 30;
 
+    /**
+     * 玩家可见的接受 / 拒绝 / 响应窗口：按真实服务端 tick 计，与游戏速度无关（Item 312）。
+     * 1800 tick @ 20 TPS = 90 秒，1× / 4× / 8× 下都是这么多秒。
+     * {@link #MAIL_EXPIRE_DAYS} 只管 AI 内部节流，不再决定信件作废。
+     */
+    public static final int REPLY_WINDOW_TICKS = 1800;
+
     /** 备注最多几个字符（存盘用 {@link #MAX_NAME_BYTES} 限制字节数，这里再卡字符数防超长中文）。 */
     public static final int MAX_MAIL_NOTE_CHARS = 32;
 

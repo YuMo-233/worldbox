@@ -412,7 +412,9 @@ public class GameFramework2GameTest {
 
     /**
      * 默认档「一上手就有戏」：一条规则都不改，直接开一局，默认值真的落到模拟层——
-     * 野外部落 3（空局开跑撒出三个野生王国）、全局速度 4×、上帝工具开。
+     * 野外部落 3（空局开跑撒出三个野生王国）、全局速度 1×、上帝工具开。
+     *
+     * <p>方法名里的 four 是历史（当时默认 4×，Item 312 起默认 1×）；名字不动，门禁 grep 还在。</p>
      *
      * <p>只钉默认值与「范围没被顺手收窄」，不看界面；界面那侧另有单测管。</p>
      */
@@ -426,7 +428,7 @@ public class GameFramework2GameTest {
         GameRules rules = GameService.state(server).rules();
         check(rules.wildAiPolities() == 3, "默认野外部落应是 3，实际：" + rules.wildAiPolities());
         check(rules.godToolsEnabled(), "默认上帝工具应是开，实际：" + rules.godToolsEnabled());
-        check(rules.globalSpeed() == 4, "默认全局速度应是 4，实际：" + rules.globalSpeed());
+        check(rules.globalSpeed() == 1, "默认全局速度应是 1（Item 312），实际：" + rules.globalSpeed());
         // 范围不许跟着收窄：改默认值不等于改规则区间。
         check(GameRules.WILD_AI_POLITIES_MIN == 0 && GameRules.WILD_AI_POLITIES_MAX == 8,
                 "野外部落范围应仍是 0~8，实际：" + GameRules.WILD_AI_POLITIES_MIN
@@ -439,7 +441,7 @@ public class GameFramework2GameTest {
         SimControl sim = SimHost.control(server);
         GameService.beginRunning(server);
 
-        check(sim.speed() == 4, "开跑后模拟速度应是 4×，实际：" + sim.speed());
+        check(sim.speed() == 1, "开跑后模拟速度应是 1×，实际：" + sim.speed());
         check(sim.polities().size() == 3,
                 "空局按默认档开跑应撒出三个野生王国，实际：" + sim.polities().size());
 
