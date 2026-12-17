@@ -1,0 +1,55 @@
+/* WorldBox「清新马卡龙」主题覆盖层：把 yumoai 的 LLM 面板（chat-hud / chat-screen / config / plan-detail）
+   套成与世界盒子 HUD 同一套观感。
+
+   只覆盖 CSS 变量，不写新规则；色值 / 圆角全部抄自
+   src/main/resources/worldbox/pages/hud/hud.css 的 --wb-* 变量，
+   每条声明右侧注释标明对应的 --wb-* 变量名。
+   由 WorldBoxModClient.onClientSetup 经 YumoAiTheme.setOverride(...) 写入运行目录的 theme.css，
+   页面在 chat.css / config.css 之后加载本文件，同特异性下后加载者赢。 */
+
+/* yumoai 在 body.ya-* 上定义 --ya-*，这里用同一组选择器覆盖。 */
+body.ya-screen,
+body.ya-hud,
+body.ya-config-body {
+    /* 面板底 / 消息区底色 */
+    --ya-surface: #F7F1E3; /* --wb-color-bg-surface */
+    --ya-chat-bg: #EFE7D6; /* --wb-color-bg-base */
+
+    /* 气泡：玩家 / AI */
+    --ya-bubble-self: #FFE0C7; /* --wb-color-accent-peach */
+    --ya-bubble-self-edge: #7A3A0F; /* --wb-color-accent-peach-ink */
+    --ya-bubble-other: #FDFAF2; /* --wb-color-bg-raised */
+    --ya-bubble-other-edge: #8B7B63; /* --wb-color-text-tertiary */
+    --ya-bubble-ink: #2B2419; /* --wb-color-text-primary */
+    --ya-bubble-time: #8B7B63; /* --wb-color-text-tertiary */
+
+    /* 圆角 */
+    --ya-bubble-radius: 10px; /* --wb-radius-md */
+    --ya-bubble-tail: 6px; /* --wb-radius-sm */
+    --ya-photo-radius: 6px; /* --wb-radius-sm */
+
+    /* 工具调用块 */
+    --ya-tool-bg: #EFE7D6; /* --wb-color-bg-base */
+    --ya-tool-head-bg: #FDFAF2; /* --wb-color-bg-raised */
+    --ya-tool-edge: #8B7B63; /* --wb-color-text-tertiary */
+    --ya-tool-code-bg: #F7F1E3; /* --wb-color-bg-surface */
+    --ya-tool-ink: #574B39; /* --wb-color-text-secondary */
+    --ya-tool-result-ink: #574B39; /* --wb-color-text-secondary */
+
+    /* 强调色与状态色 */
+    --ya-accent: #8A3E14; /* --wb-color-accent-primary */
+    --ya-ok: #2F6B3A; /* --wb-color-accent-success */
+    --ya-fail: #A02020; /* --wb-color-accent-danger */
+    --ya-gold: #8A5A00; /* --wb-color-accent-warning */
+}
+
+/* Ore 主题 token 定义在 body.ore-theme 上，用同一选择器、靠后加载覆盖。 */
+body.ore-theme {
+    --ore-ink: #2B2419; /* --wb-color-text-primary */
+    --ore-ink-muted: #574B39; /* --wb-color-text-secondary */
+    --ore-edge: #8B7B63; /* --wb-color-text-tertiary */
+    --ore-edge-light: #8B7B63; /* --wb-color-text-tertiary */
+    --ore-gold: #8A5A00; /* --wb-color-accent-warning */
+    --ore-green: #2F6B3A; /* --wb-color-accent-success */
+    --ore-green-shadow: #2F5D50; /* --wb-color-accent-secondary */
+}
