@@ -17,7 +17,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 Q = chr(34)
 
-POINT_RE = re.compile(r'^\[map-layer\] point id=(?P<id>\d+) kind=(?P<kind>\S+) name=(?P<name>\S+) x=(?P<x>-?\d+) z=(?P<z>-?\d+) value=(?P<value>-?\d+)')
+POINT_RE = re.compile(r'\[map-layer\] point id=(?P<id>\d+) kind=(?P<kind>\S+) name=(?P<name>\S+) x=(?P<x>-?\d+) z=(?P<z>-?\d+) value=(?P<value>-?\d+)')
 
 
 def read_data(path):
@@ -36,7 +36,7 @@ def read_points(path):
     if not path.exists():
         return points
     for line in path.read_text(encoding='utf-8-sig', errors='replace').splitlines():
-        m = POINT_RE.match(line.strip())
+        m = POINT_RE.search(line)
         if m:
             points.append(m.groupdict())
     return points
