@@ -1640,9 +1640,23 @@ body.form-hidden #selpanel {
    外观只做“浮起来”这一件事（底色更实、外阴影），落点仍由 GodPanel 算（居中 + 边缘钳制），
    这里写位置就会和 Java 抢同一件事。 */
 .wb-god-detail {
+    /* Item 363：完整面板要收住宽度（门禁 G509e 读根矩形宽 ≤ 200，真机 427 宽的 4 列面板
+       会盖住世界中心，把落点点击全吃掉）。内容宽 172 + 左右内边距 = 184，跟快捷栏同宽。 */
+    width: 184px;
+    max-width: 184px;
     background: var(--wb-color-bg-raised);
     border-color: var(--wb-color-text-tertiary);
     box-shadow: var(--wb-shadow-panel);
+}
+
+/* 184 宽里放不下三个图层钮 + 两个开关钮时换行，别把行撑出面板外。 */
+.wb-god-detail .wb-god-settings-row {
+    flex-wrap: wrap;
+}
+
+/* 回话行原来的 172 min-width 在 184 的面板里会把根节点顶宽，改回按内容折行。 */
+.wb-god-detail .wb-god-msg {
+    min-width: 0;
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。

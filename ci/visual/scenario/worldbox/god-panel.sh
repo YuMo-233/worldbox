@@ -429,6 +429,26 @@ aim_land_if_armed() { # <id> <mark 之前的日志行数>（必须在 tap_at 之
     [ -n "${landed:-}" ] && break
     sleep 0.1
   done
+  # 破坏类（Item 261）：落点后只挂确认条、不发包，要点「确认」才执行。确认键版面在日志里
+  # （确认rect=(x,y,w,h)），点它的中心即可；点完 send() 仍打同一行「瞄准 落点=… 已发」。
+  local confirm okrect ocx ocy
+  if [ -z "${landed:-}" ]; then
+    confirm=$(client_log | tail -n +$(( $2 + 1 )) | grep -a '确认 待确认' | tail -1)
+    if [ -n "${confirm:-}" ]; then
+      okrect=$(printf '%s' "$confirm" | grep -oE '确认rect=\([0-9.,]+\)' | head -1 | tr -dc '0-9.,')
+      if [ -n "$okrect" ]; then
+        ocx=$(printf '%s' "$okrect" | awk -F, '{print $1 + $3/2}')
+        ocy=$(printf '%s' "$okrect" | awk -F, '{print $2 + $4/2}')
+        note "  [B] 确认条待确认：$(printf '%s' "$confirm" | sed 's/^.*\[worldbox\] //') → 点确认 ($ocx,$ocy)"
+        h_post "$B_PORT" /api/input/tap "{\"x\":$ocx,\"y\":$ocy}" >/dev/null
+        for i in $(seq 1 30); do
+          landed=$(client_log | tail -n +$(( $2 + 1 )) | grep -a '瞄准 落点=.*已发' | tail -1)
+          [ -n "${landed:-}" ] && break
+          sleep 0.1
+        done
+      fi
+    fi
+  fi
   if [ -n "${landed:-}" ]; then
     note "  [B] 左键落点：$(printf '%s' "$landed" | sed 's/^.*\[worldbox\] //')"
   else
