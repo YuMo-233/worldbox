@@ -597,6 +597,25 @@ public final class DiplomacyOffice {
             warStartDay.put(SimRules.stanceKey(vassal.id, to), startDay);
             announce("🏳 " + vassal.name + " 作为 " + attacker.name + " 的附庸，一起对 " + defender.name + " 备战");
         }
+        // 联盟共同参战（Item 318）：联盟等级达到门槛，同侧盟友一起进入备战、共用开战日
+        Alliance mine = allianceOf(from);
+        if (mine != null && mine.level >= SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL) {
+            for (int m : mine.memberPolityIds) {
+                if (m == from || m == to) {
+                    continue;
+                }
+                Stance s = sim.stance(m, to);
+                if (s == Stance.WAR || s == Stance.TENSION) {
+                    continue;
+                }
+                sim.setStance(m, to, Stance.TENSION);
+                warStartDay.put(SimRules.stanceKey(m, to), startDay);
+                Polity ally = sim.polity(m);
+                String allyName = ally == null ? "#" + m : ally.name;
+                announce("🤝 " + allyName + " 作为 " + attacker.name + " 的盟友（联盟 " + mine.name
+                        + "），一起对 " + defender.name + " 备战");
+            }
+        }
         return Result.ok(attacker.name + " 向 " + defender.name + " 宣战，第 " + startDay + " 天开战（信 #" + mail.id + "）", mail);
     }
 
