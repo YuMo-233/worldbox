@@ -29,6 +29,8 @@ import com.yumo233.yumoai.PhotoAim;
  * @param selected         当前选中的城 / 军队（没有就「无」）
  * @param polity           我的政体（没有就「无」）
  * @param lastAim          最近一次拍照对准的点，没拍过就是 {@code null}
+ * @param aimWho           光标世界点那一格的 whoAt 文案（Item 373：是谁的城 / 无主格 / 水面 / 山），没有空串
+ * @param lastAimWho       最近一次拍照对准那一格的 whoAt 文案，没有空串
  */
 public record WorldInfo(long day,
                         int speed,
@@ -41,7 +43,17 @@ public record WorldInfo(long day,
                         String hit,
                         String selected,
                         String polity,
-                        PhotoAim lastAim) {
+                        PhotoAim lastAim,
+                        String aimWho,
+                        String lastAimWho) {
+
+    /** 兼容旧调用（Item 191 / 121 的 12 个字段）：不带 whoAt 文案。 */
+    public WorldInfo(long day, int speed, WorldView view, boolean hasPoint, int x, int y, int z,
+                     boolean blockCoordinates, String hit, String selected, String polity,
+                     PhotoAim lastAim) {
+        this(day, speed, view, hasPoint, x, y, z, blockCoordinates, hit, selected, polity,
+                lastAim, "", "");
+    }
 
     /** 普通轮的小节标题。 */
     static final String HEADER_CHAT = "沙盘世界信息（每轮实时读数）：";
@@ -69,6 +81,8 @@ public record WorldInfo(long day,
         hit = blankToNone(hit);
         selected = blankToNone(selected);
         polity = blankToNone(polity);
+        aimWho = aimWho == null ? "" : aimWho;
+        lastAimWho = lastAimWho == null ? "" : lastAimWho;
     }
 
     /**
@@ -83,6 +97,10 @@ public record WorldInfo(long day,
         out.append(photo ? HEADER_PHOTO : HEADER_CHAT).append('\n');
         if (photo) {
             out.append("- 取景：").append(aimText(turn.aim())).append('\n');
+            String who = photoAimWho(turn.aim());
+            if (!who.isEmpty()) {
+                out.append("- 取景处：").append(who).append('\n');
+            }
         }
         out.append("- 天数：").append(dayText()).append('\n');
         out.append("- 速度：").append(speedText()).append('\n');
@@ -93,6 +111,9 @@ public record WorldInfo(long day,
         out.append("- 我的政体：").append(polity).append('\n');
         if (!photo && lastAim != null) {
             out.append("- 最近一次拍照对准：").append(aimText(lastAim)).append('\n');
+            if (!lastAimWho.isEmpty()) {
+                out.append("- 最近一次拍照对准处：").append(lastAimWho).append('\n');
+            }
         }
         out.append(photo ? TRAILER_PHOTO : TRAILER_CHAT);
         return out.toString();
@@ -125,6 +146,24 @@ public record WorldInfo(long day,
      */
     static String aimText(PhotoAim aim) {
         return aim == null || !aim.hasPoint() ? "没打到地面" : aim.text();
+    }
+
+    /**
+     * 拍照轮「取景处是谁」：优先用按下快门那一格（{@code lastAim}）现算好的 whoAt 文案；
+     * 对不上时退到当前光标点；都没有就空串（不写这行）。
+     */
+    String photoAimWho(PhotoAim aim) {
+        if (aim == null || !aim.hasPoint()) {
+            return "";
+        }
+        if (lastAim != null && lastAim.hasPoint() && !lastAimWho.isEmpty()
+                && lastAim.x() == aim.x() && lastAim.z() == aim.z()) {
+            return lastAimWho;
+        }
+        if (hasPoint && aim.x() == x && aim.z() == z) {
+            return aimWho;
+        }
+        return "";
     }
 
     /**
