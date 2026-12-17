@@ -94,6 +94,8 @@ public class StrategicAlertGameTest {
         check(alertsOf(sim).size() == 1, "空转 6 天里该只有第 1 天那 1 条急报，实际 " + alertsOf(sim).size());
 
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
+        // 急报先机只给玩家：攻方必须是玩家政体，否则城防不打折。
+        sim.setPlayerPolity(attacker);
         int attackerCity = sim.foundCityForce(attacker, ATK_X, ATK_Z, STRONG_POP, "攻方城");
         sim.setStance(attacker, defender, Stance.WAR);
         int armyId = sim.spawnArmy(attackerCity, ARMY);
@@ -169,6 +171,8 @@ public class StrategicAlertGameTest {
         SimControl sim = world();
         int defender = sim.foundPolity("守方", 0xFFFF0000);
         int attacker = sim.foundPolity("攻方", 0xFF0000FF);
+        // 急报先机只给玩家：攻方必须是玩家政体，否则城防不打折。
+        sim.setPlayerPolity(attacker);
         int defenderCity = sim.foundCityForce(defender, DEF_X, DEF_Z, WEAK_POP, "弱城");
         int attackerCity = sim.foundCityForce(attacker, ATK_X, ATK_Z, STRONG_POP, "攻方城");
         sim.setStance(attacker, defender, Stance.WAR);

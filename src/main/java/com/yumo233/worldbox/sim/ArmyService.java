@@ -83,8 +83,9 @@ final class ArmyService {
      * Item 373：急报窗口内、被点名的城城防打折；其余情况一律 1.0 ——
      * 结果与没接急报时逐位一致（同 seed 同天同格可复现）。
      */
-    private double strategicAlertFactor(City target) {
-        if (this.state.alertCityId == target.id && this.state.day <= this.state.alertUntilDay) {
+    private double strategicAlertFactor(City target, Army army) {
+        if (this.state.alertCityId == target.id && this.state.day <= this.state.alertUntilDay
+                && this.state.playerPolityId != 0 && army.polityId == this.state.playerPolityId) {
             return SimRules.STRATEGIC_ALERT_DEFENSE_FACTOR;
         }
         return 1.0d;
@@ -124,7 +125,7 @@ final class ArmyService {
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
                 * defendJitter * defenderBonuses.defenseMultiplier()
                 * SimRules.defenseMultiplier(target.policy)
-                * strategicAlertFactor(target);
+                * strategicAlertFactor(target, army);
 
         int attackerLosses;
         int defenderLosses;
