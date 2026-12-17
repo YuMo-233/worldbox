@@ -8,10 +8,14 @@
 #   1) hud.css 的 --wb-hud-font 在高度 <300 逻辑像素时才降到 12px，854×480 吃的是 13px 正文档；
 #   2) 新尺寸（状态条 24px、能力格 28px）在 427×240 上会把面板顶进状态条，矮屏要单独收一档（阶段③-2）。
 # 面板命中框由 Java 按 DOM 包围盒自己算，所以 tap 直接用 borderbox 中心（GUI 坐标 == 输入坐标）。
+#
+# $1 = 语言（visual.yml 的 lang，本场景认 zh_cn / en_us，起客户端前写进 options.txt）。
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${VB_LIB_DIR:-$HERE/../../../}/lib.sh"
 
+LANG_IN="${1:-zh_cn}"
+case "$LANG_IN" in en_us|zh_cn) CLIENT_LANG="$LANG_IN" ;; *) CLIENT_LANG="zh_cn" ;; esac
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-item351-hud}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/item351-hud}"
@@ -73,6 +77,16 @@ dom_attrs() {
     note "  $tag 属性 $sel $flat"
 }
 
+# 等 AUI 出文档（客户端重启后要 60~120 秒）
+wait_ready() {
+    local i
+    for i in $(seq 1 90); do
+        if python3 "$AUI_PY" ready 2>/dev/null | grep -q "ready=1"; then note "  AUI 文档就绪（第 $i 次探测）"; return 0; fi
+        sleep 2
+    done
+    note "  【失败】AUI 文档一直没就绪"; return 1
+}
+
 # 等某个元素进 DOM 且有框（面板是 E 键异步开的）
 wait_box() {
     local sel="$1" i out
@@ -92,28 +106,33 @@ stop_game() {
         if [ -f "$baseline" ] && grep -qx "$pid" "$baseline"; then continue; fi
         kill "$pid" 2>/dev/null || true
     done
+    local i
     for i in $(seq 1 30); do curl -s --max-time 2 "$VB_BASE/api/health" >/dev/null 2>&1 || return 0; sleep 1; done
 }
 
+# 建世界 → 进沙盘 → 开局（照 ui-shots.sh：/api/game/create + worldbox enter + setup）
 enter_sandbox() {
     local resp
-    resp=$(vb_post /api/world/create "{\"name\":$(vb_json_str "$WORLD"),\"seed\":$SEED,\"gamemode\":\"creative\",\"cheats\":true}")
+    resp=$(VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+        "{\"name\":\"$WORLD\",\"seed\":\"$SEED\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}")
     note "  建世界 返回=$resp"
-    resp=$(vb_post /api/world/enter "{\"name\":$(vb_json_str "$WORLD")}")
-    note "  进世界 返回=$resp"
-    for i in $(seq 1 40); do
-        if python3 "$AUI_PY" ready 2>/dev/null | grep -q "ready=1"; then note "  AUI 文档就绪"; break; fi
-        sleep 2
-    done
+    sleep 12
+    srv "/gamerule fallDamage false"
+    srv "/execute as @a at @s run worldbox enter"
+    sleep 10
     srv "/worldbox setup start"
     sleep 2
+    srv "/execute in worldbox:sandbox run gamerule doDaylightCycle false"
+    srv "/execute in worldbox:sandbox run gamerule doWeatherCycle false"
+    srv "/execute in worldbox:sandbox run time set 6000"
+    srv "/execute in worldbox:sandbox run weather clear"
 }
 
 note "==== Item 351 阶段③-1：状态条 / 上帝面板（晨光羊皮） ===="
-note "逻辑分辨率固定 guiScale=1（854×480）：--wb-hud-font 才会吃 13px 正文档"
+note "逻辑分辨率固定 guiScale=1（854×480）：--wb-hud-font 才会吃 13px 正文档；语言=$CLIENT_LANG"
 
-# ---- 段 A：重启到 guiScale=1 ----
-note "---- 段 A：重启客户端（guiScale=1） ----"
+# ---- 段 A：重启到 guiScale=1 + 语言 ----
+note "---- 段 A：重启客户端（guiScale=1 / lang=$CLIENT_LANG） ----"
 stop_game
 mkdir -p "$RUN_DIR"
 if [ -f "$OPTS" ]; then
@@ -122,18 +141,22 @@ if [ -f "$OPTS" ]; then
 else
     echo "guiScale:1" >"$OPTS"
 fi
-note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2)"
+sed -i "s/^lang:.*/lang:$CLIENT_LANG/" "$OPTS" 2>/dev/null || true
+grep -q "^lang:" "$OPTS" || echo "lang:$CLIENT_LANG" >>"$OPTS"
+note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2) lang=$(grep "^lang:" "$OPTS" | cut -d: -f2)"
 bash "${VB_LIB_DIR:-$HERE/../../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
-vb_wait_client || note "  【失败】客户端没起来"
-sleep 8
+vb_wait_client || note "  【失败】客户端健康检查没通过"
+sleep 20
+wait_ready || true
 
-# ---- 段 B：进沙盘、铺三城 ----
-note "---- 段 B：进沙盘 + 铺三城（让状态条有真值） ----"
+# ---- 段 B：进沙盘、铺三城（让状态条有真值） ----
+note "---- 段 B：进沙盘 + 铺三城 ----"
 enter_sandbox
 srv "/worldbox setup three $SEED"
-sleep 6
+sleep 8
 srv "/worldbox setup go"
-sleep 10
+sleep 12
+srv "/worldbox game status"
 
 # ---- 段 C：状态条读数 + 图 ----
 note "---- 段 C：顶部状态条 ----"
@@ -173,16 +196,16 @@ dom_css 02 "background-color" "#god-cell-sculpt-raise"
 dom_text 02 "#god-msg"
 shot "02-god-panel.png"
 GOD_BOX=$(python3 "$AUI_PY" borderbox "#god" 2>/dev/null)
-GRID_BOX=$(python3 "$AUI_PY" borderbox "#god-cell-sculpt-raise" 2>/dev/null)
+CELL_BOX=$(python3 "$AUI_PY" borderbox "#god-cell-sculpt-raise" 2>/dev/null)
 read -r gx gy gw gh <<<"${GOD_BOX:-6 380 240 96}"
 crop "02-god-panel.png" "02b-god-panel-closeup.png" "$((gx - 4))" "$((gy - 4))" "$((gw + 8))" "$((gh + 8))" 2
-read -r cx cy cw ch <<<"${GRID_BOX:-320 242 184 34}"
-crop "02-god-panel.png" "02c-god-grid-strip-closeup.png" "$((cx - 30))" "$((cy - 6))" "$((cw + 120))" "$((ch + 12))" 3
+read -r cx cy cw ch <<<"${CELL_BOX:-320 242 184 34}"
+crop "02-god-panel.png" "02c-god-grid-strip-closeup.png" "$((cx - 30))" "$((cy - 6))" "$((cw + 130))" "$((ch + 12))" 3
 
 # ---- 段 E：选中一个能力，验证「当前能力」状态可见 ----
-note "---- 段 E：点「抬高一格」----"
-if [ -n "${GRID_BOX:-}" ]; then
-    read -r cx cy cw ch <<<"$GRID_BOX"
+note "---- 段 E：点「抬高一格」 ----"
+if [ -n "${CELL_BOX:-}" ]; then
+    read -r cx cy cw ch <<<"$CELL_BOX"
     tap_x=$((cx + cw / 2)); tap_y=$((cy + ch / 2))
     note "  tap 抬高一格 中心 $tap_x,$tap_y"
     vb_post /api/input/tap "{\"x\":$tap_x,\"y\":$tap_y}" | tee -a "$RESULT"
