@@ -15,8 +15,8 @@
 #        底边贴底、横向在视口内、与聊天面板严格几何相交为 0
 #   G516 3D（近景）段只画 9 格快捷栏：视角段=NEAR + 9 格 + 分类/按钮命中框 0 条 + 9 个格子有命中框
 #   G517 数字键 1~9 只负责选中（选中格 = 放火那一格，日志有「选中第 N 格」）
-#   G518 左键点同一格才执行：回执 ok=true + 点着 N > 0
-#   G519 最近使用顺序：刚用过的「放火」排在第一位（LRU 新用挤旧）
+#   G518 左键点同一格才执行：回执 ok=true，且回执里的能力就是该格自报的那一个
+#   G519 快捷栏槽位固定（Item 261）：用完之后整排顺序不变，用过的能力仍在原来那一格
 #   G520 快捷栏那张证据图在且不是黑帧
 #   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
 #   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
@@ -322,21 +322,23 @@ if printf '%s' "$HOT_FIRE" | grep -q 'ok=true'; then
 else
   bad "G518a 快捷栏回执不是 ok=true（${HOT_FIRE:-空}）"
 fi
-HOT_N=$(line_of "快捷栏放火条数：" | grep -oE '[0-9]+' | head -1)
 D_ABILITY=$(line_of "D 段挑中的能力：" | sed -n 's/.*挑中的能力：\([^ （]*\).*/\1/p')
-if [ "${HOT_N:-0}" -gt 0 ] 2>/dev/null && [ -n "${D_ABILITY:-}" ] && printf '%s' "${D_IDS:-}" | grep -qF -- "${D_ABILITY}"; then
-  ok "G518b 快捷栏真的点着了 $HOT_N 格（本次用的是 ${D_ABILITY}，它在自报顺序里）"
+HOT_SLOT=$(line_of "D 段 LRU 顺序：" | sed -n 's/.*在第 \([0-9]*\) 格.*/\1/p')
+if [ -n "${HOT_FIRE:-}" ] && [ -n "${D_ABILITY:-}" ] && printf '%s' "$HOT_FIRE" | grep -qF -- "${D_ABILITY}" \
+   && [ -n "${HOT_SLOT:-}" ] && [ "$(printf '%s' "${D_IDS:-}" | cut -d, -f"${HOT_SLOT}")" = "${D_ABILITY}" ]; then
+  ok "G518b 快捷栏点下去执行的就是第 ${HOT_SLOT} 格自报的能力（${D_ABILITY}，回执 ok=true）"
 else
-  bad "G518b 快捷栏点着的格数不是正数（实得 ${HOT_N:-空}，本次能力=${D_ABILITY:-空}，自报顺序=${D_IDS:-空}）"
+  bad "G518b 快捷栏回执对不上该格能力（回执=${HOT_FIRE:-空}，本次能力=${D_ABILITY:-空}，格号=${HOT_SLOT:-空}，自报顺序=${D_IDS:-空}）"
 fi
 
-echo "== G519 最近使用顺序：刚用过的排第一 ==" | tee -a "$GATE_RESULT"
+echo "== G519 快捷栏槽位固定：用完顺序不变、能力还在原格 ==" | tee -a "$GATE_RESULT"
 D_IDS2=$(line_of "D 段放火后 LRU 顺序：" | sed -n 's/.*顺序：\([^ ]*\).*/\1/p')
-D_IDS1=$(line_of "D 段期望第一位：" | sed -n 's/.*期望第一位：\([^ （]*\).*/\1/p')
-if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$(printf '%s' "$D_IDS2" | cut -d, -f1)" = "$D_IDS1" ]; then
-  ok "G519 刚用过的 ${D_IDS1} 排在第一位（$D_IDS2）"
+D_IDS1=$(line_of "D 段期望顺序不变：" | sed -n 's/.*期望顺序不变：\([^ （]*\).*/\1/p')
+if [ -n "${D_IDS2:-}" ] && [ -n "${D_IDS1:-}" ] && [ "$D_IDS2" = "$D_IDS1" ] \
+   && [ "$(printf '%s' "$D_IDS2" | cut -d, -f"${HOT_SLOT:-1}")" = "${D_ABILITY:-}" ]; then
+  ok "G519 用完 ${D_ABILITY} 后快捷栏顺序原样不变，它仍在第 ${HOT_SLOT} 格（$D_IDS2）"
 else
-  bad "G519 第一位不是刚用过的能力（实得第一位=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f1)，期望=${D_IDS1:-空}，整串=${D_IDS2:-空}）"
+  bad "G519 用完顺序变了 / 能力没留在原格（期望=${D_IDS1:-空}，实得=${D_IDS2:-空}，第 ${HOT_SLOT:-?} 格=$(printf '%s' "${D_IDS2:-空}" | cut -d, -f"${HOT_SLOT:-1}")）"
 fi
 
 echo "== G520 快捷栏那张图在 ==" | tee -a "$GATE_RESULT"

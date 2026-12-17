@@ -1000,7 +1000,7 @@ else
   note "  【失败】快捷栏里读不到任何 disaster.* 能力，C 段无从点"
 fi
 wait_any "god panel ${C_ABILITY}" 60 || note "  【提示】60 秒内没等到面板灾害回执（下面直接读回执，读到就算）"
-FIRE_LINE=$(any_log | grep -a "god panel ${C_ABILITY}" | tail -1 | sed 's/^.*\[worldbox\] //')
+FIRE_LINE=$(any_log | grep -a "god panel ${C_ABILITY}" | grep -a '→ ok=' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  面板放火回执：$FIRE_LINE"
 note "  服务端放火日志：$(server_log | grep -a 'disaster fire:' | tail -1 | sed 's/^.*\[worldbox\] //')"
 FIRE_N=$(echo "$FIRE_LINE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
@@ -1111,7 +1111,7 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   # 让第 1 格变成 god-slot-0 → 命中框读空 → 整段快捷栏回验红。
   tap_elem "god-slot-$FIRE_SLOT" "快捷栏第 $FIRE_SLOT 格（${D_ABILITY}）"
   wait_any "god panel ${D_ABILITY}" 60 || note "  【提示】60 秒内没等到快捷栏灾害回执（下面直接读回执）"
-  HOT_FIRE=$(any_log | grep -a "god panel ${D_ABILITY}" | tail -1 | sed 's/^.*\[worldbox\] //')
+  HOT_FIRE=$(any_log | grep -a "god panel ${D_ABILITY}" | grep -a '→ ok=' | tail -1 | sed 's/^.*\[worldbox\] //')
   note "  快捷栏放火回执：$HOT_FIRE"
   HOT_N=$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | grep -oE '[0-9]+' | head -1)
   note "  快捷栏放火条数：$(printf '%s' "$HOT_FIRE" | grep -oE '点着 [0-9]+ 格' | head -1)"
@@ -1121,7 +1121,9 @@ if [ -n "${FIRE_SLOT:-}" ]; then
   GOD_D3=$(god_info)
   HOT_RECENTS=$(printf '%s' "$GOD_D3" | sed -n 's/.*快捷栏格=n=[0-9]* slots=[0-9]* ids=\([^ ]*\).*/\1/p')
   note "  D 段放火后 LRU 顺序：$HOT_RECENTS"
-  note "  D 段期望第一位：${D_ABILITY:-空}（实得第一位：$(printf '%s' "$HOT_RECENTS" | cut -d, -f1)）"
+  # Item 261 起快捷栏槽位固定（下标就是格号，用完不挪位）：用完一次后顺序应当原样不变，
+  # 且用过的能力仍留在它原来的格。G519 按这条口径判，不再按旧的「最近用的挤到第一位」。
+  note "  D 段期望顺序不变：${RECENTS:-空}（用过的 ${D_ABILITY:-空} 应在第 ${FIRE_SLOT:-?} 格）"
 else
   note "  【失败】快捷栏里找不到任何 disaster.* 能力，后面的「数字键 + 左键」无从验"
   HOT_FIRE=""
@@ -1419,7 +1421,7 @@ if [ -n "${G_FIRE_ID:-}" ]; then
   wait_any 'god panel ' 60 || true
   sleep 1
 fi
-G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
+G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | grep -a '→ ok=' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  G 段点选回执（本次点选之后新落的那一行）：${G_FIRE_LINE:-（没有新回执）}"
 G_FIRE_OK=$(printf '%s' "$G_FIRE_LINE" | grep -c 'ok=true' || true)
 G_FIRE_MATCH=1
