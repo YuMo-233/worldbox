@@ -22,8 +22,9 @@ import sys
 #   叶 = FoliageColor.getDefaultColor() = (72, 181, 24)
 #   水 = OverworldBiomes.NORMAL_WATER_COLOR = 0x3F76E4 = (63, 118, 228)
 VANILLA_FINAL = {
-    "minecraft:grass_block": (124, 189, 107),
-    "minecraft:oak_leaves": (72, 181, 24),
+    # Item 372：带群系 tint 的方块按原版实际渲染口径 round(avg × tint / 255)（不再按亮度归一）。
+    "minecraft:grass_block": (71, 109, 62),
+    "minecraft:oak_leaves": (41, 102, 14),
     "WATER": (63, 118, 228),
 }
 TINTED = set(VANILLA_FINAL.keys())

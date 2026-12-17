@@ -33,9 +33,12 @@ import net.neoforged.api.distmarker.OnlyIn;
  *
  * <p>算法：取每类地形代表方块的<b>顶面</b>贴图（水没有烘焙模型，直接取 {@code block/water_still}），
  * 对<b>不透明像素做 alpha 加权平均</b>得到贴图本色；再乘原版 tint（{@code BlockColors}）。
- * 为了保留「贴图的明暗层次、tint 的色相」，乘 tint 时按贴图平均亮度归一：
- * {@code 结果 = tint × 贴图平均色 / 贴图平均亮度}。草地顶面是纯灰（147,147,147），
- * 归一后正好等于 tint 本身（原版默认草色 (124,189,107)），和原版参考对得上。</p>
+ * 草地/森林这两类<b>带群系 tint 的方块</b>按原版实际渲染口径逐通道乘 {@code tint / 255}：
+ * 结果 = round(贴图平均色 × 群系 tint / 255)（草地顶面 147 × #91BD59/255 ≈ (84,109,51)），
+ * 这样远景和近处真草方块是同一个亮度的绿色，不再是把贴图归一掉、只剩纯 tint 的亮黄绿。
+ * 其余无 tint 的档照旧直接取贴图本色；水保留原来的归一算法。
+ * 另外把草地/森林的贴图平均色（tint 之前的灰度）一并装进 {@link VoxelFarColors}，
+ * 供逐格按群系 tint 重算颜色。</p>
  *
  * <p>只在客户端主线程调用（要摸贴图集、{@code BlockColors}、{@code Minecraft}）。结果缓存，
  * 只有资源重载（F3+T）才重建一次；每帧只是读一个 volatile 快照，不重算。</p>
@@ -122,6 +125,8 @@ public final class BlockAverageColors {
     private static void rebuild(Minecraft minecraft) {
         BlockColors blockColors = minecraft.getBlockColors();
         int[] terrain = new int[TerrainPalette.COUNT];
+        int grassBase = -1;
+        int forestBase = -1;
         List<String> lines = new ArrayList<>(TerrainPalette.COUNT + 1);
 
         for (int i = 0; i < TOP_BLOCKS.length; i++) {
@@ -130,7 +135,13 @@ public final class BlockAverageColors {
             TextureAtlasSprite sprite = topSprite(minecraft, state);
             double[] avg = averageOpaque(sprite);
             int tint = tintOf(blockColors, block, state);
-            int finalRgb = applyTint(avg, tint);
+            boolean renderedTint = block == Blocks.GRASS_BLOCK || block == Blocks.OAK_LEAVES;
+            int finalRgb = renderedTint ? applyRenderedTint(avg, tint) : applyTint(avg, tint);
+            if (block == Blocks.GRASS_BLOCK) {
+                grassBase = clampRgb((int) Math.round(avg[0]), (int) Math.round(avg[1]), (int) Math.round(avg[2]));
+            } else if (block == Blocks.OAK_LEAVES) {
+                forestBase = clampRgb((int) Math.round(avg[0]), (int) Math.round(avg[1]), (int) Math.round(avg[2]));
+            }
             terrain[i] = finalRgb;
             lines.add(String.format(Locale.ROOT,
                     "%s avg=(%d,%d,%d) tint=%s -> (%d,%d,%d)",
@@ -151,7 +162,7 @@ public final class BlockAverageColors {
                 Math.round(waterAvg[0]), Math.round(waterAvg[1]), Math.round(waterAvg[2]),
                 waterTint, (waterRgb >> 16) & 0xFF, (waterRgb >> 8) & 0xFF, waterRgb & 0xFF));
 
-        VoxelFarColors.install(terrain, waterRgb);
+        VoxelFarColors.install(terrain, waterRgb, grassBase, forestBase);
         lastLog = List.copyOf(lines);
         ready = true;
         dirty = false;
@@ -265,6 +276,22 @@ public final class BlockAverageColors {
         int g = (int) Math.round(tg * avg[1] / meanLuma);
         int b = (int) Math.round(tb * avg[2] / meanLuma);
         return clampRgb(r, g, b);
+    }
+
+    /**
+     * 草地/森林/树叶等带群系 tint 的方块：按原版实际渲染逐通道乘 {@code tint / 255}，
+     * 不做亮度归一（归一会把贴图灰度抹平、只剩纯 tint，远景就会比真方块亮成黄绿色）。
+     */
+    private static int applyRenderedTint(double[] avg, int tint) {
+        if (tint < 0) {
+            return clampRgb((int) Math.round(avg[0]), (int) Math.round(avg[1]), (int) Math.round(avg[2]));
+        }
+        int tr = (tint >> 16) & 0xFF;
+        int tg = (tint >> 8) & 0xFF;
+        int tb = tint & 0xFF;
+        return clampRgb((int) Math.round(avg[0] * tr / 255.0),
+                (int) Math.round(avg[1] * tg / 255.0),
+                (int) Math.round(avg[2] * tb / 255.0));
     }
 
     private static int clampRgb(int r, int g, int b) {

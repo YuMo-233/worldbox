@@ -63,7 +63,12 @@ public final class SandboxHeightmapFactory {
                     "[worldbox] 沙盘 noise_settings 打开了 aquifers，高度图可能偏低（期望 false）");
         }
         DensityFunction density = randomState.router().finalDensity();
-        return build(density, size, seaLevel, cellWidth);
+        SandboxHeightmap map = build(density, size, seaLevel, cellWidth);
+        SandboxBiomeTints.Sample sample = SandboxBiomeTints.sample(level, map);
+        if (sample != null) {
+            map = map.withBiomeTint(sample.index(), sample.grass(), sample.foliage());
+        }
+        return map;
     }
 
     /**
