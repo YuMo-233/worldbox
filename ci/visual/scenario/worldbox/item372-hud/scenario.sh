@@ -24,6 +24,8 @@ mkdir -p "$OUT" "$BUILD_DIR"
 
 note() { echo "$*" | tee -a "$RESULT"; }
 srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
+# 客户端命令（/worldbox view … / probe296 …）走 /api/clientcommand；用 srv 发会被服务端当未知命令，等满 10 秒超时。
+cli() { local r; r=$(vb_cmd "$1"); note "> [C] $1 => $r"; }
 
 shot() {
     local file="$OUT/$1"
@@ -105,7 +107,6 @@ start_client() {
     bash "${VB_LIB_DIR:-$HERE/../../../}/client.sh" start 2>&1 | tee -a "$RESULT" | tail -3
     vb_wait_client || note "  【失败】客户端健康检查没通过"
     sleep 20
-    wait_ready || true
 }
 
 note "==== Item 372：HUD 皮肤 + 事件日志气泡 / 拖动 ===="
@@ -132,10 +133,11 @@ srv "/worldbox setup three $SEED"
 sleep 8
 srv "/worldbox setup go"
 sleep 14
-srv "/worldbox probe296 select 0"
+cli "/worldbox probe296 select 0"
 sleep 4
 srv "/worldbox game status"
-srv "/worldbox probe296 log"
+cli "/worldbox probe296 log"
+if wait_box "#status"; then note "  #status 已在 DOM"; else note "  【失败】#status 没出来"; fi
 
 # ---- 段 C：常规 HUD（状态条 + 选中面板）新质感与配色 ----
 note "---- 段 C：状态条 / 选中面板 / 日志容器 ----"
@@ -172,7 +174,7 @@ HANDLE_BOX=$(python3 "$AUI_PY" borderbox "#log-handle" 2>/dev/null)
 read -r hx hy hw hh <<<"${HANDLE_BOX:-10 164 60 12}"
 DX=120; DY=-70
 note "  把手框 $HANDLE_BOX 抓点 $((hx + hw / 2)),$((hy + hh / 2)) 位移 $DX,$DY"
-srv "/worldbox view logdrag $((hx + hw / 2)) $((hy + hh / 2)) $DX $DY"
+cli "/worldbox view logdrag $((hx + hw / 2)) $((hy + hh / 2)) $DX $DY"
 sleep 2
 dom_box 03 "#eventlog"
 dom_box 03 "#log-handle"
