@@ -9,6 +9,7 @@
 #   3. 战报演出：先养兵（征兵策 + 推天）到己方 ≥1.4×目标防御，再 `sim attack`，逐日 `sim tick 1` ×0.6s
 #      让客户端快照看到行军中的军队（出征兵力 = 真实跟踪到的行军兵力，不落到兜底值），
 #      一出现 [royal] bulletin（胜仗）立刻读 #bulletin-line / #bulletin-numbers 并拍 03-battle-report.png。
+#      行军按 /worldbox sim march 32 走（600 格 ≈ 19 天），出征后逐日最多等 45 天。
 #
 # 坐标准：prep 走 prep-item258-854x480.sh（窗口 854×480 + guiScale 1 → GUI 像素 = 窗口像素）。
 set -uo pipefail
@@ -267,11 +268,12 @@ while [ "$ATTEMPT" -lt 4 ] && [ "$BULLETIN_FOUND" -eq 0 ]; do
     reply=$(vb_server_cmd "/worldbox sim attack $MY_CITY $TGT")
     note "> sim attack $MY_CITY $TGT => $reply"
     data attack_reply "$reply"
-    for mday in $(seq 1 10); do
+    # 行军 600 格 ÷ 32 格/天 ≈ 19 天，留到 45 天再判负
+    for mday in $(seq 1 45); do
         srv '/worldbox sim tick 1'
         sleep 0.6
         shown=0
-        for _ in $(seq 1 12); do
+        for _ in $(seq 1 6); do
             if [ "$(count_log '\[royal\] bulletin day=')" -gt "$BEFORE_B" ]; then shown=1; break; fi
             bl=$(aui text '#bulletin-line' | tr -d '\r\n')
             if [ -n "$bl" ]; then shown=1; break; fi
@@ -285,7 +287,7 @@ while [ "$ATTEMPT" -lt 4 ] && [ "$BULLETIN_FOUND" -eq 0 ]; do
         fi
     done
     if [ "$BULLETIN_FOUND" != 1 ]; then
-        note "第 $ATTEMPT 次出征 10 天没等到胜仗战报（大概率打输了），推 10 天重新养兵再试"
+        note "第 $ATTEMPT 次出征 45 天没等到胜仗战报（大概率打输了），推 10 天重新养兵再试"
         srv '/worldbox sim tick 10'
         sleep 0.3
     fi
