@@ -61,7 +61,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--in", dest="source", required=True)
     parser.add_argument("--out", dest="target", required=True)
     parser.add_argument("--rect", required=True, help="x,y,w,h（设备像素）")
-    parser.add_argument("--scale", type=int, default=1, help="整数倍最近邻放大，默认 1")
+    parser.add_argument("--scale", type=int, default=1, help="整数倍放大，默认 1")
+    parser.add_argument("--filter", dest="resample", choices=("nearest", "smooth"), default="nearest",
+                        help="放大方式：nearest=最近邻（默认，像素类证据）；smooth=双线性（文字特写别变成 4×4 方块）")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
 
@@ -93,12 +95,38 @@ def main(argv: list[str]) -> int:
         return 0
 
     out: list[tuple[int, int, int]] = []
-    for dy in range(h):
-        row = (y + dy) * src_width
-        for _ in range(scale):
-            for dx in range(w):
-                value = pixels[row + x + dx]
-                out.extend([value] * scale)
+    if args.resample == "smooth" and scale > 1:
+        # 双线性：像素中心对齐取样，13px 汉字放大 4 倍后笔画还是连着的，不会变成一方块一方块
+        xs = []
+        for ox in range(w * scale):
+            sx = (ox + 0.5) / scale - 0.5
+            sx = 0.0 if sx < 0 else (w - 1 if sx > w - 1 else sx)
+            x0 = int(sx)
+            xs.append((x0, min(x0 + 1, w - 1), sx - x0))
+        for oy in range(h * scale):
+            sy = (oy + 0.5) / scale - 0.5
+            sy = 0.0 if sy < 0 else (h - 1 if sy > h - 1 else sy)
+            y0 = int(sy)
+            y1 = min(y0 + 1, h - 1)
+            fy = sy - y0
+            base0 = (y + y0) * src_width + x
+            base1 = (y + y1) * src_width + x
+            for x0, x1, fx in xs:
+                p00 = pixels[base0 + x0]
+                p01 = pixels[base0 + x1]
+                p10 = pixels[base1 + x0]
+                p11 = pixels[base1 + x1]
+                out.append(tuple(
+                    int(round(p00[i] * (1 - fx) * (1 - fy) + p01[i] * fx * (1 - fy)
+                              + p10[i] * (1 - fx) * fy + p11[i] * fx * fy))
+                    for i in range(3)))
+    else:
+        for dy in range(h):
+            row = (y + dy) * src_width
+            for _ in range(scale):
+                for dx in range(w):
+                    value = pixels[row + x + dx]
+                    out.extend([value] * scale)
     try:
         _encode_png(args.target, w * scale, h * scale, out)
     except OSError as error:

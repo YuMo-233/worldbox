@@ -52,6 +52,12 @@ if grep -q "mask-image:" "$HUD_CSS"; then ok "hud.css 有 mask-image 渐隐"; el
 if grep -q "backdrop-filter:" "$HUD_CSS"; then ok "hud.css 有 backdrop-filter 高斯模糊"; else bad "hud.css 没有 backdrop-filter"; fi
 if grep -qF '.wb-log-handle {' "$HUD_CSS" && grep -q 'wb-log-handle' "$LOG_HTML"; then ok "日志把手：HTML 有 #log-handle 结构、CSS 有样式"; else bad "日志把手缺（HTML 或 CSS）"; fi
 if grep -q 'wb-log-grip' "$LOG_HTML"; then ok "把手上有 ≡ 抓手"; else bad "把手缺抓手元素"; fi
+# Item 372 修：日志标题与「第 N 天」徽标必须从 9px 抬到 13px（9px 特写糊成方块）
+if grep -A4 '^.wb-log-title,' "$HUD_CSS" 2>/dev/null | grep -q 'font-size: var(--wb-font-body)'; then ok "日志标题/徽标已抬到正文档 13px"; else bad "日志标题/徽标还是 9px（hud.css 里没抬到 --wb-font-body）"; fi
+if grep -qE 'transform: *scale' "$HUD_CSS"; then bad "hud.css 还有 transform: scale（非整数缩放就是马赛克的根因）"; else ok "hud.css 没有 transform: scale（缩放不是文字糊的原因）"; fi
+if grep -q '--filter smooth' "$REPO/ci/visual/crop_png.py" && grep -q 'smooth' "$HERE/../../scenario.sh"; then ok "特写走双线性放大（最近邻把 13px 字放大成方块）"; else bad "特写还在用最近邻放大（汉字会成方块）"; fi
+# Item 372 修：左下角那块黑底是 yumoai 的聊天 HUD 空板（--ya-surface #101216），不在本仓库画的
+if grep -q '/yumoai hud off' "$HERE/../../scenario.sh"; then ok "场景里关掉了 yumoai 聊天 HUD（黑底不归世界 HUD）"; else bad "场景没关 yumoai HUD，左下角还会留一块黑底"; fi
 
 echo "== R 计算样式：DOM 里真读到 =="
 MASK=$(css_of 01 "mask-image" "#eventlog")
@@ -66,7 +72,16 @@ if [ -n "$RNUM" ] && [ "$RNUM" -ge 10 ]; then ok "事件气泡圆角 = ${RNUM}px
 BORD=$(css_of 01 "border" "#row-0")
 if [ -z "$BORD" ] || printf "%s" "$BORD" | grep -qiE "none|0px|0 solid"; then ok "事件气泡没有描边（border=${BORD:-none}）"; else bad "事件气泡还带描边：$BORD"; fi
 FAM=$(css_of 01 "font-family" "#log-title-text")
-if printf "%s" "$FAM" | grep -qiE "serif"; then ok "日志标题换了衬线字（$FAM）"; else bad "日志标题没有衬线装饰（读到「${FAM:-空}」）"; fi
+# Item 372 修：标题与全 HUD 同字体（郁酱要求「同字体」），不再另拉一套衬线字族
+if printf "%s" "$FAM" | grep -qiE "serif"; then bad "日志标题还在用衬线字族（$FAM）"; else ok "日志标题与 HUD 同一字体（$FAM）"; fi
+FSIZE=$(css_of 01 "font-size" "#log-title-text")
+FNUM=$(printf "%s" "$FSIZE" | sed -n "s/^\([0-9]\+\)px.*/\1/p")
+if [ -n "$FNUM" ] && [ "$FNUM" -ge 13 ]; then ok "日志标题字号 = $FSIZE（整数 px，>=13）"; else bad "日志标题字号没到 13px（读到「${FSIZE:-空}」）"; fi
+DAYF=$(css_of 01 "font-size" "#day-0")
+DNUM=$(printf "%s" "$DAYF" | sed -n "s/^\([0-9]\+\)px.*/\1/p")
+if [ -n "$DNUM" ] && [ "$DNUM" -ge 13 ]; then ok "日志「第 N 天」徽标字号 = $DAYF（>=13）"; else bad "日志徽标字号没到 13px（读到「${DAYF:-空}」）"; fi
+# 字号必须整数 px：非整数会被重采样、笔画发毛（郁酱说的「非整数放大成马赛克」）
+if printf "%s" "$FSIZE" | grep -qE "[0-9]+\.[0-9]"; then bad "日志标题字号不是整数 px（$FSIZE）"; else ok "日志标题字号是整数 px（$FSIZE）"; fi
 HANDLE_R=$(css_of 01 "border-radius" "#log-handle")
 if printf "%s" "$HANDLE_R" | grep -q "px"; then ok "把手是圆角条（border-radius=${HANDLE_R}）"; else bad "把手没有圆角（读到「${HANDLE_R:-空}」）"; fi
 CHIPBG=$(css_of 01 "background-color" "#chip-phase")
