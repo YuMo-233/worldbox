@@ -28,7 +28,7 @@ class MailWatchTest {
         String report = watch.onView(view(1), 0L, labels);
         assertNotNull(report, "第一次拿到信箱就该提醒");
         assertEquals(MailDigest.headline(view(1), labels), report);
-        assertEquals("甲国（2 号）要求你臣服，5 天内回复", report);
+        assertEquals("甲国（2 号）要求你臣服，5 秒内回复", report);
     }
 
     @Test
@@ -76,7 +76,7 @@ class MailWatchTest {
         assertNotNull(watch.onView(view(2), 2L, labels));
     }
 
-    /** 造一份有 {@code pending} 封待答复信的视图；第一封是「甲国（2 号）要求你臣服，剩 5 天」。 */
+    /** 造一份有 {@code pending} 封待答复信的视图；第一封是「甲国（2 号）要求你臣服，还剩 5 秒」。 */
     private static FakeMailbox view(int pending) {
         List<FakeMailbox.FakeMail> inbox = new ArrayList<>();
         for (int i = 0; i < pending; i++) {

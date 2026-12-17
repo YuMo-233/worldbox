@@ -54,7 +54,7 @@ public record DiplomacyViewPayload(
             long createdDay,
             int typeOrdinal,
             int statusOrdinal,
-            int daysLeft,
+            int secondsLeft,
             String note) implements MailboxView.Mail {
     }
 
@@ -210,7 +210,7 @@ public record DiplomacyViewPayload(
     private static MailView clean(MailView mail) {
         return new MailView(mail.id(), mail.fromPolityId(), cut(mail.fromName(), NAME_LIMIT),
                 mail.toPolityId(), cut(mail.toName(), NAME_LIMIT), mail.createdDay(),
-                mail.typeOrdinal(), mail.statusOrdinal(), Math.max(0, mail.daysLeft()),
+                mail.typeOrdinal(), mail.statusOrdinal(), Math.max(0, mail.secondsLeft()),
                 cut(mail.note(), NOTE_LIMIT));
     }
 
@@ -410,7 +410,7 @@ public record DiplomacyViewPayload(
             buf.writeVarLong(mail.createdDay());
             buf.writeVarInt(mail.typeOrdinal());
             buf.writeVarInt(mail.statusOrdinal());
-            buf.writeVarInt(mail.daysLeft());
+            buf.writeVarInt(mail.secondsLeft());
             buf.writeUtf(mail.note(), NOTE_LIMIT);
         }
     }

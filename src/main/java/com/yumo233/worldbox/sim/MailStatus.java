@@ -15,7 +15,7 @@ public enum MailStatus {
     REJECTED,
     /** 收信方反提了另一封信。 */
     COUNTERED,
-    /** 超过 {@link SimRules#MAIL_EXPIRE_DAYS} 天没答复，自动作废。 */
+    /** 超过 {@link SimRules#REPLY_WINDOW_TICKS} 个服务端 tick（90 秒 @20tps）没答复，自动作废。 */
     EXPIRED;
 
     public String label() {

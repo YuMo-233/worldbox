@@ -118,7 +118,7 @@ public final class DiplomacyService {
 
     // ------------------------------------------------------------------ 视图
 
-    /** 按收包人身份拼一份视图（服务端现算天数与剩余时限）。 */
+    /** 按收包人身份拼一份视图（服务端现算剩余秒数）。 */
     public static DiplomacyViewPayload payloadFor(MinecraftServer server, ServerPlayer player, String message) {
         SimControl sim = SimHost.peek(server);
         if (sim == null) {
@@ -136,8 +136,9 @@ public final class DiplomacyService {
                     DiplomacyViewPayload.VassalView.NONE, List.of());
         }
         long day = sim.day();
-        List<DiplomacyViewPayload.MailView> inbox = mails(sim, sim.inbox(polityId), day);
-        List<DiplomacyViewPayload.MailView> outbox = mails(sim, sim.outbox(polityId), day);
+        long tick = sim.diplomacy().tickCount;
+        List<DiplomacyViewPayload.MailView> inbox = mails(sim, sim.inbox(polityId), tick);
+        List<DiplomacyViewPayload.MailView> outbox = mails(sim, sim.outbox(polityId), tick);
         int pending = 0;
         for (DiplomacyViewPayload.MailView mail : inbox) {
             if (mail.statusOrdinal() == MailStatus.PENDING.ordinal()) {
@@ -231,18 +232,19 @@ public final class DiplomacyService {
     }
 
     private static List<DiplomacyViewPayload.MailView> mails(SimView sim, List<DiplomacyMail> source,
-                                                            long day) {
+                                                            long tick) {
         List<DiplomacyViewPayload.MailView> out = new ArrayList<>();
         for (DiplomacyMail mail : source) {
             if (out.size() >= DiplomacyViewPayload.MAIL_LIMIT) {
                 break;
             }
-            int daysLeft = mail.pending()
-                    ? (int) Math.max(0L, SimRules.MAIL_EXPIRE_DAYS - (day - mail.createdDay))
+            // 回复窗口按真实 tick 计（Item 312）：剩多少 tick 折成秒，20 tick = 1 秒。
+            int secondsLeft = mail.pending()
+                    ? (int) Math.max(0L, (SimRules.REPLY_WINDOW_TICKS - (tick - mail.createdTick)) / 20L)
                     : 0;
             out.add(new DiplomacyViewPayload.MailView(mail.id, mail.fromPolityId, polityName(sim, mail.fromPolityId),
                     mail.toPolityId, polityName(sim, mail.toPolityId), mail.createdDay, mail.type.ordinal(),
-                    mail.status.ordinal(), daysLeft, mail.note));
+                    mail.status.ordinal(), secondsLeft, mail.note));
         }
         return out;
     }
