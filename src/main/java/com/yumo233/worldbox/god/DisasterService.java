@@ -40,6 +40,7 @@ import com.yumo233.worldbox.sandbox.SandboxParams;
 import com.yumo233.worldbox.sim.City;
 import com.yumo233.worldbox.sim.Polity;
 import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.SandboxSim;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 
