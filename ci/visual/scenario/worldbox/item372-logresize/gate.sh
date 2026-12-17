@@ -1,34 +1,42 @@
 #!/usr/bin/env bash
 # Item 372 评论 e5002：事件日志面板高度可拖 + 排版密度 —— 视觉门禁。
-# 读数来源：build/item372-logresize-readings.txt；图在 docs/debug_shots/item372-logresize。
 # 判据：① 静态：热区 DOM/CSS/命令/日志/纯函数都在；② 默认高度没变（仍是 --wb-ov-h 预算）；
 # ③ 按住底部热区拖动后高度确实变化 ≥60px；④ 上限夹边（底边留 60px 不越界）；⑤ 下限夹边（≥3 行）；
 # ⑥ 位置与尺寸一起落盘、重开客户端后高度保留；⑦ 图证据非空。
+# 用法：bash ci/visual/scenario/worldbox/item372-logresize-gate.sh [readings.txt]
 set -uo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
-SHOT_DIR="${VB_SHOT_DIR:-docs/debug_shots/item372-logresize}"
-RESULT="${VB_READINGS:-build/item372-logresize-readings.txt}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO="$(cd "$HERE/../../../../.." && pwd)"
+SHOT_DIR="${VB_SHOT_DIR:-$REPO/docs/debug_shots/item372-logresize}"
+RESULT="${1:-${VB_OUT_DIR:-$REPO/build}/item372-logresize-readings.txt}"
 PASS_N=0; FAIL_N=0; SKIP_N=0
 ok(){ PASS_N=$((PASS_N+1)); echo "  [PASS] $*"; }
 bad(){ FAIL_N=$((FAIL_N+1)); echo "  [FAIL] $*"; }
 skip(){ SKIP_N=$((SKIP_N+1)); echo "  [SKIP] $*"; }
 
+HTML="$REPO/src/main/resources/worldbox/pages/hud/eventlog.html"
+CSS="$REPO/src/main/resources/worldbox/pages/hud/hud.css"
+VC="$REPO/src/main/java/com/yumo233/worldbox/client/ViewCommands.java"
+ELP="$REPO/src/main/java/com/yumo233/worldbox/client/ui/EventLogPanel.java"
+ELD="$REPO/src/main/java/com/yumo233/worldbox/client/ui/EventLogDrag.java"
+ELDT="$REPO/src/test/java/com/yumo233/worldbox/client/ui/EventLogDragTest.java"
+
 # 读数字：场景用 "  reading <key> <v1> [v2 v3 v4]" 落盘，这里按 key 取第 n 列。
 rv(){ awk -v k="$1" -v i="${2:-3}" '$1==""{next} $1=="reading" && $2==k {print $i; exit}' "$RESULT"; }
 
 echo "== A 静态存在性 =="
-[ -f src/main/resources/worldbox/pages/hud/eventlog.html ] && ok "eventlog.html 存在" || bad "eventlog.html 不存在"
-grep -q "wb-log-resize" src/main/resources/worldbox/pages/hud/eventlog.html && ok "eventlog.html 有 #log-resize 热区 DOM" || bad "eventlog.html 缺 #log-resize"
-grep -q "logresize" src/main/java/com/yumo233/worldbox/client/ViewCommands.java && ok "ViewCommands 注册 logresize" || bad "ViewCommands 缺 logresize"
-grep -q "eventlog-resize" src/main/java/com/yumo233/worldbox/client/ui/EventLogPanel.java && ok "EventLogPanel 有 [eventlog-resize] 日志" || bad "EventLogPanel 缺 [eventlog-resize] 日志"
-grep -q "MIN_ROWS = 3" src/main/java/com/yumo233/worldbox/client/ui/EventLogDrag.java && ok "EventLogDrag 下限 3 行" || bad "EventLogDrag 缺 MIN_ROWS=3"
-grep -q "parsePosition" src/main/java/com/yumo233/worldbox/client/ui/EventLogDrag.java && ok "持久化兼容三段 parsePosition" || bad "EventLogDrag 缺 parsePosition"
-grep -q "parseRows" src/test/java/com/yumo233/worldbox/client/ui/EventLogDragTest.java && ok "EventLogDragTest 已加行数用例" || bad "EventLogDragTest 缺行数用例"
+[ -f "$HTML" ] && ok "eventlog.html 存在" || bad "eventlog.html 不存在"
+grep -q "wb-log-resize" "$HTML" && ok "eventlog.html 有 #log-resize 热区 DOM" || bad "eventlog.html 缺 #log-resize"
+grep -q "logresize" "$VC" && ok "ViewCommands 注册 logresize" || bad "ViewCommands 缺 logresize"
+grep -q "eventlog-resize" "$ELP" && ok "EventLogPanel 有 [eventlog-resize] 日志" || bad "EventLogPanel 缺 [eventlog-resize] 日志"
+grep -q "MIN_ROWS = 3" "$ELD" && ok "EventLogDrag 下限 3 行" || bad "EventLogDrag 缺 MIN_ROWS=3"
+grep -q "parsePosition" "$ELD" && ok "持久化兼容三段 parsePosition" || bad "EventLogDrag 缺 parsePosition"
+grep -q "parseRows" "$ELDT" && ok "EventLogDragTest 已加行数用例" || bad "EventLogDragTest 缺行数用例"
 
 css_seg(){
-    [ -f src/main/resources/worldbox/pages/hud/hud.css ] || { bad "hud.css 不存在"; return; }
-    if sed -n "/^$1 *{/,/^}/p" src/main/resources/worldbox/pages/hud/hud.css | grep -q "$2"; then
+    [ -f "$CSS" ] || { bad "hud.css 不存在"; return; }
+    if sed -n "/^$1 *{/,/^}/p" "$CSS" | grep -q "$2"; then
         ok "hud.css $1 段含 $2"
     else
         bad "hud.css $1 段缺 $2"
@@ -36,7 +44,7 @@ css_seg(){
 }
 css_seg ".wb-log-resize" "height: 8px"
 css_seg ".wb-log-resize" "ns-resize"
-grep -q "height: var(--wb-ov-h" src/main/resources/worldbox/pages/hud/hud.css && ok "#eventlog 默认高度仍接 --wb-ov-h 预算" || bad "#eventlog 默认高度规则被改"
+grep -q "height: var(--wb-ov-h" "$CSS" && ok "#eventlog 默认高度仍接 --wb-ov-h 预算" || bad "#eventlog 默认高度规则被改"
 
 echo "== B 默认排版密度（默认高度未变） =="
 H1=$(rv height01)
