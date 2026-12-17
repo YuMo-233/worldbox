@@ -105,6 +105,8 @@ public final class AuiHud {
         updateSelection(minecraft, snapshot);
         // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）—— 跟快照同源，每 tick 对账一次
         MapLayerHud.update(snapshot);
+        // Item 373 Phase 2B：王座顶栏 + 加冕演出 + 战报演出 —— 同样只读快照
+        RoyalHud.update(snapshot);
     }
 
     /** 拆掉文档（离开沙盘 / 关 HUD）。下次进沙盘会重新创建。 */
@@ -121,6 +123,8 @@ public final class AuiHud {
 
         // Item 242：地图图层行与图例的文档同样跟 HUD 绑死，关 HUD / 离开沙盘时一起拆
         MapLayerHud.detach();
+        // Item 373 Phase 2B：王座栏 / 加冕 / 战报的文档跟 HUD 绑死
+        RoyalHud.detach();
         // 命中框与注入桥都跟文档走：文档拆了就别把旧矩形留着，否则关掉 HUD 之后原位还能吃世界点击。
         CONTROL_BOXES.clear();
         AiscaffoldBridge.uninstall(controlBarBridge);
@@ -459,14 +463,16 @@ public final class AuiHud {
     private static final String EVENTLOG_PATH = "worldbox/hud/eventlog.html";
     private static final String PANEL_PATH = "worldbox/hud/panel.html";
 
-    /** 7 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
+    /** 8 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
     private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH,
             com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH,
             // Item 200：上帝面板也是我们的平面文档，zoom 必须跟着 GUI 档位补偿，
             // 否则面板会按未补偿的视口排版、按钮框和真实命中区对不上。
             GodPanel.PATH,
             // Item 242：图层行是常驻浮层，同样吃缩放补偿（色块是 GUI 像素，不补偿会偏）
-            MapLayerHud.PATH);
+            MapLayerHud.PATH,
+            // Item 373 Phase 2B：王座顶栏 / 加冕 / 战报也是常驻浮层，缩放补偿要跟上
+            RoyalHud.PATH);
 
     /**
      * 只进探针、<b>不</b>进缩放补偿的文档：yumoai 的聊天 HUD（工单 place-confirm-fix C 条要读它的
@@ -1079,6 +1085,7 @@ public final class AuiHud {
             case SELECTION_PATH -> List.of("panel");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
+            case RoyalHud.PATH -> List.of("wb-throne", "wb-coronation", "wb-bulletin");
             // 工单 place-confirm-fix：门禁要断「底框宽 ≤ 视口宽 − 16」「文字宽 ≤ 底框宽 − 4」，
             // 得能在 RECT- 日志里读到 #place / #place-hint / #place-tip 的包围盒。
             case com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH ->

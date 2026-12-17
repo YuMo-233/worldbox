@@ -69,7 +69,7 @@ public final class HudResources {
      * {@link #UI_FILES} 的内容指纹拼成版本戳写进 {@code hud/version.txt}，页面/样式改一个字节
      * 戳就变，存量安装下次启动自动重拷；这里只在要强制所有客户端重解包时手工 +1。
      */
-    public static final String UI_VERSION = "27";
+    public static final String UI_VERSION = "28";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";
@@ -88,6 +88,8 @@ public final class HudResources {
             "god.html",
             // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）
             "maplayer.html",
+            // Item 373 Phase 2B：王座顶栏 + 加冕演出 + 战报演出（独立文档，样式并进 hud.css）
+            "royal.html",
             // Item 304：终局结算 / 成就（三页 + 独立样式，不并进 hud.css）
             "ending.html",
             "achievements.html",
