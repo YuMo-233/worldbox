@@ -35,9 +35,8 @@ public final class SandboxSim implements SimView, SimControl {
 
     // ---------------------------------------------------------------- 不可变配置
 
-    private final long seed;
-    private final int size;
-    private final SimTerrain terrain;
+    /** 本局不可变配置（ADR 0028 S2：字段整体搬进 {@link SimConfig}，这里只留持有）。 */
+    private final SimConfig config;
 
     // ---------------------------------------------------------------- 状态
 
@@ -93,9 +92,7 @@ public final class SandboxSim implements SimView, SimControl {
         if (size <= 0) {
             throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
         }
-        this.seed = seed;
-        this.size = size;
-        this.terrain = terrain == null ? SimTerrain.allLand() : terrain;
+        this.config = new SimConfig(seed, size, terrain);
         this.state.speed = 0;
         this.state.day = 0L;
         this.state.playerPolityId = 0;
@@ -103,7 +100,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 某格的地形肥力（{@link SimTerrain#foodYield} 的只读视图）：承载上限与 HUD 都按它换算。 */
     public double foodYieldAt(int x, int z) {
-        return terrain.foodYield(x, z);
+        return config.terrain().foodYield(x, z);
     }
 
     // ---------------------------------------------------------------- SimView
@@ -115,7 +112,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     @Override
     public int size() {
-        return size;
+        return config.size();
     }
 
     @Override
@@ -360,8 +357,8 @@ public final class SandboxSim implements SimView, SimControl {
         if (this.state.polities.get(polityId) == null) {
             throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
         }
-        if (x < 0 || z < 0 || x >= size || z >= size) {
-            throw new IllegalArgumentException("落点 " + x + "," + z + " 超出沙盘范围 0.." + (size - 1));
+        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
+            throw new IllegalArgumentException("落点 " + x + "," + z + " 超出沙盘范围 0.." + (config.size() - 1));
         }
         this.state.colonyTarget = new ColonyTarget(polityId, x, z, this.state.day);
     }
@@ -398,10 +395,10 @@ public final class SandboxSim implements SimView, SimControl {
      * 分城半径），所以「玩家点的地方」与「自动能找的地方」共用一条规则，不会出现两套口径。</p>
      */
     private String colonyRejectReason(City city, int x, int z) {
-        if (x < 0 || z < 0 || x >= size || z >= size) {
-            return "(" + x + "," + z + ") 超出沙盘 " + size + "×" + size;
+        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
+            return "(" + x + "," + z + ") 超出沙盘 " + config.size() + "×" + config.size();
         }
-        if (!terrain.isSettleable(x, z)) {
+        if (!config.terrain().isSettleable(x, z)) {
             return "(" + x + "," + z + ") 地形不可建城（水 / 坡太陡）";
         }
         if (tooCloseToOtherCity(x, z)) {
@@ -690,8 +687,8 @@ public final class SandboxSim implements SimView, SimControl {
         }
 
         for (SimStateRecord.CityRecord record : state.cities) {
-            int x = clamp(record.x(), 0, size - 1);
-            int z = clamp(record.z(), 0, size - 1);
+            int x = clamp(record.x(), 0, config.size() - 1);
+            int z = clamp(record.z(), 0, config.size() - 1);
             City city = new City(record.id(), record.polityId(), x, z, record.name(),
                     record.population(), record.food(), record.happiness(), record.tech(),
                     record.foundedDay());
@@ -1000,7 +997,7 @@ public final class SandboxSim implements SimView, SimControl {
         }
         // 坐标裁剪进棋盘：手改档写了 99999 也不该让分城去越界点上建城。
         this.state.colonyTarget = new ColonyTarget(state.colonyPolityId,
-                clamp(state.colonyX, 0, size - 1), clamp(state.colonyZ, 0, size - 1), state.colonySetDay);
+                clamp(state.colonyX, 0, config.size() - 1), clamp(state.colonyZ, 0, config.size() - 1), state.colonySetDay);
     }
 
     /** 把存档里的外交切片灌回 {@link #diplomacy}。ordinal 越界的条目直接丢（手改档不该炸整个存档）。 */
@@ -1091,7 +1088,7 @@ public final class SandboxSim implements SimView, SimControl {
         }
         SimStateRecord state = new SimStateRecord(
                 SimStateRecord.DATA_VERSION,
-                seed, this.state.day, this.state.speed, this.state.settleMinDistance, this.state.marchSpeed, this.state.techFoodThreshold, this.state.playerPolityId,
+                config.seed(), this.state.day, this.state.speed, this.state.settleMinDistance, this.state.marchSpeed, this.state.techFoodThreshold, this.state.playerPolityId,
                 this.state.nextCityId, this.state.nextArmyId, this.state.nextPolityId, polityRecords, cityRecords, armyRecords);
         exportDiplomacy(state);
         state.residents = residentRecords;
@@ -1516,7 +1513,7 @@ public final class SandboxSim implements SimView, SimControl {
             int serial = roster.size();
             int id = this.state.nextResidentId++;
             long born = Math.max(0L, this.state.day - (serial % 20));
-            roster.add(new Resident(id, cityId, ResidentNames.name(seed, cityId, serial),
+            roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, serial),
                     ResidentDuty.CITIZEN, born));
         }
     }
@@ -1533,7 +1530,7 @@ public final class SandboxSim implements SimView, SimControl {
         List<Resident> roster = this.state.residentsByCity.computeIfAbsent(cityId, id -> new ArrayList<>());
         for (int i = 0; i < count; i++) {
             int id = this.state.nextResidentId++;
-            roster.add(new Resident(id, cityId, ResidentNames.name(seed, cityId, id),
+            roster.add(new Resident(id, cityId, ResidentNames.name(config.seed(), cityId, id),
                     ResidentDuty.CITIZEN, this.state.day));
         }
         syncPopulation(cityId);
@@ -2012,7 +2009,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 这个世界 seed（{@code SimHost} 用它派生同存档一致的 seed）。 */
     public long seed() {
-        return seed;
+        return config.seed();
     }
 
     /**
@@ -2215,7 +2212,7 @@ public final class SandboxSim implements SimView, SimControl {
         int tierBefore = city.tier;
 
         // --- 粮食：产出 - 消耗，净结余进库存
-        double yield = terrain.foodYield(city.x, city.z);
+        double yield = config.terrain().foodYield(city.x, city.z);
         double perCapita = SimRules.FOOD_PER_CAPITA * yield;
         if (city.tech >= this.state.techFoodThreshold) {
             perCapita *= 1.0d + SimRules.TECH_FOOD_BONUS;
@@ -2403,7 +2400,7 @@ public final class SandboxSim implements SimView, SimControl {
         AllianceBonuses attackerBonuses = allianceBonusesOf(attackerPolity);
         AllianceBonuses defenderBonuses = allianceBonusesOf(defenderPolity);
 
-        Random rng = new Random(SimRules.mix(seed, this.state.day, target.x, target.z));
+        Random rng = new Random(SimRules.mix(config.seed(), this.state.day, target.x, target.z));
 
         double attackJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
         double defendJitter = 1.0d + (rng.nextDouble() * 2.0d - 1.0d) * SimRules.COMBAT_JITTER;
@@ -2569,7 +2566,7 @@ public final class SandboxSim implements SimView, SimControl {
             migrants = Math.min(migrants, Math.max(1, city.population - 1));
             removeResidents(city.id, migrants, "分城迁出");
             int newId = foundCityInternal(city.polityId, site[0], site[1], migrants,
-                    SimRules.cityName(seed, this.state.nextCityId), false);
+                    SimRules.cityName(config.seed(), this.state.nextCityId), false);
             City newCity = this.state.cities.get(newId);
             this.state.growthQueue.add(new CityGrowth(newId, 0, newCity.population, 0, newCity.tier));
             this.state.lastExpandDay.put(city.id, this.state.day);
@@ -2642,7 +2639,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     private boolean isSiteLegal(int x, int z) {
-        return x >= 0 && z >= 0 && x < size && z < size && terrain.isSettleable(x, z);
+        return x >= 0 && z >= 0 && x < config.size() && z < config.size() && config.terrain().isSettleable(x, z);
     }
 
     /** 城间距检查：与任何已有城（含被攻陷的）距离都 &ge; {@code settleMinDistance}。 */
@@ -2667,7 +2664,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 上限是为了让「自动分城」不会把整个棋盘铺满、也压住 tick 的耗时分母。
      */
     public int maxCities() {
-        return Math.max(16, (int) ((long) size * size / 8192L));
+        return Math.max(16, (int) ((long) config.size() * config.size() / 8192L));
     }
 
     // ---------------------------------------------------------------- ⑤ AI 外交
@@ -2743,7 +2740,7 @@ public final class SandboxSim implements SimView, SimControl {
                 }
                 this.state.stances.put(key, Stance.TENSION);
                 this.state.tensionSince.put(key, this.state.day);
-                long h = SimRules.mix(seed, this.state.day, a.id, b.id);
+                long h = SimRules.mix(config.seed(), this.state.day, a.id, b.id);
                 int delay = SimRules.AI_WAR_DELAY_MIN
                         + (int) Math.floorMod(h, SimRules.AI_WAR_DELAY_RANGE);
                 this.state.warDelay.put(key, delay);
@@ -3065,8 +3062,8 @@ public final class SandboxSim implements SimView, SimControl {
         if (polity == null) {
             throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
         }
-        if (x < 0 || z < 0 || x >= size || z >= size) {
-            throw new IllegalArgumentException("坐标 " + x + "," + z + " 超出沙盘范围 0.." + (size - 1));
+        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
+            throw new IllegalArgumentException("坐标 " + x + "," + z + " 超出沙盘范围 0.." + (config.size() - 1));
         }
         for (City existing : this.state.cities.values()) {
             if (existing.x == x && existing.z == z) {
@@ -3074,7 +3071,7 @@ public final class SandboxSim implements SimView, SimControl {
             }
         }
         if (enforceSpacing) {
-            if (!terrain.isSettleable(x, z)) {
+            if (!config.terrain().isSettleable(x, z)) {
                 throw new IllegalArgumentException("(" + x + "," + z + ") 不是可建城的地形（水 / 坡太陡）");
             }
             if (tooCloseToOtherCity(x, z)) {
@@ -3085,7 +3082,7 @@ public final class SandboxSim implements SimView, SimControl {
 
         int pop = Math.max(1, population);
         int id = this.state.nextCityId++;
-        String cityName = (name == null || name.isBlank()) ? SimRules.cityName(seed, id) : name;
+        String cityName = (name == null || name.isBlank()) ? SimRules.cityName(config.seed(), id) : name;
         City city = new City(id, polityId, x, z, cityName, pop,
                 pop * SimRules.START_FOOD_DAYS, HAPPINESS_START, 0, this.state.day);
         this.state.cities.put(id, city);
@@ -3621,7 +3618,7 @@ public final class SandboxSim implements SimView, SimControl {
 
         Snap(SandboxSim sim) {
             this.day = sim.state.day;
-            this.size = sim.size;
+            this.size = sim.config.size();
             this.speed = sim.state.speed;
             this.marchSpeed = sim.state.marchSpeed;
             this.nextTickInMillis = sim.nextTickInMillis();
