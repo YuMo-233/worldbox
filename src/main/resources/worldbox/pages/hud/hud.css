@@ -35,6 +35,85 @@
    固定值，也盖过后面 @media 里的保底值（预算优先，保底只兜「变量还没下发」的第一帧）。
    每个 var() 都带 fallback = 本文件原本的固定值，所以首帧不会因为预算没到而塌成 0 宽。 */
 
+
+/* ==================== 全局设计 token（Item 351 阶段③-1） ==================== */
+/* 设计语言唯一事实源：docs/ui/design-language.md §2（PR #172 合入 master）。
+   这里**只**放颜色 / 字号 / 间距 / 圆角 / 动效；状态条与上帝面板一律写 var(--wb-*)，
+   换主题只改这一段的值。命名 --wb-color-<角色>-<语义>：角色 ∈ {bg,text,accent,god,faction}，
+   后缀是语义（primary/warning/creation/…）不是颜色名。 */
+:root {
+    /* 背景三层：base 垫底、surface 面板、raised 最亮的可读层（文字落在 raised 上）。 */
+    --wb-color-bg-base: #EFE7D6;
+    --wb-color-bg-surface: #F7F1E3;
+    --wb-color-bg-raised: #FDFAF2;
+
+    /* 文字三级：primary/raised 14.71:1、secondary/raised 8.15:1（都过 AA）；
+       tertiary 只用于分隔与压暗态，不承载正文（3.94:1）。 */
+    --wb-color-text-primary: #2B2419;
+    --wb-color-text-secondary: #574B39;
+    --wb-color-text-tertiary: #8B7B63;
+
+    /* 语义色 6 个。点亮态一律「实色底 + 同族近白墨」，不做浅底深字的低对比配对。 */
+    --wb-color-accent-primary: #8A3E14;
+    --wb-color-accent-secondary: #2F5D50;
+    --wb-color-accent-success: #2F6B3A;
+    --wb-color-accent-warning: #8A5A00;
+    --wb-color-accent-danger: #A02020;
+    --wb-color-accent-info: #2C5C8A;
+
+    /* 上帝能力 6 色（神力分类）：能力格用它们做左侧色条，一眼看出这是哪一类权能。 */
+    --wb-color-god-creation: #9A6A00;
+    --wb-color-god-destruction: #A83A18;
+    --wb-color-god-life: #2F7A45;
+    --wb-color-god-death: #5A3A7A;
+    --wb-color-god-water: #2C6A8A;
+    --wb-color-god-fire: #B5541E;
+
+    /* 势力 8 色（后续 Item 用，先在此登记，免得各处再各自定色）。 */
+    --wb-color-faction-crimson: #A0342A;
+    --wb-color-faction-azure: #1F5C8A;
+    --wb-color-faction-verdant: #2F6B3A;
+    --wb-color-faction-ochre: #7A5A12;
+    --wb-color-faction-amethyst: #5A3A7A;
+    --wb-color-faction-teal: #146B6B;
+    --wb-color-faction-ember: #8A4A1E;
+    --wb-color-faction-rose: #8A2A5A;
+
+    /* 字号阶梯：11 非关键标签 / 12 hint / 13 正文下限 / 14 键值 / 16 面板标题
+       / 18 分区标题 / 28 大标题（衬体允许）。 */
+    --wb-font-xs: 11px;
+    --wb-font-sm: 12px;
+    --wb-font-body: 13px;
+    --wb-font-key: 14px;
+    --wb-font-title: 16px;
+    --wb-font-section: 18px;
+    --wb-font-display: 28px;
+
+    /* 行高：多行正文 1.5，单行（chip / 键值 / 按钮 / 标题）1.3。 */
+    --wb-lh-body: 1.5;
+    --wb-lh-tight: 1.3;
+
+    /* 间距 4 档 + 圆角 3 档。 */
+    --wb-space-1: 4px;
+    --wb-space-2: 8px;
+    --wb-space-3: 12px;
+    --wb-space-4: 16px;
+    --wb-space-5: 24px;
+    --wb-radius-sm: 6px;
+    --wb-radius-md: 10px;
+    --wb-radius-lg: 14px;
+
+    /* 动效 80–150ms、ease-out、不回弹；焦点环 2px 主色。 */
+    --wb-motion-fast: 90ms;
+    --wb-motion-base: 140ms;
+    --wb-ease: cubic-bezier(0.2, 0, 0, 1);
+    --wb-focus-ring: 2px solid var(--wb-color-accent-primary);
+
+    /* 浮层阴影（rgba 只允许出现在这一处定义点）。 */
+    --wb-shadow-raised: 0 1px 3px rgba(43, 36, 25, 0.22);
+    --wb-shadow-panel: 0 8px 24px rgba(43, 36, 25, 0.35);
+}
+
 html,
 body {
     margin: 0;
@@ -54,9 +133,10 @@ body.wb-body {
 .wb-ico {
     /* 高清 Twemoji 大图缩着画：这里不能开 image-rendering: pixelated，否则高清图会被
        当 16×16 块放大（item 113 / G242；像素化只属于地图上的精灵层）。尺寸跟 item 117
-       的「按原版控件锚定」表走：10px = 状态条 chip 的行高基准。 */
-    width: 10px;
-    height: 10px;
+       的「按原版控件锚定」表走。Item 351 把这档从 10px 抬到 14px：
+       高清 Twemoji 缩到 10px 时笔画糊在一起，14px 才认得出图标。 */
+    width: 14px;
+    height: 14px;
     flex: 0 0 auto;
 }
 
@@ -68,15 +148,17 @@ body.wb-body {
     left: 0;
     right: 0;
     top: 0;
-    height: 22px;
+    /* Item 351：22 → 24px。chip 是命中行（ControlBar 每帧读包围盒、按 id 派发），
+       24 是点击下限；控制条顺延到 26，两条带子各占各的。 */
+    height: 24px;
     box-sizing: border-box;
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    padding: 2px 4px 0 4px;
+    gap: var(--wb-space-1);
+    padding: 0 var(--wb-space-1);
     pointer-events: none;
     /* Item 295：状态条现在是 6 个 chip（Item 298 起），一行放不下时宁可各自收窄，
        也不许整排挤出视口左右边界。 */
@@ -88,17 +170,24 @@ body.wb-body {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 3px;
-    padding: 1px 4px;
-    background: rgba(9, 12, 20, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    gap: var(--wb-space-1);
+    padding: 0 var(--wb-space-1);
+    /* Item 351：黑底半透明 → 不透明 raised + 深墨字（14.71:1）；高 24px 才够手指。 */
+    height: 24px;
+    min-height: 24px;
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
     /* Item 295：6 个 chip 同排时可以收窄，不收窄就会顶出右边界 */
     min-width: 0;
     flex: 0 1 auto;
 }
 
 .wb-txt {
-    font-size: var(--wb-hud-font, 12px);
+    /* Item 351：正文下限 13px（设计语言 §3），不再随 --wb-hud-font 掉到 12。 */
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
     white-space: nowrap;
     min-width: 0;
     overflow: hidden;
@@ -106,7 +195,10 @@ body.wb-body {
 }
 
 .wb-num {
-    color: #ffd24a;
+    /* 键值（天数 / 倍速）：14px 起跳，暖棕橙与正文分开，仍过 AA（7.24:1）。 */
+    font-size: var(--wb-font-key);
+    font-weight: 600;
+    color: var(--wb-color-accent-primary);
 }
 
 /* ==================== 左 #panel（selection.html）/ 右 #selpanel（panel.html） ==================== */
@@ -885,13 +977,15 @@ body.form-hidden #selpanel {
    中间留缝，左右不会碰上。 */
 @media (max-width: 400px) {
     .wb-status {
+        /* Item 351：状态条定高 24、chip 撑满 24 —— 这里只收左右，不再加纵向 padding，
+           否则 chip 会被 24px 的条子切掉一条边。 */
         gap: 2px;
-        padding: 1px 2px 0 2px;
+        padding: 0 2px;
     }
 
     .wb-chip {
         gap: 2px;
-        padding: 0 3px;
+        padding: 0 2px;
     }
 
     .wb-panel,
@@ -1079,11 +1173,14 @@ body.form-hidden #selpanel {
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 3px 5px;
-    background: rgba(9, 12, 20, 0.80);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    gap: var(--wb-space-1);
+    padding: var(--wb-space-1) var(--wb-space-2);
+    /* Item 351：面板不再是一块黑玻璃，改成不透的 raised 羊皮纸。
+       文字落在 raised 上 14.71:1，压在 3D 世界上也读得出来。 */
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-md);
+    box-shadow: var(--wb-shadow-raised);
     /* 面板自己不吃鼠标事件：命中由 SandboxInputHandler 按 Java 缓存的包围盒自己算
        （AUI 平面文档在游戏里收不到元素事件，见 GodPanel 文件头）。 */
     pointer-events: none;
@@ -1106,28 +1203,34 @@ body.form-hidden #selpanel {
 
 .wb-god-btn {
     box-sizing: border-box;
-    min-width: 30px;
-    padding: 0 4px;
-    height: 12px;
+    /* Item 351：12 → 24px。这几个按钮（图层 / 名牌 / HUD / 折叠）都是可点的，
+       24 是点击下限；字号 8 → 13 正文下限。 */
+    min-width: 32px;
+    padding: 0 var(--wb-space-2);
+    height: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 8px;
-    color: #9fb0c4;
-    background: rgba(24, 30, 42, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
     white-space: nowrap;
     overflow: hidden;
-}
+    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);}
 
 .wb-god-btn.wb-selected {
-    color: #ffd24a;
-    border-color: #ffd24a;
+    color: var(--wb-color-accent-primary);
+    border-color: var(--wb-color-accent-primary);
+    font-weight: 600;
 }
 
 .wb-god-btn.wb-on {
-    color: #6fe08a;
-    border-color: #6fe08a;
+    color: var(--wb-color-accent-success);
+    border-color: var(--wb-color-accent-success);
+    font-weight: 600;
 }
 
 /* 图例只出名字与色块，行结构跟沙盘 HUD 那条图层 HUD 完全同口径（.wb-legend-* 类）。 */
@@ -1148,22 +1251,31 @@ body.form-hidden #selpanel {
 
 .wb-god-cat {
     box-sizing: border-box;
-    width: 40px;
-    height: 12px;
+    /* Item 351：40×12 → 44×24。分类 tab 是可点的，12 高只有点击下限的一半；
+       字号 9 → 13（正文下限），底从黑改成 surface，字的对比 8.15:1。 */
+    min-width: 44px;
+    padding: 0 var(--wb-space-2);
+    height: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: #9fb0c4;
-    background: rgba(24, 30, 42, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-secondary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
     white-space: nowrap;
     overflow: hidden;
+    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);
 }
 
+/* 当前分类：实心强调底 + 最亮的字（6.14:1），和未选中的描边态一眼分开。 */
 .wb-god-cat-on {
-    color: #ffd24a;
-    border-color: #ffd24a;
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-primary);
+    border-color: var(--wb-color-accent-primary);
+    font-weight: 600;
 }
 
 /* Item 313：笔刷档位三行（半径 / 强度 / 自定义）。按钮直接复用 .wb-god-btn 那套小方钮
@@ -1212,37 +1324,67 @@ body.form-hidden #selpanel {
     flex-direction: row;
     align-items: center;
     margin-left: 44px;
-    padding-left: 8px;
-    border-left: 1px solid rgba(255, 255, 255, 0.30);
+    padding-left: var(--wb-space-2);
+    border-left: 1px solid var(--wb-color-text-tertiary);
 }
 
 .wb-god-cell {
     box-sizing: border-box;
+    /* Item 351：18 → 28px。格子是可点的图标按钮，28 是图标按钮下限。 */
     width: 40px;
-    height: 18px;
+    height: 28px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: #eef3fa;
-    background: rgba(46, 54, 70, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.30);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    /* 左侧 3px 色条 = 这一类权能的神力色（6 个 --wb-color-god-* 之一，见下面 6 条修正类）。 */
+    border-left: 3px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
     white-space: nowrap;
     overflow: hidden;
+    transition: background var(--wb-motion-fast) var(--wb-ease);
 }
 
 /* 危险动作用暖一点的地色，一眼分得出来（核弹类在原版也集中在 Destruction tab，
    报告 §5.4「危险 power 别和主面板第一屏混在一起」——我们是分组的第二类，同理） */
 .wb-god-cell-danger {
-    background: rgba(96, 40, 34, 0.92);
-    border-color: rgba(255, 140, 120, 0.42);
+    background: var(--wb-color-bg-surface);
+    border-color: var(--wb-color-accent-danger);
+    border-left-color: var(--wb-color-accent-danger);
 }
 
 /* 置灰：没选中城时「扩张 / 进攻」不可用（服务端也会再拒一次，这里只是别让人白点） */
 .wb-god-cell-off {
-    background: rgba(70, 70, 70, 0.90);
-    color: #9fb0c4;
+    /* 置灰：没选中城时「扩张 / 进攻」不可用（服务端也会再拒一次）。
+       Item 351：压到 base 一档中性面 + 次要墨字，保留「不可点」的读感，不再是死黑。 */
+    background: var(--wb-color-bg-base);
+    color: var(--wb-color-text-secondary);
+}
+
+/* 6 个神力色（设计语言 §2 god 组）：能力格按「它属于哪一类权能」取色，
+   只改左侧色条 —— 格面统一 surface，图标与文字仍是主墨，对比度不受影响。
+   颜色值全部来自 :root 的 --wb-color-god-*，这里不出现任何字面色号。 */
+.wb-god-cell-creation {
+    border-left-color: var(--wb-color-god-creation);
+}
+.wb-god-cell-destruction {
+    border-left-color: var(--wb-color-god-destruction);
+}
+.wb-god-cell-life {
+    border-left-color: var(--wb-color-god-life);
+}
+.wb-god-cell-death {
+    border-left-color: var(--wb-color-god-death);
+}
+.wb-god-cell-water {
+    border-left-color: var(--wb-color-god-water);
+}
+.wb-god-cell-fire {
+    border-left-color: var(--wb-color-god-fire);
 }
 
 /* .wb-hidden 在文件里比 .wb-god-cell / .wb-god-cat 早、特指度相同（都是类选择器），
@@ -1274,24 +1416,27 @@ body.form-hidden #selpanel {
        会把「点失败为什么失败」截成半句。改成按内容折行、有上限宽度。 */
     min-width: 172px;
     max-width: 240px;
-    font-size: var(--wb-hud-font, 12px);
-    line-height: 1.22;
-    color: #9fb0c4;
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-body);
+    color: var(--wb-color-text-secondary);
     white-space: normal;
     overflow-wrap: anywhere;
 }
 
 /* 失败提醒（Java 挂 wb-bad，复用本文件里那条 !important 的红色） */
 .wb-god-msg.wb-bad {
-    color: #ff7777;
+    /* Item 351：危险实色 + 加粗，失败回话一眼是红的（仍是 AA）。 */
+    color: var(--wb-color-accent-danger);
+    font-weight: 600;
 }
 
 /* Item 295：点失败的那一格闪红（Java 挂 20 tick 后摘掉）。回话行说「哪错了」，
    这一格说「是它」—— 近景 9 格里只靠一行字认不出点的是哪一格。 */
 .wb-god-cell.wb-god-fail,
 .wb-god-slot.wb-god-fail {
-    background: rgba(150, 24, 24, 0.92);
-    border-color: #ff7777;
+    background: var(--wb-color-accent-danger);
+    border-color: var(--wb-color-accent-danger);
+    color: var(--wb-color-bg-raised);
 }
 
 /* Item 295：折叠态（点 #god-collapse）。小屏四块挤一起时先收起分类 + 能力格 + 图例，
@@ -1316,30 +1461,34 @@ body.form-hidden #selpanel {
 
 .wb-god-slot {
     box-sizing: border-box;
-    width: 20px;
-    height: 20px;
+    /* Item 351：20 → 28px（图标按钮下限）；9 格 + 8 道 1px 缝 = 260 宽。 */
+    width: 28px;
+    height: 28px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 9px;
-    color: #eef3fa;
-    background: rgba(46, 54, 70, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.30);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
     white-space: nowrap;
     overflow: hidden;
 }
 
 /* 当前选中那一格：金色描边（跟分类 tab 的选中态同一套语义） */
 .wb-god-slot-on {
-    color: #ffd24a;
-    border-color: #ffd24a;
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-primary);
+    border-color: var(--wb-color-accent-primary);
 }
 
 /* 空格（能力不足 9 种 / 顺序还没到 9 条）：压暗，别让它看起来可点 */
 .wb-god-slot-empty {
-    color: #6b7a8c;
-    background: rgba(24, 30, 42, 0.90);
+    color: var(--wb-color-text-tertiary);
+    background: var(--wb-color-bg-base);
+    border-color: var(--wb-color-text-tertiary);
 }
 
 /* ---------------------------------------------------------------- 地图图层（常驻一行 + 联盟图例） */
@@ -1440,13 +1589,15 @@ body.form-hidden #selpanel {
     left: 0;
     top: 0;
     box-sizing: border-box;
-    padding: 1px 4px;
-    font-size: 9px;
-    line-height: 12px;
-    color: #eef3fa;
-    background: rgba(9, 12, 20, 0.92);
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
+    /* Item 351：悬停名 9 → 13px，黑底 → 不透明 raised（面板外单独一层，也得读得清）。 */
+    padding: var(--wb-space-1) var(--wb-space-2);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
+    box-shadow: var(--wb-shadow-raised);
     white-space: nowrap;
     pointer-events: none;
 }
@@ -1460,11 +1611,14 @@ body.form-hidden #selpanel {
    淡出靠 Java 每 tick 写的 opacity（1 → 0，2 秒），到 0 直接挂 wb-hidden 省掉排版。 */
 .wb-god-name {
     box-sizing: border-box;
-    width: 188px;
-    height: 12px;
-    font-size: 9px;
-    line-height: 12px;
-    color: #ffffff;
+    /* Item 351：快捷栏长到 260 宽，名字条同步；9 → 13px。 */
+    width: 260px;
+    height: 20px;
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-bg-raised);
+    background: var(--wb-color-accent-primary);
+    border-radius: var(--wb-radius-sm);
     text-align: center;
     white-space: nowrap;
     overflow: hidden;
@@ -1478,9 +1632,9 @@ body.form-hidden #selpanel {
    外观只做“浮起来”这一件事（底色更实、外阴影），落点仍由 GodPanel 算（居中 + 边缘钳制），
    这里写位置就会和 Java 抢同一件事。 */
 .wb-god-detail {
-    background: rgba(9, 12, 20, 0.94);
-    border-color: rgba(255, 255, 255, 0.28);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    background: var(--wb-color-bg-raised);
+    border-color: var(--wb-color-text-tertiary);
+    box-shadow: var(--wb-shadow-panel);
 }
 
 /* 详情面板里 12 个格全露：.wb-god-grid 是一行不换行的 flex，12 格会拉到 536px 宽。
@@ -1638,11 +1792,12 @@ body.wb-small-view .wb-god-legend {
 .wb-ctl {
     position: fixed;
     left: 6px;
-    top: 24px;
+    /* Item 351：状态条长到 24，控制条顺延到 26；24 高按钮底边 50 = #panel 顶边。 */
+    top: 26px;
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 4px;
+    gap: var(--wb-space-1);
     pointer-events: none;
 }
 
@@ -1652,26 +1807,31 @@ body.wb-small-view .wb-god-legend {
     align-items: center;
     justify-content: center;
     /* 真人的鼠标要瞄得住：格子 30×20（旧版 21×12，注入坐标能打中、手点很难）。 */
-    min-width: 30px;
-    height: 20px;
-    padding: 0 6px;
-    font-size: 11px;
-    color: #dfe7ef;
-    background: rgba(9, 12, 20, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.20);
+    /* Item 351：20 → 24px（原高低于点击下限）；字号 11 → 14 键值档。 */
+    min-width: 32px;
+    height: 24px;
+    padding: 0 var(--wb-space-2);
+    font-size: var(--wb-font-key);
+    line-height: var(--wb-lh-tight);
+    color: var(--wb-color-text-primary);
+    background: var(--wb-color-bg-raised);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
+    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);
 }
 
 /* 当前速度那一档点亮，跟「这局按的是哪一档」对得上 */
 .wb-ctl-on {
-    background: rgba(0, 140, 60, 0.90);
-    border-color: rgba(150, 255, 190, 0.85);
-    color: #ffffff;
+    /* 成功实色 + 近白墨（6.14:1）；半透明绿压在亮绿地表上读不出来。 */
+    background: var(--wb-color-accent-success);
+    border-color: var(--wb-color-accent-success);
+    color: var(--wb-color-bg-raised);
 }
 
 /* 跳年跟改速度不是一类操作，用暖色边区分一下 */
 .wb-ctl-year {
-    border-color: rgba(255, 210, 130, 0.55);
-    color: #ffd98a;
+    border-color: var(--wb-color-accent-warning);
+    color: var(--wb-color-accent-warning);
 }
 
 /* 只读文字也垫一层底：沙盘地表是亮绿色，11px 灰字直接压上去读不出来。 */
@@ -1679,13 +1839,15 @@ body.wb-small-view .wb-god-legend {
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    height: 20px;
-    padding: 0 6px;
-    font-size: 11px;
-    color: #cfdae6;
-    background: rgba(9, 12, 20, 0.62);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    margin-left: 6px;
+    /* Item 351：与按钮同排 24 高，只读信息用 13px 正文档。 */
+    height: 24px;
+    padding: 0 var(--wb-space-2);
+    font-size: var(--wb-font-body);
+    color: var(--wb-color-text-secondary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
+    margin-left: var(--wb-space-2);
     white-space: nowrap;
 }
 
@@ -1694,21 +1856,24 @@ body.wb-small-view .wb-god-legend {
     box-sizing: border-box;
     display: flex;
     align-items: center;
-    height: 20px;
-    padding: 0 6px;
-    font-size: 11px;
-    color: #9fb0c4;
-    background: rgba(9, 12, 20, 0.55);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    margin-left: 6px;
+    height: 24px;
+    padding: 0 var(--wb-space-2);
+    /* hint 允许 12px（设计语言 §3：12 = hint 一档）。 */
+    font-size: var(--wb-font-sm);
+    color: var(--wb-color-text-secondary);
+    background: var(--wb-color-bg-surface);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
+    margin-left: var(--wb-space-2);
     white-space: nowrap;
 }
 
 /* 矮屏（逻辑高 < 300）字号已经够小，只把控制条往上提一档，别压到日志区 */
 @media (max-height: 299px) {
     .wb-ctl {
-        top: 24px;
-        gap: 3px;
+        /* Item 351：状态条 24 高，控制条顺延到 26（矮屏也一样，否则压住 chip）。 */
+        top: 26px;
+        gap: var(--wb-space-1);
     }
 }
 
