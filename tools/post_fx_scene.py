@@ -107,19 +107,27 @@ def main():
     br.pcmd('worldbox sim march 32')
     br.speed0()
     cities_now, _ = g.read_city_list(br)
+    # 只有宣战方那一国的城能出兵（sim attack 要求两国已开战）；先看宣战国自己的城，再退到全部
+    own = [c for c in cities_now if c.get('pid') == anchor.get('pid')]
+    pool = own or cities_now
+    log('宣战国 pid=%s 的城：%s', anchor.get('pid'),
+        ', '.join('#%d 兵%d' % (c['cid'], c.get('troops', 0)) for c in pool))
     attacker = None
-    for c in sorted(cities_now, key=lambda c: -c.get('troops', 0)):
+    last_res = None
+    for c in sorted(pool, key=lambda c: -c.get('troops', 0)):
         if c['cid'] == front['cid'] or c.get('troops', 0) < 5:
             continue
-        br.pcmd('worldbox sim attack %d %d' % (c['cid'], front['cid']))
+        last_res = br.pcmd('worldbox sim attack %d %d' % (c['cid'], front['cid']))
         br.speed0()
         time.sleep(0.6)
         _, rec = br.view_war()
+        log('城 #%d 人口%d 兵%d 出兵：line=%s 回执=%s', c['cid'], c.get('pop', 0),
+            c.get('troops', 0), rec.get('line'), json.dumps(last_res, ensure_ascii=False)[:200])
         if rec.get('line', 0) >= 1:
             attacker = c
             break
     if attacker is None:
-        raise SystemExit('所有城都出不了兵，拍不了交战帧')
+        raise SystemExit('所有城都出不了兵，拍不了交战帧：%s' % json.dumps(last_res, ensure_ascii=False)[:300])
     log('攻方：城 #%d 兵%d → 前线城 #%d', attacker['cid'], attacker.get('troops', 0), front['cid'])
 
     log('== 4) 逐天推进，打仗就立刻连拍候选帧（闪白 300ms，取最亮的）')
