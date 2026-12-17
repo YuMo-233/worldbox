@@ -707,8 +707,8 @@ public class CityBuildGameTest {
     /**
      * Item 372 P2：建城总量对得上「建造器账本」（{@code /worldbox build status} 读的那份 Stats）。
      *
-     * <p>铺完一座 tier2 城后：队列清零、单 tick 铺块不超上限、世界里逐格与最终规划一致，
-     * 且「规划总量 = 账本已铺 + 让出格」「本用例铺进世界的格数 = 账本已铺增量」。</p>
+     * <p>铺完一座 tier2 城后：队列清零、单 tick 铺块不超上限，且账本精确记平：
+     * 账本已铺 + 让出格 + 失败格 = 规划格 + 双格植物伙伴格；build status 的已规划总量 = 逐城 plan.blockCount() 合计。</p>
      */
     @GameTest(template = "empty", timeoutTicks = 2400)
     public static void city_build_total_matches_status_ledger(GameTestHelper helper) {
@@ -752,10 +752,19 @@ public class CityBuildGameTest {
                     exactState++;
                 }
             }
-            LOGGER.info("[worldbox-gametest] 建城账本对账：城#{} 规划{}格 = 账本已铺{}格 + 失败{}格 + 让出{}格（差{}格）；"
+            // 双格植物伙伴：换掉一株高草/大花时，另一半也照原样记进账本（记成 air），
+            // 但这一格不在 plan.blocks() 里 —— 所以账本已铺会比规划多出伙伴那几格。
+            int partners = 0;
+            for (long key : CityBuilder.originalOf(server, cityId).keySet()) {
+                if (!finalPlan.blocks().containsKey(key)) {
+                    partners++;
+                }
+            }
+            LOGGER.info("[worldbox-gametest] 建城账本对账：城#{} 规划{}格 = 账本已铺{}格 - 双格植物伙伴{}格 + 让出{}格 + 失败{}格（差{}格）；"
                             + "世界同方块{}格 / 状态全同{}格；build status 口径 已规划{}格（含别的城） 排队{}格 跟踪{}城 "
                             + "单tick{}格/上限{}格",
-                    cityId, planned, placed, failures, overlapped, planned - placed - failures - overlapped,
+                    cityId, planned, placed, partners, overlapped, failures,
+                    placed + overlapped + failures - planned - partners,
                     sameBlock, exactState, st.plannedBlocks(), st.queued(), st.trackedCities(),
                     st.lastTickApplied(), CityBuilder.MAX_BLOCKS_PER_TICK);
             helper.assertTrue(st.queued() == 0, "铺完后队列还剩 " + st.queued() + " 格");
@@ -764,9 +773,10 @@ public class CityBuildGameTest {
             helper.assertTrue(st.trackedCities() >= 1, "账本里一座城都没跟踪");
             helper.assertTrue(st.plannedBlocks() >= planned,
                     "账本已规划总量 " + st.plannedBlocks() + " < 这座城的规划 " + planned + " 格");
-            helper.assertTrue(placed + failures + overlapped >= planned,
-                    "账本对不上：已铺 " + placed + " + 失败 " + failures + " + 让出 " + overlapped
-                            + " < 规划 " + planned + " 格");
+            // 账实相符（等式，不是下限）：规划 - 让给别人的 - 落笔失败的 + 双格植物伙伴 = 账本已铺。
+            helper.assertTrue(placed + overlapped + failures == planned + partners,
+                    "账本对不上：已铺 " + placed + " + 让出 " + overlapped + " + 失败 " + failures
+                            + " ≠ 规划 " + planned + " + 双格植物伙伴 " + partners);
             // 世界逐格 vs 账本只作读数：别的城重规划 / 重力 / 植物更新都会让已铺格变化，
             // 硬断言会假红。真判据是「建城总量 = build status 账本口径」。
             BuildGrowth.Report gr = CityBuilder.growthReport(server);
