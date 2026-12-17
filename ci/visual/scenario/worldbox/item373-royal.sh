@@ -57,15 +57,18 @@ shot() { vb_shot "$1" >/dev/null && note "  图 $1 ($(wc -c <"$1" 2>/dev/null ||
 
 # 刷 `sim city list` 到指定文件（取日志尾部这次输出的 n 行）
 refresh_cities() {
-    local out="$1" n="${2:-0}" before cur i
+    # 只取本次 sim city list 新追加的若干行：城数会随 AI 建城/易主变化，不能写死开局那 4 行
+    local out="$1" before cur prev
     before=$(count_log '\[worldbox\] sim city: #')
     vb_server_cmd '/worldbox sim city list' >/dev/null
-    for ((i = 0; i < 40; i++)); do
+    prev=$before
+    for ((i = 0; i < 80; i++)); do
         cur=$(count_log '\[worldbox\] sim city: #')
-        [ "$cur" -ge $((before + n)) ] && break
+        if [ "$cur" -gt "$before" ] && [ "$cur" -eq "$prev" ]; then break; fi
+        prev=$cur
         sleep 0.25
     done
-    log_text | grep -a '\[worldbox\] sim city: #' | tail -n "$n" | sed 's/^.*sim city: //' >"$out"
+    log_text | grep -a '\[worldbox\] sim city: #' | tail -n +$((before + 1)) | sed 's/^.*sim city: //' >"$out"
 }
 
 OUT_ABS="$(cd "$OUT" && pwd)"
