@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -686,7 +687,8 @@ public final class CreatureLedger {
         if (raidEnabled && day >= raidMinDay && intervalPassed) {
             City target = raidTarget(sim);
             if (target != null && activeRaid() == null) {
-                startRaid(sim, target.id, SimRules.CREATURE_RAID_SIZE);
+                // 自动触发先预警：报「强盗要来」，队伍 WARN_DAYS 天后才上场（见 #advanceRaid）。
+                warnRaid(sim, target.id, SimRules.CREATURE_RAID_SIZE);
             }
         }
         for (CreatureRaid raid : raids) {
@@ -697,17 +699,34 @@ public final class CreatureLedger {
         }
     }
 
-    /** 目标城：人口最多的那座（同人口取编号小的），结果是确定的。 */
+    /**
+     * 目标城：<b>轮换</b>着来 —— 取「上一场袭城的目标城之后的那座」（按城编号，到末尾绕回开头）。
+     *
+     * <p>原来固定挑人口最多的那座，结果每场袭城都打同一座城：别的城一辈子挨不到抢，
+     * 玩家看两次也就知道强盗只往那一座去。轮换之后连着几场袭城不重复，但仍然只在<b>还有人的城</b>
+     * 里挑（空城没人可抢）。按编号排序是为了不吃 {@code cities()} 的遍历顺序，同种子两遍跑出同一个结果。</p>
+     */
     private City raidTarget(SandboxSim sim) {
-        City best = null;
+        List<City> candidates = new ArrayList<>();
         for (City city : sim.cities()) {
-            if (best == null
-                    || city.population > best.population
-                    || (city.population == best.population && city.id < best.id)) {
-                best = city;
+            if (city.population > 0) {
+                candidates.add(city);
             }
         }
-        return best;
+        if (candidates.isEmpty()) {
+            return null;
+        }
+        candidates.sort(Comparator.comparingInt((City city) -> city.id));
+        int lastTargetId = raids.isEmpty()
+                ? Integer.MIN_VALUE
+                : raids.get(raids.size() - 1).targetCityId;
+        for (City city : candidates) {
+            if (city.id > lastTargetId) {
+                return city;
+            }
+        }
+        // 上一场打的是编号最大的那座：绕回编号最小的。
+        return candidates.get(0);
     }
 
     /** 正在打（未结束）的那一场；没有返回 {@code null}。 */
@@ -739,6 +758,43 @@ public final class CreatureLedger {
             return null;
         }
         CreatureRaid raid = new CreatureRaid(nextRaidId++, cityId, sim.day(), size);
+        int spawned = spawnBandits(sim, raid, city, size);
+        raid.remaining = spawned;
+        if (spawned <= 0) {
+            return null;
+        }
+        raids.add(raid);
+        lastRaidDay = sim.day();
+        sim.emitRaidStarted(raid, city);
+        return raid;
+    }
+
+    /**
+     * 预警一次袭城：先记一笔「强盗要来」，队伍 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天后
+     * 才从棋盘边缘出现（队伍真正上路时才发 {@code RAID_STARTED}）。
+     *
+     * <p>自动触发器走这条；{@code /worldbox sim creatures raid <cityId>} 那种调试口子仍走
+     * {@link #startRaid}（立刻出兵）—— 调试时不该还要再等几天。</p>
+     *
+     * @return 新建的袭城记录（阶段 {@code MUSTERING}）；城不存在或人数为 0 时返回 {@code null}
+     */
+    public CreatureRaid warnRaid(SimControl ctl, int cityId, int size) {
+        SandboxSim sim = (SandboxSim) ctl;
+        City city = sim.city(cityId);
+        if (city == null || size <= 0) {
+            return null;
+        }
+        // 预警期 remaining 记「要来的人数」：预警事件得报得出规模。
+        CreatureRaid raid = new CreatureRaid(nextRaidId++, cityId, sim.day(), size);
+        raid.stage = CreatureRaid.RaidStage.MUSTERING;
+        raids.add(raid);
+        lastRaidDay = sim.day();
+        sim.emitRaidWarned(raid, city);
+        return raid;
+    }
+
+    /** 从棋盘边缘放 {@code size} 个强盗上路，返回真正放进去几个（名册满时会少于 {@code size}）。 */
+    private int spawnBandits(SandboxSim sim, CreatureRaid raid, City city, int size) {
         double[] entry = edgeEntryPoint(sim, city);
         int spawned = 0;
         for (int i = 0; i < size; i++) {
@@ -755,14 +811,7 @@ public final class CreatureLedger {
             bandit.targetCityId = city.id;
             spawned++;
         }
-        raid.remaining = spawned;
-        if (spawned <= 0) {
-            return null;
-        }
-        raids.add(raid);
-        lastRaidDay = sim.day();
-        sim.emitRaidStarted(raid, city);
-        return raid;
+        return spawned;
     }
 
     /** 强盗的入场点：从棋盘中心穿过目标城的方向，打到棋盘边缘那一点（「从边缘生成」）。 */
@@ -791,6 +840,24 @@ public final class CreatureLedger {
             finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, null);
             return;
         }
+        // 预警期：天数没到就只在城里干等，路上一个强盗都没有。
+        if (raid.stage == CreatureRaid.RaidStage.MUSTERING) {
+            if (sim.day() - raid.startDay < SimRules.CREATURE_RAID_WARN_DAYS) {
+                return;
+            }
+            int spawned = spawnBandits(sim, raid, city, raid.remaining);
+            if (spawned <= 0) {
+                // 名册满了：预警不作废，明天再试。
+                return;
+            }
+            raid.stage = CreatureRaid.RaidStage.APPROACH;
+            raid.remaining = spawned;
+            sim.emitRaidStarted(raid, city);
+            return;
+        }
+        // 「被抢」按开打之前城里有几个兵判，别拿被砍完剩下的兵去比：那样守军越打越少，
+        // 每一场最后都得算被抢。
+        int defenders = city.troops;
         int alive = 0;
         boolean atGate = false;
         for (Creature creature : byId.values()) {
@@ -852,7 +919,13 @@ public final class CreatureLedger {
         raid.remaining = left;
         if (left <= 0) {
             finishRaid(sim, raid, CreatureRaid.RaidOutcome.REPELLED, city);
-        } else if (city.population <= 1 && city.troops <= 0) {
+        } else if (left >= defenders + SimRules.CREATURE_RAID_SACK_ADVANTAGE) {
+            // 强盗比守军多：城守不住 —— 守军被清空、城被抢（不换旗）。
+            // 走名册入口一个个把兵杀干净：人口和驻军都真的掉，不只是打一行字。
+            int cleared = 0;
+            while (cleared < defenders && sim.killSoldier(city.id) != null) {
+                cleared++;
+            }
             finishRaid(sim, raid, CreatureRaid.RaidOutcome.SACKED, city);
         }
     }

@@ -45,6 +45,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_CREATURE_KILLED_RESIDENT = "worldbox.log.creature_killed_resident";
     /** ADR 0024：袭城开始，params 依次是城名、强盗队规模。 */
     public static final String KEY_RAID_STARTED = "worldbox.log.raid_started";
+    /** ADR 0024：袭城预警，params 依次是城名、还有几天到。 */
+    public static final String KEY_RAID_WARNED = "worldbox.log.raid_warned";
     /** ADR 0024：袭城结束，params 依次是城名、结果。 */
     public static final String KEY_RAID_ENDED = "worldbox.log.raid_ended";
     /** ADR 0024：补种，params 依次是物种名、头数。 */
@@ -75,6 +77,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case CREATURE_KILLED_RESIDENT -> KEY_CREATURE_KILLED_RESIDENT;
             case RAID_STARTED -> KEY_RAID_STARTED;
             case RAID_ENDED -> KEY_RAID_ENDED;
+            case RAID_WARNED -> KEY_RAID_WARNED;
             case CREATURE_SPAWNED -> KEY_CREATURE_SPAWNED;
         };
     }

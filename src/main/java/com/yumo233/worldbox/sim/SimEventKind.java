@@ -36,5 +36,7 @@ public enum SimEventKind {
     /** 强盗袭城结束（带结果：击退 / 被抢）。 */
     RAID_ENDED,
     /** 补种出新野兽（低频，同一天合并成一条，不刷屏）。 */
-    CREATURE_SPAWNED
+    CREATURE_SPAWNED,
+    /** 强盗袭城预警：城被点了名，队伍还在路上（还没到城下）。 */
+    RAID_WARNED
 }

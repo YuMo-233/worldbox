@@ -7,8 +7,11 @@ package com.yumo233.worldbox.sim;
  * {@code battleHistory}、不触发 {@code captureCity}、不改 {@code City.polityId}、**不产生 Battle**。
  * 它只记「打谁、还剩几个人、走到哪一步、结果如何」，结算走的是野兽那条最小伤害路径。</p>
  *
- * <p>阶段推进：{@code APPROACH}（从棋盘边缘行军）→ {@code ENGAGED}（抵达城下，与驻军交战）→
- * {@code OVER}（结束，看 {@link #outcome}）。</p>
+* <p>阶段推进：{@code APPROACH}（从棋盘边缘行军）→ {@code ENGAGED}（抵达城下，与驻军交战）→
+* {@code OVER}（结束，看 {@link #outcome}）。</p>
+ *
+ * <p>自动触发的袭城前面还有一段 {@code MUSTERING}（预警）：先把城点了名、报一条事件，
+ * 过了 {@link SimRules#CREATURE_RAID_WARN_DAYS} 天队伍才真的从边缘上路。</p>
  */
 public final class CreatureRaid {
 
@@ -20,6 +23,13 @@ public final class CreatureRaid {
         ENGAGED,
         /** 结束（击退或被抢）。 */
         OVER;
+
+        /**
+         * 预警中：城已经被点了名，队伍还没上路（场上一个强盗都没有）。
+         *
+         * <p>与其它阶段不同：这一阶段的 {@link #remaining} 记的是「要来的人数」，不是「还剩的人数」。</p>
+         */
+        MUSTERING;
 
         static RaidStage fromOrdinal(int ordinal) {
             RaidStage[] values = values();
@@ -70,6 +80,11 @@ public final class CreatureRaid {
     /** 结束了吗。 */
     public boolean over() {
         return stage == RaidStage.OVER;
+    }
+
+    /** 还在预警期吗（城被点了名，队伍还没到）。 */
+    public boolean mustering() {
+        return stage == RaidStage.MUSTERING;
     }
 
     /** 诊断用的一行。 */
