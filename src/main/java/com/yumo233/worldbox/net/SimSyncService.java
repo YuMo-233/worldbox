@@ -17,12 +17,8 @@ import com.yumo233.worldbox.game.GameSavedData;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.god.GodPermissions;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
-import com.yumo233.worldbox.sim.Creature;
-import com.yumo233.worldbox.sim.CreatureLedger;
 import com.yumo233.worldbox.sim.CreatureSpecies;
-import com.yumo233.worldbox.sim.Resident;
-import com.yumo233.worldbox.sim.ResidentPlacement;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.SimView;
 
@@ -250,7 +246,7 @@ public final class SimSyncService {
         }
         Settings st = settings(server, player);
         normalizeSelection(view, st);
-        SandboxSim live = SimHost.get(server);
+        SimControl live = SimHost.control(server);
         List<SimSnapshot.ResidentInfo> residents = live == null
                 ? List.of()
                 : activeResidentInfos(live, sandboxPlayers(server));
@@ -277,57 +273,53 @@ public final class SimSyncService {
     }
 
     /**
-     * 活跃居民 = 沙盘里每个玩家周围 {@link SandboxSim#ACTIVE_RADIUS} 格的<b>并集</b>，
+     * 活跃居民 = 沙盘里每个玩家周围 {@link SimControl#ACTIVE_RADIUS} 格的<b>并集</b>，
      * 最多 {@link SimSnapshot#MAX_RESIDENTS_IN_SNAPSHOT} 个；没有玩家就是空表（不退化成全图全量）。
      *
-     * <p>坐标用 {@link ResidentPlacement} 从城中心撒出来的固定点，同一天读几次都一样，
+     * <p>坐标由模拟核心按居民编号从城中心撒出来的固定点，同一天读几次都一样，
      * 快照因此不会每帧抖动。</p>
      */
     /**
      * 野兽位置（v12）：<b>整张棋盘一份</b>，与玩家距离无关 —— 实体只在玩家周围实体化，
      * 远处活物客户端看不到。用一个足够大的圆把整张表收进来，上限 {@link SimSnapshot#MAX_CREATURES_IN_SNAPSHOT}。
      */
-    private static List<SimSnapshot.CreatureInfo> activeCreatureInfos(SandboxSim sim) {
+    private static List<SimSnapshot.CreatureInfo> activeCreatureInfos(SimControl sim) {
         if (sim == null) {
             return List.of();
         }
         // 快照只给客户端画羊和狼：先筛物种，再让名额生效（强盗是袭城生成的，不算常驻种群）
-        List<CreatureLedger.CreatureSpot> spots = sim.creatures().activeSpots(
-                List.of(new SandboxSim.Spot(0.0d, 0.0d)), Double.MAX_VALUE,
-                SimSnapshot.MAX_CREATURES_IN_SNAPSHOT,
-                creature -> creature.species == CreatureSpecies.SHEEP
-                        || creature.species == CreatureSpecies.WOLF);
+        List<SimControl.CreaturePin> spots = sim.creaturePins(
+                species -> species == CreatureSpecies.SHEEP || species == CreatureSpecies.WOLF,
+                0.0d, 0.0d, Double.MAX_VALUE, SimSnapshot.MAX_CREATURES_IN_SNAPSHOT);
         if (spots.isEmpty()) {
             return List.of();
         }
         List<SimSnapshot.CreatureInfo> out = new ArrayList<>(spots.size());
-        for (CreatureLedger.CreatureSpot spot : spots) {
-            Creature creature = spot.creature();
-            out.add(new SimSnapshot.CreatureInfo(creature.species == CreatureSpecies.WOLF,
+        for (SimControl.CreaturePin spot : spots) {
+            out.add(new SimSnapshot.CreatureInfo(spot.species() == CreatureSpecies.WOLF,
                     (float) spot.x(), (float) spot.z()));
         }
         return List.copyOf(out);
     }
 
-    private static List<SimSnapshot.ResidentInfo> activeResidentInfos(SandboxSim sim, List<ServerPlayer> players) {
+    private static List<SimSnapshot.ResidentInfo> activeResidentInfos(SimControl sim, List<ServerPlayer> players) {
         if (players.isEmpty()) {
             return List.of();
         }
-        List<SandboxSim.Spot> centers = new ArrayList<>(players.size());
+        List<SimControl.Point> centers = new ArrayList<>(players.size());
         for (ServerPlayer player : players) {
-            centers.add(new SandboxSim.Spot(player.getX(), player.getZ()));
+            centers.add(new SimControl.Point(player.getX(), player.getZ()));
         }
-        List<SandboxSim.ResidentSpot> spots = sim.activeResidentSpots(centers,
-                SandboxSim.ACTIVE_RADIUS, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT);
+        List<SimControl.ResidentPin> spots = sim.activeResidentPins(centers,
+                SimControl.ACTIVE_RADIUS, SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT);
         spots = withBoardSample(sim, spots);
         if (spots.isEmpty()) {
             return List.of();
         }
         List<SimSnapshot.ResidentInfo> out = new ArrayList<>(spots.size());
-        for (SandboxSim.ResidentSpot spot : spots) {
-            Resident resident = spot.resident();
-            out.add(new SimSnapshot.ResidentInfo(resident.id, resident.cityId,
-                    (byte) resident.duty.ordinal(), (float) spot.x(), (float) spot.z()));
+        for (SimControl.ResidentPin spot : spots) {
+            out.add(new SimSnapshot.ResidentInfo(spot.residentId(), spot.cityId(),
+                    (byte) spot.duty().ordinal(), (float) spot.x(), (float) spot.z()));
         }
         return List.copyOf(out);
     }
@@ -340,28 +332,28 @@ public final class SimSyncService {
      * 补齐只在<b>名额还有剩</b>时发生：近景段活跃集本来就占满 {@link SimSnapshot#MAX_RESIDENTS_IN_SNAPSHOT}，
      * 这段一个都不加，近景口径（活跃 / 近景 / 纸片 / 跳过）与之前逐字一致。</p>
      */
-    private static List<SandboxSim.ResidentSpot> withBoardSample(SandboxSim sim,
-                                                                 List<SandboxSim.ResidentSpot> spots) {
+    private static List<SimControl.ResidentPin> withBoardSample(SimControl sim,
+                                                                List<SimControl.ResidentPin> spots) {
         int budget = SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT - spots.size();
         if (budget <= 0) {
             return spots;
         }
         Set<Integer> known = new HashSet<>(spots.size() * 2);
-        for (SandboxSim.ResidentSpot spot : spots) {
-            known.add(spot.resident().id);
+        for (SimControl.ResidentPin spot : spots) {
+            known.add(spot.residentId());
         }
-        List<SandboxSim.ResidentSpot> sample =
-                sim.boardResidentSpots(SimSnapshot.BOARD_SAMPLE_PER_CITY, budget + known.size());
+        List<SimControl.ResidentPin> sample =
+                sim.boardResidentPins(SimSnapshot.BOARD_SAMPLE_PER_CITY, budget + known.size());
         if (sample.isEmpty()) {
             return spots;
         }
-        List<SandboxSim.ResidentSpot> merged = new ArrayList<>(spots.size() + budget);
+        List<SimControl.ResidentPin> merged = new ArrayList<>(spots.size() + budget);
         merged.addAll(spots);
-        for (SandboxSim.ResidentSpot spot : sample) {
+        for (SimControl.ResidentPin spot : sample) {
             if (merged.size() >= SimSnapshot.MAX_RESIDENTS_IN_SNAPSHOT) {
                 break;
             }
-            if (known.add(spot.resident().id)) {
+            if (known.add(spot.residentId())) {
                 merged.add(spot);
             }
         }
@@ -389,7 +381,7 @@ public final class SimSyncService {
             return;
         }
         state.store.normalizeAll(view);
-        SandboxSim live = SimHost.get(server);
+        SimControl live = SimHost.control(server);
         List<SimSnapshot.ResidentInfo> residents = live == null
                 ? List.of()
                 : activeResidentInfos(live, players);
@@ -480,7 +472,7 @@ public final class SimSyncService {
      * @return 这次组装出来的世界快照；没组装返回 {@code null}
      */
     public static SimSnapshot tick(MinecraftServer server, long nowMillis) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             return null;
         }
@@ -494,14 +486,14 @@ public final class SimSyncService {
      */
     public static SimSnapshot tickWithPlayers(MinecraftServer server, long nowMillis,
                                               List<ServerPlayer> players) {
-        SandboxSim sim = SimHost.get(server);
+        SimControl sim = SimHost.control(server);
         if (sim == null) {
             return null;
         }
         return sync(server, sim, nowMillis, players);
     }
 
-    private static SimSnapshot sync(MinecraftServer server, SandboxSim sim, long nowMillis,
+    private static SimSnapshot sync(MinecraftServer server, SimControl sim, long nowMillis,
                                     List<ServerPlayer> players) {
         // 先判有无沙盘玩家：没人在线就不碰快照组装（连深拷贝都不做）
         if (players == null || players.isEmpty()) {
