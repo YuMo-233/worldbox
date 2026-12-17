@@ -1,5 +1,9 @@
 package com.yumo233.worldbox.sim;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Random;
+
 /**
  * 军队结算（ADR 0028 S6）：行军、遭遇、战斗结算、攻城与伤亡结算。
  */
