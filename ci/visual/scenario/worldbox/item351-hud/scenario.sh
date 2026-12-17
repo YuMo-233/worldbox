@@ -200,7 +200,7 @@ CELL_BOX=$(python3 "$AUI_PY" borderbox "#god-cell-sculpt-raise" 2>/dev/null)
 read -r gx gy gw gh <<<"${GOD_BOX:-6 380 240 96}"
 crop "02-god-panel.png" "02b-god-panel-closeup.png" "$((gx - 4))" "$((gy - 4))" "$((gw + 8))" "$((gh + 8))" 2
 read -r cx cy cw ch <<<"${CELL_BOX:-320 242 184 34}"
-crop "02-god-panel.png" "02c-god-grid-strip-closeup.png" "$((cx - 30))" "$((cy - 6))" "$((cw + 130))" "$((ch + 12))" 3
+crop "02-god-panel.png" "02c-god-grid-strip-closeup.png" "$((cx - 30))" "$((cy - 6))" "$((cw + 170))" "$((ch + 12))" 5
 
 # ---- 段 E：选中一个能力，验证「当前能力」状态可见 ----
 note "---- 段 E：点「抬高一格」 ----"

@@ -93,6 +93,9 @@ check_text "#speed" 01 "当前倍速"
 check_text "#god-layer-kingdom" 02 "当前图层"
 check_text "#god-msg" 03 "当前能力回话"
 
+echo "  NOTE <translation> 占位符在 AUI 里解析不出来：god.html 里 9 处静态标签（图层按钮 / 分类 tab）"
+echo "       在实机读数是原始 key（例：worldbox.layer.kingdom）。这是既有 i18n 缺口，不属本 PR 范围，"
+echo "       本门禁只断言这些位置「有值、可见」，不拿它当通过理由。"
 echo "== C4 神力色链路（DOM 类名 → token → CSS 规则） =="
 domains=""
 check_domain() {
@@ -134,25 +137,33 @@ if [ -z "$MISSING_HTML" ]; then ok "god.html 里 6 个神力域类名齐（10 �
 
 echo "== C5 图证据（3 张主图 + 3 张特写，每张对应一个判据） =="
 check_shot() {
-    local name="$1" proves="$2" file size
+    # 整帧门槛高（黑帧/空图一定很小）；特写是羊皮大色块，压缩率极高，
+    # 字节数只当「不是空文件」用，真凭据是裁切矩形来自实测 DOM 框。
+    local name="$1" proves="$2" floor="$3" file size
     file="$SHOT_DIR/$name"
     if [ ! -f "$file" ]; then bad "$name 不存在"; return; fi
     size=$(stat -c%s "$file" 2>/dev/null || echo 0)
-    if [ "$size" -ge 8000 ]; then ok "$name（${size} 字节）证明：$proves"; else bad "$name 只有 ${size} 字节（黑帧/空图）"; fi
+    if [ "$size" -ge "$floor" ]; then ok "$name（${size} 字节）证明：$proves"; else bad "$name 只有 ${size} 字节（黑帧/空图，门槛 ${floor}）"; fi
 }
-check_shot "01-status-bar.png" "顶部状态条整帧：6 个 chip 的羊皮底 / 深墨字 / 当前档位亮起"
-check_shot "01b-status-bar-closeup.png" "状态条特写（4 倍）：C1 的 24px 行高与 C2 的 13/14px 字"
-check_shot "02-god-panel.png" "上帝面板整帧：不透 raised 底压在 3D 世界上、分类 / 能力格 / 图层行"
-check_shot "02b-god-panel-closeup.png" "面板特写（2 倍）：C4 的左侧神力色条与 C3 的图层行"
-check_shot "02c-god-grid-strip-closeup.png" "能力格条特写（3 倍）：C1 的 28px 格高 + C4 的 6 色条"
-check_shot "03-god-ability-grid.png" "选中「抬高一格」后的整帧：C3 的能力回话行有真值（瞄准提示）"
+check_shot "01-status-bar.png" "顶部状态条整帧：6 个 chip 的羊皮底 / 深墨字 / 当前档位亮起" 100000
+check_shot "01b-status-bar-closeup.png" "状态条特写（4 倍）：C1 的 24px 行高与 C2 的 13/14px 字" 2500
+check_shot "02-god-panel.png" "上帝面板整帧：不透 raised 底压在 3D 世界上、分类 / 能力格 / 图层行" 100000
+check_shot "02b-god-panel-closeup.png" "面板特写（2 倍）：C4 的左侧神力色条与 C3 的图层行" 2500
+check_shot "02c-god-grid-strip-closeup.png" "能力格条特写（5 倍）：C1 的 28px 格高 + C4 的 6 色条" 2500
+check_shot "03-god-ability-grid.png" "选中「抬高一格」后的整帧：C3 的能力回话行有真值（瞄准提示）" 100000
 
 echo "== C6 面板底不是黑玻璃（可选：计算样式读得到才算） =="
 BG=$(css_of 02 "background-color" "#god")
 if [ -z "$BG" ]; then
     skip "背景色没读到（AUI cssText 不含 background-color），改由 02b 特写人眼/图证据兜"
 else
-    SUM=$(printf "%s" "$BG" | tr -d " " | sed -n "s/rgb(\([0-9]*\),\([0-9]*\),\([0-9]*\)).*/\1+\2+\3/p")
+    BG=$(printf "%s" "$BG" | tr -d " ")
+    SUM=$(printf "%s" "$BG" | sed -n "s/rgb(\([0-9]*\),\([0-9]*\),\([0-9]*\)).*/\1+\2+\3/p")
+    if [ -z "$SUM" ]; then
+        case "$BG" in
+            \#??????) H=${BG#\#}; SUM=$((16#${H:0:2}))+$((16#${H:2:2}))+$((16#${H:4:2})) ;;
+        esac
+    fi
     if [ -n "$SUM" ]; then
         TOTAL=$((SUM))
         if [ "$TOTAL" -ge 600 ]; then ok "#god 底 = $BG（三通道和 $TOTAL，晨光羊皮亮底）"; else bad "#god 底 = $BG（三通道和 $TOTAL，还是黑玻璃）"; fi
