@@ -328,8 +328,55 @@ def shape_stats(path, baseline=None):
                 maxx = x
             if y < miny:
                 miny = y
+    # 去掉零散噪点：草色渐变、远处树影、云影之类的个位数像素差会在整帧乱撒，
+    # 不滤的话 tier1 的 bbox 会被几十个散点撑到整帧宽（690 px），包围盒比较就失去意义。
+    # 只保留面积 ≥ 200 px 的连通片：实测 tier1 主片 20801 px、tier4 主片 128196 px，
+    # 次大的碎块 ≤ 224 px，200 是两者之间的干净分界。
+    seen = bytearray(width * height)
+    keep = bytearray(width * height)
+    for start in range(width * height):
+        if not mask[start] or seen[start]:
+            continue
+        comp = [start]
+        seen[start] = 1
+        head = 0
+        while head < len(comp):
+            p = comp[head]
+            head += 1
+            py = p // width
+            px = p - py * width
+            if px > 0 and mask[p - 1] and not seen[p - 1]:
+                seen[p - 1] = 1
+                comp.append(p - 1)
+            if px + 1 < width and mask[p + 1] and not seen[p + 1]:
+                seen[p + 1] = 1
+                comp.append(p + 1)
+            if py > 0 and mask[p - width] and not seen[p - width]:
+                seen[p - width] = 1
+                comp.append(p - width)
+            if py + 1 < height and mask[p + width] and not seen[p + width]:
+                seen[p + width] = 1
+                comp.append(p + width)
+        if len(comp) >= 200:
+            for p in comp:
+                keep[p] = 1
+    count = 0
+    minx, miny, maxx, maxy = width, height, -1, -1
+    for y in range(height):
+        base = y * width
+        for x in range(width):
+            if not keep[base + x]:
+                continue
+            count += 1
+            if x < minx:
+                minx = x
+            if x > maxx:
+                maxx = x
+            if y < miny:
+                miny = y
             if y > maxy:
                 maxy = y
+    mask = keep
     if count < 50 or maxx < minx:
         return {'built': count}
     bw = maxx - minx + 1
