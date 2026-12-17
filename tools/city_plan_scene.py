@@ -307,7 +307,7 @@ def shape_stats(path, baseline=None):
         line = rows[y]
         base = y * width
         brow = base_rows[y] if base_rows is not None else None
-        bpp0 = 3 if len(brow) == width * 3 else bpp if brow is not None else bpp
+        bpp0 = bpp if brow is None else (3 if len(brow) == width * 3 else bpp)
         for x in range(0, width):
             i = x * bpp
             if brow is not None:
