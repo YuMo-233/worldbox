@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Item 372 P4 云端场景：同一机位拍「平静帧」「交战帧」两张图（后期质感层）。
+
+流程：等客户端 → 跑 g104 setup（造世界 + 两城 + 近景机位）→ 近景机位拍平静帧
+→ 宣战（若未宣）→ 攻方出兵 → 逐天推进等到打仗 → 每场仗立刻连拍候选帧
+→ 按平均亮度挑最亮的一张当交战帧（交战冲击闪白只持续 300ms，多拍几张取最亮的）
+→ 两张图 + 读数交给 post_fx_gate.py 判三条数值。
+图只落盘不回看。
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = int(os.environ.get('VB_PORT', '25599'))
+BASE = 'http://127.0.0.1:%d' % PORT
+OUT = os.environ.get('VB_OUT_DIR', 'build/cloud-post-fx')
+SHOT_DIR = os.environ.get('VB_SHOT_DIR', os.path.join(OUT, 'shots'))
+LOG_PATH = os.environ.get('VB_RUN_LOG', 'run/client.log')
+MAX_CANDIDATES = int(os.environ.get('POST_FX_CANDIDATES', '10'))
+
+os.makedirs(SHOT_DIR, exist_ok=True)
+os.environ['G104_SHOT_DIR'] = SHOT_DIR
+os.environ['G104_LOG'] = LOG_PATH
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, os.path.join(ROOT, 'ci', 'visual', 'scenario', 'worldbox'))
+
+
+def log(msg, *args):
+    print('[%s] %s' % (time.strftime('%H:%M:%S'), msg % args if args else msg), flush=True)
+
+
+def http(path, body=None, raw=False, timeout=120):
+    data = None if body is None else json.dumps(body).encode('utf-8')
+    req = urllib.request.Request(BASE + path, data=data, method='GET' if body is None else 'POST',
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        blob = resp.read()
+    if raw:
+        return blob
+    return json.loads(blob.decode('utf-8', 'replace'))
+
+
+def wait_client():
+    ok = False
+    for _ in range(90):
+        try:
+            h = http('/api/health')
+            if h.get('client'):
+                ok = True
+                break
+        except Exception:
+            pass
+        time.sleep(5)
+    if not ok:
+        raise SystemExit('等不到客户端（/api/health client=true，450s）')
+
+
+def main():
+    wait_client()
+    log('客户端就位')
+
+    log('== 1) g104 setup：造世界 + 两城 + 近景机位')
+    env = dict(os.environ)
+    env['G104_SHOT_DIR'] = SHOT_DIR
+    env['G104_LOG'] = LOG_PATH
+    rc = subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'g104_war_gates.py'),
+                          'setup', '--port', str(PORT)], cwd=ROOT, env=env)
+    state_path = os.path.join(SHOT_DIR, '_state.json')
+    if not os.path.isfile(state_path):
+        raise SystemExit('g104 setup 没写出 _state.json（rc=%s）' % rc)
+    with open(state_path, encoding='utf-8') as fh:
+        state = json.load(fh)
+
+    import g104_war_gates as g
+    from post_fx_gate import frame_stats
+
+    br = g.Bridge(PORT)
+    cam = state['camera']['near']
+    anchor = state['anchor']
+    front = state['front']
+
+    log('== 2) 近景机位拍平静帧')
+    g.place_camera(br, cam, 'NEAR')
+    time.sleep(1.2)
+    war_calm, rec_calm = br.view_war()
+    calm_path = os.path.join(SHOT_DIR, 'postfx-calm.png')
+    br.shot_to(calm_path)
+    calm_stats = frame_stats(calm_path)
+    log('平静帧：%s | 均值=%.2f 亮像素=%d 暗角比=%.4f', war_calm, calm_stats['mean_lum'],
+        calm_stats['bright'], calm_stats['vignette_ratio'])
+
+    log('== 3) 宣战 + 出兵')
+    if rec_calm.get('wars', 0) == 0:
+        br.pcmd('worldbox diplo send DECLARE_WAR %d' % anchor['pid'])
+        br.speed0()
+        for extra in (6, 1, 1, 1):
+            br.tick(extra)
+            _, rec = br.view_war()
+            log('宣战 +%d 天后 wars=%s phase=%s', extra, rec.get('wars'), rec.get('phase'))
+            if rec.get('wars', 0) >= 1:
+                break
+    br.pcmd('worldbox sim march 32')
+    br.speed0()
+    cities_now, _ = g.read_city_list(br)
+    attacker = None
+    for c in sorted(cities_now, key=lambda c: -c.get('troops', 0)):
+        if c['cid'] == front['cid'] or c.get('troops', 0) < 5:
+            continue
+        br.pcmd('worldbox sim attack %d %d' % (c['cid'], front['cid']))
+        br.speed0()
+        time.sleep(0.6)
+        _, rec = br.view_war()
+        if rec.get('line', 0) >= 1:
+            attacker = c
+            break
+    if attacker is None:
+        raise SystemExit('所有城都出不了兵，拍不了交战帧')
+    log('攻方：城 #%d 兵%d → 前线城 #%d', attacker['cid'], attacker.get('troops', 0), front['cid'])
+
+    log('== 4) 逐天推进，打仗就立刻连拍候选帧（闪白 300ms，取最亮的）')
+    cands = []
+    steps = 0
+    for step in range(60):
+        if len(cands) >= MAX_CANDIDATES:
+            break
+        br.tick(1)
+        steps += 1
+        hit = g.poll_battle(br, 3.0)
+        if hit is None:
+            _, rec = br.view_war()
+            if rec.get('line', 0) == 0 and rec.get('stains', 0) == 0:
+                log('第 %d 步：军队没了也没血迹，停', step)
+                break
+            continue
+        t0 = time.time()
+        p = os.path.join(SHOT_DIR, 'cand-%02d.png' % len(cands))
+        br.shot_to(p)
+        stats = frame_stats(p)
+        stats['after_ms'] = int((time.time() - t0) * 1000)
+        stats['war'] = hit.get('raw', '')
+        cands.append(stats)
+        log('候选 %d：均值=%.2f 亮像素=%d 均值差=%+.2f（%s）', len(cands) - 1, stats['mean_lum'],
+            stats['bright'], stats['mean_lum'] - calm_stats['mean_lum'], stats['war'])
+        if hit.get('captured', 0) > 0 and len(cands) >= 3:
+            break
+
+    if not cands:
+        raise SystemExit('推进 %d 天一场仗都没打起来' % steps)
+    best = max(cands, key=lambda s: (s['mean_lum'], s['bright']))
+    battle_path = os.path.join(SHOT_DIR, 'postfx-battle.png')
+    shutil.copyfile(best['path'], battle_path)
+    best = dict(best)
+    best['path'] = battle_path
+    log('交战帧选定：均值=%.2f 亮像素=%d（均值差 %+.2f）', best['mean_lum'], best['bright'],
+        best['mean_lum'] - calm_stats['mean_lum'])
+
+    readings = {
+        'same_camera': True,
+        'camera': cam,
+        'calm': {'path': calm_path, 'war': war_calm, 'stats': calm_stats},
+        'battle': {'path': battle_path, 'war': best.get('war', ''), 'stats': best},
+        'candidates': [{k: v for k, v in c.items() if k != 'path'} for c in cands],
+        'steps': steps,
+    }
+    with open(os.path.join(SHOT_DIR, 'readings.json'), 'w', encoding='utf-8') as fh:
+        json.dump(readings, fh, ensure_ascii=False, indent=2)
+    log('readings.json 写好')
+
+    br.close()
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
