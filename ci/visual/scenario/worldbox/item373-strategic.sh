@@ -48,6 +48,7 @@ wait_log() {
 }
 aui() { python3 "$AUI_PY" "$@" 2>/dev/null; }
 srv() { local r; r=$(vb_server_cmd "$1"); note "> $1 => $r"; }
+cli() { local r; r=$(vb_cmd "$1"); note "> $1 => $r"; }
 shot() { vb_shot "$1" >/dev/null && note "  图 $1 ($(wc -c <"$1" 2>/dev/null || echo 0) 字节)"; }
 
 note '=== worldbox Item 373 Phase 3：战略据点名册 ==='
@@ -125,7 +126,7 @@ fi
 
 # ------------------------------------------------------------ 3 切战略档 → 客户端出点名册
 note '--- 3 切战略档 → 出点名册 ---'
-srv '/worldbox view maplayer strategic'
+cli '/worldbox view maplayer strategic'
 sleep 4
 wait_log '\[map-layer\] mode=strategic points=' 30 || true
 POINTS_LINE=$(last_log '\[map-layer\] mode=strategic points=')
