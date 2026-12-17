@@ -57,8 +57,10 @@ public final class HudResources {
      * hud.css 的人撞车）。
      * v26 = 「清空重来」二次确认（Item 328）：setup.html 高级区新增 {@code ui-reset} 按钮与
      * {@code ui-reset-confirm} 提示行，页面内容变了必须升版重解包。
+     * v27 = 开局实验预设（Item 322）：setup.html 加一排 {@code scene-*} 按钮与
+     * hud.css 的 {@code .wb-start-presets} 段，页面内容变了必须升版重解包。
      */
-    public static final String UI_VERSION = "26";
+    public static final String UI_VERSION = "27";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

@@ -51,6 +51,9 @@ public final class SetupButtons {
 
     static {
         List<String> ids = new ArrayList<>(SetupPresets.ids());
+        // Item 322：开局实验预设（一个按钮下发整组开局参数）。id 走 scene- 前缀，
+        // 与 preset-* 那批单字段档位分属两套清单，页面契约不会互相干扰。
+        ids.addAll(SetupStartPresets.ids());
         ids.add(ADVANCED_TOGGLE);
         ids.add(RESET);
         ids.addAll(ACTION_IDS);
