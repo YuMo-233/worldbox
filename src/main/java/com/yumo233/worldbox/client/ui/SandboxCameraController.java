@@ -119,21 +119,19 @@ public final class SandboxCameraController {
     }
 
     /**
-     * 滚轮：<b>俯瞰段</b>才归相机，只改高度不改 fov；近景段整段交还原版（Item 315）。
+     * 滚轮：<b>沙盘内且没开界面</b>就归相机，只改高度不改 fov，不分视角段（Item 315 返工）。
      *
      * <p>方向（ADR 0016 §1，Item 315 保留）：{@code delta > 0}（往上滚）= 相机降低（靠近放大）；
      * {@code delta < 0}（往下滚）= 抬高（拉远）。旧实现是反的，Item 114 拍板对调。</p>
      *
-     * <p>视角段门在 {@link ViewPhaseKeys#cameraWheel}：近景段<b>不拦也不 cancel</b>，
-     * 滚轮留给原版 {@code Minecraft.handleKeybinds} 里那条快捷栏切格 —— 以前这里无条件 cancel
-     * 并把滚轮归给相机，近景段就再没有换手持物的入口了。</p>
+     * <p>门在 {@link ViewPhaseKeys#cameraWheel}：只有开了界面（或出了沙盘）才不拦也不 cancel，
+     * 滚轮归那个界面 / 原版；近景段同样拦下来调相机高度。</p>
      */
     @SubscribeEvent
     public static void onMouseScrolling(InputEvent.MouseScrollingEvent event) {
         Minecraft minecraft = Minecraft.getInstance();
-        if (!ViewPhaseKeys.cameraWheel(ViewPhase.inSandbox(minecraft), minecraft.screen != null,
-                ViewPhase.overview(minecraft))) {
-            // 近景段 / 开界面 / 出了沙盘：滚轮整段交还原版（近景段滚轮 = 切手持物）
+        if (!ViewPhaseKeys.cameraWheel(ViewPhase.inSandbox(minecraft), minecraft.screen != null)) {
+            // 开界面 / 出了沙盘：滚轮交界面或原版
             return;
         }
         double delta = event.getScrollDeltaY();
@@ -149,7 +147,7 @@ public final class SandboxCameraController {
             event.setCanceled(true);
             return;
         }
-        // 走到这儿一定是俯瞰段：吞掉滚轮，别让它顺手把快捷栏格子也切了
+        // 吞掉滚轮：归相机高度，别让它顺手把快捷栏格子也切了
         event.setCanceled(true);
         scrollStep(delta > 0.0D ? -1.0D : 1.0D);
     }
