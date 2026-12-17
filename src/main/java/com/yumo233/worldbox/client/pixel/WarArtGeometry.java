@@ -244,7 +244,8 @@ public final class WarArtGeometry {
             if (alpha <= 0) {
                 continue;
             }
-            splatter(bloodOut, trace, alpha, height);
+            // 血迹随寿命向外蔓延（出生时半径 1.0 倍，快消失时 2.1 倍），同时 alpha 线性淡出
+            splatter(bloodOut, trace, alpha, 1.0F + 1.1F * (1.0F - life), height);
             if (trace.captured()) {
                 flames(flameOut, trace, alpha, height);
             }
@@ -259,13 +260,14 @@ public final class WarArtGeometry {
     }
 
     /** 战场格及周围几格随机撒红点：数量、位置、大小全由 seq 决定，重画不跳。 */
-    private static void splatter(Builder out, Trace trace, int alpha, TerritoryClaim.Height height) {
+    private static void splatter(Builder out, Trace trace, int alpha, float spread,
+                                 TerritoryClaim.Height height) {
         long seed = trace.seq() * 0x9E3779B97F4A7C15L ^ (trace.x() * 0xC2B2AE3D27D4EB4FL);
         int color = TerritoryClaim.packColor(BLOOD_COLOR_ARGB, alpha);
         // 中央一滩：大一点的方块，先把「这里有仗」立住
         for (int i = 0; i < 3; i++) {
-            float dx = (hash(seed, i) % 5) - 2.0F;
-            float dz = (hash(seed, i + 32) % 5) - 2.0F;
+            float dx = ((hash(seed, i) % 5) - 2.0F) * spread;
+            float dz = ((hash(seed, i + 32) % 5) - 2.0F) * spread;
             float w = 4.0F + (hash(seed, i + 64) & 3);
             addPatch(out, trace.x() + dx, trace.z() + dz, w, w, height, color);
         }
@@ -275,7 +277,7 @@ public final class WarArtGeometry {
             long h2 = hash(seed, i + 256);
             long h3 = hash(seed, i + 384);
             float angle = (float) ((h1 & 0xFFFF) / 65536.0D * Math.PI * 2.0D);
-            float radius = 1.5F + (float) ((h2 & 0xFFFF) / 65536.0D * 9.5D);
+            float radius = (1.5F + (float) ((h2 & 0xFFFF) / 65536.0D * 9.5D)) * spread;
             float x = trace.x() + (float) Math.cos(angle) * radius;
             float z = trace.z() + (float) Math.sin(angle) * radius;
             float w = 1.0F + (h3 & 1);
