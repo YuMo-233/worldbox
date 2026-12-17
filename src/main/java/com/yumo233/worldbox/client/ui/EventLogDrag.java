@@ -51,9 +51,9 @@ public final class EventLogDrag {
         };
     }
 
-    /** 落盘文本："x,y"（GUI 像素，一位小数）。 */
+    /** 落盘文本："x,y"（GUI 像素，整数不带 .0）。 */
     public static String format(double x, double y) {
-        return String.format(Locale.ROOT, "%.1f,%.1f", x, y);
+        return num(x) + "," + num(y);
     }
 
     /** 解析落盘文本；空/坏数据返回 {@code null}（走 hud.css 的默认锚点）。 */
@@ -85,7 +85,15 @@ public final class EventLogDrag {
         if (rows <= 0) {
             return format(x, y);
         }
-        return String.format(Locale.ROOT, "%.1f,%.1f,%d", x, y, rows);
+        return num(x) + "," + num(y) + "," + rows;
+    }
+
+    /** 整数不带小数点，非整数保留一位小数，落盘更紧凑。 */
+    private static String num(double v) {
+        if (Math.abs(v - Math.rint(v)) < 0.05) {
+            return String.format(Locale.ROOT, "%d", Math.round(v));
+        }
+        return String.format(Locale.ROOT, "%.1f", v);
     }
 
     /** 位置解析：兼容旧 "x,y" 与新 "x,y,rows"，坏数据返回 {@code null}。 */
