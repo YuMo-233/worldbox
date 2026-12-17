@@ -28,6 +28,18 @@
 - `src/test/java/com/yumo233/worldbox/client/ui/GodDetailModeTest.java`（删除）
 - `ci/visual/scenario/worldbox/god-panel.sh`、`ci/visual/scenario/worldbox/god-panel-gate.sh`
 
-## 验收读数
+## 验收读数（云端 run 50011632424，head 638d488a，51 条断言全 PASS）
 
-（待云端全绿后补）
+- 面板宽度：`根rect=(115.5,22.5,196.0,215.5)`，G509e `196.0 ≤ 200`；G515a 底边 `238.0 ≤ 240`。
+- 视角分段：G516a/b/c/d 近景只画 9 格快捷栏（`n=9 slots=9`，tab/按钮命中框 0 条）；G517 数字键只选中不执行；G523 `slot=2 name=进攻` 改名条 2006ms 淡出。
+- 快捷栏执行：G518a `disaster.fire → ok=true 点着 61 格 地表焦黑 63 格`；G518b/G519 走 Item 261 固定槽位契约（用完顺序不变，fire 仍在第 1 格）。
+- 背包面板：G524 `open source=inventory screen=true paused=false / mouse=graboff grabbed=false`；`god_info` 读数 `选中能力=disaster.fire`、`背包面板=开`；G525 点格回执 `disaster.fire → ok=true 点着 62 格`；G526 `close / mouse=regrab grabbed=true`、`背包面板=关`；G527 四张证据图非黑帧。
+- 三处同步：`[god-select]` 日志 `id=disaster.fire group=DISASTER slot=1 source=key|slot|panel changed=…`。
+- 火痕：G530/G531 火改过 11533 像素、火信号 73.3650、烧后vs重进 17.4457 ≤ 烧前vs重进 63.7642 的一半。
+
+## 门禁调整说明
+
+- G519 原判据「刚用过的排第一 / LRU 挤出」与 Item 261 之后的固定槽位契约冲突（`GodRecents` 槽位固定、服务端 `touchGodRecent` 打 `变化=false`），改为断言「顺序不变、所用能力仍在原格」；G518b 相应改为「回执 ok=true 且执行的就是所选格自报的能力」。
+- 场景三处执行回执改取 `god panel … → ok=` 那一行：服务端先打 `→ ok=…`、后打 `落点=…`，原 `tail -1` 取到了后一行导致假红。
+- `aim_land_if_armed` 在未见「已发」时会读 `确认 待确认 … 确认rect=` 并点确认条，再等「已发」——确认条是 Item 261 之后的正常流程。
+- `hud.css` `.wb-god-detail` 收窄到 196px（内容 178）并收紧按钮/分类间距，避免 layers 行折行把面板顶到视口外（高度 215.5 ≤ 238）。
