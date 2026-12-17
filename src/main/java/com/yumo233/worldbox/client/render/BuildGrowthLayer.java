@@ -93,9 +93,14 @@ public final class BuildGrowthLayer {
             if (gridAlpha > 0.01) {
                 addGrid(geo, city, anim, now, gridAlpha);
             }
-            addRoads(geo, city, anim);
-            addWalls(geo, city, anim);
-            addHouses(geo, city, anim);
+            // 覆盖层（道路/围墙/房屋盒）建完就淡出并停画：纯色盒和真墙共面（深度相等），
+            // 一直挂着会压在石砖纹理上打架。
+            double overlayAlpha = anim.overlayAlpha(now);
+            if (overlayAlpha > 0.01) {
+                addRoads(geo, city, anim, overlayAlpha);
+                addWalls(geo, city, anim, overlayAlpha);
+                addHouses(geo, city, anim, overlayAlpha);
+            }
             if (anim.wallShown() > 0.2) {
                 addBanners(banners, city);
             }
@@ -173,6 +178,12 @@ public final class BuildGrowthLayer {
         return ((a & 0xFF) << 24) | ((b & 0xFF) << 16) | ((g & 0xFF) << 8) | (r & 0xFF);
     }
 
+    /** 0..255 的 alpha 乘上整层不透明度 k。 */
+    private static int scaled(int a, double k) {
+        int v = (int) Math.round(a * Math.max(0.0, Math.min(1.0, k)));
+        return Math.max(0, Math.min(255, v));
+    }
+
     private static void addGrid(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim,
                                 long now, double alpha) {
         int radius = Math.max(8, Math.min(160, city.buildRadius()));
@@ -221,13 +232,13 @@ public final class BuildGrowthLayer {
         }
     }
 
-    private static void addRoads(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim) {
+    private static void addRoads(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim, double alpha) {
         double shown = anim.roadShown();
         List<BuildGrowth.RoadCell> roads = city.roads();
         if (shown <= 0.001 || roads.isEmpty()) {
             return;
         }
-        int color = pack(214, 198, 160, 215);
+        int color = pack(214, 198, 160, scaled(215, alpha));
         int upto = Math.min(roads.size(), (int) Math.ceil(shown * roads.size()));
         for (int i = 0; i < upto; i++) {
             BuildGrowth.RoadCell rc = roads.get(i);
@@ -235,7 +246,7 @@ public final class BuildGrowthLayer {
         }
     }
 
-    private static void addWalls(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim) {
+    private static void addWalls(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim, double alpha) {
         double shown = anim.wallShown();
         List<BuildGrowth.Ring> rings = city.rings();
         if (shown <= 0.001 || rings.isEmpty()) {
@@ -246,8 +257,8 @@ public final class BuildGrowthLayer {
             totalSegs += Math.max(1, 8 * Math.max(1, r.radius()));
         }
         double budget = shown * totalSegs;
-        int colNS = pack(202, 196, 186, 235);
-        int colEW = pack(168, 162, 152, 235);
+        int colNS = pack(202, 196, 186, scaled(235, alpha));
+        int colEW = pack(168, 162, 152, scaled(235, alpha));
         for (BuildGrowth.Ring r : rings) {
             int ring = Math.max(1, r.radius());
             int count = 8 * ring;
@@ -267,14 +278,14 @@ public final class BuildGrowthLayer {
         }
     }
 
-    private static void addHouses(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim) {
+    private static void addHouses(Geo geo, BuildGrowth.City city, BuildGrowthClient.Anim anim, double alpha) {
         double shown = anim.houseShown();
         List<BuildGrowth.House> houses = city.houses();
         if (shown <= 0.001 || houses.isEmpty()) {
             return;
         }
-        int colNS = pack(206, 156, 104, 236);
-        int colEW = pack(166, 120, 78, 236);
+        int colNS = pack(206, 156, 104, scaled(236, alpha));
+        int colEW = pack(166, 120, 78, scaled(236, alpha));
         for (int i = 0; i < houses.size(); i++) {
             BuildGrowth.House h = houses.get(i);
             double f = anim.houseFrac(i);

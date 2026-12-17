@@ -180,6 +180,105 @@ public class CityPlanGameTest {
         helper.succeed();
     }
 
+    /** 城墙线：非矩形（顶点 > 4 且带斜边）、tier1..4 围合面积严格递增、tier4 ≥ 2.5×tier1。 */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void city_plan_walls_are_curved_and_grow(GameTestHelper helper) {
+        double prev = 0;
+        double first = 0;
+        double last = 0;
+        for (int tier = 1; tier <= 4; tier++) {
+            CityPlan plan = plan(tier, 200);
+            int verts = plan.wallVertices().size();
+            helper.assertTrue(verts > 4, "tier" + tier + " 城墙轮廓只有 " + verts + " 个顶点（要 > 4）");
+            helper.assertTrue(!plan.wallIsAxisAlignedRectangle(), "tier" + tier + " 城墙轮廓是轴对齐矩形");
+            helper.assertTrue(plan.wallLoop().size() > 8,
+                    "tier" + tier + " 城墙线只有 " + plan.wallLoop().size() + " 格");
+            boolean slanted = false;
+            for (int i = 0; i < verts; i++) {
+                CityPlan.WallVertex a = plan.wallVertices().get(i);
+                CityPlan.WallVertex b = plan.wallVertices().get((i + 1) % verts);
+                if (a.x() != b.x() && a.z() != b.z()) {
+                    slanted = true;
+                    break;
+                }
+            }
+            helper.assertTrue(slanted, "tier" + tier + " 城墙没有斜边（还是方框）");
+            double area = plan.wallArea();
+            helper.assertTrue(area > prev,
+                    "tier" + tier + " 墙内面积 " + String.format("%.1f", area)
+                            + " 没比上一级大（" + String.format("%.1f", prev) + "）");
+            prev = area;
+            if (tier == 1) {
+                first = area;
+            }
+            if (tier == 4) {
+                last = area;
+            }
+            LOGGER.info("[worldbox-gametest] 城墙 tier{}：{} 顶点 {} 格，围合面积 {}",
+                    tier, verts, plan.wallLoop().size(), String.format("%.1f", area));
+        }
+        helper.assertTrue(last >= 2.5 * first,
+                "tier4 墙内面积 " + String.format("%.1f", last) + " 不到 tier1（"
+                        + String.format("%.1f", first) + "）的 2.5 倍");
+        LOGGER.info("[worldbox-gametest] 两级对比：tier1 面积 {}，tier4 面积 {}，倍数 {}",
+                String.format("%.1f", first), String.format("%.1f", last),
+                String.format("%.2f", last / first));
+        helper.succeed();
+    }
+
+    /** 分区与农田：农田数量严格 1/2/4/6（tier1 为部落小农田，语汇规范 §7.1），不压路、不压墙、不和房屋重叠；房屋数随 tier 增长。 */
+    @GameTest(template = "empty", timeoutTicks = 200)
+    public static void city_plan_farms_follow_tier(GameTestHelper helper) {
+        int[] expected = {1, 2, 4, 6};
+        int prevHouses = -1;
+        for (int tier = 1; tier <= 4; tier++) {
+            CityPlan plan = plan(tier, 200);
+            int farms = plan.farms().size();
+            helper.assertTrue(farms == expected[tier - 1],
+                    "tier" + tier + " 农田 " + farms + " 块，应为 " + expected[tier - 1]);
+            Set<Long> roads = roadSet(plan);
+            Set<Long> wallCells = new HashSet<>();
+            for (CityPlan.WallCell c : plan.wallLoop()) {
+                wallCells.add(key(c.x(), c.z()));
+            }
+            for (CityPlan.FarmZone f : plan.farms()) {
+                for (int z = f.minZ(); z <= f.maxZ(); z++) {
+                    for (int x = f.minX(); x <= f.maxX(); x++) {
+                        helper.assertTrue(!roads.contains(key(x, z)), "tier" + tier + " 农田压在道路上");
+                        helper.assertTrue(!wallCells.contains(key(x, z)), "tier" + tier + " 农田压在城墙上");
+                        for (CityPlan.Building b : plan.buildings()) {
+                            helper.assertTrue(!(x >= b.minX() && x <= b.maxX()
+                                    && z >= b.minZ() && z <= b.maxZ()),
+                                    "tier" + tier + " 农田和房屋重叠");
+                        }
+                    }
+                }
+            }
+            int farmZones = 0;
+            int resZones = 0;
+            int plazaZones = 0;
+            for (CityPlan.Zone zone : plan.zones()) {
+                if (zone.kind() == CityPlan.ZONE_FARM) {
+                    farmZones++;
+                } else if (zone.kind() == CityPlan.ZONE_RESIDENTIAL) {
+                    resZones++;
+                } else if (zone.kind() == CityPlan.ZONE_PLAZA) {
+                    plazaZones++;
+                }
+            }
+            helper.assertTrue(farmZones == farms, "tier" + tier + " 农田分区 " + farmZones + " 块，应 " + farms);
+            helper.assertTrue(resZones == plan.buildings().size(),
+                    "tier" + tier + " 住宅分区 " + resZones + " 块，应 " + plan.buildings().size());
+            helper.assertTrue(plazaZones == 1, "tier" + tier + " 广场分区应有 1 块");
+            helper.assertTrue(plan.buildings().size() > prevHouses,
+                    "tier" + tier + " 房屋 " + plan.buildings().size() + " 栋，没比上一级多");
+            prevHouses = plan.buildings().size();
+            LOGGER.info("[worldbox-gametest] 分区 tier{}：农田 {} 块，住宅 {} 块，分区 {} 条",
+                    tier, farms, resZones, plan.zones().size());
+        }
+        helper.succeed();
+    }
+
     /** 建造器真的照 CityPlan 摆房；WFC 补位在临街位不够时能落下房。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_plan_builder_consumes_plan_and_wfc_fills(GameTestHelper helper) {

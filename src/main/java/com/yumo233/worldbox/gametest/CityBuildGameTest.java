@@ -25,6 +25,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.build.BuildGrowth;
 import com.yumo233.worldbox.build.CityLayout;
+import com.yumo233.worldbox.plan.CityPlan;
 import com.yumo233.worldbox.sim.SimStateRecord;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -89,13 +90,13 @@ public class CityBuildGameTest {
         helper.succeed();
     }
 
-    /** M3-2：tier1 没墙、tier2 一道墙 ≥2 门、tier3 两道墙且 ≥4 座塔。 */
+    /** 城墙随 tier 换材质：tier1 木栅栏/原木（禁石砖 + 禁城垛）、tier2 低矮石墙 + 塔、tier3 两道墙且 ≥4 座塔。 */
     @GameTest(template = "empty", timeoutTicks = 200)
     public static void city_walls_follow_tier(GameTestHelper helper) {
-        for (int tier = 1; tier <= 3; tier++) {
+        for (int tier = 1; tier <= 4; tier++) {
             CityLayout.Plan plan = CityLayout.plan(0xC1EL, 2, 500, 500, tier, 200, 800, 1024,
                     SandboxParams.SEA_LEVEL, FLAT);
-            int expected = SimRules.wallsForTier(tier);
+            int expected = tier == 1 ? 1 : SimRules.wallsForTier(tier);
             LOGGER.info("[worldbox-gametest] tier{} 墙{}道（应{}道）门{} 塔{}", tier,
                     plan.rings().size(), expected, plan.gates(), plan.towers());
             helper.assertTrue(plan.rings().size() == expected,
@@ -105,7 +106,37 @@ public class CityBuildGameTest {
                         "tier" + tier + " 半径" + ring.radius() + " 的城墙门少于 2：" + ring.gates());
             }
             if (tier == 1) {
-                helper.assertTrue(plan.rings().isEmpty(), "tier1 不该有城墙");
+                // tier1 原始部落：城墙必须是木桩/木栅栏，不能是石砖，也不能有石砖城垛
+                CityLayout.WallRing ring = plan.rings().get(0);
+                int wood = 0;
+                int stone = 0;
+                int checked = 0;
+                for (CityPlan.WallCell cell : plan.cityPlan().wallLoop()) {
+                    if (Math.abs(cell.x() - 500) <= 1 || Math.abs(cell.z() - 500) <= 1) {
+                        continue;
+                    }
+                    BlockState st = plan.at(cell.x(), ring.baseY() + 1, cell.z());
+                    if (st == null) {
+                        continue;
+                    }
+                    checked++;
+                    if (st.getBlock() == Blocks.OAK_LOG || st.getBlock() == Blocks.OAK_FENCE) {
+                        wood++;
+                    }
+                    if (st.getBlock() == Blocks.STONE_BRICKS || st.getBlock() == Blocks.COBBLESTONE) {
+                        stone++;
+                    }
+                }
+                helper.assertTrue(checked > 0, "tier1 木栅栏墙一格都没摆出来");
+                helper.assertTrue(wood == checked,
+                        "tier1 城墙不是木栅栏/原木：" + checked + " 格墙里只有 " + wood + " 格是木头");
+                helper.assertTrue(stone == 0, "tier1 城墙出现石砖/圆石 " + stone + " 格（应为 0）");
+                LOGGER.info("[worldbox-gametest] tier1 木栅栏墙抽检 {} 格，木头 {} 格，石砖 {} 格",
+                        checked, wood, stone);
+            }
+            if (tier >= 2) {
+                helper.assertTrue(plan.towers() >= 2,
+                        "tier" + tier + " 起应至少 2 座塔，实际 " + plan.towers());
             }
             if (tier >= 3) {
                 helper.assertTrue(plan.towers() >= 4, "tier3 起应有 ≥4 座角楼，实际 " + plan.towers());

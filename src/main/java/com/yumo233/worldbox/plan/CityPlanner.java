@@ -110,6 +110,13 @@ public final class CityPlanner {
         private final ArrayList<CityPlan.Building> buildings = new ArrayList<>();
         private final ArrayList<CityPlan.WallCell> wallLoop = new ArrayList<>();
         private int wfcBuildings;
+        private final ArrayList<CityPlan.WallVertex> wallVertices = new ArrayList<>();
+        private final ArrayList<CityPlan.FarmZone> farms = new ArrayList<>();
+        private final ArrayList<CityPlan.Zone> zones = new ArrayList<>();
+        private final HashSet<Long> wallCells = new HashSet<>();
+        private final double[] wallRadiusByAngle = new double[48];
+        private CityPlan.Zone civicZone;
+        private CityPlan.Zone granaryZone;
 
         Builder(long seed, int cityId, int cx, int cz, int tier, int population, int housesWanted,
                 Spec spec, Terrain terrain) {
@@ -128,15 +135,18 @@ public final class CityPlanner {
         CityPlan run() {
             markReserved();
             buildRoads();
+            buildWallLoop();
+            placeFarms();
             placeFrontage();
             if (buildings.size() < housesWanted) {
                 wfcBuildings = wfcFill();
             }
-            buildWallLoop();
+            collectZones();
             sampleTerrain();
             return new CityPlan(seed, cityId, cx, cz, tier, population, spec.plazaHalf(),
                     spec.innerRadius(), spec.wallRadius(), spec.wallRings(), terrainMin, terrainMax,
-                    wfcBuildings, new ArrayList<>(roadCells()), lots, buildings, wallLoop);
+                    wfcBuildings, new ArrayList<>(roadCells()), lots, buildings, wallLoop,
+                    wallVertices, farms, zones);
         }
 
         private int terrainMin = Integer.MAX_VALUE;
@@ -151,6 +161,20 @@ public final class CityPlanner {
             int pd = spec.palaceHalfDepth();
             if (pw > 0 && pd > 0) {
                 markRect(cx - pw - 1, cz - pd - 1, cx + pw + 1, cz + pd + 1);
+            }
+            if (tier >= 2) {
+                int hallSize = spec.maxSide() + 2;
+                int hallX = cx + spec.plazaHalf() + 3;
+                int hallZ = cz - hallSize / 2;
+                civicZone = new CityPlan.Zone(CityPlan.ZONE_CIVIC, hallX, hallZ,
+                        hallX + hallSize - 1, hallZ + hallSize - 1);
+                markRect(hallX - 1, hallZ - 1, hallX + hallSize, hallZ + hallSize);
+                int grSize = 5;
+                int grX = cx - spec.plazaHalf() - 3 - grSize;
+                int grZ = cz - grSize / 2;
+                granaryZone = new CityPlan.Zone(CityPlan.ZONE_GRANARY, grX, grZ,
+                        grX + grSize - 1, grZ + grSize - 1);
+                markRect(grX - 1, grZ - 1, grX + grSize, grZ + grSize);
             }
         }
 
@@ -196,7 +220,15 @@ public final class CityPlanner {
             }
         }
 
+        private static boolean inZone(CityPlan.Zone zone, int x, int z) {
+            return zone != null && x >= zone.minX() && x <= zone.maxX()
+                    && z >= zone.minZ() && z <= zone.maxZ();
+        }
+
         private void addRoad(int x, int z, int kind) {
+            if (inZone(civicZone, x, z) || inZone(granaryZone, x, z)) {
+                return;
+            }
             long k = cellKey(x, z);
             Integer had = roadKind.get(k);
             if (had == null || kind < had) {
@@ -223,6 +255,10 @@ public final class CityPlanner {
                 int x = sx + ddx * s;
                 int z = sz + ddz * s;
                 if (chebyshev(x - cx, z - cz) > limit) {
+                    break;
+                }
+                // 碰到预留的市政厅/粮仓就整条支路收住，不越过设施接着画（那会留下接不上的孤段）
+                if (inZone(civicZone, x, z) || inZone(granaryZone, x, z)) {
                     break;
                 }
                 if (s > 0) {
@@ -492,17 +528,252 @@ public final class CityPlanner {
 
         // ------------------------------------------------------------ 城墙圈 + 地形读数
 
+        private static final int WALL_SAMPLES = 48;
+        // tier1 按建筑语汇规范 §7.1 给 1 块带围栏的小农田（围界外 2–3 格、靠寨门）；
+        // tier2..4 仍按 wall-plan 工单写死的 2/4/6，严格递增。
+        private static final int[] FARM_COUNT = {0, 1, 2, 4, 6};
+        private static final int[] FARM_W = {0, 5, 7, 9, 9};
+        private static final int[] FARM_D = {0, 4, 5, 5, 6};
+
         private void buildWallLoop() {
-            if (spec.wallRings() <= 0) {
-                return;
+            int n = WALL_SAMPLES;
+            double[] cos = new double[n];
+            double[] sin = new double[n];
+            for (int k = 0; k < n; k++) {
+                double a = 2.0 * Math.PI * k / n;
+                cos[k] = Math.cos(a);
+                sin[k] = Math.sin(a);
             }
-            int r = spec.wallRadius();
-            int count = ringCount(r);
-            for (int k = 0; k < count; k++) {
-                ringCell(r, k, tmp);
-                wallLoop.add(new CityPlan.WallCell(cx + tmp[0], cz + tmp[1]));
+            // 1) 每个方向量出最远道路格的投影像：城墙沿最外圈路网的外沿走。
+            double[] extent = new double[n];
+            for (Long key : roadKind.keySet()) {
+                int x = (int) (key >>> 32);
+                int z = (int) (key & 0xffffffffL);
+                double dx = x - cx;
+                double dz = z - cz;
+                if (dx == 0 && dz == 0) {
+                    continue;
+                }
+                double ang = Math.atan2(dz, dx);
+                if (ang < 0) {
+                    ang += 2.0 * Math.PI;
+                }
+                int bin = ((int) Math.floor(ang / (2.0 * Math.PI) * n + 0.5)) % n;
+                double proj = dx * cos[bin] + dz * sin[bin];
+                if (proj > extent[bin]) {
+                    extent[bin] = proj;
+                }
+            }
+            // 2) 底半径 = 路网外沿 + 2 格墙厚，且永远包住内城（innerRadius）。
+            double[] radius = new double[n];
+            for (int k = 0; k < n; k++) {
+                radius[k] = Math.max(extent[k] + 2.0, spec.innerRadius() + 3.0);
+            }
+            // 3) 混洗出每方向的起伏，再环形平滑三遍：得到带凹凸/斜边的圆润闭合城线。
+            for (int k = 0; k < n; k++) {
+                long h = mix(seed, cityId, k, 0x0FA11L);
+                double wobble = 0.88 + (Math.floorMod(h, 1000L) / 1000.0) * 0.24;
+                radius[k] *= wobble;
+            }
+            for (int pass = 0; pass < 3; pass++) {
+                double[] next = new double[n];
+                for (int k = 0; k < n; k++) {
+                    next[k] = (radius[(k + n - 1) % n] + 2.0 * radius[k] + radius[(k + 1) % n]) * 0.25;
+                }
+                radius = next;
+            }
+            // 4) 地形约束：墙落点比城内基准高时往里收；切比雪夫半径封顶不让墙出平台。
+            int baseY = cityBaseY();
+            int maxCheb = spec.wallRadius() + 4;
+            double minR = spec.innerRadius() + 3.0;
+            for (int k = 0; k < n; k++) {
+                double r = radius[k];
+                if (terrain != null) {
+                    int wx = cx + (int) Math.round(r * cos[k]);
+                    int wz = cz + (int) Math.round(r * sin[k]);
+                    int diff = terrain.groundY(wx, wz) - baseY;
+                    if (diff > 2) {
+                        r -= Math.min(3.0, (diff - 2) * 0.5);
+                    }
+                }
+                int dxc = (int) Math.round(r * cos[k]);
+                int dzc = (int) Math.round(r * sin[k]);
+                int cheb = Math.max(Math.abs(dxc), Math.abs(dzc));
+                if (cheb > maxCheb) {
+                    r *= (double) maxCheb / cheb;
+                }
+                if (r < minR) {
+                    r = minR;
+                }
+                radius[k] = r;
+                wallRadiusByAngle[k] = r;
+            }
+            // 5) 顶点按极角顺序落地（48 个顶点 > 4，且无轴对齐矩形）。
+            for (int k = 0; k < n; k++) {
+                int wx = cx + (int) Math.round(radius[k] * cos[k]);
+                int wz = cz + (int) Math.round(radius[k] * sin[k]);
+                wallVertices.add(new CityPlan.WallVertex(wx, wz));
+            }
+            // 6) 相邻顶点连线栅格化，得到闭合的墙格集合。
+            for (int k = 0; k < n; k++) {
+                CityPlan.WallVertex a = wallVertices.get(k);
+                CityPlan.WallVertex b = wallVertices.get((k + 1) % n);
+                rasterWallLine(a.x(), a.z(), b.x(), b.z());
+            }
+            for (Long key : wallCells) {
+                wallLoop.add(new CityPlan.WallCell((int) (key >>> 32), (int) (key & 0xffffffffL)));
             }
             wallLoop.sort((a, b) -> a.x() != b.x() ? Integer.compare(a.x(), b.x()) : Integer.compare(a.z(), b.z()));
+        }
+
+        private int cityBaseY() {
+            if (terrain == null) {
+                return 0;
+            }
+            int[] samples = new int[9];
+            int count = 0;
+            samples[count++] = terrain.groundY(cx, cz);
+            for (int k = 0; k < 8; k++) {
+                double a = 2.0 * Math.PI * k / 8.0;
+                int px = cx + (int) Math.round(Math.cos(a) * spec.innerRadius() * 0.5);
+                int pz = cz + (int) Math.round(Math.sin(a) * spec.innerRadius() * 0.5);
+                samples[count++] = terrain.groundY(px, pz);
+            }
+            Arrays.sort(samples, 0, count);
+            return samples[count / 2];
+        }
+
+        private void rasterWallLine(int x0, int z0, int x1, int z1) {
+            int dx = Math.abs(x1 - x0);
+            int dz = Math.abs(z1 - z0);
+            int steps = Math.max(dx, dz);
+            if (steps == 0) {
+                wallCells.add(cellKey(x0, z0));
+                return;
+            }
+            for (int s = 0; s <= steps; s++) {
+                int x = (int) Math.round(x0 + (x1 - x0) * (double) s / steps);
+                int z = (int) Math.round(z0 + (z1 - z0) * (double) s / steps);
+                wallCells.add(cellKey(x, z));
+            }
+        }
+
+        private void placeFarms() {
+            int t = Math.max(1, Math.min(4, tier));
+            int count = FARM_COUNT[t];
+            if (count <= 0) {
+                return;
+            }
+            int w = FARM_W[t];
+            int d = FARM_D[t];
+            for (int i = 0; i < count; i++) {
+                int[] rect = null;
+                if (i % 2 == 1 && !farms.isEmpty()) {
+                    CityPlan.FarmZone prev = farms.get(farms.size() - 1);
+                    rect = findFarmNear(prev.minX(), prev.minZ(), w, d);
+                }
+                if (rect == null) {
+                    rect = findFarm(w, d, i);
+                }
+                if (rect == null) {
+                    continue;
+                }
+                int index = farms.size();
+                farms.add(new CityPlan.FarmZone(index, rect[0], rect[1], w, d));
+                for (int z = rect[1]; z < rect[1] + d; z++) {
+                    for (int x = rect[0]; x < rect[0] + w; x++) {
+                        blocked.add(cellKey(x, z));
+                    }
+                }
+            }
+        }
+
+        private int[] findFarmNear(int nearX, int nearZ, int w, int d) {
+            int[][] offsets = {{w + 2, 0}, {0, d + 2}, {-(w + 2), 0}, {0, -(d + 2)}};
+            for (int[] o : offsets) {
+                if (farmFree(nearX + o[0], nearZ + o[1], w, d)) {
+                    return new int[] {nearX + o[0], nearZ + o[1]};
+                }
+            }
+            return null;
+        }
+
+        private int[] findFarm(int w, int d, int seedIndex) {
+            int n = WALL_SAMPLES;
+            int limit = spec.wallRadius() + 44;
+            for (double extra = 2.0; extra <= 40.0; extra += 1.0) {
+                for (int s = 0; s < n; s++) {
+                    int k = (s + seedIndex * 11) % n;
+                    double a = 2.0 * Math.PI * k / n;
+                    double r = wallRadiusByAngle[k] + extra + Math.max(w, d) * 0.5;
+                    int minX = cx + (int) Math.round(Math.cos(a) * r) - w / 2;
+                    int minZ = cz + (int) Math.round(Math.sin(a) * r) - d / 2;
+                    if (Math.max(Math.abs(minX - cx), Math.abs(minX + w - 1 - cx)) > limit
+                            || Math.max(Math.abs(minZ - cz), Math.abs(minZ + d - 1 - cz)) > limit) {
+                        continue;
+                    }
+                    if (farmFree(minX, minZ, w, d)) {
+                        return new int[] {minX, minZ};
+                    }
+                }
+            }
+            return null;
+        }
+
+        private boolean farmFree(int minX, int minZ, int w, int d) {
+            for (int z = minZ; z < minZ + d; z++) {
+                for (int x = minX; x < minX + w; x++) {
+                    long k = cellKey(x, z);
+                    if (roadKind.containsKey(k) || reserved.contains(k) || blocked.contains(k)
+                            || wallCells.contains(k)) {
+                        return false;
+                    }
+                    if (chebyshev(x - cx, z - cz) <= spec.innerRadius() + 1) {
+                        return false;
+                    }
+                    if (insideWall(x, z)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        private boolean insideWall(double px, double pz) {
+            boolean in = false;
+            int n = wallVertices.size();
+            for (int i = 0, j = n - 1; i < n; j = i++) {
+                double xi = wallVertices.get(i).x();
+                double zi = wallVertices.get(i).z();
+                double xj = wallVertices.get(j).x();
+                double zj = wallVertices.get(j).z();
+                if (((zi > pz) != (zj > pz)) && (px < (xj - xi) * (pz - zi) / (zj - zi) + xi)) {
+                    in = !in;
+                }
+            }
+            return in;
+        }
+
+        private void collectZones() {
+            int p = spec.plazaHalf();
+            zones.add(new CityPlan.Zone(CityPlan.ZONE_PLAZA, cx - p, cz - p, cx + p, cz + p));
+            int pw = spec.palaceHalfWidth();
+            int pd = spec.palaceHalfDepth();
+            if (pw > 0 && pd > 0) {
+                zones.add(new CityPlan.Zone(CityPlan.ZONE_PALACE, cx - pw, cz - pd, cx + pw, cz + pd));
+            }
+            if (civicZone != null) {
+                zones.add(civicZone);
+            }
+            if (granaryZone != null) {
+                zones.add(granaryZone);
+            }
+            for (CityPlan.Building b : buildings) {
+                zones.add(new CityPlan.Zone(CityPlan.ZONE_RESIDENTIAL, b.minX(), b.minZ(), b.maxX(), b.maxZ()));
+            }
+            for (CityPlan.FarmZone f : farms) {
+                zones.add(new CityPlan.Zone(CityPlan.ZONE_FARM, f.minX(), f.minZ(), f.maxX(), f.maxZ()));
+            }
         }
 
         private void sampleTerrain() {

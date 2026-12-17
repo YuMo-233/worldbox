@@ -8,7 +8,7 @@ import net.minecraft.core.Direction;
 /**
  * 城市材质族：每个 tier 一套调色板，布局代码只从这里取方块，方便 M4 换皮染色时集中改。
  *
- * <p>工单 M3b-look 定案：tier1 泥土/砂土 + 茅草顶；tier2 橡木（木板墙 + 原木角柱 + 圆石地基 + 木台阶瓦顶）；
+ * <p>工单 M3b-look 定案：tier1 原始部落（木质棚屋 + 原木柱 + 干草坡顶 + 木栅栏围墙）；tier2 橡木（木板墙 + 原木角柱 + 圆石地基 + 木台阶瓦顶 + 低矮石墙）；
  * tier3 普通石砖 + 石砖楼梯瓦 + 玻璃窗；tier4 石砖 + 石英提亮（石英壁柱/窗框 + 平滑石头路）。
  * 全部深板岩系已删除（ADR 0007）。</p>
  */
@@ -32,16 +32,16 @@ public final class CityMaterial {
     private static final BlockState OAK_LOG_Y = Blocks.OAK_LOG.defaultBlockState()
             .setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
 
-    /** tier1：泥土墙 + 砂土点缀 + 干草顶，门用橡木。地面保持原版草地。 */
+    /** tier1 原始部落：橡木木板棚屋 + 原木柱 + 干草坡顶 + 土路，暖色木/草/土黄。 */
     public static final Palette TIER1 = new Palette(
             Blocks.DIRT.defaultBlockState(),
+            Blocks.OAK_PLANKS.defaultBlockState(),
             Blocks.DIRT.defaultBlockState(),
-            Blocks.DIRT.defaultBlockState(),
-            Blocks.DIRT.defaultBlockState(),
-            Blocks.COARSE_DIRT.defaultBlockState(),
+            Blocks.OAK_PLANKS.defaultBlockState(),
+            Blocks.STRIPPED_OAK_LOG.defaultBlockState(),
             OAK_LOG_Y,
             Blocks.DIRT_PATH.defaultBlockState(),
-            Blocks.GRAVEL.defaultBlockState(),
+            Blocks.COARSE_DIRT.defaultBlockState(),
             Blocks.HAY_BLOCK.defaultBlockState(),
             Blocks.OAK_STAIRS.defaultBlockState(),
             Blocks.OAK_DOOR.defaultBlockState(),

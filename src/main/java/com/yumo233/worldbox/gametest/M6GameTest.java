@@ -15,6 +15,8 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -229,6 +231,14 @@ public class M6GameTest {
                     continue;
                 }
                 int now = groundTop(sandbox, map, probe[0], probe[1]);
+                // Item 372 起农田按路网外缘自由落地（成片、可围栏垫土），不再只在固定槽位；
+                // 农田把低处垫到同片最高点是规划内的事，不算「城脚下垫平台」，跳过该片。
+                // farm paths/farmland borders also cover the ground with planned road blocks —
+                // those are planned ground cover, not platforms either.
+                if (isFarmPatch(sandbox, probe[0], probe[1], Math.max(before, now))
+                        || isPlannedGroundTop(sandbox, probe[0], probe[1], now)) {
+                    continue;
+                }
                 checked++;
                 if (now != before) {
                     moved++;
@@ -603,11 +613,14 @@ public class M6GameTest {
      */
     private static int countWallBlocks(ServerLevel sandbox, SandboxHeightmap map, City city,
             CityMaterial.Palette palette) {
-        int radius = CityPlots.wallRadius(2);
+        // Item 372 起城墙是沿路网外缘的曲线环，不再贴着方框半径，改成扫内城之外的整圈环带
+        int inner = CityPlots.innerRadius(2) + 1;
+        int outer = CityPlots.wallRadius(2) + 8;
         int count = 0;
-        for (int dz = -radius; dz <= radius; dz++) {
-            for (int dx = -radius; dx <= radius; dx++) {
-                if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) {
+        for (int dz = -outer; dz <= outer; dz++) {
+            for (int dx = -outer; dx <= outer; dx++) {
+                int cheb = Math.max(Math.abs(dx), Math.abs(dz));
+                if (cheb < inner || cheb > outer) {
                     continue;
                 }
                 int x = city.x + dx;
@@ -619,7 +632,8 @@ public class M6GameTest {
                 boolean hit = false;
                 for (int y = sandbox.getMaxBuildHeight() - 1; y > sandbox.getMinBuildHeight() && !hit; y--) {
                     BlockState state = sandbox.getBlockState(new BlockPos(x, y, z));
-                    if (state.getBlock() == palette.wall().getBlock()
+                    if (state.getBlock() == palette.foundation().getBlock()
+                            || state.getBlock() == palette.wall().getBlock()
                             || state.getBlock() == palette.fence().getBlock()) {
                         hit = true;
                     }
@@ -684,6 +698,30 @@ public class M6GameTest {
             }
         }
         return map.topSolidAt(x, z);
+    }
+
+    /** 探针列最顶上的方块是农田/规划土路语汇，判定为规划内地面覆盖（农田、 farm path），不是垫平台。 */
+    private static boolean isPlannedGroundTop(ServerLevel sandbox, int x, int z, int y) {
+        Block block = sandbox.getBlockState(new BlockPos(x, y, z)).getBlock();
+        return block == Blocks.FARMLAND || block == Blocks.WHEAT || block == Blocks.HAY_BLOCK
+                || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT
+                || block == Blocks.DIRT_PATH || block == Blocks.GRAVEL;
+    }
+
+    /** 探针附近（±3 格、高度 ±3）有耕地/小麦/干草垛/枯枝/粗土，判定为农田片区。 */
+    private static boolean isFarmPatch(ServerLevel sandbox, int x, int z, int yRef) {
+        for (int dz = -3; dz <= 3; dz++) {
+            for (int dx = -3; dx <= 3; dx++) {
+                for (int y = yRef - 3; y <= yRef + 3; y++) {
+                    var block = sandbox.getBlockState(new BlockPos(x + dx, y, z + dz)).getBlock();
+                    if (block == Blocks.FARMLAND || block == Blocks.WHEAT || block == Blocks.HAY_BLOCK
+                            || block == Blocks.DEAD_BUSH || block == Blocks.COARSE_DIRT) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     /** 把 (x,z) 压成一个键：x 与 z 都在 [-2048, 2048] 内，32 位够用。 */

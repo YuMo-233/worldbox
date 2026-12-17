@@ -32,6 +32,9 @@ public final class BuildGrowthClient {
     /** 网格在全部显形后再留这么久，然后淡出。 */
     public static final long GRID_HOLD_MS = 9500L;
     public static final long GRID_FADE_MS = 2500L;
+    /** 全部铺满且显示进度追平后，覆盖层再留这么久，然后淡出（淡完就彻底不画，交还给真方块）。 */
+    public static final long OVERLAY_HOLD_MS = 1200L;
+    public static final long OVERLAY_FADE_MS = 700L;
     /** 上一阶段显示到这个比例，下一阶段才起步。 */
     private static final double STAGE_GATE = 0.85;
     private static final long LOG_INTERVAL_NANOS = 350_000_000L;
@@ -51,6 +54,8 @@ public final class BuildGrowthClient {
         private double wallShown;
         private double houseShown;
         private double[] houseFrac = new double[0];
+        /** 建完的那一刻；0 = 还没完（仍在铺 / 还没追平）。 */
+        private long doneNanos;
 
         private Anim(long now) {
             this.bornNanos = now;
@@ -86,6 +91,18 @@ public final class BuildGrowthClient {
 
         public double houseFrac(int index) {
             return index >= 0 && index < houseFrac.length ? houseFrac[index] : 0.0;
+        }
+
+        /** 覆盖层（道路/围墙/房屋盒）的整层不透明度：建完留一会儿就淡出，淡完返回 0。 */
+        public double overlayAlpha(long now) {
+            if (doneNanos == 0L) {
+                return 1.0;
+            }
+            long since = Math.max(0L, (now - doneNanos) / 1_000_000L);
+            if (since <= OVERLAY_HOLD_MS) {
+                return 1.0;
+            }
+            return 1.0 - clamp((since - OVERLAY_HOLD_MS) / (double) OVERLAY_FADE_MS);
         }
     }
 
@@ -160,6 +177,18 @@ public final class BuildGrowthClient {
                     double target = h.total() <= 0 ? 1.0 : h.placed() / (double) h.total();
                     a.houseFrac[i] = chase(a.houseFrac[i], target, dtMs / 900.0);
                 }
+            }
+            // 铺满且显示进度追平 → 记下完成时刻，覆盖层随后淡出（再涨就重新开始算）。
+            boolean filled = c.total() <= 0 || c.placed() >= c.total();
+            boolean caught = a.roadShown >= c.roadRatio() - 0.01
+                    && a.wallShown >= c.wallRatio() - 0.01
+                    && a.houseShown >= c.houseRatio() - 0.01;
+            if (filled && caught) {
+                if (a.doneNanos == 0L) {
+                    a.doneNanos = now;
+                }
+            } else {
+                a.doneNanos = 0L;
             }
         }
         maybeLog(now);

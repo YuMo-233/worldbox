@@ -14,7 +14,8 @@ public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, in
                        int plazaHalf, int innerRadius, int wallRadius, int wallRings,
                        int terrainMinY, int terrainMaxY, int wfcBuildings,
                        List<RoadCell> roads, List<Lot> lots, List<Building> buildings,
-                       List<WallCell> wallLoop) {
+                       List<WallCell> wallLoop, List<WallVertex> wallVertices,
+                       List<FarmZone> farms, List<Zone> zones) {
 
     public static final int ROAD_MAIN = 0;
     public static final int ROAD_RING = 1;
@@ -25,11 +26,22 @@ public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, in
     public static final int FACE_SOUTH = 2;
     public static final int FACE_WEST = 3;
 
+    /** 分区种类：生活区（住宅宅基地）、农田、公共广场、宫城/市政厅、城墙线。 */
+    public static final int ZONE_RESIDENTIAL = 1;
+    public static final int ZONE_FARM = 2;
+    public static final int ZONE_PLAZA = 3;
+    public static final int ZONE_PALACE = 4;
+    public static final int ZONE_CIVIC = 5;
+    public static final int ZONE_GRANARY = 6;
+
     public CityPlan {
         roads = List.copyOf(roads);
         lots = List.copyOf(lots);
         buildings = List.copyOf(buildings);
         wallLoop = List.copyOf(wallLoop);
+        wallVertices = List.copyOf(wallVertices);
+        farms = List.copyOf(farms);
+        zones = List.copyOf(zones);
     }
 
     /** 一个路网格。{@code kind} 取 {@link #ROAD_MAIN} / {@link #ROAD_RING} / {@link #ROAD_STREET}。 */
@@ -49,8 +61,54 @@ public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, in
         }
     }
 
-    /** 城墙外圈的一格（墙半径上的方环）。 */
+    /** 城墙线上的一格（非矩形闭合轮廓上的栅格点）。 */
     public record WallCell(int x, int z) {}
+
+    /** 城墙轮廓顶点（按极角顺序闭合，鞋带公式算围合面积）。 */
+    public record WallVertex(int x, int z) {}
+
+    /** 一块城外/城内空地的农田分区。 */
+    public record FarmZone(int index, int minX, int minZ, int width, int depth) {
+        public int maxX() {
+            return minX + width - 1;
+        }
+
+        public int maxZ() {
+            return minZ + depth - 1;
+        }
+    }
+
+    /** 城市分区矩形（含端点坐标）。{@code kind} 取 ZONE_* 常量。 */
+    public record Zone(int kind, int minX, int minZ, int maxX, int maxZ) {}
+
+    /** 城墙围合面积（顶点按极角闭合，鞋带公式取绝对值一半）。 */
+    public double wallArea() {
+        if (wallVertices.size() < 3) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (int i = 0; i < wallVertices.size(); i++) {
+            WallVertex a = wallVertices.get(i);
+            WallVertex b = wallVertices.get((i + 1) % wallVertices.size());
+            sum += (double) a.x() * b.z() - (double) b.x() * a.z();
+        }
+        return Math.abs(sum) * 0.5;
+    }
+
+    /** 轮廓是否轴对齐矩形（所有边都水平或垂直，且只有 4 个角）。 */
+    public boolean wallIsAxisAlignedRectangle() {
+        if (wallVertices.size() != 4) {
+            return false;
+        }
+        for (int i = 0; i < 4; i++) {
+            WallVertex a = wallVertices.get(i);
+            WallVertex b = wallVertices.get((i + 1) % 4);
+            if (a.x() != b.x() && a.z() != b.z()) {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /** 把整份规划确定性编码成字节串：同一输入两次生成必须逐字节一致。 */
     public byte[] encode() {
@@ -101,6 +159,27 @@ public record CityPlan(long seed, int cityId, int cityX, int cityZ, int tier, in
             for (WallCell w : wallLoop) {
                 data.writeInt(w.x());
                 data.writeInt(w.z());
+            }
+            data.writeInt(wallVertices.size());
+            for (WallVertex v : wallVertices) {
+                data.writeInt(v.x());
+                data.writeInt(v.z());
+            }
+            data.writeInt(farms.size());
+            for (FarmZone f : farms) {
+                data.writeInt(f.index());
+                data.writeInt(f.minX());
+                data.writeInt(f.minZ());
+                data.writeInt(f.width());
+                data.writeInt(f.depth());
+            }
+            data.writeInt(zones.size());
+            for (Zone z : zones) {
+                data.writeInt(z.kind());
+                data.writeInt(z.minX());
+                data.writeInt(z.minZ());
+                data.writeInt(z.maxX());
+                data.writeInt(z.maxZ());
             }
             data.flush();
             return out.toByteArray();
