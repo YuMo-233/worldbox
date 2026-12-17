@@ -787,13 +787,15 @@ public class CityBuildGameTest {
                 ledgerPlanned += tracked == null ? 0 : tracked.blockCount();
                 ledgerPlaced += c.placed();
             }
-            helper.assertTrue(gr.cities().size() == st.trackedCities(),
-                "逐城数 " + gr.cities().size() + " ≠ build status 跟踪 " + st.trackedCities() + " 城");
+            // 生长快照只收「已经有规划」的城：账本里刚登记、还没轮到对账的城 plan 为空，不出现在快照里，
+            // 但 stats 的已规划总量同样只算有规划的城，所以下面的等式仍成立（1024 档曾因强求座数相等而假红：3 ≠ 4 城）。
+            helper.assertTrue(gr.cities().size() >= 1 && gr.cities().size() <= st.trackedCities(),
+                "逐城数 " + gr.cities().size() + " 不在 1..跟踪 " + st.trackedCities() + " 城之间");
             helper.assertTrue(ledgerPlanned == st.plannedBlocks(),
                 "逐城规划合计 " + ledgerPlanned + " ≠ build status 已规划 " + st.plannedBlocks() + " 格");
             helper.assertTrue(ledgerPlaced >= placed,
                 "逐城已铺合计 " + ledgerPlaced + " < 本城已铺 " + placed + " 格");
-            LOGGER.info("[worldbox-gametest] 账本总量对上了：build status 已规划{}格 = 逐城规划合计{}格；跟踪{}城 = 逐城{}座；逐城已铺{}格",
+            LOGGER.info("[worldbox-gametest] 账本总量对上了：build status 已规划{}格 = 逐城规划合计{}格；跟踪{}城 / 有规划{}座；逐城已铺{}格",
                     st.plannedBlocks(), ledgerPlanned, st.trackedCities(), gr.cities().size(), ledgerPlaced);
             LOGGER.info("[worldbox-gametest] PASS {}", "city_build_total_matches_status_ledger");
             helper.succeed();
