@@ -12,7 +12,6 @@ import java.util.function.LongSupplier;
 import org.slf4j.Logger;
 
 import com.mojang.logging.LogUtils;
-import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.command.HostGate;
 import com.yumo233.worldbox.sandbox.SandboxLevels;
 import com.yumo233.worldbox.sandbox.SandboxParams;
@@ -394,7 +393,7 @@ public final class GameService {
         if (sim != null && wantedWild > 0) {
             // 玩家城都落定之后再撒野生王国：它们要离所有已有城至少 settleMinDistance。
             wild = SimHost.spawnWildPolities(sim, SimHost.seedOf(server), wantedWild,
-                    Config.SIM_START_POPULATION.getAsInt());
+                    state.rules().startPopulation());
             if (wild < wantedWild) {
                 LOGGER.warn("[worldbox] 野生 AI 王国只放下了 {} 个（规则要求 {}），棋盘可能太小或水太多",
                         wild, wantedWild);
@@ -439,7 +438,7 @@ public final class GameService {
             return Outcome.fail("你已经选过落点了；想换点只能重开一局（/worldbox game next）");
         }
         SetupService.Outcome placed = SetupService.placeTribe(player, x, z,
-                player.getGameProfile().getName());
+                player.getGameProfile().getName(), state.rules().startPopulation());
         if (!placed.ok()) {
             // SetupService 给的是原文提示（水/陡坡/离已有城太近……），原样透传。
             return Outcome.fail(placed.message());
@@ -469,7 +468,8 @@ public final class GameService {
         if (channel == PlacementChannels.Channel.GAME) {
             return placePlayer(player, x, z);
         }
-        SetupService.Outcome legacy = SetupService.placeTribe(player, x, z, name);
+        SetupService.Outcome legacy = SetupService.placeTribe(player, x, z, name,
+                state(server).rules().startPopulation());
         return new Outcome(legacy.ok(), legacy.message());
     }
 
