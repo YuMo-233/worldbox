@@ -62,7 +62,10 @@ def pcmd(text):
 
 
 def tp(x, y, z, yaw, pitch):
-    return pcmd('tp @s %.2f %.2f %.2f %.1f %.1f' % (x, y, z, yaw, pitch))
+    cmd = 'execute as @a at @s run tp @s %.2f %.2f %.2f %.1f %.1f' % (x, y, z, yaw, pitch)
+    pcmd(cmd)
+    time.sleep(1.0)
+    pcmd(cmd)
 
 
 def read_tail(nbytes=800000):
@@ -283,21 +286,38 @@ def built_pixel(r, g, b):
     return True
 
 
-def shape_stats(path):
-    """城外/城内人工方块（非草非天）的像素轮廓：面积、包围盒、填满率、四角占用。"""
+def shape_stats(path, baseline=None):
+    """城市轮廓像素统计：优先与「建城前同机位底图」逐像素做差，取新增人工方块；否则按颜色兜底。"""
     try:
         width, height, bpp, rows = load_png(path)
     except Exception:
         return {}
+    base_rows = None
+    if baseline:
+        try:
+            bw0, bh0, bpp0, base_rows = load_png(baseline)
+            if (bw0, bh0) != (width, height):
+                base_rows = None
+        except Exception:
+            base_rows = None
     mask = bytearray(width * height)
     minx, miny, maxx, maxy = width, height, -1, -1
     count = 0
     for y in range(height):
         line = rows[y]
         base = y * width
+        brow = base_rows[y] if base_rows is not None else None
+        bpp0 = 3 if len(brow) == width * 3 else bpp if brow is not None else bpp
         for x in range(0, width):
             i = x * bpp
-            if not built_pixel(line[i], line[i + 1], line[i + 2]):
+            if brow is not None:
+                j = x * bpp0
+                dr = abs(line[i] - brow[j])
+                dg = abs(line[i + 1] - brow[j + 1])
+                db = abs(line[i + 2] - brow[j + 2])
+                if dr + dg + db < 36:
+                    continue
+            elif not built_pixel(line[i], line[i + 1], line[i + 2]):
                 continue
             mask[base + x] = 1
             count += 1
@@ -374,9 +394,20 @@ def main():
     pcmd('worldbox enter')
     time.sleep(3)
     pcmd('worldbox sim speed 0')
+    # 相机要旁观者模式才不飘（创造飞行会往下掉）；时间/天气按沙盘维度钉死，避免昼夜差分
+    pcmd('gamemode spectator Dev')
+    pcmd('execute in worldbox:sandbox run gamerule doDaylightCycle false')
+    pcmd('execute in worldbox:sandbox run gamerule doWeatherCycle false')
     pcmd('worldbox setup three %d' % SEED)
     wait_line(re.compile(r'setup three 完成'), 600, 'setup three 完成')
     pcmd('worldbox sim speed 0')
+    pcmd('execute in worldbox:sandbox run gamerule doDaylightCycle false')
+    pcmd('execute in worldbox:sandbox run gamerule doWeatherCycle false')
+    pcmd('execute in worldbox:sandbox run time set 6000')
+    pcmd('execute in worldbox:sandbox run weather clear')
+    pcmd('worldbox ui labels on')
+    pcmd('worldbox ui hud off')
+    pcmd('worldbox ui panel off')
     log('setup three 完成')
     tail = read_tail()
     anchors = [(int(m.group(5)), int(m.group(6))) for m in THREE_LINE.finditer(tail)]
@@ -389,8 +420,10 @@ def main():
         if pt not in anchors:
             anchors.append(pt)
     log('已有城 %d 座，王国 #%d', len(anchors), polity)
-    def found_city(pop, anchors, tag):
+    def found_city(pop, anchors, tag, pre=None):
         for cand in spot_candidates(anchors):
+            if pre is not None:
+                pre(cand)
             n0 = len(FOUND_OK.findall(read_tail()))
             pcmd('worldbox sim city found %d %d %d %d' % (cand[0], cand[1], polity, pop))
             deadline = time.time() + 2.0
@@ -426,9 +459,46 @@ def main():
         pcmd('worldbox sim speed 0')
         return final
 
+    def overview_cam_for(spot):
+        # 机位用绝对高度，建城前后完全一致，才能拿建城前底图做像素差分
+        return {'x': float(spot[0]), 'y': 190.0, 'z': float(spot[1]) - 60.0,
+                'yaw': 0.0, 'pitch': 58.0}
+
+    def take(name, cam, tries=3, baseline=None):
+        stats = {'error': 'shot-failed'}
+        for attempt in range(tries):
+            pcmd('execute in worldbox:sandbox run time set 6000')
+            pcmd('execute in worldbox:sandbox run weather clear')
+            pcmd('worldbox ui hud off')
+            pcmd('worldbox ui panel off')
+            tp(cam['x'], cam['y'], cam['z'], cam['yaw'], cam['pitch'])
+            time.sleep(3.4)
+            path = os.path.join(SHOT_DIR, name)
+            try:
+                size = shot_to(path)
+            except Exception as exc:
+                log('%s 第 %d 次拍图失败：%s', name, attempt + 1, exc)
+                time.sleep(1.0)
+                continue
+            stats = png_stats(path)
+            stats['shape'] = shape_stats(path, baseline)
+            log('%s 第 %d 次：%d 字节 stats=%s', name, attempt + 1, size, stats)
+            if size >= 120000 and stats.get('non_black', 0) >= 0.35:
+                stats['file'] = name
+                stats['camera'] = cam
+                stats['attempts'] = attempt + 1
+                return stats
+        stats['file'] = name
+        stats['camera'] = cam
+        stats['attempts'] = tries
+        return stats
+
     cities = []
     for tag, pop in (('tier1', CITY_POP_T1), ('tier4', CITY_POP_T4)):
-        cid, spot, line = found_city(pop, anchors, tag)
+        def _pre(cand, _tag=tag):
+            take('city-plan-%s-baseline.png' % _tag, overview_cam_for(cand), tries=1)
+            log('%s 建城前底图已拍 @%s', _tag, cand)
+        cid, spot, line = found_city(pop, anchors, tag, pre=_pre)
         pcmd('worldbox sim speed 0')
         final = wait_growth(cid)
         log('%s 铺设读数：%s', tag, final)
@@ -452,41 +522,16 @@ def main():
             'build_info_line': info_line,
         })
 
-    def take(name, cam, tries=3):
-        stats = {'error': 'shot-failed'}
-        for attempt in range(tries):
-            tp(cam['x'], cam['y'], cam['z'], cam['yaw'], cam['pitch'])
-            time.sleep(2.6)
-            path = os.path.join(SHOT_DIR, name)
-            try:
-                size = shot_to(path)
-            except Exception as exc:
-                log('%s 第 %d 次拍图失败：%s', name, attempt + 1, exc)
-                time.sleep(1.0)
-                continue
-            stats = png_stats(path)
-            stats['shape'] = shape_stats(path)
-            log('%s 第 %d 次：%d 字节 stats=%s', name, attempt + 1, size, stats)
-            if size >= 120000 and stats.get('non_black', 0) >= 0.35:
-                stats['file'] = name
-                stats['camera'] = cam
-                stats['attempts'] = attempt + 1
-                return stats
-        stats['file'] = name
-        stats['camera'] = cam
-        stats['attempts'] = tries
-        return stats
-
     shots = []
     for c in cities:
         tag = c['tag']
         cx0, cz0 = c['spot']
-        # 两座城用同一套机位偏移，像素大小可直接对比（同一比例尺）
-        overview_cam = {'x': cx0 + 18.0, 'y': c['base_y'] + 130.0, 'z': cz0 - 60.0,
-                        'yaw': 10.0, 'pitch': 64.0}
+        # 两座城用同一套绝对机位与比例尺，像素面积可直接对比
+        overview_cam = overview_cam_for(c['spot'])
         street_cam = {'x': cx0 + 0.5, 'y': c['base_y'] + 5.0, 'z': cz0 + 30.0,
                       'yaw': 180.0, 'pitch': 6.0}
-        ov = take('city-plan-%s-overview.png' % tag, overview_cam)
+        baseline = os.path.join(SHOT_DIR, 'city-plan-%s-baseline.png' % tag)
+        ov = take('city-plan-%s-overview.png' % tag, overview_cam, baseline=baseline)
         st = take('city-plan-%s-street.png' % tag, street_cam)
         shots.append(ov)
         shots.append(st)
