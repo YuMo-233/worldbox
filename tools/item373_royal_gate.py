@@ -33,7 +33,7 @@ def parse_cities(path):
             rows.append({
                 'id': int(m.group(1)), 'name': m.group(2), 'polity': int(m.group(3)),
                 'pop': int(m.group(6)), 'food': int(m.group(8)), 'happiness': int(m.group(9)),
-                'troops': int(m.group(10)), 'walls': int(m.group(11)), 'policy': m.group(12),
+                'troops': int(m.group(11)), 'walls': int(m.group(12)), 'policy': m.group(13),
             })
     return rows
 
@@ -124,9 +124,10 @@ def cmd_gate(readings_path):
 
     m_stage2 = re.search(r'\[royal\] coronation stage=2 nation=(\S+) line=(.*?) crown=(\S+) seal=(\S+) elapsed=(\d+)', raw)
     check(m_stage2 is not None and m_stage2.group(1) == nation and m_stage2.group(2) == CORONATION_LINE
-          and m_stage2.group(3) == 'yes' and m_stage2.group(4) == nation,
-          '加冕定格（王座/王冠 + 国号落印 + 一句文案）：stage=2 line=%s seal=%s' % (
-              m_stage2.group(2) if m_stage2 else '?', m_stage2.group(4) if m_stage2 else '?'))
+          and m_stage2.group(3) == 'yes' and m_stage2.group(4) == 'yes',
+          '加冕定格（王座/王冠 + 国号落印 + 一句文案）：stage=2 line=%s crown=%s seal=%s' % (
+              m_stage2.group(2) if m_stage2 else '?', m_stage2.group(3) if m_stage2 else '?',
+              m_stage2.group(4) if m_stage2 else '?'))
 
     check(data.get('coronation_dom_line', '') == CORONATION_LINE,
           '加冕文案取自 DOM #coronation-line：%s' % (data.get('coronation_dom_line', '') or '（空）'))

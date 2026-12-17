@@ -194,6 +194,7 @@ data overview_png_bytes "$(wc -c <"$OUT/01-overview.png" 2>/dev/null | tr -d ' '
 
 # ------------------------------------------------------------ 4 战报演出（胜仗一报）
 note '--- 4 战报演出 ---'
+srv '/worldbox sim march 32'
 CITIES_TMP="$RUN_ABS/item373-battle-cities.txt"
 refresh_cities "$CITIES_TMP" "$NCITIES"
 eval "$(python3 tools/item373_royal_gate.py --cities "$CITIES_TMP" --self-polity 1)"
@@ -235,23 +236,23 @@ while [ "$ATTEMPT" -lt 4 ] && [ "$BULLETIN_FOUND" -eq 0 ]; do
     ATTEMPT=$((ATTEMPT + 1))
     note "--- 第 $ATTEMPT 次尝试：养兵 → 出兵 ---"
     GROWN=0
-    while [ "$GROWN" -lt 420 ]; do
+    while [ "$GROWN" -lt 90 ]; do
         refresh_cities "$CITIES_TMP" "$NCITIES"
         eval "$(python3 tools/item373_royal_gate.py --cities "$CITIES_TMP" --self-polity 1)"
         ATT=$MY_CITY_TROOPS
         DEF10=$BEST_TARGET_DEF10
         TGT=$BEST_TARGET
-        if [ "$ATT" -ge 5 ] && [ $((ATT * 10)) -ge $((DEF10 * 14)) ]; then
+        if [ "$ATT" -ge 5 ] && [ $((ATT * 10)) -ge $((DEF10 * 12)) ]; then
             break
         fi
-        srv '/worldbox sim tick 10'
-        GROWN=$((GROWN + 10))
+        srv '/worldbox sim tick 5'
+        GROWN=$((GROWN + 5))
         sleep 0.25
     done
     data "battle_growth_$ATTEMPT" "grown=$GROWN own=$ATT def10=$DEF10 target=$TGT"
     if [ "$ATT" -lt 5 ]; then
-        note "第 $ATTEMPT 次：兵力 $ATT 不到出兵下限 5，再推 30 天"
-        srv '/worldbox sim tick 30'
+        note "第 $ATTEMPT 次：兵力 $ATT 不到出兵下限 5，再推 10 天"
+        srv '/worldbox sim tick 10'
         continue
     fi
     note "第 $ATTEMPT 次出兵：我城 #$MY_CITY 兵=$ATT → 目标城 #$TGT 防御×10=$DEF10（养兵 $GROWN 天）"
@@ -266,7 +267,7 @@ while [ "$ATTEMPT" -lt 4 ] && [ "$BULLETIN_FOUND" -eq 0 ]; do
     reply=$(vb_server_cmd "/worldbox sim attack $MY_CITY $TGT")
     note "> sim attack $MY_CITY $TGT => $reply"
     data attack_reply "$reply"
-    for mday in $(seq 1 24); do
+    for mday in $(seq 1 10); do
         srv '/worldbox sim tick 1'
         sleep 0.6
         shown=0
@@ -284,8 +285,8 @@ while [ "$ATTEMPT" -lt 4 ] && [ "$BULLETIN_FOUND" -eq 0 ]; do
         fi
     done
     if [ "$BULLETIN_FOUND" != 1 ]; then
-        note "第 $ATTEMPT 次出征 24 天没等到胜仗战报（大概率打输了），推 30 天重新养兵再试"
-        srv '/worldbox sim tick 30'
+        note "第 $ATTEMPT 次出征 10 天没等到胜仗战报（大概率打输了），推 10 天重新养兵再试"
+        srv '/worldbox sim tick 10'
         sleep 0.3
     fi
 done
