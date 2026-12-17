@@ -1100,7 +1100,7 @@ shot "god-panel-hotbar"
 # ══════════════════ Item 245：图案格 / 悬停名 / 数字键名字条 / E 详情面板
 # 这一段全部只读「产品自己打的日志行」，不读像素；四组读数与 GATES 里那四条一一对应：
 #   [god-cells] count=12 icons=12 / [god-hover] id=… name=… / [god-toast] slot=… name=… + gone after=…ms
-#   [god-panel] open source=hotbar screen=true paused=false / mouse=graboff grabbed=false / close / mouse=regrab
+#   [god-panel] open source=inventory screen=true paused=false / mouse=graboff grabbed=false / close / mouse=regrab
 echo "== 断言 E：俯瞰段悬停能力格，报出它的名字 =="
 # 悬停靠 `/worldbox view godhover <x> <y>` 注入：Xvfb 里真鼠标是冻的，靠它永远悬停不上。
 # 坐标用命中框日志里的 cx=/cy=（GUI 逻辑像素），走的是产品同一条 SetupHitTest.hit 判定。
@@ -1253,7 +1253,7 @@ else
   note "FAIL F 名字条一直没淡完（没有 gone 行）"
 fi
 
-echo "== 断言 G：近景段按 E 开详情面板（复用俯瞰段同一块 DOM，且不暂停） =="
+echo "== 断言 G：近景段按 E 开原版背包，背包上挂同一块详细面板（Item 363） =="
 srv '/op Alex' >/dev/null
 sleep 1
 G_MARK=$(client_log | wc -l)
@@ -1266,16 +1266,14 @@ G_OPEN=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] open' | 
 G_MOUSE=$(client_log | tail -n +$((G_MARK + 1)) | grep -a '\[god-panel\] mouse=graboff' | tail -1 | sed 's/^.*\[god-panel\] //')
 note "  G 段开面板日志：${G_OPEN:-（没打出来）}"
 note "  G 段鼠标日志：${G_MOUSE:-（没打出来）}"
-# 详情面板的格子是另一套位置（面板居中）：等它把新一组命中框打出来，**并且**重新探一次 RECT，
-# 否则 rect_of 读的仍是上一段（俯瞰段）那套旧行，tap 就落到空处。
-# 别等 `god-hitbox god-cell-` 那种行：产品根本不打 god-hitbox（实测 0 条），白等 10 秒。
-# probe_rects 自己会等到 RECT-END，拿到的一定是详情面板这一刻的几何。
+# Item 363：E 不再吞键，原版背包（InventoryScreen）自己开；上帝详细面板补画在背包界面上（放背包旁边）。
+# 面板换了落点（贴背包摆），命中框也跟着变，所以等一帧再重新探 RECT，别用上一段的旧行。
 sleep 1
 probe_rects
-if printf '%s' "$G_OPEN" | grep -q 'source=hotbar' && printf '%s' "$G_OPEN" | grep -q 'screen=true'; then
-  note "PASS G E 键开出了详情面板，而且 AUI 真在画（screen=true：MC 没开任何界面，AUI 才画得出来）"
+if printf '%s' "$G_OPEN" | grep -q 'source=inventory' && printf '%s' "$G_OPEN" | grep -q 'screen=true'; then
+  note "PASS G E 键开出了原版背包，详细面板挂在背包界面上（source=inventory screen=true）"
 else
-  note "FAIL G E 键没开出详情面板 / 开出了真界面（日志：${G_OPEN:-空}）"
+  note "FAIL G E 键没开背包上的详细面板（日志：${G_OPEN:-空}）"
 fi
 if printf '%s' "$G_OPEN" | grep -q 'paused=false'; then
   note "PASS G 开着面板时 game 没被暂停（paused=false）"
@@ -1289,18 +1287,18 @@ else
 fi
 G_INFO=$(god_info)
 note "  G 段面板读数：$G_INFO"
-if printf '%s' "$G_INFO" | grep -q '详情面板=开'; then
-  note "PASS G 面板读数里详情面板=开"
+if printf '%s' "$G_INFO" | grep -q '背包面板=开'; then
+  note "PASS G 面板读数里背包面板=开"
 else
-  note "FAIL G 面板读数里详情面板不是开（$G_INFO）"
+  note "FAIL G 面板读数里背包面板不是开（$G_INFO）"
 fi
+G_SEL0=$(printf '%s' "$G_INFO" | grep -oE '选中能力=[^ ]+' | head -1 | cut -d= -f2)
+note "  G 段背包面板初始选中能力：${G_SEL0:-（空）}"
 G_CELLS=$(client_log | grep -a '\[god-cells\]' | tail -1 | sed 's/^.*\[god-cells\] //')
 note "  G 段图标加载读数：${G_CELLS:-（没打出来）}"
-if [ "${G_CELLS:-}" = "count=12 icons=12" ]; then
-  note "PASS G 12 个能力格全换成图标且都真加载了（count=12 icons=12）"
-else
-  note "FAIL G 图标没全加载（实得 ${G_CELLS:-空}，期望 count=12 icons=12）"
-fi
+# Item 363：背包上的详细面板跟俯瞰段一模一样 —— 只露当前分类一组格 + 有分类 tab。
+# 要点放火格（判据 G525 认 disaster.fire 的回执），先点「灾害」tab 把那一组格亮出来，再重探 RECT。
+tap_elem "god-cat-disaster" "背包面板里的灾害 tab"
 sleep 1
 shot "god-detail-panel"
 G_RECT=$(printf '%s' "$G_INFO" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
@@ -1308,23 +1306,14 @@ if [ -n "${G_RECT:-}" ]; then
   read -r GX GY GW GH <<<"$(printf '%s' "$G_RECT" | tr ',' ' ')"
   crop_closeup god-detail-panel "$OUT/god-detail-panel.png" "$(gui_scale)" "$GX" "$GY" "$GW" "$GH"
 fi
-# 详情面板里点一格：跟俯瞰段同一套命中框（id 还是 god-slot-/god-cell- 那一套，没另起一套坐标）
-#
-# 这里**不再先点「灾害 tab」**：详情面板把 12 个格子全露出来（GodPanel.cacheBoxes 详情分支
-# 不再按当前分类过滤），根本没有 tab 可点。上一跑就是照俯瞰段的习惯点了 tab —— 近景详情面板里
-# 那个元素不存在，坐标读不到，落到 (0,0) 还回 ok，后面整段全红。
-# 详情面板里有哪些格：**只认 RECT 探针这一轮的读数**。云端 AUI 调试服只挂 devtools/toast 一个 active 文档，
-# god 面板文档不在 Target.list 里，docdump 云端恒空（上一跑「C 段切换后 DOM 里的灾害格：」就是空的那种）。
-# 详情面板把 12 格全露出来，探针这一轮就必然打出 12 条 el=wb-god-cell:* —— 拿到列表再挑。
 if probe_rects; then
   G_CELLS_RECT=$(rect_lines \
     | grep -aoE "el=wb-god-cell:[a-zA-Z0-9_-]+ " | sed "s/^el=wb-god-cell://;s/ $//" | awk '!seen[$0]++')
-  note "  G 段详情面板里的能力格：$(printf "%s" "$G_CELLS_RECT" | tr "\n" " " | cut -c1-300)"
+  note "  G 段背包面板里的能力格：$(printf "%s" "$G_CELLS_RECT" | tr "\n" " " | cut -c1-300)"
 else
   G_CELLS_RECT=""
-  note "  【失败】G 段 RECT 探针超时：详情面板能力格测不出（不是 0 个）"
+  note "  【失败】G 段 RECT 探针超时：背包面板能力格测不出（不是 0 个）"
 fi
-# 放哪个格：优先放火（判据 G525 认的就是 disaster.fire 的回执）；面板里没有放火格才退到任何一格。
 G_FIRE_ID="god-cell-disaster-fire"
 if ! printf "%s\n" "$G_CELLS_RECT" | grep -qxF -- "$G_FIRE_ID"; then
   G_FIRE_ID=$(printf "%s\n" "$G_CELLS_RECT" | grep -m1 . || true)
@@ -1332,52 +1321,52 @@ if ! printf "%s\n" "$G_CELLS_RECT" | grep -qxF -- "$G_FIRE_ID"; then
 fi
 G_FIRE_BEFORE=$(any_log | grep -ac 'god panel ')
 note "  G 段点选前放火回执条数：$G_FIRE_BEFORE"
-# 只认**点选之后新落的那一行**回执：上一跑（run 49425288435）用「条数变多」判过，
-# 上一段的回执行 ok=false 也算数，等回执时还会等到上一段的。现在打标记行号，
-# 只看标记之后新出现的行，而且必须 ok=true（ok=false 是「点了没执行」的证据，不算）。
-# any_log 是把 server 和 client 两份日志拼成一份再数行数：两份日志各自在长，
-# 拼接后「第 N 行」这个标记会跟着 server 的新行往里推，标记之后 tail 会把 client 段整个跳过。
-# 所以两份各记各的行数，取回执时两份都取「标记之后」再拼起来。
+G_SEL_MARK=$(client_log | wc -l)
 G_FIRE_SRV=$(server_log | wc -l)
 G_FIRE_CLI=$(client_log | wc -l)
 if [ -n "${G_FIRE_ID:-}" ]; then
   if probe_rects; then
     note "  G 段放火格屏幕矩形（探针 el=wb-god-cell:$G_FIRE_ID）：$(rect_of "wb-god-cell:$G_FIRE_ID" 2>/dev/null || echo '（读不到）')"
-    tap_elem "$G_FIRE_ID" "详情面板里的能力格 ${G_FIRE_ID#god-cell-}"
+    tap_elem "$G_FIRE_ID" "背包面板里的能力格 ${G_FIRE_ID#god-cell-}"
   else
-    note "  【失败】G 段 RECT 探针超时，拿不到详情面板能力格矩形，点不了"
+    note "  【失败】G 段 RECT 探针超时，拿不到背包面板能力格矩形，点不了"
   fi
 else
-  note "  【失败】详情面板里一个能力格都没读到，点不了"
+  note "  【失败】背包面板里一个能力格都没读到，点不了"
 fi
 wait_any 'god panel ' 60 || true
 sleep 1
 G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
 note "  G 段点选回执（本次点选之后新落的那一行）：${G_FIRE_LINE:-（没有新回执）}"
 G_FIRE_OK=$(printf '%s' "$G_FIRE_LINE" | grep -c 'ok=true' || true)
-# 回执里写的是协议 id（disaster.fire），页面格是 god-cell-disaster-fire：点了放火格就要求回执对上它。
 G_FIRE_MATCH=1
 if [ "${G_FIRE_ID:-}" = "god-cell-disaster-fire" ]; then
   printf '%s' "$G_FIRE_LINE" | grep -q 'disaster\.fire' || G_FIRE_MATCH=0
 fi
 if [ -n "${G_FIRE_LINE:-}" ] && [ "${G_FIRE_OK:-0}" -ge 1 ] && [ "$G_FIRE_MATCH" -eq 1 ]; then
-  note "PASS G 详情面板里点一下真的执行了（新回执 ok=true：$G_FIRE_LINE）"
+  note "PASS G 背包面板里点一下真的执行了（新回执 ok=true：$G_FIRE_LINE）"
 else
-  note "FAIL G 详情面板点击没产生 ok=true 的新回执（新回执=${G_FIRE_LINE:-空}；ok=true 条数=${G_FIRE_OK:-0}；点的是 $G_FIRE_ID）"
+  note "FAIL G 背包面板点击没产生 ok=true 的新回执（新回执=${G_FIRE_LINE:-空}；ok=true 条数=${G_FIRE_OK:-0}；点的是 $G_FIRE_ID）"
 fi
-if printf '%s' "$G_INFO" | grep -q '详情面板=开'; then
+# 三处共用的选中态（Item 363）：点能力格后打一行 [god-select] 读数（id / group / source=panel / changed）
+G_SEL_LINE=$(client_log | tail -n +$((G_SEL_MARK + 1)) | grep -a '\[god-select\]' | grep -a 'source=panel' | tail -1 | sed 's/^.*\[god-select\] //')
+note "  G 段同步读数（点格之后 [god-select]）：${G_SEL_LINE:-（没打出来）}"
+if printf '%s' "$G_SEL_LINE" | grep -q 'id=disaster\.fire' && printf '%s' "$G_SEL_LINE" | grep -q 'source=panel'; then
+  note "PASS G 点能力格改了唯一选中态并打同步读数（${G_SEL_LINE}）"
+else
+  note "FAIL G 点能力格没有同步读数（${G_SEL_LINE:-空}）"
+fi
+if printf '%s' "$G_INFO" | grep -q '背包面板=开'; then
   G_STILL=$(god_info)
-  if printf '%s' "$G_STILL" | grep -q '详情面板=开'; then
-    note "PASS G 点选之后面板还开着（不用每点一次就重按 E）"
+  if printf '%s' "$G_STILL" | grep -q '背包面板=开' && printf '%s' "$G_STILL" | grep -q '选中能力=disaster\.fire'; then
+    note "PASS G 点选之后面板还开着（不用每点一次就重按 E），且选中能力同步成 disaster.fire"
   else
-    note "FAIL G 点选之后面板自己关了"
+    note "FAIL G 点选之后面板关了 / 选中能力没同步（$G_STILL）"
   fi
 fi
-# 再按一次 E：关掉，鼠标回到原版手里
+# 再按一次 E：关掉原版背包，上帝面板跟着撤下，鼠标回到原版手里
 G_CLOSE_MARK=$(client_log | wc -l)
 note "  [B] key E（第二次）返回=$(h_post "$B_PORT" /api/input/key '{"key":"E"}')"
-# 产品先打 close、下一条才打 mouse=regrab：只等 close 就会在 regrab 还没落盘时去读，
-# 读到空串变成「鼠标没抓回来」的假红。两行都等到（或超时）再一起读。
 for i in $(seq 1 40); do
   if client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] close' \
      && client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -aq '\[god-panel\] mouse=regrab'; then
@@ -1389,9 +1378,9 @@ G_CLOSE=$(client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -a '\[god-panel\] c
 G_REGRAB=$(client_log | tail -n +$((G_CLOSE_MARK + 1)) | grep -a '\[god-panel\] mouse=regrab' | tail -1 | sed 's/^.*\[god-panel\] //')
 note "  G 段关面板日志：${G_CLOSE:-（没打出来）} / ${G_REGRAB:-（没打出来）}"
 if [ -n "${G_CLOSE:-}" ]; then
-  note "PASS G 再按一次 E 关掉了详情面板（[god-panel] close）"
+  note "PASS G 再按一次 E 关掉了背包上的详细面板（[god-panel] close）"
 else
-  note "FAIL G 再按一次 E 没关掉详情面板"
+  note "FAIL G 再按一次 E 没关掉背包上的详细面板"
 fi
 if printf '%s' "$G_REGRAB" | grep -q 'grabbed=true'; then
   note "PASS G 关掉之后鼠标回到原版手里（3D 段又能转视角了）"
@@ -1399,11 +1388,13 @@ else
   note "NOTE G 关掉之后鼠标没被抓回（${G_REGRAB:-无日志}；俯瞰段属正常）"
 fi
 G_CLOSED=$(god_info)
-if printf '%s' "$G_CLOSED" | grep -q '详情面板=关'; then
-  note "PASS G 面板读数里详情面板=关"
+if printf '%s' "$G_CLOSED" | grep -q '背包面板=关'; then
+  note "PASS G 面板读数里背包面板=关"
 else
-  note "FAIL G 面板读数里详情面板还是开（$G_CLOSED）"
+  note "FAIL G 面板读数里背包面板还是开（$G_CLOSED）"
 fi
+# 关掉背包回到近景快捷栏：选中能力还是刚才那把火，快捷栏高亮跟着它（三处同步）
+note "  G 段关背包后的选中能力：$(printf '%s' "$G_CLOSED" | grep -oE '选中能力=[^ ]+' | head -1)"
 shot "god-detail-closed"
 # ═══════════════════════════════════════════════════════════════════════════════
 # C1 / C2 / C3（Item 247 重跑）：远景装饰层「进世界静止 / 灾窗排净 / 同会话重进保覆盖色」

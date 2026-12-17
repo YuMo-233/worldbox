@@ -21,9 +21,9 @@
 #   G521 能力格全部换成 Twemoji 图标且都真加载了（[god-cells] count=12 icons=12）
 #   G522 俯瞰段悬停能力格报出本地化名字（[god-hover] id=… name=…，不是回落到 id）
 #   G523 3D 段数字键改名条并 2 秒淡出（[god-toast] slot=N name=… + gone after 落在 1500~2600ms）
-#   G524 E 键开出详情面板：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open/screen/paused/mouse）
-#   G525 详情面板里点一下真的执行、面板不关（放火回执条数增加 + 详情面板=开）
-#   G526 再按 E 关掉详情面板、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
+#   G524 E 键开出原版背包、详细面板挂在背包上：AUI 在画、游戏没暂停、鼠标交回（[god-panel] open source=inventory/screen/paused/mouse）
+#   G525 背包面板里点一下真的执行、面板不关（放火回执条数增加 + 选中态同步 + 背包面板=开）
+#   G526 再按 E 关掉背包、详细面板跟着撤下、鼠标回到原版手里（[god-panel] close + mouse=regrab grabbed=true）
 #   G527 四张 Item 245 证据图在且不是黑帧（悬停名 / 名字条 / 详情面板 / 关闭后）
 #
 # 门禁号从 G514 起（G513 是写这条时的最大号：Item 200 单测 + GameTest 两档）；G516~G520 是
@@ -394,40 +394,40 @@ else
   bad "G523 名字条没对（slot=${TOAST_SLOT:-空} 期望=${TOAST_WANT:-空}，name=${TOAST_NAME:-空}，after=${GONE_AFTER:-空} 窗口 1500~2600，日志=${TOAST_LINE:-空} / ${GONE_LINE:-空}）"
 fi
 
-echo "== G524 E 键开出详情面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
+echo "== G524 E 键开出原版背包并挂上详细面板：AUI 在画、没暂停、鼠标交回 ==" | tee -a "$GATE_RESULT"
 G_OPEN=$(line_of "G 段开面板日志：" | sed 's/.*G 段开面板日志：//')
 G_MOUSE=$(line_of "G 段鼠标日志：" | sed 's/.*G 段鼠标日志：//')
-if printf '%s' "$G_OPEN" | grep -q 'open source=hotbar' \
+if printf '%s' "$G_OPEN" | grep -q 'open source=inventory' \
    && printf '%s' "$G_OPEN" | grep -q 'screen=true' \
    && printf '%s' "$G_OPEN" | grep -q 'paused=false' \
    && printf '%s' "$G_MOUSE" | grep -q 'mouse=graboff grabbed=false'; then
-  ok "G524 E 键开面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
+  ok "G524 E 键开原版背包并挂上详细面板：AUI 在画、游戏没暂停、鼠标交回（$G_OPEN / $G_MOUSE）"
 else
-  bad "G524 详情面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=hotbar screen=true paused=false + mouse=graboff grabbed=false）"
+  bad "G524 背包上的详细面板没开对（开=$G_OPEN，鼠标=$G_MOUSE；期望 open source=inventory screen=true paused=false + mouse=graboff grabbed=false）"
 fi
 
-echo "== G525 详情面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
+echo "== G525 背包面板里点一下真的执行、面板不关 ==" | tee -a "$GATE_RESULT"
 # 只认「这次点选之后新落的那一行回执」，并且必须 ok=true：ok=false 是「点了没执行」的证据，
 # 上一跑按「条数变多」判过，上一段的回执行 ok=false 也让它变多（review #5）。
 # 回执「ok=true」只是一半：场景那边还要核对回执对上的是**点的那个能力**（点了放火格却回了个别的
 # 能力的回执，场景会判 FAIL）。这里直接认场景那一条结论，别绕过它自己重新解释一遍回执。
 F_TAP=$(line_of "G 段点选回执")
 F_STILL=$(line_of "点选之后面板还开着")
-F_CHECK=$(line_of "详情面板里点一下真的执行了")
+F_CHECK=$(line_of "背包面板里点一下真的执行了")
 if printf '%s' "$F_CHECK" | grep -q '^PASS' && printf '%s' "$F_STILL" | grep -q '^PASS'; then
-  ok "G525 详情面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
+  ok "G525 背包面板点一下真执行了（场景核对过回执对得上点的能力：$F_TAP），面板仍开着"
 else
-  bad "G525 详情面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
+  bad "G525 背包面板点击没通过场景的行动核对，或面板被关掉（回执=${F_TAP:-空}；场景核对=${F_CHECK:-空}；面板状态=${F_STILL:-空}）"
 fi
 
-echo "== G526 再按 E 关掉详情面板、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
+echo "== G526 再按 E 关掉背包、面板跟着撤下、鼠标回到原版手里 ==" | tee -a "$GATE_RESULT"
 G_CLOSE_RAW=$(line_of "G 段关面板日志：" | sed 's/.*G 段关面板日志：//')
 G_CLOSE=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/^\([^ /]*\).*/\1/p')
 G_REGRAB=$(printf '%s' "$G_CLOSE_RAW" | sed -n 's/.*mouse=regrab grabbed=\([a-z]*\).*/\1/p')
-G_CLOSED=$(line_of "面板读数里详情面板=关")
+G_CLOSED=$(line_of "面板读数里背包面板=关")
 if [ "${G_CLOSE:-}" = "close" ] && [ "${G_REGRAB:-}" = "true" ] \
    && printf '%s' "$G_CLOSED" | grep -q '^PASS'; then
-  ok "G526 再按 E 关掉详情面板并抓回鼠标（close + grabbed=$G_REGRAB，读数=关）"
+  ok "G526 再按 E 关掉背包并抓回鼠标（close + grabbed=$G_REGRAB，面板读数=关）"
 else
   bad "G526 关闭没对（关面板日志=$G_CLOSE_RAW，期望 close + mouse=regrab grabbed=true；面板读数=${G_CLOSED:-空}）"
 fi

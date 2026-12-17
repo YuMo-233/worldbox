@@ -114,4 +114,49 @@ public final class GodPanelLayout {
         return new Box(centered.x(), Math.max(EDGE, llmPanel.y() - GAP - panelHeight),
                 panelWidth, panelHeight);
     }
+
+    /** 原版背包界面（{@code InventoryScreen}）的 GUI 矩形：原版 176×166 居中画（Item 363）。 */
+    public static final int INVENTORY_WIDTH = 176;
+    public static final int INVENTORY_HEIGHT = 166;
+
+    /** 原版背包界面在视口里的 GUI 矩形（居中，跟原版 {@code AbstractContainerScreen} 同一个摆法）。 */
+    public static Box inventory(int viewportWidth, int viewportHeight) {
+        return new Box((viewportWidth - INVENTORY_WIDTH) / 2,
+                (viewportHeight - INVENTORY_HEIGHT) / 2,
+                INVENTORY_WIDTH, INVENTORY_HEIGHT);
+    }
+
+    /**
+     * 背包上的详细面板落点（Item 363）：贴在背包旁边，优先右侧，放不下依次左 / 下 / 上，
+     * 四处都放不下才落在视口中间（四周留 {@link #EDGE}），绝不压住背包格子。
+     */
+    public static Box placeBeside(int viewportWidth, int viewportHeight,
+                                  double panelWidth, double panelHeight, Box obstacle) {
+        if (obstacle == null) {
+            return new Box(Math.max(EDGE, (viewportWidth - panelWidth) / 2.0),
+                    Math.max(EDGE, (viewportHeight - panelHeight) / 2.0), panelWidth, panelHeight);
+        }
+        double y = panelHeight > viewportHeight - 2 * EDGE ? EDGE
+                : Math.max(EDGE, Math.min(obstacle.y(), viewportHeight - EDGE - panelHeight));
+        double right = obstacle.right() + GAP;
+        if (right + panelWidth <= viewportWidth - EDGE) {
+            return new Box(right, y, panelWidth, panelHeight);
+        }
+        double left = obstacle.x() - GAP - panelWidth;
+        if (left >= EDGE) {
+            return new Box(left, y, panelWidth, panelHeight);
+        }
+        double x = panelWidth > viewportWidth - 2 * EDGE ? EDGE
+                : Math.max(EDGE, Math.min(obstacle.x(), viewportWidth - EDGE - panelWidth));
+        double below = obstacle.bottom() + GAP;
+        if (below + panelHeight <= viewportHeight - EDGE) {
+            return new Box(x, below, panelWidth, panelHeight);
+        }
+        double above = obstacle.y() - GAP - panelHeight;
+        if (above >= EDGE) {
+            return new Box(x, above, panelWidth, panelHeight);
+        }
+        return new Box(Math.max(EDGE, (viewportWidth - panelWidth) / 2.0),
+                Math.max(EDGE, (viewportHeight - panelHeight) / 2.0), panelWidth, panelHeight);
+    }
 }
