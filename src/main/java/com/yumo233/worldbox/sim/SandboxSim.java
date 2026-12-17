@@ -55,6 +55,9 @@ public final class SandboxSim implements SimView, SimControl {
     /** 自动分城（ADR 0028 S7：自动扩张与选址建城整体搬进 {@link ExpansionScheduler}，这里只留持有）。 */
     private final ExpansionScheduler expansion;
 
+    /** 主循环（ADR 0028 S8a：每 tick 驱动各子系统的总入口整体搬进 {@link SimLoop}，这里只留持有）。 */
+    private final SimLoop loop;
+
     /**
      * 一次分城选址的结果：坐标 + 这一点是怎么选出来的。
      *
@@ -109,6 +112,7 @@ public final class SandboxSim implements SimView, SimControl {
         this.dayLedger = new DayLedger(this);
         this.army = new ArmyService(this);
         this.expansion = new ExpansionScheduler(this);
+        this.loop = new SimLoop(this);
         this.state.speed = 0;
         this.state.day = 0L;
         this.state.playerPolityId = 0;
@@ -786,7 +790,7 @@ public final class SandboxSim implements SimView, SimControl {
      *
      * <p>只扫未解锁的两条：已解锁的直接跳过，不再回头遍历城 / 联盟。</p>
      */
-    private void updateAchievements() {
+    void updateAchievements() {
         if (!this.state.achievements[achievementIndex(SimAchievement.GREAT_CITY)].unlocked()) {
             for (City city : this.state.cities.values()) {
                 if (city.population >= GREAT_CITY_POPULATION) {
@@ -808,7 +812,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>两种条件同一天成立时按 LAST_POLITY 算：只剩一个王国是「打完了」，
      * 比「时间到了」更贴近玩家看到的结果，也让 TIME_UP 的语义留在多人对局的倒计时上。</p>
      */
-    private void evaluateEnding() {
+    void evaluateEnding() {
         if (this.state.ending != null) {
             return;
         }
@@ -1918,90 +1922,18 @@ public final class SandboxSim implements SimView, SimControl {
      * ④自动分城 → ⑤AI 外交与宣战 → ⑥AI 出兵。顺序固定是为了确定性。</p>
      */
     public void tick() {
-        this.state.day++;
-        this.state.lastAdvanceMillis = System.currentTimeMillis();
-
-        // ⓪ 停战到期回 PEACE（item 99）；放在城市结算之前，免得幸福还按 WAR 算一天
-        updateTruces();
-        // ⓪b 战争超时（item 310）：拖太久还没打出结果就按僵持和谈收场，别让两国永远挂在 WAR
-        expireWars();
-
-        // ① 城市日常结算
-        for (City city : this.state.cities.values()) {
-            updateCityDaily(city);
-        }
-
-        // ② 驻军重算（要扣掉在外行军的兵，避免一支兵算两次）
-        Map<Integer, Integer> outStrength = new LinkedHashMap<>();
-        for (Army army : this.state.armies.values()) {
-            outStrength.merge(army.homeCityId, army.strength, Integer::sum);
-        }
-        for (City city : this.state.cities.values()) {
-            int garrison = SimRules.garrisonForPopulation(city.population, city.policy);
-            int full = SimRules.garrisonWithTribute(garrison, city.tributeDelta,
-                    outStrength.getOrDefault(city.id, 0));
-            // item 310：满编不再是「今天就有」——阵亡记的欠账一天只补一部分
-            city.troops = replenishTroops(city.id, full);
-        }
-
-        // ②-b 兵民分工：这次同步用的是当天最终的驻军数（① 里那次是拿昨天的数定的），
-        // 只重排职业、不动人口，幂等。
-        syncResidentDuties();
-
-        // ③ 军队行军 / 战斗
-        updateArmies();
-
-        // ③b 灭国结算（item 99）：战斗里只登记，出了遍历再删集合，避免 ConcurrentModificationException
-        flushEliminations();
-
-        // ④ 自动分城
-        updateExpansion();
-
-        // ⑤ AI 外交
-        if (this.state.day % SimRules.AI_DIPLOMACY_PERIOD == 0L) {
-            updateAiDiplomacy();
-        }
-
-        // ⑤b 信箱外交：备战倒计时转 WAR、联盟涨级、附庸上缴、信件过期、声望自然增长。
-        // 独立于 ⑤，两边写的是不同的表（AI 只认自己写过的 tensionSince，见 DiplomacyOffice 的类注释）。
-        this.state.diplomacy.dailyTick(this);
-
-        // ⑥ AI 出兵
-        updateAiArmies();
-
-        // ⑦ 王国兵力汇总（给界面与外交判定用）
-        recomputePolityTroops();
-
-        // ⑧ 粮库收口：战斗的平民伤亡（③）和自动分城的迁出（④）都会在当日城市结算之后改人口，
-        // 统一按 tick 结束时的人口再压一次「最多存 30 天口粮」——否则 G-POP-2 的
-        // city.food <= population * FOOD_STORE_MAX_DAYS 会在战后那一天瞬间破掉。
-        for (City city : this.state.cities.values()) {
-            long foodLimit = (long) city.population * SimRules.FOOD_STORE_MAX_DAYS;
-            if (city.food > foodLimit) {
-                city.food = (int) Math.min(foodLimit, Integer.MAX_VALUE);
-            }
-        }
-
-        // ⑨ 野兽层（ADR 0024）：插在最后。① 的名字对账、② 的驻军重算、⑧ 的粮库收口都跑完了，
-        // 野兽的伤亡才改名册，同一天里两处不会互相覆盖。顺序固定是为了确定性，不许往前挪。
-        this.state.creatureTicks++;
-        this.state.creatures.tick(this, this.state.creatureTicks);
-
-        // ⑩ 成就与终局（item 302）：放最后 —— 人口、联盟、灭国都结算完了，
-        // 同一天里不会判到半截状态。
-        updateAchievements();
-        evaluateEnding();
+        this.loop.tick();
     }
 
     // ---------------------------------------------------------------- ① 城市日常
 
-    private void updateCityDaily(City city) {
+    void updateCityDaily(City city) {
         this.dayLedger.updateCityDaily(city);
     }
 
     // ---------------------------------------------------------------- ③ 军队
 
-    private void updateArmies() {
+    void updateArmies() {
         this.army.updateArmies();
     }
 
@@ -2019,7 +1951,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     // ---------------------------------------------------------------- ④ 自动分城
 
-    private void updateExpansion() {
+    void updateExpansion() {
         this.expansion.updateExpansion();
     }
 
@@ -2060,7 +1992,7 @@ public final class SandboxSim implements SimView, SimControl {
      *       玩家答复「接受」才真的结盟。</li>
      * </ul>
      */
-    private void updateAiDiplomacy() {
+    void updateAiDiplomacy() {
         List<Polity> all = new ArrayList<>(this.state.polities.values());
         for (int i = 0; i < all.size(); i++) {
             for (int j = i + 1; j < all.size(); j++) {
@@ -2316,7 +2248,7 @@ public final class SandboxSim implements SimView, SimControl {
     // ---------------------------------------------------------------- ⑥ AI 出兵
 
     /** 处于 WAR 的 AI 王国，如果兵力够、冷却过了，就派最强的城去打最近的敌城。 */
-    private void updateAiArmies() {
+    void updateAiArmies() {
         for (Polity polity : this.state.polities.values()) {
             if (isPlayerPolity(polity.id)) {
                 continue;
@@ -2383,7 +2315,7 @@ public final class SandboxSim implements SimView, SimControl {
 
     // ---------------------------------------------------------------- 内部工具
 
-    private void recomputePolityTroops() {
+    void recomputePolityTroops() {
         for (Polity polity : this.state.polities.values()) {
             polity.troops = 0;
         }
@@ -2606,7 +2538,7 @@ public final class SandboxSim implements SimView, SimControl {
     }
 
     /** 停战到期回 PEACE（关系表里还是 TRUCE 的那些）。 */
-    private void updateTruces() {
+    void updateTruces() {
         for (long key : this.state.diplomacy.takeExpiredTruces(this.state.day)) {
             if (this.state.stances.getOrDefault(key, Stance.PEACE) == Stance.TRUCE) {
                 this.state.stances.remove(key);
@@ -2626,7 +2558,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 明天只多出满编的 8%（至少 1 人）。欠账最多压掉满编的一半
      * （{@link SimRules#MANPOWER_DEBT_CAP_PERCENT}），免得全灭一支军队就把城的守兵清零。</p>
      */
-    private int replenishTroops(int cityId, int full) {
+    int replenishTroops(int cityId, int full) {
         int debt = this.state.manpowerDebt.getOrDefault(cityId, 0);
         if (debt <= 0) {
             return full;
@@ -2792,7 +2724,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 战争超时（item 310）：拖过 {@link SimRules#WAR_MAX_DAYS} 天还没分出胜负 →
      * 僵持和谈，两国进停战，谁都不赔。放在 tick ⓪，免得两国永远挂在 WAR 上不打不和。
      */
-    private void expireWars() {
+    void expireWars() {
         if (this.state.warStates.isEmpty()) {
             return;
         }
@@ -2845,7 +2777,7 @@ public final class SandboxSim implements SimView, SimControl {
      * <p>只处理「一个城都不剩」的王国；在 {@link #updateArmies()} 之后调用，
      * 因为攻城是在那个遍历里发生的，当场删集合会炸。</p>
      */
-    private void flushEliminations() {
+    void flushEliminations() {
         if (this.state.pendingEliminations.isEmpty()) {
             return;
         }
