@@ -573,6 +573,13 @@ public final class DiplomacyOffice {
         if (cooldown != null && sim.day() <= cooldown) {
             return Result.fail("停战冷却中，还要等 " + (cooldown - sim.day() + 1) + " 天才能再宣战");
         }
+        // Item 319：目标是自己的盟友时不许宣战 —— 联盟还在就等于白吃 AllianceBonuses 开战，
+        // 必须先走退盟（leaveAlliance）把关系断干净。变量名不用 mine，避免和下面联盟跟进块的
+        // 同名局部变量撞车。
+        Alliance allyMine = allianceOf(from);
+        if (allyMine != null && allyMine.has(to)) {
+            return Result.fail("你们还在「" + allyMine.name + "」里，想宣战先退盟");
+        }
         Stance current = sim.stance(from, to);
         if (current == Stance.WAR) {
             return Result.fail("已经在打了");
@@ -790,7 +797,13 @@ public final class DiplomacyOffice {
         }
     }
 
-    private void leaveAlliance(int polityId) {
+    /**
+     * 退出所在联盟：移出成员表，最后一人退盟时整个联盟一起删掉。
+     *
+     * <p>Item 319：从 {@code private} 放宽到<b>包内可见</b>，好让同包的客户端 / UI 侧直接调；
+     * 退盟 UI 入口留给后续单，本棒只开可见性。</p>
+     */
+    void leaveAlliance(int polityId) {
         Alliance alliance = allianceOf(polityId);
         if (alliance == null) {
             return;

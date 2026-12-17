@@ -390,13 +390,13 @@ public class DiplomacyGameTest {
         sim.foundCityForce(b, threeQuarters, mid, 20, "乙城");
         sim.foundCityForce(c, mid, threeQuarters, 20, "丙城");
 
-        // A、B、C 三国结成同一个联盟；等级直接推到门槛（level 是公开字段，refreshLevel 只升不降）
+        // 甲乙结盟、丙国留盟外；等级直接推到门槛（level 是公开字段，refreshLevel 只升不降）
         sim.diplomacy().formAlliance(a, b, sim.day(), "三国同盟", 0xFF00FF00);
-        sim.diplomacy().formAlliance(a, c, sim.day(), "三国同盟", 0xFF00FF00);
         sim.setStance(a, b, Stance.ALLIANCE);
-        sim.setStance(a, c, Stance.ALLIANCE);
+        // Item 319：盟友之间已经不许宣战，所以这里只让甲乙结盟，丙国留在盟外当靶子 ——
+        // 本用例要测的是「盟友跟进」，不是「打盟友」。
         Alliance mine = sim.diplomacy().allianceOf(a);
-        check(mine != null && mine.has(b) && mine.has(c), "甲乙丙没结成同一个联盟");
+        check(mine != null && mine.has(b) && !mine.has(c), "甲乙没结成联盟，或丙被误拉进联盟");
         mine.level = SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL;
         check(mine.level >= SimRules.ALLY_WAR_FOLLOW_MIN_LEVEL, "联盟等级没推到门槛");
 
@@ -434,11 +434,11 @@ public class DiplomacyGameTest {
         sim.foundCityForce(c, mid, threeQuarters, 20, "丙城");
 
         sim.diplomacy().formAlliance(a, b, sim.day(), "三国同盟", 0xFF00FF00);
-        sim.diplomacy().formAlliance(a, c, sim.day(), "三国同盟", 0xFF00FF00);
         sim.setStance(a, b, Stance.ALLIANCE);
-        sim.setStance(a, c, Stance.ALLIANCE);
+        // Item 319：盟友之间已经不许宣战，所以这里只让甲乙结盟，丙国留在盟外当靶子 ——
+        // 本用例要测的是「盟友跟进」，不是「打盟友」。
         Alliance mine = sim.diplomacy().allianceOf(a);
-        check(mine != null && mine.has(b) && mine.has(c), "甲乙丙没结成同一个联盟");
+        check(mine != null && mine.has(b) && !mine.has(c), "甲乙没结成联盟，或丙被误拉进联盟");
         check(mine.level == 1, "新联盟应是 1 级，实际 " + mine.level);
 
         sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
@@ -455,6 +455,71 @@ public class DiplomacyGameTest {
         cleanup(server);
         helper.succeed();
         LOGGER.info("[worldbox-gametest] PASS {}", "diplo_alliance_war_level1_no_follow");
+    }
+
+    /**
+     * Item 319：对盟友宣战被拒（原因里点名联盟、要求「先退盟」），联盟与加成原样保留；
+     * 走真实退盟路径断掉联盟后再宣战，成功进 TENSION。全部用真实状态断言，不看返回值就算数。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "item319")
+    public static void diplo_ally_war_requires_leaving_alliance(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        sandboxLevel(helper);
+        SimControl sim = freshGame(server);
+        int a = sim.foundPolity("甲国", 0xFFFF0000);
+        int b = sim.foundPolity("乙国", 0xFF0000FF);
+        int quarter = sim.size() / 4;
+        int mid = sim.size() / 2;
+        int threeQuarters = sim.size() * 3 / 4;
+        sim.foundCityForce(a, quarter, quarter, 20, "甲城");
+        sim.foundCityForce(b, threeQuarters, mid, 20, "乙城");
+        sim.polity(a).renown = SimRules.ALLIANCE_RENOWN_MIN;
+
+        // 真结盟：请求 → 对方接受（别直接往 memberPolityIds 里塞，走的必须是生产路径）
+        var requested = sim.diplomacy().send(sim, a, b, MailType.ALLIANCE, "");
+        check(requested.ok(), "结盟请求被拒：" + requested.message());
+        var allied = sim.diplomacy().respond(sim, requested.mail().id, b, MailStatus.ACCEPTED, null);
+        check(allied.ok(), "接受结盟失败：" + allied.message());
+        check(sim.stance(a, b) == Stance.ALLIANCE, "结盟后不是 ALLIANCE：" + sim.stance(a, b));
+        Alliance mine = sim.diplomacy().allianceOf(a);
+        check(mine != null && mine.has(a) && mine.has(b), "甲乙没结成同一个联盟：" + mine);
+        String allianceName = mine.name;
+        int sizeBefore = mine.memberPolityIds.size();
+
+        // 对盟友宣战：被拦，且原因里点了联盟名、要求先退盟
+        sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
+        var denied = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        check(!denied.ok(), "对盟友宣战居然成功了：" + denied.message());
+        check(denied.message().contains("先退盟"), "拒绝原因里没有「先退盟」：" + denied.message());
+        check(denied.message().contains(allianceName), "拒绝原因里没提联盟名：" + denied.message());
+        // 真实状态：stance 没被改成 TENSION、没排开战日、联盟原封不动（还在吃加成）
+        check(sim.stance(a, b) == Stance.ALLIANCE, "被拦后 stance 被改了：" + sim.stance(a, b));
+        check(sim.diplomacy().warStartDay(a, b) == -1L,
+                "被拦后居然排了开战日：" + sim.diplomacy().warStartDay(a, b));
+        check(sim.diplomacy().allianceOf(a) == mine && sim.diplomacy().allianceOf(b) == mine,
+                "被拦后联盟被拆了");
+        check(mine.memberPolityIds.size() == sizeBefore, "被拦后联盟成员被改了：" + mine.memberPolityIds);
+        check(mine.allianceBonuses() != null, "联盟加成对象不该为 null");
+
+        // 真退盟：发解盟信 → 对方接受（accept 里走 leaveAlliance + 回 PEACE）
+        var quit = sim.diplomacy().send(sim, a, b, MailType.BREAK_ALLIANCE, "");
+        check(quit.ok(), "退盟请求被拒：" + quit.message());
+        var brokeOff = sim.diplomacy().respond(sim, quit.mail().id, b, MailStatus.ACCEPTED, null);
+        check(brokeOff.ok(), "接受退盟失败：" + brokeOff.message());
+        check(sim.diplomacy().allianceOf(a) == null, "退盟了还在联盟里：" + sim.diplomacy().allianceOf(a));
+        check(sim.stance(a, b) == Stance.PEACE, "退盟后不是 PEACE：" + sim.stance(a, b));
+
+        // 退盟后再宣战：这次要成功，stance 真进 TENSION，开战日落在将来
+        sim.polity(a).renown = SimRules.WAR_RENOWN_MIN;
+        var declared = sim.diplomacy().send(sim, a, b, MailType.DECLARE_WAR, "");
+        check(declared.ok(), "退盟后宣战被拒：" + declared.message());
+        check(sim.stance(a, b) == Stance.TENSION, "宣战后不是 TENSION：" + sim.stance(a, b));
+        long startDay = sim.diplomacy().warStartDay(a, b);
+        check(startDay > sim.day(), "开战日没落在将来：" + startDay + " vs 今天 " + sim.day());
+
+        cleanup(server);
+        helper.succeed();
+        LOGGER.info("[worldbox-gametest] PASS {}", "diplo_ally_war_requires_leaving_alliance");
     }
 
     /** G97：接受求和后回 PEACE，冷却期内宣战被拒（含「冷却」），过了冷却期可以。 */
