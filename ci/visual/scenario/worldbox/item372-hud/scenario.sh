@@ -125,14 +125,14 @@ sed -i "s/^lang:.*/lang:$CLIENT_LANG/" "$OPTS" 2>/dev/null || true
 grep -q "^lang:" "$OPTS" || echo "lang:$CLIENT_LANG" >>"$OPTS"
 note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2) lang=$(grep "^lang:" "$OPTS" | cut -d: -f2)"
 start_client
-# yumoai 的聊天 HUD：引擎没启动时会一直铺一块 320×104 的深色空板（站在世界 HUD 的左下角），
-# 那不是本仓库画的。取证时照 pixel-bands.sh 的先例把它关掉，画面里只留世界 HUD。
-cli "/yumoai hud off"
-sleep 1
 
 # ---- 段 B：进沙盘 + 铺三城 + 选第一座城（#panel 出真值） ----
 note "---- 段 B：进沙盘 + 铺三城 + 选中城市 ----"
 enter_sandbox
+# yumoai 的聊天 HUD：引擎没启动时一直铺一块 320×104 的深色空板（压在左下角），
+# 不归本仓库画。得进游戏之后再关（不进世界回 not_in_game），照 pixel-bands.sh 先例。
+cli "/yumoai hud off"
+sleep 1
 srv "/worldbox setup three $SEED"
 sleep 8
 srv "/worldbox setup go"
@@ -195,11 +195,11 @@ crop "03-log-after-drag.png" "03b-log-after-drag-closeup.png" "$((l3x - 6))" "$(
 note "---- 段 F：重开客户端验证位置记住 ----"
 stop_game
 start_client
-cli "/yumoai hud off"
-sleep 1
 # 重开后的世界换个名字，免得旧存档挡路；位置落在配置里，跟世界无关。
 WORLD="${WORLD}-r"
 enter_sandbox
+cli "/yumoai hud off"
+sleep 1
 srv "/worldbox setup three $SEED"
 sleep 8
 srv "/worldbox setup go"

@@ -55,7 +55,7 @@ if grep -q 'wb-log-grip' "$LOG_HTML"; then ok "把手上有 ≡ 抓手"; else ba
 # Item 372 修：日志标题与「第 N 天」徽标必须从 9px 抬到 13px（9px 特写糊成方块）
 if grep -A4 '^.wb-log-title,' "$HUD_CSS" 2>/dev/null | grep -q 'font-size: var(--wb-font-body)'; then ok "日志标题/徽标已抬到正文档 13px"; else bad "日志标题/徽标还是 9px（hud.css 里没抬到 --wb-font-body）"; fi
 if grep -qE 'transform: *scale' "$HUD_CSS"; then bad "hud.css 还有 transform: scale（非整数缩放就是马赛克的根因）"; else ok "hud.css 没有 transform: scale（缩放不是文字糊的原因）"; fi
-if grep -q '--filter smooth' "$REPO/ci/visual/crop_png.py" && grep -q 'smooth' "$HERE/scenario.sh"; then ok "特写走双线性放大（最近邻把 13px 字放大成方块）"; else bad "特写还在用最近邻放大（汉字会成方块）"; fi
+if grep -qF -- '--filter smooth' "$REPO/ci/visual/crop_png.py" && grep -q 'smooth' "$HERE/scenario.sh"; then ok "特写走双线性放大（最近邻把 13px 字放大成方块）"; else bad "特写还在用最近邻放大（汉字会成方块）"; fi
 # Item 372 修：左下角那块黑底是 yumoai 的聊天 HUD 空板（--ya-surface #101216），不在本仓库画的
 if grep -q '/yumoai hud off' "$HERE/scenario.sh"; then ok "场景里关掉了 yumoai 聊天 HUD（黑底不归世界 HUD）"; else bad "场景没关 yumoai HUD，左下角还会留一块黑底"; fi
 
@@ -73,7 +73,7 @@ BORD=$(css_of 01 "border" "#row-0")
 if [ -z "$BORD" ] || printf "%s" "$BORD" | grep -qiE "none|0px|0 solid"; then ok "事件气泡没有描边（border=${BORD:-none}）"; else bad "事件气泡还带描边：$BORD"; fi
 FAM=$(css_of 01 "font-family" "#log-title-text")
 # Item 372 修：标题与全 HUD 同字体（郁酱要求「同字体」），不再另拉一套衬线字族
-if printf "%s" "$FAM" | grep -qiE "serif"; then bad "日志标题还在用衬线字族（$FAM）"; else ok "日志标题与 HUD 同一字体（$FAM）"; fi
+if printf "%s" "$FAM" | grep -qiE '(^|[^a-z-])serif'; then bad "日志标题还在用衬线字族（$FAM）"; else ok "日志标题与 HUD 同一字体（$FAM）"; fi
 FSIZE=$(css_of 01 "font-size" "#log-title-text")
 FNUM=$(printf "%s" "$FSIZE" | sed -n "s/^\([0-9]\+\)px.*/\1/p")
 if [ -n "$FNUM" ] && [ "$FNUM" -ge 13 ]; then ok "日志标题字号 = $FSIZE（整数 px，>=13）"; else bad "日志标题字号没到 13px（读到「${FSIZE:-空}」）"; fi
