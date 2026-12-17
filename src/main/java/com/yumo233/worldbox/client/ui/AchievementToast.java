@@ -8,6 +8,7 @@ import java.util.Set;
 import com.sighs.apricityui.ApricityUI;
 import com.sighs.apricityui.init.Document;
 import com.sighs.apricityui.init.Element;
+import com.sighs.apricityui.style.Style;
 import com.sighs.apricityui.layout.Size;
 
 import net.minecraft.Util;
@@ -273,10 +274,10 @@ public final class AchievementToast {
             if (!line.text().equals(text.getTextContent())) {
                 text.setTextContent(line.text());
             }
-            // 内联样式每档位才写一次：写一次会作废样式缓存、触发重排
-            row.setAttribute("style", "background:" + EndingToastStyle.background(alpha)
-                    + ";border-color:" + EndingToastStyle.borderColor(alpha) + ";");
-            text.setAttribute("style", "color:" + EndingToastStyle.textColor(alpha) + ";");
+            // 内联样式每档位才写一次：写一次会作废样式缓存、触发重排。
+            // Item 369：这里只写 opacity —— 底色 / 描边 / 文字色 / 左脊金线全在 ending.css 的 token 里，
+            // Java 一个颜色值都不留（淡出靠整元素透明度层，一行底色 + 描边 + 文字一起收）。
+            row.setAttribute("style", EndingToastStyle.PROPERTY + ":" + EndingToastStyle.opacity(alpha) + ";");
         }
         WorldBoxMod.LOGGER.info("[worldbox] 成就提示 显示={} 上限={} 首行=[{}] 透明度={}",
                 Math.min(lines.size(), maxRows), maxRows, lines.get(0).text(),
@@ -324,9 +325,47 @@ public final class AchievementToast {
         }
         return String.format(Locale.ROOT,
                 "成就提示 来源=AUI 根rect=(%.1f,%.1f,%.1f,%.1f) 条数=%d 可见=%d 末行底=%.1f "
-                        + "队列=[%s] 文字=[%s]",
+                        + "队列=[%s] 文字=[%s] 底色=%s 字色=%s 左脊=%s 不透明=%s 内联=%s",
                 rect == null ? 0.0 : rect.x, rect == null ? 0.0 : rect.y,
                 rect == null ? 0.0 : rect.width, rect == null ? 0.0 : rect.height,
-                visibleCount(), visible, lastBottom, queue, texts);
+                visibleCount(), visible, lastBottom, queue, texts,
+                computed("ach-toast-0", "background-color"),
+                computed("ach-toast-text-0", "color"),
+                computed("ach-toast-0", "border-left"),
+                computed("ach-toast-0", "opacity"),
+                inlineCssText("ach-toast-0"));
+    }
+
+    /** 探针：某节点 AUI 真正算出来的样式值 —— {@code var(--wb-color-*)} 已解析成 HEX。 */
+    private static String computed(String id, String property) {
+        if (doc == null) {
+            return "-";
+        }
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return "-";
+        }
+        Style style = element.getComputedStyle();
+        return switch (property) {
+            case "background-color" -> style.backgroundColor;
+            case "color" -> style.color;
+            case "border-left" -> style.borderLeft;
+            case "opacity" -> style.opacity;
+            case "font-size" -> style.fontSize;
+            default -> "-";
+        };
+    }
+
+    /** 探针：内联样式原文 —— 证明 Java 只写 {@code opacity}，没写颜色（{@code ,} 换 {@code ;} 便于单行读数）。 */
+    private static String inlineCssText(String id) {
+        if (doc == null) {
+            return "-";
+        }
+        Element element = doc.getElementById(id);
+        if (element == null) {
+            return "-";
+        }
+        String css = element.getInlineStyleCssText();
+        return css == null || css.isEmpty() ? "-" : css.replace(";", ",").trim();
     }
 }

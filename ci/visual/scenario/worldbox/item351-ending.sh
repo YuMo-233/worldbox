@@ -142,6 +142,24 @@ snap() { # <标签> <态>
   shot_valid "$1-$2.png"
 }
 
+# 只跑指定的几个态（Item 369 复用本场景：`VB_ENDING_STATES=last,ach,toast` 只拍三张图）。
+# 夹具命令照旧全跑（无副作用、顺序固定），只挑要落盘的探针与截图 —— 不为「另一套三屏」再抄一份脚本。
+STATES="${VB_ENDING_STATES:-clear,last,time,empty,ach,toast,expired}"
+# 世界名后缀：同一台机器接连跑两个工单时别落到同一个世界（会重置，读数里还看得见旧夹具）。
+SUFFIX="${VB_ENDING_SUFFIX:-}"
+# 也认命令行参数（云端 visual.yml 只能传 scenario_args，env 传不进来）：
+#   --states=last,ach,toast  --suffix=-369
+for arg in "$@"; do
+  case "$arg" in
+    --states=*) STATES="${arg#--states=}" ;;
+    --suffix=*) SUFFIX="${arg#--suffix=}" ;;
+  esac
+done
+pick() {  # 本脚本里已有同名变量 $want（窗口尺寸），函数另起名字，别撞
+  case ",$STATES," in *",$1,"*) return 0;; esac
+  return 1
+}
+
 run_segment() { # <标签> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H> <世界名>
   local tag="$1" opts="$2" phw="$3" phh="$4" gw="$5" gh="$6" world="$7"
   note "== $tag ${phw}x${phh} + guiScale → 逻辑 ${gw}x${gh} =="
@@ -153,44 +171,44 @@ run_segment() { # <标签> <选项文件> <物理W> <物理H> <逻辑W> <逻辑H
   cli '/worldbox achievements auto' || true
   cli '/worldbox ending preview clear' || true
   sleep 2
-  snap "$tag" clear
+  if pick clear; then snap "$tag" clear; fi
 
   note "== $tag 02 last：末国结算夹具 =="
   cli '/worldbox ending preview last_polity' || true
   sleep 2
-  snap "$tag" last
+  if pick last; then snap "$tag" last; fi
 
   note "== $tag 03 time：时限结算夹具 =="
   cli '/worldbox ending preview time_up' || true
   sleep 2
-  snap "$tag" time
+  if pick time; then snap "$tag" time; fi
 
   note "== $tag 04 empty：上屏但没数据 =="
   cli '/worldbox ending preview empty' || true
   sleep 2
-  snap "$tag" empty
+  if pick empty; then snap "$tag" empty; fi
 
   note "== $tag 05 ach：成就列表夹具（2/5 达成）=="
   cli '/worldbox achievements demo' || true
   sleep 2
-  snap "$tag" ach
+  if pick ach; then snap "$tag" ach; fi
 
   note "== $tag 06 toast：弹一条没弹过的成就 + 拿弹过的再试一次（该被去重挡下）=="
   cli '/worldbox achievements toast war_victor' || true
   cli '/worldbox achievements toast great_city' || true
   sleep 1
-  snap "$tag" toast
+  if pick toast; then snap "$tag" toast; fi
 
   note "== $tag 07 expired：等 8 秒，提示该到点消失 =="
   sleep 8
-  probe "$tag" expired
+  if pick expired; then probe "$tag" expired; fi
 
   cli '/worldbox ending clear' || true
   sleep 1
 }
 
-run_segment 01 options-854x480-scale1.txt 854 480 854 480 "item351-ending-01"
-run_segment 02 options-1280x720-scale2.txt 1280 720 640 360 "item351-ending-02"
+run_segment 01 options-854x480-scale1.txt 854 480 854 480 "item351-ending-01${SUFFIX}"
+run_segment 02 options-1280x720-scale2.txt 1280 720 640 360 "item351-ending-02${SUFFIX}"
 
 note "== 产物 =="
 ls -l "$OUT" | tee -a "$READINGS"

@@ -6,22 +6,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
 import java.util.Locale;
-import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * 成就提示（ach-toast）的配色必须只有一处来源：{@link EndingToastStyle} 顶部的常量块
- * ←→ {@code ending.css} {@code :root} 里的 {@code --wb-color-*} token。
+ * 成就提示（ach-toast）的淡出与配色来源（Item 304 立、Item 369 收口）：
  *
- * <p>这条测试是「钉住」用的，不是量观感：谁再在别处写死一个 RGB、或者只改 CSS 忘了改 Java
- * （反过来也一样），这里直接红。字号同理 —— 提示正文的字号只由 {@code .wb-ach-toast-text} 决定。</p>
+ * <p>Java 侧<b>一个颜色值都不许留</b> —— 底色 / 描边 / 文字色 / 左脊金线全部写在
+ * {@code ending.css} 的 {@code --wb-color-*} token 上，Java 每 tick 只写 {@code opacity}。
+ * 这条测试钉住三件事：①{@link EndingToastStyle} 只产出 opacity；②它报出来的 token 名真的
+ * 被 {@code ending.css} 的提示规则引用；③HTML 里没有字面色值。谁再把配色抄回 Java，这里直接红。</p>
  */
 class EndingToastStyleTest {
 
@@ -30,37 +30,45 @@ class EndingToastStyleTest {
     private static final String TOAST_HTML = "worldbox/pages/hud/ach-toast.html";
 
     @Test
-    @DisplayName("配色来源收敛：Java 常量块与 ending.css 的 :root token 逐位相等")
-    void paletteComesFromCssTokens() {
-        Map<String, String> tokens = rootTokens();
-
-        assertEquals(hex(tokens, EndingToastStyle.TEXT_TOKEN), rgb(EndingToastStyle.textRgb()),
-                "文字色必须以 " + EndingToastStyle.TEXT_TOKEN + " 为准");
-        assertEquals(hex(tokens, EndingToastStyle.BG_TOKEN), rgb(EndingToastStyle.bgRgb()),
-                "底色必须以 " + EndingToastStyle.BG_TOKEN + " 为准");
-        assertEquals(hex(tokens, EndingToastStyle.BORDER_TOKEN), rgb(EndingToastStyle.borderRgb()),
-                "边框色必须以 " + EndingToastStyle.BORDER_TOKEN + " 为准");
+    @DisplayName("Java 只写 opacity：255 → 1.000，0 → 0.000，越界夹到两端")
+    void opacityIsTheOnlyThingJavaWrites() {
+        assertEquals("1.000", EndingToastStyle.opacity(255), "满不透明就是 1.000");
+        assertEquals("0.000", EndingToastStyle.opacity(0), "淡到没了就是 0.000");
+        assertEquals("0.502", EndingToastStyle.opacity(128), "128/255 ≈ 0.502");
+        assertEquals("1.000", EndingToastStyle.opacity(9999), "越界往上夹到 255");
+        assertEquals("0.000", EndingToastStyle.opacity(-7), "越界往下夹到 0");
+        assertFalse(EndingToastStyle.opacity(200).contains(";"), "只产出数值，不夹带别的声明");
+        assertEquals("opacity", EndingToastStyle.PROPERTY, "Java 写的样式属性只有这一个");
     }
 
     @Test
-    @DisplayName("满不透明那档就等于 CSS token：CSS 里改一个 HEX，Java 不改就跟不上")
-    void fullOpacityEqualsCssToken() {
-        Map<String, String> tokens = rootTokens();
-        String text = hex(tokens, EndingToastStyle.TEXT_TOKEN);
-        String bg = hex(tokens, EndingToastStyle.BG_TOKEN);
-        String border = hex(tokens, EndingToastStyle.BORDER_TOKEN);
-
-        assertEquals("#" + text, EndingToastStyle.textColor(255), "alpha=255 就是 token 原色");
-        assertEquals(rgba(bg, EndingToastStyle.bgAlpha()), EndingToastStyle.background(255),
-                "底色 = token 的三通道 + Java 侧的透明度基准");
-        assertEquals(rgba(border, EndingToastStyle.borderAlpha()), EndingToastStyle.borderColor(255),
-                "边框同理");
-        assertEquals("#" + bg, EndingToastStyle.textColor(0), "完全淡出融进底色 token，视觉上消失");
-        assertEquals(rgba(bg, 0.00d), EndingToastStyle.background(0), "透明度归零时底色也归零");
+    @DisplayName("淡出单调：透明度越大，opacity 越大（不会忽明忽暗）")
+    void opacityIsMonotonic() {
+        double previous = -1.0d;
+        for (int alpha = 0; alpha <= 255; alpha += 5) {
+            double value = Double.parseDouble(EndingToastStyle.opacity(alpha));
+            assertTrue(value >= previous, "opacity 必须随 alpha 单调不减，断在 alpha=" + alpha);
+            previous = value;
+        }
     }
 
     @Test
-    @DisplayName("ending.css 的提示规则只走 var()，不允许再写字面色值")
+    @DisplayName("配色来源收敛：Java 里的字符串常量只有 token 名，没有一处 HEX / rgba")
+    void javaHoldsTokenNamesNotColors() throws IllegalAccessException {
+        Pattern literalColor = Pattern.compile("(?i).*(#[0-9a-f]{3,8}|rgba?\\()..*");
+        for (Field field : EndingToastStyle.class.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) || field.getType() != String.class) {
+                continue;
+            }
+            field.setAccessible(true);
+            String value = String.valueOf(field.get(null));
+            assertFalse(literalColor.matcher(value).matches(),
+                    "EndingToastStyle." + field.getName() + " 里还有字面色值：" + value);
+        }
+    }
+
+    @Test
+    @DisplayName("ending.css 的提示规则只走 var()，并带同套金色左脊")
     void toastCssRulesUseTokensOnly() {
         String css = resource(ENDING_CSS);
         int toastSection = css.indexOf(".wb-ach-toast {");
@@ -71,24 +79,25 @@ class EndingToastStyleTest {
                 "行底色必须引用 " + EndingToastStyle.BG_TOKEN);
         assertTrue(tail.contains("border: 1px solid var(" + EndingToastStyle.BORDER_TOKEN + ")"),
                 "行边框必须引用 " + EndingToastStyle.BORDER_TOKEN);
+        assertTrue(tail.contains("border-left: 4px solid var(" + EndingToastStyle.GOLD_TOKEN + ")"),
+                "左脊金线必须引用 " + EndingToastStyle.GOLD_TOKEN + "（与终局纹章同一档金）");
         assertTrue(block(css, ".wb-ach-toast-text").contains("color: var(" + EndingToastStyle.TEXT_TOKEN + ")"),
                 "正文文字色必须引用 " + EndingToastStyle.TEXT_TOKEN);
     }
 
     @Test
-    @DisplayName("字号只由 ending.css 决定：提示正文 13px，Java 不写 font-size")
+    @DisplayName("字号只由 ending.css 决定：提示正文 13px，Java 产物里不含 font")
     void fontSizeComesFromCss() {
         assertTrue(block(resource(ENDING_CSS), ".wb-ach-toast-text").contains("font-size: 13px"),
                 "提示正文按规范 13px 档，写在 .wb-ach-toast-text 里");
         for (int alpha : new int[] {0, 128, 255}) {
-            assertFalse(EndingToastStyle.textColor(alpha).contains("font"), "Java 不碰字号");
-            assertFalse(EndingToastStyle.background(alpha).contains("font"), "Java 不碰字号");
-            assertFalse(EndingToastStyle.borderColor(alpha).contains("font"), "Java 不碰字号");
+            assertFalse(EndingToastStyle.opacity(alpha).toLowerCase(Locale.ROOT).contains("font"),
+                    "Java 不碰字号");
         }
     }
 
     @Test
-    @DisplayName("ach-toast.html 里没有字面色值：样式只有 ending.css + EndingToastStyle 两处")
+    @DisplayName("ach-toast.html 里没有字面色值：样式只有 ending.css 一处")
     void toastHtmlHasNoLiteralColors() {
         String html = resource(TOAST_HTML);
         assertFalse(html.matches("(?s).*#[0-9A-Fa-f]{6}.*"), "HTML 里不许写 HEX 颜色");
@@ -97,40 +106,6 @@ class EndingToastStyleTest {
     }
 
     // ---------------------------------------------------------------- 读 CSS / 工具
-
-    /** {@code :root} 里的 {@code --wb-color-*} token（HEX 统一大写，方便比对）。 */
-    private static Map<String, String> rootTokens() {
-        String css = resource(ENDING_CSS);
-        int root = css.indexOf(":root");
-        assertTrue(root >= 0, "ending.css 必须有 :root token 块");
-        int open = css.indexOf('{', root);
-        int close = css.indexOf('}', open);
-        assertTrue(open > 0 && close > open, "ending.css 的 :root 块要闭合");
-        Map<String, String> tokens = new LinkedHashMap<>();
-        Matcher m = Pattern.compile("(--wb-color-[a-z-]+)\\s*:\\s*#([0-9A-Fa-f]{6})")
-                .matcher(css.substring(open + 1, close));
-        while (m.find()) {
-            tokens.put(m.group(1), m.group(2).toUpperCase(Locale.ROOT));
-        }
-        return tokens;
-    }
-
-    private static String hex(Map<String, String> tokens, String token) {
-        String value = tokens.get(token);
-        assertTrue(value != null, "ending.css 的 :root 里缺 token：" + token);
-        return value;
-    }
-
-    private static String rgb(int value) {
-        return String.format(Locale.ROOT, "%02X%02X%02X", (value >>> 16) & 0xFF, (value >>> 8) & 0xFF, value & 0xFF);
-    }
-
-    private static String rgba(String hex, double alpha) {
-        int r = Integer.parseInt(hex.substring(0, 2), 16);
-        int g = Integer.parseInt(hex.substring(2, 4), 16);
-        int b = Integer.parseInt(hex.substring(4, 6), 16);
-        return String.format(Locale.ROOT, "rgba(%d, %d, %d, %.2f)", r, g, b, alpha);
-    }
 
     /** 取某个选择器后面那一对花括号里的声明。 */
     private static String block(String css, String selector) {

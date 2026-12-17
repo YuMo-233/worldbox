@@ -137,17 +137,15 @@ class Item304EndingTest {
     // ---------------------------------------------------------------- EndingToastStyle
 
     @Test
-    @DisplayName("淡出配色：满不透明是正文字色，完全透明融进底衬；底色始终带 alpha")
+    @DisplayName("淡出只动透明度：Java 不写颜色，底色 / 描边 / 文字色全在 ending.css 的 token 上")
     void toastStyleFades() {
-        // 数值 = ending.css 的 --wb-color-text-primary / --wb-color-bg-raised / --wb-color-accent-success，
-        // 出处与同步规则见 EndingToastStyle 顶部常量块，两处一致性由 EndingToastStyleTest 钉住。
-        assertEquals("#2B2419", EndingToastStyle.textColor(255), "满不透明就是正文色");
-        assertEquals("#FDFAF2", EndingToastStyle.textColor(0), "完全透明要融进底衬，视觉上消失");
-        assertEquals("rgba(253, 250, 242, 0.86)", EndingToastStyle.background(255));
-        assertEquals("rgba(253, 250, 242, 0.00)", EndingToastStyle.background(0));
-        assertTrue(EndingToastStyle.borderColor(255).startsWith("rgba(47, 107, 58, 0.45)"));
-        assertEquals("#2B2419", EndingToastStyle.textColor(300), "超过 255 夹到 255");
-        assertEquals("#FDFAF2", EndingToastStyle.textColor(-5), "负数夹到 0");
+        // Item 369 起这里不再有颜色：淡出 = 整个提示行一层 opacity，颜色唯一来源是 ending.css，
+        // 谁把配色抄回 Java，EndingToastStyleTest 会直接红。
+        assertEquals("1.000", EndingToastStyle.opacity(255), "满不透明");
+        assertEquals("0.000", EndingToastStyle.opacity(0), "完全透明（行仍在，只是看不见）");
+        assertEquals("1.000", EndingToastStyle.opacity(300), "超过 255 夹到 255");
+        assertEquals("0.000", EndingToastStyle.opacity(-5), "负数夹到 0");
+        assertEquals("0.502", EndingToastStyle.opacity(128), "128/255 ≈ 0.502");
     }
 
     @Test
