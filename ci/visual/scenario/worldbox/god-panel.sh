@@ -396,7 +396,8 @@ dbg_rect_dump() { # tag mark
 aim_land_if_armed() { # <id> <mark 之前的日志行数>（必须在 tap_at 之后调：arm 是那一下点出来的）
   local line i st state gw gh wx wy resp landed ty
   for i in $(seq 1 20); do
-    line=$(client_log | tail -n +$(( $2 + 1 )) | grep -a '瞄准 进入' | tail -1)
+    # 「瞄准 进入 能力=」是首次进瞄准，「重复选中，重进瞄准」是点已选中的同一格重进——都算武装证据
+    line=$(client_log | tail -n +$(( $2 + 1 )) | grep -aE '瞄准 进入|重复选中，重进瞄准' | tail -1)
     [ -n "${line:-}" ] && break
     sleep 0.05
   done
@@ -415,8 +416,12 @@ aim_land_if_armed() { # <id> <mark 之前的日志行数>（必须在 tap_at 之
   gh=$(printf '%s' "$state" | sed -n 's/.*"height":\([0-9]*\).*/\1/p')
   gw=${gw:-427}
   gh=${gh:-240}
-  wx=$(( gw / 2 ))
-  if [ "$ty" = "center" ]; then wy=$(( gh / 2 )); else wy=$(( gh / 6 )); fi
+  if [ "$ty" = "center" ]; then
+    wx=$(( gw / 2 )); wy=$(( gh / 2 ))
+  else
+    # 俯瞰段的完整面板贴左/居中，落点改取右上角空地，避免点进面板或盖住世界中心
+    wx=$(( gw - 24 )); wy=$(( gh / 6 ))
+  fi
   resp=$(h_post "$B_PORT" /api/input/tap "{\"x\":$wx,\"y\":$wy}")
   landed=""
   for i in $(seq 1 30); do
@@ -431,7 +436,7 @@ aim_land_if_armed() { # <id> <mark 之前的日志行数>（必须在 tap_at 之
   fi
   return 0
 }
-tap_elem() { # id label
+tap_elem() { # id label [noaim]
   local cx cy
   # 云端 AUI 调试服只挂 devtools/toast.html 一个 active 文档，god 面板文档不在 Target.list 里，
   # DOM.click 在云端永远 rc=2。上帝面板本来就留了坐标口（PlacementInjectHook → GodPanel.tap），
@@ -446,7 +451,8 @@ tap_elem() { # id label
   # cx/cy 恒为空，这段就永远退到 DOM.click（云端恒失败）。
   if [ -n "${box:-}" ] && read -r cx cy <<<"$box" && [ -n "${cx:-}" ] && [ -n "${cy:-}" ]; then
     tap_at "$cx" "$cy" "$2" || return 1
-    aim_land_if_armed "$1" "$aim_mark" || true
+    # noaim：点了只选中不立刻落点（背包面板挡着世界时，要等关掉背包后再点世界）
+    [ "${3:-}" = "noaim" ] || aim_land_if_armed "$1" "$aim_mark" || true
     return 0
   fi
   case "$1" in
@@ -1333,27 +1339,15 @@ G_FIRE_CLI=$(client_log | wc -l)
 if [ -n "${G_FIRE_ID:-}" ]; then
   if probe_rects; then
     note "  G 段放火格屏幕矩形（探针 el=wb-god-cell:$G_FIRE_ID）：$(rect_of "wb-god-cell:$G_FIRE_ID" 2>/dev/null || echo '（读不到）')"
-    tap_elem "$G_FIRE_ID" "背包面板里的能力格 ${G_FIRE_ID#god-cell-}"
+    # Item 363：背包开着时左键点面板里的能力格只选能力（并进入瞄准态），世界落点要等关掉背包后再点
+    tap_elem "$G_FIRE_ID" "背包面板里的能力格 ${G_FIRE_ID#god-cell-}" noaim
   else
     note "  【失败】G 段 RECT 探针超时，拿不到背包面板能力格矩形，点不了"
   fi
 else
   note "  【失败】背包面板里一个能力格都没读到，点不了"
 fi
-wait_any 'god panel ' 60 || true
 sleep 1
-G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
-note "  G 段点选回执（本次点选之后新落的那一行）：${G_FIRE_LINE:-（没有新回执）}"
-G_FIRE_OK=$(printf '%s' "$G_FIRE_LINE" | grep -c 'ok=true' || true)
-G_FIRE_MATCH=1
-if [ "${G_FIRE_ID:-}" = "god-cell-disaster-fire" ]; then
-  printf '%s' "$G_FIRE_LINE" | grep -q 'disaster\.fire' || G_FIRE_MATCH=0
-fi
-if [ -n "${G_FIRE_LINE:-}" ] && [ "${G_FIRE_OK:-0}" -ge 1 ] && [ "$G_FIRE_MATCH" -eq 1 ]; then
-  note "PASS G 背包面板里点一下真的执行了（新回执 ok=true：$G_FIRE_LINE）"
-else
-  note "FAIL G 背包面板点击没产生 ok=true 的新回执（新回执=${G_FIRE_LINE:-空}；ok=true 条数=${G_FIRE_OK:-0}；点的是 $G_FIRE_ID）"
-fi
 # 三处共用的选中态（Item 363）：点能力格后打一行 [god-select] 读数（id / group / source=panel / changed）
 G_SEL_LINE=$(client_log | tail -n +$((G_SEL_MARK + 1)) | grep -a '\[god-select\]' | grep -a 'source=panel' | tail -1 | sed 's/^.*\[god-select\] //')
 note "  G 段同步读数（点格之后 [god-select]）：${G_SEL_LINE:-（没打出来）}"
@@ -1398,6 +1392,24 @@ if printf '%s' "$G_CLOSED" | grep -q '背包面板=关'; then
   note "PASS G 面板读数里背包面板=关"
 else
   note "FAIL G 面板读数里背包面板还是开（$G_CLOSED）"
+fi
+# 背包关掉、回到近景 3D：面板点能力格时进过瞄准态，此时在世界中心左键落点才真的执行
+if [ -n "${G_FIRE_ID:-}" ]; then
+  aim_land_if_armed "$G_FIRE_ID" "$G_SEL_MARK" || true
+  wait_any 'god panel ' 60 || true
+  sleep 1
+fi
+G_FIRE_LINE=$({ server_log | tail -n +$((G_FIRE_SRV + 1)); client_log | tail -n +$((G_FIRE_CLI + 1)); } | grep -a 'god panel ' | tail -1 | sed 's/^.*\[worldbox\] //')
+note "  G 段点选回执（本次点选之后新落的那一行）：${G_FIRE_LINE:-（没有新回执）}"
+G_FIRE_OK=$(printf '%s' "$G_FIRE_LINE" | grep -c 'ok=true' || true)
+G_FIRE_MATCH=1
+if [ "${G_FIRE_ID:-}" = "god-cell-disaster-fire" ]; then
+  printf '%s' "$G_FIRE_LINE" | grep -q 'disaster\.fire' || G_FIRE_MATCH=0
+fi
+if [ -n "${G_FIRE_LINE:-}" ] && [ "${G_FIRE_OK:-0}" -ge 1 ] && [ "$G_FIRE_MATCH" -eq 1 ]; then
+  note "PASS G 背包面板里点一下真的执行了（新回执 ok=true：$G_FIRE_LINE）"
+else
+  note "FAIL G 背包面板点击没产生 ok=true 的新回执（新回执=${G_FIRE_LINE:-空}；ok=true 条数=${G_FIRE_OK:-0}；点的是 $G_FIRE_ID）"
 fi
 # 关掉背包回到近景快捷栏：选中能力还是刚才那把火，快捷栏高亮跟着它（三处同步）
 note "  G 段关背包后的选中能力：$(printf '%s' "$G_CLOSED" | grep -oE '选中能力=[^ ]+' | head -1)"

@@ -600,7 +600,7 @@ public final class GodPanel {
         boolean near = ViewState.get().phase() == ViewState.Phase.NEAR;
         boolean full = fullPanel();
         refreshMode(full, godActions);
-        if (godActions && near) {
+        if (godActions) {
             // 快捷栏永远要刷（它同时维护 slotIds 与默认选中）；完整版出来时由 refreshMode 藏起来
             refreshHotbar(snapshot);
         }
@@ -643,6 +643,16 @@ public final class GodPanel {
      * @param full 画完整版（分类 + 能力格 + 回话）而不是只画快捷栏
      */
     private static void refreshMode(boolean full, boolean godActions) {
+        // Item 363：完整面板（俯瞰 / 背包上挂的那块）沿用详情面板的宽度约束（.wb-god-detail：
+        // 能力格 4 列换行、最大 172px），近景单条快捷栏时摘掉，面板才不会横到整屏。
+        Element root = doc.getElementById("god");
+        if (root != null) {
+            if (full) {
+                root.getClassList().add("wb-god-detail");
+            } else {
+                root.getClassList().remove("wb-god-detail");
+            }
+        }
         // 显示设置栏（god-settings）永远可见；上帝段（tab/格/回话/快捷栏）没权限就整组藏起来。
         setHidden(doc.getElementById("god-settings"), false);
         setHidden(doc.getElementById("god-bar"), !godActions || full);
