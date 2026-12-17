@@ -1,0 +1,130 @@
+package com.yumo233.worldbox.order;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import com.yumo233.worldbox.advisor.AdvisorMailKind;
+import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.PendingOrders;
+import com.yumo233.worldbox.sim.CityPolicy;
+
+/**
+ * 给世界下的具体一条命令：{@code kind} + 参数（纯 record），跟线上 {@code AiActionService} 的 kind/args 同形。
+ *
+ * <p>条件（when_day / when_troops）按 {@link PendingOrders#CONDITION_PREFIX} 的尾巴挂在参数最后一项，
+ * 由 {@link #run(AdvisorTools.Backend)} 解出来后照样走 {@link AdvisorTools.Backend} —— 生产实现
+ * 就是同一个后端、同一个 PendingOrders / AiActionService，单测塞假后端。</p>
+ */
+public record EmperorCommand(String kind, List<String> args) {
+
+    public static final String KIND_SET_CITY_POLICY = "set_city_policy";
+    public static final String KIND_ORDER_ARMY = "order_army";
+    public static final String KIND_SEND_MAIL = "send_mail";
+    public static final String CONFIRMED = "confirmed";
+
+    public EmperorCommand {
+        kind = kind == null ? "" : kind;
+        args = args == null ? List.of() : List.copyOf(args);
+    }
+
+    /** 批量改城策：{@code [城策 id, 城 id..., (when:天:兵)]}。 */
+    public static EmperorCommand setCityPolicy(List<Integer> cityIds, CityPolicy policy, int whenDay, int whenTroops) {
+        List<String> args = new ArrayList<>();
+        args.add(policy.id());
+        for (Integer id : cityIds) {
+            args.add(Integer.toString(id));
+        }
+        addCondition(args, whenDay, whenTroops);
+        return new EmperorCommand(KIND_SET_CITY_POLICY, args);
+    }
+
+    /** 调兵：{@code [军队 id, 目标城 id, (when:天:兵)]}；目标城 0 = 原地驻守。 */
+    public static EmperorCommand orderArmy(int armyId, int targetCityId, int whenDay, int whenTroops) {
+        List<String> args = new ArrayList<>();
+        args.add(Integer.toString(armyId));
+        args.add(Integer.toString(targetCityId));
+        addCondition(args, whenDay, whenTroops);
+        return new EmperorCommand(KIND_ORDER_ARMY, args);
+    }
+
+    /** 发信：{@code [收件国 id, 信种, 正文]}。发信不带条件。 */
+    public static EmperorCommand sendMail(int toPolityId, AdvisorMailKind kind, String text) {
+        return new EmperorCommand(KIND_SEND_MAIL,
+                List.of(Integer.toString(toPolityId), kind.kind(), text == null ? "" : text));
+    }
+
+    private static void addCondition(List<String> args, int whenDay, int whenTroops) {
+        String tail = PendingOrders.encodeCondition(whenDay, whenTroops);
+        if (!tail.isEmpty()) {
+            args.add(tail);
+        }
+    }
+
+    /** 条件尾巴解析结果；没有条件返回 null。 */
+    public PendingOrders.Condition condition() {
+        return PendingOrders.peekCondition(args);
+    }
+
+    /** 去掉条件尾巴后的纯参数。 */
+    public List<String> plainArgs() {
+        return condition() == null ? args : PendingOrders.argsWithoutCondition(args);
+    }
+
+    /** 复盘一行：{@code order_army 7 12 when:0:90}。 */
+    public String line() {
+        return args.isEmpty() ? kind : kind + " " + String.join(" ", args);
+    }
+
+    /** 走现成 {@link AdvisorTools.Backend} 执行这一条。 */
+    public AdvisorTools.Result run(AdvisorTools.Backend backend) {
+        if (backend == null) {
+            return AdvisorTools.Result.fail("没有后端，这条令发不出去。");
+        }
+        try {
+            List<String> plain = plainArgs();
+            PendingOrders.Condition cond = condition();
+            int whenDay = cond == null ? 0 : cond.whenDay();
+            int whenTroops = cond == null ? 0 : cond.whenTroops();
+            return switch (kind) {
+                case KIND_SET_CITY_POLICY -> {
+                    if (plain.size() < 2) {
+                        yield AdvisorTools.Result.fail("改城策的参数不全");
+                    }
+                    CityPolicy policy = CityPolicy.fromId(plain.get(0));
+                    if (policy == null) {
+                        yield AdvisorTools.Result.fail("不认识的城策：" + plain.get(0));
+                    }
+                    List<Integer> ids = new ArrayList<>();
+                    for (int i = 1; i < plain.size(); i++) {
+                        ids.add(Integer.parseInt(plain.get(i)));
+                    }
+                    yield backend.setCityPolicy(ids, policy, whenDay, whenTroops);
+                }
+                case KIND_ORDER_ARMY -> {
+                    if (plain.size() != 2) {
+                        yield AdvisorTools.Result.fail("调兵的参数不对");
+                    }
+                    yield backend.orderArmy(Integer.parseInt(plain.get(0)),
+                            Integer.parseInt(plain.get(1)), whenDay, whenTroops);
+                }
+                case KIND_SEND_MAIL -> {
+                    if (plain.size() < 3) {
+                        yield AdvisorTools.Result.fail("发信的参数不全");
+                    }
+                    boolean confirmed = plain.size() == 4 && CONFIRMED.equals(plain.get(3));
+                    if (plain.size() > 4 || (plain.size() == 4 && !confirmed)) {
+                        yield AdvisorTools.Result.fail("发信的参数不对");
+                    }
+                    AdvisorMailKind mailKind = AdvisorMailKind.parse(plain.get(1));
+                    if (mailKind == null) {
+                        yield AdvisorTools.Result.fail("不认识的信种：" + plain.get(1));
+                    }
+                    yield backend.sendMail(Integer.parseInt(plain.get(0)), mailKind, plain.get(2), confirmed);
+                }
+                default -> AdvisorTools.Result.fail("不认识的令：" + kind);
+            };
+        } catch (RuntimeException e) {
+            return AdvisorTools.Result.fail("命令参数不对：" + e.getMessage());
+        }
+    }
+}
