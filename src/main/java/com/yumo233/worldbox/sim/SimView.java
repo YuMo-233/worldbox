@@ -20,6 +20,16 @@ public interface SimView {
     /** 沙盘边长（格）。默认 1024。 */
     int size();
 
+    /**
+     * 世界种子（重建地形 / 复现随机序列用）。
+     *
+     * <p>默认 0：快照对象（{@code SandboxSim.Snap}）不背种子，别的实现（测试桩）不用跟着改；
+     * 活的模拟核心走 {@link SandboxSim#seed()} 那份实现。</p>
+     */
+    default long seed() {
+        return 0L;
+    }
+
     /** 当前速度档位：0 / 1 / 2 / 4 / 8。0 表示暂停，不自动推进。 */
     int speed();
 
