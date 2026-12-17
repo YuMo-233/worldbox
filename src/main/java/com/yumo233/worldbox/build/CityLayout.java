@@ -25,6 +25,8 @@ import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.properties.Half;
 
 import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.plan.CityPlan;
+import com.yumo233.worldbox.plan.CityPlanner;
 
 /**
  * 城市建造器（M3）的纯布局：只吃 {@code (seed, cityId, x, z, tier, population, food)} 和一张地形高度表，
@@ -217,7 +219,8 @@ public final class CityLayout {
     public record Plan(int cityId, int tier, int population, int plotsTotal, int filledPlots,
                        int gates, int towers, int farms, boolean planted, int clippedBlocks, int blockCount,
                        long fingerprint, Platform platform, List<Annex> annexes, List<FarmSlot> farmSlots,
-                       Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings) {
+                       Map<Long, BlockState> blocks, List<House> houses, List<WallRing> rings,
+                       CityPlan cityPlan) {
         public BlockState at(int x, int y, int z) {
             return blocks.get(BlockPos.asLong(x, y, z));
         }
@@ -246,6 +249,13 @@ public final class CityLayout {
      * 由 {@link CityBuilder} 拿新旧两份 Plan 做 diff 去拆（ADR 0007 作废了 ADR 0005
      * 「人口跌不拆房」的单调机制）。
      */
+    /** 规划规格：把既有 CityPlots/CityLayout 常量打包给纯 Java 的 {@link CityPlanner}。 */
+    public static CityPlanner.Spec plannerSpec(int tier) {
+        int t = clampTier(tier);
+        return new CityPlanner.Spec(HOUSE_MIN[t], HOUSE_MAX[t], plazaHalf(t), innerRadius(t),
+                wallRadius(t), wallRingCount(t), CityPlots.palaceHalfWidth(t), CityPlots.palaceHalfDepth(t));
+    }
+
     public static Plan plan(long seed, int cityId, int cityX, int cityZ, int tier, int population, int food,
                             int boardSize, int seaLevel, TerrainHeight terrain) {
         Builder builder = new Builder(seed, cityId, cityX, cityZ, clampTier(tier), Math.max(1, population),
@@ -275,7 +285,8 @@ public final class CityLayout {
         final Set<Long> houseCells = new HashSet<>();
         final Set<Long> clipped = new HashSet<>();
         Platform platform;
-        CityPlots.PlatformSpec platformSpec;
+       CityPlots.PlatformSpec platformSpec;
+        CityPlan cityPlan;
         boolean planted;
         int gates;
         int towers;
@@ -299,7 +310,11 @@ public final class CityLayout {
             buildPlatform();
             int plazaFloor = buildPlaza();
             buildPalace(plazaFloor);
-            int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
+           int wanted = Math.min(CityPlots.HOUSE_CAP[tier], CityPlots.filledPlots(tier, population));
+            // 路网/宅基地/房屋占地先由纯 Java 的 CityPlanner 规划出来，这里只照 CityPlan 摆方块。
+            // 规划按 HOUSE_CAP 填满、与人口无关（人口涨只决定多摆前几栋），已盖的房不会被挪。
+            cityPlan = CityPlanner.plan(seed, cityId, cx, cz, tier, population,
+                    CityPlots.HOUSE_CAP[tier], plannerSpec(tier), terrain::groundY);
             buildHouses(wanted);
             buildRoads();
             buildWalls();
@@ -309,7 +324,7 @@ public final class CityLayout {
             return new Plan(cityId, tier, population, CityPlots.HOUSE_CAP[tier], wanted,
                     gates, towers, farmSlots.size(), planted, clipped.size(), blocks.size(),
                     fp, platform, List.copyOf(annexes), List.copyOf(farmSlots),
-                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings));
+                    Map.copyOf(blocks), List.copyOf(houses), List.copyOf(rings), cityPlan);
         }
 
         // ------------------------------------------------------------ 平台（垫平）
@@ -615,19 +630,19 @@ public final class CityLayout {
          * 宅基地表是固定的：外形只由 (seed, cityId, tier) 决定，跟人口无关。
          * 人口只决定「填前几个槽」，所以人口涨了只是后面几个槽开始盖房，已有的房子一寸不动。
          */
-        private void buildHouses(int wanted) {
-            List<CityPlots.PlotSpec> plots = CityPlots.plots(seed, cityId, tier, cx, cz);
-            int limit = Math.min(wanted, plots.size());
+       private void buildHouses(int wanted) {
+            List<CityPlan.Building> buildings = cityPlan.buildings();
+            int limit = Math.min(wanted, buildings.size());
             for (int i = 0; i < limit; i++) {
-                placeHouse(plots.get(i));
+                placeHouse(buildings.get(i));
             }
         }
 
-        private void placeHouse(CityPlots.PlotSpec plot) {
+        private void placeHouse(CityPlan.Building plot) {
             int minX = plot.minX();
             int minZ = plot.minZ();
             int size = plot.size();
-            // 硬保险：宅基地表自己已经避开广场/王宫/别的宅基地，这里再拿 houseCells 查一遍，
+            // 硬保险：CityPlan 已经避开广场/王宫/路/别的宅基地，这里再拿 houseCells 查一遍，
             // 任何一格被占了就整块放弃，绝不「挪一挪接着盖」。
             for (int z = minZ; z < minZ + size; z++) {
                 for (int x = minX; x < minX + size; x++) {
@@ -640,28 +655,10 @@ public final class CityLayout {
             if (floor < 0) {
                 return;
             }
-            Direction door = HORIZONTAL[Math.floorMod(plot.door(), HORIZONTAL.length)];
-            int along = size <= 3 ? 1 : 1 + Math.floorMod((int) randomAt(plot.index(), 223), size - 2);
-            int doorX;
-            int doorZ;
-            switch (door) {
-                case NORTH -> {
-                    doorX = minX + along;
-                    doorZ = minZ;
-                }
-                case SOUTH -> {
-                    doorX = minX + along;
-                    doorZ = minZ + size - 1;
-                }
-                case WEST -> {
-                    doorX = minX;
-                    doorZ = minZ + along;
-                }
-                default -> {
-                    doorX = minX + size - 1;
-                    doorZ = minZ + along;
-                }
-            }
+            // 门摆在 CityPlan 给的临街面中格（doorX/doorZ），朝向 = 从房屋指向街道
+            Direction door = HORIZONTAL[Math.floorMod(plot.facing(), HORIZONTAL.length)];
+            int doorX = plot.doorX();
+            int doorZ = plot.doorZ();
             House house = new House(plot.index(), minX, minZ, size, floor, doorX, doorZ, door);
             houses.add(house);
             for (int z = minZ; z < minZ + size; z++) {
@@ -938,19 +935,13 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 道路
 
-        private void buildRoads() {
-            if (tier < 2) {
-                return;
+       private void buildRoads() {
+            // 路网全部来自 CityPlan：主十字（宽 3）+ 45° 斜向放射街 + 环城路；
+            // tier1 也有主十字与支路，roadAt 仍按 roadReach 裁到城内。
+            for (CityPlan.RoadCell cell : cityPlan.roads()) {
+                roadAt(cell.x(), cell.z());
             }
             int inner = innerRadius(tier);
-            int outer = Math.max(inner + 2, wallRadius(tier));
-            // 十字主路：从广场一直铺到城门（穿墙处是门洞）
-            for (int d = -outer; d <= outer; d++) {
-                for (int w = -1; w <= 1; w++) {
-                    roadAt(cx + d, cz + w);
-                    roadAt(cx + w, cz + d);
-                }
-            }
             if (tier >= 3) {
                 for (int d = -inner; d <= inner; d += 12) {
                     for (int w : new int[] {-2, 2}) {
@@ -1008,8 +999,8 @@ public final class CityLayout {
 
         // ------------------------------------------------------------ 城墙
 
-        private void buildWalls() {
-            int rings = wallRingCount(tier);
+       private void buildWalls() {
+            int rings = cityPlan.wallRings();
             if (rings <= 0) {
                 return;
             }
@@ -1018,33 +1009,46 @@ public final class CityLayout {
                 case 3 -> 4;
                 default -> 5;
             };
-            int outer = wallRadius(tier);
-            for (int i = 0; i < rings; i++) {
-                buildRing(outer - i * WALL_RING_GAP, height);
+            int outer = cityPlan.wallRadius();
+           for (int i = 0; i < rings; i++) {
+                // 外圈照 CityPlan 的墙圈格走，内圈仍是同心的下一个半径方环
+                buildRing(outer - i * WALL_RING_GAP, height, i == 0 ? cityPlan.wallLoop() : null);
             }
         }
 
-        private void buildRing(int radius, int height) {
-            int base = Integer.MIN_VALUE;
-            for (int x = cx - radius; x <= cx + radius; x++) {
-                base = Math.max(base, ground(x, cz - radius));
-                base = Math.max(base, ground(x, cz + radius));
-            }
-            for (int z = cz - radius + 1; z < cz + radius; z++) {
-                base = Math.max(base, ground(cx - radius, z));
-                base = Math.max(base, ground(cx + radius, z));
+        private void buildRing(int radius, int height, List<CityPlan.WallCell> loop) {
+           int base = Integer.MIN_VALUE;
+            if (loop != null) {
+                for (CityPlan.WallCell cell : loop) {
+                    base = Math.max(base, ground(cell.x(), cell.z()));
+                }
+            } else {
+                for (int x = cx - radius; x <= cx + radius; x++) {
+                    base = Math.max(base, ground(x, cz - radius));
+                    base = Math.max(base, ground(x, cz + radius));
+                }
+                for (int z = cz - radius + 1; z < cz + radius; z++) {
+                    base = Math.max(base, ground(cx - radius, z));
+                    base = Math.max(base, ground(cx + radius, z));
+                }
             }
             if (base == Integer.MIN_VALUE) {
                 base = seaLevel;
             }
-            base = Math.max(MIN_Y, Math.min(MAX_Y - height - 3, base));
-            for (int x = cx - radius; x <= cx + radius; x++) {
-                buildWallCell(x, cz - radius, base, height, radius);
-                buildWallCell(x, cz + radius, base, height, radius);
-            }
-            for (int z = cz - radius + 1; z < cz + radius; z++) {
-                buildWallCell(cx - radius, z, base, height, radius);
-                buildWallCell(cx + radius, z, base, height, radius);
+           base = Math.max(MIN_Y, Math.min(MAX_Y - height - 3, base));
+            if (loop != null) {
+                for (CityPlan.WallCell cell : loop) {
+                    buildWallCell(cell.x(), cell.z(), base, height, radius);
+                }
+            } else {
+                for (int x = cx - radius; x <= cx + radius; x++) {
+                    buildWallCell(x, cz - radius, base, height, radius);
+                    buildWallCell(x, cz + radius, base, height, radius);
+                }
+                for (int z = cz - radius + 1; z < cz + radius; z++) {
+                    buildWallCell(cx - radius, z, base, height, radius);
+                    buildWallCell(cx + radius, z, base, height, radius);
+                }
             }
             int ringGates = 0;
             if (inBoard(cx - 1, cz - radius) && inBoard(cx + 1, cz - radius)) ringGates++;
