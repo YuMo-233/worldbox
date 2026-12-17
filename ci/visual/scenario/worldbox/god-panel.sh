@@ -190,9 +190,15 @@ wait_panel_ready() { # <段名> [strict|lenient]，上限 60 秒；超时打最�
       # 三个字段**各自**判，别赌它们在一条读数里的先后顺序：面板先打「快捷栏格=n=0 slots=9 ids=-」
       # 再打分类，粘成一条正则的话，字段顺序一变（或中间多一截）就永远匹配不上，
       # 一个正常状态会被当成「等就绪超时」白等 60 秒。
+      # 还要等排版落定：刚挂载那几帧根矩形是「整屏宽」的瞬态值（w=视口宽），
+      # 门禁 G509e 读根矩形宽度 ≤ 200，放行瞬态帧就会把正常面板判成宽度没收住。
+      local rtxt rw
+      rtxt=$(printf '%s' "$out" | grep -oE '根rect=\([0-9.]+,[0-9.]+,[0-9.]+,[0-9.]+\)' | head -1 | tr -dc '0-9.,')
+      rw=$(printf '%s' "$rtxt" | awk -F, '{print $3}')
       if printf '%s' "$out" | grep -q '来源=AUI' \
          && printf '%s' "$out" | grep -q 'slots=9' \
-         && printf '%s' "$out" | grep -qE '分类=[A-Z]'; then
+         && printf '%s' "$out" | grep -qE '分类=[A-Z]' \
+         && awk -v w="${rw:-0}" 'BEGIN { exit !(w > 0 && w <= 200) }'; then
         note "  [$lbl] 面板在场（lenient）：$(printf '%s' "$out" | grep -oE '快捷栏格=[^ ]+ slots=[0-9]+ ids=[^ ]+' | head -1)"
         return 0
       fi
