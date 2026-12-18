@@ -18,7 +18,8 @@
                 { "name": "AtmosTimeTint", "values": [ 0.0 ] },
                 { "name": "PostTonemap", "values": [ 0.0 ] },
                 { "name": "PostDof", "values": [ 0.0 ] },
-                { "name": "AtmosTime", "values": [ 0.0 ] }
+                { "name": "AtmosTime", "values": [ 0.0 ] },
+                { "name": "PostProbe", "values": [ 0.0 ] }
             ]
         }
     ]

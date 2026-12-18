@@ -178,6 +178,19 @@ public final class ViewCommands {
                                 .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
                                 .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
                         .then(Commands.literal("status").executes(context -> fxStatus(context.getSource())))
+                        // 诊断探针（排障用，默认关）：整帧吐品红，判定后期输出有没有上屏。
+                        .then(Commands.literal("probe")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "probe", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "probe", false))))
+                        // 后期总开关（场景对照组用，默认开）：关=整帧不画后期链。
+                        .then(Commands.literal("postfx")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "post", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "post", false))))
+                        // 交战冲击强制值（场景对照组用）：on=Shock 恒 1，off=恒 0，auto=跟随战场。
+                        .then(Commands.literal("shock")
+                                .then(Commands.literal("on").executes(context -> fxShock(context.getSource(), 1)))
+                                .then(Commands.literal("off").executes(context -> fxShock(context.getSource(), 0)))
+                                .then(Commands.literal("auto").executes(context -> fxShock(context.getSource(), -1))))
                         .then(Commands.literal("atmos")
                                 .then(Commands.literal("haze")
                                         .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "haze", true)))
@@ -1056,11 +1069,19 @@ public final class ViewCommands {
             case "tint" -> ViewFx.setTimeTint(on);
             case "tonemap" -> ViewFx.setTonemap(on);
             case "dof" -> ViewFx.setDof(on);
+            case "probe" -> ViewFx.setProbe(on);
+            case "post" -> ViewFx.setPostFx(on);
             default -> {
                 source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
                 return 0;
             }
         }
+        replyFx(source);
+        return 1;
+    }
+
+    private static int fxShock(CommandSourceStack source, int value) {
+        ViewFx.setShockOverride(value);
         replyFx(source);
         return 1;
     }
