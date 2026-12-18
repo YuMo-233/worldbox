@@ -73,13 +73,6 @@ wait_server_idle || exit 1
 
 fx_ui_hide
 
-echo "== 诊断：DebugMode=1 直出艺术缓冲原色（看水体顶点色）=="
-cli '/worldbox debug pixel debug 1'
-sleep 3
-shot_valid debug1-off.png
-cli '/worldbox debug pixel debug 0'
-sleep 1
-
 echo "== 拍 water-off =="
 fx_apply off '/worldbox view fx parallax off' '/worldbox view fx quality mid' \
     '/worldbox view fx water ripple off' '/worldbox view fx water depth off' '/worldbox view fx water foam off'

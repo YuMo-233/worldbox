@@ -58,7 +58,7 @@ void main() {
             tier = d < 24.0 ? 0.0 : (d < 96.0 ? 1.0 : 2.0);
         }
         if (WaterDepth > 0.5) {
-            float shade = tier < 0.5 ? 1.0 : (tier < 1.5 ? 0.86 : 0.72);
+            float shade = tier < 0.5 ? 1.0 : (tier < 1.5 ? 0.90 : 0.78);
             color *= shade;
         }
         vec3 V = normalize(CameraPos - vWorld);
@@ -78,9 +78,9 @@ void main() {
             vec3 L = normalize(vec3(0.18, 0.95, 0.12));
             vec3 H = normalize(L + V);
             float spec = pow(max(dot(N, H), 0.0), 24.0);
-            float q = step(0.22, spec) * 0.25 + step(0.38, spec) * 0.25
-                    + step(0.58, spec) * 0.25 + step(0.78, spec) * 0.25;
-            color += vec3(1.0, 0.96, 0.82) * q * 0.65;
+            float q = step(0.04, spec) * 0.25 + step(0.07, spec) * 0.25
+                    + step(0.10, spec) * 0.25 + step(0.14, spec) * 0.25;
+            color += vec3(1.0, 0.96, 0.82) * q * 0.75;
         }
         if (WaterFoam > 0.5 && shore > 0.5) {
             float band = fract(dot(vWorld.xz, vec2(0.45, 0.45)) + Time * 0.35);
