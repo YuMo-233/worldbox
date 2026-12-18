@@ -1,8 +1,7 @@
 package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.SandboxSim.ColonyChoice;
-import com.yumo233.worldbox.sim.SandboxSim.ColonyTarget;
-import com.yumo233.worldbox.sim.SandboxSim.SiteChoice;
+import com.yumo233.worldbox.sim.SiteSelector.SiteChoice;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,11 +13,13 @@ final class ExpansionScheduler {
     private final SandboxSim sim;
     private final SimState state;
     private final SimConfig config;
+    private final SiteSelector site;
 
-    ExpansionScheduler(SandboxSim sim) {
+    ExpansionScheduler(SandboxSim sim, SiteSelector site) {
         this.sim = sim;
         this.state = sim.state;
         this.config = sim.config;
+        this.site = site;
     }
 
     void updateExpansion() {
@@ -56,7 +57,7 @@ final class ExpansionScheduler {
             if (last != null && this.state.day - last < SimRules.expandCooldownDays(city.policy)) {
                 continue;
             }
-            SiteChoice choice = chooseExpansionSite(city);
+            SiteChoice choice = this.site.chooseExpansionSite(city);
             if (choice == null) {
                 this.state.expandRequested.remove(city.id);
                 continue; // 找不到合法点就跳过这天，别死循环
@@ -78,86 +79,6 @@ final class ExpansionScheduler {
                 this.state.colonyTarget = null;
             }
         }
-    }
-
-    /**
-     * 给这座城挑这次分城的地点：有落点且落点合法就用落点，否则退回自动选点。
-     *
-     * <p>规则只有这一份：落点与自动选点共用 {@link SandboxSim#colonyRejectReason} / {@link #findExpansionSite}
-     * 里的同一套判据。落点非法时<b>不返回 null</b>（那样会卡住分城），而是记下原因再走自动选点。</p>
-     *
-     * @return 选好的点与来源；连自动选点也找不到合法位置时返回 {@code null}
-     */
-    SiteChoice chooseExpansionSite(City city) {
-        ColonyTarget target = this.state.colonyTarget;
-        if (target != null && target.polityId() == city.polityId) {
-            String reject = this.sim.colonyRejectReason(city, target.x(), target.z());
-            if (reject == null) {
-                return new SiteChoice(new int[]{target.x(), target.z()}, ColonyChoice.COLONY);
-            }
-            // 落点非法：记下原因供 /worldbox sim colony 读，然后照旧自动选点 —— 分城不许因此卡住。
-            this.state.lastColonyReject = reject;
-            this.state.lastColonyRejectDay = this.state.day;
-            int[] fallback = findExpansionSite(city);
-            return fallback == null ? null : new SiteChoice(fallback, ColonyChoice.AUTO);
-        }
-        int[] auto = findExpansionSite(city);
-        return auto == null ? null : new SiteChoice(auto, ColonyChoice.AUTO);
-    }
-
-    /**
-     * 在母城周围找一块地：距母城 &ge; {@code settleMinDistance}、距任何别的城也
-     * &ge; {@code settleMinDistance}、在 {@code territoryRadius * 3} 半径内、地形可建。
-     *
-     * <p>扫描顺序完全确定（半径从小到大、方向 0..15），所以同 seed 结果一致。</p>
-     *
-     * @return {@code {x, z}}，找不到返回 {@code null}
-     */
-    int[] findExpansionSite(City city) {
-        int maxRadius = city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
-        if (maxRadius <= 0) {
-            return null;
-        }
-        int minRadius = this.state.settleMinDistance;
-        for (int radius = minRadius; radius <= maxRadius; radius += SimRules.EXPAND_RING_STEP) {
-            for (int d = 0; d < SimRules.EXPAND_DIRECTIONS; d++) {
-                double angle = (Math.PI * 2.0d) * d / SimRules.EXPAND_DIRECTIONS;
-                int x = city.x + (int) Math.round(Math.cos(angle) * radius);
-                int z = city.z + (int) Math.round(Math.sin(angle) * radius);
-                if (!isSiteLegal(x, z)) {
-                    continue;
-                }
-                if (squaredDistance(x, z, city.x, city.z) < (long) this.state.settleMinDistance * this.state.settleMinDistance) {
-                    continue;
-                }
-                if (tooCloseToOtherCity(x, z)) {
-                    continue;
-                }
-                return new int[]{x, z};
-            }
-        }
-        return null;
-    }
-
-    boolean isSiteLegal(int x, int z) {
-        return x >= 0 && z >= 0 && x < config.size() && z < config.size() && config.terrain().isSettleable(x, z);
-    }
-
-    /** 城间距检查：与任何已有城（含被攻陷的）距离都 &ge; {@code settleMinDistance}。 */
-    boolean tooCloseToOtherCity(int x, int z) {
-        long minSq = (long) this.state.settleMinDistance * this.state.settleMinDistance;
-        for (City other : this.state.cities.values()) {
-            if (squaredDistance(x, z, other.x, other.z) < minSq) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    static long squaredDistance(int x1, int z1, int x2, int z2) {
-        long dx = x1 - x2;
-        long dz = z1 - z2;
-        return dx * dx + dz * dz;
     }
 
     /**

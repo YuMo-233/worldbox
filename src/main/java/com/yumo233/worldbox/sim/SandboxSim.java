@@ -70,13 +70,8 @@ public final class SandboxSim implements SimView, SimControl {
     /** 天灾段（Item 317：天灾死亡 / 天灾事件记账整体搬进 {@link DisasterService}，这里只留持有）。 */
     private final DisasterService disaster;
 
-    /**
-     * 一次分城选址的结果：坐标 + 这一点是怎么选出来的。
-     *
-     * <p>{@code site} 沿用 {@code {x, z}} 二元数组，和 {@link #findExpansionSite(City)} 同一个形状。</p>
-     */
-    record SiteChoice(int[] site, ColonyChoice source) {
-    }
+    /** 殖民落点（ADR 0028 S6：落点登记 / 选点判据 / 建城整体搬进 {@link SiteSelector}，这里只留持有）。 */
+    private final SiteSelector site;
 
     /** 契约里的默认新城间距。配置项 {@code sim.settleMinDistance} 的默认值也用它。 */
     public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
@@ -123,7 +118,8 @@ public final class SandboxSim implements SimView, SimControl {
         this.roster = new ResidentRoster(this.state, this.config);
         this.dayLedger = new DayLedger(this);
         this.army = new ArmyService(this);
-        this.expansion = new ExpansionScheduler(this);
+        this.site = new SiteSelector(this);
+        this.expansion = new ExpansionScheduler(this, this.site);
         this.loop = new SimLoop(this);
         this.aiDiplomacy = new DiplomacyAI(this);
         this.codec = new SimStateCodec(this);
@@ -390,38 +386,32 @@ public final class SandboxSim implements SimView, SimControl {
      * @throws IllegalArgumentException 坐标出界 / 王国不存在
      */
     public void setColonyTarget(int polityId, int x, int z) {
-        if (this.state.polities.get(polityId) == null) {
-            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
-        }
-        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
-            throw new IllegalArgumentException("落点 " + x + "," + z + " 超出沙盘范围 0.." + (config.size() - 1));
-        }
-        this.state.colonyTarget = new ColonyTarget(polityId, x, z, this.state.day);
+        this.site.setColonyTarget(polityId, x, z);
     }
 
     /** 取消落点。没有落点时调用是空操作。 */
     public void clearColonyTarget() {
-        this.state.colonyTarget = null;
+        this.site.clearColonyTarget();
     }
 
     /** 当前落点；没有返回 {@code null}。 */
     public ColonyTarget colonyTarget() {
-        return this.state.colonyTarget;
+        return this.site.colonyTarget();
     }
 
     /** 上一次分城的选点来源（{@link ColonyChoice#NONE} = 还没分过城）。 */
     public ColonyChoice lastExpansionChoice() {
-        return this.state.lastExpansionChoice;
+        return this.site.lastExpansionChoice();
     }
 
     /** 上一次落点被拒的原因；没被拒过 / 已经成功用掉过 = 空串。 */
     public String lastColonyReject() {
-        return this.state.lastColonyReject;
+        return this.site.lastColonyReject();
     }
 
     /** 上一次落点被拒是第几天；0 = 没被拒过。 */
     public long lastColonyRejectDay() {
-        return this.state.lastColonyRejectDay;
+        return this.site.lastColonyRejectDay();
     }
 
     /**
@@ -431,21 +421,7 @@ public final class SandboxSim implements SimView, SimControl {
      * 分城半径），所以「玩家点的地方」与「自动能找的地方」共用一条规则，不会出现两套口径。</p>
      */
     String colonyRejectReason(City city, int x, int z) {
-        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
-            return "(" + x + "," + z + ") 超出沙盘 " + config.size() + "×" + config.size();
-        }
-        if (!config.terrain().isSettleable(x, z)) {
-            return "(" + x + "," + z + ") 地形不可建城（水 / 坡太陡）";
-        }
-        if (tooCloseToOtherCity(x, z)) {
-            return "(" + x + "," + z + ") 离已有城太近（要求 ≥ " + this.state.settleMinDistance + " 格）";
-        }
-        int maxRadius = city.territoryRadius() * SimRules.EXPAND_RADIUS_FACTOR;
-        if (maxRadius <= 0
-                || squaredDistance(x, z, city.x, city.z) > (long) maxRadius * maxRadius) {
-            return "(" + x + "," + z + ") 在城 #" + city.id + " 的分城半径外（上限 " + maxRadius + " 格）";
-        }
-        return null;
+        return this.site.colonyRejectReason(city, x, z);
     }
 
     /**
@@ -1424,24 +1400,24 @@ public final class SandboxSim implements SimView, SimControl {
         this.expansion.updateExpansion();
     }
 
-    private SiteChoice chooseExpansionSite(City city) {
-        return this.expansion.chooseExpansionSite(city);
+    private SiteSelector.SiteChoice chooseExpansionSite(City city) {
+        return this.site.chooseExpansionSite(city);
     }
 
     private int[] findExpansionSite(City city) {
-        return this.expansion.findExpansionSite(city);
+        return this.site.findExpansionSite(city);
     }
 
     private boolean isSiteLegal(int x, int z) {
-        return this.expansion.isSiteLegal(x, z);
+        return this.site.isSiteLegal(x, z);
     }
 
     private boolean tooCloseToOtherCity(int x, int z) {
-        return this.expansion.tooCloseToOtherCity(x, z);
+        return this.site.tooCloseToOtherCity(x, z);
     }
 
     static long squaredDistance(int x1, int z1, int x2, int z2) {
-        return ExpansionScheduler.squaredDistance(x1, z1, x2, z2);
+        return SiteSelector.squaredDistance(x1, z1, x2, z2);
     }
 
     public int maxCities() {
@@ -1595,44 +1571,7 @@ public final class SandboxSim implements SimView, SimControl {
      */
     int foundCityInternal(int polityId, int x, int z, int population, String name,
                                   boolean enforceSpacing) {
-        Polity polity = this.state.polities.get(polityId);
-        if (polity == null) {
-            throw new IllegalArgumentException("王国 #" + polityId + " 不存在");
-        }
-        if (x < 0 || z < 0 || x >= config.size() || z >= config.size()) {
-            throw new IllegalArgumentException("坐标 " + x + "," + z + " 超出沙盘范围 0.." + (config.size() - 1));
-        }
-        for (City existing : this.state.cities.values()) {
-            if (existing.x == x && existing.z == z) {
-                throw new IllegalArgumentException("(" + x + "," + z + ") 已经有城 #" + existing.id);
-            }
-        }
-        if (enforceSpacing) {
-            if (!config.terrain().isSettleable(x, z)) {
-                throw new IllegalArgumentException("(" + x + "," + z + ") 不是可建城的地形（水 / 坡太陡）");
-            }
-            if (tooCloseToOtherCity(x, z)) {
-                throw new IllegalArgumentException("(" + x + "," + z + ") 离别的城太近，新城间距要求 "
-                        + this.state.settleMinDistance + " 格");
-            }
-        }
-
-        int pop = Math.max(1, population);
-        int id = this.state.nextCityId++;
-        String cityName = (name == null || name.isBlank()) ? SimRules.cityName(config.seed(), id) : name;
-        City city = new City(id, polityId, x, z, cityName, pop,
-                pop * SimRules.START_FOOD_DAYS, HAPPINESS_START, 0, this.state.day);
-        this.state.cities.put(id, city);
-        polity.cityIds.add(id);
-        if (polity.capitalCityId == 0) {
-            polity.capitalCityId = id;
-        }
-        // 建城即有人：名册一次性落位，之后的出生 / 死亡都走 addResidents / removeResidents
-        addResidents(id, pop);
-        // item 97：建城（含自动分城）都在这儿记账，事件顺序 = 建城顺序
-        emit(SimEventKind.CITY_FOUNDED, polityId, 0, x, z, SimEvent.KEY_CITY_FOUNDED,
-                cityName, polity.name);
-        return id;
+        return this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing);
     }
 
     // ---------------------------------------------------------------- item 97/98/99 对外 API
@@ -2109,7 +2048,7 @@ public final class SandboxSim implements SimView, SimControl {
     private static final int[] POPULATION_MILESTONES = {100, 500, 1000};
 
     /** 新城的初始幸福度。取中间值，粮足每天 +1，约 50 天满。 */
-    private static final int HAPPINESS_START = 50;
+    static final int HAPPINESS_START = 50;
 
     static int clamp(int value, int min, int max) {
         if (value < min) {
