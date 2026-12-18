@@ -13,6 +13,7 @@ SHOT_DIR="${VB_SHOT_DIR:-$OUT/shots}"
 export VB_OUT_DIR="$OUT"
 export VB_SHOT_DIR="$SHOT_DIR"
 export IRIS_WAIT_COMPAT_SECONDS=5
+export VB_TERRITORY_WAIT_SECONDS=0
 mkdir -p "$OUT" "$SHOT_DIR"
 echo "== 无光影回归拍图（不装 Iris） =="
 START=$(date -u +%s)

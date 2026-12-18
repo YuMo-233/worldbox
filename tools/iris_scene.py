@@ -24,6 +24,8 @@ LOG_PATH = os.environ.get("VB_RUN_LOG", "run/client.log")
 WORLD = os.environ.get("IRIS_WORLD", "iris-compat")
 SEED = int(os.environ.get("IRIS_SEED", "20261218"))
 WAIT_COMPAT_SECONDS = int(os.environ.get("IRIS_WAIT_COMPAT_SECONDS", "420"))
+# 屏幕层领土日志等待（秒）。无光影场景（新路径不激活）传 0，别让时序和对照帧错开。
+WAIT_TERRITORY_SECONDS = int(os.environ.get("VB_TERRITORY_WAIT_SECONDS", "30"))
 
 # 沙盘默认 1024×1024，中心 512,512。Plan A 下远景 LOD 被光影放行分支关掉，俯瞰段只能吃
 # 原版区块渲染距离，所以机位不能再飘到 430：降到 230（sea≈66，仍稳落 OVERVIEW）并靠 prep-iris.sh
@@ -247,6 +249,10 @@ def main():
     shot_names["overview"] = frame_stats(overview_path)
     log("俯瞰图 %s（%d bytes）%s", overview_path, overview_bytes, shot_names["overview"])
 
+    # Item 384 Phase D：屏幕层领土日志留痕（gate 会认这行；控制帧预期缺席）。
+    territory_line = wait_line_optional(re.compile(r"\[iris-territory\] screen=true[^\n]*"),
+                                        WAIT_TERRITORY_SECONDS, "屏幕层领土日志 [iris-territory]")
+
     wait_line_optional(re.compile(r"\[iris-compat\] terrain pass-through"),
                        45, "原版地形层放行留痕")
 
@@ -263,6 +269,8 @@ def main():
         "seed": SEED,
         "log_path": os.path.abspath(LOG_PATH),
         "wait_compat_active": compat is not None,
+        "territory_screen_seen": territory_line is not None,
+        "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
         "evidence": evidence,
         "shot_paths": {"overview": os.path.abspath(overview_path),
                        "near": os.path.abspath(near_path)},
