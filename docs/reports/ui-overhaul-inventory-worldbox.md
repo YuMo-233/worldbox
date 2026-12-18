@@ -14,7 +14,7 @@
 
 ## 1. 界面清单（AUI 实现的 GUI / HUD）
 
-先给规模（`file_inventory.py` 原样输出）：
+先给盘点时的规模（`file_inventory.py` 原样输出；当前文件数和行数以重跑脚本为准）：
 
 ```
 == AUI 页面资源（src/main/resources/worldbox/pages/hud）==
@@ -98,6 +98,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 - 名字：`god.html`，class `wb-god`。结构：显示设置栏（`god-settings`，含三个图层按钮 `god-layer-kingdom/-alliance/-war`、`god-layer-legend` 图例、`god-toggle-hud` / `god-toggle-labels` 开关、折叠按钮 `god-collapse`，`god.html:33-45`）、分类 tab（`god-cats`，`god.html:47-52`）、能力格 `god-grid`（`god.html:53` 起，每格 `<img class="wb-god-ico">`）。
 - 打开方式：**不是按键开关**。`GodPanel.tick()` 的显隐判据在 `GodPanel.java:161-175`：在沙盘 + `snapshot.hud()` 为真就显示；`godAllowed()` 只决定上帝段显不显示（Item 249 分两档）。文档 `GodPanel.java:552`。
+- 俯瞰段停靠：有上帝权限时默认只露 `#god-strip`（128×24）；悬停底部感应区或快速向下接近小条时展开，点 `#god-pin` 固定后移开指针也保持展开，再点解除。无上帝权限、近景快捷栏和背包详情覆盖层不走停靠（`GodPanel.java:1404` 起、`god.html:37-38` / `:128-132`、`hud.css:482-514`）。
 - 近景段的详情面板：按 `E` 键，`GodPanel.java:1232` `if (key != GLFW.GLFW_KEY_E)`；`GodDetailMode` 声明在 `GodPanel.java:134`。
 - 源码：`GodPanel.java:68`（路径）、`GodPanel.java:161`（tick）、`GodPanel.java:508`（detach）、`GodPanel.java:543-552`（ensureDocument）、`GodPanelPauseOverlay.java:60`（覆盖层画法）。
 - 资源：`pages/hud/god.html`（90 行）；图标 `/worldbox/icons/god-*.png` 共 12 个（`god.html:54-66`，文件名清单见 `HudResources.java:93-99`）；样式 `.wb-god` `hud.css:1048`、`.wb-god-settings` `hud.css:1067`。
@@ -163,7 +164,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 ### 2.2 自定义属性（CSS 变量）：全部由 Java 每 tick 下发
 
-项目里**没有** `:root` 变量表，唯一的变量机制是「Java 往每份文档的根元素写内联变量，CSS 用 `var(--x, 默认值)` 读」：
+下面是盘点时记录的 Java 内联布局变量：Java 写到文档根元素，CSS 用 `var(--x, 默认值)` 读。样式表里也有样式 token，例如固定钮焦点环用的 `--wb-focus-ring`（`hud.css:144` / `:1375`）。
 
 | 变量 | 谁写 | CSS 读点 | 语义 |
 | --- | --- | --- | --- |
@@ -171,7 +172,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 | `--wb-ov-w` / `--wb-ov-h` | `AuiHud.applyOverlayBudget` 每 tick | `hud.css:839-845`、`hud.css:885`、`hud.css:245` | 覆盖层预算（宽 / 高），左 `#panel`、左 `#eventlog`、右 `#selpanel` 三块共用 |
 | `--wb-diplo-top` / `--wb-diplo-h` | `DiplomacyScreen.applyViewportBudget` 每 tick | `hud.css:907-910` | 外交面板的顶边与最大高 |
 
-结论：**变量层只有这 5 个，且全是「布局尺寸」，一个颜色变量都没有。** 颜色全是字面量（见 §5）。
+上表这 5 个都是「布局尺寸」。固定钮的焦点环通过 `--wb-focus-ring` / `--wb-color-accent-primary` 描边，不改底色（`hud.css:1372-1378`）。
 
 ### 2.3 字号 / 间距 / 圆角
 
@@ -382,7 +383,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 | `.wb-place-*` | `hud.css:338-422` | 放置确认框 |
 | `.wb-ach*` / `.wb-end*` | `hud.css` 尾段 + `ending.css` | 成就与终局 |
 
-## 5. 现有配色实测（脚本输出）
+## 5. 盘点时的配色实测（脚本输出）
 
 脚本：`python scripts/ui-inventory/color_inventory.py --top 30`
 扫描范围：`src/main/resources/worldbox/pages/hud`（CSS/HTML）+ `src/main/java/com/yumo233/worldbox/client` + `src/main/java/com/yumo233/worldbox/god`。
@@ -457,9 +458,9 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 
 `#ffd24a` 23 次（金色强调，同时出现在文字、背景、边框三类）、`rgba(255,255,255,0.14/0.18/0.3)` 分别 6/4/4 次（白色描边三档）、`rgba(0,0,0,0.45/0.55/0.5/0.4)` 共 16 次（内阴影四档）、`rgba(255,210,74,0.45)` 2 次。边框/强调合计 26 次/14 值，阴影 14 次/4 值。
 
-### 5.4 一条独立事实：颜色零变量化
+### 5.4 字面色统计与样式 token
 
-§2.2 已确认 `hud.css` 里自定义属性只有 5 个且全是尺寸；`color_inventory.py` 的 113 个不同颜色值全部是字面量，没有任何一个走 `var()`。
+上面的 113 个不同颜色值是盘点时的字面量统计，不代表当前样式只用字面色。收纳条引用 surface / text token，固定钮焦点环引用 `--wb-focus-ring`（`hud.css:482-505`、`:1374-1378`；见 §2.2）。
 
 ## 6. 可操作性底线清单（改版不能丢、不能变小、不能被遮挡）
 
@@ -473,6 +474,8 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | `E` | 近景段开/关上帝能力详情面板 | `GodPanel.java:1232` |
 | `G` | 上帝面板 / 快捷栏相关 | `SandboxInputHandler.java:184`、`SandboxInputHandler.java:193` |
 | `1`–`8` | 上帝快捷栏选格 | `SandboxInputHandler.java:233`、`SandboxInputHandler.java:578` |
+| `P` | 有上帝权限、未开其他界面且处于完整面板时，展开并聚焦固定钮；再按一次移除焦点 | `SandboxInputHandler.java:241-244` |
+| `Enter` / 小键盘 `Enter` / 空格 | 固定钮有焦点时切换固定 | `SandboxInputHandler.java:245-248` |
 | `Esc` | 关闭全屏界面（`ApricityScreen` 体系） | `DiplomacyKeys.java:62` 注释 |
 
 ### 6.2 点击目标（每个都是被玩家/脚本点到的 id）
@@ -480,6 +483,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | 界面 | 可点 id | file:line |
 | --- | --- | --- |
 | 上帝面板 显示设置 | `god-layer-kingdom` / `god-layer-alliance` / `god-layer-war` / `god-toggle-hud` / `god-toggle-labels` / `god-collapse` | `god.html:35-44` |
+| 上帝面板 固定 | `god-pin`（`god-strip` 是悬停目标，不接收点击） | `god.html:37-38` / `:128-132`、`hud.css:482-505` |
 | 上帝面板 分类 | `god-cat-terrain` / `god-cat-civ` / `god-cat-disaster` / `god-cat-view` | `god.html:48-51` |
 | 上帝面板 能力格 | `god-cell-*`（每格含 `god-cell-*-ico` 图标） | `god.html:54-66` |
 | 设置 | `ui-start`、`preset-<key>-<value>`、`ui-reset`、`ui-reset-confirm`、`ui-adv-toggle` | `setup.html:17`、`:28-30`、`:40-42`、`:52-55`、`:64-67` |

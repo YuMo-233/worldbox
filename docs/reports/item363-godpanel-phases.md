@@ -3,14 +3,14 @@
 ## 设计
 
 - 单一选中态：`GodSelection` 静态类持有唯一「当前选中能力 protocol id」，三处界面都读它、改它，不再各存索引。
-- 俯瞰（`ViewState.Phase.OVERVIEW`）：`GodPanel` 显示完整详细面板（分类 + 12 格能力网格），鼠标点选走 `activate → selectKind(source=panel)`。
+- 俯瞰（`ViewState.Phase.OVERVIEW`）：有上帝权限时，`GodPanel` 默认只露底部收纳条；悬停感应区或快速向下接近小条会展开完整详细面板（分类 + 12 格能力网格）。点固定钮可在指针移开后保持展开，再点解除；`P` 展开并聚焦固定钮（再按失焦），聚焦时用 `Enter` / 小键盘 `Enter` / 空格切换固定。鼠标点选能力仍走 `activate → selectKind(source=panel)`。
 - 近景（`NEAR`）：只显示横向 9 格快捷栏（`GodRecents` 最近使用）；`SandboxInputHandler` 的数字键走 `selectSlot → selectKind(source=key)`，点格 `source=slot`；没有悬停/点击能力。
-- 原版背包（E）：不再吞 E、不再有假详情面板。`GodPanelInventoryOverlay` 用 `ScreenEvent.Render.Post` 在 `InventoryScreen` 上画同一份 `GodPanel.document()`，`ScreenEvent.MouseButtonPressed.Pre` 把左键转 `GodPanel.tap`；摆放由 `GodPanelLayout.placeBeside` 把面板放到背包旁（右侧优先，其次左/下/上，最后夹在视口内）。
+- 原版背包（E）：不再吞 E、不再有假详情面板。`GodPanelInventoryOverlay` 用 `ScreenEvent.Render.Post` 在 `InventoryScreen` 上画同一份 `GodPanel.document()`，`ScreenEvent.MouseButtonPressed.Pre` 把左键转 `GodPanel.tap`；摆放由 `GodPanelLayout.placeBeside` 把面板放到背包旁（右侧优先，其次左/下/上，最后夹在视口内）。背包旁的详情面板不走底部停靠。
 - 注入点击：`PlacementInjectHook.click` 在屏幕打开时先问 `GodPanel.tap`。原因：面板按钮若与原版按钮重叠，`Screen.mouseClicked` 会先被原版隐藏按钮吃掉（实测点「联盟」会点到暂停菜单底部的「断开连接」直接退世界）。
 - 同步：`selectKind(id, source, slot)` 统一做 ①`GodSelection.select` ②必要时切 `activeGroup` ③`GodAim.arm(kind)` ④打 `[god-select] id=… group=… slot=… source=key|panel|slot`；三处界面下一次刷新都从 `GodSelection` 取选中项，因此任意一处切换另两处同步。
 - 选中读数：`GodPanel.rectDebug()` 的「选中格」在 `NEAR` 是快捷栏槽位号，在 `OVERVIEW` 是 `god.html` 静态能力行池的 1 基下标（`disaster.fire` 为 8）。`selectKind` 在选中态变化或切分类时清 `boxesDump`，同分类内点选也会刷新读数。
 - 样式：`hud.css` 新增 `.wb-god-cell.wb-god-cell-on`，用 accent/token 配色，无字面色值。
-- 俯瞰布局：详情面板宽 196px，能力格与工具钮同一行，根矩形高 34px。24px 高的 `#god-cats` 绝对定位在根矩形上方，不计入根高；回话行再往上让一档，避免盖住 tab。
+- 俯瞰布局：展开的详情面板宽 196px，能力格与工具钮同一行，根矩形高 34px。24px 高的 `#god-cats`（4 个分类 tab + 固定钮）绝对定位在根矩形上方，不计入根高；回话行再往上让一档，避免盖住 tab。
 - 删掉 `GodDetailMode`（旧假详情面板）及它的测试。
 
 ## 改动文件
