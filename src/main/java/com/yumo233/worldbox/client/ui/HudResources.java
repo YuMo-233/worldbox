@@ -65,6 +65,8 @@ public final class HudResources {
      * {@code ui-reset-confirm} 提示行，页面内容变了必须升版重解包。
      * v27 = 开局实验预设（Item 322）：setup.html 加一排 {@code scene-*} 按钮与
      * hud.css 的 {@code .wb-start-presets} 段，页面内容变了必须升版重解包。
+     * v29 = Item 414 退役左侧重复选择面板：删掉 {@code selection.html} 与 hud.css 的 {@code .wb-panel} 段，
+     * 事件日志顶边从「城市信息下面」改成固定 50（左上只剩日志一块）。
      * Item 366 起重解包不再只靠这个号：{@link #versionStamp()} 把 {@code UI_VERSION} 与
      * {@link #UI_FILES} 的内容指纹拼成版本戳写进 {@code hud/version.txt}，页面/样式改一个字节
      * 戳就变，存量安装下次启动自动重拷；这里只在要强制所有客户端重解包时手工 +1。
@@ -78,7 +80,6 @@ public final class HudResources {
     /** 页面（相对 {@code apricity/worldbox/hud/}）。 */
     static final List<String> UI_FILES = List.of(
             "status.html",
-            "selection.html",
             "eventlog.html",
             "panel.html",
             "place.html",

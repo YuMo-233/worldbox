@@ -12,7 +12,7 @@
 #   wbov-g1-c.png / wbov-g2-c.png  ← HUD 全关的对照帧：判据拿它跟 b 比「框下方那一带」是否逐像素
 #     一致，用来回答「日志行有没有画到框外」（布局上行矩形会超出框底，是否被裁剪得看像素）。
 #   wbov-g3-{a,b,c}.png  ← 主档（GUI 768×432）三态，G-EA-03 的 vh>=400 实拍
-#   wbov-g{1,2,3}-d.png  ← 旧左信息面板在场（读 #panel 顶边用），只给锚点判据
+#   wbov-g{1,2,3}-d.png  ← 旧左信息面板在场（读 旧左选择面板 顶边用），只给锚点判据
 # 拍照走 three-cities.sh 的 shot_valid（非黑比例 < 0.99 重拍），所以 OUT 让给截图目录，
 # RECT 切片另用 RECT_DIR（见下）。
 #
@@ -32,9 +32,9 @@
 #   b 事件日志开 + 无选中   → #eventlog 可见、#selpanel 不占位
 #   c 事件日志关 + 无选中   → 三块浮层全不占位，且客户端不再写预算
 #   d 事件日志开 + 有选中 + 旧左信息面板在场（关掉右面板开关）
-#                            → #panel 可见、#selpanel 让位：这是全流程里唯一能读到 #panel
-#                              的态（a/b 态下 AuiHud.setSelectionPanelHidden 把 #panel 整块
-#                              display:none 了，RECT 拿回来是 0×0，验不了「#panel 顶边 26、
+#                            → 旧左选择面板 可见、#selpanel 让位：这是全流程里唯一能读到 旧左选择面板
+#                              的态（a/b 态下 AuiHud.setSelectionPanelHidden 把 旧左选择面板 整块
+#                              display:none 了，RECT 拿回来是 0×0，验不了「旧左选择面板 顶边 26、
 #                              日志顺延到它下面 +4」——2026-12-09 主人拍板的上下对换口径）
 #
 # 每态取证前先 `hud off`→`hud on` 强制重建文档：预算去抖键是「文档实例」不是路径
@@ -121,7 +121,7 @@ state_probe() {
 # 拍照直接用库里的 shot_valid（写 $OUT = $SHOT_DIR，非黑比例 < 0.99 会重拍）。
 # 每组四张 PNG：a/b/c 是 G-WBOV-07 的实拍证据，c 态（HUD 全关）同时是判据里的对照帧：
 # 框下方那一带在 b 与 c 之间应当逐像素一致 —— 一致就说明日志行被裁在框内、没画到框外。
-# d 态是旧左信息面板在场面（读 #panel 顶边），只给 eventlog_anchor_gate.py 用。
+# d 态是旧左信息面板在场面（读 旧左选择面板 顶边），只给 eventlog_anchor_gate.py 用。
 shot_state() { shot_valid "wbov-$1-$2.png"; }
 
 # 改 NeoForge 早期显示窗的尺寸（fml.toml 顶层键，night-config 的 `key = value` 写法）。
@@ -240,15 +240,15 @@ run_group() {
     # 收尾：把开关恢复成默认，别把状态漏给下一组
     srv '/worldbox ui hud on'
     srv '/worldbox ui select none'
-    # d 态：旧左信息面板在场。关掉右面板开关 → AuiHud 把 #selpanel 让位、#panel 显示，
-    # 这样 RECT 才能读到 #panel 顶边（a/b 态下它是 display:none，读回来 0×0）。
+    # d 态：旧左信息面板在场。关掉右面板开关 → AuiHud 把 #selpanel 让位、旧左选择面板 显示，
+    # 这样 RECT 才能读到 旧左选择面板 顶边（a/b 态下它是 display:none，读回来 0×0）。
     srv '/worldbox ui panel off'
     sleep 1
     reply=$(VB_HTTP_TIMEOUT=90 vb_server_cmd '/worldbox ui select "city:1"')
     log_reply "$reply" '/worldbox ui select "city:1"'
     case "$reply" in
         *'count=1'*) ;;
-        *) echo "  【警告】d 态没选中 city:1 → #panel 不会出现，锚点判据会红" >&2 ;;
+        *) echo "  【警告】d 态没选中 city:1 → 旧左选择面板 不会出现，锚点判据会红" >&2 ;;
     esac
     sleep 3
     state_begin

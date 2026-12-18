@@ -68,7 +68,7 @@ STATES = [
     ("b", "事件日志开 + 无选中"),
     ("c", "事件日志关 + 无选中"),
 ]
-BLOCKS = ["#eventlog", "#selpanel", "#panel"]
+BLOCKS = ["#eventlog", "#selpanel"]
 
 
 class Sample:
@@ -432,7 +432,7 @@ def check_row_clipping(group, sample_b, sample_c, shots_dir):
     # 阳性对照：框内那一带 b 有日志、c 没有 → 必须有差异，否则这套读法本身是坏的
     inside_band = to_physical((box["x"] + 2, box["y"] + 2, box["x"] + box["w"] - 2, bottom - 2),
                               sx, sy, width_b, height_b)
-    # 框下方那一带（不碰 #panel：#panel 在 103px 才开始，这里只到框底 +40 且留 2px）
+    # 框下方那一带（不碰 旧左选择面板：旧左选择面板 在 103px 才开始，这里只到框底 +40 且留 2px）
     below_band = to_physical((box["x"] + 2, bottom + 2, box["x"] + box["w"] - 2,
                               min(bottom + 40, gui[1] - 2)), sx, sy, width_b, height_b)
     noise_rect = pick_noise_band(sample_b, gui)

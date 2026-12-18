@@ -3,6 +3,8 @@
 日期：2026-12-09 ｜ 分支：`YuMo-233/eventlog-anchor`（PR [#54](https://github.com/YuMo-233/worldbox/pull/54)，**未合并**）
 ｜ 类型：浮层落位 + 预算接线修正（不改玩法逻辑、不动 `/worldbox` 指令语义、不改任何 id/class 名）
 
+> **锚点口径**：下文的「面板顶 + 档位高 + 4」及云端读数只对应本轮留档。左侧 `#panel` 已退役，`#eventlog` 不再按它的底边顺延；`hud.css` 的 `.wb-log` 基础规则为 `left: 6px; top: 50px`，宽高仍走 RAIL。注意：`max-height: 400px` 的媒体规则仍将 `top` 覆盖为 `calc(54px + var(--wb-ov-h, 63px))`，不能把 `50px` 当作所有档位的实测值。布局变更见[左侧面板退役报告](item414-retire-left-panel.md)。
+
 ## 一句话结论
 
 城市信息 `#panel` 在所有档位统一贴左上（`left:6 / top:26`），事件日志排在它**下面**：

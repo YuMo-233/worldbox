@@ -35,7 +35,7 @@ import java.util.stream.Stream;
 public final class OverlayAuditProbe {
 
     /** 审计的三块覆盖层：事件日志 / 信息面板 / 选中面板。 */
-    private static final List<String> WANT = List.of("#eventlog", "#panel", "#selpanel");
+    private static final List<String> WANT = List.of("#eventlog", "#selpanel");
 
     private static final Pattern BEGIN = Pattern.compile(
             "RECT-BEGIN guiScale=(\\d+) window=(\\d+)x(\\d+) gui=(\\d+)x(\\d+)");
@@ -90,8 +90,8 @@ public final class OverlayAuditProbe {
 
             boolean table = sample.state().equals("sel"); // #selpanel 只有选中时才存在，尺寸表取 sel 状态
             List<String> required = sample.state().equals("sel")
-                    ? List.of("#eventlog", "#selpanel")   // 打开选中时 #panel 会折叠为 0x0（有矩形，不报缺）
-                    : List.of("#eventlog", "#panel");      // hud 状态无选中，#selpanel 正常不存在
+                    ? List.of("#eventlog", "#selpanel")   // 打开选中时 旧左选择面板 会折叠为 0x0（有矩形，不报缺）
+                    : List.of("#eventlog", "旧左选择面板");      // hud 状态无选中，#selpanel 正常不存在
             String[] row = null;
             if (table) {
                 row = new String[8];
@@ -143,7 +143,7 @@ public final class OverlayAuditProbe {
         }
 
         System.out.println();
-        System.out.println("| 组 | 状态 | GUI 视口 | #eventlog 事件日志 | #panel 信息面板 | #selpanel 选中面板 | 预算形态 | 判定 |");
+        System.out.println("| 组 | 状态 | GUI 视口 | #eventlog 事件日志 | #selpanel 选中面板 | 预算形态 | 判定 |");
         System.out.println("|---|---|---|---|---|---|---|---|");
         for (String[] row : rows) {
             System.out.println("| " + String.join(" | ", row) + " |");

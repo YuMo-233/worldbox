@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 
-ROOTS = ("#status", "#panel", "#eventlog", "#selpanel")
+ROOTS = ("#status", "#eventlog", "#selpanel")
 HERE = os.path.dirname(os.path.abspath(__file__))
 CHECK = os.path.join(HERE, "uiscale_check.py")
 NAME = re.compile(r"rects-(s(\d+)-(\d+)x(\d+))-(hud|sel)\.txt$")
@@ -58,8 +58,8 @@ def main():
         return 1
     files.sort()
 
-    print("| 组 | 档 | 窗口(MC 报) | GUI 视口 | #status | #panel | #eventlog | #selpanel | 元素/越界 | 相交 | 结果 |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
+    print("| 组 | 档 | 窗口(MC 报) | GUI 视口 | #status | #eventlog | #selpanel | 元素/越界 | 相交 | 结果 |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
     bad = 0
     for scale, _w, _h, state, name in files:
         r = run(os.path.join(shots, name))

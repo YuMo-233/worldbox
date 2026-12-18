@@ -35,7 +35,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
  *
  * <p><b>两条红线</b>：只写 hint 自己的 5 个样式（换行相关），不碰 {@code #ya-hud-panel} /
  * {@code #ya-hud-log} 的宽度与定位（yumoai 每 tick 会整条覆写面板的 inline 样式），
- * 也不改 hud.css 里 {@code #eventlog} / {@code #selpanel} / {@code #panel} 的宽度。
+ * 也不改 hud.css 里 {@code #eventlog} / {@code #selpanel} 的宽度。
  * yumoai 只对 hint 做 {@code setTextContent}、不写它的样式，所以这里的 inline 不会被冲掉。</p>
  *
  * <p>宽度口径是纯算术，放在 {@link EngineHintLayout} 里单测；本类的判定只吃基本类型，包兜底。</p>

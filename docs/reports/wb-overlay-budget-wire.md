@@ -2,6 +2,8 @@
 
 日期：2026-12-09 ｜ 分支：`YuMo-233/overlay-budget-wire` ｜ 类型：接线 + 门禁（改尺寸来源，不改观感设计）
 
+> **适用范围**：下文的三块浮层、截图和门禁读数是本轮接线的记录。左侧 `#panel` 已退役；`AuiHudScale.OverlayPage` 只剩 `EVENTLOG` 和 `PANEL`（对应 `#eventlog` 和右上 `#selpanel`），两者仍走 RAIL。现行 `wbov_overlay_gate.py` 的浮层清单也只含这两块。
+
 ## 一句话结论
 
 三块浮层（`#eventlog` 事件日志、`#panel` 左侧信息面板、`#selpanel` 右侧选中面板）的宽高改成由

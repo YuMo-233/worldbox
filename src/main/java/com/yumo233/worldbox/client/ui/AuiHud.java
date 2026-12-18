@@ -43,18 +43,12 @@ import com.yumo233.yumoai.api.AuiPaths;
 public final class AuiHud {
 
     private static final String STATUS_PATH = "worldbox/hud/status.html";
-    private static final String SELECTION_PATH = "worldbox/hud/selection.html";
 
     private static Document statusDoc;
-    private static Document selectionDoc;
     private static String statusKey = "";
-    private static String selectionKey = "";
-    private static int lastKind = Integer.MIN_VALUE;
-    private static boolean selectionPanelHidden;
     private static long statusGeneration = -1L;
     /** Item 372：顶栏当前挂的文明阶段（1..4），-1 = 尚未下发。 */
     private static int statusEra = -1;
-    private static long selectionGeneration = -1L;
     private static int retryCooldown;
     private static boolean bootstrapped;
     private static boolean warned;
@@ -104,7 +98,6 @@ public final class AuiHud {
             return;
         }
         updateStatus(snapshot);
-        updateSelection(minecraft, snapshot);
         // Item 242：地图图层常驻行（一行当前图层 + 联盟图例）—— 跟快照同源，每 tick 对账一次
         MapLayerHud.update(snapshot);
         // Item 373 Phase 2B：王座顶栏 + 加冕演出 + 战报演出 —— 同样只读快照
@@ -134,60 +127,45 @@ public final class AuiHud {
         ctlSpeedOpen = false;
         hintVisible = false;
         lastControlProbe = "";
-        if (statusDoc == null && selectionDoc == null) {
+        if (statusDoc == null) {
             return;
         }
         WorldBoxMod.LOGGER.info("worldbox AUI HUD 已拆掉：{}", reason);
         ApricityUI.removeDocument(STATUS_PATH);
-        ApricityUI.removeDocument(SELECTION_PATH);
         statusDoc = null;
-        selectionDoc = null;
         statusKey = "";
-        selectionKey = "";
-        lastKind = Integer.MIN_VALUE;
     }
 
     private static boolean ensureDocuments() {
-        boolean statusAlive = statusDoc != null && statusDoc.isActive();
-        boolean selectionAlive = selectionDoc != null && selectionDoc.isActive();
-        if (statusAlive && selectionAlive) {
+        if (statusDoc != null && statusDoc.isActive()) {
             return true;
         }
         if (retryCooldown > 0) {
             retryCooldown--;
             return false;
         }
-        if (statusAlive || selectionAlive) {
-            // 只剩一份了：两份一起清掉重建，省的 ID 缓存对不上
-            remove("只剩一份文档，一起重建");
+        if (statusDoc != null) {
+            remove("文档已失效，重建");
         }
         statusDoc = Document.create(STATUS_PATH);
-        selectionDoc = Document.create(SELECTION_PATH);
-        if (statusDoc == null || selectionDoc == null) {
+        if (statusDoc == null) {
             // 页面没释放出来（模板缺失）：退纯文字，过 5 秒再试一次
-            statusDoc = null;
-            selectionDoc = null;
             retryCooldown = 100;
             if (!warned) {
                 warned = true;
-                WorldBoxMod.LOGGER.warn("worldbox HUD 页面没建出来（{} / {}），退回纯文字版本", STATUS_PATH,
-                        SELECTION_PATH);
+                WorldBoxMod.LOGGER.warn("worldbox HUD 页面没建出来（{}），退回纯文字版本", STATUS_PATH);
             }
             return false;
         }
         statusKey = "";
-        selectionKey = "";
         statusGeneration = -1L;
-        selectionGeneration = -1L;
         statusEra = -1;
-        lastKind = Integer.MIN_VALUE;
         // 先按当前 GUI 档位把 zoom 拨到位，下面的「视口 WxH」和第一帧排版才用得上补偿后的视口（item 117）
         applyGuiScaleCompensation(statusDoc, STATUS_PATH);
-        applyGuiScaleCompensation(selectionDoc, SELECTION_PATH);
         if (!announced) {
             announced = true;
-            WorldBoxMod.LOGGER.info("worldbox AUI HUD 页面已就绪: {} / {}（视口 {}x{}）", STATUS_PATH,
-                    SELECTION_PATH, statusDoc.getViewportSize().width(), statusDoc.getViewportSize().height());
+            WorldBoxMod.LOGGER.info("worldbox AUI HUD 页面已就绪: {}（视口 {}x{}）", STATUS_PATH,
+                    statusDoc.getViewportSize().width(), statusDoc.getViewportSize().height());
         }
         return true;
     }
@@ -347,150 +325,6 @@ public final class AuiHud {
         };
     }
 
-    private static void updateSelection(Minecraft minecraft, SimSnapshot snapshot) {
-        int kind = SimClientState.selectedKind();
-        int id = SimClientState.selectedId();
-        StringBuilder key = new StringBuilder().append(HudText.language()).append('|').append(kind).append('|').append(id);
-
-        String title;
-        if (kind == SimSnapshot.SELECT_CITY) {
-            SimSnapshot.CityInfo city = snapshot.city(id);
-            if (city == null) {
-                title = HudText.tr("worldbox.hud.selection.city_gone", id);
-            } else {
-                title = HudText.tr("worldbox.hud.selection.city_named", city.id(), city.name());
-            }
-        } else if (kind == SimSnapshot.SELECT_ARMY) {
-            title = HudText.tr("worldbox.hud.selection.army", id);
-        } else {
-            title = HudText.tr("worldbox.hud.selection.none");
-        }
-
-        if (kind == SimSnapshot.SELECT_CITY) {
-            SimSnapshot.CityInfo city = snapshot.city(id);
-            key.append('|').append(city == null ? "" : city.name())
-                    .append('|').append(city == null ? 0 : city.population());
-        } else if (kind == SimSnapshot.SELECT_ARMY) {
-            SimSnapshot.ArmyInfo army = snapshot.army(id);
-            key.append('|').append(army == null ? -1 : army.strength());
-        }
-
-        long generation = selectionDoc == null ? -1L : selectionDoc.getRefreshGeneration();
-        if (generation != selectionGeneration) {
-            selectionGeneration = generation;
-            selectionKey = "";
-            lastKind = Integer.MIN_VALUE;
-            selectionPanelHidden = false;
-        }
-        // 两条隐藏规则合成一个出口：
-        // 1) item 98 收口：右上角新面板在场时，左上角这套旧面板让位，同一时刻只留一套（工单 G163）；
-        // 2) 没选中就整块不画——空面板只是噪音，还会跟 Event Log 上下叠在一起（2026-12-08 主人看图拍的板）。
-        boolean hasSelection = kind == SimSnapshot.SELECT_CITY || kind == SimSnapshot.SELECT_ARMY;
-        setSelectionPanelHidden(!hasSelection || snapshot.panel());
-        boolean geometryChanged = kind != lastKind;
-        if (!geometryChanged && key.toString().equals(selectionKey)) {
-            return;
-        }
-        selectionKey = key.toString();
-
-        if (selectionDoc == null) {
-            return;
-        }
-        setText(selectionDoc, "title", title);
-        if (geometryChanged) {
-            lastKind = kind;
-            showRows(selectionDoc, kind);
-        }
-
-        if (kind == SimSnapshot.SELECT_CITY) {
-            SimSnapshot.CityInfo city = snapshot.city(id);
-            if (city == null) {
-                clearRows(selectionDoc, "polity", "population", "food", "troops", "happiness", "tech", "tier",
-                        "walls", "territory", "position");
-                return;
-            }
-            setText(selectionDoc, "polity", polityName(snapshot, city.polityId()));
-            setText(selectionDoc, "population", Integer.toString(city.population()));
-            setText(selectionDoc, "food", Integer.toString(city.food()));
-            setText(selectionDoc, "troops", Integer.toString(city.troops()));
-            setText(selectionDoc, "happiness", Integer.toString(city.happiness()));
-            setText(selectionDoc, "tech", Integer.toString(city.tech()));
-            setText(selectionDoc, "tier", Integer.toString(city.tier()));
-            setText(selectionDoc, "walls", Integer.toString(city.walls()));
-            setText(selectionDoc, "territory", Integer.toString(city.territoryRadius()));
-            setText(selectionDoc, "position", city.x() + ", " + city.z());
-        } else if (kind == SimSnapshot.SELECT_ARMY) {
-            SimSnapshot.ArmyInfo army = snapshot.army(id);
-            if (army == null) {
-                clearRows(selectionDoc, "polity", "troops", "home", "target", "marching", "position");
-                return;
-            }
-            setText(selectionDoc, "polity", polityName(snapshot, army.polityId()));
-            setText(selectionDoc, "troops", Integer.toString(army.strength()));
-            setText(selectionDoc, "home", cityName(snapshot, army.homeCityId()));
-            setText(selectionDoc, "target", army.marching() && army.targetCityId() != 0
-                    ? cityName(snapshot, army.targetCityId())
-                    : HudText.none());
-            setText(selectionDoc, "marching",
-                    HudText.tr(army.marching() ? "worldbox.hud.yes" : "worldbox.hud.no"));
-            setText(selectionDoc, "position", army.x() + ", " + army.z());
-        } else {
-            clearRows(selectionDoc, "polity", "troops", "position");
-        }
-    }
-
-    /** 一串行一起清成占位短横（{@code worldbox.hud.dash}）。 */
-    private static void clearRows(Document document, String... ids) {
-        for (String id : ids) {
-            setText(document, id, HudText.dash());
-        }
-    }
-
-    /** 选城时只留城那几行，选军队时只留军队那几行（`wb-city` / `wb-army` 两个类）。 */
-    private static void showRows(Document document, int kind) {
-        toggleRows(document, "wb-city", kind == SimSnapshot.SELECT_CITY);
-        toggleRows(document, "wb-army", kind == SimSnapshot.SELECT_ARMY);
-    }
-
-    /**
-     * 左上角选中面板整块隐藏 / 恢复：只改 {@code #panel} 根元素的 {@code wb-hidden}，
-     * 不动里面任何数值，所以重新选中时数值原样回来。
-     *
-     * <p>隐藏的两条理由（见 {@link #updateSelection} 调用点）：右上角新面板在场时让位；
-     * 什么都没选中时不再画一块「未选中」的空板子。</p>
-     */
-    private static void setSelectionPanelHidden(boolean hidden) {
-        if (hidden == selectionPanelHidden) {
-            return;
-        }
-        selectionPanelHidden = hidden;
-        if (selectionDoc == null) {
-            return;
-        }
-        Element panel = selectionDoc.getElementById("panel");
-        if (panel == null) {
-            return;
-        }
-        if (hidden) {
-            panel.getClassList().add("wb-hidden");
-        } else {
-            panel.getClassList().remove("wb-hidden");
-        }
-    }
-
-    private static void toggleRows(Document document, String className, boolean visible) {
-        for (Element element : document.getElementsByClassName(className)) {
-            if (element == null) {
-                continue;
-            }
-            if (visible) {
-                element.getClassList().remove("wb-hidden");
-            } else {
-                element.getClassList().add("wb-hidden");
-            }
-        }
-    }
-
     private static void setText(Document document, String id, String value) {
         Element element = document.getElementById(id);
         if (element == null) {
@@ -502,19 +336,6 @@ public final class AuiHud {
         }
     }
 
-    private static String polityName(SimSnapshot snapshot, int polityId) {
-        SimSnapshot.PolityInfo polity = snapshot.polity(polityId);
-        return polity == null ? HudText.none() : polity.name();
-    }
-
-    private static String cityName(SimSnapshot snapshot, int cityId) {
-        if (cityId == 0) {
-            return HudText.none();
-        }
-        SimSnapshot.CityInfo city = snapshot.city(cityId);
-        return city == null ? "#" + cityId : city.name();
-    }
-
     // ------------------------------------------------------------------ 界面缩放（item 117）
 
     /** 事件日志 / 选中信息两块浮层的模板路径（它们由各自的 Panel 类建文档，这里只用来扫）。 */
@@ -522,7 +343,7 @@ public final class AuiHud {
     private static final String PANEL_PATH = "worldbox/hud/panel.html";
 
     /** 8 个 HUD 页面：缩放补偿只碰这几个，别的 mod 的文档一概不动。 */
-    private static final List<String> HUD_PATHS = List.of(STATUS_PATH, SELECTION_PATH, EVENTLOG_PATH, PANEL_PATH,
+    private static final List<String> HUD_PATHS = List.of(STATUS_PATH, EVENTLOG_PATH, PANEL_PATH,
             com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH,
             // Item 200：上帝面板也是我们的平面文档，zoom 必须跟着 GUI 档位补偿，
             // 否则面板会按未补偿的视口排版、按钮框和真实命中区对不上。
@@ -630,10 +451,9 @@ public final class AuiHud {
      * 把预算算出来的裸 px 宽高写进文档根元素（{@code --wb-ov-w} / {@code --wb-ov-h}），
      * 并给 {@code <body>} 挂 {@code form-<形态>} 类。
      *
-     * <p>三块浮层都接预算（2026-12-09 主人拍板：城市信息贴左上、事件日志顺延到它下面，
-     * 日志顶边 = 26 + 同一档位高 + 4）：左 {@code #panel}、左 {@code #eventlog}、
-     * 右 {@code #selpanel} 都吃 {@code --wb-ov-w} / {@code --wb-ov-h}，日志的 {@code top}
-     * 也按这份高度算（见 hud.css 的 {@code .wb-log}）。</p>
+     * <p>两块浮层都接预算（Item 414 起左侧旧选择面板已退役）：左 {@code #eventlog}、
+     * 右 {@code #selpanel} 都吃 {@code --wb-ov-w} / {@code --wb-ov-h}（见 hud.css 的
+     * {@code .wb-log} / {@code .wb-sel}）。</p>
      *
      * <p>只在形态或尺寸变了才写：写内联样式会作废样式缓存、下一个 tick 重排，
      * 每 tick 都写就等于每 tick 重排。去抖键 = 形态 + 宽高。</p>
@@ -645,7 +465,6 @@ public final class AuiHud {
     private static void applyOverlayBudget(Document document, String path, int viewportWidth, int viewportHeight,
                                            boolean hasSelection) {
         AuiHudScale.OverlayPage page = switch (path) {
-            case SELECTION_PATH -> AuiHudScale.OverlayPage.SELECTION;
             case EVENTLOG_PATH -> AuiHudScale.OverlayPage.EVENTLOG;
             case PANEL_PATH -> AuiHudScale.OverlayPage.PANEL;
             default -> null;
@@ -1232,7 +1051,6 @@ public final class AuiHud {
             // Item 412：展开按钮与 5 档容器也出 RECT（门禁要点展开按钮、要看展开前后 5 档的可见性）。
             case STATUS_PATH -> List.of("status", "ctl", "ctl-speed-toggle", "ctl-speed-menu", "ctl-speed-0",
                     "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint");
-            case SELECTION_PATH -> List.of("panel");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
             case RoyalHud.PATH -> List.of("wb-throne", "wb-coronation", "wb-bulletin");
@@ -1240,7 +1058,7 @@ public final class AuiHud {
             // 得能在 RECT- 日志里读到 #place / #place-hint / #place-tip 的包围盒。
             case com.yumo233.worldbox.client.setup.PlacementConfirmHud.PATH ->
                     List.of("place", "place-hint", "place-tip");
-            // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel / #panel 交叠。
+            // yumoai 的引擎提示行（C 条）：探针要读它的宽与位置，断言不与 #selpanel 交叠。
             case AuiPaths.HUD_PATH -> List.of("ya-hud-panel", "ya-hud-hint");
             // Item 200：上帝面板的根与回话行（门禁要断「有权限时面板在、没权限时不在」）。
             // 近景 9 格快捷栏的每一格也在这里出（门禁点格要真屏幕矩形，不能拿快捷栏带除以 9 ——
@@ -1264,7 +1082,7 @@ public final class AuiHud {
         return switch (path) {
             case STATUS_PATH -> List.of("wb-chip", "wb-ctl-btn");
             case EVENTLOG_PATH -> List.of("wb-log-row");
-            case SELECTION_PATH, PANEL_PATH -> List.of("wb-row");
+            case PANEL_PATH -> List.of("wb-row");
             // Item 200：上帝面板的按钮 / tab 也是「行」，探针按它遍历
             case GodPanel.PATH -> List.of("wb-god-cell", "wb-god-cat",
                     // Item 249：显示设置栏的按钮（图层三选一 + 两个开关）也是「行」，探针按它遍历

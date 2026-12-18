@@ -68,7 +68,7 @@ if run 03; then
     rows=$(grep -c '^| s[0-9]' build/overlay-audit-probe.txt || true)
     empty=$(grep '^| s[0-9]' build/overlay-audit-probe.txt | grep -c '—' || true)
     if [ "$rows" -ge 3 ] && [ "$empty" = "0" ]; then ok 03 "尺寸表 $rows 行、无缺格"; else bad 03 "尺寸表 $rows 行、缺格 $empty"; fi
-    if grep -q '#eventlog.*#panel.*#selpanel' build/overlay-audit-probe.txt; then ok 03 "报告表头齐全（eventlog/panel/selpanel）"; else bad 03 "表头不全"; fi
+    if grep -q '#eventlog.*#selpanel' build/overlay-audit-probe.txt; then ok 03 "报告表头齐全（eventlog/selpanel）"; else bad 03 "表头不全"; fi
 fi
 
 # ---- 04 预算对照 ----

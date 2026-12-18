@@ -7,7 +7,7 @@
 #   1. import tools/overlay_audit/wbov_overlay_gate.py 原样复跑 G-WBOV-07 的生产判据
 #      —— g1/g2 不回退，g3 用同一把尺子量（主档 vh=432、rail-full 176×106）；
 #   2. 锚点判据：#eventlog left∈[0,16] / top∈[24,40] / 底边≤vh-100 / 宽≤176 /
-#      与 #selpanel 不相交 / #panel 顶边 ≥ 日志底边 + 4。
+#      与 #selpanel 不相交 / 旧左选择面板 顶边 ≥ 日志底边 + 4。
 # 门禁结论以脚本 verdict= 行为准，不是 stdout 的 conclusion 行。
 set -uo pipefail
 mkdir -p "${VB_OUT_DIR}/wbov"

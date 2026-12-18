@@ -126,7 +126,7 @@ grep -q "^lang:" "$OPTS" || echo "lang:$CLIENT_LANG" >>"$OPTS"
 note "  options.txt guiScale=$(grep "^guiScale:" "$OPTS" | cut -d: -f2) lang=$(grep "^lang:" "$OPTS" | cut -d: -f2)"
 start_client
 
-# ---- 段 B：进沙盘 + 铺三城 + 选第一座城（#panel 出真值） ----
+# ---- 段 B：进沙盘 + 铺三城 + 选第一座城（旧左选择面板 出真值） ----
 note "---- 段 B：进沙盘 + 铺三城 + 选中城市 ----"
 enter_sandbox
 # yumoai 的聊天 HUD：引擎没启动时一直铺一块 320×104 的深色空板（压在左下角），
@@ -147,7 +147,7 @@ if wait_box "#status"; then note "  #status 已在 DOM"; else note "  【失败�
 note "---- 段 C：状态条 / 选中面板 / 日志容器 ----"
 dom_box 01 "#status"
 dom_box 01 "#chip-phase"
-dom_box 01 "#panel"
+dom_box 01 "旧左选择面板"
 dom_box 01 "#eventlog"
 dom_box 01 "#log-handle"
 dom_css 01 "background-color" "#chip-phase"
