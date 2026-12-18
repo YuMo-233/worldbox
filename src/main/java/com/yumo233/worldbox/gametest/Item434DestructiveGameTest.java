@@ -84,7 +84,7 @@ public class Item434DestructiveGameTest {
         helper.runAfterDelay(160, () -> {
             try {
                 GameTestSupport.check(SimHost.control(server) != null, "TNT 乱炸后模拟核心没了，服务端可能已崩");
-                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40)
+                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40, SandboxParams.get().size())
                         .findPath(spot[0] - 6, spot[1], spot[0] + 6, spot[1]);
                 GameTestSupport.check(!path.isEmpty(), "TNT 乱炸后寻路机制失效（返回空路径）");
                 GameTestSupport.logLine("TNT-结果", "服务端存活，寻路仍可用（" + path.size() + " 点）");
@@ -337,7 +337,7 @@ public class Item434DestructiveGameTest {
         helper.runAfterDelay(120, () -> {
             try {
                 GameTestSupport.check(SimHost.control(server) != null, "岩浆铺满后模拟核心没了，服务端可能已崩");
-                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40)
+                List<SimControl.Point> path = new SimControl.ResidentBrain(20, 40, 6, 20, 40, SandboxParams.get().size())
                         .findPath(spot[0] - 6, spot[1], spot[0] + 6, spot[1]);
                 GameTestSupport.check(!path.isEmpty(), "岩浆铺满后寻路机制失效（返回空路径）");
                 GameTestSupport.logLine("岩浆铺满", "服务端存活，寻路仍可用（" + path.size() + " 点）");
