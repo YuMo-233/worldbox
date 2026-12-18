@@ -107,7 +107,9 @@ wait_server_idle() {
 fx_goto() { # x z [y]
     local wx="$1" wz="$2" wy="${3:-$(vhh_to_y 320)}"
     tp "$wx" "$wy" "$wz" 180 90
-    sleep 6
+    # 区块异步加载/树索引扫描要到传送后十几秒才开始卡主线程，探测到一次就绪不够；
+    # 先等过首轮扫描（约 50s），再用连续就绪探测兜底。
+    sleep 75
     wait_server_idle || return 1
 }
 

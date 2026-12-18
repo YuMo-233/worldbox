@@ -53,12 +53,12 @@ sleep 1
 grep -a '像素档位' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
 wait_server_idle || exit 1
 
-# 1/2) 逐点到盆心（先加载该处区块）压到 40、抬到 57、flatten 到 57。
-seq_base=$(sculpt_seq)
-echo "== 逐个水盆捏底面 57（seq_base=${seq_base:-0}） =="
-while read -r wx wz br; do
+# 1/2/3) 逐点到盆心：等区块加载/扫描完，捏底面 57 -> flatten -> 排空 -> 抬平台。
+# 站在该点一次做完再挪走，避免平台阶段回到已卸载的区块又触发区块加载阻塞。
+echo "== 逐个水盆：底面 57 + 平台 =="
+while read -r wx wz br amount; do
     [ -n "$wx" ] || continue
-    echo "  水盆 ($wx,$wz) r=$br"
+    echo "  水盆 ($wx,$wz) r=$br 平台抬 $amount"
     fx_goto "$wx" "$wz" || exit 1
     sculpt_lower "$wx" "$wz" 1 32 || exit 1
     sleep 0.5
@@ -66,36 +66,22 @@ while read -r wx wz br; do
     sleep 0.5
     sculpt_raise "$wx" "$wz" 1 17 || exit 1
     sleep 0.5
+    base=$(sculpt_seq)
     sculpt_flatten "$wx" "$wz" "$br" 32 || exit 1
-    sleep 0.2
-done <<'EOF'
-112 512 26
-912 512 26
-845 733 26
-512 512 20
-EOF
-wait_sculpt_seq "${seq_base:-0}" 300 || exit 1
-sleep 4
-
-# 3) 在盆底 57 上抬出四个圆形平台（半径 8 格）。
-seq_base=$(sculpt_seq)
-echo "== 逐个抬平台（seq_base=${seq_base:-0}） =="
-while read -r wx wz amount; do
-    [ -n "$wx" ] || continue
-    fx_goto "$wx" "$wz" || exit 1
+    wait_sculpt_seq "${base:-0}" 300 || exit 1
+    base=$(sculpt_seq)
     sculpt_raise "$wx" "$wz" 8 "$amount" || exit 1
-    sleep 0.2
+    wait_sculpt_seq "${base:-0}" 300 || exit 1
+    sleep 2
 done <<'EOF'
-112 512 16
-912 512 24
-845 733 32
-512 512 32
+112 512 26 16
+912 512 26 24
+845 733 26 32
+512 512 20 32
 EOF
-wait_sculpt_seq "${seq_base:-0}" 300 || exit 1
-sleep 4
 
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" 180 90
-sleep 10
+sleep 75
 wait_server_idle || exit 1
 
 fx_ui_hide

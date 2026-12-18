@@ -49,38 +49,32 @@ sleep 1
 grep -a '像素档位' "$LOG" | tail -1 | tee -a "$OUT/fx-readings.txt"
 wait_server_idle || exit 1
 
-echo "== 逐点压水盆中心到 40 并 flatten 到底面 40 =="
-seq_base=$(sculpt_seq)
-while read -r wx wz br; do
+echo "== 逐点水盆：中心压 40 -> flatten；浅盆/边界盆再抬 64 =="
+while read -r wx wz br rise; do
     [ -n "$wx" ] || continue
-    echo "  水盆 ($wx,$wz) r=$br"
+    echo "  水盆 ($wx,$wz) r=$br 抬 $rise"
     fx_goto "$wx" "$wz" || exit 1
     sculpt_lower "$wx" "$wz" 1 32 || exit 1
     sleep 0.5
     sculpt_lower "$wx" "$wz" 1 32 || exit 1
     sleep 0.5
+    base=$(sculpt_seq)
     sculpt_flatten "$wx" "$wz" "$br" 32 || exit 1
-    sleep 0.2
+    wait_sculpt_seq "${base:-0}" 300 || exit 1
+    if [ "$rise" -gt 0 ]; then
+        base=$(sculpt_seq)
+        sculpt_raise "$wx" "$wz" "$br" "$rise" || exit 1
+        wait_sculpt_seq "${base:-0}" 300 || exit 1
+    fi
+    sleep 2
 done <<'EOF'
-236 392 30
-796 632 26
-0 512 25
+236 392 30 0
+796 632 26 24
+0 512 25 24
 EOF
-wait_sculpt_seq "${seq_base:-0}" 300 || exit 1
-sleep 4
-
-seq_base=$(sculpt_seq)
-echo "== 逐点把浅水盆 / 边界盆抬到 64（seq_base=${seq_base:-0}） =="
-fx_goto 796 632 || exit 1
-sculpt_raise 796 632 26 24 || exit 1
-sleep 0.2
-fx_goto 0 512 || exit 1
-sculpt_raise 0 512 25 24 || exit 1
-wait_sculpt_seq "${seq_base:-0}" 300 || exit 1
-sleep 4
 
 tp "$CAM_X" "$CAM_Y" "$CAM_Z" 180 90
-sleep 10
+sleep 75
 wait_server_idle || exit 1
 
 fx_ui_hide

@@ -325,7 +325,7 @@ HUI_Z=$(( HUI_Z / 4 * 4 ))
 # 上一轮就是这么被探针抓到的（16 个 air 探针全判 solid）。
 echo "== 相机先挪到回字中心（让区块加载，捏方块才落得下去） =="
 tp "$HUI_X" "$(vhh_to_y 320)" "$HUI_Z" 180 90
-sleep 10
+sleep 75
 wait_server_idle || true
 
 # 底板分两步：
