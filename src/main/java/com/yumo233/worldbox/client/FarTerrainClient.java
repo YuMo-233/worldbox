@@ -87,6 +87,8 @@ public final class FarTerrainClient {
     private static MeshUploader.MeshHandle solidHandle;
     /** 盘外那圈回字形的海（世界坐标，棋盘那块是洞；不跟相机走）。 */
     private static MeshUploader.MeshHandle oceanHandle;
+    /** Item 428：光影下单独用的海面环几何——水面恰好压在 seaLevel（原版水体顶面），好和真水方块同高。 */
+    private static MeshUploader.MeshHandle irisOceanHandle;
 
     /** 建网格的请求序号，避免旧请求覆盖新结果。 */
     private static volatile int buildRequest;
@@ -474,10 +476,6 @@ public final class FarTerrainClient {
 
     /** 画远景（老路径：直接画进主帧缓冲）。画之前换投影 + 关雾，画完恢复。 */
     public static void draw(RenderLevelStageEvent event) {
-        // Item 384：光影启用时远景层不画，避免和 Iris 的帧缓冲合成互相覆盖。
-        if (IrisCompat.active()) {
-            return;
-        }
         FarTerrainMap map = ready;
         MeshUploader.MeshHandle[] handles = regionHandles;
         if (map == null || handles == null) {
@@ -493,7 +491,9 @@ public final class FarTerrainClient {
         Matrix4f modelView = new Matrix4f(event.getModelViewMatrix())
                 .translate((float) -cameraPos.x, (float) -cameraPos.y, (float) -cameraPos.z);
         // 远裁剪面、关雾都在 drawMeshes 里统一处理（两条渲染路径共用）。
-        drawMeshes(modelView, event.getProjectionMatrix());
+        // Item 428：光影启用时只放行海面 LOD 环（地形 LOD 继续不画），先看 Iris 的
+        // MixinShaderInstance 会不会把我们自己的 far_voxel 程序整层遮掉。
+        drawMeshesWith(modelView, wideProjection(event.getProjectionMatrix()), true, !IrisCompat.active());
     }
 
     /**
@@ -534,8 +534,8 @@ public final class FarTerrainClient {
     }
 
     private static void drawMeshesWith(Matrix4f modelView, Matrix4f wide, boolean withOcean, boolean withTerrain) {
-        // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时一律不画。
-        if (IrisCompat.active()) {
+        // 所有像素 / 世界锁死画布路径最终都汇聚到这里：光影启用时只放行「只画海环」这一种。
+        if (IrisCompat.active() && (withTerrain || !withOcean)) {
             return;
         }
         MeshUploader.MeshHandle[] handles = regionHandles;
@@ -568,8 +568,9 @@ public final class FarTerrainClient {
             }
             // 海先画：几何在世界坐标里（回字形，棋盘那块是洞），先铺海再铺地形，
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
-            if (withOcean && oceanHandle != null) {
-                UPLOADER.draw(oceanHandle, modelView, wide, shader);
+            MeshUploader.MeshHandle oceanToDraw = IrisCompat.active() ? irisOceanHandle : oceanHandle;
+            if (withOcean && oceanToDraw != null) {
+                UPLOADER.draw(oceanToDraw, modelView, wide, shader);
             }
             if (withTerrain) {
                 for (MeshUploader.MeshHandle handle : handles) {
@@ -602,8 +603,16 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SeamSpan").set(SeamMask.fadeEnd(radius) - SeamMask.fadeStart(radius));
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
-        shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
-        shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
+        if (IrisCompat.active()) {
+            // 光影下近景是原版水方块，只加载到区块渲染距离为止；LOD 海环就从那儿开始淡入，
+            // 淡入起点压在渲染距离上，避免和海面方块叠在同一高度上打 z 架，也把接缝藏进淡入带。
+            float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
+            shader.safeGetUniform("OceanFadeStart").set(radius * 0.95f);
+            shader.safeGetUniform("OceanFadeEnd").set(radius * 1.35f);
+        } else {
+            shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
+            shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
+        }
         // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
         shader.safeGetUniform("ViewParallax").set(view.progress() > 0.5f ? (float) ViewFx.parallax() : 0.0f);
         shader.safeGetUniform("SeaLevel").set((float) seaLevel());
@@ -719,9 +728,13 @@ public final class FarTerrainClient {
         }
         MeshUploader.MeshHandle solid = UPLOADER.upload(map.solid());
         MeshUploader.MeshHandle ocean = UPLOADER.upload(map.ocean());
+        // 光影下海面 LOD 用「与 seaLevel 齐平」的那份几何（非光影仍用原来自绘海面，一点不变）。
+        MeshUploader.MeshHandle irisOcean = UPLOADER.upload(
+                OceanPlane.build(SandboxParams.SEA_LEVEL, map.size(), 0.0f));
         regionHandles = handles;
         solidHandle = solid;
         oceanHandle = ocean;
+        irisOceanHandle = irisOcean;
         ready = map;
         refreshRenderedSurface(map);
         lastCameraChunkX = Integer.MIN_VALUE;
@@ -746,9 +759,13 @@ public final class FarTerrainClient {
         if (oceanHandle != null) {
             UPLOADER.close(oceanHandle);
         }
+        if (irisOceanHandle != null) {
+            UPLOADER.close(irisOceanHandle);
+        }
         regionHandles = null;
         solidHandle = null;
         oceanHandle = null;
+        irisOceanHandle = null;
         ready = null;
         renderedSurface = null;
         FarDebugStats.hasMesh = false;

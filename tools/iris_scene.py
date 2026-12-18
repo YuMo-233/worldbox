@@ -273,6 +273,14 @@ def main():
     shot_names["sea"] = frame_stats(sea_path)
     log("海面图 %s（%d bytes）%s", sea_path, sea_bytes, shot_names["sea"])
 
+    # Item 428：海平面高度平视出去，看棋盘外远景海面 LOD（超出区块渲染距离那段）。
+    tp(CENTER_X, 190.0, CENTER_Z, 90.0, 14.0)
+    time.sleep(12.0)
+    far_path = os.path.join(SHOT_DIR, "iris-far.png")
+    far_bytes = shot_to(far_path)
+    shot_names["far"] = frame_stats(far_path)
+    log("远海图 %s（%d bytes）%s", far_path, far_bytes, shot_names["far"])
+
     log_text = read_tail()
     evidence = collect_evidence(log_text)
     report = {
@@ -286,7 +294,8 @@ def main():
         "evidence": evidence,
         "shot_paths": {"overview": os.path.abspath(overview_path),
                        "near": os.path.abspath(near_path),
-                       "sea": os.path.abspath(sea_path)},
+                       "sea": os.path.abspath(sea_path),
+                       "far": os.path.abspath(far_path)},
         "shots": shot_names,
     }
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
