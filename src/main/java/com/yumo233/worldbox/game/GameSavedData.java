@@ -1,7 +1,10 @@
 package com.yumo233.worldbox.game;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -9,6 +12,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.saveddata.SavedData;
 import org.slf4j.Logger;
 
@@ -36,6 +40,8 @@ public final class GameSavedData extends SavedData {
     /** 3D 快捷栏「最近使用」顺序这一段（自带版本，跟名册同一版追加的口径）。 */
     private static final String TAG_GOD_RECENTS = "godRecents";
     private static final String TAG_GOD_RECENTS_VERSION = "godRecentsVersion";
+    /** 选点期间被切成旁观者前的游戏模式（Item 433 S4）：按玩家 UUID 记，崩服重开后据此还原。 */
+    private static final String TAG_PREVIOUS_MODES = "previousModes";
     /** 这一段落的格式版本：改了字段含义 +1。 */
     private static final int GOD_RECENTS_VERSION = 1;
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -43,6 +49,8 @@ public final class GameSavedData extends SavedData {
     private GameState state;
     private DisasterState disasters;
     private List<String> godRecents = List.of();
+    /** 选点前原游戏模式，按 UUID 落盘：崩溃重开后内存里的 PREVIOUS_MODES 没了，靠这一段还原。 */
+    private final Map<UUID, GameType> previousModes = new LinkedHashMap<>();
 
     public GameSavedData() {
     }
@@ -130,6 +138,38 @@ public final class GameSavedData extends SavedData {
         return true;
     }
 
+    // ---------------------------------------------------------------- 选点前的游戏模式（Item 433 S4）
+
+    /** 记下某玩家被切成旁观者前的原模式，标脏落盘。 */
+    public void putPreviousMode(UUID playerId, GameType mode) {
+        if (playerId == null || mode == null) {
+            return;
+        }
+        previousModes.put(playerId, mode);
+        setDirty();
+    }
+
+    /** 取走并删掉某玩家的原模式（读出即消费）；没有返回 null。 */
+    public GameType takePreviousMode(UUID playerId) {
+        if (playerId == null) {
+            return null;
+        }
+        GameType mode = previousModes.remove(playerId);
+        if (mode != null) {
+            setDirty();
+        }
+        return mode;
+    }
+
+    /** 这一批记录已全部消费（对局开跑后），清空并标脏。 */
+    public void clearPreviousModes() {
+        if (previousModes.isEmpty()) {
+            return;
+        }
+        previousModes.clear();
+        setDirty();
+    }
+
     public void clear() {
         this.state = null;
         this.disasters = null;
@@ -169,6 +209,20 @@ public final class GameSavedData extends SavedData {
             }
             data.godRecents = GodRecents.sanitize(recents);
         }
+        // 选点前的游戏模式：逐条读，坏一条只丢那一条
+        if (tag.contains(TAG_PREVIOUS_MODES)) {
+            ListTag list = tag.getList(TAG_PREVIOUS_MODES, Tag.TAG_COMPOUND);
+            for (int i = 0; i < list.size(); i++) {
+                CompoundTag entry = list.getCompound(i);
+                try {
+                    UUID id = UUID.fromString(entry.getString("id"));
+                    GameType mode = GameType.valueOf(entry.getString("mode"));
+                    data.previousModes.put(id, mode);
+                } catch (RuntimeException e) {
+                    LOGGER.warn("[worldbox] 选点前的游戏模式有一条读不出来，跳过", e);
+                }
+            }
+        }
         return data;
     }
 
@@ -186,6 +240,14 @@ public final class GameSavedData extends SavedData {
             recents.add(StringTag.valueOf(id));
         }
         tag.put(TAG_GOD_RECENTS, recents);
+        ListTag modes = new ListTag();
+        for (Map.Entry<UUID, GameType> entry : previousModes.entrySet()) {
+            CompoundTag c = new CompoundTag();
+            c.putString("id", entry.getKey().toString());
+            c.putString("mode", entry.getValue().name());
+            modes.add(c);
+        }
+        tag.put(TAG_PREVIOUS_MODES, modes);
         return tag;
     }
 }
