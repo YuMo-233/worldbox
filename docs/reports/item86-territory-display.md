@@ -233,8 +233,10 @@ fragColor      = vec4(territory.rgb + base * (1.0 - territory.a), 1.0);
 | `FILL_MAX_CITIES` | `32` | `64` + 新增 `FILL_MAX_CELLS = 64_000` |
 | `Quantize` | 0（精灵层规则） | 0（未动） |
 
-`TerritoryArtLayer.fillInArtPath()` 是唯一判据，旧路径 `TerritoryOverlayRenderer` 的守门也读它 —— **两条路径绝不重叠**：
-俯瞰段 art RT 画、近景段主帧缓冲画。
+不走 Iris 屏幕层时，`TerritoryArtLayer.fillInArtPath()` 是 art RT 与主帧缓冲之间的判据，旧路径 `TerritoryOverlayRenderer` 的守门也读它 —— **两条路径绝不重叠**：
+俯瞰段 art RT 画、近景段主帧缓冲画（art 路径启用时）。
+
+沙盘内启用 Iris 光影包时，像素管线停用，`IrisTerritoryOverlay` 默认接管领土绘制，旧世界层让位。GUI shader 用主帧深度判遮挡，俯瞰画填色与边界、近景只画边界。`client.irisTerritoryScreenSpace=false` 可让光影下的领土仍走旧世界层；`client.irisTerritoryGlow` 控制屏幕层边界发光（0–1，默认 0.25）。详见 [光影领土屏幕层](item384-phase-d.md)。
 
 ## 13. 门禁读数（第二期）
 

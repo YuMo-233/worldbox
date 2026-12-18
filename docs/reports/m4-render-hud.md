@@ -30,6 +30,7 @@
    - 四顶点高度取客户端高度图角点共用（防裂缝），整体抬 0.08 格；`RenderType.debugQuads()` + 自补混合、不写深度。
    - 三种画法 `/worldbox ui territory mode fill|outline|off`，默认 `fill`；**相机离海平面 > 600 格自动降为 outline**
      （`TerritoryOverlayRenderer.OUTLINE_DISTANCE`），远视距下只留边界线，省顶点也防逐格四边形闪成一片。
+   - 以上是 M4 的世界层画法。沙盘内启用 Iris 光影包时，`IrisTerritoryOverlay` 默认改用 GUI shader，以主帧深度判遮挡；俯瞰画填色和边界，近景只画边界，不走上述世界层模式与高度分流。设 `client.irisTerritoryScreenSpace=false` 可交回旧世界层。见 [光影领土屏幕层](item384-phase-d.md)。
 2. **城市人口名牌** `client/ui/CityLabelRenderer`：城名 · 人口，tier ≥ 2 且 < 800 格再补一行「兵力 N」；
    投影自己算（`ScreenProjector`），> 1500 格 / 背后 / 视口外剔除；同屏 ≤ 120 个，撞了往下错行（最多 6 行）。
 3. **军队旗帜** `client/ui/ArmyMarkerRenderer`：6 格旗杆 + 3×2 billboard 旗（王国色）+ 地面半径 4 圆圈；
@@ -84,7 +85,7 @@
   或者给 aiscaffold 提一个用 GLFW `glfwSetMouseButtonCallback` 注入的路径；再不然本机用
   `robot.js`/AutoHotkey 发系统级鼠标事件也能验（绕开 aiscaffold）。
 - **相机高度切 outline 的实拍补一张**：`tp` 到 y≥700 俯拍，与 y=150 同角度对比。
-- 疆域现在是 `debugQuads` 每格 4 顶点，112 城时 102 万顶点 / 232 ms 重建；等城数再翻倍前
+- M4 的世界层疆域用 `debugQuads`，每格 4 顶点，112 城时 102 万顶点 / 232 ms 重建；等城数再翻倍前
   应该考虑把每格四边形合批成一张纹理或改成实例化，否则单次重建会摸到一帧的预算。
 - `SimSnapshot` 的 `signature()` 已经把每城的 tier/radius/王国色都混进去了，疆域重建是"任意一城变了就全量重建"。
   城多起来以后可以按王国分块重建（只有该王国的城变了才重建该块）。
