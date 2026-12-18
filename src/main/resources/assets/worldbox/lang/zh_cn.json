@@ -63,6 +63,8 @@
   "worldbox.hud.status.countdown": "%s 秒换天",
   "worldbox.hud.status.cities": "%s 座",
   "worldbox.hud.status.armies": "%s 支",
+  "worldbox.hud.status.cities.label": "王国",
+  "worldbox.hud.status.armies.label": "军队",
   "worldbox.hud.ctl.speed0": "暂停",
   "worldbox.hud.ctl.speed1": "1×",
   "worldbox.hud.ctl.speed2": "2×",

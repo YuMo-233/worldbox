@@ -261,6 +261,17 @@
 | 8 | 颜色不作唯一信息载体 | 阵营/能力色必须带纹章、图标或文字 | 待逐屏核 |
 | 9 | 交互不变量 | 滚轮先给面板再给相机；状态条 `pointer-events: none` 只有 chip 可点；三块浮层共用 `--wb-ov-w` / `--wb-ov-h`；`#panel` 顶边 26px 留给事件日志；文档拆了必清 `CONTROL_BOXES` | 见 inventory §6.7 |
 
+## 8.1 hover-reveal（Item 408）
+
+- 适用范围：顶栏城市/军队 chip 的标签（`#cities-label` / `#armies-label`），以及时间流速旁 `#ctl-hint` 的说明文字。默认收起：标签 `display:none`，提示只留 24×24 的「?」占位，不占额外版面。
+- 展开方式：鼠标悬停目标（提示条同时响应整排控制按钮悬停）或键盘 `H` 轮转焦点（城市 → 军队 → 提示 → 清焦点）。宽度从 0 长到文本实测宽度、透明度 0→1，ease-out，140ms（≤200ms 上限），无回弹。
+- 键盘焦点：获得焦点的控件统一用 2px `var(--wb-focus-ring)`（`accent-primary`，`outline-offset:-2px`），对比度 ≥3:1。
+- 颜色：只用 §2 已登记 token。chip hover 边框 `accent-primary`，阴影 `var(--wb-paper-rim), var(--wb-shadow-raised), 0 0 4px var(--wb-color-accent-mint-ink)`；提示条阴影 `var(--wb-paper-rim), 0 0 4px var(--wb-color-accent-primary)`。这是 §4「禁止发光」的受控例外：仅 4px 令牌色阴影，不新增色值。
+- 对比度：标签 `accent-mint-ink` on 马卡龙 mint 底、提示文字 `text-secondary` on `bg-surface` 均 ≥4.5:1；边框与焦点环 ≥3:1。
+- 减少动效：`/worldbox ui motion off` 关闭后 hover/focus 立即直达展开/收起终态；`/worldbox ui motion on` 恢复。
+- 交互不变量：只改 flex 子项宽度，左侧起点固定、向右推开邻居，相邻 chip / 控制按钮 / 提示条矩形不相交；状态条仍 `pointer-events:none`，命中由 Java 的 `CONTROL_BOXES` 决定；文档拆卸或重载时复位三个展开状态与焦点类。
+- 探针：`/worldbox ui reveal` 输出 `REVEAL-BEGIN` / `REVEAL-END` 读数；`/worldbox ui rects` 覆盖 `#chip-cities` / `#chip-armies` / 标签 / 提示文字（隐藏项跳过）。云端场景 `worldbox/item408-hover` 与对应 gate 断言默认收起、展开、移开恢复与矩形不相交。
+
 ## 9. 防同质化判定
 
 判定流程：遮住 logo 与全部文案 → 灰度截图 → 看 3 秒，问「像不像微信 / Telegram / Notion / Linear」；任一是即不合格，回第 1 节原则返工。

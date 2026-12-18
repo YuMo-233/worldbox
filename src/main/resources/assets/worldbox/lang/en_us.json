@@ -62,6 +62,8 @@
   "worldbox.hud.status.countdown": "%s s to next day",
   "worldbox.hud.status.cities": "%s cities",
   "worldbox.hud.status.armies": "%s armies",
+  "worldbox.hud.status.cities.label": "Kingdoms",
+  "worldbox.hud.status.armies.label": "Armies",
   "worldbox.hud.ctl.speed0": "Pause",
   "worldbox.hud.ctl.speed1": "1x",
   "worldbox.hud.ctl.speed2": "2x",
