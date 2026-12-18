@@ -140,6 +140,7 @@
     --wb-motion-fast: 90ms;
     --wb-motion-base: 140ms;
     --wb-ease: cubic-bezier(0.2, 0, 0, 1);
+    --wb-focus-ring: 2px solid var(--wb-color-accent-primary);
 
     /* 浮层阴影（rgba 只允许出现在这一处定义点）。 */
     --wb-shadow-raised: 0 1px 3px rgba(43, 36, 25, 0.22);
