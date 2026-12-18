@@ -60,6 +60,8 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
     public static final String KEY_DISASTER_PLAGUE = "worldbox.log.disaster_plague";
     /** Item 373：战略急报，params 依次是城名、战略价值、剩余天数。 */
     public static final String KEY_STRATEGIC_ALERT = "worldbox.log.strategic_alert";
+    /** Item 402：都城陷落，params 依次是都城名、旧主名、新主名。 */
+    public static final String KEY_CAPITAL_FALL = "worldbox.log.capital_fall";
 
     private static final Object[] NO_PARAMS = new Object[0];
 
@@ -92,6 +94,7 @@ public record SimEvent(long day, SimEventKind kind, int polityId, int otherPolit
             case DISASTER_QUAKE -> KEY_DISASTER_QUAKE;
             case DISASTER_PLAGUE -> KEY_DISASTER_PLAGUE;
             case STRATEGIC_ALERT -> KEY_STRATEGIC_ALERT;
+            case CAPITAL_FALL -> KEY_CAPITAL_FALL;
         };
     }
 

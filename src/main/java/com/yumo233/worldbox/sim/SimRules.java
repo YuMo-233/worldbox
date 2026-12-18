@@ -469,6 +469,18 @@ public final class SimRules {
     public static final int WAR_PREP_DAYS_MIN = 3;
     public static final int WAR_PREP_DAYS_MAX = 7;
 
+    /** Item 402：隘口守关加成（乘在守方 defense 上，山道只容一队人）。 */
+    public static final double PASS_DEFENSE_BONUS = 0.5d;
+
+    /** Item 402：都城陷落时，同国其余每座城一次掉多少幸福。 */
+    public static final int CAPITAL_FALL_HAPPINESS_LOSS = 15;
+
+    /** Item 402：三档难度（太平 / 争雄 / 乱世）。0 为默认最软档，基线数值逐位不变。 */
+    public static final int DIFFICULTY_SOFT = 0;
+    public static final int DIFFICULTY_BALANCED = 1;
+    public static final int DIFFICULTY_HARD = 2;
+    public static final int DIFFICULTY_COUNT = 3;
+
     /**
      * 待回复的信多少天后过期（PENDING → EXPIRED）。
      * 取 30：够长，玩家不会因为几天不上线就错过求和 / 结盟请求。
@@ -719,6 +731,114 @@ public final class SimRules {
             return EXPAND_COOLDOWN_DAYS * CITY_POLICY_MUSTER_COOLDOWN_FACTOR;
         }
         return EXPAND_COOLDOWN_DAYS;
+    }
+
+    /** Item 402：这一格是不是隘口 —— 能建城，且横向或纵向两侧都被不可建地形夹住。 */
+    static boolean isPassTile(SimTerrain terrain, int x, int z) {
+        if (terrain == null || !terrain.isSettleable(x, z)) {
+            return false;
+        }
+        boolean blockedX = !terrain.isSettleable(x - 1, z) && !terrain.isSettleable(x + 1, z);
+        boolean blockedZ = !terrain.isSettleable(x, z - 1) && !terrain.isSettleable(x, z + 1);
+        return blockedX || blockedZ;
+    }
+
+    /** Item 402：难度档夹到 0..2。 */
+    static int clampDifficulty(int difficulty) {
+        if (difficulty < DIFFICULTY_SOFT) {
+            return DIFFICULTY_SOFT;
+        }
+        if (difficulty > DIFFICULTY_HARD) {
+            return DIFFICULTY_HARD;
+        }
+        return difficulty;
+    }
+
+    /** Item 402：难度对 AI 宣战兵力门槛的影响（太平 1.0 / 争雄 0.75 / 乱世 0.5）。 */
+    static double difficultyWarForceRatio(int difficulty) {
+        switch (clampDifficulty(difficulty)) {
+            case DIFFICULTY_BALANCED:
+                return 0.75d;
+            case DIFFICULTY_HARD:
+                return 0.5d;
+            default:
+                return 1.0d;
+        }
+    }
+
+    /** Item 402：难度对自动分城冷却的影响（太平 100% / 争雄 75% / 乱世 50%）。 */
+    static int difficultyExpandCooldownDays(int base, int difficulty) {
+        switch (clampDifficulty(difficulty)) {
+            case DIFFICULTY_BALANCED:
+                return Math.max(1, base * 3 / 4);
+            case DIFFICULTY_HARD:
+                return Math.max(1, base / 2);
+            default:
+                return base;
+        }
+    }
+
+    /** Item 402：难度对备战期的影响（太平照规则值 / 争雄 -1 天 / 乱世 -2 天，夹在 3~7）。 */
+    static int difficultyWarPrepDays(int base, int difficulty) {
+        int prep = base;
+        switch (clampDifficulty(difficulty)) {
+            case DIFFICULTY_BALANCED:
+                prep = base - 1;
+                break;
+            case DIFFICULTY_HARD:
+                prep = base - 2;
+                break;
+            default:
+                break;
+        }
+        return Math.max(WAR_PREP_DAYS_MIN, Math.min(WAR_PREP_DAYS_MAX, prep));
+    }
+
+    /** Item 402：国策人格对宣战门槛的影响（仁君 1.0 / 霸主 0.8 / 守成 1.25 / 外交家 1.2）。 */
+    static double doctrineWarForceRatio(String doctrine) {
+        if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
+            return 0.8d;
+        }
+        if (Polity.DOCTRINE_GUARDIAN.equals(doctrine)) {
+            return 1.25d;
+        }
+        if (Polity.DOCTRINE_DIPLOMAT.equals(doctrine)) {
+            return 1.2d;
+        }
+        return 1.0d;
+    }
+
+    /** Item 402：国策人格对扩张冷却的影响（霸主 80% / 守成 125% / 其余不变）。 */
+    static int doctrineExpandCooldownDays(int base, String doctrine) {
+        if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
+            return Math.max(1, base * 4 / 5);
+        }
+        if (Polity.DOCTRINE_GUARDIAN.equals(doctrine)) {
+            return base + base / 4;
+        }
+        return base;
+    }
+
+    /** Item 402：国策人格对自动结盟声望门槛的影响（外交家 -20，其余不变）。 */
+    static int doctrineAllianceRenownMin(String doctrine) {
+        if (Polity.DOCTRINE_DIPLOMAT.equals(doctrine)) {
+            return Math.max(0, AI_ALLIANCE_RENOWN_MIN - 20);
+        }
+        return AI_ALLIANCE_RENOWN_MIN;
+    }
+
+    /** Item 402：国策人格的宣战措辞前缀；默认仁君返回空串，保持旧公告逐字不变。 */
+    static String doctrineWarCry(String doctrine) {
+        if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
+            return "【霸主】顺我者昌；";
+        }
+        if (Polity.DOCTRINE_GUARDIAN.equals(doctrine)) {
+            return "【守成】守土而已；";
+        }
+        if (Polity.DOCTRINE_DIPLOMAT.equals(doctrine)) {
+            return "【外交家】兵者不得已；";
+        }
+        return "";
     }
 
     /** 关系表的 key：把无序的两个王国 id 压成一个 long，保证 {@code stance(a,b)==stance(b,a)}。 */

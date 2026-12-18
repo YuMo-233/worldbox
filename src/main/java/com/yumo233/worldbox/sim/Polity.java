@@ -39,6 +39,15 @@ public final class Polity {
     /** 默认种族。 */
     public static final String RACE_HUMAN = "human";
 
+    /** Item 402：国策人格 id。默认仁君，行为与改造前逐位一致。 */
+    public static final String DOCTRINE_BENEVOLENT = "benevolent";
+    public static final String DOCTRINE_HEGEMON = "hegemon";
+    public static final String DOCTRINE_GUARDIAN = "guardian";
+    public static final String DOCTRINE_DIPLOMAT = "diplomat";
+
+    /** 当前国策人格（决定 AI 倾向与宣战措辞）。 */
+    public String doctrine = DOCTRINE_BENEVOLENT;
+
     /** 名下所有城 id，用 {@link LinkedHashSet} 保持插入顺序（确定性）。 */
     public final Set<Integer> cityIds = new LinkedHashSet<>();
 
@@ -79,6 +88,7 @@ public final class Polity {
         this.playerUuid = other.playerUuid;
         this.renown = other.renown;
         this.vassalOf = other.vassalOf;
+        this.doctrine = other.doctrine;
         this.cityIds.addAll(other.cityIds);
     }
 

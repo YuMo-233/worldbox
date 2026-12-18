@@ -125,7 +125,8 @@ final class ArmyService {
         double defense = target.troops * (1.0d + SimRules.WALL_DEFENSE_BONUS * target.walls)
                 * defendJitter * defenderBonuses.defenseMultiplier()
                 * SimRules.defenseMultiplier(target.policy)
-                * strategicAlertFactor(target, army);
+                * strategicAlertFactor(target, army)
+                * (target.pass ? 1.0d + SimRules.PASS_DEFENSE_BONUS : 1.0d);
 
         int attackerLosses;
         int defenderLosses;
@@ -208,10 +209,12 @@ final class ArmyService {
         int oldPolity = city.polityId;
         int newPolity = army.polityId;
 
+        boolean capitalFell = false;
         Polity oldOwner = this.state.polities.get(oldPolity);
         if (oldOwner != null) {
             oldOwner.cityIds.remove(city.id);
             if (oldOwner.capitalCityId == city.id) {
+                capitalFell = true;
                 oldOwner.capitalCityId = oldOwner.cityIds.isEmpty()
                         ? 0 : oldOwner.cityIds.iterator().next();
             }
@@ -232,5 +235,19 @@ final class ArmyService {
         }
         // 余兵并入守军后军队解散
         army.strength = 0;
+
+        // Item 402：都城陷落级联 —— 旧主剩余每座城掉幸福，并发一条全国事件。
+        if (capitalFell) {
+            for (int id : oldOwner.cityIds) {
+                City rest = this.state.cities.get(id);
+                if (rest != null) {
+                    rest.happiness = SimRules.clampHappiness(
+                            rest.happiness - SimRules.CAPITAL_FALL_HAPPINESS_LOSS);
+                }
+            }
+            this.sim.emit(SimEventKind.CAPITAL_FALL, oldPolity, newPolity, city.x, city.z,
+                    SimEvent.KEY_CAPITAL_FALL, city.name, oldOwner.name,
+                    this.sim.polityName(newPolity));
+        }
     }
 }

@@ -50,5 +50,7 @@ public enum SimEventKind {
     /** 天灾：瘟疫当天结算（Item 317）。params 依次是当天死亡人数、还在病中的人数。 */
     DISASTER_PLAGUE,
     /** Item 373：战略急报（客户端按 value 排序取点）。params 依次是城名、战略价值、剩余天数。 */
-    STRATEGIC_ALERT
+    STRATEGIC_ALERT,
+    /** Item 402：都城陷落（全国幸福波动 + 级联事件）。params 依次是都城名、旧主名、新主名。 */
+    CAPITAL_FALL
 }

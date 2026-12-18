@@ -112,7 +112,8 @@ final class DiplomacyAI {
      * @return 结成联盟返回 {@code true}（调用方就不必再看紧张那条路了）
      */
     boolean tryFormAlliance(Polity a, Polity b) {
-        if (a.renown < SimRules.AI_ALLIANCE_RENOWN_MIN || b.renown < SimRules.AI_ALLIANCE_RENOWN_MIN) {
+        if (a.renown < SimRules.doctrineAllianceRenownMin(a.doctrine)
+                || b.renown < SimRules.doctrineAllianceRenownMin(b.doctrine)) {
             return false;
         }
         if (a.cityIds.isEmpty() || b.cityIds.isEmpty() || !bordersEachOther(a, b)) {
@@ -144,7 +145,7 @@ final class DiplomacyAI {
         boolean playerIsA = this.sim.isPlayerPolity(a.id);
         Polity ai = playerIsA ? b : a;
         Polity playerPolity = playerIsA ? a : b;
-        if (ai.renown < SimRules.AI_ALLIANCE_RENOWN_MIN || ai.cityIds.isEmpty()) {
+        if (ai.renown < SimRules.doctrineAllianceRenownMin(ai.doctrine) || ai.cityIds.isEmpty()) {
             return;
         }
         if (this.state.stances.getOrDefault(SimRules.stanceKey(playerPolity.id, ai.id), Stance.PEACE) != Stance.PEACE) {
@@ -254,12 +255,15 @@ final class DiplomacyAI {
             return false;
         }
         double attack = best * this.sim.allianceBonusesOf(attacker.id).attackMultiplier();
+        double ratio = SimRules.AI_WAR_FORCE_RATIO
+                * SimRules.difficultyWarForceRatio(this.state.diplomacy.difficulty)
+                * SimRules.doctrineWarForceRatio(attacker.doctrine);
         for (int id : defender.cityIds) {
             City target = this.state.cities.get(id);
             if (target == null) {
                 continue;
             }
-            if (attack >= cityDefense(target) * SimRules.AI_WAR_FORCE_RATIO) {
+            if (attack >= cityDefense(target) * ratio) {
                 return true;
             }
         }
