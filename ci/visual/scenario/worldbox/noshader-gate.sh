@@ -7,6 +7,8 @@
 # 本入口只保证这次拍的图存在、可解码、非黑，产物能交给 diff 用。
 set +e
 mkdir -p "${VB_OUT_DIR}"
+python3 -m pip install --quiet --disable-pip-version-check \
+  'numpy==2.5.5' 'pillow==13.0.0' || echo '【警告】pip 装包有失败，继续'
 python3 - "${VB_SHOT_DIR}" <<'PY'
 import os, sys
 import numpy as np
