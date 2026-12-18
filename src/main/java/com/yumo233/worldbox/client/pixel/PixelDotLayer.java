@@ -17,6 +17,7 @@ import org.joml.Matrix4f;
 import org.slf4j.Logger;
 
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.MeshUploader;
 import com.yumo233.worldbox.client.VanillaMeshUploader;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
@@ -57,6 +58,10 @@ public final class PixelDotLayer {
      * 把居民点和城市点画进当前绑定的缓冲（精灵画布）。必须在渲染线程、有 GL 上下文时调用。
      */
     public static Result render(Matrix4f modelView, Matrix4f projection, double pixelsPerCell) {
+        // Item 384：光影启用时像素点不画（会破坏 Iris 的合成 / 深度约定）。
+        if (IrisCompat.active()) {
+            return Result.EMPTY;
+        }
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null) {
             return Result.EMPTY;

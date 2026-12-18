@@ -36,6 +36,7 @@ import org.slf4j.Logger;
 
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.CreatureDotSource;
@@ -352,6 +353,12 @@ public final class FarSpriteRenderer {
     public static boolean frame(Camera camera, Matrix4f modelView, Matrix4f projection,
                                 int viewWidth, int viewHeight, float pixelScale,
                                 float yawDegrees, float pixelsPerBlockOverride) {
+        // Item 384：光影启用时精灵层不画（原版实体 / 方块模型由 Iris 照常渲染）。
+        if (IrisCompat.active()) {
+            lastFrameDrewTrees = false;
+            FarDebugStats.spriteHasMesh = false;
+            return false;
+        }
         long startNanos = System.nanoTime();
         // Item 332：先把网络线程收到的真实树表并进客户端，再判断树网格要不要重建。
         TreeSiteStore.poll();

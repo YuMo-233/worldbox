@@ -48,6 +48,7 @@ import org.lwjgl.system.MemoryUtil;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.FarTerrainClient;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.sprite.SpriteMath;
 import com.yumo233.worldbox.client.ui.SimClientState;
@@ -498,8 +499,11 @@ public final class ResidentRenderer {
         lastFrameValid = true;
 
         if (enabled) {
-            drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
-                    orthoPixelsPerBlock, spriteMinPixels);
+            // Item 384：光影启用时只挡中档纸片层（原版实体模型走 onRenderLevelStage，不受影响）。
+            if (!IrisCompat.active()) {
+                drawBillboards(camera, modelView, projection, pixelsPerBlock, nearRadius, overview,
+                        orthoPixelsPerBlock, spriteMinPixels);
+            }
         }
     }
 

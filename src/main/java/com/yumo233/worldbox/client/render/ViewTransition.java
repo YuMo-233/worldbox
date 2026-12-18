@@ -31,6 +31,7 @@ import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
 
 import com.yumo233.worldbox.WorldBoxMod;
+import com.yumo233.worldbox.client.IrisCompat;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
@@ -106,6 +107,10 @@ public final class ViewTransition {
      * 千万不能等到发指令那一刻抓——那时旧维度还在画，抓到的会是更早的帧。</p>
      */
     public static void onLevelChanging(@Nullable Level oldLevel, @Nullable ClientLevel newLevel) {
+        // Item 384：光影启用时不做视角过渡捕获，避免和 Iris 的全屏合成抢帧缓冲。
+        if (IrisCompat.active()) {
+            return;
+        }
         if (oldLevel == null || newLevel == null) {
             return;
         }
@@ -138,6 +143,9 @@ public final class ViewTransition {
      * 抓到的才是完整的旧画面。</p>
      */
     public static void beginView() {
+        if (IrisCompat.active()) {
+            return;
+        }
         if (running || pendingDimension || pendingViewCapture) {
             return;
         }
@@ -158,6 +166,13 @@ public final class ViewTransition {
      * @param renderLevel 这一帧是否画了世界（菜单/黑屏时为 false）
      */
     public static void onFrameEnd(boolean renderLevel) {
+        // 光影启用时过渡状态机保持关闭：已在跑的过渡直接收掉，下一遍不画任何全屏 shader。
+        if (IrisCompat.active()) {
+            if (running || pendingDimension || pendingViewCapture) {
+                end("Iris 兼容模式");
+            }
+            return;
+        }
         Minecraft minecraft = Minecraft.getInstance();
         long now = Util.getMillis();
 
@@ -289,6 +304,10 @@ public final class ViewTransition {
     // ------------------------------------------------------------------ 画
 
     private static void draw(Minecraft minecraft, float progress) {
+        if (IrisCompat.active()) {
+            end("Iris 兼容模式");
+            return;
+        }
         ShaderInstance shader = ViewFadeShaders.shader();
         if (shader == null || snapshot == null) {
             end(shader == null ? "着色器没加载成功" : "贴图没了");
