@@ -43,6 +43,18 @@ fetch "https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.
 fetch "https://cdn.modrinth.com/data/izsIPI7a/versions/lmC9ppNR/MakeUp-UltraFast-9.6b.zip" \
     "$VB_RUN_DIR/shaderpacks/MakeUp-UltraFast-9.6b.zip"
 
+# Plan A 关掉远景 LOD 后，Iris 俯瞰图只吃原版区块渲染距离。把 run/options.txt 的
+# renderDistance 提到 20：中心地面距 Y=230 的俯瞰机位约 160 格，落在 20 格×16 半径与雾起始
+# 距离（约 0.75×320=240）之内，避免再拍成灰雾空图。simulationDistance 保持 12。
+IRIS_OPTS="${VB_RUN_DIR}/options.txt"
+if [ ! -f "$IRIS_OPTS" ]; then
+    mkdir -p "$VB_RUN_DIR"
+    cp ci/visual/scenario/worldbox/options.txt "$IRIS_OPTS"
+fi
+sed -i -E 's/^renderDistance:[0-9]+/renderDistance:20/; s/^simulationDistance:[0-9]+/simulationDistance:12/' "$IRIS_OPTS"
+echo "[prep-iris] 俯瞰机位需要的大渲染距离："
+grep -E '^(guiScale|renderDistance|simulationDistance|particles|lang):' "$IRIS_OPTS" | sed 's/^/  /'
+
 cat > "$VB_RUN_DIR/config/iris.properties" <<'EOF'
 enableShaders=true
 shaderPack=MakeUp-UltraFast-9.6b.zip

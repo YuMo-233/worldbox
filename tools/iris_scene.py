@@ -25,11 +25,12 @@ WORLD = os.environ.get("IRIS_WORLD", "iris-compat")
 SEED = int(os.environ.get("IRIS_SEED", "20261218"))
 WAIT_COMPAT_SECONDS = int(os.environ.get("IRIS_WAIT_COMPAT_SECONDS", "420"))
 
-# 沙盘默认 1024×1024，中心 512,512。俯瞰段相机要高于海平面 +120（sea≈66），取 430 稳落 OVERVIEW；
-# 近景段要低于 sea+80，取 120 且仍在大部分地面之上，稳落 NEAR（见 ViewState.java 状态机口径）。
+# 沙盘默认 1024×1024，中心 512,512。Plan A 下远景 LOD 被光影放行分支关掉，俯瞰段只能吃
+# 原版区块渲染距离，所以机位不能再飘到 430：降到 230（sea≈66，仍稳落 OVERVIEW）并靠 prep-iris.sh
+# 把 renderDistance 提到 20，让正下方/近旁真地面落在雾与渲染距离内；近景段保持 120 稳落 NEAR。
 CENTER_X = 512.0
 CENTER_Z = 512.0
-OVERVIEW_Y = 430.0
+OVERVIEW_Y = 230.0
 OVERVIEW_Z_OFFSET = 6.77
 NEAR_Y = 120.0
 
@@ -240,7 +241,7 @@ def main():
 
     shot_names = {}
     tp(CENTER_X, OVERVIEW_Y, CENTER_Z + OVERVIEW_Z_OFFSET, 180.0, 89.0)
-    time.sleep(12.0)
+    time.sleep(20.0)
     overview_path = os.path.join(SHOT_DIR, "iris-overview.png")
     overview_bytes = shot_to(overview_path)
     shot_names["overview"] = frame_stats(overview_path)
@@ -250,7 +251,7 @@ def main():
                        45, "原版地形层放行留痕")
 
     tp(CENTER_X, NEAR_Y, CENTER_Z, 180.0, 70.0)
-    time.sleep(10.0)
+    time.sleep(12.0)
     near_path = os.path.join(SHOT_DIR, "iris-near.png")
     near_bytes = shot_to(near_path)
     shot_names["near"] = frame_stats(near_path)

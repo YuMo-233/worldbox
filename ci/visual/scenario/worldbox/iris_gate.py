@@ -10,6 +10,10 @@
      —— LevelRendererMixin 的放行分支真走到（原版地形层不再被 HIDE_REAL_BLOCKS 取消）；
   4. 无 `Failed to create shader rendering pipeline` / `disabling shaders` / 崩溃标记；
   5. 两张图（iris-overview.png / iris-near.png）都存在、分辨率够、非黑、亮度达标。
+  6. 语义判据（只加不减）：overview 必须真的看见地形（terrain_frac >= 0.15、
+     edge_density >= 0.03、terrain_lum_std >= 12）；near 必须有地形明暗/阴影对比
+     （terrain_frac >= 0.15、edge_density >= 0.03、shadow_frac >= 0.03、bright_frac >= 0.02）。
+     灰雾空图/纯色图即使 non_black、mean_lum 很高也判红。
 
 图阈值与 far-tint-gate 对齐：非黑占比 >= 0.5 且平均亮度 >= 20 ——
 光影下正常地形/天空应占画面大半且明显亮于黑屏；只靠非黑不够（纯色未渲染也可能非黑），
@@ -23,6 +27,50 @@ import sys
 
 import numpy as np
 from PIL import Image
+
+
+TERRAIN_SAT_MIN = 0.22
+TERRAIN_LUM_MIN = 20.0
+OVERVIEW_TERRAIN_FRAC_MIN = 0.15
+OVERVIEW_EDGE_DENSITY_MIN = 0.03
+OVERVIEW_TERRAIN_STD_MIN = 12.0
+NEAR_TERRAIN_FRAC_MIN = 0.15
+NEAR_EDGE_DENSITY_MIN = 0.03
+NEAR_SHADOW_FRAC_MIN = 0.03
+NEAR_BRIGHT_FRAC_MIN = 0.02
+
+
+def terrain_semantics(name, arr):
+    height, width = arr.shape[:2]
+    lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+    maxc = arr.max(axis=2)
+    minc = arr.min(axis=2)
+    sat = (maxc - minc) / np.maximum(maxc, 1.0)
+    gx = np.abs(np.diff(lum, axis=1, prepend=lum[:, :1]))
+    gy = np.abs(np.diff(lum, axis=0, prepend=lum[:1, :]))
+    grad = np.hypot(gx, gy)
+    terrain = (sat >= TERRAIN_SAT_MIN) & (lum >= TERRAIN_LUM_MIN)
+    terrain_frac = float(terrain.mean())
+    edge_density = float((grad >= 25.0).mean())
+    tv = lum[terrain]
+    if tv.size:
+        med = float(np.median(tv))
+        shadow_frac = float((tv < med * 0.55).mean())
+        bright_frac = float((tv > med * 1.25).mean())
+        terrain_std = float(tv.std())
+    else:
+        med = 0.0
+        shadow_frac = 0.0
+        bright_frac = 0.0
+        terrain_std = 0.0
+    return {
+        "terrain_frac": round(terrain_frac, 4),
+        "edge_density": round(edge_density, 4),
+        "terrain_lum_median": round(med, 2),
+        "terrain_lum_std": round(terrain_std, 2),
+        "shadow_frac": round(shadow_frac, 4),
+        "bright_frac": round(bright_frac, 4),
+    }
 
 
 def read_tail(path, nbytes=4_000_000):
@@ -138,10 +186,35 @@ def main():
         mean_lum = float(lum.mean())
         shot_stats[name] = {"width": int(width), "height": int(height),
                             "non_black": round(non_black, 4), "mean_lum": round(mean_lum, 2)}
+        sem = terrain_semantics(name, arr)
+        shot_stats[name].update(sem)
         check(width >= 320 and height >= 240,
               "截图 %s 分辨率够：%dx%d" % (name, width, height))
         check(non_black >= 0.5 and mean_lum >= 20.0,
               "截图 %s 非黑/亮度合格：non_black=%.4f mean_lum=%.2f" % (name, non_black, mean_lum))
+        if name == "iris-overview.png":
+            check(sem["terrain_frac"] >= OVERVIEW_TERRAIN_FRAC_MIN,
+                  "俯瞰图真的看见地形：terrain_frac=%.4f (>=%.2f)"
+                  % (sem["terrain_frac"], OVERVIEW_TERRAIN_FRAC_MIN))
+            check(sem["edge_density"] >= OVERVIEW_EDGE_DENSITY_MIN,
+                  "俯瞰图有地形边缘密度：edge_density=%.4f (>=%.2f)"
+                  % (sem["edge_density"], OVERVIEW_EDGE_DENSITY_MIN))
+            check(sem["terrain_lum_std"] >= OVERVIEW_TERRAIN_STD_MIN,
+                  "俯瞰图地形有亮度方差：terrain_lum_std=%.2f (>=%.2f)"
+                  % (sem["terrain_lum_std"], OVERVIEW_TERRAIN_STD_MIN))
+        elif name == "iris-near.png":
+            check(sem["terrain_frac"] >= NEAR_TERRAIN_FRAC_MIN,
+                  "近景图有地形主体：terrain_frac=%.4f (>=%.2f)"
+                  % (sem["terrain_frac"], NEAR_TERRAIN_FRAC_MIN))
+            check(sem["edge_density"] >= NEAR_EDGE_DENSITY_MIN,
+                  "近景图有地形边缘密度：edge_density=%.4f (>=%.2f)"
+                  % (sem["edge_density"], NEAR_EDGE_DENSITY_MIN))
+            check(sem["shadow_frac"] >= NEAR_SHADOW_FRAC_MIN,
+                  "近景图可测出阴影暗区：shadow_frac=%.4f (>=%.2f)"
+                  % (sem["shadow_frac"], NEAR_SHADOW_FRAC_MIN))
+            check(sem["bright_frac"] >= NEAR_BRIGHT_FRAC_MIN,
+                  "近景图可测出受光亮点：bright_frac=%.4f (>=%.2f)"
+                  % (sem["bright_frac"], NEAR_BRIGHT_FRAC_MIN))
 
     gate = {
         "verdict": "PASS" if not fails else "FAIL",
