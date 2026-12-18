@@ -188,6 +188,7 @@ def collect_evidence(text):
     return {
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
         "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
+        "ocean": [l for l in lines if "[worldbox-ocean]" in l][-20:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
@@ -264,9 +265,9 @@ def main():
     shot_names["near"] = frame_stats(near_path)
     log("近景图 %s（%d bytes）%s", near_path, near_bytes, shot_names["near"])
 
-    # Item 428 探针：站到棋盘外的海环上方朝棋盘看，留一张「沙盘海面在光影下的样子」。
-    tp(CENTER_X + 560.0, 140.0, CENTER_Z, 90.0, 55.0)
-    time.sleep(8.0)
+    # Item 428：站到棋盘外海洋环带的上空俯视海面（棋盘边在画面远端），留一张「光影下的环带海水」。
+    tp(CENTER_X + 688.0, 100.0, CENTER_Z, 90.0, 75.0)
+    time.sleep(14.0)
     sea_path = os.path.join(SHOT_DIR, "iris-sea.png")
     sea_bytes = shot_to(sea_path)
     shot_names["sea"] = frame_stats(sea_path)
@@ -280,9 +281,12 @@ def main():
         "wait_compat_active": compat is not None,
         "territory_screen_seen": territory_line is not None,
         "territory_screen_line": (territory_line.group(0).strip() if territory_line else ""),
+        "postfx_probe_flag": os.path.exists(os.path.join(os.environ.get("VB_RUN_DIR", "run"),
+                                                   "worldbox-postfx-probe.flag")),
         "evidence": evidence,
         "shot_paths": {"overview": os.path.abspath(overview_path),
-                       "near": os.path.abspath(near_path)},
+                       "near": os.path.abspath(near_path),
+                       "sea": os.path.abspath(sea_path)},
         "shots": shot_names,
     }
     for path in (os.path.join(SHOT_DIR, "readings.json"), os.path.join(OUT, "readings.json")):
