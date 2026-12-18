@@ -1259,7 +1259,12 @@ public final class AuiHud {
         double guiX = 0.0d;
         double guiY = 0.0d;
         boolean pointer = false;
-        if (minecraft != null && minecraft.screen == null
+        if (hoverProbeActive()) {
+            // 云端 Xvfb 里真鼠标是冻的：/worldbox view ctlhover 投进来的坐标优先（跟 updateControlHint 同一条路）。
+            guiX = hoverProbeX;
+            guiY = hoverProbeY;
+            pointer = true;
+        } else if (minecraft != null && minecraft.screen == null
                 && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
             guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
                     minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());

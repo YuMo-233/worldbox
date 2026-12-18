@@ -72,7 +72,8 @@ rect_of() { # <#id> → x y w h（读当前 LAST_RECTS）
   [ -n "$line" ] || return 1
   echo "$line" | sed -n 's/.*x=\([-0-9.]*\) y=\([-0-9.]*\) w=\([-0-9.]*\) h=\([-0-9.]*\).*/\1 \2 \3 \4/p'
 }
-move_to() { vb_post /api/input/move "{\"x\":$1,\"y\":$2}" >/dev/null 2>&1 || true; }
+# 云端 Xvfb 里真鼠标是冻的：走与 412 同一条 /worldbox view ctlhover 探针注入 GUI 坐标。
+move_to() { vb_cmd "/worldbox view ctlhover $1 $2" >/dev/null 2>&1 || true; }
 move_neutral() { move_to 427 240; }
 move_to_element() { # <#id>
   local r cx cy
