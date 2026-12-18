@@ -22,6 +22,8 @@ public record Intent(Action action, String targetRef, String direction, String t
         SCOUT,
         WORLD_OVERVIEW,
         LIST_ALLIANCES,
+        /** 把圈好的地整体发展起来（建城 + 设扩张，交给长线计划）。 */
+        DEVELOP,
         UNKNOWN
     }
 
@@ -65,6 +67,10 @@ public record Intent(Action action, String targetRef, String direction, String t
 
     public static Intent alliances() {
         return new Intent(Action.LIST_ALLIANCES, "", "", "", 0, 0);
+    }
+
+    public static Intent develop() {
+        return new Intent(Action.DEVELOP, "", "", "", 0, 0);
     }
 
     public static Intent unknown() {

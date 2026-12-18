@@ -71,6 +71,9 @@ public final class WorldInfoSource implements ContextSource {
     /** 最近一次拍照的取景坐标；照片不进聊天历史，普通轮追问答「我在看哪」全靠它。 */
     private static volatile PhotoAim lastAim;
 
+    /** 玩家最近圈的一片地 {x0,z0,x1,z1}，归一后的世界格；没圈是 null。 */
+    private static volatile int[] lastArea;
+
     private WorldInfoSource() {}
 
     /** 客户端初始化时调一次（幂等，重复调只是再覆盖一遍同一个 id）。 */
@@ -84,6 +87,7 @@ public final class WorldInfoSource implements ContextSource {
         YumoAi.unregisterContextSource(ID);
         captured = null;
         lastAim = null;
+        lastArea = null;
     }
 
     // ------------------------------------------------------------------ ContextSource
@@ -100,7 +104,15 @@ public final class WorldInfoSource implements ContextSource {
      */
     @Override
     public String textFor(ChatTurn turn) {
-        return WorldInfoText.textFor(captured, turn);
+        String base = WorldInfoText.textFor(captured, turn);
+        int[] area = lastArea;
+        if (area == null) {
+            return base;
+        }
+        String line = "玩家刚圈了一片地：(" + area[0] + "," + area[1] + ") 到 (" + area[2] + "," + area[3]
+                + ")（共 " + (area[2] - area[0] + 1) + "×" + (area[3] - area[1] + 1)
+                + " 格）。说「把这片地发展起来」就按这片地办，不用再问在哪。";
+        return base == null ? line : base + "\n" + line;
     }
 
 
@@ -131,6 +143,20 @@ public final class WorldInfoSource implements ContextSource {
         return lastAim;
     }
 
+    /** 玩家最近圈定的区域 {x0,z0,x1,z1}（归一）；没圈过返回 null。 */
+    public static int[] area() {
+        int[] a = lastArea;
+        return a == null ? null : a.clone();
+    }
+
+    public static void setArea(int x0, int z0, int x1, int z1) {
+        lastArea = com.yumo233.worldbox.client.setup.ScreenArea.normalize(x0, z0, x1, z1);
+    }
+
+    public static void clearArea() {
+        lastArea = null;
+    }
+
     // ------------------------------------------------------------------ 客户端主线程
 
     /** 每 tick 刷新一次世界读数。 */
@@ -149,6 +175,7 @@ public final class WorldInfoSource implements ContextSource {
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
         captured = null;
         lastAim = null;
+        lastArea = null;
         install();
     }
 

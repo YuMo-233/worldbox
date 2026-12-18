@@ -2,6 +2,7 @@ package com.yumo233.worldbox.advisor;
 
 import java.util.List;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.yumo233.worldbox.sim.CityPolicy;
@@ -29,6 +30,8 @@ public final class AdvisorTools {
     public static final String READ_MAIL = "read_mail";
     public static final String DRAFT_MAIL = "draft_mail";
     public static final String LIST_ALLIANCES = "list_alliances";
+    /** AI 参谋自己动手建城（走服务端权限校验）。 */
+    public static final String SETTLE = "settle";
 
     /** 每个工具回执最多多少字符。 */
     public static final int MAX_REPLY_CHARS = 200;
@@ -108,6 +111,16 @@ public final class AdvisorTools {
          * <p>只起草、不发送：正文给玩家看，玩家在计划卡上点头之后才真答复。</p>
          */
         Result draftMail(long mailId, String option, AdvisorMailKind counterKind, String text);
+
+        /** 让自己的王国在 (x,z) 放移民建城。不支持的旧后端给一句失败。 */
+        default Result settle(int x, int z, String name) {
+            return Result.fail("这个后端还不支持建城（settle）");
+        }
+
+        /** 记下一条 2–4 步的长线计划。不支持的旧后端给一句失败。 */
+        default Result startPlan(String title, List<Plans.Step> steps) {
+            return Result.fail("这个后端还不支持长线计划");
+        }
     }
 
     /** 一次动作的结果（成功文案 / 失败原因都给模型看）。 */
@@ -123,7 +136,7 @@ public final class AdvisorTools {
 
     private AdvisorTools() {}
 
-    /** 八个工具，注册顺序就是模型看到的顺序。 */
+    /** 九个工具，注册顺序就是模型看到的顺序。 */
     public static List<ApiTool> all(Backend backend) {
         return List.of(
                 new SimpleTool(QUERY_WORLD, "查家底 / 查世界",
@@ -236,7 +249,32 @@ public final class AdvisorTools {
                         "列出自己参与的联盟（名字、等级、成员）和所有还在生效的停战协议（跟谁、停到第几天）。"
                                 + "不需要参数。",
                         "{\"type\":\"object\",\"properties\":{},\"required\":[]}",
-                        (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))));
+                        (args, reply) -> reply.ok(shorten(backend.allianceText(), MAX_BULK_REPLY_CHARS))),
+                new SimpleTool(SETTLE, "放移民建城",
+                        "让自己的王国在 (x,z) 建一座新城。x、z 是世界坐标格（整数），name 可选（最多 24 字，缺省「新移民城」）。"
+                                + "离别的城太近 / 没地 / 越界会被拒并说明；建完想让它发展，再用 set_city_policy 把新城设成 expand。",
+                        "{\"type\":\"object\",\"properties\":{\"x\":{\"type\":\"integer\",\"description\":\"世界 x 坐标\"},"
+                                + "\"z\":{\"type\":\"integer\",\"description\":\"世界 z 坐标\"},"
+                                + "\"name\":{\"type\":\"string\",\"description\":\"城名，可选，最多 24 字\"}},"
+                                + "\"required\":[\"x\",\"z\"]}",
+                        (args, reply) -> {
+                            JsonElement xe = args.get("x");
+                            JsonElement ze = args.get("z");
+                            if (xe == null || ze == null || !xe.isJsonPrimitive() || !ze.isJsonPrimitive()) {
+                                throw new IllegalArgumentException("缺少参数 x / z（建城的坐标格，整数）");
+                            }
+                            int x = xe.getAsInt();
+                            int z = ze.getAsInt();
+                            String name = "";
+                            JsonElement ne = args.get("name");
+                            if (ne != null && !ne.isJsonNull()) {
+                                if (!ne.isJsonPrimitive()) {
+                                    throw new IllegalArgumentException("name 得是字符串");
+                                }
+                                name = ne.getAsString();
+                            }
+                            relay(reply, backend.settle(x, z, name));
+                        }));
     }
 
     /** 工具执行体：已经解析好的参数 + 回执口。 */

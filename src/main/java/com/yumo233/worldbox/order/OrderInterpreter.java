@@ -7,6 +7,7 @@ import java.util.List;
 import com.yumo233.worldbox.advisor.AdvisorContext;
 import com.yumo233.worldbox.advisor.AdvisorMailKind;
 import com.yumo233.worldbox.advisor.AdvisorTools;
+import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
@@ -107,10 +108,113 @@ public final class OrderInterpreter {
             case DECLARE_WAR, BETRAY -> bigMail(snapshot, selfPolityId, intent, aim);
             case MAKE_PEACE, ALLY, THREAT -> mail(snapshot, selfPolityId, intent, aim);
             case SCOUT -> scout(snapshot, selfPolityId, intent, aim);
+            case DEVELOP -> develop(snapshot, selfPolityId, intent, aim);
             case WORLD_OVERVIEW -> overview();
             case LIST_ALLIANCES -> alliances();
             default -> new OrderOutcome(OrderOutcome.Status.UNPARSED, "这句我没把握，没动手。", null, List.of(), List.of(), List.of());
         };
+    }
+
+    /** 把一片地发展起来：圈框/拍格 → 挑 1–2 个落点 → 记一条 2–4 步长线计划（先建城、再设扩张）。 */
+    private OrderOutcome develop(SimSnapshot snapshot, int selfPolityId, Intent intent, Aim aim) {
+        int[] area;
+        if (aim instanceof Aim.Box box) {
+            area = new int[]{box.x0(), box.z0(), box.x1(), box.z1()};
+        } else if (aim instanceof Aim.Point point) {
+            area = new int[]{point.x(), point.z(), point.x(), point.z()};
+        } else {
+            return new OrderOutcome(OrderOutcome.Status.REFUSED,
+                    "还没圈定范围：先在沙盘上圈一片地（或 /worldbox area <x0> <z0> <x1> <z1>），再说「把这片地发展起来」。",
+                    null, List.of(), List.of(), List.of());
+        }
+        List<int[]> spots = pickDevelopSpots(snapshot, area);
+        if (spots.isEmpty()) {
+            return new OrderOutcome(OrderOutcome.Status.REFUSED, "这片地里挑不出能落子的格，换一片大点的地再试。",
+                    null, List.of(), List.of(), List.of());
+        }
+        List<Plans.Step> steps = new ArrayList<>();
+        for (int[] spot : spots) {
+            steps.add(new Plans.Step(AdvisorTools.SETTLE,
+                    List.of(Integer.toString(spot[0]), Integer.toString(spot[1]), "新移民城"),
+                    "在 (" + spot[0] + "," + spot[1] + ") 建城"));
+            steps.add(new Plans.Step(AdvisorTools.SET_CITY_POLICY,
+                    List.of("expand", "$city"), "给新城设扩张"));
+        }
+        String title = "把这片地发展起来";
+        AdvisorTools.Result result;
+        try {
+            result = backend.startPlan(title, steps);
+        } catch (RuntimeException e) {
+            result = AdvisorTools.Result.fail("计划没记上：" + e.getMessage());
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("plan " + steps.size() + " 步");
+        if (result == null || !result.ok()) {
+            return new OrderOutcome(OrderOutcome.Status.FAILED,
+                    result == null ? "长线计划没记上（后端没回话）。" : result.message(),
+                    null, List.of(), List.of(), List.of());
+        }
+        return new OrderOutcome(OrderOutcome.Status.PENDING,
+                "这片地我拆成了 " + steps.size() + " 步慢慢办：" + result.message(),
+                null, List.of(), List.of(), lines);
+    }
+
+    /** 在圈选范围内按网格挑离已有城最远、彼此隔开的 1–2 个落点（纯快照启发式，不含地形高度）。 */
+    private static List<int[]> pickDevelopSpots(SimSnapshot snapshot, int[] area) {
+        int x0 = Math.min(area[0], area[2]);
+        int x1 = Math.max(area[0], area[2]);
+        int z0 = Math.min(area[1], area[3]);
+        int z1 = Math.max(area[1], area[3]);
+        List<CityInfo> cities = snapshot.cities();
+        int minGap = 100;
+        int grid = 5;
+        List<int[]> candidates = new ArrayList<>();
+        for (int ix = 0; ix < grid; ix++) {
+            for (int iz = 0; iz < grid; iz++) {
+                int x = x0 + (x1 - x0) * ix / (grid - 1);
+                int z = z0 + (z1 - z0) * iz / (grid - 1);
+                candidates.add(new int[]{x, z});
+            }
+        }
+        List<int[]> picked = new ArrayList<>();
+        while (picked.size() < 2 && !candidates.isEmpty()) {
+            int[] best = null;
+            long bestScore = Long.MIN_VALUE;
+            for (int[] c : candidates) {
+                long cityDist = 1_000_000L;
+                for (CityInfo city : cities) {
+                    long dx = city.x() - c[0];
+                    long dz = city.z() - c[1];
+                    cityDist = Math.min(cityDist, dx * dx + dz * dz);
+                }
+                if (cityDist < 32L * 32L) {
+                    continue;
+                }
+                long pickDist = 1_000_000L;
+                for (int[] p : picked) {
+                    long dx = p[0] - c[0];
+                    long dz = p[1] - c[1];
+                    pickDist = Math.min(pickDist, dx * dx + dz * dz);
+                }
+                if (pickDist < (long) minGap * minGap) {
+                    continue;
+                }
+                long score = Math.min(cityDist, pickDist * 4);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = c;
+                }
+            }
+            if (best == null) {
+                break;
+            }
+            candidates.remove(best);
+            picked.add(best);
+        }
+        if (picked.isEmpty()) {
+            picked.add(new int[]{(x0 + x1) / 2, (z0 + z1) / 2});
+        }
+        return picked;
     }
 
     // ------------------------------------------------------------------ ③④ 各动作
