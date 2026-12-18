@@ -214,8 +214,11 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
         }
 
         MultiBufferSource.BufferSource buffers = graphics.bufferSource();
+        // 共享 ByteBufferBuilder 同一时刻只能有一个在 building 的 BufferBuilder：
+        // 不能同时 getBuffer(BASE_TYPE) 与 getBuffer(GLOW_TYPE) 再交错加顶点（第二次 getBuffer 会把前一个 end 掉，
+        // 再加顶点就 "Not building!" 崩溃）。所以先画基础层并 flush，再拿发光层画第二遍。
+        int[] borderQuads = new int[geometry.quadCount()];
         VertexConsumer base = buffers.getBuffer(BASE_TYPE);
-        VertexConsumer glow = glowStrength > 0.0F ? buffers.getBuffer(GLOW_TYPE) : null;
         Matrix4f pose = graphics.pose().last().pose();
         float[] positions = geometry.positions;
         int[] colors = geometry.colors;
@@ -270,9 +273,35 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
                 }
                 int firstColor = colors[quadVerts[baseIndex]];
                 int firstAlpha = (firstColor >>> 24) & 0xFF;
-                if (glow != null && firstAlpha >= BORDER_ALPHA_MIN) {
-                    borderDrawn++;
-                    int glowAlpha = Math.max(0, Math.min(255, Math.round(GLOW_ALPHA * glowStrength)));
+                if (firstAlpha >= BORDER_ALPHA_MIN) {
+                    borderQuads[borderDrawn++] = q;
+                }
+            }
+            graphics.flush();
+            if (glowStrength > 0.0F && borderDrawn > 0) {
+                // 第二遍：发光层（additive），只有首顶点 alpha 到边界阈值（140/190）的边界四边形才叠。
+                VertexConsumer glow = buffers.getBuffer(GLOW_TYPE);
+                int glowAlpha = Math.max(0, Math.min(255, Math.round(GLOW_ALPHA * glowStrength)));
+                for (int bq = 0; bq < borderDrawn; bq++) {
+                    int baseIndex = borderQuads[bq] * 4;
+                    boolean ok = true;
+                    for (int i = 0; i < 4; i++) {
+                        int v = quadVerts[baseIndex + i];
+                        SCRATCH.set(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2], 1.0F)
+                                .mul(VIEW).mul(PROJ);
+                        float w = SCRATCH.w;
+                        if (Math.abs(w) < 1.0E-6F) {
+                            ok = false;
+                            break;
+                        }
+                        float ndcX = SCRATCH.x / w;
+                        float ndcY = SCRATCH.y / w;
+                        SX[i] = (ndcX * 0.5F + 0.5F) * guiWidth;
+                        SY[i] = (1.0F - (ndcY * 0.5F + 0.5F)) * guiHeight;
+                    }
+                    if (!ok) {
+                        continue;
+                    }
                     for (int i = 0; i < 4; i++) {
                         int c = colors[quadVerts[baseIndex + i]];
                         int r = c & 0xFF;
@@ -284,8 +313,8 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
                         glow.addVertex(pose, SX[i], SY[i], 0.0F).setColor(gr, gg, gb, glowAlpha);
                     }
                 }
+                graphics.flush();
             }
-            graphics.flush();
             long now = System.currentTimeMillis();
             if (now - lastLogAt >= 1000L) {
                 lastLogAt = now;
