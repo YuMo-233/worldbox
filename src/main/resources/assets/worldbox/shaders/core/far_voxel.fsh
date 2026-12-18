@@ -65,8 +65,8 @@ void main() {
         if (WaterRipple > 0.5) {
             // 两层滚动波纹（波长 24 / 9 格，振幅比 1 : 0.55，速度 0.6 / 1.1 格每秒）
             vec2 p = vWorld.xz;
-            float ph1 = p.x * 0.2618 + p.z * 0.19 + Time * 0.6 * 0.2618;
-            float ph2 = (p.x + p.z) * 0.55 - Time * 1.1 * 0.55;
+            float ph1 = p.x * 0.2618 + p.y * 0.19 + Time * 0.6 * 0.2618;
+            float ph2 = (p.x + p.y) * 0.55 - Time * 1.1 * 0.55;
             float s1 = cos(ph1);
             float s2 = cos(ph2);
             vec3 N = normalize(vec3(0.085 * s1 + 0.047 * s2, 1.0, 0.045 * s1 - 0.062 * s2));
