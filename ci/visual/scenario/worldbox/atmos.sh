@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # worldbox 场景：Item 384 Phase B 大气 + 后处理（同一机位逐项开/关对照）。
 #
-# 机位：棋盘中心 (512,512)，yaw 180 / pitch 90，vhh=240（屏幕正好铺满 1024 棋盘，无空岛）。
+# 机位：棋盘中心 (512,512)，yaw 180 / pitch 90，vhh=270（>240 进 MID 档才会世界锁死 → 云影 uniform 才会上传；
+# 同时 270*2*1.779=960 < 1024，棋盘仍铺满整个屏幕，画面非黑 1.0）。
 # 场景：setup three 提供陆地 / 城市 / 海面，冻结时间 6000（昼）与天气，sim 0 倍速静止。
 # 产物：atmos-off.png + 各效果开图 + fx-readings.txt + perf.txt（frameMs 读数）。
 set -uo pipefail
@@ -23,7 +24,7 @@ mkdir -p "$OUT"
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-atmos}"
 LOG="${VB_RUN_LOG:-build/visual-client.log}"
-VHH=240
+VHH=270
 CAM_X=512
 CAM_Z=512
 CAM_Y=$(vhh_to_y "$VHH")
