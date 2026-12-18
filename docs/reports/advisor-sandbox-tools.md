@@ -5,6 +5,8 @@
 > 交付：分支 `YuMo-233/advisor-sandbox-tools`，PR [#69](https://github.com/YuMo-233/worldbox/pull/69)，
 > 门禁条目已追加到 `GATES.md` 末尾。
 
+> 下文的八个工具与门禁读数是本工单的交付记录。`AdvisorTools.all` 的工具清单还包括 `settle`，共九个；挂载仍只看有没有快照。`settle` 能否执行另由服务端校验：需要对局处于 RUNNING、玩家有自己的王国并具备神权限。
+
 ## 结论
 
 两处产品缺陷都修好了，八条门禁全过：
