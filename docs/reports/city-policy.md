@@ -14,7 +14,7 @@
 | `expand` 扩张 | ×1.0 | ×1.0 | ×1.0 | 照常（20 天） | 照常 | ×1.0 |
 | `defend` 守城 | ×1.2 | ×0.95 | ×0.95 | 关闭（永不自动分城） | 跳过（AI 不从这里出兵） | ×1.15 |
 
-数值与工单表完全一致，没有微调。
+数值与工单表完全一致，没有微调。表内冷却天数是第一批读数；实际冷却见第三节。
 
 ## 二、改动文件清单
 
@@ -42,6 +42,7 @@
 1. **驻军**：`SandboxSim.tick()` 每日重算处 `city.troops = Math.max(0, SimRules.garrisonForPopulation(city.population, city.policy) - outStrength...)`。`garrisonForPopulation(int)` 旧单参方法保留原样（纯 `pop / GARRISON_PER_POPULATION`），新双参方法在系数 ≠ 1.0 时 `Math.round(base × mult)`，`expand` 档直接走整数除，保证逐位不变。
 2. **粮食 / 人口**：`updateCityDaily` 里 `consumed = (int)Math.floor(pop × FOOD_CONSUMPTION_PER_CAPITA × foodConsumptionMultiplier(policy))`；增长 `gain = (int)Math.ceil(... × growthMultiplier(policy))`。饿死分支不受影响。
 3. **自动分城**：`updateExpansion` 循环体最前 `if (!SimRules.allowsAutoExpand(city.policy)) { expandRequested.remove(city.id); continue; }`（`defend` 直接跳过，玩家显式 `orderExpand` 也关）；冷却判定改用 `SimRules.expandCooldownDays(city.policy)`（`muster` 返回 `EXPAND_COOLDOWN_DAYS × 2 = 40`）。
+   - 实际冷却先按城策取基础值（`expand` 为 200 天，`muster` 为 400 天），再按所属国国策修正（霸主 ×80%、守成 ×125%、其余不变），最后按难度修正（太平 ×100%、争雄 ×75%、乱世 ×50%）。各步按整数天计算；`defend` 仍不分城。
 4. **自动出兵**：`updateAiArmies` 选源循环里，在 `MAX_ARMIES_PER_CITY` 检查前加 `if (!SimRules.allowsAutoAttack(c.policy)) continue;`（`defend` 城不当 AI 出兵源；玩家显式 `orderAttack` 仍允许）。
 5. **城防**：`resolveBattle` 里 `defense = target.troops × (1 + WALL_DEFENSE_BONUS × walls) × defendJitter × defenderBonuses.defenseMultiplier()` 之后再乘 `SimRules.defenseMultiplier(target.policy)`——即 jitter 与联盟加成之后，顺序没打乱。
 

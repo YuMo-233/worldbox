@@ -244,7 +244,9 @@
 - ~~全仓库没有任何代码写入 `TRUCE` 或 `VASSAL`；`stances.put` 只有 PEACE 初始化、TENSION、WAR。**没有 WAR → PEACE/TRUCE 的路径**，战争只能靠灭国自然消失。~~
   **该结论已被后续实现取代，不再成立**：`SandboxSim` 会写入 `Stance.TRUCE`（攻城结束后自动停战，到期回 PEACE），`DiplomacyOffice` 会写入 `Stance.VASSAL`（附庸成立 / 造反脱离）。当前状态见 `docs/reports/worldbox-original-alignment.md` 与代码本身；本文其余段落的历史结论按当时快照读，不要当现状引用。
 
-下表是当时的对照快照（「战争没有结束路径」「附庸=占位」等已被后续实现取代）：现状以本节末条与代码为准，原版侧口径见 `docs/reports/worldbox-original-alignment.md`。
+**现行 AI 判据**：`DiplomacyAI.canPressWar` 不用两国总兵力比。最强可出征驻军（乘攻方联盟伤害加成）须达到至少一座目标城的估算防御乘门槛。门槛 = `AI_WAR_FORCE_RATIO`（1.0）× 难度系数（太平 / 争雄 / 乱世：1 / 0.75 / 0.5）× 攻方国策系数（仁君 / 霸主 / 守成 / 外交家：1 / 0.8 / 1.25 / 1.2）。自动进入 `TENSION` 后仍按 3–14 天倒计时，到期复核兵力门槛。
+
+下表是当时的对照快照（「战争没有结束路径」「附庸=占位」等已被后续实现取代）：现状以上述说明与代码为准，原版侧口径见 `docs/reports/worldbox-original-alignment.md`。
 
 | 维度 | 原版 WorldBox | 我们 | 差距 / 建议 |
 |---|---|---|---|
