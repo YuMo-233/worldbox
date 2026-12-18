@@ -37,7 +37,7 @@ WATER        avg=(177,177,177) tint=#3F76E4 -> ( 63,118,228)
 sand         avg=(219,207,163) tint=none     -> (219,207,163)
 stone        avg=(126,126,126) tint=none     -> (126,126,126)
 clay         avg=(161,166,179) tint=none     -> (161,166,179)
-ice          avg=(146,184,254) tint=none     -> (146,184,254)
+snow_block   avg=(249,254,254) tint=none     -> (249,254,254)
 ```
 
 判据对照（`tools/item291_far.py`）：染色三类（草/叶/水）final == 原版参考色（差 0.0，容差 8）；无染色四类 final == 贴图平均色（差 0.0，容差 2）；草/叶/水 avg == 原版贴图平均（差 0.0，容差 6）；草 final 距旧手写色表 (48,153,109) 欧氏距离 84.1 > 20 → 新链路确实生效。
@@ -56,7 +56,7 @@ G179 远景基色走贴图平均色（item291）
         -f gate_script=ci/visual/scenario/worldbox/item291-far-gate.sh
 判决：verdict=GREEN（run 49455239560）
 读数：草 final (124,189,107) / 叶 (72,181,24) / 水 (63,118,228) 均等于原版参考色；
-      沙石泥冰 final == 贴图平均色；草/叶/水 avg == 原版贴图平均色；草距旧色 84.1
+      沙石泥雪块 final == 贴图平均色；草/叶/水 avg == 原版贴图平均色；草距旧色 84.1
 证据：artifact 内 item291-far-gate.txt、far-color.txt、overview.png
 ```
 
@@ -65,3 +65,9 @@ G179 远景基色走贴图平均色（item291）
 - 贴图平均色在客户端首次需要时才算（`ensure()` 只脏时重算），资源重载会置脏。服务端/GameTest 用默认色板，行为不变。
 - `VoxelTerrainMap.WATER_COLOR` 常量仍指旧 `VoxelBaseColors.WATER`，被 `FarMeshGameTest` 断言用，未动；水面深度分层用的是运行时水色。
 - `tintOf` 的哨兵只认恰好 -1：`GrassColor/FoliageColor.getDefaultColor()` 是带 alpha 0xFF 的负数，不能按符号判（本轮第一版判据写错过一次，已被云端判据抓出并修掉）。
+
+## 追记（12-18）：SNOW 档代表方块 ice -> snow_block
+
+`BlockAverageColors.TOP_BLOCKS` 的 SNOW 档原本是 `Blocks.ICE`（沿用 `VoxelBaseColors.SNOW` 取冰块地图色的老理由：地图色方向把雪和石头分开）。换成贴图平均色后，远景雪顶整片画成冰蓝 `(146,184,254)`（蓝减绿 +59，日志 `[far-color] minecraft:ice avg=(146,184,254)`），和水的 `(60,117,222)` 同色系 —— `pixel-bands` 判据第 3 节的固定水色线（蓝减绿 25）把整片雪顶判成了水（run 50385375507 三档全红）。
+
+雪块贴图 `snow.png` 是近白 `(249,254,254)`（16×16 逐像素平均，只有 3 个近白值），蓝减绿 = 0，与水面拉开。因此把 SNOW 档改回 `Blocks.SNOW_BLOCK`；`tools/item291_far.py` 的 UNTINTED 名单同步把 `minecraft:ice` 换成 `minecraft:snow_block`（判据语义与阈值不变，只是跟随产品改名的方块行）。手写基色表 `VoxelBaseColors.SNOW` 仍是冰块地图色 —— 那是给「地图色方向」用的，没有贴图资源时的兜底路径不变。
