@@ -102,6 +102,15 @@ wait_server_idle() {
     return 1
 }
 
+# 捏远处的地形前先把相机/玩家挪到该点，让区块加载完再发 sculpt（否则远点区块未加载，
+# 服务端线程会在区块加载/树的索引扫描上阻塞，sculpt RPC 30s 超时）。
+fx_goto() { # x z [y]
+    local wx="$1" wz="$2" wy="${3:-$(vhh_to_y 320)}"
+    tp "$wx" "$wy" "$wz" 180 90
+    sleep 6
+    wait_server_idle || return 1
+}
+
 # 进入新世界 + 沙盘维度 + 冻结天气时间。
 fx_enter_world() { # 世界名 种子
     local world="$1" seed="$2"
