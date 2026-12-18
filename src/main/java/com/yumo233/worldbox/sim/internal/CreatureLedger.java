@@ -328,7 +328,7 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         long day = sim.day();
         if (day != lastRespawnDay) {
             lastRespawnDay = day;
-          public   dailyRespawn(sim, respawnPerDay, rosterCap, day);
+            dailyRespawn(sim, respawnPerDay, rosterCap, day);
         }
         raidTick(sim, day);
 
