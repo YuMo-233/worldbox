@@ -47,14 +47,21 @@ import net.neoforged.api.distmarker.OnlyIn;
 public final class BlockAverageColors {
     private BlockAverageColors() {}
 
-    /** 地形代表方块，下标同 {@link TerrainPalette} 的色号（SEABED..SNOW）。 */
+    /**
+     * 地形代表方块，下标同 {@link TerrainPalette} 的色号（SEABED..SNOW）。
+     *
+     * <p>雪档用<b>雪块</b>贴图，不用冰块：手写基色表 {@code VoxelBaseColors} 取冰块地图色，是为了在
+     * 「地图色方向」上把雪和石头分开；换成贴图平均色后这条理由不成立 —— 冰贴图平均色是
+     * (146,184,254)（冰蓝，蓝减绿 +59），远景雪顶整片跟水面同色系，pixel-bands 判据第 3 节的
+     * 固定水色线（蓝减绿 25）会把雪顶判成水。雪块贴图平均色 (249,254,254) 是近白（蓝减绿 0）。</p>
+     */
     private static final Block[] TOP_BLOCKS = {
             Blocks.CLAY,        // SEABED
             Blocks.SAND,        // SAND
             Blocks.GRASS_BLOCK, // GRASS
             Blocks.OAK_LEAVES,  // FOREST
             Blocks.STONE,       // ROCK
-            Blocks.ICE,         // SNOW
+            Blocks.SNOW_BLOCK,  // SNOW
     };
 
     /** 原版默认水色（{@code OverworldBiomes.NORMAL_WATER_COLOR = 0x3F76E4}），水没有可用的 BlockColors 条目时用它。 */
