@@ -5,7 +5,7 @@
 Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划的新事件与两条新成就、以及非 god 的 `settle` / 含 `settle` 的 `plan` 拒绝测试。
 
 - 分支：`item403-phase5`，PR [#250](https://github.com/YuMo-233/worldbox/pull/250)（保持 **OPEN**，未合并）。
- - 代码与合并提交：`1fe65362`（合入 `origin/master` 的 `0fd257c2` S9 收口与 `4dc3fc9d` Item 412；此前含场景修复 `b84ded3e`、`4971fbd5`、编译修复 `d5696a85`、初版 `176941d9`）；随后补死锁修复 `3b9bff44`（见下）。
+ - 代码与合并提交：`1fe65362`（合入 `origin/master` 的 `0fd257c2` S9 收口与 `4dc3fc9d` Item 412；此前含场景修复 `b84ded3e`、`4971fbd5`、编译修复 `d5696a85`、初版 `176941d9`）；随后补死锁修复 `3b9bff44`（见下），再合入 `origin/master` Item 409 的 `9d76a32a`（见下）。
  - 云端视觉门禁：run [`50316662937`](https://github.com/YuMo-233/worldbox/actions/runs/50316662937)，head `1fe65362`，结论 **success**；13/13 条断言 PASS，预览截图 132218 字节（合并前 `b84ded3e` 的 run `50311134622` 也为 13/13 通过）。
  - 预览截图（本地产物；`docs/debug_shots/` 按仓库 `.gitignore` 规则不入库）：`docs/debug_shots/cloud-item403/01-area-drag-preview.png`；云端产物在 run `50316662937` 的 artifact 内。
 - CI：最终 head 的三档结果以 PR #250 checks 为准（`build`、`game-test (sandbox=512)`、`game-test (sandbox=1024)`；本报告与截图提交为 docs-only，仍会重新触发同一套 CI）。
@@ -52,6 +52,11 @@ Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划�
 - 云端线程栈显示 Server 线程停在 `SandboxTreeIndex.isLeafAt` → `Level.getChunk` → `ServerChunkCache.getChunk` → `waitForTasks`：邻区块 `hasChunk` 为真但尚未升到 FULL 时，同步 `getChunk` 会等主线程生成，反过来卡死服务器线程。
 - 修复 `SandboxTreeIndex`：`processPending`、`refreshIndexedNeighbors`、`isLeafAt` 改用 `level.getChunkSource().getChunkNow(...)` 只读已加载 FULL 区块，不再触发同步加载；提交 `3b9bff44`。
 - 修复后会重新跑最终 head 的 `visual.yml` 与 `Build & GameTest` 三档；最终 head 与逐档读数见 PR #250 checks / 交付说明。
+
+### 7. 再次同步 master 的 Item 409
+
+- master 的 Item 409（`0e2356b5`）在 `SandboxInputHandler.onKey` 与圈选 Esc 取消同位置冲突；按双方保留解决：先处理 `Esc` 取消圈选并 `reset()`，再走 master 的 `P` 切换上帝面板固定焦点与 `Enter/KP_Enter/Space` 激活逻辑。
+- 合并提交 `9d76a32a`；合并后视觉门禁与三档 CI 在最终 head 重跑，结果见交付说明 / PR #250 checks。
 
 ## 残余缺口
 
