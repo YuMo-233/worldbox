@@ -77,6 +77,37 @@ public final class SandboxSim implements SimView, SimControl {
     public double foodYieldAt(int x, int z) { return config.terrain().foodYield(x, z); }
     @Override public long day() { return this.state.day; }
     @Override public int size() { return config.size(); }
+
+    // ---------------------------------------------------------------- 世界域（海洋外扩）
+
+    /**
+     * 世界域下界（含，方块坐标）：棋盘中心 - 棋盘边长。
+     *
+     * <p>与 {@code sandbox.SandboxParams#worldMinBlock(int)} 同一公式（sim 不许 import sandbox，
+     * 由跨包单测锁死两处一致）。世界域边长是棋盘的 2 倍、中心不动，棋盘外那一圈是海洋。</p>
+     */
+    public static int worldMinBlock(int size) {
+        return size / 2 - size;
+    }
+
+    /** 世界域上界（不含，方块坐标）：棋盘中心 + 棋盘边长。 */
+    public static int worldMaxBlock(int size) {
+        return size / 2 + size;
+    }
+
+    /** 世界域边长（方块）= 2 × 棋盘边长。 */
+    public static int worldSize(int size) {
+        return size * 2;
+    }
+
+    /** 本盘的世界域下界（含，方块坐标）。 */
+    public int worldMinBlock() { return worldMinBlock(config.size()); }
+
+    /** 本盘的世界域上界（不含，方块坐标）。 */
+    public int worldMaxBlock() { return worldMaxBlock(config.size()); }
+
+    /** 本盘的世界域边长（方块）。 */
+    public int worldSize() { return worldSize(config.size()); }
     @Override public int speed() { return this.state.speed; }
     @Override public Collection<City> cities() { return Collections.unmodifiableCollection(this.state.cities.values()); }
     @Override public Collection<Army> armies() { return Collections.unmodifiableCollection(this.state.armies.values()); }
