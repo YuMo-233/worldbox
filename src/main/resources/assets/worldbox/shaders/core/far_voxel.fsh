@@ -6,6 +6,11 @@ in vec4 vColor;
 in vec3 vWorld;
 in float vOcean;
 
+// Item 428：光影下海面只当远景 LOD —— 区块渲染距离以内整块挖掉（真水方块在那儿），
+// 往外按屏幕抖动淡入；OceanInnerEnd <= 0 表示不挖（非光影的老行为，逐像素不变）。
+uniform float OceanInnerStart;
+uniform float OceanInnerEnd;
+
 uniform vec2 CameraXZ;
 uniform float OceanFadeStart;
 uniform float OceanFadeEnd;
@@ -39,6 +44,12 @@ void main() {
         float t = (d - OceanFadeStart) / max(OceanFadeEnd - OceanFadeStart, 1.0);
         if (t > dither(gl_FragCoord.xy)) {
             discard;
+        }
+        if (OceanInnerEnd > 0.0) {
+            float k = (d - OceanInnerStart) / max(OceanInnerEnd - OceanInnerStart, 1.0);
+            if (k < dither(gl_FragCoord.xy + 17.0)) {
+                discard;
+            }
         }
     }
     // Item 384 Phase A：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。

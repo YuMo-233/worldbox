@@ -12,6 +12,8 @@
     { "name": "SinkDepth", "type": "float", "count": 1, "values": [0.15] },
     { "name": "OceanFadeStart", "type": "float", "count": 1, "values": [1200.0] },
     { "name": "OceanFadeEnd", "type": "float", "count": 1, "values": [1900.0] },
+    { "name": "OceanInnerStart", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "OceanInnerEnd", "type": "float", "count": 1, "values": [0.0] },
     { "name": "BoardSize", "type": "float", "count": 1, "values": [1024.0] },
     { "name": "SeaLevel", "type": "float", "count": 1, "values": [66.0] },
     { "name": "Time", "type": "float", "count": 1, "values": [0.0] },

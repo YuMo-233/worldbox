@@ -89,6 +89,8 @@ public final class FarTerrainClient {
     private static MeshUploader.MeshHandle oceanHandle;
     /** Item 428：光影下单独用的海面环几何——水面恰好压在 seaLevel（原版水体顶面），好和真水方块同高。 */
     private static MeshUploader.MeshHandle irisOceanHandle;
+    /** 光影下「画了远景海面 LOD」这条日志只打一次。 */
+    private static long irisDrawLogAt;
 
     /** 建网格的请求序号，避免旧请求覆盖新结果。 */
     private static volatile int buildRequest;
@@ -570,6 +572,13 @@ public final class FarTerrainClient {
             // 万一深度精度打平也是地形赢，海盖不住棋盘。
             MeshUploader.MeshHandle oceanToDraw = IrisCompat.active() ? irisOceanHandle : oceanHandle;
             if (withOcean && oceanToDraw != null) {
+                if (IrisCompat.active() && irisDrawLogAt == 0L) {
+                    irisDrawLogAt = System.nanoTime();
+                    LOGGER.info("[worldbox] 光影下画远景海面 LOD：面数={} 水面 y={} 原版水体顶面 y={} 高度差={}",
+                            oceanToDraw.quadCount(), OceanPlane.height(SandboxParams.SEA_LEVEL, 0.0f),
+                            (float) SandboxParams.SEA_LEVEL,
+                            Math.abs(OceanPlane.height(SandboxParams.SEA_LEVEL, 0.0f) - SandboxParams.SEA_LEVEL));
+                }
                 UPLOADER.draw(oceanToDraw, modelView, wide, shader);
             }
             if (withTerrain) {
@@ -604,11 +613,15 @@ public final class FarTerrainClient {
         shader.safeGetUniform("SinkDepth").set(view.sinkDepth());
         float far = farPlane(ready == null ? 1024 : ready.size());
         if (IrisCompat.active()) {
-            // 光影下近景是原版水方块，只加载到区块渲染距离为止；LOD 海环就从那儿开始淡入，
-            // 淡入起点压在渲染距离上，避免和海面方块叠在同一高度上打 z 架，也把接缝藏进淡入带。
-            shader.safeGetUniform("OceanFadeStart").set(radius * 0.95f);
-            shader.safeGetUniform("OceanFadeEnd").set(radius * 1.35f);
+            // 光影下近景是原版水方块，只加载到区块渲染距离为止：LOD 海环在渲染距离之内整块挖掉，
+            // 从那儿往外才是 LOD；挖掉的边界上按屏幕抖动淡入，接缝藏进淡入带。
+            shader.safeGetUniform("OceanInnerStart").set(radius * 0.90f);
+            shader.safeGetUniform("OceanInnerEnd").set(radius * 1.25f);
+            shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
+            shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         } else {
+            shader.safeGetUniform("OceanInnerStart").set(0.0f);
+            shader.safeGetUniform("OceanInnerEnd").set(0.0f);
             shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
             shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
         }

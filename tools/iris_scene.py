@@ -273,9 +273,10 @@ def main():
     shot_names["sea"] = frame_stats(sea_path)
     log("海面图 %s（%d bytes）%s", sea_path, sea_bytes, shot_names["sea"])
 
-    # Item 428：海平面高度平视出去，看棋盘外远景海面 LOD（超出区块渲染距离那段）。
-    tp(CENTER_X, 190.0, CENTER_Z, 90.0, 14.0)
-    time.sleep(12.0)
+    # Item 428：站到世界域之外（世界域最远 1536，这里 2112）俯视海面——这块没有任何真水方块，
+    # 只有自绘 LOD 海面环；光影下能看到水 = LOD 没被 Iris 遮罩。
+    tp(CENTER_X + 1600.0, 200.0, CENTER_Z, 90.0, 10.0)
+    time.sleep(14.0)
     far_path = os.path.join(SHOT_DIR, "iris-far.png")
     far_bytes = shot_to(far_path)
     shot_names["far"] = frame_stats(far_path)
