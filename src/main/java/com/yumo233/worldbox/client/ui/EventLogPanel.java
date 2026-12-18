@@ -1127,8 +1127,9 @@ public final class EventLogPanel {
         }
         resizing = false;
         savePosition();
-        WorldBoxMod.LOGGER.info("[eventlog-resize] 结束 行数={} 高度={}",
-                customRows, Double.isNaN(appliedHeight) ? "default" : Math.round(appliedHeight));
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 结束 行数={} 高度={} DIAG avail={} startH={} startY={} rowH={} chrome={}",
+                customRows, Double.isNaN(appliedHeight) ? "default" : Math.round(appliedHeight),
+                (int) resizeAvail, (int) resizeStartHeight, (int) resizeStartY, resizeRowHeight, resizeChrome);
         return true;
     }
 
@@ -1213,6 +1214,7 @@ public final class EventLogPanel {
         double chrome = measureChrome(rect, currentPadding());
         int clamped = Math.max(EventLogDrag.MIN_ROWS,
                 Math.min(rows, EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome)));
+        double diagMaxRows = EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome);
         customRows = clamped;
         double height = EventLogDrag.snapHeight(EventLogDrag.heightForRows(clamped, rowHeight, chrome),
                 view[1] - rect.y, rowHeight, chrome);
@@ -1220,7 +1222,9 @@ public final class EventLogPanel {
         customHeight = height;
         applyHeight(log, height);
         savePosition();
-        WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 行数={} 实际={} 高度={}", rows, customRows, height);
+        WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 行数={} 实际={} 高度={} DIAG view={} rectY={} cap={} maxRows={} chrome={}",
+                rows, customRows, height, (int) view[0] + "x" + (int) view[1], (int) rect.y,
+                EventLogDrag.maxHeight(view[1] - rect.y, rowHeight, chrome), diagMaxRows, chrome);
         Element.DOMRect after = rootBox();
         return String.format(Locale.ROOT, "logresize hit 行数=%d 框前=%s 框后=%s 存=%s",
                 customRows, rectText(before), rectText(after), positionText());
