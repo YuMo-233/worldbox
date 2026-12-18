@@ -4,23 +4,38 @@
 #   四个阶段：era1 暗暖羊皮纸 / era2 亮暖 / era3 亮黄 / era4 暗冷；纹理 = SVG feTurbulence 噪点。
 # 固定 guiScale=1（逻辑 854×480）。$1 = 语言（默认 zh_cn，本场景不读文字、命令回执是代码侧串）。
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# three-cities.sh 内部会重赋值 HERE（=worldbox 目录），这里用独立变量，避免库覆盖后路径拼错。
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # three-cities.sh 当库用：内部连带 source lib.sh（HTTP 客户端 / vb_shot）与 lang.sh，
 # 并按 $1 在库内解析语言；同时提供 srv / cli / wait_in_sandbox 等。
 trap 'echo "【场景中断】第 ${LINENO} 行：${BASH_COMMAND}" >&2' ERR
-VB_SCENE_LIB_ONLY=1 . "$HERE/../three-cities.sh"
+VB_SCENE_LIB_ONLY=1 . "$SCRIPT_DIR/../three-cities.sh"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-item372-parchment}"
 OUT="${VB_SHOT_DIR:-docs/debug_shots/item372-parchment}"
 BUILD_DIR="${VB_OUT_DIR:-build}"
 RESULT="$BUILD_DIR/item372-parchment-readings.txt"
-AUI_PY="$HERE/../../../aui_dom.py"
+AUI_PY="$SCRIPT_DIR/../../../aui_dom.py"
 LOG="${VB_RUN_LOG:-build/visual-client.log}"
 READINGS="$RESULT"
 mkdir -p "$OUT" "$BUILD_DIR"
 : > "$READINGS"
+
+# aui_dom 调用统一走这里：stderr 落盘，失败不再被 2>/dev/null 吞掉，读数为空时可直接查日志。
+AUI_ERR_LOG="$BUILD_DIR/item372-parchment-aui_err.log"
+: > "$AUI_ERR_LOG"
+aui_py() {
+  local label="$1"; shift
+  local out rc=0
+  out=$(python3 "$AUI_PY" "$@" 2>>"$AUI_ERR_LOG") || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    printf '[aui_dom:%s] rc=%s 调用: python3 %s %s\n' "$label" "$rc" "$AUI_PY" "$*" | tee -a "$AUI_ERR_LOG" >&2
+    tail -5 "$AUI_ERR_LOG" >&2
+  fi
+  [ -n "$out" ] && printf '%s\n' "$out"
+}
 
 note() { printf "%s\n" "$*" | tee -a "$READINGS"; }
 reading() { note "$*"; }
@@ -41,9 +56,9 @@ srv()    { vb_server_cmd "$1" 2>/dev/null || true; }
 # 只有状态页的 body 挂 wb-era-N；panel/selection/eventlog 等文档的 body 是空类。
 # 裸 "body" 会命中 Target.list 里第一个活动文档、读错，用阶段类列表把选择器钉死到状态页 body。
 ERA_SEL="body.wb-era-1,body.wb-era-2,body.wb-era-3,body.wb-era-4"
-body_class() { python3 "$AUI_PY" attrs "$ERA_SEL" | grep "^class=" | head -1; }
+body_class() { aui_py body_class attrs "$ERA_SEL" | grep "^class=" | head -1; }
 # 从计算样式 cssText 里取一条属性值（color / background-color / --wb-parchment-base 等）。
-css_field() { python3 "$AUI_PY" css "$1" 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *$2 *: *//p" | head -1; }
+css_field() { aui_py css_field css "$1" | tr ";{}" "\n\n\n" | sed -n "s/^ *$2 *: *//p" | head -1; }
 # 客户端把服务端快照落到 body class 有秒级延迟：轮询等到 wb-era-$1 再返回 0。
 wait_era() {
   local want="$1" sec="${2:-40}" waited=0
@@ -106,12 +121,12 @@ era_of() {
   wait_era "$era" 40 || note "【警】era$era 等到超时，仍拍图"
   sleep 1
   era_class=$(body_class)
-  era_base=$(python3 "$AUI_PY" css "$ERA_SEL" 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *--wb-parchment-base *: *//p" | head -1)
+  era_base=$(aui_py era_base css "$ERA_SEL" | tr ";{}" "\n\n\n" | sed -n "s/^ *--wb-parchment-base *: *//p" | head -1)
   # 自定义属性未必出现在 cssText，退一步读 .wb-status 的计算背景色（即 --wb-parchment-base 解析值）。
   if [ -z "$era_base" ]; then
-    era_base=$(python3 "$AUI_PY" css .wb-status 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *background-color *: *//p" | head -1)
+    era_base=$(aui_py era_base_fallback css .wb-status | tr ";{}" "\n\n\n" | sed -n "s/^ *background-color *: *//p" | head -1)
   fi
-  era_box=$(python3 "$AUI_PY" borderbox .wb-status 2>/dev/null)
+  era_box=$(aui_py era_box borderbox .wb-status)
   # chip 文字/底：纸纹换肤不许弄坏可读性，判据要真色值（场景运行时烤进读数）。
   era_chip_fg=$(css_field .wb-chip color)
   era_chip_bg=$(css_field .wb-chip background-color)
