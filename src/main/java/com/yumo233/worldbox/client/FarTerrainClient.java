@@ -606,7 +606,6 @@ public final class FarTerrainClient {
         if (IrisCompat.active()) {
             // 光影下近景是原版水方块，只加载到区块渲染距离为止；LOD 海环就从那儿开始淡入，
             // 淡入起点压在渲染距离上，避免和海面方块叠在同一高度上打 z 架，也把接缝藏进淡入带。
-            float radius = SeamMask.radiusInBlocks(minecraft.options.getEffectiveRenderDistance());
             shader.safeGetUniform("OceanFadeStart").set(radius * 0.95f);
             shader.safeGetUniform("OceanFadeEnd").set(radius * 1.35f);
         } else {
