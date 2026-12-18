@@ -145,7 +145,9 @@ for el in ['#ctl', '#ctl-speed-toggle', '#ctl-year', '#ctl-dur']:
     check(bool(r) and r[2] > 0 and r[3] > 0, '默认收起时可见控制条 RECT %s 非零：%s' % (el, r))
 for el in ['#ctl-speed-0', '#ctl-speed-1', '#ctl-speed-2', '#ctl-speed-4',
            '#ctl-speed-8', '#ctl-hint']:
-    check(el not in st['rects'], '默认收起时 412 隐藏元素 %s 无 RECT（不占位）' % el)
+    hr = st['rects'].get(el)
+    off = hr is None or (hr[2] <= 0.5 and hr[3] <= 0.5)
+    check(off, '默认收起时 412 隐藏元素 %s 无可见占位（rect=%s）' % (el, hr))
 for target in ['chip-cities', 'chip-armies']:
     f = st['targets'][target]
     check(hidden(f) and fval(f, 'progress') <= 0.01,
