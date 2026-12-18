@@ -22,6 +22,7 @@
         { "name": "AtmosTime", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "DustParticles", "type": "float", "count": 1, "values": [ 0.0 ] },
         { "name": "GodRays", "type": "float", "count": 1, "values": [ 0.0 ] },
-        { "name": "FxTime", "type": "float", "count": 1, "values": [ 0.0 ] }
+        { "name": "FxTime", "type": "float", "count": 1, "values": [ 0.0 ] },
+        { "name": "Probe", "type": "float", "count": 1, "values": [ 0.0 ] }
     ]
 }
