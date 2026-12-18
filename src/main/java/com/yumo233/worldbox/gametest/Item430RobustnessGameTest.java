@@ -213,7 +213,7 @@ public class Item430RobustnessGameTest {
         prepare(server);
         SimControl sim = SimHost.control(server);
 
-        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 4);
+        int[] spot = drySpot(sandbox, SandboxHeightmapSender.map(sandbox));
         int polity = sim.foundPolity("TNT试验国", 0xFF888888);
         sim.foundCityForce(polity, spot[0], spot[1], 20, "TNT城");
         sim.setSpeed(0);
@@ -338,7 +338,26 @@ public class Item430RobustnessGameTest {
         return player;
     }
 
+    private static int[] drySpot(ServerLevel sandbox, SandboxHeightmap map) {
+        int size = SandboxParams.get().size();
+        int minTop = GodTools.minSurfaceY();
+        int maxTop = GodTools.maxSurfaceY();
+        int margin = 6;
+        for (int z = margin; z < size - margin; z += SPOT_STEP) {
+            for (int x = margin; x < size - margin; x += SPOT_STEP) {
+                int base = map.topSolidAt(x, z);
+                if (base < minTop + 12 || base > maxTop - 12) continue;
+                if (solidDry(sandbox, x, z, base)) return new int[] {x, z};
+            }
+        }
+        throw new AssertionError("找不到一块干的实心陆地，size=" + size);
+    }
+
     private static int[] flatPad(ServerLevel sandbox, SandboxHeightmap map, int radius) {
+        MinecraftServer server = sandbox.getServer();
+        for (int i = 0; i < 200 && SculptService.pending(server) > 0; i++) {
+            SculptService.flush(server, 1);
+        }
         for (int r = radius; r >= 3; r--) {
             int[] spot = tryFlatPad(sandbox, map, r);
             if (spot != null) {
@@ -362,7 +381,7 @@ public class Item430RobustnessGameTest {
                 SculptService.Submission submission = SculptService.submit(server.createCommandSourceStack(),
                         x, z, radius + 2, SculptPlan.Mode.FLATTEN, 0);
                 if (!submission.ok()) continue;
-                for (int i = 0; i < 64 && SculptService.pending(server) > 0; i++) {
+                for (int i = 0; i < 128 && SculptService.pending(server) > 0; i++) {
                     SculptService.flush(server, 1);
                 }
                 if (flatEnough(sandbox, SandboxHeightmapSender.map(sandbox), x, z, radius, minTop, maxTop)) {
