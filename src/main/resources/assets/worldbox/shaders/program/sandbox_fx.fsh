@@ -117,7 +117,15 @@ void main() {
     float valpha = 0.13 * clamp(Shock, 0.0, 1.0) * vmask;
     c = mix(c, vec3(1.0), valpha);
 
-    c = mix(c, vec3(1.0, 0.0, 1.0), clamp(Probe, 0.0, 1.0));
+    // Probe>1.5：只染左上 1/4 象限（其余保持采样到的原画面，用来验基图不是黑 / 被 Iris 顶掉）；
+    // 0.5<Probe<=1.5：整屏洋红（验后处理 pass 有没有真的画到屏上）。
+    if (Probe > 1.5) {
+        if (uv.x < 0.5 && uv.y > 0.5) {
+            c = vec3(1.0, 0.0, 1.0);
+        }
+    } else if (Probe > 0.5) {
+        c = vec3(1.0, 0.0, 1.0);
+    }
 
     fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

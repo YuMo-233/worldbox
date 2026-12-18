@@ -68,7 +68,7 @@ public final class PostFxLayer {
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
             chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTime", (float) dayTime);
-            chain.setUniform("Probe", probeTint ? 1.0F : 0.0F);
+            chain.setUniform("Probe", probeTint ? 2.0F : 0.0F);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             frames++;
             if (frames == 1 || frames % 120 == 0) {
