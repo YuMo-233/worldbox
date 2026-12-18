@@ -92,7 +92,8 @@ hover_sel() { # <tag> <选择器>
   local tag="$1" sel="$2" c cx cy
   c=$(box_center "$sel") || { note "  【跳过】$tag 悬停 $sel：没量到框"; return 1; }
   set -- $c; cx="$1"; cy="$2"
-  note "  hover $tag $sel@($cx,$cy) => $(cli "/worldbox view ctlhover $cx $cy") "
+  note "  hover $tag $sel@($cx,$cy)"
+  cli "/worldbox view ctlhover $cx $cy" >/dev/null
 }
 
 wait_box() {
