@@ -51,6 +51,15 @@ def marker_mask(img: np.ndarray, cx: float, cy: float, radius: float = 17.0) -> 
     return roi & (~water_mask(img))
 
 
+def top_mask(img: np.ndarray, cx: float, cy: float, seed: np.ndarray,
+             radius: float = 17.0) -> np.ndarray:
+    """只取平台顶面：颜色贴近关图中心点；排除视差拉出来的平台侧面和相邻地形。"""
+    h, w, _ = img.shape
+    X, Y = grid(w, h)
+    roi = ((X - cx) ** 2 + (Y - cy) ** 2) <= radius * radius
+    near = np.abs(img - seed).max(axis=2) <= 10.0
+    return roi & (~water_mask(img)) & near
+
 def centroid(mask: np.ndarray, w: int, h: int):
     n = int(mask.sum())
     if n == 0:
@@ -103,8 +112,9 @@ def main() -> int:
     results: dict[str, dict] = {}
     for tag, wx, wz, dh in MARKERS:
         cx, cy = screen_xy(wx, wz, w, h)
-        c_off, n_off = centroid(marker_mask(off, cx, cy), w, h)
-        c_on, n_on = centroid(marker_mask(on, cx, cy), w, h)
+        seed = off[int(round(cy)), int(round(cx))]
+        c_off, n_off = centroid(top_mask(off, cx, cy, seed), w, h)
+        c_on, n_on = centroid(top_mask(on, cx, cy, seed), w, h)
         if c_off is None or c_on is None:
             check(tag + " 平台可识别", False, "n_off=%d n_on=%d" % (n_off, n_on))
             continue
@@ -138,10 +148,10 @@ def main() -> int:
     else:
         check("视差三断言", False, "平台识别不全")
 
-    # 海面：取 M8 水盆的纯水环带（半径 12~16px），视差关/开应逐像素不变（位移 0px）。
+    # 海面：取 M8 水盆的纯水环带（半径 10~13px，避开平台侧面和盆边），视差关/开应逐像素不变。
     cx, cy = screen_xy(112, 512, w, h)
     X, Y = grid(w, h)
-    ring = ((X - cx) ** 2 + (Y - cy) ** 2 >= 12.0 ** 2) & ((X - cx) ** 2 + (Y - cy) ** 2 <= 16.0 ** 2)
+    ring = ((X - cx) ** 2 + (Y - cy) ** 2 >= 10.0 ** 2) & ((X - cx) ** 2 + (Y - cy) ** 2 <= 13.0 ** 2)
     sea_mask = ring & water_mask(off)
     n_sea = int(sea_mask.sum())
     if n_sea >= 100:
