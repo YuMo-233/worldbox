@@ -168,6 +168,9 @@ fx_enter_world() { # 世界名 种子
     sleep 5
     wait_in_sandbox || true
     check_in_sandbox
+    # 沙盘模拟默认 1 倍速在跑：不按住的话场景布置这几分钟里城市会长大、把刚捏好的水盆地坪重铺掉，
+    # 还会每 5 秒发一次高度图把 sculpt 的 seq 等待搅乱。开场就钉在 0 倍速（暂停）。
+    srv '/worldbox sim speed 0'
     srv '/gamemode spectator Dev'
     srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
     srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
@@ -179,13 +182,21 @@ fx_enter_world() { # 世界名 种子
 }
 
 fx_ui_hide() {
-    srv '/worldbox ui hud off'
-    srv '/worldbox ui panel off'
+    # 用 execute as Dev 让命令源是实际拍摄的玩家：控制台直接发 ui hud off 只改到空玩家那份设置，
+    # 画面上的 HUD/名牌/疆域还留着，门禁取样会被界面文字污染。
+    srv '/execute as Dev run worldbox ui hud off'
+    srv '/execute as Dev run worldbox ui panel off'
+    srv '/execute as Dev run worldbox ui labels off'
+    srv '/execute as Dev run worldbox ui territory off'
+    srv '/execute as Dev run worldbox ui armies off'
     sleep 12
 }
 
 fx_ui_show() {
-    srv '/worldbox ui hud on'
-    srv '/worldbox ui panel on'
+    srv '/execute as Dev run worldbox ui hud on'
+    srv '/execute as Dev run worldbox ui panel on'
+    srv '/execute as Dev run worldbox ui labels on'
+    srv '/execute as Dev run worldbox ui territory on'
+    srv '/execute as Dev run worldbox ui armies on'
     sleep 2
 }
