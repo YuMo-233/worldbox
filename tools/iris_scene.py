@@ -265,7 +265,7 @@ def main():
     log("近景图 %s（%d bytes）%s", near_path, near_bytes, shot_names["near"])
 
     # Item 428 探针：站到棋盘外的海环上方朝棋盘看，留一张「沙盘海面在光影下的样子」。
-    tp(CENTER_X + 276.0, 120.0, CENTER_Z, 90.0, 60.0)
+    tp(CENTER_X + 560.0, 140.0, CENTER_Z, 90.0, 55.0)
     time.sleep(8.0)
     sea_path = os.path.join(SHOT_DIR, "iris-sea.png")
     sea_bytes = shot_to(sea_path)
