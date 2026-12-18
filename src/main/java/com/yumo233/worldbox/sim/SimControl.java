@@ -573,10 +573,12 @@ public interface SimControl extends SimView {
                 new com.yumo233.worldbox.sim.internal.behaviour.BehaviourCooldowns();
         /** 寻路网格：棋盘 [0, size) 之外是世界域的海洋（水体）→ 不可通行（{@code SimPathGrid.boardDomain}）。 */
         private final com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid pathGrid;
+        private final int boardSize;
         private final com.yumo233.worldbox.sim.internal.behaviour.IdleMotion idle;
 
         public ResidentBrain(int moveIntervalMin, int moveIntervalMax, int moveMaxDistance,
                              int turnIntervalMin, int turnIntervalMax, int boardSize) {
+            this.boardSize = boardSize;
             this.pathGrid = com.yumo233.worldbox.sim.internal.behaviour.SimPathGrid.boardDomain(boardSize);
             this.idle = com.yumo233.worldbox.sim.internal.behaviour.IdleMotion.fromConfig(
                     moveIntervalMin, moveIntervalMax, moveMaxDistance, turnIntervalMin, turnIntervalMax);
