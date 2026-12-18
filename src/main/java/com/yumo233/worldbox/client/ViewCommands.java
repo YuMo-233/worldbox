@@ -189,6 +189,24 @@ public final class ViewCommands {
                                         .executes(context -> godTap(context.getSource(),
                                                 IntegerArgumentType.getInteger(context, "x"),
                                                 IntegerArgumentType.getInteger(context, "y"))))))
+                // Item 409：底部收纳条调试口 —— 固定钮开关（旧场景兼容 / 门禁）、减少动效开关、停靠读数。
+                .then(Commands.literal("godpin")
+                        .then(Commands.literal("on")
+                                .executes(context -> godPin(context.getSource(), true)))
+                        .then(Commands.literal("off")
+                                .executes(context -> godPin(context.getSource(), false))))
+                .then(Commands.literal("godmotion")
+                        .then(Commands.literal("on")
+                                .executes(context -> godMotion(context.getSource(), true)))
+                        .then(Commands.literal("off")
+                                .executes(context -> godMotion(context.getSource(), false))))
+                .then(Commands.literal("goddock")
+                        .executes(context -> godDockStatus(context.getSource())))
+                // Item 409：键盘焦点链路的可注入入口（键 P / Enter / 空格调的是同两个方法）。
+                .then(Commands.literal("godfocus")
+                        .executes(context -> godFocus(context.getSource())))
+                .then(Commands.literal("godfocusact")
+                        .executes(context -> godFocusActivate(context.getSource())))
                 // Item 104 战争可视化只读诊断（G168–G172 取证用）
                 .then(Commands.literal("war")
                         .executes(context -> war(context.getSource()))
@@ -424,6 +442,50 @@ public final class ViewCommands {
     private static int godTap(CommandSourceStack source, int x, int y) {
         boolean hit = com.yumo233.worldbox.client.ui.GodPanel.tap(x, y);
         String line = "上帝点按 点=" + x + "," + y + " 命中=" + (hit ? 1 : 0);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godpin on|off}：钉住 / 解除固定（旧视觉门禁兼容用）。 */
+    private static int godPin(CommandSourceStack source, boolean pinned) {
+        com.yumo233.worldbox.client.ui.GodPanel.setDockPinned(pinned);
+        String line = "上帝停靠 固定=" + (pinned ? 1 : 0);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godmotion on|off}：减少动效开关（off = 状态瞬切）。 */
+    private static int godMotion(CommandSourceStack source, boolean enabled) {
+        com.yumo233.worldbox.client.ui.GodPanel.setDockMotion(enabled);
+        String line = "上帝停靠 动效=" + (enabled ? "开" : "关");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view goddock}：停靠状态读数（州门禁读这一行）。 */
+    private static int godDockStatus(CommandSourceStack source) {
+        String line = com.yumo233.worldbox.client.ui.GodPanel.dockDebug();
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godfocus}：等价按一次 P（打开/关闭固定钮键盘焦点）。 */
+    private static int godFocus(CommandSourceStack source) {
+        boolean changed = com.yumo233.worldbox.client.ui.GodPanel.toggleDockFocus();
+        String line = "上帝停靠 焦点切换=" + (changed ? 1 : 0);
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view godfocusact}：等价在固定钮焦点上按 Enter / 空格。 */
+    private static int godFocusActivate(CommandSourceStack source) {
+        boolean changed = com.yumo233.worldbox.client.ui.GodPanel.dockFocusActivate();
+        String line = "上帝停靠 焦点激活=" + (changed ? 1 : 0);
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

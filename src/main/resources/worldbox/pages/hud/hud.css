@@ -479,6 +479,40 @@ body.wb-body {
     pointer-events: none;
 }
 
+/* Item 409：上帝面板底部收纳条（默认收起时唯一可见的东西）。
+   128×24 与 GodDock.STRIP_WIDTH / STRIP_HEIGHT 一一对应；正文 13px（§8 正文下限）、
+   surface 底 + text-primary 字对比 8.15:1；不吃鼠标事件，hover 判定在 Java 里按几何算。 */
+.wb-god-strip {
+    position: fixed;
+    box-sizing: border-box;
+    width: 128px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--wb-space-1);
+    padding: 0 var(--wb-space-2);
+    background: var(--wb-color-bg-surface);
+    color: var(--wb-color-text-primary);
+    border: 1px solid var(--wb-color-text-tertiary);
+    border-radius: var(--wb-radius-sm);
+    box-shadow: var(--wb-shadow-raised);
+    font-size: var(--wb-font-body);
+    line-height: var(--wb-lh-tight);
+    white-space: nowrap;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.wb-god-strip-grip {
+    color: var(--wb-color-accent-primary);
+    font-weight: 600;
+}
+
+.wb-god-strip.wb-hidden {
+    display: none;
+}
+
 /* 工单 place-confirm-fix A + item 138 断词：文字必须在框内**按词**换行。基类 .wb-hint 是 nowrap + 省略号，
    一行装不下就会溢出底框（实拍 look-02 / look-04 就是这个）。
    AUI 1.3.2 怎么断行（查的是 style/Text.java，别只看 CSS 猜）：
@@ -1285,7 +1319,8 @@ body.form-hidden #selpanel {
 .wb-god-cats {
     display: flex;
     flex-direction: row;
-    gap: 4px;
+    /* Item 409：加固定钮后 5 个控件要挤进 196 面板宽（原 4px 缝会溢出），缝收到 2px。 */
+    gap: 2px;
     /* Item 386/G534：分类 tab 条浮在面板正上方（跟 .wb-god-msg 同一做法），不占面板根矩形高度。
        宽度锁死在 196（G509e 要 ≤200）、两行最小 24+28=52 压不进 48 的 20% 红线，
        让 tab 条出流后根矩形只剩能力格 + 工具那一行：28 + 上下内边距 4 + 边框 2 = 34px（占比 0.14）。 */
@@ -1297,10 +1332,10 @@ body.form-hidden #selpanel {
 
 .wb-god-cat {
     box-sizing: border-box;
-    /* Item 351：40×12 → 44×24。分类 tab 是可点的，12 高只有点击下限的一半；
-       字号 9 → 13（正文下限），底从黑改成 surface，字的对比 8.15:1。 */
-    min-width: 44px;
-    padding: 0 var(--wb-space-2);
+    /* Item 351：12 高 → 24（点击下限）；Item 409：44 → 36 给固定钮腾位，内边距收到 4，
+       两字中文仍正好放下，字号 13（正文下限），surface 底 + 11.2:1 对比。 */
+    min-width: 36px;
+    padding: 0 var(--wb-space-1);
     height: 24px;
     display: flex;
     align-items: center;
@@ -1321,6 +1356,25 @@ body.form-hidden #selpanel {
     color: var(--wb-color-bg-raised);
     background: var(--wb-color-accent-primary);
     border-color: var(--wb-color-accent-primary);
+    font-weight: 600;
+}
+
+/* Item 409：固定钮（文字按钮，≥24×24 点击目标；状态靠文案「钉住/已钉」区分，不只靠颜色）。 */
+.wb-god-pin {
+    min-width: 28px;
+    padding: 0 2px;
+}
+.wb-god-pin.wb-on {
+    color: var(--wb-color-accent-success);
+    border-color: var(--wb-color-accent-success);
+    font-weight: 600;
+}
+/* 键盘聚焦（§6）：2px accent-primary 焦点环，只描边不改底色。用 Java 加的类名而不是 :focus，
+   AUI 1.3.2 不保证伪类。outline 不被支持时还有同色 2px 边框兜底。 */
+.wb-god-pin.wb-god-focus {
+    outline: var(--wb-focus-ring);
+    outline-offset: 1px;
+    border: 2px solid var(--wb-color-accent-primary);
     font-weight: 600;
 }
 
@@ -1738,7 +1792,11 @@ body.form-hidden #selpanel {
 
 /* 分类 tab 的 44px 最小宽 × 4 + 间距 = 188，比 178 内容宽多 10px；降到 40px 正好 172。 */
 .wb-god-detail .wb-god-cat {
-    min-width: 40px;
+    min-width: 34px;
+    padding: 0 2px;
+}
+.wb-god-detail .wb-god-pin {
+    min-width: 28px;
     padding: 0 2px;
 }
 

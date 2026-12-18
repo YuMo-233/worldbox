@@ -196,6 +196,8 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
   enter_sandbox "$world"
   sleep 5
   cli '/worldbox view force overview' >/dev/null 2>&1 || true
+  # Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+  cli '/worldbox view godpin on' >/dev/null 2>&1 || true
   sleep 3
   select_city || true
   rects
@@ -247,6 +249,8 @@ run_segment() { # <标签> <选项文件绝对路径> <物理W> <物理H> <逻�
   godtap "#god-slot-$SLOT_IDX" 'god.html' slot6 || true
   sleep 1.2
   cli '/worldbox view force overview' >/dev/null 2>&1 || true
+  # Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+  cli '/worldbox view godpin on' >/dev/null 2>&1 || true
   sleep 3
   # 落点候选：先按 HUD 矩形避开取一个空白点（同 god-aim.sh 的取法），再加几个固定候选兜底。
   rects

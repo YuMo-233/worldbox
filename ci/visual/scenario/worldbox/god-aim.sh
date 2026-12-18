@@ -110,6 +110,8 @@ shot_valid warmup.png
 # 别等「视角状态机：强制 overview」——那条是命令回话，不一定落客户端日志。
 echo "== 强制俯瞰段（右键取消的接手套）==" | tee -a "$EVI"
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for _ in $(seq 1 30); do
     client_log | grep -aq '操控 视角段=OVERVIEW' && break
     cli '/worldbox view info' >/dev/null

@@ -791,6 +791,8 @@ echo "== 断言 A：有权限时面板常驻显示（分类 + 能力按钮都在
 # 口子是客户端的 `/worldbox view force overview`（`view overview` 那个简写不存在，走 clientcommand 会回 unknown_command）。
 # C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
@@ -802,6 +804,8 @@ note "  A 段前视角段：$(god_info | grep -oE '视角段=[A-Z]+' | head -1)"
 srv '/worldbox game rule godToolsEnabled false'
 # C 段要走「面板上的分类 → 放火按钮」这条俯瞰段路径，所以再切回俯瞰段
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
@@ -957,6 +961,8 @@ srv '/op Alex'
 sleep 1
 
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
@@ -1145,6 +1151,8 @@ echo "== 断言 E：俯瞰段悬停能力格，报出它的名字 =="
 # 悬停靠 `/worldbox view godhover <x> <y>` 注入：Xvfb 里真鼠标是冻的，靠它永远悬停不上。
 # 坐标用命中框日志里的 cx=/cy=（GUI 逻辑像素），走的是产品同一条 SetupHitTest.hit 判定。
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for i in $(seq 1 20); do
   client_log | tail -n 200 | grep -aq '视角段=OVERVIEW' && break
   sleep 1
@@ -1569,6 +1577,8 @@ overview_ready() { # 等客户端真的切到俯瞰段，并等切完的 300 ms 
   before=$(client_log | grep -ac '视角状态机：强制 overview' || true)
   [ -n "$before" ] || before=0
   cli '/worldbox view force overview' >/dev/null
+  # Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+  cli '/worldbox view godpin on' >/dev/null
   while [ "$i" -lt 30 ]; do
     after=$(client_log | grep -ac '视角状态机：强制 overview' || true)
     [ -n "$after" ] || after=0

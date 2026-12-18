@@ -132,6 +132,32 @@ public final class GodPanel {
     /** 上一次写进内联样式的落点键（视口 + 面板尺寸 + LLM 面板矩形），没变就不写、不重排。 */
     private static String placementKey = "";
 
+    /** Item 409：底部收纳条状态（几何/动异常数全在 {@link GodDock}）。 */
+    private static boolean dockEnabled;
+    private static boolean dockPinned;
+    private static boolean dockFocus;
+    private static boolean dockDismissedHover;
+    private static boolean dockMotion = !systemReduceMotion();
+    private static double dockProgress;
+    private static boolean dockInitialized;
+    private static boolean dockTargetOpen;
+    private static boolean dockAnimating;
+    private static double dockAnimFrom;
+    private static long dockAnimStartMs;
+    private static int dockAnimDurationMs;
+    private static String dockAnimReason = "";
+    private static long dockApproachUntilMs;
+    private static boolean dockPredictLogged;
+    private static boolean dockPointerValid;
+    private static boolean dockPointerProbe;
+    private static double dockPointerX;
+    private static double dockPointerY;
+    private static double dockPointerVx;
+    private static double dockPointerVy;
+    private static long dockPointerMs;
+    private static String pinDump = "";
+    private static String dockStateDump = "";
+
     /**
      * Item 363：背包上的详细面板上一帧是不是画着（变了才打一行日志 / 重排命中框）。
      * 三处形态的选中能力只有一份，事实源在 {@link GodSelection}，这里不存第二份。
@@ -235,6 +261,11 @@ public final class GodPanel {
         // Item 295：折叠开关（小屏四块挤一起时先把分类 + 能力格收起来，只留设置栏与回话）
         if (id.equals("god-collapse")) {
             toggleCollapsed();
+            return true;
+        }
+        // Item 409：固定钮（钉住 / 解除固定）；点的时候命中框按实际落位算，门禁用 godtap 走同一条路。
+        if (id.equals("god-pin")) {
+            togglePin("tap");
             return true;
         }
         lastActionId = id;
@@ -532,7 +563,11 @@ public final class GodPanel {
         boxesDump = "";
         hoverId = "";
         setStyle(root, "left", String.format(Locale.ROOT, "%.1fpx", placed.x()));
-        setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", viewportHeight - placed.bottom()));
+        double drawBottom = viewportHeight - placed.bottom();
+        if (godActions && fullPanel() && !isInventoryOverlay(Minecraft.getInstance())) {
+            drawBottom = GodDock.bottomOffset(drawBottom, dockProgress, placed.h());
+        }
+        setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", drawBottom));
     }
 
     private static void setStyle(Element element, String property, String value) {
@@ -565,6 +600,7 @@ public final class GodPanel {
         inventoryPanelShown = false;
         NAME_BAR.clear();
         probeTicks = 0;
+        resetDockState();
         // 回话不在这清：玩家可能马上又进沙盘，上一句没读完不该凭空消失
     }
 
@@ -607,6 +643,7 @@ public final class GodPanel {
             boxesDump = "";
             // 内联样式也在新 DOM 上：键必须重算，否则这一帧会跳过写入、面板停在 CSS 默认落点
             placementKey = "";
+            resetDockState();
         }
         Element root = doc.getElementById("god");
         if (root != null) {
@@ -697,6 +734,10 @@ public final class GodPanel {
         }
         // Item 295：回话行只跟「有没有上帝权限」走，不跟「是不是完整面板」走（近景也要看得见）。
         setHidden(doc.getElementById("god-msg"), !godActions);
+        // Item 409：小条只在完整上帝面板 & 上帝段里由 updateDock 控制显隐；其余形态先藏掉。
+        if (!godActions || !full) {
+            setHidden(doc.getElementById("god-strip"), true);
+        }
     }
 
     /**
@@ -1089,7 +1130,9 @@ public final class GodPanel {
         double dy = 0.0;
         if (lastPlaced != null && rootRect != null) {
             dx = lastPlaced.x() - rootRect.x;
-            dy = lastPlaced.y() - rootRect.y;
+            boolean dockNow = godActions && full && !isInventoryOverlay(Minecraft.getInstance());
+            double shift = dockNow ? GodDock.dockShift(dockProgress, lastPlaced.h()) : 0.0;
+            dy = lastPlaced.y() + shift - rootRect.y;
         }
         // 显示设置栏（Item 249）：图层三选一 + 名牌 / HUD 开关，对所有人可点，
         // 跟 godActions 无关；图例只是读数，不给命中框。Item 386：上帝段里收进次级层，
@@ -1106,6 +1149,7 @@ public final class GodPanel {
         if (godActions && full) {
             addBox("god-collapse", doc.getElementById("god-collapse"), dx, dy);
             addBox("god-settings-toggle", doc.getElementById("god-settings-toggle"), dx, dy);
+            addBox("god-pin", doc.getElementById("god-pin"), dx, dy);
         }
         if (!godActions) {
             // 没上帝权限：上帝段的节点还挂在 DOM 上但全挂了 wb-hidden，addBox 自己会跳过；
@@ -1358,6 +1402,315 @@ public final class GodPanel {
         probeY = guiY;
         probeTicks = PROBE_TTL;
         return attached;
+    }
+
+    // ---------------------------------------------------------------- Item 409：底部收纳条 / 动效 / 键盘
+
+    private static boolean systemReduceMotion() {
+        String env = System.getenv("WORLDBOX_REDUCE_MOTION");
+        if (env != null && (env.equals("1") || env.equalsIgnoreCase("true") || env.equalsIgnoreCase("on"))) {
+            return true;
+        }
+        return Boolean.getBoolean("worldbox.reduceMotion");
+    }
+
+    private static void resetDockState() {
+        dockEnabled = false;
+        dockPinned = false;
+        dockFocus = false;
+        dockDismissedHover = false;
+        dockProgress = 0.0;
+        dockInitialized = false;
+        dockTargetOpen = false;
+        dockAnimating = false;
+        dockAnimFrom = 0.0;
+        dockAnimStartMs = 0L;
+        dockAnimDurationMs = 0;
+        dockAnimReason = "";
+        dockApproachUntilMs = 0L;
+        dockPredictLogged = false;
+        dockPointerValid = false;
+        dockPointerProbe = false;
+        dockPointerX = 0.0;
+        dockPointerY = 0.0;
+        dockPointerVx = 0.0;
+        dockPointerVy = 0.0;
+        dockPointerMs = 0L;
+        pinDump = "";
+        dockStateDump = "";
+    }
+
+    /** 每帧由 {@code SandboxInputHandler.onRenderFramePre} 调：指针采样 + 速度/方向预判 + 弹出/收回动效。 */
+    public static void frame(Minecraft minecraft) {
+        if (!attached || doc == null || !doc.isActive()) {
+            return;
+        }
+        if (doc.getRefreshGeneration() != generation) {
+            return;
+        }
+        boolean dockNow = godActions && fullPanel() && !isInventoryOverlay(minecraft);
+        updateDock(minecraft, dockNow);
+    }
+
+    private static void updateDock(Minecraft minecraft, boolean dockNow) {
+        Element root = doc.getElementById("god");
+        Element strip = doc.getElementById("god-strip");
+        if (root == null) {
+            return;
+        }
+        long now = System.nanoTime() / 1_000_000L;
+        if (!dockNow) {
+            if (dockEnabled) {
+                dockEnabled = false;
+                LOGGER.info("[worldbox] [god-dock] state=normal reason=undocked");
+            }
+            dockProgress = 1.0;
+            dockAnimating = false;
+            dockInitialized = false;
+            dockTargetOpen = false;
+            dockFocus = false;
+            dockDismissedHover = false;
+            dockApproachUntilMs = 0L;
+            dockPredictLogged = false;
+            setHidden(strip, true);
+            setHidden(doc.getElementById("god-tip"), true);
+            refreshPinElement();
+            applyDockShift(root);
+            return;
+        }
+        dockEnabled = true;
+        Size size = doc.getViewportSize();
+        if (size == null || lastPlaced == null) {
+            return;
+        }
+        int vw = (int) Math.round(size.width());
+        int vh = (int) Math.round(size.height());
+        Box stripBox = GodDock.stripBox(lastPlaced, vw, vh);
+        setStyle(strip, "left", String.format(Locale.ROOT, "%.1fpx", stripBox.x()));
+        setStyle(strip, "bottom", String.format(Locale.ROOT, "%.1fpx", vh - stripBox.bottom()));
+
+        boolean probe = probeTicks > 0;
+        double px = pointerGuiX(minecraft);
+        double py = pointerGuiY(minecraft);
+        boolean valid = !Double.isNaN(px) && !Double.isNaN(py);
+        double vx = 0.0;
+        double vy = 0.0;
+        if (valid) {
+            if (!dockPointerValid || probe != dockPointerProbe) {
+                dockPointerX = px;
+                dockPointerY = py;
+                dockPointerMs = now;
+                dockPointerVx = 0.0;
+                dockPointerVy = 0.0;
+            } else {
+                double dtMs = (double) (now - dockPointerMs);
+                if (dtMs > 0.5 && dtMs <= 500.0) {
+                    double instVx = (px - dockPointerX) * 1000.0 / dtMs;
+                    double instVy = (py - dockPointerY) * 1000.0 / dtMs;
+                    dockPointerVx = dockPointerVx * 0.35 + instVx * 0.65;
+                    dockPointerVy = dockPointerVy * 0.35 + instVy * 0.65;
+                } else if (dtMs > 500.0) {
+                    dockPointerVx = 0.0;
+                    dockPointerVy = 0.0;
+                }
+                dockPointerX = px;
+                dockPointerY = py;
+                dockPointerMs = now;
+            }
+            dockPointerProbe = probe;
+            dockPointerValid = true;
+            vx = dockPointerVx;
+            vy = dockPointerVy;
+        } else {
+            dockPointerValid = false;
+            dockPointerVx = 0.0;
+            dockPointerVy = 0.0;
+        }
+
+        boolean predicted = valid && GodDock.predictsApproach(px, py, vx, vy, stripBox, vh);
+        if (predicted) {
+            dockApproachUntilMs = now + GodDock.APPROACH_LATCH_MS;
+            if (!dockPredictLogged) {
+                dockPredictLogged = true;
+                LOGGER.info("[worldbox] [god-dock] predict=1 x={} y={} vx={} vy={} zone={}ms latch={}ms",
+                        fmt(px), fmt(py), fmt(vx), fmt(vy),
+                        (int) GodDock.APPROACH_ZONE_HEIGHT, GodDock.APPROACH_LATCH_MS);
+            }
+        } else if (now > dockApproachUntilMs && dockPredictLogged) {
+            dockPredictLogged = false;
+        }
+        boolean approachActive = now < dockApproachUntilMs;
+        boolean inHot = valid && GodDock.inHotZone(px, py, stripBox, vh);
+        boolean inApproach = approachActive && valid && GodDock.inApproachZone(px, py, stripBox, vh);
+        if (dockDismissedHover && valid
+                && !GodDock.inHotZone(px, py, stripBox, vh)
+                && !GodDock.inApproachZone(px, py, stripBox, vh)) {
+            dockDismissedHover = false;
+        }
+        boolean hover = (inHot || inApproach) && !dockDismissedHover;
+        boolean targetOpen = dockPinned || dockFocus || hover;
+        String reason = dockPinned ? "pin"
+                : dockFocus ? "focus"
+                : (inApproach && hover) ? "approach"
+                : hover ? "hover"
+                : dockDismissedHover ? "unpin" : "leave";
+
+        if (!dockInitialized) {
+            dockInitialized = true;
+            dockTargetOpen = targetOpen;
+            dockProgress = targetOpen ? 1.0 : 0.0;
+            dockAnimating = false;
+            dockStateDump = "";
+            LOGGER.info("[worldbox] [god-dock] init state={} progress={} pin={} focus={} strip={}x{} hot={}x{} approach={}x{}",
+                    targetOpen ? "open" : "closed", fmt(dockProgress), dockPinned ? 1 : 0, dockFocus ? 1 : 0,
+                    fmt(GodDock.STRIP_WIDTH), fmt(GodDock.STRIP_HEIGHT),
+                    fmt(GodDock.STRIP_WIDTH + 2 * GodDock.HOT_ZONE_SIDE_PAD), fmt(GodDock.HOT_ZONE_HEIGHT),
+                    fmt(GodDock.STRIP_WIDTH + 2 * GodDock.APPROACH_LANE_PAD), fmt(GodDock.APPROACH_ZONE_HEIGHT));
+        } else if (targetOpen != dockTargetOpen) {
+            dockTargetOpen = targetOpen;
+            double to = targetOpen ? 1.0 : 0.0;
+            if (dockProgress != to) {
+                dockAnimFrom = dockProgress;
+                dockAnimStartMs = now;
+                dockAnimDurationMs = targetOpen ? GodDock.OPEN_MS : GodDock.CLOSE_MS;
+                dockAnimReason = reason;
+                dockAnimating = true;
+                LOGGER.info("[worldbox] [god-dock] start state={} reason={} from={} pin={} focus={} open_ms={} close_ms={} max_ms={}",
+                        targetOpen ? "open" : "closed", reason, fmt(dockProgress),
+                        dockPinned ? 1 : 0, dockFocus ? 1 : 0,
+                        GodDock.OPEN_MS, GodDock.CLOSE_MS, GodDock.HARD_CAP_MS);
+            }
+        }
+        if (dockAnimating) {
+            double to = dockTargetOpen ? 1.0 : 0.0;
+            long elapsed = now - dockAnimStartMs;
+            boolean done = GodDock.motionComplete(elapsed, dockAnimDurationMs, dockMotion);
+            dockProgress = GodDock.progressAt(dockAnimFrom, to, elapsed, dockAnimDurationMs, dockMotion);
+            if (done) {
+                dockProgress = to;
+                dockAnimating = false;
+                dockStateDump = "";
+                LOGGER.info("[worldbox] [god-dock] done state={} reason={} elapsed={}ms duration={}ms instant={} pin={} focus={} progress={}",
+                        dockTargetOpen ? "open" : "closed", dockAnimReason, elapsed, dockAnimDurationMs,
+                        dockMotion ? 0 : 1, dockPinned ? 1 : 0, dockFocus ? 1 : 0, fmt(dockProgress));
+            }
+        }
+        setHidden(strip, !GodDock.stripVisible(true, dockProgress));
+        if (dockProgress < 0.5) {
+            setHidden(doc.getElementById("god-tip"), true);
+        }
+        applyDockShift(root);
+        refreshPinElement();
+        String settled = dockAnimating ? "moving"
+                : (dockProgress >= 0.999 ? "open" : dockProgress <= 0.001 ? "closed" : "moving");
+        if (!dockAnimating && !settled.equals(dockStateDump)) {
+            dockStateDump = settled;
+            LOGGER.info("[worldbox] [god-dock] state={} progress={} pin={} focus={} reason={}",
+                    settled, fmt(dockProgress), dockPinned ? 1 : 0, dockFocus ? 1 : 0, reason);
+        }
+    }
+
+    private static void applyDockShift(Element root) {
+        if (root == null || doc == null || lastPlaced == null) {
+            return;
+        }
+        Size size = doc.getViewportSize();
+        if (size == null) {
+            return;
+        }
+        double baseBottom = size.height() - lastPlaced.bottom();
+        double bottom = dockEnabled
+                ? GodDock.bottomOffset(baseBottom, dockProgress, lastPlaced.h()) : baseBottom;
+        setStyle(root, "bottom", String.format(Locale.ROOT, "%.1fpx", bottom));
+    }
+
+    private static void refreshPinElement() {
+        Element pin = doc == null ? null : doc.getElementById("god-pin");
+        if (pin == null) {
+            return;
+        }
+        String text = HudText.tr(dockPinned ? "worldbox.god.pin.on" : "worldbox.god.pin.off");
+        String key = text + "|" + dockPinned + "|" + dockFocus;
+        if (key.equals(pinDump)) {
+            return;
+        }
+        pinDump = key;
+        setText(pin, text);
+        if (dockPinned) {
+            pin.getClassList().add("wb-on");
+        } else {
+            pin.getClassList().remove("wb-on");
+        }
+        if (dockFocus) {
+            pin.getClassList().add("wb-god-focus");
+        } else {
+            pin.getClassList().remove("wb-god-focus");
+        }
+        LOGGER.info("[worldbox] [god-dock] pin={} focus={} text={}",
+                dockPinned ? 1 : 0, dockFocus ? 1 : 0, text.replace(' ', '_'));
+    }
+
+    private static void togglePin(String source) {
+        dockPinned = !dockPinned;
+        // 解除固定：即使指针还压在面板上，也立刻收起，直到指针离开感应区再重新悬停触发。
+        dockDismissedHover = !dockPinned;
+        LOGGER.info("[worldbox] [god-dock] pin={} source={}", dockPinned ? 1 : 0, source);
+        refreshPinElement();
+    }
+
+    /** {@code /worldbox view godpin on|off}：直接钉住 / 解除固定（旧视觉场景兼容用）。 */
+    public static void setDockPinned(boolean pinned) {
+        if (dockPinned == pinned) {
+            refreshPinElement();
+            return;
+        }
+        dockPinned = pinned;
+        dockDismissedHover = !pinned;
+        LOGGER.info("[worldbox] [god-dock] pin={} source=command", pinned ? 1 : 0);
+        refreshPinElement();
+    }
+
+    /** {@code /worldbox view godmotion on|off}：减少动效开关（off = 状态瞬切）。 */
+    public static void setDockMotion(boolean enabled) {
+        dockMotion = enabled;
+        LOGGER.info("[worldbox] [god-dock] motion={}", enabled ? "开" : "关");
+    }
+
+    public static boolean dockMotion() {
+        return dockMotion;
+    }
+
+    /** 键盘热键 P：打开并聚焦固定钮（再按一次失焦）；不在完整上帝面板时返回 false。 */
+    public static boolean toggleDockFocus() {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (!attached || doc == null || !doc.isActive() || !godActions
+                || minecraft.screen != null || !fullPanel() || isInventoryOverlay(minecraft)) {
+            return false;
+        }
+        dockFocus = !dockFocus;
+        LOGGER.info("[worldbox] [god-dock] focus={} pin={}", dockFocus ? 1 : 0, dockPinned ? 1 : 0);
+        refreshPinElement();
+        return true;
+    }
+
+    /** 焦点在固定钮上时按 Enter / 空格：切换钉住（不只鼠标能操作固定钮）。 */
+    public static boolean dockFocusActivate() {
+        if (!dockFocus || !attached || doc == null || !doc.isActive()) {
+            return false;
+        }
+        togglePin("focus");
+        return true;
+    }
+
+    /** 停靠读数（供 /worldbox view goddock 写一行日志，门禁读它）。 */
+    public static String dockDebug() {
+        String state = dockProgress >= 0.999 ? "open" : dockProgress <= 0.001 ? "closed" : "moving";
+        return String.format(Locale.ROOT,
+                "上帝停靠 enabled=%d state=%s progress=%.3f pin=%d focus=%d motion=%d strip=%.0fx%.0f hot_h=%.0f approach_h=%.0f open_ms=%d close_ms=%d max_ms=%d",
+                dockEnabled ? 1 : 0, state, dockProgress, dockPinned ? 1 : 0, dockFocus ? 1 : 0,
+                dockMotion ? 1 : 0, GodDock.STRIP_WIDTH, GodDock.STRIP_HEIGHT,
+                GodDock.HOT_ZONE_HEIGHT, GodDock.APPROACH_ZONE_HEIGHT,
+                GodDock.OPEN_MS, GodDock.CLOSE_MS, GodDock.HARD_CAP_MS);
     }
 
     /** 收掉注入的坐标（回到真鼠标）。 */
