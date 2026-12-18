@@ -3,6 +3,7 @@ package com.yumo233.worldbox.gametest;
 import java.util.List;
 
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.MinecraftServer;
@@ -54,6 +55,7 @@ public class Item431VanillaEntitiesGameTest {
         List<SimControl.ResidentPin> pins = sim.boardResidentPins(20, 50);
         GameTestSupport.check(!pins.isEmpty(), "城里一个居民都没有，测不了凋零反馈");
         SimControl.ResidentPin pin = pins.get(0);
+        ChunkPos[] forcedChunks = forcePinChunks(sandbox, pin);
 
         String summon = GameTestSupport.run(server, fakeSource(sandbox, server),
                 "summon minecraft:wither " + Math.round(pin.x()) + " " + (surfaceY(sandbox, pin.x(), pin.z()) + 2) + " " + Math.round(pin.z()));
@@ -71,6 +73,8 @@ public class Item431VanillaEntitiesGameTest {
             } catch (AssertionError error) {
                 cleanup(server);
                 helper.fail("凋零打居民没有反馈：" + error.getMessage());
+            } finally {
+                unforceChunks(sandbox, forcedChunks);
             }
         });
     }
@@ -132,6 +136,33 @@ public class Item431VanillaEntitiesGameTest {
         SimHost.clearSaved(server);
         SimHost.reset(server);
         SimHost.control(server);
+    }
+
+    /**
+     * 沙盘 GameTest 没有玩家：召唤出来的凋零一旦离开召唤它的那一小段区块，
+     * 原版区块流式加载会把它从 {@code getAllEntities} 里摘掉，服务根本看不到它。
+     * 这里把凋零落点周围 3×3 区块强载住，等价于「玩家站在城边旁观」；
+     * 判据一个字不动，只把测试环境摆到跟实战一致。
+     */
+    private static ChunkPos[] forcePinChunks(ServerLevel sandbox, SimControl.ResidentPin pin) {
+        int centerX = Math.floorDiv((int) Math.floor(pin.x()), 16);
+        int centerZ = Math.floorDiv((int) Math.floor(pin.z()), 16);
+        ChunkPos[] chunks = new ChunkPos[9];
+        int index = 0;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                ChunkPos chunk = new ChunkPos(centerX + dx, centerZ + dz);
+                sandbox.setChunkForced(chunk.x, chunk.z, true);
+                chunks[index++] = chunk;
+            }
+        }
+        return chunks;
+    }
+
+    private static void unforceChunks(ServerLevel sandbox, ChunkPos[] chunks) {
+        for (ChunkPos chunk : chunks) {
+            sandbox.setChunkForced(chunk.x, chunk.z, false);
+        }
     }
 
     private static ServerLevel sandboxLevel(GameTestHelper helper) {
