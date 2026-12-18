@@ -75,6 +75,7 @@ public final class PostFxLayer {
             chain.setUniform("AtmosTimeTint", ViewFx.atmosTimeTint() ? 1.0F : 0.0F);
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
             chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
+            chain.setUniform("PostProbe", ViewFx.probe() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTime", (float) dayTime);
             // Item 384 Phase C：浮尘微粒 / 体积光（默认关）。FxTime 用墙钟秒，粒子会缓漂。
             chain.setUniform("FxTime", (float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));

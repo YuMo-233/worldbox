@@ -77,7 +77,7 @@ def main():
         state = json.load(fh)
 
     import g104_war_gates as g
-    from post_fx_gate import frame_stats
+    from post_fx_gate import decode, frame_stats
 
     br = g.Bridge(PORT)
     cam = state['camera']['near']
@@ -103,6 +103,27 @@ def main():
     calm_stats = frame_stats(calm_path)
     log('平静帧：%s | 均值=%.2f 亮像素=%d 暗角比=%.4f', war_calm, calm_stats['mean_lum'],
         calm_stats['bright'], calm_stats['vignette_ratio'])
+
+    # 诊断探针：后期链 PostProbe=1 时整帧吐纯品红。整幅变品红 ⇒ 后期输出确实上屏；
+    # 没变品红 ⇒ 后期输出被后面画的东西盖掉了。探针拍完立刻关掉，不留在默认路径上。
+    log('== 2.5) 诊断探针：PostProbe=1 整帧品红（判定后期输出有没有上屏）')
+    br.cmd('/worldbox view fx probe on')
+    time.sleep(0.6)
+    probe_path = os.path.join(SHOT_DIR, 'postfx-probe-on.png')
+    br.shot_to(probe_path)
+    _pw, _ph, _pbpp, _prows = decode(probe_path)
+    _n = max(1, _pw * _ph)
+    _sr = _sg = _sb = 0
+    for _row in _prows:
+        for _x in range(_pw):
+            _i = _x * _pbpp
+            _sr += _row[_i]
+            _sg += _row[_i + 1]
+            _sb += _row[_i + 2]
+    log('探针帧均值 RGB=(%d,%d,%d)（品红≈255,0,255；原画≈灰）',
+        _sr // _n, _sg // _n, _sb // _n)
+    br.cmd('/worldbox view fx probe off')
+    time.sleep(0.5)
 
     log('== 3) 宣战 + 出兵')
     if rec_calm.get('wars', 0) == 0:
