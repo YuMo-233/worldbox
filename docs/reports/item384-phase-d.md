@@ -52,7 +52,7 @@
   verdict=PASS
   ```
   → 同码重跑差异甚至大于 feat-vs-base，差异来自机器噪声（llvmpipe 软渲染逐帧抖动、实体/粒子走动），不来自这次代码改动：无光影下 `IrisCompat.active()` 为 false（run 50388901159 日志 `[iris-compat] irisLoaded=false shaderPackInUse=false active=false`），`IrisTerritoryOverlay.active()`（line 139-148）直接返回 false，`TerritoryOverlayRenderer` 只在 line 120 多一个不激活的提前 return，世界层画法逐字未改。
-- 构建与 GameTest：run [50402223857](https://github.com/YuMo-233/worldbox/actions/runs/50402223857)（`Build & GameTest`，workflow_dispatch，head `f8cf309c`）。
+- 构建与 GameTest（三档：build / game-test 512 / game-test 1024）：PR 事件 run [50402603367](https://github.com/YuMo-233/worldbox/actions/runs/50402603367)（head `7963bb4a`）三档全 success。另 workflow_dispatch run [50402223857](https://github.com/YuMo-233/worldbox/actions/runs/50402223857)（head `f8cf309c`）build / 512 绿，1024 挂在已知偶发用例 `resident_walks_and_turns`（`基准朝向没钉到 -90（实际 -157.86191）`，`SimAgentGameTest` 的朝向收敛受服务端 tick 抖动影响；先例见 `docs/reports/item308-colorblind.md`「仿真侧偶发用例（resident_walks_and_turns、g211_tick_budget_with_64_entities），重跑通过即可」；本 Phase D 未动 `gametest/` 与 sim 代码），PR run 同用例已过。
 
 ## 五、没做到的 / 已知边界
 
