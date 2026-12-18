@@ -60,7 +60,10 @@ wait_box() {
   local sel="$1" i out
   for i in $(seq 1 20); do
     out=$(python3 "$AUI_PY" borderbox "$sel" 2>/dev/null)
-    if [ $? -eq 0 ] && [ -n "$out" ]; then return 0; fi
+    if [ $? -eq 0 ] && [ -n "$out" ]; then
+      set -- $out
+      if [ "${3:-0}" -gt 0 ] && [ "${4:-0}" -gt 0 ]; then return 0; fi
+    fi
     sleep 1
   done
   return 1
@@ -117,12 +120,14 @@ cli "/worldbox view ctlhover off"
 sleep 1
 
 note "---- 段 C：选城态（右上 #selpanel 上屏、左侧旧面板不存在） ----"
-srv '/worldbox ui select "city:1"'
+# 选中的设置按玩家各存一份：控制台身份（srv 不带 execute as）只会改控制台那份，
+# 玩家的快照永远还是「没选」。用 execute as @a at @s 把执行者换成玩家。
+srv '/execute as @a at @s run worldbox ui select "city:1"'
 sleep 3
 if wait_box "#selpanel"; then note "  #selpanel 已在 DOM"; else note "  【失败】#selpanel 没出来"; fi
 sleep 1
 dom_box 01 "#selpanel"
-dom_box 01 "旧面板"
+dom_box 01 "#panel"
 dom_box 01 "#eventlog"
 dom_css 01 "background-color" "#selpanel"
 dom_css 01 "width" "#selpanel"
@@ -132,27 +137,30 @@ dom_text 01 "#sel-city"
 shot "01-city.png"
 
 note "---- 段 D：选军态（同一块 #selpanel 换成军行，左侧仍无旧面板） ----"
-srv '/worldbox ui select "army:1"'
+# 三国开局只建城、不出军；先让城 1 对城 2 出兵，军队 #1 才会出现。
+srv '/worldbox sim attack 1 2'
+sleep 2
+srv '/execute as @a at @s run worldbox ui select "army:1"'
 sleep 3
 dom_box 02 "#selpanel"
-dom_box 02 "旧面板"
+dom_box 02 "#panel"
 dom_box 02 "#eventlog"
 dom_css 02 "background-color" "#selpanel"
 dom_text 02 "#selpanel"
 shot "02-army.png"
 
 note "---- 段 E：ui panel off / on 现在还只管右上 #selpanel ----"
-srv '/worldbox ui panel off'
+srv '/execute as @a at @s run worldbox ui panel off'
 sleep 3
 dom_box 03 "#selpanel"
-dom_box 03 "旧面板"
+dom_box 03 "#panel"
 dom_css 03 "display" "#selpanel"
 dom_text 03 "#selpanel"
 shot "03-panel-off.png"
-srv '/worldbox ui panel on'
+srv '/execute as @a at @s run worldbox ui panel on'
 sleep 3
 dom_box 04 "#selpanel"
-dom_box 04 "旧面板"
+dom_box 04 "#panel"
 dom_css 04 "display" "#selpanel"
 dom_text 04 "#selpanel"
 shot "04-panel-on.png"
