@@ -85,10 +85,12 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 
 ### 1.3 右侧选中详情面板 `#selpanel`（文件是 panel.html）
 
-- 名字：右上选中详情面板，root id `#selpanel`，class `wb-sel`；带「+N」展开行 `sel-more-city` / `sel-more-army`（`panel.html:16-17`，Item 220）。
+- 名字：右上选中详情面板，root id `#selpanel`，class `wb-sel`；标题右端的「+N」按钮是 `sel-more-city` / `sel-more-army`，N 为当前选中类型折掉的行数（含折算三行，`panel.html:15-21`、`panel.html:102-116`）。
+- 行的显隐：默认收起，常态只留核心 5 行（城：城市 / 政体 / 人口 / 驻军 / 粮食；军：所属政体 / 兵力 / 来源城 / 目标城 / 每步格数）。点「+N」展开当前选中类型的其余行和折算三行，点「收起」恢复；换选中目标仍保留展开态，只记在会话内，不写存档。小视口档即使展开也只保留前 4 条城行 / 前 3 条军行，展开时另显示折算三行（`SelectionFold.java:14-22`、`SelectionFold.java:67-86`、`SelectionPanel.java:863-884`）。
 - 打开方式：随快照，无按键；归 `SelectionPanel` 所有，`SelectionPanel.java:47` `tick()`、`SelectionPanel.java:142` `update(...)`。
 - 源码：`SelectionPanel.java:31`（`PATH = worldbox/hud/panel.html`）、`SelectionPanel.java:124` `Document.create(PATH)`、`SelectionPanel.java:104`（detach）。
-- 资源：`pages/hud/panel.html`（112 行）；样式 `#selpanel` `hud.css:838-845`、`.wb-sel` `hud.css:118`、`.wb-sel-more` `hud.css:1428`（小视口变体 `hud.css:1445`）。
+- 资源：`pages/hud/panel.html`（119 行）；样式 `#selpanel` `hud.css:838-845`、`.wb-sel` `hud.css:118`、`.wb-sel-more` `hud.css:1780-1799`、`.wb-folded` `hud.css:1823-1825`。
+- 探针：`/worldbox ui panelfold` 在日志 `panel fold` 行输出收起态、折叠行数和按钮尺寸；`/worldbox ui panelfold click` 按按钮包围盒中心走同一条命中路径（`SelectionPanel.java:888-932`）。
 - 注意：`EventLogPanel.java:81` 也声明了一份 `SELECTION_PATH`（= selection.html），并在 `EventLogPanel.java:193` 一带拆文档（Item 144 的教训：面板被拆后要能重建）。
 
 ### 1.4 事件日志面板 `#eventlog`
@@ -249,7 +251,7 @@ SelectionPanel.java:31        PATH = worldbox/hud/panel.html
 | `docs/reports/m4-render-hud.md` | M4 阶段沙盘呈现与 HUD 的初版划分 | **已部分被覆盖**：分层仍在，具体 HUD 已全部换成 AUI 页面 |
 | `docs/reports/item262-ui-nits.md` | HUD 细节杂项清单 | **已部分被覆盖**：字号问题被 Item 295 接管（`hud.css:48-50`） |
 | `docs/reports/item257-small-viewport.md` | 小视口：城市面板按行定形、事件日志只画整行 | **成立**：`hud.css:295-336` 的日志行规则（明确不用 flex：flex 子项量自然尺寸会拿到 0 折行宽度）与 `EventLogPanel` 的整行绘制 |
-| `docs/reports/item258-decision-rows.md` | 默认城市面板补「幸福/科技/等级/疆域」四行 | **成立**：四行在 `panel.html` / `selection.html` 的 `row-happiness` / `row-tech` / `row-tier` / `row-territory` |
+| `docs/reports/item258-decision-rows.md` | 默认城市面板补「幸福/科技/等级/疆域」四行 | **字段保留**：四行在 `panel.html` / `selection.html` 的 `row-happiness` / `row-tech` / `row-tier` / `row-territory`；右侧 `#selpanel` 默认折起这些行（见 §1.3） |
 | `docs/reports/item298-command-entry-copy.md` | 指挥入口与文案定稿 | **成立**：文案在 `assets/worldbox/lang/*.json` |
 | `docs/reports/item296-battle-log-legibility.md` | 战斗与日志可读性（画面侧） | **成立**：`eventlog.html:11` 的两个过滤 chip 与 `.wb-log-*` 系列 |
 
@@ -495,7 +497,7 @@ worldbox AUI 取色统计（脚本输出，勿手改）
 | HUD 控制条 / 倍速芯片 | `chip-speed`（循环下一档）、`ctl-speed-toggle`（展开 / 收起）、`ctl-speed-0/1/2/4/8`（展开后直选）、`ctl-year` | `status.html:19`、`:43-51` |
 | 事件日志 过滤 | `chip-war`、`chip-mine`（点一下只留这一类，状态挂 `wb-on`） | `eventlog.html:11` |
 | 放置确认 | `place-confirm`、`place-cancel` | `place.html:17-18` |
-| 右侧详情「+N」展开 | `sel-more-city` / `sel-more-army` | `panel.html:16-17` |
+| 右侧详情「+N」展开 / 「收起」（命中区 ≥24×24，先于拖动把手判定） | `sel-more-city` / `sel-more-army` | `panel.html:20-21`、`hud.css:1780-1799`、`SandboxInputHandler.java:105-106` |
 | 选中文档监听 | body 一级 `click` 分派 | `DiplomacyScreen.java:296/301/358`、`GameSetupScreen.java:125/132` |
 
 ### 6.3 滚轮

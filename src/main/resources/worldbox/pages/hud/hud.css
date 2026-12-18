@@ -1812,39 +1812,81 @@ body.form-hidden #selpanel {
     padding-left: 0;
     border-left: 0;
 }
-/* ==================== #selpanel 装不下的行折成「+N」（小视口档） ==================== */
-/* 预算把小视口档的 #selpanel 压到 63 高（标题 19 + 4×11，见 OverlayBudget 的行推导），
-   7 条城行画不下 —— 多出来的会顶到框外并压住别的浮层。这里只留前 4 行，其余折成标题行
-   右端的一个「+N」角标：63 高里一行余量都没有，所以角标绝对定位（.wb-sel 是 fixed，
-   就是它的包含块），不占行。阈值跟下面「紧凑档」同一个 400px：GUI 视口 ≤400px 高时
-   预算只会给 rail-compact(73) / rail-small(63) 两档，都只装得下 4 行。
-   N 是这一档被折掉的行数：城行 7（城墙 / 粮食 / 联盟 + 幸福 / 科技 / 等级 / 疆域）、军行 1（行军速度）；
-   城 / 军哪一组在显示由 SelectionPanel 挂的 wb-hidden 决定（角标带同一组类名）。 */
+/* ==================== #selpanel 主次分层：核心 ≤5 行 + 可点「+N」展开（Item 411） ==================== */
+/* Item 410 审计 §5-1 / Item 411：常态默认收起 —— 只留核心 ≤5 行（城：城市/政体/人口/驻军/粮食；
+   军：所属政体/兵力/来源城/目标城/每步格数），其余行（含折算三行 wb-selx）由 SelectionFold 算出来
+   挂 wb-folded 折掉；标题行右端那个「+N」不再是角标，而是真正可点的按钮（命中区 ≥24×24，
+   SelectionPanel.handleFoldClick 走真实点击命中），点开显示全部行并记住展开态（会话内）。
+   小视口档（GUI 高 ≤ OverlayBudget.SMALL_VIEWPORT_HEIGHT）沿用更紧的保留数（城 4 / 军 3），
+   保证 63 高的预算框不被撑破；城 / 军哪一组在显示仍由 SelectionPanel 挂的 wb-hidden 决定。
+   按钮绝对定位在标题行右端（.wb-sel 是 fixed，就是它的包含块），不占行。 */
 .wb-sel-more {
-    display: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     position: absolute;
-    right: 5px;
-    top: 3px;
-    padding: 0 3px;
-    font-size: 9px;
-    line-height: 1.22;
+    right: 4px;
+    top: 0;
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    font-size: 11px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    border-radius: 6px;
     background: rgba(255, 210, 74, 0.18);
     color: #ffd24a;
-    white-space: nowrap;
+    transition: background var(--wb-motion-fast) var(--wb-ease), color var(--wb-motion-fast) var(--wb-ease);
+}
+.wb-sel-more:hover {
+    background: rgba(255, 210, 74, 0.34);
+}
+.wb-sel-more:active {
+    background: rgba(255, 210, 74, 0.46);
+}
+/* 标题行（拖动把手）让出按钮那一格、并抬到 24 高，按钮才不压住标题字、命中区也装得下。 */
+#selpanel .wb-sel-handle {
+    min-height: 24px;
+    padding-right: 34px;
+}
+@media (prefers-reduced-motion: reduce) {
+    .wb-sel-more {
+        transition: none;
+    }
 }
 
-/* Item 295：折行判定不再写死 400px。阈值来自真实下发的 GUI 视口高与
+/* Item 295 的阈值口径不变：折行判定不写死 400px，阈值来自真实下发的 GUI 视口高与
    OverlayBudget.SMALL_VIEWPORT_HEIGHT（300），由 AuiHud.applyViewportTier 每 tick 判一次
-   并挂 body.wb-small-view；+N 角标的数字也由它按真实折掉的行数写进去。
-   640×360（高 360 ≥ 300）不是小视口，一条行都不藏；427×240 才是。 */
-body.wb-small-view .wb-sel-more {
-    display: block;
-}
+   并挂 body.wb-small-view。Item 411 起常态也收起（SelectionFold），不再只在小视口折。 */
 
-/* 折哪几行由 AuiHud.markFolded 按「真实行数 − 保留数（城 4 / 军 3）」挂 wb-folded 决定，
-   这里只认这一类，不再写死行 id（写死就会跟 +N 角标的数字对不上）。 */
+/* 折哪几行由 AuiHud.markFolded 按 SelectionFold 算出的保留数挂 wb-folded 决定，
+   这里只认这一类，不再写死行 id（写死就会跟「+N」的数字对不上）。
+   常态收起（Item 411）与 item295 小视口都靠这一条隐藏；下面保留小视口旧选择器给旧门禁读。 */
+.wb-folded,
 body.wb-small-view .wb-folded {
     display: none;
+}
+
+/* Item 411 验收补丁：展开态 #selpanel 要真的长开。常态 max-height 吃的是覆盖层预算
+   （--wb-ov-h，两档都只有 106px），展开后若不覆盖就会被裁成只露 4 行、右侧还挂滚动条。
+   坑：AUI 1.3.2 的 max-height 只认裸长度 / var()（calc()/min() 静默忽略），所以高度由
+   AuiHud.applyViewportTier 按真实 GUI 视口算好（vh - 32 = 顶边 26 + 底部留 6）写进
+   --wb-sel-open-h；展开时同时去掉内部滚动（overflow-y: hidden），城 11 + 折算 3 = 14 行
+   一次全可见，也不超出视口。 */
+body.wb-sel-expanded #selpanel {
+    max-height: var(--wb-sel-open-h, 100vh);
+    overflow-y: hidden;
+}
+
+/* 战报那行按 .wb-report 允许换行（white-space: normal），但 .wb-row 行高是 20px，
+   展开后第二行会溢出到行外、被面板底边裁掉（文字不在行矩形里，语义判据也量不到）。
+   展开态把值收成单行省略号，跟其他行一致，14 行都完整落在面板与视口内。 */
+body.wb-sel-expanded #sel-row-report .wb-val {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Item 295：小视口里上帝面板四块不再挤在一起 —— 图例先收，间距收紧；

@@ -160,9 +160,10 @@ class DecisionRowPanelTest {
         assertTrue(hud.contains("FOLD_KEEP_ARMY = 3"), "军行保留数要是常量 3（AuiHud.FOLD_KEEP_ARMY）");
         assertTrue(hud.contains("OverlayBudget.SMALL_VIEWPORT_HEIGHT"),
                 "小视口档阈值只能取 OverlayBudget，不许再写死 400");
-        assertTrue(hud.contains("markFolded(document, \"wb-selcity\", FOLD_KEEP_CITY, small)")
-                        && hud.contains("markFolded(document, \"wb-selarmy\", FOLD_KEEP_ARMY, small)"),
-                "多出来的城/军行要由 AuiHud.markFolded 挂 wb-folded，不能靠 CSS 写死行 id");
+        assertTrue(hud.contains("markFolded(document, \"wb-selcity\", fold.keepCity())")
+                        && hud.contains("markFolded(document, \"wb-selarmy\", fold.keepArmy())")
+                        && hud.contains("SelectionFold.of("),
+                "多出来的城/军行要由 AuiHud.markFolded 按 SelectionFold 算的保留数挂 wb-folded，不能靠 CSS 写死行 id");
         assertTrue(hud.contains("setBadgeText(document, \"sel-more-city\"")
                         && hud.contains("setBadgeText(document, \"sel-more-army\""),
                 "角标数字要由 AuiHud 按真实被折行数写，不能留 HTML 里的静态数");

@@ -12,9 +12,11 @@
              标题元素仍是 #sel-title，SelectionPanel.applyLabels 写文字的口子不变。 -->
         <div class="wb-sel-handle" id="sel-handle"><span class="wb-sel-grip">≡</span><div class="wb-title" id="sel-title"><translation>worldbox.panel.title</translation></div></div>
         <!-- 小视口档（GUI 视口高度 ≤ OverlayBudget.SMALL_VIEWPORT_HEIGHT）的 #selpanel 装不下全部城/军行：
-             AuiHud 按真实高度档算出能保留几行，把多出来的行挂 wb-folded（CSS display:none），
-             标题行右端这个「+N」角标写出被折掉的行数，角标不额外占行。
-             保留行数：城行 FOLD_KEEP_CITY=4、军行 FOLD_KEEP_ARMY=3；初始值 +0 由 JS 写真实值。 -->
+             Item 411：默认就按「主次分层」收起 —— 常态只留核心 ≤5 行（城：城市/政体/人口/驻军/粮食；
+             军：所属政体/兵力/来源城/目标城/每步格数），其余行挂 wb-folded 折进标题行右端这个
+             可点的「+N」按钮（命中区 ≥24×24，SelectionPanel.handleFoldClick 走真实点击路径）。
+             点开显示全部行并记住展开态（会话内）；小视口档保留数更紧（城 4 / 军 3）。
+             折叠判定走 SelectionFold，由 AuiHud.applyViewportTier 挂 wb-folded，初始值 +0 由它写真实值。 -->
         <div class="wb-sel-more wb-selcity" id="sel-more-city">+0</div>
         <div class="wb-sel-more wb-selarmy" id="sel-more-army">+0</div>
         <div class="wb-hint wb-selhint wb-hidden" id="sel-hint"><translation>worldbox.hud.selection.hint</translation></div>
@@ -35,13 +37,15 @@
             <span class="wb-key" id="lb-troops"><translation>worldbox.panel.troops</translation></span>
             <span class="wb-val" id="sel-troops">-</span>
         </div>
-        <div class="wb-row wb-selcity" id="sel-row-walls">
-            <span class="wb-key" id="lb-walls"><translation>worldbox.panel.walls</translation></span>
-            <span class="wb-val" id="sel-walls">-</span>
-        </div>
         <div class="wb-row wb-selcity" id="sel-row-food">
             <span class="wb-key" id="lb-food"><translation>worldbox.panel.food</translation></span>
             <span class="wb-val" id="sel-food">-</span>
+        </div>
+        <!-- Item 411：核心 5 行的最后一行是粮食（审计 ui-collapse-audit.md §5-1 点名的核心值），
+             所以城墙这一行挪到核心行之后 —— 默认收起时它跟其余次要行一起折进 +N。 -->
+        <div class="wb-row wb-selcity" id="sel-row-walls">
+            <span class="wb-key" id="lb-walls"><translation>worldbox.panel.walls</translation></span>
+            <span class="wb-val" id="sel-walls">-</span>
         </div>
         <div class="wb-row wb-selcity" id="sel-row-alliance">
             <!-- 同盟是这一行的主角，行首给握手图标（item 188） -->
@@ -97,15 +101,16 @@
 
         <!-- item 296：攻 / 防折算 + 倍率明细 + 人话战报。数字由客户端按快照现算，
              算式与沙盘战斗判定同一串乘数（不掷扰动，所以给的是区间）。 -->
-        <div class="wb-row" id="sel-row-attack">
+        <!-- Item 411：折算三行不分城 / 军，默认也收起（挂 wb-selx，折叠计数算在里面）。 -->
+        <div class="wb-row wb-selx" id="sel-row-attack">
             <span class="wb-key" id="lb-attack"><translation>worldbox.panel.fold</translation></span>
             <span class="wb-val" id="sel-attack">-</span>
         </div>
-        <div class="wb-row" id="sel-row-factors">
+        <div class="wb-row wb-selx" id="sel-row-factors">
             <span class="wb-key" id="lb-factors"><translation>worldbox.panel.factors</translation></span>
             <span class="wb-val" id="sel-factors">-</span>
         </div>
-        <div class="wb-row wb-report" id="sel-row-report">
+        <div class="wb-row wb-report wb-selx" id="sel-row-report">
             <span class="wb-key" id="lb-report"><translation>worldbox.panel.report</translation></span>
             <span class="wb-val" id="sel-report">-</span>
         </div>

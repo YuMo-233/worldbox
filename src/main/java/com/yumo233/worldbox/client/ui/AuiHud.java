@@ -530,7 +530,11 @@ public final class AuiHud {
         }
         boolean small = OverlayBudget.isSmallViewport(viewportWidth, viewportHeight);
         int font = small ? HUD_FONT_SMALL : HUD_FONT_NORMAL;
-        String key = viewportWidth + "x" + viewportHeight + "|" + font;
+        // Item 411：选中面板的折叠还取决于会话内的展开记忆（点过「+N」），展开态一变就要重算。
+        boolean panelDoc = PANEL_PATH.equals(path);
+        boolean panelExpanded = panelDoc && SelectionPanel.isFoldExpanded();
+        String key = viewportWidth + "x" + viewportHeight + "|" + font
+                + (panelDoc ? "|x" + (panelExpanded ? 1 : 0) : "");
         if (key.equals(tierAppliedKey.get(document))) {
             return;
         }
@@ -540,6 +544,9 @@ public final class AuiHud {
             root.getStyle().setProperty("--wb-view-w", viewportWidth + "px");
             root.getStyle().setProperty("--wb-view-h", viewportHeight + "px");
             root.getStyle().setProperty("--wb-hud-font", font + "px");
+            // Item 411 验收补丁：展开态的最大高度。AUI 的 max-height 只认裸长度 / var()，
+            // 不能写 calc(100vh - 32px)；这里按真实 GUI 视口算好（顶边 26 + 底边留 6）。
+            root.getStyle().setProperty("--wb-sel-open-h", Math.max(0, viewportHeight - 32) + "px");
         }
         Element body = document.body;
         if (body != null) {
@@ -548,26 +555,43 @@ public final class AuiHud {
             } else {
                 body.getClassList().remove("wb-small-view");
             }
+            if (panelDoc) {
+                if (panelExpanded) {
+                    body.getClassList().add("wb-sel-expanded");
+                } else {
+                    body.getClassList().remove("wb-sel-expanded");
+                }
+            }
         }
         boolean counted = PANEL_PATH.equals(path);
         int rowsCity = counted ? foldTotal(document, "wb-selcity") : 0;
         int rowsArmy = counted ? foldTotal(document, "wb-selarmy") : 0;
+        int rowsExtra = counted ? foldTotal(document, "wb-selx") : 0;
+        // 旧字段口径（只算小视口档的保留数溢出，item295 判据还读它），保持不变。
         int foldedCity = counted ? foldHidden(rowsCity, FOLD_KEEP_CITY, small) : 0;
         int foldedArmy = counted ? foldHidden(rowsArmy, FOLD_KEEP_ARMY, small) : 0;
+        // Item 411：主次分层的折叠判定（常态默认收起核心 ≤5 行，点过「+N」展开后全留）。
+        SelectionFold fold = SelectionFold.of(rowsCity, rowsArmy, rowsExtra, small, !panelExpanded);
         if (counted) {
-            // 折哪些行由「总数 − 保留数」推出来（CSS 只认 Java 挂的 wb-folded），不再写死行 id
-            markFolded(document, "wb-selcity", FOLD_KEEP_CITY, small);
-            markFolded(document, "wb-selarmy", FOLD_KEEP_ARMY, small);
-            setBadgeText(document, "sel-more-city", "+" + foldedCity);
-            setBadgeText(document, "sel-more-army", "+" + foldedArmy);
+            // 折哪些行由 SelectionFold 推出来（CSS 只认 Java 挂的 wb-folded），不写死行 id。
+            // 折算三行（wb-selx）不分城 / 军，默认也折进「+N」。
+            markFolded(document, "wb-selcity", fold.keepCity());
+            markFolded(document, "wb-selarmy", fold.keepArmy());
+            markFolded(document, "wb-selx", fold.keepExtra());
+            // 按钮文案：收起写 +N（被折掉的行数），展开写「收起」（点一下能收回去）。
+            setBadgeText(document, "sel-more-city", SelectionPanel.foldBadgeLabel(fold.badgeCity(), panelExpanded));
+            setBadgeText(document, "sel-more-army", SelectionPanel.foldBadgeLabel(fold.badgeArmy(), panelExpanded));
         }
         WorldBoxMod.LOGGER.info(
                 "[worldbox] HUD-FONT doc={} vw={} vh={} tier={} size={} small={} fold_threshold={} "
                         + "threshold_source=OverlayBudget.SMALL_VIEWPORT_HEIGHT rows_city={} rows_army={} "
-                        + "folded_city={} folded_army={} hardcoded_400_would_fold={}",
+                        + "folded_city={} folded_army={} hardcoded_400_would_fold={} "
+                        + "collapsed={} hidden_city={} hidden_army={} hidden_extra={} visible_rows={}",
                 path, viewportWidth, viewportHeight, small ? "small" : "normal", font, small ? 1 : 0,
                 OverlayBudget.SMALL_VIEWPORT_HEIGHT, rowsCity, rowsArmy, foldedCity, foldedArmy,
-                viewportHeight <= 400 ? 8 : 0);
+                viewportHeight <= 400 ? 8 : 0,
+                panelExpanded ? 0 : 1, fold.hiddenCity(), fold.hiddenArmy(), fold.hiddenExtra(),
+                counted ? SelectionPanel.foldVisibleRows() : 0);
     }
 
     /** 数某一类行有多少条（+N 角标自己带同类 class，要跳过）。 */
@@ -582,14 +606,14 @@ public final class AuiHud {
         return total;
     }
 
-    /** 小视口按「保留前 keep 行」把其余行挂上 wb-folded；正常视口全摘掉。 */
-    private static void markFolded(Document document, String className, int keep, boolean small) {
+    /** 按「保留前 keep 行」把组内其余行挂上 wb-folded，保留的前 keep 行摘掉（展开态 keep = 总数）。 */
+    private static void markFolded(Document document, String className, int keep) {
         int index = 0;
         for (Element element : document.getElementsByClassName(className)) {
             if (element.getClassList().contains("wb-sel-more")) {
                 continue;
             }
-            if (small && index >= keep) {
+            if (index >= keep) {
                 element.getClassList().add("wb-folded");
             } else {
                 element.getClassList().remove("wb-folded");
@@ -604,6 +628,11 @@ public final class AuiHud {
             return 0;
         }
         return Math.max(0, total - keep);
+    }
+
+    /** Item 411：「+N」点了展开 / 收起后清掉去重指纹，下一个 tick 重算折叠（见 applyViewportTier）。 */
+    public static void refreshFold() {
+        tierAppliedKey.clear();
     }
 
     private static void setBadgeText(Document document, String id, String text) {
@@ -627,6 +656,11 @@ public final class AuiHud {
         // item 258：把选中面板滚到底并打印四行决策指标（标签 / 数值 / 行首图标加载结果）。
         LiteralArgumentBuilder<CommandSourceStack> panelscroll = Commands.literal("panelscroll")
                 .executes(context -> printPanelScroll(context.getSource()));
+        // Item 411：选中面板主次分层探针 —— 打 `[worldbox] panel fold collapsed=…` 一行；
+        // click 子命令按按钮真实包围盒中心走 SelectionPanel.handleFoldClick（跟鼠标点击同一条路）。
+        LiteralArgumentBuilder<CommandSourceStack> panelfold = Commands.literal("panelfold")
+                .executes(context -> printPanelFold(context.getSource()))
+                .then(Commands.literal("click").executes(context -> clickPanelFold(context.getSource())));
         // Item 200：上帝面板的显隐 / 分类 / 根矩形 / 回话一行（门禁读它判「有权限时在、没权限时不在」）。
         // **刻意不挂在 ui 下面**：ui 那一支带 opOrGod 门槛，而这条探针要在「玩家被 deop 之后」
         // 还能读到读数 —— 那正是证明「没权限就不显示」的那一段。所以挂到 worldbox 根下当独立一支。
@@ -637,19 +671,22 @@ public final class AuiHud {
             // 客户端命令先于服务端命令树合并，这里可能还看不到 worldbox 根：
             // 照 ViewCommands 的做法先注册一棵，随后同名节点会合到一起。
             event.getDispatcher().register(Commands.literal("worldbox")
-                    .then(Commands.literal("ui").then(rects).then(panelscroll))
+                    .then(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold))
                     .then(godPanel));
             return;
         }
         CommandNode<CommandSourceStack> ui = worldbox.getChild("ui");
         if (ui == null) {
-            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).build());
+            worldbox.addChild(Commands.literal("ui").then(rects).then(panelscroll).then(panelfold).build());
         } else {
             if (ui.getChild("rects") == null) {
                 ui.addChild(rects.build());
             }
             if (ui.getChild("panelscroll") == null) {
                 ui.addChild(panelscroll.build());
+            }
+            if (ui.getChild("panelfold") == null) {
+                ui.addChild(panelfold.build());
             }
         }
         if (worldbox.getChild("godpanel") == null) {
@@ -670,6 +707,22 @@ public final class AuiHud {
         Minecraft minecraft = Minecraft.getInstance();
         minecraft.execute(SelectionPanel::scrollToEndDebug);
         source.sendSuccess(() -> Component.literal("面板滚动读数已写进日志（搜 PANEL-）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui panelfold}：打选中面板的折叠态与真实行数（Item 411 云端判据读）。 */
+    private static int printPanelFold(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(SelectionPanel::probeFold);
+        source.sendSuccess(() -> Component.literal("选中面板折叠读数已写进日志（搜「panel fold」）"), false);
+        return 1;
+    }
+
+    /** {@code /worldbox ui panelfold click}：按按钮真实命中区点一下「+N」（展开 ↔ 收起）。 */
+    private static int clickPanelFold(CommandSourceStack source) {
+        Minecraft minecraft = Minecraft.getInstance();
+        minecraft.execute(SelectionPanel::debugFoldClick);
+        source.sendSuccess(() -> Component.literal("已按真实命中区点一下「+N」"), false);
         return 1;
     }
 
