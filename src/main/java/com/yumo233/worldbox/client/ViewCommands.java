@@ -157,6 +157,16 @@ public final class ViewCommands {
                                                 IntegerArgumentType.getInteger(context, "y")))))
                         .then(Commands.literal("off")
                                 .executes(context -> godHoverOff(context.getSource()))))
+                // Item 412：HUD 控制条 / 倍速芯片的悬停说明也要一个真投递口 —— 云端 Xvfb 真鼠标是冻的，
+                // 没有它「压在控制条上才出说明」这条永远验不到。坐标是 GUI 逻辑像素。
+                .then(Commands.literal("ctlhover")
+                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                        .executes(context -> ctlHover(context.getSource(),
+                                                IntegerArgumentType.getInteger(context, "x"),
+                                                IntegerArgumentType.getInteger(context, "y")))))
+                        .then(Commands.literal("off")
+                                .executes(context -> ctlHoverOff(context.getSource()))))
                 // Item 299：上帝能力瞄准态的取数 / 投递口。落点必须是光标射线算出来的，
                 // 云端 Xvfb 没有真鼠标，需要一个真投递的入口（点 = GUI 逻辑像素）。
                 .then(Commands.literal("aim")
@@ -398,6 +408,29 @@ public final class ViewCommands {
     private static int godHover(CommandSourceStack source, int x, int y) {
         boolean attached = com.yumo233.worldbox.client.ui.GodPanel.probeHover(x, y);
         String line = "上帝悬停靶子 点=" + x + "," + y + " 面板=" + (attached ? "在" : "不在");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /**
+     * {@code /worldbox view ctlhover <x> <y>}：把「指针在 GUI (x,y)」投给 HUD 控制条 / 倍速芯片的悬停判定（Item 412）。
+     *
+     * <p>坐标是 GUI 逻辑像素，喂的是 {@link com.yumo233.worldbox.client.ui.AuiHud#probeHover}，
+     * 走的仍是 {@code SetupHitTest.hit} 那条真路径（和 updateControlHint 用同一份命中框）。</p>
+     */
+    private static int ctlHover(CommandSourceStack source, int x, int y) {
+        boolean attached = com.yumo233.worldbox.client.ui.AuiHud.probeHover(x, y);
+        String line = "控制条悬停靶子 点=" + x + "," + y + " 文档=" + (attached ? "在" : "不在");
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view ctlhover off}：收掉控制条悬停靶子（回到真鼠标）。 */
+    private static int ctlHoverOff(CommandSourceStack source) {
+        com.yumo233.worldbox.client.ui.AuiHud.clearHoverProbe();
+        String line = "控制条悬停靶子 已收掉";
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;

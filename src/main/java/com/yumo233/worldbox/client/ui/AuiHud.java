@@ -131,7 +131,9 @@ public final class AuiHud {
         CONTROL_BOXES.clear();
         AiscaffoldBridge.uninstall(controlBarBridge);
         controlBarBridge = null;
-        lastHintText = "";
+        ctlSpeedOpen = false;
+        hintVisible = false;
+        lastControlProbe = "";
         if (statusDoc == null && selectionDoc == null) {
             return;
         }
@@ -197,12 +199,23 @@ public final class AuiHud {
      * 跟控制条上的直选档并存，谁也没挡谁。</p>
      */
     private static final List<String> CONTROL_IDS = List.of(
-            "chip-speed", "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year");
+            "chip-speed", ControlBar.MENU_TOGGLE, "ctl-speed-0", "ctl-speed-1", "ctl-speed-2", "ctl-speed-4",
+            "ctl-speed-8", "ctl-year");
 
     /** 控制条 / 倍速芯片的可点区域（GUI 像素），内容和刷新见 {@link #refreshControlBoxes()}。 */
     private static final java.util.List<SetupHitTest.Box> CONTROL_BOXES = new java.util.ArrayList<>();
-    /** 上一次写进 {@code #ctl-hint} 的悬停说明，只在变的时候写 DOM。 */
-    private static String lastHintText = "";
+    /** Item 412：「速度 ▾」展开态（默认收起，5 档在 #ctl-speed-menu 里挂 wb-hidden）。 */
+    private static volatile boolean ctlSpeedOpen;
+    /** Item 412：说明行当前是否露出（idle 时不占位）。 */
+    private static volatile boolean hintVisible;
+    /** Item 412：上一次打控制条探针的状态串，只在变的时候打。 */
+    private static String lastControlProbe = "";
+    /** Item 412：云端悬停投递（Xvfb 里真鼠标是冻的）—— 把「指针在 GUI (x,y)」留给 {@link #updateControlHint}。 */
+    private static final long HOVER_PROBE_TTL_MS = 120_000L;
+    private static volatile boolean hoverProbeOn;
+    private static volatile double hoverProbeX;
+    private static volatile double hoverProbeY;
+    private static volatile long hoverProbeUntil;
     /** HUD 的 mcadb 注入桥句柄：装过一次就不重装（单例槽，重复注册会顶掉别人）。 */
     private static Object controlBarBridge;
     /** 上一次打时长探针日志的整行文案，只在变的时候打。 */
@@ -231,24 +244,28 @@ public final class AuiHud {
             // 文档被资源重载刷新过，DOM 是新的一张白纸
             statusGeneration = generation;
             statusKey = "";
-            // 新文档里的 #ctl-hint 是空的；缓存不清，鼠标原地不动就永远补不上这一行。
-            lastHintText = "";
+            // 新文档里 #ctl-hint 与 #ctl-speed-menu 都是页面默认的收起态，本侧状态跟着归零再重新对账。
+            hintVisible = false;
         }
         String phase = phaseChip(GameUiClientState.snapshot(), paused);
+        // Item 412：折叠态先落到 DOM 上，再量命中框 —— 收起时 5 档不该进 CONTROL_BOXES。
+        applySpeedMenuState();
         // 控制条 / 倍速芯片的可点区域随 DOM 重排变，每帧重量（量不到就空着，点了算没命中，交还原版）。
         refreshControlBoxes();
         ensureInputBridge();
         // 速度档点亮、剩余时长、悬停说明：三样都每帧对账，量不到就空着，不编数字。
         paintControlButtons(snapshot);
         String duration = durationText(snapshot);
-        updateControlHint();
+        updateControlHint(snapshot);
         hudOffNotice = false;
         // Item 372：顶栏羊皮纸随文明阶段换色。阶段 = 场上最高城 tier，跟状态条文案无关，
         // 所以单独对账、不并进文本抖键；只在阶段变化时增删 body.wb-era-N，不逐帧重挂。
         applyStatusEra(snapshot);
         // 语言码掺进去抖键：换语言时数值没变，不加重画条件就会停在上一种语言（item 175）。
+        // Item 412：「速度 ▾」按钮上的当前档文本跟着 speed 走（收起时也能一眼看到当前档）。
+        String speedLabel = HudText.tr("worldbox.hud.ctl.menu", speedControlLabel(snapshot.speed()));
         String key = HudText.language() + "|" + snapshot.day() + "|" + speed + "|" + cities + "|" + armies + "|"
-                + countdown + "|" + phase + "|" + duration;
+                + countdown + "|" + phase + "|" + duration + "|" + speedLabel;
         if (key.equals(statusKey)) {
             return;
         }
@@ -256,6 +273,7 @@ public final class AuiHud {
         setText(statusDoc, "phase", phase);
         setText(statusDoc, "day", Long.toString(snapshot.day()));
         setText(statusDoc, "speed", speed);
+        setText(statusDoc, "ctl-speed-label", speedLabel);
         setText(statusDoc, "cities", HudText.tr("worldbox.hud.status.cities", cities));
         setText(statusDoc, "armies", HudText.tr("worldbox.hud.status.armies", armies));
         setText(statusDoc, "countdown", countdown);
@@ -965,7 +983,8 @@ public final class AuiHud {
         }
         int speed = snapshot.speed();
         for (String id : CONTROL_IDS) {
-            if (!id.startsWith("ctl-speed-")) {
+            // 只点亮 5 个直选档；展开按钮（ctl-speed-toggle）与其它格子不参与。
+            if (ControlBar.speedOf(id) < 0) {
                 continue;
             }
             Element element = statusDoc.getElementById(id);
@@ -1027,38 +1046,121 @@ public final class AuiHud {
     }
 
     /**
-     * 悬停说明（Item 298）：鼠标压在哪一格上，就往 {@code #ctl-hint} 写一句这格是干什么的。
+     * 悬停说明（Item 298 / 412）：鼠标压在哪一格上，就往 {@code #ctl-hint} 写一句这格是干什么的。
      *
      * <p>对着一排 {@code 1×/2×/4×/8×}，玩家猜不出「这一档一天走几秒」，更猜不出「+1 年」会推进多少；
-     * 悬停给一句话就够，不弹窗、不占版面。指针不在任何一格上就写回默认那一行。</p>
+     * 悬停给一句话就够，不弹窗、不占版面。Item 412 起指针不在任何一格上时整行挂 wb-hidden
+     * （idle 不占位），压上去立刻出现（瞬时切换，没有过渡，不延迟信息出现，D5）。</p>
      */
-    private static void updateControlHint() {
+    private static void updateControlHint(SimSnapshot snapshot) {
         if (statusDoc == null) {
             return;
         }
-        Minecraft minecraft = Minecraft.getInstance();
-        String key = "worldbox.hud.ctl.hint.idle";
-        if (minecraft != null && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
-            double guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
-                    minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
-            double guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
-                    minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
-            String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
-            if (id != null) {
-                key = controlHintKey(id);
+        boolean havePointer = false;
+        double guiX = 0;
+        double guiY = 0;
+        if (hoverProbeActive()) {
+            // 云端 Xvfb 里真鼠标是冻的：/worldbox view ctlhover 投进来的坐标优先。
+            guiX = hoverProbeX;
+            guiY = hoverProbeY;
+            havePointer = true;
+        } else {
+            Minecraft minecraft = Minecraft.getInstance();
+            if (minecraft != null && minecraft.mouseHandler != null && minecraft.getWindow() != null) {
+                guiX = CameraDragMath.windowToGui(minecraft.mouseHandler.xpos(),
+                        minecraft.getWindow().getGuiScaledWidth(), minecraft.getWindow().getScreenWidth());
+                guiY = CameraDragMath.windowToGui(minecraft.mouseHandler.ypos(),
+                        minecraft.getWindow().getGuiScaledHeight(), minecraft.getWindow().getScreenHeight());
+                havePointer = true;
             }
         }
-        String text = HudText.tr(key);
-        if (text.equals(lastHintText)) {
+        String id = havePointer ? SetupHitTest.hit(CONTROL_BOXES, guiX, guiY) : null;
+        setHintVisible(id != null);
+        if (id != null) {
+            setText(statusDoc, "ctl-hint", HudText.tr(controlHintKey(id)));
+        }
+        logControlProbe(snapshot.speed());
+    }
+
+    /** 说明行露出 / 收起：idle 时挂 wb-hidden 整块不占位（Item 412）。 */
+    private static void setHintVisible(boolean visible) {
+        if (statusDoc == null || hintVisible == visible) {
             return;
         }
-        lastHintText = text;
-        setText(statusDoc, "ctl-hint", text);
+        Element hint = statusDoc.getElementById("ctl-hint");
+        if (hint == null) {
+            return;
+        }
+        if (visible) {
+            hint.getClassList().remove("wb-hidden");
+        } else {
+            hint.getClassList().add("wb-hidden");
+        }
+        hintVisible = visible;
+    }
+
+    /** 5 档速度菜单的展开态落到 DOM：收起时 #ctl-speed-menu 挂 wb-hidden（Item 412）。 */
+    private static void applySpeedMenuState() {
+        if (statusDoc == null) {
+            return;
+        }
+        Element menu = statusDoc.getElementById("ctl-speed-menu");
+        if (menu == null) {
+            return;
+        }
+        boolean hidden = menu.getClassList().contains("wb-hidden");
+        if (!ctlSpeedOpen && !hidden) {
+            menu.getClassList().add("wb-hidden");
+        } else if (ctlSpeedOpen && hidden) {
+            menu.getClassList().remove("wb-hidden");
+        }
+    }
+
+    /** 控制条探针：collapsed / expanded / hint / speed 四样读数，云端门禁读这一行（Item 412）。 */
+    private static void logControlProbe(int speed) {
+        String line = "collapsed=" + (!ctlSpeedOpen) + " expanded=" + ctlSpeedOpen
+                + " hint=" + (hintVisible ? "visible" : "idle") + " speed=" + speed;
+        if (line.equals(lastControlProbe)) {
+            return;
+        }
+        lastControlProbe = line;
+        WorldBoxMod.LOGGER.info("[worldbox] 控制条 {}", line);
+    }
+
+    /** 「速度 ▾」按钮上的当前档短名：跟 5 档按钮同一套文案（暂停 / 1× / 2× / 4× / 8×）。 */
+    private static String speedControlLabel(int speed) {
+        return switch (speed) {
+            case 0 -> HudText.tr("worldbox.hud.ctl.speed0");
+            case 1 -> HudText.tr("worldbox.hud.ctl.speed1");
+            case 2 -> HudText.tr("worldbox.hud.ctl.speed2");
+            case 4 -> HudText.tr("worldbox.hud.ctl.speed4");
+            case 8 -> HudText.tr("worldbox.hud.ctl.speed8");
+            default -> HudText.tr("worldbox.hud.status.speed", speed);
+        };
+    }
+
+    /** 云端悬停投递：把「指针在 GUI (x,y)」投给控制条 / 芯片的悬停判定（走同一条 SetupHitTest.hit）。 */
+    public static boolean probeHover(double guiX, double guiY) {
+        hoverProbeX = guiX;
+        hoverProbeY = guiY;
+        hoverProbeUntil = System.currentTimeMillis() + HOVER_PROBE_TTL_MS;
+        hoverProbeOn = true;
+        return statusDoc != null;
+    }
+
+    /** 收掉悬停靶子（回到真鼠标）。 */
+    public static void clearHoverProbe() {
+        hoverProbeOn = false;
+    }
+
+    private static boolean hoverProbeActive() {
+        return hoverProbeOn && System.currentTimeMillis() < hoverProbeUntil;
     }
 
     private static String controlHintKey(String id) {
         return switch (id) {
             case "chip-speed" -> "worldbox.hud.ctl.hint.chip";
+            case ControlBar.MENU_TOGGLE -> "worldbox.hud.ctl.hint.menu";
             case "ctl-speed-0" -> "worldbox.hud.ctl.hint.speed0";
             case "ctl-speed-1" -> "worldbox.hud.ctl.hint.speed1";
             case "ctl-speed-2" -> "worldbox.hud.ctl.hint.speed2";
@@ -1083,6 +1185,13 @@ public final class AuiHud {
         String id = SetupHitTest.hit(CONTROL_BOXES, guiX, guiY);
         if (id == null) {
             return false;
+        }
+        if (ControlBar.MENU_TOGGLE.equals(id)) {
+            // Item 412：「速度 ▾」只切换 5 档的展开 / 收起，不推任何指令；展开后 5 档命中仍走 ControlBar.command。
+            ctlSpeedOpen = !ctlSpeedOpen;
+            applySpeedMenuState();
+            refreshControlBoxes();
+            return true;
         }
         Minecraft minecraft = Minecraft.getInstance();
         SimSnapshot snapshot = SimClientState.snapshot();
@@ -1120,8 +1229,9 @@ public final class AuiHud {
     private static List<String> rootIds(String path) {
         return switch (path) {
             // Item 298：控制条那一排也要在 RECT- 日志里读得到（判据点它的中心，得先知道矩形）。
-            case STATUS_PATH -> List.of("status", "ctl", "ctl-speed-0", "ctl-speed-1", "ctl-speed-2",
-                    "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint");
+            // Item 412：展开按钮与 5 档容器也出 RECT（门禁要点展开按钮、要看展开前后 5 档的可见性）。
+            case STATUS_PATH -> List.of("status", "ctl", "ctl-speed-toggle", "ctl-speed-menu", "ctl-speed-0",
+                    "ctl-speed-1", "ctl-speed-2", "ctl-speed-4", "ctl-speed-8", "ctl-year", "ctl-dur", "ctl-hint");
             case SELECTION_PATH -> List.of("panel");
             case EVENTLOG_PATH -> List.of("eventlog");
             case PANEL_PATH -> List.of("selpanel");
