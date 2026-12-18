@@ -4,7 +4,6 @@ import com.yumo233.worldbox.sim.internal.CityGrowth;
 import com.yumo233.worldbox.sim.internal.CreatureLedger;
 import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 import com.yumo233.worldbox.sim.internal.SandboxSim;
-import com.yumo233.worldbox.sim.internal.SimSnapshot;
 import com.yumo233.worldbox.sim.internal.WarState;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -19,7 +18,7 @@ import java.util.function.Predicate;
  *
  * <p>本接口 {@code extends SimView}：拿到 {@code SimControl} 就同时能读天/城/军/王国/事件。
  * 这里额外补的读方法（居民名册、地形产量、殖民落点、外交院与生物账本门面等）都是
- * <b>活体模拟核心专有</b>的状态，快照对象（{@link SimSnapshot}）不背、也不该背——
+ * <b>活体模拟核心专有</b>的状态，快照对象（{@code SimSnapshot}）不背、也不该背——
  * 客户端要这些数据时走的是活的模拟核心（{@code SimSyncService}），不是快照。</p>
  */
 public interface SimControl extends SimView {

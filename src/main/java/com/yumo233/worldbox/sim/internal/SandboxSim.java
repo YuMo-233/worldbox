@@ -264,7 +264,7 @@ public final class SandboxSim implements SimView, SimControl {
     int cityZ(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.z; }
     String cityName(int cityId) { City city = this.state.cities.get(cityId); return city == null ? "空城" : city.name; }
     public int battleTotal() { return this.state.battleTotal; }
-    List<Battle> battleHistory() { return List.copyOf(this.state.battleHistory); }
+    public List<Battle> battleHistory() { return List.copyOf(this.state.battleHistory); }
     public int playerPolityId() { return this.state.playerPolityId; }
     public void setStance(int polityA, int polityB, Stance stance) { this.state.diplomacy.setStance(this, polityA, polityB, stance); }
     public void setPlayerPolity(int polityId) { this.state.diplomacy.setPlayerPolity(this, polityId); }
@@ -275,15 +275,15 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public int marchSpeed() { return this.state.marchSpeed; }
     public void setMarchSpeed(int blocksPerDay) { if (blocksPerDay < SimRules.MARCH_SPEED_MIN || blocksPerDay > SimRules.MARCH_SPEED_MAX) { throw new IllegalArgumentException("行军速度必须在 " + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + " 格/天之间，收到 " + blocksPerDay); } this.state.marchSpeed = blocksPerDay; }
     public long seed() { return config.seed(); }
-    void setTechFoodThreshold(int threshold) { if (threshold < 1) { throw new IllegalArgumentException("科技阈值必须 &gt;= 1，收到 " + threshold); } this.state.techFoodThreshold = threshold; }
+    public void setTechFoodThreshold(int threshold) { if (threshold < 1) { throw new IllegalArgumentException("科技阈值必须 &gt;= 1，收到 " + threshold); } this.state.techFoodThreshold = threshold; }
     public int techFoodThreshold() { return this.state.techFoodThreshold; }
     public boolean isSettleable(int x, int z) { return site.isSettleable(this, x, z); }
     public int foundCityForce(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, false); }
     public boolean pollAdvance() { return loop.pollAdvance(this); }
     static int daysForTicks(int speed, long ticks) { if (speed <= 0 || ticks <= 0L) { return 0; } return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X); }
     public int pendingJumpDays() { return this.state.pendingJumpDays; }
-     void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
-     int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
+     public void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
+     public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
     public void tick() { this.loop.tick(); }
     void updateCityDaily(City city) { this.dayLedger.updateCityDaily(city); }
     void updateArmies() { this.army.updateArmies(); }
@@ -298,7 +298,7 @@ public final class SandboxSim implements SimView, SimControl {
     static long squaredDistance(int x1, int z1, int x2, int z2) { return SiteSelector.squaredDistance(x1, z1, x2, z2); }
     public int maxCities() { return this.expansion.maxCities(); }
     void updateAiDiplomacy() { this.aiDiplomacy.updateAiDiplomacy(); }
-    void setAllianceLog(java.util.function.Consumer<String> sink) { this.state.allianceLog = sink == null ? line -> { } : sink; }
+    public void setAllianceLog(java.util.function.Consumer<String> sink) { this.state.allianceLog = sink == null ? line -> { } : sink; }
     public void recordAllianceFormed(String a, String b, String via) { this.state.allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, this.state.day)); }
      void updateAiArmies() { aiDiplomacy.updateAiArmies(this); }
      void recomputePolityTroops() { aiDiplomacy.recomputePolityTroops(this); }

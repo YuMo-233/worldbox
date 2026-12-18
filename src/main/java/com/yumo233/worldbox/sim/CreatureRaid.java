@@ -32,7 +32,7 @@ public final class CreatureRaid {
          */
         MUSTERING;
 
-        static RaidStage fromOrdinal(int ordinal) {
+        public static RaidStage fromOrdinal(int ordinal) {
             RaidStage[] values = values();
             return ordinal < 0 || ordinal >= values.length ? APPROACH : values[ordinal];
         }
@@ -47,7 +47,7 @@ public final class CreatureRaid {
         /** 强盗得手：城里被抢，但<b>不换旗</b>。 */
         SACKED;
 
-        static RaidOutcome fromOrdinal(int ordinal) {
+        public static RaidOutcome fromOrdinal(int ordinal) {
             RaidOutcome[] values = values();
             return ordinal < 0 || ordinal >= values.length ? NONE : values[ordinal];
         }

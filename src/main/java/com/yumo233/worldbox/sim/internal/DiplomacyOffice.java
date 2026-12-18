@@ -448,7 +448,7 @@ public final class DiplomacyOffice {
         return warPrepDays;
     }
 
-    void setWarPrepDays(int days) {
+    public void setWarPrepDays(int days) {
         this.warPrepDays = Math.max(SimRules.WAR_PREP_DAYS_MIN, Math.min(SimRules.WAR_PREP_DAYS_MAX, days));
     }
 
@@ -474,7 +474,7 @@ public final class DiplomacyOffice {
     }
 
     /** 取走还没广播的公告（推进游标）。{@code SimHost} 每次 tick 调一次。 */
-    List<String> drainAnnouncements() {
+    public List<String> drainAnnouncements() {
         if (announcedCursor >= announcements.size()) {
             return List.of();
         }
