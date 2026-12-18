@@ -462,6 +462,7 @@
   "worldbox.log.filter_war": "战争",
   "worldbox.log.filter_mine": "我的国",
   "worldbox.panel.fold": "攻/防折算",
+  "worldbox.panel.fold_less": "收起",
   "worldbox.panel.factors": "倍率明细",
   "worldbox.panel.report": "战报",
   "worldbox.panel.fold_value": "%s × %s = %s（%s~%s）",

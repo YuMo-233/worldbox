@@ -458,6 +458,7 @@
   "worldbox.log.filter_war": "war",
   "worldbox.log.filter_mine": "my realm",
   "worldbox.panel.fold": "atk/def maths",
+  "worldbox.panel.fold_less": "less",
   "worldbox.panel.factors": "multipliers",
   "worldbox.panel.report": "verdict",
   "worldbox.panel.fold_value": "%s x %s = %s (%s~%s)",

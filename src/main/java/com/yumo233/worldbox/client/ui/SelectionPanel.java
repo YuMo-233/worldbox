@@ -45,6 +45,10 @@ public final class SelectionPanel {
     /** 引导行当前显隐；{@code null} = 这张文档还没写过。 */
     private static Boolean hintVisible;
 
+    // ---- Item 411：主次分层（常态默认收起核心 ≤5 行 + 可点「+N」展开；展开态只在会话内记） ----
+    /** 会话内的展开记忆：{@code false} = 默认收起（核心 ≤5 行），{@code true} = 点过「+N」展开过。 */
+    private static boolean foldExpanded;
+
     // ---- Item 372 评论 e4958：顶端把手拖动（状态机在下面，纯数学在 SelectionDrag） ----
     /** 拖动把手元素 id（panel.html 的 {@code #sel-handle}：选中信息面板顶端那一条）。 */
     public static final String HANDLE_ID = "sel-handle";
@@ -782,5 +786,152 @@ public final class SelectionPanel {
 
     private static String tr(String key, Object... args) {
         return Component.translatable(key, args).getString();
+    }
+
+    // ---------------------------------------------------------------- Item 411：主次分层（可点「+N」）
+
+    /** 这张面板这次会话里是不是被点开过（展开态）。 */
+    public static boolean isFoldExpanded() {
+        return foldExpanded;
+    }
+
+    /** 「+N」按钮文案：收起态写「+N」（被折掉的行数），展开态写「收起」。 */
+    public static String foldBadgeLabel(int hidden, boolean expanded) {
+        return expanded ? tr("worldbox.panel.fold_less") : "+" + Math.max(0, hidden);
+    }
+
+    /** 数某组行有多少条（「+N」按钮自己带同类 class，要跳过）。 */
+    private static int countRows(String className) {
+        if (doc == null || !doc.isActive()) {
+            return 0;
+        }
+        int total = 0;
+        for (Element element : doc.getElementsByClassName(className)) {
+            if (element.getClassList().contains("wb-sel-more")) {
+                continue;
+            }
+            total++;
+        }
+        return total;
+    }
+
+    /** 数某组里挂了 wb-folded 的行（真实 DOM 状态，不信理论值）。 */
+    private static int countFolded(String className) {
+        if (doc == null || !doc.isActive()) {
+            return 0;
+        }
+        int folded = 0;
+        for (Element element : doc.getElementsByClassName(className)) {
+            if (!element.getClassList().contains("wb-sel-more")
+                    && element.getClassList().contains("wb-folded")) {
+                folded++;
+            }
+        }
+        return folded;
+    }
+
+    /** 当前选中类型在屏上可见的行数（城 / 军组里没被折的 + 折算组没被折的；没选中 = 0）。 */
+    public static int foldVisibleRows() {
+        if (doc == null || !doc.isActive()) {
+            return 0;
+        }
+        int extraVisible = countRows("wb-selx") - countFolded("wb-selx");
+        if (lastKind == SimSnapshot.SELECT_CITY) {
+            return countRows("wb-selcity") - countFolded("wb-selcity") + extraVisible;
+        }
+        if (lastKind == SimSnapshot.SELECT_ARMY) {
+            return countRows("wb-selarmy") - countFolded("wb-selarmy") + extraVisible;
+        }
+        return 0;
+    }
+
+    /** 当前选中类型对应哪一枚「+N」按钮（跟 showRows 挂的组 class 同源）。 */
+    private static String foldBadgeId() {
+        if (lastKind == SimSnapshot.SELECT_CITY) {
+            return "sel-more-city";
+        }
+        if (lastKind == SimSnapshot.SELECT_ARMY) {
+            return "sel-more-army";
+        }
+        return null;
+    }
+
+    /**
+     * 点「+N」按钮：落在按钮包围盒里就切换展开 / 收起并返回 {@code true}（输入层吃掉这一下，
+     * 不再传给拖动把手 / 世界选城）。命中区由 CSS 定死 ≥24×24（{@code .wb-sel-more}）。
+     */
+    public static boolean handleFoldClick(double guiX, double guiY) {
+        if (doc == null || !doc.isActive()) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.screen != null) {
+            return false;
+        }
+        String id = foldBadgeId();
+        if (id == null) {
+            return false;
+        }
+        Element badge = doc.getElementById(id);
+        if (badge == null || badge.getClassList().contains("wb-hidden")) {
+            return false;
+        }
+        if (!hit(badge.getBoundingClientRect(), guiX, guiY)) {
+            return false;
+        }
+        foldExpanded = !foldExpanded;
+        AuiHud.refreshFold();
+        return true;
+    }
+
+    /** 云端场景 / 调试：按按钮真实包围盒中心走一遍 {@link #handleFoldClick}（跟鼠标点击同一条路）。 */
+    public static void debugFoldClick() {
+        String id = doc == null || !doc.isActive() ? null : foldBadgeId();
+        Element badge = id == null ? null : doc.getElementById(id);
+        Element.DOMRect rect = badge == null ? null : badge.getBoundingClientRect();
+        boolean hitOk = false;
+        String where = "none";
+        if (rect != null && rect.width > 0 && rect.height > 0) {
+            where = String.format(Locale.ROOT, "%.1f,%.1f %.1fx%.1f",
+                    rect.x + rect.width / 2, rect.y + rect.height / 2, rect.width, rect.height);
+            hitOk = handleFoldClick(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        }
+        WorldBoxMod.LOGGER.info("[worldbox] panel fold click badge={} at={} hit={} expanded={}",
+                id == null ? "-" : id, where, hitOk ? "yes" : "no", foldExpanded ? "yes" : "no");
+    }
+
+    /**
+     * {@code /worldbox ui panelfold}：把折叠态与真实行数打成 {@code [worldbox] panel fold ...} 一行。
+     * 云端判据读 {@code collapsed=} / {@code folded_*} / {@code visible_rows=} / {@code button=}。
+     */
+    public static void probeFold() {
+        if (doc == null || !doc.isActive()) {
+            WorldBoxMod.LOGGER.info("[worldbox] panel fold available=no collapsed={}",
+                    foldExpanded ? "false" : "true");
+            return;
+        }
+        boolean small = doc.body != null && doc.body.getClassList().contains("wb-small-view");
+        int rowsCity = countRows("wb-selcity");
+        int rowsArmy = countRows("wb-selarmy");
+        int rowsExtra = countRows("wb-selx");
+        int foldedCity = countFolded("wb-selcity");
+        int foldedArmy = countFolded("wb-selarmy");
+        int foldedExtra = countFolded("wb-selx");
+        int visible = foldVisibleRows();
+        String id = foldBadgeId();
+        Element badge = id == null ? null : doc.getElementById(id);
+        Element.DOMRect br = badge == null ? null : badge.getBoundingClientRect();
+        String badgeText = badge == null ? "-" : badge.getTextContent();
+        WorldBoxMod.LOGGER.info(
+                "[worldbox] panel fold collapsed={} small={} expanded={} kind={} rows_city={} rows_army={} "
+                        + "rows_extra={} folded_city={} folded_army={} folded_extra={} visible_rows={} "
+                        + "total_rows={} badge={} badge_text={} button={}x{}",
+                foldExpanded ? "false" : "true", small ? "yes" : "no", foldExpanded ? "yes" : "no",
+                lastKind == SimSnapshot.SELECT_CITY ? "city"
+                        : lastKind == SimSnapshot.SELECT_ARMY ? "army" : "none",
+                rowsCity, rowsArmy, rowsExtra, foldedCity, foldedArmy, foldedExtra, visible,
+                rowsCity + rowsArmy + rowsExtra, id == null ? "-" : id, badgeText,
+                br == null ? "0.0" : String.format(Locale.ROOT, "%.1f", br.width),
+                br == null ? "0.0" : String.format(Locale.ROOT, "%.1f", br.height));
     }
 }

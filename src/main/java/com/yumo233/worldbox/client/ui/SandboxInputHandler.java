@@ -101,6 +101,8 @@ public final class SandboxInputHandler {
                 // 评论 e5002：底部 8px 热区是拖高度，排在把手之后（把手优先）。
                 if (EventLogPanel.handleClick(logGuiX, logGuiY)
                         || EventLogPanel.beginDrag(logGuiX, logGuiY)
+                        // Item 411：选中面板标题行的「+N」按钮排在拖动把手前面（按钮压在把手上，先认它）。
+                        || SelectionPanel.handleFoldClick(logGuiX, logGuiY)
                         || SelectionPanel.beginDrag(logGuiX, logGuiY)
                         || EventLogPanel.beginResize(logGuiX, logGuiY)) {
                     event.setCanceled(true);
