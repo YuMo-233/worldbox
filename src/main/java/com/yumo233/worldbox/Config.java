@@ -111,6 +111,25 @@ public class Config {
                     "Vertex-only radial lift; scenes must enable it explicitly.")
             .defineInRange("sandbox.viewParallax", 0.0, 0.0, 0.0020);
 
+    // ---- 俯瞰相机视角倾角（Item 423）----
+    // 俯瞰正交相机在「锁 yaw + 正俯 90°」之上叠加的视角旋转（改 view matrix，不是 2D 图像旋转）。
+    // 只在俯瞰段、且像素档位落在近段（vhh <= sandbox.pixelBandNearMax）时生效：中远 / 最远段是
+    // 正北朝上的世界锁死画布（sandbox_post.fsh 的 WorldLocked 分支按 yaw 采样、不含 pitch），
+    // 相机一倾就和画布错位，所以那两档保持正俯。倾角 0 = 逐像素回到改动前。
+    public static final ModConfigSpec.DoubleValue OVERVIEW_TILT_PITCH = BUILDER
+            .comment("俯瞰相机视角倾角：在正俯（pitch 90°）基础上「抬头」多少度，默认 15，范围 0 ~ 60。",
+                    "0 = 正俯（和改动前逐像素一致）；正值 = 抬头，能看到方块侧面/立面，产生立体感。",
+                    "Overhead ortho camera tilt: degrees to raise the view from straight-down (default 15, range 0-60).",
+                    "0 = straight down (pixel-identical to before); positive = raise. Applies in the near pixel band only.")
+            .defineInRange("sandbox.overviewTiltPitch", 15.0, 0.0, 60.0);
+
+    public static final ModConfigSpec.DoubleValue OVERVIEW_TILT_YAW = BUILDER
+            .comment("俯瞰相机 yaw 偏移：在锁定 yaw 基础上往右转多少度，默认 -10（= 往左 10°），范围 -180 ~ 180。",
+                    "正 = 从正上方看顺时针（往右），负 = 逆时针（往左）。",
+                    "Overhead ortho camera yaw offset from the locked yaw (default -10 = 10 degrees left, range -180..180).",
+                    "Positive = clockwise seen from above (right); negative = counter-clockwise (left).")
+            .defineInRange("sandbox.overviewTiltYaw", -10.0, -180.0, 180.0);
+
     public static final ModConfigSpec.BooleanValue SANDBOX_WATER_RIPPLE = BUILDER
             .comment("水面波纹扰动法线 + 太阳高光（默认关；需要质量档 MID 及以上）。",
                     "Water ripple normal perturbation + sun glints (default off; requires MID quality or above).")
@@ -159,6 +178,27 @@ public class Config {
             .comment("移轴景深：sandbox_fx.fsh 屏幕中心带清晰、上下边缘模糊（默认关；需要 MID 及以上）。",
                     "Tilt-shift depth of field: sharp center band, blurred top/bottom edges (default off; needs MID+).")
             .define("sandbox.postDof", false);
+
+    // ---- Item 384 Phase C 粒子层 + 体积光（4 个开关，全部默认关）----
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_WATER_PARTICLES = BUILDER
+            .comment("水体浪缘水花：far_voxel.fsh 在靠岸的一圈水面上点细碎水花点（默认关）。",
+                    "Shoreline water specks on the water surface in far_voxel.fsh (default off).")
+            .define("sandbox.waterParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_DUST_PARTICLES = BUILDER
+            .comment("浮尘微粒：sandbox_fx.fsh 屏幕空间稀疏暖白尘点，数量有上限（默认关）。",
+                    "Sparse floating dust motes in sandbox_fx.fsh, hard-capped count (default off).")
+            .define("sandbox.dustParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_SPARK_PARTICLES = BUILDER
+            .comment("交战命中火花：sandbox_post.fsh 在世界锚点附近点少量暖色火花，与白色暗角错开时序（默认关）。",
+                    "Small warm hit sparks anchored in the world, staggered from the white shock vignette (default off).")
+            .define("sandbox.sparkParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_GOD_RAYS = BUILDER
+            .comment("体积光：sandbox_fx.fsh 屏幕空间几束弱光柱，纯乘加条纹、不采纹理（默认关）。",
+                    "Volumetric light shafts in sandbox_fx.fsh, multiply-add bands with no texture fetch (default off).")
+            .define("sandbox.godRays", false);
 
     // ---- 居民实体层（Item 110 B4 / G211-9）----
     // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。

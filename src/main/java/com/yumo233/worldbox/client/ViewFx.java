@@ -29,6 +29,11 @@ public final class ViewFx {
     private static volatile int timeTintOverride = -1;
     private static volatile int tonemapOverride = -1;
     private static volatile int dofOverride = -1;
+    private static volatile int waterParticlesOverride = -1;
+    private static volatile int dustParticlesOverride = -1;
+    private static volatile int sparkParticlesOverride = -1;
+    private static volatile int godRaysOverride = -1;
+    private static volatile int shockTestOverride = -1;
 
     private ViewFx() {
     }
@@ -73,6 +78,27 @@ public final class ViewFx {
         dofOverride = on ? 1 : 0;
     }
 
+    public static void setWaterParticles(boolean on) {
+        waterParticlesOverride = on ? 1 : 0;
+    }
+
+    public static void setDustParticles(boolean on) {
+        dustParticlesOverride = on ? 1 : 0;
+    }
+
+    public static void setSparkParticles(boolean on) {
+        sparkParticlesOverride = on ? 1 : 0;
+    }
+
+    public static void setGodRays(boolean on) {
+        godRaysOverride = on ? 1 : 0;
+    }
+
+    /** 验证口：强制交战冲击白色暗角（只给场景拍对照帧用，不影响事件驱动）。 */
+    public static void setShockTest(boolean on) {
+        shockTestOverride = on ? 1 : 0;
+    }
+
     public static void resetOverrides() {
         parallaxOverride = Double.NaN;
         rippleOverride = -1;
@@ -84,6 +110,11 @@ public final class ViewFx {
         timeTintOverride = -1;
         tonemapOverride = -1;
         dofOverride = -1;
+        waterParticlesOverride = -1;
+        dustParticlesOverride = -1;
+        sparkParticlesOverride = -1;
+        godRaysOverride = -1;
+        shockTestOverride = -1;
     }
 
     public static double parallax() {
@@ -133,14 +164,40 @@ public final class ViewFx {
         return on && quality() >= QUALITY_MID;
     }
 
+    /** Item 384 Phase C：水体浪缘水花（默认关）。 */
+    public static boolean waterParticles() {
+        return waterParticlesOverride >= 0 ? waterParticlesOverride == 1 : Config.SANDBOX_FX_WATER_PARTICLES.get();
+    }
+
+    /** Item 384 Phase C：浮尘微粒（默认关）。 */
+    public static boolean dustParticles() {
+        return dustParticlesOverride >= 0 ? dustParticlesOverride == 1 : Config.SANDBOX_FX_DUST_PARTICLES.get();
+    }
+
+    /** Item 384 Phase C：交战命中火花（默认关）。 */
+    public static boolean sparkParticles() {
+        return sparkParticlesOverride >= 0 ? sparkParticlesOverride == 1 : Config.SANDBOX_FX_SPARK_PARTICLES.get();
+    }
+
+    /** Item 384 Phase C：体积光（默认关）。 */
+    public static boolean godRays() {
+        return godRaysOverride >= 0 ? godRaysOverride == 1 : Config.SANDBOX_FX_GOD_RAYS.get();
+    }
+
+    /** 验证口：-1 = 跟交战事件走，0 / 1 = 强制关 / 开（场景拍对照帧用）。 */
+    public static int shockTest() {
+        return shockTestOverride;
+    }
+
     public static String statusLine() {
         int q = quality();
         String qName = q >= QUALITY_HIGH ? "high" : (q >= QUALITY_MID ? "mid" : "low");
         return String.format(java.util.Locale.ROOT,
-                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d",
+                "fx status quality=%s(%d) parallax=%.5f ripple=%d depth=%d foam=%d haze=%d cloud=%d tint=%d tonemap=%d dof=%d pwater=%d pdust=%d pspark=%d rays=%d",
                 qName, q, parallax(), waterRipple() ? 1 : 0, waterDepth() ? 1 : 0, waterFoam() ? 1 : 0,
                 atmosHaze() ? 1 : 0, atmosCloudShadow() ? 1 : 0, atmosTimeTint() ? 1 : 0,
-                postTonemap() ? 1 : 0, postDof() ? 1 : 0);
+                postTonemap() ? 1 : 0, postDof() ? 1 : 0,
+                waterParticles() ? 1 : 0, dustParticles() ? 1 : 0, sparkParticles() ? 1 : 0, godRays() ? 1 : 0);
     }
 
     private static double clamp(double value, double min, double max) {

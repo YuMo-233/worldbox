@@ -19,6 +19,7 @@
     { "name": "ViewParallax", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterRipple", "type": "float", "count": 1, "values": [0.0] },
     { "name": "WaterDepth", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "WaterFoam", "type": "float", "count": 1, "values": [0.0] }
+    { "name": "WaterFoam", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "WaterParticles", "type": "float", "count": 1, "values": [0.0] }
   ]
 }

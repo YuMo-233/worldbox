@@ -7,7 +7,14 @@ package com.yumo233.worldbox.sandbox;
  * 不需要把 Minecraft 拖进单元测试的 classpath。渲染、指令、区块加载器一律从这里读世界参数，
  * 不许在各自代码里写死 512 之类的数字。</p>
  *
- * <p>棋盘坐标约定：x ∈ [0, {@link #size()})，z ∈ [0, {@link #size()})，边界外一律是虚空。</p>
+ * <p>棋盘坐标约定：x ∈ [0, {@link #size()})，z ∈ [0, {@link #size()})。棋盘是建城、高度图、
+ * 群系色这些「棋盘内」事实的范围，存档坐标也钉在棋盘里。</p>
+ *
+ * <p>世界域约定：{@code [center - size, center + size)}（center = {@code size() / 2}），边长是棋盘
+ * 边长的 2 倍（{@link #worldSize()}），中心与棋盘中心重合，每边比棋盘多出 {@code size / 2} 格
+ * （{@link #oceanRingWidth()}）。棋盘外、世界域内那一圈是<b>海洋</b>（水体语义：不能建城、
+ * 肥力 0、路径不可通行），世界域之外留空。模拟域边界、探针、路径格、生物夹取与远景海面几何
+ * 一律以世界域为准，{@link #containsBlock} 仍然只管棋盘。</p>
  */
 public final class SandboxParams {
     /** 默认棋盘边长（方块）。 */
@@ -99,6 +106,65 @@ public final class SandboxParams {
     public boolean isBorderBlock(int blockX, int blockZ) {
         return containsBlock(blockX, blockZ)
                 && (blockX == 0 || blockX == this.size - 1 || blockZ == 0 || blockZ == this.size - 1);
+    }
+
+    /** 世界域边长（方块）：棋盘边长的 2 倍，海洋外扩后的总边长。 */
+    public static int worldSize(int size) {
+        int clamped = clamp(size);
+        return clamped * 2;
+    }
+
+    /** 世界域下界（含，方块坐标）：棋盘中心 - 棋盘边长。 */
+    public static int worldMinBlock(int size) {
+        int clamped = clamp(size);
+        return clamped / 2 - clamped;
+    }
+
+    /** 世界域上界（不含，方块坐标）：棋盘中心 + 棋盘边长。 */
+    public static int worldMaxBlock(int size) {
+        int clamped = clamp(size);
+        return clamped / 2 + clamped;
+    }
+
+    /** 世界域边长（方块）：棋盘（{@link #size()}）边长的 2 倍。 */
+    public int worldSize() {
+        return worldSize(this.size);
+    }
+
+    /** 世界域下界（含，方块坐标）：棋盘中心 - 棋盘边长。 */
+    public int worldMinBlockX() {
+        return worldMinBlock(this.size);
+    }
+
+    /** 世界域上界（不含，方块坐标）：棋盘中心 + 棋盘边长。 */
+    public int worldMaxBlockX() {
+        return worldMaxBlock(this.size);
+    }
+
+    /** 世界域下界（含，方块坐标）：棋盘中心 - 棋盘边长。 */
+    public int worldMinBlockZ() {
+        return worldMinBlock(this.size);
+    }
+
+    /** 世界域上界（不含，方块坐标）：棋盘中心 + 棋盘边长。 */
+    public int worldMaxBlockZ() {
+        return worldMaxBlock(this.size);
+    }
+
+    /** 海洋环每一边比棋盘外扩的宽度（格）：{@code size / 2}。 */
+    public int oceanRingWidth() {
+        return this.size / 2;
+    }
+
+    /** 方块坐标是否在世界域内（{@code [center - size, center + size)} 半开区间）。 */
+    public boolean containsWorldBlock(int blockX, int blockZ) {
+        return blockX >= worldMinBlockX() && blockX < worldMaxBlockX()
+                && blockZ >= worldMinBlockZ() && blockZ < worldMaxBlockZ();
+    }
+
+    /** 方块坐标是否是海洋格：在世界域内、但不在棋盘里（棋盘外那一圈）。 */
+    public boolean isOceanBlock(int blockX, int blockZ) {
+        return containsWorldBlock(blockX, blockZ) && !containsBlock(blockX, blockZ);
     }
 
     @Override

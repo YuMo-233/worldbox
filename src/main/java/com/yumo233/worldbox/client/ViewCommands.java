@@ -3,7 +3,9 @@ package com.yumo233.worldbox.client;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
+import com.yumo233.worldbox.client.audio.WaterfallAudioCommands;
 import com.yumo233.worldbox.client.pixel.SandboxPixelRenderer;
+import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ViewTransition;
 import com.yumo233.worldbox.client.render.TreeSiteStore;
@@ -194,7 +196,14 @@ public final class ViewCommands {
                                         .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "tonemap", false))))
                                 .then(Commands.literal("dof")
                                         .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "dof", true)))
-                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dof", false))))))
+                                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dof", false)))))
+                        .then(fxParticlesNode())
+                        .then(Commands.literal("rays")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "rays", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "rays", false))))
+                        .then(Commands.literal("shock")
+                                .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "shock", true)))
+                                .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "shock", false)))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
                 // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
@@ -338,16 +347,24 @@ public final class ViewCommands {
             }
             CommandNode<CommandSourceStack> debugNode = server.getChild("debug");
             if (debugNode == null) {
-                server.addChild(Commands.literal("debug").then(skinNode()).build());
-            } else if (debugNode.getChild("skin") == null) {
+                server.addChild(Commands.literal("debug").then(skinNode())
+                        .then(WaterfallAudioCommands.node()).build());
+            } else {
                 // 服务端已经注册了 /worldbox debug（item 324 把 pixel / sprite 收进去之后），
-                // 这时只能往上补挂 skin，否则同名 addChild 会把服务端那棵 debug 顶掉。
-                debugNode.addChild(skinNode().build());
+                // 这时只能往上补挂 skin / audio（各自独立判断，缺哪个补哪个），
+                // 否则同名 addChild 会把服务端那棵 debug 顶掉。
+                if (debugNode.getChild("skin") == null) {
+                    debugNode.addChild(skinNode().build());
+                }
+                if (debugNode.getChild("audio") == null) {
+                    debugNode.addChild(WaterfallAudioCommands.node().build());
+                }
             }
             return;
         }
         event.getDispatcher().register(Commands.literal("worldbox").then(view)
-                .then(Commands.literal("debug").then(skinNode()))
+                .then(Commands.literal("debug").then(skinNode())
+                        .then(WaterfallAudioCommands.node()))
                 .then(com.yumo233.worldbox.client.ui.Probe296.build()));
         return;
     }
@@ -1049,6 +1066,57 @@ public final class ViewCommands {
         return 1;
     }
 
+    /**
+     * Item 384 Phase C：/worldbox view fx particles water|dust|spark|rays on|off 子树，
+     * 外加 spark burst 验证口（在指定地图点定格一簇火花，拍对照帧用）。
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> fxParticlesNode() {
+        return Commands.literal("particles")
+                .then(Commands.literal("water")
+                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "water", true)))
+                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "water", false))))
+                .then(Commands.literal("dust")
+                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "dust", true)))
+                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "dust", false))))
+                .then(Commands.literal("spark")
+                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "spark", true)))
+                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "spark", false)))
+                        .then(Commands.literal("burst")
+                                .executes(context -> fxSparkBurst(context.getSource(), null, null))
+                                .then(Commands.argument("x", IntegerArgumentType.integer())
+                                        .then(Commands.argument("z", IntegerArgumentType.integer())
+                                                .executes(context -> fxSparkBurst(context.getSource(),
+                                                        IntegerArgumentType.getInteger(context, "x"),
+                                                        IntegerArgumentType.getInteger(context, "z")))))))
+                .then(Commands.literal("rays")
+                        .then(Commands.literal("on").executes(context -> fxToggle2(context.getSource(), "rays", true)))
+                        .then(Commands.literal("off").executes(context -> fxToggle2(context.getSource(), "rays", false))));
+    }
+
+    /**
+     * 验证口：在地图点 (x, z) 定格一簇交战命中火花（8 秒），不给坐标就用玩家脚下。
+     * 只动客户端后期状态，不写存档、不影响模拟。
+     */
+    private static int fxSparkBurst(CommandSourceStack source, Integer x, Integer z) {
+        int ax;
+        int az;
+        if (x != null && z != null) {
+            ax = x;
+            az = z;
+        } else {
+            var player = Minecraft.getInstance().player;
+            if (player == null) {
+                source.sendFailure(Component.literal("火花定格需要在客户端世界里执行"));
+                return 0;
+            }
+            ax = (int) Math.round(player.getX());
+            az = (int) Math.round(player.getZ());
+        }
+        PostFxState.burstSpark(ax, az, PostFxState.SPARK_HOLD_MILLIS);
+        replyFx(source);
+        return 1;
+    }
+
     private static int fxToggle2(CommandSourceStack source, String key, boolean on) {
         switch (key) {
             case "haze" -> ViewFx.setHaze(on);
@@ -1056,6 +1124,11 @@ public final class ViewCommands {
             case "tint" -> ViewFx.setTimeTint(on);
             case "tonemap" -> ViewFx.setTonemap(on);
             case "dof" -> ViewFx.setDof(on);
+            case "water" -> ViewFx.setWaterParticles(on);
+            case "dust" -> ViewFx.setDustParticles(on);
+            case "spark" -> ViewFx.setSparkParticles(on);
+            case "rays" -> ViewFx.setGodRays(on);
+            case "shock" -> ViewFx.setShockTest(on);
             default -> {
                 source.sendFailure(Component.literal("未知的大气 / 后处理效果：" + key));
                 return 0;

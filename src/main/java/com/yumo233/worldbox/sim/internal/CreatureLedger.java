@@ -413,8 +413,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         double distance = SimRules.CREATURE_SPAWN_RING_MIN
                 + SimRandom.unit(sim.seed(), (int) salt, PURPOSE_SPAWN, 2)
                 * (SimRules.CREATURE_SPAWN_RING_MAX - SimRules.CREATURE_SPAWN_RING_MIN);
-        double x = clamp(cx + Math.cos(angle) * distance, 1.0d, sim.size() - 1.0d);
-        double z = clamp(cz + Math.sin(angle) * distance, 1.0d, sim.size() - 1.0d);
+        double x = clamp(cx + Math.cos(angle) * distance, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        double z = clamp(cz + Math.sin(angle) * distance, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
         return new double[]{x, z};
     }
 
@@ -573,8 +573,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         if (!moves) {
             return;
         }
-        creature.x = clamp(creature.x + dirX * speed, 1.0d, sim.size() - 1.0d);
-        creature.z = clamp(creature.z + dirZ * speed, 1.0d, sim.size() - 1.0d);
+        creature.x = clamp(creature.x + dirX * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
+        creature.z = clamp(creature.z + dirZ * speed, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
     }
 
     /** 当前状态要走去的点；没有目标返回 {@code null}。 */
@@ -810,9 +810,9 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         for (int i = 0; i < size; i++) {
             double angle = SimRandom.unit(sim.seed(), raid.id * 131 + i, PURPOSE_SPAWN, 7) * Math.PI * 2.0d;
             double x = clamp(entry[0] + Math.cos(angle) * SimRules.CREATURE_RAID_SPREAD,
-                    1.0d, sim.size() - 1.0d);
+                    sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
             double z = clamp(entry[1] + Math.sin(angle) * SimRules.CREATURE_RAID_SPREAD,
-                    1.0d, sim.size() - 1.0d);
+                    sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d);
             Creature bandit = add(CreatureSpecies.BANDIT, x, z, sim.day());
             if (bandit == null) {
                 break;
@@ -837,8 +837,8 @@ public final class CreatureLedger implements SimControl.SpeciesCount {
         double reach = center - 1.0d;
         double scale = reach / length;
         return new double[]{
-                clamp(center + vx * scale, 1.0d, sim.size() - 1.0d),
-                clamp(center + vz * scale, 1.0d, sim.size() - 1.0d)
+                clamp(center + vx * scale, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d),
+                clamp(center + vz * scale, sim.worldMinBlock() + 1.0d, sim.worldMaxBlock() - 1.0d)
         };
     }
 

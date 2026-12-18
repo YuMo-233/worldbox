@@ -42,6 +42,11 @@ uniform float ToneAmount;     // PixelLook 的 amount（抖动强度）
 uniform int StopCount;        // 阶梯 stops 的数量（恒为 3）
 uniform float AtmosCloudShadow;  // Item 384 Phase B：云影（默认 0）
 uniform float AtmosTime;         // 世界昼夜时间（tick）
+// Item 384 Phase C：交战命中火花（默认关）。锚点是命中点的世界 (x, z)，强度 Spark 由
+// PostFxState 给（比白色暗角晚 320ms，两个亮效不叠）。关掉时下面的块整段跳过。
+uniform float SparkParticles;    // 1 = 画火花，0 = 不画
+uniform float Spark;             // 当前火花强度 0..1
+uniform vec2 SparkXZ;            // 命中点世界坐标（格）
 uniform sampler2D CloudTex;     // Item 384 Phase B：烘好的 512×512 可平铺云图（3 阶值噪声，R 通道）
 // 阶梯位置拆成三个标量：小长度数组（count 2..4）在 1.21.1 的 Uniform 上传链上会变成 vecN
 // 走 glUniformN，实测 ToneStops[3] 传不到 GPU（量到恒为 0，害得 share 除零）。标量最稳。
@@ -253,6 +258,29 @@ void main() {
         float n = texture(CloudTex, cuv).r;
         float cover = smoothstep(0.55, 0.9, n);
         base *= 1.0 - cover * 0.20;
+    }
+
+    // Item 384 Phase C：交战命中火花（世界锚定，量化之后叠、领土之前）。6 个固定方向的小暖点
+    // 按 Spark 往外炸开（半径 3~8 像素），最亮处约 0.85 不透明度 + 一个中心核。
+    // 都只用常量方向表和 smoothstep，不调 sin / 不采纹理；只画在俯瞰（世界锁）且不是精灵层时。
+    if (SparkParticles > 0.5 && SpritePass == 0 && WorldLocked > 0.5 && Spark > 0.01) {
+        vec2 ndc = vUv * 2.0 - 1.0;
+        vec2 dirRight = vec2(-YawCS.x, -YawCS.y);
+        vec2 dirUp = vec2(-YawCS.y, YawCS.x);
+        vec2 wpos = CameraXZ
+                + dirRight * (ndc.x * HalfHeight * Aspect)
+                + dirUp * (ndc.y * HalfHeight);
+        vec2 wpp = CanvasSpan / max(ArtSize, vec2(1.0));   // 世界格 / 画布像素
+        vec2 dp = (wpos - SparkXZ) / wpp;                   // 相对锚点的像素位移
+        vec2 keys[6] = vec2[6](vec2(1.0, 0.0), vec2(0.5, 0.87), vec2(-0.5, 0.87),
+                vec2(-1.0, 0.0), vec2(-0.5, -0.87), vec2(0.5, -0.87));
+        float rad = 3.0 + 5.0 * Spark;
+        float lit = 1.0 - smoothstep(0.6, 1.8, length(dp));
+        for (int i = 0; i < 6; i++) {
+            vec2 o = keys[i] * rad * (0.6 + 0.13 * float(i));
+            lit = max(lit, 1.0 - smoothstep(0.6, 1.6, length(dp - o)));
+        }
+        base = mix(base, vec3(1.0, 0.82, 0.42), clamp(lit, 0.0, 1.0) * 0.85 * clamp(Spark, 0.0, 1.0));
     }
 
     // 领土层最后叠：量化只作用于地形，领土的 30% 王国色按原样混在成品上。

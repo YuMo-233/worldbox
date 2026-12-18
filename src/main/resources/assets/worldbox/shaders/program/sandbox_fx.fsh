@@ -12,6 +12,11 @@ uniform float AtmosTimeTint;  // 晨昏色调（默认 0）
 uniform float PostTonemap;    // 高光软压缩（默认 0）
 uniform float PostDof;        // 移轴景深（默认 0）
 uniform float AtmosTime;      // 世界昼夜时间（tick）
+// Item 384 Phase C：粒子 / 体积光（默认关）+ 漂移时间。三个开关都只在自己 > 0.5 时进分支，
+// 关掉时逐像素路径与 Phase B 完全一致。
+uniform float DustParticles;  // 浮尘微粒（默认 0）
+uniform float GodRays;        // 体积光（默认 0）
+uniform float FxTime;         // 墙钟秒（粒子缓漂）
 
 in vec2 texCoord;
 
@@ -43,6 +48,14 @@ vec3 tonemapSoft(vec3 c) {
     float w = smoothstep(0.6, 1.0, lum);
     vec3 compressed = c / (c + 0.6);
     return mix(c, compressed, w);
+}
+
+// Item 384 Phase C：Hoskins hash（与大气抖动同源）。粒子和体积光只用 fract + 乘加：
+// 实测全屏 sin() +44ms、双线性采样 +53ms，这层要跑在 llvmpipe 软渲染上，不能碰。
+vec3 hash33(vec3 p3) {
+    p3 = fract(p3 * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xxy + p3.yzz) * p3.zyx);
 }
 
 void main() {
@@ -94,6 +107,28 @@ void main() {
     c = (c - 0.5) * 1.08 + 0.5;
     // 晨昏色调按世界时间三段插值；关时回到旧固定暖调（逐像素不变）
     c *= AtmosTimeTint > 0.5 ? timeTintVector(AtmosTime) : vec3(1.04, 1.0, 0.94);
+
+    // Item 384 Phase C：浮尘微粒（屏幕空间稀疏格点缓漂）。一格 22px、约 12% 的格有一颗
+    // 1.5px 内的暖白尘点（峰值 +0.13）。密度写死在「一格最多一粒」，不会越长越密。
+    if (DustParticles > 0.5) {
+        vec2 gp = (uv * InSize + vec2(FxTime * 3.4, -FxTime * 2.1)) / 22.0;
+        vec2 gc = floor(gp);
+        vec2 gf = gp - gc;
+        vec3 dh = hash33(vec3(gc, 7.0));
+        float mote = step(0.88, dh.x)
+                * (1.0 - smoothstep(0.5, 1.5, length((gf - (0.2 + 0.6 * dh.yz)) * 22.0)));
+        c += vec3(1.0, 0.97, 0.88) * (mote * 0.13);
+    }
+
+    // Item 384 Phase C：体积光。右上角固定方向洒下的几束弱光柱：条纹是 fract 三角带、
+    // 沿光向线性衰减，不采样纹理也不调 sin（峰值 +0.09，约合全屏均值 +1.8/255）。
+    if (GodRays > 0.5) {
+        vec2 rel = uv - vec2(0.92, 0.06);
+        float across = rel.x * -0.66 + rel.y * 0.75;
+        float s = fract(across * 7.0 + 0.15);
+        float band = smoothstep(0.40, 0.47, s) * (1.0 - smoothstep(0.53, 0.60, s));
+        c += vec3(1.0, 0.95, 0.82) * (band * clamp(1.0 - length(rel) * 0.55, 0.0, 1.0) * 0.09);
+    }
 
     // tonemap：量化之后对高光段做软压缩（保留硬边、不做全局 ACES）。sandbox_fx 在 post chain 里
     // 跑在 sandbox_post 量化之后，所以这里就是「量化之后」。

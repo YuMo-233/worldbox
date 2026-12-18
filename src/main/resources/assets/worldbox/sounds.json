@@ -1,0 +1,17 @@
+{
+  "waterfall_bright": {
+    "subtitle": "worldbox.subtitle.waterfall",
+    "sounds": [
+      { "name": "minecraft:ambient/weather/rain1", "volume": 1.0 },
+      { "name": "minecraft:ambient/weather/rain2", "volume": 1.0 },
+      { "name": "minecraft:ambient/weather/rain3", "volume": 1.0 },
+      { "name": "minecraft:ambient/weather/rain4", "volume": 1.0 }
+    ]
+  },
+  "waterfall_dark": {
+    "subtitle": "worldbox.subtitle.waterfall",
+    "sounds": [
+      { "name": "minecraft:ambient/underwater/underwater_ambience", "volume": 1.0, "stream": true }
+    ]
+  }
+}

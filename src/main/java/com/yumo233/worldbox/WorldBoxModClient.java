@@ -46,6 +46,8 @@ public class WorldBoxModClient {
         //（@EventBusSubscriber 自动注册）。旧的 OverviewCameraLock 是第二个写 xRot=90° 的地方，
         // 它先跑会把「进俯瞰前的 pitch」污染成 90，回近景段就低头看脚，已删。
         NeoForge.EVENT_BUS.register(ViewCommands.class);
+        // Item 427：瀑布环境音（每 tick 按玩家到世界域边界锚点的 3D 距离混音量 + 低通）
+        NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.audio.WaterfallAmbience.class);
         // Item 117：4 个 AUI HUD 页面按 MC 界面缩放补偿 zoom（每 tick 收尾 + /worldbox ui rects 探针）
         NeoForge.EVENT_BUS.register(com.yumo233.worldbox.client.ui.AuiHud.class);
         // Item 249：Esc 暂停菜单里的显示设置栏 —— AUI 平面文档只在无界面时自画，暂停菜单
