@@ -811,7 +811,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对扩张冷却的影响（霸主 80% / 守成 125% / 其余不变）。 */
-    static int doctrineExpandCooldownDays(int base, String doctrine) {
+    public static int doctrineExpandCooldownDays(int base, String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return Math.max(1, base * 4 / 5);
         }
