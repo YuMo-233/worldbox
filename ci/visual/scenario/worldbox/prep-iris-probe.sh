@@ -7,4 +7,7 @@ VB_RUN_DIR="$(cd "${VB_RUN_DIR:-run}" 2>/dev/null && pwd || echo "${VB_RUN_DIR:-
 export VB_RUN_DIR
 bash "$HERE/prep-iris.sh"
 touch "$VB_RUN_DIR/worldbox-postfx-probe.flag"
+# 探针实验：让 Iris 别把本模组自建的 ShaderInstance 遮罩掉（MixinShaderInstance.iris$shouldSkipThis）。
+# 只为了量「遮罩前后远海 LOD 是否出现」，不是最终方案。
+printf 'allowUnknownShaders=true\n' >> "$VB_RUN_DIR/config/iris.properties"
 echo "[prep-iris-probe] 已放探针标志：$VB_RUN_DIR/worldbox-postfx-probe.flag"
