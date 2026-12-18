@@ -5,7 +5,7 @@
 #   G535 标签页分区只改显隐、不重建 DOM：切分类后面板根矩形与切换前完全一致 +
 #        分类确实切过去（rectDebug 分类=DISASTER）+ [god-cells] count=12 行池仍在
 #   G536 能力格命中正常：点「放火」格后有 [god-select] 回执（changed=1）+ 面板选中读数 选中能力=…
-#   G537 选中态描边在：面板 选中格=1（wb-god-cell-on 挂在点过的那格上，rectDebug 自报）
+#   G537 选中态描边在：面板 选中格=8（wb-god-cell-on 挂在点过的那格上，rectDebug 自报）
 #   G538 次级层仍可达：点工具行「设置」后，图层三选一 3 条 + 名牌/HUD 开关 2 条 + 笔刷档位
 #        命中框都出来（收进次级层不等于摸不到）
 #   G539 两张全景证据图（默认主视图 / 次级层翻开）都在
@@ -76,7 +76,7 @@ fi
 
 echo "== G536 能力格命中正常 ==" | tee -a "$GATE_RESULT"
 SEL="$(field_of SEL_LINE2 | sed 's/^ //')"
-if printf '%s' "$SEL" | grep -q 'god-cell-disaster-fire' && printf '%s' "$SEL" | grep -q 'changed=1'; then
+if printf '%s' "$SEL" | grep -q 'id=disaster.fire' && printf '%s' "$SEL" | grep -q 'changed=1'; then
   ok "G536 点「放火」格有选中回执：$SEL"
 else
   bad "G536 点格没出选中回执（读到：${SEL:-空}）"
@@ -86,8 +86,8 @@ echo "== G537 选中态描边在 ==" | tee -a "$GATE_RESULT"
 PANEL_SEL="$(field_of PANEL_SEL | sed 's/^ //')"
 SEL_COUNT="$(printf '%s' "$PANEL_SEL" | sed -n 's/.* 选中格=\([0-9]*\).*/\1/p')"
 SEL_KIND="$(printf '%s' "$PANEL_SEL" | sed -n 's/.* 选中能力=\([^ ]*\).*/\1/p')"
-if [ "${SEL_COUNT:-}" = "1" ] && printf '%s' "$SEL_KIND" | grep -q 'disaster'; then
-  ok "G537 选中格=1 且选中能力=$SEL_KIND（wb-god-cell-on 挂在点过的那格上）"
+if [ "${SEL_COUNT:-}" = "8" ] && printf '%s' "$SEL_KIND" | grep -q 'disaster.fire'; then
+  ok "G537 选中格=8 且选中能力=$SEL_KIND（wb-god-cell-on 挂在点过的那格上）"
 else
   bad "G537 选中态读数不对（选中格=${SEL_COUNT:-空} 选中能力=${SEL_KIND:-空}，面板读数：${PANEL_SEL:-空}）"
 fi

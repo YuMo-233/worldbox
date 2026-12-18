@@ -195,6 +195,8 @@ echo "== 三、点「放火」格，验选中态 ==" | tee -a "$READINGS"
 MARK2=$(client_log | wc -l)
 godtap 'wb-god-cell:god-cell-disaster-fire' cell-fire || true
 wait_for_log "$MARK2" 'god-select' 10 || true
+# 选中态要下一 tick 才写进面板读数；等它落到日志里，别读到切分类前那行旧读数
+wait_for_log "$MARK2" '选中能力=disaster.fire' 10 || true
 sleep 2
 rects || true
 rect_block >>"$RECT_SNAP"
