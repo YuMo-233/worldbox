@@ -5,7 +5,9 @@
 set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 trap 'echo "【场景中断】第 ${LINENO} 行：${BASH_COMMAND}" >&2' ERR
-VB_SCENE_LIB_ONLY=1 . "$SCRIPT_DIR/../three-cities.sh"
+VB_SCENE_LIB_ONLY=1 . "$SCRIPT_DIR/three-cities.sh"
+LANG_CODE="$(vb_lang_code "${1:-}")"
+vb_apply_scene_lang "$LANG_CODE"
 
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-item408-hover}"
