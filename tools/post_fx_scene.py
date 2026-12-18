@@ -84,6 +84,13 @@ def main():
     anchor = state['anchor']
     front = state['front']
 
+    # 清 HUD/面板（照抄 iris 场景的做法）：/worldbox ui hud|panel off 是服务端指令，改完即推
+    # 快照、客户端把 AUI 自绘的 HUD/面板拆掉；F1 只关原版 HUD，关不掉自绘顶栏/事件日志/面板
+    # （所以之前「按了 F1 仍开着」，拍图带 HUD 噪声）。
+    br.pcmd('worldbox ui hud off')
+    br.pcmd('worldbox ui panel off')
+    time.sleep(0.8)
+
     log('== 2) 近景机位拍平静帧')
     g.place_camera(br, cam, 'NEAR')
     time.sleep(1.2)
