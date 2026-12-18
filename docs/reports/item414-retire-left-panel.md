@@ -28,4 +28,16 @@
 
 ## 读数
 
-（CI 完成后回填：PR 链接、head SHA、build.yml 三档、visual gate verdict。）
+- PR：[YuMo-233/worldbox#258](https://github.com/YuMo-233/worldbox/pull/258)（保持打开，由监工合并）。
+- 功能提交：`037272b7`（`item414-retire-panel`，在 `072edf29` 之上 rebase 过 Dosu 文档提交 `10b94ee3`）。
+- `Build & GameTest` run [50320281651](https://github.com/YuMo-233/worldbox/actions/runs/50320281651)（head `037272b7`）：`build` success；`game-test (sandbox=512)` success；`game-test (sandbox=1024)` success。
+- `Visual (云端拍图)` run [50320288983](https://github.com/YuMo-233/worldbox/actions/runs/50320288983)（head `037272b7`，scene `worldbox/item414-hud`，gate `item414-gate.sh`，lang `zh_cn`）：`通过 22，失败 0`，`verdict=PASS (failures=0)`。
+- 关键读数：`01 #selpanel 672 26 176 106`、`01 #panel 没量到`、`01 #eventlog 6 50 176 106`、`02 #selpanel 672 26 176 106`、`02 #panel 没量到`、`03 #selpanel 没量到`（`ui panel off`）、`04 #selpanel 672 26 176 106`（`ui panel on`）、`04 #panel 没量到`；`#selpanel` 背景色 `#F7F1E3`。
+- 实拍（`docs/debug_shots/item414-hud/`）：`01-city.png`（329000 B）、`02-army.png`（334565 B）、`03-panel-off.png`（352870 B）、`04-panel-on.png`（334322 B），均 854×480。
+- 本报告提交在 `037272b7` 之后。四张实拍在 visual run artifact `visual-worldbox-860`（run 50320288983）里，本地落在 `docs/debug_shots/item414-hud/`（该目录被 .gitignore 忽略，不入库）。
+
+## 未验证 / 说明
+
+- 未做像素级视觉判读（门禁只读 DOM 包围盒/样式/文本 + 截图存在且非空）。
+- 实拍只在 `guiScale=1`（逻辑 854×480）一档跑；其它档位由既有 HUD 缩放单测覆盖，未另拍。
+- 视觉场景里 `/worldbox ui select` 与 `ui panel on|off` 必须带 `/execute as @a at @s run`：控制台身份只会改控制台那份设置，玩家的快照还是旧状态（首轮拍图因此 `#selpanel` 宽 0）。这一点已写进场景脚本注释。
