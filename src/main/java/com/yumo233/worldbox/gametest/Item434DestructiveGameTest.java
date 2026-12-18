@@ -309,6 +309,7 @@ public class Item434DestructiveGameTest {
             }
         }
         GameTestSupport.check(topY > sandbox.getMinBuildHeight(), "西边界没有镶边砖，测不了泄漏");
+        final int topYFixed = topY;
         int[] rimTops = snapshotRimTops(sandbox, 0, z0 - 4, z0 + 4);
         int platformY = topY - 1;
         for (int dz = -4; dz <= 4; dz++) {
@@ -332,7 +333,7 @@ public class Item434DestructiveGameTest {
         helper.runAfterDelay(320, () -> {
             try {
                 GameTestSupport.check(SimHost.control(server) != null, "岩浆铺满 + TNT 乱炸后模拟核心没了");
-                int leaked = countNonAir(sandbox, -4, -1, topY - 10, topY + 10, z0 - 8, z0 + 8);
+                int leaked = countNonAir(sandbox, -4, -1, topYFixed - 10, topYFixed + 10, z0 - 8, z0 + 8);
                 GameTestSupport.check(leaked == 0,
                         "棋盘外贴边攒了 " + leaked + " 格泄漏方块（岩浆/水漏出棋盘）");
                 assertRimTopsUnchanged(sandbox, 0, z0 - 4, z0 + 4, rimTops);
