@@ -126,7 +126,7 @@ note "---- 段 D：按住底部热区向下拖 120px（真实拖拽） ----"
 HANDLE_BOX=$(python3 "$AUI_PY" borderbox "#log-resize" 2>/dev/null); read -r hx hy hw hh <<<"${HANDLE_BOX:-0 0 0 8}"
 CX=$((hx + hw / 2)); CY=$((hy + hh / 2))
 note "  热区中心 ($CX,$CY) 高 ${hh}px"
-cli "/worldbox view logresize drag $CX $CY 0 120"
+cli "/worldbox view logresize drag $CX $CY 120"
 sleep 2
 H2BOX=$(python3 "$AUI_PY" borderbox "#eventlog" 2>/dev/null); read -r ex2 ey2 ew2 eh2 <<<"${H2BOX:-0 0 0 0}"
 rd box02 $ex2 $ey2 $ew2 $eh2

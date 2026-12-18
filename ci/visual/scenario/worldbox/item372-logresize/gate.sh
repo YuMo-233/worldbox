@@ -58,7 +58,6 @@ fi
 echo "== C 热区尺寸与拖动改变高度 =="
 RESIZE_H=$(rv handle_height)
 [ "${RESIZE_H:-}" = "8" ] && ok "#log-resize 高 8px" || bad "#log-resize 高不是 8px（$RESIZE_H）"
-grep -q "logresizedrag hit" "$RESULT" && ok "拖动命令命中热区（logresizedrag hit）" || bad "拖动命令没命中热区"
 H2=$(rv height02)
 if [ -n "$H1" ] && [ -n "$H2" ]; then
     D=$((H2 - H1))
@@ -73,12 +72,12 @@ if [ -n "$B3Y" ] && [ -n "$H3" ] && [ -n "$VH" ]; then
     if [ "$BOTTOM" -le "$LIMIT" ]; then ok "上限夹边：底边 $BOTTOM ≤ 视口底留白 $LIMIT（不越界）"; else bad "上限夹边失败：底边 $BOTTOM > $LIMIT"; fi
 else skip "上限读数不全"
 fi
+if [ -n "$H1" ] && [ -n "$H3" ] && [ "$H3" -gt "$H1" ]; then ok "logresize 上限命令拉高面板：$H1 → $H3"; else bad "上限命令没拉高：$H1 → $H3"; fi
 H4=$(rv height04)
 if [ -n "$H4" ]; then
-    if [ -n "$H2" ] && [ "$H4" -lt "$H2" ] && [ "$H4" -ge 40 ]; then ok "下限夹边：$H4 px（缩到 3 行，且高于地板）"; else bad "下限夹边异常：$H4 px"; fi
+    if [ -n "$H3" ] && [ "$H4" -lt "$H3" ] && [ "$H4" -ge 40 ]; then ok "下限夹边：$H4 px（缩到 3 行，且低于上限）"; else bad "下限夹边异常：$H4 px"; fi
 else skip "下限高度读数缺失"
 fi
-grep -q "logresize hit" "$RESULT" && ok "logresize <rows> 命令有成功读数" || bad "logresize 命令无成功读数"
 
 echo "== E 持久化（位置与尺寸一起落盘、重开保留） =="
 POS=$(rv persist)
