@@ -38,6 +38,20 @@ class PlansTest {
         }
     }
 
+    /** 单测执行器：只认 set_city_policy（单测源集不加载 Minecraft 侧 AiActionService）。 */
+    private Plans.Outcome executePlan(SimControl ctl, UUID playerId, int polityId, Plans.Step step) {
+        if (AdvisorTools.SET_CITY_POLICY.equals(step.kind())) {
+            CityPolicy policy = CityPolicy.fromId(step.args().get(0));
+            if (policy == null) {
+                return Plans.Outcome.fail("不认识的城策：" + step.args().get(0));
+            }
+            int cityId = Integer.parseInt(step.args().get(1));
+            ctl.setCityPolicy(cityId, policy);
+            return Plans.Outcome.ok("城 #" + cityId + " 改成" + policy.displayName());
+        }
+        return Plans.Outcome.fail("单测执行器不认这个动作：" + step.kind());
+    }
+
     @Test
     void planRunsOneStepPerDayAndFinishes() {
         List<Plans.Step> steps = List.of(
@@ -48,14 +62,14 @@ class PlansTest {
         assertEquals(1, Plans.pendingCount(PLAYER));
 
         tickDays(1);
-        List<Plans.Notice> day1 = Plans.tickDay(sim, AiActionService::executePlanStep);
+        List<Plans.Notice> day1 = Plans.tickDay(sim, this::executePlan);
         assertEquals(1, day1.size(), "第二天要先办第 1 步");
         assertTrue(day1.get(0).message().contains("第 1/2 步"), day1.get(0).message());
         assertEquals(CityPolicy.MUSTER, sim.city(home).policy);
         assertEquals(1, Plans.pendingCount(PLAYER));
 
         tickDays(1);
-        List<Plans.Notice> day2 = Plans.tickDay(sim, AiActionService::executePlanStep);
+        List<Plans.Notice> day2 = Plans.tickDay(sim, this::executePlan);
         assertEquals(1, day2.size());
         assertTrue(day2.get(0).message().contains("全部办完了"), day2.get(0).message());
         assertEquals(CityPolicy.EXPAND, sim.city(home).policy);
@@ -79,7 +93,7 @@ class PlansTest {
                 new Plans.Step(AdvisorTools.SET_CITY_POLICY, List.of("defend", Integer.toString(home)), "守城"));
         assertTrue(Plans.start(sim, PLAYER, me, "两段", steps).ok());
         tickDays(1);
-        Plans.tickDay(sim, AiActionService::executePlanStep);
+        Plans.tickDay(sim, this::executePlan);
         assertEquals(CityPolicy.MUSTER, sim.city(home).policy);
 
         String msg = Plans.interrupt(PLAYER);
@@ -87,7 +101,7 @@ class PlansTest {
         assertEquals(0, Plans.pendingCount(PLAYER));
 
         tickDays(3);
-        assertTrue(Plans.tickDay(sim, AiActionService::executePlanStep).isEmpty());
+        assertTrue(Plans.tickDay(sim, this::executePlan).isEmpty());
         assertEquals(CityPolicy.MUSTER, sim.city(home).policy, "叫停后第 2 步不许再执行");
     }
 
@@ -98,14 +112,14 @@ class PlansTest {
                 new Plans.Step(AdvisorTools.SET_CITY_POLICY, List.of("defend", Integer.toString(home)), "守城"));
         assertTrue(Plans.start(sim, PLAYER, me, "两段", steps).ok());
         tickDays(1);
-        Plans.tickDay(sim, AiActionService::executePlanStep);
+        Plans.tickDay(sim, this::executePlan);
         assertEquals(CityPolicy.MUSTER, sim.city(home).policy);
 
         String msg = Plans.undo(sim, PLAYER);
         assertTrue(msg.contains("改回原样"), msg);
         assertEquals(CityPolicy.DEFAULT, sim.city(home).policy, "撤销要把城策改回原样");
         tickDays(3);
-        Plans.tickDay(sim, AiActionService::executePlanStep);
+        Plans.tickDay(sim, this::executePlan);
         assertEquals(CityPolicy.DEFAULT, sim.city(home).policy, "撤销后剩下的步不许再执行");
     }
 
