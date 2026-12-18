@@ -19,6 +19,16 @@ public final class VoxelTerrainMap {
     public static final int COARSE = VoxelSurface.COARSE;
     /** 水面高度偏移：比 seaLevel 低一点，免得跟水下方块顶面打架。 */
     public static final float WATER_DROP = 0.125f;
+
+    /**
+     * 水面顶点 alpha 的编码（Item 384 Phase A）：144 + 档位×32 + 岸线 16。
+     * 值域 144..224（0.565..0.878），全部 ≥ 0.5（sandbox_post 的 alpha 阈值），
+     * 不碰 RGB（单元测试按 RGB 方向/亮度检查仍全过；着色器关着新效果时只看 RGB，零回归）。
+     * 档位 0/1/2 = 浅/中/深；岸线一格加 16，用来给泡沫白边定位。
+     */
+    public static final int WATER_ALPHA_BASE = 144;
+    public static final int WATER_ALPHA_TIER = 32;
+    public static final int WATER_ALPHA_SHORE = 16;
     /** 细层边界向下多拉的侧裙深度（格）。 */
     public static final int SKIRT_DEPTH = 16;
     /** 棋盘外围岩壁总深度。 */
@@ -177,22 +187,31 @@ public final class VoxelTerrainMap {
                 counters.cells++;
                 counters.tops++;
 
+                int hxPos = surface.height(x + w, z);
+                int hxNeg = surface.height(x - 1, z);
+                int hzPos = surface.height(x, z + d);
+                int hzNeg = surface.height(x, z - 1);
                 if (h < seaLevel) {
                     // Item 297 ③-3：盘内湖面与盘外海环必须同一种风格。盘外海环是一条大四边形，
                     // 顶点色只能是水基色的**单一**受光系数（没有逐格太阳因子、没有按深度分档），
                     // 盘内再乘 TOP×太阳×深度档就等于多出两级明暗，同一条水平带上盘内忽明忽暗、
                     // 盘外整片一样，抖动占比比盘外高约 6.5 倍。这里让盘内也走同一个基色直出，
                     // 两边逐像素同色、同抖动，风格对齐（判据、阈值未动）。
-                    int water = waterBase;
+                    // Item 384 Phase A：RGB 仍是同一个水基色；深度档与岸线标记只编码进 alpha
+                    // （默认关闭时着色器不看 alpha，画面与旧版逐像素相同）。
+                    int depth = seaLevel - h;
+                    boolean edgeCell = x == 0 || z == 0 || x + w >= size || z + d >= size;
+                    int tier = edgeCell ? 0 : (depth <= 2 ? 0 : (depth <= 6 ? 1 : 2));
+                    boolean shore = depth <= 1 || hxPos >= seaLevel || hxNeg >= seaLevel
+                            || hzPos >= seaLevel || hzNeg >= seaLevel;
+                    int alpha = WATER_ALPHA_BASE + tier * WATER_ALPHA_TIER
+                            + (shore ? WATER_ALPHA_SHORE : 0);
+                    int water = (waterBase & 0x00FFFFFF) | (alpha << 24);
                     builder.quad(x, z, topFace(x, waterY, z, fx1, fz1), water, water, water, water,
                             centerX, centerZ, hash);
                     counters.water++;
                 }
 
-                int hxPos = surface.height(x + w, z);
-                int hxNeg = surface.height(x - 1, z);
-                int hzPos = surface.height(x, z + d);
-                int hzNeg = surface.height(x, z - 1);
                 boolean[] sides = walls(h, hxPos, hxNeg, hzPos, hzNeg);
                 for (int s = 0; s < 4; s++) {
                     if (!sides[s]) {

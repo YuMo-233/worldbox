@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Item 384 Phase A 场景共用的捏地形 / 读数 helper。
+# 使用前需先 source three-cities.sh，并已设置 OUT / LOG。
+
+SEA_LEVEL=66
+TAN_HALF=0.7954
+BOARD=1024
+
+sculpt_raise() { # x z radius amount
+    local reply
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 raise $3 $4")
+    case "$reply" in
+        *'"ok":true'*) return 0 ;;
+    esac
+    echo "  【捏地形失败】raise at $1 $2 r=$3 a=$4 => $reply" >&2
+    return 1
+}
+
+sculpt_lower() { # x z radius amount
+    local reply
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 lower $3 $4")
+    case "$reply" in
+        *'"ok":true'*) return 0 ;;
+    esac
+    echo "  【捏地形失败】lower at $1 $2 r=$3 a=$4 => $reply" >&2
+    return 1
+}
+
+sculpt_flatten() { # x z radius amount
+    local reply
+    reply=$(vb_server_cmd "/worldbox sculpt at $1 $2 flatten $3 $4")
+    case "$reply" in
+        *'"ok":true'*) return 0 ;;
+    esac
+    echo "  【捏地形失败】flatten at $1 $2 r=$3 a=$4 => $reply" >&2
+    return 1
+}
+
+# 服务端「重发高度图 seq=N」日志的最大序号：finishForward 只在队列排空时触发。
+sculpt_seq() {
+    grep -a '重发高度图 seq=' "$LOG" 2>/dev/null |
+        grep -ao 'seq=[0-9]*' | tail -1 | cut -d= -f2
+}
+
+wait_sculpt_seq() { # 起始序号 超时秒
+    local base="${1:-0}" limit="${2:-240}" i now
+    for ((i = 0; i < limit; i += 5)); do
+        now=$(sculpt_seq)
+        if [ -n "$now" ] && [ "$now" -gt "$base" ]; then
+            echo "  heightmapSeq ${base} -> ${now}"
+            return 0
+        fi
+        sleep 5
+    done
+    echo "  【警告】等 heightmapSeq 超过 ${base} 超时（${limit}s）" >&2
+    return 1
+}
+
+# 把 vhh 变成相机 y：y = 海平面 + vhh / tan(fov/2)
+vhh_to_y() { awk -v v="$1" -v s="$SEA_LEVEL" -v t="$TAN_HALF" 'BEGIN{printf "%d", s + v / t}'; }
+
+# 发一批客户端 fx 开关命令，读最后一条 fx status 写进 ${OUT}/fx-readings.txt。
+fx_apply() { # 标签 命令...
+    local label="$1"
+    shift
+    local cmd line
+    for cmd in "$@"; do
+        cli "$cmd"
+        sleep 0.5
+    done
+    sleep 1
+    cli '/worldbox view fx status'
+    sleep 1
+    line=$(grep -a 'fx status' "$LOG" 2>/dev/null | tail -1)
+    printf '%s\t%s\n' "$label" "${line:-（无 fx status）}" >>"$OUT/fx-readings.txt"
+    echo "  $label：${line:-（无 fx status）}"
+}
+
+# 进入新世界 + 沙盘维度 + 冻结天气时间。
+fx_enter_world() { # 世界名 种子
+    local world="$1" seed="$2"
+    echo "== 建世界（种子 $seed，创造） =="
+    VB_HTTP_TIMEOUT=300 vb_post /api/game/create \
+        "{\"name\":\"$world\",\"seed\":\"$seed\",\"gamemode\":\"creative\",\"worldType\":\"normal\"}"
+    echo
+    sleep 3
+    echo "== 进沙盘维度 + 冻结 =="
+    srv '/execute as @a run worldbox enter'
+    sleep 5
+    wait_in_sandbox || true
+    check_in_sandbox
+    srv '/gamemode spectator Dev'
+    srv '/execute in worldbox:sandbox run gamerule doDaylightCycle false'
+    srv '/execute in worldbox:sandbox run gamerule doWeatherCycle false'
+    srv '/execute in worldbox:sandbox run time set 6000'
+    srv '/execute in worldbox:sandbox run weather clear'
+    cli '/yumoai hud off'
+    sleep 1
+}
+
+fx_ui_hide() {
+    srv '/worldbox ui hud off'
+    srv '/worldbox ui panel off'
+    sleep 12
+}
+
+fx_ui_show() {
+    srv '/worldbox ui hud on'
+    srv '/worldbox ui panel on'
+    sleep 2
+}

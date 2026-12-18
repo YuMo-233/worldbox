@@ -154,7 +154,9 @@ public final class FarTerrainRasterizer {
      * 要的是 {@code 0xAARRGGBB}。写 RGB 分量的地方都要先换一次红蓝，否则海的蓝会变成橙、沙滩的黄会变成蓝。
      */
     private static int toArgb(int abgr) {
-        return (abgr & 0xFF00FF00) | ((abgr & 0x000000FF) << 16) | ((abgr >>> 16) & 0x000000FF);
+        // 离线光栅器的输出一律不透明：水面顶点 alpha 现在编码了深度档（Item 384 Phase A），
+        // 那是给着色器读的元数据，不是 PNG 的透明度。
+        return 0xFF000000 | (abgr & 0x00FF00FF) | ((abgr & 0x000000FF) << 16) | ((abgr >>> 16) & 0x000000FF);
     }
 
     // ------------------------------------------------------------------ 内部

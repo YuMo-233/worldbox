@@ -133,6 +133,30 @@ public final class ViewCommands {
                 .then(Commands.literal("ortho")
                         .then(Commands.literal("on").executes(context -> ortho(context.getSource(), true)))
                         .then(Commands.literal("off").executes(context -> ortho(context.getSource(), false))))
+                // Item 384 Phase A：俯瞰画面质感的开关（同一次运行里切换、同机位重拍对照图）。
+                .then(Commands.literal("fx")
+                        .then(Commands.literal("parallax")
+                                .then(Commands.literal("off").executes(context -> fxParallax(context.getSource(), 0.0)))
+                                .then(Commands.argument("value",
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0.0, 0.002))
+                                        .executes(context -> fxParallax(context.getSource(),
+                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(
+                                                        context, "value")))))
+                        .then(Commands.literal("water")
+                                .then(Commands.literal("ripple")
+                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "ripple", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "ripple", false))))
+                                .then(Commands.literal("depth")
+                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "depth", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "depth", false))))
+                                .then(Commands.literal("foam")
+                                        .then(Commands.literal("on").executes(context -> fxToggle(context.getSource(), "foam", true)))
+                                        .then(Commands.literal("off").executes(context -> fxToggle(context.getSource(), "foam", false)))))
+                        .then(Commands.literal("quality")
+                                .then(Commands.literal("low").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_LOW)))
+                                .then(Commands.literal("mid").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_MID)))
+                                .then(Commands.literal("high").executes(context -> fxQuality(context.getSource(), ViewFx.QUALITY_HIGH))))
+                        .then(Commands.literal("status").executes(context -> fxStatus(context.getSource()))))
                 .then(Commands.literal("fade").executes(context -> fade(context.getSource())))
                 // Item 220：把「鼠标怼在 +N 角标上」这件事直接投给吃鼠标的同一个判定。
                 // 云端 Xvfb 里没有真鼠标（坐标恒在窗口外），悬停必须有一个真投递的入口，
@@ -838,6 +862,43 @@ public final class ViewCommands {
         ProjectionMorph.setOrthoDisabled(on ? Boolean.FALSE : Boolean.TRUE);
         source.sendSuccess(() -> Component.literal("正交投影：" + (on ? "开" : "关（回到纯透视）")), false);
         return 1;
+    }
+
+    private static int fxParallax(CommandSourceStack source, double value) {
+        ViewFx.setParallax(value);
+        replyFx(source);
+        return 1;
+    }
+
+    private static int fxToggle(CommandSourceStack source, String key, boolean on) {
+        switch (key) {
+            case "ripple" -> ViewFx.setRipple(on);
+            case "depth" -> ViewFx.setDepth(on);
+            case "foam" -> ViewFx.setFoam(on);
+            default -> {
+                source.sendFailure(Component.literal("未知的水体效果：" + key));
+                return 0;
+            }
+        }
+        replyFx(source);
+        return 1;
+    }
+
+    private static int fxQuality(CommandSourceStack source, int quality) {
+        ViewFx.setQuality(quality);
+        replyFx(source);
+        return 1;
+    }
+
+    private static int fxStatus(CommandSourceStack source) {
+        replyFx(source);
+        return 1;
+    }
+
+    private static void replyFx(CommandSourceStack source) {
+        String line = ViewFx.statusLine();
+        com.yumo233.worldbox.WorldBoxMod.LOGGER.info("[worldbox] view {}", line);
+        source.sendSuccess(() -> Component.literal(line), false);
     }
 
     private static int force(CommandSourceStack source, ViewState.Phase phase) {
