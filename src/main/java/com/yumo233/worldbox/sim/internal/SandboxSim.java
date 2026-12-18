@@ -118,7 +118,7 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public List<SimAchievement> achievements() { return List.of(this.state.achievements); }
     public int maxGameDays() { return this.state.maxGameDays; }
     public void setMaxGameDays(int maxGameDays) { this.state.maxGameDays = Math.max(0, maxGameDays); }
-    @Override public int foundPolity(String name, int colorArgb) { return diplomacy.foundPolity(this, name, colorArgb); }
+    @Override public int foundPolity(String name, int colorArgb) { return this.state.diplomacy.foundPolity(this, name, colorArgb); }
     @Override public int foundCity(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, true); }
     @Override public void orderExpand(int cityId) { expansion.orderExpand(this, cityId); }
     public record ColonyTarget(int polityId, int x, int z, long setDay) { }
@@ -152,7 +152,7 @@ public final class SandboxSim implements SimView, SimControl {
     @Override public int spawnArmy(int cityId, int strength) { return army.spawnArmy(this, cityId, strength); }
     public void orderArmy(int armyId, int targetCityId) { army.orderArmy(this, armyId, targetCityId); }
     @Override public void setSpeed(int speed) { loop.setSpeed(this, speed); }
-    @Override public List<CityGrowth> drainGrowth() { return dayLedger.drainGrowth(this); }
+    @Override public List<CityGrowth> drainGrowth() { return this.loop.daily.drainGrowth(this); }
     @Override public List<Battle> drainBattles() { return army.drainBattles(this); }
     @Override public void resetToEmpty() { codec.resetToEmpty(this); }
     @Override
@@ -266,10 +266,10 @@ public final class SandboxSim implements SimView, SimControl {
     public int battleTotal() { return this.state.battleTotal; }
     List<Battle> battleHistory() { return List.copyOf(this.state.battleHistory); }
     public int playerPolityId() { return this.state.playerPolityId; }
-    public void setStance(int polityA, int polityB, Stance stance) { diplomacy.setStance(this, polityA, polityB, stance); }
-    public void setPlayerPolity(int polityId) { diplomacy.setPlayerPolity(this, polityId); }
-    public int playerPolityId(String playerUuid) { return diplomacy.playerPolityId(this, playerUuid); }
-    public void bindPlayerPolity(String playerUuid, int polityId) { diplomacy.bindPlayerPolity(this, playerUuid, polityId); }
+    public void setStance(int polityA, int polityB, Stance stance) { this.state.diplomacy.setStance(this, polityA, polityB, stance); }
+    public void setPlayerPolity(int polityId) { this.state.diplomacy.setPlayerPolity(this, polityId); }
+    public int playerPolityId(String playerUuid) { return this.state.diplomacy.playerPolityId(this, playerUuid); }
+    public void bindPlayerPolity(String playerUuid, int polityId) { this.state.diplomacy.bindPlayerPolity(this, playerUuid, polityId); }
     public int settleMinDistance() { return this.state.settleMinDistance; }
     @Override public void setSettleMinDistance(int blocks) { if (blocks < MIN_SETTLE_DISTANCE || blocks > MAX_SETTLE_DISTANCE) { throw new IllegalArgumentException("新城间距必须在 " + MIN_SETTLE_DISTANCE + "~" + MAX_SETTLE_DISTANCE + " 格之间，收到 " + blocks); } this.state.settleMinDistance = blocks; }
     @Override public int marchSpeed() { return this.state.marchSpeed; }
@@ -307,27 +307,27 @@ public final class SandboxSim implements SimView, SimControl {
      int countArmiesFrom(int cityId) { return army.countArmiesFrom(this, cityId); }
     City requireCity(int cityId) { City city = this.state.cities.get(cityId); if (city == null) { throw new IllegalArgumentException("城 #" + cityId + " 不存在"); } return city; }
     int foundCityInternal(int polityId, int x, int z, int population, String name, boolean enforceSpacing) { int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing); City city = this.state.cities.get(id); if (city != null) { city.pass = SimRules.isPassTile(this.config.terrain(), x, z); } return id; }
-    public int formAlliance(int polityA, int polityB) { return diplomacy.formAlliance(this, polityA, polityB); }
-     boolean raiseAllianceLevel(int polityId) { return diplomacy.raiseAllianceLevel(this, polityId); }
+    public int formAlliance(int polityA, int polityB) { return this.state.diplomacy.formAlliance(this, polityA, polityB); }
+     boolean raiseAllianceLevel(int polityId) { return this.state.diplomacy.raiseAllianceLevel(this, polityId); }
     public boolean aiCanDeclareWarOnPlayer() { return this.state.aiCanDeclareWarOnPlayer; }
     public void setAiCanDeclareWarOnPlayer(boolean allowed) { this.state.aiCanDeclareWarOnPlayer = allowed; }
-    public boolean canDeclareWar(int polityA, int polityB) { return diplomacy.canDeclareWar(this, polityA, polityB); }
+    public boolean canDeclareWar(int polityA, int polityB) { return this.state.diplomacy.canDeclareWar(this, polityA, polityB); }
     public boolean declareWar(int polityA, int polityB) { if (!canDeclareWar(polityA, polityB)) { return false; } enterWar(polityA, polityB); return true; }
     public boolean isInTruce(int polityA, int polityB) { return this.state.diplomacy.inTruce(polityA, polityB, this.state.day); }
     @Override public int truceDaysLeft(int polityA, int polityB) { long until = this.state.diplomacy.truceUntilDay(polityA, polityB); return until <= 0L ? 0 : (int) Math.max(0L, until - this.state.day); }
-     void enterWar(int polityA, int polityB) { diplomacy.enterWar(this, polityA, polityB); }
-    void startTruceBetween(int polityA, int polityB) { diplomacy.startTruceBetween(this, polityA, polityB); }
-     void updateTruces() { diplomacy.updateTruces(this); }
+     void enterWar(int polityA, int polityB) { this.state.diplomacy.enterWar(this, polityA, polityB); }
+    void startTruceBetween(int polityA, int polityB) { this.state.diplomacy.startTruceBetween(this, polityA, polityB); }
+     void updateTruces() { this.state.diplomacy.updateTruces(this); }
      int replenishTroops(int cityId, int full) { return army.replenishTroops(this, cityId, full); }
-     void addManpowerDebt(int cityId, int amount) { diplomacy.addManpowerDebt(this, cityId, amount); }
-    void beginWarLedger(long key) { diplomacy.beginWarLedger(this, key); }
+     void addManpowerDebt(int cityId, int amount) { this.state.diplomacy.addManpowerDebt(this, cityId, amount); }
+    void beginWarLedger(long key) { this.state.diplomacy.beginWarLedger(this, key); }
      void settleBattleWar(int attackerPolity, int defenderPolity, boolean captured, int attackerLosses, int defenderLosses, int preAttack, int preDefend) { army.settleBattleWar(this, attackerPolity, defenderPolity, captured, attackerLosses, defenderLosses, preAttack, preDefend); }
-    void endWar(long key, WarState state, WarState.Outcome outcome, int winner, int loser) { diplomacy.endWar(this, key, state, outcome, winner, loser); }
-    void settleReparations(WarState state, int winner, int loser) { diplomacy.settleReparations(this, state, winner, loser); }
-     void expireWars() { diplomacy.expireWars(this); }
+    void endWar(long key, WarState state, WarState.Outcome outcome, int winner, int loser) { this.state.diplomacy.endWar(this, key, state, outcome, winner, loser); }
+    void settleReparations(WarState state, int winner, int loser) { this.state.diplomacy.settleReparations(this, state, winner, loser); }
+     void expireWars() { this.state.diplomacy.expireWars(this); }
     @Override public WarState warState(int polityA, int polityB) { if (polityA == polityB || polityA <= 0 || polityB <= 0) { return null; } return this.state.warStates.get(SimRules.stanceKey(polityA, polityB)); }
     @Override public int manpowerDebtOf(int cityId) { return this.state.manpowerDebt.getOrDefault(cityId, 0); }
-     void flushEliminations() { diplomacy.flushEliminations(this); }
+     void flushEliminations() { this.state.diplomacy.flushEliminations(this); }
      void notePopulationMilestones(City city, int populationBefore) { dayLedger.notePopulationMilestones(this, city, populationBefore); }
     void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) { this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params)); }
     StrategicAlertScanner strategicAlerts;

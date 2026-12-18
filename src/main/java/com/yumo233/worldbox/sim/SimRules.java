@@ -164,7 +164,7 @@ public final class SimRules {
     public static final int TECH_DAYS_PER_POINT = 20;
 
     /** 幸福不满格时科技慢多少：满格 20 天 1 点，幸福一半就是 40 天 1 点。 */
-    static int techDaysPerPoint(int happiness) {
+    public static int techDaysPerPoint(int happiness) {
         int h = Math.max(1, Math.min(HAPPINESS_MAX, happiness));
         return Math.max(1, TECH_DAYS_PER_POINT * HAPPINESS_MAX / h);
     }
@@ -578,7 +578,7 @@ public final class SimRules {
      * <p>肥力 1.0 及以上的地封顶 100（和改动前一致）；0.8 → 80、0.6 → 60，贫瘠地再叠缺粮往下掉，
      * 到 0。同一张图上不同城的幸福读数因此不同：地产好就顶到 100，地产差就压着。</p>
      */
-    static int happinessCapFor(double yield) {
+    public static int happinessCapFor(double yield) {
         if (!(yield > 0.0d)) {
             return HAPPINESS_MIN;
         }
@@ -620,7 +620,7 @@ public final class SimRules {
     }
 
     /** 把幸福度夹在 0..100。 */
-    static int clampHappiness(int value) {
+    public static int clampHappiness(int value) {
         if (value < HAPPINESS_MIN) {
             return HAPPINESS_MIN;
         }
@@ -643,7 +643,7 @@ public final class SimRules {
      * 封顶，保证扣完还剩一半基准驻军。上缴扣减跟着这个公式走，所以「交出去的兵」不会第二天
      * 又被人口重算补回来。</p>
      */
-    static int garrisonWithTribute(int baseGarrison, int tributeDelta, int outStrength) {
+    public static int garrisonWithTribute(int baseGarrison, int tributeDelta, int outStrength) {
         int capped = Math.max(tributeDelta, -(baseGarrison * VASSAL_TRIBUTE_TROOPS_CAP_PERCENT / 100));
         return Math.max(0, baseGarrison + capped - outStrength);
     }
@@ -844,7 +844,7 @@ public final class SimRules {
     }
 
     /** 关系表的 key：把无序的两个王国 id 压成一个 long，保证 {@code stance(a,b)==stance(b,a)}。 */
-    static long stanceKey(int polityA, int polityB) {
+    public static long stanceKey(int polityA, int polityB) {
         int low = Math.min(polityA, polityB);
         int high = Math.max(polityA, polityB);
         return ((long) low << 32) | (high & 0xFFFFFFFFL);
@@ -1038,7 +1038,7 @@ public final class SimRules {
      *
      * <p>野兽咬野兽、野兽咬居民、驻军砍野兽三处都走这一个方法，谁都不许另写一套减法。</p>
      */
-    static float applyHit(float hitPoints, float damage) {
+    public static float applyHit(float hitPoints, float damage) {
         return Math.max(0.0F, hitPoints - Math.max(0.0F, damage));
     }
 

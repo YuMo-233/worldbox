@@ -30,7 +30,7 @@ public final class Resident {
     /** 出生那天的 {@link SandboxSim#day()}。旧档补齐的人取 {@code day - (序号 % 20)}。 */
     public final long bornDay;
 
-    Resident(int id, int cityId, String name, ResidentDuty duty, long bornDay) {
+    public Resident(int id, int cityId, String name, ResidentDuty duty, long bornDay) {
         this.id = id;
         this.cityId = cityId;
         this.name = name == null ? "" : name;

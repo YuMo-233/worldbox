@@ -71,7 +71,7 @@ public final class CreatureRaid {
     /** 结果。 */
     public RaidOutcome outcome = RaidOutcome.NONE;
 
-    CreatureRaid(int id, int targetCityId, long startDay, int remaining) {
+    public CreatureRaid(int id, int targetCityId, long startDay, int remaining) {
         this.id = id;
         this.targetCityId = targetCityId;
         this.startDay = startDay;

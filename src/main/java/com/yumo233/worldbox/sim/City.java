@@ -75,7 +75,7 @@ public final class City {
     public double growthResidue = 0.0d;
 
     /** 模拟核心内部构造用。 */
-    City(int id, int polityId, int x, int z, String name, int population,
+    public City(int id, int polityId, int x, int z, String name, int population,
          int food, int happiness, int tech, long foundedDay) {
         this.id = id;
         this.polityId = polityId;
@@ -94,7 +94,7 @@ public final class City {
     }
 
     /** 深拷贝，给 {@link SimView#snapshot()} 用。 */
-    City(City other) {
+    public City(City other) {
         this.id = other.id;
         this.polityId = other.polityId;
         this.x = other.x;

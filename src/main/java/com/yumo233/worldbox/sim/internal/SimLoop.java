@@ -12,7 +12,7 @@ final class SimLoop {
     private final SimState state;
     private final SimConfig config;
 
-    private final DailySettlement daily;
+    final DailySettlement daily;
 
     SimLoop(SandboxSim sim) {
         this.sim = sim;

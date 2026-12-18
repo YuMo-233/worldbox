@@ -62,7 +62,7 @@ public final class Alliance {
      * 按「存在天数」把 {@link #level} 推到该有的值。只升不降（成员退光了也不掉级，
      * 联盟本身由 {@link DiplomacyOffice} 负责删）。
      */
-    void refreshLevel(long day) {
+    public void refreshLevel(long day) {
         int wanted = levelForAge(Math.max(0L, day - foundedDay));
         if (wanted > level) {
             level = wanted;
