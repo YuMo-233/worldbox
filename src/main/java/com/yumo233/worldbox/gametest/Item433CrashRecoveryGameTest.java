@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.gametest;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
@@ -15,6 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.gametest.GameTestHolder;
 import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
@@ -22,12 +26,16 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.build.CityBuilder;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.sandbox.AtomicSave;
+import com.yumo233.worldbox.sandbox.SimSaveRecovery;
+import com.yumo233.worldbox.sandbox.SimSavedData;
 import com.yumo233.worldbox.sim.SimHost;
+import com.yumo233.worldbox.sim.SimStateRecord;
 
 /**
  * Item 433 崩溃恢复判据：选点阶段（玩家被切成旁观者）崩服重开后，玩家原游戏模式应能恢复。
  *
- * <p>复现取自 Item 430 鲁棒性盘点里的 restart 一条，断言原文不动。只带这一条，别的条不属本任务。</p>
+ * <p>复现取自 Item 430 鲁棒性盘点里的 restart 一条，断言原文不动。别的条不属本任务；S7 的落盘对齐另有一条。</p>
  */
 @GameTestHolder(WorldBoxMod.MODID)
 @PrefixGameTestTemplate(false)
@@ -73,7 +81,55 @@ public class Item433CrashRecoveryGameTest {
         helper.succeed();
     }
 
+    /**
+     * 433 S7：模拟存档落盘必须「同一刻」带上账本，并且写一份 CRC 校验过的原子副本；
+     * 主存档被写坏（崩在写入中途）时，坏档救援要先从副本回滚，而不是按空档开局。
+     */
+    @GameTest(template = "empty", timeoutTicks = 600, batch = "item433_save_point")
+    public static void sim_save_is_atomic_and_flushes_ledger(GameTestHelper helper) throws IOException {
+        MinecraftServer server = helper.getLevel().getServer();
+        prepare(server, true);
+        Path root = server.getWorldPath(LevelResource.ROOT);
+        Path file = SimSaveRecovery.dataFile(root);
+        Path mirror = SimSaveRecovery.mirrorFile(root);
+        byte[] original = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+        try {
+            long syncBefore = CityBuilder.ledgerSyncCount();
+            int cities = SimHost.saveNow(server);
+            GameTestSupport.check(cities >= 0, "模拟核心没就绪，saveNow 回了 " + cities);
+
+            SimStateRecord saved = SimHost.savedState(server);
+            GameTestSupport.check(saved != null, "saveNow 之后内存档里没有模拟状态");
+            GameTestSupport.check(CityBuilder.ledgerSyncCount() > syncBefore,
+                    "模拟落盘没有触发账本统一落盘 —— SimHost 的账本钩子没接上，崩服后两份存档会错位");
+
+            AtomicSave.Read read = AtomicSave.readChecked(mirror);
+            GameTestSupport.check(!read.rolledBack(), "刚写完的原子副本不该回滚");
+            SimStateRecord fromMirror = SimStateRecord.decode(read.data());
+            GameTestSupport.check(fromMirror.day == saved.day,
+                    "原子副本和内存档不是同一代：day " + fromMirror.day + " vs " + saved.day);
+
+            // 模拟「崩在写入中途」：主存档只剩垃圾字节。救援必须先回滚，不能悄悄按空档开局。
+            Files.write(file, new byte[] {'w', 'o', 'r', 'l', 'd', 'b', 'o', 'x', 0, 0, 0, 99});
+            String notice = SimSavedData.salvage(server);
+            GameTestSupport.check(notice.contains("回滚"),
+                    "主存档坏了应先从原子副本回滚，实际提示：" + notice);
+        } finally {
+            if (original == null) {
+                Files.deleteIfExists(file);
+            } else {
+                Files.write(file, original);
+            }
+            CityBuilder.setPersistenceEnabled(false);
+            cleanup(server);
+        }
+        helper.succeed();
+    }
     private static void prepare(MinecraftServer server) {
+        prepare(server, false);
+    }
+
+    private static void prepare(MinecraftServer server, boolean persistLedger) {
         GameService.resetForTesting(server);
         SimHost.clearSaved(server);
         SimHost.reset(server);
@@ -82,6 +138,7 @@ public class Item433CrashRecoveryGameTest {
         CityBuilder.clearAll(server);
         CityBuilder.resetTracking(server);
         CityBuilder.forceActive(server, true);
+        CityBuilder.setPersistenceEnabled(persistLedger);
         if (SimHost.control(server) == null) {
             throw new AssertionError("沙盘维度没准备好，SimHost.get 返回 null");
         }
