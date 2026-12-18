@@ -38,11 +38,15 @@ public final class AdvisorEventSink implements SimEventSink {
         for (PendingOrders.Notice notice : PendingOrders.tickDay(sim, AiActionService::executePending)) {
             notices.add(new SimNotice(notice.playerId(), notice.message()));
         }
+        for (Plans.Notice notice : Plans.tickDay(sim, AiActionService::executePlanStep)) {
+            notices.add(new SimNotice(notice.playerId(), notice.message()));
+        }
         return notices;
     }
 
     @Override
     public void reset() {
         PendingOrders.clear();
+        Plans.clear();
     }
 }

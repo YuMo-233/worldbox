@@ -51,6 +51,12 @@ public enum SimEventKind {
     DISASTER_PLAGUE,
     /** Item 373：战略急报（客户端按 value 排序取点）。params 依次是城名、战略价值、剩余天数。 */
     STRATEGIC_ALERT,
+    /** Item 403 Phase 5：玩家圈定一片地。params 依次是 x0、z0、x1、z1。 */
+    AREA_SELECTED,
+    /** Item 403 Phase 5：长线计划开始。params 依次是标题、总步数。 */
+    PLAN_STARTED,
+    /** Item 403 Phase 5：长线计划全部办完。params 依次是标题、总步数。 */
+    PLAN_COMPLETED,
     /** Item 402：都城陷落（全国幸福波动 + 级联事件）。params 依次是都城名、旧主名、新主名。 */
     CAPITAL_FALL
 }

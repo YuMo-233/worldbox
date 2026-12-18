@@ -161,6 +161,8 @@ public final class SandboxHud implements LayeredDraw.Layer {
         renderForcedBanner(graphics, minecraft);
         // Item 299：上帝能力的瞄准态（光标处落点指示 + 落点读数日志）
         GodAim.render(graphics, minecraft);
+        // Item 403 Phase 5：鼠标拖拽圈地选框（画在 AUI 兜底早退之前，拖框时一定看得见）
+        AreaSelectOverlay.render(graphics, minecraft);
         CommandReceipts.render(graphics, minecraft);
         SimSnapshot snapshot = SimClientState.snapshot();
         if (snapshot == null || !snapshot.hud() || AuiHud.available()) {

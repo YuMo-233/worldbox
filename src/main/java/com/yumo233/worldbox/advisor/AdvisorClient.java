@@ -156,7 +156,7 @@ public final class AdvisorClient {
         // 真落外交 / 军事动作由服务端 AiActionService 的 phase 校验挡（沙盘不是对局）。
         switch (TOOLS.sync(AdvisorToolSync.shouldMount(snapshot),
                 () -> AdvisorTools.all(new SnapshotBackend()), AdvisorToolSync.yumoAiSink())) {
-            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（8 个）");
+            case MOUNTED -> LOGGER.info("[worldbox] 参谋工具已注册（9 个）");
             case UNMOUNTED -> {
                 PENDING_PLAN.set(null);
                 PlanConfirm.clearCredit();
@@ -442,6 +442,22 @@ public final class AdvisorClient {
                 }
             }
             return null;
+        }
+
+        @Override
+        public AdvisorTools.Result settle(int x, int z, String name) {
+            List<String> args = new ArrayList<>(3);
+            args.add(Integer.toString(x));
+            args.add(Integer.toString(z));
+            if (name != null && !name.isBlank()) {
+                args.add(name);
+            }
+            return send(AiActionService.KIND_SETTLE, args);
+        }
+
+        @Override
+        public AdvisorTools.Result startPlan(String title, List<Plans.Step> steps) {
+            return send(AiActionService.KIND_PLAN, Plans.encodePayload(title, steps));
         }
     }
 

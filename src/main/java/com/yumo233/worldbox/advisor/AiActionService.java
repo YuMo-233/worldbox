@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.UUID;
 
 import com.yumo233.worldbox.game.GamePhase;
+import com.yumo233.worldbox.god.GodPermissions;
+import com.yumo233.worldbox.god.SettleService;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
@@ -44,6 +46,10 @@ public final class AiActionService {
     public static final String KIND_SEND_MAIL = "send_mail";
     /** 回一封信（接受 / 拒绝 / 反提）—— 只能回自己信箱里的。 */
     public static final String KIND_RESPOND_MAIL = "respond_mail";
+    /** AI 参谋自己建城（要神权限）。 */
+    public static final String KIND_SETTLE = "settle";
+    /** 一句长线多步计划（2–4 步）。 */
+    public static final String KIND_PLAN = "plan";
 
     /** 计划已确认的标记（只有宣战 / 背叛需要）。 */
     public static final String CONFIRMED = "confirmed";
@@ -94,6 +100,9 @@ public final class AiActionService {
             }
             if (!withinRateLimit(server)) {
                 return fail(actionId, "动作太频繁了（每 tick 最多 " + MAX_PER_TICK + " 批），下一轮再试");
+            }
+            if (requiresGod(payload) && !GodPermissions.allowed(server, player)) {
+                return fail(actionId, GodPermissions.denyMessage(player.createCommandSourceStack()));
             }
             return apply(sim, polityId, player.getUUID(), payload);
         } catch (IllegalArgumentException e) {
@@ -156,6 +165,8 @@ public final class AiActionService {
             case KIND_ORDER_ARMY -> orderArmy(sim, selfPolityId, actionId, args);
             case KIND_SEND_MAIL -> sendMail(sim, selfPolityId, actionId, args);
             case KIND_RESPOND_MAIL -> respondMail(sim, selfPolityId, actionId, args);
+            case KIND_SETTLE -> settleAction(sim, selfPolityId, actionId, args);
+            case KIND_PLAN -> planAction(sim, selfPolityId, playerId, actionId, args);
             default -> fail(actionId, "不认识的动作：" + payload.kind());
         };
     }
@@ -168,6 +179,66 @@ public final class AiActionService {
         AiActionResultPayload result = apply(sim, order.polityId(),
                 new AiActionPayload(0, order.kind(), order.args()));
         return result.ok() ? PendingOrders.Outcome.ok(result.message()) : PendingOrders.Outcome.fail(result.message());
+    }
+
+    /** 长线计划到点的一步：照普通动作执行，结果转成 Plans.Outcome。 */
+    public static Plans.Outcome executePlanStep(SimControl sim, UUID playerId, int polityId, Plans.Step step) {
+        AiActionResultPayload result = apply(sim, polityId, playerId,
+                new AiActionPayload(0, step.kind(), step.args()));
+        return result.ok() ? Plans.Outcome.ok(result.message()) : Plans.Outcome.fail(result.message());
+    }
+
+    private static AiActionResultPayload settleAction(SimControl sim, int selfPolityId, int actionId,
+            List<String> args) {
+        if (args == null || args.size() < 2) {
+            return fail(actionId, "建城要给 x 和 z 两个坐标");
+        }
+        Integer x = parseInt(args.get(0));
+        Integer z = parseInt(args.get(1));
+        if (x == null || z == null) {
+            return fail(actionId, "建城坐标 x、z 得是整数");
+        }
+        String name = args.size() > 2 ? args.get(2) : "";
+        SettleService.Outcome outcome = SettleService.settleSim(sim, selfPolityId, x, z, name);
+        return outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
+    }
+
+    private static AiActionResultPayload planAction(SimControl sim, int selfPolityId, UUID playerId, int actionId,
+            List<String> args) {
+        if (playerId == null) {
+            return fail(actionId, "长线计划要绑定玩家，这里没有玩家身份");
+        }
+        Plans.Start start;
+        try {
+            start = Plans.decodePayload(args);
+        } catch (IllegalArgumentException e) {
+            return fail(actionId, e.getMessage());
+        }
+        Plans.Outcome outcome = Plans.start(sim, playerId, selfPolityId, start.title(), start.steps());
+        return outcome.ok() ? ok(actionId, outcome.message()) : fail(actionId, outcome.message());
+    }
+
+    /** 建城本身、以及含建城步骤的长线计划，都要求神权限。 */
+    private static boolean requiresGod(AiActionPayload payload) {
+        if (payload == null) {
+            return false;
+        }
+        if (KIND_SETTLE.equals(payload.kind())) {
+            return true;
+        }
+        if (KIND_PLAN.equals(payload.kind())) {
+            try {
+                Plans.Start start = Plans.decodePayload(payload.args());
+                for (Plans.Step step : start.steps()) {
+                    if (KIND_SETTLE.equals(step.kind())) {
+                        return true;
+                    }
+                }
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     // ---------------------------------------------------------------- 条件命令

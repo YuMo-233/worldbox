@@ -98,7 +98,7 @@ public final class AdvisorOrderLlm implements LlmPort {
         sb.append("【内部意图解析】只把玩家这句话归类成一个 JSON，不要对话、不要解释、不要调用任何工具、");
         sb.append("不要执行任何动作。\n");
         sb.append("只输出一个 JSON 对象，不要 markdown 代码块，字段：\n");
-        sb.append("{\"action\":\"ATTACK|HOLD|MUSTER|EXPAND|DEFEND|DECLARE_WAR|BETRAY|MAKE_PEACE|ALLY|THREAT|SCOUT|");
+        sb.append("{\"action\":\"ATTACK|HOLD|MUSTER|EXPAND|DEFEND|DEVELOP|DECLARE_WAR|BETRAY|MAKE_PEACE|ALLY|THREAT|SCOUT|");
         sb.append("WORLD_OVERVIEW|LIST_ALLIANCES|UNKNOWN\",");
         sb.append("\"targetRef\":\"玩家点名的城名或国名，没点名留空串\",");
         sb.append("\"direction\":\"东|东南|南|西南|西|西北|北|东北，玩家用方位指城才填，否则空串\",");
@@ -106,6 +106,7 @@ public final class AdvisorOrderLlm implements LlmPort {
         sb.append("\"whenDay\":0,\"whenTroops\":0}\n");
         sb.append("规则：action 只准填上面列的词，听不懂填 UNKNOWN；不要输出任何 id；不要编城名国名；");
         sb.append("whenDay = 玩家说的「第几天以后」，whenTroops = 「兵到多少再动」，没提就是 0。\n");
+        sb.append("「把这片地发展起来 / 把这一片经营起来」这种要整体发展一块地的，action 填 DEVELOP。\n");
         String ctx = context == null ? "" : context.trim();
         if (!ctx.isEmpty()) {
             if (ctx.length() > MAX_CONTEXT_CHARS) {

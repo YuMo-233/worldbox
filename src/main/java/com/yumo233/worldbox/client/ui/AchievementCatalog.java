@@ -3,7 +3,7 @@ package com.yumo233.worldbox.client.ui;
 import java.util.List;
 
 /**
- * 5 个成就的<b>固定名册</b>：顺序 = 契约给的顺序，界面只按这份名册排，不按服务端来的顺序。
+ * 7 个成就的<b>固定名册</b>：顺序 = 契约给的顺序 + Item 403 Phase 5 新增两项，界面只按这份名册排，不按服务端来的顺序。
  *
  * <p>{@code id} 是契约原文，一个都不许改：{@code world_united} / {@code time_survivor} /
  * {@code great_city} / {@code first_alliance} / {@code war_victor}。名字走语言文件，
@@ -22,7 +22,9 @@ public final class AchievementCatalog {
             new Entry("time_survivor", "worldbox.ach.time_survivor"),
             new Entry("great_city", "worldbox.ach.great_city"),
             new Entry("first_alliance", "worldbox.ach.first_alliance"),
-            new Entry("war_victor", "worldbox.ach.war_victor"));
+            new Entry("war_victor", "worldbox.ach.war_victor"),
+            new Entry("land_surveyor", "worldbox.ach.land_surveyor"),
+            new Entry("plan_finisher", "worldbox.ach.plan_finisher"));
 
     private AchievementCatalog() {}
 

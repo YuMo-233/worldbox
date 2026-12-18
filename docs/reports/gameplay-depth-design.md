@@ -38,7 +38,7 @@
 | 现有能力 | 代码位置 | 本设计怎么用 |
 |---|---|---|
 | AI 参谋聊天 + 局势上下文 | `advisor/AdvisorClient.java`（`YumoAi.registerContextSource`、`AdvisorContext.build`），世界内 V 键聊天 | 「一句话下令」就是这个入口；上下文给 AI 查数 |
-| 8 个 AI 工具（执行层） | `advisor/AdvisorTools.java`：`query_world / query_polity / set_city_policy / order_army / send_mail / read_mail / draft_mail / list_alliances` | AI 办的每件事都落在这 8 个工具上，**不新增执行后门** |
+| 9 个 AI 工具（执行层） | `advisor/AdvisorTools.java`：`query_world / query_polity / set_city_policy / order_army / send_mail / read_mail / draft_mail / list_alliances / settle` | 参谋的工具调用走这 9 个入口，**不新增执行后门** |
 | 计划确认（宣战/背叛不当场生效） | `advisor/PlanConfirm.java` + `submit_plan` 计划卡 | 大动作**只问一次**的现成骨架 |
 | 条件待办 | `advisor/PendingOrders.java`（`when_day` / `when_troops`，日结触发、过期作废、城易主/被毁自动撤单） | 「等兵≥N 再打」「第 30 天动手」——AI 跨日办事的脚 |
 | 个人（上帝）面板动作 | `god/GodActionKind.java`：捏地形 `sculpt.raise/lower/flatten/undo`、`settle`、`order.expand/attack`、`disaster.fire/plague/quake`、`view.god_on/off`；`client/ui/GodPanel.java` + `pages/god.html` | 玩家想亲手时的精确入口，**收进「王权」抽屉**（见 C.3） |
@@ -93,7 +93,7 @@
 
 ### B.2 五段管线（这条流水线就是「思维范式」的骨架）
 
-玩家一句话 → `OrderInterpreter`（新增编排层，纯 Java，可单测）→ 逐段产出结构化中间结果 → 落到现有 8 工具 / god actions → 回报。
+玩家一句话 → `OrderInterpreter`（新增编排层，纯 Java，可单测）→ 逐段产出结构化中间结果 → 落到参谋工具 / god actions → 回报。
 
 ```
 ① 意图解析 Intent  → ② 目标定位 Locate → ③ 行动规划 Plan → ④ 执行 Execute → ⑤ 回报 Report
@@ -104,7 +104,7 @@
 - 输入：玩家原话（可带拍照取景 / 当前选中 / 光标位置）。
 - 产出：`{动作类型, 目标指称, 约束, 期望}`。动作类型**只能**落在既有能力域：
   - 军事 `order_army`（攻/守/驻）、内政 `set_city_policy`（征兵/扩张/守城）、外交 `send_mail`（宣战/求和/结盟/附庸/威胁）、侦察 `query_world`/`query_polity`、临时:`list_alliances`。
-  - `settle` 建城 / `sculpt.*` 地形 / `disaster.*` 仍在 `GodActionKind`（属个人面板动作）——见 B.8 缺口。
+  - `settle` 建城可由参谋调用，服务端校验神权限；`sculpt.*` 地形 / `disaster.*` 仍属 `GodActionKind`（个人面板动作）。
 - 约束：`when_day` / `when_troops`（现成的 `PendingOrders` 条件），以及「别动某国」「优先保北」这类偏好。
 - 模型实现：`LlmPort.parseOrder(text, ctx)`（生产实现走 `YumoAi.chat`，单测塞假实现）；**解析不出动作类型就如实说“没听懂，你是想…吗？”并给 2–3 个可点选项**。
 
@@ -122,7 +122,7 @@
   - 兵不够 → 先 `set_city_policy(cityIds, muster)` 征兵；或 `order_army(armyId, targetCityId, when_troops=N, ...)` 挂条件待办，等够了自己打。
   - 打不了（停战期 / 关系不够 / 无军队）→ **如实回报「现在打不了，因为…；我建议先…，要不要办？」**，不空放炸弹。
 - 产出：动作序列 `[{tool, args}]`，每条都带 `when_day`/`when_troops`（跨日则进 PendingOrders），大动作标记需 `PlanConfirm`。
-- 多步长线（「把这片地发展起来」）→ 生成 2–4 步的**计划**并记在编排层，日结时续跑（缺口见 B.8）。
+- 多步长线（「把这片地发展起来」）→ 编排层生成 2–4 步，服务端 `Plans` 从下一模拟日起每天办一步。
 
 **④ 执行（放进 sim tick / PendingOrders）**
 - 立即动作：`Backend` → `AiActionService`（权限/phase 校验）→ `SandboxSim`（现有链路不变）。
@@ -143,10 +143,11 @@
 - **取点四级**（`WorldInfo.pickAim`，纯函数、可单测）：近景真方块 `PhotoAim.block(x,y,z)` > 屏幕射线打到的沙盘平面 `PhotoAim.flat(x,y,z)` > 光标指着的城/军队所在格 > 都没有就 `PhotoAim.none()`（**绝不拿 (0,0) 兜底**——(0,0) 是真实一格）。
 - **非拍照轮也记得**：`WorldInfoSource.lastAim` 保存「最近一次拍照对准」，普通轮的 `WorldInfo.aimText` 会带上它——所以**拍完照再补一句「打它」也定位得到**。
 - **屏幕 → 世界**：`ScreenRay.pick(camera, mouseX, mouseY, height)` 打到沙盘格 `[x,z]`；`ScreenProjector.pick(candidates, mouseX, mouseY, maxPixels)` 命中城/军。
+- **圈定区域**：`/worldbox area <x0> <z0> <x1> <z1>` 按两个世界坐标角点圈地，`/worldbox area clear` 清除；归一后的 `area` 由 `WorldInfoSource` 写进聊天上下文。
 
 **要加的机制（明确指认，别含糊）**
 1. **「拍哪儿打哪儿」**：玩家拍照时若光标/画面中心落在一座城（`ScreenProjector.pick` 命中 `Candidate`），该轮的 `WorldInfo` 就把「画面中央这座城是 #id 赤岸城」写进上下文（现在只写取景坐标，缺这一句）→ 模型不必「猜」图上那座城是哪座。
-2. **圈一片地 → 区域目标**：玩家拖一个矩形框（或抹一笔），把两角用 `ScreenRay.pick` 反投影成世界格 → 生成 `area = {x0,z0,x1,z1}` 写进该轮上下文，作为「目标指称」的 `area`。→ 支撑「把**这片**地发展起来」「这一片都征兵」。
+2. **圈一片地 → 拖拽入口**：`ScreenArea` 提供两角 / 笔划反投影到世界矩形的纯数学；拖拽框渲染与交互还未接入。
 3. **取景点只有坐标没有「是谁」的补全**：`PhotoAim` 现在只有 x/z → 编排层加一个纯函数 `whoAt(snapshot, x, z)`：落在某城 `territoryRadius` 内 → 报城名 + 归属国；否则报「无主格 / 水面 / 山」。**这是让「打它」能落到具体 `cityId` 的那一步。**
 
 **定位优先级（写死，免得模型乱猜）**：圈框/拍照 aim > 当前选中 > 文字方位。冲突以玩家亲手指的为准；两张证据都不确定 → 一句话反问（见 B.5）。
@@ -160,12 +161,12 @@
 4. **执行**：走 AiActionService；城若远，先 `order_army(7, 12, when_troops=...)` 或先 `set_city_policy(muster)` 补兵再打。
 5. **回报**：「收到，东南是赤岸城（兵力 80、墙 1 级）。我的兵 150，稳。已让第 7 军出发，大约 3 天到。」→ 3 天后：「赤岸城拿下了，损兵 20，缴粮 300。」
 
-**例 2：玩家说「帮我把这片地发展起来」**（圈了一片地 / 拍了一张图）
-1. **解析**：动作=发展（`settle` 建城 + `set_city_policy`），目标指称=「这片地」→ `area`。
-2. **定位**：`area` 内的世界格 → 查 `terrainFoodYield(height)` / 是否可建城 → 挑出最高分的候选点 2 处。
-3. **规划**：`settle` 建城 → `set_city_policy(cityIds, expand)`（扩张优先）；若粮不足 → 先说「现在粮不够，要先…」。
-4. **执行**：settle 属 god action（见 B.8 缺口：要开给 AI 或走 GodActionService 通道）；城策走现成 `set_city_policy`。
-5. **回报**：「在这片地北头建了 1 座城，已设扩张，大约 20 天会往外推一圈。」
+**例 2：玩家说「帮我把这片地发展起来」**（已圈定区域，或以拍照取景点为单格范围）
+1. **解析**：`/worldbox edict 帮我把这片地发展起来` → `DEVELOP`，优先使用圈定区域。
+2. **定位**：在范围内按网格挑 1–2 个离已有城较远、彼此隔开的候选点；不按粮产打分，落点能否建城由服务端执行时校验。
+3. **规划**：每个落点拆成 `settle` 建城 → `set_city_policy(expand)`，后一步用 `$city` 指向刚建的城。
+4. **执行**：提交含建城步骤的计划要过神权限校验，`AdvisorEventSink` 从下一模拟日起每天推进一步。
+5. **回报**：先报计划已记下，再逐步回报成败；任一步失败就停止后续步骤。
 
 ### B.5 什么时候才「问」玩家（不是审批，是一次澄清）
 
@@ -181,8 +182,8 @@
 
 - **入口就是现有 V 键聊天**（`AdvisorClient`）——不新开第二个聊天框。
 - **上下文层**：直接复用 `AdvisorContext.build`（phase、城、军、关系、最近事件）；拍照轮的上文由 `WorldInfo` 提供（见 B.3）。
-- **执行层**：复用 8 个工具；新增的只是**编排层**（`OrderInterpreter`）——不新增执行后门。
-- **两种节奏**：需点头 → `PlanConfirm`；需等待 → `PendingOrders`。
+- **执行层**：复用参谋工具与 `Backend`，长线计划也走同一个服务端动作通道，不另开执行后门。
+- **执行节奏**：需点头 → `PlanConfirm`；单步需等待 → `PendingOrders`；跨日多步 → `Plans`。
 - **精确入口**：复用 `GodPanel` + `god.html` 做「王权」抽屉（地形/建城/天灾/视角）+ 外交/军令；**主界面不再以它为主**（见 C.3）。
 - **事件样式**：复用 `EventLogPanel` 的事件流（世界回应也走它）。
 - **UI 规范**：配色只用 `docs/ui/design-language.md` 的 `--wb-color-*` token，不新增字面色值；点击目标 ≥24×24、字号/状态可见性按规范。
@@ -211,7 +212,7 @@
 - **规则优先**：定位与可行性判断（方位/最近城、兵力对比、粮够不够）**全部可由规则算**（读 snapshot 的数值阈值），LLM 只负责「把玩家一句话解析成 Order」和「把结果说得像人话」。模型离线/超时/额度用尽 → **关掉自然语言入口的解析，直接给 2–3 个可点选项让玩家指认** + 规则照算；精确面板与快捷按钮**完全不经过 LLM**。
 - **状态可见**：`YumoAi.isBusy()`、超时、无工具回执 → 面板一行状态（「参谋暂时联系不上，先用按钮指挥」），**不许静默装作 AI 说了话**（沿用 `PlanConfirm` 的「不骗人」原则）。
 - **降级分级**：`AI 在线` → 一句话直接办；`AI 慢/忙` → 提示忙、改用按钮；`AI 不可用` → 纯面板 + 规则托管，功能不缺，只是少「说人话」。
-- **单步不可回退**：任何 AI 发出的动作都留日志，玩家可复盘（复用事件日志）。
+- **单步不可回退**：任何 AI 发出的动作都留日志，玩家可复盘（复用事件日志）。 长线计划可在运行中撤销已改的城策，建城不回退。
 
 **⑤ 守边界的验收（可加静态门禁）**
 - `grep -r "com.yumo233.yumoai" src/main/java/com/yumo233/worldbox/{sim,god}` **零命中**。
@@ -221,11 +222,9 @@
 
 | 缺口 | 现状 | 需要的改动 | 放在哪期 |
 |---|---|---|---|
-| **区域框选 → 世界坐标** | 只有单点 `PhotoAim` / `ScreenRay.pick` | 两角反投影成 bbox 的 `area` + 圈选 UI | Phase 5 |
+| **拖拽圈选 UI** | 命令可圈地，`ScreenArea` 提供反投影与归一矩形计算 | 接入拖拽 / 笔划交互与选框渲染 | Phase 5 |
 | **「画面中央那座城是谁」** | 拍照轮只给取景坐标，没写城名 | 在 `WorldInfo` 补一句 `whoAt(snapshot, x, z)` 结果 | Phase 1 |
-| **建城 `settle` 不在 8 工具里** | 属 `GodActionKind`（god action） | 要么给 AI 开一个 `settle` 工具（走同样权限校验），要么编排层走 `GodActionService` 通道；**先做前者里最窄的一条** | Phase 5 或 Phase 4 |
 | **「征多少天兵」没有直接工具** | `set_city_policy(muster)` 只是切城策，不是定量征兵 | 回报说清「已把 X 城改成征兵」，不谎报「征了 40 兵」 | Phase 1 如实措辞 |
-| **跨日多步计划状态机** | `PendingOrders` 只挂**单个**条件动作（when_day/when_troops） | 需要「计划」概念：日结续跑下一步（2–4 步） | Phase 5（长线指令） |
 | **多军协同打一城** | `order_army(armyId, targetCityId)` 一次一支军 | 编排层循环发多条 `order_army`（可做，纯编排） | Phase 1 可做 |
 | **「东南那个城」的方位词能力** | 没有现成方位解析 | 纯函数：按 `x,z` 相对玩家都城算象限+最近，可单测 | Phase 1 |
 | 拍照轮模型读坐标的稳定性 / 成本 | 需实测（模型看图+坐标） | Phase 1 验收要量：定位正确率、延迟 | Phase 1 |
@@ -411,9 +410,9 @@
 - **风险**：动 sim 战斗/地形数值 → 回归风险，**必须 GameTest 钉死数值**（本机禁起 JVM，走云端 workflow）。
 
 ### Phase 5（可选）· 圈选区域 + 长线多步计划 + 史官/成就
-- **改哪些系统**：矩形/笔划圈选 → `area`（`ScreenRay.pick` 两角反投影）；跨日计划状态机（`PendingOrders` 之上加「计划」续跑）；`settle` 等 god action 开成 AI 工具；史官模式与成就钩子。
-- **验收怎么看**：圈一片地说「把这片地发展起来」→ AI 自动建城 + 设扩张；一句长线指令能跨多天把 2–4 步办完。
-- **风险**：低到中；计划状态机是唯一有状态的新东西，要可单测、可中断/撤销。
+- **实现范围**：命令圈地 + `ScreenArea` 坐标计算；`settle` 参谋工具；独立于 `PendingOrders` 的 `Plans` 状态机。拖拽框 UI 尚未接入；史官实录与成就沿用[既有实现](item302-ending.md)。
+- **验收怎么看**：用 `/worldbox area` 圈一片地，再用 `/worldbox edict 把这片地发展起来` 下令 → AI 跨模拟日办完 2–4 步建城与扩张城策。
+- **中断与撤销**：`Plans.interrupt` 只叫停剩余步骤；`Plans.undo` 还会尝试恢复运行中计划已改的城策，不拆已建成的城。两者是状态机接口，不是玩家命令。
 
 **排序理由**：Phase 1 独自就能演示「我说一句，它真办了」这个爽点，且**几乎全在客户端/编排层、不动 sim 数值、回归风险最低**；Phase 2 几乎零成本换来「君主感」；Phase 3 给张力；Phase 4–5 才是深度。
 
@@ -433,9 +432,9 @@
 
 | 文件 | 用途 |
 |---|---|
-| `advisor/AdvisorClient.java` | 参谋接线：上下文注册、8 工具注册、`submit_plan` 监听 |
+| `advisor/AdvisorClient.java` | 参谋接线：上下文注册、9 工具注册、`submit_plan` 监听 |
 | `advisor/AdvisorContext.java` | 局势文本组装（上游数据源） |
-| `advisor/AdvisorTools.java` | 8 个 AI 工具 + `Backend` 接口（**编排层就挂在这个接口上**） |
+| `advisor/AdvisorTools.java` | 9 个 AI 工具 + `Backend` 接口（**编排层就挂在这个接口上**） |
 | `advisor/PlanConfirm.java` | 宣战/背叛计划确认 |
 | `advisor/PendingOrders.java` | 条件待办（when_day / when_troops） |
 | `advisor/AiActionService.java` | AI 动作的服务端校验与执行 |

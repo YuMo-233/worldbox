@@ -46,6 +46,9 @@ public final class PlayerOrderCommand {
     /** 下令的子命令名（{@code /worldbox <edict> 原话}）。 */
     public static final String LITERAL = "edict";
 
+    /** 圈选区域的子命令名（{@code /worldbox area ...}）。 */
+    public static final String AREA = "area";
+
     /** 一条一条办：同时只跑一句，别让两句抢模型那一轮。 */
     private static final ExecutorService ORDERS = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "worldbox-order");
@@ -63,15 +66,58 @@ public final class PlayerOrderCommand {
                 .then(Commands.argument("text", StringArgumentType.greedyString())
                         .executes(context -> say(context.getSource(),
                                 StringArgumentType.getString(context, "text"))));
+        LiteralArgumentBuilder<CommandSourceStack> area = Commands.literal(AREA)
+                .then(Commands.literal("info").executes(context -> areaInfo(context.getSource())))
+                .then(Commands.literal("clear").executes(context -> {
+                    WorldInfoSource.clearArea();
+                    report(context.getSource(), "已取消圈选区域。");
+                    return 1;
+                }))
+                .then(Commands.argument("x0", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                        .then(Commands.argument("z0", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                .then(Commands.argument("x1", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                        .then(Commands.argument("z1", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
+                                                .executes(context -> {
+                                                    int x0 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x0");
+                                                    int z0 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "z0");
+                                                    int x1 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "x1");
+                                                    int z1 = com.mojang.brigadier.arguments.IntegerArgumentType.getInteger(context, "z1");
+                                                    WorldInfoSource.setArea(x0, z0, x1, z1);
+                                                    int[] a = WorldInfoSource.area();
+                                                    report(context.getSource(), "已圈定这片地：(" + a[0] + "," + a[1]
+                                                            + ") 到 (" + a[2] + "," + a[3]
+                                                            + ")。说「把这片地发展起来」就按这里办。");
+                                                    return 1;
+                                                })))));
         CommandNode<CommandSourceStack> worldbox = event.getDispatcher().getRoot().getChild("worldbox");
         if (worldbox == null) {
             // 客户端命令先于服务端命令树合并：照 ViewCommands / EndingCommands 先注册一棵同名根
-            event.getDispatcher().register(Commands.literal("worldbox").then(edict));
+            event.getDispatcher().register(Commands.literal("worldbox").then(edict).then(area));
             return;
         }
         if (worldbox.getChild(LITERAL) == null) {
             worldbox.addChild(edict.build());
         }
+        if (worldbox.getChild(AREA) == null) {
+            worldbox.addChild(area.build());
+        }
+    }
+
+    /** {@code /worldbox area info}：调试读数（云端视觉门禁做数值断言用）。 */
+    private static int areaInfo(CommandSourceStack source) {
+        int[] a = WorldInfoSource.area();
+        String line;
+        if (a == null) {
+            line = "圈选 读数 area=- 上下文=-";
+        } else {
+            line = String.format(java.util.Locale.ROOT,
+                    "圈选 读数 area=(%d,%d)-(%d,%d) 尺寸=%dx%d 上下文=\"%s\"",
+                    a[0], a[1], a[2], a[3], a[2] - a[0] + 1, a[3] - a[1] + 1,
+                    WorldInfoSource.areaContextLine());
+        }
+        LOGGER.info("[worldbox] {}", line);
+        report(source, line);
+        return 1;
     }
 
     /** 编排层单例：后端跟参谋的工具共用同一个 {@code SnapshotBackend}（同一个发包通道）。 */
@@ -145,6 +191,10 @@ public final class PlayerOrderCommand {
 
     /** 玩家刚拍的格子（没有就是 {@link Aim#none()}）；取景跟上下文来源用的是同一份读数。 */
     static Aim currentAim() {
+        int[] area = WorldInfoSource.area();
+        if (area != null) {
+            return Aim.box(area[0], area[1], area[2], area[3]);
+        }
         PhotoAim photo = WorldInfoSource.lastAim();
         if (photo == null || !photo.hasPoint()) {
             return Aim.none();

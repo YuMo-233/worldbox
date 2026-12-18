@@ -330,6 +330,23 @@ public final class SandboxSim implements SimView, SimControl {
      void flushEliminations() { this.state.diplomacy.flushEliminations(this); }
      void notePopulationMilestones(City city, int populationBefore) { dayLedger.notePopulationMilestones(this, city, populationBefore); }
     void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) { this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params)); }
+    @Override public void recordAreaSelection(int x0, int z0, int x1, int z1) {
+        int nx0 = Math.min(x0, x1);
+        int nz0 = Math.min(z0, z1);
+        int nx1 = Math.max(x0, x1);
+        int nz1 = Math.max(z0, z1);
+        emit(SimEventKind.AREA_SELECTED, 0, 0, nx0, nz0, SimEvent.KEY_AREA_SELECTED, nx0, nz0, nx1, nz1);
+        unlockAchievement(SimAchievement.LAND_SURVEYOR);
+    }
+    @Override public void recordPlanStarted(int polityId, String title, int steps) {
+        String t = title == null || title.isBlank() ? "长线计划" : title;
+        emit(SimEventKind.PLAN_STARTED, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_PLAN_STARTED, t, Math.max(0, steps));
+    }
+    @Override public void recordPlanCompleted(int polityId, String title, int steps) {
+        String t = title == null || title.isBlank() ? "长线计划" : title;
+        emit(SimEventKind.PLAN_COMPLETED, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS, SimEvent.KEY_PLAN_COMPLETED, t, Math.max(0, steps));
+        unlockAchievement(SimAchievement.PLAN_FINISHER);
+    }
     StrategicAlertScanner strategicAlerts;
     void scanStrategicAlerts() { if (this.strategicAlerts == null) { this.strategicAlerts = new StrategicAlertScanner(this); } this.strategicAlerts.tick(); }
     String polityName(int polityId) { Polity polity = this.state.polities.get(polityId); return polity == null ? "王国#" + polityId : polity.name; }

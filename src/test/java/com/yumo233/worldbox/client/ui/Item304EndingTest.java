@@ -118,10 +118,11 @@ class Item304EndingTest {
     // ---------------------------------------------------------------- AchievementCatalog
 
     @Test
-    @DisplayName("成就名册固定 5 项，id 与语言键一一对应，顺序稳定")
+    @DisplayName("成就名册固定 7 项，id 与语言键一一对应，顺序稳定")
     void catalogIsFixedFive() {
-        assertEquals(5, AchievementCatalog.size());
-        List<String> ids = List.of("world_united", "time_survivor", "great_city", "first_alliance", "war_victor");
+        assertEquals(7, AchievementCatalog.size());
+        List<String> ids = List.of("world_united", "time_survivor", "great_city", "first_alliance", "war_victor",
+                "land_surveyor", "plan_finisher");
         for (int i = 0; i < ids.size(); i++) {
             String id = ids.get(i);
             assertEquals(id, AchievementCatalog.entries().get(i).id(), "第 " + i + " 项 id 不对");
