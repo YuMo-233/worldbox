@@ -67,6 +67,14 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
     private static final float DEPTH_BIAS = 0.0015F;
     /** 边界顶点 alpha 判定（填充 ART_ALPHA=140 / 边界 BORDER_ALPHA=190）：只给边界叠发光。 */
     private static final int BORDER_ALPHA_MIN = 180;
+    /**
+     * 俯瞰段屏幕层填充 alpha 的缩放（只作用于 fill 顶点，边界/发光不动）。
+     *
+     * <p>ART_ALPHA=140 的填充盖在光影压暗过的地形上会把地形明暗对比压掉 55%，实测把
+     * {@code edge_density} 从 0.0235 压到 0.0198（判据写死 0.02）——地形在领土里几乎看不见起伏。
+     * 世界层画法没有这个问题（它在光影后处理之前就混进画面），所以只在屏幕层这里把填充放淡。</p>
+     */
+    private static final float OVERVIEW_FILL_ALPHA_SCALE = 0.70F;
 
     private static final Matrix4f VIEW = new Matrix4f();
     private static final Matrix4f PROJ = new Matrix4f();
@@ -267,7 +275,12 @@ public final class IrisTerritoryOverlay implements LayeredDraw.Layer {
                 drawn++;
                 for (int i = 0; i < 4; i++) {
                     int c = colors[quadVerts[baseIndex + i]];
-                    int a = (int) (((c >>> 24) & 0xFF) * alphaScale);
+                    int rawA = (c >>> 24) & 0xFF;
+                    float scale = alphaScale;
+                    if (overview && rawA < BORDER_ALPHA_MIN) {
+                        scale *= OVERVIEW_FILL_ALPHA_SCALE;
+                    }
+                    int a = (int) (rawA * scale);
                     base.addVertex(pose, SX[i], SY[i], 0.0F)
                             .setColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF, a);
                 }
