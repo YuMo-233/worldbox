@@ -123,21 +123,19 @@ class OverlayBudgetMappingTest {
     }
 
     @Test
-    @DisplayName("#panel 与 #eventlog 不看选中态：无选中也照常下发（前者显示「未选中」提示，后者是日志）")
+    @DisplayName("#eventlog 不看选中态：无选中也照常下发（它是日志）")
     void otherPagesIgnoreSelectionState() {
         for (int[] viewport : new int[][] { {1537, 864}, {513, 288}, {427, 241} }) {
             int vw = viewport[0];
             int vh = viewport[1];
             String form = OverlayBudget.budget(OverlayBudget.Kind.RAIL, vw, vh).form();
-            assertEquals(form, AuiHudScale.overlaySlot(AuiHudScale.OverlayPage.SELECTION, vw, vh, false).form());
             assertEquals(form, AuiHudScale.overlaySlot(AuiHudScale.OverlayPage.EVENTLOG, vw, vh, false).form());
-            assertEquals(form, AuiHudScale.overlaySlot(AuiHudScale.OverlayPage.SELECTION, vw, vh, true).form());
             assertEquals(form, AuiHudScale.overlaySlot(AuiHudScale.OverlayPage.EVENTLOG, vw, vh, true).form());
         }
     }
 
     @Test
-    @DisplayName("三块面板的宽占屏比在两档门禁视口下都 ≤ 50%（G-WBOV-07 的纯函数版判据）")
+    @DisplayName("两块浮层（#eventlog / #selpanel）的宽占屏比在两档门禁视口下都 ≤ 50%（G-WBOV-07 的纯函数版判据）")
     void everyRailFitsHalfViewport() {
         for (int[] viewport : new int[][] { {427, 241}, {512, 288}, {1537, 864} }) {
             for (AuiHudScale.OverlayPage page : AuiHudScale.OverlayPage.values()) {

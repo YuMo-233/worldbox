@@ -2,7 +2,7 @@
 """G-EA 判据：事件日志（`#eventlog`）的锚点口径与它在三档视口里的落位。
 
 **2026-12-09 改版**（主人看图拍板，覆盖 item 175 阶段二的「左侧正中 + 固定 176×106」）：
-城市信息 `#panel` 贴左上（top 统一 26），事件日志顺延到它**下面**，顶边 =
+城市信息 `旧左选择面板` 贴左上（top 统一 26），事件日志顺延到它**下面**，顶边 =
 26 + 本档位高 + 4（主档 136 / 紧凑 103 / 小视口档 93），宽高重新走 OverlayBudget 的 RAIL 形态。
 
 本判据只读场景脚本 `ci/visual/scenario/worldbox/wbov-overlay.sh` 落盘的日志切片
@@ -20,12 +20,12 @@
        * `#eventlog` 顶边 = 26 + 本档位高 + 4（主档 136 / 紧凑 103 / 小视口档 93，±1.5）
        * `#eventlog` 底边 ≤ vh − 100（给底部 LLM 面板留预算，item 117）
        * `#eventlog` 与 `#selpanel` 不相交
-       * `#panel` 顶边 = 26（所有档位统一）
-       * `#eventlog` 顶边 ≥ `#panel` 底边 + 4（日志真的在信息面板**下面**；#panel 高度是
+       * `旧左选择面板` 顶边 = 26（所有档位统一）
+       * `#eventlog` 顶边 ≥ `旧左选择面板` 底边 + 4（日志真的在信息面板**下面**；旧左选择面板 高度是
          内容驱动的，只有内容撑满档位高时才正好等于 26+档位高+4，所以这里查「不低于」，
          不查等式，否则城市信息短一点就假红）
-     `#panel` 在 a/b 态被 AuiHud 整块 display:none（RECT 回来 0×0），所以这两条只在
-     d 态（关掉右面板开关、让 #panel 上场）能读；a/b 态读不到就记一条 note，不判红。
+     `旧左选择面板` 在 a/b 态被 AuiHud 整块 display:none（RECT 回来 0×0），所以这两条只在
+     d 态（关掉右面板开关、让 旧左选择面板 上场）能读；a/b 态读不到就记一条 note，不判红。
 
 用法：eventlog_anchor_gate.py [产物目录]   （默认 $VB_OUT_DIR/wbov，否则 build/wbov）
 """
@@ -37,14 +37,10 @@ import importlib.util
 # ---- 锚点口径（与 hud.css 的注释一一对应）----
 # 贴左边：x = 8，取整 + 边框余量给到 16
 ANCHOR_LEFT_MAX = 16.0
-# 城市信息面板顶边：所有档位统一 26（状态条 [0,22) 之下）
-PANEL_TOP = 26.0
-# 日志顶边 = 面板顶 26 + 本档位高 + 缝 4 —— 与 hud.css 的 top:calc(30px + var(--wb-ov-h)) 同一个算法
-TOP_BASE = 26.0
+# Item 414：左侧旧选择面板已退役，事件日志独占左上固定锚点 top:50（避开状态条 + 控制条那条带）
+LOG_TOP = 50.0
 # 底边离视口底至少 100（item 117：左下角是 yumoai 的 LLM 聊天面板）
 BOTTOM_RESERVE = 100.0
-# #panel 底边与日志顶边的缝
-PANEL_GAP = 4.0
 
 EPS = 1.5
 
@@ -87,8 +83,8 @@ def _load_wbov():
     return module
 
 
-def check_anchor(wbov, group, state, sample, require_panel):
-    """锚点判据：日志框位置 + 宽高随档位 + 与 #selpanel 不相交 + #panel 顶边 26、日志在它下面。"""
+def check_anchor(wbov, group, state, sample):
+    """锚点判据：日志框位置 + 宽高随档位 + 与 #selpanel 不相交 + 旧左选择面板 顶边 26、日志在它下面。"""
     failures = []
     notes = []
     tag = "%s-%s" % (group["key"], state)
@@ -100,19 +96,19 @@ def check_anchor(wbov, group, state, sample, require_panel):
         return failures, notes
 
     vw, vh = sample.gui
-    want_top = TOP_BASE + group["h"] + PANEL_GAP
+    want_top = LOG_TOP
     bottom = log["y"] + log["h"]
     notes.append("%s：单块浮层锚点：#eventlog %s %.1fx%.1f @(%.1f,%.1f)，底边 %.1f，vh=%d，"
-                 "顶边应 %.0f（= 26 + 档位高 %d + 4）"
+                 "顶边应 %.0f（固定 50，Item 414 起左上只剩日志）"
                  % (tag, group["form"], log["w"], log["h"], log["x"], log["y"], bottom, vh,
-                    want_top, group["h"]))
+                    want_top))
 
     if log["x"] < -EPS or log["x"] > ANCHOR_LEFT_MAX:
         failures.append("%s：#eventlog 左边 %.1f 不在 [0, %.0f]（锚点应为 left:6px，居中锚点会缩到 %.0f 以上）"
                         % (tag, log["x"], ANCHOR_LEFT_MAX, vw / 2.0 - group["w"]))
     if abs(log["y"] - want_top) > EPS:
-        failures.append("%s：#eventlog 顶边 %.1f ≠ 26 + 档位高 %d + 4 = %.0f（城市信息下面的顺延位置）"
-                        % (tag, log["y"], group["h"], want_top))
+        failures.append("%s：#eventlog 顶边 %.1f ≠ 固定锚点 %.0f（控制条底边 50）"
+                        % (tag, log["y"], want_top))
     if abs(log["w"] - group["w"]) > EPS:
         failures.append("%s：#eventlog 宽 %.1f ≠ 本档位 %s 的 %d（日志重新吃预算后宽要跟档位走）"
                         % (tag, log["w"], group["form"], group["w"]))
@@ -131,25 +127,12 @@ def check_anchor(wbov, group, state, sample, require_panel):
         else:
             notes.append("%s：#eventlog 与 #selpanel 不相交（%s / %s）" % (tag, _fmt(log), _fmt(sel)))
 
-    panel = sample.block("#panel")
-    if panel and panel["h"] > 0.5:
-        if abs(panel["y"] - PANEL_TOP) > EPS:
-            failures.append("%s：#panel 顶边 %.1f ≠ %.0f（城市信息贴左上，所有档位统一）"
-                            % (tag, panel["y"], PANEL_TOP))
-        want = panel["y"] + panel["h"] + PANEL_GAP
-        if log["y"] < want - EPS:
-            failures.append("%s：#eventlog 顶边 %.1f < #panel 底边 %.1f + %.0f = %.1f（日志要压在信息面板下面）"
-                            % (tag, log["y"], panel["y"] + panel["h"], PANEL_GAP, want))
-        else:
-            notes.append("%s：#panel 顶边 %.1f（= 26）%.1fx%.1f，日志顶边 %.1f ≥ 面板底 %.1f + %.0f"
-                         % (tag, panel["y"], panel["w"], panel["h"], log["y"],
-                            panel["y"] + panel["h"], PANEL_GAP))
-    elif require_panel:
-        failures.append("%s：d 态 #panel 没上场（%s）—— 信息面板在场才读得到「贴左上 + 日志在它下面」"
-                        % (tag, _fmt(panel) if panel else "RECT 里没有 #panel"))
+    retired = sample.block("__PANEL__")
+    if retired and retired["h"] > 0.5:
+        failures.append("%s：旧左选择面板已随 Item 414 退役却仍在场（%s）"
+                        % (tag, _fmt(retired)))
     else:
-        notes.append("%s：#panel 被 AuiHud 隐藏（0x0，a/b 态恒隐藏），面板顶边与顺延判据只在 d 态读"
-                     % tag)
+        notes.append("%s：旧左选择面板已退役（RECT 里没有这块面板）" % tag)
     return failures, notes
 
 
@@ -184,8 +167,8 @@ def main(argv):
     print("   截图目录：%s" % shots_dir)
     print("   第一层：复用 G-WBOV-07 生产判据（g1/g2 不回退 + g3 同尺子）")
     print("   第二层：锚点 left∈[0,%.0f] / 顶边=26+档位高+4（主档 136 / 紧凑 103 / 窄档 74）/ "
-          "宽高=档位 / 底边≤vh-%d / 与 #selpanel 不相交 / #panel 顶边=%.0f 且日志在它下面 +%.0f"
-          % (ANCHOR_LEFT_MAX, BOTTOM_RESERVE, PANEL_TOP, PANEL_GAP))
+          "宽高=档位 / 底边≤vh-%d / 与 #selpanel 不相交 / 旧左选择面板已退役不在场"
+          % (ANCHOR_LEFT_MAX, BOTTOM_RESERVE))
     print()
 
     failures = []

@@ -1,4 +1,4 @@
-/* WorldBox —— 4 个 HUD 页面（status / selection / eventlog / panel）共用的样式。
+/* WorldBox —— HUD 页面（status / eventlog / panel / god / maplayer / royal …）共用的样式。
    item 117：页面 meta 是 mode=gui，1 个 CSS px == 1 个 GUI px，所以这里所有尺寸都按
    「原版控件」锚定（2026-12-06 主人定）：字号 9px 一行（= 原版字体），状态条高 22px
    （= 快捷栏），选中面板宽 176px（= 背包），行高 11px，内边距 2~4px。
@@ -6,12 +6,11 @@
 
    纵向锚点（2026-12-09 主人看图拍板，**覆盖** item 175 阶段二的左中锚点）：
        状态条 [0,22) → 控制条 .wb-ctl [24,44)（left:6，只占左边 20px 高，**所有档位统一**）
-       → 左上城市信息 #panel 从 50 起（left:6 / top:50，避开控制条那条带）
-       → 事件日志顺延到它下面：顶边 = 面板底 + 4 = 50 + 档位高 + 4
+       → 事件日志从 50 起（left:6 / top:50，避开控制条那条带；Item 414 起左上只剩它一块）：顶边 = 面板底 + 4 = 50 + 档位高 + 4
        主档 160（= 50+106+4）/ 紧凑 127（= 50+73+4）/ 窄档 98（= 50+44+4），同一算法。
        右侧 #selpanel 不动，仍在 [26, ...)。横幅带 [34,46] 在矮档与日志重叠，无解
        （forced 调试态提示、AUI 层级在上），探针判据对 vh<400 豁免。
-   日志与 #panel 都吃覆盖层预算，日志顶边直接按同一份 --wb-ov-h 算：所以 #panel 不在场
+   日志吃覆盖层预算（Item 414 起左侧旧选择面板已退役，左栏只剩事件日志与右栏 #selpanel）：
    （没选中 / 右面板在场）时日志也停在档位锚点上，**不随选中态上下跳**。
    事件日志绝不贴底：左下角是 yumoai 的 LLM 聊天面板的地盘，贴底会挡住它（item 117）；
    窄档底边 118 也在 vh-100=140 以内。
@@ -29,7 +28,7 @@
    AuiHud.applyOverlayBudget 每 tick 按 OverlayBudget 算出的形态（rail-full / rail-compact /
    rail-narrow / hidden）把裸 px 写进**每份文档自己的**根元素 --wb-ov-w / --wb-ov-h，
    并给 <body> 挂 form-<形态> 类。
-   事件日志的顶边 = 界面上方 #panel 的位置（26）+ 同一档位高 + 4，所以它也用这份变量
+   事件日志的高度按 --wb-ov-h 下发，顶边固定在控制条下方 50
    （面板与日志的档位高一定相同：都走 RAIL），不需要第二处下发。
    文件末尾「预算下发」那段用 **id 选择器**（特指度 1,0,0）吃这些变量：既盖过上面同特指度的
    固定值，也盖过后面 @media 里的保底值（预算优先，保底只兜「变量还没下发」的第一帧）。
@@ -235,12 +234,10 @@ body.wb-body {
     color: var(--wb-color-accent-primary);
 }
 
-/* ==================== 左 #panel（selection.html）/ 右 #selpanel（panel.html） ==================== */
-/* 左右两块各 176px（= 背包宽），贴边 6px，顶边统一 26px。高度上限在文件末尾「预算下发」
-   段里被换成 --wb-ov-h（= 本档位高），所以 #panel 的底边恒为 26 + 档位高，正好让事件日志
-   从「26 + 档位高 + 4」开始；两块上下永不重叠（文件头「纵向锚点」段）。 */
+/* ==================== 右 #selpanel（panel.html；Item 414 起全屏唯一的选择面板） ==================== */
+/* 宽 176px（= 背包宽），贴右 6px，顶边 26px。高度上限在文件末尾「预算下发」段里被换成
+   --wb-ov-h（= 本档位高）。左侧旧选择面板（Item 414 退役）已删除，同一时刻全屏只有这一套选择面板。 */
 
-.wb-panel,
 .wb-sel {
     position: fixed;
     top: 26px;
@@ -254,15 +251,6 @@ body.wb-body {
     box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.45);
     overflow-x: hidden;
     overflow-y: auto;
-}
-
-/* 顶边比右面板低一档：控制条（.wb-ctl，left:6 / top:24 / 高 20）就在这条左边的窄带里，
-   左面板从 50 起，两块竖向永不重叠（Item 298 复核；矮屏档控制条同样在 24，所以这里不跟着变）。 */
-.wb-panel {
-    left: 6px;
-    top: 50px;
-    width: 176px;
-    max-height: 40vh;
 }
 
 .wb-sel {
@@ -357,9 +345,9 @@ body.wb-body {
     display: none;
 }
 
-/* ==================== 事件日志（eventlog.html，item 97；item 175 文案/换行；2026-12-09 换到城市信息下面） ==================== */
-/* 位置：左上城市信息 #panel 的**下面** —— left:6 / top:calc(54px + --wb-ov-h)，
-   即「面板顶 50 + 档位高 + 4」：主档 160 / 紧凑 127 / 窄档 98（三档同一算法）。
+/* ==================== 事件日志（eventlog.html，item 97；item 175 文案/换行；Item 414 独占左上） ==================== */
+/* 位置：左上固定锚点 left:6 / top:50（控制条 .wb-ctl 底边 50，避开那条窄带）。
+   Item 414 退役左侧旧选择面板后，头顶不再有面板要顺延，所有档位同一锚点。
    宽高吃覆盖层预算（--wb-ov-w / --wb-ov-h，由 AuiHud.applyOverlayBudget 每 tick 按
    RAIL 形态写进本文档根元素：176×106 / 176×73 / 152×63 / 140×44），高度不随内容变，底部才不会飘。
    行高不写死，长句整条换行；装不下的旧事件由 Java 按剩余空间整行隐藏，不加省略号，
@@ -368,7 +356,7 @@ body.wb-body {
 .wb-log {
     position: fixed;
     left: 6px;
-    top: calc(54px + var(--wb-ov-h, 106px));
+    top: 50px;
     margin-top: 0;
     box-sizing: border-box;
     width: 176px;
@@ -978,7 +966,7 @@ body.wb-body {
 
 /* ==================== 预算下发（item 160：OverlayBudget 接线；三块浮层都吃预算） ==================== */
 /* AuiHud.applyOverlayBudget 每 tick 把浮层的裸 px 写进**各份文档自己的**根元素的自定义属性
-   --wb-ov-w / --wb-ov-h（左 #panel、左 #eventlog、右 #selpanel 三块都接预算，2026-12-09 主人拍板：
+   --wb-ov-w / --wb-ov-h（左 #eventlog、右 #selpanel 两块接预算，Item 414 起左侧旧选择面板已退役；2026-12-09 主人拍板：
    城市信息贴左上、日志顺延到它下面，日志顶边 = 26 + 同一档位高 + 4），并给 <body> 挂
    form-<形态> 类（rail-full / rail-compact / rail-narrow / hidden）。
    这里用 **id 选择器**（特指度 1,0,0）：预算要压过上面同特指度的固定值，也要压过下面
@@ -987,7 +975,6 @@ body.wb-body {
    var()（展开成裸 px），不能写 min()/calc()。
    calc(100vw - Npx) 是第三层保护：预算异常（例如变量被写成巨大值）也不会撑出屏幕。 */
 
-#panel,
 #selpanel {
     width: min(var(--wb-ov-w, 176px), calc(100vw - 12px));
     max-height: var(--wb-ov-h, 40vh);
@@ -1000,7 +987,6 @@ body.wb-body {
 
 /* 未选中：宽高已下发 0，再兜一层 display 语义，保证「不占透明位」。form-hidden 只挂在
    那一份文档的 <body> 上，不影响别的页面。 */
-body.form-hidden #panel,
 body.form-hidden #selpanel {
     display: none;
 }
@@ -1022,7 +1008,6 @@ body.form-hidden #selpanel {
         padding: 0 2px;
     }
 
-    .wb-panel,
     .wb-sel {
         width: 44vw;
     }
@@ -1031,7 +1016,7 @@ body.form-hidden #selpanel {
 /* 日志行数不在这里用 nth-child 卡死：行高随换行变化，能装几行要按实际高度算，
    由 EventLogPanel 每帧按信息面板下方剩余空间收行，行数只认 EventLogRows 一个真源
    （不再有「最少 N 行」的绕过；窄档 44px 装不下 3 行就只画 2 行，藏掉的条数写进标题行右边的 "+N" 角标）。
-   矮屏也只有这一套锚点（top 仍 = 26 + 档位高 + 4，只是 fallback 换成窄档的 63），
+   矮屏也只有这一套锚点（top 恒 50，高度按预算切窄档），
    不再切第二套布局。 */
 /* 矮档（视口高 ≤ 400）的日志首帧兜底：面板不在场时顶边按紧凑档 73 算 → 103。
    只兜第一帧：预算 tick 一到，top 就改吃同一份 --wb-ov-h（紧凑 73 / 窄档 44 → 103 / 74）。 */
@@ -1910,7 +1895,7 @@ body.wb-small-view .wb-god-legend {
 .wb-ctl {
     position: fixed;
     left: 6px;
-    /* Item 351：状态条长到 24，控制条顺延到 26；24 高按钮底边 50 = #panel 顶边。 */
+    /* Item 351：状态条长到 24，控制条顺延到 26；24 高按钮底边 50 = 事件日志顶边。 */
     top: 26px;
     display: flex;
     flex-direction: row;
@@ -2073,7 +2058,6 @@ body.wb-small-view .wb-god-legend {
    纸纹是两条纯 CSS 渐变，不引任何外部资源；要回平涂把 --wb-paper-fiber 置 none 即可。 */
 
 /* ---- 卡片 / 浮层 / 面板：纸面 + 描边 + 纸边内高光 + 投影 ---- */
-.wb-panel,
 .wb-sel,
 .wb-place,
 .wb-god {
@@ -2082,16 +2066,14 @@ body.wb-small-view .wb-god-legend {
     box-shadow: var(--wb-paper-rim), var(--wb-shadow-raised);
 }
 
-/* Item 372 评论 e4958：选中面板可读性。基类 .wb-panel/.wb-sel 的底板还是深黑蓝
+/* Item 372 评论 e4958：选中面板可读性。基类 .wb-sel 的底板还是深黑蓝
    rgba(9,12,20,0.80)，羊皮纸皮肤只叠了纸纹没换底色，深墨正文（text-primary/secondary）
    压上去就是黑底黑字。这里只用现成 --wb-color-* token 换回浅色羊皮纸；不改 royal/god/eventlog：
    text-primary(#2B2419) on bg-surface(#F7F1E3) = 13.62:1；
    text-secondary(#574B39) on bg-surface(#F7F1E3) = 7.55:1。 */
-.wb-panel,
 .wb-sel {
     background-color: var(--wb-color-bg-surface);
 }
-.wb-panel .wb-title,
 .wb-sel .wb-title {
     color: var(--wb-color-text-primary);
 }
@@ -2424,7 +2406,7 @@ body.wb-era-4 {
 
 /* ==================== 王座顶栏 + 加冕演出 + 战报演出（Item 373 Phase 2B） ==================== */
 /* 纯客户端只读快照：国号 / 年号 / 在位天数 / 兵·粮·民心（常驻数字只有这三个，不许再添别的读数）。
-   位置：右锚 188px（给右侧 #selpanel 的 176px + 6px 贴边留位），顶边 26 与 #panel / #selpanel 同排；
+   位置：右锚 188px（给右侧 #selpanel 的 176px + 6px 贴边留位），顶边 26 与 #selpanel 同排；
    三行紧凑块宽约 190，左边缘不会被左侧控制条压到，也不与右面板重叠。 */
 .wb-throne {
     position: fixed;

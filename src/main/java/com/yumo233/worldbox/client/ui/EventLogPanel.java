@@ -26,7 +26,7 @@ import com.yumo233.worldbox.sandbox.SandboxDimension;
 
 /**
  * 左侧上部的事件日志面板（item 97；按主人要求从左下角上移，避开聊天面板；
- * 2026-12-09 起排在左上城市信息 `#panel` 的**下面**）。
+ * Item 414 起左上旧选择面板已退役，这块日志独占左上锚点 top:50）。
  *
  * <p>纯展示的 AUI 平面文档：不写 {@code aui-mouse-events} meta，所以不拦鼠标、不抢焦点；
  * 数值全部来自服务端快照（{@link SimSnapshot#events()}），本地不复制模拟状态。
@@ -72,8 +72,6 @@ public final class EventLogPanel {
     /** 每行现在是不是挂着高亮类，只在真正变化时才 setText / 改类。 */
     private static final boolean[] rowLit = new boolean[ROWS];
 
-    /** 日志顶边与左上信息面板之间的空隙（px）：日志顶边 = 面板底 + 4（hud.css 的档位锚点）。 */
-    private static final double PANEL_GAP = 4.0;
     /** 标题行右边 "+N" 角标的元素 id（hud.css 的 {@code .wb-log-more}）。 */
     private static final String MORE_ID = "log-more";
     /** {@code .wb-log} 的上内边距默认值，和 hud.css 保持一致。 */
@@ -87,8 +85,6 @@ public final class EventLogPanel {
      * 行数与高度的换算统一用它，避免重启后按当前布局重算导致存的高度对不上。会话内实测 25.9px。
      */
     private static final double RESIZE_CHROME = 25.9;
-    /** 左上信息面板的页面路径（selection.html 的根 {@code #panel}）。 */
-    private static final String SELECTION_PATH = "worldbox/hud/selection.html";
     /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
     private static double appliedPaddingTop = Double.NaN;
     private static int appliedRowCount = -1;
@@ -420,7 +416,7 @@ public final class EventLogPanel {
      * 本类不再兜「最少 N 行」——窄档 44px 装不下 3 行就只画 2 行，剩下的由角标报数。
      *
      * <p>{@code padding-top} 那段是**兜底**：面板内容撑得比档位高还高时才把日志内容下推到
-     * 「面板底 + 4px」；正常情况下 {@code panelBottom < logTop}，padding 保持默认值。</p>
+     * 固定默认值（Item 414 起头顶已没有面板需要避让）。</p>
      */
     private static void fitToPanel(Document document) {
         Element log = document.getElementById("eventlog");
@@ -436,14 +432,9 @@ public final class EventLogPanel {
         Element.DOMRect titleRect = title.getBoundingClientRect();
         double logTop = logRect.y;
         double logHeight = logRect.height;
-        double panelBottom = selectionPanelBottom();
+        // Item 414：左上旧选择面板退役，日志独占左上锚点（hud.css 的 .wb-log top:50），
+        // 头顶再没有要避让的面板，上内边距恒为默认值。
         double padding = DEFAULT_PADDING_TOP;
-        if (!hasCustomPosition() && panelBottom > logTop) {
-            // 面板底 + 4px 与日志顶之间的距离就是要空出来的高度。
-            double maxPadding = Math.max(DEFAULT_PADDING_TOP,
-                    logHeight - Math.max(titleRect.height, MIN_ROW_HEIGHT) - 6.0);
-            padding = Math.min(maxPadding, Math.max(DEFAULT_PADDING_TOP, panelBottom + PANEL_GAP - logTop));
-        }
         if (Math.abs(padding - appliedPaddingTop) > 0.5) {
             appliedPaddingTop = padding;
             log.getStyle().setProperty("padding-top", Math.round(padding) + "px");
@@ -534,25 +525,6 @@ public final class EventLogPanel {
                 }
             }
         }
-    }
-
-    /** 左上信息面板（selection.html 的 {@code #panel}）的底边；没这块面板就返回 0。 */
-    private static double selectionPanelBottom() {
-        for (Document document : Document.getAll()) {
-            if (document == null || document.isDisposed() || !SELECTION_PATH.equals(document.getPath())) {
-                continue;
-            }
-            Element panel = document.getElementById("panel");
-            if (panel == null) {
-                continue;
-            }
-            Element.DOMRect rect = panel.getBoundingClientRect();
-            if (rect.height <= 0.5) {
-                return 0;
-            }
-            return rect.y + rect.height;
-        }
-        return 0;
     }
 
     private static void applyHighlight(long now) {

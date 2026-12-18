@@ -43,12 +43,10 @@ public final class AuiHudScale {
     }
 
     /**
-     * 需要按预算定尺寸的三块浮层（item 160）。status 条是横贯顶部的一条，不参与预算；
-     * 摆放确认框走 {@code PlacementConfirmHud}，也不在这里。
+     * 需要按预算定尺寸的两块浮层（item 160；Item 414 起左侧旧选择面板已退役，只剩这两块）。
+     * status 条是横贯顶部的一条，不参与预算；摆放确认框走 {@code PlacementConfirmHud}，也不在这里。
      */
     public enum OverlayPage {
-        /** {@code worldbox/hud/selection.html} 的 {@code #panel}：左侧信息面板。 */
-        SELECTION,
         /** {@code worldbox/hud/eventlog.html} 的 {@code #eventlog}：事件日志。 */
         EVENTLOG,
         /** {@code worldbox/hud/panel.html} 的 {@code #selpanel}：右侧选中面板。 */
@@ -75,8 +73,8 @@ public final class AuiHudScale {
     }
 
     /**
-     * 按 GUI 视口算某块浮层的落点。三块都按侧栏（{@link OverlayBudget.Kind#RAIL}）算：
-     * 它们的 CSS 是同一套 {@code .wb-panel / .wb-sel / .wb-log}，宽 176（= 背包）、贴视口左侧
+     * 按 GUI 视口算某块浮层的落点。两块都按侧栏（{@link OverlayBudget.Kind#RAIL}）算：
+     * 它们的 CSS 是同一套 {@code .wb-sel / .wb-log}，宽 176（= 背包）、贴视口左/右侧
      * 或右侧竖排，属于侧栏而不是底部常驻条。常驻条（PERSISTENT）的形态是 320×104，
      * 套到左栏会在 1537×864 把 176 撑到 320，在小视口又压成 176×22 只剩标题，两头都更糟。
      *

@@ -9,10 +9,10 @@
   1. 每个 HUD 文档的 vw×vh 必须等于同一批 RECT-BEGIN 里的 gui=WxH（±2），
      给了 --expect-* 时还要等于期望的 GUI 视口。
   2. 可见元素不许越界：x ≥ -0.5、y ≥ -0.5、x+w ≤ vw+0.5、y+h ≤ vh+0.5。
-  3. 四个浮层根（#status/#panel/#eventlog/#selpanel，跨文档一起算）两两不相交（重叠 ≤ 0.5px）。
+  3. 四个浮层根（#status/旧左选择面板/#eventlog/#selpanel，跨文档一起算）两两不相交（重叠 ≤ 0.5px）。
      宽或高为 0 的元素是 wb-hidden，直接跳过。
      **例外（item 175 阶段二）**：#eventlog 钉在左侧正中（left:6、top:50%、高 106），
-     左上 #panel 的高度由内容驱动，两者包围盒允许相交 —— 日志原地不动，靠 EventLogPanel
+     左上 旧左选择面板 的高度由内容驱动，两者包围盒允许相交 —— 日志原地不动，靠 EventLogPanel
      每帧按面板下方的剩余高度收缩行数（最少 3 行）。其余组合仍判不相交。
   4. 事件日志给底部留给 yumoai 的 LLM 聊天面板（贴 left:10/bottom:10、宽 380、小视口高 ≤ 100）：
      - vh >= 400：日志整块必须在面板上方，即 y+h <= vh - 110（10px 边距 + 100 面板高）；
@@ -37,7 +37,7 @@ import sys
 BEGIN = re.compile(r"RECT-BEGIN guiScale=(\d+) window=(\d+)x(\d+) gui=(\d+)x(\d+)")
 VIEW = re.compile(r"RECT-VIEW doc=(\S+) vw=(\d+) vh=(\d+)")
 RECT = re.compile(r"RECT doc=(\S+) el=(\S+) x=(-?[\d.]+) y=(-?[\d.]+) w=([\d.]+) h=([\d.]+)")
-ROOTS = ("#status", "#panel", "#eventlog", "#selpanel")
+ROOTS = ("#status", "#eventlog", "#selpanel")
 LOG_ROOT = "#eventlog"
 # yumoai 的 LLM 聊天 HUD：贴 left:10 / bottom:10，小视口高度收到 <= 100 CSS px（协调者 2026-12-07 定）。
 LLM_PANEL_BOTTOM_MARGIN = 10
@@ -194,10 +194,6 @@ def main():
         for j in range(i + 1, len(roots)):
             d1, l1, x1, y1, w1, h1 = roots[i]
             d2, l2, x2, y2, w2, h2 = roots[j]
-            # item 175 阶段二：日志与左上信息面板允许相交（日志不动，行数收缩）
-            if {l1, l2} == {"#eventlog", "#panel"}:
-                print(f"OVERLAP {l1}({d1}) 与 {l2}({d2}) 豁免：日志原地、行数收缩")
-                continue
             ox = min(x1 + w1, x2 + w2) - max(x1, x2)
             oy = min(y1 + h1, y2 + h2) - max(y1, y2)
             if ox > EPS and oy > EPS:

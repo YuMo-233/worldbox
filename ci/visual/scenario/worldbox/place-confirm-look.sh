@@ -6,7 +6,7 @@
 #   （settle 不置 hasPlaced，选点态仍保留 → 城与确认框能同屏，这是 G-PCF-04 的构造前提）
 #   → 落点自己钉（中心偏 50 格、离城 130 格：客户端的建议落点在 settle 后不刷新，靠不住）
 #   → tp 到俯视机位（城的牌投到确认框那条横带，制造 B 条「盖名牌」的原始构造）
-#   → 投一次 TAB（客户端选中路径）让左上城市信息 #panel 上屏（否则它按设计整块隐藏，
+#   → 投一次 TAB（客户端选中路径）让左上城市信息 旧左选择面板 上屏（否则它按设计整块隐藏，
 #     G-PCF-07 量不到「确认框压没压住城市信息」）
 #   → 点合法落点出确认框 → /worldbox ui rects 取数 → 断言 G-PCF-03/04/04b/05/07/08 → 拍「确认框」
 #   → tap 确定（城数 1→2，部落数 N→N+1）→ 拍「确认后」
@@ -282,11 +282,11 @@ done
 note "  settle 后城数=$BASE（城在 ($CITY_X,$CITY_Z)）"
 if [ "$BASE" -lt 1 ]; then note "【失败】四个候选格都没settle 成城，G-PCF-04 的构造前提不成立"; VERDICT=1; fi
 
-echo "== 让左上城市信息 #panel 上屏（G-PCF-07 的构造前提）=="
-# #panel 有两道隐藏规则叠在一起（AuiHud.updateSelection 那条注释写得很明白）：
+echo "== 让左上城市信息 旧左选择面板 上屏（G-PCF-07 的构造前提）=="
+# 旧左选择面板 有两道隐藏规则叠在一起（AuiHud.updateSelection 那条注释写得很明白）：
 #   1) 没选中城/军队 → 整块不画（空面板只是噪音，还会跟事件日志上下叠）；
 #   2) 右上角 #selpanel 在场 → 左上这套让位（item 98 / G163，同一时刻只留一套）。
-# 所以光选中还不够：SimSyncService.Settings.panel 默认 true，一旦选中，#panel 就被规则 2 关成 display:none，
+# 所以光选中还不够：SimSyncService.Settings.panel 默认 true，一旦选中，旧左选择面板 就被规则 2 关成 display:none，
 # 探针对 display:none 不打矩形，量不到「确认框压没压住城市信息」。这里先把 panel 关到 off 再选中。
 # 选中靠投一次 TAB（/api/input/key）：走 SandboxInputHandler.onKey → SimSelectPayload 网络包，
 # 不经指令层、也不经 mc.runCommand 那个「只在 sendSuccess 才回调」的 10 秒等待。
@@ -298,9 +298,8 @@ if [ -z "$CITY_ID" ]; then
   CITY_ID=$(log_text | grep -a "settle 成功：城 #" | tail -1 | grep -oE '城 #[0-9]+' | head -1 | grep -oE '[0-9]+')
 fi
 if [ -z "$CITY_ID" ]; then
-  note "  【注意】日志里既没 sim city list 也没抓到 settle 城号：#panel 不会上屏，G-PCF-07 对 #panel 只能记 SKIP"
+  note "  【注意】日志里既没 sim city list 也没抓到 settle 城号：旧左选择面板 不会上屏，G-PCF-07 对 旧左选择面板 只能记 SKIP"
 else
-  srv "/worldbox ui panel off"
   srv "/worldbox ui status"
   # 选中走客户端那条：投一次 TAB，SandboxInputHandler.onKey 收到后调 select(kind,id)
   # → SimClientState.setLocalSelection + SimSelectPayload 网络包，不经指令层。
@@ -313,7 +312,7 @@ else
   TAB_STATUS=$(log_text | grep -a 'ui status' | tail -1 | sed 's/^.*\[worldbox\] //')
   note "  TAB 之后 ui status 回读：$TAB_STATUS"
   case "$TAB_STATUS" in
-    *"selected=city:$CITY_ID"*) note "  TAB 选中生效（选中=city:$CITY_ID，左上城市信息 #panel 应当上屏）" ;;
+    *"selected=city:$CITY_ID"*) note "  TAB 选中生效（选中=city:$CITY_ID，左上城市信息 旧左选择面板 应当上屏）" ;;
     *)
       note "  TAB 没选中（投键回包 mode/inputReady 见上），退回 /worldbox ui select city:$CITY_ID 再试一次"
       srv "/worldbox ui select city:$CITY_ID"
@@ -432,10 +431,10 @@ else
 fi
 
 echo "== 断言 G-PCF-07：确认框不被事件日志 / 左上城市信息面板压住、说明文字不溢出 =="
-# Item 160 把事件日志从 #panel 上方挪到了它下面（top:calc(30px + --wb-ov-h)，hud.css 事件日志段），
+# Item 160 把事件日志从 旧左选择面板 上方挪到了它下面（top:calc(30px + --wb-ov-h)，hud.css 事件日志段），
 # 两条观感读数都从 RECT- 探针里算，不靠人眼：确认框与这两块取相交，边贴边不算相交。
 # 读不到矩形时显式记 SKIP 并写清原因（不拿「读不到」冒充通过）。
-for el in "#eventlog" "#panel"; do
+for el in "#eventlog" "#selpanel"; do
   ex=$(rect_field "el=$el " x); ey=$(rect_field "el=$el " y)
   ew=$(rect_field "el=$el " w); eh=$(rect_field "el=$el " h)
   if [ -z "$ew" ] || [ "$ew" = 0 ]; then
@@ -480,7 +479,7 @@ note "  引擎提示底框 #ya-hud-panel=($YPX,$YPY,$YPW,$YPH)"
 # 形态由 OverlayBudget.budget(PERSISTENT, guiVw, guiVh) 定，固定高：22=micro / 52=compact / 104=full。
 # 427×240（854×480 窗口 guiScale=2）落在 persistent-micro，提示行**按上游设计不画** ——
 # 这不是本工单的缺陷，也不能拿「读不到矩形」直接判红；改成：先判形态，micro 时断言面板本体
-# （在视口内、不压 #selpanel/#panel），并显式记 SKIP 说明提示行为什么不在。
+# （在视口内、不压 #selpanel/旧左选择面板），并显式记 SKIP 说明提示行为什么不在。
 YFORM=unknown
 case "$YPH" in
   22.0|22) YFORM=micro ;;
@@ -494,7 +493,7 @@ if [ -z "$YHW" ] && [ "$YFORM" = micro ]; then
   assert_num "引擎面板右缘不超视口" "$(awk -v a="$YPX" -v b="$YPW" 'BEGIN{printf "%.1f", a+b}')" "$VW" "<="
   assert_num "引擎面板下缘不超视口" "$(awk -v a="$YPY" -v b="$YPH" 'BEGIN{printf "%.1f", a+b}')" "$VH" "<="
   assert_num "引擎面板宽 ≤ 视口宽−16" "$YPW" "$(awk -v v="$VW" 'BEGIN{printf "%.1f", v-16}')" "<="
-  for sel in "#selpanel" "#panel"; do
+  for sel in "#selpanel"; do
     sx=$(rect_field "el=$sel " x); sy=$(rect_field "el=$sel " y)
     sw=$(rect_field "el=$sel " w); sh=$(rect_field "el=$sel " h)
     if [ -z "$sw" ] || [ "$sw" = 0 ]; then note "  $sel 本帧没有矩形（面板未显示，只记读数）"; continue; fi
@@ -518,7 +517,7 @@ else
   else
     note "  【注意】读不到 #ya-hud-panel 矩形，跳过「提示在面板内」判定"
   fi
-  for sel in "#selpanel" "#panel"; do
+  for sel in "#selpanel" "旧左选择面板"; do
     sx=$(rect_field "el=$sel " x); sy=$(rect_field "el=$sel " y)
     sw=$(rect_field "el=$sel " w); sh=$(rect_field "el=$sel " h)
     if [ -z "$sw" ] || [ "$sw" = 0 ]; then note "  $sel 本帧没有矩形（面板未显示，只记读数）"; continue; fi
