@@ -5,9 +5,9 @@
 Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划的新事件与两条新成就、以及非 god 的 `settle` / 含 `settle` 的 `plan` 拒绝测试。
 
 - 分支：`item403-phase5`，PR [#250](https://github.com/YuMo-233/worldbox/pull/250)（保持 **OPEN**，未合并）。
-- 代码与场景提交：`b84ded3e`（其前含同步 `origin/master` 的 merge commit `1d36db89`、编译修复 `d5696a85`、视觉场景修复 `4971fbd5`）。
-- 云端视觉门禁：run [`50311134622`](https://github.com/YuMo-233/worldbox/actions/runs/50311134622)，head `b84ded3e`，结论 **success**；13/13 条断言 PASS，预览截图 131008 字节。
-- 预览截图（本地产物；`docs/debug_shots/` 按仓库 `.gitignore` 规则不入库）：`docs/debug_shots/cloud-item403/01-area-drag-preview.png`；云端产物在 run `50311134622` 的 artifact 内。
+ - 代码与合并提交：`1fe65362`（合入 `origin/master` 的 `0fd257c2` S9 收口与 `4dc3fc9d` Item 412；此前含场景修复 `b84ded3e`、`4971fbd5`、编译修复 `d5696a85`、初版 `176941d9`）。
+ - 云端视觉门禁：run [`50316662937`](https://github.com/YuMo-233/worldbox/actions/runs/50316662937)，head `1fe65362`，结论 **success**；13/13 条断言 PASS，预览截图 132218 字节（合并前 `b84ded3e` 的 run `50311134622` 也为 13/13 通过）。
+ - 预览截图（本地产物；`docs/debug_shots/` 按仓库 `.gitignore` 规则不入库）：`docs/debug_shots/cloud-item403/01-area-drag-preview.png`；云端产物在 run `50316662937` 的 artifact 内。
 - CI：最终 head 的三档结果以 PR #250 checks 为准（`build`、`game-test (sandbox=512)`、`game-test (sandbox=1024)`；本报告与截图提交为 docs-only，仍会重新触发同一套 CI）。
 
 ## 做了什么
@@ -24,7 +24,7 @@ Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划�
 ### 2. 事件、史官日志与成就
 
 - `SimEventKind` 追加 `AREA_SELECTED`、`PLAN_STARTED`、`PLAN_COMPLETED`；`SimEvent` 增加 `KEY_AREA_SELECTED / KEY_PLAN_STARTED / KEY_PLAN_COMPLETED` 及事件坐标与 params。同步 `origin/master` 时保留了 Item 402 的 `CAPITAL_FALL` 枚举、常量、switch 分支与语言文案。
-- `SandboxSim` 新增 `recordAreaSelection/recordPlanStarted/recordPlanCompleted`；`Plans.start/tickDay` 发出计划起止事件；`SimControl` 提供默认 no-op 方法。
+ - `SandboxSim`（合入 master 后位于 `sim/internal/SandboxSim.java`）新增 `recordAreaSelection/recordPlanStarted/recordPlanCompleted`；`Plans.start/tickDay` 发出计划起止事件；`SimControl` 提供默认 no-op 方法。
 - `SimAchievement` 新增 `land_surveyor`、`plan_finisher`，`COUNT=7`；同步 `AchievementCatalog`、中英文语言、`achievements.html` 与 `Item304EndingTest` 的 7 项断言。
 - 中英文语言文件加入圈地/计划事件文案；合并冲突按双方保留处理，JSON 可解析、无重复 key。
 
@@ -38,8 +38,13 @@ Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划�
 - 场景脚本 `ci/visual/scenario/worldbox/area-drag.sh`，判据脚本 `ci/visual/scenario/worldbox/area-drag-gate.sh`。
 - 场景先 `setup three` 关闭新世界默认的手动选点态（否则 `SetupClientState.selecting()` 为真，圈地调试口会被「瞄准态或布线态」拒绝），再 `setup go` 并压回模拟速度 0。
 - 13 条断言：`00-overview`、`01-baseline-clear`、`02-start-accepted`、`03-drag-begin`、`04-preview-shot`、`05-finish-log`、`06-finish-box`、`07-info-matches`、`08-context`、`09-cancel-log`、`10-cancel-keeps-area`、`11-cancel-no-write`、`12-end-change`。
-- 云端运行 `50311134622`（`lang=zh_cn`、`seed=20261206`、head `b84ded3e`）全过：完成区域 `(508,508)-(518,514)`、尺寸 `11x7`，与 `area info` 一致；取消后区域不变且没有新的完成日志。
+ - 云端运行 `50316662937`（`lang=zh_cn`、`seed=20261206`、head `1fe65362`）全过：完成区域 `(508,508)-(518,514)`、尺寸 `11x7`，与 `area info` 一致；取消后区域不变且没有新的完成日志。
 - 证据文件在 `VB_OUT_DIR`：`area-drag-assertions.tsv`、`area-drag-evidence.txt`、`area-drag-client.log`、`area-drag-verdict.txt`；云端产物含截图与客户端日志。
+
+### 5. 合入 master 的 S9 收口
+
+- master 的 S9 收口（`0fd257c2`）把原 `sim/SandboxSim.java` 删除并迁到 `sim/internal/SandboxSim.java`；冲突按新结构解决：删除旧文件，把 `recordAreaSelection` / `recordPlanStarted` / `recordPlanCompleted` 三个方法迁入新的 `sim/internal/SandboxSim.java`，并更新 `PlansTest` 的 import。
+- 保留 master 合入的 Item 412 控制条改动与 `CAPITAL_FALL` 事件；合并后视觉门禁已在新 head `1fe65362` 重跑并通过。
 
 ## 残余缺口
 
@@ -56,7 +61,7 @@ Phase 5 的三个缺口已补齐：左键拖拽圈地 UI、圈地/长线计划�
 - `src/main/java/com/yumo233/worldbox/client/chat/WorldInfoSource.java`
 - `src/main/java/com/yumo233/worldbox/net/AreaSelectPayload.java`（新增）
 - `src/main/java/com/yumo233/worldbox/far/WorldBoxNetwork.java`
-- `src/main/java/com/yumo233/worldbox/sim/SimEvent.java` / `SimEventKind.java` / `SimAchievement.java` / `SandboxSim.java` / `Plans.java` / `SimControl.java`
+ - `src/main/java/com/yumo233/worldbox/sim/SimEvent.java` / `SimEventKind.java` / `SimAchievement.java` / `internal/SandboxSim.java`（S9 迁移后的新位置）/ `Plans.java` / `SimControl.java`
 - `src/main/java/com/yumo233/worldbox/command/PlayerOrderCommand.java`
 - `src/test/java/com/yumo233/worldbox/gametest/AdvisorActionGameTest.java` / `PlanFlowGameTest.java` / `Item304EndingTest.java`
 - `ci/visual/scenario/worldbox/area-drag.sh` / `area-drag-gate.sh`
