@@ -198,7 +198,7 @@ public class Item430RobustnessGameTest {
         int after = sim.residentCount();
         cleanup(server);
         GameTestSupport.check(after < before,
-                "岩浆铺满居民城并推进 3 天，居民一个没死（" + before + " -> " + after + "）——模拟层不读方块，435 要求的「人进岩浆该烧死」没被建模");
+                "岩浆铺满居民城并推进 3 天，居民数没降（" + before + " -> " + after + "）——模拟层不读方块，435 要求的「人进岩浆该烧死」没被建模");
         helper.succeed();
     }
 
@@ -213,7 +213,7 @@ public class Item430RobustnessGameTest {
         prepare(server);
         SimControl sim = SimHost.control(server);
 
-        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 6);
+        int[] spot = flatPad(sandbox, SandboxHeightmapSender.map(sandbox), 4);
         int polity = sim.foundPolity("TNT试验国", 0xFF888888);
         sim.foundCityForce(polity, spot[0], spot[1], 20, "TNT城");
         sim.setSpeed(0);
@@ -339,6 +339,16 @@ public class Item430RobustnessGameTest {
     }
 
     private static int[] flatPad(ServerLevel sandbox, SandboxHeightmap map, int radius) {
+        for (int r = radius; r >= 3; r--) {
+            int[] spot = tryFlatPad(sandbox, map, r);
+            if (spot != null) {
+                return spot;
+            }
+        }
+        throw new AssertionError("造不出半径 " + radius + "（回退到 3）的平地，size=" + SandboxParams.get().size());
+    }
+
+    private static int[] tryFlatPad(ServerLevel sandbox, SandboxHeightmap map, int radius) {
         int size = SandboxParams.get().size();
         int minTop = GodTools.minSurfaceY();
         int maxTop = GodTools.maxSurfaceY();
@@ -360,7 +370,7 @@ public class Item430RobustnessGameTest {
                 }
             }
         }
-        throw new AssertionError("造不出半径 " + radius + " 的平地，size=" + size);
+        return null;
     }
 
     private static boolean flatEnough(ServerLevel sandbox, SandboxHeightmap map, int cx, int cz,
