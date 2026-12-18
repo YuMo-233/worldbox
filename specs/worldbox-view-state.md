@@ -46,7 +46,7 @@
 | 接缝（啃格 + 下压） | 开 | 关 |
 | 真方块地形层 | 画 | 不画 |
 
-所有值都从同一个 `progress` 派生，过渡时一起插值，不许各自计时。
+表中各值都从同一个 `progress` 派生，不许各自计时。可选的远景高度视差也用该进度判定：`progress > 0.5` 时才使用设置的强度，`progress <= 0.5` 时为 0，不随进度插值。
 
 ### 2.3 过渡期两层的先后（真方块层只能开关，不能半透明）
 
@@ -111,6 +111,10 @@ LOD 变化时：后台线程建新网格，旧网格继续照画；新网格建�
 
 - `/worldbox view info`：打印状态、progress、停留计时、目标格宽、像素 scale/quantize、接缝 uniform、真方块层是否隐藏。
 - `/worldbox view force overview|near|auto`：强制状态（门禁与截图用；`auto` 恢复自动）。
+- `/worldbox view fx parallax off|<数值>`：设远景高度视差强度，范围 `0..0.002`，`off` 等于 `0`。
+- `/worldbox view fx water ripple|depth|foam on|off`：分别开关水面波纹与高光、深浅着色、岸线泡沫。
+- `/worldbox view fx quality low|mid|high`：设质量档；波纹需 `mid` 及以上，泡沫需 `high`，质量档不自动打开效果。默认 `mid`，高度视差和三项水体效果默认全关。
+- `/worldbox view fx status`：打印质量档、设置的视差强度及应用质量档限制后的水体开关。`fx` 设置仅覆盖客户端运行期的配置值，不写回配置文件。
 - `/worldbox far lod` / `/worldbox far info` 保留，读数接到新状态。
 
 ## 8. 门禁（G40–G49）

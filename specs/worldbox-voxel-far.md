@@ -115,7 +115,7 @@ V    = clamp(2^floor(log2(bpp)), 1, 8)                            // 不超过 b
 
 保留现有做法：水下格子上加一张 y = `seaLevel - 0.125` 的平面，体素化后水面按 V 合并成大四边形（3.4 的细层/粗层各按自己的 V 合并），不要一格一张。
 
-**颜色改成本模组统一的水色** `VoxelBaseColors.WATER`（原版地图水方块的取色，跟 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md) 里棋盘外的海同一个色），不再用旧的 `TerrainPalette.pack(58,110,165)`。棋盘内的湖与盘外的海必须是同一个颜色。
+**颜色改成本模组统一的水色** `VoxelBaseColors.WATER`（原版地图水方块的取色，跟 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md) 里棋盘外的海同一个色），不再用旧的 `TerrainPalette.pack(58,110,165)`。棋盘内的湖与盘外的海使用同一个 RGB 基色。`VoxelTerrainMap` 用水面顶点 alpha 编码三档水深和岸线标记，不表示透明度。开启 `sandbox.waterDepth` 时，棋盘边缘的水格固定用浅水档，与紧贴棋盘的盘外海衔接。
 
 ### 3.6 树（已移出本单）
 
@@ -156,7 +156,7 @@ color = TerrainPalette.pack(r, g, b) × f        // (r,g,b) 取 6 个基色之�
 见 [ADR 0008](../docs/adr/0008-ocean-and-lod-seam.md)。**`FarTerrainMap.buildVoidPlane` 整段删掉**，`VOID_COLOR` 一起删。
 
 - **一张跟着相机走的大平面**：4096×4096 格量级，每帧把它的水平位置对齐到相机（`floor(cameraX)` / `floor(cameraZ)` 再减半边长），两个三角形，y = `seaLevel - 0.5`。
-- 颜色 `VoxelBaseColors.WATER`，**一块纯色**：不加波浪、不加花纹、不加法线明暗，只让像素管线去抖色阶。
+- 基色 `VoxelBaseColors.WATER`，水体效果默认全关，保持**一块纯色**。开启 `sandbox.waterDepth` 时，盘外海按距棋盘边的距离分浅／中／深三档；`sandbox.waterRipple` 在 `MID` 及以上为盘内外水面加波纹、高光，`sandbox.waterFoam` 在 `HIGH` 档只为带岸线标记的盘内水格加泡沫。
 - **低半格**：`seaLevel - 0.5`。棋盘内的湖面仍 `seaLevel - 0.125`，同高会闪。
 - 相机怎么飞都在它中间，海永远延伸出远裁剪面，天接海、没有尽头。**不要**做成固定铺在盘外那一圈的静态面（飞到另一侧就看见边了）。
 - 天边：远处海面按距离用 3.10 同一套判定稀疏化、淡出到天空，不做硬地平线、不额外拉远裁剪面。天空（昼夜/天气/云）完全不动。
