@@ -131,13 +131,13 @@ public final class EventLogDrag {
         }
     }
 
-    /** 自定义行数解析：只认三段 "x,y,rows"；旧两段/坏数据返回 {@code null}。 */
+    /** 自定义行数解析：认三/四段（"x,y,rows" 或 "x,y,rows,height"）；旧两段/坏数据返回 {@code null}。 */
     public static Integer parseRows(String text) {
         if (text == null) {
             return null;
         }
         String[] parts = text.trim().split(",");
-        if (parts.length != 3) {
+        if (parts.length != 3 && parts.length != 4) {
             return null;
         }
         try {

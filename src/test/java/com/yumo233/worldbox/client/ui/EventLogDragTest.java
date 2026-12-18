@@ -87,6 +87,7 @@ class EventLogDragTest {
         assertNull(EventLogDrag.parsePosition("12"));
         assertNull(EventLogDrag.parsePosition("NaN,34,9"));
         assertEquals(Integer.valueOf(9), EventLogDrag.parseRows("12,34,9"));
+        assertEquals(Integer.valueOf(9), EventLogDrag.parseRows("12,34,9,162"));
         assertNull(EventLogDrag.parseRows("12,34"));
         assertNull(EventLogDrag.parseRows("12,34,2"));
         assertNull(EventLogDrag.parseRows("12,34,x"));
