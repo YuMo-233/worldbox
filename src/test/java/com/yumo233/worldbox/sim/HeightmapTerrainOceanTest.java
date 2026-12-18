@@ -34,7 +34,7 @@ class HeightmapTerrainOceanTest {
         assertTrue(terrain.isSettleable(SIZE / 2, SIZE / 2), "平地棋盘内该能建城");
         assertEquals(SimRules.terrainFoodYield(LAND_TOP - SEA), terrain.foodYield(SIZE / 2, SIZE / 2), 1.0e-9d,
                 "棋盘内肥力该按高出海平面几格分档");
-        assertEquals(1.0d, terrain.foodYield(SIZE / 2, SIZE / 2), 1.0e-9d, "高出 4 格是缓坡档 1.0");
+        assertEquals(1.15d, terrain.foodYield(SIZE / 2, SIZE / 2), 1.0e-9d, "高出 4 格落在 4~12 格缓坡档 1.15");
     }
 
     @Test
