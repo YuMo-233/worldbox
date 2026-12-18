@@ -100,6 +100,37 @@ public class Config {
                     "Relative hysteresis band for the pixel bands (default 0.08, range 0-0.5; 0 = hard thresholds).")
             .defineInRange("sandbox.pixelBandHysteresis", 0.08, 0.0, 0.5);
 
+    // ---- 沙盘俯瞰画面质感（Item 384 Phase A）----
+    // 高度视差 / 水体着色 / 质量档。默认全部关闭：旧场景（pixel-bands / post-fx）零回归，
+    // 新场景用 /worldbox view fx ... 显式打开。开时的推荐值见
+    // docs/reports/sandbox-view-render-quality-research.md §7。
+    public static final ModConfigSpec.DoubleValue SANDBOX_VIEW_PARALLAX = BUILDER
+            .comment("俯瞰段高度视差强度（0 = 关，推荐开值 0.00088，范围 0 ~ 0.0020）。",
+                    "Height parallax strength for the overhead view (0 = off, recommended 0.00088, range 0-0.0020).",
+                    "只改顶点投影（screen-space radial lift）：Δpx ≈ 强度 × 高出海平面格数 × 屏幕半径。",
+                    "Vertex-only radial lift; scenes must enable it explicitly.")
+            .defineInRange("sandbox.viewParallax", 0.0, 0.0, 0.0020);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_RIPPLE = BUILDER
+            .comment("水面波纹扰动法线 + 太阳高光（默认关；需要质量档 MID 及以上）。",
+                    "Water ripple normal perturbation + sun glints (default off; requires MID quality or above).")
+            .define("sandbox.waterRipple", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_DEPTH = BUILDER
+            .comment("水面深浅渐变（默认关；深度档在生成网格时写进水面顶点 alpha，着色器按档着色）。",
+                    "Water depth shading (default off; depth tier is baked into water vertex alpha at mesh build time).")
+            .define("sandbox.waterDepth", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_WATER_FOAM = BUILDER
+            .comment("岸线泡沫白边（默认关；需要质量档 HIGH）。",
+                    "Shoreline foam (default off; requires HIGH quality).")
+            .define("sandbox.waterFoam", false);
+
+    public static final ModConfigSpec.IntValue SANDBOX_QUALITY = BUILDER
+            .comment("画面质量档：0=LOW、1=MID（默认）、2=HIGH。LOW = 基础；MID 才能开水面波纹；HIGH 才能开岸线泡沫。",
+                    "Visual quality tier: 0=LOW, 1=MID (default), 2=HIGH. MID enables water ripple; HIGH enables shoreline foam.")
+            .defineInRange("sandbox.quality", 1, 0, 2);
+
     // ---- 居民实体层（Item 110 B4 / G211-9）----
     // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。
     public static final ModConfigSpec.IntValue RESIDENT_ENTITY_CAP = BUILDER

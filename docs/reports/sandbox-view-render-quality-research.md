@@ -1,6 +1,6 @@
 # 沙盒俯瞰视角画面质感调研（Item 384 R4–R7）
 
-> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。
+> 只调研出文档，不改代码。基准 `origin/master`（2d88225e）。以下每条结论都带 `path:line` 或外部来源 URL，行号对应本基线。基线现状与方案保留作调研记录；Phase A 实现的配置与门禁见第 7、8 节。
 
 ## 0. 结论摘要（先看这段）
 
@@ -228,7 +228,9 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 
 ## 7. config 开关、质量档与 ≥30fps 预算
 
-**命名约定**：现有键前缀 `sandbox.`（`Config.java:87`/`:95`/`:101`），全部 `defineInRange`。建议命名：
+**Phase A 实际配置**（`Config.java`、`ViewFx.java`）：`sandbox.viewParallax` 默认 0（关），范围 0 ~ 0.0020，推荐开启值仍为 0.00088；`sandbox.waterRipple`、`sandbox.waterDepth`、`sandbox.waterFoam` 默认均为 `false`。`sandbox.quality` 为 0 / 1 / 2（`LOW` / `MID` / `HIGH`），默认 `MID`。质量档不自动打开效果：波纹需 `MID` 及以上，泡沫需 `HIGH`，视差和深浅着色不受质量档限制。可用客户端 `/worldbox view fx` 临时覆盖配置，不写回配置文件。
+
+**基线调研建议（非实际默认值）**：键前缀 `sandbox.`（`Config.java:87`/`:95`/`:101`）。建议命名：
 
 | 键 | 默认 | 质量档 | 估算 GPU 成本 | 依据 |
 |---|---|---|---|---|
@@ -245,7 +247,7 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 | `sandbox.postFxaa` | false | 近景 only | 单 pass | 5 |
 | `sandbox.ambientParticles` | true | MID+ | 24 喷点以内（已有上限） | 6 |
 
-**质量档定义**：`LOW` = 默认 + 关掉 `waterRipple` / `atmosCloudShadow` / `postDof` / `ambientParticles`；`MID`（默认）= 上表「MID+」全开；`HIGH` = 再开 `waterFoam` / `atmosGodRay`。开关全部塞进 `Config.java`（基准 `:87` 的位置）。
+**建议的质量档定义**：`LOW` = 默认 + 关掉 `waterRipple` / `atmosCloudShadow` / `postDof` / `ambientParticles`；`MID`（默认）= 上表「MID+」全开；`HIGH` = 再开 `waterFoam` / `atmosGodRay`。开关全部塞进 `Config.java`（基准 `:87` 的位置）。
 
 **帧预算**：硬指标 ≥30fps（33.3ms/帧，`docs/reports/visual-quality-research.md:85`）。分配口径：
 
@@ -262,10 +264,9 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 
 ## 8. 分期路线（每阶段一个可验证云端视觉门禁 + 场景名）
 
-### Phase A · 视差 + 水的基础着色
-- 内容：`sandbox.viewParallax`（方案 A，顶点抬升）+ 水面波纹扰动法线与太阳高光（3.1）+ 深浅水色（3.2）；默认保持旧场景不改。
-- 新增场景：`ci/visual/scenario/worldbox/parallax.sh` + `parallax_gate.py`（第 2 节 5 条断言）；`worldbox/water-fx.sh` + `water_fx_gate.py`（水面亮部闪点像素计数 ≥ 阈值、深浅档亮度差 ∈ [8,30]、边界无断口）。
-- 回归门禁：`worldbox/pixel-bands`（`pixel-bands-gate.py`）、`worldbox/post-fx`（`post_fx_gate.py`）仍绿。
+### Phase A · 视差 + 水的基础着色（已实现）
+- 内容：`far_voxel.vsh` 在 `progress > 0.5` 时按高出海平面的高度径向抬升顶点，接缝带乘过渡系数；`far_voxel.fsh` 支持波纹与太阳高光、三档深浅水色和岸线泡沫。盘内水面顶点 alpha 编码深度档与岸线，盘外海按离棋盘边的距离分档，两侧贴边处用同一浅水档。视差及三项水体效果默认全关，保留旧场景画面。
+- 视觉门禁：`ci/visual/scenario/worldbox/parallax.sh` + `parallax_gate.py`（对比 0 与 0.00088，检查平台顶面径向位移、位移随高度递增、中心不动与纯水环不变）；同目录的 `water-fx.sh` + `water_fx_gate.py`（检查波纹高光、深浅档亮度差 ∈ [8,30]、边界水色衔接、岸线泡沫和全开差异）。
 
 ### Phase B · 大气 + 后处理
 - 内容：距离雾（`sandbox_fx`）、云影（`sandbox_post` 量化后）、晨昏三段色调、tonemap、移轴景深。
@@ -277,7 +278,7 @@ gl_Position.xy *= 1.0 + lift;                              // 以屏幕中心为
 - 收尾：全局复跑所有旧场景门禁 + 读 fps 行写 GATES 新条目。
 
 ### 阶段依赖与回退
-- A 独立可落；B 依赖 A 的 `sandbox_fx.fsh` 改动位置（同在 `:37` 附近），但功能不冲突；C 独立。
+- A 的着色改动在 `far_voxel`，不改 `sandbox_fx.fsh`；C 独立。
 - 每个开关都有独立 config（第 7 节），任一阶段失败可立刻单独关掉而不用回退其他。
 
 ## 9. 参考链接

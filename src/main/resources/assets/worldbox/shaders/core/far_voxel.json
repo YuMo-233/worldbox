@@ -11,6 +11,14 @@
     { "name": "SeamSpan", "type": "float", "count": 1, "values": [64.0] },
     { "name": "SinkDepth", "type": "float", "count": 1, "values": [0.15] },
     { "name": "OceanFadeStart", "type": "float", "count": 1, "values": [1200.0] },
-    { "name": "OceanFadeEnd", "type": "float", "count": 1, "values": [1900.0] }
+    { "name": "OceanFadeEnd", "type": "float", "count": 1, "values": [1900.0] },
+    { "name": "BoardSize", "type": "float", "count": 1, "values": [1024.0] },
+    { "name": "SeaLevel", "type": "float", "count": 1, "values": [66.0] },
+    { "name": "Time", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "CameraPos", "type": "float", "count": 3, "values": [0.0, 0.0, 0.0] },
+    { "name": "ViewParallax", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "WaterRipple", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "WaterDepth", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "WaterFoam", "type": "float", "count": 1, "values": [0.0] }
   ]
 }

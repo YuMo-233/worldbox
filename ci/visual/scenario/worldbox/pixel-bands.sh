@@ -48,8 +48,12 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export VB_SCENE_LIB_ONLY=1
 # shellcheck source=three-cities.sh
 . "$HERE/three-cities.sh"
+# shellcheck source=fx-common.sh
+. "$HERE/fx-common.sh"
 
-OUT="${1:-${VB_SHOT_DIR:-docs/debug_shots/pixel-bands}}"
+OUT_ARG="${1:-}"
+case "$OUT_ARG" in zh_cn|en_us) OUT_ARG="" ;; esac
+OUT="${OUT_ARG:-${VB_SHOT_DIR:-docs/debug_shots/pixel-bands}}"
 mkdir -p "$OUT"
 SEED="${VB_WORLD_SEED:-20261206}"
 WORLD="${VB_WORLD_NAME:-pixel-bands}"
@@ -267,6 +271,8 @@ srv '/execute in worldbox:sandbox run weather clear'
 echo "== 关掉 yumoai 的黑横幅（客户端指令，不改 yumoai 代码） =="
 cli '/yumoai hud off'
 sleep 1
+echo "== 等服务端首轮区块扫描完成 =="
+wait_server_idle || true
 
 echo "== 铺三城 =="
 srv "/worldbox setup three $SEED"
@@ -319,7 +325,8 @@ HUI_Z=$(( HUI_Z / 4 * 4 ))
 # 上一轮就是这么被探针抓到的（16 个 air 探针全判 solid）。
 echo "== 相机先挪到回字中心（让区块加载，捏方块才落得下去） =="
 tp "$HUI_X" "$(vhh_to_y 320)" "$HUI_Z" 180 90
-sleep 10
+sleep 75
+wait_server_idle || true
 
 # 底板分两步：
 #   1) 中心单格 raise 抬到 95（5 列、同步铺完、命令返回即落定）；

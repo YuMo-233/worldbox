@@ -15,6 +15,8 @@ uniform vec2 CameraXZ;
 uniform float SeamStart;   // 过渡带起点（格）
 uniform float SeamSpan;    // 过渡带宽度（格）
 uniform float SinkDepth;   // 带内最多下压多少格
+uniform float ViewParallax; // 俯瞰高度视差强度（Item 384 Phase A；0 = 关）
+uniform float SeaLevel;     // 海平面高度（视差基线）
 
 out vec4 vColor;
 out vec3 vWorld;
@@ -44,4 +46,11 @@ void main() {
     vColor = Color;
     vWorld = pos;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    // Item 384 Phase A（方案 A）：以投影原点为心的径向抬升。高出海平面的顶点放大 clip.xy，
+    // pos.y - SeaLevel = 0 的海面完全不动；只能乘在投影后，和纹理/光照/顶点色无关。
+    // 接缝带乘 p（俯瞰段 p 恒 1），近景段自然淡出；ViewParallax = 0 时这一步是恒等变换。
+    float lift = ViewParallax * max(pos.y - SeaLevel, 0.0) * p;
+    if (lift > 0.0) {
+        gl_Position.xy *= 1.0 + lift;
+    }
 }

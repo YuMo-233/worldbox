@@ -590,6 +590,16 @@ public final class FarTerrainClient {
         float far = farPlane(ready == null ? 1024 : ready.size());
         shader.safeGetUniform("OceanFadeStart").set(far * 0.55f);
         shader.safeGetUniform("OceanFadeEnd").set(far * 0.92f);
+        // Item 384 Phase A：视差 / 水体着色开关与参数（默认全关，旧场景零回归）。
+        shader.safeGetUniform("ViewParallax").set(view.progress() > 0.5f ? (float) ViewFx.parallax() : 0.0f);
+        shader.safeGetUniform("SeaLevel").set((float) seaLevel());
+        shader.safeGetUniform("BoardSize").set((float) (ready == null ? 1024 : ready.size()));
+        shader.safeGetUniform("Time").set((float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
+        shader.safeGetUniform("CameraPos").set(
+                (float) cameraPos.x, (float) cameraPos.y, (float) cameraPos.z);
+        shader.safeGetUniform("WaterRipple").set(ViewFx.waterRipple() ? 1.0f : 0.0f);
+        shader.safeGetUniform("WaterDepth").set(ViewFx.waterDepth() ? 1.0f : 0.0f);
+        shader.safeGetUniform("WaterFoam").set(ViewFx.waterFoam() ? 1.0f : 0.0f);
     }
 
     /**
