@@ -7,6 +7,11 @@ uniform sampler2D DiffuseSampler;
 uniform vec2 InSize;
 uniform vec2 OutSize;
 uniform float Shock;
+uniform float AtmosHaze;      // Item 384 Phase B：距离雾（默认 0）
+uniform float AtmosTimeTint;  // 晨昏色调（默认 0）
+uniform float PostTonemap;    // 高光软压缩（默认 0）
+uniform float PostDof;        // 移轴景深（默认 0）
+uniform float AtmosTime;      // 世界昼夜时间（tick）
 
 in vec2 texCoord;
 
@@ -16,8 +21,56 @@ float luma(vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
+// Item 384 Phase B 晨昏色调：按世界时间（tick，24000 一循环）做昼 / 暮 / 夜三段循环插值。
+// 0.25 = 正午（白）、0.5 = 黄昏（暖橙）、0.75 = 午夜（冷蓝）。其余段线性过渡。
+vec3 timeTintVector(float t) {
+    float u = fract(t / 24000.0);
+    float u2 = fract(u - 0.25);
+    vec3 day = vec3(1.0, 1.0, 1.0);
+    vec3 dusk = vec3(1.10, 0.95, 0.80);
+    vec3 night = vec3(0.74, 0.82, 1.10);
+    if (u2 < 0.25) {
+        return mix(day, dusk, u2 / 0.25);
+    } else if (u2 < 0.5) {
+        return mix(dusk, night, (u2 - 0.25) / 0.25);
+    }
+    return mix(night, day, (u2 - 0.5) / 0.5);
+}
+
+// Item 384 Phase B tonemap：只对高光段做软压缩 x/(x+k)，k≈0.6。低 / 中调原样，保住硬边。
+vec3 tonemapSoft(vec3 c) {
+    float lum = max(c.r, max(c.g, c.b));
+    float w = smoothstep(0.6, 1.0, lum);
+    vec3 compressed = c / (c + 0.6);
+    return mix(c, compressed, w);
+}
+
 void main() {
-    vec3 base = texture(DiffuseSampler, texCoord).rgb;
+    vec2 uv = texCoord;
+    vec3 base = texture(DiffuseSampler, uv).rgb;
+
+    // 移轴景深（DoF）：屏幕中心带清晰、上下边缘 4 抽模糊，半径 ≤ 1.5px。只对 base 做空间模糊
+    // （bloom 之前），出焦带糊、中心带锐。仅 PostDof>0（质量档 MID+ 由 ViewFx 把关）。
+    if (PostDof > 0.5) {
+        vec2 px = 1.5 / InSize;
+        vec3 blur = (texture(DiffuseSampler, uv + vec2(px.x, 0.0)).rgb
+                   + texture(DiffuseSampler, uv - vec2(px.x, 0.0)).rgb
+                   + texture(DiffuseSampler, uv + vec2(0.0, px.y)).rgb
+                   + texture(DiffuseSampler, uv - vec2(0.0, px.y)).rgb) * 0.25;
+        float vmask = smoothstep(0.30, 0.48, abs(uv.y - 0.5));
+        base = mix(base, blur, vmask);
+    }
+
+    // 距离雾（近地平化）：bloom 之前，屏幕空间径向把外圈往雾色混。用抖动保像素风（不平滑 alpha）。
+    if (AtmosHaze > 0.5) {
+        vec2 hd = (uv - 0.5) / 0.5;
+        float r = length(hd);
+        float t = clamp((r - 0.55) / (1.05 - 0.55), 0.0, 1.0) * 0.35;
+        float dth = fract(sin(dot(floor(uv * InSize), vec2(12.9898, 78.233))) * 43758.5453);
+        if (dth < t) {
+            base = mix(base, vec3(0.62, 0.68, 0.78), 1.0);
+        }
+    }
 
     // 泛光：亮部阈值 0.75 提取，9 个方向模糊叠加
     vec3 bloom = vec3(0.0);
@@ -34,7 +87,14 @@ void main() {
 
     // 轻微对比度 + 暖沙色调分级
     c = (c - 0.5) * 1.08 + 0.5;
-    c *= vec3(1.04, 1.0, 0.94);
+    // 晨昏色调按世界时间三段插值；关时回到旧固定暖调（逐像素不变）
+    c *= AtmosTimeTint > 0.5 ? timeTintVector(AtmosTime) : vec3(1.04, 1.0, 0.94);
+
+    // tonemap：量化之后对高光段做软压缩（保留硬边、不做全局 ACES）。sandbox_fx 在 post chain 里
+    // 跑在 sandbox_post 量化之后，所以这里就是「量化之后」。
+    if (PostTonemap > 0.5) {
+        c = tonemapSoft(c);
+    }
 
     // 暗角：四角压到中心约 55%
     vec2 d = (texCoord - 0.5) / 0.5;

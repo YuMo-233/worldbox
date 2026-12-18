@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import com.yumo233.worldbox.Config;
 import com.yumo233.worldbox.build.CityPlots;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
@@ -560,6 +561,10 @@ public final class SandboxPixelRenderer {
             shader.safeGetUniform("YawCS").set(locked.yawCos(), locked.yawSin());
             shader.safeGetUniform("HalfHeight").set(locked.halfHeight());
             shader.safeGetUniform("Aspect").set(locked.aspect());
+            // Item 384 Phase B：云影（量化之后叠，世界锁）。时间用世界昼夜时间，场景冻结后是定值（不漂）。
+            shader.safeGetUniform("AtmosCloudShadow").set(ViewFx.atmosCloudShadow() ? 1.0F : 0.0F);
+            shader.safeGetUniform("AtmosTime").set(
+                    (float) (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getDayTime() : 0L));
         }
 
         RenderSystem.disableScissor();
