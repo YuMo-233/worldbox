@@ -59,12 +59,14 @@ P1 战斗沙尘+血迹蔓延 → P2 建城网格浮现+建筑拔起+旗帜 → P
 
 ## B. 战斗特效技术调研（Minecraft 1.21.1）
 
-### B.1 现有渲染家底（本仓库实查）
+### B.1 渲染家底（调研时的仓库快照）
 
 - **离屏艺术缓冲 `art`（RenderTarget）+ 自定义 core shader**：`SandboxPixelRenderer` 把远景画进低分辨率 RT，再由 `sandbox_post.fsh` 放大 + 调色板量化。已有 `sprite / sprite_dot / far_voxel / view_fade / sandbox_post` 五套 shader，全部走 `ShaderInstance` + `RegisterShadersEvent` 自编译（`SpriteShaders.java` 就是范式）。
 - **战争视觉已有先例**：`WarArtGeometry` / `WarArtLayer` 已在艺术缓冲里画「战线红条 / 10 秒淡出血迹 / 行军虚线」，血迹是「3 大点 + 32 外围小点 + alpha 线性衰减」，上限 64 痕迹。这就是**贴地 decal 在本项目里的既有做法**，战斗特效可以直接在这套上扩。
 - **粒子目前只用原版**：全仓库只有 `DisasterService` 调 `sendParticles(ParticleTypes.CAMPFIRE_SIGNAL_SMOKE/SNEEZE)`；**尚无自定义 `ParticleType` 注册**（`DeferredRegister` 目前只注册了 block/item/tab/entity/chunkgen）。
 - **无 PostChain**：现在没有用 `ShaderManager.getPostChain` 跑多 pass 后期，但 `sandbox_post` 已经能拿到整帧，先扩它最省事。
+
+**俯瞰效果的实现范围**：沙盒俯瞰支持默认关闭的浪缘水花、屏幕空间浮尘、世界坐标锚定的命中火花和体积光，均由着色器绘制。屏幕浮尘与命中火花不等同于下文规划的战场沙尘暴、贴地血迹蔓延或热浪扭曲。开关与门禁见[沙盒俯瞰视角画面质感调研](sandbox-view-render-quality-research.md)。
 
 ### B.2 原版粒子系统能做什么、限制在哪
 

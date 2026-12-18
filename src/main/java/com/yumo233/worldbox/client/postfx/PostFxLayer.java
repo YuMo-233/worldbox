@@ -53,7 +53,8 @@ public final class PostFxLayer {
                 lastHeight = target.height;
                 chain.resize(lastWidth, lastHeight);
             }
-            chain.setUniform("Shock", PostFxState.shock());
+            // 白色暗角本身只跟交战事件走；ViewFx.shockTest 是验证口（拍对照帧用）。
+            chain.setUniform("Shock", ViewFx.shockTest() >= 0 ? ViewFx.shockTest() : PostFxState.shock());
             // Item 384 Phase B：大气 + 后处理质感开关（默认关）。时间用世界昼夜时间，场景冻结后是定值。
             long dayTime = mc.level != null ? mc.level.getDayTime() : 0L;
             chain.setUniform("AtmosHaze", ViewFx.atmosHaze() ? 1.0F : 0.0F);
@@ -61,6 +62,10 @@ public final class PostFxLayer {
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
             chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTime", (float) dayTime);
+            // Item 384 Phase C：浮尘微粒 / 体积光（默认关）。FxTime 用墙钟秒，粒子会缓漂。
+            chain.setUniform("FxTime", (float) ((System.nanoTime() % 3_600_000_000_000L) / 1.0e9));
+            chain.setUniform("DustParticles", ViewFx.dustParticles() ? 1.0F : 0.0F);
+            chain.setUniform("GodRays", ViewFx.godRays() ? 1.0F : 0.0F);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);

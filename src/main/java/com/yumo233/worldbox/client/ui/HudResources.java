@@ -71,7 +71,8 @@ public final class HudResources {
      * {@link #UI_FILES} 的内容指纹拼成版本戳写进 {@code hud/version.txt}，页面/样式改一个字节
      * 戳就变，存量安装下次启动自动重拷；这里只在要强制所有客户端重解包时手工 +1。
      */
-    public static final String UI_VERSION = "29";
+    // Item 384 Phase C 没改 HUD 页面，但 Phase B 之后的行号/指纹口径照规矩再升一版，防旧包串页。
+    public static final String UI_VERSION = "30";
 
     private static final String VERSION_FILE = "version.txt";
     private static final String JAR_UI_PREFIX = "worldbox/pages/hud/";

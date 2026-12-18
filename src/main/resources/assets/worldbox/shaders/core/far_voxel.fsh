@@ -16,12 +16,20 @@ uniform vec3 CameraPos;
 uniform float WaterRipple;
 uniform float WaterDepth;
 uniform float WaterFoam;
+uniform float WaterParticles;   // Item 384 Phase C：浪缘水花（默认 0）
 
 out vec4 fragColor;
 
 // 屏幕像素上的固定伪随机，不随时间跳
 float dither(vec2 p) {
     return fract(sin(dot(floor(p), vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+// Item 384 Phase C：世界格点用的 hash（Hoskins 变体，只用 fract + 乘加，不调 sin）。
+vec3 cellHash(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xxy + p3.yzz) * p3.zyx);
 }
 
 void main() {
@@ -33,8 +41,9 @@ void main() {
             discard;
         }
     }
-    // Item 384 Phase A：三个效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
-    if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5) {
+    // Item 384 Phase A：效果全关时直接原样输出（与旧着色器同成本、逐像素一致）。
+    // Item 384 Phase C：早退条件要带上 WaterParticles，否则关着浪缘水花也会掉进慢路径。
+    if (WaterDepth < 0.5 && WaterRipple < 0.5 && WaterFoam < 0.5 && WaterParticles < 0.5) {
         fragColor = vec4(vColor.rgb, 1.0);
         return;
     }
@@ -86,6 +95,22 @@ void main() {
             float band = fract(dot(vWorld.xz, vec2(0.45, 0.45)) + Time * 0.35);
             float edge = smoothstep(0.52, 0.58, band) * (1.0 - smoothstep(0.78, 0.84, band));
             color = mix(color, vec3(0.86, 0.93, 1.0), edge * 0.65);
+        }
+        if (WaterParticles > 0.5) {
+            // Item 384 Phase C：浪缘水花。只在贴岸的一圈水面上（湖 = 岸线那格，盘外海环 = 最浅档），
+            // 世界锚定、随浪向漂、短寿命循环。一格 8 世界格、一格最多一粒（半径 ~0.9 格）。
+            float zone = lakeWater ? shore : (tier < 0.5 ? 1.0 : 0.0);
+            if (zone > 0.5) {
+                vec2 sp2 = vWorld.xz / 8.0 + vec2(Time * 0.11, -Time * 0.07);
+                vec2 sc = floor(sp2);
+                vec2 sf = sp2 - sc;
+                vec3 hh = cellHash(sc);
+                float life = fract(Time * 0.7 + hh.x * 5.0 + hh.y * 3.0);
+                float alive = step(0.72, life);
+                float d = length(sf - (0.25 + 0.5 * hh.yz)) * 8.0;
+                float speck = alive * (1.0 - smoothstep(0.45, 0.95, d));
+                color = mix(color, vec3(0.92, 0.97, 1.0), speck * 0.80);
+            }
         }
     }
     fragColor = vec4(color, 1.0);
