@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.client.postfx;
 
+import java.io.File;
+
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.client.ViewFx;
@@ -27,6 +29,9 @@ public final class PostFxLayer {
     private static boolean failed;
     private static int lastWidth;
     private static int lastHeight;
+    /** Item 428 探针：主帧计数 + 探针标志（run/worldbox-postfx-probe.flag 存在时整屏染洋红）。 */
+    private static long frames;
+    private static boolean probeTint;
 
     private PostFxLayer() {
     }
@@ -47,7 +52,9 @@ public final class PostFxLayer {
                 lastWidth = target.width;
                 lastHeight = target.height;
                 chain.resize(lastWidth, lastHeight);
+                probeTint = new File(mc.gameDirectory, "worldbox-postfx-probe.flag").exists();
                 WorldBoxMod.LOGGER.info("[worldbox-postfx] post chain 载入 {}", POST);
+                WorldBoxMod.LOGGER.info("[worldbox-postfx] probe flag={} size={}x{}", probeTint, lastWidth, lastHeight);
             } else if (target.width != lastWidth || target.height != lastHeight) {
                 lastWidth = target.width;
                 lastHeight = target.height;
@@ -61,7 +68,12 @@ public final class PostFxLayer {
             chain.setUniform("PostTonemap", ViewFx.postTonemap() ? 1.0F : 0.0F);
             chain.setUniform("PostDof", ViewFx.postDof() ? 1.0F : 0.0F);
             chain.setUniform("AtmosTime", (float) dayTime);
+            chain.setUniform("Probe", probeTint ? 1.0F : 0.0F);
             chain.process(event.getPartialTick().getRealtimeDeltaTicks());
+            frames++;
+            if (frames == 1 || frames % 120 == 0) {
+                WorldBoxMod.LOGGER.info("[worldbox-postfx] frame n={} probe={} size={}x{}", frames, probeTint, target.width, target.height);
+            }
             // PostPass 结束时解绑了输出，后续阶段还要画，重新绑回主帧
             target.bindWrite(false);
         } catch (Exception e) {

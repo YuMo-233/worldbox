@@ -12,6 +12,7 @@ uniform float AtmosTimeTint;  // 晨昏色调（默认 0）
 uniform float PostTonemap;    // 高光软压缩（默认 0）
 uniform float PostDof;        // 移轴景深（默认 0）
 uniform float AtmosTime;      // 世界昼夜时间（tick）
+uniform float Probe;         // Item 428 探针：>0.5 时整屏染洋红，用来实测后处理有没有画到屏上
 
 in vec2 texCoord;
 
@@ -115,6 +116,8 @@ void main() {
     float vmask = smoothstep(0.45, 0.75, vr) * vfall;
     float valpha = 0.13 * clamp(Shock, 0.0, 1.0) * vmask;
     c = mix(c, vec3(1.0), valpha);
+
+    c = mix(c, vec3(1.0, 0.0, 1.0), clamp(Probe, 0.0, 1.0));
 
     fragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

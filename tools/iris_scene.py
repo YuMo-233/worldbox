@@ -185,6 +185,7 @@ def collect_evidence(text):
     lines = text.splitlines()
     return {
         "iris_compat": [l for l in lines if "[iris-compat]" in l][-20:],
+        "postfx": [l for l in lines if "[worldbox-postfx]" in l][-40:],
         "shaderpack": [l for l in lines
                        if re.search(r"Using shaderpack|MakeUp|Iris", l, re.I)][-12:],
         "errors": [l for l in lines
