@@ -28,6 +28,7 @@ import com.yumo233.worldbox.client.LiveFov;
 import com.yumo233.worldbox.client.ProjectionMorph;
 import com.yumo233.worldbox.client.ViewPhase;
 import com.yumo233.worldbox.client.ViewState;
+import com.yumo233.worldbox.client.setup.SetupClientState;
 import com.yumo233.worldbox.net.SimSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.sandbox.SandboxDimension;
@@ -247,7 +248,6 @@ public final class SandboxInputHandler {
         if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && AreaSelectOverlay.pending()) {
             AreaSelectOverlay.cancel("Esc");
             reset();
-            event.setCanceled(true);
             return;
         }
         // 界面开着时 G / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
