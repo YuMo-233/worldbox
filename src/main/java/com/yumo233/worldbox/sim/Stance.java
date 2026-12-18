@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 两个王国之间的关系。契约 §「Stance」定稿，顺序不能改（存档/网络同步以后按 ordinal 走）。
  *

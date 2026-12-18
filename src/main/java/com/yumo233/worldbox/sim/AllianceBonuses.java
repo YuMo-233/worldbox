@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 联盟等级带来的结构化加成，{@link Alliance#allianceBonuses()} 的返回类型。
  *

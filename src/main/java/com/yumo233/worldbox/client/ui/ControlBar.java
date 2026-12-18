@@ -15,6 +15,8 @@ public final class ControlBar {
     public static final String CHIP_SPEED = "chip-speed";
     /** 快进一年。 */
     public static final String YEAR = "ctl-year";
+    /** Item 412：「速度 ▾」展开 / 收起的开关 —— 本地开合，不推指令（命中在 AuiHud.controlTapped 里处理）。 */
+    public static final String MENU_TOGGLE = "ctl-speed-toggle";
 
     private ControlBar() {
     }
@@ -48,6 +50,10 @@ public final class ControlBar {
         }
         if (CHIP_SPEED.equals(id)) {
             return "worldbox speed " + nextChipSpeed(currentSpeed);
+        }
+        if (MENU_TOGGLE.equals(id)) {
+            // 展开开关本身不发指令；5 档展开后仍按 ctl-speed-<n> 走下面那条。
+            return null;
         }
         if (YEAR.equals(id)) {
             return "worldbox time jump " + GameDuration.DAYS_PER_YEAR;

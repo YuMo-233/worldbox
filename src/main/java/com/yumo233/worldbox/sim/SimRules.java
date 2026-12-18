@@ -1,5 +1,7 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.CreatureLedger;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 模拟核心的全部数值规则（v0）。这里是公式，不是状态。
  *
@@ -162,7 +164,7 @@ public final class SimRules {
     public static final int TECH_DAYS_PER_POINT = 20;
 
     /** 幸福不满格时科技慢多少：满格 20 天 1 点，幸福一半就是 40 天 1 点。 */
-    static int techDaysPerPoint(int happiness) {
+    public static int techDaysPerPoint(int happiness) {
         int h = Math.max(1, Math.min(HAPPINESS_MAX, happiness));
         return Math.max(1, TECH_DAYS_PER_POINT * HAPPINESS_MAX / h);
     }
@@ -503,7 +505,7 @@ public final class SimRules {
      * 速度档位 → 每模拟日的毫秒数（按 20 TPS 折算）。契约：
      * 0=∞（暂停，不自动推进）、1=2000ms、2=1000ms、4=500ms、8=250ms。
      *
-     * <p>真正推进用的是 tick 账本（{@link com.yumo233.worldbox.sim.SandboxSim#TICKS_PER_DAY_AT_1X}）：
+     * <p>真正推进用的是 tick 账本（{@link com.yumo233.worldbox.sim.internal.SandboxSim#TICKS_PER_DAY_AT_1X}）：
      * 1× 每 40 个服务端 tick 过一天，8× 每 5 个 tick 过一天。毫秒数只用于 HUD 倒计时和指令反馈，
      * 服务器掉 TPS 时时间会跟着 tick 变慢，不会凭空追帧。</p>
      */
@@ -576,7 +578,7 @@ public final class SimRules {
      * <p>肥力 1.0 及以上的地封顶 100（和改动前一致）；0.8 → 80、0.6 → 60，贫瘠地再叠缺粮往下掉，
      * 到 0。同一张图上不同城的幸福读数因此不同：地产好就顶到 100，地产差就压着。</p>
      */
-    static int happinessCapFor(double yield) {
+    public static int happinessCapFor(double yield) {
         if (!(yield > 0.0d)) {
             return HAPPINESS_MIN;
         }
@@ -618,7 +620,7 @@ public final class SimRules {
     }
 
     /** 把幸福度夹在 0..100。 */
-    static int clampHappiness(int value) {
+    public static int clampHappiness(int value) {
         if (value < HAPPINESS_MIN) {
             return HAPPINESS_MIN;
         }
@@ -641,7 +643,7 @@ public final class SimRules {
      * 封顶，保证扣完还剩一半基准驻军。上缴扣减跟着这个公式走，所以「交出去的兵」不会第二天
      * 又被人口重算补回来。</p>
      */
-    static int garrisonWithTribute(int baseGarrison, int tributeDelta, int outStrength) {
+    public static int garrisonWithTribute(int baseGarrison, int tributeDelta, int outStrength) {
         int capped = Math.max(tributeDelta, -(baseGarrison * VASSAL_TRIBUTE_TROOPS_CAP_PERCENT / 100));
         return Math.max(0, baseGarrison + capped - outStrength);
     }
@@ -734,7 +736,7 @@ public final class SimRules {
     }
 
     /** Item 402：这一格是不是隘口 —— 能建城，且横向或纵向两侧都被不可建地形夹住。 */
-    static boolean isPassTile(SimTerrain terrain, int x, int z) {
+    public static boolean isPassTile(SimTerrain terrain, int x, int z) {
         if (terrain == null || !terrain.isSettleable(x, z)) {
             return false;
         }
@@ -755,7 +757,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对 AI 宣战兵力门槛的影响（太平 1.0 / 争雄 0.75 / 乱世 0.5）。 */
-    static double difficultyWarForceRatio(int difficulty) {
+    public static double difficultyWarForceRatio(int difficulty) {
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
                 return 0.75d;
@@ -767,7 +769,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对自动分城冷却的影响（太平 100% / 争雄 75% / 乱世 50%）。 */
-    static int difficultyExpandCooldownDays(int base, int difficulty) {
+    public static int difficultyExpandCooldownDays(int base, int difficulty) {
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
                 return Math.max(1, base * 3 / 4);
@@ -779,7 +781,7 @@ public final class SimRules {
     }
 
     /** Item 402：难度对备战期的影响（太平照规则值 / 争雄 -1 天 / 乱世 -2 天，夹在 3~7）。 */
-    static int difficultyWarPrepDays(int base, int difficulty) {
+    public static int difficultyWarPrepDays(int base, int difficulty) {
         int prep = base;
         switch (clampDifficulty(difficulty)) {
             case DIFFICULTY_BALANCED:
@@ -795,7 +797,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对宣战门槛的影响（仁君 1.0 / 霸主 0.8 / 守成 1.25 / 外交家 1.2）。 */
-    static double doctrineWarForceRatio(String doctrine) {
+    public static double doctrineWarForceRatio(String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return 0.8d;
         }
@@ -809,7 +811,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对扩张冷却的影响（霸主 80% / 守成 125% / 其余不变）。 */
-    static int doctrineExpandCooldownDays(int base, String doctrine) {
+    public static int doctrineExpandCooldownDays(int base, String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return Math.max(1, base * 4 / 5);
         }
@@ -820,7 +822,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格对自动结盟声望门槛的影响（外交家 -20，其余不变）。 */
-    static int doctrineAllianceRenownMin(String doctrine) {
+    public static int doctrineAllianceRenownMin(String doctrine) {
         if (Polity.DOCTRINE_DIPLOMAT.equals(doctrine)) {
             return Math.max(0, AI_ALLIANCE_RENOWN_MIN - 20);
         }
@@ -828,7 +830,7 @@ public final class SimRules {
     }
 
     /** Item 402：国策人格的宣战措辞前缀；默认仁君返回空串，保持旧公告逐字不变。 */
-    static String doctrineWarCry(String doctrine) {
+    public static String doctrineWarCry(String doctrine) {
         if (Polity.DOCTRINE_HEGEMON.equals(doctrine)) {
             return "【霸主】顺我者昌；";
         }
@@ -842,7 +844,7 @@ public final class SimRules {
     }
 
     /** 关系表的 key：把无序的两个王国 id 压成一个 long，保证 {@code stance(a,b)==stance(b,a)}。 */
-    static long stanceKey(int polityA, int polityB) {
+    public static long stanceKey(int polityA, int polityB) {
         int low = Math.min(polityA, polityB);
         int high = Math.max(polityA, polityB);
         return ((long) low << 32) | (high & 0xFFFFFFFFL);
@@ -1036,7 +1038,7 @@ public final class SimRules {
      *
      * <p>野兽咬野兽、野兽咬居民、驻军砍野兽三处都走这一个方法，谁都不许另写一套减法。</p>
      */
-    static float applyHit(float hitPoints, float damage) {
+    public static float applyHit(float hitPoints, float damage) {
         return Math.max(0.0F, hitPoints - Math.max(0.0F, damage));
     }
 

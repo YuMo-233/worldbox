@@ -10,12 +10,14 @@
 
 `status.html` 新增 `#ctl`，AuiHud 自算每个格子（含行、含按钮）的包围盒：
 
-- `#ctl-speed-0/1/2/4/8`：直接点档改流速（旧芯片保留，点一下循环下一档，不重复造）；
+- 顶栏 `#chip-speed` 常显倍速读数，点一下循环到下一档；
+- `#ctl-speed-toggle`：按钮上写当前档（如「速度 4× ▾」），点击展开 / 收起默认折叠的 `#ctl-speed-menu`，开合本身不发指令；
+- `#ctl-speed-0/1/2/4/8`：菜单展开后可直接点档改流速，当前档高亮；
 - `#ctl-year`：一次推进 360 天（界面口径 1 年 = 360 天，**与 `/worldbox time jump 1y` 的 365 天不是同一把尺**，
   两个口径都只在代码注释与本报告里写死，界面上不混用）；
 - `#ctl-dur`：常驻「剩 X 天（约 Y 分钟）」，速度一变跟着变；
-- 鼠标压到哪一格，最后出现一句人话说明（`worldbox.hud.ctl.hint.*`），逐帧算鼠标位置，
-  不走 AUI 的 hover 事件（它只绑过 click/keydown）。
+- 鼠标压到控制条可点格或顶栏倍速芯片上，`#ctl-hint` 立即显示对应说明（`worldbox.hud.ctl.hint.*`）；
+  移开就隐藏，整行不占位。逐帧算鼠标位置，不走 AUI 的 hover 事件（它只绑过 click/keydown）。
 
 命中规则：控制条整条 `pointer-events:none`（不能吃世界左键点击），由 AuiHud 自算包围盒判定。
 非房主点档位/跳年，回执是「只有房主能改流速」，不是静默失败。
@@ -50,6 +52,9 @@
   页面与代码契约见 `GameSetupPageTest`（新卡 id、AI 宣战不进可点清单、控制条节点齐全）。
 - 云端判据：`ci/visual/scenario/worldbox/item298-ui.sh` + `item298-gate.sh`，
   只认产品日志与 DOM 文本（不读像素），运行时准备复用 `prep-item262-zh.sh`（它自己会先跑 prep-yumoai）。
+- 控制条折叠与悬停判据：`ci/visual/scenario/worldbox/item412-hud.sh` + `item412-gate.sh`，
+  检查默认折叠、悬停出说明、点开后直选档位、再点收起。云端可用 `/worldbox view ctlhover <x> <y>`
+  投递 GUI 逻辑坐标走同一套悬停命中判定，`/worldbox view ctlhover off` 恢复真实鼠标。
 
 ## 云端判据结果（visual.yml run 49464450041）
 

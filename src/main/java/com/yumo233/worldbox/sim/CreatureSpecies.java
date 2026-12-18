@@ -62,7 +62,7 @@ public record CreatureSpecies(
     }
 
     /** 这个物种是不是「常驻野兽」（羊与狼）。强盗是事件型，不算常驻种群。 */
-    boolean residentBeast() {
+    public boolean residentBeast() {
         return !raider;
     }
 }

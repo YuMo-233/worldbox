@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -55,7 +56,7 @@ public final class Polity {
      * 国内总兵力（各城驻军之和，不含在外行军的军队）。
      * 由 {@link SandboxSim} 每天重算并写入，别在外部改。
      */
-    int troops;
+    public int troops;
 
     /**
      * 声望（renown）。外交门槛全靠它：宣战 50、结盟 60（见 {@link SimRules#WAR_RENOWN_MIN}）。
@@ -70,7 +71,7 @@ public final class Polity {
      */
     public int vassalOf = 0;
 
-    Polity(int id, String name, int colorArgb, int capitalCityId) {
+    public Polity(int id, String name, int colorArgb, int capitalCityId) {
         this.id = id;
         this.name = name;
         this.colorArgb = colorArgb;
@@ -78,7 +79,7 @@ public final class Polity {
     }
 
     /** 深拷贝，给 {@link SimView#snapshot()} 用。 */
-    Polity(Polity other) {
+    public Polity(Polity other) {
         this.id = other.id;
         this.name = other.name;
         this.colorArgb = other.colorArgb;

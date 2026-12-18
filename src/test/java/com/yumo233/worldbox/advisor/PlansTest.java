@@ -11,7 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.yumo233.worldbox.sim.CityPolicy;
-import com.yumo233.worldbox.sim.SandboxSim;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import com.yumo233.worldbox.sim.SimControl;
 
 /** 长线多步计划：跨天一步、续跑做到底、叫停、撤销回滚城策。纯 sim 单测。 */

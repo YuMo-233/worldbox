@@ -1,5 +1,8 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
+import com.yumo233.worldbox.sim.internal.EventLog;
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.Collection;
 import java.util.List;
 

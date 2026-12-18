@@ -23,7 +23,7 @@ public enum ResidentDuty {
     }
 
     /** 按 ordinal 取，越界（手改档）落回 {@link #CITIZEN}，别让整份存档炸掉。 */
-    static ResidentDuty fromOrdinal(int ordinal) {
+    public static ResidentDuty fromOrdinal(int ordinal) {
         ResidentDuty[] values = values();
         return ordinal >= 0 && ordinal < values.length ? values[ordinal] : CITIZEN;
     }

@@ -27,7 +27,7 @@ public final class Army {
     public int targetCityId;
     public boolean marching;
 
-    Army(int id, int polityId, int homeCityId, int x, int z, int strength, int targetCityId) {
+    public Army(int id, int polityId, int homeCityId, int x, int z, int strength, int targetCityId) {
         this.id = id;
         this.polityId = polityId;
         this.homeCityId = homeCityId;
@@ -39,7 +39,7 @@ public final class Army {
     }
 
     /** 深拷贝，给 {@link SimView#snapshot()} 用。 */
-    Army(Army other) {
+    public Army(Army other) {
         this.id = other.id;
         this.polityId = other.polityId;
         this.homeCityId = other.homeCityId;
