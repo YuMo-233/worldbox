@@ -23,10 +23,15 @@ public record SimAchievement(String id, boolean unlocked, long unlockedDay) {
     public static final String WORLD_UNITED = "world_united";
     /** 熬到天数上限仍没被灭。 */
     public static final String TIME_SURVIVOR = "time_survivor";
+    /** Item 403 Phase 5：第一次圈定一片地。 */
+    public static final String LAND_SURVEYOR = "land_surveyor";
+    /** Item 403 Phase 5：第一次完整办完一份长线计划。 */
+    public static final String PLAN_FINISHER = "plan_finisher";
 
     /** 全部成就的固定顺序（快照与存档都按它遍历，保证确定性）。 */
     public static final List<String> IDS = List.of(
-            GREAT_CITY, FIRST_ALLIANCE, WAR_VICTOR, WORLD_UNITED, TIME_SURVIVOR);
+            GREAT_CITY, FIRST_ALLIANCE, WAR_VICTOR, WORLD_UNITED, TIME_SURVIVOR,
+            LAND_SURVEYOR, PLAN_FINISHER);
 
     /** 成就条数。 */
     public static final int COUNT = IDS.size();

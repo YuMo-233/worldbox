@@ -21,8 +21,10 @@ import net.neoforged.neoforge.gametest.PrefixGameTestTemplate;
 
 import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
+import com.yumo233.worldbox.advisor.Plans;
 import com.yumo233.worldbox.game.GamePhase;
 import com.yumo233.worldbox.game.GameService;
+import com.yumo233.worldbox.god.GodTools;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
 import com.yumo233.worldbox.sim.CityPolicy;
@@ -201,6 +203,46 @@ public class AdvisorActionGameTest {
     }
 
     // ------------------------------------------------------------ 脚手架
+
+    /** Item 403 Phase 5 缺口 3：非上帝的 settle 与含 settle 的 plan 一律拒，世界和计划都不变。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "g253c")
+    public static void non_god_settle_and_plan_rejected(GameTestHelper helper) {
+        MinecraftServer server = helper.getLevel().getServer();
+        GameService.resetForTesting(server);
+        Plans.clear();
+        GameService.state(server).setPhase(GamePhase.RUNNING);
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+        int polity = sim.foundPolity("我", 0xFFFF0000);
+        int city = sim.foundCityForce(polity, 60, 60, 100, "我的城");
+        ServerLevel level = helper.getLevel();
+        ServerPlayer player = detachedPlayer(server, level, "g253c-non-god");
+        sim.bindPlayerPolity(player.getUUID().toString(), polity);
+        int citiesBefore = sim.cities().size();
+        int popBefore = sim.city(city).population;
+
+        AiActionResultPayload settle = AiActionService.handle(server, player, sim,
+                action(AiActionService.KIND_SETTLE, "80", "80", "新村"));
+        check(!settle.ok(), "非上帝建城必须被拒，实际：" + settle.message());
+        check(GodTools.DENY_MESSAGE.equals(settle.message()) || GodTools.HOST_ONLY_MESSAGE.equals(settle.message()),
+                "失败文案应是权限拒绝，实际：" + settle.message());
+        check(sim.cities().size() == citiesBefore, "被拒后不该多城，实际 " + sim.cities().size());
+        check(sim.city(city).population == popBefore, "被拒后人口不该变，实际 " + sim.city(city).population);
+
+        AiActionPayload plan = new AiActionPayload(2, AiActionService.KIND_PLAN,
+                Plans.encodePayload("圈地计划", List.of(new Plans.Step(AiActionService.KIND_SETTLE,
+                        List.of("80", "80", "新村"), "建城"))));
+        AiActionResultPayload planned = AiActionService.handle(server, player, sim, plan);
+        check(!planned.ok(), "非上帝的含建城长线计划必须被拒，实际：" + planned.message());
+        check(GodTools.DENY_MESSAGE.equals(planned.message()) || GodTools.HOST_ONLY_MESSAGE.equals(planned.message()),
+                "计划失败文案应是权限拒绝，实际：" + planned.message());
+        check(Plans.pendingCount() == 0, "被拒的计划不能留下待办，实际 " + Plans.pendingCount());
+        check(sim.cities().size() == citiesBefore, "被拒后世界不该多城，实际 " + sim.cities().size());
+
+        Plans.clear();
+        GameService.resetForTesting(server);
+        pass("non_god_settle_and_plan_rejected");
+        helper.succeed();
+    }
 
     private static AiActionPayload action(String kind, String... args) {
         return new AiActionPayload(1, kind, List.of(args));

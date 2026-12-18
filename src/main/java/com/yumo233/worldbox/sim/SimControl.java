@@ -733,4 +733,13 @@ public interface SimControl extends SimView {
 
     /** 灌天数上限；{@code 0} 表示不限时。 */
     void setMaxGameDays(int days);
+
+    /** Item 403 Phase 5：玩家圈定一片地（坐标已归一）→ 史官事件 + 首次圈地成就。 */
+    default void recordAreaSelection(int x0, int z0, int x1, int z1) {}
+
+    /** Item 403 Phase 5：长线计划开始 → 史官事件。 */
+    default void recordPlanStarted(int polityId, String title, int steps) {}
+
+    /** Item 403 Phase 5：长线计划全部办完 → 史官事件 + 成就。 */
+    default void recordPlanCompleted(int polityId, String title, int steps) {}
 }

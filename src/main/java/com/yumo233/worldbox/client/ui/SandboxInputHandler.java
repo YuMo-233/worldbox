@@ -77,6 +77,14 @@ public final class SandboxInputHandler {
     public static void onMouseButton(InputEvent.MouseButton.Pre event) {
         Minecraft minecraft = Minecraft.getInstance();
         if (event.getAction() == InputConstants.PRESS) {
+            // 圈地拖框：拖着时右键取消，只清选框不动世界信息。
+            if (AreaSelectOverlay.pending()
+                    && event.getButton() == InputConstants.MOUSE_BUTTON_RIGHT) {
+                AreaSelectOverlay.cancel("右键");
+                reset();
+                event.setCanceled(true);
+                return;
+            }
             // 上帝面板（Item 200）先判：面板是常驻 HUD，点它的按钮不能同时触发相机平移 / 城点选。
             // 这一判放在 gestureAllowed 之前 —— 近景段（鼠标被抓回去）里面板同样在屏上，
             // 那时点它也该生效，而手势那套在近景段整段不接管。
@@ -236,6 +244,12 @@ public final class SandboxInputHandler {
         if (event.getAction() != InputConstants.PRESS) {
             return;
         }
+        if (event.getKey() == GLFW.GLFW_KEY_ESCAPE && AreaSelectOverlay.pending()) {
+            AreaSelectOverlay.cancel("Esc");
+            reset();
+            event.setCanceled(true);
+            return;
+        }
         // 界面开着时 G / 1~9 压根进不了后面的分支（都先判 screen == null），玩家只会以为按键坏了：
         // 这里给一行能看懂的提示（item 262），带 2 秒冷却免得连按刷屏。
         Minecraft screenMinecraft = Minecraft.getInstance();
@@ -343,6 +357,10 @@ public final class SandboxInputHandler {
         lastX = windowX;
         lastY = windowY;
         dragging = false;
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && !SetupClientState.selecting()) {
+            Minecraft minecraft = Minecraft.getInstance();
+            AreaSelectOverlay.begin(guiX(minecraft, windowX), guiY(minecraft, windowY));
+        }
     }
 
     /** 鼠标挪到窗口像素 ({@code windowX}, {@code windowY})：先判阈值，越过就按帧补位移。 */
@@ -360,6 +378,10 @@ public final class SandboxInputHandler {
             double dy = windowY - pressY;
             lastX = windowX;
             lastY = windowY;
+            if (pressedButton == InputConstants.MOUSE_BUTTON_LEFT) {
+                Minecraft minecraft = Minecraft.getInstance();
+                AreaSelectOverlay.move(guiX(minecraft, windowX), guiY(minecraft, windowY));
+            }
             panBy(dx, dy);
             return;
         }
@@ -369,6 +391,10 @@ public final class SandboxInputHandler {
         lastY = windowY;
         if (dx == 0.0D && dy == 0.0D) {
             return;
+        }
+        if (pressedButton == InputConstants.MOUSE_BUTTON_LEFT) {
+            Minecraft minecraft = Minecraft.getInstance();
+            AreaSelectOverlay.move(guiX(minecraft, windowX), guiY(minecraft, windowY));
         }
         panBy(dx, dy);
     }
@@ -391,6 +417,11 @@ public final class SandboxInputHandler {
         boolean wasSimulated = simulated;
         double x = releaseX;
         double y = releaseY;
+        boolean areaDragging = AreaSelectOverlay.dragging();
+        if (pressed == button && wasDragging && areaDragging) {
+            Minecraft minecraft = Minecraft.getInstance();
+            AreaSelectOverlay.finish(minecraft, guiX(minecraft, x), guiY(minecraft, y));
+        }
         reset();
         if (pressed != button || wasSimulated) {
             return;
@@ -431,6 +462,7 @@ public final class SandboxInputHandler {
         pressedButton = null;
         dragging = false;
         simulated = false;
+        AreaSelectOverlay.clearSilently();
         // Item 372：离开沙盘 / 手势作废时把手也松手（在拖就顺手记住当前位置）。
         EventLogPanel.endDrag();
         EventLogPanel.endResize();
@@ -617,6 +649,77 @@ public final class SandboxInputHandler {
     public static boolean debugClickAt(double windowX, double windowY) {
         reset();
         return pickAt(Minecraft.getInstance(), windowX, windowY);
+    }
+
+    /**
+     * 圈地拖拽调试口：按 GUI 逻辑像素模拟「左键按下」，走跟真人一样的 {@link #beginGesture}。
+     * 云端没有可直接用的拖动 API，这条只驱动同一套状态机。
+     */
+    public static boolean debugAreaDragStart(double guiX, double guiY) {
+        Minecraft minecraft = Minecraft.getInstance();
+        reset();
+        if (!gestureAllowed(minecraft)) {
+            LOGGER.info("[worldbox] 圈选 调试按下 未接管（{}）", ViewPhase.describe(minecraft));
+            return false;
+        }
+        if (GodAim.active() || SetupClientState.selecting()) {
+            LOGGER.info("[worldbox] 圈选 调试按下 未接管（瞄准态或布线态）");
+            return false;
+        }
+        double windowX = guiXToWindow(minecraft, guiX);
+        double windowY = guiYToWindow(minecraft, guiY);
+        simulated = true;
+        beginGesture(InputConstants.MOUSE_BUTTON_LEFT, windowX, windowY);
+        if (pressedButton == null || !AreaSelectOverlay.pending()) {
+            reset();
+            LOGGER.info("[worldbox] 圈选 调试按下 未接管 button=None");
+            return false;
+        }
+        LOGGER.info("[worldbox] {}", String.format(Locale.ROOT,
+                "圈选 调试按下 屏幕=(%.1f,%.1f)", guiX, guiY));
+        return true;
+    }
+
+    /** 圈地拖拽调试口：移到新位置（GUI 逻辑像素），越过阈值才算真在拖。 */
+    public static boolean debugAreaDragMove(double guiX, double guiY) {
+        if (pressedButton == null || pressedButton != InputConstants.MOUSE_BUTTON_LEFT) {
+            return false;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        dragTo(guiXToWindow(minecraft, guiX), guiYToWindow(minecraft, guiY));
+        return AreaSelectOverlay.dragging();
+    }
+
+    /** 圈地拖拽调试口：松开（GUI 逻辑像素），真圈定就写 WorldInfoSource。 */
+    public static boolean debugAreaDragEnd(double guiX, double guiY) {
+        if (pressedButton == null || pressedButton != InputConstants.MOUSE_BUTTON_LEFT) {
+            return false;
+        }
+        boolean wasDragging = AreaSelectOverlay.dragging();
+        Minecraft minecraft = Minecraft.getInstance();
+        finishGesture(InputConstants.MOUSE_BUTTON_LEFT,
+                guiXToWindow(minecraft, guiX), guiYToWindow(minecraft, guiY));
+        return wasDragging;
+    }
+
+    /** 圈地拖拽调试口：取消当前拖框（不写 WorldInfoSource）。 */
+    public static boolean debugAreaDragCancel() {
+        if (!AreaSelectOverlay.pending()) {
+            return false;
+        }
+        AreaSelectOverlay.cancel("调试取消");
+        reset();
+        return true;
+    }
+
+    private static double guiXToWindow(Minecraft minecraft, double guiX) {
+        return guiX * minecraft.getWindow().getScreenWidth()
+                / (double) minecraft.getWindow().getGuiScaledWidth();
+    }
+
+    private static double guiYToWindow(Minecraft minecraft, double guiY) {
+        return guiY * minecraft.getWindow().getScreenHeight()
+                / (double) minecraft.getWindow().getGuiScaledHeight();
     }
 
     /**

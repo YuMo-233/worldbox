@@ -4,6 +4,7 @@ import com.yumo233.worldbox.WorldBoxMod;
 import com.yumo233.worldbox.advisor.AiActionService;
 import com.yumo233.worldbox.net.AiActionPayload;
 import com.yumo233.worldbox.net.AiActionResultPayload;
+import com.yumo233.worldbox.net.AreaSelectPayload;
 import com.yumo233.worldbox.net.BuildGrowthInbox;
 import com.yumo233.worldbox.net.BuildGrowthPayload;
 import com.yumo233.worldbox.net.PlaceTribePayload;
@@ -18,6 +19,8 @@ import com.yumo233.worldbox.net.TreeSitesInbox;
 import com.yumo233.worldbox.net.TreeSitesPayload;
 import com.yumo233.worldbox.game.GameService;
 import com.yumo233.worldbox.sandbox.SetupSyncService;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.net.SimSyncService;
 
 import net.minecraft.server.level.ServerPlayer;
@@ -34,7 +37,7 @@ import net.neoforged.neoforge.network.handling.IPayloadContext;
 public final class WorldBoxNetwork {
     /** 网络协议版本，改包结构时跟着改（M4：+模拟快照包、+选中包 → "2"；M6：+选点栅格、+投部落 → "3"；
      * 顾问：+AI 动作 / 回执 → "4"）。 */
-    private static final String VERSION = "7";
+    private static final String VERSION = "8";
 
     private static final SandboxHeightmapAssembly ASSEMBLY = new SandboxHeightmapAssembly();
 
@@ -66,6 +69,11 @@ public final class WorldBoxNetwork {
                         SimSelectPayload.TYPE,
                         SimSelectPayload.STREAM_CODEC,
                         WorldBoxNetwork::handleSelect)
+                // Item 403 Phase 5：玩家圈地（客户端 → 服务端），服务端记史官事件并解锁圈地成就
+                .playToServer(
+                        AreaSelectPayload.TYPE,
+                        AreaSelectPayload.STREAM_CODEC,
+                        WorldBoxNetwork::handleAreaSelect)
                 // M6：选点栅格（服务端 → 客户端），一次性下发，客户端只负责画绿/红
                 .playToClient(
                         SetupGridPayload.TYPE,
@@ -157,6 +165,18 @@ public final class WorldBoxNetwork {
         context.enqueueWork(() -> {
             if (context.player() instanceof ServerPlayer player) {
                 SimSyncService.select(player.getServer(), player, payload.kind(), payload.id());
+            }
+        });
+    }
+
+    /** 圈地：服务端主线程写进史官事件日志 / 年表，并解锁首次圈地成就。 */
+    private static void handleAreaSelect(AreaSelectPayload payload, IPayloadContext context) {
+        context.enqueueWork(() -> {
+            if (context.player() instanceof ServerPlayer player) {
+                SimControl sim = SimHost.peek(player.getServer());
+                if (sim != null) {
+                    sim.recordAreaSelection(payload.x0(), payload.z0(), payload.x1(), payload.z1());
+                }
             }
         });
     }

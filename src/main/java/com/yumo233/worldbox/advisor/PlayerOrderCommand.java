@@ -67,6 +67,7 @@ public final class PlayerOrderCommand {
                         .executes(context -> say(context.getSource(),
                                 StringArgumentType.getString(context, "text"))));
         LiteralArgumentBuilder<CommandSourceStack> area = Commands.literal(AREA)
+                .then(Commands.literal("info").executes(context -> areaInfo(context.getSource())))
                 .then(Commands.literal("clear").executes(context -> {
                     WorldInfoSource.clearArea();
                     report(context.getSource(), "已取消圈选区域。");
@@ -100,6 +101,23 @@ public final class PlayerOrderCommand {
         if (worldbox.getChild(AREA) == null) {
             worldbox.addChild(area.build());
         }
+    }
+
+    /** {@code /worldbox area info}：调试读数（云端视觉门禁做数值断言用）。 */
+    private static int areaInfo(CommandSourceStack source) {
+        int[] a = WorldInfoSource.area();
+        String line;
+        if (a == null) {
+            line = "圈选 读数 area=- 上下文=-";
+        } else {
+            line = String.format(java.util.Locale.ROOT,
+                    "圈选 读数 area=(%d,%d)-(%d,%d) 尺寸=%dx%d 上下文=\"%s\"",
+                    a[0], a[1], a[2], a[3], a[2] - a[0] + 1, a[3] - a[1] + 1,
+                    WorldInfoSource.areaContextLine());
+        }
+        LOGGER.info("[worldbox] {}", line);
+        report(source, line);
+        return 1;
     }
 
     /** 编排层单例：后端跟参谋的工具共用同一个 {@code SnapshotBackend}（同一个发包通道）。 */

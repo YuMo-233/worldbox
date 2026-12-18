@@ -7,9 +7,9 @@
     <link rel="stylesheet" href="ending.css">
     <title>worldbox.ach.title</title>
 </head>
-<!-- 成就列表（Item 304）：固定 5 行，名册见 AchievementCatalog。没解锁的行挂 wb-ach-locked 置灰。
+<!-- 成就列表（Item 304 / Item 403 Phase 5）：固定 7 行，名册见 AchievementCatalog。没解锁的行挂 wb-ach-locked 置灰。
      落在右栏（右侧选中面板下面）：top = 26px + 40vh + 6px，跟 #selpanel 的上限高度错开。
-     5 行静态写死，不按数据动态建 DOM，跨版本截图能一行一行对。 -->
+     7 行静态写死，不按数据动态建 DOM，跨版本截图能一行一行对。 -->
 <body class="wb-end-body">
     <div id="achievements" class="wb-ach wb-hidden">
         <div class="wb-ach-head">
@@ -36,6 +36,14 @@
         <div id="ach-row-4" class="wb-ach-row">
             <span id="ach-name-4" class="wb-ach-name"></span>
             <span id="ach-state-4" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-5" class="wb-ach-row">
+            <span id="ach-name-5" class="wb-ach-name"></span>
+            <span id="ach-state-5" class="wb-ach-state"></span>
+        </div>
+        <div id="ach-row-6" class="wb-ach-row">
+            <span id="ach-name-6" class="wb-ach-name"></span>
+            <span id="ach-state-6" class="wb-ach-state"></span>
         </div>
     </div>
 </body>

@@ -20,6 +20,9 @@ import com.yumo233.worldbox.order.OrderInterpreter;
 import com.yumo233.worldbox.order.OrderOutcome;
 import com.yumo233.worldbox.sim.CityPolicy;
 import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
 import com.yumo233.worldbox.sim.SimHost;
 
 import net.minecraft.gametest.framework.GameTest;
@@ -61,6 +64,13 @@ public class PlanFlowGameTest {
                 "一句发展应该记成待办长线计划（PENDING），实际 " + outcome.status() + " / " + outcome.message());
         check(outcome.message().contains("步"), "回话要说清拆成了几步：" + outcome.message());
         check(Plans.pendingCount(PLAYER) == 1, "计划要真记进 Plans，实际 " + Plans.pendingCount(PLAYER));
+        SimEvent started = lastEvent(sim, SimEventKind.PLAN_STARTED);
+        check(started != null, "计划开始要进史官事件日志");
+        check(started != null && SimEvent.KEY_PLAN_STARTED.equals(started.messageKey()),
+                "计划开始事件文案键不对：" + (started == null ? null : started.messageKey()));
+        check(started != null && started.params().length >= 2
+                && Integer.valueOf(stepsFor(backend)).equals(started.params()[1]),
+                "计划开始事件要带标题和总步数");
         int steps = backend.lastSteps.size();
         check(steps >= 2 && steps <= 4, "长线计划步数要在 2–4 步，实际 " + steps);
         check(backend.lastSteps.get(0).kind().equals(AdvisorTools.SETTLE), "第 1 步该是建城");
@@ -79,6 +89,12 @@ public class PlanFlowGameTest {
         }
         check(Plans.pendingCount(PLAYER) == 0, "全部办完计划该摘掉");
         check(last.contains("全部办完了"), "最后一步要告诉玩家全部办完：" + last);
+        SimEvent completed = lastEvent(sim, SimEventKind.PLAN_COMPLETED);
+        check(completed != null, "计划完成要进史官事件日志");
+        check(completed != null && SimEvent.KEY_PLAN_COMPLETED.equals(completed.messageKey()),
+                "计划完成事件文案键不对：" + (completed == null ? null : completed.messageKey()));
+        check(sim.achievements().stream().anyMatch(a -> SimAchievement.PLAN_FINISHER.equals(a.id()) && a.unlocked()),
+                "首个长线计划全部办完应解锁 plan_finisher");
         check(sim.cities().size() == before + steps / 2,
                 "两步一城：最后该多 " + (steps / 2) + " 座城，实际 " + sim.cities().size());
         for (var city : sim.cities()) {
@@ -131,6 +147,41 @@ public class PlanFlowGameTest {
         Plans.clear();
         pass("interrupt_stops_remaining_and_undo_restores_policy");
         helper.succeed();
+    }
+
+    /** Item 403 Phase 5：圈地写进史官事件（坐标归一）并解锁 land_surveyor。 */
+    @GameTest(template = "empty", timeoutTicks = 400, batch = "planflow")
+    public static void area_selection_records_event_and_unlocks_achievement(GameTestHelper helper) {
+        SimControl sim = SimHost.detachedSandbox(SEED, SIZE);
+        sim.recordAreaSelection(120, 80, 40, 30);
+        SimEvent area = lastEvent(sim, SimEventKind.AREA_SELECTED);
+        check(area != null, "圈地要记一条 AREA_SELECTED 史官事件");
+        check(area != null && SimEvent.KEY_AREA_SELECTED.equals(area.messageKey()),
+                "圈地事件文案键不对：" + (area == null ? null : area.messageKey()));
+        check(area != null && area.x() == 40 && area.z() == 30, "圈地事件坐标要归一");
+        Object[] params = area == null ? new Object[0] : area.params();
+        check(params.length == 4
+                && Integer.valueOf(40).equals(params[0]) && Integer.valueOf(30).equals(params[1])
+                && Integer.valueOf(120).equals(params[2]) && Integer.valueOf(80).equals(params[3]),
+                "圈地事件参数应是归一后的 x0,z0,x1,z1");
+        check(sim.achievements().stream().anyMatch(a -> SimAchievement.LAND_SURVEYOR.equals(a.id()) && a.unlocked()),
+                "首次圈地应解锁 land_surveyor");
+        pass("area_selection_records_event_and_unlocks_achievement");
+        helper.succeed();
+    }
+
+    private static SimEvent lastEvent(SimControl sim, SimEventKind kind) {
+        SimEvent found = null;
+        for (SimEvent event : sim.recentEvents(80)) {
+            if (event.kind() == kind) {
+                found = event;
+            }
+        }
+        return found;
+    }
+
+    private static int stepsFor(PlanBackend backend) {
+        return backend.lastSteps.size();
     }
 
     private static String tick(SimControl sim) {

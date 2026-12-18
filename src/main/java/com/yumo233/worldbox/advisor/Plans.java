@@ -105,6 +105,7 @@ public final class Plans {
         String t = title == null || title.isBlank() ? "长线计划" : title.trim();
         Plan plan = new Plan(playerId, polityId, t, List.copyOf(steps), sim.day());
         PLANS.put(playerId, plan);
+        sim.recordPlanStarted(polityId, t, steps.size());
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < steps.size(); i++) {
             if (i > 0) {
@@ -159,6 +160,7 @@ public final class Plans {
             plan.next = index + 1;
             if (plan.next >= plan.steps.size()) {
                 it.remove();
+                sim.recordPlanCompleted(plan.polityId, plan.title, plan.steps.size());
                 notices.add(new Notice(plan.playerId,
                         tag + "办成：" + outcome.message() + "；「" + plan.title + "」全部办完了。"));
             } else {

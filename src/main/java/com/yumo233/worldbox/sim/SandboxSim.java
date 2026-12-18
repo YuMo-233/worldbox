@@ -2023,8 +2023,34 @@ public final class SandboxSim implements SimView, SimControl {
 
     /** 记一条事件。只有主线程会调（{@link #tick()} 与指令）。 */
     void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z,
-                      String messageKey, Object... params) {
+            String messageKey, Object... params) {
         this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params));
+    }
+
+    @Override
+    public void recordAreaSelection(int x0, int z0, int x1, int z1) {
+        int nx0 = Math.min(x0, x1);
+        int nz0 = Math.min(z0, z1);
+        int nx1 = Math.max(x0, x1);
+        int nz1 = Math.max(z0, z1);
+        emit(SimEventKind.AREA_SELECTED, 0, 0, nx0, nz0, SimEvent.KEY_AREA_SELECTED,
+                nx0, nz0, nx1, nz1);
+        unlockAchievement(SimAchievement.LAND_SURVEYOR);
+    }
+
+    @Override
+    public void recordPlanStarted(int polityId, String title, int steps) {
+        String t = title == null || title.isBlank() ? "长线计划" : title;
+        emit(SimEventKind.PLAN_STARTED, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_PLAN_STARTED, t, Math.max(0, steps));
+    }
+
+    @Override
+    public void recordPlanCompleted(int polityId, String title, int steps) {
+        String t = title == null || title.isBlank() ? "长线计划" : title;
+        emit(SimEventKind.PLAN_COMPLETED, polityId, 0, SimEvent.NO_POS, SimEvent.NO_POS,
+                SimEvent.KEY_PLAN_COMPLETED, t, Math.max(0, steps));
+        unlockAchievement(SimAchievement.PLAN_FINISHER);
     }
 
     /** Item 373：战略急报扫描器，懒建（一个世界一个）。 */

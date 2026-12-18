@@ -12,6 +12,7 @@ import com.yumo233.worldbox.client.setup.ScreenRay;
 import com.yumo233.worldbox.client.ui.SandboxInputHandler;
 import com.yumo233.worldbox.client.ui.ScreenProjector;
 import com.yumo233.worldbox.client.ui.SimClientState;
+import com.yumo233.worldbox.net.AreaSelectPayload;
 import com.yumo233.worldbox.net.SimSnapshot;
 import com.yumo233.worldbox.net.SimSnapshot.ArmyInfo;
 import com.yumo233.worldbox.net.SimSnapshot.CityInfo;
@@ -30,6 +31,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.network.PacketDistributor;
 
 import org.slf4j.Logger;
 
@@ -105,13 +107,10 @@ public final class WorldInfoSource implements ContextSource {
     @Override
     public String textFor(ChatTurn turn) {
         String base = WorldInfoText.textFor(captured, turn);
-        int[] area = lastArea;
-        if (area == null) {
+        String line = areaContextLine();
+        if (line.isEmpty()) {
             return base;
         }
-        String line = "玩家刚圈了一片地：(" + area[0] + "," + area[1] + ") 到 (" + area[2] + "," + area[3]
-                + ")（共 " + (area[2] - area[0] + 1) + "×" + (area[3] - area[1] + 1)
-                + " 格）。说「把这片地发展起来」就按这片地办，不用再问在哪。";
         return base == null ? line : base + "\n" + line;
     }
 
@@ -150,11 +149,27 @@ public final class WorldInfoSource implements ContextSource {
     }
 
     public static void setArea(int x0, int z0, int x1, int z1) {
-        lastArea = com.yumo233.worldbox.client.setup.ScreenArea.normalize(x0, z0, x1, z1);
+        int[] area = com.yumo233.worldbox.client.setup.ScreenArea.normalize(x0, z0, x1, z1);
+        lastArea = area;
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft != null && minecraft.getConnection() != null) {
+            PacketDistributor.sendToServer(new AreaSelectPayload(area[0], area[1], area[2], area[3]));
+        }
     }
 
     public static void clearArea() {
         lastArea = null;
+    }
+
+    /** 圈地上下文行（给提示词与 {@code /worldbox area info} 共用）；没圈过返回空串。 */
+    public static String areaContextLine() {
+        int[] area = lastArea;
+        if (area == null) {
+            return "";
+        }
+        return "玩家刚圈了一片地：(" + area[0] + "," + area[1] + ") 到 (" + area[2] + "," + area[3]
+                + ")（共 " + (area[2] - area[0] + 1) + "×" + (area[3] - area[1] + 1)
+                + " 格）。说「把这片地发展起来」就按这片地办，不用再问在哪。";
     }
 
     // ------------------------------------------------------------------ 客户端主线程

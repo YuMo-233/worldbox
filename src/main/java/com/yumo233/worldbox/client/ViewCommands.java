@@ -73,7 +73,28 @@ public final class ViewCommands {
                                                         .executes(context -> dragGesture(context.getSource(),
                                                                 com.mojang.brigadier.arguments.StringArgumentType.getString(context, "side"),
                                                                 com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dx"),
-                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy"))))))))
+                                                                com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "dy")))))))
+                .then(Commands.literal("area")
+                        .then(Commands.literal("start")
+                                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .executes(context -> areaDrag(context.getSource(), "start",
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
+                        .then(Commands.literal("move")
+                                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .executes(context -> areaDrag(context.getSource(), "move",
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
+                        .then(Commands.literal("end")
+                                .then(Commands.argument("x", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("y", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg())
+                                                .executes(context -> areaDrag(context.getSource(), "end",
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "x"),
+                                                        com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(context, "y"))))))
+                        .then(Commands.literal("cancel")
+                                .executes(context -> areaDrag(context.getSource(), "cancel", 0.0D, 0.0D)))))
                 .then(Commands.literal("logdrag")
                         .then(Commands.argument("x", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
                                 .then(Commands.argument("y", com.mojang.brigadier.arguments.IntegerArgumentType.integer())
@@ -495,6 +516,38 @@ public final class ViewCommands {
                 String.format(java.util.Locale.ROOT, "(%.3f,%.3f)", afterX, afterZ),
                 afterX - beforeX, afterZ - beforeZ,
                 ViewPhase.describe(minecraft));
+        source.sendSuccess(() -> Component.literal(line), false);
+        LOGGER.info("[worldbox] {}", line);
+        return 1;
+    }
+
+    /** {@code /worldbox view drag area start|move|end|cancel}：驱动真实圈地拖框状态机（GUI 逻辑像素）。 */
+    private static int areaDrag(CommandSourceStack source, String step, double x, double y) {
+        boolean handled;
+        String line;
+        if ("start".equalsIgnoreCase(step)) {
+            handled = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugAreaDragStart(x, y);
+            line = String.format(java.util.Locale.ROOT,
+                    "圈选调试 步骤=start 屏幕=(%.1f,%.1f) 被接管=%s", x, y, handled);
+        } else if ("move".equalsIgnoreCase(step)) {
+            handled = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugAreaDragMove(x, y);
+            line = String.format(java.util.Locale.ROOT,
+                    "圈选调试 步骤=move 屏幕=(%.1f,%.1f) 拖动中=%s", x, y, handled);
+        } else if ("end".equalsIgnoreCase(step)) {
+            int[] before = com.yumo233.worldbox.client.chat.WorldInfoSource.area();
+            handled = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugAreaDragEnd(x, y);
+            int[] after = com.yumo233.worldbox.client.chat.WorldInfoSource.area();
+            String areaText = after == null ? "-"
+                    : String.format(java.util.Locale.ROOT, "(%d,%d)-(%d,%d)", after[0], after[1], after[2], after[3]);
+            line = String.format(java.util.Locale.ROOT,
+                    "圈选调试 步骤=end 屏幕=(%.1f,%.1f) 拖动中=%s 区域=%s 前后变化=%s",
+                    x, y, handled, areaText, java.util.Arrays.equals(before, after) ? "否" : "是");
+        } else if ("cancel".equalsIgnoreCase(step)) {
+            handled = com.yumo233.worldbox.client.ui.SandboxInputHandler.debugAreaDragCancel();
+            line = String.format(java.util.Locale.ROOT, "圈选调试 步骤=cancel 被接管=%s", handled);
+        } else {
+            line = "圈选调试 未知步骤=" + step;
+        }
         source.sendSuccess(() -> Component.literal(line), false);
         LOGGER.info("[worldbox] {}", line);
         return 1;
