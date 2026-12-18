@@ -6,7 +6,7 @@ import com.yumo233.worldbox.sim.Battle;
 import com.yumo233.worldbox.sim.SimControl;
 import com.yumo233.worldbox.sim.SimHost;
 import com.yumo233.worldbox.sim.Stance;
-import com.yumo233.worldbox.sim.WarState;
+import com.yumo233.worldbox.sim.internal.WarState;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.neoforged.neoforge.gametest.GameTestHolder;

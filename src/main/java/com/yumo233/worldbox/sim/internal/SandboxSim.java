@@ -1,0 +1,340 @@
+package com.yumo233.worldbox.sim.internal;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import com.yumo233.worldbox.sim.Alliance;
+import com.yumo233.worldbox.sim.AllianceBonuses;
+import com.yumo233.worldbox.sim.Army;
+import com.yumo233.worldbox.sim.Battle;
+import com.yumo233.worldbox.sim.City;
+import com.yumo233.worldbox.sim.CityPolicy;
+import com.yumo233.worldbox.sim.Creature;
+import com.yumo233.worldbox.sim.CreatureRaid;
+import com.yumo233.worldbox.sim.CreatureSpecies;
+import com.yumo233.worldbox.sim.Polity;
+import com.yumo233.worldbox.sim.Resident;
+import com.yumo233.worldbox.sim.SimAchievement;
+import com.yumo233.worldbox.sim.SimControl;
+import com.yumo233.worldbox.sim.SimEnding;
+import com.yumo233.worldbox.sim.SimEvent;
+import com.yumo233.worldbox.sim.SimEventKind;
+import com.yumo233.worldbox.sim.SimRules;
+import com.yumo233.worldbox.sim.SimStateRecord;
+import com.yumo233.worldbox.sim.SimTerrain;
+import com.yumo233.worldbox.sim.SimView;
+import com.yumo233.worldbox.sim.Stance;
+
+/**
+ * 沙盘模拟核心（M2）。纯 Java，一行 {@code net.minecraft} 都不 import。
+ *
+ * <p>ADR 0028 S9：规则实现已拆进 {@code sim.internal} 各归属服务类，这里只留持有、装配与薄委托。</p>
+ */
+public final class SandboxSim implements SimView, SimControl {
+    final SimConfig config;
+    final SimState state = new SimState();
+
+    final ResidentRoster roster;
+    final DayLedger dayLedger;
+    final ArmyService army;
+    final ExpansionScheduler expansion;
+    final SimLoop loop;
+    final DiplomacyAI aiDiplomacy;
+    final SimStateCodec codec;
+    final CreatureService beasts;
+    final DisasterService disaster;
+    final SiteSelector site;
+    public static final int DEFAULT_SETTLE_MIN_DISTANCE = 100;
+    public static final int MIN_SETTLE_DISTANCE = 16;
+    public static final int MAX_SETTLE_DISTANCE = 512;
+    public static final int BATTLE_HISTORY_LIMIT = 64;
+    public static final int TICKS_PER_DAY_AT_1X = 40;
+    public SandboxSim(long seed, int size) { this(seed, size, SimTerrain.allLand()); }
+    public SandboxSim(long seed, int size, SimTerrain terrain) {
+        if (size <= 0) {
+            throw new IllegalArgumentException("沙盘边长必须 > 0，收到 " + size);
+        }
+        this.config = new SimConfig(seed, size, terrain);
+        this.roster = new ResidentRoster(this.state, this.config);
+        this.dayLedger = new DayLedger(this);
+        this.army = new ArmyService(this);
+        this.site = new SiteSelector(this);
+        this.expansion = new ExpansionScheduler(this, this.site);
+        this.loop = new SimLoop(this);
+        this.aiDiplomacy = new DiplomacyAI(this);
+        this.codec = new SimStateCodec(this);
+        this.beasts = new CreatureService(this);
+        this.disaster = new DisasterService(this);
+        this.state.speed = 0;
+        this.state.day = 0L;
+        this.state.playerPolityId = 0;
+    }
+    public double foodYieldAt(int x, int z) { return config.terrain().foodYield(x, z); }
+    @Override public long day() { return this.state.day; }
+    @Override public int size() { return config.size(); }
+    @Override public int speed() { return this.state.speed; }
+    @Override public Collection<City> cities() { return Collections.unmodifiableCollection(this.state.cities.values()); }
+    @Override public Collection<Army> armies() { return Collections.unmodifiableCollection(this.state.armies.values()); }
+    @Override public Collection<Polity> polities() { return Collections.unmodifiableCollection(this.state.polities.values()); }
+    @Override public City city(int cityId) { return this.state.cities.get(cityId); }
+    @Override public Army army(int armyId) { return this.state.armies.get(armyId); }
+    @Override public Polity polity(int polityId) { return this.state.polities.get(polityId); }
+    @Override public Stance stance(int polityA, int polityB) { if (polityA == polityB) { return Stance.ALLIANCE; } if (!this.state.polities.containsKey(polityA) || !this.state.polities.containsKey(polityB)) { return Stance.PEACE; } Stance s = this.state.stances.get(SimRules.stanceKey(polityA, polityB)); return s == null ? Stance.PEACE : s; }
+    @Override public List<War> wars() { return warsOf(this.state.stances); }
+    static List<War> warsOf(Map<Long, Stance> table) {
+        List<War> wars = new ArrayList<>();
+        for (Map.Entry<Long, Stance> entry : table.entrySet()) {
+            if (entry.getValue() != Stance.WAR) {
+                continue;
+            }
+            long key = entry.getKey();
+            int low = (int) (key >>> 32);
+            int high = (int) (key & 0xFFFFFFFFL);
+            wars.add(new War(low, high));
+        }
+        wars.sort((left, right) -> left.polityA() != right.polityA()
+                ? Integer.compare(left.polityA(), right.polityA())
+                : Integer.compare(left.polityB(), right.polityB()));
+        return List.copyOf(wars);
+    }
+    @Override public int territoryRadius(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.territoryRadius(); }
+    @Override public long nextTickInMillis() { long period = speedPeriodMillis(this.state.speed); if (period == SimRules.SPEED_PAUSED) { return Long.MAX_VALUE; } long remaining = period - (System.currentTimeMillis() - this.state.lastAdvanceMillis); return Math.max(0L, remaining); }
+    @Override public SimView snapshot() { return new SimSnapshot(this); }
+    @Override public int nextCityId() { return this.state.nextCityId; }
+    @Override public int nextArmyId() { return this.state.nextArmyId; }
+    @Override public int nextPolityId() { return this.state.nextPolityId; }
+    @Override public List<SimEvent> recentEvents(int n) { return this.state.events.recent(n); }
+    @Override public long eventCount() { return this.state.events.addedCount(); }
+    @Override public int allianceLevel(int polityId) { return this.state.diplomacy.allianceLevel(polityId); }
+    @Override public int allianceId(int polityId) { Alliance alliance = this.state.diplomacy.allianceOf(polityId); return alliance == null ? 0 : alliance.id; }
+    @Override public List<SimView.AllianceColor> alliances() { List<SimView.AllianceColor> out = new ArrayList<>(); for (Alliance alliance : this.state.diplomacy.alliances()) { out.add(new SimView.AllianceColor(alliance.id, alliance.name, alliance.colorArgb)); } return out; }
+    public DiplomacyOffice diplomacy() { return this.state.diplomacy; }
+    @Override public SimEnding ending() { return this.state.ending; }
+    @Override public List<SimAchievement> achievements() { return List.of(this.state.achievements); }
+    public int maxGameDays() { return this.state.maxGameDays; }
+    public void setMaxGameDays(int maxGameDays) { this.state.maxGameDays = Math.max(0, maxGameDays); }
+    @Override public int foundPolity(String name, int colorArgb) { return this.state.diplomacy.foundPolity(this, name, colorArgb); }
+    @Override public int foundCity(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, true); }
+    @Override public void orderExpand(int cityId) { expansion.orderExpand(this, cityId); }
+    public record ColonyTarget(int polityId, int x, int z, long setDay) { }
+    public enum ColonyChoice {
+        
+        NONE("还没分过城"),
+        
+        AUTO("自动"),
+        
+        COLONY("按落点");
+
+        private final String displayName;
+
+        ColonyChoice(String displayName) {
+            this.displayName = displayName;
+        }
+
+        public String displayName() {
+            return displayName;
+        }
+    }
+    public void setColonyTarget(int polityId, int x, int z) { this.site.setColonyTarget(polityId, x, z); }
+    public void clearColonyTarget() { this.site.clearColonyTarget(); }
+    public ColonyTarget colonyTarget() { return this.site.colonyTarget(); }
+    public ColonyChoice lastExpansionChoice() { return this.site.lastExpansionChoice(); }
+    public String lastColonyReject() { return this.site.lastColonyReject(); }
+    public long lastColonyRejectDay() { return this.site.lastColonyRejectDay(); }
+    String colonyRejectReason(City city, int x, int z) { return this.site.colonyRejectReason(city, x, z); }
+    public void setCityPolicy(int cityId, CityPolicy policy) { site.setCityPolicy(this, cityId, policy); }
+    @Override public void orderAttack(int cityId, int targetCityId) { army.orderAttack(this, cityId, targetCityId); }
+    @Override public int spawnArmy(int cityId, int strength) { return army.spawnArmy(this, cityId, strength); }
+    public void orderArmy(int armyId, int targetCityId) { army.orderArmy(this, armyId, targetCityId); }
+    @Override public void setSpeed(int speed) { loop.setSpeed(this, speed); }
+    @Override public List<CityGrowth> drainGrowth() { return this.loop.daily.drainGrowth(this); }
+    @Override public List<Battle> drainBattles() { return army.drainBattles(this); }
+    @Override public void resetToEmpty() { codec.resetToEmpty(this); }
+    @Override
+    public boolean removePolity(int polityId) {
+        Polity polity = this.state.polities.get(polityId);
+        if (polity == null) {
+            return false;
+        }
+        List<Integer> goneCities = new ArrayList<>(polity.cityIds);
+        for (int cityId : goneCities) {
+            this.state.cities.remove(cityId);
+            this.state.residentsByCity.remove(cityId);
+            this.state.lastExpandDay.remove(cityId);
+            this.state.expandRequested.remove(cityId);
+        }
+        for (int otherId : new ArrayList<>(this.state.polities.keySet())) {
+            if (otherId != polityId) {
+                this.state.polities.get(otherId).cityIds.removeAll(goneCities);
+            }
+        }
+        this.state.growthQueue.removeIf(growth -> goneCities.contains(growth.cityId()));
+        for (Army army : new ArrayList<>(this.state.armies.values())) {
+            if (army.polityId == polityId) {
+                this.state.armies.remove(army.id);
+            }
+        }
+        for (long key : new ArrayList<>(this.state.stances.keySet())) {
+            int low = DiplomacyOffice.lowIdOf(key);
+            int high = DiplomacyOffice.highIdOf(key);
+            if (low == polityId || high == polityId) {
+                this.state.stances.remove(key);
+                this.state.tensionSince.remove(key);
+                this.state.warDelay.remove(key);
+            }
+        }
+        this.state.diplomacy.clearTrucesFor(polityId);
+        this.state.diplomacy.removePolity(polityId);
+        this.state.playerPolities.values().removeIf(bound -> bound == polityId);
+        if (this.state.playerPolityId == polityId) {
+            this.state.playerPolityId = 0;
+        }
+        this.state.lastAttackDay.remove(polityId);
+        this.state.pendingEliminations.remove(polityId);
+        if (this.state.colonyTarget != null && this.state.colonyTarget.polityId() == polityId) {
+            this.state.colonyTarget = null;
+        }
+        this.state.battleQueue.removeIf(battle -> battle.attackerPolityId() == polityId
+                || battle.defenderPolityId() == polityId);
+        polity.cityIds.clear();
+        this.state.polities.remove(polityId);
+        return true;
+    }
+    @Override public void restoreState(SimStateRecord state) { this.codec.restoreState(state); }
+    public static final int SCORE_PER_CITY = 100;
+    public static final int GREAT_CITY_POPULATION = 1000;
+    static final int CHRONICLE_ROWS = 60;
+    static SimAchievement[] newAchievements() { SimAchievement[] out = new SimAchievement[SimAchievement.COUNT]; for (int i = 0; i < out.length; i++) { out[i] = new SimAchievement(SimAchievement.IDS.get(i), false, 0L); } return out; }
+    static int achievementIndex(String id) { int index = SimAchievement.IDS.indexOf(id); if (index < 0) { throw new IllegalArgumentException("没有这条成就：" + id); } return index; }
+    void unlockAchievement(String id) { SimSnapshot.unlockAchievement(this, id); }
+     void updateAchievements() { SimSnapshot.updateAchievements(this); }
+     void evaluateEnding() { SimSnapshot.evaluateEnding(this); }
+    List<SimEnding.ScoreRow> scoreboard() { return SimSnapshot.scoreboard(this); }
+    static int scoreOf(int population, int cityCount) { return population + cityCount * SCORE_PER_CITY; }
+    List<SimEnding.ChronicleRow> chronicle() { return SimSnapshot.chronicle(this); }
+    SimEvent lastPolityDestroyed() { return SimSnapshot.lastPolityDestroyed(this); }
+    static String killedName(SimEvent event) { if (event == null) { return ""; } Object[] params = event.params(); return params.length > 0 && params[0] != null ? String.valueOf(params[0]) : ""; }
+    String nameOrEmpty(int polityId) { return polityId <= 0 ? "" : polityName(polityId); }
+    String nameOrDash(int polityId) { Polity polity = this.state.polities.get(polityId); return polity == null ? "—" : polity.name; }
+    @Override public SimStateRecord currentState() { return this.codec.currentState(); }
+    public static final double ACTIVE_RADIUS = 96.0;
+    public record Spot(double x, double z) {}
+    public record ResidentSpot(Resident resident, double x, double z) {}
+    public List<Resident> residentsOf(int cityId) { return this.roster.residentsOf(cityId); }
+    public int residentCount() { return this.roster.residentCount(); }
+    public int maxResidentId() { return this.roster.maxResidentId(); }
+    public int nextResidentId() { return this.roster.nextResidentId(); }
+    public Resident resident(int residentId) { return this.roster.resident(residentId); }
+    public Resident removeResident(int residentId) { return this.roster.removeResident(residentId); }
+    public int spawnResidents(int cityId, int count) { return this.roster.spawnResidents(cityId, count); }
+    public void syncResidentDuties() { this.roster.syncResidentDuties(); }
+    void syncDuties(City city) { this.roster.syncDuties(city); }
+    List<Resident> activeResidents(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidents(centers, radius, limit); }
+    public List<ResidentSpot> activeResidentSpots(java.util.Collection<Spot> centers, double radius, int limit) { return this.roster.activeResidentSpots(centers, radius, limit); }
+    public List<ResidentSpot> boardResidentSpots(int perCity, int limit) { return this.roster.boardResidentSpots(perCity, limit); }
+    void restoreResidents(SimStateRecord state) { this.roster.restoreResidents(state); }
+    void addResidents(int cityId, int count) { this.roster.addResidents(cityId, count); }
+    void removeResidents(int cityId, int count, String reason) { this.roster.removeResidents(cityId, count, reason); }
+    void transferResidents(int fromCityId, int toCityId) { this.roster.transferResidents(fromCityId, toCityId); }
+    void syncPopulation(int cityId) { this.roster.syncPopulation(cityId); }
+    int rosterSize(int cityId) { return this.roster.rosterSize(cityId); }
+    public CreatureLedger creatures() { return this.beasts.creatures(); }
+    public Resident biteResident(int cityId, float damage) { return this.beasts.biteResident(cityId, damage); }
+    public Resident killSoldier(int cityId) { return this.beasts.killSoldier(cityId); }
+    public ResidentSpot nearestResident(double x, double z, double radius) { return this.beasts.nearestResident(x, z, radius); }
+    public City nearestCity(double x, double z, double radius) { return this.beasts.nearestCity(x, z, radius); }
+    public void emitCreatureSpawned(CreatureSpecies species, int count) { this.beasts.emitCreatureSpawned(species, count); }
+    public void emitCreatureKilled(Creature creature, String cause, double x, double z) { this.beasts.emitCreatureKilled(creature, cause, x, z); }
+    public void emitCreatureKilledResident(Creature creature, Resident victim) { this.beasts.emitCreatureKilledResident(creature, victim); }
+    public void emitRaidWarned(CreatureRaid raid, City city) { this.beasts.emitRaidWarned(raid, city); }
+    public void emitRaidStarted(CreatureRaid raid, City city) { this.beasts.emitRaidStarted(raid, city); }
+    public void emitRaidEnded(CreatureRaid raid, City city) { this.beasts.emitRaidEnded(raid, city); }
+    public void emitRaidResidentKilled(CreatureRaid raid, Resident victim, City city) { this.beasts.emitRaidResidentKilled(raid, victim, city); }
+    public List<Resident> disasterDeaths(int cityId, int count) { return this.disaster.disasterDeaths(cityId, count); }
+    public void emitDisasterFire(int polityId, int x, int z, int radius, int deaths, int burnt) { this.disaster.emitDisasterFire(polityId, x, z, radius, deaths, burnt); }
+    public void emitDisasterQuake(int polityId, int x, int z, int radius, int strength, int deaths, int buildings) { this.disaster.emitDisasterQuake(polityId, x, z, radius, strength, deaths, buildings); }
+    public void emitDisasterPlague(int deaths, int sick) { this.disaster.emitDisasterPlague(deaths, sick); }
+    int cityPolity(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.polityId; }
+    int cityX(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.x; }
+    int cityZ(int cityId) { City city = this.state.cities.get(cityId); return city == null ? 0 : city.z; }
+    String cityName(int cityId) { City city = this.state.cities.get(cityId); return city == null ? "空城" : city.name; }
+    public int battleTotal() { return this.state.battleTotal; }
+    public List<Battle> battleHistory() { return List.copyOf(this.state.battleHistory); }
+    public int playerPolityId() { return this.state.playerPolityId; }
+    public void setStance(int polityA, int polityB, Stance stance) { this.state.diplomacy.setStance(this, polityA, polityB, stance); }
+    public void setPlayerPolity(int polityId) { this.state.diplomacy.setPlayerPolity(this, polityId); }
+    public int playerPolityId(String playerUuid) { return this.state.diplomacy.playerPolityId(this, playerUuid); }
+    public void bindPlayerPolity(String playerUuid, int polityId) { this.state.diplomacy.bindPlayerPolity(this, playerUuid, polityId); }
+    public int settleMinDistance() { return this.state.settleMinDistance; }
+    @Override public void setSettleMinDistance(int blocks) { if (blocks < MIN_SETTLE_DISTANCE || blocks > MAX_SETTLE_DISTANCE) { throw new IllegalArgumentException("新城间距必须在 " + MIN_SETTLE_DISTANCE + "~" + MAX_SETTLE_DISTANCE + " 格之间，收到 " + blocks); } this.state.settleMinDistance = blocks; }
+    @Override public int marchSpeed() { return this.state.marchSpeed; }
+    public void setMarchSpeed(int blocksPerDay) { if (blocksPerDay < SimRules.MARCH_SPEED_MIN || blocksPerDay > SimRules.MARCH_SPEED_MAX) { throw new IllegalArgumentException("行军速度必须在 " + SimRules.MARCH_SPEED_MIN + "~" + SimRules.MARCH_SPEED_MAX + " 格/天之间，收到 " + blocksPerDay); } this.state.marchSpeed = blocksPerDay; }
+    public long seed() { return config.seed(); }
+    public void setTechFoodThreshold(int threshold) { if (threshold < 1) { throw new IllegalArgumentException("科技阈值必须 &gt;= 1，收到 " + threshold); } this.state.techFoodThreshold = threshold; }
+    public int techFoodThreshold() { return this.state.techFoodThreshold; }
+    public boolean isSettleable(int x, int z) { return site.isSettleable(this, x, z); }
+    public int foundCityForce(int polityId, int x, int z, int population, String name) { return foundCityInternal(polityId, x, z, population, name, false); }
+    public boolean pollAdvance() { return loop.pollAdvance(this); }
+    public static int daysForTicks(int speed, long ticks) { if (speed <= 0 || ticks <= 0L) { return 0; } return (int) Math.min(Integer.MAX_VALUE, ticks * (long) speed / TICKS_PER_DAY_AT_1X); }
+    public int pendingJumpDays() { return this.state.pendingJumpDays; }
+     public void enqueueJumpDays(int days) { loop.enqueueJumpDays(this, days); }
+     public int takeJumpDays(int maxDays) { return loop.takeJumpDays(this, maxDays); }
+    public void tick() { this.loop.tick(); }
+    void updateCityDaily(City city) { this.dayLedger.updateCityDaily(city); }
+    void updateArmies() { this.army.updateArmies(); }
+    void resolveBattle(Army army, City target) { this.army.resolveBattle(army, target); }
+    AllianceBonuses allianceBonusesOf(int polityId) { return this.army.allianceBonusesOf(polityId); }
+    void captureCity(City city, Army army) { this.army.captureCity(city, army); }
+    void updateExpansion() { this.expansion.updateExpansion(); }
+    SiteSelector.SiteChoice chooseExpansionSite(City city) { return this.site.chooseExpansionSite(city); }
+    int[] findExpansionSite(City city) { return this.site.findExpansionSite(city); }
+    boolean isSiteLegal(int x, int z) { return this.site.isSiteLegal(x, z); }
+    boolean tooCloseToOtherCity(int x, int z) { return this.site.tooCloseToOtherCity(x, z); }
+    static long squaredDistance(int x1, int z1, int x2, int z2) { return SiteSelector.squaredDistance(x1, z1, x2, z2); }
+    public int maxCities() { return this.expansion.maxCities(); }
+    void updateAiDiplomacy() { this.aiDiplomacy.updateAiDiplomacy(); }
+    public void setAllianceLog(java.util.function.Consumer<String> sink) { this.state.allianceLog = sink == null ? line -> { } : sink; }
+    public void recordAllianceFormed(String a, String b, String via) { this.state.allianceLog.accept(String.format("[alliance] formed a=%s b=%s via=%s day=%d", a, b, via, this.state.day)); }
+     void updateAiArmies() { aiDiplomacy.updateAiArmies(this); }
+     void recomputePolityTroops() { aiDiplomacy.recomputePolityTroops(this); }
+     boolean isAtWar(int polityId) { return aiDiplomacy.isAtWar(this, polityId); }
+    boolean isPlayerPolity(int polityId) { return this.state.playerPolityId != 0 && this.state.playerPolityId == polityId; }
+     int countArmiesFrom(int cityId) { return army.countArmiesFrom(this, cityId); }
+    City requireCity(int cityId) { City city = this.state.cities.get(cityId); if (city == null) { throw new IllegalArgumentException("城 #" + cityId + " 不存在"); } return city; }
+    int foundCityInternal(int polityId, int x, int z, int population, String name, boolean enforceSpacing) { int id = this.site.foundCityInternal(polityId, x, z, population, name, enforceSpacing); City city = this.state.cities.get(id); if (city != null) { city.pass = SimRules.isPassTile(this.config.terrain(), x, z); } return id; }
+    public int formAlliance(int polityA, int polityB) { return this.state.diplomacy.formAlliance(this, polityA, polityB); }
+     boolean raiseAllianceLevel(int polityId) { return this.state.diplomacy.raiseAllianceLevel(this, polityId); }
+    public boolean aiCanDeclareWarOnPlayer() { return this.state.aiCanDeclareWarOnPlayer; }
+    public void setAiCanDeclareWarOnPlayer(boolean allowed) { this.state.aiCanDeclareWarOnPlayer = allowed; }
+    public boolean canDeclareWar(int polityA, int polityB) { return this.state.diplomacy.canDeclareWar(this, polityA, polityB); }
+    public boolean declareWar(int polityA, int polityB) { if (!canDeclareWar(polityA, polityB)) { return false; } enterWar(polityA, polityB); return true; }
+    public boolean isInTruce(int polityA, int polityB) { return this.state.diplomacy.inTruce(polityA, polityB, this.state.day); }
+    @Override public int truceDaysLeft(int polityA, int polityB) { long until = this.state.diplomacy.truceUntilDay(polityA, polityB); return until <= 0L ? 0 : (int) Math.max(0L, until - this.state.day); }
+     void enterWar(int polityA, int polityB) { this.state.diplomacy.enterWar(this, polityA, polityB); }
+    void startTruceBetween(int polityA, int polityB) { this.state.diplomacy.startTruceBetween(this, polityA, polityB); }
+     void updateTruces() { this.state.diplomacy.updateTruces(this); }
+     int replenishTroops(int cityId, int full) { return army.replenishTroops(this, cityId, full); }
+     void addManpowerDebt(int cityId, int amount) { this.state.diplomacy.addManpowerDebt(this, cityId, amount); }
+    void beginWarLedger(long key) { this.state.diplomacy.beginWarLedger(this, key); }
+     void settleBattleWar(int attackerPolity, int defenderPolity, boolean captured, int attackerLosses, int defenderLosses, int preAttack, int preDefend) { army.settleBattleWar(this, attackerPolity, defenderPolity, captured, attackerLosses, defenderLosses, preAttack, preDefend); }
+    void endWar(long key, WarState state, WarState.Outcome outcome, int winner, int loser) { this.state.diplomacy.endWar(this, key, state, outcome, winner, loser); }
+    void settleReparations(WarState state, int winner, int loser) { this.state.diplomacy.settleReparations(this, state, winner, loser); }
+     void expireWars() { this.state.diplomacy.expireWars(this); }
+    @Override public WarState warState(int polityA, int polityB) { if (polityA == polityB || polityA <= 0 || polityB <= 0) { return null; } return this.state.warStates.get(SimRules.stanceKey(polityA, polityB)); }
+    @Override public int manpowerDebtOf(int cityId) { return this.state.manpowerDebt.getOrDefault(cityId, 0); }
+     void flushEliminations() { this.state.diplomacy.flushEliminations(this); }
+     void notePopulationMilestones(City city, int populationBefore) { dayLedger.notePopulationMilestones(this, city, populationBefore); }
+    void emit(SimEventKind kind, int polityId, int otherPolityId, int x, int z, String messageKey, Object... params) { this.state.events.add(new SimEvent(this.state.day, kind, polityId, otherPolityId, x, z, messageKey, params)); }
+    StrategicAlertScanner strategicAlerts;
+    void scanStrategicAlerts() { if (this.strategicAlerts == null) { this.strategicAlerts = new StrategicAlertScanner(this); } this.strategicAlerts.tick(); }
+    String polityName(int polityId) { Polity polity = this.state.polities.get(polityId); return polity == null ? "王国#" + polityId : polity.name; }
+    static final int[] POPULATION_MILESTONES = {100, 500, 1000};
+    static final int HAPPINESS_START = 50;
+    static int clamp(int value, int min, int max) { if (value < min) { return min; } return Math.min(value, max); }
+    public static long speedPeriodMillis(int speed) { return switch (speed) { case 0 -> SimRules.SPEED_PAUSED; case 1 -> SimRules.SPEED_1_MILLIS; case 2 -> SimRules.SPEED_2_MILLIS; case 4 -> SimRules.SPEED_4_MILLIS; case 8 -> SimRules.SPEED_8_MILLIS; default -> -1L; }; }
+}

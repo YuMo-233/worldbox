@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.ResidentNames;
 /**
  * 居民头顶名牌的纯策略（G335 / G336）。
  *

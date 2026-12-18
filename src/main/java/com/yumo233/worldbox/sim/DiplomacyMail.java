@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.DiplomacyOffice;
 /**
  * 一封信 = 一次外交请求，躺在 {@link DiplomacyOffice} 的信箱里跟着存档走。
  *
@@ -63,12 +64,12 @@ public final class DiplomacyMail {
     }
 
     /** 这封信是不是 {@code polityId} 发的。 */
-    boolean sentBy(int polityId) {
+    public boolean sentBy(int polityId) {
         return fromPolityId == polityId;
     }
 
     /** 这封信是不是寄给 {@code polityId} 的。 */
-    boolean addressedTo(int polityId) {
+    public boolean addressedTo(int polityId) {
         return toPolityId == polityId;
     }
 

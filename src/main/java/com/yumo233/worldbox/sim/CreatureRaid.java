@@ -1,5 +1,6 @@
 package com.yumo233.worldbox.sim;
 
+import com.yumo233.worldbox.sim.internal.SandboxSim;
 /**
  * 一次强盗袭城（ADR 0024 第 3 节表格最后一行）。
  *
@@ -31,7 +32,7 @@ public final class CreatureRaid {
          */
         MUSTERING;
 
-        static RaidStage fromOrdinal(int ordinal) {
+        public static RaidStage fromOrdinal(int ordinal) {
             RaidStage[] values = values();
             return ordinal < 0 || ordinal >= values.length ? APPROACH : values[ordinal];
         }
@@ -46,7 +47,7 @@ public final class CreatureRaid {
         /** 强盗得手：城里被抢，但<b>不换旗</b>。 */
         SACKED;
 
-        static RaidOutcome fromOrdinal(int ordinal) {
+        public static RaidOutcome fromOrdinal(int ordinal) {
             RaidOutcome[] values = values();
             return ordinal < 0 || ordinal >= values.length ? NONE : values[ordinal];
         }
@@ -70,7 +71,7 @@ public final class CreatureRaid {
     /** 结果。 */
     public RaidOutcome outcome = RaidOutcome.NONE;
 
-    CreatureRaid(int id, int targetCityId, long startDay, int remaining) {
+    public CreatureRaid(int id, int targetCityId, long startDay, int remaining) {
         this.id = id;
         this.targetCityId = targetCityId;
         this.startDay = startDay;
