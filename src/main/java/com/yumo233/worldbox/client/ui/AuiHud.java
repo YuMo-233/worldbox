@@ -1171,6 +1171,10 @@ public final class AuiHud {
             if (target == null) {
                 return;
             }
+            if ("ctl-hint".equals(REVEAL_IDS.get(next))) {
+                // Item 412 让提示条 idle 时 display:none；先露出外层再 focus，否则隐藏元素拿不到焦点。
+                setHintVisible(true);
+            }
             target.focus();
         }
         key.preventDefault();

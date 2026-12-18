@@ -151,8 +151,8 @@ shot 03-hover-armies.png
 move_neutral; sleep 1
 probe_state collapsed-after-armies
 
-step "段 E：hover 时间流速旁的 #ctl-hint 提示条"
-move_to_element '#ctl-hint' || true
+step "段 E：hover 控制条按钮（412 才露出 #ctl-hint）→ 408 说明文字向右展开"
+move_to_element '#ctl-speed-toggle' || true
 sleep 1
 probe_state hover-hint
 shot 04-hover-hint.png

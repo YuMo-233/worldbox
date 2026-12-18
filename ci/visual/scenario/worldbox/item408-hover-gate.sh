@@ -123,8 +123,7 @@ def overlap(a, b):
 
 TOP_CHIPS = ['wb-chip:chip-phase', 'wb-chip:-', 'wb-chip:chip-speed',
              'wb-chip:chip-cities', 'wb-chip:chip-armies', 'wb-chip:chip-countdown']
-CTL_ROW = ['#ctl-speed-0', '#ctl-speed-1', '#ctl-speed-2', '#ctl-speed-4',
-           '#ctl-speed-8', '#ctl-year', '#ctl-dur', '#ctl-hint']
+CTL_ROW = ['#ctl-speed-toggle', '#ctl-year', '#ctl-dur']
 
 def check_row(tag, keys, label):
     rects = states[tag]['rects']
@@ -141,10 +140,12 @@ def check_row(tag, keys, label):
 st = states['collapsed']
 begin = st['begin']
 check(begin['motion'] == 'on', '默认读数 motion=on（读数：%s）' % begin['motion'])
-for el in ['#ctl', '#ctl-speed-0', '#ctl-speed-1', '#ctl-speed-2', '#ctl-speed-4',
-           '#ctl-speed-8', '#ctl-year', '#ctl-dur', '#ctl-hint']:
+for el in ['#ctl', '#ctl-speed-toggle', '#ctl-year', '#ctl-dur']:
     r = st['rects'].get(el)
-    check(bool(r) and r[2] > 0 and r[3] > 0, '默认收起时 item298 控制条 RECT %s 非零：%s' % (el, r))
+    check(bool(r) and r[2] > 0 and r[3] > 0, '默认收起时可见控制条 RECT %s 非零：%s' % (el, r))
+for el in ['#ctl-speed-0', '#ctl-speed-1', '#ctl-speed-2', '#ctl-speed-4',
+           '#ctl-speed-8', '#ctl-hint']:
+    check(el not in st['rects'], '默认收起时 412 隐藏元素 %s 无 RECT（不占位）' % el)
 for target in ['chip-cities', 'chip-armies']:
     f = st['targets'][target]
     check(hidden(f) and fval(f, 'progress') <= 0.01,
@@ -155,8 +156,8 @@ hf = st['targets']['ctl-hint']
 check(hint_hidden(hf) and fval(hf, 'progress') <= 0.01,
       '默认收起：#ctl-hint 文字隐藏（display=%s w=%s opacity=%s progress=%s）'
       % (hf.get('text_display'), hf.get('text_w'), hf.get('text_opacity'), hf.get('progress')))
-check(10 < fval(hf, 'outer_w') <= 32 and fval(hf, 'outer_h') > 0,
-      '默认收起：#ctl-hint 只占「?」stub（outer_w=%s outer_h=%s）' % (hf.get('outer_w'), hf.get('outer_h')))
+check('#ctl-hint' not in st['rects'],
+      '默认收起：#ctl-hint 整块 wb-hidden，RECT 不出现（rect=%s）' % (st['rects'].get('#ctl-hint'),))
 check_row('collapsed', TOP_CHIPS, '顶栏 chip')
 check_row('collapsed', CTL_ROW, '控制条按钮')
 
@@ -187,7 +188,9 @@ check(stt['begin']['focus'] == 'none' and hf2.get('focus') == '0', 'hover-hint�
 check(fval(hf2, 'progress') >= 0.98, 'hover-hint：#ctl-hint 展开进度到 1（%s）' % hf2.get('progress'))
 check(hf2.get('text_display') != 'none' and fval(hf2, 'text_opacity') >= 0.98 and fval(hf2, 'text_w') > 20,
       'hover-hint：说明文字显示且宽 >20（display=%s w=%s opacity=%s）' % (hf2.get('text_display'), hf2.get('text_w'), hf2.get('text_opacity')))
-check(fval(hf2, 'outer_w') >= fval(hf, 'outer_w') + 20, 'hover-hint：提示条外框变宽（%s → %s）' % (hf.get('outer_w'), hf2.get('outer_w')))
+hr = stt['rects'].get('#ctl-hint')
+check(hr is not None and hr[2] >= fval(hf2, 'text_w') + 8,
+      'hover-hint：#ctl-hint 外框实际出现并撑宽（rect=%s text_w=%s）' % (hr, hf2.get('text_w')))
 cr = contrast(hf2.get('text_color'), hf2.get('bg'))
 check(cr >= 4.5, 'hover-hint：说明文字对比 ≥4.5（%s on %s = %.2f）' % (hf2.get('text_color'), hf2.get('bg'), cr))
 nr = contrast(hf2.get('border_color'), hf2.get('bg'))
@@ -205,8 +208,8 @@ for tag, target in [('collapsed-after-cities', 'chip-cities'), ('collapsed-after
     check(abs(fval(f, 'chip_w') - fval(base, 'chip_w')) <= 1.0,
           '%s：%s 外框宽度回到默认（%s vs %s）' % (tag, target, f.get('chip_w'), base.get('chip_w')))
 rh = states['restored']['targets']['ctl-hint']
-check(hint_hidden(rh) and fval(rh, 'progress') <= 0.01 and abs(fval(rh, 'outer_w') - fval(hf, 'outer_w')) <= 1.0,
-      'restored：#ctl-hint 移开恢复 stub（outer_w=%s text_display=%s progress=%s）' % (rh.get('outer_w'), rh.get('text_display'), rh.get('progress')))
+check(hint_hidden(rh) and fval(rh, 'progress') <= 0.01 and '#ctl-hint' not in states['restored']['rects'],
+      'restored：#ctl-hint 移开收回隐藏（text_display=%s progress=%s rect=%s）' % (rh.get('text_display'), rh.get('progress'), states['restored']['rects'].get('#ctl-hint')))
 for target in ['chip-cities', 'chip-armies']:
     f = states['restored']['targets'][target]
     check(hidden(f) and fval(f, 'progress') <= 0.01, 'restored：%s 保持收起' % target)
