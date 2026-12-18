@@ -83,13 +83,17 @@ class EventLogDragTest {
     void parsePositionAndRows() {
         assertArrayEquals(new double[] {12, 34}, EventLogDrag.parsePosition("12,34"));
         assertArrayEquals(new double[] {12, 34}, EventLogDrag.parsePosition("12,34,9"));
+        assertArrayEquals(new double[] {12, 34}, EventLogDrag.parsePosition("12,34,9,162"));
         assertNull(EventLogDrag.parsePosition("12"));
-        assertNull(EventLogDrag.parsePosition("12,34,9,1"));
         assertNull(EventLogDrag.parsePosition("NaN,34,9"));
         assertEquals(Integer.valueOf(9), EventLogDrag.parseRows("12,34,9"));
         assertNull(EventLogDrag.parseRows("12,34"));
         assertNull(EventLogDrag.parseRows("12,34,2"));
         assertNull(EventLogDrag.parseRows("12,34,x"));
+        assertEquals(Double.valueOf(162), EventLogDrag.parseHeight("12,34,9,162"));
+        assertNull(EventLogDrag.parseHeight("12,34,9"));
+        assertNull(EventLogDrag.parseHeight("12,34,2"));
+        assertNull(EventLogDrag.parseHeight("12,34,x"));
     }
 
     @Test

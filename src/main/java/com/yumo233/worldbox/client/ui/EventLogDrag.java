@@ -88,6 +88,20 @@ public final class EventLogDrag {
         return num(x) + "," + num(y) + "," + rows;
     }
 
+    /**
+     * 落盘文本："x,y,rows,height"；尺寸与位置一起存。height <= 0 时退回三段
+     * （rows &lt;= 0 再退回旧两段），保证只存位置的老文件读得回来。
+     */
+    public static String format(double x, double y, int rows, double height) {
+        if (rows <= 0) {
+            return format(x, y);
+        }
+        if (height <= 0) {
+            return format(x, y, rows);
+        }
+        return num(x) + "," + num(y) + "," + rows + "," + num(height);
+    }
+
     /** 整数不带小数点，非整数保留一位小数，落盘更紧凑。 */
     private static String num(double v) {
         if (Math.abs(v - Math.rint(v)) < 0.05) {
@@ -102,7 +116,7 @@ public final class EventLogDrag {
             return null;
         }
         String[] parts = text.trim().split(",");
-        if (parts.length != 2 && parts.length != 3) {
+        if (parts.length != 2 && parts.length != 3 && parts.length != 4) {
             return null;
         }
         try {
@@ -129,6 +143,23 @@ public final class EventLogDrag {
         try {
             int rows = Integer.parseInt(parts[2].trim());
             return rows < MIN_ROWS ? null : rows;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** 尺寸解析：只认四段 "x,y,rows,height"；旧三段/两段返回 {@code null}。 */
+    public static Double parseHeight(String text) {
+        if (text == null) {
+            return null;
+        }
+        String[] parts = text.trim().split(",");
+        if (parts.length != 4) {
+            return null;
+        }
+        try {
+            double height = Double.parseDouble(parts[3].trim());
+            return height > 0 && finite(height) ? height : null;
         } catch (NumberFormatException e) {
             return null;
         }

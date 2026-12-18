@@ -31,8 +31,10 @@ grep -q "wb-log-resize" "$HTML" && ok "eventlog.html 有 #log-resize 热区 DOM"
 grep -q "logresize" "$VC" && ok "ViewCommands 注册 logresize" || bad "ViewCommands 缺 logresize"
 grep -q "eventlog-resize" "$ELP" && ok "EventLogPanel 有 [eventlog-resize] 日志" || bad "EventLogPanel 缺 [eventlog-resize] 日志"
 grep -q "MIN_ROWS = 3" "$ELD" && ok "EventLogDrag 下限 3 行" || bad "EventLogDrag 缺 MIN_ROWS=3"
-grep -q "parsePosition" "$ELD" && ok "持久化兼容三段 parsePosition" || bad "EventLogDrag 缺 parsePosition"
+grep -q "parsePosition" "$ELD" && ok "持久化兼容两/三/四段 parsePosition" || bad "EventLogDrag 缺 parsePosition"
+grep -q "parseHeight" "$ELD" && ok "持久化带高度 parseHeight" || bad "EventLogDrag 缺 parseHeight"
 grep -q "parseRows" "$ELDT" && ok "EventLogDragTest 已加行数用例" || bad "EventLogDragTest 缺行数用例"
+grep -q "parseHeight" "$ELDT" && ok "EventLogDragTest 已加高度用例" || bad "EventLogDragTest 缺高度用例"
 
 css_seg(){
     [ -f "$CSS" ] || { bad "hud.css 不存在"; return; }
@@ -81,7 +83,7 @@ fi
 
 echo "== E 持久化（位置与尺寸一起落盘、重开保留） =="
 POS=$(rv persist)
-if echo "$POS" | grep -Eq "^[0-9]+([.][0-9]+)?,[0-9]+([.][0-9]+)?,[0-9]+$"; then ok "持久化文件是三段 x,y,rows：$POS"; else bad "持久化文件格式不对：$POS"; fi
+if echo "$POS" | grep -Eq "^[0-9]+([.][0-9]+)?,[0-9]+([.][0-9]+)?,[0-9]+,[0-9]+([.][0-9]+)?$"; then ok "持久化文件是四段 x,y,rows,height：$POS"; else bad "持久化文件格式不对：$POS"; fi
 H5=$(rv height05)
 if [ -n "$H4" ] && [ -n "$H5" ]; then
     PD=$((H5 - H4)); [ "$PD" -lt 0 ] && PD=$((-PD))

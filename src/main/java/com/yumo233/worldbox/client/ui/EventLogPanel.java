@@ -201,6 +201,7 @@ public final class EventLogPanel {
         attached = false;
         dragging = false;
         resizing = false;
+        customHeight = null;
         appliedHeight = Double.NaN;
         lastKey = "";
         generation = -1L;
@@ -879,6 +880,8 @@ public final class EventLogPanel {
 
     /** 自定义行数（>= 3）；{@code null} = 没调过，走 hud.css 的默认高度。 */
     private static Integer customRows;
+    /** 拖动/命令确定下来的高度；和行数一起落盘，重开客户端按它精确还原。 */
+    private static Double customHeight;
     private static boolean resizing;
     private static double resizeStartY;
     private static double resizeStartHeight;
@@ -969,9 +972,14 @@ public final class EventLogPanel {
 
     private static String positionText() {
         if (customPos == null) {
-            return customRows == null ? "none" : "rows=" + customRows;
+            if (customRows == null) {
+                return "none";
+            }
+            return "rows=" + customRows
+                    + (customHeight == null ? "" : " h=" + Math.round(customHeight));
         }
-        return EventLogDrag.format(customPos[0], customPos[1], customRows == null ? 0 : customRows);
+        return EventLogDrag.format(customPos[0], customPos[1],
+                customRows == null ? 0 : customRows, customHeight == null ? 0.0 : customHeight);
     }
 
     /** 视口 GUI 尺寸；拿不到窗口时给个不夹边的大数。 */
@@ -995,6 +1003,7 @@ public final class EventLogPanel {
             stateLoaded = true;
             customPos = loadPosition();
             customRows = loadRows();
+            customHeight = loadHeight();
         }
         applySavedHeight();
         if (customPos == null) {
@@ -1031,13 +1040,6 @@ public final class EventLogPanel {
     }
 
     // ------------------------------------------------------------- Item 372 评论 e5002：高度可拖
-
-    /** 底部 8px 热区的实测行高（正文换行后行高会变，按当前内容量一次）。 */
-    private static double measureRowHeight() {
-        Element row = doc.getElementById("row-0");
-        Element.DOMRect rect = row == null ? null : row.getBoundingClientRect();
-        return rect == null || rect.height <= 0.5 ? MIN_ROW_HEIGHT : rect.height;
-    }
 
     /** 标题 + 内边距 + 底边的固定占位：日志内第一条可用高度的起点。 */
     private static double measureChrome(Element.DOMRect logRect, double padding) {
@@ -1077,7 +1079,8 @@ public final class EventLogPanel {
         if (rect == null || rect.width <= 0.5 || rect.height <= 0.5) {
             return false;
         }
-        resizeRowHeight = measureRowHeight();
+        // 行数 → 高度用固定基准行高（单行 11px）：量当前 row-0 会因换行时高时低，重开后行数对不上。
+        resizeRowHeight = MIN_ROW_HEIGHT;
         resizeChrome = measureChrome(rect, currentPadding());
         // 上限按「面板顶到视口底」算：底边留 60px，面板不会被拖出屏幕。
         resizeAvail = viewport()[1] - rect.y;
@@ -1112,6 +1115,7 @@ public final class EventLogPanel {
                 Math.min(rows, EventLogDrag.maxRows(resizeAvail, resizeRowHeight, resizeChrome)));
         customRows = rows;
         double height = EventLogDrag.heightForRows(rows, resizeRowHeight, resizeChrome);
+        customHeight = height;
         applyHeight(log, height);
         return true;
     }
@@ -1158,11 +1162,15 @@ public final class EventLogPanel {
         if (view[0] <= 0 || view[1] <= 0) {
             return;
         }
-        double rowHeight = measureRowHeight();
+        // 行数与高度的换算统一用基准行高，保证落盘的高度与重开后的换算一致。
+        double rowHeight = MIN_ROW_HEIGHT;
         double chrome = measureChrome(rect, currentPadding());
-        double height = EventLogDrag.snapHeight(EventLogDrag.heightForRows(customRows, rowHeight, chrome),
-                view[1] - rect.y, rowHeight, chrome);
+        double height = customHeight != null
+                ? EventLogDrag.snapHeight(customHeight, view[1] - rect.y, rowHeight, chrome)
+                : EventLogDrag.snapHeight(EventLogDrag.heightForRows(customRows, rowHeight, chrome),
+                        view[1] - rect.y, rowHeight, chrome);
         customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
+        customHeight = height;
         applyHeight(log, height);
     }
 
@@ -1201,7 +1209,7 @@ public final class EventLogPanel {
             return String.format(Locale.ROOT, "logresize miss 行数=%d 框前=%s 存=%s",
                     rows, rectText(before), positionText());
         }
-        double rowHeight = measureRowHeight();
+        double rowHeight = MIN_ROW_HEIGHT;
         double chrome = measureChrome(rect, currentPadding());
         int clamped = Math.max(EventLogDrag.MIN_ROWS,
                 Math.min(rows, EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome)));
@@ -1209,6 +1217,7 @@ public final class EventLogPanel {
         double height = EventLogDrag.snapHeight(EventLogDrag.heightForRows(clamped, rowHeight, chrome),
                 view[1] - rect.y, rowHeight, chrome);
         customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
+        customHeight = height;
         applyHeight(log, height);
         savePosition();
         WorldBoxMod.LOGGER.info("[eventlog-resize] 命令 行数={} 实际={} 高度={}", rows, customRows, height);
@@ -1248,8 +1257,13 @@ public final class EventLogPanel {
         return text == null ? null : EventLogDrag.parseRows(text);
     }
 
+    private static Double loadHeight() {
+        String text = readState();
+        return text == null ? null : EventLogDrag.parseHeight(text);
+    }
+
     private static void savePosition() {
-        if (customPos == null && customRows == null) {
+        if (customPos == null && customRows == null && customHeight == null) {
             return;
         }
         double x;
@@ -1268,7 +1282,8 @@ public final class EventLogPanel {
         try {
             Path file = positionFile();
             Files.createDirectories(file.getParent());
-            Files.writeString(file, EventLogDrag.format(x, y, customRows == null ? 0 : customRows));
+            Files.writeString(file, EventLogDrag.format(x, y, customRows == null ? 0 : customRows,
+                    customHeight == null ? 0.0 : customHeight));
         } catch (IOException | RuntimeException e) {
             // 落盘失败不影响这一次拖动，下次重开回到默认锚点而已。
         }
