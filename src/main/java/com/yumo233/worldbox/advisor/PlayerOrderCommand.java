@@ -46,6 +46,9 @@ public final class PlayerOrderCommand {
     /** 下令的子命令名（{@code /worldbox <edict> 原话}）。 */
     public static final String LITERAL = "edict";
 
+    /** 圈选区域的子命令名（{@code /worldbox area ...}）。 */
+    public static final String AREA = "area";
+
     /** 一条一条办：同时只跑一句，别让两句抢模型那一轮。 */
     private static final ExecutorService ORDERS = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "worldbox-order");

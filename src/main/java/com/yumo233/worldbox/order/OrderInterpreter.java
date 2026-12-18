@@ -147,16 +147,16 @@ public final class OrderInterpreter {
         } catch (RuntimeException e) {
             result = AdvisorTools.Result.fail("计划没记上：" + e.getMessage());
         }
-        List<String> lines = new ArrayList<>();
-        lines.add("plan " + steps.size() + " 步");
         if (result == null || !result.ok()) {
             return new OrderOutcome(OrderOutcome.Status.FAILED,
                     result == null ? "长线计划没记上（后端没回话）。" : result.message(),
                     null, List.of(), List.of(), List.of());
         }
+        List<EmperorCommand> commands = List.of(
+                new EmperorCommand("plan", List.of(Integer.toString(steps.size()))));
         return new OrderOutcome(OrderOutcome.Status.PENDING,
                 "这片地我拆成了 " + steps.size() + " 步慢慢办：" + result.message(),
-                null, List.of(), List.of(), lines);
+                null, List.of(), commands, List.of());
     }
 
     /** 在圈选范围内按网格挑离已有城最远、彼此隔开的 1–2 个落点（纯快照启发式，不含地形高度）。 */
