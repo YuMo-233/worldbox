@@ -96,9 +96,12 @@ if grep -q "background-color: var(--wb-parchment-base);" "$HUD_CSS" \
    && grep -q "background-image: var(--wb-parchment-fiber), var(--wb-parchment-sheen), var(--wb-parchment-edge);" "$HUD_CSS"; then
     ok ".wb-status 纸底走 --wb-parchment-base、纸纹走 --wb-parchment-fiber"
 else bad ".wb-status 没接 --wb-parchment-base / --wb-parchment-fiber"; fi
-if grep -q "url(\"data:image/svg+xml;base64," "$HUD_CSS"; then
-    ok "纸纹是内联 SVG 噪点（无外部资源、无位图）"
-else bad "纸纹不是内联 SVG data-URI（改成了位图或外链）"; fi
+if grep -qE "linear-gradient\(" "$HUD_CSS" \
+   && ! grep -q "url(" "$HUD_CSS" \
+   && ! grep -q "data:image" "$HUD_CSS" \
+   && ! grep -q "radial-gradient" "$HUD_CSS"; then
+    ok "纸纹是 AUI 支持的线性渐变（无 url() / data-URI / radial-gradient）"
+else bad "纸纹不是 AUI 支持的线性渐变（出现 url() / data-URI / radial-gradient 或缺失）"; fi
 if grep "body.wb-era" "$HUD_CSS" | grep -q "#"; then
     bad "阶段规则里出现了字面色值（配色须取 --wb-color-*）"
 else ok "阶段规则无字面色值，全部走 --wb-color-* token"; fi
@@ -112,7 +115,7 @@ chip_field() {
     done
     echo ""
 }
-for pair in ".wb-chip:常规 chip:chip" "#chip-phase:阶段 chip:phase" "#chip-countdown:倒计时 chip:cd"; do
+for pair in ".wb-chip:常规 chip:chip" "#chip-phase:阶段 chip:phase" "#chip-countdown:倒计时 chip:countdown"; do
     sel=${pair%%:*}; rest=${pair#*:}; label=${rest%%:*}; key=${rest#*:}
     check_contrast "chip 文字/底（$label）" "$(chip_field "${key}_fg")" "$(chip_field "${key}_bg")"
 done
@@ -143,7 +146,7 @@ for n in 1 2 3 4; do
         bad "era$n 没读到 --wb-parchment-base 计算值"
     fi
 done
-if grep -a "^era[1-4].base=" "$RESULT" | sort -t= -k2 | uniq -d | grep -q .; then
+if grep -a "^era[1-4].base=" "$RESULT" | cut -d= -f2- | sort | uniq -d | grep -q .; then
     bad "两个阶段的 --wb-parchment-base 计算值相同（换肤没生效）"
 else
     ok "四阶段 --wb-parchment-base 计算值互不相同"
@@ -162,15 +165,17 @@ def band(path):
     xl0 = max(1, round(w * 2 / 854)); xl1 = max(xl0 + 2, round(w * 60 / 854))
     xr0 = min(w - 3, round(w * 794 / 854)); xr1 = min(w - 1, round(w * 852 / 854))
     def at(x, y): return px[y * w + x]
-    tot = [0, 0, 0]; n = 0; l = [0, 0, 0]; nl = 0
+    tot = [0, 0, 0]; n = 0; l = [0, 0, 0]; nl = 0; r = [0, 0, 0]; nr = 0
     for y in range(y0, y1):
         for x in range(xl0, xl1):
             c = at(x, y); tot[0] += c[0]; tot[1] += c[1]; tot[2] += c[2]; n += 1
             l[0] += c[0]; l[1] += c[1]; l[2] += c[2]; nl += 1
         for x in range(xr0, xr1):
             c = at(x, y); tot[0] += c[0]; tot[1] += c[1]; tot[2] += c[2]; n += 1
+            r[0] += c[0]; r[1] += c[1]; r[2] += c[2]; nr += 1
     mean = (tot[0] / n, tot[1] / n, tot[2] / n)
     mean_l = (l[0] / nl, l[1] / nl, l[2] / nl)
+    mean_r = (r[0] / nr, r[1] / nr, r[2] / nr)
     sig = []
     for x in range(xl0, xl1):
         sig.append(sum(at(x, y)[0] for y in range(y0, y1)) / (y1 - y0))
@@ -186,7 +191,7 @@ def band(path):
         acs.append(num / var if var > 0 else 0.0)
     peak = max((abs(a) for a in acs), default=0.0)
     tex = sum(abs(v) for v in d) / len(d)
-    return w, h, mean, mean_l, tex, peak
+    return w, h, mean, mean_l, mean_r, tex, peak
 
 res = {}
 for n in (1, 2, 3, 4):
@@ -196,14 +201,13 @@ for n in (1, 2, 3, 4):
         print('FAIL era%d 像素分析失败：%s' % (n, e))
         sys.exit(3)
 # 边条左右同色（确认采样没打到居中 chip）
-for a in (1, 2):
-    for b in (3, 4):
-        A = res[a][3]; B = res[b][3]
-        df = max(abs(A[i] - B[i]) for i in range(3))
-        if df < 25:
-            print('PASS 边条采样干净：era%d 与 era%d 左右边条同色（最大通道差 %.1f < 25）' % (a, b, df))
-        else:
-            print('FAIL 边条采样不干净：era%d 与 era%d 左右边条最大通道差 %.1f ≥ 25（可能打到居中 chip）' % (a, b, df))
+for n in (1, 2, 3, 4):
+    A = res[n][3]; B = res[n][4]
+    df = max(abs(A[i] - B[i]) for i in range(3))
+    if df < 25:
+        print('PASS 边条采样干净：era%d 左右边条同色（最大通道差 %.1f < 25）' % (n, df))
+    else:
+        print('FAIL 边条采样不干净：era%d 左右边条最大通道差 %.1f ≥ 25（可能打到居中 chip）' % (n, df))
 for a in (1, 2, 3):
     for b in range(a + 1, 5):
         A = res[a][2]; B = res[b][2]
@@ -218,7 +222,7 @@ if ','.join(str(x) for x in order) == '4,1,3,2':
 else:
     print('FAIL 实测亮度排序 %s 与 token 排序 4,1,3,2 不一致' % ','.join(str(x) for x in order))
 for n in (1, 2, 3, 4):
-    w, h, mean, mean_l, tex, peak = res[n]
+    w, h, mean, mean_l, mean_r, tex, peak = res[n]
     if tex >= 0.30:
         print('PASS era%d 纸纹有起伏（去趋势起伏均值 %.2f ≥ 0.30，非平涂）' % (n, tex))
     else:
@@ -232,6 +236,7 @@ PY
 if [ -z "$PYOUT" ]; then
     bad "像素分析脚本没出结果"
 else
+    echo "$PYOUT"
     NP=$(printf "%s\n" "$PYOUT" | grep -c "^PASS ")
     NFL=$(printf "%s\n" "$PYOUT" | grep -c "^FAIL ")
     PASS_N=$((PASS_N + NP))
