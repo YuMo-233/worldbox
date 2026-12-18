@@ -297,8 +297,16 @@ class VoxelFarTest {
             assertEquals(VoxelBaseColors.WATER, ocean.colors[i], "海面颜色该是原版水色");
             assertTrue(ocean.cellHashes[i] < 0.0f, "海面不该被接缝啃掉");
         }
-        // 环够大：比 1024 盘的对角线（1448）和远裁剪面（2150）都宽得多
-        assertTrue(OceanPlane.EXTENT * 2.0f > 4096.0f, "海面半边长 " + OceanPlane.EXTENT + " 太窄了");
+        // 环的外沿正好是世界域：边长 = 2 × 棋盘（1024 → 2048），不再铺到 ±4096
+        float oceanMinX = Float.MAX_VALUE;
+        float oceanMaxX = -Float.MAX_VALUE;
+        for (int i = 0; i < ocean.vertexCount(); i++) {
+            oceanMinX = Math.min(oceanMinX, ocean.positions[i * 3]);
+            oceanMaxX = Math.max(oceanMaxX, ocean.positions[i * 3]);
+        }
+        assertEquals(-512.0f, oceanMinX, 1.0e-6f, "世界域下界该是 center - size = -512");
+        assertEquals(1536.0f, oceanMaxX, 1.0e-6f, "世界域上界该是 center + size = 1536");
+        assertEquals(2048.0f, oceanMaxX - oceanMinX, 1.0e-6f, "海洋边长该是棋盘边长的 2 倍");
         // 棋盘内湖面还是低 0.125，和海面差 0.375 格，不会闪
         assertEquals(0.125f, VoxelTerrainMap.WATER_DROP, 1.0e-6f);
         assertTrue(Math.abs(OceanPlane.DROP - VoxelTerrainMap.WATER_DROP) > 0.05f, "海面和湖面不能同高");

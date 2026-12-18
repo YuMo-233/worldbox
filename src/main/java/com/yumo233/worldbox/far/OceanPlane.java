@@ -1,10 +1,16 @@
 package com.yumo233.worldbox.far;
 
+import com.yumo233.worldbox.sandbox.SandboxParams;
+
 /**
  * 盘外是海：棋盘外围一圈<b>回字形</b>（外框减去棋盘那块洞）的海面，取代原来的黑虚空。
  *
- * <p>几何直接建在<b>世界坐标</b>上：外框 {@code [-EXTENT, size + EXTENT]} × {@code [-EXTENT, size + EXTENT]}，
+ * <p>几何直接建在<b>世界坐标</b>上：外框就是<b>世界域</b>
+ * {@code [center - size, center + size]} × {@code [center - size, center + size]}
+ * （center = boardSize / 2，边长 2 × boardSize，中心与棋盘中心重合，每边比棋盘多出 boardSize / 2 格），
  * 中间把棋盘 {@code [0, size] × [0, size]} 挖空，正好四个四边形（北条、南条、西条、东条）。
+ * 边界数字的唯一来源是 {@link SandboxParams#worldMinBlock(int)} 与
+ * {@link SandboxParams#worldMaxBlock(int)}；世界域之外留空（不铺海），接 Item 425 的水幕瀑布。
  * 建好之后再也不动，也不做任何每帧平移——棋盘是固定的世界范围，海永远在棋盘外面，
  * 既不铺到棋盘底下（棋盘底下的蓝色就是从这里来的），相机飞到哪儿都在棋盘周围。
  *
@@ -19,11 +25,6 @@ public final class OceanPlane {
     /** 海面比 seaLevel 低多少格。 */
     public static final float DROP = 0.5f;
 
-    /**
-     * 海环绕棋盘多宽（格）。4096+ 的量级够把 2150 格的远裁剪面整个盖住，
-     * 任何机位、任何 fov 下海的边都落在远裁剪面之外。
-     */
-    public static final float EXTENT = 4096.0f;
 
     private OceanPlane() {
     }
@@ -43,8 +44,8 @@ public final class OceanPlane {
      */
     public static FarGeometry build(int seaLevel, int boardSize) {
         float y = height(seaLevel);
-        float lo = -EXTENT;
-        float hi = boardSize + EXTENT;
+        float lo = SandboxParams.worldMinBlock(boardSize);
+        float hi = SandboxParams.worldMaxBlock(boardSize);
         // 四条边互不相交：南北两条横跨整个外框、东西两条只填棋盘两侧那段。
         // 顺序：北（z: lo..0）、南（z: size..hi）、西（x: lo..0, z: 0..size）、东（x: size..hi, z: 0..size）。
         float[][] faces = {
