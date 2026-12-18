@@ -108,6 +108,8 @@ srv '/worldbox sim speed 0'
 sleep 6
 shot_valid warmup.png
 cli '/worldbox view force overview' >/dev/null
+# Item 409：旧场景默认假设面板摊开；显式钉住，断言不放宽。
+cli '/worldbox view godpin on' >/dev/null
 for _ in $(seq 1 30); do
     client_log | grep -aq '操控 视角段=OVERVIEW' && break
     cli '/worldbox view info' >/dev/null

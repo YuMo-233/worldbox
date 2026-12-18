@@ -35,6 +35,8 @@
             <div id="god-cat-civ" class="wb-god-cat"><translation>worldbox.god.group.civ</translation></div>
             <div id="god-cat-disaster" class="wb-god-cat"><translation>worldbox.god.group.disaster</translation></div>
             <div id="god-cat-view" class="wb-god-cat"><translation>worldbox.god.group.view</translation></div>
+            <!-- Item 409：固定钮。文字在「钉住 / 已钉」之间切换（不只靠颜色），键盘聚焦时加 2px 焦点环。 -->
+            <div id="god-pin" class="wb-god-cat wb-god-pin"><translation>worldbox.god.pin.off</translation></div>
         </div>
         <!-- 能力行（Item 386）：当前分类的能力格 + 两个工具钮（设置 / 折叠）横排一行。
              面板因此只有「控制行 + 能力行」两行高，是扁长方形，不再竖着摞高挡世界。 -->
@@ -123,5 +125,11 @@
     <!-- 悬停名（俯瞰段 / 详情面板）：鼠标压在那个能力格上时显示它的名字。
          position:fixed + Java 每 tick 写 left/top，不吃鼠标事件。 -->
     <div id="god-tip" class="wb-god-tip wb-hidden">-</div>
+    <!-- Item 409：底部收纳条。收起时只露这一条（128×24，贴底居中），悬停或底部感应区触发面板弹出；
+         位置由 GodPanel 每帧写 left/bottom，pointer-events:none（命中由 Java 逻辑算，不抢原版鼠标）。 -->
+    <div id="god-strip" class="wb-god-strip wb-hidden">
+        <span class="wb-god-strip-grip">▴</span>
+        <span class="wb-god-strip-label"><translation>worldbox.god.strip.label</translation></span>
+    </div>
 </body>
 </html>

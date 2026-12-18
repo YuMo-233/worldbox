@@ -4,21 +4,30 @@ PR：[#90](https://github.com/YuMo-233/worldbox/pull/90)。设计事实底座见
 
 ## 结论
 
-沙盘里**有上帝权限就常驻显示**一块 HUD 面板（**原版快捷栏那条底带**：底部居中、撞上 LLM 聊天面板就顺移），
+沙盘里有上帝权限时，俯瞰段的 HUD 面板**默认收在底部，只露一条小条**；悬停或快速向下接近小条时展开，也可以固定展开。展开后沿用**原版快捷栏那条底带**的落位（底部居中、撞上 LLM 聊天面板就顺移），
 把本仓已有 / 已合并的能力摆到鼠标底下：
-捏地形、放移民建城、给城下令、三灾、旁观视角。**没权限时整份文档拆掉**，不画占位空面板。
+捏地形、放移民建城、给城下令、三灾、旁观视角。没权限时只留显示设置栏，不显示上帝能力和收纳条。
 
 面板只是入口：每个按钮最终都落到**同一个已有服务**上，权限判定仍在
 `GodAccess.allowed`（卡开＝房主、卡关＝op≥2）那一条上看，面板绕不过去。
 
 ## 面板的显隐判定写在哪一行
 
-`src/main/java/com/yumo233/worldbox/client/ui/GodPanel.java`，`tick()` 第 96–100 行：
+`src/main/java/com/yumo233/worldbox/client/ui/GodPanel.java`，`tick()` 把文档显隐和上帝能力权限分开判：
 
 ```java
-SimSnapshot snapshot = SimClientState.snapshot();
-// ── 主人定的口径：有上帝权限就常驻显示，没权限就不显示（不画占位空面板）──
-if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
+SimSnapshot snapshot = minecraft.level == null || !SandboxDimension.isSandbox(minecraft.level)
+        ? null : SimClientState.snapshot();
+boolean visible = snapshot != null && snapshot.hud();
+godActions = visible && snapshot.godAllowed();
+```
+
+`visible` 为假时拆掉文档；`godActions` 为假时不进入上帝能力段，也不启用停靠。
+
+```java
+if (!visible) {
+    NAME_BAR.clear();
+    probeTicks = 0;
     detach();
     return;
 }
@@ -111,7 +120,7 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 - 位置：**原版快捷栏那条底带**（底部居中、贴底 2px），落点由 `GodPanelLayout.place()` 每 tick 按
   「视口 + yumoai 聊天面板真矩形」算，见下节；俯瞰段详情面板宽 196px，根矩形高 34px
   （能力格与工具钮同一行 28px + 上下内边距 4px + 边框 2px，占 240 逻辑高的约 14%）；
-- 分类：**一行 4 个 tab**（高 24px），`#god-cats` 绝对定位在面板上方，留 2px 缝，不计入根矩形高度；
+- 分类：**一行 4 个 tab + 固定钮 `#god-pin`**（高 24px，控件间距 2px），`#god-cats` 绝对定位在面板上方，留 2px 缝，不计入根矩形高度；
 - 能力：一行最多 4 格（40×18，间隔 4px），12 个能力分 4 类翻；
 - 回话：详情面板的回话行在分类条上方（`.wb-god-detail .wb-god-msg` 的 `margin-bottom: 29px`），
   成功灰字、失败红字 —— 沙盘里原版聊天层被 `SandboxHud` 关掉了，
@@ -120,6 +129,14 @@ if (snapshot == null || !snapshot.hud() || !snapshot.godAllowed()) {
 按钮上写文字标签而不是图标：报告 §6.1 说原版是手绘像素 sprite，我们这批能力没有对应图标资产，
 现造图标不在本块范围内；9px 短标签（抬高 / 降低 / 铲平 / 撤销 / 建城 / 扩张 / 进攻 /
 放火 / 瘟疫 / 地震 / 旁观 / 落地）在 40×18 里读得清、点得中。
+
+### 底部收纳条与固定
+
+- `GodPanel.frame()` 只在有上帝能力且使用完整面板时启用停靠，背包旁的详情面板不参与。收起时面板本体移出视口，只露 **128×24** 的 `#god-strip`。
+- 指针进入底部 **72px** 感应区即展开；在 **144px** 的预测走廊内快速向下接近小条，也可提前展开。移开后收回，除非面板已固定或固定钮仍有键盘焦点。
+- 点「钉住」固定，点「已钉」解除。未打开其他界面时，`P` 展开并聚焦固定钮，再按一次移除焦点；焦点在钮上时用 `Enter` / 小键盘 `Enter` / 空格切换固定。
+- 展开 90ms、收回 80ms，ease-out 不回弹。启动时设 `WORLDBOX_REDUCE_MOTION=1` 或 JVM 参数 `-Dworldbox.reduceMotion=true` 可关闭停靠动效，直接切换状态。
+- 调试走 `/worldbox view`：`godpin on|off` 固定或解除，`godmotion on|off` 开关动效，`goddock` 读停靠状态，`godfocus` / `godfocusact` 对应焦点切换 / 激活。
 
 ## 落位：快捷栏底带 × 不压 LLM 聊天面板（两条硬约束怎么同时成立）
 
@@ -171,7 +188,7 @@ G514c 就断这一行里**同时有「=地形」「=抬高」且没有「=Terrai
 
 主人第三条口径：**3D（近景）下只画一条 9 格快捷栏**（原版快捷栏那条底带），内容是「最近用过的 9 种」，
 新用挤旧；**数字键 1~9 只选中，左键点同一格才执行**；一次没用过时按**世界种子确定性初填**；
-顺序**进存档**。沙盒俯瞰段照旧画完整面板（分类 + 全部按钮）—— 顺手修掉了旧口径里那个真陷阱：
+顺序**进存档**。沙盒俯瞰段从底部收纳条展开完整面板（分类 + 全部按钮）。按视角段切画法修掉了旧口径里那个真陷阱：
 以前**没有任何按视角段的绘制门控**，3D 下面板看得见却点不到（输入层只认俯瞰段）。
 
 ### 画在哪 / 按在哪（三处接线）
@@ -310,7 +327,7 @@ job `game-test` **pass**（8 m 23 s），两档都是 `All 114 required tests pa
 ### 三、云端画面（visual.yml，run 48674379852，**success**，5 m 51 s）
 
 场景 `worldbox/god-panel`，判据 `worldbox/god-panel-gate.sh`，
-prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`，`-f lang=zh_cn`。
+prep `worldbox/prep-two-player.sh`，scaffold 钉 `visual-v4`，`-f lang=zh_cn`。复现完整面板的读数时，场景切到俯瞰后用 `/worldbox view godpin on` 保持面板展开。
 **判据 24 条全 PASS / 0 FAIL / 0 SKIP**（原文见 artifact 的 `god-panel-gate-assertions.txt`）。
 
 为什么要专用服务端：单机单人机的房主**永远**有 op（`IntegratedServer` 的 owner 判定），
