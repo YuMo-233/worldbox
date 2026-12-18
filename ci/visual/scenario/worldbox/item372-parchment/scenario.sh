@@ -38,7 +38,10 @@ last_line() { log_lines "$1" | tail -1; }
 srv_rep() { vb_server_cmd "$1" 2>/dev/null || true; }
 srv()    { vb_server_cmd "$1" 2>/dev/null || true; }
 
-body_class() { python3 "$AUI_PY" attrs body | grep "^class=" | head -1; }
+# 只有状态页的 body 挂 wb-era-N；panel/selection/eventlog 等文档的 body 是空类。
+# 裸 "body" 会命中 Target.list 里第一个活动文档、读错，用阶段类列表把选择器钉死到状态页 body。
+ERA_SEL="body.wb-era-1,body.wb-era-2,body.wb-era-3,body.wb-era-4"
+body_class() { python3 "$AUI_PY" attrs "$ERA_SEL" | grep "^class=" | head -1; }
 # 客户端把服务端快照落到 body class 有秒级延迟：轮询等到 wb-era-$1 再返回 0。
 wait_era() {
   local want="$1" sec="${2:-40}" waited=0
@@ -65,23 +68,35 @@ srv '/execute in worldbox:sandbox run weather clear'
 
 # 单阶段：清场 -> 建王国 -> 落一座城 -> 等客户端挂 wb-era-N -> 读数 + 拍图。
 era_of() {
-  local era="$1" pop="$2" x z polity rep ok
+  local era="$1" pop="$2" x z polity ok
   srv '/worldbox setup start' >/dev/null
   srv '/worldbox sim speed 0'
   sleep 3
-  rep=$(srv_rep '/worldbox sim polity new 造景国')
-  polity=$(printf "%s" "$rep" | sed -n "s/.*王国[^0-9]*\([0-9][0-9]*\).*/\1/p")
+  # 王国号只写进客户端日志，HTTP 回执不含，按日志末行解析；空局后首个新建王国=2。
+  srv '/worldbox sim polity new 造景国' >/dev/null
+  sleep 1
+  polity=$(last_line 'sim polity new' | sed -n "s/.*王国[^0-9]*\([0-9][0-9]*\).*/\1/p")
   if [ -z "$polity" ]; then
-    note "【警】王国号解析失败（回执：${rep}），兜底=2"; polity=2
+    note "【警】王国号日志解析失败，兜底=2"; polity=2
   fi
+  # 建城成功文案只写进客户端日志，HTTP 回执不含；按日志「建城成功」行数增量判，
+  # 避免把上一阶段/上一轮落点的旧成功行当成新信号。
+  base_ok=$(log_lines '建城成功' | grep -ac . || true)
   ok=0
   for pair in "512 512" "384 384" "640 640" "256 256" "768 256" "256 768" "768 768" \
               "512 256" "512 768" "256 512" "768 512" "128 128" "896 128" "128 896" "896 896" \
               "320 320" "704 704" "320 704" "704 320" "448 448"; do
     x="${pair% *}"; z="${pair#* }"
-    rep=$(srv "/worldbox sim city found $x $z $polity $pop")
-    if printf "%s" "$rep" | grep -qF '建城成功'; then
-      ok=1; note "era$era 落点 ($x,$z) 人口=$pop 王国=$polity：成功"; break
+    srv "/worldbox sim city found $x $z $polity $pop" >/dev/null
+    ok=0
+    for _ in 1 2 3; do
+      now_ok=$(log_lines '建城成功' | grep -ac . || true)
+      if [ "${now_ok:-0}" -gt "$base_ok" ]; then ok=1; break; fi
+      sleep 1
+    done
+    if [ "$ok" = 1 ]; then
+      base_ok=$((base_ok + 1))
+      note "era$era 落点 ($x,$z) 人口=$pop 王国=$polity：成功"; break
     fi
     note "era$era 落点 ($x,$z) 被拒（地形/间距），换下一个"
   done
@@ -89,7 +104,11 @@ era_of() {
   wait_era "$era" 40 || note "【警】era$era 等到超时，仍拍图"
   sleep 1
   era_class=$(body_class)
-  era_base=$(python3 "$AUI_PY" css body | tr ";{}" "\n\n\n" | sed -n "s/^ *--wb-parchment-base *: *//p" | head -1)
+  era_base=$(python3 "$AUI_PY" css "$ERA_SEL" 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *--wb-parchment-base *: *//p" | head -1)
+  # 自定义属性未必出现在 cssText，退一步读 .wb-status 的计算背景色（即 --wb-parchment-base 解析值）。
+  if [ -z "$era_base" ]; then
+    era_base=$(python3 "$AUI_PY" css .wb-status 2>/dev/null | tr ";{}" "\n\n\n" | sed -n "s/^ *background-color *: *//p" | head -1)
+  fi
   era_box=$(python3 "$AUI_PY" borderbox .wb-status 2>/dev/null)
   note "era$era.polity=$polity"
   note "era$era.city=$x,$z,$pop"
