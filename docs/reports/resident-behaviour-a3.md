@@ -99,7 +99,7 @@ IDLE 微动不走寻路：`setSimDestination` 收到空路径时按两点直线�
 | 饿了 | 每个居民自己的计时器 `hungerTicks` ≥ 1200 tick |
 | 有工作 | `duty != CITIZEN` |
 | 城里有空位 | 所属城 `sim.city(cityId) != null` |
-| 附近有威胁 | 12 格内有 Monster 或别城居民 |
+| 附近有威胁 | 12 格内有敌对生物（`Enemy`，含凋零）、末影龙或别城居民 |
 
 家点 / 工作点 / 食物点原先 sim 里没有，新增 `ResidentAnchors`：按城中心 + 确定性偏移算出来，
 不引入任何经济或新玩法，重放同种子得到同一套锚点。
