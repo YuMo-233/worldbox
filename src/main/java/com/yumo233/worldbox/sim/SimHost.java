@@ -2,6 +2,7 @@ package com.yumo233.worldbox.sim;
 
 import com.yumo233.worldbox.sim.internal.SandboxSim;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -852,13 +853,41 @@ public final class SimHost {
      */
     private static final class LevelHazardProbe implements SimWorldProbe {
         private final ServerLevel level;
+        private final Map<Long, SimHazardRules.Kind> hazardCache = new HashMap<>();
+        private final Map<Long, Integer> surfaceCache = new HashMap<>();
+        private long cachedTick = Long.MIN_VALUE;
 
         LevelHazardProbe(ServerLevel level) {
             this.level = level;
         }
 
+        private static long columnKey(int x, int z) {
+            return ((long) x << 32) ^ (z & 0xffffffffL);
+        }
+
+        /** 同一游戏刻里所有寻路 / 日结共用一份探测结果，避免 512/1024 GameTest 被逐格扫方块拖超时。 */
+        private void beginTick() {
+            long now = this.level.getGameTime();
+            if (now != this.cachedTick) {
+                this.cachedTick = now;
+                this.hazardCache.clear();
+                this.surfaceCache.clear();
+            }
+        }
+
         @Override
         public SimHazardRules.Kind hazardAt(int blockX, int blockZ) {
+            this.beginTick();
+            long key = columnKey(blockX, blockZ);
+            SimHazardRules.Kind cached = this.hazardCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            if (!this.level.hasChunk(blockX >> 4, blockZ >> 4)) {
+                // 未加载区块不能在这里同步读——会卡死服务器主线程；当作无危害，等人走进已加载区再算。
+                this.hazardCache.put(key, SimHazardRules.Kind.SAFE);
+                return SimHazardRules.Kind.SAFE;
+            }
             int top = this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ);
             // 只扫地表附近几格：够判岩浆 / 火 / 深水，又别让寻路每次探测拖死主线程。
             int from = Math.min(this.level.getMaxBuildHeight() - 1, top + 2);
@@ -868,6 +897,7 @@ public final class SimHost {
             for (int y = from; y >= to; y--) {
                 BlockState state = this.level.getBlockState(new BlockPos(blockX, y, blockZ));
                 if (state.is(Blocks.LAVA)) {
+                    this.hazardCache.put(key, SimHazardRules.Kind.LAVA);
                     return SimHazardRules.Kind.LAVA;
                 }
                 if (state.is(Blocks.FIRE) || state.is(Blocks.SOUL_FIRE)) {
@@ -877,17 +907,33 @@ public final class SimHost {
                 }
             }
             if (fire) {
+                this.hazardCache.put(key, SimHazardRules.Kind.FIRE);
                 return SimHazardRules.Kind.FIRE;
             }
             if (water >= 2) {
+                this.hazardCache.put(key, SimHazardRules.Kind.WATER);
                 return SimHazardRules.Kind.WATER;
             }
+            this.hazardCache.put(key, SimHazardRules.Kind.SAFE);
             return SimHazardRules.Kind.SAFE;
         }
 
         @Override
         public int surfaceY(int blockX, int blockZ) {
-            return this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ) - 1;
+            this.beginTick();
+            long key = columnKey(blockX, blockZ);
+            Integer cached = this.surfaceCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            if (!this.level.hasChunk(blockX >> 4, blockZ >> 4)) {
+                // 未加载区块返回 0，和正常地表形成落差，寻路不会往未加载区钻。
+                this.surfaceCache.put(key, 0);
+                return 0;
+            }
+            int y = this.level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, blockX, blockZ) - 1;
+            this.surfaceCache.put(key, y);
+            return y;
         }
     }
 }
