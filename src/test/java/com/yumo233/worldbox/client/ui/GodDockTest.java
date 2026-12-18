@@ -90,7 +90,7 @@ class GodDockTest {
         // 斜着横穿，水平分量压过垂直分量
         assertFalse(GodDock.predictsApproach(px, py, 900.0, 300.0, strip, VH));
         // 太慢：到小条超过 350ms
-        assertFalse(GodDock.predictsApproach(px, py, 0.0, 190.0, strip, VH));
+        assertFalse(GodDock.predictsApproach(px, strip.y() - 80.0, 0.0, 190.0, strip, VH));
         // 走廊外
         assertFalse(GodDock.predictsApproach(strip.x() - GodDock.APPROACH_LANE_PAD - 30.0,
                 py, 0.0, 600.0, strip, VH));
