@@ -71,13 +71,26 @@ class AtomicSaveTest {
     void crcMismatchIsDetected(@TempDir Path dir) throws IOException {
         Path file = dir.resolve("worldbox_sim.state");
         AtomicSave.write(file, ONE);
+        AtomicSave.write(file, TWO);
         byte[] tampered = Files.readAllBytes(file);
         tampered[tampered.length - 1] ^= 0x7F;
         Files.write(file, tampered);
 
         AtomicSave.Read read = AtomicSave.readChecked(file);
         assertTrue(read.rolledBack(), "CRC 对不上必须判成坏档");
-        assertArrayEquals(ONE, read.data());
+        assertArrayEquals(ONE, read.data(), "改坏的必须是主档，回滚拿到上一份好档");
+    }
+
+    @Test
+    void crcMismatchWithNoBackupIsAnHonestError(@TempDir Path dir) throws IOException {
+        Path file = dir.resolve("worldbox_sim.state");
+        AtomicSave.write(file, ONE);
+        byte[] tampered = Files.readAllBytes(file);
+        tampered[tampered.length - 1] ^= 0x7F;
+        Files.write(file, tampered);
+
+        assertThrows(IOException.class, () -> AtomicSave.readChecked(file),
+                "没有可回滚的备份时必须抛错，不能假装读到了");
     }
 
     @Test
