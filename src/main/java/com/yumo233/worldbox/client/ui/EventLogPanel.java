@@ -83,6 +83,11 @@ public final class EventLogPanel {
     private static final double MIN_ROW_HEIGHT = 11.0;
     /** 日志框底到内容底的内缩：border 1px + padding-bottom 3px（hud.css）。 */
     private static final double BOTTOM_INSET = 4.0;
+    /**
+     * 事件日志顶部固定占位（上内边距 + 标题行盒 + 底边内缩）：CSS 里固定、不随面板高度变化，
+     * 行数与高度的换算统一用它，避免重启后按当前布局重算导致存的高度对不上。会话内实测 25.9px。
+     */
+    private static final double RESIZE_CHROME = 25.9;
     /** 左上信息面板的页面路径（selection.html 的根 {@code #panel}）。 */
     private static final String SELECTION_PATH = "worldbox/hud/selection.html";
     /** 上一 tick 实际写入的 padding-top / 可见行数，用来避免每帧写 DOM。 */
@@ -887,7 +892,7 @@ public final class EventLogPanel {
     private static double resizeStartY;
     private static double resizeStartHeight;
     private static double resizeRowHeight = MIN_ROW_HEIGHT;
-    private static double resizeChrome = DEFAULT_PADDING_TOP + BOTTOM_INSET + MIN_ROW_HEIGHT;
+    private static double resizeChrome = RESIZE_CHROME;
     private static double resizeAvail = Double.MAX_VALUE;
     /** 上一次写进 inline style 的面板高度；值没变就不重复写。 */
     private static double appliedHeight = Double.NaN;
@@ -1042,25 +1047,6 @@ public final class EventLogPanel {
 
     // ------------------------------------------------------------- Item 372 评论 e5002：高度可拖
 
-    /** 标题 + 内边距 + 底边的固定占位：日志内第一条可用高度的起点。 */
-    private static double measureChrome(Element.DOMRect logRect, double padding) {
-        Element title = doc.getElementById("log-title");
-        Element.DOMRect titleRect = title == null ? null : title.getBoundingClientRect();
-        double header = titleRect == null ? MIN_ROW_HEIGHT : Math.max(titleRect.height, 0);
-        Element first = doc.getElementById("row-0");
-        if (first != null) {
-            Element.DOMRect firstRect = first.getBoundingClientRect();
-            if (firstRect.height > 0.5 && firstRect.y > 0) {
-                header = Math.max(header, firstRect.y - logRect.y - padding);
-            }
-        }
-        return padding + BOTTOM_INSET + header;
-    }
-
-    private static double currentPadding() {
-        return Double.isNaN(appliedPaddingTop) ? DEFAULT_PADDING_TOP : appliedPaddingTop;
-    }
-
     /** 按住底部 8px 热区（GUI 坐标）开始拖高度：命中就开始，行数取整、夹边。 */
     public static boolean beginResize(double guiX, double guiY) {
         if (doc == null || !doc.isActive()) {
@@ -1082,7 +1068,6 @@ public final class EventLogPanel {
         }
         // 行数 → 高度用固定基准行高（单行 11px）：量当前 row-0 会因换行时高时低，重开后行数对不上。
         resizeRowHeight = MIN_ROW_HEIGHT;
-        resizeChrome = measureChrome(rect, currentPadding());
         // 上限按「面板顶到视口底」算：底边留 60px，面板不会被拖出屏幕。
         resizeAvail = viewport()[1] - rect.y;
         resizeStartY = guiY;
@@ -1171,7 +1156,7 @@ public final class EventLogPanel {
         }
         // 行数与高度的换算统一用基准行高，保证落盘的高度与重开后的换算一致。
         double rowHeight = MIN_ROW_HEIGHT;
-        double chrome = measureChrome(rect, currentPadding());
+        double chrome = RESIZE_CHROME;
         double height = customHeight != null
                 ? EventLogDrag.snapHeight(customHeight, view[1] - rect.y, rowHeight, chrome)
                 : EventLogDrag.snapHeight(EventLogDrag.heightForRows(customRows, rowHeight, chrome),
@@ -1179,6 +1164,8 @@ public final class EventLogPanel {
         customRows = EventLogDrag.rowsForHeight(height, rowHeight, chrome);
         customHeight = height;
         applyHeight(log, height);
+        diag("applySavedHeight rows=" + customRows + " savedH=" + customHeight
+                + " chrome=" + chrome + " avail=" + (view[1] - rect.y) + " -> " + height);
     }
 
     /** 云端脚本 / 探针：按下底部热区 → 4 步移动 → 松手落盘，返回一行读数。 */
@@ -1217,7 +1204,7 @@ public final class EventLogPanel {
                     rows, rectText(before), positionText());
         }
         double rowHeight = MIN_ROW_HEIGHT;
-        double chrome = measureChrome(rect, currentPadding());
+        double chrome = RESIZE_CHROME;
         int clamped = Math.max(EventLogDrag.MIN_ROWS,
                 Math.min(rows, EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome)));
         double diagMaxRows = EventLogDrag.maxRows(view[1] - rect.y, rowHeight, chrome);
