@@ -50,11 +50,11 @@ class GodDockTest {
     @Test
     void hoverInsideHotZoneOpensButAboveItDoesNot() {
         GodPanelLayout.Box strip = GodDock.stripBox(PLACED, VW, VH);
-        assertTrue(GodDock.inHotZone(strip.centerX(), strip.centerY(), strip, VH));
+        assertTrue(GodDock.inHotZone(strip.centerX(), strip.y() + strip.h() / 2.0, strip, VH));
         assertTrue(GodDock.inHotZone(strip.centerX(), VH - GodDock.HOT_ZONE_HEIGHT, strip, VH));
         assertFalse(GodDock.inHotZone(strip.centerX(), VH - GodDock.HOT_ZONE_HEIGHT - 1.0, strip, VH));
         assertFalse(GodDock.inHotZone(strip.x() - GodDock.HOT_ZONE_SIDE_PAD - 1.0,
-                strip.centerY(), strip, VH));
+                strip.y() + strip.h() / 2.0, strip, VH));
     }
 
     @Test
