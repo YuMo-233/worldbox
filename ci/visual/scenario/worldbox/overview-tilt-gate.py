@@ -10,8 +10,8 @@ import numpy as np
 from PIL import Image
 
 # ---- 写死的判据阈值：默认倾角 vs 倾角 0 必须「明显不同」----
-MIN_MEAN_ABS = 5.0        # 全图平均绝对差（0-255）
-MIN_CHANGED_FRAC = 0.15   # 变化像素占比（任一通道 |diff| > 12）
+MIN_MEAN_ABS = 25.0       # 全图平均绝对差（0-255）
+MIN_CHANGED_FRAC = 0.35   # 变化像素占比（任一通道 |diff| > 12）
 
 
 def load_rgb(p: Path) -> np.ndarray:
@@ -71,8 +71,9 @@ def main() -> int:
           "读数含 像素档位 近段(NEAR) 行")
     check("默认倾角生效（俯仰 75 / 偏航 170）", "俯仰75° 偏航170°" in readings,
           "机位读数含 俯仰75° 偏航170°")
-    check("热重载生效（俯仰 90 / 偏航 180）", "俯仰90° 偏航180°" in readings,
-          "热重载后机位读数含 俯仰90° 偏航180°")
+    check("热重载生效（俯仰 90 / 偏航 180）",
+          "俯仰90°" in readings and ("偏航180°" in readings or "偏航-180°" in readings),
+          "热重载后机位读数含 俯仰90° 与 偏航180°（或 -180°）")
 
     diff = np.abs(d - z)
     mean_abs = float(diff.mean())
