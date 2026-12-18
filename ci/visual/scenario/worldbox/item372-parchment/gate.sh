@@ -243,8 +243,8 @@ def profiles(path):
     rowp = [sum(lum(at(x, y)) for x in range(xl0, xl1)) / (xl1 - xl0) for y in range(h)]
     m = lambda a, b: sum(rowp[a:b]) / (b - a)
     cm = sum(colp) / len(colp)
-    return dict(colp=colp, rowp=rowp, interior=m(y0 + 5, y0 + 12), top3=m(y0, y0 + 3), bot3=m(y1 - 3, y1),
-                top0=m(0, 3), bot0=m(h - 3, h), rc=max(rowp[y0:y1]) - min(rowp[y0:y1]),
+    return dict(colp=colp, rowp=rowp, rowb=rowp[y0:y1], interior=m(y0 + 5, y0 + 12), top3=m(y0, y0 + 3), bot3=m(y1 - 3, y1),
+                top0=m(0, y0), bot0=m(y1 + 1, y1 + 3), rc=max(rowp[y0:y1]) - min(rowp[y0:y1]),
                 colmax=max(colp) - cm)
 
 def corr(a, b):
@@ -263,10 +263,10 @@ if len(pr) == 4:
     worst = ('', 0.0)
     for a in (1, 2, 3):
         for b in range(a + 1, 5):
-            for kind in ('colp', 'rowp'):
+            for kind in ('colp', 'rowb'):
                 v = corr(pr[a][kind], pr[b][kind])
                 if v > worst[1]:
-                    worst = ('era%d-era%d %s' % (a, b, kind[:-1]), v)
+                    worst = ('era%d-era%d %s' % (a, b, {'colp': 'col', 'rowb': 'row'}[kind]), v)
     if worst[1] < 0.85:
         print('PASS 四阶段材质不同源：行列轮廓互相关最大 %.2f（%s）< 0.85（同一套纹理换色会≈1.00）' % (worst[1], worst[0]))
     else:
