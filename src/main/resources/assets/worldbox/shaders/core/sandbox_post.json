@@ -40,6 +40,9 @@
     { "name": "DitherOff", "type": "int", "count": 1, "values": [0] },
     { "name": "ToneColors", "type": "float", "count": 24, "values": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] },
     { "name": "AtmosCloudShadow", "type": "float", "count": 1, "values": [0.0] },
-    { "name": "AtmosTime", "type": "float", "count": 1, "values": [0.0] }
+    { "name": "AtmosTime", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "SparkParticles", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "Spark", "type": "float", "count": 1, "values": [0.0] },
+    { "name": "SparkXZ", "type": "float", "count": 2, "values": [0.0, 0.0] }
   ]
 }

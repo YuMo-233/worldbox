@@ -32,6 +32,7 @@ import com.yumo233.worldbox.client.ViewState;
 import com.yumo233.worldbox.client.ViewFx;
 import com.yumo233.worldbox.client.FarTerrainClient;
 import com.yumo233.worldbox.client.render.FarSpriteRenderer;
+import com.yumo233.worldbox.client.postfx.PostFxState;
 import com.yumo233.worldbox.client.render.ResidentRenderer;
 import com.yumo233.worldbox.client.ui.SimClientState;
 import com.yumo233.worldbox.net.SimSnapshot;
@@ -648,6 +649,11 @@ public final class SandboxPixelRenderer {
         shader.safeGetUniform("AtmosCloudShadow").set(locked != null && ViewFx.atmosCloudShadow() ? 1.0F : 0.0F);
         shader.safeGetUniform("AtmosTime").set(
                 (float) (Minecraft.getInstance().level != null ? Minecraft.getInstance().level.getDayTime() : 0L));
+        // Item 384 Phase C：交战命中火花（默认关）。只有世界锁死的俯瞰段画（那里才有地图 uv）；
+        // Spark 强度跟 PostFxState 走（比白色暗角晚 320ms），开关在 ViewFx 上，两处都关才画。
+        shader.safeGetUniform("SparkParticles").set(locked != null && ViewFx.sparkParticles() ? 1.0F : 0.0F);
+        shader.safeGetUniform("Spark").set(locked != null ? PostFxState.spark() : 0.0F);
+        shader.safeGetUniform("SparkXZ").set(PostFxState.sparkX(), PostFxState.sparkZ());
 
         RenderSystem.disableScissor();
         RenderSystem.disableBlend();

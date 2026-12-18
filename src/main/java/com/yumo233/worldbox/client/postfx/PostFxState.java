@@ -26,6 +26,15 @@ public final class PostFxState {
     /** 冲击从 1 衰减到 0 的时长（毫秒，写死 300ms）。 */
     public static final long SHOCK_MILLIS = 300L;
 
+    /** 火花比白色暗角晚 320ms 才起（> 300ms，两个亮效错开时序，Item 384 Phase C）。 */
+    public static final long SPARK_DELAY_MILLIS = 320L;
+
+    /** 火花从 1 衰减到 0 的时长（毫秒，写死 260ms）。 */
+    public static final long SPARK_MILLIS = 260L;
+
+    /** 验证口：火花定格多少毫秒（拍对照帧用，之后回到事件驱动）。 */
+    public static final long SPARK_HOLD_MILLIS = 20_000L;
+
     /** 最后一条 BATTLE 事件之后多久仍算「交战帧」（与战斗痕迹生存期一致，10 秒）。 */
     public static final long BATTLE_HOLD_NANOS = 10_000_000_000L;
 
@@ -34,6 +43,11 @@ public final class PostFxState {
     private static long shockStartNanos;
     private static long lastBattleNanos;
     private static long shockCount;
+    private static long sparkStartNanos;
+    private static long sparkHoldUntilNanos;
+    private static int sparkX;
+    private static int sparkZ;
+    private static boolean sparkArmed;
 
     private PostFxState() {
     }
@@ -77,6 +91,11 @@ public final class PostFxState {
             shockStartNanos = nowNanos;
             lastBattleNanos = nowNanos;
             shockCount++;
+            // 命中火花也跟这条事件走：起算点用世界事件的命中点，强度由 spark() 错开 320ms
+            sparkArmed = true;
+            sparkStartNanos = nowNanos;
+            sparkX = e.x();
+            sparkZ = e.z();
         }
     }
 
@@ -102,6 +121,48 @@ public final class PostFxState {
             return 0.0F;
         }
         return 1.0F - (float) elapsed / (float) span;
+    }
+
+    /**
+     * 命中火花强度：交战后 320ms 起、260ms 内 1 → 0（比白色暗角晚 20ms 起，
+     * 两个亮效不会叠成一片白）。没收到事件就是 0。
+     */
+    public static float spark() {
+        if (sparkHoldUntilNanos - System.nanoTime() > 0) {
+            return 1.0F;
+        }
+        if (!sparkArmed) {
+            return 0.0F;
+        }
+        long elapsed = System.nanoTime() - sparkStartNanos;
+        long delay = SPARK_DELAY_MILLIS * 1_000_000L;
+        long span = SPARK_MILLIS * 1_000_000L;
+        if (elapsed < delay || elapsed >= delay + span) {
+            return 0.0F;
+        }
+        return 1.0F - (float) (elapsed - delay) / (float) span;
+    }
+
+    /** 验证口：把火花定格在命中点（拍对照帧用，默认 8s 后自动回到事件驱动）。 */
+    public static void burstSpark(int x, int z, long holdMillis) {
+        sparkX = x;
+        sparkZ = z;
+        sparkArmed = true;
+        sparkStartNanos = System.nanoTime();
+        sparkHoldUntilNanos = System.nanoTime() + holdMillis * 1_000_000L;
+    }
+
+    public static int sparkX() {
+        return sparkX;
+    }
+
+    public static int sparkZ() {
+        return sparkZ;
+    }
+
+    public static void clearSpark() {
+        sparkArmed = false;
+        sparkHoldUntilNanos = 0L;
     }
 
     /** 现在是不是交战帧（最后一条 BATTLE 事件后 10 秒内）。 */

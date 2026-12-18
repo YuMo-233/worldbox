@@ -600,6 +600,9 @@ public final class FarTerrainClient {
         shader.safeGetUniform("WaterRipple").set(ViewFx.waterRipple() ? 1.0f : 0.0f);
         shader.safeGetUniform("WaterDepth").set(ViewFx.waterDepth() ? 1.0f : 0.0f);
         shader.safeGetUniform("WaterFoam").set(ViewFx.waterFoam() ? 1.0f : 0.0f);
+        // Item 384 Phase C：浪缘水花（默认关）。注意 far_voxel.fsh 的早退要把这开关算进去，
+        // 否则关的时候也会走慢路径。
+        shader.safeGetUniform("WaterParticles").set(ViewFx.waterParticles() ? 1.0f : 0.0f);
     }
 
     /**

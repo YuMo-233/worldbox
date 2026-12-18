@@ -160,6 +160,27 @@ public class Config {
                     "Tilt-shift depth of field: sharp center band, blurred top/bottom edges (default off; needs MID+).")
             .define("sandbox.postDof", false);
 
+    // ---- Item 384 Phase C 粒子层 + 体积光（4 个开关，全部默认关）----
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_WATER_PARTICLES = BUILDER
+            .comment("水体浪缘水花：far_voxel.fsh 在靠岸的一圈水面上点细碎水花点（默认关）。",
+                    "Shoreline water specks on the water surface in far_voxel.fsh (default off).")
+            .define("sandbox.waterParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_DUST_PARTICLES = BUILDER
+            .comment("浮尘微粒：sandbox_fx.fsh 屏幕空间稀疏暖白尘点，数量有上限（默认关）。",
+                    "Sparse floating dust motes in sandbox_fx.fsh, hard-capped count (default off).")
+            .define("sandbox.dustParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_SPARK_PARTICLES = BUILDER
+            .comment("交战命中火花：sandbox_post.fsh 在世界锚点附近点少量暖色火花，与白色暗角错开时序（默认关）。",
+                    "Small warm hit sparks anchored in the world, staggered from the white shock vignette (default off).")
+            .define("sandbox.sparkParticles", false);
+
+    public static final ModConfigSpec.BooleanValue SANDBOX_FX_GOD_RAYS = BUILDER
+            .comment("体积光：sandbox_fx.fsh 屏幕空间几束弱光柱，纯乘加条纹、不采纹理（默认关）。",
+                    "Volumetric light shafts in sandbox_fx.fsh, multiply-add bands with no texture fetch (default off).")
+            .define("sandbox.godRays", false);
+
     // ---- 居民实体层（Item 110 B4 / G211-9）----
     // 模拟名册可以有几千人，真身只在这一档半径内的活跃集里生成；超上限就不再生成，出半径就回收。
     public static final ModConfigSpec.IntValue RESIDENT_ENTITY_CAP = BUILDER
